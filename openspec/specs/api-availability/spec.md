@@ -1,6 +1,6 @@
 # api-availability
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 46, 48, 73, 100 · 안내서 `docs/guide/cluster.md#앞단-프록시와-vip-api-가용성`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 46, 48, 73, 100, 171 · 안내서 `docs/guide/cluster.md#앞단-프록시와-vip-api-가용성`
 
 ## Purpose
 
@@ -403,14 +403,14 @@ API는 설정 `api_names`의 값이 32개를 넘거나 DNS 이름이나 IP가 �
 - **WHEN** 내장 `viewer`가 `api_names`를 바꾼다
 - **THEN** 403이다
 
-### Requirement: 노드는 API 이름을 담은 인증서를 스스로 서명해 끼운다
+### Requirement: 노드는 CA 잠금에 맞춰 API 이름을 담은 인증서를 교체한다
 
-노드는 설정 `api_names`가 바뀌면 노드 인증서의 이름에 그 이름들을 더한 API 인증서를 클러스터 CA로 서명해, 리스너를 멈추지 않고 새 TLS
+노드는 설정 `api_names`가 바뀌면 CA가 열려 있을 때 직접 서명하고 잠겨 있을 때 서명받은 API 인증서를 불러와, 리스너를 멈추지 않고 새 TLS
 연결부터 쓰고 노드 간 통신의 인증서는 그대로 둬야 한다(SHALL).
 
 #### Scenario: 이름을 더한다
 
-- **GIVEN** 노드가 `127.0.0.1`을 담은 노드 인증서로 API를 연다
+- **GIVEN** CA가 열려 있고 노드가 `127.0.0.1`을 담은 노드 인증서로 API를 연다
 - **WHEN** `api_names`에 `orbivisor.example.com`을 넣는다
 - **THEN** 다시 시작하지 않아도 새 연결은 `orbivisor.example.com`과 `127.0.0.1` 둘 다로 인증서 확인을 통과한다
 - **AND** 이미 열린 연결은 끊기지 않는다
@@ -422,9 +422,22 @@ API는 설정 `api_names`의 값이 32개를 넘거나 DNS 이름이나 IP가 �
 
 #### Scenario: 노드를 다시 시작한다
 
-- **GIVEN** `api_names`에 이름이 있다
+- **GIVEN** CA가 열려 있고 `api_names`에 이름이 있다
 - **WHEN** 노드를 다시 시작한다
 - **THEN** 리스너를 열기 전에 인증서를 만들어 첫 연결부터 그 이름을 쓴다
+
+#### Scenario: 잠긴 CA에서 저장한 인증서를 쓴다
+
+- **GIVEN** API 이름을 설정했고 CA 개인 키가 잠겨 있다
+- **WHEN** 아직 새 이름을 담은 인증서가 없다
+- **THEN** 디스크에 저장한 API 인증서가 있으면 그것을 쓰고 없으면 노드 인증서를 쓴다
+- **AND** `CertKeeper`는 빠진 이름이 있거나 남은 기간이 60일 미만이면 서명을 요청한다. 관리자가 서명해 저장된 인증서는 갱신 알림 뒤에 적용한다
+
+#### Scenario: CA 교체 중 외부 연결
+
+- **GIVEN** 우선할 관리 인증서나 ACME 인증서가 없고 노드 인증서는 새 CA로 교체했다
+- **WHEN** CA 교체가 아직 진행 중이고 이전 API 인증서를 디스크에서 읽을 수 있다
+- **THEN** 외부에는 이전 API 인증서를 계속 내보낸다
 
 #### Scenario: 서명하지 못했다
 
@@ -720,8 +733,8 @@ orbivisord는 설정 `[web] enabled`가 `false`이면(기본 `true`) `/api/` 밖
 | 허용 출처의 요청에는 CORS와 다른 사이트에서도 쓰는 쿠키로 답한다 | `crates/orbivisor-api/src/proxy.rs::allowed_origin` `crates/orbivisor-api/src/proxy.rs::layer` `crates/orbivisor-api/src/users.rs::session_set_cookie` | `crates/orbivisor-api/tests/proxy.rs::web_origins_accept_cookie_requests_from_the_portal` | 시험 |
 | 쿠키로 인증한 요청은 같은 출처나 허용 출처에서만 받는다 | `crates/orbivisor-api/src/auth.rs::check_cookie_origin` `crates/orbivisor-api/src/users.rs::logout` `crates/orbivisor-api/src/proxy.rs::unsafe_without_origin` | `crates/orbivisor-api/tests/proxy.rs::cross_site_cookie_writes_and_logouts_are_refused` `crates/orbivisor-api/tests/proxy.rs::cli_login_works_with_web_origins` `crates/orbivisor-api/src/proxy.rs::writes_without_origin_need_a_same_site_fetch` | 시험 |
 | API 이름은 DNS 이름이나 IP만 받는다 | `crates/orbivisor-api/src/settings.rs::api_names` `crates/orbivisor-api/src/settings.rs::normalize_api_name` | `crates/orbivisor-api/src/settings.rs::api_names_are_dns_names_or_ips` `crates/orbivisor-api/tests/api_cert.rs::api_names_are_added_to_the_api_certificate` | 시험 |
-| 노드는 API 이름을 담은 인증서를 스스로 서명해 끼운다 | `crates/orbivisor-api/src/api_cert.rs::ApiCertAgent` `crates/orbivisor-api/src/api_cert.rs::Issuer` `crates/orbivisor-peer/src/pki.rs::api_cert` `crates/orbivisor-peer/src/tls.rs::ApiCert` | `crates/orbivisor-api/tests/api_cert.rs::api_names_are_added_to_the_api_certificate` `crates/orbivisor-peer/src/tls.rs::api_cert_is_replaced_without_restarting_the_listener` `crates/orbivisord/tests/cluster.rs::api_names_are_served_by_the_api_listener` | 시험 |
-| API 이름용 인증서로는 노드가 될 수 없다 | `crates/orbivisor-peer/src/pki.rs::sign_api` `crates/orbivisor-peer/src/pki.rs::api_cert` | `crates/orbivisor-peer/tests/grpc.rs::strangers_and_non_members_are_refused` `crates/orbivisor-peer/src/pki.rs::api_cert_adds_names_to_those_of_the_node_cert` | 시험 |
+| 노드는 CA 잠금에 맞춰 API 이름을 담은 인증서를 교체한다 | `crates/orbivisor-api/src/api_cert.rs::ApiCertAgent` `crates/orbivisor-api/src/api_cert.rs::Issuer` `crates/orbivisor-pki/src/lib.rs::api_cert` `crates/orbivisor-peer/src/tls.rs::ApiCert` `crates/orbivisor-api/src/cert_keeper.rs::wants` `crates/orbivisor-api/src/cert_keeper.rs::reason` `crates/orbivisor-pki/src/lib.rs::needs_renewal` | `crates/orbivisor-api/tests/api_cert.rs::a_locked_cluster_serves_the_certificate_kept_on_disk` `crates/orbivisor-api/tests/api_cert.rs::api_names_are_added_to_the_api_certificate` `crates/orbivisor-peer/src/tls.rs::api_cert_is_replaced_without_restarting_the_listener` `crates/orbivisord/tests/cluster.rs::api_names_are_served_by_the_api_listener` | 시험 |
+| API 이름용 인증서로는 노드가 될 수 없다 | `crates/orbivisor-pki/src/lib.rs::sign_api` `crates/orbivisor-pki/src/lib.rs::api_cert` | `crates/orbivisor-peer/tests/grpc.rs::strangers_and_non_members_are_refused` `crates/orbivisor-pki/src/lib.rs::api_cert_adds_names_to_those_of_the_node_cert` | 시험 |
 | 관리자 인증서와 ACME 인증서가 API 이름보다 먼저다 | `crates/orbivisord/src/config.rs::read_tls` `crates/orbivisord/src/member.rs::Services` `crates/orbivisor-api/src/api_cert.rs::Issuer` `crates/orbivisor-api/src/api_cert.rs::RECHECK` `crates/orbivisor-api/src/acme/install.rs::installable` | — | 코드 |
 | API는 HTTP/2와 HTTP/1.1을 함께 받는다 | `crates/orbivisor-peer/src/tls.rs::api_server_config_with` `crates/orbivisor-api/src/h2.rs::h2_compatible` `crates/orbivisor-api/src/h2.rs::before_routing` | `crates/orbivisor-api/tests/h2.rs::the_api_speaks_h2_with_rest_same_origin_cookies_and_websockets` `crates/orbivisor-api/tests/h2.rs::http1_clients_still_work` | 시험 |
 | 끝나지 않는 TLS 협상이 다른 연결을 막지 않는다 | `crates/orbivisor-peer/src/tls.rs::TlsListener` `crates/orbivisor-peer/src/tls.rs::HANDSHAKE_TIMEOUT` `crates/orbivisor-peer/src/tls.rs::MAX_HANDSHAKES` | `crates/orbivisor-peer/src/tls.rs::serves_axum_over_tls_with_the_node_certificate` | 시험 |
@@ -779,7 +792,7 @@ orbivisord는 설정 `[web] enabled`가 `false`이면(기본 `true`) `/api/` 밖
   - API 노드 목록은 api 역할 노드의 주소를 이름 순으로 준다: "준비되지 않은 API 노드".
   - 쿠키로 인증한 요청은 같은 출처나 허용 출처에서만 받는다: "허용 출처를 쓰지 않는 클러스터"(시험은 `Sec-Fetch-Site`도 없는 요청만 본다), "API 토큰으로 부른다",
     세션 쿠키가 없는 로그아웃.
-  - 노드는 API 이름을 담은 인증서를 스스로 서명해 끼운다: "서명하지 못했다".
+  - 노드는 CA 잠금에 맞춰 API 이름을 담은 인증서를 교체한다 — 서명 실패와 CA 교체 중 외부 인증서 유지, 갱신 기한은 코드에서 확인했다.
   - 끝나지 않는 TLS 협상이 다른 연결을 막지 않는다: 10초와 256개의 한도, "협상이 몰린다".
   - 리더는 VIP를 가장 적게 가진 노드에 주고 살아 있는 주인은 옮기지 않는다: "어느 노드도 그 VIP를 알리지 않는다"의 기록이 남는 것(시험은 옮기지 않는 셈만 본다), "주인을 API로 보려 한다".
   - 리더는 VIP를 쥐고 있을 수 있는 주인의 리스가 끝나야 옮긴다: "옮기는 중인 옛 주인의 갱신"의 쓰기 결과를 모를 때.
@@ -825,10 +838,7 @@ orbivisord는 설정 `[web] enabled`가 `false`이면(기본 `true`) `/api/` 밖
     `crates/orbivisor-api/src/vip.rs::keeps`, `crates/orbivisord/src/config.rs::validate_vip`.
   - 결함 의심: 리더와 끊긴 learner의 헬스 체크가 `quorum`을 계속 참으로 본다(확신 중간, 대장 `Q-1415`). 지금 동작 — learner는 선거를 하지 않아 마지막으로 안 리더를 그대로 두고, 리더가 남이면
     시간을 보지 않는다. 의심하는 까닭 — 리더 자신과 관찰 노드에는 5초 문턱이 있다. 지표 쪽은 `prometheus`의 같은 의문이다. 앵커 — `crates/orbivisor-cluster/src/cluster.rs::health`.
-  - 의문(낮음): `api_names`로 서명한 인증서가 저절로 갱신되지 않는다. 유효 기간은 824일이고, 한 시간마다 다시 맞출 때도 이름이 그대로면 다시 서명하지 않아 다시 시작하거나 이름을 바꿔야 새로 받는다.
-    `docs/architecture.md`가 "내부 인증서 자동 갱신·CA 교체는 없다"고, 선언형 설계(`docs/superpowers/specs/2026-11-25-declarative-design.md`)가 공개 리스너의 지금 인증서를 출처와 상관없이 만료 경보가 본다고 적어 결함으로 보지 않았다.
-    다만 두 문서 모두 `api_names` 인증서를 이름으로 들지 않고, 경보를 받은 뒤 할 일을 적은 글은 찾지 못했다. 앵커 — `crates/orbivisor-api/src/api_cert.rs::Issuer`, `crates/orbivisor-peer/src/pki.rs::NODE_DAYS`,
-    `crates/orbivisor-api/src/acme/mod.rs::soonest_expiry`.
+  - `Q-637` — CA가 열려 있는 동안은 이름과 저장 인증서가 그대로면 다시 발급하지 않는다. 계획 171에서 잠긴 CA의 API 인증서에는 갱신 요청이 추가됐다. 근거는 `crates/orbivisor-api/src/api_cert.rs::Issuer`, `crates/orbivisor-api/src/cert_keeper.rs::wants`다.
   - 의문(낮음): 역할이 저장된 노드는 `node-roles`를 모르는 노드가 끼면 다른 칸도 `PUT /nodes/{key}`로 바꿀 수 없다. `roles`가 바뀌었는지 보지 않고 값이
     있으면 기능을 요구한다. 앵커 — `crates/orbivisor-api/src/resources.rs::update_node`.
   - 의문(낮음): 적용 지연은 물을 때만 재므로, 한동안 아무도 묻지 않던 노드는 밀린 지 5초가 넘었어도 첫 물음에는 지연 0으로 답한다. 헬스 체크 말고도 지표 `GET /metrics`, 세션 만들기와 끝내기, 로그인

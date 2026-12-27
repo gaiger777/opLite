@@ -1,10 +1,10 @@
 # state-backup
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 143 · 안내서 `docs/guide/backup.md#클러스터-상태-백업`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 143, 171, 172, 174 · 안내서 `docs/guide/backup.md#클러스터-상태-백업`
 
 ## Purpose
 
-클러스터 상태 백업은 클러스터 설정 전체(VM 정의, 네트워크, 사용자, CA, 저장소 키 — Raft 상태)를 전용 키로 봉인한 파일로 백업 저장소에
+클러스터 상태 백업은 조인 토큰을 제외한 클러스터 설정(VM 정의, 네트워크, 사용자, CA, 저장소 키 — Raft 상태)를 전용 키로 봉인한 파일로 백업 저장소에
 정해진 시각마다 써 둔다. 투표 멤버를 모두 잃은 관리자는 이 파일과 복구 키로 노드 하나에서 클러스터를 되살린다(`cluster-restore`).
 
 ## Requirements
@@ -131,16 +131,16 @@ API는 `POST /cluster/state-backup/run`을 받으면 키, 저장소, 끝나지 �
 - **AND** 감사 설명은 `state-backup run to s3`이다
 - **AND** CLI는 Task를 15분까지 기다려 성공하면 `state backup: succeeded`를 찍고, 실패하면 Task의 까닭을 담은 오류로, 그 안에 끝나지 않으면 끝나지 않았다는 오류로 끝난다
 
-### Requirement: 백업은 상태 전체를 봉인해 있던 파일을 덮지 않는 이름으로 쓴다
+### Requirement: 백업은 조인 토큰을 제외한 상태를 봉인하고 기존 파일을 덮지 않는다
 
-상태 백업 Task는 클러스터 상태 전체를 상태 백업 키로 봉인해 저장소의 `state/<클러스터 id>/<YYYYMMDDTHHMMSSZ>.osb`에 쓰되, 그 이름이
+상태 백업 Task는 조인 토큰을 뺀 클러스터 상태를 상태 백업 키로 봉인해 저장소의 `state/<클러스터 id>/<YYYYMMDDTHHMMSSZ>.osb`에 쓰되, 그 이름이
 이미 있으면 `-1`부터 999까지 번호를 붙인 이름에 써야 한다(SHALL).
 
 #### Scenario: 쓴 파일의 내용
 
 - **WHEN** 백업이 끝난 뒤 파일을 받아 그 키의 복구 키로 푼다
-- **THEN** 클러스터의 모든 리소스(백업 저장소 리소스 포함)가 들어 있다
-- **AND** 암호화하지 않은 머리에는 클러스터 id와 이름, 만든 때, 마지막 로그 위치, 저장소 스키마 판, orbivisord 판, 내용의 SHA-256, 키 지문이 있다
+- **THEN** 백업 저장소 리소스는 들어 있지만 `join-token`은 빠진다
+- **AND** 암호화하지 않은 머리에는 클러스터 정보의 id와 표시 이름, 만든 때, 마지막 로그 위치, 저장소 스키마 판, orbivisord 판, 내용의 SHA-256, 키 지문이 있다
 
 #### Scenario: 같은 초에 이름이 있다
 
@@ -351,6 +351,26 @@ API는 상태 백업 저장소가 공유가 아닌 풀에 있고 그 저장소�
 - **WHEN** 카드를 연다
 - **THEN** `last_error`의 글과 파일마다 내려받기 링크가 보이고, 설정을 읽지 못하면 카드에 그 까닭이 보인다
 
+### Requirement: 저장된 비밀의 키는 봉인한 본문에 넣는다
+
+상태 백업 Task는 현재 키와 이 노드가 가진 배포 중인 키·물러난 키를 모아 하나라도 있으면 형식 2의 봉인된 본문에 넣고 없으면 형식 1로 써야 한다(SHALL).
+
+#### Scenario: 현재 키 한 개
+
+- **WHEN** 저장된 비밀을 잠근 뒤 백업하고 복구 키로 파일을 연다
+- **THEN** `format=2`이고 키 한 개가 본문에 들어 있으며 S3의 `secret_access_key`는 잠긴 채 남아 있다
+- **AND** 성공한 백업의 `status.secret_keys`에는 해당 키의 id를 적는다
+
+#### Scenario: 이전 형식
+
+- **WHEN** 저장된 비밀의 키가 없는 클러스터를 백업한다
+- **THEN** `format=1`이며 복구할 비밀 키 목록은 빈 배열이다
+
+#### Scenario: 현재 키를 잃은 노드
+
+- **WHEN** `current`가 지정됐지만 이 노드에 그 키가 없다
+- **THEN** 키 수집이 `SecretsLocked`로 실패하고 새 파일을 쓰지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -361,7 +381,7 @@ API는 상태 백업 저장소가 공유가 아닌 풀에 있고 그 저장소�
 | 동시에 온 설정과 키 만들기는 서로를 되돌리지 않는다 | `crates/orbivisor-api/src/state_backup.rs::change_spec` | `crates/orbivisor-api/tests/state_backup.rs::concurrent_settings_and_key_keep_both` | 시험 |
 | 모든 노드가 `state-backup`을 알릴 때만 쓴다 | `crates/orbivisor-types/src/node.rs::STATE_BACKUP` `crates/orbivisor-api/src/state_backup.rs::put_state_backup` `crates/orbivisor-api/src/state_backup.rs::schedule` | `crates/orbivisor-api/tests/state_backup.rs::mixed_versions_are_refused` | 시험 |
 | 지금 백업은 키·저장소·쓸 수 있는 노드가 있고 도는 것이 없을 때만 받는다 | `crates/orbivisor-api/src/state_backup.rs::run_state_backup` `crates/orbivisor-api/src/stores.rs::task_node` `crates/orbivisorctl/src/client.rs::wait_task` | `crates/orbivisor-api/tests/state_backup.rs::no_key_no_store_and_file_names` `crates/orbivisor-api/tests/state_backup.rs::audit_on_set_run_download` `crates/orbivisorctl/src/state_backup.rs::run_waits_for_the_task_and_list_prints_files` | 시험 |
-| 백업은 상태 전체를 봉인해 있던 파일을 덮지 않는 이름으로 쓴다 | `crates/orbivisor-api/src/state_backup.rs::write_backup` `crates/orbivisor-api/src/state_backup.rs::free_name` `crates/orbivisor-store/src/state_file.rs::encode` `crates/orbivisor-cluster/src/cluster.rs::export_state` | `crates/orbivisor-api/tests/state_backup.rs::run_writes_encrypted_file_and_prunes` `crates/orbivisor-api/tests/state_backup.rs::same_second_name_gets_a_suffix` `crates/orbivisor-store/src/state_file.rs::round_trip` | 시험 |
+| 백업은 조인 토큰을 제외한 상태를 봉인하고 기존 파일을 덮지 않는다 | `crates/orbivisor-api/src/state_backup.rs::write_backup` `crates/orbivisor-api/src/state_backup.rs::this_cluster` `crates/orbivisor-cluster/src/state_machine.rs::export_state` `crates/orbivisor-api/src/state_backup.rs::free_name` `crates/orbivisor-store/src/state_file.rs::encode` `crates/orbivisor-cluster/src/cluster.rs::export_state` | `crates/orbivisor-api/tests/state_backup.rs::run_writes_encrypted_file_and_prunes` `crates/orbivisor-api/tests/state_backup.rs::same_second_name_gets_a_suffix` `crates/orbivisor-store/src/state_file.rs::round_trip` `crates/orbivisor-cluster/tests/restore.rs::restored_store_opens_as_single_member_leader` | 시험 |
 | 보관 정리는 머리의 로그 위치가 작은 파일부터 지운다 | `crates/orbivisor-api/src/state_backup.rs::prune` | `crates/orbivisor-api/tests/state_backup.rs::prune_orders_by_log_index_not_name` `crates/orbivisor-api/tests/state_backup.rs::run_writes_encrypted_file_and_prunes` `crates/orbivisor-api/tests/state_backup.rs::same_second_name_gets_a_suffix` | 시험 |
 | 실패한 백업은 까닭을 남기고 있던 파일을 지우지 않는다 | `crates/orbivisor-api/src/state_backup.rs::run_task` `crates/orbivisor-api/src/state_backup.rs::write_backup` | `crates/orbivisor-api/tests/state_backup.rs::backend_failure_sets_last_error_and_keeps_files` | 시험 |
 | 리더는 정한 시각에 백업 하나를 만든다 | `crates/orbivisor-api/src/state_backup.rs::schedule` `crates/orbivisor-api/src/state_backup.rs::put_state_backup` `crates/orbivisor-api/src/backup_jobs.rs::tick` | `crates/orbivisor-api/tests/state_backup.rs::scheduler_only_on_leader` | 시험 |
@@ -369,12 +389,13 @@ API는 상태 백업 저장소가 공유가 아닌 풀에 있고 그 저장소�
 | 내려받기는 암호화된 파일을 그대로 주고 감사에 남긴다 | `crates/orbivisor-api/src/state_backup.rs::download_state_backup_file` `crates/orbivisor-types/src/state_backup.rs::valid_file_name` `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisorctl/src/state_backup.rs::write_private` | `crates/orbivisor-api/tests/state_backup.rs::run_writes_encrypted_file_and_prunes` `crates/orbivisor-api/tests/state_backup.rs::no_key_no_store_and_file_names` `crates/orbivisor-api/tests/state_backup.rs::audit_on_set_run_download` `crates/orbivisorctl/src/state_backup.rs::download_writes_the_file_owner_only` | 시험 |
 | 저장소가 다른 노드의 로컬 풀에 있으면 그 노드에 묻는다 | `crates/orbivisor-api/src/state_backup.rs::locate` `crates/orbivisor-api/src/state_backup.rs::owner_link` `crates/orbivisor-api/src/state_backup.rs::relay_bytes` `crates/orbivisor-peer/src/state_backup.rs::state_backup_unsupported` `crates/orbivisor-peer/src/state_backup.rs::decode` `crates/orbivisor-api/src/state_backup.rs::StateBackupFiles` | `crates/orbivisor-api/tests/two_nodes.rs::state_backup_files_on_another_node_are_relayed` `crates/orbivisor-api/src/state_backup.rs::the_relay_keeps_to_the_announced_size` `crates/orbivisor-peer/src/state_backup.rs::other_names_are_refused` | 시험 |
 | 웹은 클러스터 밖 저장소를 권하고 맞지 않는 값을 저장하지 않는다 | `web/src/settings/StateBackupSection.tsx::StateBackupSection` | `web/src/settings/StateBackupSection.test.tsx` | 시험 |
+| 저장된 비밀의 키는 봉인한 본문에 넣는다 | `crates/orbivisor-api/src/state_backup.rs::write_backup` `crates/orbivisor-api/src/state_backup.rs::run_task` `crates/orbivisor-cluster/src/secrets.rs::secret_keys_in_use` `crates/orbivisor-store/src/state_file.rs::encode_with_keys` | `crates/orbivisor-api/tests/state_backup.rs::a_sealed_cluster_puts_its_keys_inside_the_file` `crates/orbivisor-store/src/state_file.rs::keys_travel_inside_the_sealed_body` | 시험 |
 
 ## 확인 메모
 
 - **계보**: 설계 `docs/superpowers/specs/2026-12-22-plan143-state-backup-patching-design.md`(143-2 상태 백업)와 계획
   `docs/superpowers/plans/2026-12-22-plan143-state-backup-patching.md`(Task 2·3·4, 실행 후 기록, 보안 검토 뒤 고친 것)가 만들었다. 보안 검토 뒤 로그 위치 차례의 보관 정리가
-  더해졌다. 같은 계획의 업그레이드 전 사본, QEMU 판 사이 이동, 취약점 권고는 이 스펙이 아니다.
+  더해졌다. 계획 171은 토큰을 제외하고 172는 비밀 키를 봉인된 본문에 넣으며 174는 새 백업에 표시 이름을 쓴다. 같은 계획의 업그레이드 전 사본, QEMU 판 사이 이동, 취약점 권고는 이 스펙이 아니다.
 - **문서와 코드의 차이**:
   - `docs/guide/backup.md#클러스터-상태-백업`의 "언제" — Task 이름을 `state.backup`이라고 한다(설계도 같다) — 코드의 Task 종류는 `state-backup`이다. `crates/orbivisor-types/src/task.rs::StateBackup`
   - 같은 절의 명령 예 — `state-backup download … -o /safe/place/`로 디렉터리를 준다 — CLI의 `-o`는 쓸 파일 경로라 디렉터리를 주면 쓰지 못해 실패한다.
@@ -383,6 +404,7 @@ API는 상태 백업 저장소가 공유가 아닌 풀에 있고 그 저장소�
   - CLI 도움말 `state-backup set`의 `--day` — "없으면 매일"이라고 한다 — 요일을 주지 않으면 저장된 요일을 그대로 보낸다. `crates/orbivisorctl/src/state_backup.rs::set_body`
   - 내려받기의 API 설명과 CLI 도움말 — 파일 이름은 `YYYYMMDDTHHMMSSZ.osb`만이라고 한다 — `YYYYMMDDTHHMMSSZ-N.osb`(N은 1–999)도 받는다. `crates/orbivisor-types/src/state_backup.rs::valid_file_name`
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인):
+  - 표시 이름 변경 뒤의 머리, `status.secret_keys`, 배포 중·물러난 키의 선별과 현재 키 누락 시 Task 실패는 코드로 확인했다.
   - 설정: `at` `25:00`과 겹친 요일의 400은 형식 시험으로만(API로는 보지 않음). 감사 설명의 `at`·`keep`.
   - 복구 키: 감사의 `rotate`, CLI의 안내 문장, 옛 파일이 옛 복구 키로만 풀리는 것(다른 키로는 풀리지 않는다는 시험만 있다).
   - 동시에 온 설정: 409 `state_backup_busy`. 기능 `state-backup`: 실행 거절과 섞인 판의 일정.
@@ -392,6 +414,7 @@ API는 상태 백업 저장소가 공유가 아닌 풀에 있고 그 저장소�
   - 목록: 503 `store_unavailable`, 409 `state_backup_no_store`·`store_not_on_node`. 다른 노드의 저장소: 감사의 `via`, 받는 노드의 409, 옛 판 노드의 409(오류 함수의 단위 시험만), 300초 한도.
   - 웹 카드: S3 저장소에 권하지 않는 것, 시각 검사.
 - **다루지 않는 것**:
+  - 키의 배포와 폐기는 `stored-secrets`, 서명한 조인 토큰은 `cluster-ca`가 다룬다.
   - 상태 백업에서 되살리기(`orbivisord restore-state`), 복구 보류와 그동안 예약 백업이 쉬는 것 — `cluster-restore`
   - 백업 저장소 만들기·지우기와 쓸 수 있는 노드의 규칙 — `backup-stores`, VM 백업 작업 — `backup-jobs`, 저장소의 정리·검증 — `backup-store-upkeep`
   - 24시간 안의 상태 백업이 없을 때의 `state_backup` 주의 — `cluster-upgrade`, 업그레이드 전 저장소 사본 — `cluster-upgrade`(계약 항목은 없다)

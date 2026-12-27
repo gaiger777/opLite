@@ -1,6 +1,6 @@
 # users
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 5, 9, 13, 62, 102, 127 · 안내서 `docs/guide/access.md#로그인과-세션`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 5, 9, 13, 62, 102, 127, 151, 161 · 안내서 `docs/guide/access.md#로그인과-세션`
 
 ## Purpose
 
@@ -90,7 +90,7 @@ API는 같은 이름의 사용자가 있으면 `POST /users`를 409 `name_taken`
 
 ### Requirement: 사용자는 전역 역할 하나를 갖는다
 
-API는 `POST /users`에 `role`을 반드시 요구하고, `POST /users`와 `PUT /users/{key}`의 `role`로 `admin`·`operator`·`viewer`·`none`만 받아야 한다(SHALL).
+API는 `POST /users`에 `role`을 반드시 요구하고, `POST /users`와 `PUT /users/{key}`의 `role`로 `admin`·`operator`·`viewer`·`auditor`·`none`만 받아야 한다(SHALL).
 
 #### Scenario: 역할 없이 만들기
 
@@ -99,8 +99,14 @@ API는 `POST /users`에 `role`을 반드시 요구하고, `POST /users`와 `PUT 
 
 #### Scenario: 모르는 역할
 
-- **WHEN** 관리자가 `{"role": "auditor"}`로 `PUT /users/alice`를 부른다
+- **WHEN** 관리자가 `{"role": "log-reader"}`로 `PUT /users/alice`를 부른다
 - **THEN** 400 `invalid_request`다(사용자 정의 역할은 전역 역할로 줄 수 없다)
+
+#### Scenario: 감사자 역할의 조건
+
+- **WHEN** 관리자가 `POST /users` 또는 `PUT /users/bob`에 `role=auditor`를 지정한다
+- **THEN** `audit-hardening`을 알리지 않은 노드가 있으면 409 `cluster_upgrading`이다
+- **AND** 모든 노드가 지원해도 같은 이름의 사용자 정의 역할이 있으면 409 `role_name_taken`이다
 
 ### Requirement: 역할 none은 모든 노드가 폴더 기능을 알 때만 준다
 
@@ -328,7 +334,7 @@ API는 요청자 자신의 계정을 지우는 `DELETE /users/{key}`를 409 `can
 
 ### Requirement: 사용자를 지우면 딸린 자격과 권한 자리도 지운다
 
-API는 `DELETE /users/{key}`로 사용자를 지우면 그 사용자의 API 토큰과 2단계 인증 요소를 함께 지우고, grant·그룹 구성원 자리·세션도 곧바로 지우되 그
+API는 `DELETE /users/{key}`로 사용자를 지우면 그 사용자의 API 토큰과 2단계 인증 요소를 함께 지우고, grant·그룹 구성원 자리·세션·화면 설정도 곧바로 지우되 그
 가운데 지우지 못한 것은 리더의 정리 작업에 맡기고 204로 답해야 한다(SHALL).
 
 #### Scenario: 토큰
@@ -360,6 +366,11 @@ API는 `DELETE /users/{key}`로 사용자를 지우면 그 사용자의 API 토�
 - **GIVEN** 2단계 인증을 등록한 `alice`를 지웠다
 - **WHEN** 관리자가 `alice`를 다시 만든다
 - **THEN** 새 사용자는 `id`가 다르고 앞선 `alice`의 토큰·2단계 인증·grant를 이어받지 않는다
+
+#### Scenario: 화면 설정 정리
+
+- **WHEN** 개인 화면 설정이 있던 `bob`을 삭제한다
+- **THEN** API는 `bob`의 id에 딸린 설정도 삭제하고 정리 실패만으로 204 응답을 바꾸지 않는다
 
 ### Requirement: 그사이 바뀐 사용자를 옛 값으로 덮지 않는다
 
@@ -548,6 +559,11 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
 - **WHEN** 사용자는 만들어졌지만 이어 보낸 `POST /grants`가 실패한다
 - **THEN** 만든 사용자는 남고 공간에 넣지 못한 까닭을 알린다
 
+#### Scenario: 전역 감사자 선택
+
+- **WHEN** 관리자가 새 사용자 역할 또는 다른 사용자의 역할을 고른다
+- **THEN** 두 목록에 모두 `auditor`가 있다
+
 ### Requirement: 웹에서 자기 비밀번호를 바꾸면 로그아웃한다
 
 웹 화면은 계정 메뉴에서 자기 비밀번호를 바꾸면 로그아웃하고 로그인 화면으로 보내야 한다(SHALL).
@@ -580,7 +596,7 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
 | 사용자 응답은 비밀번호 자료를 담지 않는다 | `crates/orbivisor-api/src/users.rs::UserView` `crates/orbivisor-api/src/users.rs::with_policy` `crates/orbivisor-api/src/users.rs::view` `crates/orbivisor-api/src/users.rs::list_users` `crates/orbivisor-api/src/two_factor.rs::enabled_users` `crates/orbivisor-types/src/two_factor.rs::has_factor` | `crates/orbivisor-api/tests/login_policy.rs::passwords_follow_the_policy_and_are_not_reused` `crates/orbivisor-api/tests/login_policy.rs::logins_are_recorded_for_the_user_alone` `crates/orbivisor-api/tests/login_policy.rs::failed_logins_lock_the_account_until_unlocked` | 시험 |
 | 로컬 사용자 이름은 리소스 이름 규칙을 따르고 바뀌지 않는다 | `crates/orbivisor-api/src/resources.rs::check_name` `crates/orbivisor-types/src/resource.rs::validate_name` `crates/orbivisor-api/src/users.rs::create_user` `crates/orbivisor-api/src/users.rs::UpdateUserRequest` | `crates/orbivisor-api/tests/auth.rs::weak_passwords_and_bad_names_are_rejected` | 시험 |
 | 이미 있는 이름으로는 만들지 못한다 | `crates/orbivisor-api/src/users.rs::create_user` `crates/orbivisor-api/src/error.rs::from` | — | 코드 |
-| 사용자는 전역 역할 하나를 갖는다 | `crates/orbivisor-types/src/auth.rs::Role` `crates/orbivisor-api/src/users.rs::CreateUserRequest` `crates/orbivisor-api/src/users.rs::UpdateUserRequest` | — | 코드 |
+| 사용자는 전역 역할 하나를 갖는다 | `crates/orbivisor-types/src/auth.rs::Role` `crates/orbivisor-api/src/users.rs::CreateUserRequest` `crates/orbivisor-api/src/users.rs::UpdateUserRequest` `crates/orbivisor-api/src/permissions.rs::check_auditor` `crates/orbivisor-api/src/users.rs::create_user` `crates/orbivisor-api/src/users.rs::update_user` | `crates/orbivisor-api/tests/permissions.rs::auditor_needs_every_node_to_know_the_feature` `crates/orbivisor-api/tests/permissions.rs::a_custom_role_named_auditor_blocks_the_builtin` | 시험 |
 | 역할 none은 모든 노드가 폴더 기능을 알 때만 준다 | `crates/orbivisor-api/src/users.rs::create_user` `crates/orbivisor-api/src/users.rs::update_user` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::FOLDERS` | `crates/orbivisor-api/tests/permissions.rs::folder_writes_wait_for_every_node` | 시험 |
 | 비밀번호는 정책을 지난 것만 해시로 저장한다 | `crates/orbivisor-api/src/users.rs::create_user` `crates/orbivisor-api/src/users.rs::update_user` `crates/orbivisor-api/src/login_policy.rs::check_new_password` `crates/orbivisor-api/src/auth.rs::hash_password` | `crates/orbivisor-api/tests/login_policy.rs::passwords_follow_the_policy_and_are_not_reused` | 시험 |
 | 관리 권한이 없으면 자기 계정만 고치고 남이 있는지 알 수 없다 | `crates/orbivisor-api/src/users.rs::update_user` `crates/orbivisor-api/src/resources.rs::lookup` | `crates/orbivisor-api/tests/auth.rs::viewers_cannot_probe_other_users` | 시험 |
@@ -594,7 +610,7 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
 | 외부 사용자는 비밀번호를 바꿀 수 없고 역할만 바꿀 수 있다 | `crates/orbivisor-api/src/users.rs::update_user` | `crates/orbivisor-api/tests/ldap_login.rs::the_password_of_an_external_user_cannot_be_changed` | 시험 |
 | 마지막 관리자는 역할을 내려놓을 수 없다 | `crates/orbivisor-api/src/users.rs::update_user` | `crates/orbivisor-api/tests/auth.rs::users_manage_their_own_tokens_and_deleted_users_lose_access` | 시험 |
 | 자기 계정은 지울 수 없다 | `crates/orbivisor-api/src/users.rs::delete_user` | `crates/orbivisor-api/tests/auth.rs::users_manage_their_own_tokens_and_deleted_users_lose_access` | 시험 |
-| 사용자를 지우면 딸린 자격과 권한 자리도 지운다 | `crates/orbivisor-api/src/users.rs::delete_user` `crates/orbivisor-api/src/permissions.rs::drop_orphans` `crates/orbivisor-api/src/permissions.rs::ORPHANS_PER_PASS` `crates/orbivisor-api/src/auth.rs::end_user_sessions` `crates/orbivisor-api/src/janitor.rs::GRANT_SWEEP_EVERY` `crates/orbivisor-api/src/janitor.rs::stale_sessions` | `crates/orbivisor-api/tests/auth.rs::users_manage_their_own_tokens_and_deleted_users_lose_access` `crates/orbivisor-api/tests/auth.rs::password_change_and_user_deletion_delete_their_sessions` `crates/orbivisor-api/tests/permissions.rs::deleting_users_folders_and_objects_drops_their_grants` | 시험 |
+| 사용자를 지우면 딸린 자격과 권한 자리도 지운다 | `crates/orbivisor-api/src/users.rs::delete_user` `crates/orbivisor-api/src/permissions.rs::drop_orphans` `crates/orbivisor-api/src/permissions.rs::ORPHANS_PER_PASS` `crates/orbivisor-api/src/auth.rs::end_user_sessions` `crates/orbivisor-api/src/janitor.rs::GRANT_SWEEP_EVERY` `crates/orbivisor-api/src/janitor.rs::stale_sessions` `crates/orbivisor-api/src/user_prefs.rs::delete_of` `crates/orbivisor-api/src/user_prefs.rs::drop_ownerless` | `crates/orbivisor-api/tests/auth.rs::users_manage_their_own_tokens_and_deleted_users_lose_access` `crates/orbivisor-api/tests/auth.rs::password_change_and_user_deletion_delete_their_sessions` `crates/orbivisor-api/tests/permissions.rs::deleting_users_folders_and_objects_drops_their_grants` | 시험 |
 | 그사이 바뀐 사용자를 옛 값으로 덮지 않는다 | `crates/orbivisor-api/src/users.rs::update_user` `crates/orbivisor-cluster/src/cluster.rs::update_spec` `crates/orbivisor-cluster/src/state_machine.rs::apply_command_keeping` `crates/orbivisor-api/src/error.rs::from` | — | 코드 |
 | CLI는 비밀번호를 명령줄 인자로 받지 않는다 | `crates/orbivisorctl/src/cli.rs::UserCmd` `crates/orbivisorctl/src/cli.rs::read_password` | — | 코드 |
 | CLI는 자기 비밀번호를 바꿀 때만 현재 비밀번호를 받는다 | `crates/orbivisorctl/src/cli.rs::run_cli` `crates/orbivisorctl/src/cli.rs::read_password` | — | 코드 |
@@ -604,12 +620,13 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
 | 웹 사용자 표는 사용자마다 역할과 영역과 2단계 인증 여부를 보인다 | `web/src/accounts/UsersPage.tsx::UsersPage` | `web/src/accounts/UsersPage.test.tsx` | 시험 |
 | 웹은 남의 계정을 대화상자에서 바꾸고 지우기는 확인을 받는다 | `web/src/accounts/UsersPage.tsx::RoleDialog` `web/src/accounts/UsersPage.tsx::ResetPasswordDialog` `web/src/accounts/UsersPage.tsx::UsersPage` `web/src/components/FormDialog.tsx::useFormSubmit` `web/src/components/ConfirmDialog.tsx::ConfirmDialog` | `web/src/accounts/UsersPage.test.tsx` | 시험 |
 | 웹은 남의 2단계 인증을 확인받고 초기화한다 | `web/src/accounts/UsersPage.tsx::UsersPage` `web/src/components/ConfirmDialog.tsx::ConfirmDialog` | `web/src/accounts/UsersPage.test.tsx` | 시험 |
-| 웹의 사용자 만들기는 권한 없는 역할과 비밀번호 바꾸기를 기본으로 한다 | `web/src/accounts/create/user.tsx::initialUser` `web/src/accounts/create/user.tsx::userRequest` `web/src/accounts/create/user.tsx::generatePassword` `web/src/accounts/create/user.tsx::QuickUser` | `web/src/accounts/UsersPage.test.tsx` | 시험 |
+| 웹의 사용자 만들기는 권한 없는 역할과 비밀번호 바꾸기를 기본으로 한다 | `web/src/accounts/create/user.tsx::initialUser` `web/src/accounts/create/user.tsx::userRequest` `web/src/accounts/create/user.tsx::generatePassword` `web/src/accounts/create/user.tsx::QuickUser` `web/src/accounts/create/user.tsx::ROLES` `web/src/accounts/UsersPage.tsx::ROLES` | `web/src/accounts/UsersPage.test.tsx` | 시험 |
 | 웹에서 자기 비밀번호를 바꾸면 로그아웃한다 | `web/src/accounts/ChangePasswordDialog.tsx::ChangePasswordDialog` `web/src/layout/UserMenu.tsx::UserMenu` | `web/src/accounts/ChangePasswordDialog.test.tsx` | 시험 |
 
 ## 확인 메모
 
 - **계보**:
+  - 계획 151은 감사자 역할을, 계획 161은 사용자 삭제 시 개인 화면 설정의 정리를 더했다.
   - 계획 5가 사용자 리소스와 `/users` API, CLI `user` 명령, 자기 비밀번호의 현재 비밀번호 확인을 만들었다.
   - 계획 9가 웹의 사용자 화면과 계정 메뉴의 비밀번호 바꾸기를 더했다.
   - 계획 13(설계 `docs/superpowers/specs/2026-10-28-api-security-design.md` 2~3절)이 현재 비밀번호 확인의 시도 제한과 세션 세대를 더했다.
@@ -625,7 +642,7 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
     시도 제한을 보지도 세지도 않는다 — 코드는 시도 제한과 현재 비밀번호 확인을 먼저 하고 새 비밀번호의 정책을 뒤에 본다. 현재 비밀번호가 틀리면 새 비밀번호가
     짧아도 403이고 실패로 센다. `crates/orbivisor-api/src/users.rs::update_user`의 주석이 재사용 여부로 현재 비밀번호를 알아내지 못하게 하려는 차례라고 밝힌다.
   - 웹의 지우기 확인 문구(`web/src/i18n/ko.json`의 `users.deleteDescription`) — 사용자와 그 사용자의 API 토큰이 지워진다 — 코드는 2단계 인증 요소·grant·그룹 구성원
-    자리·세션도 함께 지운다. 같은 이름으로 다시 만들어도 돌아오지 않는다. 앵커 — `crates/orbivisor-api/src/users.rs::delete_user`.
+    자리·세션·화면 설정도 함께 지운다. 같은 이름으로 다시 만들어도 돌아오지 않는다. 앵커 — `crates/orbivisor-api/src/users.rs::delete_user`.
 - **알려진 한계**(문서나 주석이 받아들인다고 밝힌 것):
   - 마지막 관리자는 역할을 내려놓을 수 없다: 관리자 수를 세는 일과 저장이 한 트랜잭션이 아니어서, 서로 다른 관리자의 역할을 내리는 두 요청이 겹치면 둘 다 200이고 관리자가
     남지 않을 수 있다. 계획 5의 "알고 받아들인 동작"(`docs/superpowers/plans/2026-10-21-plan5-api-opld-oplctl.md`)이 같은 까닭으로 받아들였다. 요청이 차례로 오면
@@ -639,6 +656,7 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
     가리는 `has_factor`만 단위 시험이 있다). `logins_are_recorded_for_the_user_alone`은 `GET /users/erin`의 본문도 보지만 사용자 하나를 읽는 경로는 없어서, 이 규칙의
     근거가 되는 것은 `GET /users`의 단언뿐이다.
   - 로컬 사용자 이름은 리소스 이름 규칙을 따르고 바뀌지 않는다: "외부 사용자 꼴 이름", "이름 바꾸기". 시험은 400만 보고 코드 `invalid_request`는 보지 않는다.
+  - 화면 설정 삭제 실패 시 정리 작업에 넘기는 것과 웹에서 감사자 선택은 코드로만 확인했다.
   - 역할 none은 모든 노드가 폴더 기능을 알 때만 준다: "섞인 판에서 바꾸기".
   - 비밀번호는 정책을 지난 것만 해시로 저장한다: 해시가 argon2id인 것, 거절한 뒤 사용자가 만들어지지 않은 것, "역할과 약한 비밀번호를 함께 보낸다".
   - 관리 권한이 없으면 자기 계정만 고치고 남이 있는지 알 수 없다: "id로 자기 계정을 고친다", "관리자가 없는 사용자를 고친다".
@@ -658,6 +676,7 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
   - 웹의 사용자 만들기는 권한 없는 역할과 비밀번호 바꾸기를 기본으로 한다: "공간에 넣기가 실패했다", 만든 비밀번호에 영문 `I`·`O`·`l`·`o`가 없는 것.
   - 웹에서 자기 비밀번호를 바꾸면 로그아웃한다: "새 비밀번호를 서버가 거절했다".
 - **다루지 않는 것**:
+  - 개인 화면 설정의 저장과 주인 없는 설정 정리 — `user-preferences`. 내장 감사자와 같은 이름의 사용자 정의 역할 — `permissions`.
   - 클러스터를 만들 때의 첫 관리자 `admin`과 그 비밀번호 — `cluster-membership`
   - 비밀번호의 길이·종류·재사용·사용 기간, 바꾸기를 요구받은 세션이 쓸 수 있는 경로, 계정 잠금과 풀기(`user unlock`, 웹의 잠김 표시와
     "잠금 풀기"), 비밀번호를 다시 정한 뒤에도 남는 잠금 — `login-policy`

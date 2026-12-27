@@ -1,6 +1,6 @@
 # audit-recording
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 34, 73, 77, 83, 84, 90 · 안내서 `docs/guide/access.md#감사-로그`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 34, 73, 77, 83, 84, 90, 151, 161 · 안내서 `docs/guide/access.md#감사-로그`
 
 ## Purpose
 
@@ -39,6 +39,11 @@ API는 라우트가 맞은 요청의 메서드가 `GET`·`HEAD`·`OPTIONS`가 �
 
 - **WHEN** 관리자가 아무것도 바꾸지 않는 `POST /simulate`를 부른다
 - **THEN** 다른 바꾸는 요청과 똑같이 `action`이 `POST /simulate`인 줄이 남는다
+
+#### Scenario: 쓰기 실패로 차단한 요청
+
+- **WHEN** `block`인 노드가 `POST /vms`를 503 `audit_unavailable`로 거절한다
+- **THEN** 503 항목은 쌓지 않고 `audit.recovered`의 `refused_requests`에 센다
 
 ### Requirement: 맞는 라우트가 없는 요청은 남지 않는다
 
@@ -128,9 +133,9 @@ API는 VM 로그 읽기를 `vm.logs.read`, 노드 로그 읽기를 `node.logs.re
 - **WHEN** 지난 링크로 `GET /vm-exports/{key}/download/{token}`을 불러 410을 받는다
 - **THEN** 흐름이 시작되지 않았으므로 감사 줄이 남지 않는다
 
-### Requirement: 잦은 확인과 업로드 조각은 결과와 상관없이 남지 않는다
+### Requirement: 잦은 확인과 업로드 조각과 화면 설정은 감사에서 뺀다
 
-API는 `POST /vm-checks`, `POST /vm-batch-checks`, `PUT /uploads/{id}`를 성공·거절·실패를 가리지 않고 감사에 적지 않아야 한다(SHALL).
+API는 `POST /vm-checks`, `POST /vm-batch-checks`, `PUT /uploads/{id}`, `PATCH /auth/preferences`를 성공·거절·실패를 가리지 않고 감사에 적지 않아야 한다(SHALL).
 
 #### Scenario: 성공한 확인과 조각
 
@@ -146,6 +151,11 @@ API는 `POST /vm-checks`, `POST /vm-batch-checks`, `PUT /uploads/{id}`를 성공
 
 - **WHEN** 관리자가 `POST /remotes/dr/api/vm-checks`로 원격 `dr`의 확인을 중계로 부른다
 - **THEN** 이 클러스터에는 `action`이 `POST /remotes/{key}/api/{*path}`인 줄이 남고, 원격 클러스터에는 남지 않는다
+
+#### Scenario: 개인 화면 설정 저장
+
+- **WHEN** 로그인한 사용자가 `PATCH /auth/preferences`로 화면 설정을 저장한다
+- **THEN** `GET /audit`에서 로그인 줄은 보이지만 설정 저장 줄은 없다
 
 ### Requirement: 처리기가 조용히 넘기는 요청은 처리기에 닿은 뒤에만 빠진다
 
@@ -428,18 +438,23 @@ API는 폴더 쓰기, 폴더로 옮기기, 폴더에 준 권한의 주기와 빼
 - **WHEN** 관리자가 폴더가 아니라 VM을 대상으로 `POST /grants`를 부른다
 - **THEN** 그 VM이 폴더에 들어 있어도 `folders` 칸이 없다
 
-### Requirement: 긴 값은 512바이트에서 자른다
+### Requirement: 메서드는 32바이트에서 나머지 긴 값은 512바이트에서 자른다
 
-노드는 감사 줄의 `path`, `target.key`, `detail`, `user`가 512바이트를 넘으면 글자 경계에서 512바이트 이하로 자르고 끝에 `…`를 붙여야 한다(SHALL).
+노드는 감사 줄의 `path`, `target.key`, `detail`, `user`, `action`이 512바이트를 넘거나 `method`가 32바이트를 넘으면 해당 한도 안의 글자 경계에서 자르고 끝에 `…`를 붙여야 한다(SHALL).
 
 #### Scenario: 긴 경로와 한글 설명
 
 - **WHEN** 60 KiB인 경로와 3바이트 글자 300자인 설명이 온다
 - **THEN** 경로는 앞 512바이트 뒤에 `…`가 붙고, 설명은 앞 170자(510바이트) 뒤에 `…`가 붙는다
 
+#### Scenario: 긴 메서드
+
+- **WHEN** ASCII 문자 400,000개로 된 `method`로 `action`을 만든다
+- **THEN** `method`는 앞 32자, `action`은 앞 512자 뒤에 각각 `…`가 붙는다
+
 ### Requirement: 사용자를 모르는 요청은 주소마다 1분에 60줄까지 남는다
 
-노드는 `user`가 없는 줄을 IPv4 주소나 IPv6 `/64` 네트워크마다, 주소가 없는 줄은 모두 한 묶음으로 세어 첫 줄부터 1분에 60개까지만 적고, 넘친 수를 그 1분이 지난 뒤나
+노드는 기록 대기열로 보내기 전에 `AuditLog::record`에 들어온 `user`가 없는 줄을 IPv4 주소나 IPv6 `/64` 네트워크마다, 주소가 없는 줄은 모두 한 묶음으로 세어 첫 줄부터 1분에 60개까지만 적고, 넘친 수를 그 1분이 지난 뒤나
 멈출 때 `audit.suppressed` 한 줄로 적어야 한다(SHALL).
 
 #### Scenario: 한 주소에서 로그인 실패가 몰린다
@@ -466,28 +481,28 @@ API는 폴더 쓰기, 폴더로 옮기기, 폴더에 준 권한의 주기와 빼
 
 #### Scenario: 노드가 스스로 남기는 줄
 
-- **WHEN** 한 노드가 사용자도 주소도 없는 줄을 1분 안에 61개 남긴다
+- **WHEN** 한 노드가 `AuditLog::record`로 사용자도 주소도 없는 줄을 1분 안에 61개 남긴다
 - **THEN** 60줄만 남고 1분이 지난 뒤 `ip`가 빈 `audit.suppressed` 줄이 1개가 넘쳤다고 적는다
 - **AND** 사용자를 채운 줄(여러 VM 만들기, 선언형 적용, 도우미)은 세지 않는다
 
 ### Requirement: 요청은 감사 쓰기를 기다리지 않는다
 
-노드는 감사 줄을 10,000개까지 담는 대기열로 넘겨 요청이 디스크를 기다리지 않게 하고, 대기열이 차서 버린 줄이 있으면 다음에 쓰는 줄 앞에 버린 수를 `audit.dropped`로 적어야 한다(SHALL).
+노드는 감사 줄을 10,000개까지 담는 대기열로 넘겨 요청이 디스크를 기다리지 않게 하고, 대기열이 차서 버린 줄이 있으면 넘침이 풀린 뒤 버린 수를 `audit.dropped`로 적어야 한다(SHALL).
 
 #### Scenario: 대기열이 찬다
 
 - **WHEN** 쓰기가 밀려 대기열이 찬 동안 줄 3개가 더 온다
 - **THEN** 셋은 버려지고 요청은 그대로 끝난다
-- **AND** 다음 줄 앞에 `action`이 `audit.dropped`, `status`가 0, `detail`이 `3 entries dropped`인 줄이 남는다
+- **AND** 복구 표시 뒤에 `action`이 `audit.dropped`, `status`가 0, `detail`이 `3 entries dropped`인 줄이 남는다
 
-### Requirement: 잃은 줄은 대기열에 넘기지 못한 것만 센다
+### Requirement: 전송 대기열과 밀린 항목 한도를 넘어 버린 줄을 센다
 
-노드는 대기열이 찼거나 쓰는 쪽이 끝나 넘기지 못한 줄만 `audit.dropped`의 수로 세고, 넘긴 뒤에 파일에 쓰지 못한 줄은 세지 않아야 한다(SHALL).
+노드는 전송 대기열이 찼거나 쓰는 쪽이 끝나 넘기지 못한 줄과 밀린 항목 한도를 넘어 버린 줄을 `audit.dropped`의 수로 세고 재시도할 줄은 빼야 한다(SHALL).
 
 #### Scenario: 디스크가 차서 쓰지 못했다
 
 - **WHEN** 디스크가 차 있는 동안 줄 5개를 파일에 쓰지 못하고, 자리가 난 뒤 줄 하나를 쓴다
-- **THEN** 앞의 5개는 데몬 로그에 `cannot write the audit log: …` 경고만 남고, 다시 쓴 줄 앞에 `audit.dropped`가 없다
+- **THEN** 한도 안에서 기다린 5개는 복구 후 기록되며 그 실패만으로 `audit.dropped`가 생기지 않는다
 
 #### Scenario: 버린 수를 적은 뒤
 
@@ -514,7 +529,7 @@ API는 폴더 쓰기, 폴더로 옮기기, 폴더에 준 권한의 주기와 빼
 
 노드는 요청 없이 스스로 한 일 가운데 본딩과 GPU 구성의 바뀜, 넘겨받기·되살림·클러스터 업그레이드의 끝, 기준 CPU의 바뀜, 자동 옮기기, 노드의 대기·깨우기와 PDU 콘센트, 네트워크 영역과
 SDN의 자동 구성, 옛 주소 허용의 끝, 계정 잠금, 토큰의 재사용과 원격 토큰의 교체, 종류 폴더 바꾸기, 겹친 경보 규칙 지우기, 인증서 받기, 볼륨 데이터 지우기, 클러스터 사이 옮기기와 VMware
-이전의 결과, 해시 사슬의 시작과 깨짐만 감사에 적어야 한다(SHALL).
+이전의 결과, 해시 사슬의 시작과 깨짐, 서명 키·보존 기간·삭제·시계 변화·쓰기 복구를 감사에 적어야 한다(SHALL).
 
 #### Scenario: 노드와 클러스터의 일
 
@@ -537,6 +552,11 @@ SDN의 자동 구성, 옛 주소 허용의 끝, 계정 잠금, 토큰의 재사�
 
 - **WHEN** API를 끈 노드가 볼륨 데이터 지우기나 클러스터 사이 옮기기의 Task를 맡는다
 - **THEN** `volume.wiped`나 `vm.fleet_move.out` 같은 줄이 남지 않는다
+
+#### Scenario: 감사 로그 자체의 상태 변화
+
+- **WHEN** 서명 키 알림, 보존 일수 변경, 만료 삭제, 하루를 넘긴 시계 변화, 쓰기 복구가 일어난다
+- **THEN** 차례로 `audit.signing-key`, `audit.retention`, `audit.expired`, `audit.clock-jumped`, `audit.recovered`를 적는다
 
 ### Requirement: 사용자가 시킨 일의 줄은 그 사용자를 채운다
 
@@ -572,11 +592,11 @@ API는 감사 줄의 `id`를 그 요청이 남긴 설정 이력 줄의 `request`
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 바꾸는 요청은 결과와 상관없이 한 줄로 남는다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/lib.rs::router` | `crates/orbivisor-api/tests/audit.rs::a_changing_request_is_recorded_with_who_and_what` `crates/orbivisor-api/tests/audit.rs::denied_and_unauthenticated_requests_are_recorded` `crates/orbivisor-api/tests/audit.rs::a_subscription_key_is_recorded_by_its_id` | 시험 |
+| 바꾸는 요청은 결과와 상관없이 한 줄로 남는다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/lib.rs::router` `crates/orbivisor-api/src/authz_routes.rs::refuse_unaudited` | `crates/orbivisor-api/tests/audit.rs::a_changing_request_is_recorded_with_who_and_what` `crates/orbivisor-api/tests/audit.rs::denied_and_unauthenticated_requests_are_recorded` `crates/orbivisor-api/tests/audit.rs::a_subscription_key_is_recorded_by_its_id` `crates/orbivisor-api/tests/audit.rs::block_refuses_audited_requests_until_the_log_is_written_again` | 시험 |
 | 맞는 라우트가 없는 요청은 남지 않는다 | `crates/orbivisor-api/src/lib.rs::router` `crates/orbivisor-api/src/authz_routes.rs::layer` | — | 코드 |
 | 읽기는 정한 넷만 남는다 | `crates/orbivisor-api/src/audit.rs::layer` | `crates/orbivisor-api/tests/audit.rs::reads_are_not_recorded_but_opening_a_console_is` `crates/orbivisor-api/tests/oidc_login.rs::callbacks_are_audited` `crates/orbivisor-api/tests/inventory.rs::delegates_find_principals_by_name` `crates/orbivisor-api/tests/state_backup.rs::audit_on_set_run_download` | 시험 |
 | 로그와 내려받기의 읽기는 처리기가 따로 남긴다 | `crates/orbivisor-api/src/audit.rs::record_action` `crates/orbivisor-api/src/audit.rs::record_stream` `crates/orbivisor-api/src/vm_logs.rs::get_vm_logs` `crates/orbivisor-api/src/vm_logs.rs::first_read` `crates/orbivisor-api/src/node_logs.rs::get_node_logs` `crates/orbivisor-api/src/vm_exports.rs::DownloadAudit` `crates/orbivisor-api/src/audit.rs::via_assistant` | `crates/orbivisor-api/tests/vm_logs.rs::needs_vm_console_and_is_audited_without_the_text` `crates/orbivisor-api/tests/node_logs.rs::admins_read_masked_node_logs` `crates/orbivisor-api/tests/diagnose.rs::a_failed_start_is_diagnosed_as_wont_start` `crates/orbivisor-api/tests/vm_exports.rs::exports_a_stopped_vm_and_streams_an_ova_that_imports_back` `crates/orbivisor-api/tests/usage.rs::export_is_deterministic_and_audited` `crates/orbivisor-api/tests/remotes.rs::the_proxy_relays_the_console` `crates/orbivisor-api/tests/ai_diagnose_tools.rs::admins_read_masked_logs_and_diagnoses_through_the_tools` | 시험 |
-| 잦은 확인과 업로드 조각은 결과와 상관없이 남지 않는다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/audit.rs::QUIET_CHECK` `crates/orbivisor-api/src/audit.rs::QUIET_BATCH_CHECK` `crates/orbivisor-api/src/audit.rs::QUIET_CHUNK` | `crates/orbivisor-api/tests/vm_checks.rs::checks_are_not_audited` `crates/orbivisor-api/tests/vm_batches.rs::a_batch_creates_volumes_and_vms_without_plain_passwords` `crates/orbivisor-api/tests/uploads.rs::uploads_keep_the_fingerprint_and_audit_only_open_complete_discard` | 시험 |
+| 잦은 확인과 업로드 조각과 화면 설정은 감사에서 뺀다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/audit.rs::QUIET_CHECK` `crates/orbivisor-api/src/audit.rs::QUIET_BATCH_CHECK` `crates/orbivisor-api/src/audit.rs::QUIET_CHUNK` `crates/orbivisor-api/src/audit.rs::quiet_route` | `crates/orbivisor-api/tests/vm_checks.rs::checks_are_not_audited` `crates/orbivisor-api/tests/vm_batches.rs::a_batch_creates_volumes_and_vms_without_plain_passwords` `crates/orbivisor-api/tests/uploads.rs::uploads_keep_the_fingerprint_and_audit_only_open_complete_discard` `crates/orbivisor-api/tests/user_prefs.rs::preferences_are_not_audited` | 시험 |
 | 처리기가 조용히 넘기는 요청은 처리기에 닿은 뒤에만 빠진다 | `crates/orbivisor-api/src/audit.rs::AuditNote` `crates/orbivisor-api/src/vms.rs::vm_action` `crates/orbivisor-api/src/vms.rs::migrate_vm` `crates/orbivisor-api/src/backup_api.rs::data_write` `crates/orbivisor-api/src/fleet_incoming.rs::renew_incoming` `crates/orbivisor-api/src/backup_api.rs::data_keepalive` `crates/orbivisor-api/src/fleet_incoming.rs::abort_incoming` | `crates/orbivisor-api/tests/ai_proposals.rs::the_two_dry_runs_check_without_writing` | 시험 |
 | 동작과 대상은 경로에서 정한다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/audit.rs::target` `crates/orbivisor-api/src/audit.rs::api_path` | `crates/orbivisor-api/tests/audit.rs::a_changing_request_is_recorded_with_who_and_what` `crates/orbivisor-api/src/audit.rs::target_is_the_first_segment_and_the_first_parameter` | 시험 |
 | 주체는 인증된 사용자이고 인증 방식은 시도한 대로 적는다 | `crates/orbivisor-api/src/audit.rs::note_auth` `crates/orbivisor-api/src/audit.rs::AuditSlot` `crates/orbivisor-api/src/auth.rs::Principal` `crates/orbivisor-api/src/users.rs::login` `crates/orbivisor-api/src/auth.rs::PendingPrincipal` | `crates/orbivisor-api/tests/audit.rs::denied_and_unauthenticated_requests_are_recorded` `crates/orbivisor-api/tests/audit.rs::session_requests_and_logout_name_the_user` | 시험 |
@@ -587,12 +607,12 @@ API는 감사 줄의 `id`를 그 요청이 남긴 설정 이력 줄의 `request`
 | 상태만으로 알 수 없는 결과는 따로 적는다 | `crates/orbivisor-api/src/audit.rs::AuditNote` `crates/orbivisor-types/src/audit.rs::AuditOutcome` `crates/orbivisor-api/src/oidc_login.rs::failure` | `crates/orbivisor-api/tests/audit.rs::a_dry_run_and_a_started_task_are_told_apart` `crates/orbivisor-api/tests/oidc_login.rs::callbacks_are_audited` | 시험 |
 | 요청이 만든 첫 Task의 id를 적는다 | `crates/orbivisor-api/src/audit.rs::note_task` `crates/orbivisor-api/src/audit.rs::layer` | `crates/orbivisor-api/tests/audit.rs::a_dry_run_and_a_started_task_are_told_apart` | 시험 |
 | 다룬 폴더의 id를 적는다 | `crates/orbivisor-api/src/audit.rs::AuditNote` `crates/orbivisor-api/src/folders.rs::move_members` `crates/orbivisor-api/src/permissions.rs::target_folder` `crates/orbivisor-types/src/audit.rs::AuditEntry` | `crates/orbivisor-api/tests/previews.rs::audit_filters_by_folder` | 시험 |
-| 긴 값은 512바이트에서 자른다 | `crates/orbivisor-api/src/audit.rs::truncate_fields` `crates/orbivisor-api/src/audit.rs::MAX_FIELD_BYTES` | `crates/orbivisor-api/src/audit.rs::long_fields_are_cut_at_512_bytes` | 시험 |
+| 메서드는 32바이트에서 나머지 긴 값은 512바이트에서 자른다 | `crates/orbivisor-api/src/audit.rs::truncate_fields` `crates/orbivisor-api/src/audit.rs::MAX_FIELD_BYTES` `crates/orbivisor-api/src/audit.rs::MAX_METHOD_BYTES` | `crates/orbivisor-api/src/audit.rs::long_fields_are_cut_at_512_bytes` | 시험 |
 | 사용자를 모르는 요청은 주소마다 1분에 60줄까지 남는다 | `crates/orbivisor-api/src/audit.rs::Unauthenticated` `crates/orbivisor-api/src/audit.rs::unauthenticated_key` `crates/orbivisor-api/src/audit.rs::suppressed_entry` | `crates/orbivisor-api/src/audit.rs::unauthenticated_entries_are_limited_per_ip_and_window` `crates/orbivisor-api/src/audit.rs::an_ended_window_is_written_without_new_requests` `crates/orbivisor-api/src/audit.rs::ipv6_is_limited_per_slash_64` `crates/orbivisor-api/src/audit.rs::the_oldest_window_goes_when_too_many_ips_are_counted` | 시험 |
 | 요청은 감사 쓰기를 기다리지 않는다 | `crates/orbivisor-api/src/audit.rs::Inner` `crates/orbivisor-api/src/audit.rs::write_dropped` `crates/orbivisor-api/src/audit.rs::CHANNEL_CAPACITY` | `crates/orbivisor-api/src/audit.rs::an_overflow_is_recorded_as_audit_dropped` | 시험 |
-| 잃은 줄은 대기열에 넘기지 못한 것만 센다 | `crates/orbivisor-api/src/audit.rs::Inner` `crates/orbivisor-api/src/audit.rs::write_dropped` `crates/orbivisor-api/src/audit.rs::Writer` | — | 코드 |
+| 전송 대기열과 밀린 항목 한도를 넘어 버린 줄을 센다 | `crates/orbivisor-api/src/audit.rs::Inner` `crates/orbivisor-api/src/audit.rs::write_dropped` `crates/orbivisor-api/src/audit.rs::Writer` `crates/orbivisor-api/src/audit.rs::run` `crates/orbivisor-api/src/audit.rs::settle` | `crates/orbivisor-api/src/audit.rs::recovery_is_recorded_with_reason_and_counts` | 시험 |
 | 노드가 스스로 한 일은 이름 붙인 동작으로 적는다 | `crates/orbivisor-api/src/audit.rs::system_entry` `crates/orbivisor-api/src/tasks.rs::audit_wipe` | `crates/orbivisor-api/src/audit.rs::system_entries_have_a_target_and_detail_but_no_request` | 시험 |
-| 노드가 스스로 한 일은 정한 것만 남는다 | `crates/orbivisor-api/src/audit.rs::system_entry` `crates/orbivisor-api/src/login_policy.rs` `crates/orbivisor-api/src/balancer.rs::start_moves` `crates/orbivisor-api/src/node_power.rs` `crates/orbivisor-api/src/zone_keeper.rs` `crates/orbivisor-api/src/spaces.rs` `crates/orbivisor-api/src/tasks.rs::audit_wipe` `crates/orbivisor-api/src/tasks/fleet_move.rs::audit` `crates/orbivisord/src/checks.rs` | `crates/orbivisor-api/tests/login_policy.rs::failed_logins_lock_the_account_until_unlocked` `crates/orbivisor-api/tests/token_policy.rs::reuse_after_the_grace_revokes_the_family` `crates/orbivisor-api/tests/volume_wipe.rs::deleting_a_volume_wipes_it_by_the_pool_policy` `crates/orbivisor-api/tests/cpu_models.rs::a_weaker_node_lowers_the_auto_baseline_and_running_vms_avoid_it` `crates/orbivisor-api/tests/restore_hold.rs::audits_restore_once` | 시험 |
+| 노드가 스스로 한 일은 정한 것만 남는다 | `crates/orbivisor-api/src/audit.rs::system_entry` `crates/orbivisor-api/src/login_policy.rs` `crates/orbivisor-api/src/balancer.rs::start_moves` `crates/orbivisor-api/src/node_power.rs` `crates/orbivisor-api/src/zone_keeper.rs` `crates/orbivisor-api/src/spaces.rs` `crates/orbivisor-api/src/tasks.rs::audit_wipe` `crates/orbivisor-api/src/tasks/fleet_move.rs::audit` `crates/orbivisord/src/checks.rs` `crates/orbivisor-api/src/audit.rs::Writer::write_own` `crates/orbivisor-api/src/audit.rs::Writer::expire` `crates/orbivisor-api/src/audit.rs::settle` | `crates/orbivisor-api/tests/login_policy.rs::failed_logins_lock_the_account_until_unlocked` `crates/orbivisor-api/tests/token_policy.rs::reuse_after_the_grace_revokes_the_family` `crates/orbivisor-api/tests/volume_wipe.rs::deleting_a_volume_wipes_it_by_the_pool_policy` `crates/orbivisor-api/tests/cpu_models.rs::a_weaker_node_lowers_the_auto_baseline_and_running_vms_avoid_it` `crates/orbivisor-api/tests/restore_hold.rs::audits_restore_once` `crates/orbivisor-api/src/audit.rs::expires_only_files_older_than_the_days` `crates/orbivisor-api/src/audit.rs::recovery_is_recorded_with_reason_and_counts` | 시험 |
 | 사용자가 시킨 일의 줄은 그 사용자를 채운다 | `crates/orbivisor-api/src/vm_batches.rs::record` `crates/orbivisor-api/src/declarative/apply.rs::record` `crates/orbivisor-api/src/audit.rs::as_principal` `crates/orbivisor-api/src/ai/service.rs::audit` | `crates/orbivisor-api/tests/vm_batches.rs::a_batch_creates_volumes_and_vms_without_plain_passwords` `crates/orbivisor-api/tests/ai_chat.rs::a_question_runs_tools_and_answers_with_evidence` | 시험 |
 | 감사 줄은 같은 요청의 설정 이력과 id로 이어진다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/audit.rs::change_meta` | `crates/orbivisor-api/tests/config_history.rs::api_writes_carry_actor_client_reason_and_audit_id` | 시험 |
 
@@ -601,17 +621,17 @@ API는 감사 줄의 `id`를 그 요청이 남긴 설정 이력 줄의 `request`
 - **계보**: 설계 `docs/superpowers/specs/2026-11-06-enterprise-design.md` 2장과 계획 34가 미들웨어 하나로 모든 바꾸는 요청을 적는 방식, 한 줄의 칸, 콘솔 열기, 대기열과
   `audit.dropped`, 사용자를 모르는 줄의 상한을 정했다. 계획 73이 감사 줄의 id를 설정 이력과 이었고, 계획 77이 `outcome`과 `task`를 더하고 업로드 조각을 뺐다. 계획 83이
   `folders`와 주체 찾기의 기록을, 계획 84가 VM 동작·이동 미리 보기를 적지 않는 것과 도우미 표시를, 계획 90이 `on-behalf-of`와 `remote.console`을 더했다. 설계 2.1의 `action`(`vm.start`)과 `target.kind`(`vm`)는 같은 설계 2.6절이 지금 꼴로 바로잡았다. 해시 사슬의 칸(`seq`·`prev`·`hash`)은
-  계획 127의 것이다.
+  계획 127의 것이다. 계획 151이 쓰기 실패·긴 메서드 처리와 서명·보존을 더했고 계획 161은 개인 화면 설정을 기록에서 뺐다.
 - **문서와 코드의 차이**:
   - `docs/guide/access.md` 감사 로그 — 콘솔 열기와 OIDC 콜백 말고 다른 `GET`은 적지 않는다 — `GET /principals`와 상태 백업 파일 내려받기도 적고, 로그 읽기·원격 콘솔·내보내기와 파일
     복원 내려받기·사용량 내보내기는 처리기가 따로 적는다.
-  - 같은 절 — 바꾸는 API 요청(`POST`·`PUT`·`PATCH`·`DELETE`)을 적는다 — `POST /vm-checks`, `POST /vm-batch-checks`, `PUT /uploads/{id}`와 처리기가 조용히 넘기는 요청이 빠진다는 말이 없다(앞의 셋은 `docs/guide/vms.md`에 저마다 있다).
+  - 같은 절 — 바꾸는 API 요청(`POST`·`PUT`·`PATCH`·`DELETE`)을 적는다 — `POST /vm-checks`, `POST /vm-batch-checks`, `PUT /uploads/{id}`, `PATCH /auth/preferences`와 처리기가 조용히 넘기는 요청이 빠진다는 말이 없다(앞의 셋은 `docs/guide/vms.md`에 저마다 있다).
   - 같은 절 — 맞는 라우트가 없는 요청은 적지 않는다 — 경로는 있고 메서드만 없는 요청은 403으로 사용자 없이 남는다.
   - 같은 절의 항목 — 계획 77-7부터 더 있을 수 있는 칸은 `outcome`과 `task` 둘이다 — `folders`도 있다.
   - 같은 절 — `dry_run`은 `POST /apply`, 되돌리기, SDN 잠금, 네트워크 옮기기의 미리 보기다 — GPU 풀 만들기·바꾸기, 권한 주기, 폴더로 옮기기, SDN 자동 설정도 있다.
   - 같은 절 — IP마다의 상한은 인증 없는 항목(인증 실패·로그인 실패·익명)에 걸린다 — 노드가 스스로 적는 줄에도 걸린다(남은 의문).
   - 같은 절의 "한계" — 리버스 프록시 뒤에서는 `ip`가 프록시 주소다 — `[api] trusted_proxies`에 적은 프록시 뒤에서는 `X-Forwarded-For`의 클라이언트 주소다(`docs/guide/cluster.md`는 맞다).
-  - 같은 "한계" — 각 문자열 필드는 512바이트까지만 적는다 — `path`·`target.key`·`detail`·`user`만 자른다("항목"은 맞다).
+  - 같은 "한계" — 각 문자열 필드는 512바이트까지만 적는다 — `path`·`target.key`·`detail`·`user`·`action`은 512바이트, `method`는 32바이트에서 자른다("항목"은 맞다).
   - 같은 절의 첫 문단 — API 요청과 로그인·로그아웃·콘솔·콜백을 적는다 — 노드가 스스로 적는 줄, 여러 VM 만들기와 선언형 적용의 Task가 적는 줄, 도우미가 요청 밖에서 적는 줄도 있다.
   - 같은 절의 "항목" — 비밀번호·키·토큰은 어디에도 넣지 않는다 — 정해진 칸의 값만 그렇다. 잘못 넣은 값과 바깥 시스템의 오류 글은 남을 수 있다(남은 의문). 이름 칸에 대해서는 같은 절의 "한계"가 인정한다.
   - 같은 "항목" — `user`는 인증 전이거나 실패하면 `null`이다 — 둘째 단계를 틀린 401에는 비밀번호가 맞은 그 사용자가 있다.
@@ -622,7 +642,7 @@ API는 감사 줄의 `id`를 그 요청이 남긴 설정 이력 줄의 `request`
   - 바꾸는 요청은 결과와 상관없이 한 줄로 남는다: "따로 정하지 않은 미리 보기"는 도우미가 부른 `POST /simulate`로만 시험한다.
   - 읽기는 정한 넷만 남는다: "거절된 읽기". 주체 찾기와 상태 백업 내려받기의 실패가 남는 것.
   - 로그와 내려받기의 읽기는 처리기가 따로 남긴다: 5분, 끊긴 내려받기, `path`의 `-`(시험의 단언은 토큰 자리를 직접 보지 않는다), "권한이 없어 읽지 못했다". "읽지 못했다", "기한이 지난 링크로 내려받는다". 5분은 단위 시험 `crates/orbivisor-api/src/vm_logs.rs`가 기억하는 쪽만 본다.
-  - 잦은 확인과 업로드 조각은 결과와 상관없이 남지 않는다: "거절된 확인". "원격 클러스터로 중계한 확인".
+  - 잦은 확인과 업로드 조각과 화면 설정은 감사에서 뺀다: "거절된 확인". "원격 클러스터로 중계한 확인".
   - 처리기가 조용히 넘기는 요청은 처리기에 닿은 뒤에만 빠진다: 스냅샷, 클러스터 사이 옮기기, 예약 연장, 백업 데이터 블록. 시험은 VM 동작과 이동만 본다. "이미 없는 예약을 취소한다".
   - 동작과 대상은 경로에서 정한다: "이름에 다른 글자가 있다".
   - 주체는 인증된 사용자이고 인증 방식은 시도한 대로 적는다: "끝난 세션". "누구 것인지 알지만 받지 않은 자격 증명", "둘째 단계가 남은 로그인", "세션 표로 부르는 공개 백업 API".
@@ -635,12 +655,14 @@ API는 감사 줄의 `id`를 그 요청이 남긴 설정 이력 줄의 `request`
   - 노드가 스스로 한 일은 정한 것만 남는다: "API를 끈 노드의 Task", 앵커의 시험이 보는 다섯 밖의 동작 이름, 목록 밖의 일이 남지 않는 것.
   - 다룬 폴더의 id를 적는다: `folders` 칸을 직접 보지 않고 거른 결과로만 본다. "루트에서 다룬다", 클러스터 사이 옮기기. "거절되거나 바뀐 것이 없다", "VM에 권한을 준다", 권한 주기와 빼기의 폴더.
   - 사용자를 모르는 요청은 주소마다 1분에 60줄까지 남는다: 멈출 때 적는 것은 상한 시험의 다른 주소로 본다. "노드가 스스로 남기는 줄".
+  - 전송 대기열과 밀린 항목 한도를 넘어 버린 줄을 센다: 디스크가 찬 경우의 대기 수 5개와 버린 수 초기화 뒤의 추가 줄은 코드로 확인했다.
   - 요청은 감사 쓰기를 기다리지 않는다: 용량 10,000(시험은 2로 줄여 본다).
   - 노드가 스스로 한 일은 이름 붙인 동작으로 적는다: "Task가 한 일"의 `task` 칸(`volume.wiped`가 남는 것만 `crates/orbivisor-api/tests/volume_wipe.rs`가 본다).
   - 사용자가 시킨 일의 줄은 그 사용자를 채운다: "선언형 적용", 대마다의 `POST /vms` 줄이 없는 것.
 - **다루지 않는 것**:
   - 가진 계약 항목은 없다. 기록하기는 모든 요청에 걸리는 공통 처리라 API·명령·설정이 따로 없다.
-  - 파일·회전·동기화·journald와 `[audit]` 설정, 쓰지 못했을 때, `GET /audit`과 폴더로 거르기, CLI와 웹 — `audit-log`. 해시 사슬의 칸과 확인, `audit.chain-started`·`audit.chain-broken` — `audit-chain`.
+  - 쓰기 실패 중 거절과 재시도, 기간 보존 — `audit-policy`. 화면 설정의 저장 — `user-preferences`.
+  - 파일·회전·동기화·journald와 `[audit]` 설정, `GET /audit`과 폴더로 거르기, CLI와 웹 — `audit-log`. 해시 사슬의 칸과 확인, `audit.chain-started`·`audit.chain-broken` — `audit-chain`.
   - 콘솔 열기의 기록 — `vm-console`, 업로드의 열기·끝내기·버리기와 URL 가리기 — `volume-import`, 상태 백업의 `detail` — `state-backup`, 로그인·로그아웃의 `detail` — `login-sessions`,
     OIDC 콜백의 `detail` — `oidc-sso`, `X-Orbivisor-On-Behalf-Of`를 붙이는 쪽과 `remote.console` — `remote-proxy`, `PATCH /settings`의 `detail` — `cluster-settings`.
   - 만들기 전 확인 — `vm-create-check`, 묶음의 미리 보기와 대마다의 줄 — `vm-batch`, VM 동작의 미리 보기 — `vm-power`, 스냅샷의 미리 보기 — `vm-snapshots`, 이동의 `detail` — `live-migration`,
@@ -658,9 +680,6 @@ API는 감사 줄의 `id`를 그 요청이 남긴 설정 이력 줄의 `request`
   - 결함 의심: 답하기 전에 연결이 끊긴 바꾸는 요청은 줄이 남지 않을 수 있다. 지금 동작 — 줄은 처리기가 답을 돌려준 뒤에 만들고, 도중에 버려진 요청을 적는 장치가 없다. 의심하는 까닭 —
     내려받기는 끊겨도 적도록 따로 만들었고, 설계는 미들웨어가 바꾸는 요청을 빠짐없이 적는다고 한다. 연결이 끊기면 서버 라이브러리가 처리기를 버린다는 것은 대장 `Q-156`과 같은 전제다.
     앵커 — `crates/orbivisor-api/src/audit.rs::layer`, `crates/orbivisor-api/src/vm_exports.rs::DownloadAudit`.
-  - 결함 의심: 감사 줄 하나의 크기에 상한이 없다. 지금 동작 — `method`와 `action`은 자르지 않아 긴 메서드 이름이 두 칸에 그대로 남고, 경로가 맞으면 인증 전에 거절된 요청도 그렇다. 의심하는 까닭 —
-    손님이 정하는 다른 칸은 512바이트로 자르고, 저장소에서 요청 머리의 한도를 정하는 코드를 찾지 못했다. 크기로 미는 파일이 빨리 돌아 옛 기록이 일찍 지워질 수 있다. 라이브러리의 한도는
-    확인하지 않았다. 앵커 — `crates/orbivisor-api/src/audit.rs::truncate_fields`, `crates/orbivisor-api/src/authz_routes.rs::layer`.
   - 결함 의심: 바깥 시스템이 돌려준 오류 글을 거르지 않고 감사에 싣는다. 지금 동작 — `ai.provider_error`, `ai.mcp_error`, `remote.token_rotation_failed`, `vmware-vm.rollback`, `power.wake`,
     `volume.wipe-failed`와 실패한 `apply.*`의 `detail`에 오류 글이 그대로 붙어, 그 글에 자격 증명이 들어 있으면 남는다. 의심하는 까닭 — 원격 토큰 교체에는 원격의 말에 토큰이 섞이지 않게 종류만 남기는
     함수가 있는데 원격이 거절한 응답의 길은 쓰지 않는다. 실제로 섞이는지는 확인하지 못했다. 앵커 — `crates/orbivisor-api/src/remote_tokens.rs::plain`, `crates/orbivisor-api/src/ai/turn.rs::provider_error`,
@@ -688,8 +707,6 @@ API는 감사 줄의 `id`를 그 요청이 남긴 설정 이력 줄의 `request`
   - 의문: `on-behalf-of`는 아무 요청자나 댈 수 있다. 상수의 주석은 쓴 쪽이 댄 말이라고 적어 알고 둔 것으로 보이지만 안내서에는 그 주의가 없다. 앵커 — `crates/orbivisor-api/src/audit.rs::on_behalf_of`.
   - 의문: HA가 VM을 다른 노드에서 다시 켠 일, 노드 강제 차단, 재해 복구와 예약 작업의 실행, 자동 정리는 감사에 남지 않는다. Task·경보·로그에만 보인다. 안내서는 말이 없고 계량 설계의 배경 절은 감사에
     HA의 일이 없다고 적었다. grant의 고아 정리는 대장 `Q-754`에 있다. 앵커 — `crates/orbivisor-api/src/ha.rs`, `crates/orbivisor-api/src/node_fence.rs`, `crates/orbivisor-api/src/janitor.rs`.
-  - 의문: `audit.dropped`나 `audit.suppressed` 줄 자체를 파일에 쓰지 못하면 그 수가 사라진다. 지금 동작 — 수를 0으로 돌리거나 꺼낸 뒤에 쓰고, 실패해도 되돌리지 않는다. 안내서는 버린 항목의 수가 남는다고 한다.
-    앵커 — `crates/orbivisor-api/src/audit.rs::write_dropped`.
   - 의문: 모두 거절된 폴더로 옮기기가 200에 `detail` `null`로 남아 성공처럼 보인다. 항목마다의 결과는 답에만 있다. 앵커 — `crates/orbivisor-api/src/folders.rs::move_members`.
   - 의문: 원인 찾기가 노드 로그를 읽지 못해도 `node.logs.read` 줄의 `status`는 200이다. 직접 읽으면 503 같은 실제 상태를 적는다. 앵커 — `crates/orbivisor-api/src/diagnose.rs`.
   - 의문: 앞선 읽기 없이 `after_cursor`를 준 노드 로그 읽기는 감사에 남지 않는다(대장 `Q-1551`). 앵커 — `crates/orbivisor-api/src/node_logs.rs::get_node_logs`.

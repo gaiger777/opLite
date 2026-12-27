@@ -24,7 +24,7 @@ priv:permission.modify	PermissionModify	이 대상 아래 grant 주기·빼기(�
 priv:alert.read	AlertRead		crates/orbivisor-types/src/authz.rs::AlertRead
 priv:alert.manage	AlertManage	경보 규칙 쓰기(루트)	crates/orbivisor-types/src/authz.rs::AlertManage
 priv:cluster.read	ClusterRead	노드·클러스터·설정·HA·배치·Ceph·SDN·원격 읽기, 노드·클러스터 지표, Prometheus	crates/orbivisor-types/src/authz.rs::ClusterRead
-priv:cluster.admin	ClusterAdmin	계정·영역·남의 토큰·알림 대상·감사 로그·설정·노드·HA·배치·Ceph·SDN·원격 쓰기, 역할·그룹·루트 grant	crates/orbivisor-types/src/authz.rs::ClusterAdmin
+priv:cluster.admin	ClusterAdmin	계정·영역·남의 토큰·알림 대상·설정·노드·HA·배치·Ceph·SDN·원격 쓰기, 역할·그룹·루트 grant	crates/orbivisor-types/src/authz.rs::ClusterAdmin
 priv:backup.file_restore	BackupFileRestore	백업 안 파일 찾아보기·내려받기·게스트로 되돌려 쓰기(계획 69). VM 통째 복원과 다른 무게의 데이터 읽기라 operator에 넣지 않는다(관리자가 따로 준다).	crates/orbivisor-types/src/authz.rs::BackupFileRestore
 priv:vm.export	VmExport	VM을 OVA/OVF로 내보내기·내려받기(계획 72). VM 디스크 전체가 클러스터 밖으로 나가므로 `backup.file_restore`처럼 operator에 넣지 않는다(관리자가 따로 준다).	crates/orbivisor-types/src/authz.rs::VmExport
 priv:backup.lock	BackupLock	백업 손 잠금 걸기·늘리기(계획 78 §3.3, 루트만 — 폴더로 물려받지 않는다). 잠금은 누구도 풀거나 앞당기지 못하므로 operator에 넣지 않는다(내장 admin만).	crates/orbivisor-types/src/authz.rs::BackupLock
@@ -36,3 +36,5 @@ priv:gpu.use	GpuUse	VM에 GPU 청구 넣기·바꾸기(계획 94 §11 — VM 폴
 priv:node_group.assign	NodeGroupAssign	VM `placement.node_group`을 이 노드 그룹으로 넣기·바꾸기(계획 101 §3.2 — 그룹 객체에 걸림, 폴더 상속). 바꾼 때만 본다. 계획 101 전에 operator가 하던 일이라 operator에 있다.	crates/orbivisor-types/src/authz.rs::NodeGroupAssign
 priv:node.maintain	NodeMaintain	노드 유지보수 들어가기·나오기, 비우기(`drain`), 얼림 풀기(계획 101 — 노드 객체에 걸림, 폴더 상속). admin만.	crates/orbivisor-types/src/authz.rs::NodeMaintain
 priv:node.power	NodePower	노드 대기·깨우기·전원 시험(계획 101 — 노드 객체에 걸림, 폴더 상속). admin만.	crates/orbivisor-types/src/authz.rs::NodePower
+priv:audit.read	AuditRead	감사 로그 읽기·확인(계획 151, 루트만 — 폴더로 물려받지 않는다). admin과 `auditor`에 있고 operator·viewer에는 없다.	crates/orbivisor-types/src/authz.rs::AuditRead
+priv:vm.container	VmContainer	시스템 컨테이너 만들기(계획 175 — VM 폴더에 걸림, 폴더 상속). 컨테이너는 노드의 커널을 함께 쓰므로 operator에 넣지 않는다. 켜고 끄기는 `vm.power`다.	crates/orbivisor-types/src/authz.rs::VmContainer

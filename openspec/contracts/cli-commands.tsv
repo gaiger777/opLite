@@ -6,17 +6,29 @@ cli:cluster init	yes		--config --name --no-sdn --server --output --socket	이 �
 cli:cluster join	yes	<URL>	--config --socket --server --output	이 노드를 조인 URL의 클러스터에 더한다	crates/orbivisorctl
 cli:cluster leave	yes		--config --socket --server --output	이 노드를 클러스터에서 뺀다. 이 노드에 배정된 VM이 없어야 한다. 노드 2대의 단독 투표 노드면 대기 노드가 따라잡기를 기다려 투표 자리를 넘기고 빠진다(계획 142)	crates/orbivisorctl
 cli:cluster status	yes		--config --server --output	클러스터 이름, CA 지문, 멤버	crates/orbivisorctl
-cli:cluster ca	yes		--config --server --output	클러스터 CA 인증서(PEM). 앞단 프록시가 노드 인증서를 확인할 때 쓴다	crates/orbivisorctl
+cli:cluster ca	no		--config --server --output	클러스터 CA 인증서(PEM). 앞단 프록시가 노드 인증서를 확인할 때 쓴다. 하위 명령은 CA 키를 잠근 클러스터의 것이다(계획 171)	crates/orbivisorctl
+cli:cluster ca status	yes		--config --server --output	CA 키가 잠겼는지와, 서명을 기다리는 노드 인증서	crates/orbivisorctl
+cli:cluster ca sign	yes		--config --yes --recovery-code-file --server --output	기다리는 노드 인증서를 보이고, 묻고, 복구 코드로 CA 키를 풀어 이 컴퓨터에서 서명한다. 다른 노드의 주소를 달라는 요청은 거절한다	crates/orbivisorctl
+cli:cluster ca rotate	yes		--config --confirm-on-nodes --node-key --server --finish --output --abort --yes --new-recovery-code-file --recovery-code-file	클러스터 CA를 새 것으로 바꾸고 새 키를 복구 코드로 잠근다. 다시 부르면 이어 간다	crates/orbivisorctl
+cli:cluster secrets	no		--config --server --output	클러스터에 저장된 비밀번호·토큰·키를, 위트니스가 아닌 노드만 가진 키로 잠그기(계획 172)	crates/orbivisorctl
+cli:cluster secrets status	yes		--config --server --output	켰는지, 남은 일, 키가 없거나 키 파일을 TPM으로 봉인하지 않은 노드	crates/orbivisorctl
+cli:cluster secrets seal	yes		--config --yes --server --output	잠그기를 켠다. 모든 노드가 키를 나눠 가진 뒤에 저절로 잠근다. 켠 뒤에는 이 기능이 없는 옛 판으로 되돌릴 수 없다	crates/orbivisorctl
+cli:cluster secrets rotate	yes		--config --yes --server --output	잠그는 키를 새 것으로 바꾼다. 노드를 뺀 뒤에 쓴다	crates/orbivisorctl
+cli:cluster secrets exposure	yes		--config --server --output	저장된 비밀의 이름(값 없음). 위트니스가 아닌 노드는 모두 이것을 읽을 수 있다: 노드가 뚫렸거나 빠졌으면 이 비밀번호와 토큰을 바꾼다	crates/orbivisorctl
 cli:cluster api-endpoints	yes		--config --server --output	앞단(로드 밸런서)이 부를 API 노드(`api` 역할)의 이름·주소·zone. `-o haproxy`면 HAProxy `server` 줄	crates/orbivisorctl
-cli:cluster join-token	yes		--config --ttl --server --output	새 노드를 더할 조인 URL을 만든다. 한 번만 쓸 수 있다	crates/orbivisorctl
+cli:cluster join-token	yes		--config --ttl --name --server --address --output --cluster-address --witness --recovery-code-file	새 노드를 더할 조인 URL을 만든다. 한 번만 쓸 수 있다. CA 키를 잠근 클러스터에서는 새 노드의 `--name`·`--address`와 복구 코드가 필요하고, 인증서는 이 명령을 돌리는 컴퓨터에서 만든다	crates/orbivisorctl
 cli:cluster remove-node	yes	<NODE>	--config --force --server --output	죽은 노드를 클러스터에서 뺀다. 되돌릴 수 없다	crates/orbivisorctl
 cli:cluster failover	yes		--config --server --output	노드 2대 자동 넘겨받기(계획 142): 응답한 노드(`--server`)의 자리(주·대기·붙잡힘), 상대가 답하는지, 넘겨받지 못하는 까닭	crates/orbivisorctl
 cli:cluster promote	yes		--config --confirm --server --output	노드 2대 클러스터에서 상대 노드가 꺼졌다고 보증하고 응답한 노드(`--server`)를 단독 투표 노드로 올린다. 상대가 답하면 거절된다. 상대가 실제로 돌고 있으면 두 노드가 함께 주 노드가 될 수 있으니 꺼진 것을 확인한 뒤에만 쓴다	crates/orbivisorctl
 cli:cluster restore-confirm	yes		--config --server --output	복구 보류를 푼다(계획 143-3): `orbivisord restore-state`로 되살린 클러스터는 확인 전까지 HA·자동 시작·배치·예약 작업을 하지 않는다. VM이 실제로 도는 노드를 확인한 뒤 부른다	crates/orbivisorctl
 cli:cluster upgrade	no		--config --server --output	클러스터 업그레이드(계획 118): 사전 점검·계획, 노드를 하나씩(위트니스 처음, 리더 마지막) 유지보수 → 비우기 → 꾸러미 → 다시 켜기 → 건강 확인 → 유지보수 풀기, 일시정지·이어 가기·중단·다시 시도·건너뛰기	crates/orbivisorctl
 cli:cluster upgrade check	yes		--config --server --output	사전 점검과 계획(기본 선택): 과반수 여유, 비울 자리와 HA 예비, 옮길 수 없는 VM, 도는 일, 판 건너뛰기, 데이터 형식	crates/orbivisorctl
-cli:cluster upgrade preview	yes		--config --packages --restart --server --move-back --output --vm --allow-no-quorum-margin	고른 것으로 사전 점검과 계획을 보인다(노드 차례, 노드마다 VM이 갈 곳과 예상 시간)	crates/orbivisorctl
-cli:cluster upgrade start	yes		--config --packages --restart --server --move-back --output --vm --allow-no-quorum-margin --wait	업그레이드를 시작한다(리더가 노드를 하나씩: 유지보수 → 비우기 → 꾸러미 → 다시 켜기 → 건강 → 유지보수 풀기)	crates/orbivisorctl
+cli:cluster upgrade preview	yes		--config --packages --bundle --server --output --restart --move-back --vm --allow-no-quorum-margin	고른 것으로 사전 점검과 계획을 보인다(노드 차례, 노드마다 VM이 갈 곳과 예상 시간)	crates/orbivisorctl
+cli:cluster upgrade start	yes		--config --packages --bundle --server --output --restart --move-back --vm --allow-no-quorum-margin --wait	업그레이드를 시작한다(리더가 노드를 하나씩: 유지보수 → 비우기 → 꾸러미 → 다시 켜기 → 건강 → 유지보수 풀기)	crates/orbivisorctl
+cli:cluster upgrade upload	yes	<FILE>	--config --server --output	서명된 업데이트 묶음 파일(`.orbu`)을 올린다. 노드마다 맞는 패키지를 가져가 확인하고 설치를 시험한다	crates/orbivisorctl
+cli:cluster upgrade bundles	yes		--config --server --output	올린 묶음과 노드마다의 준비	crates/orbivisorctl
+cli:cluster upgrade prepare-bundle	yes	<BUNDLE>	--config --server --output	준비하지 못했거나 꺼져 있던 노드에 준비를 다시 시킨다	crates/orbivisorctl
+cli:cluster upgrade delete-bundle	yes	<BUNDLE>	--config --server --output	묶음을 지운다	crates/orbivisorctl
 cli:cluster upgrade status	yes	[UPGRADE]	--config --server --output	업그레이드 하나(없으면 가장 최근): 머리 줄과 노드마다 상태·단계·판·까닭	crates/orbivisorctl
 cli:cluster upgrade list	yes		--config --server --output	`NAME STATE NODES MOVED STARTED`(새것부터)	crates/orbivisorctl
 cli:cluster upgrade pause	yes	[UPGRADE]	--config --server --output	하던 단계는 끝까지 가고 다음 단계를 시작하지 않는다	crates/orbivisorctl
@@ -59,8 +71,11 @@ cli:node gpu check	yes	<NODE>	--config --server --output	준비 점검: IOMMU·�
 cli:node gpu set	yes	<NODE>	--config --vfs --no-vfs --server --exclude --output --no-exclude	노드 GPU 설정(admin): SR-IOV VF 수와 GPU로 쓰지 않을 장치. 준 칸만 통째로 바꾼다	crates/orbivisorctl
 cli:node gpu history	yes	<NODE> <ADDRESS>	--config --range --from --server --output --until --points	노드 GPU 하나의 지표 기록 요약(사용률·메모리·온도·전력… — `GET /metrics/gpu/{node}/{address}`, 기본 지난 1시간)	crates/orbivisorctl
 cli:node trust	no	<NODE>	--config --server --output	호스트 신뢰(계획 105): 판정·까닭·PCR 비교 표. `approve <node>`(admin — 이름 확인)는 지금 TPM 상태를 승인하고 `revoke <node>`는 승인을 거둔다	crates/orbivisorctl
-cli:node trust approve	yes	<NODE>	--config --yes --server --output	노드의 지금 TPM 상태(AK와 PCR 값)를 승인한다(admin). 노드가 최신 challenge에 맞는 quote로 답했어야 한다. 노드 이름을 다시 쳐서 확인한다(`--yes`면 묻지 않음)	crates/orbivisorctl
+cli:node trust approve	yes	<NODE>	--config --yes --accept-unverified-tpm --server --output	노드의 지금 TPM 상태(AK와 PCR 값)를 승인한다(admin). 노드가 최신 challenge에 맞는 quote로 답했어야 한다. 노드 이름을 다시 쳐서 확인한다(`--yes`면 묻지 않음)	crates/orbivisorctl
 cli:node trust revoke	yes	<NODE>	--config --server --output	노드의 승인을 거둔다(admin) — 판정은 unapproved가 된다	crates/orbivisorctl
+cli:node trust files	yes	<NODE>	--config --server --output	실행 파일 감시(계획 170): 노드의 감시 상태, 모르는 파일, 승인한 파일, 고를 수 있는 서명 키	crates/orbivisorctl
+cli:node trust approve-files	yes	<NODE>	--config --sha256 --all-unknown --server --all-nodes --output	노드에서 실행해도 되는 파일을 해시로 승인한다(admin). 파일이 바뀌면 다시 승인해야 한다	crates/orbivisorctl
+cli:node trust revoke-file	yes	<NODE> <SHA256>	--config --server --output	파일의 승인을 거둔다(admin)	crates/orbivisorctl
 cli:node power	yes	<NODE>	--config --server --output	노드 전력(계획 93-1): 지금 W·원천(BMC·IPMI·hwmon 전력계·RAPL·모델)·나이, 유휴 W, 원천마다 값, WoL 포트. 원천·유휴/최대 W는 `node hardware set --power-source|--idle-w|--max-w|--rapl-overhead-w`로	crates/orbivisorctl
 cli:node power-settings	no		--config --server --output	노드의 전원 관리 설정(계획 93): 깨우기 방법(WoL·BMC·명령)·DPM 넣기/빼기·대기 전력과 단계	crates/orbivisorctl
 cli:node power-settings get	yes	<NODE>	--config --server --output	설정과 단계를 보인다	crates/orbivisorctl
@@ -211,6 +226,9 @@ cli:lb health set	yes	<LB> <PROTO/PORT>	--config --interval --server --timeout -
 cli:lb external	no		--config --server --output	바깥 VIP(라우터 바깥 공급자 네트워크의 유동 IP 범위에서)	crates/orbivisorctl
 cli:lb external set	yes	<LB> <NET[,ip=A]>	--config --server --output	바깥 VIP를 정한다(ip가 없으면 서버가 고른다)	crates/orbivisorctl
 cli:lb external clear	yes	<LB>	--config --server --output	Usage: orbivisorctl lb external clear [OPTIONS] <LB>	crates/orbivisorctl
+cli:lb autoscale	no		--config --server --output	자동 확장·축소: 멤버 VM이 바쁘면 고른 멤버를 복제해 붙이고, 한가하면 그 복제만 떼고 지운다. 상태는 `lb get`이 보인다	crates/orbivisorctl
+cli:lb autoscale set	yes	<LB>	--config --source --max --server --output --out-cpu --out-memory --out-minutes --in-percent --in-minutes --pause --resume	켜거나 바꾼다(주지 않은 값은 지금 값, 없으면 기본: 최대 3대, CPU 90% 5분 늘리기, 50% 10분 줄이기)	crates/orbivisorctl
+cli:lb autoscale clear	yes	<LB>	--config --server --output	없앤다. 만든 복제는 보통 VM과 멤버로 남는다(지우려면 먼저 `set --max 0`)	crates/orbivisorctl
 cli:security-group	no		--config --server --output	VM NIC에 거는 방화벽 규칙 묶음. 단순 NIC는 nftables가 있는 노드가, SDN NIC는 OVN ACL이 적용한다	crates/orbivisorctl
 cli:security-group list	yes		--config --server --output	Usage: orbivisorctl security-group list [OPTIONS]	crates/orbivisorctl
 cli:security-group get	yes	<GROUP>	--config --server --output	Usage: orbivisorctl security-group get [OPTIONS] <GROUP>	crates/orbivisorctl
@@ -245,8 +263,8 @@ cli:iso delete	yes	<NAME>	--config --server --output	ISO를 지운다. CD-ROM �
 cli:vm	no		--config --server --output	Usage: orbivisorctl vm [OPTIONS] <COMMAND>	crates/orbivisorctl
 cli:vm list	yes		--config --folder --recursive --server --output	목록의 `--folder` 거르기	crates/orbivisorctl
 cli:vm get	yes	<VM>	--config --server --output	Usage: orbivisorctl vm get [OPTIONS] <VM>	crates/orbivisorctl
-cli:vm create	yes	<NAME>	--config --sockets --cores --server --memory --output --max-vcpus --max-memory --machine --firmware --preset --tpm --secure-boot --guest-agent --agent-freeze --agent-shutdown --guest-agent-install --guest-agent-kind --hardened --confidential --disk --cdrom --cpu-model --cpu-flags --no-cpu-flags --cpu-policy --cpu-threads --emulator-threads --numa --numa-memory --hugepages --boot --nic --restart --folder --node --start --ha --ha-state --ha-group --max-restart --max-relocate --ha-priority --guest-watch --no-guest-watch --pinned --gpu --node-group --node-group-mode --gpu-policy --gpu-guest-metrics --encrypt --replicate --cloud-init --ci-hostname --ci-user --ci-password-file --ci-password-prompt --ci-password-hash --ci-ssh-key --ci-ip --ci-ip6 --ci-dns --ci-search --ci-user-data --ci-vendor-data --dry-run --count --first --pad --new-disk --static-ip --no-spread	`vm create|set`의 cloud-init 값. 하나라도 주면 cloud-init을 켠다. `vm set`은 준 값만 바꾼다	crates/orbivisorctl
-cli:vm set	yes	<VM>	--config --ha --no-ha --server --ha-state --output --ha-group --max-restart --max-relocate --ha-priority --guest-watch --no-guest-watch --pinned --no-pinned --gpu --node-group --node-group-mode --gpu-policy --gpu-guest-metrics --no-gpu --sockets --cores --memory --max-vcpus --no-max-vcpus --max-memory --no-max-memory --cpu-model --cpu-flags --no-cpu-flags --cpu-policy --cpu-threads --emulator-threads --numa --numa-memory --hugepages --replicate --no-replicate --boot --cloud-init --ci-hostname --ci-user --ci-password-file --ci-password-prompt --ci-password-hash --ci-ssh-key --ci-ip --ci-ip6 --ci-dns --ci-search --ci-user-data --ci-vendor-data --no-cloud-init --ci-no-password --ci-clear-ssh-keys --tpm --secure-boot --guest-agent --agent-freeze --agent-shutdown --guest-agent-install --guest-agent-kind --hardened --confidential --reset-uefi-vars --no-wait	VM 설정을 바꾼다. 실행 중이어도 된다	crates/orbivisorctl
+cli:vm create	yes	<NAME>	--config --sockets --cores --server --memory --output --max-vcpus --max-memory --machine --firmware --preset --tpm --secure-boot --guest-agent --agent-freeze --agent-shutdown --guest-agent-install --guest-agent-kind --hardened --confidential --disk --cdrom --cpu-model --cpu-flags --no-cpu-flags --cpu-policy --cpu-threads --emulator-threads --numa --numa-memory --hugepages --boot --nic --restart --folder --node --start --ha --ha-state --ha-group --max-restart --max-relocate --ha-priority --guest-watch --guest-watch-mode --no-guest-watch --pinned --gpu --node-group --node-group-mode --gpu-policy --gpu-guest-metrics --encrypt --replicate --cloud-init --ci-hostname --ci-user --ci-password-file --ci-password-prompt --ci-password-hash --ci-ssh-key --ci-ip --ci-ip6 --ci-dns --ci-search --ci-user-data --ci-vendor-data --dry-run --count --first --pad --new-disk --static-ip --no-spread --container --image --pool --size --isolation --nesting	`vm create|set`의 cloud-init 값. 하나라도 주면 cloud-init을 켠다. `vm set`은 준 값만 바꾼다	crates/orbivisorctl
+cli:vm set	yes	<VM>	--config --ha --no-ha --server --ha-state --output --ha-group --max-restart --max-relocate --ha-priority --guest-watch --guest-watch-mode --no-guest-watch --pinned --no-pinned --gpu --node-group --node-group-mode --gpu-policy --gpu-guest-metrics --no-gpu --isolation --sockets --cores --memory --max-vcpus --no-max-vcpus --max-memory --no-max-memory --cpu-model --cpu-flags --no-cpu-flags --cpu-policy --cpu-threads --emulator-threads --numa --numa-memory --hugepages --replicate --no-replicate --boot --cloud-init --ci-hostname --ci-user --ci-password-file --ci-password-prompt --ci-password-hash --ci-ssh-key --ci-ip --ci-ip6 --ci-dns --ci-search --ci-user-data --ci-vendor-data --no-cloud-init --ci-no-password --ci-clear-ssh-keys --tpm --secure-boot --guest-agent --agent-freeze --agent-shutdown --guest-agent-install --guest-agent-kind --hardened --confidential --reset-uefi-vars --no-wait	VM 설정을 바꾼다. 실행 중이어도 된다	crates/orbivisorctl
 cli:vm cpu	yes	<VM>	--config --server --output	VM의 CPU(스펙·켤 때 쓴 것·전원 껐다 켜기 보류)와 노드마다 켤 수 있는지·빠진 플래그·경고	crates/orbivisorctl
 cli:vm numa	yes	<VM>	--config --server --output	VM의 CPU 배치와 NUMA(스펙·켤 때 정한 모양·고정한 pCPU·보류)와 노드마다 맞는지·까닭·계획	crates/orbivisorctl
 cli:vm live-restore	no		--config --server --output	라이브 복원(계획 68) 진행 보기와 취소	crates/orbivisorctl
@@ -285,7 +303,7 @@ cli:vm gpu	yes	<VM>	--config --range --from --server --output --until --points	V
 cli:vm fleet-migrate	yes	<VM>	--config --remote --node --server --folder --output --name --pool --network --security-group --bandwidth --force-cpu --dry-run --wait	실행 중인 VM을 다른 클러스터(원격)로 라이브로 옮긴다 — 같은 id·MAC·IP, 디스크는 복사하거나(같은 저장소면 복사 없음) 원본 클러스터에서 지운다(계획 90-7). `--wait`이면 단계·바이트를 보이고, 확정을 모르면(`in_doubt`) 끝 코드 3	crates/orbivisorctl
 cli:vm fleet-resolve	yes	<VM>	--config --force-keep-source --server --output	확정을 모르는(`in_doubt`) 클러스터 사이 옮기기를 대상에 다시 물어 푼다(계획 90-7)	crates/orbivisorctl
 cli:vm delete	yes	<VM>	--config --with-snapshots --server --output	Usage: orbivisorctl vm delete [OPTIONS] <VM>	crates/orbivisorctl
-cli:vm clone	yes	<VM> <NAME>	--config --snapshot --pool --server --linked --output --full --cpu-policy --cpu-threads --emulator-threads --numa --numa-memory --hugepages --ip	VM을 복제해 새 VM(꺼짐)을 만든다. 디스크는 새 볼륨에 복사하고 NIC는 새 MAC을 받는다. 템플릿이면 되는 디스크는 연결 복제다(바꾸는 배포는 `template deploy`)	crates/orbivisorctl
+cli:vm clone	yes	<VM> <NAME>	--config --count --first --server --output --pad --snapshot --pool --linked --full --cpu-policy --cpu-threads --emulator-threads --numa --numa-memory --hugepages --ip	VM을 복제해 새 VM(꺼짐)을 만든다. 디스크는 새 볼륨에 복사하고 NIC는 새 MAC을 받는다. 템플릿이면 되는 디스크는 연결 복제다(바꾸는 배포는 `template deploy`)	crates/orbivisorctl
 cli:vm snapshot	no		--config --server --output	VM 스냅샷(디스크, 실행 중이면 메모리, VM 설정)	crates/orbivisorctl
 cli:vm snapshot create	yes	<VM> <NAME>	--config --description --no-memory --server --output	스냅샷을 만든다. 실행 중인 VM은 기본으로 메모리 상태까지 담는다	crates/orbivisorctl
 cli:vm snapshot list	yes	<VM>	--config --server --output	스냅샷을 나무 모양으로 보여 준다. `*`가 VM의 현재 위치다	crates/orbivisorctl
@@ -308,13 +326,13 @@ cli:cpu flags	yes		--arch --config --server --output	아키텍처의 CPU 플래�
 cli:cpu baseline	yes		--config --server --output	클러스터 CPU 기준(설정 `cpu.*`와 아키텍처마다 리더가 기록한 기준). 바꾸기는 `settings set cpu.baseline=…`	crates/orbivisorctl
 cli:template	no		--config --server --output	템플릿(켤 수 없는 원본 VM): 바꾸기·되돌리기, 목록, 배포(연결 복제·여러 VM)	crates/orbivisorctl
 cli:template list	yes		--config --server --output	템플릿(켤 수 없는 원본 VM)과 디스크·풀·연결 복제 수	crates/orbivisorctl
-cli:template convert	yes	<VM>	--config --server --output	꺼진 VM을 템플릿으로 바꾼다. 스냅샷·HA·복제·스냅샷 예약이 없어야 한다	crates/orbivisorctl
+cli:template convert	yes	<VM>	--config --guest-tools --no-wait --server --output	꺼진 VM을 템플릿으로 바꾼다. 스냅샷·HA·복제·스냅샷 예약이 없어야 한다	crates/orbivisorctl
 cli:template unconvert	yes	<TEMPLATE>	--config --no-wait --server --output	템플릿을 보통 VM으로 되돌린다. 연결 복제가 남아 있으면 되돌리지 못한다(먼저 지우거나 평탄화)	crates/orbivisorctl
 cli:template delete	yes	<TEMPLATE>	--config --server --output	템플릿을 지운다: 보통 VM으로 되돌린 뒤 VM을 지운다. 디스크 볼륨은 남는다	crates/orbivisorctl
 cli:template deploy	yes	<TEMPLATE>	--config --name --count --server --first --output --linked --full --node --pool --cpus --memory --cpu-model --cpu-flags --no-cpu-flags --cpu-policy --cpu-threads --emulator-threads --numa --numa-memory --hugepages --network --ip --disk-size --cloud-init --ci-hostname --ci-user --ci-password-file --ci-password-prompt --ci-password-hash --ci-ssh-key --ci-ip --ci-ip6 --ci-dns --ci-search --ci-user-data --ci-vendor-data --gpu --no-gpu --start --no-wait	템플릿에서 새 VM을 배포한다(기본: 되는 디스크는 연결 복제, 안 되는 디스크는 전체 복사)	crates/orbivisorctl
 cli:image	no		--config --server --output	이미지 라이브러리: 잘 알려진 클라우드 이미지 카탈로그, 받기(→ 템플릿), 관리자 항목	crates/orbivisorctl
 cli:image list	yes		--arch --config --server --output	이미지 카탈로그: 내장 항목과 관리자 항목, 이미 받은 볼륨	crates/orbivisorctl
-cli:image get	yes	<ID>	--config --pool --name --server --arch --output --template --network --cpus --memory --cpu-model --cpu-flags --no-cpu-flags --cpu-policy --cpu-threads --emulator-threads --numa --numa-memory --hugepages --size --cloud-init --ci-hostname --ci-user --ci-password-file --ci-password-prompt --ci-password-hash --ci-ssh-key --ci-ip --ci-ip6 --ci-dns --ci-search --ci-user-data --ci-vendor-data --no-wait	카탈로그 이미지를 풀에 받아 체크섬을 확인한다. `--template`을 주면 받은 뒤 템플릿 VM을 만든다	crates/orbivisorctl
+cli:image get	yes	<ID>	--config --pool --name --server --arch --output --template --network --cpus --memory --cpu-model --cpu-flags --no-cpu-flags --cpu-policy --cpu-threads --emulator-threads --numa --numa-memory --hugepages --size --guest-tools --cloud-init --ci-hostname --ci-user --ci-password-file --ci-password-prompt --ci-password-hash --ci-ssh-key --ci-ip --ci-ip6 --ci-dns --ci-search --ci-user-data --ci-vendor-data --no-wait	카탈로그 이미지를 풀에 받아 체크섬을 확인한다. `--template`을 주면 받은 뒤 템플릿 VM을 만든다	crates/orbivisorctl
 cli:image catalog	no		--config --server --output	관리자 카탈로그 항목 더하기·지우기(admin)	crates/orbivisorctl
 cli:image catalog add	yes	<ID>	--config --url --server --sha256 --output --sha512 --checksum-url --title --os --arch --source-format --firmware --default-user --min-size	관리자 항목을 더한다. 체크섬(`--sha256`·`--sha512`·`--checksum-url`) 하나가 필요하다	crates/orbivisorctl
 cli:image catalog remove	yes	<ID>	--arch --config --server --output	관리자 항목을 지운다(받은 볼륨과 템플릿은 그대로). `--arch`가 없으면 그 id의 모든 아키텍처다	crates/orbivisorctl
@@ -591,8 +609,8 @@ cli:folder quota set	yes	<FOLDER>	--config --vcpus --memory --server --disk --ou
 cli:folder quota clear	yes	<FOLDER>	--config --server --output	할당량을 지운다	crates/orbivisorctl
 cli:folder usage	yes	<FOLDER>	--config --server --output	하위 트리 사용량과 이 폴더를 묶는 할당량(네트워크 폴더는 `network:/tenant`)	crates/orbivisorctl
 cli:folder contents	yes	<FOLDER>	--config --deep --kinds --server --name --output	폴더의 하위 폴더와 자원(종류 섞어 이름순, 계획 83). `/`는 그 트리의 맨 위(`network:/`, `workspace:/`)	crates/orbivisorctl
-cli:role	no		--config --server --output	역할: 내장(admin·operator·viewer)과 권한 목록으로 만든 사용자 정의 역할	crates/orbivisorctl
-cli:role list	yes		--config --server --output	내장 역할(admin·operator·viewer)과 사용자 정의 역할	crates/orbivisorctl
+cli:role	no		--config --server --output	역할: 내장(admin·operator·viewer·auditor)과 권한 목록으로 만든 사용자 정의 역할	crates/orbivisorctl
+cli:role list	yes		--config --server --output	내장 역할(admin·operator·viewer·auditor)과 사용자 정의 역할	crates/orbivisorctl
 cli:role get	yes	<ROLE>	--config --server --output	Usage: orbivisorctl role get [OPTIONS] <ROLE>	crates/orbivisorctl
 cli:role privileges	yes		--config --server --output	권한 이름 목록(역할과 토큰 범위에 쓴다)	crates/orbivisorctl
 cli:role create	yes	<NAME>	--config --privileges --description --server --output	사용자 정의 역할을 만든다(`cluster.admin`)	crates/orbivisorctl
@@ -633,7 +651,7 @@ cli:settings	no		--config --server --output	클러스터 설정(업데이트 채
 cli:settings get	yes		--config --server --output	설정을 `키: 값` 줄로 보인다	crates/orbivisorctl
 cli:settings set	yes	<KEY=VALUE>...	--acknowledge-memory-risk --config --server --output	설정을 바꾼다. 키: `updates.channel`(stable|testing|enterprise), `web_origins`(쿠키 요청을 받는 다른 출처, 쉼표로 여럿, 비우면 같은 출처만), `api_names`(노드 API 인증서에 더할 DNS 이름·IP, 쉼표로 여럿), `vo	crates/orbivisorctl
 cli:settings lockdown	yes	<MODE>	--config --except --server --yes-strict --output	잠금 모드(계획 104, admin): 모든 노드의 원격 셸을 끈다. normal은 SSH·Cockpit, strict는 로컬 콘솔 로그인까지. 모든 노드가 기능 `lockdown`을 알아야 한다. 비상 해제는 노드 콘솔에서 `orbivisord lockdown release`	crates/orbivisorctl
-cli:settings host-trust	yes		--config --mode --pcrs --server --force --output	호스트 신뢰(계획 105, admin): 리더가 노드 TPM quote를 검증한다. audit는 경보·점검만, enforce는 신뢰되지 않은 노드가 VM을 새로 받지 않는다. 모든 노드가 기능 `host-trust`를 알아야 한다	crates/orbivisorctl
+cli:settings host-trust	yes		--config --mode --pcrs --server --output --tpm-ca --clear-tpm-ca --require-tpm-cert --exec-watch-keys --no-exec-watch --force	호스트 신뢰(계획 105, admin): 리더가 노드 TPM quote를 검증한다. audit는 경보·점검만, enforce는 신뢰되지 않은 노드가 VM을 새로 받지 않는다. 모든 노드가 기능 `host-trust`를 알아야 한다	crates/orbivisorctl
 cli:subscription	no		--config --server --output	구독 키와 상태(옛 명령 — 키 하나). 여러 키·코어 기준은 `license`	crates/orbivisorctl
 cli:subscription show	yes		--config --server --output	구독 상태를 보인다	crates/orbivisorctl
 cli:subscription set	yes	[KEY]	--config --file --server --output	구독 키를 넣는다(있던 키는 바꾼다)	crates/orbivisorctl
@@ -681,7 +699,7 @@ cli:notify target get	yes	<TARGET>	--config --server --output	설정을 보인�
 cli:notify target create	no	<NAME>	--config --server --output	대상을 만든다. 비밀은 묻거나 표준 입력에서 읽는다(`--password`, `--token`, 값 없는 `--header NAME`, `--url -`)	crates/orbivisorctl
 cli:notify target create smtp	yes		--config --host --port --server --output --tls --user --password --from --to --disabled	메일(SMTP)	crates/orbivisorctl
 cli:notify target create webhook	yes		--config --url --format --server --header --output --token --ca-file --disabled	HTTP POST(일반 JSON, Slack, Teams, ntfy, Gotify)	crates/orbivisorctl
-cli:notify target set	yes	<TARGET>	--config --enable --disable --server --output	준 것만 바꾼다. 주지 않은 비밀(비밀번호·토큰·헤더 값·URL)은 서버가 저장된 값을 지킨다(SMTP 서버·계정이나 webhook 출처·CA가 바뀌면 다시 줘야 한다)	crates/orbivisorctl
+cli:notify target set	yes	<TARGET>	--config --enable --disable --server --output --host --port --tls --user --no-user --password --no-password --from --to --url --format --header --rm-header --token --no-token --ca-file --no-ca	준 것만 바꾼다. 주지 않은 비밀(비밀번호·토큰·헤더 값·URL)은 서버가 저장된 값을 지킨다(SMTP 서버·계정이나 webhook 출처·CA가 바뀌면 다시 줘야 한다)	crates/orbivisorctl
 cli:notify target delete	yes	<TARGET>	--config --server --output	대상을 지운다. 쓰는 규칙이 있으면 거절한다	crates/orbivisorctl
 cli:notify target test	yes	<TARGET>	--config --server --output	시험 알림을 한 번 보낸다(꺼진 대상도). 실패하면 오류로 끝난다	crates/orbivisorctl
 cli:prometheus	no		--config --server --output	Prometheus 끌어가기 끝점 `GET /api/v1/metrics`(기본 꺼짐)	crates/orbivisorctl
@@ -691,12 +709,12 @@ cli:prometheus disable	yes		--config --server --output	끝점을 끈다	crates/o
 cli:metrics	no		--config --server --output	사용량 지표 목록: `metrics vms`(VM마다 할당과 최근 사용)	crates/orbivisorctl
 cli:metrics vms	yes	[VMS]...	--config --sort --limit --server --output	VM마다 할당(vCPU·메모리·디스크 크기 합)과 최근 사용(CPU·메모리 RSS·디스크 I/O·네트워크). 읽을 수 있는 VM만, 꺼진 VM은 사용이 `-`다(`GET /metrics/vms`)	crates/orbivisorctl
 cli:audit	no		--config --server --since --output --until --user --node --action --limit	감사 로그(admin만): 모든 노드의 바꾸는 요청·로그인·콘솔 열기를 새 것부터. `audit verify`는 해시 사슬 확인	crates/orbivisorctl
-cli:audit verify	yes		--config --path --server --output	감사 로그 해시 사슬 확인(계획 127-1): 모든 노드의 사슬과 닻을 견준다. 깨진 노드가 있으면 끝 코드 1	crates/orbivisorctl
+cli:audit verify	yes		--config --path --ca --server --key-fingerprint --output --every-signature	감사 로그 해시 사슬 확인(계획 127-1): 모든 노드의 사슬과 닻을 견준다. 깨진 노드가 있으면 끝 코드 1	crates/orbivisorctl
 cli:remote	no		--config --server --output	원격 클러스터: 다른 Orbivisor 클러스터를 등록해 상태를 모아 보고, 그 클러스터의 API를 이 클러스터를 거쳐 부른다(저장한 그 클러스터의 API 토큰으로)	crates/orbivisorctl
 cli:remote list	yes		--config --server --output	원격 클러스터들과 마지막으로 모은 상태(이름, 클러스터, 버전, 노드 online/total, VM running/total)	crates/orbivisorctl
 cli:remote show	yes	<NAME>	--config --server --output	원격 하나의 설정과 상태를 보인다(토큰은 id만)	crates/orbivisorctl
 cli:remote add	yes	<NAME>	--config --url --ca-fingerprint --server --output --token-file --yes	원격을 등록한다(admin). 서버가 그 클러스터에 연결해 CA 지문과 토큰을 확인한다	crates/orbivisorctl
-cli:remote set	yes	<NAME>	--config --url --ca-fingerprint --server --output --token-file	원격을 바꾼다(admin). 준 것만 바꾼다. 주소나 지문을 바꾸면 토큰도 다시 준다	crates/orbivisorctl
+cli:remote set	yes	<NAME>	--config --url --ca-fingerprint --server --next-ca-fingerprint --output --token-file	원격을 바꾼다(admin). 준 것만 바꾼다. 주소나 지문을 바꾸면 토큰도 다시 준다	crates/orbivisorctl
 cli:remote remove	yes	<NAME>	--config --server --output	원격을 지운다(admin). 원격 클러스터의 토큰은 그대로 남는다	crates/orbivisorctl
 cli:remote refresh	yes	<NAME>	--config --server --output	원격 상태를 곧 다시 모아 보인다(admin)	crates/orbivisorctl
 cli:remote vms	yes	<NAME>	--config --server --output	원격 클러스터의 VM 목록(이 클러스터를 거쳐 읽는다)	crates/orbivisorctl

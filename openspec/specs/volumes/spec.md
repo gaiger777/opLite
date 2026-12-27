@@ -1,6 +1,6 @@
 # volumes
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 storage · 계보 계획 2, 5, 10, 88, 127 · 안내서 `docs/guide/storage.md#지울-때-데이터-지우기`
+> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 2, 5, 10, 88, 127 · 안내서 `docs/guide/storage.md#지울-때-데이터-지우기`
 
 ## Purpose
 
@@ -144,9 +144,16 @@ API는 쓰는 VM이 없는 볼륨의 Task를, 노드 로컬 풀에 있는 볼륨
 - **WHEN** `ceph`의 볼륨을 만들고, 늘리고, 지운다
 - **THEN** 세 Task 모두 id가 가장 작은 노드가 맡는다(공유 LVM 풀도 같다)
 
+#### Scenario: 막 만든 풀의 첫 확인
+
+- **GIVEN** 온라인 노드의 첫 확인이 아직 끝나지 않았고 볼륨 만들기의 풀 검사 결과가 `pool_unavailable`이다
+- **WHEN** 최초 검사 직후 풀이 준비된다
+- **THEN** 검사 전에 읽은 대기 여부에 따라 100ms 뒤 다시 검사해 준비된 풀로 진행한다
+- **AND** 대기 기한은 10초이며 다른 오류이거나 대기할 노드가 없으면 검사 결과를 바로 돌려준다
+
 #### Scenario: 풀이 준비된 노드가 없다
 
-- **GIVEN** 어느 노드도 NFS 풀 `nas`의 상태를 알리지 않았다
+- **GIVEN** NFS 풀 `nas`를 쓸 수 있는 온라인 노드가 없고 첫 확인의 대기 기한이 지났다
 - **WHEN** `nas`에 볼륨을 만든다
 - **THEN** 409 `pool_unavailable`이고 볼륨은 만들어지지 않는다
 - **AND** 디렉터리 풀은 상태를 알리기 전에도 쓸 수 있다고 보고, 준비되지 않았다고 알렸을 때만 거절한다
@@ -812,7 +819,7 @@ CLI `volume create`는 출처가 없으면 `--pool`과 `--size`를 요구하고,
 | 볼륨 쓰기에는 할당 권한이 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/volumes.rs::check_new_volume` `crates/orbivisor-api/src/volumes.rs::resize_volume` `crates/orbivisor-api/src/authz/mod.rs::require_shared_users` | `crates/orbivisor-api/tests/snapshots.rs::resize_only_grows_and_runs_where_the_volume_is_used` `crates/orbivisor-api/tests/disk_move.rs::a_shared_volume_needs_rights_on_the_vms_using_it` | 시험 |
 | 빈 디스크 볼륨만 만든다 | `crates/orbivisor-api/src/volumes.rs::check_new_volume` `crates/orbivisor-api/src/volumes.rs::check_volume_name` `crates/orbivisor-api/src/resources.rs::check_name` | `crates/orbivisor-api/tests/volumes.rs::iso_volumes_follow_the_iso_rules` `crates/orbivisor-api/tests/templates_api.rs::volumes_cannot_be_created_with_a_base` | 시험 |
 | 풀이 담는 형식만 받는다 | `crates/orbivisor-api/src/volumes.rs::check_volume_format` `crates/orbivisor-types/src/storage.rs::pool_formats` `crates/orbivisor-types/src/storage.rs::VolumeSpec` | `crates/orbivisor-api/tests/pools.rs::lvm_thin_pools_are_node_local_and_hold_raw_volumes` `crates/orbivisor-api/tests/pools.rs::lvm_shared_pools_are_always_shared_and_hold_qcow2_or_raw_volumes` | 시험 |
-| 볼륨 Task는 풀을 쓸 수 있는 노드가 맡는다 | `crates/orbivisor-api/src/volumes.rs::pool_node` `crates/orbivisor-api/src/volumes.rs::volume_node` `crates/orbivisor-types/src/storage.rs::pool_usable_on` | `crates/orbivisor-api/tests/pools.rs::volume_tasks_go_to_the_lowest_ready_node` `crates/orbivisor-api/tests/pools.rs::volume_tasks_go_to_a_node_where_the_pool_is_ready` `crates/orbivisor-api/tests/pools.rs::volume_tasks_never_go_to_a_witness` | 시험 |
+| 볼륨 Task는 풀을 쓸 수 있는 노드가 맡는다 | `crates/orbivisor-api/src/volumes.rs::pool_node` `crates/orbivisor-api/src/volumes.rs::volume_node` `crates/orbivisor-types/src/storage.rs::pool_usable_on` `crates/orbivisor-api/src/volumes.rs::create_volume` `crates/orbivisor-api/src/volumes.rs::wait_checked` `crates/orbivisor-api/src/volumes.rs::check_pending` | `crates/orbivisor-api/tests/pools.rs::volume_tasks_go_to_the_lowest_ready_node` `crates/orbivisor-api/tests/pools.rs::volume_tasks_go_to_a_node_where_the_pool_is_ready` `crates/orbivisor-api/tests/pools.rs::volume_tasks_never_go_to_a_witness` `crates/orbivisor-api/src/volumes.rs::a_pool_that_becomes_ready_right_after_the_check_is_checked_again` | 시험 |
 | 만들기 Task가 끝나야 볼륨을 쓸 수 있다 | `crates/orbivisor-api/src/volumes.rs::create_volume` `crates/orbivisor-api/src/tasks.rs::create_volume` `crates/orbivisor-api/src/tasks.rs::mark_ready` | `crates/orbivisor-api/tests/volumes.rs::creates_and_deletes_volume_files` | 시험 |
 | 실패한 만들기는 볼륨을 남기지 않는다 | `crates/orbivisor-api/src/tasks.rs::cleanup` `crates/orbivisor-api/src/tasks.rs::remove_volume` `crates/orbivisor-api/src/tasks/failure.rs::if_no_space` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-types/src/task_failure.rs::is_no_space` | `crates/orbivisor-api/tests/volumes.rs::failed_create_removes_the_volume` | 시험 |
 | Task 없이 남은 볼륨은 만든 노드가 치운다 | `crates/orbivisor-api/src/tasks.rs::sweep_orphans` `crates/orbivisor-api/src/tasks.rs::retry_orphans` `crates/orbivisor-api/src/tasks.rs::vmware_target_alive` `crates/orbivisor-api/src/restore_hold.rs::active` | `crates/orbivisor-api/tests/tasks.rs::orphans_of_a_previous_opld_are_removed` `crates/orbivisor-api/tests/tasks.rs::orphans_are_removed_only_by_the_node_that_made_them` `crates/orbivisor-api/tests/tasks.rs::orphans_on_an_unmounted_pool_are_removed_later` `crates/orbivisor-api/tests/restore_hold.rs::hold_keeps_orphan_volumes` | 시험 |
@@ -866,6 +873,7 @@ CLI `volume create`는 출처가 없으면 `--pool`과 `--size`를 요구하고,
   - `crates/orbivisor-types/src/storage.rs::VolumeStatus`의 `incoming` 주석 — 옮겨 오는 볼륨은 사용량 재기가 건드리지 않는다 —
     `usage_owner`와 `refresh_once`는 `incoming`을 보지 않아, 공유 풀에 있으면 잰다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 막 만든 풀에서 쓰는 100ms 간격과 10초 기한은 코드로 확인했다.
   - 볼 수 있는 볼륨만 돌려준다: "공유 볼륨의 주인은 풀이다".
   - 볼륨 쓰기에는 할당 권한이 있어야 한다: "풀에 권한이 없는 사용자가 만든다". "공유 볼륨 늘리기"의 시험은 403과 404를 모두 통과시킨다. 403으로
     정해지는 것은 코드로 확인했다.

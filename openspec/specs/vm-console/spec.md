@@ -1,18 +1,18 @@
 # vm-console
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 1, 5, 6, 8, 13, 34, 62, 85, 94, 100, 127 · 안내서 `docs/guide/access.md#웹-ui`
+> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 1, 5, 6, 8, 13, 34, 62, 85, 94, 100, 127, 175, 176 · 안내서 `docs/guide/access.md#웹-ui`
 
 ## Purpose
 
 VM 콘솔은 도는 VM의 화면(VNC)을 브라우저나 VNC 뷰어로 보고 키보드·마우스를 넣는 길이다. 네트워크가 끊긴 게스트나 부팅 중인 게스트를
 다루려는 운영자와 VM 사용자가 웹 화면과 CLI로 쓴다. 어느 노드의 API에 붙어도 VM이 도는 노드의 화면이 열리고, 권한이나 로그인 세션을
-잃으면 열려 있던 콘솔도 닫힌다.
+잃으면 열려 있던 콘솔도 닫힌다. 컨테이너는 같은 API로 글자 터미널을 연다.
 
 ## Requirements
 
 ### Requirement: 콘솔은 VM의 VNC 바이트를 WebSocket으로 잇는다
 
-API는 `GET /vms/{key}/console`의 WebSocket 업그레이드를 받으면 그 VM의 VNC 소켓에 새 연결을 열어, 받은 바이너리 메시지를 VNC로 쓰고
+API는 일반 VM의 `GET /vms/{key}/console`에서 WebSocket 업그레이드를 받으면 그 VM의 VNC 소켓에 새 연결을 열어, 받은 바이너리 메시지를 VNC로 쓰고
 VNC가 보낸 바이트를 바이너리 메시지로 돌려줘야 한다(SHALL).
 
 #### Scenario: 화면을 연다
@@ -35,7 +35,7 @@ VNC가 보낸 바이트를 바이너리 메시지로 돌려줘야 한다(SHALL).
 
 ### Requirement: 화면은 노드 안의 유닉스 소켓으로만 낸다
 
-드라이버는 켜는 VM마다 QEMU의 VNC 서버를 런타임 디렉터리의 유닉스 소켓 `vm/<VM id>/vnc.sock`에 열어야 한다(SHALL).
+드라이버는 일반 VM을 켤 때마다 QEMU의 VNC 서버를 런타임 디렉터리의 유닉스 소켓 `vm/<VM id>/vnc.sock`에 열어야 한다(SHALL).
 
 #### Scenario: 켠 VM의 소켓
 
@@ -52,7 +52,7 @@ VNC가 보낸 바이트를 바이너리 메시지로 돌려줘야 한다(SHALL).
 
 ### Requirement: 켜는 VM마다 콘솔이 쓸 화면과 입력 장치를 단다
 
-드라이버는 켜는 VM마다 USB 태블릿과 USB 키보드를 달고, 주 화면으로 쓰는 GPU가 없으면 노드의 CPU 아키텍처에 맞는 흉내 화면 장치도 하나
+드라이버는 일반 VM을 켤 때마다 USB 태블릿과 USB 키보드를 달고, 주 화면으로 쓰는 GPU가 없으면 노드의 CPU 아키텍처에 맞는 흉내 화면 장치도 하나
 달아야 한다(SHALL).
 
 #### Scenario: x86_64 노드
@@ -551,6 +551,50 @@ VM 상세의 개요는 사용자가 미리 보기를 켰을 때만 콘솔을 보
 - **WHEN** `/fleet/c/b/vms/web/console`을 연다
 - **THEN** 이 클러스터의 콘솔 화면과 같이 화면 탭이 없고 단축키를 받지 않는다
 
+### Requirement: 컨테이너 콘솔은 터미널 입력과 크기 변경을 구분한다
+
+노드는 컨테이너의 콘솔 소켓으로 들어온 입력을 첫 바이트에 따라 키 입력과 크기 변경으로 나누고 잘못된 메시지를 보낸 연결은 끊어야 한다(SHALL).
+
+#### Scenario: 일반 컨테이너의 터미널에 입력한다
+
+- **WHEN** 웹에서 `/api/v1/vms/ct/console`을 열고 글자와 100열 30줄 크기를 보낸다
+- **THEN** 키 입력은 종류 0, 길이, UTF-8 바이트이며 크기 변경은 종류 1, 열, 줄이다
+- **AND** 종류는 1바이트이고 나머지 숫자는 빅 엔디언 16비트이며 긴 입력은 65,535바이트 단위로 나눈다
+
+#### Scenario: 직접 보낸 크기가 범위를 벗어난다
+
+- **WHEN** 1000열 1줄과 1001열 1줄, 0열 24줄 또는 종류 2를 각각 보낸다
+- **THEN** 첫 크기만 입력 통로에 도달하고 나머지 연결은 닫힌다
+
+### Requirement: 같은 컨테이너의 출력을 여러 연결에 나눈다
+
+노드는 새 콘솔 연결에 최근 64 KiB의 출력을 먼저 보내고 이후 출력을 공유하되 밀린 연결 때문에 다른 연결을 막지 않아야 한다(SHALL).
+
+#### Scenario: 늦게 접속했거나 읽기가 멈춘 사용자가 있다
+
+- **WHEN** 출력이 64 KiB를 넘은 뒤 새 사용자가 들어온다
+- **THEN** 끝의 64 KiB부터 받고 그 뒤 같은 출력을 본다
+- **AND** 읽기가 멈춘 연결이 256조각짜리 대기열에서 밀려나면 해당 연결만 끊긴다
+
+### Requirement: 강한 격리에서는 직렬 포트의 크기를 바꾸지 않는다
+
+웹 화면은 강한 격리의 콘솔을 80×24로 고정하고 드라이버는 크기 메시지를 직렬 포트에 쓰지 않아야 한다(SHALL).
+
+#### Scenario: 두 사용자가 같은 직렬 포트를 본다
+
+- **WHEN** 한쪽이 크기와 키 입력을 보내고 게스트가 출력한다
+- **THEN** 게스트에는 키만 전달되고 두 사용자가 같은 출력을 받는다
+- **AND** 웹에서는 100열 30줄로 바꿔도 크기 메시지를 보내지 않고 80×24 고정을 안내한다
+
+### Requirement: 터미널 미리 보기에서는 입력을 차단한다
+
+웹 화면은 컨테이너 콘솔 미리 보기에서 키 입력과 크기 전송을 막고 본 화면에서도 사용자가 직접 입력하기 전까지 터미널의 자동 응답을 보내지 않아야 한다(SHALL).
+
+#### Scenario: 최근 출력을 재생한다
+
+- **WHEN** 미리 보기에서 창을 40열 10줄로 바꾸거나 본 화면에서 첫 키 입력 전에 터미널이 커서 위치를 자동 응답한다
+- **THEN** 미리 보기에서 보낸 메시지는 0개이고 일반 격리 본 화면은 처음 보낸 크기 메시지 1개뿐이다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -571,11 +615,15 @@ VM 상세의 개요는 사용자가 미리 보기를 켰을 때만 콘솔을 보
 | CLI는 로컬 포트로 VNC 뷰어를 콘솔에 잇는다 | `crates/orbivisorctl/src/cli.rs::Console` `crates/orbivisorctl/src/console.rs::serve` `crates/orbivisorctl/src/console.rs::open` `crates/orbivisorctl/src/console.rs::bridge` | `crates/orbivisord/tests/e2e.rs::cli_creates_vm_opens_console_and_survives_kill_9` | 시험 |
 | 웹은 vm.console이 있는 도는 VM에만 콘솔을 권한다 | `web/src/vms/actions.ts::availability` `web/src/vms/VmListPage.tsx::ConsoleLink` `web/src/vms/VmMenu.tsx::VmMenu` `web/src/vms/VmPeek.tsx::VmPeek` `web/src/vms/detail/VmHeader.tsx` `web/src/vms/detail/OverviewTab.tsx::OverviewTab` `web/src/palette/CommandPalette.tsx::usePaletteItems` | `web/src/vms/VmListPage.test.tsx` `web/src/vms/VmDetailPage.test.tsx` `web/src/vms/actions.test.ts` | 시험 |
 | 콘솔 화면은 권한과 VM 상태를 확인하고 연다 | `web/src/vms/ConsolePage.tsx::ConsolePage` `web/src/vms/VmConsole.tsx::VmConsole` `web/src/vms/detail/tabs.ts::legacyTarget` | `web/src/vms/ConsolePage.test.tsx` `web/src/vms/VmConsole.test.tsx` `web/src/vms/detail/tabs.test.ts` `web/src/vms/detail/VmDetail.test.tsx` | 시험 |
-| 도는 VM에서 끊긴 웹 콘솔은 사용자가 다시 잇는다 | `web/src/vms/VmConsole.tsx::VmConsole` `web/src/vms/VmConsole.tsx::consoleUrl` | `web/src/vms/VmConsole.test.tsx` | 시험 |
+| 도는 VM에서 끊긴 웹 콘솔은 사용자가 다시 잇는다 | `web/src/vms/VmConsole.tsx::VmConsole` `web/src/vms/consoleUrl.ts::consoleUrl` | `web/src/vms/VmConsole.test.tsx` | 시험 |
 | 웹 콘솔은 브라우저가 가로채는 입력을 단추로 보낸다 | `web/src/vms/VmConsole.tsx::PASTE_LIMIT` `web/src/vms/VmConsole.tsx::VmConsole` `web/src/vms/keysyms.ts::keyEvents` | `web/src/vms/VmConsole.test.tsx` | 시험 |
 | 웹 콘솔은 VM 화면을 칸에 맞춰 보인다 | `web/src/vms/VmConsole.tsx::VmConsole` `web/src/vms/ConsolePage.tsx::ConsolePage` | `web/src/vms/VmConsole.test.tsx` | 시험 |
 | 개요의 화면 미리 보기는 보기 전용이고 스스로 끊는다 | `web/src/vms/detail/OverviewTab.tsx::ConsoleCard` `web/src/vms/detail/OverviewTab.tsx::PREVIEW_IDLE_MS` `web/src/vms/VmConsole.tsx::VmConsole` | `web/src/vms/detail/VmDetail.test.tsx` | 시험 |
 | 콘솔 화면에서는 웹 단축키를 받지 않는다 | `web/src/layout/nav.ts::isFullWidth` `web/src/layout/AppLayout.tsx` | `web/src/layout/HeaderTools.test.tsx` `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
+| 컨테이너 콘솔은 터미널 입력과 크기 변경을 구분한다 | `crates/orbivisor-api/src/console.rs::bridge` `crates/orbivisor-driver/src/container/console.rs::read` `crates/orbivisor-driver/src/container/console.rs::serve` `web/src/vms/terminalMessages.ts::keyMessages` `web/src/vms/terminalMessages.ts::sizeMessage` | `crates/orbivisor-driver/src/container/console.rs::sizes_are_limited` `web/src/vms/ContainerConsole.test.tsx` | 시험 |
+| 같은 컨테이너의 출력을 여러 연결에 나눈다 | `crates/orbivisor-driver/src/container/console.rs::put` `crates/orbivisor-driver/src/container/console.rs::serve` | `crates/orbivisor-driver/src/container/console.rs::late_readers_get_the_end_of_the_history` `crates/orbivisor-driver/src/container/console.rs::a_stuck_reader_blocks_nobody` | 시험 |
+| 강한 격리에서는 직렬 포트의 크기를 바꾸지 않는다 | `crates/orbivisor-driver/src/qemu.rs::console_endpoint` `crates/orbivisor-driver/src/qemu/serial_console.rs::pump` `web/src/vms/ContainerConsole.tsx::ContainerConsole` | `crates/orbivisor-driver/src/qemu/serial_console.rs::one_serial_port_is_shared` `web/src/vms/ContainerConsole.test.tsx` | 시험 |
+| 터미널 미리 보기에서는 입력을 차단한다 | `web/src/vms/ContainerConsole.tsx::ContainerConsole` | `web/src/vms/ContainerConsole.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -587,6 +635,7 @@ VM 상세의 개요는 사용자가 미리 보기를 켰을 때만 콘솔을 보
   - 계획 13은 비밀번호를 바꿔도 열린 콘솔을 남겼고, 계획 34가 콘솔 열기를 감사에 넣었다. 계획 62가 권한을 잃은 콘솔 닫기(2초)를, 계획
     127이 끝난 세션의 콘솔 닫기를 더해 계획 13의 결정을 쿠키 세션에서 뒤집었다.
   - 계획 85가 상세의 콘솔 탭을 없애고 개요의 콘솔 칸으로 바꿨다. 계획 100이 HTTP/2 위의 WebSocket을 더했다.
+  - 계획 175의 글자 콘솔과 설계 176 §5의 직렬 포트 공유를 `docs/guide/containers.md` 만들기 절과 대조했다.
 - **문서와 코드의 차이**:
   - `docs/guide/access.md` 비밀번호 변경 — 열린 콘솔은 연결할 때 한 번 인증하므로 비밀번호를 바꿔도 끊기지 않는다 — 쿠키 세션으로 연 콘솔은
     세션 세대가 달라져 다음 확인에서 닫힌다(대장 D-29와 같다).
@@ -629,6 +678,7 @@ VM 상세의 개요는 사용자가 미리 보기를 켰을 때만 콘솔을 보
   - 웹 콘솔은 VM 화면을 칸에 맞춰 보인다: "전체 화면", "좁은 창", 해상도 변경을 요청하지 않는 것(noVNC `resizeSession`의 기본값인 끔을 그대로
     쓴다). 시험은 noVNC의 맞춤 설정(`scaleViewport`)을 켜는 것만 단언한다.
   - 콘솔 화면에서는 웹 단축키를 받지 않는다: 휴대폰 탭 막대가 없는 것. 원격 콘솔은 주소 판정(`isFullWidth`)만 시험한다.
+  - 입력 65,535바이트 단위로 나누기와 출력 대기열 256조각의 실제 경계는 코드로 확인했다.
 - **다루지 않는 것**:
   - 원격 클러스터 VM의 콘솔 중계(루트 `vm.console`, 닫는 까닭 `4403`·`4502`, 원격마다 32개, 감사 `remote.console`) — `remote-proxy`.
     원격 화면에 들어가기 — `fleet-remote-screens`
@@ -640,6 +690,7 @@ VM 상세의 개요는 사용자가 미리 보기를 켰을 때만 콘솔을 보
   - GPU 청구와 주 화면 GPU(`display`)를 고르는 것 — `vm-gpus`
   - 노드 인증서와 멤버 확인 — `cluster-membership`, 링크 고르기 — `multi-link`, QEMU 프로세스와 런타임 디렉터리의 권한 — `qemu-isolation`
   - 노드 자체의 로컬 콘솔 로그인 막기 — `lockdown`, 단축키 표와 명령 팔레트 — `web-shell`, 복구 시험의 콘솔 링크 — `recovery-checks`
+  - 컨테이너 생성·격리 기준은 `containers`에 둔다.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
   - 대장 Q-20과 같은 뿌리: 토큰을 지우거나 토큰이 만료·폐기돼도 그 토큰으로 연 콘솔은 곧바로 닫히지 않는다. 앵커 —
     `crates/orbivisor-api/src/console.rs::revoked`.

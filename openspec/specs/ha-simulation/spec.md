@@ -1,6 +1,6 @@
 # ha-simulation
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 81, 86, 94, 117 · 안내서 `docs/guide/capacity.md#ha-대비n1`
+> 기준 main `79184548` (2026-12-27) · 도메인 placement · 계보 계획 81, 86, 94, 117, 159 · 안내서 `docs/guide/capacity.md#ha-대비n1`
 
 ## Purpose
 
@@ -645,7 +645,7 @@ HA가 아닌 VM은 그 노드가 다시 뜰 때까지 꺼진 채로 두어야 �
 ### Requirement: 데몬만 죽은 노드는 watchdog 시간을 따른다
 
 장애 미리보기는 `daemon_kill`이면 orbivisord가 watchdog 시간 안에 돌아올 때 HA VM을 그대로 두고, 강제 차단 방식이 `watchdog`이고 HA VM이 도는 노드가 그
-시간을 넘기거나 wdmd로 watchdog를 쓰면 노드를 재시작시켜야 한다(SHALL).
+기한을 넘기면 노드를 재시작시켜야 한다(SHALL).
 
 #### Scenario: 제때 돌아온다
 
@@ -660,9 +660,14 @@ HA가 아닌 VM은 그 노드가 다시 뜰 때까지 꺼진 채로 두어야 �
 
 #### Scenario: wdmd 노드
 
-- **GIVEN** 노드가 검사 간격 10초, `fire_timeout` 60초인 wdmd를 쓴다
+- **GIVEN** `fast` 노드가 검사 간격 10초, `fire_timeout` 60초인 wdmd를 쓴다
 - **WHEN** 데몬이 7초에 돌아온다
-- **THEN** 그래도 80초에 `watchdog_reset`이 있고 HA VM의 결과는 `restarted`다
+- **THEN** 7초에 `daemon_back`이 있고 `watchdog_reset`이 없으며 HA VM은 `unaffected`다. 실제 연결 인수는 `ha-recovery`에서 다룬다
+
+#### Scenario: wdmd 기한 초과
+
+- **WHEN** 같은 노드에서 데몬이 200초 뒤 돌아온다
+- **THEN** 기한 20초에 장치 제한 60초를 더한 80초에 `watchdog_reset`, 92초에 `recover`가 있고 HA VM의 결과는 `moved`다
 
 #### Scenario: process 강제 차단 노드
 
@@ -798,7 +803,7 @@ VM을 `degraded`로 답해야 한다(SHALL).
 | 과반수와 리더를 잃는 장애를 센다 | `crates/orbivisor-api/src/ha_sim.rs::quorum` `crates/orbivisor-api/src/ha_sim.rs::leader_tick` | `crates/orbivisor-api/src/ha_sim.rs::two_nodes_without_a_witness_fence_everything` `crates/orbivisor-api/src/ha_sim.rs::a_leader_failure_adds_the_election` | 시험 |
 | 바로 옮기지 못하는 HA VM은 까닭과 함께 기다린다 | `crates/orbivisor-api/src/ha_sim.rs::recover` `crates/orbivisor-api/src/ha.rs::Starting` `crates/orbivisor-api/src/ha.rs::pick_error` | — | 코드 |
 | 거듭 끊기는 노드를 불안정으로 센다 | `crates/orbivisor-api/src/ha_sim.rs::flaps` `crates/orbivisor-api/src/ha_sim.rs::premigrate` | `crates/orbivisor-api/src/ha_sim.rs::repeated_flaps_mark_the_node_unstable` | 시험 |
-| 데몬만 죽은 노드는 watchdog 시간을 따른다 | `crates/orbivisor-api/src/ha_sim.rs::apply` `crates/orbivisor-api/src/ha_sim.rs::tick` | `crates/orbivisor-api/src/ha_sim.rs::a_daemon_kill_is_harmless_when_it_comes_back_in_time` `crates/orbivisor-api/src/ha_sim.rs::a_daemon_kill_on_a_wdmd_node_resets_it` | 시험 |
+| 데몬만 죽은 노드는 watchdog 시간을 따른다 | `crates/orbivisor-api/src/ha_sim.rs::apply` `crates/orbivisor-api/src/ha_sim.rs::tick` | `crates/orbivisor-api/src/ha_sim.rs::a_daemon_kill_is_harmless_when_it_comes_back_in_time` `crates/orbivisor-api/src/ha_sim.rs::a_daemon_kill_on_a_wdmd_node_resets_it_only_without_a_restart` | 시험 |
 | 정상 종료는 종료 정책대로 센다 | `crates/orbivisor-api/src/ha_sim.rs::shutdown` `crates/orbivisor-api/src/ha_sim.rs::policy_name` | `crates/orbivisor-api/src/ha_sim.rs::graceful_shutdown_follows_the_policy` | 시험 |
 | 스토리지망과 VM망 장애는 HA 상태 검사를 따른다 | `crates/orbivisor-api/src/ha_sim.rs::network_check` `crates/orbivisor-api/src/ha_sim.rs::degrade` `crates/orbivisor-api/src/ha_health.rs::affected` | — | 코드 |
 | 저장하지 않은 설정으로 다시 돌려 본다 | `crates/orbivisor-api/src/ha_sim.rs::simulate` | `crates/orbivisor-api/src/ha_sim.rs::the_profile_override_changes_the_times` `crates/orbivisor-api/src/ha_sim.rs::power_loss_recovers_after_recover_after` `crates/orbivisor-api/src/ha_sim.rs::two_nodes_without_a_witness_fence_everything` | 시험 |

@@ -1,6 +1,6 @@
 # multi-link
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 49, 117 · 안내서 `docs/guide/cluster.md#클러스터-통신-다중-링크`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 49, 117, 171 · 안내서 `docs/guide/cluster.md#클러스터-통신-다중-링크`
 
 ## Purpose
 
@@ -65,9 +65,9 @@
 - **THEN** `cluster_addresses has several links but cluster_listen (10.1.0.5:9007) listens on one address`로 시작하는 경고를 남긴다
 - **AND** 설정 검사는 통과한다
 
-### Requirement: 링크를 더해 다시 시작하면 같은 키로 인증서를 다시 서명한다
+### Requirement: 다시 시작할 때 CA 잠금에 따라 새 링크의 인증서를 준비한다
 
-노드는 다시 시작할 때 노드 인증서에 `address`, 링크 호스트, `localhost`, `127.0.0.1`, `::1` 가운데 빠진 이름이 있으면, 노드 간 서버를 띄우기 전에
+CA가 잠기지 않았고 현재 CA가 서명한 인증서를 쓰는 노드는 다시 시작할 때 인증서에 `address`, 링크 호스트, `localhost`, `127.0.0.1`, `::1` 가운데 빠진 이름이 있거나 만료까지 60일 미만이면, 노드 간 서버를 띄우기 전에
 저장된 클러스터 CA로 같은 키에 빠진 이름을 더한 인증서를 서명해 저장해야 한다(SHALL).
 
 #### Scenario: 링크를 더한 노드
@@ -77,8 +77,20 @@
 - **THEN** 저장된 인증서의 이름은 `127.0.0.1`, `localhost`, `::1`, `127.0.0.2`이고 노드 id와 개인키는 그대로다
 - **AND** 나갔다 다시 합류하지 않아도 된다
 
+#### Scenario: 잠긴 CA에서 링크를 추가한다
+
+- **GIVEN** CA 개인 키가 잠겨 있고 새 링크의 이름이 노드 인증서에 없다
+- **WHEN** 노드를 다시 시작한다
+- **THEN** 시작할 때 직접 서명하지 않는다. `CertKeeper`가 새 키로 서명을 요청하며 발급 전에는 새 링크를 알리지 않는다
+
+#### Scenario: 교체 중 새 CA가 발급한 인증서
+
+- **WHEN** 새 CA의 노드 인증서를 쓰는 노드에 링크를 추가하고 다시 시작한다
+- **THEN** 현재 저장된 옛 CA로 다시 서명하지 않는다
+
 #### Scenario: 이름이 다 있다
 
+- **GIVEN** 만료까지 60일 이상 남았다
 - **WHEN** 같은 설정으로 한 번 더 다시 시작한다
 - **THEN** 인증서는 바뀌지 않는다
 
@@ -542,7 +554,7 @@ API는 `GET /cluster`의 멤버마다 모든 링크를 우선 차례로 `cluster
 | 링크 목록은 설정의 차례를 따르고 없으면 `address` 하나다 | `crates/orbivisord/src/config.rs::cluster_links` `crates/orbivisord/src/config.rs::cluster_hosts` `crates/orbivisord/src/restore_state.rs::prepare` `crates/orbivisor-cluster/src/restore.rs::restore_fresh` | `crates/orbivisord/src/config.rs::cluster_links_default_to_the_address_and_keep_their_order` | 시험 |
 | 쓸 수 없거나 겹치는 링크 호스트는 설정에서 거절한다 | `crates/orbivisord/src/config.rs::validate` `crates/orbivisor-types/src/host.rs::valid_host` `crates/orbivisor-types/src/host.rs::same_host` | `crates/orbivisord/src/config.rs::validates_cluster_addresses` | 시험 |
 | 링크가 여럿인데 한 주소만 들으면 경고한다 | `crates/orbivisord/src/config.rs::links_warning` `crates/orbivisord/src/main.rs::run` | `crates/orbivisord/src/config.rs::cluster_links_default_to_the_address_and_keep_their_order` | 시험 |
-| 링크를 더해 다시 시작하면 같은 키로 인증서를 다시 서명한다 | `crates/orbivisord/src/member.rs::resign_node_cert` `crates/orbivisord/src/config.rs::cert_names` `crates/orbivisor-peer/src/pki.rs::csr_for_key` | `crates/orbivisord/src/member.rs::a_restart_with_new_links_signs_the_node_cert_again` `crates/orbivisord/tests/cluster.rs::adding_links_and_restarting_updates_the_certificate_and_the_membership` | 시험 |
+| 다시 시작할 때 CA 잠금에 따라 새 링크의 인증서를 준비한다 | `crates/orbivisord/src/member.rs::resign_node_cert` `crates/orbivisord/src/config.rs::cert_names` `crates/orbivisor-pki/src/lib.rs::csr_for_key` `crates/orbivisor-api/src/cert_keeper.rs::wants` `crates/orbivisor-api/src/cert_keeper.rs::reason` `crates/orbivisor-pki/src/lib.rs::needs_renewal` | `crates/orbivisord/src/member.rs::a_restart_with_new_links_signs_the_node_cert_again` `crates/orbivisord/tests/cluster.rs::adding_links_and_restarting_updates_the_certificate_and_the_membership` | 시험 |
 | 인증서에 이름이 있는 링크만 클러스터에 알린다 | `crates/orbivisord/src/bootstrap.rs::announced_links` `crates/orbivisord/src/bootstrap.rs::newly_missing` `crates/orbivisord/src/bootstrap.rs::refresh_features` | `crates/orbivisord/src/bootstrap.rs::registration_announces_only_links_named_in_the_certificate` `crates/orbivisord/src/bootstrap.rs::refresh_restores_only_links_named_in_the_certificate` `crates/orbivisord/src/bootstrap.rs::refresh_restores_features_erased_by_an_old_leader` `crates/orbivisord/src/bootstrap.rs::registration_records_the_cluster_links` | 시험 |
 | 모든 노드가 `multi-link`를 알릴 때만 링크를 맞춘다 | `crates/orbivisor-cluster/src/voters.rs::link_fix` `crates/orbivisor-cluster/src/voters.rs::MULTI_LINK` `crates/orbivisor-types/src/node.rs::FEATURES` | `crates/orbivisor-cluster/tests/links.rs::links_wait_until_every_node_knows_the_feature` `crates/orbivisor-cluster/src/voters.rs::link_fix_picks_one_node_at_a_time` | 시험 |
 | 리더는 노드가 알린 링크로 한 번에 한 노드씩 고친다 | `crates/orbivisor-cluster/src/voters.rs::tick` `crates/orbivisor-cluster/src/voters.rs::plan` `crates/orbivisor-cluster/src/voters.rs::fix_listed` `crates/orbivisor-cluster/src/voters.rs::alive_majority` `crates/orbivisor-cluster/src/voters.rs::link_fix` `crates/orbivisor-cluster/src/voters.rs::sync_links` | `crates/orbivisor-cluster/tests/links.rs::the_leader_adopts_the_links_the_nodes_report` `crates/orbivisor-cluster/src/voters.rs::link_fix_picks_one_node_at_a_time` | 시험 |
@@ -602,7 +614,7 @@ API는 `GET /cluster`의 멤버마다 모든 링크를 우선 차례로 `cluster
   - 링크 목록은 설정의…: "상태 백업에서 되살린 노드"(되살리기 시험은 링크 하나를 넣고 멤버십의 링크를 단언하지 않는다).
   - 쓸 수 없거나 겹치는…: 실패 메시지의 글(시험은 거절만 본다).
   - 링크가 여럿인데…: 시작할 때 로그로 남기는 것(시험은 경고 글을 만드는 함수만 본다).
-  - 링크를 더해 다시 시작하면…: "링크를 뺐다", "다시 서명하지 못한다".
+  - 계획 171의 CA 잠금과 교체 중 링크 추가, 갱신 기한, "링크를 뺐다", "다시 서명하지 못한다"는 코드에서 확인했다.
   - 인증서에 이름이 있는…: 인증서 파일이 있는데 읽거나 풀지 못하는 경우(인증서가 없는 채 등록하는 것은 시험이 지나간다), 실제 간격 60초. 경고를 되풀이하지 않는 것은 단위 시험
     `missing_links_are_warned_only_when_they_change`가 본다.
   - 리더는 노드가 알린 링크로…: "다른 멤버십 변경이 먼저다", 실제 간격 1초(시험은 100 ms), 과반이 리스를 갱신하지 않을 때 고치지 않는 것.

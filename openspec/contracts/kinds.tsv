@@ -65,3 +65,6 @@ kind:cluster-upgrade	ClusterUpgrade	no	클러스터 업그레이드 — 노드�
 kind:pdu	Pdu	no	스마트 랙 PDU — 콘센트 계량·제어(계획 123)	crates/orbivisor-types/src/resource.rs::Kind::Pdu
 kind:advisories	Advisories	no	서명된 취약점 권고 파일 — 이름 `default` 하나(계획 143-5b)	crates/orbivisor-types/src/resource.rs::Kind::Advisories
 kind:state-backup	StateBackup	no	클러스터 상태 백업 설정 — 싱글턴 `default`(계획 143)	crates/orbivisor-types/src/resource.rs::Kind::StateBackup
+kind:update-bundle	UpdateBundle	no	올린 업데이트 묶음 — 서명한 목록과 노드별 준비(계획 152)	crates/orbivisor-types/src/resource.rs::Kind::UpdateBundle
+kind:user-prefs	UserPrefs	no	사용자별 화면 설정(계획 161)	crates/orbivisor-types/src/resource.rs::Kind::UserPrefs
+kind:ca-request	CaRequest	no	노드가 올린 인증서 서명 요청(계획 171)	crates/orbivisor-types/src/resource.rs::Kind::CaRequest

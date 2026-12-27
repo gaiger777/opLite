@@ -1,6 +1,6 @@
 # tasks
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 5, 12, 45 · 안내서 `docs/guide/web-ui.md#알림-센터`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175 · 안내서 `docs/guide/web-ui.md#알림-센터`
 
 ## Purpose
 
@@ -269,6 +269,11 @@ user-data를 가리고, `GET /tasks`와 `GET /tasks/{key}`에서는 그 Task의 
 ### Requirement: 크기나 단계마다 한도가 따로 있는 종류에는 제한 시간을 두지 않는다
 
 실행기는 데이터 크기에 비례해 걸리거나 단계마다 한도를 가진 것으로 정한 종류의 Task에는 전체 제한 시간을 두지 않아야 한다(SHALL).
+
+#### Scenario: 새 작업의 제한 시간
+
+- **WHEN** `node-package-install`, `node-update-prepare`, `container-create`, `vm-template-tools` 또는 자동 스냅샷 복제가 600초를 넘긴다
+- **THEN** 전체 시간 제한으로 끊지 않는다
 
 #### Scenario: 제한이 없는 종류
 
@@ -656,7 +661,7 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
 | 상태는 네 가지이고 시작·끝 시각과 진행률을 남긴다 | `crates/orbivisor-types/src/task.rs::TaskStatus` `crates/orbivisor-types/src/task.rs::TaskState` `crates/orbivisor-api/src/tasks.rs::set_status` | `crates/orbivisor-types/src/task.rs::status_times_are_optional_and_carried_over` `crates/orbivisor-api/tests/downloads.rs::shows_download_progress_and_takes_bodies_without_a_length` | 시험 |
 | 같은 대상의 Task는 맡은 노드에서 차례로 돈다 | `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/tasks.rs::set_status` | `crates/orbivisor-api/tests/clones.rs::clone_fails_cleanly_when_the_source_is_gone` `crates/orbivisor-api/tests/snapshot_tasks.rs::force_stop_during_a_memory_snapshot_fails_it_and_removes_the_tag` `crates/orbivisor-api/tests/tasks.rs::a_task_deleted_while_running_does_not_block_its_queue` | 시험 |
 | Task의 기본 제한 시간은 600초다 | `crates/orbivisor-api/src/tasks.rs::TaskRunnerConfig` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-api/src/tasks/failure.rs::resolve` | `crates/orbivisor-api/tests/clones.rs::timed_out_clone_removes_the_volumes_it_made` `crates/orbivisor-api/src/tasks/failure.rs::executor_errors` | 시험 |
-| 크기나 단계마다 한도가 따로 있는 종류에는 제한 시간을 두지 않는다 | `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-types/src/task.rs::is_ceph` `crates/orbivisor-types/src/task.rs::is_sdn` | `crates/orbivisor-api/tests/backup_tasks.rs::restore_makes_a_stopped_vm_from_the_backup` `crates/orbivisor-api/tests/vm_import_tasks.rs::imports_an_ova_into_a_stopped_vm` | 시험 |
+| 크기나 단계마다 한도가 따로 있는 종류에는 제한 시간을 두지 않는다 | `crates/orbivisor-api/src/tasks.rs` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-types/src/task.rs::is_ceph` `crates/orbivisor-types/src/task.rs::is_sdn` | `crates/orbivisor-api/tests/backup_tasks.rs::restore_makes_a_stopped_vm_from_the_backup` `crates/orbivisor-api/tests/vm_import_tasks.rs::imports_an_ova_into_a_stopped_vm` | 시험 |
 | 재시작으로 끊긴 Task는 이어 하는 종류만 잇는다 | `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/tasks/failure.rs::INTERRUPTED` | `crates/orbivisor-api/tests/tasks.rs::tasks_left_running_by_a_previous_opld_are_failed` `crates/orbivisor-api/tests/updates.rs::a_restarted_opld_keeps_watching_the_upgrade_unit` `crates/orbivisor-api/tests/network_migrate.rs::an_interrupted_migration_task_resumes` `crates/orbivisor-api/tests/vmware_sync.rs::a_restart_resumes_from_the_checkpoint_and_keeps_the_volumes` `crates/orbivisor-api/tests/live_restore_tasks.rs::store_backup_live_restore_runs_survives_restarts_and_pivots` | 시험 |
 | 실패는 원문과 원인 코드를 남긴다 | `crates/orbivisor-api/src/tasks.rs::fail` `crates/orbivisor-api/src/tasks/failure.rs::resolve` `crates/orbivisor-api/src/tasks/failure.rs::coded_over` `crates/orbivisor-types/src/task_failure.rs::TaskFailure` | `crates/orbivisor-api/src/tasks/failure.rs::picks_the_innermost_code_still_in_the_error` `crates/orbivisor-api/src/tasks/failure.rs::coded_over_replaces_the_inner_codes` `crates/orbivisor-api/src/tasks/failure.rs::outside_a_task_nothing_is_recorded` | 시험 |
 | 오프라인 노드의 시작하지 않은 Task는 유예 뒤 실패한다 | `crates/orbivisor-api/src/janitor.rs::decide` `crates/orbivisor-api/src/janitor.rs::offline_failure` `crates/orbivisord/src/config.rs::JanitorSection` | `crates/orbivisor-api/tests/janitor.rs::offline_node_tasks_fail_after_the_grace_and_free_the_vm` `crates/orbivisor-api/src/janitor.rs::coming_back_online_restarts_the_grace` | 시험 |

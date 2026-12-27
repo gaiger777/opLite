@@ -1,6 +1,6 @@
 # cluster-membership
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 6, 12, 65, 79, 92, 119, 142 · 안내서 `docs/guide/getting-started.md#실행-linux-kvm`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 6, 12, 65, 79, 92, 119, 142, 171, 172, 174 · 안내서 `docs/guide/getting-started.md#실행-linux-kvm`
 
 ## Purpose
 
@@ -13,15 +13,20 @@
 ### Requirement: 클러스터 만들기는 이 노드 하나로 시작하고 첫 자격을 한 번만 보인다
 
 노드는 제어 소켓 `/v1/init`(`cluster init`)을 받으면 이 노드를 단독 투표 멤버로 한 클러스터를 만들고 클러스터 정보(`cluster` 리소스)·이 노드의
-Node·사용자 `admin`을 기록한 뒤, 관리자 비밀번호와 CA 지문과 다음 노드의 조인 URL을 답해야 한다(SHALL).
+Node·사용자 `admin`을 기록한 뒤, 관리자 비밀번호와 CA 지문을 반환하고 기본 CLI 요청에서는 CA 복구 코드를, 잠금이 꺼진 경우에는 조인 URL을 한 번만 보여야 한다(SHALL).
 
 #### Scenario: 첫 노드
 
 - **GIVEN** 클러스터에 속하지 않은 일반 노드 `node1`이 돈다
 - **WHEN** `orbivisorctl cluster init --name prod`를 실행한다
-- **THEN** 응답에 `cluster`, `node`, `admin_password`, `ca_fingerprint`, `join_url`, `api_address`가 있다
+- **THEN** 응답에 `cluster`, `node`, `admin_password`, `ca_fingerprint`, `recovery_code`, `api_address`가 있고 조인 URL은 발급하지 않는다
 - **AND** CLI는 `cluster prod created`와 `orbivisorctl login --server https://<api_address> --ca-fingerprint <지문>`을 찍는다
-- **AND** 관리자 비밀번호는 해시만 저장되고 조인 URL은 1시간 동안 한 번 쓸 수 있다
+- **AND** 관리자 비밀번호는 해시만 저장되고 CLI가 `cluster join-token --name <node> --address <host>`를 안내한다
+
+#### Scenario: 잠금 없는 초기화
+
+- **WHEN** 시험용 `cluster init --name prod --unlocked-ca`로 `lock_ca=false`를 지정한다
+- **THEN** 복구 코드 대신 한 시간 동안 한 번만 쓰는 `join_url`을 받는다
 
 #### Scenario: 만들다가 실패한다
 
@@ -77,7 +82,7 @@ Node·사용자 `admin`을 기록한 뒤, 관리자 비밀번호와 CA 지문과
 #### Scenario: 기본 만들기와 끄기
 
 - **WHEN** `cluster init --name prod`와 `cluster init --name prod --no-sdn`의 요청 본문을 견준다
-- **THEN** 앞은 `{"cluster_name": "prod", "sdn": true}`, 뒤는 `sdn`이 `false`다
+- **THEN** 앞은 `{"cluster_name": "prod", "sdn": true, "lock_ca": true}`, 뒤는 `sdn`이 `false`다
 
 #### Scenario: OVN을 돌릴 수 없는 노드
 
@@ -104,10 +109,12 @@ Node·사용자 `admin`을 기록한 뒤, 관리자 비밀번호와 CA 지문과
 
 ### Requirement: 조인 토큰은 관리자만 만들고 유효 시간은 1초에서 7일이다
 
-API는 `POST /cluster/join-tokens`(`cluster join-token`)에 루트 `cluster.admin`을 요구하고, `ttl_secs`가 1~604800을 벗어나면 400으로 거절하며,
+CA 키가 잠기지 않은 경우 API는 `POST /cluster/join-tokens`(`cluster join-token`)에 루트 `cluster.admin`을 요구하고, `ttl_secs`가 1~604800을 벗어나면 400으로 거절하며,
 없으면 3600초로 만들어야 한다(SHALL).
 
 #### Scenario: 관리자가 만든다
+
+- **GIVEN** CA 키가 잠기지 않았다
 
 - **WHEN** 관리자가 `{}`로 부른다
 - **THEN** 201이고 `url`은 `opl-join://<받은 노드의 API 주소>?token=<토큰>&ca=sha256:<CA 지문>` 꼴이며 `expires_at`은 유닉스 초다
@@ -120,17 +127,16 @@ API는 `POST /cluster/join-tokens`(`cluster join-token`)에 루트 `cluster.admi
 
 #### Scenario: 웹에서 노드를 더한다
 
-- **GIVEN** 조인 토큰을 만들 수 있는 사용자가 노드 화면에서 "노드 추가"를 눌렀다
+- **GIVEN** CA 키가 잠기지 않았고 조인 토큰을 만들 수 있는 사용자가 노드 화면에서 "노드 추가"를 눌렀다
 - **WHEN** 유효 시간(1시간·1일·7일)에서 1일을 고른다
 - **THEN** `{"ttl_secs": 86400}`으로 부르고 새 노드에서 실행할 `orbivisorctl cluster join '<URL>'`을 보인다
 - **AND** 그 뒤 새 노드가 목록에 나타나면 그 이름을 알린다
 - **AND** SDN 자동 관리가 켜져 있으면 새 노드에 chassis가 저절로 설치된다는 줄을 보인다
 - **AND** 조인 토큰을 만들 수 없는 사용자에게는 "노드 추가" 단추가 없다
 
-### Requirement: 조인 토큰은 해시로만 저장하고 합류 하나에만 쓴다
+### Requirement: 조인 토큰은 검증을 통과한 합류 한 번에만 쓴다
 
-API는 `join-token` 리소스에 비밀 값의 SHA-256과 만료 시각만 저장하고, 모든 검증을 지난 합류에서만 토큰을 지우며, 지우기에 성공한 요청 하나만
-받아들여야 한다(SHALL).
+API는 `POST /cluster/join`에서 토큰의 형식과 유효 기간, `join-token`에 저장한 SHA-256(일반 토큰은 비밀, 미리 서명한 토큰은 확인 값)을 먼저 검사하고 합류 검증 뒤 토큰을 지운 요청 하나만 받아들여야 한다(SHALL).
 
 #### Scenario: 쓴 토큰을 다시 쓴다
 
@@ -155,15 +161,10 @@ API는 `join-token` 리소스에 비밀 값의 SHA-256과 만료 시각만 저�
 - **THEN** 합류는 오류로 끝나고 그 토큰은 다시 쓸 수 없다
 - **AND** 같은 노드는 새 토큰으로 다시 합류할 수 있다
 
-### Requirement: 토큰이 맞지 않으면 다른 것을 알리지 않고 거절한다
-
-API는 `POST /cluster/join`에서 토큰을 가장 먼저 보고, 꼴이 다르거나 없거나 비밀 값이 틀리거나 만료된 토큰이면 401 `invalid_token`으로 거절해야
-한다(SHALL).
-
 #### Scenario: 틀린 토큰과 만료된 토큰
 
 - **WHEN** 빈 토큰, 없는 id의 토큰, 비밀 값이 틀린 토큰, 만료된 토큰으로 각각 부른다
-- **THEN** 모두 401이고 메시지는 `invalid or expired join token`이다
+- **THEN** 모두 401 `invalid_token`이고 메시지는 `invalid or expired join token`이다
 
 ### Requirement: 클러스터보다 낮은 판의 노드는 합류하지 못한다
 
@@ -288,16 +289,21 @@ API는 투표 멤버의 id로 온 합류와, 온라인이거나 이름이 다른
 
 ### Requirement: 받아들인 노드는 인증서를 받고 온라인 learner로 기록된다
 
-API는 합류를 받아들이면 클러스터 CA로 노드의 CSR에 서명하고, 보낸 이름(같은 id의 Node가 남아 있으면 그 이름)·주소·역할·판을 담은 온라인 Node를
+API는 합류를 받아들이면 일반 토큰에는 CSR에 서명한 인증서를, 미리 서명한 토큰에는 감싼 묶음을 준비하고, 보낸 이름(같은 id의 Node가 남아 있으면 그 이름)·주소·역할·판을 담은 온라인 Node를
 기록하고, 노드를 learner로 더한 뒤 200으로 답해야 한다(SHALL).
 
 #### Scenario: 새 노드
 
-- **WHEN** `node2`가 맞는 토큰으로 `POST /cluster/join`을 부른다
+- **WHEN** `node2`가 유효한 일반 토큰으로 `POST /cluster/join`을 부른다
 - **THEN** 200이고 `cluster`, `ca_pem`, `cert_pem`, `via`, `members`를 답한다
 - **AND** 인증서의 주체는 노드 id이고 이름에는 API 주소와 모든 링크의 호스트, `localhost`, `127.0.0.1`, `::1`이 있다
 - **AND** `via`는 투표 멤버의 노드 간 주소이고, `members`는 지금 투표 멤버와 learner 가운데 `node2` 자신을 뺀 id다(관찰 노드는 없다)
 - **AND** 감사 설명은 `node join node2 (<id>)`이고 위트니스면 뒤에 ` witness`가 붙는다
+
+#### Scenario: 서명한 URL로 합류한다
+
+- **WHEN** `node2`가 `v=2`인 조인 URL로 합류한다
+- **THEN** `cert_pem`은 빈 문자열이고 `bundle`에 인증서와 키가 들며 토큰에 지정한 id로 learner가 된다
 
 ### Requirement: 역할은 합류할 때 정해진다
 
@@ -332,7 +338,7 @@ API는 합류를 받아들이면 클러스터 CA로 노드의 CSR에 서명하�
 
 #### Scenario: 키는 노드를 떠나지 않는다
 
-- **WHEN** 지문이 맞는다
+- **WHEN** 일반 조인 URL의 지문이 맞는다
 - **THEN** 노드는 그 CA만 믿는 연결로 토큰과 CSR을 보내고 개인키는 보내지 않는다
 
 #### Scenario: URL이나 CA 응답이 틀리다
@@ -512,7 +518,7 @@ API는 `DELETE /nodes/{key}`에 루트 `cluster.admin`을 요구하고, 대상�
 
 ### Requirement: 노드를 빼면 그 노드에 딸린 설정도 지운다
 
-API는 노드를 빼면 그 노드의 강제 차단·하드웨어·전원 관리 설정과 호스트 신뢰 기록, 오버커밋 덮어쓰기, SDN 자동 관리의 제외 목록 항목과 기록을 지우고, 모든 VM의 복제
+API는 노드를 빼면 그 노드의 인증서 서명 요청, 강제 차단·하드웨어·전원 관리 설정과 호스트 신뢰 기록, 오버커밋 덮어쓰기, SDN 자동 관리의 제외 목록 항목과 기록을 지우고, 모든 VM의 복제
 대상과 복제 상태에서 그 노드를 빼야 한다(SHALL).
 
 #### Scenario: 강제 차단 설정과 복제 대상
@@ -613,23 +619,43 @@ CLI의 `cluster status`는 멤버 표 뒤에 투표 멤버가 둘일 때, 투표
 - **WHEN** 멤버의 판이 `0.10.0`, `0.9.0`이고 하나는 판을 모른다
 - **THEN** 낮은 것부터 `(0.9.0, 0.10.0)`을 적어 경고하고 모르는 멤버는 세지 않는다
 
+### Requirement: 클러스터의 표시 이름만 바꾼다
+
+API는 루트 `cluster.admin` 권한과 모든 노드의 `cluster-rename` 지원을 확인한 뒤 `PUT /cluster/name`으로 최초 이름을 유지하면서 표시 이름만 바꿔야 한다(SHALL).
+
+#### Scenario: 표시 이름을 바꾸고 되돌림
+
+- **GIVEN** 처음 이름은 `test`다
+- **WHEN** 관리자가 `name=seoul`을 보낸다
+- **THEN** 204이고 `GET /cluster`는 `name=seoul`, `GET /cluster/features`의 쿠버네티스 region은 `name=test`를 유지한다
+- **AND** 다시 `test`로 바꾸면 204이고 `display_name`이 사라진다
+
+#### Scenario: 권한과 이름 검사
+
+- **WHEN** `operator`가 `seoul`을 보내거나 관리자가 `Seoul`, `-x` 또는 64자 이름을 보낸다
+- **THEN** 권한이 없으면 403, 이름이 잘못되면 400이다
+
+#### Scenario: 판이 섞이거나 쓰기가 겹침
+
+- **WHEN** 위트니스가 기능을 알리지 않거나 읽은 뒤 다른 쓰기가 먼저 클러스터 정보를 바꾼다
+- **THEN** 앞은 409 `cluster_upgrading`, 뒤는 409 `cluster_changed`다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 클러스터 만들기는 이 노드 하나로 시작하고 첫 자격을 한 번만 보인다 | `crates/orbivisord/src/bootstrap.rs::write_new_cluster` `crates/orbivisord/src/main.rs::become_member` `crates/orbivisord/src/main.rs::new_cluster_tls` | `crates/orbivisord/tests/smoke.rs::single_node_cluster_serves_cli_over_https_and_survives_restarts` | 시험 |
+| 클러스터 만들기는 이 노드 하나로 시작하고 첫 자격을 한 번만 보인다 | `crates/orbivisord/src/member.rs::start_inner` `crates/orbivisorctl/src/cli.rs::cluster_local` `crates/orbivisord/src/bootstrap.rs::write_new_cluster` `crates/orbivisord/src/main.rs::become_member` `crates/orbivisord/src/main.rs::new_cluster_tls` | `crates/orbivisord/tests/smoke.rs::single_node_cluster_serves_cli_over_https_and_survives_restarts` `crates/orbivisord/tests/ca_rotation.rs::a_new_cluster_keeps_its_ca_key_locked` | 시험 |
 | 제어 소켓은 주인만 쓰고 노드의 상태에 맞지 않는 요청을 거절한다 | `crates/orbivisord/src/control.rs::serve` `crates/orbivisord/src/main.rs::run` `crates/orbivisord/src/main.rs::become_member` `crates/orbivisorctl/src/cli.rs::default_socket` | `crates/orbivisord/tests/smoke.rs::single_node_cluster_serves_cli_over_https_and_survives_restarts` `crates/orbivisord/src/main.rs::a_witness_refuses_to_start_a_cluster` `crates/orbivisorctl/src/cli.rs::control_socket_falls_back_to_the_old_path` | 시험 |
 | SDN을 켤 수 없어도 클러스터는 만든다 | `crates/orbivisord/src/bootstrap.rs::create_cluster` `crates/orbivisord/src/bootstrap.rs::sdn_init_blocker` `crates/orbivisord/src/main.rs::sdn_auto` `crates/orbivisorctl/src/cli.rs::init_sdn_line` `crates/orbivisorctl/src/cli.rs::sdn_off_line` | `crates/orbivisord/src/bootstrap.rs::sdn_init_blockers` `crates/orbivisord/src/bootstrap.rs::init_without_the_sdn_field_keeps_sdn_off` `crates/orbivisorctl/src/cli.rs::cluster_init_and_status_sdn_lines` | 시험 |
 | 조인 토큰은 관리자만 만들고 유효 시간은 1초에서 7일이다 | `crates/orbivisor-api/src/cluster.rs::create_join_token` `web/src/nodes/JoinDialogs.tsx` | `crates/orbivisor-api/tests/cluster.rs::join_tokens_are_for_admins` `web/src/nodes/JoinDialogs.test.tsx` | 시험 |
-| 조인 토큰은 해시로만 저장하고 합류 하나에만 쓴다 | `crates/orbivisor-api/src/cluster.rs::issue_join_token` `crates/orbivisor-api/src/cluster.rs::join` | `crates/orbivisor-api/tests/cluster.rs::a_node_joins_once_per_token` `crates/orbivisor-api/tests/cluster.rs::bad_or_expired_tokens_are_refused` | 시험 |
-| 토큰이 맞지 않으면 다른 것을 알리지 않고 거절한다 | `crates/orbivisor-api/src/cluster.rs::join` | `crates/orbivisor-api/tests/cluster.rs::bad_or_expired_tokens_are_refused` | 시험 |
+| 조인 토큰은 검증을 통과한 합류 한 번에만 쓴다 | `crates/orbivisor-api/src/cluster.rs::issue_join_token` `crates/orbivisor-api/src/cluster.rs::join` | `crates/orbivisor-api/tests/cluster.rs::a_node_joins_once_per_token` `crates/orbivisor-api/tests/cluster.rs::bad_or_expired_tokens_are_refused` | 시험 |
 | 클러스터보다 낮은 판의 노드는 합류하지 못한다 | `crates/orbivisor-api/src/cluster.rs::check_version` | `crates/orbivisor-api/tests/cluster.rs::a_node_older_than_the_cluster_is_refused` `crates/orbivisor-api/tests/cluster.rs::a_cluster_without_versions_takes_a_node_without_one` | 시험 |
 | 라이선스 유예가 지나면 새 일반 노드를 받지 않는다 | `crates/orbivisor-api/src/subscription.rs::check_join` | `crates/orbivisor-api/tests/license.rs::joins_are_blocked_after_the_grace_period` | 시험 |
 | 합류하는 노드의 이름과 주소는 정해진 꼴이어야 한다 | `crates/orbivisor-api/src/cluster.rs::join` `crates/orbivisor-api/src/resources.rs::check_name` `crates/orbivisor-types/src/host.rs::valid_host` | `crates/orbivisor-api/tests/cluster.rs::hosts_must_be_ips_or_host_names` `crates/orbivisor-api/tests/cluster.rs::links_must_start_with_the_cluster_address` | 시험 |
 | 다른 노드의 링크로는 합류하지 못한다 | `crates/orbivisor-api/src/cluster.rs::join` `crates/orbivisor-types/src/host.rs::same_link` | `crates/orbivisor-api/tests/cluster.rs::a_link_of_another_node_is_refused` `crates/orbivisor-api/tests/cluster.rs::a_link_another_node_wants_is_refused` | 시험 |
 | 링크가 둘 이상인 합류는 모든 노드가 알 때만 받는다 | `crates/orbivisor-api/src/cluster.rs::join` `crates/orbivisor-api/src/cluster.rs::lacking_feature` `crates/orbivisord/src/join.rs::refusal` | `crates/orbivisor-api/tests/cluster.rs::a_node_joins_with_several_links` `crates/orbivisord/src/join.rs::an_old_api_node_refusing_the_links_asks_to_upgrade` | 시험 |
 | 다시 합류할 수 있는 것은 같은 이름의 오프라인 예비 멤버뿐이다 | `crates/orbivisor-api/src/cluster.rs::join` | `crates/orbivisor-api/tests/cluster.rs::only_the_same_offline_node_rejoins` `crates/orbivisor-api/tests/cluster.rs::a_rejoining_learner_gets_its_new_cluster_address` `crates/orbivisor-api/tests/cluster.rs::a_rejoining_observer_is_treated_like_a_learner` | 시험 |
-| 받아들인 노드는 인증서를 받고 온라인 learner로 기록된다 | `crates/orbivisor-api/src/cluster.rs::join` `crates/orbivisor-api/src/cluster.rs::via_voter` | `crates/orbivisor-api/tests/cluster.rs::a_node_joins_once_per_token` `crates/orbivisor-api/tests/cluster.rs::a_node_joins_with_several_links` | 시험 |
+| 받아들인 노드는 인증서를 받고 온라인 learner로 기록된다 | `crates/orbivisor-api/src/cluster.rs::join` `crates/orbivisor-api/src/cluster.rs::via_voter` | `crates/orbivisor-api/tests/cluster.rs::a_node_joins_once_per_token` `crates/orbivisor-api/tests/cluster.rs::a_node_joins_with_several_links` `crates/orbivisor-api/tests/signed_join.rs::a_node_joins_with_a_presigned_bundle_once` | 시험 |
 | 역할은 합류할 때 정해진다 | `crates/orbivisord/src/bootstrap.rs::check_role` `crates/orbivisor-api/src/resources.rs::update_node` | `crates/orbivisord/src/bootstrap.rs::a_role_change_in_the_config_is_refused` `crates/orbivisor-api/tests/cluster.rs::a_witness_joins_as_a_witness` | 시험 |
 | 새 노드는 토큰을 보내기 전에 상대와 자기 포트를 확인한다 | `crates/orbivisord/src/join.rs::request` `crates/orbivisord/src/main.rs::check_ports` `crates/orbivisor-api/src/cluster.rs::JoinUrl` | `crates/orbivisord/tests/smoke.rs::a_node_killed_right_after_joining_becomes_a_voter_when_restarted` `crates/orbivisor-api/src/cluster.rs::join_url_round_trips` | 시험 |
 | 멤버십을 받기 전에는 합류를 받은 클러스터의 멤버만 노드를 부른다 | `crates/orbivisor-peer/src/server.rs::authorize` `crates/orbivisor-cluster/src/cluster.rs::admits_before_membership` `crates/orbivisord/src/member.rs::start_inner` | `crates/orbivisor-peer/tests/grpc.rs::a_node_without_membership_admits_only_the_voters_it_joined` | 시험 |
@@ -641,12 +667,13 @@ CLI의 `cluster status`는 멤버 표 뒤에 투표 멤버가 둘일 때, 투표
 | OVN 중앙인 노드는 떠나거나 빠지지 않는다 | `crates/orbivisord/src/member.rs::check_sdn_leave` `crates/orbivisor-api/src/sdn.rs::check_node_removal` | `crates/orbivisord/src/member.rs::ovn_centrals_do_not_leave` `crates/orbivisor-api/tests/sdn.rs::dead_centrals_are_kicked_out_by_a_live_one` `crates/orbivisor-api/tests/sdn_auto.rs::manual_central_removal_is_respected` | 시험 |
 | 클러스터에서 빼는 것은 오프라인인 다른 노드뿐이다 | `crates/orbivisor-api/src/cluster.rs::delete_node` | `crates/orbivisor-api/tests/cluster.rs::only_offline_nodes_are_removed` | 시험 |
 | 뺀 노드는 남은 데이터로 돌아오지 못한다 | `crates/orbivisor-peer/src/server.rs::authorize` `crates/orbivisord/src/main.rs::run` | `crates/orbivisor-peer/tests/grpc.rs::strangers_and_non_members_are_refused` | 시험 |
-| 노드를 빼면 그 노드에 딸린 설정도 지운다 | `crates/orbivisor-api/src/cluster.rs::delete_node` `crates/orbivisor-api/src/cluster.rs::drop_replication_target` `crates/orbivisor-api/src/sdn.rs::forget_auto_node` | `crates/orbivisor-api/tests/node_fence.rs::removing_a_node_removes_its_fencing` `crates/orbivisor-api/tests/vms.rs::a_removed_target_node_does_not_block_vm_changes` `crates/orbivisor-api/tests/host_trust.rs::deleting_a_node_deletes_its_trust` `crates/orbivisor-api/tests/sdn_auto.rs::deleting_a_node_cleans_the_lists` `crates/orbivisor-api/tests/network_migrate.rs::a_removed_bridge_node_pauses_the_migration` | 시험 |
+| 노드를 빼면 그 노드에 딸린 설정도 지운다 | `crates/orbivisor-api/src/ca_requests.rs::delete_with_node` `crates/orbivisor-api/src/cluster.rs::delete_node` `crates/orbivisor-api/src/cluster.rs::drop_replication_target` `crates/orbivisor-api/src/sdn.rs::forget_auto_node` | `crates/orbivisor-api/tests/node_fence.rs::removing_a_node_removes_its_fencing` `crates/orbivisor-api/tests/vms.rs::a_removed_target_node_does_not_block_vm_changes` `crates/orbivisor-api/tests/host_trust.rs::deleting_a_node_deletes_its_trust` `crates/orbivisor-api/tests/sdn_auto.rs::deleting_a_node_cleans_the_lists` `crates/orbivisor-api/tests/network_migrate.rs::a_removed_bridge_node_pauses_the_migration` | 시험 |
 | 뺀 노드는 Ceph 기록에서 지우고 손으로 치울 명령을 알린다 | `crates/orbivisor-api/src/ceph.rs::forget_node` | `crates/orbivisor-api/tests/ceph.rs::removing_a_ceph_node_forgets_its_daemons` | 시험 |
 | CLI와 웹은 노드를 빼기 전에 확인받고 남은 일을 보인다 | `crates/orbivisorctl/src/cli.rs::cluster` `crates/orbivisorctl/src/cli.rs::removal_warnings` `web/src/nodes/NodeActions.tsx` | `crates/orbivisord/tests/cluster.rs::three_processes_form_a_cluster_that_survives_losing_a_node` `web/src/nodes/NodesPage.test.tsx` | 시험 |
-| 클러스터 보기는 이름·CA 지문·리더와 모든 멤버를 보인다 | `crates/orbivisor-api/src/cluster.rs::get_cluster` | `crates/orbivisor-api/tests/cluster.rs::cluster_view_and_ca` `crates/orbivisor-api/tests/cluster.rs::the_ovn_ca_is_made_once_every_node_knows_it` | 시험 |
+| 클러스터 보기는 이름·CA 지문·리더와 모든 멤버를 보인다 | `crates/orbivisor-api/src/cluster.rs::get_cluster` | `crates/orbivisor-api/tests/cluster.rs::cluster_view_and_ca` `crates/orbivisor-api/tests/cluster.rs::the_ovn_ca_is_made_once_and_dropped_when_nodes_pin_each_other` | 시험 |
 | CA 인증서는 인증 없이 받는다 | `crates/orbivisor-api/src/cluster.rs::get_ca` `crates/orbivisor-api/src/cluster.rs::cluster_info` | `crates/orbivisor-api/tests/cluster.rs::cluster_view_and_ca` `crates/orbivisorctl/src/cli.rs::cluster_ca_prints_the_pem` | 시험 |
 | `cluster status`는 멤버 구성의 위험을 경고한다 | `crates/orbivisorctl/src/cli.rs::print_cluster_status` | `crates/orbivisorctl/src/cli.rs::cluster_status_shows_witnesses_and_warns` `crates/orbivisorctl/src/cli.rs::cluster_status_warns_about_mixed_versions` | 시험 |
+| 클러스터의 표시 이름만 바꾼다 | `crates/orbivisor-api/src/cluster.rs::rename_cluster` `crates/orbivisor-api/src/cluster.rs::get_cluster` `crates/orbivisor-types/src/cluster.rs::shown_name` | `crates/orbivisor-api/tests/cluster.rs::an_admin_renames_the_cluster_and_the_region_stays` | 시험 |
 
 ## 확인 메모
 
@@ -654,8 +681,9 @@ CLI의 `cluster status`는 멤버 표 뒤에 투표 멤버가 둘일 때, 투표
   `docs/superpowers/specs/2026-10-27-robustness-design.md`(제거된 노드의 뜻, 조건부 삭제를 성공으로 보지 않기)를 해당 절만 검색해 읽었다. 계획
   6(클러스터 부트스트랩), 12(견고성), 65(OVN 중앙인 노드의 탈퇴·제거 거절), 79(합류 경보), 92(SDN을 켠 만들기), 119(라이선스 유예 뒤의 합류
   거절), 142(단독 투표 노드의 탈퇴, `join-peers`)는 코드 주석과 관련 줄 검색으로 짝을 맞췄고 본문을 통독하지 않았다. 계획 5(API와 데몬)는 범위
-  표가 합류·탈퇴를 계획 6으로 미뤄 계보에서 뺐다.
+  표가 합류·탈퇴를 계획 6으로 미뤄 계보에서 뺐다. 계획 171은 기본 CA 잠금, 172는 저장 비밀의 키를 더했다. `docs/superpowers/specs/2026-12-26-plan174-cluster-name-design.md`는 표시 이름과 최초 이름을 구분한다.
 - **문서와 코드의 차이**:
+  - `D-1333` 초기화 도움말은 조인 URL을 안내하지만 기본 CLI 요청은 CA를 잠그므로 복구 코드를 받는다. `crates/orbivisorctl/src/cli.rs::init_body`와 `crates/orbivisord/src/member.rs::start_inner`에서 확인했다.
   - 설계 `2026-12-07-sdn-builtin-design.md` §7.3 — 자동 관리면 노드 지우기와 `cluster leave`의 409 글에 모두 안내를 더한다 — 떠나기의 글에는 없다(대장 `D-1017`).
   - 설계 `2026-10-20-opl-node-core-design.md`의 합류·탈퇴와 `docs/architecture.md` 3.6 — 유일한 투표 멤버면 탈퇴를 거부한다고 적었다 — learner가
     꼭 하나면 투표 자리를 넘기고 떠난다(`crates/orbivisord/src/member.rs::check_leave`). 안내서 `docs/guide/cluster.md`의 "떠나기"는 코드와 같다.
@@ -668,13 +696,14 @@ CLI의 `cluster status`는 멤버 표 뒤에 투표 멤버가 둘일 때, 투표
   - 안내서 `docs/guide/backup.md`의 노드 합류 토큰 — 감사 로그의 `cluster join`을 경보로 보라고 적었다 — 감사 기록에는 경로 `/cluster/join`과 설명
     `node join <이름> (<id>)`이 남아 `cluster join`이라는 글자로는 찾지 못한다(`crates/orbivisor-api/src/cluster.rs::join`).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 표시 이름의 섞인 판과 동시 쓰기, 노드 제거 때 `ca-request`를 지우는 처리는 코드로 확인했다.
   - 클러스터 만들기는 이 노드 하나로 시작하고…: "만들다가 실패한다", "이름이나 포트가 맞지 않는다", 비밀번호를 해시로만 저장하는 것.
   - 제어 소켓은 주인만 쓰고…: "상태 보기"의 칸(시험 도구가 `state`를 읽을 뿐 단언하지 않는다), 멤버인 노드의 `/v1/join`, 멤버의 다시 만들기와
     비멤버의 탈퇴가 409인 것(시험은 메시지만 본다. 위트니스의 만들기는 409까지 단언한다), 환경 변수 `ORBIVISOR_SOCKET`.
   - SDN을 켤 수 없어도…: 돌릴 수 없는 노드에서 `create_cluster`를 끝까지 부르는 것(까닭 셈과 끈 만들기만 따로 단언한다), "자동 관리 중인
     클러스터에 합류한다".
   - 조인 토큰은 관리자만 만들고…: 604800을 넘는 값, CLI의 출력 꼴, 권한이 없는 사용자에게 웹 단추가 없는 것, 웹의 SDN 자동 설치 줄.
-  - 조인 토큰은 해시로만 저장하고…: "두 노드가 한 토큰을 동시에 쓴다", "토큰을 지운 뒤 실패한다".
+  - 조인 토큰은 검증을 통과한…: "두 노드가 한 토큰을 동시에 쓴다", "토큰을 지운 뒤 실패한다".
   - 합류하는 노드의 이름과 주소는…: "쓸 수 없는 이름과 id".
   - 라이선스 유예가 지나면…: "같은 노드가 다시 합류한다".
   - 받아들인 노드는…: 감사 설명, 남아 있던 Node의 이름을 그대로 두는 것.
@@ -692,6 +721,7 @@ CLI의 `cluster status`는 멤버 표 뒤에 투표 멤버가 둘일 때, 투표
   - CA 인증서는…: "클러스터 기록이 아직 없는 노드".
   - CLI와 웹은…: CLI가 경고를 stderr에 찍는 것(값을 뽑는 함수만 시험이 있다).
 - **다루지 않는 것**:
+  - 잠근 CA와 서명한 조인 URL의 발급 조건은 `cluster-ca`, 초기 비밀 키의 배포는 `stored-secrets`가 다룬다.
   - 투표 멤버 수와 리더의 승격·강등, 관찰 노드 — `raft-voters`, 링크 넘어가기와 링크를 더한 뒤 인증서 다시 서명 — `multi-link`
   - 노드 2대 넘겨받기와 손으로 올리기(`cluster failover`·`cluster promote`) — `two-node-failover`
   - 웹 노드 목록과 상세의 나머지 — `nodes`, 도는 노드의 VXLAN 장치·방화벽 테이블·chassis 맞추기 — `vxlan-devices`·`security-group-enforcement`·`sdn-chassis`

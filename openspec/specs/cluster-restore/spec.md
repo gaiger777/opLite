@@ -1,10 +1,10 @@
 # cluster-restore
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 143 · 안내서 `docs/guide/patching.md#상태-백업에서-클러스터-되살리기`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 143, 171, 172, 175, 176 · 안내서 `docs/guide/patching.md#상태-백업에서-클러스터-되살리기`
 
 ## Purpose
 
-투표 멤버를 모두 잃은 관리자는 클러스터 상태 백업 파일과 복구 키로 노드 하나에서 클러스터를 되살린다(`orbivisord restore-state`). 되살린
+투표 멤버를 모두 잃은 관리자는 클러스터 상태 백업 파일과 복구 키, CA가 잠겼을 때는 CA 복구 코드까지 사용해 노드 하나에서 클러스터를 되살린다(`orbivisord restore-state`). 되살린
 클러스터는 옛 상태를 믿고 VM을 두 노드에서 켜지 않게, 관리자가 확인할 때까지 스스로 움직이지 않는 복구 보류로 시작한다. 백업 파일을 만들고
 보관하는 것은 `state-backup`이 다룬다.
 
@@ -33,7 +33,7 @@
 
 #### Scenario: 상태 백업이 아니거나 잘린 파일
 
-- **WHEN** 상태 백업이 아닌 파일, 잘린 파일, 머리가 64 KiB를 넘는 파일, 머리의 형식 판이 1이 아닌 파일을 준다
+- **WHEN** 상태 백업이 아닌 파일, 잘린 파일, 머리가 64 KiB를 넘는 파일, 머리의 형식 판이 1이나 2가 아닌 파일을 준다
 - **THEN** 모두 거절하고 아무것도 쓰지 않는다
 
 #### Scenario: 키를 받기 전에 머리를 보인다
@@ -399,11 +399,57 @@ API는 `POST /cluster/restore-confirm`을 받으면 되살린 끝나지 않은 T
 - **WHEN** `--as` 없이 되살린 클러스터에서 확인 창을 연다
 - **THEN** 강제 차단·PDU 줄이 없다
 
+### Requirement: 잠긴 CA를 복원하려면 CA 복구 코드도 필요하다
+
+노드는 백업 안의 CA 키가 잠겨 있으면 별도의 CA 복구 코드를 받아 풀고 새 노드 인증서를 발급해야 한다(SHALL).
+
+#### Scenario: 옳은 백업 복구 키와 틀린 CA 복구 코드
+
+- **WHEN** `--ca-recovery-code-file`로 다른 코드를 준다
+- **THEN** 복구 코드 오류를 내고 `cluster.redb`를 새로 만들지 않는다
+
+#### Scenario: 현재 CA로 인증서 발급
+
+- **WHEN** 잠긴 CA에 맞는 코드를 준다
+- **THEN** 백업 안 CA가 선택한 노드 id에 발급한 새 인증서가 생긴다
+
+#### Scenario: 잠그지 않은 옛 CA
+
+- **WHEN** 평문 CA 키가 있는 백업으로 복구한다
+- **THEN** CA 복구 코드를 요구하지 않고 CA가 잠기지 않았다는 안내와 교체 권고를 남긴다
+
+### Requirement: 미완료 CA 교체와 옛 서명 요청은 이어 가지 않는다
+
+클러스터 저장소는 복구 보류를 기록할 때 `ca_rotation`과 기존 노드들의 `ca-request`를 제거해야 한다(SHALL).
+
+#### Scenario: 교체 도중 뜬 백업
+
+- **WHEN** 교체 중인 클러스터의 상태를 한 노드에 되살린다
+- **THEN** `ca_rotation`이 사라지고 이전 노드의 `ca-request`가 0건이다
+
+### Requirement: 저장된 비밀의 키를 로컬에 되살린다
+
+노드는 형식 2에서 복구한 키를 새 클러스터 저장소를 들이기 전에 로컬 키 고리에 저장해야 한다(SHALL).
+
+#### Scenario: 빈 노드에서 복구
+
+- **WHEN** 키 하나를 포함한 백업을 빈 노드에 `--as node-a`로 복원한다
+- **THEN** `keys`에서 해당 키 id가 보이고 저장된 `shared_key`를 읽을 수 있다
+
+### Requirement: 커널을 공유하는 컨테이너를 알린다
+
+노드는 백업에서 노드의 커널을 함께 쓰는 컨테이너를 찾으면 이름과 강한 격리로 바꾸는 방법을 복구 결과에 보여야 한다(SHALL).
+
+#### Scenario: 두 격리 방식이 함께 있음
+
+- **WHEN** `ct-shared`는 `shared`, `ct-own`은 `vm`인 백업을 복구한다
+- **THEN** 공유 목록에 `ct-shared`만 나오고 `--isolation vm`을 안내한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 되살리기는 복구 키로 풀고 확인한 뒤에만 쓴다 | `crates/orbivisord/src/restore_state.rs::prepare` `crates/orbivisor-store/src/state_file.rs::decode` `crates/orbivisor-cluster/src/restore.rs::check_schema` `crates/orbivisord/src/restore_state.rs::read_key` | `crates/orbivisord/src/restore_state.rs::wrong_key_is_refused` `crates/orbivisor-store/src/state_file.rs::tampered_header_fails` `crates/orbivisor-store/src/state_file.rs::digest_checked` `crates/orbivisor-store/src/state_file.rs::truncated_fails` `crates/orbivisor-cluster/tests/restore.rs::schema_mismatch_is_clear_error` `crates/orbivisord/src/restore_state.rs::command_line` | 시험 |
+| 되살리기는 복구 키로 풀고 확인한 뒤에만 쓴다 | `crates/orbivisord/src/restore_state.rs::prepare` `crates/orbivisor-store/src/state_file.rs::decode_with_keys` `crates/orbivisor-store/src/state_file.rs::split_header` `crates/orbivisor-cluster/src/restore.rs::check_schema` `crates/orbivisord/src/restore_state.rs::read_key` | `crates/orbivisord/src/restore_state.rs::wrong_key_is_refused` `crates/orbivisor-store/src/state_file.rs::tampered_header_fails` `crates/orbivisor-store/src/state_file.rs::digest_checked` `crates/orbivisor-store/src/state_file.rs::truncated_fails` `crates/orbivisor-cluster/tests/restore.rs::schema_mismatch_is_clear_error` `crates/orbivisord/src/restore_state.rs::command_line` | 시험 |
 | 되살리기는 S3 버킷에서 바로 읽을 수 있다 | `crates/orbivisord/src/restore_state.rs::run` `crates/orbivisord/src/restore_state.rs::s3_target` `crates/orbivisord/src/restore_state.rs::list_s3` | `crates/orbivisord/src/restore_state.rs::restores_from_an_s3_bucket` | 시험 (실기 미확인) |
 | 되살리기는 도는 데몬이나 이미 있는 클러스터 상태를 덮지 않는다 | `crates/orbivisord/src/restore_state.rs::ensure_not_open` `crates/orbivisord/src/restore_state.rs::prepare` `crates/orbivisord/src/restore_state.rs::commit` | `crates/orbivisord/src/restore_state.rs::refuses_while_daemon_holds_lock` `crates/orbivisord/src/restore_state.rs::force_moves_current_aside` `crates/orbivisord/src/restore_state.rs::store_open_errors_fail_closed` | 시험 |
 | 다른 클러스터의 노드에는 `--yes`가 있어야 되살린다 | `crates/orbivisord/src/restore_state.rs::prepare` | `crates/orbivisord/src/restore_state.rs::other_cluster_needs_yes` `crates/orbivisord/src/restore_state.rs::unreadable_pki_needs_yes` | 시험 |
@@ -422,9 +468,14 @@ API는 `POST /cluster/restore-confirm`을 받으면 되살린 끝나지 않은 T
 | 다른 노드에서 도는 VM은 도는 노드가 적고 두 번 켜지 않는다 | `crates/orbivisor-types/src/node.rs::RESTORE_RUNNING_ON` `crates/orbivisor-reconciler/src/reconciler.rs::note_foreign` `crates/orbivisor-reconciler/src/worker.rs::note_running_here` `crates/orbivisor-reconciler/src/worker.rs::forget_not_running` `crates/orbivisor-reconciler/src/worker.rs::edit_running_on` `crates/orbivisor-api/src/restore_hold.rs::check_not_running_elsewhere` | `crates/orbivisor-reconciler/tests/restore_hold.rs::a_vm_running_here_but_restored_elsewhere_is_recorded` `crates/orbivisor-reconciler/tests/restore_hold.rs::another_nodes_record_is_not_overwritten` `crates/orbivisor-api/tests/restore_hold.rs::a_vm_running_on_another_node_is_assigned_there_on_confirm` | 시험 (실기 미확인) |
 | 확인은 남은 Task를 끝내고 도는 자리로 배정한 뒤 보류를 푼다 | `crates/orbivisor-api/src/restore_hold.rs::confirm_restore` `crates/orbivisor-api/src/restore_hold.rs::assign_running` `web/src/layout/RestoreHoldBanner.tsx::RestoreHoldBanner` | `crates/orbivisor-api/tests/restore_hold.rs::a_vm_running_on_another_node_is_assigned_there_on_confirm` `crates/orbivisor-api/tests/restore_hold.rs::confirm_ends_restored_tasks_first` `crates/orbivisor-api/tests/restore_hold.rs::confirm_requires_admin_and_audits` `web/src/layout/RestoreHoldBanner.test.tsx` | 시험 (실기 미확인) |
 | 웹은 복구 보류를 모든 화면 위에 알리고 확인은 관리자에게만 보인다 | `web/src/layout/RestoreHoldBanner.tsx::RestoreHoldBanner` `web/src/layout/AppLayout.tsx` | `web/src/layout/RestoreHoldBanner.test.tsx` | 시험 (실기 미확인) |
+| 잠긴 CA를 복원하려면 CA 복구 코드도 필요하다 | `crates/orbivisord/src/restore_state.rs::prepare` `crates/orbivisord/src/restore_state.rs::read_code` | `crates/orbivisord/src/restore_state.rs::a_locked_backup_needs_the_recovery_code` | 시험 |
+| 미완료 CA 교체와 옛 서명 요청은 이어 가지 않는다 | `crates/orbivisor-cluster/src/restore.rs::rewrite_objects` | `crates/orbivisor-cluster/tests/restore.rs::restored_store_opens_as_single_member_leader` | 시험 |
+| 저장된 비밀의 키를 로컬에 되살린다 | `crates/orbivisord/src/restore_state.rs::prepare` `crates/orbivisord/src/restore_state.rs::commit` | `crates/orbivisord/src/restore_state.rs::the_keys_of_the_stored_secrets_come_back_with_the_state` | 시험 |
+| 커널을 공유하는 컨테이너를 알린다 | `crates/orbivisord/src/restore_state.rs::contents` `crates/orbivisord/src/restore_state.rs::prepare` | `crates/orbivisord/src/restore_state.rs::names_the_containers_that_share_the_kernel` | 시험 |
 
 ## 확인 메모
 
+- **증분 계보**: 계획 171의 잠긴 CA와 교체 취소, 172의 저장 비밀 키 복원, 175·176의 컨테이너 격리 안내를 대조했다.
 - **계보**: 설계 `docs/superpowers/specs/2026-12-22-plan143-state-backup-patching-design.md`(143-3 복구와 복구 보류)와 계획
   `docs/superpowers/plans/2026-12-22-plan143-state-backup-patching.md`(Task 5·6, 실행 후 기록, 보안 검토 뒤 고친 것)가 만들었다. 보안 검토 뒤 되살린 Task를 돌리지 않는
   것, 켜기를 루트 `cluster.admin`으로 좁힌 것, Raft 요청 거절, 정리 쉼, `running_on`이 더해졌다. 같은 계획의 업그레이드 전 사본,
@@ -440,9 +491,11 @@ API는 `POST /cluster/restore-confirm`을 받으면 되살린 끝나지 않은 T
 - **실기 미확인의 근거**: 계획 143의 "실행 후 기록"은 복구한 상태로 데몬을 띄우지 않았고 그 까닭이 옆 데몬이 랩 VM을 건드릴 수 있어서라고 적는다. 그래서 되살린 상태로 데몬이 떠야
   일어나는 흐름(클러스터가 서는 것과 복구 보류 단계 전부, 웹의 띠)에 붙였다. 같은 계획의 "남은 빈틈"은 실제 MinIO·RGW로는 하지 않았다고 적는다(S3에서 되살리기). `restore-state` 자체와 파일 권한은 랩에서 확인했다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인):
-  - 되살리기: 형식 판이 1이 아닌 파일, 먼저 찍는 머리, `--s3-ca-file`로 실제 TLS 끝점을 읽는 것, 0700 디렉터리와 옛 사본의 0600, 머리와 내용의 클러스터 id가 다른 파일, S3 자격이 없는 경우, 끝의 다른 노드 안내 문장.
+  - 옛 `ca-request`를 지우는 처리와 `--ca-recovery-code-file`로 읽는 경로 자체는 코드로 확인했다.
+  - 되살리기: 형식 판이 1이나 2가 아닌 파일, 먼저 찍는 머리, `--s3-ca-file`로 실제 TLS 끝점을 읽는 것, 0700 디렉터리와 옛 사본의 0600, 머리와 내용의 클러스터 id가 다른 파일, S3 자격이 없는 경우, 끝의 다른 노드 안내 문장.
   - 복구 보류: "HA 회차 전체"와 "함께 쉬는 회차" 전부, 보류를 읽지 못할 때, 보류 중 죽은 QEMU, 보류 중 지금 백업, 확인 때 지웠거나 이미 맞는 VM과 한도를 넘는 배정, `running_on`의 섞인 판(기능을 알리는지는 `crates/orbivisord/tests/upgrade.rs`가 본다)과 `started`에 있는 VM의 오류 로그, 409 `restore_tasks_busy`·`restore_busy`. 업그레이드 시험의 그 단언은 앞 판이 그 기능을 모를 때만 돈다(대장 `Q-1791`).
 - **다루지 않는 것**:
+  - CA 교체는 `cluster-ca`, 키 배포는 `stored-secrets`, 격리 방식은 `containers`가 다룬다.
   - 파일의 꼴과 봉인, 복구 키 만들기, 보관 정리 — `state-backup`. 되살린 뒤 쓴 새 백업이 옛 파일보다 먼저 지워지는 것(대장 `Q-599`)과 보류 중에 손으로 돌린 지금 백업의 보관 정리(대장 `Q-606`)도
     그 스펙의 남은 의문에 있다
   - VM 백업 작업 — `backup-jobs`, 저장소의 정리·검증 — `backup-store-upkeep`

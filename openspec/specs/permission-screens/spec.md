@@ -1,6 +1,6 @@
 # permission-screens
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 62, 77, 83, 102 · 안내서 `docs/guide/folders.md#권한`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 62, 77, 83, 102, 151 · 안내서 `docs/guide/folders.md#권한`
 
 ## Purpose
 
@@ -86,6 +86,12 @@
 - **WHEN** 주체마다 보낸 `POST /grants` 가운데 하나가 실패한다
 - **THEN** 된 수와 실패한 수, 실패한 주체의 까닭을 저절로 사라지지 않는 알림으로 보이고 대화상자를 닫는다
 - **AND** 모두 실패하면 대화상자를 닫지 않는다
+
+#### Scenario: 감사자 역할의 참조
+
+- **WHEN** 권한을 줄 수 있는 사용자가 내장 `auditor`를 선택한다
+- **THEN** grant의 `role`은 `{"type":"builtin","role":"auditor"}`다
+- **AND** 업그레이드 전 만든 같은 이름의 사용자 정의 역할은 `type=custom`과 그 역할의 `id`로 보낸다
 
 ### Requirement: 웹의 역할 바꾸기는 새 grant를 준 뒤 옛 grant를 뺀다
 
@@ -196,6 +202,11 @@
 - **THEN** `operator`의 권한이 골라진 채로 시작하고, 고친 목록만 `POST /access-roles`로 보낸다
 - **AND** 고치기에는 복사할 역할을 고르는 칸이 없다
 
+#### Scenario: 감사자 이름은 예약되어 있다
+
+- **WHEN** 새 역할에 `auditor`와 유효한 권한을 입력한다
+- **THEN** `POST /access-roles`를 보내지 않는다
+
 ### Requirement: 웹은 모르는 권한을 지키며 역할을 저장한다
 
 웹의 역할 작성기는 이 웹이 모르는 권한 이름이 역할에 있으면 지킨다고 알리고, 고친 목록 끝에 그대로 붙여 보내야 한다(SHALL).
@@ -213,17 +224,18 @@
 |---|---|---|---|
 | 웹의 권한·역할 화면은 관리자에게만 연다 | `web/src/permissions/SettingsPermissionsPage.tsx::GrantsPage` `web/src/permissions/SettingsPermissionsPage.tsx::RolesPage` `web/src/permissions/SettingsPermissionsPage.tsx::AdminOnly` `web/src/permissions/PermissionsPanel.tsx::AddGrantDialog` | — | 코드 |
 | 웹의 권한 판은 직접 건 grant와 물려받은 grant를 갈라 보인다 | `web/src/permissions/PermissionsPanel.tsx::PermissionsPanel` `web/src/permissions/PermissionsPanel.tsx::grantedHere` `web/src/permissions/PermissionsPanel.tsx::sourceHref` `web/src/permissions/PermissionsSheet.tsx::PermissionsSheet` | `web/src/permissions/permissions.test.tsx` | 시험 |
-| 웹은 줄 수 있는 역할만 고르게 하고 미리 확인이 거절하면 막는다 | `web/src/permissions/GrantDialog.tsx::GrantDialog` `web/src/permissions/grants.ts::grantable` `web/src/permissions/PrincipalPicker.tsx::PrincipalPicker` | `web/src/permissions/permissions.test.tsx` | 시험 (실기 미확인) |
+| 웹은 줄 수 있는 역할만 고르게 하고 미리 확인이 거절하면 막는다 | `web/src/permissions/GrantDialog.tsx::GrantDialog` `web/src/permissions/grants.ts::grantable` `web/src/permissions/PrincipalPicker.tsx::PrincipalPicker` `web/src/permissions/GrantDialog.tsx::roleRef` | `web/src/permissions/permissions.test.tsx` | 시험 (실기 미확인) |
 | 웹의 역할 바꾸기는 새 grant를 준 뒤 옛 grant를 뺀다 | `web/src/permissions/PermissionsPanel.tsx::ChangeRoleDialog` `web/src/inventory/MembersPanel.tsx::MembersPanel` | `web/src/inventory/Permissions.test.tsx` | 시험 |
 | 공간의 구성원 탭은 아래로 내려가는 내장 역할 grant를 구성원으로 보인다 | `web/src/inventory/MembersPanel.tsx::memberRole` `web/src/inventory/MembersPanel.tsx::MembersPanel` `web/src/inventory/MembersPanel.tsx::AddMembersDialog` `web/src/inventory/MembersPanel.tsx::SharedPanel` `web/src/inventory/SidePanel.tsx::SidePanel` | `web/src/inventory/Permissions.test.tsx` | 시험 |
 | 웹은 자기 접근을 빼기 전에 대상 이름을 받는다 | `web/src/permissions/grants.ts::revokesSelf` `web/src/permissions/grants.ts::targetName` `web/src/permissions/PermissionsPanel.tsx::PermissionsPanel` `web/src/inventory/MembersPanel.tsx::MembersPanel` `web/src/permissions/SettingsPermissionsPage.tsx::GrantsPage` | `web/src/permissions/permissions.test.tsx` | 시험 |
 | 웹 "사용자로 확인"은 한 사용자가 할 수 있는 것과 근거를 보인다 | `web/src/permissions/CheckAccessDialog.tsx::CheckAccessDialog` `web/src/permissions/human.ts::HUMAN` | `web/src/inventory/Permissions.test.tsx` | 시험 (실기 미확인) |
-| 웹의 역할 작성기는 틀린 이름과 빈 권한 목록을 보내지 않는다 | `web/src/permissions/create/role.tsx::roleProblems` `web/src/permissions/create/role.tsx::roleSpec` | `web/src/permissions/permissions.test.tsx` | 시험 |
+| 웹의 역할 작성기는 틀린 이름과 빈 권한 목록을 보내지 않는다 | `web/src/permissions/create/role.tsx::roleProblems` `web/src/permissions/create/role.tsx::roleSpec` `web/src/permissions/create/role.tsx::RESERVED` | `web/src/permissions/permissions.test.tsx` | 시험 |
 | 웹은 모르는 권한을 지키며 역할을 저장한다 | `web/src/permissions/create/role.tsx::rolePrivileges` `web/src/permissions/create/role.tsx::RoleComposer` | `web/src/permissions/permissions.test.tsx` | 시험 |
 
 ## 확인 메모
 
 - **계보**:
+  - 계획 151이 새 역할의 예약 이름과 grant가 참조하는 내장 역할에 `auditor`를 추가했다.
   - 설계 `docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md`와 계획 62가 권한 탭과 설정의 권한·역할 화면을 만들었다.
   - 역할 화면의 지금 꼴은 계획 77의 77-6, 역할 작성기는 `docs/superpowers/plans/2026-12-06-create-ux.md`의 CX-5다(문서의 그 줄만 읽었고 커밋은 확인하지 않았다).
   - 설계 `docs/superpowers/specs/2026-12-01-folder-workspace-design.md`와 계획 83이 지금의 웹 대화상자(권한 주기, 사용자로 확인)를 더했다.
@@ -236,6 +248,7 @@
   - `docs/guide/folders.md#공간`(구성원 역할 셋) — 다른 역할이나 내려가지 않는 grant는 "설정 › 고급 권한에서 바꾼다" — 그 화면에는 더하기와 빼기만 있고 바꾸기가 없으며, 클러스터 관리자에게만 열린다. 앵커 —
     `web/src/permissions/SettingsPermissionsPage.tsx::GrantsPage`.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 내장 감사자와 같은 이름의 사용자 정의 역할을 구별해 보내는 것, `auditor` 이름으로 새 역할을 만들지 못하는 것.
   - 웹의 권한 판은 직접 건 grant와 물려받은 grant를 갈라 보인다: "물려받은 grant", "권한을 줄 수 없는 사용자".
   - 웹은 줄 수 있는 역할만 고르게 하고 미리 확인이 거절하면 막는다: 미리 확인의 답이 오기 전의 단추, "여러 주체 가운데 일부만 됐다".
   - 웹의 역할 바꾸기는 새 grant를 준 뒤 옛 grant를 뺀다: "새 grant를 주지 못했다". 시험은 구성원 탭을 보고, 권한 판의 역할 바꾸기는 코드로 확인했다.

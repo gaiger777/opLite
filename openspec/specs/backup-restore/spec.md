@@ -1,6 +1,6 @@
 # backup-restore
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 27, 40, 59, 62, 64, 65, 68, 76, 94, 96, 103, 107, 139 · 안내서 `docs/guide/backup.md#백업과-복원`, `docs/guide/backup.md#저장소로-백업과-복원`
+> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 27, 40, 59, 62, 64, 65, 68, 76, 94, 96, 103, 107, 139, 175, 176 · 안내서 `docs/guide/backup.md#백업과-복원`, `docs/guide/backup.md#저장소로-백업과-복원`
 
 ## Purpose
 
@@ -69,6 +69,12 @@ API는 복원 요청에 새 폴더의 `vm.create`, 대상 풀에 VM 디스크를
 - **GIVEN** 사용자의 `vm.create`는 폴더 `/teamA`에만 있고, 백업한 VM에는 폴더가 없다
 - **WHEN** `folder` 없이 복원한다
 - **THEN** 400 `folder_required`다
+
+#### Scenario: 컨테이너를 복원한다
+
+- **WHEN** `vm.create` 등 VM을 만들 권한만 갖고 일반 격리 컨테이너를 복원한다
+- **THEN** 새 폴더의 `vm.container`가 없으면 403 `forbidden`이고 강한 격리에는 이 권한을 추가로 요구하지 않는다
+- **AND** 모든 노드가 `containers`를 알아야 하고 강한 격리는 `container-vm`까지 필요하며 빠진 기능이 있으면 409 `cluster_upgrading`이다
 
 ### Requirement: 준비된 백업만 되살린다
 
@@ -360,6 +366,12 @@ API는 부모가 있는 풀 백업을 `incremental-backup`을 알리는 노드�
 - **WHEN** `web-2`로 복원한다
 - **THEN** 새 볼륨의 이름은 `web-2-disk0-2`다
 
+#### Scenario: 컨테이너의 루트를 복원한다
+
+- **WHEN** 일반 격리의 풀 백업과 저장소 백업, 강한 격리의 저장소 백업을 각각 디렉터리 풀로 되살린다
+- **THEN** 모두 `raw`이고 앞의 두 루트는 `rootfs`, 강한 격리의 루트는 `guest-rootfs`다
+- **AND** RBD 풀을 대상으로 하면 400 `invalid_request`이고 강한 격리에서 도우미의 `max_sessions`가 0이면 복사 전에 작업이 실패한다
+
 ### Requirement: 새 VM은 원본의 MAC·노드·HA·예약·복제·GPU 장치를 물려받지 않는다
 
 실행기는 새 VM의 NIC마다 새 MAC을 주고, 노드 배정·HA·스냅샷 예약·복제 대상·GPU 청구의 고정 장치를 비워야 한다(SHALL).
@@ -428,6 +440,12 @@ API는 부모가 있는 풀 백업을 `incremental-backup`을 알리는 노드�
 - **GIVEN** 백업한 VM의 cloud-init에 고정 주소 `2001:db8::5/64`가 있다
 - **WHEN** 맵 없이 복원한다
 - **THEN** Task는 `succeeded`이고 경고에 `the restored VM keeps the cloud-init static IP addresses 2001:db8::5/64; change them before starting it`이 있다
+
+#### Scenario: 관리하지 않는 네트워크의 컨테이너를 되살린다
+
+- **WHEN** `eth0`가 있는 컨테이너를 새 주소 지정 없이 `back`으로 복원한다
+- **THEN** 호스트 이름을 새 이름으로 바꾸고 루트의 기존 주소 설정은 그대로 두며 성공한 작업의 `status.error`에 `keeps the address settings of eth0`를 남긴다
+- **AND** `guest-rootfs`는 쓰기 도우미 VM에서 고치고 노드의 루트 작성기를 호출하지 않는다
 
 ### Requirement: UEFI 변수와 TPM 상태를 되돌린다
 
@@ -682,7 +700,7 @@ CLI의 `backup restore`는 `--ip`로 준 NIC와 주소 체계만 백업의 cloud
 |---|---|---|---|
 | 복원은 꺼진 새 VM을 만든다 | `crates/orbivisor-api/src/backups.rs::restore_backup` `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/tasks/backup.rs::restore` `crates/orbivisor-api/src/tasks/clone.rs::create_vm` | `crates/orbivisor-api/tests/backups.rs::restore_records_a_task_for_a_new_vm` `crates/orbivisor-api/tests/backup_tasks.rs::restore_makes_a_stopped_vm_from_the_backup` `crates/orbivisord/tests/backup.rs::running_vm_backup_restores_to_a_new_vm` | 시험 |
 | 백업의 `backup.restore`가 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/backups.rs::viewers_read_backups_and_operators_manage_them` | 시험 |
-| 새 VM이 쓸 것마다 그 권한이 든다 | `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/authz/mod.rs::require_new` `crates/orbivisor-api/src/authz/mod.rs::require_pool` `crates/orbivisor-api/src/authz/mod.rs::require_networks` `crates/orbivisor-api/src/vms.rs::check_allowed_addresses` | — | 코드 |
+| 새 VM이 쓸 것마다 그 권한이 든다 | `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/authz/mod.rs::require_new` `crates/orbivisor-api/src/authz/mod.rs::require_pool` `crates/orbivisor-api/src/authz/mod.rs::require_networks` `crates/orbivisor-api/src/vms.rs::check_allowed_addresses` `crates/orbivisor-api/src/containers.rs::check_privilege` `crates/orbivisor-api/src/containers.rs::require_containers` | — | 코드 |
 | 준비된 백업만 되살린다 | `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/backups.rs::backup_tasks` `crates/orbivisor-api/src/tasks/backup.rs::restore` | `crates/orbivisor-api/tests/backups.rs::restore_validates_the_request` `crates/orbivisor-api/tests/backups.rs::delete_records_a_task_where_the_backup_pool_is` `crates/orbivisor-api/tests/backups.rs::restore_records_a_task_for_a_new_vm` | 시험 |
 | 쓰이지 않는 이름으로만 되살린다 | `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/resources.rs::check_name` `crates/orbivisor-api/src/tasks/backup.rs::restore` | `crates/orbivisor-api/tests/backups.rs::restore_validates_the_request` | 시험 |
 | 새 VM은 백업한 때의 폴더에 놓인다 | `crates/orbivisor-api/src/backups.rs::start_restore` | `crates/orbivisor-api/tests/quotas.rs::clone_and_restore_are_checked_before_the_task` | 시험 |
@@ -693,10 +711,10 @@ CLI의 `backup restore`는 `--ip`로 준 NIC와 주소 체계만 백업의 cloud
 | 저장소 백업은 저장소와 대상 풀을 함께 쓰는 노드에서 되살린다 | `crates/orbivisor-api/src/backups.rs::restore_store_node` `crates/orbivisor-api/src/backups.rs::check_store` `crates/orbivisor-api/src/backups.rs::check_store_on` `crates/orbivisor-api/src/backups.rs::check_online` `crates/orbivisor-api/src/backups.rs::find_store` | — | 코드 |
 | 증분 백업은 체인을 이어 되살린다 | `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-api/src/tasks/backup.rs::read_chain` `crates/orbivisor-api/src/tasks/backup.rs::disk_chains` | `crates/orbivisor-api/tests/backups.rs::incremental_backups_restore_on_nodes_that_know_them` `crates/orbivisor-api/tests/backup_tasks.rs::restoring_an_incremental_backup_reads_its_whole_chain` | 시험 |
 | 기록과 맞는 백업 파일만 되살린다 | `crates/orbivisor-api/src/tasks/backup.rs::read_manifest` `crates/orbivisor-api/src/tasks/backup.rs::regular_file` `crates/orbivisor-api/src/tasks/backup.rs::restore` `crates/orbivisor-api/src/tasks/backup_store.rs::read_snapshot` `crates/orbivisor-api/src/tasks/backup.rs::disk_chains` | `crates/orbivisor-api/tests/backup_tasks.rs::restore_refuses_another_manifest_version` `crates/orbivisor-api/tests/backup_tasks.rs::restore_checks_the_manifest_against_the_backup_record` `crates/orbivisor-api/tests/backup_tasks.rs::restore_refuses_symlinks_in_the_backup` | 시험 |
-| 디스크마다 대상 풀에 새 볼륨을 만든다 | `crates/orbivisor-api/src/tasks/backup.rs::restore` `crates/orbivisor-api/src/tasks/backup_store.rs::restore` `crates/orbivisor-api/src/tasks/backup_store.rs::serve` `crates/orbivisor-api/src/tasks/clone.rs::volume_name` `crates/orbivisor-api/src/tasks/clone.rs::copy_format` | `crates/orbivisor-api/tests/backup_tasks.rs::restore_makes_a_stopped_vm_from_the_backup` `crates/orbivisor-api/tests/backup_tasks.rs::restore_into_a_block_pool_writes_raw_volumes` `crates/orbivisor-api/tests/backup_store_tasks.rs::stopped_vm_backup_restores_and_deletes` `crates/orbivisor-api/src/tasks/clone.rs::volume_name_joins_cuts_and_numbers` | 시험 |
+| 디스크마다 대상 풀에 새 볼륨을 만든다 | `crates/orbivisor-api/src/tasks/backup.rs::restore` `crates/orbivisor-api/src/tasks/backup_store.rs::restore` `crates/orbivisor-api/src/tasks/backup_store.rs::serve` `crates/orbivisor-api/src/tasks/clone.rs::volume_name` `crates/orbivisor-api/src/tasks/clone.rs::copy_format` `crates/orbivisor-api/src/containers.rs::check_root_pool` `crates/orbivisor-api/src/tasks/agent_inject.rs::check_personalise` | `crates/orbivisor-api/tests/backup_tasks.rs::restore_makes_a_stopped_vm_from_the_backup` `crates/orbivisor-api/tests/backup_tasks.rs::restore_into_a_block_pool_writes_raw_volumes` `crates/orbivisor-api/tests/backup_store_tasks.rs::stopped_vm_backup_restores_and_deletes` `crates/orbivisor-api/src/tasks/clone.rs::volume_name_joins_cuts_and_numbers` `crates/orbivisor-api/tests/containers.rs::a_backup_comes_back_as_a_container` `crates/orbivisor-api/tests/containers.rs::a_guest_root_is_personalised_by_the_helper` `crates/orbivisor-api/tests/containers.rs::a_node_without_helpers_says_so_before_copying` | 시험 |
 | 새 VM은 원본의 MAC·노드·HA·예약·복제·GPU 장치를 물려받지 않는다 | `crates/orbivisor-api/src/tasks/backup.rs::restore` `crates/orbivisor-api/src/tasks/clone.rs::create_vm` | `crates/orbivisor-api/tests/backup_tasks.rs::restore_makes_a_stopped_vm_from_the_backup` `crates/orbivisor-api/tests/gpu_moves.rs::restore_maps_or_drops_gpu_pools` | 시험 |
 | IPAM이 관리하는 주소는 비어 있을 때만 지킨다 | `crates/orbivisor-api/src/tasks/clone.rs::create_vm` `crates/orbivisor-api/src/ipam.rs::assign_new` `crates/orbivisor-api/src/ipam.rs::managed` `crates/orbivisor-api/src/ipam.rs::strip_sdn_nic_config` | `crates/orbivisor-api/src/ipam/tests.rs::restored_addresses_are_kept_when_free_and_replaced_with_a_warning` `crates/orbivisor-api/src/ipam/tests.rs::sdn_nics_of_new_vms_lose_groups_and_static_cloud_init` | 시험 |
-| 게스트에 남는 주소와 이름을 경고한다 | `crates/orbivisor-api/src/tasks/clone.rs::identity_warning` | `crates/orbivisor-api/tests/backup_tasks.rs::restore_empties_cdrom_drives_whose_iso_is_gone` | 시험 |
+| 게스트에 남는 주소와 이름을 경고한다 | `crates/orbivisor-api/src/tasks/clone.rs::identity_warning` `crates/orbivisor-api/src/tasks/clone.rs::create_vm` `crates/orbivisor-api/src/tasks/container.rs::adopt` | `crates/orbivisor-api/tests/backup_tasks.rs::restore_empties_cdrom_drives_whose_iso_is_gone` `crates/orbivisor-api/tests/containers.rs::a_backup_comes_back_as_a_container` `crates/orbivisor-api/tests/containers.rs::a_guest_root_is_personalised_by_the_helper` | 시험 |
 | UEFI 변수와 TPM 상태를 되돌린다 | `crates/orbivisor-api/src/tasks/backup.rs::restore` `crates/orbivisor-api/src/tasks/backup_store.rs::restore` | `crates/orbivisor-api/tests/backup_tasks.rs::restore_makes_a_stopped_vm_from_the_backup` `crates/orbivisor-api/tests/backup_store_tasks.rs::stopped_vm_backup_restores_and_deletes` `crates/orbivisor-api/tests/vtpm_tasks.rs::backups_carry_the_tpm_state_to_the_restored_vm` | 시험 |
 | 암호화 백업은 새 키로 되살린다 | `crates/orbivisor-api/src/tasks/backup.rs::restore` `crates/orbivisor-api/src/tasks/backup_store.rs::restore` `crates/orbivisor-api/src/tasks.rs::fresh_encryption` `crates/orbivisor-api/src/tasks.rs::sealed_key` `crates/orbivisor-api/src/tasks.rs::restored_tpm_key` `crates/orbivisor-api/src/encryption.rs::moved` | `crates/orbivisor-api/tests/backup_tasks.rs::encrypted_pool_backup_keeps_the_key_and_restores_with_a_new_one` | 시험 |
 | 쓸 수 없는 ISO의 드라이브는 비운다 | `crates/orbivisor-api/src/tasks/backup.rs::available_media` | `crates/orbivisor-api/tests/backup_tasks.rs::restore_empties_cdrom_drives_whose_iso_is_gone` | 시험 |
@@ -719,6 +737,7 @@ CLI의 `backup restore`는 `--ip`로 준 NIC와 주소 체계만 백업의 cloud
   복원이라는 말은 없지만 IPAM을 서브넷이 있는 커널 네트워크로 넓히며 `assign_new`와 `strip_sdn_nic_config`를 고쳤다. 96(기능 `guest-tools`)은 코드 주석에서만 이어진다.
 - **실기 확인**: 복원 흐름을 실제 장비에서 확인하지 못했다고 적은 문서는 찾지 못했다(찾은 범위: `docs/architecture.md`와 계획 27·76을 낱말로 검색). `docs/architecture.md` 19절은 계획 68의 S3를
   CI의 SeaweedFS와 가짜 S3로만 시험했다고 적었지만, 저장소 종류의 이야기이고 복원을 짚지 않아 `(실기 미확인)`을 붙이지 않았다(`backup-stores`의 몫).
+  - 설계 176 §6은 강한 격리의 루트를 쓰기 도우미 VM에서 고치게 한다. `docs/guide/containers.md`의 복제와 복원 뒤의 이름과 주소 절에서 관리하지 않는 주소 처리 차이를 대조했다.
 - **문서와 코드의 차이**:
   - 대장에 있는 것: `docs/guide/backup.md`의 권한 문장(복원은 operator 이상)은 `D-740`과 같은 줄이다. 복원은 역할이 아니라 백업의 `backup.restore`와 새 VM이 쓸 것마다의 권한을 본다.
   - `docs/guide/backup.md` 복원 맵 — 대상 네트워크나 보안 그룹을 쓸 권한이 없으면 400이다 — 네트워크는 읽을 수 있으면 403, 볼 수 없으면 404이고, 보안 그룹은 권한을 보지 않는다
@@ -744,6 +763,7 @@ CLI의 `backup restore`는 `--ip`로 준 NIC와 주소 체계만 백업의 cloud
   - 암호화 백업은…: "암호화 VM의 저장소 백업", "키 공급자와 vTPM의 키". 실패한 복원은…: "VM을 만들었는지 알 수 없다", "복원 중에 orbivisord가 다시 떴다", 펌웨어 사본
   - 복원 맵은…: "GPU 맵", "빈 주소 목록". 웹은…: "복원 단추"에서 권한이 없는 사용자
   - CLI는 복원이…: 24시간. "이름이 없다"와 CLI의 `--ip`는…의 "함께 쓸 수 없는 GPU 옵션"은 `crates/orbivisorctl/src/cli.rs` 안의 명령줄 시험이 본다.
+  - 대상 풀의 RBD 거부와 각 경로의 `raw` 형식 강제는 코드에서 확인했다.
 - **다루지 않는 것**:
   - 백업 만들기·보기·지우기, 복원 중인 백업의 지우기 거절, `/backups` 화면 — `backups`. 증분을 만드는 규칙과 비트맵 — `incremental-backups`
   - `live`와 `--live`·`--wait`, 새 폴더의 `vm.power` — `live-restore`. `--isolated`와 격리 복원, 복구 시험 — `recovery-checks`. 파일 단위 복원 — `file-restore`, 게스트로 되돌려 쓰기 — `guest-file-restore`
@@ -752,6 +772,7 @@ CLI의 `backup restore`는 `--ip`로 준 NIC와 주소 체계만 백업의 cloud
   - 할당량의 셈 — `folder-quotas`. 전용 CPU·hugepages VM의 `vm.dedicated` — `numa-pinning`. 권한 셈과 공용 풀을 쓰는 공간 구성원 — `effective-permissions`
   - Task의 줄(복원은 백업의 줄에 선다)·시간 제한·읽을 권한 — `tasks`. 취소할 수 있는 Task(복원 Task의 취소는 409 `not_cancellable`이다) — `volume-move`. 데이터 키와 키 공급자 — `disk-encryption` `key-providers`
   - 꺼진 새 VM을 켤 때의 배치 검사 — `host-trust` `confidential-vm` `overcommit`. 복제와 템플릿 배포 — `templates-clones`
+  - 컨테이너 생성·격리 기준은 `containers`에 둔다.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
   - 대장에 있는 것: 평문 VM에 붙인 암호화 디스크가 저장소 백업에서 평문 볼륨으로 되살아난다 `Q-941`. 복원이 기능 `confidential-vm`과 `hardened-vm`을 보지 않는다 `Q-882`. 지우기 Task의 다시 확인이 라이브
     복원 Task를 보지 않는다 `Q-978`(라이브 복원 쪽은 `Q-947`). 읽기 전용으로 붙인 다른 클러스터의 복원을 주인이 모른다 `Q-996`. 검증 실패가 이번에 고르지 않은 백업에 번지지 않는다 `Q-992`. 사라진 청크를

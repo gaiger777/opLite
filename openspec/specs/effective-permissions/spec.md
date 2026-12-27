@@ -1,6 +1,6 @@
 # effective-permissions
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 62, 83, 101, 102 · 안내서 `docs/guide/folders.md#grant와-평가`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 161, 171, 175 · 안내서 `docs/guide/folders.md#grant와-평가`
 
 ## Purpose
 
@@ -128,7 +128,7 @@ API는 클러스터 전체에 딸린 경로를 열 때 `cluster.read`나 `cluste
 
 #### Scenario: 관리자의 경로
 
-- **WHEN** 같은 alice가 `cluster.admin`을 요구하는 `GET /users`·`GET /groups`·`GET /audit`를 부른다
+- **WHEN** 같은 alice가 `cluster.admin`을 요구하는 `GET /users`·`GET /groups`와 루트 `audit.read`로도 열리는 `GET /audit`를 부른다
 - **THEN** 모두 403이다
 
 #### Scenario: 루트에서 받은 사용자
@@ -149,6 +149,17 @@ API는 클러스터 전체에 딸린 경로를 열 때 `cluster.read`나 `cluste
 - **WHEN** 없는 그룹 이름으로 `GET /groups/{key}`를 부른다
 - **THEN** 404가 아니라 403이다
 
+#### Scenario: 감사 권한의 적용 범위
+
+- **WHEN** `operator`가 폴더에 `audit.read`가 든 grant만 받고 `GET /audit`을 요청한다
+- **THEN** 403이고 루트 `auditor` grant를 더하면 200이다
+
+#### Scenario: 감사 전용 읽기와 기존 관리자 호환
+
+- **WHEN** 전역 `auditor`로 `GET /audit`, `GET /audit/verify`, `GET /users`를 요청한다
+- **THEN** 차례로 200, 200, 403이다
+- **AND** 루트에서 `cluster.admin`만 주는 사용자 정의 역할도 두 감사 경로를 200으로 읽는다
+
 ### Requirement: 계정과 비밀을 담은 종류는 읽기도 cluster.admin이다
 
 API는 종류 단위로 루트를 확인할 때 계정·비밀을 담은 종류는 읽기에도 `cluster.admin`을, 따로 정한 권한이 없는 그 밖의 종류는 읽기에 `cluster.read`와
@@ -157,7 +168,7 @@ API는 종류 단위로 루트를 확인할 때 계정·비밀을 담은 종류�
 #### Scenario: 계정과 비밀의 종류
 
 - **GIVEN** 전역 역할이 `operator`나 `viewer`인 사용자
-- **WHEN** 사용자, API 토큰, 합류 토큰, 인증 영역, 세션, 노드 펜싱, 노드 하드웨어, PDU, 상태 백업, AI 도우미 설정, 알림 대상, grant, 그룹, 2단계 인증
+- **WHEN** 사용자, API 토큰, 합류 토큰, CA 요청, 사용자 화면 설정, 인증 영역, 세션, 노드 펜싱, 노드 하드웨어, PDU, 상태 백업, AI 도우미 설정, 알림 대상, grant, 그룹, 2단계 인증
   종류의 읽기를 루트에서 확인한다
 - **THEN** 모두 거절한다. `admin`은 통과한다
 - **AND** 자기 토큰을 읽는 `GET /tokens`와 볼 수 있는 grant만 주는 `GET /grants`는 이 확인을 쓰지 않아 200이다
@@ -647,6 +658,11 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
 - **WHEN** 답을 아직 받지 못했거나 읽지 못했다
 - **THEN** 전역 역할이 `operator`이면 어느 VM에서나 `vm.power`가 있는 것으로, `none`이면 아무 권한도 없는 것으로 셈한다
 
+#### Scenario: 웹의 내장 감사자
+
+- **WHEN** 내 권한 응답을 아직 받지 못한 상태에서 전역 역할이 `auditor`다
+- **THEN** 웹은 `viewer`의 세 권한과 `audit.read`를 적용한다. `operator`만으로는 `audit.read`가 없다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -657,7 +673,7 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
 | 객체 grant는 그 객체 하나에만 닿는다 | `crates/orbivisor-types/src/authz_eval.rs::reaches` `crates/orbivisor-api/src/authz/index.rs::add` | `crates/orbivisor-types/src/authz_eval.rs::object_grants_and_custom_roles` | 시험 |
 | 권한이 하나라도 있으면 그 대상을 볼 수 있다 | `crates/orbivisor-types/src/authz.rs::with_implied` | `crates/orbivisor-types/src/authz_eval.rs::object_grants_and_custom_roles` `crates/orbivisor-api/tests/permissions.rs::my_permissions_and_scoped_tokens` | 시험 |
 | 없어진 주체·역할·폴더는 권한을 주지 않는다 | `crates/orbivisor-types/src/authz_eval.rs::role_privileges` `crates/orbivisor-types/src/authz_eval.rs::ancestors` `crates/orbivisor-api/src/authz/mod.rs::load` | `crates/orbivisor-types/src/authz_eval.rs::object_grants_and_custom_roles` `crates/orbivisor-types/src/authz_eval.rs::folder_grants_propagate_down_only` `crates/orbivisor-types/src/authz_eval.rs::global_role_is_a_root_grant` | 시험 |
-| 클러스터 권한은 루트에서만 본다 | `crates/orbivisor-api/src/authz/mod.rs::require_root` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` `crates/orbivisor-api/src/authz/tests.rs::permission_matrix` | 시험 |
+| 클러스터 권한은 루트에서만 본다 | `crates/orbivisor-api/src/authz/mod.rs::require_root` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz/mod.rs::holds` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` `crates/orbivisor-api/src/authz/tests.rs::permission_matrix` `crates/orbivisor-api/tests/permissions.rs::auditor_reads_audit_but_not_accounts_or_grants_and_changes_nothing` `crates/orbivisor-api/tests/permissions.rs::audit_read_works_by_root_grant_only` `crates/orbivisor-api/tests/permissions.rs::a_custom_cluster_admin_role_still_reads_the_audit_log` `crates/orbivisor-api/src/authz_routes.rs::auditor_differs_from_viewer_only_on_the_audit_routes` | 시험 |
 | 계정과 비밀을 담은 종류는 읽기도 cluster.admin이다 | `crates/orbivisor-types/src/authz.rs::is_account_kind` `crates/orbivisor-types/src/authz.rs::kind_privilege` `crates/orbivisor-api/src/auth.rs::authorize` | `crates/orbivisor-api/src/auth.rs::builtin_privileges_match_role_authorizer` | 시험 |
 | 볼 수 없는 객체는 없는 객체와 같이 404다 | `crates/orbivisor-api/src/authz/mod.rs::require` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/authz_routes.rs::resolve` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/src/authz/tests.rs::the_evaluator_follows_commits` | 시험 |
 | 본문이 가리키는 객체도 그 객체의 권한으로 본다 | `crates/orbivisor-api/src/authz/mod.rs::require_networks_with` `crates/orbivisor-api/src/authz/mod.rs::require_security_groups` `crates/orbivisor-api/src/authz/mod.rs::require_volumes` `crates/orbivisor-api/src/authz/mod.rs::require_isos` `crates/orbivisor-api/src/authz/mod.rs::require_pool` `crates/orbivisor-api/src/vms.rs::check_attachments` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/permissions.rs::migrate_pools_isos_and_clone_folders_are_checked` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` `crates/orbivisor-api/tests/sdn_routing.rs::review1_router_interfaces_and_chosen_addresses` | 시험 |
@@ -680,11 +696,12 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
 | CLI가 내 권한을 표로 보인다 | `crates/orbivisorctl/src/access.rs::perm` `crates/orbivisorctl/src/access.rs::privilege_list` | — | 코드 |
 | CLI가 유효 권한과 근거를 보인다 | `crates/orbivisorctl/src/access.rs::perm` `crates/orbivisorctl/src/access.rs::permission_object` `crates/orbivisorctl/src/access.rs::object_arg` | `crates/orbivisorctl/src/access.rs::grants_resolve_names` `crates/orbivisord/tests/permissions.rs::folder_grants_quotas_scoped_tokens_and_two_factor_on_one_node` | 시험 |
 | CLI가 대상에 닿는 grant와 사용자를 보인다 | `crates/orbivisorctl/src/access.rs::perm` | `crates/orbivisord/tests/permissions.rs::folder_grants_quotas_scoped_tokens_and_two_factor_on_one_node` | 시험 |
-| 웹은 내 권한 응답으로 객체마다 할 수 있는 것을 셈한다 | `web/src/auth/permissions.ts::Permissions` `web/src/auth/usePermissions.ts::usePermissions` | `web/src/auth/permissions62.test.ts` | 시험 |
+| 웹은 내 권한 응답으로 객체마다 할 수 있는 것을 셈한다 | `web/src/auth/permissions.ts::Permissions` `web/src/auth/usePermissions.ts::usePermissions` `web/src/auth/permissions.ts::builtinPrivileges` | `web/src/auth/permissions62.test.ts` | 시험 |
 
 ## 확인 메모
 
 - **계보**:
+  - 계획 151이 루트 `audit.read` 검사와 `cluster.admin` 호환을 더했다. 계획 161·171은 화면 설정과 CA 요청을 계정 종류로 분류했고 계획 175는 `vm.container`를 추가했다.
   - 계획 62(설계 `docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md` §6.1, §7, §8, §18): 합집합 셈, 노드마다의 색인, 경로 규칙표, 404와 403,
     `GET /permissions/*`와 CLI `perm`을 만들었다.
   - 계획 83(설계 `docs/superpowers/specs/2026-12-01-folder-workspace-design.md` §6.3, §8): 응답에 `sources`·`principals`, 질의에 `scope`, CLI에 `--sources`·`--contents`를 더했다.
@@ -723,6 +740,7 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
   - CLI: `--sources`를 주지 않은 때의 grant 표, "대상 인자의 꼴"의 `/`와 모르는 종류로 부르는 것(인자 풀기는 `crates/orbivisorctl/src/access.rs::parses_items_targets_and_externals`가 일부 본다).
   - 웹의 셈: 답이 없을 때 전역 역할로 바꾸는 것(셈 자체는 시험이 본다).
 - **다루지 않는 것**:
+  - 개인 설정 API의 세션 제한은 `user-preferences`, 인증서 요청은 `cluster-ca`, 감사 로그 조회와 확인은 `audit-log`·`audit-chain`이 다룬다.
   - 역할의 정의와 권한 목록, grant를 주고 빼기, 위임과 상승 막기, `GET /principals`, 고아 grant 정리 — `permissions`
   - 그룹의 관리, 외부 그룹으로 드는 사용자 정하기, 구성원이 바뀐 뒤의 반영 — `user-groups`. 전역 역할을 주는 것 — `users`
   - 토큰의 범위가 권한을 좁히는 것 — `api-tokens`. 구독을 권한으로 거르고 닫는 것, 웹이 읽을 수 있는 종류를 고르는 것 — `watch-stream`

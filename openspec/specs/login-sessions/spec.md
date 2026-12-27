@@ -1,6 +1,6 @@
 # login-sessions
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 5, 9, 13, 46, 74, 115, 127 · 안내서 `docs/guide/access.md#로그인과-세션`, `docs/guide/cluster.md#세션-공유`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 5, 9, 13, 46, 74, 115, 127, 161, 171 · 안내서 `docs/guide/access.md#로그인과-세션`, `docs/guide/cluster.md#세션-공유`
 
 ## Purpose
 
@@ -311,6 +311,12 @@ API는 유효한 세션 쿠키나 API 토큰이 붙은 `GET /auth/whoami`에 사
 - **WHEN** 쿠키도 토큰도 없이 부른다
 - **THEN** 401 `unauthorized`다
 
+#### Scenario: 클러스터 식별
+
+- **WHEN** `GET /auth/whoami`를 처리할 때 로컬 클러스터의 식별자를 읽어 정규화할 수 있다
+- **THEN** 응답에 `cluster_id`가 들어간다
+- **AND** 식별자를 구하지 못하면 그 칸만 생략한다
+
 ### Requirement: 로그인과 로그아웃을 비밀번호 없이 감사 로그에 남긴다
 
 API는 경고문 동의 확인을 지난 로그인의 상태와 `username=<이름>`을, 로그아웃에는 끝낸 세션의 사용자를 감사 로그에 적고, 비밀번호와 이름의 꼴이 아닌 사용자
@@ -609,6 +615,12 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
 - **WHEN** 앞 요청이 401을 받는다
 - **THEN** 새 로그인을 유지한다
 
+#### Scenario: 개인 화면 설정이 있는 사용자
+
+- **WHEN** 로그인한 사용자의 `GET /auth/preferences` 결과가 `theme=dark`다
+- **THEN** 웹은 사용자 화면을 표시하기 전에 해당 사용자의 테마를 적용한다
+- **AND** `light`로 바꾸고 로그아웃하면 `PATCH /auth/preferences`를 먼저 시도하며 최대 1초만 기다린 뒤 `POST /auth/logout`을 호출한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -629,7 +641,7 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
 | 리더가 쓸 수 없는 세션을 지운다 | `crates/orbivisor-api/src/janitor.rs::stale_sessions` `crates/orbivisor-api/src/janitor.rs::tick` `crates/orbivisor-api/src/janitor.rs::TASK_DELETES_PER_TICK` | `crates/orbivisor-api/src/janitor.rs::expired_orphaned_and_old_epoch_sessions_go` `crates/orbivisor-api/src/janitor.rs::logout_marks_stay_for_a_session_lifetime` `crates/orbivisor-api/tests/janitor.rs::expired_sessions_are_deleted` | 시험 |
 | 마지막 사용 시각은 60초에 한 번까지만 적는다 | `crates/orbivisor-api/src/auth.rs::authenticate` `crates/orbivisor-api/src/auth.rs::touch_session` `crates/orbivisor-api/src/auth.rs::touch_due` `crates/orbivisor-api/src/auth.rs::SESSION_TOUCH_INTERVAL` | `crates/orbivisor-api/tests/auth.rs::last_use_is_recorded_in_the_cluster` `crates/orbivisor-api/src/auth.rs::session_use_is_recorded_at_most_once_per_interval` `crates/orbivisor-api/tests/login_policy.rs::idle_sessions_end` | 시험 |
 | 로그인한 때를 본인에게만 알린다 | `crates/orbivisor-api/src/login_policy.rs::record_login` `crates/orbivisor-api/src/users.rs::whoami` | `crates/orbivisor-api/tests/login_policy.rs::logins_are_recorded_for_the_user_alone` | 시험 |
-| whoami는 지금 주체와 요청을 받은 노드를 알린다 | `crates/orbivisor-api/src/users.rs::whoami` `crates/orbivisor-api/src/auth.rs::authenticate` | `crates/orbivisor-api/tests/permissions.rs::whoami_names_the_serving_node` `crates/orbivisor-api/tests/auth.rs::login_checks_password_and_session_cookie_works` | 시험 |
+| whoami는 지금 주체와 요청을 받은 노드를 알린다 | `crates/orbivisor-api/src/users.rs::whoami` `crates/orbivisor-api/src/auth.rs::authenticate` `crates/orbivisor-api/src/users.rs::WhoAmI` `crates/orbivisor-api/src/remote_tokens.rs::local_cluster_id` | `crates/orbivisor-api/tests/permissions.rs::whoami_names_the_serving_node` `crates/orbivisor-api/tests/auth.rs::login_checks_password_and_session_cookie_works` | 시험 |
 | 로그인과 로그아웃을 비밀번호 없이 감사 로그에 남긴다 | `crates/orbivisor-api/src/users.rs::login` `crates/orbivisor-api/src/users.rs::login_local` `crates/orbivisor-api/src/users.rs::logout` `crates/orbivisor-api/src/login_policy.rs::check_acknowledged` | `crates/orbivisor-api/tests/audit.rs::logins_are_recorded_without_the_password` `crates/orbivisor-api/tests/audit.rs::session_requests_and_logout_name_the_user` `crates/orbivisor-api/tests/audit.rs::logout_with_two_different_session_cookies_names_the_later_login` | 시험 |
 | CLI login은 세션으로 API 토큰을 만들고 세션을 닫는다 | `crates/orbivisorctl/src/cli.rs::login` `crates/orbivisorctl/src/cli.rs::oidc_login_refused` `crates/orbivisorctl/src/cli.rs::LOGIN_TOKEN_PREFIX` | `crates/orbivisorctl/src/cli.rs::login_sends_the_second_factor` `crates/orbivisorctl/src/cli.rs::login_sends_the_realm` `crates/orbivisorctl/src/cli.rs::login_refuses_an_oidc_realm` | 시험 |
 | 웹에서 만든 토큰으로 CLI에 로그인할 수 있다 | `crates/orbivisorctl/src/cli.rs::token_login` `crates/orbivisorctl/src/cli.rs::LoginArgs` | `crates/orbivisorctl/src/cli.rs::token_file_login_checks_and_saves_the_token` `crates/orbivisorctl/src/cli.rs::token_file_login_does_not_save_a_refused_token` `crates/orbivisorctl/src/cli.rs::token_file_login_conflicts_with_password_login` | 시험 |
@@ -641,11 +653,12 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
 | CLI는 고른 서버나 저장한 서버에 저장한 토큰을 보낸다 | `crates/orbivisorctl/src/cli.rs::Cli` `crates/orbivisorctl/src/cli.rs::run_cli` | `crates/orbivisord/tests/smoke.rs::single_node_cluster_serves_cli_over_https_and_survives_restarts` | 시험 |
 | 로그인 화면은 비밀번호로 로그인할 영역이 둘 이상일 때만 고르게 한다 | `web/src/pages/LoginPage.tsx::LoginPage` `web/src/auth/AuthProvider.tsx::AuthProvider` | `web/src/App.test.tsx` | 시험 |
 | 웹은 로그인한 뒤 이 사이트의 원래 화면으로만 돌아간다 | `web/src/auth/RequireAuth.tsx::RequireAuth` `web/src/auth/RequireAuth.tsx::safeNext` `web/src/auth/AuthProvider.tsx::AuthProvider` `web/src/pages/LoginPage.tsx::LoginPage` | `web/src/App.test.tsx` `web/src/auth/AuthProvider.test.tsx` | 시험 |
-| 웹은 세션이 끝나면 앞 사용자의 화면 상태를 버린다 | `web/src/auth/AuthProvider.tsx::AuthProvider` `web/src/api/client.ts::setUnauthorizedHandler` | `web/src/auth/AuthProvider.test.tsx` | 시험 |
+| 웹은 세션이 끝나면 앞 사용자의 화면 상태를 버린다 | `web/src/auth/AuthProvider.tsx::AuthProvider` `web/src/api/client.ts::setUnauthorizedHandler` `web/src/auth/AuthProvider.tsx::loadMe` `web/src/lib/prefsSync.ts::flushPrefs` | `web/src/auth/AuthProvider.test.tsx` | 시험 |
 
 ## 확인 메모
 
 - **계보**:
+  - 계획 161이 사용자별 화면 설정을 로그인과 로그아웃에 연결했고 계획 171은 CA 교체 뒤에도 식별할 수 있도록 `whoami`에 `cluster_id`를 더했다.
   - 계획 5가 로컬 사용자 로그인과 `orbivisorctl login`을, 계획 9가 웹의 로그인 화면을 만들었다(제목으로만 확인했고 두 계획을 통독하지 않았다).
   - 설계 `docs/superpowers/specs/2026-10-28-api-security-design.md` 3절과 계획 13이 세션 세대를 더해 비밀번호 변경이 다른 노드의 세션도 끝내게 했다.
   - 설계 `docs/superpowers/specs/2026-11-11-availability-scale-design.md` "세션 공유(§4)"와 계획 46이 노드 메모리에 있던 세션을 클러스터로 옮기고 32개 한도, 로그아웃
@@ -671,6 +684,7 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
     `crates/orbivisor-api/src/auth.rs::check_cookie_origin`).
   - `docs/guide/access.md` 비밀번호 변경의 "열려 있는 콘솔은 끊기지 않는다"는 대장 `D-29`에 있다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 클러스터 id를 읽지 못했을 때 생략하는 것, 웹이 설정 저장을 기다리는 1초의 상한.
   - 맞는 이름과 비밀번호에만 세션을 준다: 가짜 해시와의 비교, 메시지가 같은 것, `"realm": "local"`.
   - 세션 쿠키는 두 이름에 같은 값으로 준다: "orbivisord가 여는 API"(`crates/orbivisord/src/member.rs`가 `secure_cookies`를 켠다). `Max-Age=43200`은 다시 쓴 쿠키에서만 단언한다.
   - 세션은 로그인한 지 12시간이 지나면 끝난다: 요청해도 `expires_at`이 늘지 않는 것.
@@ -695,6 +709,7 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
   - 로그인 화면은 비밀번호로 로그인할 영역이 둘 이상일 때만 고르게 한다: "영역 목록을 읽지 못한다".
   - 웹은 로그인한 뒤 이 사이트의 원래 화면으로만 돌아간다: "이미 로그인해 있다".
 - **다루지 않는 것**:
+  - 화면 설정의 동기화와 재시도 — `user-preferences`. CA 교체와 클러스터 식별 — `cluster-ca`.
   - 로그인 시도 제한(429 `too_many_attempts`)과 계정 잠금, 비밀번호 정책과 403 `password_change_required`, 유휴 끊기와 `Orbivisor-Idle`, 로그인 경고문과 400
     `notice_not_acknowledged`, `whoami`의 `password_change_required`·`password_expires_at`·`session_idle_minutes` — `login-policy`
   - 5분짜리 대기 세션과 둘째 단계, 대기 세션이 정식 세션이 되는 것, CLI의 코드 묻기와 강제 등록, 2단계 인증 초기화가 세션을 끝내는 것 — `two-factor`

@@ -563,7 +563,7 @@ def cli_commands(ctl: Path | None) -> tuple[list[dict], list[str]]:
     rows: list[dict] = []
 
     def help_of(path: list[str]) -> str:
-        r = subprocess.run([str(ctl), *path, "--help"], capture_output=True, text=True, timeout=20)
+        r = subprocess.run([str(ctl), *path, "--help"], capture_output=True, text=True, timeout=20, check=True)
         return r.stdout
 
     def walk(path: list[str]) -> None:
@@ -581,7 +581,8 @@ def cli_commands(ctl: Path | None) -> tuple[list[dict], list[str]]:
                 m = re.match(r"^  ([a-z0-9][a-z0-9-]*)\b", line)
                 if m and m.group(1) != "help":
                     subs.append(m.group(1))
-            elif section == "Options":
+            # clap의 help_heading은 옵션을 별도 절에 둔다 (notify target set의 SMTP, Webhook).
+            elif section and section != "Arguments":
                 m = re.match(r"^\s+(?:-\w, )?--([a-z0-9][a-z0-9-]*)", line)
                 if m and m.group(1) not in ("help", "version"):
                     opts.append("--" + m.group(1))
@@ -604,8 +605,7 @@ def cli_commands(ctl: Path | None) -> tuple[list[dict], list[str]]:
             walk(path + [s])
 
     walk([])
-    shown = ctl.relative_to(ROOT).as_posix() if ctl.is_relative_to(ROOT) else ctl.name
-    return rows, [f"CLI 명령 {len(rows)}개(잎 {sum(r['leaf'] == 'yes' for r in rows)}개) — 바이너리 {shown} 도움말"]
+    return rows, [f"CLI 명령 {len(rows)}개(잎 {sum(r['leaf'] == 'yes' for r in rows)}개) — 바이너리 {ctl.name} 도움말"]
 
 
 # ---------------------------------------------------------------------------

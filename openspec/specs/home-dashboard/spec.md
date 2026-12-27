@@ -1,11 +1,11 @@
 # home-dashboard
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 web · 계보 계획 61, 62, 75, 77, 80, 81, 85, 93, 94, 110, 115 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
+> 기준 main `79184548` (2026-12-27) · 도메인 web · 계보 계획 61, 62, 75, 77, 80, 81, 85, 93, 94, 110, 115, 161 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
 
 ## Purpose
 
 웹의 홈(`web:/`)은 클러스터의 지금 상태를 카드(위젯)로 모아 보이는 첫 화면이다. 운영자는 어느 카드를 어떤 차례와 열로 볼지 프리셋이나 편집으로 정하고,
-그 배치는 브라우저에 사용자마다 남는다. 이 스펙은 배치와 편집, 권한과 섞인 판에 따라 빠지는 카드, 머리 줄, 그리고 첫 걸음·최근 작업·활성 경보·즐겨찾기·
+그 배치는 사용자별로 클러스터에 저장하고 브라우저에도 사본을 남긴다. 이 스펙은 배치와 편집, 권한과 섞인 판에 따라 빠지는 카드, 머리 줄, 그리고 첫 걸음·최근 작업·활성 경보·즐겨찾기·
 풀 사용·용량 여유·클러스터 부하 카드를 다룬다.
 
 ## Requirements
@@ -14,6 +14,11 @@
 
 웹은 홈의 배치를 브라우저 저장소의 `opl.<사용자>.home.layout`에 위젯의 차례(`order`), 끈 위젯(`hidden`), 옮긴 열(`place`), 판(`v`, 지금 5)으로 두고,
 저장한 것이 없거나 읽을 수 없으면 운영자 프리셋을 써야 한다(SHALL).
+
+#### Scenario: 서버 설정 동기화
+
+- **WHEN** 사용자가 다른 브라우저에 로그인한다
+- **THEN** 서버에서 받은 `home.layout`을 사용자별 사본과 맞춘다. 미전송 변경과 조회 실패 처리는 `user-preferences`를 따른다
 
 #### Scenario: 두 사용자
 
@@ -711,7 +716,7 @@
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 홈의 배치는 브라우저에 사용자마다 남는다 | `web/src/dashboard/layout.ts::readLayout` `web/src/dashboard/layout.ts::writeLayout` `web/src/lib/prefs.ts::readUserPref` | `web/src/dashboard/layout.test.ts` | 시험 |
+| 홈의 배치는 브라우저에 사용자마다 남는다 | `web/src/lib/prefsSync.ts::applyPrefs` `web/src/dashboard/layout.ts::readLayout` `web/src/dashboard/layout.ts::writeLayout` `web/src/lib/prefs.ts::readUserPref` | `web/src/dashboard/layout.test.ts` `web/src/lib/prefsSync.test.ts` | 시험 |
 | 모르는 위젯은 버리고 새 위젯은 끝에 붙인다 | `web/src/dashboard/layout.ts::parseLayout` | `web/src/dashboard/layout.test.ts` | 시험 |
 | 옛 판의 배치는 고른 것을 지키며 옮긴다 | `web/src/dashboard/layout.ts::parseLayout` `web/src/dashboard/layout.ts::LAYOUT_VERSION` | `web/src/dashboard/layout.test.ts` | 시험 |
 | 프리셋 셋은 정한 위젯을 정한 차례로 켠다 | `web/src/dashboard/layout.ts::PRESETS` `web/src/dashboard/layout.ts::presetLayout` `web/src/dashboard/edit/ops.ts::presetOf` | `web/src/dashboard/layout.test.ts` `web/src/dashboard/Home.test.tsx` | 시험 |

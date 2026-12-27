@@ -17,8 +17,11 @@
 id = "cluster-membership"
 domain = "cluster"
 title = "클러스터 만들기·노드 합류와 탈퇴"
-status = "verified"
+status = "draft"
 owns = [
+  "api:PUT /cluster/name",
+  "feature:cluster-rename",
+
   "api:GET /cluster",
   "api:GET /cluster/ca",
   "api:POST /cluster/join",
@@ -59,12 +62,14 @@ uses = [
   "error:node_online",
   "error:sdn_central_on_node",
   "error:version_too_old",
+  "error:cluster_changed",
 ]
-plans = [5, 6, 12, 79, 142]
+plans = [5, 6, 12, 65, 79, 92, 119, 142, 171, 172, 174]
 docs = [
   "docs/guide/getting-started.md#실행-linux-kvm",
   "docs/superpowers/specs/2026-10-20-opl-node-core-design.md",
   "docs/superpowers/specs/2026-10-27-robustness-design.md",
+  "docs/guide/getting-started.md",
 ]
 code = [
   "crates/orbivisor-api/src/cluster.rs",
@@ -84,6 +89,8 @@ code = [
   "crates/orbivisord/src/main.rs",
   "web/src/nodes/JoinDialogs.tsx",
   "web/src/nodes/NodeActions.tsx",
+  "crates/orbivisor-api/src/ca_requests.rs",
+  "crates/orbivisor-types/src/cluster.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster.rs",
@@ -103,6 +110,14 @@ tests = [
   "crates/orbivisord/tests/smoke.rs",
   "web/src/nodes/JoinDialogs.test.tsx",
   "web/src/nodes/NodesPage.test.tsx",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/tests/signed_join.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisord/src/bootstrap.rs",
+  "crates/orbivisord/src/join.rs",
+  "crates/orbivisord/src/main.rs",
+  "crates/orbivisord/src/member.rs",
+  "crates/orbivisord/tests/ca_rotation.rs",
 ]
 
 [[capability]]
@@ -248,18 +263,20 @@ tests = [
 id = "multi-link"
 domain = "cluster"
 title = "클러스터 통신 다중 링크"
-status = "verified"
+status = "draft"
 owns = ["feature:multi-link"]
 uses = [
   "api:GET /cluster",
   "cli:cluster status",
   "web:/nodes",
+  "feature:ca-lock",
 ]
-plans = [49, 117]
+plans = [49, 117, 171]
 docs = [
   "docs/guide/cluster.md#클러스터-통신-다중-링크",
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
   "docs/reliability.md",
+  "docs/guide/cluster.md",
 ]
 code = [
   "crates/orbivisor-cluster/src/links.rs",
@@ -270,7 +287,7 @@ code = [
   "crates/orbivisor-cluster/src/types.rs",
   "crates/orbivisor-peer/src/client.rs",
   "crates/orbivisor-peer/src/lib.rs",
-  "crates/orbivisor-peer/src/pki.rs",
+  "crates/orbivisor-pki/src/lib.rs",
   "crates/orbivisor-peer/src/server.rs",
   "crates/orbivisor-reconciler/src/ha.rs",
   "crates/orbivisor-types/src/host.rs",
@@ -283,6 +300,7 @@ code = [
   "crates/orbivisord/src/member.rs",
   "crates/orbivisord/src/restore_state.rs",
   "web/src/nodes/NodesPage.tsx",
+  "crates/orbivisor-api/src/cert_keeper.rs",
 ]
 tests = [
   "crates/orbivisor-cluster/tests/links.rs",
@@ -304,7 +322,7 @@ tests = [
 id = "api-availability"
 domain = "cluster"
 title = "API 가용성(헬스 체크·API 노드·내장 VIP·앞단 프록시)"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /health",
   "api:GET /cluster/api-endpoints",
@@ -327,11 +345,13 @@ uses = [
   "priv:cluster.read",
   "error:cluster_upgrading",
   "error:internal",
+  "feature:ca-lock",
 ]
-plans = [46, 48, 73, 100]
+plans = [46, 48, 73, 100, 171]
 docs = [
   "docs/guide/cluster.md#앞단-프록시와-vip-api-가용성",
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
+  "docs/guide/cluster.md",
 ]
 code = [
   "crates/orbivisor-api/src/acme/install.rs",
@@ -354,7 +374,7 @@ code = [
   "crates/orbivisor-cluster/src/vip.rs",
   "crates/orbivisor-driver/src/net.rs",
   "crates/orbivisor-driver/src/vip.rs",
-  "crates/orbivisor-peer/src/pki.rs",
+  "crates/orbivisor-pki/src/lib.rs",
   "crates/orbivisor-peer/src/tls.rs",
   "crates/orbivisor-types/src/node.rs",
   "crates/orbivisor-types/src/vip.rs",
@@ -365,6 +385,7 @@ code = [
   "crates/orbivisord/src/member.rs",
   "crates/orbivisord/src/notify.rs",
   "packaging/deb/orbivisord.service",
+  "crates/orbivisor-api/src/cert_keeper.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/acme_api.rs",
@@ -381,6 +402,17 @@ tests = [
   "crates/orbivisord/tests/cluster.rs",
   "crates/orbivisord/tests/release_vips.rs",
   "crates/orbivisord/tests/vip.rs",
+  "crates/orbivisor-api/src/proxy.rs",
+  "crates/orbivisor-api/src/settings.rs",
+  "crates/orbivisor-api/src/vip.rs",
+  "crates/orbivisor-cluster/src/health.rs",
+  "crates/orbivisor-driver/src/vip.rs",
+  "crates/orbivisor-peer/src/tls.rs",
+  "crates/orbivisor-pki/src/lib.rs",
+  "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisord/src/config.rs",
+  "crates/orbivisord/src/notify.rs",
 ]
 
 [[capability]]
@@ -479,11 +511,20 @@ tests = [
 id = "cluster-upgrade"
 domain = "cluster"
 title = "클러스터 업그레이드 조율"
-status = "verified"
+status = "draft"
 owns = [
   "api:* /cluster-upgrades*",
   "cli:cluster upgrade",
-  "cli:cluster upgrade *",
+  "cli:cluster upgrade check",
+  "cli:cluster upgrade preview",
+  "cli:cluster upgrade start",
+  "cli:cluster upgrade status",
+  "cli:cluster upgrade list",
+  "cli:cluster upgrade pause",
+  "cli:cluster upgrade resume",
+  "cli:cluster upgrade abort",
+  "cli:cluster upgrade retry",
+  "cli:cluster upgrade skip",
   "kind:cluster-upgrade",
   "task:node-restart",
   "feature:cluster-upgrade",
@@ -509,13 +550,17 @@ uses = [
   "api:PATCH /settings",
   "api:GET /placement",
   "api:POST /simulate",
+  "error:ca_rotation_running",
+  "feature:update-bundles",
+  "task:node-package-install",
 ]
-plans = [118, 143]
+plans = [118, 143, 152, 169, 171]
 docs = [
   "docs/guide/cluster.md#클러스터-업그레이드",
   "docs/guide/patching.md#롤링-업그레이드-순서",
   "docs/superpowers/specs/2026-12-17-operator-experience-design.md",
   "docs/superpowers/specs/2026-12-22-plan143-state-backup-patching-design.md",
+  "docs/guide/cluster.md",
 ]
 code = [
   "crates/orbivisor-api/src/cluster_upgrades/mod.rs",
@@ -526,6 +571,23 @@ code = [
   "crates/orbivisor-cluster/src/exclusive.rs",
   "crates/orbivisorctl/src/upgrade.rs",
   "web/src/settings/ClusterUpgradeSection.tsx",
+  "crates/orbivisor-api/src/admission.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/ca_rotation.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/restore_hold.rs",
+  "crates/orbivisor-api/src/scheduler.rs",
+  "crates/orbivisor-api/src/simulate_api.rs",
+  "crates/orbivisor-api/src/state_backup.rs",
+  "crates/orbivisor-api/src/tasks.rs",
+  "crates/orbivisor-api/src/tasks/drain.rs",
+  "crates/orbivisor-api/src/vms.rs",
+  "crates/orbivisor-types/src/admission.rs",
+  "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisor-types/src/task.rs",
+  "crates/orbivisord/src/bootstrap.rs",
+  "crates/orbivisord/src/main.rs",
+  "web/src/api/live.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster_upgrades.rs",
@@ -534,13 +596,17 @@ tests = [
   "crates/orbivisord/tests/rolling.rs",
   "crates/orbivisord/tests/upgrade.rs",
   "web/src/settings/ClusterUpgradeSection.test.tsx",
+  "crates/orbivisor-api/tests/update_bundles.rs",
+  "crates/orbivisor-cluster/src/exclusive.rs",
+  "crates/orbivisor-types/src/upgrade.rs",
+  "crates/orbivisord/src/upgrade_copy.rs",
 ]
 
 [[capability]]
 id = "state-backup"
 domain = "cluster"
 title = "클러스터 상태 백업"
-status = "verified"
+status = "draft"
 owns = [
   "api:* /cluster/state-backup*",
   "cli:state-backup",
@@ -562,10 +628,11 @@ uses = [
   "error:store_not_on_node",
   "error:store_unavailable",
 ]
-plans = [143]
+plans = [143, 171, 172, 174]
 docs = [
   "docs/guide/backup.md#클러스터-상태-백업",
   "docs/superpowers/specs/2026-12-22-plan143-state-backup-patching-design.md",
+  "docs/guide/backup.md",
 ]
 code = [
   "crates/orbivisor-api/src/state_backup.rs",
@@ -584,6 +651,8 @@ code = [
   "crates/orbivisor-api/src/backup_jobs.rs",
   "crates/orbivisor-api/src/audit.rs",
   "crates/orbivisor-peer/src/state_backup.rs",
+  "crates/orbivisor-cluster/src/secrets.rs",
+  "crates/orbivisor-cluster/src/state_machine.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/state_backup.rs",
@@ -594,13 +663,14 @@ tests = [
   "crates/orbivisor-api/tests/two_nodes.rs",
   "crates/orbivisor-api/src/state_backup.rs",
   "crates/orbivisor-peer/src/state_backup.rs",
+  "crates/orbivisor-cluster/tests/restore.rs",
 ]
 
 [[capability]]
 id = "cluster-restore"
 domain = "cluster"
 title = "상태 백업에서 되살리기와 복구 보류"
-status = "verified"
+status = "draft"
 owns = [
   "api:POST /cluster/restore-confirm",
   "cli:cluster restore-confirm",
@@ -628,11 +698,13 @@ uses = [
   "error:restore_hold",
   "error:restore_tasks_busy",
   "error:vm_running_elsewhere",
+  "feature:containers",
 ]
-plans = [143]
+plans = [143, 171, 172, 175, 176]
 docs = [
   "docs/guide/patching.md#상태-백업에서-클러스터-되살리기",
   "docs/superpowers/specs/2026-12-22-plan143-state-backup-patching-design.md",
+  "docs/guide/patching.md",
 ]
 code = [
   "crates/orbivisord/src/restore_state.rs",
@@ -749,7 +821,7 @@ tests = [
 id = "tasks"
 domain = "cluster"
 title = "작업(Task) 실행과 조회"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /tasks",
   "api:GET /tasks/{key}",
@@ -786,12 +858,17 @@ uses = [
   "failure:backup_store_unavailable",
   "failure:apply_step_failed",
   "failure:ha_node_failed",
+  "task:container-create",
+  "task:node-package-install",
+  "task:node-update-prepare",
+  "task:vm-template-tools",
 ]
-plans = [5, 12, 45]
+plans = [5, 12, 45, 152, 157, 175]
 docs = [
   "docs/guide/web-ui.md#알림-센터",
   "docs/superpowers/specs/2026-10-27-robustness-design.md",
   "docs/superpowers/specs/2026-10-20-opl-node-core-design.md",
+  "docs/guide/web-ui.md",
 ]
 code = [
   "crates/orbivisor-api/src/tasks.rs",
@@ -854,6 +931,13 @@ tests = [
   "web/src/tasks/group.test.ts",
   "web/src/tasks/retry.test.ts",
   "web/src/tasks/tasks.test.tsx",
+  "crates/orbivisor-api/src/janitor.rs",
+  "crates/orbivisor-api/src/tasks.rs",
+  "crates/orbivisor-api/src/tasks/failure.rs",
+  "crates/orbivisor-types/src/task.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisorctl/src/client.rs",
+  "crates/orbivisord/src/config.rs",
 ]
 
 [[capability]]
@@ -1092,7 +1176,7 @@ tests = [
 id = "remotes"
 domain = "cluster"
 title = "원격 클러스터 연결(등록·토큰 자동 교체)"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /remotes",
   "api:POST /remotes",
@@ -1146,14 +1230,17 @@ uses = [
   "api:GET /cluster/features",
   "api:GET /fleet",
   "api:GET /watch",
+  "error:remote_identity_taken",
+  "feature:ca-lock",
 ]
-plans = [37, 90, 122]
+plans = [37, 90, 122, 171, 172, 174]
 docs = [
   "docs/guide/backup.md#원격-클러스터",
   "docs/guide/fleet.md#원격-잇기와-토큰-구성",
   "docs/superpowers/specs/2026-11-06-enterprise-design.md",
   "docs/superpowers/specs/2026-12-17-plan122-remote-token-design.md",
   "docs/superpowers/specs/2026-12-06-fleet-design.md",
+  "docs/guide/backup.md",
 ]
 code = [
   "crates/orbivisor-api/src/remotes.rs",
@@ -1197,6 +1284,7 @@ tests = [
   "web/src/remotes/tokenState.test.ts",
   "web/src/remotes/create/requests.test.ts",
   "crates/orbivisord/tests/remotes.rs",
+  "crates/orbivisor-api/tests/ca_identity.rs",
 ]
 
 [[capability]]
@@ -1401,7 +1489,7 @@ tests = [
 id = "vm-config"
 domain = "compute"
 title = "VM 만들기·보기·설정 바꾸기·지우기"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /vms",
   "api:POST /vms",
@@ -1455,13 +1543,18 @@ uses = [
   "priv:vm.console",
   "task:vm-hotplug",
   "feature:hotplug",
+  "error:container_immutable",
+  "feature:containers",
+  "priv:vm.container",
+  "task:vm-template-tools",
 ]
-plans = [1, 4, 5, 8, 85, 136, 137]
+plans = [1, 4, 5, 8, 85, 96, 136, 137, 175, 176]
 docs = [
   "docs/guide/getting-started.md#실행-macos-apple-silicon",
   "docs/guide/web-ui.md#상세-화면과-파괴-동작",
   "docs/superpowers/specs/2026-10-20-opl-node-core-design.md",
   "docs/superpowers/specs/2026-12-06-create-ux-design.md",
+  "docs/guide/web-ui.md",
 ]
 code = [
   "crates/orbivisor-api/src/vms.rs",
@@ -1486,6 +1579,20 @@ code = [
   "crates/orbivisorctl/src/firmware.rs",
   "terraform/internal/resources/kinds.go",
   "terraform/internal/resources/resource.go",
+  "crates/orbivisor-api/src/containers.rs",
+  "web/src/vms/VmBulkDialog.tsx",
+  "web/src/vms/VmDeleteDialog.tsx",
+  "web/src/vms/VmDetailPage.tsx",
+  "web/src/vms/VmFormPage.tsx",
+  "web/src/vms/VmListPage.tsx",
+  "web/src/vms/VmMenu.tsx",
+  "web/src/vms/bulk.ts",
+  "web/src/vms/detail/HardwareSheet.tsx",
+  "web/src/vms/detail/tabs.ts",
+  "web/src/vms/form/changes.ts",
+  "web/src/vms/form/submit.ts",
+  "web/src/vms/form/useVmEdit.tsx",
+  "web/src/vms/quick.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/vms.rs",
@@ -1516,6 +1623,8 @@ tests = [
   "web/src/vms/detail/VmDetail.test.tsx",
   "terraform/internal/provider/acc_test.go",
   "web/src/vms/bulk.test.ts",
+  "crates/orbivisor-api/tests/containers.rs",
+  "crates/orbivisor-api/tests/template_tools.rs",
 ]
 
 [[capability]]
@@ -1699,7 +1808,7 @@ tests = [
 id = "vm-power"
 domain = "compute"
 title = "VM 켜기·끄기·재시작"
-status = "verified"
+status = "draft"
 owns = [
   "api:POST /vms/{key}/actions/{action}",
   "cli:vm start",
@@ -1743,12 +1852,16 @@ uses = [
   "task:vm-encrypt",
   "task:vm-decrypt",
   "task:vm-move-cold",
+  "feature:containers",
+  "task:vm-template-tools",
 ]
-plans = [2, 4, 5, 12]
+plans = [2, 4, 5, 12, 96, 175, 176]
 docs = [
   "docs/guide/glossary.md#표준-용어",
   "docs/superpowers/specs/2026-10-20-opl-node-core-design.md",
   "docs/superpowers/specs/2026-10-27-robustness-design.md",
+  "docs/guide/access.md",
+  "docs/guide/glossary.md",
 ]
 code = [
   "crates/orbivisor-api/src/vms.rs",
@@ -1771,6 +1884,9 @@ code = [
   "crates/orbivisord/src/config.rs",
   "web/src/tasks/TaskToasts.tsx",
   "web/src/vms/actions.ts",
+  "crates/orbivisor-api/src/authz/mod.rs",
+  "crates/orbivisor-driver/src/container/driver.rs",
+  "crates/orbivisor-driver/src/split.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/vms.rs",
@@ -1794,6 +1910,9 @@ tests = [
   "crates/orbivisorctl/src/cli.rs",
   "web/src/vms/actions.test.ts",
   "crates/orbivisor-reconciler/tests/tpm.rs",
+  "crates/orbivisor-api/tests/template_tools.rs",
+  "crates/orbivisor-driver/src/container/driver.rs",
+  "crates/orbivisor-driver/src/split.rs",
 ]
 
 [[capability]]
@@ -2336,7 +2455,7 @@ tests = [
 id = "vm-snapshots"
 domain = "compute"
 title = "VM 스냅샷과 예약 스냅샷"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /snapshots",
   "api:* /vms/{key}/snapshots*",
@@ -2364,9 +2483,15 @@ uses = [
   "error:vm_is_template",
   "error:insufficient_storage",
   "error:restore_hold",
+  "error:container_unsupported",
+  "feature:containers",
 ]
-plans = [10, 11, 91]
-docs = ["docs/guide/vms.md", "docs/superpowers/specs/2026-10-26-snapshots-design.md"]
+plans = [10, 11, 12, 54, 59, 91, 94, 106, 160, 175, 176]
+docs = [
+  "docs/guide/vms.md",
+  "docs/superpowers/specs/2026-10-26-snapshots-design.md",
+  "docs/guide/storage.md",
+]
 code = [
   "crates/orbivisor-api/src/snapshots.rs",
   "crates/orbivisor-api/src/snapshot_reserve.rs",
@@ -2384,6 +2509,11 @@ code = [
   "crates/orbivisorctl/src/cli.rs",
   "web/src/backups/create/SnapshotCard.tsx",
   "crates/orbivisor-cluster/src/folders.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/shared_disks.rs",
+  "crates/orbivisor-cluster/src/exclusive.rs",
+  "crates/orbivisor-types/src/authz.rs",
+  "crates/orbivisor-types/src/vm.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/snapshots.rs",
@@ -2398,14 +2528,30 @@ tests = [
   "crates/orbivisor-api/tests/two_nodes.rs",
   "crates/orbivisor-reconciler/tests/reconcile.rs",
   "crates/orbivisor-reconciler/tests/hotplug.rs",
+  "crates/orbivisor-api/src/schedule.rs",
+  "crates/orbivisor-api/src/tasks/snapshot.rs",
+  "crates/orbivisor-api/tests/cloud_init.rs",
+  "crates/orbivisor-api/tests/containers.rs",
+  "crates/orbivisor-api/tests/disk_move.rs",
+  "crates/orbivisor-api/tests/permissions.rs",
+  "crates/orbivisor-api/tests/templates_api.rs",
+  "crates/orbivisor-api/tests/vms.rs",
+  "crates/orbivisor-driver/src/qemu.rs",
+  "crates/orbivisor-types/src/vm.rs",
+  "crates/orbivisorctl/src/cli.rs",
 ]
 
 [[capability]]
 id = "templates-clones"
 domain = "compute"
 title = "템플릿과 VM 복제(링크드 클론)"
-status = "verified"
+status = "draft"
 owns = [
+  "feature:clone-many",
+  "feature:clone-snapshot",
+  "feature:guest-tools-inject",
+  "task:vm-template-tools",
+
   "api:POST /vms/{key}/clone",
   "api:POST /vms/{key}/template",
   "api:DELETE /vms/{key}/template",
@@ -2469,12 +2615,16 @@ uses = [
   "priv:vm.create",
   "priv:vm.dedicated",
   "task:vm-export",
+  "error:container_unsupported",
+  "feature:containers",
+  "priv:vm.container",
 ]
-plans = [11, 58, 94]
+plans = [11, 58, 94, 96, 157, 162, 175, 176]
 docs = [
   "docs/guide/vms.md#템플릿과-링크드-클론",
   "docs/superpowers/specs/2026-11-17-templates-linked-clones-design.md",
   "docs/superpowers/specs/2026-10-26-snapshots-design.md",
+  "docs/guide/vms.md",
 ]
 code = [
   "crates/orbivisor-api/src/snapshots.rs",
@@ -2507,6 +2657,11 @@ code = [
   "web/src/vms/VmCloneDialog.tsx",
   "web/src/vms/VmMenu.tsx",
   "crates/orbivisor-api/src/restore_hold.rs",
+  "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-api/src/tasks/agent_inject.rs",
+  "crates/orbivisor-api/src/tasks/clone_snapshot.rs",
+  "crates/orbivisor-api/src/tasks/container.rs",
+  "crates/orbivisorctl/src/cli.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/clones.rs",
@@ -2529,13 +2684,20 @@ tests = [
   "web/src/templates/TemplatesPage.test.tsx",
   "web/src/templates/templates.test.ts",
   "web/src/vms/VmCloneDialog.test.tsx",
+  "crates/orbivisor-api/src/tasks/clone.rs",
+  "crates/orbivisor-api/src/volumes.rs",
+  "crates/orbivisor-api/tests/containers.rs",
+  "crates/orbivisor-api/tests/snapshot_tasks.rs",
+  "crates/orbivisor-api/tests/template_tools.rs",
+  "crates/orbivisor-types/src/authz_eval.rs",
+  "crates/orbivisorctl/src/template.rs",
 ]
 
 [[capability]]
 id = "image-library"
 domain = "compute"
 title = "이미지 라이브러리(카탈로그·이미지 저장소·폐쇄망)"
-status = "verified"
+status = "draft"
 owns = [
   "api:* /image-catalog*",
   "api:PUT /volumes/{key}/role",
@@ -2579,12 +2741,17 @@ uses = [
   "error:pool_unavailable",
   "error:volume_in_use",
   "error:volume_not_ready",
+  "error:guest_tools_missing",
+  "error:rootfs_image",
+  "feature:containers",
+  "feature:guest-tools-inject",
 ]
-plans = [58, 116]
+plans = [58, 73, 96, 102, 116, 175]
 docs = [
   "docs/guide/vms.md#이미지-라이브러리",
   "docs/guide/vms.md#이미지-업로드와-머신-종류",
   "docs/superpowers/specs/2026-11-17-templates-linked-clones-design.md",
+  "docs/guide/vms.md",
 ]
 code = [
   "crates/orbivisor-api/src/images.rs",
@@ -2612,6 +2779,15 @@ code = [
   "terraform/internal/datasources/datasources.go",
   "web/src/storage/VolumesPage.tsx",
   "web/src/storage/create/ImageCard.tsx",
+  "crates/orbivisor-api/src/guest.rs",
+  "web/src/images/CatalogView.tsx",
+  "web/src/images/DiskImagesView.tsx",
+  "web/src/images/ImagesPage.tsx",
+  "web/src/images/create/CatalogCard.tsx",
+  "web/src/images/create/DownloadCard.tsx",
+  "web/src/images/create/download.ts",
+  "web/src/images/images.ts",
+  "web/src/images/library.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/image_library.rs",
@@ -2621,13 +2797,18 @@ tests = [
   "crates/orbivisord/tests/templates.rs",
   "web/src/images/CatalogView.test.tsx",
   "web/src/images/DiskImagesView.test.tsx",
+  "crates/orbivisor-api/src/images.rs",
+  "crates/orbivisor-api/src/watch.rs",
+  "crates/orbivisor-api/tests/containers.rs",
+  "crates/orbivisor-types/src/image_catalog.rs",
+  "crates/orbivisorctl/src/template.rs",
 ]
 
 [[capability]]
 id = "guest-agent"
 domain = "compute"
 title = "게스트 에이전트(게스트 정보·비밀번호·게스트 지표)"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /vms/{key}/guest",
   "api:POST /vms/{key}/guest/password",
@@ -2647,12 +2828,13 @@ uses = [
   "error:node_unreachable",
   "error:vm_not_running",
 ]
-plans = [59, 96]
+plans = [59, 96, 158, 160]
 docs = [
   "docs/guide/vms.md#게스트-에이전트",
   "docs/guide/guest-tools.md#orbivisor-게스트-에이전트",
   "docs/superpowers/specs/2026-11-18-vtpm-secure-boot-guest-agent-design.md",
   "docs/superpowers/specs/2026-12-10-guest-tools-design.md",
+  "docs/guide/vms.md",
 ]
 code = [
   "crates/orbivisor-api/src/guest.rs",
@@ -2711,7 +2893,7 @@ tests = [
 id = "guest-tools"
 domain = "compute"
 title = "게스트 도구 자동 설치"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /guest-tools",
   "api:POST /vms/{key}/guest/tools/reinstall",
@@ -2732,12 +2914,15 @@ uses = [
   "error:cluster_upgrading",
   "error:forbidden",
   "error:vm_busy",
+  "feature:containers",
+  "task:vm-template-tools",
 ]
-plans = [96, 129, 140, 141]
+plans = [96, 129, 140, 141, 175]
 docs = [
   "docs/guide/guest-tools.md#자동-설치-켜기",
   "docs/guide/guest-tools.md#설치-상태와-문제-풀기",
   "docs/superpowers/specs/2026-12-10-guest-tools-design.md",
+  "docs/guide/guest-tools.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -2766,6 +2951,9 @@ code = [
   "packaging/guest-tools/windows/install.ps1",
   "packaging/guest-tools/wix/orbivisor-agent.wxs",
   "web/src/vms/VmGuest.tsx",
+  "crates/orbivisor-api/src/tasks/agent_inject.rs",
+  "crates/orbivisor-api/src/tasks/download.rs",
+  "crates/orbivisor-driver/src/guest_tools.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/guest_tools_api.rs",
@@ -2779,6 +2967,8 @@ tests = [
   "crates/orbivisord/src/guest_tools.rs",
   "packaging/tests/guest-tools-test.sh",
   "web/src/vms/VmGuest.test.tsx",
+  "crates/orbivisor-api/tests/template_tools.rs",
+  "crates/orbivisor-driver/src/guest_tools.rs",
 ]
 
 
@@ -2829,7 +3019,7 @@ tests = [
 id = "vm-console"
 domain = "compute"
 title = "VM 콘솔"
-status = "verified"
+status = "draft"
 owns = ["api:GET /vms/{key}/console", "cli:vm console", "priv:vm.console", "web:/vms/:name/console"]
 uses = [
   "api:GET /vms",
@@ -2842,12 +3032,14 @@ uses = [
   "error:password_change_required",
   "error:unauthorized",
   "error:vm_not_running",
+  "feature:containers",
 ]
-plans = [1, 5, 6, 8, 13, 34, 62, 85, 94, 100, 127]
+plans = [1, 5, 6, 8, 13, 34, 62, 85, 94, 100, 127, 175, 176]
 docs = [
   "docs/guide/access.md#웹-ui",
   "docs/superpowers/specs/2026-10-20-opl-node-core-design.md",
   "docs/superpowers/specs/2026-10-23-web-ui-design.md",
+  "docs/guide/access.md",
 ]
 code = [
   "crates/orbivisor-api/src/console.rs",
@@ -2880,6 +3072,11 @@ code = [
   "web/src/vms/detail/VmHeader.tsx",
   "web/src/vms/detail/tabs.ts",
   "web/src/vms/keysyms.ts",
+  "crates/orbivisor-driver/src/container/console.rs",
+  "crates/orbivisor-driver/src/qemu/serial_console.rs",
+  "web/src/vms/ContainerConsole.tsx",
+  "web/src/vms/consoleUrl.ts",
+  "web/src/vms/terminalMessages.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/two_nodes.rs",
@@ -2902,6 +3099,9 @@ tests = [
   "web/src/vms/actions.test.ts",
   "web/src/vms/detail/VmDetail.test.tsx",
   "web/src/vms/detail/tabs.test.ts",
+  "crates/orbivisor-driver/src/container/console.rs",
+  "crates/orbivisor-driver/src/qemu/serial_console.rs",
+  "web/src/vms/ContainerConsole.test.tsx",
 ]
 
 [[capability]]
@@ -3144,8 +3344,10 @@ tests = [
 id = "ha-recovery"
 domain = "placement"
 title = "HA VM 복구와 자기 강제 차단"
-status = "verified"
+status = "draft"
 owns = [
+  "feature:guest-watch-app",
+
   "api:POST /vms/{key}/ha",
   "task:vm-ha-recover",
   "alert:ha_recovery",
@@ -3173,12 +3375,13 @@ uses = [
   "error:vm_busy",
   "error:vm_running",
 ]
-plans = [23, 24, 51, 109, 117, 135]
+plans = [23, 24, 51, 109, 117, 135, 158, 159]
 docs = [
   "docs/guide/ha.md#ha-vm과-자기-강제-차단",
   "docs/guide/ha.md#장애마다-무슨-일이-일어나나경우-표",
   "docs/superpowers/specs/2026-11-02-ha-fencing-witness-design.md",
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
+  "docs/guide/ha.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/engine.rs",
@@ -3206,6 +3409,9 @@ code = [
   "web/src/vms/bulk.ts",
   "web/src/vms/form/useVmEdit.tsx",
   "web/src/vms/haList.ts",
+  "crates/orbivisor-qemu/src/qga.rs",
+  "crates/orbivisor-reconciler/src/reconciler.rs",
+  "crates/orbivisord/src/notify.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/ha.rs",
@@ -3233,8 +3439,10 @@ tests = [
 id = "node-fencing"
 domain = "placement"
 title = "장애 노드 강제 차단(IPMI·Redfish·명령)"
-status = "verified"
+status = "draft"
 owns = [
+  "feature:pdu-fence",
+
   "api:* /nodes/{key}/fence",
   "api:POST /nodes/{key}/fence-test",
   "cli:node fence",
@@ -3257,13 +3465,16 @@ uses = [
   "error:name_taken",
   "error:no_fence_checker",
   "error:fence_check_failed",
+  "error:outlets_in_fencing",
+  "error:pdu_in_fencing",
 ]
-plans = [51, 82, 93, 117]
+plans = [51, 82, 93, 117, 154]
 docs = [
   "docs/guide/ha.md#ha-vm과-자기-강제-차단",
   "docs/guide/hardware.md#노드가-꺼졌을-때-전원",
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
   "docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md",
+  "docs/guide/ha.md",
 ]
 code = [
   "crates/orbivisor-api/src/node_fence.rs",
@@ -3280,6 +3491,22 @@ code = [
   "web/src/nodes/fence.ts",
   "web/src/nodes/NodeActions.tsx",
   "web/src/nodes/NodesPage.tsx",
+  "crates/orbivisor-api/src/alerts/preview.rs",
+  "crates/orbivisor-api/src/audit.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/error.rs",
+  "crates/orbivisor-api/src/node_hardware.rs",
+  "crates/orbivisor-api/src/pdu/fence.rs",
+  "crates/orbivisor-api/src/pdus.rs",
+  "crates/orbivisor-api/src/resources.rs",
+  "crates/orbivisor-api/src/restore_hold.rs",
+  "crates/orbivisor-api/src/tasks.rs",
+  "crates/orbivisor-api/src/watch.rs",
+  "crates/orbivisor-peer/src/client.rs",
+  "crates/orbivisor-types/src/authz.rs",
+  "crates/orbivisor-types/src/task.rs",
+  "crates/orbivisord/src/bootstrap.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/node_fence.rs",
@@ -3291,6 +3518,16 @@ tests = [
   "crates/orbivisord/tests/ha.rs",
   "web/src/nodes/fence.test.ts",
   "web/src/nodes/NodesPage.test.tsx",
+  "crates/orbivisor-api/src/alerts/power.rs",
+  "crates/orbivisor-api/src/ha.rs",
+  "crates/orbivisor-api/src/pdu/fence.rs",
+  "crates/orbivisor-api/src/power_fence.rs",
+  "crates/orbivisor-api/tests/pdu.rs",
+  "crates/orbivisor-types/src/fence.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisord/src/bootstrap.rs",
+  "crates/orbivisord/src/config.rs",
+  "crates/orbivisord/src/fence_watch.rs",
 ]
 
 [[capability]]
@@ -3485,7 +3722,7 @@ tests = [
 id = "ha-simulation"
 domain = "placement"
 title = "HA 대비 판정(N+1)과 시뮬레이션"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /ha/readiness",
   "api:POST /ha/simulate",
@@ -3516,7 +3753,7 @@ uses = [
   "error:simulation_busy",
   "error:simulation_timeout",
 ]
-plans = [81, 86, 94, 117]
+plans = [81, 86, 94, 117, 159]
 docs = [
   "docs/guide/capacity.md#ha-대비n1",
   "docs/guide/capacity.md#시뮬레이션",
@@ -3524,6 +3761,7 @@ docs = [
   "docs/superpowers/specs/2026-12-01-capacity-forecast-design.md",
   "docs/superpowers/specs/2026-12-17-operator-experience-design.md",
   "docs/guide/cluster.md#알림",
+  "docs/guide/capacity.md",
 ]
 code = [
   "crates/orbivisor-api/src/simulate_api.rs",
@@ -3550,6 +3788,12 @@ tests = [
   "crates/orbivisor-api/tests/alerts.rs",
   "web/src/ha-preview/HaPreviewPage.test.tsx",
   "web/src/ha-preview/preview.test.ts",
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisor-api/src/ha_sim.rs",
+  "crates/orbivisor-api/src/scheduler.rs",
+  "crates/orbivisor-api/src/simulate.rs",
+  "crates/orbivisor-api/src/simulate_api.rs",
+  "crates/orbivisorctl/src/simulate.rs",
 ]
 
 [[capability]]
@@ -3906,7 +4150,7 @@ tests = [
 id = "capacity"
 domain = "placement"
 title = "용량 보기와 용량 예측"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /capacity",
   "api:GET /forecast",
@@ -3935,6 +4179,7 @@ docs = [
   "docs/guide/web-ui.md#용량-계획-화면",
   "docs/superpowers/specs/2026-12-01-capacity-forecast-design.md",
   "docs/superpowers/specs/2026-11-26-operator-dashboard-design.md",
+  "docs/guide/capacity.md",
 ]
 code = [
   "crates/orbivisor-api/src/dashboard.rs",
@@ -3948,6 +4193,19 @@ code = [
   "crates/orbivisord/src/metrics/history.rs",
   "crates/orbivisorctl/src/cli.rs",
   "web/src/capacity",
+  "crates/orbivisor-api/src/alerts/mod.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/score.rs",
+  "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisor-types/src/storage.rs",
+  "web/src/capacity/CapacityPlanningPage.tsx",
+  "web/src/capacity/ForecastTab.tsx",
+  "web/src/capacity/HaTab.tsx",
+  "web/src/capacity/ScenarioTab.tsx",
+  "web/src/capacity/api.ts",
+  "web/src/capacity/model.ts",
+  "web/src/capacity/parts.tsx",
+  "web/src/layout/nav.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/forecast.rs",
@@ -3955,6 +4213,15 @@ tests = [
   "crates/orbivisor-api/tests/alerts.rs",
   "web/src/capacity/CapacityPlanningPage.test.tsx",
   "web/src/capacity/PowerTab.test.tsx",
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisor-api/src/dashboard.rs",
+  "crates/orbivisor-api/src/forecast.rs",
+  "crates/orbivisor-api/src/metrics_history.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/capacity.rs",
+  "crates/orbivisor-types/src/forecast.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisord/src/metrics/history.rs",
 ]
 
 [[capability]]
@@ -4469,7 +4736,7 @@ tests = [
 id = "volumes"
 domain = "storage"
 title = "볼륨 만들기·늘리기·지우기(데이터 지우기)"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /volumes",
   "api:POST /volumes",
@@ -4521,6 +4788,7 @@ docs = [
   "docs/guide/storage.md#볼륨-스냅샷과-출처-볼륨",
   "docs/superpowers/specs/2026-10-20-opl-node-core-design.md",
   "docs/superpowers/specs/2026-10-26-snapshots-design.md",
+  "docs/guide/storage.md",
 ]
 code = [
   "crates/orbivisor-api/src/volumes.rs",
@@ -4582,13 +4850,21 @@ tests = [
   "crates/orbivisor-api/tests/volume_snapshots.rs",
   "crates/orbivisor-api/tests/vms.rs",
   "web/src/storage/VolumesPage.test.tsx",
+  "crates/orbivisor-api/src/volume_usage.rs",
+  "crates/orbivisor-api/src/volumes.rs",
+  "crates/orbivisor-driver/src/storage/lvm.rs",
+  "crates/orbivisor-driver/src/storage/rbd.rs",
+  "crates/orbivisor-driver/src/storage/wipe.rs",
+  "crates/orbivisor-driver/src/storage/zfs.rs",
+  "crates/orbivisor-types/src/storage.rs",
+  "crates/orbivisorctl/src/cli.rs",
 ]
 
 [[capability]]
 id = "volume-import"
 domain = "storage"
 title = "볼륨 가져오기(올리기·URL 받기)"
-status = "verified"
+status = "draft"
 owns = [
   "api:* /uploads*",
   "api:POST /volumes/download",
@@ -4628,13 +4904,16 @@ uses = [
   "failure:pool_out_of_space",
   "failure:upload_checksum",
   "failure:upload_dir_full",
+  "error:rootfs_volume",
+  "feature:containers",
 ]
-plans = [5, 57, 58, 77, 97]
+plans = [5, 57, 58, 77, 97, 175, 176]
 docs = [
   "docs/guide/vms.md#이미지-업로드와-머신-종류",
   "docs/guide/vms.md#설치-매체와-cloud-init",
   "docs/superpowers/specs/2026-11-17-install-media-cloud-init-design.md",
   "docs/superpowers/specs/2026-11-27-ux-overhaul-design.md",
+  "docs/guide/vms.md",
 ]
 code = [
   "crates/orbivisor-api/src/uploads.rs",
@@ -4650,6 +4929,8 @@ code = [
   "crates/orbivisord/src/config.rs",
   "web/src/storage/chunked.ts",
   "web/src/storage/upload.ts",
+  "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-types/src/storage.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/uploads.rs",
@@ -4663,6 +4944,14 @@ tests = [
   "crates/orbivisord/tests/templates.rs",
   "web/src/storage/chunked.test.ts",
   "web/src/storage/upload.test.tsx",
+  "crates/orbivisor-api/src/tasks/download.rs",
+  "crates/orbivisor-api/src/uploads.rs",
+  "crates/orbivisor-api/src/volumes.rs",
+  "crates/orbivisor-api/tests/containers.rs",
+  "crates/orbivisor-types/src/image_catalog.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisorctl/src/media.rs",
+  "crates/orbivisord/src/config.rs",
 ]
 
 [[capability]]
@@ -6309,8 +6598,10 @@ tests = [
 id = "sdn-lockdown"
 domain = "network"
 title = "OVN 접근 잠금과 전용 CA"
-status = "verified"
-owns = ["api:POST /sdn/lockdown", "cli:sdn lockdown", "task:sdn-lockdown", "feature:ovn-ca"]
+status = "draft"
+owns = [
+  "feature:ovn-pins",
+"api:POST /sdn/lockdown", "cli:sdn lockdown", "task:sdn-lockdown", "feature:ovn-ca"]
 uses = [
   "api:POST /sdn",
   "api:PUT /sdn/auto",
@@ -6329,8 +6620,12 @@ uses = [
   "error:lockdown_peers_outside",
   "error:sdn_central_on_node",
 ]
-plans = [67, 79, 92]
-docs = ["docs/guide/network.md#ovn-접근-잠금", "docs/superpowers/specs/2026-11-21-sdn-ovn-plan67-design.md"]
+plans = [67, 79, 92, 171, 173]
+docs = [
+  "docs/guide/network.md#ovn-접근-잠금",
+  "docs/superpowers/specs/2026-11-21-sdn-ovn-plan67-design.md",
+  "docs/guide/network.md",
+]
 code = [
   "crates/orbivisord/src/sdn.rs",
   "crates/orbivisord/src/checks.rs",
@@ -6349,11 +6644,13 @@ code = [
   "crates/orbivisor-driver/src/ovn/units.rs",
   "crates/orbivisor-driver/src/ovn/host.rs",
   "crates/orbivisor-driver/src/ovn/status.rs",
-  "crates/orbivisor-peer/src/pki.rs",
+  "crates/orbivisor-pki/src/lib.rs",
   "crates/orbivisor-peer/src/server.rs",
   "crates/orbivisorctl/src/sdn.rs",
   "web/src/sdn/LockdownCard.tsx",
   "web/src/sdn/sdn.ts",
+  "crates/orbivisor-api/src/ovn_pins.rs",
+  "crates/orbivisor-pki/src/ovn_pin.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/sdn.rs",
@@ -6366,6 +6663,16 @@ tests = [
   "crates/orbivisord/tests/sdn.rs",
   "crates/orbivisord/tests/sdn_multinode.rs",
   "web/src/sdn/LockdownCard.test.tsx",
+  "crates/orbivisor-driver/src/ovn/lockdown.rs",
+  "crates/orbivisor-driver/src/ovn/status.rs",
+  "crates/orbivisor-driver/src/ovn/units.rs",
+  "crates/orbivisor-pki/src/lib.rs",
+  "crates/orbivisor-pki/src/ovn_pin.rs",
+  "crates/orbivisor-types/src/sdn.rs",
+  "crates/orbivisorctl/src/sdn.rs",
+  "crates/orbivisord/src/bootstrap.rs",
+  "crates/orbivisord/src/checks.rs",
+  "crates/orbivisord/src/sdn.rs",
 ]
 
 [[capability]]
@@ -6581,11 +6888,22 @@ tests = [
 id = "load-balancers"
 domain = "network"
 title = "부하 분산기"
-status = "verified"
+status = "draft"
 owns = [
   "api:* /load-balancers*",
   "cli:lb",
-  "cli:lb *",
+  "cli:lb list",
+  "cli:lb get",
+  "cli:lb create",
+  "cli:lb delete",
+  "cli:lb member",
+  "cli:lb member add",
+  "cli:lb member remove",
+  "cli:lb health",
+  "cli:lb health set",
+  "cli:lb external",
+  "cli:lb external set",
+  "cli:lb external clear",
   "kind:load-balancer",
   "feature:sdn-services",
   "alert:sdn_lb_member_down",
@@ -6608,9 +6926,16 @@ uses = [
   "error:revision_mismatch",
   "error:sdn_not_ready",
   "api:PUT /vms/{key}",
+  "error:autoscale_busy",
+  "error:autoscale_has_clones",
+  "feature:lb-autoscale",
 ]
-plans = [67, 88, 89]
-docs = ["docs/guide/network.md#부하-분산", "docs/superpowers/specs/2026-11-21-sdn-ovn-plan67-design.md"]
+plans = [67, 88, 89, 156]
+docs = [
+  "docs/guide/network.md#부하-분산",
+  "docs/superpowers/specs/2026-11-21-sdn-ovn-plan67-design.md",
+  "docs/guide/network.md",
+]
 code = [
   "crates/orbivisor-api/src/authz/mod.rs",
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -6630,6 +6955,9 @@ code = [
   "crates/orbivisorctl/src/lb.rs",
   "terraform/internal/resources/kinds.go",
   "web/src/lb",
+  "web/src/lb/LoadBalancersPage.tsx",
+  "web/src/lb/create/LbCreate.tsx",
+  "web/src/lb/lb.ts",
 ]
 tests = [
   "crates/orbivisor-api/src/ovn_sync/services_tests.rs",
@@ -6641,6 +6969,7 @@ tests = [
   "crates/orbivisord/tests/sdn.rs",
   "crates/orbivisord/tests/sdn_multinode.rs",
   "web/src/lb/LoadBalancersPage.test.tsx",
+  "crates/orbivisor-api/tests/lb_autoscale.rs",
 ]
 
 [[capability]]
@@ -7106,7 +7435,7 @@ tests = [
 id = "live-migration"
 domain = "mobility"
 title = "라이브 마이그레이션"
-status = "verified"
+status = "draft"
 owns = [
   "api:POST /vms/{key}/migrate",
   "cli:vm migrate",
@@ -7169,13 +7498,16 @@ uses = [
   "error:no_capacity",
   "error:placement_rule",
   "error:pool_in_use",
+  "error:container_unsupported",
+  "feature:containers",
 ]
-plans = [20, 21, 79, 143, 148]
+plans = [20, 21, 79, 143, 148, 175, 176]
 docs = [
   "docs/guide/vms.md#라이브-마이그레이션",
   "docs/guide/patching.md#qemu-올리기",
   "docs/superpowers/specs/2026-10-30-live-migration-design.md",
   "docs/superpowers/specs/2026-12-22-plan143-state-backup-patching-design.md",
+  "docs/guide/vms.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -7211,6 +7543,7 @@ code = [
   "web/src/vms/actions.ts",
   "web/src/vms/bulk.ts",
   "web/src/vms/migrate.ts",
+  "crates/orbivisor-api/src/containers.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ai_proposals.rs",
@@ -7232,6 +7565,14 @@ tests = [
   "web/src/vms/VmMigrateDialog.test.tsx",
   "web/src/vms/actions.test.ts",
   "web/src/vms/bulk.test.ts",
+  "crates/orbivisor-api/src/scheduler.rs",
+  "crates/orbivisor-api/src/tasks/migrate.rs",
+  "crates/orbivisor-api/tests/containers.rs",
+  "crates/orbivisor-driver/src/migration.rs",
+  "crates/orbivisor-driver/src/qemu.rs",
+  "crates/orbivisor-types/src/qemu_version.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisorctl/src/cpu.rs",
 ]
 
 
@@ -7343,7 +7684,7 @@ tests = [
 id = "cold-move"
 domain = "mobility"
 title = "꺼서 옮기기와 GPU 이동 정책"
-status = "verified"
+status = "draft"
 owns = [
   "api:POST /vms/{key}/move",
   "cli:vm move",
@@ -7381,9 +7722,15 @@ uses = [
   "error:vm_exporting",
   "error:vm_is_template",
   "error:vm_restoring",
+  "feature:containers",
 ]
-plans = [94, 106, 148]
-docs = ["docs/guide/gpu.md#옮기기-이동-정책과-콜드-마이그레이션", "docs/guide/vms.md#라이브-마이그레이션", "docs/superpowers/specs/2026-12-08-gpu-design.md"]
+plans = [94, 106, 148, 175, 176]
+docs = [
+  "docs/guide/gpu.md#옮기기-이동-정책과-콜드-마이그레이션",
+  "docs/guide/vms.md#라이브-마이그레이션",
+  "docs/superpowers/specs/2026-12-08-gpu-design.md",
+  "docs/guide/gpu.md",
+]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
   "crates/orbivisor-api/src/ha.rs",
@@ -7673,7 +8020,7 @@ tests = [
 id = "backups"
 domain = "protection"
 title = "VM 백업 만들기·보기·지우기"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /backups",
   "api:GET /backups/{key}",
@@ -7716,12 +8063,14 @@ uses = [
   "task:backup-restore",
   "priv:vm.config",
   "priv:cluster.admin",
+  "feature:containers",
 ]
-plans = [27, 59, 68, 91, 103]
+plans = [27, 59, 68, 91, 103, 160, 175, 176]
 docs = [
   "docs/guide/backup.md#백업과-복원",
   "docs/guide/backup.md#저장소로-백업과-복원",
   "docs/superpowers/specs/2026-11-04-backup-design.md",
+  "docs/guide/backup.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -7767,6 +8116,12 @@ tests = [
   "web/src/backups/BackupsPage.test.tsx",
   "web/src/backups/VmBackups.test.tsx",
   "web/src/backups/backups.test.ts",
+  "crates/orbivisor-api/tests/containers.rs",
+  "crates/orbivisor-driver/src/qemu.rs",
+  "crates/orbivisor-driver/src/storage.rs",
+  "crates/orbivisor-types/src/backup.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisord/src/config.rs",
 ]
 
 
@@ -7826,7 +8181,7 @@ tests = [
 id = "backup-restore"
 domain = "protection"
 title = "백업에서 새 VM 만들기와 복원 맵"
-status = "verified"
+status = "draft"
 owns = [
   "api:POST /backups/{key}/restore",
   "cli:backup restore",
@@ -7870,12 +8225,16 @@ uses = [
   "priv:storage.allocate",
   "priv:vm.create",
   "task:backup-delete",
+  "feature:container-vm",
+  "feature:containers",
+  "priv:vm.container",
 ]
-plans = [27, 40, 59, 62, 64, 65, 68, 76, 94, 96, 103, 107, 139]
+plans = [27, 40, 59, 62, 64, 65, 68, 76, 94, 96, 103, 107, 139, 175, 176]
 docs = [
   "docs/guide/backup.md#백업과-복원",
   "docs/guide/backup.md#저장소로-백업과-복원",
   "docs/superpowers/specs/2026-11-04-backup-design.md",
+  "docs/guide/backup.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz/mod.rs",
@@ -7901,6 +8260,9 @@ code = [
   "crates/orbivisorctl/src/client.rs",
   "crates/orbivisorctl/src/media.rs",
   "web/src/backups/BackupTable.tsx",
+  "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-api/src/tasks/agent_inject.rs",
+  "crates/orbivisor-api/src/tasks/container.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/ipam/tests.rs",
@@ -7915,6 +8277,10 @@ tests = [
   "crates/orbivisord/tests/backup.rs",
   "crates/orbivisord/tests/backup_store.rs",
   "web/src/backups/BackupsPage.test.tsx",
+  "crates/orbivisor-api/src/tasks/clone.rs",
+  "crates/orbivisor-api/tests/containers.rs",
+  "crates/orbivisor-types/src/backup.rs",
+  "crates/orbivisorctl/src/media.rs",
 ]
 
 [[capability]]
@@ -9640,7 +10006,7 @@ tests = [
 id = "login-sessions"
 domain = "access"
 title = "로그인과 세션"
-status = "verified"
+status = "draft"
 owns = [
   "api:POST /auth/login",
   "api:POST /auth/logout",
@@ -9671,12 +10037,14 @@ uses = [
   "error:too_many_attempts",
   "error:unauthorized",
 ]
-plans = [5, 9, 13, 46, 74, 115, 127]
+plans = [5, 9, 13, 46, 74, 115, 127, 161, 171]
 docs = [
   "docs/guide/access.md#로그인과-세션",
   "docs/guide/cluster.md#세션-공유",
   "docs/superpowers/specs/2026-10-28-api-security-design.md",
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
+  "docs/guide/access.md",
+  "docs/guide/cluster.md",
 ]
 code = [
   "crates/orbivisor-api/src/auth.rs",
@@ -9697,6 +10065,8 @@ code = [
   "web/src/auth/AuthProvider.tsx",
   "web/src/auth/RequireAuth.tsx",
   "web/src/pages/LoginPage.tsx",
+  "crates/orbivisor-api/src/remote_tokens.rs",
+  "web/src/lib/prefsSync.ts",
 ]
 tests = [
   "crates/orbivisor-api/src/auth.rs",
@@ -9797,7 +10167,7 @@ tests = [
 id = "users"
 domain = "access"
 title = "로컬 사용자"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /users",
   "api:POST /users",
@@ -9843,13 +10213,16 @@ uses = [
   "error:too_many_attempts",
   "error:unauthorized",
   "error:weak_password",
+  "error:role_name_taken",
+  "feature:audit-hardening",
 ]
-plans = [5, 9, 13, 62, 102, 127]
+plans = [5, 9, 13, 62, 102, 127, 151, 161]
 docs = [
   "docs/guide/access.md#로그인과-세션",
   "docs/guide/folders.md#내장-역할과-전역-역할",
   "docs/superpowers/specs/2026-10-28-api-security-design.md",
   "docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md",
+  "docs/guide/access.md",
 ]
 code = [
   "crates/orbivisor-api/src/users.rs",
@@ -9878,6 +10251,7 @@ code = [
   "web/src/components/ConfirmDialog.tsx",
   "web/src/components/FormDialog.tsx",
   "web/src/layout/UserMenu.tsx",
+  "crates/orbivisor-api/src/user_prefs.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/auth.rs",
@@ -9980,7 +10354,7 @@ tests = [
 id = "auth-realms"
 domain = "access"
 title = "인증 영역과 LDAP 로그인"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /auth/realms",
   "api:* /realms*",
@@ -10010,9 +10384,16 @@ uses = [
   "error:revision_mismatch",
   "error:too_many_attempts",
   "error:unauthorized",
+  "error:role_name_taken",
+  "feature:audit-hardening",
 ]
-plans = [35, 36, 62]
-docs = ["docs/guide/access.md#외부-인증ldap", "docs/guide/access.md#ssooidc", "docs/superpowers/specs/2026-11-06-enterprise-design.md"]
+plans = [35, 36, 62, 151, 172]
+docs = [
+  "docs/guide/access.md#외부-인증ldap",
+  "docs/guide/access.md#ssooidc",
+  "docs/superpowers/specs/2026-11-06-enterprise-design.md",
+  "docs/guide/access.md",
+]
 code = [
   "crates/orbivisor-api/src/realms.rs",
   "crates/orbivisor-api/src/ldap.rs",
@@ -10025,6 +10406,10 @@ code = [
   "crates/orbivisor-types/src/authz.rs",
   "crates/orbivisorctl/src/cli.rs",
   "web/src/realms",
+  "crates/orbivisor-api/src/permissions.rs",
+  "web/src/realms/RealmsPage.tsx",
+  "web/src/realms/create/realm.tsx",
+  "web/src/realms/realms.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/realms.rs",
@@ -10034,6 +10419,7 @@ tests = [
   "crates/orbivisor-types/src/realm.rs",
   "crates/orbivisorctl/src/cli.rs",
   "web/src/realms/RealmsPage.test.tsx",
+  "crates/orbivisor-api/tests/permissions.rs",
 ]
 
 [[capability]]
@@ -10479,7 +10865,7 @@ tests = [
 id = "permissions"
 domain = "access"
 title = "역할과 권한 주기·빼기"
-status = "verified"
+status = "draft"
 owns = [
   "api:* /access-roles*",
   "api:* /grants*",
@@ -10517,13 +10903,19 @@ uses = [
   "feature:flow-observe",
   "feature:fleet-migrate",
   "feature:gpu",
+  "error:role_name_taken",
+  "feature:audit-hardening",
+  "feature:containers",
+  "priv:audit.read",
+  "priv:vm.container",
 ]
-plans = [62, 83, 101, 102]
+plans = [62, 83, 101, 102, 151, 175]
 docs = [
   "docs/guide/folders.md#권한",
   "docs/guide/folders.md#위임과-상승-막기",
   "docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md",
   "docs/superpowers/specs/2026-12-01-folder-workspace-design.md",
+  "docs/guide/folders.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz/mod.rs",
@@ -10540,6 +10932,9 @@ code = [
   "crates/orbivisor-types/src/folder.rs",
   "crates/orbivisorctl/src/access.rs",
   "terraform/internal/resources/kinds.go",
+  "crates/orbivisor-api/src/realms.rs",
+  "crates/orbivisor-api/src/two_factor.rs",
+  "crates/orbivisor-types/src/auth.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/declarative/kinds/grant.rs",
@@ -10555,13 +10950,14 @@ tests = [
   "crates/orbivisord/tests/permissions.rs",
   "terraform/internal/provider/acc_test.go",
   "terraform/internal/resources/convert_test.go",
+  "crates/orbivisor-api/tests/containers.rs",
 ]
 
 [[capability]]
 id = "permission-screens"
 domain = "access"
 title = "권한과 역할 화면"
-status = "verified"
+status = "draft"
 owns = [
   "web:/settings/permissions",
   "web:/settings/roles",
@@ -10588,12 +10984,13 @@ uses = [
   "priv:vm.migrate",
   "priv:vm.power",
 ]
-plans = [62, 77, 83, 102]
+plans = [62, 77, 83, 102, 151]
 docs = [
   "docs/guide/folders.md#권한",
   "docs/guide/folders.md#공간",
   "docs/superpowers/specs/2026-12-01-folder-workspace-design.md",
   "docs/superpowers/specs/2026-12-13-space-simplify-design.md",
+  "docs/guide/folders.md",
 ]
 code = [
   "web/src/inventory/MembersPanel.tsx",
@@ -10616,7 +11013,7 @@ tests = [
 id = "effective-permissions"
 domain = "access"
 title = "유효 권한의 계산과 조회"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /permissions/*",
   "cli:perm",
@@ -10644,14 +11041,17 @@ uses = [
   "kind:group",
   "kind:user",
   "kind:folder",
+  "priv:audit.read",
+  "priv:vm.container",
 ]
-plans = [62, 83, 101, 102]
+plans = [62, 83, 101, 102, 151, 161, 171, 175]
 docs = [
   "docs/guide/folders.md#grant와-평가",
   "docs/guide/folders.md#404와-403-거르는-곳",
   "docs/guide/folders.md#공용-자원",
   "docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md",
   "docs/superpowers/specs/2026-12-01-folder-workspace-design.md",
+  "docs/guide/folders.md",
 ]
 code = [
   "crates/orbivisor-types/src/authz_eval.rs",
@@ -10679,6 +11079,7 @@ tests = [
   "crates/orbivisorctl/src/access.rs",
   "crates/orbivisord/tests/permissions.rs",
   "web/src/auth/permissions62.test.ts",
+  "crates/orbivisor-api/src/authz_routes.rs",
 ]
 [[capability]]
 id = "user-groups"
@@ -10748,7 +11149,7 @@ tests = [
 id = "audit-log"
 domain = "access"
 title = "감사 로그의 보관과 조회"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /audit",
   "cli:audit",
@@ -10760,13 +11161,15 @@ uses = [
   "error:forbidden",
   "error:invalid_request",
   "error:not_found",
+  "priv:audit.read",
 ]
-plans = [34, 77, 83, 85]
+plans = [34, 77, 83, 85, 151]
 docs = [
   "docs/guide/access.md#감사-로그",
   "docs/superpowers/specs/2026-11-06-enterprise-design.md",
   "docs/guide/web-ui.md",
   "docs/guide/folders.md",
+  "docs/guide/access.md",
 ]
 code = [
   "crates/orbivisor-api/src/audit.rs",
@@ -10788,6 +11191,8 @@ code = [
   "web/src/components/data-table/state.ts",
   "web/src/layout/nav.ts",
   "web/src/lib/useDebounced.ts",
+  "web/src/audit/AuditPage.tsx",
+  "web/src/audit/describe.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/audit.rs",
@@ -10799,17 +11204,22 @@ tests = [
   "web/src/audit/AuditPage.test.tsx",
   "web/src/audit/describe.test.ts",
   "web/src/layout/AppLayout.test.tsx",
+  "crates/orbivisor-api/src/audit.rs",
+  "crates/orbivisor-types/src/audit.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisord/src/config.rs",
 ]
 
 [[capability]]
 id = "audit-recording"
 domain = "access"
 title = "감사 기록에 남는 것과 한 줄의 꼴"
-status = "verified"
+status = "draft"
 owns = []
-plans = [34, 73, 77, 83, 84, 90]
+plans = [34, 73, 77, 83, 84, 90, 151, 161]
 docs = [
   "docs/guide/access.md#감사-로그",
+  "docs/guide/access.md",
 ]
 code = [
   "crates/orbivisor-api/src/ai/service.rs",
@@ -10872,13 +11282,16 @@ tests = [
   "crates/orbivisor-api/tests/vm_exports.rs",
   "crates/orbivisor-api/tests/vm_logs.rs",
   "crates/orbivisor-api/tests/volume_wipe.rs",
+  "crates/orbivisor-api/src/audit.rs",
+  "crates/orbivisor-api/src/volumes.rs",
+  "crates/orbivisor-api/tests/user_prefs.rs",
 ]
 
 [[capability]]
 id = "audit-chain"
 domain = "access"
 title = "감사 로그 해시 사슬과 확인"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /audit/verify",
   "cli:audit verify",
@@ -10892,10 +11305,13 @@ uses = [
   "priv:cluster.admin",
   "priv:system.read",
   "error:cluster_upgrading",
+  "feature:audit-hardening",
+  "priv:audit.read",
 ]
-plans = [127]
+plans = [127, 151, 171]
 docs = [
   "docs/guide/access.md#감사-로그",
+  "docs/guide/access.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/engine.rs",
@@ -10917,6 +11333,8 @@ code = [
   "crates/orbivisord/src/member.rs",
   "web/src/audit/AuditPage.tsx",
   "web/src/audit/AuditVerifySheet.tsx",
+  "crates/orbivisor-api/src/authz/mod.rs",
+  "crates/orbivisor-types/src/audit_sign.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/audit.rs",
@@ -10929,6 +11347,7 @@ tests = [
   "crates/orbivisorctl/src/cli.rs",
   "crates/orbivisord/tests/upgrade.rs",
   "web/src/audit/AuditVerifySheet.test.tsx",
+  "crates/orbivisor-api/tests/permissions.rs",
 ]
 [[capability]]
 id = "lockdown"
@@ -10986,7 +11405,7 @@ tests = [
 id = "security-baseline"
 domain = "access"
 title = "보안 기준 점검"
-status = "verified"
+status = "draft"
 owns = ["api:GET /security-baseline", "cli:security", "cli:security baseline", "web:/security"]
 uses = [
   "feature:api-token-policy",
@@ -11006,13 +11425,15 @@ uses = [
   "web:/nodes/:name",
   "web:/vms/:name",
   "web:/vms/:name/edit",
+  "feature:containers",
 ]
-plans = [104, 105, 106, 122, 123]
+plans = [104, 105, 106, 122, 123, 172, 175, 176]
 docs = [
   "docs/guide/security.md#보안-기준-점검",
   "docs/guide/security.md#점검-항목과-고치는-법",
   "docs/superpowers/specs/2026-12-14-lockdown-baseline-design.md",
   "docs/guide/security.md#웹",
+  "docs/guide/security.md",
 ]
 code = [
   "crates/orbivisor-api/src/security_baseline.rs",
@@ -11021,11 +11442,29 @@ code = [
   "crates/orbivisord/src/checks.rs",
   "crates/orbivisorctl/src/security.rs",
   "web/src/security",
+  "crates/orbivisor-api/src/authz/mod.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/host_trust.rs",
+  "crates/orbivisor-api/src/resources.rs",
+  "crates/orbivisor-types/src/pdu.rs",
+  "crates/orbivisorctl/src/main.rs",
+  "crates/orbivisord/src/bootstrap.rs",
+  "crates/orbivisord/src/config.rs",
+  "crates/orbivisord/src/lockdown.rs",
+  "web/src/components/ListPending.tsx",
+  "web/src/security/SecurityPage.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/security_baseline.rs",
   "crates/orbivisor-api/tests/host_trust.rs",
   "crates/orbivisor-api/tests/pdu.rs",
+  "crates/orbivisor-api/tests/stored_secrets.rs",
+  "crates/orbivisor-types/src/baseline.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisorctl/src/security.rs",
+  "crates/orbivisord/src/checks.rs",
+  "crates/orbivisord/src/security.rs",
+  "web/src/security/SecurityPage.test.tsx",
 ]
 
 [[capability]]
@@ -11099,8 +11538,13 @@ tests = [
 id = "host-trust"
 domain = "access"
 title = "호스트 신뢰(TPM 원격 증명)"
-status = "verified"
+status = "draft"
 owns = [
+  "alert:node_exec_log_tampered",
+  "alert:node_unknown_executable",
+  "feature:exec-watch",
+  "feature:tpm-identity",
+
   "api:GET /node-trust",
   "api:* /nodes/{key}/trust*",
   "cli:node trust",
@@ -11143,12 +11587,16 @@ uses = [
   "error:revision_mismatch",
   "error:no_node",
   "error:no_capacity",
+  "error:key_not_proven",
+  "error:too_many_files",
+  "error:tpm_in_use",
 ]
-plans = [105]
+plans = [105, 168, 170]
 docs = [
   "docs/guide/security.md#호스트-신뢰tpm-원격-증명",
   "docs/superpowers/specs/2026-12-14-host-trust-design.md",
   "docs/guide/security.md#점검-항목경보",
+  "docs/guide/security.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/engine.rs",
@@ -11191,6 +11639,11 @@ code = [
   "web/src/nodes/NodesPage.tsx",
   "web/src/nodes/trust.ts",
   "web/src/settings/HostTrustSection.tsx",
+  "crates/orbivisor-api/src/exec_log.rs",
+  "crates/orbivisor-api/src/tpm_cert.rs",
+  "crates/orbivisor-types/src/tpm_identity.rs",
+  "crates/orbivisord/src/exec_watch.rs",
+  "web/src/nodes/ExecWatchCard.tsx",
 ]
 tests = [
   "crates/orbivisor-api/src/host_trust.rs",
@@ -11210,6 +11663,11 @@ tests = [
   "web/src/nodes/NodeTrustCard.test.tsx",
   "web/src/nodes/NodesPage.test.tsx",
   "web/src/settings/HostTrustSection.test.tsx",
+  "crates/orbivisor-api/src/declarative/kinds/settings.rs",
+  "crates/orbivisor-api/src/tpm_cert.rs",
+  "crates/orbivisor-types/src/tpm_identity.rs",
+  "crates/orbivisord/src/exec_watch.rs",
+  "web/src/nodes/ExecWatchCard.test.tsx",
 ]
 
 [[capability]]
@@ -11681,7 +12139,7 @@ tests = [
 id = "alert-defaults"
 domain = "observe"
 title = "기본 안전 규칙과 권장 규칙 묶음"
-status = "verified"
+status = "draft"
 owns = [
   "api:POST /alert-rules/attach-defaults",
   "api:POST /alert-rules/link-defaults",
@@ -11731,12 +12189,17 @@ uses = [
   "feature:api-token-policy",
   "feature:audit-chain",
   "feature:security-advisories",
+  "feature:audit-hardening",
+  "feature:ca-lock",
+  "feature:exec-watch",
+  "feature:sealed-secrets",
 ]
-plans = [67, 75, 76, 79, 81, 82]
+plans = [67, 75, 76, 79, 81, 82, 151, 170, 171, 172]
 docs = [
   "docs/guide/cluster.md#기본-안전-규칙",
   "docs/superpowers/specs/2026-11-30-reliability-evidence-design.md",
   "docs/guide/network.md#sdn-경보",
+  "docs/guide/cluster.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/engine.rs",
@@ -11768,6 +12231,8 @@ tests = [
   "web/src/alerts/rules.test.ts",
   "web/src/dashboard/NodesOverview.test.tsx",
   "web/src/sdn/LockdownCard.test.tsx",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisorctl/src/alerts.rs",
 ]
 
 [[capability]]
@@ -13505,7 +13970,7 @@ tests = [
 id = "ai-chat"
 domain = "automation"
 title = "AI 도우미 대화(묻기·이어 묻기·보기·지우기)"
-status = "verified"
+status = "draft"
 owns = [
   "api:GET /ai/conversations",
   "api:POST /ai/conversations",
@@ -13539,6 +14004,7 @@ docs = [
   "docs/guide/assistant.md#묻기-웹cli",
   "docs/guide/assistant.md#대화-보기지우기",
   "docs/superpowers/specs/2026-12-02-ai-ops-design.md",
+  "docs/guide/assistant.md",
 ]
 code = [
   "crates/orbivisor-api/src/ai/api.rs",
@@ -13575,6 +14041,7 @@ tests = [
   "web/src/layout/HeaderTools.test.tsx",
   "web/src/nodes/NodeHeader.test.tsx",
   "web/src/vms/detail/VmDetail.test.tsx",
+  "crates/orbivisor-api/src/ai/prompt.rs",
 ]
 
 [[capability]]
@@ -13850,7 +14317,7 @@ tests = [
 id = "node-updates"
 domain = "lifecycle"
 title = "노드 패키지 업데이트와 채널"
-status = "verified"
+status = "draft"
 owns = [
   "api:POST /nodes/{key}/updates/refresh",
   "api:POST /nodes/{key}/upgrade",
@@ -13877,12 +14344,13 @@ uses = [
   "priv:cluster.admin",
   "priv:cluster.read",
 ]
-plans = [32, 33, 74, 93, 119, 143]
+plans = [32, 33, 74, 93, 119, 143, 152]
 docs = [
   "docs/guide/getting-started.md#업데이트",
   "docs/guide/patching.md#구성-요소별로-무엇이-멈추나",
   "docs/superpowers/specs/2026-11-05-install-update-subscription-design.md",
   "docs/superpowers/specs/2026-12-22-plan143-state-backup-patching-design.md",
+  "docs/guide/getting-started.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -13921,13 +14389,18 @@ tests = [
   "packaging/tests/repo-test.sh",
   "web/src/nodes/NodesPage.test.tsx",
   "web/src/settings/SettingsPage.test.tsx",
+  "crates/orbivisor-api/src/updates.rs",
+  "crates/orbivisor-types/src/settings.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisord/src/bootstrap.rs",
+  "crates/orbivisord/src/config.rs",
 ]
 
 [[capability]]
 id = "license"
 domain = "lifecycle"
 title = "라이선스와 구독 키"
-status = "verified"
+status = "draft"
 owns = [
   "api:* /license*",
   "api:* /subscription",
@@ -13958,11 +14431,12 @@ uses = [
   "priv:cluster.read",
   "web:/settings/subscription",
 ]
-plans = [33, 119]
+plans = [33, 119, 171, 174]
 docs = [
   "docs/guide/subscription.md#라이선스",
   "docs/superpowers/specs/2026-11-05-install-update-subscription-design.md",
   "docs/superpowers/specs/2026-12-17-operator-experience-design.md",
+  "docs/guide/subscription.md",
 ]
 code = [
   "crates/orbivisor-api/src/audit.rs",
@@ -13998,6 +14472,13 @@ tests = [
   "web/src/pages/DashboardPage.test.tsx",
   "web/src/routes.test.tsx",
   "web/src/settings/LicensePage.test.tsx",
+  "crates/orbivisor-api/src/updates.rs",
+  "crates/orbivisor-api/tests/ca_identity.rs",
+  "crates/orbivisor-types/src/license.rs",
+  "crates/orbivisor-types/src/settings.rs",
+  "crates/orbivisor-types/src/subscription.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisorctl/src/license.rs",
 ]
 
 [[capability]]
@@ -14141,7 +14622,7 @@ tests = [
 id = "web-shell"
 domain = "web"
 title = "화면 틀(메뉴·화면 탭·머리줄·단축키·옛 주소·없는 주소)"
-status = "verified"
+status = "draft"
 owns = [
   "web:/*",
   # 옛 주소 넘기기(`LEGACY_REDIRECTS`)
@@ -14220,8 +14701,10 @@ uses = [
   "web:/vms/:name",
   "web:/vms/:name/edit",
   "web:/volumes",
+  "api:GET /auth/preferences",
+  "api:PATCH /auth/preferences",
 ]
-plans = [61, 77, 80, 83, 85, 87, 88, 90, 110, 116, 119]
+plans = [61, 77, 80, 83, 85, 87, 88, 90, 110, 116, 119, 151, 161]
 docs = [
   "docs/guide/web-ui.md#메뉴사이드바",
   "docs/guide/web-ui.md#메뉴-지도-계획-116",
@@ -14238,6 +14721,7 @@ docs = [
   "docs/superpowers/specs/2026-12-06-create-ux-design.md",
   "docs/superpowers/specs/2026-12-16-ux-redesign-design.md",
   "docs/superpowers/specs/2026-12-17-operator-experience-design.md",
+  "docs/guide/web-ui.md",
 ]
 code = [
   "web/src/App.tsx",
@@ -14276,6 +14760,13 @@ code = [
   "web/src/main.tsx",
   "web/src/pages/NotFoundPage.tsx",
   "web/src/settings/SettingsLayout.tsx",
+  "web/src/guide/PageGuide.tsx",
+  "web/src/guide/steps.ts",
+  "web/src/help/HelpBody.tsx",
+  "web/src/help/HelpPanel.tsx",
+  "web/src/help/help.ts",
+  "web/src/help/pageTopic.ts",
+  "web/src/lib/prefsSync.ts",
 ]
 tests = [
   "web/src/App.test.tsx",
@@ -14300,6 +14791,7 @@ tests = [
   "web/src/routes.test.tsx",
   "web/src/storage/kinds/KindGuide.test.tsx",
   "web/src/usage/UsagePage.test.tsx",
+  "web/src/lib/prefsSync.test.ts",
 ]
 
 [[capability]]
@@ -14432,7 +14924,7 @@ tests = [
 id = "home-dashboard"
 domain = "web"
 title = "홈의 배치·편집과 작은 카드"
-status = "verified"
+status = "draft"
 owns = [
   "web:/",
 ]
@@ -14461,7 +14953,7 @@ uses = [
   "web:/tasks",
   "web:/vms/-new",
 ]
-plans = [61, 62, 75, 77, 80, 81, 85, 93, 94, 110, 115]
+plans = [61, 62, 75, 77, 80, 81, 85, 93, 94, 110, 115, 161]
 docs = [
   "docs/guide/web-ui.md#홈과-첫-걸음",
   "docs/guide/web-ui.md#휴대폰과-당직-보기",
@@ -14469,6 +14961,7 @@ docs = [
   "docs/superpowers/specs/2026-11-26-operator-dashboard-design.md",
   "docs/superpowers/specs/2026-11-30-ui-renewal-design.md",
   "docs/superpowers/specs/2026-12-01-capacity-forecast-design.md",
+  "docs/guide/web-ui.md",
 ]
 code = [
   "web/src/alerts/AlertList.tsx",
@@ -14503,6 +14996,7 @@ code = [
   "web/src/vms/VmPowerButton.tsx",
   "web/src/dashboard/HomeWidgets.ts",
   "web/src/dashboard/WidgetCard.tsx",
+  "web/src/lib/prefsSync.ts",
 ]
 tests = [
   "web/src/capacity/model.test.ts",
@@ -14517,6 +15011,7 @@ tests = [
   "web/src/gpu/use/GpuWidget.test.tsx",
   "web/src/lib/recent.test.ts",
   "web/src/pages/DashboardPage.test.tsx",
+  "web/src/lib/prefsSync.test.ts",
 ]
 
 [[capability]]
@@ -14880,4 +15375,411 @@ tests = [
   "web/src/networks/NetworksPage.test.tsx",
   "web/src/storage/PoolsPage.test.tsx",
   "web/src/vms/VmListPage.test.tsx",
+]
+
+[[capability]]
+id = "cluster-ca"
+domain = "cluster"
+title = "CA 잠금과 인증서 교체"
+status = "draft"
+owns = ["alert:ca_request_waiting", "api:GET /cluster/ca/lock", "api:GET /cluster/ca/next", "api:GET /cluster/ca/requests", "api:GET /cluster/ca/rotation", "api:GET /cluster/ca/trust", "api:GET /cluster/join-tokens/node-id", "api:POST /cluster/ca/requests/{id}/certificate", "api:POST /cluster/ca/rotation", "api:POST /cluster/ca/rotation/abort", "api:POST /cluster/ca/rotation/advance", "api:POST /cluster/join-tokens/signed", "cli:cluster ca rotate", "cli:cluster ca sign", "cli:cluster ca status", "feature:ca-lock", "kind:ca-request"]
+uses = [
+  "error:ca_locked",
+  "error:ca_not_locked",
+  "error:ca_request_changed",
+  "error:ca_rotation_blocked",
+  "error:ca_rotation_changed",
+  "error:ca_rotation_missing",
+  "error:ca_rotation_running",
+  "error:ca_rotation_waiting",
+  "error:cluster_upgrading",
+  "error:invalid_token",
+  "error:join_address_mismatch",
+  "error:join_token_mismatch",
+  "error:name_taken",
+  "feature:audit-chain",
+  "priv:cluster.admin",
+  "task:sdn-lockdown",
+]
+plans = [171, 173]
+docs = [
+  "docs/guide/cluster.md",
+  "docs/superpowers/plans/2026-12-26-plan171-ca-key.md",
+  "docs/superpowers/specs/2026-12-26-plan171-ca-key-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/ca_requests.rs",
+  "crates/orbivisor-api/src/ca_rotation.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/cert_keeper.rs",
+  "crates/orbivisor-pki/src/lib.rs",
+  "crates/orbivisor-pki/src/lock.rs",
+  "crates/orbivisor-pki/src/ovn_pin.rs",
+  "crates/orbivisor-pki/src/request.rs",
+  "crates/orbivisor-pki/src/rotation.rs",
+  "crates/orbivisorctl/src/ca.rs",
+  "crates/orbivisorctl/src/ca_rotate.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisord/src/bootstrap.rs",
+]
+tests = [
+  "crates/orbivisor-api/tests/ca_requests.rs",
+  "crates/orbivisor-api/tests/ca_rotation.rs",
+  "crates/orbivisor-api/tests/signed_join.rs",
+  "crates/orbivisor-api/tests/alerts.rs",
+  "crates/orbivisor-pki/src/lock.rs",
+  "crates/orbivisor-pki/src/request.rs",
+  "crates/orbivisor-pki/src/rotation.rs",
+  "crates/orbivisorctl/src/ca.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisord/tests/ca_rotation.rs",
+]
+
+[[capability]]
+id = "stored-secrets"
+domain = "cluster"
+title = "저장된 비밀의 보호와 교체"
+status = "draft"
+owns = ["alert:node_secrets_locked", "api:GET /cluster/secrets", "api:GET /cluster/secrets/exposure", "api:POST /cluster/secrets/rotate", "api:POST /cluster/secrets/seal", "cli:cluster secrets", "cli:cluster secrets exposure", "cli:cluster secrets rotate", "cli:cluster secrets seal", "cli:cluster secrets status", "feature:sealed-secrets"]
+uses = [
+  "error:ca_key_not_locked",
+  "error:cluster_upgrading",
+  "error:secrets_busy",
+  "error:secrets_locked",
+  "error:secrets_not_sealed",
+  "error:secrets_sealed",
+  "feature:state-backup",
+  "priv:cluster.admin",
+  "task:state-backup",
+]
+plans = [172]
+docs = [
+  "docs/guide/cluster.md",
+  "docs/superpowers/specs/2026-12-26-plan172-stored-secrets-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/stored_secrets.rs",
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/error.rs",
+  "crates/orbivisor-api/src/key_ring.rs",
+  "crates/orbivisor-cluster/src/secrets.rs",
+  "crates/orbivisor-peer/src/server.rs",
+  "crates/orbivisor-types/src/sealed.rs",
+  "crates/orbivisorctl/src/secrets.rs",
+  "crates/orbivisord/src/bootstrap.rs",
+  "crates/orbivisord/src/member.rs",
+]
+tests = [
+  "crates/orbivisor-api/tests/stored_secrets.rs",
+  "crates/orbivisor-api/src/key_ring.rs",
+  "crates/orbivisor-api/tests/alerts.rs",
+  "crates/orbivisor-cluster/tests/secrets.rs",
+  "crates/orbivisor-peer/tests/grpc.rs",
+  "crates/orbivisor-types/src/sealed.rs",
+  "crates/orbivisorctl/src/secrets.rs",
+  "crates/orbivisord/tests/secrets.rs",
+]
+
+[[capability]]
+id = "containers"
+domain = "compute"
+title = "컨테이너 생성과 격리"
+status = "draft"
+owns = ["api:POST /containers", "feature:container-vm", "feature:containers", "priv:vm.container", "task:container-create"]
+uses = [
+  "error:cluster_upgrading",
+  "error:container_conflicts",
+  "error:container_immutable",
+  "error:container_isolation",
+  "error:container_unavailable",
+  "error:container_unsupported",
+  "error:forbidden",
+  "error:invalid_request",
+  "error:name_taken",
+  "error:not_found",
+  "error:rootfs_image",
+  "error:rootfs_volume",
+  "error:vm_running",
+  "priv:vm.create",
+  "task:backup-restore",
+  "task:vm-hotplug",
+  "task:volume-import",
+]
+plans = [175, 176]
+docs = [
+  "docs/guide/containers.md",
+  "docs/superpowers/specs/2026-12-26-plan175-containers-design.md",
+  "docs/superpowers/specs/2026-12-27-plan176-strong-isolation-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-api/src/snapshots.rs",
+  "crates/orbivisor-api/src/backup_receive.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/scheduler.rs",
+  "crates/orbivisor-api/src/tasks.rs",
+  "crates/orbivisor-api/src/tasks/clone.rs",
+  "crates/orbivisor-api/src/tasks/container.rs",
+  "crates/orbivisor-api/src/tasks/download.rs",
+  "crates/orbivisor-api/src/vms.rs",
+  "crates/orbivisor-api/src/volumes.rs",
+  "crates/orbivisor-driver/src/container/build.rs",
+  "crates/orbivisor-driver/src/container/config.rs",
+  "crates/orbivisor-driver/src/container/driver.rs",
+  "crates/orbivisor-driver/src/container/ids.rs",
+  "crates/orbivisor-driver/src/container/isolation.rs",
+  "crates/orbivisor-driver/src/container/probe.rs",
+  "crates/orbivisor-driver/src/container/rootfs.rs",
+  "crates/orbivisor-driver/src/container/unpack.rs",
+  "crates/orbivisor-driver/src/qemu.rs",
+  "crates/orbivisor-types/src/container.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "web/src/vmBuilder/ContainerCreate.tsx",
+]
+tests = [
+  "crates/orbivisor-api/tests/containers.rs",
+  "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-api/src/scheduler.rs",
+  "crates/orbivisor-driver/src/container/config.rs",
+  "crates/orbivisor-driver/src/container/driver.rs",
+  "crates/orbivisor-driver/src/container/isolation.rs",
+  "crates/orbivisor-driver/src/container/probe.rs",
+  "crates/orbivisor-driver/src/container/unpack.rs",
+  "crates/orbivisor-driver/src/qemu.rs",
+  "crates/orbivisor-types/src/container.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "web/src/vmBuilder/ContainerCreate.test.tsx",
+]
+
+[[capability]]
+id = "update-bundles"
+domain = "lifecycle"
+title = "서명한 업데이트 묶음"
+status = "draft"
+owns = [
+  "api:DELETE /update-bundles/{key}",
+  "api:GET /update-bundles",
+  "api:POST /update-bundles",
+  "api:POST /update-bundles/{key}/actions/prepare",
+  "feature:update-bundles",
+  "kind:update-bundle",
+  "task:node-package-install",
+  "task:node-update-prepare",
+  "cli:cluster upgrade upload",
+  "cli:cluster upgrade bundles",
+  "cli:cluster upgrade prepare-bundle",
+  "cli:cluster upgrade delete-bundle",
+]
+uses = [
+  "error:bundle_in_use",
+  "error:cluster_upgrading",
+  "error:invalid_bundle",
+  "error:name_taken",
+  "error:no_release_key",
+  "error:too_many_bundles",
+  "error:upload_busy",
+  "feature:cluster-upgrade",
+  "priv:cluster.admin",
+  "priv:cluster.read",
+]
+plans = [152, 169]
+docs = [
+  "docs/guide/patching.md",
+]
+code = [
+  "crates/orbivisor-api/src/update_bundles.rs",
+  "crates/orbivisor-api/src/updates.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/cluster_upgrades/manager.rs",
+  "crates/orbivisor-api/src/cluster_upgrades/mod.rs",
+  "crates/orbivisor-types/src/update_bundle.rs",
+  "crates/orbivisorctl/src/upgrade.rs",
+]
+tests = [
+  "crates/orbivisor-api/tests/update_bundles.rs",
+  "crates/orbivisor-types/src/update_bundle.rs",
+]
+
+[[capability]]
+id = "user-preferences"
+domain = "web"
+title = "화면 설정 동기화"
+status = "draft"
+owns = ["api:GET /auth/preferences", "api:PATCH /auth/preferences", "feature:user-prefs", "kind:user-prefs"]
+uses = [
+  "error:cluster_upgrading",
+  "error:rate_limited",
+  "error:user_changed",
+]
+plans = [161]
+docs = [
+  "docs/guide/web-ui.md",
+]
+code = [
+  "crates/orbivisor-api/src/user_prefs.rs",
+  "web/src/lib/prefsSync.ts",
+  "crates/orbivisor-api/src/audit.rs",
+  "crates/orbivisor-api/src/janitor.rs",
+  "crates/orbivisor-api/src/users.rs",
+  "crates/orbivisor-types/src/user_prefs.rs",
+  "web/src/auth/AuthProvider.tsx",
+]
+tests = [
+  "crates/orbivisor-api/tests/user_prefs.rs",
+  "web/src/lib/prefsSync.test.ts",
+  "crates/orbivisor-types/src/user_prefs.rs",
+]
+
+[[capability]]
+id = "audit-policy"
+domain = "access"
+title = "감사 기록 보존과 쓰기 실패"
+status = "draft"
+owns = ["alert:audit_retention_short", "alert:audit_write_failed", "feature:audit-hardening", "priv:audit.read", "setting:audit"]
+uses = [
+  "error:audit_not_ready",
+  "error:cluster_upgrading",
+  "feature:audit-chain",
+]
+plans = [151]
+docs = [
+  "docs/guide/access.md",
+  "docs/superpowers/plans/2026-12-24-plan151-audit-hardening.md",
+]
+code = [
+  "crates/orbivisor-api/src/audit.rs",
+  "crates/orbivisor-types/src/settings.rs",
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisor-api/src/alerts/mod.rs",
+  "crates/orbivisor-api/src/audit_anchor.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/overcommit_api.rs",
+  "crates/orbivisor-api/src/settings.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "web/src/settings/AuditSection.tsx",
+  "web/src/settings/SettingsPage.tsx",
+]
+tests = [
+  "crates/orbivisor-api/tests/audit.rs",
+  "crates/orbivisor-api/src/audit.rs",
+  "crates/orbivisor-api/tests/overcommit.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "web/src/settings/AuditSection.test.tsx",
+]
+
+[[capability]]
+id = "lb-autoscale"
+domain = "network"
+title = "부하 분산 자동 확장"
+status = "draft"
+owns = [
+  "feature:lb-autoscale",
+  "cli:lb autoscale",
+  "cli:lb autoscale set",
+  "cli:lb autoscale clear",
+]
+uses = [
+  "api:DELETE /load-balancers/{key}",
+  "api:GET /load-balancers/{key}",
+  "api:PATCH /load-balancers/{key}",
+  "error:autoscale_busy",
+  "error:cluster_upgrading",
+  "error:invalid_autoscale",
+  "error:invalid_load_balancer",
+  "priv:storage.allocate",
+  "priv:system.read",
+  "priv:vm.clone",
+  "priv:vm.config",
+  "priv:vm.create",
+  "priv:vm.delete",
+  "priv:vm.power",
+]
+plans = [156]
+docs = [
+  "docs/guide/network.md",
+]
+code = [
+  "crates/orbivisor-api/src/lb_autoscale.rs",
+  "crates/orbivisor-api/src/load_balancers.rs",
+  "crates/orbivisor-types/src/lb_autoscale.rs",
+  "crates/orbivisor-types/src/load_balancer.rs",
+  "crates/orbivisorctl/src/lb.rs",
+  "web/src/lb/autoscale/AutoscaleSection.tsx",
+]
+tests = [
+  "crates/orbivisor-api/tests/lb_autoscale.rs",
+  "crates/orbivisor-api/src/lb_autoscale.rs",
+  "crates/orbivisor-types/src/lb_autoscale.rs",
+  "web/src/lb/autoscale/AutoscaleSection.test.tsx",
+]
+[[capability]]
+id = "iso-firstboot"
+domain = "lifecycle"
+title = "ISO 설치와 첫 부팅의 클러스터 구성"
+status = "draft"
+owns = []
+uses = [
+  "cli:cluster init",
+  "cli:cluster join",
+  "feature:ca-lock",
+]
+plans = [155, 171]
+docs = [
+  "docs/guide/getting-started.md",
+  "docs/superpowers/plans/2026-12-24-plan155-iso-cluster.md",
+  "docs/superpowers/plans/2026-12-26-plan171-ca-key.md",
+]
+code = [
+  "crates/orbivisorctl/src/cli.rs",
+  "packaging/iso/build-iso.sh",
+  "packaging/iso/preseed/orbivisor-ask.sh",
+  "packaging/iso/preseed/orbivisor-firstboot.service",
+  "packaging/iso/preseed/orbivisor-firstboot.sh",
+  "packaging/iso/preseed/orbivisor-setup.sh",
+  "packaging/iso/preseed/orbivisor.cfg",
+  "packaging/iso/preseed/orbivisor.templates",
+]
+tests = [
+  "crates/orbivisorctl/src/cli.rs",
+  "packaging/tests/iso-cluster-e2e.sh",
+  "packaging/tests/iso-test.sh",
+  "packaging/tests/setup-test.sh",
+]
+
+[[capability]]
+id = "package-integrity"
+domain = "lifecycle"
+title = "패키지 구성 목록과 RPM 서명"
+status = "draft"
+owns = []
+uses = [
+  "feature:host-trust",
+  "feature:update-bundles",
+]
+plans = [127, 153, 169]
+docs = [
+  "docs/guide/security.md",
+  "docs/superpowers/plans/2026-12-24-plan153-sbom-in-package.md",
+  "docs/superpowers/plans/2026-12-26-plan169-rpm-signing.md",
+  "docs/superpowers/specs/2026-12-26-plan169-rpm-signing-design.md",
+]
+code = [
+  ".github/workflows/ci.yml",
+  "packaging/deb/build-deb.sh",
+  "packaging/rpm/build-rpm.sh",
+  "packaging/rpm/orbivisor.spec",
+  "packaging/rpm/sign-rpm.sh",
+  "packaging/stage-sbom.sh",
+  "scripts/sbom.sh",
+]
+tests = [
+  "packaging/tests/build-deb-test.sh",
+  "packaging/tests/deb-test.sh",
+  "packaging/tests/sign-rpm-test.sh",
+  "packaging/tests/update-bundle-test.sh",
 ]

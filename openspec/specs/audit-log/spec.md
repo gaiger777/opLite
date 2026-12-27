@@ -1,10 +1,10 @@
 # audit-log
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 34, 77, 83, 85 · 안내서 `docs/guide/access.md#감사-로그`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 34, 77, 83, 85, 151 · 안내서 `docs/guide/access.md#감사-로그`
 
 ## Purpose
 
-감사 로그는 노드마다 자기 디스크의 파일에 쌓이고, 관리자는 어느 노드에서나 모든 노드의 기록을 한 번에 모아 읽는다. 이 스펙은 그 기록을 어디에 두고
+감사 로그는 노드마다 자기 디스크의 파일에 쌓이고, 감사 읽기 권한이 있는 사용자는 어느 노드에서나 모든 노드의 기록을 한 번에 모아 읽는다. 이 스펙은 그 기록을 어디에 두고
 얼마나 남기는지(회전·끄기·멈출 때)와, API `GET /audit`, CLI `audit`, 웹 `/audit`이 그것을 어떻게 거르고 보이는지를 다룬다. 무엇을 어떤 꼴로 적는지와
 해시 사슬은 다른 스펙이 다룬다.
 
@@ -29,7 +29,7 @@
 
 ### Requirement: 감사 로그를 열지 못하면 노드가 시작하지 않는다
 
-위트니스가 아닌 노드는 감사 로그가 켜져 있는데 디렉터리를 만들지 못하거나, `max_files`를 넘는 옛 파일을 지우지 못하거나, `audit.log`를 열지 못하면(심볼릭
+위트니스가 아닌 노드는 감사 로그가 켜져 있는데 디렉터리를 만들지 못하거나, `audit.log`를 열지 못하면(심볼릭
 링크인 것도 든다) 클러스터 멤버로 뜨기를 실패로 끝내야 한다(SHALL).
 
 #### Scenario: 지금 파일이 심볼릭 링크다
@@ -37,12 +37,6 @@
 - **GIVEN** 이미 클러스터 멤버인 노드의 `audit.log`가 다른 파일을 가리키는 심볼릭 링크다
 - **WHEN** 데몬을 켠다
 - **THEN** 데몬이 `cannot open the audit log in <디렉터리>` 오류로 끝나고 링크가 가리키는 파일의 권한과 내용은 그대로다
-
-#### Scenario: 넘는 옛 파일을 지우지 못한다
-
-- **GIVEN** `max_files`를 줄여 `audit.log.<수>` 가운데 넘는 파일이 있다
-- **WHEN** 데몬을 켰는데 그 파일을 지우지 못한다
-- **THEN** 클러스터 멤버로 뜨기가 실패한다
 
 #### Scenario: 아직 멤버가 아닌 노드
 
@@ -56,9 +50,9 @@
 - **WHEN** 같은 상태에서 데몬을 켠다
 - **THEN** 파일을 열어 보지 않으므로 시작한다
 
-### Requirement: 파일은 크기로 밀고 개수로 지운다
+### Requirement: 보존 기간을 정하지 않으면 파일 개수로 지운다
 
-노드는 줄을 더하면 한 파일의 최대 크기를 넘을 때 `audit.log`를 `audit.log.1`로, `.1`을 `.2`로 차례로 밀고, 지금 파일을 포함해 `max_files`개만
+기간 정책이 없는 노드는 줄을 더하면 한 파일의 최대 크기를 넘을 때 `audit.log`를 `audit.log.1`로, `.1`을 `.2`로 차례로 밀고, 지금 파일을 포함해 `max_files`개만
 남겨야 한다(SHALL).
 
 #### Scenario: 세 개까지 남긴다
@@ -71,18 +65,18 @@
 
 - **GIVEN** `max_files`가 1이다
 - **WHEN** 파일이 찬 뒤 한 줄을 더 적는다
-- **THEN** 앞의 파일을 지우고 새로 시작하며 `audit.log.1`은 생기지 않는다
+- **THEN** 앞의 파일을 지우고 새로 시작하며 정리 후 `audit.log.1`은 남지 않는다
 
 #### Scenario: 남길 개수를 줄였다
 
 - **GIVEN** `audit.log`부터 `audit.log.3`까지 있다
 - **WHEN** `max_files`를 2로 줄이고 데몬을 다시 켠다
-- **THEN** 열 때 `audit.log.2`와 `audit.log.3`을 지운다
+- **THEN** 파일 수 정책이 확인되면 `audit.log.2`와 `audit.log.3`을 지운다
 
-#### Scenario: 날짜로는 지우지 않는다
+#### Scenario: 정책 확인 전
 
-- **WHEN** 파일이 최대 크기에 닿지 않은 채 오래 지난다
-- **THEN** 오래된 줄도 그대로 남는다
+- **WHEN** 노드가 보존 정책을 받기 전에 파일을 연다
+- **THEN** 개수를 초과한 파일도 아직 지우지 않는다
 
 ### Requirement: 보관 설정은 노드마다 정하고 틀린 값이면 켜지 않는다
 
@@ -159,7 +153,7 @@
 
 ### Requirement: 같은 줄을 데몬 로그로도 내보낸다
 
-노드는 파일에 덧붙인 줄마다 같은 JSON을 로그 대상 `opl_audit`에 INFO로 내보내고, 파일에 쓰지 못한 줄은 내보내지 않아야 한다(SHALL).
+노드는 감사 줄을 완성하면 파일에 덧붙이기 전에 같은 JSON을 로그 대상 `opl_audit`에 INFO로 내보내야 한다(SHALL).
 
 #### Scenario: 기본 로그 설정
 
@@ -174,20 +168,14 @@
 - **WHEN** 항목 하나를 적는다
 - **THEN** 파일에는 남고 데몬 로그에는 나오지 않는다
 
-### Requirement: 파일에 쓰지 못해도 요청은 그대로 처리한다
+#### Scenario: 파일 쓰기 실패
 
-노드는 감사 줄을 파일에 쓰지 못하면 `cannot write the audit log: …` 경고만 남기고, 요청의 답을 바꾸지 않으며 일부만 쓴 줄을 잘라 내야 한다(SHALL).
+- **WHEN** 완성한 감사 줄의 첫 파일 쓰기가 실패한다
+- **THEN** 이미 내보낸 `opl_audit` 줄은 남고 재시도 때 그 줄을 다시 내보내지 않는다
 
-#### Scenario: 줄을 다 쓰지 못했다
+### Requirement: 감사 로그는 루트에서 감사 읽기 권한을 확인한다
 
-- **GIVEN** 디스크가 차는 등으로 감사 줄을 앞부분만 쓰고 쓰기가 실패한다
-- **WHEN** 바꾸는 요청 하나를 처리한다
-- **THEN** 요청의 답은 그대로이고 그 항목은 파일에 없다(쓴 앞부분은 잘라 낸다)
-- **AND** 다시 쓸 수 있게 되면 다음 항목은 앞 줄 바로 뒤에 온전한 한 줄로 붙는다
-
-### Requirement: 감사 로그는 루트의 `cluster.admin`만 읽는다
-
-API는 `GET /audit`를 부른 요청자가 루트의 `cluster.admin`을 갖지 않으면 403 `forbidden`으로, 인증하지 않았으면 401로 거절해야 한다(SHALL).
+API는 `GET /audit`를 부른 요청자가 루트에서 `audit.read`와 `cluster.admin` 모두 없으면 403 `forbidden`으로, 인증하지 않았으면 401로 거절해야 한다(SHALL).
 
 #### Scenario: 관리자
 
@@ -196,7 +184,7 @@ API는 `GET /audit`를 부른 요청자가 루트의 `cluster.admin`을 갖지 �
 
 #### Scenario: 다른 역할
 
-- **WHEN** 전역 역할이 `operator`나 `viewer`인 사용자가 부른다
+- **WHEN** 전역 역할이 `operator`나 `viewer`이고 추가 권한이 없는 사용자가 부른다
 - **THEN** 403 `forbidden`이다
 
 #### Scenario: 폴더의 권한만 있는 사용자
@@ -207,14 +195,19 @@ API는 `GET /audit`를 부른 요청자가 루트의 `cluster.admin`을 갖지 �
 
 #### Scenario: 범위를 좁힌 토큰
 
-- **GIVEN** 관리자가 만든 토큰의 범위에 루트의 `cluster.admin`이 없다
+- **GIVEN** 관리자가 만든 토큰의 범위에 루트의 `cluster.admin`과 `audit.read`가 모두 없다
 - **WHEN** 그 토큰으로 `GET /audit`를 부른다
 - **THEN** 403 `forbidden`이다
 
 #### Scenario: 권한이 없는 사람의 틀린 질의
 
-- **WHEN** 관리자가 아닌 사용자가 `limit=0`이나 없는 폴더의 id를 담아 부른다
+- **WHEN** 감사 읽기 권한이 없는 사용자가 `limit=0`이나 없는 폴더의 id를 담아 부른다
 - **THEN** 400이나 404가 아니라 403이다(권한을 먼저 보므로 폴더가 있는지 드러나지 않는다)
+
+#### Scenario: 감사자와 기존 관리 역할
+
+- **WHEN** `auditor` 또는 루트에 `cluster.admin`만 주는 사용자 정의 역할로 `GET /audit`을 요청한다
+- **THEN** 두 경우 모두 200이다
 
 ### Requirement: 어느 노드에 물어도 모든 노드의 기록을 새 것부터 합쳐 준다
 
@@ -246,7 +239,7 @@ API는 `GET /audit`를 받으면 위트니스를 뺀 모든 클러스터 멤버�
 
 ### Requirement: 읽지 못한 노드와 끈 노드를 나눠 알린다
 
-API는 감사 로그를 읽지 못한 노드(묻기 시작한 지 5초 안에 답하지 않은 다른 노드도 든다)의 이름을 `unreachable`에, 감사 로그를 끈 노드의 이름을 `disabled`에
+API는 감사 로그를 읽지 못한 노드(조회 범위별 제한 시간 안에 답하지 않은 다른 노드도 든다)의 이름을 `unreachable`에, 감사 로그를 끈 노드의 이름을 `disabled`에
 이름순으로 담고, 나머지 노드의 항목은 200으로 답해야 한다(SHALL).
 
 #### Scenario: 꺼진 노드
@@ -270,13 +263,18 @@ API는 감사 로그를 읽지 못한 노드(묻기 시작한 지 5초 안에 �
 - **GIVEN** `node1`이 자기 감사 파일을 읽다가 입출력 오류를 만난다
 - **WHEN** `node1`에 부른다
 - **THEN** 500이 아니라 200이고 `unreachable`에 `node1`이 있으며 다른 노드의 항목은 온다
-- **AND** 5초 제한은 다른 노드에만 걸리고 자기 파일을 읽는 데는 제한이 없다
+- **AND** 시간 제한은 다른 노드에만 걸리고 자기 파일을 읽는 데는 제한이 없다
 
 #### Scenario: 읽기 요청을 모르는 노드
 
 - **GIVEN** 노드 사이의 감사 읽기를 모르는 옛 판의 노드가 있다
 - **WHEN** 감사 로그를 읽는다
 - **THEN** 그 노드는 `unreachable`에 있다
+
+#### Scenario: 하루 넘는 원격 조회
+
+- **WHEN** `since`부터 `until`과 현재 중 이른 쪽까지 24시간을 넘는다
+- **THEN** 다른 노드에 30초까지 기다리고, 정확히 24시간이거나 짧으면 5초까지 기다린다
 
 ### Requirement: 시간 범위는 양 끝을 포함하고 기본은 24시간이다
 
@@ -444,6 +442,11 @@ API는 폴더로 거르는 요청에서 기능 `folder-workspaces`를 알리지 
 - **WHEN** 읽는다
 - **THEN** 그 항목은 한 번만 온다
 
+#### Scenario: 회전 파일 번호가 연속하지 않음
+
+- **WHEN** `audit.log.1`은 없고 `audit.log.2`에 범위 안의 항목이 있다
+- **THEN** 중간의 빈 번호를 건너뛰고 2번 파일의 항목도 읽는다
+
 ### Requirement: CLI는 준 거르기만 보내고 기간은 지금에서 뺀다
 
 CLI `audit`은 준 거르기만 질의로 보내고, `--since`가 `90s`·`30m`·`1h`·`7d` 같은 기간이면 지금에서 뺀 유닉스 밀리초로 바꿔 보내며, 그런 기간을 `--until`과 함께
@@ -503,9 +506,9 @@ CLI `audit`은 항목을 `TIME`, `NODE`, `USER`, `IP`, `ACTION`, `TARGET`, `STAT
 - **WHEN** `-o json`을 준다
 - **THEN** 서버의 답을 그대로 내고 표준 오류에는 아무것도 적지 않는다
 
-### Requirement: 웹 감사 화면은 관리자가 아니면 읽지 않는다
+### Requirement: 웹 감사 화면은 감사 읽기 권한을 확인한다
 
-웹 `/audit`은 루트의 `cluster.admin`이 없는 사용자가 주소로 열면 `GET /audit`를 부르지 않고 관리자만 읽을 수 있다는 안내만 보여야 한다(SHALL).
+웹 `/audit`은 루트에서 `audit.read`와 `cluster.admin` 모두 없는 사용자가 주소로 열면 `GET /audit`를 부르지 않고 권한이 필요하다는 안내만 보여야 한다(SHALL).
 
 #### Scenario: 운영자
 
@@ -513,6 +516,11 @@ CLI `audit`은 항목을 `TIME`, `NODE`, `USER`, `IP`, `ACTION`, `TARGET`, `STAT
 - **WHEN** `/audit`을 연다
 - **THEN** 안내만 보이고 감사 로그를 요청하지 않는다
 - **AND** 메뉴와 활동 화면의 탭에도 감사 로그가 없다
+
+#### Scenario: 감사자
+
+- **WHEN** 전역 `auditor`로 `/audit`을 연다
+- **THEN** `GET /audit`을 요청해 결과를 표시한다
 
 ### Requirement: 웹의 거르기는 고르는 대로 서버에 묻는다
 
@@ -637,26 +645,25 @@ CLI `audit`은 항목을 `TIME`, `NODE`, `USER`, `IP`, `ACTION`, `TARGET`, `STAT
 |---|---|---|---|
 | 노드는 자기 디스크의 비공개 파일에 한 줄씩 적는다 | `crates/orbivisor-api/src/audit.rs::AuditLog::start` `crates/orbivisor-api/src/audit.rs::Writer::reopen` `crates/orbivisor-api/src/audit.rs::Inner::send` `crates/orbivisord/src/config.rs::AuditSection::audit_config` | `crates/orbivisor-api/src/audit.rs::writes_and_reads_back_with_private_permissions` `crates/orbivisor-api/src/audit.rs::opening_tightens_permissions_and_refuses_a_link` `crates/orbivisord/tests/audit.rs::audit_reads_the_records_of_every_node` | 시험 |
 | 감사 로그를 열지 못하면 노드가 시작하지 않는다 | `crates/orbivisord/src/member.rs::start` `crates/orbivisor-api/src/audit.rs::Writer::open` `crates/orbivisor-api/src/audit.rs::Writer::reopen` `crates/orbivisor-api/src/audit.rs::Writer::cut_torn_tail` | — | 코드 |
-| 파일은 크기로 밀고 개수로 지운다 | `crates/orbivisor-api/src/audit.rs::Writer::append` `crates/orbivisor-api/src/audit.rs::Writer::rotate` `crates/orbivisor-api/src/audit.rs::Writer::open` | `crates/orbivisor-api/src/audit.rs::rotates_by_size_and_removes_the_oldest` `crates/orbivisor-api/src/audit.rs::a_single_file_is_replaced_when_full` `crates/orbivisor-api/src/audit.rs::opening_removes_files_beyond_max_files` | 시험 |
+| 보존 기간을 정하지 않으면 파일 개수로 지운다 | `crates/orbivisor-api/src/audit.rs::Writer::append` `crates/orbivisor-api/src/audit.rs::Writer::rotate` `crates/orbivisor-api/src/audit.rs::Writer::open` `crates/orbivisor-api/src/audit.rs::Writer::rotate_out` `crates/orbivisor-api/src/audit.rs::Writer::trim_files` `crates/orbivisor-api/src/audit.rs::Writer::follow` | `crates/orbivisor-api/src/audit.rs::rotates_by_size_and_removes_the_oldest` `crates/orbivisor-api/src/audit.rs::a_single_file_is_replaced_when_full` `crates/orbivisor-api/src/audit.rs::files_beyond_max_files_go_once_the_policy_is_known` `crates/orbivisor-api/src/audit.rs::opening_removes_nothing_before_the_policy_is_known` | 시험 |
 | 보관 설정은 노드마다 정하고 틀린 값이면 켜지 않는다 | `crates/orbivisord/src/config.rs::AuditSection` `crates/orbivisord/src/config.rs::validate` | `crates/orbivisord/src/config.rs::audit_section_defaults_and_rejects_zero` | 시험 |
 | 끈 노드는 아무것도 남기지 않는다 | `crates/orbivisor-api/src/audit.rs::AuditLog::disabled` `crates/orbivisor-api/src/audit.rs::AuditLog::record_at` `crates/orbivisord/src/config.rs::AuditSection::audit_config` | `crates/orbivisord/tests/audit.rs::audit_reads_the_records_of_every_node` `crates/orbivisor-api/src/audit.rs::disabled_writes_nothing_and_reads_empty` | 시험 |
 | 적은 줄은 1초마다 묶어 디스크에 내린다 | `crates/orbivisor-api/src/audit.rs::run` `crates/orbivisor-api/src/audit.rs::Writer::sync` `crates/orbivisor-api/src/audit.rs::Writer::rotate` `crates/orbivisor-api/src/audit.rs::SYNC_INTERVAL` | — | 코드 |
 | 멈출 때 남은 항목을 쓰고 닫는다 | `crates/orbivisor-api/src/audit.rs::AuditLog::shutdown_within` `crates/orbivisor-api/src/audit.rs::run` `crates/orbivisor-api/src/audit.rs::SHUTDOWN_TIMEOUT` `crates/orbivisord/src/member.rs::Services::shutdown` `crates/orbivisord/src/member.rs::DRAIN_TIMEOUT` | `crates/orbivisor-api/src/audit.rs::writes_and_reads_back_with_private_permissions` `crates/orbivisor-api/src/audit.rs::shutdown_gives_up_when_the_writer_is_stuck` | 시험 |
-| 같은 줄을 데몬 로그로도 내보낸다 | `crates/orbivisor-api/src/audit.rs::Writer::write` `crates/orbivisord/src/main.rs::main` | — | 코드 (실기 미확인) |
-| 파일에 쓰지 못해도 요청은 그대로 처리한다 | `crates/orbivisor-api/src/audit.rs::Writer::write` `crates/orbivisor-api/src/audit.rs::Writer::append` `crates/orbivisor-api/src/audit.rs::Writer::cut_torn_tail` | — | 코드 |
-| 감사 로그는 루트의 `cluster.admin`만 읽는다 | `crates/orbivisor-api/src/audit.rs::list_audit` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz_routes.rs::layer` `crates/orbivisor-api/src/authz/mod.rs::index` | `crates/orbivisor-api/tests/audit.rs::only_admins_read_the_audit_log` `crates/orbivisor-api/tests/previews.rs::audit_filters_by_folder` `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` | 시험 |
+| 같은 줄을 데몬 로그로도 내보낸다 | `crates/orbivisor-api/src/audit.rs::Writer::write_sealed` `crates/orbivisor-api/src/audit.rs::Writer::recover` `crates/orbivisord/src/main.rs::main` | — | 코드 (실기 미확인) |
+| 감사 로그는 루트에서 감사 읽기 권한을 확인한다 | `crates/orbivisor-api/src/audit.rs::list_audit` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz_routes.rs::layer` `crates/orbivisor-api/src/authz/mod.rs::index` `crates/orbivisor-api/src/authz/mod.rs::holds` | `crates/orbivisor-api/tests/audit.rs::only_admins_read_the_audit_log` `crates/orbivisor-api/tests/previews.rs::audit_filters_by_folder` `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` `crates/orbivisor-api/tests/permissions.rs::auditor_reads_audit_but_not_accounts_or_grants_and_changes_nothing` `crates/orbivisor-api/tests/permissions.rs::audit_read_works_by_root_grant_only` `crates/orbivisor-api/tests/permissions.rs::a_custom_cluster_admin_role_still_reads_the_audit_log` | 시험 |
 | 어느 노드에 물어도 모든 노드의 기록을 새 것부터 합쳐 준다 | `crates/orbivisor-api/src/audit.rs::list_audit` `crates/orbivisor-api/src/audit.rs::read_node` `crates/orbivisor-api/src/fan_out.rs::gather` `crates/orbivisor-peer/src/client.rs::read_audit` `crates/orbivisor-peer/src/server.rs::read_audit` | `crates/orbivisor-api/tests/two_nodes.rs::audit_entries_of_both_nodes_are_merged` `crates/orbivisord/tests/audit.rs::audit_reads_the_records_of_every_node` | 시험 |
-| 읽지 못한 노드와 끈 노드를 나눠 알린다 | `crates/orbivisor-api/src/audit.rs::list_audit` `crates/orbivisor-api/src/audit.rs::read_node` `crates/orbivisor-api/src/audit.rs::PEER_READ_TIMEOUT` `crates/orbivisor-peer/src/client.rs::read_audit` `crates/orbivisor-peer/src/server.rs::read_audit` | `crates/orbivisor-api/tests/two_nodes.rs::audit_entries_of_both_nodes_are_merged` `crates/orbivisor-api/tests/two_nodes.rs::a_node_with_the_audit_log_off_is_disabled_not_unreachable` `crates/orbivisor-api/tests/audit.rs::this_node_with_the_audit_log_off_is_listed_as_disabled` | 시험 |
+| 읽지 못한 노드와 끈 노드를 나눠 알린다 | `crates/orbivisor-api/src/audit.rs::list_audit` `crates/orbivisor-api/src/audit.rs::read_node` `crates/orbivisor-api/src/audit.rs::PEER_READ_TIMEOUT` `crates/orbivisor-peer/src/client.rs::read_audit` `crates/orbivisor-peer/src/server.rs::read_audit` `crates/orbivisor-api/src/audit.rs::PEER_LONG_READ_TIMEOUT` | `crates/orbivisor-api/tests/two_nodes.rs::audit_entries_of_both_nodes_are_merged` `crates/orbivisor-api/tests/two_nodes.rs::a_node_with_the_audit_log_off_is_disabled_not_unreachable` `crates/orbivisor-api/tests/audit.rs::this_node_with_the_audit_log_off_is_listed_as_disabled` | 시험 |
 | 시간 범위는 양 끝을 포함하고 기본은 24시간이다 | `crates/orbivisor-api/src/audit.rs::list_audit` `crates/orbivisor-api/src/audit.rs::parse_time` `crates/orbivisor-api/src/audit.rs::DEFAULT_RANGE_MS` `crates/orbivisor-types/src/audit.rs::AuditQuery::matches` | `crates/orbivisor-api/tests/audit.rs::the_range_takes_milliseconds_or_rfc3339` `crates/orbivisor-types/src/audit.rs::time_range_is_inclusive` | 시험 |
 | 사용자와 노드는 같은 이름으로, 동작은 일부로 거른다 | `crates/orbivisor-types/src/audit.rs::AuditQuery::matches` `crates/orbivisor-api/src/audit.rs::list_audit` | `crates/orbivisor-api/tests/audit.rs::filters_and_limit_narrow_the_entries` `crates/orbivisor-types/src/audit.rs::user_must_match_exactly` `crates/orbivisor-types/src/audit.rs::action_also_matches_a_substring_of_the_path` `crates/orbivisor-api/tests/two_nodes.rs::audit_entries_of_both_nodes_are_merged` | 시험 |
 | 개수를 넘으면 새 것만 주고 잘렸다고 알린다 | `crates/orbivisor-api/src/audit.rs::list_audit` `crates/orbivisor-api/src/audit.rs::read_dir` `crates/orbivisor-api/src/audit.rs::DEFAULT_LIMIT` `crates/orbivisor-types/src/audit.rs::AuditResponse` | `crates/orbivisor-api/tests/audit.rs::filters_and_limit_narrow_the_entries` `crates/orbivisor-api/src/audit.rs::filters_newest_first_up_to_limit_plus_one` | 시험 |
 | 받지 못하는 질의는 400이다 | `crates/orbivisor-api/src/audit.rs::AuditParams` `crates/orbivisor-api/src/audit.rs::parse_time` `crates/orbivisor-api/src/audit.rs::list_audit` `crates/orbivisor-types/src/audit.rs::AuditQuery::MAX_LIMIT` | `crates/orbivisor-api/tests/audit.rs::the_range_takes_milliseconds_or_rfc3339` | 시험 |
 | 폴더로 거르면 그 폴더에 관한 줄만 준다 | `crates/orbivisor-api/src/audit.rs::folder_filter` `crates/orbivisor-api/src/audit.rs::list_audit` `crates/orbivisor-types/src/audit.rs::touches_folders` | `crates/orbivisor-api/tests/previews.rs::audit_filters_by_folder` `crates/orbivisor-types/src/audit.rs::folders_match_by_id_not_by_name` `crates/orbivisor-types/src/audit.rs::old_lines_match_by_the_path_in_the_detail` `crates/orbivisor-api/src/audit.rs::folder_filter_is_applied_while_reading` | 시험 |
 | 폴더 거르기를 모르는 노드의 기록은 받은 노드가 거른다 | `crates/orbivisor-api/src/audit.rs::list_audit` `crates/orbivisor-api/src/audit.rs::refilter` `crates/orbivisor-types/src/node.rs::FOLDER_WORKSPACES` | — | 코드 |
-| 망가진 줄은 건너뛰고 같은 항목은 한 번만 준다 | `crates/orbivisor-api/src/audit.rs::read_dir` `crates/orbivisor-api/src/audit.rs::parse` | `crates/orbivisor-api/src/audit.rs::skips_broken_lines` `crates/orbivisor-api/src/audit.rs::an_entry_in_two_files_is_read_once` | 시험 |
+| 망가진 줄은 건너뛰고 같은 항목은 한 번만 준다 | `crates/orbivisor-api/src/audit.rs::read_dir` `crates/orbivisor-api/src/audit.rs::parse` `crates/orbivisor-api/src/audit.rs::ends` | `crates/orbivisor-api/src/audit.rs::skips_broken_lines` `crates/orbivisor-api/src/audit.rs::an_entry_in_two_files_is_read_once` `crates/orbivisor-api/src/audit.rs::a_gap_in_file_numbers_is_read_through` | 시험 |
 | CLI는 준 거르기만 보내고 기간은 지금에서 뺀다 | `crates/orbivisorctl/src/cli.rs::AuditArgs` `crates/orbivisorctl/src/cli.rs::audit` `crates/orbivisorctl/src/cli.rs::audit_since` `crates/orbivisorctl/src/cli.rs::audit_duration_ms` | `crates/orbivisorctl/src/cli.rs::audit_shows_a_table_and_warnings` `crates/orbivisorctl/src/cli.rs::audit_since_turns_durations_into_milliseconds` | 시험 |
 | CLI는 표와 함께 빠진 것을 알린다 | `crates/orbivisorctl/src/cli.rs::audit` `crates/orbivisorctl/src/cli.rs::audit_row` `crates/orbivisorctl/src/cli.rs::unix_ms_time` | `crates/orbivisorctl/src/cli.rs::audit_shows_a_table_and_warnings` | 시험 |
-| 웹 감사 화면은 관리자가 아니면 읽지 않는다 | `web/src/audit/AuditPage.tsx::AuditPage` `web/src/layout/nav.ts::pageVisible` | `web/src/audit/AuditPage.test.tsx` `web/src/layout/AppLayout.test.tsx` | 시험 |
+| 웹 감사 화면은 감사 읽기 권한을 확인한다 | `web/src/audit/AuditPage.tsx::AuditPage` `web/src/layout/nav.ts::pageVisible` `web/src/layout/nav.ts::readsAudit` | `web/src/audit/AuditPage.test.tsx` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 웹의 거르기는 고르는 대로 서버에 묻는다 | `web/src/audit/AuditPage.tsx::AuditPage` `web/src/lib/useDebounced.ts::useDebounced` `web/src/components/data-table/LogFilters.tsx::LogFilters` `web/src/components/data-table/state.ts::useTableState` | `web/src/audit/AuditPage.test.tsx` | 시험 |
 | 웹은 새로고침할 때 다시 읽고 빠진 것을 알린다 | `web/src/audit/AuditPage.tsx::AuditPage` `web/src/api/queryClient.ts` | `web/src/audit/AuditPage.test.tsx` | 시험 |
 | 웹은 동작을 사람 말로 보인다 | `web/src/audit/describe.ts::describeAudit` `web/src/audit/describe.ts::routeParams` `web/src/audit/describe.ts::auditTarget` `web/src/audit/AuditPage.tsx::EntrySummary` | `web/src/audit/describe.test.ts` `web/src/audit/AuditPage.test.tsx` | 시험 |
@@ -665,6 +672,7 @@ CLI `audit`은 항목을 `TIME`, `NODE`, `USER`, `IP`, `ACTION`, `TARGET`, `STAT
 ## 확인 메모
 
 - **계보**:
+  - 계획 151이 기간 보존과 개수 제한의 우선순위, 24시간을 넘는 원격 조회의 제한 시간, 감사자 권한을 더했다.
   - 설계 `docs/superpowers/specs/2026-11-06-enterprise-design.md` 2장과 계획 34(`docs/superpowers/plans/2026-11-06-plan34-audit-log.md`)가 노드 로컬 파일, 회전, 노드 사이
     읽기, `GET /audit`, CLI, 웹 화면을 만들었다. 설계 2.2·2.3은 설정 `max_file_size`와 위트니스에도 묻기를 적었지만, 같은 문서의 2.6이 구현한 대로(`max_file_mib`, 위트니스 제외,
     `disabled`) 고쳐 적었다.
@@ -681,13 +689,12 @@ CLI `audit`은 항목을 `TIME`, `NODE`, `USER`, `IP`, `ACTION`, `TARGET`, `STAT
   - 같은 절의 "읽기" — 질의는 `since&until&user&node&action&limit`이다 — `folder`와 `deep`도 받는다(`docs/guide/folders.md`에는 있다. `crates/orbivisor-api/src/audit.rs::AuditParams`).
   - `docs/guide/web-ui.md` "주소에 남는 거름" — 작업·감사 로그는 페이지로 나뉘어 검색·정렬이 없다 — 감사 로그에는 주소의 일부로 찾기가 있고 `?q=`로 주소에 남는다(`web/src/audit/AuditPage.tsx::AuditPage`).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - 파일은 크기로 밀고 개수로 지운다: "날짜로는 지우지 않는다".
   - 보관 설정은 노드마다 정하고 틀린 값이면 켜지 않는다: 오류 문구(시험은 실패만 본다).
   - 끈 노드는 아무것도 남기지 않는다: 데몬 로그에도 적지 않는 것, "쓰던 노드를 껐다".
   - 멈출 때 남은 항목을 쓰고 닫는다: API를 먼저 멈추는 차례, 5초와 경고 문구(시험은 200밀리초로 줄여 돌아오는 것만 본다), "답하던 요청".
-  - 감사 로그는 루트의 `cluster.admin`만 읽는다: "범위를 좁힌 토큰", "권한이 없는 사람의 틀린 질의"(차례는 경로표가 처리기보다 먼저 권한을 보는 것으로 확인했다).
+  - 감사 로그는 루트에서 감사 읽기 권한을 확인한다: "범위를 좁힌 토큰", "권한이 없는 사람의 틀린 질의"(차례는 경로표가 처리기보다 먼저 권한을 보는 것으로 확인했다).
   - 어느 노드에 물어도 모든 노드의 기록을 새 것부터 합쳐 준다: 위트니스가 감사 디렉터리를 만들지 않는 것, "클러스터에서 뺀 노드", "노드가 많다"(동시 수는 `crates/orbivisor-api/src/fan_out.rs`의 시험이 공통으로 본다), 시각이 같을 때의 차례.
-  - 읽지 못한 노드와 끈 노드를 나눠 알린다: 5초, 이름순, "요청을 받은 노드가 자기 파일을 읽지 못한다", "읽기 요청을 모르는 노드"(노드 사이 요청이 거절되는 것은 `crates/orbivisor-peer/tests/grpc.rs::audit_logs_are_read_from_a_member`가 본다).
+  - 읽지 못한 노드와 끈 노드를 나눠 알린다: 5초와 30초 경계, 이름순, "요청을 받은 노드가 자기 파일을 읽지 못한다", "읽기 요청을 모르는 노드"(노드 사이 요청이 거절되는 것은 `crates/orbivisor-peer/tests/grpc.rs::audit_logs_are_read_from_a_member`가 본다).
   - 시간 범위는 양 끝을 포함하고 기본은 24시간이다: "시작이 끝보다 늦다", 정확히 24시간인 것(시험은 옛 항목이 빠지는 것만 본다).
   - 개수를 넘으면 새 것만 주고 잘렸다고 알린다: 기본 200, "이어 읽기", "범위의 앞부분이 회전으로 지워졌다".
   - 받지 못하는 질의는 400이다: `folder`가 UUID가 아닌 것.
@@ -702,6 +709,7 @@ CLI `audit`은 항목을 `TIME`, `NODE`, `USER`, `IP`, `ACTION`, `TARGET`, `STAT
 - **CLI·웹에 없는 것**: CLI `audit`에는 `folder`·`deep`에 해당하는 옵션이 없고, 웹 `/audit`에는 노드·폴더로 거르기, 날짜 고르기, 개수 늘리기, 내보내기가 없다. 제품이 syslog로 직접 보내는
   기능도 없다(안내서의 rsyslog 예는 데몬 로그를 넘기는 설정이다).
 - **다루지 않는 것**:
+  - 기간 보존과 공간 부족, 쓰기 실패 중 재시도·차단 및 경보 — `audit-policy`
   - 어떤 요청과 일이 기록되는지, 항목의 칸과 `detail`, 긴 값 자르기, 인증 없는 요청의 상한(`audit.suppressed`), 대기열이 차서 버린 수(`audit.dropped`), 항목에 폴더 id를 남기는 것 — `audit-recording`
   - `seq`·`prev`·`hash`, 끊긴 마지막 줄을 열 때 잘라 내는 것, `audit.chain-started`, `GET /audit/verify`, CLI `audit verify`, 웹의 무결성 확인, 경보 `audit_chain_broken`, `max_files`를 줄인 뒤의
     사슬 확인 — `audit-chain`
@@ -711,14 +719,11 @@ CLI `audit`은 항목을 `TIME`, `NODE`, `USER`, `IP`, `ACTION`, `TARGET`, `STAT
   - 폴더의 경로와 하위 폴더 — `folders`. 노드 사이 연결의 인증(멤버가 아닌 노드의 감사 읽기는 거절된다) — 가진 capability가 없다(대장 `Q-28`)
   - 데이터 디렉터리의 자리 — `node-layout`. 기능 `folder-workspaces` — `folder-spaces`. 바뀐 설정의 앞뒤 값 — `config-history`
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
-  - 결함 의심(확신 높음): 웹 감사 화면이 전역 역할만 보고 막는다. 지금 동작 — 전역 역할이 `admin`이 아니지만 루트 grant로 `cluster.admin`을 받은 사용자는 API에서 200을 받고 메뉴에도 감사 로그가
-    보이는데, 화면을 열면 관리자만 읽을 수 있다는 안내만 나온다. 의심하는 까닭 — 메뉴와 서버, 같은 묶음의 권한 화면은 `cluster.admin`을 본다. `/activity`의 감사 줄도 같은 판단을 쓴다(`web-shell`).
-    앵커 — `web/src/audit/AuditPage.tsx::AuditPage`, `web/src/layout/nav.ts::pageVisible`, `web/src/activity/ActivityPage.tsx::ActivityPage`.
   - 결함 의심(확신 높음): 감사 화면으로 가는 링크의 조건을 화면이 버린다. 지금 동작 — 원인 찾기의 시간줄은 `/audit?id=<항목 id>`로, 도우미의 근거는 `from`·`until`·`user`·`action`을 담은 `/audit`
     주소로 보내는데, 화면은 `status`·`user`·`range`·`q`만 읽는다. 그래서 `user`만 듣고 지난 24시간의 목록이 열려, 가리킨 줄이나 구간이 보이지 않을 수 있다. 의심하는 까닭 — 링크는 그 줄이나 구간을
     보이려고 만든 것이고, `docs/guide/web-ui.md`는 감사 화면이 id로 거르지 못한다며 변경 기록에는 링크를 두지 않는다. e2e 시험은 주소와 화면 제목만 본다. 앵커 — `web/src/audit/AuditPage.tsx::FILTER_KEYS`,
     `crates/orbivisor-api/src/diagnose.rs::audit_entries`, `crates/orbivisor-api/src/ai/evidence.rs::href`.
-  - 결함 의심(확신 중간): 노드의 시계가 뒤로 옮겨지면 범위 안의 기록이 알림 없이 빠질 수 있다. 지금 동작 — 읽기는 파일의 첫 줄이 `until`보다 늦으면 그 파일을 통째로 건너뛰고, 마지막 줄이 `since`보다 이르면
+  - 결함 의심(확신 중간): 노드의 시계가 뒤로 옮겨지면 범위 안의 기록이 알림 없이 빠질 수 있다. 지금 동작 — 읽기는 `began`과 마지막 줄의 시각이 둘 다 `until`보다 늦으면 그 파일을 통째로 건너뛰고, 마지막 줄이 `since`보다 이르면
     더 오래된 파일을 읽지 않는다. 앞선 시계로 첫 줄을 쓴 뒤 시계가 맞춰진 파일은 그 뒤의 맞는 줄까지 빠지고, `truncated`나 `unreachable`에도 나오지 않는다. 의심하는 까닭 — 같은 함수가
     `audit.chain-started`의 시각에는 이 문제를 따로 다룬다. 앵커 — `crates/orbivisor-api/src/audit.rs::read_dir`.
   - 의문: 웹에서는 최근 200개보다 오래된 기록에 닿지 못하는 때가 있다. 범위가 모두 지금에서 끝나고 `limit`을 보내지 않으며 다음 쪽이 없어, 사용자나 주소로 200개 안까지 좁혀지지 않으면 며칠 전의
@@ -728,8 +733,5 @@ CLI `audit`은 항목을 `TIME`, `NODE`, `USER`, `IP`, `ACTION`, `TARGET`, `STAT
   - 의문: 지금 파일이나 회전한 파일 하나가 UTF-8이 아니면 그 파일까지 읽어야 하는 조회에서 그 노드 전체가 `unreachable`이 된다. 줄 단위로 망가진 것은 건너뛰고 해시 사슬 확인은 같은 파일을 문제로 알리며 이어 간다. 단위 시험
     `stops_at_files_older_than_since_and_skips_newer_than_until`이 오류를 단언해 알고 둔 것일 수 있다. 회전한 파일 자리의 심볼릭 링크도 조회는 따라가고 확인은 따라가지 않는다.
     앵커 — `crates/orbivisor-api/src/audit.rs::read_dir`.
-  - 의문: 회전하는 짧은 동안에는 큰 번호부터 하나씩 옮기므로 가운데 번호의 파일이 없는 때가 있다(`max_files`가 3 이상일 때). 그때 읽으면 빈 번호에서 멈춰 더 오래된 항목이 빠지는데 `truncated`나
-    `unreachable`로 알리지 않는다. 지금 파일이 잠깐 없는 것만 따로 다룬다.
-    앵커 — `crates/orbivisor-api/src/audit.rs::read_dir`, `crates/orbivisor-api/src/audit.rs::Writer::rotate`.
   - 의문: 멈출 때 감사 로그를 닫은 뒤에야 멈추는 배경 작업(전원 관리, 존 확인, 롤링 업그레이드 등)이 그 사이에 남긴 항목은 파일에도 `audit.dropped`에도 남지 않고 경고 한 번뿐이다. 본딩 알림은 같은 까닭으로 먼저
     멈춘다고 주석이 적었다. 앵커 — `crates/orbivisord/src/member.rs::Services::shutdown`, `crates/orbivisor-api/src/audit.rs::Inner::send`.

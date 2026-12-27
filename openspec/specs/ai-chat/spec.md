@@ -1,6 +1,6 @@
 # ai-chat
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 automation · 계보 계획 84, 125 · 안내서 `docs/guide/assistant.md#묻기-웹cli`
+> 기준 main `79184548` (2026-12-27) · 도메인 automation · 계보 계획 84, 125 · 안내서 `docs/guide/assistant.md#묻기-웹cli`
 
 ## Purpose
 
@@ -385,7 +385,7 @@ API는 `DELETE /ai/conversations/{id}`를 받으면 도는 질문을 멈추고 �
 
 ### Requirement: 답의 근거 표시는 서버가 확인한다
 
-노드는 성공한 도구 결과마다 대화 안에서 이어지는 번호 `e1`, `e2`와 화면 링크를 붙이고, 답에서 그 대화에 없는 번호는 지우며, 근거도 제안도 없는 답에는 알림 `no_evidence`를 붙여야 한다(SHALL).
+노드는 성공한 도구 결과마다 대화 안에서 이어지는 번호 `e1`, `e2`와 화면 링크를 붙이고, 답에서 그 대화에 없는 번호는 지우며, 인사·감사만 담긴 질문에 도구 없이 답한 경우를 제외하고 근거도 제안도 없는 답에는 알림 `no_evidence`를 붙여야 한다(SHALL).
 
 #### Scenario: 없는 근거
 
@@ -393,16 +393,21 @@ API는 `DELETE /ai/conversations/{id}`를 받으면 도는 질문을 멈추고 �
 - **WHEN** 모델이 `[e1]`, `[e2]`, `[e9]`를 단 답을 낸다
 - **THEN** `[e9]`만 지워지고 알림 `citations_removed`가 있다
 
+#### Scenario: 인사
+
+- **WHEN** `안녕하세요! 감사합니다.`에 모델이 도구 없이 답한다
+- **THEN** `no_evidence`가 없다. 대소문자를 무시하고 영숫자 단어가 하나 이상이며 전부 인사·감사 목록에 있어야 한다
+
 #### Scenario: 근거 없는 답
 
-- **WHEN** 모델이 근거를 하나도 달지 않고 답한다
+- **WHEN** 일반 질문에 모델이 근거나 제안 없이 답한다
 - **THEN** 답은 그대로 보이고 알림 `no_evidence`가 있다
 
 #### Scenario: OpenAI 호환 모델
 
 - **GIVEN** 공급자가 `openai_compatible`이다
-- **WHEN** 모델이 도구를 하나도 부르지 않고 근거 없이 답한다
-- **THEN** 그 글을 버리고 도구로 확인하라고 한 번만 다시 묻는다
+- **WHEN** 도구가 제공됐고 호출 여유가 있으며 모델이 도구 호출·제안·유효한 인용 없이 처음으로 답을 마친다
+- **THEN** 그 글을 버리고 한 번만 다시 묻는다. 인사나 감사뿐이면 도구 없이 짧게 답해도 된다고 안내한다
 - **AND** 도구를 부르며 쓴 글은 답에 넣지 않는다
 
 ### Requirement: 도우미의 일은 질문 글 없이 감사에 남는다
@@ -563,7 +568,7 @@ CLI는 `ai` 아래의 `ai list`·`ai show`·`ai sent`·`ai rm`으로 대화의 �
 | 보낸 자료 보기는 공급자에 보낸 요청 몸을 보인다 | `crates/orbivisor-api/src/ai/api.rs::get_conversation_sent` `crates/orbivisor-api/src/ai/service.rs::record_sent` `crates/orbivisor-api/src/ai/store.rs::sent_bodies` `crates/orbivisor-api/src/ai/store.rs::MAX_SENT_BYTES` | `crates/orbivisor-api/tests/ai_chat.rs::a_question_runs_tools_and_answers_with_evidence` `crates/orbivisor-api/tests/ai_chat.rs::redaction_hides_values_from_the_provider_and_restores_them_for_the_user` | 시험 |
 | 대화는 주인이 지우거나 보존 일수가 지나면 없어진다 | `crates/orbivisor-api/src/ai/api.rs::delete_conversation` `crates/orbivisor-api/src/ai/service.rs::sweep` `crates/orbivisor-api/src/ai/store.rs::sweep` `crates/orbivisor-api/src/janitor.rs::AI_SWEEP_EVERY` | `crates/orbivisor-api/tests/ai_chat.rs::retention_and_the_conversation_size_limit` `crates/orbivisor-api/tests/ai_chat.rs::a_question_runs_tools_and_answers_with_evidence` `crates/orbivisor-api/src/ai/store.rs::the_sweep_removes_old_conversations_deleted_users_and_old_usage` | 시험 |
 | 자격이 끝나면 도구와 질문도 끝난다 | `crates/orbivisor-api/src/ai/tools/dispatch.rs::live_principal` `crates/orbivisor-api/src/ai/turn.rs::run_tools` | `crates/orbivisor-api/tests/ai_tools.rs::tools_stop_when_the_session_or_token_ends` `crates/orbivisor-api/tests/ai_chat.rs::a_turn_ends_when_its_session_or_user_is_gone` | 시험 |
-| 답의 근거 표시는 서버가 확인한다 | `crates/orbivisor-api/src/ai/turn.rs::Citations` `crates/orbivisor-api/src/ai/evidence.rs::EvidenceIds` `crates/orbivisor-api/src/ai/evidence.rs::href` `crates/orbivisor-api/src/ai/turn.rs::with_nudge` | `crates/orbivisor-api/tests/ai_chat.rs::a_question_runs_tools_and_answers_with_evidence` `crates/orbivisor-api/tests/ai_chat.rs::limits_finish_the_turn_with_tool_choice_none` `crates/orbivisor-api/tests/ai_openai.rs::a_local_model_that_skips_the_tools_is_asked_once_more` `crates/orbivisor-api/tests/ai_openai.rs::notes_before_tool_calls_are_not_the_answer` | 시험 |
+| 답의 근거 표시는 서버가 확인한다 | `crates/orbivisor-api/src/ai/turn.rs::Citations` `crates/orbivisor-api/src/ai/evidence.rs::EvidenceIds` `crates/orbivisor-api/src/ai/evidence.rs::href` `crates/orbivisor-api/src/ai/turn.rs::with_nudge` `crates/orbivisor-api/src/ai/turn.rs::run` `crates/orbivisor-api/src/ai/prompt.rs::is_greeting` | `crates/orbivisor-api/tests/ai_chat.rs::a_question_runs_tools_and_answers_with_evidence` `crates/orbivisor-api/tests/ai_chat.rs::limits_finish_the_turn_with_tool_choice_none` `crates/orbivisor-api/tests/ai_openai.rs::a_local_model_that_skips_the_tools_is_asked_once_more` `crates/orbivisor-api/tests/ai_openai.rs::notes_before_tool_calls_are_not_the_answer` `crates/orbivisor-api/src/ai/prompt.rs::only_a_message_made_of_greeting_words_is_a_greeting` | 시험 |
 | 도우미의 일은 질문 글 없이 감사에 남는다 | `crates/orbivisor-api/src/ai/service.rs::audit` `crates/orbivisor-api/src/ai/turn.rs::run_tools` `crates/orbivisor-api/src/ai/tools/dispatch.rs::AiCallTag` `crates/orbivisor-api/src/ai/api.rs::create_conversation` `crates/orbivisor-api/src/ai/api.rs::post_message` | `crates/orbivisor-api/tests/ai_chat.rs::a_question_runs_tools_and_answers_with_evidence` `crates/orbivisor-api/tests/ai_chat.rs::refusals_errors_and_cut_answers_truncate_the_api_history` `crates/orbivisor-api/tests/ai_tools.rs::preview_posts_are_audited_with_the_conversation` | 시험 |
 | CLI의 ask는 답을 끝까지 받고 얻지 못하면 실패한다 | `crates/orbivisorctl/src/ask.rs::ask_within` `crates/orbivisorctl/src/ask.rs::follow` `crates/orbivisorctl/src/ask.rs::cancel_turn` `crates/orbivisorctl/src/ask.rs::TURN_DEADLINE` `crates/orbivisorctl/src/ask.rs::outcome` `crates/orbivisorctl/src/ask.rs::RECONNECTS` `crates/orbivisorctl/src/ask.rs::evidence_label` | `crates/orbivisorctl/src/ask.rs::a_typical_turn_prints_the_answer_and_its_evidence` `crates/orbivisorctl/src/ask.rs::continuing_asks_the_conversation_and_skips_older_turns` `crates/orbivisorctl/src/ask.rs::a_refusal_fails_with_its_reason` `crates/orbivisorctl/src/ask.rs::ctrl_c_cancels_the_turn` `crates/orbivisorctl/src/ask.rs::a_turn_past_the_deadline_is_cancelled_and_fails` `crates/orbivisorctl/src/ask.rs::a_dropped_stream_is_resumed_and_a_reset_discards_text` `crates/orbivisorctl/src/ask.rs::json_output_is_one_document` `crates/orbivisorctl/src/ask.rs::a_cut_off_or_incomplete_answer_is_shown_and_fails` `crates/orbivisorctl/src/ask.rs::evidence_labels_are_drawn_from_their_code` | 시험 |
 | CLI의 ai는 대화를 보이고 지운다 | `crates/orbivisorctl/src/ask.rs::ai` `crates/orbivisorctl/src/ask.rs::print_conversation` `crates/orbivisorctl/src/ask.rs::clean_line` `crates/orbivisorctl/src/ask.rs::print_json` | `crates/orbivisorctl/src/ask.rs::conversations_proposals_and_usage` `crates/orbivisorctl/src/ask.rs::escape_sequences_from_the_model_never_reach_the_terminal` `crates/orbivisorctl/src/ask.rs::control_and_escape_sequences_are_stripped` `crates/orbivisorctl/src/ask.rs::every_server_error_text_is_cleaned` | 시험 |

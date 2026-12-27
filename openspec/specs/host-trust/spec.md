@@ -1,12 +1,14 @@
 # host-trust
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 105 · 안내서 `docs/guide/security.md#호스트-신뢰tpm-원격-증명`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 105, 168, 170 · 안내서 `docs/guide/security.md#호스트-신뢰tpm-원격-증명`
 
 ## Purpose
 
 호스트 신뢰는 노드가 무엇으로 부팅했는지를 클러스터가 확인하는 기능이다. 리더가 노드마다 난수(challenge)를 내면 노드는 TPM이 서명한 답(quote)을
 돌려주고, 리더는 그 답을 관리자가 승인한 TPM 키와 PCR 값에 견주어 노드마다 신뢰 판정을 정한다. 보안을 맡은 관리자가 판정을 보고 노드를 승인하거나
 승인을 거두며, 강제 모드에서는 스케줄러가 신뢰되지 않은 노드를 VM을 켤 노드에서 뺀다. 이 거르기를 지나지 않는 켜기는 확인 메모에 적었다.
+
+노드 승인에는 TPM 키 증명이 필요하다. 실행 파일 감시는 별도로 켜며 부팅 신뢰 판정이나 VM 배치를 직접 바꾸지 않는다.
 
 ## Requirements
 
@@ -49,6 +51,23 @@ API는 위트니스가 아닌 노드 가운데 기능 `host-trust`를 알리지 
 - **WHEN** 모드를 `audit`로 바꾼다
 - **THEN** 이 규칙으로는 막지 않는다
 
+#### Scenario: 제조사 정책을 저장한다
+
+- **WHEN** `tpm_ca_pem`에 64 KiB 초과, CA 64개 초과, 개인 키나 CA가 아닌 인증서를 넣거나 CA 없이 `require_tpm_cert`를 참으로 한다
+- **THEN** 400으로 거절한다
+- **AND** CA를 생략하면 유지하고 빈 문자열로 지운다. 저장 뒤 남는 CA 또는 필수 정책이 있으면 `tpm-identity` 지원을 다시 확인한다
+
+#### Scenario: 감시를 켜고 끈다
+
+- **WHEN** `exec_watch_keys`에 소문자 16진수 40자리인 RPM 키 지문을 서로 다르게 1~16개 보낸다
+- **THEN** 지원하는 클러스터에서는 모드가 `off`여도 감시를 켠다. 중복·형식 오류·개수 초과는 400이다
+- **AND** 생략하면 유지하고 빈 배열로 감시를 끈다
+
+#### Scenario: 추가 기능이 없는 위트니스
+
+- **WHEN** 제조사 CA 정책 또는 비어 있지 않은 실행 감시 키 목록을 저장하려는데 위트니스가 각각 `tpm-identity` 또는 `exec-watch`를 알리지 않는다
+- **THEN** 409 `feature_unavailable`이다
+
 ### Requirement: 신뢰되지 않은 노드에 VM이 돌면 강제로 바꾸지 않는다
 
 API는 `mode`가 `enforce`이고 `force`가 참이 아닌 요청을 받았을 때 판정이 `trusted`가 아닌 노드(위트니스 빼고)에 `running`, `starting`, `migrating`인 VM이
@@ -65,7 +84,7 @@ API는 `mode`가 `enforce`이고 `force`가 참이 아닌 요청을 받았을 �
 - **GIVEN** 같은 상태다
 - **WHEN** `{"host_trust": {"mode": "enforce", "force": true}}`를 보낸다
 - **THEN** 200이고 `web`은 그대로 돈다
-- **AND** 감사 설명은 `settings host-trust mode=enforce pcrs=[…] (force)` 꼴이다
+- **AND** 감사 설명은 `settings host-trust mode=enforce pcrs=[…] tpm_cas=0 require_tpm_cert=false exec_watch_keys=[] (force)` 꼴이다
 
 #### Scenario: 강제 중에 PCR만 바꾼다
 
@@ -77,12 +96,11 @@ API는 `mode`가 `enforce`이고 `force`가 참이 아닌 요청을 받았을 �
 
 - **GIVEN** 같은 상태다
 - **WHEN** `host_trust.mode`가 `enforce`인 설정 문서를 적용한다
-- **THEN** 적용은 모드와 PCR 전체만 보내고 `force`를 싣지 않으므로 같은 400으로 거절된다
+- **THEN** 적용은 모드와 PCR 전체, `tpm_ca_pem`, `require_tpm_cert`, `exec_watch_keys`를 모두 보내고 `force`를 싣지 않으므로 같은 400으로 거절된다
 
-### Requirement: 리더는 노드마다 10분에 한 번 challenge를 낸다
+### Requirement: 리더는 10분마다 challenge를 내고 바뀐 신뢰 상태만 쓴다
 
-리더는 모드가 `off`가 아니고 위트니스가 아닌 모든 노드가 `host-trust`를 알리는 동안 15초마다 노드를 돌아보며, 마지막 challenge가 없거나 10분이 지난
-노드에 32바이트 난수로 새 challenge를 써야 한다(SHALL).
+리더는 모드가 `off`가 아니고 일반 노드 모두가 `host-trust`를 알리면 15초마다 일반 노드를 살펴 처음과 그 뒤 10분마다 32바이트 난수로 challenge를 내고, challenge·키 증명·판정 상태가 달라질 때만 `node-trust`에 변경 이력 없이 써야 한다(SHALL).
 
 #### Scenario: 처음 켠다
 
@@ -105,11 +123,6 @@ API는 `mode`가 `enforce`이고 `force`가 참이 아닌 요청을 받았을 �
 
 - **WHEN** 클러스터에 위트니스가 있다
 - **THEN** 위트니스에는 challenge를 내지 않는다
-
-### Requirement: 신뢰 기록은 바뀔 때만 쓰고 변경 이력에 남기지 않는다
-
-리더는 판정, 까닭, 바뀐 PCR, 검증한 quote의 시각 가운데 하나가 바뀌거나 새 challenge를 낼 때만 `node-trust` 기록을 써야 하고, 그 기록은 변경
-이력에 남지 않아야 한다(SHALL).
 
 #### Scenario: 달라진 것이 없다
 
@@ -159,10 +172,10 @@ API는 `mode`가 `enforce`이고 `force`가 참이 아닌 요청을 받았을 �
 - **WHEN** 노드가 다시 키를 찾는다
 - **THEN** 키를 만들지 않고 같은 공개 키를 읽는다
 
-### Requirement: 노드는 challenge마다 한 번 quote로 답한다
+### Requirement: 노드는 새 challenge나 새 키 증명 요청에 답한다
 
 노드는 모드가 `off`가 아니고 자기 신뢰 기록에 아직 답하지 않은 challenge가 있으면 그 `nonce`와 설정의 PCR 선택으로 quote를 만들어 노드 상태
-`attestation`에 써야 하고, 같은 `nonce`에는 다시 답하지 않아야 한다(SHALL).
+`attestation`에 써야 하고, 같은 `nonce`에는 새 `credential`을 받았을 때만 다시 답해야 한다(SHALL).
 
 #### Scenario: 새 challenge
 
@@ -172,13 +185,13 @@ API는 `mode`가 `enforce`이고 `force`가 참이 아닌 요청을 받았을 �
 
 #### Scenario: 다시 시작했다
 
-- **GIVEN** 노드 상태의 `attestation`이 지금 `nonce`에 답한 것이다
+- **GIVEN** 노드가 지금 `nonce`에 대한 답을 `attestation`에 이미 기록했고 새 `credential`이 없다
 - **WHEN** `orbivisord`가 다시 시작한다
 - **THEN** 새로 답하지 않고 다음 challenge를 기다린다
 
 #### Scenario: quote를 만들지 못했다
 
-- **WHEN** 키를 만들거나 quote하는 명령이 실패하거나(명령마다 20초까지), 키 읽기부터 모두 합쳐 30초 안에 끝나지 않는다
+- **WHEN** 키를 만들거나 quote하는 명령이 실패하거나(명령마다 20초까지), 키 읽기부터 모두 합쳐 60초 안에 끝나지 않는다
 - **THEN** `attest_ready`가 거짓이 되고 약 60초(5초 회차 12번) 뒤에 다시 한다
 
 #### Scenario: 꺼져 있다
@@ -187,10 +200,15 @@ API는 `mode`가 `enforce`이고 `force`가 참이 아닌 요청을 받았을 �
 - **WHEN** 노드가 회차를 돈다
 - **THEN** quote를 만들지 않는다
 
-### Requirement: quote를 만들 수 없는 노드는 unavailable이다
+#### Scenario: 같은 난수에 키 증명 요청이 붙었다
 
-리더는 노드가 TPM이 없다고, TPM의 판이 `2.0`이 아니라고, 또는 `attest_ready`가 거짓이라고 알리면 그 노드의 판정을 `unavailable`로 정하고 까닭을 적어야
-한다(SHALL).
+- **WHEN** 리더가 같은 challenge에 새 `credential`을 보낸다
+- **THEN** 노드는 TPM으로 이를 열고 `attestation.activation`에 답을 붙인다
+- **AND** 열지 못해도 quote 자체는 보낼 수 있다
+
+### Requirement: 리더는 quote를 만들 수 없는 노드와 답이 늦는 노드를 구분한다
+
+리더는 노드가 TPM 없음, TPM 판이 `2.0`이 아님 또는 `attest_ready` 거짓을 알리면 곧바로 `unavailable`로 정하고, 그 밖에 답이 없으면 challenge 뒤 2분과 직전 `trusted` 판정 뒤 15분의 유예가 모두 끝난 뒤 `unknown`으로 바꿔야 한다(SHALL).
 
 #### Scenario: 까닭마다
 
@@ -201,6 +219,23 @@ API는 `mode`가 `enforce`이고 `force`가 참이 아닌 요청을 받았을 �
 
 - **WHEN** 노드가 보안 사실을 알리지 않았거나, TPM은 있는데 판을 알리지 않았고 `attest_ready`가 거짓이 아니다
 - **THEN** `unavailable`이 아니라 최신 challenge의 답으로 판정한다
+
+#### Scenario: 아직 기다린다
+
+- **WHEN** challenge를 낸 지 1분이 지났고 답이 없다
+- **THEN** 앞 판정이 그대로다
+
+#### Scenario: 답이 오지 않는다
+
+- **GIVEN** 앞 판정이 `trusted`가 아니다
+- **WHEN** 2분이 지난다
+- **THEN** `unknown`이고 까닭은 `no quote for the latest challenge`다
+
+#### Scenario: 신뢰된 노드가 답하지 않는다
+
+- **GIVEN** 승인으로 `trusted`가 된 노드가 10분 뒤의 새 challenge에 답하지 않는다
+- **WHEN** 승인한 때부터 13분과 16분에 리더가 돌아본다
+- **THEN** 13분에는 `trusted` 그대로이고 16분에는 `unknown`이다
 
 ### Requirement: 맞지 않는 quote는 untrusted다
 
@@ -237,7 +272,7 @@ API는 `mode`가 `enforce`이고 `force`가 참이 아닌 요청을 받았을 �
 ### Requirement: 맞는 quote는 승인한 키와 PCR 값에 견준다
 
 리더는 quote가 맞으면 승인이 없을 때 `unapproved`, 승인한 AK와 다르거나 정책의 PCR 가운데 승인한 값과 다르거나 승인에 없는 것이 있을 때 `untrusted`,
-모두 같을 때 `trusted`로 판정해야 한다(SHALL).
+모두 같아도 승인한 키의 증명이 없는 채로 24시간이 지났으면 `untrusted`, 그 외에는 `trusted`로 판정해야 한다(SHALL).
 
 #### Scenario: 승인 전
 
@@ -256,27 +291,11 @@ API는 `mode`가 `enforce`이고 `force`가 참이 아닌 요청을 받았을 �
 - **WHEN** 다른 AK로 서명하고 PCR 값은 승인한 것과 같은 quote로 답한다
 - **THEN** `untrusted`이고 까닭은 `TPM key changed`다
 
-### Requirement: 답이 없는 노드는 기다린 뒤 unknown이다
+#### Scenario: 키 증명 도입 전에 승인한 노드
 
-리더는 challenge를 낸 지 2분이 지나도록 노드가 답하지 않으면 판정을 `unknown`으로 바꾸되, 앞 판정이 `trusted`면 마지막으로 판정한 때부터 15분이 될
-때까지 그대로 두어야 한다(SHALL).
-
-#### Scenario: 아직 기다린다
-
-- **WHEN** challenge를 낸 지 1분이 지났고 답이 없다
-- **THEN** 앞 판정이 그대로다
-
-#### Scenario: 답이 오지 않는다
-
-- **GIVEN** 앞 판정이 `trusted`가 아니다
-- **WHEN** 2분이 지난다
-- **THEN** `unknown`이고 까닭은 `no quote for the latest challenge`다
-
-#### Scenario: 신뢰된 노드가 답하지 않는다
-
-- **GIVEN** 승인으로 `trusted`가 된 노드가 10분 뒤의 새 challenge에 답하지 않는다
-- **WHEN** 승인한 때부터 13분과 16분에 리더가 돌아본다
-- **THEN** 13분에는 `trusted` 그대로이고 16분에는 `unknown`이다
+- **WHEN** 키를 증명하지 못한 시점 `unproven_since`에서 24시간 뒤에 승인한 키와 PCR에 맞는 quote가 온다
+- **THEN** `trusted`에서 `untrusted`로 바뀌고 키가 증명되지 않았다는 까닭을 보인다
+- **AND** 승인 당시 EK가 없으면 AK만 일치해도 키 증명을 인정한다
 
 ### Requirement: 노드의 신뢰 뷰는 판정과 PCR 비교 표를 준다
 
@@ -328,7 +347,7 @@ API는 `POST /nodes/{key}/trust/approve`와 `DELETE /nodes/{key}/trust/approve`�
 
 ### Requirement: 승인은 노드 이름과 최신 challenge에 맞는 quote를 요구한다
 
-API는 승인 요청의 `confirm`이 노드 이름과 다르면 400 `confirm_mismatch`로, 노드가 마지막 challenge에 답한 맞는 quote를 갖고 있지 않으면 409
+API는 승인 요청의 `confirm`이 노드 이름과 다르면 400 `confirm_mismatch`로, 마지막 challenge 발급 후 12분을 넘겼거나 올바른 답이 없으면 409
 `no_fresh_quote`로 거절해야 한다(SHALL).
 
 #### Scenario: 이름이 다르다
@@ -353,29 +372,28 @@ API는 승인 요청의 `confirm`이 노드 이름과 다르면 400 `confirm_mis
 - **WHEN** API가 승인이나 승인 취소를 저장한다
 - **THEN** 412 `revision_mismatch`이고 승인은 바뀌지 않는다
 
-### Requirement: 승인하면 그때의 키와 PCR 값이 기준이 되고 곧바로 판정한다
+#### Scenario: 마지막 challenge가 오래됐다
 
-API는 승인 요청을 받아들이면 노드가 마지막 challenge에 답한 AK와 PCR 값을 승인한 때와 사용자와 함께 저장하고, 곧바로 다시 판정한 신뢰 뷰를 200으로
-답해야 한다(SHALL).
+- **WHEN** 13분 전 발급한 challenge에 맞는 답으로 노드를 승인한다
+- **THEN** 난수와 서명이 맞아도 409 `no_fresh_quote`다
+
+### Requirement: 승인과 취소 직후 신뢰 판정을 갱신한다
+
+API는 승인 때 AK 공개 키·EK 지문·PCR 기준값 및 승인자·시각을 저장하고 취소 때 그 기준을 지우며, 곧바로 판정을 갱신해 승인에는 200과 신뢰 뷰로, 취소에는 204로 답해야 한다(SHALL).
 
 #### Scenario: 첫 승인
 
-- **GIVEN** `node1`이 `unapproved`다
+- **GIVEN** `node1`은 `unapproved`이고 키 증명과 제조사 확인을 마쳤다
 - **WHEN** 관리자 `admin`이 승인한다
 - **THEN** 200이고 `verdict`는 `trusted`, `approved.approved_by`는 `admin`이며 `approved.ak_fingerprint`는 `ak_fingerprint`와 같다
 - **AND** `pcrs`의 모든 줄에서 `changed`가 거짓이다
-- **AND** 감사 설명은 `node trust approve node1 ak=<지문> pcrs=[0,1,2,3,4,5,6,7]`이다
+- **AND** 감사 설명은 `node trust approve node1 ak=<지문> ek=<지문> tpm=verified pcrs=[0,1,2,3,4,5,6,7]`이다
 
 #### Scenario: 다시 승인
 
 - **GIVEN** 펌웨어를 바꿔 `untrusted`가 된 노드가 있다
 - **WHEN** 관리자가 다시 승인한다
 - **THEN** 새 값이 앞 기준을 대신하고 `trusted`가 된다
-
-### Requirement: 승인을 거두면 신뢰도 곧바로 거둔다
-
-API는 `DELETE /nodes/{key}/trust/approve`를 받으면 승인을 지우고 204로 답하며, 다음 challenge를 기다리지 않고 곧바로 다시 판정해 `trusted`를 남기지 않아야
-한다(SHALL).
 
 #### Scenario: 신뢰된 노드
 
@@ -513,10 +531,10 @@ API는 `DELETE /nodes/{key}/trust/approve`를 받으면 승인을 지우고 204�
 - **WHEN** 모드가 `off`다
 - **THEN** 남은 판정이 무엇이든 두 조건 모두 거짓이다
 
-### Requirement: 두 경보 조건은 모든 노드가 기능을 알 때만 쓴다
+### Requirement: 호스트 신뢰와 실행 파일 경보는 각각의 기능을 모든 노드가 알려야 쓴다
 
 API는 위트니스를 넣어 `host-trust`를 알리지 않은 노드가 하나라도 있으면 두 조건을 쓰는 경보 규칙을 409 `cluster_upgrading`으로 거절하고, 리더는 위트니스까지 모든
-노드가 알린 뒤에 기본 규칙 `default-node-untrusted`(critical)와 `default-node-trust-unapproved`(warning)를 깔아야 한다(SHALL).
+노드가 알린 뒤에 기본 규칙 `default-node-untrusted`(critical)와 `default-node-trust-unapproved`(warning)를 깔고, 실행 파일 경보 두 조건에는 같은 방식으로 `exec-watch` 지원을 요구해야 한다(SHALL).
 
 #### Scenario: 섞인 판
 
@@ -535,6 +553,17 @@ API는 위트니스를 넣어 `host-trust`를 알리지 않은 노드가 하나�
 - **GIVEN** 다른 기본 규칙은 이미 깔렸고 한 노드만 `host-trust`를 알리지 않았다
 - **WHEN** 그 노드가 `host-trust`를 알린다
 - **THEN** 두 기본 규칙이 더 깔린다
+
+#### Scenario: 미승인 실행 파일 또는 감시 중단
+
+- **WHEN** 감시 키가 있고 미확인 파일이 있거나 노드가 `blocked`·`error`·`off`를 알린다
+- **THEN** `node_unknown_executable`의 기본 규칙은 300초 지속 뒤 warning으로 알린다
+- **AND** 미확인 파일 없이 `unsupported`인 것만으로는 울리지 않는다
+
+#### Scenario: 실행 기록 검사 실패
+
+- **WHEN** 리더의 실행 기록 검사가 `mismatch` 또는 `unanswered`다
+- **THEN** `node_exec_log_tampered`의 기본 규칙은 대기 없이 critical로 알린다
 
 ### Requirement: CLI는 신뢰 판정을 표와 목록 열로 보인다
 
@@ -571,6 +600,11 @@ CLI는 `node trust approve`에 `--yes`가 없으면 터미널에서 노드 이�
 - **WHEN** `orbivisorctl node trust revoke svc02`를 실행한다
 - **THEN** 묻지 않고 거둔 뒤 `node svc02: trust approval revoked`를 찍는다
 
+#### Scenario: 제조사 미확인 TPM을 수락한다
+
+- **WHEN** `node trust approve`에 `--yes`만 준다
+- **THEN** 이름 확인만 건너뛴다. 제조사 미확인 TPM을 받아들이려면 `--accept-unverified-tpm`도 줘야 한다
+
 ### Requirement: CLI로 모드와 PCR을 바꾼다
 
 CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PATCH /settings`의 `host_trust`에 담아 보내야 한다(SHALL).
@@ -584,6 +618,12 @@ CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PA
 
 - **WHEN** `--mode enforce --pcrs 0,7,8 --force`를 준다
 - **THEN** 본문은 `{"host_trust": {"mode": "enforce", "pcrs": [0, 7, 8], "force": true}}`다
+
+#### Scenario: 제조사와 실행 감시 설정
+
+- **WHEN** `--tpm-ca`와 `--require-tpm-cert true`, `--exec-watch-keys`를 함께 준다
+- **THEN** CA 파일 내용과 필수 여부, 키 목록을 보낸다
+- **AND** `--clear-tpm-ca`와 `--no-exec-watch`는 각각 빈 문자열과 빈 배열을 보낸다
 
 ### Requirement: 웹은 관리자에게만 승인 단추를 보이고 노드 이름을 다시 받는다
 
@@ -607,6 +647,11 @@ CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PA
 - **WHEN** 모드가 `off`다
 - **THEN** 카드는 판정, 승인 정보, 승인 단추 대신 꺼져 있다는 글을 보이고, 설정으로 가는 링크는 `cluster.admin`이 있는 사용자에게만 보인다
 - **AND** "PCR 비교" 단추는 그대로 보인다
+
+#### Scenario: 제조사를 확인하지 못했다
+
+- **WHEN** 키가 증명됐으나 제조사를 확인하지 못한 노드의 이름을 친다
+- **THEN** 미확인 TPM을 받아들인다는 항목을 추가로 선택해야 승인을 보낼 수 있다
 
 ### Requirement: 웹 신뢰 카드는 모드와 상관없이 노드의 무결성 사실을 보인다
 
@@ -651,6 +696,11 @@ CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PA
 - **WHEN** 강제로 바꿔 저장한다
 - **THEN** 대화상자에 `node-b: unapproved`가 나오고, 확인하면 같은 본문에 `force: true`를 더해 보낸다
 
+#### Scenario: 꺼진 모드에서 감시를 켠다
+
+- **WHEN** 모드가 `off`인 채로 RPM 키를 골라 저장한다
+- **THEN** 모드를 바꾸지 않고 `exec_watch_keys`에 선택한 지문을 보낸다
+
 ### Requirement: 웹 노드 목록은 호스트 신뢰가 켜져 있을 때만 판정 열을 보인다
 
 웹 화면은 위트니스가 아닌 모든 노드가 `host-trust`를 알리고 모드가 `off`가 아닐 때만 노드 목록에 노드마다의 판정 칩 열을 보여야 한다(SHALL).
@@ -666,32 +716,125 @@ CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PA
 - **WHEN** 모드가 `off`다
 - **THEN** 그 열이 없다
 
+### Requirement: 승인하려면 키를 증명하고 제조사를 확인하거나 미확인을 명시적으로 수락한다
+
+API는 모든 노드가 `tpm-identity`를 지원하고 다른 승인에 쓰이지 않은 EK에 대해 AK가 같은 TPM에 있음을 확인한 뒤, 제조사 검증 또는 정책상 허용된 명시적 수락을 거쳐야 승인해야 한다(SHALL).
+
+#### Scenario: 같은 TPM의 키를 증명한다
+
+- **WHEN** 노드가 quote의 AK와 일치하는 제한된 P-256 서명 키와 P-256 EK를 보내고 리더의 `credential`을 열어 답한다
+- **THEN** 리더가 그 쌍을 `proven`으로 기록하고 신뢰 뷰에 `key_proven` 참과 `ek_fingerprint`를 보인다
+
+#### Scenario: 증명이 없거나 다른 승인과 겹친다
+
+- **WHEN** 키를 증명하지 않은 노드에 `accept_unverified_tpm: true`를 주거나 다른 승인 노드의 EK를 쓴다
+- **THEN** 앞은 409 `key_not_proven`, 뒤는 409 `tpm_in_use`다
+- **AND** 위트니스를 포함해 기능을 모르는 노드가 있으면 키 검사 전에 409 `feature_unavailable`이다
+
+#### Scenario: 제조사를 확인한다
+
+- **WHEN** 현재 유효한 EK 인증서가 증명한 EK에 맞고 설정한 CA로 이어진다
+- **THEN** `tpm_verified`가 참이고 추가 수락 없이 승인할 수 있다
+
+#### Scenario: 인증서를 확인하지 못한다
+
+- **WHEN** 신뢰 뷰에 `tpm_unverified_reason`이 있는 증명된 키를 승인한다
+- **THEN** 기본은 409 `tpm_unverified`이고 `accept_unverified_tpm: true`면 200으로 승인해 감사 설명에 `tpm=unverified(accepted)`를 남긴다
+- **AND** `require_tpm_cert`가 참이면 명시적으로 수락해도 409 `tpm_cert_required`다
+
+### Requirement: 노드는 신뢰한 RPM과 승인한 해시 밖의 실행 파일을 보고한다
+
+노드는 실행 감시가 켜지면 IMA 기록과 실행 중인 파일의 SHA-256을 신뢰한 RPM의 파일 및 승인 목록에 견주고, 미확인 파일의 실행을 막지 않고 보고해야 한다(SHALL).
+
+#### Scenario: 감시를 켤 수 없다
+
+- **WHEN** 키 설정이 없거나, RPM·IMA를 지원하지 않거나, 별도 IMA 정책이 있거나, 설정한 키를 하나도 신뢰할 수 없다
+- **THEN** 각각 `off`, `unsupported`, `blocked`, `error`를 보고한다. 기존 정책은 덮어쓰지 않는다
+
+#### Scenario: 목록이 길다
+
+- **WHEN** 미확인 파일이 101개다
+- **THEN** 최초 관측 시각과 경로 순으로 100개까지 담고 `unknown_total`에는 101을 쓴다
+
+#### Scenario: 패키지가 바뀐다
+
+- **WHEN** 업데이트 전에 실행된 패키지의 파일이 기록에 남았다
+- **THEN** 저장한 서명 헤더로 예전 파일도 확인하고 재시작 때 근거를 다시 검증한다
+
+### Requirement: 루트 관리자는 노드별 실행 파일을 해시로 승인하고 거둔다
+
+API는 루트의 `cluster.admin`에게만 `POST /nodes/{key}/trust/files`와 `DELETE /nodes/{key}/trust/files/{sha256}`을 허용하며 TPM 승인과 별도로 노드마다 고유한 SHA-256을 4096개까지 저장해야 한다(SHALL).
+
+#### Scenario: 승인과 중복
+
+- **WHEN** 관리자가 `files`에 16진수 64자리인 `sha256`과 표시할 경로를 보내고 같은 해시를 다시 보낸다
+- **THEN** 200으로 소문자 해시와 기존 승인자·시각을 돌려준다. 같은 경로에서 내용이 바뀌면 새 승인이 필요하다
+
+#### Scenario: 한도를 넘는다
+
+- **WHEN** 요청 목록이 1~4096개 밖이거나 유효하지 않은 해시를 보낸다
+- **THEN** 400이다. 중복을 제외한 저장 건수가 4096을 넘으면 400 `too_many_files`다
+- **AND** `all_nodes`가 참이면 현재 위트니스 이외의 모든 노드에서 한도를 먼저 확인한 뒤 쓴다
+
+#### Scenario: 권한과 취소
+
+- **WHEN** 운영자가 승인·취소를 요청하고 이어서 관리자가 같은 해시를 두 번 거둔다
+- **THEN** 운영자는 403이고 관리자는 대소문자와 관계없이 두 번 다 204를 받는다. TPM 승인은 남는다
+
+#### Scenario: 명령과 화면
+
+- **WHEN** `node trust files`에서 미확인 파일을 보고 `node trust approve-files`를 실행한다
+- **THEN** `--sha256`을 반복하거나 `--all-unknown`으로 표시된 파일을 선택하고 `--all-nodes`로 대상을 넓힐 수 있다. `node trust revoke-file`은 해시 하나를 거둔다
+- **AND** 웹의 조회 전용 사용자는 승인할 수 없고 관리자는 파일과 모든 노드 적용 여부를 선택할 수 있다
+
+### Requirement: 리더는 승인한 TPM으로 실행 기록을 대조한다
+
+리더는 감시 키가 있고 모드가 `off`가 아니면 승인한 온라인 노드의 실행 기록을 승인 AK가 서명한 PCR 10에 견주어 부팅 신뢰와 별개로 판정해야 한다(SHALL).
+
+#### Scenario: 증분 검사
+
+- **WHEN** 감시가 활성 상태이거나 이미 검사하던 노드의 10분 주기가 됐다
+- **THEN** 앞서 확인한 지점부터 이어서 대조하며 맞지 않으면 처음부터 다시 읽는다. 일치하면 `verified`다
+
+#### Scenario: 기록 또는 서명이 맞지 않는다
+
+- **WHEN** 난수나 승인 키가 다르거나 다시 읽은 기록도 PCR과 맞지 않는다
+- **THEN** `mismatch`를 보고한다. 이미 측정했던 노드에서 측정이 사라진 경우에도 마찬가지다
+
+#### Scenario: 답을 받지 못한다
+
+- **WHEN** 검사가 120초 안에 끝나지 않거나 기록이 64 MiB 또는 헤더가 256 MiB를 넘는다
+- **THEN** 실패 뒤 1분 간격으로 다시 시도하고 15분 유예를 넘기면 `unanswered`, 다시 일치하면 `verified`다
+
+#### Scenario: 노드가 보고하지 않은 파일
+
+- **WHEN** 리더가 3분 이상 지나 재확인한 미승인 해시가 노드 목록에 없다
+- **THEN** 리더 목록을 먼저 두고 노드 목록의 나머지 해시를 더해 최대 100개를 보인다
+- **AND** `unknown_total`은 노드·리더의 총수와 합친 표시 건수 중 최댓값이며 부팅 판정은 바뀌지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | PCR 선택은 0~23의 겹치지 않는 번호이고 빼면 지금 값을 둔다 | `crates/orbivisor-types/src/host_trust.rs::check_pcrs` `crates/orbivisor-types/src/host_trust.rs::HostTrustSettings` `crates/orbivisor-api/src/settings.rs::check_host_trust` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/settings.rs::host_trust` | `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` `crates/orbivisor-types/src/host_trust.rs::pcr_selection_is_checked` `crates/orbivisor-types/src/settings.rs::host_trust_is_written_only_when_set` | 시험 |
-| 위트니스가 아닌 모든 노드가 기능을 알려야 켠다 | `crates/orbivisor-api/src/settings.rs::check_host_trust` `crates/orbivisor-types/src/node.rs::HOST_TRUST` | `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` | 시험 |
-| 신뢰되지 않은 노드에 VM이 돌면 강제로 바꾸지 않는다 | `crates/orbivisor-api/src/settings.rs::check_host_trust` `crates/orbivisor-api/src/host_trust.rs::untrusted_nodes` `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body` | `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` | 시험 |
-| 리더는 노드마다 10분에 한 번 challenge를 낸다 | `crates/orbivisor-api/src/host_trust.rs::tick_at` `crates/orbivisor-api/src/host_trust.rs::TrustTiming` `crates/orbivisor-api/src/host_trust.rs::HostTrustKeeperConfig` `crates/orbivisor-api/src/host_trust.rs::new_challenge` | `crates/orbivisor-api/tests/host_trust.rs::challenge_quote_approve_and_revoke` `crates/orbivisor-api/tests/host_trust.rs::stale_answers_become_unknown_after_the_grace` | 시험 |
-| 신뢰 기록은 바뀔 때만 쓰고 변경 이력에 남기지 않는다 | `crates/orbivisor-api/src/host_trust.rs::tick_at` `crates/orbivisor-api/src/host_trust.rs::evaluate` `crates/orbivisor-types/src/resource.rs::history_tracked` | `crates/orbivisor-api/tests/host_trust.rs::challenge_quote_approve_and_revoke` `crates/orbivisor-types/src/host_trust.rs::node_trust_round_trips` | 시험 |
+| 위트니스가 아닌 모든 노드가 기능을 알려야 켠다 | `crates/orbivisor-api/src/settings.rs::check_host_trust` `crates/orbivisor-types/src/node.rs::HOST_TRUST` `crates/orbivisor-api/src/settings.rs::check_tpm_policy` `crates/orbivisor-api/src/tpm_cert.rs::parse_ca_pem` `crates/orbivisor-types/src/host_trust.rs::check_exec_keys` `crates/orbivisor-api/src/host_trust.rs::require_everywhere` | `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` `crates/orbivisor-api/src/tpm_cert.rs::ca_bundles_are_checked` `crates/orbivisor-types/src/host_trust.rs::exec_watch_keys_are_checked` `crates/orbivisor-api/tests/host_trust.rs::manufacturer_certificates_are_checked_against_the_settings` `crates/orbivisor-api/tests/host_trust.rs::executables_are_approved_by_hash` | 시험 |
+| 신뢰되지 않은 노드에 VM이 돌면 강제로 바꾸지 않는다 | `crates/orbivisor-api/src/settings.rs::check_host_trust` `crates/orbivisor-api/src/host_trust.rs::untrusted_nodes` `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` `crates/orbivisor-api/src/declarative/kinds/settings.rs::host_trust_bodies_spell_out_mode_and_pcrs` | 시험 |
+| 리더는 10분마다 challenge를 내고 바뀐 신뢰 상태만 쓴다 | `crates/orbivisor-api/src/host_trust.rs::tick_at` `crates/orbivisor-api/src/host_trust.rs::TrustTiming` `crates/orbivisor-api/src/host_trust.rs::HostTrustKeeperConfig` `crates/orbivisor-api/src/host_trust.rs::new_challenge` `crates/orbivisor-api/src/host_trust.rs::evaluate` `crates/orbivisor-types/src/resource.rs::history_tracked` | `crates/orbivisor-api/tests/host_trust.rs::challenge_quote_approve_and_revoke` `crates/orbivisor-api/tests/host_trust.rs::stale_answers_become_unknown_after_the_grace` `crates/orbivisor-types/src/host_trust.rs::node_trust_round_trips` | 시험 |
 | 노드는 TPM에 닿는 길을 설정으로 정한다 | `crates/orbivisord/src/config.rs::AttestSection` `crates/orbivisord/src/attest.rs::AttestEnv` `crates/orbivisord/src/attest.rs::tcp_tpm` `crates/orbivisord/src/attest.rs::available` `crates/orbivisord/src/security.rs::collect` | `crates/orbivisord/src/config.rs::attest_section` `crates/orbivisord/src/security.rs::a_tcp_tpm_counts_as_tpm2` `crates/orbivisord/src/security.rs::attest_ready_follows_the_device_and_tools` | 시험 (실기 미확인) |
 | 증명 키는 TPM에 한 번 만들어 다시 쓴다 | `crates/orbivisord/src/attest.rs::ensure_ak` `crates/orbivisord/src/attest.rs::ensure_ak_in` `crates/orbivisord/src/attest.rs::AK_HANDLE` | `crates/orbivisord/src/attest.rs::the_ak_is_created_once_and_then_read_back` `crates/orbivisord/src/attest.rs::quotes_from_swtpm_verify` | 시험 (실기 미확인) |
-| 노드는 challenge마다 한 번 quote로 답한다 | `crates/orbivisord/src/attest.rs::wanted` `crates/orbivisord/src/attest.rs::quote` `crates/orbivisord/src/checks.rs::AttestWatch` `crates/orbivisord/src/checks.rs::ATTEST_RETRY` `crates/orbivisord/src/checks.rs::ATTEST_TIMEOUT` | `crates/orbivisord/src/checks.rs::challenges_are_answered_once_per_nonce` `crates/orbivisord/src/checks.rs::a_failed_quote_is_retried_later` `crates/orbivisord/src/attest.rs::a_quote_answers_the_nonce` | 시험 (실기 미확인) |
-| quote를 만들 수 없는 노드는 unavailable이다 | `crates/orbivisor-api/src/host_trust.rs::tpm_unavailable` `crates/orbivisor-api/src/host_trust.rs::evaluate` | `crates/orbivisor-api/src/host_trust.rs::tpm_absence_is_unavailable` `crates/orbivisor-api/tests/host_trust.rs::stale_answers_become_unknown_after_the_grace` | 시험 |
+| 노드는 새 challenge나 새 키 증명 요청에 답한다 | `crates/orbivisord/src/attest.rs::wanted` `crates/orbivisord/src/attest.rs::quote` `crates/orbivisord/src/checks.rs::AttestWatch` `crates/orbivisord/src/checks.rs::ATTEST_RETRY` `crates/orbivisord/src/checks.rs::ATTEST_TIMEOUT` `crates/orbivisord/src/attest.rs::identity` | `crates/orbivisord/src/checks.rs::challenges_are_answered_once_per_nonce` `crates/orbivisord/src/checks.rs::a_failed_quote_is_retried_later` `crates/orbivisord/src/attest.rs::a_quote_answers_the_nonce` `crates/orbivisord/src/attest.rs::a_quote_carries_the_identity_and_the_activation` `crates/orbivisord/src/attest.rs::swtpm_opens_our_credential_only_for_its_ak` | 시험 (실기 미확인) |
+| 리더는 quote를 만들 수 없는 노드와 답이 늦는 노드를 구분한다 | `crates/orbivisor-api/src/host_trust.rs::tpm_unavailable` `crates/orbivisor-api/src/host_trust.rs::evaluate` `crates/orbivisor-api/src/host_trust.rs::TrustTiming` | `crates/orbivisor-api/src/host_trust.rs::tpm_absence_is_unavailable` `crates/orbivisor-api/tests/host_trust.rs::stale_answers_become_unknown_after_the_grace` `crates/orbivisor-api/src/host_trust.rs::missing_answers_wait_then_become_unknown` | 시험 |
 | 맞지 않는 quote는 untrusted다 | `crates/orbivisor-types/src/attest.rs::verify` `crates/orbivisor-types/src/attest.rs::parse_quote` `crates/orbivisor-types/src/attest.rs::pcr_digest` | `crates/orbivisor-types/src/attest.rs::a_corrupted_signature_is_untrusted` `crates/orbivisor-types/src/attest.rs::a_quote_for_another_nonce_is_untrusted` `crates/orbivisor-types/src/attest.rs::a_quote_with_another_selection_is_untrusted` `crates/orbivisor-types/src/attest.rs::reported_values_must_match_the_signed_digest` `crates/orbivisor-types/src/attest.rs::bad_bytes_are_untrusted` | 시험 |
-| 맞는 quote는 승인한 키와 PCR 값에 견준다 | `crates/orbivisor-types/src/attest.rs::verify` | `crates/orbivisor-types/src/attest.rs::a_good_quote_is_trusted_with_approval_and_unapproved_without` `crates/orbivisor-types/src/attest.rs::changed_pcrs_are_listed` `crates/orbivisor-types/src/attest.rs::another_ak_is_a_changed_tpm_key` `crates/orbivisor-api/tests/host_trust.rs::challenge_quote_approve_and_revoke` | 시험 |
-| 답이 없는 노드는 기다린 뒤 unknown이다 | `crates/orbivisor-api/src/host_trust.rs::evaluate` `crates/orbivisor-api/src/host_trust.rs::TrustTiming` | `crates/orbivisor-api/src/host_trust.rs::missing_answers_wait_then_become_unknown` `crates/orbivisor-api/tests/host_trust.rs::stale_answers_become_unknown_after_the_grace` | 시험 |
+| 맞는 quote는 승인한 키와 PCR 값에 견준다 | `crates/orbivisor-types/src/attest.rs::verify` `crates/orbivisor-api/src/host_trust.rs::prove` `crates/orbivisor-api/src/host_trust.rs::proves` | `crates/orbivisor-types/src/attest.rs::a_good_quote_is_trusted_with_approval_and_unapproved_without` `crates/orbivisor-types/src/attest.rs::changed_pcrs_are_listed` `crates/orbivisor-types/src/attest.rs::another_ak_is_a_changed_tpm_key` `crates/orbivisor-api/tests/host_trust.rs::challenge_quote_approve_and_revoke` `crates/orbivisor-api/tests/host_trust.rs::nodes_approved_before_must_prove_their_key_within_a_day` | 시험 |
 | 노드의 신뢰 뷰는 판정과 PCR 비교 표를 준다 | `crates/orbivisor-api/src/host_trust.rs::get_node_trust` `crates/orbivisor-api/src/host_trust.rs::view` `crates/orbivisor-api/src/host_trust.rs::NodeTrustView` | `crates/orbivisor-api/tests/host_trust.rs::challenge_quote_approve_and_revoke` `crates/orbivisor-api/tests/host_trust.rs::deleting_a_node_deletes_its_trust` | 시험 |
 | 신뢰 목록은 볼 수 있는 노드만 준다 | `crates/orbivisor-api/src/host_trust.rs::list_node_trust` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | — | 코드 |
 | 승인과 승인 취소는 루트의 클러스터 관리자만 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/host_trust.rs::challenge_quote_approve_and_revoke` | 시험 |
-| 승인은 노드 이름과 최신 challenge에 맞는 quote를 요구한다 | `crates/orbivisor-api/src/host_trust.rs::approve_node_trust` `crates/orbivisor-api/src/host_trust.rs::revoke_node_trust` `crates/orbivisor-api/src/error.rs::ApiError` | `crates/orbivisor-api/tests/host_trust.rs::challenge_quote_approve_and_revoke` | 시험 |
-| 승인하면 그때의 키와 PCR 값이 기준이 되고 곧바로 판정한다 | `crates/orbivisor-api/src/host_trust.rs::approve_node_trust` `crates/orbivisor-api/src/host_trust.rs::ak_fingerprint` | `crates/orbivisor-api/tests/host_trust.rs::challenge_quote_approve_and_revoke` | 시험 |
-| 승인을 거두면 신뢰도 곧바로 거둔다 | `crates/orbivisor-api/src/host_trust.rs::revoke_node_trust` | `crates/orbivisor-api/tests/host_trust.rs::challenge_quote_approve_and_revoke` | 시험 |
+| 승인은 노드 이름과 최신 challenge에 맞는 quote를 요구한다 | `crates/orbivisor-api/src/host_trust.rs::approve_node_trust` `crates/orbivisor-api/src/host_trust.rs::revoke_node_trust` `crates/orbivisor-api/src/error.rs::ApiError` | `crates/orbivisor-api/tests/host_trust.rs::challenge_quote_approve_and_revoke` `crates/orbivisor-api/tests/host_trust.rs::an_old_quote_is_not_approved` | 시험 |
+| 승인과 취소 직후 신뢰 판정을 갱신한다 | `crates/orbivisor-api/src/host_trust.rs::approve_node_trust` `crates/orbivisor-api/src/host_trust.rs::ak_fingerprint` `crates/orbivisor-api/src/host_trust.rs::revoke_node_trust` | `crates/orbivisor-api/tests/host_trust.rs::challenge_quote_approve_and_revoke` | 시험 |
 | 강제 모드의 스케줄러는 신뢰되지 않은 노드를 켤 노드에서 뺀다 | `crates/orbivisor-api/src/host_trust.rs::untrusted_nodes` `crates/orbivisor-api/src/scheduler.rs::not_trusted` `crates/orbivisor-api/src/scheduler.rs::base_fits` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::start_spec` `crates/orbivisor-api/src/vms.rs::starts_on` `crates/orbivisor-api/src/dr/scheduler.rs::power_task` `crates/orbivisor-api/src/vms.rs::no_node_error` | `crates/orbivisor-api/tests/host_trust.rs::enforce_keeps_vms_off_untrusted_nodes` `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` | 시험 |
 | 강제 모드의 거르기는 옮기기, 복구, DPM, 배포, 받기에도 걸린다 | `crates/orbivisor-api/src/scheduler.rs::base_fits` `crates/orbivisor-api/src/placement.rs::candidates_with` `crates/orbivisor-api/src/vms.rs::check_migration` `crates/orbivisor-api/src/vms.rs::cold_move_fits` `crates/orbivisor-api/src/ha.rs::pick` `crates/orbivisor-api/src/tasks/drain.rs::target` `crates/orbivisor-api/src/balance.rs::target_ok` `crates/orbivisor-api/src/simulate_api.rs::simulate_off` `crates/orbivisor-api/src/tasks/clone.rs::start_node` `crates/orbivisor-api/src/fleet_incoming.rs::plan` | — | 코드 (실기 미확인) |
 | 신뢰되지 않은 노드와 승인 전 노드는 경보를 울린다 | `crates/orbivisor-api/src/alerts/engine.rs::trust_findings` `crates/orbivisor-types/src/alert.rs::AlertCondition` | `crates/orbivisor-api/tests/alerts.rs::an_untrusted_node_raises_node_untrusted` | 시험 |
-| 두 경보 조건은 모든 노드가 기능을 알 때만 쓴다 | `crates/orbivisor-types/src/alert.rs::is_host_trust` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` `crates/orbivisor-types/src/alert.rs::default_safety_rules` | `crates/orbivisor-api/tests/alerts.rs::host_trust_defaults_wait_for_the_last_node` `crates/orbivisor-types/src/alert.rs::host_trust_conditions` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
+| 호스트 신뢰와 실행 파일 경보는 각각의 기능을 모든 노드가 알려야 쓴다 | `crates/orbivisor-types/src/alert.rs::is_host_trust` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` `crates/orbivisor-types/src/alert.rs::default_safety_rules` `crates/orbivisor-api/src/alerts/engine.rs::exec_findings` `crates/orbivisor-api/src/alerts/engine.rs::exec_log_findings` `crates/orbivisor-api/src/alerts/engine.rs::exec_subjects` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` | `crates/orbivisor-api/tests/alerts.rs::host_trust_defaults_wait_for_the_last_node` `crates/orbivisor-types/src/alert.rs::host_trust_conditions` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` `crates/orbivisor-api/tests/alerts.rs::an_unknown_executable_raises_an_alert` `crates/orbivisor-types/src/alert.rs::exec_watch_condition` | 시험 |
 | CLI는 신뢰 판정을 표와 목록 열로 보인다 | `crates/orbivisorctl/src/host_trust.rs::write_view` `crates/orbivisorctl/src/host_trust.rs::trust_column` `crates/orbivisorctl/src/cli.rs::node_list` | `crates/orbivisorctl/src/host_trust.rs::the_view_shows_the_verdict_and_pcr_table` `crates/orbivisorctl/src/host_trust.rs::the_trust_column_is_hidden_when_off` | 시험 |
 | CLI 승인은 노드 이름을 다시 받는다 | `crates/orbivisorctl/src/host_trust.rs::node_trust` `crates/orbivisorctl/src/host_trust.rs::ask_name` | `crates/orbivisorctl/src/host_trust.rs::the_name_must_be_typed_again` | 시험 |
 | CLI로 모드와 PCR을 바꾼다 | `crates/orbivisorctl/src/host_trust.rs::host_trust_body` `crates/orbivisorctl/src/host_trust.rs::set_host_trust` | `crates/orbivisorctl/src/host_trust.rs::host_trust_bodies` `crates/orbivisorctl/src/cli.rs::host_trust_commands_parse` | 시험 |
@@ -699,12 +842,17 @@ CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PA
 | 웹 신뢰 카드는 모드와 상관없이 노드의 무결성 사실을 보인다 | `web/src/nodes/NodeTrustCard.tsx::IntegrityFacts` `web/src/nodes/NodeTrustCard.tsx::NodeTrustCard` `web/src/nodes/NodeOverview.tsx::NodeOverview` | `web/src/nodes/NodeTrustCard.test.tsx` | 시험 |
 | 웹 설정 카드는 서버와 같은 규칙으로 모드를 바꾼다 | `web/src/settings/HostTrustSection.tsx::HostTrustSection` `web/src/settings/HostTrustSection.tsx::untrustedNodes` `web/src/nodes/trust.ts::pcrsError` | `web/src/settings/HostTrustSection.test.tsx` `web/src/nodes/NodeTrustCard.test.tsx` | 시험 |
 | 웹 노드 목록은 호스트 신뢰가 켜져 있을 때만 판정 열을 보인다 | `web/src/nodes/NodesPage.tsx::NodesPage` `web/src/nodes/trust.ts::trustCapable` `web/src/nodes/trust.ts::useNodeTrustList` | `web/src/nodes/NodesPage.test.tsx` | 시험 |
+| 승인하려면 키를 증명하고 제조사를 확인하거나 미확인을 명시적으로 수락한다 | `crates/orbivisor-api/src/host_trust.rs::prove` `crates/orbivisor-api/src/host_trust.rs::approvable_tpm` `crates/orbivisor-api/src/host_trust.rs::check_manufacturer` `crates/orbivisor-api/src/host_trust.rs::view` `crates/orbivisor-types/src/tpm_identity.rs::check_identity` `crates/orbivisor-api/src/tpm_cert.rs::verify_ek_cert` | `crates/orbivisor-api/tests/host_trust.rs::approval_needs_a_proven_key_and_an_accepted_tpm` `crates/orbivisor-api/tests/host_trust.rs::a_tpm_serves_one_node_and_old_nodes_block_approval` `crates/orbivisor-api/tests/host_trust.rs::manufacturer_certificates_are_checked_against_the_settings` `crates/orbivisor-types/src/tpm_identity.rs::only_restricted_tpm_signing_keys_are_accepted` `crates/orbivisor-api/src/tpm_cert.rs::usage_and_validity_are_checked` | 시험 (실기 미확인) |
+| 노드는 신뢰한 RPM과 승인한 해시 밖의 실행 파일을 보고한다 | `crates/orbivisord/src/exec_watch.rs::pass` `crates/orbivisord/src/exec_watch.rs::pass_in` `crates/orbivisord/src/exec_watch.rs::passes` `crates/orbivisord/src/exec_watch.rs::ensure_policy` `crates/orbivisord/src/exec_watch.rs::load_evidence` | `crates/orbivisord/src/exec_watch.rs::off_only_reports_the_keys` `crates/orbivisord/src/exec_watch.rs::files_outside_trusted_packages_are_reported` `crates/orbivisord/src/exec_watch.rs::an_update_does_not_make_old_files_unknown` `crates/orbivisord/src/exec_watch.rs::evidence_is_verified_again` `crates/orbivisord/src/exec_watch.rs::another_policy_is_left_alone` `crates/orbivisord/src/exec_watch.rs::containers_are_left_out_first_or_not_at_all` | 시험 (실기 미확인) |
+| 루트 관리자는 노드별 실행 파일을 해시로 승인하고 거둔다 | `crates/orbivisor-api/src/host_trust.rs::approve_node_files` `crates/orbivisor-api/src/host_trust.rs::revoke_node_file` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisorctl/src/host_trust.rs::node_trust` `crates/orbivisorctl/src/host_trust.rs::files_to_approve` `crates/orbivisorctl/src/host_trust.rs::TrustCmd` `web/src/nodes/ExecWatchCard.tsx::ExecWatchCard` | `crates/orbivisor-api/tests/host_trust.rs::executables_are_approved_by_hash` `crates/orbivisorctl/src/host_trust.rs::exec_watch_bodies_and_output` `web/src/nodes/ExecWatchCard.test.tsx` | 시험 |
+| 리더는 승인한 TPM으로 실행 기록을 대조한다 | `crates/orbivisor-api/src/exec_log.rs::tick_at` `crates/orbivisor-api/src/exec_log.rs::check` `crates/orbivisor-api/src/exec_log.rs::read` `crates/orbivisor-api/src/exec_log.rs::judge` `crates/orbivisor-api/src/host_trust.rs::exec_watch` | `crates/orbivisor-api/tests/host_trust.rs::the_leader_checks_the_execution_log` `crates/orbivisor-api/tests/host_trust.rs::a_changed_execution_log_is_reported` `crates/orbivisor-api/tests/host_trust.rs::a_silent_node_is_reported_after_the_grace` `crates/orbivisor-api/tests/host_trust.rs::a_rooted_node_cannot_hide_a_measured_file` | 시험 (실기 미확인) |
 
 ## 확인 메모
 
 - **계보**: 설계 `docs/superpowers/specs/2026-12-14-host-trust-design.md`와 계획 105(`docs/superpowers/plans/2026-12-14-plan105-host-trust.md`)가
   타입·검증, 노드의 quote, 리더 판정·승인·강제·경보·CLI, 웹을 차례로 만들었다. `GET /node-trust`는 설계에 없던 것을 105-3이 더했다. 실험실에서 찾은
   결함(TCP로 닿는 TPM이 늘 `unavailable`)도 같은 계획이 고쳤다.
+- **증분 실기 미확인** — 계획 168의 실제 TPM 키 증명·제조사 인증서 확인(`U-156`), 계획 170의 실제 RPM 갱신과 TPM 실행 기록 대조(`U-157`)는 코드와 시험 원문으로 확인했다.
 - **실기 확인**:
   - `docs/hcl.md` 호스트 표의 "호스트 TPM 2.0(원격 증명)" 줄이 실험실은 swtpm을 노드 TPM으로 붙여 확인했고 실제 dTPM·fTPM은 시험하지 않았다고 적었다.
     노드가 TPM에 닿아 키를 만들고 quote하는 요구사항 셋에 `(실기 미확인)`을 붙였다.
@@ -712,8 +860,9 @@ CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PA
     붙였다. HA 복구, 비우기, 최적 배치, DPM, 배포, 받기, 고정된 노드에서 켜기는 그 기록에 확인했다는 말도 못 했다는 말도 없다.
   - 판정, 승인, 경보, 강제의 만들기 거절은 같은 절이 swtpm으로 확인했다고 적어 붙이지 않았다. 그때의 "PCR 바뀜"은 소프트웨어 TPM의 PCR을 손으로 바꾼 것이라, 실제
     펌웨어나 커널 업데이트 뒤의 다시 승인을 확인했다는 기록은 없다.
-- **설계가 밝힌 한계**(결함 아님): 첫 승인은 그때의 상태를 그대로 믿는다. EK 인증서 체인과 실행 중 변조(IMA 기록)는 보지 않는다. 기준값은 노드마다다.
+- **설계가 밝힌 한계**(결함 아님): 첫 승인은 그때의 상태를 그대로 믿는다. 제조사 확인과 실행 기록 검사는 계획 168과 170에서 추가했다. 기준값은 노드마다다.
 - **문서와 코드의 차이**:
+  - `D-1340` `docs/guide/security.md`는 신뢰된 노드의 실행 기록을 확인한다고 설명한다. `crates/orbivisor-api/src/exec_log.rs::tick_at`은 `spec.approved`를 보고 현재 판정 `trusted`를 요구하지 않는다.
   - `docs/guide/security.md` 호스트 신뢰 › 모드 — PCR 목록을 바꾸면 다시 승인할 때까지 `untrusted`다 — 목록을 줄이면 다음 challenge에 답한 뒤 승인 없이
     `trusted`로 돌아온다(남은 번호의 값만 견준다). `crates/orbivisor-types/src/attest.rs::verify`
   - 같은 절 — 만들기·켜기·옮기기 모두 409 `no_node` — 옮기기와, 다른 노드도 없는 고정 노드 켜기는 409 `no_capacity`다.
@@ -730,20 +879,21 @@ CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PA
   - `docs/guide/security.md` 승인·다시 승인·거두기 3번 — PCR을 바꾼 노드는 다시 켠 뒤 `untrusted`가 된다 — 재부팅은 새 challenge를 부르지 않아, 다음 challenge(길면
     10분)에 답할 때까지 앞 판정 그대로다. `crates/orbivisord/src/checks.rs::AttestWatch`, `crates/orbivisor-api/src/host_trust.rs::tick_at`
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 증분에서는 위트니스 단독 미지원, 전체 노드 파일 승인 한도 선검사, 실행 기록 크기와 시간 상한, 감시 중단 경보의 모든 분기와 기본 대기 시간, CLI 승인 옵션의 실제 전송을 코드로만 확인했다.
   - 위트니스가 아닌 모든 노드가 기능을 알려야 켠다: "위트니스만 알리지 않는다"와 메시지의 노드 이름.
   - 신뢰되지 않은 노드에 VM이 돌면 강제로 바꾸지 않는다: 감사 설명, "강제 중에 PCR만 바꾼다", "선언형으로 강제한다"의 400(본문에 `force`가 없는 것은
     `crates/orbivisor-api/src/declarative/kinds/settings.rs::host_trust_bodies_spell_out_mode_and_pcrs`가 단언).
-  - 리더는 노드마다 10분에 한 번 challenge를 낸다: "위트니스". 15초 간격은 기본값만 읽었다.
-  - 신뢰 기록은 바뀔 때만 쓰고 변경 이력에 남기지 않는다: "승인과 겹친다".
+  - 리더는 10분마다 challenge를 내고 바뀐 신뢰 상태만 쓴다: "위트니스". 15초 간격은 기본값만 읽었다.
+  - 리더는 10분마다 challenge를 내고 바뀐 신뢰 상태만 쓴다: "승인과 겹친다".
   - 노드의 신뢰 뷰는 판정과 PCR 비교 표를 준다: "아직 확인한 적이 없다".
-  - 노드는 challenge마다 한 번 quote로 답한다: "quote를 만들지 못했다"의 시간 한도(실패와 60초 뒤 다시 하기는 시험이 단언).
-  - quote를 만들 수 없는 노드는 unavailable이다: "모르는 것은 막지 않는다"의 보안 사실이 없는 노드.
+  - 노드는 새 challenge나 새 키 증명 요청에 답한다: "quote를 만들지 못했다"의 시간 한도(실패와 60초 뒤 다시 하기는 시험이 단언).
+  - 리더는 quote를 만들 수 없는 노드와 답이 늦는 노드를 구분한다: "모르는 것은 막지 않는다"의 보안 사실이 없는 노드.
   - 승인은 노드 이름과 최신 challenge에 맞는 quote를 요구한다: "답이 맞지 않는다", "그사이 신뢰 기록이 바뀌었다".
-  - 승인하면 그때의 키와 PCR 값이 기준이 되고 곧바로 판정한다: "다시 승인"(계획 105가 실험실에서 확인했다고 적음)과 감사 설명.
-  - 승인을 거두면 신뢰도 곧바로 거둔다: 감사 설명, "새 challenge에 아직 답하지 않았다".
+  - 승인과 취소 직후 신뢰 판정을 갱신한다: "다시 승인"(계획 105가 실험실에서 확인했다고 적음)과 감사 설명.
+  - 승인과 취소 직후 신뢰 판정을 갱신한다: 감사 설명, "새 challenge에 아직 답하지 않았다".
   - 강제 모드의 스케줄러는 신뢰되지 않은 노드를 켤 노드에서 뺀다: "고정된 노드에서 켠다", "고치기로 켠다", "이미 도는 VM을 고친다", "보통 복원 뒤 켠다".
   - 신뢰되지 않은 노드와 승인 전 노드는 경보를 울린다: "답하지 못하는 노드", "꺼져 있다".
-  - 두 경보 조건은 모든 노드가 기능을 알 때만 쓴다: "위트니스만 옛 판이다". "섞인 판"은 앞 판이 `host-trust`를 모를 때만 도는 단언이다. CI의 기본 앞 판(직전 커밋)은 이미 알아 돌지 않는다(대장 `Q-1791`). 함께 든 두 시험은 규칙 만들기의 409를 보지 않는다.
+  - 호스트 신뢰와 실행 파일 경보는 각각의 기능을 모든 노드가 알려야 쓴다: "위트니스만 옛 판이다". "섞인 판"은 앞 판이 `host-trust`를 모를 때만 도는 단언이다. CI의 기본 앞 판(직전 커밋)은 이미 알아 돌지 않는다(대장 `Q-1791`). 함께 든 두 시험은 규칙 만들기의 409를 보지 않는다.
   - CLI 승인은 노드 이름을 다시 받는다: "스크립트"와 "승인을 거둔다"의 출력.
   - CLI로 모드와 PCR을 바꾼다: 끝난 뒤의 출력.
   - 웹은 관리자에게만 승인 단추를 보이고 노드 이름을 다시 받는다: "꺼져 있다"의 "PCR 비교" 단추와 관리자가 아닌 사용자의 링크.
@@ -765,7 +915,7 @@ CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PA
     돈다. 복원할 노드는 풀과 저장소에 닿는지, 온라인인지로만 정한다. 의심하는 까닭 — 설계 §3.5와 안내서가 복원 대상도 거른다고 적었다. 대장
     `Q-851`이고, 기밀 기술을 보지 않는 `Q-881`과 자리가 같다. 같은 자리가 할당 한도도 보지 않는다(`Q-2`). 앵커 —
     `crates/orbivisor-api/src/tasks/live_restore.rs::begin`, `crates/orbivisor-api/src/backups.rs::start_restore`.
-  - 결함 의심: 느린 quote 한 번에 `trusted` 유예가 걸리지 않는다. 지금 동작 — quote가 실패하거나 30초를 넘기면 노드가 `attest_ready`를 거짓으로 알리고, 리더는
+  - 결함 의심: 느린 quote 한 번에 `trusted` 유예가 걸리지 않는다. 지금 동작 — quote가 실패하거나 60초를 넘기면 노드가 `attest_ready`를 거짓으로 알리고, 리더는
     유예를 보기 전에 `unavailable`로 정한다. 강제 모드면 다시 성공할 때까지 그 노드는 VM을 받지 않는다. 의심하는 까닭 — 설계 §3.3은 15분 유예의 까닭으로 느린 TPM을
     들었다. 다만 안내서의 판정 표는 quote를 만들지 못하면(`attest_ready: false`) `unavailable`이라고 적었다. 앵커 —
     `crates/orbivisor-api/src/host_trust.rs::evaluate`, `crates/orbivisord/src/checks.rs::AttestWatch`.
@@ -792,8 +942,7 @@ CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PA
     `crates/orbivisord/src/checks.rs::AttestWatch`.
   - 의문: PCR 선택을 바꾸면 지금 challenge에 답한 노드가 모두 다음 challenge(길면 10분)까지 `untrusted`이고(TPM이 없는 노드는 `unavailable` 그대로) 그동안 승인도 409 `no_fresh_quote`다. `untrusted`가 되는 것은 안내서가 적었지만
     승인도 기다려야 하는 것은 적지 않았다. 앵커 — `crates/orbivisor-api/src/host_trust.rs::tick_at`, `crates/orbivisor-types/src/attest.rs::verify`.
-  - 의문: 승인은 모드와 challenge의 나이를 보지 않는다. 껐다가 오래된 challenge와 답이 남은 노드도 승인되고, 끈 동안의 판정도 남아 `enforce`로 바꿀 때의 검사가 그 옛 판정을
-    본다. 앵커 — `crates/orbivisor-api/src/host_trust.rs::approve_node_trust`, `crates/orbivisor-api/src/settings.rs::check_host_trust`.
+  - 의문: 승인은 challenge 나이에 12분 제한을 두지만 모드가 `off`인지 직접 검사하지 않는다. 끈 동안의 판정이 남아 `enforce`로 바꿀 때 옛 판정을 보는 문제도 남아 있다(`Q-860`). 앵커 — `crates/orbivisor-api/src/host_trust.rs::approve_node_trust`, `crates/orbivisor-api/src/settings.rs::check_host_trust`.
   - 의문: 승인과 승인 취소의 판정 쓰기는 리비전을 보지 않는다. 둘이 겹치면 승인 없는 `trusted`가 리더의 다음 차례(15초)까지 남을 수 있다. 앵커 —
     `crates/orbivisor-api/src/host_trust.rs::approve_node_trust`, `crates/orbivisor-api/src/host_trust.rs::revoke_node_trust`.
   - 의문: `unknown`과 `unavailable`에는 경보가 없다. 강제 모드에서 VM을 받지 못하는 노드인데 알림이 없고, `untrusted`인 노드가 답을 멈추면 다음 challenge(길면 10분)를 받고 2분이 지나 `unknown`이 되면서 critical 경보가 풀린다.

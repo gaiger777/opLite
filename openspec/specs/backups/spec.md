@@ -1,6 +1,6 @@
 # backups
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 27, 59, 68, 91, 103 · 안내서 `docs/guide/backup.md#백업과-복원`, `docs/guide/backup.md#저장소로-백업과-복원`
+> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 27, 59, 68, 91, 103, 160, 175, 176 · 안내서 `docs/guide/backup.md#백업과-복원`, `docs/guide/backup.md#저장소로-백업과-복원`
 
 ## Purpose
 
@@ -72,7 +72,7 @@ API는 VM이 켜지거나 꺼지는 중이거나 마이그레이션·전원 Task
 
 ### Requirement: 켜진 VM을 풀에 백업하려면 모든 디스크를 같은 방식으로 스냅샷할 수 있어야 한다
 
-API는 꺼지지 않은 VM을 풀에 백업하는 요청에서 스냅샷할 수 없는 디스크가 있으면 409 `vm_running`으로, 디스크들의 스냅샷 방식이 섞였으면 409
+API는 꺼지지 않은 VM을 풀에 백업하는 요청에서 스냅샷할 수 없는 디스크가 있으면 일반 격리 컨테이너에는 409 `snapshot_unsupported`, 그 밖에는 409 `vm_running`으로, 디스크들의 스냅샷 방식이 섞였으면 409
 `snapshot_unsupported`로 거절해야 한다(SHALL).
 
 #### Scenario: 스냅샷할 수 없는 디스크
@@ -98,6 +98,12 @@ API는 꺼지지 않은 VM을 풀에 백업하는 요청에서 스냅샷할 수 
 - **GIVEN** 켜진 VM이 공유 LVM의 raw 디스크를 쓴다
 - **WHEN** 준비된 저장소로 백업한다
 - **THEN** 스냅샷을 쓰지 않으므로 이 까닭으로 거절되지 않는다
+
+#### Scenario: 실행 중인 컨테이너의 루트가 디렉터리 풀에 있다
+
+- **WHEN** 스냅샷을 제공하지 않는 `raw` 루트로 풀 백업과 저장소 백업을 요청한다
+- **THEN** 일반 격리는 양쪽 모두 409 `snapshot_unsupported`이고 LVM-thin 또는 ZFS 풀을 안내한다
+- **AND** 강한 격리는 풀 백업이 409 `vm_running`이고 저장소 백업은 이 검사를 받지 않는다
 
 ### Requirement: 백업 Task는 디스크와 백업할 곳을 함께 쓰는 노드에서 돈다
 
@@ -236,7 +242,7 @@ API는 백업 만들기에 그 VM의 `backup.create`를, `DELETE /backups/{key}`
 
 ### Requirement: 저장소 백업은 시점을 고정한 내보내기로 읽는다
 
-노드는 켜진 VM을 저장소에 백업할 때 디스크의 시점을 고정한 내보내기를 열어 읽고 커밋한 뒤 닫으며, 꺼진 VM은 비트맵으로 거르지 않고 0으로 알려진 청크를 뺀 모든
+노드는 켜진 VM을 저장소에 백업할 때 일반 격리 컨테이너는 임시 스냅샷에서 읽고 나머지는 시점을 고정한 내보내기를 열어 읽고 커밋한 뒤 닫으며, 꺼진 VM은 비트맵으로 거르지 않고 0으로 알려진 청크를 뺀 모든
 청크를 읽어야 한다(SHALL).
 
 #### Scenario: 켜진 VM
@@ -250,9 +256,15 @@ API는 백업 만들기에 그 VM의 `backup.create`를, `DELETE /backups/{key}`
 - **WHEN** 꺼진 VM을 `st`에 백업하고 새 VM으로 되살린다
 - **THEN** 새 디스크의 내용은 원본과 같다
 
+#### Scenario: 일반 격리의 루트는 비트맵으로 추적하지 않는다
+
+- **WHEN** LVM-thin 풀에서 실행 중인 일반 컨테이너에 `store: st`, `incremental: true`를 준다
+- **THEN** 변경 블록 추적 없이 전체를 읽도록 `full_reason`에 `changed blocks of a container are not tracked`를 기록한다
+- **AND** `freeze`, `pause`, `resume`, `thaw` 순으로 시점을 잡고 볼륨 읽기가 실패해도 임시 스냅샷을 지운다
+
 ### Requirement: 저장소 백업은 옛 블록 사본의 공간이 모자라면 시작하지 않거나 멈춘다
 
-노드는 켜진 VM의 저장소 백업에서 옛 블록 사본을 둘 디렉터리에 `[backup] fleece_reserve_min_mib`(기본 2048)와 디스크 가상 크기 합의 10% 가운데 큰 쪽이 비어 있지 않으면
+노드는 켜진 VM의 저장소 백업에서 시점을 고정한 내보내기를 쓸 때 옛 블록 사본을 둘 디렉터리에 `[backup] fleece_reserve_min_mib`(기본 2048)와 디스크 가상 크기 합의 10% 가운데 큰 쪽이 비어 있지 않으면
 읽기를 시작하지 않고, 읽는 동안 1초마다 남은 공간을 봐 `fleece_min_free_mib`(기본 1024)보다 적으면 내보내기를 떼어, 게스트의 쓰기는 막지 않고 백업만 실패시켜야 한다(SHALL).
 
 #### Scenario: 디스크 크기 합의 10%가 더 크다
@@ -348,7 +360,8 @@ API는 백업 만들기에 그 VM의 `backup.create`를, `DELETE /backups/{key}`
 
 - **GIVEN** 디스크가 LVM-thin 풀에 있다
 - **WHEN** `freeze_fs`가 켜진 VM을 풀에 백업한다
-- **THEN** VM을 멈춘 채 찍으므로 얼리지 않고 같은 꼴의 경고를 남긴다
+- **THEN** VM이 응답하면 멈추기 전에 얼리고 스냅샷을 찍고 재개한 뒤 녹인다
+- **AND** 실행 중인 VM의 디스크 백업은 동결 전 훅 성공까지 확인하면 `status.consistency=app`, 일반 동결은 `file-system`, 동결 없이 찍으면 `crash`다
 
 ### Requirement: 암호화 디스크의 풀 백업은 같은 키로 암호화한 파일이다
 
@@ -692,12 +705,12 @@ CLI는 `orbivisorctl backup list`에 만든 때의 VM 이름, 백업할 곳, 단
 | 만들기는 VM의, 지우기는 백업의 권한이 든다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/backups.rs::viewers_read_backups_and_operators_manage_them` | 시험 |
 | Task는 실행할 때의 VM을 담는다 | `crates/orbivisor-api/src/tasks/backup.rs::backup`, `crates/orbivisor-api/src/tasks/backup_store.rs::backup`, `crates/orbivisor-api/src/folders.rs::move_one` | — | 코드 |
 | 켜진 VM의 풀 백업은 임시 스냅샷에서 읽는다 | `crates/orbivisor-api/src/tasks/backup.rs::full_disks`, `crates/orbivisor-api/src/tasks/snapshot.rs::take_tags`, `crates/orbivisor-api/src/snapshot_reserve.rs::check_room` | `crates/orbivisor-api/tests/backup_tasks.rs::running_vm_backup_reads_the_temporary_snapshot`, `crates/orbivisor-api/tests/snapshot_tasks.rs::backup_fails_before_exporting_when_the_paused_vm_cannot_resume` | 시험 (실기 미확인) |
-| 저장소 백업은 시점을 고정한 내보내기로 읽는다 | `crates/orbivisor-api/src/tasks/backup_store.rs::backup`, `crates/orbivisor-api/src/tasks/backup_store.rs::write_disk` | `crates/orbivisor-api/tests/backup_store_tasks.rs::running_vm_backups_are_incremental_from_the_dirty_bitmap`, `crates/orbivisor-api/tests/backup_store_tasks.rs::stopped_vm_backup_restores_and_deletes` | 시험 |
+| 저장소 백업은 시점을 고정한 내보내기로 읽는다 | `crates/orbivisor-api/src/tasks/backup_store.rs::backup`, `crates/orbivisor-api/src/tasks/backup_store.rs::write_disk` `crates/orbivisor-api/src/tasks/backup.rs::NO_BITMAPS` `crates/orbivisor-api/src/tasks/snapshot.rs::take_tags` | `crates/orbivisor-api/tests/backup_store_tasks.rs::running_vm_backups_are_incremental_from_the_dirty_bitmap`, `crates/orbivisor-api/tests/backup_store_tasks.rs::stopped_vm_backup_restores_and_deletes` `crates/orbivisor-api/tests/containers.rs::a_running_container_is_backed_up_from_a_snapshot` | 시험 |
 | 저장소 백업은 옛 블록 사본의 공간이 모자라면 시작하지 않거나 멈춘다 | `crates/orbivisor-driver/src/qemu/store_backup.rs::check_reserve`, `crates/orbivisor-driver/src/qemu/store_backup.rs::spawn_guard`, `crates/orbivisor-driver/src/qemu.rs::check_fleece_space`, `crates/orbivisord/src/config.rs::BackupSection` | `crates/orbivisor-driver/tests/qemu_fleece.rs::the_fleece_guard_stops_the_read_and_the_guest_keeps_writing`, `crates/orbivisor-driver/src/qemu.rs::fleecing_needs_a_tenth_of_the_disks_free`, `crates/orbivisord/src/config.rs::backup_section_sets_the_store_backup_limits` | 시험 |
 | 매니페스트는 맨 나중에 쓴다 | `crates/orbivisor-api/src/tasks/backup.rs::export_disks`, `crates/orbivisor-api/src/tasks/backup.rs::write_manifest`, `crates/orbivisor-types/src/backup.rs::backup_dir`, `crates/orbivisor-driver/src/storage.rs::export_to`, `crates/orbivisor-api/src/tasks/backup_store.rs::write_backup` | `crates/orbivisor-api/tests/backup_tasks.rs::stopped_vm_backup_writes_compressed_disks_vars_and_manifest`, `crates/orbivisor-driver/src/storage.rs::export_volume_writes_compressed_qcow2_through_a_part_file` | 시험 |
 | 저장소 백업은 읽고 쓴 양을 남긴다 | `crates/orbivisor-api/src/tasks/backup_store.rs::write_disk`, `crates/orbivisor-types/src/backup.rs::StoreBackupStats` | `crates/orbivisor-api/tests/backup_store_tasks.rs::stopped_vm_backup_restores_and_deletes`, `crates/orbivisor-api/tests/backup_store_tasks.rs::running_vm_backups_are_incremental_from_the_dirty_bitmap` | 시험 |
 | 펌웨어 상태를 함께 담는다 | `crates/orbivisor-api/src/tasks/backup.rs::copy_firmware`, `crates/orbivisor-api/src/tasks/firmware.rs::current_tpm`, `crates/orbivisor-api/src/tasks/backup_store.rs::read_firmware` | `crates/orbivisor-api/tests/vtpm_tasks.rs::backups_carry_the_tpm_state_to_the_restored_vm`, `crates/orbivisor-api/tests/vtpm_tasks.rs::backup_fails_when_no_node_holds_the_tpm_state` | 시험 |
-| 게스트 파일 시스템을 얼리지 못해도 백업은 성공한다 | `crates/orbivisor-api/src/tasks/snapshot.rs::take_tags`, `crates/orbivisor-api/src/tasks/backup_store.rs::fleece_request`, `crates/orbivisor-driver/src/hypervisor.rs::Quiesced` | — | 코드 |
+| 게스트 파일 시스템을 얼리지 못해도 백업은 성공한다 | `crates/orbivisor-api/src/tasks/snapshot.rs::take_tags`, `crates/orbivisor-api/src/tasks/backup_store.rs::fleece_request`, `crates/orbivisor-driver/src/hypervisor.rs::Quiesced` `crates/orbivisor-api/src/tasks/backup.rs::full_disks` `crates/orbivisor-api/src/tasks/backup.rs::backup` `crates/orbivisor-api/src/tasks/backup_store.rs::backup` `crates/orbivisor-api/src/tasks/snapshot.rs::consistency` | — | 코드 |
 | 암호화 디스크의 풀 백업은 같은 키로 암호화한 파일이다 | `crates/orbivisor-api/src/tasks/backup.rs::export_disks` | `crates/orbivisor-api/tests/backup_tasks.rs::encrypted_pool_backup_keeps_the_key_and_restores_with_a_new_one` | 시험 |
 | 암호화 VM을 평문 저장소에 담으면 알린다 | `crates/orbivisor-api/src/tasks/backup_store.rs::backup` | — | 코드 |
 | 실패한 백업은 흔적을 지우고 까닭과 함께 남는다 | `crates/orbivisor-api/src/tasks/backup.rs::discard`, `crates/orbivisor-api/src/tasks/backup_store.rs::discard`, `crates/orbivisor-api/src/tasks/backup.rs::backup_pool_full` | `crates/orbivisor-api/tests/backup_tasks.rs::failed_backup_removes_its_directory_and_records_the_error`, `crates/orbivisor-api/tests/backup_tasks.rs::backup_interrupted_by_a_restart_is_failed_and_cleaned_up` | 시험 |
@@ -718,8 +731,9 @@ CLI는 `orbivisorctl backup list`에 만든 때의 VM 이름, 백업할 곳, 단
 - **계보**: 설계 `docs/superpowers/specs/2026-11-04-backup-design.md`(계획 27: 백업 풀, `Backup` 리소스, 백업·지우기 Task, CLI)의 규칙 부분만 찾아 읽었다. 그 뒤의 번호는 계획 문서의 제목과
   코드 주석에서 확인했다 — 계획 59(TPM 상태와 게스트 얼리기), 68(저장소 백업), 91(공유 LVM qcow2의 실행 중 풀 백업과 임시 스냅샷 자리), 103(암호화 디스크). 이 계획들의 본문은 읽지
   않았다. 계획 40(증분, 매니페스트 버전 2)은 `incremental-backups`의 것이고 여기에는 부모의 지우기 거절만 닿는다.
+  - 계획 160은 일관성 기록과 블록 스냅샷 동결을 더했다. 설계 176 §7과 `docs/guide/containers.md` 스냅샷과 백업 절에서 강한 격리의 저장소 백업을 구분한다.
 - **문서와 코드의 차이**:
-  - `docs/guide/backup.md` 백업과 복원, crash-consistent — 게스트 파일 시스템을 얼리지 않는다 — `guest_agent.freeze_fs`가 켜져 있으면 얼린다(블록 스냅샷은 빼고).
+  - `D-1338` `docs/guide/backup.md`의 저장소 백업 절은 `snapshot_unsupported`가 없다고 설명한다. `crates/orbivisor-api/src/backups.rs::check_backup`은 켜진 일반 격리 컨테이너의 루트 스냅샷이 불가능할 때 이 오류를 돌려준다. `docs/guide/containers.md`의 전용 안내에는 풀 제한이 있다.
     `crates/orbivisor-api/src/tasks/snapshot.rs::take_tags`
   - 같은 절, 권한 — 읽기는 모든 사용자, 만들기·지우기는 operator 이상 — 역할 이름이 아니라 VM의 `backup.create`와 백업의 `backup.delete`를 보고, 목록도 볼 수 있는 VM의 것만 준다.
     `crates/orbivisor-api/src/authz_routes.rs::ROUTES`
@@ -734,6 +748,7 @@ CLI는 `orbivisorctl backup list`에 만든 때의 VM 이름, 백업할 곳, 단
   스냅샷을 찍지 않는 것, 저장소 백업의 쓰는 차례와 디스크를 읽다가 실패한 저장소 백업, 디스크가 없는 VM, 오래 걸린 백업의 시각, 저장소 백업 중의 재시작, 가득 찬 백업 풀의 `backup_pool_full`,
   `user_data`와 `vendor_data` 가리기, 저장소가 없어진 백업의 지우기, 지우다가 끊긴 뒤 다시 지우기, CLI의 저장소 백업 문구와 기다림 한도, 저장소 증분에 `chain`이 없는 것, 웹이 고르는 백업할 곳과
   이름 검사. 되살리기·복제·옮기기·복사·검증 중인 백업의 409 `backup_busy`와, 마이그레이션·전원 Task와 준비되지 않은 볼륨의 백업 거절도 코드로만 확인했다.
+  - 일반·강한 격리별 대상 풀 오류 차이와 `full_reason`, 강한 격리의 시점 고정 내보내기는 코드로 확인했다.
 - **실기 미확인**: 계획 91(`docs/superpowers/plans/2026-12-07-plan91-san.md`)의 실험실 기록은 공유 LVM에서 풀 백업(저장소 아닌)을 하지 않았다고 적었다. "켜진 VM의 풀 백업은 임시 스냅샷에서 읽는다"
   가운데 디스크가 공유 LVM의 qcow2인 경우에만 해당한다. 디렉터리 풀은 실제 QEMU를 띄우는 시험(`crates/orbivisord/tests/backup.rs`)이 있다.
 - **옛 블록 사본의 공간**: `qemu_fleece.rs`의 시험은 실제 QEMU가 있어야 돈다. 기본값의 숫자를 넣은 시나리오는 두 문턱의 셈을 코드로 확인한 것이다.
@@ -749,7 +764,9 @@ CLI는 `orbivisorctl backup list`에 만든 때의 VM 이름, 백업할 곳, 단
   - 옛 블록 사본을 두는 자리(암호화 VM은 실행 디렉터리) — `disk-encryption`. 복제 회차의 공간 확인 — `local-replication`. 백업 API의 읽기 세션도 같은 두 설정을 쓴다 — `backup-api`
   - 백업이 끝나기 전의 전원 동작·설정 바꾸기 거절 — `vm-power`·`vm-config`. VM의 폴더 옮기기 — `folders`. 백업이 남은 풀의 409 `pool_in_use` — `storage-pools`
   - 임시 스냅샷의 태그 청소와 얼린 파일 시스템 녹이기 — `vm-snapshots`·`guest-agent`. Task의 줄·시간 제한과 조회 권한, 오프라인·제거된 노드의 Task를 끝내기 — `tasks`. 권한 셈 — `permissions`·`effective-permissions`
+  - 컨테이너 생성·격리 기준은 `containers`에 둔다.
 - **남은 의문**:
+  - 결함 의심(`Q-1873`). `crates/orbivisor-api/src/tasks/backup_store.rs::backup`은 일반 컨테이너의 스냅샷 뒤 VM 재개와 재시도가 모두 실패해도 로그만 남기고 볼륨 읽기를 계속한다. `crates/orbivisor-api/src/tasks/backup.rs::full_disks`는 같은 상황에 읽기 전 실패한다. 저장소 백업만 성공하고 컨테이너는 멈춰 있을 수 있다. 코드로 확인했고 재현하지 않았다.
   - 의문: 풀 백업의 `manifest.json`은 VM 스펙을 그대로 담아 cloud-init 비밀번호의 해시와 `user_data`가 평문으로 남는다. 암호화 VM도 같다(대장 `Q-1217`). 앵커 — `crates/orbivisor-api/src/tasks/backup.rs::write_manifest`. 코드로만 확인.
   - 결함 의심: 저장소 백업을 `force`로 기록만 지우면 답의 풀 이름이 비어 있다. 지금 동작 — 저장소 백업의 `spec.pool`은 빈 글자인데 문구는 늘 `its files are left in storage pool`과 그 값을 쓴다.
     의심하는 까닭 — 파일이 남은 곳은 저장소이고, 같은 파일의 다른 문구는 풀과 저장소를 가른다. 앵커 — `crates/orbivisor-api/src/backups.rs::delete_backup`. 코드로만 확인, 재현하지 않음.

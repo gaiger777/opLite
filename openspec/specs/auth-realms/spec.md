@@ -1,6 +1,6 @@
 # auth-realms
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 35·36·62 · 안내서 `docs/guide/access.md#외부-인증ldap` `docs/guide/access.md#ssooidc`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 35·36·62, 151, 172 · 안내서 `docs/guide/access.md#외부-인증ldap` `docs/guide/access.md#ssooidc`
 
 ## Purpose
 
@@ -228,10 +228,19 @@ API는 이 빌드보다 낮은 판이거나 판을 적지 않은 노드가 하�
 - **THEN** 셋 다 409 `cluster_upgrading`이고 영역은 그대로다
 - **AND** `GET /realms`와 `GET /realms/corp`, 그리고 저장된 값과 같은 본문의 `PUT /realms/corp`는 200이다
 
-### Requirement: 역할 `none` 매핑은 모든 노드가 `folders`를 알 때만 쓴다
+### Requirement: 영역의 역할 매핑은 모든 노드가 지원해야 한다
 
-API는 `roles.default`나 `roles.groups[].role`이 `none`인 영역을, 기능 `folders`를 알리지 않은 노드가 하나라도 있으면 409
-`cluster_upgrading`으로 거절해야 한다(SHALL).
+API는 영역의 기본 역할과 그룹별 역할을 저장할 때 모든 노드가 `none`에는 `folders`를, `auditor`에는 `audit-hardening`을 지원하고 내장 감사자 이름과 충돌이 없는지 확인해야 한다(SHALL).
+
+#### Scenario: 감사자 매핑
+
+- **WHEN** `audit-hardening`을 알리지 않은 노드가 있을 때 `roles.default` 또는 `roles.groups[].role`에 `auditor`를 넣어 저장한다
+- **THEN** 409 `cluster_upgrading`이다
+
+#### Scenario: 사용자 정의 역할과 충돌
+
+- **WHEN** 모든 노드가 지원해도 같은 이름의 사용자 정의 역할이 있는 상태에서 `auditor`를 매핑한다
+- **THEN** 409 `role_name_taken`이다
 
 #### Scenario: 기본 역할을 none으로 만든다
 
@@ -325,6 +334,12 @@ API는 LDAP 로그인 이름의 사용자 부분을 소문자로 바꿔 디렉�
 노드는 서비스 계정(없으면 익명)으로 `base_dn` 아래에서 로그인 이름을 LDAP 필터 규칙으로 이스케이프해 넣은 `user_filter`를 찾고, 맞는
 항목이 정확히 하나일 때만 그 DN과 받은 비밀번호로 바인드해야 한다(SHALL).
 
+#### Scenario: 서비스 계정의 비밀을 풀지 못한다
+
+- **GIVEN** 서비스 계정 `bind_dn`을 지정했다
+- **WHEN** 이 노드에서 `bind_password`가 없거나 빈 글자로 읽힌다
+- **THEN** 바인드를 한 번도 보내지 않고 `LdapError::Unavailable`로 끝난다
+
 #### Scenario: 한 명을 찾는다
 
 - **WHEN** `alice`로 로그인한다
@@ -400,7 +415,7 @@ API는 연결·TLS·서비스 계정 바인드·검색이 실패하거나 사용
 
 ### Requirement: 역할은 맞는 그룹 매핑 가운데 가장 높은 것이다
 
-API는 외부 사용자의 역할을 `roles.groups` 가운데 사용자의 그룹과 맞는 것 중 가장 높은 역할(`admin` > `operator` > `viewer` > `none`)로, 맞는
+API는 외부 사용자의 역할을 `roles.groups` 가운데 사용자의 그룹과 맞는 것 중 가장 높은 역할(`admin` > `operator` > `auditor` > `viewer` > `none`)로, 맞는
 것이 없으면 `roles.default`로 정하고, 기본 역할도 없는 LDAP 로그인은 사용자를 만들지 않고 403 `no_role`로 거절해야 한다(SHALL).
 
 #### Scenario: 그룹이 여럿 맞는다
@@ -408,6 +423,11 @@ API는 외부 사용자의 역할을 `roles.groups` 가운데 사용자의 그�
 - **GIVEN** 직원 그룹은 `viewer`, 관리자 그룹은 `admin`으로 매핑했다
 - **WHEN** 두 그룹에 든 `alice`가 로그인한다
 - **THEN** 역할은 `admin`이다
+
+#### Scenario: 감사자와 다른 그룹이 같이 맞는다
+
+- **WHEN** `auditor`와 `viewer`가 함께 맞는 사용자와 `auditor`와 `operator`가 함께 맞는 사용자의 역할을 정한다
+- **THEN** 앞은 `auditor`, 뒤는 `operator`다
 
 #### Scenario: 그룹 이름의 비교
 
@@ -735,16 +755,16 @@ CLI는 `orbivisorctl realm test`의 단계 표를 보인 뒤 실패한 단계가
 | 연결 대상은 다듬은 값으로 저장하고 비교한다 | `crates/orbivisor-api/src/realms.rs::ldap_of` `crates/orbivisor-api/src/realms.rs::trim_pem` | `crates/orbivisor-api/tests/realms.rs::urls_dns_and_cas_are_trimmed_before_they_are_kept_or_compared` | 시험 |
 | 바꾸기는 영역을 통째로 바꾸고 쓰기는 revision을 지킨다 | `crates/orbivisor-api/src/realms.rs::update_realm` `crates/orbivisor-api/src/realms.rs::delete_realm` `crates/orbivisor-api/src/realms.rs::spec_of` | `crates/orbivisor-api/tests/realms.rs::realms_are_created_read_updated_and_deleted` `crates/orbivisor-api/tests/realms.rs::bad_realms_are_rejected` | 시험 |
 | 영역 쓰기는 모든 노드가 이 빌드의 판일 때만 한다 | `crates/orbivisor-api/src/realms.rs::create_realm` `crates/orbivisor-api/src/realms.rs::delete_realm` `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/realms.rs::update_realm` | `crates/orbivisor-api/tests/realms.rs::realms_wait_until_every_node_runs_this_build` | 시험 |
-| 역할 `none` 매핑은 모든 노드가 `folders`를 알 때만 쓴다 | `crates/orbivisor-api/src/realms.rs::require_none_role` | `crates/orbivisor-api/tests/realms.rs::mapping_to_none_waits_for_folders` | 시험 |
+| 영역의 역할 매핑은 모든 노드가 지원해야 한다 | `crates/orbivisor-api/src/realms.rs::require_role_features` `crates/orbivisor-api/src/permissions.rs::check_auditor` | `crates/orbivisor-api/tests/realms.rs::mapping_to_none_waits_for_folders` `crates/orbivisor-api/tests/permissions.rs::auditor_needs_every_node_to_know_the_feature` `crates/orbivisor-api/tests/permissions.rs::a_custom_role_named_auditor_blocks_the_builtin` | 시험 |
 | 로그인하기 전에 영역 목록을 읽을 수 있다 | `crates/orbivisor-api/src/realms.rs::list_login_realms` | `crates/orbivisor-api/tests/realms.rs::the_login_screen_lists_realms_without_login` | 시험 |
 | 비밀번호 로그인은 있는 LDAP 영역에만 된다 | `crates/orbivisor-api/src/users.rs::login` `crates/orbivisor-api/src/users.rs::login_realm` | `crates/orbivisor-api/tests/ldap_login.rs::failed_realm_logins_give_distinct_errors` `crates/orbivisor-api/tests/realms.rs::oidc_realms_are_listed_for_the_login_screen_but_reject_password_logins` | 시험 |
 | 외부 사용자의 이름은 `<사용자>@<영역>`이다 | `crates/orbivisor-types/src/auth.rs::external_name` `crates/orbivisor-api/src/users.rs::login_realm` | `crates/orbivisor-api/tests/ldap_login.rs::the_first_login_creates_the_external_user_and_later_logins_do_not_write` `crates/orbivisor-api/tests/ldap_login.rs::failed_realm_logins_give_distinct_errors` | 시험 |
 | 디렉터리와는 TLS로만 말한다 | `crates/orbivisor-api/src/ldap.rs::connect` `crates/orbivisor-api/src/ldap.rs::client_config` | `crates/orbivisor-api/tests/ldap.rs::a_user_is_found_and_bound_over_ldaps_and_starttls` `crates/orbivisor-api/tests/ldap.rs::the_host_name_and_starttls_are_required` `crates/orbivisor-api/tests/ldap.rs::an_unreachable_directory_is_unavailable` | 시험 |
-| 필터에 맞는 항목이 하나일 때만 그 항목으로 바인드한다 | `crates/orbivisor-api/src/ldap.rs::steps` | `crates/orbivisor-api/tests/ldap.rs::special_characters_in_the_user_name_are_escaped` `crates/orbivisor-api/tests/ldap.rs::the_search_stops_at_two_entries` `crates/orbivisor-api/tests/ldap.rs::wrong_credentials_are_invalid` `crates/orbivisor-api/tests/ldap.rs::without_a_service_account_the_search_is_anonymous` `crates/orbivisor-api/tests/ldap.rs::a_user_is_found_and_bound_over_ldaps_and_starttls` | 시험 |
+| 필터에 맞는 항목이 하나일 때만 그 항목으로 바인드한다 | `crates/orbivisor-api/src/ldap.rs::steps` | `crates/orbivisor-api/tests/ldap.rs::an_empty_service_password_is_never_sent` `crates/orbivisor-api/tests/ldap.rs::special_characters_in_the_user_name_are_escaped` `crates/orbivisor-api/tests/ldap.rs::the_search_stops_at_two_entries` `crates/orbivisor-api/tests/ldap.rs::wrong_credentials_are_invalid` `crates/orbivisor-api/tests/ldap.rs::without_a_service_account_the_search_is_anonymous` `crates/orbivisor-api/tests/ldap.rs::a_user_is_found_and_bound_over_ldaps_and_starttls` | 시험 |
 | 자격 증명 실패는 까닭을 구별해 알리지 않는다 | `crates/orbivisor-api/src/ldap.rs::authenticate` `crates/orbivisor-api/src/ldap.rs::MIN_FAILURE` `crates/orbivisor-api/src/users.rs::wrong_credentials` | `crates/orbivisor-api/tests/ldap.rs::wrong_credentials_are_invalid` `crates/orbivisor-api/tests/ldap.rs::invalid_credentials_take_at_least_300ms` `crates/orbivisor-api/tests/ldap_login.rs::failed_realm_logins_give_distinct_errors` | 시험 |
 | 디렉터리를 쓸 수 없으면 503으로 답한다 | `crates/orbivisor-api/src/users.rs::login_realm` `crates/orbivisor-api/src/ldap.rs::steps` | `crates/orbivisor-api/tests/ldap_login.rs::failed_realm_logins_give_distinct_errors` `crates/orbivisor-api/tests/ldap.rs::an_unreachable_directory_is_unavailable` | 시험 |
 | 디렉터리 확인은 정해진 시간 안에 끝난다 | `crates/orbivisor-api/src/ldap.rs::deadline` `crates/orbivisor-api/src/ldap.rs::authenticate` | `crates/orbivisor-api/tests/ldap.rs::the_whole_check_has_a_deadline` `crates/orbivisor-api/tests/ldap.rs::an_unreachable_directory_is_unavailable` | 시험 |
-| 역할은 맞는 그룹 매핑 가운데 가장 높은 것이다 | `crates/orbivisor-types/src/realm.rs::RoleMapping` `crates/orbivisor-types/src/realm.rs::same_group` `crates/orbivisor-api/src/users.rs::login_realm` | `crates/orbivisor-types/src/realm.rs::role_for_picks_the_highest_matching_role` `crates/orbivisor-types/src/realm.rs::role_for_ignores_ascii_case_and_surrounding_spaces` `crates/orbivisor-types/src/realm.rs::role_for_falls_back_to_default_or_none` `crates/orbivisor-types/src/realm.rs::role_for_accepts_none` `crates/orbivisor-api/tests/ldap_login.rs::failed_realm_logins_give_distinct_errors` | 시험 |
+| 역할은 맞는 그룹 매핑 가운데 가장 높은 것이다 | `crates/orbivisor-types/src/realm.rs::RoleMapping` `crates/orbivisor-types/src/realm.rs::same_group` `crates/orbivisor-api/src/users.rs::login_realm` | `crates/orbivisor-types/src/realm.rs::mapping_prefers_operator_over_auditor_over_viewer` `crates/orbivisor-types/src/realm.rs::role_for_picks_the_highest_matching_role` `crates/orbivisor-types/src/realm.rs::role_for_ignores_ascii_case_and_surrounding_spaces` `crates/orbivisor-types/src/realm.rs::role_for_falls_back_to_default_or_none` `crates/orbivisor-types/src/realm.rs::role_for_accepts_none` `crates/orbivisor-api/tests/ldap_login.rs::failed_realm_logins_give_distinct_errors` | 시험 |
 | 로그인은 외부 사용자를 만들고 역할이 바뀌면 옛 세션을 끝낸다 | `crates/orbivisor-api/src/users.rs::upsert_external` `crates/orbivisor-api/src/users.rs::login_realm` `crates/orbivisor-api/src/auth.rs::principal_for` | `crates/orbivisor-api/tests/ldap_login.rs::the_first_login_creates_the_external_user_and_later_logins_do_not_write` `crates/orbivisor-api/tests/ldap_login.rs::a_changed_group_changes_the_role_and_ends_old_sessions` `crates/orbivisor-api/tests/ldap_login.rs::concurrent_first_logins_make_one_user` `crates/orbivisor-api/tests/ldap_login.rs::the_password_of_an_external_user_cannot_be_changed` | 시험 |
 | 로그인 때 본 그룹을 외부 사용자에 적는다 | `crates/orbivisor-api/src/users.rs::upsert_external` | — | 코드 |
 | 섞인 판에서는 영역 로그인을 거절한다 | `crates/orbivisor-api/src/users.rs::login_realm` `crates/orbivisor-api/src/cluster.rs::require_current` | `crates/orbivisor-api/tests/ldap_login.rs::realm_logins_wait_until_every_node_runs_this_build` | 시험 |
@@ -759,6 +779,7 @@ CLI는 `orbivisorctl realm test`의 단계 표를 보인 뒤 실패한 단계가
 
 ## 확인 메모
 
+- **증분 계보**: 계획 151의 감사자 역할과 172의 빈 비밀번호 차단을 대조했다. LDAP·OIDC 비밀 칸의 저장은 `stored-secrets`가 다룬다.
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-06-enterprise-design.md` 3장과 계획 35가 영역 리소스, LDAP 확인, 외부 사용자, 시험 동작, CLI·웹을 만들었다.
   - 같은 설계 4장과 계획 36이 영역 화면과 `realm show`·`list`·`test`에 OIDC 영역을 더했다.
@@ -770,7 +791,7 @@ CLI는 `orbivisorctl realm test`의 단계 표를 보인 뒤 실패한 단계가
     `invalid_credentials`이고 주소의 시도로 센다. 설계 §3.6은 이 차례를 적었고 안내서만 줄여 썼다. `crates/orbivisor-api/src/users.rs::login_realm`
   - 같은 절 "시도 제한" — 401 말고 403 `no_role`과 503 `realm_unavailable`도 실패로 센다 — 섞인 판의 409 `cluster_upgrading`도 실패로 남는다(설계 §3.6은
     409까지 적었다). `crates/orbivisor-api/src/users.rs::login_realm`
-  - 같은 절 "역할 매핑" — 매핑이나 기본 역할에 `none`을 줄 수 있다 — API와 CLI는 받지만 웹 작성기는 둘 다 `admin`·`operator`·`viewer`만 고르게 한다(아래 첫 결함
+  - 같은 절 "역할 매핑" — 매핑이나 기본 역할에 `none`을 줄 수 있다 — API와 CLI는 받지만 웹 작성기는 둘 다 `admin`·`operator`·`auditor`·`viewer`만 고르게 한다(아래 첫 결함
     의심과 뿌리가 같다). `web/src/realms/create/realm.tsx::ROLES`
   - 같은 절 "역할 매핑" — 정해진 역할이 지금과 같으면 아무것도 쓰지 않는다 — 역할이 같아도 그룹 값이 달라졌으면 사용자를 쓴다(바로 다음 "그룹 연결"은 맞게 적었다).
     `crates/orbivisor-api/src/users.rs::upsert_external`

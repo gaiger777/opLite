@@ -1,6 +1,6 @@
 # web-shell
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 web · 계보 계획 61, 77, 80, 85, 110, 116 · 안내서 `docs/guide/web-ui.md#메뉴사이드바`
+> 기준 main `79184548` (2026-12-27) · 도메인 web · 계보 계획 61, 77, 80, 85, 110, 116, 151, 161 · 안내서 `docs/guide/web-ui.md#메뉴사이드바`
 
 ## Purpose
 
@@ -575,13 +575,19 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 
 ### Requirement: 모양 설정은 브라우저에 남고 바로 바뀐다
 
-웹은 사용자 메뉴에서 고른 밀도, 테마, 언어, 설명 보기를 그 브라우저에 기억하고 페이지를 새로 읽지 않고 바로 적용해야 한다(SHALL).
+웹은 사용자 메뉴에서 고른 밀도, 테마, 언어, 설명 보기를 브라우저 사본에 두고 페이지를 새로 읽지 않고 바로 적용하며 로그인한 사용자의 변경은 클러스터와 동기화해야 한다(SHALL).
 
 #### Scenario: 처음 값
 
 - **WHEN** 고른 적이 없거나 남은 값이 알 수 없는 값이다
 - **THEN** 밀도는 편안하게, 테마는 시스템 설정, 설명은 보이기다
 - **AND** 언어는 브라우저의 언어가 한국어면 한국어, 아니면 영어다
+
+#### Scenario: 다른 계정으로 로그인
+
+- **GIVEN** 이전 사용자의 공용 사본에 어두운 테마가 남아 있다
+- **WHEN** 로그인 화면에서 별도로 테마를 선택하지 않고 테마 설정이 없는 다른 계정으로 들어간다
+- **THEN** 이전 사용자의 테마를 넘기지 않는다. 사본을 합치는 조건과 재전송은 `user-preferences`에서 다룬다.
 
 #### Scenario: 휴대폰 폭의 밀도
 
@@ -730,7 +736,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 | `g` 다음 키는 1초 안에 눌러야 옮겨 간다 | `web/src/lib/shortcuts.ts::createSequence` `web/src/lib/shortcuts.ts::SEQUENCE_MS` `web/src/layout/AppLayout.tsx::GO_TARGETS` | `web/src/lib/shortcuts.test.ts` `web/src/layout/HeaderTools.test.tsx` | 시험 |
 | 한 글자 단축키는 글을 쓰는 곳에서 받지 않는다 | `web/src/lib/shortcuts.ts::useShortcuts` `web/src/lib/shortcuts.ts::isTyping` `web/src/lib/shortcuts.ts::dialogOpen` `web/src/lib/shortcuts.ts::dndHeld` `web/src/lib/shortcuts.ts::letterKey` | `web/src/layout/HeaderTools.test.tsx` `web/src/lib/shortcuts.test.ts` | 시험 |
 | 단축키 도움말은 단축키 표를 묶음으로 보인다 | `web/src/layout/ShortcutsHelp.tsx::ShortcutsHelp` `web/src/lib/shortcuts.ts::SHORTCUTS` `web/src/lib/shortcuts.ts::keyLabel` | `web/src/layout/HeaderTools.test.tsx` `web/src/lib/shortcuts.test.ts` | 시험 |
-| 모양 설정은 브라우저에 남고 바로 바뀐다 | `web/src/lib/density.tsx::DensityProvider` `web/src/lib/theme.tsx::ThemeProvider` `web/src/lib/guides.ts::useGuides` `web/src/i18n/index.ts::setLanguage` `web/src/lib/prefs.ts::readPref` `web/src/layout/UserMenu.tsx::UserMenu` | `web/src/layout/AppLayout.test.tsx` `web/src/lib/density.test.tsx` `web/src/lib/guides.test.tsx` | 시험 |
+| 모양 설정은 브라우저에 남고 바로 바뀐다 | `web/src/lib/density.tsx::DensityProvider` `web/src/lib/theme.tsx::ThemeProvider` `web/src/lib/guides.ts::useGuides` `web/src/i18n/index.ts::setLanguage` `web/src/lib/prefs.ts::readPref` `web/src/layout/UserMenu.tsx::UserMenu` `web/src/lib/prefsSync.ts::applyPrefs` | `web/src/layout/AppLayout.test.tsx` `web/src/lib/density.test.tsx` `web/src/lib/guides.test.tsx` `web/src/lib/prefsSync.test.ts` | 시험 |
 | 옛 판이 남긴 메뉴 기억은 옮기거나 지운다 | `web/src/layout/AppLayout.tsx::useMenuChangedNotice` `web/src/layout/Sidebar.tsx::dropLastTabs` `web/src/lib/prefs.ts::readUserPref` | `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 메뉴 화면은 "이 화면" 안내를 펼친 채 시작한다 | `web/src/guide/PageGuide.tsx::PageGuide` `web/src/guide/steps.ts::GUIDE_STEPS` `web/src/components/PageHeader.tsx::PageHeader` | `web/src/guide/PageGuide.test.tsx` `web/src/help/HelpPanel.test.tsx` | 시험 |
 | 도움말은 패널 하나에 정해진 차례로 보인다 | `web/src/help/HelpPanel.tsx::HelpPanel` `web/src/help/HelpBody.tsx::HelpBody` `web/src/help/help.ts::openHelp` `web/src/help/pageTopic.ts::useIsPageTopic` `web/src/components/InfoButton.tsx::InfoButton` `web/src/components/EmptyState.tsx::EmptyState` | `web/src/help/HelpPanel.test.tsx` `web/src/guide/PageGuide.test.tsx` | 시험 |
@@ -837,5 +843,5 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
     `web/src/layout/nav.ts::crumbsOf`.
   - 의문: 메뉴의 점이 경보나 Task를 읽지 못한 것과 없는 것을 가르지 않는다. 읽기가 실패하면 0으로 세어 점이 없다. 앵커 — `web/src/layout/badges.ts::useNavBadges`.
   - 화면 조각을 받지 못한 까닭은 오류 글로만 가린다. 망이 끊겨 같은 글이 나면 그때도 새 버전이 있다고 안내한다(브라우저의 글은 저장소 밖의 사실). `web/src/layout/RouteError.tsx::isChunkError`.
-  - 메뉴에는 보이는데 화면이 막는 감사 로그는 대장 `Q-843`(`audit-log`), 메뉴와 주소가 함께 막는 보안 점검은 `Q-869`(`security-baseline`), 자원 하나에만 권한이
+  - 메뉴와 화면이 같은 권한 판정을 쓰게 된 감사 로그는 대장 `Q-843`(`audit-log`), 메뉴와 주소가 함께 막는 보안 점검은 `Q-869`(`security-baseline`), 자원 하나에만 권한이
     있는 사용자에게 공간 항목이 없는 것은 `Q-821`(`inventory-view`)이다.

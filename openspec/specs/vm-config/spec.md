@@ -1,6 +1,6 @@
 # vm-config
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 1, 4, 5, 8, 85, 136, 137 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`
+> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 1, 4, 5, 8, 85, 136, 137, 96-8, 175, 176 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`
 
 ## Purpose
 
@@ -86,6 +86,11 @@ VM을 담은 응답은 cloud-init의 `password`와 `user_data`를 누구에게�
 
 - **WHEN** viewer가 `POST /vms`를 부른다
 - **THEN** 403 `forbidden`이다. 같은 사용자의 `GET /vms`는 200이다
+
+#### Scenario: 기존 루트로 컨테이너를 만든다
+
+- **WHEN** 필요한 자원 권한이 있는 `operator`가 `vm.container` 없이 일반 격리와 강한 격리의 컨테이너를 각각 `POST /vms`로 만든다
+- **THEN** 일반 격리는 403이고 적합한 `guest-rootfs`를 붙인 강한 격리는 201이다
 
 ### Requirement: 이름은 규칙을 지키고 겹치지 않는다
 
@@ -303,6 +308,11 @@ MAC이 없는 NIC에는 `52:54:00:`으로 시작하는 MAC을 채워 저장하�
 - **WHEN** `template`을 뺀 스펙으로 `base`를, `template: true`인 스펙으로 `web`을 고친다
 - **THEN** 둘 다 200이고 `base`는 템플릿으로, `web`은 보통 VM으로 남는다
 
+#### Scenario: 컨테이너 여부를 바꾼다
+
+- **WHEN** VM에 `container: {}`를 더하거나 기존 컨테이너에서 이 칸을 제거한다
+- **THEN** 두 경우 모두 400 `container_immutable`이다
+
 ### Requirement: 바꾸기는 읽은 뒤의 변경을 덮어쓰지 않는다
 
 `If-Match`가 있는 `PUT /vms/{key}`는 VM의 revision이 다르면 스펙의 값을 검증하기 전에 412 `revision_mismatch`로 거절하고, 없으면 최신 VM 위에서 다시 검증한 뒤에만 저장해야 한다(SHALL).
@@ -327,7 +337,7 @@ MAC이 없는 NIC에는 `52:54:00:`으로 시작하는 MAC을 채워 저장하�
 
 ### Requirement: 진행 중인 작업이 있으면 바꾸거나 지우지 않는다
 
-마이그레이션·클러스터 사이 옮기기·스냅샷 만들기·스냅샷 되돌리기·백업·복제·내보내기·템플릿 되돌리기가 끝나지 않은 VM의 `PUT`과 `DELETE`를, 라이브 복원 중이면 지우기와 디스크·노드 바꾸기를 409로 거절해야 한다(SHALL).
+API는 마이그레이션·클러스터 사이 옮기기·스냅샷 만들기·스냅샷 되돌리기·백업·복제·내보내기·템플릿 되돌리기·템플릿용 에이전트 설치가 끝나지 않은 VM의 `PUT`과 `DELETE`를, 라이브 복원 중이면 지우기와 디스크·노드 바꾸기를 409로 거절해야 한다(SHALL).
 
 #### Scenario: 마이그레이션 중
 
@@ -352,6 +362,11 @@ MAC이 없는 NIC에는 `52:54:00:`으로 시작하는 MAC을 채워 저장하�
 - **GIVEN** VM `web`이 라이브 복원 중이다
 - **WHEN** 디스크나 노드를 바꾸는 `PUT`을 보낸다
 - **THEN** 409 `vm_restoring`이다. 디스크와 노드가 그대로인 `PUT`은 이 까닭으로 막지 않는다
+
+#### Scenario: 꺼진 디스크에 게스트 에이전트를 넣는 중이다
+
+- **WHEN** `vm-template-tools`가 끝나기 전에 `PUT /vms/web` 또는 `DELETE /vms/web`을 보낸다
+- **THEN** 두 요청 모두 409 `vm_busy`다
 
 ### Requirement: 켜진 VM의 노드는 바꾸기로 옮기지 않는다
 
@@ -391,6 +406,11 @@ MAC이 없는 NIC에는 `52:54:00:`으로 시작하는 MAC을 채워 저장하�
 - **THEN** 200이고 헤더 `orbivisor-task`가 없으며 다음 시작부터 쓴다. 스펙을 저장한 뒤 Task를 만들지 못했을 때도 헤더 없는 200이다
 - **AND** `power`를 `running`으로 보낸 하드웨어 변경은 VM이 켜지거나 꺼지는 중이면 저장하지 않고 409 `vm_busy`다. `power`가 `stopped`면 끝나지
   않은 핫플러그 Task가 없는 한 꺼지는 중에도 200이다
+
+#### Scenario: 일반 컨테이너의 CPU와 메모리를 늘린다
+
+- **WHEN** 최대값을 미리 정하지 않은 실행 중 일반 컨테이너에 `cpu.cores=3`과 현재보다 100 MiB 큰 `memory_mib`를 보낸다
+- **THEN** 200과 작업 id를 받고 성공하면 vCPU가 3개가 되고 메모리가 100 MiB 늘어난다
 
 ### Requirement: 바꾸기의 power는 전원 Task 없이 저장한다
 
@@ -567,6 +587,11 @@ VM을 지우면 Task 없이 204로 끝내고, 그 VM의 볼륨과 백업은 남�
 - **WHEN** 바꿀 옵션 없이 `orbivisorctl vm set web`을 부른다
 - **THEN** 요청을 보내지 않고 사용법 오류로 끝난다
 
+#### Scenario: 일반 컨테이너의 격리를 올린다
+
+- **WHEN** 중첩을 켠 컨테이너에 `vm set ct --isolation vm`을 준다
+- **THEN** `container`를 `{"isolation":"vm"}`으로 바꾸고 `nesting`은 빼며 `--isolation shared`로 낮추는 옵션은 받지 않는다
+
 ### Requirement: CLI의 vm delete는 스냅샷을 함께 지울 수 있다
 
 `vm delete --with-snapshots`는 VM이 꺼졌고 모든 스냅샷이 준비됐는지 먼저 확인한 뒤 스냅샷을 모두 지우고 VM을 지워야 한다(SHALL).
@@ -737,7 +762,7 @@ VM을 지우면 Task 없이 204로 끝내고, 그 VM의 볼륨과 백업은 남�
 | 목록은 볼 수 있는 VM만 준다 | `crates/orbivisor-api/src/resources.rs::list` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` `crates/orbivisor-api/tests/vms.rs::list_returns_revision_and_items` `crates/orbivisor-api/tests/k8s_fence.rs::lists_filter_by_label` | 시험 |
 | VM은 id나 이름으로 본다 | `crates/orbivisor-api/src/resources.rs::lookup` | `crates/orbivisor-api/tests/vms.rs::create_assigns_mac_and_validates_spec` `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` | 시험 |
 | 응답은 cloud-init의 비밀을 가린다 | `crates/orbivisor-api/src/vms.rs::mask_spec` `crates/orbivisor-api/src/vms.rs::public_vm` `crates/orbivisor-api/src/vms.rs::keep_masked_data` | `crates/orbivisor-api/tests/cloud_init.rs::passwords_are_stored_as_sha512_crypt_and_never_returned` `crates/orbivisor-api/tests/cloud_init.rs::a_mask_needs_a_stored_password_and_hashes_are_kept` `crates/orbivisor-api/tests/cloud_init.rs::user_data_is_hidden_from_readers` | 시험 |
-| 만들기는 폴더의 vm.create와 붙이는 자원의 권한이 필요하다 | `crates/orbivisor-api/src/vms.rs::create_vm` `crates/orbivisor-api/src/vms.rs::check_attachments` `crates/orbivisor-api/src/authz/mod.rs::require_new` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/vms.rs::operators_manage_vms_and_viewers_only_read` | 시험 |
+| 만들기는 폴더의 vm.create와 붙이는 자원의 권한이 필요하다 | `crates/orbivisor-api/src/vms.rs::create_vm` `crates/orbivisor-api/src/vms.rs::check_attachments` `crates/orbivisor-api/src/authz/mod.rs::require_new` `crates/orbivisor-api/src/containers.rs::check_privilege` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/vms.rs::operators_manage_vms_and_viewers_only_read` `crates/orbivisor-api/tests/containers.rs::strong_isolation_needs_no_container_privilege` | 시험 |
 | 이름은 규칙을 지키고 겹치지 않는다 | `crates/orbivisor-api/src/resources.rs::check_name` `crates/orbivisor-types/src/resource.rs::validate_name` `crates/orbivisor-cluster/src/state_machine.rs::apply_command_keeping` | `crates/orbivisor-api/tests/vms.rs::create_assigns_mac_and_validates_spec` `crates/orbivisor-types/src/resource.rs::validates_names` | 시험 |
 | 스펙은 저장 전에 검증하고 빠진 칸은 기본값으로 채운다 | `crates/orbivisor-types/src/vm.rs::validate` | `crates/orbivisor-api/tests/vms.rs::create_assigns_mac_and_validates_spec` `crates/orbivisor-api/tests/vms.rs::hotplug_maximums_are_stored_as_given_and_wait_for_all_nodes` | 시험 |
 | 머신 종류는 노드의 CPU 아키텍처를 따른다 | `crates/orbivisor-api/src/vms.rs::fill_machine` `crates/orbivisor-api/src/vms.rs::default_machine` `crates/orbivisor-api/src/vms.rs::check_node_arch` | `crates/orbivisor-api/tests/vms.rs::create_without_machine_uses_the_cluster_architecture` `crates/orbivisor-api/tests/vms.rs::machine_must_match_the_node_architecture` | 시험 |
@@ -745,25 +770,25 @@ VM을 지우면 Task 없이 204로 끝내고, 그 VM의 볼륨과 백업은 남�
 | 디스크와 네트워크는 있는 것만 붙인다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::deleting_volumes` | `crates/orbivisor-api/tests/vms.rs::disks_must_exist_and_belong_to_one_vm` `crates/orbivisor-api/tests/vms.rs::create_assigns_mac_and_validates_spec` | 시험 |
 | 지정한 노드는 VM을 둘 수 있어야 한다 | `crates/orbivisor-api/src/vms.rs::prepare_with` | `crates/orbivisor-api/tests/vms.rs::a_witness_cannot_hold_vms` `crates/orbivisor-api/tests/vms.rs::a_maintenance_node_cannot_be_chosen` | 시험 |
 | 켜진 채 만들면 노드를 고른다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/scheduler.rs::schedule_with` `crates/orbivisor-api/src/vms.rs::hide_node_reasons` | `crates/orbivisor-api/tests/vms.rs::running_creation_follows_placement_rules` `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` | 시험 |
-| guest_os는 Arm용 Windows의 장치를 정한다 | `crates/orbivisor-qemu/src/cmdline.rs` `crates/orbivisor-types/src/node.rs::GUEST_OS` `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-qemu/src/cmdline.rs::windows_on_arm_uses_ramfb_and_usb_cdroms` `crates/orbivisor-api/tests/vtpm_api.rs::windows_on_arm_spec_is_accepted` | 시험 |
+| guest_os는 Arm용 Windows의 장치를 정한다 | `crates/orbivisor-qemu/src/cmdline.rs::build_cmdline` `crates/orbivisor-types/src/node.rs::GUEST_OS` `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-qemu/src/cmdline.rs::windows_on_arm_uses_ramfb_and_usb_cdroms` `crates/orbivisor-api/tests/vtpm_api.rs::windows_on_arm_spec_is_accepted` | 시험 |
 | 바꾸기는 스펙과 레이블을 통째로 바꾼다 | `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/vms.rs::update_checks_if_match_revision` `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` | 시험 |
-| 폴더·이전 출처·템플릿 표시는 바꾸기로 바뀌지 않는다 | `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-types/src/resource.rs::keep_migrated_from` `crates/orbivisor-types/src/resource.rs::set_migrated_from` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/vms.rs::the_server_alone_sets_the_migrated_from_label` `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` | 시험 |
+| 폴더·이전 출처·템플릿 표시는 바꾸기로 바뀌지 않는다 | `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-types/src/resource.rs::keep_migrated_from` `crates/orbivisor-types/src/resource.rs::set_migrated_from` `crates/orbivisor-api/src/containers.rs::check_spec` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/vms.rs::the_server_alone_sets_the_migrated_from_label` `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` `crates/orbivisor-api/tests/containers.rs::a_vm_never_becomes_a_container_or_back` | 시험 |
 | 바꾸기는 읽은 뒤의 변경을 덮어쓰지 않는다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/resources.rs::if_match` | `crates/orbivisor-api/tests/vms.rs::update_checks_if_match_revision` | 시험 |
-| 진행 중인 작업이 있으면 바꾸거나 지우지 않는다 | `crates/orbivisor-api/src/snapshots.rs::check_no_migration` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` | `crates/orbivisor-api/tests/migrate.rs::assert_busy` `crates/orbivisor-api/tests/backups.rs::an_unfinished_backup_holds_the_vm` `crates/orbivisor-api/tests/templates_api.rs::an_unfinished_untemplate_blocks_start_update_and_delete` `crates/orbivisor-api/tests/live_restore_tasks.rs::store_backup_live_restore_runs_survives_restarts_and_pivots` `crates/orbivisor-api/tests/fleet_incoming.rs::reservations_hold_renew_and_commit_once` | 시험 |
+| 진행 중인 작업이 있으면 바꾸거나 지우지 않는다 | `crates/orbivisor-api/src/snapshots.rs::check_no_migration` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/migrate.rs::assert_busy` `crates/orbivisor-api/tests/backups.rs::an_unfinished_backup_holds_the_vm` `crates/orbivisor-api/tests/templates_api.rs::an_unfinished_untemplate_blocks_start_update_and_delete` `crates/orbivisor-api/tests/live_restore_tasks.rs::store_backup_live_restore_runs_survives_restarts_and_pivots` `crates/orbivisor-api/tests/fleet_incoming.rs::reservations_hold_renew_and_commit_once` `crates/orbivisor-api/tests/template_tools.rs::refused_before_a_task_is_made` | 시험 |
 | 켜진 VM의 노드는 바꾸기로 옮기지 않는다 | `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-api/tests/vms.rs::start_schedules_and_stop_completes` | 시험 |
-| 켜진 VM의 하드웨어 변경은 Task로 적용한다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::check_hot_change` | `crates/orbivisor-api/tests/hotplug.rs::put_applies_vcpus_while_running` `crates/orbivisor-api/tests/hotplug.rs::put_without_hotplug_keeps_the_old_rules` | 시험 |
+| 켜진 VM의 하드웨어 변경은 Task로 적용한다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::check_hot_change` `crates/orbivisor-api/src/vms.rs::update_vm` | `crates/orbivisor-api/tests/hotplug.rs::put_applies_vcpus_while_running` `crates/orbivisor-api/tests/hotplug.rs::put_without_hotplug_keeps_the_old_rules` `crates/orbivisor-api/tests/containers.rs::a_running_container_is_resized_at_once` | 시험 |
 | 바꾸기의 power는 전원 Task 없이 저장한다 | `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::check_stopping_devices` | `crates/orbivisor-api/tests/hotplug.rs::a_vm_stopping_with_changed_devices_starts_after_it_stops` `crates/orbivisor-api/tests/vms.rs::a_node_outside_node_affinity_is_refused_or_replaced_at_start` | 시험 |
 | 크기와 HA의 변경은 감사 기록에 남는다 | `crates/orbivisor-api/src/vms.rs::size_note` `crates/orbivisor-api/src/vms.rs::ha_note` | `crates/orbivisor-api/src/vms.rs::audit_notes_size_changes` `crates/orbivisor-api/src/vms.rs::audit_notes_ha_on_and_off` | 시험 |
 | 꺼지고 스냅샷이 없는 VM만 지운다 | `crates/orbivisor-api/src/vms.rs::delete_vm` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/vms.rs::start_schedules_and_stop_completes` `crates/orbivisor-api/tests/snapshots.rs::snapshots_block_vm_and_volume_deletion` `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` | 시험 |
 | 지우기는 볼륨과 백업을 남긴다 | `crates/orbivisor-api/src/vms.rs::delete_vm` `crates/orbivisor-api/src/permissions.rs::drop_orphans` | `crates/orbivisor-api/tests/volumes.rs::creates_and_deletes_volume_files` `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` `crates/orbivisor-api/tests/permissions.rs::deleting_users_folders_and_objects_drops_their_grants` | 시험 |
 | CLI는 VM 목록과 자세한 정보를 보여준다 | `crates/orbivisorctl/src/cli.rs::vm_row` `crates/orbivisorctl/src/cli.rs::vm_get` `crates/orbivisorctl/src/access.rs::FolderFilter` | `crates/orbivisorctl/src/cli.rs::vm_list_shows_migration_target` `crates/orbivisorctl/src/cli.rs::vm_get_writes_the_summary_to_stderr` | 시험 |
 | CLI의 vm create는 꺼진 채 만든다 | `crates/orbivisorctl/src/cli.rs::vm` `crates/orbivisorctl/src/cli.rs::default_machine` `crates/orbivisorctl/src/firmware.rs::apply_preset` `crates/orbivisorctl/src/firmware.rs::check_preset` | — | 코드 |
-| CLI의 vm set은 준 값만 바꾼다 | `crates/orbivisorctl/src/cli.rs::vm_set_spec` `crates/orbivisorctl/src/cli.rs::put_spec` `crates/orbivisorctl/src/cli.rs::SpecRetries` | `crates/orbivisorctl/src/cli.rs::vm_set_changes_only_the_given_cpu_and_memory_values` `crates/orbivisorctl/src/cli.rs::spec_update_retries_mismatch_and_busy` | 시험 |
+| CLI의 vm set은 준 값만 바꾼다 | `crates/orbivisorctl/src/cli.rs::vm_set_spec` `crates/orbivisorctl/src/cli.rs::put_spec` `crates/orbivisorctl/src/cli.rs::SpecRetries` | `crates/orbivisorctl/src/cli.rs::vm_set_changes_only_the_given_cpu_and_memory_values` `crates/orbivisorctl/src/cli.rs::spec_update_retries_mismatch_and_busy` `crates/orbivisorctl/src/cli.rs::vm_set_raises_the_isolation_only` | 시험 |
 | CLI의 vm delete는 스냅샷을 함께 지울 수 있다 | `crates/orbivisorctl/src/cli.rs::vm` `crates/orbivisorctl/src/cli.rs::check_deletable` `crates/orbivisorctl/src/cli.rs::schedule_is_on` | `crates/orbivisord/tests/snapshots.rs::stopped_vm_snapshot_restores_disk_content` `crates/orbivisord/tests/snapshots.rs::running_vm_snapshots_revert_resize_and_delete` `crates/orbivisorctl/src/cli.rs::delete_with_snapshots_checks_everything_first` `crates/orbivisorctl/src/cli.rs::delete_with_snapshots_turns_a_schedule_off` | 시험 |
 | 웹에서 지우려면 이름이나 수를 입력한다 | `web/src/vms/VmDeleteDialog.tsx::VmDeleteDialog` `web/src/vms/VmBulkDialog.tsx::VmBulkDialog` `web/src/vms/bulk.ts::TYPED` | `web/src/vms/VmListPage.test.tsx` | 시험 |
 | 웹의 VM 화면은 할 수 있는 동작만 내놓는다 | `web/src/vms/VmListPage.tsx` `web/src/vms/VmMenu.tsx::VmMenu` `web/src/vms/VmBulkDialog.tsx::VmBulkDialog` `web/src/vms/bulk.ts::bulkReason` `web/src/vms/bulk.ts::snapshotName` `web/src/vms/quick.ts::withExcluded` `web/src/vms/VmDetailPage.tsx` `web/src/vms/detail/tabs.ts::VM_TABS` | `web/src/vms/VmListPage.test.tsx` `web/src/vms/bulk.test.ts` `web/src/vms/VmQuickActions.test.tsx` `web/src/vms/VmDetailPage.test.tsx` `web/src/vms/detail/VmDetail.test.tsx` | 시험 |
 | 웹 편집은 바뀐 것과 적용 시점을 보인다 | `web/src/vms/VmFormPage.tsx::VmForm` `web/src/vms/form/changes.ts::formChanges` `web/src/vms/form/useVmEdit.tsx::useVmEdit` `web/src/vms/form/useVmEdit.tsx::rebase` `web/src/vms/form/submit.ts::updateVm` `web/src/vms/detail/HardwareSheet.tsx::HardwareSheet` | `web/src/vms/VmFormPage.test.tsx` `web/src/vms/detail/VmDetail.test.tsx` | 시험 |
-| Terraform은 VM을 선언한 대로 맞춘다 | `terraform/internal/resources/kinds.go` `terraform/internal/resources/resource.go` `crates/orbivisor-api/src/declarative/kinds/vm.rs` | `terraform/internal/provider/acc_test.go::TestAccVmLifecycle` | 시험 |
+| Terraform은 VM을 선언한 대로 맞춘다 | `terraform/internal/resources/kinds.go` `terraform/internal/resources/resource.go` `crates/orbivisor-api/src/declarative/kinds/vm.rs::to_store` | `terraform/internal/provider/acc_test.go::TestAccVmLifecycle` | 시험 |
 
 ## 확인 메모
 
@@ -771,6 +796,7 @@ VM을 지우면 Task 없이 204로 끝내고, 그 VM의 볼륨과 백업은 남�
   - 계획 1이 VM 리소스와 스펙을, 계획 4가 노드에서 스펙을 맞추는 reconciler를, 계획 5가 API와 CLI를, 계획 8이 웹의 VM 화면을 만들었다
     (설계 `docs/superpowers/specs/2026-10-20-opl-node-core-design.md`).
   - 계획 85는 웹의 화면 틀, 계획 136은 용어와 켜진 VM을 고칠 때 언제 적용되는지의 안내, 계획 137은 목록 행의 빠른 동작을 바꿨다.
+  - 계획 96-8의 편집 차단은 `docs/guide/guest-tools.md`의 디스크 설치 절에, 계획 175·176의 격리 변경은 `docs/guide/containers.md`의 강한 격리로 바꾸기 절에 있다.
 - **문서와 코드의 차이**:
   - `docs/guide/web-ui.md` 상세 화면과 파괴 동작 — "그 아래 요약 카드 줄이다"(VM은 노드·vCPU·메모리·고정 IP) — VM 상세는 요약 카드 대신
     제목 아래 한 줄로 노드·크기·주소를 보인다(`web/src/vms/VmDetailPage.test.tsx`의 "shows one line of facts under the VM header instead of
@@ -801,6 +827,7 @@ VM을 지우면 Task 없이 204로 끝내고, 그 VM의 볼륨과 백업은 남�
   - 폴더 옮기기 — `folder-members`. 권한 주기와 역할 — `permissions`. 감사 기록의 저장과 보기 — `audit-log`. 레이블 울타리 토큰 — `api-tokens`
   - 게스트 에이전트·게스트 도구 — `guest-agent`·`guest-tools`. 콘솔 — `vm-console`. 선언형 문서의 적용 — `declarative-apply`.
     Task의 공통 규칙 — `tasks`. 유동 IP — `floating-ips`
+  - 컨테이너 생성·격리 기준은 `containers`에 둔다.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
   - 결함 의심: 웹에서 VM을 편집해 저장하면 폼에 없는 칸이 스펙에서 사라진다 · 편집 화면과 하드웨어 탭의 서랍은 폼 값만으로 스펙을 새로 만들어
     `PUT`으로 보낸다. 사라지는 칸은 열이다: `gpus`, `gpu_policy`, `gpu_guest_metrics`, `scsi_controller`, `placement.node_group`,

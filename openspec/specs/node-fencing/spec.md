@@ -1,10 +1,10 @@
 # node-fencing
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 51, 82, 93, 117 · 안내서 `docs/guide/ha.md#ha-vm과-자기-강제-차단`
+> 기준 main `79184548` (2026-12-27) · 도메인 placement · 계보 계획 51, 82, 93, 117, 154 · 안내서 `docs/guide/ha.md#ha-vm과-자기-강제-차단`
 
 ## Purpose
 
-장애 노드 강제 차단은 리더가 응답하지 않는 노드의 전원을 BMC(IPMI·Redfish)나 관리자 명령으로 끄고, 꺼진 것을 확인해 HA 복구(`ha-recovery`)가 그
+장애 노드 강제 차단은 리더가 응답하지 않는 노드의 전원을 BMC(IPMI·Redfish), 관리자 명령 또는 PDU 콘센트로 끄고, 꺼진 것을 확인해 HA 복구(`ha-recovery`)가 그
 노드의 HA VM을 watchdog 기다림 없이 옮길 수 있게 한다. 관리자가 노드마다 끄는 방법을 API·CLI·웹으로 두고, 끄지 않고 전원만 읽어 방법이 닿는지 확인한다.
 리더는 같은 방법으로 오프라인 노드의 전원을 읽어 경보에도 쓴다.
 
@@ -46,7 +46,19 @@ API는 `PUT /nodes/{key}/fence`를 받으면 그 노드의 끄는 방법 1~4개�
 
 ### Requirement: 방법의 형식을 저장하기 전에 본다
 
-API는 방법이 0개이거나 4개를 넘거나, 모르는 종류·칸이 있거나, 방법의 칸이 형식에 맞지 않으면 400 `invalid_request`로 거절해야 한다(SHALL).
+API는 방법이 0개이거나 4개를 넘거나, 모르는 종류·칸이 있거나, 방법의 칸이 형식에 맞지 않으면 400 `invalid_request`로 거절한다.
+PDU는 노드에 연결된 모든 콘센트와 설정이 일치하고 쓰기 계정이 있을 때만 허용한다. 사용 중인 연결과 PDU 주소의 변경을 거절해야 한다(SHALL).
+
+#### Scenario: 두 전원 중 하나만 지정
+
+- **GIVEN** 노드에 서로 다른 PDU의 콘센트 두 개가 연결되어 있다
+- **WHEN** `PUT /nodes/{key}/fence`에 하나만 적거나 한쪽에 쓰기 계정이 없다
+- **THEN** 400이다. 두 개를 모두 지정하고 쓰기 계정을 갖추면 200이다
+
+#### Scenario: 차단 설정을 둔 채 교체
+
+- **WHEN** 노드의 콘센트 매핑을 바꾸거나 강제 차단이 쓰는 PDU의 주소를 바꾼다
+- **THEN** 각각 409 `outlets_in_fencing`과 409 `pdu_in_fencing`이다. 매핑을 그대로 둔 다른 하드웨어 설정은 바꿀 수 있다
 
 #### Scenario: 개수
 
@@ -149,7 +161,12 @@ API는 위트니스 노드의 강제 차단을 두려는 요청을 400 `invalid_
 ### Requirement: 옛 노드가 남아 있으면 설정을 쓰지 않는다
 
 API는 기능 `fast-ha`를 알리지 않은 노드가 하나라도 있으면 강제 차단을 두거나 지우는 요청을, `dpm`을 알리지 않은 노드가 하나라도 있으면
-`on`이 든 `command` 방법을 409 `cluster_upgrading`으로 거절해야 한다(SHALL).
+`on`이 든 `command` 방법을, `pdu-fence`를 알리지 않은 노드가 하나라도 있으면 `pdu` 방법을 409 `cluster_upgrading`으로 거절해야 한다(SHALL).
+
+#### Scenario: 섞인 판
+
+- **WHEN** `pdu-fence`를 알리지 않는 노드가 남아 있을 때 `pdu` 방법을 넣는다
+- **THEN** 409 `cluster_upgrading`이다
 
 #### Scenario: fast-ha를 모르는 노드
 
@@ -664,12 +681,36 @@ CLI의 `node fence set`은 파일(`-`면 표준 입력)의 방법을 그대로 `
 - **WHEN** 노드 목록을 연다
 - **THEN** 그 노드에 닿지 않는다는 배지와 까닭의 글이 보인다
 
+### Requirement: PDU 차단은 상태를 먼저 읽고 전원별로 확인한다
+
+강제 차단 실행기는 모든 콘센트의 상태를 먼저 읽을 수 있을 때만 끄기를 시작하고 모든 전원이 꺼졌으며 보고된 소비 전력과 모순이 없을 때만 꺼짐으로 판단해야 한다(SHALL).
+
+#### Scenario: 일부 상태가 누락됨
+
+- **WHEN** 사전 조회에서 두 콘센트 중 하나의 켜짐 여부를 알 수 없다
+- **THEN** 어느 쪽에도 끄기를 요청하지 않는다
+
+#### Scenario: 끄기 지연
+
+- **WHEN** 한 PDU의 첫 번째 콘센트가 늦게 응답한다
+- **THEN** 같은 PDU의 나머지 콘센트에는 15초 기한에서 남은 시간만 쓰고 각 결과를 감사에 남긴다
+
+#### Scenario: 전력과 상태가 모순됨
+
+- **WHEN** 모두 꺼짐을 알리지만 하나가 5 W를 초과하거나 `NaN`을 보고한다
+- **THEN** 오류로 처리한다. 전력 값이 없거나 5 W 이하인 경우에는 모두 꺼짐으로 확인할 수 있다
+
+#### Scenario: 전원 일부가 켜져 있음
+
+- **WHEN** 두 콘센트 중 하나만 켜짐을 보고하고 다른 하나는 모른다
+- **THEN** 켜짐으로 판단한다. 켜진 것이 없지만 상태가 빠지거나 목록이 비면 모름이다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 노드마다 끄는 방법을 한 벌 둔다 | `crates/orbivisor-api/src/node_fence.rs::put_node_fence` `crates/orbivisor-api/src/node_fence.rs::get_node_fence` `crates/orbivisor-api/src/node_fence.rs::delete_node_fence` `crates/orbivisor-types/src/fence.rs::NodeFenceSpec` | `crates/orbivisor-api/tests/node_fence.rs::fencing_is_set_read_and_deleted_without_showing_passwords` `crates/orbivisor-types/src/fence.rs::missing_fields_take_their_defaults` | 시험 |
-| 방법의 형식을 저장하기 전에 본다 | `crates/orbivisor-types/src/fence.rs::validate` `crates/orbivisor-api/src/node_fence.rs::spec_of` `crates/orbivisor-api/src/error.rs::ApiError` | `crates/orbivisor-types/src/fence.rs::validates_methods` `crates/orbivisor-types/src/fence.rs::unknown_fields_and_kinds_are_rejected` `crates/orbivisor-api/tests/node_fence.rs::fencing_is_set_read_and_deleted_without_showing_passwords` | 시험 |
+| 방법의 형식을 저장하기 전에 본다 | `crates/orbivisor-types/src/fence.rs::validate` `crates/orbivisor-api/src/node_fence.rs::spec_of` `crates/orbivisor-api/src/error.rs::ApiError` `crates/orbivisor-api/src/node_fence.rs::put_node_fence` `crates/orbivisor-api/src/node_fence.rs::check_pdu` `crates/orbivisor-api/src/pdu/fence.rs::targets` `crates/orbivisor-api/src/node_hardware.rs::check_fenced_outlets` `crates/orbivisor-api/src/pdus.rs::check_not_fencing` | `crates/orbivisor-types/src/fence.rs::validates_methods` `crates/orbivisor-types/src/fence.rs::unknown_fields_and_kinds_are_rejected` `crates/orbivisor-api/tests/node_fence.rs::fencing_is_set_read_and_deleted_without_showing_passwords` `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_needs_every_mapped_outlet_and_keeps_it` | 시험 |
 | 비밀번호는 저장되어 있는지만 보인다 | `crates/orbivisor-api/src/node_fence.rs::NodeFenceView` `crates/orbivisor-types/src/fence.rs::IpmiFence` `crates/orbivisor-types/src/fence.rs::RedfishFence` `crates/orbivisor-api/src/watch.rs::parse_kinds` `crates/orbivisor-api/src/audit.rs::layer` | `crates/orbivisor-api/tests/node_fence.rs::fencing_is_set_read_and_deleted_without_showing_passwords` `crates/orbivisor-types/src/fence.rs::debug_hides_passwords` | 시험 |
 | 뺀 비밀번호는 같은 BMC일 때만 이어 쓴다 | `crates/orbivisor-api/src/node_fence.rs::spec_of` `crates/orbivisor-api/src/node_fence.rs::same_target` | `crates/orbivisor-api/tests/node_fence.rs::fencing_is_set_read_and_deleted_without_showing_passwords` | 시험 |
 | 강제 차단은 클러스터 관리자만 다룬다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-types/src/authz.rs::is_account_kind` | `crates/orbivisor-api/tests/node_fence.rs::only_admins_handle_fencing` | 시험 |
@@ -697,10 +738,12 @@ CLI의 `node fence set`은 파일(`-`면 표준 입력)의 방법을 그대로 `
 | 경보는 꺼진 노드의 전원을 읽기만 한다 | `crates/orbivisor-api/src/alerts/power.rs::refresh` `crates/orbivisor-api/src/alerts/power.rs::summarize` `crates/orbivisor-api/src/alerts/engine.rs::power_findings` `crates/orbivisor-api/src/alerts/preview.rs::PreviewNote` | `crates/orbivisor-api/tests/alerts.rs::offline_nodes_carry_the_power_reading` `crates/orbivisor-api/src/alerts/power.rs::methods_fold_into_one_reading` | 시험 |
 | CLI는 파일로 설정하고 읽은 판을 함께 보낸다 | `crates/orbivisorctl/src/cli.rs::node_fence` `crates/orbivisorctl/src/cli.rs::fence_body` `crates/orbivisorctl/src/cli.rs::node_fence_test` | `crates/orbivisorctl/src/cli.rs::node_fence_set_sends_the_revision_of_the_file_as_if_match` `crates/orbivisorctl/src/cli.rs::fence_body_drops_the_read_only_fields_of_get` `crates/orbivisorctl/src/cli.rs::node_fence_puts_the_file_and_shows_methods` `crates/orbivisorctl/src/cli.rs::node_fence_test_shows_the_power_of_each_method` | 시험 |
 | 웹은 저장된 설정만 시험한다 | `web/src/nodes/NodeFenceDialog.tsx::NodeFenceDialog` `web/src/nodes/fence.ts::toMethod` `web/src/nodes/fence.ts::fenceErrors` `web/src/nodes/NodeActions.tsx::useNodeActions` `web/src/nodes/NodesPage.tsx::NodesPage` | `web/src/nodes/NodesPage.test.tsx` `web/src/nodes/fence.test.ts` | 시험 |
+| PDU 차단은 상태를 먼저 읽고 전원별로 확인한다 | `crates/orbivisor-api/src/pdu/fence.rs::off` `crates/orbivisor-api/src/pdu/fence.rs::switch_off` `crates/orbivisor-api/src/pdu/fence.rs::judge` | `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_switches_off_every_supply_and_confirms` `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_cuts_nothing_when_it_cannot_be_sure` `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_finishes_and_audits_a_slow_switch` `crates/orbivisor-api/src/pdu/fence.rs::only_every_outlet_off_and_idle_means_off` | 시험 (실기 미확인) |
 
 ## 확인 메모
 
 - **계보**:
+  - 계획 154에서 PDU 차단과 매핑 보호를 더했다. `docs/superpowers/plans/2026-12-24-plan154-pdu-fence.md`의 검증은 모의 PDU로 진행했다(U-155).
   - 설계 `docs/superpowers/specs/2026-11-11-availability-scale-design.md` §8.1과 계획 51이 종류 `node-fence`, API·CLI·웹, 실행기, 리더의 끄기,
     기록 Task `node-power-off`, 이웃 확인을 만들었다. 설계는 노드 스펙의 `fence` 칸이었으나 옛 노드가 노드 기록을 풀지 못해 따로 둔 종류가 되었다.
   - 설계 `docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md` §7.4와 계획 82가 오프라인 노드의 전원 읽기와 경보 `node_power_off`를 더했다.
@@ -724,6 +767,7 @@ CLI의 `node fence set`은 파일(`-`면 표준 입력)의 방법을 그대로 `
   - 같은 절 "종류" — `command { off, status }` — 선택 칸 `on`도 받는다(`docs/guide/energy.md`의 기능 `dpm`만 이 칸을 말한다).
   - 설계 2026-12-01 §7.4 — 오프라인이 된 노드의 전원을 한 번 읽는다 — 오프라인인 동안 5분마다 다시 읽는다(안내서는 맞다).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - PDU별 15초 공유 기한과 5 W 경계값, 켜짐이 모름에 앞서는 순서는 코드로 확인했다.
   - 노드마다 끄는 방법을 한 벌 둔다: "같은 내용을 다시 저장한다".
   - 방법의 형식을 저장하기 전에 본다: API 시험은 400과 422를 모두 통과시킨다. 400으로 정해지는 것은 코드로 확인했다.
   - 비밀번호는 저장되어 있는지만 보인다: "watch", "감사 기록".

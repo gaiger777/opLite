@@ -3,7 +3,10 @@
 이미 있는 코드의 **현재 동작**을 capability마다 적은 스펙이다. 설계·계획 문서(`docs/superpowers/`)는 시간순 변경 기록이고,
 이 폴더는 기능별 현재 상태다.
 
-기준: main `6f633c4b` (2026-12-24)
+증분 기준 main `79184548` (2026-12-27) · 이전 기준 `6f633c4b` (2026-12-24)
+
+[증분 검토](revision-79184548.md)에서 새 스펙 9개와 수정한 스펙 45개, 시험 결과와 미확인 범위를 확인할 수 있다. 주 계약 2,038개는 모두 한 capability에 배정했다.
+변경한 54개는 독립 검증 전 초안이다. 나머지 스펙은 각 문서 머리의 기준을 따른다. 이전 도메인별 집계는 당시의 기록이다.
 
 ## 1. 구조
 
@@ -128,6 +131,8 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 ## 6. 차이 대장
 
 스펙을 쓰고 검증하면서 찾은 것을 번호를 매겨 모은다. 번호는 다시 쓰지 않는다.
+
+`79184548`에서 `D-1330`~`D-1342`, `Q-1873`~`Q-1874`, `U-154`~`U-160`을 추가했다. 앞 번호는 이전 기준의 기록이며, [재확인한 항목](revision-79184548.md#이전-대장에서-다시-확인한-항목)의 판정을 우선한다.
 
 - `D-n` 문서와 코드가 다름(문서 위치 · 문서의 말 · 코드의 동작)
 - `U-n` 실제 장비로 확인되지 않음(프로젝트 문서가 스스로 밝힌 것)
@@ -1459,6 +1464,19 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | D-1326 | `home-dashboard` | docs/guide/web-ui.md 홈과 첫 걸음의 "지난 홈" | 용량은 85 %를 넘으면 경고색이다 | 80 %부터 주의, 95 %부터 위험이고 vCPU는 코어의 4배를 100 %로 놓는다 | web/src/components/UsageMeter.tsx::meterLevel |
 | D-1327 | `home-dashboard` | docs/guide/web-ui.md 홈과 첫 걸음의 "지난 홈" | 루트 cluster.read가 없는 사용자는 자기 VM과 경보만 본다 | 지금 처리할 것, 지난 24시간, VM별 사용량, 최근 작업, 즐겨찾기도 보인다 | web/src/pages/DashboardPage.tsx::CLUSTER_ONLY |
 | D-1328 | `home-dashboard` | docs/guide/web-ui.md 홈과 첫 걸음의 "첫 걸음", docs/superpowers/specs/2026-11-18-ui-ux-redesign-design.md §5.6 | 첫 걸음 카드가 홈과 VM 목록 위에 보인다 | 홈에만 있다 | web/src/dashboard/FirstSteps.tsx::FirstSteps |
+| D-1330 | `containers` | `docs/superpowers/specs/2026-12-27-plan176-strong-isolation-design.md` §4 | 루트 볼륨과 VM 스펙을 한 커밋에 바꾼다 | 볼륨을 먼저 저장하고 VM을 따로 저장한다. 중단되면 루트만 `guest-rootfs`로 남을 수 있다 | `crates/orbivisor-api/src/containers.rs::mark_root` `crates/orbivisor-api/src/vms.rs::update_vm` |
+| D-1331 | `containers` | `docs/guide/containers.md` 첫 표와 설계 176 §8 | 강한 격리로 켤 수 있는 노드가 있으면 웹과 CLI가 이를 고른다 | CLI는 전체 노드의 기능을 확인한다. 중첩이면 일반, 조회가 403이면 강한 격리를 고른다. 웹은 노드 정보나 일반 격리 권한이 없을 때도 강한 격리를 우선한다 | `crates/orbivisorctl/src/cli.rs::default_isolation` `web/src/vmBuilder/ContainerCreate.tsx::ContainerCreate` |
+| D-1332 | `update-bundles` | `docs/guide/patching.md` 업데이트 파일로 올리기 | 파일당 2 GiB로 제한한다 | 2 GiB 상한은 패키지 크기의 합에 적용한다. 목록과 tar 헤더는 더하지 않는다 | `crates/orbivisor-types/src/update_bundle.rs::parse` |
+| D-1333 | `cluster-membership` | `orbivisorctl cluster init --help` | 관리자 비밀번호와 다음 노드의 조인 URL을 출력한다 | 기본 CLI는 CA를 잠그므로 복구 코드를 받는다. `--unlocked-ca`를 써야 조인 URL을 받는다 | `crates/orbivisorctl/src/cli.rs::init_body` `crates/orbivisord/src/member.rs::start_inner` |
+| D-1334 | `cluster-ca` | `docs/superpowers/specs/2026-12-26-plan171-ca-key-design.md` §5 | 만료 60일 전에 갱신을 요청한다 | 남은 기간이 정확히 60일이면 기한 조건은 거짓이며 그보다 짧아져야 참이다 | `crates/orbivisor-pki/src/lib.rs::needs_renewal` |
+| D-1335 | `stored-secrets` | `docs/guide/cluster.md` 저장 키 교체 | 한 시간 뒤 옛 키를 지운다 | 한 시간이 지났어도 그 키를 쓰는 기록이 남아 있으면 보관한다 | `crates/orbivisor-api/src/stored_secrets.rs::tick` |
+| D-1336 | `stored-secrets` | `docs/superpowers/specs/2026-12-26-plan172-stored-secrets-design.md` §4 | 보호할 종류 목록에 Ceph 키가 없다 | 서비스 키와 옛 클라이언트 키도 보호한다 | `crates/orbivisor-types/src/sealed.rs::fields` |
+| D-1337 | `security-baseline` | `docs/guide/security.md` 보안 기준 점검 표 | 저장 비밀과 컨테이너 관련 네 항목이 없다 | `stored-secrets`, `container-node`, `container-isolation-emulated`, `container-nesting`까지 37개다. 가중치 합은 59다 | `crates/orbivisor-types/src/baseline.rs::CHECKS` |
+| D-1338 | `backups` | `docs/guide/backup.md` 저장소 백업 | `snapshot_unsupported`가 없다 | 실행 중인 일반 격리 컨테이너의 루트를 스냅샷으로 찍을 수 없으면 저장소 백업도 409로 거절한다 | `crates/orbivisor-api/src/backups.rs::check_backup` |
+| D-1339 | `audit-policy` | `docs/guide/access.md` 감사 보존 설정 | 최대 1분 안에 적용한다 | 기본 60초마다 읽고 쓰기 스레드가 1초마다 반영한다. 읽기 실패나 처리 지연으로 더 늦어질 수 있다 | `crates/orbivisor-api/src/audit_anchor.rs::sync` `crates/orbivisor-api/src/audit.rs::run` |
+| D-1340 | `host-trust` | `docs/guide/security.md` 실행 기록의 TPM 확인 | 신뢰 판정이 `trusted`인 노드를 확인한다 | 모드가 켜져 있을 때 TPM 승인 기록을 확인한다. 현재 판정이 `trusted`일 필요는 없다 | `crates/orbivisor-api/src/exec_log.rs::tick_at` |
+| D-1341 | `iso-firstboot` | `docs/guide/getting-started.md` 설치의 한계 | 설치 뒤 수동 명령을 쓰며 CI는 `--unattended`만 다룬다 | 설치 중 생성·합류를 예약할 수 있다. ISO 워크플로의 `cluster-e2e`는 응답 파일로 노드 둘을 설치한다 | `packaging/iso/preseed/orbivisor-ask.sh::main` `packaging/iso/preseed/orbivisor-setup.sh::enable_firstboot` `.github/workflows/iso.yml` |
+| D-1342 | `package-integrity` | `docs/guide/security.md` SBOM | CI가 커밋마다 소프트웨어 구성 목록을 만든다 | 워크플로의 실행 조건에는 수동 시작인 `workflow_dispatch`만 있다 | `.github/workflows/ci.yml` |
 | D-1329 | `home-dashboard` | docs/guide/web-ui.md 홈과 첫 걸음의 "오른쪽 기둥" | 최근 작업의 오류는 상태 칩 옆 한 줄이다 | 칩 아래 제 줄에 두 줄까지다 | web/src/tasks/TaskTable.tsx::TaskTable |
 
 ### Q — 결함 의심과 의문
@@ -1756,7 +1774,7 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-293 | `guest-agent` | 의문: 실행 중에 `guest_agent`를 뺀 VM의 채널 판단이 둘이다 | 다시 켤 때까지 정보는 `no_agent`인데 비밀번호는 바뀐다 | 노드의 정보 읽기는 스펙만, API는 도는 하드웨어도 본다. 의도인지 확인하지 못했다 | `crates/orbivisor-api/src/guest.rs::has_channel`, `crates/orbivisord/src/guest.rs::info` | 중간 |
 | Q-294 | `guest-agent` | 의문: 비밀번호 바꾸기와 에이전트 종료는 포트를 다시 고르지 않는다 | Orbivisor 에이전트가 막 멈췄으면 `qemu-ga`가 돌아도 다음 수집까지 비밀번호는 409다 | 정보 수집과 ping은 다시 고른다 | `crates/orbivisor-driver/src/qemu.rs::set_user_password` | 중간 |
 | Q-295 | `guest-agent` | 의문: 새로 묻기가 25초 한도에 닿을 수 있다 | 명령마다 5초까지 기다려, 닿으면 다른 노드의 VM은 모아 둔 정보가 있어도 `unreachable`이다 | 새로 묻기가 실패하면 앞 정보로 답하는 규칙과 다르다 | `crates/orbivisor-api/src/guest.rs::GUEST_REFRESH_TIMEOUT` | 낮음 |
-| Q-296 | `guest-agent` | 의문: 건강 검사 명령을 부르는 곳이 없다 | 에이전트는 `orbivisor-health`에 답하지만 호스트가 부르지 않는다 | 설계는 HA 게스트 감시가 쓴다고 한다. 아직 쓰지 않는 것인지 확인하지 못했다. D-253과 같은 사실이다 | `crates/orbivisor-agent/src/agent.rs::health` | 중간 |
+| Q-296 | `guest-agent` `ha-recovery` | 해소(`79184548`) · 앱 건강 검사 호출 | HA의 `app` 감시가 에이전트의 건강 검사를 요청한다. 앱이 한 번 정상으로 응답한 뒤 연속 실패 시간을 잰다 | 계획 158 전에는 호출 지점을 찾지 못했다. D-253과 같은 항목이다 | `crates/orbivisor-reconciler/src/worker.rs::app_failed` `crates/orbivisor-qemu/src/qga.rs::health` | 높음 |
 | Q-297 | `vm-console` | 결함 의심: 같은 노드의 콘솔은 클라이언트가 화면을 읽지 않으면 권한도 다시 보지 않는다 | 한 루프가 두 방향과 닫기 확인을 함께 돌려 보내기가 막힌 동안 입력도 권한·세션을 잃은 것도 처리하지 않는다. 중계는 알아채고 입력을 끊지만 닫기 프레임에서 막혀 연결이 남는다 | 중계와 노드 사이 서버는 한쪽이 막혀도 다른 쪽이 멈추지 않게 두 방향을 따로 돌린다고 주석에 적었다. 영향은 연결이 남는 데 그칠 것으로 보인다 | crates/orbivisor-api/src/console.rs::bridge, crates/orbivisor-api/src/console.rs::relay | 낮음 |
 | Q-298 | `vm-console` | 결함 의심: 두 세션 쿠키의 값이 다르고 옛 이름의 세션을 쓸 수 없으면 콘솔이 열리자마자 닫힌다 | 인증은 쓸 수 없는 세션을 건너뛰고 새 이름의 세션을 고르지만 콘솔은 첫 쿠키를 기억해 2초 뒤 끝난 세션으로 본다. 판이 섞인 때 생기고 업그레이드 뒤에도 다시 로그인하거나 쿠키가 없어질 때까지 이어질 수 있다 | 같은 확인을 쓰는 AI 도우미는 인증된 사용자의 세션인 쿠키를 골라 쓴다 | crates/orbivisor-api/src/console.rs::console, crates/orbivisor-api/src/auth.rs::session_login, crates/orbivisor-api/src/ai/tools/dispatch.rs::from_request | 낮음 |
 | Q-299 | `vm-console` | 의문: 콘솔의 세션 확인이 인증보다 좁다 | 세션을 연 뒤 영역이 지워지거나 비밀번호의 사용 기간이 지나면 새 요청은 401이나 403 password_change_required인데 그 세션으로 연 콘솔은 남는다 | 끝난 세션의 콘솔은 닫는다. 영역 쪽은 docs/guide/access.md가 끊기지 않는다고 적어 받아들인 것일 수 있다 | crates/orbivisor-api/src/auth.rs::session_alive, crates/orbivisor-api/src/auth.rs::session_login, crates/orbivisor-api/src/login_policy.rs::change_required | 낮음 |
@@ -2302,7 +2320,7 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-840 | `lockdown` | 의문: SSH를 꺼 둔 Debian 노드에서 sshd -t가 실행 디렉터리가 없다며 실패할 수 있다 | 그러면 SSH를 켜지 않는 노드에 오류와 경보가 따라온다. 코드로만 확인 | sshd의 동작은 확인하지 않았다 | crates/orbivisord/src/lockdown.rs::write_drop_in | 낮음 |
 | Q-841 | `lockdown` | 의문: CLI settings lockdown은 --output json을 주어도 글자 줄을 낸다 | set_lockdown이 출력 형식을 받지 않는다. 코드로만 확인 | 대장 Q-571과 같은 꼴이다 | crates/orbivisorctl/src/security.rs::set_lockdown | 낮음 |
 | Q-842 | `lockdown` `declarative-apply` `config-history` | 의문: 매니페스트로 설정을 처음 만들 때 적은 lockdown을 알리지 않고 버린다 | 계획에는 나오지만 적용은 바꿀 수 있는 칸만 쓴다. 설정이 이미 있으면 다른 값은 immutable로 막고, 통째로 바꾸는 적용과 이력 되돌리기는 적지 않은 것도 바꾼 것으로 쳐 막는다. 코드로만 확인 | 계획 104는 strict 확인을 실을 자리가 없어 뺐다고 했으나 처음 만들 때는 말하지 않는다(대장 Q-286과 같은 목록) | crates/orbivisor-api/src/declarative/kinds/settings.rs::PATCHABLE, crates/orbivisor-api/src/declarative/plan.rs::compare | 낮음 |
-| Q-843 | `audit-log` `web-shell` | 결함 의심: 웹 감사 화면이 전역 역할만 보고 막는다 | 전역 역할이 admin이 아니지만 루트 grant로 cluster.admin을 받은 사용자는 API가 200이고 메뉴에도 감사 로그가 보이는데 화면은 관리자만 읽을 수 있다고 한다. /activity의 감사 줄도 같다. 코드로만 확인, 재현하지 않음 | 메뉴와 서버, 같은 묶음의 권한 화면은 cluster.admin을 본다 | web/src/audit/AuditPage.tsx::AuditPage, web/src/layout/nav.ts::pageVisible, web/src/activity/ActivityPage.tsx::ActivityPage | 높음 |
+| Q-843 | `audit-log` `web-shell` | 코드에서 해소(`79184548`) · 메뉴와 화면의 감사 읽기 판정 | 메뉴와 감사 화면, 활동의 감사 줄이 `audit.read` 또는 `cluster.admin`을 확인한다 | 루트 grant만 받은 계정으로 브라우저에서 끝까지 확인하는 시험은 남았다 | `web/src/layout/nav.ts::readsAudit` `web/src/audit/AuditPage.tsx::AuditPage` `web/src/activity/ActivityPage.tsx::ActivityPage` | 높음 |
 | Q-844 | `audit-log` `diagnose` `ai-chat` | 결함 의심: 감사 화면으로 가는 링크의 조건을 화면이 버린다 | 원인 찾기는 /audit?id=로, 도우미의 근거는 from·until·user·action을 담아 보내지만 화면은 status·user·range·q만 읽는다. user만 듣고 지난 24시간의 목록이 열려 가리킨 줄이나 구간이 보이지 않을 수 있다. 코드로만 확인, 재현하지 않음 | 링크는 그 줄이나 구간을 보이려고 만든 것이고, web-ui.md는 감사 화면이 id로 거르지 못한다며 변경 기록에는 링크를 두지 않는다. e2e 시험은 주소와 제목만 본다 | web/src/audit/AuditPage.tsx::FILTER_KEYS, crates/orbivisor-api/src/diagnose.rs::audit_entries, crates/orbivisor-api/src/ai/evidence.rs::href | 높음 |
 | Q-845 | `audit-log` | 결함 의심: 노드의 시계가 뒤로 옮겨지면 범위 안의 감사 기록이 알림 없이 빠질 수 있다 | 읽기는 파일의 첫 줄이 until보다 늦으면 그 파일을 통째로 건너뛰고 마지막 줄이 since보다 이르면 더 오래된 파일을 읽지 않는다. truncated나 unreachable에도 나오지 않는다. 코드로만 확인, 재현하지 않음 | 같은 함수가 audit.chain-started의 시각에는 이 문제를 따로 다룬다 | crates/orbivisor-api/src/audit.rs::read_dir | 중간 |
 | Q-846 | `audit-log` | 의문: 웹에서는 최근 200개보다 오래된 감사 기록에 닿지 못하는 때가 있다 | 범위가 모두 지금에서 끝나고 limit을 보내지 않으며 다음 쪽이 없어 사용자나 주소로 200개 안까지 좁혀지지 않으면 며칠 전의 줄을 볼 수 없다. 코드로만 확인 | 잘림 안내는 범위를 좁히라고 하지만 좁히면 더 최근 것만 남는다 | web/src/audit/AuditPage.tsx::RANGES | 높음 |
@@ -2349,7 +2367,7 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-887 | `audit-chain` | 결함 의심: 다시 켠 뒤 확인을 통과하지 않았는데 감사 사슬의 깨진 표시가 지워진다 | 깨짐이 적힌 노드가 다시 켜져 첫 자기 확인이 읽기 오류로 끝나면 broken이 없는 닻을 쓰고 경보가 풀린다. 마지막 줄이 닻과 같거나 뒤 순번이면 기준 줄도 바뀌고 다음 확인은 1시간 뒤다. 코드로만 확인, 재현하지 않음 | 파일 머리 주석, 계획 127-1의 검토 M1, 안내서가 모두 같은 기준으로 다시 통과해야 풀린다고 한다 | crates/orbivisor-api/src/audit_anchor.rs::sync, crates/orbivisor-api/src/audit_anchor.rs::AnchorState | 높음 |
 | Q-888 | `audit-chain` | 결함 의심: 읽지 못하는 감사 로그 파일이 하나 있으면 그 노드는 깨짐도 경보도 새로 남기지 않는다 | 파일 하나의 열기·읽기 오류가 확인 전체를 오류로 끝내 다른 파일에서 찾은 문제까지 버린다. API는 unreachable이고 자기 확인은 경고 로그뿐이다. 코드로만 확인, 재현하지 않음 | Writer::resume의 주석은 읽지 못하는 파일도 확인이 문제로 알린다고 하고, 보통 파일이 아닌 것은 실제로 그렇게 알린다 | crates/orbivisor-types/src/audit_chain.rs::verify_files, crates/orbivisor-api/src/audit.rs::AuditLog::verify | 높음 |
 | Q-889 | `audit-chain` | 결함 의심: 디스크에 내린 사슬 줄이 하나도 없으면 찾은 깨짐을 노드 상태에 적지 않는다 | 닻은 있는데 로그가 비었고 새 첫 줄도 쓰지 못하면(디스크가 찬 때 등) truncated를 찾고도 노드 상태를 쓰기 전에 돌아가, 줄을 하나라도 내릴 때까지 표시도 경보도 없다. 코드로만 확인, 재현하지 않음 | 파일 머리 주석은 깨졌으면 broken에 까닭을 적는다고 하고, 지키던 기준은 마지막 줄 없이도 쓸 수 있다 | crates/orbivisor-api/src/audit_anchor.rs::sync | 중간 |
-| Q-890 | `audit-chain` `alert-defaults` | 결함 의심: 섞인 동안 리더였던 새 판 프로세스는 업그레이드가 끝나도 기본 규칙 넷(default-audit-chain-broken, default-remote-token-expiring, default-token-reuse-detected, default-security-advisory)을 깔지 않는다 | 기본 규칙을 다 깔았다는 판정의 기능 13개에 audit-chain, api-token-policy, security-advisories가 없다. 앞 판이 그 13개는 알고 이 셋 가운데 하나를 모르면 섞인 동안 끝난 것으로 정해져, 데몬을 다시 켜거나 그 판정을 하지 않은 노드가 리더가 될 때까지 규칙이 없다. 코드로만 확인, 재현하지 않음 | 같은 함수의 주석은 아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다고 하고, 안내서는 업그레이드가 끝나면 새로 더해진 것을 한 번 더한다고 한다 | crates/orbivisor-api/src/alerts/engine.rs::install_defaults | 높음 |
+| Q-890 | `alert-defaults` `audit-chain` | 결함 의심(`79184548`) · 업그레이드 뒤 기본 규칙이 빠질 수 있다 | 설치 대상은 기능별로 고르지만 완료 판정 15개에는 `sealed-secrets`, `api-token-policy`, `audit-chain`, `security-advisories`, `audit-hardening`이 없다 | 다른 조건이 모두 맞아 완료로 표시한 뒤 이들 기능이 뒤늦게 알려지면 같은 리더는 빠진 규칙을 다시 시도하지 않을 수 있다. 코드 확인, 미재현 | `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` | 중간 |
 | Q-891 | `audit-chain` | 결함 의심: max_files를 줄이고 다시 켜면 온전한 감사 로그가 깨진 것으로 보인다 | 열 때 넘는 옛 파일을 지우지만 닻의 줄은 아직 가장 새 파일에 있어 missing을 알리고 critical 경보가 난다. 닻의 줄이 가장 새 파일에서 밀려난 뒤의 확인까지 남는다. 지울 파일이 있었을 때만이다. 코드로만 확인, 재현하지 않음 | 안내서는 max_files를 줄이면 옛 파일을 지운다고만 하고, 보관 한도로 지워진 앞은 정상이라고 한다 | crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::finish, crates/orbivisor-api/src/audit.rs::Writer::open | 높음 |
 | Q-892 | `audit-chain` | 결함 의심: audit verify --path에 없는 파일을 주면 ok다 | 없는 파일을 회전으로 지워진 것으로 보고 건너뛰어 줄 0개의 ok 한 줄과 끝 코드 0으로 끝난다. 코드로만 확인, 재현하지 않음 | 로그가 없는 디렉터리는 no audit.log files in …으로 실패한다 | crates/orbivisorctl/src/audit_verify.rs::verify_path, crates/orbivisor-types/src/audit_chain.rs::verify_files | 높음 |
 | Q-893 | `audit-chain` | 의문: 사슬 줄이 하나도 없는 감사 사본도 ok이고 끝 코드 0이다 | 줄 앞에 다른 글이 붙은 syslog 사본도 같다. ENTRIES 0, SEQ -, NOTE의 N entries before the chain으로만 알 수 있다. 닻이 아직 없는 노드의 GET /audit/verify도 같다. 코드로만 확인 | 안내서는 바깥 사본도 확인할 수 있다고만 하고 줄을 다듬어야 한다는 말은 없다 | crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::add, crates/orbivisorctl/src/audit_verify.rs::show | 높음 |
@@ -3330,6 +3348,8 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-1869 | `home-dashboard` | 의문: 첫 걸음 카드가 VM을 만들 권한이 아니라 루트의 vm.config를 본다 | 폴더에서만 만들 수 있거나 루트에 vm.create만 있는 사용자에게는 카드가 없고, vm.config만 있고 vm.create가 없는 사용자에게는 "VM 만들기" 단추가 나온다. 코드로만 확인 | 안내서는 VM을 만들 권한이 있을 때 보인다고 한다 | web/src/dashboard/FirstSteps.tsx::useFirstStepsShown, web/src/auth/permissions.ts::kindPrivilege | 높음 |
 | Q-1870 | `home-dashboard` | 의문: 편집을 열었다 취소만 해도 지금의 기본 배치가 저장된다 | 저장한 배치가 없는 사용자가 아무것도 바꾸지 않고 "취소"해도 기본 배치를 판 5로 쓴다. 뒤에 제품의 기본이 바뀌어도 그 사용자는 옛 기본에 남는다. 코드로만 확인 | 저절로 새 기본으로 옮기는 것은 판 4보다 옛 배치뿐이고, 의도를 적은 글을 찾지 못했다 | web/src/dashboard/edit/EditMode.tsx::EditToolbar, web/src/dashboard/layout.ts::parseLayout | 높음 |
 | Q-1871 | `home-dashboard` | 의문: 홈 머리 줄의 VM 수에 템플릿이 든다 | 볼 수 있는 VM 목록의 길이를 그대로 적는다. 코드로만 확인 | 같은 홈의 자원 줄은 할당에서 템플릿을 뺀다. 템플릿을 세는 것이 뜻인지 적은 글을 찾지 못했다 | web/src/pages/DashboardPage.tsx::DashboardPage | 높음 |
+| Q-1873 | `backups` | 결함 의심 · 저장소 백업 중 재개 실패 뒤에도 읽기를 계속한다 | 일반 격리 컨테이너의 스냅샷 뒤 재개와 재시도가 모두 실패해도 로그를 남기고 볼륨을 읽는다 | 풀 백업은 같은 조건에서 실패한다. 코드 확인, 미재현 | `crates/orbivisor-api/src/tasks/backup_store.rs::backup` `crates/orbivisor-api/src/tasks/backup.rs::full_disks` | 중간 |
+| Q-1874 | `cluster-ca` | 결함 의심 · CA 교체 시작과 합류가 겹칠 때의 처리 | 교체 상태 기록과 기존 토큰 삭제가 별개이며 합류 경로는 교체 상태를 다시 확인하지 않는다 | 교체 중 합류를 막는다는 설명과 달리 두 저장 사이에 합류가 진행될 여지가 있다. 동시 실행은 미재현 | `crates/orbivisor-api/src/ca_rotation.rs::start_rotation` `crates/orbivisor-api/src/cluster.rs::join` | 중간 |
 | Q-1872 | `home-dashboard` | 의문: "위젯 추가"의 설명이 카드와 다르다 | 풀 사용은 디스크 할당도, 즐겨찾기는 VM과 노드만, 상태 띠는 자원 줄까지 보인다고 적는다. 코드로만 확인 | 풀 사용 카드는 사용만 보이고, 즐겨찾기 카드는 풀도 보이며, 자원 줄은 따로인 위젯이다 | web/src/dashboard/edit/EditMode.tsx::EditToolbar, web/src/dashboard/PoolUsageWidget.tsx::PoolUsageWidget | 높음 |
 
 ### 뿌리가 같은 결함 의심
@@ -3671,6 +3691,13 @@ lifecycle 도메인 묶음에서는 노드 올리기가 막히거나 겹치는 �
 | U-150 | `vm-gpus` | 진짜 GPU를 VM에 주고 놓는 것(passthrough·vGPU·MIG·VF 고르기와 만들기, 되돌리기, 남은 것 치우기, vfio 인자, 큰 BAR 창, 주 화면) | docs/guide/gpu.md 한계, docs/superpowers/plans/2026-12-08-plan94-gpu.md, docs/superpowers/plans/2026-12-09-plan95-accel.md, docs/superpowers/specs/2026-12-18-plan126-amd-intel-vgpu-design.md §7 |
 | U-151 | `node-updates` | 진짜 systemd-run·systemctl로 하는 노드 올리기, 다시 시작한 데몬의 이어 보기, 사라진 유닛의 판정 | docs/superpowers/plans/2026-11-05-plan32-updates.md "알고 받아들인 제한", docs/superpowers/specs/2026-11-05-install-update-subscription-design.md §3.7 |
 | U-152 | `terraform-provider` | 실제 클러스터에 Terraform으로 VM을 만드는 것 | docs/superpowers/plans/2026-11-25-plan73-declarative.md 실행 기록의 배포 줄 |
+| U-154 | `containers` | KVM 장비에서 강한 격리 부팅·이동 | `docs/superpowers/specs/2026-12-27-plan176-strong-isolation-design.md` §§3·10 |
+| U-155 | `node-fencing` | 실제 PDU에 연결된 다중 전원 차단과 확인. 모의 PDU 시험만 확인했다 | `docs/superpowers/plans/2026-12-24-plan154-pdu-fence.md` |
+| U-156 | `host-trust` | 실제 TPM의 키 증명과 제조사 인증서 확인 | `docs/superpowers/plans/2026-12-25-plan168-tpm-identity.md` |
+| U-157 | `host-trust` | 실제 RPM 갱신 중 실행 파일 감시와 TPM 실행 기록 대조 | `docs/superpowers/plans/2026-12-26-plan170-ima-watch.md` |
+| U-158 | `iso-firstboot` | KVM과 실서버에서 두 노드를 설치하고 첫 부팅에 클러스터를 구성하는 과정. 계획의 통과 기록은 TCG다 | `docs/superpowers/plans/2026-12-24-plan155-iso-cluster.md` 결과 |
+| U-159 | `package-integrity` | CI 패키지 작업과 SBOM을 포함한 패키지의 실험실 노드 설치 | `docs/superpowers/plans/2026-12-24-plan153-sbom-in-package.md` |
+| U-160 | `package-integrity` | 정식 서명 키와 x86_64 RPM 검증, 실험실 노드의 키 교체 업그레이드 | `docs/superpowers/plans/2026-12-26-plan169-rpm-signing.md` |
 | U-153 | `web-assets` | 같은 출처의 wss:(실시간 연결과 콘솔)가 CSP connect-src 'self'에 드는지(Chromium으로만 확인했다) | docs/superpowers/plans/2026-10-23-plan8-web-ui.md "알고 받아들인 동작" |
 
 ### 지도와 계약 목록에 걸린 의문

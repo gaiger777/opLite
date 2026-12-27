@@ -1,11 +1,11 @@
 # audit-chain
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 127 · 안내서 `docs/guide/access.md#감사-로그`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 127, 151, 171 · 안내서 `docs/guide/access.md#감사-로그`
 
 ## Purpose
 
 감사 로그 해시 사슬은 노드가 적는 감사 줄을 앞 줄의 해시로 이어, 나중에 줄을 고치거나 지우거나 끼워 넣은 것을 드러낸다. 노드마다 사슬의 마지막
-줄을 클러스터 상태에 닻으로 남겨 노드 하나의 파일만으로는 알 수 없는 어긋남도 견준다. 관리자가 API·CLI·웹으로 모든 노드의 사슬을 확인하고, 노드가
+줄을 클러스터 상태에 닻으로 남겨 노드 하나의 파일만으로는 알 수 없는 어긋남도 견준다. 관리자와 감사자가 API·CLI·웹으로 모든 노드의 사슬을 확인하고, 노드가
 스스로 확인해 깨진 것을 찾으면 경보가 울린다. 고치는 것을 막지는 않는다.
 
 ## Requirements
@@ -29,8 +29,8 @@
 #### Scenario: 줄을 쓰지 못했다
 
 - **WHEN** 파일에 쓰기가 실패한다
-- **THEN** 그 줄의 `seq`는 쓰인 것으로 치지 않고, 다음 줄이 마지막으로 쓴 줄에 이어진다
-- **AND** 순번이 비지 않으므로 확인은 그 항목이 빠진 것을 문제로 알리지 않는다
+- **THEN** 동기화된 머리는 그대로 두고 실패한 줄의 `seq`와 바이트를 보관한다
+- **AND** 복구하면 동기화되지 않은 줄을 다시 쓴 뒤 다음 순번으로 잇는다
 
 #### Scenario: 판이 섞여 있다
 
@@ -55,23 +55,22 @@
 
 ### Requirement: 다시 켜면 마지막 줄에서 잇고 이을 줄이 없으면 새 사슬을 연다
 
-노드는 감사 로그를 열 때 비어 있지 않은 가장 새 파일의 마지막 줄이 사슬 줄이면 그 `seq`와 `hash`를 이어받고, 줄이 없거나 사슬 줄이 아니면 `audit.chain-started`
-항목을 `seq` 1, 빈 `prev`로 써서 새 사슬을 열어야 한다(SHALL).
+노드는 감사 로그를 열 때 비어 있지 않은 가장 새 파일의 마지막 줄이 사슬 줄이면 그 `seq`와 `hash`를 이어받고, 줄이 없거나 사슬 줄이 아니면 서명할 때는 `audit.signing-key`, 서명하지 않을 때는 `audit.chain-started`를 `seq` 1, 빈 `prev`로 써서 새 사슬을 열어야 한다(SHALL).
 
 #### Scenario: 다시 켠다
 
-- **GIVEN** 마지막 줄의 `seq`가 3이다
+- **GIVEN** 마지막 줄의 `seq`가 3이고 키 알림과 시계 유예를 새로 남길 일이 없다
 - **WHEN** 데몬을 다시 켜고 줄을 하나 쓴다
 - **THEN** 그 줄의 `seq`는 4이고 `audit.chain-started`는 다시 쓰지 않는다
 
 #### Scenario: 빈 로그
 
-- **WHEN** 감사 로그가 없는 노드가 처음 연다
+- **WHEN** 서명을 쓰지 않는 노드가 빈 로그를 처음 연다
 - **THEN** 첫 줄의 `action`은 `audit.chain-started`, `detail`은 `new audit chain (empty log)`다
 
 #### Scenario: 해시가 없던 판의 로그
 
-- **GIVEN** `audit.log`에 해시 없는 줄이 둘 있다
+- **GIVEN** 서명을 쓰지 않는 노드의 `audit.log`에 해시 없는 줄이 둘 있다
 - **WHEN** 이 판이 연다
 - **THEN** 셋째 줄로 `audit.chain-started`를 쓰고 `detail`은 `new audit chain after entries without a hash`다
 
@@ -96,17 +95,17 @@
 
 ### Requirement: 다 쓰지 못한 줄은 사슬에 남기지 않는다
 
-노드는 감사 로그를 열 때 `audit.log` 끝에 줄바꿈 없이 끝난 조각이 있으면 잘라 내고 그 앞 줄에서 사슬을 이어야 한다(SHALL).
+노드는 감사 로그를 열 때 `audit.log` 끝에 줄바꿈 없이 끝난 조각이 있으면 잘라 내고 그 앞 온전한 줄에서 이어가거나 남은 줄이 없으면 새 사슬을 열어야 한다(SHALL).
 
 #### Scenario: 쓰는 중에 전원이 나갔다
 
-- **GIVEN** `audit.log`가 온전한 두 줄과 줄바꿈 없는 조각으로 끝난다
+- **GIVEN** 서명과 시계 유예 표시를 더하지 않는 시험에서 `audit.log`가 온전한 두 줄과 줄바꿈 없는 조각으로 끝난다
 - **WHEN** 데몬을 다시 켜고 줄을 하나 쓴 뒤 확인한다
 - **THEN** 문제가 없고 사슬 줄은 3개다
 
 #### Scenario: 조각만 있다
 
-- **GIVEN** `audit.log`에 줄바꿈 없는 조각 하나뿐이고 회전한 파일은 없다
+- **GIVEN** 서명을 쓰지 않는 노드의 `audit.log`에 줄바꿈 없는 조각 하나뿐이고 회전한 파일은 없다
 - **WHEN** 데몬이 연다
 - **THEN** 조각을 지우고 `audit.chain-started`로 시작한다
 
@@ -183,7 +182,7 @@
 ### Requirement: 닻보다 짧거나 닻과 다른 로그는 문제다
 
 노드는 닻과 견주어 로그의 마지막 `seq`가 닻보다 작으면 `truncated`, 닻의 `seq`가 로그 범위 안인데 그 줄의 해시가 닻과 다르면 `anchor_mismatch`, 닻의 줄이 아직 가장 새 파일에
-있는데 로그의 첫 `seq`가 닻의 `oldest_seq`보다 크면 `missing`으로 알려야 한다(SHALL).
+있는데 로그의 첫 `seq`가 닻의 `oldest_seq`보다 크고 삭제 표시가 그 앞까지 덮지 않으면 `missing`으로 알려야 한다(SHALL).
 
 #### Scenario: 로그가 닻보다 짧다
 
@@ -289,19 +288,25 @@
 - **WHEN** API의 확인이 도는 동안 노드의 자기 확인이나 다른 노드가 부른 확인이 온다
 - **THEN** 뒤의 것은 앞의 것이 끝난 뒤에 시작한다
 
-### Requirement: 사슬 확인은 루트의 관리 권한이 있어야 한다
+### Requirement: 사슬 확인에는 루트의 감사 읽기 권한이 필요하다
 
-API는 `GET /audit/verify`를 루트의 `cluster.admin`이 있는 요청에만 답해야 한다(SHALL).
+API는 `GET /audit/verify`를 루트의 `audit.read` 또는 `cluster.admin`이 있는 요청에만 답해야 한다(SHALL).
 
-#### Scenario: 관리자가 아니다
+#### Scenario: 감사 읽기 권한이 없다
 
-- **WHEN** 역할이 `operator`나 `viewer`인 사용자가 부른다
+- **WHEN** 역할이 `operator`나 `viewer`이고 추가 권한이 없는 사용자가 부른다
 - **THEN** 403이다
 
 #### Scenario: 로그인하지 않았다
 
 - **WHEN** 인증 없이 부른다
 - **THEN** 401이다
+
+#### Scenario: 감사자와 루트 grant
+
+- **WHEN** 전역 `auditor` 또는 루트에 `audit.read`가 있는 사용자가 `GET /audit/verify`를 요청한다
+- **THEN** 200이다
+- **AND** 폴더에만 `audit.read`가 있으면 403이다
 
 ### Requirement: 모든 노드의 결과를 노드마다 한 상태로 준다
 
@@ -320,7 +325,7 @@ API는 `GET /audit/verify`에 위트니스가 아닌 모든 멤버의 로그를 
 
 #### Scenario: 닿지 않는 노드
 
-- **WHEN** 다른 노드가 60초 안에 답하지 않거나, 어느 노드(요청을 받은 노드 포함)가 자기 로그를 읽지 못한다
+- **WHEN** 다른 노드가 600초 안에 답하지 않거나, 어느 노드(요청을 받은 노드 포함)가 자기 로그를 읽지 못한다
 - **THEN** 그 노드만 `unreachable`이고 `error`에 까닭이 있으며 다른 노드의 결과는 그대로 준다
 
 #### Scenario: 감사 로그를 끈 노드
@@ -437,6 +442,17 @@ API는 `audit-chain`을 알리지 않은 다른 노드에는 확인을 묻지 �
 - **THEN** 자기 확인도 멈춰 새 깨짐을 찾지 않고, 적힌 표시와 그 경보는 그대로다
 - **AND** `GET /audit/verify`는 이 노드를 계속 확인한다
 
+#### Scenario: 이어 하는 자기 확인
+
+- **WHEN** 처음 또는 마지막 전체 확인을 시작하고 24시간이 지난 뒤 자기 확인을 시작한다
+- **THEN** 전체 파일을 읽고, 그 사이 확인은 이미 확인한 회전 파일이 앞에서부터 그대로이며 닻이 그보다 뒤이거나 없으면 이어 읽는다
+- **AND** 회전 파일이 바뀌면 처음부터 확인한다. API로 요청한 확인도 처음부터 읽는다
+
+#### Scenario: 확인 도중 연결 종료
+
+- **WHEN** 확인 요청이 취소된다
+- **THEN** 취소 표시를 받은 파일 읽기를 멈춘다
+
 ### Requirement: 자기 로그를 확인하지 못한 것은 깨짐으로 적지 않는다
 
 노드는 자기 확인이 읽기 오류로 끝나면 데몬 로그에 `cannot verify the audit log of this node` 경고만 남기고, `audit.broken`과 감사 항목 `audit.chain-broken`을 새로 만들지 않아야 한다(SHALL).
@@ -457,7 +473,7 @@ API는 `audit-chain`을 알리지 않은 다른 노드에는 확인을 묻지 �
 #### Scenario: 로그가 닻보다 뒤처졌다
 
 - **GIVEN** 켠 뒤 첫 확인이 읽기 오류로 끝났고 로그의 마지막 줄이 닻보다 앞 순번이다
-- **WHEN** 다음 회차(1분 뒤)가 된다
+- **WHEN** 다음 정기 회차가 된다
 - **THEN** 1시간을 기다리지 않고 다시 확인한다
 
 #### Scenario: 확인이 밀렸다
@@ -465,10 +481,14 @@ API는 `audit-chain`을 알리지 않은 다른 노드에는 확인을 묻지 �
 - **WHEN** `checked_at`이 0이거나 오래됐고 `audit.broken`은 없다
 - **THEN** `audit_chain_broken`은 거짓이고, 확인이 밀린 것을 알리는 다른 경보도 없다
 
+#### Scenario: 다시 켠 뒤의 첫 확인
+
+- **WHEN** `broken`과 `checked_at`이 있는 노드가 재시작하고 첫 확인이 읽기 오류로 끝난다
+- **THEN** 이전의 깨짐 표시와 확인 시각을 유지한다
+
 ### Requirement: 닻의 기준은 뒤로 가지 않고 깨진 동안 바뀌지 않는다
 
-노드는 로그의 마지막 줄이 닻보다 앞 순번이거나, 데몬이 도는 동안 자기 확인이 깨짐을 찾고 아직 다시 통과하지 않았으면 닻의 `seq`·`hash`·`oldest_seq`를 그대로 두고 `checked_at`과
-`broken`만 고쳐야 한다(SHALL).
+노드는 자기 확인이 진행 중이거나 깨짐이 남아 있거나 로그의 마지막 줄이 닻보다 앞 순번이면 기존 닻의 `seq`·`hash`·`oldest_seq`·`key`를 유지해야 한다(SHALL).
 
 #### Scenario: 짧아진 로그
 
@@ -549,6 +569,17 @@ API는 `GET /nodes`와 `GET /nodes/{key}`의 `status.audit`에 그 노드의 `se
 
 - **WHEN** 위트니스이거나 아직 닻을 쓴 적이 없는 노드를 읽는다
 - **THEN** `status`에 `audit` 칸이 없다
+
+#### Scenario: 모든 노드가 감사 강화를 지원하는 경우
+
+- **WHEN** 모든 노드가 `audit-chain`과 `audit-hardening`을 알리고 노드가 새로 서명한 줄로 닻을 갱신한다
+- **THEN** `status.audit.key`에 서명 키 지문이 들어간다
+- **AND** 실패 중에는 `failing`, 기간 보존 상태를 집계했으면 `retention`도 들어간다
+
+#### Scenario: 기록을 끈 노드가 처음 상태를 알림
+
+- **WHEN** 위 두 기능을 모두 지원하고 기존 닻 없이 감사 로그를 끈다
+- **THEN** `seq=0`, 빈 `hash`, `checked_at=0`과 `failing.reason=disabled`로 상태를 알린다
 
 ### Requirement: 깨졌다고 적힌 노드마다 경보를 울린다
 
@@ -671,6 +702,18 @@ CLI는 `audit verify --path`를 받으면 서버에 묻지 않고 준 파일 하
 - **WHEN** 읽을 권한이 없는 파일을 준다
 - **THEN** 결과를 보이지 않고 `cannot read …`로 실패한다
 
+#### Scenario: 사본의 서명 옵션
+
+- **WHEN** `audit verify --path <디렉터리> --ca <인증서> --every-signature`로 서명 없는 사슬을 확인한다
+- **THEN** `unsigned`이고 끝 코드는 1이다
+- **AND** `--key-fingerprint`는 마지막 키의 지문을 대조한다. 세 옵션은 모두 `--path`를 요구한다
+
+#### Scenario: 외부 신뢰 자료를 주지 않은 사본
+
+- **WHEN** `--path`만 주고 서명된 로그를 확인한다
+- **THEN** 알림에 든 키로 서명을 확인하고 `keys`의 `trusted`는 생략한다
+- **AND** 특정 노드 id와 옛 CA 목록은 사본 확인에 쓰지 않는다
+
 ### Requirement: 웹은 열 때마다 새로 확인하고 확인하지 못한 노드를 온전하다고 하지 않는다
 
 웹 감사 로그 화면의 "무결성 확인" 창은 열 때마다, 그리고 "다시 확인"을 누를 때마다 지난 결과를 쓰지 않고 `GET /audit/verify`를 새로 부르고, 모든 노드가 `ok`일 때만 모두
@@ -709,12 +752,87 @@ CLI는 `audit verify --path`를 받으면 서버에 묻지 않고 준 파일 하
 - **WHEN** "다시 확인"의 요청이 실패한다
 - **THEN** "확인하지 못했습니다"와 까닭만 보이고 앞의 결과와 요약은 감추며, 실패한 요청을 저절로 다시 보내지 않는다
 
+#### Scenario: 서명 키가 바뀐 노드
+
+- **WHEN** 무결성 확인 결과에 `from_seq` 1과 4인 키가 있다
+- **THEN** 웹은 두 지문과 앞 키가 시작한 순번 1을 보여 준다
+
+### Requirement: 파일마다 서명 키를 알리고 서명을 해시에 포함한다
+
+서명하는 노드는 `audit.signing-key`에 인증서를 알리고 `seq`·`prev`를 포함한 줄의 서명 `sig`를 넣은 뒤 그 바이트로 `hash`를 계산해야 한다(SHALL).
+
+#### Scenario: 서명하는 새 사슬
+
+- **WHEN** 빈 로그를 열고 이후 파일을 회전한다
+- **THEN** 첫 `audit.chain-started`보다 앞에 `audit.signing-key`가 있고 회전한 새 파일마다 키를 알린다
+- **AND** 같은 키와 같은 신뢰 판정이 연속되면 `keys`에는 한 번만 나온다
+
+#### Scenario: 같은 인증서로 다시 켬
+
+- **WHEN** 서명으로 끝난 파일의 마지막 키 알림과 같은 인증서로 다시 켠다
+- **THEN** 기존 알림 한 개를 유지한다
+- **AND** 인증서가 바뀌거나 서명 없는 줄로 끝나면 키를 다시 알린다
+
+### Requirement: 검증할 서명과 키의 오류를 나누어 알린다
+
+노드와 CLI는 키 알림 자체와 그 키 구간의 마지막 서명을 검사하고 서명 불일치, 키 신뢰 실패, 끝의 서명 누락을 구분해야 한다(SHALL).
+
+#### Scenario: 서명 불일치
+
+- **WHEN** 검사하는 줄의 서명이 본문과 맞지 않거나 키 알림의 인증서로 알림 자체를 검증할 수 없다
+- **THEN** `bad_signature`로 보고한다
+
+#### Scenario: 다른 노드의 인증서
+
+- **WHEN** 최종 키의 인증서가 다른 노드용이거나 지정한 마지막 지문과 다르다
+- **THEN** `unknown_key`로 보고한다
+
+#### Scenario: 서명 없는 꼬리
+
+- **WHEN** 서명된 3번 다음에 서명 없는 4번으로 끝난다
+- **THEN** `unsigned`이고 뒤에 서명한 5번이 이어지면 4번만으로 문제 삼지 않는다
+- **AND** 키가 있는 닻을 기준으로 검사하는 사슬에 서명이 하나도 없어도 `unsigned`다
+
+### Requirement: 인증서는 기록 시각과 CA 교체 이력으로 판정한다
+
+노드는 서명 확인 시 줄을 쓴 때의 인증서 유효성을 확인하고 교체 전 CA를 적용할 때는 교체 시점까지의 줄과 보관한 지문으로 한정해야 한다(SHALL).
+
+#### Scenario: 지금은 만료된 인증서
+
+- **WHEN** 기록 시각이 1초이고 인증서가 0~5초에 유효했다
+- **THEN** 그 시각의 유효성 검사를 통과한다
+
+#### Scenario: 교체 전 키
+
+- **WHEN** 옛 CA가 발급한 키의 지문이 보관 목록에 있고 해당 줄의 초 단위 시각이 `until` 이하이다
+- **THEN** 해당 CA의 인증서 검증도 통과하면 이전 서명을 신뢰한다
+
+#### Scenario: 다른 클러스터에서 옮겨 옴
+
+- **WHEN** 1번의 옛 키는 신뢰하지 않지만 4번부터 마지막까지 신뢰하는 키로 이어졌다
+- **THEN** 두 키에 각각 `trusted=false`, `trusted=true`가 보이며 옛 키 하나로 사슬을 깨졌다고 판정하지 않는다
+
+### Requirement: 기간 보존 중 사라진 앞부분에는 삭제 표시가 필요하다
+
+노드와 CLI는 전체 확인에서 양수인 보존 일수와 `since_seq`가 남아 있고 첫 순번이 그보다 늦으면 `audit.expired`의 가장 큰 `to_seq`가 첫 순번 직전까지 닿는지 검사해야 한다(SHALL).
+
+#### Scenario: 삭제 표시가 없는 디렉터리
+
+- **WHEN** `days=365 since_seq=1`이고 남은 첫 순번이 3이다
+- **THEN** 삭제 기록이 없으면 `missing`이다
+- **AND** `to_seq=2`가 있으면 통과하지만 첫 순번이 4라면 부족하다
+
+#### Scenario: 파일 하나만 떼어 온 경우
+
+- **WHEN** 같은 3번부터의 줄을 파일 하나로 확인한다
+- **THEN** 앞의 두 줄이 빠진 것만으로는 `missing`이 되지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 줄마다 순번과 앞 줄의 해시로 사슬을 잇는다 | `crates/orbivisor-types/src/audit_chain.rs::seal` `crates/orbivisor-api/src/audit.rs::Writer::write` `crates/orbivisor-api/src/audit.rs::Writer::rotate` | `crates/orbivisor-api/src/audit.rs::the_chain_resumes_after_a_restart_and_the_head_follows_sync` | 시험 |
-| 해시는 쓴 바이트 그대로를 덮는다 | `crates/orbivisor-types/src/audit_chain.rs::seal` `crates/orbivisor-types/src/audit_chain.rs::classify` `crates/orbivisor-types/src/audit_chain.rs::sha256_hex` | `crates/orbivisor-types/src/audit_chain.rs::a_sealed_line_parses_back_and_hashes_its_bytes` `crates/orbivisor-types/src/audit_chain.rs::unknown_fields_of_a_newer_writer_still_verify` | 시험 |
+| 줄마다 순번과 앞 줄의 해시로 사슬을 잇는다 | `crates/orbivisor-types/src/audit_chain.rs::seal_signed` `crates/orbivisor-api/src/audit.rs::Writer::write` `crates/orbivisor-api/src/audit.rs::Writer::rotate` `crates/orbivisor-api/src/audit.rs::Writer::recover` | `crates/orbivisor-api/src/audit.rs::the_chain_resumes_after_a_restart_and_the_head_follows_sync` `crates/orbivisor-api/src/audit.rs::lines_since_the_last_sync_are_rewritten_byte_for_byte` | 시험 |
+| 해시는 쓴 바이트 그대로를 덮는다 | `crates/orbivisor-types/src/audit_chain.rs::seal_signed` `crates/orbivisor-types/src/audit_chain.rs::classify` `crates/orbivisor-types/src/audit_chain.rs::sha256_hex` | `crates/orbivisor-types/src/audit_chain.rs::a_sealed_line_parses_back_and_hashes_its_bytes` `crates/orbivisor-types/src/audit_chain.rs::unknown_fields_of_a_newer_writer_still_verify` | 시험 |
 | 다시 켜면 마지막 줄에서 잇고 이을 줄이 없으면 새 사슬을 연다 | `crates/orbivisor-api/src/audit.rs::Writer::resume` `crates/orbivisor-api/src/audit.rs::read_tail` | `crates/orbivisor-api/src/audit.rs::the_chain_resumes_after_a_restart_and_the_head_follows_sync` `crates/orbivisor-api/src/audit.rs::a_legacy_log_is_followed_by_a_new_chain` `crates/orbivisor-api/src/audit.rs::a_symlink_in_place_of_a_rotated_file_does_not_stop_opening` | 시험 |
 | 다 쓰지 못한 줄은 사슬에 남기지 않는다 | `crates/orbivisor-api/src/audit.rs::Writer::cut_torn_tail` | `crates/orbivisor-api/src/audit.rs::an_unfinished_last_line_is_cut_when_opening` | 시험 |
 | 로그 파일은 오래된 것부터 읽고 쓰는 중인 끝 조각은 건너뛴다 | `crates/orbivisor-types/src/audit_chain.rs::log_files` `crates/orbivisor-types/src/audit_chain.rs::log_file_number` `crates/orbivisor-types/src/audit_chain.rs::verify_files` `crates/orbivisor-types/src/audit_chain.rs::for_each_line` | `crates/orbivisor-types/src/audit_chain.rs::files_are_read_oldest_first_and_a_partial_tail_is_skipped` `crates/orbivisor-types/src/audit_chain.rs::only_canonical_file_numbers_count` | 시험 |
@@ -723,40 +841,45 @@ CLI는 `audit verify --path`를 받으면 서버에 묻지 않고 준 파일 하
 | 회전으로 지워진 앞과 사슬 전의 옛 줄은 문제가 아니다 | `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::add` `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::finish` | `crates/orbivisor-types/src/audit_chain.rs::a_rotated_start_is_normal_but_a_start_after_old_lines_is_not` `crates/orbivisor-types/src/audit_chain.rs::removing_the_start_of_the_log_is_found_against_the_anchor` `crates/orbivisor-api/src/audit.rs::the_oldest_entry_follows_rotation_and_a_removed_start_is_found` | 시험 |
 | 보통 파일이 아닌 것과 너무 긴 줄은 읽지 않고 문제로 알린다 | `crates/orbivisor-types/src/audit_chain.rs::open_log` `crates/orbivisor-types/src/audit_chain.rs::for_each_line` `crates/orbivisor-types/src/audit_chain.rs::MAX_LINE_BYTES` | `crates/orbivisor-types/src/audit_chain.rs::a_symlink_in_place_of_a_log_file_is_reported_not_followed` `crates/orbivisor-types/src/audit_chain.rs::a_too_long_line_is_unparsable_and_skipped` | 시험 |
 | 문제는 앞 50개만 담고 전체 수를 센다 | `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::problem` `crates/orbivisor-types/src/audit_chain.rs::MAX_PROBLEMS` `crates/orbivisor-types/src/audit_chain.rs::ChainReport::summary` | `crates/orbivisor-types/src/audit_chain.rs::problems_are_capped_but_counted` | 시험 |
-| 노드는 확인을 하나씩 돌리고 문제가 보이면 한 번 더 읽는다 | `crates/orbivisor-api/src/audit.rs::AuditLog::verify` | — | 코드 |
-| 사슬 확인은 루트의 관리 권한이 있어야 한다 | `crates/orbivisor-api/src/audit.rs::verify_audit` | `crates/orbivisor-api/tests/audit.rs::verify_checks_the_hash_chain_of_each_node` | 시험 |
+| 노드는 확인을 하나씩 돌리고 문제가 보이면 한 번 더 읽는다 | `crates/orbivisor-api/src/audit.rs::AuditLog::verify_with` | — | 코드 |
+| 사슬 확인에는 루트의 감사 읽기 권한이 필요하다 | `crates/orbivisor-api/src/audit.rs::verify_audit` `crates/orbivisor-api/src/authz/mod.rs::holds` | `crates/orbivisor-api/tests/audit.rs::verify_checks_the_hash_chain_of_each_node` `crates/orbivisor-api/tests/permissions.rs::audit_read_works_by_root_grant_only` `crates/orbivisor-api/tests/permissions.rs::auditor_reads_audit_but_not_accounts_or_grants_and_changes_nothing` | 시험 |
 | 모든 노드의 결과를 노드마다 한 상태로 준다 | `crates/orbivisor-api/src/audit.rs::verify_audit` `crates/orbivisor-api/src/audit.rs::verify_node` `crates/orbivisor-types/src/audit.rs::AuditVerifyState` `crates/orbivisor-peer/src/server.rs::verify_audit` | `crates/orbivisor-api/tests/audit.rs::verify_checks_the_hash_chain_of_each_node` | 시험 |
 | 요청으로 한 확인은 노드의 표시와 경보를 바꾸지 않는다 | `crates/orbivisor-api/src/audit.rs::verify_audit` `crates/orbivisor-api/src/audit.rs::verify_node` `crates/orbivisor-api/src/audit_anchor.rs::sync` `crates/orbivisorctl/src/audit_verify.rs::show` | — | 코드 |
 | 확인을 모르는 노드는 온전하다고 하지 않고 따로 알린다 | `crates/orbivisor-api/src/audit.rs::verify_audit` `crates/orbivisor-peer/src/client.rs::verify_audit` `crates/orbivisor-types/src/node.rs::AUDIT_CHAIN` | `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` `crates/orbivisor-peer/tests/grpc.rs::audit_logs_are_read_from_a_member` | 시험 |
 | 모든 노드가 기능을 알릴 때 디스크에 내린 마지막 줄을 닻으로 남긴다 | `crates/orbivisor-api/src/audit_anchor.rs::sync` `crates/orbivisor-api/src/audit_anchor.rs::write_anchor` `crates/orbivisor-api/src/audit_anchor.rs::AuditAnchorKeeperConfig` `crates/orbivisor-api/src/audit.rs::ChainHead` `crates/orbivisor-types/src/audit_chain.rs::AuditAnchor` | `crates/orbivisor-api/tests/audit.rs::the_anchor_is_written_and_a_broken_chain_is_marked` `crates/orbivisor-api/src/audit.rs::the_chain_resumes_after_a_restart_and_the_head_follows_sync` | 시험 |
-| 노드는 켤 때와 1시간마다 자기 로그를 확인해 깨짐을 적는다 | `crates/orbivisor-api/src/audit_anchor.rs::sync` `crates/orbivisor-api/src/audit_anchor.rs::AuditAnchorKeeper` `crates/orbivisor-types/src/audit_chain.rs::ChainReport::summary` | `crates/orbivisor-api/tests/audit.rs::the_anchor_is_written_and_a_broken_chain_is_marked` | 시험 |
+| 노드는 켤 때와 1시간마다 자기 로그를 확인해 깨짐을 적는다 | `crates/orbivisor-api/src/audit_anchor.rs::sync` `crates/orbivisor-api/src/audit_anchor.rs::AuditAnchorKeeper` `crates/orbivisor-types/src/audit_chain.rs::ChainReport::summary` `crates/orbivisor-api/src/audit.rs::AuditLog::verify_with` `crates/orbivisor-api/src/audit.rs::verify_dir` `crates/orbivisor-api/src/audit.rs::CancelOnDrop` | `crates/orbivisor-api/tests/audit.rs::the_anchor_is_written_and_a_broken_chain_is_marked` `crates/orbivisor-api/src/audit.rs::a_check_resumes_after_the_verified_files` `crates/orbivisor-api/src/audit.rs::a_cancelled_check_stops_reading` | 시험 |
 | 자기 로그를 확인하지 못한 것은 깨짐으로 적지 않는다 | `crates/orbivisor-api/src/audit_anchor.rs::sync` `crates/orbivisor-api/src/audit_anchor.rs::AnchorState` `crates/orbivisor-api/src/alerts/engine.rs::audit_chain_findings` | — | 코드 |
 | 닻의 기준은 뒤로 가지 않고 깨진 동안 바뀌지 않는다 | `crates/orbivisor-api/src/audit_anchor.rs::sync` | `crates/orbivisor-api/tests/audit.rs::the_anchor_is_written_and_a_broken_chain_is_marked` | 시험 |
 | 닻은 노드를 껐다 켜도 이어진다 | `crates/orbivisor-api/src/audit_anchor.rs::AuditAnchorKeeper::spawn` `crates/orbivisor-api/src/audit_anchor.rs::FINAL_WRITE_TIMEOUT` `crates/orbivisord/src/member.rs::Services::shutdown` `crates/orbivisord/src/bootstrap.rs::record_node` `crates/orbivisord/src/member.rs::leave` `crates/orbivisord/src/member.rs::remove_cluster_data` `crates/orbivisor-cluster/src/restore.rs::rewrite_objects` | — | 코드 |
-| 노드의 답은 그 노드의 닻과 깨진 까닭을 담는다 | `crates/orbivisor-api/src/resources.rs::list_and_get` `crates/orbivisor-api/src/resources.rs::list` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-types/src/node.rs::NodeStatus` `crates/orbivisor-types/src/audit_chain.rs::AuditAnchor` | — | 코드 |
+| 노드의 답은 그 노드의 닻과 깨진 까닭을 담는다 | `crates/orbivisor-api/src/resources.rs::list_and_get` `crates/orbivisor-api/src/resources.rs::list` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-types/src/node.rs::NodeStatus` `crates/orbivisor-types/src/audit_chain.rs::AuditAnchor` `crates/orbivisor-api/src/audit_anchor.rs::sync` | — | 코드 |
 | 깨졌다고 적힌 노드마다 경보를 울린다 | `crates/orbivisor-api/src/alerts/engine.rs::audit_chain_findings` `crates/orbivisor-api/src/alerts/engine.rs::subject_rule` `crates/orbivisor-types/src/alert.rs::AlertCondition` | — | 코드 |
 | 경보 조건은 모든 노드가 기능을 알 때만 쓴다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-types/src/alert.rs::is_audit_chain` `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` `crates/orbivisor-types/src/alert.rs::default_safety_rules` | `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` `crates/orbivisor-types/src/alert.rs::audit_chain_condition` `crates/orbivisor-api/tests/alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety` | 시험 |
 | CLI는 노드마다 결과를 보이고 깨진 노드가 있으면 끝 코드 1이다 | `crates/orbivisorctl/src/audit_verify.rs::verify` `crates/orbivisorctl/src/audit_verify.rs::show` `crates/orbivisorctl/src/audit_verify.rs::broken_exit` `crates/orbivisorctl/src/cli.rs::AuditArgs` | `crates/orbivisorctl/src/audit_verify.rs::the_server_result_is_a_table` `crates/orbivisorctl/src/cli.rs::audit_shows_a_table_and_warnings` | 시험 |
-| CLI는 서버 없이 복사한 로그를 확인한다 | `crates/orbivisorctl/src/audit_verify.rs::verify_path` `crates/orbivisorctl/src/cli.rs::AuditCmd` | `crates/orbivisorctl/src/audit_verify.rs::a_copied_log_is_verified_without_a_server` | 시험 |
+| CLI는 서버 없이 복사한 로그를 확인한다 | `crates/orbivisorctl/src/audit_verify.rs::verify_path` `crates/orbivisorctl/src/cli.rs::AuditCmd` `crates/orbivisorctl/src/cli.rs::AuditCmd` `crates/orbivisorctl/src/cli.rs::run_cli` `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::finish_signatures` | `crates/orbivisorctl/src/audit_verify.rs::a_copied_log_is_verified_without_a_server` | 시험 |
 | 웹은 열 때마다 새로 확인하고 확인하지 못한 노드를 온전하다고 하지 않는다 | `web/src/audit/AuditVerifySheet.tsx::AuditVerifySheet` `web/src/audit/AuditPage.tsx::AuditPage` | `web/src/audit/AuditVerifySheet.test.tsx` | 시험 |
+| 파일마다 서명 키를 알리고 서명을 해시에 포함한다 | `crates/orbivisor-api/src/audit.rs::Writer::open` `crates/orbivisor-api/src/audit.rs::Writer::resume` `crates/orbivisor-api/src/audit.rs::Writer::start_file` `crates/orbivisor-types/src/audit_chain.rs::seal_signed` `crates/orbivisor-types/src/audit_sign.rs::LineSigner::sign` | `crates/orbivisor-api/src/audit.rs::each_file_starts_with_a_key_notice` `crates/orbivisor-api/src/audit.rs::the_key_notice_is_not_repeated_on_restart_with_the_same_cert` `crates/orbivisor-api/src/audit.rs::opening_after_unsigned_lines_signs_again` `crates/orbivisor-types/src/audit_chain.rs::old_verifier_accepts_a_signed_line` | 시험 |
+| 검증할 서명과 키의 오류를 나누어 알린다 | `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::signed_line` `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::check_pending` `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::finish_signatures` `crates/orbivisor-api/src/audit.rs::AuditLog::verify_with` | `crates/orbivisor-types/src/audit_chain.rs::an_edited_signed_line_with_a_new_hash_is_bad_signature` `crates/orbivisor-types/src/audit_chain.rs::a_key_notice_with_a_bad_certificate_is_refused` `crates/orbivisor-types/src/audit_chain.rs::a_line_signed_by_another_nodes_key_is_unknown_key` `crates/orbivisor-types/src/audit_chain.rs::unsigned_middle_lines_are_covered_but_an_unsigned_tail_is_unsigned` | 시험 |
+| 인증서는 기록 시각과 CA 교체 이력으로 판정한다 | `crates/orbivisor-types/src/audit_chain.rs::Trust::check` `crates/orbivisor-types/src/audit_sign.rs::KeyCert::trusted` `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::finish_signatures` | `crates/orbivisor-types/src/audit_chain.rs::lines_from_before_a_ca_rotation_need_a_kept_key` `crates/orbivisor-types/src/audit_chain.rs::an_expired_cert_is_fine_for_lines_written_while_valid` `crates/orbivisor-types/src/audit_chain.rs::a_rejoined_node_with_a_new_key_and_ca_has_no_problem_and_an_untrusted_old_key` | 시험 |
+| 기간 보존 중 사라진 앞부분에는 삭제 표시가 필요하다 | `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::finish_retention` `crates/orbivisorctl/src/audit_verify.rs::verify_path` | `crates/orbivisor-types/src/audit_chain.rs::a_removed_file_without_expired_is_missing` | 시험 |
 
 ## 확인 메모
 
 - **계보**: 계획 `docs/superpowers/plans/2026-12-18-plan127-compliance-gaps.md`의 127-1이 사슬·닻·확인·경보를 한 번에 더했다. 따로 둔 설계 문서는 없다. 같은 계획의
   "127-1 감사 해시 사슬 검토"가 닻의 `oldest_seq`(H1), 뒤로 가지 않는 닻(M1), 쓰기 실패 때 되돌리기(M2), 링크와 긴 줄의 처리(M3), 멈출 때의 마지막 닻(M5), 확인을 하나씩
-  돌리기와 5번까지의 다시 쓰기(L3·L4)를 더했다. 준비 자료 `docs/compliance/cc-csap-readiness.md`는 노드 키 서명과 저장 실패 때의 막기를 남은 일로 적는다.
+  돌리기와 5번까지의 다시 쓰기(L3·L4)를 더했다. 계획 151은 서명·기간 보존 표시·이어 하는 확인을 더했고 계획 171은 교체 전 CA의 신뢰 범위를 한정했다.
 - **문서와 코드의 차이**:
   - `docs/guide/access.md` 감사 로그 절의 "닻" — 닻보다 짧거나 닻의 줄이 다르면 `audit.chain-broken`을 남기고 경보를 낸다 — 자기 확인이 찾은 문제면 종류와 상관없이(내용이 바뀐 줄,
     빠진 줄, 보통 파일이 아닌 것 등) 남긴다.
   - 같은 곳 — 자기 확인은 켤 때와 1시간마다다 — 로그의 마지막 줄이 닻보다 뒤처졌고 깨짐을 적지 않았으면 1시간을 기다리지 않고 다음 회차에 다시 확인한다. 실제로는 켠 뒤 첫 확인이 읽기
     오류로 끝났을 때만 따로 돈다.
   - 같은 곳 — 닻만으로 잡지 못하는 것은 닻 뒤 1분 안의 꼬리다 — 과반이 없거나 `audit-chain`을 모르는 노드가 섞인 동안에는 닻을 쓰지 못하므로 그 구간이 1분보다 길다.
-  - 같은 절의 "확인" — 제한은 60초다 — 다른 노드에만 걸리고 요청을 받은 노드 자신의 확인에는 제한이 없다.
+  - 같은 절의 "확인" — 제한은 10분이다 — 다른 노드에만 걸리고 요청을 받은 노드 자신의 확인에는 제한이 없다.
   - 같은 곳 — `--path`에 폴더를 주면 `audit.log*`를 읽는다 — `audit.log`와 `audit.log.<수>`만 읽고, 압축본처럼 다른 꼬리가 붙은 파일은 알리지 않고 건너뛴다.
   - 계획 127-1 — 항목 이름이 `audit.chain_started`, `audit.chain_broken`이다 — 코드는 `audit.chain-started`, `audit.chain-broken`이다(안내서는 맞다).
-  - 이미 대장에 있는 것: "무결성 확인"이 있는 화면의 메뉴 자리 `D-665`, 기본 안전 규칙의 표에 없는 아홉 규칙(`default-audit-chain-broken` 포함) `D-135`.
+  - 이미 대장에 있는 것: "무결성 확인"이 있는 화면의 메뉴 자리 `D-665`, 기본 안전 규칙의 표에 빠진 규칙(`default-audit-chain-broken` 포함) `D-135`.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - 줄마다 순번과 앞 줄의 해시로 사슬을 잇는다: "줄을 쓰지 못했다", "판이 섞여 있다".
+  - 줄마다 순번과 앞 줄의 해시로 사슬을 잇는다: "판이 섞여 있다".
+  - 자기 확인의 첫 회차와 24시간 주기, 다시 켤 때 깨짐 표시 유지, 닻의 새 칸을 쓰는 기능 조건, CLI 서명 옵션 조합은 코드로 확인했다.
   - 다시 켜면 마지막 줄에서 잇고 이을 줄이 없으면 새 사슬을 연다: "마지막 줄을 읽을 수 없다", "마지막 줄의 내용이 해시와 다르다".
   - 사슬 안에서 어긋난 줄을 종류로 가른다: "앞 줄과 이어지지 않는다", "해시를 쓰지 않는 옛 판으로 내렸다가 다시 올렸다", "시각이 거꾸로 간다".
   - 닻보다 짧거나 닻과 다른 로그는 문제다: "닻보다 뒤의 줄이 없다"(안내서가 한계로 적었다).
@@ -774,38 +897,35 @@ CLI는 `audit verify --path`를 받으면 서버에 묻지 않고 준 파일 하
   - 웹은 열 때마다 새로 확인하고 확인하지 못한 노드를 온전하다고 하지 않는다: "닫았다가 다시 연다", "확인 요청이 실패한다".
 - **다루지 않는 것**:
   - 무엇을 어떤 꼴로 적는지, 노드가 스스로 남기는 항목의 꼴, 사용자가 없는 항목의 상한(`audit.chain-broken`도 이 상한에 든다), 잃은 항목의 수를 세는 것 — `audit-recording`
-  - 로그 파일의 자리·권한·크기·회전·보관, 옛 파일을 지우지 못할 때의 시작 실패, 디스크에 내리는 간격, 쓰기가 실패한 때의 처리, journald로 나가는 `opl_audit` 줄, `GET /audit`, CLI `audit`, 웹 `/audit`의 목록과
-    관리자가 아닐 때의 안내 — `audit-log`
+  - 기간 보존, 쓰기 실패 시 거절과 재시도 — `audit-policy`
+  - 로그 파일의 자리·권한·크기·회전·개수, 디스크에 내리는 간격, journald로 나가는 `opl_audit` 줄, `GET /audit`, CLI `audit`, 웹 `/audit`의 목록과
+    감사 읽기 권한이 없을 때의 안내 — `audit-log`
   - 기본 경보 규칙을 까는 때와 한 번만 까는 표지 — `alert-defaults`, 울림·풀림·무음의 공통 규칙 — `alerts`, 경보 규칙의 만들기와 조건 묶음 — `alert-rules`
   - 409 `cluster_upgrading`의 공통 판정과 기능 알리기 — `version-compat`, `GET /nodes`의 거르기와 `status.audit` 밖의 칸 — `nodes`, 루트 권한의 셈 — `effective-permissions`
   - 클러스터에서 빠지기와 합류 — `cluster-membership`, 상태 백업을 되살리는 절차 — `cluster-restore`, 보안 기준 점검(감사 사슬을 보는 항목은 없다) — `security-baseline`
   - 노드 사이 연결의 인증(멤버가 아닌 노드의 확인 요청은 거절된다) — 가진 capability가 없다(대장 `Q-28`)
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
-  - 결함 의심(확신 높음): 다시 켠 뒤 확인을 통과하지 않았는데 깨진 표시가 지워진다. 지금 동작 — 깨짐은 프로세스의 메모리로만 이어지고 노드 상태에 적힌 `broken`은 다시 읽지 않는다. 켠 뒤 첫 확인이 읽기 오류로 끝나면
-    `broken`이 없고 `checked_at`이 0인 닻을 쓴다. 로그의 마지막 줄이 닻과 같거나 뒤 순번이면 기준 줄도 마지막 줄로 바뀌고 다시 확인하는 것은 1시간 뒤이며, 닻보다 앞 순번이면 기준은 그대로이고 1분 뒤에 다시
-    확인한다. 어느 쪽이든 `audit_chain_broken`이 풀린다. 켠 뒤 확인을 한 번도 하지 못하고 멈춘 때도 표시 없는 닻을 쓰지만, 첫 확인은 켜자마자 돌므로 드물다. 의심하는 까닭 — 파일 머리 주석, 계획 127-1의 검토
-    M1, 안내서가 모두 같은 기준으로 다시 통과해야 풀린다고 한다. 앵커 — `crates/orbivisor-api/src/audit_anchor.rs::sync`, `crates/orbivisor-api/src/audit_anchor.rs::AnchorState`.
   - 결함 의심(확신 높음): 읽지 못하는 로그 파일이 하나 있으면 그 노드는 깨짐도 경보도 새로 남기지 않는다. 지금 동작 — 파일 하나의 열기·읽기 오류가 확인 전체를 오류로 끝내, 다른 파일에서 찾은 문제까지 버린다. 첫 읽기가
     문제를 찾았어도 다시 읽기가 오류면 같다. `GET /audit/verify`는 `unreachable`이고 자기 확인은 경고 로그뿐이다. 의심하는 까닭 — `Writer::resume`의 주석은 읽지 못하는 파일도 확인이 문제로 알린다고 하고, 보통 파일이
-    아닌 것은 실제로 그렇게 알린다. 위 항목과 계기(읽기 오류)는 같지만 원인이 다르다(여기는 오류를 다루는 확인 함수, 위는 표시를 메모리로만 잇는 닻 회차). 앵커 —
+    아닌 것은 실제로 그렇게 알린다. 앵커 —
     `crates/orbivisor-types/src/audit_chain.rs::verify_files`, `crates/orbivisor-api/src/audit.rs::AuditLog::verify`.
   - 결함 의심(확신 중간): 디스크에 내린 사슬 줄이 하나도 없으면 찾은 깨짐을 노드 상태에 적지 않는다. 지금 동작 — 닻은 있는데 로그가 비었고 새 첫 줄도 쓰지 못하면(디스크가 찬 때 등) 확인은 `truncated`를 찾지만, 마지막 줄이
     없어 노드 상태를 쓰기 전에 돌아간다. 줄을 하나라도 디스크에 내릴 때까지 `broken`도 경보도 없다. 로그가 정상으로 써지는 노드는 다음 회차(1분 뒤)에 적힌다. 의심하는 까닭 — 파일 머리 주석은 깨졌으면 `broken`에 까닭을
     적는다고 하고, 지키던 기준은 마지막 줄 없이도 쓸 수 있다. 앵커 — `crates/orbivisor-api/src/audit_anchor.rs::sync`.
   - 결함 의심(확신 높음): 섞인 동안 리더였던 새 판 프로세스는 업그레이드가 끝난 뒤에도 기본 규칙 `default-audit-chain-broken`을 깔지 않는다. 지금 동작 — 리더는 더 깔 것이 없다고 정하면 그 프로세스가 도는 동안 기본 규칙을
-    다시 보지 않는데, 그 판정에 드는 기능 13개에 `audit-chain`이 없다. 앞 판이 그 13개는 모두 알고 `audit-chain`은 모르면 섞인 동안 끝난 것으로 정해져, 데몬을 다시 켜거나 섞인 동안 이 판정을 하지 않은 노드가 리더가 될 때까지
+    다시 보지 않는데, 그 판정에 드는 기능 15개에 `audit-chain`이 없다. 앞 판이 그 15개는 모두 알고 `audit-chain`은 모르면 섞인 동안 끝난 것으로 정해져, 데몬을 다시 켜거나 섞인 동안 이 판정을 하지 않은 노드가 리더가 될 때까지
     규칙이 없다(`audit.broken`과 감사 항목은 남는다). 의심하는 까닭 — 같은 함수의 주석은 아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다고 하고, 안내서는 업그레이드가 끝나면 새로 더해진 것을 한 번 더한다고 한다. 규칙을 까는
     일의 주인은 `alert-defaults`다. 앵커 — `crates/orbivisor-api/src/alerts/engine.rs::install_defaults`.
-  - 결함 의심(확신 높음): `max_files`를 줄이고 다시 켜면 온전한 로그가 깨진 것으로 보인다. 지금 동작 — 열 때 넘는 옛 파일을 지우지만 닻의 줄은 아직 가장 새 파일에 있어, 회전하지 않았는데 앞이
+  - 결함 의심(확신 높음): `max_files`를 줄이고 다시 켜면 온전한 로그가 깨진 것으로 보인다. 지금 동작 — 파일 수 정책이 확인된 뒤 넘는 옛 파일을 지우지만 닻의 줄은 아직 가장 새 파일에 있어, 회전하지 않았는데 앞이
     없는 것으로 보고 `missing`을 알린다. `audit.chain-broken`과 critical 경보가 나고, 닻의 줄이 가장 새 파일에서 밀려난 뒤의 확인까지 남는다(지울 파일이 있었을 때만). 의심하는 까닭 — 안내서는
     `max_files`를 줄이면 옛 파일을 지운다고만 하고, 보관 한도로 지워진 앞은 정상이라고 한다. 앵커 — `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::finish`,
-    `crates/orbivisor-api/src/audit.rs::Writer::open`.
+    `crates/orbivisor-api/src/audit.rs::Writer::trim_files`.
   - 결함 의심(확신 높음): `audit verify --path`에 없는 파일을 주면 `ok`다. 지금 동작 — 없는 파일은 회전으로 지워진 것으로 보고 건너뛰어 줄 0개의 `ok` 한 줄과 끝 코드 0으로 끝난다. 의심하는 까닭 — 로그가 없는
     디렉터리는 `no audit.log files in …`으로 실패한다. 앵커 — `crates/orbivisorctl/src/audit_verify.rs::verify_path`, `crates/orbivisor-types/src/audit_chain.rs::verify_files`.
   - 의문: 사슬 줄이 하나도 없는 사본도 `ok`이고 끝 코드 0이다. 줄 앞에 다른 글이 붙은 syslog 사본을 그대로 주어도 같다. 표의 `ENTRIES`가 0, `SEQ`가 `-`이고 `NOTE`에 `N entries before the chain`이 나오는 것으로만
     알 수 있다. 닻이 아직 없는 노드의 `GET /audit/verify`도 같다. 안내서는 바깥 사본도 확인할 수 있다고만 하고 줄을 다듬어야 한다는 말은 없다. 앵커 — `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::add`,
     `crates/orbivisorctl/src/audit_verify.rs::show`.
-  - 의문: 깨진 표시가 있는 노드의 감사 로그를 끄면 닻을 더 고치지 않아 표시와 경보가 남는다. 같은 노드의 `GET /audit/verify`는 `disabled`다. API 문서의 `status.audit` 설명은 감사 로그를 끈 노드에는 닻이 없다고 하지만,
+  - 의문: 깨진 표시가 있는 노드의 감사 로그를 끄면 기존 닻에 `failing`만 더하고 깨짐 표시와 경보는 유지한다. 같은 노드의 `GET /audit/verify`는 `disabled`다. API 문서의 `status.audit` 설명은 감사 로그를 끈 노드에는 닻이 없다고 하지만,
     켜져 있을 때 쓴 닻은 남는다. 꺼진 노드도 마지막 결과대로 본다는 판정과 같은 뜻인지 적은 곳을 찾지 못했다. 앵커 — `crates/orbivisor-api/src/audit_anchor.rs::sync`, `crates/orbivisor-types/src/node.rs::NodeStatus`.
   - 의문: 감사 디렉터리를 잃은 노드의 critical 경보를 끝낼 길이 없다. 새 사슬이 옛 닻의 순번을 넘고 그 줄까지 회전으로 지워지기를 기다리거나 노드를 클러스터에서 뺐다가 다시 넣어야 한다. 같은 기준으로 통과해야 풀린다는 설계의
     결과지만, 디스크를 바꾼 때처럼 까닭을 아는 경우를 안내서가 다루지 않는다. 앵커 — `crates/orbivisor-api/src/audit_anchor.rs::sync`.

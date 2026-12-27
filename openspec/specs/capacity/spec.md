@@ -1,6 +1,6 @@
 # capacity
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 75, 81, 86, 147 · 안내서 `docs/guide/capacity.md#용량-예측`
+> 기준 main `79184548` (2026-12-27) · 도메인 placement · 계보 계획 75, 81, 86, 147 · 안내서 `docs/guide/capacity.md#용량-예측`
 
 ## Purpose
 
@@ -270,14 +270,14 @@ API는 `window`가 14, 28, 56, 91이 아니거나 `vcpu_ratio`가 0보다 크고
 
 ### Requirement: 하루 값은 가장 바쁜 6시간 칸이다
 
-예측은 UTC 하루의 6시간 칸 넷 가운데 셋 이상 아는 날만, 사용(CPU·메모리)은 칸 평균의 최대로, 수준(할당·풀 사용·프로비저닝)은 칸 최대의 최대로 값을 매기고
+예측은 UTC 하루의 6시간 칸 넷 가운데 셋 이상 아는 날만, 사용(CPU·메모리 RSS·풀 사용·데이터 파일 시스템 사용)은 칸 평균의 최대로, 수준(할당·프로비저닝)은 칸 최대의 최대로 값을 매기고
 모르는 날은 0으로 채우지 않아야 한다(SHALL).
 
 #### Scenario: 칸을 접는다
 
 - **GIVEN** 하루 네 칸의 평균이 1, 3, 2, 1이고 최대가 5, 4, 9, 2다
 - **WHEN** 하루 값을 낸다
-- **THEN** 사용은 3, 수준은 9다
+- **THEN** `pool_used`와 `fs_used`는 평균 중 가장 큰 3이고 `pool_prov`는 최대 중 가장 큰 9다
 - **AND** 두 칸만 아는 날은 값이 없고, 최대가 없는 칸은 평균을 쓴다
 
 #### Scenario: 창
@@ -653,7 +653,7 @@ CLI의 `forecast`는 클러스터 자원 넷, 노드마다 다섯(`data_fs` 포�
 | 예측은 온라인 노드가 모두 기능을 알 때만 답한다 | `crates/orbivisor-api/src/forecast.rs::get_forecast` `crates/orbivisor-types/src/node.rs::CAPACITY_FORECAST` | `crates/orbivisor-api/tests/forecast.rs::the_forecast_needs_every_online_node_upgraded` | 시험 |
 | 예측은 볼 수 있는 풀만 답한다 | `crates/orbivisor-api/src/forecast.rs::get_forecast` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/forecast.rs::the_forecast_needs_cluster_read_and_hides_pools` | 시험 |
 | 예측의 창과 비율은 정한 값만 받는다 | `crates/orbivisor-api/src/forecast.rs::get_forecast` `crates/orbivisor-types/src/forecast.rs::WINDOWS` | `crates/orbivisor-api/tests/forecast.rs::the_forecast_sums_demand_and_reads_nodes_and_pools` | 시험 |
-| 하루 값은 가장 바쁜 6시간 칸이다 | `crates/orbivisor-types/src/forecast.rs::fold_daily` | `crates/orbivisor-types/src/forecast.rs::days_fold_the_busiest_cell_and_need_three_of_four` `crates/orbivisor-types/src/forecast.rs::cells_come_from_an_hour6_column` `crates/orbivisor-types/src/forecast.rs::missing_and_nan_days_are_skipped` | 시험 |
+| 하루 값은 가장 바쁜 6시간 칸이다 | `crates/orbivisor-types/src/forecast.rs::fold_daily` `crates/orbivisor-api/src/forecast.rs::compute` `crates/orbivisor-api/src/forecast.rs::node_forecast` | `crates/orbivisor-types/src/forecast.rs::days_fold_the_busiest_cell_and_need_three_of_four` `crates/orbivisor-types/src/forecast.rs::cells_come_from_an_hour6_column` `crates/orbivisor-types/src/forecast.rs::missing_and_nan_days_are_skipped` | 시험 |
 | 가득 차는 날은 관찰한 기간의 세 배 안에서만 답한다 | `crates/orbivisor-types/src/forecast.rs::fit` | `crates/orbivisor-types/src/forecast.rs::a_known_line_gives_exact_days` `crates/orbivisor-types/src/forecast.rs::dates_beyond_three_times_the_observation_are_refused` | 시험 |
 | 상태는 자료의 양과 추세로 정한다 | `crates/orbivisor-types/src/forecast.rs::fit` | `crates/orbivisor-types/src/forecast.rs::data_boundaries_6_7_13_14` `crates/orbivisor-types/src/forecast.rs::flat_and_shrinking_are_no_growth` `crates/orbivisor-types/src/forecast.rs::already_full_wins_over_the_line` `crates/orbivisor-types/src/forecast.rs::steps_and_spikes_are_unsteady` `crates/orbivisor-types/src/forecast.rs::missing_and_nan_days_are_skipped` | 시험 |
 | 클러스터 예측은 VM 수요의 합이다 | `crates/orbivisor-api/src/forecast.rs::cluster_forecast` `crates/orbivisord/src/metrics/history.rs::demand` | `crates/orbivisor-api/src/forecast.rs::demands_add_up_per_cell` `crates/orbivisord/src/metrics/history.rs::demand_sums_the_owned_vms_once` | 시험 |
@@ -693,6 +693,7 @@ CLI의 `forecast`는 클러스터 자원 넷, 노드마다 다섯(`data_fs` 포�
   - `docs/guide/web-ui.md` 용량 계획 화면의 상태 칩 — 일곱 가지를 적음 — `no_baseline`의 "기준 없음" 칩도 있다(`web/src/capacity/model.ts::statusKey`).
   - `crates/orbivisor-types/src/capacity.rs`의 시험 주석 — 합은 오프라인 노드의 VM도 센다 — 코드와 단언은 뺀다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 하루 집계에서 풀 사용과 파일 시스템 사용을 평균으로 분류하는 부분은 API 코드에서 확인했다.
   - 용량은 온라인 노드가 모두 기능을 알 때만 답한다: 409 메시지에 노드 이름이 있는 것(시험은 코드만 본다).
   - 만든 VM은 전원과 상관없이 센다: 클러스터에서 사라진 노드를 가리키는 VM.
   - 오버커밋 비율은 같은 몫끼리 나눈다: "호스트 예약".

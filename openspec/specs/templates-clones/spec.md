@@ -1,10 +1,10 @@
 # templates-clones
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 11, 58, 94 · 안내서 `docs/guide/vms.md#템플릿과-링크드-클론`
+> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 11, 58, 94, 96-8, 157, 162, 175, 176 · 안내서 `docs/guide/vms.md#템플릿과-링크드-클론`
 
 ## Purpose
 
-템플릿은 켤 수 없는 원본 VM이고, VM 복제는 꺼진 VM·스냅샷·템플릿에서 새 VM을 만든다. 템플릿에서 배포하면 디스크를 통째로 복사하지 않고
+템플릿은 켤 수 없는 원본 VM이고, VM 복제는 현재 상태·스냅샷·템플릿에서 새 VM을 만든다. 템플릿에서 배포하면 디스크를 통째로 복사하지 않고
 기반 디스크와 데이터를 함께 쓰는 연결 복제(링크드 클론)로 만들 수 있고, 연결 복제는 나중에 평탄화해 독립 볼륨으로 떼어 낸다. 같은 VM을
 여러 대 찍어 내려는 운영자와 공간 구성원이 API·CLI·웹으로 쓴다.
 
@@ -12,8 +12,9 @@
 
 ### Requirement: 꺼지고 딸린 것이 없는 VM만 템플릿으로 바꾼다
 
-API는 `POST /vms/{key}/template`을 받으면 VM이 꺼져 있고 그 VM을 다루는 작업·스냅샷·`ha`·`replication`·`snapshot_schedule`·연결 복제 디스크가
-없을 때만 저장소를 건드리지 않고 `spec.template`을 참으로 쓰고 SDN 주소를 놓은 뒤 200으로 답해야 한다(SHALL).
+API는 `POST /vms/{key}/template`에서 VM이 꺼져 있고 그 VM을 다루는 작업·스냅샷·`ha`·`replication`·`snapshot_schedule`·연결 복제 디스크가
+없을 때만 변환을 받는다. `guest_tools`가 없거나 거짓이면 디스크를 건드리지 않고 `spec.template`을 참으로 쓰고 SDN 주소를 놓은 뒤 200으로 답한다.
+`guest_tools=true`이면 202와 `vm-template-tools`를 반환하고 설치에 성공한 뒤 변환해야 한다(SHALL).
 
 #### Scenario: 바꾸기
 
@@ -24,7 +25,7 @@ API는 `POST /vms/{key}/template`을 받으면 VM이 꺼져 있고 그 VM을 다
 
 #### Scenario: 이미 템플릿이다
 
-- **WHEN** 템플릿에 다시 부른다
+- **WHEN** 이미 템플릿인 VM에 `guest_tools` 없이 다시 부른다
 - **THEN** 다른 조건을 보지 않고 200으로 지금 VM을 돌려준다
 
 #### Scenario: 켜져 있거나 스냅샷이 있다
@@ -54,6 +55,22 @@ API는 `POST /vms/{key}/template`을 받으면 VM이 꺼져 있고 그 VM을 다
 - **WHEN** `ha`가 있는 VM과, 디스크 `web-1-root`가 연결 복제인 VM에 차례로 부른다
 - **THEN** 둘 다 400 `invalid_request`다
 - **AND** 메시지는 `a template cannot have ha; remove it first`와 `volume "web-1-root" is a linked clone; flatten it before making a template`이다
+
+#### Scenario: 변환하기 전에 에이전트를 넣는다
+
+- **WHEN** `POST /vms/web/template?guest_tools=true`를 보내고 설치가 성공한다
+- **THEN** 202로 받은 작업이 `succeeded`가 되고 `guest_agent.kind=orbivisor`, `template=true`가 된다
+- **AND** 설치 실패 시 VM으로 남고 이미 템플릿에 같은 옵션을 주면 409 `vm_is_template`이다
+
+#### Scenario: 디스크를 단독으로 쓸 수 없다
+
+- **WHEN** 변환 전에 디스크 크기 변경이 남아 있거나 설치 작업 중 다시 변환을 요청한다
+- **THEN** 409 `vm_busy`이고, 공유 디스크는 409 `shared_disk`, Windows VM은 400 `invalid_request`다
+
+#### Scenario: 컨테이너를 변환한다
+
+- **WHEN** 일반 컨테이너로 `POST /vms/ct/template`을 부른다
+- **THEN** 409 `container_unsupported`다
 
 ### Requirement: 템플릿의 디스크 목록과 표시는 `PUT`으로 바뀌지 않는다
 
@@ -186,8 +203,7 @@ API는 템플릿의 배포·되돌리기 Task를 온라인인 `spec.node`, 온�
 
 ### Requirement: 새 기능을 쓰는 요청은 모든 노드가 알 때만 받는다
 
-API는 `templates`를 알리지 않은 노드가 하나라도 있으면 템플릿 바꾸기·되돌리기, 평탄화, 그리고 이름·스냅샷·풀 말고 다른 칸을 쓴 복제를 다른
-검증보다 먼저 409 `cluster_upgrading`으로 거절하고, 복제의 칸이 따로 기대는 기능을 모르는 노드가 있어도 409 `cluster_upgrading`으로 거절해야 한다(SHALL).
+API는 `templates`를 알리지 않은 노드가 하나라도 있으면 템플릿 바꾸기·되돌리기, 평탄화와 배포 옵션을 쓴 복제를 409 `cluster_upgrading`으로 거절하고, 복제의 칸이 따로 기대는 기능을 모르는 노드가 있어도 409 `cluster_upgrading`으로 거절해야 한다(SHALL).
 
 #### Scenario: `templates`를 모르는 노드가 있다
 
@@ -205,19 +221,29 @@ API는 `templates`를 알리지 않은 노드가 하나라도 있으면 템플�
 
 - **GIVEN** 모든 노드가 `templates`는 알지만 한 노드가 아래 기능을 모른다
 - **WHEN** `gpus`(`deploy-gpus`), `folder`(`folders`), `labels`·`description`·`scsi_controller`(`k8s-integration`)를 쓴 복제를 차례로 부른다
-- **THEN** 모두 다른 검증보다 먼저 409 `cluster_upgrading`이다
+- **THEN** 원본이 안정된 상태라면 이름을 검사하기 전에 모두 409 `cluster_upgrading`이다
 - **AND** `ips`(`sdn`), CPU 모델과 플래그(`cpu-models`), CPU 정책·vNUMA·hugepages(`numa`), 내용 해시가 아닌 `cloud_init.instance_id`(`k8s-integration`)는
   이름·원본·풀을 확인한 뒤에 본다
 
-### Requirement: 복제의 원본은 꺼진 VM의 지금 상태이거나 준비된 스냅샷이다
+#### Scenario: 복제·변환을 위한 추가 기능이 없다
 
-API는 `POST /vms/{key}/clone`에서 `snapshot`이 없으면 꺼진 VM일 때만, 있으면 그 스냅샷이 `ready`일 때만, 그리고 VM이 켜지거나 꺼지거나 옮겨지거나
+- **WHEN** `clone-many`를 모르는 노드가 있을 때 `more`에 이름 하나를 주거나 `guest-tools-inject`를 모르는 노드가 있을 때 `guest_tools=true`로 변환한다
+- **THEN** 각각 409 `cluster_upgrading`이고 에이전트 설치를 생략한 일반 변환은 가능하다
+
+#### Scenario: 임시 스냅샷을 지원하지 않는 노드가 있다
+
+- **WHEN** `clone-snapshot`이 빠진 상태에서 실행 중인 VM의 현재 상태를 복제하고 꺼서 다시 시도한다
+- **THEN** 첫 요청은 409 `cluster_upgrading`, 정지한 뒤에는 `auto_snapshot` 없이 현재 디스크에서 복제한다
+
+### Requirement: 복제는 지정한 스냅샷이나 현재 상태를 쓴다
+
+API는 `POST /vms/{key}/clone`에서 `snapshot`이 없으면 가능하면 임시 스냅샷을 만들고 불가능하면 꺼진 VM일 때만 현재 디스크에서 복제하며, 있으면 그 스냅샷이 `ready`일 때만, 그리고 VM이 켜지거나 꺼지거나 옮겨지거나
 라이브 복원되는 중이 아니고 새 이름을 다른 VM이 쓰지 않을 때만 Task `vm-clone`을 만들어 202로 답해야 한다(SHALL).
 
 #### Scenario: 켜진 VM
 
-- **WHEN** 켜진 VM `web`을 스냅샷 없이 복제한다
-- **THEN** 409 `vm_running`이다
+- **WHEN** 임시 스냅샷을 지원하는 켜진 VM `web`을 스냅샷 지정 없이 복제한다
+- **THEN** 202이고 메모리를 제외한 임시 스냅샷에서 복제한 뒤 이를 지운다
 - **AND** 준비된 스냅샷 `s1`을 주면 202이고 Task는 VM이 도는 노드에서 돈다
 
 #### Scenario: 자리 잡지 않은 VM
@@ -242,6 +268,24 @@ API는 `POST /vms/{key}/clone`에서 `snapshot`이 없으면 꺼진 VM일 때만
 - **GIVEN** 복제 Task가 스냅샷 지우기 Task 뒤에 줄 서 있다
 - **WHEN** 스냅샷이 지워진 뒤 복제가 돈다
 - **THEN** Task는 `snapshot was deleted`로 실패하고 아무것도 복사하지 않는다
+
+#### Scenario: 한 시점에서 여러 대를 만든다
+
+- **WHEN** `name: web-2`, `more: ["web-3","web-4"]`로 실행 중인 원본의 현재 상태를 복제한다
+- **THEN** 한 작업에서 같은 임시 스냅샷을 세 번 사용하고 완료 후 지우며 원본의 실행 프로세스를 유지한다
+- **AND** 복제한 세 VM은 원본의 `cloud_init.hostname`을 물려받지 않는다
+- **AND** 둘째 이름을 다른 요청이 먼저 차지하면 작업은 실패하되 `web-2`는 남고 `web-4`는 시작하지 않는다
+
+#### Scenario: 여러 대의 이름과 고정값을 먼저 검사한다
+
+- **WHEN** 첫 이름을 포함해 101개를 요청하거나 이름이 중복되거나, 여러 대에 같은 `ips` 주소, `cloud_init.hostname`, 고정 IPv4·IPv6 중 하나를 준다
+- **THEN** 400이고 기존 VM의 이름과 겹치면 409 `name_taken`이다
+- **AND** 폴더 할당량은 `1 + more.length`대의 사용량으로 검사한다
+
+#### Scenario: 한 번의 CLI 호출로 이름에 번호를 준다
+
+- **WHEN** `vm clone web web-{n} --count 3 --first 4 --pad 2`를 실행한다
+- **THEN** `name: web-04`, `more: ["web-05","web-06"]`으로 한 번 요청하고 작업 완료를 기다린다
 
 ### Requirement: 원본의 복제 권한과 새 VM을 둘 곳의 권한을 함께 본다
 
@@ -283,6 +327,12 @@ API는 복제에 원본의 `vm.clone`과 새 폴더의 `vm.create`, 새 VM이 �
 - **WHEN** VM을 볼 수 있지만 `vm.config`가 없는 사용자가 `POST`나 `DELETE /vms/{key}/template`을, 볼륨을 볼 수 있지만 `storage.allocate`가 없는
   사용자가 `POST /volumes/{key}/flatten`을 부른다
 - **THEN** 모두 403이다
+
+#### Scenario: 격리를 올리기 전의 스냅샷을 복제한다
+
+- **GIVEN** `operator`에게 `vm.container`가 없고 복제와 VM 생성 권한은 있다
+- **WHEN** 일반 격리의 컨테이너를 복제하거나 강한 격리로 바꾼 뒤 일반 격리 때 찍은 스냅샷을 복제한다
+- **THEN** 첫 요청은 403이고 둘째 요청은 원본의 현재 `container` 설정을 적용해 202다
 
 ### Requirement: 새 VM은 확인한 폴더에 들고 그 할당량을 쓴다
 
@@ -381,7 +431,7 @@ API는 원본의 볼륨이나, 덮어쓰기를 적용한 스펙의 네트워크�
 
 ### Requirement: 전체 복사는 대상 풀이 담는 형식으로 쓴다
 
-실행기는 전체 복사한 디스크를 원본 형식 그대로 쓰되, 대상 풀이 그 형식을 담지 못하거나 블록 풀에서 파일 풀로 갈 때는 대상 풀의 기본 형식으로 바꿔야
+실행기는 컨테이너의 루트는 `raw`로, 그 밖의 디스크는 원본 형식 그대로 쓰되, 대상 풀이 그 형식을 담지 못하거나 블록 풀에서 파일 풀로 갈 때는 대상 풀의 기본 형식으로 바꿔야
 한다(SHALL).
 
 #### Scenario: 파일 풀과 LVM-thin 사이
@@ -394,6 +444,11 @@ API는 원본의 볼륨이나, 덮어쓰기를 적용한 스펙의 네트워크�
 - **GIVEN** 원본은 dir 풀의 qcow2 디스크다
 - **WHEN** 공유 LVM 풀로 복제한다
 - **THEN** 모든 노드가 공유 LVM의 qcow2를 알면 `qcow2`, 아니면 `raw`다
+
+#### Scenario: 일반 컨테이너의 루트
+
+- **WHEN** 일반 컨테이너 `ct`를 파일 풀에 `ct2`로 복제한다
+- **THEN** 루트의 `content`는 `rootfs`, 형식은 `raw`다
 
 ### Requirement: 배포가 바꾸는 값은 요청 때 원본에 적용해 검사한다
 
@@ -500,6 +555,12 @@ API는 복제 요청의 덮어쓰기를 원본 스펙에 적용한 결과의 스
 - **WHEN** 두 VM을 복제한다
 - **THEN** 앞의 새 VM은 HA 정책만 갖고 그룹이 없으며, 뒤의 새 VM은 `a100` 청구만 갖고 `device`가 없다
 
+#### Scenario: 컨테이너마다 새 호스트 이름과 주소를 정한다
+
+- **WHEN** 일반 컨테이너를 `ct2`로 복제한다
+- **THEN** 루트에 `ct2`를 쓰고 관리하지 않는 네트워크는 IPv4 DHCP로 바꾸며 VM 스펙에는 `cloud_init`을 남기지 않는다
+- **AND** `guest-rootfs`는 쓰기 도우미 VM에서 고치며 도우미 세션 상한이 0이면 볼륨을 복사하기 전에 실패한다
+
 ### Requirement: UEFI 변수는 복사하고 TPM은 새로 준다
 
 실행기는 원본(스냅샷이면 찍을 때)의 UEFI 변수를 새 VM으로 복사하고 TPM 상태는 복사하지 않으며, 원본에 TPM 상태가 있었으면 경고를 남겨야
@@ -570,7 +631,7 @@ API는 복제 요청의 덮어쓰기를 원본 스펙에 적용한 결과의 스
 - **THEN** 새 볼륨은 원본의 키 공급자(없어졌으면 기본 공급자)로 감싼 새 데이터 키를 갖는다
 - **AND** 암호화 VM이면 새 VM의 vTPM 데이터 키도 새것이다
 
-### Requirement: 실패한 복제는 만든 것을 지운다
+### Requirement: 실패한 복제의 미완성 자원은 지운다
 
 실행기는 복제가 실패하거나 제한 시간을 넘기면 그 Task가 만든 볼륨과 UEFI 변수 사본을 지우고 새 VM을 남기지 않아야 한다(SHALL).
 
@@ -796,7 +857,7 @@ CLI의 `template` 묶음은 템플릿을 바꾸고 되돌리고 지우고 배포
 
 - **GIVEN** 켜진 VM `web`에 준비된 스냅샷 `base`와 더 나중의 `upgraded`가 있다
 - **WHEN** 카드를 연다
-- **THEN** 원본은 `upgraded`이고, 만드는 중인 스냅샷과 다른 VM의 스냅샷은 고를 수 없다
+- **THEN** 원본 기본값은 현재 상태(`snapshot: null`)이고 `upgraded`, `base` 순으로 고를 수 있으며 만드는 중인 스냅샷과 다른 VM의 스냅샷은 빠진다
 
 #### Scenario: 원본 풀을 쓸 수 없다
 
@@ -806,8 +867,13 @@ CLI의 `template` 묶음은 템플릿을 바꾸고 되돌리고 지우고 배포
 
 #### Scenario: 복제할 수 없는 원본
 
-- **WHEN** 켜졌는데 준비된 스냅샷이 없는 VM, 켜지거나 꺼지는 중인 VM, 고른 스냅샷이 그새 지워진 카드에서 복제를 누른다
+- **WHEN** 켜지거나 꺼지는 중인 VM, 고른 스냅샷이 그새 지워진 카드에서 복제를 누른다
 - **THEN** 요청을 보내지 않고 까닭을 보이며, 지워진 스냅샷을 다른 스냅샷으로 바꾸지 않는다
+
+#### Scenario: 여러 대의 이름을 자동으로 정한다
+
+- **WHEN** `db-clone-1`이 이미 있고 복제 이름을 `db-clone`, 수를 3으로 준다
+- **THEN** `name`은 `db-clone-2`, `more`는 `["db-clone-3","db-clone-4"]`이고 요청은 하나다
 
 ### Requirement: Terraform은 템플릿만 읽는다
 
@@ -829,29 +895,29 @@ Terraform 데이터 소스 `orbivisor_template`은 이름으로 찾은 VM이 템
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 꺼지고 딸린 것이 없는 VM만 템플릿으로 바꾼다 | `crates/orbivisor-api/src/vms.rs::convert_template` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/ipam.rs::assign` `crates/orbivisor-api/src/snapshots.rs::check_no_export_task` `crates/orbivisor-api/src/vms.rs::check_template_spec` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` | `crates/orbivisor-api/tests/templates_api.rs::convert_and_unconvert_a_template` `crates/orbivisor-api/tests/templates_api.rs::busy_vms_are_not_converted_and_templates_are_not_reverted` | 시험 |
+| 꺼지고 딸린 것이 없는 VM만 템플릿으로 바꾼다 | `crates/orbivisor-api/src/vms.rs::convert_template` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/ipam.rs::assign` `crates/orbivisor-api/src/snapshots.rs::check_no_export_task` `crates/orbivisor-api/src/vms.rs::check_template_spec` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/vms.rs::convert_with_tools` `crates/orbivisor-api/src/tasks/agent_inject.rs::template` | `crates/orbivisor-api/tests/templates_api.rs::convert_and_unconvert_a_template` `crates/orbivisor-api/tests/templates_api.rs::busy_vms_are_not_converted_and_templates_are_not_reverted` `crates/orbivisor-api/tests/template_tools.rs::the_agent_is_added_before_the_vm_becomes_a_template` `crates/orbivisor-api/tests/template_tools.rs::a_disk_that_cannot_take_the_agent_stays_a_vm` `crates/orbivisor-api/tests/template_tools.rs::refused_before_a_task_is_made` `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so` | 시험 |
 | 템플릿의 디스크 목록과 표시는 `PUT`으로 바뀌지 않는다 | `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::check_template_spec` | `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` | 시험 |
 | 연결 복제가 남은 템플릿은 되돌리지 않는다 | `crates/orbivisor-api/src/vms.rs::untemplate_vm` `crates/orbivisor-api/src/snapshots.rs::check_no_untemplate_task` `crates/orbivisor-api/src/volumes.rs::linked_clones` `crates/orbivisor-api/src/volumes.rs::template_in_use_message` | `crates/orbivisor-api/tests/templates_api.rs::convert_and_unconvert_a_template` `crates/orbivisor-api/tests/templates_api.rs::an_unfinished_untemplate_blocks_start_update_and_delete` `crates/orbivisor-api/src/volumes.rs::linked_clone_messages_list_three_names` | 시험 |
 | 되돌리기는 기반을 푼 뒤 표시를 지운다 | `crates/orbivisor-api/src/tasks/template.rs::untemplate` `crates/orbivisor-driver/src/storage/zfs.rs::release_base` `crates/orbivisor-driver/src/storage/rbd.rs::release_base` | `crates/orbivisor-api/tests/templates.rs::untemplate_releases_the_bases_once_no_clone_is_left` `crates/orbivisor-api/tests/templates.rs::untemplate_skips_disks_whose_node_or_pool_is_gone` `crates/orbivisor-api/tests/sdn.rs::untemplating_onto_a_full_subnet_warns` | 시험 |
 | 되돌리기와 배포가 엇갈리면 나중에 쓴 쪽이 물러난다 | `crates/orbivisor-api/src/tasks/template.rs::recheck_clones` `crates/orbivisor-api/src/tasks/template.rs::recheck_unfinished` `crates/orbivisor-api/src/tasks/clone.rs::clone` | `crates/orbivisor-api/tests/templates.rs::untemplate_backs_off_when_a_deploy_records_a_clone_meanwhile` `crates/orbivisor-api/tests/templates.rs::a_deploy_backs_off_when_the_template_is_converted_back_meanwhile` `crates/orbivisor-api/tests/templates.rs::untemplate_of_a_converted_vm_still_checks_the_clones` `crates/orbivisor-api/tests/templates.rs::an_interrupted_untemplate_reports_remaining_clones` | 시험 |
 | 템플릿의 Task는 디스크에 닿는 노드에서 돈다 | `crates/orbivisor-api/src/snapshots.rs::template_node` | `crates/orbivisor-api/tests/templates_api.rs::templates_whose_last_node_is_gone_or_offline_still_run_tasks` | 시험 |
-| 새 기능을 쓰는 요청은 모든 노드가 알 때만 받는다 | `crates/orbivisor-api/src/snapshots.rs::clone_vm` `crates/orbivisor-api/src/snapshots.rs::overrides` `crates/orbivisor-api/src/vms.rs::convert_template` `crates/orbivisor-api/src/vms.rs::untemplate_vm` `crates/orbivisor-api/src/volumes.rs::flatten_volume` | `crates/orbivisor-api/tests/templates_api.rs::old_nodes_refuse_template_requests` | 시험 |
-| 복제의 원본은 꺼진 VM의 지금 상태이거나 준비된 스냅샷이다 | `crates/orbivisor-api/src/snapshots.rs::clone_vm` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/tasks/clone.rs::clone` | `crates/orbivisor-api/tests/clones.rs::clone_records_a_task_on_the_source_vm` `crates/orbivisor-api/tests/clones.rs::running_vm_clones_only_from_a_snapshot` `crates/orbivisor-api/tests/clones.rs::clone_validates_request` `crates/orbivisor-api/tests/clones.rs::clone_fails_cleanly_when_the_source_is_gone` | 시험 |
-| 원본의 복제 권한과 새 VM을 둘 곳의 권한을 함께 본다 | `crates/orbivisor-api/src/snapshots.rs::clone_vm` `crates/orbivisor-api/src/authz/mod.rs::require_new` `crates/orbivisor-api/src/vms.rs::check_allowed_addresses` `crates/orbivisor-api/src/cpu.rs::check_flag_privilege` `crates/orbivisor-api/src/authz_routes.rs` `crates/orbivisor-types/src/authz_eval.rs::shared_privileges` | `crates/orbivisor-api/tests/clones.rs::cloning_needs_vm_and_volume_write` `crates/orbivisor-api/tests/templates_api.rs::deploy_requests_are_checked_up_front` `crates/orbivisor-types/src/authz_eval.rs::space_members_use_shared_resources` `crates/orbivisor-api/tests/shared_resources.rs::space_members_use_shared_networks_pools_and_templates` `crates/orbivisor-api/tests/nic_allowed_addresses.rs::setting_allowed_addresses_needs_network_config` | 시험 |
-| 새 VM은 확인한 폴더에 들고 그 할당량을 쓴다 | `crates/orbivisor-api/src/snapshots.rs::clone_vm` `crates/orbivisor-api/src/quota.rs::precheck` | `crates/orbivisor-api/tests/permissions.rs::migrate_pools_isos_and_clone_folders_are_checked` `crates/orbivisor-api/tests/quotas.rs::clone_and_restore_are_checked_before_the_task` | 시험 |
-| 원본이 가리키는 것이 모두 있어야 복제한다 | `crates/orbivisor-api/src/snapshots.rs::clone_vm` `crates/orbivisor-api/src/tasks/clone.rs::clone` | `crates/orbivisor-api/tests/clones.rs::clone_needs_the_networks_of_the_source_spec` `crates/orbivisor-api/tests/clones.rs::clone_needs_the_security_groups_of_the_source_spec` `crates/orbivisor-api/tests/clones.rs::clone_validates_request` `crates/orbivisor-api/tests/clones.rs::clone_fails_when_the_target_pool_is_no_longer_ready` | 시험 |
-| 연결 복제는 템플릿의 디스크와 같은 풀에만 만든다 | `crates/orbivisor-api/src/tasks/clone.rs::unlinkable` `crates/orbivisor-api/src/tasks/clone.rs::clone` `crates/orbivisor-api/src/snapshots.rs::clone_vm` `crates/orbivisor-types/src/storage.rs::pool_supports_linked_clones` | `crates/orbivisor-api/tests/templates.rs::disks_that_cannot_link_fall_back_to_a_full_copy` `crates/orbivisor-api/tests/templates.rs::linked_clones_need_a_template` `crates/orbivisor-api/tests/templates_api.rs::deploy_requests_are_checked_up_front` | 시험 |
+| 새 기능을 쓰는 요청은 모든 노드가 알 때만 받는다 | `crates/orbivisor-api/src/snapshots.rs::plan_clone` `crates/orbivisor-api/src/snapshots.rs::overrides` `crates/orbivisor-api/src/vms.rs::convert_template` `crates/orbivisor-api/src/vms.rs::untemplate_vm` `crates/orbivisor-api/src/volumes.rs::flatten_volume` `crates/orbivisor-api/src/vms.rs::convert_with_tools` `crates/orbivisor-api/src/snapshots.rs::check_auto_snapshot` | `crates/orbivisor-api/tests/templates_api.rs::old_nodes_refuse_template_requests` `crates/orbivisor-api/tests/template_tools.rs::needs_every_node_to_know_it` `crates/orbivisor-api/tests/snapshot_tasks.rs::clone_without_the_feature_needs_a_stopped_vm` `crates/orbivisor-api/tests/snapshot_tasks.rs::many_clones_are_checked_first` | 시험 |
+| 복제는 지정한 스냅샷이나 현재 상태를 쓴다 | `crates/orbivisor-api/src/snapshots.rs::clone_vm` `crates/orbivisor-api/src/snapshots.rs::plan_clone` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/tasks/clone.rs::clone` `crates/orbivisor-api/src/snapshots.rs::check_many` `crates/orbivisor-api/src/snapshots.rs::check_auto_snapshot` `crates/orbivisor-api/src/tasks/clone_snapshot.rs::run` `crates/orbivisor-api/src/tasks/clone.rs::clone_all` `crates/orbivisorctl/src/cli.rs::vm` `crates/orbivisorctl/src/cli.rs::batch_names` | `crates/orbivisor-api/tests/clones.rs::clone_records_a_task_on_the_source_vm` `crates/orbivisor-api/tests/snapshot_tasks.rs::clone_goes_through_a_temporary_snapshot_whatever_the_power` `crates/orbivisor-api/tests/clones.rs::clone_validates_request` `crates/orbivisor-api/tests/clones.rs::clone_fails_cleanly_when_the_source_is_gone` `crates/orbivisor-api/tests/snapshot_tasks.rs::many_clones_come_from_one_snapshot` `crates/orbivisor-api/tests/snapshot_tasks.rs::a_failure_keeps_the_clones_already_made` `crates/orbivisor-api/tests/snapshot_tasks.rs::many_clones_are_checked_first` | 시험 |
+| 원본의 복제 권한과 새 VM을 둘 곳의 권한을 함께 본다 | `crates/orbivisor-api/src/snapshots.rs::plan_clone` `crates/orbivisor-api/src/authz/mod.rs::require_new` `crates/orbivisor-api/src/vms.rs::check_allowed_addresses` `crates/orbivisor-api/src/cpu.rs::check_flag_privilege` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-types/src/authz_eval.rs::shared_privileges` `crates/orbivisor-api/src/containers.rs::check_privilege` `crates/orbivisor-api/src/tasks/clone.rs::clone` | `crates/orbivisor-api/tests/clones.rs::cloning_needs_vm_and_volume_write` `crates/orbivisor-api/tests/templates_api.rs::deploy_requests_are_checked_up_front` `crates/orbivisor-types/src/authz_eval.rs::space_members_use_shared_resources` `crates/orbivisor-api/tests/shared_resources.rs::space_members_use_shared_networks_pools_and_templates` `crates/orbivisor-api/tests/nic_allowed_addresses.rs::setting_allowed_addresses_needs_network_config` `crates/orbivisor-api/tests/containers.rs::creating_a_container_needs_its_own_privilege` `crates/orbivisor-api/tests/containers.rs::a_clone_of_an_older_snapshot_keeps_the_isolation_of_now` | 시험 |
+| 새 VM은 확인한 폴더에 들고 그 할당량을 쓴다 | `crates/orbivisor-api/src/snapshots.rs::plan_clone` `crates/orbivisor-api/src/quota.rs::precheck` | `crates/orbivisor-api/tests/permissions.rs::migrate_pools_isos_and_clone_folders_are_checked` `crates/orbivisor-api/tests/quotas.rs::clone_and_restore_are_checked_before_the_task` | 시험 |
+| 원본이 가리키는 것이 모두 있어야 복제한다 | `crates/orbivisor-api/src/snapshots.rs::plan_clone` `crates/orbivisor-api/src/tasks/clone.rs::clone` | `crates/orbivisor-api/tests/clones.rs::clone_needs_the_networks_of_the_source_spec` `crates/orbivisor-api/tests/clones.rs::clone_needs_the_security_groups_of_the_source_spec` `crates/orbivisor-api/tests/clones.rs::clone_validates_request` `crates/orbivisor-api/tests/clones.rs::clone_fails_when_the_target_pool_is_no_longer_ready` | 시험 |
+| 연결 복제는 템플릿의 디스크와 같은 풀에만 만든다 | `crates/orbivisor-api/src/tasks/clone.rs::unlinkable` `crates/orbivisor-api/src/tasks/clone.rs::clone` `crates/orbivisor-api/src/snapshots.rs::plan_clone` `crates/orbivisor-types/src/storage.rs::pool_supports_linked_clones` | `crates/orbivisor-api/tests/templates.rs::disks_that_cannot_link_fall_back_to_a_full_copy` `crates/orbivisor-api/tests/templates.rs::linked_clones_need_a_template` `crates/orbivisor-api/tests/templates_api.rs::deploy_requests_are_checked_up_front` | 시험 |
 | 연결 복제는 기반을 먼저 기록하고 데이터를 함께 쓴다 | `crates/orbivisor-api/src/tasks/clone.rs::clone` `crates/orbivisor-api/src/tasks/clone.rs::linked_format` `crates/orbivisor-driver/src/storage.rs::link_clone` `crates/orbivisor-driver/src/storage/lvm.rs::link_clone` `crates/orbivisor-driver/src/storage/zfs.rs::link_clone` `crates/orbivisor-driver/src/storage/rbd.rs::link_clone` | `crates/orbivisor-api/tests/templates.rs::a_linked_deploy_records_the_base_and_applies_the_overrides` `crates/orbivisor-driver/tests/dir_storage.rs::linked_clones_share_the_base_through_a_relative_backing_path` `crates/orbivisor-driver/tests/lvm_storage.rs::linked_clones_are_thin_snapshots_of_the_base` `crates/orbivisor-driver/tests/zfs_storage.rs::linked_clones_are_clones_of_the_base_snapshot` `crates/orbivisor-driver/tests/rbd_storage.rs::linked_clones_are_clones_of_the_protected_base_snapshot` | 시험 |
-| 전체 복사는 대상 풀이 담는 형식으로 쓴다 | `crates/orbivisor-api/src/tasks/clone.rs::copy_format` | `crates/orbivisor-api/src/tasks/clone.rs::copies_take_the_format_the_target_pool_holds` `crates/orbivisor-api/tests/clones.rs::clone_between_lvm_and_file_pools_takes_the_target_format` | 시험 |
-| 배포가 바꾸는 값은 요청 때 원본에 적용해 검사한다 | `crates/orbivisor-api/src/snapshots.rs::clone_vm` `crates/orbivisor-api/src/vms.rs::check_not_witness` `crates/orbivisor-api/src/vms.rs::check_node_arch` `crates/orbivisor-api/src/snapshots.rs::overrides` `crates/orbivisor-types/src/template.rs::apply_overrides` `crates/orbivisor-types/src/template.rs::grown_disks` `crates/orbivisor-api/src/volumes.rs::public_task` | `crates/orbivisor-api/tests/templates_api.rs::deploy_from_a_template_with_overrides` `crates/orbivisor-api/tests/templates_api.rs::deploy_requests_are_checked_up_front` `crates/orbivisor-api/tests/gpu_moves.rs::a_deploy_sets_or_drops_the_gpu_claim` | 시험 |
-| 새 VM은 정체와 배치를 새로 받는다 | `crates/orbivisor-api/src/tasks/clone.rs::clone` `crates/orbivisor-api/src/tasks/clone.rs::create_vm` `crates/orbivisor-api/src/tasks/clone.rs::volume_name` `crates/orbivisor-api/src/ipam.rs::strip_sdn_nic_config` | `crates/orbivisor-api/tests/clones.rs::clone_copies_disks_into_a_new_stopped_vm` `crates/orbivisor-api/src/tasks/clone.rs::volume_name_joins_cuts_and_numbers` `crates/orbivisor-api/tests/clones.rs::clones_get_new_sdn_addresses` `crates/orbivisor-api/tests/sdn.rs::clones_take_requested_addresses` `crates/orbivisor-api/tests/clones.rs::a_clone_drops_an_ha_group_that_no_longer_exists` `crates/orbivisor-api/tests/gpu_moves.rs::a_clone_keeps_the_gpu_claim_without_the_device` `crates/orbivisor-api/tests/clones.rs::a_clone_does_not_take_the_replication_targets` `crates/orbivisor-api/tests/clones.rs::a_clone_keeps_the_cdroms_and_cloud_init` `crates/orbivisor-api/tests/clones.rs::a_clone_keeps_the_pinning_only_when_every_node_knows_placement` | 시험 |
+| 전체 복사는 대상 풀이 담는 형식으로 쓴다 | `crates/orbivisor-api/src/tasks/clone.rs::copy_format` `crates/orbivisor-api/src/tasks/clone.rs::clone` | `crates/orbivisor-api/src/tasks/clone.rs::copies_take_the_format_the_target_pool_holds` `crates/orbivisor-api/tests/clones.rs::clone_between_lvm_and_file_pools_takes_the_target_format` `crates/orbivisor-api/tests/containers.rs::a_clone_is_a_container_with_its_own_identity` | 시험 |
+| 배포가 바꾸는 값은 요청 때 원본에 적용해 검사한다 | `crates/orbivisor-api/src/snapshots.rs::plan_clone` `crates/orbivisor-api/src/vms.rs::check_not_witness` `crates/orbivisor-api/src/vms.rs::check_node_arch` `crates/orbivisor-api/src/snapshots.rs::overrides` `crates/orbivisor-types/src/template.rs::apply_overrides` `crates/orbivisor-types/src/template.rs::grown_disks` `crates/orbivisor-api/src/volumes.rs::public_task` | `crates/orbivisor-api/tests/templates_api.rs::deploy_from_a_template_with_overrides` `crates/orbivisor-api/tests/templates_api.rs::deploy_requests_are_checked_up_front` `crates/orbivisor-api/tests/gpu_moves.rs::a_deploy_sets_or_drops_the_gpu_claim` | 시험 |
+| 새 VM은 정체와 배치를 새로 받는다 | `crates/orbivisor-api/src/tasks/clone.rs::clone` `crates/orbivisor-api/src/tasks/clone.rs::create_vm` `crates/orbivisor-api/src/tasks/clone.rs::volume_name` `crates/orbivisor-api/src/ipam.rs::strip_sdn_nic_config` `crates/orbivisor-api/src/tasks/container.rs::adopt` `crates/orbivisor-api/src/tasks/agent_inject.rs::check_personalise` | `crates/orbivisor-api/tests/clones.rs::clone_copies_disks_into_a_new_stopped_vm` `crates/orbivisor-api/src/tasks/clone.rs::volume_name_joins_cuts_and_numbers` `crates/orbivisor-api/tests/clones.rs::clones_get_new_sdn_addresses` `crates/orbivisor-api/tests/sdn.rs::clones_take_requested_addresses` `crates/orbivisor-api/tests/clones.rs::a_clone_drops_an_ha_group_that_no_longer_exists` `crates/orbivisor-api/tests/gpu_moves.rs::a_clone_keeps_the_gpu_claim_without_the_device` `crates/orbivisor-api/tests/clones.rs::a_clone_does_not_take_the_replication_targets` `crates/orbivisor-api/tests/clones.rs::a_clone_keeps_the_cdroms_and_cloud_init` `crates/orbivisor-api/tests/clones.rs::a_clone_keeps_the_pinning_only_when_every_node_knows_placement` `crates/orbivisor-api/tests/containers.rs::a_clone_is_a_container_with_its_own_identity` `crates/orbivisor-api/tests/containers.rs::a_guest_root_is_personalised_by_the_helper` `crates/orbivisor-api/tests/containers.rs::a_node_without_helpers_says_so_before_copying` | 시험 |
 | UEFI 변수는 복사하고 TPM은 새로 준다 | `crates/orbivisor-api/src/tasks/clone.rs::clone` `crates/orbivisor-api/src/tasks/firmware.rs::new_tpm_warning` | `crates/orbivisor-api/tests/clones.rs::clone_copies_disks_into_a_new_stopped_vm` `crates/orbivisor-api/tests/vtpm_tasks.rs::clones_get_a_new_tpm_with_a_warning` | 시험 |
 | 원본과 겹치는 cloud-init 주소와 이름을 경고한다 | `crates/orbivisor-api/src/tasks/clone.rs::identity_warning` `crates/orbivisor-api/src/tasks/clone.rs::kept_identity` | `crates/orbivisor-api/tests/clones.rs::a_clone_keeps_the_cdroms_and_cloud_init` | 시험 |
 | 켜라고 한 새 VM은 놓을 노드가 있을 때만 켠다 | `crates/orbivisor-api/src/tasks/clone.rs::start_node` `crates/orbivisor-api/src/tasks/clone.rs::clone` | `crates/orbivisor-api/tests/templates.rs::a_deploy_with_start_places_and_starts_the_vm` | 시험 |
 | 암호화 디스크의 복제본도 암호화한다 | `crates/orbivisor-api/src/tasks/clone.rs::clone` `crates/orbivisor-api/src/tasks.rs::fresh_encryption` | — | 코드 |
-| 실패한 복제는 만든 것을 지운다 | `crates/orbivisor-api/src/tasks/clone.rs::discard` `crates/orbivisor-api/src/tasks.rs::cleanup` `crates/orbivisor-api/src/tasks/clone.rs::clone` | `crates/orbivisor-api/tests/clones.rs::failed_copy_removes_the_volumes_already_made` `crates/orbivisor-api/tests/clones.rs::name_taken_during_the_copy_removes_volumes_and_uefi_vars` `crates/orbivisor-api/tests/clones.rs::timed_out_clone_removes_the_volumes_it_made` | 시험 |
+| 실패한 복제의 미완성 자원은 지운다 | `crates/orbivisor-api/src/tasks/clone.rs::discard` `crates/orbivisor-api/src/tasks.rs::cleanup` `crates/orbivisor-api/src/tasks/clone.rs::clone` | `crates/orbivisor-api/tests/clones.rs::failed_copy_removes_the_volumes_already_made` `crates/orbivisor-api/tests/clones.rs::name_taken_during_the_copy_removes_volumes_and_uefi_vars` `crates/orbivisor-api/tests/clones.rs::timed_out_clone_removes_the_volumes_it_made` | 시험 |
 | 복제하는 동안 원본을 바꾸지 않는다 | `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/tasks.rs::queue` | `crates/orbivisor-api/tests/clones.rs::unfinished_clone_blocks_power_and_changes_of_the_source` `crates/orbivisor-api/tests/clones.rs::unfinished_clone_blocks_deleting_the_source` `crates/orbivisor-api/tests/clones.rs::snapshot_delete_waits_for_a_clone_of_the_same_vm` | 시험 |
-| 복제에 레이블과 설명을 붙인다 | `crates/orbivisor-api/src/snapshots.rs::with_k8s_fields` `crates/orbivisor-api/src/snapshots.rs::clone_vm` | `crates/orbivisor-api/tests/clones.rs::clone_labels_the_new_vm_and_its_disks` | 시험 |
+| 복제에 레이블과 설명을 붙인다 | `crates/orbivisor-api/src/snapshots.rs::with_k8s_fields` `crates/orbivisor-api/src/snapshots.rs::plan_clone` | `crates/orbivisor-api/tests/clones.rs::clone_labels_the_new_vm_and_its_disks` | 시험 |
 | 쓰이지 않는 연결 복제만 평탄화한다 | `crates/orbivisor-api/src/volumes.rs::flatten_volume` `crates/orbivisor-api/src/volumes.rs::check_flatten_space` | `crates/orbivisor-api/tests/templates_api.rs::flatten_through_the_api` | 시험 |
 | 평탄화는 기반과 떼고 기록을 지운다 | `crates/orbivisor-api/src/tasks/template.rs::flatten` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-driver/src/storage.rs::flatten_volume` `crates/orbivisor-driver/src/storage/zfs.rs::flatten_volume` `crates/orbivisor-driver/src/storage/rbd.rs::flatten_volume` | `crates/orbivisor-api/tests/templates.rs::flatten_detaches_the_clone_and_drops_its_base` `crates/orbivisor-driver/tests/dir_storage.rs::interrupted_flatten_can_be_redone` | 시험 |
 | CLI와 웹은 여러 대를 같은 설정으로 차례로 배포한다 | `crates/orbivisorctl/src/template.rs::deploy` `crates/orbivisorctl/src/template.rs::deploy_names` `crates/orbivisorctl/src/template.rs::check_identity` `crates/orbivisorctl/src/template.rs::wait_running` `crates/orbivisorctl/src/template.rs::by_index` `web/src/templates/create/DeployCreate.tsx::deploySpec` `web/src/templates/templates.ts::deployNames` | `crates/orbivisorctl/src/template.rs::names_from_a_pattern` `crates/orbivisorctl/src/template.rs::bulk_deploy_refuses_fixed_identity` `crates/orbivisorctl/src/template.rs::deploy_body_has_only_given_values` `crates/orbivisorctl/src/template.rs::deploy_body_sets_or_drops_gpus` `web/src/templates/TemplatesPage.test.tsx` | 시험 |
@@ -868,6 +934,7 @@ Terraform 데이터 소스 `orbivisor_template`은 이름으로 찾은 VM이 템
     `templates`를 만들었다. 노드 사이 엇갈림의 물러나기, `template_node`, 끊긴 되돌리기의 보고는 이 계획의 리뷰 두 번에서 더해졌다.
   - 계획 94가 배포의 `gpus`와 기능 `deploy-gpus`를 더했다. SDN 주소, 폴더와 할당량, vTPM, 암호화, 쿠버네티스 레이블은 저마다의 계획이 같은
     복제 길에 칸과 검사를 더한 것이다.
+  - 계획 96-8은 꺼진 디스크에 설치한 뒤 변환하는 작업을, 157과 162는 임시 스냅샷과 여러 대 복제를 추가했다. 설계 176 §§4·6은 현재 격리와 쓰기 도우미를 정한다.
 - **실기 확인**: 계획 58은 LVM-thin·ZFS·RBD·공유 LVM·NFS의 연결 복제 흐름과 실제 Ubuntu 24.04 게스트(템플릿 → 연결 복제 2대 → 부팅 → 평탄화)를
   CI 탐침에서 확인했다고 적었다. 실험실의 두 노드에서는 바이너리를 바꾼 뒤 빈 `template list`만 보았다. 계획 94는 진짜 GPU로 시험하지
   않는다고 밝혔으므로 "GPU 청구"와 "사라진 HA 그룹과 GPU 장치"의 GPU 부분은 실기 미확인이다.
@@ -889,7 +956,7 @@ Terraform 데이터 소스 `orbivisor_template`은 이름으로 찾은 VM이 템
   - 템플릿의 디스크 목록과 표시는 `PUT`으로 바뀌지 않는다: `replication`·`snapshot_schedule`의 400, "처음부터 템플릿으로 만든다".
   - 템플릿의 Task는 디스크에 닿는 노드에서 돈다: "로컬 디스크가 있는 노드가 오프라인이다".
   - 새 기능을 쓰는 요청은 모든 노드가 알 때만 받는다: "칸마다의 기능"(`deploy-gpus` 포함).
-  - 복제의 원본은 꺼진 VM의 지금 상태이거나 준비된 스냅샷이다: 라이브 복원·내보내기 중인 VM.
+  - 복제는 지정한 스냅샷이나 현재 상태를 쓴다: 라이브 복원·내보내기 중인 VM.
   - 원본의 복제 권한과 새 VM을 둘 곳의 권한을 함께 본다: 새 폴더의 `vm.create`·`network.assign`·풀 권한이 없을 때의 거절, `folder` 없는 400
     `folder_required`, 복제의 `cpu_flag_restricted`, "바꾸기·되돌리기·평탄화의 권한".
   - 원본이 가리키는 것이 모두 있어야 복제한다: 없어진 네트워크를 `nics`로 바꾼 복제.
@@ -901,7 +968,7 @@ Terraform 데이터 소스 `orbivisor_template`은 이름으로 찾은 VM이 템
   - 새 VM은 확인한 폴더에 들고 그 할당량을 쓴다: 연결 복제의 디스크 크기를 세는 것. 시험은 VM 수 한도만 본다.
   - 연결 복제는 템플릿의 디스크와 같은 풀에만 만든다: 다른 `pool`과 `linked: true`를 함께 준 거절.
   - 연결 복제는 기반을 먼저 기록하고 데이터를 함께 쓴다: "기반이 지워지는 중이다". "블록 풀"은 실제 백엔드가 있어야 도는 시험이다.
-  - 실패한 복제는 만든 것을 지운다: "만들어졌는지 모른다".
+  - 실패한 복제의 미완성 자원은 지운다: "만들어졌는지 모른다".
   - 쓰이지 않는 연결 복제만 평탄화한다: 블록 풀의 디스크는 스냅샷이 있어도 막지 않는 것, "볼륨이나 VM이 바쁘다".
   - 평탄화는 기반과 떼고 기록을 지운다: "큰 디스크".
   - CLI와 웹은 여러 대를 같은 설정으로 차례로 배포한다: CLI에서 하나가 거절된 뒤 멈추는 것, 꺼진 채 만들어졌을 때의 경고. `--no-wait`의 출력, 웹의 첫 요청이 거절된 경우. 켜기까지 기다린 출력은 실제
@@ -909,6 +976,7 @@ Terraform 데이터 소스 `orbivisor_template`은 이름으로 찾은 VM이 템
   - CLI는 템플릿과 연결 복제를 다룬다: 템플릿이 아닌 VM의 `template delete`, 24시간 기다리기.
   - 웹 화면은 할 수 없는 템플릿 동작과 평탄화를 까닭과 함께 막는다: 되돌리기 단추가 부르는 요청(지우기의 차례는 시험이 있다), 준비되지 않은 볼륨의 평탄화.
   - Terraform은 템플릿만 읽는다: "보통 VM". 수용 시험은 `memory_mib`만 단언한다.
+  - `vm clone`에서 확장한 이름을 한 요청으로 보내는 것과 여러 대의 폴더 사용량 합산은 코드로 확인했다. 이전 스냅샷의 격리는 복제 수락까지 단언하고 결과 스펙은 실행기에서 확인했다.
 - **다루지 않는 것**:
   - 템플릿 켜기 거절과 되돌리는 동안의 전원 거절, 평탄화 중 켜기를 기다리는 것은 `vm-power`, 되돌리는 동안의 고치기·지우기와 템플릿 지우기 거절은
     `vm-config`, 템플릿의 디스크 붙이기·떼기는 `vm-disks`, 템플릿의 스냅샷은 `vm-snapshots`, 템플릿에 ISO 넣기 거절은 `install-media`, 템플릿 옮기기 거절은 `live-migration`과
@@ -924,16 +992,17 @@ Terraform 데이터 소스 `orbivisor_template`은 이름으로 찾은 VM이 템
     여러 VM을 골라 한꺼번에 하는 동작은 `vm-config`, 여러 대 만들기는 `vm-batch`, 백업에서 새 VM을 만드는 것은 `backup-restore`다.
   - Task의 줄, 취소, 재시작, 비밀번호 가림의 공통 규칙은 `tasks`다.
   - 복제·배포로 만든 VM이 원본의 강화 표시를 따르는 것은 `hardened-vm`, 기밀 설정을 물려받는 것은 `confidential-vm`이다.
+  - 컨테이너 생성·격리 기준은 `containers`에 둔다.
 - **남은 의문**:
   - 결함 의심(대장 `Q-880`·`Q-916`): 배포의 덮어쓰기가 VM 만들기의 기밀 충돌 검사와 강화 요구 검사를 거치지 않는다. 지금 동작과 의심하는 까닭은 `confidential-vm`과 `hardened-vm`에 있고, 고칠 자리는
-    여기다. 앵커 — `crates/orbivisor-api/src/snapshots.rs::clone_vm`, `crates/orbivisor-types/src/template.rs::apply_overrides`. 코드로만 확인, 재현하지 않음.
+    여기다. 앵커 — `crates/orbivisor-api/src/snapshots.rs::plan_clone`, `crates/orbivisor-types/src/template.rs::apply_overrides`. 코드로만 확인, 재현하지 않음.
   - 결함 의심: 디스크를 전체 복사하는 `vm-clone`이 10분에서 끊긴다. 지금 동작 — `vm-clone`은 실행기의 기본 한도 600초를 받아, 넘으면 실패하고 만든
     볼륨을 지운다. 의심하는 까닭 — `execute`의 주석은 디스크 크기만큼 걸리는 일에 한도를 두지 않는다고 하고 `volume-copy`·`volume-flatten`은 한도가
     없는 목록에 있다. CLI는 이 Task를 24시간까지 기다린다. 뿌리는 대장의 600초 묶음(Q-43 Q-70 Q-73 Q-80 Q-158)과 같다. 앵커 —
     `crates/orbivisor-api/src/tasks.rs::execute`. 코드로만 확인, 재현하지 않음.
   - 결함 의심: 스냅샷에서 복제하면 스냅샷을 찍을 때의 폴더에 든다. 지금 동작 — `folder`를 주지 않으면 스냅샷에 담긴 스펙의 폴더로 권한과 할당량을 보고 Task에
     적으므로, 찍은 뒤 VM을 옮겼으면 새 VM은 옛 폴더에 든다. 의심하는 까닭 — 폴더 설계의 리뷰 1 기록은 스냅샷 복제가 스냅샷 때 폴더로 가던 것을 막는다고 하고,
-    안내서는 복제가 원본 VM의 폴더라고 하며, 스냅샷 되돌리기는 지금 폴더를 지킨다. 앵커 — `crates/orbivisor-api/src/snapshots.rs::clone_vm`,
+    안내서는 복제가 원본 VM의 폴더라고 하며, 스냅샷 되돌리기는 지금 폴더를 지킨다. 앵커 — `crates/orbivisor-api/src/snapshots.rs::plan_clone`,
     견줄 곳 `crates/orbivisor-api/src/tasks/snapshot.rs::write_reverted_spec`. 코드로만 확인, 재현하지 않음.
   - 결함 의심: 켜면서 복제하면 폴더의 GPU 할당량을 보지 않는다. 지금 동작 — `start: true`면 복제 Task가 `power: running`인 새 VM을 만들지만 요청과 Task 모두
     GPU 할당량을 세지 않아 상한을 넘겨 켠다. 의심하는 까닭 — 안내서는 켜진 채 만들기도 세어 409 `quota_exceeded`라고 하고 `POST /vms`와 켜기는 그렇게 한다. 상태
@@ -952,10 +1021,10 @@ Terraform 데이터 소스 `orbivisor_template`은 이름으로 찾은 VM이 템
   - 결함 의심(대장 `Q-333`): 켜면서 복제하면 복구 보류를 보지 않는다. 지금 동작 — 보류 중 관리자가 아닌 사용자의 `start: true` 복제도 받아 `power`가
     `running`인 새 VM을 만들지만, 보류가 풀릴 때까지 노드가 켜지 않는다. 의심하는 까닭 — `POST /vms`와 켜기는 같은 때 409 `restore_hold`로 거절한다.
     되돌리기의 `Q-208`과 갈래가 같고 고칠 함수가 다르며, 위의 GPU 할당량(`Q-272`)과 함께 고칠 수 있다. 앵커 —
-    `crates/orbivisor-api/src/snapshots.rs::clone_vm` `crates/orbivisor-api/src/tasks/clone.rs::start_node` `crates/orbivisor-api/src/restore_hold.rs::check_start`.
+    `crates/orbivisor-api/src/snapshots.rs::plan_clone` `crates/orbivisor-api/src/tasks/clone.rs::start_node` `crates/orbivisor-api/src/restore_hold.rs::check_start`.
     코드로만 확인, 재현하지 않음.
   - 대장 `Q-36`·`Q-75`·`Q-89`: 볼 수 없는 것이 있는지를 응답 코드가 드러낸다. 복제의 `pool`도 없으면 400, 노드에서 쓸 수 없으면 409를 권한보다 먼저 답한다.
-    앵커 — `crates/orbivisor-api/src/snapshots.rs::clone_vm`.
+    앵커 — `crates/orbivisor-api/src/snapshots.rs::plan_clone`.
   - 대장 `Q-252`: 복제·배포의 `cloud_init` 덮어쓰기가 가린 `user_data`·`vendor_data`(`********`)를 글자 그대로 저장한다. `install-media`의 남은 의문에 있다.
   - 대장 `Q-1713`(주인은 `node-groups`): 노드를 정해 켠 채 배포·복제하면 레이블이 맞는 VM도 레이블 hard 아끼기에 막힌다.
   - 의문: RBD 연결 복제에 스냅샷이 있는 채로 평탄화하면 `spec.base`는 지워지지만 그 스냅샷이 기반을 계속 가리켜 되돌리기와 기반 지우기가 백엔드에서

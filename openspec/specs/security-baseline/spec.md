@@ -1,10 +1,10 @@
 # security-baseline
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 104·105·106·122·123 · 안내서 `docs/guide/security.md#보안-기준-점검`, `docs/guide/security.md#점검-항목과-고치는-법`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 104·105·106·122·123, 172, 175, 176 · 안내서 `docs/guide/security.md#보안-기준-점검`, `docs/guide/security.md#점검-항목과-고치는-법`
 
 ## Purpose
 
-보안 기준 점검은 클러스터 설정, 노드, VM을 정해진 33개 항목과 견주어 점수 하나와 항목마다의 결과를 낸다. 운영자는 CLI나 웹 화면에서 무엇이
+보안 기준 점검은 클러스터 설정, 노드, VM을 정해진 37개 항목과 견주어 점수 하나와 항목마다의 결과를 낸다. 운영자는 CLI나 웹 화면에서 무엇이
 빠졌는지 보고 고칠 곳으로 간다. 점검은 읽기만 하고 아무것도 바꾸지 않으며, 점수가 낮아도 경보를 울리지 않는다. 점검이 보는 노드의 보안 사실을
 노드가 모으는 일도 여기서 다룬다.
 
@@ -96,20 +96,20 @@ API는 `score`를 `pass`인 항목의 무게 합을 `unknown`이 아닌 항목�
 
 ### Requirement: 항목마다 무게가 정해져 있고 가벼운 항목의 실패는 경고다
 
-API는 고정된 항목 표의 무게를 항목의 `weight`에 담고, 표에서 경고형으로 정한 14개 항목의 실패를 `fail`이 아니라 `warn`으로 답해야 한다(SHALL).
+API는 고정된 항목 표의 무게를 항목의 `weight`에 담고, 표에서 경고형으로 정한 17개 항목의 실패를 `fail`이 아니라 `warn`으로 답해야 한다(SHALL).
 
 #### Scenario: 무게 3과 2
 
 - **WHEN** 항목의 무게를 본다
 - **THEN** `lockdown`, `node-lockdown`, `ssh-root-login`, `qemu-seccomp`, `qemu-user`, `node-trust`는 3이다
-- **AND** `two-factor`, `host-trust`, `api-token-expiry`, `selinux`, `qemu-mcs`, `core-scheduling`, `cpu-vulnerabilities`, `kernel-lockdown`, `module-sig`는 2다
-- **AND** 나머지 18개는 1이고, 33개의 합은 54다
+- **AND** `two-factor`, `host-trust`, `api-token-expiry`, `stored-secrets`, `selinux`, `qemu-mcs`, `core-scheduling`, `cpu-vulnerabilities`, `kernel-lockdown`, `module-sig`는 2다
+- **AND** 나머지 21개는 1이고, 표의 37개 무게 합은 59다
 
 #### Scenario: 경고형 항목
 
 - **WHEN** 경고형 항목이 실패한다
 - **THEN** `cvm-firmware-same`, `api-token-expiry`, `pdu-legacy`, `ssh-password-auth`, `ksm-shared`, `host-secure-boot`, `host-firewall`, `updates`,
-  `host-tpm`, `measured-boot`, `cvm-support`, `vm-tpm`, `vm-hardened`, `vm-confidential`은 `warn`이다
+  `host-tpm`, `measured-boot`, `cvm-support`, `container-node`, `container-isolation-emulated`, `vm-tpm`, `vm-hardened`, `vm-confidential`, `container-nesting`은 `warn`이다
 
 #### Scenario: 정도에 따라 갈리는 항목
 
@@ -118,14 +118,14 @@ API는 고정된 항목 표의 무게를 항목의 `weight`에 담고, 표에서
 
 ### Requirement: 노드가 알리지 않은 값은 실패가 아니라 모름이다
 
-API는 노드 항목이 볼 값이 노드 상태에 없으면, 잠금 모드나 다른 사실만으로 정해지는 항목(`node-lockdown`, SSH 두 항목, `qemu-mcs`)이 아닌 한 그 항목을
+API는 노드 항목이 볼 값이 노드 상태에 없으면, 잠금 모드나 다른 사실만으로 정해지는 항목(`node-lockdown`, SSH 두 항목, `qemu-mcs`, `container-node`, `container-isolation-emulated`)이 아닌 한 그 항목을
 `unknown`으로 하고 `detail`에 까닭을 담아야 한다(SHALL).
 
 #### Scenario: 보안 사실이 없는 노드
 
 - **GIVEN** 잠금 모드가 `normal`이고 호스트 신뢰가 `audit`인데 노드 상태에 격리·잠금·업데이트·보안 사실이 하나도 없다(예: 이 칸들을 모르는 옛 판)
 - **WHEN** 점검한다
-- **THEN** 그 노드의 21개 항목이 모두 `unknown`이다
+- **THEN** 커널을 공유하는 컨테이너가 없다면 `container-node`와 `container-isolation-emulated`는 `pass`, 나머지 21개는 `unknown`이다
 - **AND** `detail`은 `updates`가 `updates are not checked on this node`, `node-trust`가 `no attestation verdict yet`이고 나머지는 `not reported by the node`다
 
 #### Scenario: 섞인 판
@@ -139,8 +139,8 @@ API는 노드 항목이 볼 값이 노드 상태에 없으면, 잠금 모드나 
 
 - **GIVEN** 잠금 모드가 켜져 있고 위트니스가 잠금을 맞춰 `status.lockdown.ssh`를 `off`로 알렸다
 - **WHEN** 점검한다
-- **THEN** 위트니스도 노드 항목 21개로 나온다
-- **AND** `node-lockdown`, `ssh-root-login`, `ssh-password-auth`는 `pass`이고 나머지는 `unknown`이다
+- **THEN** 위트니스도 노드 항목 23개로 나온다
+- **AND** `node-lockdown`, `ssh-root-login`, `ssh-password-auth`, `container-node`, `container-isolation-emulated`는 `pass`이고 나머지는 `unknown`이다
 
 ### Requirement: 클러스터 설정 항목은 보호 장치가 켜져 있는지 본다
 
@@ -655,6 +655,47 @@ CLI의 `security` 묶음은 `security baseline`으로 점수 줄과 대상·항�
 - **WHEN** 노드 탭을 연다
 - **THEN** "점검할 노드가 없습니다."가 보인다
 
+### Requirement: 비밀 잠금은 실제 평문과 현재 키를 함께 확인한다
+
+API는 `ca_key_pem`이 비었고 `secrets.current`가 있으며 평문으로 남은 비밀 기록이 없을 때만 `stored-secrets`를 통과시켜야 한다(SHALL).
+
+#### Scenario: 잠그기 완료
+
+- **WHEN** 현재 키를 정하고 모든 비밀을 잠근 뒤 평문 CA 개인 키도 없는 클러스터를 점검한다
+- **THEN** `stored-secrets`는 `weight=2`, `result=pass`다
+
+#### Scenario: 기존 값이 한 건 남음
+
+- **WHEN** 현재 키는 있지만 평문인 기록이 1건 남아 있다
+- **THEN** `result=fail`이다
+
+### Requirement: 커널을 공유하는 컨테이너를 노드별로 센다
+
+API는 조회자에게 보이는 템플릿이 아닌 VM 중 노드 커널을 공유하는 컨테이너가 해당 노드에 배정돼 있으면 `container-node`로 경고해야 한다(SHALL).
+
+#### Scenario: 한 노드에 두 개가 배정됨
+
+- **WHEN** `n1`에 공유 컨테이너 두 개가 있고 `n2`에는 없다
+- **THEN** `n1`의 `container-node`는 `warn`이고 `detail`에 2개가 나오며 `n2`는 `pass`다
+
+### Requirement: 강한 격리를 에뮬레이션하면 경고한다
+
+API는 노드의 `containers.isolation.emulated`가 참이면 `container-isolation-emulated`를 `warn`으로 표시해야 한다(SHALL).
+
+#### Scenario: 하드웨어 가상화 없이 강한 격리 사용
+
+- **WHEN** `emulated=true`인 노드와 격리 정보가 없는 노드를 점검한다
+- **THEN** 앞은 `warn`, 뒤는 `pass`다
+
+### Requirement: 컨테이너에는 중첩 허용 여부만 묻는다
+
+API는 컨테이너 대상에 일반 VM 점검 다섯 항목을 생략하고 `container-nesting` 한 항목만 표시해야 한다(SHALL).
+
+#### Scenario: 컨테이너 두 개와 일반 VM 한 개
+
+- **WHEN** 컨테이너 `a`는 `nesting=false`, `b`는 `nesting=true`다
+- **THEN** `a`는 `pass`, `b`는 `warn`이고 일반 VM에는 `container-nesting`이 없다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -680,6 +721,10 @@ CLI의 `security` 묶음은 `security baseline`으로 점수 줄과 대상·항�
 | 웹 화면은 점수와 결과 수, 대상마다의 항목을 보인다 | `web/src/security/SecurityPage.tsx::SecurityPage` `web/src/security/SecurityPage.tsx::ScoreRing` `web/src/security/SecurityPage.tsx::byTarget` `web/src/security/SecurityPage.tsx::countResults` `web/src/security/SecurityPage.tsx::TargetName` `web/src/components/ListPending.tsx::ListPending` | `web/src/security/SecurityPage.test.tsx` | 시험 |
 | 실패와 경고 칩은 고치는 법과 갈 곳을 연다 | `web/src/security/SecurityPage.tsx::CheckChip` `web/src/security/SecurityPage.tsx::FixAction` | `web/src/security/SecurityPage.test.tsx` | 시험 |
 | 문제만 보기는 실패와 경고만 남긴다 | `web/src/security/SecurityPage.tsx::SecurityPage` | `web/src/security/SecurityPage.test.tsx` | 시험 |
+| 비밀 잠금은 실제 평문과 현재 키를 함께 확인한다 | `crates/orbivisor-api/src/security_baseline.rs::get_security_baseline` `crates/orbivisor-types/src/baseline.rs::cluster_check` | `crates/orbivisor-api/tests/stored_secrets.rs::sealing_waits_for_every_node_and_rotation_drops_the_old_key` | 시험 |
+| 커널을 공유하는 컨테이너를 노드별로 센다 | `crates/orbivisor-api/src/security_baseline.rs::get_security_baseline` `crates/orbivisor-types/src/baseline.rs::container_node` | `crates/orbivisor-types/src/baseline.rs::containers_are_shown_on_their_node` | 시험 |
+| 강한 격리를 에뮬레이션하면 경고한다 | `crates/orbivisor-types/src/baseline.rs::node_check` | `crates/orbivisor-types/src/baseline.rs::emulated_isolation_is_a_warning` `crates/orbivisor-types/src/baseline.rs::a_node_without_facts_is_unknown` | 시험 |
+| 컨테이너에는 중첩 허용 여부만 묻는다 | `crates/orbivisor-types/src/baseline.rs::evaluate` `crates/orbivisor-types/src/baseline.rs::vm_check` | `crates/orbivisor-types/src/baseline.rs::containers_are_shown_on_their_node` | 시험 |
 
 ## 확인 메모
 
@@ -687,7 +732,7 @@ CLI의 `security` 묶음은 `security baseline`으로 점수 줄과 대상·항�
   - 설계 `docs/superpowers/specs/2026-12-14-lockdown-baseline-design.md` §3~§4와 계획 104가 점검 API·CLI·웹 화면과 처음 21개 항목, 노드의 보안 사실 수집을 만들었다.
   - 계획 105가 부팅 무결성과 호스트 신뢰의 7개 항목(`host-trust`, `host-tpm`, `measured-boot`, `ima`, `kernel-lockdown`, `module-sig`, `node-trust`)과 그 사실의 수집을 더했다.
   - 계획 106이 기밀 컴퓨팅의 3개 항목과 기밀 VM의 `vm-secure-boot`·`vm-tpm` 예외를 더했다.
-  - 계획 122가 `api-token-expiry`를, 계획 123이 `pdu-legacy`를 더했다.
+  - 계획 122가 `api-token-expiry`를, 계획 123이 `pdu-legacy`를 더했다. 계획 172는 저장된 비밀, 175와 176은 컨테이너의 커널 공유·중첩·가상화 방식을 더했다.
 - **실기 확인**:
   - 계획 104의 실험실 기록(2026-12-14)이 노드 사실, 점수(잠그기 전 60, `strict`일 때 74), 잠금에 따른 항목을 실제 노드에서 확인했다. 계획 105의 기록은 swtpm을 쓴 신뢰 판정을 확인했지만
     점검의 `node-trust` 항목을 봤다는 말은 없다.
@@ -699,6 +744,7 @@ CLI의 `security` 묶음은 `security baseline`으로 점수 줄과 대상·항�
   - 부팅 무결성 항목은 붙이지 않았다. 같은 문서의 "호스트 TPM 2.0(원격 증명)" 줄이 미시험이라고 한 것은 실제 TPM으로 증명하는 일이고(`host-trust`), 여기의 규칙은 알려진 사실과 판정을 결과로 바꾸는 것뿐이다.
     실제 TPM의 sysfs와 측정 부팅 로그를 읽은 기록은 찾지 못했다.
 - **문서와 코드의 차이**:
+  - `D-1337` `docs/guide/security.md`의 점검 표에는 `stored-secrets`, `container-node`, `container-isolation-emulated`, `container-nesting`이 없다. `crates/orbivisor-types/src/baseline.rs::CHECKS`에는 네 항목이 있다.
   - `docs/guide/security.md` 점검 항목과 고치는 법 — 항목 표에도, 같은 안내서의 호스트 신뢰와 기밀 VM 절에도 `api-token-expiry`와 `pdu-legacy`가 없다(각각
     `docs/guide/folders.md`와 `docs/guide/energy.md`에만 이름이 나온다) — 코드는 둘 다 클러스터 항목으로 답한다.
   - 같은 표의 `ksm-shared` — 통과는 "KSM 꺼짐", 고치는 법은 "노드에서 KSM 끄기"이고 웹의 고치는 글도 같다 — 코드는 커널의 KSM 상태가 아니라 노드 설정 `[hypervisor] ksm`을
@@ -722,9 +768,10 @@ CLI의 `security` 묶음은 `security baseline`으로 점수 줄과 대상·항�
   - 답에는 사실을 읽은 때와 노드가 오프라인인지가 없다. `ksm`은 켰을 때만 상태에 적히므로 이 칸을 모르는 판의 노드도 `ksm-shared`가 통과다.
   - 항목을 끄거나 예외로 두는 설정, 결과 보관과 점수 이력, 점수 지표나 경보, 자동 고침은 없다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 현재 키는 있지만 평문이 남은 경우 `stored-secrets` 실패와 위트니스의 컨테이너 항목은 코드로 확인했다.
   - 점검은 부를 때마다…: "오프라인 노드", `detail`이 있는 항목의 직렬화(없는 항목만 시험이 본다), 노드끼리의 이름 순.
   - 부른 주체가…: "위임받은 노드만 볼 수 있는 사용자".
-  - 항목마다 무게가…: 항목 하나하나의 무게(시험은 경고형 목록과 합 54만 본다).
+  - 항목마다 무게가…: 항목 하나하나의 무게(시험은 경고형 목록과 합 59만 본다).
   - 노드가 알리지 않은…: `detail` 글(`cvm-support`의 것만 시험이 본다), "섞인 판"이 409가 아닌 것과 `api-token-policy` 쪽의 노드가 섞인 때, "위트니스".
   - 오래 살거나…: 두 까닭을 `; `로 잇는 것, 토큰 수를 저장된 토큰에서 세는 것(시험은 셈에 수를 직접 넣는다).
   - 잠금과 SSH…: `detail` 글.
@@ -740,6 +787,7 @@ CLI의 `security` 묶음은 `security baseline`으로 점수 줄과 대상·항�
   - 실패와 경고 칩은…: "항목마다 갈 곳"의 `two-factor`, `api-token-expiry`, `default-key-provider`, 단추가 없는 두 항목, 대화상자를 닫은 뒤 다시 부르는 것, "모름의 까닭".
   - 문제만 보기는…: "고칠 것이 없는 탭".
 - **다루지 않는 것**(점검이 읽는 대상의 규칙은 그 주인에게 있다):
+  - 비밀 잠그기와 교체는 `stored-secrets`, 컨테이너 격리 설정은 `containers`가 다룬다.
   - 잠금 모드의 뜻, 예외 사용자, 비상 해제, 노드가 잠금을 맞추는 일과 `status.lockdown`, `settings lockdown` — `lockdown`
   - 2단계 인증 정책의 뜻과 대상 — `two-factor`, 비밀번호·세션 정책과 로그인 경고문 — `login-policy`, 감사 로그의 해시 사슬 — `audit-chain`(둘 다 점검 항목이 없다)
   - 호스트 신뢰의 모드, 판정(`trusted`·`untrusted`…), 승인, 노드가 TPM으로 답할 수 있는지(`attest_ready`), `[attest] tcti`가 장치가 아닐 때 TPM 2.0으로 알리는 것, 노드 화면의 호스트

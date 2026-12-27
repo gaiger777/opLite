@@ -1,6 +1,6 @@
 # live-migration
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 mobility · 계보 계획 20, 21, 79, 143, 148 · 안내서 `docs/guide/vms.md#라이브-마이그레이션`
+> 기준 main `79184548` (2026-12-27) · 도메인 mobility · 계보 계획 20, 21, 79, 143, 148, 175, 176 · 안내서 `docs/guide/vms.md#라이브-마이그레이션`
 
 ## Purpose
 
@@ -140,7 +140,7 @@ API는 켜져 있고 상태가 `running`이나 `migrating`인 VM을 지금 있�
 
 ### Requirement: 라이브로 옮길 수 없는 VM은 거절한다
 
-API는 GPU를 단 VM, 기밀 VM, 라이브로 넘길 수 없는 CPU 플래그로 도는 VM, macOS(HVF) 노드가 원본이나 대상인 옮기기를 거절해야 한다(SHALL).
+API는 노드 커널을 함께 쓰는 일반 격리 컨테이너, GPU를 단 VM, 기밀 VM, 라이브로 넘길 수 없는 CPU 플래그로 도는 VM, macOS(HVF) 노드가 원본이나 대상인 옮기기를 거절해야 한다(SHALL).
 
 #### Scenario: GPU VM
 
@@ -168,6 +168,12 @@ API는 GPU를 단 VM, 기밀 VM, 라이브로 넘길 수 없는 CPU 플래그로
 
 - **WHEN** GPU VM, 기밀 VM, `+invtsc`로 도는 VM이나 macOS 노드에서 도는 VM을 `{}`로 옮긴다
 - **THEN** 대상 고르기가 먼저 실패해 모두 409 `no_capacity`다
+
+#### Scenario: 컨테이너의 격리 방식을 먼저 본다
+
+- **WHEN** 일반 격리의 `ct`에 `POST /vms/ct/migrate`를 보낸다
+- **THEN** 대상 노드 지정 여부와 관계없이 대상 선택 전에 409 `container_unsupported`다
+- **AND** 강한 격리는 VM과 같은 검사를 거치므로 꺼진 상태에서 다른 노드 `node2`를 지정하면 409 `vm_not_running`이다
 
 ### Requirement: 끝나지 않은 다른 작업이 있는 VM은 옮기지 않는다
 
@@ -810,7 +816,7 @@ VM은 옮길 수 있는 VM마다 요청을 하나씩 보내야 한다(SHALL).
 | 노드를 빼면 비우기와 같은 규칙으로 대상을 고른다 | `crates/orbivisor-api/src/vms.rs::pick_migration_target` `crates/orbivisor-api/src/tasks/drain.rs::target` | `crates/orbivisor-api/tests/migrate.rs::without_a_node_the_target_is_picked` | 시험 |
 | 노드 이름을 볼 수 없는 사용자의 미리 보기는 이름을 비운다 | `crates/orbivisor-api/src/vms.rs::migrate_vm` `crates/orbivisor-api/src/vms.rs::pick_migration_target` `crates/orbivisor-api/src/cpu.rs::sees_node_names` | `crates/orbivisor-api/tests/migrate.rs::an_automatic_target_hides_node_names_from_folder_users` | 시험 |
 | 실행 중인 VM만 지금과 다른 노드로 옮긴다 | `crates/orbivisor-api/src/vms.rs::check_migration` `crates/orbivisor-api/src/vms.rs::check_not_template` | `crates/orbivisor-api/tests/migrate.rs::migrate_needs_a_running_vm` `crates/orbivisor-api/tests/migrate.rs::migrate_creates_a_task_on_the_source_node` `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` | 시험 |
-| 라이브로 옮길 수 없는 VM은 거절한다 | `crates/orbivisor-api/src/scheduler.rs::cold_only` `crates/orbivisor-api/src/vms.rs::confidential_live_migration` `crates/orbivisor-types/src/cpu.rs::migration_blockers` `crates/orbivisor-api/src/vms.rs::check_migration` | `crates/orbivisor-api/tests/migrate.rs::gpu_vms_do_not_migrate_live` `crates/orbivisor-api/tests/confidential.rs::confidential_vm_is_never_migrated_live` `crates/orbivisor-api/tests/migrate.rs::migrate_checks_the_nodes` | 시험 |
+| 라이브로 옮길 수 없는 VM은 거절한다 | `crates/orbivisor-api/src/scheduler.rs::cold_only` `crates/orbivisor-api/src/vms.rs::confidential_live_migration` `crates/orbivisor-types/src/cpu.rs::migration_blockers` `crates/orbivisor-api/src/vms.rs::check_migration` `crates/orbivisor-api/src/vms.rs::migrate_vm` `crates/orbivisor-api/src/containers.rs::check_op` | `crates/orbivisor-api/tests/migrate.rs::gpu_vms_do_not_migrate_live` `crates/orbivisor-api/tests/confidential.rs::confidential_vm_is_never_migrated_live` `crates/orbivisor-api/tests/migrate.rs::migrate_checks_the_nodes` `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so` `crates/orbivisor-api/src/scheduler.rs::containers_are_moved_by_a_restart` | 시험 |
 | 끝나지 않은 다른 작업이 있는 VM은 옮기지 않는다 | `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/vms.rs::check_no_resize_task` `crates/orbivisor-api/src/vms.rs::check_migration` | `crates/orbivisor-api/tests/migrate.rs::migrate_task_makes_the_vm_busy` `crates/orbivisor-api/tests/migrate.rs::migrate_waits_for_snapshot_and_resize_tasks` `crates/orbivisor-api/tests/migrate.rs::a_disk_being_flattened_makes_the_vm_busy` `crates/orbivisor-api/tests/migrate.rs::a_vm_being_restarted_elsewhere_by_an_ha_check_is_busy` `crates/orbivisor-api/tests/hotplug.rs::migration_and_hotplug_exclude_each_other` | 시험 |
 | 도는 장치가 기록과 다르면 옮기지 않는다 | `crates/orbivisor-types/src/hotplug.rs::devices_match` `crates/orbivisor-types/src/hotplug.rs::seed_matches` `crates/orbivisor-driver/src/qemu.rs::check_devices` `crates/orbivisor-api/src/tasks/migrate.rs::send` | `crates/orbivisor-api/tests/migrate.rs::cdroms_with_local_isos_do_not_migrate` `crates/orbivisor-api/tests/two_nodes.rs::devices_are_checked_before_the_target_starts` `crates/orbivisor-driver/src/qemu.rs::migrate_refuses_when_the_running_devices_differ_from_the_record` `crates/orbivisor-api/tests/cloud_init.rs::cloud_init_changed_while_running_is_pending` `crates/orbivisor-api/tests/hotplug.rs::a_vm_whose_devices_differ_from_its_spec_does_not_migrate` `crates/orbivisor-api/tests/hotplug.rs::a_disk_the_guest_keeps_is_removed_by_the_next_task` | 시험 |
 | 대상은 VM을 켤 수 있는 상태의 노드다 | `crates/orbivisor-api/src/vms.rs::check_not_witness` `crates/orbivisor-api/src/vms.rs::check_ha_capable` `crates/orbivisor-api/src/vms.rs::check_node_arch` `crates/orbivisor-api/src/vms.rs::check_migration` | `crates/orbivisor-api/tests/migrate.rs::migrate_checks_the_nodes` `crates/orbivisor-api/tests/migrate.rs::ha_vms_migrate_only_to_ha_capable_nodes` | 시험 |
@@ -845,6 +851,7 @@ VM은 옮길 수 있는 VM마다 요청을 하나씩 보내야 한다(SHALL).
   - 설계 `docs/superpowers/specs/2026-12-23-plan148-node-bulk-migrate-design.md`(계획 148)가 노드 상세에서 고른 VM을 한꺼번에 옮기는 화면을 만들었다.
 - **실기 확인**: 계획 20은 공유 LVM의 옮기기 시험이 한 호스트라 두 호스트의 잠금을 확인하지 못했다고 적었지만, 계획 91의 실험실 기록(2026-12-08)이 두 노드 사이에서
   스냅샷이 있는 공유 LVM VM을 옮겼다가 되돌린 것을 적었다. 그래서 `(실기 미확인)`을 붙인 요구사항이 없다.
+  - 설계 176 §7에서 강한 격리는 기존 VM의 라이브 마이그레이션 검사를 따르도록 바뀌었다.
 - **문서와 코드의 차이**:
   - `docs/guide/vms.md` 라이브 마이그레이션(옮기는 동안, 로컬 디스크 복사의 진행률)과 설계 `2026-10-30-live-migration-design.md` 8절 — "취소는 없다" — Task가 시작하기
     전, 줄에서 기다리는 동안, 디스크를 복사하는 동안에는 `POST /tasks/{key}/cancel`로 취소할 수 있다(대장 `D-428`). 메모리를 보내는 단계부터 취소할 수 없다.
@@ -880,6 +887,7 @@ VM은 옮길 수 있는 VM마다 요청을 하나씩 보내야 한다(SHALL).
   - 확정하면 VM의 기록을 대상의 것으로 고친다 — "더 새 QEMU로 옮긴 뒤"
   - CLI의 옮기기는 끝까지 기다린다 — "CPU 플래그가 모자란 노드"의 순서(경고 글은 시험이 본다)
   - 웹의 옮기기 대화상자 — "CPU나 NUMA가 맞지 않는 노드"
+  - 일반 격리로 대상을 생략했을 때의 409는 코드로 확인했다. 강한 격리 시험은 꺼진 대상의 거절까지만 단언한다.
 - **다루지 않는 것**:
   - 노드 로컬 풀의 디스크를 복사하는 것, `pool`과 `pools`, 디스크 복사 중의 취소, 스냅샷이 있는 로컬 디스크의 거절, 기능 `storage-migration` —
     `local-disk-migration`. 복제본이 있는 노드로 옮길 때 바뀐 블록만 보내는 것 — `local-replication`
@@ -890,6 +898,7 @@ VM은 옮길 수 있는 VM마다 요청을 하나씩 보내야 한다(SHALL).
   - 오버커밋 한도의 `overcommit_cpu`·`overcommit_memory` — `overcommit`, 로컬 ISO의 `cdrom_local` — `install-media`, 게스트 도구를 설치하는 중의 거절 —
     `guest-tools`, CPU 모델의 해석 — `cpu-models`, 전용 CPU의 배치 규칙 — `numa-pinning`
   - 옮기는 동안 공유 LVM의 LV 잠금 — `shared-lvm`, 증분 백업의 비트맵 — `incremental-backups`, QEMU가 읽는 자격 증명 파일의 격리 — `qemu-isolation`
+  - 컨테이너 생성·격리 기준은 `containers`에 둔다.
 - **남은 의문**:
   - `결함 의심`: 노드를 빼고 `pool`이나 `pools`를 주면 그 풀을 보지 않고 대상을 고른다. 고른 노드가 그 풀을 쓸 수 없으면 쓸 수 있는 다른 노드가 있어도 요청이
     409로 끝날 수 있다. `crates/orbivisor-api/src/vms.rs::pick_migration_target`. 코드로만 확인, 재현하지 않음.

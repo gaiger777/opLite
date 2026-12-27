@@ -1,6 +1,6 @@
 # load-balancers
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 network · 계보 계획 67, 88, 89 · 안내서 `docs/guide/network.md#부하-분산`
+> 기준 main `79184548` (2026-12-27) · 도메인 network · 계보 계획 67, 88, 89, 156 · 안내서 `docs/guide/network.md#부하-분산`
 
 ## Purpose
 
@@ -13,6 +13,12 @@ API·CLI·웹·선언형 문서로 리스너와 멤버, 건강 검사, 물리 �
 
 API는 `POST /load-balancers`와 `PATCH /load-balancers/{key}`를 모든 노드가 기능 `sdn-services`를 알리고 SDN이 준비된 때에만, 스펙을 검사하기 전에
 그것을 보고 받아야 한다(SHALL).
+
+#### Scenario: 자동 확장을 함께 켠다
+
+- **GIVEN** SDN은 준비됐지만 `lb-autoscale`을 알리지 않는 노드가 있다
+- **WHEN** `PATCH /load-balancers/{key}`로 자동 확장을 처음 설정한다
+- **THEN** 409 `cluster_upgrading`이다. 원본 선택과 확장·축소 규칙은 `lb-autoscale`이 다룬다.
 
 #### Scenario: 옛 노드가 남아 있다
 
@@ -483,9 +489,14 @@ API는 부른 사용자가 읽을 수 없는 VM의 멤버를 보기의 `members[
 - **WHEN** 한 멤버의 서비스가 멈춰 `offline`이 된다
 - **THEN** 새 연결은 남은 멤버만 답하고, 서비스를 되살리면 둘 다 답한다
 
-### Requirement: 지우기는 언제든 되고 주소를 푼다
+### Requirement: 자동 확장 복제가 남지 않았을 때 지우고 주소를 푼다
 
-API는 `DELETE /load-balancers/{key}`를 그 부하 분산기의 `network.config`만으로 받아 204로 답하고 VIP·바깥 VIP·출발 주소를 풀어야 한다(SHALL).
+API는 자동 확장 상태의 복제 목록이 비어 있고 리비전 조건이 맞으면 `network.config` 권한으로 `DELETE /load-balancers/{key}`를 받아 204로 답하고 VIP·바깥 VIP·출발 주소를 풀어야 한다(SHALL).
+
+#### Scenario: 복제가 남은 동안 삭제
+
+- **WHEN** 자동 확장 복제 한 대가 남은 부하 분산기를 지운다
+- **THEN** 409 `autoscale_has_clones`다. 설정을 해제한 뒤에도 복제 목록이 정리되기 전이면 409 `autoscale_busy`다
 
 #### Scenario: 멤버가 있는 부하 분산기를 지운다
 
@@ -672,7 +683,7 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 만들고 바꾸는 요청은 모든 노드가 기능을 알리고 SDN이 준비된 때만 받는다 | `crates/orbivisor-api/src/load_balancers.rs::require_services` | `crates/orbivisor-api/tests/sdn_services.rs::gates_qos_and_network_quotas` | 시험 |
+| 만들고 바꾸는 요청은 모든 노드가 기능을 알리고 SDN이 준비된 때만 받는다 | `crates/orbivisor-api/src/load_balancers.rs::check_autoscale` `crates/orbivisor-api/src/load_balancers.rs::require_services` | `crates/orbivisor-api/tests/sdn_services.rs::gates_qos_and_network_quotas` `crates/orbivisor-api/tests/lb_autoscale.rs::settings_are_checked` | 시험 |
 | 만들기와 바꾸기는 부하 분산기의 설정 권한과 네트워크의 할당 권한을 함께 요구한다 | `crates/orbivisor-api/src/load_balancers.rs::create_load_balancer` `crates/orbivisor-api/src/load_balancers.rs::patch_load_balancer` `crates/orbivisor-api/src/authz/mod.rs::require_networks` `crates/orbivisor-api/src/authz/mod.rs::require` | — | 코드 |
 | 새 멤버는 그 멤버의 VM이나 네트워크의 권한을 요구한다 | `crates/orbivisor-api/src/load_balancers.rs::require_members` | `crates/orbivisor-api/tests/sdn_services.rs::network_config_on_a_vm_adds_it_as_a_member` | 시험 |
 | 리스너와 멤버의 수와 꼴에 한도가 있다 | `crates/orbivisor-types/src/load_balancer.rs::validate` `crates/orbivisor-api/src/load_balancers.rs::check_lb` | `crates/orbivisor-types/src/load_balancer.rs::validates` `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
@@ -694,7 +705,7 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
 | 보기의 멤버 줄은 읽을 수 없는 VM을 감춘다 | `crates/orbivisor-api/src/load_balancers.rs::lb_view` `web/src/lb/LoadBalancersPage.tsx::LbSheet` | `crates/orbivisor-api/tests/sdn_services.rs::review1_topology_redaction_and_raft_peers` `web/src/lb/LoadBalancersPage.test.tsx` | 시험 |
 | 부하 분산기는 프로토콜마다 OVN 행 하나가 된다 | `crates/orbivisor-api/src/ovn_sync/lb.rs::desired_rows` `crates/orbivisor-types/src/load_balancer.rs::nb_name` `crates/orbivisor-types/src/load_balancer.rs::vips` | `crates/orbivisor-api/src/ovn_sync/services_tests.rs::a_load_balancer_becomes_a_row_per_protocol_attached_to_the_router_and_its_switches` `crates/orbivisor-api/src/ovn_sync/services_tests.rs::load_balancers_reach_the_nb_attach_and_go` `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` | 시험 |
 | 건강 검사는 NIC 멤버만 하고 죽은 멤버를 뺀다 | `crates/orbivisor-types/src/load_balancer.rs::health_rows` `crates/orbivisor-types/src/load_balancer.rs::ip_port_mappings` | `crates/orbivisor-types/src/load_balancer.rs::health_rows_and_mappings` `crates/orbivisor-api/src/ovn_sync/services_tests.rs::a_load_balancer_becomes_a_row_per_protocol_attached_to_the_router_and_its_switches` `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` `crates/orbivisord/tests/sdn_multinode.rs::three_container_nodes_run_ovn` | 시험 |
-| 지우기는 언제든 되고 주소를 푼다 | `crates/orbivisor-api/src/load_balancers.rs::delete_load_balancer` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
+| 자동 확장 복제가 남지 않았을 때 지우고 주소를 푼다 | `crates/orbivisor-api/src/load_balancers.rs::delete_load_balancer` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` `crates/orbivisor-api/tests/lb_autoscale.rs::turning_it_off_keeps_the_clones_as_members` | 시험 |
 | 건강 검사에서 멤버가 죽으면 부하 분산기마다 경보 하나가 된다 | `crates/orbivisor-types/src/alert/sdn.rs::lb_member_down` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` | `crates/orbivisor-types/src/alert/sdn/tests.rs::lb_member_down_per_load_balancer` `crates/orbivisord/tests/sdn_multinode.rs::three_container_nodes_run_ovn` | 시험 |
 | 쓰기는 바뀐 것을 감사 설명에 남긴다 | `crates/orbivisor-api/src/load_balancers.rs::listener_note` `crates/orbivisor-api/src/load_balancers.rs::lb_change` `crates/orbivisor-api/src/load_balancers.rs::delete_load_balancer` | — | 코드 |
 | orbivisorctl lb는 읽은 부하 분산기에서 준 항목만 고쳐 쓴다 | `crates/orbivisorctl/src/lb.rs::patch_lb` `crates/orbivisorctl/src/lb.rs::member_value` `crates/orbivisorctl/src/lb.rs::lb` `crates/orbivisorctl/src/lb.rs::print_lb` | `crates/orbivisorctl/src/lb.rs::create_and_member_add_send_the_spec` `crates/orbivisorctl/src/lb.rs::listeners_and_externals_parse` `crates/orbivisorctl/src/lb.rs::rows_show_health_and_reasons` | 시험 |

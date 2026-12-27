@@ -1,6 +1,6 @@
 # image-library
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 58, 73, 102, 116 · 안내서 `docs/guide/vms.md#이미지-라이브러리`
+> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 58, 73, 102, 116, 96-8, 175 · 안내서 `docs/guide/vms.md#이미지-라이브러리`
 
 ## Purpose
 
@@ -19,8 +19,8 @@ API는 `GET /image-catalog`에 Orbivisor에 든 내장 항목과 클러스터 �
 
 - **GIVEN** 관리자 항목이 없다
 - **WHEN** `GET /image-catalog`를 부른다
-- **THEN** 200이고 `ubuntu-24.04`, `ubuntu-22.04`, `debian-12`, `rocky-9`, `alma-9`, `fedora-45`, `alpine-3.20`이 `x86_64`와 `aarch64`로 하나씩 모두
-  14개이며 `source`는 모두 `builtin`이다
+- **THEN** 200이고 `ubuntu-24.04`, `ubuntu-22.04`, `debian-12`, `rocky-9`, `alma-9`, `fedora-45`, `alpine-3.20`, `ubuntu-24.04-container`가 `x86_64`와 `aarch64`로 하나씩 모두
+  16개이며 `source`는 모두 `builtin`이다
 - **AND** 내장 항목은 모두 이미지와 같은 디렉터리의 체크섬 파일로 확인한다(`checksum.kind`가 `sums`)
 
 #### Scenario: 아키텍처로 거른다
@@ -28,6 +28,11 @@ API는 `GET /image-catalog`에 Orbivisor에 든 내장 항목과 클러스터 �
 - **WHEN** `GET /image-catalog?arch=aarch64`를 부른다
 - **THEN** `arch`가 `aarch64`인 항목만 온다
 - **AND** 모르는 아키텍처를 주면 400 `invalid_request`다
+
+#### Scenario: 컨테이너에 쓸 이미지와 디스크 이미지
+
+- **WHEN** 두 아키텍처에서 `ubuntu-24.04-container`와 일반 VM 이미지를 조회한다
+- **THEN** 컨테이너 이미지에는 `kind: rootfs`가 있고 디스크 이미지는 `kind`가 생략된다
 
 ### Requirement: 카탈로그는 시스템을 읽는 사람과 공간 구성원이 본다
 
@@ -99,6 +104,11 @@ API는 `POST /image-catalog`의 항목이 아래 시나리오의 규칙(id, 글 
 - **THEN** 400이다
 - **AND** SHA-256이 16진 64자나 SHA-512가 16진 128자가 아니거나, 체크섬 파일 URL이 http·https가 아니거나, `source_format`이 `vmdk`이거나,
   `aarch64` 항목의 펌웨어가 `bios`여도 400이다
+
+#### Scenario: 루트 묶음의 원본 형식
+
+- **WHEN** `kind: rootfs`에 `source_format: qcow2`를 준다
+- **THEN** 400으로 거절하며 루트 묶음은 `source_format: raw`로 검사한다
 
 ### Requirement: 관리자 항목은 id와 아키텍처로 하나이고 내장 id를 쓰지 않는다
 
@@ -193,7 +203,7 @@ API는 `GET /image-catalog/reachability`에서 설정 `images.offline`이 참이
 
 ### Requirement: 받기는 항목의 URL과 체크섬으로 받기 Task를 만든다
 
-API는 `POST /image-catalog/{id}/download`를 받으면 항목의 URL, 원본 형식, 체크섬(고정 해시나 체크섬 파일)을 담은 `volume-download` Task와 그 대상
+API는 `POST /image-catalog/{id}/download`에서 디스크 이미지를 받으면 항목의 URL, 원본 형식, 체크섬(고정 해시나 체크섬 파일)을 담은 `volume-download` Task와 그 대상
 볼륨을 만들어 202로 답해야 한다(SHALL).
 
 #### Scenario: 볼륨만 받는다
@@ -219,6 +229,11 @@ API는 `POST /image-catalog/{id}/download`를 받으면 항목의 URL, 원본 �
 - **WHEN** 카탈로그에 없는 id `nowhere`로 받는다
 - **THEN** 404 `not_found`다
 - **AND** 없는 풀을 적으면 400 `invalid_request`다
+
+#### Scenario: 루트 묶음을 디스크 이미지로 받는다
+
+- **WHEN** `kind: rootfs`인 항목 `mini`로 `POST /image-catalog/mini/download`를 요청한다
+- **THEN** 400 `rootfs_image`이고 해당 이미지는 컨테이너 생성에 사용한다
 
 ### Requirement: 적지 않은 아키텍처와 볼륨 이름은 받는 노드와 id로 정한다
 
@@ -282,6 +297,11 @@ API는 `templates`를 알리지 않은 노드가 하나라도 있으면 항목 �
 - **WHEN** 관리자 항목을 더하고, 있던 항목을 지운다
 - **THEN** 더하기는 409 `cluster_upgrading`이고 지우기는 204다
 
+#### Scenario: 루트 묶음이나 에이전트 설치를 모르는 노드가 있다
+
+- **WHEN** `containers`를 모르는 노드가 있을 때 `rootfs` 항목을 추가하거나, `guest-tools-inject`를 모르는 노드가 있을 때 `template.guest_tools=true`로 받는다
+- **THEN** 각각 409 `cluster_upgrading`이다
+
 ### Requirement: 템플릿으로 받기는 템플릿을 만들 수 있을 때만 시작한다
 
 API는 `template`을 준 받기에서 템플릿 VM의 이름, 네트워크, 디스크 크기, 아키텍처가 맞는 노드, 초안으로 만든 VM 스펙을 먼저 확인하고, 하나라도 맞지 않으면
@@ -316,6 +336,12 @@ API는 `template`을 준 받기에서 템플릿 VM의 이름, 네트워크, 디�
 
 - **WHEN** 템플릿의 `name`을 `My_Tmpl`로, `vcpus`를 0으로, `memory_mib`를 63으로 하나씩 적는다
 - **THEN** 셋 다 400 `invalid_request`이고, 뒤의 둘은 문구가 `cpu.cores must be at least 1`과 `memory_mib must be at least 64`를 담는다
+
+#### Scenario: 받은 디스크에 에이전트까지 넣는다
+
+- **WHEN** `template.guest_tools=true`로 받되 작업 노드가 파일 복원 도우미 또는 게스트 도구 ISO를 보고하지 않았다
+- **THEN** 각각 409 `file_restore_unavailable`, 409 `guest_tools_missing`이다
+- **AND** 준비된 요청은 감사 설명의 템플릿 이름 뒤에 `with guest tools`를 붙이고 실행기는 디스크에 설치한 뒤 템플릿을 만든다
 
 ### Requirement: 템플릿 초안에는 호스트 이름과 고정 주소를 두지 않고 비밀번호는 해시로 둔다
 
@@ -667,20 +693,20 @@ Terraform 데이터 소스 `orbivisor_image`는 `id`와 적은 `arch`에 맞는 
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 카탈로그는 내장 항목 뒤에 관리자 항목을 이어 보인다 | `crates/orbivisor-api/src/images.rs::list_catalog` `crates/orbivisor-types/src/image_catalog.rs::BUILTIN` | `crates/orbivisor-api/tests/templates_api.rs::the_image_catalog_lists_adds_and_removes_images` `crates/orbivisor-types/src/image_catalog.rs::builtin_images_are_valid_unique_and_cover_both_arches` | 시험 |
+| 카탈로그는 내장 항목 뒤에 관리자 항목을 이어 보인다 | `crates/orbivisor-api/src/images.rs::list_catalog` `crates/orbivisor-types/src/image_catalog.rs::BUILTIN` `crates/orbivisor-types/src/image_catalog.rs::builtin` | `crates/orbivisor-api/tests/templates_api.rs::the_image_catalog_lists_adds_and_removes_images` `crates/orbivisor-types/src/image_catalog.rs::builtin_images_are_valid_unique_and_cover_both_arches` `crates/orbivisor-types/src/image_catalog.rs::root_archives_are_marked` | 시험 |
 | 카탈로그는 시스템을 읽는 사람과 공간 구성원이 본다 | `crates/orbivisor-api/src/authz/mod.rs::require_root_or_member` `crates/orbivisor-types/src/authz_eval.rs::is_member` `crates/orbivisor-api/src/images.rs::list_catalog` `crates/orbivisor-api/src/images.rs::catalog_reachability` | `crates/orbivisor-api/tests/shared_resources.rs::space_members_use_shared_networks_pools_and_templates` | 시험 |
 | 항목은 그 URL에서 받아 둔 볼륨을 함께 알린다 | `crates/orbivisor-api/src/images.rs::list_catalog` | `crates/orbivisor-api/tests/templates_api.rs::the_image_catalog_lists_adds_and_removes_images` | 시험 |
-| 관리자 항목은 받을 수 있는 모양이어야 한다 | `crates/orbivisor-types/src/image_catalog.rs::validate` `crates/orbivisor-api/src/images.rs::add_catalog_image` | `crates/orbivisor-types/src/image_catalog.rs::custom_images_are_checked` `crates/orbivisor-api/tests/templates_api.rs::catalog_urls_carry_no_user_info_and_are_redacted_for_non_admins` | 시험 |
+| 관리자 항목은 받을 수 있는 모양이어야 한다 | `crates/orbivisor-types/src/image_catalog.rs::validate` `crates/orbivisor-api/src/images.rs::add_catalog_image` | `crates/orbivisor-types/src/image_catalog.rs::custom_images_are_checked` `crates/orbivisor-api/tests/templates_api.rs::catalog_urls_carry_no_user_info_and_are_redacted_for_non_admins` `crates/orbivisor-types/src/image_catalog.rs::root_archives_are_marked` | 시험 |
 | 관리자 항목은 id와 아키텍처로 하나이고 내장 id를 쓰지 않는다 | `crates/orbivisor-types/src/image_catalog.rs::validate_custom` `crates/orbivisor-api/src/images.rs::catalog_error` | `crates/orbivisor-types/src/image_catalog.rs::custom_images_are_checked` `crates/orbivisor-api/tests/templates_api.rs::the_image_catalog_lists_adds_and_removes_images` | 시험 |
 | 관리자 항목은 클러스터 관리자만 바꾼다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/images.rs::add_catalog_image` `crates/orbivisor-api/src/images.rs::remove_catalog_image` | `crates/orbivisor-api/tests/templates_api.rs::the_image_catalog_lists_adds_and_removes_images` | 시험 |
 | 지우기는 관리자 항목만 빼고 받은 것은 남긴다 | `crates/orbivisor-api/src/images.rs::remove_catalog_image` | `crates/orbivisor-api/tests/templates_api.rs::the_image_catalog_lists_adds_and_removes_images` | 시험 |
 | 항목 URL의 비밀은 관리자에게만 보인다 | `crates/orbivisor-api/src/images.rs::redact_image` `crates/orbivisor-api/src/settings.rs::get_settings` `crates/orbivisor-api/src/watch.rs::public` `crates/orbivisor-types/src/history.rs::history_mask` | `crates/orbivisor-api/tests/templates_api.rs::catalog_urls_carry_no_user_info_and_are_redacted_for_non_admins` `crates/orbivisor-api/src/watch.rs::settings_events_hide_catalog_url_queries` `crates/orbivisor-api/src/images.rs::history_masks_what_the_catalog_view_hides` | 시험 |
 | 닿음은 노드가 짧게 묻고 10분 동안 기억한다 | `crates/orbivisor-api/src/images.rs::catalog_reachability` `crates/orbivisor-api/src/images.rs::probe` `crates/orbivisor-api/src/images.rs::REACH_TTL` | `crates/orbivisor-api/tests/image_library.rs::an_offline_cluster_does_not_reach_the_catalog` `crates/orbivisor-api/src/images.rs::probe_tells_whether_a_server_answers` | 시험 |
-| 받기는 항목의 URL과 체크섬으로 받기 Task를 만든다 | `crates/orbivisor-api/src/images.rs::download_catalog_image` `crates/orbivisor-api/src/volumes.rs::start_download` `crates/orbivisor-api/src/volumes.rs::new_volume_format` | `crates/orbivisor-api/tests/templates_api.rs::download_a_catalog_image_as_a_template` `crates/orbivisord/tests/templates.rs::image_catalog_downloads_a_template` | 시험 |
+| 받기는 항목의 URL과 체크섬으로 받기 Task를 만든다 | `crates/orbivisor-api/src/images.rs::download_catalog_image` `crates/orbivisor-api/src/volumes.rs::start_download` `crates/orbivisor-api/src/volumes.rs::new_volume_format` | `crates/orbivisor-api/tests/templates_api.rs::download_a_catalog_image_as_a_template` `crates/orbivisord/tests/templates.rs::image_catalog_downloads_a_template` `crates/orbivisor-api/tests/containers.rs::creation_requests_are_checked_before_anything_is_made` | 시험 |
 | 적지 않은 아키텍처와 볼륨 이름은 받는 노드와 id로 정한다 | `crates/orbivisor-api/src/images.rs::download_catalog_image` `crates/orbivisor-types/src/image_catalog.rs::default_volume_name` `crates/orbivisor-api/src/volumes.rs::pool_node` `crates/orbivisor-api/src/volumes.rs::check_volume_name` | `crates/orbivisor-api/tests/templates_api.rs::download_a_catalog_image_as_a_template` `crates/orbivisor-types/src/image_catalog.rs::default_volume_names` `crates/orbivisord/tests/templates.rs::image_catalog_downloads_a_template` | 시험 |
 | 받기에는 풀의 할당 권한이, 템플릿에는 루트의 만들기 권한도 든다 | `crates/orbivisor-api/src/images.rs::download_catalog_image` | — | 코드 |
-| 카탈로그를 쓰는 요청은 모든 노드가 알 때만 받는다 | `crates/orbivisor-api/src/images.rs::download_catalog_image` `crates/orbivisor-api/src/images.rs::add_catalog_image` | `crates/orbivisor-api/tests/templates_api.rs::old_nodes_refuse_template_requests` | 시험 |
-| 템플릿으로 받기는 템플릿을 만들 수 있을 때만 시작한다 | `crates/orbivisor-api/src/images.rs::draft` `crates/orbivisor-types/src/template.rs::vm_spec` | `crates/orbivisor-api/tests/templates_api.rs::download_a_catalog_image_as_a_template` | 시험 |
+| 카탈로그를 쓰는 요청은 모든 노드가 알 때만 받는다 | `crates/orbivisor-api/src/images.rs::download_catalog_image` `crates/orbivisor-api/src/images.rs::add_catalog_image` `crates/orbivisor-api/src/images.rs::draft` | `crates/orbivisor-api/tests/templates_api.rs::old_nodes_refuse_template_requests` | 시험 |
+| 템플릿으로 받기는 템플릿을 만들 수 있을 때만 시작한다 | `crates/orbivisor-api/src/images.rs::draft` `crates/orbivisor-types/src/template.rs::vm_spec` `crates/orbivisor-api/src/guest.rs::check_can_inject` `crates/orbivisor-api/src/tasks/download.rs::make_template` | `crates/orbivisor-api/tests/templates_api.rs::download_a_catalog_image_as_a_template` | 시험 |
 | 템플릿 초안에는 호스트 이름과 고정 주소를 두지 않고 비밀번호는 해시로 둔다 | `crates/orbivisor-api/src/images.rs::draft` `crates/orbivisor-api/src/volumes.rs::public_task` | `crates/orbivisor-api/tests/templates_api.rs::download_a_catalog_image_as_a_template` | 시험 |
 | 템플릿 초안의 CPU와 노드 자원은 그 권한과 기능을 따른다 | `crates/orbivisor-api/src/images.rs::download_catalog_image` `crates/orbivisor-api/src/images.rs::draft` `crates/orbivisor-api/src/cpu.rs::check_flag_privilege` `crates/orbivisor-api/src/numa.rs::require_privilege` `crates/orbivisor-api/src/cpu.rs::require_cpu_feature` `crates/orbivisor-api/src/cpu.rs::check_cpu` `crates/orbivisor-api/src/cpu.rs::audit_requested_cpu` | — | 코드 |
 | 받은 볼륨으로 만드는 템플릿은 정한 꼴이다 | `crates/orbivisor-api/src/tasks/download.rs::make_template` `crates/orbivisor-types/src/template.rs::vm_spec` | `crates/orbivisor-api/tests/downloads.rs::a_download_with_a_draft_makes_a_template` `crates/orbivisord/tests/templates.rs::image_catalog_downloads_a_template` | 시험 |
@@ -702,6 +728,7 @@ Terraform 데이터 소스 `orbivisor_image`는 `id`와 적은 `arch`에 맞는 
   `docs/superpowers/plans/2026-11-18-plan58-templates.md`, `docs/superpowers/plans/2026-12-17-plan116-menus.md`(116-2·116-3)를 검색해 읽었다. 계획 58이
   카탈로그·관리자 항목·받기와 템플릿을, 73이 설정 이력에서 URL 가림을, 102가 공간 구성원의 카탈로그 읽기를, 116이 이미지 표시·이미지 저장소·폐쇄망·
   닿음과 지금의 이미지 화면을 더했다.
+  - 계획 175의 루트 묶음과 계획 96-8의 디스크 설치를 `docs/guide/containers.md` 만들기와 `docs/guide/guest-tools.md`의 Linux 템플릿 절에서 대조했다.
 - **문서와 코드의 차이**(문서 위치 — 문서의 말 — 코드의 동작):
   - `docs/guide/vms.md` 이미지 라이브러리의 "이미지 저장소" — 섞인 판이면 설정과 표시 바꾸기가 409 `cluster_upgrading`이다 — 설정 `images`만 그렇고
     `PUT /volumes/{key}/role`은 기능을 보지 않는다(표시는 레이블이라 기능과 상관없다는 것이 핸들러의 주석이다).
@@ -720,7 +747,7 @@ Terraform 데이터 소스 `orbivisor_image`는 `id`와 적은 `arch`에 맞는 
   - `docs/guide/web-ui.md` VM 만들기 화면의 용도 카드와 OS 고르기 — 라이브러리에서 받은 이미지는 템플릿이 된다 — 대장 D-179와 뿌리가 같다. `template`을 준
     받기만 템플릿이 되고, 아니면 이미지로 표시한 볼륨이 된다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - 카탈로그는 내장 항목 뒤에 관리자 항목을 이어 보인다: 내장 항목이 14개라는 것(시험은 id마다 두 아키텍처가 있음을 본다), 모르는 아키텍처의 400.
+  - 카탈로그는 내장 항목 뒤에 관리자 항목을 이어 보인다: 내장 항목이 16개라는 것(시험은 id마다 두 아키텍처가 있음을 본다), 모르는 아키텍처의 400.
   - 카탈로그는 시스템을 읽는 사람과 공간 구성원이 본다: "볼 수 없는 볼륨", 닿음 경로의 권한, 아래로 내려가지 않는 grant만 있을 때의 403.
   - 항목은 그 URL에서 받아 둔 볼륨을 함께 알린다: "템플릿을 만들지 못한 받기", 같은 URL의 다른 아키텍처 항목.
   - 관리자 항목은 받을 수 있는 모양이어야 한다: 감사 설명. 칸마다의 거절은 타입 시험이 단언하고 API의 400은 사용자 정보와 `aarch64` BIOS만 본다.
@@ -750,6 +777,7 @@ Terraform 데이터 소스 `orbivisor_image`는 `id`와 적은 `arch`에 맞는 
   - 웹의 카탈로그 보기는 받은 볼륨과 받는 중 진행을 함께 보인다: "받기가 끝난다", 주소에 남는 `?arch=`, 받은 볼륨이 없을 때의 `—`.
   - 근거를 `코드`로 둔 "들여오기는 이미지로 받는 디스크 볼륨에만 이미지 표시를 붙인다"는 일부 길만 시험이 있다: 조각 업로드(`a_chunked_upload_can_become_an_image`)와
     레이블로 만든 볼륨(`the_role_of_a_ready_disk_can_change`의 끝). 나머지 네 길, ISO, 사전 확인은 코드로만 확인했다.
+  - `rootfs` 항목의 기능 검사와 템플릿 초안의 `guest_tools` 검사·감사 설명은 코드로 확인했다.
 - **다루지 않는 것**:
   - 올리기·URL 받기의 확인, 체크섬 파일을 읽는 법과 체크섬 불일치, 사설 주소 거절, 받기의 단계, 템플릿을 만들지 못했을 때 받은 볼륨을 남기고
     알리는 것, 받기 Task의 URL 가림 — `volume-import`
@@ -762,6 +790,7 @@ Terraform 데이터 소스 `orbivisor_image`는 `id`와 적은 `arch`에 맞는 
     공통 규칙) — `tasks`, 카탈로그 템플릿의 루트 `vm.dedicated` — `numa-pinning`
   - 내장 항목의 링크를 확인하는 작업(`.github/workflows/catalog.yml`, `crates/orbivisorctl/tests/catalog.rs`)은 제품의 동작이 아니라 뺐다. 지금은 손으로 시작할
     때만 돈다.
+  - 컨테이너 생성·격리 기준은 `containers`에 둔다.
 - **남은 의문**:
   - 결함 의심: 공간 구성원이 웹에서 카탈로그를 볼 수 없다. 지금 동작 — 서버는 공간 구성원에게 `GET /image-catalog`와 닿음을 답하지만, 웹은 루트의
     `system.read`가 없으면 묻지 않고 권한이 필요하다고 알린다. 의심하는 까닭 — 계획 102가 서버의 권한을 넓혔고 `docs/guide/folders.md`도 공간

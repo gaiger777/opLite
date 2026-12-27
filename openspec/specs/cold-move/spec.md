@@ -1,6 +1,6 @@
 # cold-move
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 mobility · 계보 계획 94, 106, 148, 149 · 안내서 `docs/guide/gpu.md#옮기기-이동-정책과-콜드-마이그레이션`
+> 기준 main `79184548` (2026-12-27) · 도메인 mobility · 계보 계획 94, 106, 148, 175, 176 · 안내서 `docs/guide/gpu.md#옮기기-이동-정책과-콜드-마이그레이션`
 
 ## Purpose
 
@@ -257,7 +257,7 @@ API는 대상 노드가 VM의 hard 배치 규칙이나 제한된 HA 그룹을 �
 
 ### Requirement: 이동 정책은 라이브로 옮길 수 없는 VM에만 쓴다
 
-스케줄러는 GPU 청구(`spec.gpus`)나 할당(`status.gpus`)이 있는 VM과 기밀 VM만 라이브로 옮길 수 없는 VM으로 가려, 비우기와 HA 되돌아가기가 그 VM에만
+스케줄러는 GPU 청구(`spec.gpus`)나 할당(`status.gpus`)이 있는 VM, 기밀 VM과 일반 격리 컨테이너만 라이브로 옮길 수 없는 VM으로 가려, 비우기와 HA 되돌아가기가 그 VM에만
 이동 정책을 쓰게 해야 한다(SHALL).
 
 #### Scenario: 가리는 차례
@@ -271,13 +271,18 @@ API는 대상 노드가 VM의 hard 배치 규칙이나 제한된 HA 그룹을 �
 - **WHEN** `web`이 도는 노드를 비운다
 - **THEN** `web`을 정책대로 끄지 않고 다른 보통 VM처럼 다룬다
 
-### Requirement: 이동 정책은 VM, 클러스터 설정, `block` 차례로 정한다
+#### Scenario: 커널 공유 여부에 따른 이동
 
-스케줄러는 VM의 `gpu_policy`를 먼저 쓰고, 없으면 클러스터 설정 `gpu_policy`를, 그것도 없거나 설정을 읽지 못하면 `block`을 써야 한다(SHALL).
+- **WHEN** `container: {}`와 `container: {"isolation":"vm"}`의 이동 방식을 판정한다
+- **THEN** 일반 격리는 `container` 사유로 콜드 이동만 가능하고 강한 격리는 이 제한이 없다
+
+### Requirement: VM의 이동 정책이 없으면 대상 종류에 맞는 기본값을 쓴다
+
+스케줄러는 VM의 `gpu_policy`를 먼저 쓰고, 없으면 일반 격리 컨테이너에는 `restart`를, 나머지에는 클러스터 설정 `gpu_policy`나 그 설정을 읽을 수 없을 때의 `block`을 써야 한다(SHALL).
 
 #### Scenario: 둘 다 없다
 
-- **WHEN** VM과 설정에 `gpu_policy`가 없다
+- **WHEN** GPU VM과 설정에 `gpu_policy`가 없다
 - **THEN** 정책은 `block`이다
 
 #### Scenario: 설정만 있다
@@ -296,6 +301,11 @@ API는 대상 노드가 VM의 hard 배치 규칙이나 제한된 HA 그룹을 �
 - **GIVEN** 설정 `gpu_policy`가 `restart`다
 - **WHEN** VM의 `gpu_policy`가 `block`이다
 - **THEN** 정책은 `block`이다(설정과 달리 VM에 적은 `block`은 지우지 않는다)
+
+#### Scenario: 일반 격리 컨테이너의 노드를 비운다
+
+- **WHEN** 클러스터 기본값이 `block`이고 일반 격리 컨테이너에는 정책이 없다
+- **THEN** `restart`로 판정하고 해당 컨테이너에 직접 `block`을 지정했을 때만 이 예에서 이동을 막는다
 
 ### Requirement: 클러스터 기본 정책은 관리자가 바꾸고 `block`은 저장하지 않는다
 
@@ -436,8 +446,8 @@ CLI `orbivisorctl gpu policy`는 값이 없으면 지금 설정(칸이 없으면
 | 끈 뒤 대상을 다시 보고 안 되면 원래 노드에 둔다 | `crates/orbivisor-api/src/tasks/move_cold.rs::run` `crates/orbivisor-api/src/vms.rs::cold_move_fits` | — | 코드 (실기 미확인) |
 | 대상에서 켜지 못하면 원래 노드에서 다시 켜고 실패한다 | `crates/orbivisor-api/src/tasks/move_cold.rs::run` `crates/orbivisor-api/src/tasks/move_cold.rs::START_WAIT` `crates/orbivisor-reconciler/src/worker.rs::write_power_off` | `crates/orbivisor-api/tests/gpu_moves.rs::a_cold_move_restarts_the_vm_on_the_target_or_back_on_its_node` | 시험 (실기 미확인) |
 | 끄는 동안 다시 켠 VM은 옮기지 않는다 | `crates/orbivisor-api/src/tasks/move_cold.rs::run` `crates/orbivisor-api/src/vms.rs::act_on_vm` | — | 코드 |
-| 이동 정책은 라이브로 옮길 수 없는 VM에만 쓴다 | `crates/orbivisor-api/src/scheduler.rs::cold_only` `crates/orbivisor-api/src/scheduler.rs::gpu_vm` `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/ha.rs::fail_back` | `crates/orbivisor-api/src/scheduler.rs::cold_only_names_gpu_and_confidential_vms` | 시험 |
-| 이동 정책은 VM, 클러스터 설정, `block` 차례로 정한다 | `crates/orbivisor-api/src/scheduler.rs::gpu_policy` `crates/orbivisor-api/src/scheduler.rs::cluster_gpu_policy` `crates/orbivisor-types/src/gpu/request.rs::GpuMovePolicy` | `crates/orbivisor-api/src/scheduler.rs::gpu_policy_prefers_the_vm_then_the_cluster_default` `crates/orbivisor-api/tests/gpu_moves.rs::a_drain_uses_the_cluster_gpu_policy_when_the_vm_has_none` | 시험 |
+| 이동 정책은 라이브로 옮길 수 없는 VM에만 쓴다 | `crates/orbivisor-api/src/scheduler.rs::cold_only` `crates/orbivisor-api/src/scheduler.rs::gpu_vm` `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/ha.rs::fail_back` | `crates/orbivisor-api/src/scheduler.rs::cold_only_names_gpu_and_confidential_vms` `crates/orbivisor-api/src/scheduler.rs::containers_are_moved_by_a_restart` | 시험 |
+| VM의 이동 정책이 없으면 대상 종류에 맞는 기본값을 쓴다 | `crates/orbivisor-api/src/scheduler.rs::gpu_policy` `crates/orbivisor-api/src/scheduler.rs::cluster_gpu_policy` `crates/orbivisor-types/src/gpu/request.rs::GpuMovePolicy` | `crates/orbivisor-api/src/scheduler.rs::gpu_policy_prefers_the_vm_then_the_cluster_default` `crates/orbivisor-api/tests/gpu_moves.rs::a_drain_uses_the_cluster_gpu_policy_when_the_vm_has_none` `crates/orbivisor-api/src/scheduler.rs::containers_are_moved_by_a_restart` | 시험 |
 | 클러스터 기본 정책은 관리자가 바꾸고 `block`은 저장하지 않는다 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-types/src/gpu/request.rs::GpuMovePolicy` | `crates/orbivisor-api/tests/gpu_moves.rs::a_drain_uses_the_cluster_gpu_policy_when_the_vm_has_none` | 시험 |
 | 클러스터 기본 정책은 모든 노드가 알 때만 쓴다 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/node.rs::GPU_DEFAULT_POLICY` | `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
 | CLI의 꺼서 옮기기는 `--cold`를 요구하고 끝까지 기다린다 | `crates/orbivisorctl/src/gpu.rs::vm_move` `crates/orbivisorctl/src/cli.rs::VmCmd` `crates/orbivisorctl/src/client.rs::MIGRATE_WAIT` | `crates/orbivisorctl/src/gpu.rs::vm_move_waits_for_the_task` | 시험 |
@@ -457,6 +467,7 @@ CLI `orbivisorctl gpu policy`는 값이 없으면 지금 설정(칸이 없으면
     관련 줄만 읽었고, 계획 149는 문서를 찾지 못해 `docs/guide/cluster.md`와 코드 주석·시험으로만 보았다).
 - **실기 확인**: `docs/guide/gpu.md`의 한계 절과 계획 94는 진짜 GPU로 시험하지 않았다고 밝힌다. 계획 94의 실험실 기록(2026-12-09, GPU 없는 두 노드)에도 꺼서
   옮기기를 돌린 줄은 없다. 시험의 대상 노드는 저장소에만 있는 가짜 reconciler다.
+  - 설계 175 §3과 176 §7에서 커널 공유 여부에 따른 이동 방식을 대조했다.
 - **문서와 코드의 차이**:
   - 설계 §9 — 클러스터 설정은 `SettingsSpec.gpu.move_policy`다 — 코드는 최상위 칸 `gpu_policy`다.
   - `docs/architecture.md`의 설계 차이 표(GPU 줄) — 이동 정책은 VM마다만 있고 없으면 `block`이다 — 코드에는 클러스터 기본 정책(설정 `gpu_policy`)이 있다.
@@ -496,6 +507,7 @@ CLI `orbivisorctl gpu policy`는 값이 없으면 지금 설정(칸이 없으면
   - VM 스펙의 `gpu_policy`를 받는 조건(기능 `gpu`를 모르는 노드가 있으면 409 `cluster_upgrading`) — `gpu-inventory`
   - GPU 풀 — `gpu-pools`, GPU 자리 셈과 GPU VM의 메모리 고정 — `vm-gpus`, 노드 그룹과 예약 — `node-groups`, 기밀 VM — `confidential-vm`, 선언형 `Settings`의 `gpu_policy` —
     `declarative-apply`
+  - 컨테이너 생성·격리 기준은 `containers`에 둔다.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음. 번호는 `openspec/README.md` 6절의 차이 대장):
   - 결함 의심: 되돌릴 때 대상에서 VM이 꺼졌는지 확인하지 않아 한 VM이 두 노드에서 함께 돌 수 있다. 지금 동작 — 5분을 넘기면 실행기는 대상에 끄기를 보내지도 기다리지도
     않고 `spec.node`와 `spec.power`를 한 번에 원래 노드·`running`으로 쓴다. 대상의 작업자는 자기 노드를 떠난 VM의 QEMU를 끄지 않고 경고만 남기며(리스가 끝난 HA VM만

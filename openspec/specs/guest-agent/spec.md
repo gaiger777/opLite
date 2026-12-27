@@ -1,6 +1,6 @@
 # guest-agent
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 59, 96 · 안내서 `docs/guide/vms.md#게스트-에이전트`
+> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 59, 96, 158, 160 · 안내서 `docs/guide/vms.md#게스트-에이전트`
 
 ## Purpose
 
@@ -461,7 +461,19 @@ HA 게스트 감시에 한 번이라도 답했으면 ACPI 대신 에이전트에
 
 - **GIVEN** `health.d`에 성공하는 스크립트 `db`와 종료 코드 2로 끝나는 `web`이 있다
 - **WHEN** `orbivisor-health`를 보낸다
-- **THEN** 이름 순으로 돌려 `db`는 `ok` 참, `web`은 거짓인 결과 목록을 답하고, 30초를 넘긴 스크립트도 `ok`가 거짓이다
+- **THEN** 이름 순으로 돌려 `db`는 `ok` 참, `web`은 거짓인 결과 목록을 답하고, 모든 스크립트가 하나의 기한을 공유한다
+
+#### Scenario: 앞 검사가 전체 기한을 다 씀
+
+- **GIVEN** 건강 검사 기한을 500ms로 두고 세 스크립트가 각각 5초를 기다린다
+- **WHEN** 앞 스크립트로 기한이 끝난다
+- **THEN** 뒤 스크립트는 실행하지 않고 `ok=false`, `timed_out=true`, 빈 출력을 돌려준다
+
+#### Scenario: 앱 감시의 호스트 호출
+
+- **WHEN** 노드가 `orbivisor-hello`에서 숫자 `health_secs`를 확인한다
+- **THEN** `orbivisor-health`를 최대 35초 기다리고 실패한 검사 이름만 전달한다. 검사 목록이 비면 결과를 모름으로 본다
+- **AND** 전체 시간 한도를 알리지 않는 옛 에이전트에는 건강 검사를 요청하지 않는다
 
 ### Requirement: Orbivisor 에이전트는 정책 파일이 막은 일을 하지 않는다
 
@@ -655,7 +667,7 @@ CLI `vm guest password`는 비밀번호를 터미널에서 두 번 묻거나 표
 | 에이전트로 끄지 못하면 곧바로 ACPI로 끈다 | `crates/orbivisor-driver/src/qemu.rs::agent_shutdown` | `crates/orbivisor-driver/src/qemu.rs::agent_stop_falls_back_to_acpi` | 시험 |
 | 에이전트와의 말은 VM마다 한 번에 하나다 | `crates/orbivisor-driver/src/qemu.rs::agent_lock` `crates/orbivisor-driver/src/qemu.rs::file_session` `crates/orbivisor-driver/src/qemu.rs::guest_ping` `crates/orbivisor-driver/src/qemu.rs::agent_shutdown` `crates/orbivisor-qemu/src/qga.rs::Session` | `crates/orbivisor-driver/src/qemu.rs::the_agent_lock_covers_only_the_freeze_window` `crates/orbivisor-qemu/src/qga.rs::a_hanging_agent_times_out_and_a_new_session_resyncs` | 시험 |
 | 얼린 채 남은 게스트는 다음에 물을 때 먼저 녹인다 | `crates/orbivisor-driver/src/qemu/agent.rs::thaw_left` `crates/orbivisor-driver/src/qemu/agent.rs::thaw_tries` `crates/orbivisor-driver/src/qemu/agent.rs::Freezer` | `crates/orbivisor-driver/src/qemu.rs::file_systems_left_frozen_are_thawed_by_the_next_poll` `crates/orbivisor-driver/src/qemu.rs::reattaching_thaws_file_systems_left_frozen` `crates/orbivisor-driver/src/qemu.rs::an_abandoned_freeze_keeps_the_agent_lock_until_thawed` | 시험 |
-| Orbivisor 에이전트는 qemu-ga 규약으로 답하고 포트를 스스로 다시 연다 | `crates/orbivisor-agent/src/main.rs::run` `crates/orbivisor-agent/src/main.rs::open_port` `crates/orbivisor-agent/src/proto.rs::LineReader` `crates/orbivisor-agent/src/agent.rs::FROZEN_ALLOWED` `crates/orbivisor-agent/src/agent.rs::health` | `crates/orbivisor-agent/tests/qga_compat.rs::guest_info_is_filled` `crates/orbivisor-agent/src/agent.rs::sync_ping_and_unknown_commands` `crates/orbivisor-agent/src/proto.rs::an_overlong_line_is_dropped_once_and_the_next_line_works` `crates/orbivisor-agent/src/agent.rs::a_frozen_agent_refuses_file_commands` `crates/orbivisor-agent/tests/qga_compat.rs::orbivisor_hello_metrics_and_health` | 시험 |
+| Orbivisor 에이전트는 qemu-ga 규약으로 답하고 포트를 스스로 다시 연다 | `crates/orbivisor-agent/src/main.rs::run` `crates/orbivisor-agent/src/main.rs::open_port` `crates/orbivisor-agent/src/proto.rs::LineReader` `crates/orbivisor-agent/src/agent.rs::FROZEN_ALLOWED` `crates/orbivisor-agent/src/agent.rs::health` `crates/orbivisor-qemu/src/qga.rs::health` `crates/orbivisor-driver/src/qemu.rs::guest_health` | `crates/orbivisor-agent/tests/qga_compat.rs::guest_info_is_filled` `crates/orbivisor-agent/src/agent.rs::sync_ping_and_unknown_commands` `crates/orbivisor-agent/src/proto.rs::an_overlong_line_is_dropped_once_and_the_next_line_works` `crates/orbivisor-agent/src/agent.rs::a_frozen_agent_refuses_file_commands` `crates/orbivisor-agent/tests/qga_compat.rs::orbivisor_hello_metrics_and_health` `crates/orbivisor-agent/src/agent.rs::health_checks_share_one_deadline` `crates/orbivisor-driver/src/qemu.rs::guest_health_names_only_the_failed_checks` | 시험 |
 | Orbivisor 에이전트는 정책 파일이 막은 일을 하지 않는다 | `crates/orbivisor-agent/src/policy.rs::denies` `crates/orbivisor-agent/src/policy.rs::allows_file` `crates/orbivisor-agent/src/policy.rs::ALWAYS_ALLOWED` `crates/orbivisor-agent/src/agent.rs::COMMANDS` `crates/orbivisor-agent/src/main.rs::run` | `crates/orbivisor-agent/tests/qga_compat.rs::the_host_client_sees_the_commands_and_the_policy` `crates/orbivisor-agent/tests/qga_compat.rs::exec_runs_allowed_programs_only` `crates/orbivisor-agent/tests/qga_compat.rs::file_restore_writes_inside_the_allowed_paths` `crates/orbivisor-agent/src/policy.rs::deny_and_path_prefixes` `crates/orbivisor-agent/src/policy.rs::the_default_policy_opens_only_what_file_restore_uses` `crates/orbivisor-agent/src/policy.rs::a_bad_policy_is_an_error_and_a_missing_one_is_the_default` `crates/orbivisor-agent/src/agent.rs::policy_denies_and_guest_info_says_so` | 시험 |
 | Orbivisor 에이전트는 얼리기 앞뒤에 훅을 돌린다 | `crates/orbivisor-agent/src/agent.rs::run_hooks` `crates/orbivisor-agent/src/agent.rs::freeze` `crates/orbivisor-agent/src/agent.rs::thaw` `crates/orbivisor-agent/src/exec.rs::scripts_in` | `crates/orbivisor-agent/src/agent.rs::hooks_run_around_a_freeze_and_a_failing_pre_freeze_hook_aborts_it` `crates/orbivisor-agent/src/agent.rs::a_hook_over_its_time_limit_fails` `crates/orbivisor-agent/src/agent.rs::windows_hooks_run_and_freeze_reports_that_it_cannot_hold_vss` `crates/orbivisor-agent/src/exec.rs::scripts_are_listed_in_order_and_run` | 시험 |
 | CLI는 게스트 정보를 줄과 표로 보인다 | `crates/orbivisorctl/src/firmware.rs::guest` `crates/orbivisorctl/src/firmware.rs::guest_state_line` `crates/orbivisorctl/src/firmware.rs::guest_lines` | `crates/orbivisorctl/src/firmware.rs::guest_info_is_shown_as_lines_and_tables` `crates/orbivisorctl/src/cli.rs::firmware_reset_and_guest_requests` | 시험 |
@@ -681,8 +693,7 @@ CLI `vm guest password`는 비밀번호를 터미널에서 두 번 묻거나 표
   - 같은 절(설계 §9도 같다) — 비밀번호 바꾸기 권한은 `Write` Vm — 코드는 `vm.config`다.
   - 설계 2026-12-10 §6 — Prometheus 이름 `orbivisor_vm_guest_mem_available_bytes`·`orbivisor_vm_guest_cpu_percent`와 파일 시스템 지표 — 코드의
     이름은 위 요구사항의 셋이고 파일 시스템 지표는 없다.
-  - 설계 2026-12-10 §5.3 — 훅 명령 `orbivisor-hooks`, 건강 검사를 HA 게스트 감시가 쓴다 — 호스트 쪽 코드에서 `orbivisor-hooks`나
-    `orbivisor-health`를 부르는 곳을 찾지 못했다. 훅은 얼리기 명령이 직접 돌린다.
+  - 설계 2026-12-10 §5.3 — 훅 명령 `orbivisor-hooks`, 건강 검사를 HA 게스트 감시가 쓴다 — 앱 감시에서 `orbivisor-health`를 호출한다. 훅은 얼리기 명령이 직접 돌린다.
   - `docs/guide/vms.md` 게스트 에이전트의 "넣지 않은 것" — VM 목록의 IP 열은 없다 — 웹 VM 목록에 IP 열과 OS 열이 있다.
   - 같은 절 — `guest-exec`도 `guest-file-*`도 넣지 않았다 — 그대로 부르는 API는 없지만 노드가 파일 되돌리기, NIC 주소 다시 올리기, GPU 지표에
     이 명령들을 쓴다. 같은 절의 NIC 문단도 `guest-exec`를 쓴다고 적는다.
@@ -695,6 +706,7 @@ CLI `vm guest password`는 비밀번호를 터미널에서 두 번 묻거나 표
   - `crates/orbivisor-types/src/guest.rs::GuestMetrics`의 주석 — 첫 표본에는 CPU 사용률이 없다 — 세 OS의 에이전트가 첫 표본에 0을 보내 정보와
     Prometheus에 0으로 나온다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 앱 감시의 호스트 호출에서 35초 제한은 코드에서 확인했다.
   - 게스트 정보 읽기: "끄는 중이거나 켜는 중인 VM", "없는 VM".
   - 게스트 에이전트를 켜고 끄기: 얼리기와 끄는 방법만 바꿀 때 보류가 없다는 것(시험은 200만 본다), "게스트 감시가 이미 채널을 달았다".
   - 노드는 도는 VM의 게스트 정보를 60초마다 모은다: "에이전트가 잠시 답하지 않는다", 60초라는 간격 자체.
@@ -755,4 +767,4 @@ CLI `vm guest password`는 비밀번호를 터미널에서 두 번 묻거나 표
   - 의문: 비밀번호 바꾸기와 에이전트 종료는 마지막에 고른 포트를 그대로 쓴다. Orbivisor 에이전트가 막 멈췄으면 다음 수집이 포트를 다시 고를 때까지
     비밀번호 바꾸기는 `qemu-ga`가 돌고 있어도 409다(종료는 ACPI로 넘어간다).
   - 의문: 새로 묻기는 명령마다 5초까지 기다려 가장 나쁠 때 25초 한도에 닿을 수 있다. 그때 다른 노드의 VM은 모아 둔 정보가 있어도 `unreachable`이다.
-  - 의문: 건강 검사 명령 `orbivisor-health`는 에이전트에 있고 시험도 있지만 호스트에서 부르는 곳을 찾지 못했다. 아직 쓰지 않는 것인지 확인하지 못했다.
+  - Q-296 해소. 앱 감시 모드가 `crates/orbivisor-qemu/src/qga.rs`에서 `orbivisor-health`를 호출한다.

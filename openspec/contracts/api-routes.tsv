@@ -57,8 +57,8 @@ api:GET /apply-sets	declarative	Root		system.read	200 4XX	yes	crates/orbivisor-a
 api:DELETE /apply-sets/{key}	declarative	Handler			204 4XX	yes	crates/orbivisor-api/src/declarative/mod.rs::delete_apply_set
 api:GET /apply-sets/{key}	declarative	Root		system.read	200 4XX	yes	crates/orbivisor-api/src/declarative/mod.rs::get_apply_set
 api:POST /apply-sets/{key}/adopt	declarative	Handler			200 4XX	yes	crates/orbivisor-api/src/drift.rs::adopt
-api:GET /audit	audit	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/audit.rs::list_audit
-api:GET /audit/verify	audit	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/audit.rs::verify_audit
+api:GET /audit	audit	Root		audit.read	200 4XX	yes	crates/orbivisor-api/src/audit.rs::list_audit
+api:GET /audit/verify	audit	Root		audit.read	200 4XX	yes	crates/orbivisor-api/src/audit.rs::verify_audit
 api:GET /auth/2fa	auth	Public			200 4XX	yes	crates/orbivisor-api/src/two_factor.rs::get_two_factor
 api:POST /auth/2fa/recovery	auth	Handler			200 4XX	yes	crates/orbivisor-api/src/two_factor.rs::regenerate_recovery
 api:DELETE /auth/2fa/totp	auth	Handler			204 4XX	yes	crates/orbivisor-api/src/two_factor.rs::disable_totp
@@ -74,6 +74,8 @@ api:POST /auth/logout	auth	Public			204 5XX	yes	crates/orbivisor-api/src/users.r
 api:GET /auth/oidc/callback	auth	Public			302	yes	crates/orbivisor-api/src/oidc_login.rs::oidc_callback
 api:GET /auth/oidc/{realm}/start	auth	Public			302 400	yes	crates/orbivisor-api/src/oidc_login.rs::oidc_start
 api:GET /auth/password-policy	auth	Handler			200 4XX	yes	crates/orbivisor-api/src/login_policy.rs::password_policy
+api:GET /auth/preferences	auth	Handler			200 4XX	yes	crates/orbivisor-api/src/user_prefs.rs::get_preferences
+api:PATCH /auth/preferences	auth	Handler			200 4XX	yes	crates/orbivisor-api/src/user_prefs.rs::update_preferences
 api:GET /auth/realms	auth	Public			200 4XX	yes	crates/orbivisor-api/src/realms.rs::list_login_realms
 api:POST /auth/tokens/self/rotate	auth	Handler			201 4XX	yes	crates/orbivisor-api/src/token_rotation.rs::rotate_token
 api:GET /auth/whoami	auth	Handler			200 4XX	yes	crates/orbivisor-api/src/users.rs::whoami
@@ -164,18 +166,35 @@ api:POST /cluster-upgrades/{key}/actions/retry	cluster	Root		cluster.admin	200 4
 api:POST /cluster-upgrades/{key}/actions/skip	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/cluster_upgrades/mod.rs::skip_upgrade_node
 api:GET /cluster/api-endpoints	cluster	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/cluster.rs::list_api_endpoints
 api:GET /cluster/ca	cluster	Public			200 5XX	yes	crates/orbivisor-api/src/cluster.rs::get_ca
+api:GET /cluster/ca/lock	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/cluster.rs::get_ca_lock
+api:GET /cluster/ca/next	cluster	Public			200 4XX	yes	crates/orbivisor-api/src/ca_rotation.rs::get_next_ca
+api:GET /cluster/ca/requests	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/ca_requests.rs::list_requests
+api:POST /cluster/ca/requests/{id}/certificate	cluster	Root		cluster.admin	204 4XX	yes	crates/orbivisor-api/src/ca_requests.rs::answer_request
+api:GET /cluster/ca/rotation	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/ca_rotation.rs::get_rotation
+api:POST /cluster/ca/rotation	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/ca_rotation.rs::start_rotation
+api:POST /cluster/ca/rotation/abort	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/ca_rotation.rs::abort_rotation
+api:POST /cluster/ca/rotation/advance	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/ca_rotation.rs::advance_rotation
+api:GET /cluster/ca/trust	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/ca_rotation.rs::get_ca_trust
 api:GET /cluster/failover	cluster	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/failover.rs::get_failover
 api:GET /cluster/features	cluster	Handler			200 4XX	yes	crates/orbivisor-api/src/cluster.rs::get_cluster_features
 api:POST /cluster/join	cluster	Public			200 4XX	yes	crates/orbivisor-api/src/cluster.rs::join
 api:POST /cluster/join-tokens	cluster	Root		cluster.admin	201 4XX	yes	crates/orbivisor-api/src/cluster.rs::create_join_token
+api:GET /cluster/join-tokens/node-id	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/cluster.rs::join_node_id
+api:POST /cluster/join-tokens/signed	cluster	Root		cluster.admin	201 4XX	yes	crates/orbivisor-api/src/cluster.rs::create_signed_token
+api:PUT /cluster/name	cluster	Root		cluster.admin	204 4XX	yes	crates/orbivisor-api/src/cluster.rs::rename_cluster
 api:POST /cluster/promote	cluster	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/failover.rs::promote
 api:POST /cluster/restore-confirm	cluster	Root		cluster.admin	204 4XX	yes	crates/orbivisor-api/src/restore_hold.rs::confirm_restore
+api:GET /cluster/secrets	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/stored_secrets.rs::get_secrets
+api:GET /cluster/secrets/exposure	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/stored_secrets.rs::list_stored_secrets
+api:POST /cluster/secrets/rotate	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/stored_secrets.rs::rotate_secrets
+api:POST /cluster/secrets/seal	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/stored_secrets.rs::seal_secrets
 api:GET /cluster/state-backup	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/state_backup.rs::get_state_backup
 api:PUT /cluster/state-backup	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/state_backup.rs::put_state_backup
 api:GET /cluster/state-backup/files	cluster	Root		cluster.admin	200 4XX 5XX	yes	crates/orbivisor-api/src/state_backup.rs::list_state_backup_files
 api:GET /cluster/state-backup/files/{name}	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/state_backup.rs::download_state_backup_file
 api:POST /cluster/state-backup/key	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/state_backup.rs::create_state_backup_key
 api:POST /cluster/state-backup/run	cluster	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/state_backup.rs::run_state_backup
+api:POST /containers	vms	Handler			202 4XX	yes	crates/orbivisor-api/src/containers.rs::create_container
 api:GET /cpu/baseline	cpu	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/cpu.rs::get_cpu_baseline
 api:GET /cpu/flags	cpu	Handler			200 4XX	yes	crates/orbivisor-api/src/cpu.rs::list_cpu_flags
 api:GET /cpu/models	cpu	Handler			200 4XX	yes	crates/orbivisor-api/src/cpu.rs::list_cpu_models
@@ -386,6 +405,8 @@ api:GET /nodes/{key}/topology	nodes	Root		cluster.read	200 4XX	yes	crates/orbivi
 api:GET /nodes/{key}/trust	nodes	Read	Node		200 4XX	yes	crates/orbivisor-api/src/host_trust.rs::get_node_trust
 api:DELETE /nodes/{key}/trust/approve	nodes	Root		cluster.admin	204 4XX	yes	crates/orbivisor-api/src/host_trust.rs::revoke_node_trust
 api:POST /nodes/{key}/trust/approve	nodes	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/host_trust.rs::approve_node_trust
+api:POST /nodes/{key}/trust/files	nodes	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/host_trust.rs::approve_node_files
+api:DELETE /nodes/{key}/trust/files/{sha256}	nodes	Root		cluster.admin	204 4XX	yes	crates/orbivisor-api/src/host_trust.rs::revoke_node_file
 api:POST /nodes/{key}/unfreeze	nodes	Object	Node	node.maintain	200 4XX	yes	crates/orbivisor-api/src/drain.rs::unfreeze_node
 api:POST /nodes/{key}/updates/refresh	nodes	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/updates.rs::refresh_updates
 api:POST /nodes/{key}/upgrade	nodes	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/updates.rs::upgrade_node
@@ -486,6 +507,10 @@ api:POST /tokens	auth	Handler			201 4XX	yes	crates/orbivisor-api/src/users.rs::c
 api:DELETE /tokens/{key}	auth	Handler			204 4XX	yes	crates/orbivisor-api/src/users.rs::delete_token
 api:GET /topology/physical	nodes	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/dashboard.rs::physical_topology
 api:GET /topology/usage	nodes	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/numa.rs::topology_usage
+api:GET /update-bundles	cluster	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/update_bundles.rs::list_bundles
+api:POST /update-bundles	cluster	Root		cluster.admin	201 4XX	yes	crates/orbivisor-api/src/update_bundles.rs::upload_bundle
+api:DELETE /update-bundles/{key}	cluster	Root		cluster.admin	204 4XX	yes	crates/orbivisor-api/src/update_bundles.rs::delete_bundle
+api:POST /update-bundles/{key}/actions/prepare	cluster	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/update_bundles.rs::prepare_bundle
 api:GET /uploads	storage	List			200 4XX	yes	crates/orbivisor-api/src/uploads.rs::list_uploads
 api:POST /uploads	storage	Handler			201 4XX	yes	crates/orbivisor-api/src/uploads.rs::create_upload
 api:DELETE /uploads/{id}	storage	Handler			204 4XX	yes	crates/orbivisor-api/src/uploads.rs::delete_upload
@@ -563,7 +588,7 @@ api:DELETE /vms/{key}/snapshots/{name}	snapshots	Object	Vm	vm.snapshot	202 4XX	y
 api:GET /vms/{key}/snapshots/{name}	snapshots	Read	Vm		200 4XX	yes	crates/orbivisor-api/src/snapshots.rs::get_snapshot
 api:POST /vms/{key}/snapshots/{name}/revert	snapshots	Object	Vm	vm.snapshot	202 4XX	yes	crates/orbivisor-api/src/snapshots.rs::revert_snapshot
 api:DELETE /vms/{key}/template	vms	Object	Vm	vm.config	202 4XX	yes	crates/orbivisor-api/src/vms.rs::untemplate_vm
-api:POST /vms/{key}/template	vms	Object	Vm	vm.config	200 4XX	yes	crates/orbivisor-api/src/vms.rs::convert_template
+api:POST /vms/{key}/template	vms	Object	Vm	vm.config	200 202 4XX	yes	crates/orbivisor-api/src/vms.rs::convert_template
 api:GET /vmware-migrations	vmware	Root		system.read	200 4XX	yes	crates/orbivisor-api/src/resources.rs::list_vmware_migrations
 api:POST /vmware-migrations	vmware	Root		vm.create	201 4XX 502	yes	crates/orbivisor-api/src/vmware_migrations.rs::create_migration
 api:DELETE /vmware-migrations/{key}	vmware	Root		vm.create	204 4XX	yes	crates/orbivisor-api/src/vmware_migrations.rs::delete_migration

@@ -1,6 +1,6 @@
 # permissions
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 62, 83, 101, 102 · 안내서 `docs/guide/folders.md#권한`
+> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 175 · 안내서 `docs/guide/folders.md#권한`
 
 ## Purpose
 
@@ -10,9 +10,9 @@
 
 ## Requirements
 
-### Requirement: 내장 역할은 admin·operator·viewer 셋이다
+### Requirement: 내장 역할은 admin·operator·viewer·auditor 네 종류다
 
-API는 저장하지 않은 내장 역할 `admin`(권한 37개 전부), `operator`(22개), `viewer`(`system.read`·`alert.read`·`cluster.read`)를 늘 내야 한다(SHALL).
+API는 저장하지 않은 내장 역할 `admin`(권한 39개 전부), `operator`(22개), `viewer`(`system.read`·`alert.read`·`cluster.read`)와 조회 권한에 `audit.read`를 더한 `auditor`를 지원해야 한다(SHALL).
 
 #### Scenario: 조회자 역할을 본다
 
@@ -25,7 +25,13 @@ API는 저장하지 않은 내장 역할 `admin`(권한 37개 전부), `operator
 - **THEN** `viewer`의 권한에 `vm.create`·`vm.delete`·`vm.config`·`vm.power`·`vm.console`·`vm.snapshot`·`vm.migrate`·`vm.clone`·`vm.disk`, `backup.create`·`backup.restore`·`backup.delete`·`backup.job`,
   `storage.allocate`, `network.assign`, `network.flows`, `assistant.use`, `gpu.use`, `node_group.assign`이 더 있다
 - **AND** `permission.modify`, `inventory.*`, `storage.config`, `network.config`, `alert.manage`, `vm.dedicated`, `vm.export`, `vm.fleet_move`, `backup.file_restore`, `backup.lock`, `node.maintain`, `node.power`,
-  `cluster.admin`은 없다
+  `cluster.admin`, `audit.read`, `vm.container`는 없다
+
+#### Scenario: 감사자에게 더해지는 권한
+
+- **WHEN** 내장 `auditor`와 `viewer`의 권한을 비교한다
+- **THEN** `auditor`에는 `viewer`의 세 권한과 `audit.read`만 있다
+- **AND** `vm.container`는 내장 역할 가운데 `admin`만 가진다
 
 ### Requirement: 역할은 로그인한 누구나 본다
 
@@ -35,7 +41,7 @@ API는 권한이 하나도 없는 사용자에게도 `GET /access-roles`와 `GET
 
 - **GIVEN** 사용자 정의 역할 `lead`가 있고 alice의 전역 역할은 `none`이다
 - **WHEN** alice가 `GET /access-roles`를 부른다
-- **THEN** 200이고 `admin`, `operator`, `viewer`, `lead`가 있다
+- **THEN** 200이고 `admin`, `operator`, `viewer`, `auditor`, `lead`가 있다
 
 #### Scenario: 없는 역할
 
@@ -82,11 +88,17 @@ API는 역할의 권한 목록에 기능이 딸린 권한이 있고 그 기능�
 
 - **WHEN** 역할에 아래 권한을 넣는다
 - **THEN** `backup.file_restore`는 `file-restore`, `vm.export`는 `vm-export`, `backup.lock`은 `backup-locks`, `assistant.use`는 `ai-assistant`, `vm.disk`는 `disk-attach`, `network.flows`는 `flow-observe`,
-  `vm.fleet_move`는 `fleet-migrate`, `gpu.use`는 `gpu`를 모든 노드가 알려야 한다
+  `vm.fleet_move`는 `fleet-migrate`, `gpu.use`는 `gpu`, `audit.read`는 `audit-hardening`, `vm.container`는 `containers`를 모든 노드가 알려야 한다
+
+#### Scenario: 감사 또는 컨테이너 권한을 모르는 노드
+
+- **WHEN** 지원하지 않는 노드가 있는데 새 역할에 `audit.read` 또는 `vm.container`를 넣는다
+- **THEN** 409 `cluster_upgrading`이다
+- **AND** `audit.read`는 기존 역할을 바꾸거나 토큰의 권한 범위에 넣을 때도 같은 기능을 확인한다
 
 ### Requirement: 역할 이름은 리소스 이름 꼴이고 내장 역할의 이름이 아니다
 
-API는 새 역할의 이름이 1~63자의 영문 소문자·숫자·`-`(처음과 끝은 `-`가 아님)가 아니거나, UUID 모양이거나, `admin`·`operator`·`viewer`·`none` 가운데 하나이면 400 `invalid_request`로
+API는 새 역할의 이름이 1~63자의 영문 소문자·숫자·`-`(처음과 끝은 `-`가 아님)가 아니거나, UUID 모양이거나, `admin`·`operator`·`viewer`·`auditor`·`none` 가운데 하나이면 400 `invalid_request`로
 거절해야 한다(SHALL).
 
 #### Scenario: 내장 역할의 이름
@@ -118,7 +130,7 @@ API는 권한 목록이 비었거나 모르는 권한 이름이 있거나 설명
 
 ### Requirement: 내장 역할은 바꾸거나 지울 수 없다
 
-API는 `{key}`가 `admin`·`operator`·`viewer`인 `PUT /access-roles/{key}`와 `DELETE /access-roles/{key}`를 400으로 거절해야 한다(SHALL).
+API는 `{key}`가 실제로 내장 역할 `admin`·`operator`·`viewer`·`auditor`를 가리키는 `PUT /access-roles/{key}`와 `DELETE /access-roles/{key}`를 400으로 거절해야 한다(SHALL).
 
 #### Scenario: 관리자 역할을 지우려 한다
 
@@ -536,15 +548,46 @@ API는 이미 있는 사용자 정의 역할의 `AccessRole` 문서가 바뀌면
 - **WHEN** `orbivisor_access_role`의 `privileges`를 바꾼다
 - **THEN** 자원을 새로 만들지 않고 제자리에서 고친다
 
+### Requirement: 내장 감사자 부여에는 기능과 역할 이름을 확인한다
+
+API는 내장 `auditor`를 지정하는 요청에서 모든 노드의 `audit-hardening` 지원을 확인한 뒤 같은 이름의 사용자 정의 역할이 있으면 부여를 거절해야 한다(SHALL).
+
+#### Scenario: 판이 섞인 클러스터
+
+- **WHEN** 관리자가 사용자 생성·수정, 영역의 기본 역할이나 그룹 매핑, 2단계 정책, grant 또는 그 미리 보기에 `auditor`를 지정한다
+- **THEN** 한 노드라도 기능을 알리지 않으면 409 `cluster_upgrading`이다
+- **AND** 기존 `viewer`를 `operator`로 변경하면 200이다
+
+#### Scenario: 이미 쓰는 이름
+
+- **WHEN** 기능을 모두 지원하지만 사용자 정의 `auditor`가 있는데 내장 역할을 부여한다
+- **THEN** 409 `role_name_taken`이다
+
+### Requirement: 기존 사용자 정의 auditor는 지울 때까지 이름을 유지한다
+
+API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에서 내장 역할을 가리고 기존 권한과 grant를 유지해야 한다(SHALL).
+
+#### Scenario: 이전 사용자 정의 역할이 있는 동안
+
+- **WHEN** `vm.power`만 있는 사용자 정의 `auditor`를 `GET /access-roles/auditor`로 읽는다
+- **THEN** 200이고 `builtin=false`이며 목록에는 `auditor`가 하나뿐이다
+- **AND** 기존 역할의 id로 grant를 받아도 `GET /audit`은 403이다. `PUT`과 선언형 문서로 해당 역할을 수정할 수 있다
+
+#### Scenario: 기존 grant를 빼고 사용자 정의 역할 삭제
+
+- **WHEN** `DELETE /access-roles/auditor`가 204로 끝난 뒤 같은 이름을 조회한다
+- **THEN** `builtin=true`인 내장 역할이 보이며 루트에 부여하면 감사 조회가 200이다
+- **AND** 그 이름으로 사용자 정의 역할을 다시 만들면 400이다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 내장 역할은 admin·operator·viewer 셋이다 | `crates/orbivisor-types/src/authz.rs::builtin_privileges` `crates/orbivisor-api/src/permissions.rs::builtin_view` | `crates/orbivisor-types/src/authz.rs::builtin_roles_nest` | 시험 |
+| 내장 역할은 admin·operator·viewer·auditor 네 종류다 | `crates/orbivisor-types/src/authz.rs::builtin_privileges` `crates/orbivisor-api/src/permissions.rs::builtin_view` `crates/orbivisor-types/src/auth.rs::Role::BUILTIN` | `crates/orbivisor-types/src/authz.rs::builtin_roles_nest` `crates/orbivisor-types/src/authz.rs::privilege_names_round_trip` `crates/orbivisor-types/src/authz.rs::auditor_is_viewer_plus_audit_read` `crates/orbivisor-types/src/authz.rs::operator_and_viewer_do_not_have_audit_read` | 시험 |
 | 역할은 로그인한 누구나 본다 | `crates/orbivisor-api/src/permissions.rs::list_access_roles` `crates/orbivisor-api/src/permissions.rs::get_access_role` | `crates/orbivisor-api/tests/permissions.rs::delegation_cannot_escalate` | 시험 |
 | 역할은 클러스터 관리자만 쓴다 | `crates/orbivisor-api/src/permissions.rs::create_access_role` `crates/orbivisor-api/src/permissions.rs::update_access_role` `crates/orbivisor-api/src/permissions.rs::delete_access_role` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/permissions.rs::delegation_cannot_escalate` | 시험 |
 | 모든 노드가 `folders`를 알려야 역할을 쓰고 grant를 준다 | `crates/orbivisor-api/src/permissions.rs::create_access_role` `crates/orbivisor-api/src/permissions.rs::update_access_role` `crates/orbivisor-api/src/permissions.rs::create_grant` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/permissions.rs::folder_writes_wait_for_every_node` | 시험 |
-| 기능이 딸린 권한은 모든 노드가 그 기능을 알릴 때만 역할에 넣는다 | `crates/orbivisor-api/src/permissions.rs::check_privilege_features` | `crates/orbivisor-api/tests/file_restore_types.rs::file_restore_privilege_needs_every_node` `crates/orbivisor-api/tests/vm_disks.rs::attach_conflicts` | 시험 |
+| 기능이 딸린 권한은 모든 노드가 그 기능을 알릴 때만 역할에 넣는다 | `crates/orbivisor-api/src/permissions.rs::check_privilege_features` | `crates/orbivisor-api/tests/file_restore_types.rs::file_restore_privilege_needs_every_node` `crates/orbivisor-api/tests/vm_disks.rs::attach_conflicts` `crates/orbivisor-api/tests/permissions.rs::auditor_needs_every_node_to_know_the_feature` `crates/orbivisor-api/tests/containers.rs::containers_wait_for_every_node` | 시험 |
 | 역할 이름은 리소스 이름 꼴이고 내장 역할의 이름이 아니다 | `crates/orbivisor-types/src/authz.rs::validate_role_name` `crates/orbivisor-api/src/resources.rs::check_name` | `crates/orbivisor-types/src/authz.rs::role_names_are_reserved` | 시험 |
 | 역할은 아는 권한을 하나 이상 가진다 | `crates/orbivisor-types/src/authz.rs::AccessRoleSpec` `crates/orbivisor-types/src/authz.rs::check_known` `crates/orbivisor-types/src/authz.rs::from_names` | `crates/orbivisor-types/src/authz.rs::access_role_storage_and_validation` | 시험 |
 | 내장 역할은 바꾸거나 지울 수 없다 | `crates/orbivisor-api/src/permissions.rs::builtin_fixed` `crates/orbivisor-api/src/permissions.rs::builtin_named` | `crates/orbivisor-api/tests/permissions.rs::delegation_cannot_escalate` | 시험 |
@@ -568,10 +611,13 @@ API는 이미 있는 사용자 정의 역할의 `AccessRole` 문서가 바뀌면
 | 선언형 문서와 Terraform의 grant는 내용 전체가 열쇠다 | `crates/orbivisor-api/src/declarative/kinds/grant.rs::key` `crates/orbivisor-api/src/declarative/kinds/grant.rs::export_name` `crates/orbivisor-api/src/declarative/kinds/grant.rs::store` `terraform/internal/resources/kinds.go::grantKey` | `crates/orbivisor-api/src/declarative/kinds/grant.rs::grant_documents_key_on_their_whole_content` `crates/orbivisor-api/tests/declarative_kinds_b.rs::ha_and_access_kinds_apply_in_order_and_round_trip` `terraform/internal/resources/convert_test.go::TestKeys` | 시험 |
 | 선언형 계획은 줄 수 없는 grant를 막는다 | `crates/orbivisor-api/src/declarative/kinds/grant.rs::delegation` `crates/orbivisor-api/src/declarative/kinds/grant.rs::may_create` `crates/orbivisor-api/src/declarative/kinds/grant.rs::may_update_extra` `crates/orbivisor-api/src/declarative/plan.rs::forbidden` | — | 코드 |
 | 선언형 문서와 Terraform의 역할은 제자리에서 고친다 | `crates/orbivisor-api/src/declarative/kinds/access_role.rs::RoleAdapter` `crates/orbivisor-api/src/declarative/kinds/access_role.rs::precheck` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::ha_and_access_kinds_apply_in_order_and_round_trip` | 시험 |
+| 내장 감사자 부여에는 기능과 역할 이름을 확인한다 | `crates/orbivisor-api/src/permissions.rs::check_auditor` `crates/orbivisor-api/src/permissions.rs::create_grant` `crates/orbivisor-api/src/realms.rs::require_role_features` `crates/orbivisor-api/src/two_factor.rs::check_policy` | `crates/orbivisor-api/tests/permissions.rs::auditor_needs_every_node_to_know_the_feature` `crates/orbivisor-api/tests/permissions.rs::a_custom_role_named_auditor_blocks_the_builtin` | 시험 |
+| 기존 사용자 정의 auditor는 지울 때까지 이름을 유지한다 | `crates/orbivisor-api/src/permissions.rs::list_access_roles` `crates/orbivisor-api/src/permissions.rs::builtin_named` `crates/orbivisor-api/src/declarative/kinds/access_role.rs::precheck` | `crates/orbivisor-api/tests/permissions.rs::a_custom_role_named_auditor_blocks_the_builtin` | 시험 |
 
 ## 확인 메모
 
 - **계보**:
+  - 계획 151이 내장 감사자와 `audit.read`, 이전 사용자 정의 역할과의 이름 충돌 처리를 더했다. 계획 175는 `vm.container`를 더했다.
   - 설계 `docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md`와 계획 62가 역할·grant·위임을 만들었다. 닿는 모든 곳의 확인(`everywhere inside`)은 계획 62의 첫 보안 검토, 고아
     grant 정리와 10,000개 상한은 둘째 검토에서 더해졌다.
   - 설계 `docs/superpowers/specs/2026-12-01-folder-workspace-design.md`와 계획 83이 `GET /principals`와 `POST /grants?dry_run=true`, 감사의 폴더 id를 더했다.
@@ -579,7 +625,7 @@ API는 이미 있는 사용자 정의 역할의 `AccessRole` 문서가 바뀌면
     계획 101은 설계 `docs/superpowers/specs/2026-12-12-node-folders-design.md`로 잡았고 계획 문서는 찾지 못했다.
   - 기능이 딸린 권한은 계획 69·72·78·84·88·89·90·94가 하나씩 더했고, 선언형 문서는 계획 73이다.
 - **문서와 코드의 차이**:
-  - `docs/guide/folders.md#권한-목록` — 권한 표에 `backup.lock`·`network.flows`·`vm.fleet_move`·`gpu.use`가 없다 — 코드의 권한은 37개이고 넷도 역할에 넣을 수 있다. 앵커 —
+  - `docs/guide/folders.md#권한-목록` — 권한 표에 `backup.lock`·`network.flows`·`vm.fleet_move`·`gpu.use`가 없다 — 코드의 권한은 39개이고 넷도 역할에 넣을 수 있다. 앵커 —
     `crates/orbivisor-types/src/authz.rs::Privilege`.
   - `docs/guide/folders.md#내장-역할과-전역-역할` — `operator` 줄에 `vm.disk`·`network.flows`·`gpu.use`·`node_group.assign`이 없다 — 코드의 `operator`에는 있다. 앵커 —
     `crates/orbivisor-types/src/authz.rs::builtin_privileges`.
@@ -594,7 +640,7 @@ API는 이미 있는 사용자 정의 역할의 `AccessRole` 문서가 바뀌면
   - `docs/guide/folders.md#위임과-상승-막기` — 지우면 grant를 함께 지우는 대상은 폴더·VM·네트워크·풀이고 지운 뒤 곧바로다 — 라우터·유동 IP·부하 분산기·네트워크 옮기기도 곧바로 지우고, 다른 클러스터로 옮긴 VM처럼
     지우기 요청을 거치지 않은 것은 다음 정리 때 지운다. 앵커 — `crates/orbivisor-api/src/permissions.rs::drop_orphans`.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - 내장 역할은 admin·operator·viewer 셋이다: API 답의 `revision`과 `id`, `operator`의 전체 목록(시험은 있어야 할 것과 없어야 할 것의 일부만 본다. `node_group.assign`·`node.maintain`·`node.power`는 보지 않는다).
+  - 내장 역할은 admin·operator·viewer·auditor 네 종류다: API 답의 `revision`과 `id`, `operator`의 전체 목록(시험은 있어야 할 것과 없어야 할 것의 일부만 본다. `node_group.assign`·`node.maintain`·`node.power`는 보지 않는다).
   - 역할은 로그인한 누구나 본다: "없는 역할". 역할은 클러스터 관리자만 쓴다: 바꾸기와 지우기의 403.
   - 모든 노드가 `folders`를 알려야 역할을 쓰고 grant를 준다: 역할 바꾸기, "줄이는 쪽은 막지 않는다".
   - 기능이 딸린 권한은 모든 노드가 그 기능을 알릴 때만 역할에 넣는다: 시험이 있는 짝은 `file-restore`·`vm-export`(`crates/orbivisor-api/tests/vmware_types.rs::vm_export_privilege_needs_every_node`)·`disk-attach`이고,
@@ -614,6 +660,7 @@ API는 이미 있는 사용자 정의 역할의 `AccessRole` 문서가 바뀌면
   - 선언형 문서와 Terraform의 grant는 내용 전체가 열쇠다: `prune`을 켜지 않은 적용, "없는 사용자", Terraform에서 grant의 칸을 바꾸면 새로 만드는 것.
   - 선언형 문서와 Terraform의 역할은 제자리에서 고친다: "내장 역할". "Terraform"은 실제 서버가 드는 시험 `terraform/internal/provider/acc_test.go::TestAccAccess`가 본다.
 - **다루지 않는 것**:
+  - 감사 조회의 루트 검사와 기존 역할 호환은 `effective-permissions`, 영역 매핑은 `auth-realms`, 2단계 정책은 `two-factor`, 컨테이너별 권한은 `containers`가 다룬다.
   - 유효 권한의 셈(전역 역할, 폴더로 내려가기, `propagate`의 뜻, 그룹으로 닿기, 공용 자원), 404와 403을 가르는 공통 규칙, `cluster.admin`의 뜻, `GET /permissions/*`와 `perm` 명령 — `effective-permissions`
   - 웹의 권한·역할 화면(`/settings/permissions`·`/settings/roles`), 자원·폴더의 권한 판, 권한 주기 대화상자, 공간의 구성원 탭, 역할 작성기 — `permission-screens`
   - 권한 판과 구성원 탭에서 여는 "사용자로 확인" 대화상자 — `permission-screens`

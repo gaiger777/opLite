@@ -1,6 +1,6 @@
 # guest-tools
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 96, 129, 140, 141 · 안내서 `docs/guide/guest-tools.md#자동-설치-켜기`
+> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 96, 129, 140, 141, 96-8, 175 · 안내서 `docs/guide/guest-tools.md#자동-설치-켜기`
 
 ## Purpose
 
@@ -63,14 +63,14 @@ API는 `guest_agent.install`의 기본값을 거짓, `guest_agent.kind`의 기�
 
 ### Requirement: 노드는 자기 판과 같은 도구 ISO를 먼저 고른다
 
-노드는 도구 디렉터리의 `orbivisor-guest-tools-<판>.iso` 가운데 자기 빌드와 판이 같은 것을, 없으면 이름순으로 마지막 것을 골라 판과 SHA-256을
+노드는 도구 디렉터리의 `orbivisor-guest-tools-<판>.iso` 가운데 자기 빌드와 판이 같은 것을, 없으면 판 번호가 가장 높은 것을 골라 판과 SHA-256을
 노드 상태 `guest_tools`로 알려야 한다(SHALL).
 
 #### Scenario: 같은 판이 없다
 
-- **GIVEN** 디렉터리에 `orbivisor-guest-tools-0.0.1.iso`, `orbivisor-guest-tools-0.0.2.iso`, `other.iso`가 있다
+- **GIVEN** 디렉터리에 `orbivisor-guest-tools-0.0.9.iso`, `orbivisor-guest-tools-0.0.10.iso`, `other.iso`가 있다
 - **WHEN** 노드가 ISO를 찾는다
-- **THEN** 판 `0.0.2`를 고르고, 자기 빌드와 같은 판의 파일이 생기면 그것을 고른다
+- **THEN** 판 `0.0.10`를 고르고, 자기 빌드와 같은 판의 파일이 생기면 그것을 고른다
 
 #### Scenario: ISO가 없다
 
@@ -569,6 +569,26 @@ CLI는 `vm get`에 설치 상태를 종류·판이나 실패 까닭과 함께 �
 - **WHEN** 게스트 탭을 연다
 - **THEN** 게스트 안에 에이전트를 깔라는 말 대신 자동으로 까는 중이라는 문구를 한 번 보인다
 
+### Requirement: 꺼진 Linux 디스크에 에이전트를 설치한 뒤에만 템플릿으로 바꾼다
+
+노드는 `guest_tools=true`로 템플릿을 만들 때 게스트 도구 ISO의 Linux 파일을 각각 검증한 뒤 쓰기 도우미 VM으로 설치하고 성공해야만 `guest_agent.kind`를 `orbivisor`로 기록해야 한다(SHALL).
+
+#### Scenario: 도구 ISO와 쓰기 도우미를 쓸 수 있다
+
+- **WHEN** 꺼진 Linux VM의 `vm-template-tools` 작업이 성공한다
+- **THEN** 게스트에 에이전트 파일과 서비스 시작 링크가 생기고 `spec.template=true`, `guest_agent.kind=orbivisor`가 된다
+- **AND** 쓰기 대상으로 연 디스크가 1개인 이 시험에서 끝난 뒤 남은 세션 디렉터리는 0개다
+
+#### Scenario: 파일의 체크섬이 다르거나 설치 대상이 맞지 않는다
+
+- **WHEN** 도구 ISO의 파일이 `SHA256SUMS`와 다르거나 도우미가 게스트의 초기화 체계를 인식할 수 없다
+- **THEN** 해당 설치가 실패하고 원래 VM은 템플릿이 되지 않는다
+
+#### Scenario: 도우미 세션이 모두 사용 중이다
+
+- **WHEN** 설치 시점에 파일 복원과 공유하는 도우미 세션 자리가 없다
+- **THEN** 작업은 `this node already runs its maximum number of file restore helpers`로 실패한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -576,7 +596,7 @@ CLI는 `vm get`에 설치 상태를 종류·판이나 실패 까닭과 함께 �
 | 자동 설치와 다시 깔기는 모든 노드가 기능을 알릴 때만 받는다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/guest.rs::reinstall_guest_tools` | `crates/orbivisor-api/tests/vtpm_api.rs::old_nodes_refuse_guest_tools_fields` | 시험 |
 | 기본값인 자동 설치와 종류는 스펙에 남기지 않는다 | `crates/orbivisor-types/src/vm.rs::GuestAgentSpec` `crates/orbivisor-types/src/vm.rs::AgentKind` | `crates/orbivisor-types/src/vm.rs::firmware_and_guest_agent_fields_are_written_only_when_set` | 시험 |
 | 자동 설치나 orbivisor 종류는 둘째 에이전트 포트를 단다 | `crates/orbivisor-types/src/vm.rs::orbivisor_port` `crates/orbivisor-qemu/src/cmdline.rs::build_cmdline` `crates/orbivisor-types/src/guest_tools.rs::AGENT_PORT` | `crates/orbivisor-qemu/src/cmdline.rs::agent_port_adds_a_second_serial_port` `crates/orbivisor-types/src/hotplug.rs::records_and_compares_tpm_secure_boot_and_agent_channel` | 시험 |
-| 노드는 자기 판과 같은 도구 ISO를 먼저 고른다 | `crates/orbivisord/src/guest_tools.rs::find` `crates/orbivisord/src/config.rs::guest_tools_dir` `crates/orbivisord/src/bootstrap.rs` | `crates/orbivisord/src/guest_tools.rs::prefers_this_builds_version_then_the_last_name` | 시험 |
+| 노드는 자기 판과 같은 도구 ISO를 먼저 고른다 | `crates/orbivisord/src/guest_tools.rs::find` `crates/orbivisord/src/config.rs::guest_tools_dir` `crates/orbivisord/src/bootstrap.rs::record_node` | `crates/orbivisord/src/guest_tools.rs::prefers_this_builds_version_then_the_highest` | 시험 |
 | 노드마다 가진 도구 ISO를 보인다 | `crates/orbivisor-api/src/guest.rs::list_guest_tools` | `crates/orbivisor-api/tests/guest_tools_api.rs::guest_tools_are_listed_per_node` | 시험 |
 | 설치가 끝나지 않은 VM은 켤 때마다 도구 CD를 단다 | `crates/orbivisor-reconciler/src/worker.rs::guest_tools_to_install` `crates/orbivisor-reconciler/src/worker.rs::start` `crates/orbivisor-reconciler/src/worker.rs::start_stopped` `crates/orbivisor-qemu/src/cmdline.rs::build_cmdline` | `crates/orbivisor-reconciler/tests/guest_tools.rs::the_tools_cd_is_attached_until_the_agent_answers` | 시험 |
 | 씨앗에 설치 부분을 더하되 인스턴스는 그대로 둔다 | `crates/orbivisor-types/src/cloud_init.rs::add_guest_tools` `crates/orbivisor-reconciler/src/worker.rs::start` `packaging/guest-tools/linux/bootstrap.sh` | `crates/orbivisor-types/src/cloud_init.rs::adds_a_shell_script_part_without_changing_the_instance` `crates/orbivisor-types/src/cloud_init.rs::keeps_the_users_vendor_data_as_a_part` `crates/orbivisor-types/src/cloud_init.rs::windows_wraps_the_user_data` | 시험 |
@@ -596,10 +616,11 @@ CLI는 `vm get`에 설치 상태를 종류·판이나 실패 까닭과 함께 �
 | 다시 깔기 표가 있으면 부팅마다 도는 설치 부분을 넣는다 | `crates/orbivisor-types/src/cloud_init.rs::add_guest_tools` `crates/orbivisor-types/src/guest_tools.rs::is_reinstall_token` `crates/orbivisor-reconciler/src/worker.rs::reinstall_token` | `crates/orbivisor-types/src/cloud_init.rs::a_reinstall_token_adds_a_boothook_instead` `crates/orbivisor-types/src/cloud_init.rs::a_bad_reinstall_token_is_ignored` `crates/orbivisor-types/src/cloud_init.rs::windows_ignores_the_reinstall_token` `crates/orbivisor-reconciler/tests/guest_tools.rs::a_reinstall_token_reruns_the_installer_and_keeps_the_cd` | 시험 |
 | 다시 깔기 스크립트는 설치가 성공해야 표를 적는다 | `packaging/guest-tools/linux/reinstall.sh` `crates/orbivisor-reconciler/src/worker.rs::reinstall_token` | `packaging/tests/guest-tools-test.sh` | 시험 |
 | 다시 깔기로 켠 VM은 끝나도 도구 CD를 빼지 않는다 | `crates/orbivisor-reconciler/src/worker.rs::guest_tools_answered` | `crates/orbivisor-reconciler/tests/guest_tools.rs::a_reinstall_token_reruns_the_installer_and_keeps_the_cd` | 시험 |
-| 다시 깔기는 VM 설정 권한이 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs` | `crates/orbivisor-api/tests/guest_tools_api.rs::reinstall_resets_the_install_state` | 시험 |
+| 다시 깔기는 VM 설정 권한이 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/guest_tools_api.rs::reinstall_resets_the_install_state` | 시험 |
 | CLI의 자동 설치 옵션은 에이전트를 함께 켠다 | `crates/orbivisorctl/src/firmware.rs::firmware_update` | `crates/orbivisorctl/src/firmware.rs::guest_tools_options_turn_on_the_agent` | 시험 |
 | CLI는 VM 보기에 설치 상태를 보인다 | `crates/orbivisorctl/src/firmware.rs::firmware_lines` `crates/orbivisorctl/src/cli.rs::vm_get` `crates/orbivisorctl/src/firmware.rs::guest` | `crates/orbivisorctl/src/firmware.rs::firmware_lines_show_tpm_secure_boot_and_agent` | 시험 |
 | 웹 게스트 탭은 설치 상태를 보인다 | `web/src/vms/VmGuest.tsx::ToolsStatus` `web/src/vms/VmGuest.tsx::StateMessage` | `web/src/vms/VmGuest.test.tsx` | 시험 |
+| 꺼진 Linux 디스크에 에이전트를 설치한 뒤에만 템플릿으로 바꾼다 | `crates/orbivisor-api/src/tasks/agent_inject.rs::inject` `crates/orbivisor-api/src/tasks/agent_inject.rs::template` `crates/orbivisor-driver/src/guest_tools.rs::inject_files` `crates/orbivisor-api/src/tasks/download.rs::make_template` | `crates/orbivisor-api/tests/template_tools.rs::the_agent_is_added_before_the_vm_becomes_a_template` `crates/orbivisor-api/tests/template_tools.rs::a_disk_that_cannot_take_the_agent_stays_a_vm` `crates/orbivisor-driver/src/guest_tools.rs::files_must_match_the_checksums_of_the_iso` | 시험 |
 
 ## 확인 메모
 
@@ -608,6 +629,7 @@ CLI는 `vm get`에 설치 상태를 종류·판이나 실패 까닭과 함께 �
   - 계획 129가 Windows MSI를 도구 ISO에 넣고, 씨앗의 설치 부분에서 ASCII가 아닌 주석을 뺐다.
   - 계획 140이 켜진 VM의 에이전트 업데이트와 설치 스크립트의 바이너리 바꾸기를 더했다.
   - 계획 141이 다시 깔기 표와 부팅마다 도는 설치 부분을 더했다.
+  - 계획 96-8의 꺼진 디스크에 설치하는 경로는 `docs/guide/guest-tools.md`의 cloud-init 없는 Linux 템플릿 절에 있다. 설계 175 §3에서 컨테이너는 게스트 에이전트 채널을 쓰지 않는다.
 - **문서와 코드의 차이**:
   - 설계 §7 — `POST /vms/{key}/guest/tools {action: install|update|eject}`, CLI `vm guest tools install|update|eject`와 `guest-tools info`가 있고, 켜진
     VM의 `install`은 지금 QMP로 CD를 넣으며, `GET /guest-tools`는 내용 목록도 낸다 — 코드는 `reinstall`·`update` 두 경로와 `vm guest reinstall`·
@@ -641,6 +663,7 @@ CLI는 `vm get`에 설치 상태를 종류·판이나 실패 까닭과 함께 �
   - 다시 깔기 스크립트는 설치가 성공해야 표를 적는다: 설치 상태가 `done`이 아닌 채 껐다 켠 뒤 다시 하는 것.
   - CLI는 VM 보기에 설치 상태를 보인다: "vm guest reinstall", 표준 오류로 내는 것.
   - 웹 게스트 탭은 설치 상태를 보인다: "다시 깔기 단추가 없는 때", 상태가 `pending`일 때의 까는 중 문구.
+  - 디스크에 설치할 때 파일 복원 세션이 이미 상한에 닿은 경우와 카탈로그 초안에서 실행하는 순서는 코드로 확인했다.
 - **다루지 않는 것**:
   - 켜진 VM의 Orbivisor 에이전트를 다시 켜지 않고 새 판으로 바꾸는 것(`vm guest update`, 웹의 새 판 알림)과 그때 에이전트가 하는 서명 확인 — `guest-agent-update`
   - 게스트 정보와 지표, 비밀번호, 두 에이전트 포트 가운데 쓸 것을 고르는 규칙, 정책 파일의 뜻·훅·건강 검사, 웹의 "에이전트별로 되는 일" 표 — `guest-agent`
@@ -653,6 +676,7 @@ CLI는 `vm get`에 설치 상태를 종류·판이나 실패 까닭과 함께 �
   - 라이브 마이그레이션의 나머지 거절 — `live-migration`. 다른 클러스터로 옮기기의 검사 — `fleet-move`
   - Task의 줄·취소·재시작·읽기 권한 — `tasks`
   - 같은 서명 키를 쓰는 취약점 권고 — `security-advisories`
+  - 템플릿 변환은 `templates-clones`, 카탈로그로 받기는 `image-library`, 컨테이너의 채널 제한은 `containers`가 다룬다.
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
   - 결함 의심: 켜진 VM의 다시 깔기가 다시 켜기 전에 사라진다. 지금 동작 — 에이전트가 답하는 켜진 VM에 다시 깔기를 부르면 상태가 `pending`이 되지만,
     다음 게스트 정보 수집(60초마다)이 `pending`을 첫 답과 같은 길로 보아 `done`으로 되돌리고 표도 지운다. 그 뒤에 다시 켜면 도구 CD도 설치 부분도

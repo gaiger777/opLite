@@ -1,6 +1,6 @@
 # volume-import
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 storage · 계보 계획 5, 57, 58, 77, 97 · 안내서 `docs/guide/vms.md#이미지-업로드와-머신-종류`
+> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 5, 57, 58, 77, 97, 175, 176 · 안내서 `docs/guide/vms.md#이미지-업로드와-머신-종류`
 
 ## Purpose
 
@@ -14,6 +14,12 @@
 
 API는 `POST /volumes/import/check`, `POST /volumes/import`, `POST /uploads`에서 이름·풀·형식·이름 겹침을 같은 확인으로 보고 볼륨을 만들기
 전에 거절해야 한다(SHALL).
+
+#### Scenario: 컨테이너의 루트는 가져올 수 없다
+
+- **WHEN** `content=rootfs`로 사전 확인, 한 번 올리기, 조각 업로드 열기, URL 받기를 각각 요청한다
+- **THEN** 대상 형식이 `raw`나 `qcow2`여도 네 요청 모두 400 `rootfs_volume`이다
+- **AND** `content=guest-rootfs`에도 같은 검사를 적용한다
 
 #### Scenario: 받을 수 있는 업로드의 사전 확인
 
@@ -485,7 +491,7 @@ API는 `POST /volumes/download`의 URL이 http·https이고, 확인 방법(`sha2
 
 ### Requirement: URL 받기는 풀을 쓸 수 있는 노드가 한다
 
-API는 받기 Task를 접속한 노드가 풀을 쓸 수 있으면 그 노드에, 아니면 풀을 쓸 수 있는 온라인 노드 가운데 id가 가장 작은 노드에 맡기고, 그런 노드가 없으면
+API는 받기 Task를 풀을 쓸 수 있는 온라인 노드 중 접속한 노드에 우선 맡기되 RBD·공유 LVM이거나 접속 노드가 부적합하면 id가 가장 작은 후보를 쓰고, 첫 확인 대기 뒤에도 후보가 없으면
 409 `pool_unavailable`로 거절해야 한다(SHALL).
 
 #### Scenario: 접속한 노드에 풀이 없다
@@ -686,11 +692,27 @@ CLI는 `volume import --file`이면 사전 확인을 지난 뒤에만 파일을 
 - **THEN** 셋 다 보내던 조각을 끊고, 일시정지와 로그아웃은 서버의 업로드를 남기며 취소는 `DELETE /uploads/{id}`로 지운다
 - **AND** 취소가 서버의 업로드를 지우지 못하면 항목을 "버리지 못함"으로 남겨 다시 버릴 수 있게 한다
 
+### Requirement: 새 풀의 첫 확인이 남았을 때만 다시 검사한다
+
+API는 가져오기 대상 검사나 다운로드 노드 선택에서 `pool_unavailable`이 나고 검사 직전에 첫 확인을 기다리던 온라인 노드가 있으면 100밀리초마다 다시 검사하되 10초 기한에 도달하면 마지막 검사 결과를 반환해야 한다(SHALL).
+
+#### Scenario: 준비 여부가 검사 직후에 바뀐다
+
+- **GIVEN** 풀에 지정된 온라인 노드 중 위트니스가 아닌 노드가 아직 해당 풀의 상태를 보고하지 않았거나 `ready=false`에 `mount in progress`를 보고했다
+- **WHEN** `POST /volumes/download`에서 첫 검사 직후 또는 500밀리초 뒤 풀이 준비된다
+- **THEN** 첫 409를 그대로 반환하지 않고 다시 검사하여 202로 작업을 받는다
+
+#### Scenario: 첫 확인이 끝났거나 다른 오류가 났다
+
+- **WHEN** 모든 대상 노드가 첫 확인을 마쳤고 유일한 노드의 오류가 `no such export`이거나, 검사 결과가 `pool_not_on_node`다
+- **THEN** 첫 경우는 409 `pool_unavailable`, 둘째는 409 `pool_not_on_node`를 대기 없이 반환한다
+- **AND** 사전 확인, 한 번 올리기, 조각 업로드 열기와 끝내기의 대상 풀 검사에도 같은 대기 조건을 쓴다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 사전 확인과 올리기는 같은 확인을 쓴다 | `crates/orbivisor-api/src/volumes.rs::check_import_target_on`, `crates/orbivisor-api/src/volumes.rs::check_import_volume` | `crates/orbivisor-api/tests/import_check.rs::check_rejects_with_the_upload_codes`, `crates/orbivisor-api/tests/uploads.rs::opening_checks_like_the_one_shot_upload` | 시험 |
+| 사전 확인과 올리기는 같은 확인을 쓴다 | `crates/orbivisor-api/src/volumes.rs::once_pool_checked` `crates/orbivisor-api/src/volumes.rs::check_import_target_on`, `crates/orbivisor-api/src/volumes.rs::check_import_volume` `crates/orbivisor-api/src/containers.rs::check_new_content` `crates/orbivisor-api/src/volumes.rs::download_volume` | `crates/orbivisor-api/tests/import_check.rs::check_rejects_with_the_upload_codes`, `crates/orbivisor-api/tests/uploads.rs::opening_checks_like_the_one_shot_upload` `crates/orbivisor-api/tests/containers.rs::root_volumes_are_only_for_containers` | 시험 |
 | 대상 풀의 할당 권한이 있어야 한다 | `crates/orbivisor-api/src/volumes.rs::check_import_target_on`, `crates/orbivisor-api/src/volumes.rs::download_volume`, `crates/orbivisor-api/src/uploads.rs::write_chunk` | `crates/orbivisor-api/tests/import_check.rs::check_rejects_with_the_upload_codes`, `crates/orbivisor-api/tests/uploads.rs::opening_checks_like_the_one_shot_upload` | 시험 |
 | 만들 볼륨의 형식은 풀이 담는 형식이다 | `crates/orbivisor-api/src/volumes.rs::new_volume_format`, `crates/orbivisor-api/src/volumes.rs::check_volume_format` | `crates/orbivisor-api/tests/pools.rs::lvm_thin_pools_are_node_local_and_hold_raw_volumes`, `crates/orbivisor-api/tests/pools.rs::zfs_pools_are_node_local_and_hold_raw_volumes`, `crates/orbivisor-api/tests/pools.rs::lvm_shared_pools_are_always_shared_and_hold_qcow2_or_raw_volumes` | 시험 |
 | ISO는 디렉터리·NFS 풀에 raw로만 둔다 | `crates/orbivisor-api/src/volumes.rs::check_iso`, `crates/orbivisor-api/src/volumes.rs::check_import_target_on` | `crates/orbivisor-api/tests/volumes.rs::iso_volumes_follow_the_iso_rules`, `crates/orbivisor-api/tests/downloads.rs::download_requests_are_checked` | 시험 |
@@ -719,6 +741,7 @@ CLI는 `volume import --file`이면 사전 확인을 지난 뒤에만 파일을 
 | CLI는 같은 API로 가져오고 Task가 끝나기를 기다린다 | `crates/orbivisorctl/src/cli.rs::upload_volume`, `crates/orbivisorctl/src/cli.rs::volume_format`, `crates/orbivisorctl/src/media.rs::watch_download`, `crates/orbivisorctl/src/client.rs::wait_task` | `crates/orbivisord/tests/e2e.rs::cli_creates_vm_opens_console_and_survives_kill_9`, `crates/orbivisord/tests/templates.rs::image_catalog_downloads_a_template`, `crates/orbivisorctl/src/media.rs::download_progress_lines`, `crates/orbivisorctl/src/cli.rs::volume_format_explains_an_unreadable_pool` | 시험 |
 | 웹은 접속한 노드가 알릴 때만 조각 업로드를 쓴다 | `web/src/storage/chunked.ts::chunkedSupported`, `web/src/storage/chunked.ts::pump`, `web/src/storage/chunked.ts::findImportTask`, `web/src/storage/upload.ts::startUpload` | `web/src/storage/chunked.test.ts`, `web/src/storage/upload.test.tsx` | 시험 |
 | 웹은 지문이 같은 파일로만 업로드를 잇는다 | `web/src/storage/chunked.ts::sameFile`, `web/src/storage/chunked.ts::sameTarget`, `web/src/storage/chunked.ts::startChunked`, `web/src/storage/chunked.ts::resumeChunked`, `web/src/storage/chunked.ts::cancelChunked` | `web/src/storage/chunked.test.ts` | 시험 |
+| 새 풀의 첫 확인이 남았을 때만 다시 검사한다 | `crates/orbivisor-api/src/volumes.rs::once_pool_checked` `crates/orbivisor-api/src/volumes.rs::wait_checked` `crates/orbivisor-api/src/volumes.rs::check_pending` `crates/orbivisor-api/src/volumes.rs::check_import` `crates/orbivisor-api/src/volumes.rs::start_download` `crates/orbivisor-api/src/uploads.rs::create_upload` `crates/orbivisor-api/src/uploads.rs::complete_upload` `crates/orbivisor-types/src/storage.rs::pool_check_pending` | `crates/orbivisor-api/tests/pools.rs::volumes_wait_for_the_first_check_of_a_new_pool` `crates/orbivisor-api/src/volumes.rs::a_pool_that_becomes_ready_right_after_the_check_is_checked_again` | 시험 |
 
 ## 확인 메모
 
@@ -731,6 +754,7 @@ CLI는 `volume import --file`이면 사전 확인을 지난 뒤에만 파일을 
   - 계획 97이 `volume import --pool-file`을 더했다.
 - **실기 확인**: 계획 77은 조각 업로드의 이어 올리기, 자리 어긋남, 틀린 해시, 버리기, 브라우저의 멈춤·이어 올리기를 실험실에서 확인했다고 적었다.
   "실기 미확인"이라고 밝힌 동작은 찾지 못했다.
+  - 계획 175·176의 루트 종류와 커밋 `bff4fd58`·`af573f7f`의 첫 풀 확인 대기 조건을 대조했다.
 - **문서와 코드의 차이**:
   - `docs/guide/vms.md` 설치 매체와 cloud-init "넣지 않은 것" — 이어 받기 업로드가 없다 — 조각 업로드가 이어 받는다(같은 안내서의 뒤 절은 맞다).
   - 같은 절 — 받기는 "볼륨 쓰기 권한(operator 이상)"이 있어야 한다 — 코드는 역할 이름이 아니라 대상 풀의 `storage.allocate`를 본다.
@@ -776,6 +800,7 @@ CLI는 `volume import --file`이면 사전 확인을 지난 뒤에만 파일을 
   - CLI는 같은 API로 가져오고 Task가 끝나기를 기다린다: 사전 확인이 거절하면 파일을 보내지 않는 것, 15분·24시간, `--no-wait`, 인자 배타.
   - 웹은 접속한 노드가 알릴 때만 조각 업로드를 쓴다: "다른 노드만 안다"의 한 번 올리기로 가는 갈래(시험은 판정 함수를 본다), 6번째 실패에서 멈추는 것.
   - 웹은 지문이 같은 파일로만 업로드를 잇는다: 풀·내용·형식만 바꾼 경우(시험은 이름을 바꾼다), 로그아웃 뒤 서버의 업로드가 남는 것.
+  - 첫 확인의 100밀리초 간격·10초 기한, 업로드 사전 확인·열기·끝내기에 같은 대기를 적용하는 것, `guest-rootfs` 가져오기 거절은 코드로 확인했다.
 - **다루지 않는 것**:
   - `volume import --pool-file`, `POST /volumes/import/pool-file`, 가져오기 폴더 — `pool-import-folder`
   - `iso upload`·`iso download`·CD-ROM·cloud-init — `install-media`
@@ -783,6 +808,7 @@ CLI는 `volume import --file`이면 사전 확인을 지난 뒤에만 파일을 
     무시하고 사전 확인에는 이 칸이 없다)와 카탈로그 받기, 받은 뒤 템플릿 만들기(`template` 초안) — `image-library`
   - 볼륨 지우기와 준비되지 않은 볼륨의 규칙 — `volumes`, OVA·ESXi 가져오기 — `vm-import`
   - 공유 LVM의 qcow2 — `shared-lvm`, Task의 줄·시간 제한·조회의 공통 규칙 — `tasks`, 감사 기록의 공통 규칙 — `audit-recording`
+  - 컨테이너 생성·격리 기준은 `containers`에 둔다.
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
   - 결함 의심: URL 받기에서 Task를 만들지 못하면 `pending` 볼륨이 남는다. 지금 동작 — 볼륨을 만든 뒤 Task 쓰기가 실패하면(과반수 상실 등) 오류만 돌려주고
     볼륨을 지우지 않는다. 그 이름은 409 `name_taken`이고 지우기는 409 `volume_not_ready`라, 볼륨의 노드에서 orbivisord가 다시 시작할 때까지 남는다.

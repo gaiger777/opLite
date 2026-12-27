@@ -1,6 +1,6 @@
 # remotes
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 37, 90, 122 · 안내서 `docs/guide/backup.md#원격-클러스터`
+> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 37, 90, 122, 171, 172, 174 · 안내서 `docs/guide/backup.md#원격-클러스터`
 
 ## Purpose
 
@@ -28,7 +28,7 @@ API는 원격의 응답에 토큰과 CA 인증서를 넣지 않고 토큰의 id�
 #### Scenario: 등록과 조회의 답
 
 - **WHEN** 원격 `dr`을 등록하고 목록과 하나를 읽는다
-- **THEN** 답의 칸은 `id`, `name`, `revision`, `url`, `ca_fingerprint`, `token_id`, `status`이고 토큰의 비밀과 PEM은 없다
+- **THEN** 답의 칸은 `id`, `name`, `revision`, `url`, `ca_fingerprint`, `token_id`, `status`이고 값이 있을 때 `next_ca_fingerprint`, `cluster_identity`가 더해지며 토큰의 비밀과 PEM은 없다
 
 #### Scenario: watch
 
@@ -125,9 +125,9 @@ API는 `POST /remotes/probe`를 받으면 그 주소의 인증서를 검증하�
 - **THEN** 502이고, 메시지에는 HTTP 상태나 API가 정한 문구(`cannot connect`, `TLS handshake failed`,
   `the address is not an Orbivisor cluster (no CA certificate)`, `the remote CA must be a single certificate` 등)만 있고 원격이 보낸 글은 없다
 
-### Requirement: 원격 연결은 저장한 CA 하나만 믿는다
+### Requirement: 원격 연결은 지문을 확인해 저장한 CA만 믿는다
 
-노드는 원격에 연결할 때 등록에서 확인해 저장한 CA 인증서 하나가 서명한 서버만 믿고, 인증서의 호스트 이름은 보지 않으며, CA를 다시 받지
+노드는 원격에 연결할 때 등록에서 지문을 확인해 저장한 CA 가운데 하나가 서명한 서버만 믿고, 인증서의 호스트 이름은 보지 않으며, CA를 다시 받지
 않아야 한다(SHALL).
 
 #### Scenario: 이름이 다른 노드 인증서
@@ -138,7 +138,7 @@ API는 `POST /remotes/probe`를 받으면 그 주소의 인증서를 검증하�
 
 #### Scenario: 다른 CA와 묶음
 
-- **WHEN** 서버의 인증서를 다른 CA가 서명했거나, 받은 CA 본문에 인증서가 둘 이상 있다
+- **WHEN** 서버의 인증서를 저장하지 않은 CA가 서명했거나, `GET /cluster/ca` 한 번의 응답에 인증서가 둘 이상 있다
 - **THEN** 연결하거나 저장하지 않는다
 
 ### Requirement: 원격 요청은 단계마다 시간을 제한하고 리다이렉트를 따르지 않는다
@@ -159,8 +159,18 @@ API는 `POST /remotes/probe`를 받으면 그 주소의 인증서를 검증하�
 
 ### Requirement: 저장한 토큰은 연결 대상이 그대로일 때만 다시 쓴다
 
-API는 `PUT /remotes/{key}`에 `token`이 없으면 정규화한 `url`과 `ca_fingerprint`가 모두 저장된 값과 같을 때만 저장한 토큰을 두고, 하나라도
-다르면 400 `invalid_request`로 거절해야 한다(SHALL).
+API는 `PUT /remotes/{key}`에 `token`이 없으면 정규화한 `url`이 같고 남길 지문이 모두 기존에 신뢰한 지문일 때만 저장한 토큰을 다시 써야 한다(SHALL).
+
+#### Scenario: 새 지문 추가와 옛 지문 제거
+
+- **WHEN** 기존 지문 옆에 새로운 `next_ca_fingerprint`를 추가하면서 토큰을 생략한다
+- **THEN** 400 `invalid_request`이며 토큰을 다시 넣어야 한다
+- **AND** 두 지문을 저장한 뒤에는 기존 두 지문 중 하나만 남기는 요청에 저장한 토큰을 쓸 수 있다
+
+#### Scenario: 다음 지문을 유지하거나 지운다
+
+- **WHEN** 기본 `ca_fingerprint`를 유지하면서 `next_ca_fingerprint`를 생략하거나 빈 문자열로 보낸다
+- **THEN** 생략하면 기존 값이 남고 빈 문자열이면 그 지문을 지운다
 
 #### Scenario: 주소를 바꾸며 토큰을 뺐다
 
@@ -259,7 +269,7 @@ false로 하고 `error`에 까닭을 적으며 `cluster_name`·`version`·`nodes
 
 ### Requirement: 매니페스트의 원격은 토큰을 드러내지 않고 저장한 토큰을 같은 대상에만 쓴다
 
-API는 매니페스트 `Remote`의 계획과 내보내기에 토큰의 값과 `ca_pem`을 보이지 않고, 토큰 참조는 `url`과 `ca_fingerprint`가 지금 원격과 모두
+API는 매니페스트 `Remote`의 계획과 내보내기에 토큰의 값과 `ca_pem`을 보이지 않고, 토큰 참조는 `url`·`ca_fingerprint`·`next_ca_fingerprint`가 지금 원격과 모두
 같을 때만 저장한 토큰으로 채워야 한다(SHALL).
 
 #### Scenario: 적용하고 내보낸다
@@ -280,7 +290,7 @@ API는 매니페스트 `Remote`의 계획과 내보내기에 토큰의 값과 `c
 
 ### Requirement: 아이디와 암호로 원격에서 이 클러스터용 토큰을 받는다
 
-API는 `POST /remotes/token`을 받으면 원격의 CA가 준 지문과 같을 때만 로그인해 토큰 `remote-<이 클러스터 이름>`(60바이트까지)을 만들고 그
+API는 `POST /remotes/token`을 받으면 원격의 CA가 준 지문과 같을 때만 로그인해 토큰 `remote-<이 클러스터 표시 이름>`(60바이트까지)을 만들고 그
 세션을 닫은 뒤 토큰과 그 이름·기한·교체 가능 여부를 돌려주며, 암호와 2단계 인증 코드를 저장·감사·응답에 넣지 않아야 한다(SHALL).
 
 #### Scenario: 토큰을 받는다
@@ -516,6 +526,39 @@ CLI는 `remote` 아래의 `remote list`·`remote show`·`remote set`·`remote re
 - **WHEN** 토큰이 5일 뒤 끝나고 교체 가능하며 `error`가 없거나, 교체 불가이지만 40일 남았거나, 아직 `status.token`이 없다
 - **THEN** 아무것도 보이지 않는다
 
+### Requirement: 원격 CA 교체 중에는 확인한 새 인증서를 더한다
+
+API는 `next_ca_fingerprint`가 있는 원격의 CA를 다시 받을 때 현재 지문이 두 지문 중 하나와 일치하는지 검사하고 다음 CA의 지문도 허용된 다른 지문인 경우에만 신뢰 목록에 추가해야 한다(SHALL).
+
+#### Scenario: 두 인증서를 따로 검증
+
+- **WHEN** `remote set`에서 `--next-ca-fingerprint`와 토큰을 주고 원격이 `/cluster/ca/next`로 새 인증서를 돌려준다
+- **THEN** 기본 CA와 서로 다르고 등록 지문에 맞는 두 인증서가 `ca_pem`에 들어간다
+
+#### Scenario: 아직 다음 인증서가 없음
+
+- **WHEN** 현재 지문은 맞지만 원격의 `/cluster/ca/next`가 404다
+- **THEN** 추가 CA 없이 현재 CA로 `GET /auth/whoami` 검사를 계속한다
+
+#### Scenario: 새 필드를 모르는 노드
+
+- **WHEN** `ca-lock`을 지원하지 않는 노드가 있는데 다음 지문을 추가한다
+- **THEN** 409 `cluster_upgrading`이다
+
+### Requirement: 원격 신원은 교체한 TLS 지문과 구분한다
+
+API는 원격의 `GET /auth/whoami`가 직접 등록한 기본 CA 지문과 다른 클러스터 id를 알려 오면 로컬·기존 원격 신원과의 충돌을 검사하고 `cluster_identity`로 저장해야 한다(SHALL).
+
+#### Scenario: 교체 뒤 새로 등록
+
+- **WHEN** 원격 `dr`을 새 CA 지문으로 등록하고 원격이 교체 전 id를 알린다
+- **THEN** 201이고 `cluster_identity`는 최초 지문, `ca_fingerprint`는 새 지문이다
+
+#### Scenario: 신원 충돌
+
+- **WHEN** 다른 지문으로 등록하는 원격이 이 클러스터 또는 이미 등록한 다른 원격의 id를 알린다
+- **THEN** 로컬 신원이면 400 `remote_is_local`, 다른 원격의 신원이면 409 `remote_identity_taken`이다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -527,7 +570,7 @@ CLI는 `remote` 아래의 `remote list`·`remote show`·`remote set`·`remote re
 | 옛 노드가 남아 있으면 원격을 바꾸지 않는다 | `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/remotes.rs::update_remote` `crates/orbivisor-api/src/remotes.rs::delete_remote` `crates/orbivisor-api/src/remotes.rs::refresh_remote` `crates/orbivisor-api/src/fleet_collector.rs::tick` | `crates/orbivisor-api/tests/remotes.rs::remotes_wait_until_every_node_runs_this_build` | 시험 |
 | 원격은 64개까지 등록한다 | `crates/orbivisor-api/src/remotes.rs::check_remote_limit` `crates/orbivisor-api/src/remotes.rs::MAX_REMOTES` | `crates/orbivisor-api/tests/fleet.rs::hub_endpoints_need_cluster_read_every_node_and_a_remote_limit` | 시험 |
 | 지문 미리 보기는 저장하지 않고 받은 CA의 지문만 알린다 | `crates/orbivisor-api/src/remotes.rs::probe_remote` `crates/orbivisor-api/src/remote_client.rs::fetch_ca` | `crates/orbivisor-api/tests/remotes.rs::probes_show_the_remote_ca_fingerprint` `crates/orbivisor-api/tests/remote_client.rs::fetch_ca_errors_do_not_repeat_what_the_remote_said` | 시험 |
-| 원격 연결은 저장한 CA 하나만 믿는다 | `crates/orbivisor-api/src/remote_client.rs::RemoteClient` `crates/orbivisor-api/src/remote_client.rs::AnyName` `crates/orbivisor-api/src/remote_client.rs::single_cert` | `crates/orbivisor-api/tests/remote_client.rs::trusts_the_remote_ca_whatever_the_node_name` `crates/orbivisor-api/tests/remote_client.rs::rejects_a_server_signed_by_another_ca` `crates/orbivisor-api/tests/remote_client.rs::the_ca_must_be_a_single_certificate` `crates/orbivisor-api/tests/remotes.rs::the_proxy_uses_the_stored_ca` | 시험 |
+| 원격 연결은 지문을 확인해 저장한 CA만 믿는다 | `crates/orbivisor-api/src/remote_client.rs::RemoteClient` `crates/orbivisor-api/src/remote_client.rs::AnyName` `crates/orbivisor-api/src/remote_client.rs::single_cert` | `crates/orbivisor-api/tests/remote_client.rs::trusts_the_remote_ca_whatever_the_node_name` `crates/orbivisor-api/tests/remote_client.rs::rejects_a_server_signed_by_another_ca` `crates/orbivisor-api/tests/remote_client.rs::a_fetched_ca_must_be_a_single_certificate` `crates/orbivisor-api/tests/remotes.rs::the_proxy_uses_the_stored_ca` | 시험 |
 | 원격 요청은 단계마다 시간을 제한하고 리다이렉트를 따르지 않는다 | `crates/orbivisor-api/src/remote_client.rs::send` `crates/orbivisor-api/src/remote_client.rs::connect` `crates/orbivisor-api/src/remote_client.rs::IdleTimeout` `crates/orbivisor-api/src/tasks/replicate.rs::FILE_ANSWER_TIMEOUT` | `crates/orbivisor-api/tests/remote_client.rs::stalled_servers_time_out` `crates/orbivisor-api/tests/remote_client.rs::does_not_follow_redirects` | 시험 |
 | 저장한 토큰은 연결 대상이 그대로일 때만 다시 쓴다 | `crates/orbivisor-api/src/remotes.rs::spec_of` `crates/orbivisor-api/src/remotes.rs::update_remote` | `crates/orbivisor-api/tests/remotes.rs::the_token_is_kept_only_while_the_url_and_ca_stay` `crates/orbivisor-api/src/remotes.rs::the_token_is_kept_only_for_the_same_url_and_ca` | 시험 |
 | 확인하는 사이의 상태 쓰기는 바꾸기를 막지 않는다 | `crates/orbivisor-api/src/remotes.rs::update_remote` | `crates/orbivisor-api/tests/remotes.rs::a_status_write_during_the_check_does_not_fail_if_match` | 시험 |
@@ -544,9 +587,12 @@ CLI는 `remote` 아래의 `remote list`·`remote show`·`remote set`·`remote re
 | 웹은 지문을 확인하기 전에는 원격을 저장하지 않는다 | `web/src/remotes/create/remote.tsx::remoteError` `web/src/remotes/RemotesManagePage.tsx::RemotesManagePage` `web/src/remotes/create/remote.tsx::CaProbe` | `web/src/remotes/RemotesManagePage.test.tsx` `web/src/remotes/create/requests.test.ts` | 시험 |
 | 웹은 원격마다 모은 상태를 카드로 보인다 | `web/src/remotes/RemotesPage.tsx::RemotesPage` `web/src/remotes/remotes.ts::useRemotes` | `web/src/remotes/RemotesPage.test.tsx` | 시험 |
 | 웹은 저절로 이어지지 않는 원격 토큰을 알린다 | `web/src/remotes/tokenState.tsx::tokenProblem` | `web/src/remotes/tokenState.test.ts` `web/src/remotes/RemotesManagePage.test.tsx` | 시험 |
+| 원격 CA 교체 중에는 확인한 새 인증서를 더한다 | `crates/orbivisor-api/src/remotes.rs::verify_now` `crates/orbivisor-api/src/remotes.rs::check_next_ca` `crates/orbivisor-api/src/remote_client.rs::anonymous` `crates/orbivisorctl/src/cli.rs::remote_set_body` | — | 코드 |
+| 원격 신원은 교체한 TLS 지문과 구분한다 | `crates/orbivisor-api/src/remotes.rs::set_identity` `crates/orbivisor-types/src/remote.rs::identity` | `crates/orbivisor-api/tests/ca_identity.rs::a_rotated_remote_is_known_by_its_first_ca` | 시험 |
 
 ## 확인 메모
 
+- **증분 계보**: 계획 171의 두 CA 동시 신뢰와 클러스터 신원 고정, 172의 토큰 봉인, 174의 원격 토큰 이름을 대조했다. CA 교체는 `cluster-ca`, 토큰 봉인은 `stored-secrets`가 다룬다.
 - **계보**:
   - 계획 37이 원격 등록·상태 수집과 CLI·웹을 만들었다.
   - 계획 90(설계 `docs/superpowers/specs/2026-12-06-fleet-design.md`)이 수집을 fleet 수집기로 바꾸고, 64개 상한과
@@ -575,6 +621,7 @@ CLI는 `remote` 아래의 `remote list`·`remote show`·`remote set`·`remote re
   - 계획 122 설계 §6 — "토큰 받기" 단추와 "토큰 교체 실패" 칩이 있다 — 토큰은 만들기나 저장을 누를 때 함께 받고, 교체 실패는 14일 안에 끝날 때
     남은 날과 함께만 보인다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 매니페스트에서 `next_ca_fingerprint`까지 같아야 토큰 참조를 복원하는 조건과 표시 이름 변경 후 원격 토큰 이름을 확인하는 시나리오는 코드로 대조했다.
   - 저장한 토큰과 CA는 응답과 watch로 나가지 않는다: "watch".
   - 등록하기 전에 원격의 CA와 토큰을 확인한다: "whoami가 401이 아닌 오류로 답한다".
   - 옛 노드가 남아 있으면 원격을 바꾸지 않는다: 시험은 등록만 본다. 바꾸기·지우기·새로고침, "바꿀 것이 없는 바꾸기와 저장하지 않는 요청",

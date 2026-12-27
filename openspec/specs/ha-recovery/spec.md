@@ -1,6 +1,6 @@
 # ha-recovery
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 23, 24, 51, 109, 117, 135 · 안내서 `docs/guide/ha.md#ha-vm과-자기-강제-차단`
+> 기준 main `79184548` (2026-12-27) · 도메인 placement · 계보 계획 23, 24, 51, 109, 117, 135, 158, 159 · 안내서 `docs/guide/ha.md#ha-vm과-자기-강제-차단`
 
 ## Purpose
 
@@ -401,6 +401,12 @@ VM을 뺀 그 노드의 도는 HA VM을 강제로 꺼야 한다(SHALL).
 - **WHEN** wdmd를 여는 때의 두 시간으로 셈한 재시작 시간이 그보다 길다
 - **THEN** HA VM을 켜지 않고 `last_error`에 두 시간을 견준 글과 `restart orbivisord`를 남긴다
 
+#### Scenario: 새 데몬이 이전 연결을 받음
+
+- **GIVEN** systemd가 보관한 wdmd 연결이 유효하고 리스가 신선하다
+- **WHEN** 새 데몬이 미인수 연결을 확인하고 이 노드에서 실행 중인 HA VM이 없음을 확인한다
+- **THEN** VM 작업자가 없어도 연결을 이어 쓴다. HA VM이 실행 중이거나 개별 조회에서 꺼졌음을 확인하지 못하면 이 경로로 인수하지 않는다
+
 ### Requirement: 리더는 노드가 스스로 껐을 시간이 지난 뒤에 복구한다
 
 리더는 1초마다 리스를 보고, 다른 HA 가능 노드의 리스가 그 노드의 `recover_after_secs`보다 오래 끝났거나 전원이 꺼진 것을 확인했을 때만 그 노드의
@@ -672,8 +678,7 @@ Task `vm-ha-recover`를 남겨야 한다(SHALL).
 
 ### Requirement: 게스트 감시는 답하다 멈춘 게스트를 다시 켠다
 
-노드는 `started` HA VM에 `ha.guest_watch`가 있으면 5초마다 게스트 에이전트를 부르고, 이 QEMU에서 한 번 답한 에이전트가 정한 시간 동안 답하지 않으면
-VM을 강제로 끈 뒤 크래시 한 번으로 세어 다시 켜야 한다(SHALL).
+노드는 감시 중인 `started` HA VM에서 한 번 응답한 에이전트가 기한 동안 응답하지 않거나 `app` 모드에서 한 번 정상이었던 앱이 기한 이상 연속 실패하면 강제 종료하고 크래시 복구 규칙을 적용해야 한다(SHALL).
 
 #### Scenario: 게스트가 멈췄다
 
@@ -690,6 +695,27 @@ VM을 강제로 끈 뒤 크래시 한 번으로 세어 다시 켜야 한다(SHAL
 
 - **WHEN** VM이 일시 정지했거나 마이그레이션 중이거나, 재부팅한 게스트의 에이전트가 아직 답하지 않는다
 - **THEN** 그동안은 답이 없는 시간으로 세지 않는다
+
+#### Scenario: 앱 감시 기능의 보급
+
+- **WHEN** `guest-watch-app` 기능이 없는 노드가 섞여 있을 때 `ha.guest_watch.mode=app`으로 VM을 만든다
+- **THEN** 409 `cluster_upgrading`이다. 같은 요청에서 기본 모드인 `agent`를 지정하면 201이고 기본 `timeout_secs`는 60이다
+
+#### Scenario: 앱이 정상으로 올라온 뒤 계속 실패
+
+- **GIVEN** `app` 모드에서 한 번 모든 검사가 성공했고 기한은 60초다
+- **WHEN** 실행 중인 같은 VM에서 첫 실패 결과부터 60초 이상 실패 결과가 이어진다
+- **THEN** 재시작 여유가 있으면 한 번 다시 켜고 새 QEMU에서 첫 성공이 있기 전에는 앱 실패만으로 다시 시작하지 않는다
+
+#### Scenario: 실패 사이에 검사가 없거나 답을 모름
+
+- **WHEN** 실패가 이어지다가 검사 목록이 비거나 점검 호출이 실패한다
+- **THEN** 연속 실패 시간을 지운다. 검사 자체가 없다는 결과는 첫 정상으로 세지 않는다
+
+#### Scenario: 긴 앱 검사 중의 에이전트 확인
+
+- **WHEN** 기본 5초 간격의 ping 차례에 이전 `orbivisor-health` 호출이 아직 실행 중이다
+- **THEN** 같은 채널에 ping을 추가하지 않는다. 건강 검사 응답을 처리한 뒤 기본 30초가 지나면 다음 검사를 시도한다
 
 ### Requirement: 게스트 감시는 멈춘 VM에서만 켜고 끈다
 
@@ -796,7 +822,7 @@ CLI는 `orbivisorctl vm create`와 `vm set`에서 `--ha-state`·`--ha-group`·`-
 | 리스를 잃은 노드는 자기 HA VM을 끈다 | `crates/orbivisor-reconciler/src/worker.rs::fence` `crates/orbivisor-reconciler/src/ha.rs::HaGuard` `crates/orbivisor-reconciler/src/worker.rs::unassigned` | `crates/orbivisor-reconciler/tests/ha.rs::lost_lease_force_stops_ha_vms_and_restarts_them_when_it_returns` `crates/orbivisor-reconciler/src/ha.rs::without_renewal_stale_starts_counting_from_the_start` `crates/orbivisor-reconciler/tests/ha.rs::ha_vm_moved_away_while_running_stays_running` `crates/orbivisor-reconciler/tests/ha.rs::ha_vm_moved_away_after_the_lease_ended_is_force_stopped` | 시험 |
 | 리스 없이 HA VM이 돌면 watchdog 쓰다듬기를 멈춘다 | `crates/orbivisor-reconciler/src/ha.rs::ping_loop` `crates/orbivisor-reconciler/src/ha.rs::arm` `crates/orbivisor-reconciler/src/ha.rs::DeviceWatchdog` | `crates/orbivisor-reconciler/src/ha.rs::pings_only_while_fresh_or_without_running_ha_vms` `crates/orbivisor-reconciler/src/ha.rs::the_watchdog_thread_pings_while_the_runtime_is_blocked` | 시험 |
 | 도는 HA VM을 두고 멈춘 노드는 watchdog를 멈추지 않는다 | `crates/orbivisor-reconciler/src/ha.rs::close` | `crates/orbivisor-reconciler/src/ha.rs::close_stops_the_watchdog_without_running_ha_vms` `crates/orbivisor-reconciler/src/ha.rs::close_leaves_the_watchdog_running_with_running_ha_vms` `crates/orbivisor-reconciler/tests/ha.rs::shutdown_keeps_running_ha_vms_armed` | 시험 |
-| sanlock의 wdmd가 도는 노드는 wdmd로 watchdog를 나눠 쓴다 | `crates/orbivisord/src/config.rs::resolve_wdmd` `crates/orbivisor-types/src/node.rs::WdmdTimes` `crates/orbivisor-reconciler/src/wdmd.rs::WdmdWatchdog` | `crates/orbivisord/src/config.rs::wdmd_times_lengthen_recover_after` `crates/orbivisor-reconciler/src/wdmd.rs::the_expiry_is_at_least_two_test_intervals` | 시험 |
+| sanlock의 wdmd가 도는 노드는 wdmd로 watchdog를 나눠 쓴다 | `crates/orbivisord/src/config.rs::resolve_wdmd` `crates/orbivisor-types/src/node.rs::WdmdTimes` `crates/orbivisor-reconciler/src/wdmd.rs::WdmdWatchdog` `crates/orbivisord/src/notify.rs::take_wdmd` `crates/orbivisor-reconciler/src/wdmd.rs::inherit` `crates/orbivisor-reconciler/src/reconciler.rs::claim_watchdog` | `crates/orbivisord/src/config.rs::wdmd_times_lengthen_recover_after` `crates/orbivisor-reconciler/src/wdmd.rs::the_expiry_is_at_least_two_test_intervals` `crates/orbivisor-reconciler/tests/ha.rs::an_inherited_watchdog_is_taken_over_without_ha_vms` `crates/orbivisor-reconciler/tests/ha.rs::an_inherited_watchdog_is_not_taken_over_with_an_unknown_ha_vm` | 시험 |
 | 리더는 노드가 스스로 껐을 시간이 지난 뒤에 복구한다 | `crates/orbivisor-api/src/ha.rs::tick` `crates/orbivisor-api/src/ha.rs::dead` `crates/orbivisor-api/src/ha.rs::base_at` | `crates/orbivisor-api/tests/ha.rs::leaves_vms_of_a_node_whose_lease_is_alive` `crates/orbivisor-api/tests/ha.rs::a_node_is_not_fenced_before_recover_after_from_becoming_leader` `crates/orbivisor-api/tests/ha.rs::powers_off_a_node_past_fence_after_once_and_recovers_without_waiting` `crates/orbivisor-api/tests/restore_hold.rs::hold_blocks_ha_restart` | 시험 (실기 미확인) |
 | 켜기로 된 HA VM을 우선순위 차례로 옮긴다 | `crates/orbivisor-api/src/ha.rs::recoverable` `crates/orbivisor-api/src/ha.rs::recovery_order` | `crates/orbivisor-api/tests/ha.rs::recovers_higher_priority_vms_first_then_by_name` `crates/orbivisor-api/tests/ha.rs::recovers_ha_vms_of_a_failed_node_in_name_order` `crates/orbivisor-api/tests/ha.rs::a_stopped_ha_vm_moves_without_starting_and_an_ignored_one_stays` `crates/orbivisor-api/tests/ha.rs::a_frozen_offline_node_is_not_recovered_until_unfrozen` | 시험 |
 | 살아 있고 VM을 돌릴 수 있는 노드로만 복구한다 | `crates/orbivisor-api/src/ha.rs::ready` `crates/orbivisor-api/src/ha.rs::may_receive` `crates/orbivisor-api/src/ha.rs::recovery_pick` `crates/orbivisor-api/src/ha.rs::tpm_copies` `crates/orbivisor-api/src/ha.rs::pick_by` `crates/orbivisor-api/src/ha.rs::count_move` | `crates/orbivisor-api/tests/ha.rs::does_not_recover_to_a_node_that_died_too` `crates/orbivisor-api/src/ha.rs::a_tpm_vm_is_recovered_only_on_a_node_with_a_current_copy` `crates/orbivisor-api/src/scheduler.rs::ha_recovery_picks_only_nodes_that_can_run_the_cpu` `crates/orbivisor-api/tests/ha.rs::recovery_avoids_a_node_failing_a_storage_check` `crates/orbivisor-api/tests/ha.rs::a_hard_rule_blocks_recovery_unless_it_may_be_violated` `crates/orbivisor-api/tests/ha.rs::anti_affinity_recovers_two_vms_to_different_nodes` `crates/orbivisor-api/tests/ha.rs::affinity_recovers_two_vms_to_the_same_node` `crates/orbivisor-api/tests/ha.rs::recovers_ha_vms_of_a_failed_node_in_name_order` | 시험 |
@@ -807,7 +833,7 @@ CLI는 `orbivisorctl vm create`와 `vm set`에서 `--ha-state`·`--ha-group`·`-
 | 복구하는 동안 죽은 노드의 리스 갱신을 거절한다 | `crates/orbivisor-api/src/ha.rs::Fence` `crates/orbivisor-api/src/ha.rs::settled` `crates/orbivisor-api/src/ha.rs::settled_by_term` `crates/orbivisor-cluster/src/lease.rs::begin_fence` | `crates/orbivisor-cluster/tests/lease.rs::fenced_node_is_rejected_until_the_mark_is_cleared` `crates/orbivisor-api/tests/ha.rs::holds_the_fence_until_an_unknown_write_settles` `crates/orbivisor-api/tests/ha.rs::finishes_a_spec_write_settled_by_a_new_term` | 시험 |
 | 크래시한 HA VM은 같은 노드에서 먼저 다시 켠다 | `crates/orbivisor-reconciler/src/worker.rs::record_crash` `crates/orbivisor-reconciler/src/worker.rs::ha_restarts` `crates/orbivisor-reconciler/src/backoff.rs::record_first_free` `crates/orbivisor-reconciler/src/worker.rs::record_failure` | `crates/orbivisor-reconciler/tests/ha.rs::first_crash_of_an_ha_vm_restarts_at_once` `crates/orbivisor-reconciler/tests/ha.rs::ha_vm_crashing_past_max_restart_asks_to_be_relocated` `crates/orbivisor-reconciler/tests/ha.rs::with_an_old_node_ha_vm_crashes_follow_the_restart_policy` `crates/orbivisor-reconciler/tests/ha.rs::max_restart_zero_asks_to_be_relocated_on_the_first_crash` | 시험 |
 | 거듭 실패한 VM은 정한 횟수까지만 다른 노드로 옮긴다 | `crates/orbivisor-api/src/ha.rs::relocate_vm` `crates/orbivisor-api/src/ha.rs::give_up` `crates/orbivisor-api/src/ha.rs::RELOCATE_WINDOW` | `crates/orbivisor-api/tests/ha.rs::relocates_a_vm_that_failed_too_often_then_gives_up` `crates/orbivisor-api/tests/ha.rs::relocations_outside_the_window_are_dropped` `crates/orbivisor-reconciler/tests/ha.rs::restarting_clears_the_relocation_request_and_the_ha_error` | 시험 |
-| 게스트 감시는 답하다 멈춘 게스트를 다시 켠다 | `crates/orbivisor-reconciler/src/worker.rs::guest_hung` `crates/orbivisor-reconciler/src/worker.rs::restart_hung` | `crates/orbivisor-reconciler/tests/ha.rs::hung_guest_is_restarted_and_counted_as_a_crash` `crates/orbivisor-reconciler/tests/ha.rs::guest_agents_that_never_answered_are_not_watched` `crates/orbivisor-reconciler/tests/ha.rs::paused_time_does_not_count_against_the_guest` `crates/orbivisor-reconciler/tests/ha.rs::a_rebooting_guest_is_not_watched_until_its_agent_answers_again` | 시험 |
+| 게스트 감시는 답하다 멈춘 게스트를 다시 켠다 | `crates/orbivisor-reconciler/src/worker.rs::guest_hung` `crates/orbivisor-reconciler/src/worker.rs::restart_hung` `crates/orbivisor-reconciler/src/worker.rs::app_failed` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-qemu/src/qga.rs::health` | `crates/orbivisor-reconciler/tests/ha.rs::hung_guest_is_restarted_and_counted_as_a_crash` `crates/orbivisor-reconciler/tests/ha.rs::guest_agents_that_never_answered_are_not_watched` `crates/orbivisor-reconciler/tests/ha.rs::paused_time_does_not_count_against_the_guest` `crates/orbivisor-reconciler/tests/ha.rs::a_rebooting_guest_is_not_watched_until_its_agent_answers_again` `crates/orbivisor-reconciler/tests/ha.rs::a_failing_app_restarts_the_vm_once_until_it_is_healthy_again` `crates/orbivisor-api/tests/vms.rs::guest_watch_app_waits_for_all_nodes` `crates/orbivisor-reconciler/tests/ha.rs::unknown_or_short_app_failures_do_not_restart` `crates/orbivisor-reconciler/tests/ha.rs::a_slow_health_check_neither_restarts_nor_blocks_the_worker` | 시험 |
 | 게스트 감시는 멈춘 VM에서만 켜고 끈다 | `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-api/tests/vms.rs::guest_watch_is_turned_on_or_off_only_while_stopped` | 시험 |
 | 복구가 끝나면 경보로 알린다 | `crates/orbivisor-api/src/alerts/engine.rs::on_task` `crates/orbivisor-types/src/alert.rs::HaRecovery` | — | 코드 |
 | CLI는 준 HA 값만 바꾸고 HA를 끄면 정책을 없앤다 | `crates/orbivisorctl/src/cli.rs::ha_set` `crates/orbivisorctl/src/cli.rs::HaPolicy` `crates/orbivisorctl/src/cli.rs::ha_cell` | `crates/orbivisorctl/src/cli.rs::parses_vm_ha_commands` `crates/orbivisorctl/src/cli.rs::ha_values_keep_the_old_shape_unless_a_policy_is_given` `crates/orbivisorctl/src/cli.rs::priority_and_guest_watch_flags_change_the_policy` | 시험 |
@@ -816,11 +842,11 @@ CLI는 `orbivisorctl vm create`와 `vm set`에서 `--ha-state`·`--ha-group`·`-
 ## 확인 메모
 
 - **계보**: 계획 23(리스와 자기 강제 차단), 24(리더의 복구), 51(빠른 HA: 프로필·우선순위·미리 고른 대상·동시 시작·예약·게스트 감시), 109(실험실
-  장애 주입, wdmd), 117(경우 표, 링크 수에 따른 기본 프로필), 135(켜진 VM에서 HA 켜기). 계획 문서는 통독하지 않고 상태 줄, 실행 후 기록,
+  장애 주입, wdmd), 117(경우 표, 링크 수에 따른 기본 프로필), 135(켜진 VM에서 HA 켜기), 158(앱 감시), 159(wdmd 연결 인수). 계획 문서는 통독하지 않고 상태 줄, 실행 후 기록,
   실험실 확인만 찾아 읽었다.
 - **실기 확인**(문서의 기록이며 다시 재지 않았다):
   - 망 210초 끊김에서 자기 강제 차단 12초대, 다른 노드에서 켜짐 92초대(wdmd, `recover_after_secs` 92) — `docs/reliability.md`
-  - wdmd 노드의 orbivisord를 강제로 죽이면 88.5초에 노드가 재시작되고 같은 노드에서 다시 켜진다 — 같은 문서
+  - 계획 159 이전의 실험에서는 wdmd 노드의 orbivisord를 강제로 죽인 뒤 88.5초에 노드가 재시작됐다 — 같은 문서
   - 도는 VM의 HA를 `POST /vms/{key}/ha`로 켜고 노드가 표를 지우는 것 — 계획 135
   - 실제 장비로 확인되지 않은 것: BMC가 없어 전원 끄기 뒤의 이른 복구를 확인하지 않았다(`docs/reliability.md`의 "한계"). CI의 `ha-it`은 `process`
     방식만 돈다.
@@ -837,6 +863,7 @@ CLI는 `orbivisorctl vm create`와 `vm set`에서 `--ha-state`·`--ha-group`·`-
     여유는 2초이고 받을 노드는 `fence_after_secs`로 본다. `crates/orbivisor-types/src/node.rs::from_times`, `crates/orbivisor-api/src/ha.rs::ready`
   - HA 용량 예약의 용량에서 호스트 예약을 먼저 빼는 것은 대장 `D-4`와 같은 사실이다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 가운데 코드로만 보았거나 단언을 찾지 못한 것):
+  - 앱 감시의 기본 간격 30초와 실제 60초 대기는 코드로 확인했다. 재시작 시험은 짧은 기한을 사용한다.
   - 노드가 확인한다의 표가 사라진 뒤의 복구까지 이은 흐름(함수 단위로는 `unconfirmed_ha_vms_are_not_recovered`가 단언한다)
   - 전용 API로 켤 때의 409 `ha_unsupported`와 `ha_capacity`
   - 켜진 VM의 HA는 모든 노드가 기능을 알릴 때만 켠다의 `rolling_upgrade_from_the_previous_build`: 단언은 앞 판이 `ha-live-enable`을 모를 때만 돈다. CI의 기본 앞 판(직전 커밋)은 이미 알아 돌지 않는다(대장 `Q-1791`). 같은 409는 API 시험이 따로 본다

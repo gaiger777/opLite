@@ -1,6 +1,6 @@
 # vm-power
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 2, 4, 5, 12 · 안내서 `docs/guide/access.md`, `docs/guide/glossary.md#표준-용어`
+> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 2, 4, 5, 12, 96-8, 175, 176 · 안내서 `docs/guide/access.md`, `docs/guide/glossary.md#표준-용어`
 
 ## Purpose
 
@@ -61,7 +61,7 @@ API는 `POST /vms/{key}/actions/{action}`을 부른 사용자에게 그 VM의 `v
 ### Requirement: 다른 작업이 걸린 VM의 전원은 바꾸지 않는다
 
 API는 VM이 옮기는 중(`vm-migrate` Task나 VM 상태의 마이그레이션·클러스터 사이 옮기기 표시)이거나 `snapshot-create`·`snapshot-revert`·
-`vm-clone`·`vm-backup`·`vm-export` Task가 끝나지 않았으면 전원 동작을, `vm-untemplate`·`vm-firmware-reset`·`vm-encrypt`·`vm-decrypt` Task가
+`vm-clone`·`vm-backup`·`vm-export` Task가 끝나지 않았으면 전원 동작을, `vm-untemplate`·`vm-template-tools`·`vm-firmware-reset`·`vm-encrypt`·`vm-decrypt` Task가
 끝나지 않았으면 `start`와 `reboot`을 409로 거절하되, 강제 정지는 옮기는 중과 스냅샷 되돌리기 중에만 거절해야 한다(SHALL).
 
 #### Scenario: 스냅샷을 만드는 중의 끄기
@@ -95,6 +95,11 @@ API는 VM이 옮기는 중(`vm-migrate` Task나 VM 상태의 마이그레이션�
 - **GIVEN** VM의 `vm-export` Task가 끝나지 않았다
 - **WHEN** `start`를 부른다
 - **THEN** 409 `vm_exporting`이다
+
+#### Scenario: 게스트 에이전트를 넣는 중이다
+
+- **WHEN** `vm-template-tools`가 끝나기 전에 `POST /vms/web/actions/start` 또는 `reboot`를 부른다
+- **THEN** 409 `vm_busy`다
 
 ### Requirement: 템플릿은 켜지 않는다
 
@@ -312,7 +317,7 @@ Task 실행기는 `vm-reboot`이 끄기 전이나 다시 켜기 전에 같은 VM
 
 ### Requirement: 끄기는 게스트에 종료를 요청하고 시간이 지나면 강제로 끈다
 
-노드는 `spec.power`가 `stopped`인데 VM이 돌면 `phase`를 `stopping`으로 적고 게스트에 ACPI(에이전트로 끄는 VM은 에이전트 — `guest-agent`)로 종료를
+노드는 `spec.power`가 `stopped`인데 VM이 돌면 `phase`를 `stopping`으로 적고 게스트에 ACPI나 에이전트(`guest-agent`)로, 일반 격리 컨테이너에는 지킴이로 종료를
 요청하며, 어느 쪽이든 설정 `[reconciler] acpi_timeout_secs`(기본 60초) 안에 꺼지지 않으면 강제로 꺼야 한다(SHALL).
 
 #### Scenario: 게스트가 따른다
@@ -632,13 +637,28 @@ CLI는 `vm start`·`vm stop`·`vm reboot`을 같은 API로 보내고 Task가 끝
 - **WHEN** 단추를 누른다
 - **THEN** 그때의 VM 상태를 다시 보아 켤 수 있으면 `start`를 보내고, 이미 켜졌거나 지워졌으면 보내지 않고 까닭을 알린다
 
+### Requirement: 일반 격리 컨테이너의 종료 원인을 다시 시작한 데몬에도 알린다
+
+노드는 일반 격리 컨테이너의 실행 서비스를 이어받으며 데몬이 없는 사이에 스스로 끈 컨테이너를 게스트의 정상 종료로 보고해야 한다(SHALL).
+
+#### Scenario: 실행 중에 데몬이 다시 뜬다
+
+- **WHEN** 같은 일반 컨테이너를 두 번 시작하고 드라이버를 다시 만든다
+- **THEN** 실행 서비스는 한 번만 시작되고 새 드라이버의 목록에도 1개가 있다
+- **AND** 일반 종료는 지킴이에 `TERM`, 강제 정지는 서비스 전체에 `KILL`을 보내며 강제로 끝낸 경우 `guest_initiated=false`다
+
+#### Scenario: 데몬이 없는 동안 스스로 껐다
+
+- **WHEN** 새 드라이버가 `Halt` 기록을 발견한다
+- **THEN** 처음에는 `Busy`로 보이고 `Stopped` 사건에 `guest_initiated=true`를 실어 알린 뒤 목록에서 사라진다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 전원 동작은 원하는 전원 상태를 쓰고 Task로 답한다 | `crates/orbivisor-api/src/vms.rs::act_on_vm` `crates/orbivisor-api/src/vms.rs::modify_spec` | `crates/orbivisor-api/tests/vms.rs::start_schedules_and_stop_completes` `crates/orbivisor-api/tests/vms.rs::force_stop_does_not_wait_for_acpi` | 시험 |
 | 전원 동작을 부르려면 vm.power 권한이 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES`, `crates/orbivisor-api/src/authz/mod.rs::require` | `crates/orbivisor-api/tests/vms.rs::operators_manage_vms_and_viewers_only_read` | 시험 |
-| 다른 작업이 걸린 VM의 전원은 바꾸지 않는다 | `crates/orbivisor-api/src/vms.rs::act_on_vm` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/vm_firmware.rs::check_no_firmware_reset_task` `crates/orbivisor-api/src/snapshots.rs::check_no_migration` | `crates/orbivisor-api/tests/snapshot_tasks.rs::force_stop_during_a_memory_snapshot_fails_it_and_removes_the_tag` `crates/orbivisor-api/tests/snapshot_tasks.rs::revert_blocks_power_changes_and_stops_if_started_meanwhile` `crates/orbivisor-api/tests/templates_api.rs::an_unfinished_untemplate_blocks_start_update_and_delete` `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` `crates/orbivisor-api/tests/migrate.rs::migrate_task_makes_the_vm_busy` `crates/orbivisor-api/tests/migrate.rs::migrating_phase_makes_the_vm_busy` `crates/orbivisor-api/tests/clones.rs::unfinished_clone_blocks_power_and_changes_of_the_source` `crates/orbivisor-api/tests/backups.rs::an_unfinished_backup_holds_the_vm` `crates/orbivisor-api/tests/vtpm_api.rs::secure_boot_changes_with_a_reset_of_the_uefi_variables` | 시험 |
+| 다른 작업이 걸린 VM의 전원은 바꾸지 않는다 | `crates/orbivisor-api/src/vms.rs::act_on_vm` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/vm_firmware.rs::check_no_firmware_reset_task` `crates/orbivisor-api/src/snapshots.rs::check_no_migration` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/snapshot_tasks.rs::force_stop_during_a_memory_snapshot_fails_it_and_removes_the_tag` `crates/orbivisor-api/tests/snapshot_tasks.rs::revert_blocks_power_changes_and_stops_if_started_meanwhile` `crates/orbivisor-api/tests/templates_api.rs::an_unfinished_untemplate_blocks_start_update_and_delete` `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` `crates/orbivisor-api/tests/migrate.rs::migrate_task_makes_the_vm_busy` `crates/orbivisor-api/tests/migrate.rs::migrating_phase_makes_the_vm_busy` `crates/orbivisor-api/tests/clones.rs::unfinished_clone_blocks_power_and_changes_of_the_source` `crates/orbivisor-api/tests/backups.rs::an_unfinished_backup_holds_the_vm` `crates/orbivisor-api/tests/vtpm_api.rs::secure_boot_changes_with_a_reset_of_the_uefi_variables` `crates/orbivisor-api/tests/template_tools.rs::refused_before_a_task_is_made` | 시험 |
 | 템플릿은 켜지 않는다 | `crates/orbivisor-api/src/vms.rs::act_on_vm` `crates/orbivisor-reconciler/src/worker.rs::start_stopped` | `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` `crates/orbivisor-reconciler/tests/reconcile.rs::never_starts_a_template` | 시험 |
 | 켜기는 노드가 없는 VM에 노드를 정한다 | `crates/orbivisor-api/src/vms.rs::start_spec` `crates/orbivisor-api/src/vms.rs::no_node_error` `crates/orbivisor-api/src/vms.rs::hide_node_reasons` `crates/orbivisor-api/src/vms.rs::host_full` | `crates/orbivisor-api/tests/vms.rs::start_picks_the_less_busy_node` `crates/orbivisor-api/tests/vms.rs::start_fails_when_no_node_can_run_the_vm` `crates/orbivisor-api/tests/numa.rs::starts_place_dedicated_vms_where_cpus_are_free` | 시험 |
 | 고정된 노드가 켤 수 없으면 꺼진 VM만 다른 노드에서 켠다 | `crates/orbivisor-api/src/vms.rs::start_spec` `crates/orbivisor-api/src/vms.rs::starts_on` | `crates/orbivisor-api/tests/vms.rs::a_vm_pinned_to_a_maintenance_node_starts_elsewhere` `crates/orbivisor-api/tests/vms.rs::start_fails_when_only_the_maintenance_node_can_run_the_vm` `crates/orbivisor-api/tests/vms.rs::a_maintenance_node_cannot_be_chosen` `crates/orbivisor-api/tests/vms.rs::a_node_outside_node_affinity_is_refused_or_replaced_at_start` | 시험 |
@@ -662,9 +682,10 @@ CLI는 `vm start`·`vm stop`·`vm reboot`을 같은 API로 보내고 Task가 끝
 | 과반수를 잃어도 VM을 다시 켠다 | `crates/orbivisor-reconciler/src/worker.rs::start_stopped` `crates/orbivisor-reconciler/src/worker.rs::write_status` | `crates/orbivisor-reconciler/tests/no_quorum.rs::vm_is_restarted_without_quorum_and_status_catches_up` | 시험 |
 | 자리가 없어 멈춘 디스크를 상태에 알린다 | `crates/orbivisor-reconciler/src/worker.rs::no_space` `crates/orbivisor-reconciler/src/worker.rs::disk_place` | `crates/orbivisor-reconciler/tests/reconcile.rs::vm_paused_without_space_names_the_disk_and_volume_group` | 시험 |
 | 디스크 I/O 오류를 VM이 도는 동안 상태에 알린다 | `crates/orbivisor-reconciler/src/worker.rs::io_error_text` `crates/orbivisor-driver/src/qemu.rs::record_io_error` | `crates/orbivisor-reconciler/tests/reconcile.rs::disk_io_errors_name_the_disk_and_pool_while_the_vm_runs` | 시험 |
-| 실패한 VM은 경보 조건 vm_failed에 걸린다 | `crates/orbivisor-api/src/alerts/engine.rs` `crates/orbivisor-types/src/alert.rs::AlertCondition` | — | 코드 |
+| 실패한 VM은 경보 조건 vm_failed에 걸린다 | `crates/orbivisor-api/src/alerts/engine.rs::observe` `crates/orbivisor-types/src/alert.rs::AlertCondition` | — | 코드 |
 | CLI는 전원 동작이 끝날 때까지 기다린다 | `crates/orbivisorctl/src/cli.rs::act` `crates/orbivisorctl/src/client.rs::wait_task` | `crates/orbivisorctl/src/cli.rs::vm_stop_force_keeps_the_query` | 시험 |
 | 웹은 지금 할 수 있는 전원 동작만 연다 | `web/src/vms/actions.ts::availability` `web/src/vms/actions.ts::allowedByState` `web/src/tasks/TaskToasts.tsx::TaskToasts` | `web/src/vms/actions.test.ts` | 시험 |
+| 일반 격리 컨테이너의 종료 원인을 다시 시작한 데몬에도 알린다 | `crates/orbivisor-driver/src/split.rs::start` `crates/orbivisor-driver/src/container/driver.rs::with_units` `crates/orbivisor-driver/src/container/driver.rs::watch` `crates/orbivisor-driver/src/container/driver.rs::stop` | `crates/orbivisor-driver/src/container/driver.rs::starting_twice_is_starting_once` `crates/orbivisor-driver/src/container/driver.rs::a_halt_without_a_daemon_is_still_reported` `crates/orbivisor-driver/src/split.rs::calls_go_to_the_side_that_runs_the_vm` | 시험 |
 
 ## 확인 메모
 
@@ -675,6 +696,7 @@ CLI는 `vm start`·`vm stop`·`vm reboot`을 같은 API로 보내고 Task가 끝
   - 계획 84(6.3절)가 `dry_run` 미리 보기를 더했다.
 - **실기 확인**: 계획 2·4·5·12의 본문에는 "실기"나 "실험실"이라는 말이 없어 실기로 확인했는지 알 수 없다. 실제 QEMU로 도는 시험은
   `crates/orbivisor-reconciler/tests/qemu_restart.rs`(기능 `qemu-it`)를 보았다.
+  - 계획 96-8의 템플릿 작업과 설계 175 §5·176 §5의 전원 처리 방식을 대조했다.
 - **문서와 코드의 차이**:
   - 노드 코어 설계 5.1절은 켜기 Task가 실패하는 때를 "reconciler가 포기하면"으로만 적었다 — 코드는 600초가 지나도 실패로 끝내고, 이때
     reconciler는 포기하지 않았다.
@@ -690,6 +712,7 @@ CLI는 `vm start`·`vm stop`·`vm reboot`을 같은 API로 보내고 Task가 끝
   에이전트로 요청하는 것까지만 본다), SIGKILL까지의 10초와 그 뒤 다시 끄기, 종료 이벤트가 오지 않은
   VM의 6초, 포기한 뒤 다시 센 횟수, 기다리는 VM의 끄기, 호스트 재부팅 뒤의 켜기, 기본값(60초·5번·10분 — 시험은 줄인 값을 쓴다), CLI의 실패 출력,
   웹 정지 알림의 다시 켜기.
+  - `vm-template-tools` 대기 중 재시작 거부와 일반 격리에서 종료 신호의 구분은 코드로 확인했다.
 - **다루지 않는 것**:
   - 켜기를 막는 오버커밋 한도의 셈 — `overcommit`
   - 켜기 조건의 내용: TPM 상태(409 `tpm_state_unavailable`)와 펌웨어 능력 — `vm-firmware`, 전용 CPU·NUMA — `numa-pinning`, GPU 자리(409
@@ -716,6 +739,7 @@ CLI는 `vm start`·`vm stop`·`vm reboot`을 같은 API로 보내고 Task가 끝
   - 그 밖에 기다렸다 다시 켜는 까닭: CPU 카탈로그 — `cpu-models`, 다른 켜기의 자리 예약 — `numa-pinning`, TPM 상태 — `vm-firmware`
   - 켤 수 없는 CPU나 NUMA 자리 때문에 같은 꼴(`spec.power`는 `stopped`, `phase`는 `failed`)로 끝나는 켜기 — `cpu-models`, `numa-pinning`
   - 경보의 평가 — `alerts`, 알림 보내기 — `notification-targets`, 기본 규칙 — `alert-defaults`
+  - 컨테이너 생성·격리 기준은 `containers`에 둔다.
 - **남은 의문**:
   - 대장 Q-1: 꺼지는 중인 VM의 켜기가 한도를 넘는다(`crates/orbivisor-api/src/vms.rs::start_spec`). 같은 갈래라 CPU·NUMA·GPU 조건에 막힌 때도
     409 없이 `power`를 `running`으로 쓴다.

@@ -1,6 +1,6 @@
 # license
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 lifecycle · 계보 계획 33, 119 · 안내서 `docs/guide/subscription.md#라이선스`
+> 기준 main `79184548` (2026-12-27) · 도메인 lifecycle · 계보 계획 33, 119, 171, 174 · 안내서 `docs/guide/subscription.md#라이선스`
 
 ## Purpose
 
@@ -146,7 +146,7 @@ API는 목록에서 검증되고 다른 클러스터에 묶이지 않은 첫 키
 
 ### Requirement: 묶인 키는 그 클러스터에서만 센다
 
-API는 키의 `cluster_id`가 이 클러스터의 ID(클러스터 CA 인증서 SHA-256의 소문자 16진수 64자)와 다르면 그 키를 `wrong_cluster`로 보여
+API는 키의 `cluster_id`가 이 클러스터의 ID(최초 CA 인증서 SHA-256의 소문자 16진수 64자)와 다르면 그 키를 `wrong_cluster`로 보여
 권리에 넣지 않아야 한다(SHALL).
 
 #### Scenario: 이 클러스터에 묶인 키
@@ -163,7 +163,7 @@ API는 키의 `cluster_id`가 이 클러스터의 ID(클러스터 CA 인증서 S
 #### Scenario: 클러스터 ID를 본다
 
 - **WHEN** `viewer`가 `GET /license`를 부른다
-- **THEN** `cluster_id`는 클러스터 CA 지문에서 `sha256:`을 뺀 값이다
+- **THEN** `cluster_id`는 최초 CA 지문에서 `sha256:`을 뺀 값이며 교체 후에도 유지된다
 
 ### Requirement: 코어는 물리 코어와 소켓당 16 가운데 큰 값으로 센다
 
@@ -543,18 +543,24 @@ API는 `GET /license/join-check`에 루트의 `cluster.read`를 요구하고, `s
 - **WHEN** 키가 없는 클러스터에서 부른다
 - **THEN** `allowed`는 참이고 `over`는 거짓이다
 
-### Requirement: 사용 보고서는 클러스터 CA 키로 서명한다
+### Requirement: 사용 보고서의 서명 키는 CA 잠금에 따라 다르다
 
-API는 `GET /license/report`에 사용 보고 JSON의 base64 `payload`, 그 바이트에 대한 클러스터 CA 키의 ECDSA P-256 SHA-256 서명(DER) base64 `signature`,
-클러스터 CA 인증서 `certificate`를 답해야 한다(SHALL).
+CA 키가 잠기지 않은 경우 API는 `GET /license/report`에 사용 보고 JSON의 base64 `payload`, 그 바이트에 대한 클러스터 CA 키의 ECDSA P-256 SHA-256 서명(DER) base64 `signature`,
+클러스터 CA 인증서 `certificate`를 답하고, 잠긴 경우 형식 2로 노드 키로 서명하고 노드 인증서와 `ca_certificate`를 답해야 한다(SHALL).
 
 #### Scenario: 보고서를 확인한다
 
 - **GIVEN** 노드 하나와 노드 기준 3의 키 `acme`가 있다
-- **WHEN** 관리자가 보고서를 받아 `certificate`의 공개 키로 `signature`를 확인한다
+- **WHEN** 관리자가 잠기지 않은 클러스터의 보고서를 받아 `certificate`의 공개 키로 `signature`를 확인한다
 - **THEN** 서명이 맞고 `payload`는 `schema` 1, `used_nodes` 1, `entitled` 3, `keys`는 id와 상태만 담은 한 줄이다
 - **AND** 키 문자열과 고객 이름은 없고, id를 읽을 수 없는 키는 `keys`에서 빠진다
-- **AND** 클러스터 이름과 ID, 만든 때, 판, `state`, `metric`, `used_cores`와 노드마다 이름·소켓·물리 코어·세는 코어도 담는다
+- **AND** 클러스터 표시 이름과 ID, 만든 때, 판, `state`, `metric`, `used_cores`와 노드마다 이름·소켓·물리 코어·세는 코어도 담는다
+
+#### Scenario: CA 키가 잠긴 클러스터의 보고서
+
+- **WHEN** CA 교체 뒤 관리자가 `GET /license/report`를 부른다
+- **THEN** 200이고 디코딩한 `payload.schema`는 2이며 `cluster_id`는 교체 전에 쓰던 값이다
+- **AND** `certificate`는 서명한 노드의 인증서, `ca_certificate`는 클러스터 CA이며 `signature`는 보고서용 검증으로 확인된다
 
 ### Requirement: CLI는 같은 API로 키를 다룬다
 
@@ -702,7 +708,7 @@ CLI는 `license`와 옛 `subscription`의 하위 명령을 저마다의 API로 �
 | 권리는 지금 유효한 키 수량의 합이다 | `crates/orbivisor-types/src/license.rs::evaluate` `crates/orbivisor-types/src/license.rs::counts` | `crates/orbivisor-types/src/license.rs::stacked_keys_add_up` `crates/orbivisor-types/src/license.rs::replaces_retire_old_keys_from_the_new_start` `crates/orbivisor-types/src/license.rs::expiry_starts_the_grace_at_the_end_date` | 시험 |
 | 대체하는 키가 시작하면 옛 키를 세지 않는다 | `crates/orbivisor-types/src/license.rs::replaced_by` `crates/orbivisor-types/src/license.rs::view` | `crates/orbivisor-types/src/license.rs::replaces_retire_old_keys_from_the_new_start` | 시험 |
 | 클러스터는 한 기준으로만 센다 | `crates/orbivisor-types/src/license.rs::Keys` `crates/orbivisor-types/src/license.rs::check_new` | `crates/orbivisor-types/src/license.rs::one_metric_per_cluster` | 시험 |
-| 묶인 키는 그 클러스터에서만 센다 | `crates/orbivisor-types/src/license.rs::Keys` `crates/orbivisor-api/src/subscription.rs::context` `crates/orbivisor-types/src/subscription.rs::normalize_cluster_id` | `crates/orbivisor-types/src/license.rs::keys_bound_to_another_cluster_do_not_count` `crates/orbivisor-api/tests/license.rs::keys_are_added_previewed_and_removed` | 시험 |
+| 묶인 키는 그 클러스터에서만 센다 | `crates/orbivisor-types/src/license.rs::Keys` `crates/orbivisor-api/src/subscription.rs::context` `crates/orbivisor-types/src/subscription.rs::normalize_cluster_id` | `crates/orbivisor-api/tests/ca_identity.rs::the_cluster_id_stays_when_the_ca_changes` `crates/orbivisor-types/src/license.rs::keys_bound_to_another_cluster_do_not_count` `crates/orbivisor-api/tests/license.rs::keys_are_added_previewed_and_removed` | 시험 |
 | 코어는 물리 코어와 소켓당 16 가운데 큰 값으로 센다 | `crates/orbivisor-types/src/license.rs::node_cores` `crates/orbivisor-types/src/license.rs::counted_cores` `crates/orbivisor-types/src/license.rs::MIN_CORES_PER_SOCKET` `crates/orbivisor-types/src/license.rs::usage` | `crates/orbivisor-types/src/license.rs::cores_are_physical_with_a_socket_minimum` `crates/orbivisor-types/src/license.rs::stacked_keys_add_up` | 시험 |
 | 상태는 정한 차례로 하나를 고른다 | `crates/orbivisor-types/src/license.rs::evaluate` | `crates/orbivisor-api/tests/subscription.rs::nodes_over_the_limit_are_reported` `crates/orbivisor-types/src/license.rs::expiry_starts_the_grace_at_the_end_date` `crates/orbivisor-types/src/license.rs::invalid_keys_are_listed_with_a_fingerprint` `crates/orbivisor-types/src/license.rs::no_keys_is_none_and_never_blocks` | 시험 |
 | 고객과 구독 수준은 지금 세는 첫 키의 것이다 | `crates/orbivisor-types/src/license.rs::evaluate` `crates/orbivisor-types/src/license.rs::legacy_info` | — | 코드 |
@@ -720,7 +726,7 @@ CLI는 `license`와 옛 `subscription`의 하위 명령을 저마다의 API로 �
 | 옛 상태 조회는 여러 키의 합을 옛 모양으로 답한다 | `crates/orbivisor-types/src/license.rs::legacy_info` `crates/orbivisor-api/src/subscription.rs::get_subscription` | `crates/orbivisor-api/tests/subscription.rs::subscription_is_set_shown_and_removed` `crates/orbivisor-types/src/license.rs::opl1_keys_read_as_node_subscriptions` `crates/orbivisor-types/src/license.rs::invalid_keys_are_listed_with_a_fingerprint` `crates/orbivisor-types/src/license.rs::expiry_starts_the_grace_at_the_end_date` `crates/orbivisor-api/tests/license.rs::keys_are_added_previewed_and_removed` | 시험 |
 | 옛 넣기와 지우기는 목록 전체를 바꾼다 | `crates/orbivisor-api/src/subscription.rs::put_subscription` `crates/orbivisor-api/src/subscription.rs::delete_subscription` `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/settings.rs::write` | `crates/orbivisor-api/tests/license.rs::keys_are_added_previewed_and_removed` `crates/orbivisor-api/tests/subscription.rs::subscription_is_set_shown_and_removed` `crates/orbivisor-api/tests/subscription.rs::subscription_waits_until_every_node_runs_this_build` `crates/orbivisor-api/tests/audit.rs::a_subscription_key_is_recorded_by_its_id` | 시험 |
 | 노드를 더하기 전에 모자라는지 알 수 있다 | `crates/orbivisor-api/src/subscription.rs::license_join_check` `crates/orbivisor-types/src/license.rs::join_check` | `crates/orbivisor-api/tests/license.rs::join_check_shows_the_shortfall` `crates/orbivisor-types/src/license.rs::join_check_counts_cores_for_core_clusters` `crates/orbivisor-types/src/license.rs::grace_starts_when_the_shortfall_starts` | 시험 |
-| 사용 보고서는 클러스터 CA 키로 서명한다 | `crates/orbivisor-api/src/subscription.rs::license_report` `crates/orbivisor-api/src/subscription.rs::sign_with_ca` `crates/orbivisor-api/src/subscription.rs::UsageReportPayload` | `crates/orbivisor-api/tests/license.rs::the_usage_report_is_signed_by_the_cluster_ca` | 시험 |
+| 사용 보고서의 서명 키는 CA 잠금에 따라 다르다 | `crates/orbivisor-api/src/subscription.rs::license_report` `crates/orbivisor-api/src/subscription.rs::sign_with_ca` `crates/orbivisor-api/src/subscription.rs::UsageReportPayload` | `crates/orbivisor-api/tests/license.rs::the_usage_report_is_signed_by_the_cluster_ca` `crates/orbivisor-api/tests/ca_identity.rs::a_locked_cluster_signs_the_usage_report_with_the_node_key` | 시험 |
 | CLI는 같은 API로 키를 다룬다 | `crates/orbivisorctl/src/license.rs::license` `crates/orbivisorctl/src/license.rs::read_key` `crates/orbivisorctl/src/license.rs::status_lines` `crates/orbivisorctl/src/license.rs::preview_lines` `crates/orbivisorctl/src/cli.rs::subscription` `crates/orbivisorctl/src/cli.rs::SubscriptionCmd` | `crates/orbivisorctl/src/license.rs::commands_call_the_license_api` `crates/orbivisorctl/src/license.rs::show_lines_and_rows` `crates/orbivisorctl/src/license.rs::preview_lines_say_what_changes` `crates/orbivisorctl/src/cli.rs::subscription_set_show_and_remove` `crates/orbivisorctl/src/cli.rs::subscription_key_can_come_from_stdin` | 시험 |
 | 발급 도구는 규칙에 맞는 키만 낸다 | `crates/orbivisor-api/src/bin/orbivisor-license.rs::run` `crates/orbivisor-types/src/subscription.rs::sign_v2` `crates/orbivisor-types/src/subscription.rs::generate_key` | `crates/orbivisor-api/tests/opl_license.rs::keygen_then_issue_makes_a_key_this_public_key_verifies` `crates/orbivisor-api/tests/opl_license.rs::issue_takes_the_opl2_fields` `crates/orbivisor-api/tests/opl_license.rs::issue_rejects_bad_input` | 시험 |
 | 정식 패키지는 발급 공개 키로 빌드한 것만 만든다 | `packaging/deb/build-deb.sh` | `packaging/tests/build-deb-test.sh` | 시험 |
@@ -729,6 +735,7 @@ CLI는 `license`와 옛 `subscription`의 하위 명령을 저마다의 API로 �
 
 ## 확인 메모
 
+- **증분 계보**: 계획 171의 CA 교체 후에도 유지되는 신원과 형식 2의 노드 서명, 계획 174의 보고서 표시 이름을 대조했다. CA 잠금은 `cluster-ca`가 다룬다.
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-05-install-update-subscription-design.md` §4와 계획 33이 `opl1` 키 하나, `/subscription`, 발급 도구, 패키지의
     공개 키 검사를 만들었다. 그때는 클러스터 묶기를 넣지 않기로 했다.
