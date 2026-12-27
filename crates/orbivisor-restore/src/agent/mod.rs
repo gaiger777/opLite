@@ -25,6 +25,7 @@ use rustix::io::Errno;
 pub use fs::{DirFs, Fs, MemFs, Meta};
 pub use inject::{Injected, Root};
 
+use crate::personalise::Settings;
 use crate::proto::{
     AgentError, Entry, EntryKind, ErrorCode, Frame, FrameKind, Hello, InjectFile, Item,
     MAX_PAGE_ENTRIES, MAX_PATH_DEPTH, MAX_PAYLOAD, MAX_TEXT, MAX_WALK_PATHS, Name, Reply, Request,
@@ -50,6 +51,10 @@ pub trait Volumes: Send + Sync {
         &self,
         _write: &dyn Fn(&Root) -> Result<Injected, AgentError>,
     ) -> Result<(String, Injected), AgentError> {
+        Err(bad_request("this helper is read-only"))
+    }
+    /// 첫 디스크 전체가 컨테이너의 루트다. 쓰기로 붙여 고치고 뗀다(계획 176).
+    fn personalise(&self, _settings: &Settings) -> Result<(), AgentError> {
         Err(bad_request("this helper is read-only"))
     }
 }
@@ -107,6 +112,14 @@ impl Volumes for FixedVolumes {
             .ok_or_else(|| bad_request("this helper is read-only"))?;
         let root = Root::open(dir).map_err(|e| fs_error(&e))?;
         Ok((volume.clone(), write(&root)?))
+    }
+
+    fn personalise(&self, settings: &Settings) -> Result<(), AgentError> {
+        let (_, dir) = self
+            .root
+            .as_ref()
+            .ok_or_else(|| bad_request("this helper is read-only"))?;
+        crate::personalise::personalise(dir, settings).map_err(|e| fs_error(&e))
     }
 }
 
@@ -511,6 +524,10 @@ fn handle<V: Volumes + ?Sized, W: Write>(
                 os: done.os,
                 init: done.init,
             })
+        }
+        Request::Personalise { settings } => {
+            volumes.personalise(settings)?;
+            s.reply(&Reply::Personalised)
         }
         Request::Cancel { .. } | Request::Shutdown => Ok(()),
     }

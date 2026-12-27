@@ -12,9 +12,9 @@
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs::{self, OpenOptions};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,11 +25,15 @@ use super::inject::{Injected, Root, is_system_root};
 use super::mount::{FsClass, RETRY_NOTE, classify};
 use super::probe::{self, BlockProbe, DiskProbe, Found, LvProbe, PvReport};
 use super::{DirFs, Mounted, ServeOptions, Volumes, serve};
+use crate::personalise::Settings;
 use crate::proto::{AgentError, ErrorCode, Hello, PORT_NAME, PROTO_VERSION, Volume};
 
 const BLKID: &str = "/bin/blkid";
 const LVM: &str = "/bin/lvm";
 const MOUNT_ROOT: &str = "/mnt";
+/// 쓰기 도우미가 고칠 루트를 붙이는 곳
+const SYSTEM_ROOT: &str = "/run/orbivisor-root";
+const PERSONALISE_ARG: &str = "personalise";
 /// 이미지 빌더가 쓰는 이미지 판(없으면 crate 판)
 const IMAGE_VERSION_FILE: &str = "/etc/orbivisor/image-version";
 /// 메타데이터를 쓰지 않고 활성화, 씬 풀 검사 건너뜀, udev 없이 장치 노드를 스스로, 백업·보관 파일 쓰지 않음
@@ -307,7 +311,7 @@ impl Volumes for SystemVolumes {
                 .collect()
         };
         found.sort();
-        let dir = Path::new("/run/orbivisor-root");
+        let dir = Path::new(SYSTEM_ROOT);
         fs::create_dir_all(dir).map_err(|e| io("mkdir", e))?;
         let unmount = || {
             rustix::mount::unmount(dir, rustix::mount::UnmountFlags::empty())
@@ -368,6 +372,63 @@ impl Volumes for SystemVolumes {
         unmount()?;
         done.map(|d| (id, d))
     }
+
+    fn personalise(&self, settings: &Settings) -> Result<(), AgentError> {
+        if !self.writable {
+            return Err(super::bad_request("this helper is read-only"));
+        }
+        let io = |what: &str, e: io::Error| {
+            AgentError::new(ErrorCode::Io, super::short(format!("{what}: {e}")))
+        };
+        let dir = Path::new(SYSTEM_ROOT);
+        fs::create_dir_all(dir).map_err(|e| io("mkdir", e))?;
+        // 파티션이나 LVM은 찾지 않는다. ext4가 아니면 붙지 않는다.
+        rustix::mount::mount(
+            super::boxed::DISK,
+            dir,
+            "ext4",
+            SAFE,
+            None::<&std::ffi::CStr>,
+        )
+        .map_err(|e| io("cannot mount the root of the container", e.into()))?;
+        let done = personalise_inside(dir, settings).and_then(|()| {
+            let root = fs::File::open(dir).map_err(|e| io("open", e))?;
+            rustix::fs::syncfs(&root).map_err(|e| io("sync", e.into()))
+        });
+        rustix::mount::unmount(dir, rustix::mount::UnmountFlags::empty())
+            .map_err(|e| io("unmount", e.into()))?;
+        done
+    }
+}
+
+/// 루트 안으로 `chroot`한 자식에서 고친다: 안의 링크는 그 루트를 가리키고 이 도우미의 파일에는 닿지 않는다.
+fn personalise_inside(root: &Path, settings: &Settings) -> Result<(), AgentError> {
+    let failed =
+        |e: &dyn std::fmt::Display| AgentError::new(ErrorCode::Io, super::short(e.to_string()));
+    let text = serde_json::to_vec(settings).map_err(|e| failed(&e))?;
+    let mut child = Command::new("/proc/self/exe")
+        .arg(PERSONALISE_ARG)
+        .arg(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| failed(&e))?;
+    // 자식이 읽기 전에 끝나면 까닭은 아래에서 읽는다.
+    let _ = child.stdin.take().expect("piped").write_all(&text);
+    let out = child.wait_with_output().map_err(|e| failed(&e))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(failed(&String::from_utf8_lossy(&out.stderr).trim()))
+}
+
+/// [`personalise_inside`]의 자식
+fn personalise_child(root: &Path) -> io::Result<()> {
+    let settings = serde_json::from_reader(io::stdin().lock())?;
+    std::os::unix::fs::chroot(root)?;
+    std::env::set_current_dir("/")?;
+    crate::personalise::personalise(Path::new("/"), &settings)
 }
 
 /// `/proc`·`/sys`·`/dev`·`/run`·`/mnt`
@@ -488,8 +549,21 @@ fn power_off() -> ! {
     }
 }
 
+/// 이 프로그램의 진입점: PID 1이거나, PID 1이 띄운 [`personalise_child`]다.
+pub fn run() -> ! {
+    let mut args = std::env::args_os().skip(1);
+    if std::process::id() != 1 && args.next().is_some_and(|a| a == PERSONALISE_ARG) {
+        let done = personalise_child(Path::new(&args.next().unwrap_or_default()));
+        if let Err(e) = &done {
+            eprintln!("{e}");
+        }
+        std::process::exit(done.is_err().into());
+    }
+    run_pid1()
+}
+
 /// PID 1 진입점: 끝나거나 실패하면 전원을 끈다(돌아오지 않음).
-pub fn run_pid1() -> ! {
+fn run_pid1() -> ! {
     std::panic::set_hook(Box::new(|info| {
         eprintln!("orbivisor-restore-agent: {info}");
         power_off();

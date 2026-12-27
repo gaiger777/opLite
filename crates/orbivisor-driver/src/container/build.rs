@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use orbivisor_restore::personalise::Settings;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -34,6 +35,22 @@ pub struct RootfsRequest {
     pub password_hash: Option<String>,
     /// NIC마다 systemd-networkd 설정(`eth0`부터). None이면 루트에 있는 것을 둔다.
     pub networks: Vec<Option<String>>,
+    /// 강한 격리(계획 176): 자기 커널로 켠다.
+    pub own_kernel: bool,
+}
+
+impl RootfsRequest {
+    /// 루트에 적을 것
+    pub fn settings(&self) -> Settings {
+        Settings {
+            hostname: self.hostname.clone(),
+            ssh_keys: self.ssh_keys.clone(),
+            password_hash: self.password_hash.clone(),
+            networks: self.networks.clone(),
+            fresh: self.archive.is_some(),
+            own_kernel: self.own_kernel,
+        }
+    }
 }
 
 /// 볼륨 `volume_id`에 루트를 만들거나 있는 루트를 고친다. 만들다 실패하거나 도중에 죽으면 볼륨에 이름표가 없어 켜지지 않는다. `exe`는
@@ -130,11 +147,12 @@ mod helper {
     use std::io::{self, Read, Seek, Write};
     use std::process::Command;
 
+    use orbivisor_restore::personalise::personalise;
     use rustix::process::{WaitOptions, waitpid};
 
     use super::super::ids::{UID_COUNT, UidRanges};
     use super::super::rootfs::{FINISHED_LABEL, finished, mount_args};
-    use super::super::unpack::{MAX_FILES, personalise, unpack};
+    use super::super::unpack::{MAX_FILES, unpack};
     use super::*;
 
     pub(super) fn run(request: &Path) -> Result<(), String> {
@@ -171,7 +189,7 @@ mod helper {
             Some(archive) => inside(archive, &mount, &req),
             None => {
                 enter(&mount)?;
-                personalise(Path::new("/"), &req).map_err(|e| e.to_string())
+                personalise(Path::new("/"), &req.settings()).map_err(|e| e.to_string())
             }
         });
         // 내려야 다 쓰인다. 실패했어도 내린다.
@@ -213,7 +231,7 @@ mod helper {
             Err(e) => return Err(e.to_string()),
             _ => {}
         }
-        personalise(root, req).map_err(|e| e.to_string())
+        personalise(root, &req.settings()).map_err(|e| e.to_string())
     }
 
     /// `tar`는 바깥 오류에 "무엇을 하다"만 적고 까닭은 안에 둔다.

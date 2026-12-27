@@ -25,6 +25,7 @@ use orbivisor_qemu::{
     HelperDisk, HelperDrop, HostProfile, LiveRestoreSource, RestoreHelperArgs,
     build_restore_helper_cmdline,
 };
+use orbivisor_restore::personalise::Settings;
 use orbivisor_restore::proto::{
     self, AgentError, Entry, EntryKind, Event, Frame, FrameDecoder, FrameKind, Hello, InitSystem,
     InjectFile, Name, Reply, Request, StreamCheck, Volume,
@@ -905,6 +906,14 @@ impl HelperClient {
         }
         match self.single(Request::Inject).await? {
             Reply::Injected { volume, os, init } => Ok(InjectedAgent { volume, os, init }),
+            _ => Err(self.inner.violation("unexpected reply")),
+        }
+    }
+
+    /// 디스크의 컨테이너 루트를 그 안에서 고친다(계획 176, 쓰기 도우미만)
+    pub async fn personalise(&self, settings: Settings) -> Result<(), HelperError> {
+        match self.single(Request::Personalise { settings }).await? {
+            Reply::Personalised => Ok(()),
             _ => Err(self.inner.violation("unexpected reply")),
         }
     }

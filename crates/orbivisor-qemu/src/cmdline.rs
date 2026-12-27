@@ -1314,7 +1314,7 @@ pub const MAX_HELPER_DISKS: usize = 24;
 
 /// 도우미 이미지의 통신 규약 판(`opl.proto=` — 에이전트가 다르면 끈다). `orbivisor_restore::proto::PROTO_VERSION`과 같아야
 /// 한다(orbivisor-driver 시험이 본다).
-pub const HELPER_PROTO: u32 = 3;
+pub const HELPER_PROTO: u32 = 4;
 
 /// 파일 복원 도우미 VM의 QEMU 인자(바이너리 제외, 계획 69 §7.4). 펌웨어 없이 커널을 바로 올리고(`-kernel`·`-initrd`),
 /// 장치는 디스크마다 virtio-blk(읽기 전용 원본 → 덮개), virtio-serial 하나, virtio-rng, 직렬 콘솔(파일)뿐이다 —
@@ -3844,7 +3844,7 @@ mod tests {
         let mut a = helper_args(Arch::Aarch64, Accel::Kvm, &disks, None, false);
         a.writable = true;
         let line = build_restore_helper_cmdline(&a).unwrap().join(" ");
-        assert!(line.contains(" opl.proto=3 opl.write=1 "), "{line}");
+        assert!(line.contains(" opl.proto=4 opl.write=1 "), "{line}");
         assert!(line.contains("server.path=/run/fr/nbd0.sock,export=,node-name=src0 -device virtio-blk-pci,drive=src0,serial=opl-disk0"), "{line}");
         assert!(
             !line.contains("read-only") && !line.contains("/o0.qcow2"),
@@ -3914,7 +3914,7 @@ mod tests {
             "-name orbivisor-fr-00000000-0000-0000-0000-000000000000 -nodefaults -no-user-config -display none -net none",
             " -machine virt,accel=tcg,gic-version=max -cpu max,pauth-impdef=on -smp 2 -m 512M",
             " -kernel /usr/share/orbivisor/restore/aarch64/Image -initrd /usr/share/orbivisor/restore/aarch64/initrd.img",
-            " -append console=ttyAMA0 panic=-1 quiet opl.session=00000000-0000-0000-0000-000000000000 opl.proto=3",
+            " -append console=ttyAMA0 panic=-1 quiet opl.session=00000000-0000-0000-0000-000000000000 opl.proto=4",
             " -blockdev driver=nbd,server.type=unix,server.path=/run/orbivisor/file-restore/x/nbd,,1.sock,export=disk0,read-only=on,node-name=src0",
             " -blockdev driver=qcow2,file.driver=file,file.filename=/var/lib/orbivisor/file-restore/x/ov0.qcow2,backing=src0,node-name=ov0",
             " -device virtio-blk-pci,drive=ov0,serial=opl-disk0",

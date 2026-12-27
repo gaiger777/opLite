@@ -421,6 +421,7 @@ async fn an_image_becomes_a_container() {
         path
     };
     let request = |volume: &Path, archive: &str| RootfsRequest {
+        own_kernel: false,
         archive: Some(archive.into()),
         volume: volume.into(),
         hostname: "from-image".into(),

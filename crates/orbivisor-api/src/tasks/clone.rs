@@ -16,9 +16,9 @@ use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::snapshot::SnapshotPhase;
 use orbivisor_types::storage::{
-    PoolBackend, StoragePool, StoragePoolSpec, Volume, VolumeSpec,
-    default_pool_format, pool_error_on, pool_formats, pool_is_block, pool_listed_on,
-    pool_supports_linked_clones, pool_usable_on,
+    PoolBackend, StoragePool, StoragePoolSpec, Volume, VolumeSpec, default_pool_format,
+    pool_error_on, pool_formats, pool_is_block, pool_listed_on, pool_supports_linked_clones,
+    pool_usable_on,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
 use orbivisor_types::template::{CloneOverrides, apply_overrides, grown_disks};

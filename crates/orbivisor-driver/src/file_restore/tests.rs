@@ -903,3 +903,35 @@ async fn an_agent_that_ignores_the_window_is_closed() {
     // 아무도 읽지 않으니 가짜 에이전트의 남은 쓰기는 막혀 있다.
     flood.abort();
 }
+
+/// 쓰기 도우미에 컨테이너의 루트를 고치게 한다. 읽기 전용 도우미는 거절한다.
+#[tokio::test]
+async fn a_helper_personalises_a_container_root() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("usr/lib/systemd")).unwrap();
+    std::fs::write(dir.path().join("usr/lib/systemd/systemd"), "").unwrap();
+    let settings = orbivisor_restore::personalise::Settings {
+        hostname: "copy".into(),
+        ssh_keys: Vec::new(),
+        password_hash: None,
+        networks: vec![Some("net\n".into())],
+        fresh: false,
+        own_kernel: true,
+    };
+    for writable in [false, true] {
+        let l = HelperLaunch {
+            writable,
+            ..launch()
+        };
+        let root = Some(dir.path().to_path_buf());
+        let helper = fake_helper(&l, Vec::new(), root, quick()).await.unwrap();
+        let done = helper.client.personalise(settings.clone()).await;
+        assert_eq!(done.is_ok(), writable, "{done:?}");
+        stop_helper(helper).await;
+        assert_eq!(dir.path().join("etc/hostname").exists(), writable);
+    }
+    let read = |p: &str| std::fs::read_to_string(dir.path().join(p)).unwrap();
+    assert_eq!(read("etc/hostname"), "copy\n");
+    let network = "etc/systemd/network/10-orbivisor-eth0.network";
+    assert_eq!(read(network), "net\n");
+}

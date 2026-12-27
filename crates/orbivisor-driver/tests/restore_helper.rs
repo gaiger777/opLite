@@ -749,3 +749,72 @@ async fn the_agent_is_injected_into_real_images() {
         stop_helper(h).await;
     }
 }
+
+/// 손님이 고친 루트가 도우미를 밖으로 이끌지 못한다. 고정물 `guest-root.img`(ext4)의 `etc`는 `/usr/evil`로 가는 절대 링크이고
+/// `usr/evil/hosts`는 파이프다: 그 링크는 도우미가 아니라 그 루트의 `/usr/evil`이다.
+#[tokio::test]
+async fn a_guest_root_cannot_lead_the_helper_outside() {
+    use orbivisor_driver::{DirStorage, Storage, VolumeSource};
+    use orbivisor_types::runtime::ImageFormat;
+    let Some(e) = env().await else { return };
+    let fixture = e.fixtures.join("guest-root.img");
+    if !fixture.exists() {
+        eprintln!("no fixture guest-root.img");
+        return;
+    }
+    let disk = e.root.join("guest-root.img");
+    std::fs::copy(&fixture, &disk).unwrap();
+    let size = std::fs::metadata(&disk).unwrap().len();
+    let src = VolumeSource {
+        key: None,
+        path: disk.clone(),
+        format: ImageFormat::Raw,
+        snapshot: None,
+        size_bytes: size,
+        rbd: None,
+    };
+    let storage = DirStorage::new(&e.qemu_img, "/nonexistent");
+    let target = storage
+        .open_target(Path::new("qemu-nbd"), &src, &e.root.join("w.sock"))
+        .await
+        .unwrap();
+    let launch = HelperLaunch {
+        id: Uuid::now_v7(),
+        image: e.image.clone(),
+        disks: vec![HelperSource {
+            source: LiveRestoreSource::Nbd {
+                socket: target.socket.clone(),
+                export: target.export.clone(),
+            },
+            size,
+            key: None,
+        }],
+        writable: true,
+    };
+    let h = Box::pin(e.hv.start_restore_helper(&e.helper_config(), &launch))
+        .await
+        .unwrap();
+    let settings = orbivisor_restore::personalise::Settings {
+        hostname: "copy".into(),
+        ssh_keys: Vec::new(),
+        password_hash: None,
+        networks: Vec::new(),
+        fresh: false,
+        own_kernel: true,
+    };
+    let done = h.client.personalise(settings).await;
+    stop_helper(h).await;
+    target.close().await;
+    done.unwrap();
+
+    let source = e.qcow2(disk.to_str().unwrap()).unwrap();
+    let h = e
+        .start(Uuid::now_v7(), vec![source], &e.helper_config())
+        .await;
+    let volume = h.client.probe().await.unwrap()[0].id.clone();
+    h.client.mount(&volume).await.unwrap();
+    assert_eq!(read_file(&h, &volume, "usr/evil/hostname").await, b"copy\n");
+    let hosts = read_file(&h, &volume, "usr/evil/hosts").await;
+    assert_eq!(hosts, b"127.0.1.1 copy\n");
+    stop_helper(h).await;
+}

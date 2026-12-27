@@ -1,4 +1,4 @@
-//! opld ↔ 도우미 에이전트 통신 규약(판 3, 설계 §9.2). virtio-serial 위 바이트 흐름에 틀을 붙인다:
+//! opld ↔ 도우미 에이전트 통신 규약(판 4, 설계 §9.2). virtio-serial 위 바이트 흐름에 틀을 붙인다:
 //! `u32 길이(BE, 머리 9바이트 포함)` · `u32 흐름 번호(BE)` · `u8 종류` · 내용. `Req`·`Resp`·`Err`의 내용은 JSON,
 //! `Data`는 날 바이트, `End`는 비어 있다. 내용은 1 MiB를 넘지 않는다.
 //!
@@ -21,8 +21,10 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
+use crate::personalise::Settings;
+
 /// 통신 규약 판. 커널 명령줄 `opl.proto=`·`Hello.proto`·이미지 `manifest.json`이 같아야 한다.
-pub const PROTO_VERSION: u32 = 3;
+pub const PROTO_VERSION: u32 = 4;
 /// 도우미 VM의 virtio-serial 포트 이름
 pub const PORT_NAME: &str = "org.orbivisor.restore.0";
 
@@ -506,6 +508,8 @@ pub enum Request {
     },
     /// 받은 파일들을 디스크의 Linux 루트에 넣는다(판 3, 쓰기 도우미만 — `Probe` 뒤) → [`Reply::Injected`]
     Inject,
+    /// 첫 디스크 전체가 컨테이너의 루트(ext4)다. 그 안에 이름·주소를 적는다(판 4, 쓰기 도우미만) → [`Reply::Personalised`]
+    Personalise { settings: Settings },
     /// 흐름 `stream`을 멈춤(그 흐름은 `Err cancelled`로 끝남) → `End`
     Cancel { stream: u32 },
     /// 끝냄(`End` 뒤 에이전트는 전원을 끈다)
@@ -709,6 +713,8 @@ pub enum Reply {
         os: String,
         init: InitSystem,
     },
+    /// 컨테이너의 루트를 고치고 언마운트까지 했다
+    Personalised,
 }
 
 /// 실패 까닭 종류
@@ -919,6 +925,7 @@ enum Op {
     Walk,
     InjectFile,
     Inject,
+    Personalise,
     Control,
 }
 
@@ -961,6 +968,7 @@ impl StreamCheck {
             Request::Walk { .. } => Op::Walk,
             Request::InjectFile { .. } => Op::InjectFile,
             Request::Inject => Op::Inject,
+            Request::Personalise { .. } => Op::Personalise,
             Request::Cancel { .. } | Request::Shutdown => Op::Control,
         };
         StreamCheck {
@@ -1156,6 +1164,9 @@ impl StreamCheck {
                 Reply::Progress { .. },
             ) => {}
             (Op::InjectFile, State::Start, Reply::Stored { .. }) => {
+                self.state = State::Answered;
+            }
+            (Op::Personalise, State::Start, Reply::Personalised) => {
                 self.state = State::Answered;
             }
             (Op::Inject, State::Start, Reply::Injected { volume, os, .. }) => {

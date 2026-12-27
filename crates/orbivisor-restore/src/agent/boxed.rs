@@ -43,7 +43,7 @@ fn superblock(device: &fs::File) -> io::Result<Vec<u8>> {
 }
 
 #[cfg(target_os = "linux")]
-const DISK: &str = "/dev/vda";
+pub(super) const DISK: &str = "/dev/vda";
 #[cfg(target_os = "linux")]
 const ROOT: &str = "/mnt/root";
 

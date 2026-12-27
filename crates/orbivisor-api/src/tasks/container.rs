@@ -68,6 +68,7 @@ pub(super) async fn create(
         .map_err(|e| e.to_string())?;
     let request = RootfsRequest {
         archive: Some(archive.clone()),
+        own_kernel: !draft.spec.shares_kernel(),
         volume: PathBuf::new(),
         hostname: ci.hostname.clone().unwrap_or_else(|| draft.name.clone()),
         ssh_keys: ci.ssh_keys.clone(),
@@ -126,6 +127,7 @@ pub(super) async fn adopt(
         .collect();
     let request = RootfsRequest {
         archive: None,
+        own_kernel: !vm.spec.shares_kernel(),
         volume: PathBuf::new(),
         hostname: vm.name.clone(),
         ssh_keys: Vec::new(),

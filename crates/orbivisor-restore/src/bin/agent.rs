@@ -4,7 +4,7 @@
 
 #[cfg(target_os = "linux")]
 fn main() {
-    orbivisor_restore::agent::linux::run_pid1()
+    orbivisor_restore::agent::linux::run()
 }
 
 #[cfg(not(target_os = "linux"))]
