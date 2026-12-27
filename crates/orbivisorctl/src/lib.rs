@@ -47,6 +47,7 @@ mod power;
 mod recovery_check;
 mod rehearse;
 mod routing;
+mod san;
 mod sdn;
 mod secrets;
 mod security;

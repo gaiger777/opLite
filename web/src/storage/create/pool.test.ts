@@ -194,3 +194,51 @@ it("sends extra portals and CHAP only when every node knows iscsi-chap, and mask
     mutualSecret: "",
   });
 });
+
+it("sends the NVMe target, masks its keys, and copies everything but the keys", () => {
+  const key = "DHHC-1:00:AAAA:";
+  const form = base({
+    name: "san",
+    kind: "lvm-shared",
+    vg: "san",
+    nvme: true,
+    nvmePortals: ["10.0.0.5", "10.0.1.5"],
+    nqn: "nqn.2014-08.org.example:s1",
+    nvmeAuth: true,
+    nvmeKey: key,
+    nvmeMutualKey: key,
+  });
+  expect(poolErrors(form, NODES)).toEqual({ nvmeMutualKey: "san.errors.sameKey" });
+  const bad = { ...form, nvmePortals: [], nqn: "nqn.a,hostnqn=x", nvmeKey: "k", nvmeMutualKey: "" };
+  expect(Object.keys(poolErrors(bad, NODES))).toEqual(["nvmePortals", "nqn", "nvmeKey"]);
+  const req = poolRequest({ ...form, nvmeMutualKey: "DHHC-1:00:BBBB:" }, NODES);
+  expect(req.spec.backend).toEqual({
+    kind: "lvm-shared",
+    vg: "san",
+    nvme: {
+      portals: ["10.0.0.5", "10.0.1.5"],
+      nqn: "nqn.2014-08.org.example:s1",
+      auth: { key, mutual: { key: "DHHC-1:00:BBBB:" } },
+    },
+  });
+  expect(JSON.stringify(maskChap(req))).not.toMatch(/AAAA|BBBB/);
+  const similar = poolFormFrom(
+    pool("san", {
+      backend: {
+        kind: "lvm-shared",
+        vg: "san",
+        nvme: { portals: ["10.0.0.5"], nqn: "nqn.x", auth: { mutual: {} } },
+      },
+    }),
+    ["san"],
+  );
+  expect(similar).toMatchObject({
+    nvme: true,
+    iscsi: false,
+    nvmePortals: ["10.0.0.5"],
+    nqn: "nqn.x",
+    nvmeAuth: true,
+    nvmeKey: "",
+    nvmeMutualKey: "",
+  });
+});

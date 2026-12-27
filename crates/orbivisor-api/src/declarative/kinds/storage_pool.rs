@@ -29,10 +29,12 @@ use crate::state::AppState;
 
 pub(crate) struct PoolAdapter;
 
-/// 비밀 칸(CHAP 비밀·상호 CHAP 비밀)
+/// 비밀 칸(CHAP 비밀·상호 CHAP 비밀, NVMe 키·상호 키)
 const SECRETS: &[&str] = &[
     "backend.iscsi.chap.secret",
     "backend.iscsi.chap.mutual.secret",
+    "backend.nvme.auth.key",
+    "backend.nvme.auth.mutual.key",
 ];
 /// 비밀마다 그 비밀을 보낼 대상(포털·타깃·사용자 — 바뀌면 저장한 비밀을 채우지 않는다)
 const SECRET_TARGETS: &[(&str, &[&str])] = &[
@@ -54,14 +56,30 @@ const SECRET_TARGETS: &[(&str, &[&str])] = &[
             "/backend/iscsi/chap/mutual/user",
         ],
     ),
+    (
+        "backend.nvme.auth.key",
+        &["/backend/nvme/portals", "/backend/nvme/nqn"],
+    ),
+    (
+        "backend.nvme.auth.mutual.key",
+        &["/backend/nvme/portals", "/backend/nvme/nqn"],
+    ),
 ];
 
-/// `backend`에서 바꿀 수 있는 칸(CHAP·추가 포털)을 뺀 꼴 — 이것이 다르면 바꿀 수 없다.
+/// `backend`에서 바꿀 수 있는 칸
+const CHANGEABLE: &str =
+    "backend.iscsi.chap, backend.iscsi.portals, backend.nvme.auth and backend.nvme.portals";
+
+/// `backend`에서 바꿀 수 있는 칸([`CHANGEABLE`])을 뺀 꼴 — 이것이 다르면 바꿀 수 없다.
 fn fixed_backend(spec: &Value) -> Value {
     let mut backend = spec.get("backend").cloned().unwrap_or(Value::Null);
     if let Some(iscsi) = backend.get_mut("iscsi").and_then(Value::as_object_mut) {
         iscsi.remove("chap");
         iscsi.remove("portals");
+    }
+    if let Some(nvme) = backend.get_mut("nvme").and_then(Value::as_object_mut) {
+        nvme.remove("auth");
+        nvme.remove("portals");
     }
     backend
 }
@@ -174,7 +192,7 @@ impl Adapter for PoolAdapter {
                 out.push(Problem::error(
                     "immutable",
                     format!(
-                        "StoragePool {:?}: only backend.iscsi.chap and backend.iscsi.portals can change; delete and recreate it by hand",
+                        "StoragePool {:?}: only {CHANGEABLE} can change; delete and recreate it by hand",
                         check.name
                     ),
                     Some("backend".into()),
@@ -259,6 +277,8 @@ impl Adapter for PoolAdapter {
                 }),
                 iscsi_chap: None,
                 iscsi_portals: None,
+                nvme_auth: None,
+                nvme_portals: None,
                 // 빠지면 기본(`none`)이다.
                 wipe_on_delete: if fields.iter().any(|x| x == "wipe_on_delete") {
                     let mode: Option<WipeMode> =
@@ -273,10 +293,10 @@ impl Adapter for PoolAdapter {
             if fields.iter().any(|x| x == "backend") {
                 secret::ensure_resolved(&desired, SECRETS)?;
                 if fixed_backend(&live.spec) != fixed_backend(&desired) {
-                    return Err(ApiError::bad_request(
-                        "only backend.iscsi.chap and backend.iscsi.portals can change",
-                    )
-                    .with_code("immutable"));
+                    return Err(
+                        ApiError::bad_request(format!("only {CHANGEABLE} can change"))
+                            .with_code("immutable"),
+                    );
                 }
                 let at = |v: &Value, p: &str| v.pointer(p).cloned().unwrap_or(Value::Null);
                 let (chap, portals) = ("/backend/iscsi/chap", "/backend/iscsi/portals");
@@ -286,6 +306,13 @@ impl Adapter for PoolAdapter {
                 if at(&desired, portals) != at(&live.spec, portals) {
                     let list: Option<Vec<String>> = typed(&at(&desired, portals)).map_err(bad)?;
                     patch.iscsi_portals = Some(list.unwrap_or_default());
+                }
+                let (auth, portals) = ("/backend/nvme/auth", "/backend/nvme/portals");
+                if at(&desired, auth) != at(&live.spec, auth) {
+                    patch.nvme_auth = Some(typed(&at(&desired, auth)).map_err(bad)?);
+                }
+                if at(&desired, portals) != at(&live.spec, portals) {
+                    patch.nvme_portals = Some(typed(&at(&desired, portals)).map_err(bad)?);
                 }
             }
             Box::pin(patch_pool(

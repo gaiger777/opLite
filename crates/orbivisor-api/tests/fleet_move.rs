@@ -706,6 +706,7 @@ async fn as_shared_lvm(env: &Env, host_id: u16) {
     pool.spec.backend = PoolBackend::LvmShared {
         vg: "san".into(),
         iscsi: None,
+        nvme: None,
     };
     pool.spec.shared = true;
     env.cluster

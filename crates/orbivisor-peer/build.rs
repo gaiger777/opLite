@@ -184,6 +184,12 @@ fn main() {
             "crate::ceph::NodeDisksReply",
         ))
         .method(json(
+            "san_scan",
+            "SanScan",
+            "crate::san::SanScanRequest",
+            "orbivisor_types::san::SanNodeScan",
+        ))
+        .method(json(
             "ceph_status",
             "CephStatus",
             "crate::ceph::CephStatusRequest",

@@ -110,6 +110,10 @@ pub struct NodeStatus {
     pub arch: Option<Arch>,
     /// 이 노드가 쓸 수 있는 스토리지 풀(풀 이름 → 상태). 노드가 주기적으로 기록한다.
     pub pools: BTreeMap<String, PoolState>,
+    /// 공유 볼륨 그룹의 잠금 준비(계획 181). 노드가 풀과 함께 주기적으로 기록한다. LVM이 없거나 옛 노드면 None이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub san: Option<SanNodeState>,
     /// 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     // 없으면 빼고 쓰므로 API 문서에서도 null·기본값이 아니라 선택 필드다.
@@ -1076,6 +1080,7 @@ pub const FEATURES: &[&str] = &[
     CONTAINER_VM,
     VM_FT,
     UPGRADE_ROLLBACK,
+    SAN_CONNECT,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1496,6 +1501,10 @@ pub const VM_FT: &str = "vm-ft";
 /// Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 만든다.
 pub const UPGRADE_ROLLBACK: &str = "upgrade-rollback";
 
+/// SAN 연결(계획 181): 공유 LVM 풀의 `nvme` 접속. 옛 노드는 새 칸이 든 풀을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409
+/// `cluster_upgrading`).
+pub const SAN_CONNECT: &str = "san-connect";
+
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
 pub const STORE_RECOVER: &str = "store-recover";
@@ -1735,6 +1744,11 @@ pub struct PoolState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub iscsi: Option<IscsiState>,
+    /// NVMe/TCP 공유 LVM 풀의 이 노드 쪽(계획 181): 호스트 NQN과 포털마다의 연결. NVMe가 아니면 없고 쓰지 않는다(옛 노드는 이
+    /// 칸을 버린다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub nvme: Option<NvmeState>,
     /// 공유 LVM 풀의 VG 정체와 이 노드의 sanlock host_id(계획 91-4 §9.2 — 같은 저장소 판정·host_id 겹침 검사). 노드가 풀을
     /// 확인할 때 `vgs`·`lvmconfig`로 읽는다. 공유 LVM이 아니거나 읽지 못했으면 없고 쓰지 않는다(옛 노드는 이 칸을 버린다).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1788,6 +1802,51 @@ pub struct IscsiState {
     pub initiator: Option<String>,
     /// 그 타깃에 로그인된 세션 수(포털마다 하나)
     pub sessions: u32,
+}
+
+/// 노드가 공유 볼륨 그룹(lvmlockd)을 쓸 준비가 되었는지(계획 181)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct SanNodeState {
+    /// LVM이 lvmlockd를 쓰게 되어 있고 lvmlockd가 돈다. 아니면 `san-prepare` Task로 준비한다.
+    pub locking: bool,
+    /// 이 노드의 sanlock host_id(`local/host_id`, 1~2000). 정하지 않았으면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub host_id: Option<u16>,
+}
+
+/// 노드의 NVMe/TCP 연결 상태(계획 181)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct NvmeState {
+    /// 이 노드의 호스트 NQN(`/etc/nvme/hostnqn` — 배열의 허용 목록에 넣는다). 읽지 못했으면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub host_nqn: Option<String>,
+    /// 풀에 적은 포털마다 하나(적은 차례)
+    pub paths: Vec<SanPath>,
+}
+
+/// 스토리지로 가는 경로 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SanPath {
+    pub portal: String,
+    pub state: SanPathState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SanPathState {
+    Live,
+    /// 커널이 붙는 중이거나 끊긴 뒤 다시 붙는 중
+    Connecting,
+    /// 연결이 없다
+    Down,
 }
 
 /// 한 노드에서 본 공유 VG(계획 91-4 §9.2)
@@ -2381,6 +2440,7 @@ mod tests {
                 "container-vm",
                 "vm-ft",
                 "upgrade-rollback",
+                "san-connect",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

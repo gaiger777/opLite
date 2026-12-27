@@ -367,6 +367,9 @@ fn secret_paths(kind: Kind) -> &'static [SecretPath] {
         Kind::StoragePool => &[
             Pointer(&["backend", "iscsi", "chap", "secret"]),
             Pointer(&["backend", "iscsi", "chap", "mutual", "secret"]),
+            // NVMe 키(계획 181)
+            Pointer(&["backend", "nvme", "auth", "key"]),
+            Pointer(&["backend", "nvme", "auth", "mutual", "key"]),
         ],
         Kind::AiAssistant => &[Pointer(&["api_key"]), Values(&["mcp_secrets"])],
         Kind::Settings => &[

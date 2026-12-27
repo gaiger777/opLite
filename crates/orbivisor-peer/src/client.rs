@@ -1402,6 +1402,31 @@ impl Peers {
         }
     }
 
+    /// 노드 `node`(첫 링크 `addr`)가 배열에 붙어 본 LUN(계획 181). 그 노드가 이 RPC를 모르면(옛 노드나 위트니스) None이다.
+    pub async fn san_scan(
+        &self,
+        node: NodeId,
+        addr: &str,
+        access: &orbivisor_types::san::SanAccess,
+        timeout: Duration,
+    ) -> Result<Option<orbivisor_types::san::SanNodeScan>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(crate::san::SanScanRequest {
+                    access: access.clone(),
+                });
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.san_scan(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => Ok(Some(reply.into_inner())),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+
     /// 노드 `node`(첫 링크 `addr`) 토폴로지의 지금 값을 읽는다(계획 64). 그 노드가 이 RPC를 모르면(옛 노드, 토폴로지가
     /// 없는 노드) None이다. 그 노드가 읽지 못하면 `failed_precondition`이다.
     pub async fn read_topology(

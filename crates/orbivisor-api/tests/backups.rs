@@ -407,6 +407,7 @@ async fn running_vms_need_disks_that_can_be_snapshotted() {
     let san = PoolBackend::LvmShared {
         vg: "san".into(),
         iscsi: None,
+        nvme: None,
     };
     pool_with(&env, "san", san, true, false).await;
     volume(&env, "local", "root", ImageFormat::Qcow2).await;

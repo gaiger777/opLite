@@ -401,6 +401,10 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/ceph/keys/rotate", Root(ClusterAdmin)),
     ("POST", "/ceph/keys/revoke", Root(ClusterAdmin)),
     ("POST", "/ceph/clients", Root(ClusterAdmin)),
+    // SAN 연결(계획 181): 노드를 임의의 주소에 붙이고 장치에 쓴다
+    ("POST", "/san/prepare", Root(ClusterAdmin)),
+    ("POST", "/san/scan", Root(ClusterAdmin)),
+    ("POST", "/san/volume-groups", Root(ClusterAdmin)),
     // 풀·네트워크·보안 그룹
     ("GET", "/storage-pools", List),
     ("POST", "/storage-pools", Handler),

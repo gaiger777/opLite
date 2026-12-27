@@ -1,0 +1,215 @@
+//! 노드의 잠금 준비 Task(계획 181): host_id 고르기, HA VM·끝나지 않은 Task·남의 번호 거절, 루트 관리자만.
+
+mod common;
+
+use std::sync::Arc;
+
+use common::Env;
+use orbivisor_types::node::{NodeSpec, SAN_CONNECT, SanNodeState};
+use orbivisor_types::resource::Resource;
+use orbivisor_types::san::{LunContent, SanAccess, SanLun, SanNodeScan};
+use orbivisor_types::task::{TaskOp, TaskSpec, TaskState, TaskStatus};
+use reqwest::StatusCode;
+use serde_json::json;
+use uuid::Uuid;
+
+/// 이 노드(기능을 알림)와 host_id 1을 쓰는 다른 노드
+async fn nodes(env: &Env) -> Uuid {
+    let mut me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    if !me.status.features.iter().any(|f| f == SAN_CONNECT) {
+        me.status.features.push(SAN_CONNECT.into());
+    }
+    let mut other = Resource::new("other", me.spec.clone());
+    env.cluster.create(&other).await.unwrap();
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &me.status)
+        .await
+        .unwrap();
+    other.status = me.status.clone();
+    other.status.san = Some(SanNodeState {
+        locking: true,
+        host_id: Some(1),
+    });
+    env.cluster
+        .update_status::<NodeSpec>(other.id, &other.status)
+        .await
+        .unwrap();
+    other.id
+}
+
+/// 다른 노드의 끝난 준비 Task가 정한 번호
+async fn finished_prepare(env: &Env, node: Uuid, host_id: u16) {
+    let task: Resource<TaskSpec, TaskStatus> = Resource::new(
+        "earlier",
+        TaskSpec {
+            op: TaskOp::SanPrepare { host_id },
+            target: node,
+            node,
+        },
+    );
+    env.cluster.create(&task).await.unwrap();
+    env.cluster
+        .update_status::<TaskSpec>(
+            task.id,
+            &TaskStatus {
+                state: TaskState::Failed,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_node_gets_the_smallest_free_host_id() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let other = nodes(&env).await;
+    finished_prepare(&env, other, 2).await;
+    let me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap().name;
+    for (host_id, status, code) in [
+        (0, StatusCode::BAD_REQUEST, "invalid_request"),
+        (2001, StatusCode::BAD_REQUEST, "invalid_request"),
+        (1, StatusCode::CONFLICT, "host_id_taken"),
+        (2, StatusCode::CONFLICT, "host_id_taken"),
+    ] {
+        let req = json!({ "node": me, "host_id": host_id });
+        let (s, body) = admin.post("/san/prepare", req).await;
+        assert_eq!((s, &body["code"]), (status, &json!(code)), "{body}");
+    }
+    let (status, task) = admin.post("/san/prepare", json!({ "node": me })).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    assert_eq!(
+        task["spec"]["op"],
+        json!({ "kind": "san-prepare", "host_id": 3 })
+    );
+    assert_eq!(task["spec"]["node"], json!(env.node));
+}
+
+#[tokio::test]
+async fn a_node_keeps_its_host_id() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    nodes(&env).await;
+    let mut me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    me.status.san = Some(SanNodeState {
+        locking: false,
+        host_id: Some(7),
+    });
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &me.status)
+        .await
+        .unwrap();
+    let req = json!({ "node": me.name, "host_id": 9 });
+    let (status, body) = admin.post("/san/prepare", req).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "host_id_set");
+    let (status, task) = admin.post("/san/prepare", json!({ "node": me.name })).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    assert_eq!(task["spec"]["op"]["host_id"], 7);
+}
+
+#[tokio::test]
+async fn busy_nodes_are_refused() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let other = nodes(&env).await;
+    let mut task: Resource<TaskSpec, TaskStatus> = Resource::new(
+        "running",
+        TaskSpec {
+            op: TaskOp::NodeDrain,
+            target: other,
+            node: other,
+        },
+    );
+    task.name = task.id.to_string();
+    env.cluster.create(&task).await.unwrap();
+    let (status, body) = admin.post("/san/prepare", json!({ "node": "other" })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "node_busy");
+}
+
+/// 붙은 주소를 적고 정해 둔 결과를 돌려주는 훑어보기
+struct FakeSan(std::sync::Mutex<Vec<SanAccess>>);
+
+#[async_trait::async_trait]
+impl orbivisor_peer::SanSource for FakeSan {
+    async fn scan(&self, access: SanAccess) -> Result<SanNodeScan, String> {
+        self.0.lock().unwrap().push(access);
+        Ok(SanNodeScan {
+            initiator: Some("nqn.host".into()),
+            error: None,
+            luns: vec![SanLun {
+                wwid: "uuid.1".into(),
+                size_bytes: 10,
+                product: None,
+                paths: 2,
+                content: LunContent::Empty,
+            }],
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_scan_shows_which_nodes_see_each_lun() {
+    let fake = Arc::new(FakeSan(Default::default()));
+    let san = fake.clone();
+    let env = Env::start_with_state(|s| s.san = Some(san)).await;
+    let admin = env.admin().await;
+    nodes(&env).await;
+    let nvme = json!({ "portals": ["10.0.0.5"], "nqn": "nqn.x:y" });
+    let (status, body) = admin.post("/san/scan", json!({ "nvme": nvme })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["luns"],
+        json!([{ "wwid": "uuid.1", "size_bytes": 10, "paths": 2,
+                 "content": { "kind": "empty" }, "nodes": [env.node] }])
+    );
+    // 닿지 못한 노드도 까닭과 함께 보인다.
+    let rows = body["nodes"].as_array().unwrap();
+    let other = rows.iter().find(|n| n["name"] == "other").unwrap();
+    assert!(other["error"].is_string(), "{body}");
+    assert_eq!(other["locking"], true);
+    let mine = rows.iter().find(|n| n["name"] != "other").unwrap();
+    assert_eq!(
+        (&mine["initiator"], &mine["locking"]),
+        (&json!("nqn.host"), &json!(false))
+    );
+    // 검사를 지나지 못한 주소로는 붙지 않는다.
+    for bad in [
+        json!({ "nvme": { "portals": ["10.0.0.5,x=1"], "nqn": "nqn.x:y" } }),
+        json!({ "nvme": nvme, "iscsi": { "portal": "10.0.0.5", "target": "iqn.2003-01.org.x:y" } }),
+    ] {
+        let (status, body) = admin.post("/san/scan", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert_eq!(fake.0.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_volume_group_needs_a_prepared_node_and_a_free_name() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    nodes(&env).await;
+    let me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap().name;
+    let req = |node: &str, vg: &str| json!({ "node": node, "wwid": "uuid.1", "vg": vg });
+    let (status, body) = admin.post("/san/volume-groups", req("other", "a/b")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (_, body) = admin.post("/san/volume-groups", req(&me, "san")).await;
+    assert_eq!(body["code"], "san_not_prepared", "{body}");
+    let pool =
+        json!({ "name": "p", "spec": { "backend": { "kind": "lvm-shared", "vg": "used" } } });
+    let (status, body) = admin.post("/storage-pools", pool).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (_, body) = admin.post("/san/volume-groups", req("other", "used")).await;
+    assert_eq!(body["code"], "vg_in_use", "{body}");
+    let (status, task) = admin.post("/san/volume-groups", req("other", "san")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    assert_eq!(
+        task["spec"]["op"],
+        json!({ "kind": "san-volume-group-create", "wwid": "uuid.1", "vg": "san" })
+    );
+    // 다른 노드가 없는 시험이라 Task는 끝나지 않는다: 같은 LUN으로 하나 더 만들지 않는다.
+    let (_, body) = admin.post("/san/volume-groups", req("other", "san2")).await;
+    assert_eq!(body["code"], "node_busy", "{body}");
+}

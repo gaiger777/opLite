@@ -1902,6 +1902,7 @@ async fn running_vm_lvm_shared_disk_grows_in_storage_before_qemu() {
     let shared = PoolBackend::LvmShared {
         vg: "san".into(),
         iscsi: None,
+        nvme: None,
     };
     let (lvs, storage) = block_volumes(&mut env, &[("s", shared, &["s0"])]).await;
     let vm = running_block_vm(&env, &admin, "web", &["s0"]).await;
@@ -1924,6 +1925,7 @@ async fn running_vm_lvm_shared_qcow2_disk_grows_in_storage_before_qemu() {
     let shared = PoolBackend::LvmShared {
         vg: "san".into(),
         iscsi: None,
+        nvme: None,
     };
     let (lvs, storage) = block_volumes(&mut env, &[("s", shared, &["s0"])]).await;
     let volume = env.cluster.get::<VolumeSpec>(lvs[0]).unwrap().unwrap();
@@ -1962,6 +1964,7 @@ async fn running_vm_lvm_shared_qcow2_snapshots_reserve_the_lv_first() {
     let shared = PoolBackend::LvmShared {
         vg: "san".into(),
         iscsi: None,
+        nvme: None,
     };
     let (lvs, storage) = block_volumes(&mut env, &[("s", shared, &["s0"])]).await;
     let volume = env.cluster.get::<VolumeSpec>(lvs[0]).unwrap().unwrap();

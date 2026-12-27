@@ -903,6 +903,7 @@ mod tests {
         let shared = pool(PoolBackend::LvmShared {
             vg: "san".into(),
             iscsi: None,
+            nvme: None,
         });
         assert_eq!(copy_format(&dir, &shared, qcow2, false), raw);
         assert_eq!(copy_format(&shared, &dir, raw, false), qcow2);

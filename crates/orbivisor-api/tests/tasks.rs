@@ -328,6 +328,7 @@ async fn volumes_left_active_are_deactivated() {
             PoolBackend::LvmShared {
                 vg: "san".into(),
                 iscsi: None,
+                nvme: None,
             },
         ),
     ] {
@@ -517,6 +518,7 @@ async fn a_volume_taken_up_during_the_sweep_is_not_deactivated() {
             backend: PoolBackend::LvmShared {
                 vg: "san".into(),
                 iscsi: None,
+                nvme: None,
             },
             nodes: vec![],
             backups: false,

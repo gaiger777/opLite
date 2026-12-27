@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
+import type { components } from "@/api/schema";
 import type { StoragePool, Volume } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -27,6 +28,10 @@ import {
   extraPortalError,
   ISCSI_CHAP,
   lockHostClashes,
+  nvmeAuthBody,
+  nvmeKeyErrors,
+  nvmePortalError,
+  SAN_CONNECT,
 } from "@/storage/san";
 import { volumeNameError } from "@/storage/volumes";
 import { trackTask } from "@/tasks/tasks";
@@ -144,32 +149,46 @@ export function PortalList({
   portals,
   primary,
   onChange,
+  nvme = false,
+  missing,
 }: {
   id: string;
   portals: string[];
   primary: string;
   onChange(portals: string[]): void;
+  /** NVMe/TCP의 포털 목록(주 포털 없이 이것이 모두다 — 계획 181) */
+  nvme?: boolean;
+  /** 목록이 비었다는 오류(번역 키) */
+  missing?: string;
 }) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
   const [error, setError] = useState<string>();
   const add = () => {
     const portal = text.trim();
-    const found = extraPortalError(portal, portals, primary);
+    const found = nvme
+      ? nvmePortalError(portal, portals)
+      : extraPortalError(portal, portals, primary);
     setError(found);
     if (!found) {
       onChange([...portals, portal]);
       setText("");
     }
   };
+  const label = t(nvme ? "san.nvme.portals" : "san.portals.label");
   return (
     <div className="flex flex-col gap-2">
-      <Field id={id} label={t("san.portals.label")} error={error} help={t("san.portals.hint")}>
+      <Field
+        id={id}
+        label={label}
+        error={error ?? missing}
+        help={t(nvme ? "san.nvme.portalsHint" : "san.portals.hint")}
+      >
         {(a11y) => (
           <div className="flex gap-2">
             <Input
               id={id}
-              placeholder="10.0.2.9:3260"
+              placeholder={nvme ? "10.0.0.5" : "10.0.2.9:3260"}
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
@@ -188,7 +207,7 @@ export function PortalList({
         )}
       </Field>
       {portals.length > 0 && (
-        <ul aria-label={t("san.portals.label")} className="flex flex-wrap gap-1.5">
+        <ul aria-label={label} className="flex flex-wrap gap-1.5">
           {portals.map((p) => (
             <li
               key={p}
@@ -227,8 +246,9 @@ export function SanNodeFacts({
 }) {
   const { t } = useTranslation();
   const iscsi = state?.iscsi;
+  const nvme = state?.nvme;
   const vg = state?.shared_vg;
-  if (!iscsi && !vg) {
+  if (!iscsi && !nvme && !vg) {
     return null;
   }
   return (
@@ -254,6 +274,26 @@ export function SanNodeFacts({
           ) : (
             <span>{t("san.node.sessionsOf", { count: iscsi.sessions, total: portals })}</span>
           )}
+        </div>
+      )}
+      {nvme && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          {nvme.host_nqn && (
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <span>{t("san.node.hostNqn")}</span>
+              <span className="min-w-0 font-mono break-all text-foreground">{nvme.host_nqn}</span>
+              <CopyButton text={nvme.host_nqn} label={t("san.node.copyHostNqn", { node })} />
+            </span>
+          )}
+          {nvme.paths.map((p) => (
+            <span
+              key={p.portal}
+              data-san-path={p.state}
+              className={p.state === "live" ? undefined : "text-warning-fg"}
+            >
+              {p.portal} {t(`san.node.path.${p.state}`)}
+            </span>
+          ))}
         </div>
       )}
       {vg && (
@@ -329,6 +369,212 @@ function Row({
  * 모든 노드가 `iscsi-chap`을 알 때만(옛 서버면 보이기만). 비밀은 보기에 없으므로 바꿀 때 다시 받는다.
  */
 export function SanSettings({ pool }: { pool: StoragePool }) {
+  const backend = pool.spec.backend;
+  if (backend.kind !== "lvm-shared") {
+    return null;
+  }
+  return backend.nvme ? (
+    <NvmeSettings pool={pool} nvme={backend.nvme} />
+  ) : (
+    <IscsiSettings pool={pool} />
+  );
+}
+
+/** NVMe/TCP 풀의 설정 줄(계획 181): 인증 키와 포털 목록 */
+function NvmeSettings({
+  pool,
+  nvme,
+}: {
+  pool: StoragePool;
+  nvme: components["schemas"]["NvmeTarget"];
+}) {
+  const api = useApi();
+  const { t } = useTranslation();
+  const perms = usePermissions();
+  const nodes = useList("node");
+  const [editing, setEditing] = useState<"key" | "portals" | null>(null);
+  const [disabling, setDisabling] = useState(false);
+  const edits = perms.has("cluster.admin") && clusterHas(nodes.data, SAN_CONNECT);
+  const { auth } = nvme;
+  return (
+    <>
+      <Row
+        id="pool-nvme-auth"
+        title={t("san.nvme.title")}
+        description={t("san.nvme.description")}
+        value={
+          <>
+            <span>
+              {t(!auth ? "san.nvme.off" : auth.mutual ? "san.nvme.onMutual" : "san.nvme.on")}
+            </span>
+            {edits && (
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label={t("san.nvme.changeNamed", { name: pool.name })}
+                onClick={() => setEditing("key")}
+              >
+                {t(auth ? "san.nvme.change" : "san.nvme.set")}
+              </Button>
+            )}
+            {edits && auth && (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={t("san.nvme.offNamed", { name: pool.name })}
+                onClick={() => setDisabling(true)}
+              >
+                {t("san.nvme.offButton")}
+              </Button>
+            )}
+          </>
+        }
+      />
+      <Row
+        id="pool-portals"
+        title={t("san.nvme.portals")}
+        description={t("san.nvme.portalsDescription")}
+        value={
+          <>
+            <span className="font-mono text-xs break-all">{nvme.portals.join(", ")}</span>
+            {edits && (
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label={t("san.nvme.portalsEditNamed", { name: pool.name })}
+                onClick={() => setEditing("portals")}
+              >
+                {t("san.settings.portalsEdit")}
+              </Button>
+            )}
+          </>
+        }
+      />
+      {editing === "key" && <NvmeKeyDialog pool={pool} onClose={() => setEditing(null)} />}
+      {editing === "portals" && (
+        <PortalsDialog
+          pool={pool}
+          primary=""
+          nvme
+          current={nvme.portals}
+          onClose={() => setEditing(null)}
+        />
+      )}
+      <ConfirmDialog
+        open={disabling}
+        onOpenChange={setDisabling}
+        title={t("san.nvme.offTitle", { name: pool.name })}
+        description={t("san.nvme.offDescription")}
+        confirmLabel={t("san.nvme.offButton")}
+        onConfirm={async () => {
+          await call(
+            api.PATCH("/storage-pools/{key}", {
+              params: { path: { key: pool.id } },
+              body: { nvme_auth: null },
+            }),
+          );
+          toast.success(t("san.nvme.offDone", { name: pool.name }));
+        }}
+      />
+    </>
+  );
+}
+
+/** NVMe 키 두 칸(풀 만들기와 키 바꾸기) */
+export function NvmeKeyFields({
+  id,
+  value,
+  mutual,
+  onChange,
+  errors,
+}: {
+  id: string;
+  value: string;
+  mutual: string;
+  onChange(patch: { key?: string; mutual?: string }): void;
+  errors: { key?: string; mutual?: string };
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Field
+        id={`${id}-key`}
+        label={t("san.nvme.key")}
+        error={errors.key}
+        help={t("san.nvme.keyHint")}
+      >
+        {(a11y) => (
+          <Input
+            id={`${id}-key`}
+            {...SECRET}
+            value={value}
+            onChange={(e) => onChange({ key: e.target.value })}
+            {...a11y}
+          />
+        )}
+      </Field>
+      <Field
+        id={`${id}-mutual-key`}
+        label={t("san.nvme.mutualKey")}
+        error={errors.mutual}
+        help={t("san.nvme.mutualKeyHint")}
+      >
+        {(a11y) => (
+          <Input
+            id={`${id}-mutual-key`}
+            {...SECRET}
+            value={mutual}
+            onChange={(e) => onChange({ mutual: e.target.value })}
+            {...a11y}
+          />
+        )}
+      </Field>
+    </>
+  );
+}
+
+/** NVMe 키 통째 바꾸기(PATCH `nvme_auth`). 키는 보기에 없으므로 늘 빈 칸에서 다시 받는다. */
+function NvmeKeyDialog({ pool, onClose }: { pool: StoragePool; onClose(): void }) {
+  const api = useApi();
+  const { t } = useTranslation();
+  const [keys, setKeys] = useState({ key: "", mutual: "" });
+  const [errors, setErrors] = useState<{ key?: string; mutual?: string }>({});
+
+  async function submit() {
+    const found = nvmeKeyErrors(keys.key, keys.mutual);
+    setErrors(found);
+    if (Object.keys(found).length > 0) {
+      return false;
+    }
+    await call(
+      api.PATCH("/storage-pools/{key}", {
+        params: { path: { key: pool.id } },
+        body: { nvme_auth: nvmeAuthBody(keys.key, keys.mutual) },
+      }),
+    );
+    toast.success(t("san.nvme.saved", { name: pool.name }));
+  }
+
+  return (
+    <FormDialog
+      title={t("san.nvme.dialogTitle", { name: pool.name })}
+      description={t("san.nvme.dialogDescription")}
+      submitLabel={t("common.save")}
+      onClose={onClose}
+      onSubmit={submit}
+    >
+      <NvmeKeyFields
+        id="nvme"
+        value={keys.key}
+        mutual={keys.mutual}
+        errors={errors}
+        onChange={(patch) => setKeys((k) => ({ ...k, ...patch }))}
+      />
+    </FormDialog>
+  );
+}
+
+function IscsiSettings({ pool }: { pool: StoragePool }) {
   const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
@@ -538,15 +784,17 @@ function ChapDialog({ pool, onClose }: { pool: StoragePool; onClose(): void }) {
   );
 }
 
-/** 추가 포털 목록 통째 바꾸기(PATCH `iscsi_portals`) */
+/** 추가 포털 목록 통째 바꾸기(PATCH `iscsi_portals`, NVMe면 `nvme_portals`) */
 function PortalsDialog({
   pool,
   primary,
+  nvme = false,
   current,
   onClose,
 }: {
   pool: StoragePool;
   primary: string;
+  nvme?: boolean;
   current: string[];
   onClose(): void;
 }) {
@@ -559,7 +807,7 @@ function PortalsDialog({
     await call(
       api.PATCH("/storage-pools/{key}", {
         params: { path: { key: pool.id } },
-        body: { iscsi_portals: portals },
+        body: nvme ? { nvme_portals: portals } : { iscsi_portals: portals },
       }),
     );
     toast.success(t("san.settings.portalsSaved", { name: pool.name }));
@@ -567,15 +815,27 @@ function PortalsDialog({
 
   return (
     <FormDialog
-      title={t("san.settings.portalsDialogTitle", { name: pool.name })}
-      description={t("san.settings.portalsDescription", { portal: primary })}
+      title={t(nvme ? "san.nvme.portalsDialogTitle" : "san.settings.portalsDialogTitle", {
+        name: pool.name,
+      })}
+      description={
+        nvme
+          ? t("san.nvme.portalsDescription")
+          : t("san.settings.portalsDescription", { portal: primary })
+      }
       submitLabel={t("common.save")}
-      submitDisabled={!dirty}
+      submitDisabled={!dirty || (nvme && portals.length === 0)}
       dirty={dirty}
       onClose={onClose}
       onSubmit={submit}
     >
-      <PortalList id="portals-edit" portals={portals} primary={primary} onChange={setPortals} />
+      <PortalList
+        id="portals-edit"
+        portals={portals}
+        primary={primary}
+        nvme={nvme}
+        onChange={setPortals}
+      />
     </FormDialog>
   );
 }

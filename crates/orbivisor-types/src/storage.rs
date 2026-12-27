@@ -140,7 +140,145 @@ pub enum PoolBackend {
         /// VG가 놓인 iSCSI LUN. 있으면 노드가 그 타깃에 로그인한다. 없으면 LUN이 이미 보인다(FC 등).
         #[serde(default)]
         iscsi: Option<IscsiTarget>,
+        /// VG가 놓인 NVMe/TCP 서브시스템(계획 181). 있으면 노드가 거기에 붙는다. `iscsi`와 함께 쓰지 못한다. 없으면 쓰지 않아
+        /// 옛 노드도 풀을 푼다(기능 `san-connect`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+        nvme: Option<NvmeTarget>,
     },
+}
+
+/// 노드가 붙을 NVMe/TCP 서브시스템(계획 181)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NvmeTarget {
+    /// 붙을 포털 `호스트[:포트]` 또는 `[IPv6][:포트]`(포트가 없으면 4420). 1~[`MAX_NVME_PORTALS`]개, 둘 이상이면 커널의 다중 경로
+    pub portals: Vec<String>,
+    /// 서브시스템 NQN(`nqn.`으로 시작)
+    pub nqn: String,
+    /// DH-HMAC-CHAP 인증. 없으면 인증 없이 붙는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub auth: Option<NvmeAuth>,
+}
+
+/// NVMe DH-HMAC-CHAP 키. 비밀은 iSCSI CHAP처럼 쓰기만 한다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NvmeAuth {
+    /// 노드가 자기를 증명하는 키(`DHHC-1:…:…:`). 쓰기만 — 응답에 없다.
+    #[serde(default, skip_serializing_if = "Secret::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, write_only))]
+    pub key: Secret,
+    /// 배열도 노드에 자기를 증명한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub mutual: Option<NvmeMutual>,
+}
+
+/// 배열 쪽 DH-HMAC-CHAP 키
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NvmeMutual {
+    /// 배열의 키(`DHHC-1:…:…:`). 노드의 키와 달라야 한다. 쓰기만 — 응답에 없다.
+    #[serde(default, skip_serializing_if = "Secret::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, write_only))]
+    pub key: Secret,
+}
+
+/// NVMe 포털 수 상한
+pub const MAX_NVME_PORTALS: usize = 8;
+
+impl NvmeTarget {
+    /// 노드가 커널 옵션 문자열(쉼표로 나눔)에 넣기 전에도 다시 부른다.
+    pub fn validate(&self) -> Result<(), PoolError> {
+        if !(1..=MAX_NVME_PORTALS).contains(&self.portals.len()) {
+            return Err(PoolError::NvmePortalCount(self.portals.len()));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for portal in &self.portals {
+            if !valid_portal(portal) {
+                return Err(PoolError::BadNvmePortal(portal.clone()));
+            }
+            if !seen.insert(nvme_address(portal)) {
+                return Err(PoolError::DuplicateNvmePortal(portal.clone()));
+            }
+        }
+        if !valid_nqn(&self.nqn) {
+            return Err(PoolError::BadNqn(self.nqn.clone()));
+        }
+        if let Some(auth) = &self.auth {
+            let mutual = auth.mutual.as_ref().map(|m| &m.key);
+            for key in std::iter::once(&auth.key).chain(mutual) {
+                if !valid_dhchap_key(key.expose()) {
+                    return Err(PoolError::BadDhchapKey);
+                }
+            }
+            if mutual == Some(&auth.key) {
+                return Err(PoolError::SameMutualKey);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 검사를 지난 NVMe 포털의 (소문자 호스트, 포트). 대괄호는 벗기고 포트가 없으면 4420.
+pub fn nvme_address(portal: &str) -> (String, u16) {
+    let (host, port) = match portal.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((host, port)) => (host, port.strip_prefix(':')),
+        None => match portal.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (portal, None),
+        },
+    };
+    let port = port.and_then(|p| p.parse().ok()).unwrap_or(4420);
+    (host.to_ascii_lowercase(), port)
+}
+
+/// NQN: `nqn.`으로 시작하는 보이는 ASCII 223바이트 이하. 커널 옵션을 나누는 쉼표는 받지 않는다.
+fn valid_nqn(nqn: &str) -> bool {
+    (5..=223).contains(&nqn.len())
+        && nqn.starts_with("nqn.")
+        && nqn.bytes().all(|c| c.is_ascii_graphic() && c != b',')
+}
+
+/// `DHHC-1:<00~03>:<base64(키 32·48·64바이트 + CRC-32 리틀 엔디언)>:`
+fn valid_dhchap_key(key: &str) -> bool {
+    use base64::Engine;
+    let Some((hash, data)) = key
+        .strip_prefix("DHHC-1:")
+        .and_then(|k| k.strip_suffix(':'))
+        .and_then(|k| k.split_once(':'))
+    else {
+        return false;
+    };
+    let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(data) else {
+        return false;
+    };
+    let Some((secret, sum)) = raw.split_last_chunk::<4>() else {
+        return false;
+    };
+    // 해시 01·02·03은 키 길이가 정해져 있다(00은 세 길이 모두).
+    let length = match hash {
+        "00" => matches!(secret.len(), 32 | 48 | 64),
+        "01" => secret.len() == 32,
+        "02" => secret.len() == 48,
+        "03" => secret.len() == 64,
+        _ => false,
+    };
+    length && crc32(secret) == u32::from_le_bytes(*sum)
+}
+
+/// CRC-32(IEEE)
+fn crc32(data: &[u8]) -> u32 {
+    !data.iter().fold(!0u32, |crc, byte| {
+        (0..8).fold(crc ^ u32::from(*byte), |c, _| {
+            (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg())
+        })
+    })
 }
 
 /// 노드가 로그인할 iSCSI 타깃
@@ -320,9 +458,15 @@ impl StoragePoolSpec {
                     return Err(PoolError::BadRbdConf(conf.clone()));
                 }
             }
-            PoolBackend::LvmShared { vg, iscsi } => {
+            PoolBackend::LvmShared { vg, iscsi, nvme } => {
                 if !valid_lvm_name(vg) {
                     return Err(PoolError::BadLvmName(vg.clone()));
+                }
+                if let Some(t) = nvme {
+                    if iscsi.is_some() {
+                        return Err(PoolError::IscsiAndNvme);
+                    }
+                    t.validate()?;
                 }
                 if let Some(t) = iscsi {
                     for portal in t.all_portals() {
@@ -867,6 +1011,26 @@ pub enum PoolError {
     BadChapSecret,
     #[error("the mutual chap secret must differ from the chap secret")]
     SameMutualSecret,
+    #[error("a pool connects with iscsi or nvme, not both")]
+    IscsiAndNvme,
+    #[error("give 1-{MAX_NVME_PORTALS} nvme portals, not {0}")]
+    NvmePortalCount(usize),
+    #[error(
+        "invalid nvme portal {0:?}: use host[:port] or [ipv6][:port] with a port from 1 to 65535"
+    )]
+    BadNvmePortal(String),
+    #[error("nvme portal {0:?} is listed twice")]
+    DuplicateNvmePortal(String),
+    #[error(
+        "invalid nvme subsystem name {0:?}: use at most 223 visible ASCII characters without ',', starting with nqn."
+    )]
+    BadNqn(String),
+    #[error(
+        "invalid nvme key: use a complete DHHC-1:<hash>:<base64>: key (its checksum must match)"
+    )]
+    BadDhchapKey,
+    #[error("the mutual nvme key must differ from the nvme key")]
+    SameMutualKey,
     #[error("only dir and nfs pools can store backups")]
     BackupsNotSupported,
     #[error("backup_lock_days needs a backup pool (backups: true)")]
@@ -1242,6 +1406,7 @@ mod pool_identity_tests {
                 PoolBackend::LvmShared {
                     vg: "shared".into(),
                     iscsi: None,
+                    nvme: None,
                 },
                 None,
                 None,
@@ -1273,6 +1438,7 @@ mod pool_identity_tests {
         let backend = PoolBackend::LvmShared {
             vg: "shared".into(),
             iscsi: None,
+            nvme: None,
         };
         let vg = |uuid: &str, lock: &str| SharedVgState {
             uuid: uuid.into(),
@@ -1326,6 +1492,7 @@ mod pool_identity_tests {
                 backend: PoolBackend::LvmShared {
                     vg: "san".into(),
                     iscsi: None,
+                    nvme: None,
                 },
                 nodes: vec![],
                 shared: true,
@@ -2390,6 +2557,7 @@ mod tests {
                     target: target.into(),
                     chap: None,
                 }),
+                nvme: None,
             },
             nodes: vec![],
             shared: true,
@@ -2677,6 +2845,157 @@ mod tests {
             with(&["fd00::5"], None),
             Err(PoolError::BadIscsiPortal("fd00::5".into()))
         );
+    }
+
+    const NQN: &str = "nqn.2014-08.org.nvmexpress:uuid:1b4e28ba";
+
+    /// 검사합이 맞는 DHHC-1 키
+    fn dhchap(hash: &str, secret: &[u8]) -> String {
+        use base64::Engine;
+        let mut raw = secret.to_vec();
+        raw.extend(crc32(secret).to_le_bytes());
+        let data = base64::engine::general_purpose::STANDARD.encode(raw);
+        format!("DHHC-1:{hash}:{data}:")
+    }
+
+    fn nvme(portals: &[&str], auth: Option<NvmeAuth>) -> StoragePoolSpec {
+        let mut spec = lvm_shared("san", None);
+        let PoolBackend::LvmShared { nvme, .. } = &mut spec.backend else {
+            unreachable!()
+        };
+        *nvme = Some(NvmeTarget {
+            portals: portals.iter().map(|p| (*p).into()).collect(),
+            nqn: NQN.into(),
+            auth,
+        });
+        spec
+    }
+
+    /// 계획 181: NVMe 접속은 왕복하고, 없으면 옛 바이트 그대로다. 비밀은 `Debug`에 없다.
+    #[test]
+    fn nvme_targets_round_trip_and_old_bytes_stay() {
+        assert_eq!(
+            serde_json::to_string(&lvm_shared("san", None).backend).unwrap(),
+            r#"{"kind":"lvm-shared","vg":"san","iscsi":null}"#
+        );
+        let (host, ctrl) = (dhchap("01", &[7; 32]), dhchap("00", &[9; 48]));
+        let spec = nvme(
+            &["10.0.0.5", "[fd00::5]:4421"],
+            Some(NvmeAuth {
+                key: Secret::new(&*host),
+                mutual: Some(NvmeMutual {
+                    key: Secret::new(&*ctrl),
+                }),
+            }),
+        );
+        assert_eq!(spec.validate(), Ok(()));
+        let json = serde_json::to_value(&spec).unwrap();
+        assert_eq!(
+            json["backend"]["nvme"],
+            serde_json::json!({ "portals": ["10.0.0.5", "[fd00::5]:4421"], "nqn": NQN,
+                "auth": { "key": host, "mutual": { "key": ctrl } } })
+        );
+        assert_eq!(
+            serde_json::from_value::<StoragePoolSpec>(json).unwrap(),
+            spec
+        );
+        assert!(!format!("{spec:?}").contains("DHHC-1"));
+        // 비밀을 뺀 보기도 풀리지만 저장은 못 한다.
+        let view: NvmeAuth = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(
+            nvme(&["a"], Some(view)).validate(),
+            Err(PoolError::BadDhchapKey)
+        );
+    }
+
+    #[test]
+    fn validates_nvme_targets() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        assert_eq!(nvme_address("SAN-A"), ("san-a".into(), 4420));
+        assert_eq!(nvme_address("[fd00::5]:4421"), ("fd00::5".into(), 4421));
+        assert_eq!(
+            nvme(&[], None).validate(),
+            Err(PoolError::NvmePortalCount(0))
+        );
+        assert_eq!(
+            nvme(&["a"; 9], None).validate(),
+            Err(PoolError::NvmePortalCount(9))
+        );
+        // 기본 포트를 적은 것과 안 적은 것은 같은 포털이다.
+        assert_eq!(
+            nvme(&["san-a", "SAN-A:4420"], None).validate(),
+            Err(PoolError::DuplicateNvmePortal("SAN-A:4420".into()))
+        );
+        // 커널 옵션 끼워 넣기
+        for bad in ["a,hostnqn=x", "fd00::5", "a:0", "a\nb", ""] {
+            assert_eq!(
+                nvme(&[bad], None).validate(),
+                Err(PoolError::BadNvmePortal(bad.into())),
+                "{bad:?}"
+            );
+        }
+        let long = format!("nqn.{}", "x".repeat(220));
+        for bad in [
+            "nqn.",
+            "iqn.x:y",
+            "nqn.a,traddr=b",
+            "nqn.a b",
+            "nqn.a\n",
+            &*long,
+        ] {
+            let mut spec = nvme(&["a"], None);
+            if let PoolBackend::LvmShared { nvme: Some(t), .. } = &mut spec.backend {
+                t.nqn = bad.into();
+            }
+            assert_eq!(
+                spec.validate(),
+                Err(PoolError::BadNqn(bad.into())),
+                "{bad:?}"
+            );
+        }
+        let good = dhchap("03", &[1; 64]);
+        let auth = |host: &str, ctrl: Option<&str>| {
+            nvme(
+                &["a"],
+                Some(NvmeAuth {
+                    key: Secret::new(host),
+                    mutual: ctrl.map(|key| NvmeMutual {
+                        key: Secret::new(key),
+                    }),
+                }),
+            )
+            .validate()
+        };
+        assert_eq!(auth(&good, None), Ok(()));
+        assert_eq!(auth(&good, Some(&good)), Err(PoolError::SameMutualKey));
+        let wrong_sum = good.replacen("AQEB", "AQEC", 1);
+        assert_ne!(wrong_sum, good);
+        for bad in [
+            &*wrong_sum,
+            &dhchap("01", &[1; 64]),
+            &dhchap("04", &[1; 32]),
+            &dhchap("00", &[1; 31]),
+            good.trim_end_matches(':'),
+            "DHHC-1:00::",
+            "",
+        ] {
+            assert_eq!(auth(bad, None), Err(PoolError::BadDhchapKey), "{bad:?}");
+            assert_eq!(
+                auth(&good, Some(bad)),
+                Err(PoolError::BadDhchapKey),
+                "{bad:?}"
+            );
+        }
+        let mut both = nvme(&["a"], None);
+        if let PoolBackend::LvmShared { iscsi, .. } = &mut both.backend {
+            *iscsi = Some(IscsiTarget {
+                portal: "a".into(),
+                portals: vec![],
+                target: IQN.into(),
+                chap: None,
+            });
+        }
+        assert_eq!(both.validate(), Err(PoolError::IscsiAndNvme));
     }
 
     #[test]

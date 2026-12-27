@@ -53,6 +53,8 @@ fn fields(kind: Kind) -> &'static [Field] {
         Kind::StoragePool => &[
             At("/spec/backend/iscsi/chap/secret"),
             At("/spec/backend/iscsi/chap/mutual/secret"),
+            At("/spec/backend/nvme/auth/key"),
+            At("/spec/backend/nvme/auth/mutual/key"),
         ],
         Kind::AiAssistant => &[At("/spec/api_key"), Values("/spec/mcp_secrets")],
         Kind::KeyProvider => &[At("/spec/kind/kmip/client_key")],

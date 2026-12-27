@@ -2886,6 +2886,7 @@ mod tests {
                 backend: PoolBackend::LvmShared {
                     vg: "vg0".into(),
                     iscsi: None,
+                    nvme: None,
                 },
                 nodes: vec![],
                 shared: true,
@@ -3895,6 +3896,7 @@ mod tests {
                 backend: PoolBackend::LvmShared {
                     vg: "vg0".into(),
                     iscsi: None,
+                    nvme: None,
                 },
                 nodes: vec![],
                 shared: true,

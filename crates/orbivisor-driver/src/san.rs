@@ -1,0 +1,439 @@
+//! 노드의 SAN 준비(계획 181): 공유 볼륨 그룹의 잠금(lvmlockd·sanlock)과 iSCSI 다중 경로(multipathd).
+//!
+//! 관리자가 이미 정해 둔 설정은 바꾸지 않는다. Orbivisor가 쓴 설정은 [`MARK`]로 알아본다.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use orbivisor_types::node::SanNodeState;
+
+use crate::ceph::{Cmd, CmdOutput, CommandRunner, SystemRunner};
+
+/// Orbivisor가 `lvmlocal.conf`에 덧붙인 절의 첫 줄
+const MARK: &str = "# added by Orbivisor (san-prepare)";
+const LVMLOCAL: &str = "etc/lvm/lvmlocal.conf";
+const MULTIPATH_CONF: &str = "etc/multipath.conf";
+/// 잠금 데몬(켜는 차례)
+const LOCK_UNITS: [&str; 3] = ["wdmd.service", "sanlock.service", "lvmlockd.service"];
+/// 경로가 둘 이상인 LUN만 묶는다: 노드의 로컬 디스크는 건드리지 않는다.
+const MULTIPATH_TEXT: &str = "# written by Orbivisor for iSCSI pools with several portals\n\
+defaults {\n\tfind_multipaths yes\n}\n";
+
+pub struct SanHost {
+    runner: Arc<dyn CommandRunner>,
+    /// 파일 시스템의 뿌리(시험이 바꾼다)
+    root: PathBuf,
+}
+
+impl Default for SanHost {
+    fn default() -> Self {
+        Self::new(Arc::new(SystemRunner), "/")
+    }
+}
+
+/// `lvmconfig`의 출력에서 `name=값`의 수
+fn setting(out: &str, name: &str) -> Option<u16> {
+    out.lines()
+        .filter_map(|l| l.trim().strip_prefix(name))
+        .filter_map(|rest| rest.trim_start().strip_prefix('='))
+        .find_map(|v| v.trim().parse().ok())
+}
+
+/// 실패한 명령의 까닭: stderr의 첫 줄
+pub(crate) fn failure(what: &str, out: &CmdOutput) -> String {
+    let text = String::from_utf8_lossy(&out.stderr);
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty());
+    match line {
+        Some(line) => format!("{what}: {line}"),
+        None => format!("{what} failed (exit {})", out.status),
+    }
+}
+
+/// `path`를 `text`로 바꾼다(같은 디렉터리의 새 파일을 옮겨 놓으므로 반쯤 쓴 파일이 남지 않는다).
+fn replace(path: &Path, text: &str) -> Result<(), String> {
+    let tmp = path.with_extension("orbivisor-new");
+    std::fs::write(&tmp, text)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+impl SanHost {
+    pub fn new(runner: Arc<dyn CommandRunner>, root: impl Into<PathBuf>) -> Self {
+        Self {
+            runner,
+            root: root.into(),
+        }
+    }
+
+    pub(crate) fn runner(&self) -> &dyn CommandRunner {
+        self.runner.as_ref()
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    async fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, String> {
+        self.runner
+            .run(&Cmd::new(program, args).timeout(Duration::from_secs(30)))
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn run_ok(&self, program: &str, args: &[&str]) -> Result<(), String> {
+        let out = self.run(program, args).await?;
+        if out.success() {
+            Ok(())
+        } else {
+            Err(failure(&format!("{program} {}", args.join(" ")), &out))
+        }
+    }
+
+    async fn active(&self, unit: &str) -> Result<bool, String> {
+        Ok(self
+            .run("systemctl", &["is-active", "--quiet", unit])
+            .await?
+            .success())
+    }
+
+    /// LVM이 lvmlockd를 쓰게 되어 있는지
+    async fn uses_lvmlockd(&self) -> Result<bool, String> {
+        let args = ["--typeconfig", "full", "global/use_lvmlockd"];
+        let out = self.run("lvmconfig", &args).await?;
+        if !out.success() {
+            return Err(failure("lvmconfig", &out));
+        }
+        Ok(setting(&String::from_utf8_lossy(&out.stdout), "use_lvmlockd") == Some(1))
+    }
+
+    /// 정해 둔 `local/host_id`(1~2000). 적지 않았으면 `lvmconfig`가 실패하므로 없음이다.
+    async fn host_id(&self) -> Result<Option<u16>, String> {
+        let args = ["--typeconfig", "current", "local/host_id"];
+        let out = self.run("lvmconfig", &args).await?;
+        Ok(setting(&String::from_utf8_lossy(&out.stdout), "host_id")
+            .filter(|id| (1..=2000).contains(id)))
+    }
+
+    /// 이 노드가 공유 볼륨 그룹을 쓸 준비가 되었는지
+    pub async fn state(&self) -> Result<SanNodeState, String> {
+        Ok(SanNodeState {
+            locking: self.uses_lvmlockd().await? && self.active("lvmlockd.service").await?,
+            host_id: self.host_id().await?,
+        })
+    }
+
+    /// 잠금 데몬을 쓰도록 설정하고 부팅 때 켜지게 한다. 켜지는 않는다: 감시 장치를 orbivisord가 쥐고 있으면 wdmd가 뜨지
+    /// 못하므로 부르는 쪽이 orbivisord를 멈춘 사이에 켠다([`Self::start_script`]).
+    ///
+    /// 돌려주는 값은 켤 것이 남았는지다. 관리자가 lvmlockd를 이미 켜 두었으면 아무것도 바꾸지 않는다.
+    pub async fn configure_locking(&self, host_id: u16) -> Result<bool, String> {
+        if !(1..=2000).contains(&host_id) {
+            return Err(format!("host_id {host_id} is not in 1-2000"));
+        }
+        let path = self.root.join(LVMLOCAL);
+        let before = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        };
+        let ours = before.lines().any(|l| l == MARK);
+        let uses = self.uses_lvmlockd().await?;
+        if uses && !ours {
+            if self.active("lvmlockd.service").await? {
+                return Ok(false);
+            }
+            return Err(
+                "use_lvmlockd is already set on this node but lvmlockd is not running; start the lock daemons yourself (systemctl enable --now wdmd sanlock lvmlockd)"
+                    .into(),
+            );
+        }
+        for unit in LOCK_UNITS {
+            if !self.run("systemctl", &["cat", unit]).await?.success() {
+                return Err(format!(
+                    "{unit} is not installed; install the packages lvm2-lockd and sanlock"
+                ));
+            }
+        }
+        if !uses {
+            // 이미 정해 둔 번호는 바꾸지 않는다: 다른 호스트가 그 번호를 피해 정했을 수 있다.
+            let local = match self.host_id().await? {
+                Some(_) => String::new(),
+                None => format!("local {{\n\thost_id = {host_id}\n}}\n"),
+            };
+            let gap = if before.is_empty() || before.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
+            replace(
+                &path,
+                &format!("{before}{gap}{MARK}\n{local}global {{\n\tuse_lvmlockd = 1\n}}\n"),
+            )?;
+            if let Err(e) = self.run_ok("lvmconfig", &["--validate"]).await {
+                replace(&path, &before)?;
+                return Err(format!("the new LVM settings are not valid: {e}"));
+            }
+        }
+        let mut enable = vec!["enable"];
+        enable.extend(LOCK_UNITS);
+        self.run_ok("systemctl", &enable).await?;
+        for unit in LOCK_UNITS {
+            if !self.active(unit).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// orbivisord(`unit`)를 멈춘 사이에 잠금 데몬을 켜는 셸 명령. 데몬이 뜨지 못해도 orbivisord는 늘 다시 켠다.
+    pub fn start_script(systemctl: &Path, unit: &str) -> String {
+        let ctl = systemctl.display();
+        let locks = LOCK_UNITS.join(" ");
+        format!("{ctl} stop {unit}; timeout 60 {ctl} start {locks}; {ctl} start {unit}")
+    }
+
+    /// 잠금 데몬이 모두 도는지. 아니면 돌지 않는 것과 볼 곳을 알린다.
+    pub async fn check_locking(&self) -> Result<(), String> {
+        for unit in LOCK_UNITS {
+            if !self.active(unit).await? {
+                return Err(format!(
+                    "{unit} did not start; see `journalctl -u {unit}` on the node"
+                ));
+            }
+        }
+        if !self.uses_lvmlockd().await? {
+            return Err("use_lvmlockd is not set in the LVM settings".into());
+        }
+        Ok(())
+    }
+
+    /// 포털이 둘 이상인 iSCSI 풀을 위해 multipathd를 켠다. 돌고 있으면 아무것도 하지 않고, 설정 파일이 있는데 꺼져 있으면
+    /// 관리자가 끈 것으로 본다.
+    pub async fn ensure_multipath(&self) -> Result<(), String> {
+        const UNIT: &str = "multipathd.service";
+        if self.active(UNIT).await? {
+            return Ok(());
+        }
+        if !self.run("systemctl", &["cat", UNIT]).await?.success() {
+            return Err(
+                "multipathd is not installed; install device-mapper-multipath (Debian and Ubuntu: multipath-tools)"
+                    .into(),
+            );
+        }
+        let conf = self.root.join(MULTIPATH_CONF);
+        match std::fs::read_to_string(&conf) {
+            Ok(text) if text != MULTIPATH_TEXT => {
+                return Err(format!(
+                    "/{MULTIPATH_CONF} exists but multipathd is not running; start it with `systemctl enable --now multipathd`"
+                ));
+            }
+            // 앞에서 우리가 쓰고 켜지 못한 것
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => replace(&conf, MULTIPATH_TEXT)?,
+            Err(e) => return Err(format!("cannot read {}: {e}", conf.display())),
+        }
+        self.run_ok("modprobe", &["dm-multipath"]).await?;
+        self.run_ok("systemctl", &["enable", "--now", UNIT]).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ceph::FakeRunner;
+
+    struct Host {
+        dir: tempfile::TempDir,
+        runner: Arc<FakeRunner>,
+        san: SanHost,
+    }
+
+    impl Host {
+        /// 잠금을 쓰지 않는 새 노드: 꾸러미는 있고 유닛은 꺼져 있다.
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join("etc/lvm")).unwrap();
+            let runner = Arc::new(FakeRunner::new());
+            runner.reply(
+                "lvmconfig --typeconfig full global/use_lvmlockd",
+                CmdOutput::ok("use_lvmlockd=0\n"),
+            );
+            runner.reply(
+                "lvmconfig --typeconfig current local/host_id",
+                CmdOutput::fail(5, "Configuration node local/host_id not found"),
+            );
+            runner.reply("systemctl is-active", CmdOutput::fail(3, ""));
+            let san = SanHost::new(runner.clone(), dir.path());
+            Self { dir, runner, san }
+        }
+
+        fn lvmlocal(&self) -> String {
+            std::fs::read_to_string(self.dir.path().join(LVMLOCAL)).unwrap_or_default()
+        }
+
+        fn called(&self, prefix: &str) -> bool {
+            self.runner.calls().iter().any(|c| c.starts_with(prefix))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_node_gets_its_lock_settings() {
+        let h = Host::new();
+        std::fs::write(h.dir.path().join(LVMLOCAL), "# mine").unwrap();
+        assert_eq!(h.san.configure_locking(7).await, Ok(true));
+        assert_eq!(
+            h.lvmlocal(),
+            format!(
+                "# mine\n{MARK}\nlocal {{\n\thost_id = 7\n}}\nglobal {{\n\tuse_lvmlockd = 1\n}}\n"
+            )
+        );
+        assert!(h.called("systemctl enable wdmd.service sanlock.service lvmlockd.service"));
+        // orbivisord가 감시 장치를 쥐고 있을 수 있어 여기서는 켜지 않는다.
+        assert!(!h.called("systemctl start") && !h.called("systemctl enable --now"));
+    }
+
+    #[tokio::test]
+    async fn an_existing_host_id_is_kept() {
+        let h = Host::new();
+        h.runner.reply(
+            "lvmconfig --typeconfig current local/host_id",
+            CmdOutput::ok("host_id=3\n"),
+        );
+        assert_eq!(h.san.configure_locking(7).await, Ok(true));
+        assert_eq!(
+            h.lvmlocal(),
+            format!("{MARK}\nglobal {{\n\tuse_lvmlockd = 1\n}}\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn settings_made_by_the_administrator_are_left_alone() {
+        let h = Host::new();
+        h.runner.reply(
+            "lvmconfig --typeconfig full global/use_lvmlockd",
+            CmdOutput::ok("use_lvmlockd=1\n"),
+        );
+        let error = h.san.configure_locking(7).await.unwrap_err();
+        assert!(error.contains("lvmlockd is not running"), "{error}");
+        h.runner.reply("systemctl is-active", CmdOutput::ok(""));
+        assert_eq!(h.san.configure_locking(7).await, Ok(false));
+        assert_eq!(h.lvmlocal(), "");
+        assert!(!h.called("systemctl enable"));
+    }
+
+    /// 앞 시도가 설정만 쓰고 끝났으면 다시 덧붙이지 않고 이어서 한다.
+    #[tokio::test]
+    async fn a_second_try_continues() {
+        let h = Host::new();
+        h.san.configure_locking(7).await.unwrap();
+        let written = h.lvmlocal();
+        h.runner.reply(
+            "lvmconfig --typeconfig full global/use_lvmlockd",
+            CmdOutput::ok("use_lvmlockd=1\n"),
+        );
+        assert_eq!(h.san.configure_locking(7).await, Ok(true));
+        assert_eq!(h.lvmlocal(), written);
+    }
+
+    #[tokio::test]
+    async fn invalid_settings_are_taken_back() {
+        let h = Host::new();
+        std::fs::write(h.dir.path().join(LVMLOCAL), "broken {\n").unwrap();
+        h.runner
+            .reply("lvmconfig --validate", CmdOutput::fail(5, "Parse error"));
+        let error = h.san.configure_locking(7).await.unwrap_err();
+        assert!(error.contains("Parse error"), "{error}");
+        assert_eq!(h.lvmlocal(), "broken {\n");
+        assert!(!h.called("systemctl enable"));
+    }
+
+    #[tokio::test]
+    async fn missing_packages_are_named_before_anything_changes() {
+        let h = Host::new();
+        h.runner
+            .reply("systemctl cat sanlock.service", CmdOutput::fail(1, ""));
+        let error = h.san.configure_locking(7).await.unwrap_err();
+        assert!(error.contains("lvm2-lockd and sanlock"), "{error}");
+        assert_eq!(h.lvmlocal(), "");
+        assert!(h.san.configure_locking(0).await.is_err());
+        assert!(h.san.configure_locking(2001).await.is_err());
+    }
+
+    #[test]
+    fn orbivisord_starts_again_even_when_a_lock_daemon_does_not() {
+        assert_eq!(
+            SanHost::start_script(Path::new("/usr/bin/systemctl"), "orbivisord.service"),
+            "/usr/bin/systemctl stop orbivisord.service; timeout 60 /usr/bin/systemctl start wdmd.service sanlock.service lvmlockd.service; /usr/bin/systemctl start orbivisord.service"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_state_needs_the_setting_and_the_daemon() {
+        let h = Host::new();
+        assert_eq!(h.san.state().await, Ok(SanNodeState::default()));
+        assert!(h.san.check_locking().await.is_err());
+        h.runner.reply("systemctl is-active", CmdOutput::ok(""));
+        assert!(!h.san.state().await.unwrap().locking);
+        h.runner.reply(
+            "lvmconfig --typeconfig full global/use_lvmlockd",
+            CmdOutput::ok("use_lvmlockd=1\n"),
+        );
+        h.runner.reply(
+            "lvmconfig --typeconfig current local/host_id",
+            CmdOutput::ok("host_id=3\n"),
+        );
+        assert_eq!(
+            h.san.state().await,
+            Ok(SanNodeState {
+                locking: true,
+                host_id: Some(3)
+            })
+        );
+        assert_eq!(h.san.check_locking().await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn multipath_is_set_up_once() {
+        let h = Host::new();
+        let conf = h.dir.path().join(MULTIPATH_CONF);
+        // 켜지 못했으면 다음에 이어서 한다.
+        h.runner.reply(
+            "systemctl enable --now multipathd",
+            CmdOutput::fail(1, "Failed to start"),
+        );
+        let error = h.san.ensure_multipath().await.unwrap_err();
+        assert!(error.contains("Failed to start"), "{error}");
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), MULTIPATH_TEXT);
+        h.runner
+            .reply("systemctl enable --now multipathd", CmdOutput::ok(""));
+        assert_eq!(h.san.ensure_multipath().await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_multipath_choice_of_the_administrator_is_kept() {
+        let h = Host::new();
+        let conf = h.dir.path().join(MULTIPATH_CONF);
+        // 돌고 있으면 보지도 쓰지도 않는다.
+        h.runner.reply("systemctl is-active", CmdOutput::ok(""));
+        assert_eq!(h.san.ensure_multipath().await, Ok(()));
+        assert!(!conf.exists());
+        // 설정은 있는데 꺼 두었다.
+        h.runner
+            .reply("systemctl is-active", CmdOutput::fail(3, ""));
+        std::fs::write(&conf, "defaults {}\n").unwrap();
+        let error = h.san.ensure_multipath().await.unwrap_err();
+        assert!(
+            error.contains("systemctl enable --now multipathd"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), "defaults {}\n");
+        // 꾸러미가 없다.
+        std::fs::remove_file(&conf).unwrap();
+        h.runner
+            .reply("systemctl cat multipathd", CmdOutput::fail(1, ""));
+        let error = h.san.ensure_multipath().await.unwrap_err();
+        assert!(error.contains("device-mapper-multipath"), "{error}");
+        assert!(!conf.exists() && !h.called("systemctl enable"));
+    }
+}

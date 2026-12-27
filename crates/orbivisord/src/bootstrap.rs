@@ -438,6 +438,7 @@ async fn record_node(
             arch: Some(host.profile.arch),
             // 풀 상태는 풀 새로 고침이 쓴다. 이미 적힌 것을 지우지 않는다.
             pools: std::mem::take(&mut status.pools),
+            san: status.san.take(),
             // 펜싱이 꺼져 있으면 None이라 리더가 이 노드의 HA VM을 옮기지 않는다.
             ha: config.node_ha(),
             // 실제 프로필과 링크 수로 고른 것인지(계획 117 §c — 장애 미리보기가 프로필을 바꿔 셀 때)
@@ -1599,6 +1600,7 @@ pub(crate) mod tests {
                 "container-vm",
                 "vm-ft",
                 "upgrade-rollback",
+                "san-connect",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1767,6 +1769,7 @@ pub(crate) mod tests {
                 "container-vm",
                 "vm-ft",
                 "upgrade-rollback",
+                "san-connect",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1954,6 +1957,7 @@ pub(crate) mod tests {
                 "container-vm",
                 "vm-ft",
                 "upgrade-rollback",
+                "san-connect",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2361,6 +2365,7 @@ pub(crate) mod tests {
                     "container-vm",
                     "vm-ft",
                     "upgrade-rollback",
+                    "san-connect",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

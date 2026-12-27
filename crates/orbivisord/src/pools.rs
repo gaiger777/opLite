@@ -1,8 +1,8 @@
 //! 노드별 풀 상태. 이 노드가 쓸 수 있는 풀마다 준비 여부와 용량을 `NodeStatus.pools`에 적는다.
 //! NFS 풀은 `{data_dir}/pools/{풀 id}`에 마운트하고, 이 노드가 쓸 수 없게 된 NFS 풀은 언마운트한다.
 //! LVM-thin 풀은 `lvs`로 thin pool을, ZFS 풀은 `zfs get`으로 데이터셋을, RBD 풀은 `rbd ls`와
-//! `ceph df`로 Ceph 풀을(그 전에 QEMU의 rbd 블록 드라이버를) 확인한다. 공유 LVM 풀은 iSCSI에
-//! 로그인하고(있으면) VG 잠금을 시작한 뒤 `vgs`로 공유 VG를 확인한다.
+//! `ceph df`로 Ceph 풀을(그 전에 QEMU의 rbd 블록 드라이버를) 확인한다. 공유 LVM 풀은 iSCSI나 NVMe/TCP에
+//! 붙고(있으면) VG 잠금을 시작한 뒤 `vgs`로 공유 VG를 확인한다.
 //! opld가 내려가도 마운트는 그대로 둔다.
 //!
 //! 풀이 놓인 파일시스템·장치(`PoolState.device` — dir 풀은 경로의 `st_dev`, LVM-thin은 VG/thin pool, ZFS는 데이터셋)와
@@ -20,14 +20,18 @@ use async_trait::async_trait;
 use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_cluster::{Cluster, ClusterError};
+use orbivisor_driver::nvme::NvmeFs;
+use orbivisor_driver::san::SanHost;
 use orbivisor_driver::{Capacity, LvInfo, RbdSpace, VgInfo, ZfsDataset};
 use orbivisor_types::node::{
-    IscsiState, NodeSpec, NodeStatus, PoolImportFile, PoolState, SharedVgState,
+    IscsiState, NodeSpec, NodeStatus, NvmeState, PoolImportFile, PoolState, SanNodeState,
+    SanPathState, SharedVgState,
 };
 use orbivisor_types::resource::Kind;
+use orbivisor_types::san::{SanAccess, SanNodeScan};
 use orbivisor_types::storage::{
-    IscsiChap, IscsiTarget, POOL_MOUNT_IN_PROGRESS, PoolBackend, StoragePool, StoragePoolSpec,
-    USAGE_MIN_CHANGE, VolumeSpec, is_shared,
+    IscsiChap, IscsiTarget, NvmeTarget, POOL_MOUNT_IN_PROGRESS, PoolBackend, StoragePool,
+    StoragePoolSpec, USAGE_MIN_CHANGE, VolumeSpec, is_shared,
 };
 use orbivisor_types::vm::{VmPhase, VmSpec};
 use tokio::sync::{Notify, oneshot};
@@ -48,6 +52,8 @@ const RBD_UNSUPPORTED: &str = "rbd pools are not supported on macOS";
 const LVM_SHARED_UNSUPPORTED: &str = "lvm-shared pools are not supported on macOS";
 /// iSCSI 로그인이나 VG 잠금 시작이 확인 시간 안에 끝나지 않았다(처음 잠금 시작은 오래 걸린다).
 const LVM_SHARED_STARTING: &str = "iscsi login or vg lock start in progress";
+/// 커널의 NVMe 다중 경로가 꺼진 노드(포털 둘이면 같은 LUN이 두 장치로 보인다)
+const NVME_NO_MULTIPATH: &str = "the pool has several nvme portals but this node's kernel nvme multipath is off (boot with nvme_core.multipath=Y)";
 /// lvmlockd가 sanlock 임대 저장소를 잃은 잠금 공간에 대해 알리는 말(`vgchange --lockstart`는 그래도 성공한다 — 실험실 91-6)
 const SANLOCK_LEASES_LOST: &str = "storage errors for sanlock leases";
 
@@ -81,6 +87,8 @@ const MOUNT_BACKOFF_INITIAL: Duration = Duration::from_secs(15);
 const MOUNT_BACKOFF_MAX: Duration = Duration::from_secs(300);
 /// 용량이 앞서 적은 값과 이만큼 바뀌어야 노드 상태를 다시 쓴다.
 const GIB: u64 = 1 << 30;
+/// 공유 볼륨 그룹의 잠금 준비(`lvmconfig` 두 번)를 다시 읽는 간격
+const SAN_EVERY: Duration = Duration::from_secs(60);
 /// dir 풀 디렉터리 아래 자료 크기를 다시 재는 간격(디렉터리를 다 도는 일이라 풀 확인보다 드물게)
 pub const DATA_EVERY: Duration = Duration::from_secs(300);
 
@@ -450,6 +458,19 @@ pub trait MountOps: Send + Sync + 'static {
     async fn iscsi_login(&self, login: &IscsiLogin) -> Result<(), String>;
     /// 이 노드의 이니시에이터 이름과 타깃 `target`의 로그인된 세션 수
     async fn iscsi_state(&self, target: &str) -> IscsiState;
+    /// NVMe/TCP 서브시스템의 빠진 포털에 붙는다(계획 181). 하나라도 살아 있으면 성공이고, 실패하면 그 까닭(키는 넣지 않는다).
+    async fn nvme_connect(&self, target: &NvmeTarget) -> Result<(), String>;
+    /// 이 노드의 호스트 NQN과 포털마다의 연결
+    async fn nvme_state(&self, target: &NvmeTarget) -> NvmeState;
+    /// 커널의 NVMe 다중 경로가 켜져 있는지
+    fn nvme_multipath(&self) -> bool;
+    /// iSCSI 다중 경로(multipathd)를 켠다. 켤 수 없으면 까닭을 돌려준다(계획 181).
+    async fn ensure_multipath(&self) -> Result<(), String>;
+    /// 이름이 `vg`인 공유 볼륨 그룹의 LUN을 이 노드의 LVM에 등록한다(계획 181). `uuid`는 다른 노드가 알린 것. 등록했는지를
+    /// 돌려준다.
+    async fn import_vg(&self, vg: &str, uuid: Option<&str>) -> Result<bool, String>;
+    /// 공유 볼륨 그룹의 잠금 준비(계획 181). LVM이 없으면 오류다.
+    async fn san_state(&self) -> Result<SanNodeState, String>;
     /// VG `vg`의 PV가 모두 다중 경로(dm-multipath, 경로 둘 이상) 장치인지. 읽지 못하면 그 까닭.
     async fn vg_multipath(&self, vg: &str) -> Result<bool, String>;
     /// VG `vg`의 잠금을 시작한다(`vgchange --lockstart`). 실패하면 stderr.
@@ -609,6 +630,38 @@ impl MountOps for SystemMount {
             sessions: u32::try_from(orbivisor_driver::iscsi_sessions(&net, target))
                 .unwrap_or(u32::MAX),
         }
+    }
+
+    async fn nvme_connect(&self, target: &NvmeTarget) -> Result<(), String> {
+        // 모듈이 이미 있으면 아무 일도 하지 않는다.
+        run("modprobe", &["nvme-tcp".into()]).await?;
+        let portals = orbivisor_driver::nvme::resolve(target).await;
+        let target = target.clone();
+        tokio::task::spawn_blocking(move || NvmeFs::default().connect(&target, &portals))
+            .await
+            .map_err(|e| format!("nvme connect failed: {e}"))??;
+        run("udevadm", &["settle".into()]).await
+    }
+
+    async fn nvme_state(&self, target: &NvmeTarget) -> NvmeState {
+        let portals = orbivisor_driver::nvme::resolve(target).await;
+        NvmeFs::default().state(&target.nqn, &portals)
+    }
+
+    fn nvme_multipath(&self) -> bool {
+        NvmeFs::default().multipath()
+    }
+
+    async fn ensure_multipath(&self) -> Result<(), String> {
+        SanHost::default().ensure_multipath().await
+    }
+
+    async fn import_vg(&self, vg: &str, uuid: Option<&str>) -> Result<bool, String> {
+        SanHost::default().import_vg(vg, uuid).await
+    }
+
+    async fn san_state(&self) -> Result<SanNodeState, String> {
+        SanHost::default().state().await
     }
 
     async fn vg_multipath(&self, vg: &str) -> Result<bool, String> {
@@ -864,6 +917,56 @@ pub fn mount_args(server: &str, export: &str, options: Option<&str>, dir: &Path)
     ]
 }
 
+/// 이 노드에서 배열에 붙어 LUN을 읽는다(계획 181 훑어보기). 풀 준비와 같은 길로 붙으므로 뒤에 만든 풀이 그 연결을 이어 쓴다.
+pub struct SanScanner {
+    ops: SystemMount,
+    /// `{data_dir}/iscsi`
+    iscsi_dir: PathBuf,
+}
+
+impl SanScanner {
+    pub fn new(data_dir: &Path, qemu_binary: PathBuf) -> Self {
+        Self {
+            ops: SystemMount { qemu_binary },
+            iscsi_dir: data_dir.join("iscsi"),
+        }
+    }
+}
+
+#[async_trait]
+impl orbivisor_peer::SanSource for SanScanner {
+    async fn scan(&self, access: SanAccess) -> Result<SanNodeScan, String> {
+        let link = match (access.iscsi, access.nvme) {
+            (Some(t), _) => {
+                // 풀 id가 없으므로 타깃 이름으로 자격 지문을 둔다.
+                let name = orbivisor_types::audit_chain::sha256_hex(t.target.as_bytes());
+                let applied = self.iscsi_dir.join(format!("scan-{name}.applied"));
+                Some(SanLink::Iscsi(IscsiLogin::new(t, applied)))
+            }
+            (None, Some(t)) => Some(SanLink::Nvme(t)),
+            (None, None) => None,
+        };
+        let (mut initiator, mut error) = (None, None);
+        if let Some(link) = &link {
+            if matches!(link, SanLink::Iscsi(_)) && link.portals() > 1 {
+                error = self.ops.ensure_multipath().await.err();
+            }
+            if let Err(e) = link.connect(&self.ops).await {
+                error = Some(e);
+            }
+            initiator = match link.state(&self.ops).await {
+                SanState::Iscsi(s) => s.initiator,
+                SanState::Nvme(s) => s.host_nqn,
+            };
+        }
+        Ok(SanNodeScan {
+            initiator,
+            error,
+            luns: SanHost::default().luns().await?,
+        })
+    }
+}
+
 /// 풀 상태를 주기적으로 새로 고치는 작업
 pub struct PoolMounter {
     shutdown: oneshot::Sender<()>,
@@ -983,8 +1086,8 @@ struct Pools {
     data_every: Duration,
     /// 시간 안에 끝나지 않은 공유 LVM 풀 확인(풀 id별). 끝날 때까지 새로 시작하지 않는다.
     lvm_shared_checks: HashMap<Uuid, JoinHandle<PoolState>>,
-    /// 경로가 빠진 공유 LVM 풀의 뒤에서 도는 iSCSI 로그인(풀 id). 끝나기 전에는 새로 시작하지 않는다.
-    iscsi_repairs: Arc<Mutex<HashSet<Uuid>>>,
+    /// 경로가 빠진 공유 LVM 풀의 뒤에서 도는 SAN 연결(풀 id). 끝나기 전에는 새로 시작하지 않는다.
+    san_repairs: Arc<Mutex<HashSet<Uuid>>>,
     /// 진행 중인 마운트(풀 id)와 언마운트(마운트 지점). 풀마다 따로 돌고, 끝나기 전에는 같은 풀의
     /// 마운트·언마운트를 새로 시작하지 않는다.
     mounting: HashSet<Uuid>,
@@ -999,6 +1102,8 @@ struct Pools {
     umount_errors: HashMap<PathBuf, String>,
     /// 지표 기록에 넘길 풀 용량(1 GiB 거르기 전 값)
     levels: Option<Arc<PoolLevels>>,
+    /// 마지막으로 읽은 잠금 준비와 읽은 때([`SAN_EVERY`]마다 다시 읽는다)
+    san: Option<(Instant, Option<SanNodeState>)>,
 }
 
 /// dir 풀 하나의 자료 크기 재기
@@ -1039,23 +1144,72 @@ enum Step {
         user: String,
         conf: Option<String>,
     },
-    /// iSCSI에 로그인하고(있으면) VG 잠금을 시작한 뒤 공유 VG를 `vgs`로 확인한다.
-    LvmShared(String, Option<IscsiTarget>),
+    /// SAN에 붙고(있으면) VG 잠금을 시작한 뒤 공유 VG를 `vgs`로 확인한다.
+    LvmShared(String, Option<SanLink>),
 }
 
-/// iSCSI로 로그인했는데 VG가 없다는 오류에 LVM 장치 파일(RHEL·Rocky 기본 `use_devicesfile = 1`은 목록에 없는 새 LUN의 PV를
-/// 보지 않는다 — 실험실 91-6)을 고치는 길을 붙인다
-/// 풀 `id`의 빠진 iSCSI 경로를 뒤에서 다시 로그인한다(풀마다 하나만 — 도는 것이 있으면 아무것도 하지 않는다).
-fn repair_iscsi(
+/// 공유 LVM 풀의 LUN에 붙는 길
+#[derive(Clone)]
+enum SanLink {
+    Iscsi(IscsiLogin),
+    Nvme(NvmeTarget),
+}
+
+/// 한 번 읽은 SAN 연결 상태(풀 상태에 그대로 적는다)
+#[derive(Clone)]
+enum SanState {
+    Iscsi(IscsiState),
+    Nvme(NvmeState),
+}
+
+impl SanLink {
+    fn portals(&self) -> usize {
+        match self {
+            Self::Iscsi(login) => login.all_portals().len(),
+            Self::Nvme(target) => target.portals.len(),
+        }
+    }
+
+    async fn connect(&self, ops: &dyn MountOps) -> Result<(), String> {
+        match self {
+            Self::Iscsi(login) => ops.iscsi_login(login).await,
+            Self::Nvme(target) => ops.nvme_connect(target).await,
+        }
+    }
+
+    async fn state(&self, ops: &dyn MountOps) -> SanState {
+        match self {
+            Self::Iscsi(login) => SanState::Iscsi(ops.iscsi_state(&login.target).await),
+            Self::Nvme(target) => SanState::Nvme(ops.nvme_state(target).await),
+        }
+    }
+}
+
+impl SanState {
+    /// 쓸 수 있는 경로 수
+    fn live(&self) -> usize {
+        match self {
+            Self::Iscsi(s) => s.sessions as usize,
+            Self::Nvme(s) => s
+                .paths
+                .iter()
+                .filter(|p| p.state == SanPathState::Live)
+                .count(),
+        }
+    }
+}
+
+/// 풀 `id`의 빠진 SAN 경로를 뒤에서 다시 붙인다(풀마다 하나만 — 도는 것이 있으면 아무것도 하지 않는다).
+fn repair_san(
     ops: &Arc<dyn MountOps>,
     repairs: &Arc<Mutex<HashSet<Uuid>>>,
     id: Uuid,
-    login: &IscsiLogin,
+    link: &SanLink,
 ) {
     if !repairs.lock().unwrap().insert(id) {
         return;
     }
-    /// 로그인이 끝나거나 패닉해도 풀 id를 뺀다(빼지 않으면 그 풀은 다시 고치지 않는다).
+    /// 붙기가 끝나거나 패닉해도 풀 id를 뺀다(빼지 않으면 그 풀은 다시 고치지 않는다).
     struct Release(Arc<Mutex<HashSet<Uuid>>>, Uuid);
     impl Drop for Release {
         fn drop(&mut self) {
@@ -1064,19 +1218,27 @@ fn repair_iscsi(
             }
         }
     }
-    let (ops, release, login) = (ops.clone(), Release(repairs.clone(), id), login.clone());
+    let (ops, release, link) = (ops.clone(), Release(repairs.clone(), id), link.clone());
     tokio::spawn(async move {
         let _release = release;
-        if let Err(error) = ops.iscsi_login(&login).await {
-            tracing::warn!(pool = %id, %error, "iscsi login to a missing path failed");
+        if let Err(error) = link.connect(ops.as_ref()).await {
+            tracing::warn!(pool = %id, %error, "connecting a missing san path failed");
         }
     });
 }
 
-fn devices_file_hint(vg: &str, sessions: u32, error: String) -> String {
-    if !error.contains(&format!("Volume group \"{vg}\" not found")) {
+/// LVM이 볼륨 그룹 `vg`를 보지 못했다는 오류인지
+fn vg_missing(vg: &str, error: &str) -> bool {
+    error.contains(&format!("Volume group \"{vg}\" not found"))
+}
+
+/// SAN에 붙었는데 VG가 없다는 오류에 LVM 장치 파일(RHEL·Rocky 기본 `use_devicesfile = 1`은 목록에 없는 새 LUN의 PV를
+/// 보지 않는다 — 실험실 91-6)을 고치는 길을 붙인다
+fn devices_file_hint(vg: &str, state: &SanState, error: String) -> String {
+    let sessions = state.live();
+    if !vg_missing(vg, &error) {
         error
-    } else if sessions > 1 {
+    } else if matches!(state, SanState::Iscsi(_)) && sessions > 1 {
         // 다중 경로 없이 세션이 둘이면 LVM은 같은 PV를 두 장치로 보고 그 VG를 쓰지 않는다(vgimportdevices도 못 찾는다).
         format!(
             "{error}; with {sessions} iscsi sessions LVM sees the LUN once per session and ignores it — configure multipathd, then add the multipath device with `vgimportdevices {vg}`"
@@ -1133,7 +1295,7 @@ impl Pools {
             data: HashMap::new(),
             data_every: DATA_EVERY,
             lvm_shared_checks: HashMap::new(),
-            iscsi_repairs: Arc::default(),
+            san_repairs: Arc::default(),
             mounting: HashSet::new(),
             unmounting: HashSet::new(),
             finished: Arc::default(),
@@ -1141,6 +1303,7 @@ impl Pools {
             backoff: HashMap::new(),
             umount_errors: HashMap::new(),
             levels: None,
+            san: None,
         }
     }
 
@@ -1207,11 +1370,9 @@ impl Pools {
                     let task = self.spawn_rbd_check(pool.id, ceph_pool, namespace, user, conf);
                     block_checks.push((*pool, task));
                 }
-                Step::LvmShared(vg, iscsi) => {
-                    let login = iscsi.map(|t| {
-                        IscsiLogin::new(t, self.iscsi_dir.join(format!("{}.applied", pool.id)))
-                    });
-                    let task = self.lvm_shared_check(pool.id, vg, login);
+                Step::LvmShared(vg, link) => {
+                    let uuid = self.shared_vg_uuid(pool)?;
+                    let task = self.lvm_shared_check(pool.id, vg, link, uuid);
                     lvm_shared_checks.push((*pool, task));
                 }
             }
@@ -1266,7 +1427,35 @@ impl Pools {
         if let Some(levels) = &self.levels {
             levels.set(ready_levels(&states));
         }
-        self.write(states).await
+        let san = self.san_state().await;
+        self.write(states, san).await
+    }
+
+    /// 다른 노드가 알린 풀 `pool`의 볼륨 그룹 UUID(이름이 같은 남의 볼륨 그룹을 등록하지 않게)
+    fn shared_vg_uuid(&self, pool: &StoragePool) -> anyhow::Result<Option<String>> {
+        let (_, nodes) = self.cluster.list::<NodeSpec>()?;
+        Ok(nodes
+            .iter()
+            .filter(|n| n.id != self.node)
+            .filter_map(|n| n.status.pools.get(&pool.name))
+            .filter(|s| s.pool_id == pool.id)
+            .find_map(|s| s.shared_vg.as_ref().map(|vg| vg.uuid.clone())))
+    }
+
+    /// 이 노드의 잠금 준비. LVM이 없거나 제때 읽지 못하면 없다.
+    async fn san_state(&mut self) -> Option<SanNodeState> {
+        if !self.lvm_supported {
+            return None;
+        }
+        if let Some((at, state)) = &self.san
+            && at.elapsed() < SAN_EVERY
+        {
+            return state.clone();
+        }
+        let read = tokio::time::timeout(self.check_timeout, self.ops.san_state()).await;
+        let state = read.ok().and_then(Result::ok);
+        self.san = Some((Instant::now(), state.clone()));
+        state
     }
 
     /// 풀 하나를 이번에 어떻게 할지 정한다. 마운트되지 않은 NFS 풀은 마운트를 시작한다.
@@ -1309,11 +1498,19 @@ impl Pools {
                     conf: conf.clone(),
                 };
             }
-            PoolBackend::LvmShared { vg, iscsi } => {
+            PoolBackend::LvmShared { vg, iscsi, nvme } => {
                 if !self.lvm_supported {
                     return Step::State(not_ready(pool.id, LVM_SHARED_UNSUPPORTED.into()));
                 }
-                return Step::LvmShared(vg.clone(), iscsi.clone());
+                let link = match (iscsi, nvme) {
+                    (Some(t), _) => Some(SanLink::Iscsi(IscsiLogin::new(
+                        t.clone(),
+                        self.iscsi_dir.join(format!("{}.applied", pool.id)),
+                    ))),
+                    (None, Some(t)) => Some(SanLink::Nvme(t.clone())),
+                    (None, None) => None,
+                };
+                return Step::LvmShared(vg.clone(), link);
             }
             PoolBackend::Nfs {
                 server,
@@ -1454,6 +1651,7 @@ impl Pools {
                     data_bytes: Some(lv.used_bytes()),
                     ceph_fsid: None,
                     iscsi: None,
+                    nvme: None,
                     shared_vg: None,
                     import_files: Vec::new(),
                 },
@@ -1480,6 +1678,7 @@ impl Pools {
                     data_bytes: Some(ds.space.used_bytes),
                     ceph_fsid: None,
                     iscsi: None,
+                    nvme: None,
                     shared_vg: None,
                     import_files: Vec::new(),
                 },
@@ -1539,51 +1738,87 @@ impl Pools {
     /// iSCSI 로그인(있으면)과 잠금 시작은 시간 제한 없이 기다리고, `vgs`는 시간 제한이 지나면 죽인다.
     /// 잠금 종류가 `sanlock`·`dlm`인 공유 VG면 준비됐고, 용량은 VG의 크기와 남은 공간이다. iSCSI면 이니시에이터 이름과
     /// 세션 수를 상태에 적고(로그인이 실패해도 — 타깃 ACL을 맞출 때 쓴다), 세션이 둘 이상인데 VG가 다중 경로 장치 위에
-    /// 있지 않으면 준비되지 않았다(같은 LUN을 두 장치로 보면 LVM이 섞어 쓸 수 있다 — 계획 91 §4.2 5번). VG UUID를 읽었으면 그
+    /// 있지 않으면 준비되지 않았다(같은 LUN을 두 장치로 보면 LVM이 섞어 쓸 수 있다 — 계획 91 §4.2 5번). NVMe도 같고 다중 경로는
+    /// 커널의 것이다(계획 181). VG UUID를 읽었으면 그
     /// 정체·잠금 종류와 이 노드의 host_id(읽지 못하면 없음)를 `shared_vg`에 적는다(계획 91-4 — 같은 저장소 판정).
     fn lvm_shared_check(
         &mut self,
         id: Uuid,
         vg: String,
-        iscsi: Option<IscsiLogin>,
+        link: Option<SanLink>,
+        uuid: Option<String>,
     ) -> JoinHandle<PoolState> {
         if let Some(task) = self.lvm_shared_checks.remove(&id) {
             return task;
         }
         let (ops, timeout) = (self.ops.clone(), self.check_timeout);
-        let repairs = self.iscsi_repairs.clone();
+        let repairs = self.san_repairs.clone();
         tokio::spawn(async move {
+            // 포털이 둘 이상인 iSCSI는 같은 LUN이 세션마다 보인다: 로그인하기 전에 multipathd를 켠다. 켜지 못해도 경로 하나로는 쓸 수
+            // 있으므로 까닭만 들고 간다.
+            let multipathd = match &link {
+                Some(link @ SanLink::Iscsi(_)) if link.portals() > 1 => {
+                    ops.ensure_multipath().await.err()
+                }
+                _ => None,
+            };
             let prepare = async {
-                if let Some(login) = &iscsi {
-                    let sessions = ops.iscsi_state(&login.target).await.sessions as usize;
-                    if sessions > 0 && sessions < login.all_portals().len() {
+                if let Some(link) = &link {
+                    let live = link.state(ops.as_ref()).await.live();
+                    if live > 0 && live < link.portals() {
                         // 경로가 하나라도 있으면 빠진 포털의 로그인(닿지 않으면 iscsiadm이 2분까지 붙든다)을 기다리지 않는다.
                         // 기다리면 확인이 틱 마감을 넘겨 쓸 수 있는 풀이 준비 안 됨과 준비됨을 오갔다.
-                        repair_iscsi(&ops, &repairs, id, login);
+                        repair_san(&ops, &repairs, id, link);
                     } else {
-                        ops.iscsi_login(login).await?;
+                        link.connect(ops.as_ref()).await?;
                     }
                 }
-                match ops.lvm_lockstart(&vg).await? {
+                let start = match ops.lvm_lockstart(&vg).await {
+                    // 다른 노드가 만든 볼륨 그룹의 LUN은 이 노드의 LVM 장치 파일에 없다: 같은 것임을 확인하고 등록한다.
+                    Err(e) if vg_missing(&vg, &e) => {
+                        match ops.import_vg(&vg, uuid.as_deref()).await {
+                            Ok(true) => ops.lvm_lockstart(&vg).await?,
+                            Ok(false) => return Err(e),
+                            Err(why) => return Err(format!("{e} ({why})")),
+                        }
+                    }
+                    start => start?,
+                };
+                match start {
                     LockStart::Started => Ok(()),
                     LockStart::LeasesLost => Err(recover_lost_leases(ops.as_ref(), &vg).await),
                 }
             };
             let prepared = prepare.await;
-            let state = match &iscsi {
-                Some(login) => Some(ops.iscsi_state(&login.target).await),
+            let state = match &link {
+                Some(link) => Some(link.state(ops.as_ref()).await),
                 None => None,
             };
-            let with_iscsi = |s: PoolState| PoolState {
-                iscsi: state.clone(),
-                ..s
+            let with_san = |s: PoolState| {
+                let (iscsi, nvme) = match state.clone() {
+                    Some(SanState::Iscsi(i)) => (Some(i), None),
+                    Some(SanState::Nvme(n)) => (None, Some(n)),
+                    None => (None, None),
+                };
+                PoolState { iscsi, nvme, ..s }
             };
             if let Err(e) = prepared {
                 let e = match &state {
-                    Some(s) => devices_file_hint(&vg, s.sessions, e),
+                    Some(s) => devices_file_hint(&vg, s, e),
                     None => e,
                 };
-                return with_iscsi(not_ready(id, e));
+                let e = match multipathd {
+                    Some(why) => format!("{e} ({why})"),
+                    None => e,
+                };
+                // 잠금 준비가 안 된 노드에서는 무엇보다 그것이 먼저다.
+                let e = match ops.san_state().await {
+                    Ok(s) if !s.locking => format!(
+                        "{e}; this node is not prepared for shared volume groups — run `orbivisorctl san prepare`"
+                    ),
+                    _ => e,
+                };
+                return with_san(not_ready(id, e));
             }
             let check = async {
                 let info = ops.lvm_vg(&vg).await?;
@@ -1605,31 +1840,38 @@ impl Pools {
                     (info, shared_vg)
                 }
                 Ok(Ok(_)) => {
-                    return with_iscsi(not_ready(
+                    return with_san(not_ready(
                         id,
                         format!("volume group {vg} is not a shared (lvmlockd) VG"),
                     ));
                 }
-                Ok(Err(e)) => return with_iscsi(not_ready(id, e)),
-                Err(_) => return with_iscsi(not_ready(id, VGS_TIMED_OUT.into())),
+                Ok(Err(e)) => return with_san(not_ready(id, e)),
+                Err(_) => return with_san(not_ready(id, VGS_TIMED_OUT.into())),
             };
-            if let (Some(login), Some(s)) = (&iscsi, &state)
+            if let Some(SanLink::Nvme(target)) = &link
+                && target.portals.len() > 1
+                && !ops.nvme_multipath()
+            {
+                return with_san(not_ready(id, NVME_NO_MULTIPATH.into()));
+            }
+            if let (Some(SanLink::Iscsi(login)), Some(SanState::Iscsi(s))) = (&link, &state)
                 && s.sessions > 1
             {
                 let error = match tokio::time::timeout(timeout, ops.vg_multipath(&vg)).await {
                     Ok(Ok(true)) => None,
                     Ok(Ok(false)) => Some(format!(
-                        "multiple iscsi sessions to {} but volume group {vg} is not on a multipath device; configure multipathd",
-                        login.target
+                        "multiple iscsi sessions to {} but volume group {vg} is not on a multipath device; {}",
+                        login.target,
+                        multipathd.as_deref().unwrap_or("configure multipathd")
                     )),
                     Ok(Err(e)) => Some(e),
                     Err(_) => Some(PVS_TIMED_OUT.into()),
                 };
                 if let Some(e) = error {
-                    return with_iscsi(not_ready(id, e));
+                    return with_san(not_ready(id, e));
                 }
             }
-            with_iscsi(PoolState {
+            with_san(PoolState {
                 pool_id: id,
                 ready: true,
                 error: None,
@@ -1710,6 +1952,7 @@ impl Pools {
                     data_bytes: None,
                     ceph_fsid: None,
                     iscsi: None,
+                    nvme: None,
                     shared_vg: None,
                     import_files,
                 },
@@ -1814,19 +2057,24 @@ impl Pools {
         Ok(dirs)
     }
 
-    /// 바뀌었으면(용량은 1 GiB 넘게, [`keep_capacity`]) `NodeStatus.pools`에 쓴다. 다른 쪽이 그 사이
+    /// 바뀌었으면(용량은 1 GiB 넘게, [`keep_capacity`]) `NodeStatus.pools`·`san`에 쓴다. 다른 쪽이 그 사이
     /// status를 썼으면 다시 읽고 쓴다.
-    async fn write(&self, pools: BTreeMap<String, PoolState>) -> anyhow::Result<()> {
+    async fn write(
+        &self,
+        pools: BTreeMap<String, PoolState>,
+        san: Option<SanNodeState>,
+    ) -> anyhow::Result<()> {
         loop {
             let Some(node) = self.cluster.get::<NodeSpec>(self.node)? else {
                 return Ok(());
             };
             let pools = keep_capacity(&node.status.pools, pools.clone());
-            if node.status.pools == pools {
+            if node.status.pools == pools && node.status.san == san {
                 return Ok(());
             }
             let status = NodeStatus {
                 pools,
+                san: san.clone(),
                 ..node.status
             };
             match self
@@ -1983,6 +2231,12 @@ mod tests {
         iscsi_sessions: AtomicU64,
         /// 참이면 VG가 다중 경로 장치 위에 있다.
         multipath: AtomicBool,
+        /// multipathd를 켤 수 없는 까닭
+        multipathd_error: Mutex<Option<String>>,
+        /// 공유 볼륨 그룹의 잠금 준비
+        san: Mutex<SanNodeState>,
+        /// LUN은 보이지만 LVM 장치 파일에 없는 VG
+        importable: Mutex<BTreeMap<String, VgInfo>>,
         /// 참이면 잠금 시작이 풀릴 때까지 멈춘다.
         hang_lockstart: AtomicBool,
         /// 참이면 iSCSI 로그인이 풀릴 때까지 멈춘다(닿지 않는 포털 — iscsiadm이 2분까지 붙든다).
@@ -2134,6 +2388,52 @@ mod tests {
             }
         }
 
+        async fn nvme_connect(&self, target: &NvmeTarget) -> Result<(), String> {
+            self.calls.lock().unwrap().push(format!(
+                "nvme connect {} {}",
+                target.nqn,
+                target.portals.join("+")
+            ));
+            match self.iscsi_error.lock().unwrap().clone() {
+                Some(e) => Err(e),
+                None => Ok(()),
+            }
+        }
+
+        /// 앞에서부터 `iscsi_sessions`개 포털이 살아 있다.
+        async fn nvme_state(&self, target: &NvmeTarget) -> NvmeState {
+            nvme_paths(target, self.iscsi_sessions.load(Ordering::SeqCst) as usize)
+        }
+
+        fn nvme_multipath(&self) -> bool {
+            self.multipath.load(Ordering::SeqCst)
+        }
+
+        async fn ensure_multipath(&self) -> Result<(), String> {
+            self.calls.lock().unwrap().push("multipathd".into());
+            match self.multipathd_error.lock().unwrap().clone() {
+                Some(e) => Err(e),
+                None => Ok(()),
+            }
+        }
+
+        /// `importable`에 있는 VG를 등록하면 보인다.
+        async fn import_vg(&self, vg: &str, uuid: Option<&str>) -> Result<bool, String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("import {vg} {}", uuid.unwrap_or("-")));
+            let Some(info) = self.importable.lock().unwrap().remove(vg) else {
+                return Ok(false);
+            };
+            self.vgs.lock().unwrap().insert(vg.into(), info);
+            Ok(true)
+        }
+
+        async fn san_state(&self) -> Result<SanNodeState, String> {
+            Ok(self.san.lock().unwrap().clone())
+        }
+
         async fn vg_multipath(&self, vg: &str) -> Result<bool, String> {
             self.calls.lock().unwrap().push(format!("pvs {vg}"));
             Ok(self.multipath.load(Ordering::SeqCst))
@@ -2250,6 +2550,7 @@ mod tests {
         let local = dir.path().join("local");
         std::fs::create_dir(&local).unwrap();
         let fake = Arc::new(FakeMount::default());
+        fake.san.lock().unwrap().locking = true;
         let mut pools = Pools::new(cluster.clone(), root.clone(), fake.clone());
         pools.nfs_supported = true;
         pools.lvm_supported = true;
@@ -2886,6 +3187,7 @@ mod tests {
                 target: target.into(),
                 chap: None,
             }),
+            nvme: None,
         }
     }
 
@@ -2954,6 +3256,8 @@ mod tests {
         assert_eq!(
             calls,
             [
+                // 보이지 않는 VG는 이 노드의 LVM에 등록하면 되는지 본다(계획 181).
+                "import gone -".into(),
                 format!("iscsiadm login {IQN} -p 10.0.0.9"),
                 "vgchange --lockstart fc".into(),
                 "vgchange --lockstart gone".into(),
@@ -3132,6 +3436,118 @@ mod tests {
         s.cluster.shutdown().await.unwrap();
     }
 
+    /// 계획 181: 포털이 둘 이상이면 로그인하기 전에 multipathd를 켠다. 켜지 못한 까닭은 풀 상태에 보인다.
+    #[tokio::test]
+    async fn iscsi_pools_with_many_portals_turn_multipathd_on() {
+        let mut s = setup().await;
+        s.fake
+            .vgs
+            .lock()
+            .unwrap()
+            .insert("san".into(), vg("san", "sanlock", 100 * GIB, 40 * GIB));
+        let mut backend = lvm_shared("san", Some(("10.0.0.9", IQN)));
+        let PoolBackend::LvmShared { iscsi: Some(t), .. } = &mut backend else {
+            unreachable!()
+        };
+        t.portals = vec!["10.0.1.9".into()];
+        s.pool("san", backend, vec![]).await;
+        s.fake.iscsi_sessions.store(2, Ordering::SeqCst);
+        *s.fake.multipathd_error.lock().unwrap() = Some("multipathd is not installed".into());
+        s.pools.tick().await.unwrap();
+        assert_eq!(
+            s.fake.calls()[..2],
+            [
+                "multipathd".to_string(),
+                format!("iscsiadm login {IQN} -p 10.0.0.9")
+            ]
+        );
+        let error = s.states()["san"].error.clone().unwrap();
+        assert!(error.ends_with("multipathd is not installed"), "{error}");
+        *s.fake.multipathd_error.lock().unwrap() = None;
+        s.fake.multipath.store(true, Ordering::SeqCst);
+        s.pools.tick().await.unwrap();
+        assert!(s.states()["san"].ready);
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 계획 181: 다른 노드가 만든 볼륨 그룹은 그 노드가 알린 UUID를 확인하고 이 노드에 저절로 등록한다.
+    #[tokio::test]
+    async fn a_vg_made_on_another_node_is_imported() {
+        let mut s = setup().await;
+        let san = s.pool("san", lvm_shared("san", None), vec![]).await;
+        s.pools.tick().await.unwrap();
+        assert!(!s.states()["san"].ready);
+        let me = s.cluster.get::<NodeSpec>(s.node).unwrap().unwrap();
+        let other = Resource::new("n2", me.spec);
+        s.cluster.create(&other).await.unwrap();
+        let state = PoolState {
+            shared_vg: Some(SharedVgState {
+                uuid: "u1".into(),
+                lock_type: "sanlock".into(),
+                host_id: Some(2),
+            }),
+            ..not_ready(san.id, "x".into())
+        };
+        let status = NodeStatus {
+            pools: [("san".to_string(), state)].into(),
+            ..Default::default()
+        };
+        s.cluster
+            .update_status::<NodeSpec>(other.id, &status)
+            .await
+            .unwrap();
+        s.fake
+            .importable
+            .lock()
+            .unwrap()
+            .insert("san".into(), vg("san", "sanlock", 100 * GIB, 40 * GIB));
+        s.fake.calls();
+        s.pools.tick().await.unwrap();
+        assert!(s.states()["san"].ready, "{:?}", s.states()["san"]);
+        assert_eq!(
+            s.fake.calls(),
+            [
+                "vgchange --lockstart san",
+                "import san u1",
+                "vgchange --lockstart san",
+                "vgs san"
+            ]
+        );
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 계획 181: 잠금 준비는 노드 상태에 적히고, 준비되지 않은 노드의 공유 LVM 풀은 할 일을 알린다.
+    #[tokio::test]
+    async fn an_unprepared_node_says_so() {
+        let mut s = setup().await;
+        *s.fake.san.lock().unwrap() = SanNodeState::default();
+        s.pool("san", lvm_shared("san", None), vec![]).await;
+        s.pools.tick().await.unwrap();
+        let error = s.states()["san"].error.clone().unwrap();
+        assert!(error.contains("orbivisorctl san prepare"), "{error}");
+        let san = |s: &Setup| {
+            s.cluster
+                .get::<NodeSpec>(s.node)
+                .unwrap()
+                .unwrap()
+                .status
+                .san
+        };
+        assert_eq!(san(&s), Some(SanNodeState::default()));
+        // 자주 바뀌지 않으므로 풀 확인마다 다시 읽지 않는다.
+        let ready = SanNodeState {
+            locking: true,
+            host_id: Some(3),
+        };
+        *s.fake.san.lock().unwrap() = ready.clone();
+        s.pools.tick().await.unwrap();
+        assert_eq!(san(&s), Some(SanNodeState::default()));
+        s.pools.san = None;
+        s.pools.tick().await.unwrap();
+        assert_eq!(san(&s), Some(ready));
+        s.cluster.shutdown().await.unwrap();
+    }
+
     /// 계획 91: CHAP·추가 포털이 든 풀은 그 재료와 `{data_dir}/iscsi/{풀 id}.applied`를 넘긴다. 세션이 둘 이상인데 VG가 다중
     /// 경로 장치 위에 있지 않으면 준비되지 않았다.
     #[tokio::test]
@@ -3171,6 +3587,91 @@ mod tests {
         s.pools.tick().await.unwrap();
         assert_eq!(s.states()["san"], with_iscsi(ready(&san), 2));
         s.cluster.shutdown().await.unwrap();
+    }
+
+    const NQN: &str = "nqn.2014-08.org.example:array";
+
+    /// 앞에서부터 `live`개 포털이 살아 있는 상태
+    fn nvme_paths(target: &NvmeTarget, live: usize) -> NvmeState {
+        let state = |i| {
+            if i < live {
+                SanPathState::Live
+            } else {
+                SanPathState::Down
+            }
+        };
+        NvmeState {
+            host_nqn: Some("nqn.host".into()),
+            paths: target
+                .portals
+                .iter()
+                .enumerate()
+                .map(|(i, p)| orbivisor_types::node::SanPath {
+                    portal: p.clone(),
+                    state: state(i),
+                })
+                .collect(),
+        }
+    }
+
+    /// 계획 181: NVMe 풀은 붙은 뒤 잠금을 시작하고 경로마다의 상태를 적는다. 한 경로가 빠져도 준비됨이고 뒤에서 다시 붙인다.
+    /// 포털이 둘인데 커널의 다중 경로가 꺼졌으면 준비되지 않았다.
+    #[tokio::test]
+    async fn lvm_shared_pools_connect_over_nvme() {
+        let mut s = setup().await;
+        s.fake
+            .vgs
+            .lock()
+            .unwrap()
+            .insert("san".into(), vg("san", "sanlock", 100 * GIB, 40 * GIB));
+        let target = NvmeTarget {
+            portals: vec!["10.0.0.9".into(), "10.0.1.9".into()],
+            nqn: NQN.into(),
+            auth: None,
+        };
+        let backend = PoolBackend::LvmShared {
+            vg: "san".into(),
+            iscsi: None,
+            nvme: Some(target.clone()),
+        };
+        let san = s.pool("san", backend, vec![]).await;
+        let with_nvme = |state: PoolState, live| PoolState {
+            nvme: Some(nvme_paths(&target, live)),
+            ..state
+        };
+        let connect = format!("nvme connect {NQN} 10.0.0.9+10.0.1.9");
+
+        *s.fake.iscsi_error.lock().unwrap() = Some("nvme connect to 10.0.0.9 failed".into());
+        s.pools.tick().await.unwrap();
+        assert_eq!(
+            s.states()["san"],
+            with_nvme(
+                not_ready(san.id, "nvme connect to 10.0.0.9 failed".into()),
+                0
+            )
+        );
+        assert_eq!(s.fake.calls(), [connect.as_str()]);
+
+        *s.fake.iscsi_error.lock().unwrap() = None;
+        s.fake.iscsi_sessions.store(1, Ordering::SeqCst);
+        s.pools.tick().await.unwrap();
+        assert_eq!(
+            s.states()["san"],
+            with_nvme(not_ready(san.id, NVME_NO_MULTIPATH.into()), 1)
+        );
+
+        s.fake.multipath.store(true, Ordering::SeqCst);
+        s.fake.calls();
+        s.pools.tick().await.unwrap();
+        assert_eq!(s.states()["san"], with_nvme(ready(&san), 1));
+        for _ in 0..100 {
+            if s.fake.calls().contains(&connect) {
+                s.cluster.shutdown().await.unwrap();
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the missing path was not connected again");
     }
 
     /// 실험실 91-6: iSCSI 세션이 sanlock 임대 만료보다 오래 끊긴 노드는 `vgchange --lockstart`가 성공해도 잠금 공간을 잃었다.

@@ -476,6 +476,7 @@ async fn lvm_shared_raw_disks_cannot_be_snapshotted() {
     let backend = PoolBackend::LvmShared {
         vg: "san".into(),
         iscsi: None,
+        nvme: None,
     };
     block_volume(&env, "san", backend.clone(), "s0", ImageFormat::Raw).await;
     block_volume(&env, "san", backend, "s1", ImageFormat::Raw).await;
@@ -512,6 +513,7 @@ async fn lvm_shared_qcow2_disks_reserve_snapshot_space_up_front() {
     let backend = PoolBackend::LvmShared {
         vg: "san".into(),
         iscsi: None,
+        nvme: None,
     };
     block_volume(&env, "san", backend, "s0", ImageFormat::Qcow2).await;
     let web = vm_with_disks(&admin, "web", &["s0"]).await;

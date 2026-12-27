@@ -1379,6 +1379,7 @@ mod tests {
         let shared = PoolBackend::LvmShared {
             vg: "v".into(),
             iscsi: None,
+            nvme: None,
         };
         assert_eq!(
             target_format(&shared, ImageFormat::Qcow2, true),

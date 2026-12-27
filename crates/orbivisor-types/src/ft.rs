@@ -421,6 +421,8 @@ pub fn ft_allows(op: &TaskOp) -> FtRule {
         | TaskOp::NodePackageInstall { .. }
         | TaskOp::NodeRollbackCheck { .. }
         | TaskOp::NodeRestart { .. }
+        | TaskOp::SanPrepare { .. }
+        | TaskOp::SanVolumeGroupCreate { .. }
         | TaskOp::NodeCpuProbe
         | TaskOp::NodeDrain
         | TaskOp::NodePowerOff { .. }

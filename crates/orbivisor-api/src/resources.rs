@@ -23,8 +23,8 @@ use orbivisor_types::placement::{
 use orbivisor_types::resource::{Resource, ResourceSpec, validate_name};
 use orbivisor_types::security_group::{SecurityGroupSpec, SecurityGroupStatus};
 use orbivisor_types::storage::{
-    IscsiChap, PoolBackend, StoragePool, StoragePoolSpec, StoragePoolStatus, VolumeSnapshotSpec,
-    VolumeSnapshotStatus, VolumeSpec, VolumeStatus, WipeMode,
+    IscsiChap, NvmeAuth, PoolBackend, StoragePool, StoragePoolSpec, StoragePoolStatus,
+    VolumeSnapshotSpec, VolumeSnapshotStatus, VolumeSpec, VolumeStatus, WipeMode,
 };
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::vm::{VmSpec, VmStatus};
@@ -42,7 +42,7 @@ use crate::cluster::require_feature;
 use crate::error::{ApiError, Json};
 use crate::state::AppState;
 use orbivisor_types::authz::Privilege;
-use orbivisor_types::node::{FOLDERS, ISCSI_CHAP, VOLUME_WIPE};
+use orbivisor_types::node::{FOLDERS, ISCSI_CHAP, SAN_CONNECT, VOLUME_WIPE};
 
 /// 목록의 레이블 거르기(계획 88 §7.4) 문서: `?label=k=v`(여러 번 = 그리고), `?label=k`는 그 키가 있는 것. 읽기는
 /// [`LabelFilter`]가 한다(같은 이름을 여러 번 받으려고 질의를 직접 읽는다).
@@ -705,6 +705,10 @@ pub async fn create_pool(
     {
         require_feature(&state.cluster, ISCSI_CHAP)?;
     }
+    // NVMe 접속(계획 181)도 옛 노드는 풀지 못한다.
+    if matches!(&spec.backend, PoolBackend::LvmShared { nvme: Some(_), .. }) {
+        require_feature(&state.cluster, SAN_CONNECT)?;
+    }
     // 지울 때 지우기는 모든 노드가 알아야 받는다(계획 127-5 — 옛 노드는 풀의 새 칸을 풀지 못한다).
     if !spec.wipe_on_delete.is_none() {
         require_feature(&state.cluster, VOLUME_WIPE)?;
@@ -844,6 +848,15 @@ pub struct PoolPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub iscsi_portals: Option<Vec<String>>,
+    /// NVMe 인증 키 통째(계획 181 — `null`이면 끔). 붙어 있는 연결은 끊지 않고 다음에 붙을 때부터 새 키를 쓴다. 루트
+    /// `cluster.admin`, 기능 `san-connect`.
+    #[serde(default, deserialize_with = "crate::backup_jobs::present")]
+    #[schema(value_type = Option<NvmeAuth>, nullable)]
+    pub nvme_auth: Option<Option<NvmeAuth>>,
+    /// 붙을 NVMe 포털 목록 통째(계획 181). 목록에서 뺀 포털의 연결은 끊지 않는다. 루트 `cluster.admin`, 기능 `san-connect`.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub nvme_portals: Option<Vec<String>>,
     /// 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`이 아닌 값은 모든 노드가 `volume-wipe`를 알아야 한다.
     /// 낮추기(`zero` → `discard` → `none`)는 루트 `cluster.admin`만 한다(403).
     #[serde(default)]
@@ -866,7 +879,8 @@ fn wipe_strength(mode: WipeMode) -> u8 {
 /// 백업이 남은 풀의 `backups`를 끄거나 `shared`를 바꾸면 409 `pool_in_use`다. 같은 값이면 쓰지 않고
 /// 그대로 200이다. 백업 잠금 정책(`backup_lock_days`, 계획 78)은 늘리기·켜기만 되고(줄이기·끄기 409 `lock_policy_decrease`)
 /// 모든 노드가 `backup-locks`를 알아야 한다(409 `cluster_upgrading`). iSCSI 공유 LVM 풀의 CHAP(`iscsi_chap` 통째·`null`)·추가 포털
-/// (`iscsi_portals`, 계획 91)은 루트 `cluster.admin`이고 모든 노드가 `iscsi-chap`을 알아야 한다. 응답에 CHAP 비밀은 없다.
+/// (`iscsi_portals`, 계획 91)은 루트 `cluster.admin`이고 모든 노드가 `iscsi-chap`을 알아야 한다. NVMe의 `nvme_auth`·`nvme_portals`
+/// (계획 181)도 같고 기능은 `san-connect`다. 응답에 비밀은 없다.
 #[utoipa::path(patch, path = "/storage-pools/{key}", tag = "storage",
     params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
     request_body = PoolPatch,
@@ -880,14 +894,16 @@ pub async fn patch_pool(
     Json(req): Json<PoolPatch>,
 ) -> Result<Json<StoragePool>, ApiError> {
     let iscsi_change = req.iscsi_chap.is_some() || req.iscsi_portals.is_some();
+    let nvme_change = req.nvme_auth.is_some() || req.nvme_portals.is_some();
     if req.shared.is_none()
         && req.backups.is_none()
         && req.backup_lock_days.is_none()
         && req.wipe_on_delete.is_none()
         && !iscsi_change
+        && !nvme_change
     {
         return Err(ApiError::bad_request(
-            "give shared, backups, backup_lock_days, iscsi_chap, iscsi_portals or wipe_on_delete",
+            "give shared, backups, backup_lock_days, iscsi_chap, iscsi_portals, nvme_auth, nvme_portals or wipe_on_delete",
         ));
     }
     if req.wipe_on_delete.is_some_and(|m| !m.is_none()) {
@@ -901,6 +917,14 @@ pub async fn patch_pool(
             &state,
             &principal,
             "changing the iscsi login of a storage pool",
+        )?;
+    }
+    if nvme_change {
+        require_feature(&state.cluster, SAN_CONNECT)?;
+        require_host_admin(
+            &state,
+            &principal,
+            "changing the nvme connection of a storage pool",
         )?;
     }
     let expected = if_match(&headers)?;
@@ -945,6 +969,22 @@ pub async fn patch_pool(
                 target.chap = chap.clone();
             }
             if let Some(portals) = &req.iscsi_portals {
+                target.portals = portals.clone();
+            }
+        }
+        if nvme_change {
+            let PoolBackend::LvmShared {
+                nvme: Some(target), ..
+            } = &mut spec.backend
+            else {
+                return Err(ApiError::bad_request(
+                    "only lvm-shared pools with nvme can change nvme_auth or nvme_portals",
+                ));
+            };
+            if let Some(auth) = &req.nvme_auth {
+                target.auth = auth.clone();
+            }
+            if let Some(portals) = &req.nvme_portals {
                 target.portals = portals.clone();
             }
         }

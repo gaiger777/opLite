@@ -34,6 +34,7 @@ mod pool_file;
 mod power;
 mod replicate;
 pub mod restart;
+mod san;
 pub(crate) mod sdn;
 mod snapshot;
 mod store_recover;
@@ -326,6 +327,9 @@ pub(crate) async fn create_task_with_id(
     if op.needs_ft() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::VM_FT)?;
     }
+    if op.needs_san_connect() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::SAN_CONNECT)?;
+    }
     // 상태 백업 Task도 옛 노드가 풀지 못한다(계획 143).
     if op.needs_state_backup() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::STATE_BACKUP)?;
@@ -459,6 +463,8 @@ pub struct TaskRunnerConfig {
     pub host_power: Option<Arc<dyn orbivisor_driver::HostPower>>,
     /// orbivisord 다시 켜기·재부팅(계획 118 `node-restart`). 없으면 그 Task는 실패한다.
     pub restart: Option<restart::RestartMethod>,
+    /// 이 호스트의 SAN 준비(계획 181 `san-prepare`)
+    pub san: Arc<orbivisor_driver::san::SanHost>,
     /// 업데이트 묶음 준비·설치(계획 152). 없으면 그 Task는 실패한다.
     pub bundles: Option<Arc<crate::update_bundles::BundleInstaller>>,
     /// 시험 빌드(계획 118 `rolling-it`): 꾸러미 Task(`node-upgrade`)를 apt 대신 흉내 낸다 — 이 파일이 있으면 실패한다.
@@ -523,6 +529,7 @@ impl TaskRunnerConfig {
             wake: None,
             host_power: None,
             restart: None,
+            san: Arc::default(),
             bundles: None,
             fake_upgrade: None,
             admission_poll: Duration::from_secs(1),
@@ -1161,6 +1168,8 @@ fn start(
                 // 다시 해도 같다(받은 파일은 해시로 보고 건너뛴다).
                 | TaskOp::NodeUpdatePrepare { .. }
                 | TaskOp::NodeRollbackCheck { .. }
+                // orbivisord를 다시 켜는 것이 일의 가운데다: 다시 뜬 쪽이 결과를 본다.
+                | TaskOp::SanPrepare { .. }
                 | TaskOp::NetworkMigrate { .. }
                 | TaskOp::BackupLiveRestore { .. }
                 | TaskOp::VmwareSync { .. }
@@ -1208,6 +1217,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::NodeUpdatePrepare { .. }
             // 단계마다 한도가 있다.
             | TaskOp::NodeRollbackCheck { .. }
+            // sanlock 임대 자리를 만드는 `vgcreate`에 한도가 있다(드라이버).
+            | TaskOp::SanVolumeGroupCreate { .. }
             | TaskOp::NodeDrain
             | TaskOp::VmReplicate { .. }
             | TaskOp::VolumeDownload { .. }
@@ -1733,6 +1744,10 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         }
         TaskOp::NodeRestart { reboot } => {
             return boxed(|| restart::restart(ctx, task, *reboot)).await;
+        }
+        TaskOp::SanPrepare { host_id } => boxed(|| san::prepare(ctx, task, *host_id, resume)).await,
+        TaskOp::SanVolumeGroupCreate { wwid, vg } => {
+            boxed(|| ctx.config.san.create_vg(wwid, vg)).await
         }
         TaskOp::NodeUpgrade => match &ctx.config.updates {
             Some(updates) => {

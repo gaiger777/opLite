@@ -73,7 +73,7 @@ use crate::metrics::sampler::MetricsSampler;
 use crate::metrics::store::{MetricsStore, StoreSource};
 use crate::notify::Notifier;
 use crate::overlay::{OverlayAgent, cluster_tag};
-use crate::pools::PoolMounter;
+use crate::pools::{PoolMounter, SanScanner};
 use crate::runtime::{Handles, on, run_on};
 use crate::sdn::{SdnAgent, SdnReport};
 use crate::shutdown;
@@ -1037,6 +1037,14 @@ impl Member {
         );
         let sdn_report = SdnReport::default();
         let ceph_source = Arc::new(CephPeerSource::new(cluster.clone(), node, ceph.clone()));
+        // SAN 훑어보기(계획 181, Linux만): API와 다른 노드가 같은 처리를 쓴다.
+        let san_source: Option<Arc<dyn orbivisor_peer::SanSource>> = cfg!(target_os = "linux")
+            .then(|| {
+                Arc::new(SanScanner::new(
+                    &config.data_dir,
+                    host.profile.qemu_binary.clone(),
+                )) as Arc<dyn orbivisor_peer::SanSource>
+            });
         // 실행 기록(계획 170-2 `ReadExecLog`, Linux만): 리더가 PCR 10 quote와 함께 읽는다.
         let exec_log: Option<Arc<dyn orbivisor_peer::ExecLogSource>> = cfg!(target_os = "linux")
             .then(|| {
@@ -1181,6 +1189,9 @@ impl Member {
             .with_work(rt.work.clone());
         if let Some(ft) = &ft {
             service = service.with_ft(ft.clone());
+        }
+        if let Some(san) = &san_source {
+            service = service.with_san(san.clone());
         }
         if let Some(source) = &topology_source {
             service = service.with_topology(source.clone());
@@ -1661,6 +1672,7 @@ impl Member {
         runner_config.ceph = Some(ceph.clone());
         runner_config.sdn = Some(ovn.clone());
         state.ceph = Some(ceph.clone());
+        state.san = san_source.clone();
         state.vmware = config.vmware();
         // ACME(계획 73): 노드마다 인증서의 키 자리, DNS-01 확인 서버, 만료 경보가 볼 인증서
         state.acme = orbivisor_api::acme::AcmeNodeConfig {

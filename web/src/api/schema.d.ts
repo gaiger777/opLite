@@ -7156,6 +7156,72 @@ export interface paths {
         patch: operations["patch_router"];
         trace?: never;
     };
+    "/san/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 노드가 공유 볼륨 그룹을 쓰도록 잠금 데몬(lvmlockd·sanlock)을 준비하는 Task(`san-prepare`, 202). VM은 계속 돌고
+         *     orbivisord만 잠깐 다시 시작한다. 관리자가 이미 켠 lvmlockd는 바꾸지 않는다. 루트 `cluster.admin`, 기능 `san-connect`.
+         *     위트니스면 400, 오프라인이면 409 `node_offline`, HA VM이 그 노드에 있으면 409 `ha_vms_running`(먼저 비운다), 그 노드에
+         *     끝나지 않은 Task가 있으면 409 `node_busy`, host_id가 다른 노드의 것이면 409 `host_id_taken`, 이미 다른 번호를 쓰면 409
+         *     `host_id_set`.
+         */
+        post: operations["prepare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/san/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 노드들이 배열에 붙어 어떤 LUN을 보는지 훑어본다. LUN마다 크기·담긴 것·보이는 노드를, 노드마다 붙지 못한 까닭과 배열의 허용
+         *     목록에 넣을 이름을 알린다. 붙은 연결은 그대로 둔다(풀을 만들면 이어 쓴다). LUN에는 아무것도 쓰지 않는다. 접속 비밀은 저장하지
+         *     않는다. 루트 `cluster.admin`, 기능 `san-connect`. 한 노드가 실패해도 200이고 그 노드의 `error`에 보인다.
+         */
+        post: operations["scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/san/volume-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 빈 LUN에 공유 볼륨 그룹을 만드는 Task(`san-volume-group-create`, 202). 다른 노드는 풀을 만들면 저절로 그 LUN을 LVM에
+         *     등록한다. 비어 있지 않은 LUN은 언제나 거절하고 지우지 않는다. 루트 `cluster.admin`, 기능 `san-connect`. 이름이 틀리면 400,
+         *     노드가 오프라인이면 409 `node_offline`, 잠금 준비가 안 되었으면 409 `san_not_prepared`, 그 이름을 이미 풀이 쓰면 409
+         *     `vg_in_use`, 같은 LUN이나 이름으로 만드는 중이면 409 `node_busy`.
+         */
+        post: operations["create_volume_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sdn": {
         parameters: {
             query?: never;
@@ -7540,7 +7606,8 @@ export interface paths {
          *     백업이 남은 풀의 `backups`를 끄거나 `shared`를 바꾸면 409 `pool_in_use`다. 같은 값이면 쓰지 않고
          *     그대로 200이다. 백업 잠금 정책(`backup_lock_days`, 계획 78)은 늘리기·켜기만 되고(줄이기·끄기 409 `lock_policy_decrease`)
          *     모든 노드가 `backup-locks`를 알아야 한다(409 `cluster_upgrading`). iSCSI 공유 LVM 풀의 CHAP(`iscsi_chap` 통째·`null`)·추가 포털
-         *     (`iscsi_portals`, 계획 91)은 루트 `cluster.admin`이고 모든 노드가 `iscsi-chap`을 알아야 한다. 응답에 CHAP 비밀은 없다.
+         *     (`iscsi_portals`, 계획 91)은 루트 `cluster.admin`이고 모든 노드가 `iscsi-chap`을 알아야 한다. NVMe의 `nvme_auth`·`nvme_portals`
+         *     (계획 181)도 같고 기능은 `san-connect`다. 응답에 비밀은 없다.
          */
         patch: operations["patch_pool"];
         trace?: never;
@@ -23212,6 +23279,8 @@ export interface components {
                      *     쓰지 않는다(옛 노드·macOS·위트니스). 옛 노드는 무시한다.
                      */
                     qos?: boolean;
+                    /** @description 공유 볼륨 그룹의 잠금 준비(계획 181). 노드가 풀과 함께 주기적으로 기록한다. LVM이 없거나 옛 노드면 None이다. */
+                    san?: components["schemas"]["SanNodeState"];
                     /**
                      * @description 이 노드의 SDN(OVN) chassis·중앙 상태(계획 65). 노드의 SDN 에이전트가 바뀔 때만, 모든 노드가 `sdn`을 알릴 때만
                      *     쓴다. 없으면(SDN 설정 전·옛 노드·macOS·위트니스) chassis가 아니다. 옛 노드는 무시한다.
@@ -24812,6 +24881,20 @@ export interface components {
             name: string;
             /** @description `user`·`group` */
             type: string;
+        };
+        /** @description LUN에 담긴 것 */
+        LunContent: {
+            /** @enum {string} */
+            kind: "empty";
+        } | {
+            /** @enum {string} */
+            kind: "shared_vg";
+            name: string;
+            uuid: string;
+        } | {
+            /** @enum {string} */
+            kind: "other";
+            what: string;
         };
         /** @description `52:54:00:12:34:56` 형식의 MAC 주소. */
         MacAddr: string;
@@ -27432,6 +27515,8 @@ export interface components {
              *     쓰지 않는다(옛 노드·macOS·위트니스). 옛 노드는 무시한다.
              */
             qos?: boolean;
+            /** @description 공유 볼륨 그룹의 잠금 준비(계획 181). 노드가 풀과 함께 주기적으로 기록한다. LVM이 없거나 옛 노드면 None이다. */
+            san?: components["schemas"]["SanNodeState"];
             /**
              * @description 이 노드의 SDN(OVN) chassis·중앙 상태(계획 65). 노드의 SDN 에이전트가 바뀔 때만, 모든 노드가 `sdn`을 알릴 때만
              *     쓴다. 없으면(SDN 설정 전·옛 노드·macOS·위트니스) chassis가 아니다. 옛 노드는 무시한다.
@@ -27845,6 +27930,37 @@ export interface components {
              * @default false
              */
             vgpu_manager: boolean;
+        };
+        /** @description NVMe DH-HMAC-CHAP 키. 비밀은 iSCSI CHAP처럼 쓰기만 한다. */
+        NvmeAuth: {
+            /** @description 노드가 자기를 증명하는 키(`DHHC-1:…:…:`). 쓰기만 — 응답에 없다. */
+            key?: string;
+            /** @description 배열도 노드에 자기를 증명한다. */
+            mutual?: components["schemas"]["NvmeMutual"];
+        };
+        /** @description 배열 쪽 DH-HMAC-CHAP 키 */
+        NvmeMutual: {
+            /** @description 배열의 키(`DHHC-1:…:…:`). 노드의 키와 달라야 한다. 쓰기만 — 응답에 없다. */
+            key?: string;
+        };
+        /** @description 노드의 NVMe/TCP 연결 상태(계획 181) */
+        NvmeState: {
+            /** @description 이 노드의 호스트 NQN(`/etc/nvme/hostnqn` — 배열의 허용 목록에 넣는다). 읽지 못했으면 없다. */
+            host_nqn?: string;
+            /**
+             * @description 풀에 적은 포털마다 하나(적은 차례)
+             * @default []
+             */
+            paths: components["schemas"]["SanPath"][];
+        };
+        /** @description 노드가 붙을 NVMe/TCP 서브시스템(계획 181) */
+        NvmeTarget: {
+            /** @description DH-HMAC-CHAP 인증. 없으면 인증 없이 붙는다. */
+            auth?: components["schemas"]["NvmeAuth"];
+            /** @description 서브시스템 NQN(`nqn.`으로 시작) */
+            nqn: string;
+            /** @description 붙을 포털 `호스트[:포트]` 또는 `[IPv6][:포트]`(포트가 없으면 4420). 1~[`MAX_NVME_PORTALS`]개, 둘 이상이면 커널의 다중 경로 */
+            portals: string[];
         };
         /**
          * @description 버킷 객체 잠금의 기본 보존 모드(`GET ?object-lock`)
@@ -28914,6 +29030,11 @@ export interface components {
             iscsi?: components["schemas"]["IscsiTarget"] | null;
             /** @enum {string} */
             kind: "lvm-shared";
+            /**
+             * @description VG가 놓인 NVMe/TCP 서브시스템(계획 181). 있으면 노드가 거기에 붙는다. `iscsi`와 함께 쓰지 못한다. 없으면 쓰지 않아
+             *     옛 노드도 풀을 푼다(기능 `san-connect`).
+             */
+            nvme?: components["schemas"]["NvmeTarget"];
             /** @description 공유 볼륨 그룹 이름 */
             vg: string;
         };
@@ -29039,6 +29160,9 @@ export interface components {
              *     루트 `cluster.admin`, 기능 `iscsi-chap`.
              */
             iscsi_portals?: string[];
+            nvme_auth?: components["schemas"]["NvmeAuth"] | null;
+            /** @description 붙을 NVMe 포털 목록 통째(계획 181). 목록에서 뺀 포털의 연결은 끊지 않는다. 루트 `cluster.admin`, 기능 `san-connect`. */
+            nvme_portals?: string[];
             shared?: boolean;
             /**
              * @description 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5). `none`이 아닌 값은 모든 노드가 `volume-wipe`를 알아야 한다.
@@ -29141,6 +29265,11 @@ export interface components {
              *     (옛 노드는 이 칸을 버린다).
              */
             iscsi?: components["schemas"]["IscsiState"];
+            /**
+             * @description NVMe/TCP 공유 LVM 풀의 이 노드 쪽(계획 181): 호스트 NQN과 포털마다의 연결. NVMe가 아니면 없고 쓰지 않는다(옛 노드는 이
+             *     칸을 버린다).
+             */
+            nvme?: components["schemas"]["NvmeState"];
             /**
              * Format: uuid
              * @description 이 상태를 적을 때의 풀 id. 같은 이름으로 다시 만든 풀에 옛 상태를 쓰지 않게, 쓰는 쪽은 이 값이
@@ -32276,6 +32405,8 @@ export interface components {
                  *     쓰지 않는다(옛 노드·macOS·위트니스). 옛 노드는 무시한다.
                  */
                 qos?: boolean;
+                /** @description 공유 볼륨 그룹의 잠금 준비(계획 181). 노드가 풀과 함께 주기적으로 기록한다. LVM이 없거나 옛 노드면 None이다. */
+                san?: components["schemas"]["SanNodeState"];
                 /**
                  * @description 이 노드의 SDN(OVN) chassis·중앙 상태(계획 65). 노드의 SDN 에이전트가 바뀔 때만, 모든 노드가 `sdn`을 알릴 때만
                  *     쓴다. 없으면(SDN 설정 전·옛 노드·macOS·위트니스) chassis가 아니다. 옛 노드는 무시한다.
@@ -34196,6 +34327,89 @@ export interface components {
             path_style?: boolean;
             prefix?: string;
             region: string;
+        };
+        /** @description 한 노드에서 본 LUN 하나(경로가 여럿이어도 하나) */
+        SanLun: {
+            content: components["schemas"]["LunContent"];
+            /**
+             * Format: int32
+             * @description 이 노드에서 LUN으로 가는 경로 수
+             */
+            paths: number;
+            /** @description 제조사와 제품 이름 */
+            product?: string;
+            /** Format: int64 */
+            size_bytes: number;
+            /** @description 배열이 매긴 고유 이름(`naa.…`, `eui.…`, `uuid.…`). 어느 노드에서나 같다. */
+            wwid: string;
+        };
+        /** @description 노드가 공유 볼륨 그룹(lvmlockd)을 쓸 준비가 되었는지(계획 181) */
+        SanNodeState: {
+            /**
+             * Format: int32
+             * @description 이 노드의 sanlock host_id(`local/host_id`, 1~2000). 정하지 않았으면 없다.
+             */
+            host_id?: number;
+            /**
+             * @description LVM이 lvmlockd를 쓰게 되어 있고 lvmlockd가 돈다. 아니면 `san-prepare` Task로 준비한다.
+             * @default false
+             */
+            locking: boolean;
+        };
+        /** @description 스토리지로 가는 경로 하나 */
+        SanPath: {
+            portal: string;
+            state: components["schemas"]["SanPathState"];
+        };
+        /** @enum {string} */
+        SanPathState: "live" | "connecting" | "down";
+        SanPrepareRequest: {
+            /**
+             * Format: int32
+             * @description 이 노드의 sanlock host_id(1~2000). 생략하면 쓰지 않는 가장 작은 번호다. 다른 클러스터와 볼륨 그룹을 나눠 쓸 때만 준다.
+             */
+            host_id?: number;
+            /** @description 노드 id나 이름 */
+            node: string;
+        };
+        /** @description 훑어보기 응답(`POST /san/scan`) */
+        SanScan: {
+            /** @description 이름(WWID) 순 */
+            luns: components["schemas"]["SanScanLun"][];
+            /** @description 훑어본 노드(이름 순) */
+            nodes: components["schemas"]["SanScanNode"][];
+        };
+        /** @description 여러 노드에서 본 LUN 하나 */
+        SanScanLun: components["schemas"]["SanLun"] & {
+            /** @description 이 LUN이 보이는 노드 */
+            nodes: string[];
+        };
+        SanScanNode: {
+            /** @description 붙거나 훑어보지 못한 까닭 */
+            error?: string;
+            /** Format: uuid */
+            id: string;
+            /** @description 배열의 허용 목록에 넣을 이름(iSCSI 이니시에이터 이름이나 호스트 NQN) */
+            initiator?: string;
+            /** @description 공유 볼륨 그룹의 잠금 준비가 되었는지(`san-prepare`) */
+            locking: boolean;
+            name: string;
+        };
+        SanScanRequest: {
+            /** @description 붙을 iSCSI 타깃. `nvme`와 함께 쓰지 못한다. 둘 다 없으면 이미 보이는 LUN만 본다(FC 등). */
+            iscsi?: components["schemas"]["IscsiTarget"];
+            /** @description 훑어볼 노드(id나 이름). 비우면 위트니스가 아닌 모든 노드 */
+            nodes?: string[];
+            /** @description 붙을 NVMe/TCP 서브시스템 */
+            nvme?: components["schemas"]["NvmeTarget"];
+        };
+        SanVolumeGroupRequest: {
+            /** @description 만들 노드(id나 이름). 잠금 준비가 되었고 LUN이 보여야 한다. */
+            node: string;
+            /** @description 볼륨 그룹 이름. 이 이름으로 공유 LVM 풀을 만든다. */
+            vg: string;
+            /** @description 훑어보기가 알린 LUN의 이름 */
+            wwid: string;
         };
         /** @description 줄이기: 켠 지표가 모두 `percent` 이하인 채로 `minutes`분 이어지면 가장 최근 복제를 떼고 지운다. */
         ScaleIn: {
@@ -36796,6 +37010,16 @@ export interface components {
             /** @enum {string} */
             kind: "node-restart";
             reboot?: boolean;
+        } | {
+            /** Format: int32 */
+            host_id: number;
+            /** @enum {string} */
+            kind: "san-prepare";
+        } | {
+            /** @enum {string} */
+            kind: "san-volume-group-create";
+            vg: string;
+            wwid: string;
         } | {
             /** @enum {string} */
             kind: "node-cpu-probe";
@@ -56084,6 +56308,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_RouterSpec_RouterStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    prepare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SanPrepareRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    scan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SanScanRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SanScan"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_volume_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SanVolumeGroupRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
                 };
             };
             "4XX": {

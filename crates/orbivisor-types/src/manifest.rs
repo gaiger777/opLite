@@ -351,6 +351,8 @@ pub fn secret_fields(kind: ManifestKind) -> &'static [&'static str] {
         ManifestKind::StoragePool => &[
             "backend.iscsi.chap.secret",
             "backend.iscsi.chap.mutual.secret",
+            "backend.nvme.auth.key",
+            "backend.nvme.auth.mutual.key",
         ],
         ManifestKind::AcmeDns => &[
             "provider.api_token",

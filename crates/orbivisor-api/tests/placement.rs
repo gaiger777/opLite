@@ -64,6 +64,7 @@ async fn node(env: &Env, name: &str) -> Uuid {
     );
     node.status = NodeStatus {
         ovn_pins: Vec::new(),
+        san: None,
         ha_profile: None,
         lease_losses: Vec::new(),
         unstable: None,

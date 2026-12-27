@@ -1261,6 +1261,7 @@ async fn lvm_shared_vm(cluster: &orbivisor_cluster::Cluster, node: Uuid) -> (Vol
             backend: PoolBackend::LvmShared {
                 vg: "san".into(),
                 iscsi: None,
+                nvme: None,
             },
             nodes: vec![],
             shared: true,

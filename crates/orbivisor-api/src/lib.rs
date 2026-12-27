@@ -161,6 +161,7 @@ pub mod restore_hold;
 pub mod revision;
 mod rollback_check;
 mod routing;
+mod san;
 mod schedule;
 pub mod scheduler;
 pub mod score;
@@ -392,6 +393,9 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(r::list_nodes))
         .routes(routes!(r::get_node, r::update_node, cluster::delete_node))
         .routes(routes!(ceph::list_node_disks))
+        .routes(routes!(san::prepare))
+        .routes(routes!(san::scan))
+        .routes(routes!(san::create_volume_group))
         .routes(routes!(updates::refresh_updates))
         .routes(routes!(cpu::get_node_cpu))
         .routes(routes!(cpu::refresh_node_cpu))

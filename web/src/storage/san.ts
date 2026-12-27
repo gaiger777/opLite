@@ -9,6 +9,9 @@ type IscsiChap = components["schemas"]["IscsiChap"];
 export const ISCSI_CHAP = "iscsi-chap";
 export const LVM_SHARED_QCOW2 = "lvm-shared-qcow2";
 
+/** 계획 181의 기능 상수: NVMe/TCP 접속, 잠금 준비, LUN 훑어보기 */
+export const SAN_CONNECT = "san-connect";
+
 /** 서버 `MAX_EXTRA_PORTALS` */
 export const MAX_EXTRA_PORTALS = 7;
 
@@ -157,4 +160,47 @@ export function rawSharedLvmDisk(
   pools: readonly StoragePool[],
 ): string | undefined {
   return sharedLvmDisks(vm, volumes, pools).find((v) => v.spec.format === "raw")?.name;
+}
+
+/** 서버 `MAX_NVME_PORTALS` */
+export const MAX_NVME_PORTALS = 8;
+
+/** NVMe 서브시스템 이름 입력 오류(번역 키): 서버처럼 `nqn.`으로 시작하고 쉼표 없는 보이는 ASCII 223자 이하 */
+export function nqnError(nqn: string): string | undefined {
+  return nqn.length >= 5 && nqn.length <= 223 && /^nqn\.[!-+\--~]+$/.test(nqn)
+    ? undefined
+    : "san.errors.nqn";
+}
+
+/** DH-HMAC-CHAP 키 입력 오류(번역 키): 꼴만 본다(검사합은 서버가 본다) */
+export function nvmeKeyError(key: string): string | undefined {
+  return /^DHHC-1:0[0-3]:[A-Za-z0-9+/]+=*:$/.test(key) ? undefined : "san.errors.nvmeKey";
+}
+
+/** NVMe 키 칸 두 개의 오류. 배열의 키는 비워도 된다. */
+export function nvmeKeyErrors(key: string, mutual: string): { key?: string; mutual?: string } {
+  const own = nvmeKeyError(key);
+  const other =
+    mutual === ""
+      ? undefined
+      : (nvmeKeyError(mutual) ?? (mutual === key ? "san.errors.sameKey" : undefined));
+  return { ...(own && { key: own }), ...(other && { mutual: other }) };
+}
+
+/** 보낼 `auth`(만들기 `nvme.auth`·PATCH `nvme_auth`) */
+export const nvmeAuthBody = (key: string, mutual: string) => ({
+  key,
+  ...(mutual !== "" && { mutual: { key: mutual } }),
+});
+
+/** NVMe 포털 하나를 목록에 더할 때의 오류(번역 키) */
+export function nvmePortalError(portal: string, portals: readonly string[]): string | undefined {
+  return (
+    iscsiPortalError(portal) ??
+    (portals.includes(portal)
+      ? "san.errors.portalTaken"
+      : portals.length >= MAX_NVME_PORTALS
+        ? "san.errors.nvmePortalMax"
+        : undefined)
+  );
 }

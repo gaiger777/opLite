@@ -1264,6 +1264,7 @@ mod tests {
             data_bytes: data,
             ceph_fsid: None,
             iscsi: None,
+            nvme: None,
             shared_vg: None,
             import_files: Vec::new(),
         }

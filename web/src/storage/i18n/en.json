@@ -29,7 +29,12 @@
       "sameSecret": "The target secret must differ from the CHAP secret.",
       "portalPrimary": "This is already the main portal.",
       "portalTaken": "This portal is already in the list.",
-      "portalMax": "At most 7 extra portals."
+      "portalMax": "At most 7 extra portals.",
+      "nqn": "Use a name of at most 223 characters that starts with nqn. and has no spaces or commas.",
+      "nvmeKey": "Enter the whole key from the array (it starts with DHHC-1: and ends with :).",
+      "sameKey": "The array key must differ from the node key.",
+      "nvmePortalNone": "Add at least one portal.",
+      "nvmePortalMax": "At most 8 portals."
     },
     "settings": {
       "chapDescription": "Nodes log in to the iSCSI target with this user and secret. The secret is never shown.",
@@ -64,7 +69,14 @@
       "vg": "VG {{uuid}}",
       "lock": "lock {{type}}",
       "hostId": "host_id {{id}}",
-      "clash": "host_id {{id}} is used by {{nodes}} on the same volume group. Give every host its own host_id (lvmlocal.conf) — sanlock refuses the second one."
+      "clash": "host_id {{id}} is used by {{nodes}} on the same volume group. Give every host its own host_id (lvmlocal.conf) — sanlock refuses the second one.",
+      "hostNqn": "Host NQN",
+      "copyHostNqn": "Copy the host NQN of {{node}}",
+      "path": {
+        "live": "connected",
+        "connecting": "connecting",
+        "down": "down"
+      }
     },
     "volumes": {
       "formatQcow2": "qcow2: snapshots, created at once without zeroing.",
@@ -82,6 +94,83 @@
     },
     "backup": {
       "rawRunning": "{{volume}} is a raw disk in a shared LVM pool: a running VM backs up only to a backup store. Choose a store or stop the VM."
+    },
+    "link": {
+      "label": "How nodes reach the LUN",
+      "none": "Already visible on the nodes",
+      "noneHint": "The nodes already see the LUN, as with Fibre Channel.",
+      "iscsi": "iSCSI",
+      "iscsiHint": "Every node logs in to an iSCSI target.",
+      "nvme": "NVMe/TCP",
+      "nvmeHint": "Every node connects to an NVMe subsystem."
+    },
+    "nvme": {
+      "portals": "Portals",
+      "portalsHint": "Addresses of the array. The port is 4420 unless you give one. With two or more, nodes connect to all of them and keep working when one path fails.",
+      "nqn": "Subsystem name (NQN)",
+      "nqnHint": "The name that the array shows.",
+      "auth": "Use authentication (DH-HMAC-CHAP)",
+      "authHint": "Every node uses the same key. Enter the same key on the array.",
+      "key": "Node key",
+      "keyHint": "The whole key, starting with DHHC-1:. It is write-only and is never shown again.",
+      "mutualKey": "Array key (optional)",
+      "mutualKeyHint": "With it the array proves itself too, so nodes do not connect to a fake array. Recommended.",
+      "title": "NVMe authentication",
+      "description": "Nodes prove themselves to the array with this key. The key is never shown.",
+      "on": "On",
+      "onMutual": "On · array proves itself too",
+      "off": "Off",
+      "change": "Change",
+      "set": "Set up",
+      "offButton": "Turn off",
+      "changeNamed": "Change the NVMe key of {{name}}",
+      "offNamed": "Turn off NVMe authentication of {{name}}",
+      "dialogTitle": "NVMe key of {{name}}",
+      "dialogDescription": "Keys are never shown, so enter them again. Current connections stay, and nodes use the new key the next time they connect.",
+      "saved": "Saved the NVMe key of {{name}}.",
+      "offTitle": "Turn off NVMe authentication of {{name}}?",
+      "offDescription": "Nodes stop sending a key the next time they connect. Current connections stay up.",
+      "offDone": "Turned off NVMe authentication of {{name}}.",
+      "portalsDescription": "Every node connects to all of these portals. Removing one does not drop its connection.",
+      "portalsEditNamed": "Edit the portals of {{name}}",
+      "portalsDialogTitle": "Portals of {{name}}",
+      "authOff": "Without authentication, anyone who reaches the array on this network can connect."
+    },
+    "scan": {
+      "button": "Find LUNs",
+      "again": "Find again",
+      "hint": "Every node connects and reports the LUNs it sees. Nothing is written to a LUN.",
+      "running": "Nodes are looking for LUNs…",
+      "none": "No LUN is visible. Check that the array allows the node names below.",
+      "luns": "Visible LUNs",
+      "lun": "LUN",
+      "size": "Size",
+      "content": "Content",
+      "seen": "Seen by",
+      "seenOf": "{{count}}/{{total}}",
+      "notAll": "Not visible on {{nodes}}",
+      "empty": "Empty",
+      "sharedVg": "Shared volume group {{name}}",
+      "use": "Choose",
+      "useNamed": "Choose volume group {{name}}",
+      "chosen": "Chosen",
+      "create": "Create volume group",
+      "createNamed": "Create a volume group on LUN {{lun}}",
+      "createTitle": "Create volume group",
+      "createDescription": "Creates a shared volume group on the empty LUN {{lun}} ({{size}}). The node checks again that the LUN is empty right before it writes.",
+      "vgName": "Volume group name",
+      "noPrepared": "First prepare locking on a node that sees this LUN.",
+      "nodes": "Nodes",
+      "node": "Node",
+      "name": "Name for the array",
+      "copy": "Copy the name of {{node}}",
+      "locking": "Locking",
+      "prepared": "Ready",
+      "notPrepared": "Not ready",
+      "prepare": "Prepare",
+      "prepareNamed": "Prepare locking on {{node}}",
+      "prepareTitle": "Prepare locking on {{node}}?",
+      "prepareDescription": "Starts the lock daemons that shared volume groups need (lvmlockd and sanlock). VMs keep running; only the Orbivisor service on this node restarts, for about a minute. If you are connected to this node, the page drops for a moment."
     }
   }
 }

@@ -1721,6 +1721,7 @@ mod tests {
         let shared = pool(PoolBackend::LvmShared {
             vg: "san".into(),
             iscsi: None,
+            nvme: None,
         });
         assert_eq!(block_snapshot_kind(&shared), None);
         assert!(!uses_block_snapshots(&dir));

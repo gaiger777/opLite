@@ -120,6 +120,8 @@ pub struct AppState {
     /// 이 노드에서 Ceph를 세우는 단계들(opld `[ceph]`, Task 실행기와 같은 것). 노드의 디스크 목록과 Ceph 상태
     /// 읽기가 쓴다. 없으면(위트니스) 이 노드에서 읽지 않는다.
     pub ceph: Option<Arc<CephHost>>,
+    /// 이 노드에서 배열에 붙어 LUN을 읽는 일(계획 181, 노드 사이 RPC와 같은 것). 없으면(위트니스·시험) 훑어보지 않는다.
+    pub san: Option<Arc<dyn orbivisor_peer::SanSource>>,
     /// Ceph 상태(`GET /ceph/status`)를 다시 읽지 않고 돌려주는 시간(opld `[ceph] status_cache_secs`)
     pub ceph_status_ttl: Duration,
     /// 마지막으로 읽은 Ceph 상태
@@ -255,6 +257,7 @@ impl AppState {
             placement_backoff: Default::default(),
             placement_apply: Default::default(),
             ceph: None,
+            san: None,
             ceph_status_ttl: Duration::from_secs(5),
             ceph_status: Default::default(),
             ovn: None,

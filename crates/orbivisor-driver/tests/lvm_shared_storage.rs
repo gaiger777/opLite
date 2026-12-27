@@ -44,6 +44,7 @@ fn shared_pool() -> StoragePool {
             backend: PoolBackend::LvmShared {
                 vg: vg(),
                 iscsi: None,
+                nvme: None,
             },
             nodes: vec![],
             shared: true,

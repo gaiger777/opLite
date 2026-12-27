@@ -241,6 +241,8 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::NodePackageInstall { .. }
         | TaskOp::NodeRollbackCheck { .. }
         | TaskOp::NodeRestart { .. }
+        | TaskOp::SanPrepare { .. }
+        | TaskOp::SanVolumeGroupCreate { .. }
         | TaskOp::NodeCpuProbe
         | TaskOp::NodeDrain
         | TaskOp::NodePowerOff { .. }

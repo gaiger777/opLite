@@ -950,7 +950,31 @@ fn resolve_dev(dev: &str) -> String {
     }
 }
 
-/// PV 장치(`pvs`의 `pv_name`)의 경로 수. dm(multipath)이면 그 아래 장치들, 아니면 장치 하나다. 링크 이름
+/// 커널 다중 경로 NVMe 장치(`nvme0n1`, 계획 181)의 경로: 그 서브시스템의 컨트롤러마다 하나. 그 장치가 아니면 없다.
+fn nvme_paths(net: &NetFs, name: &str) -> Option<Paths> {
+    let device = net.sys.join("class/block").join(name).join("device");
+    // 서브시스템에는 `state`가 없고 컨트롤러 디렉터리가 있다. 다중 경로가 꺼져 있으면 `device`가 컨트롤러라 `state`가 있다.
+    if !device.join("subsysnqn").exists() || device.join("state").exists() {
+        return None;
+    }
+    let states: Vec<String> = std::fs::read_dir(&device)
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            name.to_str()
+                .and_then(|n| n.strip_prefix("nvme"))
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+        })
+        .filter_map(|e| read_trim(&e.path().join("state")).ok())
+        .collect();
+    Some(Paths {
+        total: states.len(),
+        running: states.iter().filter(|s| *s == "live").count(),
+    })
+}
+
+/// PV 장치(`pvs`의 `pv_name`)의 경로 수. dm(multipath)이면 그 아래 장치들, 커널 다중 경로 NVMe면 컨트롤러들, 아니면 장치 하나다. 링크 이름
 /// (`/dev/disk/by-id/…`)은 먼저 따라간다.
 pub fn pv_paths(net: &NetFs, dev: &str) -> Paths {
     let dev = &resolve_dev(dev);
@@ -971,6 +995,9 @@ pub fn pv_paths(net: &NetFs, dev: &str) -> Paths {
     };
     let Some(dm) = dm else {
         let name = dev.strip_prefix("/dev/").unwrap_or(dev);
+        if let Some(paths) = nvme_paths(net, name) {
+            return paths;
+        }
         return Paths {
             total: 1,
             running: usize::from(block_running(net, name)),
@@ -2016,6 +2043,30 @@ mod tests {
 
     // `pv_paths`는 링크를 실제 `/dev`에서 따라가므로, 시험 장치 이름은 시험 호스트에 있을 리 없는 것을 쓴다
     // (`mpatha`면 multipathd가 도는 호스트에서 진짜 dm으로 풀려 가짜 sysfs와 어긋났다).
+    /// 계획 181: 커널 다중 경로 NVMe는 서브시스템의 컨트롤러마다 경로 하나다.
+    #[test]
+    fn native_nvme_multipath_counts_controllers() {
+        let dir = tempfile::tempdir().unwrap();
+        let net = NetFs::under(dir.path());
+        let device = net.sys.join("class/block/nvme0n1/device");
+        let write = |file: &str, text: &str| {
+            let path = device.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("subsysnqn", "nqn.x\n");
+        write("nvme0/state", "live\n");
+        write("nvme1/state", "connecting\n");
+        // 네임스페이스는 경로가 아니다.
+        write("nvme0n1/state", "live\n");
+        let paths = pv_paths(&net, "/dev/nvme0n1");
+        assert_eq!((paths.total, paths.running), (2, 1));
+        // 다중 경로가 꺼진 커널에서는 `device`가 컨트롤러다.
+        write("state", "live\n");
+        let paths = pv_paths(&net, "/dev/nvme0n1");
+        assert_eq!((paths.total, paths.running), (1, 1));
+    }
+
     #[test]
     fn multipath_paths() {
         let tmp = tempfile::tempdir().unwrap();

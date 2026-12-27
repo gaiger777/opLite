@@ -893,7 +893,8 @@ impl State {
             }
             PoolBackend::LvmShared { .. } if !self.linux => unsupported("lvm-shared"),
             PoolBackend::Rbd { .. } if !self.linux => unsupported("rbd"),
-            PoolBackend::LvmShared { vg, iscsi } => {
+            // NVMe 연결은 아래 `pv_paths`가 살아 있는 컨트롤러로 센다(계획 181).
+            PoolBackend::LvmShared { vg, iscsi, .. } => {
                 let (state, error) = self.lvm_shared(vg, iscsi.as_ref());
                 Pending::Done(state, error)
             }

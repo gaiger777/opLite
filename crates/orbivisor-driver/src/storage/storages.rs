@@ -1210,6 +1210,7 @@ mod tests {
         pool(PoolBackend::LvmShared {
             vg: "san".into(),
             iscsi: None,
+            nvme: None,
         })
     }
 

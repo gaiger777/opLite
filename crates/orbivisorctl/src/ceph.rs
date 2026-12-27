@@ -1006,7 +1006,7 @@ async fn task_node(client: &Client, task: &Value) -> String {
 }
 
 /// `--no-wait`: 만든 Task를 알린다.
-fn started(out: &mut (dyn Write + Send), task: &Value) -> anyhow::Result<()> {
+pub(crate) fn started(out: &mut (dyn Write + Send), task: &Value) -> anyhow::Result<()> {
     let id = task["id"].as_str().context("response has no task id")?;
     writeln!(
         out,
@@ -1016,7 +1016,7 @@ fn started(out: &mut (dyn Write + Send), task: &Value) -> anyhow::Result<()> {
 }
 
 /// Ceph Task가 끝날 때까지 기다리며 진행 단계가 바뀔 때마다 한 줄을 알린다.
-async fn wait(
+pub(crate) async fn wait(
     client: &Client,
     task: &Value,
     node: &str,

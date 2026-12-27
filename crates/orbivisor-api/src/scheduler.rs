@@ -2723,6 +2723,7 @@ mod tests {
         );
         n.status = NodeStatus {
             ovn_pins: Vec::new(),
+            san: None,
             ha_profile: None,
             lease_losses: Vec::new(),
             unstable: None,
@@ -3650,6 +3651,7 @@ mod tests {
         san.spec.backend = PoolBackend::LvmShared {
             vg: "san".into(),
             iscsi: None,
+            nvme: None,
         };
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {

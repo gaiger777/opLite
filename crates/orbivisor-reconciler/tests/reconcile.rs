@@ -521,6 +521,7 @@ async fn vm_paused_without_space_names_the_disk_and_volume_group() {
             backend: PoolBackend::LvmShared {
                 vg: "sanvg".into(),
                 iscsi: None,
+                nvme: None,
             },
             nodes: vec![],
             shared: true,

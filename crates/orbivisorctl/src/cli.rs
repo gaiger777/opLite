@@ -226,6 +226,11 @@ enum Cmd {
     },
     /// "이것을 하면?"(계획 81, 읽기 전용): 노드 장애·영역 장애·VM 더하기·노드 더하기·비우기, 겹친 질문은 `-f steps.yaml`
     Simulate(crate::simulate::SimulateArgs),
+    /// SAN 연결(계획 181): 노드 준비, 배열의 LUN 훑어보기, 공유 볼륨 그룹 만들기
+    San {
+        #[command(subcommand)]
+        cmd: crate::san::SanCmd,
+    },
     /// 저장하기 전에 무엇이 끊기고 멈추는지(계획 180, 읽기 전용): 노드 끄기, 라우터·유동 IP·LB 지우기, 그 밖의 바뀜은
     /// `-f changes.yaml`. 끝 코드: 영향 없음 0, 있음 2(`--strict`면 모르는 것이 있어도 2)
     Rehearse(crate::rehearse::RehearseArgs),
@@ -1678,7 +1683,7 @@ enum PoolCmd {
 
 /// iSCSI CHAP 자격(계획 91). 비밀은 인자로 받지 않는다 — 파일이나 표준 입력 한 줄.
 #[derive(Args, Default)]
-struct ChapArgs {
+pub(crate) struct ChapArgs {
     /// iSCSI CHAP 사용자 이름(공유 LVM 풀의 iSCSI 타깃). 모든 노드가 같은 자격으로 로그인한다.
     #[arg(long)]
     chap_user: Option<String>,
@@ -1702,7 +1707,10 @@ struct ChapArgs {
 }
 
 /// `--chap-…`의 `chap` 본문(`{user, secret, mutual?}`). 사용자가 없으면 없다. 비밀은 파일이나 `input`(표준 입력) 한 줄.
-fn chap_body(args: &ChapArgs, input: &mut dyn std::io::BufRead) -> anyhow::Result<Option<Value>> {
+pub(crate) fn chap_body(
+    args: &ChapArgs,
+    input: &mut dyn std::io::BufRead,
+) -> anyhow::Result<Option<Value>> {
     let Some(user) = &args.chap_user else {
         return Ok(None);
     };
@@ -1730,7 +1738,7 @@ fn chap_body(args: &ChapArgs, input: &mut dyn std::io::BufRead) -> anyhow::Resul
 }
 
 #[derive(Args)]
-#[command(group(ArgGroup::new("change").required(true).multiple(true).args(["shared", "no_shared", "backups", "backup_lock_days", "chap_user", "no_chap", "iscsi_extra_portal", "no_iscsi_extra_portals", "wipe_on_delete"])))]
+#[command(group(ArgGroup::new("change").required(true).multiple(true).args(["shared", "no_shared", "backups", "backup_lock_days", "chap_user", "no_chap", "iscsi_extra_portal", "no_iscsi_extra_portals", "nvme_portal", "nvme_key_file", "no_nvme_auth", "wipe_on_delete"])))]
 struct PoolSet {
     pool: String,
     /// 모든 노드가 이 경로에서 같은 파일을 보는 공유 스토리지다.
@@ -1767,6 +1775,15 @@ struct PoolSet {
     /// 추가 iSCSI 포털을 모두 뺀다.
     #[arg(long)]
     no_iscsi_extra_portals: bool,
+    /// 붙을 NVMe/TCP 포털(여러 번 — 목록 통째, 계획 181). 목록에서 뺀 포털의 연결은 끊지 않는다.
+    #[arg(long, value_name = "HOST[:PORT]")]
+    nvme_portal: Vec<String>,
+    /// NVMe DH-HMAC-CHAP 키를 통째로 바꾼다(있는 연결은 끊지 않는다: 다음에 다시 붙을 때부터).
+    #[command(flatten)]
+    nvme_auth: crate::san::NvmeAuthArgs,
+    /// NVMe 인증을 끈다(연결은 끊지 않는다).
+    #[arg(long, conflicts_with = "nvme_key_file")]
+    no_nvme_auth: bool,
     /// 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5): none(지우지 않음), zero(0으로 덮기), discard(블록 돌려주기)
     #[arg(long, value_enum, value_name = "MODE")]
     wipe_on_delete: Option<WipeOnDelete>,
@@ -1799,6 +1816,12 @@ fn pool_set_body(set: &PoolSet) -> Value {
     }
     if !set.iscsi_extra_portal.is_empty() || set.no_iscsi_extra_portals {
         body["iscsi_portals"] = json!(set.iscsi_extra_portal);
+    }
+    if set.no_nvme_auth {
+        body["nvme_auth"] = Value::Null;
+    }
+    if !set.nvme_portal.is_empty() {
+        body["nvme_portals"] = json!(set.nvme_portal);
     }
     if set.shared || set.no_shared {
         body["shared"] = json!(set.shared);
@@ -1845,6 +1868,14 @@ fn pool_set_summary(set: &PoolSet) -> String {
         }
     });
     parts.extend(portals.as_deref());
+    if set.nvme_auth.nvme_key_file.is_some() {
+        parts.push("nvme key set");
+    } else if set.no_nvme_auth {
+        parts.push("nvme authentication off");
+    }
+    let nvme = (!set.nvme_portal.is_empty())
+        .then(|| format!("nvme portals {}", set.nvme_portal.join(" ")));
+    parts.extend(nvme.as_deref());
     let wipe = set
         .wipe_on_delete
         .map(|m| format!("wipe on delete {}", m.as_str()));
@@ -1897,6 +1928,9 @@ struct PoolCreate {
     /// iSCSI CHAP 자격(계획 91, `--iscsi-portal`과 함께)
     #[command(flatten)]
     chap: ChapArgs,
+    /// 공유 VG가 놓인 NVMe/TCP 서브시스템(계획 181, `--lvm-shared`와 함께). iSCSI와 함께 쓰지 못한다.
+    #[command(flatten)]
+    nvme: crate::san::NvmeArgs,
     /// `--path`가 모든 노드가 같은 데이터를 보는 공유 스토리지(밖에서 마운트한 공유 디렉터리)다.
     /// NFS·RBD·공유 LVM 풀은 늘 공유다.
     #[arg(long, requires = "path", conflicts_with = "nfs")]
@@ -1936,6 +1970,7 @@ fn pool_create_body(args: PoolCreate) -> Value {
         iscsi_target,
         iscsi_extra_portal,
         chap: _,
+        nvme: _,
         shared,
         nodes,
         backups,
@@ -9091,7 +9126,10 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 } else {
                     let nodes = items(&client.get("/nodes").await?);
                     write!(out, "{}", describe_pool(&pool))?;
-                    if pool["spec"]["backend"]["iscsi"].is_object() {
+                    if pool["spec"]["backend"]["nvme"].is_object() {
+                        let rows = pool_nvme_node_rows(&pool, &nodes);
+                        table(out, POOL_NVME_NODE_HEADERS, &rows)?;
+                    } else if pool["spec"]["backend"]["iscsi"].is_object() {
                         let rows = pool_iscsi_node_rows(&pool, &nodes);
                         table(out, POOL_ISCSI_NODE_HEADERS, &rows)?;
                     } else {
@@ -9120,7 +9158,14 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                     anyhow::bail!("--chap-user needs --iscsi-portal and --iscsi-target");
                 }
                 let chap = chap_body(&args.chap, &mut std::io::stdin().lock())?;
+                let nvme = args.nvme.body()?;
+                if nvme.is_some() && (args.lvm_shared.is_none() || args.iscsi_portal.is_some()) {
+                    anyhow::bail!("--nvme-portal needs --lvm-shared and no --iscsi-portal");
+                }
                 let mut body = pool_create_body(*args);
+                if let Some(nvme) = nvme {
+                    body["spec"]["backend"]["nvme"] = nvme;
+                }
                 if let Some(chap) = chap {
                     body["spec"]["backend"]["iscsi"]["chap"] = chap;
                 }
@@ -9148,6 +9193,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 if let Some(chap) = chap_body(&set.chap, &mut std::io::stdin().lock())? {
                     body["iscsi_chap"] = chap;
                 }
+                if let Some(auth) = set.nvme_auth.body()? {
+                    body["nvme_auth"] = auth;
+                }
                 client
                     .patch(&format!("/storage-pools/{}", seg(&set.pool)), &body)
                     .await?;
@@ -9165,6 +9213,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             }
         },
         Cmd::Ceph { cmd } => ceph(&client, cmd, json_out, out, &mut std::io::stderr()).await?,
+        Cmd::San { cmd } => {
+            crate::san::san(&client, cmd, json_out, out, &mut std::io::stderr()).await?
+        }
         Cmd::Sdn { cmd } => sdn(&client, cmd, json_out, out, &mut std::io::stderr()).await?,
         Cmd::Network { cmd } => match cmd {
             NetworkCmd::List(filter) => {
@@ -13377,7 +13428,7 @@ fn pool_row(pool: &Value, nodes: &[Value]) -> Vec<String> {
 
 /// 디렉터리 풀은 경로, NFS 풀은 `server:/export`(IPv6는 `[addr]:/export`), LVM-thin 풀은
 /// `vg/thinpool`, ZFS 풀은 데이터셋, RBD 풀은 `pool[/namespace]`, 공유 LVM 풀은 `vg`(iSCSI면
-/// `vg @ portal target`)
+/// `vg @ portal target`, NVMe면 `vg @ portal… nqn`)
 fn pool_location(pool: &Value) -> String {
     let b = &pool["spec"]["backend"];
     if b["kind"] == "lvm-shared" {
@@ -13388,6 +13439,15 @@ fn pool_location(pool: &Value) -> String {
                 cell(&b["vg"]),
                 cell(&iscsi["portal"]),
                 cell(&iscsi["target"])
+            );
+        }
+        if let Some(portals) = b["nvme"]["portals"].as_array() {
+            let portals: Vec<String> = portals.iter().map(cell).collect();
+            return format!(
+                "{} @ {} {}",
+                cell(&b["vg"]),
+                portals.join(","),
+                cell(&b["nvme"]["nqn"])
             );
         }
         return cell(&b["vg"]);
@@ -13560,6 +13620,42 @@ fn pool_iscsi_node_rows(pool: &Value, nodes: &[Value]) -> Vec<Vec<String>> {
                 },
             );
             row.insert(4, cell(&iscsi["initiator"]));
+            row
+        })
+        .collect()
+}
+
+/// NVMe/TCP 풀의 `pool get` 노드별 열(호스트 NQN·포털마다의 연결 — 계획 181)
+const POOL_NVME_NODE_HEADERS: &[&str] = &[
+    "NODE",
+    "READY",
+    "SIZE",
+    "AVAILABLE",
+    "HOST NQN",
+    "PATHS",
+    "ERROR",
+];
+
+/// [`pool_node_rows`]에 노드의 호스트 NQN과 포털마다의 상태(`10.0.0.5 live, 10.0.1.5 down`)를 더한다(모르면 `-`).
+fn pool_nvme_node_rows(pool: &Value, nodes: &[Value]) -> Vec<Vec<String>> {
+    pool_node_rows(pool, nodes)
+        .into_iter()
+        .zip(pool_nodes(pool, nodes))
+        .map(|(mut row, n)| {
+            let nvme = n.map_or(&Value::Null, |n| &pool_state(pool, n)["nvme"]);
+            let paths: Vec<String> = nvme["paths"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|p| format!("{} {}", cell(&p["portal"]), cell(&p["state"])))
+                .collect();
+            let paths = if paths.is_empty() {
+                "-".into()
+            } else {
+                paths.join(", ")
+            };
+            row.insert(4, paths);
+            row.insert(4, cell(&nvme["host_nqn"]));
             row
         })
         .collect()

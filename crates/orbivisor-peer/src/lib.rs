@@ -35,6 +35,7 @@ pub mod monitor;
 pub use orbivisor_pki as pki;
 pub mod placement;
 pub mod replica;
+mod san;
 mod server;
 pub mod state_backup;
 pub mod tls;
@@ -96,6 +97,7 @@ pub use replica::{
     PrepareMode, PrepareVolume, ReplicaAbortRequest, ReplicaError, ReplicaFinishRequest,
     ReplicaPrepareRequest, ReplicaPrepareResponse, ReplicaReceiver,
 };
+pub use san::{SanScanRequest, SanSource};
 pub use server::{PeerService, ServeError, serve};
 pub use state_backup::{StateBackupDownloadRequest, StateBackupFilesReply, StateBackupSource};
 pub use topology::{TopologyRequest, TopologySource};

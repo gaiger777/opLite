@@ -46,6 +46,7 @@ async fn san_pool(env: &Env) {
     let backend = PoolBackend::LvmShared {
         vg: "san".into(),
         iscsi: None,
+        nvme: None,
     };
     pool(env, "san", backend, true).await;
 }

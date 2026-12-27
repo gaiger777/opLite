@@ -98,6 +98,8 @@ pub struct PeerService {
     certs: Option<Arc<dyn CertDesk>>,
     placement: Option<Arc<dyn PlacementSource>>,
     ceph: Option<Arc<dyn CephSource>>,
+    /// 이 노드의 SAN 훑어보기(계획 181). 없으면 `unimplemented`로 거부한다(옛 노드·위트니스와 같다).
+    san: Option<Arc<dyn crate::san::SanSource>>,
     /// 이 노드 토폴로지의 지금 값(계획 64). 없으면 `unimplemented`로 거부한다(옛 노드·macOS·위트니스와 같다).
     topology: Option<Arc<dyn TopologySource>>,
     /// 이 노드 하드웨어의 지금 값(계획 82). 없으면 `unimplemented`로 거부한다(옛 노드·macOS·위트니스와 같다).
@@ -151,6 +153,7 @@ impl PeerService {
             certs: None,
             placement: None,
             ceph: None,
+            san: None,
             topology: None,
             hardware: None,
             exec_log: None,
@@ -313,6 +316,12 @@ impl PeerService {
     /// 같다).
     pub fn with_ceph(mut self, source: Arc<dyn CephSource>) -> Self {
         self.ceph = Some(source);
+        self
+    }
+
+    /// 이 노드에서 배열에 붙어 LUN을 읽는 일(계획 181)을 `source`가 한다. 없으면 `unimplemented`로 거부한다.
+    pub fn with_san(mut self, source: Arc<dyn crate::san::SanSource>) -> Self {
+        self.san = Some(source);
         self
     }
 
@@ -866,6 +875,23 @@ impl Peer for PeerService {
             .await?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(NodeDisksReply { disks }))
+    }
+
+    async fn san_scan(
+        &self,
+        req: Request<crate::san::SanScanRequest>,
+    ) -> Result<Response<orbivisor_types::san::SanNodeScan>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .san
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not scan SAN storage"))?;
+        let access = req.into_inner().access;
+        let scan = self
+            .offload(async move { source.scan(access).await })
+            .await?
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(scan))
     }
 
     async fn ceph_status(

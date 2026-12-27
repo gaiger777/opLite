@@ -3117,6 +3117,7 @@ pub(crate) mod tests {
                 backend: PoolBackend::LvmShared {
                     vg: "san".into(),
                     iscsi: None,
+                    nvme: None,
                 },
                 nodes: vec![],
                 shared: true,

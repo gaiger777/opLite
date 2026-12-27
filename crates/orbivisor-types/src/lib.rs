@@ -101,6 +101,7 @@ pub mod resource;
 pub mod router;
 pub mod rpm_header;
 pub mod runtime;
+pub mod san;
 pub mod sdn;
 pub mod sealed;
 pub mod secret;

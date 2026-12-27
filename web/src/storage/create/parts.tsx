@@ -20,6 +20,8 @@ export function LocalForm<V>({
     local: V,
     set: (patch: Partial<V>, clear?: readonly string[]) => void,
     errors: Record<string, string>,
+    /** "적용"을 누르지 않고 검사한 오류를 칸에 보인다(LUN 찾기) */
+    show: (errors: Record<string, string>) => void,
   ): ReactNode;
 }) {
   const [local, setLocal] = useState(v);
@@ -54,6 +56,7 @@ export function LocalForm<V>({
           }
         },
         errors,
+        setErrors,
       )}
     </PickerForm>
   );

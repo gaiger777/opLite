@@ -218,6 +218,18 @@ pub enum TaskOp {
         #[cfg_attr(feature = "openapi", schema(default))]
         reboot: bool,
     },
+    /// 대상 노드(Task의 `node`와 같다)가 공유 볼륨 그룹을 쓰도록 잠금 데몬(lvmlockd·sanlock)을 준비한다(계획 181). `host_id`는
+    /// 그 노드의 sanlock 번호로, 이미 정한 노드에서는 바꾸지 않는다. orbivisord를 한 번 다시 시작한다. 모든 노드가
+    /// `san-connect`를 알 때만 만든다.
+    SanPrepare {
+        host_id: u16,
+    },
+    /// 이 노드에서 LUN `wwid`에 공유 볼륨 그룹 `vg`를 만든다(계획 181). 비어 있지 않은 LUN은 거절하고 지우지 않는다. 대상은 이
+    /// 노드다. 모든 노드가 `san-connect`를 알 때만 만든다.
+    SanVolumeGroupCreate {
+        wwid: String,
+        vg: String,
+    },
     /// 대상 노드(Task의 `node`와 같다)의 QEMU에 CPU 모델·플래그를 다시 묻는다(계획 63, 관리자 다시 읽기). 카탈로그를
     /// 올리고 Node `status.cpu`를 쓴다. 모든 노드가 `cpu-models`를 알릴 때만 만든다.
     NodeCpuProbe,
@@ -962,6 +974,14 @@ impl TaskOp {
     /// 컨테이너(계획 175, `node::CONTAINERS`)를 모르는 노드가 풀지 못하는 Task인지
     pub fn needs_containers(&self) -> bool {
         matches!(self, TaskOp::ContainerCreate { .. })
+    }
+
+    /// SAN 연결(계획 181, `node::SAN_CONNECT`)을 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_san_connect(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::SanPrepare { .. } | TaskOp::SanVolumeGroupCreate { .. }
+        )
     }
 
     /// 상태 백업(계획 143, `node::STATE_BACKUP`)을 모르는 노드가 풀지 못하는 Task인지
@@ -2182,6 +2202,20 @@ mod tests {
         );
         assert!(TaskOp::StateBackup.needs_state_backup());
         assert!(!TaskOp::VmDecrypt.needs_state_backup());
+    }
+
+    #[test]
+    fn san_prepare_round_trips_and_needs_its_feature() {
+        let json = serde_json::json!({ "kind": "san-prepare", "host_id": 3 });
+        let op: TaskOp = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(op, TaskOp::SanPrepare { host_id: 3 });
+        assert_eq!(serde_json::to_value(&op).unwrap(), json);
+        assert!(op.needs_san_connect() && !TaskOp::StateBackup.needs_san_connect());
+        let json =
+            serde_json::json!({ "kind": "san-volume-group-create", "wwid": "naa.1", "vg": "san" });
+        let op: TaskOp = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&op).unwrap(), json);
+        assert!(op.needs_san_connect());
     }
 
     #[test]

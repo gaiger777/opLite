@@ -15,7 +15,15 @@ import {
   rbdConfError,
   zfsDatasetError,
 } from "@/storage/pools";
-import { type ChapInput, chapBody, chapErrors, EMPTY_CHAP } from "@/storage/san";
+import {
+  type ChapInput,
+  chapBody,
+  chapErrors,
+  EMPTY_CHAP,
+  nqnError,
+  nvmeAuthBody,
+  nvmeKeyErrors,
+} from "@/storage/san";
 import { poolWipe, type WipeMode } from "@/storage/wipe";
 import { validName } from "@/vms/form";
 
@@ -56,6 +64,15 @@ export interface PoolForm {
   chapOn: boolean;
   /** CHAP 사용자·비밀. 비밀은 이 값(메모리)에만 있다 — 초안·비슷하게·프리셋에 남기지 않고 요청 보기는 가린다. */
   chap: ChapInput;
+  /** NVMe/TCP로 붙음(계획 181 — `iscsi`와 함께 켜지 않는다) */
+  nvme: boolean;
+  nvmePortals: string[];
+  nqn: string;
+  /** DH-HMAC-CHAP 인증을 씀. 키는 CHAP 비밀처럼 이 값(메모리)에만 있다. */
+  nvmeAuth: boolean;
+  nvmeKey: string;
+  /** 배열의 키(비우면 배열은 증명하지 않음) */
+  nvmeMutualKey: string;
   /** 고른 노드 id(비면 모든 노드) */
   nodes: string[];
   /** 폴더 id(루트는 "") */
@@ -101,11 +118,21 @@ export function emptyPoolForm(taken: Iterable<string> = [], folder = ""): PoolFo
     portals: [],
     chapOn: false,
     chap: EMPTY_CHAP,
+    nvme: false,
+    nvmePortals: [],
+    nqn: "",
+    nvmeAuth: false,
+    nvmeKey: "",
+    nvmeMutualKey: "",
     nodes: [],
     folder,
     wipe: "none",
   };
 }
+
+/** 공유 LVM의 접속 */
+export type SanLink = "none" | "iscsi" | "nvme";
+export const sanLink = (f: PoolForm): SanLink => (f.nvme ? "nvme" : f.iscsi ? "iscsi" : "none");
 
 /** 종류 바꾸기: 이름이 자동이면 그 종류의 이름으로(다른 칸은 남김 — 옛 폼처럼 되돌아오면 그대로) */
 export function withKind(form: PoolForm, kind: PoolKind, taken: Iterable<string>): PoolForm {
@@ -121,6 +148,62 @@ export const holdsFiles = (kind: PoolKind) => kind === "dir" || kind === "nfs";
 
 /** CHAP 칸 → 오류 칸 이름(`chap.user` 꼴) */
 const CHAP_FIELDS: readonly (keyof ChapInput)[] = ["user", "secret", "mutualUser", "mutualSecret"];
+
+/** 접속 칸만의 오류(LUN 찾기는 볼륨 그룹 이름 없이 한다) */
+export function sanLinkErrors(form: PoolForm, san: boolean): Record<string, string> {
+  const found: Record<string, string> = {};
+  const add = (field: string, error: string | undefined) => {
+    if (error) {
+      found[field] = error;
+    }
+  };
+  // 고르지 않은 접속의 칸은 보지 않고 보내지도 않는다.
+  if (sanLink(form) === "iscsi") {
+    add("portal", iscsiPortalError(form.portal));
+    add("target", iscsiTargetError(form.target));
+    if (san && form.chapOn) {
+      const chap = chapErrors(form.chap);
+      for (const field of CHAP_FIELDS) {
+        add(`chap.${field}`, chap[field]);
+      }
+    }
+  }
+  if (sanLink(form) === "nvme") {
+    add("nvmePortals", form.nvmePortals.length === 0 ? "san.errors.nvmePortalNone" : undefined);
+    add("nqn", nqnError(form.nqn));
+    if (form.nvmeAuth) {
+      const keys = nvmeKeyErrors(form.nvmeKey, form.nvmeMutualKey);
+      add("nvmeKey", keys.key);
+      add("nvmeMutualKey", keys.mutual);
+    }
+  }
+  return found;
+}
+
+/** 접속 요청 조각(`iscsi`나 `nvme` — 풀 만들기와 LUN 찾기가 같은 꼴을 보낸다) */
+export function sanLinkBody(form: PoolForm, san: boolean) {
+  switch (sanLink(form)) {
+    case "iscsi":
+      return {
+        iscsi: {
+          portal: form.portal,
+          target: form.target,
+          ...(san && form.portals.length > 0 && { portals: form.portals }),
+          ...(san && form.chapOn && { chap: chapBody(form.chap) }),
+        },
+      };
+    case "nvme":
+      return {
+        nvme: {
+          portals: form.nvmePortals,
+          nqn: form.nqn,
+          ...(form.nvmeAuth && { auth: nvmeAuthBody(form.nvmeKey, form.nvmeMutualKey) }),
+        },
+      };
+    default:
+      return {};
+  }
+}
 
 /**
  * 칸 → 오류 번역 키(옛 `submit`의 검사 그대로). `known`은 지금 있는 노드 id다. `san`은 모든 노드가 `iscsi-chap`을 아는지 —
@@ -155,15 +238,7 @@ export function poolErrors(
   }
   if (kind === "lvm-shared") {
     add("vg", lvmNameError(form.vg));
-    // iSCSI를 고르지 않았으면 포털·타깃은 보지 않고 보내지도 않는다.
-    add("portal", form.iscsi ? iscsiPortalError(form.portal) : undefined);
-    add("target", form.iscsi ? iscsiTargetError(form.target) : undefined);
-    if (form.iscsi && san && form.chapOn) {
-      const chap = chapErrors(form.chap);
-      for (const field of CHAP_FIELDS) {
-        add(`chap.${field}`, chap[field]);
-      }
-    }
+    Object.assign(found, sanLinkErrors(form, san));
   }
   if (kind === "zfs") {
     add("dataset", zfsDatasetError(form.dataset));
@@ -205,18 +280,7 @@ export function poolRequest(
         : kind === "zfs"
           ? { kind, dataset: form.dataset }
           : kind === "lvm-shared"
-            ? {
-                kind,
-                vg: form.vg,
-                ...(form.iscsi && {
-                  iscsi: {
-                    portal: form.portal,
-                    target: form.target,
-                    ...(san && form.portals.length > 0 && { portals: form.portals }),
-                    ...(san && form.chapOn && { chap: chapBody(form.chap) }),
-                  },
-                }),
-              }
+            ? { kind, vg: form.vg, ...sanLinkBody(form, san) }
             : kind === "rbd"
               ? {
                   kind,
@@ -243,9 +307,13 @@ export function poolRequest(
   return { name: form.name, spec: { ...spec, ...(form.folder && { folder: form.folder }) } };
 }
 
-/** 요청의 CHAP 비밀을 가린 사본(요청 보기) */
+/** 요청의 CHAP 비밀과 NVMe 키를 가린 사본(요청 보기) */
 export function maskChap(req: CreatePoolRequest): CreatePoolRequest {
   const b = req.spec.backend;
+  if (b.kind === "lvm-shared" && b.nvme?.auth) {
+    const auth = { key: "***", ...(b.nvme.auth.mutual && { mutual: { key: "***" } }) };
+    return { ...req, spec: { ...req.spec, backend: { ...b, nvme: { ...b.nvme, auth } } } };
+  }
   const chap = b.kind === "lvm-shared" ? b.iscsi?.chap : undefined;
   if (b.kind !== "lvm-shared" || !b.iscsi || !chap) {
     return req;
@@ -308,6 +376,10 @@ export function poolFormFrom(pool: StoragePool, taken: Iterable<string>): PoolFo
           mutual: !!b.iscsi?.chap?.mutual,
           mutualUser: b.iscsi?.chap?.mutual?.user ?? "",
         },
+        nvme: !!b.nvme,
+        nvmePortals: [...(b.nvme?.portals ?? [])],
+        nqn: b.nvme?.nqn ?? "",
+        nvmeAuth: !!b.nvme?.auth,
       };
     default:
       return form;

@@ -20,7 +20,7 @@ NVMe-oF는 아예 없다(FC처럼 "이미 보이는 LUN"으로만 쓸 수 있고
 1. `lvm-shared` 풀의 `nvme` 접속(TCP). `iscsi`와 함께 쓰지 못한다.
 2. iSCSI 다중 경로의 자동 설정(multipathd).
 3. LUN 훑어보기와 공유 볼륨 그룹 만들기, 나머지 노드의 장치 등록까지.
-4. 노드의 잠금 준비(lvmlockd·sanlock·`host_id`) 자동.
+4. 노드의 잠금 준비(lvmlockd·sanlock·`host_id`)를 Task 하나로.
 5. 경로 상태와 경보.
 
 하지 않음: NVMe/RDMA·NVMe/FC 접속 설정(이미 붙어 보이는 장치는 FC처럼 쓸 수 있음), NVMe TLS, 발견 서비스(CDC·mDNS), 배열 쪽 볼륨 만들기,
@@ -52,16 +52,27 @@ nvme-cli를 쓰지 않고 `/dev/nvme-fabrics`에 옵션 문자열을 쓴다. 꾸
 담은 파일을 만들고 켠다(경로가 둘인 LUN만 잡으므로 노드의 로컬 디스크는 건드리지 않음). 파일은 있는데 꺼져 있으면 관리자가 끈 것으로 보고
 켜지 않고 까닭을 알린다. 꾸러미가 없으면 설치할 이름을 알린다. RPM `Recommends`에 `device-mapper-multipath`를 더한다.
 
-### 4.3 잠금 준비
-풀이 `lvm-shared`인 노드에서: `use_lvmlockd`가 꺼져 있으면 `/etc/lvm/lvm.conf`를 고치지 않고 `lvmlocal.conf`에 `global/use_lvmlockd=1`과
-`local/host_id`를 둔다. 이미 있는 `host_id`는 바꾸지 않는다. 새 번호는 클러스터가 노드마다 하나씩 정한다(노드가 알린 번호와 겹치지 않게).
-그다음 `sanlock`·`lvmlockd`를 켠다. wdmd와 Orbivisor의 감시 장치 나눠 쓰기는 계획 159 그대로다.
+### 4.3 잠금 준비(운영자가 시작하는 노드 Task)
+풀 준비에 섞어 저절로 하지 않는다. wdmd(sanlock의 감시 데몬)와 Orbivisor는 같은 감시 장치를 쓰는데, 거칠지 말지는 orbivisord가 시작할 때
+정한다(계획 109). 돌고 있는 노드에서 wdmd를 켜면 HA VM이 켜지지 않거나 노드가 재부팅될 수 있다.
+- `POST /san/prepare {node}` → Task `san-prepare`. HA VM이 이 노드에서 돌면 409(먼저 비움).
+  감시 장치가 열려 있는 것은 막지 않는다: orbivisord를 멈춘 사이에 잠금 데몬을 켜므로 둘이 장치를 다투지 않는다. HA VM 검사는 Task가
+  멈추기 바로 앞에 한 번 더 한다.
+- `use_lvmlockd`가 이미 1이면 관리자가 정한 것으로 보고 설정을 바꾸지 않는다(dlm 포함).
+- 아니면 `/etc/lvm/lvmlocal.conf`에 `local/host_id`와 `global/use_lvmlockd=1`을 덧붙인다(Rocky 10에서 확인: 겹친 절은 합쳐지고
+  `lvmconfig --validate`가 통과한다). 일시 systemd 유닛이 orbivisord를 멈추고 `wdmd`·`sanlock`·`lvmlockd`를
+  켠 뒤 orbivisord를 다시 켠다(잠금 데몬이 실패해도 orbivisord는 켠다). 다시 뜬 orbivisord가 Task를 이어 결과를 확인한다.
+- `host_id`는 API가 Task를 만들 때 정해 Task에 적는다(리더에서 한 번에 하나, 노드가 알린 번호·끝나지 않은 Task의 번호와 겹치지 않게).
+  이미 있는 번호는 바꾸지 않는다. 다른 클러스터와 VG를 나눠 쓰면 번호를 직접 줄 수 있다.
+- 노드는 준비 여부를 상태에 알린다(`san: {locking, host_id}`). 준비되지 않은 노드의 풀 상태 글은 이 Task를 가리킨다.
 
 ### 4.4 LUN 훑어보기와 만들기
-- `POST /san/scan {node, iscsi|nvme|없음}` → 그 노드가 붙어 LUN 목록을 돌려준다: 이름(WWID), 크기, 제조사, 경로 수, 담긴 것(비어 있음 /
-  공유 볼륨 그룹 이름 / 그 밖의 서명), 다른 온라인 노드 가운데 어디에서 같은 WWID가 보이는지.
+- `POST /san/scan {iscsi|nvme|없음, nodes?}` → 온라인이고 위트니스가 아닌 **모든** 노드(또는 고른 노드)가 붙어 본다. LUN마다 이름(WWID),
+  크기, 제조사, 경로 수, 담긴 것(비어 있음 / 공유 볼륨 그룹 이름 / 그 밖의 서명), 보이는 노드. 노드마다 이니시에이터 이름, 잠금 준비
+  여부, 붙지 못한 까닭. 한 노드만 보면 "이 노드에서만 허용된 LUN"을 풀을 만든 뒤에야 알게 되므로 처음부터 모두 본다.
 - `POST /san/volume-groups {node, wwid, vg}` → Task: LUN을 다시 읽어 비어 있는지 확인 → `vgcreate --shared --lock-type sanlock` →
-  다른 노드의 장치 등록은 각 노드의 풀 준비가 `vgimportdevices`로 한다(VG 이름만이 아니라 LUN의 WWID까지 맞을 때만).
+  다른 노드의 장치 등록은 각 노드의 풀 준비가 `vgimportdevices`로 한다(VG 이름만이 아니라 다른 노드가
+  상태에 알린 VG UUID까지 맞을 때만. 아직 아무 노드도 알리지 않았으면 그 이름의 공유 볼륨 그룹이 하나뿐일 때만).
 - **비어 있지 않은 LUN은 언제나 거절한다.** 지우고 만들기 옵션을 두지 않는다. 다른 클러스터가 쓰는 LUN을 날리는 일이 SAN에서 가장 비싼
   실수이고, 정말 지울 사람은 배열이나 셸에서 할 수 있다.
 - 이미 있는 공유 볼륨 그룹이면 만들지 않고 그대로 풀로 쓴다.

@@ -31,11 +31,15 @@ import {
   poolErrors,
   poolFormFrom,
   poolRequest,
+  sanLink,
+  sanLinkBody,
+  sanLinkErrors,
   withKind,
 } from "@/storage/create/pool";
 import { LocalForm, only } from "@/storage/create/parts";
-import { clusterHas, ISCSI_CHAP } from "@/storage/san";
-import { ChapFields, PortalList } from "@/storage/SanParts";
+import { SanLunFinder } from "@/storage/create/SanLunFinder";
+import { clusterHas, ISCSI_CHAP, SAN_CONNECT } from "@/storage/san";
+import { ChapFields, NvmeKeyFields, PortalList } from "@/storage/SanParts";
 import { VOLUME_WIPE, WIPE_MODES } from "@/storage/wipe";
 
 interface World {
@@ -45,6 +49,8 @@ interface World {
   folders: ReturnType<typeof useNewFolder>["options"];
   /** 모든 노드가 `iscsi-chap`을 앎(계획 91 — 추가 포털·CHAP 칸) */
   san: boolean;
+  /** 모든 노드가 `san-connect`를 앎(계획 181 — NVMe/TCP, LUN 찾기) */
+  connect: boolean;
   /** 모든 노드가 `volume-wipe`를 앎(계획 127-5 — 지울 때 데이터 지우기 칸) */
   wipe: boolean;
 }
@@ -60,6 +66,10 @@ const FIELDS: Record<string, [panel: string, id: string]> = {
   thinpool: ["connection", "pool-thinpool"],
   portal: ["connection", "pool-portal"],
   target: ["connection", "pool-target"],
+  nvmePortals: ["connection", "pool-nvme-portals"],
+  nqn: ["connection", "pool-nqn"],
+  nvmeKey: ["connection", "pool-nvme-key"],
+  nvmeMutualKey: ["connection", "pool-nvme-mutual-key"],
   "chap.user": ["connection", "pool-chap-user"],
   "chap.secret": ["connection", "pool-chap-secret"],
   "chap.mutualUser": ["connection", "pool-chap-mutual-user"],
@@ -89,7 +99,7 @@ function where(v: PoolForm): string {
     case "rbd":
       return v.cephPool && (v.namespace ? `${v.cephPool}/${v.namespace}` : v.cephPool);
     case "lvm-shared":
-      return v.vg && (v.iscsi && v.target ? `${v.vg} · ${v.target}` : v.vg);
+      return v.vg && [v.vg, v.iscsi ? v.target : v.nvme ? v.nqn : ""].filter(Boolean).join(" · ");
   }
 }
 
@@ -118,6 +128,7 @@ export function PoolCreate({
     taken: (pools.data ?? []).map((p) => p.name),
     folders: folder.options,
     san: clusterHas(nodes.data, ISCSI_CHAP),
+    connect: clusterHas(nodes.data, SAN_CONNECT),
     wipe: clusterHas(nodes.data, VOLUME_WIPE),
   };
   const ctx: CreateCtx<World> = { world, perms, folder: folder.value, ready: !pools.isPending };
@@ -180,7 +191,16 @@ function poolSpec(
           choose={choose}
           check={(next) => only(poolErrors(next, known(ctx.world), ctx.world.san), CONNECTION)}
         >
-          {(l, set, errors) => <Connection v={l} set={set} errors={errors} san={ctx.world.san} />}
+          {(l, set, errors, show) => (
+            <Connection
+              v={l}
+              set={set}
+              errors={errors}
+              show={show}
+              san={ctx.world.san}
+              connect={ctx.world.connect}
+            />
+          )}
         </LocalForm>
       ),
     },
@@ -371,13 +391,18 @@ function Connection({
   v,
   set,
   errors,
+  show,
   san,
+  connect,
 }: {
   v: PoolForm;
   set(patch: Partial<PoolForm>, clear?: readonly string[]): void;
   errors: Record<string, string>;
+  show(errors: Record<string, string>): void;
   /** 추가 포털·CHAP 칸(계획 91) */
   san: boolean;
+  /** NVMe/TCP와 LUN 찾기(계획 181) */
+  connect: boolean;
 }) {
   const { t } = useTranslation();
   const text = (
@@ -401,7 +426,7 @@ function Connection({
       )}
     </Field>
   );
-  const check = (id: string, key: "shared" | "iscsi", label: string, hint: string) => (
+  const check = (id: string, key: "shared" | "iscsi" | "nvmeAuth", label: string, hint: string) => (
     <div key={id} className="flex flex-col gap-1.5">
       <div className="flex items-center gap-2">
         <Checkbox
@@ -419,6 +444,14 @@ function Connection({
         {hint}
       </p>
     </div>
+  );
+  const sharedVg = text(
+    "pool-vg",
+    "vg",
+    t("storageCreate.pools.vg"),
+    errors.vg,
+    t("storageCreate.help.pools.sharedVg"),
+    "san",
   );
   const fields = {
     dir: [
@@ -519,20 +552,17 @@ function Connection({
       ),
     ],
     "lvm-shared": [
-      text(
-        "pool-vg",
-        "vg",
-        t("storageCreate.pools.vg"),
-        errors.vg,
-        t("storageCreate.help.pools.sharedVg"),
-        "san",
-      ),
+      ...(connect ? [] : [sharedVg]),
       // FC·멀티패스처럼 노드가 이미 LUN을 보면 로그인하지 않는다.
-      check(
-        "pool-iscsi",
-        "iscsi",
-        t("storageCreate.pools.iscsi"),
-        t("storageCreate.pools.iscsiHint"),
+      connect ? (
+        <LinkChoice key="pool-link" v={v} set={set} />
+      ) : (
+        check(
+          "pool-iscsi",
+          "iscsi",
+          t("storageCreate.pools.iscsi"),
+          t("storageCreate.pools.iscsiHint"),
+        )
       ),
       ...(v.iscsi
         ? [
@@ -598,6 +628,65 @@ function Connection({
               : []),
           ]
         : []),
+      ...(v.nvme
+        ? [
+            <PortalList
+              key="pool-nvme-portals"
+              id="pool-nvme-portals"
+              portals={v.nvmePortals}
+              primary=""
+              nvme
+              missing={v.nvmePortals.length === 0 ? errors.nvmePortals : undefined}
+              onChange={(nvmePortals) => set({ nvmePortals })}
+            />,
+            text(
+              "pool-nqn",
+              "nqn",
+              t("san.nvme.nqn"),
+              errors.nqn,
+              t("san.nvme.nqnHint"),
+              "nqn.2014-08.org.example:storage",
+            ),
+            check(
+              "pool-nvme-auth",
+              "nvmeAuth",
+              t("san.nvme.auth"),
+              t(v.nvmeAuth ? "san.nvme.authHint" : "san.nvme.authOff"),
+            ),
+            ...(v.nvmeAuth
+              ? [
+                  <NvmeKeyFields
+                    key="pool-nvme-keys"
+                    id="pool-nvme"
+                    value={v.nvmeKey}
+                    mutual={v.nvmeMutualKey}
+                    errors={{ key: errors.nvmeKey, mutual: errors.nvmeMutualKey }}
+                    onChange={(k) =>
+                      set({
+                        ...(k.key !== undefined && { nvmeKey: k.key }),
+                        ...(k.mutual !== undefined && { nvmeMutualKey: k.mutual }),
+                      })
+                    }
+                  />,
+                ]
+              : []),
+          ]
+        : []),
+      ...(connect
+        ? [
+            <SanLunFinder
+              key={`luns-${sanLink(v)}`}
+              vg={v.vg}
+              request={() => {
+                const found = sanLinkErrors(v, san);
+                show(found);
+                return Object.keys(found).length > 0 ? undefined : sanLinkBody(v, san);
+              }}
+              onChoose={(vg) => set({ vg }, ["vg"])}
+            />,
+            sharedVg,
+          ]
+        : []),
     ],
   }[v.kind];
   return (
@@ -605,6 +694,44 @@ function Connection({
       <p className="text-xs text-muted-foreground">{t(`pools.kindHint.${v.kind}`)}</p>
       {fields}
     </>
+  );
+}
+
+/** 공유 LVM의 접속 고르기(계획 181): 이미 보임 / iSCSI / NVMe/TCP */
+function LinkChoice({
+  v,
+  set,
+}: {
+  v: PoolForm;
+  set(patch: Partial<PoolForm>, clear?: readonly string[]): void;
+}) {
+  const { t } = useTranslation();
+  const now = sanLink(v);
+  return (
+    <div role="radiogroup" aria-labelledby="pool-link" className="flex flex-col gap-2">
+      <span id="pool-link" className="text-sm font-medium">
+        {t("san.link.label")}
+      </span>
+      {(["none", "iscsi", "nvme"] as const).map((link) => (
+        <label key={link} className="flex items-start gap-2 text-sm">
+          <input
+            type="radio"
+            name="pool-link"
+            value={link}
+            checked={now === link}
+            // 접속을 바꾸면 앞 접속 칸의 오류는 맞지 않으므로 지운다.
+            onChange={() =>
+              set({ iscsi: link === "iscsi", nvme: link === "nvme" }, Object.keys(FIELDS))
+            }
+            className="mt-1"
+          />
+          <span className="flex flex-col">
+            <span className="font-medium">{t(`san.link.${link}`)}</span>
+            <span className="text-xs text-muted-foreground">{t(`san.link.${link}Hint`)}</span>
+          </span>
+        </label>
+      ))}
+    </div>
   );
 }
 
