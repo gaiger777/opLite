@@ -16,6 +16,7 @@ use futures_util::FutureExt;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 
+use orbivisor_types::ft::{FtReason, FtState};
 use orbivisor_types::hotplug;
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskState};
@@ -57,6 +58,18 @@ const MAX_GONE: u32 = 3;
 /// HVF(macOS) 노드의 hypervisor 이름. HVF는 VM을 마이그레이션하지 못한다.
 const HVF: &str = "qemu-hvf";
 
+/// 이중화한 VM이 아직 보호되지 않았지만 다시 시작하는 중인지. 시작하지 못한 까닭이 있거나 사용자가 풀었으면 아니다.
+fn being_protected(vm: &Vm) -> bool {
+    vm.spec.ft.is_some()
+        && vm.status.ft.as_ref().is_some_and(|ft| match &ft.state {
+            FtState::Seeding => true,
+            FtState::Unprotected { reason } | FtState::Solo { reason, .. } => {
+                !matches!(reason, FtReason::Failed { .. })
+            }
+            FtState::Protected | FtState::Paused { .. } => false,
+        })
+}
+
 /// 노드 `node`를 비운다. 노드의 유지보수가 끝나면 멈춘다.
 pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
     let state = ctx
@@ -93,6 +106,8 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
     let mut inflight: FuturesUnordered<Moving<'_>> = FuturesUnordered::new();
     // FT 보조가 풀리기를 기다리는 끝
     let mut seconds_until = None;
+    // 다시 이중화하는 중인 VM이 보호되기를 기다리는 끝
+    let mut protected_until = None;
     loop {
         if let Err(e) = in_maintenance(ctx, node) {
             // 이미 낸 마이그레이션은 멈추지 않으므로 끝나기를 기다린 뒤 멈춘다(Task가 끝났는데 VM이 아직 옮겨 가는
@@ -120,8 +135,9 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
         });
         // 계획 118 줄 순서: HA 우선순위 높은 VM, 메모리 작은 VM, 이름
         vms.sort_by(|a, b| {
-            priority(b)
-                .cmp(&priority(a))
+            // 아직 넘길 수 없는 이중화한 VM은 나머지를 옮긴 뒤에 본다.
+            (being_protected(a).cmp(&being_protected(b)))
+                .then(priority(b).cmp(&priority(a)))
                 .then(a.spec.memory_mib.cmp(&b.spec.memory_mib))
                 .then(a.name.cmp(&b.name))
         });
@@ -162,6 +178,14 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
         }
         // 이중화한 VM(계획 177)은 옮기지 않고 상대에게 넘긴다.
         if vm.spec.ft.is_some() {
+            // 보조의 노드가 막 돌아왔으면(업그레이드가 앞 노드를 올린 직후) 곧 다시 보호된다.
+            if being_protected(&vm)
+                && Instant::now()
+                    < *protected_until.get_or_insert(Instant::now() + ctx.config.migration_timeout)
+            {
+                tokio::time::sleep(ctx.config.poll_interval).await;
+                continue;
+            }
             let handed = match &ctx.config.ft {
                 Some(ft) => ft.yield_to_partner(vm.id).await.map_err(|e| e.to_string()),
                 None => Err("this node cannot run fault tolerant VMs".into()),

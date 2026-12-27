@@ -16,6 +16,7 @@ use std::time::Duration;
 use axum::extract::State;
 use axum::http::StatusCode;
 use orbivisor_types::capacity;
+use orbivisor_types::ft::FtState;
 use orbivisor_types::node::{CAPACITY_FORECAST, Node, NodeSpec, PoolState, ha_capable};
 use orbivisor_types::placement::{NodeLoadView, PlacementMove, PlacementStatus};
 use orbivisor_types::resource::Resource;
@@ -839,6 +840,33 @@ fn drain(
         let Some(vm) = next else {
             break;
         };
+        // 이중화한 VM(계획 177)은 비우기 Task처럼 혼자 보조의 노드로 넘어간다. 넘긴 뒤에는 이 노드가 보조다.
+        let second = vm.status.ft.as_ref().filter(|ft| {
+            vm.spec.ft.is_some() && ft.primary == node.id && ft.state == FtState::Protected
+        });
+        if let Some(to) = second.and_then(|ft| ft.secondary)
+            && let Some(to_name) = inv
+                .nodes
+                .iter()
+                .find(|n| n.id == to)
+                .map(|n| n.name.clone())
+        {
+            if let Some(v) = inv.vms.iter_mut().find(|v| v.id == vm.id) {
+                v.spec.node = Some(to);
+                v.status.node = Some(to);
+                if let Some(ft) = &mut v.status.ft {
+                    ft.primary = to;
+                    ft.secondary = Some(node.id);
+                }
+            }
+            out.moved.push(SimDrainMove {
+                vm: vm.id,
+                vm_name: vm.name.clone(),
+                to,
+                to_name,
+            });
+            continue;
+        }
         let bundle = crate::tasks::drain::bundle(&vm, node.id, inv);
         let decision = if let Some(p) = bundle[1..].iter().find(|v| not_moved.contains(&v.id)) {
             Err(Blocked::coded(
@@ -1003,10 +1031,17 @@ pub(crate) fn simulate_off(
     };
     let mut warnings = BTreeSet::new();
     let drained = drain(&mut inv, &SimDrain { node: name }, &scoring, &mut warnings);
+    // 끈 노드는 돌아오지 않으므로, 넘길 수 있어도 이중화한 VM이 도는 노드는 끄지 않는다.
+    let ft = |m: &&SimDrainMove| {
+        let vm = inv.vms.iter().find(|v| v.id == m.vm);
+        vm.is_some_and(|v| v.spec.ft.is_some())
+    };
     let (moves, blocked) = match drained {
         Ok(d) => (
             u32::try_from(d.moved.len()).unwrap_or(u32::MAX),
-            d.blocked.into_iter().map(|b| b.vm_name).collect(),
+            (d.moved.iter().filter(ft).map(|m| m.vm_name.clone()))
+                .chain(d.blocked.into_iter().map(|b| b.vm_name))
+                .collect(),
         ),
         Err(e) => (0, vec![e.message]),
     };
@@ -1219,6 +1254,42 @@ mod tests {
         shuffled.vms.reverse();
         shuffled.vms.rotate_left(17);
         assert_eq!(first, once(shuffled));
+    }
+
+    /// 이중화한 VM(계획 177)은 실제 비우기처럼 보조의 노드로 넘어간다. 보호되지 않았으면 막힌다. DPM은 그런 노드를 끄지 않는다.
+    #[test]
+    fn a_protected_vm_is_handed_to_its_second_copy() {
+        use orbivisor_types::ft::{FtReason, FtStatus};
+        let mut inv = large();
+        inv.vms.truncate(1);
+        inv.rules.clear();
+        let (a, b) = (inv.nodes[0].id, inv.nodes[5].id);
+        let vm = &mut inv.vms[0];
+        vm.spec.ft = Some(Default::default());
+        let mut ft = FtStatus::new(a);
+        ft.state = FtState::Protected;
+        ft.secondary = Some(b);
+        vm.status.ft = Some(ft);
+        let id = vm.id;
+        let settings = SettingsSpec::default();
+        assert_eq!(simulate_off(inv.clone(), &settings, a).blocked, ["vm0000"]);
+
+        let mut later = inv.clone();
+        for (from, to) in [(a, b), (b, a)] {
+            let (moved, blocked, _) =
+                simulate_upgrade_drain(&mut later, &settings, from, &BTreeSet::new());
+            assert!(blocked.is_empty(), "{blocked:?}");
+            assert_eq!((moved.len(), moved[0].vm, moved[0].to), (1, id, to));
+        }
+
+        let reason = FtReason::Waiting;
+        inv.vms[0].status.ft.as_mut().unwrap().state = FtState::Unprotected { reason };
+        let (moved, blocked, _) = simulate_upgrade_drain(&mut inv, &settings, a, &BTreeSet::new());
+        assert!(moved.is_empty());
+        assert_eq!(
+            blocked[0].1.code.as_deref(),
+            Some("ft_live_migration_unsupported")
+        );
     }
 
     /// 리뷰 1: 비우기 막힘 이유에 볼 수 없는 VM의 이름이 남지 않는다(보이는 VM 이름은 그대로).

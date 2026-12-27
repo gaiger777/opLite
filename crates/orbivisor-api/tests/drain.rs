@@ -134,6 +134,46 @@ async fn an_unprotected_ft_vm_stops_the_drain() {
     );
 }
 
+/// 다시 이중화하는 중인 VM은 끝나기를 기다린다(업그레이드가 앞 노드를 막 올렸을 때). 다시 할 수 없게 되면 까닭을 남긴다.
+#[tokio::test]
+async fn the_drain_waits_for_an_ft_vm_that_is_being_protected_again() {
+    use orbivisor_types::ft::{FtReason, FtState, FtStatus};
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    running_vm(&env, &admin, "ft", "nas", true).await;
+    let vm = env.cluster.get_by_name::<VmSpec>("ft").unwrap().unwrap();
+    let put = async |state: FtState| {
+        let mut status = env.cluster.get::<VmSpec>(vm.id).unwrap().unwrap().status;
+        let mut ft = FtStatus::new(env.node);
+        ft.state = state;
+        status.ft = Some(ft);
+        let write = env.cluster.update_status::<VmSpec>(vm.id, &status);
+        write.await.unwrap();
+    };
+    let mut spec = vm.spec.clone();
+    spec.ft = Some(Default::default());
+    let write = env
+        .cluster
+        .update_spec(vm.id, None, vm.labels.clone(), &spec);
+    write.await.unwrap();
+    put(FtState::Seeding).await;
+    let (status, body) = drain(&admin, &env.node.to_string()).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let (_, task) = admin
+        .get(&format!("/tasks/{}", body["id"].as_str().unwrap()))
+        .await;
+    assert_eq!(task["status"]["state"], "running", "{task}");
+    let reason = FtReason::failed("no room");
+    put(FtState::Unprotected { reason }).await;
+    let task = admin.wait_task(&body).await;
+    let error = task["status"]["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("ft (fault tolerant VM not handed over"),
+        "{task}"
+    );
+}
+
 /// 409와 그 code를 확인한다.
 fn assert_conflict((status, body): (StatusCode, Value), code: &str) {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");

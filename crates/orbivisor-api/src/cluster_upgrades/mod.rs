@@ -737,7 +737,10 @@ pub(crate) fn build_plan(
             if let Some(m) = moved.iter().find(|m| m.vm == v.vm) {
                 v.to = Some(m.to);
                 v.to_name = Some(m.to_name.clone());
-                if v.action == VmAction::Live {
+                if running.iter().any(|r| r.id == v.vm && r.spec.ft.is_some()) {
+                    // 넘기기: 메모리도 디스크도 복사하지 않는다
+                    v.eta_secs = Some(5);
+                } else if v.action == VmAction::Live {
                     v.eta_secs = admission::eta_secs(v.memory_mib << 20, v.disk_bytes, share, 0);
                 } else {
                     // 꺼서 옮기기: 끄기·켜기
