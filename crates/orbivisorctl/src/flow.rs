@@ -179,7 +179,7 @@ pub(crate) struct SuggestArgs {
 }
 
 /// `7d`·`36h` → 초
-fn parse_since(s: &str) -> Result<u64, String> {
+pub(crate) fn parse_since(s: &str) -> Result<u64, String> {
     let (n, unit) = s.split_at(s.len().saturating_sub(1));
     let n: u64 = n
         .parse()
@@ -398,7 +398,7 @@ const FLOW_HEADERS: &[&str] = &[
     "VM", "NIC", "DIR", "PEER", "PROTO", "PORT", "VERDICT", "RULE", "COUNT", "LAST",
 ];
 
-fn proto_cell(v: &Value) -> String {
+pub(crate) fn proto_cell(v: &Value) -> String {
     match v.as_u64() {
         Some(6) => "tcp".into(),
         Some(17) => "udp".into(),

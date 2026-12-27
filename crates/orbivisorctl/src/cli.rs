@@ -226,6 +226,9 @@ enum Cmd {
     },
     /// "이것을 하면?"(계획 81, 읽기 전용): 노드 장애·영역 장애·VM 더하기·노드 더하기·비우기, 겹친 질문은 `-f steps.yaml`
     Simulate(crate::simulate::SimulateArgs),
+    /// 저장하기 전에 무엇이 끊기고 멈추는지(계획 180, 읽기 전용): 노드 끄기, 라우터·유동 IP·LB 지우기, 그 밖의 바뀜은
+    /// `-f changes.yaml`. 끝 코드: 영향 없음 0, 있음 2(`--strict`면 모르는 것이 있어도 2)
+    Rehearse(crate::rehearse::RehearseArgs),
     /// 노드마다 할당·사용(vCPU·오버커밋·CPU 사용률, 메모리, 로컬 풀 프로비전)과 공유 풀(계획 75 `GET /capacity`). 오버커밋
     /// 한도가 있으면(계획 86) 노드마다 "vCPU allocated 3 / 32 (8 threads × 4.0, cluster)"와 넘침
     Capacity,
@@ -9669,6 +9672,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             .await?
         }
         Cmd::Ai { cmd } => Box::pin(crate::ask::ai(&client, cmd, json_out, out)).await?,
+        Cmd::Rehearse(args) => {
+            Box::pin(crate::rehearse::rehearse(&client, args, json_out, out)).await?
+        }
         Cmd::Simulate(args) => {
             Box::pin(crate::simulate::simulate(&client, args, json_out, out)).await?
         }

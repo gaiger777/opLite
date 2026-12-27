@@ -45,6 +45,7 @@ mod output;
 mod pdu;
 mod power;
 mod recovery_check;
+mod rehearse;
 mod routing;
 mod sdn;
 mod secrets;
