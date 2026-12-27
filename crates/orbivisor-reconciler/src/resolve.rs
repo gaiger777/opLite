@@ -229,6 +229,13 @@ pub async fn secondary_spec(
     storage: &dyn Storage,
     keys: Option<&dyn KekLookup>,
 ) -> Result<VmRuntimeSpec, ResolveError> {
+    let vm = on_volumes(cluster, vm, volumes)?;
+    let how = Activate::Secondary;
+    resolve_activated(cluster, &vm, node, mount_root, storage, keys, how).await
+}
+
+/// 디스크마다 `volumes`(`spec.disks` 순)를 쓰는 `vm`. 도는 하드웨어의 기록도 같은 볼륨을 가리킨다.
+pub fn on_volumes(cluster: &Cluster, vm: &Vm, volumes: &[Uuid]) -> Result<Vm, ResolveError> {
     if volumes.len() != vm.spec.disks.len() {
         return Err(ResolveError::DevicesChanged);
     }
@@ -247,8 +254,7 @@ pub async fn secondary_spec(
         }
         disk.volume = volume.name;
     }
-    let how = Activate::Secondary;
-    resolve_activated(cluster, &vm, node, mount_root, storage, keys, how).await
+    Ok(vm)
 }
 
 /// VM 디스크의 볼륨을 이 노드에서 `share_volume`(`shared`) 또는 `exclusive_volume`으로 바꾼다(라이브

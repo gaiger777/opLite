@@ -1311,6 +1311,7 @@ impl FtManager {
             .await
         {
             Ok(links) => {
+                room.launched(&current, &seat);
                 tracing::info!(%vm, epoch = round.epoch, primary = %from, "this node holds the secondary of a fault tolerant VM");
                 self.take_seat(seat);
                 Ok(links)

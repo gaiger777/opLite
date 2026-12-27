@@ -1417,3 +1417,47 @@ async fn a_secondary_gets_its_own_disks() {
     vm.status.hardware.as_mut().unwrap().disks[0].volume = "other".into();
     s.receiver.take(&vm, 3, &[own.id]).await.unwrap_err();
 }
+
+/// 주의 QEMU가 죽으면 그 노드가 VM의 하드웨어 기록을 비운다. 보조가 켤 때의 것을 제 볼륨 이름과 제 배치로 남겨 두지 않으면, 이어 간 뒤의 VM이
+/// 핫플러그 자리 없이 켠 것으로 적혀 다음 보조가 다른 장치로 뜬다.
+#[tokio::test]
+async fn a_secondary_keeps_the_hardware_it_started_with() {
+    use orbivisor_types::numa::HostPlacement;
+    use orbivisor_types::runtime::HotplugLayout;
+    let s = setup().await;
+    let mut vm = vm_named(&s.env, "web");
+    let mut own = s.env.cluster.get::<VolumeSpec>(s.volume).unwrap().unwrap();
+    own.id = Uuid::now_v7();
+    own.name = "root-ft".into();
+    s.env.cluster.create(&own).await.unwrap();
+    let placement = |node| HostPlacement {
+        node,
+        vcpus: vec![7],
+        siblings: Default::default(),
+        emulator: Default::default(),
+        host_nodes: vec![0],
+    };
+    let mut hw = orbivisor_types::vm::RunningHardware::legacy(&vm.spec);
+    hw.layout = Some(HotplugLayout {
+        vcpus: 1,
+        max_memory_mib: hw.memory_mib,
+        plugged_mib: 0,
+        ports: 8,
+        boot_disks: 1,
+        boot_nics: 0,
+        disk_ports: vec![],
+        nic_ports: vec![],
+        disk_slots: Default::default(),
+        scsi_controller: false,
+    });
+    hw.host_placement = Some(placement(s.source));
+    vm.status.hardware = Some(hw.clone());
+
+    let mut seat = s.receiver.take(&vm, 3, &[own.id]).await.unwrap();
+    seat.spec.host_placement = Some(placement(s.env.node));
+    s.env.hv.start(&seat.spec, None).await.unwrap();
+    s.receiver.launched(&vm, &seat);
+    hw.disks[0].volume = "root-ft".into();
+    hw.host_placement = Some(placement(s.env.node));
+    assert_eq!(s.env.hv.saved_hardware(vm.id), Some(hw));
+}

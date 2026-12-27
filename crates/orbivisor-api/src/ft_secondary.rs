@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 
 use async_trait::async_trait;
 use orbivisor_driver::qemu::ft::FtSeat;
-use orbivisor_reconciler::resolve::secondary_spec;
+use orbivisor_reconciler::resolve::{on_volumes, secondary_spec};
 use orbivisor_types::ft::FtReason;
 use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
 use orbivisor_types::vm::Vm;
@@ -18,6 +18,8 @@ pub trait FtRoom: Send + Sync {
     fn listen(&self) -> (String, RangeInclusive<u16>);
     /// `vm`의 회차 `epoch`의 보조를 `volumes`(`spec.disks` 순)로 띄울 자리를 잡는다. 실패하면 아무것도 잡지 않는다.
     async fn take(&self, vm: &Vm, epoch: u64, volumes: &[Uuid]) -> Result<FtSeat, FtReason>;
+    /// `seat`의 QEMU가 떴다. 이어 가면 이 노드가 VM의 기록을 새로 쓰므로 켤 때의 하드웨어를 남긴다.
+    fn launched(&self, vm: &Vm, seat: &FtSeat);
     /// 끝난 보조의 자리를 놓는다.
     async fn give_back(&self, vm: Uuid, volumes: &[Uuid]);
 }
@@ -52,6 +54,22 @@ impl FtRoom for IncomingMigrations {
             volumes: volumes.to_vec(),
             spec,
         })
+    }
+
+    fn launched(&self, vm: &Vm, seat: &FtSeat) {
+        let saved = on_volumes(&self.cluster, vm, &seat.volumes)
+            .map_err(|e| e.to_string())
+            .and_then(|own| {
+                let Some(mut hw) = own.status.hardware else {
+                    return Ok(());
+                };
+                hw.host_placement = seat.spec.host_placement.clone();
+                let saved = self.hv.save_hardware(vm.id, &hw);
+                saved.map_err(|e| e.to_string())
+            });
+        if let Err(e) = saved {
+            tracing::warn!(vm = %vm.id, error = %e, "cannot save the hardware record of a secondary");
+        }
     }
 
     async fn give_back(&self, vm: Uuid, volumes: &[Uuid]) {

@@ -60,7 +60,7 @@ pub struct IncomingConfig {
 #[derive(Clone)]
 pub struct IncomingMigrations {
     pub(crate) cluster: Arc<Cluster>,
-    hv: Arc<dyn Hypervisor>,
+    pub(crate) hv: Arc<dyn Hypervisor>,
     pub(crate) config: Arc<IncomingConfig>,
     /// 이 노드의 방화벽(reconciler와 같다). 없으면 보안 그룹을 건 NIC가 있는 VM을 받지 않는다.
     firewall: Option<Arc<dyn FirewallGate>>,

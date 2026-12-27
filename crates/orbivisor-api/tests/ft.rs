@@ -691,6 +691,7 @@ const LINKS: FtLinks = FtLinks {
 #[derive(Default)]
 struct Room {
     taken: Mutex<Vec<Uuid>>,
+    launched: Mutex<Vec<(Uuid, u64)>>,
     full: Mutex<bool>,
 }
 
@@ -709,6 +710,9 @@ impl FtRoom for Room {
             volumes: volumes.to_vec(),
             spec: runtime(vm.id),
         })
+    }
+    fn launched(&self, vm: &Vm, seat: &FtSeat) {
+        self.launched.lock().unwrap().push((vm.id, seat.epoch));
     }
     async fn give_back(&self, _: Uuid, volumes: &[Uuid]) {
         self.taken.lock().unwrap().retain(|v| !volumes.contains(v));
@@ -993,7 +997,13 @@ async fn only_the_recorded_primary_may_prepare() {
     }
     assert!(two.on_b.calls.lock().unwrap().is_empty());
     two.rig.put(4, FtState::Seeding).await;
+    two.on_b.start.lock().unwrap().refuses = Some("no");
+    two.b.prepare(id(1).0, round(4)).await.unwrap_err();
+    two.on_b.start.lock().unwrap().refuses = None;
+    two.on_b.calls.lock().unwrap().clear();
+    assert!(two.room.launched.lock().unwrap().is_empty());
     assert_eq!(two.b.prepare(id(1).0, round(4)).await, Ok(LINKS));
+    assert_eq!(*two.room.launched.lock().unwrap(), [(vm, 4)]);
     // 답을 잃고 다시 부른 것에 또 띄우지 않는다.
     two.b.prepare(id(1).0, round(4)).await.unwrap_err();
     assert_eq!(two.on_b.calls.lock().unwrap().len(), 1);
