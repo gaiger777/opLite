@@ -739,7 +739,7 @@ pub fn desired_observed(
                         let name = acl::port_group_name(tag, &acl::proxy_key(a.load_balancer));
                         lists.borrow_mut().entry(name.clone()).or_insert_with(|| {
                             let lb = load_balancers.iter().find(|l| l.id == a.load_balancer);
-                            acl::proxy_group(tag, a.load_balancer, lb, vms, routers)
+                            acl::proxy_group(tag, a.load_balancer, lb, &[], vms, routers)
                         });
                         Some(name)
                     } else if !nic.security_groups.is_empty() {

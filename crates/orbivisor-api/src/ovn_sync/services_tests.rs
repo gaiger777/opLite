@@ -561,3 +561,46 @@ fn proxies_only_listen_on_their_ports_and_only_reach_their_members() {
     let state = want(&apart, &vms, std::slice::from_ref(&web));
     assert!(!rows(&state).concat().contains("10.20.0.11"));
 }
+
+/// 뺀 멤버로 가는 길은 HAProxy의 옛 작업자가 남은 연결을 끝낼 때까지 열어 두고, 그 뒤와 부하 분산기를 지웠을 때는 막는다.
+#[test]
+fn proxies_keep_reaching_a_removed_member_until_the_old_worker_ends() {
+    use std::time::{Duration, Instant};
+    let w = world();
+    let (a, b) = members(&w);
+    let spec = |members: serde_json::Value| {
+        json!({ "network": "t1", "vip": "10.10.0.50", "proxy": {}, "listeners": [
+            { "protocol": "tcp", "port": 80, "members": members }] })
+    };
+    let (ma, mb) = (
+        json!({ "vm": a.id, "mac": MAC_A, "port": 8080 }),
+        json!({ "vm": b.id, "mac": MAC_B, "port": 9000 }),
+    );
+    let both = lb("web", spec(json!([ma, mb])));
+    let mut one = lb("web", spec(json!([ma])));
+    one.id = both.id;
+    let mut proxy = vm_on(
+        "web-px-1",
+        json!([{ "network": "t1", "model": "virtio", "mac": "52:54:00:00:00:0c", "ips": ["10.10.0.60"] }]),
+    );
+    proxy.spec.appliance = Some(orbivisor_types::lb_proxy::VmAppliance {
+        load_balancer: both.id,
+    });
+    let vms = [a, b, proxy];
+    let start = Instant::now();
+    let mut leaving = super::acl::LeavingMembers::default();
+    let mut reaches_b = |lbs: &[LoadBalancer], secs| {
+        let mut state = want(&w, &vms, lbs);
+        let at = start + Duration::from_secs(secs);
+        leaving.keep(&mut state, lbs, &vms, std::slice::from_ref(&w.r1), TAG, at);
+        (state.port_groups[0].acls.iter()).any(|r| r.matches.contains("10.20.0.11"))
+    };
+    assert!(reaches_b(std::slice::from_ref(&both), 0));
+    assert!(reaches_b(std::slice::from_ref(&one), 10));
+    assert!(reaches_b(std::slice::from_ref(&one), 300));
+    assert!(!reaches_b(std::slice::from_ref(&one), 311));
+    // 다시 넣었다가 빼면 처음부터 센다. 부하 분산기를 지우면 바로 막는다.
+    assert!(reaches_b(std::slice::from_ref(&both), 400));
+    assert!(reaches_b(std::slice::from_ref(&one), 700));
+    assert!(!reaches_b(&[], 701));
+}

@@ -19,13 +19,16 @@
 //! 쓰이지 않는 Port_Group은 맨 끝에 `ports`가 빈 때만 지운다(포트를 옮기는 네트워크 묶음이 실패했으면 옛 Port_Group이
 //! 남아 그 포트를 계속 거른다).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv4Addr};
+use std::time::{Duration, Instant};
 
 use orbivisor_driver::ovn::ovsdb::{cond, map_value, named_uuid, set_value, uuid_value};
 use orbivisor_types::flow::{LogTag, RuleRef, Verdict, group_prefix};
 use orbivisor_types::flow_watch::LogPolicy;
-use orbivisor_types::load_balancer::{LoadBalancer, member_networks, member_nic};
+use orbivisor_types::load_balancer::{
+    LbListener, LbMember, LoadBalancer, member_networks, member_nic,
+};
 use orbivisor_types::router::Router;
 use orbivisor_types::security_group::{
     Action, Direction, GroupMembers, NicPolicy, Protocol, Rule, RuleOrigin, SecurityGroup,
@@ -34,7 +37,7 @@ use orbivisor_types::vm::Vm;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::nb::CLUSTER_KEY;
+use super::nb::{CLUSTER_KEY, NbState};
 
 /// 그룹 이름 목록(사람이 보는 칸, `Port_Group.external_ids`)
 pub const SG_LIST_KEY: &str = "orbivisor:sg-list";
@@ -366,11 +369,12 @@ pub fn proxy_key(lb: uuid::Uuid) -> String {
 
 /// 프록시 NIC의 시스템 규칙: 들어오는 것은 리스너 포트의 TCP만(앞단의 건강 검사도 같은 포트다), 나가는 것은 멤버의
 /// 주소·포트만. 나머지 IP는 두 쪽 모두 막는다. 부하 분산기가 없어졌으면(`None`) 모두 막는다. 멤버의 주소는 HAProxy 설정과
-/// 같은 함수([`member_nic`]·[`member_networks`])로 찾는다.
+/// 같은 함수([`member_nic`]·[`member_networks`])로 찾는다. `leaving`은 방금 빠진 멤버다([`LeavingMembers`]).
 pub fn proxy_group(
     tag: &str,
     id: uuid::Uuid,
     lb: Option<&LoadBalancer>,
+    leaving: &[LbMember],
     vms: &[Vm],
     routers: &[Router],
 ) -> PortGroupRow {
@@ -380,14 +384,14 @@ pub fn proxy_group(
     let mut members: BTreeMap<u16, BTreeSet<Ipv4Addr>> = BTreeMap::new();
     if let Some(lb) = lb {
         let near = member_networks(routers, &lb.spec.network);
-        for l in &lb.effective_spec().listeners {
-            listen.insert(l.port);
-            for m in l.all_members() {
-                let nic = m.nic().and_then(|(vm, mac)| member_nic(vms, vm, mac));
-                let nic = nic.filter(|n| near.contains(n.network.as_str()));
-                if let Some(ip) = m.ip.or(nic.map(|n| n.ip)) {
-                    members.entry(m.port).or_default().insert(ip);
-                }
+        let spec = lb.effective_spec();
+        listen.extend(spec.listeners.iter().map(|l| l.port));
+        let listed = spec.listeners.iter().flat_map(LbListener::all_members);
+        for m in listed.chain(leaving) {
+            let nic = m.nic().and_then(|(vm, mac)| member_nic(vms, vm, mac));
+            let nic = nic.filter(|n| near.contains(n.network.as_str()));
+            if let Some(ip) = m.ip.or(nic.map(|n| n.ip)) {
+                members.entry(m.port).or_default().insert(ip);
             }
         }
     }
@@ -443,6 +447,47 @@ pub fn proxy_group(
         ]),
         name,
         acls,
+    }
+}
+
+/// 멤버를 뺀 뒤에도 프록시가 그 멤버로 보낼 수 있는 시간: 설정을 바꾸면 HAProxy의 옛 작업자가 남은 연결을 이만큼
+/// (`hard-stop-after 5m`과 설정이 닿는 시간) 더 섬긴다. 곧바로 막으면 그 연결이 답 없이 멈춘다.
+const LEAVING: Duration = Duration::from_secs(310);
+
+/// 부하 분산기마다 멤버와 그것이 마지막으로 스펙에 있던 때. 리더의 메모리에만 있다(리더가 바뀌면 일찍 막힐 뿐이다).
+#[derive(Debug, Default)]
+pub struct LeavingMembers(HashMap<uuid::Uuid, Vec<(LbMember, Instant)>>);
+
+impl LeavingMembers {
+    /// 지금 멤버를 적고, 빠진 지 [`LEAVING`]이 안 된 멤버를 `want`의 프록시 규칙에 남긴다.
+    pub fn keep(
+        &mut self,
+        want: &mut NbState,
+        lbs: &[LoadBalancer],
+        vms: &[Vm],
+        routers: &[Router],
+        tag: &str,
+        now: Instant,
+    ) {
+        self.0.retain(|id, _| lbs.iter().any(|l| l.id == *id));
+        for lb in lbs {
+            let seen = self.0.entry(lb.id).or_default();
+            let spec = lb.effective_spec();
+            let members: Vec<LbMember> = (spec.listeners.iter())
+                .flat_map(LbListener::all_members)
+                .copied()
+                .collect();
+            seen.retain(|(m, at)| !members.contains(m) && now.duration_since(*at) < LEAVING);
+            let leaving: Vec<LbMember> = seen.iter().map(|(m, _)| *m).collect();
+            seen.extend(members.into_iter().map(|m| (m, now)));
+            if leaving.is_empty() {
+                continue;
+            }
+            let name = port_group_name(tag, &proxy_key(lb.id));
+            if let Some(row) = want.port_groups.iter_mut().find(|g| g.name == name) {
+                *row = proxy_group(tag, lb.id, Some(lb), &leaving, vms, routers);
+            }
+        }
     }
 }
 
