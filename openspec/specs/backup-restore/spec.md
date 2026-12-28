@@ -773,6 +773,8 @@ CLI의 `backup restore`는 `--ip`로 준 NIC와 주소 체계만 백업의 cloud
   - Task의 줄(복원은 백업의 줄에 선다)·시간 제한·읽을 권한 — `tasks`. 취소할 수 있는 Task(복원 Task의 취소는 409 `not_cancellable`이다) — `volume-move`. 데이터 키와 키 공급자 — `disk-encryption` `key-providers`
   - 꺼진 새 VM을 켤 때의 배치 검사 — `host-trust` `confidential-vm` `overcommit`. 복제와 템플릿 배포 — `templates-clones`
   - 컨테이너 생성·격리 기준은 `containers`에 둔다.
+- **모의 API에서 확인한 차이** — `Q-1958`. `start_restore`는 백업 원본의 `ft`를 포함해 메모리를 계산하고 `create_vm`은 `ft`를 지운다.
+  기존 256 MiB, 한도 512 MiB인 폴더로 256 MiB를 복원할 때 일반 요청은 202, 이중화 설정이 든 요청은 1,024 MiB로 계산돼 409였다. [시험 범위](../../reviews/834cb920/README.md)
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
   - 대장에 있는 것: 평문 VM에 붙인 암호화 디스크가 저장소 백업에서 평문 볼륨으로 되살아난다 `Q-941`. 복원이 기능 `confidential-vm`과 `hardened-vm`을 보지 않는다 `Q-882`. 지우기 Task의 다시 확인이 라이브
     복원 Task를 보지 않는다 `Q-978`(라이브 복원 쪽은 `Q-947`). 읽기 전용으로 붙인 다른 클러스터의 복원을 주인이 모른다 `Q-996`. 검증 실패가 이번에 고르지 않은 백업에 번지지 않는다 `Q-992`. 사라진 청크를

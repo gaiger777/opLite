@@ -3,16 +3,16 @@
 이미 있는 코드의 **현재 동작**을 capability마다 적은 스펙이다. 설계·계획 문서(`docs/superpowers/`)는 시간순 변경 기록이고,
 이 폴더는 기능별 현재 상태다.
 
-증분 기준 main `79184548` (2026-12-27) · 이전 기준 `6f633c4b` (2026-12-24)
+증분 기준 main `834cb920` (2026-12-28) · 이전 기준 `79184548` (2026-12-27)
 
-[증분 검토와 시험 결과](revision-79184548.md) · [54개 스펙 대조표](reviews/79184548/independent.tsv) · [증분 영향 571건](reviews/79184548/delta.tsv) · [기존 영향 785건](reviews/79184548/impact.tsv)
+[705개 후보 재검증과 테스트 환경 결과](reviews/834cb920/README.md) · [증분 검토와 시험 결과](revision-834cb920.md) · [19개 스펙 대조표](reviews/834cb920/independent.tsv) · [추가 계약 31개](reviews/834cb920/contracts.tsv) · [이전 증분](revision-79184548.md)
 
-스펙 213개에 요구사항 5,217개와 시나리오 16,491개가 있다. 주 계약 2,038개는 각각 한 capability가 소유한다.
-지도는 `verified` 213개와 `excluded` 1개(시험 전용 `test-hooks`)다. `draft`와 `planned`는 없다.
+스펙 216개에 요구사항 5,296개와 시나리오 16,701개가 있다. 주 계약 2,069개는 각각 한 capability가 소유한다.
+지도는 `verified` 216개와 `excluded` 1개(시험 전용 `test-hooks`)다. `draft`와 `planned`는 없다.
 
-기존 검증 결과를 이어받아 이번 변경과 관련된 근거를 다시 대조했다. 각 스펙 머리에는 마지막으로 내용을 반영한 기준을 표시한다.
-`verified`는 해당 기준의 스펙 검토 상태다. 실장비 검증과 제품 결함 수정 여부는 [차이 대장](#6-차이-대장)에 따로 표시한다.
-아래의 과거 도메인별 집계는 작성 당시 기록이다.
+이번에 [VM 무중단 이중화](specs/vm-ft/spec.md), [업그레이드 롤백](specs/upgrade-rollback/spec.md), [변경 예행](specs/change-rehearsal/spec.md)을 작성하고 기존 16개 스펙을 보완했다.
+각 스펙 머리에는 마지막으로 내용을 반영한 기준을 표시한다. `verified`는 해당 기준에서 문서의 동작 설명을 독립 검토한 상태다.
+실장비에서 확인하지 못한 동작과 결함 의심 항목은 [차이 대장](#6-차이-대장)에 따로 표시한다. 과거 도메인별 집계는 작성 당시 기록이다.
 
 ## 1. 구조
 
@@ -138,14 +138,19 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 
 스펙을 쓰고 검증하면서 찾은 것을 번호를 매겨 모은다. 번호는 다시 쓰지 않는다.
 
+`834cb920`에서 `D-1398`~`D-1405`, `Q-1952`~`Q-1957`, `U-163`~`U-165`를 추가했다.
+후속 검증에서 `Q-1958`~`Q-1960`을 추가했다. `Q-1952`~`Q-1956`의 모의 시험 범위와 `Q-1957`의 CLI 결과는 [재검증 기록](reviews/834cb920/README.md)에 있다.
+ `D-15`·`Q-18`에 이중화 디스크 사례를 더하고 `D-135`의 기본 규칙 수를 갱신했다.
+`Q-420`과 `Q-890`의 재현 조건과 한계는 [경보와 비우기](revision-834cb920.md#경보와-비우기)에 적었다.
+
 `79184548`의 첫 증분에서 `D-1330`~`D-1342`, `Q-1873`~`Q-1874`, `U-154`~`U-160`을 추가했다. 앞 번호는 이전 기준의 기록이며, [재확인한 항목](revision-79184548.md#이전-대장에서-다시-확인한-항목)의 판정을 우선한다.
 [홈과 인프라 맵 검증](revision-79184548.md#홈과-인프라-맵-검증)에서 문서 차이 `D-1343`~`D-1397`, 결함 의심과 의문 `Q-1875`~`Q-1949`, 실기 미확인 `U-161`~`U-162`를 추가했다. 홈의 오버커밋 실험은 기존 `U-1`을 참조한다.
 [증분 재검토](revision-79184548.md#우선-확인한-세-항목)에서는 `Q-890`과 `Q-1873`을 모의 환경에서 재현하고 `Q-1874`의 저장 순서를 확인했다.
-복제 제한 시간(`Q-270`), 동결 기한(`Q-291`), DR 원격 식별 기준(`D-797`)도 갱신했다. `Q-1950`과 `Q-1951`은 이번 검토에서 추가했다.
+복제 제한 시간(`Q-270`), 동결 기한(`Q-291`), DR 원격 식별 기준(`D-797`)도 갱신했다. `Q-1950`과 `Q-1951`은 `79184548` 재검토에서 추가했다.
 
 - `D-n` 문서와 코드가 다름(문서 위치 · 문서의 말 · 코드의 동작)
 - `U-n` 실제 장비로 확인되지 않음(프로젝트 문서가 스스로 밝힌 것)
-- `Q-n` 코드만으로 정하지 못한 의문
+- `Q-n` 결함 의심과 의문. 실행으로 확인한 범위는 해당 행에 표시한다.
 
 파일럿 세 개(`overcommit`, `volume-move`, `api-tokens`), storage 도메인 묶음(같은 날, `D-34`·`Q-32`·`U-2`부터), 넘겨받은 네 capability
 묶음(`tasks`·`cluster-membership`·`vm-power`·`vm-snapshots`, 같은 날, `D-148`·`Q-184`부터), compute 도메인 묶음(capability 15개, 같은 날, `D-171`·`Q-212`·`U-9`부터), placement 도메인 묶음(capability 14개, 2026-12-24~25, `D-288`·`Q-334`·`U-18`부터), mobility 도메인 묶음(capability 7개, 2026-12-25, `D-399`·`Q-485`·`U-29`부터), cluster 도메인 묶음(capability 13개, 2026-12-25, `D-450`·`Q-558`·`U-36`부터), access 도메인 묶음(capability 16개, 2026-12-25, `D-559`·`Q-677`·`U-55`부터), protection 도메인 묶음(capability 19개, 2026-12-25, `D-715`·`Q-924`·`U-65`부터), network 도메인 묶음(capability 17개로 시작, 2026-12-26, `D-876`·`Q-1218`·`U-87`부터), observe 도메인 묶음(capability 13개로 시작, 2026-12-26, `D-1018`·`Q-1415`·`U-117`부터), automation 도메인 묶음(capability 9개로 시작해 13개가 됨, 2026-12-26, `D-1133`·`Q-1565`·`U-127`부터), accel 도메인 묶음(capability 4개로 시작해 5개가 됨, 2026-12-26, `D-1229`·`Q-1699`·`U-143`부터), lifecycle 도메인 묶음(capability 4개, 2026-12-26, `D-1257`·`Q-1753`·`U-151`부터)의 독립 검증과 반영에서 나온 것이다. 각 항목의 자세한 내용은 그 스펙의 확인 메모에 있다. capability 칸에 id가 둘이면 두 스펙의 확인 메모에
@@ -169,7 +174,7 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | D-12 | `volume-move` | `docs/guide/storage.md` 디스크 옮기기, 설계(2026-12-17 disk-move) §5.2 | CLI가 끝날 때까지 진행률을 보인다 | 기다리기만 한다 | `crates/orbivisorctl/src/disk_move.rs::volume_move` |
 | D-13 | `volume-move` | `docs/guide/storage.md` 디스크 옮기기, 설계 §5.7 | 같은 노드 옮기기에 속도 상한이 걸린다 | 켜진 디스크에만 걸린다 | `crates/orbivisor-api/src/tasks/volume_move.rs::offline_copy` |
 | D-14 | `volume-move` | `docs/guide/storage.md` 디스크 옮기기 | 노드가 죽으면 다음 시작에서 어느 쪽이 진짜인지 정한다 | QEMU가 함께 죽었으면 늘 원본을 진짜로 본다 | `crates/orbivisor-driver/src/qemu/disk_move.rs::settle_move` |
-| D-15 | `volume-move` | `move_volume`의 API 설명, 설계 §5.2 | 막는 까닭은 미리보기의 `problems`와 같다 | `volume_busy`·`volume_in_use`는 옮기기만 본다 | `crates/orbivisor-api/src/disk_move.rs::move_volume` |
+| D-15 | `volume-move` | `move_volume`의 API 설명, 설계 §5.2 | 막는 까닭은 미리보기의 `problems`와 같다 | `volume_busy`·`volume_in_use`와 이중화 VM의 `ft_active`는 실행 단계에서 추가로 검사한다 | `crates/orbivisor-api/src/disk_move.rs::move_volume` `crates/orbivisor-api/src/ft_api.rs::check_op` |
 | D-16 | `volume-move` | `docs/guide/storage.md` 공유 디스크 | 취소에 대상 풀의 `storage.allocate`도 든다 | 보지 않는다 | `crates/orbivisor-api/src/disk_move.rs::cancel_task` |
 | D-17 | `volume-move` | 설계 §5.3 | 꺼진 옮기기 중 API 켜기는 409 `vm_busy` | 받고, reconciler가 옮기기가 끝날 때까지 미룬다 | `crates/orbivisor-reconciler/src/resolve.rs::VolumeMoving` |
 | D-18 | `volume-move` | 설계 §5.2 | CLI `--dry-run`, 디스크 번호 | `--preview`, 볼륨 이름·id만 | `crates/orbivisorctl/src/disk_move.rs::vm_disk_move` |
@@ -289,7 +294,7 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | D-132 | `key-providers` | `create_key_provider`·`rotate_key_provider`의 API 문서 선언 | 실패 상태는 `4XX`뿐이다 | 502 `kms_unreachable`·`kms_error`로도 답한다 | `crates/orbivisor-api/src/key_providers.rs::kmip_error` |
 | D-133 | `key-providers` | `docs/guide/encryption.md` 키 공급자: 내장과 KMIP | 모든 노드가 `disk-encryption`을 알 때만 만들 수 있다 | 회전과 복원도 409 `cluster_upgrading`으로 막는다 | `crates/orbivisor-api/src/key_providers.rs::restore_key_provider` |
 | D-134 | `key-providers` | `docs/guide/encryption.md` 노드 준비와 경보 | 경보는 KMIP에 닿지 않거나 어느 노드에도 KEK가 없을 때다 | KMS의 거절과 지문이 다른 키에도 울리고, KEK를 이미 가진 노드에서는 KMS가 멈춰도 울리지 않는다 | `crates/orbivisor-api/src/key_ring.rs::sync_once` |
-| D-135 | `key-providers` `alert-defaults` | `docs/guide/cluster.md` 기본 안전 규칙 | 규칙 29개의 표에 `default-key-provider-unreachable`이 없다 | 기본 규칙으로 깔린다(critical, 60초). 표에 없는 규칙이 이것까지 아홉이다. 빠진 것은 `default-key-provider-unreachable`, `default-node-lockdown-overridden`, `default-node-untrusted`, `default-node-trust-unapproved`, `default-node-unstable`, `default-remote-token-expiring`, `default-token-reuse-detected`, `default-audit-chain-broken`, `default-security-advisory`다 | `crates/orbivisor-types/src/alert.rs::default_safety_rules` |
+| D-135 | `key-providers` `alert-defaults` `vm-ft` | `docs/guide/cluster.md` 기본 안전 규칙 | 규칙 29개의 표에 `default-key-provider-unreachable`이 없다 | 이 규칙(critical, 60초)을 포함해 총 47개다. 표에서 빠진 18개는 `default-audit-chain-broken`, `default-audit-retention-short`, `default-audit-write-failed`, `default-ca-request-waiting`, `default-ft-failover`, `default-ft-seed-failed`, `default-ft-unprotected`, `default-key-provider-unreachable`, `default-node-exec-log-tampered`, `default-node-lockdown-overridden`, `default-node-secrets-locked`, `default-node-trust-unapproved`, `default-node-unknown-executable`, `default-node-unstable`, `default-node-untrusted`, `default-remote-token-expiring`, `default-security-advisory`, `default-token-reuse-detected`이다 | `crates/orbivisor-types/src/alert.rs::default_safety_rules` |
 | D-136 | `key-providers` | 계획 103의 103-4 기록 | KMS의 이상한 답은 502 `kms_error`다 | KMIP 메시지가 아닌 답은 502 `kms_unreachable`이다 | `crates/orbivisor-api/src/kmip.rs::read_message` |
 | D-137 | `disk-encryption` | `docs/guide/encryption.md` 암호화 VM·볼륨 만들기 | `PUT /vms/{key}`는 `encryption`을 넣거나 빼거나 바꾸지 못한다 | 거절하지 않고 본문의 값을 버린 뒤 200으로 답한다 | `crates/orbivisor-api/src/vms.rs::prepare_with` |
 | D-138 | `disk-encryption` `fleet-move` | `docs/guide/encryption.md` 웹 | 서버의 거절 예로 `vtpm_encrypted`를 든다 | 암호화·풀기 API는 이 코드를 내지 않는다. 다른 클러스터로 옮길 때만 난다 | `crates/orbivisor-api/src/fleet_incoming.rs` |
@@ -1542,6 +1547,14 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | D-1395 | `infra-map-controls` | `docs/superpowers/specs/2026-11-24-cluster-view-design.md` 10.1절 | 카드 내용이 원소의 aria-label과 같다 | 노드에 직접 이름을 주고 타일은 이동 알림을 쓰며 VM 카드의 vCPU·메모리는 읽기 이름에 없다 | `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/clusterMap/labels.ts::vmText` |
 | D-1396 | `infra-map-controls` | `docs/guide/web-ui.md` 915행 노드 동작 | 노드 목록의 행 메뉴와 같은 유지보수 등이 있다 | 맵 메뉴는 유지보수를 포함할 수 있고 목록은 주 동작으로 분리한다 | `web/src/clusterMap/MapSheet.tsx::NodeSheet` `web/src/nodes/NodesPage.tsx::NodesPage` `web/src/nodes/NodeActions.tsx::items` |
 | D-1397 | `infra-map-controls` | `docs/superpowers/specs/2026-11-24-cluster-view-design.md` 10.1절 강조 | 가리킨 노드와 같은 판도 밝힌다 | 노드와 그 노드를 통해 연결된 이웃만 강조한다 | `web/src/clusterMap/MapScene.tsx::glowStyle` |
+| D-1398 | `upgrade-rollback` | `docs/superpowers/specs/2026-12-28-plan179-upgrade-rollback-design.md` §8 | 앞 판이 계량의 열린 구간과 보낼 묶음, `metering.redb`의 줄을 읽는지 확인한다 | 계량 파일 중 `metering/open.json`만 확인 입력에 넣는다 | `crates/orbivisord/src/local_state.rs::items` `crates/orbivisord/src/check_state.rs::local` |
+| D-1399 | `upgrade-rollback` | `docs/superpowers/specs/2026-12-28-plan179-upgrade-rollback-design.md` §3 | 상태 백업이 설정되지 않았으면 주의를 보이고 확인을 받는다 | 확인 요청 때 백업을 시도한다. 최근 한 시간 안에 성공한 백업이 없으면 `state_backup` 주의만 보이고 웹에서도 별도 동의를 요구하지 않는다 | `crates/orbivisor-api/src/update_bundles.rs::check_bundle_rollback` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `web/src/settings/RollbackDialog.tsx::RollbackDialog` |
+| D-1400 | `change-rehearsal` | `docs/superpowers/specs/2026-12-28-plan180-change-rehearsal-design.md` §6, `docs/guide/flows.md` 저장하기 전에 미리 보기 | 부하 분산기 편집과 노드 유지보수 창에도 미리 보기를 두고 보안 그룹 돌려 보기도 같은 모양으로 보인다. 안내서는 유동 IP 삭제 창을 열거하고 영향 표에 이중화 보호 상실을 적지 않는다 | 부하 분산기는 삭제 창, 노드는 비우기·제거 창에서 예행한다. 보안 그룹 편집은 별도 `POST /security-groups/-simulate` 결과를 보인다. 유동 IP 삭제는 대상이 연결돼야 예행할 수 있고 보호 상실도 영향으로 센다 | `web/src/lb/LoadBalancersPage.tsx::LoadBalancersPage`, `web/src/nodes/NodeActions.tsx::useNodeActions`, `web/src/security-groups/SecurityGroupPage.tsx::simulate`, `web/src/flows/actions.ts::simulateGroups` `web/src/routing/FloatingIpsPage.tsx` `crates/orbivisor-types/src/rehearsal.rs::harms` |
+| D-1401 | `change-rehearsal` | `docs/guide/flows.md` "저장하기 전에 미리 보기"의 알 수 없는 것 | 주소로 적은 대상이 있는 부하 분산기를 확인하지 못한 것으로 센다 | 대상 주소가 변경 전 VM NIC 주소 중 하나와 일치하면 그 대상 때문에 `unknown.unrecorded_lbs`를 늘리지는 않는다 | `crates/orbivisor-api/src/rehearsals.rs::touched` |
+| D-1402 | `vm-ft` | `docs/superpowers/specs/2026-12-27-plan177-ft-design.md` 4절 | 상태에 마지막 체크포인트 시각을 둔다 | 마지막 넘어감의 시각과 소요 시간은 있지만 체크포인트 시각은 없다 | `crates/orbivisor-types/src/ft.rs::FtStatus` |
+| D-1403 | `vm-ft` | `docs/superpowers/specs/2026-12-27-plan177-ft-design.md` 5·6절 | 일부러 풀 때 `solo`를 먼저 기록하고 짝의 ARP를 0.5초마다 갱신한다 | 사용자 해제는 바로 `paused`를 기록하고 평소 ARP 갱신 시도는 200 ms 박동 주기를 따른다 | `crates/orbivisor-types/src/ft.rs::step` `crates/orbivisor-api/src/ft.rs::run` |
+| D-1404 | `vm-ft` | `docs/superpowers/specs/2026-12-27-plan177-ft-design.md` 9절·11절 | 백업은 거절 목록에 있고 편집은 이름과 설명만 허용한다. 비우기에서는 건너뛰거나 보조만 다시 만들고 켜기·끄기에는 `vm.update`가 필요하다 | 일반 VM 백업은 짝을 잠시 풀고 진행한다. 전원·HA·폴더도 이중화 검사에서 허용한다. 주를 비우면 보조에 넘기고 켜기·끄기는 `vm.config`로 검사한다 | `crates/orbivisor-types/src/ft.rs::ft_allows` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` |
+| D-1405 | `vm-ft` | `docs/guide/ft.md` 상태의 뜻 | 잃은 노드를 1분까지 기다리고 다른 노드로 다시 이중화한다 | 보조를 자동으로 고를 때만 해당한다. `secondary_node`가 지정되어 있으면 그 노드를 쓸 수 없는 동안 이유를 기록한다 | `crates/orbivisor-api/src/scheduler.rs::pick_ft_secondary` `crates/orbivisor-api/src/ft/keep.rs::protect_again` |
 
 ### Q — 결함 의심과 의문
 
@@ -1564,7 +1577,7 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-15 | `volume-move` | 결함 의심: 공유 볼륨의 첫 VM만 봄 | `pending`인 동안 둘째 VM이 켜지면 꺼진 복사로 간다 | API는 쓰는 VM을 모두 본다 | `crates/orbivisor-api/src/tasks/volume_move.rs::user` | 중간 |
 | Q-16 | `volume-move` | 결함 의심: phase `failed`인 꺼진 VM | 202로 받지만 Task가 늘 실패한다 | API의 `vm_live`·`is_stopped`는 꺼짐으로 봄 | `crates/orbivisor-api/src/tasks/volume_move.rs::run` | 높음 |
 | Q-17 | `volume-move` `tasks` `cold-move` `guest-agent-update` `vm-batch` `declarative-apply` | 결함 의심: Task 주인 표에 `VolumeMove`·`VmMoveCold`·`VmGuestAgentUpdate`·`VmBatchCreate`·`Apply` 없음 | 루트 `cluster.read`가 있어야 Task를 읽는다. `Apply`(선언형 적용)도 같아 어딘가의 `system.read`만 있는 사용자는 `POST /apply`로 적용을 시작할 수 있지만 그 Task를 읽지 못해 CLI가 실패로 끝난다 | `VolumeResize`·`VolumeFlatten`은 표에 있음(`VmEncrypt` 등 다른 Task도 없어 같은 종류의 누락일 수 있음) | `crates/orbivisor-api/src/authz/owners.rs::task` | 중간 |
-| Q-18 | `volume-move` | 결함 의심: 미리보기가 옮기는 중·지우는 중을 보이지 않음 | `problems`는 비고 옮기기는 409 | 설계 §5.2는 판단이 하나라고 함 | `crates/orbivisor-api/src/disk_move.rs::preview_move` | 중간 |
+| Q-18 | `volume-move` | 결함 의심 · 옮기기 미리보기에서 일부 거절 조건이 빠진다 | 옮기는 중·지우는 중인 볼륨 또는 이중화 VM 디스크에 `problems`가 비어도 옮기기는 409가 될 수 있다. 이중화 사례는 코드로만 확인했다 | 설계 §5.2는 판단이 하나라고 한다 | `crates/orbivisor-api/src/disk_move.rs::preview_move` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/ft_api.rs::check_op` | 중간 |
 | Q-19 | `volume-move` | 결함 의심: 떼었지만 VM 스냅샷에 담긴 볼륨 | 막지 않는다 | 볼륨 지우기는 409 `volume_in_snapshot`으로 막음, 되돌리기 결과는 보지 않음 | `crates/orbivisor-api/src/disk_move.rs::plan_move` | 중간 |
 | Q-20 | `api-tokens` `watch-stream` | 결함 의심 | 토큰을 지우거나 만료·폐기돼도 이미 연 콘솔과 `/watch`가 곧바로 닫히지 않는다 | 권한 색인의 캐시는 세대로만 버려지는데 토큰 변경은 세대를 올리지 않는다. 안내서는 권한을 잃으면 2초 안에 닫힌다고 한다 | `crates/orbivisor-api/src/authz/mod.rs::bumps`, `crates/orbivisor-api/src/console.rs::revoked`, `crates/orbivisor-api/src/watch.rs::still_valid`, `crates/orbivisor-api/src/remote_proxy.rs::revoked` | 높음~중간 |
 | Q-21 | `api-tokens` | 결함 의심 | 울타리가 있는 `rotatable` 토큰은 만들어지지만 교체하면 403 `fence_violation` | 설계 122 §3.1과 안내서는 교체가 울타리까지 복사한다고 한다 | `crates/orbivisor-api/src/fence.rs::FENCED_WRITES` | 중간 |
@@ -1962,7 +1975,7 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-417 | `ha-simulation` `fleet-move` | 결함 의심: 보호 준비 중인 HA VM이 N+1 판정과 `fail` 결과에서 빠진다 | 옮김·못 켬·HA 아님 어디에도 없다. 라이브 복원 중이거나 다른 클러스터와 주고받는 VM도 같다. 코드로만 확인 | 그 노드가 죽으면 켜지지 않고, `ha.rs::protected`의 주석은 준비 중인 VM을 HA가 아닌 것처럼 다룬다고 한다 | `crates/orbivisor-api/src/simulate.rs::failure_outcome` | 높음 |
 | Q-418 | `ha-simulation` | 결함 의심: 노드를 끄는 미리보기의 `quorum_kept`가 틀릴 수 있다 | 0초의 동작만 보아 10초에 꺼지는 `shutdown`은 과반수를 잃어도 `true`다. HA 검사의 전원 끄기 대응도 같다. 코드로만 확인 | 같은 답의 시간 줄에는 `no_quorum`이 있다 | `crates/orbivisor-api/src/ha_sim.rs::simulate` | 높음 |
 | Q-419 | `ha-simulation` | 결함 의심: CLI의 N+1 줄이 꺼진 채 두는 VM도 못 켜는 것으로 센다 | 판정 `ok` 옆에 `cannot start`가 붙을 수 있고 `CANNOT START` 칸에도 든다. 코드로만 확인 | 서버의 판정과 경보 문구는 그 VM을 뺀다 | `crates/orbivisorctl/src/simulate.rs::stranded_count` | 높음 |
-| Q-420 | `ha-simulation` `dpm` `cluster-upgrade` `fleet-move` | 결함 의심: 비우기 시뮬레이션의 차례가 비우기 Task와 다르다 | 이름 순으로 옮겨 자리가 모자라면 옮겨 갈 곳과 남는 VM이 Task와 다르다. 다른 클러스터와 주고받는 VM도 옮긴다. 업그레이드 계획과 전원 관리의 끄기 전 계산도 같은 함수다. 코드로만 확인 | 계획 118이 Task의 차례만 바꿨고 주석과 안내서는 Task와 같다고 한다 | `crates/orbivisor-api/src/simulate_api.rs::drain`, `crates/orbivisor-api/src/tasks/drain.rs::drain` | 높음 |
+| Q-420 | `ha-simulation` `change-rehearsal` `dpm` `cluster-upgrade` `fleet-move` | 모의 노드로 첫 선택 차이 재현 · 비우기 순서 | 예행은 `a-large`를 옮길 것으로 예측했으나 실제 비우기 Task는 `z-small`부터 시도했다. [세 차례의 조건과 한계](revision-834cb920.md#경보와-비우기). 최종 배치는 미확인이다 | 비우기 계산은 이름순이다. Task는 재보호 여부·HA 우선순위·메모리도 본다. 업그레이드와 전원 관리도 같은 계산을 쓰며 클러스터 간 이동 중인 VM을 건너뛰는 차이는 코드로만 확인했다 | `crates/orbivisor-api/src/simulate_api.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::drain` | 높음 |
 | Q-421 | `ha-simulation` | 결함 의심: 유지보수 노드의 남는 메모리가 리더 판정의 `spare_mib`에 든다 | 리스가 살아 있으면 들어 `POST /simulate`의 끝 판정과 `spare_mib`·`worst`가 다를 수 있다. `level`은 같다. 코드로만 확인 | 안내서는 두 판정이 같고 유지보수인 대기 노드는 남는 메모리에 없다고 한다 | `crates/orbivisor-api/src/ha.rs::plan`, `crates/orbivisor-api/src/simulate_api.rs::eligible` | 중간 |
 | Q-422 | `ha-simulation` | 결함 의심: HA 검사 대응이 옮길 노드를 찾지 못하면 장애 미리보기가 알리지 않는다 | 디스크 오류나 망 끊김이 이어지는데 결과가 `unaffected`다. 코드로만 확인 | 같은 함수의 경고 대응과 전원을 끌 수 없는 대응은 `degraded`로 표시한다 | `crates/orbivisor-api/src/ha_sim.rs::network_check` | 중간 |
 | Q-423 | `ha-simulation` | 결함 의심: CPU만 넘쳐도 `ha_capacity_insufficient`의 문구가 메모리 넘침이라고 한다 | 오버커밋 한도가 있을 때 `memory is overcommitted on <노드>`로 적고 CLI도 메모리 수만 보인다. 코드로만 확인 | `overcommitted`는 CPU와 메모리 가운데 하나만 넘어도 참이다 | `crates/orbivisor-api/src/alerts/engine.rs::ha_shortfall_text`, `crates/orbivisorctl/src/simulate.rs::print_step` | 중간 |
@@ -2431,7 +2444,7 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-887 | `audit-chain` | 결함 의심: 다시 켠 뒤 확인을 통과하지 않았는데 감사 사슬의 깨진 표시가 지워진다 | 깨짐이 적힌 노드가 다시 켜져 첫 자기 확인이 읽기 오류로 끝나면 broken이 없는 닻을 쓰고 경보가 풀린다. 마지막 줄이 닻과 같거나 뒤 순번이면 기준 줄도 바뀌고 다음 확인은 1시간 뒤다. 코드로만 확인, 재현하지 않음 | 파일 머리 주석, 계획 127-1의 검토 M1, 안내서가 모두 같은 기준으로 다시 통과해야 풀린다고 한다 | crates/orbivisor-api/src/audit_anchor.rs::sync, crates/orbivisor-api/src/audit_anchor.rs::AnchorState | 높음 |
 | Q-888 | `audit-chain` | 결함 의심: 읽지 못하는 감사 로그 파일이 하나 있으면 그 노드는 깨짐도 경보도 새로 남기지 않는다 | 파일 하나의 열기·읽기 오류가 확인 전체를 오류로 끝내 다른 파일에서 찾은 문제까지 버린다. API는 unreachable이고 자기 확인은 경고 로그뿐이다. 코드로만 확인, 재현하지 않음 | Writer::resume의 주석은 읽지 못하는 파일도 확인이 문제로 알린다고 하고, 보통 파일이 아닌 것은 실제로 그렇게 알린다 | crates/orbivisor-types/src/audit_chain.rs::verify_files, crates/orbivisor-api/src/audit.rs::AuditLog::verify | 높음 |
 | Q-889 | `audit-chain` | 결함 의심: 디스크에 내린 사슬 줄이 하나도 없으면 찾은 깨짐을 노드 상태에 적지 않는다 | 닻은 있는데 로그가 비었고 새 첫 줄도 쓰지 못하면(디스크가 찬 때 등) truncated를 찾고도 노드 상태를 쓰기 전에 돌아가, 줄을 하나라도 내릴 때까지 표시도 경보도 없다. 코드로만 확인, 재현하지 않음 | 파일 머리 주석은 깨졌으면 broken에 까닭을 적는다고 하고, 지키던 기준은 마지막 줄 없이도 쓸 수 있다 | crates/orbivisor-api/src/audit_anchor.rs::sync | 중간 |
-| Q-890 | `alert-defaults` `audit-chain` | 모의 노드로 재현 · 뒤늦게 지원한 기능의 기본 경보 누락 | 설치 대상은 기능별로 고르지만 완료 판정 15개에는 `sealed-secrets`, `api-token-policy`, `audit-chain`, `security-advisories`, `audit-hardening`이 없다 | 두 노드 중 하나가 다섯 기능을 늦게 알렸을 때 37개가 2초 뒤에도 그대로였다. 같은 상태로 엔진만 다시 시작하자 44개가 됐다. [조건과 누락 목록](revision-79184548.md#우선-확인한-세-항목) | `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` | 중간 |
+| Q-890 | `alert-defaults` `audit-chain` `vm-ft` | 모의 노드로 재현 · 뒤늦게 지원한 기능의 기본 경보 누락 | 설치 대상은 기능별로 고르지만 완료 판정 15개에는 `sealed-secrets`, `api-token-policy`, `audit-chain`, `security-advisories`, `audit-hardening`, `vm-ft`가 없다 | [현재 기준](revision-834cb920.md#경보와-비우기)에서 앞 다섯 기능을 늦게 알리면 40개, `vm-ft`만 늦으면 44개에 머물렀다. 엔진을 다시 시작하면 각각 47개였다. [이전 기준](revision-79184548.md#우선-확인한-세-항목)에서는 37개에서 44개였다 | `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` | 중간 |
 | Q-891 | `audit-chain` | 결함 의심: max_files를 줄이고 다시 켜면 온전한 감사 로그가 깨진 것으로 보인다 | 열 때 넘는 옛 파일을 지우지만 닻의 줄은 아직 가장 새 파일에 있어 missing을 알리고 critical 경보가 난다. 닻의 줄이 가장 새 파일에서 밀려난 뒤의 확인까지 남는다. 지울 파일이 있었을 때만이다. 코드로만 확인, 재현하지 않음 | 안내서는 max_files를 줄이면 옛 파일을 지운다고만 하고, 보관 한도로 지워진 앞은 정상이라고 한다 | crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::finish, crates/orbivisor-api/src/audit.rs::Writer::open | 높음 |
 | Q-892 | `audit-chain` | 결함 의심: audit verify --path에 없는 파일을 주면 ok다 | 없는 파일을 회전으로 지워진 것으로 보고 건너뛰어 줄 0개의 ok 한 줄과 끝 코드 0으로 끝난다. 코드로만 확인, 재현하지 않음 | 로그가 없는 디렉터리는 no audit.log files in …으로 실패한다 | crates/orbivisorctl/src/audit_verify.rs::verify_path, crates/orbivisor-types/src/audit_chain.rs::verify_files | 높음 |
 | Q-893 | `audit-chain` | 의문: 사슬 줄이 하나도 없는 감사 사본도 ok이고 끝 코드 0이다 | 줄 앞에 다른 글이 붙은 syslog 사본도 같다. ENTRIES 0, SEQ -, NOTE의 N entries before the chain으로만 알 수 있다. 닻이 아직 없는 노드의 GET /audit/verify도 같다. 코드로만 확인 | 안내서는 바깥 사본도 확인할 수 있다고만 하고 줄을 다듬어야 한다는 말은 없다 | crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::add, crates/orbivisorctl/src/audit_verify.rs::show | 높음 |
@@ -3477,7 +3490,7 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-1934 | `infra-map-layers` | 의문: 이름이 바뀌거나 삭제된 VM의 숨김 수 | HA 검사 기록의 이름이 현재 이름과 맞지 않으면 관리자에게도 볼 수 없는 VM으로 센다 | 목록에서 사라진 원인과 읽기 권한 부족을 구분하지 않는다 | `web/src/clusterMap/ops.ts::liveOps` | 높음 |
 | Q-1935 | `infra-map-layers` | 의문: 403·409 뒤 주기 조회 의도 | 즉시 재시도는 막지만 전경에서 조회가 활성화된 구독은 15초 주기를 유지한다 | 다시 묻지 않는다는 주석과 50 ms만 기다리는 시험이 주기 조회까지 뜻하는지 불명확하다. query-core 5.104.5의 QueryObserver는 오류 이후에도 타이머를 갱신한다 | `web/src/physical/api.ts::retry` `web/src/physical/api.ts::usePhysicalTopology` | 높음 |
 | Q-1936 | `infra-map-controls` | 결함 의심: 거르기로 사라진 주소 대상 | 판 선택이나 꺼진 VM 감추기로 없어진 대상을 찾지 못해도 요청을 처리한 것으로 친다 | 접힌 VM은 펼쳐 주지만 거른 대상은 안내도 재시도도 없다 | `web/src/clusterMap/InfraMap.tsx::filterModel` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/selection.ts::focusOf` | 높음 |
-| Q-1937 | `infra-map-controls` | 결함 의심: 목록으로 시작한 주소 초점 | 저장한 목록 보기에서는 focus 대상에 초점이 가지 않는다 | 경보에서 포트를 직접 가리켜도 요청을 그림만 받는다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/MapList.tsx::MapList` `web/src/tasks/target.ts::alertHref` | 높음 |
+| Q-1937 | `infra-map-controls` | 테스트 환경 재현 · 인프라 맵 목록에서 포트 초점 누락 | 목록 보기로 저장한 뒤 다른 노드의 포트 경보를 열면 주소에 포트 초점이 있어도 목록에 노드와 VM만 있고 대상 포트가 보이지 않았다 | 그림 보기와 목록 보기의 처리 차이다. 0.1.28 환경에서 화면을 확인했으며 배포 커밋은 알 수 없다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/MapList.tsx::MapList` `web/src/tasks/target.ts::alertHref` | 높음 |
 | Q-1938 | `infra-map-controls` | 결함 의심: 대기 노드의 서랍 표시 | 대기 중이고 online이 거짓인 노드의 미리 보기가 오프라인으로 표시된다 | 같은 노드의 그림·카드·목록은 대기로 표시한다 | `web/src/nodes/NodePeek.tsx::NodePeek` `web/src/clusterMap/MapCard.tsx::NodeCard` `web/src/clusterMap/MapList.tsx::nodeState` | 높음 |
 | Q-1939 | `infra-map-controls` | 결함 의심: 더블클릭의 두 번째 입력 | 첫 클릭이 즉시 서랍과 화면을 덮는 배경을 열어 두 번째 클릭이 그림에 닿지 않을 수 있다 | 안내서 920행과 설계 10.2절은 서랍 없이 상세로 이동한다고 적었다 | `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/components/ui/sheet.tsx::SheetOverlay` | 중간 |
 | Q-1940 | `infra-map-controls` | 결함 의심: 맞춤 여백이 있는 확대 중심 | 임시 Vitest 계산으로 재현 확인. 100×100 보기를 200×100px에 맞추고 x=75에서 휠 −100px로 1.35배 확대하면 원래 점의 x가 70.625px로 이동한다. 100×100px에서는 75px를 유지한다. 브라우저 실측은 하지 않았다 | 포인터를 보기 좌표로 바꿀 때 SVG 맞춤 여백을 빼지 않는다. 두 손가락 중점도 같은 변환을 쓰지만 재현은 휠만 했다 | `web/src/components/iso/viewport.ts::useIsoViewport` `web/src/clusterMap/MapScene.tsx::toPixel` | 높음 |
@@ -3492,6 +3505,15 @@ python3 openspec/tools/extract_contracts.py --openapi /tmp/openapi.json
 | Q-1949 | `infra-map-controls` | 의문: 마우스로 연 레일의 복귀 | 마우스로 레일을 누르면 복귀 대상을 따로 지정하지 않는다 | 키보드로 열면 진입한 노드가 있지만 레일에는 소유 노드가 없다 | `web/src/clusterMap/MapScene.tsx::ownerOf` `web/src/clusterMap/MapScene.tsx::open` `web/src/components/focusBack.ts::focusBack` | 중간 |
 | Q-1950 | `dr-plans` | 결함 의심 · CA 교체 뒤 DR 사본의 웹 후보 누락 | 서버는 원격의 고정 식별자를 우선하고 웹의 VM 선택기는 현재 CA 지문을 전달한다 | 두 값이 다르고 원격 VM 목록에도 없으면 서버가 복구 지점으로 선택한 사본을 웹에서 찾지 못할 수 있다. 코드 대조, 실화면 미확인 | `crates/orbivisor-types/src/remote.rs::identity` `web/src/dr/model.ts::candidates` `web/src/dr/VmPickerDialog.tsx` `web/src/dr/create/plan.tsx` | 중간 |
 | Q-1951 | `metrics-history` | 재현 · 한국어 시간 눈금의 시험 기대값이 ICU에 따라 달라진다 | Node 22.23.2와 ICU 78.2에서는 `PM 1:40`으로 실패하고 Node 24.12.0과 ICU 77.1에서는 `오후 1:40`으로 통과했다 | `Intl.DateTimeFormat` 결과를 한 표기로 고정해 비교한다. 브라우저별 영향은 미확인이다 | `web/src/charts/TimeChart.tsx::timeAxisValues` `web/src/charts/TimeChart.test.ts` | 높음 |
+| Q-1952 | `upgrade-rollback` | 자료형 시험 재현 · 손실 경로를 대조하기 전에 자른다 | 한 기록에서 공통 손실 20개와 앞 판의 추가 손실 1개를 비교했다. 자르기 전에는 21번째가 남고 각 답에 `cap`을 먼저 적용하면 차이 0개, `more=0`이 됐다 | 추가 손실이 보고서에서 빠질 수 있다. 실제 두 바이너리를 거친 설치와 동의 여부는 미확인이다 | `crates/orbivisord/src/check_state.rs::check` `crates/orbivisor-types/src/state_check.rs::cap` `crates/orbivisor-types/src/state_check.rs::without` `crates/orbivisor-api/src/rollback_check.rs::check_state` | 높음 |
+| Q-1953 | `change-rehearsal` | 모의 API 재현 · 이중화 노드를 차례로 끄면 먼저 끈 노드로 인계 | 보호된 VM의 주·보조 노드를 차례로 끄는 예행에서 첫 노드를 남기면 이미 오프라인인 첫 노드를 대상으로 `unprotected`가 나왔다. 첫 노드를 제거하면 `stops`가 나왔다 | 실행 가능한 노드가 없어도 멈춤을 놓칠 수 있다. 실제 노드 종료와 통신 단절은 시험하지 않았다 | `crates/orbivisor-api/src/rehearsals.rs::node_off`, `crates/orbivisor-api/src/simulate_api.rs::drain` | 높음 |
+| Q-1954 | `change-rehearsal` | 모의 API 재현 · 미관측 NIC 중복 집계 | VM 3대에 NIC가 하나씩 있다. 유동 IP 연결 해제만 하면 `unobserved_nics`가 3, 그중 같은 NIC의 보안 그룹만 바꾸면 1, 함께 바꾸면 4였다 | 같은 응답에서 일부 관측 NIC는 집합으로 중복을 뺀다. `hidden_nics`는 코드만 대조했다 | `crates/orbivisor-api/src/rehearsals.rs::read`, `crates/orbivisor-api/src/rehearsals.rs::run`, `crates/orbivisor-api/src/flow_suggestions.rs::simulate_change` | 높음 |
+| Q-1955 | `change-rehearsal` | 모의 API 재현 · 한 흐름에 끊김과 재연결이 함께 표시됨 | 유동 IP를 분리하고 같은 NIC의 송신 TCP 443을 막으면 동일한 통신이 `changed`와 `cut` 양쪽에 들어갔다 | 각 변경만 요청하면 한쪽에만 표시됐다. 재연결 가능한 통신으로도 읽혀 예행 해석이 달라질 수 있다 | `crates/orbivisor-api/src/rehearsals.rs::run`, `crates/orbivisor-types/src/rehearsal.rs::Rehearsal` | 높음 |
+| Q-1956 | `vm-ft` | 모의 경보 재현 · 재시작 상태에 무중단 인계 문구 표시 | 수동 인계 시험에서 `Solo(Restarted)`와 `last_failover`가 기록됐다. 별도 경보 시험에서 이 상태와 최근 전환 시각을 가진 정지 VM에 `without a restart`가 표시됐다 | 두 단계를 분리해 확인했다. 실제 장비의 재부팅과 경보 전달을 연결한 시험은 하지 않았다 | `crates/orbivisor-api/src/ft_api.rs::take_over_ft` `crates/orbivisor-api/src/ft.rs::before_start` `crates/orbivisor-api/src/alerts/engine.rs::ft_findings` | 중간 |
+| Q-1957 | `change-rehearsal` | CLI 재현 · 여러 바이트인 기간 단위에서 비정상 종료 | `rehearse node-off demo --window 1일 --help`는 UTF-8 문자 안쪽에서 문자열을 나누려다 종료 코드 101로 끝났다 | 같은 자리의 `1x`는 사용법 오류(2), `1d`는 도움말(0)이다. [재현 절차](revision-834cb920.md#cli-기간-입력) | `crates/orbivisorctl/src/rehearse.rs::RehearseArgs` `crates/orbivisorctl/src/flow.rs::parse_since` | 높음 |
+| Q-1958 | `backup-restore` `folder-quotas` | 모의 API 재현 · 복원 때 제거할 이중화 설정까지 할당량에 반영 | 512 MiB 폴더에 256 MiB VM 한 대가 있다. 256 MiB 백업의 `ft`만 바꾸면 일반 복원은 202이고 FT 복원 요청은 1,024 MiB를 요구해 409 `quota_exceeded`다 | 사전 검사는 백업의 메모리를 세 배로 세지만 생성 단계는 `ft`를 지운다. 모의 시험은 작업 접수까지 확인했다. 의도한 예약 정책과 디스크 복원 완료는 미확인이다 | `crates/orbivisor-api/src/backups.rs::start_restore` `crates/orbivisor-types/src/quota.rs::vm_usage` `crates/orbivisor-api/src/tasks/clone.rs::create_vm` | 높음 |
+| Q-1959 | `node-maintenance` | 테스트 환경 관찰 · 노드 비우기 창에서 옮길 VM 수가 엇갈림 | 로컬 ISO가 연결된 실행 VM 한 대가 이동 불가일 때 한 창에 “실행 중인 VM 1개를 옮깁니다”와 “옮길 켜진 VM이 없습니다”가 함께 보였다 | 위쪽은 실행을 요청한 수, 아래쪽은 이동 가능한 수를 쓴다. 실제 비우기는 실행하지 않았다 | `web/src/nodes/NodeActions.tsx::runningCount` `web/src/capacity/NodePanels.tsx::DrainPreview` | 높음 |
+| Q-1960 | `home-usage` | 테스트 환경 관찰 · 디스크 사용량 도움말의 한국어 중복 | VM 디스크 사용량이 할당보다 클 때 “할당의 할당보다 많음”이라는 도움말을 확인했다 | 비율 자리에 초과 안내 문구가 들어간다. 용량 계측의 오류 여부는 이 문구로 판단할 수 없다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` `web/src/dashboard/ResourcesWidget.tsx::fillText` `web/src/i18n/ko.json` | 높음 |
 
 ### 뿌리가 같은 결함 의심
 
@@ -3842,6 +3864,9 @@ lifecycle 도메인 묶음에서는 노드 올리기가 막히거나 겹치는 �
 | U-153 | `web-assets` | 같은 출처의 wss:(실시간 연결과 콘솔)가 CSP connect-src 'self'에 드는지(Chromium으로만 확인했다) | docs/superpowers/plans/2026-10-23-plan8-web-ui.md "알고 받아들인 동작" |
 | U-161 | `infra-map-layers` | HA 복구·HA 검사·최적 배치의 실시간 작업 띠와 그림, 서랍 연결 | `docs/superpowers/plans/2026-12-18-plan133-live-ops-map.md` 결과 |
 | U-162 | `infra-map-controls` | 맵 탐색 중 VoiceOver의 실제 낭독 | `docs/superpowers/plans/2026-11-24-plan70-cluster-view.md` 73행 |
+| U-163 | `vm-ft` | KVM에서 무중단 이중화의 속도와 안정성. 두 노드 전환과 연결 유지 결과는 TCG에서 측정했다 | `docs/guide/ft.md` `docs/superpowers/specs/2026-12-27-plan177-ft-design.md` 3절 |
+| U-164 | `upgrade-rollback` | 앞 판이 모르는 열거형 값과 다시 쓸 때 잃는 칸(`lossy`)은 단위 시험으로만 확인했다 | `docs/superpowers/specs/2026-12-28-plan179-upgrade-rollback-design.md` §10 |
+| U-165 | `change-rehearsal` | 라우터 삭제, 부하 분산기·보안 그룹 변경, 노드 전원을 실제로 껐을 때의 영향과 예행 결과 대조. 노드 시험은 비운 뒤 남은 컨테이너를 끄는 데까지였다 | `docs/superpowers/specs/2026-12-28-plan180-change-rehearsal-design.md` §10 |
 
 ### 지도와 계약 목록에 걸린 의문
 
@@ -3858,8 +3883,8 @@ lifecycle 도메인 묶음에서는 노드 올리기가 막히거나 겹치는 �
 - 스펙의 근거 `시험`은 그 동작을 단언하는 시험이 있다는 뜻이다. 2026-12-24에 macOS에서 실제로 돌려 통과를 확인한 것은
   `crates/orbivisor-api/tests`의 `disk_move`(8개), `overcommit`(18개), `token_policy`(4개)뿐이다. 그 밖에 근거로 든 시험
   (`qemu_driver`, `lvm_storage`, `resolve`, `upgrade`, `k8s_fence`, `permissions`, `alerts`, `forecast`, `ha`, 웹 시험)은 본문을 읽기만 했다.
-  `lvm_storage`는 LVM이 있어야 돈다.
-- `Q`의 결함 의심은 모두 코드를 읽어 얻은 결론이고 실행해 재현하지 않았다.
+  `lvm_storage`는 LVM이 있어야 돈다. 이후 다시 실행한 시험은 [2026-12-28 실행 기록](reviews/834cb920/README.md#실행-기록)을 참조한다.
+- 초기 검토 당시 `Q`는 코드 대조 결과다. 이후 재현한 항목은 각 행과 증분 검토 기록을 따른다.
 - placement 묶음의 바뀐 줄 독립 확인(2026-12-25)은 가리킴만 바꾼 줄을 id와 `owns`만 보았다. capability 칸만 바꾼 대장 줄 가운데 `Q-388`·`Q-391`·`Q-392`·`Q-397`·`Q-398`·`Q-404`의 "지금
   동작"과, CLI 이름을 `orbivisorctl`로 바꾼 23줄의 명령·옵션은 코드로 보지 않았다. `Q-324`의 "디스크를 다 옮길 때까지 돈다"와 계획 147 설계의 해당 절도 읽지 않았다. 교차 점검이 다른 스펙으로 넘긴 동작이 그쪽에 있는지는 대부분 낱말
   검색으로 보았다. 이 묶음에서는 cargo·웹 시험을 돌리지 않았다.
