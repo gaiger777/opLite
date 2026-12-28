@@ -1,6 +1,6 @@
 # install-media
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 57, 88, 116 · 안내서 `docs/guide/vms.md#설치-매체와-cloud-init`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 compute · 계보 계획 57, 88, 116 · 안내서 `docs/guide/vms.md#설치-매체와-cloud-init`
 
 ## Purpose
 
@@ -708,6 +708,7 @@ cloud-init의 내용이 바뀌어 켤 때 단 NIC로 셈한 씨앗도 달라졌�
 - **다루지 않는 것**:
   - ISO 볼륨의 올리기·받기 규칙(풀 종류, raw만, 내용 확인, 사설 주소, 체크섬)과 `volume download` — `volume-import`. 풀 폴더에서 가져오기 —
     `pool-import-folder`. ISO 지우기, 지우는 중인 ISO 넣기, 크기 바꾸기 — `volumes`
+  - 웹 편집에서 cloud-init을 계속 쓰면 기존 `cloud_init.instance_id`를 보존하고 끄면 `cloud_init`을 보내지 않는 규칙(`Q-236`) — `vm-config`
   - cloud-init 비밀의 가림과 가린 값 되보내기, `guest_os: windows`의 USB CD-ROM — `vm-config`. 만들기 전 미리 확인 — `vm-create-check`,
     만들기 화면 — `vm-create-wizard`
   - 매체 바꾸기의 Task와 실패한 뒤의 스펙·기록·보류·다시 하기, 켜는 동안 바뀐 매체 — `vm-hotplug`
@@ -728,7 +729,6 @@ cloud-init의 내용이 바뀌어 켤 때 단 NIC로 셈한 씨앗도 달라졌�
     `PUT /vms/{key}`는 템플릿의 디스크 목록만 비교하므로 `cdroms[].iso`를 바꿀 수 있다. `POST`의 빼기도 막지 않는다. 앵커는
     `crates/orbivisor-api/src/vms.rs::cdrom_media`, `crates/orbivisor-api/src/vms.rs::check_template_spec`. 코드로만 확인, 재현하지 않음.
   - 대장 `Q-228`: 앞 단계가 실패해 하지 않은 매체 바꾸기는 보류로 남지 않는다. 그래서 매체 바꾸기 실패는 이 스펙의 요구사항으로 쓰지 않았다.
-  - 대장 `Q-236`: 웹의 VM 편집 저장이 폼에 없는 칸을 지운다. `cloud_init.instance_id`도 사라진다.
   - `결함 의심`: 복제·배포의 `cloud_init` 덮어쓰기가 가린 `user_data`·`vendor_data`를 글자 그대로 저장한다. 덮어쓰기는 비밀번호의 `********`만 빼고, 새 VM은
     `POST /vms`의 준비 단계를 거치지 않아 새 VM의 user-data가 `********`가 되고 템플릿의 것을 잃는다. 만들기와 고치기는 같은 값을 거절하거나 저장된 값으로
     되돌린다. 이미지에서 만드는 템플릿 초안도 비밀번호의 가린 값만 거절한다. 웹과 CLI의 배포는 빈 값에서 시작해 가린 값을 보내지 않으므로, 읽은 스펙을

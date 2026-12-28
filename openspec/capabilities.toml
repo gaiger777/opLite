@@ -1649,6 +1649,9 @@ code = [
   "crates/orbivisor-api/src/ft_api.rs",
   "crates/orbivisor-api/src/routing.rs",
   "crates/orbivisor-api/src/tasks/ft_protect.rs",
+  "crates/orbivisor-api/src/cpu.rs",
+  "web/src/vms/form.ts",
+  "web/src/vms/form/DisksSection.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/vms.rs",
@@ -1683,6 +1686,7 @@ tests = [
   "crates/orbivisor-api/tests/template_tools.rs",
   "crates/orbivisor-api/tests/ft_api.rs",
   "crates/orbivisor-api/src/tasks/ft_protect.rs",
+  "web/src/vms/form/submit.test.ts",
 ]
 
 [[capability]]
@@ -12256,6 +12260,7 @@ tests = [
   "web/src/nodes/NodeDetailPage.test.tsx",
   "web/src/vms/VmMetrics.test.tsx",
   "web/src/charts/TimeChart.test.ts",
+  "web/src/charts/timeText.test.ts",
 ]
 
 [[capability]]
@@ -15513,6 +15518,7 @@ code = [
   "web/src/vms/VmListPage.tsx",
   "crates/orbivisor-api/src/placement.rs",
   "crates/orbivisor-api/src/scheduler.rs",
+  "web/src/i18n/ko.json",
 ]
 tests = [
   "web/src/dashboard/ClusterDashboard.test.tsx",
@@ -15884,6 +15890,7 @@ code = [
   "web/src/dashboard/NodesOverview.tsx",
   "web/src/physical/api.ts",
   "web/src/tasks/tasks.ts",
+  "web/src/clusterMap/i18n/ko.json",
 ]
 tests = [
   "web/src/clusterMap/network.test.ts",

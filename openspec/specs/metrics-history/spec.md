@@ -1,6 +1,6 @@
 # metrics-history
 
-> 기준 main `79184548` (2026-12-27) · 도메인 observe · 계보 계획 60, 62, 81, 101 · 안내서 `docs/guide/cluster.md#기록-파일`, `#기록-조회`, `#클러스터-요약`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 observe · 계보 계획 60, 62, 81, 101 · 안내서 `docs/guide/cluster.md#기록-파일`, `#기록-조회`, `#클러스터-요약`
 
 ## Purpose
 
@@ -634,7 +634,7 @@ CLI는 `node stats`에 노드 이름 없이 `--range`·`--from`·`--points` 가�
 
 ### Requirement: 웹 차트는 모르는 칸과 근사를 드러낸다
 
-웹의 기록 차트는 `null`인 칸을 끊어 그리고, 백분위가 근사면 `p50 ≈`·`p95 ≈`로 표시하며, `covered_from`이 있으면 그 시각 앞의 기록이 없다고 알려야 한다(SHALL).
+웹의 기록 차트는 표의 시각을 범위에 맞춰 표시하고 `null`인 칸을 끊어 그리며, 백분위가 근사면 `p50 ≈`·`p95 ≈`로 표시하며, `covered_from`이 있으면 그 시각 앞의 기록이 없다고 알려야 한다(SHALL).
 
 #### Scenario: 근사 백분위
 
@@ -647,6 +647,13 @@ CLI는 `node stats`에 노드 이름 없이 `--range`·`--from`·`--points` 가�
 - **GIVEN** 점 셋 가운데 둘째가 `null`이다
 - **WHEN** "표로 보기"를 누른다
 - **THEN** 차트와 같은 값이 시각마다 한 줄씩 나오고 둘째 줄의 값은 0이 아니라 `—`다
+
+#### Scenario: 1시간 표에서 같은 분 안의 점을 구별한다
+
+- **GIVEN** 한 칸의 현지 시각은 09시 43분 15초다
+- **WHEN** 기록 차트에서 "표로 보기"를 누른다
+- **THEN** 범위가 `hour`이면 15초까지 보이고 `day`이면 43분까지만 보이며 두 범위 모두 날짜는 생략한다
+- **AND** `week`·`month`·`year`이면 짧은 날짜와 시각을 함께 보인다
 
 #### Scenario: 앞쪽 기록이 없다
 
@@ -691,7 +698,7 @@ CLI는 `node stats`에 노드 이름 없이 `--range`·`--from`·`--points` 가�
 | 기록 명령은 범위 요약 표를 보인다 | `crates/orbivisorctl/src/metrics.rs::history` `crates/orbivisorctl/src/metrics.rs::history_table` | `crates/orbivisorctl/src/cli.rs::stats_with_a_range_call_the_history_routes` `crates/orbivisorctl/src/metrics.rs::history_tables_show_each_field_with_units` `crates/orbivisorctl/src/metrics.rs::range_arguments_become_the_query` | 시험 |
 | 노드 이름 없이 범위를 주면 클러스터 요약 표를 보인다 | `crates/orbivisorctl/src/metrics.rs::cluster_history` `crates/orbivisorctl/src/metrics.rs::cluster_tables` | `crates/orbivisorctl/src/metrics.rs::the_cluster_digest_is_summarised` `crates/orbivisorctl/src/cli.rs::stats_with_a_range_call_the_history_routes` | 시험 |
 | 웹 차트는 1시간만 5초마다 다시 읽는다 | `web/src/charts/metrics.ts::refetchMs` `web/src/charts/metrics.ts::useHistoryStream` `web/src/dashboard/ResourcesWidget.tsx::BigChart` | `web/src/charts/metrics.test.ts` `web/src/api/LiveProvider.test.tsx` `web/src/nodes/NodeDetailPage.test.tsx` | 시험 |
-| 웹 차트는 모르는 칸과 근사를 드러낸다 | `web/src/charts/MetricChart.tsx::MetricChart` `web/src/charts/TimeChart.tsx::toData` `web/src/charts/useTimeRange.ts::useTimeRange` | `web/src/nodes/NodeDetailPage.test.tsx` `web/src/vms/VmMetrics.test.tsx` | 시험 |
+| 웹 차트는 모르는 칸과 근사를 드러낸다 | `web/src/charts/MetricChart.tsx::MetricChart` `web/src/charts/MetricChart.tsx::timeText` `web/src/charts/TimeChart.tsx::toData` `web/src/charts/useTimeRange.ts::useTimeRange` | `web/src/nodes/NodeDetailPage.test.tsx` `web/src/vms/VmMetrics.test.tsx` `web/src/charts/timeText.test.ts` | 시험 |
 
 ## 확인 메모
 
@@ -728,7 +735,7 @@ CLI는 `node stats`에 노드 이름 없이 `--range`·`--from`·`--points` 가�
   - 기록은 그 대상을 볼 수 있는 사용자만 읽는다: "볼 수 없는 노드"(시험은 실시간 지표 경로로 본다), 풀.
   - 노드 이름 없이 범위를 주면 클러스터 요약 표를 보인다: "JSON 출력".
   - 웹 차트는 1시간만 5초마다 다시 읽는다: "점을 밀어 받는 중이다"의 60초 간격(이어 붙이기는 시험이 본다), "홈 자원 카드의 1시간".
-  - 웹 차트는 모르는 칸과 근사를 드러낸다: `null`을 끊어 그리는 것, "앞쪽 기록이 없다", "고른 범위"에서 1시간으로 돌아온 주소.
+  - 웹 차트는 모르는 칸과 근사를 드러낸다: 시각을 표에 그리는 것과 1주 이상 범위의 날짜, `null`을 끊어 그리는 것, "앞쪽 기록이 없다", "고른 범위"에서 1시간으로 돌아온 주소. `timeText` 함수 시험은 로캘 `en-GB`를 직접 넘겨 1시간의 `09:43:15`와 1일의 `09:43`을 확인한다.
   - 클러스터 요약의 근거는 `코드`다. 403·401과 200은 시험(`history_needs_read_permission`, `metrics_follow_objects_and_the_root`)이 보지만 `top`·`pools`에서 빠지는 것은 보지 않는다.
 - **다루지 않는 것**:
   - 5초 점을 재는 방법과 실시간 값, 노드 이름도 범위도 없는 `node stats`와 범위 없는 `vm stats`(마지막 점, `--watch`) — `metrics`, 점을 밀어 주는 스트림 — `watch-stream`

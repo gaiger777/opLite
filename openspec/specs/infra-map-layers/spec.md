@@ -1,6 +1,6 @@
 # 인프라 맵의 층(스토리지·네트워크·HA·추천)과 실시간 작업
 
-> 기준 main `79184548` (2026-12-27) · 도메인 web · 계보 계획 70, 75, 133, 134 · 안내서 `docs/guide/web-ui.md#클러스터-지도-화면`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 web · 계보 계획 70, 75, 133, 134 · 안내서 `docs/guide/web-ui.md#클러스터-지도-화면`
 
 ## Purpose
 
@@ -244,7 +244,7 @@
 #### Scenario: 옛 판 노드가 섞였다
 
 - **WHEN** 네트워크 층을 켰고 일반 노드 중 `legacy`가 `true`인 노드가 있다
-- **THEN** 맵 위에 “옛 판 — 일부 정보 없음”이 보인다
+- **THEN** 맵 위에 “이전 버전 — 일부 정보 없음”이 보인다
 
 #### Scenario: 권한이나 판 차이로 거절된다
 
@@ -523,7 +523,7 @@
 
 - **GIVEN** `eno1`은 `bond0`의 구성원이고 `impact`에는 본딩만 있다
 - **WHEN** 옛 판 노드에서 `state=missing`인 `eno1`을 연다
-- **THEN** “옛 판 — 일부 정보 없음”과 “사라짐”, 본딩 이름·모드, `up`이 아닌 구성원의 이름과 상태를 보인다
+- **THEN** “이전 버전 — 일부 정보 없음”과 “사라짐”, 본딩 이름·모드, `up`이 아닌 구성원의 이름과 상태를 보인다
 - **AND** 포트 자체의 영향이 없으므로 `bond0`의 영향을 보인다
 
 #### Scenario: LLDP 이름이 빠졌다
@@ -781,7 +781,7 @@
 | 진행 중인 마이그레이션은 층과 상관없이 화살표로 그린다 | `web/src/clusterMap/model.ts::toModel` `web/src/clusterMap/data.ts::migrationProgress` `web/src/tasks/tasks.ts::migrationPercent` `web/src/clusterMap/labels.ts::linkText` `web/src/tasks/tasks.ts::bytePercent` `web/src/clusterMap/layout.ts::migrationLinks` `web/src/clusterMap/MapScene.tsx::Link` | `web/src/clusterMap/model.test.ts` `web/src/clusterMap/labels.test.ts` `web/src/clusterMap/data.test.ts` `web/src/clusterMap/ClusterMapPage.test.tsx` | 시험 |
 | 네트워크 층과 루트 읽기 권한이 맵의 물리 관계 조회를 결정한다 | `web/src/physical/api.ts::usePhysicalTopology` `web/src/physical/api.ts::PHYSICAL_REFRESH_MS` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/paths.ts::nodeMarks` `web/src/physical/api.ts::isUnavailable` `web/src/dashboard/NodesOverview.tsx::NodesOverview` | `web/src/clusterMap/ClusterMapPage.test.tsx` | 시험 |
 | 포트를 그릴 수 없으면 노드마다 업링크 띠 하나로 보인다 | `web/src/physical/api.ts::isUnavailable` `web/src/clusterMap/model.ts::uplinkState` `web/src/clusterMap/layout.ts::portRowShown` `web/src/clusterMap/paths.ts::nodeMarks` `web/src/clusterMap/Legend.tsx::Legend` | `web/src/clusterMap/ClusterMapPage.test.tsx` `web/src/clusterMap/paths.test.ts` | 시험 |
-| 물리 관계를 다시 읽지 못하면 마지막 답이라고 알린다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/physical/api.ts::isUnavailable` `web/src/physical/api.ts::retry` `web/src/physical/api.ts::usePhysicalTopology` | — | 코드 |
+| 물리 관계를 다시 읽지 못하면 마지막 답이라고 알린다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/physical/api.ts::isUnavailable` `web/src/physical/api.ts::retry` `web/src/physical/api.ts::usePhysicalTopology` `web/src/clusterMap/i18n/ko.json` | — | 코드 |
 | 네트워크 층은 SDN 게이트웨이 노드에 꼬리표를 단다 | `web/src/clusterMap/model.ts::toModel` `web/src/clusterMap/paths.ts::nodeMarks` | `web/src/clusterMap/paths.test.ts` `web/src/clusterMap/ClusterMapPage.test.tsx` | 시험 |
 | 포트 줄은 쓰는 물리 포트를 본딩끼리 모아 8개까지 그린다 | `web/src/clusterMap/network.ts::isRowPort` `web/src/clusterMap/network.ts::nodeNet` `web/src/clusterMap/layout.ts::portRow` `web/src/clusterMap/layout.ts::PORT_MAX` `web/src/clusterMap/netPaths.ts::netPaths` `web/src/clusterMap/netUi.tsx::NetLayer` | `web/src/clusterMap/network.test.ts` `web/src/clusterMap/layout.net.test.ts` `web/src/clusterMap/MapScene.dom.test.tsx` | 시험 |
 | 포트의 상태는 색과 모양으로 함께 보인다 | `web/src/clusterMap/network.ts::nodeNet` `web/src/clusterMap/netPaths.ts::netPaths` `web/src/clusterMap/netUi.tsx::NetShape` `web/src/clusterMap/layout.ts::portRow` | `web/src/clusterMap/network.test.ts` `web/src/clusterMap/layout.net.test.ts` | 시험 |
@@ -791,7 +791,7 @@
 | 판에는 그 판의 노드가 쓰는 레일만 8개까지 깐다 | `web/src/clusterMap/layout.ts::slabRails` `web/src/clusterMap/layout.ts::RAIL_MAX` `web/src/clusterMap/layout.ts::railBand` `web/src/clusterMap/layout.ts::laneExtra` `web/src/clusterMap/labels.ts::railName` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/network.ts::railsOf` `web/src/clusterMap/Legend.tsx::Legend` | `web/src/clusterMap/layout.net.test.ts` `web/src/clusterMap/layout.route.test.ts` `web/src/clusterMap/ClusterMapPage.test.tsx` | 시험 |
 | 선은 노드의 포트에서 레일까지 블록에 가리지 않게 잇는다 | `web/src/clusterMap/layout.ts::layoutCluster` `web/src/clusterMap/netPaths.ts::wireGeometry` `web/src/clusterMap/netPaths.ts::stubPath` `web/src/clusterMap/netPaths.ts::cutOf` `web/src/clusterMap/netPaths.ts::wirePieces` `web/src/clusterMap/netPaths.ts::netPaths` `web/src/clusterMap/netUi.tsx::NetShape` `web/src/clusterMap/netPaths.ts::wiresShown` | `web/src/clusterMap/layout.route.test.ts` `web/src/clusterMap/layout.net.test.ts` | 시험 |
 | 선이 32개를 넘으면 밝힌 것의 선만 그린다 | `web/src/clusterMap/netPaths.ts::WIRE_ALL` `web/src/clusterMap/netPaths.ts::wiresShown` `web/src/clusterMap/netPaths.ts::litPieces` `web/src/clusterMap/netUi.tsx::NetLayer` `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/clusterMap/MapScene.tsx::glowStyle` | `web/src/clusterMap/layout.route.test.ts` `web/src/clusterMap/MapScene.dom.test.tsx` | 시험 |
-| 포트와 레일의 카드는 실은 네트워크와 장애의 영향을 적는다 | `web/src/clusterMap/netUi.tsx::PortCard` `web/src/clusterMap/netUi.tsx::RailCard` `web/src/clusterMap/netUi.tsx::netCard` `web/src/clusterMap/labels.ts::speedText` | `web/src/clusterMap/ClusterMapPage.test.tsx` | 시험 |
+| 포트와 레일의 카드는 실은 네트워크와 장애의 영향을 적는다 | `web/src/clusterMap/netUi.tsx::PortCard` `web/src/clusterMap/i18n/ko.json` `web/src/clusterMap/netUi.tsx::RailCard` `web/src/clusterMap/netUi.tsx::netCard` `web/src/clusterMap/labels.ts::speedText` | `web/src/clusterMap/ClusterMapPage.test.tsx` | 시험 |
 | 실행 중인 자동 작업이 있으면 맵 위에 띠를 보인다 | `web/src/clusterMap/OpsStrip.tsx::OpsStrip` `web/src/clusterMap/OpsStrip.tsx::runTitle` `web/src/clusterMap/OpsStrip.tsx::MAX_STEPS` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` | `web/src/clusterMap/OpsStrip.test.tsx` `web/src/clusterMap/ClusterMapPage.test.tsx` | 시험 (실기 미확인) |
 | HA 복구 실행은 꺼진 노드에 남은 HA VM과 옮긴 VM의 단계를 센다 | `web/src/clusterMap/ops.ts::liveOps` `web/src/clusterMap/ops.ts::placedStage` `web/src/clusterMap/model.ts::isHa` `web/src/clusterMap/data.ts::useClusterMapData` | `web/src/clusterMap/ops.test.ts` | 시험 (실기 미확인) |
 | HA 검사 실행은 노드와 검사마다 하나다 | `web/src/clusterMap/ops.ts::liveOps` `web/src/clusterMap/ops.ts::migratingStep` `web/src/clusterMap/OpsStrip.tsx::runTitle` | `web/src/clusterMap/ops.test.ts` | 시험 (실기 미확인) |
@@ -833,7 +833,7 @@
   - 포트와 장애 — 장치 종류 `other`와 `vlan` 구별, 빗금·×·본딩 점선과 장애 세모, 오프라인 색과 줄무늬의 조합, 링크 꼬리표 색.
   - 레일 — provider와 SDN overlay의 시작점, 깊이 6 한도, 표시 이름 축약과 “레일 +4” 글, 자연순과 아홉 번째 색 반복, 전체 범례.
   - 연결선 — 여러 레일의 균등 분할과 정확한 중앙, 이음 점, 끊긴 위치와 상태별 무늬, 512개 경로에서 64개만 강조하는 경우, 32·33개 경계, 강조 우선순위와 끌기.
-  - 카드 — 레일을 연 경우, 속도·MTU·주소, 사라진 포트·본딩 구성원과 영향 대체, LLDP 이름 대체.
+  - 카드 — 한국어 문구(`clusterMap.net.legacy`), 레일을 연 경우, 속도·MTU·주소, 사라진 포트·본딩 구성원과 영향 대체, LLDP 이름 대체.
   - 작업 띠 — 6개 제한과 초과 글, 목록 보기와 홈에서의 표시.
   - HA 복구 — 템플릿과 깨우는 중 제외, 다른 노드로 다시 옮긴 경우, 출발 노드 복귀·중복 제거와 목표 전원이 `stopped`인 경우.
   - HA 검사 — “1분째”·“관찰만”·“대응 실패” 문구와 끄기 요청의 단독·중첩 사례, HA 복구 및 배치에서 보이지 않는 VM 제외.
