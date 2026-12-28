@@ -518,6 +518,20 @@ pub fn ip_port_mappings(
     out
 }
 
+/// 멤버로 고른 VM NIC의 IPv4 주소와 네트워크
+pub fn member_nic(vms: &[crate::vm::Vm], vm: Uuid, mac: MacAddr) -> Option<MemberNic> {
+    let v = vms.iter().find(|v| v.id == vm)?;
+    let n = v.spec.nics.iter().find(|n| n.mac == Some(mac))?;
+    let ip = n.ips.iter().find_map(|ip| match ip {
+        std::net::IpAddr::V4(v4) => Some(*v4),
+        std::net::IpAddr::V6(_) => None,
+    })?;
+    Some(MemberNic {
+        ip,
+        network: n.network.clone(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

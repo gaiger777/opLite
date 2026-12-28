@@ -499,3 +499,59 @@ async fn without_services_the_plan66_operations_are_unchanged() {
     }
     assert!(plan(&old, &nb.read().await).is_empty());
 }
+
+/// 프록시 NIC는 리스너 포트로만 받고 멤버의 주소·포트로만 보낸다(계획 178-2 설계 §7.6). 부하 분산기가 없어지면 모두 막는다.
+#[test]
+fn proxies_only_listen_on_their_ports_and_only_reach_their_members() {
+    let w = world();
+    let (a, b) = members(&w);
+    let rules = json!([{ "path_prefix": "/api", "members": [
+        { "vm": b.id, "mac": MAC_B, "port": 9000 }, { "ip": "10.20.0.99", "port": 8080 }] }]);
+    let web = lb(
+        "web",
+        json!({ "network": "t1", "vip": "10.10.0.50", "proxy": {}, "listeners": [
+            { "protocol": "tcp", "port": 443 },
+            { "protocol": "tcp", "port": 80, "http": { "rules": rules },
+              "members": [{ "vm": a.id, "mac": MAC_A, "port": 8080 }] }] }),
+    );
+    let mut proxy = vm_on(
+        "web-px-1",
+        json!([{ "network": "t1", "model": "virtio", "mac": "52:54:00:00:00:0c", "ips": ["10.10.0.60"] }]),
+    );
+    proxy.spec.appliance = Some(orbivisor_types::lb_proxy::VmAppliance {
+        load_balancer: web.id,
+    });
+    let vms = [a, b, proxy.clone()];
+    let rows = |state: &NbState| -> Vec<String> {
+        assert_eq!(state.port_groups.len(), 1);
+        let pg = &state.port_groups[0];
+        let name = format!("@{}", pg.name);
+        let ports = state.switches.iter().flat_map(|s| &s.ports);
+        let grouped: Vec<_> = ports.filter(|p| p.port_group.is_some()).collect();
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].port_group.as_ref(), Some(&pg.name));
+        (pg.acls.iter())
+            .map(|r| {
+                format!(
+                    "{} {} {}",
+                    r.priority,
+                    r.action,
+                    r.matches.replace(&name, "PX")
+                )
+            })
+            .collect()
+    };
+    let state = want(&w, &vms, std::slice::from_ref(&web));
+    let closed = [
+        "1000 drop outport == PX && ip",
+        "1000 drop inport == PX && ip",
+    ];
+    let mut open = vec![
+        "32000 allow-related outport == PX && ip4 && tcp.dst == {80, 443}",
+        "32000 allow-related inport == PX && ip4.dst == {10.10.0.10, 10.20.0.99} && tcp.dst == 8080",
+        "31999 allow-related inport == PX && ip4.dst == {10.20.0.11} && tcp.dst == 9000",
+    ];
+    open.extend(closed);
+    assert_eq!(rows(&state), open);
+    assert_eq!(rows(&want(&w, &vms, &[])), closed);
+}

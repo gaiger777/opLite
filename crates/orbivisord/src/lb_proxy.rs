@@ -14,12 +14,10 @@ use orbivisor_reconciler::resolve::managed_subnets;
 use orbivisor_restore::proxy::{ProxyNic, ProxyRequest, ProxyStatus};
 use orbivisor_types::cloud_init::ManagedNic;
 use orbivisor_types::lb_proxy::{LbProxyReport, haproxy_config};
-use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec};
+use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec, member_nic};
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec, VmStatus};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
-
-use crate::metrics::lb::member_nic;
 
 /// 에이전트는 끊긴 것을 1초 안에 알아챈다. 다시 붙기까지 그보다 길게 둔다.
 const INTERVAL: Duration = Duration::from_secs(2);

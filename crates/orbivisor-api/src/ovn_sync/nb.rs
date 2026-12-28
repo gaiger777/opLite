@@ -734,7 +734,15 @@ pub fn desired_observed(
                         .filter(|l| l.allowed || l.denied);
                     // 보안 그룹을 건 NIC: 그룹 목록의 Port_Group(같은 목록의 NIC는 하나를 함께 쓴다, §11.1). 관측 NIC는
                     // 같은 목록이라도 기록 정책마다 따로 된 것.
-                    let port_group = if !nic.security_groups.is_empty() {
+                    let port_group = if let Some(a) = &v.spec.appliance {
+                        // 부하 분산 프록시(계획 178-2): 사람이 고를 수 없는 규칙. 관측은 하지 않는다.
+                        let name = acl::port_group_name(tag, &acl::proxy_key(a.load_balancer));
+                        lists.borrow_mut().entry(name.clone()).or_insert_with(|| {
+                            let lb = load_balancers.iter().find(|l| l.id == a.load_balancer);
+                            acl::proxy_group(tag, a.load_balancer, lb, vms)
+                        });
+                        Some(name)
+                    } else if !nic.security_groups.is_empty() {
                         let policy = nic_policy(&nic.security_groups, security_groups);
                         let key = match observe {
                             None => policy.key(),

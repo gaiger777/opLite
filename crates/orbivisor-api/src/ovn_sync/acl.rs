@@ -20,14 +20,16 @@
 //! 남아 그 포트를 계속 거른다).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use orbivisor_driver::ovn::ovsdb::{cond, map_value, named_uuid, set_value, uuid_value};
 use orbivisor_types::flow::{LogTag, RuleRef, Verdict, group_prefix};
 use orbivisor_types::flow_watch::LogPolicy;
+use orbivisor_types::load_balancer::{LoadBalancer, member_nic};
 use orbivisor_types::security_group::{
     Action, Direction, GroupMembers, NicPolicy, Protocol, Rule, RuleOrigin, SecurityGroup,
 };
+use orbivisor_types::vm::Vm;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -354,6 +356,90 @@ pub fn observe_only_group(tag: &str, log: LogPolicy) -> Option<PortGroupRow> {
         name,
         acls,
     })
+}
+
+/// 부하 분산기 `lb`의 프록시 NIC가 드는 Port_Group의 열쇠(계획 178-2 설계 §7.6)
+pub fn proxy_key(lb: uuid::Uuid) -> String {
+    format!("lb-proxy:{lb}")
+}
+
+/// 프록시 NIC의 시스템 규칙: 들어오는 것은 리스너 포트의 TCP만(앞단의 건강 검사도 같은 포트다), 나가는 것은 멤버의
+/// 주소·포트만. 나머지 IP는 두 쪽 모두 막는다. 부하 분산기가 없어졌으면(`None`) 모두 막는다. 멤버의 주소는 HAProxy 설정과
+/// 같은 함수([`member_nic`])로 찾는다.
+pub fn proxy_group(
+    tag: &str,
+    id: uuid::Uuid,
+    lb: Option<&LoadBalancer>,
+    vms: &[Vm],
+) -> PortGroupRow {
+    let name = port_group_name(tag, &proxy_key(id));
+    let mut listen = BTreeSet::new();
+    // 포트 → 그 포트로 받는 멤버의 주소
+    let mut members: BTreeMap<u16, BTreeSet<Ipv4Addr>> = BTreeMap::new();
+    if let Some(lb) = lb {
+        for l in &lb.effective_spec().listeners {
+            listen.insert(l.port);
+            for m in l.all_members() {
+                let nic = m.nic().and_then(|(vm, mac)| member_nic(vms, vm, mac));
+                if let Some(ip) = m.ip.or(nic.map(|n| n.ip)) {
+                    members.entry(m.port).or_default().insert(ip);
+                }
+            }
+        }
+    }
+    let row = |priority, direction: &str, matches: String, action: &str| AclRow {
+        priority,
+        direction: direction.into(),
+        matches,
+        action: action.into(),
+        external_ids: BTreeMap::from([
+            (CLUSTER_KEY.to_string(), tag.to_string()),
+            (RULE_KEY.to_string(), "lb-proxy".to_string()),
+        ]),
+        log: None,
+        meter: None,
+    };
+    let mut acls = Vec::new();
+    if !listen.is_empty() {
+        let ports: Vec<String> = listen.iter().map(u16::to_string).collect();
+        acls.push(row(
+            RULE_TOP,
+            "to-lport",
+            format!(
+                "outport == @{name} && ip4 && tcp.dst == {{{}}}",
+                ports.join(", ")
+            ),
+            "allow-related",
+        ));
+    }
+    for (i, (port, ips)) in members.iter().enumerate() {
+        let ips: Vec<String> = ips.iter().map(Ipv4Addr::to_string).collect();
+        acls.push(row(
+            RULE_TOP - i as i64,
+            "from-lport",
+            format!(
+                "inport == @{name} && ip4.dst == {{{}}} && tcp.dst == {port}",
+                ips.join(", ")
+            ),
+            "allow-related",
+        ));
+    }
+    for (direction, port) in [("to-lport", "outport"), ("from-lport", "inport")] {
+        acls.push(row(
+            DEFAULT_PRIORITY,
+            direction,
+            format!("{port} == @{name} && ip"),
+            "drop",
+        ));
+    }
+    PortGroupRow {
+        external_ids: BTreeMap::from([
+            (CLUSTER_KEY.to_string(), tag.to_string()),
+            (SG_LIST_KEY.to_string(), String::new()),
+        ]),
+        name,
+        acls,
+    }
 }
 
 /// 판정 꼬리표 `tag`의 새 연결을 정책 `log`가 기록하나(허용·관측은 `allowed`, 막음·막힐 뻔함은 `denied`)

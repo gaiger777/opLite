@@ -17,11 +17,11 @@ use orbivisor_cluster::Cluster;
 use orbivisor_driver::conntrack::{Tally, Target};
 #[cfg(target_os = "linux")]
 use orbivisor_types::load_balancer::LoadBalancerSpec;
-use orbivisor_types::load_balancer::{LbProtocol, LoadBalancer, MemberNic, vips};
+use orbivisor_types::load_balancer::{LbProtocol, LoadBalancer, member_nic, vips};
 use orbivisor_types::metrics::LbMemberRate;
+use orbivisor_types::vm::Vm;
 #[cfg(target_os = "linux")]
 use orbivisor_types::vm::VmSpec;
-use orbivisor_types::vm::{MacAddr, Vm};
 use uuid::Uuid;
 
 use super::history::History;
@@ -45,20 +45,6 @@ fn protocol(number: u8) -> Option<LbProtocol> {
         17 => Some(LbProtocol::Udp),
         _ => None,
     }
-}
-
-/// 멤버로 고른 VM NIC의 IPv4 주소와 네트워크
-pub(crate) fn member_nic(vms: &[Vm], vm: Uuid, mac: MacAddr) -> Option<MemberNic> {
-    let v = vms.iter().find(|v| v.id == vm)?;
-    let n = v.spec.nics.iter().find(|n| n.mac == Some(mac))?;
-    let ip = n.ips.iter().find_map(|ip| match ip {
-        std::net::IpAddr::V4(v4) => Some(*v4),
-        std::net::IpAddr::V6(_) => None,
-    })?;
-    Some(MemberNic {
-        ip,
-        network: n.network.clone(),
-    })
 }
 
 fn vip_table(lbs: &[LoadBalancer], vms: &[Vm]) -> Vips {
