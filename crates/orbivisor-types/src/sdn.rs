@@ -222,23 +222,28 @@ pub fn gateway_candidates(nodes: &[Node], physnet: &str) -> Vec<(Uuid, u16)> {
 
 /// 죽은 것으로 보고 게이트웨이 후보에서 뺄 노드(계획 186 §2). OVN은 살아 있는 터널이 하나도 없는 노드에게 게이트웨이를 넘기지
 /// 않으므로(노드가 둘이면 늘 그렇다) 리더가 죽은 후보를 빼 준다. 데몬만 멈춘 노드는 오프라인이어도 게이트웨이로 잘 돌므로,
-/// 온라인인 다른 후보가 **모두** 그 노드와의 터널도 끊겼다고 알려야 한다.
+/// 온라인인 다른 후보가 **모두** 그 노드와의 터널도 끊겼다고 알려야 한다. 돌아온 노드는 SB에 다시 등록할(`Ready`) 때까지 죽은
+/// 것으로 둔다: 그 전에 넣으면 터널이 없어 아무도 게이트웨이를 맡지 않는다.
 pub fn dead_gateways(nodes: &[Node]) -> Vec<Uuid> {
     let gateway = |n: &&Node| n.spec.sdn.as_ref().is_some_and(|s| s.gateway.is_some());
-    let live: Vec<&NodeSdn> = nodes
+    let live: Vec<(Uuid, &NodeSdn)> = nodes
         .iter()
         .filter(gateway)
         .filter(|n| n.status.online)
-        .filter_map(|n| n.status.sdn.as_ref())
+        .filter_map(|n| Some((n.id, n.status.sdn.as_ref()?)))
         .collect();
     nodes
         .iter()
         .filter(gateway)
-        .filter(|n| !n.status.online && !live.is_empty())
-        .filter(|n| {
-            let encap = n.status.sdn.as_ref().and_then(|s| s.encap_ip);
-            encap.is_some_and(|ip| live.iter().all(|s| s.tunnels_down.contains(&ip)))
+        .filter_map(|n| Some((n, n.status.sdn.as_ref()?)))
+        .filter(|(n, s)| !n.status.online || s.chassis != ChassisState::Ready)
+        .filter(|(n, s)| {
+            let mut others = live.iter().filter(|(id, _)| *id != n.id).peekable();
+            others.peek().is_some()
+                && s.encap_ip
+                    .is_some_and(|ip| others.all(|(_, o)| o.tunnels_down.contains(&ip)))
         })
+        .map(|(n, _)| n)
         .map(|n| n.id)
         .collect()
 }
@@ -1968,6 +1973,7 @@ mod tests {
             n.status.sdn = Some(NodeSdn {
                 encap_ip: Some(ip.parse().unwrap()),
                 tunnels_down: down.iter().map(|d| d.parse().unwrap()).collect(),
+                chassis: ChassisState::Ready,
                 ..NodeSdn::default()
             });
             n
@@ -1992,6 +1998,12 @@ mod tests {
         assert!(check(&three, &[0]).is_empty());
         let compute = [one(), node("10.0.0.2", None, &["10.0.0.1"])];
         assert!(check(&compute, &[0]).is_empty());
+        // 돌아왔지만 SB에 아직 등록하지 않은 노드는 등록할 때까지 뺀 채로 둔다.
+        let mut back = two.clone();
+        back[0].status.sdn.as_mut().unwrap().chassis = ChassisState::Down;
+        assert_eq!(check(&back, &[]), ["10.0.0.1"]);
+        // 혼자 남은 후보는 자기 터널로 자기를 빼지 않는다.
+        assert!(check(&back[..1], &[]).is_empty());
     }
 
     #[test]
