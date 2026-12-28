@@ -263,6 +263,7 @@ fn blank(id: Uuid) -> VmRuntimeSpec {
         numa: None,
         host_placement: None,
         pinning: None,
+        appliance: None,
     }
 }
 
