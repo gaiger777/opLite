@@ -3,9 +3,11 @@
 //!
 //! HAProxy는 master-worker로 돈다. 손님의 바이트를 읽는 작업자는 권한 없는 사용자이고 빈 폴더에 갇힌다. master의 소켓에는 root만 닿는다.
 
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -18,13 +20,16 @@ use rustix::process::{Pid, Signal, WaitOptions, kill_process_group, wait};
 use super::{netlink, short};
 use crate::proto::{AgentError, ErrorCode, Frame, FrameKind, read_frame, write_frame};
 use crate::proxy::{
-    MAX_CONFIG, MAX_ROWS, ProxyNic, ProxyReply, ProxyRequest, ProxyRow, ProxyStatus, parse_stats,
+    MAX_CERTIFICATE, MAX_CERTIFICATES, MAX_CONFIG, MAX_ROWS, ProxyNic, ProxyReply, ProxyRequest,
+    ProxyRow, ProxyStatus, is_certificate_name, parse_stats,
 };
 
 const HAPROXY: &str = "/bin/haproxy";
 const GLOBAL: &str = "/run/proxy/global.cfg";
 const CONFIG: &str = "/run/proxy/haproxy.cfg";
 const NEXT: &str = "/run/proxy/next.cfg";
+/// 인증서와 개인 키. 이 VM의 파일은 모두 메모리에 있다.
+const CERTIFICATES: &str = "/run/proxy/certs";
 const CHECK_LOG: &str = "/run/proxy/check.log";
 const MASTER: &str = "/run/proxy/master.sock";
 /// 작업자가 갇히는 빈 폴더
@@ -82,7 +87,7 @@ fn global_config() -> String {
         .unwrap_or(128 << 10);
     let connections = (kib / KIB_PER_CONNECTION).max(256);
     format!(
-        "global\n  uid 65534\n  gid 65534\n  chroot {EMPTY}\n  maxconn {connections}\n  hard-stop-after 5m\n"
+        "global\n  uid 65534\n  gid 65534\n  chroot {EMPTY}\n  crt-base {CERTIFICATES}\n  maxconn {connections}\n  hard-stop-after 5m\n"
     )
 }
 
@@ -185,6 +190,7 @@ impl Haproxy {
             Ok(()) => {
                 self.revision = Some(revision);
                 self.misses = 0;
+                drop_certificates(config);
                 Ok(())
             }
             Err(e) => {
@@ -205,6 +211,36 @@ impl Haproxy {
             running: self.master.is_some(),
             restarts: self.restarts,
             last_error: self.last_error.clone().map(short),
+        }
+    }
+}
+
+/// 인증서 하나를 둔다. 이름이 내용의 해시라 도는 설정이 가리키는 파일의 내용은 바뀌지 않는다.
+fn store_certificate(name: &str, pem: &str) -> Result<(), String> {
+    if !is_certificate_name(name) || pem.len() > MAX_CERTIFICATE {
+        return Err("bad certificate name or size".into());
+    }
+    let io = |e: io::Error| format!("cannot write a certificate: {e}");
+    let path = Path::new(CERTIFICATES).join(name);
+    if !path.exists() && fs::read_dir(CERTIFICATES).map_err(io)?.count() >= MAX_CERTIFICATES {
+        return Err("too many certificates".into());
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(io)?;
+    file.write_all(pem.as_bytes()).map_err(io)
+}
+
+/// 도는 설정이 가리키지 않는 인증서를 지운다.
+fn drop_certificates(config: &str) {
+    let used: HashSet<&str> = config.split_ascii_whitespace().collect();
+    for entry in fs::read_dir(CERTIFICATES).into_iter().flatten().flatten() {
+        if !entry.file_name().to_str().is_some_and(|n| used.contains(n)) {
+            let _ = fs::remove_file(entry.path());
         }
     }
 }
@@ -278,6 +314,11 @@ fn handle(
     request: ProxyRequest,
 ) -> Result<Vec<ProxyReply>, AgentError> {
     match request {
+        ProxyRequest::Certificate { name, pem } => {
+            let mut haproxy = lock(haproxy);
+            store_certificate(&name, &pem).map_err(|e| AgentError::new(ErrorCode::Io, short(e)))?;
+            Ok(vec![ProxyReply::Status(haproxy.status(image_version))])
+        }
         ProxyRequest::Apply {
             nic,
             revision,
@@ -369,6 +410,8 @@ fn watch_power_button(path: &Path) -> io::Result<()> {
 pub(super) fn run(image_version: &str) -> io::Result<()> {
     fs::write("/proc/sys/kernel/modules_disabled", "1")?;
     fs::create_dir_all(EMPTY)?;
+    fs::create_dir_all(CERTIFICATES)?;
+    fs::set_permissions(CERTIFICATES, fs::Permissions::from_mode(0o700))?;
     fs::write(GLOBAL, global_config())?;
     for entry in fs::read_dir("/dev/input").into_iter().flatten().flatten() {
         let path = entry.path();

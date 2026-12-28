@@ -5,6 +5,7 @@
 //! [`LoadBalancer::front_spec`]은 OVN이 보는 것이고 멤버가 프록시들이다.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fmt::Write;
 
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,8 @@ pub const MAX_HOSTS: usize = 16;
 pub const MAX_RULE_MEMBERS: usize = 1024;
 /// 자동 확장의 복제가 모두 붙었을 때의 설정 길이 상한(프록시는 480KiB까지 받는다)
 pub const MAX_CONFIG: usize = 256 << 10;
+/// 리스너 하나의 인증서 수
+pub const MAX_CERTIFICATES: usize = 16;
 /// 경로의 길이 상한
 pub const MAX_PATH: usize = 256;
 
@@ -75,6 +78,54 @@ pub struct LbHttp {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub rules: Vec<LbHttpRule>,
+    /// 모든 요청을 `https://`의 같은 주소로 보낸다(308). 포트 443에 `tls` 리스너가 있어야 하고, 이 리스너에는 규칙·멤버·`tls`를 두지
+    /// 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub redirect_https: bool,
+}
+
+/// 리스너의 TLS
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LbTls {
+    /// 인증서(1~16개). 클라이언트가 부른 이름(SNI)에 맞는 것을 쓰고, 맞는 것이 없으면 첫째를 쓴다.
+    pub certificates: Vec<LbCertRef>,
+    /// 받는 가장 낮은 버전
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub min_version: TlsVersion,
+}
+
+/// 인증서의 출처와 id
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LbCertRef {
+    /// 올린 인증서(`tls-certificate`)
+    Uploaded(Uuid),
+    /// ACME로 받는 공유 인증서(`certificate`, `install`이 `load_balancer`)
+    Acme(Uuid),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum TlsVersion {
+    #[default]
+    #[serde(rename = "1.2")]
+    Tls12,
+    #[serde(rename = "1.3")]
+    Tls13,
+}
+
+/// 설정이 가리키는 TLS 자료. 키는 들지 않는다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProxyTls {
+    /// 지금 쓸 수 있는 인증서와 프록시 안의 파일 이름. 여기 없는 인증서는 설정에서 빠진다(아직 받지 못했다).
+    pub files: HashMap<LbCertRef, String>,
+    /// HTTP-01 도전에 답할 ACME 계정 키의 지문
+    pub acme_thumbprint: Option<String>,
 }
 
 /// 호스트와 경로 가운데 준 것이 모두 맞아야 한다.
@@ -178,12 +229,18 @@ pub enum LbProxyError {
     Size,
     #[error("listener {0}/{1}: the proxy mode only carries TCP")]
     Udp(LbProtocol, u16),
-    #[error("listener {0}/{1}: http and health.http_path need the proxy mode (set proxy)")]
+    #[error("listener {0}/{1}: http, tls and health.http_path need the proxy mode (set proxy)")]
     NeedsProxy(LbProtocol, u16),
     #[error("listener {0}/{1} can have at most {MAX_RULES} HTTP rules")]
     TooManyRules(LbProtocol, u16),
     #[error("the HTTP rules can have at most {MAX_RULE_MEMBERS} members in total")]
     TooManyRuleMembers,
+    #[error("listener {0}/{1}: give 1-{MAX_CERTIFICATES} certificates, each once")]
+    Certificates(LbProtocol, u16),
+    #[error(
+        "listener {0}/{1}: redirect_https needs a listener with tls on port 443, and no rules, members or tls of its own"
+    )]
+    Redirect(LbProtocol, u16),
     #[error("the HTTP rules are too long; use fewer or shorter hosts and paths")]
     TooLong,
     #[error("listener {0}/{1}, rule {2}: give hosts (at most {MAX_HOSTS}), path_prefix or both")]
@@ -267,7 +324,7 @@ pub(crate) fn validate(spec: &LoadBalancerSpec) -> Result<(), LbProxyError> {
         let (proto, port) = (l.protocol, l.port);
         let http_path = l.health.as_ref().and_then(|h| h.http_path.as_ref());
         if spec.proxy.is_none() {
-            if l.http.is_some() || http_path.is_some() {
+            if l.http.is_some() || l.tls.is_some() || http_path.is_some() {
                 return Err(LbProxyError::NeedsProxy(proto, port));
             }
             continue;
@@ -275,7 +332,23 @@ pub(crate) fn validate(spec: &LoadBalancerSpec) -> Result<(), LbProxyError> {
         if proto != LbProtocol::Tcp {
             return Err(LbProxyError::Udp(proto, port));
         }
+        if let Some(tls) = &l.tls {
+            let certs = &tls.certificates;
+            let twice = (certs.iter().enumerate()).any(|(i, c)| certs[..i].contains(c));
+            if certs.is_empty() || certs.len() > MAX_CERTIFICATES || twice {
+                return Err(LbProxyError::Certificates(proto, port));
+            }
+        }
         let rules = l.http.as_ref().map_or(&[][..], |h| &h.rules);
+        if l.http.as_ref().is_some_and(|h| h.redirect_https) {
+            let https = spec
+                .listeners
+                .iter()
+                .any(|o| o.port == 443 && o.tls.is_some());
+            if !https || l.tls.is_some() || !rules.is_empty() || !l.members.is_empty() {
+                return Err(LbProxyError::Redirect(proto, port));
+            }
+        }
         if rules.len() > MAX_RULES {
             return Err(LbProxyError::TooManyRules(proto, port));
         }
@@ -318,7 +391,12 @@ pub(crate) fn validate(spec: &LoadBalancerSpec) -> Result<(), LbProxyError> {
             network: String::new(),
         })
     };
-    if haproxy_config(&spec, longest).len() > MAX_CONFIG {
+    let certs = (spec.listeners.iter()).flat_map(|l| l.tls.iter().flat_map(|t| &t.certificates));
+    let tls = ProxyTls {
+        files: certs.map(|c| (*c, "f".repeat(64))).collect(),
+        acme_thumbprint: Some("t".repeat(43)),
+    };
+    if haproxy_config(&spec, &tls, longest).len() > MAX_CONFIG {
         return Err(LbProxyError::TooLong);
     }
     Ok(())
@@ -337,7 +415,7 @@ fn front_health() -> LbHealth {
 
 impl LoadBalancer {
     /// OVN이 보는 스펙. `proxy` 방식이면 멤버가 프록시들이다. 프록시가 아직 준비되지 않았으면 전처럼 진짜 멤버로 바로 보내되, HTTP
-    /// 규칙이 있는 리스너는 규칙을 건너뛰게 되므로 비운다(연결을 거절한다).
+    /// 규칙이나 TLS가 있는 리스너는 그것을 건너뛰게 되므로 비운다(연결을 거절한다).
     pub fn front_spec(&self) -> Cow<'_, LoadBalancerSpec> {
         let spec = self.effective_spec();
         if spec.proxy.is_none() {
@@ -347,7 +425,7 @@ impl LoadBalancer {
         spec.proxy = None;
         let state = self.status.proxy.as_ref().filter(|s| s.serving);
         for l in &mut spec.listeners {
-            let http = l.http.take().is_some();
+            let only_proxy = l.http.take().is_some() | l.tls.take().is_some();
             if let Some(state) = state {
                 l.members = state
                     .vms
@@ -362,7 +440,7 @@ impl LoadBalancer {
                     .collect();
                 l.health = Some(front_health());
             } else {
-                if http {
+                if only_proxy {
                     l.members.clear();
                 }
                 if let Some(h) = &mut l.health {
@@ -380,9 +458,10 @@ pub fn proxy_name(l: &LbListener) -> String {
 }
 
 /// 프록시의 HAProxy 설정(`global`은 프록시 안의 에이전트가 쓴다). `spec`은 [`LoadBalancer::effective_spec`]이다. 사용자가 적은
-/// 글은 [`LoadBalancerSpec::validate`]를 지난 호스트와 경로뿐이다.
+/// 글은 [`LoadBalancerSpec::validate`]를 지난 호스트와 경로뿐이다. 쓸 수 있는 인증서가 하나도 없는 TLS 리스너는 열지 않는다.
 pub fn haproxy_config(
     spec: &LoadBalancerSpec,
+    tls: &ProxyTls,
     resolve: impl Fn(Uuid, MacAddr) -> Option<MemberNic>,
 ) -> String {
     // 머리는 10초 안에 다 와야 한다. 놀던 연결은 다시 읽을 때 바로 끊지 않는다(요청과 엇갈린다).
@@ -402,14 +481,35 @@ pub fn haproxy_config(
     for l in &spec.listeners {
         let name = proxy_name(l);
         let rules = l.http.as_ref().map_or(&[][..], |h| &h.rules);
-        out += &format!("\nfrontend {name}\n  bind 0.0.0.0:{}\n", l.port);
-        if l.http.is_some() {
-            out += "  mode http
-  option idle-close-on-response
-  http-request del-header Forwarded
+        let bind = match &l.tls {
+            Some(t) => match tls_bind(t, l.http.is_some(), &tls.files) {
+                Some(bind) => bind,
+                None => continue,
+            },
+            None => String::new(),
+        };
+        let _ = writeln!(out, "\nfrontend {name}\n  bind 0.0.0.0:{}{bind}", l.port);
+        if let Some(http) = &l.http {
+            out += "  mode http\n  option idle-close-on-response\n";
+            // 답은 토큰과 계정 키의 지문이므로 도전마다 설정을 바꾸지 않는다. 규칙과 리다이렉트보다 먼저다.
+            if let (80, Some(thumbprint)) = (l.port, &tls.acme_thumbprint) {
+                let _ = writeln!(
+                    out,
+                    "  acl acme path_reg ^/[.]well-known/acme-challenge/[A-Za-z0-9_-]{{1,128}}$
+  http-request return status 200 content-type text/plain lf-string %[path,field(4,/)].{thumbprint} if acme"
+                );
+            }
+            if http.redirect_https {
+                out += "  http-request redirect scheme https code 308\n";
+                continue;
+            }
+            let proto = if l.tls.is_some() { "https" } else { "http" };
+            let _ = writeln!(
+                out,
+                "  http-request del-header Forwarded
   http-request set-header X-Forwarded-For %[src]
-  http-request set-header X-Forwarded-Proto http
-";
+  http-request set-header X-Forwarded-Proto {proto}"
+            );
         } else {
             out += "  mode tcp\n  option clitcpka\n  timeout client 1h\n";
         }
@@ -458,6 +558,28 @@ pub fn haproxy_config(
         }
     }
     out
+}
+
+/// `bind` 줄의 TLS 부분. 쓸 수 있는 인증서가 없으면 `None`이다.
+fn tls_bind(tls: &LbTls, http: bool, files: &HashMap<LbCertRef, String>) -> Option<String> {
+    let mut certs = (tls.certificates.iter())
+        .filter_map(|c| files.get(c))
+        .peekable();
+    certs.peek()?;
+    let mut out = String::from(" ssl");
+    for file in certs {
+        let _ = write!(out, " crt {file}");
+    }
+    // 세션 티켓의 키는 앞으로의 비밀을 지키지 못하고 프록시끼리 나누지도 않는다.
+    out += match tls.min_version {
+        TlsVersion::Tls12 => " ssl-min-ver TLSv1.2 ciphers ECDHE+AESGCM:ECDHE+CHACHA20",
+        TlsVersion::Tls13 => " ssl-min-ver TLSv1.3",
+    };
+    out += " no-tls-tickets";
+    if http {
+        out += " alpn h2,http/1.1";
+    }
+    Some(out)
 }
 
 fn backend(
@@ -778,7 +900,7 @@ mod tests {
     #[test]
     fn the_config_follows_the_spec() {
         let mut s = web(true);
-        let text = haproxy_config(&s, resolve);
+        let text = haproxy_config(&s, &ProxyTls::default(), resolve);
         let expected = "
 frontend tcp-80
   bind 0.0.0.0:80
@@ -847,10 +969,139 @@ backend tcp-22
 
         s.affinity_secs = Some(60);
         s.listeners[0].health = None;
-        let text = haproxy_config(&s, |_, _| None);
+        let text = haproxy_config(&s, &ProxyTls::default(), |_, _| None);
         assert!(text.contains("  balance source\n  hash-type consistent\n"));
         // 찾지 못한 NIC는 빠진다.
         assert!(!text.contains("10.0.0.11"));
         assert!(text.contains("  server 10.0.0.8:81 10.0.0.8:81\n"));
+    }
+
+    /// 80은 443으로 보내고, 443은 인증서 둘로 TLS를 푼다.
+    fn https() -> LoadBalancerSpec {
+        let mut s = web(true);
+        let certificates = vec![
+            LbCertRef::Acme(Uuid::from_u128(1)),
+            LbCertRef::Uploaded(Uuid::from_u128(2)),
+        ];
+        let l = &mut s.listeners;
+        l[1] = l[0].clone();
+        l[1].port = 443;
+        l[1].tls = Some(LbTls {
+            certificates,
+            min_version: TlsVersion::Tls12,
+        });
+        l[0].members.clear();
+        l[0].health = None;
+        l[0].http = Some(LbHttp {
+            rules: vec![],
+            redirect_https: true,
+        });
+        s
+    }
+
+    #[test]
+    fn tls_is_checked() {
+        assert_eq!(https().validate(), Ok(()));
+        let edit = |f: &dyn Fn(&mut LoadBalancerSpec)| {
+            let mut s = https();
+            f(&mut s);
+            s.validate()
+        };
+        let certificates = Err(LbProxyError::Certificates(LbProtocol::Tcp, 443).into());
+        let certs = |n: u128| {
+            (0..n)
+                .map(|i| LbCertRef::Acme(Uuid::from_u128(i)))
+                .collect()
+        };
+        for list in [certs(0), certs(17), vec![LbCertRef::Acme(Uuid::nil()); 2]] {
+            let got = edit(&|s| s.listeners[1].tls.as_mut().unwrap().certificates = list.clone());
+            assert_eq!(got, certificates);
+        }
+        // 규칙 없이 TLS만 푸는 TCP 리스너
+        assert_eq!(edit(&|s| s.listeners[1].http = None), Ok(()));
+        let redirect = Err(LbProxyError::Redirect(LbProtocol::Tcp, 80).into());
+        assert_eq!(edit(&|s| s.listeners[1].port = 8443), redirect);
+        assert_eq!(
+            edit(&|s| s.listeners[0].members = s.listeners[1].members.clone()),
+            redirect
+        );
+        assert_eq!(
+            edit(
+                &|s| s.listeners[0].http = s.listeners[1].http.clone().map(|mut h| {
+                    h.redirect_https = true;
+                    h
+                })
+            ),
+            redirect
+        );
+        let mut plain = https();
+        plain.listeners.remove(0);
+        plain.listeners[0].http = None;
+        plain.listeners[0].health = None;
+        plain.proxy = None;
+        let needs = Err(LbProxyError::NeedsProxy(LbProtocol::Tcp, 443).into());
+        assert_eq!(plain.validate(), needs);
+    }
+
+    /// 프록시가 준비되기 전에 TLS 리스너의 포트로 멤버의 평문이 나가지 않는다.
+    #[test]
+    fn a_tls_listener_is_closed_until_the_proxies_serve() {
+        let mut lb = lb(https());
+        lb.spec.listeners[1].http = None;
+        let front = lb.front_spec();
+        assert!(
+            front
+                .listeners
+                .iter()
+                .all(|l| l.members.is_empty() && l.tls.is_none())
+        );
+    }
+
+    #[test]
+    fn the_config_opens_tls_only_with_a_certificate() {
+        let s = https();
+        let mut tls = ProxyTls {
+            acme_thumbprint: Some("Thumb_-1".into()),
+            ..Default::default()
+        };
+        // 첫 인증서를 받기 전에도 80은 열려 있어 도전에 답한다.
+        let text = haproxy_config(&s, &tls, resolve);
+        let (_, listeners) = text.split_once("\n\n").unwrap();
+        assert_eq!(
+            listeners,
+            "frontend tcp-80
+  bind 0.0.0.0:80
+  mode http
+  option idle-close-on-response
+  acl acme path_reg ^/[.]well-known/acme-challenge/[A-Za-z0-9_-]{1,128}$
+  http-request return status 200 content-type text/plain lf-string %[path,field(4,/)].Thumb_-1 if acme
+  http-request redirect scheme https code 308
+"
+        );
+        tls.files
+            .insert(LbCertRef::Uploaded(Uuid::from_u128(2)), "b.pem".into());
+        let bind = |s: &LoadBalancerSpec, tls: &ProxyTls| {
+            let text = haproxy_config(s, tls, resolve);
+            let line = text.lines().find(|l| l.contains(":443")).unwrap();
+            line.trim().to_string()
+        };
+        assert_eq!(
+            bind(&s, &tls),
+            "bind 0.0.0.0:443 ssl crt b.pem ssl-min-ver TLSv1.2 ciphers ECDHE+AESGCM:ECDHE+CHACHA20 no-tls-tickets alpn h2,http/1.1"
+        );
+        tls.files
+            .insert(LbCertRef::Acme(Uuid::from_u128(1)), "a.pem".into());
+        assert!(bind(&s, &tls).contains(" crt a.pem crt b.pem "));
+        let text = haproxy_config(&s, &tls, resolve);
+        assert!(
+            text.contains("X-Forwarded-Proto https\n") && text.contains("\nbackend tcp-443-r1\n")
+        );
+        let mut tcp = s.clone();
+        tcp.listeners[1].http = None;
+        tcp.listeners[1].tls.as_mut().unwrap().min_version = TlsVersion::Tls13;
+        assert_eq!(
+            bind(&tcp, &tls),
+            "bind 0.0.0.0:443 ssl crt a.pem crt b.pem ssl-min-ver TLSv1.3 no-tls-tickets"
+        );
     }
 }

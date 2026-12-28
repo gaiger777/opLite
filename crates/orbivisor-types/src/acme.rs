@@ -123,6 +123,8 @@ pub enum AcmeSpecError {
     Placeholder(String),
     #[error("hook path must be an absolute file under {HOOK_DIR}")]
     HookPath,
+    #[error("a certificate for load balancers must be shared (scope shared)")]
+    LoadBalancerScope,
     #[error("{0}")]
     Range(&'static str),
 }
@@ -488,6 +490,9 @@ pub enum CertificateInstall {
     Api,
     /// 받기만 한다
     None,
+    /// 부하 분산기의 TLS 리스너에 붙일 수 있다(공유 인증서만). 다른 값이면 붙일 수 없다: 관리 화면의 개인 키가 프록시 VM에
+    /// 들어가지 않는다.
+    LoadBalancer,
 }
 
 impl CertificateInstall {
@@ -510,6 +515,9 @@ impl CertificateSpec {
             ));
         }
         let per_node = matches!(self.scope, CertificateScope::PerNode { .. });
+        if per_node && self.install == CertificateInstall::LoadBalancer {
+            return Err(AcmeSpecError::LoadBalancerScope);
+        }
         let dns01 = matches!(self.challenge, ChallengeKind::Dns01 { .. });
         for name in &self.names {
             let placeholder =

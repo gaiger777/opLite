@@ -7,13 +7,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orbivisor_cluster::Cluster;
+use orbivisor_api::acme::jws::AccountKey;
+use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::QemuHypervisor;
 use orbivisor_driver::lb_proxy::{ProxyError, ask};
 use orbivisor_reconciler::resolve::managed_subnets;
 use orbivisor_restore::proxy::{MAX_CONFIG, ProxyNic, ProxyRequest, ProxyStatus};
+use orbivisor_types::acme::{
+    AcmeAccount, AcmeAccountSpec, Certificate, CertificateInstall, CertificateSpec, ChallengeKind,
+};
 use orbivisor_types::cloud_init::ManagedNic;
-use orbivisor_types::lb_proxy::{LbProxyReport, haproxy_config};
+use orbivisor_types::lb_proxy::{LbCertRef, LbProxyReport, ProxyTls, haproxy_config};
 use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec, member_networks, member_nic};
 use orbivisor_types::router::{Router, RouterSpec};
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec, VmStatus};
@@ -32,19 +36,85 @@ const TELL: Duration = Duration::from_secs(10);
 const DEFAULT_MTU: u16 = 1500;
 
 /// 프록시에 보낼 것
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Wanted {
     nic: ProxyNic,
     revision: String,
     config: String,
+    /// 설정이 가리키는 인증서: 이름과 PEM(사슬과 개인 키)
+    certificates: Vec<(String, String)>,
 }
 
-/// 프록시 `vm`의 설정. 부하 분산기나 주소가 아직 없으면 `None`이다.
+/// 개인 키는 찍지 않는다.
+impl std::fmt::Debug for Wanted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Wanted({:?}, {}, {})",
+            self.nic, self.revision, self.config
+        )
+    }
+}
+
+/// 이 노드의 상태 사본에 있는 인증서들
+#[derive(Default)]
+struct Certs {
+    acme: Vec<Certificate>,
+    accounts: Vec<AcmeAccount>,
+}
+
+impl Certs {
+    fn load(cluster: &Cluster) -> Result<Self, ClusterError> {
+        Ok(Self {
+            acme: cluster.list::<CertificateSpec>()?.1,
+            accounts: cluster.list::<AcmeAccountSpec>()?.1,
+        })
+    }
+
+    /// 부하 분산기의 TLS 자료. 아직 받지 못한 인증서는 뺀다. 받았는데 개인 키가 비어 있으면(이 노드가 저장된 비밀을 풀지 못한다)
+    /// `None`이다: 그것을 빼고 보내면 돌고 있는 리스너가 닫힌다.
+    fn of(&self, spec: &LoadBalancerSpec) -> Option<(ProxyTls, Vec<(String, String)>)> {
+        let mut tls = ProxyTls::default();
+        let mut files = Vec::new();
+        let refs = (spec.listeners.iter()).flat_map(|l| l.tls.iter().flat_map(|t| &t.certificates));
+        for r in refs {
+            let LbCertRef::Acme(id) = r else { continue };
+            let found = (self.acme.iter())
+                .find(|c| c.id == *id && c.spec.install == CertificateInstall::LoadBalancer);
+            let Some(cert) = found else { continue };
+            if cert.spec.challenge == ChallengeKind::Http01
+                && let Some(a) = self.accounts.iter().find(|a| a.name == cert.spec.account)
+            {
+                tls.acme_thumbprint =
+                    Some(AccountKey::from_pem(a.spec.key.expose()).ok()?.thumbprint());
+            }
+            let Some(issued) = &cert.status.shared else {
+                continue;
+            };
+            if cert.status.shared_key.is_empty() {
+                return None;
+            }
+            let pem = format!(
+                "{}\n{}",
+                issued.chain_pem.trim_end(),
+                cert.status.shared_key.expose()
+            );
+            let name = hex::encode(Sha256::digest(&pem));
+            if tls.files.insert(*r, name.clone()).is_none() {
+                files.push((name, pem));
+            }
+        }
+        Some((tls, files))
+    }
+}
+
+/// 프록시 `vm`의 설정. 부하 분산기나 주소가 아직 없거나 인증서의 키를 풀지 못하면 `None`이다(쓰던 것을 그대로 둔다).
 fn wanted(
     vm: &Vm,
     lbs: &[LoadBalancer],
     vms: &[Vm],
     routers: &[Router],
+    certs: &Certs,
     network: &ManagedNic,
 ) -> Option<Wanted> {
     let id = vm.spec.appliance?.load_balancer;
@@ -66,7 +136,8 @@ fn wanted(
         mtu: network.spec.mtu().unwrap_or(DEFAULT_MTU).into(),
     };
     let near = member_networks(routers, &lb.spec.network);
-    let config = haproxy_config(&lb.effective_spec(), |vm, mac| {
+    let (tls, certificates) = certs.of(&lb.spec)?;
+    let config = haproxy_config(&lb.effective_spec(), &tls, |vm, mac| {
         member_nic(vms, vm, mac).filter(|n| near.contains(n.network.as_str()))
     });
     let revision = hex::encode(Sha256::digest(format!("{nic:?}\n{config}")));
@@ -74,6 +145,7 @@ fn wanted(
         nic,
         revision,
         config,
+        certificates,
     })
 }
 
@@ -113,6 +185,9 @@ async fn sync(vm: Uuid, socket: PathBuf, want: Wanted, mut last: Last) -> (Uuid,
         // 저장할 때 막지만, 최대 수를 낮춘 뒤에도 복제가 남아 있는 동안에는 넘을 수 있다.
         if want.config.len() > MAX_CONFIG {
             return Err(ProxyError::Refused("the configuration is too long".into()));
+        }
+        for (name, pem) in want.certificates {
+            ask(&socket, &ProxyRequest::Certificate { name, pem }, TIMEOUT).await?;
         }
         let apply = ProxyRequest::Apply {
             nic: want.nic,
@@ -206,6 +281,9 @@ pub async fn run(cluster: Arc<Cluster>, driver: Arc<QemuHypervisor>) {
         let Ok((_, routers)) = cluster.list::<RouterSpec>() else {
             continue;
         };
+        let Ok(certs) = Certs::load(&cluster) else {
+            continue;
+        };
         for (vm, socket) in mine {
             if busy.values().any(|id| *id == vm.id) {
                 continue;
@@ -214,7 +292,7 @@ pub async fn run(cluster: Arc<Cluster>, driver: Arc<QemuHypervisor>) {
                 Ok(n) => n.into_values().next(),
                 Err(_) => continue,
             };
-            let want = network.and_then(|n| wanted(vm, &lbs, &vms, &routers, &n));
+            let want = network.and_then(|n| wanted(vm, &lbs, &vms, &routers, &certs, &n));
             let Some(want) = want else { continue };
             let last = state.remove(&vm.id).unwrap_or_default();
             let (cluster, vm) = (cluster.clone(), vm.clone());
@@ -231,6 +309,7 @@ pub async fn run(cluster: Arc<Cluster>, driver: Arc<QemuHypervisor>) {
 
 #[cfg(test)]
 mod tests {
+    use orbivisor_types::acme::Secret;
     use orbivisor_types::resource::Resource;
     use serde_json::json;
 
@@ -295,7 +374,15 @@ mod tests {
             routed,
         };
         let vms = [member, proxy.clone()];
-        let first = wanted(&proxy, &[lb.clone()], &vms, &[], &net(true)).unwrap();
+        let first = wanted(
+            &proxy,
+            &[lb.clone()],
+            &vms,
+            &[],
+            &Certs::default(),
+            &net(true),
+        )
+        .unwrap();
         assert_eq!(
             first.nic,
             ProxyNic {
@@ -308,17 +395,110 @@ mod tests {
         assert!(first.config.contains("server 10.0.0.1:8080 10.0.0.1:8080"));
 
         // 멤버나 게이트웨이가 바뀌면 다른 설정이다. 그대로면 같은 해시다.
-        let same = wanted(&proxy, &[lb.clone()], &vms, &[], &net(true)).unwrap();
+        let same = wanted(
+            &proxy,
+            &[lb.clone()],
+            &vms,
+            &[],
+            &Certs::default(),
+            &net(true),
+        )
+        .unwrap();
         assert_eq!(same, first);
-        let unrouted = wanted(&proxy, &[lb.clone()], &vms, &[], &net(false)).unwrap();
+        let unrouted = wanted(
+            &proxy,
+            &[lb.clone()],
+            &vms,
+            &[],
+            &Certs::default(),
+            &net(false),
+        )
+        .unwrap();
         assert_eq!(unrouted.nic.gateway, None);
         assert_ne!(unrouted.revision, first.revision);
         lb.spec.listeners[0].port = 81;
-        let moved = wanted(&proxy, &[lb.clone()], &vms, &[], &net(true)).unwrap();
+        let moved = wanted(
+            &proxy,
+            &[lb.clone()],
+            &vms,
+            &[],
+            &Certs::default(),
+            &net(true),
+        )
+        .unwrap();
         assert_ne!(moved.revision, first.revision);
 
         // 부하 분산기가 없어졌거나 보통 VM이면 보낼 것이 없다.
-        assert_eq!(wanted(&proxy, &[], &vms, &[], &net(true)), None);
-        assert_eq!(wanted(&vms[0], &[lb], &vms, &[], &net(true)), None);
+        assert_eq!(
+            wanted(&proxy, &[], &vms, &[], &Certs::default(), &net(true)),
+            None
+        );
+        assert_eq!(
+            wanted(&vms[0], &[lb], &vms, &[], &Certs::default(), &net(true)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_missing_certificate_is_skipped_but_a_locked_key_keeps_the_old_config() {
+        let account: AcmeAccount = {
+            let mut a: AcmeAccount = Resource::new(
+                "le",
+                serde_json::from_value(json!({ "directory": "letsencrypt", "agree_tos": true }))
+                    .unwrap(),
+            );
+            a.spec.key = Secret::new(AccountKey::generate().unwrap().to_pem());
+            a
+        };
+        let thumbprint = AccountKey::from_pem(account.spec.key.expose())
+            .unwrap()
+            .thumbprint();
+        let mut cert: Certificate = Resource::new(
+            "web",
+            serde_json::from_value(json!({
+                "account": "le", "names": ["a.example.com"], "scope": { "kind": "shared" },
+                "challenge": { "kind": "http01" }, "install": "load_balancer",
+            }))
+            .unwrap(),
+        );
+        assert_eq!(cert.spec.validate(), Ok(()));
+        let spec: LoadBalancerSpec = serde_json::from_value(json!({
+            "network": "n", "proxy": {}, "listeners": [
+                { "protocol": "tcp", "port": 443, "tls": { "certificates": [{ "acme": cert.id }] } },
+                { "protocol": "tcp", "port": 8443, "tls": { "certificates": [{ "acme": cert.id }] } },
+            ]
+        }))
+        .unwrap();
+        let of = |cert: &Certificate| {
+            let certs = Certs {
+                acme: vec![cert.clone()],
+                accounts: vec![account.clone()],
+            };
+            certs.of(&spec)
+        };
+        // 받기 전: 도전에는 답한다.
+        let (tls, files) = of(&cert).unwrap();
+        assert_eq!(tls.acme_thumbprint.as_ref(), Some(&thumbprint));
+        assert!(tls.files.is_empty() && files.is_empty());
+        // 받았는데 키를 풀지 못함
+        cert.status.shared = Some(
+            serde_json::from_value(json!({
+                "serial": "1", "not_before": 0, "not_after": 1, "names": ["a.example.com"],
+                "chain_pem": "CHAIN\n", "renew_at": 0, "key": "ecdsa-p256",
+            }))
+            .unwrap(),
+        );
+        assert!(of(&cert).is_none());
+        // 리스너 둘이 같은 인증서를 쓰면 한 번만 보낸다. 끝난 인증서도 그대로 쓴다.
+        cert.status.shared_key = Secret::new("KEY\n");
+        let (tls, files) = of(&cert).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].1, "CHAIN\nKEY\n");
+        assert!(orbivisor_restore::proxy::is_certificate_name(&files[0].0));
+        assert_eq!(tls.files[&LbCertRef::Acme(cert.id)], files[0].0);
+        // 관리 화면의 인증서는 이름이 적혀 있어도 건네지 않는다.
+        cert.spec.install = CertificateInstall::Api;
+        let (tls, files) = of(&cert).unwrap();
+        assert!(tls == ProxyTls::default() && files.is_empty());
     }
 }

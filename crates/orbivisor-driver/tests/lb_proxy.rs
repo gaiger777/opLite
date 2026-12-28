@@ -10,7 +10,7 @@ use orbivisor_driver::lb_proxy::{ProxyError, ask};
 use orbivisor_driver::{Hypervisor, QemuConfig, QemuHypervisor, StopMode};
 use orbivisor_qemu::{Accel, HostProfile};
 use orbivisor_restore::proxy::{ProxyNic, ProxyRequest};
-use orbivisor_types::lb_proxy::{VmAppliance, haproxy_config};
+use orbivisor_types::lb_proxy::{LbCertRef, LbTls, ProxyTls, VmAppliance, haproxy_config};
 use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::runtime::VmRuntimeSpec;
 use serde_json::json;
@@ -108,7 +108,7 @@ async fn a_proxy_boots_and_follows_its_config() {
         (None, false, 0)
     );
 
-    let config = haproxy_config(&spec, |_, _| None);
+    let config = haproxy_config(&spec, &Default::default(), |_, _| None);
     let (status, _) = ask(&socket, &apply("1", config), TIMEOUT).await.unwrap();
     assert_eq!(
         (status.revision.as_deref(), status.running),
@@ -139,6 +139,56 @@ async fn a_proxy_boots_and_follows_its_config() {
         (status.revision.as_deref(), status.running),
         (Some("1"), true)
     );
+
+    // TLS: 인증서를 먼저 건네고 설정이 이름으로 가리킨다(계획 178-3).
+    let certificate = |name: &str, pem: String| ProxyRequest::Certificate {
+        name: name.into(),
+        pem,
+    };
+    let cert = rcgen::generate_simple_self_signed(["a.example.com".into()]).unwrap();
+    let pem = format!("{}{}", cert.cert.pem(), cert.signing_key.serialize_pem());
+    let (good, bad) = ("a".repeat(64), "b".repeat(64));
+    let r = LbCertRef::Acme(Uuid::nil());
+    let mut tls_spec = spec.clone();
+    tls_spec.listeners[0].tls = Some(LbTls {
+        certificates: vec![r],
+        min_version: Default::default(),
+    });
+    tls_spec.validate().unwrap();
+    let with = |name: &str| {
+        let tls = ProxyTls {
+            files: [(r, name.to_string())].into(),
+            acme_thumbprint: Some("t".into()),
+        };
+        haproxy_config(&tls_spec, &tls, |_, _| None)
+    };
+    let refused = async |request: ProxyRequest| {
+        let e = ask(&socket, &request, TIMEOUT).await.unwrap_err();
+        assert!(matches!(e, ProxyError::Refused(_)), "{e}");
+        e.to_string()
+    };
+    refused(certificate("../x", pem.clone())).await;
+    ask(&socket, &certificate(&bad, "SECRET".into()), TIMEOUT)
+        .await
+        .unwrap();
+    let why = refused(apply("3", with(&bad))).await;
+    assert!(!why.contains("SECRET"), "{why}");
+    ask(&socket, &certificate(&good, pem), TIMEOUT)
+        .await
+        .unwrap();
+    let (status, _) = ask(&socket, &apply("4", with(&good)), TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(
+        (status.revision.as_deref(), status.running, status.restarts),
+        (Some("4"), true, 0)
+    );
+    // 쓰지 않는 인증서는 적용한 뒤 지워졌다. 도는 것은 남아 있다.
+    let why = refused(apply("5", with(&bad))).await;
+    assert!(why.contains(&bad), "{why}");
+    ask(&socket, &apply("6", with(&good)), TIMEOUT)
+        .await
+        .unwrap();
 
     // 전원 단추로 꺼진다.
     hv.stop(vm.id, StopMode::Acpi).await.unwrap();

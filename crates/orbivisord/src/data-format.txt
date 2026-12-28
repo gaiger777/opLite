@@ -575,3 +575,4 @@
 1 79a60cf43527b0cdfc68f4f897b461f6da0279c61d327431d2e12904181357d9
 # 계획 178-2: 부하 분산기 PATCH의 proxy, 멤버 보기의 rule — API 요청·응답만, 저장 자료 그대로 → 같은 번호
 1 b0061e50253b35fb51fa375cb9a1fed371c63a21c1fa140e670cb2f3b8e2bb6c
+1 ca071e3d0a180faac718adc94bb593dafc79287990788c2a500c16b962bf854e

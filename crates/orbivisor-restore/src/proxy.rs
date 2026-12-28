@@ -18,9 +18,26 @@ pub const MAX_CONFIG: usize = 480 << 10;
 /// [`ProxyReply::Servers`] 하나의 줄 수 상한
 pub const MAX_ROWS: usize = 1000;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// 인증서 하나(사슬과 개인 키)의 크기 상한
+pub const MAX_CERTIFICATE: usize = 128 << 10;
+/// 프록시가 드는 인증서 파일의 수 상한(리스너 16개의 인증서 16개씩, 바꾸는 동안의 옛것까지)
+pub const MAX_CERTIFICATES: usize = 512;
+
+/// 인증서 파일의 이름: 내용의 SHA-256(16진수 소문자). 경로가 되므로 다른 글은 받지 않는다.
+pub fn is_certificate_name(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProxyRequest {
+    /// 다음 `Apply`의 설정이 이름으로 가리킬 인증서. 도는 설정은 바뀌지 않는다. 답: [`ProxyReply::Status`]
+    Certificate {
+        /// [`is_certificate_name`]을 지나는 이름
+        name: String,
+        /// 사슬과 개인 키(PEM)
+        pem: String,
+    },
     /// 주소를 주고 설정을 바꾼다. 설정이 틀리면 쓰던 것을 그대로 두고 `Err`로 까닭을 알린다. 답: [`ProxyReply::Status`]
     Apply {
         nic: ProxyNic,
@@ -31,6 +48,17 @@ pub enum ProxyRequest {
     },
     /// 답: [`ProxyReply::Status`] 하나와 [`ProxyReply::Servers`] 0개 이상
     Status,
+}
+
+/// 개인 키는 찍지 않는다.
+impl std::fmt::Debug for ProxyRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Certificate { name, .. } => write!(f, "Certificate({name})"),
+            Self::Apply { revision, .. } => write!(f, "Apply({revision})"),
+            Self::Status => f.write_str("Status"),
+        }
+    }
 }
 
 /// 프록시의 하나뿐인 NIC
@@ -183,6 +211,35 @@ mod tests {
             rows: vec![row; MAX_ROWS],
         };
         assert!(serde_json::to_vec(&reply).unwrap().len() < crate::proto::MAX_PAYLOAD);
+    }
+
+    #[test]
+    fn a_certificate_name_is_never_a_path() {
+        assert!(is_certificate_name(&"0a".repeat(32)));
+        for name in [
+            "",
+            "../x",
+            &"0A".repeat(32),
+            &"0a".repeat(33),
+            &format!("/{}", "a".repeat(63)),
+        ] {
+            assert!(!is_certificate_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_request_never_prints_the_private_key() {
+        let request = ProxyRequest::Certificate {
+            name: "n".into(),
+            pem: "SECRET".into(),
+        };
+        assert_eq!(format!("{request:?}"), "Certificate(n)");
+        let pem = "\n".repeat(MAX_CERTIFICATE);
+        let request = ProxyRequest::Certificate {
+            name: "n".into(),
+            pem,
+        };
+        assert!(serde_json::to_vec(&request).unwrap().len() <= crate::proto::MAX_PAYLOAD);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::lb_autoscale::AutoscaleError;
-use crate::lb_proxy::{LbHttp, LbProxy, LbProxyError, LbProxyState};
+use crate::lb_proxy::{LbHttp, LbProxy, LbProxyError, LbProxyState, LbTls};
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::vm::MacAddr;
 
@@ -127,6 +127,10 @@ pub struct LbListener {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub http: Option<LbHttp>,
+    /// TLS를 여기서 푼다(`proxy`가 있을 때만). 멤버에는 풀린 것이 간다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub tls: Option<LbTls>,
 }
 
 impl LbListener {
