@@ -312,8 +312,8 @@ pub struct OvnSyncer {
     leaving: acl::LeavingMembers,
     /// 다시 세운 중앙을 아직 다 채우지 못했다(계획 186 — 곧 다시 맞춘다).
     filling: bool,
-    /// 채우기를 시작한 뒤 NB를 끝까지 쓴 차례의 수
-    fill_rounds: u32,
+    /// 채우는 NB 클러스터와, 그것을 끝까지 쓴 차례의 수
+    fill_rounds: (Option<Uuid>, u32),
 }
 
 impl OvnSyncer {
@@ -327,7 +327,7 @@ impl OvnSyncer {
             seen_nodes: HashMap::new(),
             leaving: acl::LeavingMembers::default(),
             filling: false,
-            fill_rounds: 0,
+            fill_rounds: (None, 0),
         }
     }
 
@@ -371,8 +371,8 @@ impl OvnSyncer {
             Err(e) => return SyncOutcome::Skipped(e.to_string()),
         };
         self.filling = sdn.status.filling;
-        if !self.filling {
-            self.fill_rounds = 0;
+        if !self.filling || self.fill_rounds.0 != sdn.status.nb_cid {
+            self.fill_rounds = (sdn.status.nb_cid, 0);
         }
         let index = cluster.revision();
         let (networks, vms, nodes) = match (
@@ -523,9 +523,11 @@ impl OvnSyncer {
             && let Ok(done) = &result
             && !done.stopped
         {
-            self.fill_rounds += 1;
+            self.fill_rounds.1 += 1;
             let whole = done.error.is_none() && !done.deferred;
-            if whole || self.fill_rounds >= FILL_ROUNDS {
+            // 아무것도 들어가지 않은 NB(토큰 없음)로는 옮기지 않는다: VM 사이 흐름까지 잃는다.
+            let written = done.token != (0, 0);
+            if whole || (written && self.fill_rounds.1 >= FILL_ROUNDS) {
                 self.filling = !self.filled(&sdn).await;
             }
         }

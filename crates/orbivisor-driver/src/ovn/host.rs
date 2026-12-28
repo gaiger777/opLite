@@ -1944,7 +1944,10 @@ impl OvnHost {
     }
 
     /// 터널 BFD(계획 186). `known`은 지난번에 끊겼던 상대([`parse_tunnels`])로, OVS를 읽은 **뒤에** 부른다. OVS가 없으면 비어 있다.
-    pub async fn tunnels(&self, known: impl FnOnce() -> Vec<IpAddr>) -> Result<Tunnels, OvnError> {
+    pub async fn tunnels(
+        &self,
+        known: impl FnOnce() -> Vec<(IpAddr, bool)>,
+    ) -> Result<Tunnels, OvnError> {
         let args = [
             "--format=json",
             "--columns=options,bfd_status",

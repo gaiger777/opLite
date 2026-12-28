@@ -305,11 +305,12 @@ pub struct Tunnels {
 }
 
 /// `ovs-vsctl --format=json --columns=options,bfd_status find Interface type=geneve`의 터널 BFD.
-/// `known`은 지난번에 끊겼던 상대다. 죽은 노드를 후보에서 빼면 OVN이 후보가 하나 남은 그룹의 BFD를 끄고(`bfd_status`가 빈다),
-/// 다시 세운 중앙으로 옮기면 터널까지 지워 끊김을 더 볼 수 없다. BFD 상태가 없는 상대는 지난번 답을 잇는다.
-pub fn parse_tunnels(json: &[u8], known: &[IpAddr]) -> Result<Tunnels, String> {
+/// `known`은 지난번에 끊겼던 상대와 그 노드가 지금 온라인인지다. 죽은 노드를 후보에서 빼면 OVN이 후보가 하나 남은 그룹의 BFD를
+/// 끄고(`bfd_status`가 빈다), 다시 세운 중앙으로 옮기면 터널까지 지워 끊김을 더 볼 수 없다. 그래서 BFD 상태가 없는 상대는
+/// 지난번 답을 잇는다. 터널이 다시 생겼고 온라인이면 잊는다: 남기면 나중에 데몬만 멈춰도 죽은 것으로 본다.
+pub fn parse_tunnels(json: &[u8], known: &[(IpAddr, bool)]) -> Result<Tunnels, String> {
     let mut up = BTreeSet::new();
-    let mut down: BTreeSet<IpAddr> = known.iter().copied().collect();
+    let mut down: BTreeSet<IpAddr> = known.iter().map(|(ip, _)| *ip).collect();
     for row in parse_table(json)? {
         let Some(ip) = row
             .get("options")
@@ -327,6 +328,9 @@ pub fn parse_tunnels(json: &[u8], known: &[IpAddr]) -> Result<Tunnels, String> {
                 if state == "up" {
                     up.insert(ip);
                 }
+            }
+            None if known.contains(&(ip, true)) => {
+                down.remove(&ip);
             }
             None => {}
         }
@@ -412,10 +416,18 @@ mod tests {
         assert_eq!(got.down, ips(&["10.0.0.1", "10.0.0.9"]));
         assert_eq!(got.up, ips(&["10.0.0.2"]));
         // 다시 이어진 `.2`는 지우고, BFD가 꺼진 `.3`과 터널이 지워진 `.4`(다시 세운 중앙은 죽은 노드를 모른다)는 잇는다.
-        let known = ips(&["10.0.0.2", "10.0.0.3", "10.0.0.4"]);
+        let known = |online: bool| -> Vec<(IpAddr, bool)> {
+            let known = ips(&["10.0.0.2", "10.0.0.3", "10.0.0.4"]);
+            known.into_iter().map(|ip| (ip, online)).collect()
+        };
         assert_eq!(
-            parse_tunnels(json, &known).unwrap().down,
+            parse_tunnels(json, &known(false)).unwrap().down,
             ips(&["10.0.0.1", "10.0.0.3", "10.0.0.4", "10.0.0.9"])
+        );
+        // 돌아온 노드는 터널이 다시 생겨야 잊는다.
+        assert_eq!(
+            parse_tunnels(json, &known(true)).unwrap().down,
+            ips(&["10.0.0.1", "10.0.0.4", "10.0.0.9"])
         );
     }
 

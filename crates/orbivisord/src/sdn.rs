@@ -43,7 +43,7 @@ use orbivisor_types::sdn::{
     NodeSdnConfig, OvnTlsState, PhysnetState, RaftRole, SDN_NAME, Sdn, SdnCentral, SdnPending,
     SdnPhase, SdnSpec, allow_sets,
 };
-use orbivisor_types::task::TaskOp;
+use orbivisor_types::task::{TaskOp, TaskSpec};
 use orbivisor_types::vm::VmSpec;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -439,12 +439,7 @@ impl Agent {
         };
         let centrals: Vec<IpAddr> = sdn.status.centrals.iter().map(|c| c.address).collect();
         let mine = sdn.status.centrals.iter().find(|c| c.node == self.node);
-        // 이 노드에서 중앙 Task가 돈다(그 Task가 단위·DB를 다룬다). 잠금 Task는 중앙을 만지지 않는다.
-        let busy = sdn
-            .status
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.node == self.node && other_task(Some(p)));
+        let busy = self.busy(sdn.status.pending.as_ref());
 
         let ids = host.external_ids().await;
         let configured = matches!(
@@ -654,19 +649,32 @@ impl Agent {
         })
     }
 
-    /// 지난번에 끊겼던 터널 가운데 지금도 오프라인인 노드의 것. 돌아온 노드의 옛 끊김을 남기면, 나중에 그 노드의 데몬만 멈춰도 죽은
-    /// 것으로 본다.
-    fn known_down(&self) -> Vec<IpAddr> {
-        let mut down = self.last().map(|s| s.tunnels_down).unwrap_or_default();
-        if let Ok((_, nodes)) = self.cluster.list::<NodeSpec>() {
-            let encap = |n: &Node| n.status.sdn.as_ref().and_then(|s| s.encap_ip);
-            down.retain(|ip| {
-                nodes
-                    .iter()
-                    .any(|n| !n.status.online && encap(n) == Some(*ip))
-            });
-        }
-        down
+    /// 지난번에 끊겼던 터널의 상대와 그 노드가 지금 온라인인지. 어느 노드의 것도 아닌 주소는 뺀다.
+    fn known_down(&self) -> Vec<(IpAddr, bool)> {
+        let down = self.last().map(|s| s.tunnels_down).unwrap_or_default();
+        let Ok((_, nodes)) = self.cluster.list::<NodeSpec>() else {
+            return down.into_iter().map(|ip| (ip, false)).collect();
+        };
+        let encap = |n: &Node| n.status.sdn.as_ref().and_then(|s| s.encap_ip);
+        down.into_iter()
+            .filter_map(|ip| {
+                let node = nodes.iter().find(|n| encap(n) == Some(ip))?;
+                Some((ip, node.status.online))
+            })
+            .collect()
+    }
+
+    /// 이 노드에서 중앙 Task가 돈다(그 Task가 단위·DB를 다룬다). 끝난 Task가 자리를 비우지 못했으면 도는 것이 아니다.
+    fn busy(&self, pending: Option<&SdnPending>) -> bool {
+        pending.is_some_and(|p| {
+            let done = self
+                .cluster
+                .get::<TaskSpec>(p.task)
+                .ok()
+                .flatten()
+                .is_some_and(|t| t.status.state.is_finished());
+            p.node == self.node && other_task(Some(p)) && !done
+        })
     }
 
     /// 터널 BFD를 읽는다. 읽지 못하면 지난번 끊김을 잇는다.
@@ -676,7 +684,7 @@ impl Agent {
             tracing::debug!(error = %e, "cannot read the tunnel states");
             Tunnels {
                 up: Vec::new(),
-                down: self.known_down(),
+                down: self.known_down().into_iter().map(|(ip, _)| ip).collect(),
             }
         })
     }
@@ -698,7 +706,7 @@ impl Agent {
         let s = self.confirmed_sdn().await?.status;
         let same = (s.nb_cid, s.sb_cid) == (known.nb, known.sb);
         let mine = s.centrals.iter().any(|c| c.node == self.node);
-        if !same || mine || s.pending.is_some_and(|p| p.node == self.node) {
+        if !same || mine || self.busy(s.pending.as_ref()) {
             return Ok(());
         }
         self.host.stop_central().await.map_err(|e| e.to_string())?;
@@ -2193,7 +2201,11 @@ mod tests {
         assert!(s.agent.report.get().unwrap().error.is_some());
         assert_eq!(down(), [ip]);
         f.reply("ovn-controller --version", CmdOutput::ok(OVN_VERSION));
+        // 돌아와도 터널이 다시 생기기 전에 또 죽으면 끊김을 볼 길이 없으므로 잇는다.
         online(true).await;
+        s.agent.tick().await;
+        assert_eq!(down(), [ip]);
+        bfd("");
         s.agent.tick().await;
         assert!(down().is_empty());
         bfd("up");
