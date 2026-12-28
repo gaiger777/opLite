@@ -54,7 +54,12 @@ function IssuedCells({ cert }: { cert: Certificate }) {
       ? t("certs.scope.shared")
       : (nodes.data?.find((n) => n.id === slot)?.name ?? slot.slice(-8));
   if (all.length === 0) {
-    return <span className="text-muted-foreground">{t("certs.notIssued")}</span>;
+    return (
+      <span className="text-muted-foreground">
+        {t("certs.notIssued")}
+        {cert.spec.install === "load_balancer" && ` · ${t("certs.notAttached")}`}
+      </span>
+    );
   }
   return (
     <ul className="flex flex-col gap-1">
@@ -257,6 +262,7 @@ export function CertificatesPage() {
                     ? "HTTP-01"
                     : `DNS-01 (${cert.spec.challenge.dns})`,
                   cert.spec.names.join(", "),
+                  ...(cert.spec.install === "load_balancer" ? [t("certs.forLoadBalancers")] : []),
                 ].join(" · ")}
                 control={
                   write && (

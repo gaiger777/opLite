@@ -174,7 +174,7 @@ it("marks the item of a tab page and shows its page tabs", async () => {
   const item = within(group(nav, "Infrastructure")).getByRole("link", { name: "Networking" });
   expect(item).toHaveAttribute("aria-current", "page");
   expect(item).toHaveAttribute("href", "/networks");
-  // 화면 안 탭(네트워크 | 구성도 | 라우터 | 유동 IP | 부하 분산 | SDN 상태 — 계획 85-5: 구성도 둘째)
+  // 화면 안 탭(네트워크 | 구성도 | 라우터 | 유동 IP | 부하 분산 | TLS 인증서 | SDN 상태 — 계획 85-5: 구성도 둘째)
   const tabs = screen.getByRole("navigation", { name: "Networking pages" });
   await waitFor(() =>
     expect(links(tabs)).toEqual([
@@ -183,6 +183,7 @@ it("marks the item of a tab page and shows its page tabs", async () => {
       ["Routers", "/routers"],
       ["Floating IPs", "/floating-ips"],
       ["Load balancers", "/load-balancers"],
+      ["TLS certificates", "/tls-certificates"],
       ["SDN status", "/sdn"],
     ]),
   );
@@ -214,6 +215,7 @@ it("shows the router, floating IP and load balancer tabs without an SDN network"
       ["Routers", "/routers"],
       ["Floating IPs", "/floating-ips"],
       ["Load balancers", "/load-balancers"],
+      ["TLS certificates", "/tls-certificates"],
       ["SDN status", "/sdn"],
     ]),
   );

@@ -32,6 +32,8 @@ export const VIEW_KINDS = [
   "floating-ip",
   "load-balancer",
   "network-migration",
+  // 올린 TLS 인증서(계획 178-3): 개인 키를 뺀 보기
+  "tls-certificate",
   // 백업 저장소(계획 68): 비밀을 뺀 보기라 사건이 오면 목록을 다시 읽는다.
   "backup-store",
   // VMware 이전(계획 72): 원본 연결은 비밀번호를 뺀 보기, 계획·항목은 화면이 계획마다 따로 읽는다.
@@ -77,6 +79,8 @@ export const REFRESH_ON: Partial<Record<ViewKind | WatchKind, readonly (readonly
   "floating-ip": [["floating-ips"], ["network-ips"], ["network-topology"], ...INVENTORY],
   "load-balancer": [["load-balancers"], ["network-ips"], ["network-topology"], ...INVENTORY],
   "network-migration": [["network-migrations"], ["network-topology"]],
+  // 부하 분산기의 보기가 붙은 인증서의 이름과 끝나는 때를 담는다.
+  "tls-certificate": [["tls-certificates"], ["load-balancers"]],
   "backup-store": [["backup-stores"]],
   "vmware-source": [["vmware-sources"]],
   "vmware-migration": [["vmware-migrations"]],
@@ -84,7 +88,7 @@ export const REFRESH_ON: Partial<Record<ViewKind | WatchKind, readonly (readonly
   "apply-set": [["apply-sets"]],
   "acme-account": [["acme-accounts"]],
   "acme-dns": [["acme-dns"]],
-  certificate: [["certificates"]],
+  certificate: [["certificates"], ["load-balancers"]],
   // 실행이 바뀌면 계획의 지금 실행·마지막 시험과 보고도 바뀐다.
   "recovery-plan": [["dr-plans"]],
   "dr-run": [["dr-runs"], ["dr-plans"]],

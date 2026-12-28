@@ -66,7 +66,7 @@ it("watches from the oldest list revision and applies changes", async () => {
   );
   expect(await screen.findByText("live: web=running")).toBeInTheDocument();
   expect(urls[0]).toContain(
-    "kinds=vm,volume,storage-pool,node,task,network,snapshot,security-group,backup,backup-job,vm-import,ha-group,placement-rule,folder,router,floating-ip,load-balancer,network-migration,backup-store,vmware-source,vmware-migration,vmware-vm,apply-set,acme-account,acme-dns,certificate,recovery-plan,dr-run,network-zone,recovery-check,cluster-upgrade,settings&since=7",
+    "kinds=vm,volume,storage-pool,node,task,network,snapshot,security-group,backup,backup-job,vm-import,ha-group,placement-rule,folder,router,floating-ip,load-balancer,network-migration,tls-certificate,backup-store,vmware-source,vmware-migration,vmware-vm,apply-set,acme-account,acme-dns,certificate,recovery-plan,dr-run,network-zone,recovery-check,cluster-upgrade,settings&since=7",
   );
 });
 
@@ -448,7 +448,7 @@ it("reads and watches only what a folder user can read at the root", async () =>
   );
   expect(await screen.findByText("live: web=stopped")).toBeInTheDocument();
   expect(urls[0]).toContain(
-    "kinds=vm,volume,storage-pool,task,network,snapshot,security-group,backup,vm-import,folder,router,floating-ip,load-balancer,network-migration&since=7",
+    "kinds=vm,volume,storage-pool,task,network,snapshot,security-group,backup,vm-import,folder,router,floating-ip,load-balancer,network-migration,tls-certificate&since=7",
   );
   expect(read).toEqual([]);
 });

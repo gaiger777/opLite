@@ -371,6 +371,7 @@
     "routers": "라우터",
     "floatingIps": "유동 IP",
     "loadBalancers": "부하 분산",
+    "tlsCertificates": "TLS 인증서",
     "topology": "네트워크 구성도",
     "dr": "DR",
     "backupStores": "백업 저장소",

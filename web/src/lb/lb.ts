@@ -20,6 +20,7 @@ export type LbState = Schemas["LbState"];
 export type MemberHealth = Schemas["MemberHealth"];
 export type LbHttpRule = Schemas["LbHttpRule"];
 export type LbProtocol = Schemas["LbProtocol"];
+export type LbCertRef = Schemas["LbCertRef"];
 
 export const LBS_KEY = ["load-balancers"] as const;
 /** 멤버 건강(SB)을 다시 읽는 주기 */
@@ -32,6 +33,8 @@ export const MAX_MEMBERS = 64;
 /** 리스너마다 규칙, 규칙마다 호스트(계획 178-2) */
 export const MAX_RULES = 32;
 const MAX_HOSTS = 16;
+/** 리스너마다 인증서(계획 178-3) */
+export const MAX_CERTIFICATES = 16;
 
 /** 멤버 건강(SB)을 함께 읽은 목록의 키 — watch 사건이 버리지 않는다(`REFRESH_ON`의 `load-balancers`와 다른 앞부분) */
 export const LBS_LIVE_KEY = ["load-balancers-live"] as const;
@@ -221,6 +224,22 @@ export interface ListenerRow {
   /** HTTP로 읽기(프록시만)와 그 규칙 */
   http: boolean;
   rules: RuleRow[];
+  /** 모든 요청을 https로 보내기(HTTP로 읽을 때만) */
+  redirect: boolean;
+  /** TLS로 받기(프록시만), 인증서(`certKey` — 첫째가 기본), TLS 1.3만 */
+  tls: boolean;
+  certificates: string[];
+  tls13: boolean;
+}
+
+/** 인증서 참조 ↔ 글 하나(`uploaded:<id>`·`acme:<id>`) */
+export function certKey(ref: LbCertRef): string {
+  return "uploaded" in ref ? `uploaded:${ref.uploaded}` : `acme:${ref.acme}`;
+}
+
+function certRef(key: string): LbCertRef {
+  const id = key.slice(key.indexOf(":") + 1);
+  return key.startsWith("acme:") ? { acme: id } : { uploaded: id };
 }
 
 /** HTTP 규칙 한 줄. 호스트는 쉼표로 나눈 글 */
@@ -269,6 +288,10 @@ export function listenerRows(listeners: readonly LbListener[]): ListenerRow[] {
       path: r.path_prefix ?? "",
       members: memberRows(r.members),
     })),
+    redirect: l.http?.redirect_https === true,
+    tls: l.tls !== undefined,
+    certificates: (l.tls?.certificates ?? []).map(certKey),
+    tls13: l.tls?.min_version === "1.3",
   }));
 }
 
@@ -285,6 +308,10 @@ export function newListener(): ListenerRow {
     httpPath: "",
     http: false,
     rules: [],
+    redirect: false,
+    tls: false,
+    certificates: [],
+    tls13: false,
   };
 }
 
@@ -366,7 +393,7 @@ function checkRule(r: RuleRow, at: string, errors: Record<string, string>): LbHt
 /**
  * 리스너 줄의 오류(칸 열쇠 → 번역 키)와 보낼 리스너(서버 `LoadBalancerSpec::validate`와 같은 검사: 1~16개, 포트 1~65535,
  * 같은 프로토콜·포트 두 번, 멤버 0~64·같은 멤버 두 번, 건강 검사 범위). `proxy`는 프록시로 나누는지: UDP는 프록시에서 안 되고
- * HTTP는 프록시에서만 된다(규칙을 몰래 버리지 않고 `proxy.rules`로 알린다).
+ * HTTP와 TLS는 프록시에서만 된다(규칙을 몰래 버리지 않고 `proxy.rules`로 알린다).
  */
 export function checkListeners(
   rows: readonly ListenerRow[],
@@ -413,11 +440,22 @@ export function checkListeners(
         errors[`l${i}.httpPath`] = "lbProxy.errors.path";
       }
     }
-    if (!proxy && (row.http || health?.http_path)) {
+    if (!proxy && (row.http || row.tls || health?.http_path)) {
       errors["proxy.rules"] = "lbProxy.errors.needsProxy";
     }
     if (row.http && row.rules.length > MAX_RULES) {
       errors[`l${i}.rules`] = "lbProxy.errors.rules";
+    }
+    if (row.tls && row.certificates.length === 0) {
+      errors[`l${i}.certificates`] = "lbProxy.errors.noCertificate";
+    } else if (row.tls && row.certificates.length > MAX_CERTIFICATES) {
+      errors[`l${i}.certificates`] = "lbProxy.errors.certificates";
+    }
+    const redirect = row.http && row.redirect;
+    if (redirect && (row.tls || row.rules.length > 0 || row.members.length > 0)) {
+      errors[`l${i}.redirect`] = "lbProxy.errors.redirectAlone";
+    } else if (redirect && !rows.some((o) => o.tls && o.port.trim() === "443")) {
+      errors[`l${i}.redirect`] = "lbProxy.errors.redirectNeedsTls";
     }
     const out = checkMembers(row.members, `l${i}`, errors);
     return {
@@ -426,7 +464,16 @@ export function checkListeners(
       ...(out.length > 0 && { members: out }),
       ...(health && { health }),
       ...(row.http && {
-        http: { rules: row.rules.map((r, k) => checkRule(r, `l${i}.r${k}`, errors)) },
+        http: {
+          rules: row.rules.map((r, k) => checkRule(r, `l${i}.r${k}`, errors)),
+          ...(redirect && { redirect_https: true }),
+        },
+      }),
+      ...(row.tls && {
+        tls: {
+          certificates: row.certificates.map(certRef),
+          min_version: row.tls13 ? "1.3" : "1.2",
+        },
       }),
     };
   });

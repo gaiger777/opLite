@@ -589,10 +589,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * "SDN 경보 켜기"(계획 67 §11): 권하는 SDN 규칙 열을 한 번에 만든다 — `sdn-quorum-lost` critical 0초,
+         * "SDN 경보 켜기"(계획 67 §11): 권하는 SDN 규칙 열하나를 한 번에 만든다 — `sdn-quorum-lost` critical 0초,
          *     `sdn-central-down`·`sdn-chassis-down` warning 60초, `sdn-gateway-unavailable` critical 30초, `sdn-gateway-failover` info,
          *     `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초, `sdn-lb-member-down` warning 30초,
-         *     `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초(뒤의 둘은 모든 노드가 `lb-metrics`를 알 때만). 같은
+         *     `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초(뒤의 둘은 모든 노드가 `lb-metrics`를 알 때만),
+         *     `sdn-lb-certificate-expiring` warning 0초(모든 노드가 `lb-tls`를 알 때만). 같은
          *     이름의 규칙이 있으면 건드리지 않는다. 같은 조건을 맡는 기본 안전 규칙(`default-sdn-quorum-lost`)이 있으면 `sdn-quorum-lost`는
          *     만들지 않고 `existing`에 넣는다. 만든 뒤는 보통 규칙이다. admin만 쓰고 모든 노드가 `notifications`·`sdn-services`를 알아야
          *     한다.
@@ -2399,7 +2400,7 @@ export interface paths {
         get: operations["get_certificate"];
         put?: never;
         post?: never;
-        /** 인증서를 지운다(204). 끼워 둔 노드는 다음 차례(다른 ACME 인증서·내부 CA)로 돌아간다. CA 쪽 인증서는 취소하지 않는다. */
+        /** 인증서를 지운다(204). 부하 분산기가 쓰면 409 `certificate_in_use`. 끼워 둔 노드는 다음 차례(다른 ACME 인증서·내부 CA)로 돌아간다. CA 쪽 인증서는 취소하지 않는다. */
         delete: operations["delete_certificate"];
         options?: never;
         head?: never;
@@ -7802,6 +7803,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tls-certificates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 볼 수 있는 올린 인증서들. 개인 키는 없다. */
+        get: operations["list_tls_certificates"];
+        put?: never;
+        /** 인증서를 올린다(201): 폴더의 `network.config`. 사슬과 키가 짝이 아니거나 끝난 인증서면 400 `invalid_tls_certificate`. */
+        post: operations["create_tls_certificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tls-certificates/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_tls_certificate"];
+        put?: never;
+        post?: never;
+        /** 인증서를 지운다(204). 쓰는 부하 분산기가 있으면 409 `certificate_in_use`. */
+        delete: operations["delete_tls_certificate"];
+        options?: never;
+        head?: never;
+        /** 사슬과 키를 바꾼다. 쓰는 부하 분산기는 연결을 끊지 않고 새 인증서로 옮긴다. */
+        patch: operations["patch_tls_certificate"];
+        trace?: never;
+    };
     "/tokens": {
         parameters: {
             query?: never;
@@ -11289,6 +11326,14 @@ export interface components {
             /** @enum {string} */
             kind: "sdn_lb_autoscale_max";
         } | {
+            /**
+             * Format: int32
+             * @default 14
+             */
+            days: number;
+            /** @enum {string} */
+            kind: "sdn_lb_certificate_expiring";
+        } | {
             /** @enum {string} */
             kind: "sdn_auto_failed";
         } | {
@@ -13692,7 +13737,7 @@ export interface components {
          */
         CertPurpose: "node" | "api";
         /** @enum {string} */
-        CertificateInstall: "api" | "none";
+        CertificateInstall: "api" | "none" | "load_balancer";
         /** @enum {string} */
         CertificateKey: "ecdsa-p256" | "ecdsa-p384" | "rsa2048";
         /** @description 인증서에서 바꿀 값(주어진 것만). 이름·범위·도전·키가 바뀌면 리더가 다음 틱에 다시 받는다. */
@@ -15342,6 +15387,23 @@ export interface components {
                  *     `volume-wipe` 뒤).
                  */
                 wipe_on_delete?: components["schemas"]["WipeMode"];
+            };
+        };
+        CreateRequest_TlsCertificateSpec: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            spec: {
+                /** @description 인증서 사슬(PEM): 서버 인증서가 먼저, 중간 인증서가 뒤 */
+                chain_pem: string;
+                /**
+                 * Format: uuid
+                 * @description 네트워크 폴더(없으면 루트)
+                 */
+                folder?: string;
+                /** @description 암호를 걸지 않은 개인 키(PEM). 보기·watch·감사·이력에서 뺀다. */
+                key_pem?: string;
             };
         };
         CreateRequest_VmSpec: {
@@ -21185,7 +21247,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -21329,6 +21391,39 @@ export interface components {
              */
             retry_at: number;
         };
+        /** @description 인증서의 출처와 id */
+        LbCertRef: {
+            /**
+             * Format: uuid
+             * @description 올린 인증서(`tls-certificate`)
+             */
+            uploaded: string;
+        } | {
+            /**
+             * Format: uuid
+             * @description ACME로 받는 공유 인증서(`certificate`, `install`이 `load_balancer`)
+             */
+            acme: string;
+        };
+        /**
+         * @description 붙은 인증서의 지금 모양
+         * @enum {string}
+         */
+        LbCertState: "ready" | "waiting" | "missing";
+        /** @description 리스너에 붙은 인증서 하나 */
+        LbCertView: {
+            certificate: components["schemas"]["LbCertRef"];
+            /** @description 리스너 `tcp/443` */
+            listener: string;
+            /** @description 인증서의 이름(부른 사용자가 읽을 수 있을 때만) */
+            name?: string;
+            /**
+             * Format: int64
+             * @description 끝나는 때(유닉스 초)
+             */
+            not_after?: number;
+            state: components["schemas"]["LbCertState"];
+        };
         /** @description 바깥 VIP */
         LbExternal: {
             /**
@@ -21370,6 +21465,11 @@ export interface components {
         };
         /** @description 리스너를 HTTP로 읽는다. */
         LbHttp: {
+            /**
+             * @description 모든 요청을 `https://`의 같은 주소로 보낸다(308). 포트 443에 `tls` 리스너가 있어야 하고, 이 리스너에는 규칙·멤버·`tls`를 두지
+             *     않는다.
+             */
+            redirect_https?: boolean;
             /** @description 차례대로 보고 처음 맞는 것을 쓴다(0~32개). 맞는 것이 없으면 리스너의 멤버로 간다. */
             rules?: components["schemas"]["LbHttpRule"][];
         };
@@ -21379,7 +21479,10 @@ export interface components {
             hosts?: string[];
             /** @description 맞는 요청을 받는 멤버(0~64개). 없으면 503으로 답한다. */
             members?: components["schemas"]["LbMember"][];
-            /** @description 이 경로와 그 아래(`/api`는 `/api`·`/api/x`에 맞고 `/apix`에는 맞지 않는다) */
+            /**
+             * @description 이 경로와 그 아래(`/api`는 `/api`·`/api/x`에 맞고 `/apix`에는 맞지 않는다). 요청의 `%61` 같은 표기는 풀고 이어진 `/`는 하나로
+             *     보므로, 여기에는 `%`·`//`·`.`이나 `..`뿐인 마디를 쓸 수 없다.
+             */
             path_prefix?: string;
         };
         /** @description 리스너 하나: 프로토콜·포트와 멤버 */
@@ -21396,6 +21499,8 @@ export interface components {
              */
             port: number;
             protocol: components["schemas"]["LbProtocol"];
+            /** @description TLS를 여기서 푼다(`proxy`가 있을 때만). 멤버에는 풀린 것이 간다. */
+            tls?: components["schemas"]["LbTls"];
         };
         /** @description 멤버 하나: VM NIC(`vm`·`mac` — 주소는 그 NIC의 IPv4) 또는 주소(`ip` — 건강 검사 없음) */
         LbMember: {
@@ -21595,6 +21700,13 @@ export interface components {
             reason: string;
             /** @enum {string} */
             state: "unrouted";
+        };
+        /** @description 리스너의 TLS */
+        LbTls: {
+            /** @description 인증서(1~16개). 클라이언트가 부른 이름(SNI)에 맞는 것을 쓰고, 맞는 것이 없으면 첫째를 쓴다. */
+            certificates: components["schemas"]["LbCertRef"][];
+            /** @description 받는 가장 낮은 버전 */
+            min_version?: components["schemas"]["TlsVersion"];
         };
         /** @description LDAP 디렉터리. `ldap://`는 StartTLS를 반드시 쓰고, `ldaps://`는 처음부터 TLS다. */
         LdapRealm: {
@@ -24988,6 +25100,8 @@ export interface components {
         };
         /** @description `GET /load-balancers/{key}`: 부하 분산기와 VIP·바깥 VIP·멤버의 지금 모양 */
         LoadBalancerView: components["schemas"]["Resource_LoadBalancerSpec_LoadBalancerStatus"] & {
+            /** @description TLS 리스너에 붙은 인증서들(계획 178-3) */
+            certificates?: components["schemas"]["LbCertView"][];
             external_state?: components["schemas"]["LbState"];
             /** @description SB를 읽지 못한 까닭(멤버 건강이 `unchecked`로 남는다) */
             live_error?: string;
@@ -25323,11 +25437,11 @@ export interface components {
             spec: components["schemas"]["HaGroupSpec"];
         };
         /**
-         * @description 매니페스트로 다루는 종류(서른). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
+         * @description 매니페스트로 다루는 종류(서른하나). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
          *     내보내기·SDN 설치·Ceph·사용자 비밀번호·토큰·2FA는 없다(§8.1).
          * @enum {string}
          */
-        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns" | "NodeHardware" | "NodePower" | "GpuPool" | "NodeGroup" | "NetworkZone";
+        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns" | "NodeHardware" | "NodePower" | "GpuPool" | "NodeGroup" | "NetworkZone" | "TlsCertificate";
         /** @description 내보낸 매니페스트와 그때의 revision */
         ManifestList: {
             documents: components["schemas"]["Manifest"][];
@@ -25477,6 +25591,14 @@ export interface components {
             kind: "StoragePool";
             metadata: components["schemas"]["ManifestMetadata"];
             spec: components["schemas"]["StoragePoolSpec"];
+        };
+        ManifestTlsCertificate: {
+            /** @enum {string} */
+            apiVersion: "orbivisor.io/v1";
+            /** @enum {string} */
+            kind: "TlsCertificate";
+            metadata: components["schemas"]["ManifestMetadata"];
+            spec: components["schemas"]["TlsCertificateSpec"];
         };
         ManifestVm: {
             /** @enum {string} */
@@ -33387,6 +33509,32 @@ export interface components {
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_TlsCertificateSpec_TlsCertificateStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            spec: {
+                /** @description 인증서 사슬(PEM): 서버 인증서가 먼저, 중간 인증서가 뒤 */
+                chain_pem: string;
+                /**
+                 * Format: uuid
+                 * @description 네트워크 폴더(없으면 루트)
+                 */
+                folder?: string;
+                /** @description 암호를 걸지 않은 개인 키(PEM). 보기·watch·감사·이력에서 뺀다. */
+                key_pem?: string;
+            };
+            status: Record<string, never>;
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_VmExportSpec_VmExportStatus: {
             /** Format: uuid */
             id: string;
@@ -37933,6 +38081,44 @@ export interface components {
          * @enum {string}
          */
         TimelineSource: "alert" | "task" | "audit" | "config" | "node_state" | "log";
+        TlsCertificateList: {
+            items: components["schemas"]["TlsCertificateView"][];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 새 인증서(갱신). 사슬과 키를 함께 준다. */
+        TlsCertificatePatch: {
+            chain_pem: string;
+            key_pem: string;
+        };
+        TlsCertificateSpec: {
+            /** @description 인증서 사슬(PEM): 서버 인증서가 먼저, 중간 인증서가 뒤 */
+            chain_pem: string;
+            /**
+             * Format: uuid
+             * @description 네트워크 폴더(없으면 루트)
+             */
+            folder?: string;
+            /** @description 암호를 걸지 않은 개인 키(PEM). 보기·watch·감사·이력에서 뺀다. */
+            key_pem?: string;
+        };
+        /** @description 올린 인증서와 거기서 읽은 것 */
+        TlsCertificateView: components["schemas"]["Resource_TlsCertificateSpec_TlsCertificateStatus"] & {
+            /** @description 인증서의 이름들(SAN) */
+            names: string[];
+            /**
+             * Format: int64
+             * @description 끝나는 때(유닉스 초)
+             */
+            not_after: number;
+            /**
+             * Format: int64
+             * @description 유효 기간의 처음(유닉스 초)
+             */
+            not_before: number;
+        };
+        /** @enum {string} */
+        TlsVersion: "1.2" | "1.3";
         /** @description 자동 교체 계열(계획 122 §3). 계열의 토큰은 모두 같은 `family`·`family_started_at`·`bound_cluster`를 갖는다. */
         TokenRotation: {
             /** @description 교체를 요청할 수 있는 클러스터 ID(CA 지문 16진수 — 심층 방어, 인증 아님). 없으면 첫 교체 때 묶는다. */
@@ -57915,6 +58101,161 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_SettingsSpec_SettingsStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_tls_certificates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TlsCertificateList"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_tls_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest_TlsCertificateSpec"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TlsCertificateView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_tls_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TlsCertificateView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_tls_certificate: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    patch_tls_certificate: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TlsCertificatePatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TlsCertificateView"];
                 };
             };
             "4XX": {

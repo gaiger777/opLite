@@ -74,6 +74,7 @@ export const MANIFEST_KINDS: readonly Kind[] = [
   "certificate",
   "acme-account",
   "acme-dns",
+  "tls-certificate",
 ];
 
 /** 거르기 줄의 종류(이력을 다는 종류 — 서버 `Kind::history_tracked`) */
@@ -200,6 +201,7 @@ const MEMBER_KINDS: readonly string[] = [
   "floating-ip",
   "load-balancer",
   "network-migration",
+  "tls-certificate",
   "storage-pool",
 ];
 

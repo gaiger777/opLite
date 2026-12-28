@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::{Args, Subcommand, ValueEnum};
+use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use crate::client::{Client, seg};
@@ -22,6 +23,11 @@ pub(crate) enum CertCmd {
     Dns {
         #[command(subcommand)]
         cmd: DnsCmd,
+    },
+    /// 부하 분산기의 TLS 리스너에 붙일, 직접 올린 인증서(네트워크 폴더의 network.config): 올리기·목록·바꾸기·지우기
+    Uploaded {
+        #[command(subcommand)]
+        cmd: UploadedCmd,
     },
     /// 인증서를 더한다. 리더가 다음 틱(60초)에 주문한다(`cert renew`로 곧바로).
     Add(Box<AddArgs>),
@@ -76,6 +82,45 @@ pub(crate) enum AccountCmd {
     Delete {
         account: String,
     },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum UploadedCmd {
+    Add {
+        name: String,
+        #[command(flatten)]
+        pair: PairArgs,
+        /// 넣을 네트워크 폴더(경로나 id)
+        #[arg(long)]
+        folder: Option<String>,
+    },
+    List,
+    /// 사슬과 키를 함께 바꾼다. 쓰는 부하 분산기는 연결을 끊지 않고 새 인증서로 옮긴다.
+    Replace {
+        cert: String,
+        #[command(flatten)]
+        pair: PairArgs,
+    },
+    Delete {
+        cert: String,
+    },
+}
+
+#[derive(Args)]
+pub(crate) struct PairArgs {
+    /// 인증서 사슬(PEM 파일): 서버 인증서가 먼저, 중간 인증서가 뒤
+    #[arg(long, value_name = "FILE")]
+    chain: PathBuf,
+    /// 암호를 걸지 않은 개인 키(PEM 파일)
+    #[arg(long, value_name = "FILE")]
+    key: PathBuf,
+}
+
+impl PairArgs {
+    fn body(&self) -> anyhow::Result<Value> {
+        let read = crate::ca::read_file;
+        Ok(json!({ "chain_pem": read(&self.chain)?, "key_pem": read(&self.key)? }))
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -196,6 +241,9 @@ pub(crate) struct AddArgs {
     /// 받기만 하고 API 리스너에 끼우지 않는다.
     #[arg(long)]
     no_install: bool,
+    /// 부하 분산기의 TLS 리스너에 붙일 인증서로 받는다(붙인 뒤에 주문한다). HTTP-01이면 그 부하 분산기의 포트 80이 답한다.
+    #[arg(long, requires = "shared", conflicts_with = "no_install")]
+    for_load_balancer: bool,
     /// HTTP-01 자기 확인을 건너뛴다.
     #[arg(long)]
     no_precheck: bool,
@@ -319,13 +367,16 @@ pub(crate) fn certificate_body(a: &AddArgs) -> Value {
     if a.no_install {
         b["install"] = json!("none");
     }
+    if a.for_load_balancer {
+        b["install"] = json!("load_balancer");
+    }
     if a.no_precheck {
         b["precheck"] = json!(false);
     }
     b
 }
 
-fn when(v: &Value) -> String {
+pub(crate) fn when(v: &Value) -> String {
     v.as_i64()
         .and_then(|s| time::OffsetDateTime::from_unix_timestamp(s).ok())
         .map(|t| {
@@ -389,6 +440,64 @@ pub(crate) fn rows(c: &Value) -> Vec<Vec<String>> {
         .collect()
 }
 
+async fn uploaded(
+    client: &Client,
+    cmd: UploadedCmd,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let (got, what) = match cmd {
+        UploadedCmd::Add { name, pair, folder } => {
+            let mut spec = pair.body()?;
+            if let Some(f) = &folder {
+                spec["folder"] = json!(crate::access::resolve_folder(client, "network", f).await?);
+            }
+            let body = json!({ "name": name, "spec": spec });
+            (client.post("/tls-certificates", &body).await?, "uploaded")
+        }
+        UploadedCmd::Replace { cert, pair } => {
+            let path = format!("/tls-certificates/{}", seg(&cert));
+            let r = client.request(Method::PATCH, &path).json(&pair.body()?);
+            (client.send_with_headers(r).await?.1, "replaced")
+        }
+        UploadedCmd::List => {
+            let got = client.get("/tls-certificates").await?;
+            if json_out {
+                return Ok(print_json(out, &got)?);
+            }
+            let rows: Vec<Vec<String>> = (got["items"].as_array().into_iter().flatten())
+                .map(|c| vec![cell(&c["name"]), names(c), when(&c["not_after"])])
+                .collect();
+            return Ok(table(out, &["NAME", "DOMAINS", "EXPIRES"], &rows)?);
+        }
+        UploadedCmd::Delete { cert } => {
+            let path = format!("/tls-certificates/{}", seg(&cert));
+            client.delete(&path).await?;
+            writeln!(out, "certificate {cert} deleted")?;
+            return Ok(());
+        }
+    };
+    if json_out {
+        return Ok(print_json(out, &got)?);
+    }
+    writeln!(
+        out,
+        "certificate {} {what} ({}, until {})",
+        cell(&got["name"]),
+        names(&got),
+        when(&got["not_after"])
+    )?;
+    Ok(())
+}
+
+/// 올린 인증서의 도메인들
+fn names(c: &Value) -> String {
+    let names: Vec<String> = (c["names"].as_array().into_iter().flatten())
+        .map(cell)
+        .collect();
+    names.join(",")
+}
+
 pub(crate) async fn cert(
     client: &Client,
     cmd: CertCmd,
@@ -398,16 +507,23 @@ pub(crate) async fn cert(
     match cmd {
         CertCmd::Account { cmd } => account(client, cmd, json_out, out).await,
         CertCmd::Dns { cmd } => dns(client, cmd, json_out, out).await,
+        CertCmd::Uploaded { cmd } => uploaded(client, cmd, json_out, out).await,
         CertCmd::Add(a) => {
             let got = client.post("/certificates", &certificate_body(&a)).await?;
             if json_out {
                 return Ok(print_json(out, &got)?);
             }
+            let name = cell(&got["name"]);
+            if a.for_load_balancer {
+                writeln!(
+                    out,
+                    "certificate {name} added; it is ordered after you attach it with `lb tls set LB tcp/443 --cert acme:{name}`"
+                )?;
+                return Ok(());
+            }
             writeln!(
                 out,
-                "certificate {} added; the leader orders it within a minute (or run `cert renew {}`)",
-                cell(&got["name"]),
-                cell(&got["name"])
+                "certificate {name} added; the leader orders it within a minute (or run `cert renew {name}`)"
             )?;
             Ok(())
         }

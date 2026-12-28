@@ -371,6 +371,7 @@
     "routers": "Routers",
     "floatingIps": "Floating IPs",
     "loadBalancers": "Load balancers",
+    "tlsCertificates": "TLS certificates",
     "topology": "Network diagram",
     "dr": "DR",
     "backupStores": "Backup stores",

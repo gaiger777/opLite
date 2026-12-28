@@ -26,6 +26,7 @@ import {
 } from "@/inventory/model";
 import { refreshLbs } from "@/lb/lb";
 import { NODE_GROUPS_KEY } from "@/nodeGroups/api";
+import { refreshTlsCertificates } from "@/lb/tls/api";
 import { refreshRouting } from "@/routing/routing";
 import { humanPrivileges } from "@/permissions/human";
 
@@ -198,6 +199,9 @@ export async function afterMove(
   ];
   if (items.some((i) => routing.includes(i.kind))) {
     await Promise.all([refreshRouting(queryClient), refreshLbs(queryClient)]);
+  }
+  if (items.some((i) => i.kind === "tls-certificate")) {
+    await refreshTlsCertificates(queryClient);
   }
   if (items.some((i) => i.kind === "node-group")) {
     await queryClient.invalidateQueries({ queryKey: NODE_GROUPS_KEY });

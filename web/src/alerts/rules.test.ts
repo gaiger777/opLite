@@ -130,7 +130,10 @@ it("offers SDN conditions and filters nodes only on node subjects (plan 67)", ()
   expect(isEvent("ha_check_observed")).toBe(true);
   expect(ruleSpecOf({ ...form, kind: "sdn_gateway_failover", forSecs: "60" }).for_secs).toBe(0);
   expect(CONDITION_KINDS.filter(isSdn)).toHaveLength(10);
-  expect(SDN_DEFAULTS.map((r) => r.kind).sort()).toEqual(CONDITION_KINDS.filter(isSdn).sort());
+  // 인증서 만료(날 수가 있음)는 다른 인증서 조건처럼 빌더로 고친다
+  expect(SDN_DEFAULTS.map((r) => r.kind).sort()).toEqual(
+    [...CONDITION_KINDS.filter(isSdn), "sdn_lb_certificate_expiring"].sort(),
+  );
 });
 
 it("counts an SDN default as taken when the default safety rule covers it", () => {

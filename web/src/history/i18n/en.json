@@ -134,6 +134,7 @@
       "certificate": "Certificate",
       "acme-account": "ACME account",
       "acme-dns": "ACME DNS provider",
+      "tls-certificate": "TLS certificate",
       "user": "User",
       "vmware-source": "VMware source",
       "apply-set": "YAML set"

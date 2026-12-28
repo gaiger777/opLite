@@ -248,6 +248,8 @@ export const GROUPS: NavGroup[] = [
           { to: "/routers", key: "nav.routers" },
           { to: "/floating-ips", key: "nav.floatingIps", keywords: "nav.floatingIpsKeywords" },
           { to: "/load-balancers", key: "nav.loadBalancers" },
+          // 부하 분산기에 붙일 올린 인증서(계획 178-3)
+          { to: "/tls-certificates", key: "nav.tlsCertificates" },
           // SDN(OVN) 설정·상태(계획 65)
           { to: "/sdn", key: "nav.sdn", kind: "sdn" },
         ],

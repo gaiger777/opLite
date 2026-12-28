@@ -284,6 +284,16 @@ export const appRoutes: RouteObject[] = [
                 lazy: page(() => import("@/lb/LoadBalancersPage"), "LoadBalancersPage"),
               },
               {
+                path: "tls-certificates",
+                lazy: async () => {
+                  const [m] = await Promise.all([
+                    import("@/lb/tls/TlsCertificatesPage"),
+                    import("@/lb/tls/strings").then((s) => s.loadTlsStrings()),
+                  ]);
+                  return { Component: m.TlsCertificatesPage };
+                },
+              },
+              {
                 path: "networks/topology",
                 lazy: page(() => import("@/topology/TopologyPage"), "TopologyPage"),
               },

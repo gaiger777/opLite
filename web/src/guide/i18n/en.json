@@ -116,6 +116,9 @@
       "load-balancers": {
         "how": "A load balancer spreads connections to one address over several VMs, skipping ones that fail health checks."
       },
+      "tls-certificates": {
+        "how": "Proxies of a load balancer accept HTTPS with a TLS certificate. With several domains, they use the one that matches the domain the client asked for."
+      },
       "sdn": {
         "how": "SDN builds virtual networks (VXLAN) between nodes, so you add networks without switch changes."
       },

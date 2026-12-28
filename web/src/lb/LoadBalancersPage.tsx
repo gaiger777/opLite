@@ -73,6 +73,13 @@ const RuleList = lazy(async () => {
   ]);
   return { default: m.RuleList };
 });
+const TlsList = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/lb/proxy/TlsList"),
+    import("@/lb/proxy/strings").then((x) => x.loadProxyStrings()),
+  ]);
+  return { default: m.TlsList };
+});
 
 // 모니터 탭은 열 때 받는다(차트·문구 — 계획 178)
 const MonitorTab = lazy(async () => {
@@ -492,12 +499,19 @@ function LbSheet({
                           })
                         : t("lb.noHealthCheck")}
                     </p>
-                    <MemberTable
-                      labelledBy={`lb-l-${name}`}
-                      members={members.filter((m) => m.rule === undefined)}
-                      empty={t("lb.noMembersReject")}
-                      byProxy={byProxy && l.health !== undefined}
-                    />
+                    {(l.tls || l.http?.redirect_https) && (
+                      <Suspense fallback={null}>
+                        <TlsList lb={lb} listener={l} />
+                      </Suspense>
+                    )}
+                    {!l.http?.redirect_https && (
+                      <MemberTable
+                        labelledBy={`lb-l-${name}`}
+                        members={members.filter((m) => m.rule === undefined)}
+                        empty={t("lb.noMembersReject")}
+                        byProxy={byProxy && l.health !== undefined}
+                      />
+                    )}
                     {l.http && (
                       <Suspense fallback={null}>
                         <RuleList

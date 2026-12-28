@@ -230,6 +230,12 @@ export const SDN_DEFAULTS: readonly {
   { name: "sdn-lb-member-down", kind: "sdn_lb_member_down", severity: "warning", forSecs: 30 },
   { name: "sdn-lb-no-members", kind: "sdn_lb_no_members", severity: "critical", forSecs: 30 },
   { name: "sdn-lb-autoscale-max", kind: "sdn_lb_autoscale_max", severity: "warning", forSecs: 0 },
+  {
+    name: "sdn-lb-certificate-expiring",
+    kind: "sdn_lb_certificate_expiring",
+    severity: "warning",
+    forSecs: 0,
+  },
 ];
 
 /** 이미 있는 규칙 이름에 기본 안전 규칙이 맡아 만들지 않을 권하는 규칙 이름을 더한다(묶음 대화상자의 "이미 있음") */

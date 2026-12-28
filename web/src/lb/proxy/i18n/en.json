@@ -58,6 +58,26 @@
     "ruleCount_one": "{{count}} rule",
     "ruleCount_other": "{{count}} rules",
     "noRuleMembers": "No members: answered with 503.",
+    "tls": "Accept TLS (HTTPS)",
+    "tlsHint": "The proxies decrypt and send HTTP or TCP to the members. For an HTTPS site, also turn on \"Read as HTTP\".",
+    "tlsOnlyProxy": "Choose proxies in \"How it spreads traffic\" to accept TLS.",
+    "certificates": "Certificates",
+    "certificatesHint": "The proxies use the one that matches the domain the client asked for, or the first one you chose.",
+    "noCertificates": "There is no certificate you can attach. Upload one, or get one for load balancers in Settings › Certificates.",
+    "uploadCertificate": "Open TLS certificates",
+    "hiddenCertificate": "A certificate you can't see",
+    "minVersion": "Lowest TLS version",
+    "minVersionHint": "With TLS 1.3 only, old clients can't connect.",
+    "redirect": "Send every request to HTTPS",
+    "redirectHint": "Sends clients to https:// at the same address (308). Needs a TLS listener on port 443.",
+    "redirected": "Sends every request to HTTPS.",
+    "certState": {
+      "ready": "In use",
+      "waiting": "Being issued",
+      "missing": "Gone"
+    },
+    "certUntil": "until {{date}}",
+    "waitingHint": "Certificates still being issued are left out. With no usable certificate, this listener stays closed.",
     "problems": {
       "noAnswer": "{{vm}} was not ready within {{secs}} seconds: no answer",
       "notReady": "{{vm}} was not ready within {{secs}} seconds: {{reason}}",
@@ -69,13 +89,17 @@
       "vcpus": "Use 1 to 8.",
       "memory": "Use 256 to 8192 MiB.",
       "udp": "Proxies only carry TCP.",
-      "needsProxy": "A listener uses HTTP. Choose proxies, or turn off reading as HTTP and clear the path to check in the listener.",
+      "needsProxy": "A listener uses HTTP or TLS. Choose proxies, or turn off reading as HTTP and TLS and clear the path to check in the listener.",
       "ruleMatch": "Give a host or a path.",
       "tooManyHosts": "Use at most 16 hosts per rule.",
       "host": "Use a host name, such as www.example.com or *.example.com.",
       "path": "Use a path starting with /, with letters, digits and -._~%/@:+= only, up to 256 characters.",
       "pathForm": "Write the path decoded, without %, // or . and .. segments.",
-      "rules": "Use at most 32 rules per listener."
+      "rules": "Use at most 32 rules per listener.",
+      "noCertificate": "Choose at least one certificate.",
+      "certificates": "A listener takes up to 16 certificates.",
+      "redirectAlone": "A listener that sends requests to HTTPS can't have members, rules or TLS.",
+      "redirectNeedsTls": "Add a listener that accepts TLS on port 443 first."
     }
   }
 }

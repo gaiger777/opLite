@@ -6,6 +6,7 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { toast } from "sonner";
 import type { TFunction } from "i18next";
 
@@ -68,6 +69,7 @@ import {
   useRouters,
 } from "@/routing/routing";
 import { ipFamily } from "@/sdn/ips";
+import { type CertChoice, tlsReady, useCertChoices } from "@/lb/tls/api";
 import { callWarned } from "@/sdn/sdn";
 import { validName } from "@/vms/form";
 
@@ -106,6 +108,8 @@ export interface LbWorld {
   /** 프록시 VM을 둘 수 있는 VM 폴더와 첫 값 */
   vmFolders: FolderOptions;
   vmFolder: string;
+  /** TLS 리스너에 붙일 수 있는 인증서(계획 178-3) */
+  certificates: CertChoice[];
 }
 
 type Ctx = CreateCtx<LbWorld>;
@@ -291,7 +295,7 @@ function place(edit: boolean) {
       return {
         at: /^(m\d|r\d|members|rules)/.test(rest!) ? `targets-${i}` : `listener-${i}`,
         // 줄 전체의 오류는 들어갈 칸이 없다
-        field: /(^|\.)(members|rules|health)$/.test(rest!)
+        field: /(^|\.)(members|rules|health|certificates)$/.test(rest!)
           ? undefined
           : `lb-${key.replaceAll(".", "-")}`,
       };
@@ -629,9 +633,12 @@ function listenerSummary(t: TFunction, row: ListenerRow | undefined): string {
     return "";
   }
   const head = `${listenerName({ protocol: row.protocol, port: Number(row.port) || 0 }).toUpperCase()}`;
-  return [head, ...(row.http ? ["HTTP"] : []), ...(row.health ? [t("lb.healthOn")] : [])].join(
-    " · ",
-  );
+  return [
+    head,
+    ...(row.tls ? ["TLS"] : []),
+    ...(row.http ? ["HTTP"] : []),
+    ...(row.health ? [t("lb.healthOn")] : []),
+  ].join(" · ");
 }
 
 /** 대상 수와 이름:포트(볼 수 없는 VM은 MAC) */
@@ -640,6 +647,9 @@ function targetSummary(t: TFunction, row: ListenerRow | undefined, vms: readonly
     row?.http && row.rules.length > 0
       ? ` · ${t("lbProxy.ruleCount", { count: row.rules.length })}`
       : "";
+  if (row?.http && row.redirect) {
+    return t("lbProxy.redirected");
+  }
   if (!row || row.members.length === 0) {
     return `${t("netCreate.lb.noMembers")}${rules}`;
   }
@@ -1044,6 +1054,33 @@ function ListenerPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { ind
                 <p className="text-xs text-warning-fg">{t("lbProxy.httpFirst")}</p>
               )}
             </div>
+            {row.http && (
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id={`lb-l${i}-redirect`}
+                    checked={row.redirect}
+                    aria-describedby={`lb-l${i}-redirect-hint`}
+                    onCheckedChange={(on) => setRow({ redirect: on === true })}
+                  />
+                  <Label htmlFor={`lb-l${i}-redirect`}>{t("lbProxy.redirect")}</Label>
+                </div>
+                <p id={`lb-l${i}-redirect-hint`} className="text-xs text-muted-foreground">
+                  {t("lbProxy.redirectHint")}
+                </p>
+                {errors[`l${i}.redirect`] && (
+                  <p className="text-xs text-destructive">{t(errors[`l${i}.redirect`]!)}</p>
+                )}
+              </div>
+            )}
+            <TlsFields
+              id={`lb-l${i}`}
+              row={row}
+              setRow={setRow}
+              world={p.ctx.world}
+              proxy={d.proxy !== null}
+              error={errors[`l${i}.certificates`]}
+            />
             {d.rows.length > 1 && (
               <Button
                 type="button"
@@ -1059,6 +1096,91 @@ function ListenerPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { ind
         );
       }}
     </DraftForm>
+  );
+}
+
+/** TLS로 받기: 인증서(처음 고른 것이 기본)와 가장 낮은 버전 */
+function TlsFields({
+  id,
+  row,
+  setRow,
+  world,
+  proxy,
+  error,
+}: {
+  id: string;
+  row: ListenerRow;
+  setRow(patch: Partial<ListenerRow>): void;
+  world: LbWorld;
+  proxy: boolean;
+  error: string | undefined;
+}) {
+  const { t } = useTranslation();
+  const ready = tlsReady(world.nodes);
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id={`${id}-tls`}
+            checked={row.tls}
+            disabled={!row.tls && (!proxy || !ready || row.protocol !== "tcp")}
+            aria-describedby={`${id}-tls-hint`}
+            onCheckedChange={(on) => setRow({ tls: on === true })}
+          />
+          <Label htmlFor={`${id}-tls`}>{t("lbProxy.tls")}</Label>
+        </div>
+        <p id={`${id}-tls-hint`} className="text-xs text-muted-foreground">
+          {t(!proxy ? "lbProxy.tlsOnlyProxy" : ready ? "lbProxy.tlsHint" : "lbProxy.oldNodes")}
+        </p>
+      </div>
+      {row.tls && (
+        <>
+          <div className="flex flex-col gap-1">
+            <p className="text-sm font-medium">{t("lbProxy.certificates")}</p>
+            <p className="text-xs text-muted-foreground">{t("lbProxy.certificatesHint")}</p>
+            {world.certificates.length > 0 ? (
+              <MultiPick
+                label={t("lbProxy.certificates")}
+                focus={false}
+                items={world.certificates.map((c) => ({
+                  id: c.id,
+                  label: c.name ?? t("lbProxy.hiddenCertificate"),
+                  detail: c.names.join(", "),
+                }))}
+                value={row.certificates}
+                onChange={(certificates) => setRow({ certificates })}
+              />
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {t("lbProxy.noCertificates")}{" "}
+                <Link to="/tls-certificates" className="underline underline-offset-4">
+                  {t("lbProxy.uploadCertificate")}
+                </Link>
+              </p>
+            )}
+            {error && <p className="text-xs text-destructive">{t(error)}</p>}
+          </div>
+          <Field
+            id={`${id}-min-version`}
+            label={t("lbProxy.minVersion")}
+            help={t("lbProxy.minVersionHint")}
+          >
+            {(a11y) => (
+              <NativeSelect
+                id={`${id}-min-version`}
+                value={row.tls13 ? "1.3" : "1.2"}
+                onChange={(e) => setRow({ tls13: e.target.value === "1.3" })}
+                {...a11y}
+              >
+                <NativeSelectOption value="1.2">TLS 1.2</NativeSelectOption>
+                <NativeSelectOption value="1.3">TLS 1.3</NativeSelectOption>
+              </NativeSelect>
+            )}
+          </Field>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -1324,12 +1446,14 @@ export function LbCreate({
   const routed = useRouted();
   const routers = useRouters();
   const lbs = useLoadBalancers(true, false);
+  const certs = useCertChoices(perms, lb);
   const ready =
     settled(folders) &&
     settled(networks) &&
     settled(vms) &&
     settled(nodes) &&
     settled(routed) &&
+    certs.ready &&
     lbs.data !== undefined;
   const world: LbWorld = {
     lb,
@@ -1345,6 +1469,7 @@ export function LbCreate({
     nodes: nodes.data,
     vmFolders: vmFolder.options,
     vmFolder: vmFolder.value,
+    certificates: certs.choices,
   };
   const ctx: Ctx = { world, perms, folder: folder.value, ready };
   const { from, preset, draft } = start;

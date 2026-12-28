@@ -148,5 +148,15 @@ it("makes a similar certificate with a new name", () => {
     provider: "cf",
     key: "ecdsa-p256",
     profile: "",
+    install: "api",
+  });
+});
+
+it("asks for a load balancer certificate only when chosen", () => {
+  const api = similarCert(certificate("api", 40), ["api"]);
+  expect(certRequest(api)).not.toHaveProperty("install");
+  expect(certRequest({ ...api, install: "load_balancer" })).toMatchObject({
+    scope: { kind: "shared" },
+    install: "load_balancer",
   });
 });

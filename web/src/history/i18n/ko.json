@@ -134,6 +134,7 @@
       "certificate": "인증서",
       "acme-account": "ACME 계정",
       "acme-dns": "ACME DNS 공급자",
+      "tls-certificate": "TLS 인증서",
       "user": "사용자",
       "vmware-source": "VMware 원본",
       "apply-set": "YAML 묶음"

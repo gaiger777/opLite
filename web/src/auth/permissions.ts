@@ -27,6 +27,8 @@ export type Kind =
   | "floating-ip"
   | "load-balancer"
   | "network-migration"
+  // 올린 TLS 인증서(계획 178-3): 네트워크 폴더에 든다.
+  | "tls-certificate"
   // 백업 저장소(계획 68, 루트 — 읽기 `system.read`, 쓰기 `storage.config`). watch로는 사건만 받아 목록을 다시 읽는다.
   | "backup-store"
   // VMware 이전(계획 72): 원본 연결(루트 — 읽기 `cluster.read`, 쓰기 `cluster.admin`), 이전 계획·VM 항목(루트 — 읽기
@@ -133,6 +135,7 @@ const FOLDER_KINDS: ReadonlySet<Kind> = new Set([
   "floating-ip",
   "load-balancer",
   "network-migration",
+  "tls-certificate",
   // 계획 102-3: 보안 그룹도 공간·네트워크 폴더에 든다(루트면 공용).
   "security-group",
   "storage-pool",
@@ -184,6 +187,7 @@ export function kindPrivilege(action: Action, kind: Kind): Privilege {
         case "floating-ip":
         case "load-balancer":
         case "network-migration":
+        case "tls-certificate":
         case "security-group":
           return "network.config";
         case "alert-rule":
@@ -279,6 +283,7 @@ export type MemberKind =
   | "floating-ip"
   | "load-balancer"
   | "network-migration"
+  | "tls-certificate"
   | "storage-pool"
   // 호스트 폴더(계획 101)
   | "node"

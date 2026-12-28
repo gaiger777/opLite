@@ -662,6 +662,7 @@ fn export_file(kind: &str) -> String {
         ("NodeGroup", "node-groups"),
         ("GpuPool", "gpu-pools"),
         ("NetworkZone", "network-zones"),
+        ("TlsCertificate", "tls-certificates"),
     ];
     match order.iter().position(|(k, _)| *k == kind) {
         Some(i) => format!("{}-{}.yaml", (i + 1) * 10, order[i].1),

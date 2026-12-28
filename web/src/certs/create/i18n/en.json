@@ -49,7 +49,8 @@
       },
       "challengeLine": {
         "http01": "The CA reads a file on port 80 of each node.",
-        "dns01": "A temporary TXT record through a DNS provider. Needed for *. names and private networks."
+        "dns01": "A temporary TXT record through a DNS provider. Needed for *. names and private networks.",
+        "http01Lb": "After you attach it to a load balancer, that load balancer's HTTP listener on port 80 answers the CA."
       },
       "why": {
         "name": "From the first name",
@@ -58,6 +59,15 @@
         "key": "Fast, and every browser supports it",
         "scope": "Users come in by one name",
         "profile": "The CA's usual certificate"
+      },
+      "install": "Used by",
+      "installs": {
+        "api": "Management console",
+        "load_balancer": "Load balancers"
+      },
+      "installLine": {
+        "api": "Installed on the web console and API (port 8006) of the nodes.",
+        "load_balancer": "Attached to TLS listeners of load balancers. It is ordered after you attach it."
       }
     },
     "errors": {

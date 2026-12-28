@@ -47,6 +47,8 @@ export interface CertForm {
   nameAuto: boolean;
   names: string[];
   account: string;
+  /** 쓰는 곳: 관리 화면(8006)이나 부하 분산기의 TLS 리스너(공유만 — 계획 178-3) */
+  install: "api" | "load_balancer";
   scope: "shared" | "per_node";
   challenge: "http01" | "dns01";
   /** DNS-01 공급자 이름 */
@@ -84,6 +86,7 @@ export function initialCert(world: CertWorld): CertForm {
     nameAuto: true,
     names: [],
     account: world.accounts[0]?.name ?? "",
+    install: "api",
     scope: "shared",
     challenge: world.dns.length > 0 ? "dns01" : "http01",
     provider: world.dns[0]?.name ?? "",
@@ -100,6 +103,7 @@ export function similarCert(cert: Certificate, taken: readonly string[]): CertFo
     nameAuto: false,
     names: [...cert.spec.names],
     account: cert.spec.account,
+    install: cert.spec.install === "load_balancer" ? "load_balancer" : "api",
     scope: cert.spec.scope?.kind === "shared" ? "shared" : "per_node",
     challenge: challenge.kind,
     provider: challenge.kind === "dns01" ? challenge.dns : "",
@@ -119,7 +123,13 @@ export function certRequest(v: CertForm): CreateCertificateRequest {
     key: v.key,
     precheck: true,
     ...(v.profile && { profile: v.profile }),
+    ...(v.install === "load_balancer" && { install: v.install }),
   };
+}
+
+/** HTTP-01에 답하지 못하는 노드. 부하 분산기용은 프록시가 답하므로 노드를 보지 않는다. */
+function missingNodes(v: CertForm, nodes: readonly Node[]): string[] {
+  return v.install === "load_balancer" ? [] : http01Missing(nodes, v.scope === "per_node", []);
 }
 
 /** 옛 서랍의 검사(막음)와 알림(포트 80 리스너가 없는 노드, 공유 인증서의 `{node}`) */
@@ -141,8 +151,7 @@ export function certProblems(v: CertForm, world: CertWorld): Problem[] {
   if (v.challenge === "dns01" && !v.provider) {
     add("dns", "certCreate.errors.dns");
   }
-  const missing =
-    v.challenge === "http01" ? http01Missing(world.nodes, v.scope === "per_node", []) : [];
+  const missing = v.challenge === "http01" ? missingNodes(v, world.nodes) : [];
   if (missing.length > 0) {
     out.push({
       at: "challenge",
@@ -418,9 +427,31 @@ export function certSpec(
         picker: (p) => <AccountPicker {...p} />,
       },
       {
+        id: "install",
+        title: t("certCreate.cert.install"),
+        wide: true,
+        at: { col: 2, row: 5 },
+        summary: (v) => t(`certCreate.cert.installs.${v.install}`),
+        picker: ({ v, choose }) => (
+          <ChoiceCards
+            label={t("certCreate.cert.install")}
+            choices={(["api", "load_balancer"] as const).map((install) => ({
+              id: install,
+              label: t(`certCreate.cert.installs.${install}`),
+              description: t(`certCreate.cert.installLine.${install}`),
+              current: v.install === install,
+              // 부하 분산기에는 공유 인증서만 붙는다
+              onChoose: () =>
+                choose({ ...v, install, scope: install === "load_balancer" ? "shared" : v.scope }),
+            }))}
+          />
+        ),
+      },
+      {
         id: "scope",
         title: t("certCreate.cert.scope"),
         wide: true,
+        visible: (v) => v.install === "api",
         at: { col: 1, row: 3 },
         summary: (v) => t(`certs.scope.${v.scope}`),
         auto: (v) => (v.scope === "shared" ? t("certCreate.cert.why.scope") : null),
@@ -452,7 +483,7 @@ export function certSpec(
               )
             : null,
         picker: ({ v, ctx, choose }) => {
-          const missing = http01Missing(ctx.world.nodes, v.scope === "per_node", []);
+          const missing = missingNodes(v, ctx.world.nodes);
           return (
             <>
               <p className="text-xs text-muted-foreground">{t("certCreate.help.challenge")}</p>
@@ -462,7 +493,11 @@ export function certSpec(
                   {
                     id: "http01",
                     label: "HTTP-01",
-                    detail: t("certCreate.cert.challengeLine.http01"),
+                    detail: t(
+                      v.install === "load_balancer"
+                        ? "certCreate.cert.challengeLine.http01Lb"
+                        : "certCreate.cert.challengeLine.http01",
+                    ),
                     warn:
                       missing.length > 0
                         ? t("certCreate.cert.http01Missing", { nodes: missing.join(", ") })

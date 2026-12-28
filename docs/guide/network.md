@@ -1566,6 +1566,38 @@ orbivisorctl lb proxy clear web-lb                                 # 끄기: 프
 - **API·매니페스트.** 스펙의 `proxy`(`count`·`vcpus`·`memory_mib`·`folder`), 리스너의 `http.rules`, `health.http_path`. `PATCH`의
   `proxy: null`은 끄기이고, HTTP를 쓰는 리스너가 남아 있으면 400이다. 매니페스트에 칸이 없으면 지금 설정을 둔다.
 
+##### HTTPS
+
+프록시가 TLS를 풀고 대상에게는 HTTP나 TCP로 보낸다(계획 178-3). 암호를 풀지 않고 443을 그대로 대상에게 넘기려면 TLS를 켜지 않은 TCP
+리스너를 쓴다.
+
+```bash
+# 회사 인증 기관이나 폐쇄망의 인증서를 올린다(웹: 네트워크 › TLS 인증서)
+orbivisorctl cert uploaded add web-2027 --chain fullchain.pem --key key.pem --folder /infra
+# 또는 ACME로 저절로 받는다(웹: 설정 › 인증서)
+orbivisorctl cert add web-acme --account le --name www.example.com --shared --dns01 cf --for-load-balancer
+orbivisorctl lb tls set web-lb tcp/443 --cert web-2027 --cert acme:web-acme --min-version 1.3
+orbivisorctl lb tls redirect web-lb tcp/80                         # 80으로 온 요청을 모두 https로(308)
+orbivisorctl lb get web-lb                                         # 인증서마다 상태와 끝나는 날
+orbivisorctl cert uploaded replace web-2027 --chain new.pem --key new-key.pem
+orbivisorctl lb tls clear web-lb tcp/443
+```
+
+- **인증서.** 리스너마다 16개까지. 클라이언트가 부른 도메인에 맞는 것을 쓰고, 맞는 것이 없으면 첫째를 쓴다. 바꾸거나 갱신하면 프록시가
+  연결을 끊지 않고 새것을 읽는다. 가장 낮은 버전은 TLS 1.2(기본)나 1.3이다.
+- **아직 받지 않은 인증서는 빼고 시작한다.** 쓸 수 있는 인증서가 하나도 없으면 그 리스너는 닫혀 있다.
+- **HTTP-01로 받으려면** 도메인이 부하 분산기의 VIP를 가리키고, 같은 부하 분산기에 TLS 없이 HTTP로 읽는 80번 리스너가 있어야 한다(없으면
+  400). 프록시가 인증 기관에 답한다. 한 부하 분산기의 HTTP-01 인증서들은 같은 ACME 계정을 써야 한다. 바깥에서 80번에 닿지 않으면 DNS-01을 쓴다.
+  노드가 VIP의 도메인에 닿지 못하는 망이면 인증서를 `--no-precheck`로 만든다(주문 전 자기 확인을 건너뜀).
+- **HTTPS로 보내기**는 그 리스너가 하는 일의 전부라 대상·규칙·TLS를 함께 둘 수 없고, 443번에 TLS 리스너가 있어야 한다.
+- **개인 키**는 저장할 때 잠그고 API·감사·이력에 내지 않는다. 암호가 걸린 키, 짝이 맞지 않는 키, 끝난 인증서는 받지 않는다(400
+  `invalid_tls_certificate`). 연결을 받는 동안 키는 프록시 VM의 메모리에 있다. 새어 나갔다고 보면 새 키로 다시 발급해 바꾼다.
+- **권한.** 올린 인증서는 네트워크 폴더의 객체다. 올리고 붙이려면 그 폴더의 `network.config`, ACME 인증서를 붙이려면 루트의
+  `cluster.admin`이 있어야 한다. 이미 붙은 것은 부하 분산기를 고치는 사람이 그대로 둘 수 있다. 쓰는 인증서는 지우지 못한다(409
+  `certificate_in_use`).
+- **만료.** 올린 인증서는 저절로 갱신되지 않는다. 경보 `sdn_lb_certificate_expiring`이 끝나기 14일 전부터 알린다([SDN 경보](#sdn-경보)).
+- 모든 노드가 기능 `lb-tls`를 알려야 한다(아니면 409 `cluster_upgrading`).
+
 #### 부하 분산 모니터링
 
 부하 분산기를 열고 **모니터** 탭을 봅니다. 목록에는 지난 1시간의 새 연결이 작은 그래프로 나옵니다(계획 178).
@@ -1849,17 +1881,18 @@ SDN을 세우기 전에는 모두 거짓이다. 계획 92의 아홉째 `sdn_auto
 | `sdn_lb_member_down` | LB | 건강 검사 멤버 가운데 `offline`·`error`가 있음(LB마다 하나 — 문구에 멤버 목록) |
 | `sdn_lb_no_members` | LB | (계획 178) 리스너 하나의 대상이 모두 `offline`·`error`. 건강 검사를 하지 못하는 주소 대상이 있으면 울리지 않음 |
 | `sdn_lb_autoscale_max` | LB | (계획 178) 자동 확장이 최대 수인데 늘림 기준이 정한 시간 넘게 이어짐 |
+| `sdn_lb_certificate_expiring` | LB | (계획 178-3) TLS 리스너에 붙은 인증서가 `days`(기본 14)일 안에 끝나거나 이미 끝남(LB마다 하나 — 문구에 도메인 목록) |
 | `sdn_auto_failed` | 노드 | (계획 92) 자동 관리자의 그 노드 일(첫 세우기·chassis·중앙 더하기)이 두 번 이상 잇달아 실패했거나 멈춤(영구 오류) — 문구에 시도·다음 시각·까닭과 다시 할 명령. 오프라인 노드는 모르는 것으로 둔다. 만들기는 모든 노드가 `sdn-builtin`을 알아야 함([자동 관리](#자동-관리-계획-92)) |
 
 ```bash
-orbivisorctl alert rule add-sdn-defaults --target ops-mail       # 권하는 열 규칙을 한 번에(같은 이름은 그대로 둠)
+orbivisorctl alert rule add-sdn-defaults --target ops-mail       # 권하는 규칙을 한 번에(같은 이름은 그대로 둠)
 orbivisorctl alert rule create gw --condition sdn_gateway_unavailable --for 30s --severity critical --target phone
 ```
 
 - **권하는 묶음**(`add-sdn-defaults`, `POST /api/v1/alert-rules/sdn-defaults {targets}` → `{created, existing}`, 웹 SDN 보기의 "SDN 경보
   켜기"): `sdn-quorum-lost` critical 0초, `sdn-central-down`·`sdn-chassis-down` warning 60초, `sdn-gateway-unavailable` critical 30초,
   `sdn-gateway-failover` info(이벤트), `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초, `sdn-lb-member-down` warning
-  30초, `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초(뒤의 둘은 모든 노드가 `lb-metrics`를 알 때만), 반복 4시간, 해제 알림. 만든 뒤는 보통 규칙이고 다시 불러도 안전하다(같은 이름이면 건드리지 않음 — 웹·CLI가 같은 서버 묶음을 부른다).
+  30초, `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초(뒤의 둘은 모든 노드가 `lb-metrics`를 알 때만), `sdn-lb-certificate-expiring` warning 0초(모든 노드가 `lb-tls`를 알 때만), 반복 4시간, 해제 알림. 만든 뒤는 보통 규칙이고 다시 불러도 안전하다(같은 이름이면 건드리지 않음 — 웹·CLI가 같은 서버 묶음을 부른다).
   SDN 정족수는 [기본 안전 규칙](cluster.md#기본-안전-규칙) `default-sdn-quorum-lost`가 맡으므로, 그 규칙이 있으면 `sdn-quorum-lost`는
   만들지 않고 `existing`에 넣는다(같은 사건에 경보 두 벌). 앞 판이 만든 권하는 그대로의 `sdn-quorum-lost`는 리더가 대상을 기본 규칙에
   옮기고 지운다(손으로 고친 것은 둠).

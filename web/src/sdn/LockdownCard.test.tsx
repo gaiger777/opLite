@@ -194,10 +194,10 @@ it("turns on the recommended SDN alert rules with the server's sdn-defaults", as
   expect(await screen.findByText(/1 SDN alert rule\./)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Turn on SDN alerts" }));
   const dialog = await screen.findByRole("dialog", { name: "Turn on SDN alerts" });
-  await user.click(within(dialog).getByRole("button", { name: "Create 9 rules" }));
+  await user.click(within(dialog).getByRole("button", { name: "Create 10 rules" }));
   expect(await within(dialog).findByText("Choose 1 to 16 notification targets.")).toBeVisible();
   await user.click(within(dialog).getByLabelText("ops"));
-  await user.click(within(dialog).getByRole("button", { name: "Create 9 rules" }));
+  await user.click(within(dialog).getByRole("button", { name: "Create 10 rules" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toEqual({ targets: ["ops"] });
   expect(await screen.findByText("Created 6 SDN alert rules; 2 already existed.")).toBeVisible();

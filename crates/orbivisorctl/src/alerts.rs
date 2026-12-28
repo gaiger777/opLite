@@ -281,7 +281,7 @@ pub(crate) enum RuleCmd {
     /// 규칙을 저장하지 않고 지금 값으로 평가한다(대상마다 참·거짓·모름과 맞은 조건, 지속 시간은 따지지 않음). 저장된 규칙
     /// 이름, `--when`, 조건 인자, `-f` 가운데 하나로 준다.
     Preview(Box<RulePreview>),
-    /// 권하는 SDN 경보 규칙 여덟(`sdn-quorum-lost` …)을 한 번에 만든다. 같은 이름의 규칙은 그대로 둔다.
+    /// 권하는 SDN 경보 규칙(`sdn-quorum-lost` …)을 한 번에 만든다. 같은 이름의 규칙은 그대로 둔다.
     AddSdnDefaults {
         /// 알림 대상 이름(여러 번 줄 수 있다)
         #[arg(long = "target", value_name = "NAME", required = true)]
@@ -387,7 +387,7 @@ struct ConditionArgs {
     /// 리더가 보는 조건: 백업(계획 68) backup_verify_failed, backup_store_unavailable, 의심 백업(계획 78)
     /// backup_suspicious, SDN(계획 67) sdn_quorum_lost,
     /// sdn_central_down, sdn_chassis_down, sdn_gateway_unavailable, sdn_gateway_failover(이벤트), sdn_sync_failed,
-    /// sdn_physnet_not_ready, sdn_lb_member_down, sdn_lb_no_members(살아 있는 대상이 없는 리스너), sdn_lb_autoscale_max(자동 확장이 최대인데 바쁨), SDN 자동 관리(계획 92) sdn_auto_failed, 용량(계획 81) ha_capacity_insufficient(`--level`),
+    /// sdn_physnet_not_ready, sdn_lb_member_down, sdn_lb_no_members(살아 있는 대상이 없는 리스너), sdn_lb_autoscale_max(자동 확장이 최대인데 바쁨), sdn_lb_certificate_expiring(부하 분산기의 인증서 만료 임박, `--days`), SDN 자동 관리(계획 92) sdn_auto_failed, 용량(계획 81) ha_capacity_insufficient(`--level`),
     /// capacity_runway(`--days`·`--resource`), 오버커밋(계획 86) overcommit_exceeded(CPU나 메모리), 공유 LVM(계획 91-4)
     /// pool_lock_host_conflict(같은 sanlock VG에 같은 host_id)·pool_path_down(끊긴 경로가 있는 노드, 계획 181), DPM(계획 93) node_wake_failed(깨우지 못한 대기 노드),
     /// 디스크 암호화(계획 103) key_provider_unreachable(키 공급자의 KEK가 없는 노드), 잠금 모드(계획 104)
@@ -407,7 +407,8 @@ struct ConditionArgs {
     /// `--condition ha_capacity_insufficient`의 문턱: insufficient(못 켜는 HA VM, 기본) 또는 degraded(넘침·규칙 위반도)
     #[arg(long, value_enum)]
     level: Option<HaLevel>,
-    /// `--condition capacity_runway`: 이 날 수 안에 가득 차면(1~365, 기본 30)
+    /// `--condition capacity_runway`: 이 날 수 안에 가득 차면(1~365, 기본 30). `sdn_lb_certificate_expiring`: 이 날 수 안에
+    /// 끝나면(기본 14)
     #[arg(long, value_name = "DAYS")]
     days: Option<u16>,
     /// `--condition capacity_runway`가 볼 자원(여러 번 줄 수 있다. 없으면 cpu·memory·pool-used)
@@ -448,6 +449,7 @@ const SDN_CONDITIONS: &[&str] = &[
     "sdn_lb_member_down",
     "sdn_lb_no_members",
     "sdn_lb_autoscale_max",
+    "sdn_lb_certificate_expiring",
     "sdn_auto_failed",
     "ha_capacity_insufficient",
     "capacity_runway",
@@ -481,6 +483,11 @@ fn parse_sdn_condition(s: &str) -> Result<String, String> {
     } else {
         Err(format!("use one of {}", SDN_CONDITIONS.join(", ")))
     }
+}
+
+/// `--days`를 받는 조건인지
+fn takes_days(kind: &Value) -> bool {
+    *kind == "capacity_runway" || *kind == "sdn_lb_certificate_expiring"
 }
 
 impl ConditionArgs {
@@ -557,9 +564,11 @@ impl ConditionArgs {
         if self.level.is_some() && cond["kind"] != "ha_capacity_insufficient" {
             bail!("--level goes with --condition ha_capacity_insufficient");
         }
-        if (self.days.is_some() || !self.resources.is_empty()) && cond["kind"] != "capacity_runway"
-        {
-            bail!("--days and --resource go with --condition capacity_runway");
+        if self.days.is_some() && !takes_days(&cond["kind"]) {
+            bail!("--days goes with --condition capacity_runway or sdn_lb_certificate_expiring");
+        }
+        if !self.resources.is_empty() && cond["kind"] != "capacity_runway" {
+            bail!("--resource goes with --condition capacity_runway");
         }
         if !self.ops.is_empty() && !self.task_failed {
             bail!("--op goes with --task-failed");
@@ -782,8 +791,14 @@ fn rule_set_spec(current: &Value, s: &RuleSet) -> anyhow::Result<Value> {
                 spec["condition"]["level"] = json!(api_name(level));
             }
             if c.days.is_some() || !c.resources.is_empty() {
-                if spec["condition"]["kind"] != "capacity_runway" {
-                    bail!("--days and --resource go with a capacity_runway condition");
+                let kind = &spec["condition"]["kind"];
+                if c.days.is_some() && !takes_days(kind) {
+                    bail!(
+                        "--days goes with a capacity_runway or sdn_lb_certificate_expiring condition"
+                    );
+                }
+                if !c.resources.is_empty() && *kind != "capacity_runway" {
+                    bail!("--resource goes with a capacity_runway condition");
                 }
                 if let Some(days) = c.days {
                     spec["condition"]["days"] = json!(days);
@@ -822,6 +837,9 @@ fn condition_text(c: &Value) -> String {
         "task_failed" if c["ops"].is_array() => format!("task_failed {}", names(&c["ops"])),
         "ha_capacity_insufficient" if c["level"] == "degraded" => {
             "ha_capacity_insufficient degraded".into()
+        }
+        "sdn_lb_certificate_expiring" => {
+            format!("{kind} {}d", c["days"].as_u64().unwrap_or(14))
         }
         "capacity_runway" => {
             let days = c["days"].as_u64().unwrap_or(30);

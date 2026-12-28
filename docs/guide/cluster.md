@@ -449,7 +449,8 @@ orbivisorctl cert delete vip
 
 - **칸.** `--name`(여러 번), `--per-node`(기본)·`--shared`, `--node ID`(노드마다 받을 노드 id, 여러 번 — 없으면 모든 노드),
   `--http01`(기본)·`--dns01 DNS`, `--key p256|p384`(기본 ECDSA P-256), `--profile`, `--days-before N`, `--preferred-chain CN`(고를
-  사슬의 루트 CN), `--no-install`(받기만 — 리스너에 끼우지 않음), `--no-precheck`. 리더가 다음 틱(60초)에 주문한다.
+  사슬의 루트 CN), `--no-install`(받기만 — 리스너에 끼우지 않음), `--for-load-balancer`(부하 분산기의 TLS 리스너에 붙일 공유
+  인증서, `--shared`와 함께 — [HTTPS](network.md#https)), `--no-precheck`. 리더가 다음 틱(60초)에 주문한다.
 - **노드마다와 공유.** 노드마다 인증서는 그 노드에서 주문 Task가 돌고 키가 **그 노드 디스크에만** 있다(`{data_dir}/pki/acme/{인증서
   id}.{일련번호}.key`, 0600 — Raft에 없다. 새 키는 새 사슬을 status에 적은 뒤에야 옛 키를 지우므로, 적기가 실패해도 끼운 인증서는
   그대로다). 이름 자리 `{node}`(노드 이름)·`{node_address}`(노드 주소)는 노드마다 인증서에서만 쓴다. 꺼진 노드는
@@ -559,6 +560,9 @@ orbivisorctl cert dns delete cf                     # 쓰는 인증서가 있으
 |---|---|---|---|
 | `certificate_expiring {days: 14}` | 이 노드 리스너가 낼 수 있는 인증서(기본 + SNI — 출처가 무엇이든)와 **내부 노드 인증서**(824일, 자동 갱신 없음) 가운데 가장 이른 만료가 `days`일 안(값은 남은 날) | 그 노드 | 노드 |
 | `certificate_renew_failed {failures: 3}` | ACME 인증서의 연속 실패가 `failures`번 이상(노드마다 인증서는 노드마다 세고 알림에 그 노드들을 적는다) | **리더** | 인증서 |
+
+부하 분산기에 붙은 인증서는 노드의 리스너가 쓰지 않으므로 `certificate_expiring`이 아니라 `sdn_lb_certificate_expiring`이 본다
+([경보 규칙](#경보-규칙)).
 
 `orbivisorctl alert rule create`와 웹 규칙 폼에는 아직 없다. API나 `AlertRule` 매니페스트로 만든다:
 
@@ -1709,7 +1713,7 @@ orbivisorctl alert rule create start-failed --task-failed --op vm-start --op vm-
 orbivisorctl alert rule create ha --ha-recovery --severity critical --target phone
 orbivisorctl alert rule create backup --backup-job-failed --target ops-mail
 orbivisorctl alert rule create chassis --condition sdn_chassis_down --for 1m --node n2 --target ops-mail
-orbivisorctl alert rule add-sdn-defaults --target ops-mail   # 권하는 SDN 규칙 열을 한 번에(같은 이름은 그대로 둠)
+orbivisorctl alert rule add-sdn-defaults --target ops-mail   # 권하는 SDN 규칙을 한 번에(같은 이름은 그대로 둠)
 orbivisorctl alert rule add-link-defaults --target ops-mail  # 권하는 링크 규칙 둘(업링크 포트 끊김·본딩 저하)
 orbivisorctl alert rule add-dr-defaults --target ops-mail    # 권하는 DR 규칙 셋(RPO 넘음·DR 실행 실패·재해 뒤 운영 쪽이 돌아옴, 계획 76)
 orbivisorctl alert rule list                     # NAME ENABLED SEVERITY CONDITION FOR TARGETS
@@ -1739,6 +1743,7 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `--condition sdn_lb_member_down` | 부하 분산기의 건강 검사 멤버 가운데 죽은 것이 있음(LB마다 하나) | **리더** | 부하 분산기 |
 | `--condition sdn_lb_no_members` | 리스너 하나의 대상이 모두 죽음(계획 178) | **리더** | 부하 분산기 |
 | `--condition sdn_lb_autoscale_max` | 자동 확장이 최대 수인데 늘림 기준을 계속 넘음(계획 178) | **리더** | 부하 분산기 |
+| `--condition sdn_lb_certificate_expiring --days 14` | 부하 분산기의 TLS 리스너에 붙은 인증서(올린 것·ACME)가 `days`일 안에 끝나거나 이미 끝남(계획 178-3 — 부하 분산기마다 하나, 문구에 도메인과 남은 날). 아직 받지 않은 인증서는 세지 않는다. 모든 노드가 `lb-tls`를 알아야 만든다 | **리더** | 부하 분산기 |
 | `--condition sdn_auto_failed` | SDN 자동 관리자의 그 노드 일(첫 세우기·chassis·중앙 더하기)이 두 번 이상 잇달아 실패했거나 영구 오류로 멈춤(계획 92, [SDN 자동 관리](network.md#자동-관리-계획-92)). 첫 세우기 중에도 본다. 모든 노드가 `sdn-builtin`을 알아야 만든다 | **리더** | 노드 |
 | `--condition node_wake_failed` | 대기 노드를 15분 안에 깨우지 못함(단계 `wake_failed`), 또는 대기 노드가 BMC로 켜졌는데 15분 넘게 들어오지 않음(계획 93, [에너지와 전원 관리](energy.md#경보감사prometheus)). 모든 노드가 `dpm`을 알아야 만든다 | **리더** | 노드 |
 | `--when 'gpu_xid'` 등 GPU 조건 다섯 | `gpu_xid`·`gpu_ecc_uncorrectable`·`gpu_temperature`·`gpu_missing`·`gpu_pool_exhausted`(계획 94, [GPU 경보](gpu.md#경보)) — `--condition`이 아니라 `--when`으로, 조건 트리에는 넣지 못한다. 모든 노드가 `gpu`를 알아야 만든다 | 노드(앞 셋)·**리더**(뒤 둘) | 노드·GPU 풀 |
@@ -1982,8 +1987,8 @@ orbivisorctl alert history --since 1h   # 보낸 알림(새 것부터, 기본 �
 - **SDN 경보 묶음.** `alert rule add-sdn-defaults --target T`(API `POST /api/v1/alert-rules/sdn-defaults {"targets": [...]}` → `{created,
   existing}`, 웹 SDN 보기의 "SDN 경보 켜기")가 `sdn-quorum-lost` critical 0초, `sdn-central-down`·`sdn-chassis-down` warning 60초,
   `sdn-gateway-unavailable` critical 30초, `sdn-gateway-failover` info, `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초,
-  `sdn-lb-member-down` warning 30초, `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초를 만든다(뒤의 둘은 모든 노드가
-  기능 `lb-metrics`를 알 때만). 같은 이름이 있으면 건드리지 않으므로 다시 불러도 된다. SDN 자동 관리(계획 92)면 SDN이 준비된 뒤
+  `sdn-lb-member-down` warning 30초, `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초(뒤의 둘은 모든 노드가
+  기능 `lb-metrics`를 알 때만), `sdn-lb-certificate-expiring` warning 0초(모든 노드가 `lb-tls`를 알 때만)를 만든다. 같은 이름이 있으면 건드리지 않으므로 다시 불러도 된다. SDN 자동 관리(계획 92)면 SDN이 준비된 뒤
   리더가 같은 규칙을 대상 없이 한 번 깐다(지운 것은 다시 깔지 않음). 모든 노드가 기능 `sdn-services`를
   알아야 SDN 조건을 쓸 수 있다(409 `cluster_upgrading`).
 

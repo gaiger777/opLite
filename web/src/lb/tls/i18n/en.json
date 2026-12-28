@@ -1,0 +1,34 @@
+{
+  "lbTls": {
+    "intro": "Upload certificates from a company CA or an isolated network and attach them to TLS listeners of load balancers. They don't renew by themselves, so replace them before they expire.",
+    "create": "Upload a certificate",
+    "createTitle": "Upload a TLS certificate",
+    "replace": "Replace certificate",
+    "replaceTitle": "Replace {{name}}",
+    "replaceHint": "Load balancers that use this certificate move to the new one without breaking connections.",
+    "names": "Domain names",
+    "expires": "Expires",
+    "expired": "Expired",
+    "daysLeft_one": "{{count}} day left",
+    "daysLeft_other": "{{count}} days left",
+    "usedBy": "Used by",
+    "unused": "None",
+    "empty": "No uploaded certificates",
+    "emptyHint": "Proxies need a certificate to accept HTTPS. For public domains you can also get one automatically with ACME in Settings › Certificates.",
+    "nameHint": "Lowercase letters, digits and hyphens (for example web-2027).",
+    "chain": "Certificate (PEM)",
+    "chainHint": "The server certificate first, then the intermediate certificates.",
+    "key": "Private key (PEM)",
+    "keyHint": "A key without a passphrase. It is not shown again after you save it.",
+    "created": "Uploaded certificate {{name}}.",
+    "replaced": "Replaced certificate {{name}}.",
+    "deleteTitle": "Delete certificate {{name}}?",
+    "deleteHint": "Deletes the certificate and its private key. This can't be undone. A certificate that a load balancer uses can't be deleted.",
+    "deleted": "Deleted certificate {{name}}.",
+    "errors": {
+      "chain": "Paste text that starts with -----BEGIN CERTIFICATE-----.",
+      "key": "Paste text that starts with a line like -----BEGIN PRIVATE KEY-----.",
+      "encrypted": "This key has a passphrase. Give the key without one."
+    }
+  }
+}

@@ -110,6 +110,12 @@ const WEB_LB = lbView(
   },
 );
 
+function noCertificates() {
+  return ["/tls-certificates", "/certificates"].map((path) =>
+    http.get(apiUrl(path), () => HttpResponse.json({ revision: 9, items: [] })),
+  );
+}
+
 function ready(lbs: unknown[]) {
   server.use(
     http.get(apiUrl("/sdn"), () => HttpResponse.json(sdnView([N1], [N1]))),
@@ -124,6 +130,7 @@ function ready(lbs: unknown[]) {
       }),
     ),
     http.get(apiUrl("/load-balancers"), () => HttpResponse.json({ revision: 9, items: lbs })),
+    ...noCertificates(),
   );
 }
 
@@ -572,6 +579,7 @@ it("keeps an external VIP on a network the user can't see and sends it only when
       }),
     ),
     http.get(apiUrl("/load-balancers"), () => HttpResponse.json({ revision: 9, items: [WEB_LB] })),
+    ...noCertificates(),
   );
   const sent: unknown[] = [];
   server.use(
@@ -619,6 +627,7 @@ it("says the router's external network is hidden when creating (review 2 #1)", a
       HttpResponse.json({ revision: 9, items: [], routed: [{ network: "t1", external: "" }] }),
     ),
     http.get(apiUrl("/load-balancers"), () => HttpResponse.json({ revision: 9, items: [] })),
+    ...noCertificates(),
   );
   const user = userEvent.setup();
   renderPage(<LoadBalancersPage />);
@@ -834,4 +843,144 @@ it("shows proxies and rules, and keeps the rules when something else is edited",
   const mode = await openPanel(user, "How it spreads traffic");
   await user.click(within(mode).getByRole("radio", { name: "SDN" }));
   expect(within(mode).getByText(/^A listener uses HTTP/)).toBeVisible();
+});
+
+const OWN = "019a0f3c-0000-7000-800d-000000000001";
+const HIDDEN = "019a0f3c-0000-7000-800d-000000000002";
+const TLS_NODE = {
+  ...PROXY_NODE,
+  status: { ...PROXY_NODE.status, features: [...PROXY_NODE.status.features, "lb-tls"] },
+};
+/** 올린 인증서 하나를 답하는 목록 */
+function withOwnCertificate() {
+  server.use(
+    http.get(apiUrl("/tls-certificates"), () =>
+      HttpResponse.json({
+        revision: 9,
+        items: [
+          {
+            id: OWN,
+            name: "own",
+            revision: 3,
+            labels: {},
+            spec: { chain_pem: "C" },
+            status: {},
+            names: ["www.a.test"],
+            not_before: 0,
+            not_after: 1_990_000_000,
+          },
+        ],
+      }),
+    ),
+  );
+}
+
+it("creates an HTTPS listener with a certificate and a redirect (plan 178-3)", async () => {
+  mockLists({ node: [TLS_NODE], network: [EXT, T1, T2], vm: [WEB, API] });
+  ready([]);
+  withOwnCertificate();
+  const sent: { spec: Record<string, unknown> }[] = [];
+  server.use(
+    http.post(apiUrl("/load-balancers"), async ({ request }) => {
+      const body = (await request.json()) as { name: string; spec: Record<string, unknown> };
+      sent.push(body);
+      return HttpResponse.json(
+        { id: "019a0f3c-0000-7000-800c-00000000000e", revision: 1, status: {}, ...body },
+        { status: 201 },
+      );
+    }),
+  );
+  const user = userEvent.setup();
+  const { container } = renderPage(<LoadBalancersPage />);
+  await user.click(await screen.findByRole("button", { name: "Create a load balancer" }));
+  await screen.findByRole("dialog", { name: "Create a load balancer" });
+  let listener = await openPanel(user, "Listener 1");
+  expect(within(listener).getByRole("checkbox", { name: "Accept TLS (HTTPS)" })).toBeDisabled();
+  await user.keyboard("{Escape}");
+  const mode = await openPanel(user, "How it spreads traffic");
+  await user.click(within(mode).getByRole("radio", { name: "Proxies" }));
+  await apply(user, mode);
+
+  // 80은 HTTPS로 보내기만 한다. 443에 TLS 리스너가 없으면 막는다.
+  listener = await openPanel(user, "Listener 1");
+  await user.click(within(listener).getByRole("checkbox", { name: "Read as HTTP" }));
+  await user.click(within(listener).getByRole("checkbox", { name: "Send every request to HTTPS" }));
+  expect(within(listener).getByText(/^Add a listener that accepts TLS/)).toBeVisible();
+  await apply(user, listener);
+
+  listener = await openPanel(user, "Add a listener");
+  expect(within(listener).getByLabelText("VIP port")).toHaveValue("443");
+  await apply(user, listener);
+  listener = await openPanel(user, "Listener 2");
+  await user.click(within(listener).getByRole("checkbox", { name: "Accept TLS (HTTPS)" }));
+  expect(within(listener).getByText("Choose at least one certificate.")).toBeVisible();
+  await choose(user, listener, "own");
+  await user.selectOptions(within(listener).getByLabelText("Lowest TLS version"), "1.3");
+  await expectNoAxeViolations(container);
+  await apply(user, listener);
+  await create(user);
+  await waitFor(() => expect(sent).toHaveLength(1));
+  const listeners = sent[0]!.spec.listeners as Record<string, unknown>[];
+  expect(listeners[0]!.http).toEqual({ rules: [], redirect_https: true });
+  expect(listeners[1]).toMatchObject({
+    port: 443,
+    tls: { certificates: [{ uploaded: OWN }], min_version: "1.3" },
+  });
+});
+
+it("shows certificates and keeps the ones the user can't see when editing", async () => {
+  const lb = {
+    ...HTTP_LB,
+    spec: {
+      ...HTTP_LB.spec,
+      listeners: [
+        { protocol: "tcp", port: 80, http: { rules: [], redirect_https: true } },
+        {
+          protocol: "tcp",
+          port: 443,
+          members: [{ ip: "10.10.0.9", port: 8080 }],
+          tls: { certificates: [{ acme: HIDDEN }, { uploaded: OWN }], min_version: "1.2" },
+        },
+      ],
+    },
+    members: [],
+    certificates: [
+      { listener: "tcp/443", certificate: { acme: HIDDEN }, state: "waiting" },
+      {
+        listener: "tcp/443",
+        certificate: { uploaded: OWN },
+        name: "own",
+        state: "ready",
+        not_after: 1_990_000_000,
+      },
+    ],
+  };
+  mockLists({ node: [TLS_NODE], network: [EXT, T1, T2], vm: [WEB, API] });
+  ready([lb]);
+  withOwnCertificate();
+  const bodies: Record<string, unknown>[] = [];
+  server.use(
+    http.patch(apiUrl(`/load-balancers/${lb.id}`), async ({ request }) => {
+      bodies.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json({ ...lb, revision: 10 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<LoadBalancersPage />);
+  await user.click(await screen.findByRole("button", { name: "Open load balancer http-lb" }));
+  const sheet = await screen.findByRole("dialog", { name: "Load balancer http-lb" });
+  expect(await within(sheet).findByText("Sends every request to HTTPS.")).toBeVisible();
+  const certs = within(sheet).getByRole("list", { name: "Certificates" });
+  expect(within(certs).getByText("A certificate you can't see")).toBeVisible();
+  expect(within(certs).getByText("Being issued")).toBeVisible();
+  expect(within(certs).getByText("own")).toBeVisible();
+
+  await user.click(within(sheet).getByRole("button", { name: "Edit" }));
+  await screen.findByRole("dialog", { name: "Edit load balancer http-lb" });
+  const description = await openPanel(user, "Description (optional)");
+  await user.type(within(description).getByLabelText("Description (optional)"), "x");
+  await apply(user, description);
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0]!.listeners).toEqual(lb.spec.listeners);
 });

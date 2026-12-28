@@ -75,6 +75,43 @@ pub(crate) enum LbCmd {
         #[command(subcommand)]
         cmd: RuleCmd,
     },
+    /// 리스너의 TLS(프록시를 켠 부하 분산기만): 인증서와 가장 낮은 버전, http를 https로 보내기
+    Tls {
+        #[command(subcommand)]
+        cmd: TlsCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum TlsCmd {
+    /// TLS로 받는다. 주지 않은 값은 지금 값이다.
+    Set {
+        lb: String,
+        #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
+        listener: (String, u16),
+        /// 인증서(여러 번, 처음 것이 기본). `NAME`은 올린 인증서(`cert uploaded`), `acme:NAME`은 `install`이 load_balancer인 ACME
+        /// 인증서. 주면 지금 목록을 통째로 바꾼다.
+        #[arg(long = "cert", value_name = "NAME|acme:NAME")]
+        certs: Vec<String>,
+        /// 받는 가장 낮은 버전(기본 1.2)
+        #[arg(long, value_name = "VERSION", value_parser = ["1.2", "1.3"])]
+        min_version: Option<String>,
+    },
+    /// 암호를 풀지 않고 그대로 나눈다.
+    Clear {
+        lb: String,
+        #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
+        listener: (String, u16),
+    },
+    /// 이 리스너의 모든 요청을 https로 보낸다(308). 리스너에 멤버·규칙이 없어야 하고 tcp/443이 TLS로 받아야 한다.
+    Redirect {
+        lb: String,
+        #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
+        listener: (String, u16),
+        /// 보내지 않는다.
+        #[arg(long)]
+        off: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -415,8 +452,29 @@ fn print_lb(
             cell(&li["protocol"]),
             cell(&li["port"]),
             arr(&li["members"]).len(),
-            if li["http"].is_object() { "HTTP, " } else { "" }
+            match (&li["http"], &li["tls"]) {
+                (Value::Object(_), Value::Object(_)) => "HTTPS, ",
+                (Value::Object(h), _) if h.get("redirect_https") == Some(&json!(true)) => {
+                    "HTTP to https, "
+                }
+                (Value::Object(_), _) => "HTTP, ",
+                (_, Value::Object(_)) => "TLS, ",
+                _ => "",
+            }
         )?;
+        let name = format!("{}/{}", cell(&li["protocol"]), cell(&li["port"]));
+        for c in arr(&l["certificates"]) {
+            if c["listener"] != name.as_str() {
+                continue;
+            }
+            let who = c["name"].as_str().unwrap_or("(hidden)");
+            let until = crate::cert::when(&c["not_after"]);
+            writeln!(
+                out,
+                "  certificate {who}: {}, until {until}",
+                cell(&c["state"])
+            )?;
+        }
         for (i, r) in arr(&li["http"]["rules"]).iter().enumerate() {
             let hosts: Vec<String> = arr(&r["hosts"]).iter().map(cell).collect();
             let mut when = Vec::new();
@@ -975,7 +1033,76 @@ pub(crate) async fn lb(
                             return Ok(json!({ "listeners": listeners }));
                         }
                     }
-                    listeners[i]["http"] = json!({ "rules": rules });
+                    if !listeners[i]["http"].is_object() {
+                        listeners[i]["http"] = json!({});
+                    }
+                    listeners[i]["http"]["rules"] = json!(rules);
+                    Ok(json!({ "listeners": listeners }))
+                },
+                err,
+            )
+            .await?;
+            writeln!(
+                out,
+                "load balancer {lb} {}/{}: {what}",
+                listener.0, listener.1
+            )?;
+        }
+        LbCmd::Tls { cmd } => {
+            let (lb, listener) = match &cmd {
+                TlsCmd::Set { lb, listener, .. }
+                | TlsCmd::Clear { lb, listener }
+                | TlsCmd::Redirect { lb, listener, .. } => (lb.clone(), listener.clone()),
+            };
+            let mut found = Vec::new();
+            if let TlsCmd::Set { certs, .. } = &cmd {
+                for c in certs {
+                    let (kind, path, name) = match c.strip_prefix("acme:") {
+                        Some(name) => ("acme", "certificates", name),
+                        None => ("uploaded", "tls-certificates", c.as_str()),
+                    };
+                    let got = client.get(&format!("/{path}/{}", seg(name))).await?;
+                    found.push(json!({ kind: got["id"] }));
+                }
+            }
+            let what = match &cmd {
+                TlsCmd::Set { .. } => "TLS saved",
+                TlsCmd::Clear { .. } => "TLS off",
+                TlsCmd::Redirect { off: false, .. } => "sends every request to https",
+                TlsCmd::Redirect { off: true, .. } => "no longer sends requests to https",
+            };
+            patch_lb(
+                client,
+                &lb,
+                |spec| {
+                    let mut listeners = arr(&spec["listeners"]);
+                    let i = listener_index(&listeners, &lb, &listener)?;
+                    let l = &mut listeners[i];
+                    match cmd {
+                        TlsCmd::Set { min_version, .. } => {
+                            if !l["tls"].is_object() {
+                                if found.is_empty() {
+                                    bail!("give at least one --cert");
+                                }
+                                l["tls"] = json!({});
+                            }
+                            let certs = (!found.is_empty()).then(|| json!(found));
+                            put(l, ["tls", "certificates"], certs);
+                            put(l, ["tls", "min_version"], min_version.map(Value::from));
+                        }
+                        TlsCmd::Clear { .. } => put(l, ["", "tls"], Some(Value::Null)),
+                        TlsCmd::Redirect { off: true, .. } => {
+                            if l["http"].is_object() {
+                                put(l, ["http", "redirect_https"], Some(Value::Null));
+                            }
+                        }
+                        TlsCmd::Redirect { .. } => {
+                            if !l["http"].is_object() {
+                                l["http"] = json!({});
+                            }
+                            l["http"]["redirect_https"] = json!(true);
+                        }
+                    }
                     Ok(json!({ "listeners": listeners }))
                 },
                 err,
@@ -1228,5 +1355,80 @@ mod tests {
             (&health["interval_secs"], &health["http_path"]),
             (&json!(9), &json!("/ok"))
         );
+    }
+
+    /// 이름을 id로 바꿔 보내고, 규칙을 더해도 다른 HTTP 칸이 남는다.
+    #[tokio::test]
+    async fn tls_sends_certificate_ids_and_keeps_the_rest() {
+        let (client, seen) = fake_api(|method, path| match (method, path) {
+            ("GET", "/api/v1/tls-certificates/web") => (200, json!({ "id": "c1" })),
+            ("GET", "/api/v1/certificates/pub") => (200, json!({ "id": "c2" })),
+            ("GET", "/api/v1/load-balancers/front?live=false") => (
+                200,
+                json!({ "name": "front", "revision": 7, "spec": { "network": "t1", "proxy": {},
+                    "listeners": [{ "protocol": "tcp", "port": 443,
+                        "tls": { "certificates": [{ "uploaded": "c0" }], "min_version": "1.2" },
+                        "http": { "rules": [], "redirect_https": true } }] } }),
+            ),
+            _ => (200, json!({})),
+        })
+        .await;
+        let listener = || ("tcp".to_string(), 443);
+        let front = || "front".to_string();
+        let set = |certs: &[&str], min_version: Option<&str>| LbCmd::Tls {
+            cmd: TlsCmd::Set {
+                lb: front(),
+                listener: listener(),
+                certs: certs.iter().map(|c| c.to_string()).collect(),
+                min_version: min_version.map(Into::into),
+            },
+        };
+        let cmds = [
+            set(&["web", "acme:pub"], None),
+            set(&[], Some("1.3")),
+            LbCmd::Tls {
+                cmd: TlsCmd::Clear {
+                    lb: front(),
+                    listener: listener(),
+                },
+            },
+            LbCmd::Tls {
+                cmd: TlsCmd::Redirect {
+                    lb: front(),
+                    listener: listener(),
+                    off: true,
+                },
+            },
+            LbCmd::Rule {
+                cmd: RuleCmd::Add {
+                    lb: front(),
+                    listener: listener(),
+                    hosts: vec![],
+                    path: Some("/api".into()),
+                    members: vec![],
+                    at: None,
+                },
+            },
+        ];
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        for cmd in cmds {
+            lb(&client, cmd, false, &mut out, &mut err).await.unwrap();
+        }
+        let seen = seen.lock().unwrap().clone();
+        let sent: Vec<&Value> = (seen.iter())
+            .filter(|s| s.line.starts_with("PATCH"))
+            .map(|s| &s.body["listeners"][0])
+            .collect();
+        assert_eq!(
+            sent[0]["tls"],
+            json!({ "certificates": [{ "uploaded": "c1" }, { "acme": "c2" }], "min_version": "1.2" })
+        );
+        assert_eq!(
+            sent[1]["tls"],
+            json!({ "certificates": [{ "uploaded": "c0" }], "min_version": "1.3" })
+        );
+        assert_eq!(sent[2].get("tls"), None);
+        assert_eq!(sent[3]["http"], json!({ "rules": [] }));
+        assert_eq!(sent[4]["http"]["redirect_https"], true);
     }
 }
