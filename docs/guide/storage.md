@@ -797,6 +797,8 @@ orbivisorctl pool create san --lvm-shared san --nvme-portal 10.0.0.5 --nvme-port
   확인에서 다시 붙인다. 인증은 DH-HMAC-CHAP(`DHHC-1:…` 키 전체, 배열의 키는 노드의 키와 달라야 함)이고 키는 CHAP 비밀처럼 쓰기만 한다.
   바꾸기는 `pool set --nvme-key-file`·`--no-nvme-auth`·`--nvme-portal`이고 있는 연결은 끊지 않는다. **TLS는 없다**: 자료가 평문으로 흐르므로
   SAN 전용 망을 쓰거나 볼륨 암호화를 켠다. 인증이 없으면 그 망에서 배열에 닿는 누구나 붙을 수 있다.
+- **확인한 범위.** NVMe/TCP는 Linux 커널 타깃(`nvmet-tcp`, 포털 둘, 양방향 인증)으로 확인했다. **실제 배열로는 확인하지 않았고**,
+  iSCSI의 multipathd 자동 설정도 실기로 확인하지 않았다.
 - **경보.** 경로가 일부 끊긴 노드가 있으면 기본 규칙 `default-pool-path-down`이 울린다(iSCSI의 빠진 세션도). 모두 끊기면 풀이 준비 안 됨이다.
 
 ### 손으로 준비하기
