@@ -59,6 +59,8 @@ impl BgpAgent {
             me,
             speakers: None,
             applied: None,
+            vrfs: BTreeMap::new(),
+            uncleaned: None,
             checked: None,
             wrote: None,
         };
@@ -92,6 +94,10 @@ struct Agent {
     speakers: Option<Speakers>,
     /// 마지막으로 맞춘 것과 그 결과
     applied: Option<(Speakers, Failures, Instant)>,
+    /// 맞출 때 있던 VRF
+    vrfs: BTreeMap<String, u32>,
+    /// 치우지 못한 때(OVS가 멈춘 노드 따위)
+    uncleaned: Option<Instant>,
     checked: Option<Instant>,
     /// 마지막으로 노드 상태에 쓴 때
     wrote: Option<Instant>,
@@ -142,18 +148,24 @@ impl Agent {
             return Ok(());
         }
         let vrfs = if all.is_empty() {
-            BTreeSet::new()
+            BTreeMap::new()
         } else {
             self.bgp.vrfs().await?
         };
         let here: Speakers = all
             .iter()
-            .filter(|(s, _)| vrfs.contains(&vrf_name(s.router)))
+            .filter(|(s, _)| vrfs.contains_key(&vrf_name(s.router)))
             .cloned()
             .collect();
         let fresh = self.applied.as_ref().is_some_and(|(was, done, at)| {
-            *was == here && at.elapsed() < if done.is_empty() { REFRESH } else { CHECK }
+            *was == here
+                && self.vrfs == vrfs
+                && at.elapsed() < if done.is_empty() { REFRESH } else { CHECK }
         });
+        let wait = if all.is_empty() { REFRESH } else { CHECK };
+        if here.is_empty() && self.uncleaned.is_some_and(|t| t.elapsed() < wait) {
+            return Ok(());
+        }
         if !fresh {
             let unsupported = match here.is_empty() {
                 true => None,
@@ -172,13 +184,18 @@ impl Agent {
                 (_, Some(why)) => all(why),
                 (Ok(failed), None) => failed,
                 // 라우터가 없을 때의 실패는 치우지 못한 것이다. 다시 해 본다.
-                (Err(e), None) if here.is_empty() => return Err(e.into()),
+                (Err(e), None) if here.is_empty() => {
+                    self.uncleaned = Some(Instant::now());
+                    return Err(e.into());
+                }
                 (Err(e), None) => all(e.to_string()),
             };
             if !done.is_empty() {
                 tracing::warn!(errors = ?done, "cannot run router BGP");
             }
             self.applied = Some((here, done, Instant::now()));
+            self.vrfs = vrfs;
+            self.uncleaned = None;
             self.checked = None;
         }
         if self.checked.is_none_or(|t| t.elapsed() >= CHECK) {

@@ -83,19 +83,21 @@ impl Bgp {
         Self { tag: tag.into() }
     }
 
-    /// 이 노드에 있는 VRF 장치의 이름
-    pub async fn vrfs(&self) -> Result<BTreeSet<String>, DriverError> {
+    /// 이 노드에 있는 VRF 장치의 이름과 번호. 같은 이름으로 다시 만든 VRF는 번호가 다르다.
+    pub async fn vrfs(&self) -> Result<BTreeMap<String, u32>, DriverError> {
         #[derive(Deserialize)]
         struct Link {
             #[serde(default)]
             ifname: String,
+            #[serde(default)]
+            ifindex: u32,
         }
         let out = run("ip", &["-j", "link", "show", "type", "vrf"]).await?;
         let links: Vec<Link> = serde_json::from_str(&out).map_err(|e| DriverError::ToolFailed {
             tool: "ip",
             stderr: format!("unexpected output: {e}"),
         })?;
-        Ok(links.into_iter().map(|l| l.ifname).collect())
+        Ok(links.into_iter().map(|l| (l.ifname, l.ifindex)).collect())
     }
 
     /// 이 노드에서 BGP를 쓸 수 없는 까닭
@@ -112,7 +114,8 @@ impl Bgp {
     }
 
     /// 장치와 FRR을 `speakers`(이 노드가 게이트웨이인 라우터와 그 외부 포트의 MAC)에 맞춘다. 비면 모두 치운다.
-    /// 장치를 만들지 못한 라우터와 까닭을 돌려준다(나머지는 그대로 돈다).
+    /// 장치를 맞추지 못한 라우터와 까닭을 돌려준다. 그 라우터도 FRR 설정에는 남긴다: 명령 하나가 잠깐 실패했다고 돌던 세션과
+    /// 광고를 거두지 않는다.
     pub async fn sync(
         &self,
         speakers: &[(Speaker, MacAddr)],
@@ -129,14 +132,14 @@ impl Bgp {
             let load = ["-f", "/dev/stdin"];
             run_in(None, "nft", &load, Some(FILTER.as_bytes())).await?;
         }
-        let (mut ready, mut failed) = (Vec::new(), BTreeMap::new());
+        let mut failed = BTreeMap::new();
         for (s, mac) in speakers {
-            match self.ensure_port(s, *mac).await {
-                Ok(()) => ready.push(s.clone()),
-                Err(e) => _ = failed.insert(s.router, e.to_string()),
+            if let Err(e) = self.ensure_port(s, *mac).await {
+                failed.insert(s.router, e.to_string());
             }
         }
-        apply(&config(&ready)).await?;
+        let all: Vec<Speaker> = speakers.iter().map(|(s, _)| s.clone()).collect();
+        apply(&config(&all)).await?;
         Ok(failed)
     }
 
@@ -181,11 +184,11 @@ impl Bgp {
         // 게스트 통신이 이 장치를 지나 노드의 다른 곳으로 가지 않게 하고, 링크 전용 주소는 아래에서 직접 넣는다(커널이 만들면
         // 라우터 포트의 답 때문에 중복으로 걸린다).
         run("ip", &["link", "set", &dev, "addrgenmode", "none"]).await?;
-        run(
-            "sysctl",
-            &["-q", "-w", &format!("net.ipv4.conf.{dev}.forwarding=0")],
-        )
-        .await?;
+        // `arp_ignore`: 외부망에서 노드의 다른 주소(관리 주소 따위)를 묻는 ARP에 라우터의 MAC으로 답하지 않는다.
+        for set in ["forwarding=0", "arp_ignore=1"] {
+            let set = format!("net.ipv4.conf.{dev}.{set}");
+            run("sysctl", &["-q", "-w", &set]).await?;
+        }
         // IPv6를 끈 커널에는 없다.
         if Path::new("/proc/sys/net/ipv6").exists() {
             for key in ["forwarding", "accept_ra"] {
