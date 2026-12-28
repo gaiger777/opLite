@@ -93,8 +93,8 @@ if [ -n "$IMAGE_DEB" ]; then
 	apt-get install -y --no-install-recommends "$IMAGE_DEB"
 	[ "$(dpkg-query -W -f '${Version}' orbivisor-restore-image)" = "$VERSION" ] || fail "orbivisor-restore-image 버전"
 	R=/usr/share/orbivisor/restore/x86_64
-	for path in "$R/vmlinuz" "$R/initrd.img" "$R/manifest.json" /usr/share/doc/orbivisor-restore-image/copyright \
-		/usr/share/doc/orbivisor-restore-image/debian.lock; do
+	for path in "$R/vmlinuz" "$R/initrd.img" "$R/proxy.img" "$R/manifest.json" /usr/share/doc/orbivisor-restore-image/copyright \
+		/usr/share/doc/orbivisor-restore-image/debian.lock /usr/share/doc/orbivisor-restore-image/proxy.lock; do
 		[ "$(stat -c '%a %U' "$path")" = "644 root" ] || fail "$path: $(stat -c '%a %U' "$path" 2>&1)"
 	done
 	grep -q "\"image_version\": \"orbivisor $VERSION lock-" "$R/manifest.json" || fail "manifest: $(cat "$R/manifest.json")"
@@ -102,7 +102,7 @@ if [ -n "$IMAGE_DEB" ]; then
 	# initrd는 zstd, 커널은 bzImage, 해시는 manifest와 같다
 	[ "$(od -An -tx1 -N4 "$R/initrd.img" | tr -d ' ')" = 28b52ffd ] || fail "initrd.img is not zstd"
 	[ "$(dd if="$R/vmlinuz" bs=1 skip=514 count=4 2>/dev/null)" = HdrS ] || fail "vmlinuz is not a bzImage"
-	for f in vmlinuz initrd.img; do
+	for f in vmlinuz initrd.img proxy.img; do
 		grep -q "\"$f\": \"$(sha256sum "$R/$f" | cut -d' ' -f1)\"" "$R/manifest.json" || fail "$f hash is not in manifest.json"
 	done
 	dpkg --verify orbivisor-restore-image || fail "dpkg --verify orbivisor-restore-image"

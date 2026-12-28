@@ -99,6 +99,10 @@ xt_conntrack xt_MASQUERADE xt_addrtype xt_comment xt_mark xt_multiport xt_nat
 ip_tables ip6_tables iptable_nat iptable_filter ip6table_nat ip6table_filter ip_set ip_vs
 """.split()
 
+# 부하 분산 프록시(계획 178)의 커널이 올릴 모듈. 디스크가 없다.
+PROXY_MODULES = "virtio_pci virtio_net virtio_rng virtio_balloon virtio_console gpio_keys button evdev".split()
+PROXY_PROGRAMS = [("usr/sbin/haproxy", "bin/haproxy")]
+
 # sysroot(Debian deb을 푼 곳)에서 initramfs로 가져올 프로그램: (sysroot 경로, initramfs 경로)
 PROGRAMS = [("usr/sbin/blkid", "bin/blkid"), ("usr/sbin/lvm", "bin/lvm")]
 AGENT = "bin/orbivisor-restore-agent"
@@ -294,8 +298,8 @@ def modinfo(data, label):
     return out
 
 
-def collect_modules(sysroot, release, tree, box):
-    """MODULES와 그 의존을 tree/lib/modules/<release>/에 풀어 넣고 modules.order를 쓴다. `box`면 BOX_MODULES와 modules.box도."""
+def collect_modules(sysroot, release, tree, lists):
+    """`lists`((파일, 모듈들))의 모듈과 그 의존을 tree/lib/modules/<release>/에 풀어 넣고, 올릴 차례를 그 파일에 쓴다."""
     src = os.path.join(sysroot, "usr/lib/modules", release)
     if not os.path.isdir(src):
         die(f"no kernel modules for {release} in the kernel package (usr/lib/modules/{release})")
@@ -342,7 +346,6 @@ def collect_modules(sysroot, release, tree, box):
         order.append(name)
 
     dst = os.path.join(tree, "lib/modules", release)
-    lists = [("modules.order", MODULES)] + ([("modules.box", BOX_MODULES)] if box else [])
     for file, wanted in lists:
         order = []
         seen = set()
@@ -483,7 +486,8 @@ def write_cpio(tree, out):
         f.write(newc_entry(0, "TRAILER!!!", 0))
 
 
-def cmd_assemble(args):
+def start_tree(args, programs):
+    """에이전트와 프로그램, 그 라이브러리를 새 나무에 넣는다."""
     tree = args.tree
     if os.path.exists(tree):
         shutil.rmtree(tree)
@@ -492,17 +496,28 @@ def cmd_assemble(args):
     if agent.interp() or agent.needed():
         die(f"{args.agent}: the agent must be a static binary (build it for {args.arch}-unknown-linux-musl)")
     install(args.agent, os.path.join(tree, AGENT), 0o755)
-    programs = []
-    for src, dst in PROGRAMS:
+    installed = []
+    for src, dst in programs:
         found = resolve_in_sysroot(args.sysroot, src)
         if not found:
-            die(f"/{src} is not in the packages in debian.lock")
+            die(f"/{src} is not in the packages in the lock file")
         install(found, os.path.join(tree, dst), 0o755)
-        programs.append((found, "/" + dst))
-    collect_libraries(args.arch, args.sysroot, tree, programs)
-    collect_modules(args.sysroot, args.release, tree, box=True)
-    write_text(os.path.join(tree, "etc/lvm/lvm.conf"), LVM_CONF)
+        installed.append((found, "/" + dst))
+    collect_libraries(args.arch, args.sysroot, tree, installed)
     write_text(os.path.join(tree, "etc/orbivisor/image-version"), args.image_version + "\n")
+    return tree
+
+
+def cmd_assemble(args):
+    tree = start_tree(args, PROGRAMS)
+    collect_modules(args.sysroot, args.release, tree, [("modules.order", MODULES), ("modules.box", BOX_MODULES)])
+    write_text(os.path.join(tree, "etc/lvm/lvm.conf"), LVM_CONF)
+    write_cpio(tree, args.cpio)
+
+
+def cmd_assemble_proxy(args):
+    tree = start_tree(args, PROXY_PROGRAMS)
+    collect_modules(args.kernel_sysroot, args.release, tree, [("modules.proxy", PROXY_MODULES)])
     write_cpio(tree, args.cpio)
 
 
@@ -569,7 +584,7 @@ def cmd_assemble_test_guest(args):
     for applet in TEST_GUEST_APPLETS:
         os.symlink("busybox", os.path.join(tree, "bin", applet))
     collect_libraries(args.arch, args.sysroot, tree, [(qga, "/bin/qemu-ga")])
-    collect_modules(args.sysroot, args.release, tree, box=False)
+    collect_modules(args.sysroot, args.release, tree, [("modules.order", MODULES)])
     init = os.path.join(tree, "init")
     write_text(init, TEST_GUEST_INIT)
     os.chmod(init, 0o755)
@@ -594,12 +609,15 @@ def cmd_manifest(args):
         "arch": args.arch,
         # 강한 격리 컨테이너를 켤 수 있는 이미지(`opl.box=1`, 계획 176)
         "box": 1,
-        "files": {name: sha256(os.path.join(args.dir, name)) for name in (kernel, "initrd.img")},
+        "files": {name: sha256(os.path.join(args.dir, name)) for name in (kernel, "initrd.img", "proxy.img")},
         "image_version": args.image_version,
         "initrd": "initrd.img",
         "kernel": kernel,
         "kernel_release": args.release,
         "proto": args.proto,
+        # 부하 분산 프록시(`opl.proxy=1`, 계획 178)와 그 HAProxy 버전
+        "proxy": "proxy.img",
+        "proxy_version": args.proxy_version,
     }
     with open(os.path.join(args.dir, "manifest.json"), "w") as f:
         json.dump(manifest, f, indent=2, sort_keys=True)
@@ -619,6 +637,10 @@ def main():
     a.add_argument("--arch", choices=ARCHES, required=True)
     for opt in ("--sysroot", "--release", "--agent", "--image-version", "--tree", "--cpio"):
         a.add_argument(opt, required=True)
+    x = sub.add_parser("assemble-proxy")
+    x.add_argument("--arch", choices=ARCHES, required=True)
+    for opt in ("--sysroot", "--kernel-sysroot", "--release", "--agent", "--image-version", "--tree", "--cpio"):
+        x.add_argument(opt, required=True)
     t = sub.add_parser("assemble-test-guest")
     t.add_argument("--arch", choices=ARCHES, required=True)
     for opt in ("--sysroot", "--release", "--tree", "--cpio"):
@@ -628,12 +650,14 @@ def main():
     m.add_argument("--release", required=True)
     m.add_argument("--image-version", required=True)
     m.add_argument("--proto", type=int, required=True)
+    m.add_argument("--proxy-version", required=True)
     m.add_argument("--dir", required=True)
     args = p.parse_args()
     {
         "config": cmd_config,
         "kernel": cmd_kernel,
         "assemble": cmd_assemble,
+        "assemble-proxy": cmd_assemble_proxy,
         "assemble-test-guest": cmd_assemble_test_guest,
         "manifest": cmd_manifest,
     }[args.cmd](args)

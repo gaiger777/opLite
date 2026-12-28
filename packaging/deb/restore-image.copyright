@@ -8,12 +8,12 @@ License: Apache-2.0
 Comment: The restore agent (/bin/orbivisor-restore-agent and /init in initrd.img).
 
 Files: usr/share/orbivisor/restore/*
-Copyright: The authors of the Linux kernel, LVM2, util-linux, the GNU C Library and the other Debian packages listed in debian.lock
+Copyright: The authors of the Linux kernel, LVM2, util-linux, the GNU C Library and HAProxy, OpenSSL and the other Debian packages listed in debian.lock and proxy.lock
 License: GPL-2 and LGPL-2.1+ and others
 Comment: The kernel (vmlinuz), its modules and the programs and libraries in
- initrd.img other than the restore agent are unmodified files from the
+ initrd.img and proxy.img other than the restore agent are unmodified files from the
  Debian 13 binary packages listed with their versions and SHA-256 in
- /usr/share/doc/orbivisor-restore-image/debian.lock. The sources of those
+ /usr/share/doc/orbivisor-restore-image/debian.lock and proxy.lock. The sources of those
  exact versions are on https://snapshot.debian.org/, and their copyright
  files are in the same Debian packages.
 

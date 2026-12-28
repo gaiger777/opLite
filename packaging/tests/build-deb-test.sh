@@ -392,6 +392,7 @@ fake_image() {
 	mkdir -p "$WORK/image"
 	printf 'kernel' >"$WORK/image/vmlinuz"
 	printf 'initrd' >"$WORK/image/initrd.img"
+	printf 'proxy' >"$WORK/image/proxy.img"
 	chmod 0600 "$WORK/image/initrd.img"
 	printf '{\n  "arch": "%s",\n  "image_version": "%s",\n  "proto": 1\n}\n' "${2:-x86_64}" "$1" >"$WORK/image/manifest.json"
 }
@@ -404,11 +405,14 @@ if [ "$code" -eq 0 ] && [ "$(sed -n 3p "$WORK/stdout")" = "$WORK/out/orbivisor-r
 	[ -f "$WORK/out/orbivisor-restore-image_0.1.0~ci7_amd64.deb" ] &&
 	[ "$(cd "$I" && find usr ! -type d | LC_ALL=C sort)" = "usr/share/doc/orbivisor-restore-image/copyright
 usr/share/doc/orbivisor-restore-image/debian.lock
+usr/share/doc/orbivisor-restore-image/proxy.lock
 $R/initrd.img
 $R/manifest.json
+$R/proxy.img
 $R/vmlinuz" ] && cmp -s "$WORK/image/initrd.img" "$I/$R/initrd.img" &&
 	[ -n "$(find "$I/$R/initrd.img" -perm 0644)" ] &&
 	cmp -s "$DEB_DIR/../restore-image/debian.lock" "$I/usr/share/doc/orbivisor-restore-image/debian.lock" &&
+	cmp -s "$DEB_DIR/../restore-image/proxy.lock" "$I/usr/share/doc/orbivisor-restore-image/proxy.lock" &&
 	grep -qx 'Package: orbivisor-restore-image' "$I/DEBIAN/control" &&
 	grep -qx 'Version: 0.1.0~ci7' "$I/DEBIAN/control" &&
 	grep -qx 'Architecture: amd64' "$I/DEBIAN/control" &&

@@ -115,7 +115,7 @@ fi
 IMAGE_SRC=${ORBIVISOR_RESTORE_IMAGE_DIR:-}
 IMAGE_LOCK="$ROOT/packaging/restore-image/debian.lock"
 if [ -n "$IMAGE_SRC" ]; then
-	for f in vmlinuz initrd.img manifest.json; do
+	for f in vmlinuz initrd.img proxy.img manifest.json; do
 		[ -f "$IMAGE_SRC/$f" ] || {
 			echo "build-deb: ORBIVISOR_RESTORE_IMAGE_DIR has no $f (packaging/restore-image/build.sh --arch x86_64 --out <dir>)" >&2
 			exit 1
@@ -199,10 +199,11 @@ debian_dir "$TRANS" "$DEB_DIR/oplite.control.in"
 # 도우미 이미지 패키지: 이미지 파일, copyright, 이미지를 만든 debian.lock(들어 있는 Debian 바이너리의 출처)
 if [ -n "$IMAGE_SRC" ]; then
 	mkdir -p "$IMAGE/usr/share/orbivisor/restore/x86_64" "$IMAGE/usr/share/doc/orbivisor-restore-image"
-	install -m 0644 "$IMAGE_SRC/vmlinuz" "$IMAGE_SRC/initrd.img" "$IMAGE_SRC/manifest.json" \
+	install -m 0644 "$IMAGE_SRC/vmlinuz" "$IMAGE_SRC/initrd.img" "$IMAGE_SRC/proxy.img" "$IMAGE_SRC/manifest.json" \
 		"$IMAGE/usr/share/orbivisor/restore/x86_64/"
 	install -m 0644 "$DEB_DIR/restore-image.copyright" "$IMAGE/usr/share/doc/orbivisor-restore-image/copyright"
 	install -m 0644 "$IMAGE_LOCK" "$IMAGE/usr/share/doc/orbivisor-restore-image/debian.lock"
+	install -m 0644 "$ROOT/packaging/restore-image/proxy.lock" "$IMAGE/usr/share/doc/orbivisor-restore-image/proxy.lock"
 	debian_dir "$IMAGE" "$DEB_DIR/restore-image.control.in"
 fi
 

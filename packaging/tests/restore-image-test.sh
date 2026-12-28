@@ -158,6 +158,13 @@ def write_lock(path, debs):
         f.write("'\n")
 
 write_lock(os.path.join(work, "debian.lock"), debs)
+# 부하 분산 프록시(계획 178): haproxy(libssl을 거쳐 libc). libc는 debian.lock의 것과 다른 파일이다.
+proxy_libc = ("libc6", deb("proxy-libc6", {f"{T}/libc.so.6": (elf(needed=["ld-linux-x86-64.so.2"]) + b"proxy", 0o644),
+                                           f"{T}/ld-linux-x86-64.so.2": (elf(etype=3), 0o644)}))
+haproxy = ("haproxy", deb("haproxy", {"usr/sbin/haproxy": (elf(interp=INTERP, needed=["libssl.so.3", "libc.so.6"]), 0o755)}))
+libssl = ("libssl3t64", deb("libssl3t64", {f"{T}/libssl.so.3": (elf(needed=["libc.so.6"]), 0o644)}))
+write_lock(os.path.join(work, "proxy.lock"), [haproxy, libssl, proxy_libc])
+write_lock(os.path.join(work, "proxy-nossl.lock"), [haproxy, proxy_libc])
 # 시험 게스트(--test-guest): qemu-ga(glib을 거쳐 libc), 정적 busybox
 guest = [("qemu-guest-agent", deb("qemu-guest-agent", {"usr/sbin/qemu-ga": (elf(interp=INTERP, needed=["libglib-2.0.so.0", "libc.so.6"]), 0o755)})),
          ("libglib2.0-0t64", deb("libglib2.0-0t64", {f"{T}/libglib-2.0.so.0": (elf(needed=["libc.so.6"]), 0o644)})),
@@ -173,7 +180,7 @@ run() {
 	out=$1
 	shift
 	code=0
-	bash "$BUILD" --out "$out" --cache "$WORK/cache" "$@" >"$WORK/log" 2>&1 || code=$?
+	bash "$BUILD" --out "$out" --cache "$WORK/cache" --proxy-lock "$WORK/proxy.lock" "$@" >"$WORK/log" 2>&1 || code=$?
 }
 expect_fail() {
 	if [ "$code" -eq "$2" ] && grep -qF -- "$3" "$WORK/log"; then
@@ -209,9 +216,9 @@ import hashlib, json, os, sys
 d, lock, rel = sys.argv[1:4]
 m = json.load(open(os.path.join(d, "manifest.json")))
 sha = lambda n: hashlib.sha256(open(os.path.join(d, n), "rb").read()).hexdigest()
-assert m == {"arch": "x86_64", "box": 1, "files": {"vmlinuz": sha("vmlinuz"), "initrd.img": sha("initrd.img")},
+assert m == {"arch": "x86_64", "box": 1, "files": {"vmlinuz": sha("vmlinuz"), "initrd.img": sha("initrd.img"), "proxy.img": sha("proxy.img")},
              "image_version": f"orbivisor 9.9.9 lock-{lock}", "initrd": "initrd.img", "kernel": "vmlinuz",
-             "kernel_release": rel, "proto": 4}, m
+             "kernel_release": rel, "proto": 4, "proxy": "proxy.img", "proxy_version": "1.0"}, m
 EOF
 	ok "manifest.json(이미지 판 = 판 + 잠금 파일 해시, 파일 해시, 통신 규약 판)"
 else
@@ -284,9 +291,27 @@ else
 	fail "modules.box: $(cat "$BOX" 2>&1)"
 fi
 
+# proxy.img(계획 178): HAProxy와 자기 잠금 파일의 라이브러리만. 복원 도우미의 프로그램과 파일 시스템 모듈은 없다.
+mkdir -p "$WORK/p"
+zstd -dcq "$WORK/out1/proxy.img" | bsdtar -xf - -C "$WORK/p" --exclude ./dev/console
+PROXY="$WORK/p/lib/modules/$REL/modules.proxy"
+if [ "$(readlink "$WORK/p/init")" = bin/orbivisor-restore-agent ] && [ -x "$WORK/p/bin/haproxy" ] &&
+	[ "$(cd "$WORK/p/bin" && echo *)" = "haproxy orbivisor-restore-agent" ] &&
+	[ "$(cd "$WORK/p/lib/x86_64-linux-gnu" && echo *)" = "libc.so.6 libssl.so.3" ] &&
+	tail -c 5 "$WORK/p/lib/x86_64-linux-gnu/libc.so.6" | grep -q proxy &&
+	grep -q '/virtio_net\.ko$' "$PROXY" && ! grep -qE 'ext4|btrfs|overlay|nf_tables' "$PROXY" &&
+	[ "$(find "$WORK/p/lib/modules" -name '*.ko' | wc -l)" -eq "$(wc -l <"$PROXY")" ]; then
+	ok "proxy.img: HAProxy, proxy.lock의 라이브러리, 네트워크 모듈만"
+else
+	fail "proxy.img: $(find "$WORK/p" -type f; cat "$PROXY" 2>&1)"
+fi
+run "$WORK/o" --arch x86_64 --agent "$WORK/agent" --lock "$LOCK" --version 9.9.9 --proxy-lock "$WORK/proxy-nossl.lock"
+expect_fail "proxy.lock에 라이브러리가 빠지면 이름을 알리고 실패" 1 "libssl.so.3 (needed by /bin/haproxy)"
+
 # 재현: 같은 입력이면 같은 바이트
 run "$WORK/out2" --arch x86_64 --agent "$WORK/agent" --lock "$LOCK" --version 9.9.9
 if [ "$code" -eq 0 ] && cmp -s "$WORK/out1/initrd.img" "$WORK/out2/initrd.img" &&
+	cmp -s "$WORK/out1/proxy.img" "$WORK/out2/proxy.img" &&
 	cmp -s "$WORK/out1/manifest.json" "$WORK/out2/manifest.json" && cmp -s "$WORK/out1/vmlinuz" "$WORK/out2/vmlinuz"; then
 	ok "두 번 빌드하면 같은 바이트"
 else
@@ -324,7 +349,7 @@ run "$WORK/obad" --arch x86_64 --agent "$WORK/agent" --lock "$WORK/nolib.lock" -
 expect_fail "빠진 라이브러리는 이름과 필요로 한 프로그램을 알린다" 1 "libdevmapper.so.1.02.1 (needed by /bin/lvm)"
 grep -v '^lvm2 ' "$LOCK" >"$WORK/nolvm.lock"
 run "$WORK/obad" --arch x86_64 --agent "$WORK/agent" --lock "$WORK/nolvm.lock" --version 9.9.9
-expect_fail "lvm이 없으면 실패" 1 "/usr/sbin/lvm is not in the packages in debian.lock"
+expect_fail "lvm이 없으면 실패" 1 "/usr/sbin/lvm is not in the packages in the lock file"
 
 # 커널 설정 탐침: 필요한 값이 없으면 실패(가짜 커널 deb의 설정에서 CONFIG_RD_ZSTD를 뺀 deb)
 python3 -I - "$WORK" <<'PY'
