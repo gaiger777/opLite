@@ -2816,6 +2816,7 @@ mod tests {
             mirrors: Vec::new(),
             bgp: Vec::new(),
             evpn: None,
+            usb: Vec::new(),
         };
         n
     }

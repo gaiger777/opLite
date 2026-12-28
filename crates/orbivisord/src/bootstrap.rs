@@ -490,6 +490,7 @@ async fn record_node(
             mirrors: Vec::new(),
             bgp: Vec::new(),
             evpn: None,
+            usb: Vec::new(),
         };
         true
     })
@@ -1614,6 +1615,7 @@ pub(crate) mod tests {
                 "sdn-failover",
                 "router-bgp",
                 "evpn-zone",
+                "usb-redirect",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1791,6 +1793,7 @@ pub(crate) mod tests {
                 "sdn-failover",
                 "router-bgp",
                 "evpn-zone",
+                "usb-redirect",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1987,6 +1990,7 @@ pub(crate) mod tests {
                 "sdn-failover",
                 "router-bgp",
                 "evpn-zone",
+                "usb-redirect",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2403,6 +2407,7 @@ pub(crate) mod tests {
                     "sdn-failover",
                     "router-bgp",
                     "evpn-zone",
+                    "usb-redirect",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

@@ -366,6 +366,7 @@ struct Services {
     hardware: Option<crate::hardware::HardwareWatch>,
     /// 노드 GPU 루프(계획 94-2, Linux만)
     gpu: Option<crate::gpu::GpuKeeper>,
+    usb: Option<crate::usb::UsbKeeper>,
     /// 지표를 분마다 기록 파일에 쓰고 VM 기록을 주인 노드에 밀어 넘긴다(`[metrics] history = false`면 없다).
     history: Option<HistoryWriter>,
     /// VXLAN 네트워크의 장치를 맞춘다(호스트 네트워크가 없으면 없다).
@@ -474,6 +475,9 @@ impl Services {
         }
         if let Some(gpu) = self.gpu {
             gpu.shutdown().await;
+        }
+        if let Some(usb) = self.usb {
+            usb.shutdown().await;
         }
         // 측정기가 멈춘 뒤 마지막 점까지 쓴다.
         if let Some(history) = self.history {
@@ -1653,6 +1657,12 @@ impl Member {
                 crate::gpu::GpuKeeper::spawn(cluster.clone(), c)
             })
         });
+        // 꽂힌 USB 장치 찾기(계획 187, Linux만)
+        let usb = cfg!(target_os = "linux").then(|| {
+            on(&rt.work, || {
+                crate::usb::UsbKeeper::spawn(cluster.clone(), "/".into())
+            })
+        });
         let history = history.enabled().then(|| {
             let pusher = Arc::new(PeerPusher {
                 cluster: cluster.clone(),
@@ -2104,6 +2114,7 @@ impl Member {
                 metering,
                 hardware,
                 gpu,
+                usb,
                 history,
                 overlay,
                 wire,

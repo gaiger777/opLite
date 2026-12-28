@@ -47,6 +47,10 @@ pub mod selinux;
 pub mod split;
 pub mod storage;
 pub mod tpm;
+// 노드에 꽂힌 USB 장치(계획 187)
+pub mod usb;
+pub mod usb_relay;
+pub mod usb_unit;
 pub mod vip;
 // 노드 간 암호화(계획 182)
 pub mod wire;

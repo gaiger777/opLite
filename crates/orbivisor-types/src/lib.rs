@@ -125,6 +125,7 @@ pub mod tpm_identity;
 pub mod two_factor;
 pub mod update_bundle;
 pub mod upgrade;
+pub mod usb;
 pub mod user_prefs;
 pub mod version;
 pub mod vip;

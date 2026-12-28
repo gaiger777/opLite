@@ -355,6 +355,10 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub evpn: Option<crate::evpn::NodeEvpn>,
+    /// 꽂힌 USB 장치(계획 187, 허브 빼고 포트 순서). 바뀔 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub usb: Vec<crate::usb::UsbDevice>,
 }
 
 /// 불안정 표시(`NodeStatus.unstable`, 계획 117 §b)
@@ -1108,6 +1112,7 @@ pub const FEATURES: &[&str] = &[
     SDN_FAILOVER,
     ROUTER_BGP,
     EVPN_ZONE,
+    USB_REDIRECT,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1513,6 +1518,8 @@ pub const SDN_FAILOVER: &str = "sdn-failover";
 pub const ROUTER_BGP: &str = "router-bgp";
 /// EVPN 영역(계획 185): 영역 종류 `evpn`, `Vxlan.evpn`, `NodeStatus.evpn`. 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const EVPN_ZONE: &str = "evpn-zone";
+/// USB 장치 연결(계획 187): `VmSpec.usb`, `NodeStatus.usb`. 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const USB_REDIRECT: &str = "usb-redirect";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2501,6 +2508,7 @@ mod tests {
                 "sdn-failover",
                 "router-bgp",
                 "evpn-zone",
+                "usb-redirect",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

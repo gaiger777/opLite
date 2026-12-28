@@ -185,6 +185,7 @@ async fn node_with(
         mirrors: Vec::new(),
         bgp: Vec::new(),
         evpn: None,
+        usb: Vec::new(),
     };
     tweak(&mut node);
     env.cluster.create(&node).await.unwrap();

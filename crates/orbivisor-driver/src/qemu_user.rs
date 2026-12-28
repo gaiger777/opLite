@@ -77,6 +77,11 @@ pub async fn resolve(qemu: &Path, name: &str) -> QemuUser {
     }
 }
 
+/// 이 노드의 사용자 `name`의 번호
+pub(crate) fn uid(name: &str) -> Option<u32> {
+    lookup(name).map(|(uid, _)| uid)
+}
+
 /// 사용자 `name`의 uid·gid(passwd)
 fn lookup(name: &str) -> Option<(u32, u32)> {
     let c = std::ffi::CString::new(name).ok()?;

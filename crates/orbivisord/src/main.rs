@@ -67,6 +67,7 @@ mod starve;
 mod store_watch;
 mod topology;
 mod upgrade_copy;
+mod usb;
 mod volume_usage;
 mod web;
 mod wire;
@@ -129,6 +130,9 @@ enum Command {
     #[cfg(target_os = "linux")]
     #[command(hide = true)]
     ContainerUnpack { dir: PathBuf },
+    /// USB 장치 하나의 중계(계획 187 — 데몬이 systemd 서비스로 띄운다). 장치(`버스-번호`)와 제어 소켓을 준다.
+    #[command(hide = true)]
+    UsbRelay { device: String, control: PathBuf },
     /// 잠금 모드 비상 해제(계획 104 §2.4, 이 노드에서 root로 — API·Raft 없이)
     #[command(subcommand)]
     Lockdown(LockdownCommand),
@@ -259,6 +263,13 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(Command::CheckState) = args.command {
         return check_state::run();
+    }
+    if let Some(Command::UsbRelay { device, control }) = args.command {
+        let relay = orbivisor_driver::usb_unit::relay(&device, control);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        return Ok(rt.block_on(relay.run())?);
     }
     #[cfg(target_os = "linux")]
     if let Some(Command::ContainerMonitor { dir }) = &args.command {
