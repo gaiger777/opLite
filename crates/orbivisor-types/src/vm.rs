@@ -141,6 +141,11 @@ pub struct VmSpec {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub gpu_guest_metrics: bool,
+    /// 붙일 USB 장치(계획 187, 2개까지 — 순서가 자리다). 장치가 다른 노드에 꽂혀 있어도 되고, 없어도 VM은 켜진다. 비면 쓰지 않아
+    /// 옛 노드도 VM을 푼다(넣기는 기능 `usb-redirect` 뒤).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub usb: Vec<crate::usb::VmUsb>,
     /// 암호화 VM(계획 103): 있으면 vTPM 상태 DEK를 감싼 것이고 이 VM의 디스크는 모두 암호화 볼륨이다. 없으면 쓰지 않아 옛
     /// 노드도 VM을 푼다(넣기는 기능 `disk-encryption` 뒤).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -587,6 +592,7 @@ impl VmSpec {
                 return Err(ValidationError::DuplicateBootOrder(order));
             }
         }
+        crate::usb::validate(&self.usb, self.usb_media())?;
         validate_disk_ids(&self.disks)?;
         let (disks, cdroms) = boot_slots(&self.disk_boot_orders(), &self.cdrom_boot_orders());
         if disks
@@ -730,6 +736,7 @@ impl VmSpec {
             ("tpm", self.tpm || confidential),
             ("encryption", self.encryption.is_some()),
             ("gpus", self.gpus.is_empty()),
+            ("usb", self.usb.is_empty()),
         ]
         .into_iter()
         .filter(|(_, ok)| !ok)
@@ -748,6 +755,7 @@ impl VmSpec {
             ("secure_boot", !self.secure_boot),
             ("tpm", !self.tpm),
             ("gpus", self.gpus.is_empty()),
+            ("usb", self.usb.is_empty()),
             ("hugepages", self.hugepages.is_none()),
             (
                 "max_memory_mib",
@@ -772,6 +780,15 @@ impl VmSpec {
         .filter(|(_, ok)| !ok)
         .map(|(name, _)| name)
         .collect()
+    }
+
+    /// 켤 때 USB 저장 장치로 다는 매체 수(Windows on Arm — 드라이버 없이 읽게 CD를 USB로 단다)
+    fn usb_media(&self) -> usize {
+        if self.machine != MachineType::Virt || self.guest_os != Some(VmGuestOs::Windows) {
+            return 0;
+        }
+        let tools = self.guest_agent.is_some_and(|g| g.install);
+        self.cdroms.len() + usize::from(self.cloud_init.is_some()) + usize::from(tools)
     }
 
     /// 게스트 에이전트 채널을 다는지(계획 59): `guest_agent`가 있거나 HA 게스트 감시(`ha.guest_watch`)가 있다.
@@ -1004,6 +1021,8 @@ pub enum ValidationError {
     /// vNUMA·CPU 정책·hugepages(계획 64)
     #[error("{0}")]
     Numa(#[from] NumaError),
+    #[error(transparent)]
+    Usb(#[from] crate::usb::UsbError),
     /// 디스크 serial 꼴(계획 88)
     #[error(
         "disk serial {0:?} must be 1 to {MAX_DISK_SERIAL} characters from A-Z, a-z, 0-9, '.', '_' and '-'"

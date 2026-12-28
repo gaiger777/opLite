@@ -509,6 +509,7 @@ pub(crate) mod tests {
                 guest_agent: None,
                 folder: None,
                 gpu_guest_metrics: false,
+                usb: vec![],
                 gpu_policy: None,
                 gpus: vec![],
                 hardened: false,

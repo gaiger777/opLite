@@ -60,6 +60,7 @@ pub mod ft;
 pub(crate) mod live_restore;
 mod serial_console;
 mod store_backup;
+mod usb;
 // VM 로그 파일 돌리기·줄이기·읽기(계획 138-2)
 pub(crate) mod vm_log;
 
@@ -3949,6 +3950,18 @@ impl Hypervisor for QemuHypervisor {
             }
         }
         Ok(true)
+    }
+
+    async fn attach_usb(&self, id: Uuid, slot: u8) -> Result<std::os::fd::OwnedFd, DriverError> {
+        self.usb_attach(id, slot).await
+    }
+
+    async fn detach_usb(&self, id: Uuid, slot: u8) -> Result<bool, DriverError> {
+        self.usb_detach(id, slot).await
+    }
+
+    async fn usb_slots(&self, id: Uuid) -> Result<Vec<u8>, DriverError> {
+        self.usb_present(id).await
     }
 
     async fn change_medium(

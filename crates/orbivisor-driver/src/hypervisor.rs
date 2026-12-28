@@ -823,6 +823,16 @@ pub trait Hypervisor: Send + Sync {
         timeout: Duration,
     ) -> Result<bool, DriverError>;
 
+    /// 실행 중(이나 마이그레이션을 받는 중)인 VM의 USB 자리 `slot`에 장치를 붙이고, 중계에 넘길 연결을 준다(계획 187). 그
+    /// 자리에 남은 장치는 먼저 뗀다.
+    async fn attach_usb(&self, id: Uuid, slot: u8) -> Result<std::os::fd::OwnedFd, DriverError>;
+
+    /// USB 자리 `slot`의 장치를 뗀다. 게스트가 내려 주지 않으면 false다. 이미 없으면 true다.
+    async fn detach_usb(&self, id: Uuid, slot: u8) -> Result<bool, DriverError>;
+
+    /// 장치가 붙은 USB 자리
+    async fn usb_slots(&self, id: Uuid) -> Result<Vec<u8>, DriverError>;
+
     /// 실행 중인 VM의 CD-ROM 드라이브 `index`(`cd{index}-dev`)에 매체 `medium`을 넣고, None이면 빼서 빈 드라이브로 둔다.
     /// 매체는 읽기 전용으로 열고 트레이는 강제로 연다(게스트가 잠가 두어도 바뀐다). 그 드라이브에 이미 같은 파일이
     /// 있으면(빼기는 이미 비었으면) 아무것도 하지 않는다. 앞서 실패하고 남은 블록 노드는 먼저 닫고, 중간에 실패하면 연

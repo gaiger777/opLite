@@ -6,6 +6,8 @@ use uuid::Uuid;
 
 /// 노드 하나가 알리는 장치 수의 상한
 pub const MAX_DEVICES: usize = 64;
+/// VM 하나에 붙이는 장치 수의 상한: 컨트롤러 포트 넷 가운데 둘은 화면 입력 장치가 쓴다. 넘으면 QEMU가 12 Mbit/s 허브를 끼운다.
+pub const MAX_PER_VM: usize = 2;
 /// 장치가 준 글자 칸(제조사·이름·일련번호)의 상한(글자 수)
 pub const MAX_TEXT: usize = 64;
 
@@ -91,6 +93,12 @@ pub enum UsbError {
     Which,
     #[error("the serial number of a USB device must be 1-{MAX_TEXT} printable characters")]
     Serial,
+    #[error(
+        "a VM can use at most {0} USB devices (the console and USB CD-ROM drives take the other ports)"
+    )]
+    TooMany(usize),
+    #[error("the same USB device is given twice")]
+    Twice,
     #[error("{0:?} is not a USB port (for example 1-2 or 1-2.3)")]
     Port(String),
 }
@@ -144,6 +152,24 @@ impl VmUsb {
             ..by_serial
         }
     }
+}
+
+/// VM의 USB 목록의 형식. `media`: 켤 때 USB로 다는 CD 수
+pub fn validate(list: &[VmUsb], media: usize) -> Result<(), UsbError> {
+    if list.is_empty() {
+        return Ok(());
+    }
+    let room = MAX_PER_VM.saturating_sub(media);
+    if list.len() > room {
+        return Err(UsbError::TooMany(room));
+    }
+    for (i, u) in list.iter().enumerate() {
+        u.validate()?;
+        if list[..i].contains(u) {
+            return Err(UsbError::Twice);
+        }
+    }
+    Ok(())
 }
 
 /// USB 번호(16진 네 자리, 소문자)인지
@@ -255,6 +281,22 @@ mod tests {
             let r = with(&|u| (u.port, u.serial) = (None, Some(s.into())));
             assert_eq!(r, Err(UsbError::Serial), "{s:?}");
         }
+    }
+
+    #[test]
+    fn a_vm_takes_as_many_as_there_are_ports() {
+        let u = |port: &str| VmUsb::of(Uuid::nil(), &device(port, None), &[]);
+        assert_eq!(validate(&[u("1-1"), u("1-2")], 0), Ok(()));
+        assert_eq!(
+            validate(&[u("1-1"), u("1-2"), u("1-3")], 0),
+            Err(UsbError::TooMany(2))
+        );
+        assert_eq!(
+            validate(&[u("1-1"), u("1-2")], 1),
+            Err(UsbError::TooMany(1))
+        );
+        assert_eq!(validate(&[u("1-1"), u("1-1")], 0), Err(UsbError::Twice));
+        assert_eq!(validate(&[], 5), Ok(()));
     }
 
     #[test]

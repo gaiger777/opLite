@@ -833,6 +833,7 @@ pub(crate) fn import_spec(
         guest_agent: None,
         folder: run.folder,
         gpu_guest_metrics: false,
+        usb: vec![],
         gpu_policy: None,
         gpus: vec![],
         hardened: false,

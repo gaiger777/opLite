@@ -492,6 +492,8 @@ pub struct MockHypervisor {
 #[derive(Default)]
 struct MockState {
     vms: HashMap<Uuid, u32>,
+    /// 붙은 USB 자리와 QEMU 쪽 연결
+    usb: BTreeMap<(Uuid, u8), std::os::unix::net::UnixStream>,
     next_pid: u32,
     fail_next_start: Option<DriverError>,
     /// 이후의 `start`를 차례로 실패시킬 오류들(`fail_next_start` 다음에 쓴다)
@@ -3709,6 +3711,31 @@ impl Hypervisor for MockHypervisor {
         );
         let mut st = self.state.lock().unwrap();
         Self::hotplug_call(&mut st, HotplugCall::RelinkNic { id, index, to_ovn })
+    }
+
+    async fn attach_usb(&self, id: Uuid, slot: u8) -> Result<std::os::fd::OwnedFd, DriverError> {
+        let mut st = self.state.lock().unwrap();
+        if !st.vms.contains_key(&id) {
+            return Err(DriverError::NotRunning(id));
+        }
+        let (near, far) = std::os::unix::net::UnixStream::pair()?;
+        st.usb.insert((id, slot), near);
+        Ok(far.into())
+    }
+
+    async fn detach_usb(&self, id: Uuid, slot: u8) -> Result<bool, DriverError> {
+        self.state.lock().unwrap().usb.remove(&(id, slot));
+        Ok(true)
+    }
+
+    async fn usb_slots(&self, id: Uuid) -> Result<Vec<u8>, DriverError> {
+        let st = self.state.lock().unwrap();
+        Ok(st
+            .usb
+            .keys()
+            .filter(|(v, _)| *v == id)
+            .map(|(_, s)| *s)
+            .collect())
     }
 
     fn save_hardware(&self, id: Uuid, hw: &RunningHardware) -> Result<(), DriverError> {

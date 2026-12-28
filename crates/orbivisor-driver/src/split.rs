@@ -746,6 +746,18 @@ impl Hypervisor for SplitHypervisor {
         self.qemu.relink_nic(id, index, from, to, timeout).await
     }
 
+    async fn attach_usb(&self, id: Uuid, slot: u8) -> Result<std::os::fd::OwnedFd, DriverError> {
+        self.qemu.attach_usb(id, slot).await
+    }
+
+    async fn detach_usb(&self, id: Uuid, slot: u8) -> Result<bool, DriverError> {
+        self.qemu.detach_usb(id, slot).await
+    }
+
+    async fn usb_slots(&self, id: Uuid) -> Result<Vec<u8>, DriverError> {
+        self.qemu.usb_slots(id).await
+    }
+
     fn save_hardware(&self, id: Uuid, hw: &RunningHardware) -> Result<(), DriverError> {
         if self.containers.has(id) {
             return self.containers.save_hardware(id, hw);

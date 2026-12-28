@@ -523,6 +523,7 @@ impl VmSpec {
             // 매체가 보조 노드에도 있다고 볼 수 없다.
             ("cdroms", self.cdroms.is_empty()),
             ("gpus", self.gpus.is_empty()),
+            ("usb", self.usb.is_empty()),
             ("container", self.container.is_none()),
             // vTPM의 상태는 QEMU 밖에 있어 두 노드에서 갈라진다.
             ("tpm", !self.tpm),
