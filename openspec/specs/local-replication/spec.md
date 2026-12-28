@@ -1,6 +1,6 @@
 # local-replication
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 55, 59, 103 · 안내서 `docs/guide/ha.md#로컬-디스크-복제와-ha`
+> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 55, 59, 103, 177 · 안내서 `docs/guide/ha.md#로컬-디스크-복제와-ha`
 
 ## Purpose
 
@@ -182,7 +182,8 @@ API는 `POST /vms/{key}/replicate`를 `vm.migrate` 권한으로 받아, 실행 �
 
 ### Requirement: 복제할 수 없는 동안은 회차를 만들지 않는다
 
-리더는 VM이 실행 중이 아니거나 옮기거나 라이브 복원하는 중이거나, 원본 노드가 오프라인·유지보수 중이거나, 그 VM의 백업·마이그레이션·핫플러그·복제 Task가 끝나지 않은 동안에는 그 VM의 회차를 만들지 않아야 한다(SHALL).
+리더는 VM이 실행 중이 아니거나 이동·라이브 복원 중이거나, 원본 노드가 오프라인·유지보수 중이거나, 같은 VM의 백업·마이그레이션·핫플러그·이중화 보호(`vm-ft-protect`)·복제 Task가
+끝나지 않았으면 새 정기 복제 회차를 만들지 않아야 한다(SHALL).
 
 #### Scenario: 꺼진 VM
 
@@ -213,6 +214,12 @@ API는 `POST /vms/{key}/replicate`를 `vm.migrate` 권한으로 받아, 실행 �
 - **GIVEN** `vm-replicate` Task가 기다리는 사이 `web`이 다른 노드로 옮겨졌다
 - **WHEN** 그 Task가 시작한다
 - **THEN** 아무것도 보내지 않고 경고 `replication run skipped: the VM is not running on this node`를 달아 성공으로 끝난다
+
+#### Scenario: 주기가 지났지만 같은 VM의 이중화 보호 Task가 남아 있다
+
+- **GIVEN** 리더가 읽은 목록에서 VM `web`의 온라인 대상 `b`에 대한 복제 주기가 지났고 `web`의 `vm-ft-protect` Task가 끝나지 않았다
+- **WHEN** 리더가 이번에 복제할 대상을 고른다
+- **THEN** `web`에서 `b`로 보내는 `vm-replicate` Task를 만들지 않는다
 
 ### Requirement: 리더는 원본 노드에서 도는 회차가 정한 수보다 적을 때만 새로 만든다
 
@@ -716,7 +723,7 @@ CLI는 `vm replicate`로 회차를 돌려 끝나면 보낸 양과 방식을 알�
 | 스냅샷이 있는 VM은 복제하지 않는다 | `crates/orbivisor-api/src/vms.rs::check_replication` | `crates/orbivisor-api/tests/vms.rs::replication_and_snapshots_exclude_each_other` | 시험 |
 | 지금 복제는 실행 중인 VM의 한 대상으로 회차를 시작한다 | `crates/orbivisor-api/src/vms.rs::replicate_vm` `crates/orbivisor-api/src/replication.rs::start_replication` `crates/orbivisor-types/src/task.rs::VmReplicate` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/tasks/vm_replicate.rs::check` | `crates/orbivisor-api/tests/replication.rs::replicate_requests_are_checked` `crates/orbivisor-api/tests/replication.rs::an_offline_target_fails_the_task_and_the_scheduler_only_records_it` `crates/orbivisor-api/tests/replication.rs::a_replication_task_holds_the_vm_queue` `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` | 시험 |
 | 리더가 대상마다 주기에 맞춰 회차를 만든다 | `crates/orbivisor-api/src/replication.rs::plan` `crates/orbivisor-api/src/replication.rs::tick` | `crates/orbivisor-api/src/replication.rs::targets_are_due_after_their_interval_since_the_last_try_or_run` `crates/orbivisor-api/tests/replication.rs::the_scheduler_replicates_due_targets_on_the_leader_only` | 시험 |
-| 복제할 수 없는 동안은 회차를 만들지 않는다 | `crates/orbivisor-api/src/replication.rs::plan` `crates/orbivisor-api/src/tasks/vm_replicate.rs::check` | `crates/orbivisor-api/src/replication.rs::vms_that_cannot_replicate_now_are_skipped` `crates/orbivisor-api/src/replication.rs::an_offline_target_gets_an_error_instead_of_a_task` `crates/orbivisor-api/tests/replication.rs::a_run_for_a_vm_no_longer_running_here_is_skipped` | 시험 |
+| 복제할 수 없는 동안은 회차를 만들지 않는다 | `crates/orbivisor-api/src/replication.rs::plan` `crates/orbivisor-api/src/tasks/vm_replicate.rs::check` `crates/orbivisor-api/src/replication.rs::tick` `crates/orbivisor-api/src/replication.rs::start_replication` `crates/orbivisor-api/src/ft_api.rs::check_conflicts` `crates/orbivisor-types/src/ft.rs::VmSpec::ft_conflicts` | `crates/orbivisor-api/src/replication.rs::vms_that_cannot_replicate_now_are_skipped` `crates/orbivisor-api/src/replication.rs::an_offline_target_gets_an_error_instead_of_a_task` `crates/orbivisor-api/tests/replication.rs::a_run_for_a_vm_no_longer_running_here_is_skipped` | 시험 |
 | 리더는 원본 노드에서 도는 회차가 정한 수보다 적을 때만 새로 만든다 | `crates/orbivisor-api/src/replication.rs::tick` `crates/orbivisor-api/src/replication.rs::running_per_node` `crates/orbivisor-api/src/replication.rs::start_replication` | `crates/orbivisor-api/tests/replication.rs::the_scheduler_keeps_to_max_concurrent_per_source_node` `crates/orbivisor-api/src/replication.rs::only_running_replications_count_toward_the_limit` | 시험 |
 | 첫 회차는 전체를, 다음부터는 바뀐 블록만 보낸다 | `crates/orbivisor-api/src/tasks/vm_replicate.rs::plan` `crates/orbivisor-types/src/replication.rs::replica_bitmap` | `crates/orbivisor-api/tests/replication.rs::the_first_run_sends_the_disks_in_full_and_the_next_only_the_changes` `crates/orbivisor-api/tests/replication.rs::a_disk_without_its_bitmap_is_sent_in_full` `crates/orbivisor-api/tests/replication.rs::a_hotplugged_disk_alone_is_sent_in_full` `crates/orbivisor-api/tests/replication.rs::backup_bitmaps_and_replication_bitmaps_stay_apart` `crates/orbivisord/tests/migration.rs::replicates_a_vm_and_migrates_it_to_its_replica` | 시험 |
 | 받는 쪽에 기준이 없으면 전체로 다시 보낸다 | `crates/orbivisor-api/src/replica_receive.rs::refused` `crates/orbivisor-api/src/tasks/vm_replicate.rs::prepare` `crates/orbivisor-api/src/replica_receive.rs::prepare_full` | `crates/orbivisor-api/tests/replication.rs::a_target_without_the_base_run_gets_the_disk_in_full` `crates/orbivisor-api/tests/replica_receive.rs::increments_on_an_older_replica_are_refused` `crates/orbivisor-api/tests/replica_receive.rs::increments_on_a_newer_replica_are_received` `crates/orbivisor-api/tests/replica_receive.rs::a_lost_replica_file_is_created_again` | 시험 |
@@ -765,7 +772,9 @@ CLI는 `vm replicate`로 회차를 돌려 끝나면 보낸 양과 방식을 알�
   - 새 대상의 풀에는 자리를 잡을 권한이 있어야 한다: 공용 풀의 공간 구성원
   - 저장된 대상은 다른 고치기를 막지 않는다: "저장된 대상을 둔 채 VM 쪽을 바꾼다"
   - 지금 복제는 실행 중인 VM의 한 대상으로 회차를 시작한다: "옮기는 중이거나 라이브 복원 중이다", 기다리는 사이 대상에서 뺀 경우
-  - 복제할 수 없는 동안은 회차를 만들지 않는다: "클러스터 복원 뒤 복구를 보류하고 있다", "대상 노드가 유지보수 중이다", 라이브 복원 중
+  - 복제할 수 없는 동안은 회차를 만들지 않는다: "클러스터 복원 뒤 복구를 보류하고 있다", "대상 노드가 유지보수 중이다", 라이브 복원 중, 같은 VM의 미완료 `vm-ft-protect` Task.
+    대기 중 다른 노드로 옮긴 경우도 코드로만 확인했다. `a_run_for_a_vm_no_longer_running_here_is_skipped`는 VM을 끈 경우를 확인한다.
+    `vm-ft`와 로컬 복제를 함께 설정하면 API가 409 `ft_conflict`로 거절한다. 이중화 Task를 확인하는 시나리오는 리더가 읽은 목록에 대한 방어 검사다.
   - 리더는 원본 노드에서 도는 회차가 정한 수보다 적을 때만 새로 만든다: "이미 둘이 도는 노드에서 지금 복제한다"
   - 한 회차의 디스크는 한 시점이고 게스트 쓰기를 실패시키지 않는다: "게스트 에이전트로 얼리는 VM"(복제 시험은 얼리지 않는 VM만 본다)
   - 끝났는지 모르는 회차는 비트맵을 둘 다 남긴다: "전체로 보낸 회차의 마지막 응답이 사라졌다"

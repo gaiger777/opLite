@@ -1,6 +1,6 @@
 # backup-api
 
-> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 113 · 안내서 `docs/guide/backup-api.md#두-평면`
+> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 113, 177 · 안내서 `docs/guide/backup-api.md#두-평면`
 
 ## Purpose
 
@@ -12,7 +12,8 @@
 
 ### Requirement: 모든 노드가 기능을 알 때만 세션을 연다
 
-API는 기능 `backup-api`를 알리지 않은 노드가 하나라도 있으면 읽기 세션과 복원 세션 열기를 대상을 찾기 전에 409 `cluster_upgrading`으로 거절해야 한다(SHALL).
+API는 읽기·복원 세션을 열 때 `backup-api`를 알리지 않은 노드가 있으면 대상 조회 전에 409 `cluster_upgrading`으로 거절하고,
+모든 노드가 기능을 알아도 무중단 이중화(FT) 설정·보조·합칠 쓰기가 남은 VM이나 관련 디스크를 대상으로 하는 세션은 Task 생성 단계에서 409 `ft_active`로 거절해야 한다(SHALL).
 
 #### Scenario: 롤링 업그레이드 중
 
@@ -20,6 +21,18 @@ API는 기능 `backup-api`를 알리지 않은 노드가 하나라도 있으면 
 - **WHEN** 새 노드에서 `POST /vms/web/backup-sessions`를 부른다
 - **THEN** 409 `cluster_upgrading`이고 Task를 만들지 않는다
 - **AND** VM `web`이 없어도 답은 같다
+
+#### Scenario: 이중화를 설정한 VM의 읽기 세션
+
+- **GIVEN** 모든 노드가 `backup-api`를 알리고, `spec.ft`가 있는 VM `web`의 디스크와 실행 노드가 준비됐다
+- **WHEN** `POST /vms/web/backup-sessions`를 부른다
+- **THEN** 409 `ft_active`이고 `backup-api-session` Task를 만들거나 세션 티켓을 돌려주지 않는다
+
+#### Scenario: 꺼진 VM의 디스크나 남은 보조 사본에 쓰기
+
+- **GIVEN** 모든 노드가 `backup-api`를 알리고, 꺼진 VM `web`에 이중화 설정이 있거나 `status.ft.replicas`에 보조 볼륨이 남아 있다
+- **WHEN** 볼륨 사용 여부와 노드 검사를 통과한 `web`의 디스크 또는 그 보조 볼륨에 `POST /volumes/{key}/restore-sessions`를 부른다
+- **THEN** 409 `ft_active`이고 복원 세션 Task를 만들지 않는다
 
 ### Requirement: 읽기는 VM의 백업 권한, 복원은 볼륨의 할당 권한이 든다
 
@@ -604,7 +617,7 @@ API는 세션 열기·abort·끝내기를 감사에 적고, 형식이 맞는 리
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 모든 노드가 기능을 알 때만 세션을 연다 | `crates/orbivisor-api/src/backup_api.rs::open_backup_session` `crates/orbivisor-api/src/backup_api.rs::open_restore_session` | `crates/orbivisor-api/tests/backup_api.rs::sessions_need_the_feature_on_every_node` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
+| 모든 노드가 기능을 알 때만 세션을 연다 | `crates/orbivisor-api/src/backup_api.rs::open_backup_session` `crates/orbivisor-api/src/backup_api.rs::open_restore_session` `crates/orbivisor-api/src/backup_api.rs::check_volume_free` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/ft_api.rs::check_op` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-types/src/ft.rs::ft_allows` `crates/orbivisor-api/src/ft_api.rs::touches` `crates/orbivisor-api/src/tasks/ft_protect.rs::held` | `crates/orbivisor-api/tests/backup_api.rs::sessions_need_the_feature_on_every_node` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
 | 읽기는 VM의 백업 권한, 복원은 볼륨의 할당 권한이 든다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz_routes.rs::check` | — | 코드 |
 | 세션 열기는 Task를 만들고 티켓을 그 답에만 준다 | `crates/orbivisor-api/src/backup_api.rs::open_backup_session` `crates/orbivisor-api/src/backup_api.rs::view_of` `crates/orbivisor-types/src/backup_api.rs::ticket_digest` `crates/orbivisor-types/src/backup_api.rs::OpenBackupSession` `web/src/i18n/ko.json` `web/src/audit/i18n/ko.json` `crates/orbivisor-api/src/containers.rs::refuse` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | — | 코드 |
 | 자리 잡은 VM의 준비된 디스크만 읽는다 | `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/backups.rs::vm_disks` `crates/orbivisor-api/src/tasks/backup_api.rs::open_read` | — | 코드 |
@@ -656,7 +669,7 @@ API는 세션 열기·abort·끝내기를 감사에 적고, 형식이 맞는 리
   - 설계 §6, `crates/orbivisor-api/src/tasks/backup_api.rs`의 파일 주석 — 데몬이 다시 뜬 뒤 남은 시점 고정은 다음 `fleece_begin`이나 다른 백업이 치운다 — 데몬이 VM에 다시 붙을 때 바로 치운다.
     `crates/orbivisor-driver/src/qemu.rs::clear_left_fleecing`
 - **시험이 없는 시나리오**(코드로만 확인):
-  - 모든 노드가 기능을 알 때만 세션을 연다: 복원 세션 열기의 409, 대상이 없을 때의 같은 답. `rolling_upgrade_from_the_previous_build`의 단언은 앞 판이 `backup-api`를 모를 때만 돈다. CI의 기본 앞 판(직전 커밋)은 이미 알아 돌지 않는다(대장 `Q-1791`). 읽기 세션의 409는 API 시험이 따로 본다
+  - 모든 노드가 기능을 알 때만 세션을 연다: 섞인 판에서 복원 세션을 열거나 없는 대상을 찾을 때의 409, 이중화 VM의 읽기와 디스크·보조 사본 쓰기의 `ft_active`. `rolling_upgrade_from_the_previous_build`의 단언은 앞 판이 `backup-api`를 모를 때만 돈다. CI의 기본 앞 판(직전 커밋)은 이미 알아 돌지 않는다(대장 `Q-1791`). 읽기 세션의 409는 API 시험이 따로 본다
   - 리스는 60초에서 3600초 사이다: "너무 짧은 리스"의 문구(시험은 400만 본다)
   - 리스 동안 요청이 없으면 세션을 닫는다: "오래 걸리는 읽기", "줄에서 기다린다". 시험은 마지막 사용 시각을 앞당겨 만료를 본다
   - 켜진 VM은 모든 디스크를 한 시점으로 고정해 읽는다: "얼리지 않는 세션", "얼리지 못했다"

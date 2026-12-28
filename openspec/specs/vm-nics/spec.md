@@ -1,12 +1,14 @@
 # vm-nics
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 network · 계보 계획 54, 65, 67, 107, 139 · 안내서 `docs/guide/network.md#포트-보안`
+> 기준 main `834cb920` (2026-12-28) · 도메인 network · 계보 계획 54, 65, 67, 107, 139, 177 · 안내서 `docs/guide/network.md#포트-보안`, `docs/guide/ft.md`
 
 ## Purpose
 
 VM의 NIC를 더하고 빼며, NIC마다 큐 수(멀티큐)·속도 제한과 DSCP(QoS)·허용 주소를 정한다. 노드와 OVN은 NIC가 제 MAC과 제 주소로만
 보내게 하고(포트 보안), 라우터·방화벽 VM처럼 남의 패킷을 넘기는 NIC에만 네트워크 관리자가 허용 주소로 범위를 넓혀 준다. VM을 운영하는
 사용자가 API·CLI·웹으로 쓴다.
+
+이 문서에서 이중화(FT) 편집 제한은 `spec.ft`가 있거나 `status.ft`에 진행 중인 짝(`seeding`·`protected`), 보조 노드, 사본 또는 합칠 덧씌움이 남은 동안 적용된다. 이중화와 함께 쓸 수 없는 장치 조합은 편집 제한을 검사하기 전에 거절한다.
 
 ## Requirements
 
@@ -91,11 +93,11 @@ API는 `queues` 1을 칸 없음으로 저장하고, 둘 이상은 모든 노드�
 
 ### Requirement: 큐 수는 꺼진 VM에서만 바꾼다
 
-API는 꺼져 있지 않은 VM의 같은 MAC NIC에서 큐 수를 바꾸는 요청을 409 `vm_running`으로 거절해야 한다(SHALL).
+API는 같은 MAC을 가진 NIC의 큐 수 변경을 이중화 편집 제한이 없고 VM이 꺼져 있을 때만 허용해야 한다(SHALL).
 
 #### Scenario: 켜진 VM
 
-- **GIVEN** 큐 4개 NIC의 VM `a`가 돌고 있다
+- **GIVEN** 이중화 편집 제한이 없고 큐 4개인 NIC를 쓰는 VM `a`가 돌고 있다
 - **WHEN** `queues`를 2로 바꾸는 `PUT /vms/a`를 부른다
 - **THEN** 409 `vm_running`이다
 
@@ -106,9 +108,16 @@ API는 꺼져 있지 않은 VM의 같은 MAC NIC에서 큐 수를 바꾸는 요�
 
 #### Scenario: 큐가 여럿인 새 NIC
 
-- **GIVEN** 4 vCPU VM이 돌고 있고 모든 노드가 `hotplug`와 `nic-multiqueue`를 알린다
+- **GIVEN** 이중화 편집 제한이 없는 4 vCPU VM이 돌고 있고 모든 노드가 `hotplug`와 `nic-multiqueue`를 알린다
 - **WHEN** `queues` 4인 새 NIC를 목록 끝에 더한다
 - **THEN** 큐 수 때문에 거절하지 않고, `vm-hotplug` Task가 큐 넷의 tap으로 붙인다
+
+#### Scenario: 이중화한 VM의 큐와 NIC 변경
+
+- **GIVEN** 꺼진 2 vCPU VM에 `spec.ft`가 있고 브리지에 붙은 virtio NIC 하나가 큐 하나를 쓰며 모든 노드가 `nic-multiqueue`를 지원한다
+- **WHEN** `PUT /vms/{key}`로 같은 NIC의 `queues`를 2로 바꾼다
+- **THEN** 이중화와 다중 큐가 함께 쓰일 수 없어 409 `ft_conflict`이고 `details.conflicts`에 `nic_queues`가 있다
+- **AND** 대신 큐가 하나인 유효한 두 번째 NIC를 더하면 이중화 편집 제한에 걸려 409 `ft_active`다
 
 ### Requirement: 멀티큐 NIC는 큐 수만큼의 tap과 virtio 장치로 단다
 
@@ -481,8 +490,7 @@ API와 스케줄러는 SDN이 아닌 네트워크의 주소가 있는 NIC를 가
 
 ### Requirement: SDN NIC의 VM은 OVN이 포트를 깐 뒤에 받는다
 
-노드는 마이그레이션을 받을 때 SDN NIC마다 OVN이 이 노드에 포트를 깔았다고 알리기(`ovn-installed`)를 30초까지 기다린 뒤에만 받는 QEMU를 띄우고,
-켤 때는 기다리지 않아야 한다(SHALL).
+노드는 마이그레이션을 받을 때만 SDN NIC마다 OVN의 포트 설치 알림(`ovn-installed`)을 최대 30초 기다려 확인한 뒤 QEMU를 띄워야 하며, 리더는 이중화한 VM의 포트를 배정할 때 실행을 맡은 노드를 지정하고 대기 중인 보조를 제외해야 한다(SHALL).
 
 #### Scenario: 받는 노드에 포트가 깔리지 않는다
 
@@ -496,17 +504,25 @@ API와 스케줄러는 SDN이 아닌 네트워크의 주소가 있는 NIC를 가
 
 #### Scenario: 옮기는 동안의 논리 포트
 
-- **GIVEN** SDN NIC의 VM을 노드 `n1`에서 `n3`으로 라이브 마이그레이션하고 있다
+- **GIVEN** 이중화 기록이 없는 SDN NIC의 VM을 노드 `n1`에서 `n3`으로 라이브 마이그레이션하고 있다
 - **WHEN** 리더가 OVN을 맞춘다
 - **THEN** 논리 포트의 `requested-chassis`는 `n1`과 `n3`의 id를 이 차례로 쉼표로 이은 값이고 `activation-strategy`는 `rarp`다
 - **AND** 옮기지 않는 켜진 VM이면 `requested-chassis`는 그 노드 하나이고 `activation-strategy`는 없다
 
 #### Scenario: 꺼진 VM과 켜는 중인 VM의 논리 포트
 
-- **GIVEN** SDN NIC의 VM이 꺼져 있고 `spec.power`도 `running`이 아니다
+- **GIVEN** 이중화 기록이 없는 SDN NIC의 VM이 꺼져 있고 `spec.power`도 `running`이 아니다
 - **WHEN** 리더가 OVN을 맞춘다
 - **THEN** 논리 포트에 `requested-chassis`가 없다
 - **AND** 켜라고 했지만 노드가 아직 상태를 쓰지 않았으면 `requested-chassis`는 배정된 노드(`spec.node`) 하나다
+
+#### Scenario: 이중화한 VM의 주 노드가 바뀐다
+
+- **GIVEN** 실행 중인 VM의 `status.ft.state.kind`는 `protected`이고 주는 `n1`, 보조는 `n2`다
+- **WHEN** 리더가 OVN의 `requested-chassis`를 정한다
+- **THEN** `n1`의 id만 넣고 대기하는 `n2`를 덧붙이지 않는다
+- **AND** `n2`가 인계받아 `status.ft.primary`가 `n2`이고 `overlay`가 남아 있으면 `spec.node`와 `status.node`가 아직 `n1`이어도 `n2`만 넣는다
+- **AND** 기록이 남아 있어도 `protected`가 아니고 덧씌움도 없으면 `spec.node`를 따르며, 전원이 꺼지고 `spec.power`도 `stopped`이면 아무 노드도 넣지 않는다
 
 ### Requirement: QoS와 허용 주소의 변경을 감사 로그에 남긴다
 
@@ -641,7 +657,7 @@ CLI의 `vm get`은 `-o json`이 아니면 큐가 둘 이상이거나 QoS나 허�
 | 새로 붙이는 네트워크마다 붙이는 권한이 있어야 한다 | `crates/orbivisor-api/src/vms.rs::check_attachments` `crates/orbivisor-api/src/authz/mod.rs::require_networks` | — | 코드 |
 | 큐 수는 범위와 모델과 vCPU 수 안이어야 한다 | `crates/orbivisor-types/src/vm.rs::nic_queues` `crates/orbivisor-api/src/vms.rs::check_nic_queues` `crates/orbivisor-api/src/cpu.rs::validation_error` | `crates/orbivisor-api/tests/nic_queues.rs::nic_queues_are_checked_and_gated` | 시험 |
 | 둘 이상의 큐는 모든 노드가 알 때만 받는다 | `crates/orbivisor-api/src/vms.rs::check_nic_queues` `crates/orbivisor-types/src/node.rs::NIC_MULTIQUEUE` | `crates/orbivisor-api/tests/nic_queues.rs::nic_queues_are_checked_and_gated` | 시험 |
-| 큐 수는 꺼진 VM에서만 바꾼다 | `crates/orbivisor-api/src/vms.rs::nic_queues_changed` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-driver/src/qemu.rs::add_nic` | `crates/orbivisor-api/tests/nic_queues.rs::nic_queues_are_checked_and_gated` | 시험 |
+| 큐 수는 꺼진 VM에서만 바꾼다 | `crates/orbivisor-api/src/vms.rs::nic_queues_changed` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-driver/src/qemu.rs::add_nic` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/ft_api.rs::check_conflicts` `crates/orbivisor-types/src/ft.rs::ft_conflicts` | `crates/orbivisor-api/tests/nic_queues.rs::nic_queues_are_checked_and_gated` `crates/orbivisor-types/src/ft.rs::ft_conflicts` | 시험 |
 | 멀티큐 NIC는 큐 수만큼의 tap과 virtio 장치로 단다 | `crates/orbivisor-driver/src/net.rs::tuntap_add` `crates/orbivisor-qemu/src/cmdline.rs::netdev_args` `crates/orbivisor-driver/src/net.rs::open_tap_device` | `crates/orbivisor-driver/src/net.rs::multi_queue_taps` `crates/orbivisor-qemu/src/cmdline.rs::multi_queue_and_vhost_netdevs` | 시험 |
 | 노드는 vhost-net을 쓸 수 있는지 알린다 | `crates/orbivisord/src/host.rs::detect_vhost_net` `crates/orbivisor-types/src/node.rs::vhost_net` `web/src/nodes/NodesPage.tsx::NodesPage` | — | 코드 (실기 미확인) |
 | QoS 값은 정해진 범위 안이어야 한다 | `crates/orbivisor-types/src/qos.rs::validate` `crates/orbivisor-api/src/cpu.rs::validation_error` | `crates/orbivisor-types/src/qos.rs::storage_format_round_trips_and_validates` `crates/orbivisor-api/tests/sdn_services.rs::gates_qos_and_network_quotas` | 시험 |
@@ -659,7 +675,7 @@ CLI의 `vm get`은 `-o json`이 아니면 큐가 둘 이상이거나 QoS나 허�
 | 주소가 있는 단순 NIC의 VM은 방화벽 노드에서만 돈다 | `crates/orbivisor-types/src/vm.rs::has_simple_firewall` `crates/orbivisor-api/src/vms.rs::check_firewall` `crates/orbivisor-api/src/scheduler.rs::base_fits` | — | 코드 |
 | 주소가 있는 단순 NIC의 규칙은 VM이 돌기 전에 넣는다 | `crates/orbivisor-reconciler/src/worker.rs::simple_firewall` `crates/orbivisor-reconciler/src/worker.rs::sync_firewall` `crates/orbivisor-api/src/incoming.rs::sync_firewall` `crates/orbivisor-types/src/vm.rs::has_simple_firewall` | — | 코드 |
 | SDN NIC는 OVN 포트 보안으로 제 MAC과 주소로만 보낸다 | `crates/orbivisor-api/src/ovn_sync/nb.rs::port_security` `crates/orbivisor-types/src/vm.rs::allowed_ips` | `crates/orbivisor-api/src/ovn_sync/tests.rs::allowed_addresses_extend_port_security_only` `crates/orbivisor-api/src/ovn_sync/tests.rs::addressless_nics_on_subnetted_networks_are_disabled` `crates/orbivisor-api/src/ovn_sync/tests.rs::desired_has_dhcp_rows_and_a_port_per_sdn_nic` | 시험 |
-| SDN NIC의 VM은 OVN이 포트를 깐 뒤에 받는다 | `crates/orbivisor-driver/src/qemu.rs::wait_ovn_ports` `crates/orbivisor-driver/src/qemu.rs::OVN_INCOMING_WAIT` `crates/orbivisor-api/src/ovn_sync/nb.rs::chassis` `crates/orbivisor-api/src/ovn_sync/nb.rs::chassis_nodes` | `crates/orbivisor-driver/src/qemu.rs::incoming_waits_for_the_ovn_port_before_qemu` `crates/orbivisor-driver/src/qemu.rs::start_does_not_wait_for_ovn_and_plain_taps_never_look` `crates/orbivisor-api/src/ovn_sync/tests.rs::desired_has_dhcp_rows_and_a_port_per_sdn_nic` | 시험 |
+| SDN NIC의 VM은 OVN이 포트를 깐 뒤에 받는다 | `crates/orbivisor-driver/src/qemu.rs::wait_ovn_ports` `crates/orbivisor-driver/src/qemu.rs::OVN_INCOMING_WAIT` `crates/orbivisor-api/src/ovn_sync/nb.rs::chassis` `crates/orbivisor-api/src/ovn_sync/nb.rs::chassis_nodes` `crates/orbivisor-types/src/ft.rs::owner` `crates/orbivisor-types/src/ft.rs::decides` | `crates/orbivisor-driver/src/qemu.rs::incoming_waits_for_the_ovn_port_before_qemu` `crates/orbivisor-driver/src/qemu.rs::start_does_not_wait_for_ovn_and_plain_taps_never_look` `crates/orbivisor-api/src/ovn_sync/tests.rs::desired_has_dhcp_rows_and_a_port_per_sdn_nic` `crates/orbivisor-api/src/ovn_sync/tests.rs::the_port_follows_the_ft_primary` | 시험 |
 | QoS와 허용 주소의 변경을 감사 로그에 남긴다 | `crates/orbivisor-api/src/vms.rs::qos_notes` `crates/orbivisor-api/src/vms.rs::allowed_address_notes` | `crates/orbivisor-api/tests/sdn_services.rs::gates_qos_and_network_quotas` `crates/orbivisor-api/tests/nic_allowed_addresses.rs::setting_allowed_addresses_needs_network_config` | 시험 |
 | CLI는 NIC를 끝에 붙이고 번호나 MAC으로 뗀다 | `crates/orbivisorctl/src/cli.rs::nic_add_spec` `crates/orbivisorctl/src/cli.rs::nic_remove_spec` `crates/orbivisorctl/src/cli.rs::nic_index` | `crates/orbivisorctl/src/cli.rs::nic_commands_append_and_remove_nics` `crates/orbivisorctl/src/cli.rs::nic_allowed_addresses_commands` | 시험 |
 | CLI는 있는 NIC의 큐와 허용 주소를 준 것만 바꾼다 | `crates/orbivisorctl/src/cli.rs::nic_queues_spec` `crates/orbivisorctl/src/cli.rs::nic_allowed_update` | `crates/orbivisorctl/src/cli.rs::nic_allowed_addresses_commands` `crates/orbivisorctl/src/cli.rs::nic_commands_append_and_remove_nics` | 시험 |
@@ -689,6 +705,7 @@ CLI의 `vm get`은 `-o json`이 아니면 큐가 둘 이상이거나 QoS나 허�
     (`crates/orbivisorctl/src/cli.rs::parse_nic`).
   - 넘기기의 권한은 `D-792`, 미리 확인의 자리(`nics.N.allowed_addresses`)는 `D-173`이다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 이중화한 VM의 다중 큐와 새 NIC 거절 순서 및 HTTP 응답은 코드로 확인했다. `ft_conflicts`는 `queues=2`에 `nic_queues`가 나오는 것까지, `the_port_follows_the_ft_primary`는 포트에 넣을 노드 목록까지 단언한다.
   - NIC는 16개까지이고…: "한 요청 안에서 겹친 MAC"의 409. 시험은 스펙 검증 함수가 NIC 수·멀티캐스트·겹침을 거절하는 것만 보고 HTTP 상태는 보지 않는다.
   - 큐 수는 범위와…, QoS 값은…: 칸에 들지 않는 수의 `invalid_request`. QoS는 빈 `qos` 말고는 검증 함수의 오류만 단언하고 HTTP 코드는 보지 않는다.
   - 큐 수는 꺼진 VM에서만…: "큐가 여럿인 새 NIC". 드라이버 시험(`crates/orbivisor-driver/src/qemu.rs::multi_queue_nics_pass_a_tap_and_vhost_fd_per_queue`)이 큐마다 tap을 여는 것만 본다.
@@ -705,6 +722,7 @@ CLI의 `vm get`은 `-o json`이 아니면 큐가 둘 이상이거나 QoS나 허�
   본다(`network.assign`이 없는 403을 VM의 NIC로 보는 시험은 찾지 못했다). 방화벽 노드 조건은 `crates/orbivisor-types/src/vm.rs::kernel_nics_with_addresses_need_the_firewall_and_maybe_kernel_dhcp`가 판정 함수만
   보고, 409와 노드 고르기와 규칙의 차례는 그룹을 건 NIC로만 시험한다(`security-group-enforcement`의 근거 표).
 - **다루지 않는 것**:
+  - 이중화 설정과 보호 상태 전환은 `vm-ft`에서 다룬다.
   - 켜진 VM에서 NIC를 붙이고 떼는 자리(루트 포트 8개), 409 `vm_running`·`hotplug_unavailable`, QoS 단계의 실패와 되돌리기, CLI가 Task를 기다리는 것 — `vm-hotplug`
   - MAC 자동 할당과 다른 VM의 MAC과 겹침, `vm get`의 나머지 출력 — `vm-config`. 주소 할당·고정 주소·내장 DHCP와 그 가드 — `ipam-dhcp`
   - 켜진 VM의 주소 바꾸기와 전환 동안 받는 옛 주소 — `live-nic-ip`. 단순 네트워크와 SDN 사이 옮기기(409 `nic_network_live`)와 그 권한 — `network-migration`

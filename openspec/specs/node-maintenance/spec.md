@@ -291,8 +291,8 @@ API는 위트니스를 포함해 기능 `node-drain`을 알리지 않은 노드�
 
 ### Requirement: hard affinity 묶음은 한 노드로 함께 간다
 
-비우기 Task는 같은 노드에서 도는 hard `affinity` 상대를 이어서 모두 묶어 묶음 전체를 받을 수 있는 노드를 고르고, 구성원 하나라도 디스크나 로컬 ISO
-때문에 옮길 수 없거나 GPU VM·기밀 VM이면 묶음의 어느 VM도 라이브로 옮기지 않아야 한다(SHALL).
+비우기 Task는 라이브로 옮길 VM과 같은 노드에서 켜기로 된 hard `affinity` 상대를 모두 묶어 한 노드를 고르되, 어느 한 구성원이라도 디스크·로컬 ISO
+때문에 옮길 수 없거나 이중화 설정, GPU, 기밀 VM 또는 일반 격리 컨테이너 조건에 걸리면 묶음의 라이브 마이그레이션을 시작하지 않아야 한다(SHALL).
 
 #### Scenario: 한 구성원이 노드에 묶였다
 
@@ -324,6 +324,13 @@ API는 위트니스를 포함해 기능 `node-drain`을 알리지 않은 노드�
 - **GIVEN** 라이브로 옮길 VM `web`이 같은 노드에서 도는 GPU VM과 hard `affinity`이고 `web`의 차례가 먼저다
 - **WHEN** 노드를 비운다
 - **THEN** `web`은 옮기지 않고 까닭은 `GPU VM (not migrated live)`다(상대가 기밀 VM이면 `confidential VM (not migrated live)`)
+
+#### Scenario: 일반 VM의 묶음에 이중화한 VM이 있다
+
+- **GIVEN** 일반 VM `web`의 차례가 먼저이고 hard `affinity` 상대 `db`에 `spec.ft`가 있다
+- **WHEN** HVF가 아닌 노드에서 앞선 로컬 ISO·디스크 검사를 통과하고 묶음을 받을 노드를 고른다
+- **THEN** 대상 선택은 `ft_live_migration_unsupported`로 거절하고 `web`의 라이브 마이그레이션을 만들지 않는다
+- **AND** 비우기 Task는 `web`의 까닭으로 코드 없이 `fault tolerant VM (handed over to its second copy, not migrated live)` 문구만 받는다
 
 ### Requirement: GPU VM과 기밀 VM은 이동 정책대로 한다
 
@@ -422,7 +429,7 @@ API는 위트니스를 포함해 기능 `node-drain`을 알리지 않은 노드�
 
 ### Requirement: 다시 나타난 VM을 끝없이 옮기지 않는다
 
-비우기 Task는 이미 옮긴 VM이 그 노드에 다시 들어오면 한 번 더 옮기지 않고, 옮기려는 사이 세 번 사라졌던 VM이 또 나타나면 더 옮기려 하지 않고
+비우기 Task는 `spec.ft`가 없는 VM이 이미 옮겨진 뒤 같은 노드에 돌아오거나 옮기려는 사이 세 번 사라졌다 다시 나타나면 더 옮기지 않고
 까닭과 함께 남겨야 한다(SHALL).
 
 #### Scenario: 옮긴 VM이 돌아왔다
@@ -436,6 +443,13 @@ API는 위트니스를 포함해 기능 `node-drain`을 알리지 않은 노드�
 - **GIVEN** 옮기려 할 때마다 VM이 꺼져 있다가 다시 켜진다
 - **WHEN** 세 번 그랬고, 처음을 넣어 네 번째로 나타난다
 - **THEN** 옮기려 하지 않고 까닭을 `busy`로 남긴다
+
+#### Scenario: 이중화한 VM이 돌아온다
+
+- **GIVEN** 비우기가 끝나기 전에 `spec.ft`가 있는 VM이 다시 이 노드의 주 VM이 되었고 상태는 `protected`다
+- **WHEN** 그 VM의 차례가 온다
+- **THEN** 이미 옮긴 VM 목록(`moved`)이나 사라진 횟수(`gone`)를 검사하기 전에 보조에 인계를 시도하고 다음 회차로 넘어간다
+- **AND** 인계가 실패하면 인계 실패 사유를 남기고 같은 비우기 Task에서 다시 시도하지 않는다
 
 ### Requirement: 옮기지 못한 VM은 까닭과 함께 남기고 Task를 실패로 끝낸다
 
@@ -654,10 +668,10 @@ CLI `node drain`은 비우기 Task를 만들고, `--wait`이면 Task가 끝나�
 | 보내기 수만큼 함께 옮긴다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::priority` `crates/orbivisor-types/src/admission.rs::limits` | `crates/orbivisor-api/tests/confidential.rs::a_drain_moves_cold_vms_together_and_counts_their_slots` `crates/orbivisor-api/tests/two_nodes.rs::ending_maintenance_stops_the_drain` | 시험 |
 | 라이브로 옮길 노드는 스케줄러의 조건과 점수로 고른다 | `crates/orbivisor-api/src/tasks/drain.rs::pick_target` `crates/orbivisor-api/src/tasks/drain.rs::mark_planned` `crates/orbivisor-api/src/scheduler.rs::migration_fits_with` `crates/orbivisor-api/src/placement.rs::score_with` `crates/orbivisor-api/src/placement.rs::small_free` `crates/orbivisor-api/src/placement.rs::compare` | `crates/orbivisor-api/tests/drain.rs::drain_skips_nodes_that_cannot_take_the_vm` `crates/orbivisor-api/tests/drain.rs::drain_picks_the_less_busy_node` `crates/orbivisor-api/tests/drain.rs::drain_keeps_anti_affinity` | 시험 |
 | 노드 로컬 디스크는 대상 노드의 같은 이름 풀로 복사한다 | `crates/orbivisor-api/src/tasks/drain.rs::begin_move` `crates/orbivisor-api/src/tasks/drain.rs::pick_target` `crates/orbivisor-api/src/scheduler.rs::migration_moves` `crates/orbivisor-api/src/scheduler.rs::replica_moves` | `crates/orbivisor-api/tests/drain.rs::local_disk_vms_go_to_a_node_that_can_use_the_same_pool` `crates/orbivisor-api/tests/drain.rs::local_disk_vms_go_to_their_replica_node_first` `crates/orbivisor-api/tests/drain.rs::a_replication_target_fits_with_its_replica_pool` `crates/orbivisor-api/tests/two_nodes.rs::drain_moves_vms_with_local_disks` | 시험 |
-| hard affinity 묶음은 한 노드로 함께 간다 | `crates/orbivisor-api/src/tasks/drain.rs::bundle` `crates/orbivisor-api/src/tasks/drain.rs::begin_move` `crates/orbivisor-api/src/tasks/drain.rs::disks_blocked` `crates/orbivisor-api/src/tasks/drain.rs::target` `crates/orbivisor-api/src/placement.rs::affinity_partners` | `crates/orbivisor-api/tests/drain.rs::drain_moves_an_affinity_bundle_to_one_node` `crates/orbivisor-api/tests/drain.rs::drain_keeps_a_bundle_whose_partner_cannot_move_its_disks` `crates/orbivisor-api/tests/two_nodes.rs::a_partner_whose_migration_fails_stays_behind` | 시험 |
+| hard affinity 묶음은 한 노드로 함께 간다 | `crates/orbivisor-api/src/tasks/drain.rs::bundle` `crates/orbivisor-api/src/tasks/drain.rs::begin_move` `crates/orbivisor-api/src/tasks/drain.rs::disks_blocked` `crates/orbivisor-api/src/tasks/drain.rs::target` `crates/orbivisor-api/src/placement.rs::affinity_partners` `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/scheduler.rs::cold_only` | `crates/orbivisor-api/tests/drain.rs::drain_moves_an_affinity_bundle_to_one_node` `crates/orbivisor-api/tests/drain.rs::drain_keeps_a_bundle_whose_partner_cannot_move_its_disks` `crates/orbivisor-api/tests/two_nodes.rs::a_partner_whose_migration_fails_stays_behind` | 시험 |
 | GPU VM과 기밀 VM은 이동 정책대로 한다 | `crates/orbivisor-api/src/tasks/drain.rs::move_gpu_vm` `crates/orbivisor-api/src/tasks/drain.rs::mark_planned` `crates/orbivisor-api/src/scheduler.rs::schedule_with` `crates/orbivisor-api/src/scheduler.rs::gpu_step` `crates/orbivisor-api/src/scheduler.rs::cold_only` `crates/orbivisor-api/src/scheduler.rs::gpu_policy` `crates/orbivisor-api/src/scheduler.rs::cluster_gpu_policy` `crates/orbivisor-api/src/tasks/drain.rs::drain` | `crates/orbivisor-api/tests/gpu_moves.rs::a_drain_follows_the_gpu_policy_of_each_vm` `crates/orbivisor-api/tests/gpu_moves.rs::a_drain_uses_the_cluster_gpu_policy_when_the_vm_has_none` `crates/orbivisor-api/tests/confidential.rs::a_drain_follows_the_gpu_policy_for_confidential_vms` `crates/orbivisor-api/tests/confidential.rs::a_drain_moves_cold_vms_together_and_counts_their_slots` `crates/orbivisor-api/src/scheduler.rs::containers_are_moved_by_a_restart` | 시험 |
 | 기다림마다 한도가 있고 Task 전체에는 없다 | `crates/orbivisor-api/src/tasks/drain.rs::settle` `crates/orbivisor-api/src/tasks/drain.rs::migration_wait` `crates/orbivisor-api/src/tasks/drain.rs::wait_migration` `crates/orbivisor-api/src/tasks/drain.rs::wait_for_incoming` `crates/orbivisor-api/src/tasks/drain.rs::begin_move` `crates/orbivisor-api/src/tasks.rs::execute` | `crates/orbivisor-api/tests/drain.rs::a_vm_that_stays_busy_is_reported` `crates/orbivisor-api/src/tasks/drain.rs::waiting_for_a_disk_copy_adds_the_disk_timeout` | 시험 |
-| 다시 나타난 VM을 끝없이 옮기지 않는다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::MAX_GONE` | — | 코드 |
+| 다시 나타난 VM을 끝없이 옮기지 않는다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::MAX_GONE` `crates/orbivisor-api/src/tasks/drain.rs::outcome_reason` `crates/orbivisor-api/src/tasks/drain.rs::being_protected` `crates/orbivisor-api/src/ft.rs::yield_to_partner` | — | 코드 |
 | 옮기지 못한 VM은 까닭과 함께 남기고 Task를 실패로 끝낸다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::settle_outcome` `crates/orbivisor-api/src/tasks/drain.rs::rejected` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/scheduler.rs::cold_only` | `crates/orbivisor-api/tests/drain.rs::vms_that_cannot_move_are_reported` `crates/orbivisor-api/tests/two_nodes.rs::drain_moves_vms_with_local_disks` `crates/orbivisor-api/tests/drain.rs::drain_skips_nodes_that_cannot_take_the_vm` | 시험 |
 | 받을 노드가 없으면 막은 조건을 가려 적는다 | `crates/orbivisor-api/src/tasks/drain.rs::target` `crates/orbivisor-api/src/tasks/drain.rs::without_disks` `crates/orbivisor-api/src/tasks/drain.rs::disks_blocked` `crates/orbivisor-api/src/scheduler.rs::blocks_every_move` | `crates/orbivisor-api/tests/drain.rs::vms_that_cannot_move_are_reported` `crates/orbivisor-api/tests/drain.rs::local_disk_vms_that_cannot_move_are_reported` `crates/orbivisor-api/tests/drain.rs::local_disk_vms_without_room_anywhere_lack_capacity` `crates/orbivisor-api/tests/drain.rs::drain_reports_the_rules_that_leave_no_node` `crates/orbivisor-api/tests/drain.rs::a_partner_left_behind_without_room_lacks_capacity` | 시험 |
 | 유지보수가 끝나면 비우기를 멈춘다 | `crates/orbivisor-api/src/tasks/drain.rs::in_maintenance` `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/disk_move.rs::cancel_task` | `crates/orbivisor-api/tests/two_nodes.rs::ending_maintenance_stops_the_drain` | 시험 |
@@ -696,13 +710,14 @@ CLI `node drain`은 비우기 Task를 만들고, `--wait`이면 Task가 끝나�
   - 웹 유지보수 확인 문구 `nodes.maintenance.noNew`(`web/src/i18n/ko.json`) — 이 노드에 고정한 꺼진 VM은 유지보수를 끝낼 때까지 켤 수 없다 — 켤 수 있는 다른
     노드가 있으면 그 노드로 바꿔 켠다(`vm-power`). `crates/orbivisor-api/src/vms.rs::start_spec`
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - "다시 나타난 VM을 끝없이 옮기지 않는다"는 근거가 `코드`다. 이중화 인계 실패를 보는 시험은 있으나 돌아온 VM에 대한 `moved`·`gone` 검사 순서를 확인하는 시험은 찾지 못했다.
   - 유지보수 API는 표시만 바꾸고 VM을 옮기지 않는다: 도는 VM이 남는 것과 감사 설명, "이미 그 값이다", "위트니스", "오프라인 노드", "노드가 계속 바뀐다".
   - 유지보수 중이거나 꺼지는 중인 노드에는 VM을 새로 놓지 않는다: "호스트가 꺼지는 중인 노드"는 공통 조건 함수만 시험하고 부르는 곳마다 보지는 않는다.
   - 한 노드의 비우기는 한 번에 하나다: "서로 다른 노드의 API로 함께 왔다".
   - 비우기는 남기기로 한 VM 말고 모두 내보낸 뒤에 성공한다: "꺼졌거나 꺼지는 중인 VM", "클러스터 업그레이드가 처리를 고른 VM".
   - 보내기 수만큼 함께 옮긴다: "HA 우선순위"(메모리·이름 차례도 직접 단언하는 시험을 찾지 못했다). 시험의 수는 기본값 2다.
   - 라이브로 옮길 노드는 스케줄러의 조건과 점수로 고른다: HA 그룹 우선순위와 soft 벌점의 차례, 함께 도는 라이브 옮기기가 잡은 자리.
-  - hard affinity 묶음은 한 노드로 함께 간다: "다른 옮기기가 도는 중이다", "구성원에 GPU VM이 있다", 로컬 ISO가 든 구성원(혼자인 VM은
+  - hard affinity 묶음은 한 노드로 함께 간다: "다른 옮기기가 도는 중이다", "구성원에 GPU VM이 있다", "일반 VM의 묶음에 이중화한 VM이 있다", 일반 격리 컨테이너와 로컬 ISO가 든 구성원(혼자인 VM은
     `crates/orbivisor-api/tests/drain.rs::vms_with_a_local_iso_are_reported`가 본다).
   - GPU VM과 기밀 VM은 이동 정책대로 한다: "남은 메모리가 모자란 노드", "꺼서 옮길 노드가 없다", "끄지 못했다".
   - 기다림마다 한도가 있고 Task 전체에는 없다: "확인한 뒤 다른 작업이 끼었다", "들어오는 마이그레이션이 끝나지 않는다", "한도를 넘긴 옮기기", 600초 제한을 받지 않는 것.

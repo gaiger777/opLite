@@ -1,6 +1,6 @@
 # host-trust
 
-> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 105, 168, 170 · 안내서 `docs/guide/security.md#호스트-신뢰tpm-원격-증명`
+> 기준 main `834cb920` (2026-12-28) · 도메인 access · 계보 계획 105, 168, 170, 179 · 안내서 `docs/guide/security.md#호스트-신뢰tpm-원격-증명`
 
 ## Purpose
 
@@ -35,8 +35,8 @@ API는 설정 `host_trust`의 `pcrs`가 비었거나 23보다 큰 번호나 겹�
 
 ### Requirement: 위트니스가 아닌 모든 노드가 기능을 알려야 켠다
 
-API는 위트니스가 아닌 노드 가운데 기능 `host-trust`를 알리지 않은 노드가 있으면 `off`가 아닌 모드로 바꾸는 요청을 409 `feature_unavailable`로 거절해야
-한다(SHALL).
+API는 `off`가 아닌 호스트 신뢰 모드를 켤 때 일반 노드의 `host-trust` 지원을 확인하고, 제조사 정책이나 실행 감시를 저장할 때 필요한 추가 기능은
+위트니스를 포함한 모든 노드와 진행 중인 롤백의 대상 판까지 확인해 하나라도 지원하지 않으면 409 `feature_unavailable`로 거절해야 한다(SHALL).
 
 #### Scenario: 옛 노드가 남아 있다
 
@@ -67,6 +67,13 @@ API는 위트니스가 아닌 노드 가운데 기능 `host-trust`를 알리지 
 
 - **WHEN** 제조사 CA 정책 또는 비어 있지 않은 실행 감시 키 목록을 저장하려는데 위트니스가 각각 `tpm-identity` 또는 `exec-watch`를 알리지 않는다
 - **THEN** 409 `feature_unavailable`이다
+
+#### Scenario: 되돌릴 판에 제조사 정책이나 실행 감시 기능이 없다
+
+- **GIVEN** 위트니스를 포함한 모든 노드가 `tpm-identity`와 `exec-watch`를 알리지만 롤백할 판은 둘 다 지원하지 않는다
+- **WHEN** 유효한 제조사 CA를 추가하거나, 이와 별도로 `mode: off`에서 비어 있지 않은 유효한 `exec_watch_keys`를 저장한다
+- **THEN** 두 요청 모두 409 `feature_unavailable`이다
+- **AND** 제조사 정책과 실행 감시 설정 없이 일반 모드만 켤 때의 `host-trust` 검사는 위트니스를 제외한 노드의 공지로 판단한다
 
 ### Requirement: 신뢰되지 않은 노드에 VM이 돌면 강제로 바꾸지 않는다
 
@@ -828,7 +835,7 @@ API는 루트의 `cluster.admin`에게만 `POST /nodes/{key}/trust/files`와 `DE
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | PCR 선택은 0~23의 겹치지 않는 번호이고 빼면 지금 값을 둔다 | `crates/orbivisor-types/src/host_trust.rs::check_pcrs` `crates/orbivisor-types/src/host_trust.rs::HostTrustSettings` `crates/orbivisor-api/src/settings.rs::check_host_trust` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/settings.rs::host_trust` | `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` `crates/orbivisor-types/src/host_trust.rs::pcr_selection_is_checked` `crates/orbivisor-types/src/settings.rs::host_trust_is_written_only_when_set` | 시험 |
-| 위트니스가 아닌 모든 노드가 기능을 알려야 켠다 | `crates/orbivisor-api/src/settings.rs::check_host_trust` `crates/orbivisor-types/src/node.rs::HOST_TRUST` `crates/orbivisor-api/src/settings.rs::check_tpm_policy` `crates/orbivisor-api/src/tpm_cert.rs::parse_ca_pem` `crates/orbivisor-types/src/host_trust.rs::check_exec_keys` `crates/orbivisor-api/src/host_trust.rs::require_everywhere` | `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` `crates/orbivisor-api/src/tpm_cert.rs::ca_bundles_are_checked` `crates/orbivisor-types/src/host_trust.rs::exec_watch_keys_are_checked` `crates/orbivisor-api/tests/host_trust.rs::manufacturer_certificates_are_checked_against_the_settings` `crates/orbivisor-api/tests/host_trust.rs::executables_are_approved_by_hash` | 시험 |
+| 위트니스가 아닌 모든 노드가 기능을 알려야 켠다 | `crates/orbivisor-api/src/settings.rs::check_host_trust` `crates/orbivisor-types/src/node.rs::HOST_TRUST` `crates/orbivisor-api/src/settings.rs::check_tpm_policy` `crates/orbivisor-api/src/tpm_cert.rs::parse_ca_pem` `crates/orbivisor-types/src/host_trust.rs::check_exec_keys` `crates/orbivisor-api/src/host_trust.rs::require_everywhere` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::rollback_features` | `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` `crates/orbivisor-api/src/tpm_cert.rs::ca_bundles_are_checked` `crates/orbivisor-types/src/host_trust.rs::exec_watch_keys_are_checked` `crates/orbivisor-api/tests/host_trust.rs::manufacturer_certificates_are_checked_against_the_settings` `crates/orbivisor-api/tests/host_trust.rs::executables_are_approved_by_hash` | 시험 |
 | 신뢰되지 않은 노드에 VM이 돌면 강제로 바꾸지 않는다 | `crates/orbivisor-api/src/settings.rs::check_host_trust` `crates/orbivisor-api/src/host_trust.rs::untrusted_nodes` `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` `crates/orbivisor-api/src/declarative/kinds/settings.rs::host_trust_bodies_spell_out_mode_and_pcrs` | 시험 |
 | 리더는 10분마다 challenge를 내고 바뀐 신뢰 상태만 쓴다 | `crates/orbivisor-api/src/host_trust.rs::tick_at` `crates/orbivisor-api/src/host_trust.rs::TrustTiming` `crates/orbivisor-api/src/host_trust.rs::HostTrustKeeperConfig` `crates/orbivisor-api/src/host_trust.rs::new_challenge` `crates/orbivisor-api/src/host_trust.rs::evaluate` `crates/orbivisor-types/src/resource.rs::history_tracked` | `crates/orbivisor-api/tests/host_trust.rs::challenge_quote_approve_and_revoke` `crates/orbivisor-api/tests/host_trust.rs::stale_answers_become_unknown_after_the_grace` `crates/orbivisor-types/src/host_trust.rs::node_trust_round_trips` | 시험 |
 | 노드는 TPM에 닿는 길을 설정으로 정한다 | `crates/orbivisord/src/config.rs::AttestSection` `crates/orbivisord/src/attest.rs::AttestEnv` `crates/orbivisord/src/attest.rs::tcp_tpm` `crates/orbivisord/src/attest.rs::available` `crates/orbivisord/src/security.rs::collect` | `crates/orbivisord/src/config.rs::attest_section` `crates/orbivisord/src/security.rs::a_tcp_tpm_counts_as_tpm2` `crates/orbivisord/src/security.rs::attest_ready_follows_the_device_and_tools` | 시험 (실기 미확인) |
@@ -910,6 +917,7 @@ API는 루트의 `cluster.admin`에게만 `POST /nodes/{key}/trust/files`와 `DE
   - CLI로 모드와 PCR을 바꾼다: 끝난 뒤의 출력.
   - 웹은 관리자에게만 승인 단추를 보이고 노드 이름을 다시 받는다: "꺼져 있다"의 "PCR 비교" 단추와 관리자가 아닌 사용자의 링크.
   - 웹 신뢰 카드는 모드와 상관없이 노드의 무결성 사실을 보인다: "사실을 모두 알린 노드" 말고 모두(시험은 모드 `audit`만 본다).
+  - “되돌릴 판에 제조사 정책이나 실행 감시 기능이 없다”의 409와 일반 모드 검사 범위는 코드로 확인했다.
 - **다루지 않는 것**:
   - `PATCH /settings`의 권한, 리비전, 기본값인 절을 빼는 공통 규칙 — `cluster-settings`. 카드가 보이는 조건과 설정 화면의 틀 — `settings-ui`.
   - 노드가 TPM·측정 부팅·IMA·커널 lockdown·모듈 서명 사실을 읽는 법과 그것을 보는 보안 점검 항목(`node-trust`, `host-trust`, `host-tpm` 등)의 판정 — `security-baseline`.

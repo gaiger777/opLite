@@ -1,6 +1,6 @@
 # vm-export
 
-> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 72, 103 · 안내서 `docs/guide/vms.md#ova로-내보내기`
+> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 72, 103, 177 · 안내서 `docs/guide/vms.md#ova로-내보내기`
 
 ## Purpose
 
@@ -119,7 +119,8 @@ API는 대상 풀의 종류가 dir나 NFS가 아니면 400 `pool_not_file`로, �
 
 ### Requirement: 꺼지고 자리 잡은 VM만 내보낸다
 
-API와 실행기는 원하는 전원과 실제 상태가 모두 꺼진 VM(템플릿 포함)만 내보내고 그 밖의 VM은 거절해야 한다(SHALL).
+API와 실행기는 `spec.power`가 `stopped`이고 `status.phase`가 `stopped` 또는 `failed`인 VM(템플릿 포함)만 내보내고, API는 이중화 설정·보조·합칠 쓰기가 남아 있으면
+내보내기 Task를 만들 때 409 `ft_active`로 거절해야 한다(SHALL).
 
 #### Scenario: 켜진 VM
 
@@ -147,6 +148,13 @@ API와 실행기는 원하는 전원과 실제 상태가 모두 꺼진 VM(템플
 
 - **WHEN** 다른 조건이 맞는 컨테이너 또는 `vm-template-tools`가 끝나지 않은 꺼진 VM에 내보내기 요청을 보낸다
 - **THEN** 컨테이너는 409 `container_unsupported`, 도구 설치 중인 VM은 409 `vm_busy`다
+
+#### Scenario: 이중화 설정이 남은 정지 VM
+
+- **GIVEN** `web`은 꺼져 있고 `spec.ft`가 남아 있으며, 전원과 디스크·대상 풀 검사를 통과했다
+- **WHEN** `POST /vms/web/export`로 `local` 풀에 내보내기를 요청한다
+- **THEN** 409 `ft_active`이고 `vm-export` Task는 생기지 않는다
+- **AND** API는 앞서 만든 `pending` 내보내기 리소스의 삭제를 시도한다
 
 ### Requirement: 디스크와 풀을 함께 쓰는 노드에서 쓴다
 
@@ -616,7 +624,7 @@ CLI는 `export list`·`export get`·`export download`·`export delete`로 내보
 | 만들기에는 VM의 내보내기 권한과 풀의 할당 권한이 든다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/vm_exports.rs::export_vm` `crates/orbivisor-api/src/authz/mod.rs::require_pool` `crates/orbivisor-api/src/authz/mod.rs::require_vm_disk_pool` | `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` | 시험 |
 | 내보낸 것은 원본 VM의 권한을 따른다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/resources.rs::list_vm_exports` `crates/orbivisor-api/src/resources.rs::get_vm_export` `crates/orbivisor-api/src/authz/owners.rs::around_export` | — | 코드 |
 | 파일을 둘 수 있는 풀에만 쓴다 | `crates/orbivisor-api/src/vm_exports.rs::is_file_pool` `crates/orbivisor-api/src/vm_exports.rs::export_vm` `crates/orbivisor-api/src/backups.rs::find_pool` | `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` | 시험 |
-| 꺼지고 자리 잡은 VM만 내보낸다 | `crates/orbivisor-api/src/vm_exports.rs::export_vm` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/vms.rs::is_stopped` `crates/orbivisor-api/src/tasks/export.rs::export` `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/containers.rs::refuse` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so` | 시험 |
+| 꺼지고 자리 잡은 VM만 내보낸다 | `crates/orbivisor-api/src/vm_exports.rs::export_vm` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/vms.rs::is_stopped` `crates/orbivisor-api/src/tasks/export.rs::export` `crates/orbivisor-api/src/tasks/snapshot.rs::is_down` `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/containers.rs::refuse` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/ft_api.rs::check_op` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-types/src/ft.rs::ft_allows` | `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so` | 시험 |
 | 디스크와 풀을 함께 쓰는 노드에서 쓴다 | `crates/orbivisor-api/src/backups.rs::backup_node` `crates/orbivisor-api/src/backups.rs::vm_disks` `crates/orbivisor-api/src/volumes.rs::check_pool_on` | — | 코드 |
 | 대상 풀에 디스크의 합과 1 GiB가 남아 있어야 한다 | `crates/orbivisor-api/src/vm_exports.rs::check_space` `crates/orbivisor-api/src/vm_exports.rs::SPACE_RESERVE` | — | 코드 |
 | 디스크마다 streamOptimized VMDK 하나를 쓴다 | `crates/orbivisor-api/src/tasks/export.rs::export` `crates/orbivisor-api/src/tasks/export.rs::export_dir` `crates/orbivisor-driver/src/storage.rs::export_vmdk_to` `crates/orbivisor-driver/src/storage.rs::BackingKey` | `crates/orbivisor-api/tests/vm_exports.rs::exports_a_stopped_vm_and_streams_an_ova_that_imports_back` `crates/orbivisor-driver/tests/dir_storage.rs::export_vmdk_writes_stream_optimized_vmdk` `crates/orbivisor-driver/src/storage.rs::export_vmdk_writes_stream_optimized_through_a_part_file` | 시험 |
@@ -663,7 +671,7 @@ CLI는 `export list`·`export get`·`export download`·`export delete`로 내보
   - 내보내기 요청은 기록과 Task를 함께 만든다: "이름이 겹친다", 47자까지 줄이기, Task를 만들지 못했을 때 리소스를 지우는 것.
   - 요청 값은 정해진 꼴만 받는다: 이름 규칙.
   - 만들기에는 VM의 내보내기 권한과 풀의 할당 권한이 든다: "풀에 할당 권한이 없다".
-  - 꺼지고 자리 잡은 VM만 내보낸다: "바뀌는 중인 VM", "요청 뒤 Task가 시작할 때 켜져 있다", "그 VM의 다른 Task가 끝나지 않았다", 템플릿.
+  - 꺼지고 자리 잡은 VM만 내보낸다: "바뀌는 중인 VM", "요청 뒤 Task가 시작할 때 켜져 있다", "그 VM의 다른 Task가 끝나지 않았다", 템플릿, "이중화 설정이 남은 정지 VM", 도구 설치 중인 VM의 `vm_busy`.
   - 디스크마다 streamOptimized VMDK 하나를 쓴다: "스냅샷이 있는 VM", "연결 복제", "디스크가 없는 VM". `an_encrypted_linked_clone_copies_and_exports_with_both_keys`는 볼륨 복사와 백업 내보내기만 보고 VMDK는 보지 않는다.
   - 서술자는 VM의 하드웨어를 OVF로 적는다: `scsi` 디스크, AHCI 30개를 넘을 때, `vmx-07`(시험은 SATA와 virtio-blk를 섞은 것, virtio-blk 16개, 14와 19만 본다).
   - MAC 주소는 청할 때만 적는다: "MAC이 정해지지 않은 NIC"의 서술자(경고의 글은 `warns_about_what_is_left_out`이 본다). VM 만들기·고치기와

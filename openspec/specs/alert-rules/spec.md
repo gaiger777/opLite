@@ -1,6 +1,6 @@
 # alert-rules
 
-> 기준 main `79184548` (2026-12-27) · 도메인 observe · 계보 계획 60, 79, 82, 85 · 안내서 `docs/guide/cluster.md#경보-규칙`
+> 기준 main `834cb920` (2026-12-28) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 179 · 안내서 `docs/guide/cluster.md#경보-규칙`
 
 ## Purpose
 
@@ -27,9 +27,9 @@ API는 `GET /alert-rules`와 `GET /alert-rules/{key}`에 루트의 `alert.read`�
 
 ### Requirement: 모든 노드가 규칙을 풀 수 있을 때만 저장한다
 
-API는 규칙을 만들거나 바꿀 때 본문의 JSON 모양·만들기의 이름 꼴·바꿀 규칙이 있는지를 본 뒤, spec의 값 검증보다는 먼저 기능 `notifications`와
-조건 종류에 딸린 기능(트리면 `rule-builder`도, `targets`가 비면 `alert-safety`도)을 모든 노드(위트니스 포함)가 알리는지 보고, 알리지 않는 노드가 하나라도 있으면 409
-`cluster_upgrading`으로 거절해야 한다(SHALL).
+API는 규칙을 만들거나 바꿀 때 본문의 JSON 모양·만들기의 이름 꼴·바꿀 규칙이 있는지를 본 뒤, spec의 값 검증에 앞서 `notifications`와 조건별 기능
+(트리면 `rule-builder`도, `targets`가 비면 `alert-safety`도)을 모든 노드(위트니스 포함)가 알리지 않거나 진행 중인 롤백의 대상 판이 지원하지 않으면
+409 `cluster_upgrading`으로 거절해야 한다(SHALL).
 
 #### Scenario: 알림 기능을 모르는 노드가 있다
 
@@ -73,6 +73,13 @@ API는 규칙을 만들거나 바꿀 때 본문의 JSON 모양·만들기의 이
 
 - **WHEN** 아래 대응 기능을 알리지 않는 노드가 있을 때 해당 조건 하나 또는 그 조건이 든 트리를 저장한다
 - **THEN** 409 `cluster_upgrading`이다. `node_unknown_executable`·`node_exec_log_tampered`는 `exec-watch`, `ca_request_waiting`은 `ca-lock`, `node_secrets_locked`는 `sealed-secrets`, `audit_write_failed`·`audit_retention_short`는 `audit-hardening`이 필요하다
+
+#### Scenario: 이중화 조건을 담은 규칙
+
+- **GIVEN** 모든 노드가 `notifications`와 `rule-builder`를 알리지만 한 노드가 `vm-ft`를 알리지 않는다
+- **WHEN** `ft_failover` 하나인 규칙이나 `ft_unprotected`·`ft_seed_failed`를 잎으로 가진 `any` 규칙을 저장한다
+- **THEN** 두 요청 모두 409 `cluster_upgrading`이다
+- **AND** 모든 노드가 `vm-ft`를 알려도 진행 중인 롤백의 `rollback.features`에 `vm-ft`가 없으면 같은 응답이다
 
 ### Requirement: 규칙의 칸은 정한 꼴과 범위 안이다
 
@@ -128,8 +135,8 @@ API는 `targets`가 16개를 넘거나 같은 이름이 두 번 있거나 이름
 
 ### Requirement: 노드·VM 거르기는 뜻이 있는 조건에만 받는다
 
-API는 VM에 걸리지 않는 조건의 `vms`, 노드 거르기를 받지 않는 조건의 `nodes`, 256개를 넘는 `nodes`나 `vms`, 이름 꼴이 틀린 항목을 400
-`invalid_request`로 거절해야 한다(SHALL).
+API는 VM에 걸리지 않는 조건의 `vms`, 이중화 조건 등 노드 거르기를 받지 않는 조건의 `nodes`, 256개를 넘는 `nodes`나 `vms`, 이름 꼴이 틀린 항목을
+400 `invalid_request`로 거절해야 한다(SHALL).
 
 #### Scenario: 노드 지표 규칙의 vms
 
@@ -152,6 +159,12 @@ API는 VM에 걸리지 않는 조건의 `vms`, 노드 거르기를 받지 않는
 - **GIVEN** 이름이 `ghost`인 노드가 없다
 - **WHEN** `nodes`가 `["ghost"]`인 `node_metric` 규칙을 만든다
 - **THEN** 201이고 `nodes`는 `["ghost"]`로 저장된다
+
+#### Scenario: 이중화 경보를 VM으로 거른다
+
+- **WHEN** `ft_unprotected`, `ft_seed_failed`, `ft_failover` 각각에 `vms: ["web"]`을 지정한다
+- **THEN** 세 조건 모두 VM 거르기를 허용한다
+- **AND** `nodes: ["n1"]`까지 지정하면 각 조건에서 400 `invalid_request`다
 
 ### Requirement: 바꾸기는 spec과 레이블을 통째로 바꾼다
 
@@ -597,10 +610,10 @@ Terraform 공급자의 `orbivisor_alert_rule`은 `condition`, `severity`, `targe
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 규칙은 루트 권한으로 읽고 쓴다 | `crates/orbivisor-api/src/authz_routes.rs`, `crates/orbivisor-types/src/authz.rs::kind_privilege`, `crates/orbivisor-api/src/alerts/mod.rs::create_alert_rule` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user`, `crates/orbivisor-types/src/authz.rs::builtin_roles_nest` | 시험 |
-| 모든 노드가 규칙을 풀 수 있을 때만 저장한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule`, `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/alert.rs::is_exec_watch` `crates/orbivisor-types/src/alert.rs::is_ca_lock` `crates/orbivisor-types/src/alert.rs::is_sealed_secrets` `crates/orbivisor-types/src/alert.rs::is_audit_hardening` | `crates/orbivisor-api/tests/alerts.rs::writes_wait_for_every_node_to_know_notifications`, `crates/orbivisor-api/tests/alerts.rs::condition_trees_wait_for_rule_builder`, `crates/orbivisor-api/tests/alerts.rs::suspicion_rules_wait_for_backup_suspicion`, `crates/orbivisor-api/tests/alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety`, `crates/orbivisor-api/tests/alerts.rs::screen_only_rules_fire_on_screen_and_send_nothing` | 시험 |
+| 모든 노드가 규칙을 풀 수 있을 때만 저장한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule`, `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/alert.rs::is_exec_watch` `crates/orbivisor-types/src/alert.rs::is_ca_lock` `crates/orbivisor-types/src/alert.rs::is_sealed_secrets` `crates/orbivisor-types/src/alert.rs::is_audit_hardening` `crates/orbivisor-types/src/alert.rs::is_ft` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::rollback_features` | `crates/orbivisor-api/tests/alerts.rs::writes_wait_for_every_node_to_know_notifications`, `crates/orbivisor-api/tests/alerts.rs::condition_trees_wait_for_rule_builder`, `crates/orbivisor-api/tests/alerts.rs::suspicion_rules_wait_for_backup_suspicion`, `crates/orbivisor-api/tests/alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety`, `crates/orbivisor-api/tests/alerts.rs::screen_only_rules_fire_on_screen_and_send_nothing` | 시험 |
 | 규칙의 칸은 정한 꼴과 범위 안이다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-types/src/alert.rs::AlertRuleSpec` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-api/tests/alerts.rs::rules_are_validated` | 시험 |
 | 알림 대상은 겹치지 않는 있는 이름 열여섯까지다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-api/src/alerts/mod.rs::check_rule` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-api/tests/alerts.rs::rules_are_validated`, `crates/orbivisor-api/tests/alerts.rs::targets_are_admin_only_and_never_show_secrets` | 시험 |
-| 노드·VM 거르기는 뜻이 있는 조건에만 받는다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-types/src/alert.rs::forbids_nodes` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-types/src/alert/tree.rs::filters_on_trees` | 시험 |
+| 노드·VM 거르기는 뜻이 있는 조건에만 받는다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-types/src/alert.rs::forbids_nodes` `crates/orbivisor-types/src/alert.rs::about_vms` `crates/orbivisor-types/src/alert.rs::is_ft` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-types/src/alert/tree.rs::filters_on_trees` `crates/orbivisor-types/src/alert.rs::ft_conditions` | 시험 |
 | 바꾸기는 spec과 레이블을 통째로 바꾼다 | `crates/orbivisor-api/src/alerts/mod.rs::update_alert_rule`, `crates/orbivisor-api/src/resources.rs::UpdateRequest`, `crates/orbivisor-api/src/declarative/kinds/alert_rule.rs::AlertRuleAdapter` | — | 코드 |
 | 규칙은 하나뿐인 이름과 리비전으로 지킨다 | `crates/orbivisor-api/src/alerts/mod.rs::create_alert_rule`, `crates/orbivisor-api/src/alerts/mod.rs::delete_alert_rule`, `crates/orbivisor-api/src/resources.rs::check_name`, `crates/orbivisor-api/src/resources.rs::if_match`, `crates/orbivisor-cluster/src/types.rs::Rejection`, `crates/orbivisor-api/src/error.rs::ApiError` | — | 코드 |
 | 쓰기는 규칙 이름을 감사 설명에 남긴다 | `crates/orbivisor-api/src/alerts/mod.rs::create_alert_rule`, `crates/orbivisor-api/src/alerts/mod.rs::update_alert_rule`, `crates/orbivisor-api/src/alerts/mod.rs::delete_alert_rule` | — | 코드 |
@@ -662,6 +675,7 @@ Terraform 공급자의 `orbivisor_alert_rule`은 `condition`, `severity`, `targe
   - 항의 지속 시간은 이어서 참인 시간만 잰다 — "다시 시작".
   - CLI는 조건 하나나 식이나 파일로 규칙을 만들고 고친다 — "심각도 없는 파일", "조건에 맞지 않는 인자"의 문구 전체(시험은 오류에 그 인자의 이름이 있는 것까지 본다), "조건 인자로 바꾸면 지속 시간이 남는다".
   - 웹 규칙 표는 규칙을 묶어 보이고 권한이 있을 때만 고치게 한다 — "읽기 권한만 있는 사용자"의 스위치가 없는 것(시험은 만들기·고치기 단추가 없는 것만 본다), "고치기와 지우기"의 이름을 고칠 수 없는 것.
+  - “이중화 조건을 담은 규칙”의 단일 조건·트리 검사와 롤백 중 저장 거절은 코드로 확인했다.
 - **다루지 않는 것**:
   - 식 언어의 문법, 저장하지 않는 미리 보기(API·CLI), 웹 규칙 작성기와 그 안의 webhook 대상 카드 — `alert-rule-builder`. 여기 CLI의 `--when`과
     `status.expression`이 그 문법을 쓰고, 여기서 정한 트리의 셈·잎의 모름·맞은 조건의 글을 미리 보기가 쓴다. `alert rule list`의 조건 열에 식을 보이는

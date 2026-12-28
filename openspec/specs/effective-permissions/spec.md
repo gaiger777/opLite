@@ -1,6 +1,6 @@
 # effective-permissions
 
-> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 161, 171, 175 · 안내서 `docs/guide/folders.md#grant와-평가`
+> 기준 main `834cb920` (2026-12-28) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 161, 171, 175, 177 · 안내서 `docs/guide/folders.md#grant와-평가`
 
 ## Purpose
 
@@ -208,8 +208,8 @@ API는 경로가 가리키는 객체에서 요청이 요구하는 권한이 없�
 
 ### Requirement: 본문이 가리키는 객체도 그 객체의 권한으로 본다
 
-API는 요청 본문이 새로 가리키는 네트워크·보안 그룹·볼륨·ISO·스토리지 풀마다 쓰는 일이 요구하는 권한을 그 객체에서 확인해, 그 객체를 볼 수 없으면 404
-`not_found`로, 볼 수 있으나 권한이 없으면 403 `forbidden`으로 거절해야 한다(SHALL).
+API는 본문이 새로 가리키는 네트워크·보안 그룹·볼륨·ISO·스토리지 풀의 사용 권한을 확인해 해당 객체를 볼 수 없으면 404 `not_found`로, 볼 수 있지만
+권한이 부족하면 403 `forbidden`으로 거절하며, 이중화 보조 노드를 새로 지정할 때는 해당 VM의 `vm.migrate`가 없으면 403으로 거절해야 한다(SHALL).
 
 #### Scenario: 볼 수 없는 네트워크와 보안 그룹
 
@@ -234,6 +234,20 @@ API는 요청 본문이 새로 가리키는 네트워크·보안 그룹·볼륨�
 - **WHEN** VM에 볼륨을 디스크로 붙이거나 ISO를 CD-ROM에 넣는다
 - **THEN** 볼륨은 그 주인(붙은 VM, 아니면 풀)의 `storage.allocate`를, ISO는 그 주인의 `system.read`를 본다
 - **AND** VM을 고칠 때 이미 붙어 있던 네트워크·보안 그룹·볼륨·ISO는 다시 보지 않는다
+
+#### Scenario: 보조 노드를 새로 지정한다
+
+- **GIVEN** 사용자가 `web`의 `vm.config`와 디스크 풀의 `storage.allocate`를 가졌고 `web`에 이중화가 설정되어 있지 않다
+- **WHEN** `PUT /vms/web/ft`의 `secondary_node`에 다른 노드의 id를 준다
+- **THEN** `web`에 `vm.migrate`가 없으면 403이고 보조 노드 자동 선택으로 같은 설정을 보내면 이 권한은 필요하지 않다
+
+#### Scenario: 보조 디스크를 둘 풀을 선택한다
+
+- **GIVEN** `web`의 두 디스크가 서로 다른 풀 `p1`·`p2`에 있고 두 풀 모두 공용이 아니다
+- **WHEN** 이중화를 켜거나 그 설정을 바꾼다
+- **THEN** `pool`을 지정하면 그 풀에서, 생략하면 `p1`과 `p2`에서 각각 `storage.allocate`를 확인한다
+- **AND** 공용 풀에는 VM 디스크를 만드는 공간 구성원 예외가 적용된다
+- **AND** 같은 이중화 설정을 그대로 다시 보내면 보조 노드 선택과 풀 사용에 대한 추가 권한 검사를 생략한다
 
 ### Requirement: 목록은 볼 수 있는 것만 준다
 
@@ -676,7 +690,7 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
 | 클러스터 권한은 루트에서만 본다 | `crates/orbivisor-api/src/authz/mod.rs::require_root` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz/mod.rs::holds` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` `crates/orbivisor-api/src/authz/tests.rs::permission_matrix` `crates/orbivisor-api/tests/permissions.rs::auditor_reads_audit_but_not_accounts_or_grants_and_changes_nothing` `crates/orbivisor-api/tests/permissions.rs::audit_read_works_by_root_grant_only` `crates/orbivisor-api/tests/permissions.rs::a_custom_cluster_admin_role_still_reads_the_audit_log` `crates/orbivisor-api/src/authz_routes.rs::auditor_differs_from_viewer_only_on_the_audit_routes` | 시험 |
 | 계정과 비밀을 담은 종류는 읽기도 cluster.admin이다 | `crates/orbivisor-types/src/authz.rs::is_account_kind` `crates/orbivisor-types/src/authz.rs::kind_privilege` `crates/orbivisor-api/src/auth.rs::authorize` | `crates/orbivisor-api/src/auth.rs::builtin_privileges_match_role_authorizer` | 시험 |
 | 볼 수 없는 객체는 없는 객체와 같이 404다 | `crates/orbivisor-api/src/authz/mod.rs::require` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/authz_routes.rs::resolve` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/src/authz/tests.rs::the_evaluator_follows_commits` | 시험 |
-| 본문이 가리키는 객체도 그 객체의 권한으로 본다 | `crates/orbivisor-api/src/authz/mod.rs::require_networks_with` `crates/orbivisor-api/src/authz/mod.rs::require_security_groups` `crates/orbivisor-api/src/authz/mod.rs::require_volumes` `crates/orbivisor-api/src/authz/mod.rs::require_isos` `crates/orbivisor-api/src/authz/mod.rs::require_pool` `crates/orbivisor-api/src/vms.rs::check_attachments` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/permissions.rs::migrate_pools_isos_and_clone_folders_are_checked` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` `crates/orbivisor-api/tests/sdn_routing.rs::review1_router_interfaces_and_chosen_addresses` | 시험 |
+| 본문이 가리키는 객체도 그 객체의 권한으로 본다 | `crates/orbivisor-api/src/authz/mod.rs::require_networks_with` `crates/orbivisor-api/src/authz/mod.rs::require_security_groups` `crates/orbivisor-api/src/authz/mod.rs::require_volumes` `crates/orbivisor-api/src/authz/mod.rs::require_isos` `crates/orbivisor-api/src/authz/mod.rs::require_pool` `crates/orbivisor-api/src/vms.rs::check_attachments` `crates/orbivisor-api/src/ft_api.rs::check_use_of` `crates/orbivisor-api/src/ft_api.rs::enable_ft` `crates/orbivisor-api/src/authz/mod.rs::require_vm_disk_pool` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/permissions.rs::migrate_pools_isos_and_clone_folders_are_checked` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` `crates/orbivisor-api/tests/sdn_routing.rs::review1_router_interfaces_and_chosen_addresses` `crates/orbivisor-api/tests/ft_api.rs::ft_needs_the_right_to_the_other_node` | 시험 |
 | 목록은 볼 수 있는 것만 준다 | `crates/orbivisor-api/src/authz/mod.rs::filter` `crates/orbivisor-api/src/authz/mod.rs::filter_by` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` | 시험 |
 | 규칙이 없는 경로는 막는다 | `crates/orbivisor-api/src/authz_routes.rs::layer` `crates/orbivisor-api/src/authz_routes.rs::rule` | — | 코드 |
 | 폴더에만 권한이 있으면 만들 때 폴더를 주어야 한다 | `crates/orbivisor-api/src/authz/mod.rs::require_new` `crates/orbivisor-api/src/authz/index.rs::anywhere` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/vms.rs::operators_manage_vms_and_viewers_only_read` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` | 시험 |
@@ -739,6 +753,7 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
     `crates/orbivisor-api/tests/permissions.rs::permission_views_do_not_leak`이 보지만, 이 규칙의 핵심인 403을 단언하는 시험은 찾지 못했다.
   - CLI: `--sources`를 주지 않은 때의 grant 표, "대상 인자의 꼴"의 `/`와 모르는 종류로 부르는 것(인자 풀기는 `crates/orbivisorctl/src/access.rs::parses_items_targets_and_externals`가 일부 본다).
   - 웹의 셈: 답이 없을 때 전역 역할로 바꾸는 것(셈 자체는 시험이 본다).
+  - “보조 디스크를 둘 풀을 선택한다”에서 풀 지정, 서로 다른 풀의 디스크, 공용 풀과 같은 설정의 재요청은 코드로 확인했다.
 - **다루지 않는 것**:
   - 개인 설정 API의 세션 제한은 `user-preferences`, 인증서 요청은 `cluster-ca`, 감사 로그 조회와 확인은 `audit-log`·`audit-chain`이 다룬다.
   - 역할의 정의와 권한 목록, grant를 주고 빼기, 위임과 상승 막기, `GET /principals`, 고아 grant 정리 — `permissions`

@@ -1,6 +1,6 @@
 # hardened-vm
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 104, 106 · 안내서 `docs/guide/security.md#강화-vm`
+> 기준 main `834cb920` (2026-12-28) · 도메인 access · 계보 계획 104, 106, 177 · 안내서 `docs/guide/security.md#강화-vm`
 
 ## Purpose
 
@@ -136,18 +136,18 @@ API는 `PUT /vms/{key}`의 결과가 여전히 강화 VM인데 요구 칸이 빠
 
 ### Requirement: 도는 VM도 강화를 켜고 끈다
 
-API는 켜진 VM의 `hardened`를 바꾸는 `PUT /vms/{key}`를 요구 칸이 갖춰져 있으면 VM을 끄게 하지 않고 받아야 하며, 그 VM이 이미 도는 노드가 강화
-노드인지는 보지 않아야 한다(SHALL).
+API는 무중단 이중화에 따른 편집 제한이 없고 강화 조건을 갖춘 VM이 같은 노드에서 계속 돌 때 `PUT /vms/{key}`로 `hardened`만 바꾸는 요청을
+정지나 현재 노드의 강화 여부 확인 없이 받아야 한다(SHALL).
 
 #### Scenario: 도는 VM을 강화한다
 
-- **GIVEN** UEFI, Secure Boot, TPM을 쓰는 암호화 VM이 강화 노드가 아닌 노드에서 돌고 있다
+- **GIVEN** 이중화와 무관한 암호화 VM이 UEFI, Secure Boot, TPM을 쓰며 강화 노드가 아닌 노드에서 돌고 있다
 - **WHEN** `"hardened": true`만 더해 `PUT /vms/{key}`를 부른다
 - **THEN** 200이고 답의 `spec.hardened`는 `true`이며 VM은 그대로 돈다
 
 #### Scenario: 도는 VM의 강화를 끈다
 
-- **GIVEN** 강화 VM이 돌고 있다
+- **GIVEN** 이중화에 따른 편집 제한이 없는 강화 VM이 돌고 있다
 - **WHEN** `hardened`만 꺼서 `PUT /vms/{key}`를 부른다
 - **THEN** 200이고 답의 `spec`에 `hardened` 칸이 없다
 
@@ -156,6 +156,19 @@ API는 켜진 VM의 `hardened`를 바꾸는 `PUT /vms/{key}`를 요구 칸이 �
 - **GIVEN** Secure Boot만 꺼진 채 도는 암호화 VM이 있다
 - **WHEN** `hardened`와 `secure_boot`를 함께 켜서 `PUT /vms/{key}`를 부른다
 - **THEN** Secure Boot를 바꾸기 때문에 409 `vm_running`이다
+
+#### Scenario: 이중화를 설정한 VM에서 강화를 켠다
+
+- **GIVEN** 모든 노드가 `vm-ft`와 `hardened-vm`을 알리고 `spec.ft`가 있는 VM `web`이 돌고 있다
+- **WHEN** `hardened`만 `true`로 바꿔 `PUT /vms/web`을 부른다
+- **THEN** 409 `ft_conflict`이고 `details.conflicts`에 `hardened`가 있다
+- **AND** 이 검사는 강화에 필요한 칸과 이중화 중의 편집 제한을 검사하기 전에 이뤄진다
+
+#### Scenario: 이중화 설정을 지웠지만 보조 디스크 기록이 남았다
+
+- **GIVEN** `spec.ft`는 없고 `status.ft.replicas`에 볼륨 id가 남은 VM에서 강화 조건 등 스펙 검사를 통과했다
+- **WHEN** API가 `hardened` 변경을 저장하기 전에 편집할 수 있는지 확인한다
+- **THEN** 409 `ft_active`이고 `hardened`는 바뀌지 않는다
 
 ### Requirement: 복제와 되돌리기는 원본 스펙의 강화 표시를 따른다
 
@@ -433,7 +446,7 @@ VM에서 켜면 UEFI, TPM, Secure Boot를 켠 채 잠가야 한다(SHALL).
 | 강화 VM은 요구 칸을 모두 갖춰야 한다 | `crates/orbivisor-types/src/vm.rs::hardened_missing` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::check_hardened` `crates/orbivisor-api/src/vms.rs::hardened_requires` | `crates/orbivisor-api/tests/hardened.rs::hardened_vm_lists_every_missing_requirement` `crates/orbivisor-types/src/vm.rs::hardened_missing_lists_every_missing_field_in_order` | 시험 |
 | 기밀 VM은 Secure Boot와 TPM 없이 강화한다 | `crates/orbivisor-types/src/vm.rs::hardened_missing` | `crates/orbivisor-api/tests/confidential.rs::hardened_confidential_vm_needs_no_secure_boot_or_tpm` `crates/orbivisor-types/src/vm.rs::hardened_confidential_does_not_need_secure_boot_or_tpm` | 시험 |
 | 강화를 끄기 전에는 요구 칸을 뺄 수 없다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::check_hardened` | `crates/orbivisor-api/tests/hardened.rs::hardened_vm_keeps_its_requirements_until_hardened_is_off` | 시험 |
-| 도는 VM도 강화를 켜고 끈다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vm_firmware.rs::check_secure_boot_change` | — | 코드 (실기 미확인) |
+| 도는 VM도 강화를 켜고 끈다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vm_firmware.rs::check_secure_boot_change` `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/ft_api.rs::check_conflicts` `crates/orbivisor-types/src/ft.rs::VmSpec::ft_conflicts` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-api/src/vms.rs::check_hardened` | — | 코드 (실기 미확인) |
 | 복제와 되돌리기는 원본 스펙의 강화 표시를 따른다 | `crates/orbivisor-api/src/snapshots.rs::clone_vm` `crates/orbivisor-types/src/template.rs::apply_overrides` `crates/orbivisor-api/src/tasks/clone.rs::clone` `crates/orbivisor-api/src/tasks/clone.rs::start_node` `crates/orbivisor-api/src/snapshots.rs::revert_snapshot` `crates/orbivisor-api/src/tasks/snapshot.rs::write_reverted_spec` | — | 코드 |
 | 있는 VM의 암호화는 저장된 값으로 판정한다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::check_hardened` | — | 코드 |
 | 강화 노드는 QEMU 격리를 모두 갖춘 노드다 | `crates/orbivisor-types/src/node.rs::QemuIsolation` `crates/orbivisor-api/src/scheduler.rs::not_hardened` | `crates/orbivisor-api/src/scheduler.rs::hardened_vm_goes_only_to_hardened_nodes` | 시험 |

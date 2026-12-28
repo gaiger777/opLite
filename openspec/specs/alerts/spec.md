@@ -1,6 +1,6 @@
 # alerts
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 observe · 계보 계획 60, 79, 111 · 안내서 `docs/guide/cluster.md#평가와-상태`
+> 기준 main `834cb920` (2026-12-28) · 도메인 observe · 계보 계획 60, 79, 111, 177 · 안내서 `docs/guide/cluster.md#평가와-상태`
 
 ## Purpose
 
@@ -11,8 +11,8 @@
 
 ### Requirement: 일이 일어난 자리가 5초마다 평가한다
 
-경보 엔진은 켜진 규칙을 5초마다 평가하되, 지표·VM·로컬 풀·인증서 만료 조건은 그것을 가진 노드가, 공유 풀 사용률은 그 풀이 준비된 온라인 노드 가운데
-id가 가장 작은 노드가, 노드 꺼짐·링크·하드웨어·백업·SDN처럼 클러스터에 적힌 상태를 보는 조건은 리더가 맡아야 한다(SHALL).
+경보 엔진은 켜진 규칙을 5초마다 평가하되, 노드·VM 지표와 로컬 풀·인증서 만료 조건은 해당 노드가, 공유 풀 사용률은 그 풀이 준비된 온라인 노드 가운데
+id가 가장 작은 노드가, VM 이중화·노드 꺼짐·링크·하드웨어·백업·SDN처럼 클러스터에 적힌 상태를 보는 조건은 리더가 맡아야 한다(SHALL).
 
 #### Scenario: 노드가 맡는 조건
 
@@ -35,6 +35,12 @@ id가 가장 작은 노드가, 노드 꺼짐·링크·하드웨어·백업·SDN�
 
 - **WHEN** 위트니스 노드가 돌고 있다
 - **THEN** 그 노드는 어떤 경보도 평가하지 않는다
+
+#### Scenario: 다른 노드의 이중화 경보
+
+- **GIVEN** 리더는 `node1`이고 VM `web`의 주 노드는 `node2`다
+- **WHEN** `ft_unprotected`·`ft_seed_failed`·`ft_failover` 규칙의 평가 주기가 온다
+- **THEN** `node1`이 `web`의 보호 상태·보호 시작 실패 이력·최근 인계 기록을 각각 평가하며 `node2`는 이 조건들을 따로 평가하지 않는다
 
 ### Requirement: 지속 시간 동안 참이어야 울린다
 
@@ -679,7 +685,7 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 일이 일어난 자리가 5초마다 평가한다 | `crates/orbivisor-api/src/alerts/engine.rs::AlertEngineConfig` `crates/orbivisor-api/src/alerts/engine.rs::observe` `crates/orbivisor-api/src/alerts/engine.rs::leader_rules` `crates/orbivisor-types/src/alert.rs::evaluator` `crates/orbivisord/src/member.rs::start_witness` | — | 코드 |
+| 일이 일어난 자리가 5초마다 평가한다 | `crates/orbivisor-api/src/alerts/engine.rs::AlertEngineConfig` `crates/orbivisor-api/src/alerts/engine.rs::observe` `crates/orbivisor-api/src/alerts/engine.rs::leader_rules` `crates/orbivisor-types/src/alert.rs::evaluator` `crates/orbivisord/src/member.rs::start_witness` `crates/orbivisor-api/src/alerts/engine.rs::ft_findings` | — | 코드 |
 | 지속 시간 동안 참이어야 울린다 | `crates/orbivisor-types/src/alert.rs::advance` | `crates/orbivisor-api/tests/alerts.rs::a_metric_alert_goes_pending_firing_repeats_and_resolves` `crates/orbivisor-types/src/alert.rs::pending_that_clears_is_dropped_silently` `crates/orbivisor-types/src/alert.rs::for_zero_fires_at_once_and_repeat_works_while_unknown` | 시험 |
 | 울리는 동안 정한 간격으로 다시 알린다 | `crates/orbivisor-types/src/alert.rs::advance` `crates/orbivisor-api/src/alerts/engine.rs::leader_rules` `crates/orbivisor-api/src/alerts/engine.rs::hw_rule_findings` `crates/orbivisor-api/src/alerts/engine.rs::link_findings` | `crates/orbivisor-api/tests/alerts.rs::a_metric_alert_goes_pending_firing_repeats_and_resolves` `crates/orbivisor-api/tests/alerts.rs::link_alerts_hold_vanished_ports_and_stay_quiet_offline` `crates/orbivisor-types/src/alert.rs::pending_firing_repeat_resolved` `crates/orbivisor-types/src/alert.rs::for_zero_fires_at_once_and_repeat_works_while_unknown` | 시험 |
 | 거짓인 채 60초가 지나야 풀린다 | `crates/orbivisor-types/src/alert.rs::advance` `crates/orbivisor-types/src/alert.rs::RESOLVE_AFTER_MS` | `crates/orbivisor-api/tests/alerts.rs::a_metric_alert_goes_pending_firing_repeats_and_resolves` `crates/orbivisor-types/src/alert.rs::pending_firing_repeat_resolved` | 시험 |

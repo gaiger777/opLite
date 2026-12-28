@@ -25,7 +25,7 @@ API는 노드 하나라도 `vm-ft`를 알리지 않으면 이중화 설정이 �
 
 ### Requirement: 동작과 보조 위치에 따라 권한을 확인한다
 
-API는 시험으로 넘기기에는 VM의 `vm.power`를, 나머지 이중화 변경에는 `vm.config`를 요구하고 설정을 켜거나 바꾸면 보조 디스크를 둘 풀마다 `storage.allocate`를, 보조 노드를 새로 지정하면 VM의 `vm.migrate`도 요구해야 한다(SHALL).
+API는 시험으로 넘기기에는 VM의 `vm.power`를, 나머지 이중화 변경에는 `vm.config`를 요구하고 설정을 켜거나 바꾸면 보조 디스크를 둘 풀마다 VM 디스크 할당 권한을, 보조 노드를 새로 지정하면 VM의 `vm.migrate`도 요구해야 한다(SHALL).
 
 #### Scenario: 같은 설정을 다시 보낸다
 
@@ -34,9 +34,9 @@ API는 시험으로 넘기기에는 VM의 `vm.power`를, 나머지 이중화 변
 
 #### Scenario: 보조 풀과 노드 선택
 
-- **GIVEN** `web`의 디스크가 풀 `local`에 있다
+- **GIVEN** `web`의 디스크가 공용이 아닌 풀 `local`에 있다
 - **WHEN** `vm.config`만 가진 사용자가 `PUT /vms/{key}/ft`에 `{}`를 보낸다
-- **THEN** `local`의 할당 권한이 없어 403이다
+- **THEN** `local`의 `storage.allocate`가 없어 403이다(공용 풀을 쓰는 공간 구성원 예외는 [객체별 권한 확인](../effective-permissions/spec.md)을 따른다)
 - **AND** 할당 권한을 더하면 자동 선택은 200이지만 `vm.migrate` 없이 `secondary_node`를 새로 지정하면 403이다
 
 #### Scenario: 전원 권한과 설정 권한
@@ -514,7 +514,7 @@ CLI는 `vm ft`에서 선택한 보조 위치를 id로 보내고, Task를 받은 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 모든 노드가 이중화 기능을 알아야 한다 | `crates/orbivisor-api/src/ft_api.rs::enable_ft` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-types/src/task.rs::needs_ft` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` | `crates/orbivisor-api/tests/ft.rs::ft_waits_for_every_node` | 시험 |
-| 동작과 보조 위치에 따라 권한을 확인한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/ft_api.rs::check_use_of` `crates/orbivisor-api/src/disk_move.rs::cancel_task` | `crates/orbivisor-api/tests/ft_api.rs::ft_needs_the_right_to_the_other_node` | 시험 |
+| 동작과 보조 위치에 따라 권한을 확인한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/ft_api.rs::check_use_of` `crates/orbivisor-api/src/authz/mod.rs::require_pool` `crates/orbivisor-api/src/authz/mod.rs::require_vm_disk_pool` `crates/orbivisor-api/src/disk_move.rs::cancel_task` | `crates/orbivisor-api/tests/ft_api.rs::ft_needs_the_right_to_the_other_node` | 시험 |
 | 설정 저장과 보호 시작을 구별한다 | `crates/orbivisor-api/src/ft_api.rs::enable_ft` `crates/orbivisor-api/src/vms.rs::is_stopped` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/scheduler.rs::pick_ft_secondary` `crates/orbivisor-api/src/ft_api.rs::pause_ft` `crates/orbivisor-api/src/ft_api.rs::resume_ft` `crates/orbivisor-api/src/ft_api.rs::test_ft_failover` `crates/orbivisor-api/src/ft_api.rs::take_over_ft` `crates/orbivisor-api/src/ft_api.rs::disable_ft` | — | 코드 |
 | 이중화와 함께 쓸 수 없는 항목을 모아 알린다 | `crates/orbivisor-api/src/ft_api.rs::check_idle` `crates/orbivisor-api/src/ft_api.rs::check_conflicts` `crates/orbivisor-types/src/ft.rs::ft_conflicts` | `crates/orbivisor-api/tests/ft_api.rs::conflicts_are_named` `crates/orbivisor-types/src/ft.rs::ft_conflicts` | 시험 |
 | 짝이 쓰는 VM과 디스크를 다른 작업에서 보호한다 | `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-api/src/ft_api.rs::check_attach` `crates/orbivisor-api/src/ft_api.rs::check_op` `crates/orbivisor-types/src/ft.rs::ft_allows` `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/tasks/ft_protect.rs::keep_label` `crates/orbivisor-api/src/volumes.rs::delete_volume` | `crates/orbivisor-api/tests/ft_api.rs::only_names_and_power_can_change` `crates/orbivisor-api/src/ft_api.rs::every_task_has_an_ft_rule` `crates/orbivisor-api/tests/ft_api.rs::a_replica_volume_cannot_be_attached` `crates/orbivisor-api/tests/ft_api.rs::nobody_else_moves_the_label_of_a_replica` | 시험 |
@@ -542,7 +542,7 @@ CLI는 `vm ft`에서 선택한 보조 위치를 id로 보내고, Task를 받은 
 
 ## 확인 메모
 
-- **코드 대조** — 첫 기록의 로컬 등록 조건, 미완료 삭제 중복 방지의 범위, 인계 뒤 지정 풀 변경, 배정 전 일시 해제와 비활성 상태 인계 거절, 빈 노드 목록의 처리와 인계 시간 경계는 코드로 확인했다. 설정 재전송 시의 권한, 동작별 감사 설명과 보조 준비의 정확한 기한도 코드 대조다.
+- **코드 대조** — 첫 기록의 로컬 등록 조건, 미완료 삭제 중복 방지의 범위, 인계 뒤 지정 풀 변경, 배정 전 일시 해제와 비활성 상태 인계 거절, 빈 노드 목록의 처리와 인계 시간 경계는 코드로 확인했다. 설정 재전송 시의 권한과 이중화 보조 디스크용 공용 풀의 구성원 예외, 동작별 감사 설명과 보조 준비의 정확한 기한도 코드로 대조했다.
 
 - **계보** — `docs/superpowers/specs/2026-12-27-plan177-ft-design.md`의 판정 기록과 네트워크·디스크 보호, `docs/superpowers/plans/2026-12-27-plan177-ft-1.md`의 전용 QEMU·두 노드 시험, `docs/superpowers/plans/2026-12-27-plan177-ft-2.md`의 API·재시도·백업·CLI·웹을 대조했다. 설계 3절의 두 노드 결과는 TCG에서 잰 값이다. 안내서 `docs/guide/ft.md`가 밝힌 대로 KVM에서의 속도와 안정성은 실기 미확인이다(대장 `U-163`).
 - **문서와 코드의 차이**

@@ -1,12 +1,14 @@
 # vm-power
 
-> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 2, 4, 5, 12, 96-8, 175, 176 · 안내서 `docs/guide/access.md`, `docs/guide/glossary.md#표준-용어`
+> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 2, 4, 5, 12, 96-8, 175, 176, 177 · 안내서 `docs/guide/access.md`, `docs/guide/glossary.md#표준-용어`, `docs/guide/ft.md`
 
 ## Purpose
 
 VM 켜기·끄기·재시작은 운영자가 VM의 원하는 전원 상태(`spec.power`)를 바꾸고, VM이 배정된 노드의 reconciler가 실제 QEMU를 거기에 맞추는
 일이다. 요청은 API·CLI·웹으로 받고 결과는 Task로 알린다. 게스트가 스스로 꺼졌을 때, QEMU가 크래시했을 때, 켜지 못했을 때, 디스크가 자리가
 없거나 오류를 낼 때 노드가 무엇을 하고 VM 상태에 무엇을 남기는지도 여기서 정한다.
+
+아래에서 일반 VM은 무중단 이중화(FT) 설정과 기록이 모두 없고 HA를 쓰지 않으며 라이브 복원 중이 아닌 VM이다. 이중화한 VM의 주·보조 역할은 `status.ft`에 기록된다.
 
 ## Requirements
 
@@ -295,13 +297,12 @@ Task 실행기는 `vm-reboot`이 끄기 전이나 다시 켜기 전에 같은 VM
 
 ### Requirement: 노드는 자기에게 배정된 VM만 켜고 실제 상태를 적는다
 
-노드의 reconciler는 `spec.node`가 자기이고 `spec.power`가 `running`인 VM의 QEMU를 띄워 `status`에 `phase` `running`과 `node`·`pid`·`started_at`을
-적고, 자기에게 배정되지 않은 VM은 켜지 않으며 HA가 아니면 돌고 있어도 끄지 않아야 한다(SHALL).
+노드의 reconciler는 `spec.node`가 자기인 VM에만 작업자를 두고 이중화 기록이 있으면 실행 소유권까지 확인한 뒤에만 `spec.power`가 `running`인 VM을 켜고 실제 `phase`·`node`·`pid`·`started_at`을 기록해야 한다(SHALL).
 
 #### Scenario: 배정된 VM
 
-- **WHEN** 이 노드에 배정된 켜짐 VM이 생긴다
-- **THEN** QEMU가 뜨고 `phase`는 `running`, `last_error`는 없으며 `started_at`은 켠 시각이다
+- **WHEN** 이 노드에 배정된 일반 VM의 `spec.power`가 `running`이 된다
+- **THEN** QEMU가 뜨고 `status.node`와 `status.pid`가 이 노드와 실제 프로세스를 가리키며 `phase`는 `running`, `last_error`는 없으며 `started_at`은 켠 시각이다
 - **AND** 끄면 `pid`와 `started_at`이 지워진다. 게스트 안의 재부팅은 `started_at`을 바꾸지 않는다
 
 #### Scenario: 남의 VM
@@ -311,18 +312,31 @@ Task 실행기는 `vm-reboot`이 끄기 전이나 다시 켜기 전에 같은 VM
 
 #### Scenario: 배정이 없는데 돌고 있다
 
-- **GIVEN** 이 노드에 배정되지 않은 HA가 아닌 VM의 QEMU가 이 노드에서 돈다
+- **GIVEN** 이 노드에 배정되지 않은 일반 VM의 QEMU가 이 노드에서 돈다
 - **WHEN** 노드가 전체를 다시 맞춘다(30초마다)
 - **THEN** 경고만 남기고 끄지 않는다
 
+#### Scenario: 배정되지 않은 보조 QEMU
+
+- **GIVEN** `spec.node`는 `n1`이고 `status.ft.secondary`는 `n2`이며 이중화 상태는 `seeding` 또는 `protected`다
+- **WHEN** `n2`가 전체 동기화에서 이 VM의 QEMU를 발견한다
+- **THEN** `n2`는 이 VM을 켜는 작업자를 만들지 않고 이 QEMU에 대해 미배정 경고도 남기지 않는다
+
+#### Scenario: 배정 변경보다 이중화 기록이 앞선다
+
+- **GIVEN** `spec.node`는 아직 `n1`이지만 `status.ft.primary`가 `n2`로 바뀌었고 `overlay`가 남아 있다
+- **WHEN** `n1`의 작업자가 자기 QEMU의 종료나 크래시를 처리한다
+- **THEN** `n1`은 VM을 다시 켜지 않고 `spec.power`와 VM 상태도 바꾸지 않는다
+- **AND** 소유 노드는 `protected`이거나 덧씌움이 남아 있으면 `status.ft.primary`, 그 밖에는 `spec.node`로 정한다
+
 ### Requirement: 끄기는 게스트에 종료를 요청하고 시간이 지나면 강제로 끈다
 
-노드는 `spec.power`가 `stopped`인데 VM이 돌면 `phase`를 `stopping`으로 적고 게스트에 ACPI나 에이전트(`guest-agent`)로, 일반 격리 컨테이너에는 지킴이로 종료를
-요청하며, 어느 쪽이든 설정 `[reconciler] acpi_timeout_secs`(기본 60초) 안에 꺼지지 않으면 강제로 꺼야 한다(SHALL).
+노드는 실행 중인 VM의 일반 종료(`spec.power=stopped`)를 처리할 때 이중화 관리자가 있고 상태가 `seeding` 또는 `protected`이면 먼저 짝을 풀고, 여전히 자신이 맡은 VM에 QMP를 점유하는 작업이 없을 때 종료를 요청해 `phase`를 `stopping`으로 기록한 뒤 `[reconciler] acpi_timeout_secs`(기본 60초) 안에 꺼지지 않으면 강제로 꺼야 한다(SHALL).
 
 #### Scenario: 게스트가 따른다
 
-- **WHEN** 게스트가 요청을 받고 스스로 꺼진다
+- **GIVEN** 짝을 풀 필요가 없거나 이미 풀었고 이 노드가 VM을 맡고 있다
+- **WHEN** 게스트가 ACPI 또는 에이전트(`guest-agent`)로, 일반 격리 컨테이너는 지킴이로 종료 요청을 받고 스스로 꺼진다
 - **THEN** 60초를 기다리지 않고 `phase`가 `stopped`가 되고 `last_error`는 없다
 
 #### Scenario: 게스트가 무시한다
@@ -342,6 +356,14 @@ Task 실행기는 `vm-reboot`이 끄기 전이나 다시 켜기 전에 같은 VM
 - **WHEN** VM을 끈다
 - **THEN** ACPI 대신 에이전트에 종료를 요청하고 `phase`는 `stopping`이다
 - **AND** 60초가 지나도 QEMU가 남아 있으면 똑같이 강제로 끈다
+
+#### Scenario: 보호 중에 종료를 요청한다
+
+- **GIVEN** 주 노드의 이중화 관리자가 회차 4의 `protected` 기록을 보고 있다
+- **WHEN** 사용자가 일반 종료 또는 강제 종료를 요청한다
+- **THEN** 주는 먼저 `solo`와 `reason.code=stopped`를 회차 5에 기록하고 다시 읽어 자신이 소유할 때만 종료 절차를 진행한다
+- **AND** `seeding` 중이면 `unprotected`와 `reason.code=stopped`를 기록한다
+- **AND** 짝을 풀지 못하면 종료를 미루고, 보조가 먼저 이어 갔으면 기존 주의 작업자는 종료를 요청하지 않는다
 
 ### Requirement: 강제 정지는 게스트를 기다리지 않는다
 
@@ -406,40 +428,53 @@ Task 실행기는 `vm-reboot`이 끄기 전이나 다시 켜기 전에 같은 VM
 
 ### Requirement: 요청하지 않은 종료는 게스트가 껐는지로 가른다
 
-노드는 끄라고 하지 않은 VM의 QEMU가 정상 종료하면, 게스트가 스스로 끈 것이면 `spec.power`를 `stopped`로 바꾸고 게스트 밖의 종료면 VM을 다시
-켜야 한다(SHALL).
+노드는 요청하지 않은 정상 종료가 게스트의 결정이고 VM이 여전히 자기 소유일 때만 `spec.power`를 `stopped`로 바꾸고, 외부 종료라면 `running`을 유지한 채 소유권과 기동 조건이 허용할 때 다시 켜야 한다(SHALL).
 
 #### Scenario: 게스트 안에서 껐다
 
-- **WHEN** 게스트 OS가 스스로 전원을 끈다
+- **WHEN** 일반 VM의 게스트 OS가 스스로 전원을 끈다
 - **THEN** `spec.power`와 `phase`가 `stopped`가 되고 `last_error`는 없다
 
 #### Scenario: 호스트가 QEMU를 끝냈다
 
-- **WHEN** 호스트의 SIGTERM으로 QEMU가 끝난다
+- **WHEN** 호스트의 SIGTERM으로 일반 VM의 QEMU가 끝난다
 - **THEN** `spec.power`는 `running` 그대로이고 실패로 세지 않은 채 새 `pid`로 다시 켠다
 
 #### Scenario: 종료 이벤트가 오지 않는다
 
-- **GIVEN** 노드가 보고 있던 도는 VM의 QEMU가 사라졌는데 종료 이벤트가 없다
+- **GIVEN** 노드가 보고 있던 실행 중인 일반 VM의 QEMU가 사라졌는데 종료 이벤트가 없다
 - **WHEN** 6초가 지난다
 - **THEN** 그때까지 켜지 않고 기다리다가 `spec.power`가 `running`이면 실패로 세지 않고 다시 켠다
 
+#### Scenario: 이중화한 게스트가 스스로 꺼진다
+
+- **GIVEN** `status.ft.state.kind`가 `protected`이고 게스트가 스스로 종료했다
+- **WHEN** 주 노드가 짝을 풀고 VM 기록을 다시 읽는다
+- **THEN** 여전히 주라면 `spec.power`와 `phase`를 `stopped`로 쓰며, 짝을 풀 때까지는 전원 변경을 미룬다
+- **AND** 그 사이 보조가 이어 갔으면 기존 주는 전원이나 상태를 덮어쓰지 않아 `spec.power`와 `phase`가 `running`으로 남는다
+
 ### Requirement: 크래시한 VM은 재시작 정책대로 다룬다
 
-노드는 켜 두라는 VM이 크래시하면 `spec.restart`가 `never`(기본)면 `spec.power`를 `stopped`로, `phase`를 `failed`로 바꾸고, `on-failure`면 다시
-켜야 한다(SHALL).
+노드는 `spec.power`가 `running`인 VM이 크래시하면 이중화 상태가 `protected`일 때는 보조의 인계를 먼저 기다리고, 일반 VM은 `spec.restart`가 `never`(기본값)이면 전원을 `stopped`로 하고 `phase`를 `failed`로 바꾸며 `on-failure`이면 다시 켜야 한다(SHALL).
 
 #### Scenario: 정책이 없다
 
-- **WHEN** `restart`를 정하지 않은 VM이 크래시한다
+- **WHEN** `restart`를 정하지 않은 일반 VM이 크래시한다
 - **THEN** `phase`는 `failed`, `spec.power`는 `stopped`, `last_error`는 `VM crashed`다
 
 #### Scenario: 다시 켜기
 
-- **GIVEN** `restart: on-failure`
+- **GIVEN** 일반 VM의 정책이 `restart: on-failure`다
 - **WHEN** VM이 크래시한다
 - **THEN** `spec.power`는 `running` 그대로이고 새 `pid`로 돌며 `last_error`는 없다
+
+#### Scenario: 보호 중인 주의 QEMU가 크래시한다
+
+- **GIVEN** `restart`는 `never`이고 회차 4의 `protected` 기록에 주 `n1`과 보조 `n2`가 있다
+- **WHEN** `n1`의 QEMU가 크래시한다
+- **THEN** `n1`은 재시작에 쓸 CPU 해석 결과와 NUMA 배치를 기억한다. 실패 횟수를 늘리거나 `failed`로 바꾸지 않고 `spec.power`를 `running`으로 유지한다
+- **AND** 이중화 관리자는 이 회차의 첫 재기동 확인부터 10초 동안 보조가 이어 갈 기회를 주며 `n2`가 인계받으면 `n1`은 다시 켜지 않는다
+- **AND** 10초 뒤에도 같은 회차의 주가 `n1`이면 `solo`와 `reason.code=restarted`를 기록하는 데 성공한 뒤에만 다시 켤 수 있다
 
 ### Requirement: 거듭 실패하면 기다림을 늘리다 포기한다
 
@@ -509,27 +544,40 @@ Task 실행기는 `vm-reboot`이 끄기 전이나 다시 켜기 전에 같은 VM
 
 ### Requirement: orbivisord가 다시 시작해도 VM은 계속 돈다
 
-노드는 orbivisord가 멈추거나 다시 시작할 때 도는 VM을 끄거나 다시 켜지 않고, 다시 뜬 뒤 살아 있는 QEMU에는 붙어 다루고 QEMU가 없는 켜짐 VM은
-새로 켜야 한다(SHALL).
+노드는 `orbivisord`를 다시 시작하면 살아 있는 QEMU에 다시 연결하고, QEMU가 없는 켜짐 VM은 배정과 소유권을 확인한 뒤 이중화 설정이나 기록이 있으면 이중화 기동 검사까지 통과했을 때만 새로 켜야 한다(SHALL).
 
 #### Scenario: 데몬 다시 시작
 
-- **GIVEN** VM이 `pid` P로 돈다
+- **GIVEN** 일반 VM이 `pid` P로 돈다
 - **WHEN** orbivisord가 끝났다가 다시 뜬다
 - **THEN** VM은 같은 `pid` P로 돌고 `status`가 그대로다
 - **AND** 그 뒤의 끄기가 이 QEMU를 끈다
 
 #### Scenario: 호스트가 다시 켜졌다
 
-- **GIVEN** 돌던 VM의 `spec.power`가 `running`인 채 호스트가 재부팅됐다
+- **GIVEN** 돌던 일반 VM의 `spec.power`가 `running`인 채 호스트가 재부팅됐다
 - **WHEN** orbivisord가 뜬다
 - **THEN** 실패로 세지 않고 VM을 새 `pid`로 켠다
 
 #### Scenario: 켜다 만 QEMU
 
-- **GIVEN** orbivisord가 VM을 켜는 도중 죽어 QEMU가 멈춘 채 남았고, 스펙의 디스크 하나를 지금은 찾을 수 없다
+- **GIVEN** orbivisord가 일반 VM을 켜는 도중 죽어 QEMU가 멈춘 채 남았고, 스펙의 디스크 하나를 지금은 찾을 수 없다
 - **WHEN** 노드가 그 QEMU에 다시 붙는다
 - **THEN** 디스크를 다시 해석하지 않고 같은 `pid`로 이어서 실행하며 `last_error`는 없다
+
+#### Scenario: 이중화한 VM의 데몬을 다시 시작한다
+
+- **GIVEN** 보호 중인 주·보조의 QEMU가 살아 있고 데몬을 차례로 다시 시작하는 동안 짝이 유지된다
+- **WHEN** 각 노드의 드라이버가 QMP에 다시 연결한다
+- **THEN** 두 QEMU의 `pid`는 그대로이고 `colo=true`, `left=false`이며 새 모니터는 `COLO_EXIT`를 받으면 `left=true`로 표시한다
+- **AND** 주의 작업자는 `spec.ft`가 있는 실행 중 VM을 새 이중화 관리자가 아직 모르면 실행 스펙을 읽어 알린다
+
+#### Scenario: 다시 켜진 호스트가 이전 주다
+
+- **GIVEN** `spec.power`는 `running`이지만 기존 주의 QEMU가 없고 이중화 관리자가 있다
+- **WHEN** 이전 주가 VM을 새로 켜려 한다
+- **THEN** 과반이 아는 기록을 확인할 수 없거나 그 기록이 다른 노드에 실행 소유권을 주면 켜지 않는다
+- **AND** 자기 노드에 합칠 덧씌움이 남아 있으면 디스크에 먼저 합치고 실패하면 꺼진 채 둔다
 
 ### Requirement: 응답하지 않는 VM은 켜 둔 채 알린다
 
@@ -544,15 +592,28 @@ Task 실행기는 `vm-reboot`이 끄기 전이나 다시 켜기 전에 같은 VM
 
 ### Requirement: 과반수를 잃어도 VM을 다시 켠다
 
-노드는 클러스터의 과반수가 없어 상태를 쓸 수 없어도 HA가 아닌 VM을 재시작 정책대로 다시 켜고, 과반수가 돌아오면 실제 상태를 적어야
-한다(SHALL).
+노드는 과반수 상실로 상태를 쓰지 못해도 HA와 이중화 설정·기록이 모두 없는 VM은 재시작 정책에 따라 다시 켜고, 과반수가 돌아오면 실제 상태를 기록해야 한다(SHALL).
 
 #### Scenario: 과반수가 없는 동안의 크래시
 
-- **GIVEN** 노드 둘 가운데 하나가 내려가 쓰기가 되지 않는다
+- **GIVEN** HA와 `spec.ft`·`status.ft`가 모두 없는 VM이 돌고 있고, 노드 둘 가운데 하나가 내려가 쓰기가 되지 않는다
 - **WHEN** `restart: on-failure`인 VM이 크래시한다
 - **THEN** VM은 새 `pid`로 다시 돌고 저장소의 `status.pid`는 옛 값이다
 - **AND** 내려간 노드가 돌아오면 `status.pid`가 새 값이 된다
+
+#### Scenario: 이중화 설정 또는 기록이 남아 있다
+
+- **GIVEN** `spec.ft` 또는 `status.ft`가 있고 노드에 이중화 관리자가 있다
+- **WHEN** 과반수를 잃은 노드가 새 QEMU를 띄우려 한다
+- **THEN** `before_start`가 `read_index`로 과반의 기록을 확인하지 못해 기동을 보류하며, 이 거절을 기동 실패 횟수에 넣지 않고 다시 시도한다
+- **AND** 관리자가 없는 노드는 `spec.ft`가 있거나 `seeding`·`protected` 상태이거나 덧씌움이 남아 있으면 켜지 않되, 이중화를 끈 뒤 이 조건에 해당하지 않는 기록만 남으면 기동을 허용한다
+
+#### Scenario: 상태 쓰기 도중 이중화 기록이 바뀐다
+
+- **GIVEN** 작업자가 회차 4의 `protected`를 읽은 뒤 시험에서 회차 5의 `paused` 기록을 별도로 써서 동시 갱신을 모의했다
+- **WHEN** 작업자의 상태 쓰기가 리비전 충돌로 실패한다
+- **THEN** 여전히 이 노드에 배정된 VM이면 최신 `status.ft`를 다시 읽어 회차 5와 `paused`를 보존한 채 상태 쓰기를 재시도한다
+- **AND** 다른 노드로 배정이 바뀌었으면 상태를 쓰지 않는다
 
 ### Requirement: 자리가 없어 멈춘 디스크를 상태에 알린다
 
@@ -677,19 +738,19 @@ CLI는 `vm start`·`vm stop`·`vm reboot`을 같은 API로 보내고 Task가 끝
 | 미리 보기는 스펙과 Task를 쓰지 않는다 | `crates/orbivisor-api/src/vms.rs::act_on_vm` `crates/orbivisor-api/src/vms.rs::vm_action` | `crates/orbivisor-api/tests/ai_proposals.rs::the_two_dry_runs_check_without_writing` | 시험 |
 | 전원 Task는 VM이 원하는 상태에 닿으면 성공한다 | `crates/orbivisor-api/src/tasks.rs::started_at` `crates/orbivisor-api/src/tasks.rs::stopped` `crates/orbivisor-api/src/tasks.rs::start_failure` | `crates/orbivisor-api/tests/vms.rs::start_schedules_and_stop_completes` `crates/orbivisor-api/tests/vms.rs::failed_start_fails_the_task` `crates/orbivisor-api/src/tasks.rs::a_stopped_vm_without_an_error_waits_for_the_error` | 시험 |
 | 뒤에 온 전원 요청이 앞의 전원 Task를 대체한다 | `crates/orbivisor-api/src/tasks.rs::superseded` `crates/orbivisor-api/src/tasks.rs::reboot` `crates/orbivisor-api/src/tasks.rs::stopped` | `crates/orbivisor-api/tests/vms.rs::force_stop_during_reboot_wins` `crates/orbivisor-api/tests/vms.rs::start_right_after_reboot_leaves_the_vm_running` `crates/orbivisor-api/tests/snapshot_tasks.rs::snapshot_tasks_do_not_supersede_a_reboot` | 시험 |
-| 노드는 자기에게 배정된 VM만 켜고 실제 상태를 적는다 | `crates/orbivisor-reconciler/src/worker.rs::start_stopped` `crates/orbivisor-reconciler/src/reconciler.rs::full_sync` `crates/orbivisor-reconciler/src/worker.rs::unassigned` | `crates/orbivisor-reconciler/tests/reconcile.rs::starts_assigned_vm_and_records_status` `crates/orbivisor-reconciler/tests/reconcile.rs::ignores_vms_not_assigned_to_this_node` `crates/orbivisor-reconciler/tests/reconcile.rs::the_start_time_is_set_on_start_and_cleared_on_stop` | 시험 |
-| 끄기는 게스트에 종료를 요청하고 시간이 지나면 강제로 끈다 | `crates/orbivisor-reconciler/src/worker.rs::reconcile` `crates/orbivisor-reconciler/src/worker.rs::stop_mode` `crates/orbivisord/src/config.rs::ReconcilerSection` | `crates/orbivisor-reconciler/tests/reconcile.rs::acpi_stop_completes_when_guest_shuts_down` `crates/orbivisor-reconciler/tests/reconcile.rs::stop_escalates_to_force_when_guest_ignores_acpi` `crates/orbivisor-reconciler/tests/reconcile.rs::unresponsive_vm_is_forced_off_after_acpi_timeout` `crates/orbivisor-reconciler/tests/tpm.rs::an_answering_agent_is_polled_and_shuts_the_vm_down` | 시험 |
+| 노드는 자기에게 배정된 VM만 켜고 실제 상태를 적는다 | `crates/orbivisor-reconciler/src/worker.rs::start_stopped` `crates/orbivisor-reconciler/src/reconciler.rs::full_sync` `crates/orbivisor-reconciler/src/worker.rs::unassigned` `crates/orbivisor-reconciler/src/worker.rs::step` `crates/orbivisor-reconciler/src/worker.rs::is_secondary` `crates/orbivisor-reconciler/src/worker.rs::owns` `crates/orbivisor-types/src/ft.rs::owner` `crates/orbivisor-types/src/ft.rs::decides` | `crates/orbivisor-reconciler/tests/reconcile.rs::starts_assigned_vm_and_records_status` `crates/orbivisor-reconciler/tests/reconcile.rs::ignores_vms_not_assigned_to_this_node` `crates/orbivisor-reconciler/tests/reconcile.rs::the_start_time_is_set_on_start_and_cleared_on_stop` `crates/orbivisor-reconciler/tests/ft.rs::the_loser_writes_nothing` | 시험 |
+| 끄기는 게스트에 종료를 요청하고 시간이 지나면 강제로 끈다 | `crates/orbivisor-reconciler/src/worker.rs::reconcile` `crates/orbivisor-reconciler/src/worker.rs::stop_mode` `crates/orbivisord/src/config.rs::ReconcilerSection` `crates/orbivisor-reconciler/src/worker.rs::end_pair` `crates/orbivisor-reconciler/src/worker.rs::owns` `crates/orbivisor-api/src/ft.rs::before_stop` `crates/orbivisor-types/src/ft.rs::step` | `crates/orbivisor-reconciler/tests/reconcile.rs::acpi_stop_completes_when_guest_shuts_down` `crates/orbivisor-reconciler/tests/reconcile.rs::stop_escalates_to_force_when_guest_ignores_acpi` `crates/orbivisor-reconciler/tests/reconcile.rs::unresponsive_vm_is_forced_off_after_acpi_timeout` `crates/orbivisor-reconciler/tests/tpm.rs::an_answering_agent_is_polled_and_shuts_the_vm_down` `crates/orbivisor-reconciler/tests/ft.rs::stopping_ends_the_pair_first` `crates/orbivisor-reconciler/tests/ft.rs::the_loser_writes_nothing` `crates/orbivisor-api/tests/ft.rs::stopping_does_not_fail_over` | 시험(실기 미확인) |
 | 강제 정지는 게스트를 기다리지 않는다 | `crates/orbivisor-reconciler/src/reconciler.rs::force_stop` `crates/orbivisor-driver/src/qemu.rs::stop` `crates/orbivisor-driver/src/container/driver.rs::stop` | `crates/orbivisor-reconciler/tests/reconcile.rs::force_stop_does_not_wait_for_acpi` `crates/orbivisor-reconciler/tests/reconcile.rs::force_stop_is_ignored_while_power_is_running` | 시험 |
 | 끄기를 취소한 VM은 게스트가 꺼져도 다시 켠다 | `crates/orbivisor-reconciler/src/worker.rs::on_event` | `crates/orbivisor-reconciler/tests/reconcile.rs::cancelled_stop_restarts_vm_when_guest_finishes_shutdown` `crates/orbivisor-reconciler/tests/reconcile.rs::new_stop_after_cancelled_stop_sends_acpi_again` | 시험 |
 | QMP를 붙잡는 작업 중에는 끄기를 미룬다 | `crates/orbivisor-reconciler/src/worker.rs::reconcile` | `crates/orbivisor-reconciler/tests/reconcile.rs::busy_vm_is_neither_unresponsive_nor_forced_off` | 시험 |
-| 요청하지 않은 종료는 게스트가 껐는지로 가른다 | `crates/orbivisor-reconciler/src/worker.rs::on_event` `crates/orbivisor-reconciler/src/worker.rs::write_power_off` | `crates/orbivisor-reconciler/tests/reconcile.rs::guest_shutdown_turns_power_off` `crates/orbivisor-reconciler/tests/reconcile.rs::host_kill_does_not_turn_power_off` | 시험 |
-| 크래시한 VM은 재시작 정책대로 다룬다 | `crates/orbivisor-reconciler/src/worker.rs::on_event` `crates/orbivisor-reconciler/src/worker.rs::write_power_off` `crates/orbivisor-types/src/vm.rs::RestartPolicy` | `crates/orbivisor-reconciler/tests/reconcile.rs::crash_without_restart_policy_marks_failed` `crates/orbivisor-reconciler/tests/reconcile.rs::crash_restarts_vm_with_on_failure_policy` | 시험 |
+| 요청하지 않은 종료는 게스트가 껐는지로 가른다 | `crates/orbivisor-reconciler/src/worker.rs::on_event` `crates/orbivisor-reconciler/src/worker.rs::write_power_off` `crates/orbivisor-reconciler/src/worker.rs::step` `crates/orbivisor-reconciler/src/worker.rs::reconcile` `crates/orbivisor-reconciler/src/worker.rs::end_pair` `crates/orbivisor-reconciler/src/worker.rs::owns` `crates/orbivisor-reconciler/src/worker.rs::start` `crates/orbivisor-api/src/ft.rs::before_stop` `crates/orbivisor-api/src/ft.rs::before_start` | `crates/orbivisor-reconciler/tests/reconcile.rs::guest_shutdown_turns_power_off` `crates/orbivisor-reconciler/tests/reconcile.rs::host_kill_does_not_turn_power_off` `crates/orbivisor-reconciler/tests/ft.rs::stopping_ends_the_pair_first` `crates/orbivisor-reconciler/tests/ft.rs::losing_while_stopping_leaves_the_winner_running` `crates/orbivisor-reconciler/tests/ft.rs::the_loser_writes_nothing` | 시험(실기 미확인) |
+| 크래시한 VM은 재시작 정책대로 다룬다 | `crates/orbivisor-reconciler/src/worker.rs::on_event` `crates/orbivisor-reconciler/src/worker.rs::write_power_off` `crates/orbivisor-types/src/vm.rs::RestartPolicy` `crates/orbivisor-reconciler/src/worker.rs::keep_restart_cpu` `crates/orbivisor-reconciler/src/worker.rs::owns` `crates/orbivisor-reconciler/src/worker.rs::start` `crates/orbivisor-api/src/ft.rs::before_start` `crates/orbivisor-api/src/ft.rs::claim_cold` `crates/orbivisor-types/src/ft.rs::step` | `crates/orbivisor-reconciler/tests/reconcile.rs::crash_without_restart_policy_marks_failed` `crates/orbivisor-reconciler/tests/reconcile.rs::crash_restarts_vm_with_on_failure_policy` `crates/orbivisor-reconciler/tests/ft.rs::a_protected_crash_waits_for_the_other_node` `crates/orbivisor-api/tests/ft.rs::a_cold_start_lets_the_other_side_win` | 시험(실기 미확인) |
 | 거듭 실패하면 기다림을 늘리다 포기한다 | `crates/orbivisor-reconciler/src/worker.rs::record_failure` `crates/orbivisor-reconciler/src/backoff.rs::record_up_to` `crates/orbivisor-reconciler/src/config.rs::RestartBackoff` | `crates/orbivisor-reconciler/tests/reconcile.rs::repeated_crashes_give_up` `crates/orbivisor-reconciler/tests/reconcile.rs::transient_start_failure_is_retried` `crates/orbivisor-reconciler/src/backoff.rs::doubles_up_to_max_then_gives_up` | 시험 |
 | 다시 해도 같은 기동 오류는 곧바로 실패로 끝낸다 | `crates/orbivisor-reconciler/src/worker.rs::start` `crates/orbivisor-driver/src/error.rs::is_transient` | `crates/orbivisor-reconciler/tests/reconcile.rs::permanent_start_failure_marks_failed` `crates/orbivisor-reconciler/tests/reconcile.rs::unresolvable_volume_marks_failed` | 시험 |
 | 기다리면 풀리는 까닭은 실패로 세지 않는다 | `crates/orbivisor-reconciler/src/worker.rs::start` `crates/orbivisor-reconciler/src/worker.rs::reconcile` | `crates/orbivisor-reconciler/tests/reconcile.rs::unavailable_pool_is_retried_without_powering_off` `crates/orbivisor-reconciler/tests/reconcile.rs::locked_image_is_retried_without_counting_failures` | 시험 |
-| orbivisord가 다시 시작해도 VM은 계속 돈다 | `crates/orbivisor-driver/src/qemu.rs::attach` `crates/orbivisor-driver/src/qemu.rs::resume_left_stopped` `crates/orbivisor-reconciler/src/worker.rs::reconcile` | `crates/orbivisor-reconciler/tests/reconcile.rs::restarted_reconciler_keeps_running_vms` `crates/orbivisor-reconciler/tests/qemu_restart.rs::vm_survives_opld_restart_and_is_controlled_again` `crates/orbivisor-reconciler/tests/reconcile.rs::vm_left_paused_continues_without_resolving_disks` | 시험 |
+| orbivisord가 다시 시작해도 VM은 계속 돈다 | `crates/orbivisor-driver/src/qemu.rs::attach` `crates/orbivisor-driver/src/qemu.rs::resume_left_stopped` `crates/orbivisor-reconciler/src/worker.rs::reconcile` `crates/orbivisor-driver/src/qemu.rs::monitor` `crates/orbivisor-driver/src/qemu/ft.rs::progress` `crates/orbivisor-reconciler/src/worker.rs::tell_ft` `crates/orbivisor-reconciler/src/worker.rs::start` `crates/orbivisor-reconciler/src/worker.rs::owns` `crates/orbivisor-api/src/ft.rs::before_start` | `crates/orbivisor-reconciler/tests/reconcile.rs::restarted_reconciler_keeps_running_vms` `crates/orbivisor-reconciler/tests/qemu_restart.rs::vm_survives_opld_restart_and_is_controlled_again` `crates/orbivisor-reconciler/tests/reconcile.rs::vm_left_paused_continues_without_resolving_disks` `crates/orbivisor-reconciler/tests/ft.rs::an_ft_vm_starts_only_when_the_guard_agrees` `crates/orbivisor-driver/tests/qemu_ft.rs::restarting_either_daemon_keeps_both_guests` `crates/orbivisor-api/tests/ft.rs::starting_needs_the_record` `crates/orbivisor-api/tests/ft.rs::a_lagging_store_neither_starts_nor_kills` | 시험(실기 미확인) |
 | 응답하지 않는 VM은 켜 둔 채 알린다 | `crates/orbivisor-reconciler/src/worker.rs::reattach` | `crates/orbivisor-reconciler/tests/reconcile.rs::unresponsive_vm_is_reattached_and_reported` | 시험 |
-| 과반수를 잃어도 VM을 다시 켠다 | `crates/orbivisor-reconciler/src/worker.rs::start_stopped` `crates/orbivisor-reconciler/src/worker.rs::write_status` | `crates/orbivisor-reconciler/tests/no_quorum.rs::vm_is_restarted_without_quorum_and_status_catches_up` | 시험 |
+| 과반수를 잃어도 VM을 다시 켠다 | `crates/orbivisor-reconciler/src/worker.rs::start_stopped` `crates/orbivisor-reconciler/src/worker.rs::write_status` `crates/orbivisor-reconciler/src/worker.rs::start` `crates/orbivisor-api/src/ft.rs::before_start` `crates/orbivisor-types/src/ft.rs::ft_busy` | `crates/orbivisor-reconciler/tests/no_quorum.rs::vm_is_restarted_without_quorum_and_status_catches_up` `crates/orbivisor-api/tests/ft.rs::a_lagging_store_neither_starts_nor_kills` `crates/orbivisor-reconciler/tests/ft.rs::the_worker_never_writes_the_record_back` `crates/orbivisor-reconciler/tests/ft.rs::a_node_without_the_guard_does_not_start_ft_vms` `crates/orbivisor-reconciler/tests/ft.rs::a_vm_with_fault_tolerance_off_starts_anywhere` `crates/orbivisor-reconciler/tests/reconcile.rs::status_is_not_written_after_the_vm_moved_away_meanwhile` | 시험 |
 | 자리가 없어 멈춘 디스크를 상태에 알린다 | `crates/orbivisor-reconciler/src/worker.rs::no_space` `crates/orbivisor-reconciler/src/worker.rs::disk_place` | `crates/orbivisor-reconciler/tests/reconcile.rs::vm_paused_without_space_names_the_disk_and_volume_group` | 시험 |
 | 디스크 I/O 오류를 VM이 도는 동안 상태에 알린다 | `crates/orbivisor-reconciler/src/worker.rs::io_error_text` `crates/orbivisor-driver/src/qemu.rs::record_io_error` | `crates/orbivisor-reconciler/tests/reconcile.rs::disk_io_errors_name_the_disk_and_pool_while_the_vm_runs` | 시험 |
 | 실패한 VM은 경보 조건 vm_failed에 걸린다 | `crates/orbivisor-api/src/alerts/engine.rs::observe` `crates/orbivisor-types/src/alert.rs::AlertCondition` | — | 코드 |
@@ -700,12 +761,13 @@ CLI는 `vm start`·`vm stop`·`vm reboot`을 같은 API로 보내고 Task가 끝
 ## 확인 메모
 
 - **계보**:
+  - 계획 177과 `docs/guide/ft.md`의 인계·데몬 재시작 절을 이중화 관리자 및 작업자의 전원 처리와 대조했다.
   - 계획 2·4·5(설계 `docs/superpowers/specs/2026-10-20-opl-node-core-design.md` 5절)가 드라이버, reconciler, 전원 API·Task·CLI를 만들었다.
   - 계획 12(설계 `docs/superpowers/specs/2026-10-27-robustness-design.md` 4절)가 스냅샷을 만드는 중의 강제 정지를 열었다. 이 절은 QEMU가
     저장을 마치기 전에는 `quit`을 처리하지 않아, 강제 정지를 기다리는 약 15초 안에 끝난 저장은 성공한다고 적는다(QEMU의 이 거동은 문서로만 보았다).
   - 계획 84(6.3절)가 `dry_run` 미리 보기를 더했다.
 - **실기 확인**: 계획 2·4·5·12의 본문에는 "실기"나 "실험실"이라는 말이 없어 실기로 확인했는지 알 수 없다. 실제 QEMU로 도는 시험은
-  `crates/orbivisor-reconciler/tests/qemu_restart.rs`(기능 `qemu-it`)를 보았다.
+  `crates/orbivisor-reconciler/tests/qemu_restart.rs`(기능 `qemu-it`)를 보았다. 이중화 종료·인계·재연결의 KVM 속도와 안정성은 실기 미확인이다(대장 `U-163`).
   - 계획 96-8의 템플릿 작업과 설계 175 §5·176 §5의 전원 처리 방식을 대조했다.
 - **문서와 코드의 차이**:
   - 노드 코어 설계 5.1절은 켜기 Task가 실패하는 때를 "reconciler가 포기하면"으로만 적었다 — 코드는 600초가 지나도 실패로 끝내고, 이때
@@ -723,7 +785,9 @@ CLI는 `vm start`·`vm stop`·`vm reboot`을 같은 API로 보내고 Task가 끝
   VM의 6초, 포기한 뒤 다시 센 횟수, 기다리는 VM의 끄기, 호스트 재부팅 뒤의 켜기, 기본값(60초·5번·10분 — 시험은 줄인 값을 쓴다), CLI의 실패 출력,
   웹 정지 알림의 다시 켜기.
   - `vm-template-tools` 대기 중 재시작 거부와 일반 격리에서 종료 신호의 구분은 코드로 확인했다.
+  - 보조 노드의 미배정 경고 제외, 보호 중 크래시 때 CPU·NUMA를 기억하는 동작, 재연결한 모니터의 `COLO_EXIT` 처리, 설정 없이 기록만 남은 VM의 과반 확인은 코드로 확인했다.
 - **다루지 않는 것**:
+  - 이중화 보호 시작, 인계 판정, 보조 사본과 덧씌움 정리는 `vm-ft`에서 다룬다.
   - 켜기를 막는 오버커밋 한도의 셈 — `overcommit`
   - 켜기 조건의 내용: TPM 상태(409 `tpm_state_unavailable`)와 펌웨어 능력 — `vm-firmware`, 전용 CPU·NUMA — `numa-pinning`, GPU 자리(409
     `insufficient_gpu`) — `vm-gpus`, GPU 할당량 — `folder-quotas`, 강화 — `hardened-vm`, 기밀 — `confidential-vm`, 호스트 신뢰 — `host-trust`,

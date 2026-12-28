@@ -1,6 +1,6 @@
 # disk-encryption
 
-> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 103 · 안내서 `docs/guide/encryption.md#암호화-vm볼륨-만들기`
+> 기준 main `834cb920` (2026-12-28) · 도메인 storage · 계보 계획 103, 177 · 안내서 `docs/guide/encryption.md#암호화-vm볼륨-만들기`
 
 ## Purpose
 
@@ -130,7 +130,8 @@ API는 암호화 VM의 만들기·고치기·디스크 붙이기에서 평문 �
 
 ### Requirement: VM 고치기는 암호화 상태를 바꾸지 않는다
 
-API는 `PUT /vms/{key}` 본문의 `spec.encryption`을 쓰지 않고 저장된 값을 그대로 두어야 한다(SHALL).
+API는 `PUT /vms/{key}`에서 저장된 이중화 설정과 요청의 `spec.encryption`이 충돌하면 409 `ft_conflict`로 거절하고,
+충돌 검사를 통과한 경우에는 저장된 암호화 값을 그대로 유지해야 한다(SHALL).
 
 #### Scenario: 본문에서 암호화를 뺐다
 
@@ -140,8 +141,16 @@ API는 `PUT /vms/{key}` 본문의 `spec.encryption`을 쓰지 않고 저장된 �
 
 #### Scenario: 평문 VM에 암호화를 넣었다
 
-- **WHEN** 평문 VM의 `PUT` 본문에 `"encryption": {}`를 넣는다
-- **THEN** 오류 없이 받고 VM은 평문으로 남는다
+- **GIVEN** 이중화를 설정하지 않은 평문 VM `web`이 있다
+- **WHEN** 기존 스펙에 `"encryption": {}`만 더해 `PUT /vms/web`을 부른다
+- **THEN** 200이고 VM은 평문으로 남는다
+
+#### Scenario: 이중화한 평문 VM에 암호화를 넣었다
+
+- **GIVEN** 평문 VM `web`에 `spec.ft`가 있고 모든 노드가 `vm-ft`를 알린다
+- **WHEN** 기존 스펙에 `"encryption": {}`만 더해 `PUT /vms/web`을 부른다
+- **THEN** 저장된 암호화 값을 복원하기 전에 409 `ft_conflict`로 거절하고 `details.conflicts`에 `encryption`이 들어 있다
+- **AND** VM은 평문으로 남는다
 
 ### Requirement: 키가 준비된 노드에만 배치한다
 
@@ -538,7 +547,7 @@ CLI는 `vm encrypt`와 `vm decrypt`로 전환을 청하고 `--no-wait`이 없으
 | 만들기와 전환은 볼륨마다 새 데이터 키를 만들어 그 볼륨에 묶어 감싼다 | `crates/orbivisor-types/src/disk_key.rs::wrap` `crates/orbivisor-types/src/disk_key.rs::aad` `crates/orbivisor-api/src/encryption.rs::fresh` | `crates/orbivisor-types/src/disk_key.rs::wrong_kek_volume_or_purpose_fails` `crates/orbivisor-types/src/disk_key.rs::wrap_then_unwrap_gives_the_same_key` `crates/orbivisor-api/tests/encryption.rs::encrypted_volume_gets_its_own_wrapped_key_from_the_default_provider` | 시험 |
 | 감싼 데이터 키는 보기에 내지 않는다 | `crates/orbivisor-types/src/key_provider.rs::redact` `crates/orbivisor-types/src/key_provider.rs::redact_encryption_json` `crates/orbivisor-api/src/vms.rs::mask_password` `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-api/src/watch.rs::public` `crates/orbivisor-types/src/history.rs::secret_paths` `crates/orbivisor-api/src/resources.rs::list_volumes` `crates/orbivisor-api/src/resources.rs::get_volume` `crates/orbivisor-api/src/snapshots.rs::mask_snapshot` `crates/orbivisor-api/src/backups.rs::mask_backup` | `crates/orbivisor-api/tests/encryption.rs::encrypted_volume_gets_its_own_wrapped_key_from_the_default_provider` `crates/orbivisor-api/tests/encryption.rs::encrypted_vm_takes_only_encrypted_disks_and_keeps_its_key_on_update` `crates/orbivisor-api/tests/backup_tasks.rs::encrypted_pool_backup_keeps_the_key_and_restores_with_a_new_one` `crates/orbivisor-types/src/history.rs::view_redaction_is_covered_by_history_mask` | 시험 |
 | 암호화 VM의 디스크는 모두 암호화 볼륨이다 | `crates/orbivisor-api/src/vms.rs::check_encrypted_disks` | `crates/orbivisor-api/tests/encryption.rs::encrypted_vm_takes_only_encrypted_disks_and_keeps_its_key_on_update` | 시험 |
-| VM 고치기는 암호화 상태를 바꾸지 않는다 | `crates/orbivisor-api/src/vms.rs::prepare_with` | `crates/orbivisor-api/tests/encryption.rs::encrypted_vm_takes_only_encrypted_disks_and_keeps_its_key_on_update` | 시험 |
+| VM 고치기는 암호화 상태를 바꾸지 않는다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/ft_api.rs::check_conflicts` `crates/orbivisor-types/src/ft.rs::VmSpec::ft_conflicts` | `crates/orbivisor-api/tests/encryption.rs::encrypted_vm_takes_only_encrypted_disks_and_keeps_its_key_on_update` | 시험 |
 | 키가 준비된 노드에만 배치한다 | `crates/orbivisor-api/src/scheduler.rs::missing_kek` `crates/orbivisor-api/src/scheduler.rs::base_fits` | `crates/orbivisor-api/tests/encryption.rs::nodes_without_the_key_encryption_key_are_not_chosen` | 시험 |
 | 노드는 자기 키로 풀어 켜고 키가 없으면 기다린다 | `crates/orbivisor-reconciler/src/resolve.rs::unwrap_key` `crates/orbivisor-reconciler/src/resolve.rs::volume_secret` `crates/orbivisor-reconciler/src/worker.rs::start` `crates/orbivisor-reconciler/src/resolve.rs::secrets` | `crates/orbivisor-reconciler/tests/resolve.rs::encrypted_volumes_carry_their_unwrapped_passphrase` | 시험 |
 | 암호화 볼륨은 LUKS로 만들어 평문을 매체에 남기지 않는다 | `crates/orbivisor-driver/src/storage/luks.rs::create_args` `crates/orbivisor-driver/src/storage.rs::create_encrypted_volume` | `crates/orbivisor-driver/tests/dir_storage.rs::encrypted_volumes_keep_no_plaintext_on_disk` `crates/orbivisor-driver/tests/qemu_driver.rs::encrypted_disks_open_with_sealed_secrets` | 시험 |
@@ -593,7 +602,7 @@ CLI는 `vm encrypt`와 `vm decrypt`로 전환을 청하고 `--no-wait`이 없으
     보지 않는다. 공급자가 있을 때 요청 없는 볼륨이 평문인 것은 시험이 있다.
   - 감싼 데이터 키는 보기에 내지 않는다: VM 스냅샷 응답과 watch 이벤트(가리는 함수의 단위 시험만 있다).
   - 암호화 VM의 디스크는 모두 암호화 볼륨이다: 문구의 볼륨 이름, ISO.
-  - VM 고치기는 암호화 상태를 바꾸지 않는다: "평문 VM에 암호화를 넣었다".
+  - VM 고치기는 암호화 상태를 바꾸지 않는다: "평문 VM에 암호화를 넣었다", "이중화한 평문 VM에 암호화를 넣었다".
   - 노드는 자기 키로 풀어 켜고 키가 없으면 기다린다: 간격을 두고 다시 시도하는 것과 실패로 세지 않는 것(시험은 키가 없다는 오류로 QEMU 정의를
     만들지 않는 것까지 본다), "감싼 키가 풀리지 않는다".
   - QEMU 명령줄에 디스크 문구를 싣지 않는다: 마스터 키 파일의 0600.

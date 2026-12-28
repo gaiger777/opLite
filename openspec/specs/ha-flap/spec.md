@@ -1,6 +1,6 @@
 # ha-flap
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 117 · 안내서 `docs/guide/ha.md#플랩-감지`
+> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 117, 177 · 안내서 `docs/guide/ha.md#플랩-감지`
 
 ## Purpose
 
@@ -292,7 +292,8 @@ API는 `ha-flap`을 알리지 않은 노드가 하나라도 있으면 `ha_flap`�
 
 ### Requirement: 미리 옮기기는 켰을 때만 켜진 HA VM에 한다
 
-리더는 `ha_flap.premigrate`가 `true`일 때만 불안정한 노드에서 도는 HA VM의 라이브 마이그레이션을 스스로 시작해야 한다(SHALL).
+리더는 `ha_flap.premigrate`가 `true`일 때만 불안정한 노드에서 실행 중인 HA VM 가운데 이중화가 소유권을 정하는 VM을 빼고 라이브 마이그레이션을
+시도해야 한다(SHALL).
 
 #### Scenario: 기본값
 
@@ -310,6 +311,12 @@ API는 `ha-flap`을 알리지 않은 노드가 하나라도 있으면 `ha_flap`�
 
 - **WHEN** 불안정한 노드에 HA가 아닌 VM, `ha.state`가 `ignored`인 HA VM, 꺼진 HA VM, 켜진 채 HA를 켠 뒤 노드가 아직 맡지 않은 VM이 있다
 - **THEN** 이 VM들은 미리 옮기지 않는다
+
+#### Scenario: 이중화로 보호 중이거나 합칠 쓰기가 남았다
+
+- **GIVEN** `premigrate`가 켜진 불안정한 노드에서 `status.ft.state.kind`가 `protected`인 HA VM과 `status.ft.overlay`가 남은 HA VM이 돈다
+- **WHEN** 리더가 미리 옮길 후보를 추린다
+- **THEN** 두 VM 모두 후보에서 빼고 `vm-migrate` Task를 만들지 않는다
 
 ### Requirement: 미리 옮길 곳은 안정되고 리스가 새로운 노드다
 
@@ -411,7 +418,7 @@ CLI는 `settings set`에 `ha_flap.count`, `ha_flap.window_secs`, `ha_flap.premig
 | 옛 노드가 남아 있으면 설정과 경보 규칙을 받지 않는다 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-types/src/alert.rs::is_ha_flap` | `crates/orbivisor-api/tests/settings.rs::ha_flap_is_checked_and_admin_only` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
 | 불안정한 노드마다 경보 조건이 참이 된다 | `crates/orbivisor-api/src/alerts/engine.rs::unstable_findings` `crates/orbivisor-types/src/alert.rs::NodeUnstable` | — | 코드 |
 | 기본 안전 규칙은 경고이고 기다리지 않는다 | `crates/orbivisor-types/src/alert.rs::default_safety_rules` `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` | `crates/orbivisor-types/src/alert.rs::node_unstable_condition` `crates/orbivisor-api/tests/alerts.rs::plan79_marks_become_a_list_without_reinstalling` | 시험 |
-| 미리 옮기기는 켰을 때만 켜진 HA VM에 한다 | `crates/orbivisor-api/src/flap.rs::tick` `crates/orbivisor-api/src/flap.rs::premigrate` `crates/orbivisor-api/src/ha.rs::runs_ha` `crates/orbivisor-api/src/ha.rs::protected` | — | 코드 |
+| 미리 옮기기는 켰을 때만 켜진 HA VM에 한다 | `crates/orbivisor-api/src/flap.rs::tick` `crates/orbivisor-api/src/flap.rs::premigrate` `crates/orbivisor-api/src/ha.rs::runs_ha` `crates/orbivisor-api/src/ha.rs::protected` `crates/orbivisor-types/src/ft.rs::ft_decides` `crates/orbivisor-types/src/ft.rs::decides` | — | 코드 |
 | 미리 옮길 곳은 안정되고 리스가 새로운 노드다 | `crates/orbivisor-api/src/flap.rs::premigrate` `crates/orbivisor-api/src/ha.rs::ready` `crates/orbivisor-api/src/ha.rs::pick_live` `crates/orbivisor-api/src/ha.rs::pick_by` `crates/orbivisor-api/src/placement.rs::hard_violations` | — | 코드 |
 | 미리 옮기기는 한 틱에 노드마다 하나씩 시작한다 | `crates/orbivisor-api/src/flap.rs::premigrate` `crates/orbivisor-api/src/flap.rs::PREMIGRATE_HOLD` `crates/orbivisor-api/src/snapshots.rs::check_no_migration` | — | 코드 |
 | CLI는 준 칸만 바꾼다 | `crates/orbivisorctl/src/cli.rs::settings` `crates/orbivisorctl/src/cli.rs::settings_set_body` `crates/orbivisorctl/src/cli.rs::fill_ha_flap` | `crates/orbivisorctl/src/cli.rs::settings_set_ha_flap` | 시험 |
@@ -440,6 +447,7 @@ CLI는 `settings set`에 `ha_flap.count`, `ha_flap.window_secs`, `ha_flap.premig
   - `docs/superpowers/plans/2026-12-17-plan117-ha-cases.md` 결정 (b) — 미리 옮기기는 HA 검사의 옮기기와 같은 `relocate_vm` 길이고 비우기의 대상 고르기를 쓴다 — 코드는 따로 쓴
     함수가 `pick_live`로 고른다. HA 검사의 옮기기에 있는 검사 실패 노드 거르기, 옮긴 횟수 세기, 거절된 뒤 다음 VM 보기가 없다. `crates/orbivisor-api/src/flap.rs::premigrate`
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 미리 옮기기는 근거가 `코드`다. `crates/orbivisor-api/src/ha.rs::ha_leaves_ft_vms_alone`은 `runs_ha`의 이중화 제외를 확인하며, `premigrate`에서 Task를 만들지 않는 데까지는 확인하지 않는다.
   - 리스가 강제 차단 시간의 절반 이상 끊겼다 돌아오면 끊김 하나로 센다: "오래 꺼졌던 노드가 돌아왔다", `fence_after_secs`를 알리지 않은 노드.
   - 리더 자신의 갱신이 멈춘 동안에는 새 끊김을 열지 않는다: "강제 차단을 끈 리더". 3초라는 값도 코드로만 보았다(시험은 새로운지 여부를 넣어 준다). 새 임기에 리더의 첫 갱신이
     아직 적히지 않았으면 새로운 것으로 본다(`crates/orbivisor-api/src/ha.rs::tick`).

@@ -1,6 +1,6 @@
 # numa-pinning
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 64 · 안내서 `docs/guide/vms.md#numa전용-cpuhugepages`
+> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 64, 177 · 안내서 `docs/guide/vms.md#numa전용-cpuhugepages`
 
 ## Purpose
 
@@ -309,8 +309,8 @@ VM의 메모리는 호스트 노드마다 세지 않아야 한다(SHALL).
 
 ### Requirement: 자리가 있는 노드에서만 켠다
 
-스케줄러는 묶는 VM을 켤 노드를 고를 때 도는 VM의 기록된 배치와, 켜기로 됐지만 아직 켜지 않은 VM과 그 노드로 오는 마이그레이션의 몫을 뺀
-전용 CPU·hugepages·묶을 메모리·호스트 NUMA 노드에 VM이 놓이는 노드만 골라야 한다(SHALL).
+스케줄러는 묶는 VM을 켤 노드를 고를 때 실행 중인 VM의 기록된 배치와 기동 대기 중인 VM, 들어오는 마이그레이션, 켜기로 된 VM의 이중화 보조가 차지할
+몫을 반영해 전용 CPU·hugepages·묶을 메모리·호스트 NUMA 노드가 충분한 노드만 골라야 한다(SHALL).
 
 #### Scenario: 전용 CPU가 남은 노드
 
@@ -341,6 +341,13 @@ VM의 메모리는 호스트 노드마다 세지 않아야 한다(SHALL).
 
 - **WHEN** NUMA 칸을 쓰지 않는 VM을 놓는다
 - **THEN** 전용 CPU와 hugepages가 찬 노드도 이 조건으로 막지 않는다
+
+#### Scenario: 보조를 지정한 곳과 현재 보조가 다르다
+
+- **GIVEN** `spec.power`가 `running`인 VM의 주 노드는 `n1`이고 `spec.ft.secondary_node`는 `n2`, `status.ft.secondary`는 `n3`다
+- **WHEN** 새 VM의 자리를 확인하려고 노드별 NUMA 사용량을 센다
+- **THEN** 보조의 요구량은 `n3`에서만 세고, 기록된 보조가 없으면 지정한 `n2`에서 센다
+- **AND** `spec.power`가 `stopped`로 바뀌면 보조의 몫은 세지 않는다
 
 ### Requirement: 클러스터 저장소가 노드의 한도를 넘는 쓰기를 거절한다
 
@@ -710,7 +717,7 @@ API는 VM을 만들거나 고치거나 복제하거나 가져올 때 CPU 정책�
 | 핫플러그 상한과 에뮬레이터 몫까지 잡는다 | `crates/orbivisor-types/src/numa.rs::demand` `crates/orbivisor-types/src/numa.rs::fit` | `crates/orbivisor-types/src/numa.rs::fit_emulator_isolate_takes_one_more_on_guest_node_zero` `crates/orbivisor-types/src/numa.rs::demand_counts_slots_threads_emulator_and_pages` `crates/orbivisord/tests/numa.rs::dedicated_vms_are_pinned_and_use_hugepages` | 시험 |
 | `any`는 1G를 먼저 쓴다 | `crates/orbivisor-types/src/numa.rs::fit` `crates/orbivisor-api/src/scheduler.rs::numa_plan` | `crates/orbivisor-types/src/numa.rs::fit_hugepages_2m_1g_and_any` `crates/orbivisor-api/src/scheduler.rs::any_with_a_memory_maximum_fits_1g_where_memory_hotplug_is_off` | 시험 |
 | 묶은 보통 메모리는 strict일 때만 호스트 노드마다 센다 | `crates/orbivisor-types/src/numa.rs::demand` `crates/orbivisor-types/src/numa.rs::fit` | `crates/orbivisor-types/src/numa.rs::bound_memory_is_counted_per_host_node_and_packed` `crates/orbivisor-types/src/numa.rs::preferred_memory_is_soft` | 시험 |
-| 자리가 있는 노드에서만 켠다 | `crates/orbivisor-api/src/scheduler.rs::host_usage` `crates/orbivisor-api/src/scheduler.rs::numa_fits` `crates/orbivisor-api/src/scheduler.rs::numa_plan` | `crates/orbivisor-api/src/scheduler.rs::scheduler_places_dedicated_vms_only_where_cpus_are_free` `crates/orbivisor-api/src/scheduler.rs::hugepages_need_a_pool_and_leave_small_memory_alone` `crates/orbivisor-api/tests/numa.rs::starts_place_dedicated_vms_where_cpus_are_free` | 시험 |
+| 자리가 있는 노드에서만 켠다 | `crates/orbivisor-api/src/scheduler.rs::host_usage` `crates/orbivisor-api/src/scheduler.rs::numa_fits` `crates/orbivisor-api/src/scheduler.rs::numa_plan` `crates/orbivisor-api/src/placement.rs::seat_on` `crates/orbivisor-api/src/placement.rs::ft_secondary` | `crates/orbivisor-api/src/scheduler.rs::scheduler_places_dedicated_vms_only_where_cpus_are_free` `crates/orbivisor-api/src/scheduler.rs::hugepages_need_a_pool_and_leave_small_memory_alone` `crates/orbivisor-api/tests/numa.rs::starts_place_dedicated_vms_where_cpus_are_free` | 시험 |
 | 클러스터 저장소가 노드의 한도를 넘는 쓰기를 거절한다 | `crates/orbivisor-types/src/numa.rs::exceeded` `crates/orbivisor-types/src/numa.rs::Demand` `crates/orbivisor-api/src/vms.rs::host_full` | `crates/orbivisor-cluster/src/hosts.rs::dedicated_cpus_are_counted_per_node` `crates/orbivisor-cluster/src/hosts.rs::writes_that_do_not_grow_pass_on_an_overfull_node` `crates/orbivisor-cluster/src/hosts.rs::migration_commit_is_not_checked_but_other_moves_are` `crates/orbivisor-cluster/tests/three_nodes.rs::concurrent_creates_and_starts_on_two_nodes_keep_the_dedicated_cpus` `crates/orbivisor-api/tests/numa.rs::a_power_cycle_needs_room_for_the_new_dedicated_cpus` | 시험 |
 | 노드는 켜는 동안 자리를 예약한다 | `crates/orbivisor-reconciler/src/host_alloc.rs::claim` `crates/orbivisor-reconciler/src/host_alloc.rs::hold_saved` `crates/orbivisor-reconciler/src/host_alloc.rs::release` | `crates/orbivisor-reconciler/tests/numa.rs::a_reservation_of_a_starting_vm_makes_others_wait` `crates/orbivisor-reconciler/tests/numa.rs::a_restarted_allocator_holds_the_running_placements` | 시험 |
 | 노드에 자리가 없으면 VM을 끄고 까닭을 남긴다 | `crates/orbivisor-reconciler/src/host_alloc.rs::claim` `crates/orbivisor-reconciler/src/worker.rs::numa_at_start` | `crates/orbivisor-reconciler/tests/numa.rs::hugepages_are_limited_by_the_real_free_pages` | 시험 |
@@ -737,6 +744,7 @@ API는 VM을 만들거나 고치거나 복제하거나 가져올 때 CPU 정책�
   - `docs/guide/vms.md`의 같은 절과 `docs/guide/web-ui.md` "NUMA 화면": "CPU 배치"가 VM 상세의 요약에 있다고 한다. 코드는 하드웨어 탭에 그린다
     (`web/src/vms/detail/HardwareTab.tsx::HardwareTab`).
 - **시험이 없는 시나리오**(코드로만 확인):
+  - "보조를 지정한 곳과 현재 보조가 다르다"에서 보조의 요구량을 NUMA 사용량에 넣는 과정. `crates/orbivisor-api/src/placement.rs::the_secondary_takes_its_place`는 보조 선택에 따른 메모리 합을 확인한다.
   - "전용 CPU와 hugepages에는 따로 권한이 든다"의 복제·배포·가져오기·백업 복원·이미지 템플릿. "복제·배포·가져오기는 배치 칸을 골라 덮어쓴다"의
     "vNUMA는 통째로 바꾼다"와 가져오기·이미지 템플릿의 기본값, "옛 노드가 있는 클러스터".
   - "게스트 NUMA 노드는 소켓 단위로 나눈다"의 "토폴로지가 없는 노드", "`any`는 1G를 먼저 쓴다"의 "나누면 1G에 드는 auto".

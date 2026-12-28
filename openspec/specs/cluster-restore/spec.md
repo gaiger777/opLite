@@ -1,6 +1,6 @@
 # cluster-restore
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 143, 171, 172, 175, 176 · 안내서 `docs/guide/patching.md#상태-백업에서-클러스터-되살리기`
+> 기준 main `834cb920` (2026-12-28) · 도메인 cluster · 계보 계획 143, 171, 172, 175, 176, 177 · 안내서 `docs/guide/patching.md#상태-백업에서-클러스터-되살리기`
 
 ## Purpose
 
@@ -313,8 +313,8 @@ API는 복구 보류 중이면 켜기, `power`를 `running`으로 바꾸는 `PUT
 
 ### Requirement: 다른 노드에서 도는 VM은 도는 노드가 적고 두 번 켜지 않는다
 
-노드는 모든 멤버가 기능 `restore-running-on`을 알릴 때 되살린 상태가 다른 노드에 배정한 VM이 자기에서 돌면 보류의 `running_on`에 자기를 적고 꺼지면 지우며, API는 `running_on`에 있는 VM의
-켜기를 409 `vm_running_elsewhere`로 거절해야 한다(SHALL).
+복구 보류 중 모든 멤버가 `restore-running-on`을 알리면 노드는 다른 노드에 배정됐지만 여기서 도는 VM 중 이중화 보조를 제외하고 `running_on`에
+자기 노드를 기록해 실행이 끝나면 지우고, API는 기록된 VM의 켜기를 409 `vm_running_elsewhere`로 거절해야 한다(SHALL).
 
 #### Scenario: 백업 뒤 옮긴 VM
 
@@ -339,6 +339,12 @@ API는 복구 보류 중이면 켜기, `power`를 `running`으로 바꾸는 `PUT
 - **GIVEN** 노드 `survivor`가 `running_on`에 `moved`를 적었다
 - **WHEN** `moved`의 QEMU가 `survivor`에서 끝난다
 - **THEN** `survivor`가 그 항목을 지우고, 뒤이은 확인은 `moved`를 켜거나 배정하지 않는다
+
+#### Scenario: 다른 노드에 배정된 VM의 보조가 돈다
+
+- **GIVEN** 복구 보류 중 VM `db`의 배정 노드는 `n1`이고 `status.ft.secondary`는 `n2`다
+- **WHEN** `n2`가 여기서 도는 `db`를 확인하고 `status.ft.state.kind`가 `seeding` 또는 `protected`다
+- **THEN** `n2`는 `running_on`에 `db`를 새로 적거나 기존 항목을 바꾸지 않는다
 
 ### Requirement: 확인은 남은 Task를 끝내고 도는 자리로 배정한 뒤 보류를 푼다
 
@@ -465,7 +471,7 @@ API는 `POST /cluster/restore-confirm`을 받으면 되살린 끝나지 않은 T
 | 되살린 백업에 있던 Task는 돌리지 않고 끝낸다 | `crates/orbivisor-api/src/restore_hold.rs::from_backup` `crates/orbivisor-api/src/restore_hold.rs::holds_task` `crates/orbivisor-api/src/restore_hold.rs::fail_restored_tasks` `crates/orbivisor-api/src/tasks.rs::run` | `crates/orbivisor-api/tests/restore_hold.rs::restored_tasks_are_ended_not_run` | 시험 (실기 미확인) |
 | 복구 보류 중 정리는 옛 상태로 고르는 일을 쉰다 | `crates/orbivisor-api/src/janitor.rs::tick` | — | 코드 (실기 미확인) |
 | 복구 보류 중 지금 멤버가 아닌 노드의 Raft 요청을 거절한다 | `crates/orbivisor-peer/src/server.rs::authorize_raft` | `crates/orbivisor-peer/tests/grpc.rs::restore_hold_refuses_raft_rpcs_from_non_members` | 시험 (실기 미확인) |
-| 다른 노드에서 도는 VM은 도는 노드가 적고 두 번 켜지 않는다 | `crates/orbivisor-types/src/node.rs::RESTORE_RUNNING_ON` `crates/orbivisor-reconciler/src/reconciler.rs::note_foreign` `crates/orbivisor-reconciler/src/worker.rs::note_running_here` `crates/orbivisor-reconciler/src/worker.rs::forget_not_running` `crates/orbivisor-reconciler/src/worker.rs::edit_running_on` `crates/orbivisor-api/src/restore_hold.rs::check_not_running_elsewhere` | `crates/orbivisor-reconciler/tests/restore_hold.rs::a_vm_running_here_but_restored_elsewhere_is_recorded` `crates/orbivisor-reconciler/tests/restore_hold.rs::another_nodes_record_is_not_overwritten` `crates/orbivisor-api/tests/restore_hold.rs::a_vm_running_on_another_node_is_assigned_there_on_confirm` | 시험 (실기 미확인) |
+| 다른 노드에서 도는 VM은 도는 노드가 적고 두 번 켜지 않는다 | `crates/orbivisor-types/src/node.rs::RESTORE_RUNNING_ON` `crates/orbivisor-reconciler/src/reconciler.rs::note_foreign` `crates/orbivisor-reconciler/src/worker.rs::note_running_here` `crates/orbivisor-reconciler/src/worker.rs::forget_not_running` `crates/orbivisor-reconciler/src/worker.rs::edit_running_on` `crates/orbivisor-api/src/restore_hold.rs::check_not_running_elsewhere` `crates/orbivisor-reconciler/src/worker.rs::is_secondary` | `crates/orbivisor-reconciler/tests/restore_hold.rs::a_vm_running_here_but_restored_elsewhere_is_recorded` `crates/orbivisor-reconciler/tests/restore_hold.rs::another_nodes_record_is_not_overwritten` `crates/orbivisor-api/tests/restore_hold.rs::a_vm_running_on_another_node_is_assigned_there_on_confirm` | 시험 (실기 미확인) |
 | 확인은 남은 Task를 끝내고 도는 자리로 배정한 뒤 보류를 푼다 | `crates/orbivisor-api/src/restore_hold.rs::confirm_restore` `crates/orbivisor-api/src/restore_hold.rs::assign_running` `web/src/layout/RestoreHoldBanner.tsx::RestoreHoldBanner` | `crates/orbivisor-api/tests/restore_hold.rs::a_vm_running_on_another_node_is_assigned_there_on_confirm` `crates/orbivisor-api/tests/restore_hold.rs::confirm_ends_restored_tasks_first` `crates/orbivisor-api/tests/restore_hold.rs::confirm_requires_admin_and_audits` `web/src/layout/RestoreHoldBanner.test.tsx` | 시험 (실기 미확인) |
 | 웹은 복구 보류를 모든 화면 위에 알리고 확인은 관리자에게만 보인다 | `web/src/layout/RestoreHoldBanner.tsx::RestoreHoldBanner` `web/src/layout/AppLayout.tsx` | `web/src/layout/RestoreHoldBanner.test.tsx` | 시험 (실기 미확인) |
 | 잠긴 CA를 복원하려면 CA 복구 코드도 필요하다 | `crates/orbivisord/src/restore_state.rs::prepare` `crates/orbivisord/src/restore_state.rs::read_code` | `crates/orbivisord/src/restore_state.rs::a_locked_backup_needs_the_recovery_code` | 시험 |
@@ -491,6 +497,7 @@ API는 `POST /cluster/restore-confirm`을 받으면 되살린 끝나지 않은 T
 - **실기 미확인의 근거**: 계획 143의 "실행 후 기록"은 복구한 상태로 데몬을 띄우지 않았고 그 까닭이 옆 데몬이 랩 VM을 건드릴 수 있어서라고 적는다. 그래서 되살린 상태로 데몬이 떠야
   일어나는 흐름(클러스터가 서는 것과 복구 보류 단계 전부, 웹의 띠)에 붙였다. 같은 계획의 "남은 빈틈"은 실제 MinIO·RGW로는 하지 않았다고 적는다(S3에서 되살리기). `restore-state` 자체와 파일 권한은 랩에서 확인했다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인):
+  - "다른 노드에 배정된 VM의 보조가 돈다"에서 `seeding`과 `protected`인 보조가 `running_on`을 바꾸지 않는 경우.
   - 옛 `ca-request`를 지우는 처리와 `--ca-recovery-code-file`로 읽는 경로 자체는 코드로 확인했다.
   - 되살리기: 형식 판이 1이나 2가 아닌 파일, 먼저 찍는 머리, `--s3-ca-file`로 실제 TLS 끝점을 읽는 것, 0700 디렉터리와 옛 사본의 0600, 머리와 내용의 클러스터 id가 다른 파일, S3 자격이 없는 경우, 끝의 다른 노드 안내 문장.
   - 복구 보류: "HA 회차 전체"와 "함께 쉬는 회차" 전부, 보류를 읽지 못할 때, 보류 중 죽은 QEMU, 보류 중 지금 백업, 확인 때 지웠거나 이미 맞는 VM과 한도를 넘는 배정, `running_on`의 섞인 판(기능을 알리는지는 `crates/orbivisord/tests/upgrade.rs`가 본다)과 `started`에 있는 VM의 오류 로그, 409 `restore_tasks_busy`·`restore_busy`. 업그레이드 시험의 그 단언은 앞 판이 그 기능을 모를 때만 돈다(대장 `Q-1791`).

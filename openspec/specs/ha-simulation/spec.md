@@ -53,8 +53,8 @@ HA 대비 판정(N+1)은 리더가 "HA 노드 하나가 지금 죽으면 그 노
 
 ### Requirement: 받는 노드의 넘침과 메모리 위험을 따로 적는다
 
-API와 리더는 장애 뒤 받을 수 있는 노드마다, 할당이 쓸 수 있는 메모리를 넘으면(오버커밋 한도가 있으면 CPU나 메모리 가운데 하나라도 설정 배율의
-할당 가능량을 넘으면) `overcommitted`를, 추정 사용이 보통 메모리의 95 %를 넘으면 `oom_risk`를 참으로 적어야 한다(SHALL).
+API와 리더는 장애 뒤 받을 수 있는 노드마다 이중화 보조를 포함한 할당이 쓸 수 있는 메모리를 넘으면(오버커밋 한도가 있으면 CPU나 메모리 중 하나라도
+설정 배율의 할당 가능량을 넘으면) `overcommitted`를, 추정 사용이 보통 메모리의 95 %를 넘으면 `oom_risk`를 참으로 적어야 한다(SHALL).
 
 #### Scenario: 한도가 없다
 
@@ -74,6 +74,14 @@ API와 리더는 장애 뒤 받을 수 있는 노드마다, 할당이 쓸 수 �
 - **GIVEN** 노드가 잰 사용이 5000 MiB이고 그 가운데 hugepages 풀 예약이 2048 MiB이며, 옮겨 오는 1024 MiB VM의 실제 사용은 모른다
 - **WHEN** 그 노드의 뒤 상태를 센다
 - **THEN** `mem_used_est_mib`는 3976이다
+
+#### Scenario: 받는 노드가 보조 자리다
+
+- **GIVEN** 켜기로 된 2 vCPU·1024 MiB VM의 보조가 복구를 받을 수 있는 `n2`에 있고 주는 다른 노드에 있다
+- **WHEN** 복구 뒤 `n2`의 할당량을 센다
+- **THEN** `vcpus_alloc`에 2를, `mem_alloc_mib`에 보통 메모리 실행분 1024 MiB와 체크포인트 1024 MiB를 더한다
+- **AND** `hugepages` VM이면 `mem_alloc_mib`에는 체크포인트 1024 MiB만 더한다
+- **AND** 복구 뒤 주가 `n2`를 차지하면 이 VM은 주로 한 번만 세며 보조 몫은 더하지 않는다
 
 ### Requirement: 판정은 가장 나쁜 장애의 여유와 예약 상태를 싣는다
 
@@ -501,8 +509,8 @@ CLI는 `orbivisorctl simulate`에서 하위 명령 하나(`simulate fail`, `simu
 
 ### Requirement: 장애 미리보기는 장애 하나를 모의 시계로 돌린다
 
-API는 `POST /ha/simulate`를 받으면 `scenario`의 장애 하나를 사본에 넣고 `horizon_secs`(30~1800, 기본 300)까지 1초씩 돌려, 시간 순의 사건(`events`)과 VM마다의
-결과(`vms`), 추정에 쓴 값(`assumptions`)을 답해야 한다(SHALL).
+API는 `POST /ha/simulate`를 받으면 `scenario`의 장애 하나를 사본에 넣고 `horizon_secs`(30~1800, 기본 300)까지 1초씩 돌려, 시간 순의 사건(`events`)과
+시작 시 실행 노드를 알 수 있고 이중화가 소유권을 정하지 않는 실행 중인 VM의 결과(`vms`), 추정에 쓴 값(`assumptions`)을 답해야 한다(SHALL).
 
 #### Scenario: 같은 요청
 
@@ -522,8 +530,16 @@ API는 `POST /ha/simulate`를 받으면 `scenario`의 장애 하나를 사본에
 
 #### Scenario: 결과에 드는 VM
 
-- **WHEN** 꺼진 VM과 꺼진 채 두는(`state: stopped`) HA VM이 있는 클러스터에서 돌린다
-- **THEN** `vms`에는 시작할 때 켜져 돌던 VM만 있다
+- **WHEN** 꺼진 VM과 `status.phase`가 `starting`인 VM을 포함한 클러스터에서 장애 미리보기를 시작한다
+- **THEN** `spec.power`와 `status.phase`가 모두 `running`인 VM 중 `status.node` 또는 `spec.node`가 있는 VM만 후보가 된다
+- **AND** 처음 실행한 노드는 `status.node`를 우선하고 없으면 `spec.node`를 쓴다
+
+#### Scenario: 이중화가 소유권을 정하는 VM은 결과에서 뺀다
+
+- **GIVEN** `svc02`에서 일반 HA VM `plain`과 `status.ft.state.kind`가 `protected`인 `ft`가 모두 실행 중이다
+- **WHEN** `svc02`의 `power_loss`를 모의한다
+- **THEN** `vms`에는 `plain`의 결과만 있다
+- **AND** 보호가 끝났더라도 `status.ft.overlay`가 남아 있으면 그 VM도 `vms`에서 제외한다
 
 #### Scenario: 투표와 노드 값
 
@@ -791,7 +807,7 @@ VM을 `degraded`로 답해야 한다(SHALL).
 |---|---|---|---|
 | 리더는 HA 노드 하나하나의 장애를 미리 센다 | `crates/orbivisor-api/src/ha.rs::plan` `crates/orbivisor-api/src/simulate.rs::failure_outcome` | `crates/orbivisor-api/tests/simulate.rs::the_leader_shows_ha_readiness` | 시험 |
 | 판정은 가장 나쁜 노드 장애를 따른다 | `crates/orbivisor-api/src/simulate.rs::level` `crates/orbivisor-api/src/simulate.rs::readiness` | `crates/orbivisor-api/src/simulate.rs::memory_overflow_is_placed_and_flagged` `crates/orbivisor-api/src/simulate.rs::stranded_vms_are_kept_with_the_recovery_error` `crates/orbivisor-api/src/simulate.rs::a_stopped_ha_vm_is_never_stranded_by_the_limits` | 시험 |
-| 받는 노드의 넘침과 메모리 위험을 따로 적는다 | `crates/orbivisor-api/src/simulate.rs::nodes_after` `crates/orbivisor-api/src/simulate.rs::OOM_RISK_PCT` | `crates/orbivisor-api/src/simulate.rs::memory_overflow_is_placed_and_flagged` `crates/orbivisor-api/src/simulate.rs::failover_restarts_go_past_the_cpu_ratio_but_not_past_normal_memory` `crates/orbivisor-api/src/simulate.rs::estimated_use_leaves_out_the_hugepages_pool` | 시험 |
+| 받는 노드의 넘침과 메모리 위험을 따로 적는다 | `crates/orbivisor-api/src/simulate.rs::nodes_after` `crates/orbivisor-api/src/simulate.rs::OOM_RISK_PCT` `crates/orbivisor-api/src/placement.rs::ft_secondary` `crates/orbivisor-api/src/placement.rs::seat_on` `crates/orbivisor-api/src/placement.rs::Load` `crates/orbivisor-api/src/placement.rs::occupied` `crates/orbivisor-api/src/scheduler.rs::vm_small_mib` | `crates/orbivisor-api/src/simulate.rs::memory_overflow_is_placed_and_flagged` `crates/orbivisor-api/src/simulate.rs::failover_restarts_go_past_the_cpu_ratio_but_not_past_normal_memory` `crates/orbivisor-api/src/simulate.rs::estimated_use_leaves_out_the_hugepages_pool` | 시험 |
 | 판정은 가장 나쁜 장애의 여유와 예약 상태를 싣는다 | `crates/orbivisor-api/src/simulate.rs::readiness` `crates/orbivisor-api/src/scheduler.rs::reserve_check` | `crates/orbivisor-api/src/simulate.rs::readiness_takes_the_worst_single_failure` `crates/orbivisor-api/src/scheduler.rs::ha_reserve_counts_allocatable_memory_under_limits` | 시험 |
 | 어느 노드에 물어도 리더의 마지막 판정을 답한다 | `crates/orbivisor-api/src/simulate_api.rs::get_readiness` `crates/orbivisor-api/src/score.rs::status` `crates/orbivisor-api/src/placement_board.rs::HaBoard` | `crates/orbivisor-api/tests/simulate.rs::the_leader_shows_ha_readiness` | 시험 |
 | 오래된 판정은 stale로 알리고 복구 중에도 새로 센다 | `crates/orbivisor-api/src/placement_board.rs::HaBoard` `crates/orbivisor-api/src/ha.rs::plan` | `crates/orbivisor-api/tests/simulate.rs::readiness_keeps_up_while_a_node_is_being_recovered` | 시험 |
@@ -808,7 +824,7 @@ VM을 `degraded`로 답해야 한다(SHALL).
 | 비우기 단계는 비우기 Task와 같은 고르기로 옮긴다 | `crates/orbivisor-api/src/simulate_api.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::target` `crates/orbivisor-api/src/tasks/drain.rs::bundle` `crates/orbivisor-api/src/simulate_api.rs::simulate_upgrade_drain` | `crates/orbivisor-api/tests/simulate.rs::add_vms_refuses_past_the_ha_reserve_and_drain_reports_blocked_vms` `crates/orbivisor-api/src/simulate_api.rs::a_protected_vm_is_handed_to_its_second_copy` | 시험 |
 | 시뮬레이션은 끝 상태의 판정과 용량을 답한다 | `crates/orbivisor-api/src/simulate_api.rs::run` `crates/orbivisor-api/src/simulate.rs::readiness` | `crates/orbivisor-api/tests/simulate.rs::stacked_steps_are_deterministic` | 시험 |
 | CLI는 단계 하나나 파일로 묻고 N+1 줄로 맺는다 | `crates/orbivisorctl/src/simulate.rs::request` `crates/orbivisorctl/src/simulate.rs::nodes_table` `crates/orbivisorctl/src/simulate.rs::print_step` | `crates/orbivisorctl/src/simulate.rs::each_command_makes_one_step` `crates/orbivisorctl/src/simulate.rs::a_steps_file_is_read_as_yaml` `crates/orbivisorctl/src/simulate.rs::prints_moves_stranded_vms_and_the_n_plus_one_line` | 시험 |
-| 장애 미리보기는 장애 하나를 모의 시계로 돌린다 | `crates/orbivisor-api/src/ha_sim.rs::simulate` `crates/orbivisor-api/src/ha_sim.rs::simulate_ha` | `crates/orbivisor-api/tests/ha_simulate.rs::a_power_loss_preview_follows_the_node_times` `crates/orbivisor-api/src/ha_sim.rs::bad_requests_are_refused` | 시험 (실기 미확인) |
+| 장애 미리보기는 장애 하나를 모의 시계로 돌린다 | `crates/orbivisor-api/src/ha_sim.rs::simulate` `crates/orbivisor-api/src/ha_sim.rs::simulate_ha` `crates/orbivisor-types/src/ft.rs::ft_decides` `crates/orbivisor-types/src/ft.rs::decides` | `crates/orbivisor-api/tests/ha_simulate.rs::a_power_loss_preview_follows_the_node_times` `crates/orbivisor-api/src/ha_sim.rs::bad_requests_are_refused` `crates/orbivisor-api/tests/ha_simulate.rs::a_protected_vm_is_not_part_of_the_simulation` | 시험 (실기 미확인) |
 | 전원이 끊긴 노드의 HA VM은 복구 시간 뒤 옮겨진다 | `crates/orbivisor-api/src/ha_sim.rs::power_down` `crates/orbivisor-api/src/ha_sim.rs::recover` `crates/orbivisor-api/src/ha.rs::power_off_due` | `crates/orbivisor-api/src/ha_sim.rs::power_loss_recovers_after_recover_after` | 시험 |
 | 관리망 끊김의 결과는 끊긴 길이를 따른다 | `crates/orbivisor-api/src/ha_sim.rs::apply` `crates/orbivisor-api/src/ha_sim.rs::renew` `crates/orbivisor-api/src/ha_sim.rs::self_fence` `crates/orbivisor-api/src/ha_sim.rs::local_restart` | `crates/orbivisor-api/src/ha_sim.rs::link_cut_outcomes_follow_the_cut_length` `crates/orbivisor-api/src/ha_sim.rs::losing_one_of_two_links_changes_nothing` | 시험 |
 | 과반수와 리더를 잃는 장애를 센다 | `crates/orbivisor-api/src/ha_sim.rs::quorum` `crates/orbivisor-api/src/ha_sim.rs::leader_tick` | `crates/orbivisor-api/src/ha_sim.rs::two_nodes_without_a_witness_fence_everything` `crates/orbivisor-api/src/ha_sim.rs::a_leader_failure_adds_the_election` | 시험 |
@@ -861,12 +877,13 @@ VM을 `degraded`로 답해야 한다(SHALL).
     `witness: false`는 투표하는 위트니스를 모두 뺀다(`ha_sim.rs::simulate_ha`, `ha_sim.rs::simulate`).
   - 같은 절 — 리더의 판단 함수 가운데 HA 예비도 쓴다 — 장애 미리보기는 설정 `ha_reserve`를 읽지 않는다. 리더도 N+1 판정에서만 본다(`ha.rs::plan`).
 - **시험이 없는 시나리오**:
+  - "받는 노드가 보조 자리다"의 `nodes_after` 합산과 주·보조가 겹칠 때의 처리. `crates/orbivisor-api/src/placement.rs::the_secondary_takes_its_place`는 배치에서 메모리를 세는 함수만 확인한다.
   - 판정과 경보: 유지보수 노드의 판정 줄, 리더가 아닌 노드의 `GET /ha/readiness`와 503 `placement_unavailable`, 옛 리더의 409, 30초를 넘긴 `stale`과 복구 보류, 메모리 위험으로 난
     `degraded`, `stale`일 때의 경보, 못 켜는 VM이 다섯을 넘는 문구, 판정에서 빠진 노드의 경보.
   - 시뮬레이션: 비우기 뒤 실제 노드와 VM이 그대로인 것, 감사 기록, 범위를 벗어난 값 하나하나, `scored: false`, `replica_at`, 풀의 `overflows`, 공유 풀 디스크와 섞인 아키텍처의
     가짜 VM, `affinity_partner`·`local_cdrom`으로 남는 VM, `readiness: false`, `capacity_after`. 잘못된 요청의 서버 시험은 400과 422를 모두 받아들인다(코드는 400).
   - CLI와 화면: `not computed yet`, `(stale: …)` 줄, `note:` 줄, `--output json`, 화면의 오류 글과 숨긴 수와 HA 노드가 없을 때.
-  - 장애 미리보기: `vms`에 드는 VM의 범위, `warnings`와 `majority`, 전원이 돌아온 노드, 등록된 전원 끄기 강제 차단(`overrides`로 켠 것만 시험이 있다)과 HA 노드가 아닌 리더,
+  - 장애 미리보기: `vms`의 실행 희망·단계 조합, 실행 노드 선택과 `overlay`만 남은 VM의 제외, `warnings`와 `majority`, 전원이 돌아온 노드, 등록된 전원 끄기 강제 차단(`overrides`로 켠 것만 시험이 있다)과 HA 노드가 아닌 리더,
     `back_after_secs` 8과 9의 경계, `partition`, `process` 강제 차단 노드, 종료 정책 `migrate`, `overrides`로 끄는 것.
   - 근거가 `코드`인 셋(동시 실행과 30초 한도, 바로 옮기지 못하는 HA VM, `storage_net`·`vm_net`)은 시나리오 모두 시험이 없다. 멈춤 표지가 `simulation_timeout`을 내는 것만 단위
     시험이 본다.

@@ -1,6 +1,6 @@
 # vm-hotplug
 
-> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 54, 129, 136 · 안내서 `docs/guide/vms.md#vm-무중단-유형-변경`
+> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 54, 129, 136, 177 · 안내서 `docs/guide/vms.md#vm-무중단-유형-변경`, `docs/guide/ft.md`
 
 ## Purpose
 
@@ -8,29 +8,36 @@
 `vm-hotplug`로 도는 QEMU를 바꾸고, 실행 중에 할 수 없는 것은 다음에 다시 켤 때 적용할 보류로 VM에 남긴다. 실패한 변경은 `vm hotplug`로 다시
 맞춰 볼 수 있다.
 
+이 문서에서 이중화(FT) 편집 제한은 `spec.ft`가 있거나 `status.ft`에 진행 중인 짝(`seeding`·`protected`), 보조 노드, 사본 또는 합칠 덧씌움이 남은 동안 적용된다. API는 스펙을 검증한 뒤 이 제한부터 확인하고, 통과한 요청에 대해 핫플러그 가능 여부를 판단한다.
+
 ## Requirements
 
 ### Requirement: 실행 중인 VM의 하드웨어를 바꾸면 핫플러그 Task를 만든다
 
-API는 모든 노드가 기능 `hotplug`를 알릴 때 `PUT /vms/{key}`가 실행 중인 VM의 하드웨어를 바꾸면 스펙을 쓴 뒤 그 VM이 도는 노드에 Task
-`vm-hotplug`를 만들고 그 id를 응답 헤더 `orbivisor-task`로 알려야 한다(SHALL).
+API는 모든 노드가 `hotplug`를 알리고 이중화 편집 제한이 없는 VM을 켠 채로 하드웨어를 바꾸는 `PUT /vms/{key}`가 적용 조건을 만족하면 스펙을 쓴 뒤 실행 노드에 `vm-hotplug` Task 생성을 시도하고 성공하면 응답 헤더 `orbivisor-task`로 id를 알려야 한다(SHALL).
 
 #### Scenario: vCPU 늘리기
 
-- **GIVEN** `cpu.cores` 2, `cpu.max_vcpus` 8로 켠 VM `web`이 돌고 있다
+- **GIVEN** 이중화 편집 제한이 없고 `cpu.cores` 2, `cpu.max_vcpus` 8로 켠 VM `web`이 돌고 있다
 - **WHEN** `cpu.cores`를 4로 바꿔 `PUT /vms/{key}`를 보낸다
 - **THEN** 200이고 헤더 `orbivisor-task`에 `spec.op.kind`가 `vm-hotplug`인 Task의 id가 있다
 - **AND** Task가 성공하면 VM은 4 vCPU로 돌고 `status.hardware.pending`은 비어 있다
 
 #### Scenario: 하드웨어가 아닌 변경
 
-- **WHEN** 실행 중인 VM의 재시작 정책(`restart`)만 바꾼다
+- **WHEN** 이중화 편집 제한이 없는 실행 중인 VM의 재시작 정책(`restart`)만 바꾼다
 - **THEN** 200이고 헤더 `orbivisor-task`가 없다
 
 #### Scenario: 스펙을 쓴 뒤 Task를 만들지 못했다
 
-- **WHEN** 스펙은 썼지만 Task 만들기가 실패한다
+- **WHEN** 이중화 편집 검사를 통과해 스펙은 썼지만 Task 만들기가 실패한다
 - **THEN** 200이고 헤더 `orbivisor-task`가 없으며, 변경은 `vm hotplug`로 맞출 수 있다
+
+#### Scenario: 이중화 중 하드웨어 또는 정책 변경
+
+- **GIVEN** `spec.ft`가 있는 실행 중인 VM의 소켓은 1개이고 `cpu.cores`는 2, `cpu.max_vcpus`는 4다
+- **WHEN** `cpu.cores`를 4로 바꾸거나 별도 요청으로 `restart`만 `never`에서 `on-failure`로 바꾼다
+- **THEN** 둘 다 하드웨어 변경 여부를 판단하기 전에 409 `ft_active`이며 스펙과 Task 목록은 바뀌지 않는다
 
 ### Requirement: 핫플러그 상한은 정해진 범위 안에서만 받는다
 
@@ -496,31 +503,30 @@ API는 `POST /vms/{key}/actions/hotplug`를 받으면 하드웨어 기록이 있
 
 ### Requirement: 하드웨어는 자리 잡은 VM에서만 바꾼다
 
-API는 모든 노드가 `hotplug`를 알릴 때 꺼지지 않은 VM의 하드웨어를 바꾸는 요청을, 앞의 `vm-hotplug` Task가 끝나지 않았으면 언제나, 요청의
-`power`가 `running`이면 VM이 켜지거나 꺼지는 중이거나 전원 Task가 끝나지 않았거나 게스트가 아직 내려 주지 않은 디스크·NIC가 있는데 디스크나
-NIC(보안 그룹 제외)를 바꿀 때도 409 `vm_busy`로 거절해야 한다(SHALL).
+API는 이중화 편집 검사를 통과하고 `hotplug`를 쓸 수 있는 VM에서 실행 중 변경하거나 끄면서 변경할 때 앞선 핫플러그 작업이 끝나지 않았으면 409 `vm_busy`로 거절하고,
+실행 중 변경 경로에서는 전원이 바뀌는 중이거나 게스트가 아직 놓지 않은 장치가 있는데 디스크·NIC 목록을 바꾸는 경우에도 같은 오류로 거절해야 한다(SHALL).
 
 #### Scenario: 켜는 중
 
-- **WHEN** 켜는 중인 VM의 `cpu.cores`를 바꾼다
+- **WHEN** 이중화 편집 제한이 없고 켜는 중인 VM의 `cpu.cores`를 바꾼다
 - **THEN** 409 `vm_busy`이고 메시지는 `VM "web" is starting or stopping; change its hardware when it is running or stopped`다
 
 #### Scenario: 끄는 중인 VM을 다시 켜며 바꾸기
 
-- **GIVEN** 끄기를 받아 `power`는 `stopped`지만 QEMU가 아직 돈다
+- **GIVEN** 이중화 편집 제한이 없는 VM이 끄기를 받아 `power`는 `stopped`지만 QEMU가 아직 돈다
 - **WHEN** `power`를 `running`으로, `cpu.cores`를 4로 바꾼다
 - **THEN** 409 `vm_busy`다(`power`를 `stopped`로 둔 변경은 다음 요구사항처럼 받는다)
 
 #### Scenario: 앞의 변경이 아직 돈다
 
-- **GIVEN** 끝나지 않은 `vm-hotplug` Task가 있다
+- **GIVEN** 이중화 편집 제한이 없는 실행 중인 VM에 끝나지 않은 `vm-hotplug` Task가 있다
 - **WHEN** `cpu.cores`를 바꾸거나, `power`를 `stopped`로 바꾸면서 하드웨어도 바꾼다
 - **THEN** 둘 다 409 `vm_busy`다
-- **AND** 하드웨어가 아닌 변경은 200이다
+- **AND** 이 VM의 `restart`만 바꾸면 200이고 새 핫플러그 Task를 만들지 않는다
 
 #### Scenario: 떼는 중인 디스크가 있다
 
-- **GIVEN** `unplugging`에 디스크 `data`가 있다
+- **GIVEN** 이중화 편집 제한이 없는 VM의 `unplugging`에 디스크 `data`가 있다
 - **WHEN** 디스크를 붙인다
 - **THEN** 409 `vm_busy`이고 메시지는 `` the guest is still releasing disk "data" from VM "web"; run `vm hotplug` first ``다
 - **AND** NIC의 QoS만 바꿔도 409 `vm_busy`이고, `cpu.cores`만 바꾸면 200이고 Task가 생긴다
@@ -536,34 +542,45 @@ NIC(보안 그룹 제외)를 바꿀 때도 409 `vm_busy`로 거절해야 한다(
 - **WHEN** 대상 VM의 `vm-template-tools` 작업이 끝나기 전에 하드웨어 변경을 요청한다
 - **THEN** 다른 조건이 맞아도 409 `vm_busy`다
 
+#### Scenario: 이중화한 VM을 켜는 중
+
+- **GIVEN** `spec.ft`가 있는 VM `web`의 `phase`가 `starting`이고 소켓은 1개, `cpu.max_vcpus`는 4다
+- **WHEN** 다른 조건을 만족한 채 `cpu.cores`를 2에서 4로 늘린다
+- **THEN** 전원 상태에 따른 `vm_busy` 검사에 앞서 409 `ft_active`로 거절한다
+
 ### Requirement: 도는 QEMU가 없거나 끄면서 바꾸면 다음 시작부터 쓴다
 
-API는 모든 노드가 `hotplug`를 알릴 때, `power`는 `running`이지만 `phase`가 `stopped`나 `failed`이고 하드웨어 기록도 전원 Task도 없는 VM의
-vCPU·메모리 변경과, 끄고 있거나 같은 요청에서 끄는 VM의 하드웨어 변경(다 꺼져야 바꿀 수 있는 값은 뺀다)을 Task 없이 스펙에만 써야 한다(SHALL).
+API는 모든 노드가 `hotplug`를 알리고 이중화 편집 검사를 통과하면, `power`가 `running`이고 `phase`가 `stopped`나 `failed`이며 하드웨어 기록과 진행 중인 전원 Task가 없는 VM의 vCPU·메모리 변경과, 끄고 있거나 같은 요청으로 끄는 VM의 허용된 하드웨어 변경을 Task 없이 스펙에만 써야 한다(SHALL).
 
 #### Scenario: 끄면서 바꾸기
 
-- **GIVEN** VM이 돌고 있고 끝나지 않은 `vm-hotplug` Task가 없다
+- **GIVEN** 이중화 편집 제한이 없는 VM이 돌고 있고 끝나지 않은 `vm-hotplug` Task가 없다
 - **WHEN** 한 번의 `PUT /vms/{key}`로 `power`를 `stopped`로, `cpu.cores`를 4로 바꾸고 디스크를 더한다
 - **THEN** 200이고 헤더 `orbivisor-task`가 없으며 도는 QEMU를 바꾸지 않는다
 
 #### Scenario: 끄기를 받은 VM
 
-- **GIVEN** 끄기를 받아 `power`는 `stopped`지만 게스트가 아직 꺼지지 않아 QEMU가 돌고, 끝나지 않은 `vm-hotplug` Task가 없다
+- **GIVEN** 이중화 편집 제한이 없는 VM이 끄기를 받아 `power`는 `stopped`지만 게스트가 아직 꺼지지 않아 QEMU가 돌고, 끝나지 않은 `vm-hotplug` Task가 없다
 - **WHEN** `power`를 `stopped`로 둔 채 `cpu.cores`를 4로 바꾼다
 - **THEN** 200이고 헤더 `orbivisor-task`가 없으며, 도는 QEMU는 그대로이고 4는 다음 시작부터 쓴다
 
 #### Scenario: 다 꺼져야 바꿀 수 있는 값
 
-- **WHEN** 실행 중인 VM의 `power`를 `stopped`로 바꾸는 요청에서 `secure_boot`나 NIC의 `queues`도 바꾼다
+- **WHEN** 이중화 편집 제한이 없는 실행 중인 VM의 `power`를 `stopped`로 바꾸는 요청에서 `secure_boot`나 NIC의 `queues`도 바꾼다
 - **THEN** 409 `vm_running`이고 스펙은 그대로다
 
 #### Scenario: 아직 켜지지 않은 VM
 
-- **GIVEN** `power`는 `running`이지만 배정된 노드가 아직 켜지 않아 `phase`가 `stopped`인 VM
+- **GIVEN** 이중화 편집 제한이 없는 VM의 `power`는 `running`이지만 `phase`는 `stopped`이고 하드웨어 기록과 진행 중인 전원 Task가 없다
 - **WHEN** `cpu.cores`와 `memory_mib`를 바꾼다
 - **THEN** 200이고 Task가 없다
 - **AND** 디스크를 붙이면 409 `vm_running`이다
+
+#### Scenario: 이중화한 VM의 다음 시작에 적용하려는 변경
+
+- **GIVEN** `spec.ft`가 있는 VM에서 소켓은 1개, `cpu.cores`는 2, `cpu.max_vcpus`는 4다
+- **WHEN** QEMU가 없을 때 `cpu.cores`를 4로 바꾸거나 실행 중에 `cpu.cores: 4`와 `power: stopped`를 함께 보낸다
+- **THEN** 두 요청 모두 409 `ft_active`이며 전원과 코어 변경을 저장하지 않는다
 
 ### Requirement: 메모리는 노드에 남은 만큼만 바로 늘린다
 
@@ -749,7 +766,7 @@ CLI는 `vm hotplug`에서 `--no-wait`가 없으면 Task가 끝나기를 기다�
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 실행 중인 VM의 하드웨어를 바꾸면 핫플러그 Task를 만든다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::start_hotplug` `crates/orbivisor-types/src/hotplug.rs::hardware_changed` | `crates/orbivisor-api/tests/hotplug.rs::put_applies_vcpus_while_running` `crates/orbivisor-api/tests/hotplug.rs::put_refuses_nic_changes_and_a_ninth_device` `crates/orbivisor-types/src/hotplug.rs::hardware_changed_ignores_names_policies_and_security_groups` | 시험 |
+| 실행 중인 VM의 하드웨어를 바꾸면 핫플러그 Task를 만든다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::start_hotplug` `crates/orbivisor-types/src/hotplug.rs::hardware_changed` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` | `crates/orbivisor-api/tests/hotplug.rs::put_applies_vcpus_while_running` `crates/orbivisor-api/tests/hotplug.rs::put_refuses_nic_changes_and_a_ninth_device` `crates/orbivisor-types/src/hotplug.rs::hardware_changed_ignores_names_policies_and_security_groups` | 시험 |
 | 핫플러그 상한은 정해진 범위 안에서만 받는다 | `crates/orbivisor-types/src/vm.rs::validate` | `crates/orbivisor-types/src/vm.rs::validate_checks_hotplug_maximums` `crates/orbivisor-api/tests/vms.rs::hotplug_maximums_are_stored_as_given_and_wait_for_all_nodes` | 시험 |
 | 모든 노드가 hotplug를 알릴 때만 쓴다 | `crates/orbivisor-api/src/vms.rs::prepare` `crates/orbivisor-api/src/vms.rs::start_hotplug` `crates/orbivisor-api/src/vms.rs::check_running_devices` `crates/orbivisor-api/src/backup_receive.rs::adapt_spec` | `crates/orbivisor-api/tests/vms.rs::hotplug_maximums_are_stored_as_given_and_wait_for_all_nodes` `crates/orbivisor-api/tests/hotplug.rs::the_hotplug_action_needs_a_running_vm_and_the_feature` `crates/orbivisor-api/tests/hotplug.rs::put_without_hotplug_keeps_the_old_rules` `crates/orbivisor-api/tests/backup_receive.rs::hotplug_maximums_are_kept_only_when_every_node_knows_hotplug` | 시험 |
 | 켤 때 핫플러그 자리를 둔다 | `crates/orbivisor-reconciler/src/worker.rs::hardware_at_start` `crates/orbivisor-types/src/hotplug.rs::at_start` `crates/orbivisor-types/src/hotplug.rs::start_spec` | `crates/orbivisor-reconciler/tests/hotplug.rs::starts_with_a_hotplug_layout_when_every_node_has_hotplug` `crates/orbivisor-reconciler/tests/hotplug.rs::starts_without_a_layout_while_a_node_lacks_hotplug` `crates/orbivisor-reconciler/tests/hotplug.rs::node_capabilities_limit_the_layout` `crates/orbivisor-types/src/hotplug.rs::hugepage_vms_skip_memory_hotplug_without_virtio_mem_prealloc` | 시험 |
@@ -767,8 +784,8 @@ CLI는 `vm hotplug`에서 `--no-wait`가 없으면 Task가 끝나기를 기다�
 | 도중에 다시 켜지거나 옮겨진 VM은 건드리지 않는다 | `crates/orbivisor-api/src/tasks/hotplug.rs::same_qemu` `crates/orbivisor-api/src/tasks/hotplug.rs::run` | `crates/orbivisor-api/tests/hotplug.rs::a_restart_during_the_task_undoes_nothing` `crates/orbivisor-api/tests/hotplug.rs::a_hotplug_task_waits_for_the_snapshot_before_it` | 시험 |
 | 앞선 Task가 붙여 놓은 장치는 그대로 기록한다 | `crates/orbivisor-api/src/tasks/hotplug.rs::run` | `crates/orbivisor-api/tests/hotplug.rs::a_device_an_interrupted_task_added_is_recorded` | 시험 |
 | 동작 hotplug는 지금 스펙에 다시 맞춘다 | `crates/orbivisor-api/src/vms.rs::act_on_vm` `crates/orbivisor-api/src/vms.rs::start_hotplug` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/hotplug.rs::the_hotplug_action_needs_a_running_vm_and_the_feature` `crates/orbivisor-api/tests/hotplug.rs::the_hotplug_action_checks_memory_and_busy_tasks` `crates/orbivisor-api/tests/hotplug.rs::migration_and_hotplug_exclude_each_other` `crates/orbivisor-api/tests/hotplug.rs::vcpus_are_added_and_a_held_removal_is_recorded` | 시험 |
-| 하드웨어는 자리 잡은 VM에서만 바꾼다 | `crates/orbivisor-api/src/vms.rs::check_hot_change` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_hotplug_task` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_a_settled_vm` `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_the_hotplug_task` `crates/orbivisor-api/tests/hotplug.rs::put_that_stops_the_vm_waits_for_the_hotplug_task` `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_devices_the_guest_still_holds` | 시험 |
-| 도는 QEMU가 없거나 끄면서 바꾸면 다음 시작부터 쓴다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::check_running_devices` `crates/orbivisor-api/src/vm_firmware.rs::check_secure_boot_change` | `crates/orbivisor-api/tests/hotplug.rs::put_that_stops_the_vm_changes_hardware_for_the_next_start` `crates/orbivisor-api/tests/hotplug.rs::put_on_a_vm_without_qemu_keeps_the_old_rules` | 시험 |
+| 하드웨어는 자리 잡은 VM에서만 바꾼다 | `crates/orbivisor-api/src/vms.rs::check_hot_change` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_hotplug_task` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` | `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_a_settled_vm` `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_the_hotplug_task` `crates/orbivisor-api/tests/hotplug.rs::put_that_stops_the_vm_waits_for_the_hotplug_task` `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_devices_the_guest_still_holds` | 시험 |
+| 도는 QEMU가 없거나 끄면서 바꾸면 다음 시작부터 쓴다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::check_running_devices` `crates/orbivisor-api/src/vm_firmware.rs::check_secure_boot_change` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` | `crates/orbivisor-api/tests/hotplug.rs::put_that_stops_the_vm_changes_hardware_for_the_next_start` `crates/orbivisor-api/tests/hotplug.rs::put_on_a_vm_without_qemu_keeps_the_old_rules` | 시험 |
 | 메모리는 노드에 남은 만큼만 바로 늘린다 | `crates/orbivisor-api/src/vms.rs::check_hotplug_memory` `crates/orbivisor-api/src/vms.rs::check_hotplug_room` `crates/orbivisor-types/src/hotplug.rs::allocated_memory_mib` | `crates/orbivisor-api/tests/hotplug.rs::put_needs_unallocated_memory_to_grow_memory` `crates/orbivisor-api/tests/hotplug.rs::the_hotplug_action_checks_memory_and_busy_tasks` `crates/orbivisor-api/tests/hotplug.rs::bound_vms_grow_memory_only_within_their_host_node` `crates/orbivisor-api/src/scheduler.rs::running_memory_above_the_spec_counts_as_allocated` `crates/orbivisor-types/src/hotplug.rs::allocated_memory_takes_the_larger_of_spec_and_running` | 시험 |
 | CD 매체와 NIC QoS는 장치를 두고 바꾼다 | `crates/orbivisor-types/src/hotplug.rs::plan_devices` `crates/orbivisor-api/src/tasks/hotplug.rs::run` | `crates/orbivisor-api/tests/hotplug.rs::cdrom_media_change_while_running` `crates/orbivisor-api/tests/hotplug.rs::nic_qos_changes_without_touching_the_device` `crates/orbivisor-types/src/hotplug.rs::changing_media_is_one_step_per_drive_even_without_a_layout` | 시험 |
 | 게스트 에이전트는 새로 들어온 vCPU와 메모리를 켠다 | `crates/orbivisor-agent/src/online.rs::tick` `crates/orbivisor-agent/src/main.rs` `crates/orbivisor-agent/src/policy.rs::Policy` | `crates/orbivisor-agent/src/online.rs::a_hot_added_cpu_is_onlined_on_the_tick_after_it_appears` `crates/orbivisor-agent/src/online.rs::a_cpu_that_udev_already_onlined_is_left_alone` `crates/orbivisor-agent/src/online.rs::offline_memory_is_onlined_movable_while_the_ratio_allows_it` | 시험 |
@@ -797,11 +814,13 @@ CLI는 `vm hotplug`에서 `--no-wait`가 없으면 Task가 끝나기를 기다�
   - 안내서와 `write_spec`의 주석은 다시 켜기를 기다리는 VM의 변경도 Task 없이 받는다고 한다. 코드는 그때 `phase`가 `starting`이라 409
     `vm_busy`다(`crates/orbivisor-api/src/vms.rs::check_hot_change`).
 - **시험이 없는 시나리오**(이 스펙을 쓰며 읽은 시험에서 찾지 못한 것)
+  - 이중화 중 코어·재시작 정책 변경, 기동 중 코어 변경, QEMU가 없거나 정지 요청과 함께 보낸 코어 변경에서 `ft_active`를 먼저 돌려주는 동작은 코드로 확인했다.
   - 스펙을 쓴 뒤 Task를 만들지 못했다, 게스트에 드라이버가 없다, 도는 값으로 되돌리기, 권한(동작 `hotplug`; 같은 경로의 `start`는 403 시험이 있다),
     앞의 핫플러그 Task가 끝나지 않았다(동작 `hotplug`), 라이브 복원 중(실행 중 디스크 변경의 409), 끄는 중인 VM을 다시 켜며 바꾸기, 끄기를 받은
     VM, 다 꺼져야 바꿀 수 있는 값, 정책으로 껐다(정책 파일 읽기만 시험이 있다).
   - 바로 바꿀 수 없는 값으로 바꿨다(켜는 동안; 이유를 정하는 단위 시험만 있다), 떼는 중 NIC QoS만 바꾼 409, 하드웨어 탭에 보이는 글(셈은 시험이 있다).
 - **다루지 않는 것**
+  - 이중화 설정과 보호 상태 전환은 `vm-ft`에서 다룬다.
   - 켜기·끄기·재시작·미리 보기(`hotplug`의 `dry_run` 거절 포함)와 장치를 바꾼 채 꺼지는 VM — `vm-power`. 꺼진 VM의 설정과 PUT의 그 밖의 검사 —
     `vm-config`. VM의 줄, Task 시간 제한, 중단된 Task — `tasks`.
   - 오버커밋 한도의 409(`overcommit_memory`, `overcommit_cpu`) — `overcommit`. 호스트 예약 값 — `host-reserve`.

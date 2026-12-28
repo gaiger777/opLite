@@ -1,6 +1,6 @@
 # live-restore
 
-> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 68 · 안내서 `docs/guide/backup.md#라이브-복원`
+> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 68, 177 · 안내서 `docs/guide/backup.md#라이브-복원`
 
 ## Purpose
 
@@ -53,8 +53,8 @@ API는 라이브 복원 요청에 보통 복원의 권한에 더해 새 VM이 �
 
 ### Requirement: Task는 빈 대상 볼륨과 켜진 VM을 자기 노드에 만든다
 
-실행기는 디스크마다 백업한 가상 크기의 빈 볼륨을 대상 풀에 만든 뒤, 새 VM을 Task를 실행하는 노드에 `spec.power`가 `running`이고
-`status.live_restore.phase`가 `starting`인 채로 만들어야 한다(SHALL).
+실행기는 디스크마다 백업한 가상 크기의 빈 볼륨을 대상 풀에 만든 뒤, Task를 실행하는 노드에 원본의 이중화 설정(`spec.ft`) 없이
+`spec.power`가 `running`이고 `status.live_restore.phase`가 `starting`인 새 VM을 만들어야 한다(SHALL).
 
 #### Scenario: 12 MiB 디스크 하나인 백업
 
@@ -63,6 +63,12 @@ API는 라이브 복원 요청에 보통 복원의 권한에 더해 새 VM이 �
 - **THEN** `web2`의 `spec.node`는 Task의 노드이고 `spec.power`는 `running`이다
 - **AND** 그 디스크의 볼륨은 `size_bytes`가 12 MiB다
 - **AND** `status.live_restore`에 백업 id `backup`, Task id `task`, 시작 시각 `started_at`이 있다
+
+#### Scenario: 이중화 VM을 라이브 복원한다
+
+- **GIVEN** `spec.vm_spec.ft`가 있는 백업이 복원 사전 검사를 통과했다
+- **WHEN** 노드 `b`에서 `web2`로 라이브 복원을 시작한다
+- **THEN** `web2`의 `spec.node`는 `b`의 id이고 `spec.power`는 `running`이지만 `spec.ft`는 없다
 
 ### Requirement: 암호화 디스크의 풀 백업과 암호화 VM의 저장소 백업은 Task가 거절한다
 
@@ -549,7 +555,7 @@ CLI의 `backup restore --live`는 Task를 만든 뒤 곧바로 끝나고, `--wai
     (`crates/orbivisor-api/src/snapshots.rs::check_not_busy`).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - `live`를 준 복원은…: 감사 설명.
-  - Task는 빈 대상 볼륨과…: `status.live_restore`의 `backup`·`task`·`started_at`, 만들 때의 단계 `starting`, 볼륨이 빈 것.
+  - Task는 빈 대상 볼륨과…: `status.live_restore`의 `backup`·`task`·`started_at`, 만들 때의 단계 `starting`, 볼륨이 빈 것, "이중화 VM을 라이브 복원한다".
   - 배선이 놓인 뒤에만…: 보통 켜기의 나머지 조건(템플릿·복구 보류·백오프)이 라이브 복원 VM에 걸리는 것.
   - 게스트가 도는 동안…: `done_bytes`·`total_bytes`를 적는 것, "진행을 적는 간격", "대상에 쓰지 못해 복사가 끊겼다".
   - 다 옮기면…: "복원의 경고", "갈아탄 뒤의 디스크 I/O 오류"(설계 §11.2가 다음 재시작까지 남는다고 적은 정책이고, 갈아탄 뒤의 QEMU 움직임은 시험이 없다).

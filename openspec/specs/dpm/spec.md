@@ -252,7 +252,7 @@ API는 `PATCH /settings`의 `energy.dpm`에서 준 칸만 지금 설정에 합�
 ### Requirement: 다른 일을 맡은 노드는 끄지 않는다
 
 리더는 SDN 중앙이나 Ceph 데몬을 맡았거나, DPM에서 빠졌거나, 관리자가 유지보수로 두었거나, 끝나지 않은 Task가 있거나, 옮길 수 없는 데이터·장치를
-쓰는 VM이나 다른 VM의 복제본이 있는 노드를 끄지 않아야 한다(SHALL).
+쓰는 VM이 있거나, 로컬 디스크 복제 대상이거나 현재 또는 지정된 이중화 보조 자리를 맡은 노드를 끄지 않아야 한다(SHALL).
 
 #### Scenario: 노드마다의 거절 코드
 
@@ -275,6 +275,13 @@ API는 `PATCH /settings`의 `energy.dpm`에서 준 칸만 지금 설정에 합�
 
 - **WHEN** 패키지 설치 작업 `node-package-install`이 끝나지 않은 노드를 자동 전원 관리가 평가한다
 - **THEN** 업그레이드 작업이 진행 중인 노드로 보아 끄지 않는다
+
+#### Scenario: 보조 노드를 바꿔 지정했다
+
+- **GIVEN** VM에 `spec.ft`가 있고 `status.ft.secondary`는 `n2`, `spec.ft.secondary_node`는 `n3`이며 앞선 거절 사유가 없다
+- **WHEN** 리더가 대기 후보를 고른다
+- **THEN** 현재 보조인 `n2`를 `replica_target`으로 제외하고, `status.ft.secondary`가 없으면 지정한 `n3`를 같은 사유로 제외한다
+- **AND** `spec.power`가 `stopped`여도 같은 순서로 보조 노드를 판정한다
 
 ### Requirement: 깨울 수 있다고 확인된 노드만 끈다
 
@@ -684,7 +691,7 @@ CLI는 `dpm status`로 `GET /dpm`을, `dpm set`으로 준 칸만 담은 `PATCH /
 | 어제와 지난주의 같은 시간대를 내다본다 | `crates/orbivisor-types/src/dpm.rs::plan` `crates/orbivisor-api/src/power_manager.rs::loads` | `crates/orbivisor-types/src/dpm/tests.rs::lookahead_blocks_power_off_and_wakes_ahead_of_load` | 시험 |
 | 한 번에 노드 하나만 끄고 멈춘 까닭은 하나만 알린다 | `crates/orbivisor-types/src/dpm.rs::plan` `crates/orbivisor-types/src/dpm.rs::OffHold` | `crates/orbivisor-types/src/dpm/tests.rs::only_one_node_changes_at_a_time` `crates/orbivisor-types/src/dpm/tests.rs::mixed_versions_and_upgrades_stop_power_off_but_not_waking` `crates/orbivisor-api/tests/dpm.rs::upgrades_and_mixed_versions_pause_standby` | 시험 |
 | 클러스터 구성원의 여유를 지키는 노드만 끈다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` `crates/orbivisor-types/src/dpm.rs::MIN_SPARE_MEMBERS` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-types/src/dpm/tests.rs::a_cluster_of_voters_only_has_no_candidate` `crates/orbivisor-api/tests/dpm.rs::voters_only_stay_on` | 시험 |
-| 다른 일을 맡은 노드는 끄지 않는다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` `crates/orbivisor-api/src/node_power.rs::collect` `crates/orbivisor-types/src/task.rs::is_node_upgrade` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-api/tests/dpm.rs::a_node_running_gpu_vms_is_not_put_in_standby` | 시험 |
+| 다른 일을 맡은 노드는 끄지 않는다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` `crates/orbivisor-api/src/node_power.rs::collect` `crates/orbivisor-types/src/task.rs::is_node_upgrade` `crates/orbivisor-api/src/placement.rs::ft_secondary` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-api/tests/dpm.rs::a_node_running_gpu_vms_is_not_put_in_standby` `crates/orbivisor-api/tests/node_power.rs::a_node_with_a_secondary_does_not_sleep` | 시험 |
 | 깨울 수 있다고 확인된 노드만 끈다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-types/src/dpm/tests.rs::recommend_shows_an_untested_wake_as_a_note_not_a_refusal` `crates/orbivisor-types/src/dpm/tests.rs::rules_pass_at_their_edges` | 시험 |
 | 비운 뒤의 클러스터가 건강할 때만 끈다 | `crates/orbivisor-types/src/dpm.rs::simulated_rules` `crates/orbivisor-api/src/simulate_api.rs::simulate_off` `crates/orbivisor-api/src/tasks/drain.rs::target` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-types/src/dpm/tests.rs::a_not_ok_readiness_now_refuses_before_simulating` `crates/orbivisor-api/src/simulate_api.rs::a_protected_vm_is_handed_to_its_second_copy` | 시험 |
 | 켜 둘 노드 수와 끄기 간격과 허용 창을 지킨다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` `crates/orbivisor-types/src/dpm.rs::in_windows` `crates/orbivisor-api/src/power_manager.rs::timezone` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-types/src/dpm/tests.rs::the_window_follows_the_time_zone_and_crosses_midnight` `crates/orbivisor-api/tests/dpm.rs::an_idle_cluster_puts_one_learner_in_standby_at_a_time` | 시험 |
@@ -737,8 +744,8 @@ CLI는 `dpm status`로 `GET /dpm`을, `dpm set`으로 준 칸만 담은 `PATCH /
   - 안전을 위한 깨우기는…: "스스로 깨우기를 껐다"가 게시판에 올라가는 것.
   - 한 번에 노드 하나만…: 까닭이 여럿일 때의 차례, "노드마다의 까닭"의 `hold`가 있을 때 셈하지 않는 것.
   - 클러스터 구성원의…: 위트니스의 게시판 표시, 오프라인 노드를 단계로 가르는 것.
-  - 다른 일을 맡은…: 클러스터 기록에서 거절 코드의 입력을 채우는 것(`gpu_vms`만 시험이 끝까지 지난다 — 나머지는 판단 함수에 값을 바로 준다), "꺼진 VM의
-    로컬 디스크"(기능 `dpm-it`일 때만 도는 여러 데몬 시험이 본다).
+  - 다른 일을 맡은…: "보조 노드를 바꿔 지정했다"의 우선순위·지정값 대체와 꺼진 VM 판정. 대기 요청 시험은 보호된 보조의 `replica_target` 거절을 확인한다.
+    자동 전원 관리 시험은 `gpu_vms`만 끝까지 확인한다. "꺼진 VM의 로컬 디스크"는 `dpm-it` 기능을 켰을 때만 여러 데몬 시험이 확인한다.
   - 비운 뒤의…: "남은 노드가 보통 한도에 들지 않는다", "기밀 VM이 도는 노드".
   - 켜 둘 노드 수와…: "위트니스가 투표 멤버다", 탄소 설정의 시간대를 쓰는 것(함수에 시간대를 바로 준 시험만 있다).
   - 비우는 동안…: "비우는 중에 투표 멤버가 죽는다"와 "다시 보지 않는 것". 여러 데몬 시험

@@ -1,12 +1,14 @@
 # vm-firmware
 
-> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 21, 59 · 안내서 `docs/guide/vms.md#vtpm과-secure-boot`
+> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 21, 59, 177 · 안내서 `docs/guide/vms.md#vtpm과-secure-boot`, `docs/guide/ft.md`
 
 ## Purpose
 
 VM 펌웨어는 UEFI 변수(부팅 항목과 Secure Boot 키), VM마다 하나인 vTPM(TPM 2.0), Secure Boot를 다룬다. 이 파일들은 노드 로컬에 있고
 클러스터에는 위치·해시·초기화 회차만 두므로, VM이 노드를 옮겨 다녀도 지금 것으로 켜고 낡은 것은 쓰지 않게 한다. Windows 11이나
 BitLocker·LUKS 봉인을 쓰는 VM의 운영자가 API·CLI·웹으로 켜고 끄고 초기화한다.
+
+이 문서에서 이중화(FT) 편집 제한은 `spec.ft`가 있거나 `status.ft`에 진행 중인 짝(`seeding`·`protected`), 보조 노드, 사본 또는 합칠 덧씌움이 남은 동안 적용된다. UEFI 변수 검사보다 이 제한을 먼저 확인한다.
 
 ## Requirements
 
@@ -125,19 +127,30 @@ API는 초기화 Task를 온라인인 `firmware_node`에 맡기고, 그 노드�
 
 ### Requirement: Secure Boot는 꺼져 있고 UEFI 변수가 없을 때만 바로 바꾼다
 
-API는 `PUT /vms/{key}`가 `secure_boot`를 바꾸면 VM이 꺼져 있지 않을 때 409 `vm_running`으로, `status.firmware_node`가 있을 때 409
-`firmware_reset_required`로 거절해야 한다(SHALL).
+API는 `PUT /vms/{key}`로 `secure_boot`를 바꿀 때 이중화 편집 검사를 통과하고 VM이 꺼져 있으며 `status.firmware_node`가 없을 때만 변경을 받아야 한다(SHALL).
 
 #### Scenario: 한 번 켠 VM
 
-- **GIVEN** 꺼진 VM `win`에 `firmware_node`가 있다
+- **GIVEN** 이중화 편집 제한이 없는 꺼진 VM `win`에 `firmware_node`가 있다
 - **WHEN** `secure_boot`를 `true`로 바꾼다
 - **THEN** 409 `firmware_reset_required`이고 메시지에 `--secure-boot on --reset-uefi-vars`가 있다
 
 #### Scenario: 켠 적 없는 VM
 
-- **WHEN** `firmware_node`가 없는 꺼진 VM의 `secure_boot`를 바꾼다
+- **WHEN** 이중화 편집 제한과 `firmware_node`가 없는 꺼진 VM의 `secure_boot`를 바꾼다
 - **THEN** 200이다
+
+#### Scenario: 실행 중인 VM
+
+- **GIVEN** 이중화 편집 제한이 없는 UEFI VM이 실행 중이다
+- **WHEN** `secure_boot`를 `false`에서 `true`로 바꾼다
+- **THEN** UEFI 변수 유무를 검사하기 전에 409 `vm_running`으로 거절한다
+
+#### Scenario: 이중화 중 Secure Boot 변경
+
+- **GIVEN** `spec.ft`가 있는 UEFI VM에서 `secure_boot` 변경에 필요한 기능과 스펙 검증 조건을 갖췄다
+- **WHEN** `PUT /vms/{key}`로 `secure_boot`만 `true`로 바꾼다
+- **THEN** 409 `ft_active`이고 실행 상태나 `firmware_node` 유무에 따른 검사는 하지 않는다
 
 ### Requirement: 변수가 있는 VM의 Secure Boot는 초기화와 함께 바꾼다
 
@@ -600,7 +613,7 @@ CLI와 웹 화면은 VM의 TPM 상태를 가진 노드와 사본 노드, 그리�
 | 초기화는 UEFI 변수를 가진 노드에서 돈다 | `crates/orbivisor-api/src/vm_firmware.rs::reset_node` `crates/orbivisor-api/src/snapshots.rs::vm_placement` | `crates/orbivisor-api/tests/vtpm_api.rs::a_vars_only_reset_of_a_tpm_vm_needs_its_node` | 시험 |
 | 초기화는 회차를 올리고 고른 것만 버린다 | `crates/orbivisor-api/src/tasks/firmware.rs::reset` `crates/orbivisor-api/src/tasks/firmware.rs::reset_status` `crates/orbivisor-api/src/tasks/firmware.rs::write_reset` | `crates/orbivisor-api/tests/vtpm_tasks.rs::firmware_reset_bumps_the_epoch_and_removes_this_nodes_files` `crates/orbivisor-api/tests/vtpm_tasks.rs::a_reset_also_drops_files_left_from_an_older_reset` `crates/orbivisor-api/src/tasks/firmware.rs::reset_of_the_vars_keeps_the_tpm_holder_and_copies` `crates/orbivisor-api/src/tasks/firmware.rs::reset_of_the_tpm_keeps_the_vars_of_this_node` | 시험 |
 | 초기화는 다른 노드에 남은 옛 파일도 지운다 | `crates/orbivisor-api/src/tasks/firmware.rs::purge_elsewhere` `crates/orbivisor-peer/src/server.rs::purge_firmware` `crates/orbivisor-peer/src/firmware.rs::purge` | `crates/orbivisor-api/tests/two_nodes.rs::a_tpm_reset_removes_old_tpm_states_on_other_nodes` `crates/orbivisor-peer/tests/grpc.rs::firmware_purge_removes_old_files_only` | 시험 |
-| Secure Boot는 꺼져 있고 UEFI 변수가 없을 때만 바로 바꾼다 | `crates/orbivisor-api/src/vm_firmware.rs::check_secure_boot_change` `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-api/tests/vtpm_api.rs::secure_boot_changes_with_a_reset_of_the_uefi_variables` | 시험 |
+| Secure Boot는 꺼져 있고 UEFI 변수가 없을 때만 바로 바꾼다 | `crates/orbivisor-api/src/vm_firmware.rs::check_secure_boot_change` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` | `crates/orbivisor-api/tests/vtpm_api.rs::secure_boot_changes_with_a_reset_of_the_uefi_variables` | 시험 |
 | 변수가 있는 VM의 Secure Boot는 초기화와 함께 바꾼다 | `crates/orbivisor-api/src/vm_firmware.rs::reset_firmware` `crates/orbivisor-api/src/tasks/firmware.rs::set_secure_boot` | `crates/orbivisor-api/tests/vtpm_api.rs::secure_boot_changes_with_a_reset_of_the_uefi_variables` `crates/orbivisor-api/src/vm_firmware.rs::the_audit_detail_names_what_was_reset` | 시험 |
 | vTPM과 Secure Boot는 UEFI VM만 쓴다 | `crates/orbivisor-types/src/vm.rs::VmSpec::validate` | `crates/orbivisor-types/src/vm.rs::tpm_and_secure_boot_need_uefi` | 시험 |
 | 모든 노드가 기능을 알릴 때만 쓴다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vm_firmware.rs::reset_firmware` | `crates/orbivisor-api/tests/vtpm_api.rs::old_nodes_refuse_tpm_secure_boot_and_the_guest_agent` | 시험 |
@@ -648,6 +661,7 @@ CLI와 웹 화면은 VM의 TPM 상태를 가진 노드와 사본 노드, 그리�
     설치 스크립트는 include와 새 경로의 규칙 여섯 줄을 더하고 purge가 모두 뺀다(`packaging/deb/postinst::swtpm_apparmor`,
     `packaging/deb/postrm::swtpm_apparmor_purge`).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 이중화 중 Secure Boot 변경의 409 `ft_active`와 실행·변수 검사 순서는 코드로 확인했다.
   - 노드는 시작할 때 펌웨어 능력을 확인해 알린다: `swtpm`에 `tpm-2.0`이 없는 때, AppArmor가 실제로 swtpm을 막는 것과 까닭의 AppArmor 부분(시험은 뜨지
     않는 가짜 swtpm으로 까닭의 앞머리만 본다)
   - 꺼져 있고 자리 잡은 VM만 초기화한다: 다른 작업이 걸려 있다
@@ -663,6 +677,7 @@ CLI와 웹 화면은 VM의 TPM 상태를 가진 노드와 사본 노드, 그리�
   - CLI는 되돌릴 수 없는 초기화를 확인받는다: 터미널이 아니다
   - 웹 폼은 쓸 수 없는 펌웨어 칸을 막고 까닭을 보인다: 이미 켠 칸
 - **다루지 않는 것**:
+  - 이중화 설정과 보호 상태 전환은 `vm-ft`에서 다룬다.
   - 초기화 Task가 끝나지 않은 동안의 켜기·재시작 409 `vm_busy`와 켤 노드 고르기 — `vm-power`
   - 스냅샷의 UEFI 변수·TPM 사본 — `vm-snapshots`. TPM 상태의 암호화와 키 — `disk-encryption`. Task의 줄·시간 제한·재시작 — `tasks`
   - 만들기 기본값과 설정 바꾸기 — `vm-config`. 만들기 전 미리 확인 — `vm-create-check`. 만들기 화면 — `vm-create-wizard`

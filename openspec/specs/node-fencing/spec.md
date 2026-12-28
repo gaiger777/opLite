@@ -1,6 +1,6 @@
 # node-fencing
 
-> 기준 main `79184548` (2026-12-27) · 도메인 placement · 계보 계획 51, 82, 93, 117, 154 · 안내서 `docs/guide/ha.md#ha-vm과-자기-강제-차단`
+> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 51, 82, 93, 117, 154, 177 · 안내서 `docs/guide/ha.md#ha-vm과-자기-강제-차단`
 
 ## Purpose
 
@@ -435,15 +435,15 @@ API는 자기 노드의 `fence-test`를 받으면 온라인이고 위트니스�
 
 ### Requirement: 리더는 리스가 끝난 HA 노드의 전원을 한 번 끈다
 
-리더는 강제 차단이 있는 HA 가능 노드의 리스가 그 노드가 알린 `fence_after_secs`만큼 끊기고 켜기로 된 보호 중인 HA VM(템플릿이 아니고 `ha.state`가
-`ignored`가 아니며 `status.ha.protect_pending`이 없는 것)이 그 노드에 있으면, 그 노드의 방법으로 끄기를 시작하고, 끄기가 끝난 뒤 그 노드가 다시
-갱신할 때까지 같은 임기에는 거듭하지 않아야 한다(SHALL).
+리더는 전원 차단을 설정한 다른 HA 가능 노드의 리스가 `fence_after_secs`만큼 끊기고 이중화가 소유권을 정하지 않는 HA VM 중 노드가 보호를 맡은 VM이
+켜기로 돼 있으면 노드 전원 끄기를 시작하고, 같은 임기에는 끄기가 끝난 뒤 그 노드가 다시 갱신할 때까지 거듭하지 않아야 한다(SHALL).
 
 #### Scenario: 노드가 끊겼다
 
-- **GIVEN** `fence_after_secs`가 1인 노드 `failed`에 켜진 HA VM이 있고 방법이 둘이다
+- **GIVEN** `fence_after_secs`가 1인 노드 `failed`에 전원 차단 방법이 둘 있고, 이중화가 맡지 않은 켜기로 된 HA VM이 있다
 - **WHEN** 리스가 1초 넘게 끊긴다
-- **THEN** 방법을 차례로 해 노드를 끄고, 같은 임기에는 다시 끄지 않는다
+- **THEN** 방법을 차례로 시도해 노드를 끄고, 같은 임기에는 리스 갱신이 없으면 다시 끄지 않는다
+- **AND** 템플릿, `ha.state`가 `ignored`인 VM과 `status.ha.protect_pending`이 남은 VM은 이 판정에서 제외한다
 
 #### Scenario: 새 리더
 
@@ -462,6 +462,13 @@ API는 자기 노드의 `fence-test`를 받으면 온라인이고 위트니스�
 - **GIVEN** 노드의 끄기가 아직 돌고 있다
 - **WHEN** 그 노드가 리스를 다시 갱신한다
 - **THEN** 도는 끄기를 멈추거나 잊지 않고 끝까지 하며, 끝난 뒤에 받은 갱신으로만 시도를 지운다
+
+#### Scenario: 이중화가 맡은 VM만 있다
+
+- **GIVEN** 노드 `failed`에 켜기로 된 HA VM이 둘이고 하나는 `status.ft.state.kind`가 `protected`이며 다른 하나는 `status.ft.overlay`가 남아 있다
+- **WHEN** `failed`의 리스가 `fence_after_secs` 이상 끊긴다
+- **THEN** 두 VM 모두 리스 만료로 전원 차단을 시작할 근거가 되지 않으므로 리더는 `failed`를 끄지 않는다
+- **AND** 같은 노드에 이중화가 맡지 않은 켜기로 된 HA VM도 있으면 그 VM은 따로 판정한다
 
 ### Requirement: 끌 까닭이 없거나 끌 수 없는 노드는 끄지 않는다
 
@@ -743,7 +750,7 @@ CLI의 `node fence set`은 파일(`-`면 표준 입력)의 방법을 그대로 `
 | fence-test는 전원을 읽기만 한다 | `crates/orbivisor-api/src/node_fence.rs::test_node_fence` `crates/orbivisor-api/src/power_fence.rs::check` | `crates/orbivisor-api/tests/node_fence.rs::fence_test_reads_the_power_without_touching_it` | 시험 |
 | 자기 자신의 시험은 이웃 노드가 한다 | `crates/orbivisor-api/src/node_fence.rs::test_node_fence` `crates/orbivisor-types/src/fence.rs::neighbour` `crates/orbivisor-api/src/power_fence.rs::FenceStatusSource` `crates/orbivisor-peer/src/client.rs::fence_status` | `crates/orbivisor-types/src/fence.rs::the_neighbour_is_the_next_able_node_by_id` `crates/orbivisor-api/tests/node_fence.rs::fence_test_reads_the_power_without_touching_it` `crates/orbivisor-peer/tests/grpc.rs::fence_status_is_read_by_a_member` | 시험 |
 | 노드는 자기 강제 차단이 닿는지 이웃에게 확인시킨다 | `crates/orbivisord/src/fence_watch.rs::run` `crates/orbivisord/src/fence_watch.rs::check_counting` `crates/orbivisord/src/fence_watch.rs::fence_check` `crates/orbivisord/src/bootstrap.rs::register_node` `crates/orbivisorctl/src/cli.rs::node_fence_cell` | `crates/orbivisord/src/fence_watch.rs::writes_the_neighbours_answer_and_clears_it_without_fencing` `crates/orbivisord/src/fence_watch.rs::the_check_fails_only_when_no_method_reads_the_power` `crates/orbivisord/src/bootstrap.rs::registration_keeps_the_fence_check_interfaces_and_checks` `crates/orbivisorctl/src/cli.rs::node_list_shows_witnesses_and_fencing` | 시험 |
-| 리더는 리스가 끝난 HA 노드의 전원을 한 번 끈다 | `crates/orbivisor-api/src/ha.rs::fence_power` `crates/orbivisor-api/src/ha.rs::power_off_due` `crates/orbivisor-api/src/ha.rs::protected` `crates/orbivisor-api/src/ha.rs::forget_revived` | `crates/orbivisor-api/tests/ha.rs::powers_off_a_node_past_fence_after_once_and_recovers_without_waiting` `crates/orbivisor-api/tests/ha.rs::a_new_leader_powers_off_fence_after_from_its_base` `crates/orbivisor-api/src/ha.rs::a_node_is_dead_once_its_power_off_is_confirmed_until_it_renews_again` `crates/orbivisord/tests/ha.rs::a_power_fence_command_recovers_without_waiting_for_recover_after` | 시험 |
+| 리더는 리스가 끝난 HA 노드의 전원을 한 번 끈다 | `crates/orbivisor-api/src/ha.rs::fence_power` `crates/orbivisor-api/src/ha.rs::power_off_due` `crates/orbivisor-api/src/ha.rs::protected` `crates/orbivisor-api/src/ha.rs::forget_revived` `crates/orbivisor-api/src/ha.rs::runs_ha` `crates/orbivisor-types/src/vm.rs::ha_active` `crates/orbivisor-types/src/ft.rs::ft_decides` `crates/orbivisor-types/src/ft.rs::decides` | `crates/orbivisor-api/tests/ha.rs::powers_off_a_node_past_fence_after_once_and_recovers_without_waiting` `crates/orbivisor-api/tests/ha.rs::a_new_leader_powers_off_fence_after_from_its_base` `crates/orbivisor-api/src/ha.rs::a_node_is_dead_once_its_power_off_is_confirmed_until_it_renews_again` `crates/orbivisord/tests/ha.rs::a_power_fence_command_recovers_without_waiting_for_recover_after` | 시험 |
 | 끌 까닭이 없거나 끌 수 없는 노드는 끄지 않는다 | `crates/orbivisor-api/src/ha.rs::power_off_due` `crates/orbivisor-api/src/ha.rs::runs_ha` `crates/orbivisor-api/src/ha.rs::fence_power` | `crates/orbivisor-api/tests/ha.rs::does_not_power_off_nodes_without_fencing_old_frozen_or_without_ha_vms` `crates/orbivisor-api/tests/ha.rs::a_requested_power_off_recovers_a_node_whose_lease_is_alive` | 시험 |
 | 리더 쪽 문제로는 노드를 끄지 않는다 | `crates/orbivisor-api/src/ha.rs::power_off_due` | `crates/orbivisor-api/tests/ha.rs::a_leader_with_a_stale_lease_powers_off_nobody` | 시험 |
 | 한 임기에 소수의 노드까지만 끈다 | `crates/orbivisor-api/src/ha.rs::power_off_limit` `crates/orbivisor-api/src/ha.rs::Budget` | `crates/orbivisor-api/tests/ha.rs::powers_off_at_most_a_minority_of_the_nodes_in_a_term` | 시험 |
@@ -798,7 +805,7 @@ CLI의 `node fence set`은 파일(`-`면 표준 입력)의 방법을 그대로 `
   - 자기 자신의 시험은 이웃 노드가 한다: "이웃이 읽는다"(이웃 고르기와 노드 사이 읽기는 따로 시험한다), "이웃이 답하지 않는다"의 502와
     20초.
   - 노드는 자기 강제 차단이 닿는지 이웃에게 확인시킨다: 등록 직후·1시간·1분의 간격, "부탁할 이웃이 없다".
-  - 리더는 리스가 끝난 HA 노드의 전원을 한 번 끈다: "다시 살아난 노드"와 "끄는 중에 리스가 돌아온다"(시도를 잊거나 남기는 것만 단위 시험이 있다).
+  - 리더는 리스가 끝난 HA 노드의 전원을 한 번 끈다: "다시 살아난 노드"와 "끄는 중에 리스가 돌아온다"(시도를 잊거나 남기는 것만 단위 시험이 있다). "이중화가 맡은 VM만 있다"에서 실제 전원 차단 요청을 생략하는 경로는 코드로 확인했다. `crates/orbivisor-api/src/ha.rs::ha_leaves_ft_vms_alone`은 `runs_ha`의 제외 조건을 단언한다.
   - 끌 까닭이 없거나 끌 수 없는 노드는 끄지 않는다: "HA가 맡지 않은 VM만 있다".
   - 한 임기에 소수의 노드까지만 끈다: "끄기가 실패했다"와 다시 살아난 노드를 또 세는 것.
   - 끄기의 결과를 기록 Task로 남긴다: 실행기가 기록 Task를 실행하지 않는 것.

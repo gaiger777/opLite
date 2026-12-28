@@ -116,7 +116,7 @@ API는 `GET /cluster-upgrades/check`(기본 선택), `POST /cluster-upgrades/pre
 ### Requirement: 꺼진 노드나 끝나지 않은 일이 있으면 시작하지 않는다
 
 사전 점검은 끝나지 않은 업그레이드(`upgrade_running`), 오프라인 노드(`offline`), 끝나지 않은 `vm-migrate`·`node-drain`·`node-upgrade`·`node-package-install`·
-`node-restart`·`vm-move-cold` Task(`busy`)가 있으면 각각 `blocking`으로 내야 한다(SHALL).
+`node-restart`·`vm-move-cold`·`vm-ft-protect` Task(`busy`)가 있으면 각각 `blocking`으로 내야 한다(SHALL).
 
 #### Scenario: 이동과 비우기가 돌고 있다
 
@@ -135,6 +135,12 @@ API는 `GET /cluster-upgrades/check`(기본 선택), `POST /cluster-upgrades/pre
 - **GIVEN** 업그레이드 `upgrade-20261217-101500`이 `paused`다
 - **WHEN** 점검한다
 - **THEN** `upgrade_running`이 `blocking`이고 `params.name`은 그 이름이다
+
+#### Scenario: 비우기와 이중화 보호 작업이 끝나지 않았다
+
+- **GIVEN** 끝나지 않은 `node-drain` Task 하나와 `vm-ft-protect` Task 둘이 있다
+- **WHEN** 업그레이드를 미리 본다
+- **THEN** `busy`가 `blocking`이고 `params.kinds`에는 중복을 빼고 이름순으로 `node-drain, vm-ft-protect`가 적힌다
 
 ### Requirement: 비운 VM이 갈 곳과 HA 예약이 있어야 시작한다
 
@@ -166,9 +172,9 @@ API는 `GET /cluster-upgrades/check`(기본 선택), `POST /cluster-upgrades/pre
 
 ### Requirement: 시작을 막지 않는 사정은 주의로 알린다
 
-사전 점검은 지난 24시간 안에 성공한 클러스터 상태 백업이 없음(`state_backup`), 이미 유지보수인 노드(`maintenance`), 지난 업데이트 확인
-실패(`updates_failed`, `apt`일 때만), 도는 VM 백업(`backups`), 부 번호를 둘 이상 올리거나 주 번호를 바꾸는 업그레이드(`version_skip`), 노드마다 다른 데이터 형식(`data_format`), 라이브로 옮길 수 없는
-VM(`unmovable_vms`)을 `warning`으로 내야 한다(SHALL).
+사전 점검은 최근 성공한 클러스터 상태 백업이 없음(`state_backup`, 일반 업그레이드 24시간·롤백 1시간), 이미 유지보수인 노드(`maintenance`), 지난 업데이트 확인
+실패(`updates_failed`, `apt`만), 도는 VM 백업(`backups`), 일반 업그레이드에서 부 번호를 둘 이상 올리거나 주 번호를 바꾸는 일(`version_skip`), 노드마다 다른
+데이터 형식(`data_format`), 라이브로 옮길 수 없는 VM(`unmovable_vms`)을 `warning`으로 내야 한다(SHALL).
 
 #### Scenario: 상태 백업을 만든 뒤
 
@@ -178,7 +184,7 @@ VM(`unmovable_vms`)을 `warning`으로 내야 한다(SHALL).
 
 #### Scenario: 판을 건너뛴다
 
-- **GIVEN** 노드의 가장 낮은 판이 `0.1.0`이고 노드 업데이트가 `orbivisor` 꾸러미의 `0.3.0`을 알렸다
+- **GIVEN** 위트니스를 뺀 노드의 가장 낮은 판이 `0.1.0`이고 노드 업데이트가 `orbivisor` 꾸러미의 `0.3.0`을 알렸다
 - **WHEN** 점검한다
 - **THEN** `version_skip`이 `warning`이다
 - **AND** 새 판이 `0.2.0`이면 이 점검이 없다
@@ -195,6 +201,13 @@ VM(`unmovable_vms`)을 `warning`으로 내야 한다(SHALL).
 - **GIVEN** 위트니스가 아닌 `node3`이 유지보수다
 - **WHEN** 점검하고 업그레이드를 끝까지 돌린다
 - **THEN** 점검에 `maintenance` 주의와 `node3`이 있고, 업그레이드는 `node3`을 올린 뒤 유지보수를 푼다
+
+#### Scenario: 일반 업그레이드와 롤백의 기준 판과 백업 기한
+
+- **GIVEN** 일반 노드의 판은 `0.1.99`·`0.1.100`·`0.1.102`이고 위트니스는 `0.2.0`이며 마지막으로 성공한 상태 백업은 2시간 전이다
+- **WHEN** 일반 업그레이드와 준비된 `0.1.98` 묶음으로의 롤백을 각각 미리 본다
+- **THEN** 둘 다 위트니스를 빼며, 일반 업그레이드는 주·부 번호가 같아 문자열순으로 앞선 `0.1.100`을 `from_version`으로 쓰고 `state_backup` 주의가 없다
+- **AND** 롤백은 판 비교로 가장 높은 `0.1.102`를 `from_version`으로 쓰고 `state_backup` 주의에 `params.hours`를 `"1"`로 담으며 `version_skip`은 검사하지 않는다
 
 ### Requirement: 위트니스가 처음이고 리더가 마지막이다
 
@@ -280,9 +293,9 @@ VM(`unmovable_vms`)을 `warning`으로 내야 한다(SHALL).
 
 ### Requirement: 계획은 노드마다 예상 시간을 알린다
 
-계획은 노드의 `eta_secs`를 그 노드에 지금 도는 VM 가운데 갈 곳을 찾은 것의 이동을 보내기 칸 수대로 겹쳐 돌린 시간(`move_back`이면 두 배)에
-꾸러미(`apt` 120초, `file` 30초, `skip` 0초), 다시 켜기(데몬 30초, 재부팅 240초), 건강 확인 15초를 더해 내고, 링크 속도를 어림한 노드를 `assumed_links`에
-적어야 한다(SHALL).
+계획은 갈 곳이 정해진 실행 VM의 이동 시간(이중화 인계는 한 대에 5초)을 보내기 칸 수대로 겹쳐 계산하고, 그 값(`move_back`이면 두 배)에
+꾸러미(`apt` 120초, `file` 30초, `skip` 0초), 다시 켜기(데몬 30초, 재부팅 240초), 건강 확인 15초를 더해 노드의 `eta_secs`를 내고 링크 속도를 어림한 노드를
+`assumed_links`에 적어야 한다(SHALL).
 
 #### Scenario: 업데이트 파일 설치
 
@@ -297,7 +310,7 @@ VM(`unmovable_vms`)을 `warning`으로 내야 한다(SHALL).
 
 #### Scenario: 콜드 마이그레이션
 
-- **GIVEN** 라이브로도 옮길 수 있고 시뮬레이션이 갈 곳을 찾은 VM이 있다
+- **GIVEN** 이중화 설정이 없고 라이브로도 옮길 수 있으며 시뮬레이션이 갈 곳을 찾은 VM이 있다
 - **WHEN** 그 VM의 처리를 `cold`로 고른다
 - **THEN** 그 VM의 `eta_secs`는 60이다
 
@@ -306,6 +319,13 @@ VM(`unmovable_vms`)을 `warning`으로 내야 한다(SHALL).
 - **GIVEN** `node1`이 인터페이스 속도를 알리지 않고 설정 `migration.link_mbps`도 없다
 - **WHEN** 미리 본다
 - **THEN** `assumed_links`는 `["node1"]`이다
+
+#### Scenario: 보조로 인계할 수 있는 VM의 예상 시간
+
+- **GIVEN** 보내기 칸은 하나이고 실행 중인 이중화 VM 한 대를 보조에 넘길 수 있다
+- **WHEN** `cold`를 고르고 `move_back`을 켠 채 파일로 설치하고 데몬만 다시 시작하는 계획을 세운다
+- **THEN** 메모리와 디스크를 복사하지 않아 그 VM의 `eta_secs`는 5다
+- **AND** 노드의 `eta_secs`는 5 × 2 + 30 + 30 + 15 = 85다
 
 ### Requirement: 끝나지 않은 업그레이드는 하나뿐이다
 
@@ -449,8 +469,8 @@ VM(`unmovable_vms`)을 `warning`으로 내야 한다(SHALL).
 
 ### Requirement: 건강이 5초 이어져야 유지보수를 푼다
 
-업그레이드는 노드가 온라인이고, 클러스터에 리더가 있고, 노드가 판을 알리고(파일 방식에서 목표 판이 있으면 그 판과 일치하고), 시작할 때 알린 기능이 하나도 빠지지 않은 상태가 5초 이어지면
-유지보수를 풀고, 5분 안에 그렇게 되지 않으면 실패로 멈춰야 한다(SHALL).
+업그레이드는 노드가 온라인이고 클러스터에 리더가 있으며, 노드가 판을 알리고(파일 방식에서 목표 판이 있으면 그 판과 일치하고) 시작 때 알린 기능
+전부(롤백은 그중 대상 판도 지원하는 기능)를 알리는 상태가 5초 이어지면 유지보수를 풀고, 5분 안에 그렇게 되지 않으면 실패로 멈춰야 한다(SHALL).
 
 #### Scenario: 설치 전 판이 계속 실행된다
 
@@ -465,7 +485,7 @@ VM(`unmovable_vms`)을 `warning`으로 내야 한다(SHALL).
 
 #### Scenario: 기능이 줄었다
 
-- **GIVEN** 노드가 시작할 때 기능 `c`를 알렸는데 다시 켠 뒤 알리지 않는다
+- **GIVEN** 노드가 시작할 때 알린 기능 `c`를 다시 켠 뒤 알리지 않으며, 롤백이라면 대상 판도 `c`를 지원한다
 - **WHEN** 5분이 넘는다
 - **THEN** `blocked`이고 `error`는 `the node is not healthy: features went missing: c`다
 
@@ -480,6 +500,13 @@ VM(`unmovable_vms`)을 `warning`으로 내야 한다(SHALL).
 - **GIVEN** `exit_maintenance`에서 노드가 오프라인이다
 - **WHEN** 중단도 건너뛰기도 하지 않았다
 - **THEN** 노드가 돌아올 때까지 한도 없이 기다린다
+
+#### Scenario: 되돌릴 판에 없는 기능만 빠졌다
+
+- **GIVEN** 노드의 `features_before`는 `a`·`b`·`new`이고 `rollback.features`는 `a`·`b`·`c`다
+- **WHEN** 노드가 대상 판으로 켜져 `a`·`b`를 알리고 다른 건강 조건도 5초 동안 충족한다
+- **THEN** `new`는 대상 판에 없고 `c`는 시작 때 알리지 않았으므로 두 기능이 없어도 건강 확인을 통과한다
+- **AND** 시작할 때 알린 기능이 `a`·`c`·`new`였다면 `features went missing: c`가 건강 확인을 막는다
 
 ### Requirement: 실패한 단계에서 멈추고 다시 시도나 건너뛰기를 기다린다
 
@@ -638,8 +665,8 @@ VM(`unmovable_vms`)을 `warning`으로 내야 한다(SHALL).
 
 ### Requirement: 끝나면 한 줄 요약을 남긴다
 
-업그레이드는 끝날 때 만들 때 정한 `from_version`과 `to_version`, 올린 노드·건너뛴 노드·옮긴 VM의 수와 걸린 분을 `status.summary`에 적고 같은
-글을 감사 로그 `cluster-upgrade.finish`로 남겨야 한다(SHALL).
+업그레이드는 끝날 때 시작 시 정한 `from_version`과 `to_version`, 업그레이드 또는 롤백을 마친 노드 수, 건너뛴 노드 수, 옮긴 VM 수와 걸린 분을
+`status.summary`에 적고 같은 글을 감사 로그 `cluster-upgrade.finish`로 남겨야 한다(SHALL).
 
 #### Scenario: 성공
 
@@ -652,6 +679,13 @@ VM(`unmovable_vms`)을 `warning`으로 내야 한다(SHALL).
 
 - **WHEN** 중단으로 끝난다
 - **THEN** 요약의 `finished` 자리가 `aborted`다
+
+#### Scenario: 롤백을 마쳤다
+
+- **GIVEN** `spec.rollback`이 있고 `from_version`은 `0.1.25`, `to_version`은 `0.1.24`다
+- **WHEN** 노드 하나를 되돌리고 노드를 건너뛰거나 VM을 옮기지 않은 채 90초 만에 성공한다
+- **THEN** `status.summary`는 `cluster rollback 0.1.25 -> 0.1.24 finished: 1 node(s) rolled back, 0 skipped, 0 VM(s) moved, 2 min`이다
+- **AND** `cluster-upgrade.finish`의 감사 기록에도 같은 글이 남는다
 
 ### Requirement: 끝난 업그레이드는 지울 수만 있다
 
@@ -804,7 +838,7 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
 | 업데이트를 확인하지 않는 노드는 apt로 올리지 않는다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` | `crates/orbivisor-api/tests/cluster_upgrades.rs::precheck_and_plan` | 시험 |
 | 꺼진 노드나 끝나지 않은 일이 있으면 시작하지 않는다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` | — | 코드 |
 | 비운 VM이 갈 곳과 HA 예약이 있어야 시작한다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-api/src/simulate_api.rs::simulate_upgrade_drain` `crates/orbivisor-api/src/simulate_api.rs::drain` | `crates/orbivisor-api/src/simulate_api.rs::a_protected_vm_is_handed_to_its_second_copy` | 시험 |
-| 시작을 막지 않는 사정은 주의로 알린다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-api/src/state_backup.rs::no_recent_backup` `crates/orbivisor-types/src/upgrade.rs::skips_versions` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::candidate` | — | 코드 |
+| 시작을 막지 않는 사정은 주의로 알린다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-api/src/state_backup.rs::no_recent_backup` `crates/orbivisor-types/src/upgrade.rs::skips_versions` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::candidate` `crates/orbivisor-types/src/upgrade.rs::major_minor` `crates/orbivisor-types/src/version.rs::compare` | — | 코드 |
 | 위트니스가 처음이고 리더가 마지막이다 | `crates/orbivisor-types/src/upgrade.rs::order_nodes` `crates/orbivisor-types/src/upgrade.rs::pick_next` | `crates/orbivisor-types/src/upgrade.rs::order_and_versions` `crates/orbivisor-types/src/upgrade.rs::nodes_go_one_by_one_through_every_step_with_the_leader_last` `crates/orbivisord/tests/rolling.rs::rolling_upgrade_with_a_failing_step_and_a_leader_change` | 시험 |
 | 위트니스와 `skip`을 고른 VM의 노드는 건드리지 않는다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-types/src/upgrade.rs::ClusterUpgradeStatus` | `crates/orbivisor-types/src/upgrade.rs::stay_vms_are_not_drained_and_skipped_nodes_are_not_touched` | 시험 |
 | VM마다 고를 수 있는 처리와 기본이 정해져 있다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::classify` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-api/src/scheduler.rs::cold_only` `crates/orbivisor-api/src/scheduler.rs::gpu_policy` | `crates/orbivisor-api/src/scheduler.rs::containers_are_moved_by_a_restart` | 시험 |
@@ -816,13 +850,13 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
 | 재부팅할지는 고른 값과 커널 꾸러미로 정한다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::kernel_update` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-types/src/upgrade.rs::RestartMode` | — | 코드 |
 | 다시 켜기는 성공을 먼저 적고 데몬 밖에서 한다 | `crates/orbivisor-api/src/tasks/restart.rs::restart` `crates/orbivisor-api/src/tasks/restart.rs::RestartMethod` `crates/orbivisor-types/src/task.rs::NodeRestart` `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-api/src/tasks.rs::fail` | — | 코드 |
 | 새 시작 시각을 보아야 다시 켜진 것이다 | `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-types/src/upgrade.rs::RESTART_TIMEOUT_MS` `crates/orbivisor-types/src/upgrade.rs::REBOOT_TIMEOUT_MS` `crates/orbivisord/src/bootstrap.rs::process_started_at` | `crates/orbivisor-types/src/upgrade.rs::restart_waits_for_a_new_start_and_times_out` | 시험 |
-| 건강이 5초 이어져야 유지보수를 푼다 | `crates/orbivisor-types/src/upgrade.rs::health_problems` `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-types/src/upgrade.rs::HEALTHY_FOR_MS` `crates/orbivisor-types/src/upgrade.rs::HEALTH_TIMEOUT_MS` | `crates/orbivisor-types/src/upgrade.rs::health_needs_quorum_and_the_same_features_for_a_while` `crates/orbivisord/tests/rolling.rs::rolling_upgrade_with_a_failing_step_and_a_leader_change` `crates/orbivisor-types/src/upgrade.rs::a_bundle_upgrade_is_healthy_only_on_the_bundles_version` | 시험 |
+| 건강이 5초 이어져야 유지보수를 푼다 | `crates/orbivisor-types/src/upgrade.rs::health_problems` `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-types/src/upgrade.rs::HEALTHY_FOR_MS` `crates/orbivisor-types/src/upgrade.rs::HEALTH_TIMEOUT_MS` | `crates/orbivisor-types/src/upgrade.rs::health_needs_quorum_and_the_same_features_for_a_while` `crates/orbivisord/tests/rolling.rs::rolling_upgrade_with_a_failing_step_and_a_leader_change` `crates/orbivisor-types/src/upgrade.rs::a_bundle_upgrade_is_healthy_only_on_the_bundles_version` `crates/orbivisor-types/src/upgrade.rs::rolling_back_may_lose_only_the_newer_features` | 시험 |
 | 실패한 단계에서 멈추고 다시 시도나 건너뛰기를 기다린다 | `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-types/src/upgrade.rs::fail` `crates/orbivisor-types/src/upgrade.rs::record` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::decide` | `crates/orbivisor-types/src/upgrade.rs::a_failed_step_blocks_and_retry_or_skip_go_on` `crates/orbivisor-api/tests/cluster_upgrades.rs::create_and_control` `crates/orbivisord/tests/rolling.rs::rolling_upgrade_with_a_failing_step_and_a_leader_change` | 시험 |
 | 일시정지는 다음 일을 시작하지 않는다 | `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::pause_upgrade` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::resume_upgrade` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::save` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::abort_upgrade` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::mark` `crates/orbivisor-api/src/ca_rotation.rs::refuse_during_rotation` | `crates/orbivisor-types/src/upgrade.rs::pause_stops_before_the_next_step_and_resume_continues` `crates/orbivisor-api/tests/cluster_upgrades.rs::create_and_control` | 시험 |
 | 중단은 지금 노드를 유지보수에서 풀고 끝낸다 | `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::abort_upgrade` | `crates/orbivisor-types/src/upgrade.rs::abort_releases_the_current_node_and_skips_the_rest` | 시험 |
 | 되돌리기는 옮긴 VM을 원래 노드로 옮기고 실패해도 멈추지 않는다 | `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-types/src/upgrade.rs::record` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::act` | `crates/orbivisor-types/src/upgrade.rs::move_back_returns_the_moved_vms` | 시험 |
 | 리더가 Raft의 기록에서 이어 간다 | `crates/orbivisor-api/src/cluster_upgrades/manager.rs::tick` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::step` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::save` `crates/orbivisor-api/src/restore_hold.rs::active` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::open_task` | `crates/orbivisor-types/src/upgrade.rs::a_new_leader_resumes_from_the_record` `crates/orbivisord/tests/rolling.rs::rolling_upgrade_with_a_failing_step_and_a_leader_change` | 시험 |
-| 끝나면 한 줄 요약을 남긴다 | `crates/orbivisor-types/src/upgrade.rs::summary` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::step` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::candidate` | `crates/orbivisor-types/src/upgrade.rs::nodes_go_one_by_one_through_every_step_with_the_leader_last` `crates/orbivisor-types/src/upgrade.rs::abort_releases_the_current_node_and_skips_the_rest` | 시험 |
+| 끝나면 한 줄 요약을 남긴다 | `crates/orbivisor-types/src/upgrade.rs::summary` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::step` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::candidate` | `crates/orbivisor-types/src/upgrade.rs::nodes_go_one_by_one_through_every_step_with_the_leader_last` `crates/orbivisor-types/src/upgrade.rs::abort_releases_the_current_node_and_skips_the_rest` `crates/orbivisor-types/src/upgrade.rs::the_summary_says_rollback` | 시험 |
 | 끝난 업그레이드는 지울 수만 있다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::mark` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::delete_upgrade` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::prune` `crates/orbivisor-types/src/upgrade.rs::KEEP_FINISHED` | `crates/orbivisor-api/tests/cluster_upgrades.rs::create_and_control` | 시험 |
 | CLI는 이름을 풀고 끝나거나 멈출 때까지 따라간다 | `crates/orbivisorctl/src/upgrade.rs::upgrade` `crates/orbivisorctl/src/upgrade.rs::follow` `crates/orbivisorctl/src/upgrade.rs::resolve` `crates/orbivisorctl/src/upgrade.rs::body` `crates/orbivisorctl/src/upgrade.rs::show_plan` | `crates/orbivisorctl/src/upgrade.rs::history_tells_rollbacks_apart` | 시험 |
 | 웹은 시작할 수 있는 계획을 본 뒤에만 시작한다 | `web/src/settings/ClusterUpgradeSection.tsx::ClusterUpgradeSection` `web/src/settings/ClusterUpgradeSection.tsx::Planner` `web/src/settings/ClusterUpgradeSection.tsx::Progress` `web/src/settings/ClusterUpgradeSection.tsx::checkText` `web/src/api/live.ts::REFRESH_ON` | — | 코드 |
@@ -890,6 +924,8 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
   - 끝난 업그레이드는 지울 수만 있다: "끝난 뒤 중단한다", 끝난 것의 204, "스물한 번째". "도는 업그레이드를 지운다"의 시험은 409만 본다.
   - 근거가 `코드`인 두 요구사항에도 일부를 보는 시험은 있다: 주의 점검의 `state_backup`(`crates/orbivisor-api/tests/state_backup.rs`)과 판 비교 함수, 웹의
     계획 보기·처리 바꾸기·멈춘 화면·점검 문구(`web/src/settings/ClusterUpgradeSection.test.tsx`).
+  - “보조로 인계할 수 있는 VM의 예상 시간”의 5초 적용과 되돌리기 합산은 코드로 확인했다.
+  - “롤백을 마쳤다”의 요약 첫 부분은 시험이 있고, 전체 문구·분 올림과 감사 기록은 코드로 확인했다.
 - **다루지 않는 것**:
   - 이동의 입장 순서, 함께 옮기는 수, 몫과 이동 한 건의 예상 시간, `PATCH /settings`의 `migration`을 이 기능으로 막는 것 — `migration-admission`
   - 유지보수와 비우기 Task가 VM을 고르고 `stay`·`cold`를 따르는 방법, 비우기의 실패 글 — `node-maintenance`, 꺼서 옮기기 — `cold-move`, 라이브 이동의 검사 —

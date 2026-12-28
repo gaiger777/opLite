@@ -265,14 +265,15 @@ API는 끝나지 않은 업그레이드가 참조하는 묶음을 보호하고 �
 
 ### Requirement: CLI는 묶음과 업그레이드를 구분해 요청한다
 
-CLI는 묶음 관리 명령을 해당 API로 보내고 미리 보기와 시작에서 `--bundle`이 주어지면 파일 방식을 선택해야 한다(SHALL).
+CLI는 묶음 관리 명령을 해당 API로 보내고 목록의 `ROLLBACK` 열에서 결과별 개수는 응답에 실린 `report.problems`로만 세며, 미리 보기와 시작에서
+`--bundle`이 주어지면 파일 방식을 선택해야 한다(SHALL).
 
 #### Scenario: 업로드와 목록
 
 - **WHEN** `cluster upgrade upload`로 파일을 올리고 `cluster upgrade bundles`를 실행한다
 - **THEN** 묶음을 올린 뒤 목록에서 각 노드의 준비 상태를 `VERSION NODE STATE ROLLBACK ERROR` 열로 확인한다
 - **AND** `ROLLBACK`은 확인 중이면 `checking`, 결과가 없으면 `-`, 오류가 있으면 `check failed`다
-- **AND** 읽을 수 없는 기록 수를 `2 unreadable`처럼 우선 표시한다. 손실만 있으면 `1 lossy`처럼 표시하고 두 수가 모두 0이면 `ok`다
+- **AND** `report.problems`에서 읽을 수 없는 기록 수를 `2 unreadable`처럼 우선 표시한다. 손실만 있으면 `1 lossy`처럼 표시하고 두 수가 모두 0이면 `ok`다
 
 #### Scenario: 준비와 삭제
 
@@ -283,6 +284,12 @@ CLI는 묶음 관리 명령을 해당 API로 보내고 미리 보기와 시작�
 
 - **WHEN** `cluster upgrade start --bundle 9.9.9`를 실행한다
 - **THEN** `packages`는 `file`이고 `bundle`은 `9.9.9`다
+
+#### Scenario: 목록에 반환된 문제만 센다
+
+- **GIVEN** 확인이 끝났고 오류 없이 반환된 `rollback.report`에 `unreadable` 하나와 `lossy` 둘이 있으며 `more`는 4다
+- **WHEN** `cluster upgrade bundles`로 목록을 본다
+- **THEN** `ROLLBACK`은 `1 unreadable`이며 `more`를 읽을 수 없는 기록 수에 더하지 않는다
 
 ## 구현 근거 (코드 앵커)
 
@@ -302,7 +309,7 @@ CLI는 묶음 관리 명령을 해당 API로 보내고 미리 보기와 시작�
 | 준비한 판과 노드 판을 비교해 시작을 제한한다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::chosen_bundle` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::bundle_checks` `crates/orbivisor-api/src/update_bundles.rs::choose` | `crates/orbivisor-api/tests/update_bundles.rs::older_and_equal_bundles_do_not_start_an_upgrade` `crates/orbivisor-api/tests/update_bundles.rs::a_node_that_cannot_install_says_why_and_can_prepare_again` | 시험 |
 | 설치 직전에 다시 검사한다 | `crates/orbivisor-api/src/cluster_upgrades/manager.rs::act` `crates/orbivisor-api/src/update_bundles.rs::install` `crates/orbivisor-api/src/update_bundles.rs::install_script` `crates/orbivisor-api/src/updates.rs::run_bundle` | `crates/orbivisor-api/tests/update_bundles.rs::the_install_task_rechecks_the_files_and_runs_rpm_in_a_unit` | 시험 |
 | 사용 중인 묶음은 삭제하지 않는다 | `crates/orbivisor-api/src/update_bundles.rs::delete_bundle` `crates/orbivisor-api/src/update_bundles.rs::sweep` `crates/orbivisor-api/src/update_bundles.rs::sweep_every` | `crates/orbivisor-api/tests/update_bundles.rs::bundles_in_use_stay_and_the_cluster_keeps_three` `crates/orbivisor-api/tests/update_bundles.rs::a_signed_bundle_is_stored_prepared_and_deleted` | 시험 |
-| CLI는 묶음과 업그레이드를 구분해 요청한다 | `crates/orbivisorctl/src/upgrade.rs::upgrade` `crates/orbivisorctl/src/upgrade.rs::body` `crates/orbivisorctl/src/upgrade.rs::rollback_cell` | — | 코드 |
+| CLI는 묶음과 업그레이드를 구분해 요청한다 | `crates/orbivisorctl/src/upgrade.rs::upgrade` `crates/orbivisorctl/src/upgrade.rs::body` `crates/orbivisorctl/src/upgrade.rs::rollback_cell` `crates/orbivisorctl/src/upgrade.rs::count` `crates/orbivisor-api/src/update_bundles.rs::list_bundles` `crates/orbivisor-api/src/rollback_check.rs::sees_names` | — | 코드 |
 
 ## 확인 메모
 
@@ -312,4 +319,7 @@ CLI는 묶음 관리 명령을 해당 API로 보내고 미리 보기와 시작�
 - **문서와 코드의 차이** (D-1332) — `docs/guide/patching.md`는 업데이트 파일당 2 GiB로 안내한다. `crates/orbivisor-types/src/update_bundle.rs::parse`가 2 GiB로 제한하는 값은 패키지 크기의 합이다. 목록과 tar 헤더는 이 합에 포함되지 않는다.
 - **시험이 없는 시나리오** — 목록 정렬, 동시 요청, 여유 공간, 준비 요청 생성 실패, 모두 준비됨, deb와 rpm 동시 선택, 추가 의존성, 키를 싣지 않은 판의 분기, 데몬 재시작과 다른 노드의 정리는 코드로 확인했다.
 - **다루지 않는 것** — 노드별 비우기와 재시작, 설치 뒤 건강 확인은 `cluster-upgrade`, 저장소를 쓰는 일반 업데이트는 `node-updates`가 다룬다.
+- **목록 표시의 한계** — 루트 `cluster.admin`이 없는 사용자에게는 `list_bundles`가 `report.problems`를 비우고 그 수를 `more`에 더한다.
+  확인 중이 아니고 오류도 없으면 `rollback_cell`은 `problems=[]`, `more=2`에도 `ok`를 표시한다. 이 값만으로 손실이나 차단 사유가 없다고 판정할 수 없다.
+  근거는 `crates/orbivisor-api/src/update_bundles.rs::list_bundles`와 `crates/orbivisorctl/src/upgrade.rs::count`다.
 - **남은 의문** — 실제 배포판에서 설치·재부팅은 실행하지 않았다.

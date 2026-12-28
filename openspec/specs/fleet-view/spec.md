@@ -1,6 +1,6 @@
 # fleet-view
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 90 · 안내서 `docs/guide/fleet.md#한-화면으로-보기`
+> 기준 main `834cb920` (2026-12-28) · 도메인 cluster · 계보 계획 90, 179 · 안내서 `docs/guide/fleet.md#한-화면으로-보기`
 
 ## Purpose
 
@@ -51,7 +51,7 @@ API는 기능 `fleet-view`를 알리지 않은 노드가 하나라도 있으면 
 ### Requirement: 요약은 답하는 노드가 아는 클러스터 전체를 센다
 
 API는 `GET /fleet/summary`에서 리더에 묻지 않고 답하는 노드의 상태로 클러스터 정보·노드 칸·VM 수·`firing` 경보 수·용량·HA 상태를 셈하고,
-부르는 주체가 보는 인벤토리의 판을 `inventory_etag`에 담아 답해야 한다(SHALL).
+`cluster.features`에는 모든 노드의 공통 기능 중 진행 중인 롤백이 허용하는 기능을, `inventory_etag`에는 부르는 주체가 보는 인벤토리의 판을 담아야 한다(SHALL).
 
 #### Scenario: 노드 하나와 VM 둘
 
@@ -101,6 +101,13 @@ API는 `GET /fleet/summary`에서 리더에 묻지 않고 답하는 노드의 �
 
 - **WHEN** 최초 이름이 `prod`이고 표시 이름이 `east`인 클러스터의 요약을 읽는다
 - **THEN** 클러스터 이름은 `east`다. 표시 이름이 없으면 최초 이름을 쓴다
+
+#### Scenario: 롤백 중 공통 기능을 제한한다
+
+- **GIVEN** 두 노드가 모두 `fleet-view`와 `vm-ft`를 알리지만 롤백할 판은 둘 중 `fleet-view`만 지원한다
+- **WHEN** 롤백이 끝나기 전에 요약을 조회한다
+- **THEN** `cluster.features`에 `fleet-view`가 들어가고 `vm-ft`는 빠진다
+- **AND** 롤백이 끝나면 대상 판의 제한을 빼고 그때 모든 노드가 알리는 기능을 이름순으로 한 번씩 담는다
 
 ### Requirement: 인벤토리는 노드와 볼 수 있는 VM·네트워크·풀의 줄이다
 
@@ -698,7 +705,7 @@ CLI는 `fleet search`의 낱말들을 빈칸으로 이어 `GET /fleet/search`에
 |---|---|---|---|
 | fleet 끝점은 루트의 읽기 권한을 요구한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/fleet.rs::inventory_follows_the_principal` `crates/orbivisor-api/tests/fleet.rs::hub_endpoints_need_cluster_read_every_node_and_a_remote_limit` | 시험 |
 | 허브 쪽 끝점은 모든 노드가 기능을 알릴 때만 답한다 | `crates/orbivisor-api/src/fleet.rs::fleet_overview` `crates/orbivisor-api/src/fleet.rs::fleet_cluster` `crates/orbivisor-api/src/fleet.rs::fleet_search` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/fleet.rs::hub_endpoints_need_cluster_read_every_node_and_a_remote_limit` | 시험 |
-| 요약은 답하는 노드가 아는 클러스터 전체를 센다 | `crates/orbivisor-api/src/fleet.rs::local_summary` `crates/orbivisor-api/src/fleet.rs::cluster_part` `crates/orbivisor-api/src/fleet.rs::vm_counts` `crates/orbivisor-api/src/fleet.rs::node_tiles` `crates/orbivisor-api/src/fleet.rs::ha_part` `crates/orbivisor-api/src/fleet.rs::firing` `crates/orbivisor-types/src/cluster.rs::shown_name` | `crates/orbivisor-api/tests/fleet.rs::summary_and_inventory_describe_the_cluster` `crates/orbivisor-api/tests/fleet.rs::inventory_follows_the_principal` | 시험 |
+| 요약은 답하는 노드가 아는 클러스터 전체를 센다 | `crates/orbivisor-api/src/fleet.rs::local_summary` `crates/orbivisor-api/src/fleet.rs::cluster_part` `crates/orbivisor-api/src/fleet.rs::vm_counts` `crates/orbivisor-api/src/fleet.rs::node_tiles` `crates/orbivisor-api/src/fleet.rs::ha_part` `crates/orbivisor-api/src/fleet.rs::firing` `crates/orbivisor-types/src/cluster.rs::shown_name` `crates/orbivisor-api/src/cluster.rs::shared_features` `crates/orbivisor-api/src/cluster.rs::rollback_features` | `crates/orbivisor-api/tests/fleet.rs::summary_and_inventory_describe_the_cluster` `crates/orbivisor-api/tests/fleet.rs::inventory_follows_the_principal` | 시험 |
 | 인벤토리는 노드와 볼 수 있는 VM·네트워크·풀의 줄이다 | `crates/orbivisor-api/src/inventory.rs::fleet_rows` `crates/orbivisor-api/src/inventory.rs::entry_of` `crates/orbivisor-api/src/inventory.rs::node_gpu_text` `crates/orbivisor-api/src/inventory.rs::vm_gpu_text` | `crates/orbivisor-api/src/inventory.rs::fleet_rows_from_the_table` `crates/orbivisor-api/src/inventory.rs::fleet_rows_carry_gpu_text` `crates/orbivisor-api/tests/fleet.rs::inventory_follows_the_principal` | 시험 |
 | 인벤토리의 판이 그대로면 본문을 보내지 않는다 | `crates/orbivisor-api/src/fleet.rs::fleet_inventory` `crates/orbivisor-api/src/fleet.rs::not_modified` `crates/orbivisor-api/src/fleet.rs::accepts_gzip` `crates/orbivisor-api/src/inventory.rs::rows_etag` | `crates/orbivisor-api/tests/fleet.rs::inventory_answers_304_until_rows_change` `crates/orbivisor-api/tests/fleet.rs::inventories_are_gzipped_on_request` `crates/orbivisor-api/src/inventory.rs::fleet_etag_follows_rows_only` | 시험 |
 | 인벤토리는 20,000줄과 8 MiB에서 자른다 | `crates/orbivisor-api/src/inventory.rs::fleet_inventory` `crates/orbivisor-api/src/inventory.rs::cap_rows` `crates/orbivisor-types/src/fleet.rs::INVENTORY_MAX_ROWS` | `crates/orbivisor-api/src/inventory.rs::fleet_rows_are_capped` | 시험 |
@@ -773,6 +780,7 @@ CLI는 `fleet search`의 낱말들을 빈칸으로 이어 `GET /fleet/search`에
   - 웹 개요는 클러스터마다 카드로 신선함과 함께 보인다: 15초 간격, "허브의 리더에 닿지 않는다", "카드의 안내"의 업그레이드 중과 인벤토리 일부.
   - 웹 개요는 풀어야 하는 옮기기를 띠로 알린다: "풀 것이 없다".
   - 웹 찾기는 조건을 주소에 두고 맞는 화면으로 잇는다: 빈 질의에 요청을 보내지 않는 것, 네트워크 줄의 링크, 잘렸다는 글.
+  - “롤백 중 공통 기능을 제한한다”의 응답 목록은 코드로 확인했다.
 - **다루지 않는 것**:
   - 원격 클러스터의 화면에 들어가기(`/fleet/c/*`: 중계 위에서 여는 화면과 열지 않는 화면, 원격마다 따로 두는 값, 허브 관리자가 아닐 때의 읽기
     전용) — `fleet-remote-screens`

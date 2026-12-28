@@ -1,6 +1,6 @@
 # declarative-compare
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 automation · 계보 계획 73, 82, 88 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `834cb920` (2026-12-28) · 도메인 automation · 계보 계획 73, 82, 88, 177 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -164,7 +164,8 @@ API는 `update`와 `create` 단계의 `diff`에 바뀌는 칸마다 점으로 �
 
 ### Requirement: 레이블은 얹되 Terraform은 통째로 맡는다
 
-API는 선언한 레이블을 지금 레이블에 얹고, `manager`가 `terraform`인 요청에서는 선언하지 않은 레이블을 `orbivisor.io/`로 시작하는 것만 남기고 떼어야 한다(SHALL).
+API는 선언한 레이블을 현재 값에 얹고 `manager`가 `terraform`이면 선언에서 빠진 일반 레이블을 떼되, 관리 방식과 관계없이 `orbivisor.io/ft-vm`은
+서버에 있던 값만 남겨야 한다(SHALL).
 
 #### Scenario: Terraform의 적용
 
@@ -182,6 +183,13 @@ API는 선언한 레이블을 지금 레이블에 얹고, `manager`가 `terrafor
 - **GIVEN** 묶음의 앞 선언에 있던 레이블을 이번 문서에서 뺐다
 - **WHEN** 같은 묶음으로 계획한다
 - **THEN** 그 레이블은 원하는 레이블에서 빠진다
+
+#### Scenario: 보조 볼륨을 표시하는 레이블
+
+- **GIVEN** 한 객체에는 `orbivisor.io/ft-vm`이 없고 다른 객체에는 원래 VM의 id가 적혀 있다
+- **WHEN** 각 객체의 선언에 `orbivisor.io/ft-vm`을 다른 VM의 id로 지정해 레이블을 계산한다
+- **THEN** 첫 객체에는 이 키가 생기지 않고 두 번째 객체에는 원래 id가 남는다
+- **AND** 묶음으로 관리하거나 Terraform이 레이블을 교체해도, 선언에서 이 키를 빼도 결과는 같다
 
 ### Requirement: 다른 관리자의 객체를 바꾸는 단계는 막는다
 
@@ -520,7 +528,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 | 갈래가 바뀐 객체는 통째로 바꾼다 | `crates/orbivisor-api/src/declarative/diff.rs::same_tag` `crates/orbivisor-api/src/declarative/kinds/backup_job.rs::JobAdapter` | `crates/orbivisor-api/src/declarative/diff.rs::a_changed_tag_replaces_the_object` | 시험 |
 | 서버가 채운 칸은 선언하지 않으면 차이가 아니다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::Adapter` `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` `crates/orbivisor-api/src/declarative/kinds/volume.rs::VolumeAdapter` `crates/orbivisor-api/src/declarative/kinds/floating_ip.rs::FipAdapter` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::LbAdapter` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` | 시험 |
 | 바뀌는 칸은 경로와 앞뒤 값으로 보인다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/diff.rs::diff` `crates/orbivisor-api/src/declarative/diff.rs::Change` `crates/orbivisor-api/src/declarative/mod.rs::StepView` | `crates/orbivisor-api/src/declarative/diff.rs::diff_walks_objects_and_compares_lists_whole` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` | 시험 |
-| 레이블은 얹되 Terraform은 통째로 맡는다 | `crates/orbivisor-api/src/declarative/plan.rs::labels_of` | `crates/orbivisor-api/src/declarative/plan.rs::terraform_owns_all_labels_but_the_servers` | 시험 |
+| 레이블은 얹되 Terraform은 통째로 맡는다 | `crates/orbivisor-api/src/declarative/plan.rs::labels_of` `crates/orbivisor-api/src/tasks/ft_protect.rs::keep_label` | `crates/orbivisor-api/src/declarative/plan.rs::terraform_owns_all_labels_but_the_servers` | 시험 |
 | 다른 관리자의 객체를 바꾸는 단계는 막는다 | `crates/orbivisor-api/src/declarative/plan.rs::conflict` `crates/orbivisor-api/src/declarative/plan.rs::owner_of` `crates/orbivisor-api/src/declarative/plan.rs::managed_elsewhere` | `crates/orbivisor-api/src/declarative/plan.rs::terraform_and_sets_do_not_take_each_others_objects` `crates/orbivisor-api/tests/history_api.rs::terraform_objects_are_not_taken_without_force` | 시험 |
 | force_conflicts는 막지 않고 관리를 넘겨받는다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/plan.rs::labels_of` | `crates/orbivisor-api/src/declarative/plan.rs::terraform_and_sets_do_not_take_each_others_objects` `crates/orbivisor-api/tests/history_api.rs::terraform_objects_are_not_taken_without_force` | 시험 |
 | secretRef는 저장한 비밀을 그대로 둔다 | `crates/orbivisor-api/src/declarative/kinds/secret.rs::refs_to_keep` `crates/orbivisor-api/src/declarative/kinds/secret.rs::restore_kept` `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/declarative.rs::secrets_are_compared_without_being_shown_or_exported` | 시험 |
@@ -580,6 +588,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
     `POST /apply?dry_run=true`만 부르는 것은 직접 단언하지 않는다.
   - CLI plan --out은 서버 주소와 계획 id만 저장한다: "이미 있는 파일", 저장했다는 안내 줄.
   - CLI diff의 끝 코드는 같음과 다름과 오류를 가른다: "막힌 단계"와 요청이 실패한 때.
+  - “보조 볼륨을 표시하는 레이블”의 관리 방식별 최종 값은 코드로 확인했다.
 - **다루지 않는 것**:
   - `POST /apply`의 권한·기능 `declarative`·문서 검사·차례·참조·`immutable`·저장한 계획의 수명·Task `apply`와 CLI `apply` — `declarative-apply`
   - 내보내기에서 비밀을 `secretRef`와 줄인 URL로 바꾸는 것, `minimal`, `GET /manifests` — `manifest-export`

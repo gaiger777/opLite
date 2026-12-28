@@ -1,6 +1,6 @@
 # load-balancers
 
-> 기준 main `79184548` (2026-12-27) · 도메인 network · 계보 계획 67, 88, 89, 156 · 안내서 `docs/guide/network.md#부하-분산`
+> 기준 main `834cb920` (2026-12-28) · 도메인 network · 계보 계획 67, 88, 89, 156, 177, 180 · 안내서 `docs/guide/network.md#부하-분산`
 
 ## Purpose
 
@@ -68,8 +68,8 @@ API는 넣을 폴더(바꾸기는 그 부하 분산기)의 `network.config`, VIP
 
 ### Requirement: 새 멤버는 그 멤버의 VM이나 네트워크의 권한을 요구한다
 
-API는 새로 넣는 NIC 멤버의 VM마다 `vm.config`나 `network.config` 가운데 하나를, 새로 넣는 주소 멤버마다 그 주소가 든 네트워크의 `network.assign`을
-요구해야 한다(SHALL).
+API는 새 NIC 멤버의 VM마다 `vm.config`나 `network.config` 가운데 하나를, 새 주소 멤버마다 그 네트워크의 `network.assign`을 요구하고,
+볼 수 없는 멤버 VM의 404에는 요청에 담긴 VM id를 써야 한다(SHALL).
 
 #### Scenario: VM을 읽기만 하는 사용자
 
@@ -88,6 +88,12 @@ API는 새로 넣는 NIC 멤버의 VM마다 `vm.config`나 `network.config` 가�
 - **GIVEN** VM `web`의 NIC가 리스너 `tcp/80`의 멤버이고, 사용자는 `web`의 권한이 없다
 - **WHEN** 그 NIC를 다른 멤버 포트로 바꾸거나 다른 리스너에도 넣는다
 - **THEN** `web`의 권한을 다시 요구하지 않는다
+
+#### Scenario: 볼 수 없는 VM을 새 멤버로 지정한다
+
+- **GIVEN** 멤버 설정은 유효하고 사용자가 부하 분산기를 설정할 수 있지만 새 멤버 VM은 볼 수 없고 이 VM의 `vm.config`·`network.config`도 없다
+- **WHEN** 해당 VM의 id와 MAC 주소를 지정해 NIC 멤버를 추가한다
+- **THEN** API는 404 `not_found`를 돌려주고 `message`에는 요청한 VM id가 들어가고 저장된 VM 이름은 들어가지 않는다
 
 ### Requirement: 리스너와 멤버의 수와 꼴에 한도가 있다
 
@@ -269,11 +275,12 @@ API는 건강 검사가 있는 리스너의 NIC 멤버가 있는 네트워크마
 
 ### Requirement: VM을 고쳐 멤버 NIC의 네트워크가 바뀌면 출발 주소를 다시 고른다
 
-`PUT /vms/{key}`로 멤버 NIC의 네트워크가 바뀌면, API는 그 VM을 멤버로 둔 부하 분산기의 출발 주소를 새 멤버 네트워크에 맞춰 다시 골라야 한다(SHALL).
+API는 `PUT /vms/{key}`에서 이중화 편집 제한을 포함한 검사를 통과해 멤버 NIC의 네트워크가 바뀌면 그 VM을 멤버로 둔 부하 분산기의 출발 주소를
+새 멤버 네트워크에 맞춰 다시 골라야 한다(SHALL).
 
 #### Scenario: 멤버가 같은 라우터의 다른 네트워크로 간다
 
-- **GIVEN** 멤버가 `t1`과 `t2`에 하나씩 있어 `monitors`가 둘이다
+- **GIVEN** 이중화 편집 제한이 없는 VM의 멤버가 `t1`과 `t2`에 하나씩 있어 `monitors`가 둘이다
 - **WHEN** `t2`의 멤버 NIC를 `t1`로 옮긴다
 - **THEN** `monitors`는 `t1` 하나이고 `t2`의 주소 목록에 `lb-monitor`가 없다
 
@@ -281,6 +288,12 @@ API는 건강 검사가 있는 리스너의 NIC 멤버가 있는 네트워크마
 
 - **WHEN** 새 네트워크에 빈 주소가 없다
 - **THEN** VM을 고친 결과는 그대로 200이고, 출발 주소는 바뀌지 않은 채 경고 로그만 남는다
+
+#### Scenario: 이중화 중인 VM의 멤버 NIC를 옮긴다
+
+- **GIVEN** 이중화가 설정된 `web`의 NIC가 `t2`에 있고 `t1`로 옮길 때 주소·권한과 나머지 준비 조건은 모두 맞는다
+- **WHEN** 일반 VM 편집으로 이 NIC의 네트워크를 `t1`로 바꾼다
+- **THEN** 409 `ft_active`이고 NIC는 `t2`에 남으며 출발 주소를 다시 고르지 않는다
 
 ### Requirement: 바꾸기는 준 칸만 바꾸고 다른 쓰기를 덮지 않는다
 
@@ -707,7 +720,7 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
 |---|---|---|---|
 | 만들고 바꾸는 요청은 모든 노드가 기능을 알리고 SDN이 준비된 때만 받는다 | `crates/orbivisor-api/src/load_balancers.rs::check_autoscale` `crates/orbivisor-api/src/load_balancers.rs::require_services` | `crates/orbivisor-api/tests/sdn_services.rs::gates_qos_and_network_quotas` `crates/orbivisor-api/tests/lb_autoscale.rs::settings_are_checked` | 시험 |
 | 만들기와 바꾸기는 부하 분산기의 설정 권한과 네트워크의 할당 권한을 함께 요구한다 | `crates/orbivisor-api/src/load_balancers.rs::create_load_balancer` `crates/orbivisor-api/src/load_balancers.rs::patch_load_balancer` `crates/orbivisor-api/src/authz/mod.rs::require_networks` `crates/orbivisor-api/src/authz/mod.rs::require` | — | 코드 |
-| 새 멤버는 그 멤버의 VM이나 네트워크의 권한을 요구한다 | `crates/orbivisor-api/src/load_balancers.rs::require_members` | `crates/orbivisor-api/tests/sdn_services.rs::network_config_on_a_vm_adds_it_as_a_member` | 시험 |
+| 새 멤버는 그 멤버의 VM이나 네트워크의 권한을 요구한다 | `crates/orbivisor-api/src/load_balancers.rs::require_members` `crates/orbivisor-api/src/authz/mod.rs::require_keyed` | `crates/orbivisor-api/tests/sdn_services.rs::network_config_on_a_vm_adds_it_as_a_member` | 시험 |
 | 리스너와 멤버의 수와 꼴에 한도가 있다 | `crates/orbivisor-types/src/load_balancer.rs::validate` `crates/orbivisor-api/src/load_balancers.rs::check_lb` | `crates/orbivisor-types/src/load_balancer.rs::validates` `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
 | 건강 검사의 값은 정한 범위 안이고 빠진 값은 기본값이다 | `crates/orbivisor-types/src/load_balancer.rs::LbHealth` `crates/orbivisor-types/src/load_balancer.rs::validate` | `crates/orbivisor-types/src/load_balancer.rs::validates` `crates/orbivisor-types/src/load_balancer.rs::storage_format_round_trips_and_validates` | 시험 |
 | VIP 네트워크는 라우터에 이은 IPv4 오버레이 네트워크다 | `crates/orbivisor-api/src/load_balancers.rs::vip_router` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
@@ -717,7 +730,7 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
 | 바깥 VIP는 유동 IP 범위에서 받는다 | `crates/orbivisor-api/src/load_balancers.rs::fill_addresses` `crates/orbivisor-types/src/ipam.rs::allocate_from` `crates/orbivisor-types/src/ipam.rs::in_floating_range` `crates/orbivisor-api/src/routing.rs::ipam_error` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
 | 서버가 고른 주소가 겹치면 다시 고른다 | `crates/orbivisor-api/src/load_balancers.rs::create_load_balancer` `crates/orbivisor-api/src/load_balancers.rs::patch_load_balancer` `crates/orbivisor-api/src/ipam.rs::RETRIES` | — | 코드 |
 | 건강 검사의 출발 주소는 서버가 멤버 네트워크마다 하나씩 잡는다 | `crates/orbivisor-api/src/load_balancers.rs::monitor_networks` `crates/orbivisor-api/src/load_balancers.rs::fill_addresses` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
-| VM을 고쳐 멤버 NIC의 네트워크가 바뀌면 출발 주소를 다시 고른다 | `crates/orbivisor-api/src/load_balancers.rs::refresh_monitors` `crates/orbivisor-api/src/vms.rs::update_vm` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
+| VM을 고쳐 멤버 NIC의 네트워크가 바뀌면 출발 주소를 다시 고른다 | `crates/orbivisor-api/src/load_balancers.rs::refresh_monitors` `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-api/src/ft_api.rs::holds` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
 | 바꾸기는 준 칸만 바꾸고 다른 쓰기를 덮지 않는다 | `crates/orbivisor-api/src/load_balancers.rs::LoadBalancerPatch` `crates/orbivisor-api/src/load_balancers.rs::patch_load_balancer` `crates/orbivisor-api/src/error.rs::ApiError` | — | 코드 |
 | 트래픽이 막힐 설정은 받고 경고한다 | `crates/orbivisor-api/src/load_balancers.rs::write_warnings` `crates/orbivisor-api/src/load_balancers.rs::member_warnings` `crates/orbivisor-api/src/load_balancers.rs::external_unrouted` `crates/orbivisor-api/src/load_balancers.rs::lb_view` | `crates/orbivisor-api/tests/sdn_services.rs::lb_warnings_count_remote_group_members` | 시험 |
 | 목록과 조회는 볼 수 있는 부하 분산기만 준다 | `crates/orbivisor-api/src/load_balancers.rs::list_load_balancers` `crates/orbivisor-api/src/load_balancers.rs::get_load_balancer` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/resources.rs::LabelFilter` `crates/orbivisor-api/src/resources.rs::check_name` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec` `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/ovn_sync/lb.rs::desired_rows` `crates/orbivisor-types/src/alert/sdn.rs::lb_member_down` | `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec_adds_clone_members_for_each_source_listener` | 시험 |
@@ -765,6 +778,8 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
     주소 멤버뿐인 부하 분산기의 경보와 120초(부하 분산기 조건으로는 없음)·SDN 미준비, CLI의 NIC 순번·표준 오류·`lb external`과 `lb delete`, 웹의 30초 주기와 라우터 밖 NIC가 빠지는 것.
   - 근거가 `코드`인 요구사항에서 시험이 보는 것: 바꾸기의 VIP 유지와 `external: null`, 만들기의 감사 설명(`load_balancers`), 맞는 레이블이 없는 목록(`crates/orbivisor-api/tests/k8s_fence.rs`).
   - Terraform의 `TestAccNetworking`은 개발 서버가 있어야 돌고, 멤버 없는 부하 분산기를 만들고 지우는 것만 보아 근거로 적지 않았다.
+  - “볼 수 없는 VM을 새 멤버로 지정한다”의 저장 요청은 코드로 확인했다. 같은 검사를 쓰는 예행의 404는 `crates/orbivisor-api/tests/rehearsals.rs::an_id_does_not_give_away_a_hidden_name`이 확인한다.
+  - “이중화 중인 VM의 멤버 NIC를 옮긴다”의 편집 거절과 출발 주소 유지 여부는 코드로 확인했다.
 - **다루지 않는 것**:
   - VIP 네트워크를 라우터에서 떼기와 외부 바꾸기를 막는 409 `lb_in_use` — `sdn-routers`. 부하 분산기가 쓰는 네트워크의 지우기 — `networks`. 게이트웨이 후보 — `sdn-gateway-nodes`.
   - 한 네트워크의 주소를 둘이 쓰지 못하는 규칙, 옮기는 중인 주소, 주소 목록의 `lb-vip`·`lb-monitor` — `ipam-dhcp`. 유동 IP — `floating-ips`.
@@ -775,7 +790,7 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
   - 문서의 계획과 적용 — `declarative-apply`. 쿠버네티스 서비스가 만드는 부하 분산기 — `kubernetes`. 토큰의 울타리 레이블 — `api-tokens`. 구성도 — `network-topology`. 흐름의 상대 — `flow-collect`.
   - 내장 VIP(클러스터 API의 주소)는 다른 것이다 — `api-availability`.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
-  - 대장에 있는 것: `Q-923`(볼 수 없는 멤버 VM의 이름), `Q-1241`(`live_error`의 글 — 부하 분산기의 보기도 OVN 오류를 그대로 준다).
+  - `Q-923`에서 멤버 VM은 제외했다. `require_members`가 `require_keyed`에 멤버 id를 넘긴다. 별개로 `Q-1241`(`live_error`의 글 — 부하 분산기의 보기도 OVN 오류를 그대로 준다).
   - 결함 의심: 닿지 않는 멤버가 하나라도 남아 있으면 다른 칸도 바꾸지 못한다. 지금 동작 — `PATCH`는 설명만 바꾸거나 바깥 VIP만 떼도 모든 멤버를 다시 보아 400 `lb_member_unreachable`이고, 그 멤버를 뺀
     `listeners`를 함께 주어야 받는다. CLI `lb member remove`는 먼저 VM을 읽으므로 지운 VM의 멤버를 빼지 못한다. 의심하는 까닭 — 설계 7.1절은 깨진 멤버를 스펙에 남겨 두기로 했다. 앵커 —
     `crates/orbivisor-api/src/load_balancers.rs::check_lb`, `crates/orbivisorctl/src/lb.rs::member_value`.

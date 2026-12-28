@@ -1,6 +1,6 @@
 # dr-runs
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 76 · 안내서 `docs/guide/backup.md#시험-장애-조치`
+> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 76, 179 · 안내서 `docs/guide/backup.md#시험-장애-조치`
 
 ## Purpose
 
@@ -11,8 +11,9 @@ DR 실행은 복구 계획 하나를 실제로 돌린다. 여기서는 운영을
 
 ### Requirement: 실행을 바꾸는 동작은 루트 관리자와 모든 노드의 기능을 요구한다
 
-API는 `POST /dr-plans/{key}/actions/{test,failover,cleanup,cancel,reprotect,fence-source,clear-fence}`를 받으면 루트 `cluster.admin` 권한과 등록된
-모든 노드(꺼진 노드와 위트니스도)의 기능 `dr-plans`를 계획을 찾기 전에 차례로 보고, 없으면 각각 403과 409 `cluster_upgrading`으로 거절해야 한다(SHALL).
+API는 `POST /dr-plans/{key}/actions/{test,failover,cleanup,cancel,reprotect,fence-source,clear-fence}`를 받으면 계획을 찾기 전에 루트 `cluster.admin` 권한과
+`dr-plans` 지원 여부를 차례로 확인해, 권한이 없으면 403으로, 등록된 노드(꺼진 노드·위트니스 포함)나 진행 중인 롤백의 대상 판에 기능이 없으면
+409 `cluster_upgrading`으로 거절해야 한다(SHALL).
 
 #### Scenario: 관리자가 아닌 사용자가 동작을 부른다
 
@@ -32,6 +33,12 @@ API는 `POST /dr-plans/{key}/actions/{test,failover,cleanup,cancel,reprotect,fen
 - **WHEN** 리더가 복원·시작·지우기를 낸다
 - **THEN** 폴더·풀·네트워크 권한은 따로 보지 않고, 되살릴 폴더의 할당량은 본다
 - **AND** 감사 기록에는 부른 동작이 `dr-plan test web-tier`처럼 남는다
+
+#### Scenario: 되돌릴 판에 재해 복구 기능이 없다
+
+- **GIVEN** 모든 노드가 `dr-plans`를 알리지만 끝나지 않은 롤백의 `rollback.features`에는 이 기능이 없다
+- **WHEN** 루트 관리자가 복구 계획의 `test`를 요청한다
+- **THEN** API는 계획을 찾기 전에 409 `cluster_upgrading`을 돌려주고 새 실행을 만들지 않는다
 
 ### Requirement: 한 계획에는 도는 실행이 하나다
 
@@ -438,7 +445,7 @@ CLI는 `dr test`와 `dr cleanup`에 `--wait`를, `dr run`에 `--watch`를 주면
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 실행을 바꾸는 동작은 루트 관리자와 모든 노드의 기능을 요구한다 | `crates/orbivisor-api/src/dr/mod.rs::plan_for_action` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/dr/mod.rs::reprotect_plan` | `crates/orbivisor-api/tests/dr.rs::admins_manage_plans_and_viewers_read_them` `crates/orbivisor-api/tests/dr.rs::plans_are_checked` | 시험 |
+| 실행을 바꾸는 동작은 루트 관리자와 모든 노드의 기능을 요구한다 | `crates/orbivisor-api/src/dr/mod.rs::plan_for_action` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/dr/mod.rs::reprotect_plan` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/cluster.rs::rollback_features` | `crates/orbivisor-api/tests/dr.rs::admins_manage_plans_and_viewers_read_them` `crates/orbivisor-api/tests/dr.rs::plans_are_checked` | 시험 |
 | 한 계획에는 도는 실행이 하나다 | `crates/orbivisor-api/src/dr/mod.rs::no_active` `crates/orbivisor-cluster/src/exclusive.rs` | `crates/orbivisor-api/tests/dr.rs::actions_check_the_request_and_make_run_records` `crates/orbivisor-cluster/src/exclusive.rs::extracts_the_plan_of_running_dr_runs` | 시험 |
 | 실행은 시작한 때의 계획 사본으로 가고 기록으로 남는다 | `crates/orbivisor-api/src/dr/mod.rs::start_run` `crates/orbivisor-api/src/dr/mod.rs::prune` `crates/orbivisor-api/src/dr/mod.rs::list_runs` `crates/orbivisor-api/src/dr/mod.rs::get_run` | `crates/orbivisor-api/tests/dr.rs::actions_check_the_request_and_make_run_records` `crates/orbivisor-api/tests/dr.rs::the_report_and_run_records_show_tests_and_failovers` | 시험 |
 | 시험은 지난 시험이 남긴 것이 있으면 시작하지 않는다 | `crates/orbivisor-api/src/dr/mod.rs::test_plan` `crates/orbivisor-api/src/dr/mod.rs::leftovers` | `crates/orbivisor-api/tests/dr.rs::actions_check_the_request_and_make_run_records` | 시험 |
@@ -470,6 +477,7 @@ CLI는 `dr test`와 `dr cleanup`에 `--wait`를, `dr run`에 `--watch`를 주면
   - 안내서의 DR 오류 표에 409 `busy`가 없다. 취소, 시험 끊기, 막기 목록 쓰기가 열 번 이어서 겹치면 난다(`crates/orbivisor-api/src/dr/mod.rs::cancel_plan`).
 - **시험이 없는 시나리오**(핵심을 직접 단언하는 시험을 찾지 못해 코드로만 확인): 복구 보류 중 정지, 20개 정리와 남긴 것이 있는 기록, `test`를 뺀 동작의 섞인 판 거절, 엔진 작업의 권한과 할당량, IP 규칙으로 정하는 거품의 서브넷, 뒷정리의 취소,
   멈춘 실행이 다시 나아갔다가 또 멈출 때 새로 알리는 것, 꺼진 채 남긴 취소의 알림이 한 번만 나가는 것(대상 고르기와 본문은 단위 시험이 본다), 계획된 이전의 복원이 두 번 실패하는 것.
+  - “되돌릴 판에 재해 복구 기능이 없다”의 실행 거절은 코드로 확인했다.
 - **다루지 않는 것**:
   - 장애 조치(재해·계획된 이전)의 확인·준비·되살리기, 도는 시험을 끊고 시작하는 것, 막아야 할 운영 VM의 목록과 막기·비우기, 두 벌 경보 `dr_source_returned`, 다시 보호, 그 웹 창과 띠 —
     `dr-failover`

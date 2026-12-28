@@ -1,6 +1,6 @@
 # qemu-isolation
 
-> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 98, 99 · 안내서 `docs/guide/vms.md#qemu-격리`, `docs/guide/vms.md#부채널과-메모리-줄이기`
+> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 98, 99, 177 · 안내서 `docs/guide/vms.md#qemu-격리`, `docs/guide/vms.md#부채널과-메모리-줄이기`
 
 ## Purpose
 
@@ -33,7 +33,8 @@ VM끼리 CPU 코어와 메모리 페이지를 나눠 쓰며 생기는 부채널�
 
 ### Requirement: 격리는 노드가 시작할 때 한 번 정해 그 뒤에 띄우는 QEMU에 건다
 
-노드는 시작할 때 설정과 커널·QEMU의 능력으로 격리 방식을 한 번 정하고, 그 뒤 켜거나 마이그레이션으로 받는 VM의 QEMU에만 걸어야 한다(SHALL).
+노드는 시작할 때 설정과 커널·QEMU의 능력으로 격리 방식을 한 번 정한 뒤 VM을 켜거나 마이그레이션으로 받거나 무중단 이중화의 보조를 새로 띄울 때 적용하고,
+기존 QEMU에 다시 붙을 때는 격리 방식을 바꾸지 않아야 한다(SHALL).
 
 #### Scenario: 이미 돌던 VM
 
@@ -46,6 +47,12 @@ VM끼리 CPU 코어와 메모리 페이지를 나눠 쓰며 생기는 부채널�
 - **GIVEN** 시작할 때 사용자 `orbivisor-qemu`가 없었다
 - **WHEN** 운영자가 사용자를 만들고 orbivisord를 다시 시작하지 않은 채 VM을 켠다
 - **THEN** 켜기는 여전히 `qemu_user_unavailable`로 실패한다
+
+#### Scenario: 전용 QEMU로 이중화 보조를 띄운다
+
+- **GIVEN** 노드 시작 시 `qemu_user`를 `orbivisor-qemu`로 정하고 seccomp를 켰으며 이중화용 QEMU를 쓸 수 있다
+- **WHEN** 노드가 이중화 보조를 새로 띄운다
+- **THEN** 전용 QEMU에도 같은 사용자로 권한을 내리는 인자와 `-sandbox`를 준다
 
 ### Requirement: 노드 상태가 격리 방식을 알린다
 
@@ -596,7 +603,7 @@ CLI는 `orbivisorctl node get`에서 JSON 출력이 아니고 `status.qemu_isola
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 격리 설정은 따로 적지 않아도 켜져 있다 | `crates/orbivisord/src/config.rs::HypervisorSection` `crates/orbivisord/src/config.rs::user_name_ok` `crates/orbivisord/src/config.rs::validate` | `crates/orbivisord/src/config.rs::qemu_user_defaults_to_the_package_user` `crates/orbivisord/src/config.rs::hypervisor_section_picks_and_overrides_the_profile` `crates/orbivisord/src/config.rs::ksm_is_off_and_the_tcg_cache_is_small_by_default` | 시험 |
-| 격리는 노드가 시작할 때 한 번 정해 그 뒤에 띄우는 QEMU에 건다 | `crates/orbivisord/src/host.rs::detect_sandbox` `crates/orbivisord/src/host.rs::qemu_config` `crates/orbivisor-driver/src/qemu.rs::launch` `crates/orbivisor-driver/src/qemu.rs::attach` | — | 코드 |
+| 격리는 노드가 시작할 때 한 번 정해 그 뒤에 띄우는 QEMU에 건다 | `crates/orbivisord/src/host.rs::detect_sandbox` `crates/orbivisord/src/host.rs::qemu_config` `crates/orbivisor-driver/src/qemu.rs::launch` `crates/orbivisor-driver/src/qemu.rs::attach` `crates/orbivisor-driver/src/qemu/ft.rs::start_secondary` | — | 코드 |
 | 노드 상태가 격리 방식을 알린다 | `crates/orbivisord/src/host.rs::qemu_isolation` `crates/orbivisord/src/bootstrap.rs::qemu_isolation` `crates/orbivisord/src/checks.rs::qemu_isolation` `crates/orbivisord/src/bootstrap.rs::register_witness` `crates/orbivisor-types/src/node.rs::QemuIsolation` | — | 코드 |
 | VM의 QEMU는 seccomp 필터 아래에서 돈다 | `crates/orbivisor-qemu/src/cmdline.rs::VM_SANDBOX` `crates/orbivisor-qemu/src/cmdline.rs::HELPER_SANDBOX_DROPPED` `crates/orbivisor-driver/src/qemu.rs::sandbox_supported` `crates/orbivisor-driver/src/qemu.rs::launch` | `crates/orbivisor-driver/tests/qemu_driver.rs::vm_qemu_runs_under_seccomp_in_its_own_session` | 시험 |
 | QEMU는 orbivisord와 다른 세션과 VM마다의 스코프에서 돈다 | `crates/orbivisor-driver/src/qemu.rs::spawn_detached` `crates/orbivisor-driver/src/qemu.rs::vm_scope_args` `crates/orbivisor-driver/src/qemu.rs::scope_args` `crates/orbivisor-driver/src/qemu.rs::clear_stale_scope` | `crates/orbivisor-driver/tests/qemu_driver.rs::vm_qemu_runs_under_seccomp_in_its_own_session` `crates/orbivisor-driver/tests/qemu_driver.rs::qemu_runs_in_its_own_systemd_scope` | 시험 |

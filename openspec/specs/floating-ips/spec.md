@@ -1,6 +1,6 @@
 # floating-ips
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 network · 계보 계획 66, 67, 만들기 개편(CX-4) · 안내서 `docs/guide/network.md#snat와-유동-ip`
+> 기준 main `834cb920` (2026-12-28) · 도메인 network · 계보 계획 66, 67, 180, 만들기 개편(CX-4) · 안내서 `docs/guide/network.md#snat와-유동-ip`
 
 ## Purpose
 
@@ -175,7 +175,7 @@ API는 대상 NIC의 네트워크가 유동 IP의 네트워크를 외부로 가�
 
 ### Requirement: 붙이려면 대상 VM의 설정 권한이 있어야 한다
 
-API는 만들기와 바꾸기에서 새로 붙이는 VM의 `vm.config`를 유동 IP의 권한에 더해 요구해야 한다(SHALL).
+API는 유동 IP를 만들거나 바꿀 때 새로 붙이는 VM에 `vm.config`를 요구하고, 사용자가 그 VM을 볼 수 없으면 요청에 담긴 VM id로 404를 돌려주어야 한다(SHALL).
 
 #### Scenario: 읽기만 할 수 있는 VM
 
@@ -185,8 +185,9 @@ API는 만들기와 바꾸기에서 새로 붙이는 VM의 `vm.config`를 유동
 
 #### Scenario: 볼 수 없는 VM
 
-- **WHEN** 읽을 수 없는 VM의 NIC를 `target`으로 준다
-- **THEN** 404이고 유동 IP는 그대로다
+- **WHEN** 읽을 수 없는 VM의 id와 NIC의 MAC 주소를 `target`으로 준다
+- **THEN** 404 `not_found`이고 유동 IP는 그대로다
+- **AND** `message`에는 요청한 VM id가 들어가고 VM의 저장된 이름은 들어가지 않는다
 
 ### Requirement: 바꾸기는 대상과 설명만 바꾼다
 
@@ -528,7 +529,7 @@ API는 종류 `FloatingIp`의 문서에서 `target.vm`을 VM 이름으로 읽고
 | 이름을 주지 않으면 주소에서 만든다 | `crates/orbivisor-api/src/routing.rs::create_floating_ip` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` | 시험 |
 | 외부로 라우팅되는 NIC에만 붙인다 | `crates/orbivisor-api/src/routing.rs::routable` `crates/orbivisor-api/src/routing.rs::check_target` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` | 시험 |
 | NIC 하나에 유동 IP는 하나다 | `crates/orbivisor-api/src/routing.rs::check_target` `crates/orbivisor-cluster/src/exclusive.rs::exclusive_values` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` `crates/orbivisor-cluster/src/exclusive.rs::extracts_routing_values` | 시험 |
-| 붙이려면 대상 VM의 설정 권한이 있어야 한다 | `crates/orbivisor-api/src/routing.rs::check_target` | — | 코드 |
+| 붙이려면 대상 VM의 설정 권한이 있어야 한다 | `crates/orbivisor-api/src/routing.rs::check_target` `crates/orbivisor-api/src/authz/mod.rs::require_keyed` | — | 코드 |
 | 바꾸기는 대상과 설명만 바꾼다 | `crates/orbivisor-api/src/routing.rs::FloatingIpPatch` `crates/orbivisor-api/src/routing.rs::patch_floating_ip` | — | 코드 |
 | 붙은 VM의 주인은 떼기만 할 수 있다 | `crates/orbivisor-api/src/routing.rs::check_fip_patch` | `crates/orbivisor-api/tests/sdn_services.rs::vm_owners_detach_floating_ips` | 시험 |
 | 리비전을 준 쓰기는 그 리비전에만 한다 | `crates/orbivisor-api/src/routing.rs::patch_floating_ip` `crates/orbivisor-api/src/routing.rs::delete_floating_ip` | — | 코드 |
@@ -597,7 +598,7 @@ API는 종류 `FloatingIp`의 문서에서 `target.vm`을 VM 이름으로 읽고
   - 변경 알림에 `state`·`vm_name`이 없는 것 — `watch-stream`. 인벤토리의 유동 IP 찾기 — `inventory-view`(AI 도구의 찾기도 이 검색을 부른다 — `ai-tools`).
     종류 `FloatingIp`를 받지 않는 AI 제안 — `ai-proposals`. 선언형 적용의 계획·감사 — `declarative-apply`. Terraform 공급자의 공통 동작은 맡은 스펙이 없다. VM 상세의 나머지 — `vm-config`
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
-  - 대장 `Q-923`: 붙이려는 VM을 볼 수 없을 때의 404 글.
+  - `Q-923`에서 유동 IP 대상은 제외했다. `check_target`은 요청한 id로 404를 만든다. 공통 검사를 거치는 예행은 `crates/orbivisor-api/tests/rehearsals.rs::an_id_does_not_give_away_a_hidden_name`으로 확인했고 실제 저장 경로는 코드로 대조했다.
   - 대장 `Q-514`: 다른 클러스터로 옮긴 VM의 유동 IP. VM의 기록만 지우고 떼지 않는 길이 둘 더 있다 — VMware 이전의 전환 되돌리기
     (`crates/orbivisor-api/src/tasks/vmware/cutover.rs::remove_target_vm`)와 다른 클러스터에서 받던 VM의 예약 거두기
     (`crates/orbivisor-api/src/fleet_incoming.rs::remove_records`).

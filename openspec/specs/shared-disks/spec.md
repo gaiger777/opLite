@@ -1,6 +1,6 @@
 # shared-disks
 
-> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 121 · 안내서 `docs/guide/storage.md#공유-디스크여러-vm이-함께-쓰기`
+> 기준 main `834cb920` (2026-12-28) · 도메인 storage · 계보 계획 121, 177 · 안내서 `docs/guide/storage.md#공유-디스크여러-vm이-함께-쓰기`
 
 ## Purpose
 
@@ -84,8 +84,8 @@ API는 `POST /volumes`의 `spec.shared`가 `true`이면 공유를 켤 때와 같
 
 ### Requirement: 스냅샷이 있거나 템플릿이 쓰는 볼륨은 공유로 바꾸지 않는다
 
-API는 켜진 VM이 쓰지 않고 볼륨 조건도 맞는 볼륨이라도 공유를 켤 때 볼륨 스냅샷이 있으면 409 `volume_has_snapshots`로, 쓰는 VM에 VM
-스냅샷이 있으면 409 `vm_has_snapshots`로, 쓰는 VM이 템플릿이면 409 `shared_disk`로 거절해야 한다(SHALL).
+API는 공유를 켤 때 실행 상태와 볼륨 조건을 통과해도 볼륨 스냅샷이 있으면 409 `volume_has_snapshots`로 거절하고, 이어서 볼륨을 쓰는 VM마다
+이중화에 따른 디스크 변경 제한(409 `ft_active`), 템플릿 여부(409 `shared_disk`), VM 스냅샷 유무(409 `vm_has_snapshots`) 순으로 확인해 거절해야 한다(SHALL).
 
 #### Scenario: 볼륨 스냅샷이 있다
 
@@ -104,6 +104,13 @@ API는 켜진 VM이 쓰지 않고 볼륨 조건도 맞는 볼륨이라도 공유
 - **GIVEN** 템플릿 `golden`이 `data`를 디스크로 쓴다
 - **WHEN** `data`의 공유를 켠다
 - **THEN** 409 `shared_disk`이고 문구는 `volume "data" belongs to template "golden"`이다
+
+#### Scenario: 꺼진 VM에 이중화 설정이 남아 있다
+
+- **GIVEN** 꺼진 VM `web`에 `spec.ft`가 있고, 그 VM의 디스크 `data`는 공유 조건에 맞으며 볼륨 스냅샷이 없다
+- **WHEN** `PUT /volumes/data/shared`에 `{"shared": true}`를 보낸다
+- **THEN** `web`의 템플릿 여부나 VM 스냅샷을 확인하기 전에 409 `ft_active`로 거절한다
+- **AND** `data`의 `spec.shared`는 `false`로 남는다
 
 ### Requirement: 쓰는 VM이 켜져 있으면 공유를 바꾸지 않는다
 
@@ -480,7 +487,7 @@ CLI의 `volume create --shared`는 `--format`이 없으면 풀의 기본 형식 
 | 이미 그 값이면 쓰지 않는다 | `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` | — | 코드 |
 | 공유 풀의 평문 raw 디스크만 공유한다 | `crates/orbivisor-types/src/storage.rs::shared_volume_problem` `crates/orbivisor-types/src/storage.rs::is_shared` `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` `crates/orbivisor-api/src/volumes.rs::check_new_volume` | — | 코드 |
 | 볼륨은 처음부터 공유로 만들 수 있다 | `crates/orbivisor-api/src/volumes.rs::check_new_volume` `crates/orbivisor-api/src/volumes.rs::check_source` `crates/orbivisor-api/src/volumes.rs::create_volume` | — | 코드 |
-| 스냅샷이 있거나 템플릿이 쓰는 볼륨은 공유로 바꾸지 않는다 | `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` `crates/orbivisor-api/src/snapshots.rs::count_snapshots` | — | 코드 |
+| 스냅샷이 있거나 템플릿이 쓰는 볼륨은 공유로 바꾸지 않는다 | `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` `crates/orbivisor-api/src/snapshots.rs::count_snapshots` `crates/orbivisor-api/src/shared_disks.rs::running` `crates/orbivisor-api/src/ft_api.rs::check_free` `crates/orbivisor-api/src/ft_api.rs::holds` | — | 코드 |
 | 쓰는 VM이 켜져 있으면 공유를 바꾸지 않는다 | `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` `crates/orbivisor-api/src/shared_disks.rs::running` `crates/orbivisor-api/src/vms.rs::vm_uses_volume` | — | 코드 |
 | 둘 이상의 VM이 쓰는 동안은 공유를 끄지 않는다 | `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` | `crates/orbivisor-api/tests/disk_move.rs::shared_volumes_attach_to_several_vms` | 시험 |
 | 공유 볼륨의 주인은 풀이다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz/owners.rs::put_vm` `crates/orbivisor-api/src/authz/owners.rs::around_volume` | — | 코드 |

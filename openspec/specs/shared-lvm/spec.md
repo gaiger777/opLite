@@ -1,6 +1,6 @@
 # shared-lvm
 
-> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 19, 91 · 안내서 `docs/guide/storage.md#공유-lvmiscsi-풀`
+> 기준 main `834cb920` (2026-12-28) · 도메인 storage · 계보 계획 19, 91, 177 · 안내서 `docs/guide/storage.md#공유-lvmiscsi-풀`
 
 ## Purpose
 
@@ -450,11 +450,12 @@ API와 노드는 내부 스냅샷을 담을 공유 LVM qcow2 볼륨의 LV 크기
 
 ### Requirement: 켜진 채 남은 LV는 정리가 끈다
 
-노드는 시작할 때와 그 뒤 30분마다 이 노드에 켜져 있지만 쓰는 곳이 없는 볼륨의 LV를 꺼야 한다(SHALL).
+노드는 시작할 때와 이후 기본 30분마다 사용하지 않는 LV를 끄되, 이 노드가 무중단 이중화의 주 또는 보조이면 해당 VM의 `status.ft.replicas`와
+`status.ft.overlay.disks`에 든 볼륨을 사용 중으로 보아야 한다(SHALL).
 
 #### Scenario: 쓰지 않는 볼륨과 쓰는 볼륨
 
-- **GIVEN** 멈춘 VM의 볼륨, 기록이 없는 볼륨, 이 노드에서 도는 VM의 볼륨, 이 노드의 끝나지 않은 Task의 볼륨, 만드는 중인 볼륨이 켜져 있다
+- **GIVEN** 이중화와 무관한 정지 VM의 볼륨, 기록이 없는 볼륨, 이 노드에서 도는 VM의 볼륨, 이 노드의 끝나지 않은 Task의 볼륨, 만드는 중인 볼륨이 켜져 있다
 - **WHEN** 정리가 돈다
 - **THEN** 앞의 둘만 끈다
 
@@ -462,6 +463,13 @@ API와 노드는 내부 스냅샷을 담을 공유 LVM qcow2 볼륨의 LV 크기
 
 - **WHEN** 정리가 다른 볼륨을 끄는 사이 켜져 있던 볼륨을 쓰는 Task가 생긴다
 - **THEN** 그 볼륨은 끄지 않는다(볼륨마다 끄기 직전에 VM과 Task를 다시 읽는다)
+
+#### Scenario: VM이 정지해도 이중화가 쓰는 LV를 남긴다
+
+- **GIVEN** 정지한 VM의 `spec.node`가 비어 있고 이 노드의 id가 `status.ft.primary` 또는 `status.ft.secondary`다
+- **AND** `status.ft.replicas`에 볼륨 `a`의 id가, `status.ft.overlay.disks`에 볼륨 `b`의 id가 있다
+- **WHEN** 노드가 켜진 LV를 정리한다
+- **THEN** 이 VM을 대상으로 하는 Task가 없어도 `a`와 `b`의 LV는 모두 켜 둔다
 
 ### Requirement: 게스트의 TRIM을 LV까지 내린다
 
@@ -598,7 +606,7 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
 | qcow2 볼륨 늘리기는 LV를 먼저 늘린다 | `crates/orbivisor-driver/src/storage/lvm.rs::resize_qcow2` `crates/orbivisor-driver/src/storage/lvm.rs::set_vsize` | `crates/orbivisor-driver/src/storage/lvm.rs::shared_qcow2_resize_grows_the_lv_then_the_image` | 시험 |
 | 공유 LVM qcow2의 LV는 스냅샷마다 디스크 한 벌의 자리를 갖는다 | `crates/orbivisor-types/src/storage.rs::snapshot_reserve` `crates/orbivisor-types/src/storage.rs::qcow2_fully_allocated` `crates/orbivisor-api/src/snapshot_reserve.rs::reserves` `crates/orbivisor-driver/src/storage/lvm.rs::reserve_snapshot` `crates/orbivisor-driver/src/storage/lvm.rs::snapshot_revert` | `crates/orbivisor-types/src/storage.rs::snapshot_reserve_table` `crates/orbivisor-driver/src/storage/lvm.rs::shared_reserve_extends_only_when_short` `crates/orbivisor-driver/src/storage/lvm.rs::shared_qcow2_snapshots_activate_the_lv_around_qemu_img` `crates/orbivisor-api/tests/snapshot_tasks.rs::running_vm_lvm_shared_qcow2_snapshots_reserve_the_lv_first` | 시험 |
 | LV는 쓰는 노드 하나에서만 켠다 | `crates/orbivisor-driver/src/storage/lvm.rs::held_elsewhere` `crates/orbivisor-reconciler/src/resolve.rs::resolve_activated` `crates/orbivisor-reconciler/src/resolve.rs::set_disks_shared` `crates/orbivisor-reconciler/src/worker.rs::deactivate_disks` `crates/orbivisor-reconciler/src/resolve.rs::disk` `crates/orbivisor-driver/src/storage/lvm.rs::share_volume` `crates/orbivisor-driver/src/storage/lvm.rs::exclusive_volume` | `crates/orbivisor-driver/src/storage/lvm.rs::shared_activation_is_exclusive` `crates/orbivisor-driver/src/storage/lvm.rs::shared_delete_removes_the_lv` `crates/orbivisor-reconciler/tests/reconcile.rs::stopped_vm_deactivates_its_disks` `crates/orbivisor-api/tests/two_nodes.rs::shared_disks_are_shared_during_the_migration` `crates/orbivisor-driver/src/storage/lvm.rs::shared_volume_for_a_migration` `crates/orbivisor-driver/src/storage/lvm.rs::exclusive_volume_after_a_migration` `crates/orbivisor-driver/src/storage/lvm.rs::locks_held_by_other_hosts_are_transient` | 시험 |
-| 켜진 채 남은 LV는 정리가 끈다 | `crates/orbivisor-api/src/tasks.rs::deactivate_idle_volumes` `crates/orbivisor-api/src/tasks.rs::volumes_in_use` | `crates/orbivisor-api/tests/tasks.rs::volumes_left_active_are_deactivated` `crates/orbivisor-api/tests/tasks.rs::a_volume_taken_up_during_the_sweep_is_not_deactivated` | 시험 |
+| 켜진 채 남은 LV는 정리가 끈다 | `crates/orbivisor-api/src/tasks.rs::deactivate_idle_volumes` `crates/orbivisor-api/src/tasks.rs::volumes_in_use` `crates/orbivisor-api/src/tasks.rs::TaskRunnerConfig::new` `crates/orbivisor-api/src/tasks.rs::deactivate_idle_volumes_every` `crates/orbivisor-api/src/tasks/ft_protect.rs::held` | `crates/orbivisor-api/tests/tasks.rs::volumes_left_active_are_deactivated` `crates/orbivisor-api/tests/tasks.rs::a_volume_taken_up_during_the_sweep_is_not_deactivated` | 시험 |
 | 게스트의 TRIM을 LV까지 내린다 | `crates/orbivisor-reconciler/src/resolve.rs::disk` `crates/orbivisor-qemu/src/cmdline.rs::build` | — | 코드 |
 | 같은 저장소 판정은 sanlock VG의 UUID로 한다 | `crates/orbivisor-types/src/storage.rs::pool_identity` | `crates/orbivisor-types/src/storage.rs::lvm_shared_identity_is_the_vg_uuid_of_sanlock_vgs` | 시험 |
 | 같은 VG에서 host_id가 겹치면 경보를 낸다 | `crates/orbivisor-types/src/storage.rs::pool_lock_host_clashes` `crates/orbivisor-api/src/alerts/engine.rs::lock_host_findings` `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` | `crates/orbivisor-types/src/storage.rs::lock_host_ids_and_clashes` `crates/orbivisor-types/src/alert.rs::pool_lock_host_conflict_condition` | 시험 |
@@ -640,7 +648,7 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
   - 공유 LVM qcow2의 LV는 스냅샷마다 디스크 한 벌의 자리를 갖는다: 끝나지 않은 풀 백업과 지금 내용 복사를 세는 것.
   - CLI는 비밀을 인자로 받지 않는다: `--iscsi-portal` 없이 `--chap-user`를 준 때.
   - LV는 쓰는 노드 하나에서만 켠다: 다른 노드가 켠 LV의 거절은 가짜 LVM으로만 본다. 실제 lvmlockd의 거절은 실험실 기록뿐이다.
-  - 켜진 채 남은 LV는 정리가 끈다: 30분 주기(시험은 주기를 줄여 돌린다).
+  - 켜진 채 남은 LV는 정리가 끈다: 30분 주기(시험은 주기를 줄여 돌린다), "VM이 정지해도 이중화가 쓰는 LV를 남긴다".
   - 같은 VG에서 host_id가 겹치면 경보를 낸다: 시험은 겹침 판정과 조건의 꼴만 단언한다(기본 규칙의 이름은 `crates/orbivisor-api/tests/alerts.rs`의 목록에
     있다). 리더가 풀을 대상으로 평가하는 것, 설명 글, "오프라인 노드와 지운 풀", 섞인 판의 409, 기본 규칙을 까는 조건은 코드로만 확인했다.
 - **근거가 `코드`인 요구사항**: 풀을 지우거나 접속을 바꿔도 세션과 잠금 공간은 남는다 — 제품 코드에 로그아웃과 잠금 멈추기가 없다. 자격이 바뀌어도

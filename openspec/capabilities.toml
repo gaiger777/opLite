@@ -560,6 +560,7 @@ uses = [
   "feature:vm-ft",
   "feature:upgrade-rollback",
   "cli:cluster upgrade check-rollback",
+  "task:vm-ft-protect",
 ]
 plans = [118, 143, 152, 169, 171, 177, 179]
 docs = [
@@ -597,6 +598,7 @@ code = [
   "crates/orbivisord/src/bootstrap.rs",
   "crates/orbivisord/src/main.rs",
   "web/src/api/live.ts",
+  "crates/orbivisor-types/src/version.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster_upgrades.rs",
@@ -710,8 +712,9 @@ uses = [
   "error:restore_tasks_busy",
   "error:vm_running_elsewhere",
   "feature:containers",
+  "feature:vm-ft",
 ]
-plans = [143, 171, 172, 175, 176]
+plans = [143, 171, 172, 175, 176, 177]
 docs = [
   "docs/guide/patching.md#상태-백업에서-클러스터-되살리기",
   "docs/superpowers/specs/2026-12-22-plan143-state-backup-patching-design.md",
@@ -1406,8 +1409,9 @@ uses = [
   "priv:system.read",
   "web:/fleet/moves",
   "web:/fleet/c/*",
+  "feature:upgrade-rollback",
 ]
-plans = [90]
+plans = [90, 179]
 docs = [
   "docs/guide/fleet.md#한-화면으로-보기",
   "docs/guide/fleet.md#찾기",
@@ -1635,6 +1639,8 @@ code = [
   "web/src/vms/quick.ts",
   "crates/orbivisor-api/src/volumes.rs",
   "crates/orbivisor-api/src/ft_api.rs",
+  "crates/orbivisor-api/src/routing.rs",
+  "crates/orbivisor-api/src/tasks/ft_protect.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/vms.rs",
@@ -1668,6 +1674,7 @@ tests = [
   "crates/orbivisor-api/tests/containers.rs",
   "crates/orbivisor-api/tests/template_tools.rs",
   "crates/orbivisor-api/tests/ft_api.rs",
+  "crates/orbivisor-api/src/tasks/ft_protect.rs",
 ]
 
 [[capability]]
@@ -1899,8 +1906,9 @@ uses = [
   "task:vm-move-cold",
   "feature:containers",
   "task:vm-template-tools",
+  "feature:vm-ft",
 ]
-plans = [2, 4, 5, 12, 96, 175, 176]
+plans = [2, 4, 5, 12, 96, 175, 176, 177]
 docs = [
   "docs/guide/glossary.md#표준-용어",
   "docs/superpowers/specs/2026-10-20-opl-node-core-design.md",
@@ -1932,6 +1940,9 @@ code = [
   "crates/orbivisor-api/src/authz/mod.rs",
   "crates/orbivisor-driver/src/container/driver.rs",
   "crates/orbivisor-driver/src/split.rs",
+  "crates/orbivisor-api/src/ft.rs",
+  "crates/orbivisor-driver/src/qemu/ft.rs",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/vms.rs",
@@ -1958,6 +1969,9 @@ tests = [
   "crates/orbivisor-api/tests/template_tools.rs",
   "crates/orbivisor-driver/src/container/driver.rs",
   "crates/orbivisor-driver/src/split.rs",
+  "crates/orbivisor-api/tests/ft.rs",
+  "crates/orbivisor-driver/tests/qemu_ft.rs",
+  "crates/orbivisor-reconciler/tests/ft.rs",
 ]
 
 [[capability]]
@@ -1983,8 +1997,10 @@ uses = [
   "api:PUT /vms/{key}",
   "api:POST /vms/{key}/actions/{action}",
   "task:vm-template-tools",
+  "error:ft_active",
+  "feature:vm-ft",
 ]
-plans = [54, 129, 136]
+plans = [54, 129, 136, 177]
 docs = ["docs/guide/vms.md#vm-무중단-유형-변경", "docs/superpowers/specs/2026-11-11-availability-scale-design.md"]
 code = [
   "crates/orbivisor-api/src/tasks/hotplug.rs",
@@ -2014,6 +2030,7 @@ code = [
   "web/src/vms/hotplug.ts",
   "web/src/vms/quick.ts",
   "web/src/vms/resize.ts",
+  "crates/orbivisor-api/src/ft_api.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/hotplug.rs",
@@ -2025,6 +2042,7 @@ tests = [
   "web/src/vms/VmDetailPage.test.tsx",
   "web/src/vms/hotplug.test.ts",
   "web/src/vms/resize.test.ts",
+  "crates/orbivisor-types/src/hotplug.rs",
 ]
 
 [[capability]]
@@ -2066,8 +2084,11 @@ uses = [
   "error:volume_not_ready",
   "error:rootfs_volume",
   "task:vm-template-tools",
+  "error:ft_active",
+  "error:ft_conflict",
+  "feature:vm-ft",
 ]
-plans = [54, 88]
+plans = [54, 88, 177]
 docs = [
   "docs/guide/kubernetes.md#csi-storageclass스냅샷",
   "docs/guide/vms.md#vm-무중단-유형-변경",
@@ -2096,6 +2117,9 @@ code = [
   "web/src/vms/hotplug.ts",
   "crates/orbivisor-api/src/containers.rs",
   "crates/orbivisor-api/src/volumes.rs",
+  "crates/orbivisor-api/src/ft_api.rs",
+  "crates/orbivisor-api/src/tasks/ft_protect.rs",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/vm_disks.rs",
@@ -2104,6 +2128,8 @@ tests = [
   "crates/orbivisor-api/tests/templates_api.rs",
   "crates/orbivisor-driver/tests/qemu_driver.rs",
   "web/src/vms/hotplug.test.ts",
+  "crates/orbivisor-api/tests/ft_api.rs",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 
 [[capability]]
@@ -2338,8 +2364,9 @@ uses = [
   "error:migration_unsupported",
   "error:no_capacity",
   "error:no_node",
+  "feature:vm-ft",
 ]
-plans = [64]
+plans = [64, 177]
 docs = [
   "docs/guide/vms.md#numa전용-cpuhugepages",
   "docs/guide/web-ui.md#numa-화면",
@@ -2364,6 +2391,7 @@ code = [
   "web/src/numa/NumaSection.tsx",
   "web/src/numa/VmPlacement.tsx",
   "web/src/numa/numa.ts",
+  "crates/orbivisor-api/src/placement.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/incoming.rs",
@@ -2373,6 +2401,7 @@ tests = [
   "crates/orbivisor-reconciler/tests/numa.rs",
   "crates/orbivisord/tests/numa.rs",
   "web/src/numa/numa.test.tsx",
+  "crates/orbivisor-api/src/scheduler.rs",
 ]
 
 [[capability]]
@@ -2446,8 +2475,10 @@ uses = [
   "error:confidential_conflicts",
   "error:container_unsupported",
   "task:vm-template-tools",
+  "error:ft_active",
+  "feature:vm-ft",
 ]
-plans = [21, 59]
+plans = [21, 59, 177]
 docs = [
   "docs/guide/vms.md#vtpm과-secure-boot",
   "docs/superpowers/specs/2026-11-18-vtpm-secure-boot-guest-agent-design.md",
@@ -2478,6 +2509,7 @@ code = [
   "web/src/vms/form/FirmwareSection.tsx",
   "web/src/vms/form.ts",
   "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-api/src/ft_api.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/vtpm_api.rs",
@@ -2675,8 +2707,11 @@ uses = [
   "feature:containers",
   "priv:vm.container",
   "error:fence_violation",
+  "error:ft_active",
+  "error:ft_conflict",
+  "feature:vm-ft",
 ]
-plans = [11, 58, 94, 96, 157, 162, 175, 176]
+plans = [11, 58, 94, 96, 157, 162, 175, 176, 177]
 docs = [
   "docs/guide/vms.md#템플릿과-링크드-클론",
   "docs/superpowers/specs/2026-11-17-templates-linked-clones-design.md",
@@ -2720,6 +2755,8 @@ code = [
   "crates/orbivisor-api/src/tasks/container.rs",
   "crates/orbivisorctl/src/cli.rs",
   "crates/orbivisor-api/src/fence.rs",
+  "crates/orbivisor-api/src/ft_api.rs",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/clones.rs",
@@ -2749,6 +2786,8 @@ tests = [
   "crates/orbivisor-api/tests/template_tools.rs",
   "crates/orbivisor-types/src/authz_eval.rs",
   "crates/orbivisorctl/src/template.rs",
+  "crates/orbivisor-api/tests/ft_api.rs",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 
 [[capability]]
@@ -3171,7 +3210,8 @@ domain = "compute"
 title = "QEMU 격리와 부채널·메모리 줄이기"
 status = "verified"
 owns = ["feature:free-page-reporting"]
-plans = [98, 99]
+uses = ["feature:vm-ft"]
+plans = [98, 99, 177]
 docs = [
   "docs/guide/vms.md#qemu-격리",
   "docs/guide/vms.md#부채널과-메모리-줄이기",
@@ -3198,6 +3238,7 @@ code = [
   "crates/orbivisor-types/src/vm.rs",
   "crates/orbivisorctl/src/firmware.rs",
   "web/src/nodes/NodesPage.tsx",
+  "crates/orbivisor-driver/src/qemu/ft.rs",
 ]
 tests = [
   "crates/orbivisor-driver/tests/qemu_driver.rs",
@@ -3360,8 +3401,9 @@ uses = [
   "error:no_capacity",
   "error:placement_rule",
   "error:revision_mismatch",
+  "feature:vm-ft",
 ]
-plans = [50, 94]
+plans = [50, 94, 177]
 docs = [
   "docs/guide/ha.md#배치-규칙과-ha-정책",
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
@@ -3479,6 +3521,9 @@ code = [
   "crates/orbivisor-reconciler/src/reconciler.rs",
   "crates/orbivisord/src/notify.rs",
   "crates/orbivisor-types/src/ft.rs",
+  "crates/orbivisor-api/src/ft.rs",
+  "crates/orbivisor-api/src/placement.rs",
+  "crates/orbivisor-types/src/hotplug.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/ha.rs",
@@ -3500,6 +3545,7 @@ tests = [
   "crates/orbivisord/tests/upgrade.rs",
   "web/src/vms/VmFormPage.test.tsx",
   "web/src/vms/haList.test.ts",
+  "crates/orbivisor-api/src/placement.rs",
 ]
 
 [[capability]]
@@ -3534,8 +3580,9 @@ uses = [
   "error:fence_check_failed",
   "error:outlets_in_fencing",
   "error:pdu_in_fencing",
+  "feature:vm-ft",
 ]
-plans = [51, 82, 93, 117, 154]
+plans = [51, 82, 93, 117, 154, 177]
 docs = [
   "docs/guide/ha.md#ha-vm과-자기-강제-차단",
   "docs/guide/hardware.md#노드가-꺼졌을-때-전원",
@@ -3574,6 +3621,8 @@ code = [
   "crates/orbivisor-types/src/authz.rs",
   "crates/orbivisor-types/src/task.rs",
   "crates/orbivisord/src/bootstrap.rs",
+  "crates/orbivisor-types/src/ft.rs",
+  "crates/orbivisor-types/src/vm.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/node_fence.rs",
@@ -3638,8 +3687,9 @@ uses = [
   "error:invalid_request",
   "error:revision_mismatch",
   "error:vm_busy",
+  "feature:vm-ft",
 ]
-plans = [52, 82]
+plans = [52, 82, 177]
 docs = [
   "docs/guide/ha.md#ha-상태-검사",
   "docs/guide/ha.md#다중-조건-검사",
@@ -3665,6 +3715,7 @@ code = [
   "web/src/ha-checks/checks.ts",
   "web/src/ha-checks/create/check.ts",
   "crates/orbivisor-cluster/src/lease.rs",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ha.rs",
@@ -3674,6 +3725,7 @@ tests = [
   "crates/orbivisord/tests/ha.rs",
   "web/src/ha-checks/HaChecksPage.test.tsx",
   "crates/orbivisor-cluster/tests/lease.rs",
+  "crates/orbivisor-api/src/ha_health.rs",
 ]
 
 [[capability]]
@@ -3749,8 +3801,9 @@ uses = [
   "error:cluster_upgrading",
   "error:invalid_request",
   "error:vm_busy",
+  "feature:vm-ft",
 ]
-plans = [117]
+plans = [117, 177]
 docs = [
   "docs/guide/ha.md#플랩-감지",
   "docs/superpowers/specs/2026-12-17-operator-experience-design.md",
@@ -3777,6 +3830,7 @@ code = [
   "crates/orbivisord/src/member.rs",
   "crates/orbivisorctl/src/cli.rs",
   "web/src/settings/HaSection.tsx",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/settings.rs",
@@ -3853,6 +3907,8 @@ code = [
   "crates/orbivisorctl/src/simulate.rs",
   "web/src/ha-preview/HaPreviewPage.tsx",
   "web/src/ha-preview/preview.ts",
+  "crates/orbivisor-api/src/placement.rs",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/simulate.rs",
@@ -3961,8 +4017,9 @@ uses = [
   "setting:overcommit",
   "setting:placement",
   "api:GET /ha/readiness",
+  "feature:vm-ft",
 ]
-plans = [53, 86, 112, 147]
+plans = [53, 86, 112, 147, 177]
 docs = [
   "docs/guide/ha.md#최적-배치",
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
@@ -4030,6 +4087,7 @@ uses = [
   "task:vm-stop",
   "feature:vm-ft",
   "api:POST /rehearsals",
+  "error:ft_live_migration_unsupported",
 ]
 plans = [39, 101, 148, 177, 179, 180]
 docs = [
@@ -4061,6 +4119,7 @@ code = [
   "web/src/nodes/NodeActions.tsx",
   "web/src/api/optimistic.ts",
   "crates/orbivisor-types/src/ft.rs",
+  "crates/orbivisor-api/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/scheduler.rs",
@@ -4171,8 +4230,10 @@ uses = [
   "error:vm_is_template",
   "error:vm_not_running",
   "error:vm_restoring",
+  "feature:vm-ft",
+  "task:vm-ft-protect",
 ]
-plans = [55]
+plans = [55, 177]
 docs = ["docs/guide/ha.md#로컬-디스크-복제와-ha", "docs/superpowers/specs/2026-11-11-availability-scale-design.md"]
 code = [
   "crates/orbivisor-api/src/authz/mod.rs",
@@ -4203,6 +4264,8 @@ code = [
   "web/src/vms/detail/Replication.tsx",
   "web/src/vms/form/ReplicationSection.tsx",
   "web/src/vms/replication.ts",
+  "crates/orbivisor-api/src/ft_api.rs",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/ha.rs",
@@ -4432,6 +4495,7 @@ code = [
   "web/src/energy/settings.ts",
   "web/src/energy/PlanView.tsx",
   "crates/orbivisor-types/src/task.rs",
+  "crates/orbivisor-api/src/placement.rs",
 ]
 tests = [
   "crates/orbivisor-types/src/dpm/tests.rs",
@@ -4439,6 +4503,7 @@ tests = [
   "crates/orbivisord/tests/dpm.rs",
   "web/src/capacity/PowerTab.test.tsx",
   "web/src/settings/EnergySection.test.tsx",
+  "crates/orbivisor-api/tests/node_power.rs",
 ]
 
 [[capability]]
@@ -4778,8 +4843,9 @@ uses = [
   "error:secret_target_changed",
   "error:snapshot_unsupported",
   "web:/storage-pools",
+  "feature:vm-ft",
 ]
-plans = [19, 91]
+plans = [19, 91, 177]
 docs = [
   "docs/guide/storage.md#공유-lvmiscsi-풀",
   "docs/superpowers/specs/2026-10-30-shared-storage-iscsi-lvm-design.md",
@@ -4807,6 +4873,7 @@ code = [
   "web/src/storage/SanParts.tsx",
   "web/src/storage/create/pool.ts",
   "web/src/storage/san.ts",
+  "crates/orbivisor-api/src/tasks/ft_protect.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/pools_chap.rs",
@@ -5235,8 +5302,10 @@ uses = [
   "error:volume_has_snapshots",
   "error:volume_in_use",
   "feature:clone-snapshot",
+  "error:ft_active",
+  "feature:vm-ft",
 ]
-plans = [121]
+plans = [121, 177]
 docs = [
   "docs/guide/storage.md#공유-디스크여러-vm이-함께-쓰기",
   "docs/superpowers/specs/2026-12-17-disk-move-shared-disk-design.md",
@@ -5274,6 +5343,7 @@ code = [
   "web/src/storage/VolumesPage.tsx",
   "web/src/vmBuilder/model/parts.ts",
   "web/src/vms/form/useVmEdit.tsx",
+  "crates/orbivisor-api/src/ft_api.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/disk_move.rs",
@@ -5328,8 +5398,10 @@ uses = [
   "error:vm_not_encrypted",
   "error:container_unsupported",
   "task:vm-template-tools",
+  "error:ft_conflict",
+  "feature:vm-ft",
 ]
-plans = [103]
+plans = [103, 177]
 docs = [
   "docs/guide/encryption.md#암호화-vm볼륨-만들기",
   "docs/guide/encryption.md#있는-vm-암호화풀기",
@@ -5386,6 +5458,8 @@ code = [
   "web/src/vms/VmMenu.tsx",
   "web/src/vms/detail/VmHeader.tsx",
   "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-api/src/ft_api.rs",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/encryption.rs",
@@ -6135,8 +6209,11 @@ uses = [
   "error:forbidden",
   "error:not_found",
   "error:invalid_request",
+  "error:ft_active",
+  "error:ft_conflict",
+  "feature:vm-ft",
 ]
-plans = [54, 65, 67, 107, 139]
+plans = [54, 65, 67, 107, 139, 177]
 docs = [
   "docs/guide/network.md#vhost-net과-멀티큐",
   "docs/guide/network.md#포트-보안",
@@ -6170,6 +6247,8 @@ code = [
   "web/src/nodes/NodesPage.tsx",
   "web/src/vms/form.ts",
   "web/src/vms/form/NicsSection.tsx",
+  "crates/orbivisor-api/src/ft_api.rs",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/ovn_sync/services_tests.rs",
@@ -6191,6 +6270,7 @@ tests = [
   "crates/orbivisord/src/firewall.rs",
   "web/src/vms/form.test.ts",
   "web/src/vms/form/NicsSection.test.tsx",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 
 [[capability]]
@@ -6213,8 +6293,10 @@ uses = [
   "error:vm_busy",
   "error:vm_not_running",
   "error:vm_running",
+  "error:ft_active",
+  "feature:vm-ft",
 ]
-plans = [128]
+plans = [128, 177]
 docs = [
   "docs/guide/network.md#켜진-vm의-주소-바꾸기",
   "docs/guide/vms.md",
@@ -6248,11 +6330,14 @@ code = [
   "web/src/vms/detail/HardwareTab.tsx",
   "web/src/vms/form/NicsSection.tsx",
   "web/src/vms/nicIp.ts",
+  "crates/orbivisor-api/src/ft_api.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/live_nic_ip.rs",
   "crates/orbivisor-api/tests/sdn.rs",
   "web/src/vms/nicIp.test.tsx",
+  "crates/orbivisor-api/src/ip_transition.rs",
+  "crates/orbivisor-api/src/vms.rs",
 ]
 
 [[capability]]
@@ -6293,8 +6378,10 @@ uses = [
   "priv:network.assign",
   "priv:network.flows",
   "priv:vm.config",
+  "error:ft_active",
+  "feature:vm-ft",
 ]
-plans = [26, 66, 89, 102, 120]
+plans = [26, 66, 89, 102, 120, 177]
 docs = [
   "docs/guide/network.md#vm-방화벽-보안-그룹",
   "docs/guide/network.md#sdn-nic의-보안-그룹",
@@ -6323,6 +6410,8 @@ code = [
   "web/src/security-groups/SecurityGroupsPage.tsx",
   "web/src/security-groups/create/SgQuick.tsx",
   "web/src/security-groups/rules.ts",
+  "crates/orbivisor-api/src/ft_api.rs",
+  "crates/orbivisor-types/src/hotplug.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -6945,8 +7034,9 @@ uses = [
   "kind:vm",
   "kind:router",
   "web:/vms/:name",
+  "api:POST /rehearsals",
 ]
-plans = [66, 67]
+plans = [66, 67, 180]
 docs = [
   "docs/guide/network.md#snat와-유동-ip",
   "docs/superpowers/specs/2026-11-20-sdn-ovn-plan66-design.md",
@@ -6985,6 +7075,7 @@ tests = [
   "web/src/routing/FloatingIpsPage.test.tsx",
   "web/src/routing/routing.test.ts",
   "web/src/sdn/vmNics.test.tsx",
+  "crates/orbivisor-api/tests/rehearsals.rs",
 ]
 
 [[capability]]
@@ -7032,8 +7123,11 @@ uses = [
   "error:autoscale_busy",
   "error:autoscale_has_clones",
   "feature:lb-autoscale",
+  "api:POST /rehearsals",
+  "error:ft_active",
+  "feature:vm-ft",
 ]
-plans = [67, 88, 89, 156]
+plans = [67, 88, 89, 156, 177, 180]
 docs = [
   "docs/guide/network.md#부하-분산",
   "docs/superpowers/specs/2026-11-21-sdn-ovn-plan67-design.md",
@@ -7062,6 +7156,7 @@ code = [
   "web/src/lb/create/LbCreate.tsx",
   "web/src/lb/lb.ts",
   "crates/orbivisor-types/src/lb_autoscale.rs",
+  "crates/orbivisor-api/src/ft_api.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/ovn_sync/services_tests.rs",
@@ -7075,6 +7170,7 @@ tests = [
   "web/src/lb/LoadBalancersPage.test.tsx",
   "crates/orbivisor-api/tests/lb_autoscale.rs",
   "crates/orbivisor-types/src/lb_autoscale.rs",
+  "crates/orbivisor-api/tests/rehearsals.rs",
 ]
 
 [[capability]]
@@ -7829,8 +7925,9 @@ uses = [
   "error:vm_restoring",
   "feature:containers",
   "task:vm-template-tools",
+  "feature:vm-ft",
 ]
-plans = [94, 106, 148, 175, 176]
+plans = [94, 106, 148, 175, 176, 177]
 docs = [
   "docs/guide/gpu.md#옮기기-이동-정책과-콜드-마이그레이션",
   "docs/guide/vms.md#라이브-마이그레이션",
@@ -7862,6 +7959,7 @@ code = [
   "web/src/vms/VmMigrateDialog.tsx",
   "web/src/vms/actions.ts",
   "web/src/vms/bulk.ts",
+  "crates/orbivisor-api/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/scheduler.rs",
@@ -7873,6 +7971,8 @@ tests = [
   "web/src/nodes/NodeDetailPage.test.tsx",
   "web/src/vms/VmMigrateDialog.test.tsx",
   "web/src/vms/bulk.test.ts",
+  "crates/orbivisor-api/tests/drain.rs",
+  "crates/orbivisor-api/tests/ha.rs",
 ]
 
 [[capability]]
@@ -8350,8 +8450,9 @@ uses = [
   "feature:container-vm",
   "feature:containers",
   "priv:vm.container",
+  "feature:vm-ft",
 ]
-plans = [27, 40, 59, 62, 64, 65, 68, 76, 94, 96, 103, 107, 139, 175, 176]
+plans = [27, 40, 59, 62, 64, 65, 68, 76, 94, 96, 103, 107, 139, 175, 176, 177]
 docs = [
   "docs/guide/backup.md#백업과-복원",
   "docs/guide/backup.md#저장소로-백업과-복원",
@@ -8385,6 +8486,7 @@ code = [
   "crates/orbivisor-api/src/containers.rs",
   "crates/orbivisor-api/src/tasks/agent_inject.rs",
   "crates/orbivisor-api/src/tasks/container.rs",
+  "crates/orbivisor-api/src/tasks/live_restore.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/ipam/tests.rs",
@@ -8706,8 +8808,9 @@ uses = [
   "priv:system.read",
   "task:backup-store-gc",
   "feature:backup-store",
+  "feature:vm-ft",
 ]
-plans = [68, 78]
+plans = [68, 78, 177]
 docs = [
   "docs/guide/backup.md#s3로-dr--읽기-전용-붙이기와-넘겨받기",
   "docs/guide/backup.md#시점-되돌리기",
@@ -8809,8 +8912,9 @@ uses = [
   "feature:container-vm",
   "feature:containers",
   "feature:guest-watch-app",
+  "feature:vm-ft",
 ]
-plans = [38, 41, 68]
+plans = [38, 41, 68, 177]
 docs = [
   "docs/guide/backup.md#원격-복제dr",
   "docs/guide/backup.md#저장소-백업의-원격-복제",
@@ -8881,8 +8985,9 @@ uses = [
   "error:vm_not_restoring",
   "error:vm_restoring",
   "error:container_unsupported",
+  "feature:vm-ft",
 ]
-plans = [68]
+plans = [68, 177]
 docs = ["docs/guide/backup.md#라이브-복원", "docs/superpowers/specs/2026-11-23-backup-store2-design.md"]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -9324,8 +9429,10 @@ uses = [
   "error:container_unsupported",
   "task:vm-template-tools",
   "task:volume-download",
+  "error:ft_active",
+  "feature:vm-ft",
 ]
-plans = [113]
+plans = [113, 177]
 docs = [
   "docs/guide/backup-api.md#두-평면",
   "docs/guide/backup-api.md#체크포인트-규칙",
@@ -9355,6 +9462,9 @@ code = [
   "crates/orbivisor-api/src/containers.rs",
   "crates/orbivisor-api/src/volumes.rs",
   "crates/orbivisor-types/src/task.rs",
+  "crates/orbivisor-api/src/ft_api.rs",
+  "crates/orbivisor-api/src/tasks/ft_protect.rs",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/backup_api.rs",
@@ -9469,8 +9579,9 @@ uses = [
   "task:vm-force-stop",
   "task:volume-delete",
   "priv:cluster.admin",
+  "feature:upgrade-rollback",
 ]
-plans = [76]
+plans = [76, 179]
 docs = [
   "docs/guide/backup.md#시험-장애-조치",
   "docs/superpowers/specs/2026-11-27-dr-orchestration-design.md",
@@ -9613,8 +9724,9 @@ uses = [
   "error:cluster_upgrading",
   "error:cpu_flag_restricted",
   "error:not_cancellable",
+  "feature:vm-ft",
 ]
-plans = [29, 30, 80, 116]
+plans = [29, 30, 80, 116, 177]
 docs = ["docs/guide/backup.md#vmware에서-가져오기", "docs/superpowers/specs/2026-11-04-vmware-import-design.md"]
 code = [
   "crates/orbivisor-api/src/vm_imports.rs",
@@ -9633,6 +9745,7 @@ code = [
   "web/src/migrate/create/target.tsx",
   "web/src/migrate/create/ImportTarget.tsx",
   "web/src/migrate/create/disk.tsx",
+  "crates/orbivisor-api/src/tasks/clone.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/vm_imports.rs",
@@ -10032,8 +10145,10 @@ uses = [
   "error:pool_not_file",
   "error:container_unsupported",
   "task:vm-template-tools",
+  "error:ft_active",
+  "feature:vm-ft",
 ]
-plans = [72, 103, 145]
+plans = [72, 103, 145, 177]
 docs = ["docs/guide/vms.md#ova로-내보내기", "docs/superpowers/specs/2026-11-25-vmware2-design.md"]
 code = [
   "crates/orbivisor-api/src/vm_exports.rs",
@@ -10049,6 +10164,12 @@ code = [
   "crates/orbivisor-api/src/cluster.rs",
   "crates/orbivisor-api/src/containers.rs",
   "crates/orbivisor-types/src/cluster.rs",
+  "crates/orbivisor-api/src/ft_api.rs",
+  "crates/orbivisor-api/src/snapshots.rs",
+  "crates/orbivisor-api/src/tasks.rs",
+  "crates/orbivisor-api/src/tasks/snapshot.rs",
+  "crates/orbivisor-api/src/vms.rs",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/vm_exports.rs",
@@ -10185,8 +10306,9 @@ uses = [
   "error:realm_unavailable",
   "error:too_many_attempts",
   "error:unauthorized",
+  "feature:upgrade-rollback",
 ]
-plans = [5, 9, 13, 46, 74, 115, 127, 161, 171]
+plans = [5, 9, 13, 46, 74, 115, 127, 161, 171, 179]
 docs = [
   "docs/guide/access.md#로그인과-세션",
   "docs/guide/cluster.md#세션-공유",
@@ -11206,8 +11328,11 @@ uses = [
   "kind:folder",
   "priv:audit.read",
   "priv:vm.container",
+  "api:PUT /vms/{key}/ft",
+  "feature:vm-ft",
+  "priv:vm.migrate",
 ]
-plans = [62, 83, 101, 102, 151, 161, 171, 175]
+plans = [62, 83, 101, 102, 151, 161, 171, 175, 177]
 docs = [
   "docs/guide/folders.md#grant와-평가",
   "docs/guide/folders.md#404와-403-거르는-곳",
@@ -11229,6 +11354,7 @@ code = [
   "crates/orbivisorctl/src/access.rs",
   "web/src/auth/permissions.ts",
   "web/src/auth/usePermissions.ts",
+  "crates/orbivisor-api/src/ft_api.rs",
 ]
 tests = [
   "crates/orbivisor-types/src/authz_eval.rs",
@@ -11243,6 +11369,7 @@ tests = [
   "crates/orbivisord/tests/permissions.rs",
   "web/src/auth/permissions62.test.ts",
   "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/tests/ft_api.rs",
 ]
 [[capability]]
 id = "user-groups"
@@ -11654,8 +11781,11 @@ uses = [
   "cli:vm create",
   "cli:vm set",
   "api:POST /vms/{key}/snapshots/{name}/revert",
+  "error:ft_active",
+  "error:ft_conflict",
+  "feature:vm-ft",
 ]
-plans = [104, 106]
+plans = [104, 106, 177]
 docs = ["docs/guide/security.md#강화-vm", "docs/superpowers/specs/2026-12-14-lockdown-baseline-design.md"]
 code = [
   "crates/orbivisor-api/src/cluster.rs",
@@ -11682,6 +11812,8 @@ code = [
   "web/src/vms/form/FirmwareSection.tsx",
   "web/src/vms/form/GeneralSection.tsx",
   "web/src/vms/hardened.ts",
+  "crates/orbivisor-api/src/ft_api.rs",
+  "crates/orbivisor-types/src/ft.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/scheduler.rs",
@@ -11753,8 +11885,9 @@ uses = [
   "error:key_not_proven",
   "error:too_many_files",
   "error:tpm_in_use",
+  "feature:upgrade-rollback",
 ]
-plans = [105, 168, 170]
+plans = [105, 168, 170, 179]
 docs = [
   "docs/guide/security.md#호스트-신뢰tpm-원격-증명",
   "docs/superpowers/specs/2026-12-14-host-trust-design.md",
@@ -12219,8 +12352,13 @@ uses = [
   "feature:ca-lock",
   "feature:exec-watch",
   "feature:sealed-secrets",
+  "alert:ft_failover",
+  "alert:ft_seed_failed",
+  "alert:ft_unprotected",
+  "feature:upgrade-rollback",
+  "feature:vm-ft",
 ]
-plans = [60, 79, 82, 85]
+plans = [60, 79, 82, 85, 177, 179]
 docs = [
   "docs/guide/cluster.md#경보-규칙",
   "docs/guide/cluster.md#여러-조건-규칙조건-트리",
@@ -12239,11 +12377,14 @@ code = [
   "web/src/alerts/AlertRulesTab.tsx",
   "web/src/alerts/RuleForm.tsx",
   "terraform/internal/resources/kinds.go",
+  "crates/orbivisor-api/src/cluster.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/alerts.rs",
   "web/src/alerts/AlertsPage.test.tsx",
   "web/src/alerts/create/RuleComposer.test.tsx",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/alert/tree.rs",
 ]
 
 [[capability]]
@@ -12442,8 +12583,12 @@ uses = [
   "error:cluster_upgrading",
   "error:name_taken",
   "error:forbidden",
+  "alert:ft_failover",
+  "alert:ft_seed_failed",
+  "alert:ft_unprotected",
+  "feature:vm-ft",
 ]
-plans = [60, 79, 111]
+plans = [60, 79, 111, 177]
 docs = [
   "docs/guide/cluster.md#평가와-상태",
   "docs/guide/cluster.md#보내기와-보낸-기록",
@@ -13560,8 +13705,9 @@ uses = [
   "error:manifest_invalid",
   "error:secret_missing",
   "error:secret_target_changed",
+  "feature:vm-ft",
 ]
-plans = [73, 82, 88]
+plans = [73, 82, 88, 177]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
@@ -13599,12 +13745,14 @@ code = [
   "crates/orbivisorctl/src/cli.rs",
   "crates/orbivisorctl/src/declarative.rs",
   "crates/orbivisorctl/src/main.rs",
+  "crates/orbivisor-api/src/tasks/ft_protect.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
   "crates/orbivisor-api/tests/declarative_kinds_a.rs",
   "crates/orbivisor-api/tests/history_api.rs",
   "crates/orbivisord/tests/declarative.rs",
+  "crates/orbivisor-api/src/declarative/plan.rs",
 ]
 
 [[capability]]
@@ -15252,8 +15400,9 @@ uses = [
   "web:/settings",
   "web:/vms",
   "web:/vms/:name",
+  "feature:vm-ft",
 ]
-plans = [8, 61, 77, 80, 85, 86, 110, 115, 116, 147, 161]
+plans = [8, 61, 77, 80, 85, 86, 110, 115, 116, 147, 161, 177]
 docs = [
   "docs/guide/web-ui.md#메뉴-지도-계획-116",
   "docs/guide/web-ui.md#화면-틀-계획-85",
@@ -15291,6 +15440,8 @@ code = [
   "crates/orbivisor-api/src/metrics.rs",
   "web/src/components/data-table/DataTable.tsx",
   "web/src/vms/VmListPage.tsx",
+  "crates/orbivisor-api/src/placement.rs",
+  "crates/orbivisor-api/src/scheduler.rs",
 ]
 tests = [
   "web/src/dashboard/ClusterDashboard.test.tsx",
@@ -16065,6 +16216,7 @@ code = [
   "crates/orbivisor-api/src/cluster_upgrades/mod.rs",
   "crates/orbivisor-types/src/update_bundle.rs",
   "crates/orbivisorctl/src/upgrade.rs",
+  "crates/orbivisor-api/src/rollback_check.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/update_bundles.rs",
@@ -16318,6 +16470,7 @@ code = [
   "web/src/vms/ft/model.ts",
   "web/src/vms/ft/FtDialog.tsx",
   "web/src/vms/detail/FtCard.tsx",
+  "crates/orbivisor-api/src/authz/mod.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ft.rs",

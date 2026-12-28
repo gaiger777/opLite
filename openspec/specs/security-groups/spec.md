@@ -1,6 +1,6 @@
 # security-groups
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 network · 계보 계획 26, 66, 89, 102, 120 · 안내서 `docs/guide/network.md#vm-방화벽-보안-그룹`
+> 기준 main `834cb920` (2026-12-28) · 도메인 network · 계보 계획 26, 66, 89, 102, 120, 177 · 안내서 `docs/guide/network.md#vm-방화벽-보안-그룹`
 
 ## Purpose
 
@@ -210,13 +210,20 @@ API는 VM을 만들거나 바꿀 때 그 VM의 NIC에 아직 없던 그룹마다
 
 ### Requirement: 실행 중인 VM의 그룹은 Task 없이 바꾼다
 
-API는 실행 중인 VM의 NIC에서 `security_groups`만 바꾸는 `PUT /vms/{key}`를 핫플러그 Task 없이 200으로 받아야 한다(SHALL).
+API는 실행 중인 VM의 NIC에서 `security_groups`만 바꾸는 `PUT /vms/{key}`가 스펙 검사를 통과하면 무중단 이중화에 따른 편집 제한이 있는 경우
+409 `ft_active`로 거절하고, 제한이 없으면 핫플러그 Task 없이 200으로 받아야 한다(SHALL).
 
 #### Scenario: 그룹을 옮긴다
 
-- **GIVEN** 모든 노드가 `hotplug`를 안다
+- **GIVEN** 모든 노드가 `hotplug`를 알고 VM에는 이중화에 따른 편집 제한이 없다
 - **WHEN** 실행 중인 VM의 첫 NIC에서 둘째 NIC로 `web`을 옮긴다
 - **THEN** 200이고 응답 헤더 `orbivisor-task`가 없다
+
+#### Scenario: 이중화 중인 VM에 그룹을 추가한다
+
+- **GIVEN** `spec.ft`가 있는 VM `vm1`이 실행 중이고 사용자에게 `web` 그룹을 걸 권한이 있다
+- **WHEN** `PUT /vms/vm1`로 첫 NIC의 `security_groups`만 `["web"]`으로 바꾼다
+- **THEN** 409 `ft_active`이고 그룹을 바꾸거나 핫플러그 Task를 만들지 않는다
 
 ### Requirement: 규칙마다 맞은 수를 센다
 
@@ -485,7 +492,7 @@ CLI는 `security-group hits`에서 규칙마다의 맞은 수를, `security-grou
 | 조회는 그룹을 쓰는 NIC 수를 덧붙인다 | `crates/orbivisor-api/src/security_groups.rs::count_nics` | `crates/orbivisor-api/tests/security_groups.rs::patch_changes_rules_and_description` `crates/orbivisor-api/tests/security_groups.rs::remote_groups_and_audit_mode` | 시험 |
 | NIC에는 있는 그룹을 8개까지 건다 | `crates/orbivisor-api/src/vms.rs::check_security_groups` `crates/orbivisor-types/src/vm.rs::MAX_NIC_SECURITY_GROUPS` | `crates/orbivisor-api/tests/security_groups.rs::vms_use_existing_groups_which_cannot_be_deleted_while_used` `crates/orbivisor-types/src/vm.rs::validate_checks_nic_security_groups` | 시험 |
 | 새로 거는 그룹에만 권한을 더 본다 | `crates/orbivisor-api/src/vms.rs::check_attachments` `crates/orbivisor-api/src/authz/mod.rs::require_security_groups` | — | 코드 |
-| 실행 중인 VM의 그룹은 Task 없이 바꾼다 | `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/vms.rs::check_running_devices` | `crates/orbivisor-api/tests/security_groups.rs::running_vms_change_groups_without_a_task_and_keep_their_nic_devices` `crates/orbivisor-api/tests/security_groups.rs::groups_of_a_running_vm_can_change` | 시험 |
+| 실행 중인 VM의 그룹은 Task 없이 바꾼다 | `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/vms.rs::check_running_devices` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-types/src/hotplug.rs::hardware_changed` | `crates/orbivisor-api/tests/security_groups.rs::running_vms_change_groups_without_a_task_and_keep_their_nic_devices` `crates/orbivisor-api/tests/security_groups.rs::groups_of_a_running_vm_can_change` | 시험 |
 | 규칙마다 맞은 수를 센다 | `crates/orbivisor-api/src/flows.rs::security_group_hits` `crates/orbivisor-api/src/flows.rs::HitsParams` `crates/orbivisord/src/flows/store.rs::RULE_HOUR` | `crates/orbivisor-api/tests/flows.rs::security_group_hits_count_each_rule` `crates/orbivisor-api/tests/two_nodes.rs::flows_of_both_nodes_are_merged` | 시험 |
 | 저장하기 전에 기록된 흐름에 돌려 본다 | `crates/orbivisor-api/src/security_groups.rs::simulate_security_groups` `crates/orbivisor-types/src/flow_simulate.rs::simulate` `crates/orbivisor-types/src/flow_simulate.rs::apply_change` `crates/orbivisor-api/src/flow_suggestions.rs::simulate_change` | `crates/orbivisor-api/tests/flow_suggestions.rs::a_suggestion_is_simulated_applied_and_enforced` `crates/orbivisor-api/tests/flow_suggestions.rs::apply_needs_group_and_vm_rights` | 시험 |
 | 통신 확인은 어느 규칙이 정했는지 답한다 | `crates/orbivisor-api/src/security_groups.rs::check_security_groups` `crates/orbivisor-api/src/security_groups.rs::path_end` `crates/orbivisor-types/src/flow_simulate/path.rs::check_path` `crates/orbivisor-types/src/flow_simulate/path.rs::judge_side` | `crates/orbivisor-api/tests/security_groups.rs::check_says_which_rule_admits_or_drops_a_connection` `crates/orbivisor-types/src/flow_simulate/path.rs::addresses_and_unknown_peers` `crates/orbivisor-types/src/flow_simulate/path.rs::unsaved_edits_and_audit_groups` | 시험 |
@@ -511,6 +518,7 @@ CLI는 `security-group hits`에서 규칙마다의 맞은 수를, `security-grou
   - 쓰이는 그룹은 지우지 않는다: "옛 revision으로 지운다", "게스트가 아직 놓지 않은 NIC만 남았다". NIC에는 있는 그룹을 8개까지 건다: `sdn-routing` 게이트.
   - 새로 거는 그룹에만 권한을 더 본다: "그룹을 뗀다"와 이미 걸린 그룹. `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared`는 새로 거는 두 시나리오만
     단언하므로 근거를 `코드`로 두었다.
+  - "이중화 중인 VM에 그룹을 추가한다"의 `ft_active` 응답과 Task가 생기지 않는 동작은 코드로 확인했다.
   - 규칙마다 맞은 수를 센다: 기본 기간, 앞날의 `to`, 90일 한도, `truncated_before_ms`, "볼 수 없는 그룹". 답하지 않은 노드는
     같은 모으기를 쓰는 `GET /flows`의 시험만 있다.
   - 저장하기 전에 기록된 흐름에 돌려 본다: 기본 기간, 90일을 넘거나 앞날인 기간의 400, 섞인 판의 409, 한 번에 바꿀 수 있는 수, "흐름을 읽을 수 없다", "잘못된 고침"의 겹친 것과 없는 VM·NIC, 100줄 한도, 관측되지 않은 NIC의 수(API 시험은 0만 본다). 통신 확인은 어느 규칙이 정했는지

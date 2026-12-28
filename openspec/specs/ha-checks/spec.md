@@ -1,6 +1,6 @@
 # ha-checks
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 52, 82 · 안내서 `docs/guide/ha.md#ha-상태-검사`, `docs/guide/ha.md#다중-조건-검사`
+> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 52, 82, 177 · 안내서 `docs/guide/ha.md#ha-상태-검사`, `docs/guide/ha.md#다중-조건-검사`
 
 ## Purpose
 
@@ -314,8 +314,8 @@ API는 `ha-checks`를 알리지 않은 노드가 있으면 모든 검사를, `ru
 
 ### Requirement: 그 노드에서 검사가 영향을 주는 HA VM에만 대응한다
 
-리더는 `migrate`와 `restart_elsewhere`를 그 노드에 자리 잡고 켜기로 된 HA VM 가운데 검사가 영향을 주는 것에만 하고, 영향받는 HA 아닌 VM은 수만
-기록 Task의 `detail`에 적어야 한다(SHALL).
+리더는 그 노드에서 켜기로 된 VM 중 이중화가 소유권을 정하는 VM을 먼저 제외한 뒤, 검사의 영향을 받는 HA VM에만 `migrate`나 `restart_elsewhere`로
+대응하고 영향받는 비HA VM은 수만 기록 Task의 `detail`에 적어야 한다(SHALL).
 
 #### Scenario: 스토리지 역할
 
@@ -338,8 +338,15 @@ API는 `ha-checks`를 알리지 않은 노드가 있으면 모든 검사를, `ru
 #### Scenario: 노드 역할과 트리
 
 - **WHEN** 역할 `node`·`management`의 검사나 트리 검사가 실패한다
-- **THEN** 역할 `node`·`management`는 노드의 모든 VM에, 트리는 링크·핑·풀 잎 가운데 하나라도 영향을 주는 VM에(그런 잎이 없으면 모든 VM에)
-  영향을 준다
+- **THEN** `node`·`management`는 앞선 조건을 통과한 모든 VM에 영향을 준다
+- **AND** 트리는 그중 링크·핑·풀 잎 하나라도 영향을 주는 VM에, 그런 잎이 없으면 앞선 조건을 통과한 모든 VM에 영향을 준다
+
+#### Scenario: 이중화가 소유권을 정하는 VM
+
+- **GIVEN** `db`의 `status.ft.state.kind`는 `protected`이고 `web`은 보호가 끝났어도 합칠 쓰기(`status.ft.overlay`)가 남아 있다
+- **WHEN** 그 노드의 `node` 또는 `management` 검사가 실패한다
+- **THEN** 역할을 따지기 전에 두 VM을 모두 제외하므로 옮기거나 다른 노드에서 다시 켜도록 요청하지 않는다
+- **AND** HA가 꺼진 VM이라도 이 조건에 해당하면 `detail`의 비HA VM 수에 넣지 않는다
 
 ### Requirement: 옮기기 대응은 막는 검사가 없는 노드로 라이브 마이그레이션한다
 
@@ -395,8 +402,8 @@ API는 `ha-checks`를 알리지 않은 노드가 있으면 모든 검사를, `ru
 
 ### Requirement: 노드는 끄기 요청을 받으면 디스크를 놓은 뒤에 VM을 넘긴다
 
-노드는 자기에게 온 `status.ha.evict`가 있는 켜기로 된 HA VM의 QEMU를 SIGKILL로 끝내고 파일 디스크의 쓰기를 내보내고 디스크 볼륨을 끈 뒤에만 요청을
-지우며 `relocate_from`을 써야 한다(SHALL).
+노드는 켜기로 된 HA VM에 자기 노드를 가리키는 `status.ha.evict`가 있고 이중화가 소유권을 정하지 않을 때만 QEMU를 SIGKILL로 끝내고 파일 디스크의 쓰기를
+내보내고 디스크 볼륨을 끈 뒤 요청을 지우며 `relocate_from`을 기록해야 한다(SHALL).
 
 #### Scenario: VM을 껐다
 
@@ -413,6 +420,12 @@ API는 `ha-checks`를 알리지 않은 노드가 있으면 모든 검사를, `ru
 
 - **WHEN** 요청이 다른 노드에 온 것이거나 VM을 끄기로 했거나 HA를 껐다
 - **THEN** VM을 끄지 않고 요청만 지운다
+
+#### Scenario: 끄기 요청을 처리할 때 이중화가 소유권을 정한다
+
+- **GIVEN** 이 노드에 `status.ha.evict`가 남아 있다
+- **WHEN** 노드가 요청을 처리하려는데 `status.ft.state.kind`가 `protected`이거나 `status.ft.overlay`가 남아 있다
+- **THEN** 지난 요청으로 보아 `evict`만 지우고, 이 요청으로 QEMU를 끄거나 디스크를 놓거나 `relocate_from`을 새로 적지 않는다
 
 ### Requirement: 거두지 않은 끄기 요청은 까닭을 다시 보고 전원 끄기로 넘긴다
 
@@ -568,10 +581,10 @@ CLI의 `ha-check`는 `ha-check list`·`ha-check get`·`ha-check create`·`ha-che
 | 클러스터 링크마다 자동 검사를 스스로 만든다 | `crates/orbivisord/src/checks.rs::auto_checks` `crates/orbivisord/src/checks.rs::remember_auto` `crates/orbivisor-api/src/ha_health.rs::rule` `crates/orbivisor-types/src/ha_check.rs::AUTO_PREFIX` | `crates/orbivisord/src/checks.rs::auto_checks_follow_the_cluster_links` `crates/orbivisord/src/checks.rs::auto_checks_keep_the_interface_that_lost_its_address` `crates/orbivisor-api/tests/ha.rs::a_failing_cluster_link_only_warns` `crates/orbivisor-api/tests/ha_checks.rs::invalid_checks_are_rejected` | 시험 |
 | 리더는 grace가 지난 실패에 대응하고 기록한다 | `crates/orbivisor-api/src/ha_health.rs::observe` `crates/orbivisor-api/src/ha_health.rs::decide` `crates/orbivisor-api/src/ha_health.rs::record_check` `crates/orbivisor-api/src/ha.rs::tick` `crates/orbivisor-api/src/ha_health.rs::migrate` `crates/orbivisor-api/src/ha_health.rs::restart_elsewhere` | `crates/orbivisor-api/tests/ha.rs::a_failing_check_warns_once_after_its_grace` `crates/orbivisor-api/src/ha_health.rs::grace_restarts_on_a_new_term_and_after_recovery` | 시험 |
 | 과반이 실패하면 공유 장비 문제로 보고 경고만 한다 | `crates/orbivisor-api/src/ha_health.rs::shared` `crates/orbivisor-api/src/ha_health.rs::tally` `crates/orbivisor-api/src/ha_health.rs::observe` `crates/orbivisor-types/src/ha_check/tree.rs::decide` | `crates/orbivisor-api/tests/ha.rs::a_check_failing_on_most_nodes_only_warns` `crates/orbivisor-api/src/ha_health.rs::a_failure_on_most_reporting_nodes_is_shared_and_unknown_does_not_count` `crates/orbivisor-api/src/ha_health.rs::a_shared_failure_that_ends_restarts_the_grace_of_the_rest` `crates/orbivisor-api/src/ha_health.rs::a_tree_true_on_most_nodes_only_warns` | 시험 |
-| 그 노드에서 검사가 영향을 주는 HA VM에만 대응한다 | `crates/orbivisor-api/src/ha_health.rs::affects` `crates/orbivisor-api/src/ha_health.rs::affected` `crates/orbivisor-api/src/ha_health.rs::bridges_behind` | `crates/orbivisor-api/src/ha_health.rs::storage_checks_affect_vms_with_disks_on_the_pool_or_on_shared_pools` `crates/orbivisor-api/src/ha_health.rs::vm_checks_follow_masters_to_bridges_and_the_underlay_to_vxlan` `crates/orbivisor-api/tests/ha.rs::a_vm_network_check_migrates_the_ha_vms_on_its_bridge` | 시험 |
+| 그 노드에서 검사가 영향을 주는 HA VM에만 대응한다 | `crates/orbivisor-api/src/ha_health.rs::affects` `crates/orbivisor-api/src/ha_health.rs::affected` `crates/orbivisor-api/src/ha_health.rs::bridges_behind` `crates/orbivisor-api/src/ha_health.rs::decide` `crates/orbivisor-api/src/ha_health.rs::decide_tree` `crates/orbivisor-api/src/ha_health.rs::react` `crates/orbivisor-types/src/ft.rs::ft_decides` `crates/orbivisor-types/src/ft.rs::decides` | `crates/orbivisor-api/src/ha_health.rs::storage_checks_affect_vms_with_disks_on_the_pool_or_on_shared_pools` `crates/orbivisor-api/src/ha_health.rs::vm_checks_follow_masters_to_bridges_and_the_underlay_to_vxlan` `crates/orbivisor-api/tests/ha.rs::a_vm_network_check_migrates_the_ha_vms_on_its_bridge` `crates/orbivisor-api/src/ha_health.rs::a_node_override_target_is_used_for_that_node` | 시험 |
 | 옮기기 대응은 막는 검사가 없는 노드로 라이브 마이그레이션한다 | `crates/orbivisor-api/src/ha_health.rs::migrate` `crates/orbivisor-api/src/ha_health.rs::relocated_too_often` `crates/orbivisor-api/src/ha_health.rs::count_relocation` `crates/orbivisor-api/src/ha_health.rs::MIGRATE_RETRY` `crates/orbivisor-api/src/ha_health.rs::blocks` | `crates/orbivisor-api/tests/ha.rs::a_vm_network_check_migrates_the_ha_vms_on_its_bridge` | 시험 |
 | 다른 노드에서 다시 켜기는 받을 노드가 있는 VM에만 끄기를 요청한다 | `crates/orbivisor-api/src/ha_health.rs::restart_elsewhere` `crates/orbivisor-api/src/ha_health.rs::clear_check_errors` `crates/orbivisor-api/src/vms.rs::start_migration` | `crates/orbivisor-api/tests/ha.rs::a_failing_storage_check_restarts_the_ha_vms_of_its_pool_elsewhere` `crates/orbivisor-api/tests/ha.rs::restart_elsewhere_needs_a_node_that_can_take_the_vm` `crates/orbivisor-api/tests/migrate.rs::a_vm_being_restarted_elsewhere_by_an_ha_check_is_busy` `crates/orbivisord/tests/ha.rs::a_failing_storage_check_restarts_the_ha_vm_on_another_node` | 시험 |
-| 노드는 끄기 요청을 받으면 디스크를 놓은 뒤에 VM을 넘긴다 | `crates/orbivisor-reconciler/src/worker.rs::evict` `crates/orbivisor-reconciler/src/worker.rs::drop_stale_evict` | `crates/orbivisor-reconciler/tests/ha.rs::an_evicted_ha_vm_is_killed_and_handed_back_to_the_leader` `crates/orbivisor-reconciler/tests/ha.rs::killing_an_evicted_vm_is_not_counted_as_a_crash` `crates/orbivisor-reconciler/tests/ha.rs::an_evicted_vm_releases_its_disks_before_it_is_handed_back` `crates/orbivisor-reconciler/tests/ha.rs::an_evicted_vm_flushes_its_disks_before_it_is_handed_back` `crates/orbivisor-reconciler/tests/ha.rs::stale_evict_requests_are_dropped_without_killing` `crates/orbivisor-reconciler/tests/ha.rs::an_unkillable_vm_keeps_the_evict_request_and_is_retried` | 시험 |
+| 노드는 끄기 요청을 받으면 디스크를 놓은 뒤에 VM을 넘긴다 | `crates/orbivisor-reconciler/src/worker.rs::evict` `crates/orbivisor-reconciler/src/worker.rs::drop_stale_evict` `crates/orbivisor-types/src/ft.rs::ft_decides` `crates/orbivisor-types/src/ft.rs::decides` | `crates/orbivisor-reconciler/tests/ha.rs::an_evicted_ha_vm_is_killed_and_handed_back_to_the_leader` `crates/orbivisor-reconciler/tests/ha.rs::killing_an_evicted_vm_is_not_counted_as_a_crash` `crates/orbivisor-reconciler/tests/ha.rs::an_evicted_vm_releases_its_disks_before_it_is_handed_back` `crates/orbivisor-reconciler/tests/ha.rs::an_evicted_vm_flushes_its_disks_before_it_is_handed_back` `crates/orbivisor-reconciler/tests/ha.rs::stale_evict_requests_are_dropped_without_killing` `crates/orbivisor-reconciler/tests/ha.rs::an_unkillable_vm_keeps_the_evict_request_and_is_retried` `crates/orbivisor-reconciler/tests/ha.rs::an_evict_request_does_not_stop_a_protected_vm` | 시험 |
 | 거두지 않은 끄기 요청은 까닭을 다시 보고 전원 끄기로 넘긴다 | `crates/orbivisor-api/src/ha_health.rs::follow_evictions` `crates/orbivisor-api/src/ha_health.rs::escalate` `crates/orbivisor-api/src/ha_health.rs::withdraw` `crates/orbivisor-api/src/ha_health.rs::still_failing` `crates/orbivisor-api/src/ha_health.rs::EVICT_TIMEOUT` | `crates/orbivisor-api/tests/ha.rs::a_node_that_does_not_stop_the_vm_is_powered_off_or_left_alone` `crates/orbivisor-api/tests/ha.rs::an_evict_request_whose_reason_is_gone_is_withdrawn_instead_of_powering_off` `crates/orbivisor-api/tests/ha.rs::escalated_requests_are_escalated_once_per_node_and_withdrawn_on_recovery` | 시험 |
 | 전원 끄기 대응은 전원 끄기 설정이 있는 다른 노드에만 요청한다 | `crates/orbivisor-api/src/ha_health.rs::fence` `crates/orbivisor-api/src/ha.rs::fence_power` | `crates/orbivisor-api/tests/ha.rs::a_fence_check_powers_off_the_node_or_records_that_it_cannot` `crates/orbivisor-api/src/ha_health.rs::the_leader_is_never_powered_off_by_a_tree` | 시험 |
 | 검사가 실패한 노드로는 영향받는 VM을 옮기지 않는다 | `crates/orbivisor-api/src/ha_health.rs::blocks` | `crates/orbivisor-api/src/ha_health.rs::only_failing_storage_and_vm_checks_that_affect_the_vm_block_a_node` `crates/orbivisor-api/tests/ha.rs::recovery_avoids_a_node_failing_a_storage_check` `crates/orbivisor-api/tests/ha.rs::relocation_and_failback_avoid_a_node_failing_a_storage_check` | 시험 |
@@ -593,11 +606,12 @@ CLI의 `ha-check`는 `ha-check list`·`ha-check get`·`ha-check create`·`ha-che
     검사에도 역할 `node`를 받고 그 역할에서도 `pool`을 받는다(같은 문서의 다중 조건 절은 맞게 적었다).
   - `crates/orbivisor-api/src/declarative/kinds/ha_check.rs`의 머리 주석 — 스스로 만드는 링크 검사의 이름이 `auto-` — 코드는 `cluster-link-`다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - "끄기 요청을 처리할 때 이중화가 소유권을 정한다"에서 `overlay`만 남은 경우와 디스크 해제·`relocate_from` 생략. 보호 상태의 시험은 `evict`가 지워지고 QEMU의 PID가 같은지 본다.
   - 클러스터를 읽는 사람은 보고 관리자만 바꾼다: "읽은 리비전으로 바꾸거나 지운다"(이 API를 부르는 시험은 없고 공통 처리만 읽었다).
   - 모든 노드가 기능을 알 때만 만들고 대응한다: "트리를 모르는 노드가 남은 채 검사가 실패한다"의 관찰 모드와 대상 하나짜리 검사.
   - 풀 경로는 풀 종류마다 실제로 읽어 본다: 공유 LVM과 RBD의 판정을 검사기까지 이은 시험은 없고(드라이버 함수의 시험만 있다), "마운트가 사라진 공유 디렉터리"도 없다.
   - 리더는 grace가 지난 실패에 대응하고 기록한다: "노드 장애를 복구하는 중이다", "대응마다 남는 기록의 수"의 둘째 줄.
-  - 그 노드에서 검사가 영향을 주는 HA VM에만 대응한다: "노드 역할과 트리".
+  - 그 노드에서 검사가 영향을 주는 HA VM에만 대응한다: "노드 역할과 트리"와 "이중화가 소유권을 정하는 VM"의 `node`·`management` 역할, `overlay` 및 비HA 수 제외. `protected`인 VM의 제외는 `vm` 역할의 링크 검사 시험이 확인한다.
   - 옮기기 대응은 막는 검사가 없는 노드로 라이브 마이그레이션한다: "거절된 마이그레이션", 셋째 VM을 앞의 것이 끝난 뒤 옮기는 것(시험은 기다리는 것까지만 본다).
   - 거두지 않은 끄기 요청은 까닭을 다시 보고 전원 끄기로 넘긴다: "얼린 노드와 유지보수 노드", "리더 자신이거나 리더가 바뀌었다".
   - 전원 끄기 대응은 전원 끄기 설정이 있는 다른 노드에만 요청한다: 대상 하나짜리 검사에서 리더 자신이 실패할 때.

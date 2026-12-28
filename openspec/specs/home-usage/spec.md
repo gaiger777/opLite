@@ -1,6 +1,6 @@
 # home-usage
 
-> 기준 main `79184548` (2026-12-27) · 도메인 web · 계보 계획 80, 85, 86, 147, 161 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
+> 기준 main `834cb920` (2026-12-28) · 도메인 web · 계보 계획 80, 85, 86, 147, 161, 177 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
 
 ## Purpose
 
@@ -148,8 +148,8 @@
 
 ### Requirement: 한도가 있으면 할당은 켜기로 된 VM을 할당 가능으로 나눈 것이다
 
-웹의 자원 카드는 `GET /capacity`의 합에 `limits`가 있으면 할당을 켜기로 된 VM의 몫 ÷ 할당 가능으로 보이고, `limits.vcpus_defined`나 `limits.memory_defined_mib`가 있는 자원에만 "만든 VM 전체"를 따로 두며,
-실행 중은 보이지 않아야 한다(SHALL).
+웹의 자원 카드는 `GET /capacity`의 합에 `limits`가 있으면 할당을 켜기로 된 VM의 몫 ÷ 할당 가능으로 보이고, `limits.vcpus_defined`나 `limits.memory_defined_mib`가
+있는 자원에만 이중화 보조 몫을 포함한 "만든 VM 전체"를 따로 표시하며 "실행 중"은 보이지 않아야 한다(SHALL).
 
 #### Scenario: 거의 찬 CPU
 
@@ -172,6 +172,15 @@
 
 - **WHEN** 합의 `host_reserve_mib`가 0보다 크고 노드의 메모리 배율이 모두 같다
 - **THEN** 메모리의 덧붙임에 뺀 호스트 예약이 함께 적힌다
+
+#### Scenario: 꺼진 VM의 보조 자리
+
+- **GIVEN** 공유 vCPU 2개와 보통 메모리 1024 MiB를 지정한 VM 하나가 `stopped`이고 주 노드 `n1`과 보조 노드 `n2`가 모두 온라인이다
+- **WHEN** 오버커밋 한도가 있는 클러스터에서 자원 카드를 본다
+- **THEN** 이 VM은 켜기로 된 VM의 할당에 들지 않지만 "만든 VM 전체"에는 주와 보조를 더해 4 vCPU와 3072 MiB가 반영된다
+- **AND** `spec.ft`가 있을 때만 보조를 센다. `status.ft.secondary`를 우선하고 기록된 보조가 없으면 `spec.ft.secondary_node`를 쓰며, `spec.node`와 같은 노드이면 따로 세지 않는다
+- **AND** 보조의 메모리 몫은 보통 메모리와 체크포인트의 합이므로 `hugepages` VM도 체크포인트는 포함한다
+- **AND** 같은 보통 메모리 VM에 `spec.node`가 없고 온라인 보조 `n2`만 지정돼 있으면 "만든 VM 전체"에는 2 vCPU와 2048 MiB를 더한다
 
 ### Requirement: 한도를 넘은 노드가 있으면 그 자원의 할당에 초과를 붙인다
 
@@ -720,7 +729,7 @@
 | 할당은 전원과 상관없이 있는 모든 VM의 몫이다 | `web/src/dashboard/ResourcesWidget.tsx::definedOf` `web/src/dashboard/ResourcesWidget.tsx::clusterDefined` `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
 | 모든 VM을 볼 수 없으면 목록으로 할당을 세지 않는다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` `web/src/dashboard/VmUsageWidget.tsx::hostsOf` `web/src/dashboard/VmUsageWidget.tsx::HostAlloc` | `web/src/dashboard/ClusterDashboard.test.tsx` `web/src/dashboard/vmUsageGroups.test.ts` | 시험 |
 | 할당의 넘침은 중립이고 실행 중의 넘침만 주의한다 | `web/src/dashboard/MeterFacts.tsx::Ratio` `web/src/dashboard/MeterFacts.tsx::AllocValue` `web/src/physical/capacity.ts::LEGACY_CPU_WARN_RATIO` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
-| 한도가 있으면 할당은 켜기로 된 VM을 할당 가능으로 나눈 것이다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` `web/src/dashboard/ResourcesWidget.tsx::DefinedValue` `web/src/dashboard/ResourcesWidget.tsx::AllocHelp` `web/src/dashboard/MeterFacts.tsx::LimitValue` `web/src/dashboard/texts.ts::shortRatio` `crates/orbivisor-api/src/overcommit_api.rs::defined_on` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 (실기 미확인) |
+| 한도가 있으면 할당은 켜기로 된 VM을 할당 가능으로 나눈 것이다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` `web/src/dashboard/ResourcesWidget.tsx::DefinedValue` `web/src/dashboard/ResourcesWidget.tsx::AllocHelp` `web/src/dashboard/MeterFacts.tsx::LimitValue` `web/src/dashboard/texts.ts::shortRatio` `crates/orbivisor-api/src/overcommit_api.rs::defined_on` `crates/orbivisor-api/src/overcommit_api.rs::attach` `crates/orbivisor-api/src/overcommit_api.rs::node_limits_with` `crates/orbivisor-api/src/placement.rs::ft_secondary` `crates/orbivisor-api/src/placement.rs::Load` `crates/orbivisor-api/src/scheduler.rs::vm_small_mib` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 (실기 미확인) |
 | 한도를 넘은 노드가 있으면 그 자원의 할당에 초과를 붙인다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` `web/src/dashboard/MeterFacts.tsx::OverTag` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
 | 스토리지 카드는 디스크마다 한 번 세고 사용을 둘로 나눈다 | `web/src/physical/disks.ts::clusterDisks` `web/src/physical/disks.ts::otherUsed` `web/src/physical/disks.ts::diskTotalText` `web/src/dashboard/ResourcesWidget.tsx::fillText` | `web/src/dashboard/Home.test.tsx` `web/src/physical/disks.test.ts` `web/src/dashboard/usage.test.ts` `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
 | 네트워크의 지금 값은 노드의 마지막 점을 더한 것이다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` `web/src/dashboard/usage.ts::rateText` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
@@ -765,6 +774,7 @@
   - 같은 절 "VM별 사용량" — 요약은 모든 VM의 실행·정지·실패 수다 — 사용자가 볼 수 있는 VM의 수다. `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget`
   - `docs/guide/capacity.md` 오버커밋의 "새 클러스터와 업그레이드한 클러스터" — 홈 용량 카드가 추천값을 넣고 미리 보기를 권한다 — 자원 줄 아래의 한 줄이고 설정으로 가는 링크만 있다. `web/src/dashboard/OvercommitNudge.tsx::OvercommitNudge`
 - **시험이 없는 시나리오**(저장소의 시험에서 개별 조건을 직접 확인하지 않는 경우):
+  - "꺼진 VM의 보조 자리"에서 주와 보조의 정의량을 합쳐 카드에 반영하는 과정. 웹 시험은 `/capacity` 응답의 합을 정해 두고 화면을 확인한다.
   - 사라진 노드 ID가 남은 할당, 720개 창의 첫 묶음, 큰 차트의 자원별 계열, 8.5rem 경계와 게스트 OS 표시 조합은 코드로 확인했다.
   - 시각 차이 16초가 3칸인 경우는 임시 Vitest에서 확인했다. 저장소의 회귀 시험에는 포함되지 않는다.
   - 한 방향만 있는 기록, 기간 재선택과 로그인 시 덮어쓰기, 설정에서 권유 닫기, 노드 필터와 요약의 범위, 장기 기록 실패, 볼륨 측정 시각 누락, 옛 순위와 현재 목록의 차이는 코드로 확인했다.

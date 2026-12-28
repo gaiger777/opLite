@@ -1,6 +1,6 @@
 # backup-copies
 
-> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 38, 41, 68 · 안내서 `docs/guide/backup.md#원격-복제dr`
+> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 38, 41, 68, 177 · 안내서 `docs/guide/backup.md#원격-복제dr`
 
 ## Purpose
 
@@ -398,8 +398,8 @@ API는 낮은 버전의 노드가 있거나 백업에 든 증분 부모·TPM·Se
 
 ### Requirement: 받은 VM 스펙은 이 클러스터에 맞게 고쳐 적는다
 
-API는 받은 VM 스펙에서 폴더와 로컬 복제 대상을 늘 버리고, HA 세부·배치·핫플러그 상한·설치 매체·템플릿 표시는 그 기능을 모르는 노드가
-있을 때만 버려 저장해야 한다(SHALL).
+API는 다른 클러스터에서 백업을 받을 때 VM 스펙의 폴더·로컬 복제 대상·무중단 이중화 설정을 항상 지우고, HA 세부 설정·배치·핫플러그 상한·설치 매체·템플릿 표시는
+해당 기능을 모르는 노드가 있을 때만 지워야 한다(SHALL).
 
 #### Scenario: 폴더와 복제 대상
 
@@ -420,8 +420,14 @@ API는 받은 VM 스펙에서 폴더와 로컬 복제 대상을 늘 버리고, H
 
 #### Scenario: 앱 감시 모드를 모르는 노드
 
-- **WHEN** HA 세부 설정은 지원하지만 `guest-watch-app`을 알리지 않은 노드가 있는 곳에서 `ha.guest_watch.mode`가 `app`인 백업을 받는다
+- **WHEN** 모든 노드가 `ha-placement`와 `fast-ha`를 알리지만 `guest-watch-app`을 알리지 않은 노드가 있는 곳에서 `ha.guest_watch.mode`가 `app`인 백업을 받는다
 - **THEN** 감시 모드를 기본값 `agent`로 바꾸고 감시 시간은 남긴다
+
+#### Scenario: 받는 쪽도 이중화를 지원한다
+
+- **GIVEN** 받는 클러스터의 모든 노드가 `vm-ft`를 알린다
+- **WHEN** `vm_spec.ft`에 보조 노드를 지정한 백업을 풀이나 백업 저장소로 받는다
+- **THEN** 두 경우 모두 사본의 `spec.vm_spec`에 `ft`가 없다
 
 ### Requirement: 증분 사본은 맞는 부모 사본이 있을 때만 받는다
 
@@ -740,7 +746,7 @@ CLI는 `backup replicate`와 `backup copy`에서 Task를 만들고 `--wait`가 �
 | 받기는 이 노드가 쓸 풀이나 저장소와 올바른 매니페스트만 받는다 | `crates/orbivisor-api/src/backup_receive.rs::receive_backup` `crates/orbivisor-api/src/backup_receive.rs::pool_root` `crates/orbivisor-api/src/backup_receive.rs::check_manifest` `crates/orbivisor-api/src/backup_receive.rs::check_space` `crates/orbivisor-api/src/backup_receive.rs::receive_store` `crates/orbivisor-api/src/backups.rs::check_store` | `crates/orbivisor-api/tests/backup_receive.rs::receive_checks_the_pool_and_the_manifest` `crates/orbivisor-api/tests/backup_receive.rs::sizes_are_limited_by_the_manifest_and_the_pool` | 시험 |
 | 같은 원본의 사본은 풀이나 저장소마다 하나다 | `crates/orbivisor-api/src/backup_receive.rs::receive_backup` `crates/orbivisor-api/src/backup_receive.rs::receive_store` `crates/orbivisor-api/src/tasks/replicate.rs::origin` | `crates/orbivisor-api/tests/backup_receive.rs::a_second_copy_of_the_same_origin_is_refused` | 시험 |
 | 클러스터의 노드가 모르는 백업은 받지 않는다 | `crates/orbivisor-api/src/backup_receive.rs::receive_backup` `crates/orbivisor-api/src/backup_receive.rs::adapt_spec` `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/backup_receive.rs::receive_store` `crates/orbivisor-api/src/containers.rs::require_containers` | `crates/orbivisor-api/tests/backup_receive.rs::receive_waits_for_every_node_to_run_this_build` `crates/orbivisor-api/tests/backup_receive.rs::incremental_copies_wait_for_every_node_to_know_incremental_replication` `crates/orbivisor-api/tests/backup_receive.rs::tpm_backups_wait_for_vtpm_and_keep_the_tpm_state` `crates/orbivisor-api/tests/containers.rs::containers_are_not_received_from_other_clusters` | 시험 |
-| 받은 VM 스펙은 이 클러스터에 맞게 고쳐 적는다 | `crates/orbivisor-api/src/backup_receive.rs::adapt_spec` `crates/orbivisor-api/src/backup_receive.rs::drop_install_media` `crates/orbivisor-api/src/backup_receive.rs::drop_templates` `crates/orbivisor-types/src/vm.rs::GuestWatchMode` | `crates/orbivisor-api/tests/backup_receive.rs::the_folder_of_the_sending_cluster_is_dropped` `crates/orbivisor-api/tests/backup_receive.rs::received_copies_drop_the_replication_targets` `crates/orbivisor-api/tests/backup_receive.rs::an_ha_policy_object_is_kept_only_when_every_node_knows_it` `crates/orbivisor-api/tests/backup_receive.rs::install_media_is_kept_only_when_every_node_knows_it` | 시험 |
+| 받은 VM 스펙은 이 클러스터에 맞게 고쳐 적는다 | `crates/orbivisor-api/src/backup_receive.rs::adapt_spec` `crates/orbivisor-api/src/backup_receive.rs::drop_install_media` `crates/orbivisor-api/src/backup_receive.rs::drop_templates` `crates/orbivisor-types/src/vm.rs::GuestWatchMode` `crates/orbivisor-api/src/backup_receive.rs::receive_backup` `crates/orbivisor-api/src/backup_receive.rs::receive_store` | `crates/orbivisor-api/tests/backup_receive.rs::the_folder_of_the_sending_cluster_is_dropped` `crates/orbivisor-api/tests/backup_receive.rs::received_copies_drop_the_replication_targets` `crates/orbivisor-api/tests/backup_receive.rs::an_ha_policy_object_is_kept_only_when_every_node_knows_it` `crates/orbivisor-api/tests/backup_receive.rs::install_media_is_kept_only_when_every_node_knows_it` | 시험 |
 | 증분 사본은 맞는 부모 사본이 있을 때만 받는다 | `crates/orbivisor-api/src/backup_receive.rs::check_parent_copy` `crates/orbivisor-api/src/backup_receive.rs::complete_backup` | `crates/orbivisor-api/tests/backup_receive.rs::an_incremental_copy_needs_a_matching_parent_copy` `crates/orbivisor-api/tests/backup_receive.rs::completing_an_incremental_copy_checks_its_parent_copy_again` | 시험 |
 | 파일은 매니페스트의 이름과 크기로만 받는다 | `crates/orbivisor-api/src/backup_receive.rs::put_backup_file` `crates/orbivisor-api/src/backup_receive.rs::receive_file` `crates/orbivisor-api/src/backup_receive.rs::ReceivingFile` `crates/orbivisor-api/src/backup_receive.rs::receiving_dir` `crates/orbivisor-api/src/state.rs::receive_idle_timeout` `crates/orbivisor-api/src/backup_receive.rs::expected_files` | `crates/orbivisor-api/tests/backup_receive.rs::files_are_hashed_and_overwritten_and_limited_to_the_manifest` `crates/orbivisor-api/tests/backup_receive.rs::sizes_are_limited_by_the_manifest_and_the_pool` `crates/orbivisor-api/tests/backup_receive.rs::the_same_file_is_received_once_at_a_time` `crates/orbivisor-api/tests/backup_receive.rs::a_stalled_upload_is_cut_off` `crates/orbivisor-api/tests/backup_receive.rs::files_of_a_backup_on_another_node_are_refused` | 시험 |
 | 풀 사본은 모든 파일이 있을 때만 준비된다 | `crates/orbivisor-api/src/backup_receive.rs::complete_backup` `crates/orbivisor-api/src/backups.rs::check_not_deleting` | `crates/orbivisor-api/tests/backup_receive.rs::complete_needs_every_file_and_writes_the_manifest_with_the_local_id` `crates/orbivisor-api/tests/backup_receive.rs::a_backup_being_deleted_is_not_completed` `crates/orbivisor-api/tests/backup_receive.rs::an_incremental_copy_records_its_parent_copy` | 시험 |
@@ -781,6 +787,7 @@ CLI는 `backup replicate`와 `backup copy`에서 Task를 만들고 `--wait`가 �
   - 작업의 사본: 스케줄러가 복사 Task를 실제로 만드는 것(시험은 고르기만 본다), 노드마다 복제 Task 하나와 `max_concurrent`, 꺼 둔 작업, 낮은 버전의 노드.
   - 풀 백업의 복제: 답을 120초까지 기다리는 것. 저장소 백업의 복제: `backup-store`를 모르는 원격, 완료 때 빠진 청크 다시 보내기.
   - 사본 받기의 권한: 청크 경로 둘, 폴더에서만 `backup.create`를 가진 사용자의 거절. 같은 원본의 사본: 저장소 쪽. 노드가 모르는 백업: Secure Boot, 게스트 에이전트, 게스트 도구, `backup-store`.
+  - 받은 VM 스펙에서 이중화 설정을 지우는 두 경로와 앱 감시 모드를 `agent`로 바꾸는 경우는 코드로 확인했다.
   - 저장소로 받기: 어긋난 요청의 400, 409 `store_not_ready`·`store_read_only`.
   - 저장소 사본: 청크 하나의 400과 204라는 상태 코드(다른 키나 깨진 객체를 거절하는 것은 저장소의 단위 시험이 있다), 4097개의 400, 503과 409
     `store_not_on_node`, 파일 이름과 크기의 400, 매니페스트와 다른 인덱스의 400(한도의 셈은 `index_limits_follow_the_disk_size`가 본다).

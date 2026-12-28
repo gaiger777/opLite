@@ -1,6 +1,6 @@
 # vm-import
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 29, 30, 80, 116 · 안내서 `docs/guide/backup.md#vmware에서-가져오기`
+> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 29, 30, 80, 116, 177 · 안내서 `docs/guide/backup.md#vmware에서-가져오기`
 
 ## Purpose
 
@@ -385,7 +385,7 @@ API는 `POST /vm-imports/{key}/run`에서 준 값은 그대로, 주지 않은 �
 
 ### Requirement: 가져온 VM은 원본의 보안 표시를 옮기지 않은 꺼진 VM이다
 
-노드는 새 VM을 `q35`의 꺼진 VM으로 만들고, 강화·기밀·디스크 암호화·TPM·Secure Boot·고가용성·복제를 모두 끈 채 두어야 한다(SHALL).
+노드는 가져온 VM을 노드가 배정되지 않은 `q35`의 꺼진 VM으로 만들고, 강화·기밀·디스크 암호화·TPM·Secure Boot·고가용성·로컬 복제·무중단 이중화를 모두 끈 채 두어야 한다(SHALL).
 
 #### Scenario: 원본 MAC을 지킨다
 
@@ -401,6 +401,12 @@ API는 `POST /vm-imports/{key}/run`에서 준 값은 그대로, 주지 않은 �
 
 - **WHEN** `keep_macs`를 거짓으로 주어 실행한다
 - **THEN** 새 VM의 NIC는 원본과 다른 새 MAC을 받고 원본 MAC이 겹치는지 보지 않는다
+
+#### Scenario: 가져온 VM의 가용성 설정
+
+- **WHEN** OVA에서 `web`을 가져온다
+- **THEN** `web`의 `spec.machine`은 `q35`이고 `spec.power`는 `stopped`다
+- **AND** `spec.node`, `spec.ha`, `spec.ft`가 없고 `spec.replication`은 비어 있다
 
 ### Requirement: 쉬고 있는 가져오기만 실행한다
 
@@ -787,7 +793,7 @@ CLI는 `import ova`, `import esxi-browse`, `import esxi`, `import list`, `import
 | ESXi 비밀번호는 요청을 받은 노드의 메모리에만 둔다 | `crates/orbivisor-api/src/vm_imports.rs::ImportCredentials`, `crates/orbivisor-api/src/vm_imports.rs::check_credentials`, `crates/orbivisor-api/src/vm_imports.rs::sweep`, `crates/orbivisor-api/src/vm_imports.rs::delete_import`, `web/src/migrate/create/esxi.tsx::esxiSpec` | `crates/orbivisor-types/src/vm_import.rs::esxi_source_has_no_password`, `crates/orbivisor-api/tests/vm_imports.rs::esxi_run_without_credentials_fails_the_import`, `crates/orbivisor-api/tests/vm_imports.rs::startup_fails_esxi_imports_whose_credentials_are_lost`, `crates/orbivisor-api/tests/vm_import_tasks.rs::esxi_import_without_credentials_fails`, `web/src/migrate/create/esxi.test.tsx` | 시험 |
 | 제안은 게스트 OS와 원본 하드웨어에서 정한다 | `crates/orbivisor-types/src/vm_import.rs::propose` | `crates/orbivisor-types/src/vm_import.rs::linux_gets_virtio`, `crates/orbivisor-types/src/vm_import.rs::windows_gets_sata_and_e1000e`, `crates/orbivisor-types/src/vm_import.rs::splits_cores_into_sockets`, `crates/orbivisor-types/src/vm_import.rs::too_many_sata_disks_fall_back_to_virtio_blk`, `crates/orbivisor-types/src/vm_import.rs::maps_networks_with_the_same_name`, `crates/orbivisor-types/src/vm_import.rs::source_macs_warn_to_power_off_the_original`, `crates/orbivisor-types/src/vm_import.rs::small_memory_becomes_minimum_with_warning`, `crates/orbivisor-types/src/vm_import.rs::huge_memory_becomes_minimum_with_warning`, `crates/orbivisor-types/src/vm_import.rs::uefi_warns_about_boot_entries` | 시험 |
 | 실행 값은 제안보다 앞서고 원본 네트워크는 모두 이어야 한다 | `crates/orbivisor-api/src/vm_imports.rs::import_spec`, `crates/orbivisor-api/src/vm_imports.rs::run_import`, `crates/orbivisor-api/src/cpu.rs::require_cpu_feature`, `crates/orbivisor-api/src/cpu.rs::check_cpu` | `crates/orbivisor-api/src/vm_imports.rs::import_spec_takes_the_proposal_unless_the_run_overrides_it`, `crates/orbivisor-api/src/vm_imports.rs::import_spec_needs_a_mapping_for_every_source_network`, `crates/orbivisor-api/src/vm_imports.rs::import_spec_puts_at_most_six_disks_on_sata` | 시험 |
-| 가져온 VM은 원본의 보안 표시를 옮기지 않은 꺼진 VM이다 | `crates/orbivisor-api/src/vm_imports.rs::import_spec` | — | 코드 |
+| 가져온 VM은 원본의 보안 표시를 옮기지 않은 꺼진 VM이다 | `crates/orbivisor-api/src/vm_imports.rs::import_spec` `crates/orbivisor-api/src/tasks/import.rs::import` `crates/orbivisor-api/src/tasks/clone.rs::create_vm` | — | 코드 |
 | 쉬고 있는 가져오기만 실행한다 | `crates/orbivisor-api/src/vm_imports.rs::run_import`, `crates/orbivisor-api/src/vm_imports.rs::check_idle`, `crates/orbivisor-api/src/vm_imports.rs::finish_made` | `crates/orbivisor-api/tests/vm_imports.rs::run_and_delete_need_an_idle_import`, `crates/orbivisor-api/tests/vm_imports.rs::importing_without_a_running_task_is_idle`, `crates/orbivisor-api/tests/vm_imports.rs::run_finishes_an_import_whose_vm_was_made` | 시험 |
 | 실행 요청은 디스크를 옮기기 전에 거절할 것을 거절한다 | `crates/orbivisor-api/src/vm_imports.rs::run_import`, `crates/orbivisor-api/src/ipam.rs::check_requested`, `crates/orbivisor-api/src/volumes.rs::check_pool_on`, `crates/orbivisor-api/src/backups.rs::check_online` | `crates/orbivisor-api/tests/vm_imports.rs::run_checks_the_request`, `crates/orbivisor-api/tests/vm_imports.rs::importing_without_a_running_task_is_idle` | 시험 |
 | 실행은 새 VM이 놓일 자리의 권한을 본다 | `crates/orbivisor-api/src/vm_imports.rs::run_import`, `crates/orbivisor-api/src/authz/mod.rs::require_in_folder`, `crates/orbivisor-api/src/numa.rs::require_privilege`, `crates/orbivisor-api/src/authz_routes.rs::ROUTES`, `crates/orbivisor-api/src/authz/owners.rs::import`, `crates/orbivisor-api/src/authz/mod.rs::require_vm_disk_pool`, `crates/orbivisor-api/src/cpu.rs::check_flag_privilege` | — | 코드 |
@@ -830,6 +836,8 @@ CLI는 `import ova`, `import esxi-browse`, `import esxi`, `import list`, `import
   - 다시 시작한 노드는 끊긴 가져오기를 정리한다: VM을 만들기 바로 전에 죽었다, 복구 보류 중에 시작한다.
   - CLI는 검토할 것을 보이고 실행이 끝날 때까지 기다린다: 환경 변수와 터미널의 차례, 24시간.
   - 디스크 이미지로 이전하며 이미지로도 남기면 VM은 복사본으로 만든다: 요청을 보내는 차례, 복사본의 이름을 이미 쓴다, 이미지 라이브러리를 모르는 노드가 있다.
+- **가져온 VM의 초기 설정** — `crates/orbivisor-api/tests/vm_import_tasks.rs::imports_an_ova_into_a_stopped_vm`은 `q35`·정지·노드 미배정·원본 MAC을,
+  `crates/orbivisor-api/tests/vm_import_tasks.rs::failed_run_can_be_run_again_with_other_values`는 새 MAC을 확인한다. 보안 설정과 `ft`를 비롯한 가용성 설정이 비어 있는지는 코드로 확인했다.
 - **살핀 틈**(코드를 읽은 범위):
   - 올린 OVA의 항목 이름은 파일 경로로 쓰이지 않는다. 디스크는 정해진 이름으로만 꺼내고, 링크·특수 항목은 거절하며, 다른 파일을 가리키는 이미지는 변환 전에 막는다. 원본 검사는 파일·LVM·ZFS·RBD
     드라이버가 모두 같은 함수를 쓴다.

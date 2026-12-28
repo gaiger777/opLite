@@ -1,6 +1,6 @@
 # login-sessions
 
-> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 5, 9, 13, 46, 74, 115, 127, 161, 171 · 안내서 `docs/guide/access.md#로그인과-세션`, `docs/guide/cluster.md#세션-공유`
+> 기준 main `834cb920` (2026-12-28) · 도메인 access · 계보 계획 5, 9, 13, 46, 74, 115, 127, 161, 171, 179 · 안내서 `docs/guide/access.md#로그인과-세션`, `docs/guide/cluster.md#세션-공유`
 
 ## Purpose
 
@@ -126,7 +126,8 @@ API는 쿠키 요청마다 세션 주인의 사용자 기록을 다시 읽어, �
 
 ### Requirement: 세션 공유를 모르는 노드가 있으면 로그인한 노드에서만 쓴다
 
-API는 `shared-sessions`를 알리지 않은 노드가 하나라도 있으면 세션을 클러스터에 쓰지 않고 로그인을 받은 노드의 메모리에만 둬야 한다(SHALL).
+API는 노드 하나라도 `shared-sessions`를 알리지 않거나 진행 중인 롤백의 대상 판이 이 기능을 지원하지 않으면, 새 세션을 클러스터에 쓰지 않고
+로그인을 받은 노드의 메모리에만 둬야 한다(SHALL).
 
 #### Scenario: 롤링 업그레이드 중의 로그인
 
@@ -139,6 +140,12 @@ API는 `shared-sessions`를 알리지 않은 노드가 하나라도 있으면 �
 - **GIVEN** 노드 A의 메모리에만 있는 세션이다
 - **WHEN** 노드 A의 `orbivisord`가 다시 시작한다
 - **THEN** 그 쿠키는 401이고 다시 로그인해야 한다
+
+#### Scenario: 세션 공유가 없는 판으로 롤백하는 동안의 로그인
+
+- **GIVEN** 모든 노드가 `shared-sessions`를 알리지만 끝나지 않은 롤백의 `rollback.features`에는 이 기능이 없다
+- **WHEN** 사용자가 노드 A에서 로그인해 새 세션을 받는다
+- **THEN** 노드 A의 메모리에만 세션이 생기고 Raft에 해당 `session` 리소스가 생기지 않는다
 
 ### Requirement: 과반수가 없으면 로그인한 노드에서만 쓰는 세션을 준다
 
@@ -631,7 +638,7 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
 | 세션은 클러스터에 두어 모든 노드가 함께 본다 | `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::find_session_any` `crates/orbivisor-types/src/auth.rs::SessionSpec` `crates/orbivisor-types/src/node.rs::FEATURES` | `crates/orbivisor-api/tests/auth.rs::sessions_live_in_the_cluster_and_work_on_every_node` | 시험 |
 | 세션은 로그인한 지 12시간이 지나면 끝난다 | `crates/orbivisor-api/src/auth.rs::SESSION_TTL` `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::find_session_any` | `crates/orbivisor-api/tests/auth.rs::sessions_live_in_the_cluster_and_work_on_every_node` `crates/orbivisor-api/tests/auth.rs::expired_sessions_are_rejected_everywhere` | 시험 |
 | 세션은 요청마다 주인의 지금 기록과 맞춘다 | `crates/orbivisor-api/src/auth.rs::session_login` `crates/orbivisor-types/src/auth.rs::SessionSpec` | `crates/orbivisor-api/tests/auth.rs::password_change_ends_sessions_on_other_nodes` | 시험 |
-| 세션 공유를 모르는 노드가 있으면 로그인한 노드에서만 쓴다 | `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::Sessions` `crates/orbivisor-api/src/cluster.rs::missing_feature` | `crates/orbivisor-api/tests/auth.rs::sessions_stay_on_the_node_while_a_node_is_not_upgraded` | 시험 |
+| 세션 공유를 모르는 노드가 있으면 로그인한 노드에서만 쓴다 | `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::Sessions` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::rollback_features` | `crates/orbivisor-api/tests/auth.rs::sessions_stay_on_the_node_while_a_node_is_not_upgraded` | 시험 |
 | 과반수가 없으면 로그인한 노드에서만 쓰는 세션을 준다 | `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::find_session_any` `crates/orbivisor-api/src/two_factor.rs::count_attempt` | `crates/orbivisor-api/tests/two_nodes.rs::login_works_without_quorum_on_the_node_left` | 시험 |
 | 한 사용자의 클러스터 세션은 32개까지다 | `crates/orbivisor-api/src/auth.rs::limit_user_sessions` `crates/orbivisor-api/src/auth.rs::MAX_USER_SESSIONS` | `crates/orbivisor-api/tests/auth.rs::a_user_keeps_at_most_32_sessions` | 시험 |
 | 로그아웃은 세션을 모든 노드에서 끝내고 쿠키를 지운다 | `crates/orbivisor-api/src/users.rs::logout` `crates/orbivisor-api/src/auth.rs::end_session` | `crates/orbivisor-api/tests/auth.rs::sessions_live_in_the_cluster_and_work_on_every_node` `crates/orbivisor-api/tests/auth.rs::login_checks_password_and_session_cookie_works` `crates/orbivisor-api/tests/auth.rs::legacy_session_cookie_name_is_accepted` | 시험 |
@@ -708,6 +715,7 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
   - CLI는 고른 서버나 저장한 서버에 저장한 토큰을 보낸다: "이번만 다른 노드에 묻는다"의 로그인 파일을 바꾸지 않는 것, "저장한 서버가 없다", "로그아웃한 뒤 다시 로그인한다".
   - 로그인 화면은 비밀번호로 로그인할 영역이 둘 이상일 때만 고르게 한다: "영역 목록을 읽지 못한다".
   - 웹은 로그인한 뒤 이 사이트의 원래 화면으로만 돌아간다: "이미 로그인해 있다".
+  - “세션 공유가 없는 판으로 롤백하는 동안의 로그인”은 새 세션의 저장 위치를 코드로 확인했다.
 - **다루지 않는 것**:
   - 화면 설정의 동기화와 재시도 — `user-preferences`. CA 교체와 클러스터 식별 — `cluster-ca`.
   - 로그인 시도 제한(429 `too_many_attempts`)과 계정 잠금, 비밀번호 정책과 403 `password_change_required`, 유휴 끊기와 `Orbivisor-Idle`, 로그인 경고문과 400

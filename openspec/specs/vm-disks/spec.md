@@ -1,11 +1,12 @@
 # vm-disks
 
-> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 54, 88 · 안내서 `docs/guide/vms.md#vm-무중단-유형-변경`, `docs/guide/kubernetes.md#csi-storageclass스냅샷`
+> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 54, 88, 177 · 안내서 `docs/guide/vms.md#vm-무중단-유형-변경`, `docs/guide/kubernetes.md#csi-storageclass스냅샷`, `docs/guide/ft.md`
 
 ## Purpose
 
-VM 디스크 붙이기·떼기는 이미 있는 볼륨을 VM의 디스크 목록에 한 줄로 더하거나 뺀다. 꺼진 VM은 스펙만 바뀌고, 실행 중인 VM은 QEMU에
-바로 적용된다. 운영자와 쿠버네티스 CSI가 멱등 끝점과 CLI로 쓰며, 게스트는 디스크마다 정해진 serial·WWN으로 볼륨을 알아본다.
+VM 디스크 붙이기·떼기는 이미 있는 볼륨을 VM의 디스크 목록에 한 줄로 더하거나 뺀다. 변경이 허용되면 꺼진 VM에는 스펙만 쓰고, 실행 중인 VM에는 핫플러그 Task로 적용한다. 운영자와 쿠버네티스 CSI가 멱등 끝점과 CLI로 쓰며, 게스트는 디스크마다 정해진 serial·WWN으로 볼륨을 알아본다.
+
+이 문서에서 이중화(FT) 편집 제한은 `spec.ft`가 있거나 `status.ft`에 진행 중인 짝(`seeding`·`protected`), 보조 노드, 사본 또는 합칠 덧씌움이 남은 동안 적용된다. 이 제한은 디스크 목록이 실제로 바뀔 때 검사한다.
 
 ## Requirements
 
@@ -27,7 +28,7 @@ API는 `POST /vms/{key}/disks`를 받으면 그 볼륨의 디스크 줄을 VM �
 
 ### Requirement: 준비된 디스크 볼륨만 붙인다
 
-API는 붙일 볼륨이 없으면 404로, 다른 VM이 쓰지 않는 ISO이면 400으로, 준비되지 않았으면 409 `volume_not_ready`로, 지우는 중이면 409 `volume_in_use`로 거절해야 한다(SHALL).
+API는 `POST /vms/{key}/disks`에서 볼륨이 없으면 404, 사용하지 않는 ISO면 400, 이중화가 보관한 사본이면 준비 상태를 보기 전에 409 `volume_in_use`, 일반 볼륨이 준비되지 않았으면 409 `volume_not_ready`, 준비됐어도 삭제 중이면 409 `volume_in_use`로 거절해야 한다(SHALL).
 
 #### Scenario: 없는 볼륨
 
@@ -42,7 +43,7 @@ API는 붙일 볼륨이 없으면 404로, 다른 VM이 쓰지 않는 ISO이면 4
 
 #### Scenario: 만드는 중인 볼륨
 
-- **GIVEN** 볼륨의 `phase`가 준비됨이 아니다
+- **GIVEN** 이중화와 무관한 일반 볼륨이 아직 `phase=ready`에 이르지 않았다
 - **WHEN** 그 볼륨을 붙인다
 - **THEN** 409 `volume_not_ready`다
 
@@ -50,6 +51,18 @@ API는 붙일 볼륨이 없으면 404로, 다른 VM이 쓰지 않는 ISO이면 4
 
 - **WHEN** 다른 조건이 맞는 일반 VM에 컨테이너의 루트 볼륨이나 게스트 도구를 설치하는 중인 볼륨을 붙인다
 - **THEN** 컨테이너 루트는 400 `rootfs_volume`, 설치 작업이 끝나지 않은 볼륨은 409 `volume_in_use`다
+
+#### Scenario: 이중화 사본을 다른 VM에 붙인다
+
+- **GIVEN** VM `web`의 `status.ft.replicas`에 `a-ft`의 id가 있고, 다른 볼륨 `b`는 `orbivisor.io/ft-vm` 레이블이 `web`의 id이지만 `web`이 아직 쓰지 않는다
+- **WHEN** 두 볼륨을 각각 다른 VM의 새 디스크로 지정한다
+- **THEN** 둘 다 409 `volume_in_use`이며, 아직 준비되지 않은 사본도 `volume_not_ready`보다 먼저 거절한다
+- **AND** `status.ft.overlay.disks`에 남은 볼륨도 보관 중인 사본으로 본다
+
+#### Scenario: 삭제 중인 일반 볼륨
+
+- **WHEN** `phase`가 `ready`여도 `volume-delete` Task가 끝나지 않은 볼륨을 붙인다
+- **THEN** 409 `volume_in_use`다
 
 ### Requirement: 다른 VM이 쓰는 볼륨이면 그 VM을 알려 준다
 
@@ -260,18 +273,25 @@ API는 virtio-scsi 컨트롤러 없이 켠 실행 중 VM에 scsi 디스크를 �
 
 ### Requirement: 실행 중에는 핫플러그 Task로 적용한다
 
-API는 실행 중인 VM의 붙이기·떼기를 Task `vm-hotplug`로 적용하고 그 id를 답의 `task`와 머리 `orbivisor-task`에 담아야 한다(SHALL).
+API는 실행 중인 VM의 디스크 목록을 바꾸는 붙이기·떼기가 이중화 편집 검사와 핫플러그 검사를 통과하면 `vm-hotplug` Task 생성을 시도하고 성공하면 그 id를 답의 `task`와 응답 헤더 `orbivisor-task`에 담아야 한다(SHALL).
 
 #### Scenario: 실행 중 붙인다
 
-- **WHEN** 실행 중인 `node-a`에 `pv-a`를 붙인다
+- **GIVEN** 이중화 편집 제한이 없는 `node-a`가 핫플러그를 지원하는 상태로 실행 중이다
+- **WHEN** `node-a`에 `pv-a`를 붙인다
 - **THEN** 200이고 `task`와 머리 `orbivisor-task`가 같은 id다
 - **AND** Task가 성공하면 `status.hardware.disks` 끝에 `pv-a`가 있다
 
 #### Scenario: 다 붙은 뒤 다시 부른다
 
-- **WHEN** Task가 끝난 뒤 같은 붙이기를 부른다
+- **WHEN** `node-a`에서 `pv-a`를 붙이는 Task가 끝난 뒤 같은 요청을 다시 보낸다
 - **THEN** 200이고 `task`가 없다
+
+#### Scenario: 이중화 중인 VM에 새 디스크를 붙인다
+
+- **GIVEN** 실행 중인 VM에 `spec.ft`와 디스크 하나가 있고 `pv-a`는 이중화 조건을 만족하는 준비된 일반 볼륨이다
+- **WHEN** `pv-a`를 두 번째 디스크로 붙인다
+- **THEN** 핫플러그 여부를 판단하기 전에 409 `ft_active`로 거절하고 디스크 목록을 저장하거나 Task를 만들지 않는다
 
 ### Requirement: 실행 중 virtio-blk는 빈 핫플러그 포트가 있어야 하고 SATA는 붙지 않는다
 
@@ -456,38 +476,37 @@ API는 실행 중인 VM의 스펙에는 없지만 도는 QEMU가 쥔 볼륨의 �
 
 ### Requirement: 다른 작업이 걸린 VM의 디스크는 바꾸지 않는다
 
-API는 VM이 마이그레이션·스냅샷 만들기·스냅샷 되돌리기·복제·백업·템플릿 되돌리기 Task 중이거나, 다른 클러스터와 주고받는 중이거나, 켜지는 중이거나, `spec.power`가 `running`인 채 전원 Task(재시작 포함)가 끝나지 않았거나,
-꺼지지 않은 채 핫플러그 Task 중이거나, 실행 중에 붙은 디스크의 늘리기·평탄화 Task 중이면 디스크 바꾸기를 409 `vm_busy`로 거절해야 한다(SHALL).
+API는 디스크 변경 전에 마이그레이션·클러스터 간 이동·스냅샷 생성과 되돌리기·복제·백업·템플릿 되돌리기 중이면 409 `vm_busy`로 거절하고, 스펙 검증과 이중화 편집 검사를 통과한 뒤에는 실행 중 핫플러그 경로에서 전원·핫플러그·디스크 크기 변경·평탄화 작업과의 충돌을, 끄면서 바꾸는 경로에서는 앞선 핫플러그가 끝났는지를 확인해야 한다(SHALL).
 
 #### Scenario: 앞의 핫플러그가 끝나지 않았다
 
-- **GIVEN** 실행 중인 VM에 `pv-a`를 붙이는 Task가 돌고 있다
+- **GIVEN** 이중화 편집 제한이 없는 실행 중인 VM에 `pv-a`를 붙이는 Task가 돌고 있다
 - **WHEN** 같은 VM에 `pv-b`를 붙인다
 - **THEN** 409 `vm_busy`다
 
 #### Scenario: 켜지는 중
 
-- **GIVEN** VM의 `phase`가 `starting`이다
+- **GIVEN** 이중화 편집 제한이 없는 VM의 `phase`가 `starting`이다
 - **WHEN** 디스크를 붙인다
 - **THEN** 409 `vm_busy`다
 
 #### Scenario: 켜져 있어야 하지만 QEMU가 없다
 
-- **GIVEN** 전원은 `running`인데 켜기에 실패해 QEMU가 없고 전원 Task도 없는 VM이다
+- **GIVEN** 이중화 편집 제한이 없고 전원은 `running`인데 켜기에 실패해 QEMU가 없고 전원 Task도 없는 VM이다
 - **WHEN** 디스크를 더한다
 - **THEN** 409 `vm_running`이다
 
 #### Scenario: 끄기를 받아 꺼지는 중
 
-- **GIVEN** 끄기를 받아 `spec.power`는 `stopped`지만 QEMU가 아직 도는 VM이고, 끝나지 않은 핫플러그 Task가 없다
+- **GIVEN** 이중화 편집 제한이 없는 VM이 끄기를 받아 `spec.power`는 `stopped`지만 QEMU가 아직 돌고, 끝나지 않은 핫플러그 Task는 없다
 - **WHEN** 볼륨 `data`를 붙인다
 - **THEN** 200이고 `task`가 없으며 스펙의 디스크 목록에 `data`가 더해진다
 - **AND** 도는 QEMU의 디스크는 그대로이고 다음에 켤 때 `data`를 단다
-- **AND** 재시작 Task가 VM을 끄느라 `spec.power`를 `stopped`로 바꾼 동안도 같다
+- **AND** 끄기와 디스크 추가를 한 `PUT`으로 보내거나 재시작 Task가 VM을 끄느라 `spec.power`를 `stopped`로 바꾼 동안에도 같다
 
 #### Scenario: 붙은 디스크를 평탄화하는 중
 
-- **GIVEN** 실행 중인 VM에 붙은 디스크의 `volume-flatten` Task가 끝나지 않았다
+- **GIVEN** 이중화 편집 제한이 없는 실행 중인 VM에 붙은 디스크의 `volume-flatten` Task가 끝나지 않았다
 - **WHEN** 다른 볼륨을 붙인다
 - **THEN** 409 `vm_busy`이고 문구에 `is being flattened`가 있다
 
@@ -496,9 +515,21 @@ API는 VM이 마이그레이션·스냅샷 만들기·스냅샷 되돌리기·�
 - **WHEN** 대상 VM의 `vm-template-tools` 작업이 끝나기 전에 디스크 변경을 요청한다
 - **THEN** 다른 조건이 맞아도 409 `vm_busy`다
 
+#### Scenario: 이중화한 VM을 켜는 동안 디스크 변경
+
+- **GIVEN** `spec.ft`가 있는 VM의 `phase`는 `starting`이고 기존 디스크가 하나이며 마이그레이션이나 스냅샷 등 선행 검사에 걸리는 작업은 없다
+- **WHEN** 이중화 조건에 맞는 두 번째 디스크를 붙인다
+- **THEN** 시작·정지 상태와 앞선 핫플러그 Task를 검사하기 전에 409 `ft_active`로 거절한다
+
+#### Scenario: 전원 또는 볼륨 작업이 남아 있다
+
+- **GIVEN** 이중화 편집 제한이 없는 실행 중인 VM의 `spec.power`는 `running`이다
+- **WHEN** 재시작 등 전원 Task가 끝나지 않았거나 기존 디스크의 `volume-resize`가 진행 중일 때 디스크를 더한다
+- **THEN** 409 `vm_busy`다
+
 ### Requirement: 디스크 목록이 고정된 VM에는 붙이거나 떼지 않는다
 
-API는 디스크 바꾸기를 템플릿이면 409 `vm_is_template`으로, 라이브 복원 중이면 409 `vm_restoring`으로, 내보내는 중이면 409 `vm_exporting`으로 거절해야 한다(SHALL).
+API는 템플릿·라이브 복원·내보내기로 디스크 목록이 고정된 VM과 이중화 편집 제한이 있는 VM에서 디스크를 추가하거나 제거하는 요청을 409로 거절해야 한다(SHALL).
 
 #### Scenario: 템플릿
 
@@ -510,6 +541,18 @@ API는 디스크 바꾸기를 템플릿이면 409 `vm_is_template`으로, 라이
 - **GIVEN** VM이 라이브 복원 중이다
 - **WHEN** 디스크를 붙인다
 - **THEN** 409 `vm_restoring`이다
+
+#### Scenario: 내보내는 중
+
+- **WHEN** `vm-export` Task가 끝나기 전에 디스크 목록을 바꾼다
+- **THEN** 409 `vm_exporting`이다
+
+#### Scenario: 이중화한 VM의 마지막 디스크
+
+- **GIVEN** `spec.ft`가 있는 VM `web`의 디스크는 `a` 하나뿐이고 다른 작업이 없다
+- **WHEN** `a`를 떼어 목록을 비운다
+- **THEN** 스펙 검증에서 409 `ft_conflict`가 발생하고 `details.conflicts`에 `no_disks`가 있다
+- **AND** 대신 이중화와 함께 쓸 수 있는 디스크 `b`를 추가하면 스펙 검증은 통과하지만 편집 검사에서 409 `ft_active`로 거절한다
 
 ### Requirement: 디스크 권한만으로 붙이고 뗀다
 
@@ -640,7 +683,7 @@ CLI는 `vm disk` 아래 `vm disk add`와 `vm disk remove`에서 VM을 읽어 디
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 붙이기는 디스크 목록 끝에 한 줄을 더한다 | `crates/orbivisor-api/src/vm_disks.rs::attach_disk` `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-api/tests/vm_disks.rs::disks_attach_and_detach_idempotently_on_a_stopped_vm` | 시험 |
-| 준비된 디스크 볼륨만 붙인다 | `crates/orbivisor-api/src/vm_disks.rs::attach_disk` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::deleting_volumes` `crates/orbivisor-api/src/containers.rs::check_volume` `crates/orbivisor-api/src/volumes.rs::check_not_injecting` | — | 코드 |
+| 준비된 디스크 볼륨만 붙인다 | `crates/orbivisor-api/src/vm_disks.rs::attach_disk` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::deleting_volumes` `crates/orbivisor-api/src/containers.rs::check_volume` `crates/orbivisor-api/src/volumes.rs::check_not_injecting` `crates/orbivisor-api/src/ft_api.rs::check_attach` `crates/orbivisor-api/src/ft_api.rs::keeper` `crates/orbivisor-api/src/tasks/ft_protect.rs::held` `crates/orbivisor-api/src/vms.rs::vm_uses_volume` | `crates/orbivisor-api/tests/vm_disks.rs::attach_conflicts` `crates/orbivisor-api/tests/ft_api.rs::a_replica_volume_cannot_be_attached` | 시험 |
 | 다른 VM이 쓰는 볼륨이면 그 VM을 알려 준다 | `crates/orbivisor-api/src/vm_disks.rs::check_not_elsewhere` `crates/orbivisor-api/src/vms.rs::vm_uses_volume` | `crates/orbivisor-api/tests/vm_disks.rs::attach_conflicts` `crates/orbivisor-api/tests/vm_disks.rs::a_held_detach_is_retried_by_calling_again` | 시험 |
 | 같은 붙이기를 거듭하면 바꾸지 않는다 | `crates/orbivisor-api/src/vm_disks.rs::attach_disk` `crates/orbivisor-api/src/vm_disks.rs::hotplug_task` | `crates/orbivisor-api/tests/vm_disks.rs::disks_attach_and_detach_idempotently_on_a_stopped_vm` `crates/orbivisor-api/tests/vm_disks.rs::attach_conflicts` | 시험 |
 | 버스를 주지 않으면 컨트롤러가 있는지로 정한다 | `crates/orbivisor-api/src/vm_disks.rs::attach_disk` `crates/orbivisor-types/src/vm.rs::wants_scsi_controller` | `crates/orbivisor-api/tests/vm_disks.rs::disks_attach_and_detach_idempotently_on_a_stopped_vm` | 시험 |
@@ -651,7 +694,7 @@ CLI는 `vm disk` 아래 `vm disk add`와 `vm disk remove`에서 VM을 읽어 디
 | SATA 디스크는 q35에서만, 다른 드라이브와 합쳐 여섯까지 켠다 | `crates/orbivisor-qemu/src/cmdline.rs::check_compat` `crates/orbivisor-types/src/vm.rs::validate` `crates/orbivisor-types/src/vm.rs::Q35_SATA_PORTS` | `crates/orbivisor-qemu/src/cmdline.rs::rejects_incompatible_combinations` `crates/orbivisor-qemu/src/cmdline.rs::sata_ports_and_cdrom_limits` `crates/orbivisor-types/src/vm.rs::validate_checks_cdrom_count_and_sata_ports` | 시험 |
 | scsi 디스크는 컨트롤러의 LUN이고 핫플러그 포트를 쓰지 않는다 | `crates/orbivisor-types/src/hotplug.rs::plan_devices` `crates/orbivisor-types/src/runtime.rs::NO_PORT` `crates/orbivisor-qemu/src/cmdline.rs::SCSI_CONTROLLER` | `crates/orbivisor-types/src/hotplug.rs::scsi_disks_need_the_controller_but_no_port` `crates/orbivisor-api/tests/vm_disks.rs::scsi_luns_are_hot_added_on_the_controller` `crates/orbivisor-driver/tests/qemu_driver.rs::scsi_luns_are_hotplugged_without_root_ports` | 시험 |
 | 컨트롤러는 VM을 켤 때만 생긴다 | `crates/orbivisor-types/src/hotplug.rs::plan_devices` `crates/orbivisor-api/src/vms.rs::device_error` `crates/orbivisor-types/src/hotplug.rs::changes` | `crates/orbivisor-api/tests/vm_disks.rs::scsi_luns_are_hot_added_on_the_controller` `crates/orbivisor-api/tests/vm_disks.rs::attach_conflicts` `crates/orbivisor-types/src/hotplug.rs::the_scsi_controller_changes_at_the_next_restart` | 시험 |
-| 실행 중에는 핫플러그 Task로 적용한다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::start_hotplug` `crates/orbivisor-api/src/vm_disks.rs::task_of` | `crates/orbivisor-api/tests/vm_disks.rs::luns_are_detached_from_the_middle_of_a_running_vm` | 시험 |
+| 실행 중에는 핫플러그 Task로 적용한다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::start_hotplug` `crates/orbivisor-api/src/vm_disks.rs::task_of` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-api/src/vm_disks.rs::attach_disk` `crates/orbivisor-api/src/vm_disks.rs::detach_disk` | `crates/orbivisor-api/tests/vm_disks.rs::luns_are_detached_from_the_middle_of_a_running_vm` | 시험 |
 | 실행 중 virtio-blk는 빈 핫플러그 포트가 있어야 하고 SATA는 붙지 않는다 | `crates/orbivisor-types/src/hotplug.rs::plan_devices` `crates/orbivisor-types/src/runtime.rs::HOTPLUG_PORTS` `crates/orbivisor-api/src/vms.rs::device_error` | `crates/orbivisor-api/tests/hotplug.rs::put_refuses_nic_changes_and_a_ninth_device` `crates/orbivisor-api/tests/hotplug.rs::put_adds_and_removes_disks_at_the_end_only` `crates/orbivisor-api/tests/hotplug.rs::put_without_hotplug_keeps_the_old_rules` | 시험 |
 | 실행 중 붙이는 디스크의 부팅 순서는 쓰는 중인 순서와 겹치지 않는다 | `crates/orbivisor-api/src/vms.rs::check_hot_boot_order` | `crates/orbivisor-api/tests/hotplug.rs::a_hot_disk_boot_order_must_not_take_a_running_cdrom_bootindex` | 시험 |
 | 떼기는 그 줄만 빼고 볼륨을 남긴다 | `crates/orbivisor-api/src/vm_disks.rs::detach_disk` | `crates/orbivisor-api/tests/vm_disks.rs::disks_attach_and_detach_idempotently_on_a_stopped_vm` | 시험 |
@@ -661,8 +704,8 @@ CLI는 `vm disk` 아래 `vm disk add`와 `vm disk remove`에서 VM을 읽어 디
 | 붙이지 못한 디스크는 스펙에서 빠진다 | `crates/orbivisor-api/src/tasks/hotplug.rs::apply` `crates/orbivisor-api/src/tasks/hotplug.rs::undo_devices` `crates/orbivisor-api/src/tasks/hotplug.rs::deactivate` `crates/orbivisor-reconciler/src/resolve.rs::runtime_disk` | `crates/orbivisor-api/tests/hotplug.rs::a_failed_disk_add_is_undone_in_the_spec` `crates/orbivisor-api/tests/hotplug.rs::a_restart_during_the_task_undoes_nothing` | 시험 |
 | 게스트가 내려 주지 않은 디스크는 떼는 중으로 남는다 | `crates/orbivisor-api/src/tasks/hotplug.rs::unplugging` `crates/orbivisor-api/src/tasks/hotplug.rs::still_unplugging` `crates/orbivisor-api/src/vms.rs::check_hot_change` `crates/orbivisor-api/src/tasks.rs::TaskRunnerConfig` `crates/orbivisor-api/src/vms.rs::volume_in_use` `crates/orbivisord/src/config.rs::hotplug_timeout` | `crates/orbivisor-api/tests/hotplug.rs::a_disk_the_guest_keeps_is_removed_by_the_next_task` `crates/orbivisor-api/tests/hotplug.rs::a_volume_still_being_released_stays_in_use` `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_devices_the_guest_still_holds` `crates/orbivisord/src/config.rs::the_test_section_changes_the_hotplug_timeout_only_in_qemu_builds` | 시험 |
 | 떼는 중인 디스크를 다시 떼면 떼기를 이어 한다 | `crates/orbivisor-api/src/vm_disks.rs::detach_disk` `crates/orbivisor-api/src/vms.rs::start_hotplug` | `crates/orbivisor-api/tests/vm_disks.rs::a_held_detach_is_retried_by_calling_again` | 시험 |
-| 다른 작업이 걸린 VM의 디스크는 바꾸지 않는다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::check_hot_change` `crates/orbivisor-api/src/vms.rs::check_no_resize_task` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` `crates/orbivisor-api/src/snapshots.rs::check_no_untemplate_task` `crates/orbivisor-api/src/snapshots.rs::check_no_hotplug_task` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_the_hotplug_task` `crates/orbivisor-api/tests/hotplug.rs::put_waits_for_a_settled_vm` `crates/orbivisor-api/tests/hotplug.rs::put_on_a_vm_without_qemu_keeps_the_old_rules` `crates/orbivisor-api/tests/hotplug.rs::put_that_stops_the_vm_waits_for_the_hotplug_task` | 시험 |
-| 디스크 목록이 고정된 VM에는 붙이거나 떼지 않는다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/snapshots.rs::check_no_export_task` | `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` | 시험 |
+| 다른 작업이 걸린 VM의 디스크는 바꾸지 않는다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::check_hot_change` `crates/orbivisor-api/src/vms.rs::check_no_resize_task` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` `crates/orbivisor-api/src/snapshots.rs::check_no_untemplate_task` `crates/orbivisor-api/src/snapshots.rs::check_no_hotplug_task` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-api/src/snapshots.rs::check_no_migration` | `crates/orbivisor-api/tests/hotplug.rs::put_on_a_vm_without_qemu_keeps_the_old_rules` `crates/orbivisor-api/tests/hotplug.rs::put_that_stops_the_vm_changes_hardware_for_the_next_start` | 시험 |
+| 디스크 목록이 고정된 VM에는 붙이거나 떼지 않는다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/snapshots.rs::check_no_export_task` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/ft_api.rs::check_conflicts` `crates/orbivisor-types/src/ft.rs::ft_conflicts` | `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` `crates/orbivisor-api/tests/ft_api.rs::only_names_and_power_can_change` `crates/orbivisor-types/src/ft.rs::ft_conflicts` | 시험 |
 | 디스크 권한만으로 붙이고 뗀다 | `crates/orbivisor-api/src/vm_disks.rs::require_vm_disk` `crates/orbivisor-api/src/authz/mod.rs::require_volumes` `crates/orbivisor-types/src/authz.rs::VmDisk` | `crates/orbivisor-api/tests/vm_disks.rs::a_token_with_only_vm_disk_attaches_but_cannot_change_the_spec` `crates/orbivisor-types/src/authz.rs::builtin_roles_nest` | 시험 |
 | 모든 노드가 붙이기 기능을 알릴 때만 받는다 | `crates/orbivisor-types/src/node.rs::DISK_ATTACH` `crates/orbivisor-api/src/vms.rs::check_middle_removal` `crates/orbivisor-types/src/vm.rs::uses_disk_attach` `crates/orbivisor-api/src/permissions.rs::check_privilege_features` | `crates/orbivisor-api/tests/vm_disks.rs::attach_conflicts` `crates/orbivisor-api/tests/vm_disks.rs::luns_are_detached_from_the_middle_of_a_running_vm` | 시험 |
 | 모든 노드가 식별자 기능을 알릴 때만 새 디스크 칸을 받는다 | `crates/orbivisor-types/src/node.rs::DISK_IDS` `crates/orbivisor-types/src/vm.rs::uses_disk_ids` `crates/orbivisor-api/src/vms.rs::prepare_with` | `crates/orbivisor-api/tests/vm_disks.rs::disk_ids_are_validated_and_need_the_feature` | 시험 |
@@ -698,6 +741,7 @@ CLI는 `vm disk` 아래 `vm disk add`와 `vm disk remove`에서 VM을 읽어 디
     떼고, 켤 때 단 scsi 디스크도 뗀다.
   - CLI 도움말 `vm disk add`의 "virtio-blk만" — 이 명령의 `--bus`는 `virtio-blk`·`sata`이고, scsi는 `vm disk attach`로만 준다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - `overlay.disks`와 미준비 사본에 대한 검사 순서, 실행·기동 중인 이중화 VM의 붙이기 거절, 전원·볼륨 작업과의 충돌 순서는 코드로 확인했다. 디스크 추가의 `ft_active`는 일반 `PUT` 시험이, 마지막 디스크의 `no_disks`는 스펙 검사 시험이 단언한다. 전용 붙이기·떼기 경로의 응답은 코드로 확인했다.
   - 다른 작업이 걸린 VM의 디스크는 바꾸지 않는다: 재시작 Task가 끄는 동안의 200(시나리오 "끄기를 받아 꺼지는 중"의 마지막 줄).
   - 붙이기·떼기·다시 떼기의 "감사 기록" 셋.
   - 같은 붙이기를 거듭하면 바꾸지 않는다: "적용하는 Task가 아직 돈다", "읽기 전용으로 붙은 디스크".
@@ -718,8 +762,9 @@ CLI는 `vm disk` 아래 `vm disk add`와 `vm disk remove`에서 VM을 읽어 디
   - CLI의 붙이기와 떼기는 끝점을 부르고 Task를 기다린다: "붙어 있지 않은 볼륨을 뗀다".
   - CLI의 더하기와 빼기는 VM 스펙을 고쳐 쓴다: "볼륨 id나 이미 붙은 볼륨을 더한다", `attach`·`detach`가 다시 하지 않는 것.
   - 웹은 실행 중 마지막에 붙인 디스크만 빼게 한다: 새 행의 SATA 막기.
-  - 근거가 `코드`인 "준비된 디스크 볼륨만 붙인다"는 없는 볼륨의 404만 `attach_conflicts`가 단언한다.
+  - `attach_conflicts`는 없는 볼륨의 404를, `a_replica_volume_cannot_be_attached`는 VM 생성 시 준비된 사본과 레이블만 있는 볼륨의 거절을 단언한다. ISO·미준비·삭제 중인 볼륨, 컨테이너 루트와 도구 설치 중인 볼륨의 붙이기 응답은 코드로 확인했다.
 - **다루지 않는 것**:
+  - 이중화 설정과 보호 상태 전환은 `vm-ft`에서 다룬다.
   - Task `vm-hotplug`의 단계 순서, vCPU·메모리, 보류, `vm hotplug`로 다시 적용 — `vm-hotplug`
   - VM 만들기와 스펙 바꾸기의 공통 규칙(`If-Match`) — `vm-config`, CD-ROM과 부팅 순서 검증 — `install-media`, NIC — `vm-nics`
   - 공유 볼륨을 붙일 때의 거절과 쓰는 VM들의 권한 — `shared-disks`, 볼륨 만들기·늘리기·지우기 — `volumes`, `vm disk move` — `volume-move`

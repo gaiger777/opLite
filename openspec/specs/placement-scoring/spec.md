@@ -1,6 +1,6 @@
 # placement-scoring
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 53, 86, 112, 147 · 안내서 `docs/guide/ha.md#최적-배치`
+> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 53, 86, 112, 147, 177 · 안내서 `docs/guide/ha.md#최적-배치`
 
 ## Purpose
 
@@ -107,8 +107,8 @@ API는 `GET /placement`의 `ha_readiness`에 리더가 마지막으로 센 N+1 �
 
 ### Requirement: 사용률은 30초 안의 요약과 할당으로 센다
 
-리더는 받은 지 30초가 지나지 않은 요약만 써서 노드의 CPU 사용률은 5분 평균으로, 메모리 사용률은 실제 사용(요약에 없는 VM의 할당 메모리를
-더한 것)과 할당 가운데 큰 값으로 세야 한다(SHALL).
+리더는 받은 지 30초가 지나지 않은 노드 요약만 써서 CPU 사용률은 5분 평균으로, 메모리 사용률은 요약에서 빠진 VM의 할당으로 보정한 실제 사용과
+이중화 보조의 체크포인트를 포함한 할당 중 큰 값으로 세야 한다(SHALL).
 
 #### Scenario: 할당이 실제보다 크다
 
@@ -127,7 +127,7 @@ API는 `GET /placement`의 `ha_readiness`에 리더가 마지막으로 센 N+1 �
 
 - **GIVEN** 설정 `overcommit`이 있다
 - **WHEN** 리더가 메모리 사용률을 센다
-- **THEN** 할당에서 hugepages VM을 빼고, hugepages 풀과 호스트 예약을 뺀 보통 메모리로 나눈다
+- **THEN** 할당에서 hugepages 실행분을 빼되 이중화 보조의 체크포인트는 보통 메모리로 세고, hugepages 풀과 호스트 예약을 뺀 보통 메모리로 나눈다
 
 #### Scenario: 요약이 없는 노드
 
@@ -139,7 +139,16 @@ API는 `GET /placement`의 `ha_readiness`에 리더가 마지막으로 센 N+1 �
 
 - **GIVEN** 한 노드의 요약은 31초 전 것이고, 위트니스의 요약은 방금 받았다
 - **WHEN** 리더가 노드 부하를 모은다
-- **THEN** 둘 다 쓰지 않는다
+- **THEN** 노드 사용률에는 둘 다 쓰지 않는다
+- **AND** 31초 전 요약의 VM별 부하는 더 최근의 노드 요약에 그 VM이 없으면 배치 점수를 매길 때 쓸 수 있다. 받은 지 5분이 되면 이 부하도 쓰지 않는다
+
+#### Scenario: 요약에서 이중화 보조가 빠졌다
+
+- **GIVEN** 오버커밋 한도가 있고 1024 MiB `hugepages` VM의 보조가 있는 노드가 사용량 4096 MiB를 알렸지만 요약의 VM 목록에는 이 VM이 없다
+- **WHEN** 목록에 VM이 256개 미만이고 리더가 메모리 사용률을 센다
+- **THEN** 보통 메모리 할당에는 보조의 체크포인트 1024 MiB만 더한다
+- **AND** 실제 사용을 보정할 때는 보조의 실행분과 체크포인트를 합친 `allocated_mib` 2048 MiB를 더해 6144 MiB로 본다
+- **AND** 목록이 256개로 찼으면 빠진 보조의 할당을 실제 사용에 더하지 않는다
 
 ### Requirement: 배치 점수는 VM을 놓은 뒤의 사용률로 매긴다
 
@@ -249,7 +258,7 @@ CLI는 `placement status`에서 설정, 불균형, 마지막과 다음 실행, �
 | 배치 상태는 위트니스가 아닌 노드마다 부하를 보인다 | `crates/orbivisor-api/src/placement_board.rs::placement_status` `crates/orbivisor-api/src/placement_board.rs::permille` `crates/orbivisor-api/src/scheduler.rs::memory_less_reserve_mib` `crates/orbivisor-api/src/scheduler.rs::small_memory_mib` `crates/orbivisor-types/src/placement.rs::NodeLoadView` | `crates/orbivisor-api/tests/two_nodes.rs::a_follower_reads_placement_and_places_with_the_leader_loads` | 시험 |
 | 배치 상태에 요청자가 볼 수 있는 만큼의 HA 대비 판정을 싣는다 | `crates/orbivisor-api/src/placement_board.rs::placement_status` `crates/orbivisor-api/src/placement_board.rs::HaBoard` `crates/orbivisor-api/src/placement_api.rs::get_placement` `crates/orbivisor-api/src/simulate_api.rs::Hidden` | `crates/orbivisor-api/tests/simulate.rs::the_leader_shows_ha_readiness` | 시험 |
 | 노드는 부하 요약을 리스 갱신에 실어 보낸다 | `crates/orbivisord/src/metrics/store.rs::summary` `crates/orbivisord/src/metrics/sampler.rs::tick` `crates/orbivisor-cluster/src/cluster.rs::set_lease_load` `crates/orbivisor-types/src/placement.rs::truncate_vms` | `crates/orbivisor-cluster/tests/lease.rs::renewals_carry_a_new_load_summary_once` `crates/orbivisor-cluster/tests/lease.rs::load_summaries_keep_at_most_the_largest_vms` `crates/orbivisord/src/metrics/store.rs::summary_averages_node_cpu_over_one_and_five_minutes` `crates/orbivisord/src/metrics/store.rs::summary_has_fresh_vms_only` `crates/orbivisord/src/metrics/sampler.rs::each_tick_hands_the_load_summary_to_the_lease` | 시험 |
-| 사용률은 30초 안의 요약과 할당으로 센다 | `crates/orbivisor-api/src/score.rs::node_use` `crates/orbivisor-api/src/score.rs::from_leases` `crates/orbivisor-api/src/score.rs::LOAD_STALE` `crates/orbivisor-api/src/placement.rs::unreported_mib` | `crates/orbivisor-api/src/score.rs::memory_is_the_larger_of_actual_and_allocated` `crates/orbivisor-api/src/score.rs::vms_placed_after_the_summary_count_their_memory` `crates/orbivisor-api/src/score.rs::a_node_without_a_summary_gets_the_mean_cpu_of_the_others` `crates/orbivisor-api/src/score.rs::stale_summaries_are_ignored` | 시험 |
+| 사용률은 30초 안의 요약과 할당으로 센다 | `crates/orbivisor-api/src/score.rs::node_use` `crates/orbivisor-api/src/score.rs::from_leases` `crates/orbivisor-api/src/score.rs::LOAD_STALE` `crates/orbivisor-api/src/score.rs::VM_LOAD_STALE` `crates/orbivisor-api/src/placement.rs::unreported_mib` `crates/orbivisor-api/src/placement.rs::small_free` `crates/orbivisor-api/src/placement.rs::allocated_mib` `crates/orbivisor-api/src/placement.rs::load_on` `crates/orbivisor-api/src/placement.rs::seat_on` `crates/orbivisor-api/src/placement.rs::ft_secondary` `crates/orbivisor-api/src/placement.rs::Load` `crates/orbivisor-api/src/scheduler.rs::vm_small_mib` `crates/orbivisor-types/src/placement.rs::MAX_LOAD_VMS` | `crates/orbivisor-api/src/score.rs::memory_is_the_larger_of_actual_and_allocated` `crates/orbivisor-api/src/score.rs::vms_placed_after_the_summary_count_their_memory` `crates/orbivisor-api/src/score.rs::a_node_without_a_summary_gets_the_mean_cpu_of_the_others` `crates/orbivisor-api/src/score.rs::stale_summaries_are_ignored` `crates/orbivisor-api/src/score.rs::vm_loads_of_a_dead_node_count_for_five_minutes` | 시험 |
 | 배치 점수는 VM을 놓은 뒤의 사용률로 매긴다 | `crates/orbivisor-api/src/score.rs::node_use` `crates/orbivisor-api/src/score.rs::vm_cpu_share` `crates/orbivisor-api/src/score.rs::VM_LOAD_STALE` `crates/orbivisor-api/src/placement.rs::score_with` | `crates/orbivisor-api/src/score.rs::the_vm_share_is_its_cpu_times_vcpus_over_node_cpus` `crates/orbivisor-api/src/score.rs::memory_is_the_larger_of_actual_and_allocated` `crates/orbivisor-api/src/score.rs::vm_loads_of_a_dead_node_count_for_five_minutes` | 시험 |
 | `balance`는 여유가 큰 노드를, `pack`은 넘치지 않는 바쁜 노드를 앞에 둔다 | `crates/orbivisor-api/src/score.rs::score` `crates/orbivisor-api/src/score.rs::PACK_CPU_LIMIT` `crates/orbivisor-api/src/score.rs::PACK_MEMORY_LIMIT` | `crates/orbivisor-api/src/score.rs::balance_prefers_free_cpu_and_memory` `crates/orbivisor-api/src/score.rs::pack_prefers_the_busiest_node_that_does_not_overflow` `crates/orbivisor-api/src/scheduler.rs::picks_the_node_with_less_cpu_load_when_memory_is_equal` | 시험 |
 | 리더가 아닌 노드는 노드를 고를 때만 리더에 부하를 묻는다 | `crates/orbivisor-api/src/score.rs::scorer` `crates/orbivisor-api/src/score.rs::SCORER_READ_TIMEOUT` `crates/orbivisor-api/src/score.rs::SCORER_READ_BACKOFF` `crates/orbivisor-api/src/vms.rs::start_picks` | `crates/orbivisor-api/tests/two_nodes.rs::a_follower_asks_the_leader_only_when_it_picks_a_node` `crates/orbivisor-api/tests/two_nodes.rs::a_follower_reads_placement_and_places_with_the_leader_loads` | 시험 |
@@ -269,7 +278,7 @@ CLI는 `placement status`에서 설정, 불균형, 마지막과 다음 실행, �
   - 배치 상태는 리더가 만들어 어느 노드에서나 준다: "`cluster.read`가 없다".
   - 배치 상태는 위트니스가 아닌 노드마다 부하를 보인다: "신선한 요약이 없는 노드", "오버커밋 한도가 있다".
   - 배치 상태에 요청자가 볼 수 있는 만큼의 HA 대비 판정을 싣는다: "아직 센 적이 없다"(시험은 같은 때의 `GET /ha/readiness`만 본다).
-  - 사용률은 30초 안의 요약과 할당으로 센다: "오버커밋 한도가 있을 때의 메모리".
+  - 사용률은 30초 안의 요약과 할당으로 센다: "오버커밋 한도가 있을 때의 메모리"와 "요약에서 이중화 보조가 빠졌다". 요약의 상한은 일반 VM으로 시험했고 `crates/orbivisor-api/src/placement.rs::the_secondary_takes_its_place`는 `hugepages` 보조의 두 메모리 몫을 따로 확인한다.
   - 배치 점수는 VM을 놓은 뒤의 사용률로 매긴다: "모드가 `off`다".
   - 리더가 아닌 노드는 노드를 고를 때만 리더에 부하를 묻는다: 1초와 5초라는 값, 정책을 읽는 곳.
 - **다루지 않는 것**:

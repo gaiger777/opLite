@@ -1,6 +1,6 @@
 # live-nic-ip
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 network · 계보 계획 128 · 안내서 `docs/guide/network.md#켜진-vm의-주소-바꾸기`
+> 기준 main `834cb920` (2026-12-28) · 도메인 network · 계보 계획 128, 177 · 안내서 `docs/guide/network.md#켜진-vm의-주소-바꾸기`
 
 ## Purpose
 
@@ -11,18 +11,20 @@
 
 ### Requirement: 켜진 VM의 주소를 바꾸면 옛 주소를 함께 받는 전환을 둔다
 
-API는 `running`인 VM의 있던 NIC(같은 MAC·네트워크)의 주소를 `PUT /vms/{key}`가 바꾸면 그 NIC의 `ip_transition`에 새 주소에 없는 옛 주소와 지금의 `status.started_at`, 시작 시각, 30분 뒤의 끝나는 시각을 적어야 한다(SHALL).
+API는 무중단 이중화에 따른 편집 제한이 없는 `running` VM에서 `PUT /vms/{key}`로 같은 MAC·네트워크의 NIC 주소를 바꿔 빠지는 주소가 있으면,
+`ip_transition`에 그 옛 주소와 현재의 `status.started_at`, 전환 시작 시각과 30분 뒤의 만료 시각을 적어야 한다(SHALL).
 
 #### Scenario: 주소 하나를 바꾼다
 
-- **GIVEN** 켜진 VM `a`의 NIC 0 주소가 `10.30.0.5`다
+- **GIVEN** 이중화 설정이나 보조 사본이 없는 VM `a`가 `running`이고 NIC 0의 주소가 `10.30.0.5`다
 - **WHEN** `ips`를 `["10.30.0.9"]`로 바꿔 `PUT /vms/a`를 부른다
 - **THEN** 200이고 `ips`는 `["10.30.0.9"]`, `ip_transition.old_ips`는 `["10.30.0.5"]`다
 - **AND** `ip_transition.boot`는 `status.started_at`과 같고 `ip_transition.expires_at`은 `ip_transition.started_at`보다 1,800,000 ms 뒤다
 
 #### Scenario: 주소만 바꾸면 핫플러그가 없다
 
-- **WHEN** 켜진 VM의 NIC 주소만 바꾼 `PUT /vms/a`를 부른다
+- **GIVEN** VM `a`가 `running`이고 이중화에 따른 편집 제한이 없다
+- **WHEN** NIC 주소만 바꾼 `PUT /vms/a`를 부른다
 - **THEN** 200이고 응답에 `orbivisor-task` 헤더가 없다
 
 ### Requirement: 전환은 서버만 정한다
@@ -77,18 +79,19 @@ API는 VM이 꺼져 있거나 NIC에 주소가 없었으면 전환 없이 주소
 
 ### Requirement: QEMU가 안정되게 도는 VM만 켜진 채 주소를 바꾼다
 
-API는 꺼지지 않은 VM의 있던 주소를 바꾸는 요청(더하기만 하는 것 포함)을 마이그레이션 중이거나 다른 클러스터와 주고받는 중이면 409 `vm_busy`로, 그 밖에 단계가 `running`이 아니거나 `status.started_at`이 없으면 409 `vm_running`으로 거절해야 한다(SHALL).
+API는 켜진 VM의 기존 NIC 주소를 바꾸거나 더할 때 마이그레이션·클러스터 간 이동 중이면 409 `vm_busy`로, 스펙 검사를 통과해도 이중화가 편집을 막으면
+409 `ft_active`로, 그 밖에 단계가 `running`이 아니거나 `status.started_at`이 없으면 409 `vm_running`으로 거절해야 한다(SHALL).
 
 #### Scenario: 켜는 중
 
-- **GIVEN** VM의 단계가 `starting`이다
+- **GIVEN** 이중화에 따른 편집 제한이 없는 VM의 단계가 `starting`이다
 - **WHEN** NIC 주소를 `10.0.0.5`에서 `10.0.0.9`로 바꾼다
 - **THEN** 409 `vm_running`이다
 - **AND** `["10.0.0.5", "fd00::5"]`로 더하기만 해도 409 `vm_running`이다
 
 #### Scenario: 켠 시각이 없다
 
-- **GIVEN** `running`이지만 `status.started_at`이 없는 VM이다
+- **GIVEN** 이중화에 따른 편집 제한이 없고 `running`이지만 `status.started_at`이 없는 VM이다
 - **WHEN** NIC 주소를 바꾼다
 - **THEN** 409 `vm_running`이다
 
@@ -97,6 +100,13 @@ API는 꺼지지 않은 VM의 있던 주소를 바꾸는 요청(더하기만 하
 - **GIVEN** VM의 단계가 `migrating`이다
 - **WHEN** NIC 주소를 바꾼다
 - **THEN** 409 `vm_running`이 아니라 409 `vm_busy`다
+
+#### Scenario: 안정적으로 돌지만 이중화가 설정된 VM
+
+- **GIVEN** `spec.ft`가 있는 VM `a`가 `running`이고 `status.started_at`이 있으며 새 IPv4 주소를 쓸 수 있다
+- **WHEN** `PUT /vms/a`로 NIC 0의 `10.30.0.5`를 `10.30.0.9`로 바꾼다
+- **THEN** 주소 전환을 계산하기 전에 409 `ft_active`로 거절한다
+- **AND** 주소는 `10.30.0.5` 그대로이고 새 `ip_transition`이 생기지 않는다
 
 ### Requirement: 모든 노드가 기능을 알릴 때만 켜진 채 바꾸고 적용한다
 
@@ -526,11 +536,11 @@ CLI의 `vm get`은 이 켜짐에서 시작했고 시한 전인 전환이 있는 
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 켜진 VM의 주소를 바꾸면 옛 주소를 함께 받는 전환을 둔다 | `crates/orbivisor-api/src/ip_transition.rs::apply`, `crates/orbivisor-api/src/vms.rs::write_spec`, `crates/orbivisor-types/src/hotplug.rs::hardware_changed` | `crates/orbivisor-api/tests/live_nic_ip.rs::a_running_vm_changes_its_address_and_the_guest_ends_the_transition`, `crates/orbivisor-api/src/ip_transition.rs::changing_a_running_nic_starts_a_transition`, `crates/orbivisor-api/src/vms.rs::addresses_are_not_hotplug_changes` | 시험 |
+| 켜진 VM의 주소를 바꾸면 옛 주소를 함께 받는 전환을 둔다 | `crates/orbivisor-api/src/ip_transition.rs::apply`, `crates/orbivisor-api/src/vms.rs::write_spec`, `crates/orbivisor-types/src/hotplug.rs::hardware_changed`, `crates/orbivisor-api/src/ft_api.rs::holds`, `crates/orbivisor-api/src/ft_api.rs::check_edit` | `crates/orbivisor-api/tests/live_nic_ip.rs::a_running_vm_changes_its_address_and_the_guest_ends_the_transition`, `crates/orbivisor-api/src/ip_transition.rs::changing_a_running_nic_starts_a_transition`, `crates/orbivisor-api/src/vms.rs::addresses_are_not_hotplug_changes` | 시험 |
 | 전환은 서버만 정한다 | `crates/orbivisor-api/src/vms.rs::prepare_with`, `crates/orbivisor-api/src/ip_transition.rs::apply` | `crates/orbivisor-api/tests/live_nic_ip.rs::a_running_vm_changes_its_address_and_the_guest_ends_the_transition`, `crates/orbivisor-api/src/ip_transition.rs::changing_a_running_nic_starts_a_transition` | 시험 |
 | 전환은 새 VM·템플릿·네트워크를 바꾼 NIC로 넘어가지 않는다 | `crates/orbivisor-api/src/vms.rs::create_vm`, `crates/orbivisor-api/src/vms.rs::prepare_with`, `crates/orbivisor-api/src/ipam.rs::assign_new`, `crates/orbivisor-api/src/ipam.rs::assign`, `crates/orbivisor-api/src/tasks/clone.rs::create_vm`, `crates/orbivisor-api/src/ip_transition.rs::apply` | — | 코드 |
 | 전환이 필요 없는 주소 바꾸기에는 전환을 두지 않는다 | `crates/orbivisor-api/src/ip_transition.rs::apply` | `crates/orbivisor-api/tests/live_nic_ip.rs::stopping_or_timing_out_ends_the_transition`, `crates/orbivisor-api/tests/sdn.rs::running_vms_may_give_an_address_to_an_interface_without_one`, `crates/orbivisor-api/src/ip_transition.rs::changing_again_during_a_transition` | 시험 |
-| QEMU가 안정되게 도는 VM만 켜진 채 주소를 바꾼다 | `crates/orbivisor-api/src/ip_transition.rs::apply`, `crates/orbivisor-api/src/vms.rs::write_spec`, `crates/orbivisor-api/src/snapshots.rs::check_no_migration` | `crates/orbivisor-api/src/ip_transition.rs::running_changes_are_refused_when_not_possible` | 시험 |
+| QEMU가 안정되게 도는 VM만 켜진 채 주소를 바꾼다 | `crates/orbivisor-api/src/ip_transition.rs::apply`, `crates/orbivisor-api/src/vms.rs::write_spec`, `crates/orbivisor-api/src/snapshots.rs::check_no_migration`, `crates/orbivisor-api/src/ft_api.rs::holds`, `crates/orbivisor-api/src/ft_api.rs::check_edit`, `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` | `crates/orbivisor-api/src/ip_transition.rs::running_changes_are_refused_when_not_possible` | 시험 |
 | 모든 노드가 기능을 알릴 때만 켜진 채 바꾸고 적용한다 | `crates/orbivisor-api/src/vms.rs::write_spec`, `crates/orbivisor-api/src/guest.rs::guest_apply`, `crates/orbivisor-api/src/ip_transition.rs::tick_once` | `crates/orbivisor-api/tests/live_nic_ip.rs::a_mixed_version_cluster_keeps_refusing` | 시험 |
 | 전환 중 또 바꾸면 옛 주소를 모으되 체계마다 둘까지다 | `crates/orbivisor-api/src/ip_transition.rs::apply` | `crates/orbivisor-api/tests/live_nic_ip.rs::stopping_or_timing_out_ends_the_transition`, `crates/orbivisor-api/src/ip_transition.rs::changing_again_during_a_transition` | 시험 |
 | 전환은 시작한 켜짐에서만 옛 주소를 잡는다 | `crates/orbivisor-cluster/src/exclusive.rs::exclusive_values`, `crates/orbivisor-api/src/ipam.rs::nic_held`, `crates/orbivisor-cluster/src/state_machine.rs::check_exclusive` | `crates/orbivisor-cluster/src/exclusive.rs::live_address_transitions_hold_the_old_addresses`, `crates/orbivisor-api/tests/live_nic_ip.rs::stopping_or_timing_out_ends_the_transition` | 시험 |
@@ -573,7 +583,7 @@ CLI의 `vm get`은 이 켜짐에서 시작했고 시한 전인 전환이 있는 
     다시 하지 않는 것을 보고 `nmcli device up`으로 바꿨다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 켜진 VM의 주소를 바꾸면 옛 주소를 함께 받는 전환을 둔다: 응답에 `orbivisor-task`가 없는 것(시험은 주소가 하드웨어 변경이 아님만 본다).
-  - QEMU가 안정되게 도는 VM만 켜진 채 주소를 바꾼다: 더하기만 할 때의 409, "라이브 마이그레이션 중".
+  - QEMU가 안정되게 도는 VM만 켜진 채 주소를 바꾼다: 더하기만 할 때의 409, "라이브 마이그레이션 중", "안정적으로 돌지만 이중화가 설정된 VM".
   - 모든 노드가 기능을 알릴 때만 켜진 채 바꾸고 적용한다: 더하기만 할 때의 409.
   - 전환 중 또 바꾸면 옛 주소를 모으되 체계마다 둘까지다: "전환 중에 주소를 더한다".
   - 전환은 시작한 켜짐에서만 옛 주소를 잡는다: "시한이 지났지만 칸이 남았다", "한 VM의 두 NIC가 주소를 맞바꾼다", "라이브로 옮긴다"(`crates/orbivisor-reconciler/tests/migration.rs`는 `started_at`이 그대로인 것만 단언).

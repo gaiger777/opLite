@@ -1,6 +1,6 @@
 # backup-store-dr
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 68, 78 · 안내서 `docs/guide/backup.md#s3로-dr--읽기-전용-붙이기와-넘겨받기`, `docs/guide/backup.md#시점-되돌리기`
+> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 68, 78, 177 · 안내서 `docs/guide/backup.md#s3로-dr--읽기-전용-붙이기와-넘겨받기`, `docs/guide/backup.md#시점-되돌리기`
 
 ## Purpose
 
@@ -131,13 +131,26 @@ API는 `POST /backup-stores/{key}/actions/scan`을 읽기 전용이고 `ready`�
 
 ### Requirement: 가져온 백업은 원래 클러스터의 폴더와 복제 대상을 버린다
 
-노드는 다른 클러스터의 저장소에서 백업을 가져올 때 VM 스펙의 `folder`와 `replication`을 비워야 한다(SHALL).
+노드는 다른 클러스터의 저장소에서 완전한 스냅샷을 처음 백업 리소스로 만들 때 `vm_spec`의 `folder`·`replication`·`ft`를 비우고,
+같은 id의 백업이 이미 있으면 그 VM 스펙은 그대로 두어야 한다(SHALL).
 
 #### Scenario: 폴더 안에 있고 복제하던 VM의 백업
 
 - **GIVEN** 스냅샷에 담긴 VM 스펙에 `folder`와 `replication`이 있다
 - **WHEN** 가져온 뒤 새 VM으로 복원한다
 - **THEN** 백업의 `spec.vm_spec.folder`는 없고 `replication`은 비어 있으며 복원이 성공한다
+
+#### Scenario: 원본에 이중화 설정이 있다
+
+- **GIVEN** 다른 클러스터의 읽기 전용 저장소에 `vm_spec.ft`가 있는 완전한 스냅샷이 있고 같은 id의 백업은 없다
+- **WHEN** 저장소를 스캔해 `ready` 백업을 만든다
+- **THEN** 새 백업의 `spec.vm_spec`에 `ft`가 없다
+
+#### Scenario: 이미 가져온 백업의 스냅샷이 돌아왔다
+
+- **GIVEN** `failed` 백업과 같은 id의 완전한 스냅샷이 저장소에 다시 있다
+- **WHEN** 저장소를 다시 스캔한다
+- **THEN** 백업을 `ready`로 되돌리되 `spec.vm_spec`은 다시 쓰지 않는다
 
 ### Requirement: 가져온 백업은 작업의 보존이 지우지 않고 저장소 정책이 만든 때부터 잠근다
 
@@ -580,7 +593,7 @@ CLI는 `backup-store recover`에 `--dry-run`이 없으면 `--confirm <저장소 
 | 읽기 전용 저장소의 백업은 읽는 일에 쓸 수 있다 | `crates/orbivisor-api/src/backups.rs::check_store`, `crates/orbivisor-api/src/backups.rs::replicate_node`, `crates/orbivisor-api/src/tasks/store_tasks.rs::verify` | `crates/orbivisor-api/tests/backup_store_tasks.rs::a_scanned_backup_of_a_vm_in_a_folder_restores`, `crates/orbivisord/tests/backup_s3.rs::s3_two_cluster_disaster_recovery`, `crates/orbivisor-store/src/engine_tests.rs::verify_metadata_and_read_only` | 시험 |
 | 가져오기는 준비된 읽기 전용 저장소에서만 시작한다 | `crates/orbivisor-api/src/backup_stores.rs::scan_store`, `crates/orbivisor-api/src/backup_stores.rs::check_not_running` | — | 코드 |
 | 가져오기는 저장소의 스냅샷마다 백업을 만든다 | `crates/orbivisor-api/src/tasks/store_tasks.rs::scan`, `crates/orbivisor-api/src/tasks/store_tasks.rs::reconcile_backups`, `crates/orbivisor-types/src/backup.rs::default_backup_name` | `crates/orbivisor-api/tests/backup_store_tasks.rs::a_read_only_s3_store_is_scanned_into_backups` | 시험 |
-| 가져온 백업은 원래 클러스터의 폴더와 복제 대상을 버린다 | `crates/orbivisor-api/src/tasks/store_tasks.rs::reconcile_backups` | `crates/orbivisor-api/tests/backup_store_tasks.rs::a_scanned_backup_of_a_vm_in_a_folder_restores` | 시험 |
+| 가져온 백업은 원래 클러스터의 폴더와 복제 대상을 버린다 | `crates/orbivisor-api/src/tasks/store_tasks.rs::scan`, `crates/orbivisor-api/src/tasks/store_tasks.rs::reconcile_backups` | `crates/orbivisor-api/tests/backup_store_tasks.rs::a_scanned_backup_of_a_vm_in_a_folder_restores` | 시험 |
 | 가져온 백업은 작업의 보존이 지우지 않고 저장소 정책이 만든 때부터 잠근다 | `crates/orbivisor-api/src/tasks/store_tasks.rs::reconcile_backups`, `crates/orbivisor-api/src/backup_jobs.rs::retention_of`, `crates/orbivisor-types/src/backup_lock.rs::effective_lock` | — | 코드 |
 | 다시 가져오면 저장소와 다른 것만 맞춘다 | `crates/orbivisor-api/src/tasks/store_tasks.rs::reconcile_backups` | `crates/orbivisor-api/tests/backup_store_tasks.rs::a_read_only_s3_store_is_scanned_into_backups` | 시험 |
 | 읽지 못한 스냅샷은 건너뛰고 알린다 | `crates/orbivisor-api/src/tasks/store_tasks.rs::reconcile_backups`, `crates/orbivisor-api/src/tasks/store_tasks.rs::scan` | — | 코드 |
@@ -637,6 +650,7 @@ CLI는 `backup-store recover`에 `--dry-run`이 없으면 `--confirm <저장소 
   - 가져오기는 저장소의 스냅샷마다 백업을 만든다: 백업의 이름과 겹칠 때의 번호, "주인 표식이 없는 저장소를 가져온다".
   - 다시 가져오면 저장소와 다른 것만 맞춘다: 새 스냅샷만 더하는 것, `status.error`의 글, "사라진 백업이 잠겨 있다", "사라졌던 스냅샷이 돌아왔다"(같은 함수를 되돌리기 시험이 지나간다).
     "리소스만 지운 백업이 있다"는 `stores_are_created_redacted_and_their_keys_guarded`가 저장소를 다시 붙인 뒤의 첫 가져오기로만 본다.
+  - 다른 클러스터에서 새로 가져올 때 `ft`를 지우는 것과 이미 가져온 백업의 상태를 복구할 때 VM 스펙을 유지하는 것은 코드로 확인했다.
   - 넘겨받기는 옛 주인의 하트비트가 24시간이 지났을 때만 된다: "이 클러스터가 쓰던 저장소를 다시 붙였다".
   - 넘겨받으면 주인 표식을 바꾸고 쓰기 저장소가 된다: 감사 설명, "앞서 가져온 백업", 다음 가비지 수집 시각.
   - 준비된 읽기 전용 저장소만 넘겨받는다: "넘겨받기를 모르는 노드가 있다", 409 `store_not_ready`·`store_duplicate`, "요청받은 노드가 저장소를 열 수 없다", "S3 키로 쓸 수 없다".
