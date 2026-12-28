@@ -1,6 +1,6 @@
 # node-updates
 
-> 기준 main `79184548` (2026-12-27) · 도메인 lifecycle · 계보 계획 32, 33, 74, 93, 119, 143, 152 · 안내서 `docs/guide/getting-started.md#업데이트`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 lifecycle · 계보 계획 32, 33, 74, 93, 119, 143, 152, 181 · 안내서 `docs/guide/getting-started.md#업데이트`
 
 ## Purpose
 
@@ -354,14 +354,26 @@ API는 다시 확인과 올리기에서 루트의 `cluster.admin`이 없으면 4
 
 ### Requirement: 클러스터에서 한 번에 한 노드만 올린다
 
-API는 클러스터 어디든 끝나지 않은(`pending` 포함) `node-upgrade` 또는 `node-package-install`이 있으면 올리기 요청을 거절하고, 노드는 이 두 종류의 다른 작업이 `running`이면
-새로 맡은 올리기를 시작하지 않아야 한다(SHALL).
+API는 끝나지 않은 클러스터 업그레이드 또는 어느 노드든 끝나지 않은(`pending` 포함) `node-upgrade`·`node-package-install`·`san-prepare` Task가 있으면 단일 노드 올리기를 거절하고,
+노드는 이 세 종류의 다른 Task가 `running`이면 새로 맡은 올리기를 시작하지 않아야 한다(SHALL).
+
+#### Scenario: 클러스터 업그레이드 중 노드 하나만 올린다
+
+- **GIVEN** 클러스터 업그레이드가 끝나지 않았고 실행 중인 개별 노드 올리기는 없다
+- **WHEN** 관리자가 한 노드의 업그레이드를 요청한다
+- **THEN** 409 `upgrade_in_progress`로 거절하고 끝나지 않은 클러스터 업그레이드 이름을 알린다
+
+#### Scenario: 다른 노드에서 공유 LVM을 준비한다
+
+- **GIVEN** 다른 노드의 `san-prepare`가 `pending`이다
+- **WHEN** 단일 노드 올리기를 요청한다
+- **THEN** 409 `upgrade_in_progress`다
 
 #### Scenario: 다른 올리기가 끝나지 않았다
 
 - **GIVEN** 이 노드나 다른 노드의 `node-upgrade`가 끝나지 않았다
 - **WHEN** `POST /nodes/node1/upgrade`를 부른다
-- **THEN** 409 `upgrade_in_progress`이고 메시지는 `node "node1" is still being upgraded; upgrade one node at a time`처럼 올리는 노드를 적는다
+- **THEN** 409 `upgrade_in_progress`이고 메시지는 `node "node1" is still being upgraded or prepared; upgrade one node at a time`처럼 올리는 노드를 적는다
 
 #### Scenario: 두 노드로 온 요청이 함께 지나갔다
 
@@ -727,7 +739,7 @@ CLI `node upgrade`는 올리기 Task를 만들고 Task를 따라가는 명령을
 | 다시 확인 요청은 그 노드에서 도는 확인 Task 하나를 돌려준다 | `crates/orbivisor-api/src/updates.rs::refresh_updates` `crates/orbivisor-api/src/updates.rs::refresh_waiting` `crates/orbivisor-api/src/updates.rs::check_waiting` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-api/src/tasks.rs::perform` | `crates/orbivisor-api/tests/updates.rs::refresh_runs_a_task_that_records_the_updates` `crates/orbivisor-api/tests/updates.rs::refresh_returns_the_unfinished_check` `crates/orbivisor-api/tests/updates.rs::refresh_checks_the_node_and_the_caller` `crates/orbivisor-api/src/updates.rs::a_waiting_check_waits_for_the_running_one` | 시험 |
 | 업데이트 요청은 확인하는 온라인 노드에만 받는다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/updates.rs::refresh_updates` `crates/orbivisor-api/src/updates.rs::upgrade_node` `crates/orbivisor-api/src/updates.rs::check_updates_supported` `crates/orbivisor-api/src/backups.rs::check_online` `crates/orbivisor-api/src/cluster.rs::require_upgraded` `crates/orbivisor-api/src/updates.rs::check_license` `crates/orbivisor-api/src/ca_rotation.rs::refuse_during_rotation` | `crates/orbivisor-api/tests/updates.rs::refresh_checks_the_node_and_the_caller` `crates/orbivisor-api/tests/updates.rs::refresh_waits_until_every_node_is_upgraded` `crates/orbivisor-api/tests/updates.rs::upgrade_checks_the_node_the_caller_and_other_upgrades` | 시험 |
 | 올리는 노드의 확인은 올리기가 끝날 때까지 쉰다 | `crates/orbivisor-api/src/updates.rs::refresh_updates` `crates/orbivisor-api/src/updates.rs::upgrading` `crates/orbivisor-api/src/updates.rs::run_agent` `crates/orbivisor-api/src/updates.rs::refresh_waiting` `crates/orbivisor-api/src/updates.rs::check_waiting` | `crates/orbivisor-api/tests/updates.rs::upgrade_runs_apt_in_a_transient_unit_and_checks_afterwards` `crates/orbivisor-api/tests/updates.rs::a_check_task_during_an_upgrade_succeeds_without_checking` `crates/orbivisor-api/tests/updates.rs::the_agent_skips_checks_while_the_node_is_upgrading` `crates/orbivisor-api/src/updates.rs::a_waiting_check_gives_up_during_an_upgrade` | 시험 |
-| 클러스터에서 한 번에 한 노드만 올린다 | `crates/orbivisor-api/src/updates.rs::upgrade_node` `crates/orbivisor-api/src/updates.rs::other_upgrade` `crates/orbivisor-api/src/updates.rs::upgrade` `crates/orbivisor-api/src/janitor.rs::decide` `crates/orbivisor-api/src/updates.rs::refresh_updates` `crates/orbivisor-api/src/updates.rs::upgrading` `crates/orbivisor-types/src/task.rs::is_node_upgrade` | `crates/orbivisor-api/tests/updates.rs::upgrade_checks_the_node_the_caller_and_other_upgrades` `crates/orbivisor-api/tests/updates.rs::the_runner_refuses_an_upgrade_while_another_runs` | 시험 |
+| 클러스터에서 한 번에 한 노드만 올린다 | `crates/orbivisor-api/src/updates.rs::upgrade_node` `crates/orbivisor-api/src/updates.rs::other_upgrade` `crates/orbivisor-api/src/updates.rs::upgrade` `crates/orbivisor-api/src/janitor.rs::decide` `crates/orbivisor-api/src/updates.rs::refresh_updates` `crates/orbivisor-api/src/updates.rs::upgrading` `crates/orbivisor-types/src/task.rs::is_node_upgrade` `crates/orbivisor-api/src/updates.rs::stops_node` | `crates/orbivisor-api/tests/updates.rs::upgrade_checks_the_node_the_caller_and_other_upgrades` `crates/orbivisor-api/tests/updates.rs::the_runner_refuses_an_upgrade_while_another_runs` `crates/orbivisor-api/tests/cluster_upgrades.rs::create_and_control` | 시험 |
 | 라이선스의 업데이트가 막히면 enterprise 채널에서 올리지 않는다 | `crates/orbivisor-api/src/updates.rs::check_license` `crates/orbivisor-api/src/subscription.rs::status_of` `crates/orbivisor-types/src/license.rs::evaluate` | — | 코드 |
 | 올리기는 도는 VM을 멈추거나 옮기지 않고 노드를 재부팅하지 않는다 | `crates/orbivisor-api/src/updates.rs::upgrade_node` `crates/orbivisor-api/src/updates.rs::apt_script` `packaging/deb/postinst` `packaging/deb/orbivisord.service` | — | 코드 (실기 미확인) |
 | 올리기는 데몬 밖의 일시 유닛에서 돈다 | `crates/orbivisor-api/src/updates.rs::start_unit` `crates/orbivisor-api/src/updates.rs::apt_script` `crates/orbivisor-api/src/updates.rs::upgrade_unit` | `crates/orbivisor-api/tests/updates.rs::upgrade_runs_apt_in_a_transient_unit_and_checks_afterwards` `crates/orbivisor-api/src/updates.rs::upgrade_script_runs_in_sh` `crates/orbivisor-api/src/updates.rs::upgrade_unit_and_script` | 시험 (실기 미확인) |
@@ -771,6 +783,7 @@ CLI `node upgrade`는 올리기 Task를 만들고 Task를 따라가는 명령을
   - 설계 §3.8의 웹 — 행 메뉴 "업데이트…"는 admin에게만 있다 — `cluster.read`가 있으면 보인다. `web/src/nodes/NodeActions.tsx::useNodeActions`
   - `GET /settings`를 로그인한 누구나 읽는다는 글은 대장 D-458이다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 업그레이드 요청이 실행 중인 `san-prepare`와 겹쳐 거절되는 경우는 시험이 있다. 대기 중인 준비와의 충돌, 실행기 재검사 및 클러스터 업그레이드 각 단계별 거절은 코드로 확인했다.
   - 묶음 준비와 패키지 설치 중 동시 요청을 다르게 처리하는 조건은 코드로 확인했다.
   - 노드는 시작 1분 뒤와…: "다른 확인이 도는 중이다"의 상태를 고치지 않는 것(시험은 기다리지 않는 것까지 본다). 한 번 확인한 뒤의 둘째 확인(건너뛴 회차 뒤에 `check_interval`로 다음 회차가 도는 것은 시험이 있다).
   - enterprise 채널은 구독이…: 끝난 구독(`expired`)의 400(시험은 키가 없을 때와 노드가 한도를 넘은 때를 본다).
@@ -803,10 +816,6 @@ CLI `node upgrade`는 올리기 Task를 만들고 Task를 따라가는 명령을
     않는다. 의심하는 까닭 — 라이선스 키에서 나온 인증 값이 든 파일이고, 소스 파일과 공개 키는 함께 지워진다. 반대 근거 — postrm은 `purge`여도 키가 든 클러스터 상태
     (`/var/lib/orbivisor`)를 일부러 남기고 인증 파일은 0600이라, 이 파일만 남는 것은 관리자가 그 데이터를 손으로 지운 뒤다.
     앵커 — `packaging/deb/postrm`, `crates/orbivisor-api/src/updates.rs::write_auth`.
-  - 결함 의심: 클러스터 업그레이드가 다른 노드를 비우거나 다시 켜는 동안에도 `POST /nodes/{key}/upgrade`를 받는다. 지금 동작 — 끝나지 않은 `node-upgrade`만 보아
-    두 노드의 데몬이 함께 다시 시작할 수 있고, 조율의 꾸러미 단계는 `upgrade_in_progress`로 실패할 수 있다. 의심하는 까닭 — 한 번에 한 노드는 남은 노드가 과반수를
-    지키려는 규칙이고, 거꾸로 클러스터 업그레이드의 사전 점검은 도는 `node-upgrade`를 막는다. 앵커 — `crates/orbivisor-api/src/updates.rs::upgrade_node`,
-    `crates/orbivisor-api/src/cluster_upgrades/manager.rs::act`.
   - 결함 의심: `systemctl`이 계속 실패로 끝나면 올리기 Task가 끝나지 않아 클러스터의 모든 올리기가 409 `upgrade_in_progress`로 막힌다. 지금 동작 — 이어 보기 첫머리의 60번
     뒤에 도는 본 반복은 유닛의 상태를 읽지 못한 회차를 상한 없이 다시 보고, `node-upgrade`에는 시간 한도도 취소도 없으며 데몬을 다시 시작해도 다시 이어 본다. `systemctl`이
     다시 읽히거나, 노드를 클러스터에서 지우거나, 그 노드의 업데이트를 끄고 데몬을 다시 시작해야 풀린다(뒤의 둘은 Task가 실패로 끝난다). 클러스터 업그레이드도 걸린다: 사전 점검

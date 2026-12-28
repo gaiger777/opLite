@@ -1,6 +1,6 @@
 # home-usage
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 web · 계보 계획 80, 85, 86, 147, 161, 177 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 web · 계보 계획 80, 85, 86, 147, 161, 177 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
 
 ## Purpose
 
@@ -603,10 +603,9 @@
 - **WHEN** 받기 2 KiB/s, 보내기 1 KiB/s의 폭이 좁은 표를 본다
 - **THEN** 눈에는 합계 3 KiB/s가 보이고 화면 읽기 이름은 두 방향을 구분한다. 폭이 넉넉하면 표도 두 방향을 나눈다
 
-### Requirement: 디스크 칸은 실제 사용을 할당으로 나눠 보인다
+### Requirement: 디스크 칸은 실제 사용을 알 때 할당과 함께 보인다
 
-웹의 VM별 사용량은 `usage`가 `ok`이고 할당 합이 양수인 VM의 모든 볼륨에서 실제 사용(`allocated_bytes`)을 알면 디스크 칸에 실제 사용 / 할당과 백분율, I/O를 보이고, 하나라도 모르거나 볼륨을 읽을 수 없으면 I/O만 보여야
-한다(SHALL).
+웹의 VM별 사용량은 `usage`가 `ok`인 VM의 할당 합이 양수이고 모든 볼륨의 실제 사용(`allocated_bytes`)을 알면 디스크 칸에 실제 사용과 할당을 I/O와 함께 보이고 표에서는 실제 사용이 할당 이하일 때만 백분율을 붙이며, 할당 합이 0이거나 실제 사용을 모르면 I/O만 보여야 한다(SHALL).
 
 #### Scenario: 볼륨 하나
 
@@ -614,6 +613,13 @@
 - **WHEN** 디스크 칸을 본다
 - **THEN** "1.2 GiB / 2 GiB (60 %) · I/O 3 KiB/s"이고 막대는 60 %다
 - **AND** 모든 볼륨에 `allocated_at`이 있으면 포인터를 올릴 때 가장 오래된 측정 시각이 나온다. 하나라도 없으면 측정 시각을 생략한다
+
+#### Scenario: 표에서 실제 사용이 할당과 같거나 더 크다
+
+- **GIVEN** VM의 볼륨 할당 합이 2 GiB이고 I/O는 3 KiB/s다
+- **WHEN** 실제 사용이 2 GiB에서 3 GiB로 늘어난다
+- **THEN** 표의 디스크 칸은 "2 GiB / 2 GiB (100 %) · I/O 3 KiB/s"에서 "3 GiB / 2 GiB · I/O 3 KiB/s"로 바뀐다
+- **AND** 막대는 가득 찬 채로 초과를 나타내는 빗금이 생긴다
 
 #### Scenario: 사용을 모르는 볼륨이 섞였다
 
@@ -745,7 +751,7 @@
 | 노드별 보기에서 노드 하나를 골라 볼 수 있다 | `web/src/dashboard/VmUsageWidget.tsx::useFocusNode` `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` | `web/src/dashboard/Home.test.tsx` | 시험 |
 | 노드 머리 줄은 그 노드의 용량과 사용을 말한다 | `web/src/dashboard/VmUsageWidget.tsx::NodeRow` `web/src/dashboard/VmUsageWidget.tsx::NodeName` `web/src/dashboard/VmUsageWidget.tsx::hostNow` `web/src/dashboard/VmUsageWidget.tsx::HostDisk` `web/src/dashboard/texts.ts::cpuLimitSub` `web/src/physical/disks.ts::nodeDisks` | `web/src/dashboard/Home.test.tsx` `web/src/dashboard/vmUsageGroups.test.ts` `web/src/dashboard/texts.test.ts` | 시험 |
 | VM 줄은 할당을 고정 칸에, 사용을 저마다의 기준으로 보인다 | `web/src/dashboard/VmUsageWidget.tsx::VmRow` `web/src/dashboard/VmUsageWidget.tsx::UsageCell` `web/src/dashboard/VmUsageWidget.tsx::peaksOf` `web/src/dashboard/NetText.tsx::NetText` | `web/src/dashboard/Home.test.tsx` | 시험 |
-| 디스크 칸은 실제 사용을 할당으로 나눠 보인다 | `web/src/dashboard/VmUsageWidget.tsx::UsageCell` `web/src/physical/disks.ts::vmDisks` | `web/src/dashboard/Home.test.tsx` `web/src/physical/disks.test.ts` | 시험 |
+| 디스크 칸은 실제 사용을 알 때 할당과 함께 보인다 | `web/src/dashboard/VmUsageWidget.tsx::UsageCell` `web/src/physical/disks.ts::vmDisks` `web/src/components/UsageMeter.tsx::Bar` `web/src/components/UsageMeter.tsx::percentText` | `web/src/dashboard/Home.test.tsx` `web/src/physical/disks.test.ts` | 시험 |
 | 사용을 읽지 못한 VM에는 0 대신 상태와 까닭을 보인다 | `web/src/dashboard/VmUsageWidget.tsx::VmRow` `web/src/dashboard/VmUsageWidget.tsx::UsageReason` `web/src/dashboard/VmUsageWidget.tsx::StoppedOs` | `web/src/dashboard/Home.test.tsx` | 시험 |
 | 접속한 노드가 사용 목록을 모르면 지난 1시간의 상위 VM으로 대신한다 | `web/src/dashboard/VmUsageWidget.tsx::useLegacyRows` `web/src/dashboard/usage.ts::useVmUsageSupport` | `web/src/dashboard/Home.test.tsx` | 시험 |
 | 요약 줄은 VM의 수와 가장 많이 쓰는 VM을 말한다 | `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` | `web/src/dashboard/Home.test.tsx` | 시험 |
@@ -756,7 +762,7 @@
 
 ## 확인 메모
 
-[차이 대장](../../README.md#6-차이-대장) · `D-1343`~`D-1351` · `Q-1875`~`Q-1896`
+[차이 대장](../../README.md#6-차이-대장) · `D-1343`~`D-1351` · `Q-1875`~`Q-1896` · `Q-1960`·`Q-1961`
 
 - **계보**: 계획 80(80-5가 VM별 사용량과 실시간 홈), 85(빈 줄로 자리를 지키는 것과 큰 차트의 높이), 86(86-4 권유, 86-5 한도 줄), 147(덧붙임의 호스트 예약)과 오버커밋 설계 `docs/superpowers/specs/2026-12-03-overcommit-design.md`
   §3.3·§8에서 이 동작에 닿는 줄만 읽었다. 할당의 뜻(꺼진 VM까지)과 5초 선, 노드별 보기는 계획 문서가 아니라 커밋 `1290c858`·`27df5706`·`f9a035ca`·`c9eb32e7`·`0b6fbd0b`에서 정해졌다.
@@ -786,7 +792,7 @@
   - 나아가지 않는 1시간 선은 …: 시험은 판정 셈과 글을 따로 보고 카드에서 이어지는 것은 보지 않는다. 다시 시도하는 수와 "한 번도 받지 못했다". 기간은 차트마다 …: VM 줄의 지금 값.
   - 전체 보기는 …: "볼 것이 없거나 읽지 못했다", 디스크 I/O 정렬, "정렬은 기억하지 않는다". 노드별 보기는 …: "3대보다 많은 노드"(머리의 글만 본다), "실패" 글, "노드 목록에 없는 노드의 VM"의 빈 칸(묶는 셈은 본다). 노드별 보기에서 노드 하나를 …: 8대에서 자르는
     것(글만 본다), "노드가 많다", 없어진 노드.
-  - VM 줄은 …: 모니터 탭 링크, "정한 전체가 없는 값". 디스크 칸은 …: "볼륨 하나"의 막대와 측정 시각의 풍선, "사용을 모르는 볼륨이 섞였다"의 화면(모른다는 셈은 본다). 사용을 읽지 못한 VM에는 …: "노드가 답하지 않는다", "실패한 VM".
+  - VM 줄은 …: 모니터 탭 링크, "정한 전체가 없는 값". 디스크 칸은 …: "표에서 실제 사용이 할당과 같거나 더 크다", "볼륨 하나"의 막대와 측정 시각의 풍선, "사용을 모르는 볼륨이 섞였다"의 화면(모른다는 셈은 본다). 사용을 읽지 못한 VM에는 …: "노드가 답하지 않는다", "실패한 VM".
   - 접속한 노드가 …: 정렬·기간 고르기와 전에 고른 노드별 보기, "노드를 읽을 수 없는 사용자". 요약 줄은 …: "사용을 읽은 VM이 없다". 드나드는 VM이 …: 5초라는 시간과 "상위 목록에서 VM이 빠졌다".
 - **다루지 않는 것**:
   - 기간과 보기의 사용자별 사본을 로그인 때 서버와 맞추고 재시도하는 조건은 `user-preferences`가 다룬다(계획 161).
@@ -794,8 +800,10 @@
   - 노드와 VM의 점, `usage`의 까닭, 순위의 셈, `since`로 새 점만 묻는 것과 1분마다의 순위, `vm-metrics-list`를 모르는 노드에 묻지 않는 것 — `metrics`. 하루 이상의 기간이 읽는 기록과 60초 간격 — `metrics-history`
   - 위젯의 배치와 권한에 따라 빼는 것, 클러스터 부하 차트·용량 여유 카드 — `home-dashboard`, 노드 카드·노드 자세히와 그 할당 글, 작은 차트의 그리기 — `home-nodes`, 상태 띠의 VM·저장소 타일 — `home-attention`
   - 권유가 여는 설정 카드 — `settings-ui`, "모두 보기"가 여는 목록의 사용 열 — `metrics`, 볼륨의 실제 사용을 재는 것 — `volumes`, 주소와 게스트 OS를 알아내는 것 — `guest-agent`
-- **남은 의문**(첫 항목 외에는 코드로만 확인, 재현하지 않음):
-  - 결함 의심: 카드와 큰 차트의 시각이 어긋난다. 지금 동작 — 카드에는 묶음의 마지막 시각을 쓰고 큰 차트에는 시작 시각을 쓴다. 의심하는 까닭 — 같은 사용 값의 시각이 최대 10초 차이 난다. 임시 Vitest에서 0·5·10·15·20초의 점을 모았을 때 카드의 10·20초가 큰 차트에서 0·15초로 계산됐다. 브라우저 표시는 미확인이다. 앵커 — `web/src/dashboard/usage.ts::smoothLive`, `web/src/dashboard/usage.ts::liveSeries`.
+- **남은 의문**(별도 표시가 없으면 코드로만 확인, 재현하지 않음):
+  - 결함 의심: 카드와 큰 차트의 시각이 어긋난다. 지금 동작 — 카드에는 묶음의 마지막 시각을 쓰고 큰 차트에는 시작 시각을 쓴다. 의심하는 까닭 — 같은 사용 값의 시각이 최대 10초 차이 난다. 이번 증분의 임시 Vitest에서도 0·5·10·15·20초의 점을 모았을 때 카드의 10·20초가 큰 차트에서 0·15초로 계산됐다. 브라우저 표시는 미확인이다. 앵커 — `web/src/dashboard/usage.ts::smoothLive`, `web/src/dashboard/usage.ts::liveSeries`.
+  - `Q-1960` — 스토리지 카드에서 VM 디스크의 실제 사용이 할당을 넘으면 한국어 도움말의 "할당의" 뒤에 "할당보다 많음"이 붙는다. 이번 증분의 임시 jsdom 시험에서 실제 3 GiB·할당 2 GiB로 [이전 테스트 환경](../../reviews/834cb920/README.md)의 중복 문구를 다시 확인했다. 사용량 계측의 정확성은 이 문구로 판단할 수 없다. 앵커 — `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget`, `web/src/dashboard/ResourcesWidget.tsx::fillText`, `web/src/i18n/ko.json`의 `disk.vmUsedHint`와 `home.usedOverAlloc`.
+  - `Q-1961` 결함 의심 — VM 디스크가 2 GiB 할당에 3 GiB를 쓰면 표에서는 비율을 숨기지만 좁은 화면의 VM 카드에는 150 %가 남는다. 카드에서는 초과 여부를 확인하지 않고 백분율을 붙인다. 임시 jsdom 시험에서 같은 VM의 표와 휴대폰용 카드를 비교했고, 2 GiB 사용 시 표에 100 %가 표시되는 것도 확인했다. 앵커 — `web/src/dashboard/VmUsageWidget.tsx::VmCard`, `web/src/dashboard/VmUsageWidget.tsx::UsageCell`, `web/src/components/UsageMeter.tsx::percentText`.
   - 결함 의심: 선택한 노드만 남으면 선택을 풀 수 없다. 지금 동작 — 선택이 유효하지만 노드가 하나라 고르기가 사라진다. 의심하는 까닭 — 이때 미배치 VM도 계속 가려진다. 앵커 — `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget`.
   - 결함 의심: 응답에 표본이 하나도 없으면 계속 읽는 중처럼 보인다. 지금 동작 — 지표 요청에 성공해도 점이 없으면 빈 자리를 유지한다. 의심하는 까닭 — 로딩과 빈 결과를 구별할 수 없다. 앵커 — `web/src/dashboard/ResourcesWidget.tsx::ResourceCard`, `web/src/dashboard/ResourcesWidget.tsx::BigChart`.
   - 결함 의심: 한도가 있을 때 노드별 보기의 노드 줄은 할당의 분자와 분모가 다른 셈이다. 지금 동작 — 분모는 할당 가능인데 분자는 꺼진 것과 전용 CPU까지의 모든 VM이라, 같은 노드가 노드 카드에서는 "3 / 32 vCPU", 노드 줄에서는 "40 / 32 vCPU ×1.3"이 될 수

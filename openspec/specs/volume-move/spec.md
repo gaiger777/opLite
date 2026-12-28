@@ -1,6 +1,6 @@
 # volume-move
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 storage · 계보 계획 121, 145, 150, 177 · 안내서 `docs/guide/storage.md#디스크-옮기기`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 storage · 계보 계획 121, 145, 150, 177 · 안내서 `docs/guide/storage.md#디스크-옮기기`
 
 ## Purpose
 
@@ -498,6 +498,21 @@ API는 실행할 노드가 알린 대상 풀의 남은 공간(`available_bytes`)
 - **WHEN** 꺼진 볼륨을 옮긴다
 - **THEN** Task는 `volume exists:`로 시작하는 오류로 실패하고 그 파일은 지우지 않는다
 
+### Requirement: 디스크를 옮기는 동안 같은 볼륨의 남은 사본 정리를 미룬다
+
+노드는 사본 정리 때 기록에 든 볼륨 중 하나라도 끝나지 않은 `volume-move`의 대상이면 옮기기와 마이그레이션 어느 쪽의 기록이든 통째로 남겨야 한다(SHALL).
+
+#### Scenario: 다른 노드가 옛 사본이 있던 풀로 되옮긴다
+
+- **GIVEN** `local`로 받은 예전 마이그레이션의 기록이 남았고 볼륨은 지금 `nas`를 가리킨다
+- **WHEN** 다른 노드에서 그 볼륨을 `local`로 옮기는 Task가 `running`일 때 정리한다
+- **THEN** `local`에 만든 사본과 기록을 그대로 두고, 성공 뒤 볼륨의 새 위치가 이 노드의 `local`이면 다음 정리에서 기록만 지운다
+
+#### Scenario: 같은 볼륨을 또 옮긴다
+
+- **WHEN** `move` 기록의 Task는 `failed`로 끝났지만 같은 볼륨을 옮기는 다음 Task가 `pending`이다
+- **THEN** 앞 Task의 기록도 남기고, 끝나지 않은 옮기기가 없어졌을 때 볼륨의 현재 풀을 다시 읽어 남은 사본을 가린다
+
 ### Requirement: 재시작으로 끊긴 옮기기는 장치가 붙은 사본을 따른다
 
 다시 뜬 노드는 실행 중이던 `volume-move`를 이어 하지 않고 실패로 끝내되, 도는 QEMU에 다시 붙어 VM의 디스크가 새 사본으로 갈아탄 것을
@@ -707,6 +722,7 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
 | 암호화 볼륨은 같은 키로 암호화한 사본으로 옮긴다 | `crates/orbivisor-api/src/tasks/volume_move.rs::run` `crates/orbivisor-api/src/tasks.rs::volume_secret` | `crates/orbivisor-api/tests/disk_move.rs::an_encrypted_volume_moves_with_its_key` | 시험 |
 | 원본 사본은 원본 풀의 지우기 정책을 따른다 | `crates/orbivisor-api/src/tasks/volume_move.rs::run` `crates/orbivisor-api/src/tasks.rs::wipe_before_delete` `crates/orbivisor-driver/src/storage/wipe.rs::needed` | — | 코드 |
 | 복사하다 실패한 옮기기는 원본을 그대로 둔다 | `crates/orbivisor-api/src/tasks/volume_move.rs::run` `crates/orbivisor-api/src/tasks/volume_move.rs::delete_copy` `crates/orbivisor-api/src/tasks/volume_move.rs::offline_copy` | — | 코드 |
+| 디스크를 옮기는 동안 같은 볼륨의 남은 사본 정리를 미룬다 | `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-api/src/migration_disks.rs::being_moved` `crates/orbivisor-api/src/migration_disks.rs::decide_move` `crates/orbivisor-types/src/task.rs::is_finished` | `crates/orbivisor-api/tests/incoming.rs::sweep_leaves_a_disk_being_moved_alone` | 시험 |
 | 재시작으로 끊긴 옮기기는 장치가 붙은 사본을 따른다 | `crates/orbivisor-api/src/tasks/volume_move.rs::settle` `crates/orbivisor-driver/src/qemu/disk_move.rs::settle_move` `crates/orbivisor-api/src/migration_disks.rs::decide_move` `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-api/src/tasks/migrate.rs::sweep_every` | — | 코드 |
 | 옮기는 중인 볼륨은 새로 열지 않는다 | `crates/orbivisor-reconciler/src/resolve.rs::VolumeMoving` `crates/orbivisor-reconciler/src/resolve.rs::runtime_disk` `crates/orbivisor-reconciler/src/config.rs::retry_interval` `crates/orbivisor-api/src/vms.rs::act_on_vm` | — | 코드 |
 | 취소한 옮기기는 원본에서 끝난다 | `crates/orbivisor-api/src/disk_move.rs::cancel_task` `crates/orbivisor-api/src/tasks/volume_move.rs::watch_cancel` `crates/orbivisor-api/src/tasks/volume_move.rs::until_cancelled` `crates/orbivisor-types/src/task.rs::CANCEL_LABEL` | `crates/orbivisor-api/tests/disk_move.rs::a_running_disk_moves_live_and_can_be_cancelled` | 시험 |
@@ -746,6 +762,7 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
   - 설계 §5.2 — CLI 옵션 `--dry-run`, `vm disk move`의 디스크 번호 — 코드는 `--preview`이고 디스크는 볼륨 이름이나 id만 받는다.
   - `crates/orbivisor-types/src/node.rs`의 `DISK_MOVE` 주석 — Task 취소도 모든 노드가 알릴 때만 받는다 — 취소는 Task를 맡은 노드 하나만 본다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 사본 정리의 "같은 볼륨을 또 옮긴다". 회귀 시험의 기록은 `target`이고 `move` 기록과 다음 Task가 겹치는 경우는 코드로 확인했다.
   - 미리보기와 옮기기는 같은 판단을 쓴다: "옮기기 요청"의 감사 설명. "막는 까닭이 여럿이다"는 옮기기의 409만
     `rolling_upgrade_from_the_previous_build`가 단언한다.
   - 대상은 지금과 다른, 있는 풀이다: 시험은 상태 404·400만 보고 코드 `not_found`·`invalid_request`는 보지 않는다.
@@ -819,7 +836,3 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
   - 웹의 옮기기 대화상자에서 막는 까닭 없는 미리보기를 받은 풀을 다시 골랐을 때 다시 부른 미리보기가 실패하면, 앞서 받은 계획이 남아 오류와 함께
     보이고 옮기기 단추가 열려 있는 것으로 보인다(단추는 받은 계획만 보고 오류를 보지 않는다). 옮기기 요청은 서버가 다시 판단한다. 저장소가 적은
     판이 아닌 `query-core`로만 확인했고 화면에서 재현하지 않았다. 앵커 — `web/src/storage/MoveVolumeDialog.tsx::MoveVolumeDialog`.
-  - 결함 의심(대장 `Q-525`, 주인은 `local-disk-migration`): 끝난 마이그레이션이 남긴 대상 기록 때문에 옮긴 디스크의 새 사본이 지워질 수 있다(데이터를 잃을 수
-    있음). 지금 동작 — 대상 노드의 기록은 다음 정리까지 최대 30분 남는다. 그 사이 볼륨을 그 기록의 풀로 되옮기는 중에 정리가 돌면 새 사본을 옛 사본으로 보고 QEMU를
-    보지 않고 지운다. 옮기기는 남은 기록을 보지 않는다. 앵커 — `crates/orbivisor-api/src/tasks/volume_move.rs::run`,
-    `crates/orbivisor-api/src/migration_disks.rs::decide`.

@@ -1,6 +1,6 @@
 # ha-checks
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 52, 82, 177 · 안내서 `docs/guide/ha.md#ha-상태-검사`, `docs/guide/ha.md#다중-조건-검사`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 placement · 계보 계획 52, 82, 177, 181 · 안내서 `docs/guide/ha.md#ha-상태-검사`, `docs/guide/ha.md#다중-조건-검사`
 
 ## Purpose
 
@@ -212,7 +212,7 @@ API는 `ha-checks`를 알리지 않은 노드가 있으면 모든 검사를, `ru
 
 ### Requirement: 풀 경로는 풀 종류마다 실제로 읽어 본다
 
-노드는 `pool` 대상을, 공유 디렉터리와 NFS는 probe 파일을 3초 안에 읽는지, 공유 LVM은 iSCSI 세션과 PV 경로의 상태, RBD는 `rados stat`의 답으로
+노드는 `pool` 대상을, 공유 디렉터리와 NFS는 probe 파일을 3초 안에 읽는지, 공유 LVM은 PV 경로와 iSCSI 접속이 있을 때의 세션 상태, RBD는 `rados stat`의 답으로
 판정하고, 없는 풀이거나 이 노드가 쓰지 않는 풀이면 `unknown`으로 보고해야 한다(SHALL).
 
 #### Scenario: 멈춘 NFS
@@ -232,6 +232,13 @@ API는 `ha-checks`를 알리지 않은 노드가 있으면 모든 검사를, `ru
 - **WHEN** 노드가 그 풀을 잰다
 - **THEN** `degraded`이고 오류는 `2 of 4 paths running`이며, 하나도 돌지 않으면 `failing`이다
 - **AND** 풀에 iSCSI 타깃이 적혀 있으면 로그인된 세션이 없을 때도 `failing`이고, PV 목록을 한 번도 읽지 못했으면 `unknown`이다
+
+#### Scenario: 커널이 NVMe 경로를 하나로 묶는다
+
+- **GIVEN** 유일한 PV `/dev/nvme0n1`의 서브시스템에서 `nvme0`은 `live`, `nvme1`은 `connecting`이다
+- **WHEN** 노드가 그 공유 LVM 풀을 잰다
+- **THEN** 컨트롤러 둘 중 하나만 살아 있어 `degraded`이고 오류는 `1 of 2 paths running`이다
+- **AND** 이름이 `nvme0n1`인 네임스페이스는 경로로 더 세지 않는다
 
 #### Scenario: RBD 풀에 probe 객체가 없다
 
@@ -577,7 +584,7 @@ CLI의 `ha-check`는 `ha-check list`·`ha-check get`·`ha-check create`·`ha-che
 | 링크는 carrier와 본딩 포트와 브리지 업링크로 본다 | `crates/orbivisor-driver/src/hostcheck.rs::link_state` `crates/orbivisor-driver/src/hostcheck.rs::bridge_uplinks` | `crates/orbivisor-driver/src/hostcheck.rs::plain_links` `crates/orbivisor-driver/src/hostcheck.rs::active_backup_bond` `crates/orbivisor-driver/src/hostcheck.rs::bridges_are_judged_by_their_uplinks` | 시험 (실기 미확인) |
 | 없는 인터페이스는 본 적이 있을 때만 실패다 | `crates/orbivisord/src/checks.rs::missing_iface` | `crates/orbivisord/src/checks.rs::a_missing_interface_fails_only_after_it_was_seen` `crates/orbivisord/src/checks.rs::a_missing_ping_interface_is_unknown_until_it_was_seen` `crates/orbivisord/src/checks.rs::interfaces_recorded_before_a_restart_count_as_seen` | 시험 |
 | 핑은 답한 주소가 모자랄 때만 실패다 | `crates/orbivisord/src/checks.rs::evaluate` `crates/orbivisor-driver/src/hostcheck.rs::ping` | `crates/orbivisord/src/checks.rs::ping_checks_need_enough_answers` | 시험 |
-| 풀 경로는 풀 종류마다 실제로 읽어 본다 | `crates/orbivisord/src/checks.rs::pool_pending` `crates/orbivisord/src/checks.rs::lvm_shared` `crates/orbivisor-driver/src/hostcheck.rs::probe_dir` `crates/orbivisor-driver/src/hostcheck.rs::pv_paths` `crates/orbivisor-driver/src/hostcheck.rs::rados_result` | `crates/orbivisord/src/checks.rs::pool_checks_probe_the_pool_directory` `crates/orbivisord/src/checks.rs::an_unmounted_nfs_pool_fails` `crates/orbivisor-driver/src/hostcheck.rs::multipath_paths` `crates/orbivisor-driver/src/hostcheck.rs::rados_arguments_and_results` | 시험 (실기 미확인) |
+| 풀 경로는 풀 종류마다 실제로 읽어 본다 | `crates/orbivisord/src/checks.rs::pool_pending` `crates/orbivisord/src/checks.rs::lvm_shared` `crates/orbivisor-driver/src/hostcheck.rs::probe_dir` `crates/orbivisor-driver/src/hostcheck.rs::pv_paths` `crates/orbivisor-driver/src/hostcheck.rs::nvme_paths` `crates/orbivisor-driver/src/hostcheck.rs::rados_result` | `crates/orbivisord/src/checks.rs::pool_checks_probe_the_pool_directory` `crates/orbivisord/src/checks.rs::an_unmounted_nfs_pool_fails` `crates/orbivisor-driver/src/hostcheck.rs::multipath_paths` `crates/orbivisor-driver/src/hostcheck.rs::native_nvme_multipath_counts_controllers` `crates/orbivisor-driver/src/hostcheck.rs::rados_arguments_and_results` | 시험 (실기 미확인) |
 | 클러스터 링크마다 자동 검사를 스스로 만든다 | `crates/orbivisord/src/checks.rs::auto_checks` `crates/orbivisord/src/checks.rs::remember_auto` `crates/orbivisor-api/src/ha_health.rs::rule` `crates/orbivisor-types/src/ha_check.rs::AUTO_PREFIX` | `crates/orbivisord/src/checks.rs::auto_checks_follow_the_cluster_links` `crates/orbivisord/src/checks.rs::auto_checks_keep_the_interface_that_lost_its_address` `crates/orbivisor-api/tests/ha.rs::a_failing_cluster_link_only_warns` `crates/orbivisor-api/tests/ha_checks.rs::invalid_checks_are_rejected` | 시험 |
 | 리더는 grace가 지난 실패에 대응하고 기록한다 | `crates/orbivisor-api/src/ha_health.rs::observe` `crates/orbivisor-api/src/ha_health.rs::decide` `crates/orbivisor-api/src/ha_health.rs::record_check` `crates/orbivisor-api/src/ha.rs::tick` `crates/orbivisor-api/src/ha_health.rs::migrate` `crates/orbivisor-api/src/ha_health.rs::restart_elsewhere` | `crates/orbivisor-api/tests/ha.rs::a_failing_check_warns_once_after_its_grace` `crates/orbivisor-api/src/ha_health.rs::grace_restarts_on_a_new_term_and_after_recovery` | 시험 |
 | 과반이 실패하면 공유 장비 문제로 보고 경고만 한다 | `crates/orbivisor-api/src/ha_health.rs::shared` `crates/orbivisor-api/src/ha_health.rs::tally` `crates/orbivisor-api/src/ha_health.rs::observe` `crates/orbivisor-types/src/ha_check/tree.rs::decide` | `crates/orbivisor-api/tests/ha.rs::a_check_failing_on_most_nodes_only_warns` `crates/orbivisor-api/src/ha_health.rs::a_failure_on_most_reporting_nodes_is_shared_and_unknown_does_not_count` `crates/orbivisor-api/src/ha_health.rs::a_shared_failure_that_ends_restarts_the_grace_of_the_rest` `crates/orbivisor-api/src/ha_health.rs::a_tree_true_on_most_nodes_only_warns` | 시험 |
@@ -598,8 +605,10 @@ CLI의 `ha-check`는 `ha-check list`·`ha-check get`·`ha-check create`·`ha-che
     `ha.evict`, 기능 `ha-checks`를 만들었다.
   - 설계 `docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md` §8과 계획 82가 조건 트리(`when`), 역할 `node`, 관찰 모드, 펜싱 안전 규칙,
     지금 평가를 더했다(기능 `rule-builder`).
+  - 계획 181(`docs/superpowers/specs/2026-12-28-plan181-san-connect-design.md` §6)은 공유 LVM의 PV 경로 수에 커널 다중 경로 NVMe 컨트롤러를 반영했다.
 - **실기 확인**: `docs/guide/ha.md` HA 상태 검사의 한계는 실제 본딩·LACP 어긋남, NFS 서버 멈춤, iSCSI 경로 끊기를 자동 시험 없이 손으로 확인한다고 적었다. 계획 52의 "다음 계획으로 넘길 사항"은
-  본딩 포트 뽑기, LACP 어긋남, NFS 서버 멈춤, multipath 경로 끊기, NVMe, 브리지 업링크의 판정을 아직 손으로 확인하지 않았다고 적었고, 뒤 계획에서는 계획 75가 dummy 둘의 active-backup 본딩에서 저하와 끊김을 본 기록만 있다(`docs/superpowers/plans/2026-11-26-plan75-operator-dashboard.md`).
+  본딩 포트 뽑기, LACP 어긋남, NFS 서버 멈춤, multipath 경로 끊기, NVMe, 브리지 업링크의 판정을 아직 손으로 확인하지 않았다고 적었고, 계획 75는 dummy 둘의 active-backup 본딩에서 저하와 끊김을 봤다(`docs/superpowers/plans/2026-11-26-plan75-operator-dashboard.md`).
+  계획 181 §10은 커널 타깃에서 NVMe 경로 단절과 풀 경보를 확인했으나 HA 상태 검사의 판정까지 확인했다는 기록은 찾지 못했다.
   그래서 링크와 풀 경로의 판정 두 요구사항의 근거에 `(실기 미확인)`을 붙였다(대장 `U-95`·`U-115`).
 - **문서와 코드의 차이**:
   - `docs/guide/ha.md` HA 상태 검사의 역할과 대상 — 역할은 `storage`·`vm`·`management` 셋이고 `pool`은 "`storage`만 쓰고" — 코드는 대상 하나짜리
@@ -618,6 +627,7 @@ CLI의 `ha-check`는 `ha-check list`·`ha-check get`·`ha-check create`·`ha-che
   - CLI는 준 값만 바꾸고 조건을 식으로 받는다: `node checks`가 트리 검사를 `unknown`으로 보이는 것.
   - 웹은 대상 하나짜리 검사를 목록에서 고치고 트리 검사는 편집기로 보낸다: "트리를 모르는 노드가 있다".
 - **다루지 않는 것**:
+  - 설정한 포털 수와 살아 있는 경로 수를 비교하는 풀 경보 `pool_path_down` — `san-connect`
   - 조건 트리의 한도와 안전 규칙, 지금 평가(`POST /ha-checks/-preview`), 리더의 트리 평가와 하드웨어 잎, 트리 검사의 10분 간격과 BMC가 알린 꺼짐, 관찰
     모드의 기록·요약·경보(`ha-check-observe`·`ha_check_observed`), 웹의 편집기 `/ha-checks/:name` — `ha-check-conditions`
   - HA VM의 복구 차례·동시 시작 수·재시작 옮기기와 `max_relocate`, 리스와 자기 강제 차단 — `ha-recovery`

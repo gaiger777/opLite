@@ -1,6 +1,6 @@
 # fleet-move
 
-> 기준 main `79184548` (2026-12-27) · 도메인 mobility · 계보 계획 90, 91, 94, 106 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#모르는-확정-풀기in_doubt`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 mobility · 계보 계획 90, 91, 94, 106 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#모르는-확정-풀기in_doubt`
 
 ## Purpose
 
@@ -491,6 +491,12 @@ API는 `POST /vms/{key}/fleet-migrate/resolve`를 받으면 대상이 확정했�
 - **THEN** 200 `rolled-back`이고 켜진 채 옮기던 VM의 `status.phase`는 `running`이 된다
 - **AND** 이 Task의 예약이 아직 있으면 `abort`가 성공한 뒤에만 표시를 지운다
 
+#### Scenario: 되돌린 뒤 공유 풀의 원본 기록이 남았다
+
+- **GIVEN** `resolve`가 `rolled-back`으로 끝나 원본의 `fleet_move` 표시가 지워지고 `source` 기록에 NFS 풀의 복사 원본 하나가 남았다
+- **WHEN** 다음 정리에서 그 볼륨이 여전히 같은 공유 풀을 가리키지만 `status.node`에는 다른 노드가 적혀 있다
+- **THEN** 원본 디스크를 보존하고 노드의 디스크 기록 파일만 지운다
+
 #### Scenario: 아직 모른다
 
 - **WHEN** 대상에 닿지 않거나 대상에 다른 Task의 예약이 있다
@@ -515,6 +521,7 @@ API는 `resolve`의 `force`가 `keep-source`이면 `cluster.admin`을 요구하�
 
 - **WHEN** 관리자가 `{"force": "keep-source"}`로 부른다
 - **THEN** 200 `kept-source`이고 표시가 없다. 대상이 이미 확정했다면 VM은 두 클러스터에 함께 있게 된다
+- **AND** 원본의 디스크 기록이 남아도 볼륨이 계속 같은 공유 풀을 가리키면 정리 때 `status.node`가 비어 있어도 원본은 보존한다
 
 #### Scenario: 다른 값
 
@@ -650,8 +657,8 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
 | 다시 뜬 원본은 확정했을 수 있으면 대상에 먼저 묻는다 | `crates/orbivisor-api/src/tasks/fleet_migrate.rs::discard` `crates/orbivisor-api/src/tasks/fleet_move.rs::discard` `crates/orbivisor-api/src/fleet_commit.rs::settle` `crates/orbivisor-api/src/fleet_commit.rs::maybe_committed` | `crates/orbivisor-api/tests/fleet_migrate.rs::a_restarted_source_asks_the_target_before_resuming` `crates/orbivisor-api/tests/fleet_move.rs::a_restarted_source_finishes_or_rolls_back_a_stopped_move` | 시험 |
 | start를 준 꺼진 채 옮기기는 확정 뒤 대상에서 켠다 | `crates/orbivisor-api/src/tasks/fleet_move.rs::run` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` `crates/orbivisor-api/tests/fleet_move.rs::the_same_storage_moves_without_copying_and_a_failed_start_warns` | 시험 |
 | 옮기는 동안 원본 클러스터는 VM을 건드리지 않는다 | `crates/orbivisor-reconciler/src/worker.rs::step` `crates/orbivisor-types/src/vm.rs::fleet_held` `crates/orbivisor-api/src/ha.rs::recoverable` `crates/orbivisor-api/src/balance.rs::movable` | — | 코드 |
-| resolve는 대상에 물어 끝나지 않은 표시를 푼다 | `crates/orbivisor-api/src/fleet_move.rs::resolve_fleet_migrate` `crates/orbivisor-api/src/fleet_commit.rs::status` | `crates/orbivisor-api/tests/fleet_migrate.rs::in_doubt_moves_are_resolved_by_asking_the_target` `crates/orbivisor-api/tests/fleet_move.rs::an_ambiguous_commit_is_in_doubt_until_resolved` | 시험 (실기 미확인) |
-| 대상에 묻지 않고 원본을 지키는 것은 cluster.admin만 한다 | `crates/orbivisor-api/src/fleet_move.rs::resolve_fleet_migrate` `crates/orbivisor-types/src/fleet_move.rs::FORCE_KEEP_SOURCE` | `crates/orbivisor-api/tests/fleet_migrate.rs::in_doubt_moves_are_resolved_by_asking_the_target` | 시험 (실기 미확인) |
+| resolve는 대상에 물어 끝나지 않은 표시를 푼다 | `crates/orbivisor-api/src/fleet_move.rs::resolve_fleet_migrate` `crates/orbivisor-api/src/fleet_commit.rs::status` `crates/orbivisor-api/src/fleet_commit.rs::release` `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-api/src/migration_disks.rs::decide` `crates/orbivisor-types/src/storage.rs::is_shared` | `crates/orbivisor-api/tests/fleet_migrate.rs::in_doubt_moves_are_resolved_by_asking_the_target` `crates/orbivisor-api/tests/fleet_move.rs::an_ambiguous_commit_is_in_doubt_until_resolved` | 시험 (실기 미확인) |
+| 대상에 묻지 않고 원본을 지키는 것은 cluster.admin만 한다 | `crates/orbivisor-api/src/fleet_move.rs::resolve_fleet_migrate` `crates/orbivisor-types/src/fleet_move.rs::FORCE_KEEP_SOURCE` `crates/orbivisor-api/src/fleet_commit.rs::release` `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-api/src/migration_disks.rs::decide` `crates/orbivisor-types/src/storage.rs::is_shared` | `crates/orbivisor-api/tests/fleet_migrate.rs::in_doubt_moves_are_resolved_by_asking_the_target` | 시험 (실기 미확인) |
 | 옮기기 목록은 진행 중인 것과 최근에 끝난 보내기를 보인다 | `crates/orbivisor-api/src/fleet.rs::fleet_moves` `crates/orbivisor-api/src/fleet.rs::MOVES_KEEP_MS` `crates/orbivisor-api/src/authz/index.rs::EffectiveIndex` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/fleet_migrate.rs::a_running_vm_moves_live_with_its_disk_copied` `crates/orbivisor-api/tests/fleet_move.rs::an_ambiguous_commit_is_in_doubt_until_resolved` | 시험 |
 | CLI는 같은 API로 옮기고 푼다 | `crates/orbivisorctl/src/fleet.rs::fleet_migrate` `crates/orbivisorctl/src/fleet.rs::fleet_resolve` `crates/orbivisorctl/src/fleet.rs::preview_lines` `crates/orbivisorctl/src/fleet_move.rs::vm_fleet_move` `crates/orbivisorctl/src/client.rs::MIGRATE_WAIT` | `crates/orbivisorctl/src/fleet.rs::fleet_migrate_waits_and_maps_in_doubt_to_exit_3` `crates/orbivisorctl/src/fleet_move.rs::moves_and_prints_warnings` | 시험 |
 | 웹은 기능과 권한이 있을 때만 다른 클러스터로 옮기기를 연다 | `web/src/vms/VmMigrateDialog.tsx::VmMigrateDialog` `web/src/fleet/FleetMoveForm.tsx::FleetMoveSheet` `web/src/fleet/MovesPage.tsx::MovesPage` `web/src/fleet/FleetMoveProgress.tsx::FleetMoveStatus` `web/src/fleet/model.ts::moveTargets` `web/src/fleet/model.ts::defaultMap` | `web/src/fleet/FleetMoveForm.test.tsx` `web/src/fleet/MovesPage.test.tsx` `web/src/fleet/FleetMoveProgress.test.tsx` `web/src/fleet/move.test.ts` | 시험 |
@@ -682,6 +689,7 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
   - `docs/guide/fleet.md#라이브로-옮기기` 함께 가지 않는 것 — 계량 장부를 원본에서 "옮김"으로 닫는다 — 계량 코드에서 옮기기를 가르는 곳을 검색으로 찾지 못했다. 계획 90의 90-7은 따로 적는 일을 미루고 VM 기록 지우기로 갈음한다고 적었다
     (`crates/orbivisor-cluster/src/metering.rs`).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - `rolled-back`·`kept-source` 뒤 공유 풀 원본의 정리. `crates/orbivisor-api/tests/incoming.rs::sweep_keeps_the_disks_of_shared_pools`는 `target` 기록만 확인한다.
   - 옮기기는 VM의 vm.fleet_move…: "CPU 검사를 넘기는 요청", 원격 읽기 권한.
   - 이 클러스터의 모든 노드가…: "공유 LVM 디스크", "역할에 권한 넣기", 꺼진 채 옮기기의 409.
   - 대상이 모르는 기능…: 공유 LVM과 기밀 VM의 기능, "대상에 닿지 않는다".
@@ -718,13 +726,6 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
   - 확정한 대상이 4xx로 답하는 때(`Q-537`). 원본은 확정의 4xx를 까닭과 상관없이 확정 안 됨으로 보고 상태를 다시 묻지 않은 채 되돌린다. 되돌리며 보낸 `abort`가 실패해도(409 `incoming_committed`여도) 경고만 남기고 원본을 다시 돌린다.
     앵커 — `crates/orbivisor-api/src/fleet_commit.rs::commit`, `crates/orbivisor-api/src/tasks/fleet_migrate.rs::roll_back`, `crates/orbivisor-api/src/tasks/fleet_move.rs::roll_back`.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
-  - 결함 의심: 되돌리기로 푼 옮기기 뒤에 공유 풀의 원본 디스크가 지워질 수 있다. 지금 동작 — 복사 모드 디스크는 공유 풀(NFS·RBD 등)의 것도 원본 노드의 기록 파일에 지울 원본으로 적는다. Task의 되돌림은
-    이 파일을 지우지만 `in-doubt`로 남은 옮기기를 `resolve`가 `rolled-back`이나 `kept-source`로 풀면 표시만 지우고 파일은 남는다. 30분마다 도는 정리는 볼륨 기록의 `status.node`가 이 노드일 때만 진짜 디스크로
-    보는데, 공유 풀의 볼륨은 만든 노드를 적은 채 VM을 따라 바뀌지 않는다(이 칸을 바꾸는 곳은 로컬 디스크의 마이그레이션 확정, 복제본 승격, 다른 풀로 옮기기뿐이다). 다른 노드에서 만든 볼륨이면 남은 사본으로 보아 지우고, VM이 이 노드에 있으면 QEMU가 도는지도 보지 않는다. 대상도 받던 사본을 지우므로 디스크가
-    어디에도 남지 않는다. 의심하는 까닭 — `decide_move`는 공유 풀 때문에 노드를 보지 않는다고 적었고, 클러스터 안 마이그레이션은 로컬 디스크만 기록한다. 시험은 노드가 하나이고 볼륨의 노드가 같은 경우만 본다. 계획 90은 `resolve` 뒤 노드 정리가 원본을 지운다고 적었지만
-    확정으로 푼 경우의 설명이다. `Q-55`와는 뿌리가 다르다. 앵커 —
-    `crates/orbivisor-api/src/migration_disks.rs::decide`, `crates/orbivisor-api/src/fleet_move.rs::resolve_fleet_migrate`, `crates/orbivisor-api/src/fleet_commit.rs::release`,
-    `crates/orbivisor-api/src/tasks/fleet_migrate.rs::plan_copies`, `crates/orbivisor-api/src/volumes.rs::create_volume`, `crates/orbivisor-reconciler/src/resolve.rs::move_volume`.
   - 의문: 확정된 VM이 대상에서 사라졌으면 확정 안 됨으로 본다. 지금 동작 — 대상이 확정한 뒤 그 VM을 지웠거나 셋째 클러스터로 옮겼으면 상태가 `absent`이고, `resolve`와 다시 뜬 원본은 원본을 되돌려 돌린다. 원본이 이미
     확정을 알고 쓴 `finalizing`에서도 다시 묻고 같은 답을 따른다. 셋째 클러스터에 VM이 있으면 두 벌이 된다. 앵커 — `crates/orbivisor-types/src/fleet_move.rs::commit_verdict`,
     `crates/orbivisor-api/src/fleet_commit.rs::settle`.

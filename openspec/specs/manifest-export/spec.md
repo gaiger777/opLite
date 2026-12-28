@@ -1,6 +1,6 @@
 # manifest-export
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 automation · 계보 계획 73, 77, 88, 91, 102 · 안내서 `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 automation · 계보 계획 73, 77, 88, 91, 102, 181 · 안내서 `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -117,7 +117,7 @@ API는 종류마다 정한 비밀 칸에 값이 있으면 그 값 대신 `{"secr
 
 - **WHEN** 비밀이 든 리소스를 내보낸다
 - **THEN** 참조로 바뀌는 칸은 `Vm`의 `cloud_init.password`·`cloud_init.user_data`, `BackupStore`의 `encryption.key`·`backend.s3.secret_access_key`,
-  `StoragePool`의 `backend.iscsi.chap.secret`·`backend.iscsi.chap.mutual.secret`, `Remote`의 `token`, `Realm`의
+  `StoragePool`의 `backend.iscsi.chap.secret`·`backend.iscsi.chap.mutual.secret`·`backend.nvme.auth.key`·`backend.nvme.auth.mutual.key`, `Remote`의 `token`, `Realm`의
   `backend.bind_password`·`backend.client_secret`이다
 - **AND** `NotificationTarget`의 `target.password`·`target.token`, `NodeHardware`의 `bmc.password`, `AcmeAccount`의 `eab.hmac_key`, `AcmeDns`의
   `provider.api_token`·`provider.secret_access_key`·`provider.secret`·`provider.api_key`도 그렇다
@@ -420,7 +420,7 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 | 내보내기는 볼 수 있는 리소스만 적용 차례로 준다 | `crates/orbivisor-api/src/declarative/export.rs::list` `crates/orbivisor-api/src/declarative/kinds/mod.rs::readable` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` `crates/orbivisor-types/src/authz.rs::kind_privilege` | `crates/orbivisor-api/tests/declarative.rs::hidden_folders_and_networks_read_as_missing` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` | 시험 |
 | 내보낸 문서는 id 대신 이름과 폴더 경로를 쓴다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::PoolAdapter` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::LbAdapter` `crates/orbivisor-api/src/declarative/kinds/group.rs::GroupAdapter` `crates/orbivisor-api/src/declarative/kinds/gpu_pool.rs::GpuPoolAdapter` `crates/orbivisor-api/src/declarative/kinds/grant.rs::export_name` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` `crates/orbivisor-api/tests/declarative_kinds_b.rs::load_balancers_name_their_member_vms_and_keep_server_addresses` `crates/orbivisor-api/tests/declarative_kinds_b.rs::ha_and_access_kinds_apply_in_order_and_round_trip` `crates/orbivisor-api/tests/declarative_kinds_b.rs::gpu_kinds_apply_in_order_and_round_trip` | 시험 |
 | 서버가 정하는 칸은 내보내지 않는다 | `crates/orbivisor-api/src/declarative/kinds/acme_account.rs::AccountAdapter` `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` `crates/orbivisor-api/src/declarative/kinds/volume.rs::VolumeAdapter` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::LbAdapter` `crates/orbivisor-api/src/declarative/kinds/remote.rs::RemoteAdapter` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SERVER` `crates/orbivisor-api/src/declarative/kinds/ha_check.rs::HaCheckAdapter` `crates/orbivisor-types/src/ha_check.rs::AUTO_PREFIX` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` `crates/orbivisor-api/tests/declarative_kinds_a.rs::remotes_apply_and_keep_their_token` `crates/orbivisor-api/tests/declarative_kinds_b.rs::load_balancers_name_their_member_vms_and_keep_server_addresses` | 시험 |
-| 비밀 칸은 참조로 내보낸다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` `crates/orbivisor-types/src/manifest.rs::secret_fields` | `crates/orbivisor-api/tests/declarative.rs::secrets_are_compared_without_being_shown_or_exported` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` | 시험 |
+| 비밀 칸은 참조로 내보낸다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` `crates/orbivisor-types/src/manifest.rs::secret_fields` | `crates/orbivisor-api/tests/declarative.rs::secrets_are_compared_without_being_shown_or_exported` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` `crates/orbivisor-api/tests/pools_nvme.rs::nvme_keys_are_write_only_and_can_be_replaced` `crates/orbivisor-api/tests/pools_nvme.rs::declarative_keeps_nvme_keys_by_reference` | 시험 |
 | webhook의 URL과 헤더 값은 줄여서 내보낸다 | `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::export` `crates/orbivisor-types/src/alert.rs::redact_url` | `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::exported_webhooks_keep_the_stored_url_headers_and_token` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` | 시험 |
 | 내보낸 문서를 같은 클러스터에 적용하면 바뀌는 것이 없다 | `crates/orbivisor-api/src/declarative/export.rs::document` `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` | 시험 |
 | minimal은 빈 칸과 서버가 만든 주소를 뺀다 | `crates/orbivisor-api/src/declarative/export.rs::document` `crates/orbivisor-api/src/declarative/diff.rs::strip_empty` | `crates/orbivisor-api/src/declarative/diff.rs::minimal_drops_empty_values` `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` | 시험 |
@@ -437,7 +437,7 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 ## 확인 메모
 
 - **계보**: 설계 `docs/superpowers/specs/2026-11-25-declarative-design.md` §8.4(내보내기)와 뒤쪽의 구현 결정 절(§18). 계획 73이 만들었고, 코드 주석에 따르면
-  계획 77이 `ids`를, 88이 `user_data`의 참조를, 91이 iSCSI CHAP 비밀의 참조를, 102가 옛 폴더 열쇠를 더했다. 계획 문서는 읽지 않았다.
+  계획 77이 `ids`를, 88이 `user_data`의 참조를, 91이 iSCSI CHAP 비밀의 참조를, 102가 옛 폴더 열쇠를, 181이 NVMe 인증 키의 참조를 더했다. 계획 문서는 읽지 않았다.
 - **문서와 코드의 차이**:
   - `docs/guide/declarative.md` 적용·비교·계획·내보내기 — `--folder /p`는 "그 아래 모두"를 거른다 — 폴더 칸이 없는 종류는 `/`에 있는 것으로 쳐서, 그
     폴더에 든 VM의 볼륨은 나오지 않는다.
@@ -447,7 +447,7 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
   - 설계 §8.4와 §13 — 읽을 수 있는 것만이고 목록 권한과 같다 — 네 종류가 다르다. `GET /grants`는 자기 grant와 맡은 폴더의 grant를, `GET /network-zones`는 공간
     구성원에게도, `GET /access-roles`는 로그인한 누구에게나 보이고 `GET /node-groups/{key}`는 그 그룹의 읽기 권한을 보지만, 내보내기는 `Grant`에 루트의 `cluster.admin`을,
     나머지에 루트의 읽기 권한을 요구한다.
-  - `docs/guide/declarative.md` 매니페스트 "비밀" — 비밀 칸을 늘어놓은 목록에 iSCSI CHAP 비밀과 BMC 비밀번호가 없다 — 둘 다 비밀 칸이고 `secretRef`로 나온다(BMC는 아래 표의
+  - `docs/guide/declarative.md` 매니페스트 "비밀" — 비밀 칸을 늘어놓은 목록에 iSCSI CHAP 비밀·NVMe 인증 키·BMC 비밀번호가 없다 — 모두 비밀 칸이고 `secretRef`로 나온다(BMC는 아래 표의
     `NodeHardware` 줄에만 있다).
   - 같은 절 종류 표의 `Settings` 줄 — 매니페스트 밖은 구독 키와 이미지 카탈로그다 — 라이선스 키 목록(`licenses`)도 뺀다.
   - `docs/guide/web-ui.md` "⋯ 메뉴 두 줄" — 폴더 상세에 "YAML로 내보내기"가 있다 — 폴더 화면에는 이 메뉴가 없다. 거꾸로 유동 IP와 보안 그룹 목록의 줄에는 있는데 적혀 있지 않다.
@@ -481,8 +481,7 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
   - 결함 의심: 내보내기가 암호화 볼륨과 암호화 VM의 감싼 데이터 키를 가리지 않는다. 지금 동작 — `encryption`의 `wrapped`와 `nonce`가 비밀 칸 목록에 없어 `Volume`·`Vm`
     문서에 그대로 실리고, 그 리소스를 읽을 수 있으면 받는다. CLI 파일·웹 YAML도 같다. 감싼 키라 키 공급자의 키 없이는 풀리지
-    않는다. 의심하는 까닭 — `GET /volumes`·`GET /vms`, watch, 설정 이력은 같은 두 칸을 빼고, `key_provider.rs`의 머리 주석은 보기·watch·이력·감사에서 뺀다고 한다. 같은 칸이
-    다른 응답으로 나가는 것은 대장 `Q-161`이다. 앵커 — `crates/orbivisor-types/src/manifest.rs::secret_fields`,
+    않는다. 의심하는 까닭 — `GET /volumes`·`GET /vms`, watch, 설정 이력은 같은 두 칸을 빼고, `key_provider.rs`의 머리 주석은 보기·watch·이력·감사에서 뺀다고 한다. 공유 변경 응답(`Q-161`)은 두 값을 가리도록 수정됐으며 이 내보내기는 별도 경로다. 앵커 — `crates/orbivisor-types/src/manifest.rs::secret_fields`,
     `crates/orbivisor-api/src/declarative/kinds/volume.rs::VolumeAdapter`, `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter`,
     `crates/orbivisor-types/src/history.rs::secret_paths`.
   - 결함 의심: 내보내기가 VM의 `vendor_data`를 읽기 권한만 있는 사람에게도 준다. 지금 동작 — `cloud_init.vendor_data`가 원문으로 나온다. 의심하는 까닭 — `GET /vms`는 그 VM의

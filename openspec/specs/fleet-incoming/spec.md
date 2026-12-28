@@ -1,6 +1,6 @@
 # fleet-incoming
 
-> 기준 main `79184548` (2026-12-27) · 도메인 mobility · 계보 계획 90, 91, 103, 143 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 mobility · 계보 계획 90, 91, 103, 143 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`
 
 ## Purpose
 
@@ -352,6 +352,20 @@
 - **WHEN** 미리 본다
 - **THEN** 막지 않고 규칙이 다르다는 경고를 싣는다
 
+### Requirement: 예약할 VM의 cloud-init 비밀번호는 해시로 저장한다
+
+받는 API는 배치를 정한 뒤 `vm.spec.cloud_init.password`가 평문이면 SHA-512 crypt 해시로 바꾸고 이미 인식하는 crypt 해시면 그대로 저장해야 한다(SHALL).
+
+#### Scenario: 평문을 넣어 예약한다
+
+- **WHEN** 꺼진 VM의 `cloud_init.password`에 평문을 넣어 `POST /fleet/incoming`으로 예약한다
+- **THEN** 201이고 저장된 VM의 `spec.cloud_init.password`는 `$6$`로 시작한다
+
+#### Scenario: 이미 해시인 값으로 예약한다
+
+- **WHEN** 켜진 VM의 예약에 올바른 SHA-512 crypt 해시를 넣는다
+- **THEN** 저장한 값은 요청의 해시와 같다
+
 ### Requirement: 예약 기록과 답
 
 `POST /fleet/incoming`은 검사를 지나면 볼륨과 VM을 확정 전 기록으로 남기고 통로 표와 끝점, 120초 임대를 201로 답해야 한다(SHALL).
@@ -543,6 +557,7 @@
 | 형식과 남은 공간과 할당량 | `crates/orbivisor-api/src/fleet_incoming.rs::target_format` `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-api/src/quota.rs::precheck_new_vm` | — | 코드 |
 | 암호화한 VM의 키 | `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-api/src/encryption.rs::provider` | — | 코드 |
 | 미리 보기 | `crates/orbivisor-api/src/fleet_incoming.rs::reserve_incoming` `crates/orbivisor-types/src/fleet_move.rs::l2_continuity` `crates/orbivisor-api/src/fleet_incoming.rs::rules_hash` | `crates/orbivisor-api/tests/fleet_incoming.rs::reservations_preview_record_conflict_and_abort` | 시험 |
+| 예약할 VM의 cloud-init 비밀번호는 해시로 저장한다 | `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-api/src/fleet_incoming.rs::reserve_incoming` `crates/orbivisor-api/src/vms.rs::hash_password` `crates/orbivisor-api/src/vms.rs::crypt_password` `crates/orbivisor-types/src/cloud_init.rs::is_crypt_hash` | `crates/orbivisor-api/tests/fleet_incoming.rs::reservations_store_the_password_hashed` | 시험 |
 | 예약 기록과 답 | `crates/orbivisor-api/src/fleet_incoming.rs::reserve_incoming` `crates/orbivisor-api/src/fleet_incoming.rs::target_error` `crates/orbivisor-api/src/fleet_incoming.rs::write_error` `crates/orbivisor-api/src/fleet_incoming.rs::remove_records` | `crates/orbivisor-api/tests/fleet_incoming.rs::reservations_preview_record_conflict_and_abort` | 시험 |
 | 확정 전 VM 붙잡기 | `crates/orbivisor-types/src/vm.rs::fleet_held` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-api/tests/fleet_incoming.rs::reservations_hold_renew_and_commit_once` | 시험 |
 | 예약 상태 읽기 | `crates/orbivisor-api/src/fleet_incoming.rs::get_incoming` `crates/orbivisor-types/src/fleet_move.rs::incoming_phase` | `crates/orbivisor-types/src/fleet_move.rs::phases` | 시험 |
@@ -570,11 +585,12 @@
 - **시험이 없는 시나리오**(근거가 "시험"인 요구사항 안에서 코드로만 확인한 것)
   - VM과 볼륨의 정체: 디스크 목록이 맞지 않을 때와 요청의 앞뒤가 맞지 않을 때의 400.
   - 네트워크와 보안 그룹 맵: HA 그룹과 노드 고정의 경고. 복사할 디스크와 그대로 쓸 디스크: 등록하지 않은 클러스터. 미리 보기: 규칙이 다른 보안 그룹.
+  - 켜진 VM의 예약과 이미 받은 crypt 해시의 보존. `dry_run`도 같은 계획을 세운 뒤 VM을 저장하지 않고 미리 보기만 돌려준다.
   - 예약 기록과 답: 노드 준비 실패, 쓰는 사이 먼저 잡힌 이름. 확정 전 VM 붙잡기: `PUT /vms/{key}`, 스스로 도는 작업.
   - 예약 뒤 요청의 권한: 통로 밖의 요청, 볼 수 없는 VM의 404. 임대 늘리기: 늘어난 값(시험은 줄지 않은 것만 본다).
   - 확정: 끊긴 볼륨 표시. 취소: 받는 QEMU 끄기, 복사한 디스크 지우기, `shared` 이미지 남기기, 닿지 않는 노드.
 - **다루지 않는 것**: 받을 VM의 기밀 충돌, 강화 요구, 노드 조건의 검사(예약이 만들기와 같은 검사를 지나고 그 오류 코드는 그대로 나간다) — `confidential-vm`, `hardened-vm`. 대상 노드의 받는 QEMU와 복사받을 디스크 준비, 통로 표의 확인과 통로 잇기와 연결 상한, 메모리를 다 받을 때까지 기다리기, 꺼진 채 받는 디스크와 펌웨어 파일, 대상 노드에 남은 것의 정리는 `fleet-receive`(기다리기와 통로 요청의 권한은 이 스펙이 다룬다). 보내는 쪽 검사와 Task, 확정 재시도와 판정, `resolve`, 대역폭 제한은 `fleet-move`. 원격 등록과 토큰 보관은 `remotes`. 공유 VG의 잠금은 `shared-lvm`. 키 공급자와 볼륨 암호화는 `key-providers`와 `disk-encryption`. CPU 모델과 카탈로그는 `cpu-models`. 오버커밋 한도의 셈은 `overcommit`. 이미 대장에 있는 것: 노드 비우기가 받는 중인 VM을 기다리지 않는 것 `Q-360`(확정도 노드의 유지보수를 다시 보지 않는다), 받는 쪽이 `vm.dedicated`를 보지 않는 것 `Q-265`.
-- **`fleet-receive`와 걸치는 것**(자세한 내용은 그 스펙의 남은 의문): 예약과 확정이 공유 풀 볼륨의 `status.node`를 적지 않아 확정 뒤 대상 노드의 정리가 켜진 채 복사해 받은 디스크를 지울 수 있는 것 `Q-534`, 등록하지 않은 클러스터의 같은 NFS나 RBD를 `copy`로 정해 꺼진 VM의 원본 이미지를 지울 수 있는 것 `Q-535`, 예약이 준 표가 30분 만에 끝나고 늘리는 길이 없는 것 `Q-536`.
+- **`fleet-receive`와 걸치는 것**(자세한 내용은 그 스펙의 남은 의문): 등록하지 않은 클러스터의 같은 NFS나 RBD를 `copy`로 정해 꺼진 VM의 원본 이미지를 지울 수 있는 것 `Q-535`, 예약이 준 표가 30분 만에 끝나고 늘리는 길이 없는 것 `Q-536`.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음)
   1. 결함 의심: 확정한 뒤에도 확정이 4xx로 끝날 수 있고 그러면 VM이 두 벌이 될 수 있다. 지금 동작 — 앞선 확정 쓰기가 적용됐는데 그 답을 잃고 이 노드의 복제본이 아직 그 쓰기를 받지 못했으면, 쉬지 않고 세 번 다시 읽어 모두 어긋나 409 `busy`다. VM을 확정한 뒤 볼륨의 받는 중 표시를 지우는 쓰기가 실패해도 그 오류(기록이 사라졌으면 404)가 그대로 답이 된다. 보내는 쪽은 4xx를 확정되지 않은 것으로 보고 원본을 다시 돌리며, 되돌림 요청의 409 `incoming_committed`도 경고로만 남긴다. 의심하는 까닭 — 설계 8.9절은 모호한 확정을 상태로 물어 정한다고 한다(`crates/orbivisor-api/src/fleet_incoming.rs::transition`, `crates/orbivisor-api/src/fleet_incoming.rs::commit_incoming`, `crates/orbivisor-api/src/fleet_commit.rs::commit`).
   2. 결함 의심: 서브넷 밖 주소가 409 `ip_out_of_subnet`이 아니라 일반 400으로 나간다. 코드 바꾸기는 `ips:`로 시작하는 오류만 보는데 주소 할당이 내는 오류는 `NIC`로 시작한다(`crates/orbivisor-api/src/fleet_incoming.rs::incoming_error`, `crates/orbivisor-api/src/ipam.rs::assign`).
@@ -582,8 +598,7 @@
   4. 결함 의심: 임대 120초가 대상 노드 준비 전부터 흐르고 준비가 끝나도 늘지 않는다. 노드 준비 호출의 제한도 120초이고 보내는 쪽은 답을 받고 30초 뒤에 처음 늘리므로, 준비가 길면 늘리기 전에 임대가 끝날 수 있다(`crates/orbivisor-api/src/fleet_incoming.rs::reserve_incoming`).
   5. 결함 의심: VM 만들기가 요구하는 CPU 플래그 권한(403 `cpu_flag_restricted`)을 예약은 보지 않는다. `Q-265`와 갈래가 같고 빠진 함수가 다르다(`crates/orbivisor-api/src/fleet_incoming.rs::plan`, `crates/orbivisor-api/src/cpu.rs::check_flag_privilege`).
   6. 결함 의심: 노드를 볼 권한이 없는 토큰 주인에게도 노드 이름이 나간다. 미리 보기의 `target_node_name`과 `no_node`, `firmware_mismatch`, `pool_unavailable`, `insufficient_storage`의 문구가 그렇다. VM 만들기는 같은 까닭에서 노드 이름을 가린다. 예약의 `endpoints`는 통로를 곧장 열려는 설계라 해당하지 않는다(`crates/orbivisor-api/src/fleet_incoming.rs::plan`, `crates/orbivisor-api/src/vms.rs::hide_node_reasons`).
-  7. 결함 의심: 예약은 평문 cloud-init 비밀번호를 해시하지 않고 VM 기록에 둔다. 배치 검사를 미리 확인으로 부르고 그 결과를 저장하는데 미리 확인은 해시를 건너뛴다. VM 만들기는 해시한다. 보내는 쪽 Orbivisor는 이미 해시한 값을 보내므로 보통은 드러나지 않는다(`crates/orbivisor-api/src/fleet_incoming.rs::plan`, `crates/orbivisor-api/src/vms.rs::hash_password`).
-  8. 의문: 이 클러스터의 VM이면 예약으로 들어온 적이 없어도, 또 다른 Task가 불러도 확정이 200이고 확정 감사 줄이 남는다. 그 VM의 `vm.fleet_move`가 있어야 하고 상태는 바뀌지 않는다. 되풀이 확정을 200으로 받으려는 설계의 결과다(`crates/orbivisor-api/src/fleet_incoming.rs::commit_incoming`).
-  9. 의문: 복구 보류 중에도 예약과 확정을 받고 끝난 임대의 청소는 멈춘다. VM 만들기는 켜진 채 만들 때, 루트의 `cluster.admin`이 없는 사용자에게만 409 `restore_hold`다. 설계가 받기를 보류 대상으로 적었는지는 찾지 못했다. `Q-200`·`Q-216`·`Q-333`과 갈래가 같고 고칠 자리가 다르다(`crates/orbivisor-api/src/fleet_incoming.rs::reserve_incoming`, `crates/orbivisor-api/src/restore_hold.rs::check_start`).
-  10. 의문: `force_cpu`와 `from.ca_fingerprint`는 요청이 스스로 밝힌 값이다. 받는 쪽은 `force_cpu`에 관리자 권한을 요구하지 않고(보내는 쪽이 본다), 식별자가 등록된 원격의 것인지만 보고 요청이 그 클러스터에서 왔는지는 확인하지 않는다. 꺼진 VM의 `shared` 디스크는 이미지가 보이는지도 확인하지 않는다(`crates/orbivisor-api/src/fleet_incoming.rs::origin_registered`, `crates/orbivisor-api/src/fleet_incoming.rs::prepare_target`).
-  11. 의문: 확정은 예약이 `ready`이고 임대가 남았는지만 보고, 메모리나 꺼진 VM의 디스크를 다 받았는지는 보지 않는다. 꺼진 VM의 예약은 만들자마자 `ready`다. 차례는 보내는 쪽이 지킨다(`crates/orbivisor-types/src/fleet_move.rs::commit_transition`).
+  7. 의문: 이 클러스터의 VM이면 예약으로 들어온 적이 없어도, 또 다른 Task가 불러도 확정이 200이고 확정 감사 줄이 남는다. 그 VM의 `vm.fleet_move`가 있어야 하고 상태는 바뀌지 않는다. 되풀이 확정을 200으로 받으려는 설계의 결과다(`crates/orbivisor-api/src/fleet_incoming.rs::commit_incoming`).
+  8. 의문: 복구 보류 중에도 예약과 확정을 받고 끝난 임대의 청소는 멈춘다. VM 만들기는 켜진 채 만들 때, 루트의 `cluster.admin`이 없는 사용자에게만 409 `restore_hold`다. 설계가 받기를 보류 대상으로 적었는지는 찾지 못했다. `Q-200`·`Q-216`·`Q-333`과 갈래가 같고 고칠 자리가 다르다(`crates/orbivisor-api/src/fleet_incoming.rs::reserve_incoming`, `crates/orbivisor-api/src/restore_hold.rs::check_start`).
+  9. 의문: `force_cpu`와 `from.ca_fingerprint`는 요청이 스스로 밝힌 값이다. 받는 쪽은 `force_cpu`에 관리자 권한을 요구하지 않고(보내는 쪽이 본다), 식별자가 등록된 원격의 것인지만 보고 요청이 그 클러스터에서 왔는지는 확인하지 않는다. 꺼진 VM의 `shared` 디스크는 이미지가 보이는지도 확인하지 않는다(`crates/orbivisor-api/src/fleet_incoming.rs::origin_registered`, `crates/orbivisor-api/src/fleet_incoming.rs::prepare_target`).
+  10. 의문: 확정은 예약이 `ready`이고 임대가 남았는지만 보고, 메모리나 꺼진 VM의 디스크를 다 받았는지는 보지 않는다. 꺼진 VM의 예약은 만들자마자 `ready`다. 차례는 보내는 쪽이 지킨다(`crates/orbivisor-types/src/fleet_move.rs::commit_transition`).

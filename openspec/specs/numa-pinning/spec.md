@@ -1,6 +1,6 @@
 # numa-pinning
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 64, 177 · 안내서 `docs/guide/vms.md#numa전용-cpuhugepages`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 compute · 계보 계획 64, 177 · 안내서 `docs/guide/vms.md#numa전용-cpuhugepages`
 
 ## Purpose
 
@@ -773,9 +773,7 @@ API는 VM을 만들거나 고치거나 복제하거나 가져올 때 CPU 정책�
     `GET /vms/{key}`와 변경 감시는 VM의 `spec`만 가려 `status.hardware.host_placement`의 `node`(노드 id)·`vcpus`·`siblings`·`emulator`·`host_nodes`가 VM을
     볼 수 있는 사용자에게 그대로 간다. 메모리 스냅샷의 `spec.hardware`도 같다. 설계 §18은 "서버는 VM 객체를 거르지 않는다(웹만 숨김)"고 적어 알고 남긴 것일 수
     있다. `crates/orbivisor-api/src/vms.rs::mask_spec` `crates/orbivisor-api/src/numa.rs::get_vm_numa`. 코드로만 확인, 재현하지 않음.
-  - 결함 의심: 스냅샷 되돌리기가 `vm.dedicated`를 보지 않는다. `vm.snapshot`만 있는 사용자가 전용 CPU·hugepages를 쓰던 때의 스냅샷으로 되돌리면 그 칸이 되살아난다.
-    같은 함수가 허용 주소는 "뒤에 줄인 것을 되돌려 열지 않게" 권한을 보고, `PUT`은 이 권한을 본다. 켜기 검사를 건너뛰는 Q-3·Q-208과는 뿌리가 다르다(꺼진 채 되돌려도
-    생긴다). `PUT`이 보는 제한된 CPU 플래그와 다시 붙는 자원의 권한도 되돌리기는 보지 않는다(대장 Q-264, `vm-snapshots`·`cpu-models`).
+  - 되돌리기도 현재 VM과 비교해 전용 CPU·hugepages 권한을 검사한다(`Q-264`, `crates/orbivisor-api/src/snapshots.rs::revert_snapshot`). 켜기 검사 Q-3·Q-208은 별개다.
     `crates/orbivisor-api/src/snapshots.rs::revert_snapshot`. 코드로만 확인, 재현하지 않음.
   - 결함 의심: 다른 클러스터에서 받는 VM도 `vm.dedicated`를 보지 않는다. 받는 쪽은 `vm.fleet_move`·`vm.create`와 풀·붙이는 자원의 권한만 보아 전용 CPU VM이 이 권한 없이 폴더에 생긴다.
     새 VM을 만드는 다른 길(복제·가져오기·백업 복원)은 모두 새 폴더에서 본다. `crates/orbivisor-api/src/fleet_incoming.rs`. 코드로만 확인, 재현하지 않음.

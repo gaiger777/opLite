@@ -1,6 +1,6 @@
 # alert-rules
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 179 · 안내서 `docs/guide/cluster.md#경보-규칙`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 179, 181 · 안내서 `docs/guide/cluster.md#경보-규칙`
 
 ## Purpose
 
@@ -30,6 +30,12 @@ API는 `GET /alert-rules`와 `GET /alert-rules/{key}`에 루트의 `alert.read`�
 API는 규칙을 만들거나 바꿀 때 본문의 JSON 모양·만들기의 이름 꼴·바꿀 규칙이 있는지를 본 뒤, spec의 값 검증에 앞서 `notifications`와 조건별 기능
 (트리면 `rule-builder`도, `targets`가 비면 `alert-safety`도)을 모든 노드(위트니스 포함)가 알리지 않거나 진행 중인 롤백의 대상 판이 지원하지 않으면
 409 `cluster_upgrading`으로 거절해야 한다(SHALL).
+
+#### Scenario: 공유 풀 경로 조건이 단독 또는 트리 안에 있다
+
+- **GIVEN** 한 노드가 `san-connect`를 알리지 않고 나머지 필요 기능은 모두 지원한다
+- **WHEN** `pool_path_down`을 단독 조건 또는 조건 트리의 잎으로 넣어 규칙을 저장한다
+- **THEN** 두 요청 모두 409 `cluster_upgrading`이다
 
 #### Scenario: 알림 기능을 모르는 노드가 있다
 
@@ -610,7 +616,7 @@ Terraform 공급자의 `orbivisor_alert_rule`은 `condition`, `severity`, `targe
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 규칙은 루트 권한으로 읽고 쓴다 | `crates/orbivisor-api/src/authz_routes.rs`, `crates/orbivisor-types/src/authz.rs::kind_privilege`, `crates/orbivisor-api/src/alerts/mod.rs::create_alert_rule` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user`, `crates/orbivisor-types/src/authz.rs::builtin_roles_nest` | 시험 |
-| 모든 노드가 규칙을 풀 수 있을 때만 저장한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule`, `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/alert.rs::is_exec_watch` `crates/orbivisor-types/src/alert.rs::is_ca_lock` `crates/orbivisor-types/src/alert.rs::is_sealed_secrets` `crates/orbivisor-types/src/alert.rs::is_audit_hardening` `crates/orbivisor-types/src/alert.rs::is_ft` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::rollback_features` | `crates/orbivisor-api/tests/alerts.rs::writes_wait_for_every_node_to_know_notifications`, `crates/orbivisor-api/tests/alerts.rs::condition_trees_wait_for_rule_builder`, `crates/orbivisor-api/tests/alerts.rs::suspicion_rules_wait_for_backup_suspicion`, `crates/orbivisor-api/tests/alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety`, `crates/orbivisor-api/tests/alerts.rs::screen_only_rules_fire_on_screen_and_send_nothing` | 시험 |
+| 모든 노드가 규칙을 풀 수 있을 때만 저장한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule`, `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/alert.rs::is_exec_watch` `crates/orbivisor-types/src/alert.rs::is_ca_lock` `crates/orbivisor-types/src/alert.rs::is_sealed_secrets` `crates/orbivisor-types/src/alert.rs::is_audit_hardening` `crates/orbivisor-types/src/alert.rs::is_ft` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::rollback_features` `crates/orbivisor-types/src/alert.rs::is_san_connect` | `crates/orbivisor-api/tests/alerts.rs::writes_wait_for_every_node_to_know_notifications`, `crates/orbivisor-api/tests/alerts.rs::condition_trees_wait_for_rule_builder`, `crates/orbivisor-api/tests/alerts.rs::suspicion_rules_wait_for_backup_suspicion`, `crates/orbivisor-api/tests/alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety`, `crates/orbivisor-api/tests/alerts.rs::screen_only_rules_fire_on_screen_and_send_nothing` | 시험 |
 | 규칙의 칸은 정한 꼴과 범위 안이다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-types/src/alert.rs::AlertRuleSpec` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-api/tests/alerts.rs::rules_are_validated` | 시험 |
 | 알림 대상은 겹치지 않는 있는 이름 열여섯까지다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-api/src/alerts/mod.rs::check_rule` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-api/tests/alerts.rs::rules_are_validated`, `crates/orbivisor-api/tests/alerts.rs::targets_are_admin_only_and_never_show_secrets` | 시험 |
 | 노드·VM 거르기는 뜻이 있는 조건에만 받는다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-types/src/alert.rs::forbids_nodes` `crates/orbivisor-types/src/alert.rs::about_vms` `crates/orbivisor-types/src/alert.rs::is_ft` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-types/src/alert/tree.rs::filters_on_trees` `crates/orbivisor-types/src/alert.rs::ft_conditions` | 시험 |
@@ -647,7 +653,7 @@ Terraform 공급자의 `orbivisor_alert_rule`은 `condition`, `severity`, `targe
     조건과 묶음의 맨 위 `for_secs`는 규칙의 것이 없어도 400이고, 칸이 없는 조건은 남은 의문의 첫 줄처럼 버린다
     (`crates/orbivisor-types/src/alert.rs::AlertCondition`).
   - `docs/guide/cluster.md` "칸" — `--node`는 `backup-job-failed`과 대상이 노드가 아닌 SDN 조건에 쓰지 못한다고 적는다 — 백업 저장소·의심
-    백업·적용 묶음·DR·복구 시험·인증서 갱신·`pool_lock_host_conflict`도 거절한다(`crates/orbivisor-types/src/alert.rs::forbids_nodes`).
+    백업·적용 묶음·DR·복구 시험·인증서 갱신·`pool_lock_host_conflict`·`pool_path_down`도 거절한다(`crates/orbivisor-types/src/alert.rs::forbids_nodes`).
   - `docs/guide/declarative.md` — `apply_set_drift`와 인증서 조건이 CLI 경보 규칙 명령과 웹 폼에 없다고 한다 — CLI는 `--when 'apply_set_drift'`와
     `-f`로, 웹은 조건 카드와 식으로 만들 수 있다(`crates/orbivisor-types/src/alert/expr.rs::generic`, `web/src/rules/tree.ts::TREE_KINDS`).
   - `docs/guide/cluster.md` "평가 자리 하나" — 트리에 넣지 못하는 조건으로 리더 이벤트 넷과 용량 둘만 든다 — `overcommit_exceeded`와 `flow_denied`도
@@ -660,6 +666,7 @@ Terraform 공급자의 `orbivisor_alert_rule`은 `condition`, `severity`, `targe
     (`crates/orbivisor-api/src/alerts/mod.rs::delete_alert_rule`). 대장 `D-1060`.
   - 대장에 이미 있는 것: `D-9`(오버커밋 조건의 기능 검사), `D-558`(트리 규칙 알림의 `detail`).
 - **시험이 없는 시나리오**:
+  - `pool_path_down`의 단독·트리 저장 거절은 코드로 확인했다.
   - 규칙은 루트 권한으로 읽고 쓴다 — 쓰기의 403(역할에 권한이 없음만 시험한다).
   - 모든 노드가 규칙을 풀 수 있을 때만 저장한다 — "트리 안의 하드웨어 잎", 바꾸기(`PUT`)의 거절.
   - 알림 대상은 겹치지 않는 있는 이름 열여섯까지다 — "없는 대상"의 문구.
