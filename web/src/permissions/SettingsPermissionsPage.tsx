@@ -2,7 +2,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { Check, Pencil, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
-import { lazy, Suspense, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -26,6 +26,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import "@/permissions/strings";
 import { folderPath, folderTree } from "@/folders/folders";
 import { useFolderPaths } from "@/folders/useFolderPaths";
 import {
@@ -269,34 +270,45 @@ function PrivilegeTree({ privileges }: { privileges: readonly string[] }) {
   return (
     <div className="flex flex-col gap-2">
       <h3 className="text-sm font-medium">{t("roleEditor.privileges")}</h3>
-      <ul className="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
+      <ul className="gap-x-6 md:columns-2">
         {PRIVILEGE_GROUPS.map((group) => {
           const count = group.privileges.filter((p) => has.has(p)).length;
           return (
-            <li key={group.id} className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground uppercase">
-                {group.id}{" "}
-                <span className="tabular-nums normal-case">
+            <li key={group.id} className="flex break-inside-avoid flex-col gap-1 pb-3">
+              <span className="text-xs font-medium text-muted-foreground">
+                {t(`roleInfo.group.${group.id}`)}{" "}
+                <span className="tabular-nums">
                   {t("roleEditor.groupCount", { count, total: group.privileges.length })}
                 </span>
               </span>
-              <ul aria-label={group.id} className="flex flex-col gap-0.5 border-l pl-3">
+              <ul
+                aria-label={t(`roleInfo.group.${group.id}`)}
+                className="flex flex-col gap-2 border-l pl-3"
+              >
                 {group.privileges.map((p) => (
                   <li
                     key={p}
                     className={cn(
-                      "flex items-center gap-1.5 font-mono text-xs",
+                      "flex items-start gap-1.5 text-sm",
                       !has.has(p) && "text-muted-foreground",
                     )}
                   >
                     {has.has(p) ? (
-                      <Check aria-hidden className="size-3.5 text-success-fg" />
+                      <Check aria-hidden className="mt-0.5 size-3.5 shrink-0 text-success-fg" />
                     ) : (
-                      <span aria-hidden className="inline-block size-3.5" />
+                      <span aria-hidden className="inline-block size-3.5 shrink-0" />
                     )}
-                    {p}
-                    <span className="sr-only">
-                      {has.has(p) ? t("roleEditor.granted") : t("roleEditor.notGranted")}
+                    <span className="flex min-w-0 flex-col">
+                      <span>
+                        {t(`roleInfo.privilege.${p}.name`)}{" "}
+                        <span className="font-mono text-xs text-muted-foreground">{p}</span>
+                        <span className="sr-only">
+                          {has.has(p) ? t("roleEditor.granted") : t("roleEditor.notGranted")}
+                        </span>
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {t(`roleInfo.privilege.${p}.detail`)}
+                      </span>
                     </span>
                   </li>
                 ))}
@@ -374,7 +386,14 @@ export function RolesPage() {
                   onClick={() => setPicked(role.name)}
                   className="flex items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-muted aria-pressed:bg-muted aria-pressed:font-medium"
                 >
-                  <span className="min-w-0 truncate">{roleName(role)}</span>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate">{roleName(role)}</span>
+                    {role.builtin && (
+                      <span className="truncate text-xs font-normal text-muted-foreground">
+                        {t(`roleInfo.builtin.${role.name}.short`)}
+                      </span>
+                    )}
+                  </span>
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                     {role.builtin ? t("roleEditor.builtin") : role.privileges.length}
                   </span>
@@ -424,6 +443,16 @@ export function RolesPage() {
                   </div>
                 )}
               </div>
+              {current.builtin && (
+                <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[6rem_minmax(0,1fr)]">
+                  {(["can", "cannot", "who"] as const).map((k) => (
+                    <Fragment key={k}>
+                      <dt className="text-muted-foreground">{t(`roleInfo.${k}`)}</dt>
+                      <dd>{t(`roleInfo.builtin.${current.name}.${k}`)}</dd>
+                    </Fragment>
+                  ))}
+                </dl>
+              )}
               <PrivilegeTree privileges={current.privileges} />
             </section>
           )}

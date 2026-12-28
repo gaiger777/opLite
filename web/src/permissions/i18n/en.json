@@ -1,0 +1,235 @@
+{
+  "roleInfo": {
+    "can": "Can",
+    "cannot": "Cannot",
+    "who": "For",
+    "builtin": {
+      "admin": {
+        "short": "Everything",
+        "can": "Everything in the cluster, including accounts, access, nodes, storage, networks and security settings.",
+        "cannot": "Nothing. Give it to as few people as possible.",
+        "who": "System administrators responsible for the cluster"
+      },
+      "operator": {
+        "short": "VMs and backups",
+        "can": "Create, change and delete VMs, and start, stop, open the console, snapshot, migrate and clone them. Create, restore and delete backups. Give disks, GPUs and existing networks to VMs.",
+        "cannot": "Cannot change storage pools, networks, security groups, alert rules, nodes, accounts or cluster settings. Also excluded: the audit log, VM export, restoring files from backups and creating containers.",
+        "who": "People who run VMs and backups day to day"
+      },
+      "viewer": {
+        "short": "View only",
+        "can": "See the lists, details and charts of VMs, nodes, storage, networks and alerts.",
+        "cannot": "Cannot change anything. Also cannot see VM consoles, network flows, the audit log or accounts.",
+        "who": "People who only monitor the state of the cluster"
+      },
+      "auditor": {
+        "short": "View and audit log",
+        "can": "Everything a viewer can see, plus the audit log: who changed what and when, and whether the log was altered.",
+        "cannot": "Cannot change anything. Also cannot see VM consoles, network flows or accounts.",
+        "who": "Security and audit staff who review changes"
+      }
+    },
+    "group": {
+      "system": "System",
+      "vm": "Virtual machines",
+      "backup": "Backup",
+      "storage": "Storage",
+      "network": "Network",
+      "inventory": "Folders",
+      "permission": "Access",
+      "alert": "Alerts",
+      "cluster": "Cluster",
+      "assistant": "AI assistant",
+      "gpu": "GPU",
+      "node_group": "Node groups",
+      "node": "Nodes",
+      "audit": "Audit"
+    },
+    "privilege": {
+      "system": {
+        "read": {
+          "name": "View",
+          "detail": "See lists, details, charts and tasks. Any other privilege includes it."
+        }
+      },
+      "vm": {
+        "create": {
+          "name": "Create VMs",
+          "detail": "Create VMs in a folder, also by import, restore or deployment."
+        },
+        "delete": {
+          "name": "Delete VMs",
+          "detail": "Delete VMs."
+        },
+        "config": {
+          "name": "Change VM settings",
+          "detail": "Change CPU, memory, devices, CD and cloud-init, and convert to a template."
+        },
+        "power": {
+          "name": "Start and stop VMs",
+          "detail": "Start, stop and restart VMs."
+        },
+        "console": {
+          "name": "VM console",
+          "detail": "Use the VM's screen and keyboard remotely."
+        },
+        "snapshot": {
+          "name": "Snapshots",
+          "detail": "Create, restore and delete snapshots."
+        },
+        "migrate": {
+          "name": "Migrate VMs",
+          "detail": "Move VMs to another node and disks to another storage pool."
+        },
+        "clone": {
+          "name": "Clone VMs",
+          "detail": "Clone VMs and deploy from templates."
+        },
+        "dedicated": {
+          "name": "Dedicated CPU and hugepages",
+          "detail": "Give a VM dedicated CPUs or hugepages, which no other VM can use."
+        },
+        "export": {
+          "name": "Export VMs",
+          "detail": "Export VMs as OVA/OVF and download them. Whole disks leave the cluster."
+        },
+        "disk": {
+          "name": "Attach and detach disks",
+          "detail": "Attach disks to VMs and detach them, without changing other VM settings."
+        },
+        "fleet_move": {
+          "name": "Move VMs between clusters",
+          "detail": "Send VMs to another cluster or receive them from one."
+        },
+        "container": {
+          "name": "Create containers",
+          "detail": "Create system containers. They share the node's kernel, so give this only to people you trust."
+        }
+      },
+      "backup": {
+        "create": {
+          "name": "Create backups",
+          "detail": "Back up VMs."
+        },
+        "restore": {
+          "name": "Restore backups",
+          "detail": "Restore VMs from backups."
+        },
+        "delete": {
+          "name": "Delete backups",
+          "detail": "Delete backups. Locked backups cannot be deleted."
+        },
+        "job": {
+          "name": "Backup jobs",
+          "detail": "Create, edit and delete backup jobs."
+        },
+        "file_restore": {
+          "name": "Restore files",
+          "detail": "Browse and download files in backups, and write them back to a VM."
+        },
+        "lock": {
+          "name": "Lock backups",
+          "detail": "Lock backups against deletion for a set time. Not even an administrator can unlock them."
+        }
+      },
+      "storage": {
+        "allocate": {
+          "name": "Allocate disks",
+          "detail": "Create, grow and delete disks in storage pools."
+        },
+        "config": {
+          "name": "Manage storage pools",
+          "detail": "Create and change storage pools and backup stores."
+        }
+      },
+      "network": {
+        "assign": {
+          "name": "Connect to networks",
+          "detail": "Connect VM NICs to networks."
+        },
+        "config": {
+          "name": "Manage networks",
+          "detail": "Create, change and delete networks, security groups, routers and load balancers."
+        },
+        "flows": {
+          "name": "View network flows",
+          "detail": "See which VMs talk to each other and get security group proposals."
+        }
+      },
+      "inventory": {
+        "folder": {
+          "name": "Manage folders",
+          "detail": "Create, rename and delete subfolders."
+        },
+        "move": {
+          "name": "Move resources",
+          "detail": "Move VMs, networks and storage pools between folders. Needed on both folders."
+        },
+        "quota": {
+          "name": "Set quotas",
+          "detail": "Set CPU, memory and disk quotas of subfolders."
+        }
+      },
+      "permission": {
+        "modify": {
+          "name": "Grant access",
+          "detail": "Grant or remove access for others, up to the privileges you have."
+        }
+      },
+      "alert": {
+        "read": {
+          "name": "View alerts",
+          "detail": "See alerts and their history."
+        },
+        "manage": {
+          "name": "Manage alert rules",
+          "detail": "Create, change and delete alert rules."
+        }
+      },
+      "cluster": {
+        "read": {
+          "name": "View the cluster",
+          "detail": "See the state and settings of nodes, HA, placement, SDN and Ceph."
+        },
+        "admin": {
+          "name": "Administer the cluster",
+          "detail": "Change accounts, roles, nodes, HA and cluster settings. The strongest privilege."
+        }
+      },
+      "assistant": {
+        "use": {
+          "name": "Use the AI assistant",
+          "detail": "Ask the AI assistant and get proposals. It sees only what you can see."
+        }
+      },
+      "gpu": {
+        "use": {
+          "name": "Use GPUs",
+          "detail": "Give GPUs to VMs."
+        }
+      },
+      "node_group": {
+        "assign": {
+          "name": "Choose node groups",
+          "detail": "Choose the node group a VM runs on."
+        }
+      },
+      "node": {
+        "maintain": {
+          "name": "Maintain nodes",
+          "detail": "Put nodes into maintenance and move their VMs away."
+        },
+        "power": {
+          "name": "Node power",
+          "detail": "Put nodes into standby, wake them and test power control."
+        }
+      },
+      "audit": {
+        "read": {
+          "name": "Read the audit log",
+          "detail": "See who changed what and when, and verify that the log was not altered."
+        }
+      }
+    }
+  }
+}

@@ -5,6 +5,8 @@ import { http, HttpResponse } from "msw";
 import { Permissions } from "@/auth/permissions";
 import { grantable } from "@/permissions/grants";
 import { PermissionsPanel, routingGrants, useObjectNames } from "@/permissions/PermissionsPanel";
+import { PRIVILEGES } from "@/auth/permissions";
+import i18n from "@/i18n";
 import { GroupsPage, RolesPage } from "@/permissions/SettingsPermissionsPage";
 import { floatingIpView, folder, folderId, routerView } from "@/test/fixtures";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -173,8 +175,10 @@ it("creates a custom role from the privilege checklist", async () => {
   await user.click(await screen.findByRole("button", { name: /^vm-user/ }));
   expect(screen.getByRole("button", { name: /^vm-user/ })).toHaveAttribute("aria-pressed", "true");
   const detail = screen.getByRole("region", { name: "vm-user" });
-  expect(within(detail).getByRole("list", { name: "vm" })).toHaveTextContent("vm.power(granted)");
-  expect(within(detail).getByRole("list", { name: "vm" })).toHaveTextContent(
+  expect(within(detail).getByRole("list", { name: "Virtual machines" })).toHaveTextContent(
+    "Start and stop VMs vm.power(granted)Start, stop and restart VMs.",
+  );
+  expect(within(detail).getByRole("list", { name: "Virtual machines" })).toHaveTextContent(
     "vm.snapshot(not granted)",
   );
   expect(within(detail).getByRole("button", { name: "Edit vm-user" })).toBeInTheDocument();
@@ -182,6 +186,10 @@ it("creates a custom role from the privilege checklist", async () => {
   // 내장 역할은 고칠 수 없다.
   await user.click(screen.getByRole("button", { name: /^Operator/ }));
   expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
+  // 내장 역할은 할 수 있는 일과 할 수 없는 일을 설명한다.
+  const operator = screen.getByRole("region", { name: /^Operator/ });
+  expect(operator).toHaveTextContent(/Create, change and delete VMs/);
+  expect(operator).toHaveTextContent(/Cannot change storage pools/);
   await user.click(screen.getByRole("button", { name: "Create a role" }));
   // 작성기 서랍: 이름·"역할에서 복사"·권한 영역 패널
   const sheet = await screen.findByRole("dialog", { name: "Create a role" });
@@ -649,4 +657,21 @@ it("keeps a group's labels when it is edited", async () => {
       { labels: { team: "infra" }, spec: { members: [], external: [], description: "on call" } },
     ]),
   );
+});
+
+it("describes every built-in role and privilege in both languages", () => {
+  const roles = ["admin", "operator", "viewer", "auditor"].flatMap((r) =>
+    ["short", "can", "cannot", "who"].map((k) => `roleInfo.builtin.${r}.${k}`),
+  );
+  const privileges = PRIVILEGES.flatMap((p) => [
+    `roleInfo.group.${p.split(".")[0]}`,
+    `roleInfo.privilege.${p}.name`,
+    `roleInfo.privilege.${p}.detail`,
+  ]);
+  for (const lng of ["en", "ko"]) {
+    const missing = [...roles, ...privileges].filter(
+      (k) => !i18n.exists(k, { lng, fallbackLng: [] }),
+    );
+    expect(missing).toEqual([]);
+  }
 });
