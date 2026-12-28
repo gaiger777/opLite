@@ -280,7 +280,7 @@ OLD_RULES=(
 	'crates/orbivisord/src/bin/orbivisor-devserver.rs|옛 이름 OPL_LOG'
 	'terraform/internal/provider/provider_test.go|OPL_LEGACY_T[0-9]+'
 	# 옛 제어 소켓·옛 설정 경로로 물러서기
-	'crates/orbivisorctl/src/cli.rs|옛 /run/opl/opld\.sock|"/run/opl/opld\.sock"'
+	'crates/orbivisorctl/src/cli.rs|이전 /run/opl/opld\.sock|"/run/opl/opld\.sock"'
 	'crates/orbivisord/src/main.rs|옛 `/etc/opl/opld\.toml`'
 	# 유닛: 옛 설정 경로 조건과 정적 별칭(옛 VM 스코프의 Before=opld.service)
 	'packaging/deb/orbivisord.service|ConditionPathExists=[|]/etc/opl/opld\.toml|별칭 Before=opld\.service'
