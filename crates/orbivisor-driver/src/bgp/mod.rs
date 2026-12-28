@@ -28,6 +28,28 @@ const DIRS: [&str; 2] = ["/usr/libexec/frr", "/usr/lib/frr"];
 /// 띄우는 차례
 const DAEMONS: [&str; 4] = ["mgmtd", "zebra", "bfdd", "bgpd"];
 
+/// OVN은 라우터 주소의 179·BFD 포트뿐 아니라 출발 포트가 179인 것도 넘긴다. 외부 서브넷에서 그것으로 노드의 다른 서비스에 닿지
+/// 못하게 이 장치로는 BGP·BFD·이웃 찾기만 받고, 아무것도 전달하지 않는다.
+const FILTER: &str = r#"table inet orbivisor_bgp
+delete table inet orbivisor_bgp
+table inet orbivisor_bgp {
+    chain input {
+        type filter hook input priority filter - 10;
+        iifname != "oplb*" return
+        tcp dport 179 accept
+        tcp sport 179 ct state established accept
+        udp dport { 3784, 3785 } accept
+        icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+        drop
+    }
+    chain forward {
+        type filter hook forward priority filter - 10;
+        iifname "oplb*" drop
+        oifname "oplb*" drop
+    }
+}
+"#;
+
 /// 이웃 하나의 세션
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
@@ -95,6 +117,10 @@ impl Bgp {
                 &["--timeout=5", "--if-exists", "del-port", "br-int", dev],
             )
             .await?;
+        }
+        if !speakers.is_empty() {
+            let load = ["-f", "/dev/stdin"];
+            run_in(None, "nft", &load, Some(FILTER.as_bytes())).await?;
         }
         for (s, mac) in speakers {
             self.ensure_port(s, *mac).await?;
@@ -276,6 +302,7 @@ async fn apply(text: &str) -> Result<(), DriverError> {
         if Path::new(RUN).exists() {
             let stop: Vec<&str> = std::iter::once("stop").chain(units).collect();
             run("systemctl", &stop).await?;
+            let _ = run("nft", &["delete", "table", "inet", "orbivisor_bgp"]).await;
             std::fs::remove_dir_all(RUN)?;
         }
         return Ok(());
@@ -310,7 +337,8 @@ async fn apply(text: &str) -> Result<(), DriverError> {
             let load = ["-N", SPACE, "-f", "/dev/stdin"];
             let commands = changes(&old, text);
             let done = run_in(None, "vtysh", &load, Some(commands.as_bytes())).await;
-            done.inspect_err(|e| tracing::warn!(error = %e, "bgpd refused a change; restarting it"))
+            // 오류 글에는 거절된 줄이 있고, 그 줄에 비밀번호가 있을 수 있다.
+            done.inspect_err(|_| tracing::warn!("bgpd refused a change; restarting it"))
                 .is_err()
         };
     }

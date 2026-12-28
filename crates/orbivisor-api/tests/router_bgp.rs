@@ -233,3 +233,47 @@ async fn only_the_cluster_admin_changes_bgp() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+/// 라우터 보기는 온라인인 게이트웨이 노드가 알린 세션을 보이고, 뺀 이웃과 BGP를 끈 뒤의 남은 보고는 보이지 않는다.
+#[tokio::test]
+async fn the_view_shows_the_gateway_nodes_sessions() {
+    use orbivisor_types::node::NodeSpec;
+    use orbivisor_types::router::bgp::{BgpSession, NodeBgp};
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    sdn(&env, &admin).await;
+    let on = bgp("172.24.4.1", 65000, None);
+    let (status, body) = admin.post("/routers", router(Some(on))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (_, r) = admin.get("/routers/r1?live=false").await;
+    assert!(r["bgp_state"].is_null(), "{r}");
+    let session = |ip: &str| BgpSession {
+        neighbor: ip.parse().unwrap(),
+        established: true,
+        since: 1_790_000_000,
+        received: 1,
+        sent: 2,
+    };
+    let mut node = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    node.status.bgp = vec![NodeBgp {
+        router: r["id"].as_str().unwrap().parse().unwrap(),
+        sessions: vec![session("172.24.4.1"), session("172.24.4.9")],
+        error: None,
+    }];
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &node.status)
+        .await
+        .unwrap();
+    let (_, r) = admin.get("/routers/r1?live=false").await;
+    assert_eq!(
+        r["bgp_state"],
+        json!({ "node": node.name, "sessions": [{ "neighbor": "172.24.4.1", "established": true,
+                "since": 1_790_000_000, "received": 1, "sent": 2 }] })
+    );
+    let (status, r) = admin
+        .patch("/routers/r1", json!({ "bgp": null }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    let (_, r) = admin.get("/routers/r1?live=false").await;
+    assert!(r["bgp_state"].is_null(), "{r}");
+}

@@ -11642,6 +11642,9 @@ export interface components {
             kind: "port_mirror_failed";
         } | {
             /** @enum {string} */
+            kind: "router_bgp_down";
+        } | {
+            /** @enum {string} */
             kind: "dhcp_failing";
         } | {
             /** @enum {string} */
@@ -12903,6 +12906,46 @@ export interface components {
             kind: components["schemas"]["TargetKind"];
             /** @description 노드·VM 이름, 클러스터는 [`CLUSTER_TARGET`] */
             name: string;
+        };
+        /** @description 알릴 것 */
+        BgpAdvertise: {
+            /** @description 이 라우터를 지나는 유동 IP. 없으면 참이다. */
+            floating_ips?: boolean;
+            /** @description 이 라우터를 지나는 부하 분산의 외부 VIP. 없으면 참이다. */
+            load_balancers?: boolean;
+            /** @description 서브넷을 알릴 인터페이스 네트워크 이름. SNAT를 끈 라우터에서만. */
+            networks?: string[];
+        };
+        /** @description BGP 이웃 하나(외부 서브넷 안의 물리 라우터) */
+        BgpNeighbor: {
+            /** Format: ip */
+            address: string;
+            /** Format: int32 */
+            asn: number;
+            /** @description BFD로 이웃이 끊긴 것을 빨리 안다. 없으면 참이다. */
+            bfd?: boolean;
+            /** @description 200자 이하 */
+            description?: string;
+            /** @description TCP MD5 비밀번호(공백 없는 ASCII 80자까지). 응답에서는 `********`로 가리고, 그대로 되보내면 저장한 값을 둔다. */
+            password?: string;
+        };
+        /** @description 이웃 하나의 세션 */
+        BgpSession: {
+            established: boolean;
+            /** Format: ip */
+            neighbor: string;
+            /**
+             * Format: int32
+             * @description 받아들인 경로와 알린 경로의 수
+             */
+            received: number;
+            /** Format: int32 */
+            sent: number;
+            /**
+             * Format: int64
+             * @description 지금 상태가 된 때(유닉스 초)
+             */
+            since: number;
         };
         /** @description VM 하나의 청구 모양(설계 §3.1 (가)). 앞 값과 다를 때만 사건이 된다. */
         BillingShape: {
@@ -23609,6 +23652,11 @@ export interface components {
                      */
                     backup_stores?: components["schemas"]["NodeStoreState"][];
                     /**
+                     * @description 이 노드가 게이트웨이인 라우터의 BGP 세션(계획 184). 바뀔 때만 쓴다. BGP 라우터는 모든 노드가 `router-bgp`를 알릴 때만
+                     *     있으므로 옛 노드는 보지 않는다.
+                     */
+                    bgp?: components["schemas"]["NodeBgp"][];
+                    /**
                      * @description 이 노드에 있는 Linux 브리지. 스케줄러가 브리지 네트워크를 쓰는 VM을 배치할 때 본다.
                      * @default []
                      */
@@ -26840,6 +26888,14 @@ export interface components {
              */
             signature: string;
         };
+        /** @description 게이트웨이 노드가 알리는 라우터 하나의 BGP(`NodeStatus.bgp`) */
+        NodeBgp: {
+            /** @description BGP를 돌리지 못하는 까닭 */
+            error?: string;
+            /** Format: uuid */
+            router: string;
+            sessions: components["schemas"]["BgpSession"][];
+        };
         /** @description 노드가 지금 쓰는 CA(도는 데몬의 것 — 디스크에 바꿔 두고 아직 다시 시작하지 않은 것은 아니다) */
         NodeCa: {
             /** @description 마친 교체 단계. 어느 교체의 것인지는 `next`가 말한다. */
@@ -27986,6 +28042,11 @@ export interface components {
              *     저장소 없음). 옛 노드는 무시한다.
              */
             backup_stores?: components["schemas"]["NodeStoreState"][];
+            /**
+             * @description 이 노드가 게이트웨이인 라우터의 BGP 세션(계획 184). 바뀔 때만 쓴다. BGP 라우터는 모든 노드가 `router-bgp`를 알릴 때만
+             *     있으므로 옛 노드는 보지 않는다.
+             */
+            bgp?: components["schemas"]["NodeBgp"][];
             /**
              * @description 이 노드에 있는 Linux 브리지. 스케줄러가 브리지 네트워크를 쓰는 VM을 배치할 때 본다.
              * @default []
@@ -32973,6 +33034,11 @@ export interface components {
                  */
                 backup_stores?: components["schemas"]["NodeStoreState"][];
                 /**
+                 * @description 이 노드가 게이트웨이인 라우터의 BGP 세션(계획 184). 바뀔 때만 쓴다. BGP 라우터는 모든 노드가 `router-bgp`를 알릴 때만
+                 *     있으므로 옛 노드는 보지 않는다.
+                 */
+                bgp?: components["schemas"]["NodeBgp"][];
+                /**
                  * @description 이 노드에 있는 Linux 브리지. 스케줄러가 브리지 네트워크를 쓰는 VM을 배치할 때 본다.
                  * @default []
                  */
@@ -33501,6 +33567,8 @@ export interface components {
              */
             revision: number;
             spec: {
+                /** @description 물리 라우터와의 BGP(계획 184). 켜고 바꾸기는 루트 `cluster.admin`. 기능 `router-bgp`. */
+                bgp?: components["schemas"]["RouterBgp"];
                 /** @description 200자 이하 */
                 description?: string;
                 /** @description 외부 게이트웨이(공급자 네트워크). 없으면 라우터는 안쪽 네트워크끼리만 잇는다. */
@@ -34810,6 +34878,30 @@ export interface components {
             /** @description 오버레이 네트워크 이름 */
             network: string;
         };
+        /** @description 라우터의 BGP */
+        RouterBgp: {
+            /**
+             * @description 받을 접두사(64개까지). 그 안의 더 좁은 경로도 받는다. `0.0.0.0/0`·`::/0`은 기본 경로 하나만 뜻하고, 배우면 외부 서브넷
+             *     게이트웨이 대신 쓴다. 비면 아무것도 배우지 않는다.
+             */
+            accept?: string[];
+            advertise?: components["schemas"]["BgpAdvertise"];
+            /**
+             * Format: int32
+             * @description 이 라우터의 AS 번호
+             */
+            asn: number;
+            /** @description 물리 라우터(1~4개) */
+            neighbors: components["schemas"]["BgpNeighbor"][];
+        };
+        /** @description 지금 게이트웨이인 노드가 알린 BGP */
+        RouterBgpState: {
+            /** @description 노드가 BGP를 돌리지 못하는 까닭 */
+            error?: string;
+            /** @description 노드 이름. 루트 `cluster.read`가 없으면 빈 글이다. */
+            node: string;
+            sessions: components["schemas"]["BgpSession"][];
+        };
         RouterChange: {
             name: string;
             spec?: components["schemas"]["RouterSpec"] | null;
@@ -34860,6 +34952,7 @@ export interface components {
         };
         /** @description `PATCH /routers/{key}`: 준 칸만 바꾼다(목록은 통째로). */
         RouterPatch: {
+            bgp?: components["schemas"]["RouterBgp"] | null;
             /** @description 빈 글이면 설명을 지운다. */
             description?: string;
             external?: components["schemas"]["RouterExternal"] | null;
@@ -34903,6 +34996,8 @@ export interface components {
             source?: string;
         };
         RouterSpec: {
+            /** @description 물리 라우터와의 BGP(계획 184). 켜고 바꾸기는 루트 `cluster.admin`. 기능 `router-bgp`. */
+            bgp?: components["schemas"]["RouterBgp"];
             /** @description 200자 이하 */
             description?: string;
             /** @description 외부 게이트웨이(공급자 네트워크). 없으면 라우터는 안쪽 네트워크끼리만 잇는다. */
@@ -34926,6 +35021,10 @@ export interface components {
         RouterStatus: Record<string, never>;
         /** @description `GET /routers/{key}`: 라우터와 게이트웨이(Raft의 순위와 NB의 지금 주인) */
         RouterView: components["schemas"]["Resource_RouterSpec_RouterStatus"] & {
+            /** @description BGP로 알리는 접두사(계획 184). BGP가 없으면 없다. */
+            advertised?: string[];
+            /** @description BGP의 지금 상태(계획 184). BGP를 켰는데 없으면 게이트웨이인 노드가 아직 알리지 않았다. */
+            bgp_state?: components["schemas"]["RouterBgpState"];
             /** @description 외부가 있는데 게이트웨이 후보가 없다(그동안 외부 게이트웨이 포트는 꺼져 있고 SNAT·유동 IP가 없다). */
             gateway_error?: string;
             /** @description 게이트웨이 후보의 순위(외부가 있을 때 — 우선순위가 있고 유지보수가 아니며 외부 physnet이 준비된 노드, 앞 5개) */

@@ -618,6 +618,9 @@ pub enum AlertCondition {
     /// 포트 미러링이 복사하지 못함(계획 183 — 기능 `port-mirror`, 리더가 노드 상태 `mirrors`로 평가, 대상 노드): 대상 VM이 없거나
     /// 꺼졌거나 노드가 장치를 두지 못했다. 원본 통신은 그대로다. 값 글은 미러링 이름과 까닭.
     PortMirrorFailed,
+    /// 라우터의 BGP 세션이 끊김(계획 184 — 기능 `router-bgp`, 리더가 노드 상태 `bgp`로 평가, 대상 게이트웨이 노드): 이웃과 연결되지
+    /// 않았거나 노드가 FRR을 돌리지 못한다. 그 라우터의 주소가 물리망에 알려지지 않는다. 값 글은 라우터와 이웃·까닭.
+    RouterBgpDown,
     /// 노드 내장 DHCP가 tap에 소켓을 열지 못함(계획 107 §5.3 — 기능 `kernel-ipam`, 리더가 노드 상태 `dhcp.errors`로 평가,
     /// 대상 노드): 그 tap의 게스트는 DHCP로 주소를 받지 못한다. 값 글은 tap과 까닭.
     DhcpFailing,
@@ -943,6 +946,7 @@ impl AlertCondition {
             Self::NodeSecretsLocked => "node_secrets_locked",
             Self::WireEncryptionFailed => "wire_encryption_failed",
             Self::PortMirrorFailed => "port_mirror_failed",
+            Self::RouterBgpDown => "router_bgp_down",
             Self::DhcpFailing => "dhcp_failing",
             Self::RecoveryCheckFailed => "recovery_check_failed",
             Self::NodeUnstable => "node_unstable",
@@ -1246,6 +1250,16 @@ impl AlertCondition {
         matches!(self, Self::PortMirrorFailed)
     }
 
+    /// 계획 184 조건(기능 `router-bgp`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_router_bgp(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_router_bgp());
+        }
+        matches!(self, Self::RouterBgpDown)
+    }
+
     /// 계획 170 조건(기능 `exec-watch`)인지. 트리면 잎 가운데 하나라도
     pub fn is_exec_watch(&self) -> bool {
         if self.is_tree() {
@@ -1396,6 +1410,7 @@ impl AlertCondition {
             | Self::NodeSecretsLocked
             | Self::WireEncryptionFailed
             | Self::PortMirrorFailed
+            | Self::RouterBgpDown
             | Self::DhcpFailing
             | Self::RecoveryCheckFailed
             | Self::NodeUnstable
@@ -1467,6 +1482,7 @@ impl AlertCondition {
             | Self::NodeSecretsLocked
             | Self::WireEncryptionFailed
             | Self::PortMirrorFailed
+            | Self::RouterBgpDown
             | Self::DhcpFailing
             | Self::NodeUnstable
             | Self::AuditChainBroken
@@ -3205,6 +3221,11 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-port-mirror-failed",
             rule(AlertCondition::PortMirrorFailed, Severity::Warning, 300),
         ),
+        // 계획 184: BGP 세션이 끊긴 라우터의 게이트웨이 노드(기능 `router-bgp`). 게이트웨이가 넘어가는 몇 초에는 울리지 않게 1분 내내일 때
+        (
+            "default-router-bgp-down",
+            rule(AlertCondition::RouterBgpDown, Severity::Critical, 60),
+        ),
         // 계획 170: 모르는 파일이 실행된 노드(기능 `exec-watch` — 모든 노드가 알 때 깐다). 꾸러미를 까는 도중에는 아직 rpm DB에
         // 없는 파일이 돌 수 있어 5분 내내일 때. 감시가 꺼져 있으면 늘 거짓이다.
         (
@@ -3662,6 +3683,22 @@ mod tests {
         assert_eq!((spec.severity, spec.for_secs), (Severity::Warning, 300));
     }
 
+    /// 계획 184: BGP 조건은 리더가 노드마다 보고 기능 `router-bgp`다. 기본 규칙은 critical, 1분.
+    #[test]
+    fn router_bgp_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "router_bgp_down" })).unwrap();
+        assert_eq!(c.kind(), "router_bgp_down");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_router_bgp() && !c.is_sdn() && !c.is_event());
+        let (_, spec) = default_safety_rules()
+            .into_iter()
+            .find(|(n, _)| *n == "default-router-bgp-down")
+            .unwrap();
+        assert_eq!((spec.severity, spec.for_secs), (Severity::Critical, 60));
+    }
+
     /// 계획 170: 모르는 실행 파일 조건은 리더가 노드마다 보고 기능 `exec-watch`다. 기본 규칙은 warning, 5분.
     #[test]
     fn exec_watch_condition() {
@@ -3831,7 +3868,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 50);
+        assert_eq!(rules.len(), 51);
         assert_eq!(
             rules
                 .iter()
@@ -3854,6 +3891,7 @@ mod tests {
             || s.condition.is_sealed_secrets()
             || s.condition.is_wire_encryption()
             || s.condition.is_port_mirror()
+            || s.condition.is_router_bgp()
             || s.condition.is_kernel_dhcp()
             || s.condition.is_ha_flap()
             || s.condition.is_token_policy()

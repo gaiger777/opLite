@@ -279,6 +279,7 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   node_secrets_locked: true,
   wire_encryption_failed: true,
   port_mirror_failed: true,
+  router_bgp_down: true,
   node_link_down: true,
   node_lockdown_overridden: true,
   node_metric: true,

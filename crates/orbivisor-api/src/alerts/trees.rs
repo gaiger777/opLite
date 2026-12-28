@@ -375,11 +375,11 @@ fn leader_leaf(
     let c = t.condition;
     use super::engine::{
         advisory_findings, audit_chain_findings, audit_retention_findings, audit_write_findings,
-        dhcp_findings, drift_findings, ft_findings, joined_findings, key_provider_findings,
-        lock_host_findings, lockdown_findings, mirror_findings, path_down_findings,
-        recovery_check_findings, remote_token_findings, renew_findings, reuse_findings,
-        rpo_findings, secrets_locked_findings, source_returned, store_findings, suspicion_findings,
-        token_findings, verify_findings, wake_failed_findings, wire_findings,
+        bgp_findings, dhcp_findings, drift_findings, ft_findings, joined_findings,
+        key_provider_findings, lock_host_findings, lockdown_findings, mirror_findings,
+        path_down_findings, recovery_check_findings, remote_token_findings, renew_findings,
+        reuse_findings, rpo_findings, secrets_locked_findings, source_returned, store_findings,
+        suspicion_findings, token_findings, verify_findings, wake_failed_findings, wire_findings,
     };
     let applies = |n: &&Node| spec.applies_to_node(&n.name);
     Some(match c {
@@ -416,6 +416,7 @@ fn leader_leaf(
             from_bools(wire_findings(w.cluster, spec, w.nodes)?)
         }
         AlertCondition::PortMirrorFailed => from_bools(mirror_findings(w.cluster, spec, w.nodes)?),
+        AlertCondition::RouterBgpDown => from_bools(bgp_findings(w.cluster, spec, w.nodes)?),
         AlertCondition::DhcpFailing => from_bools(dhcp_findings(spec, w.nodes)),
         AlertCondition::AuditChainBroken => from_bools(audit_chain_findings(spec, w.nodes)),
         AlertCondition::AuditWriteFailed => from_bools(audit_write_findings(spec, w.nodes)),

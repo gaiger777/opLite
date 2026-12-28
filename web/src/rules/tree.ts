@@ -515,6 +515,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "node_secrets_locked":
     case "wire_encryption_failed":
     case "port_mirror_failed":
+    case "router_bgp_down":
     case "dhcp_failing":
     case "audit_chain_broken":
     case "audit_write_failed":

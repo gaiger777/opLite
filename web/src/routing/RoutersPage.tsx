@@ -66,6 +66,15 @@ const RouterCreate = lazy(async () => {
   return { default: m.RouterCreate };
 });
 
+// BGP 구획(계획 184)은 외부 네트워크가 있는 라우터를 열 때 받는다(문구도 함께).
+const BgpSection = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/routing/bgp/BgpSection"),
+    import("@/routing/bgp/strings").then((x) => x.loadBgpStrings()),
+  ]);
+  return { default: m.BgpSection };
+});
+
 /** SDN이 세워졌는지(읽을 수 없는 사용자에게는 막지 않고 서버에 맡긴다) */
 function useSdnBlocked() {
   const readsSdn = usePermissions().reads("sdn");
@@ -488,6 +497,11 @@ function RouterSheet({
           <RoutesSection router={router} writes={writes} busy={busy} patch={patch} />
           <PoliciesSection router={router} writes={writes} busy={busy} patch={patch} />
           <GatewaysSection router={router} live={live} />
+          {router.spec.external && (router.spec.bgp || perms.has("cluster.admin")) && (
+            <Suspense fallback={null}>
+              <BgpSection router={router} busy={busy} patch={patch} />
+            </Suspense>
+          )}
         </div>
       </SheetContent>
     </Sheet>

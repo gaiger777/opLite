@@ -57,11 +57,197 @@ pub(crate) enum RouterCmd {
         #[command(subcommand)]
         cmd: ExternalCmd,
     },
+    /// BGP(물리 라우터에 유동 IP·부하 분산 주소·내부 네트워크를 알리고 경로를 받는다)
+    Bgp {
+        #[command(subcommand)]
+        cmd: BgpCmd,
+    },
     /// 정책(인바운드 네트워크·주소·프로토콜로 선택한 트래픽의 다음 홉 변경·폐기·허용)
     Policy {
         #[command(subcommand)]
         cmd: PolicyCmd,
     },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum BgpCmd {
+    /// 설정, 세션 상태, 알리는 접두사
+    Show { router: String },
+    /// BGP 설정 전체를 교체한다(루트 cluster.admin). 같은 이웃의 비밀번호는 지정하지 않으면 유지한다.
+    Set(BgpSetArgs),
+    /// BGP를 끈다.
+    Clear { router: String },
+}
+
+#[derive(Args)]
+pub(crate) struct BgpSetArgs {
+    router: String,
+    /// 이 라우터의 AS 번호
+    #[arg(long)]
+    asn: u32,
+    /// 물리 라우터 `IP,asn=N[,bfd=off][,password-env=VAR|password-file=PATH|password=none]`(1-4번)
+    #[arg(long = "neighbor", required = true, value_parser = parse_neighbor,
+          value_name = "IP,asn=N[,bfd=off][,password-env=VAR|password-file=PATH|password=none]")]
+    neighbors: Vec<Value>,
+    /// 서브넷을 알릴 인터페이스 네트워크(여러 번, SNAT를 끈 라우터만)
+    #[arg(long = "advertise-network", value_name = "NET")]
+    networks: Vec<String>,
+    /// 유동 IP를 알리지 않는다.
+    #[arg(long)]
+    no_floating_ips: bool,
+    /// 부하 분산 주소를 알리지 않는다.
+    #[arg(long)]
+    no_load_balancers: bool,
+    /// 받을 접두사(여러 번). 0.0.0.0/0은 기본 경로 하나만 뜻한다.
+    #[arg(long, value_name = "CIDR")]
+    accept: Vec<String>,
+}
+
+/// `--neighbor`를 `BgpNeighbor` 꼴로. 비밀번호는 명령줄에 남지 않게 환경 변수나 파일에서만 읽는다. 지정하지 않으면
+/// `keep_password`를 두어 보낼 때 저장된 것을 잇는다.
+fn parse_neighbor(s: &str) -> Result<Value, String> {
+    let mut parts = s.split(',');
+    let mut n = json!({ "address": parts.next().unwrap_or_default(), "keep_password": true });
+    for part in parts {
+        let (k, v) = part
+            .split_once('=')
+            .ok_or_else(|| format!("expected KEY=VALUE, got {part:?}"))?;
+        let password = match k {
+            "asn" => {
+                n["asn"] = json!(v.parse::<u32>().map_err(|e| format!("asn {v:?}: {e}"))?);
+                continue;
+            }
+            "bfd" => {
+                n["bfd"] = json!(match v {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(format!("bfd is on or off, not {v:?}")),
+                });
+                continue;
+            }
+            "password-env" => std::env::var(v).map_err(|e| format!("{v}: {e}"))?,
+            "password-file" => std::fs::read_to_string(v)
+                .map_err(|e| format!("{v}: {e}"))?
+                .trim_end_matches(['\r', '\n'])
+                .to_string(),
+            "password" if v == "none" => String::new(),
+            "password" => {
+                return Err("give the password with password-env or password-file".into());
+            }
+            _ => return Err(format!("unknown key {k:?}")),
+        };
+        n["keep_password"] = json!(false);
+        if !password.is_empty() {
+            n["password"] = json!(password);
+        }
+    }
+    if n["asn"].is_null() {
+        return Err("asn=N is required".into());
+    }
+    Ok(n)
+}
+
+impl BgpSetArgs {
+    /// `RouterBgp` 꼴. `old`는 지금 설정(비밀번호는 가려져 있고, 그대로 보내면 서버가 저장한 것을 둔다)
+    fn bgp(&self, old: &Value) -> Value {
+        let mut neighbors = self.neighbors.clone();
+        for n in &mut neighbors {
+            let was = arr(&old["neighbors"])
+                .into_iter()
+                .find(|o| o["address"] == n["address"] && o["asn"] == n["asn"]);
+            let keep = n["keep_password"] == true;
+            if let Some(m) = n.as_object_mut() {
+                m.remove("keep_password");
+                for key in ["password", "description"] {
+                    let hidden = was.as_ref().and_then(|w| w.get(key));
+                    if let Some(v) = hidden.filter(|_| keep || key == "description") {
+                        m.insert(key.into(), v.clone());
+                    }
+                }
+            }
+        }
+        json!({
+            "asn": self.asn,
+            "neighbors": neighbors,
+            "advertise": {
+                "floating_ips": !self.no_floating_ips,
+                "load_balancers": !self.no_load_balancers,
+                "networks": self.networks,
+            },
+            "accept": self.accept,
+        })
+    }
+}
+
+const SESSION_HEADERS: &[&str] = &[
+    "NEIGHBOR", "AS", "BFD", "PASSWORD", "STATE", "SINCE", "RECEIVED", "SENT",
+];
+
+/// `router bgp show`의 사람용 출력
+fn print_bgp(
+    out: &mut (dyn Write + Send),
+    err: &mut (dyn Write + Send),
+    r: &Value,
+) -> anyhow::Result<()> {
+    let bgp = &r["spec"]["bgp"];
+    if bgp.is_null() {
+        writeln!(out, "router {}: BGP is off", cell(&r["name"]))?;
+        return Ok(());
+    }
+    let state = &r["bgp_state"];
+    let node = match state["node"].as_str() {
+        Some("") => "-".into(),
+        Some(n) => n.to_string(),
+        None => "no gateway node has reported yet".into(),
+    };
+    writeln!(out, "router {}: AS {}", cell(&r["name"]), cell(&bgp["asn"]))?;
+    writeln!(out, "gateway node: {node}")?;
+    if let Some(e) = state["error"].as_str() {
+        writeln!(err, "warning: {e}")?;
+    }
+    let sessions = arr(&state["sessions"]);
+    let rows: Vec<Vec<String>> = arr(&bgp["neighbors"])
+        .iter()
+        .map(|n| {
+            let s = sessions.iter().find(|s| s["neighbor"] == n["address"]);
+            let of = |k: &str| s.map_or("-".into(), |s| cell(&s[k]));
+            vec![
+                cell(&n["address"]),
+                cell(&n["asn"]),
+                if n["bfd"] == false { "off" } else { "on" }.into(),
+                if n["password"].is_string() {
+                    "set"
+                } else {
+                    "-"
+                }
+                .into(),
+                match s.map(|s| s["established"] == true) {
+                    Some(true) => "established",
+                    Some(false) => "down",
+                    None => "-",
+                }
+                .into(),
+                s.and_then(|s| s["since"].as_i64())
+                    .map_or("-".into(), crate::cli::unix_time),
+                of("received"),
+                of("sent"),
+            ]
+        })
+        .collect();
+    table(out, SESSION_HEADERS, &rows)?;
+    for (what, list) in [
+        ("advertised", &r["advertised"]),
+        ("accepted", &bgp["accept"]),
+    ] {
+        let list: Vec<String> = arr(list).iter().map(cell).collect();
+        let list = if list.is_empty() {
+            "-".into()
+        } else {
+            list.join(", ")
+        };
+        writeln!(out, "{what}: {list}")?;
+    }
+    Ok(())
 }
 
 #[derive(Subcommand)]
@@ -524,6 +710,33 @@ pub(crate) async fn router(
             let what = if add { "added to" } else { "removed from" };
             writeln!(out, "route {destination} {what} router {router}")?;
         }
+        RouterCmd::Bgp { cmd } => match cmd {
+            BgpCmd::Show { router } => {
+                let r = client
+                    .get(&format!("/routers/{}?live=false", seg(&router)))
+                    .await?;
+                if json_out {
+                    print_json(out, &r)?;
+                } else {
+                    print_bgp(out, err, &r)?;
+                }
+            }
+            BgpCmd::Set(a) => {
+                let router = a.router.clone();
+                patch_router(
+                    client,
+                    &router,
+                    |spec| Ok(json!({ "bgp": a.bgp(&spec["bgp"]) })),
+                    err,
+                )
+                .await?;
+                writeln!(out, "router {router}: BGP set")?;
+            }
+            BgpCmd::Clear { router } => {
+                patch_router(client, &router, |_| Ok(json!({ "bgp": null })), err).await?;
+                writeln!(out, "router {router}: BGP is off")?;
+            }
+        },
         RouterCmd::Policy { cmd } => {
             let (router, priority, add) = match &cmd {
                 PolicyCmd::Add(a) => (a.router.clone(), a.priority, Some(a.policy())),
@@ -1274,6 +1487,52 @@ mod tests {
                 "network lan (bridge) migrating: lan-to-t1",
                 "not shown (no permission): 2 vms",
             ]
+        );
+    }
+
+    /// 비밀번호는 명령줄로 받지 않고, 지정하지 않은 이웃은 가려진 값을 그대로 보내 서버가 저장된 것을 잇게 한다.
+    #[test]
+    fn bgp_neighbors_keep_or_replace_their_password() {
+        assert!(parse_neighbor("172.24.4.1").is_err());
+        assert!(parse_neighbor("172.24.4.1,asn=65000,password=secret").is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pw");
+        std::fs::write(&file, "new secret\n").unwrap();
+        let file = format!(
+            "172.24.4.3,asn=65000,bfd=off,password-file={}",
+            file.display()
+        );
+        let args = BgpSetArgs {
+            router: "r1".into(),
+            asn: 65010,
+            neighbors: [
+                "172.24.4.1,asn=65000",
+                "172.24.4.2,asn=65000,password=none",
+                &file,
+            ]
+            .map(|s| parse_neighbor(s).unwrap())
+            .to_vec(),
+            networks: vec!["t1".into()],
+            no_floating_ips: true,
+            no_load_balancers: false,
+            accept: vec!["0.0.0.0/0".into()],
+        };
+        let old = json!({ "neighbors": [
+            { "address": "172.24.4.1", "asn": 65000, "password": "***", "description": "tor1" },
+            { "address": "172.24.4.2", "asn": 65000, "password": "***" },
+        ]});
+        assert_eq!(
+            args.bgp(&old),
+            json!({
+                "asn": 65010,
+                "neighbors": [
+                    { "address": "172.24.4.1", "asn": 65000, "password": "***", "description": "tor1" },
+                    { "address": "172.24.4.2", "asn": 65000 },
+                    { "address": "172.24.4.3", "asn": 65000, "bfd": false, "password": "new secret" },
+                ],
+                "advertise": { "floating_ips": false, "load_balancers": true, "networks": ["t1"] },
+                "accept": ["0.0.0.0/0"],
+            })
         );
     }
 }

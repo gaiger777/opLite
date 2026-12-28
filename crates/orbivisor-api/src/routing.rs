@@ -25,7 +25,7 @@ use orbivisor_types::network::{Network, NetworkSpec};
 use orbivisor_types::network_migration::{NetworkMigration, NetworkMigrationSpec};
 use orbivisor_types::node::{Node, NodeSpec, ROUTER_BGP, ROUTER_POLICIES, SDN_ROUTING};
 use orbivisor_types::resource::{Kind, Resource};
-use orbivisor_types::router::bgp::{RouterBgp, advertised};
+use orbivisor_types::router::bgp::{BgpSession, NodeBgp, RouterBgp, advertised};
 use orbivisor_types::router::{
     PolicyAction, Router, RouterExternal, RouterInterface, RouterPolicy, RouterSpec, StaticRoute,
 };
@@ -649,6 +649,22 @@ pub struct RouterView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(value_type = Vec<String>, default)]
     pub advertised: Vec<orbivisor_types::security_group::Cidr>,
+    /// BGP의 지금 상태(계획 184). BGP를 켰는데 없으면 게이트웨이인 노드가 아직 알리지 않았다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, default)]
+    pub bgp_state: Option<RouterBgpState>,
+}
+
+/// 지금 게이트웨이인 노드가 알린 BGP
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RouterBgpState {
+    /// 노드 이름. 루트 `cluster.read`가 없으면 빈 글이다.
+    pub node: String,
+    pub sessions: Vec<BgpSession>,
+    /// 노드가 BGP를 돌리지 못하는 까닭
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, default)]
+    pub error: Option<String>,
 }
 
 /// 보기의 질의
@@ -749,6 +765,31 @@ fn node_label(world: &World, id: Uuid, sees_nodes: bool) -> String {
     }
 }
 
+/// 온라인 노드가 알린 이 라우터의 BGP. 넘기는 동안 둘이 알리면 세션이 맺힌 쪽이다. 뺀 이웃의 남은 보고는 버린다.
+fn bgp_state(world: &World, router: &Router, sees_nodes: bool) -> Option<RouterBgpState> {
+    let bgp = router.spec.bgp.as_ref()?;
+    let up = |b: &NodeBgp| b.sessions.iter().filter(|s| s.established).count();
+    let (node, row) = world
+        .nodes
+        .iter()
+        .filter(|n| n.status.online)
+        .flat_map(|n| n.status.bgp.iter().map(move |b| (n.id, b)))
+        .filter(|(_, b)| b.router == router.id)
+        .max_by_key(|(_, b)| up(b))?;
+    let known = |s: &&BgpSession| {
+        let mut all = bgp.neighbors.iter();
+        all.any(|n| n.address.to_canonical() == s.neighbor)
+    };
+    Some(RouterBgpState {
+        node: node_label(world, node, sees_nodes),
+        sessions: row.sessions.iter().filter(known).cloned().collect(),
+        error: match &row.error {
+            Some(_) if !sees_nodes => Some("the gateway node cannot run BGP".into()),
+            e => e.clone(),
+        },
+    })
+}
+
 fn router_view(
     world: &World,
     router: Router,
@@ -768,6 +809,7 @@ fn router_view(
             &world.fips,
             &world.lbs,
         ),
+        bgp_state: bgp_state(world, &router, sees_nodes),
         router: shown(router),
     };
     let host = hosting.and_then(|h| h.get(&view.router.id));

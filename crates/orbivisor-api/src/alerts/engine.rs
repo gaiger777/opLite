@@ -1108,6 +1108,18 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // BGP 세션이 끊긴 라우터의 게이트웨이 노드(계획 184): 노드 상태 `bgp`
+                AlertCondition::RouterBgpDown => {
+                    match bgp_findings(self.cluster(), &rule.spec, nodes) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The node was removed from the cluster.",
+                        ),
+                        None => continue,
+                    }
+                }
                 // 불안정 노드(계획 117 §b): 리더가 쓴 노드 상태 `unstable`
                 AlertCondition::NodeUnstable => {
                     let f = unstable_findings(&rule.spec, nodes);
@@ -1530,8 +1542,8 @@ impl Engine {
             ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, CA_LOCK,
             CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, EXEC_WATCH, GPU, HA_FLAP, HARDWARE_HEALTH,
             HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, PORT_MIRROR,
-            RULE_BUILDER, SAN_CONNECT, SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, VM_FT,
-            WIRE_ENCRYPTION, all_have,
+            ROUTER_BGP, RULE_BUILDER, SAN_CONNECT, SDN_BUILTIN, SEALED_SECRETS,
+            SECURITY_ADVISORIES, VM_FT, WIRE_ENCRYPTION, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1556,6 +1568,7 @@ impl Engine {
         let sealed_secrets = all_have(nodes, SEALED_SECRETS);
         let wire_encryption = all_have(nodes, WIRE_ENCRYPTION);
         let port_mirror = all_have(nodes, PORT_MIRROR);
+        let router_bgp = all_have(nodes, ROUTER_BGP);
         let kernel_ipam = all_have(nodes, KERNEL_IPAM);
         let ha_flap = all_have(nodes, HA_FLAP);
         let token_policy = all_have(nodes, API_TOKEN_POLICY);
@@ -1580,6 +1593,7 @@ impl Engine {
                 && (sealed_secrets || !spec.condition.is_sealed_secrets())
                 && (wire_encryption || !spec.condition.is_wire_encryption())
                 && (port_mirror || !spec.condition.is_port_mirror())
+                && (router_bgp || !spec.condition.is_router_bgp())
                 && (kernel_ipam || !spec.condition.is_kernel_dhcp())
                 && (ha_flap || !spec.condition.is_ha_flap())
                 && (token_policy || !spec.condition.is_token_policy())
@@ -3333,6 +3347,53 @@ pub(super) fn mirror_findings(
                     .collect();
                 let detail =
                     (!failed.is_empty()).then(|| format!("Port mirror {}.", failed.join("; ")));
+                let subject = AlertSubject {
+                    kind: SubjectKind::Node,
+                    id: n.id,
+                    name: n.name.clone(),
+                    node: Some(n.name.clone()),
+                    port: None,
+                    component: None,
+                };
+                (subject, !failed.is_empty(), detail)
+            })
+            .collect(),
+    )
+}
+
+/// BGP 세션이 끊긴 라우터의 게이트웨이인 온라인 노드(계획 184). BGP를 껐거나 이웃에서 뺀 것의 남은 보고는 세지 않는다. 라우터를
+/// 읽지 못하면 None이다.
+pub(super) fn bgp_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let (_, routers) = cluster.list::<orbivisor_types::router::RouterSpec>().ok()?;
+    let down = |row: &orbivisor_types::router::bgp::NodeBgp| -> Vec<String> {
+        let router = routers.iter().find(|r| r.id == row.router);
+        let Some((r, bgp)) = router.and_then(|r| Some((r, r.spec.bgp.as_ref()?))) else {
+            return Vec::new();
+        };
+        if let Some(e) = &row.error {
+            return vec![format!("{:?}: {e}", r.name)];
+        }
+        let known = |ip: std::net::IpAddr| {
+            let mut all = bgp.neighbors.iter();
+            all.any(|n| n.address.to_canonical() == ip)
+        };
+        (row.sessions.iter())
+            .filter(|s| !s.established && known(s.neighbor))
+            .map(|s| format!("{:?}: no BGP session with {}", r.name, s.neighbor))
+            .collect()
+    };
+    Some(
+        nodes
+            .iter()
+            .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
+            .map(|n| {
+                let online = n.status.bgp.iter().filter(|_| n.status.online);
+                let failed: Vec<String> = online.flat_map(down).collect();
+                let detail = (!failed.is_empty()).then(|| format!("Router {}.", failed.join("; ")));
                 let subject = AlertSubject {
                     kind: SubjectKind::Node,
                     id: n.id,

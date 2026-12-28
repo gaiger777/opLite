@@ -48,6 +48,7 @@ const ALLOWED: Record<string, number> = {
   "/src/lb/autoscale/AutoscaleSection.tsx": 1, // 부하 분산 서랍: 자동 확장의 복제 VM(계획 156)
   "/src/lb/monitor/MonitorTab.tsx": 1, // 부하 분산 서랍 › 모니터: 대상마다의 통신량(계획 178)
   "/src/routing/RoutersPage.tsx": 3, // 라우터 서랍: 인터페이스·경로·게이트웨이
+  "/src/routing/bgp/BgpSection.tsx": 1,
   "/src/rehearsal/RehearsalResult.tsx": 1, // 저장 전 미리 보기 결과: 끊길 통신·다시 맺을 통신(계획 180)
   "/src/routing/PoliciesSection.tsx": 1, // 라우터 서랍: 정책(계획 139-3)
   "/src/vmware/VmDrawer.tsx": 1, // VMware 이전 VM 서랍: 디스크

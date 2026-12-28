@@ -257,6 +257,7 @@
 - [계획 181: SAN 연결(NVMe/TCP, LUN 찾기, 잠금 준비)](superpowers/specs/2026-12-28-plan181-san-connect-design.md) — [스토리지](guide/storage.md#공유-lvmiscsinvmetcp-풀)
 - [계획 182: 노드 간 암호화(WireGuard)](superpowers/specs/2026-12-29-plan182-wire-encryption-design.md) — [네트워크](guide/network.md#노드-간-암호화)
 - [계획 183: 포트 미러링](superpowers/specs/2026-12-29-plan183-port-mirror-design.md)
+- [계획 184: SDN 라우터의 BGP](superpowers/specs/2026-12-29-plan184-bgp-design.md) — [네트워크](guide/network.md#라우터의-bgp)
 - 계획 177: 무중단 이중화(FT, QEMU COLO) — [설계](superpowers/specs/2026-12-27-plan177-ft-design.md), [1부](superpowers/plans/2026-12-27-plan177-ft-1.md), [2부](superpowers/plans/2026-12-27-plan177-ft-2.md), [무중단 이중화](guide/ft.md)
 - [계획 171 검토: 구성원이 넘기는 쓰기를 종류별로 제한하기(구현하지 않음)](superpowers/specs/2026-12-26-plan171-member-writes-review.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

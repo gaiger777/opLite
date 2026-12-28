@@ -110,6 +110,8 @@ import ftEn from "@/vms/ft/i18n/en.json";
 import ftKo from "@/vms/ft/i18n/ko.json";
 import lbTlsEn from "@/lb/tls/i18n/en.json";
 import lbTlsKo from "@/lb/tls/i18n/ko.json";
+import routerBgpEn from "@/routing/bgp/i18n/en.json";
+import routerBgpKo from "@/routing/bgp/i18n/ko.json";
 import mirrorsEn from "@/sdn/mirrors/i18n/en.json";
 import mirrorsKo from "@/sdn/mirrors/i18n/ko.json";
 import rehearsalEn from "@/rehearsal/i18n/en.json";
@@ -175,6 +177,7 @@ for (const [en, ko] of [
   [rehearsalEn, rehearsalKo],
   [lbTlsEn, lbTlsKo],
   [mirrorsEn, mirrorsKo],
+  [routerBgpEn, routerBgpKo],
 ] as const) {
   i18n.addResourceBundle("en", "translation", en, false, false);
   i18n.addResourceBundle("ko", "translation", ko, false, false);

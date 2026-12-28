@@ -2492,6 +2492,7 @@ mod tests {
                 "wire-encryption",
                 "port-mirror",
                 "sdn-failover",
+                "router-bgp",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
