@@ -57,6 +57,7 @@ const ALLOWED: Record<string, number> = {
   "/src/realms/RealmsPage.tsx": 1, // 로그인 방식 시험 단계
   "/src/vms/VmBulkDialog.tsx": 1,
   "/src/migration/MigrationWizard.tsx": 2,
+  "/src/storage/create/SanLunFinder.tsx": 2, // 풀 만들기 마법사: 찾은 LUN·훑어본 노드(계획 181)
   "/src/vmware/PreflightTable.tsx": 1,
   "/src/vmware/VmPicker.tsx": 1,
   // 차트의 범례·"표로 보기"
