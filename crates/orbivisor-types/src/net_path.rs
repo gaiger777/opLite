@@ -369,7 +369,7 @@ impl<'a> PathIndex<'a> {
             let (Some(vip), at) = (l.spec.vip, &self.routers[router]) else {
                 continue;
             };
-            let mut spec = l.effective_spec().into_owned();
+            let mut spec = l.front_spec().into_owned();
             if spec
                 .external
                 .as_ref()

@@ -548,7 +548,7 @@ fn touched<'a>(before: &'a World, after: &'a World, ends: &[Ends; 2]) -> Touched
                     .filter_map(|e| e.ip)
                     .map(IpAddr::from),
             );
-            let members = l.spec.listeners.iter().flat_map(|x| &x.members);
+            let members = l.spec.listeners.iter().flat_map(|x| x.all_members());
             if members
                 .filter(|m| m.nic().is_none())
                 .any(|m| m.ip.is_none_or(|ip| !known.contains(&ip.into())))
@@ -569,7 +569,7 @@ fn touched<'a>(before: &'a World, after: &'a World, ends: &[Ends; 2]) -> Touched
     }
     // 멈추는 VM을 구성원으로 둔 LB
     for l in &before.lbs {
-        let mut members = l.spec.listeners.iter().flat_map(|x| &x.members);
+        let mut members = l.spec.listeners.iter().flat_map(|x| x.all_members());
         if members.any(|m| {
             m.nic().is_some_and(|(vm, _)| stopped.contains(&vm))
                 || m.ip.is_some_and(|ip| addresses.contains(&ip.into()))

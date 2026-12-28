@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::lb_autoscale::AutoscaleError;
+use crate::lb_proxy::{LbHttp, LbProxy, LbProxyError, LbProxyState};
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::vm::MacAddr;
 
@@ -64,6 +65,10 @@ pub struct LoadBalancerSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub autoscale: Option<crate::lb_autoscale::LbAutoscale>,
+    /// 작은 프록시 VM들을 거친다(계획 178-2). 없으면 노드의 SDN이 멤버로 바로 나눈다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub proxy: Option<LbProxy>,
 }
 
 impl ResourceSpec for LoadBalancerSpec {
@@ -80,6 +85,10 @@ pub struct LoadBalancerStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub autoscale: Option<crate::lb_autoscale::LbAutoscaleState>,
+    /// 프록시 VM들(계획 178-2)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub proxy: Option<LbProxyState>,
 }
 
 /// 바깥 VIP
@@ -114,6 +123,28 @@ pub struct LbListener {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub health: Option<LbHealth>,
+    /// HTTP로 읽고 규칙으로 나눈다(`proxy`가 있을 때만). 없으면 TCP 그대로다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub http: Option<LbHttp>,
+}
+
+impl LbListener {
+    /// 리스너의 멤버 목록과 HTTP 규칙마다의 멤버 목록
+    pub fn member_lists(&self) -> impl Iterator<Item = &Vec<LbMember>> {
+        let rules = self.http.iter().flat_map(|h| &h.rules);
+        std::iter::once(&self.members).chain(rules.map(|r| &r.members))
+    }
+
+    pub fn member_lists_mut(&mut self) -> impl Iterator<Item = &mut Vec<LbMember>> {
+        let rules = self.http.iter_mut().flat_map(|h| &mut h.rules);
+        std::iter::once(&mut self.members).chain(rules.map(|r| &mut r.members))
+    }
+
+    /// 규칙의 것까지 모든 멤버
+    pub fn all_members(&self) -> impl Iterator<Item = &LbMember> {
+        self.member_lists().flatten()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -168,7 +199,7 @@ impl LbMember {
 }
 
 /// 건강 검사(OVN 서비스 모니터 — TCP SYN·UDP)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LbHealth {
@@ -188,6 +219,10 @@ pub struct LbHealth {
     #[serde(default = "default_fall")]
     #[cfg_attr(feature = "openapi", schema(default = 3))]
     pub fall: u8,
+    /// 이 경로를 GET해서 2xx·3xx면 건강하다(`proxy`가 있을 때만). 없으면 연결만 본다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub http_path: Option<String>,
 }
 
 fn default_interval() -> u16 {
@@ -210,6 +245,7 @@ impl Default for LbHealth {
             timeout_secs: default_timeout(),
             rise: default_rise(),
             fall: default_fall(),
+            http_path: None,
         }
     }
 }
@@ -251,6 +287,8 @@ pub enum LoadBalancerError {
     DuplicateMonitor(String),
     #[error(transparent)]
     Autoscale(#[from] AutoscaleError),
+    #[error(transparent)]
+    Proxy(#[from] LbProxyError),
 }
 
 impl LoadBalancerSpec {
@@ -275,26 +313,28 @@ impl LoadBalancerSpec {
             {
                 return Err(LoadBalancerError::DuplicateListener(p, port));
             }
-            if port == 0 || l.members.iter().any(|m| m.port == 0) {
+            if port == 0 || l.all_members().any(|m| m.port == 0) {
                 return Err(LoadBalancerError::ZeroPort(p, port));
             }
-            if l.members.len() > MAX_MEMBERS {
-                return Err(LoadBalancerError::TooManyMembers(p, port));
-            }
-            for (j, m) in l.members.iter().enumerate() {
-                let nic = m.vm.is_some() && m.mac.is_some() && m.ip.is_none();
-                let addr = m.vm.is_none() && m.mac.is_none() && m.ip.is_some();
-                if !nic && !addr {
-                    return Err(LoadBalancerError::MemberShape(p, port));
+            for members in l.member_lists() {
+                if members.len() > MAX_MEMBERS {
+                    return Err(LoadBalancerError::TooManyMembers(p, port));
                 }
-                if l.members[..j]
-                    .iter()
-                    .any(|o| o.nic() == m.nic() && o.ip == m.ip && o.port == m.port)
-                {
-                    return Err(LoadBalancerError::DuplicateMember(p, port));
+                for (j, m) in members.iter().enumerate() {
+                    let nic = m.vm.is_some() && m.mac.is_some() && m.ip.is_none();
+                    let addr = m.vm.is_none() && m.mac.is_none() && m.ip.is_some();
+                    if !nic && !addr {
+                        return Err(LoadBalancerError::MemberShape(p, port));
+                    }
+                    if members[..j]
+                        .iter()
+                        .any(|o| o.nic() == m.nic() && o.ip == m.ip && o.port == m.port)
+                    {
+                        return Err(LoadBalancerError::DuplicateMember(p, port));
+                    }
                 }
             }
-            if let Some(h) = l.health
+            if let Some(h) = &l.health
                 && !((1..=300).contains(&h.interval_secs)
                     && (1..=h.interval_secs).contains(&h.timeout_secs)
                     && (1..=10).contains(&h.rise)
@@ -313,10 +353,11 @@ impl LoadBalancerSpec {
                 return Err(LoadBalancerError::DuplicateMonitor(m.network.clone()));
             }
         }
+        crate::lb_proxy::validate(self)?;
         if let Some(a) = &self.autoscale {
             a.validate()?;
             let member = |m: &LbMember| m.nic().is_some_and(|(vm, _)| vm == a.source);
-            if !self.listeners.iter().any(|l| l.members.iter().any(member)) {
+            if !self.listeners.iter().any(|l| l.all_members().any(member)) {
                 return Err(AutoscaleError::SourceNotMember.into());
             }
         }
@@ -386,6 +427,23 @@ fn backend(
     }
 }
 
+/// 멤버들의 `"주소:포트"`(멤버 차례, 같은 것은 한 번)
+pub(crate) fn member_addrs(
+    members: &[LbMember],
+    resolve: &impl Fn(Uuid, MacAddr) -> Option<MemberNic>,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for m in members {
+        if let Some(ip) = backend(m, resolve) {
+            let addr = format!("{ip}:{}", m.port);
+            if !out.contains(&addr) {
+                out.push(addr);
+            }
+        }
+    }
+    out
+}
+
 /// 프로토콜 `protocol` 행의 `vips`: 안 VIP와 바깥 VIP의 그 프로토콜 리스너마다 `"VIP:포트"` → `"B:멤버포트,…"`(멤버
 /// 차례, 같은 백엔드는 한 번). 찾지 못한 NIC 멤버는 빠지고, 남은 멤버가 없으면 빈 값이다(`options:reject`로 거절).
 /// VIP를 아직 고르지 않았으면 그 줄이 없다.
@@ -396,16 +454,7 @@ pub fn vips(
 ) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for l in spec.listeners.iter().filter(|l| l.protocol == protocol) {
-        let mut backends: Vec<String> = Vec::new();
-        for m in &l.members {
-            if let Some(ip) = backend(m, &resolve) {
-                let b = format!("{ip}:{}", m.port);
-                if !backends.contains(&b) {
-                    backends.push(b);
-                }
-            }
-        }
-        let backends = backends.join(",");
+        let backends = member_addrs(&l.members, &resolve).join(",");
         for vip in spec.vip_addrs() {
             out.insert(format!("{vip}:{}", l.port), backends.clone());
         }
@@ -421,7 +470,7 @@ pub fn health_rows(
 ) -> Vec<(String, BTreeMap<String, String>)> {
     let mut out = Vec::new();
     for l in spec.listeners.iter().filter(|l| l.protocol == protocol) {
-        let Some(h) = l.health else { continue };
+        let Some(h) = &l.health else { continue };
         let options: BTreeMap<String, String> = [
             ("interval", h.interval_secs.to_string()),
             ("timeout", h.timeout_secs.to_string()),

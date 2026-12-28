@@ -1466,6 +1466,9 @@ pub const CLONE_SNAPSHOT: &str = "clone-snapshot";
 /// 부하 분산 자동 확장(계획 156): 부하 분산기 스펙·상태의 `autoscale`. 옛 노드는 새 칸이 든 스펙을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const LB_AUTOSCALE: &str = "lb-autoscale";
+/// 부하 분산기의 `proxy` 방식과 HTTP 규칙(계획 178-2): 부하 분산기 스펙의 `proxy`·`http`·`health.http_path`. 끝까지 되기 전에는 어느
+/// 노드도 알리지 않는다(409 `cluster_upgrading`).
+pub const LB_PROXY: &str = "lb-proxy";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";

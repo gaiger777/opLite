@@ -66,7 +66,7 @@ fn vip_table(lbs: &[LoadBalancer], vms: &[Vm]) -> Vips {
     };
     let mut out = Vips::new();
     for lb in lbs {
-        let spec = lb.effective_spec();
+        let spec = lb.front_spec();
         for p in spec.protocols() {
             for (vip, members) in vips(&spec, p, nic) {
                 let Some(vip) = addr(&vip) else { continue };

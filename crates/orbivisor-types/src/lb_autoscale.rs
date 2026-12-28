@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::load_balancer::{LbMember, LoadBalancer, LoadBalancerSpec, MAX_MEMBERS};
+use crate::load_balancer::{LbListener, LbMember, LoadBalancer, LoadBalancerSpec, MAX_MEMBERS};
 use crate::vm::MacAddr;
 
 /// 복제 VM 수의 상한
@@ -293,7 +293,7 @@ pub enum AutoscaleEventKind {
 }
 
 impl LoadBalancer {
-    /// 자동 확장의 복제 멤버를 합친 스펙: 붙어 있는(`in-service`) 복제마다, 원본의 NIC가 든 리스너에 같은 포트로 더한다.
+    /// 자동 확장의 복제 멤버를 합친 스펙: 붙어 있는(`in-service`) 복제마다, 원본의 NIC가 든 리스너와 HTTP 규칙에 같은 포트로 더한다.
     /// 저장된 스펙에는 없는 멤버다(리스너를 통째로 바꿔도 남고 드리프트가 아니다).
     pub fn effective_spec(&self) -> Cow<'_, LoadBalancerSpec> {
         let (Some(cfg), Some(state)) = (&self.spec.autoscale, &self.status.autoscale) else {
@@ -308,9 +308,12 @@ impl LoadBalancer {
             return Cow::Borrowed(&self.spec);
         }
         let mut spec = self.spec.clone();
-        for l in &mut spec.listeners {
-            let sources: Vec<(MacAddr, u16)> = l
-                .members
+        for members in spec
+            .listeners
+            .iter_mut()
+            .flat_map(LbListener::member_lists_mut)
+        {
+            let sources: Vec<(MacAddr, u16)> = members
                 .iter()
                 .filter_map(|m| m.nic().map(|(vm, mac)| (vm, mac, m.port)))
                 .filter(|(vm, ..)| *vm == cfg.source)
@@ -328,10 +331,10 @@ impl LoadBalancer {
                         port: *port,
                     };
                     if member.vm.is_some()
-                        && l.members.len() < MAX_MEMBERS
-                        && !l.members.contains(&member)
+                        && members.len() < MAX_MEMBERS
+                        && !members.contains(&member)
                     {
-                        l.members.push(member);
+                        members.push(member);
                     }
                 }
             }

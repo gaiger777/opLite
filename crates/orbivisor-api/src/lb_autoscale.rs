@@ -19,7 +19,7 @@ use orbivisor_types::lb_autoscale::{
     Decision, LbAutoscale, LbAutoscaleState, MacPair, Tracker, Usage,
 };
 use orbivisor_types::load_balancer::{
-    LoadBalancer, LoadBalancerSpec, LoadBalancerStatus, MAX_MEMBERS,
+    LbListener, LoadBalancer, LoadBalancerSpec, LoadBalancerStatus, MAX_MEMBERS,
 };
 use orbivisor_types::node::LB_AUTOSCALE;
 use orbivisor_types::storage::{Volume, VolumeSpec};
@@ -147,7 +147,7 @@ fn not_ours(
     }
     // 저장된 스펙이 가리키면(합친 멤버는 빼고) 사람이 쓰는 VM이다: 다른 부하 분산기의 멤버·원본, 이 부하 분산기에 직접 넣은 멤버
     if let Some(lb) = world.lbs.iter().find(|l| {
-        let mut members = l.spec.listeners.iter().flat_map(|l| &l.members);
+        let mut members = l.spec.listeners.iter().flat_map(LbListener::all_members);
         members.any(|m| m.vm == Some(vm.id))
             || l.spec.autoscale.as_ref().is_some_and(|a| a.source == vm.id)
     }) {
@@ -205,7 +205,7 @@ impl World {
 /// 멤버 VM의 id들(원본·복제·다른 멤버 모두)
 fn members(lb: &LoadBalancer) -> BTreeSet<Uuid> {
     let spec = lb.effective_spec();
-    let members = spec.listeners.iter().flat_map(|l| &l.members);
+    let members = spec.listeners.iter().flat_map(LbListener::all_members);
     members.filter_map(|m| m.nic().map(|(vm, _)| vm)).collect()
 }
 
@@ -428,7 +428,10 @@ impl AutoscaleTicker {
     }
 
     async fn store(&self, lb: &LoadBalancer, autoscale: Option<LbAutoscaleState>) -> bool {
-        let status = LoadBalancerStatus { autoscale };
+        let status = LoadBalancerStatus {
+            autoscale,
+            ..lb.status.clone()
+        };
         let write = self
             .state
             .cluster
@@ -835,11 +838,12 @@ impl Run<'_> {
         }
     }
 
-    /// 원본이 든 리스너에 복제가 들어갈 자리가 없다.
+    /// 원본이 든 리스너나 HTTP 규칙에 복제가 들어갈 자리가 없다.
     fn full(&self) -> bool {
-        self.lb.effective_spec().listeners.iter().any(|l| {
-            let mut members = l.members.iter();
-            l.members.len() >= MAX_MEMBERS && members.any(|m| m.vm == Some(self.cfg.source))
+        let spec = self.lb.effective_spec();
+        let mut lists = spec.listeners.iter().flat_map(LbListener::member_lists);
+        lists.any(|members| {
+            members.len() >= MAX_MEMBERS && members.iter().any(|m| m.vm == Some(self.cfg.source))
         })
     }
 

@@ -526,7 +526,7 @@ fn lb_member_down(
         .load_balancers
         .iter()
         .filter_map(|lb| {
-            let spec = lb.effective_spec();
+            let spec = lb.front_spec();
             let listeners: Vec<_> = spec
                 .listeners
                 .iter()

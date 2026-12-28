@@ -30,27 +30,30 @@ use crate::state::AppState;
 
 pub(crate) struct LbAdapter;
 
-/// 리스너 멤버의 `vm`과 자동 확장의 원본(`autoscale.source`) 값마다 `f`
+/// 리스너와 그 HTTP 규칙의 멤버의 `vm`, 그리고 자동 확장의 원본(`autoscale.source`) 값마다 `f`
 fn map_member_vms(spec: &mut Value, f: impl Fn(&str) -> String) {
     if let Some(source) = spec.pointer_mut("/autoscale/source")
         && let Some(s) = source.as_str().map(str::to_string)
     {
         *source = Value::String(f(&s));
     }
-    let Some(listeners) = spec.get_mut("listeners").and_then(Value::as_array_mut) else {
-        return;
-    };
-    for l in listeners {
-        let Some(members) = l.get_mut("members").and_then(Value::as_array_mut) else {
-            continue;
-        };
-        for m in members {
-            if let Some(vm) = m.get_mut("vm")
-                && let Some(s) = vm.as_str().map(str::to_string)
-            {
+    let map = |holder: &mut Value| {
+        let members = holder.get_mut("members").and_then(Value::as_array_mut);
+        for vm in members
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get_mut("vm"))
+        {
+            if let Some(s) = vm.as_str().map(str::to_string) {
                 *vm = Value::String(f(&s));
             }
         }
+    };
+    let listeners = spec.get_mut("listeners").and_then(Value::as_array_mut);
+    for l in listeners.into_iter().flatten() {
+        map(l);
+        let rules = l.pointer_mut("/http/rules").and_then(Value::as_array_mut);
+        rules.into_iter().flatten().for_each(map);
     }
 }
 
@@ -59,7 +62,11 @@ fn member_vms(spec: &Value) -> Vec<String> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|l| l.get("members").and_then(Value::as_array))
+        .flat_map(|l| {
+            let rules = l.pointer("/http/rules").and_then(Value::as_array);
+            std::iter::once(l).chain(rules.into_iter().flatten())
+        })
+        .filter_map(|holder| holder.get("members").and_then(Value::as_array))
         .flatten()
         .filter_map(|m| m.get("vm").and_then(Value::as_str).map(str::to_string))
         .collect()
@@ -310,11 +317,14 @@ mod tests {
     #[test]
     fn member_vms_and_patch_bodies() {
         let mut spec = json!({ "network": "t1", "listeners": [
-            { "protocol": "tcp", "port": 80, "members": [{ "vm": "web1", "port": 8080 }, { "ip": "10.0.0.9", "port": 80 }] }
+            { "protocol": "tcp", "port": 80, "members": [{ "vm": "web1", "port": 8080 }, { "ip": "10.0.0.9", "port": 80 }],
+              "http": { "rules": [{ "path_prefix": "/api", "members": [{ "vm": "api1", "port": 80 }] }] } }
         ] });
-        assert_eq!(member_vms(&spec), ["web1"]);
+        assert_eq!(member_vms(&spec), ["web1", "api1"]);
         map_member_vms(&mut spec, |s| format!("{s}-id"));
         assert_eq!(spec["listeners"][0]["members"][0]["vm"], "web1-id");
+        let rule = &spec["listeners"][0]["http"]["rules"][0];
+        assert_eq!(rule["members"][0]["vm"], "api1-id");
         let body = patch_body(
             &json!({ "listeners": [] }),
             &["listeners".into(), "external".into(), "description".into()],

@@ -20,12 +20,13 @@ use orbivisor_types::authz::Privilege;
 use orbivisor_types::floating_ip::{FloatingIp, FloatingIpSpec};
 use orbivisor_types::ipam;
 use orbivisor_types::lb_autoscale::LbAutoscale;
+use orbivisor_types::lb_proxy::LbHttpRule;
 use orbivisor_types::load_balancer::{
     LbExternal, LbListener, LbMember, LbMonitor, LbProtocol, LoadBalancer, LoadBalancerSpec,
     LoadBalancerStatus, MAX_MEMBERS,
 };
 use orbivisor_types::network::{Network, NetworkSpec, Subnet};
-use orbivisor_types::node::{LB_AUTOSCALE, Node, NodeSpec, SDN_SERVICES};
+use orbivisor_types::node::{LB_AUTOSCALE, LB_PROXY, Node, NodeSpec, SDN_SERVICES};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::router::{Router, RouterSpec};
 use orbivisor_types::security_group::{
@@ -229,7 +230,7 @@ fn check_lb<'a>(
         )));
     }
     for l in &spec.listeners {
-        for m in &l.members {
+        for m in l.all_members() {
             member_target(world, router, m, label)
                 .map_err(|why| unreachable(format!("listener {}/{}: {why}", l.protocol, l.port)))?;
         }
@@ -237,15 +238,16 @@ fn check_lb<'a>(
     Ok(router)
 }
 
-/// 건강 검사 출발 주소가 있어야 할 멤버 네트워크(건강 검사가 있는 리스너의 NIC 멤버 — §7.3)
+/// 건강 검사 출발 주소가 있어야 할 네트워크: 건강 검사가 있는 리스너의 NIC 멤버의 것(§7.3)과, 프록시가 있으면 그들이 사는 VIP 네트워크
 fn monitor_networks(world: &World, router: &Router, spec: &LoadBalancerSpec) -> BTreeSet<String> {
     spec.listeners
         .iter()
         .filter(|l| l.health.is_some())
-        .flat_map(|l| l.members.iter())
+        .flat_map(LbListener::all_members)
         .filter(|m| m.nic().is_some())
         .filter_map(|m| member_target(world, router, m, &|_| String::new()).ok())
         .map(|(n, _)| n.name.clone())
+        .chain(spec.proxy.is_some().then(|| spec.network.clone()))
         .collect()
 }
 
@@ -404,7 +406,7 @@ pub(crate) async fn refresh_monitors(cluster: &Cluster, vm: Uuid) {
             l.spec
                 .listeners
                 .iter()
-                .flat_map(|l| l.members.iter())
+                .flat_map(LbListener::all_members)
                 .any(|m| m.nic().is_some_and(|(v, _)| v == vm))
         }) {
             let Ok(router) = vip_router(&world, &lb.spec) else {
@@ -530,7 +532,7 @@ fn member_warnings(
 fn write_warnings(world: &World, router: &Router, spec: &LoadBalancerSpec) -> Vec<String> {
     let mut out = Vec::new();
     for l in &spec.listeners {
-        for m in &l.members {
+        for m in l.all_members() {
             if let Ok((net, _)) = member_target(world, router, m, &|_| String::new()) {
                 out.extend(member_warnings(world, spec, l, m, &net.name));
             }
@@ -756,7 +758,7 @@ fn lb_view(
     });
     let mut members = Vec::new();
     for l in &spec.listeners {
-        for m in &l.members {
+        for m in l.all_members() {
             let vm = m.vm.and_then(|id| world.vms.iter().find(|v| v.id == id));
             let mut view = LbMemberView {
                 listener: format!("{}/{}", l.protocol, l.port),
@@ -782,7 +784,7 @@ fn lb_view(
                     view.ip = Some(ip);
                     let warnings = member_warnings(world, &spec, l, m, &net.name);
                     view.warning = (!warnings.is_empty()).then(|| warnings.join("; "));
-                    if let (Some((vmid, mac)), Some(_), Some(seen)) = (m.nic(), l.health, monitors)
+                    if let (Some((vmid, mac)), Some(_), Some(seen)) = (m.nic(), &l.health, monitors)
                     {
                         let key = (
                             ip.to_string(),
@@ -945,13 +947,13 @@ fn require_members(
         old.is_some_and(|o| {
             o.listeners
                 .iter()
-                .flat_map(|l| l.members.iter())
+                .flat_map(LbListener::all_members)
                 .any(|x| x.nic() == m.nic() && x.ip == m.ip)
         })
     };
     let mut vms = BTreeSet::new();
     let mut networks = BTreeSet::new();
-    for m in spec.listeners.iter().flat_map(|l| l.members.iter()) {
+    for m in spec.listeners.iter().flat_map(LbListener::all_members) {
         if had(m) {
             continue;
         }
@@ -1128,11 +1130,24 @@ fn change_autoscale(lb: &LoadBalancer, spec: &mut LoadBalancerSpec) -> Result<()
                 let Some(l) = spec.listeners.iter_mut().find(same) else {
                     continue;
                 };
-                for m in &all.members[stored.members.len()..] {
-                    if !l.members.iter().any(|x| x.nic() == m.nic())
-                        && l.members.len() < MAX_MEMBERS
-                    {
-                        l.members.push(*m);
+                let keep = |members: &mut Vec<LbMember>, clones: &[LbMember]| {
+                    for m in clones {
+                        if !members.iter().any(|x| x.nic() == m.nic())
+                            && members.len() < MAX_MEMBERS
+                        {
+                            members.push(*m);
+                        }
+                    }
+                };
+                keep(&mut l.members, &all.members[stored.members.len()..]);
+                // HTTP 규칙은 맞는 조건이 그대로인 것에만 넘긴다.
+                let rules = |l: &LbListener| l.http.clone().unwrap_or_default().rules;
+                for (stored, all) in rules(stored).iter().zip(rules(all)) {
+                    let same = |r: &&mut LbHttpRule| {
+                        r.hosts == all.hosts && r.path_prefix == all.path_prefix
+                    };
+                    if let Some(r) = l.http.iter_mut().flat_map(|h| &mut h.rules).find(same) {
+                        keep(&mut r.members, &all.members[stored.members.len()..]);
                     }
                 }
             }
@@ -1189,8 +1204,7 @@ fn autoscale_note(world: &World, name: &str, cfg: Option<&LbAutoscale>) -> Strin
 /// 감사의 리스너 설명: `tcp/80 → web1,web2`
 fn listener_note(world: &World, l: &LbListener) -> String {
     let members: Vec<String> = l
-        .members
-        .iter()
+        .all_members()
         .map(|m| match m.nic() {
             Some((vm, mac)) => world
                 .vms
@@ -1223,6 +1237,9 @@ pub async fn create_load_balancer(
 ) -> Result<(StatusCode, HeaderMap, Json<LoadBalancer>), ApiError> {
     if req.spec.autoscale.is_some() {
         require_feature(&state.cluster, LB_AUTOSCALE)?;
+    }
+    if req.spec.proxy.is_some() {
+        require_feature(&state.cluster, LB_PROXY)?;
     }
     require_services(&state)?;
     check_name(&req.name)?;
