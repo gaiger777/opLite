@@ -548,6 +548,7 @@ mod tests {
         for (backing, key) in [
             (json!({"kind": "bridge", "bridge": "vmbr0"}), "bridge/vmbr0"),
             (json!({"kind": "vxlan"}), "vxlan"),
+            (json!({"kind": "evpn"}), "evpn"),
             (json!({"kind": "overlay"}), "overlay"),
             (json!({"kind": "physnet", "physnet": "ext"}), "physnet/ext"),
         ] {
@@ -557,7 +558,7 @@ mod tests {
             );
         }
         // 풀 수 없는 영역은 값이 없다.
-        assert!(values(Kind::NetworkZone, &json!({"backing": {"kind": "evpn"}})).is_empty());
+        assert!(values(Kind::NetworkZone, &json!({"backing": {"kind": "future"}})).is_empty());
         assert_eq!(
             values(
                 Kind::Network,

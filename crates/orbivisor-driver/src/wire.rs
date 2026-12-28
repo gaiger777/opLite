@@ -33,9 +33,9 @@ const BOOT_RULES: &str = "/etc/orbivisor/wire-block.nft";
 const BOOT_UNIT: &str = "orbivisor-wire-block.service";
 /// 장치의 주소. 주소가 하나도 없으면 커널이 `rp_filter=2`에서도 받은 패킷을 버린다.
 const LINK_ADDR: &str = "169.254.60.81/32";
-/// 암호화해 보내는 터널 포트
 /// 클러스터 밖의 VTEP과 평문으로 주고받아도 되는 VXLAN의 표시("OEVN")
 pub(crate) const EVPN_MARK: u32 = 0x4f45_564e;
+/// 암호화해 보내는 터널 포트
 const TUNNEL_PORTS: [u16; 2] = [GENEVE_PORT, VXLAN_PORT];
 
 /// 상대 노드 하나: 그 노드에게서 직접 받은 공개 키와 터널 주소

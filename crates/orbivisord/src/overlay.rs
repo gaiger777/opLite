@@ -13,7 +13,7 @@ use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_driver::{HostNet, Overlay};
 use orbivisor_types::evpn::EvpnFabric;
 use orbivisor_types::network::{Network, NetworkSpec};
-use orbivisor_types::network_zone::{NetworkZone, NetworkZoneSpec};
+use orbivisor_types::network_zone::{NetworkZone, NetworkZoneSpec, TagRange};
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Kind;
 use tokio::sync::oneshot;
@@ -39,11 +39,15 @@ pub fn cluster_tag(info: Option<&ClusterSpec>, ca_pem: &str) -> anyhow::Result<S
     })
 }
 
-/// evpn 영역(계획 185)의 설정에서 노드가 쓸 것. 영역이 없으면 None
-pub fn fabric(zones: &[NetworkZone], nodes: &[Node]) -> Option<EvpnFabric> {
+/// evpn 영역(계획 185)의 설정에서 노드가 쓸 것과 물리망과 이어도 되는 VNI의 범위. 영역이 없으면 None. 범위를 줄이는 것과 네트워크를
+/// 만드는 것이 엇갈리면 범위 밖의 evpn 네트워크가 남을 수 있어, 노드는 범위 안의 것만 잇는다.
+pub fn fabric(zones: &[NetworkZone], nodes: &[Node]) -> Option<(EvpnFabric, TagRange)> {
     let ours: Vec<_> = nodes.iter().filter_map(|n| n.status.underlay).collect();
-    let mut all = zones.iter().filter_map(|z| z.spec.evpn.as_ref());
-    all.next()?.outside(&ours)
+    let mut all = zones
+        .iter()
+        .filter_map(|z| Some((z.spec.evpn.as_ref()?, z.spec.tags?)));
+    let (fabric, tags) = all.next()?;
+    Some((fabric.outside(&ours)?, tags))
 }
 
 /// 이 노드(`me`)에 있어야 할 VXLAN 네트워크. 내 Node가 없거나, 내가 위트니스거나, 내 underlay가
@@ -53,7 +57,7 @@ pub fn fabric(zones: &[NetworkZone], nodes: &[Node]) -> Option<EvpnFabric> {
 pub fn desired_overlays(
     networks: &[Network],
     nodes: &[Node],
-    fabric: Option<&EvpnFabric>,
+    fabric: Option<&(EvpnFabric, TagRange)>,
     me: Uuid,
 ) -> Option<Vec<Overlay>> {
     let local = nodes
@@ -82,8 +86,8 @@ pub fn desired_overlays(
             mtu,
             local,
             peers: peers.clone(),
-            vteps: (fabric.filter(|_| evpn).iter())
-                .flat_map(|f| f.vteps.iter().map(|v| (*v).into()))
+            vteps: (fabric.filter(|(_, tags)| evpn && tags.contains(vni)).iter())
+                .flat_map(|(f, _)| f.vteps.iter().map(|v| (*v).into()))
                 .collect(),
         })
         .collect();
@@ -458,6 +462,10 @@ mod tests {
         let got = desired_overlays(&stretched, &nodes, out.as_ref(), me.id).unwrap();
         let vteps: Vec<_> = got.iter().map(|o| (o.vni, o.vteps.clone())).collect();
         assert_eq!(vteps, [(100, vec![]), (200, vec![ip("10.0.0.8")])]);
+        // 영역의 범위 밖이면 물리망과 잇지 않는다.
+        let narrow = out.map(|(f, _)| (f, TagRange { start: 1, end: 199 }));
+        let got = desired_overlays(&stretched, &nodes, narrow.as_ref(), me.id).unwrap();
+        assert!(got.iter().all(|o| o.vteps.is_empty()));
 
         // 내 underlay가 없거나, 내가 위트니스거나, 내 Node가 없으면 정할 수 없다(장치를 건드리지
         // 않는다). VXLAN 네트워크가 없으면 빈 목록이다(내 장치를 정리한다).

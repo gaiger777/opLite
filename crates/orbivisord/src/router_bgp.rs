@@ -17,8 +17,9 @@ use orbivisor_types::floating_ip::{FloatingIp, FloatingIpSpec};
 use orbivisor_types::ipam;
 use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec};
 use orbivisor_types::network::{Network, NetworkSpec};
-use orbivisor_types::network_zone::NetworkZoneSpec;
+use orbivisor_types::network_zone::{NetworkZoneSpec, TagRange};
 use orbivisor_types::node::NodeSpec;
+use orbivisor_types::port_mirror::{PortMirror, PortMirrorSpec};
 use orbivisor_types::resource::Kind;
 use orbivisor_types::router::bgp::{BgpSession, NodeBgp, advertised, vrf_name};
 use orbivisor_types::router::{Router, RouterSpec};
@@ -164,7 +165,8 @@ impl Agent {
                 let me = nodes.iter().find(|n| n.id == self.me);
                 let underlay = me.and_then(|n| n.status.underlay);
                 let fabric = crate::overlay::fabric(&zones, &nodes);
-                self.evpn = Some(evpn(underlay, fabric, &networks));
+                let (_, mirrors) = self.cluster.list::<PortMirrorSpec>()?;
+                self.evpn = Some(evpn(underlay, fabric, &networks, &mirrors));
             }
         }
         let all = self.speakers.as_deref().unwrap_or_default();
@@ -381,18 +383,23 @@ fn speakers(
 /// 이 노드가 돌릴 EVPN. 돌릴 수 없으면 까닭
 fn evpn(
     underlay: Option<IpAddr>,
-    fabric: Option<EvpnFabric>,
+    fabric: Option<(EvpnFabric, TagRange)>,
     networks: &[Network],
+    mirrors: &[PortMirror],
 ) -> Result<Evpn, String> {
     let Some(IpAddr::V4(local)) = underlay else {
         return Err("EVPN needs an IPv4 underlay address on this node".into());
     };
-    let fabric = fabric.ok_or("every VTEP of the evpn zone is a node of this cluster")?;
-    let stretched = networks.iter().filter_map(|n| n.spec.vxlan);
-    let vnis: BTreeSet<u32> = stretched.filter(|v| v.evpn).map(|v| v.vni).collect();
+    let (fabric, tags) = fabric.ok_or("every VTEP of the evpn zone is a node of this cluster")?;
+    let vxlans = networks.iter().filter_map(|n| n.spec.vxlan);
+    let (ours, inside): (Vec<_>, Vec<_>) = vxlans.partition(|v| v.evpn && tags.contains(v.vni));
+    let vnis: BTreeSet<u32> = ours.iter().map(|v| v.vni).collect();
+    let others = inside.iter().map(|v| v.vni);
+    let others: BTreeSet<u32> = others.chain(mirrors.iter().map(|m| m.spec.vni)).collect();
     Ok(Evpn {
         local,
         fabric,
+        others: others.difference(&vnis).copied().collect(),
         vnis: vnis.into_iter().collect(),
     })
 }
@@ -408,6 +415,7 @@ async fn changed(watch: &mut Option<Watch>) {
             Kind::Router
                 | Kind::Network
                 | Kind::NetworkZone
+                | Kind::PortMirror
                 | Kind::Node
                 | Kind::Vm
                 | Kind::FloatingIp
@@ -466,15 +474,19 @@ mod tests {
             net("b", json!({ "vni": 200, "evpn": true })),
             net("a", json!({ "vni": 100, "evpn": true })),
             net("inside", json!({ "vni": 300 })),
+            net("late", json!({ "vni": 400, "evpn": true })),
         ];
         let fabric: EvpnFabric = serde_json::from_value(json!({ "asn": 65010,
             "neighbors": [{ "address": "10.0.0.8", "asn": 65000 }], "vteps": ["10.0.0.8"] }))
         .unwrap();
         let v4 = Some("10.0.0.1".parse().unwrap());
-        let e = evpn(v4, Some(fabric.clone()), &networks).unwrap();
-        assert_eq!(e.vnis, [100, 200]);
-        assert!(evpn(v4, None, &networks).is_err());
-        assert!(evpn(Some("fd00::1".parse().unwrap()), Some(fabric), &networks).is_err());
+        let fabric = Some((fabric, TagRange { start: 1, end: 399 }));
+        let e = evpn(v4, fabric.clone(), &networks, &[]).unwrap();
+        // 영역의 범위 밖(400)은 안쪽 네트워크로 본다.
+        assert_eq!((e.vnis, e.others), (vec![100, 200], vec![300, 400]));
+        assert!(evpn(v4, None, &networks, &[]).is_err());
+        let v6 = Some("fd00::1".parse().unwrap());
+        assert!(evpn(v6, fabric, &networks, &[]).is_err());
     }
 
     #[test]

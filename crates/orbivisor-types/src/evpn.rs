@@ -51,6 +51,8 @@ pub enum EvpnError {
     Bfd(IpAddr),
     #[error("an evpn zone needs between 1 and {MAX_VTEPS} VTEPs")]
     VtepCount,
+    #[error("EVPN neighbors must be all in the nodes' AS (iBGP) or all outside it (eBGP)")]
+    MixedAs,
     #[error("VTEP {0} is given twice")]
     DuplicateVtep(Ipv4Addr),
     #[error("{0} is not a unicast address")]
@@ -82,6 +84,11 @@ impl EvpnFabric {
             if n.bfd == Some(true) {
                 return Err(EvpnError::Bfd(n.address));
             }
+        }
+        // 섞으면 iBGP로 배운 경로를 eBGP 이웃에게 다시 알린다.
+        let ibgp = |n: &BgpNeighbor| n.asn == self.asn;
+        if self.neighbors.iter().any(ibgp) && !self.neighbors.iter().all(ibgp) {
+            return Err(EvpnError::MixedAs);
         }
         if self.vteps.is_empty() || self.vteps.len() > MAX_VTEPS {
             return Err(EvpnError::VtepCount);
@@ -150,6 +157,12 @@ mod tests {
             with(|e| e.neighbors[0].bfd = Some(true)),
             EvpnError::Bfd(_)
         ));
+        let mixed = with(|e| {
+            let mut n = e.neighbors[0].clone();
+            (n.address, n.asn) = ("10.0.0.4".parse().unwrap(), e.asn);
+            e.neighbors.push(n);
+        });
+        assert_eq!(mixed, EvpnError::MixedAs);
         assert_eq!(
             with(|e| e.asn = 0),
             EvpnError::Bgp(BgpError::ReservedAsn(0))

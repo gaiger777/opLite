@@ -31,8 +31,13 @@ pub struct Evpn {
     pub fabric: EvpnFabric,
     /// evpn 영역 네트워크의 VNI(정렬)
     pub vnis: Vec<u32>,
+    /// 클러스터의 나머지 VNI(정렬). 이것이 표적에 든 경로는 받지 않는다.
+    pub others: Vec<u32>,
 }
 
+/// 세션이 끊긴 뒤 이웃이 이 노드의 경로를 지키는 시간(초). bgpd 재시작(1초쯤)보다 길고 HA 전환보다 짧다: 노드가 죽어 VM이 옮겨 간
+/// 뒤에도 leaf가 죽은 노드로 보내지 않는다.
+const EVPN_RESTART_TIME: u32 = 15;
 /// EVPN 이웃 하나에서 받는 경로 수 상한. 넘으면 세션을 내린다.
 const MAX_EVPN_PREFIXES: u32 = 10_000;
 
@@ -50,27 +55,38 @@ pub fn config(speakers: &[Speaker], evpn: Option<&Evpn>) -> String {
 }
 
 /// EVPN 인스턴스. 들어오고 나가는 경로를 VTEP과 VNI로 거른다. VNI는 경로 표적으로 본다: `match evpn vni`는 type-3 경로를 거르지
-/// 않아 evpn 영역이 아닌 네트워크까지 물리망과 이어진다. 다음 홉은 주소 하나씩만 견줄 수 있다(접두사 목록은 모두 거절한다).
+/// 않아 evpn 영역이 아닌 네트워크까지 물리망과 이어진다. bgpd는 경로를 표적마다 맞는 VNI에 모두 넣으므로, 다른 VNI의 표적이 하나라도
+/// 있으면 거절한다. 다음 홉은 주소 하나씩만 견줄 수 있다(접두사 목록은 모두 거절한다). 받는 필터의 이름에는 VTEP의 해시가 들어 있어,
+/// 다 만든 필터로 한 번에 바꿔 건다.
 fn fabric(e: &Evpn, lists: &mut String, out: &mut String) {
-    for vni in &e.vnis {
-        let _ = writeln!(
-            lists,
-            "bgp extcommunity-list expanded opl-vni seq {vni} permit RT:[0-9]+:{vni}( |$)"
-        );
+    for (list, vnis) in [("opl-vni", &e.vnis), ("opl-other", &e.others)] {
+        for vni in vnis {
+            let _ = writeln!(
+                lists,
+                "bgp extcommunity-list expanded {list} seq {vni} permit RT:[0-9]+:{vni}( |$)"
+            );
+        }
     }
     lists.push_str("bgp as-path access-list opl-own seq 1 permit ^$\n");
-    for (i, vtep) in e.fabric.vteps.iter().enumerate() {
+    let vteps: Vec<String> = e.fabric.vteps.iter().map(|v| v.to_string()).collect();
+    let import = format!("opl-in-{}", short_hash(&vteps.join("\n")));
+    let _ = write!(
+        out,
+        "route-map {import} deny 1\n match extcommunity opl-other\nexit\n"
+    );
+    for (i, vtep) in vteps.iter().enumerate() {
         let _ = write!(
             out,
-            "route-map opl-in permit {}\n match ip next-hop address {vtep}\n \
+            "route-map {import} permit {}\n match ip next-hop address {vtep}\n \
              match extcommunity opl-vni\nexit\n",
-            i + 1
+            i + 2
         );
     }
     let _ = write!(
         out,
         "route-map opl-out permit 1\n match as-path opl-own\n match extcommunity opl-vni\nexit\n\
          router bgp {}\n bgp router-id {}\n bgp graceful-restart\n \
+         bgp graceful-restart restart-time {EVPN_RESTART_TIME}\n \
          bgp graceful-restart preserve-fw-state\n no bgp ebgp-requires-policy\n \
          no bgp default ipv4-unicast\n",
         e.fabric.asn, e.local
@@ -88,12 +104,16 @@ fn fabric(e: &Evpn, lists: &mut String, out: &mut String) {
         let a = n.address;
         let _ = write!(
             out,
-            "  neighbor {a} activate\n  neighbor {a} route-map opl-in in\n  \
+            "  neighbor {a} activate\n  neighbor {a} route-map {import} in\n  \
              neighbor {a} route-map opl-out out\n  \
              neighbor {a} maximum-prefix {MAX_EVPN_PREFIXES} restart 10\n"
         );
     }
     out.push_str("  advertise-all-vni\n exit-address-family\nexit\n");
+}
+
+fn short_hash(text: &str) -> String {
+    hex::encode(&Sha256::digest(text)[..6])
 }
 
 /// 이웃의 AS·시간·비밀번호
@@ -162,8 +182,7 @@ fn speaker(s: &Speaker, lists: &mut String, out: &mut String) {
         );
         import.push("deny any".into());
         let mut list = |rules: Vec<String>| {
-            let hash = Sha256::digest(rules.join("\n"));
-            let name = format!("{vrf}-{}", hex::encode(&hash[..6]));
+            let name = format!("{vrf}-{}", short_hash(&rules.join("\n")));
             for (i, rule) in rules.iter().enumerate() {
                 let _ = writeln!(lists, "{ip} prefix-list {name} seq {} {rule}", i + 1);
             }
@@ -218,11 +237,12 @@ fn lines(config: &str) -> Vec<Line<'_>> {
 fn slot(text: &str) -> String {
     let words: Vec<&str> = text.split(' ').collect();
     match words[..] {
-        ["neighbor", a, "prefix-list", _, way] => format!("neighbor {a} prefix-list {way}"),
+        ["neighbor", a, kind @ ("prefix-list" | "route-map"), _, way] => {
+            format!("neighbor {a} {kind} {way}")
+        }
         ["neighbor", a, what @ ("remote-as" | "password"), ..] => format!("neighbor {a} {what}"),
         ["bgp", "router-id", _] => "bgp router-id".into(),
         ["neighbor", a, "update-source", _] => format!("neighbor {a} update-source"),
-        ["match", "ip", "next-hop", ..] => "match ip next-hop".into(),
         _ => text.into(),
     }
 }
@@ -238,9 +258,10 @@ pub fn changes(old: &str, new: &str) -> String {
     };
     let gone: BTreeSet<String> = (routers(&was).difference(&routers(&want)).cloned()).collect();
     let mut out = String::new();
-    // AS 번호가 바뀌면 같은 VRF의 옛것을 먼저 없애야 한다. 라우터가 걸고 있는 필터는 그 뒤에 없앤다.
-    let (first, then): (Vec<_>, Vec<_>) = gone.iter().partition(|r| r.starts_with("router "));
-    for r in first.into_iter().chain(then) {
+    // AS 번호가 바뀌면 같은 VRF의 옛것을 먼저 없애야 한다. 필터는 이웃이 새것으로 옮긴 뒤에 없앤다: 없는 필터를 건 이웃의 경로는 모두
+    // 거절된다.
+    let (first, filters): (Vec<_>, Vec<_>) = gone.iter().partition(|r| r.starts_with("router "));
+    for r in first {
         let _ = writeln!(out, "no {r}");
     }
     let is_list = |l: &Line<'_>| l.router.is_none();
@@ -271,10 +292,9 @@ pub fn changes(old: &str, new: &str) -> String {
         };
         put(&mut out, &l, &format!("no neighbor {a}"));
     }
-    let mut dropped = BTreeSet::new();
-    // 걸려 있는 목록을 지우지 않게 목록은 맨 뒤에 뺀다.
+    // 걸려 있는 필터와 목록을 지우지 않게, 이웃의 줄 다음에 필터를, 맨 뒤에 목록을 뺀다.
     let (lists, others): (Vec<_>, Vec<_>) = was.iter().filter(left).partition(|l| is_list(l));
-    for l in others.into_iter().chain(lists) {
+    for l in others {
         let words: Vec<&str> = l.text.split(' ').collect();
         match words[..] {
             ["neighbor", a, ..] if lost.contains(&(l.router, a)) => {}
@@ -283,7 +303,17 @@ pub fn changes(old: &str, new: &str) -> String {
             ["neighbor", a, "password", ..] => {
                 put(&mut out, l, &format!("no neighbor {a} password"))
             }
-            [ip, "prefix-list", name, ..] if is_list(l) => {
+            _ => put(&mut out, l, &format!("no {}", l.text)),
+        }
+    }
+    for f in filters {
+        let _ = writeln!(out, "no {f}");
+    }
+    let mut dropped = BTreeSet::new();
+    for l in lists {
+        let words: Vec<&str> = l.text.split(' ').collect();
+        match words[..] {
+            [ip, "prefix-list", name, ..] => {
                 if dropped.insert((ip, name)) {
                     put(&mut out, l, &format!("no {ip} prefix-list {name}"));
                 }
@@ -475,6 +505,10 @@ no ip prefix-list LIST
             }))
             .unwrap(),
             vnis: vnis.to_vec(),
+            others: (1..=3)
+                .map(|n| n * 100)
+                .filter(|v| !vnis.contains(v))
+                .collect(),
         }
     }
 
@@ -486,12 +520,16 @@ no ip prefix-list LIST
             "\
 bgp extcommunity-list expanded opl-vni seq 100 permit RT:[0-9]+:100( |$)
 bgp extcommunity-list expanded opl-vni seq 200 permit RT:[0-9]+:200( |$)
+bgp extcommunity-list expanded opl-other seq 300 permit RT:[0-9]+:300( |$)
 bgp as-path access-list opl-own seq 1 permit ^$
-route-map opl-in permit 1
+route-map opl-in-d59cffed9bd1 deny 1
+ match extcommunity opl-other
+exit
+route-map opl-in-d59cffed9bd1 permit 2
  match ip next-hop address 10.0.0.3
  match extcommunity opl-vni
 exit
-route-map opl-in permit 2
+route-map opl-in-d59cffed9bd1 permit 3
  match ip next-hop address 10.0.0.4
  match extcommunity opl-vni
 exit
@@ -502,6 +540,7 @@ exit
 router bgp 65010
  bgp router-id 10.0.0.1
  bgp graceful-restart
+ bgp graceful-restart restart-time 15
  bgp graceful-restart preserve-fw-state
  no bgp ebgp-requires-policy
  no bgp default ipv4-unicast
@@ -513,7 +552,7 @@ router bgp 65010
  neighbor 10.0.0.3 ebgp-multihop 8
  address-family l2vpn evpn
   neighbor 10.0.0.3 activate
-  neighbor 10.0.0.3 route-map opl-in in
+  neighbor 10.0.0.3 route-map opl-in-d59cffed9bd1 in
   neighbor 10.0.0.3 route-map opl-out out
   neighbor 10.0.0.3 maximum-prefix 10000 restart 10
   advertise-all-vni
@@ -533,12 +572,27 @@ exit
         assert_eq!(
             changes(&old, &new),
             "\
-no route-map opl-in permit 2
 bgp extcommunity-list expanded opl-vni seq 300 permit RT:[0-9]+:300( |$)
-route-map opl-in permit 1
+bgp extcommunity-list expanded opl-other seq 200 permit RT:[0-9]+:200( |$)
+route-map opl-in-180d338d162d deny 1
+match extcommunity opl-other
+exit
+route-map opl-in-180d338d162d permit 2
 match ip next-hop address 10.0.0.4
 exit
+route-map opl-in-180d338d162d permit 2
+match extcommunity opl-vni
+exit
+router bgp 65010
+address-family l2vpn evpn
+neighbor 10.0.0.3 route-map opl-in-180d338d162d in
+exit-address-family
+exit
+no route-map opl-in-d59cffed9bd1 deny 1
+no route-map opl-in-d59cffed9bd1 permit 2
+no route-map opl-in-d59cffed9bd1 permit 3
 no bgp extcommunity-list expanded opl-vni seq 200 permit RT:[0-9]+:200( |$)
+no bgp extcommunity-list expanded opl-other seq 300 permit RT:[0-9]+:300( |$)
 "
         );
         // 라우터만 남으면 EVPN 인스턴스와 목록이 모두 없어진다.

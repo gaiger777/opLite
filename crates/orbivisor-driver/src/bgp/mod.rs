@@ -56,7 +56,8 @@ table inet orbivisor_bgp {
 "#;
 
 /// 클러스터 밖의 VTEP과는 evpn 영역의 VNI만 주고받는다(FRR의 경로 필터는 상대가 보내는 패킷을 막지 못한다). 통과한 것은
-/// 표시해, 암호화가 강제여도 나가고 들어오게 한다. BGP는 이웃에게서만 받는다. `None`이면 표를 없앤다.
+/// 표시해, 암호화가 강제여도 나가고 들어오게 한다. 커널은 캡슐을 풀고 씌울 때 표시를 지우지 않으므로 먼저 지운다: VTEP에서 온
+/// 패킷의 미러링 복사본이 평문으로 나가지 않는다. BGP는 이웃에게서만 받는다. `None`이면 표를 없앤다.
 fn evpn_filter(evpn: Option<&Evpn>) -> String {
     let mut text = "table inet orbivisor_evpn\ndelete table inet orbivisor_evpn\n".to_string();
     let Some(e) = evpn else {
@@ -81,9 +82,11 @@ fn evpn_filter(evpn: Option<&Evpn>) -> String {
         r#"table inet orbivisor_evpn {{
     chain output {{
         type filter hook output priority filter - 10;
+        meta mark {EVPN_MARK} meta mark set 0
 {}    }}
     chain input {{
         type filter hook input priority filter - 10;
+        meta mark {EVPN_MARK} meta mark set 0
 {}        iifname {{ "oplb*", "oplr*" }} return
         tcp dport 179 ip saddr != {{ {neighbors} }} drop
         tcp dport 179 meta nfproto ipv6 drop
@@ -165,12 +168,10 @@ impl Bgp {
         evpn: Option<&Evpn>,
     ) -> Result<BTreeMap<Uuid, String>, DriverError> {
         let wanted: BTreeSet<String> = speakers.iter().map(|(s, _)| device(s.router)).collect();
-        for dev in self.ports().await?.difference(&wanted) {
-            run(
-                "ovs-vsctl",
-                &["--timeout=5", "--if-exists", "del-port", "br-int", dev],
-            )
-            .await?;
+        let pruned = self.prune_ports(&wanted).await;
+        // EVPN은 OVS를 쓰지 않는다. OVS가 멈춘 노드에서도 필터를 맞추고, 남은 포트는 다음에 치운다.
+        if evpn.is_none() {
+            pruned?;
         }
         let load = ["-f", "/dev/stdin"];
         if !speakers.is_empty() {
@@ -193,6 +194,17 @@ impl Bgp {
             let _ = run_in(None, "nft", &load, Some(filter.as_bytes())).await;
         }
         Ok(failed)
+    }
+
+    async fn prune_ports(&self, wanted: &BTreeSet<String>) -> Result<(), DriverError> {
+        for dev in self.ports().await?.difference(wanted) {
+            run(
+                "ovs-vsctl",
+                &["--timeout=5", "--if-exists", "del-port", "br-int", dev],
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     /// 이 클러스터 표시가 있는 포트. OVS가 없으면 비어 있다.
@@ -513,6 +525,7 @@ mod tests {
             )
             .unwrap(),
             vnis: vec![100, 200],
+            others: vec![300],
         };
         let text = evpn_filter(Some(&e));
         let ours = |way| {
@@ -528,6 +541,10 @@ mod tests {
             text.contains("tcp dport 179 ip saddr != { 10.0.0.3 } drop"),
             "{text}"
         );
+        // 두 방향 모두 앞서 붙은 표시부터 지운다.
+        let clear =
+            format!("priority filter - 10;\n        meta mark {EVPN_MARK} meta mark set 0\n");
+        assert_eq!(text.matches(&clear).count(), 2, "{text}");
         // 네트워크가 없으면 아무 VNI도 지나지 않는다(빈 집합은 nft가 거절한다).
         e.vnis.clear();
         let text = evpn_filter(Some(&e));

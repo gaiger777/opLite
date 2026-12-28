@@ -590,3 +590,5 @@
 1 9dcd0b90ab818f29f45ef89f690928ea399ba4e0538c3d986bb4956de73024a8
 # 계획 184: RouterSpec.bgp·NodeStatus.bgp·경보 조건 router_bgp_down — 기능 router-bgp가 모든 노드에 있을 때만 적고, 비면 적지 않음 → 같은 번호
 1 7ea06306e7c0be384d236c0b9aed44e5990ea4898a17e146a0406145bc6ea661
+# 계획 185: 영역 뒷받침 evpn·NetworkZoneSpec.evpn·Vxlan.evpn·NodeStatus.evpn·경보 조건 evpn_down — 기능 evpn-zone이 모든 노드에 있을 때만 적고, 비면 적지 않음 → 같은 번호
+1 e718affa3119d11e57635017f7b48538b28b769740d64821c76544eb771dc547
