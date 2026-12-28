@@ -22,53 +22,53 @@ const MAX_COUNT: u32 = 100;
 
 #[derive(Subcommand)]
 pub(crate) enum TemplateCmd {
-    /// 템플릿(켤 수 없는 원본 VM)과 디스크·풀·연결 복제 수
+    /// 템플릿(시작할 수 없는 원본 VM)과 디스크·풀·연결 복제 수
     List,
-    /// 꺼진 VM을 템플릿으로 바꾼다. 스냅샷·HA·복제·스냅샷 예약이 없어야 한다.
+    /// 정지된 VM을 템플릿으로 변환한다. 스냅샷·HA·복제·스냅샷 예약이 없어야 한다.
     Convert {
         vm: String,
-        /// 디스크의 Linux에 게스트 에이전트를 넣은 뒤 바꾼다(cloud-init이 없는 이미지 — ext4·XFS·Btrfs).
+        /// 디스크의 Linux에 게스트 에이전트를 설치한 뒤 변환한다(cloud-init이 없는 이미지 — ext4·XFS·Btrfs).
         #[arg(long)]
         guest_tools: bool,
-        /// 에이전트를 넣는 Task를 기다리지 않는다.
+        /// 에이전트 설치 Task를 기다리지 않는다.
         #[arg(long, requires = "guest_tools")]
         no_wait: bool,
     },
-    /// 템플릿을 보통 VM으로 되돌린다. 연결 복제가 남아 있으면 되돌리지 못한다(먼저 지우거나 평탄화).
+    /// 템플릿을 일반 VM으로 변환한다. 연결 복제가 남아 있으면 변환할 수 없다(먼저 삭제하거나 평탄화).
     Unconvert {
         template: String,
-        /// 되돌리기 Task를 기다리지 않는다.
+        /// 변환 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// 템플릿을 지운다: 보통 VM으로 되돌린 뒤 VM을 지운다. 디스크 볼륨은 남는다.
+    /// 템플릿을 삭제한다: 일반 VM으로 변환한 뒤 VM을 삭제한다. 디스크 볼륨은 남는다.
     Delete { template: String },
-    /// 템플릿에서 새 VM을 배포한다(기본: 되는 디스크는 연결 복제, 안 되는 디스크는 전체 복사).
+    /// 템플릿에서 새 VM을 배포한다(기본: 가능한 디스크는 연결 복제, 불가능한 디스크는 전체 복사).
     Deploy(Box<TemplateDeploy>),
 }
 
 #[derive(Args)]
 pub(crate) struct TemplateDeploy {
     template: String,
-    /// 새 VM 이름. `--count`가 2 이상이면 `{n}`이 번호로 바뀐다(예: `web-{n}`).
+    /// 새 VM 이름. `--count`가 2 이상이면 `{n}`이 번호로 치환된다(예: `web-{n}`).
     #[arg(long)]
     name: String,
-    /// 배포할 VM 수(같은 설정으로 차례로 배포한다)
+    /// 배포할 VM 수(같은 설정으로 순서대로 배포한다)
     #[arg(long, default_value_t = 1)]
     count: u32,
-    /// `{n}`의 첫 번호
+    /// `{n}`의 시작 번호
     #[arg(long, default_value_t = 1)]
     first: u32,
-    /// 모든 디스크를 연결 복제로(안 되면 실패)
+    /// 모든 디스크를 연결 복제로 생성(불가능하면 실패)
     #[arg(long, conflicts_with = "full")]
     linked: bool,
-    /// 모든 디스크를 전체 복사로
+    /// 모든 디스크를 전체 복사로 생성
     #[arg(long)]
     full: bool,
-    /// 새 VM을 켤 노드(이름이나 id). 디스크가 닿아야 한다.
+    /// 새 VM을 시작할 노드(이름이나 id). 디스크에 접근할 수 있어야 한다.
     #[arg(long)]
     node: Option<String>,
-    /// 새 디스크를 둘 풀(전체 복사만 — 연결 복제는 템플릿 디스크와 같은 풀). 생략하면 템플릿 디스크의 풀이다.
+    /// 새 디스크를 저장할 풀(전체 복사만 — 연결 복제는 템플릿 디스크와 같은 풀). 생략하면 템플릿 디스크의 풀이다.
     #[arg(long)]
     pool: Option<String>,
     /// vCPU 수(소켓 하나)
@@ -81,25 +81,25 @@ pub(crate) struct TemplateDeploy {
     cpu: crate::cpu::CpuArgs,
     #[command(flatten)]
     numa: crate::numa::NumaArgs,
-    /// NIC의 네트워크: `nicN=NETWORK`(`nicN=`이 없으면 준 순서대로 NIC 0, 1, …). NIC 수는 템플릿과 같다.
+    /// NIC의 네트워크: `nicN=NETWORK`(`nicN=`이 없으면 지정한 순서대로 NIC 0, 1, …). NIC 수는 템플릿과 같다.
     #[arg(long = "network", value_name = "[nicN=]NETWORK", value_parser = parse_nic_network)]
     networks: Vec<(Option<usize>, String)>,
-    /// NIC의 SDN 주소 `[nicN=]A[+B]`(계획 65, `nicN=`이 없으면 준 순서대로 NIC 0, 1, …). 없는 NIC는 서브넷에서 받는다.
+    /// NIC의 SDN 주소 `[nicN=]A[+B]`(계획 65, `nicN=`이 없으면 지정한 순서대로 NIC 0, 1, …). 지정하지 않은 NIC는 서브넷에서 할당받는다.
     #[arg(long = "ip", value_name = "[nicN=]ADDRESS[+ADDRESS]", value_parser = crate::sdn::parse_nic_ips)]
     ips: Vec<(Option<usize>, Vec<std::net::IpAddr>)>,
 
-    /// 디스크의 새 크기(늘리기만): `diskN=SIZE`(`diskN=`이 없으면 준 순서대로). 단위 K, M, G, T.
+    /// 디스크의 새 크기(확장만 가능): `diskN=SIZE`(`diskN=`이 없으면 지정한 순서대로). 단위 K, M, G, T.
     #[arg(long = "disk-size", value_name = "[diskN=]SIZE", value_parser = parse_disk_size)]
     disk_sizes: Vec<(Option<usize>, u64)>,
     #[command(flatten)]
     cloud_init: CloudInitArgs,
-    /// GPU 청구 `POOL[:PROFILE][xN]`(여러 번 — 템플릿의 청구 전체를 바꾼다, 예 `a100x2`, `l40s:L40S-4Q`)
+    /// GPU 요청 `POOL[:PROFILE][xN]`(여러 번 — 템플릿의 요청 전체를 교체한다, 예 `a100x2`, `l40s:L40S-4Q`)
     #[arg(long = "gpu", value_name = "POOL[:PROFILE][xN]", value_parser = crate::gpu::parse_gpu, conflicts_with = "no_gpu")]
     gpus: Vec<orbivisor_types::gpu::GpuRequest>,
-    /// 템플릿의 GPU 청구를 빼고 만든다.
+    /// 템플릿의 GPU 요청을 제외하고 생성한다.
     #[arg(long)]
     no_gpu: bool,
-    /// 만든 뒤 켜고 실행될 때까지 기다린다.
+    /// 생성한 뒤 시작하고 실행될 때까지 기다린다.
     #[arg(long)]
     start: bool,
     /// 배포 Task를 기다리지 않는다.
@@ -616,16 +616,16 @@ pub(crate) enum ImageFirmware {
 
 #[derive(Subcommand)]
 pub(crate) enum ImageCmd {
-    /// 이미지 카탈로그: 내장 항목과 관리자 항목, 이미 받은 볼륨
+    /// 이미지 카탈로그: 내장 항목과 관리자 항목, 이미 다운로드한 볼륨
     List {
         /// 이 아키텍처의 항목만
         #[arg(long, value_enum)]
         arch: Option<ArchArg>,
     },
-    /// 카탈로그 이미지를 풀에 받아 체크섬을 확인한다. `--template`을 주면 받은 뒤 템플릿 VM을 만든다.
+    /// 카탈로그 이미지를 풀에 다운로드해 체크섬을 확인한다. `--template`을 지정하면 다운로드한 뒤 템플릿 VM을 생성한다.
     #[command(visible_alias = "download")]
     Get(Box<ImageGet>),
-    /// 관리자 카탈로그 항목 더하기·지우기(admin)
+    /// 관리자 카탈로그 항목 추가·삭제(admin)
     Catalog {
         #[command(subcommand)]
         cmd: CatalogCmd,
@@ -638,13 +638,13 @@ pub(crate) struct ImageGet {
     id: String,
     #[arg(long)]
     pool: String,
-    /// 볼륨 이름. 없으면 id의 `.`을 `-`로(aarch64면 `-arm64`를 붙임)
+    /// 볼륨 이름. 없으면 id의 `.`을 `-`로 변환(aarch64면 `-arm64`를 추가)
     #[arg(long)]
     name: Option<String>,
-    /// 받을 아키텍처. 없으면 풀에서 받는 노드의 아키텍처
+    /// 다운로드할 아키텍처. 없으면 풀에서 다운로드하는 노드의 아키텍처
     #[arg(long, value_enum)]
     arch: Option<ArchArg>,
-    /// 받은 뒤 이 이름의 템플릿 VM을 만든다(디스크 하나, NIC 하나, cloud-init).
+    /// 다운로드한 뒤 이 이름의 템플릿 VM을 생성한다(디스크 하나, NIC 하나, cloud-init).
     #[arg(long, value_name = "NAME")]
     template: Option<String>,
     /// 템플릿 NIC의 네트워크(`--template`에 필요)
@@ -660,24 +660,24 @@ pub(crate) struct ImageGet {
     cpu: crate::cpu::CpuArgs,
     #[command(flatten)]
     numa: crate::numa::NumaArgs,
-    /// 받은 디스크를 이 크기로 늘린다(이미지보다 클 때). 단위 K, M, G, T.
+    /// 다운로드한 디스크를 이 크기로 확장한다(이미지보다 클 때). 단위 K, M, G, T.
     #[arg(long, value_parser = parse_size, requires = "template")]
     size: Option<u64>,
-    /// 받은 디스크에 게스트 에이전트를 넣는다(cloud-init이 없는 Linux 이미지).
+    /// 다운로드한 디스크에 게스트 에이전트를 설치한다(cloud-init이 없는 Linux 이미지).
     #[arg(long, requires = "template")]
     guest_tools: bool,
     #[command(flatten)]
     cloud_init: CloudInitArgs,
-    /// 받기 Task를 기다리지 않는다.
+    /// 다운로드 Task를 기다리지 않는다.
     #[arg(long)]
     no_wait: bool,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum CatalogCmd {
-    /// 관리자 항목을 더한다. 체크섬(`--sha256`·`--sha512`·`--checksum-url`) 하나가 필요하다.
+    /// 관리자 항목을 추가한다. 체크섬(`--sha256`·`--sha512`·`--checksum-url`) 하나가 필요하다.
     Add(Box<CatalogAdd>),
-    /// 관리자 항목을 지운다(받은 볼륨과 템플릿은 그대로). `--arch`가 없으면 그 id의 모든 아키텍처다.
+    /// 관리자 항목을 삭제한다(다운로드한 볼륨과 템플릿은 그대로). `--arch`가 없으면 해당 id의 모든 아키텍처를 삭제한다.
     Remove {
         id: String,
         #[arg(long, value_enum)]
@@ -688,7 +688,7 @@ pub(crate) enum CatalogCmd {
 #[derive(Args)]
 #[command(group(ArgGroup::new("checksum").required(true).args(["sha256", "sha512", "checksum_url"])))]
 pub(crate) struct CatalogAdd {
-    /// 항목 id(소문자·숫자·`.`·`_`·`-`). 내장 항목의 id는 쓸 수 없다.
+    /// 항목 id(소문자·숫자·`.`·`_`·`-`). 내장 항목의 id는 사용할 수 없다.
     id: String,
     /// 이미지 URL(http·https)
     #[arg(long)]
@@ -699,16 +699,16 @@ pub(crate) struct CatalogAdd {
     /// 이미지의 SHA-512(16진 128자)
     #[arg(long, value_name = "HEX")]
     sha512: Option<String>,
-    /// 이미지와 같은 곳의 체크섬 파일(`SHA256SUMS` 등). 받을 때 이미지 파일 이름의 줄을 찾는다.
+    /// 이미지와 같은 위치의 체크섬 파일(`SHA256SUMS` 등). 다운로드할 때 이미지 파일 이름의 줄을 검색한다.
     #[arg(long, value_name = "URL")]
     checksum_url: Option<String>,
-    /// 보이는 이름(기본: id)
+    /// 표시 이름(기본: id)
     #[arg(long)]
     title: Option<String>,
     /// 배포판(예: ubuntu)
     #[arg(long)]
     os: String,
-    /// 판(예: 24.04)
+    /// 버전(예: 24.04)
     #[arg(long)]
     version: String,
     #[arg(long, value_enum, default_value = "x86_64")]

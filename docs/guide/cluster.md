@@ -756,7 +756,7 @@ orbivisorctl --server https://<대기 노드>:8006 cluster promote --confirm <�
   넘겨받지 않는다. 답 없음은 연결 실패·시간 초과뿐이다: 상대가 거절로 답하면(빠진 노드 등) 살아 있는 것으로 본다. 롤링 업그레이드
   중 옛 버전 상대도 살아 있는 것으로 본다. 넘겨받지 않을 때는 주 노드가 꺼진 것을 직접 확인한 뒤 손으로 올린다:
   `cluster promote --confirm <주 노드 이름>`(권한 `cluster.admin`, 상대가 10초 넘게 답하지 않을 때만 — 아니면 409
-  `failover_not_now`). 웹은 **설정 → 가용성 → 클러스터 정족수** 카드에 이 노드의 자리와 **이 노드로 넘겨받기** 단추를 보인다.
+  `failover_not_now`). 웹은 **설정 → 가용성 → 클러스터 정족수** 카드에 이 노드의 자리와 **이 노드로 역할 인계** 단추를 보인다.
 - **옛 주 노드가 돌아오면.** 켜질 때 Raft를 열기 전에 상대에게 묻는다: 상대가 이미 주 노드면 자기 저장소를
   `cluster.redb.before-rejoin-<때>`로 옮기고 빈 저장소로 열어 대기 노드(learner)로 돌아온다. 돌아오는 동안은 선거를 끈 채
   열고(`rejoin` 표시), 새 주 노드를 따르는 learner가 된 것을 본 뒤에 켠다 — 새 주 노드가 보내는 스냅숏은 넘겨받기 전에 만든
@@ -801,7 +801,7 @@ zone = "rack-a"   # 장애 영역(랙·전원·방). 노드 레이블 zone으로
   하나가 죽어도 돈다(2026-12-21). 노드 2대 이하는 상한과 상관없이 1이고, 주 노드가 꺼지면 대기 노드가 넘겨받는다
   ([노드 2대 자동 넘겨받기](#노드-2대-자동-넘겨받기)). 그래서 상한은 3·5만 고른다(계획 142 — 3대 이상에서 1은 노드 하나만
   꺼져도 관리가 멈춘다). 노드가 2대 이하일 때도 웹에서 3·5를 미리 고를 수 있고, 3대 이상이 되면 그 상한을 따른다. 권장: 노드 1~2대 저절로 1(위트니스를 더하면 3), 3~6대 3, 7대 이상이거나 랙·zone 3곳 이상 5.
-  웹 **설정 → 가용성 → 클러스터 정족수**의 **정족수 미리보기**는 노드 수·상한·위트니스·강제 차단 방법을 바꿔 보며 멤버 역할과
+  웹 **설정 → 가용성 → 클러스터 정족수**의 **정족수 미리 보기**는 노드 수·상한·위트니스·강제 차단 방법을 바꿔 보며 멤버 역할과
   경우(노드 1대·2대 꺼짐, 2대가 차례로 꺼짐, 리더 꺼짐, 네트워크 갈라짐)마다의 결과를 보인다(저장하지 않음).
   과반을 잃으면(투표 멤버 3대 중 2대) 이미 도는 일반 VM은 계속 돌지만 VM 만들기·바꾸기·이동·HA 다시 켜기가 멈추고, 리스를 잃은
   노드의 HA VM은 스스로 꺼진다([HA](ha.md)). 리더의 `VoterKeeper`가 1초마다 투표 멤버를
@@ -1033,7 +1033,7 @@ VM 몇 대를 원하는 노드로 한 번에 옮기려면 노드 상세 VM 탭�
 - **유지보수를 끄면 멈춘다.** 비우기는 VM마다(VM이 자리 잡기를 기다린 뒤 마이그레이션을 시작하기 직전에도, 들어오는
   마이그레이션을 기다리는 동안에도) 노드를 다시 읽어 유지보수가 끝났으면 "drain stopped: maintenance ended"로
   실패한다(옮기는 중인 마이그레이션은 끝까지 간다). 그래서 `orbivisorctl node maintenance <노드> off`는 끝나지 않은 비우기가
-  있으면 stderr에 `warning: the running drain of X stops (task T)`를 알리고, 웹은 "유지보수 끝내기" 전에 "끝내면 진행 중인
+  있으면 stderr에 `warning: the running drain of X stops (task T)`를 알리고, 웹은 "유지보수 종료" 전에 "끝내면 진행 중인
   비우기가 멈춥니다"로 묻는다. orbivisord가 비우기 도중 다시 시작하면 작업은 "interrupted"로 실패한다. 노드는 유지보수로
   남으므로 다시 `drain`하면 남은 VM부터 옮긴다.
 - **유지보수 노드에 고정된 VM 켜기.** 꺼진 VM은 노드 배정을 그대로 두므로, 유지보수 노드에 배정된 꺼진 VM을 켜면
@@ -1046,7 +1046,7 @@ VM 몇 대를 원하는 노드로 한 번에 옮기려면 노드 상세 VM 탭�
 - **SDN 자동 관리와 노드 더하기·빼기(계획 92).** SDN 자동 관리면 합류한 Linux 노드는 손 명령 없이 OVN chassis가 되고(`cluster join` 끝 줄),
   중앙이 목표 수(기본 3)보다 적으면 그 노드가 중앙 후보가 된다. 유지보수 노드는 첫 세우기·중앙 후보에서 빠지고, 꺼진 중앙이라도 유지보수면
   바꾸지 않는다 — 30분(`replace_after_secs`) 넘게 꺼진 중앙만 새 중앙을 먼저 더한 뒤 내쫓는다. OVN 중앙인 노드를 지우거나 `cluster leave`하려면
-  먼저 중앙에서 뺀다(409 `sdn_central_on_node` — 웹은 "중앙 역할 넘기고 지우기"). 손으로 뺀 중앙은 다시 넣지 않는다. 자세한 것은
+  먼저 중앙에서 뺀다(409 `sdn_central_on_node` — 웹은 "중앙 역할 이전 후 제거"). 손으로 뺀 중앙은 다시 넣지 않는다. 자세한 것은
   [SDN 자동 관리](network.md#자동-관리-계획-92).
 - **대기 노드(계획 93).** DPM이나 `orbivisorctl node standby`가 노드를 비워 OS로 끈 상태다 — 유지보수 그대로(그래서 `node_offline`·노드 경보가 조용하다)이고
   Raft 멤버십에 남는다. 노드 목록·인프라 맵에 "대기" 칩·달 표시, 노드 상세에 대기 띠와 **깨우기** 단추가 보인다. 깨우기는
@@ -1137,7 +1137,7 @@ orbivisorctl settings set cpu.pinned=x86_64:Icelake-Server-v7 cpu.force=true   #
 orbivisorctl vm create app --cpu-model cluster ...       # 기준을 쓰는 VM
 ```
 
-웹은 관리 › 설정 › 일반·업데이트 › **CPU**(모드 끔·자동·고정, 고정 모델·플래그, "공통 플래그 더하기", "모든 VM에서 숨기기"), 인프라 › 노드·클러스터 › 노드 ›
+웹은 관리 › 설정 › 일반·업데이트 › **CPU**(모드 끔·자동·고정, 고정 모델·플래그, "공통 플래그 추가", "모든 VM에서 숨기기"), 인프라 › 노드·클러스터 › 노드 ›
 클러스터 보기의 **"CPU 기준"** 카드(아키텍처마다 기준·이전·바뀐 때·셈에 든 노드·기준을 낮춘 노드·경고·`cluster` VM 수와 접힌
 모델 × 노드 표), 노드 상세의 **"CPU 모델"**(QEMU·가속기·벤더·호스트 CPU·읽은 시각, 모델 표, "CPU 모델 다시 읽기")이다. 기준이
 있으면 새 VM은 `cluster`로 시작한다. API는 `GET /api/v1/cpu/baseline`(루트 `cluster.read`), `PATCH /api/v1/settings {"cpu":
@@ -1177,7 +1177,7 @@ orbivisorctl vm create app --cpu-model cluster ...       # 기준을 쓰는 VM
   (같은 기록 Task), 실행 중 VM은 "다음 전원 껐다 켜기 때 더 나은 CPU" 보류를 얻는다.
 - **고정에서 약한 노드.** 기준은 바뀌지 않는다. 그 노드는 `cluster` VM을 받지 않고, `cpu baseline`의 경고와 LIMITED-BY,
   노드 상세의 "이 노드는 클러스터 기준 VM을 받지 않습니다" 띠로 보인다. 고정을 설정할 때 켤 수 없는 노드가 있으면 **409**
-  `cpu_baseline_unsupported`(`details.nodes`·`warnings`)이고 `cpu.force=true`(웹 "그래도 고정")로 넘는다. 숨김 목록이 빠진
+  `cpu_baseline_unsupported`(`details.nodes`·`warnings`)이고 `cpu.force=true`(웹 "강제 고정")로 넘는다. 숨김 목록이 빠진
   플래그를 끄면 그 노드도 켤 수 있으므로 409가 아니다.
 - **마이그레이션·HA·배치가 기준을 쓰는 법.** 켜기·배치·복제 배치·HA 복구는 **새로 켜는 것**이라 스펙을 대상 노드에서 지금
   기준·숨김 목록으로 해석해 그 노드의 카탈로그로 켤 수 있는지 본다 — 기준이 내려가도 HA 복구는 새 기준으로 어디서든 켠다.
@@ -1256,7 +1256,7 @@ orbivisorctl node resources node1 --clear      # 설정 지우기(공유 = 모�
 orbivisorctl node resources node1 --reserved-memory 4096   # 호스트 예약 메모리(MiB, auto = 자동 — 용량 계획의 호스트 예약)
 ```
 
-웹은 인프라 › 노드·클러스터 › 노드 › 노드 상세의 **"NUMA 토폴로지"**(격자·호스트 노드 표·거리·경고)와 관리자의 **"호스트 자원 설정"** 대화상자,
+웹은 인프라 › 노드·클러스터 › 노드 › 노드 상세의 **"NUMA 토폴로지"**(격자·호스트 노드 표·거리·경고)와 관리자의 **"호스트 리소스 설정"** 대화상자,
 노드 목록의 "전용 CPU"·"Hugepages" 열이다([웹 화면 둘러보기](web-ui.md#numa-화면)). API는 `GET /api/v1/nodes/{key}/topology`·
 `GET /api/v1/topology/usage`(루트 `cluster.read`), `PUT /api/v1/nodes/{key}`의 `host_resources`(`cluster.admin`, `?force=true`)다.
 
@@ -1650,7 +1650,7 @@ orbivisorctl -o json capacity    # 응답 그대로(NUMA 노드별·hugepages·�
 
 ## 알림
 
-**경보 규칙**(무엇을 언제)과 **알림 대상**(어디로)을 따로 만든다. 규칙이 참인 채 정한 시간이 지나면 그 규칙의 대상들로
+**경보 규칙**(무엇을 언제)과 **알림 수신처**(어디로)을 따로 만든다. 규칙이 참인 채 정한 시간이 지나면 그 규칙의 대상들로
 알림을 보내고, 풀리면 해제 알림을 보낸다(Proxmox VE의 알림 대상·매처, vSphere의 경보·동작과 같은 자리). 모든 노드가 이
 버전이어야 한다(노드가 알리는 기능 `notifications` — 아니면 규칙·대상 만들기·바꾸기·지우기는 **409** `cluster_upgrading`,
 목록에 노드 이름). 옛 노드가 섞인 동안 그 노드의 노드 경보는 비어 보인다.
@@ -1816,7 +1816,7 @@ orbivisorctl alert rule list                         # CONDITION 열은 식 한 
   따로 정한 때에 보는 판정)은 트리에 넣지 못한다(400).
 - **긍정 잎 하나 이상.** `not`만으로 참이 되는 트리(`not node_offline`)는 모든 노드에서 늘 울리므로 **400** "at least one condition must be a positive
   'if ...' condition".
-- **참·거짓·모름(3값).** 값을 모르는 잎(지표가 빠진 회차, 오프라인 노드의 하드웨어 요약)은 거짓이 아니라 **모름**이다: 그리고(참, 모름) = 모름,
+- **참·거짓·모름(3값).** 값을 모르는 잎(지표가 빠진 회차, 오프라인 노드의 하드웨어 요약)은 거짓이 아니라 **알 수 없음**이다: 그리고(참, 모름) = 모름,
   또는(참, 모름) = 참, 아님(모름) = 모름. 맨 위가 모름이면 단계를 바꾸지 않는다(지금의 "값을 읽지 못한 점"과 같음) — 지표 한 번 빠짐으로 풀리거나
   `not` 아래에서 거짓 경보가 나지 않는다.
 - **잎 지속 시간.** `for 5m`은 그 잎(묶음)이 이어서 참인 시간을 잰다. 거짓이면 다시 0부터, 모름이면 멈춘 채 둔다. 잎 타이머는 **메모리에만** 있어
@@ -1845,7 +1845,7 @@ Severity: warning
   `Retry-After` — 한도는 받은 API 노드의 메모리에 사용자마다 두므로 여러 API 노드로 나눠 보내면 노드마다 따로 센다. 노드마다 묻는 일은 3초 시한·
   대상 200개로 묶여 있어 그대로 둔다). `GET /alert-rules`의 각 규칙에는 응답에만 `status.evaluator`(노드·리더)와 `status.expression`(식)이 붙는다.
 - **만들기 서랍의 미리보기**(계획 120). 간단 모드의 경보 규칙 만들기·고치기 서랍은 조건을 바꿀 때마다(멈춘 뒤 0.6초, 사용자마다 5초 한도) 같은
-  끝점으로 지금 평가해 오른쪽 요약 아래 "미리보기"에 "지금 값이면 3곳 가운데 2곳이 울립니다(지속 시간은 따지지 않음)."와 울리는 대상(값·문턱·맞은
+  끝점으로 지금 평가해 오른쪽 요약 아래 "미리 보기"에 "지금 값이면 3곳 가운데 2곳이 울립니다(지속 시간은 따지지 않음)."와 울리는 대상(값·문턱·맞은
   조건, 6곳까지)을 보인다. 조건 나무(빌더)는 나무 옆 "지금 평가"가 그대로 한다.
 - **버전.** 트리·`matched`·`-preview`는 모든 노드가 기능 `rule-builder`를 알아야 쓴다(아니면 **409** `cluster_upgrading`). 웹은 그 전에 "조건
   더하기"를 막고 옛 노드를 알린다.
@@ -1986,7 +1986,7 @@ orbivisorctl alert history --since 1h   # 보낸 알림(새 것부터, 기본 �
   `/watch?kinds=alert-rule`로 규칙(리더 경보 포함) 변경을 받는다. 알림 대상은 watch할 수 없다.
 
 - **SDN 경보 묶음.** `alert rule add-sdn-defaults --target T`(API `POST /api/v1/alert-rules/sdn-defaults {"targets": [...]}` → `{created,
-  existing}`, 웹 SDN 보기의 "SDN 경보 켜기")가 `sdn-quorum-lost` critical 0초, `sdn-central-down`·`sdn-chassis-down` warning 60초,
+  existing}`, 웹 SDN 보기의 "SDN 경보 활성화")가 `sdn-quorum-lost` critical 0초, `sdn-central-down`·`sdn-chassis-down` warning 60초,
   `sdn-gateway-unavailable` critical 30초, `sdn-gateway-failover` info, `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초,
   `sdn-lb-member-down` warning 30초, `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초(뒤의 둘은 모든 노드가
   기능 `lb-metrics`를 알 때만), `sdn-lb-certificate-expiring` warning 0초(모든 노드가 `lb-tls`를 알 때만), `sdn-lb-server-errors` warning 60초(모든 노드가 `lb-proxy`를 알 때만)를 만든다. 같은 이름이 있으면 건드리지 않으므로 다시 불러도 된다. SDN 자동 관리(계획 92)면 SDN이 준비된 뒤
@@ -2042,7 +2042,7 @@ orbivisorctl alert silence end kernel-0112
   끊김이다. 경보는 30초 안에 사라져도 pending에서 firing으로 이어진다. 잊는 때: 포트가 다시 나타나 감시 밖 역할이 되면(관리자가 다시 구성),
   본딩에 새 이름의 구성 포트가 들어오면(그 본딩의 사라진 구성 포트), 그리고 **NIC를 교체·뺐거나 주소를 일부러 지웠으면 잊기**:
   `orbivisorctl node forget-ports svc01 eno2`(API `POST /api/v1/nodes/{key}/forget-ports {"ports":["eno2"]}`, admin, 감사에 남음, 웹 홈·지도
-  포트 카드의 사라진 포트 "잊기"). 잊으면 그 포트의 경보는 60초 뒤 해제된다. 지금 쓰는 포트는 다음 수집이 다시 기억한다.
+  포트 카드의 사라진 포트 "기록 삭제"). 잊으면 그 포트의 경보는 60초 뒤 해제된다. 지금 쓰는 포트는 다음 수집이 다시 기억한다.
 - **`bond_degraded`.** 본딩마다 하나 — 구성 포트 일부가 끊기거나 노드에서 사라지거나(기억한 구성 포트가 `missing`) LACP·속도가 어긋나
   이중화를 잃었고 아직 흐름. 본딩이 통째로 끊기면 새로 내지 않고(`node_link_down`이 본딩 이름으로 critical을 새로 냄) 이미 울린 경보는
   **풀지 않고** 그대로 둔다(문구가 `bond0 down on svc01 (eno1 down, eno2 down) — …`로 바뀜 — 장애가 커질 때 "해소"가 가지 않게). 다시 저하로
@@ -2059,11 +2059,11 @@ orbivisorctl alert silence end kernel-0112
   노드의 상태는 낡았거나 일부러 바꾸는 중이므로 그 노드의 링크 경보는 새로 내지도·풀지도·되풀이하지도 않는다(노드 꺼짐은 `node-offline`이
   알림). 노드 거르기(`nodes`)를 받는다.
 - **링크 경보 켜기.** `alert rule add-link-defaults --target T`(여러 번 줄 수 있음, API `POST /api/v1/alert-rules/link-defaults
-  {"targets": [...]}` → `{created, existing}`, 웹 홈의 "링크 경보 켜기")가 `node-link-down`(업링크 포트, critical, 30초)과
+  {"targets": [...]}` → `{created, existing}`, 웹 홈의 "링크 경보 활성화")가 `node-link-down`(업링크 포트, critical, 30초)과
   `bond-degraded`(warning, 60초)를 만든다. SDN 묶음과 따로라 SDN을 쓰지 않는 클러스터에서도 쓴다. 같은 이름이 있으면 건드리지 않고
   만든 것·그대로 둔 것을 줄마다 알린다(`alert rule node-link-down created`, `alert rule bond-degraded already exists; kept`). 만든 뒤로는
   보통 규칙이다.
-- **다른 규칙.** 포트 글롭·`role: any`는 웹 규칙 폼(조건 "랜 포트 링크 끊김" — 볼 포트·포트 이름 칸)이나 API로 만든다:
+- **다른 규칙.** 포트 글롭·`role: any`는 웹 규칙 폼(조건 "LAN 포트 링크 끊김" — 볼 포트·포트 이름 칸)이나 API로 만든다:
   `POST /alert-rules {"name":"storage-nic","spec":{"condition":{"kind":"node_link_down","ports":"ens1f*","role":"any"},"for_secs":10,
   "severity":"critical","targets":["phone"]}}`. CLI `--condition`은 링크 조건을 받지 않는다.
 - 모든 노드가 기능 `link-alerts`를 알아야 링크 조건 규칙을 만들고 묶음을 쓴다(아니면 **409** `cluster_upgrading`).
@@ -2072,8 +2072,8 @@ orbivisorctl alert silence end kernel-0112
 
 - **경보**(개요 › 경보 화면 `/alerts`, 홈 경보 위젯이나 종 서랍의 "모든 경보 보기"): **활성** 탭(심각도·대상·단계
   울림/대기/해제 중·값과 문턱·시작 시각, 답하지 않은·옛 노드 안내), **규칙** 탭(누구나 읽음, admin만 만들기·고치기·지우기 —
-  조건 종류에 따라 칸이 바뀌는 폼, 조건 고르기에 SDN 묶음과 링크 조건(볼 포트 업링크·underlay만 | 모든 랜 포트, 포트 이름 글롭) — 노드 거르기는 대상이 노드인 SDN 조건에만, 게이트웨이 넘김은 지속 시간 없는 이벤트 — 여러 조건은 "조건 더하기"의 규칙 빌더, [웹 화면](web-ui.md#규칙-빌더ha-검사-편집기하드웨어-화면)), **보낸 알림** 탭(지난 24시간·7일, 500개까지). 경보는 화면 알림으로 띄우지 않고 머리줄 종의 숫자와 서랍에 보인다([웹 화면 둘러보기](web-ui.md#알림-센터)).
-- **알림 대상**(관리 › 알림 보낼 곳 `/settings/notifications`, admin — 규칙 탭의 링크로도 간다): SMTP·webhook 폼, 시험 보내기.
+  조건 종류에 따라 칸이 바뀌는 폼, 조건 고르기에 SDN 묶음과 링크 조건(볼 포트 업링크·underlay만 | 모든 랜 포트, 포트 이름 글롭) — 노드 거르기는 대상이 노드인 SDN 조건에만, 게이트웨이 넘김은 지속 시간 없는 이벤트 — 여러 조건은 "조건 추가"의 규칙 빌더, [웹 화면](web-ui.md#규칙-빌더ha-검사-편집기하드웨어-화면)), **보낸 알림** 탭(지난 24시간·7일, 500개까지). 경보는 화면 알림으로 띄우지 않고 머리줄 종의 숫자와 서랍에 보인다([웹 화면 둘러보기](web-ui.md#알림-센터)).
+- **알림 수신처**(관리 › 알림 보낼 곳 `/settings/notifications`, admin — 규칙 탭의 링크로도 간다): SMTP·webhook 폼, 시험 보내기.
   저장된 비밀은 비워 두면 지키고 "지우기"로 지운다. 서버·포트·사용자·TLS나 URL·CA를 바꾸면서 비밀을 다시 넣지 않으면
   폼이 먼저 막는다.
 

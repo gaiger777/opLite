@@ -12,9 +12,9 @@ use crate::output::{bytes, cell, json as print_json, table};
 /// `vm export`의 인자
 #[derive(Args)]
 pub(crate) struct VmExportArgs {
-    /// 내보낼 VM(꺼져 있어야 한다)
+    /// 내보낼 VM(정지되어 있어야 한다)
     vm: String,
-    /// 파일을 둘 풀(dir·NFS)
+    /// 파일을 저장할 풀(dir·NFS)
     #[arg(long)]
     pool: String,
     /// 내보내기 이름(없으면 `{VM}-{시각}`)
@@ -26,13 +26,13 @@ pub(crate) struct VmExportArgs {
     /// VMware 하드웨어 버전(`vmx-N`, 7~21, 기본 14)
     #[arg(long, value_name = "N")]
     hw_version: Option<u8>,
-    /// NIC의 MAC 주소를 그대로 적는다.
+    /// NIC의 MAC 주소를 그대로 기록한다.
     #[arg(long)]
     keep_macs: bool,
-    /// 다 쓰면 OVA로 내려받는다(`--wait`를 품는다, `-`면 표준 출력).
+    /// 저장이 완료되면 OVA로 다운로드한다(`--wait`를 포함한다, `-`면 표준 출력).
     #[arg(long, value_name = "FILE.ova")]
     download: Option<String>,
-    /// 내보내기 Task가 끝날 때까지 기다린다.
+    /// 내보내기 Task가 완료될 때까지 기다린다.
     #[arg(long)]
     wait: bool,
 }
@@ -44,17 +44,17 @@ pub(crate) enum ExportCmd {
     Get {
         export: String,
     },
-    /// OVA로 내려받는다(`--file`이면 OVF 폴더의 파일 하나). 진행은 표준 오류에.
+    /// OVA로 다운로드한다(`--file`이면 OVF 폴더의 파일 하나). 진행률은 표준 오류에 출력한다.
     Download {
         export: String,
-        /// 쓸 파일(`-`면 표준 출력). 없으면 `{VM}.ova`(`-o`는 전역 출력 형식이라 wget처럼 `-O`)
+        /// 저장할 파일(`-`면 표준 출력). 없으면 `{VM}.ova`(`-o`는 전역 출력 형식이라 wget처럼 `-O`)
         #[arg(short = 'O', long, value_name = "FILE")]
         out_file: Option<String>,
         /// OVF 폴더의 파일 하나만(`web.ovf`·`web.mf`·`web-disk0.vmdk`)
         #[arg(long, value_name = "NAME")]
         file: Option<String>,
     },
-    /// 내보낸 파일과 기록을 지운다.
+    /// 내보낸 파일과 기록을 삭제한다.
     Delete {
         export: String,
     },

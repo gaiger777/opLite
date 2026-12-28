@@ -15,9 +15,9 @@ use crate::output::{bytes, cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum StateBackupCmd {
-    /// 설정과 지난 결과(키는 지문만)
+    /// 설정과 최근 결과(키는 지문만)
     Get,
-    /// 저장소·일정·보관 개수를 둔다(주지 않은 것은 지금 값). 클러스터 밖 저장소(NFS·S3)를 권한다.
+    /// 저장소·일정·보존 개수를 설정한다(지정하지 않은 것은 현재 값). 클러스터 외부 저장소(NFS·S3)를 권장한다.
     Set {
         /// 백업 저장소 이름
         #[arg(long)]
@@ -28,21 +28,22 @@ pub(crate) enum StateBackupCmd {
         /// 요일(mon..sun, 여러 번 — 없으면 매일)
         #[arg(long = "day", value_name = "DAY")]
         days: Vec<String>,
-        /// 남길 파일 수(1–365)
+        /// 보존할 파일 수(1–365)
         #[arg(long)]
         keep: Option<u32>,
     },
-    /// 봉인 키를 만들거나 돌린다. 복구 키는 이때 한 번만 보인다 — 클러스터 밖에 보관한다. 돌리면 옛 파일은 옛 복구 키로만 풀린다.
+    /// 봉인 키를 생성하거나 교체한다. 복구 키는 이때 한 번만 표시된다 — 클러스터 외부에 보관한다. 교체하면 이전 파일은 이전 복구 키로만
+    /// 복호화할 수 있다.
     Key,
     /// 지금 백업한다(Task를 기다린다).
     Run,
-    /// 저장소의 상태 백업 파일(새것부터)
+    /// 저장소의 상태 백업 파일(최신순)
     List,
-    /// 파일을 암호화된 그대로 받는다(0600).
+    /// 파일을 암호화된 상태 그대로 다운로드한다(0600).
     Download {
         /// 파일 이름(`YYYYMMDDTHHMMSSZ.osb`)
         name: String,
-        /// 쓸 파일(기본: 같은 이름)
+        /// 저장할 파일(기본: 같은 이름)
         #[arg(short = 'o', long = "output")]
         output: Option<PathBuf>,
     },

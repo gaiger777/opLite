@@ -2,66 +2,66 @@
   "vmExports": {
     "empty": "내보내기가 없습니다",
     "vm": "VM",
-    "vmGone": "지워짐",
+    "vmGone": "삭제됨",
     "pool": "풀",
     "size": "OVA 크기",
-    "created": "만든 때",
+    "created": "생성 시각",
     "phase": {
-      "pending": "기다림",
-      "writing": "쓰는 중",
+      "pending": "대기",
+      "writing": "기록 중",
       "ready": "준비됨",
       "failed": "실패"
     },
     "warnings_one": "경고 {{count}}개",
     "warnings_other": "경고 {{count}}개",
-    "downloadNamed": "{{name}} 내려받기",
-    "downloadStarted": "{{name}}.ova를 내려받습니다.",
-    "deleteTitle": "{{name}}을(를) 지울까요?",
-    "deleteDescription": "풀에서 OVF 파일을 지웁니다. VM은 남습니다.",
+    "downloadNamed": "{{name}} 다운로드",
+    "downloadStarted": "{{name}}.ova를 다운로드합니다.",
+    "deleteTitle": "{{name}}을(를) 삭제할까요?",
+    "deleteDescription": "풀에서 OVF 파일을 삭제합니다. VM은 유지됩니다.",
     "dialog": {
       "title": "{{name}}을(를) OVA로 내보내기",
-      "description": "VM 디스크를 VMware가 읽는 형식(VMDK)으로 바꿔 풀에 OVA 꾸러미로 씁니다. 다 쓸 때까지 VM은 꺼진 채여야 합니다.",
+      "description": "VM 디스크를 VMware 형식(VMDK)으로 변환해 풀에 OVA 패키지로 저장합니다. 저장이 완료될 때까지 VM은 정지 상태여야 합니다.",
       "submit": "내보내기",
       "pool": "풀",
-      "poolHint": "OVA 파일을 쓸 디렉터리·NFS 풀입니다. VM 디스크만큼 빈 공간이 있어야 합니다.",
+      "poolHint": "OVA 파일을 저장할 디렉터리·NFS 풀입니다. VM 디스크 크기만큼 여유 공간이 필요합니다.",
       "noPool": "디렉터리·NFS 풀이 없음",
       "name": "이름",
-      "nameHint": "이 내보내기와 내려받을 파일의 이름입니다. 비우면 VM 이름과 시각으로 짓습니다.",
+      "nameHint": "이 내보내기와 다운로드할 파일의 이름입니다. 비워 두면 VM 이름과 시각을 사용합니다.",
       "guestOs": "VMware 게스트 OS",
-      "guestOsHint": "받는 VMware가 OS를 알아보는 값(guestId, 예: ubuntu64Guest)입니다. 비우면 가져온 VM의 원본 값, 없으면 otherGuest64.",
+      "guestOsHint": "VMware가 OS를 식별하는 값(guestId, 예: ubuntu64Guest)입니다. 비워 두면 가져온 VM의 원본 값을 사용하고, 없으면 otherGuest64를 사용합니다.",
       "hwVersion": "하드웨어 버전",
-      "hwVersionHint": "받는 VMware가 열 수 있는 가상 하드웨어 버전(7–21)입니다. 14는 ESXi 6.7 이상에서 열립니다.",
-      "keepMacs": "MAC 주소 그대로",
-      "keepMacsHint": "켜 두면 NIC의 MAC 주소를 그대로 씁니다. 끄면 받는 제품이 새 MAC을 정합니다.",
+      "hwVersionHint": "대상 VMware가 열 수 있는 가상 하드웨어 버전(7–21)입니다. 14는 ESXi 6.7 이상에서 열립니다.",
+      "keepMacs": "MAC 주소 유지",
+      "keepMacsHint": "활성화하면 NIC의 MAC 주소를 유지합니다. 비활성화하면 대상 제품이 새 MAC 주소를 지정합니다.",
       "started": "{{name}}을(를) 내보냅니다.",
       "errors": {
-        "pool": "풀을 고르세요.",
-        "hwVersion": "7에서 21 사이의 수를 넣으세요."
+        "pool": "풀을 선택하세요.",
+        "hwVersion": "7에서 21 사이의 숫자를 입력하세요."
       }
     },
     "errors": {
-      "vm_running": "내보내기 전에 VM을 끄세요.",
-      "pool_not_file": "디렉터리나 NFS 풀을 고르세요.",
-      "insufficient_storage": "풀에 디스크가 들어갈 자리가 없습니다: {{message}}",
+      "vm_running": "내보내기 전에 VM을 정지하세요.",
+      "pool_not_file": "디렉터리 또는 NFS 풀을 선택하세요.",
+      "insufficient_storage": "풀에 디스크를 저장할 여유 공간이 없습니다: {{message}}",
       "vm_exporting": "VM을 내보내는 중입니다.",
-      "export_busy": "다른 Task가 이 내보내기를 다루는 중입니다.",
-      "export_not_ready": "내보내기가 아직 끝나지 않았습니다.",
-      "link_expired": "내려받기 링크가 지났습니다. 다시 해 보세요."
+      "export_busy": "다른 작업이 이 내보내기를 처리하는 중입니다.",
+      "export_not_ready": "내보내기가 아직 완료되지 않았습니다.",
+      "link_expired": "다운로드 링크가 만료되었습니다. 다시 시도하세요."
     },
     "help": {
-      "intro": "VM을 VMware·VirtualBox에서 열 수 있는 OVA 파일로 만든 목록입니다. 내보내기는 꺼진 VM의 메뉴에서 시작하고, 다 되면 여기서 내려받습니다.",
-      "emptyHint": "꺼진 VM의 메뉴에서 'OVA로 내보내기…'를 고르면 여기에 생기고, 다 쓰면 내려받을 수 있습니다.",
+      "intro": "VM을 VMware·VirtualBox에서 열 수 있는 OVA 파일로 내보낸 목록입니다. 정지된 VM의 메뉴에서 내보내기를 시작하고, 완료되면 여기서 다운로드합니다.",
+      "emptyHint": "정지된 VM의 메뉴에서 'OVA로 내보내기…'를 선택하면 여기에 표시되고, 저장이 완료되면 다운로드할 수 있습니다.",
       "openVms": "VM 목록 열기"
     },
-    "download": "내려받기",
-    "busyReason": "OVA를 쓰는 중입니다. 끝난 뒤에 지울 수 있습니다.",
+    "download": "다운로드",
+    "busyReason": "OVA를 저장하는 중입니다. 완료된 뒤 삭제할 수 있습니다.",
     "create": {
-      "serverDefault": "서버 기본",
-      "guestWhy": "VM의 OS({{os}})에서",
-      "guestUnknown": "VM의 OS를 몰라 서버가 가져온 VM의 값이나 otherGuest64를 씁니다",
+      "serverDefault": "서버 기본값",
+      "guestWhy": "VM의 OS({{os}}) 기준",
+      "guestUnknown": "VM의 OS를 확인할 수 없어 서버가 가져온 VM의 값 또는 otherGuest64를 사용합니다",
       "hwWhy": "ESXi 6.7 이상에서 열림",
-      "on": "켬",
-      "off": "끔"
+      "on": "사용",
+      "off": "사용 안 함"
     }
   }
 }

@@ -23,30 +23,32 @@ const POLL_EVERY: Duration = Duration::from_secs(5);
 
 #[derive(Subcommand)]
 pub(crate) enum DrCmd {
-    /// 복구 계획(`cluster.admin`이 바꾼다): 만들기·보기·목록·바꾸기·지우기
+    /// 복구 계획(변경에는 `cluster.admin` 필요): 생성·조회·목록·변경·삭제
     Plan {
         #[command(subcommand)]
         cmd: PlanCmd,
     },
-    /// 시험 장애 조치: 운영 쪽을 건드리지 않고 시험 VM(`<vm>-drt`)을 격리망에서 그룹 차례로 되살린다. 끝나면 `dr cleanup`.
+    /// 테스트 장애 조치: 운영 클러스터에 영향을 주지 않고 테스트 VM(`<vm>-drt`)을 격리 네트워크에서 그룹 순서로 복구한다.
+    /// 완료되면 `dr cleanup`.
     Test {
         plan: String,
-        /// 실행이 끝날 때까지 기다린다(단계가 바뀔 때마다 stderr에 한 줄, 끝에 실행 표).
+        /// 실행이 완료될 때까지 대기한다(단계가 바뀔 때마다 stderr에 한 줄, 완료 시 실행 표).
         #[arg(long)]
         wait: bool,
         #[command(flatten)]
         points: PointArgs,
-        /// 시험망이 라우터·업링크가 있는(밖과 닿을 수 있는) 네트워크여도 진행한다(시험 VM은 운영 주소·이름으로 뜬다).
+        /// 테스트 네트워크가 라우터·업링크가 있는(외부와 통신할 수 있는) 네트워크여도 진행한다(테스트 VM은 운영 주소·이름으로
+        /// 시작된다).
         #[arg(long)]
         allow_routed_test_networks: bool,
     },
-    /// 실제 장애 조치: 원본 이름으로 VM을 되살린다. `planned`는 운영 쪽 VM을 끄고 마지막 백업을 받아 넘기고, `disaster`는
-    /// 지금 있는 가장 새 사본으로 곧장 한다.
+    /// 실제 장애 조치: 원본 이름으로 VM을 복구한다. `planned`는 운영 클러스터의 VM을 정지하고 마지막 백업을 받아 전환하고,
+    /// `disaster`는 현재 있는 최신 사본으로 즉시 진행한다.
     Failover {
         plan: String,
         #[arg(long, value_enum)]
         mode: FailoverMode,
-        /// 확인: 계획 이름을 그대로 다시 친다.
+        /// 확인: 계획 이름을 그대로 다시 입력한다.
         #[arg(long, value_name = "PLAN")]
         confirm: String,
         #[arg(long)]
@@ -55,51 +57,53 @@ pub(crate) enum DrCmd {
         #[command(flatten)]
         points: PointArgs,
     },
-    /// 지난 시험이 남긴 시험 VM(끄고 지움)과 거품 네트워크를 지운다. 장애 조치로 만든 VM은 건드리지 않는다.
+    /// 이전 테스트가 남긴 테스트 VM(정지 후 삭제)과 버블 네트워크를 삭제한다. 장애 조치로 생성한 VM은 변경하지 않는다.
     Cleanup {
         plan: String,
         #[arg(long)]
         wait: bool,
     },
-    /// 도는 실행을 지금 단계 뒤에 멈춘다(진행 중인 Task는 끝까지, 시험이면 그 뒤 뒷정리).
+    /// 진행 중인 실행을 현재 단계 뒤에 중지한다(진행 중인 Task는 끝까지 완료, 테스트면 그 뒤 정리).
     Cancel { plan: String },
-    /// 계획의 실행 기록(새것부터, 최근 20개)
+    /// 계획의 실행 기록(최신순, 최근 20개)
     Runs { plan: String },
     /// 실행 하나(이름 또는 id): 그룹·VM·복구 지점·단계·새 VM·Task·오류 표
     Run {
         run: String,
-        /// 끝날 때까지 바뀔 때마다 다시 찍는다(`-o json`이면 바뀔 때마다 한 줄). 끝이 `succeeded`가 아니면 끝 코드 1.
+        /// 완료될 때까지 변경될 때마다 다시 출력한다(`-o json`이면 변경될 때마다 한 줄). 결과가 `succeeded`가 아니면 종료 코드 1.
         #[arg(long)]
         watch: bool,
     },
-    /// RPO/RTO 보고: VM마다 복구 지점과 나이, 최근 시험 셋, 지난 장애 조치, 도는 실행
+    /// RPO/RTO 보고: VM별 복구 지점과 경과 시간, 최근 테스트 3개, 이전 장애 조치, 진행 중인 실행
     Report {
         plan: String,
-        /// 이 시각(RFC 3339) 이하의 사본으로 보호 상태·장애 조치 준비를 센다(`--point-in-time`으로 돌리기 전에 볼 때)
+        /// 이 시각(RFC 3339) 이전(같은 시각 포함) 사본으로 보호 상태·장애 조치 준비를 계산한다(`--point-in-time`으로
+        /// 실행하기 전에 확인할 때)
         #[arg(long, value_name = "TIME", value_parser = crate::vmware::parse_time)]
         point_in_time: Option<u64>,
     },
-    /// 되돌리기 준비: 장애 조치로 되살린 VM에 원격(되살아난 운영 클러스터)으로 복제하는 백업 작업
-    /// `dr-reprotect-<plan>`을 만들거나 바꾼다.
+    /// 페일백 준비(다시 보호): 장애 조치로 복구한 VM에 원격(복구된 운영 클러스터)으로 복제하는 백업 작업
+    /// `dr-reprotect-<plan>`을 생성하거나 변경한다.
     Reprotect(ReprotectArgs),
-    /// 재해 장애 조치 뒤 돌아온 운영 쪽에서 이곳에 되살린 VM을 강제로 끄고 원하는 상태를 stopped로 둔다(두 벌 막기). 장애
-    /// 조치 때의 운영 쪽 VM(id)만 끄고 같은 이름의 다른 VM은 건너뛴다. 멈춘 VM은 계획의 `source_fence_pending` 목록에서 뺀다.
+    /// 재해 장애 조치 뒤 복귀한 운영 클러스터에서, 이곳에 복구한 VM을 강제로 정지하고 원하는 상태를 stopped로 설정한다
+    /// (중복 실행 방지). 장애 조치 때의 운영 클러스터 VM(id)만 정지하고 같은 이름의 다른 VM은 건너뛴다. 정지한 VM은
+    /// 계획의 `source_fence_pending` 목록에서 제거한다.
     FenceSource { plan: String },
-    /// 두 벌 막기 목록(`source_fence_pending`)을 운영 쪽에 아무것도 하지 않고 비운다 — 운영 쪽 옛 VM이 멈췄거나 없음을
-    /// 스스로 확인했을 때(되돌리기 앞에 지움, 원격을 새 클러스터로 바꿈 등).
+    /// 강제 차단 목록(`source_fence_pending`)을 운영 클러스터에 아무 작업도 하지 않고 비운다 — 운영 클러스터의 기존 VM이
+    /// 정지했거나 없음을 직접 확인했을 때(페일백 전에 삭제함, 원격을 새 클러스터로 변경함 등).
     ClearFence { plan: String },
 }
 
-/// 복구 지점 고르기(시험·재해 장애 조치)
+/// 복구 지점 선택(테스트·재해 장애 조치)
 #[derive(Args)]
 pub(crate) struct PointArgs {
-    /// 복구 지점이 없으면 이 VM을 건너뛰고 진행한다(여러 번 줄 수 있다 — 여기 없는 VM에 복구 지점이 없으면 거절).
+    /// 복구 지점이 없으면 이 VM을 건너뛰고 진행한다(여러 번 지정 가능 — 여기 없는 VM에 복구 지점이 없으면 거부).
     #[arg(long = "skip-vm", value_name = "VM")]
     skip_vms: Vec<String>,
-    /// 복구 지점이 없는 VM은 모두 건너뛰고 진행한다(`--skip-vm`으로 고르는 편이 안전하다).
+    /// 복구 지점이 없는 VM은 모두 건너뛰고 진행한다(`--skip-vm`으로 지정하는 편이 안전하다).
     #[arg(long)]
     allow_missing: bool,
-    /// 이 시각(RFC 3339) 이전의 가장 새 복구 지점으로(랜섬웨어·논리 손상이 복제된 경우)
+    /// 이 시각(RFC 3339) 이전의 최신 복구 지점으로(랜섬웨어·논리 손상이 복제된 경우)
     #[arg(long, value_name = "TIME", value_parser = crate::vmware::parse_time)]
     point_in_time: Option<u64>,
 }
@@ -120,29 +124,29 @@ impl PointArgs {
 
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum FailoverMode {
-    /// 운영 쪽이 살아 있음: 운영 VM을 끄고 마지막 백업을 이 클러스터로 보낸 뒤 넘긴다.
+    /// 운영 클러스터가 정상: 운영 VM을 정지하고 마지막 백업을 이 클러스터로 전송한 뒤 전환한다.
     Planned,
-    /// 운영 쪽이 없음: 지금 있는 가장 새 사본으로 곧장
+    /// 운영 클러스터를 사용할 수 없음: 현재 있는 최신 사본으로 즉시 진행
     Disaster,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum PlanCmd {
-    /// 계획을 만든다. `-f`는 계획 파일(YAML·JSON, `-`면 표준 입력 — spec 그대로나 `{labels, spec}`, `plan get -o json`의
-    /// 출력도 된다). 파일 없이는 `--source --pool --group`으로 기본값 계획을 만든다.
+    /// 계획을 생성한다. `-f`는 계획 파일(YAML·JSON, `-`면 표준 입력 — spec 그대로나 `{labels, spec}`,
+    /// `plan get -o json`의 출력도 가능). 파일 없이는 `--source --pool --group`으로 기본값 계획을 생성한다.
     Create(CreateArgs),
-    /// 계획(머리 줄과 그룹·VM 표, `-o json`이면 리소스 그대로)
+    /// 계획(머리글과 그룹·VM 표, `-o json`이면 리소스 그대로)
     Get { plan: String },
     /// `NAME SOURCE VMS RPO-OK LAST-TEST-RTO STATE`
     List,
-    /// 계획을 파일로 통째로 바꾼다(`If-Match` — 파일에 `revision`이 있으면 그것, 없으면 지금 계획을 읽은 것). 파일에
-    /// `labels`가 없으면 지금 라벨을 그대로 둔다. 도는 실행은 시작한 때의 계획으로 간다.
+    /// 계획 전체를 파일로 변경한다(`If-Match` — 파일에 `revision`이 있으면 그 값, 없으면 현재 계획에서 읽은 값). 파일에
+    /// `labels`가 없으면 현재 레이블을 그대로 유지한다. 진행 중인 실행은 시작한 시점의 계획을 따른다.
     Set {
         plan: String,
         #[arg(short = 'f', long = "file", value_name = "FILE")]
         file: PathBuf,
     },
-    /// 계획과 그 실행 기록을 지운다(실행이 만든 VM·네트워크는 그대로).
+    /// 계획과 그 실행 기록을 삭제한다(실행이 생성한 VM·네트워크는 그대로).
     Delete { plan: String },
 }
 
@@ -156,14 +160,14 @@ pub(crate) struct CreateArgs {
     /// 운영 클러스터(원격 이름)
     #[arg(long, required_unless_present = "file")]
     source: Option<String>,
-    /// 되살린 VM의 기본 풀(이 클러스터)
+    /// 복구한 VM의 기본 풀(이 클러스터)
     #[arg(long, required_unless_present = "file")]
     pool: Option<String>,
-    /// 부팅 그룹 하나(준 차례대로, 기다림 `running`·제한 600초): `NAME=VM,VM…`
+    /// 부팅 그룹 하나(지정한 순서대로, 대기 조건 `running`·제한 600초): `NAME=VM,VM…`
     #[arg(long = "group", value_name = "NAME=VM,VM", value_parser = parse_group,
         required_unless_present = "file")]
     groups: Vec<(String, Vec<String>)>,
-    /// 장애 조치로 만든 VM의 폴더(경로)
+    /// 장애 조치로 생성한 VM의 폴더(경로)
     #[arg(long)]
     folder: Option<String>,
 }
@@ -171,19 +175,19 @@ pub(crate) struct CreateArgs {
 #[derive(Args)]
 pub(crate) struct ReprotectArgs {
     plan: String,
-    /// 복제를 받을 원격(보통 되살아난 운영 클러스터)
+    /// 복제를 수신할 원격(보통 복구된 운영 클러스터)
     #[arg(long)]
     remote: String,
     /// 그 원격의 백업 풀
     #[arg(long)]
     pool: String,
-    /// 이 클러스터에서 백업을 쓸 백업 풀(없으면 이미 있는 작업의 풀, 그것도 없으면 계획의 `pool`)
+    /// 이 클러스터에서 백업을 저장할 백업 풀(없으면 기존 작업의 풀, 그것도 없으면 계획의 `pool`)
     #[arg(long)]
     backup_pool: Option<String>,
-    /// 실행 시각(UTC). 작업이 이미 있으면 생략해도 된다(그대로) — 보존 규칙도 주지 않으면 그대로다.
+    /// 실행 시각(UTC). 작업이 이미 있으면 생략할 수 있다(그대로) — 보존 규칙도 지정하지 않으면 그대로다.
     #[arg(long, value_name = "HH:MM")]
     at: Option<String>,
-    /// 실행할 요일(쉼표로 나눔). 생략하면 매일.
+    /// 실행할 요일(쉼표로 구분). 생략하면 매일.
     #[arg(long, value_enum, value_delimiter = ',', value_name = "mon,tue,...")]
     days: Vec<Day>,
     #[command(flatten)]
@@ -1210,7 +1214,7 @@ mod tests {
     use super::*;
     use crate::fake_api::fake_api;
 
-    /// 시험용 명령줄(`dr`만)
+    /// 테스트용 명령줄(`dr`만)
     #[derive(Parser)]
     struct Cli {
         #[command(subcommand)]

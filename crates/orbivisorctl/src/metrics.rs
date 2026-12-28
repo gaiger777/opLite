@@ -16,16 +16,16 @@ use crate::output::{bytes, json as print_json, table};
 /// 기록 조회 범위. `--range`이거나 `--from`(과 `--until`)이다.
 #[derive(Args, Debug, Default, Clone)]
 pub(crate) struct RangeArgs {
-    /// 지금에서 끝나는 범위(기록 요약 표). 없으면 마지막 점이다.
+    /// 현재까지의 범위(기록 요약 표). 없으면 마지막 데이터 포인트이다.
     #[arg(long, value_enum, conflicts_with_all = ["from", "until"])]
     pub range: Option<RangeArg>,
-    /// 범위 시작: `2h`·`7d`(지금에서 뺌), 유닉스 밀리초나 RFC 3339
+    /// 범위 시작: `2h`·`7d`(현재 기준 이전), 유닉스 밀리초나 RFC 3339
     #[arg(long)]
     pub from: Option<String>,
-    /// 범위 끝(`--from`과 함께, 없으면 지금): `--from`과 같은 형식
+    /// 범위 종료(`--from`과 함께, 없으면 현재): `--from`과 같은 형식
     #[arg(long, requires = "from")]
     pub until: Option<String>,
-    /// 돌려받을 점 수의 상한(1~1000, 기본 300, 클러스터 120). 표의 요약 값은 점 수와 상관없다.
+    /// 반환할 데이터 포인트 수의 상한(1~1000, 기본 300, 클러스터 120). 표의 요약 값은 포인트 수와 관계없다.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=1000))]
     pub points: Option<u16>,
 }
@@ -438,12 +438,12 @@ pub(crate) async fn cluster_history(
 
 #[derive(Subcommand)]
 pub(crate) enum PrometheusCmd {
-    /// Prometheus 끝점(`GET /api/v1/metrics`, viewer 이상의 API 토큰)이 켜졌는지 보인다.
+    /// Prometheus 엔드포인트(`GET /api/v1/metrics`, viewer 이상의 API 토큰)의 활성화 여부를 표시한다.
     Show,
-    /// 끝점을 켠다. 꺼져 있으면 404다.
+    /// 엔드포인트를 활성화한다. 비활성화 상태면 404를 반환한다.
     #[command(alias = "on")]
     Enable,
-    /// 끝점을 끈다.
+    /// 엔드포인트를 비활성화한다.
     #[command(alias = "off")]
     Disable,
 }

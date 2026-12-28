@@ -1389,11 +1389,13 @@ it("reads in Korean", async () => {
   await i18n.changeLanguage("ko");
   world();
   open("");
-  await cards("바꾸기");
-  expect(await screen.findByRole("heading", { name: "무엇을 돌릴 VM인가요?" })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: /^리눅스 서버/ }));
-  expect(screen.getByRole("button", { name: "만들기" })).toBeInTheDocument();
-  expect(screen.getByText("용도: 리눅스 서버")).toBeInTheDocument();
+  await cards("변경");
+  expect(
+    await screen.findByRole("heading", { name: "VM의 용도를 선택하세요" }),
+  ).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: /^Linux 서버/ }));
+  expect(screen.getByRole("button", { name: "생성" })).toBeInTheDocument();
+  expect(screen.getByText("용도: Linux 서버")).toBeInTheDocument();
 });
 
 it("has the same builder strings in English and Korean", () => {

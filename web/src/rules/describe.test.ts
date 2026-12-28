@@ -13,10 +13,10 @@ it("says hardware conditions in plain Korean", () => {
   expect(
     lines("ko", "node.cpu > 90 for 5m and (node.mem_percent > 95 or hw.psu_redundancy_lost)"),
   ).toEqual([
-    "5분 동안 CPU가 90%를 넘고,",
-    "  메모리 사용률이 95%를 넘거나",
-    "  전원 공급 장치 이중화가 깨지면",
-    "경보를 울립니다.",
+    "5분 동안 CPU가 90%를 초과하고,",
+    "  메모리 사용률이 95%를 초과하거나",
+    "  전원 공급 장치 이중화가 상실되면",
+    "경보가 발생합니다.",
   ]);
   expect(
     lines(
@@ -28,7 +28,7 @@ it("says hardware conditions in plain Korean", () => {
     "온도가 위험 단계이거나",
     "디스크에 고장 징후가 있거나 마모가 90% 이상이거나",
     "RAID가 저하되면",
-    "경보를 울립니다.",
+    "경보가 발생합니다.",
   ]);
   expect(
     lines(
@@ -37,9 +37,9 @@ it("says hardware conditions in plain Korean", () => {
     ),
   ).toEqual([
     "메모리 정정 불가 오류가 있거나 정정 오류가 시간당 10개 이상이거나",
-    "BMC에 닿지 않거나",
+    "BMC에 연결할 수 없거나",
     "전압·섀시 센서가 위험 단계면",
-    "경보를 울립니다.",
+    "경보가 발생합니다.",
   ]);
   expect(
     lines(
@@ -47,22 +47,22 @@ it("says hardware conditions in plain Korean", () => {
       "node.temp_max > 80 and node.net_errors > 10 and hw.event(level=critical) within 10m",
     ),
   ).toEqual([
-    "CPU·보드 최고 온도가 80°C를 넘고,",
-    "포트 오류가 초당 10개를 넘고,",
-    "지난 10분 안에 위험 하드웨어 이벤트가 있었으면",
-    "경보를 울립니다.",
+    "CPU·보드 최고 온도가 80°C를 초과하고,",
+    "포트 오류가 초당 10개를 초과하고,",
+    "지난 10분 이내에 위험 하드웨어 이벤트가 있었으면",
+    "경보가 발생합니다.",
   ]);
   expect(lines("ko", "node_power_off")).toEqual([
     "노드 전원이 꺼져 있으면(BMC 확인)",
-    "경보를 울립니다.",
+    "경보가 발생합니다.",
   ]);
   expect(lines("ko", "node_link_down(role=uplink, speed_drop=true)")[0]).toBe(
     "업링크가 끊기거나 속도가 낮아지면",
   );
   expect(lines("ko", "vm.cpu > 90 and host.hw.fan_failed")).toEqual([
-    "CPU가 90%를 넘고,",
+    "CPU가 90%를 초과하고,",
     "호스트 노드의 팬이 고장 나면",
-    "경보를 울립니다.",
+    "경보가 발생합니다.",
   ]);
 });
 

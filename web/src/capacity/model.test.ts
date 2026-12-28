@@ -50,15 +50,15 @@ it("says in plain words when a resource fills up or why it does not say", () => 
     "No baseline — nothing of this resource is available, so no forecast",
   );
   expect(fullText(i18n.getFixedT("ko"), noBaseline, GENERATED_AT, "ko")).toBe(
-    "기준 없음 — 이 자원에 쓸 수 있는 몫이 0이라 예측하지 않습니다",
+    "기준 없음 — 이 리소스의 사용 가능 용량이 없어 예측하지 않습니다",
   );
   expect(fullText(i18n.getFixedT("ko"), MEMORY_FILLS, GENERATED_AT, "ko")).toMatch(
-    /^가득: 약 20일 뒤 · 12월 21일/,
+    /^약 20일 후 가득 참 · 12월 21일/,
   );
   // 오늘 차면 "약 0일 뒤"가 아니라 "오늘"(리뷰 1 S7)
   const today = { ...MEMORY_FILLS, full_at: TODAY, full_range: undefined };
   expect(fullText(t, today, GENERATED_AT, "en")).toBe("Full today · Dec 1");
-  expect(fullText(i18n.getFixedT("ko"), today, GENERATED_AT, "ko")).toBe("가득: 오늘 · 12월 1일");
+  expect(fullText(i18n.getFixedT("ko"), today, GENERATED_AT, "ko")).toBe("오늘 가득 참 · 12월 1일");
 });
 
 it("counts CPUs as vCPUs and memory in bytes, with the daily growth", () => {

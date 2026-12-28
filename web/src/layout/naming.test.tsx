@@ -139,11 +139,11 @@ it.each(PAGES)(
 it("writes the notification target term one way in Korean", async () => {
   const ko = (await import("@/i18n/ko.json")).default;
   const text = JSON.stringify(ko);
-  for (const old of ["알림 대상", "알릴 곳", "알림 곳"]) {
+  for (const old of ["알림 대상", "알림 받을 곳", "알릴 곳", "알림 곳"]) {
     expect(text).not.toContain(old);
   }
-  expect(ko.nav.notificationTargets).toBe("알림 받을 곳");
-  expect(ko.alerts.rules.targets).toBe("알림 받을 곳");
+  expect(ko.nav.notificationTargets).toBe("알림 수신처");
+  expect(ko.alerts.rules.targets).toBe("알림 수신처");
 });
 
 // 계획 85 리뷰 1: `nav`가 메뉴 표의 화면이 아니면(오타·상세 주소) 빈 제목 대신 개발·시험에서 던진다

@@ -316,7 +316,7 @@ it("edits the overcommit condition with its resource (plan 86)", () => {
   expect(isEvent("overcommit_exceeded")).toBe(false);
   const t = i18n.getFixedT("ko");
   expect(conditionText(t, { kind: "overcommit_exceeded", resource: "memory" })).toBe(
-    "오버커밋 한도 넘음(메모리)",
+    "오버커밋 한도 초과(메모리)",
   );
   expect(conditionText(i18n.getFixedT("en"), { kind: "overcommit_exceeded" })).toBe(
     "Over the overcommit limit (vCPU or memory)",

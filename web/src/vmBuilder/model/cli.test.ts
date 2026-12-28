@@ -129,7 +129,7 @@ it("speaks the notes in Korean", () => {
     snapshotSchedule: { every: "daily", keep: "7", memory: false },
   });
   expect(cliText(s, ctx, i18n.getFixedT("ko")).split("\n")[0]).toBe(
-    "# 스냅샷 예약은(는) CLI 플래그가 없습니다 — JSON 요청을 쓰세요.",
+    "# 스냅샷 예약은(는) CLI 플래그가 없습니다 — JSON 요청을 사용하세요.",
   );
 });
 

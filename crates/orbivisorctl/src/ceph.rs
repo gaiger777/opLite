@@ -14,14 +14,14 @@ use crate::output::{bytes, cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum CephCmd {
-    /// 노드 NODE에 Ceph 꾸러미를 apt(RHEL 계열은 dnf)로 설치하고 첫 모니터·매니저를 세운다. 실패하면 같은 노드로 다시 부르면 이어서
-    /// 한다.
+    /// 노드 NODE에 Ceph 패키지를 apt(RHEL 계열은 dnf)로 설치하고 첫 모니터·매니저를 구성한다. 실패하면 같은 노드로 다시 실행해 이어서
+    /// 진행한다.
     Init {
         node: String,
-        /// 모니터와 클라이언트의 망(CIDR). 없으면 노드 주소가 든 인터페이스의 망
+        /// 모니터와 클라이언트의 네트워크(CIDR). 없으면 노드 주소가 속한 인터페이스의 네트워크
         #[arg(long)]
         public_network: Option<String>,
-        /// OSD 복제 트래픽 망(CIDR)
+        /// OSD 복제 트래픽 네트워크(CIDR)
         #[arg(long)]
         cluster_network: Option<String>,
         /// Task를 기다리지 않는다.
@@ -45,35 +45,35 @@ pub(crate) enum CephCmd {
         #[command(subcommand)]
         cmd: OsdCmd,
     },
-    /// Ceph 풀을 만들어 Orbivisor RBD 스토리지 풀로 등록한다.
+    /// Ceph 풀을 생성해 Orbivisor RBD 스토리지 풀로 등록한다.
     Pool {
         #[command(subcommand)]
         cmd: CephPoolCmd,
     },
-    /// RBD 풀만 쓰는 노드(데몬이 없는 노드)의 Ceph 클라이언트 꾸러미
+    /// RBD 풀만 사용하는 노드(데몬이 없는 노드)의 Ceph 클라이언트 패키지
     Client {
         #[command(subcommand)]
         cmd: CephClientCmd,
     },
-    /// Ceph 데몬을 한 노드씩 다시 켠다: 모니터 노드마다(정족수가 다 설 때까지) → 매니저 노드마다 → OSD 노드마다(noout을 걸고
-    /// PG가 모두 active+clean이 될 때까지). `--upgrade`면 노드마다 먼저 Ceph 꾸러미를 저장소의 새 판으로 올린다.
+    /// Ceph 데몬을 한 노드씩 재시작한다: 모니터 노드마다(정족수가 모두 복구될 때까지) → 매니저 노드마다 → OSD 노드마다(noout을 설정하고
+    /// PG가 모두 active+clean이 될 때까지). `--upgrade`면 노드마다 먼저 Ceph 패키지를 저장소의 새 버전으로 업그레이드한다.
     Restart {
         #[arg(long)]
         upgrade: bool,
-        /// 확인을 묻지 않는다(터미널이 아니면 있어야 한다).
+        /// 확인을 생략한다(터미널이 아니면 있어야 한다).
         #[arg(long)]
         yes: bool,
         /// Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// CRUSH 계층을 노드 레이블 `room`·`row`·`rack`대로(계획 131-2). 명령이 없으면 호스트마다 지금 자리 → 레이블이 원하는 자리를
-    /// 보인다.
+    /// CRUSH 계층을 노드 레이블 `room`·`row`·`rack`대로 구성(계획 131-2). 명령이 없으면 호스트마다 현재 위치 → 레이블이 지정한
+    /// 위치를 표시한다.
     Crush {
         #[command(subcommand)]
         cmd: Option<CephCrushCmd>,
     },
-    /// 노드가 RBD 풀에 붙는 클라이언트 키(계획 131-3). 명령이 없으면 지금 이름과 지우지 않은 옛 이름을 보인다.
+    /// 노드가 RBD 풀에 연결하는 클라이언트 키(계획 131-3). 명령이 없으면 현재 이름과 삭제하지 않은 이전 이름을 표시한다.
     Key {
         #[command(subcommand)]
         cmd: Option<CephKeyCmd>,
@@ -82,23 +82,23 @@ pub(crate) enum CephCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum CephKeyCmd {
-    /// 지금 클라이언트 이름과 지우지 않은 옛 이름
+    /// 현재 클라이언트 이름과 삭제하지 않은 이전 이름
     Show,
-    /// 새 이름·키(`client.orbivisor-N`)로 바꾼다. 켜진 VM은 옛 이름으로 그대로 돈다.
+    /// 새 이름·키(`client.orbivisor-N`)로 교체한다. 켜진 VM은 이전 이름으로 계속 실행된다.
     Rotate {
-        /// 확인을 묻지 않는다(터미널이 아니면 있어야 한다).
+        /// 확인을 생략한다(터미널이 아니면 있어야 한다).
         #[arg(long)]
         yes: bool,
         /// Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// 옛 이름·키를 Ceph에서 지운다. 옛 이름으로 붙은 VM이 있으면 실패한다.
+    /// 이전 이름·키를 Ceph에서 삭제한다. 이전 이름으로 연결된 VM이 있으면 실패한다.
     Revoke {
-        /// 붙은 세션을 보지 않고 지운다(그 VM은 디스크를 잃을 수 있다).
+        /// 연결된 세션을 확인하지 않고 삭제한다(그 VM은 디스크를 잃을 수 있다).
         #[arg(long)]
         force: bool,
-        /// 확인을 묻지 않는다(터미널이 아니면 있어야 한다).
+        /// 확인을 생략한다(터미널이 아니면 있어야 한다).
         #[arg(long)]
         yes: bool,
         /// Task를 기다리지 않는다.
@@ -122,11 +122,11 @@ fn key_lines(view: &Value) -> Vec<String> {
 
 #[derive(Subcommand)]
 pub(crate) enum CephCrushCmd {
-    /// 호스트마다 지금 자리와 레이블이 원하는 자리, 레이블대로 짓지 못하는 까닭
+    /// 호스트마다 현재 위치와 레이블이 지정한 위치, 레이블대로 구성할 수 없는 원인
     Show,
-    /// 레이블대로 호스트를 옮긴다(버킷을 만들고 옮김 — 그 층을 장애 영역으로 쓰는 풀의 데이터가 다시 놓인다).
+    /// 레이블대로 호스트를 이동한다(버킷을 생성하고 이동 — 그 계층을 장애 영역으로 사용하는 풀의 데이터가 재배치된다).
     Apply {
-        /// 확인을 묻지 않는다(터미널이 아니면 있어야 한다).
+        /// 확인을 생략한다(터미널이 아니면 있어야 한다).
         #[arg(long)]
         yes: bool,
         /// Task를 기다리지 않는다.
@@ -175,24 +175,24 @@ fn crush_lines(view: &Value) -> (Vec<Vec<String>>, Vec<String>) {
 
 #[derive(Subcommand)]
 pub(crate) enum MonCmd {
-    /// 노드에 모니터를 더한다(5개까지).
+    /// 노드에 모니터를 추가한다(5개까지).
     Add {
         node: String,
         /// Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// 노드의 모니터를 뺀다(정족수를 깨면 거절, 마지막 모니터는 빼지 않음).
+    /// 노드의 모니터를 제거한다(정족수가 깨지면 거부, 마지막 모니터는 제거할 수 없음).
     Remove(DaemonRemove),
 }
 
 #[derive(Args)]
 pub(crate) struct DaemonRemove {
     pub(crate) node: String,
-    /// 모니터: 셋 아래로 줄여도 뺀다. 매니저: 마지막이어도 뺀다.
+    /// 모니터: 3개 미만으로 줄어도 제거한다. 매니저: 마지막이어도 제거한다.
     #[arg(long)]
     pub(crate) force: bool,
-    /// 묻지 않고 한다(터미널이 아니면 필요하다).
+    /// 확인 없이 실행한다(터미널이 아니면 필요하다).
     #[arg(long)]
     pub(crate) yes: bool,
     /// Task를 기다리지 않는다.
@@ -202,44 +202,44 @@ pub(crate) struct DaemonRemove {
 
 #[derive(Subcommand)]
 pub(crate) enum MgrCmd {
-    /// 노드에 (standby) 매니저를 더한다.
+    /// 노드에 (standby) 매니저를 추가한다.
     Add {
         node: String,
         /// Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// 노드의 매니저를 뺀다(마지막 매니저는 `--force`).
+    /// 노드의 매니저를 제거한다(마지막 매니저는 `--force`).
     Remove(DaemonRemove),
 }
 
 #[derive(Subcommand)]
 pub(crate) enum OsdCmd {
-    /// 노드의 디스크(`/dev/sdb`나 `/dev/disk/by-id/…`) 전체에 OSD를 만든다. 쓸 수 있는지는 `node disks NODE`로 본다.
+    /// 노드의 디스크(`/dev/sdb`나 `/dev/disk/by-id/…`) 전체에 OSD를 생성한다. 사용 가능 여부는 `node disks NODE`로 확인한다.
     Add(OsdAdd),
     /// OSD 표(호스트, 장치, 클래스, 크기, 사용량, up·in)
     List,
-    /// OSD를 뺀다: out → 데이터가 다른 OSD로 옮겨질 때까지 기다림 → 멈춤 → purge(→ `--zap`이면 디스크 지우기).
+    /// OSD를 제거한다: out → 데이터가 다른 OSD로 이동할 때까지 대기 → 중지 → purge(→ `--zap`이면 디스크 초기화).
     Remove {
         id: u32,
-        /// 뺀 뒤 그 OSD의 LVM을 지운다(디스크를 다시 쓸 때).
+        /// 제거한 뒤 그 OSD의 LVM을 삭제한다(디스크를 다시 사용할 때).
         #[arg(long)]
         zap: bool,
-        /// 묻지 않고 한다(터미널이 아니면 필요하다).
+        /// 확인 없이 실행한다(터미널이 아니면 필요하다).
         #[arg(long)]
         yes: bool,
         /// Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// OSD의 디스크를 바꾼다: 빼기(id 유지) 뒤 같은 노드의 새 디스크 DEVICE에 같은 id로 다시 만든다.
+    /// OSD의 디스크를 교체한다: 제거(id 유지) 후 같은 노드의 새 디스크 DEVICE에 같은 id로 다시 생성한다.
     Replace {
         id: u32,
         device: String,
-        /// 새 디스크의 파티션 표·파일 시스템·LVM을 지우고 쓴다.
+        /// 새 디스크의 파티션 표·파일 시스템·LVM을 삭제하고 사용한다.
         #[arg(long)]
         wipe: bool,
-        /// 묻지 않고 한다(터미널이 아니면 필요하다).
+        /// 확인 없이 실행한다(터미널이 아니면 필요하다).
         #[arg(long)]
         yes: bool,
         /// Task를 기다리지 않는다.
@@ -252,10 +252,10 @@ pub(crate) enum OsdCmd {
 pub(crate) struct OsdAdd {
     pub(crate) node: String,
     pub(crate) device: String,
-    /// 디스크의 파티션 표·파일 시스템·LVM을 지우고 쓴다.
+    /// 디스크의 파티션 표·파일 시스템·LVM을 삭제하고 사용한다.
     #[arg(long)]
     pub(crate) wipe: bool,
-    /// `--wipe`를 묻지 않고 한다(터미널이 아니면 필요하다).
+    /// `--wipe`를 확인 없이 실행한다(터미널이 아니면 필요하다).
     #[arg(long)]
     pub(crate) yes: bool,
     /// Task를 기다리지 않는다.
@@ -265,7 +265,7 @@ pub(crate) struct OsdAdd {
 
 #[derive(Subcommand)]
 pub(crate) enum CephPoolCmd {
-    /// Ceph 풀을 만들고 Orbivisor RBD 풀 NAME(사용자 `orbivisor`, 관리 conf)으로 등록한다.
+    /// Ceph 풀을 생성하고 Orbivisor RBD 풀 NAME(사용자 `orbivisor`, 관리 conf)으로 등록한다.
     Create {
         name: String,
         /// Ceph 풀 이름(기본: NAME)
@@ -274,23 +274,23 @@ pub(crate) enum CephPoolCmd {
         /// 복제 수 1~3(기본: min(3, OSD가 있는 호스트 수)). 1은 사본이 하나뿐이다.
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=3), conflicts_with = "ec")]
         size: Option<u8>,
-        /// 이레이저 코딩 K+M(예: 4+2): 데이터를 K조각과 패리티 M조각으로 나눠 둔다(데이터 풀 `{Ceph 풀}-data`).
-        /// 자리(호스트, `--failure-domain osd`면 OSD)가 K+M개 있어야 한다.
+        /// 이레이저 코딩 K+M(예: 4+2): 데이터를 데이터 청크 K개와 패리티 청크 M개로 분할해 저장한다(데이터 풀 `{Ceph 풀}-data`).
+        /// 배치 위치(호스트, `--failure-domain osd`면 OSD)가 K+M개 있어야 한다.
         #[arg(long, value_parser = parse_ec)]
         ec: Option<(u8, u8)>,
-        /// 이 장치 종류(hdd, ssd, nvme)의 OSD에만 둔다.
+        /// 이 장치 종류(hdd, ssd, nvme)의 OSD에만 저장한다.
         #[arg(long)]
         device_class: Option<String>,
-        /// 사본·조각을 나눠 두는 단위: host(기본 — 노드 하나를 잃어도 된다), osd(시험용 — 한 노드에 다 둘 수 있다),
-        /// rack·row·room(노드 레이블로 지은 CRUSH 층 — `ceph crush`, 계획 131-2)
+        /// 사본·청크를 분산하는 단위: host(기본 — 노드 하나를 잃어도 된다), osd(테스트용 — 한 노드에 모두 저장될 수 있다),
+        /// rack·row·room(노드 레이블로 구성한 CRUSH 계층 — `ceph crush`, 계획 131-2)
         #[arg(long, value_parser = ["host", "osd", "rack", "row", "room"])]
         failure_domain: Option<String>,
         /// Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// 이미 있는 Ceph 풀 POOL의 정책을 바꾼다(계획 131-1): 복제 수·min_size·장치 종류·장애 영역. 먼저 무엇이 일어나는지
-    /// (데이터 옮김, 장애 영역 하나를 잃을 때 I/O 멈춤)를 보이고 풀 이름을 다시 쳐서 확인한다.
+    /// 기존 Ceph 풀 POOL의 정책을 변경한다(계획 131-1): 복제 수·min_size·장치 종류·장애 영역. 먼저 예상되는 영향
+    /// (데이터 이동, 장애 영역 하나를 잃을 때 I/O 중단)을 표시하고 풀 이름을 다시 입력받아 확인한다.
     Policy(PoolPolicy),
 }
 
@@ -298,25 +298,25 @@ pub(crate) enum CephPoolCmd {
 pub(crate) struct PoolPolicy {
     /// Ceph 풀 이름(`ceph status`의 CEPH-POOL)
     pub(crate) pool: String,
-    /// 새 복제 수 1~3(min_size를 주지 않으면 Ceph 기본 셈으로 함께 맞춤)
+    /// 새 복제 수 1~3(min_size를 지정하지 않으면 Ceph 기본 계산식으로 함께 조정)
     #[arg(long, value_parser = clap::value_parser!(u8).range(1..=3))]
     pub(crate) size: Option<u8>,
-    /// 새 min_size(1~size): 사본이 이만큼 있어야 읽고 쓴다.
+    /// 새 min_size(1~size): 사본이 이만큼 있어야 읽고 쓸 수 있다.
     #[arg(long, value_parser = clap::value_parser!(u8).range(1..=3))]
     pub(crate) min_size: Option<u8>,
-    /// 새 장치 종류(hdd, ssd, nvme, 모든 OSD는 any). 주면 장애 영역도 새 값이다(기본 host).
+    /// 새 장치 종류(hdd, ssd, nvme, 모든 OSD는 any). 지정하면 장애 영역도 새 값으로 설정된다(기본 host).
     #[arg(long)]
     pub(crate) device_class: Option<String>,
-    /// 새 장애 영역(host, osd, rack, row, room). 주면 장치 종류도 새 값이다(기본 any).
+    /// 새 장애 영역(host, osd, rack, row, room). 지정하면 장치 종류도 새 값으로 설정된다(기본 any).
     #[arg(long, value_parser = ["host", "osd", "rack", "row", "room"])]
     pub(crate) failure_domain: Option<String>,
-    /// min_size 1(사본 하나만 남아도 쓰기를 받음)을 알고 한다.
+    /// min_size 1(사본이 하나만 남아도 쓰기를 허용)의 위험을 인지하고 실행한다.
     #[arg(long)]
     pub(crate) allow_min_size_one: bool,
-    /// 미리 보기만 한다(바꾸지 않음).
+    /// 미리 보기만 한다(변경하지 않음).
     #[arg(long)]
     pub(crate) preview: bool,
-    /// 묻지 않고 한다(터미널이 아니면 필요하다).
+    /// 확인 없이 실행한다(터미널이 아니면 필요하다).
     #[arg(long)]
     pub(crate) yes: bool,
     /// Task를 기다리지 않는다.
@@ -419,7 +419,7 @@ fn parse_ec(s: &str) -> Result<(u8, u8), String> {
 
 #[derive(Subcommand)]
 pub(crate) enum CephClientCmd {
-    /// 노드들(`--all`이면 위트니스가 아닌 모든 노드)에 Ceph 클라이언트 꾸러미(`ceph-common`·`qemu-block-extra`)를
+    /// 노드들(`--all`이면 위트니스가 아닌 모든 노드)에 Ceph 클라이언트 패키지(`ceph-common`·`qemu-block-extra`)를
     /// 설치한다.
     Install {
         #[arg(required_unless_present = "all", conflicts_with = "all")]

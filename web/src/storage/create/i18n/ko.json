@@ -1,25 +1,25 @@
 {
   "storageCreate": {
     "pool": {
-      "sentence": "{{kind}} 풀 {{name}}을(를) {{place}}에, {{where}}에 만듭니다.",
+      "sentence": "{{kind}} 풀 {{name}}을(를) {{place}}에, {{where}}에 생성합니다.",
       "allNodes": "모든 노드",
       "everyNode": "모든 노드",
       "someNodes_one": "노드 {{count}}대",
       "someNodes_other": "노드 {{count}}대",
       "useIso": "ISO 이미지",
-      "onlyDisks": "이 종류는 VM 디스크만 담습니다. 디렉터리·NFS 풀은 ISO 이미지와 백업도 담습니다.",
+      "onlyDisks": "이 종류는 VM 디스크만 저장합니다. 디렉터리·NFS 풀은 ISO 이미지와 백업도 저장합니다.",
       "why": {
-        "name": "종류 이름에서, 아직 안 쓰는 이름",
+        "name": "종류 이름 기준, 아직 사용하지 않는 이름",
         "allNodes": "모든 노드(기본)",
-        "folder": "보던 폴더"
+        "folder": "현재 보고 있던 폴더"
       },
       "kindShort": {
-        "dir": "노드마다의 디렉터리, 또는 모든 노드가 함께 보는 마운트",
-        "nfs": "모든 노드가 마운트하는 NFS 내보내기",
-        "lvm-thin": "노드마다 볼륨 그룹 안의 thin 볼륨",
-        "zfs": "노드마다 ZFS 데이터셋 안의 zvol",
-        "rbd": "Ceph 풀 안의 블록 이미지",
-        "lvm-shared": "모든 노드가 보는 SAN LUN 위 볼륨 그룹 하나"
+        "dir": "노드별 디렉터리 또는 모든 노드가 공유하는 마운트",
+        "nfs": "모든 노드가 마운트하는 NFS export",
+        "lvm-thin": "노드별 볼륨 그룹의 thin 볼륨",
+        "zfs": "노드별 ZFS 데이터셋의 zvol",
+        "rbd": "Ceph 풀의 블록 이미지",
+        "lvm-shared": "모든 노드가 접근하는 SAN LUN의 볼륨 그룹 하나"
       },
       "preset": {
         "local-dir": "노드 로컬 디렉터리",
@@ -27,121 +27,121 @@
         "ceph-rbd": "Ceph RBD"
       }
     },
-    "free": "{{size}} 남음",
+    "free": "{{size}} 여유",
     "store": {
-      "sentence": "백업 저장소 {{name}}을(를) {{where}}에 만듭니다({{encryption}}).",
+      "sentence": "백업 저장소 {{name}}을(를) {{where}}에 생성합니다({{encryption}}).",
       "backend": {
-        "pool": "백업을 담는 디렉터리·NFS 풀",
-        "s3": "이 클러스터 밖 S3 호환 서비스의 버킷"
+        "pool": "백업을 저장하는 디렉터리·NFS 풀",
+        "s3": "이 클러스터 외부의 S3 호환 서비스 버킷"
       },
-      "access": "새로·붙이기",
+      "access": "신규·기존",
       "fresh": "새 저장소",
-      "attach": "읽기 전용으로 붙이기(저장소 {{id}})",
-      "lockOff": "끔",
+      "attach": "읽기 전용으로 연결(저장소 {{id}})",
+      "lockOff": "사용 안 함",
       "lockDays_one": "{{count}}일",
       "lockDays_other": "{{count}}일",
       "gc": "정리",
       "verify": "검증",
-      "verifyOff": "끔",
+      "verifyOff": "사용 안 함",
       "daily": "매일 {{at}}",
-      "newPool": "백업 풀 만들기",
+      "newPool": "백업 풀 생성",
       "why": {
-        "name": "아직 안 쓰는 이름"
+        "name": "사용하지 않은 이름"
       }
     },
     "volume": {
-      "created": "볼륨 {{name}}을(를) 만드는 중입니다.",
-      "noPool": "켜진 노드에서 볼륨을 둘 수 있는 스토리지 풀이 없습니다.",
+      "created": "볼륨 {{name}}을(를) 생성하는 중입니다.",
+      "noPool": "온라인 노드에서 볼륨을 저장할 수 있는 스토리지 풀이 없습니다.",
       "why": {
         "format": "풀의 기본 형식",
-        "sourcePool": "원본의 풀(복사는 같은 풀 안에서)",
+        "sourcePool": "원본의 풀(사본은 같은 풀에 유지)",
         "sourceFormat": "원본의 형식"
       },
       "source": "원본",
       "empty": "빈 볼륨",
-      "sourceHint": "기존 디스크 볼륨(올린 이미지 포함)을 복사해 만듭니다. 복사는 같은 풀 안에서 하고, 크기는 원본 이상이어야 합니다.",
-      "tooSmall": "원본({{size}})보다 작게 만들 수 없습니다.",
+      "sourceHint": "기존 디스크 볼륨(업로드한 이미지 포함)을 복사해 생성합니다. 사본은 같은 풀에 저장되며, 크기는 원본 이상이어야 합니다.",
+      "tooSmall": "원본({{size}})보다 작게 생성할 수 없습니다.",
       "encryption": "암호화",
       "plain": "암호화 안 함",
-      "encryptionHint": "키 공급자가 감싼 디스크 키로 볼륨을 암호화합니다(LUKS). 암호화 VM은 암호화 볼륨만 쓸 수 있습니다."
+      "encryptionHint": "키 공급자가 래핑한 디스크 키로 볼륨을 암호화합니다(LUKS). 암호화 VM은 암호화 볼륨만 사용할 수 있습니다."
     },
     "image": {
-      "isoTitle": "ISO 이미지 더하기",
-      "diskTitle": "데이터 디스크 올리기",
-      "url": "또는 URL에서 받기",
-      "fileHint": "파일을 여기에 끌어 놓거나 고르세요. {{node}}를 거쳐 올립니다.",
-      "source": "올릴 파일을 고르거나 받을 URL을 넣으세요.",
-      "uploading": "{{name}}을(를) 올리는 중입니다.",
-      "downloading": "{{name}}을(를) 받는 중입니다.",
+      "isoTitle": "ISO 이미지 추가",
+      "diskTitle": "데이터 디스크 업로드",
+      "url": "또는 URL에서 다운로드",
+      "fileHint": "파일을 여기에 끌어 놓거나 선택하세요. {{node}}를 통해 업로드합니다.",
+      "source": "업로드할 파일을 선택하거나 다운로드할 URL을 입력하세요.",
+      "uploading": "{{name}}을(를) 업로드하는 중입니다.",
+      "downloading": "{{name}}을(를) 다운로드하는 중입니다.",
       "why": {
         "source": "파일 이름에서",
-        "home": "파일이 있는 풀(옮기기만)",
-        "detected": "파일 머리에서"
+        "home": "파일이 있는 풀(이동만)",
+        "detected": "파일 헤더에서 감지"
       },
       "folder": "또는 풀 가져오기 폴더에서",
-      "folderHint": "디렉터리·NFS 풀의 import/ 폴더에 넣은 파일입니다. 같은 풀에 두면 복사하지 않고 옮기고, 다른 풀이면 변환한 뒤 폴더에서 지웁니다.",
-      "folderEmpty": "디렉터리·NFS 풀의 import/ 폴더에 파일을 넣으면 15초 안에 여기 보입니다(복사 중에는 .part로 끝나는 이름으로).",
-      "folderFormat": "이 파일의 형식을 알아보지 못했습니다. 원본 형식을 고르세요.",
+      "folderHint": "디렉터리·NFS 풀의 import/ 폴더에 있는 파일입니다. 같은 풀에 저장하면 복사하지 않고 이동하고, 다른 풀이면 변환한 뒤 폴더에서 삭제합니다.",
+      "folderEmpty": "디렉터리·NFS 풀의 import/ 폴더에 파일을 추가하면 15초 안에 여기에 표시됩니다(복사 중에는 .part로 끝나는 이름을 사용하세요).",
+      "folderFormat": "이 파일의 형식을 인식하지 못했습니다. 원본 형식을 선택하세요.",
       "importing": "{{name}}을(를) 가져오는 중입니다.",
-      "osHint": "OS 이미지처럼 보입니다 — VM마다 복사해 쓰는 OS 이미지라면 이미지 화면에서 올리세요.",
-      "osHintLink": "이미지 화면에서 올리기"
+      "osHint": "OS 이미지로 보입니다 — 새 VM마다 복사해 사용할 이미지라면 이미지 화면에서 업로드하세요.",
+      "osHintLink": "이미지 화면에서 업로드"
     },
     "backupStores": {
       "accessKeyId": "액세스 키 ID",
       "bucket": "버킷",
-      "caHint": "끝점 인증서를 서명한 CA의 PEM입니다. 비우면 시스템 루트를 믿습니다.",
+      "caHint": "엔드포인트 인증서에 서명한 CA의 PEM입니다. 비우면 시스템 루트를 신뢰합니다.",
       "caPem": "CA 인증서(선택)",
-      "createDescription": "조각을 둘 곳, 암호화 여부, 공간 정리와 검증 시각을 고릅니다.",
-      "created": "백업 저장소 {{name}}을(를) 만들었습니다. 초기화 중입니다.",
-      "endpoint": "끝점",
+      "createDescription": "청크를 저장할 위치, 암호화 여부, 공간 정리와 검증 시각을 선택합니다.",
+      "created": "백업 저장소 {{name}}을(를) 생성했습니다. 초기화 중입니다.",
+      "endpoint": "엔드포인트",
       "endpointHint": "https:// 주소입니다. 예: https://s3.eu-central-1.amazonaws.com, MinIO 주소",
       "key": {
-        "confirmFirst": "닫기 전에 복구 키를 보관했다고 확인하세요. 키는 지금만 보입니다."
+        "confirmFirst": "닫기 전에 복구 키를 보관했는지 확인하세요. 키는 지금만 표시됩니다."
       },
       "pathStyle": "경로 방식 주소(MinIO, Ceph RGW)",
-      "poolHint": "백업을 담는 디렉터리·NFS 풀입니다. 저장소는 풀 안 store/<id>에 둡니다.",
+      "poolHint": "백업을 저장하는 디렉터리·NFS 풀입니다. 저장소는 풀의 store/<id>에 생성됩니다.",
       "prefix": "접두사(선택)",
-      "prefixHint": "버킷 안 폴더입니다. 예: orbivisor/. 비우면 버킷 전체를 씁니다.",
-      "readOnlyHint": "다른 클러스터가 주인인 저장소를 복원용으로 엽니다(재해 복구). 백업·지우기·공간 정리는 막히고, 스캔이 그 백업을 여기에 더합니다.",
+      "prefixHint": "버킷 내 폴더입니다. 예: orbivisor/. 비우면 버킷 전체를 사용합니다.",
+      "readOnlyHint": "다른 클러스터가 소유한 저장소를 복원용으로 엽니다(재해 복구). 백업·삭제·공간 정리는 차단되고, 스캔이 해당 백업을 여기에 추가합니다.",
       "region": "리전",
       "s3Advanced": "더 보기: 리전·접두사·경로 방식·CA",
-      "secretHint": "클러스터 데이터베이스에만 두고 다시 보이지 않습니다.",
+      "secretHint": "클러스터 데이터베이스에만 저장되며 다시 표시되지 않습니다.",
       "secretKey": "비밀 액세스 키",
       "section": {
         "backend": "저장 위치",
         "lock": "백업 잠금"
       },
       "storeId": "저장소 ID",
-      "storeIdHint": "풀의 store/ 아래 디렉터리 이름입니다. 저장소를 만든 클러스터가 씁니다."
+      "storeIdHint": "풀의 store/ 아래 디렉터리 이름입니다. 저장소를 생성한 클러스터가 기록합니다."
     },
     "downloads": {
       "sha256": "SHA-256 (선택)",
-      "sha256Hint": "배포처 체크섬 파일의 16진 64자입니다."
+      "sha256Hint": "배포처 체크섬 파일의 16진수 64자입니다."
     },
     "help": {
       "backupStores": {
-        "accessKeyId": "버킷의 객체를 읽고·쓰고·목록을 보고·지울 수 있는 S3 사용자의 액세스 키 ID입니다(지우기가 안 되면 공간 정리가 실패해 공간이 계속 늡니다).",
-        "bucket": "조각을 둘 S3 버킷 이름입니다. 미리 만들어 두세요.",
-        "name": "화면과 백업 일정에서 이 저장소를 부를 이름입니다. 소문자·숫자·-만(-로 시작·끝 안 됨) 씁니다.",
-        "region": "버킷이 있는 리전입니다. 예: us-east-1. MinIO처럼 리전이 없으면 보통 us-east-1을 씁니다."
+        "accessKeyId": "버킷의 객체를 읽기·쓰기·목록 조회·삭제할 수 있는 S3 사용자의 액세스 키 ID입니다(삭제 권한이 없으면 공간 정리가 실패해 사용량이 계속 늘어납니다).",
+        "bucket": "청크를 저장할 S3 버킷 이름입니다. 미리 생성해 두세요.",
+        "name": "화면과 백업 일정에서 이 저장소에 사용할 이름입니다. 소문자·숫자·-만 사용할 수 있습니다(-로 시작·끝 불가).",
+        "region": "버킷이 있는 리전입니다. 예: us-east-1. MinIO처럼 리전이 없으면 보통 us-east-1을 사용합니다."
       },
       "downloads": {
-        "pool": "받은 파일을 둘 스토리지 풀입니다. 여러 노드의 VM이 쓸 것이면 공유 풀이 좋습니다.",
-        "url": "받을 파일의 http·https 주소입니다. 풀을 쓰는 노드가 이 주소에 직접 닿아야 합니다."
+        "pool": "다운로드한 파일을 저장할 스토리지 풀입니다. 여러 노드의 VM이 사용한다면 공유 풀을 권장합니다.",
+        "url": "다운로드할 파일의 http·https 주소입니다. 풀을 사용하는 노드가 이 주소에 직접 연결할 수 있어야 합니다."
       },
       "pools": {
-        "cephPool": "Ceph에 이미 만든 RBD 풀 이름입니다. Orbivisor가 세운 Ceph라면 Ceph 화면에서 만든 풀을 쓰세요.",
-        "dataset": "노드에 이미 있는 ZFS 데이터셋입니다(예: tank/opl, `zfs list`로 확인). VM 디스크는 그 아래 zvol로 생깁니다.",
-        "name": "화면과 VM 설정에서 이 풀을 부를 이름입니다. 소문자·숫자·-만(-로 시작·끝 안 됨) 쓰고, 만든 뒤에는 바꿀 수 없습니다.",
-        "namespace": "한 Ceph 풀을 여러 클러스터가 나눠 쓸 때 이름을 구분하는 칸입니다. 보통 비워 둡니다.",
-        "sharedVg": "모든 노드가 보는 LUN 위에 만든 공유 볼륨 그룹 이름입니다(`vgs`로 확인).",
-        "thinpool": "쓴 만큼만 디스크를 차지하는 LVM 영역 이름입니다. `lvs`에서 속성이 'twi'로 시작하는 것.",
+        "cephPool": "Ceph에 이미 생성된 RBD 풀 이름입니다. Orbivisor가 관리하는 Ceph라면 Ceph 화면에서 생성한 풀을 사용하세요.",
+        "dataset": "노드에 이미 있는 ZFS 데이터셋입니다(예: tank/opl, `zfs list`로 확인). VM 디스크는 그 아래 zvol로 생성됩니다.",
+        "name": "화면과 VM 설정에서 이 풀에 사용할 이름입니다. 소문자·숫자·-만 사용할 수 있고(-로 시작·끝 불가), 생성한 뒤에는 변경할 수 없습니다.",
+        "namespace": "한 Ceph 풀을 여러 클러스터가 공유할 때 이름을 구분하는 필드입니다. 보통 비워 둡니다.",
+        "sharedVg": "모든 노드가 접근하는 LUN에 생성된 공유 볼륨 그룹 이름입니다(`vgs`로 확인).",
+        "thinpool": "VM이 실제로 기록한 만큼만 공간을 사용하는 LVM 영역 이름입니다. `lvs`에서 속성이 'twi'로 시작합니다.",
         "vg": "노드에 이미 있는 LVM 볼륨 그룹 이름입니다(`vgs`로 확인)."
       },
       "volumes": {
-        "name": "디스크를 부를 이름입니다. VM 설정에서 이 이름으로 붙입니다.",
-        "pool": "디스크를 둘 스토리지 풀입니다. 공유 풀이면 VM을 다른 노드로 빨리 옮길 수 있습니다.",
-        "size": "VM에 보일 디스크 크기입니다. qcow2면 쓴 만큼만 실제로 차지합니다. 나중에 늘릴 수만 있습니다."
+        "name": "디스크 이름입니다. VM 설정에서 이 이름으로 연결합니다.",
+        "pool": "디스크를 저장할 스토리지 풀입니다. 공유 풀이면 VM을 다른 노드로 빠르게 마이그레이션할 수 있습니다.",
+        "size": "VM에 표시될 디스크 크기입니다. qcow2면 기록한 만큼만 실제 공간을 사용합니다. 나중에 늘릴 수만 있습니다."
       }
     },
     "pools": {
@@ -151,28 +151,28 @@
       "cephUser": "Ceph 사용자(선택)",
       "cephUserHint": "client. 없는 Ceph 클라이언트 ID입니다. 비우면 admin입니다.",
       "connection": "연결 정보",
-      "created": "스토리지 풀 {{name}}을(를) 만들었습니다.",
+      "created": "스토리지 풀 {{name}}을(를) 생성했습니다.",
       "dataset": "데이터셋",
       "errors": {
-        "nodesGone": "고른 노드가 더 이상 클러스터에 없습니다. 다시 고르세요.",
+        "nodesGone": "선택한 노드가 더 이상 클러스터에 없습니다. 다시 선택하세요.",
         "path": "절대 경로(/로 시작)를 입력하세요."
       },
-      "export": "내보내기 경로",
-      "exportHint": "서버가 내보내는 절대 경로입니다(예: /srv/vm).",
+      "export": "export 경로",
+      "exportHint": "서버가 export하는 절대 경로입니다(예: /srv/vm).",
       "iscsi": "iSCSI 타깃에 로그인",
-      "iscsiHint": "각 노드가 볼륨 그룹을 쓰기 전에 타깃에 로그인합니다. 파이버 채널처럼 노드가 이미 LUN을 보면 고르지 마세요.",
+      "iscsiHint": "각 노드가 볼륨 그룹을 사용하기 전에 타깃에 로그인합니다. 파이버 채널처럼 노드가 이미 LUN을 인식하면 선택하지 마세요.",
       "namespace": "네임스페이스(선택)",
       "nodes": "노드",
-      "nodesHint": "모두 비워 두면 모든 노드에서 씁니다.",
+      "nodesHint": "모두 선택하지 않으면 모든 노드에서 사용합니다.",
       "options": "마운트 옵션(선택)",
-      "optionsHint": "nosuid,nodev,noexec,retry=0 뒤에 붙여 mount -o에 넘길 쉼표 목록입니다(예: vers=4.2,hard).",
+      "optionsHint": "nosuid,nodev,noexec,retry=0 뒤에 추가해 mount -o에 전달할 쉼표 구분 목록입니다(예: vers=4.2,hard).",
       "path": "디렉터리",
       "pathHint": "노드의 절대 경로입니다.",
       "portal": "iSCSI 포털",
-      "portalHint": "호스트 이름이나 IP 주소에 포트를 붙일 수 있습니다(예: san.lan:3260, [fd00::5]:3260).",
+      "portalHint": "호스트 이름이나 IP 주소이며 포트를 추가할 수 있습니다(예: san.lan:3260, [fd00::5]:3260).",
       "server": "NFS 서버",
       "serverHint": "호스트 이름 또는 IP 주소입니다.",
-      "sharedHint": "모든 노드가 이 경로에서 같은 파일을 보면 고르세요(예: Orbivisor 밖에서 마운트한 NFS 공유).",
+      "sharedHint": "모든 노드가 이 경로에서 같은 파일을 볼 수 있으면 선택하세요(예: Orbivisor 외부에서 마운트한 NFS 공유).",
       "target": "iSCSI 타깃",
       "targetHint": "타깃 이름입니다(예: iqn.2003-01.org.example:storage).",
       "thinpool": "Thin pool",

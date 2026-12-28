@@ -4,27 +4,27 @@
     "accounts": "ACME 계정",
     "dnsProviders": "DNS 공급자",
     "emptyCertificates": "인증서가 없습니다.",
-    "emptyCertificatesHint": "인증서를 더하면 브라우저가 믿는 인증서를 받아 모든 노드에 끼웁니다. 그 전까지는 클러스터 CA 인증서를 씁니다.",
-    "needAccount": "인증서를 받으려면 먼저 아래에서 ACME 계정(인증 기관에 등록한 계정)을 하나 더하세요.",
+    "emptyCertificatesHint": "인증서를 추가하면 브라우저가 신뢰하는 인증서를 발급받아 모든 노드에 설치합니다. 그 전까지는 클러스터 CA 인증서를 사용합니다.",
+    "needAccount": "인증서를 발급받으려면 먼저 아래에서 ACME 계정(인증 기관에 등록한 계정)을 추가하세요.",
     "emptyAccounts": "ACME 계정이 없습니다.",
     "emptyDns": "DNS 공급자가 없습니다.",
-    "issued": "받은 인증서",
-    "notIssued": "아직 받지 않음",
+    "issued": "발급됨",
+    "notIssued": "아직 발급 안 됨",
     "expired": "만료됨",
     "expiresIn_one": "{{count}}일 남음",
     "expiresIn_other": "{{count}}일 남음",
     "renewAt": "{{date}} 갱신",
-    "failures_one": "실패 {{count}}번",
-    "failures_other": "실패 {{count}}번",
-    "deleteTitle": "{{name}}을(를) 지울까요?",
+    "failures_one": "실패 {{count}}회",
+    "failures_other": "실패 {{count}}회",
+    "deleteTitle": "{{name}}을(를) 삭제할까요?",
     "deleteHint": {
-      "account": "계정을 클러스터에서 지웁니다. 이 계정을 쓰는 인증서를 먼저 지워야 합니다.",
-      "dns": "DNS 공급자를 지웁니다. 이 공급자를 쓰는 인증서를 먼저 지워야 합니다.",
-      "certificate": "인증서를 더 갱신하거나 끼우지 않습니다. 리스너는 내부 CA 인증서로 돌아갑니다."
+      "account": "계정을 클러스터에서 삭제합니다. 이 계정을 사용하는 인증서를 먼저 삭제해야 합니다.",
+      "dns": "DNS 공급자를 삭제합니다. 이 공급자를 사용하는 인증서를 먼저 삭제해야 합니다.",
+      "certificate": "인증서를 더 이상 갱신하거나 설치하지 않습니다. 리스너는 내부 CA 인증서로 전환됩니다."
     },
     "scope": {
       "shared": "공유",
-      "per_node": "노드마다"
+      "per_node": "노드별"
     },
     "dnsKinds": {
       "cloudflare": "Cloudflare",
@@ -34,8 +34,8 @@
       "hook": "훅 스크립트"
     },
     "account": {
-      "open": "계정 더하기",
-      "title": "ACME 계정 더하기",
+      "open": "계정 추가",
+      "title": "ACME 계정 추가",
       "check": "확인",
       "checked": "계정 {{name}}이(가) CA에 등록되어 있습니다.",
       "registered": "등록됨",
@@ -43,17 +43,17 @@
       "error": "오류"
     },
     "dns": {
-      "open": "DNS 공급자 더하기"
+      "open": "DNS 공급자 추가"
     },
     "cert": {
-      "open": "인증서 더하기"
+      "open": "인증서 추가"
     },
-    "intro": "브라우저가 경고 없이 믿는 HTTPS 인증서를 Let's Encrypt 같은 무료 인증 기관에서 자동으로 받고, 만료 전에 알아서 갱신합니다. 순서: ① ACME 계정 더하기 → ② (필요하면) DNS 공급자 → ③ 인증서 더하기.",
-    "emptyAccountsHint": "인증 기관(예: Let's Encrypt)에 등록할 계정입니다. 이메일과 약관 동의만 있으면 됩니다.",
-    "emptyDnsHint": "와일드카드 이름(*.example.com)이나 밖에서 포트 80이 닿지 않는 노드에 필요합니다. 아니면 없어도 됩니다.",
-    "pageHint": "ACME CA(Let's Encrypt·ZeroSSL·사내 step-ca)에서 API·웹 리스너의 공개 인증서를 받습니다. 리더가 주문하고 갱신하며, 노드는 재시작하지 않고 바꿔 끼웁니다.",
+    "intro": "브라우저가 신뢰하는 HTTPS 인증서를 Let's Encrypt 같은 인증 기관에서 무료로 발급받고, 만료 전에 자동으로 갱신합니다. 순서: ① ACME 계정 추가 → ② (필요하면) DNS 공급자 → ③ 인증서 추가.",
+    "emptyAccountsHint": "인증 기관(예: Let's Encrypt)에 등록할 계정입니다. 이메일과 약관 동의만 필요합니다.",
+    "emptyDnsHint": "와일드카드 이름(*.example.com)을 사용하거나 인터넷에서 포트 80으로 연결할 수 없는 노드에 필요합니다. 그 외에는 건너뛰어도 됩니다.",
+    "pageHint": "ACME CA(Let's Encrypt·ZeroSSL·사내 step-ca)에서 API·웹 리스너의 공개 인증서를 발급받습니다. 리더가 발급을 요청하고 갱신하며, 노드는 재시작 없이 교체합니다.",
     "renewNow": "지금 갱신",
-    "forLoadBalancers": "부하 분산기용",
-    "notAttached": "부하 분산기의 TLS 리스너에 붙이면 받기 시작합니다."
+    "forLoadBalancers": "로드 밸런서용",
+    "notAttached": "로드 밸런서의 TLS 리스너에 연결하면 발급을 요청합니다."
   }
 }

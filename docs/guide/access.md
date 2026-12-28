@@ -84,7 +84,7 @@ cargo build -p orbivisord --release --features web-ui     # web/dist를 바이�
   **클러스터 전체에서** 잠근다(사용자 상태 `lockout`, 감사 `user.locked`). 잠긴 동안은 비밀번호를 보지 않고 틀린 비밀번호와 같은
   **401** `invalid_credentials`다 — 잠금 사이에 맞는 비밀번호를 알아내지 못하게, 응답으로 없는 사용자와 구별되지 않게(웹 문구는 "틀렸거나
   계정이 잠겼습니다"). 실패 수는 여러 노드에서 한꺼번에 틀려도 잃지 않게 revision을 보고 쓴다. `lockout_minutes`가 지나면 풀리고, 관리자는
-  사용자 화면의 잠김 칩과 "잠금 풀기", `orbivisorctl user unlock NAME`, `POST /api/v1/users/{key}/unlock`으로 바로 푼다. 맞게 로그인하면 실패
+  사용자 화면의 잠김 칩과 "잠금 해제", `orbivisorctl user unlock NAME`, `POST /api/v1/users/{key}/unlock`으로 바로 푼다. 맞게 로그인하면 실패
   수가 0으로 돌아간다. 관리자가 모두 잠기면 노드에서 root로 `orbivisorctl user unlock NAME --local`(제어 소켓 — 로그인 없이, journald에
   남는다). 잠금은 남이 일부러 걸 수 있으므로(서비스 거부) 기본은 30분 뒤 저절로 풀린다 — `0`(관리자만 풂)은 관리자가 둘 이상일 때 쓴다.
   실패 수는 맞게 로그인하거나 잠금이 풀릴 때만 0이 된다(오래된 실패도 센다).
@@ -92,17 +92,17 @@ cargo build -p orbivisord --release --features web-ui     # web/dist를 바이�
   (`PUT /users/{key}`의 `must_change_password: false`로 끈다, 만들 때는 `must_change_password: true`로 켠다 — 웹은 둘 다 켬이 기본).
   사용 기간이 지난 비밀번호도 같다. 그 세션은 `whoami`·로그아웃·정책 읽기·자기 비밀번호 바꾸기 밖에는 **403**
   `password_change_required`이고 웹은 바꾸기 화면만 보인다. API 토큰에는 걸지 않는다(토큰은 따로 기한이 있다).
-- **유휴 시간 끊기**(계획 127, 관리 › 보안 › 세션, 설정 `sessions.idle_minutes` — 기본 30분, 0은 끔, 5~1440). 웹 세션이 그만큼 사용자 활동
+- **유휴 시간 제한**(계획 127, 관리 › 보안 › 세션, 설정 `sessions.idle_minutes` — 기본 30분, 0은 끔, 5~1440). 웹 세션이 그만큼 사용자 활동
   없이 지나면 서버가 끝낸다(**401**, 세션을 지운다). 웹은 사용자가 1분 넘게 입력하지 않았을 때의 자동 새로 고침에 머리글
   `Orbivisor-Idle: 1`을 달아 활동으로 치지 않게 하고, 끝나기 1분 전에 "곧 로그아웃됩니다"(계속 쓰기·로그아웃)를 묻는다. 콘솔 화면의 키
   입력도 활동이다. 마지막 입력 시각은 탭끼리 나눈다(쓰지 않는 탭이 일하는 탭을 로그아웃시키지 않게). 세션이 끝나면 그 세션으로 연 콘솔도
   2초 안에 닫힌다. 머리글이 없는 요청(옛 웹·스크립트)은 활동이다. 노드가 마지막 사용을 1분에 한 번 적으므로 서버는 1분 더 너그럽다.
   로그인에서 12시간이 지나면 활동과 상관없이 끝나는 것(절대 수명)은 전과 같다. API 토큰에는 걸지 않는다.
 - **로그인 경고문**(계획 127, 관리 › 보안 › 로그인 경고문, 설정 `login_notice`). 로그인 화면 위에 보일 글(최대 2000자, 글 그대로 —
-  HTML 아님, 제어 문자는 줄바꿈·탭만). "동의 받기"(`require_ack`)를 켜면 체크해야 로그인 단추와 SSO 단추가 열리고, 서버도
+  HTML 아님, 제어 문자는 줄바꿈·탭만). "동의 필수"(`require_ack`)를 켜면 체크해야 로그인 단추와 SSO 단추가 열리고, 서버도
   `acknowledge_notice: true`가 없는 비밀번호 로그인을 **400** `notice_not_acknowledged`로, `ack=1`이 없는 SSO 시작
 (`/auth/oidc/{realm}/start`)을 `/login?error=notice_not_acknowledged`로 돌려보낸다(감사의 로그인 줄로 누가 언제 들어왔는지
-  남는다). "노드에도 보이기"(`nodes`)를 켜면 노드마다 `/etc/issue`(로컬 콘솔)·`/etc/issue.net`과 sshd 드롭인
+  남는다). "노드에도 표시"(`nodes`)를 켜면 노드마다 `/etc/issue`(로컬 콘솔)·`/etc/issue.net`과 sshd 드롭인
   `/etc/ssh/sshd_config.d/00-orbivisor-banner.conf`(`Banner`)를 쓴다 — 잠금 모드와 같은 길(`sshd -t`가 통과할 때만, 처음 파일은
   `{data_dir}/banner-originals/`에 두었다가 끄면 되돌림). 읽기 `GET /api/v1/auth/login-notice`는 인증이 없다(로그인 화면에 보이는 글이다).
 - **프록시 뒤.** IP는 연결의 주소다. 리버스 프록시 뒤에 두면 모든 요청이 프록시 IP로 보이므로, 한 사람이 20번 틀리면
@@ -208,7 +208,7 @@ orbivisorctl login --server https://10.0.0.11:8006 --realm corp --user alice  # 
     `has_bind_password`로 있는지만 보인다. 바꾸기(`PUT`)에서 필드를 빼면 저장된 값을 두는데, `url`·`bind_dn`·`ca_pem`이
     모두 그대로일 때만이다: 하나라도 바꾸면서 빼면 **400** `invalid_request`("bind_password must be given again when url,
     bind_dn or ca_pem changes" — 저장된 비밀번호를 다른 서버나 계정으로 보내지 않는다). `""`이면 지우므로 `bind_dn`도 함께
-    빼야 한다(`--clear-bind-dn`, 웹은 "저장된 비밀번호 지우기"와 바인드 DN 비우기).
+    빼야 한다(`--clear-bind-dn`, 웹은 "저장된 비밀번호 삭제"와 바인드 DN 비우기).
   - 서버는 저장·비교하기 전에 `url`·`bind_dn`의 앞뒤 공백을 떼고, `ca_pem`은 CRLF를 LF로 바꾼 뒤 앞뒤 공백을 뗀다(만들기·바꾸기
     모두). 그래서 끝 줄바꿈이 있는 CA 파일(`--ca-file`)로 만든 영역을 웹에서 고쳐도 같은 CA로 보고 비밀번호를 그대로 둔다.
   - `user_filter`(`--user-filter`, 기본 `(&(objectClass=person)(uid={username}))`): `{username}`이 정확히 한 번 있어야
@@ -249,14 +249,14 @@ orbivisorctl login --server https://10.0.0.11:8006 --realm corp --user alice  # 
   IP만 센다.
 - **감사 로그.** 영역 로그인의 `detail`은 `username=alice realm=corp`이다(이름 형식이 아니면 `<invalid>`). 영역 만들기·고치기·
   지우기·시험은 다른 바꾸는 요청처럼 적히고, 서비스 계정·사용자 비밀번호는 어디에도 넣지 않는다.
-- **시험 동작.** `orbivisorctl realm test`(웹: 영역의 "시험", API `POST /api/v1/realms/{key}/actions/test {"username","password"}`,
+- **시험 동작.** `orbivisorctl realm test`(웹: 영역의 "테스트", API `POST /api/v1/realms/{key}/actions/test {"username","password"}`,
   admin)는 로그인과 같은 순서를 `connect`·`service_bind`·`search`·`user_bind`·`groups` 단계로 돌려 단계마다 성공·실패와
   내용, 찾은 DN, 그룹 값, 정해질 역할을 보인다. 실패한 단계에서 멈춘다. 사용자·세션을 만들지 않고 시도 제한에도 세지
   않으며 비밀번호는 응답에 없다. orbivisorctl은 실패한 단계가 있으면 오류로 끝난다(역할만 없으면 성공 — `role: none`).
 - **웹.** 로그인 화면은 `local` 말고도 영역이 있으면 영역 고르기를 보인다(기본 "로컬 사용자", 영역은 표시 이름이나 이름).
   "인증 영역" 메뉴(admin에게만, 사용자 다음): 목록(이름, 표시 이름, 종류, URL), LDAP 영역 만들기·고치기(바인드 비밀번호는
-  비워 두면 그대로, "저장된 비밀번호 지우기"로 지움 — 서버와 같은 규칙으로 URL·바인드 DN·CA를 바꾸면 비밀번호를 다시
-  넣으라고(바인드 DN만 비웠으면 "저장된 비밀번호 지우기"를 고르라고), 바인드 DN에 비밀번호가 없거나 지우기에 바인드 DN이
+  비워 두면 그대로, "저장된 비밀번호 삭제"로 지움 — 서버와 같은 규칙으로 URL·바인드 DN·CA를 바꾸면 비밀번호를 다시
+  넣으라고(바인드 DN만 비웠으면 "저장된 비밀번호 삭제"를 고르라고), 바인드 DN에 비밀번호가 없거나 지우기에 바인드 DN이
   남으면 저장 전에 알린다, 그룹 → 역할 표 더하기·빼기,
   기본 역할), 지우기, 시험 대화상자(단계 표,
   DN, 그룹, 정해질 역할). 사용자 목록에 영역 열(로컬 사용자는 `local`)이 있다.
@@ -363,7 +363,7 @@ orbivisorctl realm set-oidc kc --clear-ca --clear-default-role --clear-groups
     보인다. 바꾸기(`PUT`)에서 빼면 저장된 값을 두는데 `issuer`·`client_id`·`ca_pem`이 모두 그대로일 때만이다: 하나라도
     바꾸면서 빼면 **400** `invalid_request`("client_secret must be given again when issuer, client_id or ca_pem changes" —
     저장된 비밀을 다른 IdP·클라이언트로 보내지 않는다). 저장된 비밀이 없으면(공개 클라이언트) 이 규칙은 없다. `""`이면
-    지운다(`--clear-client-secret`, 웹은 "저장된 비밀 지우기(공개 클라이언트)").
+    지운다(`--clear-client-secret`, 웹은 "저장된 비밀 삭제(공개 클라이언트)").
   - 서버는 저장·비교 전에 `issuer`·`client_id`의 앞뒤 공백을 떼고 `ca_pem`은 LDAP처럼 다듬는다(CRLF → LF, 앞뒤 공백).
   - `scopes`(`--scope`, 여러 번, 기본 `openid` `profile` `email`): `openid`가 있어야 하고 값마다 공백 없는 비어 있지 않은 글.
     authorization 요청에 공백으로 이어 보낸다. `set-oidc`에서 주면 목록 전체를 바꾼다.
@@ -430,7 +430,7 @@ orbivisorctl realm set-oidc kc --clear-ca --clear-default-role --clear-groups
   `/auth/oidc/callback`이다. `detail`은 성공이면 `realm=kc username=alice`(사용자는 그 외부 사용자), 실패면
   `realm=kc error=no_role`이고 쿠키를 확인하기 전 실패는 `realm=<unknown>`이다. 실패 원인은 적지 않고 코드만이다(원인은 orbivisord
   로그). 쿼리(코드·`state`)와 토큰은 어디에도 적지 않는다. 시작은 적지 않는다.
-- **시험 동작.** `orbivisorctl realm test <영역>`(웹: 영역의 "시험", API `POST /api/v1/realms/{key}/actions/test`를 본문 없이)은
+- **시험 동작.** `orbivisorctl realm test <영역>`(웹: 영역의 "테스트", API `POST /api/v1/realms/{key}/actions/test`를 본문 없이)은
   `discovery`(문서 받기, issuer 같음, 끝점 https)와 `jwks`(쓸 수 있는 RS256·ES256 키 수, 없으면 실패) 단계를 캐시 없이
   돌린다. 아무도 로그인하지 않으므로 클라이언트 비밀·리디렉트 URI·클레임은 확인하지 않는다 — 처음 한 번은 브라우저로
   로그인해 본다. LDAP 영역 시험은 `--user`(API `username`·`password`)가 없으면 **400**이다.

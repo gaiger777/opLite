@@ -23,11 +23,11 @@ const MAX_COUNT: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum WaitFor {
-    /// 실행이 `--settle` 동안 이어짐
+    /// 실행이 `--settle` 동안 지속됨
     Running,
-    /// 그 위에 게스트 에이전트가 답함
+    /// 추가로 게스트 에이전트가 응답함
     Agent,
-    /// 그 위에 게스트가 전역 주소를 알림
+    /// 추가로 게스트가 전역 주소를 보고함
     Ip,
 }
 
@@ -41,31 +41,31 @@ impl WaitFor {
     }
 }
 
-/// 복구 시험의 설정(`backup check`·`backup recovery-points --check`)
+/// 복구 테스트의 설정(`backup check`·`backup recovery-points --check`)
 #[derive(Debug, Default, Clone, PartialEq, Eq, Args)]
 pub(crate) struct CheckArgs {
-    /// 시험 VM 디스크를 둘 풀
+    /// 테스트 VM 디스크를 저장할 풀
     #[arg(long)]
     pub pool: Option<String>,
-    /// 시험 VM을 복원할 노드(이름이나 id)
+    /// 테스트 VM을 복원할 노드(이름이나 id)
     #[arg(long)]
     pub node: Option<String>,
-    /// 원본 네트워크 → 고른 격리 네트워크(여러 번). 주지 않은 원본 네트워크는 거품(SDN, 밖과 끊김)을 만든다.
+    /// 원본 네트워크 → 선택한 격리 네트워크(여러 번). 지정하지 않은 원본 네트워크는 버블 네트워크(SDN, 외부와 차단됨)를 생성한다.
     #[arg(long = "network", value_name = "SOURCE=ISOLATED", value_parser = crate::vmware::parse_pair)]
     pub networks: Vec<(String, String)>,
-    /// 무엇을 기다리나(기본: 게스트 에이전트 채널이 있으면 agent, 없으면 running)
+    /// 대기 조건(기본: 게스트 에이전트 채널이 있으면 agent, 없으면 running)
     #[arg(long, value_enum)]
     pub wait: Option<WaitFor>,
-    /// 켠 뒤 기다림 한도(예: 15m, 60~3600초)
+    /// 시작한 뒤 최대 대기 시간(예: 15m, 60~3600초)
     #[arg(long, value_name = "DURATION", value_parser = crate::alerts::parse_secs)]
     pub timeout: Option<u32>,
-    /// 실행이 이만큼 이어져야 통과(예: 60s, 0~600초)
+    /// 실행이 이 시간 동안 지속되어야 통과(예: 60s, 0~600초)
     #[arg(long, value_name = "DURATION", value_parser = crate::alerts::parse_secs)]
     pub settle: Option<u32>,
-    /// `--network` 대상이 밖과 닿아도(브리지·공급자·라우터) 진행한다(시험 VM은 운영 주소·이름으로 뜬다).
+    /// `--network` 대상이 외부와 연결되어도(브리지·공급자·라우터) 진행한다(테스트 VM은 운영 주소·이름으로 실행된다).
     #[arg(long)]
     pub allow_routed_networks: bool,
-    /// 시험이 끝날 때까지 기다린다(시도의 단계가 바뀔 때마다 stderr에 한 줄, 끝에 결과). 통과하지 못하면 끝 코드 1.
+    /// 테스트가 완료될 때까지 기다린다(시도의 단계가 바뀔 때마다 stderr에 한 줄, 마지막에 결과). 통과하지 못하면 종료 코드 1.
     #[arg(long)]
     pub wait_done: bool,
 }
@@ -109,24 +109,25 @@ impl CheckArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum RecoveryCheckCmd {
-    /// `NAME STATE CANDIDATES PASSED STARTED TOOK`(새것부터)
+    /// `NAME STATE CANDIDATES PASSED STARTED TOOK`(최신순)
     List,
-    /// 시험 하나: 머리 줄과 시도마다 백업·단계·결과·VM·게스트·까닭(`-o json`이면 리소스 그대로)
+    /// 테스트 하나: 요약 줄과 시도마다 백업·단계·결과·VM·게스트·사유(`-o json`이면 리소스 그대로)
     Get { check: String },
-    /// 도는 시험을 멈추고 지금 시도를 치운다(켜 둔 시험이면 VM·거품을 치운다). 끝은 `cancelled`.
+    /// 실행 중인 테스트를 중지하고 현재 시도를 정리한다(실행 상태로 유지한 테스트면 VM·버블 네트워크를 정리한다). 최종 상태는 `cancelled`.
     Cancel { check: String },
-    /// 켜 둔(격리 복원) 시험의 VM·거품을 지운다. 끝은 `passed`(결과는 이미 백업에 있다).
+    /// 실행 상태로 유지한(격리 복원) 테스트의 VM·버블 네트워크를 삭제한다. 최종 상태는 `passed`(결과는 이미 백업에 있다).
     Cleanup { check: String },
-    /// 끝났고 남은 VM·거품이 없는 시험 기록을 지운다.
+    /// 완료되었고 남은 VM·버블 네트워크가 없는 테스트 기록을 삭제한다.
     Delete { check: String },
-    /// 켜 둔 VM을 운영으로 넘긴다: VM을 끄고 NIC를 원본 네트워크(또는 `--network`의 대상)로 되돌리고 시험 라벨을 떼고
-    /// 거품을 지운다. VM은 꺼진 채 남는다(같은 주소의 원본이 아직 돌 수 있다 — 확인한 뒤 켠다). 이름은 시험 VM 이름 그대로다.
+    /// 실행 상태로 유지한 VM을 운영으로 전환한다: VM을 정지하고 NIC를 원본 네트워크(또는 `--network`의 대상)로 되돌리고 테스트 라벨과
+    /// 버블 네트워크를 제거한다. VM은 꺼진 상태로 남는다(같은 주소의 원본이 아직 실행 중일 수 있다 — 확인한 뒤 시작한다).
+    /// 이름은 테스트 VM 이름 그대로이다.
     Promote {
         check: String,
-        /// 원본 네트워크 → 넘긴 VM이 붙을 네트워크(여러 번)
+        /// 원본 네트워크 → 운영으로 전환한 VM을 연결할 네트워크(여러 번)
         #[arg(long = "network", value_name = "SOURCE=TARGET", value_parser = crate::vmware::parse_pair)]
         networks: Vec<(String, String)>,
-        /// 넘기기가 끝날 때까지 기다린다.
+        /// 운영 전환이 완료될 때까지 기다린다.
         #[arg(long)]
         wait_done: bool,
     },

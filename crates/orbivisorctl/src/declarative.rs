@@ -41,22 +41,22 @@ impl std::error::Error for Exit {}
 /// 매니페스트 파일 인자
 #[derive(Args, Clone)]
 pub(crate) struct Files {
-    /// 매니페스트 파일·디렉터리(`*.yaml`·`*.yml`·`*.json`, 이름 차례). `-`는 표준 입력
+    /// 매니페스트 파일·디렉터리(`*.yaml`·`*.yml`·`*.json`, 이름순). `-`는 표준 입력
     #[arg(short = 'f', long = "filename", value_name = "PATH")]
     files: Vec<PathBuf>,
-    /// 디렉터리 아래로 내려간다.
+    /// 하위 디렉터리까지 포함한다.
     #[arg(short = 'R', long)]
     recursive: bool,
-    /// 적용 묶음: 마지막 선언을 기억해(세 갈래 비교) 든 리소스에 레이블 `orbivisor.io/apply-set`을 단다.
+    /// 적용 세트: 마지막 선언을 저장해(3방향 비교) 포함된 리소스에 레이블 `orbivisor.io/apply-set`을 추가한다.
     #[arg(long = "set", value_name = "NAME")]
     set: Option<String>,
-    /// 묶음이 기억하는데 파일에 없는 리소스를 지운다(`--set`이 있어야 한다).
+    /// 세트에 저장되어 있지만 파일에 없는 리소스를 삭제한다(`--set`이 있어야 한다).
     #[arg(long, requires = "set")]
     prune: bool,
-    /// 가지치기가 VM·볼륨·백업 저장소도 지운다.
+    /// 정리(prune) 때 VM·볼륨·백업 저장소도 삭제한다.
     #[arg(long, requires = "prune")]
     prune_data: bool,
-    /// Terraform·다른 적용 묶음이 관리하는 객체도 바꾸고 관리를 넘겨받는다.
+    /// Terraform·다른 적용 세트가 관리하는 객체도 변경하고 관리 소유권을 가져온다.
     #[arg(long)]
     force_conflicts: bool,
 }
@@ -65,13 +65,13 @@ pub(crate) struct Files {
 pub(crate) struct ApplyArgs {
     #[command(flatten)]
     files: Files,
-    /// `orbivisorctl plan --out`이 저장한 계획을 그대로 적용한다(그사이 바뀌었으면 거절).
+    /// `orbivisorctl plan --out`이 저장한 계획을 그대로 적용한다(그사이 변경되었으면 거부).
     #[arg(long, value_name = "FILE", conflicts_with = "files")]
     plan: Option<PathBuf>,
-    /// 바꾸는 까닭(설정 이력에 남는다)
+    /// 변경 사유(설정 이력에 기록된다)
     #[arg(long)]
     reason: Option<String>,
-    /// 묻지 않고 적용한다(단말이 아니면 있어야 한다).
+    /// 확인 없이 적용한다(터미널이 아니면 필수).
     #[arg(short, long)]
     yes: bool,
     /// 적용 Task를 기다리지 않는다.
@@ -83,46 +83,46 @@ pub(crate) struct ApplyArgs {
 pub(crate) struct PlanArgs {
     #[command(flatten)]
     files: Files,
-    /// 계획(id·서버 — 문서·비밀은 담지 않는다, 0600)을 이 파일에 저장한다 — `apply --plan FILE`
+    /// 계획(id·서버 — 문서·비밀은 포함하지 않는다, 0600)을 이 파일에 저장한다 — `apply --plan FILE`
     #[arg(long, value_name = "FILE")]
     out: Option<PathBuf>,
 }
 
-/// `export`(하위 명령 없이)의 인자: 지금 클러스터를 매니페스트로
+/// `export`(하위 명령 없이)의 인자: 현재 클러스터를 매니페스트로
 #[derive(Args, Clone, Default)]
 pub(crate) struct ExportArgs {
-    /// 이 종류만(`vm`·`Volume`… 여러 번)
+    /// 이 종류만(`vm`·`Volume`… 여러 번 지정 가능)
     #[arg(long = "kind", value_name = "KIND")]
     kinds: Vec<String>,
-    /// 이 폴더 경로와 그 아래만(`/prod/web`)
+    /// 이 폴더 경로와 그 하위만(`/prod/web`)
     #[arg(long, value_name = "PATH")]
     folder: Option<String>,
-    /// 이 적용 묶음이 기억하는 것만
+    /// 이 적용 세트에 저장된 것만
     #[arg(long = "set", value_name = "NAME")]
     set: Option<String>,
-    /// 기본값과 같은 칸과 서버가 만든 MAC·주소를 뺀다(사람이 읽을 파일).
+    /// 기본값과 같은 필드와 서버가 생성한 MAC·주소를 제외한다(사람이 읽을 파일).
     #[arg(long)]
     minimal: bool,
-    /// 종류마다 파일(`10-folders.yaml`… 적용 차례 번호)을 이 디렉터리에 쓴다. 없으면 표준 출력
+    /// 종류별 파일(`10-folders.yaml`… 적용 순서 번호)을 이 디렉터리에 저장한다. 없으면 표준 출력
     #[arg(long, value_name = "DIR")]
     dir: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum SetCmd {
-    /// 적용 묶음 목록
+    /// 적용 세트 목록
     List,
     Get {
         name: String,
     },
-    /// 묶음을 지운다(리소스는 그대로, 레이블만 뗀다).
+    /// 세트를 삭제한다(리소스는 그대로, 레이블만 제거한다).
     Delete {
         name: String,
     },
-    /// 드리프트를 받아들인다: 묶음의 선언을 지금 값으로(리소스는 그대로 — 그 뒤 `export --set`으로 파일을 맞춘다)
+    /// 드리프트를 수용한다: 세트의 선언을 현재 값으로 변경(리소스는 그대로 — 그 뒤 `export --set`으로 파일을 맞춘다)
     Adopt {
         name: String,
-        /// 이 객체만(`종류/이름`, 여러 번). 없으면 드리프트 보고의 모두
+        /// 이 객체만(`종류/이름`, 여러 번 지정 가능). 없으면 드리프트 보고의 전체
         #[arg(long = "object", value_name = "KIND/NAME")]
         objects: Vec<String>,
     },

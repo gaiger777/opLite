@@ -6,7 +6,7 @@
     "step": {
       "source": "원본",
       "connect": "연결",
-      "vms": "VM 고르기"
+      "vms": "VM 선택"
     },
     "group": {
       "platform": "가상화 플랫폼",
@@ -14,62 +14,62 @@
       "orbivisor": "Orbivisor"
     },
     "badge": {
-      "warm": "켠 채 복사",
-      "many": "여러 대",
-      "revert": "되돌리기",
+      "warm": "웜 복사",
+      "many": "다수 VM",
+      "revert": "복원",
       "soon": "준비 중",
-      "cold": "끈 채 가져오기",
-      "upload": "올리기",
+      "cold": "콜드 가져오기",
+      "upload": "업로드",
       "replication": "복제 기반",
-      "nearZero": "거의 무중단"
+      "nearZero": "무중단에 가까움"
     },
     "source": {
       "vmware": {
         "name": "VMware vCenter · ESXi",
-        "description": "vSphere의 VM을 켠 채 복사하고 마지막 전환 때만 잠깐 끕니다.",
+        "description": "vSphere의 VM을 실행 중에 복사하고 전환할 때만 잠시 정지합니다.",
         "sub": "vSphere 7·8·9를 지원합니다."
       },
       "proxmox": {
         "name": "Proxmox VE",
         "description": "PVE 클러스터의 VM·디스크를 API로 가져옵니다.",
-        "sub": "아직 쓸 수 없습니다."
+        "sub": "아직 사용할 수 없습니다."
       },
       "hyperv": {
         "name": "Microsoft Hyper-V",
         "description": "VHDX 디스크와 설정을 가져옵니다.",
-        "sub": "아직 쓸 수 없습니다."
+        "sub": "아직 사용할 수 없습니다."
       },
       "ova": {
         "name": "OVA · OVF",
-        "description": "어플라이언스 파일을 올려 VM을 만듭니다.",
-        "sub": "VMware·VirtualBox·어플라이언스 공급사의 OVA 묶음"
+        "description": "어플라이언스 파일을 업로드해 VM을 생성합니다.",
+        "sub": "VMware·VirtualBox·어플라이언스 공급사의 OVA 패키지"
       },
       "disk": {
         "name": "디스크 이미지",
-        "description": "qcow2 · vmdk · raw 디스크 하나로 VM을 만듭니다.",
-        "sub": "qcow2·vmdk·raw 이미지(끊겨도 이어 올리기)"
+        "description": "qcow2 · vmdk · raw 디스크 하나로 VM을 생성합니다.",
+        "sub": "qcow2·vmdk·raw 이미지(업로드 재개 지원)"
       },
       "esxi": {
         "name": "ESXi 데이터스토어 파일",
-        "description": "vCenter 없이 ESXi 호스트 하나에서 꺼진 VM을 복사합니다.",
-        "sub": ".vmx와 디스크를 데이터스토어에서 바로 읽습니다."
+        "description": "vCenter 없이 ESXi 호스트 하나에서 전원이 꺼진 VM을 복사합니다.",
+        "sub": ".vmx와 디스크를 데이터스토어에서 직접 읽습니다."
       },
       "orbivisor": {
         "name": "다른 Orbivisor 클러스터",
-        "description": "연결한 원격 클러스터에서 VM을 복제한 뒤 이쪽에서 켭니다.",
-        "sub": "원격 복제와 복구 계획의 계획된 이전을 씁니다."
+        "description": "연결된 원격 클러스터에서 VM을 복제한 뒤 이 클러스터에서 시작합니다.",
+        "sub": "원격 복제와 복구 계획의 계획된 이전을 사용합니다."
       }
     },
-    "soon": "{{name}}은(는) 다음 버전에서 나옵니다. 지금은 VM 디스크를 내보내 디스크 이미지나 OVA · OVF로 옮기세요.",
-    "noPermission": "이 원본을 쓸 권한이 없습니다({{what}}).",
+    "soon": "{{name}}은(는) 이후 버전에서 지원됩니다. 지금은 VM 디스크를 내보내 디스크 이미지나 OVA · OVF로 이전하세요.",
+    "noPermission": "이 원본을 사용할 권한이 없습니다({{what}}).",
     "list": {
       "new": "새 이전",
-      "intro": "모든 원본의 이전·가져오기(VMware 이전 계획, OVA·ESXi 가져오기, 디스크 이미지로 만든 VM, 원격 클러스터에서 옮기는 계획)를 한곳에서 봅니다. 줄을 열면 진행을 보고, 새 이전은 원본을 골라 시작합니다.",
+      "intro": "모든 이전·가져오기(VMware 이전 계획, OVA·ESXi 가져오기, 디스크 이미지로 생성한 VM, 원격 클러스터에서 VM을 이동하는 계획)를 한곳에서 확인합니다. 행을 열면 진행 상황이 표시되고, 새 이전은 원본을 선택해 시작합니다.",
       "empty": "아직 이전한 VM이 없습니다",
       "emptyHint": "VMware·OVA·디스크 이미지·원격 클러스터에서 VM을 가져옵니다.",
       "filter": "보기",
       "filters": {
-        "all": "모두",
+        "all": "전체",
         "vmware": "VMware",
         "import": "OVA·ESXi 가져오기",
         "disk": "디스크 이미지",
@@ -77,82 +77,82 @@
       },
       "source": "원본",
       "vms": "VM",
-      "created": "만든 때",
-      "noneHere": "이 종류는 없습니다.",
+      "created": "생성 시각",
+      "noneHere": "이 종류의 항목이 없습니다.",
       "remote": {
-        "running": "옮기는 중",
+        "running": "이동 중",
         "planned": "계획됨",
-        "succeeded": "옮김 끝",
+        "succeeded": "이동 완료",
         "partial": "일부 실패",
         "failed": "실패",
         "cancelled": "취소됨"
       }
     },
     "ova": {
-      "submit": "올리기 시작"
+      "submit": "업로드 시작"
     },
     "disk": {
-      "create": "VM 만들기",
-      "uploadButton": "디스크 이미지 올리기",
+      "create": "VM 생성",
+      "uploadButton": "디스크 이미지 업로드",
       "formats": "qcow2 · vmdk · raw",
       "volume": "디스크",
-      "volumeHint": "어떤 VM도 쓰지 않는 볼륨입니다. 가져오는 중인 볼륨은 끝나면 고를 수 있습니다.",
+      "volumeHint": "VM이 사용하지 않는 볼륨입니다. 가져오는 중인 볼륨은 완료되면 선택할 수 있습니다.",
       "firmware": "펌웨어",
-      "firmwareHint": "다른 플랫폼의 이미지는 대개 BIOS로 부팅합니다. UEFI로 설치한 게스트면 UEFI를 고르세요.",
+      "firmwareHint": "다른 플랫폼의 이미지는 대개 BIOS로 부팅합니다. UEFI로 설치한 게스트이면 UEFI를 선택하세요.",
       "bus": "디스크 버스",
-      "busHint": "virtio 드라이버가 없는 게스트(드라이버 전 Windows 등)는 SATA",
-      "start": "만든 뒤 VM 켜기",
-      "created": "VM {{name}}을(를) 만들었습니다.",
+      "busHint": "virtio 드라이버가 없는 게스트(드라이버 설치 전 Windows 등)는 SATA",
+      "start": "생성 후 VM 시작",
+      "created": "VM {{name}}을(를) 생성했습니다.",
       "errors": {
-        "volume": "준비된 디스크를 고르세요.",
+        "volume": "준비된 디스크를 선택하세요.",
         "vmExists": "같은 이름의 VM이 이미 있습니다."
       }
     },
     "remote": {
-      "create": "복구 계획 만들기",
-      "none": "연결한 원격 클러스터가 없습니다.",
+      "create": "복구 계획 생성",
+      "none": "연결된 원격 클러스터가 없습니다.",
       "pick": "원격 클러스터",
       "vmsOf": "{{remote}}의 VM",
       "loading": "원격 VM을 읽는 중…",
       "planName": "계획 이름",
-      "planNameHint": "이전을 맡을 복구 계획의 이름",
+      "planNameHint": "이전을 실행할 복구 계획의 이름",
       "pool": "풀",
-      "created": "복구 계획 {{name}}을(를) 만들었습니다. 사본이 준비되면 계획된 이전을 실행하세요.",
+      "created": "복구 계획 {{name}}을(를) 생성했습니다. 사본이 준비되면 계획된 이전을 실행하세요.",
       "errors": {
-        "remote": "원격 클러스터를 고르세요.",
-        "vms": "VM을 하나 이상 고르세요.",
-        "pool": "풀을 고르세요.",
-        "vm": "옮길 VM을 고르세요."
+        "remote": "원격 클러스터를 선택하세요.",
+        "vms": "VM을 하나 이상 선택하세요.",
+        "pool": "풀을 선택하세요.",
+        "vm": "이동할 VM을 선택하세요."
       },
       "how": {
-        "label": "옮기는 방법",
-        "live": "라이브로 옮기기",
-        "liveHint": "켜진 채 같은 id·MAC·IP로 그 클러스터로 옮깁니다. 게스트가 끊기지 않습니다.",
+        "label": "이동 방법",
+        "live": "라이브 마이그레이션",
+        "liveHint": "실행 중인 VM을 같은 ID·MAC·IP로 해당 클러스터로 이동합니다. 게스트가 중단되지 않습니다.",
         "cold": "콜드 마이그레이션",
-        "coldHint": "끈 뒤 같은 id로 옮깁니다. QEMU 버전·CPU가 달라 라이브가 안 될 때.",
-        "dr": "DR 계획으로",
-        "drHint": "여러 VM을 차례대로, IP를 바꿔 가며 백업 사본으로 이쪽에 옮깁니다(새 id).",
+        "coldHint": "VM을 종료한 뒤 같은 ID로 이동합니다. QEMU 버전·CPU가 달라 라이브 마이그레이션을 할 수 없을 때 사용합니다.",
+        "dr": "DR 계획 사용",
+        "drHint": "여러 VM을 순서대로, IP를 변경하면서 백업 사본으로 이 클러스터로 이동합니다(새 ID).",
         "pick": "{{remote}}(으)로 보낼 이 클러스터의 VM",
-        "direction": "같은 id로 옮기기는 VM이 도는 클러스터에서 시작합니다 — 이 클러스터의 VM을 {{remote}}(으)로 보냅니다. {{remote}}의 VM을 이쪽으로 가져오려면 {{remote}}의 웹에서 그 VM의 옮기기를 여세요.",
-        "moves": "옮기기 목록",
+        "direction": "같은 ID로 이동하는 작업은 VM이 실행 중인 클러스터에서 시작합니다 — 이 클러스터의 VM을 {{remote}}(으)로 보냅니다. {{remote}}의 VM을 이 클러스터로 가져오려면 {{remote}}의 웹에서 해당 VM의 이동 화면을 여세요.",
+        "moves": "이동 목록",
         "noVms": "보낼 수 있는 VM이 없습니다.",
-        "open": "옮기기 열기"
+        "open": "이동 화면 열기"
       }
     },
     "target": {
-      "title": "대상 맞추기",
-      "description": "가져온 VM의 이름·풀·네트워크·CPU를 정하고 실행합니다. 실행하면 가져오기 화면에서 진행을 봅니다.",
-      "uploading": "{{name}}을(를) 올리는 중입니다. 다 올리면 서버가 OVA를 풀어 보고 여기서 이어 갑니다.",
-      "waiting": "가져오기 {{name}}을(를) 기다리는 중…",
+      "title": "대상 매핑",
+      "description": "가져온 VM의 이름·풀·네트워크·CPU를 선택하고 실행합니다. 실행하면 가져오기 화면에 진행 상황이 표시됩니다.",
+      "uploading": "{{name}}을(를) 업로드하는 중입니다. 완료되면 서버가 OVA를 읽고 여기서 계속 진행합니다.",
+      "waiting": "가져오기 {{name}} 대기 중…",
       "sourceVm": "원본 VM {{name}} · vCPU {{vcpus}} · {{memory}} · 디스크 {{disks}}개",
       "open": "가져오기 {{name}} 화면 열기",
-      "later": "나중에 하기(목록으로)",
-      "processing": "다 올렸습니다. 서버가 {{name}}의 OVA를 풀어 보는 중…",
-      "progress": "{{name}} 올리기 진행률",
-      "failed": "{{name}}을(를) 올리지 못했습니다: {{error}}",
-      "cancelled": "{{name}} 올리기를 취소했습니다.",
-      "retry": "다시 올리기"
+      "later": "나중에(목록으로)",
+      "processing": "업로드했습니다. 서버가 {{name}}의 OVA를 읽는 중…",
+      "progress": "{{name}} 업로드 진행률",
+      "failed": "{{name}}을(를) 업로드하지 못했습니다: {{error}}",
+      "cancelled": "{{name}} 업로드를 취소했습니다.",
+      "retry": "다시 업로드"
     },
-    "noSource": "쓸 수 있는 원본이 없습니다. 원본마다 없는 권한이 있습니다."
+    "noSource": "사용할 수 있는 원본이 없습니다. 각 원본에 필요한 권한이 없습니다."
   }
 }

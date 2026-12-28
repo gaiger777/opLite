@@ -14,45 +14,45 @@ use crate::output::{cell, json as print_json};
 /// `vm fleet-move`의 인자
 #[derive(Args)]
 pub(crate) struct FleetMoveArgs {
-    /// 옮길 VM(꺼져 있어야 한다 — 아니면 `--shutdown`)
+    /// 이동할 VM(꺼져 있어야 한다 — 아니면 `--shutdown`)
     vm: String,
     /// 대상 원격(이름이나 id)
     #[arg(long)]
     remote: String,
-    /// 대상 노드(대상 클러스터의 이름이나 id, 없으면 대상이 고른다)
+    /// 대상 노드(대상 클러스터의 이름이나 id, 없으면 대상이 선택한다)
     #[arg(long)]
     node: Option<String>,
     /// 대상 폴더 id(대상 클러스터의 것)
     #[arg(long)]
     folder: Option<String>,
-    /// 대상에서 쓸 이름(없으면 원본 이름)
+    /// 대상에서 사용할 이름(없으면 원본 이름)
     #[arg(long)]
     name: Option<String>,
-    /// 풀 맵 `원본=대상`(여럿, 없는 이름은 같은 이름)
+    /// 풀 매핑 `원본=대상`(여러 개, 없는 이름은 같은 이름)
     #[arg(long = "pool", value_name = "SRC=DST", value_parser = parse_map)]
     pools: Vec<(String, String)>,
-    /// 네트워크 맵 `원본=대상`(여럿)
+    /// 네트워크 매핑 `원본=대상`(여러 개)
     #[arg(long = "network", value_name = "SRC=DST", value_parser = parse_map)]
     networks: Vec<(String, String)>,
-    /// 보안 그룹 맵 `원본=대상`(여럿)
+    /// 보안 그룹 매핑 `원본=대상`(여러 개)
     #[arg(long = "security-group", value_name = "SRC=DST", value_parser = parse_map)]
     security_groups: Vec<(String, String)>,
-    /// GPU 풀 맵 `원본=대상`(여럿, 계획 94 — 없는 이름은 같은 이름, 수동 고정 장치는 뺀다)
+    /// GPU 풀 매핑 `원본=대상`(여러 개, 계획 94 — 없는 이름은 같은 이름, 수동 고정 장치는 제외한다)
     #[arg(long = "gpu-pool", value_name = "SRC=DST", value_parser = parse_map)]
     gpu_pools: Vec<(String, String)>,
-    /// 통로 대역폭 상한(MiB/s)
+    /// 채널 대역폭 상한(MiB/s)
     #[arg(long, value_name = "MIB")]
     bandwidth_mib: Option<u64>,
-    /// SDN NIC 주소를 대상 IPAM에서 새로 받는다.
+    /// SDN NIC 주소를 대상 IPAM에서 새로 할당받는다.
     #[arg(long)]
     new_ips: bool,
-    /// 옮긴 뒤 대상 클러스터에서 켠다(켜지 못하면 경고).
+    /// 이동 후 대상 클러스터에서 시작한다(시작하지 못하면 경고).
     #[arg(long)]
     start: bool,
-    /// 켜진 VM이면 먼저 ACPI로 끈다.
+    /// 켜진 VM이면 먼저 ACPI로 정지한다.
     #[arg(long)]
     shutdown: bool,
-    /// 검사만 하고 미리 보기를 찍는다.
+    /// 검사만 하고 미리 보기를 출력한다.
     #[arg(long)]
     dry_run: bool,
 }

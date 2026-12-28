@@ -11,14 +11,14 @@ use crate::output::{bytes, cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum VolumeSnapshotCmd {
-    /// 볼륨 스냅샷을 찍는다(충돌 일관 — 켜진 VM의 디스크도, 게스트를 얼리지 않는다).
+    /// 볼륨 스냅샷을 생성한다(충돌 일관성 — 켜진 VM의 디스크도 가능, 게스트를 동결하지 않는다).
     Create {
-        /// 찍을 볼륨(이름 또는 id)
+        /// 스냅샷을 생성할 볼륨(이름 또는 id)
         volume: String,
         /// 스냅샷 이름
         #[arg(long)]
         name: String,
-        /// 찍기 Task를 기다리지 않는다.
+        /// 생성 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
@@ -29,7 +29,7 @@ pub(crate) enum VolumeSnapshotCmd {
     },
     Delete {
         snapshot: String,
-        /// 지우기 Task를 기다리지 않는다.
+        /// 삭제 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },

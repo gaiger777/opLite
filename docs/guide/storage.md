@@ -30,7 +30,7 @@ HA면 노드 3대부터 Ceph RBD, 2대면 공유 장치가 필요), 종류마다
 | 공유 LVM | 예 | 예 | qcow2 디스크만 | qcow2·raw | iSCSI SAN LUN |
 
 **OS 이미지.** VM마다 복사해 쓰는 OS 이미지는 볼륨 화면이 아니라 이미지 화면에서 올린다([이미지 라이브러리](vms.md#이미지-라이브러리)) —
-이미지는 레이블 `orbivisor.io/role=image`를 단 보통 볼륨이고, 볼륨 화면의 올리기는 "데이터 디스크 올리기"다.
+이미지는 레이블 `orbivisor.io/role=image`를 단 보통 볼륨이고, 볼륨 화면의 올리기는 "데이터 디스크 업로드"다.
 
 파일 풀은 두 종류다. **디렉터리 풀**(`--path`)은 노드의 디렉터리이고, **NFS 풀**(`--nfs`)은 NFS 서버의 내보내기를
 orbivisord가 노드마다 마운트한 것이다. 어느 쪽이든 볼륨은 그 안의 qcow2·raw 파일이다. 볼륨이 블록 장치인
@@ -87,7 +87,7 @@ orbivisorctl pool get nas                            # 노드별 준비·용량�
   (꺼진 노드는 "오프라인", 용량은 온라인이고 준비된 노드의 값).
 - **배치 규칙.** 자동 배치는 VM의 디스크 풀을 쓸 수 있는 노드만 고른다. NFS 풀은 준비됐다고 알린 노드여야 하고,
   디렉터리 풀은 준비되지 않았다고 알린 노드만 빠진다(상태를 아직 알리지 않은 노드는 쓸 수 있다고 본다. 화면에는
-  그 노드가 "아직 알린 상태 없음"으로 보인다). 공유가
+  그 노드가 "보고된 상태 없음"으로 보인다). 공유가
   아닌 풀의 볼륨은 그 파일이 있는 노드(볼륨을 만든 노드)에만 배치된다. 전에는 노드 목록이
   빈 디렉터리 풀이면 파일이 없는 노드를 고를 수 있었다. 공유 풀은 준비된 어느 노드든 된다.
 - **볼륨 작업 노드.** 볼륨 만들기는 접속한 노드에서 풀이 준비됐으면 그 노드, 아니면 풀이 준비된 온라인 노드 가운데
@@ -143,7 +143,7 @@ orbivisorctl task cancel <task id>                       # 복사 중 취소 —
   기록으로 어느 쪽이 진짜인지 정해 다른 쪽을 지운다.
 - 같은 노드 옮기기는 망을 쓰지 않아 마이그레이션 입장 제어(계획 118)의 줄에 서지 않는다(VM마다 하나씩, 속도 상한만).
   디스크마다 풀을 준 마이그레이션과 그 취소는 입장 제어 그대로다.
-- 웹: 볼륨 행 메뉴 "다른 풀로 옮기기"(풀을 고르면 서버 미리보기를 그대로 보임), 마이그레이션 대화상자의 디스크마다 풀,
+- 웹: 볼륨 행 메뉴 "다른 풀로 이동"(풀을 고르면 서버 미리보기를 그대로 보임), 마이그레이션 대화상자의 디스크마다 풀,
   Task 서랍의 "취소". 모든 노드가 기능 `disk-move`를 알아야 한다(섞인 판은 409 `cluster_upgrading`).
 
 ## 공유 디스크(여러 VM이 함께 쓰기)
@@ -161,7 +161,7 @@ orbivisorctl volume share data-1 --off  # 다시 VM 하나만
   (`cache.direct=on`) `share-rw=on`으로 연다. SELinux 레이블은 VM마다의 범주 없이 공유 레이블이다.
 - 공유 디스크가 있는 VM은 VM 스냅샷·백업(작업이 건너뜀)·복제·내보내기·암호화를 할 수 없다(**409** `shared_disk`). 공유 볼륨에는
   볼륨 스냅샷·볼륨 복사도 없다. 크기 늘리기는 쓰는 VM이 모두 꺼져 있을 때만. 마이그레이션·HA는 그대로다(공유 풀이라 복사하지 않음).
-- 웹: 볼륨 목록의 "공유" 표시와 쓰는 VM 수, 행 메뉴 "여러 VM이 함께 쓰기", 디스크 붙이기는 다른 VM이 쓰는 공유 볼륨도 보인다.
+- 웹: 볼륨 목록의 "공유" 표시와 쓰는 VM 수, 행 메뉴 "여러 VM에 공유", 디스크 붙이기는 다른 VM이 쓰는 공유 볼륨도 보인다.
   모든 노드가 기능 `shared-disks`를 알아야 한다.
 - 권한: 공유 볼륨의 주인은 풀이지만, 다른 VM이 쓰는 공유 볼륨을 붙이기·옮기기·공유 끄기·늘리기·복원 세션으로 쓰려면 풀의
   `storage.allocate`와 함께 그것을 쓰는 **모든 VM**의 `vm.disk`(또는 `vm.config`)가 있어야 한다(다른 폴더·공간의 디스크를 풀 권한만으로
@@ -170,7 +170,7 @@ orbivisorctl volume share data-1 --off  # 다시 VM 하나만
 
 ## 지울 때 데이터 지우기
 
-계획 127-5. 풀마다 `wipe_on_delete`(웹: 풀 만들기·풀 서랍 › 설정 "지울 때 데이터 지우기", CLI `pool create|set --wipe-on-delete
+계획 127-5. 풀마다 `wipe_on_delete`(웹: 풀 만들기·풀 서랍 › 설정 "삭제 시 데이터 완전 삭제", CLI `pool create|set --wipe-on-delete
 none|zero|discard`)를 정하면 볼륨 지우기 Task가 저장소에서 지우기 **전에** 데이터를 지운다. 기본은 `none`(전과 같음). 진행은 Task의
 "데이터 지우는 중 N%"로 보이고, 끝나면 감사 `volume.wiped`(`mode=… bytes=… duration_ms=… pool=…`, 암호화 볼륨이면 `crypto_erase=true`)를
 남긴다. 지우기에 실패하면 Task가 실패하고 볼륨은 남는다 — 까닭을 고치고(또는 모드를 바꾸고) 다시 지운다. 모든 노드가 기능
@@ -252,7 +252,7 @@ orbivisorctl volume import alpine --pool local --pool-file local/alpine.iso --is
   qcow2는 `qemu-img check`), 아니면 업로드처럼 변환한 뒤 폴더에서 지운다. Task가 실패하면 옮긴 파일은 폴더의 원래 이름으로
   돌아온다. 권한은 원본 풀과 대상 풀의 `storage.allocate`. 공간은 미리 보지 않는다(모자라면 `pool_out_of_space`). 모든 노드가
   기능 `pool-import-files`를 알려야 한다(아니면 409 `cluster_upgrading`).
-- **웹.** "디스크 이미지 더하기"·"ISO 이미지 더하기" 카드의 **"또는 풀 가져오기 폴더에서"**(디스크 카드는 ISO가 아닌 파일, ISO
+- **웹.** "디스크 이미지 더하기"·"ISO 이미지 추가" 카드의 **"또는 풀 가져오기 폴더에서"**(디스크 카드는 ISO가 아닌 파일, ISO
   카드는 ISO만). 고르면 이름은 파일 이름에서, 풀은 파일이 있는 풀(옮기기만), 원본 형식은 파일 머리에서 채운다. 풀 서랍 개요에
   폴더 경로와 파일 수가 보인다.
 - **기존 볼륨을 복사해 만들기.** 볼륨 만들기 카드의 **"원본"** 칩으로 준비된 디스크 볼륨(올린 이미지 포함)을 고르면 그 볼륨을 복사해
@@ -473,7 +473,7 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
 - **디스크 안전.** 노드가 `lsblk`·`pvs`·`ceph-volume lvm list`로 디스크마다 정한다(API의 확인 뒤 Task가 노드에서 다시 본다).
   **쓰는 중**(지우기로도 못 씀 — **409** `disk_in_use`): 읽기 전용·이동식, 5 GiB 미만, 자기나 파티션·LV에 마운트(`/`·`/boot`면
   "system disk"), 스왑, ZFS 풀 멤버, 소프트웨어 RAID 멤버, Orbivisor LVM 풀의 VG, 이 Ceph의 OSD, 열린 LV가 있는 VG(돌고 있는 남의 OSD
-  등 — "in use by a running Ceph OSD or another device"). **지워야 함**(`--wipe`가 있어야 —
+  등 — "in use by a running Ceph OSD or another device"). **초기화 필요**(`--wipe`가 있어야 —
   없으면 **409** `disk_not_empty`, 이유를 모두 적음): 파티션 표·파티션, 마운트되지 않은 파일 시스템, 풀이 아닌 VG의 PV, 다른 Ceph의
   흔적. 다른 디스크에 걸친 VG는 `ceph-` VG여도 쓰는 중이다. `ceph-volume raw` 모드로 만든 남의 OSD(LVM 없음)는 열린 LV로 보이지
   않아 "다른 Ceph의 흔적"(지워야 함)으로 보이므로 돌고 있는 OSD가 아닌지 확인한 뒤 지운다. 지우기(`ceph-volume lvm zap --destroy`)는 명시하고 확인해야 하며(CLI는 장치 이름을 다시 치거나 `--yes`, 웹은 장치 이름 입력),
@@ -509,9 +509,9 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
     있다.
   - 자리 수는 장치 종류가 맞는 up OSD의 호스트 수(`osd`면 OSD 수)다. 복제 수나 K+M보다 적으면 **400**, 그 종류의 up OSD가 없으면 **409**
     `ceph_not_ready`, 데이터 풀 이름을 다른 Orbivisor 풀이 쓰면 **409** `pool_exists`.
-  - 웹 풀 카드(Ceph 화면 "풀 만들기")는 방식·장치 종류·장애 영역 칩과 함께 지금 OSD로 센 **쓸 수 있는 용량**(원래 용량 ÷ 복제 수, EC는
+  - 웹 풀 카드(Ceph 화면 "풀 생성")는 방식·장치 종류·장애 영역 칩과 함께 지금 OSD로 센 **쓸 수 있는 용량**(원래 용량 ÷ 복제 수, EC는
     × K/(K+M) — Ceph 가득 참 비율 전)과 **견디는 노드 장애 수**를 보인다. 자리가 모자라면 만들기를 막는다.
-  - 이미 있는 풀의 정책은 아래 "정책 바꾸기"(계획 131-1)로 바꾼다.
+  - 이미 있는 풀의 정책은 아래 "정책 변경"(계획 131-1)로 바꾼다.
 - **이미 있는 풀의 정책 바꾸기(계획 131-1).** Orbivisor 스토리지 풀의 Ceph 풀(복제)의 사본 수(size)·최소 사본(min_size)·장치 종류·장애
   영역을 바꾼다. 노드가 알리는 기능 `ceph-pool-change`가 모든 노드에 있어야 한다(없으면 **409** `cluster_upgrading`).
 
@@ -524,7 +524,7 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
   - 먼저 미리 보기(`POST /api/v1/ceph/pools/{pool}/preview` — 읽기 권한, 바꾸지 않음)가 지금·바뀐 값, 자리 수(장치 종류가 맞는 up·in OSD의
     장애 영역 수), 데이터 옮김(규칙이 바뀌면 풀의 거의 모든 데이터 — 사본 수만큼 다시 씀, size를 늘리면 늘어난 사본, 줄이면 비는 양 —
     쓴 양 기준 어림), 장애 영역 하나를 잃을 때 읽기·쓰기가 멈추는지(`size - 1 < min_size`), 다시 채울 자리가 있는지(`자리 수 > size`)를
-    보인다. 웹: Ceph 화면 풀 표의 행 ⋯ "정책 바꾸기"(값을 고르면 미리 보기, 풀 이름을 쳐서 확인). 풀 표에 min_size·장애 영역 칸이 있다.
+    보인다. 웹: Ceph 화면 풀 표의 행 ⋯ "정책 변경"(값을 고르면 미리 보기, 풀 이름을 쳐서 확인). 풀 표에 min_size·장애 영역 칸이 있다.
   - 바꾸기(`POST /api/v1/ceph/pools/{pool}/policy`, admin)는 같은 확인 뒤 mon 노드의 Task `ceph-pool-change`가 한다: 자리가 바뀌면 규칙
     (`opl-rep-{종류}-{영역}`, 기본은 Ceph의 `replicated_rule` — 사람이 바꾼 같은 이름의 규칙은 쓰지 않음)을 걸고, size, min_size 차례로 건다
     (Ceph는 size를 바꿀 때 min_size를 기본 셈으로 다시 맞추므로 min_size는 늘 나중). size만 주면 min_size는 Ceph 기본 셈(`size - size/2` —
@@ -556,7 +556,7 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
 - **실패 뒤 다시 하기.** 단계마다 지금 상태를 보고 건너뛰므로(설치됨·설정 같음·mon 저장소 있음·유닛 active·정족수에 듦) 같은 명령을
   다시 부르면 이어서 한다. 부트스트랩이 실패하면 `ceph status`·웹이 마지막 오류를 보이고, **같은 노드로** `ceph init`을 다시 부른다(다른
   노드는 **409** `ceph_exists` "Ceph is being set up on node \"node1\"; retry there"). 부트스트랩 노드가 지워졌거나 꺼져 있고 아직 mon이
-  서지 않았으면 다른 노드로 `ceph init`을 부르면 그 노드로 옮겨(같은 fsid·키) 다시 한다(웹 상태 화면의 "다시 하기"도 그때 온라인 노드를
+  서지 않았으면 다른 노드로 `ceph init`을 부르면 그 노드로 옮겨(같은 fsid·키) 다시 한다(웹 상태 화면의 "재시도"도 그때 온라인 노드를
   고르게 한다). 옛 노드의 끝나지 않은 Ceph Task는 실패로 끝나고, 이미 돌던 부트스트랩 Task는 옮겨 간 것을 보고 mon을 만들기 전에(또는
   Raft에 쓰기 전에) 멈춘다. 옛 노드가 돌아오면 그 노드의 `ceph-mon@…`을 멈추고 `/var/lib/ceph/mon/ceph-…`와 `/etc/ceph/ceph.conf`를 치운다
   — 그 노드에 나중에 mon을 더하면 남은 부트스트랩 저장소를 쓰지 않고 "…abandoned Ceph bootstrap…; systemctl disable --now ceph-mon@X; mv
@@ -649,7 +649,7 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
     돌아간다. 빈 버킷은 지우지 않는다. 호스트를 옮기면 그 위 층을 장애 영역으로 쓰는 풀의 데이터가 다시 놓인다.
   - 장애 영역 `rack`·`row`·`room`은 풀 만들기(`--failure-domain rack`)와 정책 바꾸기에 쓸 수 있다. 자리 수는 장치 종류가 맞는 up·in OSD가 있는 그
     층 버킷 수다(그 층 아래에 있지 않은 호스트의 OSD는 세지 않는다). 섞인 판에서는 409 `cluster_upgrading`.
-  - 웹: Ceph 화면 "랙 배치" 칸(호스트마다 지금 → 레이블, 까닭, "레이블대로 맞추기"), 풀 만들기·정책 바꾸기의 장애 영역에 랙·줄·방.
+  - 웹: Ceph 화면 "랙 배치" 칸(호스트마다 지금 → 레이블, 까닭, "레이블에 맞추기"), 풀 만들기·정책 바꾸기의 장애 영역에 랙·줄·방.
   - OSD를 더할 때 Ceph(`osd_crush_update_on_start`)는 새 호스트를 `root=default`에 둔다. 상태가 어긋남은 "랙 배치"에 보이고 맞추기로 옮긴다.
 - **클라이언트 키 교체(계획 131-3).** 노드가 RBD 풀에 붙는 Orbivisor 클라이언트 키를 바꾼다. 한 Ceph 이름에는 키가 하나뿐이고 켜져 있는 QEMU는
   켤 때 읽은 키를 메모리에 두므로, 세대마다 새 이름을 쓴다: `client.orbivisor`(처음) → `client.orbivisor-1` → … (같은 caps `profile rbd`).
@@ -779,7 +779,7 @@ orbivisorctl pool create san --lvm-shared san --nvme-portal 10.0.0.5 --nvme-port
   --nvme-nqn nqn.2014-08.org.example:s1 --nvme-key-file /root/host.key --nvme-mutual-key-file /root/array.key
 ```
 
-웹은 풀 만들기의 공유 LVM에서 LUN에 붙는 방법을 고르고 **LUN 찾기**를 누른다. 표에서 있는 볼륨 그룹을 고르거나 빈 LUN에 만들고, 노드 표에서
+웹은 풀 만들기의 공유 LVM에서 LUN에 붙는 방법을 고르고 **LUN 검색**을 누른다. 표에서 있는 볼륨 그룹을 고르거나 빈 LUN에 만들고, 노드 표에서
 배열의 허용 목록에 넣을 이름을 복사하고 잠금을 준비한다.
 
 - **잠금 준비.** `lvmlocal.conf`에 `use_lvmlockd = 1`과 노드마다 다른 `host_id`를 적고 `wdmd`·`sanlock`·`lvmlockd`를 켠다. 관리자가 이미
@@ -913,7 +913,7 @@ orbivisorctl pool set san --no-chap                  # CHAP 끄기(세션은 끊
 - **두 클러스터가 같은 VG(계획 91-4, 기능 `lvm-shared-identity`).** sanlock 공유 VG는 정체 `lvm-shared://<VG UUID>`를 가져, 같은 VG를
   보는 다른 클러스터로 [옮기기](vms.md)가 디스크를 복사하지 않고 활성화만 넘긴다(어떤 길에서도 LV를 지우지 않음). 양쪽 호스트의
   host_id가 겹치면 **409** `lock_host_conflict`, 같은 VG인데 넘길 수 없으면(dlm 잠금·host_id 모름) **409** `same_volume_group`, 원격이
-  기능을 모르면 409 `remote_upgrading`. 웹 옮기기 대화상자는 "같은 저장소 — 복사 없음" 칩과 두 409의 글을 보인다.
+  기능을 모르면 409 `remote_upgrading`. 웹 옮기기 대화상자는 "같은 스토리지 — 복사 없음" 칩과 두 409의 글을 보인다.
 - **업그레이드 먼저.** 공유 LVM 풀을 만들기 전에 클러스터의 모든 노드를 이 기능이 있는 버전으로 올린다(예전 orbivisord는
   모르는 종류의 풀을 읽지 못한다).
 - **노드별 상태.** orbivisord(root)는 15초마다 풀을 준비한다: iSCSI 타깃이 있으면 그 타깃의 세션이 없을 때 `iscsiadm`으로

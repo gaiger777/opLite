@@ -15,48 +15,48 @@ use crate::output::{cell, json as print_json};
 /// `key-provider`
 #[derive(Subcommand)]
 pub(crate) enum KeyProviderCmd {
-    /// 공급자 목록(종류·기본·지금 KEK·KEK를 가진 노드 수)
+    /// 공급자 목록(종류·기본·현재 KEK·KEK를 보유한 노드 수)
     List,
-    /// 공급자 하나(KMIP 클라이언트 키는 빠진 보기)
+    /// 공급자 하나(KMIP 클라이언트 키는 제외하고 표시)
     Show { provider: String },
-    /// 공급자를 만든다(admin). 첫 공급자는 기본이다.
+    /// 공급자를 생성한다(admin). 첫 공급자는 기본으로 설정된다.
     Create {
         #[command(subcommand)]
         kind: CreateKind,
     },
-    /// 이 공급자를 기본으로(암호화를 청하며 공급자를 말하지 않으면 이것)
+    /// 이 공급자를 기본으로 설정(암호화를 요청하면서 공급자를 지정하지 않으면 사용)
     Default { provider: String },
-    /// KEK를 바꾸고 이 공급자를 쓰는 모든 볼륨·VM·백업의 디스크 키를 다시 감싼다(디스크 데이터는 그대로). 내장 공급자는 새
-    /// 복구 키를 한 번 보인다.
+    /// KEK를 교체하고 이 공급자를 사용하는 모든 볼륨·VM·백업의 디스크 키를 다시 래핑한다(디스크 데이터는 그대로). 내장 공급자는 새
+    /// 복구 키를 한 번 표시한다.
     Rotate { provider: String },
-    /// 모든 노드가 KEK를 잃었을 때 복구 키로 이 노드의 KEK를 되살린다(내장 공급자만).
+    /// 모든 노드가 KEK를 잃었을 때 복구 키로 이 노드의 KEK를 복구한다(내장 공급자만).
     Restore {
         provider: String,
-        /// 복구 키(`OPK1-…`)가 든 파일(웹에서 내려받은 .txt도 — `OPK1-`로 시작하는 줄을 쓴다)
+        /// 복구 키(`OPK1-…`)가 든 파일(웹에서 다운로드한 .txt도 가능 — `OPK1-`로 시작하는 줄을 사용한다)
         #[arg(long, value_name = "FILE")]
         recovery_key_file: PathBuf,
     },
-    /// 공급자를 지운다(쓰는 볼륨·VM이 있으면 서버가 거절한다).
+    /// 공급자를 삭제한다(사용 중인 볼륨·VM이 있으면 서버가 거부한다).
     Delete { provider: String },
 }
 
 #[derive(Subcommand)]
 pub(crate) enum CreateKind {
-    /// 클러스터 내장: KEK는 노드에만(클러스터 DB에는 두지 않음), 종이 복구 키를 한 번 보인다.
+    /// 클러스터 내장: KEK는 노드에만 저장하고(클러스터 DB에는 저장하지 않음), 종이 복구 키를 한 번 표시한다.
     Builtin {
         name: String,
-        /// 기본 공급자로
+        /// 기본 공급자로 설정
         #[arg(long)]
         default: bool,
     },
-    /// 외부 KMS(KMIP 1.4): KEK를 KMS에 만들고 노드 메모리에만 둔다.
+    /// 외부 KMS(KMIP 1.4): KEK를 KMS에 생성하고 노드 메모리에만 보관한다.
     Kmip(Box<KmipArgs>),
 }
 
 #[derive(Args)]
 pub(crate) struct KmipArgs {
     name: String,
-    /// KMS 주소 `host[:port]`(여러 번 — 차례로 시도, 포트 기본 5696)
+    /// KMS 주소 `host[:port]`(여러 번 — 순서대로 시도, 포트 기본 5696)
     #[arg(long = "address", value_name = "HOST[:PORT]", required = true)]
     addresses: Vec<String>,
     /// 서버 CA(PEM 파일)
@@ -68,10 +68,10 @@ pub(crate) struct KmipArgs {
     /// 클라이언트 키(PEM 파일)
     #[arg(long, value_name = "FILE")]
     key: PathBuf,
-    /// KMIP 사용자 이름(암호 없이 보낸다)
+    /// KMIP 사용자 이름(비밀번호 없이 전송한다)
     #[arg(long)]
     username: Option<String>,
-    /// 기본 공급자로
+    /// 기본 공급자로 설정
     #[arg(long)]
     default: bool,
 }

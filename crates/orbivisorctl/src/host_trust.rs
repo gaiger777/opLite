@@ -26,8 +26,8 @@ pub(crate) struct NodeTrustArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum TrustCmd {
-    /// 노드의 지금 TPM 상태(AK와 PCR 값)를 승인한다(admin). 노드가 최신 challenge에 맞는 quote로 답했어야 한다. 노드 이름을
-    /// 다시 쳐서 확인한다(`--yes`면 묻지 않음).
+    /// 노드의 현재 TPM 상태(AK와 PCR 값)를 승인한다(admin). 노드가 최신 challenge에 맞는 quote로 응답한 상태여야 한다. 노드 이름을
+    /// 다시 입력해 확인한다(`--yes`면 확인 생략).
     Approve {
         node: String,
         #[arg(long)]
@@ -36,28 +36,28 @@ pub(crate) enum TrustCmd {
         #[arg(long)]
         accept_unverified_tpm: bool,
     },
-    /// 노드의 승인을 거둔다(admin) — 판정은 unapproved가 된다.
+    /// 노드의 승인을 철회한다(admin) — 판정은 unapproved가 된다.
     Revoke { node: String },
-    /// 실행 파일 감시(계획 170): 노드의 감시 상태, 모르는 파일, 승인한 파일, 고를 수 있는 서명 키
+    /// 실행 파일 감시(계획 170): 노드의 감시 상태, 알 수 없는 파일, 승인한 파일, 선택할 수 있는 서명 키
     Files { node: String },
-    /// 노드에서 실행해도 되는 파일을 해시로 승인한다(admin). 파일이 바뀌면 다시 승인해야 한다.
+    /// 노드에서 실행해도 되는 파일을 해시로 승인한다(admin). 파일이 변경되면 다시 승인해야 한다.
     ApproveFiles {
         node: String,
-        /// 승인할 파일의 sha256(여러 번 줄 수 있음)
+        /// 승인할 파일의 sha256(여러 번 지정 가능)
         #[arg(
             long,
             required_unless_present = "all_unknown",
             conflicts_with = "all_unknown"
         )]
         sha256: Vec<String>,
-        /// 노드가 지금 알린 모르는 파일을 모두(100개까지)
+        /// 노드가 현재 보고한 알 수 없는 파일 모두(100개까지)
         #[arg(long)]
         all_unknown: bool,
-        /// 지금 있는 모든 노드에 승인한다.
+        /// 현재 있는 모든 노드에 승인한다.
         #[arg(long)]
         all_nodes: bool,
     },
-    /// 파일의 승인을 거둔다(admin).
+    /// 파일의 승인을 철회한다(admin).
     RevokeFile { node: String, sha256: String },
 }
 
@@ -68,7 +68,7 @@ pub(crate) enum HostTrustModeArg {
     Off,
     /// 검증해 경보·점검만 한다.
     Audit,
-    /// audit에 더해 신뢰되지 않은 노드는 VM을 새로 받지 않는다.
+    /// audit에 더해 신뢰할 수 없는 노드에는 VM을 새로 배치하지 않는다.
     Enforce,
 }
 

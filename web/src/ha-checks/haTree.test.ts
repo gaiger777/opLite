@@ -173,10 +173,10 @@ it.each([
     [
       [0, "노드 전원이 꺼졌거나(BMC 확인)"],
       [1, "bond0 링크가 끊기고,"],
-      [1, "ceph-rbd 풀에 닿지 않으면"],
+      [1, "ceph-rbd 풀에 연결할 수 없으면"],
       [
         0,
-        "이 상태가 30초 넘게 이어지면 그 노드의 전원을 끄고 HA VM을 다른 노드에서 다시 켤 일을 기록만 합니다(관찰 모드).",
+        "이 상태가 30초 넘게 지속되면 해당 노드의 전원을 끄고 HA VM을 다른 노드에서 재시작할 상황을 기록만 합니다(관찰 모드).",
       ],
     ],
   ],
@@ -202,9 +202,13 @@ it.each([
   [
     "ko",
     { kind: "ping", addresses: ["10.0.0.1", "10.0.0.2"], need: 2, via: "bond0" },
-    "10.0.0.1, 10.0.0.2 (bond0로) 가운데 핑에 답한 곳이 2개보다 적으면",
+    "10.0.0.1, 10.0.0.2 (bond0로) 중 핑에 응답한 대상이 2개 미만이면",
   ],
-  ["ko", { kind: "pool", name: "nas", degraded: true }, "nas 풀에 닿지 않거나 경로 일부가 끊기면"],
+  [
+    "ko",
+    { kind: "pool", name: "nas", degraded: true },
+    "nas 풀에 연결할 수 없거나 경로 일부가 끊기면",
+  ],
   ["ko", { kind: "cluster_link", n: 1 }, "클러스터 링크 1이 끊기면"],
   ["ko", { kind: "hardware", component: "fan", level: "warning" }, "팬 상태가 주의 단계 이상이면"],
   ["ko", { kind: "hardware", component: "psu_redundancy" }, "전원 이중화 상태가 위험 단계이면"],
@@ -217,6 +221,6 @@ it.each([
 
 it("puts nested groups in brackets on one line for the list", () => {
   expect(conditionLine(DESIGN, i18n.getFixedT("ko"))).toBe(
-    "노드 전원이 꺼졌거나(BMC 확인) (bond0 링크가 끊기고, ceph-rbd 풀에 닿지 않으면)",
+    "노드 전원이 꺼졌거나(BMC 확인) (bond0 링크가 끊기고, ceph-rbd 풀에 연결할 수 없으면)",
   );
 });

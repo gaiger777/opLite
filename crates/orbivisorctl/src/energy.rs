@@ -20,14 +20,14 @@ pub(crate) struct EnergyArgs {
 
 #[derive(Subcommand)]
 enum EnergyCmd {
-    /// 기간 kWh·탄소(기본 지난 하루, 노드를 주지 않으면 클러스터 합과 노드마다)
+    /// 기간별 kWh·탄소(기본 최근 하루, 노드를 지정하지 않으면 클러스터 합계와 노드별)
     History {
         /// 이 노드만
         #[arg(long)]
         node: Option<String>,
         #[arg(long, value_enum, default_value = "day")]
         range: Range,
-        /// 탄소를 지금 설정의 강도로 다시 셈한다(기록은 잰 때의 강도).
+        /// 탄소를 현재 설정의 강도로 다시 계산한다(기록은 측정 시점의 강도).
         #[arg(long)]
         recompute: bool,
     },
@@ -40,7 +40,7 @@ enum EnergyCmd {
 
 #[derive(Subcommand)]
 enum CarbonCmd {
-    /// 탄소 설정을 통째로 둔다(admin). 앞으로의 기록부터 그 강도다.
+    /// 탄소 설정 전체를 교체한다(admin). 이후 기록부터 해당 강도를 적용한다.
     Set {
         /// 기본 강도(g CO2e/kWh, 0~2000)
         #[arg(long)]

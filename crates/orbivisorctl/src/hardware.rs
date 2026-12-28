@@ -110,13 +110,13 @@ pub(crate) struct HardwareSetArgs {
     /// BMC IPMI over LAN 주소
     #[arg(long, value_name = "ADDRESS", group = "bmc", requires = "user")]
     pub ipmi: Option<String>,
-    /// 이 노드 펜싱 설정의 첫 Redfish·IPMI 방법을 그대로 읽기에 쓴다.
+    /// 이 노드 강제 차단 설정의 첫 Redfish·IPMI 방법을 그대로 읽기에 사용한다.
     #[arg(long, group = "bmc")]
     pub from_fence: bool,
     /// BMC를 읽지 않는다.
     #[arg(long, group = "bmc")]
     pub no_bmc: bool,
-    /// BMC 계정(읽기 전용 계정을 권한다 — Redfish `ReadOnly`, IPMI `USER`)
+    /// BMC 계정(읽기 전용 계정 권장 — Redfish `ReadOnly`, IPMI `USER`)
     #[arg(long)]
     pub user: Option<String>,
     /// 비밀번호를 표준 입력 한 줄로 받는다.
@@ -125,7 +125,7 @@ pub(crate) struct HardwareSetArgs {
     /// Redfish: 인증서를 검사하지 않는다(자체 서명 BMC).
     #[arg(long)]
     pub insecure: bool,
-    /// Redfish: BMC 인증서를 믿을 CA(PEM 파일)
+    /// Redfish: BMC 인증서를 신뢰할 CA(PEM 파일)
     #[arg(long, value_name = "FILE")]
     pub ca_file: Option<PathBuf>,
     /// Redfish: 시스템 id(BMC가 여러 시스템을 가질 때)
@@ -134,31 +134,31 @@ pub(crate) struct HardwareSetArgs {
     /// IPMI: 포트(기본 623)
     #[arg(long)]
     pub port: Option<u16>,
-    /// IPMI: lanplus(IPMI 2.0)를 쓰지 않는다.
+    /// IPMI: lanplus(IPMI 2.0)를 사용하지 않는다.
     #[arg(long)]
     pub no_lanplus: bool,
-    /// `/dev/ipmi0`가 있으면 호스트 안 IPMI로 읽는다(기본 켬).
+    /// `/dev/ipmi0`가 있으면 호스트의 인밴드 IPMI로 읽는다(기본 활성화).
     #[arg(long, value_name = "BOOL")]
     pub inband_ipmi: Option<bool>,
-    /// `smartctl`로 디스크 SMART를 읽는다(기본 켬).
+    /// `smartctl`로 디스크 SMART를 읽는다(기본 활성화).
     #[arg(long, value_name = "BOOL")]
     pub smart: Option<bool>,
-    /// 전력 원천(계획 93-1): `auto`(차례대로 — 기본)·`pdu`·`bmc`·`ipmi_inband`·`hwmon`·`rapl`·`model`·`none`
+    /// 전력 소스(계획 93-1): `auto`(순서대로 — 기본)·`pdu`·`bmc`·`ipmi_inband`·`hwmon`·`rapl`·`model`·`none`
     #[arg(long, value_name = "SOURCE", value_parser = ["auto", "pdu", "bmc", "ipmi_inband", "hwmon", "rapl", "model", "none"])]
     pub power_source: Option<String>,
-    /// 이 노드에 전원을 주는 스마트 PDU 콘센트(계획 123, `PDU/콘센트` — 이중 전원이면 두 번). 주면 지금 목록을 바꾼다.
+    /// 이 노드에 전원을 공급하는 스마트 PDU 콘센트(계획 123, `PDU/콘센트` — 이중 전원이면 두 번). 지정하면 현재 목록을 변경한다.
     #[arg(long, value_name = "PDU/OUTLET", conflicts_with = "no_pdu_outlets")]
     pub pdu_outlet: Vec<String>,
-    /// PDU 콘센트 매핑을 지운다.
+    /// PDU 콘센트 매핑을 삭제한다.
     #[arg(long)]
     pub no_pdu_outlets: bool,
-    /// 유휴 W(모델 원천의 아래 끝·VM 몫의 유휴 기준 — 없으면 배움). 0이면 지운다.
+    /// 유휴 W(모델 소스의 하한·VM별 전력의 유휴 기준 — 없으면 학습). 0이면 삭제한다.
     #[arg(long, value_name = "WATTS")]
     pub idle_w: Option<u32>,
-    /// CPU가 모두 바쁠 때의 W(모델 원천의 위 끝). 0이면 지운다.
+    /// CPU 사용률이 최대일 때의 W(모델 소스의 상한). 0이면 삭제한다.
     #[arg(long, value_name = "WATTS")]
     pub max_w: Option<u32>,
-    /// RAPL 값에 더할 W(팬·디스크·NIC·전원 손실). 0이면 지운다.
+    /// RAPL 값에 추가할 W(팬·디스크·NIC·전원 손실). 0이면 삭제한다.
     #[arg(long, value_name = "WATTS")]
     pub rapl_overhead_w: Option<u32>,
 }

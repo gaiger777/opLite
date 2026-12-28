@@ -14,17 +14,17 @@ use crate::output::{bytes, cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum VmwareCmd {
-    /// 저장한 vCenter·ESXi 연결(`cluster.admin`): 더하기·목록·보기·바꾸기·다시 확인·지우기·찾아보기
+    /// 저장한 vCenter·ESXi 연결(`cluster.admin`): 추가·목록·보기·변경·다시 확인·삭제·탐색
     Source {
         #[command(subcommand)]
         cmd: SourceCmd,
     },
-    /// 이전 계획: 원본의 VM 여러 대를 같은 매핑 규칙으로 옮긴다(루트 `vm.create`).
+    /// 이전 계획: 원본의 VM 여러 대를 같은 매핑 규칙으로 이전한다(루트 `vm.create`).
     Migration {
         #[command(subcommand)]
         cmd: MigrationCmd,
     },
-    /// 계획 안 VM 하나(항목 이름·원본 이름·moref·id)
+    /// 계획 내 VM 하나(항목 이름·원본 이름·moref·id)
     Vm {
         #[command(subcommand)]
         cmd: VmCmd,
@@ -33,26 +33,26 @@ pub(crate) enum VmwareCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum VmCmd {
-    /// 실패한 VM을 다시 한다(복사를 시작하지 않았으면 미리 확인부터, 아니면 체크포인트부터). 오래 전환하지 않아 멈춘
+    /// 실패한 VM을 재시도한다(복사를 시작하지 않았으면 사전 점검부터, 아니면 체크포인트부터). 오래 전환하지 않아 중지된
     /// 동기화도 다시 시작한다.
     Retry { vm: String },
-    /// VM 하나를 취소한다: 원본의 Orbivisor 스냅샷·우리가 켠 CBT·대상 볼륨을 치운다(원본 VM·디스크는 그대로).
+    /// VM 하나를 취소한다: 원본의 Orbivisor 스냅샷·Orbivisor가 활성화한 CBT·대상 볼륨을 정리한다(원본 VM·디스크는 그대로).
     Cancel {
         vm: String,
-        /// 정리 Task가 끝날 때까지 기다린다.
+        /// 정리 Task가 완료될 때까지 기다린다.
         #[arg(long)]
         wait: bool,
     },
-    /// VM 하나를 전환한다: (따뜻한 이전은 켜진 채 델타 한 번) 원본을 끄고 마지막 델타를 옮긴 뒤 Orbivisor VM을 만들어 켠다.
-    /// 어느 걸음에서 실패해도 원본을 다시 켜서 되돌린다.
+    /// VM 하나를 전환한다: (웜 마이그레이션은 켜진 상태로 델타 한 번) 원본을 정지하고 마지막 델타를 복사한 뒤 Orbivisor VM을 생성해
+    /// 시작한다. 어느 단계에서 실패해도 원본을 다시 시작해 롤백한다.
     Cutover {
         vm: String,
-        /// 전환이 끝날 때까지 기다리고 내린 시간을 알린다.
+        /// 전환이 완료될 때까지 기다리고 다운타임을 표시한다.
         #[arg(long)]
         wait: bool,
     },
-    /// 전환한 VM을 되돌린다: Orbivisor VM을 끄고(지우지 않음) 원본을 다시 켠다. Orbivisor VM에서 쓴 데이터는 원본으로 가지
-    /// 않는다.
+    /// 전환한 VM을 원본으로 복귀한다: Orbivisor VM을 정지하고(삭제하지 않음) 원본을 다시 시작한다. Orbivisor VM에서 쓴 데이터는
+    /// 원본으로 복사되지 않는다.
     Revert {
         vm: String,
         /// 확인: Orbivisor VM 이름
@@ -61,7 +61,7 @@ pub(crate) enum VmCmd {
         #[arg(long)]
         wait: bool,
     },
-    /// 전환을 마무리한다: 원본의 Orbivisor 스냅샷·우리가 켠 CBT를 치운다(원본 보호 설정은 남김, 되돌릴 수 없다).
+    /// 전환을 확정한다: 원본의 Orbivisor 스냅샷·Orbivisor가 활성화한 CBT를 정리한다(원본 보호 설정은 유지, 되돌릴 수 없다).
     Finalize {
         vm: String,
         #[arg(long)]
@@ -69,17 +69,17 @@ pub(crate) enum VmCmd {
     },
 }
 
-/// 비밀번호를 받는 곳(인자로는 받지 않는다)
+/// 비밀번호 입력 방법(인자로는 받지 않는다)
 #[derive(Args, Clone, Default)]
 pub(crate) struct PasswordArgs {
-    /// 비밀번호가 든 파일. 없으면 `ORBIVISOR_VMWARE_PASSWORD`, 그것도 없으면 터미널에서 묻는다.
+    /// 비밀번호가 든 파일. 없으면 `ORBIVISOR_VMWARE_PASSWORD`, 이 값도 없으면 터미널에서 입력받는다.
     #[arg(long, value_name = "FILE")]
     password_file: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum SourceCmd {
-    /// 연결을 더한다. 지문을 주지 않으면 서버 인증서의 지문을 알려 준다(확인하고 `--fingerprint`로 다시).
+    /// 연결을 추가한다. 지문을 지정하지 않으면 서버 인증서의 지문을 표시한다(확인하고 `--fingerprint`로 다시 실행).
     Add {
         name: String,
         /// vCenter·ESXi 주소
@@ -91,7 +91,7 @@ pub(crate) enum SourceCmd {
         user: String,
         #[command(flatten)]
         password: PasswordArgs,
-        /// 믿을 서버 인증서의 SHA-256 지문
+        /// 신뢰할 서버 인증서의 SHA-256 지문
         #[arg(long)]
         fingerprint: Option<String>,
         /// 디스크를 VDDK(운영자가 설치한 nbdkit `vddk` 플러그인)로 읽는다 — vSAN·vVols에 필요
@@ -108,7 +108,7 @@ pub(crate) enum SourceCmd {
     Get {
         source: String,
     },
-    /// 바꾼다(주어진 것만). 바꾸면 서버가 다시 로그인해 본 뒤 저장한다.
+    /// 변경한다(지정한 것만). 변경하면 서버가 다시 로그인해 확인한 뒤 저장한다.
     Set {
         source: String,
         #[arg(long)]
@@ -117,7 +117,7 @@ pub(crate) enum SourceCmd {
         port: Option<u16>,
         #[arg(long)]
         user: Option<String>,
-        /// 새 비밀번호를 받는다(`--password-file`·`ORBIVISOR_VMWARE_PASSWORD`·터미널).
+        /// 새 비밀번호를 입력받는다(`--password-file`·`ORBIVISOR_VMWARE_PASSWORD`·터미널).
         #[arg(long)]
         password: bool,
         #[command(flatten)]
@@ -127,7 +127,7 @@ pub(crate) enum SourceCmd {
         /// VDDK로 읽는다.
         #[arg(long, conflicts_with = "no_vddk")]
         vddk: bool,
-        /// `/folder` 범위 읽기로 돌아간다.
+        /// `/folder` 범위 읽기로 전환한다.
         #[arg(long)]
         no_vddk: bool,
         #[arg(long, value_name = "DIR", requires = "vddk")]
@@ -135,7 +135,7 @@ pub(crate) enum SourceCmd {
         #[arg(long)]
         datacenter: Option<String>,
     },
-    /// 다시 로그인해 종류·판을 확인한다.
+    /// 다시 로그인해 종류·버전을 확인한다.
     Check {
         source: String,
     },
@@ -148,7 +148,7 @@ pub(crate) enum SourceCmd {
         /// 이 경로(`DC1/vm/Prod`)로 시작하는 VM만
         #[arg(long)]
         path: Option<String>,
-        /// 노드 캐시(60초)를 쓰지 않고 다시 읽는다.
+        /// 노드 캐시(60초)를 사용하지 않고 다시 읽는다.
         #[arg(long)]
         refresh: bool,
     },
@@ -156,9 +156,9 @@ pub(crate) enum SourceCmd {
 
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum FolderRule {
-    /// 모두 한 폴더(`--folder`, 없으면 루트)에
+    /// 모두 한 폴더(`--folder`, 없으면 루트)에 배치
     Flat,
-    /// VMware VM 폴더 경로를 `--folder`(없으면 루트) 아래에 만든다.
+    /// VMware VM 폴더 경로를 `--folder`(없으면 루트) 아래에 생성한다.
     Mirror,
 }
 
@@ -176,42 +176,42 @@ pub(crate) struct CreateArgs {
     /// 원본 연결
     #[arg(long)]
     source: String,
-    /// 켜진 채 복사하고 CBT 델타를 옮긴 뒤 전환 때만 끈다.
+    /// 켜진 상태로 복사하고 CBT 델타를 복사한 뒤 전환할 때만 정지한다.
     #[arg(long, conflicts_with = "cold", required_unless_present = "cold")]
     warm: bool,
-    /// 꺼진 VM을 통째로 옮긴다.
+    /// 정지된 VM 전체를 이전한다.
     #[arg(long)]
     cold: bool,
-    /// 옮길 VM(인벤토리 경로 `DC1/vm/Prod/web01`, moref `vm-42` 또는 instanceUuid). 여러 번 준다.
+    /// 이전할 VM(인벤토리 경로 `DC1/vm/Prod/web01`, moref `vm-42` 또는 instanceUuid). 여러 번 지정한다.
     #[arg(long = "vm", value_name = "VM", required = true)]
     vms: Vec<String>,
-    /// 원본 네트워크(이름 또는 `moref:dvportgroup-12`) → 우리 네트워크
+    /// 원본 네트워크(이름 또는 `moref:dvportgroup-12`) → 대상 네트워크
     #[arg(long = "net", value_name = "FROM=TO", value_parser = parse_pair)]
     nets: Vec<(String, String)>,
-    /// 원본 데이터스토어 → 우리 풀
+    /// 원본 데이터스토어 → 대상 풀
     #[arg(long = "datastore", value_name = "FROM=POOL", value_parser = parse_pair)]
     datastores: Vec<(String, String)>,
-    /// 규칙에 없는 데이터스토어의 디스크를 둘 풀
+    /// 규칙에 없는 데이터스토어의 디스크를 저장할 풀
     #[arg(long)]
     pool: Option<String>,
     #[arg(long, value_enum)]
     folders: Option<FolderRule>,
-    /// 만든 VM을 둘 폴더(경로 `/team` 또는 id) — `--folders mirror`면 그 아래
+    /// 생성한 VM을 둘 폴더(경로 `/team` 또는 id) — `--folders mirror`면 그 하위
     #[arg(long)]
     folder: Option<String>,
-    /// 대상 노드(없으면 시작할 때 고른다)
+    /// 대상 노드(없으면 시작할 때 선택한다)
     #[arg(long)]
     node: Option<String>,
     /// 동시 동기화·전환 수
     #[arg(long, value_name = "N")]
     parallel: Option<u16>,
-    /// ESXi 호스트마다 동시 수
+    /// ESXi 호스트당 동시 실행 수
     #[arg(long, value_name = "N")]
     per_host: Option<u16>,
-    /// 대상 노드마다 동시 수
+    /// 대상 노드당 동시 실행 수
     #[arg(long, value_name = "N")]
     per_node: Option<u16>,
-    /// 따뜻한 이전의 델타 주기(`45m`, `2h`, 분 수)
+    /// 웜 마이그레이션의 델타 주기(`45m`, `2h`, 분 수)
     #[arg(long, value_name = "INTERVAL", value_parser = parse_minutes)]
     sync_every: Option<u32>,
     /// 예약 전환 시각(RFC 3339, 예: `2026-12-01T02:00:00Z`)
@@ -219,22 +219,22 @@ pub(crate) struct CreateArgs {
     cutover_at: Option<u64>,
     #[arg(long, value_enum)]
     shutdown: Option<Shutdown>,
-    /// Windows VM에 CD로 붙일 드라이버 ISO 볼륨(virtio-win)
+    /// Windows VM에 CD로 연결할 드라이버 ISO 볼륨(virtio-win)
     #[arg(long, value_name = "ISO")]
     driver_iso: Option<String>,
-    /// 원본 MAC을 쓰지 않고 새 MAC을 받는다.
+    /// 원본 MAC을 사용하지 않고 새 MAC을 할당받는다.
     #[arg(long)]
     new_macs: bool,
-    /// 전환 끝에 대상 VM을 켜지 않는다.
+    /// 전환 완료 후 대상 VM을 시작하지 않는다.
     #[arg(long)]
     no_start: bool,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum MigrationCmd {
-    /// 계획을 만든다(`draft` — 미리 확인하고 `start`).
+    /// 계획을 생성한다(`draft` — 사전 점검하고 `start`).
     Create(Box<CreateArgs>),
-    /// VM마다 미리 확인(표 `VM LEVEL PROBLEMS`). 막힌 VM이 있으면 끝 코드 1.
+    /// VM별 사전 점검(표 `VM LEVEL PROBLEMS`). 차단된 VM이 있으면 종료 코드 1.
     Preflight {
         migration: String,
         /// 이 VM만(항목 이름·원본 이름·moref)
@@ -249,7 +249,7 @@ pub(crate) enum MigrationCmd {
     Get {
         migration: String,
     },
-    /// 미리 확인하고 시작한다(막힌 VM은 `failed`, 나머지는 차례를 기다린다).
+    /// 사전 점검하고 시작한다(차단된 VM은 `failed`, 나머지는 순서를 대기한다).
     Start {
         migration: String,
     },
@@ -262,17 +262,17 @@ pub(crate) enum MigrationCmd {
     Cancel {
         migration: String,
     },
-    /// 실패한 VM을 모두 다시 한다(VM마다 `vmware vm retry`와 같음 — 하나가 거절돼도 나머지는 한다).
+    /// 실패한 VM을 모두 재시도한다(VM마다 `vmware vm retry`와 같음 — 하나가 거부되어도 나머지는 재시도한다).
     RetryFailed {
         migration: String,
     },
-    /// 이전 보고서: 상태별 수·옮긴 바이트·내린 시간(평균·최대)과 VM 표. `--csv`면 서버의 CSV를 그대로.
+    /// 이전 보고서: 상태별 수·전송한 바이트·다운타임(평균·최대)과 VM 표. `--csv`면 서버의 CSV를 그대로 출력.
     Report {
         migration: String,
         #[arg(long)]
         csv: bool,
     },
-    /// 끝났거나 시작하지 않은 계획을 지운다(만든 VM·원본은 그대로).
+    /// 완료되었거나 시작하지 않은 계획을 삭제한다(생성한 VM·원본은 그대로).
     Delete {
         migration: String,
     },

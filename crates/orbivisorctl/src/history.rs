@@ -21,23 +21,23 @@ const RESTORE_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 pub(crate) struct HistoryArgs {
     #[command(subcommand)]
     cmd: Option<HistoryCmd>,
-    /// 이 종류만(`vm`·`Vm`) — NAME과 함께면 그 리소스 하나
+    /// 이 종류만(`vm`·`Vm`) — NAME과 함께 지정하면 그 리소스 하나
     kind: Option<String>,
-    /// 리소스 이름 또는 id(지운 것도)
+    /// 리소스 이름 또는 id(삭제된 것도)
     name: Option<String>,
-    /// 바꾼 사용자
+    /// 변경한 사용자
     #[arg(long)]
     user: Option<String>,
     /// 출처(`web`·`cli`·`api`·`apply`·`terraform`·`task`·`system`)
     #[arg(long)]
     source: Option<String>,
-    /// 이때부터(`24h`·`7d` 전, 유닉스 밀리초, RFC 3339)
+    /// 이 시각부터(`24h`·`7d` 전, 유닉스 밀리초, RFC 3339)
     #[arg(long)]
     since: Option<String>,
-    /// 이 폴더 경로와 그 아래(`/prod` 또는 `vm:/prod`)
+    /// 이 폴더 경로와 그 하위(`/prod` 또는 `vm:/prod`)
     #[arg(long)]
     folder: Option<String>,
-    /// 이 적용 묶음이 쓴 줄
+    /// 이 적용 세트가 기록한 줄
     #[arg(long = "set", value_name = "NAME")]
     set: Option<String>,
     /// 줄 수(기본 100)
@@ -62,48 +62,48 @@ pub(crate) struct RestoreArgs {
     /// 리소스 하나: 종류(`vm`)
     #[arg(requires = "name", required_unless_present = "at")]
     kind: Option<String>,
-    /// 리소스 하나: 이름 또는 id(지운 것도)
+    /// 리소스 하나: 이름 또는 id(삭제된 것도)
     name: Option<String>,
-    /// 되돌릴 이력 줄(리소스 하나)
+    /// 복원할 이력 줄(리소스 하나)
     #[arg(long, requires = "kind", conflicts_with = "at")]
     revision: Option<u64>,
-    /// 지운 것의 이름이 그새 쓰이면 이 이름으로 살린다(새 id)
+    /// 삭제된 리소스의 이름이 그사이 사용 중이면 이 이름으로 복원한다(새 id)
     #[arg(long = "name", value_name = "NEW", requires = "revision")]
     new_name: Option<String>,
-    /// 한 시점으로: revision(정수) 또는 시각(`2h` 전·RFC 3339)
+    /// 특정 시점으로: revision(정수) 또는 시각(`2h` 전·RFC 3339)
     #[arg(long, conflicts_with_all = ["kind", "revision"])]
     at: Option<String>,
-    /// 시점 범위: 이 폴더와 그 아래
+    /// 시점 범위: 이 폴더와 그 하위
     #[arg(long, requires = "at")]
     folder: Option<String>,
-    /// 시점 범위: 이 적용 묶음
+    /// 시점 범위: 이 적용 세트
     #[arg(long = "set", value_name = "NAME", requires = "at")]
     set: Option<String>,
-    /// 시점 범위: 이 종류(여러 번)
+    /// 시점 범위: 이 종류(여러 번 지정 가능)
     #[arg(long = "kind", value_name = "KIND", requires = "at")]
     kinds: Vec<String>,
-    /// 시점 범위: `종류/이름`(여러 번)
+    /// 시점 범위: `종류/이름`(여러 번 지정 가능)
     #[arg(long = "key", value_name = "KIND/NAME", requires = "at")]
     keys: Vec<String>,
-    /// 그 뒤 만든 것을 지운다
+    /// 그 뒤 생성된 것을 삭제한다
     #[arg(long, requires = "at")]
     delete_created: bool,
-    /// 그 뒤 만든 VM·볼륨·백업 저장소도 지운다
+    /// 이후 생성한 VM·볼륨·백업 저장소도 삭제한다
     #[arg(long, requires = "delete_created")]
     allow_data_loss: bool,
-    /// 그 뒤 지운 것을 살리지 않는다
+    /// 이후 삭제한 항목을 다시 생성하지 않는다
     #[arg(long, requires = "at")]
     no_recreate: bool,
-    /// Terraform·다른 묶음이 관리하는 객체도 되돌린다
+    /// Terraform·다른 세트가 관리하는 객체도 롤백한다
     #[arg(long)]
     force_conflicts: bool,
-    /// 계획만 보인다
+    /// 계획만 표시한다
     #[arg(long)]
     dry_run: bool,
-    /// 바꾸는 까닭(설정 이력에 남는다)
+    /// 변경 사유(설정 이력에 기록된다)
     #[arg(long)]
     reason: Option<String>,
-    /// 묻지 않는다(단말이 아니면 있어야 한다)
+    /// 확인 없이 진행한다(터미널이 아니면 필수)
     #[arg(short, long)]
     yes: bool,
     /// 적용 Task를 기다리지 않는다

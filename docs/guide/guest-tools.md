@@ -9,7 +9,7 @@
   지표(메모리·CPU·부하·상위 프로세스), 얼리기 앞뒤 훅(앱 일관 백업), 앱 건강 검사, 서명을 확인하는 업데이트를 더한다.
 
 계획 129는 Windows용 Orbivisor 에이전트 MSI를 도구 ISO에 넣고, 핫플러그로 더한 vCPU·메모리를 게스트 안에서 켜며(VM 상세에
-"게스트가 받음"), 웹 VM 만들기에서 cloud-init을 쓰면 자동 설치를 켜 둔다.
+"게스트에 적용됨"), 웹 VM 만들기에서 cloud-init을 쓰면 자동 설치를 켜 둔다.
 
 설계는 [게스트 도구 설계](../superpowers/specs/2026-12-10-guest-tools-design.md), 계획은 [계획 96](../superpowers/plans/2026-12-10-plan96-guest-tools.md)·
 [계획 129](../superpowers/plans/2026-12-18-plan129-guest-agent-2.md).
@@ -88,7 +88,7 @@ VM 상태 `guest_tools`: `pending`(다음 시작 때 깖) → `installing`(CD를
 - 에이전트가 처음 답하면 `done`이고 CD 매체를 뺀다(드라이브는 그 QEMU가 꺼질 때까지 빈 채 남음). 다음 시작부터는 CD도 설치 부분도 없다.
 - 켠 뒤 **20분** 안에 답이 없으면 `failed`다(VM은 그대로 돌고 CD는 남겨 손으로 깔 수 있음). 게스트 안 기록은 `/var/log/orbivisor-tools.log`
   (Windows `%ProgramData%\Orbivisor\tools.log`).
-- **다시 깔기**: 웹 게스트 탭의 "다시 깔기", `orbivisorctl vm guest reinstall web`, `POST /vms/{key}/guest/tools/reinstall` — 상태를 `pending`으로
+- **다시 설치**: 웹 게스트 탭의 "다시 설치", `orbivisorctl vm guest reinstall web`, `POST /vms/{key}/guest/tools/reinstall` — 상태를 `pending`으로
   되돌리고 다음 시작 때 다시 단다. 켜져 있으면 VM을 다시 시작해야 한다.
   - Linux·FreeBSD(cloud-init)는 같은 인스턴스라 첫 설치 부분(`scripts_vendor`)이 다시 돌지 않으므로, 다시 깔기는 새 **다시 깔기 표**
     (16자 16진, 상태 `guest_tools.reinstall`)를 함께 쓰고 노드가 vendor-data에 첫 설치 부분 대신 부팅마다 도는 boothook 부분
@@ -115,7 +115,7 @@ orbivisorctl template convert alpine-base --guest-tools
 orbivisorctl image get alpine-3.20 --pool local --template alpine --network lan --guest-tools
 ```
 
-웹은 "템플릿으로 바꾸기" 확인 창과 이미지 받기의 템플릿 칸에 **디스크에 게스트 에이전트 넣기**가 있다(처음에는 꺼짐).
+웹은 "템플릿으로 변환" 확인 창과 이미지 받기의 템플릿 칸에 **디스크에 게스트 에이전트 추가**가 있다(처음에는 꺼짐).
 
 - **되는 디스크**: ext4·XFS·Btrfs 볼륨(파티션, 통째 디스크, LVM)에 Linux 루트가 하나뿐이고 systemd·OpenRC·SysV로 뜨는 게스트. 루트가 없거나
   둘이거나, `/usr`·`/etc`를 따로 떼었거나, CPU 종류가 다르거나, init을 모르면 아무것도 쓰지 않고 Task가 까닭과 함께 실패한다. VM은 그대로다.
@@ -179,14 +179,14 @@ $D/pre-freeze/50-postgresql freeze; echo $?                                     
   `org.qemu.guest_agent.0`을 연다. 끊기면 다시 연다.
 - 호스트는 VM마다 Orbivisor 포트에 먼저 묻고, 답하면 모든 에이전트 호출(정보·얼리기·끄기·비밀번호·파일)을 그 포트로 보낸다. 답이 없으면 qemu-ga
   포트를 쓰고 5분 뒤 다시 묻는다. 게스트 정보의 `agent_kind`가 어느 쪽인지 알린다.
-- **게스트 안 지표**(`orbivisor-metrics`): CPU 사용률·CPU 수, 메모리(전체·쓸 수 있음·캐시·스왑), 부하 평균, CPU를 많이 쓰는 프로세스 10개.
-  웹 게스트 탭 "게스트 안 지표", `GET /vms/{key}/guest`의 `info.metrics`, Prometheus `orbivisor_vm_guest_memory_available_bytes`·
+- **게스트 내부 지표**(`orbivisor-metrics`): CPU 사용률·CPU 수, 메모리(전체·쓸 수 있음·캐시·스왑), 부하 평균, CPU를 많이 쓰는 프로세스 10개.
+  웹 게스트 탭 "게스트 내부 지표", `GET /vms/{key}/guest`의 `info.metrics`, Prometheus `orbivisor_vm_guest_memory_available_bytes`·
   `orbivisor_vm_guest_memory_total_bytes`·`orbivisor_vm_guest_cpu_ratio`(레이블 `vm_id`, 그 VM이 도는 노드가 냄).
 - **얼리기 훅**: `/etc/orbivisor-agent/hooks.d/pre-freeze/*`(얼리기 전)와 `post-thaw/*`(녹인 뒤)를 이름 순으로 돈다(단계마다 훅 모두 합쳐
   60초, 넘으면 실패 — 호스트는 75초 기다린다. post-thaw는 앞의 훅이 시간을 다 써도 저마다 5초는 돈다). 모든 풀에서 돈다(계획 160). 인자는 `freeze`·`thaw`다. pre-freeze가
   실패하면 얼리지 않고(그 스냅샷·백업은 crash-consistent 경고) post-thaw를 돈다. PostgreSQL·MySQL·Oracle 훅은
   깔려 있고 켜기만 하면 된다([데이터베이스 VM](#데이터베이스-vm)). 로컬 디스크 복제는 회차마다 훅을 돈다.
-- **건강 검사**: `/etc/orbivisor-agent/health.d/*`(종료 0 = 건강, 30초) — `orbivisor-health`.
+- **상태 검사**: `/etc/orbivisor-agent/health.d/*`(종료 0 = 건강, 30초) — `orbivisor-health`.
 - **정책 파일** `/etc/orbivisor-agent/policy.toml`(게스트 주인이 고침, 도구를 다시 깔아도 덮지 않음):
 
   ```toml
@@ -238,11 +238,11 @@ $D/pre-freeze/50-postgresql freeze; echo $?                                     
   - 처음 본 꺼진 것은 한 차례(2초) 기다린다 — udev 규칙·커널이 있으면 그것이 먼저 켜고, 에이전트는 이미 켜진 것을 건드리지 않는다.
   - 켠 것과 실패는 journal(`orbivisor-agent: onlined hot-added cpu5`)에 남는다. 정책 `auto_online = false`면 하지 않는다.
   - 게스트가 보는 것은 지표 `hotplug`(켜진·꺼진 CPU 수, 켜진·꺼진 메모리 블록 바이트 — `GET /vms/{key}/guest`의
-    `info.metrics.hotplug`)로 알린다. VM 상세 **하드웨어** 탭의 vCPU·메모리 칸이 실행 중에 더한 뒤 "게스트가 받음" 또는 "게스트가
+    `info.metrics.hotplug`)로 알린다. VM 상세 **하드웨어** 탭의 vCPU·메모리 칸이 실행 중에 더한 뒤 "게스트에 적용됨" 또는 "게스트가
     아직 못 받음: 켜진 vCPU 2/4"를 보인다(메모리는 Linux만 — Windows는 펌웨어·커널 몫이 빠진 전체 메모리라 견주지 않는다).
   - Windows는 켜기가 필요 없다(받는 판이면 OS가 더한 CPU·메모리를 곧바로 쓴다 — CPU 핫플러그는 Windows Server 판만 받는다).
     지표의 CPU 수는 켜진 논리 프로세서 수다.
-  - vCPU **떼기**는 에이전트가 미리 끄지 않는다: Linux는 ACPI 꺼내기 요청을 받으면 커널이 스스로 CPU를 끄고 내어 준다. 시간 안에
+  - vCPU **분리**는 에이전트가 미리 끄지 않는다: Linux는 ACPI 꺼내기 요청을 받으면 커널이 스스로 CPU를 끄고 내어 준다. 시간 안에
     끝나지 않는 것은 게스트가 그 CPU를 끌 수 없는 때(CPU 0, 묶인 일)라 미리 꺼도 같고, 에이전트는 호스트가 무엇을 뗄지 모른다.
 - **업데이트**(`orbivisor-update`): 붙은 도구 CD의 `SHA256SUMS`를 박힌 Ed25519 공개 키로 확인하고 바이너리를 바꿔 다시 시작한다. 자동으로 하지는
   않는다 — 호스트에서 부르는 길은 [에이전트 업데이트](#에이전트-업데이트).

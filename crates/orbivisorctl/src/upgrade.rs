@@ -22,15 +22,15 @@ const POLL_EVERY: Duration = Duration::from_secs(3);
 pub(crate) enum Packages {
     /// `apt-get dist-upgrade`
     Apt,
-    /// 꾸러미는 이미 올렸다(다시 켜기·건강 확인만)
+    /// 패키지는 이미 업그레이드했다(재시작·상태 확인만)
     Skip,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Restart {
-    /// 커널 꾸러미가 있으면 재부팅, 없으면 orbivisord만
+    /// 커널 패키지가 있으면 재부팅, 없으면 orbivisord만
     Auto,
-    /// orbivisord만 다시 켠다(VM은 그대로 돈다).
+    /// orbivisord만 재시작한다(VM은 계속 실행된다).
     Daemon,
     /// 호스트를 재부팅한다.
     Reboot,
@@ -55,31 +55,31 @@ impl VmChoice {
     }
 }
 
-/// 업그레이드에서 고르는 것(`preview`·`start`)
+/// 업그레이드 선택 항목(`preview`·`start`)
 #[derive(Debug, Clone, Args)]
 pub(crate) struct UpgradeArgs {
-    /// 꾸러미 단계
+    /// 패키지 단계
     #[arg(long, value_enum, default_value = "apt")]
     packages: Packages,
-    /// 저장소 대신 올려 둔 업데이트 묶음(판 또는 id — `cluster upgrade upload`)의 패키지를 깐다.
+    /// 저장소 대신 업로드한 업데이트 번들(버전 또는 id — `cluster upgrade upload`)의 패키지를 설치한다.
     #[arg(long, value_name = "VERSION", conflicts_with = "packages")]
     bundle: Option<String>,
-    /// 다시 켜기
+    /// 재시작 방식
     #[arg(long, value_enum, default_value = "auto")]
     restart: Restart,
-    /// 노드를 올린 뒤 옮겼던 VM을 되돌린다.
+    /// 노드를 업그레이드한 뒤 이동했던 VM을 원래 노드로 되돌린다.
     #[arg(long)]
     move_back: bool,
     /// VM별 처리 `VM=live|cold|stay|skip`(여러 번 — VM은 이름이나 id)
     #[arg(long = "vm", value_name = "VM=ACTION", value_parser = parse_vm_choice)]
     vms: Vec<(String, VmChoice)>,
-    /// 투표 노드가 셋보다 적어 한 노드를 다시 켜는 동안 과반수가 없어도 한다.
+    /// 투표 노드가 3대 미만이라 한 노드를 재시작하는 동안 과반수가 없어도 진행한다.
     #[arg(long)]
     allow_no_quorum_margin: bool,
-    /// 묶음의 판으로 내려간다(계획 179). 먼저 `check-rollback`으로 그 판이 지금 상태를 읽을 수 있는지 본다.
+    /// 번들의 버전으로 롤백한다(계획 179). 먼저 `check-rollback`으로 해당 버전이 현재 상태를 읽을 수 있는지 확인한다.
     #[arg(long, requires = "bundle")]
     rollback: bool,
-    /// 앞 판이 다시 쓸 때 잃는 칸(`rollback_lossy`)을 알고도 내려간다.
+    /// 이전 버전이 다시 쓸 때 손실되는 필드(`rollback_lossy`)를 확인하고도 롤백한다.
     #[arg(long, requires = "rollback")]
     accept_loss: bool,
 }
@@ -134,75 +134,76 @@ impl UpgradeArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum UpgradeCmd {
-    /// 사전 점검과 계획(기본 선택): 과반수 여유, 비울 자리와 HA 예비, 옮길 수 없는 VM, 도는 일, 판 건너뛰기, 데이터 형식
+    /// 사전 점검과 계획(기본 선택): 과반수 여유, 비우기에 필요한 용량과 HA 예비 용량, 이동할 수 없는 VM, 실행 중인 작업, 버전 건너뛰기,
+    /// 데이터 형식
     Check,
-    /// 고른 것으로 사전 점검과 계획을 보인다(노드 차례, 노드마다 VM이 갈 곳과 예상 시간).
+    /// 선택한 옵션으로 사전 점검과 계획을 표시한다(노드 순서, 노드마다 VM의 이동 대상과 예상 시간).
     Preview(UpgradeArgs),
-    /// 업그레이드를 시작한다(리더가 노드를 하나씩: 유지보수 → 비우기 → 꾸러미 → 다시 켜기 → 건강 → 유지보수 풀기).
+    /// 업그레이드를 시작한다(리더가 노드를 하나씩: 유지보수 → 비우기 → 패키지 → 재시작 → 상태 확인 → 유지보수 해제).
     Start {
         #[command(flatten)]
         args: UpgradeArgs,
-        /// 끝나거나 멈출 때까지 기다린다(노드 단계마다 stderr에 한 줄). 끝나지 않고 멈추면 끝 코드 1.
+        /// 완료되거나 중지될 때까지 기다린다(노드 단계마다 stderr에 한 줄). 완료되지 않고 중지되면 종료 코드 1.
         #[arg(long)]
         wait: bool,
     },
-    /// 서명된 업데이트 묶음 파일(`.orbu`)을 올린다. 노드마다 맞는 패키지를 가져가 확인하고 설치를 시험한다.
+    /// 서명된 업데이트 번들 파일(`.orbu`)을 업로드한다. 노드마다 맞는 패키지를 가져가 확인하고 설치를 테스트한다.
     Upload { file: PathBuf },
-    /// 올린 묶음과 노드마다의 준비
+    /// 업로드한 번들과 노드별 준비 상태
     Bundles,
-    /// 준비하지 못했거나 꺼져 있던 노드에 준비를 다시 시킨다.
+    /// 준비하지 못했거나 꺼져 있던 노드에서 준비를 다시 시도한다.
     PrepareBundle { bundle: String },
-    /// 묶음의 판으로 내려갈 수 있는지 노드마다 확인한다(계획 179): 그 판이 읽지 못하거나 칸을 잃을 기록을 보인다.
+    /// 번들의 버전으로 롤백할 수 있는지 노드마다 확인한다(계획 179): 해당 버전이 읽지 못하거나 필드가 손실될 기록을 표시한다.
     CheckRollback {
         bundle: String,
-        /// 확인이 끝날 때까지 기다렸다가 결과를 보인다. 내려갈 수 없으면 끝 코드 1.
+        /// 확인이 완료될 때까지 기다린 뒤 결과를 표시한다. 롤백할 수 없으면 종료 코드 1.
         #[arg(long)]
         wait: bool,
     },
-    /// 묶음을 지운다.
+    /// 번들을 삭제한다.
     DeleteBundle { bundle: String },
-    /// 업그레이드 하나(없으면 가장 최근): 머리 줄과 노드마다 상태·단계·판·까닭
+    /// 업그레이드 하나(없으면 가장 최근): 요약 줄과 노드별 상태·단계·버전·사유
     Status { upgrade: Option<String> },
-    /// 업그레이드와 롤백의 기록(새것부터)
+    /// 업그레이드와 롤백의 기록(최신순)
     #[command(visible_alias = "history")]
     List,
-    /// 하던 단계는 끝까지 가고 다음 단계를 시작하지 않는다.
+    /// 진행 중인 단계는 완료하고 다음 단계를 시작하지 않는다.
     Pause { upgrade: Option<String> },
-    /// 일시정지한 업그레이드를 이어 간다.
+    /// 일시 중지한 업그레이드를 재개한다.
     Resume { upgrade: Option<String> },
-    /// 지금 노드를 유지보수에서 풀고 끝낸다.
+    /// 현재 노드의 유지보수를 해제하고 종료한다.
     Abort { upgrade: Option<String> },
-    /// 멈춘(실패한) 단계를 다시 한다.
+    /// 중지된(실패한) 단계를 재시도한다.
     Retry { upgrade: Option<String> },
-    /// 멈춘 노드를 건너뛴다(유지보수를 풀고 다음 노드로).
+    /// 중지된 노드를 건너뛴다(유지보수를 해제하고 다음 노드로).
     Skip { upgrade: Option<String> },
 }
 
 #[derive(Subcommand)]
 pub(crate) enum MigrationsCmd {
-    /// 도는·기다리는 라이브 마이그레이션(줄 차례, 몫, 더러워지는 속도, 보내는 속도, 남은 시간)과 노드마다의 이동망
+    /// 실행·대기 중인 라이브 마이그레이션(대기 순서, 할당 대역폭, 메모리 변경 속도, 전송 속도, 남은 시간)과 노드별 마이그레이션 네트워크
     List,
-    /// 입장 제어 설정을 보이거나 바꾼다(준 것만 — `--reset`은 모두 기본으로).
+    /// 동시 실행 제한 설정을 표시하거나 변경한다(지정한 것만 — `--reset`은 모두 기본값으로).
     Settings {
-        /// 이동망(클러스터 링크 가운데 이 CIDR 안의 것으로 보낸다)
+        /// 마이그레이션 네트워크(클러스터 링크 가운데 이 CIDR에 속한 링크로 전송한다)
         #[arg(long, value_name = "CIDR")]
         network: Option<String>,
-        /// 이동망 링크 속도(Mbps — 없으면 인터페이스 속도, 모르면 1000)
+        /// 마이그레이션 네트워크 링크 속도(Mbps — 없으면 인터페이스 속도, 모르면 1000)
         #[arg(long, value_name = "MBPS")]
         link_mbps: Option<u32>,
-        /// 노드당 함께 보내는 수(기본 2)
+        /// 노드당 동시 송신 수(기본 2)
         #[arg(long, value_name = "N")]
         send: Option<u8>,
-        /// 노드당 함께 받는 수(기본 2)
+        /// 노드당 동시 수신 수(기본 2)
         #[arg(long, value_name = "N")]
         receive: Option<u8>,
-        /// 클러스터 전체에서 함께 도는 수(기본: 노드 수 × 보내기)
+        /// 클러스터 전체의 동시 실행 수(기본: 노드 수 × 송신 수)
         #[arg(long, value_name = "N")]
         cluster: Option<u16>,
-        /// 이동망 대역폭 가운데 이동이 쓰는 비율(%, 기본 80)
+        /// 마이그레이션 네트워크 대역폭 가운데 마이그레이션이 사용하는 비율(%, 기본 80)
         #[arg(long, value_name = "PCT")]
         bandwidth_pct: Option<u8>,
-        /// 모두 기본으로 되돌린다.
+        /// 모두 기본값으로 초기화한다.
         #[arg(long, conflicts_with_all = ["network", "link_mbps", "send", "receive", "cluster", "bandwidth_pct"])]
         reset: bool,
     },

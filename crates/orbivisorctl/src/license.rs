@@ -14,9 +14,9 @@ use crate::output::{cell, json as print_json, table};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum LicenseCmd {
-    /// 상태(기준, 사용/권리, 유예, 업데이트 권리, 앞으로의 부족)와 키 목록
+    /// 상태(기준, 사용/보유, 유예, 업데이트 권리, 향후 부족)와 키 목록
     Show,
-    /// 키를 더한다(여러 키의 권리를 합한다. 새 키의 `replaces`는 옛 키를 시작하는 날 내린다).
+    /// 키를 추가한다(여러 키의 보유량을 합산한다. 새 키의 `replaces`는 이전 키를 새 키의 시작일에 제외한다).
     #[command(group(ArgGroup::new("source").required(true).args(["key", "file"])))]
     Add {
         /// `opl2.<payload>.<signature>`
@@ -25,7 +25,7 @@ pub(crate) enum LicenseCmd {
         #[arg(long)]
         file: Option<PathBuf>,
     },
-    /// 키를 넣으면 무엇이 바뀌는지 본다(저장하지 않는다).
+    /// 키를 추가하면 무엇이 변경되는지 미리 본다(저장하지 않는다).
     #[command(group(ArgGroup::new("source").required(true).args(["key", "file"])))]
     Preview {
         key: Option<String>,
@@ -33,27 +33,27 @@ pub(crate) enum LicenseCmd {
         #[arg(long)]
         file: Option<PathBuf>,
     },
-    /// 키 하나를 지운다(키 id나 지문).
+    /// 키 하나를 삭제한다(키 id나 지문).
     Remove { key: String },
-    /// 노드를 더하면 권리가 모자라는지 본다.
+    /// 노드를 추가하면 보유 라이선스가 부족한지 확인한다.
     JoinCheck {
-        /// 더할 노드의 CPU 소켓 수
+        /// 추가할 노드의 CPU 소켓 수
         #[arg(long, default_value_t = 1)]
         sockets: u32,
-        /// 더할 노드의 물리 코어 수(모르면 소켓당 16으로 센다)
+        /// 추가할 노드의 물리 코어 수(모르면 소켓당 16으로 계산한다)
         #[arg(long)]
         cores: Option<u32>,
-        /// 위트니스 노드(세지 않는다)
+        /// 위트니스 노드(집계에서 제외)
         #[arg(long)]
         witness: bool,
     },
-    /// 공급자에게 보낼 서명한 사용 보고서(JSON)를 쓴다.
+    /// 공급자에게 보낼 서명된 사용 보고서(JSON)를 저장한다.
     Report {
-        /// 쓸 파일(없으면 표준 출력)
+        /// 저장할 파일(없으면 표준 출력)
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// 키 묶기에 쓰는 클러스터 ID(폐쇄망에서 공급자에게 보낸다)
+    /// 키를 클러스터에 바인딩할 때 사용하는 클러스터 ID(폐쇄망에서 공급자에게 보낸다)
     ClusterId,
 }
 

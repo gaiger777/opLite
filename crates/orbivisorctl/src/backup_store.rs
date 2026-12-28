@@ -15,24 +15,24 @@ use crate::output::{bytes, cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum BackupStoreCmd {
-    /// 저장소를 만든다(초기화 Task를 기다린다). 새 키(`--encrypt`)면 복구 키를 한 번 보인다 — 잃으면 백업을 되살릴 수 없다.
+    /// 저장소를 생성한다(초기화 Task를 기다린다). 새 키(`--encrypt`)면 복구 키를 한 번 표시한다 — 분실하면 백업을 복원할 수 없다.
     Create(Box<StoreCreate>),
-    /// 저장소 목록(백엔드·암호화·스냅샷 수·저장 크기·dedup 배율·마지막 GC·검증·잠금 정책·S3 버킷 보호)
+    /// 저장소 목록(백엔드·암호화·스냅샷 수·저장 크기·중복 제거 배율·마지막 GC·검증·잠금 정책·S3 버킷 보호)
     List,
-    /// 저장소(JSON, 비밀 없음)
+    /// 저장소(JSON, 비밀 제외)
     Get { store: String },
-    /// 일정·동시 요청 수·S3 자격 증명·CA를 바꾼다(백엔드·암호화는 바꾸지 못한다).
+    /// 일정·동시 요청 수·S3 자격 증명·CA를 변경한다(백엔드·암호화는 변경할 수 없다).
     Set(StoreSet),
-    /// 저장소 리소스를 지운다. 저장소 안 데이터(버킷·디렉터리)는 남는다. 백업이 남아 있으면 거절한다.
+    /// 저장소 리소스를 삭제한다. 저장소 안 데이터(버킷·디렉터리)는 유지된다. 백업이 남아 있으면 거부한다.
     Delete { store: String },
-    /// 가비지 수집을 지금 돌린다.
+    /// 가비지 수집을 지금 실행한다.
     Gc {
         store: String,
-        /// 끝날 때까지 기다린다.
+        /// 완료될 때까지 기다린다.
         #[arg(long)]
         wait: bool,
     },
-    /// 검증을 지금 돌린다(백업을 주지 않으면 일정의 규칙대로 고른다).
+    /// 검증을 지금 실행한다(백업을 지정하지 않으면 일정의 규칙대로 선택한다).
     Verify {
         store: String,
         /// 검증할 백업(여러 번)
@@ -41,36 +41,36 @@ pub(crate) enum BackupStoreCmd {
         #[arg(long)]
         wait: bool,
     },
-    /// 이 노드가 저장소에 닿는지와 노드마다 보고한 닿음, S3 버킷의 보호 상태(버전 관리·객체 잠금)와 경고
+    /// 이 노드의 저장소 연결 여부와 노드마다 보고한 연결 상태, S3 버킷의 보호 상태(버전 관리·객체 잠금)와 경고
     Check { store: String },
-    /// 읽기 전용으로 붙인 저장소의 백업을 가져온다(다시 하면 새것만).
+    /// 읽기 전용으로 연결한 저장소의 백업을 가져온다(다시 실행하면 새 백업만).
     Scan {
         store: String,
         #[arg(long)]
         wait: bool,
     },
-    /// 읽기 전용으로 붙인 저장소의 주인이 된다(옛 주인의 하트비트가 24시간보다 오래됐을 때, 아니면 `--force`).
+    /// 읽기 전용으로 연결한 저장소의 소유권을 가져온다(이전 소유자의 하트비트가 24시간보다 오래됐을 때, 아니면 `--force`).
     TakeOver {
         store: String,
-        /// 옛 주인이 아직 살아 있어도(두 클러스터가 서로의 백업을 지울 수 있다)
+        /// 이전 소유자가 아직 활성 상태여도 실행한다(두 클러스터가 서로의 백업을 삭제할 수 있다)
         #[arg(long)]
         force: bool,
     },
-    /// S3 저장소를 시점 `--before`로 되돌린다(계획 78): 버전 관리 버킷의 옛 버전을 현재로 복사하고 그 뒤에 생긴 매니페스트를
-    /// 가린다. Task를 기다리고 결과(`status.last_recover`)를 보인다. `--dry-run`은 바꾸지 않고 센다.
+    /// S3 저장소를 시점 `--before`로 복원한다(계획 78): 버전 관리 버킷의 이전 버전을 현재로 복사하고 그 뒤에 생긴 매니페스트를
+    /// 숨긴다. Task를 기다리고 결과(`status.last_recover`)를 표시한다. `--dry-run`은 변경하지 않고 개수만 집계한다.
     Recover {
         store: String,
-        /// 이 시각(RFC 3339)의 저장소로
+        /// 이 시각(RFC 3339)의 저장소로 복원한다
         #[arg(long, value_name = "RFC3339", value_parser = crate::vmware::parse_time)]
         before: u64,
-        /// 바꾸지 않고 되살릴·가릴 키를 센다.
+        /// 변경하지 않고 복원할·숨길 키 수를 집계한다.
         #[arg(long)]
         dry_run: bool,
-        /// 확인: 저장소 이름을 다시 적는다(미리 보기가 아니면 있어야 한다).
+        /// 확인: 저장소 이름을 다시 입력한다(미리 보기가 아니면 있어야 한다).
         #[arg(long, value_name = "NAME", required_unless_present = "dry_run")]
         confirm: Option<String>,
     },
-    /// 암호화 키: 복구 키 다시 보기(admin, 감사에 남음), 저장소 안 escrow 쓰기
+    /// 암호화 키: 복구 키 다시 보기(admin, 감사 로그에 기록됨), 저장소 안에 escrow 저장
     Key {
         #[command(subcommand)]
         cmd: KeyCmd,
@@ -79,15 +79,15 @@ pub(crate) enum BackupStoreCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum KeyCmd {
-    /// 복구 키를 보인다.
+    /// 복구 키를 표시한다.
     Export { store: String },
-    /// 주 키를 암호 문구로 감싸 저장소 안에 둔다(클러스터를 잃어도 저장소와 암호 문구로 연다).
+    /// 마스터 키를 암호 문구로 래핑해 저장소 안에 보관한다(클러스터를 잃어도 저장소와 암호 문구로 열 수 있다).
     Escrow {
         store: String,
-        /// 암호 문구가 든 파일(첫 줄)
+        /// 암호 문구가 저장된 파일(첫 줄)
         #[arg(long, value_name = "FILE")]
         passphrase_file: PathBuf,
-        /// 다른 암호 문구로 감싼 escrow가 이미 있어도 덮어쓴다(admin, 옛 암호 문구로는 더 열지 못한다).
+        /// 다른 암호 문구로 래핑한 escrow가 이미 있어도 덮어쓴다(admin, 이전 암호 문구로는 더 이상 열 수 없다).
         /// `--confirm <저장소 이름>`이 있어야 한다.
         #[arg(long, requires = "confirm")]
         force: bool,
@@ -108,10 +108,10 @@ pub(crate) enum VerifyModeArg {
 #[command(group(ArgGroup::new("key").args(["encrypt", "recovery_key_file", "escrow_unlock_file"])))]
 pub(crate) struct StoreCreate {
     name: String,
-    /// 백업 풀(`--backups`를 켠 dir·NFS 풀) 안 저장소
+    /// 백업 풀(`--backups`를 활성화한 dir·NFS 풀) 안 저장소
     #[arg(long)]
     pool: Option<String>,
-    /// S3 끝점 `https://host[:port]`
+    /// S3 엔드포인트 `https://host[:port]`
     #[arg(long, value_name = "URL", requires_all = ["bucket", "access_key_id", "secret_key_file"])]
     s3_endpoint: Option<String>,
     #[arg(long)]
@@ -125,33 +125,33 @@ pub(crate) struct StoreCreate {
     /// 경로 방식 주소(MinIO·Ceph RGW)
     #[arg(long)]
     path_style: bool,
-    /// 끝점 인증서를 확인할 CA(PEM 파일). 없으면 시스템 루트.
+    /// 엔드포인트 인증서를 검증할 CA(PEM 파일). 없으면 시스템 루트.
     #[arg(long, value_name = "FILE")]
     ca_file: Option<PathBuf>,
     #[arg(long, value_name = "ID")]
     access_key_id: Option<String>,
-    /// S3 비밀 키가 든 파일(첫 줄)
+    /// S3 비밀 키가 저장된 파일(첫 줄)
     #[arg(long, value_name = "FILE")]
     secret_key_file: Option<PathBuf>,
-    /// `http` 끝점을 허락한다(시험용 — 자격 증명과 데이터가 평문으로 오간다)
+    /// `http` 엔드포인트를 허용한다(테스트용 — 자격 증명과 데이터가 평문으로 전송된다)
     #[arg(long)]
     insecure_http: bool,
-    /// 새 키로 암호화한다(복구 키를 보인다).
+    /// 새 키로 암호화한다(복구 키를 표시한다).
     #[arg(long)]
     encrypt: bool,
-    /// 만들 때 주 키를 이 파일의 암호 문구로 감싸 저장소 안에 둔다.
+    /// 생성할 때 마스터 키를 이 파일의 암호 문구로 래핑해 저장소 안에 보관한다.
     #[arg(long, value_name = "FILE")]
     escrow_passphrase_file: Option<PathBuf>,
     /// 이 복구 키(파일)로 연다(다른 클러스터의 저장소·사본).
     #[arg(long, value_name = "FILE")]
     recovery_key_file: Option<PathBuf>,
-    /// 저장소 안 escrow를 이 암호 문구(파일)로 풀어 연다.
+    /// 저장소 안 escrow를 이 암호 문구(파일)로 잠금 해제해 연다.
     #[arg(long, value_name = "FILE")]
     escrow_unlock_file: Option<PathBuf>,
-    /// 다른 클러스터가 주인인 저장소를 복원용으로 붙인다.
+    /// 다른 클러스터가 소유한 저장소를 복원용으로 연결한다.
     #[arg(long)]
     read_only: bool,
-    /// 읽기 전용으로 붙이는 백업 풀 안 저장소의 id(`{풀}/store/<id>/`)
+    /// 읽기 전용으로 연결하는 백업 풀 안 저장소의 id(`{풀}/store/<id>/`)
     #[arg(long, value_name = "UUID")]
     store_id: Option<String>,
     /// GC 시각(UTC, 기본 05:00)
@@ -160,24 +160,24 @@ pub(crate) struct StoreCreate {
     /// GC 요일(쉼표, 기본 매일)
     #[arg(long, value_name = "mon,tue,...")]
     gc_days: Option<String>,
-    /// 예약 검증 시각(UTC). 주면 예약 검증을 켠다.
+    /// 예약 검증 시각(UTC). 지정하면 예약 검증을 활성화한다.
     #[arg(long, value_name = "HH:MM")]
     verify_at: Option<String>,
     /// 예약 검증 요일(쉼표, 기본 매일)
     #[arg(long, value_name = "mon,tue,...")]
     verify_days: Option<String>,
-    /// 이 날 수보다 오래전에 검증한 백업을 다시 검증한다(기본 30).
+    /// 이 일수보다 오래전에 검증한 백업을 다시 검증한다(기본 30).
     #[arg(long, value_name = "N")]
     reverify_days: Option<u32>,
     #[arg(long, value_enum)]
     verify_mode: Option<VerifyModeArg>,
-    /// 새 백업이 ready가 되면 곧바로 검증한다.
+    /// 새 백업이 ready가 되면 즉시 검증한다.
     #[arg(long)]
     verify_new: bool,
     /// S3 동시 요청 수(1~64, 기본 8)
     #[arg(long, value_name = "N")]
     max_streams: Option<u8>,
-    /// 백업 잠금 정책(계획 78): 이 저장소의 백업은 만든 뒤 이 날 수(1~3650) 동안 누구도 지우지 못한다. 뒤에 늘리기만 된다.
+    /// 백업 잠금 정책(계획 78): 이 저장소의 백업은 생성 후 이 일수(1~3650) 동안 누구도 삭제할 수 없다. 이후에는 늘리기만 가능하다.
     /// 되돌릴 수 없으므로 `--confirm <저장소 이름>`이 있어야 한다.
     #[arg(long, value_name = "N")]
     immutable_days: Option<u32>,
@@ -207,7 +207,7 @@ pub(crate) struct StoreSet {
     verify_mode: Option<VerifyModeArg>,
     #[arg(long, value_name = "true|false")]
     verify_new: Option<bool>,
-    /// 예약 검증을 끈다.
+    /// 예약 검증을 비활성화한다.
     #[arg(long, conflicts_with_all = ["verify_at", "verify_days", "reverify_days", "verify_mode", "verify_new"])]
     no_verify: bool,
     #[arg(long, value_name = "N")]
@@ -219,14 +219,14 @@ pub(crate) struct StoreSet {
     secret_key_file: Option<PathBuf>,
     #[arg(long, value_name = "FILE", conflicts_with = "no_ca")]
     ca_file: Option<PathBuf>,
-    /// 사용자 CA를 지우고 시스템 루트로
+    /// 사용자 CA를 삭제하고 시스템 루트를 사용한다
     #[arg(long)]
     no_ca: bool,
-    /// 백업 잠금 정책 날 수(계획 78). 늘리기·켜기만 된다 — 줄이면 서버가 거절한다(409 `lock_policy_decrease`). 켜거나 늘리면
-    /// 되돌릴 수 없으므로 `--confirm <저장소 이름>`이 있어야 한다.
+    /// 백업 잠금 정책 일수(계획 78). 늘리기·활성화만 가능하다 — 줄이면 서버가 거부한다(409 `lock_policy_decrease`).
+    /// 활성화하거나 늘리면 되돌릴 수 없으므로 `--confirm <저장소 이름>`이 있어야 한다.
     #[arg(long, value_name = "N")]
     immutable_days: Option<u32>,
-    /// `--immutable-days`로 정책을 켜거나 늘릴 때의 확인: 저장소 이름
+    /// `--immutable-days`로 정책을 활성화하거나 늘릴 때의 확인: 저장소 이름
     #[arg(long, value_name = "NAME", requires = "immutable_days")]
     confirm: Option<String>,
 }
@@ -263,9 +263,9 @@ pub(crate) fn confirm_policy(
 
 #[derive(Subcommand)]
 pub(crate) enum LiveRestoreCmd {
-    /// 라이브 복원 단계·진행·까닭
+    /// 라이브 복원 단계·진행률·원인
     Status { vm: String },
-    /// 라이브 복원을 취소한다: VM을 끄고 VM·대상 볼륨을 지운다(게스트가 쓴 것을 버린다 — `--discard`가 있어야 한다).
+    /// 라이브 복원을 취소한다: VM을 정지하고 VM·대상 볼륨을 삭제한다(게스트가 기록한 데이터를 버린다 — `--discard`가 있어야 한다).
     Cancel {
         vm: String,
         #[arg(long)]

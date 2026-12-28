@@ -6,8 +6,8 @@ const ko = i18n.getFixedT("ko");
 const en = i18n.getFixedT("en");
 
 it("names kinds in plain words, from store and manifest forms", () => {
-  expect(kindName("notification-target", ko)).toBe("알림 받을 곳");
-  expect(kindName("NotificationTarget", ko)).toBe("알림 받을 곳");
+  expect(kindName("notification-target", ko)).toBe("알림 수신처");
+  expect(kindName("NotificationTarget", ko)).toBe("알림 수신처");
   expect(kindName("Vm", en)).toBe("VM");
   expect(kindName("brand-new", en)).toBe("brand-new");
 });
@@ -24,14 +24,14 @@ it("names fields by path, then by their last part, else keeps the path", () => {
   expect(fieldName("zzz.qqq", en)).toEqual({ label: "zzz.qqq", raw: true });
   // 비밀 칸의 표시 조각은 뗀다
   expect(fieldName("cloud_init.password.$secret", ko)).toEqual({
-    label: "첫 부팅 자동 설정 비밀번호",
+    label: "첫 부팅 설정 비밀번호",
     raw: false,
   });
 });
 
 it("says a secret changed without its value", () => {
   expect(changeSummary(entry(1, { changed: ["password.$secret"] }), ko)).toEqual([
-    "비밀번호 바뀜(값은 기록하지 않음)",
+    "비밀번호 변경됨(값은 기록하지 않음)",
   ]);
 });
 
@@ -39,7 +39,7 @@ it("shows sizes with units, booleans as on/off and secrets as marks", () => {
   expect(valueText("memory_mib", 8192, ko)).toBe("8 GiB");
   expect(valueText("memory_mib", 1536, ko)).toBe("1536 MiB");
   expect(valueText("size_bytes", 1073741824, en)).toBe("1 GiB");
-  expect(valueText("tpm", true, ko)).toBe("켬");
+  expect(valueText("tpm", true, ko)).toBe("사용");
   expect(valueText("p", { $secret: "changed" }, en)).toBe("(secret changed)");
   expect(valueText("p", null, en)).toBeNull();
 });
@@ -54,9 +54,9 @@ it("sums up a change: before → after where the server sent values, else the fi
   });
   expect(changeSummary(row, ko)).toEqual([
     "메모리 4 GiB → 8 GiB",
-    "설명 지움",
-    "NIC 바뀜",
-    "외 2칸",
+    "설명 제거됨",
+    "NIC 변경됨",
+    "외 2개 항목",
   ]);
   expect(changeSummary(entry(2, { op: "create", changed: [] }), ko)).toEqual([]);
 });

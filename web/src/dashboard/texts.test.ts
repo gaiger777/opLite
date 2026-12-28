@@ -47,7 +47,7 @@ it("says this node's own ratio, over and over-if-all-start", () => {
   });
   const [alloc, all] = cpuMeter(ko, row).facts;
   expect(alloc).toMatchObject({ text: "70 / 64 vCPU", sub: "물리 8 · 이 노드 8배", over: true });
-  expect(all).toEqual({ name: "만든 VM 전체", text: "90 vCPU", hint: "모두 켜면 넘음" });
+  expect(all).toEqual({ name: "전체 VM", text: "90 vCPU", hint: "모두 시작 시 초과" });
   expect(cpuMeter(en, row).facts[0]!.sub).toBe("8 physical · this node ×8");
 });
 

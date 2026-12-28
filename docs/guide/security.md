@@ -100,7 +100,7 @@ root 비밀번호를 모르면 설치 매체의 복구로 들어가 `{data_dir}/
 ## 노드 상태와 경보
 
 - `NodeStatus.lockdown`: `{mode, ssh: off|restricted|on, cockpit: off|on|absent, console: on|off, missing_users, overridden,
-  error}`. 설정이 `off`이고 비상 해제·오류가 없으면 없다. 웹: 노드 화면 머리 칩("잠김"·"풀림(비상)"·"잠금 오류"), 설정 › 잠금
+  error}`. 설정이 `off`이고 비상 해제·오류가 없으면 없다. 웹: 노드 화면 머리 칩("잠김"·"해제됨(비상)"·"잠금 오류"), 설정 › 잠금
   모드의 노드 줄.
 - 경보 `node_lockdown_overridden`(기본 규칙 `default-node-lockdown-overridden`, warning, 곧바로): 설정이 `off`가 아닌데 온라인
   노드가 `overridden`이거나 `error`인 동안.
@@ -156,7 +156,7 @@ VM 스펙 `hardened: true`(거짓이면 쓰지 않는다 — 옛 노드도 VM을
 `cluster_upgrading`). 정책은 코드의 표로 고정이다(사용자 정의 프로필 없음).
 
 - **요구**(만들기·바꾸기 모두, 400 `hardened_requires`, `details.missing`에 고칠 칸 모두): `firmware: uefi`·`secure_boot`·`tpm`·
-  `encryption`(암호화 VM — 디스크는 모두 암호화 볼륨). **막음**: GPU 통과(`gpus` — 장치를 통째로 넘기고 마이그레이션이 안 됨). 강화 VM에서
+  `encryption`(암호화 VM — 디스크는 모두 암호화 볼륨). **차단**: GPU 통과(`gpus` — 장치를 통째로 넘기고 마이그레이션이 안 됨). 강화 VM에서
   이 칸을 끄는 바꾸기도 400이다 — 먼저 `hardened`를 끈다. `vm decrypt`도 400.
 - **배치**: 강화 노드에만 놓는다 — QEMU seccomp 켜짐, QEMU 사용자가 있고 오류 없음, SELinux 라벨 오류 없음, core scheduling
   `on`·`no_smt`. 스케줄러·HA·마이그레이션·DPM·최적 배치·노드를 정한 켜기가 모두 같다. 맞는 노드가 없으면 409 `no_node`(까닭
@@ -293,7 +293,7 @@ VM 스펙 `hardened: true`(거짓이면 쓰지 않는다 — 옛 노드도 VM을
 
 - 켜면 노드 커널에 IMA 측정 규칙(`BPRM_CHECK`·`MMAP_CHECK`·`MODULE_CHECK`)을 쓴다. 노드를 다시 켤 필요는 없지만, **쓴 규칙은 감시를 꺼도 노드를
   다시 켤 때까지 남고** 실행된 파일마다 기록이 커널 메모리에 쌓인다. 노드에서 프로그램을 빌드하면 빨리 는다(10만 줄이 넘으면 화면이 알린다).
-- 노드에 이미 다른 IMA 정책(`ima_policy=tcb` 등)이 있으면 건드리지 않고 "감시하지 못함"과 까닭을 보인다.
+- 노드에 이미 다른 IMA 정책(`ima_policy=tcb` 등)이 있으면 건드리지 않고 "감시 안 됨"과 까닭을 보인다.
 - `dnf update`로 파일이 바뀌어도 다시 승인할 것은 없다. 업데이트 앞에 실행한 파일의 서명된 헤더는 `<데이터 디렉터리>/exec-watch`에 둔다.
 - 알아채지 못하는 것: `sh 파일`·`python 파일`처럼 믿는 해석기로 돌린 스크립트(직접 실행한 `#!` 스크립트는 알아챔), 파일 없이 메모리에서만 도는
   코드, 서명된 도구의 악용.
@@ -335,7 +335,7 @@ TDX의 Secure EPT) 노드 root·하이퍼바이저가 게스트 메모리를 읽
 
 > **실기 검증 전**: 실험실·CI에 SEV-SNP·TDX CPU가 없어 단위·명령줄 골든·측정값 골든(참조 도구 `sev-snp-measure` 0.0.13·
 > `dstack-mr` 0.6.8로 뽑은 값)·API 시험으로만 확인했다. 진짜 하드웨어에서 기밀 VM을 켜 게스트 보고서와 맞춰 보는 일은 하드웨어를
-> 빌릴 때 한다(설계 §10.2). 그 전까지 웹은 측정값에 "계산값 — 실기 검증 전" 배지를 단다.
+> 빌릴 때 한다(설계 §10.2). 그 전까지 웹은 측정값에 "계산값 — 실제 하드웨어 검증 전" 배지를 단다.
 
 - **막는다**: 노드 root·탈취된 QEMU·`/proc/<pid>/mem`·메모리 덤프·DMA로 게스트 메모리 읽기·바꾸기, 게스트 페이지를 다른 곳에
   다시 매핑하기. 디스크 암호화(103)의 키처럼 게스트 메모리 안에 있는 비밀도 함께 가려진다.
@@ -397,7 +397,7 @@ TDX의 Secure EPT) 노드 root·하이퍼바이저가 게스트 메모리를 읽
   `reason`) 또는 `(confidential_slots_full)`(자리가 참).
 - **라이브 마이그레이션 없음**: `vm migrate`·fleet 라이브 옮기기는 409 `confidential_live_migration_unsupported` — 끄고 다른 노드에서 켜거나
   `vm move --cold`·fleet 콜드 마이그레이션을 쓴다. 최적 배치·DPM은 기밀 VM을 옮기지 않는다.
-- **비우기·HA 되돌아가기**: GPU VM과 같은 정책 칸 `gpu_policy`(웹 이름 "라이브로 옮길 수 없을 때")를 쓴다 — `block`(비우기가 "N
+- **비우기·HA 되돌아가기**: GPU VM과 같은 정책 칸 `gpu_policy`(웹 이름 "라이브 마이그레이션할 수 없을 때")를 쓴다 — `block`(비우기가 "N
   confidential VM(s) block the drain"으로 멈춤), `restart`(정상 종료 뒤 다른 `ready` 노드에서 켬), `stop`(끔). VM마다의 정책이 먼저.
 - **HA**: 노드가 죽으면 다른 `ready` 노드에서 **다시 켠다**(기존 길 — 배치만 거른다). HA 옮기기는 기밀 VM을 건너뛴다.
 - **스냅샷**: 디스크 스냅샷은 된다. 메모리 스냅샷과 메모리 스냅샷 되돌리기는 409 `confidential_state_not_savable`, 예약 스냅샷은
@@ -479,15 +479,15 @@ orbivisorctl vm attestation web        # tech·node·started·measurement·host 
   설정·2단계 인증·키 공급자·VM 보안 고치기·VM 암호화 대화상자·노드 화면). "문제만" 스위치. 1분마다 다시 읽는다.
 - **설정 › 일반 › 잠금 모드** 카드(모든 노드가 `lockdown`을 알 때): 모드(끔·보통·엄격 — 엄격은 확인 대화상자), 예외 사용자(서버와
   같은 검사), 비상 해제 명령과 엄격 복구 경고, 노드마다 맞춘 결과(SSH·Cockpit·콘솔·없는 사용자·풀림(비상)·오류). 저장 막대로 저장.
-- **노드 화면 머리**: 잠금 칩 — "잠김"(초록), "풀림(비상)"(노랑), "잠금 오류"(빨강, 풍선에 까닭).
-- **VM 만들기**: 머리 줄의 "강화 VM" 스위치(빈 VM 바탕, 모든 노드가 `hardened-vm`을 알 때) — 켜면 UEFI·Secure Boot·TPM과 암호화
+- **노드 화면 머리**: 잠금 칩 — "잠김"(초록), "해제됨(비상)"(노랑), "잠금 오류"(빨강, 풍선에 까닭).
+- **VM 생성**: 머리 줄의 "강화 VM" 스위치(빈 VM 바탕, 모든 노드가 `hardened-vm`을 알 때) — 켜면 UEFI·Secure Boot·TPM과 암호화
   칸을 채우고 잠근다(끄면 풀림). 빠진 것(예: GPU)은 미리 확인이 "강화 VM에는 …" 문제로 알린다.
 - **VM 고치기 › 보안**: "강화 VM" 스위치(암호화 VM만 켤 수 있음 — 아니면 까닭), 켜면 TPM·Secure Boot를 켜고 잠근다(펌웨어 칸도).
 - **VM 칩**: VM 목록·VM 머리에 "강화"(풍선에 뜻).
 - **경보 규칙**: 조건 `node_lockdown_overridden`(대상 노드), 작업·경보 실패 글에 까닭과 고치는 법.
 - **노드 › 개요 › 호스트 신뢰** 카드(노드가 `host-trust`를 알 때): 판정 칩과 까닭, 마지막 검사·마지막 quote, TPM 키(AK) 지문,
   승인(누가·언제), 노드 사실(TPM·측정 부팅·IMA·커널 lockdown·모듈 서명). "PCR 비교" 서랍(번호·승인 값·지금 값, 바뀐 줄은 빨강과
-  "바뀜"). 루트 `cluster.admin`에게만 "승인…"(노드 이름을 다시 침)·"다시 승인…"·"승인 거두기…". 모드가 off면 그 뜻과 설정 링크.
+  "바뀜"). 루트 `cluster.admin`에게만 "승인…"(노드 이름을 다시 침)·"재승인…"·"승인 취소…". 모드가 off면 그 뜻과 설정 링크.
 - **노드 › 개요 › 실행 파일 감시** 카드(감시가 켜진 노드): 모르는 파일 표(고르고 "N개 승인…", 모든 노드 확인란), 승인한 파일(거두기).
 - **노드 목록**: "호스트 신뢰" 칩 열(모드가 off면 없음, 풍선에 까닭).
 - **설정 › 일반 › 호스트 신뢰** 카드(위트니스 아닌 모든 노드가 `host-trust`를 알 때): 모드(끔·감사·강제 — 강제 경고), PCR 목록(서버와
@@ -495,28 +495,28 @@ orbivisorctl vm attestation web        # tech·node·started·measurement·host 
   카드로 간다.
 - **오류**: 강제로 걸러진 `no_node`에는 "노드 화면에서 승인하거나 까닭을 본다"를 덧붙인다. 경보 조건 `node_untrusted`·
   `node_trust_unapproved`의 까닭·고치는 법.
-- **VM 만들기 › 고급 설정 › 보안**(모든 노드가 `confidential-vm`을 알 때): "기밀 VM" 고르기(끔·SEV-SNP·TDX — `ready` 노드가 없는
+- **VM 생성 › 고급 설정 › 보안**(모든 노드가 `confidential-vm`을 알 때): "기밀 VM" 고르기(끔·SEV-SNP·TDX — `ready` 노드가 없는
   기술은 "준비된 노드 없음"으로 막힘). 고르면 함께 쓸 수 없는 칸을 맞추고("기밀 VM에 맞춰 바꿈: TPM, …") 펌웨어·머신·CPU 모델·
   플래그·핫플러그 상한·hugepages·NUMA 메모리 묶기·TPM·Secure Boot를 잠근다(끄면 풀림). GPU 칸을 빼고 청구를 비우며, 암호화 칸을
   켜 둔다(키 공급자가 있을 때). "라이브로 옮기지 않음 — HA·비우기는 다시 켜기" 한 줄. 그림의 보안 칸에 "기밀 SEV-SNP". 강화 스위치와
   함께면 TPM·Secure Boot를 채우지 않는다.
 - **VM 고치기 › 보안**: 같은 고르기(꺼진 VM만 — 실행 중이면 잠금과 까닭, GPU VM은 "먼저 GPU를 뺀다"). 강화 VM이 기밀을 끄면
   TPM·Secure Boot를 다시 켠다. 예약 스냅샷 칸은 기밀 VM이면 메모리 대신 "디스크만" 안내.
-- **VM 칩**: 목록·머리에 "기밀(SEV-SNP)"·"기밀(TDX)". **VM 개요 › 기밀 VM** 카드: 기술과 "계산값 — 실기 검증 전" 배지, 켠 노드·
+- **VM 칩**: 목록·머리에 "기밀(SEV-SNP)"·"기밀(TDX)". **VM 개요 › 기밀 VM** 카드: 기술과 "계산값 — 실제 하드웨어 검증 전" 배지, 켠 노드·
   시각, measurement·HOST_DATA(TDX는 MRCONFIGID)·펌웨어 SHA-256(앞뒤 8자, 복사 단추로 전체), vCPU·정책, QEMU 확인. 꺼져 있으면
   "켜면 계산됩니다". ⓘ는 게스트에서 확인하는 법.
 - **옮기기**: 기밀 VM은 이 클러스터로의 라이브 옮기기가 막히고 까닭을 보이며, 다른 클러스터로는 콜드 마이그레이션만. 스냅샷 카드는 메모리
   칸 대신 "기밀 VM의 메모리는 저장할 수 없음".
 - **노드 › 개요 › 기밀 컴퓨팅** 카드(능력을 알린 노드): SEV-SNP·TDX마다 상태 칩(준비됨·설정 안 됨·지원 안 함), 자리 수, 펌웨어 경로와
   해시, 설정 안 됨의 까닭, TDX가 준비됐는데 QGS가 없으면 경고.
-- **GPU › 라이브로 옮길 수 없을 때**: 클러스터 기본 정책(`gpu_policy`) — GPU VM과 기밀 VM에 함께 쓴다.
+- **GPU › 라이브 마이그레이션할 수 없을 때**: 클러스터 기본 정책(`gpu_policy`) — GPU VM과 기밀 VM에 함께 쓴다.
 - **오류**: `confidential_conflicts`는 칸 이름 목록으로, `no_node`·`no_capacity`의 `not_confidential_capable`·`confidential_slots_full`
   까닭에는 할 일을 덧붙인다.
 
 ## 노드의 로그인 경고문
 
 계획 127. 로그인 경고문(관리 › 보안 › 로그인 경고문, 설정 `login_notice` — [접근 › 로그인과 세션](access.md#로그인과-세션))에서
-"노드에도 보이기"(`nodes: true`)를 켜면 노드마다 orbivisord가 잠금 모드와 같은 길로 글을 놓는다: `/etc/issue`(로컬 콘솔 — `\`는
+"노드에도 표시"(`nodes: true`)를 켜면 노드마다 orbivisord가 잠금 모드와 같은 길로 글을 놓는다: `/etc/issue`(로컬 콘솔 — `\`는
 agetty가 풀지 않게 두 번 적음), `/etc/issue.net`, sshd 드롭인 `/etc/ssh/sshd_config.d/00-orbivisor-banner.conf`(`Banner /etc/issue.net`).
 처음 파일은 `{data_dir}/banner-originals/`에 한 번만 두고, 끄거나 경고문을 지우면 되돌리고 드롭인을 지운다. 드롭인을 쓴 뒤
 `sshd -t`가 실패하면 드롭인을 지우고 sshd를 다시 읽지 않는다. Cockpit 로그인 화면은 `/etc/issue.net`을 따로 보이지 않는다(Cockpit의

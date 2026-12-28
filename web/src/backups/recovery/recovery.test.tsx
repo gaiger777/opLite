@@ -555,12 +555,12 @@ it("translates the recovery check error codes in both languages", () => {
   }
   const busy = new ApiError(409, "recovery_check_busy", 'backup "web-2" is in check web-run');
   expect(errorMessage(i18n.getFixedT("ko"), busy)).toBe(
-    `${ko.errors.recovery_check_busy} 자세히: backup "web-2" is in check web-run`,
+    `${ko.errors.recovery_check_busy} 상세 정보: backup "web-2" is in check web-run`,
   );
   expect(errorMessage(i18n.getFixedT("en"), busy)).toBe(
     `${en.errors.recovery_check_busy} Details: backup "web-2" is in check web-run`,
   );
   // 경보 조건 이름
-  expect(ko.alerts.condition.recovery_check_failed).toBe("복구 시험 실패");
+  expect(ko.alerts.condition.recovery_check_failed).toBe("복구 테스트 실패");
   expect(en.alerts.condition.recovery_check_failed).toBe("Recovery check failed");
 });

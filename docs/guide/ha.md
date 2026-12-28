@@ -42,9 +42,9 @@ orbivisorctl settings set ha_start_concurrency=8  # 복구 때 대상 노드당 
 ```
 
 웹은 VM 만들기·편집의 "고가용성(HA)" 스위치(그 노드의 강제 차단이 꺼져 있거나, 실행 중이고 HA가 꺼진 VM이면 이유와
-함께 켜기를 막는다)와 그 아래 "복구 우선순위"·"게스트가 멈추면 다시 켜기", VM 목록·상세의 HA 배지(상세 요약에 우선순위·게스트
+함께 켜기를 막는다)와 그 아래 "복구 우선순위"·"게스트 응답 없음 시 재시작", VM 목록·상세의 HA 배지(상세 요약에 우선순위·게스트
 에이전트 감시), 노드 목록·클러스터 보기의 "강제 차단" 열(노드 화면은 그 아래 "N초 뒤 복구"와 "전원 강제 차단 닿지 않음" 배지),
-노드 메뉴의 "장애 노드 강제 차단…"(admin, 방법 더하기·빼기·순서, 저장, "시험", "강제 차단 지우기"), 관리 › 설정 › 일반·업데이트의 "HA 용량", 작업 목록의
+노드 메뉴의 "장애 노드 강제 차단…"(admin, 방법 더하기·빼기·순서, 저장, "테스트", "강제 차단 제거"), 관리 › 설정 › 일반·업데이트의 "HA 용량", 작업 목록의
 "web HA 복구 (노드 node-a에서)"·"node-b 전원 끄기(강제 차단)"다. API는 VM `spec.ha`(생성·`PUT /api/v1/vms/{key}`),
 Node `status.ha`(`{"fencing": "watchdog"|"process", "recover_after_secs": …, "fence_after_secs": …}`, 강제 차단이 꺼져 있으면
 없다)·`status.fence_check`, `GET|PUT|DELETE /api/v1/nodes/{key}/fence`·`POST /api/v1/nodes/{key}/fence-test`, 설정
@@ -100,7 +100,7 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
   노드만 고른다(없으면 **409** `no_node`). 노드는 등록할 때마다 `[ha]`를 `status.ha`에 쓴다. `recover_after_secs`는
   `fence_after_secs + watchdog_timeout_secs(watchdog일 때) + 2`(기본 22초)로, 리더가 이만큼 기다린 뒤 옮긴다.
 - **켜진 VM의 HA 켜기(계획 135).** 만들 때 `--ha`도, 이미 있는 VM의 HA 켜기(`vm set --ha`, 웹 편집 › 일반, VM 목록의
-  HA 칸 스위치·여러 대 "HA 켜기", `PUT`의 `ha` false → true, `POST /vms/{key}/ha`)도 VM이 돌고 있어도 된다. 끄기는 언제든.
+  HA 칸 스위치·여러 대 "HA 활성화", `PUT`의 `ha` false → true, `POST /vms/{key}/ha`)도 VM이 돌고 있어도 된다. 끄기는 언제든.
   - **보호 준비 중.** 실행 중에 켜면 VM은 곧바로 보호되지 않는다. API가 스펙보다 먼저 `status.ha.protect_pending`(표)을 쓰고,
     VM을 돌리는 노드가 리스가 살아 있고 watchdog를 연 뒤(도는 HA VM으로 맡은 뒤) status를 쓰며 표를 지운다(보통 몇 초,
     웹 "보호 준비 중" → "켜짐"). 그 쓰기는 과반수가 있어야 커밋되므로 표가 지워진 뒤에는 노드가 HA인 줄 알고 끊기면
@@ -188,7 +188,7 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
   그 노드의 `fence_after_secs`(계획 51 전 노드는 `recover_after_secs`)보다 새로운 노드다 — 함께 죽어 아직 옮길 때가 되지
   않은 노드로는 옮기지 않는다. 죽은 노드와 진행 중이던 마이그레이션의 대상 노드, 전원을 끄는 중이거나 끈 노드는 뺀다. 여러 VM을 옮기면 앞서 옮긴 VM의 메모리도 센다. 그런 노드가 없으면 VM은 그대로 두고 status에
   "HA cannot find a node for this VM"만 남긴 뒤 1초마다 다시 본다.
-- **미리 고른 노드.** 복구할 노드가 없을 때 리더가 10초마다 노드마다 "이 노드가 죽으면" 그 노드의 HA VM을 같은 순서·규칙으로
+- **미리 고른 노드.** 복구할 노드가 없을 때 리더가 10초마다 노드마다 "이 노드 장애 시" 그 노드의 HA VM을 같은 순서·규칙으로
   어디에 둘지 미리 계산해 둔다(리더 메모리, 30초 넘은 계산은 쓰지 않음). 복구 때 미리 고른 노드가 지금도 리스가 살아 있고 조건·
   hard 규칙에 맞으면 그대로 쓰고, 아니면 그 자리에서 다시 고른다(로그 debug에 쓴 수·다시 고른 수).
 - **동시 시작.** 한 대상 노드에 시작이 몰려 디스크가 막히지 않게, 이 리더가 그 노드로 옮겼고 아직 켜지지 않은 VM이 클러스터
@@ -288,14 +288,14 @@ watchdog 기다림(`recover_after_secs`)은 나란히 흐른다 — 끄기가 �
   `fence_unreachable` 경고다(`node list`의 FENCE `unreachable`, 웹의 "전원 강제 차단 닿지 않음" 배지 — 마우스를 올리면 이유).
   이웃이 답하지 않으면 기록하지 않고 1분 뒤 다시 하고, 3번 이어 답하지 않으면 `error`에 "no neighbour could check the fence:
   …"를 써 오래된 결과가 남지 않게 한다. 강제 차단이 없으면 `fence_check`도 없다.
-- **`fence-test`.** `orbivisorctl node fence-test <노드>`(웹 "시험", admin)는 저장된 방법마다 전원을 읽기만 한다(끄지 않는다).
+- **`fence-test`.** `orbivisorctl node fence-test <노드>`(웹 "테스트", admin)는 저장된 방법마다 전원을 읽기만 한다(끄지 않는다).
   연결한 API 노드가 그 노드가 아니면 스스로, 그 노드면 이웃에게 부탁해 읽는다(이웃이 없으면 **409** `no_fence_checker`, 답하지
   않으면 **502** `fence_check_failed`).
 - **설정과 비밀번호.** 강제 차단은 노드마다의 리소스(`node-fence`, 이름 = 노드 이름)이고 읽기·쓰기 모두 admin만, 위트니스는
   **400**, 쓰기는 모든 노드가 이 버전이어야 한다(**409** `cluster_upgrading`). `PUT`은 목록을 통째로 둔다. 비밀번호는 클러스터
   저장소에 그대로 두되 API·watch·로그가 내보내지 않고 `has_password`만 보인다. `PUT`에서 `password`를 빼면 같은 종류에 IPMI는
   주소·포트·사용자, Redfish는 `url`·`user`·`ca_pem`·`insecure`가 모두 같은 저장된 방법의 값을 두고(하나라도 바꾸면 다시 줘야
-  한다 — **400**), 빈 글이면 지운다(웹 "저장된 비밀번호 지우기"). `node fence set -f`는 `node fence get --json`의 출력도
+  한다 — **400**), 빈 글이면 지운다(웹 "저장된 비밀번호 삭제"). `node fence set -f`는 `node fence get --json`의 출력도
   받는다(`node`·`revision`·`has_password`는 빼고 보내고, `revision`이 있으면 `If-Match`로 보내 그 사이 바뀌었으면 **412**).
   노드를 제거하면 함께 지워진다.
 
@@ -314,14 +314,14 @@ control의 백분율 방식).
 - **설정.** `orbivisorctl settings set ha_reserve=none|nodes:N|percent:P`, 웹 관리 › 설정 › 일반·업데이트의 "HA 용량". 기본(`none`)은 저장하지 않고,
   바꾸려면 모든 노드가 이 버전이어야 한다.
 - **오버커밋 한도가 있으면**(계획 86) 용량은 노드 메모리 대신 할당 가능 메모리(보통 메모리 × 메모리 배율), 사용은 보통 메모리 몫(hugepages VM 빼고)으로
-  센다. 그리고 HA 복구는 **비상 천장**까지만 켠다 — CPU ×16.0, 메모리 max(설정, ×1.0). 들지 않는 VM은 "못 켬"이고 N+1·경보에 미리 보인다. 꺼진 채
+  센다. 그리고 HA 복구는 **비상 천장**까지만 켠다 — CPU ×16.0, 메모리 max(설정, ×1.0). 들지 않는 VM은 "시작 불가"가고 N+1·경보에 미리 보인다. 꺼진 채
   두는 HA VM은 한도 없이 옮긴다. 자세히는 [오버커밋(할당 배율)](capacity.md#오버커밋할당-배율).
 
 **같은 노드 빠른 재시작과 게스트 감시.**
 
 - **빠른 재시작.** `started` HA VM의 QEMU가 죽으면(크래시, kill) 그 노드의 reconciler가 재시작 창(10분) 안의 첫 크래시는
   기다림 없이 곧바로 다시 켠다(둘째부터는 지금의 백오프, `max_restart`를 넘으면 다른 노드로 — 위 "배치 규칙과 HA 정책").
-- **게스트 감시(`ha.guest_watch`, VMware VM Monitoring).** `vm set --guest-watch SECS`(30~3600, 웹 "게스트가 멈추면 다시 켜기")를 둔
+- **게스트 감시(`ha.guest_watch`, VMware VM Monitoring).** `vm set --guest-watch SECS`(30~3600, 웹 "게스트 응답 없음 시 재시작")를 둔
   VM은 QEMU 게스트 에이전트 채널(virtio-serial `org.qemu.guest_agent.0`)을 달고, VM이 돌 때 5초마다 `guest-ping`을 보낸다.
   이 QEMU에서 에이전트가 **한 번이라도 답한 뒤** 그 초 넘게 답하지 않으면 last_error "guest agent did not answer for Ns;
   restarting"을 남기고 강제로 끈 뒤 다시 켠다(크래시 한 번으로 센다). 게스트에 `qemu-guest-agent`가 돌아야 하고, 답한 적 없는
@@ -372,7 +372,7 @@ sudo modprobe -r softdog                                        # 끝나면
 ## 장애마다 무슨 일이 일어나나(경우 표)
 
 아래 시간은 `fast` 프로필(`fence_after` 10초, `recover_after` 22초, watchdog 장치를 직접 쓸 때)이다. 노드마다 실제 값은
-`status.ha`에 있고, 웹 **가용성 → 장애 미리보기**가 지금 클러스터의 값으로 같은 표를 시간 줄로 보여 준다(아래 "장애 미리보기").
+`status.ha`에 있고, 웹 **가용성 → 장애 미리보기**가 지금 클러스터의 값으로 같은 표를 시간 줄로 보여 준다(아래 "장애 미리 보기").
 실험실(svc01·svc02 — 링크 하나라 `safe`, wdmd: `fence_after` 30초, `recover_after` 122초)에서 잰 값은 `docs/reliability.md`
 "HA 경우 표 실측(계획 117)"이다.
 
@@ -410,7 +410,7 @@ sudo modprobe -r softdog                                        # 끝나면
 losses }`가 생기고, 창 하나 동안 끊김이 없어 문턱 아래로 내려가면 지운다. 경보 조건 `node_unstable`(리더 평가)과 기본 안전 규칙
 `default-node-unstable`(warning)이 있다.
 
-웹에서는 **설정 → 고가용성**의 "불안정 노드 판단" 줄에서 시간(분, 1~1440)·끊긴 횟수(2~20)·미리 옮기기를 바꾼다(저장하지
+웹에서는 **설정 → 고가용성**의 "불안정 노드 감지" 줄에서 시간(분, 1~1440)·끊긴 횟수(2~20)·미리 옮기기를 바꾼다(저장하지
 않았으면 "10분에 3번"과 기본값 배지). 바꾸려면 설정 쓰기 권한(admin)이 있어야 한다.
 
 ```bash
@@ -456,7 +456,7 @@ curl -X POST .../api/v1/ha/simulate -d '{
   `simulation_busy`: 시뮬레이션이 이미 돌고 있음.
 
 웹 **가용성 → 장애 미리보기**는 노드를 고르면 그 노드의 강제 차단 시간으로 경우 카드를 채우고(잠깐 끊김 = `fence_after`의 절반, 강제 차단과
-복구 사이 = 둘의 가운데), 시간 줄을 문장으로, VM마다 결과를 칩으로 보인다. "바꿔 보기"의 세 칸(HA 프로필, 전원 끄기 강제 차단, 위트니스)을
+복구 사이 = 둘의 가운데), 시간 줄을 문장으로, VM마다 결과를 칩으로 보인다. "가정 변경"의 세 칸(HA 프로필, 전원 끄기 강제 차단, 위트니스)을
 바꾸면 곧바로 다시 센다.
 
 ## 위트니스 노드
@@ -535,12 +535,12 @@ orbivisorctl node unfreeze node2                  # 돌아오지 않는 얼린 �
 
 웹은 인프라 › 가용성·배치 › 자동 복구(HA) 탭과 인프라 › 가용성·배치 › 배치 규칙 보기(목록·만들기·편집·삭제, 누구나 읽고 admin만 바꿈), VM 만들기·편집의 HA 절(상태·그룹·횟수),
 VM 상세 요약의 고가용성·HA 그룹·어긴 배치 규칙·HA 오류, 마이그레이션 대화상자의 "배치 규칙 무시"(admin), 노드 화면의
-"레이블" 열과 "레이블 편집"(연 사이 다른 곳에서 레이블이 바뀌었으면 저장하지 않고 다시 열라고 알림)·"얼림" 배지·"얼림 풀기", 설정의 "호스트 종료 때 HA VM"이다. API는 `/api/v1/ha-groups`,
+"레이블" 열과 "레이블 수정"(연 사이 다른 곳에서 레이블이 바뀌었으면 저장하지 않고 다시 열라고 알림)·"동결됨" 배지·"동결 해제", 설정의 "호스트 종료 시 HA VM"이다. API는 `/api/v1/ha-groups`,
 `/api/v1/placement-rules`(목록·조회·만들기 `POST`·통째로 바꾸기 `PUT`(If-Match)·`DELETE`, watch 종류 `ha-group`·`placement-rule`),
 VM `spec.ha`, `status.rule_violations`·`status.ha`, `POST /api/v1/vms/{key}/migrate`의 `force`, 설정 `shutdown_policy`,
 Node `status.shutdown`과 `POST /api/v1/nodes/{key}/unfreeze`다.
 
-**규칙 미리보기**(계획 120). 배치 규칙 만들기·고치기 서랍의 오른쪽 요약 아래 "미리보기"는 저장하지 않은 규칙을 지금 VM에 대어 본다 — 규칙이 고르는 VM 가운데
+**규칙 미리보기**(계획 120). 배치 규칙 만들기·고치기 서랍의 오른쪽 요약 아래 "미리 보기"는 저장하지 않은 규칙을 지금 VM에 대어 본다 — 규칙이 고르는 VM 가운데
 지금 노드에서 이 규칙을 어기는 VM과, 켜진 hard 규칙 위반이면 최적 배치(아래 "최적 배치")의 한 회차가 옮길 노드("web1 · svc01 → svc02(추천으로
 나옵니다)"), 옮기지 못하면 그 까닭(고정·전용 CPU·노드 로컬 디스크·최근 옮김·맞는 노드 없음 …)을 말한다. 꺼진 VM은 다음에 켤 때 맞는 노드로 놓이고,
 soft 규칙은 벌점만 붙는다고 말한다. 최적 배치 모드(꺼짐·추천·자동)에 따라 저장한 뒤 무엇이 일어나는지도 한 줄. 저장과 같은 검사를 하므로 모순이면
@@ -640,7 +640,7 @@ HA VM과 이 버전 전의 VM은 바이트까지 옛 모양이고, `--ha`/`--no-
   failover처럼 끈다.
 - **돌아오면.** 다시 등록할 때 표시를 지우고, `migrate`가 켠 유지보수만 끈다 — 노드가 꺼진 동안 관리자가 유지보수를 다시
   켰어도 표시가 `migrate`가 유지보수를 켠 것이면 등록이 끄므로, 계속 유지보수로 두려면 돌아온 뒤 다시 켠다. 돌아오지 않을 얼린 노드는
-  `orbivisorctl node unfreeze`(웹 "얼림 풀기", admin, 오프라인일 때만 — 아니면 **409** `node_online`)로 표시를 지우면 리더가
+  `orbivisorctl node unfreeze`(웹 "동결 해제", admin, 오프라인일 때만 — 아니면 **409** `node_online`)로 표시를 지우면 리더가
   죽은 노드처럼 복구한다.
 - **systemd.** 정책이 VM이 살아 있을 때 돌도록 QEMU 스코프가 `Before=orbivisord.service`를 갖고(멈출 때는 역순이라 orbivisord가 먼저
   끝난다) 망·원격 파일시스템보다는 먼저 멈추도록 `After=network-online.target remote-fs.target`도 갖는다. 유닛은
@@ -837,7 +837,7 @@ orbivisorctl ha-check set rack-isolation --act     # 관찰을 끝내고 대응�
 | `ping(ADDR, …, need=N, via=IFACE)` — `ping` | 답한 주소가 `need`개보다 적음 | 노드 | 예 |
 | `pool(NAME)`, `pool(NAME, degraded)` — `pool` | 풀 경로 실패(`degraded`를 주면 경로 일부 끊김도) | 노드 | 예 |
 | `cluster_link(N)` — `cluster_link` | 자동 검사 `cluster-link-N` 실패 | 노드 | 예 |
-| `hw.PART`, `hw.PART(level=warning)` — `hardware` | 그 부품이 `level`(기본 critical) 이상. 부품: `psu_redundancy`·`psu`·`fan`·`temperature`·`disk`·`memory`·`raid` | 노드 레코드의 하드웨어 요약([하드웨어 감시](hardware.md)) | **아니오** |
+| `hw.PART`, `hw.PART(level=warning)` — `hardware` | 그 부품이 `level`(기본 critical) 이상. 부품: `psu_redundancy`·`psu`·`fan`·`temperature`·`disk`·`memory`·`raid` | 노드 레코드의 하드웨어 요약([하드웨어 감시](hardware.md)) | **아니요** |
 | `power_off` — `power_off` | 리스가 오래된 노드의 BMC가 전원 꺼짐이라고 답함(리더가 강제 차단 설정으로 5초마다 읽음, 방법마다 15초 시한) | 리더 | 예 |
 
 - **모양.** `{"role":"node","on_fail":"fence","grace_secs":30,"observe":true,"when":{"kind":"any","of":[{"kind":"power_off"},{"kind":"all","of":[{"kind":"link",
@@ -848,7 +848,7 @@ orbivisorctl ha-check set rack-isolation --act     # 관찰을 끝내고 대응�
   안 됨). 대상 하나짜리 검사에서도 쓴다.
 - **평가.** 노드가 `when`의 노드 잎(link·ping·pool·cluster_link)을 같은 회차에 재서 잎마다 결과(`parts`, 트리의 깊이 우선 차례)와 잰 spec
   리비전을 리스 갱신에 실어 보낸다(검사 자체의 상태는 `unknown`). 리더가 `parts`·노드 레코드의 하드웨어·자기가 읽은 전원으로 트리를 참·거짓·모름으로
-  셈하고, 참이면 지금의 "실패"처럼 grace를 잰다. **모름**은 실패가 아니다: 리스가 오래된(갱신을 두 번 넘게 놓친) 노드의 노드 잎, `parts`가 없는 옛
+  셈하고, 참이면 지금의 "실패"처럼 grace를 잰다. **알 수 없음**은 실패가 아니다: 리스가 오래된(갱신을 두 번 넘게 놓친) 노드의 노드 잎, `parts`가 없는 옛
   노드의 보고, 다른 spec 리비전의 보고, 잎 수가 맞지 않는 보고는 모두 모름이고 대응도 대상 막기도 하지 않는다.
 
 **강제 차단 안전 규칙.** 다중 조건이 넓게 참이 되어 멀쩡한 노드를 끄는 일(오탐 강제 차단)을 막는다. 대응이 `fence`·`restart_elsewhere`(위험 대응)인 검사는:
@@ -884,10 +884,10 @@ true …") — `power_off or (…)`처럼 따로 둔다.
 `false`지만(선언형·스크립트가 바꾸지 않게) **웹은 위험 대응의 새 다중 조건 검사를 관찰 모드로 만든다.** 권하는 절차:
 
 1. 관찰 모드로 만든다(`--observe`, 웹 기본).
-2. 며칠 지켜본다 — 목록의 "했을 일" 열(지난 7일 기록 수, `GET /api/v1/ha-checks/-observed` → `{checks: [{check, count, last_at, last_node,
+2. 며칠 지켜본다 — 목록의 "예상 대응" 열(지난 7일 기록 수, `GET /api/v1/ha-checks/-observed` → `{checks: [{check, count, last_at, last_node,
    last_would, last_detail}]}`)과 작업 목록의 `ha-check-observe`를 본다. 0번이어야 정상이다. 기록이 있으면 그때 정말 끄는 것이 맞았는지
    확인하고, 아니면 조건·grace를 고친다.
-3. 괜찮으면 켠다 — 웹 목록의 "관찰 끝내고 켜기"(확인 뒤 PUT) 또는 `ha-check set NAME --act`.
+3. 괜찮으면 켠다 — 웹 목록의 "관찰 종료 및 활성화"(확인 뒤 PUT) 또는 `ha-check set NAME --act`.
 
 **지금 평가(`POST /api/v1/ha-checks/-preview`).** 몸 `{"spec": …, "name"?}`(저장하지 않음, 클러스터 읽기 권한) → 노드마다 참·거짓·모름, 잎마다
 값 한 줄(`link(bond0): failing`, `power_off: no (the lease is alive)`), 참인 가지, 리더가 할 일(`nothing`·`warn`·`shared`·`leader`·`respond` — 10분에
@@ -916,10 +916,10 @@ true …") — `power_off or (…)`처럼 따로 둔다.
 뒤라, 강제 차단 설정과 HA VM이 있는 노드는 대개 리스 경로의 전원 끄기가 먼저 맡는다 — 꺼짐 확인은 그것이 예산에 막혔을 때 등의 보탬이다). 리스를 잃은 노드를
 끄고 복구하는 일은 바꾸지 않았다.
 
-**웹.** 인프라 › 가용성·배치 › 장애 감지(HA 검사) 목록의 "여러 조건으로 만들기" → 편집기 `/ha-checks/-new`(고치기 `/ha-checks/<이름>`): 역할·실패하면
+**웹.** 인프라 › 가용성·배치 › 장애 감지(HA 검사) 목록의 "여러 조건으로 생성" → 편집기 `/ha-checks/-new`(고치기 `/ha-checks/<이름>`): 역할·실패하면
 (역할에 맞는 것만)·기다릴 시간·관찰 모드, 네트워크·스토리지·하드웨어·전원 잎을 그리고·또는·아님 묶음으로(경보 규칙 빌더와 같은 끌어 놓기 틀),
 문장 미리 보기, 지금 평가(노드를 누르면 카드에 값), 안전 검사(어긴 가지의 카드에 빨간 테두리와 이유), CLI로 보기. 목록의 다중 조건 줄은 문장·"관찰"
-배지·"했을 일" 열, 노드 인터페이스 대화상자는 "여러 조건 · 2개 중 1개 실패". 자세한 것은 [웹 화면](web-ui.md#규칙-빌더ha-검사-편집기하드웨어-화면).
+배지·"예상 대응" 열, 노드 인터페이스 대화상자는 "여러 조건 · 2개 중 1개 실패". 자세한 것은 [웹 화면](web-ui.md#규칙-빌더ha-검사-편집기하드웨어-화면).
 선언형 `HaCheck`와 Terraform `orbivisor_ha_check`(`when`·`observe`, `target`은 선택)로도 둔다. 앞 판으로 되돌리기 전에는 다중 조건 검사를 지운다
 ([되돌리기 전에 지울 것](cluster.md#되돌리기-전에-지울-것)).
 

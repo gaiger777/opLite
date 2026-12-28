@@ -123,7 +123,9 @@ describe("a card per kind, drawn from the server preview", () => {
       );
       const card = await screen.findByRole("article", { name: "제안: 매니페스트 적용" });
       expect(within(card).getByRole("cell", { name: "참" })).toBeInTheDocument();
-      expect(within(card).getByRole("cell", { name: "모름 · 할 일 없음" })).toBeInTheDocument();
+      expect(
+        within(card).getByRole("cell", { name: "알 수 없음 · 작업 없음" }),
+      ).toBeInTheDocument();
       // 막힌 단계의 까닭: 오류 code의 한국어 글에 서버의 설명을 덧붙여
       expect(
         within(card).getByText(/^이 작업을 할 권한이 없습니다\..*you may not change this VM/),
@@ -357,14 +359,14 @@ describe("server warnings by code", () => {
     );
     const already = { code: "already_in_state", params: { power: "stopped" }, message: "m" };
     expect(warningText(ko, already)).toBe(
-      "VM이 이미 정지 상태로 정해져 있습니다. 이 동작은 아무것도 바꾸지 않습니다.",
+      "VM이 이미 정지 상태로 설정되어 있습니다. 이 동작으로 변경되는 내용은 없습니다.",
     );
     expect(warningText(ko, { code: "vm_force_stop", message: "Forces the VM off" })).toMatch(
-      /^VM을 바로 강제로 끕니다/,
+      /^VM을 즉시 강제 정지합니다/,
     );
     const cpu = { code: "cpu_differs", params: { flags: "avx512vbmi" }, message: "lacks" };
     expect(warningText(ko, cpu)).toBe(
-      "대상 노드에 게스트가 쓰고 있을 수 있는 CPU 기능이 없습니다: avx512vbmi",
+      "대상 노드에 게스트가 사용 중일 수 있는 CPU 기능이 없습니다: avx512vbmi",
     );
     expect(warningText(en, cpu)).toBe(
       "The target node lacks CPU features the guest may be using: avx512vbmi",
@@ -427,10 +429,10 @@ describe("drain blocked reasons by code", () => {
       params: { vm: "db", iso: "x.iso", pool: "local" },
     };
     expect(drainBlockedText(ko, cdrom)).toBe(
-      "VM db의 CD-ROM에 노드 로컬 풀 local의 ISO x.iso이(가) 들어 있습니다 — 꺼내거나 ISO를 공유 풀에 두세요",
+      "VM db의 CD-ROM에 노드 로컬 풀 local의 ISO x.iso이(가) 있습니다 — 꺼내거나 ISO를 공유 풀에 보관하세요",
     );
     expect(drainBlockedText(ko, { reason: "no node with capacity", code: "no_capacity" })).toBe(
-      "받을 자리가 있는 노드가 없습니다",
+      "여유 용량이 있는 노드가 없습니다",
     );
     expect(
       drainBlockedText(ko, {
@@ -447,7 +449,7 @@ describe("drain blocked reasons by code", () => {
         },
       }),
     ).toBe(
-      "오버커밋 한도 때문에 받을 노드가 없습니다(vCPU 4개, 메모리 1024 MiB 필요). 가장 여유 있는 노드 b에 vCPU 3/4개, 메모리 7168/8192 MiB가 남았습니다",
+      "오버커밋 한도 때문에 수용할 노드가 없습니다(vCPU 4개, 메모리 1024 MiB 필요). 여유가 가장 많은 노드 b의 잔여 용량: vCPU 3/4개, 메모리 7168/8192 MiB",
     );
     // 모르는 code·값이 모자람·code 없음은 서버 문구
     expect(drainBlockedText(ko, { reason: "r1", code: "brand_new" })).toBe("r1");

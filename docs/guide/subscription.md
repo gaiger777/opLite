@@ -83,8 +83,8 @@ orbivisorctl settings set updates.channel=enterprise  # admin. 라이선스가 a
   않는다. 감사 로그와 orbivisord 로그에는 키 id만 남는다.
 - **웹.** 관리 › 라이선스(`/settings/license` — 설정 목차의 한 항목, 옛 `/settings/subscription`은 넘긴다): 요약(상태·기준·
   사용/권리·끝·유예·업데이트), 부족 경고, 키 표(admin은 지우기), 키 넣기(붙여 넣기·파일 고르기·끌어 놓기 → "미리 보기"로
-  "이 키를 넣으면" 바뀌는 것을 본 뒤 "키 넣기"), 클러스터 ID 복사, 사용 보고서 내려받기. 상태가 `active`가 아니거나 90일
-  안에 키가 끝나거나 권리가 모자라게 되면 홈의 "살펴볼 것"에 안내가 선다("7일 동안 숨기기").
+  "이 키를 추가하면" 바뀌는 것을 본 뒤 "키 추가"), 클러스터 ID 복사, 사용 보고서 내려받기. 상태가 `active`가 아니거나 90일
+  안에 키가 끝나거나 권리가 모자라게 되면 홈의 "확인 필요"에 안내가 선다("7일 동안 숨기기").
 - **옛 노드.** 키 넣기·지우기(옛 `PUT`·`DELETE /subscription` 포함)는 모든 노드가 기능 `license-keys`를 알 때만 된다. 아니면
   **409** `cluster_upgrading` — 롤링 업그레이드를 끝낸 뒤 쓴다. enterprise 채널, 텔레메트리 바꾸기도 옛 노드가 있으면 409다.
 
@@ -93,7 +93,7 @@ orbivisorctl settings set updates.channel=enterprise  # admin. 라이선스가 a
 - **클러스터 ID**는 클러스터를 만들 때의 CA 인증서의 SHA-256 16진수 64자다(`cluster status`의 `ca_fingerprint`에서 `sha256:`을 뺀 것.
   [CA를 교체](cluster.md#ca-교체)하면 지문은 바뀌지만 ID는 그대로다 — `orbivisorctl license report`의 `cluster_id`로 본다).
   폐쇄망에서도 공급자에게 이 값을 보내면 그 클러스터에만 쓰는 키(`cluster_id`)를 받는다.
-- **사용 보고서**(`GET /api/v1/license/report`, `orbivisorctl license report`)는 `{"payload","signature","certificate"}`다.
+- **사용량 보고서**(`GET /api/v1/license/report`, `orbivisorctl license report`)는 `{"payload","signature","certificate"}`다.
   `payload`는 JSON(`schema` 1, `cluster_id`, `cluster`, `generated_at`, `version`, `state`, `metric`, `used_nodes`, `used_cores`,
   `entitled`, 키 id·상태, 노드별 소켓·코어)의 base64, `signature`는 그 바이트에 대한 클러스터 CA 키의 ECDSA P-256 SHA-256
   서명(DER)의 base64, `certificate`는 클러스터 CA 인증서 PEM이다. 공급자는 이렇게 확인한다:
@@ -186,7 +186,7 @@ orbivisorctl telemetry reset-id                    # 보고 id를 새로 만든�
   아니면 **400** `invalid_request`). `""`를 보내면 지워 빌드 값
   `ORBIVISOR_TELEMETRY_URL`을 쓴다. 켰는데 끝점도 빌드 값도 없으면 **400** `telemetry_endpoint_required`. 처음 켤 때 무작위
   UUID v4 보고 id를 만든다(클러스터 이름·CA와 관계없다). 꺼도 id는 남고, `POST /api/v1/telemetry/reset-id`(admin)가
-  새로 만든다. 웹 관리 › 설정 › 일반·업데이트의 텔레메트리 칸은 "켜기…"를 누르면 보낼 JSON(`GET /api/v1/telemetry/preview`, admin)을 대화상자로
+  새로 만든다. 웹 관리 › 설정 › 일반·업데이트의 텔레메트리 칸은 "활성화…"를 누르면 보낼 JSON(`GET /api/v1/telemetry/preview`, admin)을 대화상자로
   보이고 확인해야 켠다(끝점 입력란에 저장하지 않은 값이 있으면 함께 보낸다).
 - **보내기.** 리더가 `[telemetry] tick`마다 확인해, 켜져 있고 마지막 전송(`status.telemetry.last_sent_at`)에서
   `interval`이 지났으면 끝점에 JSON을 `POST`한다(시간 제한 30초, https만, 리다이렉트는 따르지 않는다). 2xx면

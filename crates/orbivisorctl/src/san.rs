@@ -14,28 +14,28 @@ use crate::output::{bytes, cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum SanCmd {
-    /// 노드가 공유 볼륨 그룹을 쓰도록 잠금 데몬(lvmlockd·sanlock)을 준비한다. VM은 계속 돌고 orbivisord만 잠깐 다시 시작한다. HA
-    /// VM이 있는 노드는 먼저 비운다. 노드를 여럿 주면 하나씩 한다.
+    /// 노드가 공유 볼륨 그룹을 사용하도록 잠금 데몬(lvmlockd·sanlock)을 준비한다. VM은 계속 실행되고 orbivisord만 잠시 재시작한다. HA
+    /// VM이 있는 노드는 먼저 비운다. 노드를 여러 개 지정하면 하나씩 준비한다.
     Prepare {
         #[arg(required = true)]
         nodes: Vec<String>,
-        /// sanlock host_id(1~2000). 생략하면 빈 번호를 고른다. 다른 클러스터와 볼륨 그룹을 나눠 쓸 때만 준다(노드 하나씩).
+        /// sanlock host_id(1~2000). 생략하면 사용 가능한 번호를 선택한다. 다른 클러스터와 볼륨 그룹을 공유할 때만 지정한다(노드 하나씩).
         #[arg(long)]
         host_id: Option<u16>,
         /// 기다리지 않는다(노드 하나일 때만).
         #[arg(long)]
         no_wait: bool,
     },
-    /// 모든 노드가 배열에 붙어 어떤 LUN이 보이는지 알린다. LUN에는 아무것도 쓰지 않는다. 접속을 주지 않으면 이미 보이는 LUN만 본다.
+    /// 모든 노드가 배열에 연결해 인식한 LUN을 보고한다. LUN에는 아무것도 쓰지 않는다. 접속 정보를 지정하지 않으면 이미 인식된 LUN만 확인한다.
     Scan(Box<ScanArgs>),
-    /// 빈 LUN에 공유 볼륨 그룹을 만든다. 비어 있지 않은 LUN은 거절한다(지우지 않는다).
+    /// 빈 LUN에 공유 볼륨 그룹을 생성한다. 비어 있지 않은 LUN은 거부한다(삭제하지 않는다).
     CreateVg {
-        /// 볼륨 그룹 이름. 이 이름으로 `pool create --lvm-shared`를 한다.
+        /// 볼륨 그룹 이름. 이 이름으로 `pool create --lvm-shared`를 실행한다.
         vg: String,
-        /// `san scan`이 알린 LUN의 WWID
+        /// `san scan`이 보고한 LUN의 WWID
         #[arg(long, value_name = "WWID")]
         lun: String,
-        /// 만들 노드(잠금 준비가 되었고 LUN이 보여야 한다)
+        /// 생성할 노드(잠금이 준비되고 LUN이 인식되어야 한다)
         #[arg(long)]
         node: String,
         #[arg(long)]
@@ -43,7 +43,7 @@ pub(crate) enum SanCmd {
     },
 }
 
-/// NVMe/TCP 접속. 키는 인자로 받지 않는다 — 파일로만.
+/// NVMe/TCP 접속. 키는 인자로 받지 않고 파일로만 받는다.
 #[derive(Args, Default)]
 pub(crate) struct NvmeArgs {
     /// NVMe/TCP 포털 `HOST[:PORT]`(여러 번 — 다중 경로, 기본 포트 4420)
@@ -62,7 +62,7 @@ pub(crate) struct NvmeAuthArgs {
     /// 노드의 DH-HMAC-CHAP 키(`DHHC-1:…`)를 담은 파일
     #[arg(long, value_name = "FILE")]
     pub(crate) nvme_key_file: Option<PathBuf>,
-    /// 배열의 키를 담은 파일(배열도 자기를 증명한다 — 권함)
+    /// 배열의 키를 담은 파일(배열도 자신을 인증한다 — 권장)
     #[arg(long, value_name = "FILE", requires = "nvme_key_file")]
     pub(crate) nvme_mutual_key_file: Option<PathBuf>,
 }
@@ -118,7 +118,7 @@ pub(crate) struct ScanArgs {
     iscsi_target: Option<String>,
     #[command(flatten)]
     chap: ChapArgs,
-    /// 훑어볼 노드(여러 번). 생략하면 모든 노드
+    /// 스캔할 노드(여러 번). 생략하면 모든 노드
     #[arg(long = "node")]
     nodes: Vec<String>,
 }

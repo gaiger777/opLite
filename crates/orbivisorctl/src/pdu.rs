@@ -17,22 +17,22 @@ use crate::output::{cell, json as print_json, table};
 /// `pdu`
 #[derive(Subcommand)]
 pub(crate) enum PduCmd {
-    /// PDU 목록(프로토콜·주소·제조사·읽힘·콘센트 수)
+    /// PDU 목록(프로토콜·주소·제조사·읽기 상태·콘센트 수)
     List,
-    /// PDU 하나(비밀번호 없이 — 저장했는지만)와 매핑한 노드
+    /// PDU 하나(비밀번호는 저장 여부만 표시)와 매핑한 노드
     Show { pdu: String },
     /// PDU를 등록한다(admin). SNMP는 v3 authPriv(SHA-256·AES)가 기본이다.
     Add(Box<PduArgs>),
-    /// PDU 설정을 바꾼다(준 칸만 — 주소·사용자 등을 바꾸면 비밀번호도 다시 준다).
+    /// PDU 설정을 변경한다(지정한 필드만 — 주소·사용자 등을 변경하면 비밀번호도 다시 입력한다).
     Set(Box<PduArgs>),
-    /// API 노드에서 PDU를 한 번 읽어 콘센트를 보인다(5초에 한 번).
+    /// API 노드에서 PDU를 한 번 읽어 콘센트를 표시한다(5초에 한 번).
     Test { pdu: String },
-    /// Redfish PDU 인증서의 SHA-256 지문을 잰다(자격 증명은 보내지 않는다).
+    /// Redfish PDU 인증서의 SHA-256 지문을 조회한다(자격 증명은 보내지 않는다).
     Probe {
         /// 호스트[:포트](기본 443)
         address: String,
     },
-    /// PDU를 지운다(노드가 그 콘센트를 쓰면 서버가 거절한다).
+    /// PDU를 삭제한다(노드가 해당 콘센트를 사용하면 서버가 거부한다).
     Remove { pdu: String },
 }
 
@@ -44,37 +44,38 @@ pub(crate) struct PduArgs {
     pub address: Option<String>,
     #[arg(long, value_parser = ["snmp", "redfish"])]
     pub protocol: Option<String>,
-    /// SNMP 제조사 프로필(기본 `auto` — sysObjectID로 찾음)
+    /// SNMP 제조사 프로필(기본 `auto` — sysObjectID로 감지)
     #[arg(long, value_parser = ["auto", "apc", "raritan", "eaton", "vertiv"])]
     pub vendor: Option<String>,
-    /// SNMP 판(v2c는 `--allow-legacy`와 함께만 — 커뮤니티가 평문으로 간다)
+    /// SNMP 버전(v2c는 `--allow-legacy`와 함께만 — 커뮤니티가 평문으로 전송된다)
     #[arg(long, value_parser = ["v3", "v2c"])]
     pub snmp_version: Option<String>,
     /// SNMPv3 인증(sha1은 `--allow-legacy`와 함께만)
     #[arg(long, value_parser = ["sha256", "sha384", "sha512", "sha1"])]
     pub auth: Option<String>,
-    /// 읽기 계정(SNMPv3 사용자·Redfish 계정 — 읽기 전용 계정을 권한다)
+    /// 읽기 계정(SNMPv3 사용자·Redfish 계정 — 읽기 전용 계정을 권장한다)
     #[arg(long)]
     pub user: Option<String>,
-    /// Redfish 서버 인증서의 SHA-256 지문(`pdu probe`로 잰다)
+    /// Redfish 서버 인증서의 SHA-256 지문(`pdu probe`로 조회한다)
     #[arg(long)]
     pub fingerprint: Option<String>,
     /// Redfish `RackPDUs/{id}`의 id(없으면 첫 멤버)
     #[arg(long)]
     pub rack_pdu: Option<String>,
-    /// SNMP v2c·SHA-1을 받는다(보안 점검이 경고한다).
+    /// SNMP v2c·SHA-1을 허용한다(보안 점검이 경고한다).
     #[arg(long, value_name = "BOOL")]
     pub allow_legacy: Option<bool>,
     /// 리더가 읽는 간격(15~30초)
     #[arg(long)]
     pub poll_secs: Option<u32>,
-    /// 콘센트 켜기·끄기 계정(깨우기 방법 `pdu` — 따로 둔 쓰기 계정)
+    /// 콘센트 켜기·끄기 계정(깨우기 방법 `pdu` — 별도의 쓰기 계정)
     #[arg(long, conflicts_with = "no_control")]
     pub control_user: Option<String>,
-    /// 콘센트 제어를 끈다(쓰기 자격 증명을 지운다).
+    /// 콘센트 제어를 비활성화한다(쓰기 자격 증명을 삭제한다).
     #[arg(long)]
     pub no_control: bool,
-    /// 비밀번호 파일(줄마다 `password=`·`priv_password=`·`control_password=`·`control_priv_password=`). 없으면 `add`는 터미널에서 묻는다.
+    /// 비밀번호 파일(줄마다 `password=`·`priv_password=`·`control_password=`·`control_priv_password=`).
+    /// 없으면 `add`는 터미널에서 입력받는다.
     #[arg(long, value_name = "FILE")]
     pub secrets_file: Option<PathBuf>,
 }

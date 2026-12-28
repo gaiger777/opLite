@@ -113,14 +113,14 @@ type Ask<'a> = &'a mut dyn FnMut(&str) -> anyhow::Result<String>;
 pub(crate) enum AlertCmd {
     /// 활성 경보(리더 경보와 모든 노드의 노드 경보). firing 먼저, 심각도 높은 것 먼저
     List,
-    /// 보낸 알림 기록(모든 노드, 새 것부터)
+    /// 보낸 알림 기록(모든 노드, 최신순)
     History(AlertHistoryArgs),
-    /// 경보 규칙(모두 읽고 admin만 바꾼다)
+    /// 경보 규칙(조회는 모두, 변경은 admin만)
     Rule {
         #[command(subcommand)]
         cmd: Box<RuleCmd>,
     },
-    /// 경보 무음(계획 111-2): 정한 시간 동안 맞는 경보의 알림만 보내지 않는다(경보는 화면에 그대로)
+    /// 경보 무음(계획 111-2): 지정한 시간 동안 조건에 맞는 경보의 알림만 보내지 않는다(경보는 화면에 그대로 표시)
     Silence {
         #[command(subcommand)]
         cmd: SilenceCmd,
@@ -129,11 +129,11 @@ pub(crate) enum AlertCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum SilenceCmd {
-    /// 무음 목록(켜짐·예정·끝남 — 끝난 것은 7일 남는다)
+    /// 무음 목록(활성·예정·종료 — 종료된 것은 7일간 보관)
     List,
-    /// 무음을 만든다. 거르는 칸을 비우면 모든 경보다.
+    /// 무음을 생성한다. 필터 항목을 비우면 모든 경보에 적용된다.
     Add(SilenceAddArgs),
-    /// 켜진 무음을 지금 끝낸다(아직 시작하지 않았거나 끝난 무음은 지운다). 아직 울리는 경보는 곧바로 알린다.
+    /// 활성 무음을 즉시 종료한다(아직 시작하지 않았거나 종료된 무음은 삭제한다). 아직 발생 중인 경보는 즉시 알린다.
     End { name: String },
 }
 
@@ -141,13 +141,13 @@ pub(crate) enum SilenceCmd {
 pub(crate) struct SilenceAddArgs {
     /// 무음 이름
     pub name: String,
-    /// 얼마 동안: `30m`·`4h`·`1d`(30일까지)
+    /// 지속 시간: `30m`·`4h`·`1d`(30일까지)
     #[arg(long = "for")]
     pub duration: String,
-    /// 까닭(반드시)
+    /// 사유(필수)
     #[arg(long)]
     pub comment: String,
-    /// 언제부터: `--for`와 같은 형식이면 지금부터 그만큼 뒤, 아니면 유닉스 밀리초. 기본은 지금
+    /// 시작 시각: `--for`와 같은 형식이면 지금부터 그만큼 뒤, 아니면 유닉스 밀리초. 기본은 지금
     #[arg(long)]
     pub start_in: Option<String>,
     /// 이 규칙(이름)만(여러 번)
@@ -159,7 +159,7 @@ pub(crate) struct SilenceAddArgs {
     /// 이 대상(이름)만(여러 번)
     #[arg(long = "subject")]
     pub subjects: Vec<String>,
-    /// 이 노드에서 난 경보만(여러 번)
+    /// 이 노드에서 발생한 경보만(여러 번)
     #[arg(long = "node")]
     pub nodes: Vec<String>,
 }
@@ -251,7 +251,7 @@ fn silence_body(a: &SilenceAddArgs, now_ms: i64) -> anyhow::Result<Value> {
 
 #[derive(Args)]
 pub(crate) struct AlertHistoryArgs {
-    /// 이 시각부터: `30m`·`1h`·`7d`(지금에서 뺌), 유닉스 밀리초나 RFC 3339. 기본은 `--until`의 24시간 전
+    /// 이 시각부터: `30m`·`1h`·`7d`(현재 시각 기준 이전), 유닉스 밀리초나 RFC 3339. 기본은 `--until`의 24시간 전
     #[arg(long)]
     since: Option<String>,
     /// 이 시각까지: `--since`와 같은 형식. 기본은 지금
@@ -268,42 +268,42 @@ pub(crate) enum RuleCmd {
     Get {
         rule: String,
     },
-    /// 규칙을 만든다. 예: `alert rule create cpu-hot --node-metric cpu --gt 90 --for 5m --target ops-mail`,
+    /// 규칙을 생성한다. 예: `alert rule create cpu-hot --node-metric cpu --gt 90 --for 5m --target ops-mail`,
     /// 여러 조건은 식으로: `alert rule create node-overload --when 'node.cpu > 90 for 5m and (node.mem_percent > 95 or
-    /// node_link_down)' --target ops`, 파일(spec 통째, YAML·JSON)은 `-f rule.yaml`
+    /// node_link_down)' --target ops`, 파일(전체 spec, YAML·JSON)은 `-f rule.yaml`
     Create(Box<RuleCreate>),
-    /// 준 것만 바꾼다. `--gt`·`--lt`만 주면 지금 지표 조건의 문턱만 바꾼다.
+    /// 지정한 것만 변경한다. `--gt`·`--lt`만 지정하면 현재 지표 조건의 임계값만 변경한다.
     Set(Box<RuleSet>),
-    /// 규칙을 지운다. 그 규칙의 활성 경보는 알림 없이 사라진다.
+    /// 규칙을 삭제한다. 그 규칙의 활성 경보는 알림 없이 사라진다.
     Delete {
         rule: String,
     },
-    /// 규칙을 저장하지 않고 지금 값으로 평가한다(대상마다 참·거짓·모름과 맞은 조건, 지속 시간은 따지지 않음). 저장된 규칙
-    /// 이름, `--when`, 조건 인자, `-f` 가운데 하나로 준다.
+    /// 규칙을 저장하지 않고 현재 값으로 평가한다(대상마다 참·거짓·알 수 없음과 일치한 조건, 지속 시간은 반영하지 않음). 저장된 규칙
+    /// 이름, `--when`, 조건 인자, `-f` 가운데 하나로 지정한다.
     Preview(Box<RulePreview>),
-    /// 권하는 SDN 경보 규칙(`sdn-quorum-lost` …)을 한 번에 만든다. 같은 이름의 규칙은 그대로 둔다.
+    /// 권장 SDN 경보 규칙(`sdn-quorum-lost` …)을 한 번에 생성한다. 같은 이름의 규칙은 그대로 둔다.
     AddSdnDefaults {
-        /// 알림 대상 이름(여러 번 줄 수 있다)
+        /// 알림 대상 이름(여러 번 지정할 수 있다)
         #[arg(long = "target", value_name = "NAME", required = true)]
         targets: Vec<String>,
     },
-    /// 권하는 링크 경보 규칙 둘(`node-link-down`·`bond-degraded`)을 한 번에 만든다. 같은 이름의 규칙은 그대로 둔다.
+    /// 권장 링크 경보 규칙 2개(`node-link-down`·`bond-degraded`)를 한 번에 생성한다. 같은 이름의 규칙은 그대로 둔다.
     AddLinkDefaults {
-        /// 알림 대상 이름(여러 번 줄 수 있다)
+        /// 알림 대상 이름(여러 번 지정할 수 있다)
         #[arg(long = "target", value_name = "NAME", required = true)]
         targets: Vec<String>,
     },
-    /// 권하는 DR 경보 규칙 셋(`dr-rpo-exceeded`·`dr-run-failed` warning, `dr-source-returned` critical, 계획 76)을 한 번에
-    /// 만든다. 같은 이름의 규칙은 그대로 둔다.
+    /// 권장 DR 경보 규칙 3개(`dr-rpo-exceeded`·`dr-run-failed` warning, `dr-source-returned` critical, 계획 76)를 한 번에
+    /// 생성한다. 같은 이름의 규칙은 그대로 둔다.
     AddDrDefaults {
-        /// 알림 대상 이름(여러 번 줄 수 있다)
+        /// 알림 대상 이름(여러 번 지정할 수 있다)
         #[arg(long = "target", value_name = "NAME", required = true)]
         targets: Vec<String>,
     },
-    /// 기본 안전 규칙(라벨 `orbivisor.io/default` — `default-*`, 계획 79) 모두에 알림 대상을 더한다. 처음에는 대상이 없어
-    /// 화면에만 울린다.
+    /// 기본 안전 규칙(라벨 `orbivisor.io/default` — `default-*`, 계획 79) 모두에 알림 대상을 추가한다. 처음에는 대상이 없어
+    /// 화면에만 표시된다.
     AttachDefaults {
-        /// 알림 대상 이름(여러 번 줄 수 있다)
+        /// 알림 대상 이름(여러 번 지정할 수 있다)
         #[arg(long = "target", value_name = "NAME", required = true)]
         targets: Vec<String>,
     },
@@ -339,22 +339,22 @@ enum SeverityArg {
     Critical,
 }
 
-/// 조건 하나. 지표 조건은 `--gt`나 `--lt`와 함께 준다(단위: CPU·사용률 %, 메모리 MiB, 디스크·네트워크 바이트/초).
+/// 조건 하나. 지표 조건은 `--gt`나 `--lt`와 함께 지정한다(단위: CPU·사용률 %, 메모리 MiB, 디스크·네트워크 바이트/초).
 #[derive(Args, Default)]
 #[command(group(ArgGroup::new("condition").args([
     "node_metric", "vm_metric", "pool_usage", "node_offline", "vm_failed", "task_failed", "ha_recovery",
     "backup_job_failed", "sdn", "when",
 ])))]
 struct ConditionArgs {
-    /// 조건을 식으로(여러 조건 — 계획 82): `node.cpu > 90 for 5m and (node.mem_percent > 95 or node_link_down)`.
-    /// `and`·`or`·`not`·괄호, 잎마다 `for 5m`, 이벤트는 `within 10m`, VM 규칙의 호스트 잎은 `host.cpu > 80`. 맨 위의 `for`는
+    /// 조건을 식으로 지정(여러 조건 — 계획 82): `node.cpu > 90 for 5m and (node.mem_percent > 95 or node_link_down)`.
+    /// `and`·`or`·`not`·괄호, 개별 조건마다 `for 5m`, 이벤트는 `within 10m`, VM 규칙의 호스트 조건은 `host.cpu > 80`. 최상위 `for`는
     /// 규칙의 지속 시간이다.
     #[arg(long, value_name = "EXPR")]
     when: Option<String>,
     /// 노드 지표 임계값
     #[arg(long, value_enum)]
     node_metric: Option<NodeMetric>,
-    /// VM 지표 임계값(그 VM이 도는 노드가 본다)
+    /// VM 지표 임계값(그 VM을 실행 중인 노드가 평가한다)
     #[arg(long, value_enum)]
     vm_metric: Option<VmMetric>,
     /// 지표가 이 값보다 크면
@@ -366,67 +366,74 @@ struct ConditionArgs {
     /// 풀 사용률(%)이 이 값보다 크면
     #[arg(long, value_name = "PERCENT")]
     pool_usage: Option<f64>,
-    /// 노드가 오프라인이면(리더가 본다)
+    /// 노드가 오프라인이면(리더가 평가한다)
     #[arg(long)]
     node_offline: bool,
     /// VM이 failed면
     #[arg(long)]
     vm_failed: bool,
-    /// Task가 실패하면(이벤트, `--op`로 종류를 고른다)
+    /// Task가 실패하면(이벤트, `--op`로 종류를 선택한다)
     #[arg(long)]
     task_failed: bool,
-    /// `--task-failed`의 Task 종류(`vm-start` 따위, 여러 번 줄 수 있다. 없으면 모두)
+    /// `--task-failed`의 Task 종류(예: `vm-start`, 여러 번 지정할 수 있다. 없으면 모두)
     #[arg(long = "op", value_name = "OP")]
     ops: Vec<String>,
-    /// HA 복구가 일어나면(이벤트)
+    /// HA 복구가 발생하면(이벤트)
     #[arg(long)]
     ha_recovery: bool,
-    /// 백업 작업이 실패하면(이벤트, 리더가 본다)
+    /// 백업 작업이 실패하면(이벤트, 리더가 평가한다)
     #[arg(long)]
     backup_job_failed: bool,
-    /// 리더가 보는 조건: 백업(계획 68) backup_verify_failed, backup_store_unavailable, 의심 백업(계획 78)
+    /// 리더가 평가하는 조건: 백업(계획 68) backup_verify_failed, backup_store_unavailable, 의심 백업(계획 78)
     /// backup_suspicious, SDN(계획 67) sdn_quorum_lost,
     /// sdn_central_down, sdn_chassis_down, sdn_gateway_unavailable, sdn_gateway_failover(이벤트), sdn_sync_failed,
-    /// sdn_physnet_not_ready, sdn_lb_member_down, sdn_lb_no_members(살아 있는 대상이 없는 리스너), sdn_lb_autoscale_max(자동 확장이 최대인데 바쁨), sdn_lb_certificate_expiring(부하 분산기의 인증서 만료 임박, `--days`), sdn_lb_server_errors(부하 분산 프록시의 5xx 답 비율, `--percent`), SDN 자동 관리(계획 92) sdn_auto_failed, 용량(계획 81) ha_capacity_insufficient(`--level`),
+    /// sdn_physnet_not_ready, sdn_lb_member_down, sdn_lb_no_members(정상 대상이 없는 리스너),
+    /// sdn_lb_autoscale_max(자동 확장이 최대인데 부하가 높음),
+    /// sdn_lb_certificate_expiring(로드 밸런서의 인증서 만료 임박, `--days`),
+    /// sdn_lb_server_errors(로드 밸런싱 프록시의 5xx 응답 비율, `--percent`), SDN 자동 관리(계획 92) sdn_auto_failed,
+    /// 용량(계획 81) ha_capacity_insufficient(`--level`),
     /// capacity_runway(`--days`·`--resource`), 오버커밋(계획 86) overcommit_exceeded(CPU나 메모리), 공유 LVM(계획 91-4)
-    /// pool_lock_host_conflict(같은 sanlock VG에 같은 host_id)·pool_path_down(끊긴 경로가 있는 노드, 계획 181), DPM(계획 93) node_wake_failed(깨우지 못한 대기 노드),
+    /// pool_lock_host_conflict(같은 sanlock VG에 같은 host_id)·pool_path_down(끊긴 경로가 있는 노드, 계획 181),
+    /// DPM(계획 93) node_wake_failed(깨우지 못한 대기 노드),
     /// 디스크 암호화(계획 103) key_provider_unreachable(키 공급자의 KEK가 없는 노드), 잠금 모드(계획 104)
-    /// node_lockdown_overridden(비상 해제·맞추기 오류인 노드), 호스트 신뢰(계획 105) node_untrusted(신뢰되지 않은 노드)·
-    /// node_trust_unapproved(승인을 기다리는 노드), 실행 파일 감시(계획 170)
-    /// node_unknown_executable(모르는 파일이 실행된 노드)·node_exec_log_tampered(실행 기록이 TPM과 맞지 않는 노드), 잠근 CA 키(계획 171)
-    /// ca_request_waiting(인증서 서명을 기다리는 노드), 저장된 비밀(계획 172)
-    /// node_secrets_locked(비밀을 푸는 키가 없는 노드), 내장 DHCP(계획 107) dhcp_failing(tap에 붙지 못한 노드), 복구 시험(계획 108)
-    /// recovery_check_failed(모든 후보가 부팅 검증에 실패한 시험), HA 플랩(계획 117) node_unstable(리스가 자꾸 끊기는 노드),
-    /// 감사 사슬(계획 127-1) audit_chain_broken(감사 로그 해시 사슬이 깨진 노드), 권고(계획 143-5b) security_advisory(높음 이상 권고에
-    /// 걸린 노드), 감사 저장(계획 151) audit_write_failed(감사 로그를 쓰지 못하는 노드)·
-    /// audit_retention_short(디스크가 정한 보존 기간을 담지 못하는 노드), 무중단 이중화(계획 177)
-    /// ft_unprotected(보호되지 않은 채 도는 VM)·ft_failover(다른 노드로 넘어간 VM)·ft_seed_failed(다시 이중화하기가 거듭
-    /// 실패하는 VM)
+    /// node_lockdown_overridden(비상 해제·동기화 오류인 노드), 호스트 신뢰(계획 105) node_untrusted(신뢰되지 않은 노드)·
+    /// node_trust_unapproved(승인 대기 중인 노드), 실행 파일 감시(계획 170)
+    /// node_unknown_executable(알 수 없는 파일이 실행된 노드)·node_exec_log_tampered(실행 기록이 TPM과 일치하지 않는 노드),
+    /// 잠긴 CA 키(계획 171)
+    /// ca_request_waiting(인증서 서명 대기 중인 노드), 저장된 비밀(계획 172)
+    /// node_secrets_locked(비밀의 봉인을 해제하는 키가 없는 노드), 내장 DHCP(계획 107) dhcp_failing(tap에 연결하지 못한 노드),
+    /// 복구 테스트(계획 108)
+    /// recovery_check_failed(모든 후보가 부팅 검증에 실패한 테스트), HA 플랩(계획 117) node_unstable(리스가 반복해서 끊기는 노드),
+    /// 감사 체인(계획 127-1) audit_chain_broken(감사 로그 해시 체인이 손상된 노드), 권고(계획 143-5b)
+    /// security_advisory(높음 이상 권고에 해당하는 노드), 감사 저장(계획 151) audit_write_failed(감사 로그를 기록하지 못하는 노드)·
+    /// audit_retention_short(디스크 용량이 지정한 보존 기간에 부족한 노드), 무중단 이중화(계획 177)
+    /// ft_unprotected(보호되지 않은 상태로 실행 중인 VM)·ft_failover(다른 노드로 장애 조치된 VM)·
+    /// ft_seed_failed(재이중화가 반복해서 실패하는 VM)
     #[arg(long = "condition", value_name = "KIND", value_parser = parse_sdn_condition)]
     sdn: Option<String>,
-    /// `--condition ha_capacity_insufficient`의 문턱: insufficient(못 켜는 HA VM, 기본) 또는 degraded(넘침·규칙 위반도)
+    /// `--condition ha_capacity_insufficient`의 임계값: insufficient(시작할 수 없는 HA VM, 기본) 또는 degraded(용량 초과·규칙 위반도)
     #[arg(long, value_enum)]
     level: Option<HaLevel>,
-    /// `--condition capacity_runway`: 이 날 수 안에 가득 차면(1~365, 기본 30). `sdn_lb_certificate_expiring`: 이 날 수 안에
-    /// 끝나면(기본 14)
+    /// `--condition capacity_runway`: 이 일수 안에 가득 차면(1~365, 기본 30). `sdn_lb_certificate_expiring`: 이 일수 안에
+    /// 만료되면(기본 14)
     #[arg(long, value_name = "DAYS")]
     days: Option<u16>,
-    /// `--condition sdn_lb_server_errors`: 지난 5분의 답 가운데 5xx가 이 비율 이상이면(1~100, 기본 5)
+    /// `--condition sdn_lb_server_errors`: 최근 5분의 응답 가운데 5xx가 이 비율 이상이면(1~100, 기본 5)
     #[arg(long, value_name = "PERCENT")]
     percent: Option<u8>,
-    /// `--condition capacity_runway`가 볼 자원(여러 번 줄 수 있다. 없으면 cpu·memory·pool-used)
+    /// `--condition capacity_runway`가 평가할 리소스(여러 번 지정할 수 있다. 없으면 cpu·memory·pool-used)
     #[arg(long = "resource", value_enum, value_name = "RESOURCE")]
     resources: Vec<RunwayResource>,
 }
 
-/// `ha_capacity_insufficient`의 문턱(계획 81)
+/// `ha_capacity_insufficient`의 임계값(계획 81)
 #[derive(Clone, Copy, ValueEnum)]
 enum HaLevel {
     Insufficient,
     Degraded,
 }
 
-/// `capacity_runway`의 자원(계획 81)
+/// `capacity_runway`의 리소스(계획 81)
 #[derive(Clone, Copy, ValueEnum)]
 enum RunwayResource {
     Cpu,
@@ -590,15 +597,15 @@ impl ConditionArgs {
     }
 }
 
-/// 만들기와 바꾸기에 같은 규칙 설정
+/// 생성과 변경에 공통인 규칙 설정
 #[derive(Args, Default)]
 struct RuleOpts {
-    /// 조건이 이만큼 이어지면 알린다(`0`, `30s`, `5m`; 이벤트는 0)
+    /// 조건이 이 시간 동안 지속되면 알린다(`0`, `30s`, `5m`; 이벤트는 0)
     #[arg(long = "for", value_name = "DURATION", value_parser = parse_secs)]
     for_secs: Option<u32>,
     #[arg(long, value_enum)]
     severity: Option<SeverityArg>,
-    /// 알림 대상 이름(여러 번 줄 수 있다. 바꾸기는 목록을 통째로 바꾼다)
+    /// 알림 대상 이름(여러 번 지정할 수 있다. 변경할 때는 목록 전체를 교체한다)
     #[arg(long = "target", value_name = "NAME")]
     targets: Vec<String>,
     /// 계속 firing이면 이 간격으로 다시 알린다(`4h`, `0`이면 다시 알리지 않는다. 기본 4h)
@@ -607,10 +614,10 @@ struct RuleOpts {
     /// 해제(resolved)도 알린다(기본 true)
     #[arg(long, value_name = "true|false")]
     send_resolved: Option<bool>,
-    /// 이 노드들만 본다(여러 번 줄 수 있다. 바꾸기는 목록을 통째로 바꾼다)
+    /// 이 노드들만 평가한다(여러 번 지정할 수 있다. 변경할 때는 목록 전체를 교체한다)
     #[arg(long = "node", value_name = "NAME")]
     nodes: Vec<String>,
-    /// 이 VM들만 본다(여러 번 줄 수 있다. 바꾸기는 목록을 통째로 바꾼다)
+    /// 이 VM들만 평가한다(여러 번 지정할 수 있다. 변경할 때는 목록 전체를 교체한다)
     #[arg(long = "vm", value_name = "NAME")]
     vms: Vec<String>,
 }
@@ -647,7 +654,7 @@ pub(crate) struct RuleCreate {
     name: String,
     #[command(flatten)]
     condition: ConditionArgs,
-    /// spec 통째를 이 파일(YAML·JSON — `spec:` 아래에 있어도 된다)에서 읽는다. 다른 인자는 그 위에 덮는다.
+    /// 전체 spec을 이 파일(YAML·JSON — `spec:` 아래에 있어도 된다)에서 읽는다. 다른 인자가 파일 값보다 우선한다.
     #[arg(
         short = 'f',
         long = "file",
@@ -657,7 +664,7 @@ pub(crate) struct RuleCreate {
     file: Option<PathBuf>,
     #[command(flatten)]
     opts: RuleOpts,
-    /// 꺼 둔 채로 만든다.
+    /// 비활성화된 상태로 생성한다.
     #[arg(long)]
     disabled: bool,
 }
@@ -669,7 +676,7 @@ pub(crate) struct RulePreview {
     rule: Option<String>,
     #[command(flatten)]
     condition: ConditionArgs,
-    /// spec 통째를 이 파일(YAML·JSON)에서 읽는다.
+    /// 전체 spec을 이 파일(YAML·JSON)에서 읽는다.
     #[arg(
         short = 'f',
         long = "file",
@@ -677,10 +684,10 @@ pub(crate) struct RulePreview {
         conflicts_with = "condition"
     )]
     file: Option<PathBuf>,
-    /// 이 노드들만 본다(여러 번 줄 수 있다)
+    /// 이 노드들만 평가한다(여러 번 지정할 수 있다)
     #[arg(long = "node", value_name = "NAME")]
     nodes: Vec<String>,
-    /// 이 VM들만 본다(여러 번 줄 수 있다)
+    /// 이 VM들만 평가한다(여러 번 지정할 수 있다)
     #[arg(long = "vm", value_name = "NAME")]
     vms: Vec<String>,
 }
@@ -731,10 +738,10 @@ pub(crate) struct RuleSet {
     enable: bool,
     #[arg(long)]
     disable: bool,
-    /// 노드 고르기를 지운다(모든 노드).
+    /// 노드 선택을 초기화한다(모든 노드).
     #[arg(long, conflicts_with = "nodes")]
     all_nodes: bool,
-    /// VM 고르기를 지운다(모든 VM).
+    /// VM 선택을 초기화한다(모든 VM).
     #[arg(long, conflicts_with = "vms")]
     all_vms: bool,
 }
@@ -1286,20 +1293,20 @@ pub(crate) enum NotifyCmd {
 #[derive(Subcommand)]
 pub(crate) enum TargetCmd {
     List,
-    /// 설정을 보인다(비밀은 있는지만).
+    /// 설정을 표시한다(비밀은 저장 여부만).
     Get {
         target: String,
     },
-    /// 대상을 만든다. 비밀은 묻거나 표준 입력에서 읽는다(`--password`, `--token`, 값 없는 `--header NAME`, `--url -`).
+    /// 대상을 생성한다. 비밀은 터미널에서 입력받거나 표준 입력에서 읽는다(`--password`, `--token`, 값 없는 `--header NAME`, `--url -`).
     Create(TargetCreate),
-    /// 준 것만 바꾼다. 주지 않은 비밀(비밀번호·토큰·헤더 값·URL)은 서버가 저장된 값을 지킨다(SMTP 서버·계정이나 webhook
-    /// 출처·CA가 바뀌면 다시 줘야 한다).
+    /// 지정한 것만 변경한다. 지정하지 않은 비밀(비밀번호·토큰·헤더 값·URL)은 서버가 저장된 값을 유지한다(SMTP 서버·계정이나 webhook
+    /// 출처·CA가 변경되면 다시 입력해야 한다).
     Set(TargetSet),
-    /// 대상을 지운다. 쓰는 규칙이 있으면 거절한다.
+    /// 대상을 삭제한다. 사용 중인 규칙이 있으면 거부한다.
     Delete {
         target: String,
     },
-    /// 시험 알림을 한 번 보낸다(꺼진 대상도). 실패하면 오류로 끝난다.
+    /// 테스트 알림을 한 번 보낸다(비활성화된 대상도). 실패하면 오류로 종료한다.
     Test {
         target: String,
     },
@@ -1347,37 +1354,37 @@ struct SmtpArgs {
     /// 로그인 사용자(없으면 인증하지 않는다)
     #[arg(long)]
     user: Option<String>,
-    /// 비밀번호를 묻는다(터미널) 또는 표준 입력에서 한 줄 읽는다.
+    /// 비밀번호를 터미널에서 입력받거나 표준 입력에서 한 줄 읽는다.
     #[arg(long, requires = "user")]
     password: bool,
-    /// 보내는 주소
+    /// 발신 주소
     #[arg(long)]
     from: String,
-    /// 받는 주소(여러 번 줄 수 있다, 20개까지)
+    /// 수신 주소(여러 번 지정할 수 있다, 20개까지)
     #[arg(long = "to", value_name = "ADDRESS", required = true)]
     to: Vec<String>,
-    /// 꺼 둔 채로 만든다(시험 보내기는 된다).
+    /// 비활성화된 상태로 생성한다(테스트 전송은 가능하다).
     #[arg(long)]
     disabled: bool,
 }
 
 #[derive(Args)]
 struct WebhookArgs {
-    /// 보낼 URL. `-`면 묻는다(Slack·Teams URL처럼 URL이 비밀일 때)
+    /// 전송할 URL. `-`면 터미널에서 입력받는다(Slack·Teams URL처럼 URL이 비밀일 때)
     #[arg(long)]
     url: String,
     #[arg(long, value_enum, default_value = "json")]
     format: FormatArg,
-    /// 보낼 헤더 `NAME=VALUE`. `NAME`만 주면 값을 묻는다(여러 번 줄 수 있다).
+    /// 전송할 헤더 `NAME=VALUE`. `NAME`만 지정하면 값을 입력받는다(여러 번 지정할 수 있다).
     #[arg(long = "header", value_name = "NAME[=VALUE]")]
     headers: Vec<String>,
-    /// 토큰을 묻는다(ntfy·gotify)
+    /// 토큰을 입력받는다(ntfy·gotify)
     #[arg(long)]
     token: bool,
-    /// 서버 인증서를 확인할 CA(PEM 파일). 없으면 OS 신뢰 저장소
+    /// 서버 인증서를 검증할 CA(PEM 파일). 없으면 OS 신뢰 저장소
     #[arg(long)]
     ca_file: Option<PathBuf>,
-    /// 꺼 둔 채로 만든다(시험 보내기는 된다).
+    /// 비활성화된 상태로 생성한다(테스트 전송은 가능하다).
     #[arg(long)]
     disabled: bool,
 }
@@ -1398,41 +1405,41 @@ pub(crate) struct TargetSet {
     tls: Option<TlsArg>,
     #[arg(long, help_heading = "SMTP", conflicts_with = "no_user")]
     user: Option<String>,
-    /// 로그인하지 않는다(비밀번호도 지운다).
+    /// 로그인하지 않는다(비밀번호도 삭제한다).
     #[arg(long, help_heading = "SMTP")]
     no_user: bool,
-    /// 새 비밀번호를 묻는다.
+    /// 새 비밀번호를 입력받는다.
     #[arg(long, help_heading = "SMTP", conflicts_with = "no_password")]
     password: bool,
-    /// 저장된 비밀번호를 지운다.
+    /// 저장된 비밀번호를 삭제한다.
     #[arg(long, help_heading = "SMTP")]
     no_password: bool,
     #[arg(long, help_heading = "SMTP")]
     from: Option<String>,
-    /// 받는 주소(목록을 통째로 바꾼다)
+    /// 수신 주소(목록 전체를 교체한다)
     #[arg(long = "to", value_name = "ADDRESS", help_heading = "SMTP")]
     to: Vec<String>,
-    /// 새 URL(`-`면 묻는다)
+    /// 새 URL(`-`면 터미널에서 입력받는다)
     #[arg(long, help_heading = "Webhook")]
     url: Option<String>,
     #[arg(long, value_enum, help_heading = "Webhook")]
     format: Option<FormatArg>,
-    /// 헤더를 더하거나 바꾼다(`NAME=VALUE`, `NAME`만 주면 값을 묻는다).
+    /// 헤더를 추가하거나 변경한다(`NAME=VALUE`, `NAME`만 지정하면 값을 입력받는다).
     #[arg(long = "header", value_name = "NAME[=VALUE]", help_heading = "Webhook")]
     headers: Vec<String>,
-    /// 헤더를 지운다.
+    /// 헤더를 삭제한다.
     #[arg(long = "rm-header", value_name = "NAME", help_heading = "Webhook")]
     remove_headers: Vec<String>,
-    /// 새 토큰을 묻는다.
+    /// 새 토큰을 입력받는다.
     #[arg(long, help_heading = "Webhook", conflicts_with = "no_token")]
     token: bool,
-    /// 저장된 토큰을 지운다.
+    /// 저장된 토큰을 삭제한다.
     #[arg(long, help_heading = "Webhook")]
     no_token: bool,
-    /// CA(PEM 파일)를 바꾼다.
+    /// CA(PEM 파일)를 변경한다.
     #[arg(long, help_heading = "Webhook", conflicts_with = "no_ca")]
     ca_file: Option<PathBuf>,
-    /// CA를 지운다(OS 신뢰 저장소).
+    /// CA를 삭제한다(OS 신뢰 저장소 사용).
     #[arg(long, help_heading = "Webhook")]
     no_ca: bool,
 }
@@ -1737,7 +1744,7 @@ mod tests {
     use super::*;
     use crate::fake_api::fake_api;
 
-    /// 시험용 명령줄(`alert`·`notify`만)
+    /// 테스트용 명령줄(`alert`·`notify`만)
     #[derive(Parser)]
     struct Cli {
         #[command(subcommand)]

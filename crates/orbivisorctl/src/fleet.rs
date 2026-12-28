@@ -14,17 +14,18 @@ use crate::output::{cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum FleetCmd {
-    /// 클러스터들(허브 자신 먼저): 이름·원격·버전·신선함(받은 지)·노드 online/total·VM running/total·경보·CPU·메모리
+    /// 클러스터 목록(허브 자신 먼저): 이름·원격·버전·최신성(수신 후 경과 시간)·노드 online/total·VM running/total·경보·CPU·메모리
     Status,
-    /// 노드 건강 칸: 클러스터·노드·역할·상태·CPU·메모리·VM·경보
+    /// 노드 상태 항목: 클러스터·노드·역할·상태·CPU·메모리·VM·경보
     Nodes {
         /// 이 클러스터만(원격 이름, 허브 자신은 그 클러스터 이름)
         #[arg(long)]
         cluster: Option<String>,
     },
-    /// 모든 클러스터의 VM·노드·네트워크·풀 찾기. 낱말은 이름 부분, `ip:`·`mac:`·`id:`는 앞부분, `label:열쇠[=값]` — 여럿은 AND.
+    /// 모든 클러스터의 VM·노드·네트워크·풀 검색. 단어는 이름 일부, `ip:`·`mac:`·`id:`는 앞부분, `label:열쇠[=값]` —
+    /// 여러 개는 AND.
     Search {
-        /// 질의(여러 낱말이면 따옴표로 묶거나 여러 개로)
+        /// 질의(여러 단어면 따옴표로 묶거나 여러 개로 지정)
         #[arg(required = true, num_args = 1..)]
         q: Vec<String>,
         /// `vm`·`node`·`network`·`pool`
@@ -40,24 +41,24 @@ pub(crate) enum FleetCmd {
         #[arg(long)]
         limit: Option<usize>,
     },
-    /// 이 클러스터에 들고 나는 클러스터 사이 옮기기(진행 중 + 30일): VM·방향·상대 클러스터·상태·단계·바이트·Task
+    /// 이 클러스터로 들어오거나 나가는 클러스터 간 이동(진행 중 + 30일): VM·방향·상대 클러스터·상태·단계·바이트·Task
     Moves,
 }
 
-/// `vm fleet-migrate`(계획 90-7): 실행 중인 VM을 다른 클러스터로 라이브로 옮긴다(같은 id·MAC·IP).
+/// `vm fleet-migrate`(계획 90-7): 실행 중인 VM을 다른 클러스터로 라이브 마이그레이션한다(같은 id·MAC·IP).
 #[derive(clap::Args)]
 pub(crate) struct FleetMigrateArgs {
     pub vm: String,
     /// 대상 원격(이름이나 id)
     #[arg(long)]
     pub remote: String,
-    /// 대상 노드(대상 클러스터의 이름이나 id, 없으면 대상이 고름)
+    /// 대상 노드(대상 클러스터의 이름이나 id, 없으면 대상이 선택)
     #[arg(long)]
     pub node: Option<String>,
     /// 대상 폴더 id(대상 클러스터의 것)
     #[arg(long)]
     pub folder: Option<String>,
-    /// 대상에서 쓸 이름
+    /// 대상에서 사용할 이름
     #[arg(long)]
     pub name: Option<String>,
     /// 원본 풀 → 대상 풀(없는 이름은 같은 이름)
@@ -67,16 +68,16 @@ pub(crate) struct FleetMigrateArgs {
     pub networks: Vec<(String, String)>,
     #[arg(long = "security-group", value_name = "OLD=NEW", value_parser = crate::vmware::parse_pair)]
     pub security_groups: Vec<(String, String)>,
-    /// 통로 대역폭 상한(MiB/s)
+    /// 채널 대역폭 상한(MiB/s)
     #[arg(long)]
     pub bandwidth: Option<u64>,
-    /// `host`·`max` CPU 막기를 넘긴다(admin)
+    /// `host`·`max` CPU 차단을 무시한다(admin)
     #[arg(long)]
     pub force_cpu: bool,
-    /// 검사만 하고 미리 보기를 보인다
+    /// 검사만 하고 미리 보기를 표시한다
     #[arg(long)]
     pub dry_run: bool,
-    /// 끝날 때까지 기다리며 단계·바이트를 보인다(`in_doubt`면 끝 코드 3)
+    /// 완료될 때까지 대기하며 단계·바이트를 표시한다(`in_doubt`면 종료 코드 3)
     #[arg(long)]
     pub wait: bool,
 }

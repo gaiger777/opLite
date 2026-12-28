@@ -15,36 +15,36 @@ use crate::output::{cell, json as print_json, table};
 #[derive(Args)]
 #[command(group(clap::ArgGroup::new("bridging").args(["no_bridge", "bridge_node"])))]
 pub(crate) struct MigrateArgs {
-    /// 옮길 VM NIC가 있는 단순 네트워크
+    /// 전환할 VM NIC가 있는 단순 네트워크
     source: String,
-    /// 옮겨 갈 SDN 네트워크(서브넷이 있음)
+    /// 전환 대상 SDN 네트워크(서브넷이 있어야 함)
     #[arg(long = "to", value_name = "TARGET")]
     target: String,
-    /// 옮기기 이름(없으면 서버가 `SOURCE-to-TARGET`, 쓰였으면 `-2` …을 고른다)
+    /// 네트워크 마이그레이션 이름(없으면 서버가 `SOURCE-to-TARGET`, 이미 사용 중이면 `-2` …를 선택한다)
     #[arg(long)]
     name: Option<String>,
-    /// 옮길 VM(여러 번, 없으면 원본에 NIC가 있는 모든 VM)
+    /// 전환할 VM(여러 번, 없으면 원본에 NIC가 있는 모든 VM)
     #[arg(long = "vm", value_name = "VM")]
     vms: Vec<String>,
-    /// VM마다 방식(auto는 꺼짐 → offline, 켜짐 → live, 안 되면 restart)
+    /// VM별 방식(auto는 꺼짐 → offline, 켜짐 → live, 불가능하면 restart)
     #[arg(long, value_enum, default_value = "auto")]
     mode: MigrationMode,
-    /// 옮겨 갈 주소 `VM[:NIC]=A[+B]`(NIC는 순번 0부터, 없으면 원본 네트워크의 첫 NIC)
+    /// 전환 후 주소 `VM[:NIC]=A[+B]`(NIC는 순번 0부터, 없으면 원본 네트워크의 첫 NIC)
     #[arg(long = "ip", value_name = "VM[:NIC]=A[+B]")]
     ips: Vec<String>,
-    /// 옮기는 동안 두 L2를 잇는 다리를 놓지 않는다.
+    /// 전환하는 동안 두 L2를 연결하는 브리지를 생성하지 않는다.
     #[arg(long)]
     no_bridge: bool,
-    /// 다리를 놓을 노드(원본 브리지가 있는 chassis)
+    /// 브리지를 생성할 노드(원본 브리지가 있는 chassis)
     #[arg(long, value_name = "NODE")]
     bridge_node: Option<String>,
-    /// 게스트가 볼 MTU가 줄어도 라이브로 옮긴다.
+    /// 게스트에 표시되는 MTU가 줄어도 라이브로 전환한다.
     #[arg(long)]
     allow_mtu_shrink: bool,
-    /// 한 번에 옮기는 VM 수(1-8, 기본 1)
+    /// 동시에 전환하는 VM 수(1-8, 기본 1)
     #[arg(long, value_name = "N")]
     parallel: Option<u8>,
-    /// 만들지 않고 계획만 보인다.
+    /// 생성하지 않고 계획만 표시한다.
     #[arg(long)]
     dry_run: bool,
     /// 시작한 Task를 기다리지 않는다.
@@ -74,20 +74,20 @@ impl MigrationMode {
 #[derive(Subcommand)]
 pub(crate) enum MigrationCmd {
     List,
-    /// 옮기기와 VM NIC마다의 상태
+    /// 네트워크 마이그레이션과 VM NIC별 상태
     Get {
         migration: String,
     },
-    /// 계획한 옮기기를 시작한다.
+    /// 계획한 네트워크 마이그레이션을 시작한다.
     Start {
         migration: String,
-        /// 다리 노드를 바꾼다(다리 노드를 지워 멈춘 옮기기).
+        /// 브리지 노드를 변경한다(브리지 노드가 삭제되어 중지된 네트워크 마이그레이션).
         #[arg(long, value_name = "NODE")]
         bridge_node: Option<String>,
         #[arg(long)]
         no_wait: bool,
     },
-    /// 멈췄거나 실패한 옮기기를 이어 한다.
+    /// 중지되었거나 실패한 네트워크 마이그레이션을 재개한다.
     Resume {
         migration: String,
         #[arg(long, value_name = "NODE")]
@@ -95,11 +95,11 @@ pub(crate) enum MigrationCmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// 지금 옮기는 VM이 끝난 뒤 멈춘다.
+    /// 현재 전환 중인 VM이 완료된 뒤 일시 중지한다.
     Pause {
         migration: String,
     },
-    /// 다리를 걷고 끝낸다. `--router`면 대상 네트워크를 그 라우터 인터페이스로 붙인다.
+    /// 브리지를 제거하고 완료한다. `--router`면 대상 네트워크를 해당 라우터 인터페이스로 연결한다.
     Finish {
         migration: String,
         #[arg(long)]
@@ -107,7 +107,7 @@ pub(crate) enum MigrationCmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// 옮긴 VM을 원본 네트워크로 되돌린다(VM을 주지 않으면 모두).
+    /// 전환한 VM을 원본 네트워크로 롤백한다(VM을 지정하지 않으면 모두).
     Rollback {
         migration: String,
         vms: Vec<String>,

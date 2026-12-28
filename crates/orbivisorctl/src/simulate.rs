@@ -16,7 +16,7 @@ use crate::output::{cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum HaCmd {
-    /// N+1 판정: HA 가능 노드 하나하나가 죽으면 못 켜는 HA VM·넘치는 노드(리더가 10초마다 미리 고른 결과)
+    /// N+1 판정: HA 가능 노드 각각에 장애가 발생하면 시작할 수 없는 HA VM·용량을 초과하는 노드(리더가 10초마다 미리 계산한 결과)
     Readiness,
 }
 
@@ -25,26 +25,26 @@ pub(crate) enum HaCmd {
 pub(crate) struct SimulateArgs {
     #[command(subcommand)]
     cmd: Option<SimCmd>,
-    /// 단계 목록 파일(YAML·JSON — `steps:` 목록이나 `POST /simulate` 몸 그대로)
+    /// 단계 목록 파일(YAML·JSON — `steps:` 목록이나 `POST /simulate` 본문 그대로)
     #[arg(short = 'f', long = "file")]
     file: Option<PathBuf>,
-    /// 부하 없이(할당 메모리만) 순서를 매긴다 — 같은 상태면 늘 같은 답
+    /// 부하를 제외하고(할당 메모리만) 순서를 매긴다 — 같은 상태면 항상 같은 결과
     #[arg(long, global = true)]
     no_load: bool,
 }
 
 #[derive(Subcommand)]
 enum SimCmd {
-    /// 노드(여럿)가 죽으면 HA가 무엇을 어디로 옮기고 무엇을 못 켜나
+    /// 노드(여러 개)에 장애가 발생하면 HA가 이동할 VM과 대상 노드, 시작할 수 없는 VM
     Fail {
-        /// 죽는 노드 이름
+        /// 장애가 발생하는 노드 이름
         #[arg(required_unless_present = "zone", conflicts_with = "zone")]
         nodes: Vec<String>,
-        /// 레이블(`key=value`)의 노드 모두가 죽는다(영역 장애)
+        /// 레이블(`key=value`)의 노드 모두에 장애가 발생한다(영역 장애)
         #[arg(long, value_name = "KEY=VALUE")]
         zone: Option<String>,
     },
-    /// VM을 더하면 어디에 놓이나
+    /// VM을 추가할 때 배치될 노드
     AddVms {
         #[arg(long, default_value_t = 1)]
         count: u32,
@@ -56,7 +56,7 @@ enum SimCmd {
         /// 디스크 `풀:크기`(`ceph:100G`, 여러 번)
         #[arg(long = "disk", value_name = "POOL:SIZE", value_parser = parse_disk)]
         disks: Vec<(String, u64)>,
-        /// HA VM으로(그룹 없이)
+        /// HA VM으로 추가(그룹 없이)
         #[arg(long)]
         ha: bool,
         /// HA 그룹(HA VM)
@@ -66,7 +66,7 @@ enum SimCmd {
         #[arg(long = "label", value_name = "KEY=VALUE", value_parser = parse_label)]
         labels: Vec<(String, String)>,
     },
-    /// 노드 `--like`를 본뜬 노드를 더하면
+    /// 노드 `--like`와 같은 사양의 노드를 추가하는 경우
     AddNode {
         #[arg(long)]
         like: String,
@@ -76,7 +76,7 @@ enum SimCmd {
         #[arg(long = "label", value_name = "KEY=VALUE", value_parser = parse_label)]
         labels: Vec<(String, String)>,
     },
-    /// 노드를 유지보수로 비우면(비우기 미리 보기)
+    /// 노드를 유지보수로 비우는 경우(비우기 미리 보기)
     Drain { node: String },
 }
 

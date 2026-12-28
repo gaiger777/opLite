@@ -15,34 +15,34 @@ use crate::output::{cell, json as print_json, table};
 #[derive(Subcommand)]
 pub(crate) enum RouterCmd {
     List,
-    /// 라우터와 게이트웨이 표(노드·우선순위·지금 주인), 물리 라우터에 둘 경로
+    /// 라우터와 게이트웨이 표(노드·우선순위·현재 활성 노드), 물리 라우터에 설정할 경로
     Get {
         router: String,
     },
-    /// 라우터를 만든다(네트워크 폴더의 network.config).
+    /// 라우터를 생성한다(네트워크 폴더의 network.config).
     Create {
         name: String,
-        /// 외부 게이트웨이 `NET[,ip=A[+B]][,snat=on|off]`(공급자 네트워크, 주소는 없으면 서버가 고른다)
+        /// 외부 게이트웨이 `NET[,ip=A[+B]][,snat=on|off]`(공급자 네트워크, 주소는 없으면 서버가 선택한다)
         #[arg(long, value_name = "NET[,ip=A[+B]][,snat=on|off]", value_parser = parse_external)]
         external: Option<Value>,
-        /// 잇는 오버레이 SDN 네트워크(여러 번)
+        /// 연결할 오버레이 SDN 네트워크(여러 번)
         #[arg(long = "interface", value_name = "NET")]
         interfaces: Vec<String>,
         #[arg(long)]
         description: Option<String>,
-        /// 넣을 네트워크 폴더(경로나 id)
+        /// 배치할 네트워크 폴더(경로나 id)
         #[arg(long)]
         folder: Option<String>,
     },
-    /// 라우터를 지운다(인터페이스가 없어야 한다).
+    /// 라우터를 삭제한다(인터페이스가 없어야 한다).
     Delete {
         router: String,
     },
-    /// 내 네트워크를 그 네트워크가 인터페이스인 라우터에서 뗀다(네트워크의 network.config — 라우터를 읽을 수 없어도)
+    /// 내 네트워크를 이 네트워크가 인터페이스인 라우터에서 분리한다(네트워크의 network.config — 라우터를 읽을 수 없어도)
     Detach {
         network: String,
     },
-    /// 인터페이스(오버레이 SDN 네트워크 — 그 서브넷 게이트웨이가 라우터 주소)
+    /// 인터페이스(오버레이 SDN 네트워크 — 해당 서브넷 게이트웨이가 라우터 주소)
     Interface {
         #[command(subcommand)]
         cmd: InterfaceCmd,
@@ -57,7 +57,7 @@ pub(crate) enum RouterCmd {
         #[command(subcommand)]
         cmd: ExternalCmd,
     },
-    /// 정책(들어온 네트워크·주소·프로토콜로 고른 트래픽을 다른 다음 홉으로 돌리기·버리기·보내기)
+    /// 정책(인바운드 네트워크·주소·프로토콜로 선택한 트래픽의 다음 홉 변경·폐기·허용)
     Policy {
         #[command(subcommand)]
         cmd: PolicyCmd,
@@ -66,9 +66,9 @@ pub(crate) enum RouterCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum PolicyCmd {
-    /// 정책을 더한다(조건 하나 이상과 동작 하나).
+    /// 정책을 추가한다(조건 하나 이상과 동작 하나).
     Add(PolicyAddArgs),
-    /// 우선순위로 정책을 뺀다.
+    /// 우선순위로 정책을 제거한다.
     Remove { router: String, priority: u16 },
 }
 
@@ -79,7 +79,7 @@ pub(crate) struct PolicyAddArgs {
     /// 1-32767, 클수록 먼저
     #[arg(long)]
     priority: u16,
-    /// 이 인터페이스 네트워크에서 들어온 트래픽만
+    /// 이 인터페이스 네트워크에서 들어온 트래픽만 적용
     #[arg(long = "from", value_name = "NET")]
     from_network: Option<String>,
     #[arg(long, value_name = "CIDR")]
@@ -91,13 +91,13 @@ pub(crate) struct PolicyAddArgs {
     /// 목적지 포트 `A` 또는 `A-B`(tcp·udp)
     #[arg(long, value_name = "A[-B]")]
     ports: Option<String>,
-    /// 이 다음 홉(붙은 서브넷 안의 주소)으로 돌린다.
+    /// 이 다음 홉(연결된 서브넷 내의 주소)으로 경로를 변경한다.
     #[arg(long, value_name = "IP")]
     reroute: Option<String>,
-    /// 버린다.
+    /// 폐기한다.
     #[arg(long)]
     drop: bool,
-    /// 보통 경로로 보낸다.
+    /// 일반 경로로 보낸다.
     #[arg(long)]
     allow: bool,
     #[arg(long)]
@@ -150,13 +150,13 @@ pub(crate) enum RouteCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum ExternalCmd {
-    /// 외부 게이트웨이를 정한다. 같은 네트워크에 ip를 주지 않으면 지금 주소를 그대로 쓴다.
+    /// 외부 게이트웨이를 설정한다. 같은 네트워크에 ip를 지정하지 않으면 현재 주소를 유지한다.
     Set {
         router: String,
         #[arg(value_name = "NET[,ip=A[+B]][,snat=on|off]", value_parser = parse_external)]
         external: Value,
     },
-    /// 외부 게이트웨이를 뺀다.
+    /// 외부 게이트웨이를 제거한다.
     Clear { router: String },
 }
 
@@ -166,24 +166,24 @@ pub(crate) enum FipCmd {
     Get {
         fip: String,
     },
-    /// 공급자 네트워크에서 유동 IP를 받는다(주소는 없으면 유동 IP 풀에서).
+    /// 공급자 네트워크에서 유동 IP를 할당받는다(주소는 없으면 유동 IP 풀에서).
     Create {
         #[arg(long)]
         network: String,
         #[arg(long = "ip")]
         address: Option<String>,
-        /// 이름(없으면 주소의 점을 -로 바꾼 것)
+        /// 이름(없으면 주소의 점을 -로 변환한 이름)
         #[arg(long)]
         name: Option<String>,
         #[arg(long)]
         description: Option<String>,
         #[arg(long)]
         folder: Option<String>,
-        /// 곧바로 붙일 VM NIC `VM[:NIC]`(NIC는 순번 0부터나 MAC, 없으면 0)
+        /// 즉시 연결할 VM NIC `VM[:NIC]`(NIC는 순번 0부터나 MAC, 없으면 0)
         #[arg(long, value_name = "VM[:NIC]")]
         attach: Option<String>,
     },
-    /// 유동 IP를 VM NIC에 붙인다(NIC의 네트워크가 외부 네트워크로 나가는 라우터의 인터페이스여야 한다).
+    /// 유동 IP를 VM NIC에 연결한다(NIC의 네트워크가 외부 네트워크로 나가는 라우터의 인터페이스여야 한다).
     Attach {
         fip: String,
         #[arg(value_name = "VM[:NIC]")]
@@ -201,13 +201,13 @@ pub(crate) enum FipCmd {
 #[derive(Args)]
 pub(crate) struct NodeSdnArgs {
     pub(crate) node: String,
-    /// physnet NAME을 이 노드의 Linux 브리지 BRIDGE에 잇는다(여러 번).
+    /// physnet NAME을 이 노드의 Linux 브리지 BRIDGE에 연결한다(여러 번).
     #[arg(long = "physnet", value_name = "NAME=BRIDGE")]
     physnets: Vec<String>,
-    /// physnet을 뺀다(여러 번).
+    /// physnet을 제거한다(여러 번).
     #[arg(long = "no-physnet", value_name = "NAME")]
     no_physnets: Vec<String>,
-    /// 게이트웨이 노드 후보로(우선순위 1-1000, 클수록 먼저, 기본 100)
+    /// 게이트웨이 노드 후보로 지정(우선순위 1-1000, 클수록 먼저, 기본 100)
     #[arg(long, value_name = "PRIORITY", num_args = 0..=1, default_missing_value = "100",
         conflicts_with = "no_gateway")]
     gateway: Option<u16>,

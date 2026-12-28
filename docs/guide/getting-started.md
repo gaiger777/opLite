@@ -249,9 +249,9 @@ sudo systemctl start orbivisord                         # 설정이 없으면 �
 `/usr/lib/systemd/system/orbivisord.service`와 별칭 `opld.service`, `/usr/share/orbivisor/orbivisord.toml.example`을
 설치한다. 유닛 이름은 `orbivisord`다(옛 이름 `systemctl … opld`도 별칭으로 된다 — "이름 바꾸기 2"). 업그레이드(`apt install`로 새 판)는 orbivisord가 enable돼 있으면 다시 시작한다.
 옛 이름의 패키지가 설치된 노드를 deb 파일로 옮길 때는 전환 패키지도 함께 설치한다
-(`sudo apt install ./orbivisor_0.1.0_amd64.deb ./oplite_0.1.0_amd64.deb` — "이름 바꾸기").
+(`sudo apt install ./orbivisor_0.1.0_amd64.deb ./oplite_0.1.0_amd64.deb` — "이름 변경").
 옛 패키지가 `rc`(지워졌지만 설정이 남음)로 남아 있으면(`dpkg -l oplite`) 그것을 purge하지 않는다 — 옛 postrm이
-opld(이제 `orbivisord`의 별칭)를 disable해 다음 재부팅에 orbivisord가 시작하지 않는다. purge했다면 `sudo systemctl enable orbivisord`("이름 바꾸기").
+opld(이제 `orbivisord`의 별칭)를 disable해 다음 재부팅에 orbivisord가 시작하지 않는다. purge했다면 `sudo systemctl enable orbivisord`("이름 변경").
 VM의 QEMU는 VM마다 자기 scope에 있어 orbivisord가 멈추거나 다시 시작해도 꺼지지 않는다.
 
 **지우기.** `apt remove orbivisor`는 orbivisord를 멈추고, `apt purge orbivisor`는 서비스 링크까지 지운다. 어느 쪽도
@@ -556,6 +556,6 @@ published") — 같은 버전을 다시 빌드했으면 버전을 올린다. 새
   한다: VM 스코프 `opl-vm-<id>.scope`(도는 QEMU가 그 안에 있다)와 swtpm `opl-tpm-<id>.scope`, 브리지·VXLAN `oplv<VNI>`·
   `oplx<VNI>`(장치 이름 15자 한도), nft 테이블 `opl_<태그>`, LV·zvol·RBD 이름 `opl-…`, 백업 비트맵·QMP 노드 이름, OVN 행 이름
   (`opl-r-…` 등), API 토큰 형식 `opl_<id>_<secret>`(저장된 비밀과 밖의 도구가 들고 있다), 가입 토큰 `opl-join://`, 로그인 토큰
-  이름 `oplctl-…`(옛 CLI가 만든 토큰을 `logout`이 알아봐야 한다), APT 파일 이름과 Release `Origin`(위 "이름 바꾸기" — 바꾸면
+  이름 `oplctl-…`(옛 CLI가 만든 토큰을 `logout`이 알아봐야 한다), APT 파일 이름과 Release `Origin`(위 "이름 변경" — 바꾸면
   `apt-get update`가 실패한다), 소스 파일의 표시 `# managed by opld`, 업그레이드 로그의 `opl-upgrade: start`·`exit` 줄, 감사
   로그 대상 `opl_audit`. 그래서 노드 위에 `opl`로 시작하는 이름(위 목록과 옛 경로 링크)은 남는다.

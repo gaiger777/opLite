@@ -249,7 +249,7 @@ virtio-scsi 컨트롤러는 공급자가 복제할 때 단다(`scsiController`).
 
 ## 웹 화면
 
-가상 머신 묶음의 **쿠버네티스**(`/kubernetes`, 레이블 `k8s.orbivisor.io/cluster`가 있는 VM이 있을 때만 메뉴에 보임): 클러스터마다
+가상 머신 묶음의 **Kubernetes**(`/kubernetes`, 레이블 `k8s.orbivisor.io/cluster`가 있는 VM이 있을 때만 메뉴에 보임): 클러스터마다
 제어부·작업 VM 수, 켜짐, PV 수·합 크기, LB 수, 폴더. 줄을 누르면 VM·PV·LB 표와 "지우려면 관리 클러스터에서 `kubectl delete cluster`"
 안내. VM 상세·볼륨 목록·LB 서랍에 칩 "쿠버네티스가 관리 — <클러스터>", 지우기 확인에 경고. 읽기 전용이다([웹 화면 둘러보기](web-ui.md)).
 

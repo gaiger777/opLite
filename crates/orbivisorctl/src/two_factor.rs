@@ -175,7 +175,7 @@ async fn enroll(
 
 // ---- 2fa 명령 ----
 
-/// 요소를 빼거나 복구 코드를 다시 만들 때의 본인 확인. 둘 다 없으면 코드를 묻는다.
+/// 인증 수단을 제거하거나 복구 코드를 다시 생성할 때의 본인 확인. 둘 다 없으면 코드를 입력받는다.
 #[derive(Debug, Args)]
 #[command(group(ArgGroup::new("proof").args(["code", "password_file"])))]
 pub(crate) struct ProofArgs {
@@ -217,15 +217,15 @@ pub(crate) enum TwoFactorCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum TotpCmd {
-    /// TOTP를 켠다: 비밀과 `otpauth://` URI를 보이고 앱의 코드를 물어 확인한다. 첫 요소면 복구 코드를 한 번 보인다.
+    /// TOTP를 활성화한다: 비밀 키와 `otpauth://` URI를 표시하고 앱의 코드를 입력받아 확인한다. 첫 인증 수단이면 복구 코드를 한 번 표시한다.
     Enable {
-        /// 비밀과 URI만 보이고 확인은 `2fa totp confirm`으로 한다.
+        /// 비밀 키와 URI만 표시하고 확인은 `2fa totp confirm`으로 한다.
         #[arg(long)]
         no_confirm: bool,
     },
     /// `2fa totp enable --no-confirm` 뒤 앱의 코드로 확인한다.
     Confirm { code: String },
-    /// TOTP를 끈다(코드·복구 코드나 비밀번호로 확인).
+    /// TOTP를 비활성화한다(코드·복구 코드나 비밀번호로 확인).
     Disable {
         #[command(flatten)]
         proof: ProofArgs,
@@ -234,7 +234,7 @@ pub(crate) enum TotpCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum RecoveryCmd {
-    /// 복구 코드를 새로 만든다(남은 코드는 버린다).
+    /// 복구 코드를 새로 생성한다(남은 코드는 폐기한다).
     Regen {
         #[command(flatten)]
         proof: ProofArgs,

@@ -20,7 +20,7 @@ const CLUSTER_LABEL: &str = "k8s.orbivisor.io/cluster";
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum K8sCmd {
-    /// 쿠버네티스 구성 요소(CAPI·CSI·CCM)의 자격
+    /// Kubernetes 구성 요소(CAPI·CSI·CCM)의 자격 증명
     Credentials {
         #[command(subcommand)]
         cmd: CredentialsCmd,
@@ -29,37 +29,37 @@ pub(crate) enum K8sCmd {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum CredentialsCmd {
-    /// 폴더·사용자 셋·grant·울타리 토큰을 만들고 Secret YAML 셋(작업 클러스터의 `orbivisor-csi`·`orbivisor-ccm`, 관리 클러스터의
-    /// `orbivisor-capi-credentials`)을 낸다.
+    /// 폴더·사용자 3개·grant·범위 제한 토큰을 생성하고 Secret YAML 3개(워크로드 클러스터의 `orbivisor-csi`·`orbivisor-ccm`, 관리 클러스터의
+    /// `orbivisor-capi-credentials`)를 출력한다.
     Create(CreateArgs),
 }
 
 #[derive(Debug, Clone, Args)]
 pub(crate) struct CreateArgs {
-    /// 쿠버네티스 클러스터 이름(DNS 레이블: 소문자·숫자·`-`, 63자까지)
+    /// Kubernetes 클러스터 이름(DNS 레이블: 소문자·숫자·`-`, 63자까지)
     pub cluster: String,
-    /// VM 폴더(기본 `/k8s/<클러스터>`, 없으면 만든다)
+    /// VM 폴더(기본 `/k8s/<클러스터>`, 없으면 생성한다)
     #[arg(long)]
     pub folder: Option<String>,
-    /// VM 디스크·PV를 둘 스토리지 풀(여럿)
+    /// VM 디스크·PV를 저장할 스토리지 풀(여러 개)
     #[arg(long = "pool", required = true)]
     pub pools: Vec<String>,
-    /// VM NIC를 붙일 네트워크(여럿)
+    /// VM NIC를 연결할 네트워크(여러 개)
     #[arg(long = "network", required = true)]
     pub networks: Vec<String>,
-    /// 부하 분산기를 둘 네트워크 폴더(예: `network:/k8s`). 없으면 CAPI·CCM이 부하 분산기를 만들지 못한다.
+    /// 로드 밸런서를 둘 네트워크 폴더(예: `network:/k8s`). 없으면 CAPI·CCM이 로드 밸런서를 생성하지 못한다.
     #[arg(long)]
     pub lb_network: Option<String>,
-    /// 바깥 VIP를 받을 공급자 네트워크(여럿): CCM의 서비스 LB(계획 88-8)와 CAPI 끝점 LB(`externalNetwork`)
+    /// 외부 VIP를 할당받을 공급자 네트워크(여러 개): CCM의 서비스 LB(계획 88-8)와 CAPI 엔드포인트 LB(`externalNetwork`)
     #[arg(long = "external-network")]
     pub external_networks: Vec<String>,
-    /// CAPI가 복제할 템플릿 VM(여럿)
+    /// CAPI가 복제할 템플릿 VM(여러 개)
     #[arg(long = "template")]
     pub templates: Vec<String>,
-    /// 토큰 수명(`<일>d`, 1~3650일)
+    /// 토큰 유효 기간(`<일>d`, 1~3650일)
     #[arg(long, default_value = "365d")]
     pub expires: String,
-    /// 이미 있는 토큰 셋을 새로 만든다(옛 토큰은 지운다).
+    /// 이미 있는 토큰 3개를 새로 발급한다(이전 토큰은 삭제한다).
     #[arg(long)]
     pub rotate: bool,
 }

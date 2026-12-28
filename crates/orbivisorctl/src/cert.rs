@@ -14,32 +14,32 @@ use crate::output::{cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum CertCmd {
-    /// ACME 계정(`cluster.admin`): 더하기(CA에 등록)·목록·보기·다시 확인·지우기
+    /// ACME 계정(`cluster.admin`): 추가(CA에 등록)·목록·보기·다시 확인·삭제
     Account {
         #[command(subcommand)]
         cmd: AccountCmd,
     },
-    /// DNS-01 공급자(`cluster.admin`): 더하기·목록·보기·지우기
+    /// DNS-01 공급자(`cluster.admin`): 추가·목록·보기·삭제
     Dns {
         #[command(subcommand)]
         cmd: DnsCmd,
     },
-    /// 부하 분산기의 TLS 리스너에 붙일, 직접 올린 인증서(네트워크 폴더의 network.config): 올리기·목록·바꾸기·지우기
+    /// 로드 밸런서의 TLS 리스너에 연결할, 직접 업로드한 인증서(네트워크 폴더의 network.config): 업로드·목록·교체·삭제
     Uploaded {
         #[command(subcommand)]
         cmd: UploadedCmd,
     },
-    /// 인증서를 더한다. 리더가 다음 틱(60초)에 주문한다(`cert renew`로 곧바로).
+    /// 인증서를 추가한다. 리더가 다음 주기(60초)에 발급을 요청한다(`cert renew`로 즉시).
     Add(Box<AddArgs>),
     /// 인증서 표(`NAME SCOPE CHALLENGE NODE SERIAL EXPIRES RENEW ERROR`)
     List,
     Get {
         cert: String,
     },
-    /// 지금 주문한다(물러서기를 지운다).
+    /// 지금 발급을 요청한다(재시도 대기를 초기화한다).
     Renew {
         cert: String,
-        /// 주문 Task가 끝날 때까지 기다린다.
+        /// 발급 Task가 완료될 때까지 기다린다.
         #[arg(long)]
         wait: bool,
     },
@@ -50,7 +50,7 @@ pub(crate) enum CertCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum AccountCmd {
-    /// 계정을 만들고 CA에 등록한다(계정 키는 서버가 만든다).
+    /// 계정을 생성하고 CA에 등록한다(계정 키는 서버가 생성한다).
     Add {
         name: String,
         /// 디렉터리 URL 또는 `letsencrypt`·`letsencrypt-staging`·`zerossl`·`google`
@@ -61,10 +61,10 @@ pub(crate) enum AccountCmd {
         /// CA 약관에 동의한다(필수).
         #[arg(long, required = true)]
         agree_tos: bool,
-        /// 외부 계정 묶기 키 id(ZeroSSL·Google·사내 CA)
+        /// 외부 계정 바인딩 키 id(ZeroSSL·Google·사내 CA)
         #[arg(long, requires = "eab_hmac_file")]
         eab_kid: Option<String>,
-        /// EAB HMAC 키(base64url)가 든 파일(`-`이면 `ORBIVISOR_ACME_EAB_HMAC`)
+        /// EAB HMAC 키(base64url)가 저장된 파일(`-`이면 `ORBIVISOR_ACME_EAB_HMAC`)
         #[arg(long, value_name = "FILE", requires = "eab_kid")]
         eab_hmac_file: Option<PathBuf>,
         /// 사내 ACME의 루트(PEM 파일)
@@ -75,7 +75,7 @@ pub(crate) enum AccountCmd {
     Get {
         account: String,
     },
-    /// CA에 다시 묻는다.
+    /// CA에 다시 확인한다.
     Check {
         account: String,
     },
@@ -90,12 +90,12 @@ pub(crate) enum UploadedCmd {
         name: String,
         #[command(flatten)]
         pair: PairArgs,
-        /// 넣을 네트워크 폴더(경로나 id)
+        /// 추가할 네트워크 폴더(경로나 id)
         #[arg(long)]
         folder: Option<String>,
     },
     List,
-    /// 사슬과 키를 함께 바꾼다. 쓰는 부하 분산기는 연결을 끊지 않고 새 인증서로 옮긴다.
+    /// 체인과 키를 함께 교체한다. 사용 중인 로드 밸런서는 연결을 끊지 않고 새 인증서로 전환한다.
     Replace {
         cert: String,
         #[command(flatten)]
@@ -108,10 +108,10 @@ pub(crate) enum UploadedCmd {
 
 #[derive(Args)]
 pub(crate) struct PairArgs {
-    /// 인증서 사슬(PEM 파일): 서버 인증서가 먼저, 중간 인증서가 뒤
+    /// 인증서 체인(PEM 파일): 서버 인증서가 먼저, 중간 인증서가 뒤
     #[arg(long, value_name = "FILE")]
     chain: PathBuf,
-    /// 암호를 걸지 않은 개인 키(PEM 파일)
+    /// 암호가 설정되지 않은 개인 키(PEM 파일)
     #[arg(long, value_name = "FILE")]
     key: PathBuf,
 }
@@ -144,14 +144,14 @@ pub(crate) struct DnsAddArgs {
     name: String,
     #[arg(long, value_enum)]
     provider: ProviderKind,
-    /// 비밀(Cloudflare API 토큰·Route 53 비밀 키·TSIG 비밀(base64)·PowerDNS API 키)이 든 파일. 없으면
-    /// `ORBIVISOR_ACME_DNS_SECRET`, 그것도 없으면 터미널에서 묻는다(훅은 비밀이 없다).
+    /// 비밀(Cloudflare API 토큰·Route 53 비밀 키·TSIG 비밀(base64)·PowerDNS API 키)이 저장된 파일. 없으면
+    /// `ORBIVISOR_ACME_DNS_SECRET`, 그것도 없으면 터미널에서 입력받는다(훅은 비밀이 없다).
     #[arg(long, value_name = "FILE")]
     secret_file: Option<PathBuf>,
-    /// Cloudflare 영역 id(없으면 이름으로 찾는다)
+    /// Cloudflare 영역 id(없으면 이름으로 검색한다)
     #[arg(long)]
     zone_id: Option<String>,
-    /// Route 53 접근 키 id
+    /// Route 53 액세스 키 id
     #[arg(long)]
     access_key_id: Option<String>,
     #[arg(long)]
@@ -166,7 +166,7 @@ pub(crate) struct DnsAddArgs {
     key_name: Option<String>,
     #[arg(long, value_enum)]
     algorithm: Option<Tsig>,
-    /// RFC 2136 영역(없으면 SOA로 찾는다)
+    /// RFC 2136 영역(없으면 SOA로 검색한다)
     #[arg(long)]
     zone: Option<String>,
     /// PowerDNS API 주소
@@ -177,13 +177,13 @@ pub(crate) struct DnsAddArgs {
     /// 훅 실행 파일(`/etc/orbivisor/acme-hooks/` 아래)
     #[arg(long)]
     path: Option<String>,
-    /// 이 공급자가 맡는 영역(여러 번)
+    /// 이 공급자가 담당하는 영역(여러 번)
     #[arg(long = "zones", value_name = "ZONE")]
     zones: Vec<String>,
-    /// 전파를 기다리는 한도(초, 기본 180)
+    /// 전파 대기 시간 한도(초, 기본 180)
     #[arg(long)]
     propagation_timeout: Option<u32>,
-    /// 권한 서버에 묻지 않는다.
+    /// 권한 있는 DNS 서버에서 전파를 확인하지 않는다.
     #[arg(long)]
     no_propagation_check: bool,
 }
@@ -209,22 +209,22 @@ pub(crate) struct AddArgs {
     /// ACME 계정
     #[arg(long)]
     account: String,
-    /// 인증서 이름(여러 번). 노드마다면 `{node}`·`{node_address}`를 쓸 수 있고, `*.`는 DNS-01만
+    /// 인증서 이름(여러 번). 노드별 인증서이면 `{node}`·`{node_address}`를 사용할 수 있고, `*.`는 DNS-01만
     #[arg(long = "name", value_name = "NAME", required = true)]
     names: Vec<String>,
-    /// 노드마다 따로 받는다(기본 — 키는 그 노드 디스크에만).
+    /// 노드마다 따로 발급받는다(기본 — 키는 그 노드 디스크에만).
     #[arg(long, conflicts_with = "shared")]
     per_node: bool,
-    /// 한 번 받아 모든 노드가 같은 인증서를 낸다(VIP 이름).
+    /// 한 번 발급받아 모든 노드가 같은 인증서를 제공한다(VIP 이름).
     #[arg(long)]
     shared: bool,
-    /// 노드마다 인증서를 받을 노드(id, 여러 번 — 없으면 모두)
+    /// 노드별 인증서를 발급받을 노드(id, 여러 번 — 없으면 모두)
     #[arg(long = "node", value_name = "NODE", conflicts_with = "shared")]
     nodes: Vec<String>,
-    /// 포트 80(`[api] http_listen`)으로 답한다(기본).
+    /// 포트 80(`[api] http_listen`)으로 응답한다(기본).
     #[arg(long, conflicts_with = "dns01")]
     http01: bool,
-    /// TXT로 답한다 — DNS 공급자 이름
+    /// TXT로 응답한다 — DNS 공급자 이름
     #[arg(long, value_name = "DNS")]
     dns01: Option<String>,
     #[arg(long, value_enum)]
@@ -235,16 +235,17 @@ pub(crate) struct AddArgs {
     /// 만료 N일 전에 갱신한다(없으면 CA 갱신 창 — ARI, 없으면 유효 기간 1/3)
     #[arg(long, value_name = "DAYS")]
     days_before: Option<u16>,
-    /// 고를 사슬의 루트 CN
+    /// 선택할 체인의 루트 CN
     #[arg(long)]
     preferred_chain: Option<String>,
-    /// 받기만 하고 API 리스너에 끼우지 않는다.
+    /// 발급만 받고 API 리스너에 설치하지 않는다.
     #[arg(long)]
     no_install: bool,
-    /// 부하 분산기의 TLS 리스너에 붙일 인증서로 받는다(붙인 뒤에 주문한다). HTTP-01이면 그 부하 분산기의 포트 80이 답한다.
+    /// 로드 밸런서의 TLS 리스너에 연결할 인증서로 발급받는다(연결한 뒤에 발급을 요청한다).
+    /// HTTP-01이면 그 로드 밸런서의 포트 80이 응답한다.
     #[arg(long, requires = "shared", conflicts_with = "no_install")]
     for_load_balancer: bool,
-    /// HTTP-01 자기 확인을 건너뛴다.
+    /// HTTP-01 자체 확인을 건너뛴다.
     #[arg(long)]
     no_precheck: bool,
 }

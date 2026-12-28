@@ -2,7 +2,7 @@
   "physical": {
     "badge_one": "물리 장애 {{count}}",
     "badge_other": "물리 장애 {{count}}",
-    "badgeUnknown": "물리 상태 모름",
+    "badgeUnknown": "물리 상태 알 수 없음",
     "map": {
       "title": "인프라 맵",
       "full": "맵 열기"
@@ -30,12 +30,12 @@
     "problem": {
       "offline": "오프라인",
       "overcommit": "오버커밋",
-      "hot": "90 % 넘음",
-      "pool_one": "준비 안 된 풀 {{count}}",
-      "pool_other": "준비 안 된 풀 {{count}}",
+      "hot": "90 % 초과",
+      "pool_one": "준비되지 않은 풀 {{count}}",
+      "pool_other": "준비되지 않은 풀 {{count}}",
       "link_one": "링크 장애 {{count}}",
       "link_other": "링크 장애 {{count}}",
-      "linkUnknown": "링크 상태 모름",
+      "linkUnknown": "링크 상태 알 수 없음",
       "unreachable_one": "네트워크 {{count}}개 없음",
       "unreachable_other": "네트워크 {{count}}개 없음",
       "linkChecking": "링크 확인 중"
@@ -45,18 +45,18 @@
       "degraded": "저하",
       "down": "끊김",
       "absent": "없음",
-      "unknown": "모름",
-      "missing": "사라짐"
+      "unknown": "알 수 없음",
+      "missing": "누락"
     },
     "chain": {
-      "summaryOk_one": "네트워크 사슬, 원소 {{count}}개, 장애 없음",
-      "summaryOk_other": "네트워크 사슬, 원소 {{count}}개, 장애 없음",
-      "summaryFault": "장애가 있는 네트워크 사슬: {{items}}",
-      "empty": "이 노드가 알린 업링크·브리지가 없습니다.",
+      "summaryOk_one": "네트워크 체인, 요소 {{count}}개, 장애 없음",
+      "summaryOk_other": "네트워크 체인, 요소 {{count}}개, 장애 없음",
+      "summaryFault": "장애가 있는 네트워크 체인: {{items}}",
+      "empty": "이 노드가 보고한 업링크·브리지가 없습니다.",
       "vms_one": "VM {{count}}개",
       "vms_other": "VM {{count}}개",
-      "unused_one": "쓰지 않는 포트 {{count}}개는 보이지 않습니다.",
-      "unused_other": "쓰지 않는 포트 {{count}}개는 보이지 않습니다.",
+      "unused_one": "사용하지 않는 포트 {{count}}개는 표시하지 않습니다.",
+      "unused_other": "사용하지 않는 포트 {{count}}개는 표시하지 않습니다.",
       "ports": "포트",
       "port": "포트",
       "state": "상태",
@@ -64,9 +64,9 @@
       "traffic": "트래픽",
       "speed": "{{speed}} Mb/s",
       "noCarrier": "carrier 없음",
-      "lldpHint": "노드에 lldpd를 설치하면 링크마다 스위치와 포트가 보입니다.",
+      "lldpHint": "노드에 lldpd를 설치하면 링크마다 연결된 스위치와 포트가 표시됩니다.",
       "errorRate": "오류 {{rate}}/초",
-      "dropRate": "버림 {{rate}}/초"
+      "dropRate": "드롭 {{rate}}/초"
     },
     "cpu": {
       "title": "CPU",
@@ -76,24 +76,24 @@
         "dedicated": "전용",
         "shared": "공유"
       },
-      "gridSummary": "논리 CPU {{threads}}개: 예약 {{reserved}}, 전용 {{dedicated}}(쓰는 중 {{used}}), 공유 {{shared}}",
+      "gridSummary": "논리 CPU {{threads}}개: 예약 {{reserved}}, 전용 {{dedicated}}(사용 중 {{used}}), 공유 {{shared}}",
       "legend": "빗금: 호스트 예약. 채움: 전용(VM이 고정되면 진함). 테두리: 공유.",
       "shared": "공유 vCPU {{vcpus}}개 / 용량 {{threads}} vCPU — 오버커밋 {{times}}",
       "vms": "이 노드의 VM",
       "pinned_one": "vCPU {{count}}개, {{cpus}}에 고정",
       "pinned_other": "vCPU {{count}}개, {{cpus}}에 고정",
-      "floating_one": "vCPU {{count}}개, 공유 CPU 위",
-      "floating_other": "vCPU {{count}}개, 공유 CPU 위"
+      "floating_one": "vCPU {{count}}개, 공유 CPU 사용",
+      "floating_other": "vCPU {{count}}개, 공유 CPU 사용"
     },
     "memory": {
       "title": "메모리",
-      "hugepages": "Hugepages(크기 사용/전체): {{pages}} — {{reserved}} 떼어 둠",
-      "numa": "묶임 {{bound}} / {{total}}",
+      "hugepages": "Hugepages(크기 사용/전체): {{pages}} — {{reserved}} 예약됨",
+      "numa": "바인딩 {{bound}} / {{total}}",
       "numaPages": "Hugepages: {{pages}}",
-      "vms": "메모리가 큰 VM",
-      "reserveAuto": "호스트 예약 {{reserve}}(자동) — VM에 줄 수 있는 메모리 {{forVms}}",
-      "reserveNode": "호스트 예약 {{reserve}}(이 노드 설정) — VM에 줄 수 있는 메모리 {{forVms}}",
-      "reserveOver": "VM에 할당한 메모리 {{allocated}}가 VM에 줄 수 있는 메모리 {{forVms}}를 넘어 호스트 예약까지 들어왔습니다. 도는 VM은 그대로입니다. 호스트가 메모리 부족에 빠지지 않게 VM을 옮기거나 끄세요."
+      "vms": "메모리 상위 VM",
+      "reserveAuto": "호스트 예약 {{reserve}}(자동) — VM에 할당 가능한 메모리 {{forVms}}",
+      "reserveNode": "호스트 예약 {{reserve}}(이 노드 설정) — VM에 할당 가능한 메모리 {{forVms}}",
+      "reserveOver": "VM에 할당한 메모리 {{allocated}}가 VM에 할당 가능한 메모리 {{forVms}}를 초과해 호스트 예약까지 사용합니다. 실행 중인 VM은 그대로 유지됩니다. 호스트 메모리가 부족해지지 않도록 VM을 마이그레이션하거나 정지하세요."
     },
     "storage": {
       "title": "스토리지",
@@ -107,46 +107,46 @@
     },
     "network": {
       "title": "네트워크",
-      "legacy": "이 노드는 이전 버전입니다 — 일부 정보가 없습니다.",
+      "legacy": "이 노드는 이전 버전입니다 — 일부 정보가 표시되지 않습니다.",
       "unknown": "이 노드의 물리 네트워크 정보가 없습니다."
     },
     "panel": {
-      "title": "자세히",
+      "title": "상세 정보",
       "cluster": "클러스터",
-      "clusterHint": "Orbivisor가 노드마다 잘 도는지 봅니다. 맵이나 표에서 노드·VM·포트·네트워크를 고르세요.",
+      "clusterHint": "노드별 Orbivisor 동작 상태를 표시합니다. 맵이나 표에서 노드·VM·포트·네트워크를 선택하세요.",
       "faults": "물리 장애",
       "noFaults": "링크·본딩 장애가 없습니다.",
       "faultAt": "{{node}}의 {{port}}",
-      "rails": "네트워크 {{count}}개, 저하·끊긴 노드가 있는 것 {{broken}}개.",
+      "rails": "네트워크 {{count}}개, 저하·끊김 노드가 있는 네트워크 {{broken}}개.",
       "node": "노드 {{node}}",
       "port": "{{node}}의 {{port}}",
       "wholeNode": "노드 전체",
       "rail": "레일 {{name}}",
       "railNodes": "{{name}}의 노드",
-      "gone": "고른 것이 없어졌습니다.",
+      "gone": "선택한 항목이 더 이상 없습니다.",
       "back": "클러스터 보기",
-      "physicalUnknown": "물리 링크 상태를 모릅니다 — 서버가 답하지 않았습니다.",
+      "physicalUnknown": "물리 링크 상태를 알 수 없습니다 — 서버가 응답하지 않았습니다.",
       "retry": "다시 시도",
-      "stale": "마지막으로 본 값",
+      "stale": "마지막 확인 값",
       "unreachableAt": "{{node}}에 네트워크 {{network}}이(가) 없음",
-      "staleRefresh": "다시 읽지 못해 마지막 답을 보입니다.",
+      "staleRefresh": "새로고침에 실패해 마지막 응답을 표시합니다.",
       "maintenance": "유지보수",
       "orbivisor": {
         "title": "Orbivisor 상태",
         "leader": "리더 {{name}}",
         "noLeader": "리더 없음",
-        "voters": "투표 {{online}}/{{voters}} 응답",
+        "voters": "투표 멤버 {{online}}/{{voters}} 응답",
         "quorum": {
           "success": "정상",
           "warning": "과반 유지",
-          "danger": "과반 잃음"
+          "danger": "과반 상실"
         },
         "table": "노드별 Orbivisor",
         "node": "노드",
         "role": "역할",
         "version": "버전",
         "fencing": "HA 강제 차단",
-        "answering": "응답함",
+        "answering": "응답 중",
         "silent": "응답 없음",
         "roles": {
           "voter": "투표",
@@ -159,7 +159,7 @@
         "fencingMode": {
           "watchdog": "워치독",
           "process": "프로세스",
-          "off": "꺼짐"
+          "off": "사용 안 함"
         }
       }
     },
@@ -173,29 +173,29 @@
     },
     "vm": {
       "path": "이 VM의 경로",
-      "notPlaced": "어느 노드에서도 돌지 않습니다.",
+      "notPlaced": "실행 중인 노드가 없습니다.",
       "cpu": "vCPU",
       "memory": "메모리",
       "disk": "디스크",
       "nic": "NIC",
       "numa": "NUMA {{nodes}}",
-      "unbound": "NUMA 노드에 묶지 않음"
+      "unbound": "NUMA 노드에 바인딩되지 않음"
     },
     "alerts": {
-      "screenOnly": "링크 경보가 화면에만 울립니다 — 알림 받을 곳을 붙이면 메일·웹훅으로도 받습니다.",
-      "attach": "알림 받을 곳 붙이기",
+      "screenOnly": "링크 경보가 화면에만 표시됩니다 — 알림 수신처를 연결하면 메일·웹훅으로도 전송됩니다.",
+      "attach": "알림 수신처 연결",
       "title": "링크 경보",
-      "none": "업링크·서비스 포트와 본딩을 보는 규칙이 아직 없습니다.",
-      "enable": "링크 경보 켜기",
-      "dialogDescription": "권하는 링크 규칙(업링크·서비스 포트 끊김, 본딩 저하)을 만듭니다. 만든 뒤로는 보통 규칙입니다. 이미 있는 규칙은 건너뜁니다.",
-      "created_one": "링크 경보 규칙 {{count}}개를 만들었습니다(이미 있던 것 {{existing}}개).",
-      "created_other": "링크 경보 규칙 {{count}}개를 만들었습니다(이미 있던 것 {{existing}}개).",
-      "oldNodes": "이전 버전 노드가 있습니다({{nodes}}). 업그레이드하거나, 없어진 노드는 지우면 링크 경보를 켤 수 있습니다."
+      "none": "업링크·서비스 포트와 본딩을 모니터링하는 규칙이 아직 없습니다.",
+      "enable": "링크 경보 활성화",
+      "dialogDescription": "권장 링크 규칙(업링크·서비스 포트 끊김, 본딩 저하)을 생성합니다. 생성 후에는 일반 규칙과 같습니다. 이미 있는 규칙은 건너뜁니다.",
+      "created_one": "링크 경보 규칙 {{count}}개를 생성했습니다(기존 규칙 {{existing}}개).",
+      "created_other": "링크 경보 규칙 {{count}}개를 생성했습니다(기존 규칙 {{existing}}개).",
+      "oldNodes": "이전 버전 노드가 있습니다({{nodes}}). 업그레이드하거나, 더 이상 없는 노드는 제거하면 링크 경보를 활성화할 수 있습니다."
     },
     "forget": {
-      "action": "잊기",
-      "title": "{{node}}의 {{port}}를 잊을까요?",
-      "description": "NIC를 빼거나 바꾼 뒤에 씁니다. 노드가 이 포트를 더는 기억하지 않고 그 링크 경보가 풀립니다. 아직 쓰는 포트는 다음 수집에서 다시 기억합니다."
+      "action": "기록 삭제",
+      "title": "{{node}}의 {{port}} 기록을 삭제할까요?",
+      "description": "NIC를 제거하거나 교체한 뒤에 사용합니다. 노드에서 이 포트의 기록이 삭제되고 해당 링크 경보가 해제됩니다. 아직 사용 중인 포트는 다음 수집 때 다시 등록됩니다."
     },
     "use": {
       "cluster": "클러스터 링크",
@@ -204,7 +204,7 @@
     "badgeMaintenance": "유지보수 {{count}}",
     "summary": {
       "cpuUse": "CPU 사용률",
-      "memoryUse": "메모리 사용",
+      "memoryUse": "메모리 사용률",
       "open": "클러스터 정보"
     }
   }

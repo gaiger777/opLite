@@ -25,14 +25,14 @@ pub(crate) enum UsageOut {
 /// 기간·시간대
 #[derive(Debug, Clone, Default, Args)]
 pub(crate) struct UsageRange {
-    /// 고정 기간: `1h`·`1d`·`1w`·`1mo`·`1y`(지금까지), `today`·`yesterday`·`this-week`·`prev-week`·`this-month`·`prev-month`·
+    /// 고정 기간: `1h`·`1d`·`1w`·`1mo`·`1y`(현재까지), `today`·`yesterday`·`this-week`·`prev-week`·`this-month`·`prev-month`·
     /// `this-year`·`prev-year`(기본 `this-month`)
     #[arg(long, conflicts_with_all = ["from", "until"])]
     period: Option<String>,
     /// 시작(RFC 3339 또는 유닉스 밀리초)
     #[arg(long)]
     from: Option<String>,
-    /// 끝(없으면 지금)
+    /// 종료(없으면 현재)
     #[arg(long, requires = "from")]
     until: Option<String>,
     /// 달력 경계·표 시각의 시간대(IANA, 기본은 이 컴퓨터의 시간대)
@@ -47,19 +47,19 @@ pub(crate) struct UsageArgs {
     cmd: Option<UsageCmd>,
     #[command(flatten)]
     range: UsageRange,
-    /// 이 폴더(경로 `/prod` 또는 id)와 그 아래에 있던 구간만
+    /// 이 폴더(경로 `/prod` 또는 id)와 그 하위에 있던 구간만
     #[arg(long)]
     folder: Option<String>,
-    /// 이름에 이 글자가 든 VM만
+    /// 이름에 이 문자열이 포함된 VM만
     #[arg(long)]
     search: Option<String>,
-    /// 지운 VM도
+    /// 삭제된 VM도 포함
     #[arg(long)]
     deleted: bool,
-    /// 템플릿이던 구간도
+    /// 템플릿이던 구간도 포함
     #[arg(long)]
     templates: bool,
-    /// 더 볼 것(쉼표로): `energy`(VM 전력 kWh·탄소 kg 열), `gpu`(GPU 단위·시간 열)
+    /// 추가로 표시할 항목(쉼표로 구분): `energy`(VM 전력 kWh·탄소 kg 열), `gpu`(GPU 단위·시간 열)
     #[arg(long, value_name = "WHAT", value_parser = ["energy", "gpu"], value_delimiter = ',')]
     include: Vec<String>,
     /// 정렬(`name`·`folder`·`vcpu_hours_running`·`net_rx_packets`·`energy_kwh` …)
@@ -69,30 +69,30 @@ pub(crate) struct UsageArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum UsageCmd {
-    /// VM 하나(지운 것도 id로): 할당 구간과 단계 막대
+    /// VM 하나(삭제된 VM도 id로): 할당 구간과 단계별 막대
     Vm {
         /// VM 이름 또는 id
         vm: String,
         #[command(flatten)]
         range: UsageRange,
-        /// 단계: `hour`·`day`·`week`·`month`·`year`(기본은 기간 길이로)
+        /// 단계: `hour`·`day`·`week`·`month`·`year`(기본은 기간 길이에 따라 결정)
         #[arg(long)]
         step: Option<String>,
-        /// 더 볼 것(쉼표로): `energy`(VM 전력 kWh·탄소 kg 열), `gpu`(GPU 단위·시간 열)
+        /// 추가로 표시할 항목(쉼표로 구분): `energy`(VM 전력 kWh·탄소 kg 열), `gpu`(GPU 단위·시간 열)
         #[arg(long, value_name = "WHAT", value_parser = ["energy", "gpu"], value_delimiter = ',')]
         include: Vec<String>,
     },
-    /// 폴더별 합(그 아래 폴더 포함 — 구간마다 그때 폴더로 나눔)
+    /// 폴더별 합계(하위 폴더 포함 — 구간마다 당시 폴더로 분할)
     Folders {
         #[command(flatten)]
         range: UsageRange,
-        /// 이 폴더(경로 또는 id)와 그 아래만
+        /// 이 폴더(경로 또는 id)와 그 하위만
         #[arg(long)]
         folder: Option<String>,
-        /// 지운 VM도
+        /// 삭제된 VM도 포함
         #[arg(long)]
         deleted: bool,
-        /// 더 볼 것(쉼표로): `energy`(VM 전력 kWh·탄소 kg 열), `gpu`(GPU 단위·시간 열)
+        /// 추가로 표시할 항목(쉼표로 구분): `energy`(VM 전력 kWh·탄소 kg 열), `gpu`(GPU 단위·시간 열)
         #[arg(long, value_name = "WHAT", value_parser = ["energy", "gpu"], value_delimiter = ',')]
         include: Vec<String>,
     },
@@ -100,14 +100,14 @@ pub(crate) enum UsageCmd {
     Volumes {
         #[command(flatten)]
         range: UsageRange,
-        /// 어느 VM에도 붙지 않은 동안만
+        /// 어느 VM에도 연결되지 않은 동안만
         #[arg(long)]
         unattached: bool,
-        /// 지운 볼륨도
+        /// 삭제된 볼륨도 포함
         #[arg(long)]
         deleted: bool,
     },
-    /// 구성원마다 계량 장부 요약(적용 위치·요약·빈 구간) — 장부가 같은지 본다(클러스터 읽기 권한)
+    /// 구성원별 계량 장부 요약(적용 위치·요약·누락 구간) — 장부가 같은지 확인한다(클러스터 읽기 권한)
     Ledger,
 }
 

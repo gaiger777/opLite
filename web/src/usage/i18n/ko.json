@@ -1,14 +1,14 @@
 {
   "usage": {
-    "intro": "기간 동안 VM마다 무엇을 얼마나 가졌고 썼는지 봅니다: 실행 시간, vCPU·시간, 메모리·디스크 GiB·시간, 받은/보낸 패킷과 바이트. VM을 지운 뒤에도 남으며 청구·쇼백에 쓰도록 CSV로 낼 수 있습니다.",
+    "intro": "기간 동안 VM별 할당량과 사용량을 확인합니다: 실행 시간, vCPU·시간, 메모리·디스크 GiB·시간, 수신/송신 패킷과 바이트. VM을 삭제한 뒤에도 유지되며 청구·쇼백용 CSV로 내보낼 수 있습니다.",
     "tabs": {
       "vms": "VM별",
       "folders": "폴더별",
-      "volumes": "붙지 않은 볼륨"
+      "volumes": "연결되지 않은 볼륨"
     },
     "period": {
       "label": "기간",
-      "rolling": "지금까지",
+      "rolling": "현재까지",
       "calendar": "달력",
       "names": {
         "1h": "지난 1시간",
@@ -27,18 +27,18 @@
         "custom": "사용자 지정…"
       },
       "from": "시작",
-      "until": "끝",
+      "until": "종료",
       "apply": "적용",
-      "badRange": "끝은 시작보다 뒤여야 합니다.",
+      "badRange": "종료 시점은 시작 시점보다 뒤여야 합니다.",
       "window": "{{from}} ~ {{until}} ({{tz}})",
-      "usageWindow": "사용 카운터(CPU·디스크·네트워크)는 정시 단위로 쌓여 {{from}} ~ {{until}}을 덮습니다."
+      "usageWindow": "사용 카운터(CPU·디스크·네트워크)는 정시 단위로 집계되며 {{from}} ~ {{until}}을 포함합니다."
     },
     "basis": {
       "label": "기준",
       "running": "실행",
       "allocated": "할당",
-      "hint": "실행은 VM이 돌던 동안만 vCPU·메모리를 세고, 할당은 VM이 있던 동안 셉니다. 디스크는 늘 붙어 있던 동안 셉니다.",
-      "same": "이 기간에는 VM이 내내 켜져 있어 두 기준의 값이 같습니다."
+      "hint": "실행은 VM이 실행 중인 동안만 vCPU·메모리를 집계하고, 할당은 VM이 존재하는 동안 집계합니다. 디스크는 항상 연결된 동안 집계합니다.",
+      "same": "이 기간에는 VM이 계속 실행되어 두 기준의 값이 같습니다."
     },
     "col": {
       "name": "이름",
@@ -47,53 +47,53 @@
       "vcpuHours": "vCPU·시간",
       "memoryHours": "메모리 GiB·시간",
       "diskHours": "디스크 GiB·시간",
-      "rxPackets": "받은 패킷",
-      "txPackets": "보낸 패킷",
-      "rxBytes": "받음",
-      "txBytes": "보냄",
+      "rxPackets": "수신 패킷",
+      "txPackets": "송신 패킷",
+      "rxBytes": "수신",
+      "txBytes": "전송됨",
       "cpuSeconds": "CPU 초",
       "diskRead": "디스크 읽기",
       "diskWrite": "디스크 쓰기",
-      "coverage": "덮음",
+      "coverage": "측정률",
       "vms": "VM",
       "pool": "풀",
       "poolFolder": "풀 폴더",
       "size": "크기",
       "gibHours": "GiB·시간",
-      "hours": "붙지 않은 시간",
+      "hours": "미연결 시간",
       "energyKwh": "전력량 kWh(추정)",
       "co2Kg": "탄소 kg CO₂e"
     },
-    "deleted": "지움",
+    "deleted": "삭제됨",
     "template": "템플릿",
-    "deletedFolder": "지운 폴더",
+    "deletedFolder": "삭제된 폴더",
     "root": "/ (전체)",
     "totals": "합계",
     "totalsOf_one": "VM {{count}}개 합계",
     "totalsOf_other": "VM {{count}}개 합계",
-    "open": "지금 시간 포함 — 확정 아님",
+    "open": "현재 시간 포함 — 미확정",
     "final": "확정",
-    "finalHint": "기간이 끝나고 7일이 지났고 닫지 않은 시간이 없습니다 — 값이 더 바뀌지 않습니다.",
-    "hidden_one": "볼 수 없는 폴더에 있던 구간 {{count}}개는 빠졌습니다.",
-    "hidden_other": "볼 수 없는 폴더에 있던 구간 {{count}}개는 빠졌습니다.",
-    "more": "VM {{total}}개 가운데 처음 {{shown}}개를 보입니다. 모두 받으려면 내보내세요.",
-    "coverageLow": "돌던 시간의 {{value}}만 측정됨",
-    "coverageOf": "{{name}} 덮음 {{value}}",
+    "finalHint": "기간 종료 후 7일이 지났고 마감되지 않은 시간이 없습니다 — 값이 더 이상 변경되지 않습니다.",
+    "hidden_one": "볼 수 없는 폴더에 있던 구간 {{count}}개는 제외되었습니다.",
+    "hidden_other": "볼 수 없는 폴더에 있던 구간 {{count}}개는 제외되었습니다.",
+    "more": "VM {{total}}개 중 처음 {{shown}}개를 표시합니다. 전체를 받으려면 내보내세요.",
+    "coverageLow": "실행 시간의 {{value}}만 측정됨",
+    "coverageOf": "{{name}} 측정률 {{value}}",
     "quality": {
-      "partial": "돌던 시간의 일부를 재지 못함(노드가 꺼졌거나 보내지 못함)",
-      "counter_reset": "카운터가 다시 시작해 다시 잡음(값은 맞음)",
-      "estimated": "재시작 뒤 되찾은 몫을 시간 비율로 나눔",
-      "late": "시간을 닫은 뒤 고쳐짐",
-      "clock_skew": "노드 시계가 리더와 60초 넘게 다름",
-      "no_tap": "tap이 없는 NIC(사용자 모드)는 잴 수 없음",
+      "partial": "실행 시간의 일부가 측정되지 않음(노드가 꺼졌거나 전송 실패)",
+      "counter_reset": "카운터가 재시작되어 다시 수집함(값은 정확함)",
+      "estimated": "재시작 후 복구한 사용량을 시간 비율로 분할",
+      "late": "시간 마감 후 수정됨",
+      "clock_skew": "노드 시계가 리더와 60초 넘게 차이 남",
+      "no_tap": "tap이 없는 NIC(사용자 모드)는 측정 불가",
       "no_blockstats": "디스크 카운터를 읽지 못함",
       "before_start": "기간 일부가 계량 시작 전",
-      "power_estimated": "전력량이 추정 원천(RAPL·모델)에서 왔음"
+      "power_estimated": "전력량이 추정 원천(RAPL·모델)에서 산출됨"
     },
     "filter": {
-      "search": "VM 찾기",
+      "search": "VM 검색",
       "folder": "폴더",
-      "deleted": "지운 VM 포함",
+      "deleted": "삭제된 VM 포함",
       "templates": "템플릿 포함"
     },
     "export": {
@@ -104,16 +104,16 @@
     },
     "empty": {
       "unavailableTitle": "사용량 계량이 아직 시작되지 않았습니다",
-      "unavailable": "모든 노드를 올리면 계량이 시작됩니다.",
+      "unavailable": "모든 노드를 업그레이드하면 계량이 시작됩니다.",
       "notStartedTitle": "사용량 계량이 아직 시작되지 않았습니다",
-      "notStarted": "모든 노드가 이 버전을 돌리면 곧 저절로 시작합니다(설정에서 끄지 않았다면). 시작 전의 사용량은 남지 않습니다.",
+      "notStarted": "모든 노드가 이 버전을 실행하면 곧 자동으로 시작합니다(설정에서 비활성화하지 않은 경우). 시작 전의 사용량은 기록되지 않습니다.",
       "vms": "이 기간에 VM 사용량이 없습니다.",
       "folders": "이 기간에 폴더 사용량이 없습니다.",
-      "volumes": "이 기간에 붙지 않은 볼륨이 없습니다.",
-      "noMatch": "맞는 VM이 없습니다."
+      "volumes": "이 기간에 연결되지 않은 볼륨이 없습니다.",
+      "noMatch": "일치하는 VM이 없습니다."
     },
-    "startedAt": "계량은 {{time}}에 시작했습니다. 그 전의 사용량은 없습니다.",
-    "foldersHelp": "기간 중에 옮긴 VM은 폴더마다 나뉩니다. 줄마다 그 아래 폴더를 포함합니다.",
+    "startedAt": "계량은 {{time}}에 시작했습니다. 이전 사용량은 기록되지 않았습니다.",
+    "foldersHelp": "기간 중에 이동한 VM은 폴더별로 분할됩니다. 각 행은 하위 폴더를 포함합니다.",
     "expand": "{{name}} 펼치기",
     "collapse": "{{name}} 접기",
     "openVm": "{{name}} 사용량",
@@ -125,24 +125,24 @@
         "disk": "디스크 {{name}}"
       },
       "legend": {
-        "off": "빗금: 꺼진 동안",
-        "change": "표시: 바뀐 곳 — 누르면 누가·무엇으로",
-        "pending": "◇ 다음 재시작 때 적용"
+        "off": "빗금: 정지 기간",
+        "change": "표시: 변경 지점 — 누르면 변경한 사용자·방법 표시",
+        "pending": "◇ 다음 재시작 시 적용"
       },
       "laneOf": "{{lane}}: {{steps}}",
       "stepText": "{{from}}부터 {{until}}까지 {{value}}",
       "offText": "{{from}}부터 {{until}}까지 {{value}}(꺼짐)",
       "change": "{{field}} {{from}} → {{to}}",
-      "changeOf": "{{time}} 바뀜: {{field}} {{from}} → {{to}}",
-      "by": "누가",
-      "how": "무엇으로",
-      "when": "언제",
+      "changeOf": "{{time}} 변경: {{field}} {{from}} → {{to}}",
+      "by": "사용자",
+      "how": "방법",
+      "when": "시각",
       "system": "시스템",
-      "approxTime": "시각은 어림입니다(출처 없는 바뀜).",
+      "approxTime": "시각은 추정값입니다(출처 없는 변경).",
       "task": "작업",
       "openTask": "작업 열기",
-      "auditEntry": "감사 줄",
-      "copyAudit": "감사 줄 id 복사",
+      "auditEntry": "감사 항목",
+      "copyAudit": "감사 항목 ID 복사",
       "sources": {
         "web": "웹",
         "cli": "CLI",
@@ -153,26 +153,26 @@
         "task": "자동 작업",
         "system": "시스템(자동)"
       },
-      "pending": "다음 재시작 때: {{value}}",
-      "pendingOf": "다음 재시작 때 {{field}}: {{value}}",
+      "pending": "다음 재시작 시: {{value}}",
+      "pendingOf": "다음 재시작 시 {{field}}: {{value}}",
       "network": "네트워크",
       "step": {
         "label": "막대",
         "hour": "시간별",
-        "day": "날별",
+        "day": "일별",
         "week": "주별",
-        "month": "달별",
-        "year": "해별"
+        "month": "월별",
+        "year": "연도별"
       },
       "unit": {
         "label": "보기",
         "packets": "패킷",
         "bytes": "바이트"
       },
-      "rx": "받음",
-      "tx": "보냄",
-      "netTotal": "합계 받음 {{rxPackets}} 패킷({{rxBytes}}) · 보냄 {{txPackets}} 패킷({{txBytes}})",
-      "barTitle": "{{label}} — 받음 {{rx}} · 보냄 {{tx}}",
+      "rx": "수신",
+      "tx": "전송됨",
+      "netTotal": "합계 수신 {{rxPackets}} 패킷({{rxBytes}}) · 송신 {{txPackets}} 패킷({{txBytes}})",
+      "barTitle": "{{label}} — 수신 {{rx}} · 송신 {{tx}}",
       "barQuality": "품질: {{quality}}",
       "barsOf": "{{title}}, 막대 {{count}}개({{step}})",
       "cpuDisk": "CPU 초 · 디스크 읽기/쓰기",
@@ -183,23 +183,23 @@
       "table": {
         "show": "표로 보기",
         "segments": "할당 구간",
-        "steps": "막대마다의 사용",
+        "steps": "막대별 사용량",
         "start": "시작",
         "end": "끝",
         "power": "전원",
         "disks": "디스크",
-        "who": "누가",
-        "source": "무엇으로",
+        "who": "사용자",
+        "source": "방법",
         "label": "기간"
       },
       "power": {
-        "running": "켜짐",
+        "running": "실행 중",
         "stopped": "꺼짐",
-        "deleted": "지움"
+        "deleted": "삭제됨"
       },
       "csv": "CSV",
-      "csvLabel": "이 VM 사용량을 CSV로 받기",
-      "drawerDescription": "지운 VM — 사용량은 장부에 남습니다.",
+      "csvLabel": "이 VM 사용량을 CSV로 다운로드",
+      "drawerDescription": "삭제된 VM — 사용량 기록은 유지됩니다.",
       "empty": "이 기간에 사용량이 없습니다.",
       "packets": "{{count}} 패킷"
     }

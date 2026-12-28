@@ -14,43 +14,43 @@ use crate::declarative::Exit;
 use crate::flow::{parse_since, proto_cell};
 use crate::output::{cell, json as print_json, table};
 
-/// `rehearse`: 하위 명령 하나 또는 `-f`(바뀜 목록 YAML·JSON)
+/// `rehearse`: 하위 명령 하나 또는 `-f`(변경 목록 YAML·JSON)
 #[derive(Args)]
 pub(crate) struct RehearseArgs {
     #[command(subcommand)]
     cmd: Option<RehearseCmd>,
-    /// 바뀜 목록 파일(YAML·JSON — `changes:` 목록이나 `POST /rehearsals` 몸 그대로, `-`는 표준 입력)
+    /// 변경 목록 파일(YAML·JSON — `changes:` 목록이나 `POST /rehearsals` 본문 그대로, `-`는 표준 입력)
     #[arg(short = 'f', long = "file")]
     file: Option<PathBuf>,
-    /// 볼 흐름의 기간: 지금까지 `7d`·`36h`(기본 7일)
+    /// 조회할 흐름의 기간: 현재까지 `7d`·`36h`(기본 7일)
     #[arg(long, global = true, value_parser = parse_since)]
     window: Option<u64>,
-    /// 모르는 것이 있어도 끝 코드 2
+    /// 알 수 없는 항목이 있어도 종료 코드 2
     #[arg(long, global = true)]
     strict: bool,
 }
 
 #[derive(Subcommand)]
 enum RehearseCmd {
-    /// 노드를 비우고 끄면
+    /// 노드를 비우고 전원을 끄는 경우
     NodeOff {
         node: String,
-        /// 클러스터에서 빼면(돌아오지 않는다)
+        /// 클러스터에서 제거하는 경우(돌아오지 않는다)
         #[arg(long)]
         remove: bool,
     },
-    /// 라우터를 지우면
+    /// 라우터를 삭제하는 경우
     Router(Gone),
-    /// 유동 IP를 지우면
+    /// 유동 IP를 삭제하는 경우
     Fip(Gone),
-    /// 부하 분산기를 지우면
+    /// 로드 밸런서를 삭제하는 경우
     Lb(Gone),
 }
 
 #[derive(Args)]
 struct Gone {
     name: String,
-    /// 지우기(고치기는 `-f`로 스펙 전체를 준다)
+    /// 삭제(수정은 `-f`로 스펙 전체를 지정한다)
     #[arg(long, required = true)]
     delete: bool,
 }

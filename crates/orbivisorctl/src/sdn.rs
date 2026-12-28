@@ -16,39 +16,39 @@ use crate::output::{cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum SdnCmd {
-    /// SDN(OVN)을 켠다: Orbivisor가 첫 중앙을 세우고, 노드마다 chassis를 깔고, 중앙을 목표 수까지 늘린다(자동 관리). 꾸러미는
-    /// 노드의 배포판 저장소에서 받는다(apt·dnf). SDN이 이미 있으면 자동 관리의 값만 바꾼다.
+    /// SDN(OVN)을 활성화한다: Orbivisor가 첫 중앙 노드를 구성하고, 노드마다 chassis를 설치하고, 중앙 노드를 목표 수까지 늘린다(자동 관리).
+    /// 패키지는 노드의 배포판 저장소에서 다운로드한다(apt·dnf). SDN이 이미 있으면 자동 관리의 값만 변경한다.
     Enable {
-        /// 중앙 목표 수: 1·3·5(기본 3)
+        /// 중앙 노드 목표 수: 1·3·5(기본 3)
         #[arg(long)]
         centrals: Option<u8>,
-        /// 첫 중앙을 세울 노드(없으면 Orbivisor가 고른다)
+        /// 첫 중앙 노드를 구성할 노드(없으면 Orbivisor가 선택한다)
         #[arg(long)]
         node: Option<String>,
-        /// 첫 중앙의 NB·SB 주소(노드 인증서의 주소 가운데 하나). 없으면 노드 주소의 IP
+        /// 첫 중앙 노드의 NB·SB 주소(노드 인증서의 주소 가운데 하나). 없으면 노드 주소의 IP
         #[arg(long, requires = "node")]
         address: Option<IpAddr>,
-        /// 꺼진 중앙을 바꾸기까지 기다림(초나 30m·1h, 기본 30m)
+        /// 꺼진 중앙 노드의 교체 대기 시간(초나 30m·1h, 기본 30m)
         #[arg(long, value_parser = crate::alerts::parse_secs)]
         replace_after: Option<u32>,
-        /// 켜지 않고 할 일(첫 중앙·더할 중앙·chassis를 깔 노드·빠지는 노드와 까닭)만 보인다.
+        /// 활성화하지 않고 수행할 작업(첫 중앙 노드·추가할 중앙 노드·chassis를 설치할 노드·제외되는 노드와 사유)만 표시한다.
         #[arg(long)]
         dry_run: bool,
     },
-    /// 아직 준비되지 않은 SDN을 끈다(첫 중앙을 세우는 중이고 도는 SDN Task가 없을 때만 — 깔린 꾸러미는 그대로). 준비된
-    /// SDN은 끌 수 없다(`sdn auto off`로 자동 관리만 끈다).
+    /// 아직 준비되지 않은 SDN을 비활성화한다(첫 중앙 노드를 구성하는 중이고 실행 중인 SDN Task가 없을 때만 — 설치된 패키지는 그대로).
+    /// 준비된 SDN은 비활성화할 수 없다(`sdn auto off`로 자동 관리만 비활성화한다).
     Disable,
-    /// SDN 자동 관리(새 노드에 chassis 깔기·중앙 맞추기)
+    /// SDN 자동 관리(새 노드에 chassis 설치·중앙 노드 수 유지)
     Auto {
         #[command(subcommand)]
         cmd: AutoCmd,
     },
-    /// 노드 NODE에 OVN 꾸러미를 노드의 꾸러미 관리자(apt·dnf)로 설치하고 NB·SB ovsdb Raft 클러스터와 northd(첫 중앙)를
-    /// 세우고 chassis로 구성한다(손으로 세우기 — 자동 관리 중이면 그 노드에서 지금 다시 한다). 실패하면 같은 노드로 다시
-    /// 부르면 이어서 한다.
+    /// 노드 NODE에 OVN 패키지를 노드의 패키지 관리자(apt·dnf)로 설치하고 NB·SB ovsdb Raft 클러스터와 northd(첫 중앙 노드)를
+    /// 구성하고 chassis로 구성한다(수동 구성 — 자동 관리 중이면 해당 노드에서 지금 다시 시도한다). 실패하면 같은 노드로 다시
+    /// 실행하면 이어서 진행한다.
     Init {
         node: String,
-        /// NB·SB가 들을 주소(노드 인증서의 주소 가운데 하나). 없으면 노드 주소의 IP
+        /// NB·SB의 수신 주소(노드 인증서의 주소 가운데 하나). 없으면 노드 주소의 IP
         #[arg(long)]
         address: Option<IpAddr>,
         /// Task를 기다리지 않는다.
@@ -60,21 +60,21 @@ pub(crate) enum SdnCmd {
         #[command(subcommand)]
         cmd: CentralCmd,
     },
-    /// OVN chassis(ovn-controller와 OVS — SDN NIC가 있는 VM을 돌리는 노드)
+    /// OVN chassis(ovn-controller와 OVS — SDN NIC가 있는 VM을 실행하는 노드)
     Chassis {
         #[command(subcommand)]
         cmd: ChassisCmd,
     },
-    /// 중앙과 Raft 역할·northd, 동기화, 노드마다의 chassis 상태
+    /// 중앙 노드와 Raft 역할·northd, 동기화, 노드별 chassis 상태
     Status,
-    /// OVN 접근 잠금(SB 역할 포트·northd 전용 포트·주소 허용 목록)을 켜거나 끈다. 중앙을 하나씩 바꾼다.
+    /// OVN 접근 잠금(SB 역할 포트·northd 전용 포트·주소 허용 목록)을 활성화하거나 비활성화한다. 중앙 노드를 하나씩 변경한다.
     Lockdown {
         #[arg(value_enum)]
         state: OnOff,
-        /// 바꾸지 않고 허용 집합과 지금 중앙에 붙은 집합 밖 상대 주소만 보인다.
+        /// 변경하지 않고 허용 집합과 현재 중앙 노드에 연결된 집합 외부 상대 주소만 표시한다.
         #[arg(long)]
         dry_run: bool,
-        /// 집합 밖에 멤버 노드가 붙어 있어도 켠다.
+        /// 집합 외부에 멤버 노드가 연결되어 있어도 활성화한다.
         #[arg(long)]
         force: bool,
         /// Task를 기다리지 않는다.
@@ -83,7 +83,7 @@ pub(crate) enum SdnCmd {
     },
 }
 
-/// `sdn lockdown`의 켜기·끄기
+/// `sdn lockdown`의 활성화·비활성화
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum OnOff {
     On,
@@ -92,14 +92,14 @@ pub(crate) enum OnOff {
 
 #[derive(Subcommand)]
 pub(crate) enum CentralCmd {
-    /// 노드를 OVN 중앙으로 더한다(5개까지).
+    /// 노드를 OVN 중앙 노드로 추가한다(5개까지).
     Add {
         node: String,
         /// Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// 노드를 OVN 중앙에서 뺀다(노드가 온라인이어야 한다, 마지막 중앙은 뺄 수 없다).
+    /// 노드를 OVN 중앙 노드에서 제거한다(노드가 온라인이어야 한다, 마지막 중앙 노드는 제거할 수 없다).
     Remove {
         node: String,
         /// Task를 기다리지 않는다.
@@ -111,7 +111,7 @@ pub(crate) enum CentralCmd {
 #[derive(Subcommand)]
 pub(crate) enum ChassisCmd {
     /// 노드들(`--all`이면 아직 chassis가 아닌 모든 온라인 Linux 노드)에 OVN chassis를 설치한다. 새로 합류한 노드에는
-    /// 자동 관리가 켜졌을 때만 저절로 깐다(손으로 깔면 그 노드의 자동 시도 기록을 지우고 지금 다시 한다).
+    /// 자동 관리가 활성화되었을 때만 자동으로 설치한다(수동으로 설치하면 해당 노드의 자동 시도 기록을 삭제하고 지금 다시 시도한다).
     Install {
         #[arg(required_unless_present = "all", conflicts_with = "all")]
         nodes: Vec<String>,
@@ -125,32 +125,32 @@ pub(crate) enum ChassisCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum AutoCmd {
-    /// 손으로 세운 SDN에 자동 관리를 켠다(이미 켰으면 그대로).
+    /// 수동으로 구성한 SDN에 자동 관리를 활성화한다(이미 활성화했으면 그대로).
     On {
-        /// 켜지 않고 할 일만 보인다.
+        /// 활성화하지 않고 수행할 작업만 표시한다.
         #[arg(long)]
         dry_run: bool,
     },
-    /// 자동 관리를 끈다. SDN은 그대로이고 손으로 관리한다.
+    /// 자동 관리를 비활성화한다. SDN은 그대로이고 수동으로 관리한다.
     Off,
-    /// 자동 관리의 값을 바꾼다.
+    /// 자동 관리의 값을 변경한다.
     Set {
-        /// 중앙 목표 수: 1·3·5(줄여도 이미 있는 중앙은 빼지 않는다)
+        /// 중앙 노드 목표 수: 1·3·5(줄여도 이미 있는 중앙 노드는 제거하지 않는다)
         #[arg(long)]
         centrals: Option<u8>,
-        /// 꺼진 중앙을 바꾸기까지 기다림(초나 30m·1h)
+        /// 꺼진 중앙 노드의 교체 대기 시간(초나 30m·1h)
         #[arg(long, value_parser = crate::alerts::parse_secs)]
         replace_after: Option<u32>,
-        /// 자동으로 chassis를 깔지 않을 노드
+        /// 자동으로 chassis를 설치하지 않을 노드
         #[arg(long, num_args = 1..)]
         no_chassis: Vec<String>,
-        /// `--no-chassis`를 되돌린다.
+        /// `--no-chassis`를 해제한다.
         #[arg(long, num_args = 1..)]
         allow_chassis: Vec<String>,
-        /// 자동으로 중앙에 넣지 않을 노드
+        /// 자동으로 중앙 노드에 추가하지 않을 노드
         #[arg(long, num_args = 1..)]
         no_central: Vec<String>,
-        /// `--no-central`을 되돌린다(손으로 중앙에서 뺀 노드도).
+        /// `--no-central`을 해제한다(수동으로 중앙 노드에서 제거한 노드도).
         #[arg(long, num_args = 1..)]
         allow_central: Vec<String>,
     },
@@ -859,21 +859,21 @@ pub(crate) fn parse_subnet(s: &str) -> Result<Subnet, String> {
 
 #[derive(Subcommand)]
 pub(crate) enum SubnetCmd {
-    /// 네트워크에 서브넷을 더한다(주소 체계마다 하나 — 계획 107부터 브리지·VXLAN 네트워크도, IPv6는 고정만). 주소가
-    /// 하나도 없는 NIC(켜진 VM 포함)는 서버가 새 서브넷의 주소를 준다(모두 줄 수 없으면 409 `ip_exhausted`). 주소가 있는
-    /// NIC에 빠진 체계는 `network ips NAME --fill`로 채운다.
+    /// 네트워크에 서브넷을 추가한다(주소 체계마다 하나 — 계획 107부터 브리지·VXLAN 네트워크도, IPv6는 고정만). 주소가
+    /// 하나도 없는 NIC(켜진 VM 포함)에는 서버가 새 서브넷의 주소를 할당한다(모두 할당할 수 없으면 409 `ip_exhausted`). 주소가 있는
+    /// NIC에 없는 주소 체계는 `network ips NAME --fill`로 할당한다.
     Add {
         network: String,
         #[arg(value_name = "CIDR[,dhcp|static][,gateway=IP][,dns=IP+IP][,pool=A-B]", value_parser = parse_subnet)]
         subnet: Subnet,
     },
-    /// 서브넷의 DHCP·DNS·풀·설명을 바꾼다(CIDR·게이트웨이는 바꿀 수 없다). 준 칸만 바꾼다.
+    /// 서브넷의 DHCP·DNS·풀·설명을 변경한다(CIDR·게이트웨이는 변경할 수 없다). 지정한 필드만 변경한다.
     Set {
         network: String,
         #[arg(value_name = "CIDR[,dhcp=on|off][,dns=IP+IP][,pool=A-B][,description=TEXT]", value_parser = parse_subnet)]
         subnet: Subnet,
     },
-    /// 서브넷을 뺀다. 그 주소를 쓰는 NIC가 없어야 한다.
+    /// 서브넷을 제거한다. 해당 주소를 사용하는 NIC가 없어야 한다.
     Remove { network: String, cidr: String },
 }
 
@@ -947,8 +947,8 @@ fn subnets_after(current: &Value, cmd: &SubnetCmd) -> anyhow::Result<Vec<Value>>
 #[derive(Args)]
 pub(crate) struct NetworkIps {
     pub(crate) network: String,
-    /// 서브넷 주소가 없는 NIC(서브넷을 나중에 더한 네트워크)에 빈 주소를 골라 VM 스펙에 적는다(꺼진 VM만 — 켜진 VM의 주소는
-    /// 바꿀 수 없다).
+    /// 서브넷 주소가 없는 NIC(서브넷을 나중에 추가한 네트워크)에 사용 가능한 주소를 선택해 VM 스펙에 저장한다(정지된 VM만 —
+    /// 켜진 VM의 주소는 변경할 수 없다).
     #[arg(long)]
     pub(crate) fill: bool,
 }
@@ -1174,7 +1174,7 @@ mod tests {
     use super::*;
     use crate::fake_api::fake_api;
 
-    /// 시험용 명령줄(`sdn`만)
+    /// 테스트용 명령줄(`sdn`만)
     #[derive(Parser)]
     struct Cli {
         #[command(subcommand)]

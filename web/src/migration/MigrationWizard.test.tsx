@@ -620,7 +620,7 @@ it("says how many VMs it cannot show and translates the new server sentences", a
   // 이어 가기 Task 이름(리뷰 1 M4)
   expect(t("migration.taskStep.resume")).toBe("resume");
   // ko는 단추와 같은 "이어 하기"(리뷰 2 m8)
-  expect(i18n.getResourceBundle("ko", "translation").migration.taskStep.resume).toBe("이어 하기");
+  expect(i18n.getResourceBundle("ko", "translation").migration.taskStep.resume).toBe("재개");
 });
 
 it("doesn't create the new SDN network twice when planning fails (review 1 M2)", async () => {

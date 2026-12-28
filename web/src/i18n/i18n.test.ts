@@ -503,7 +503,7 @@ it("translates API error codes and falls back to the server message", async () =
   expect(errorMessage(t, new TypeError("x is undefined"))).toBe("x is undefined");
   await i18n.changeLanguage("ko");
   expect(errorMessage(i18n.t, new ApiError(409, "vm_running", "x"))).toBe(
-    "먼저 VM을 정지하세요. 자세히: x",
+    "먼저 VM을 정지하세요. 상세 정보: x",
   );
 });
 
@@ -553,9 +553,9 @@ it("translates the plan-67 error codes (review 2 m2)", () => {
   const t = i18n.getFixedT("ko");
   expect(
     errorMessage(t, new ApiError(409, "qos_unsupported", 'node "mac" cannot rate-limit NICs')),
-  ).toBe(`${ko.errors.qos_unsupported} 자세히: node "mac" cannot rate-limit NICs`);
+  ).toBe(`${ko.errors.qos_unsupported} 상세 정보: node "mac" cannot rate-limit NICs`);
   expect(errorMessage(t, new ApiError(400, "invalid_load_balancer", "listener tcp/80 twice"))).toBe(
-    "부하 분산기 설정이 올바르지 않습니다: listener tcp/80 twice",
+    "로드 밸런서 설정이 올바르지 않습니다: listener tcp/80 twice",
   );
 });
 
@@ -564,9 +564,9 @@ it("translates the declarative and history error codes in both languages", async
   const gone = new ApiError(404, "plan_not_found", "plan 019a not found");
   const t = i18n.getFixedT("ko");
   expect(errorMessage(t, stale)).toBe(
-    '계획을 세운 뒤 바뀐 것이 있습니다. 다시 계획해 확인하세요: vm "web" changed after the plan was made',
+    '계획을 생성한 뒤 변경된 항목이 있습니다. 계획을 다시 생성해 검토하세요: vm "web" changed after the plan was made',
   );
-  expect(errorMessage(t, gone)).toMatch(/^계획이 없습니다/);
+  expect(errorMessage(t, gone)).toMatch(/^계획을 찾을 수 없습니다/);
   for (const code of [
     "plan_stale",
     "plan_not_found",
@@ -617,7 +617,7 @@ it("translates the plan-78 backup lock and recovery error codes and keeps the se
       ),
     ),
   ).toBe(
-    `${ko.errors.backup_locked} 자세히: backup "web-1" is locked until 2026-12-30T00:00:00Z (backup store "st" keeps its backups for 30 days); nobody can delete it or shorten the lock before then`,
+    `${ko.errors.backup_locked} 상세 정보: backup "web-1" is locked until 2026-12-30T00:00:00Z (backup store "st" keeps its backups for 30 days); nobody can delete it or shorten the lock before then`,
   );
 });
 
@@ -650,6 +650,14 @@ it("uses one standard Korean term per concept (plan 136 terms)", () => {
   expect(found).toEqual([]);
 });
 
+it("uses console terms instead of spoken words in Korean (2026-12-28 terms)", () => {
+  // 용어표: docs/guide/glossary.md "화면 문구의 말". "새로고침"은 표준이라 뺀다.
+  const old =
+    /고치기|만들기|만드세요|지우기|지우세요|옮기기|옮기세요|고르세요|고르기|까닭|바깥|부하 분산기|알림 받을 곳|알림 대상|쿼럼|꾸러미|내려받|저절로|통째|견주|뒷정리|끝점|거품|리눅스|쿠버네티스/;
+  const found = koStrings().filter(([key, text]) => !/Keywords$/.test(key) && old.test(text));
+  expect(found).toEqual([]);
+});
+
 // 계획 86-5: 오버커밋 오류는 쉬운 말 + 서버의 까닭(어느 노드에 몇 남았나)을 "자세히"로 — VM 만들기·켜기·옮기기 토스트와 설정
 it("translates the overcommit error codes in both languages with the server's reason", () => {
   const cpu = new ApiError(
@@ -658,7 +666,7 @@ it("translates the overcommit error codes in both languages with the server's re
     'node "svc01" has 2 of 32 allocatable vCPUs left (30 used; 8 shared threads × 4.0); the VM needs 4 vCPUs',
   );
   expect(errorMessage(i18n.getFixedT("ko"), cpu)).toBe(
-    `할당 가능한 vCPU가 모자랍니다(오버커밋 한도). 다른 노드를 고르거나, VM을 끄거나, 설정에서 CPU 배율을 올리세요. 자세히: ${cpu.message}`,
+    `할당 가능한 vCPU가 부족합니다(오버커밋 한도). 다른 노드를 선택하거나, VM을 정지하거나, 설정에서 CPU 배율을 높이세요. 상세 정보: ${cpu.message}`,
   );
   expect(errorMessage(i18n.getFixedT("en"), cpu)).toMatch(
     /^Not enough allocatable vCPUs \(overcommit limit\)\. .* Details: node "svc01" has 2 of 32/,
@@ -685,7 +693,7 @@ it("explains the overcommit warning of the server check", () => {
     source: "server" as const,
   };
   expect(problemText(i18n.getFixedT("ko"), p)).toBe(
-    `지금은 오버커밋 한도 안에 이 VM을 켤 자리가 있는 노드가 없습니다. 만들 수는 있지만 켜기는 막힙니다. 자세히: ${p.message}`,
+    `현재 오버커밋 한도 안에서 이 VM을 시작할 여유가 있는 노드가 없습니다. 생성할 수는 있지만 시작은 차단됩니다. 상세 정보: ${p.message}`,
   );
   // 다른 서버 문제는 서버의 설명 그대로
   expect(problemText(i18n.getFixedT("ko"), { ...p, key: "pool_space", message: "tight" })).toBe(
@@ -732,7 +740,7 @@ it("explains confidential VM refusals in both languages", () => {
     "A confidential VM can't use: TPM, GPUs, vCPU hotplug limit. Change them, or turn off the confidential VM.",
   );
   expect(errorMessage(i18n.getFixedT("ko"), conflicts)).toBe(
-    "기밀 VM은 다음을 쓸 수 없습니다: TPM, GPU, vCPU 핫플러그 상한. 바꾸거나 기밀 VM을 끕니다.",
+    "기밀 VM은 다음을 사용할 수 없습니다: TPM, GPU, vCPU 핫플러그 상한. 변경하거나 기밀 VM을 비활성화하세요.",
   );
   const capable = new ApiError(
     409,
@@ -784,7 +792,7 @@ it("translates the network zone error codes in both languages", () => {
     { reason: "sdn_not_ready" },
   );
   expect(errorMessage(i18n.getFixedT("ko"), unusable)).toBe(
-    "지금 이 영역에는 네트워크를 만들 수 없습니다 — SDN(OVN)이 아직 준비되지 않았습니다",
+    "현재 이 영역에는 네트워크를 생성할 수 없습니다 — SDN(OVN)이 아직 준비되지 않았습니다",
   );
   expect(errorMessage(i18n.getFixedT("en"), unusable)).toBe(
     "Networks can't be created in this zone now: SDN (OVN) is not ready yet",
@@ -809,12 +817,12 @@ it("names the unreachable node from details", () => {
     { node: "svc02" },
   );
   expect(errorMessage(i18n.getFixedT("ko"), err)).toBe(
-    "노드 svc02에 닿지 못했습니다. 노드가 켜져 있고 클러스터에 이어져 있는지 확인하세요.",
+    "노드 svc02에 연결할 수 없습니다. 노드가 켜져 있고 클러스터에 연결되어 있는지 확인하세요.",
   );
   expect(errorMessage(i18n.getFixedT("en"), err)).toBe(
     "Cannot reach node svc02. Check that it is on and connected to the cluster.",
   );
   // 이름이 없으면 예전 그대로
   const plain = new ApiError(503, "node_unreachable", "timed out");
-  expect(errorMessage(i18n.getFixedT("ko"), plain)).toBe("노드에 닿지 못했습니다: timed out");
+  expect(errorMessage(i18n.getFixedT("ko"), plain)).toBe("노드에 연결할 수 없습니다: timed out");
 });

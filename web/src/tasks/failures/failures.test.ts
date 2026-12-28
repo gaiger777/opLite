@@ -92,8 +92,8 @@ it("fills the dictionary with the failure values", async () => {
     params: { pool: "local", node: "svc02", need_bytes: "21474836480", free_bytes: "3221225472" },
   });
   const text = failureText(task, i18n.t)!;
-  expect(text.title).toBe("노드 svc02의 스토리지 풀 local에 공간이 모자랍니다.");
-  expect(text.cause).toBe("필요한 공간은 20 GiB인데 남은 공간은 3 GiB입니다.");
+  expect(text.title).toBe("노드 svc02의 스토리지 풀 local에 공간이 부족합니다.");
+  expect(text.cause).toBe("필요한 공간은 20 GiB이지만 남은 공간은 3 GiB입니다.");
   expect(text.fix).toHaveLength(1);
   expect(failureTitle(task, i18n.t)).toBe(text.title);
   // 여러 줄 해결은 단계로
@@ -115,7 +115,9 @@ it("words the first reason of a batch by its code, and keeps unknown reasons as 
     reason: "no node can run this VM (...)",
   };
   const coded = failed({ code: "vm_batch_partial", params: { ...params, reason_code: "no_node" } });
-  expect(failureText(coded, i18n.t)!.cause).toBe("만든 1대는 남았습니다. 첫 까닭: 놓을 노드 없음");
+  expect(failureText(coded, i18n.t)!.cause).toBe(
+    "생성된 1대는 유지됩니다. 첫 번째 원인: 배치 가능한 노드 없음",
+  );
   const unknown = failed({
     code: "vm_batch_partial",
     params: { ...params, reason_code: "new_code" },

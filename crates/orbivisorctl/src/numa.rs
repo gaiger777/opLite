@@ -33,7 +33,7 @@ pub(crate) enum EmulatorArg {
     Isolate,
 }
 
-/// 게스트 노드 메모리를 호스트 노드에 묶는 방법
+/// 게스트 노드 메모리를 호스트 노드에 고정하는 방법
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum NumaMemoryArg {
     Strict,
@@ -87,28 +87,28 @@ fn parse_hugepages(s: &str) -> Result<PagesArg, String> {
     }
 }
 
-/// VM의 CPU 배치(계획 64). 실행 중이면 다음 전원 껐다 켜기 때 적용한다.
+/// VM의 CPU 배치(계획 64). 실행 중이면 다음 재시작 때 적용한다.
 #[derive(Args, Debug, Default, Clone)]
 pub(crate) struct NumaArgs {
     /// CPU 정책: `shared`(기본, 노드의 공유 CPU) 또는 `dedicated`(vCPU마다 노드의 전용 CPU 하나 — 권한 `vm.dedicated`,
-    /// 핫플러그 상한까지 잡는다). `shared`는 스레드·에뮬레이터 정책도 지운다.
+    /// 핫플러그 상한까지 할당한다). `shared`는 스레드·에뮬레이터 정책도 초기화한다.
     #[arg(long, value_enum, value_name = "POLICY")]
     pub cpu_policy: Option<CpuPolicyArg>,
-    /// 전용 VM의 SMT 형제 정책: `prefer`(기본), `isolate`(코어 하나씩, 형제는 비움), `require`(형제 짝)
+    /// 전용 VM의 SMT 형제 정책: `prefer`(기본), `isolate`(코어 하나씩, 형제는 비워 둠), `require`(형제 쌍)
     #[arg(long, value_enum, value_name = "POLICY")]
     pub cpu_threads: Option<ThreadsArg>,
-    /// 전용 VM의 QEMU 에뮬레이터 스레드: `shared`(기본) 또는 `isolate`(전용 CPU 하나를 더 잡음)
+    /// 전용 VM의 QEMU 에뮬레이터 스레드: `shared`(기본) 또는 `isolate`(전용 CPU 하나를 추가로 할당)
     #[arg(long, value_enum, value_name = "POLICY")]
     pub emulator_threads: Option<EmulatorArg>,
-    /// 게스트 NUMA 노드: `none`, `auto`(소켓 수의 약수 가운데 노드에 맞는 것), 노드 수(소켓 수를 나눠야 한다), 또는
+    /// 게스트 NUMA 노드: `none`, `auto`(소켓 수의 약수 가운데 노드에 맞는 값), 노드 수(소켓 수의 약수여야 한다), 또는
     /// 노드마다 `vCPU자리:MiB`(`8:16384,8:16384`)
     #[arg(long, value_name = "none|auto|N|CPUS:MIB,...", value_parser = parse_numa)]
     pub numa: Option<NumaArg>,
-    /// 게스트 노드 메모리를 호스트 NUMA 노드에 묶는다: `strict` 또는 `preferred`(전용·hugepages VM은 주지 않아도
+    /// 게스트 노드 메모리를 호스트 NUMA 노드에 고정한다: `strict` 또는 `preferred`(전용·hugepages VM은 지정하지 않아도
     /// `strict`)
     #[arg(long, value_enum, value_name = "POLICY")]
     pub numa_memory: Option<NumaMemoryArg>,
-    /// hugepages: `none`, `2M`, `1G`(메모리 핫플러그와 함께 못 씀), `any`(노드가 가진 가장 큰 것) — 권한
+    /// hugepages: `none`, `2M`, `1G`(메모리 핫플러그와 함께 사용할 수 없음), `any`(노드가 지원하는 가장 큰 크기) — 권한
     /// `vm.dedicated`
     #[arg(long, value_name = "none|2M|1G|any", value_parser = parse_hugepages)]
     pub hugepages: Option<PagesArg>,
@@ -689,24 +689,24 @@ fn dash(v: &Value) -> String {
 /// `node resources NODE`의 인자
 #[derive(Args, Debug, Clone, Default)]
 pub(crate) struct ResourcesArgs {
-    /// 호스트와 Orbivisor의 CPU(`0-1`, 빈 값은 없음). VM 스레드는 두지 않는다.
+    /// 호스트와 Orbivisor용 CPU(`0-1`, 빈 값은 없음). VM 스레드를 배치하지 않는다.
     #[arg(long, value_name = "CPUS")]
     pub reserved_cpus: Option<String>,
-    /// 전용 VM만 쓰는 CPU(`4-31`, 빈 값은 없음). 나머지가 공유 CPU다.
+    /// 전용 VM만 사용하는 CPU(`4-31`, 빈 값은 없음). 나머지가 공유 CPU이다.
     #[arg(long, value_name = "CPUS")]
     pub dedicated_cpus: Option<String>,
-    /// 실행 중 hugepages 예약(`2M:1024@0,2M:1024@1` — 크기:페이지 수[@호스트 노드], 빈 값은 없음). 설정에서 뺀
-    /// 예약은 커널의 수를 그대로 둔다.
+    /// 실행 중 hugepages 예약(`2M:1024@0,2M:1024@1` — 크기:페이지 수[@호스트 노드], 빈 값은 없음). 설정에서 제거한
+    /// 예약은 커널의 수를 그대로 유지한다.
     #[arg(long, value_name = "SIZE:COUNT[@NODE],...")]
     pub hugepages: Option<String>,
-    /// 호스트 예약 메모리(MiB, 계획 147): VM 자리에서 빼고 호스트 OS·Orbivisor·QEMU 덧몫으로 남긴다. `auto`는 자동
-    /// (1 GiB + 노드 메모리의 5 %, 8 GiB까지), 0은 남기지 않음.
+    /// 호스트 예약 메모리(MiB, 계획 147): VM 용량에서 제외하고 호스트 OS·Orbivisor·QEMU 오버헤드용으로 남긴다. `auto`는 자동
+    /// (1 GiB + 노드 메모리의 5 %, 8 GiB까지), 0은 예약하지 않음.
     #[arg(long, value_name = "MIB|auto", value_parser = parse_reserved_memory)]
     pub reserved_memory: Option<ReservedMemory>,
-    /// 설정을 지운다(공유 CPU = 모든 CPU, 지금과 같다).
+    /// 설정을 초기화한다(공유 CPU = 모든 CPU, 지금과 같다).
     #[arg(long, conflicts_with_all = ["reserved_cpus", "dedicated_cpus", "hugepages", "reserved_memory"])]
     pub clear: bool,
-    /// 도는 VM의 pCPU·hugepages를 빼앗아도 쓴다(409 `host_cpus_in_use`·`hugepages_in_use`를 넘김).
+    /// 실행 중인 VM의 pCPU·hugepages를 회수하더라도 적용한다(409 `host_cpus_in_use`·`hugepages_in_use`를 무시).
     #[arg(long)]
     pub force: bool,
 }

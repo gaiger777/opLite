@@ -77,14 +77,14 @@ it("names the same things in Korean", () => {
   const scene = layoutCluster(model);
   const labels = mapLabels(i18n.getFixedT("ko"), model, scene);
   expect(labels.get(`node:${n3.id}`)).toBe(
-    "노드 n3, 판 rack-a, 온라인, 비우는 중 1/2, CPU 72%, 메모리 64%, 실행 중 VM 메모리 112%, " +
-      "VM 3개(켜짐 1, 바뀌는 중 1, 실패 1), 볼 수 없음 2, 경보 2",
+    "노드 n3, 그룹 rack-a, 온라인, 비우는 중 1/2, CPU 72%, 메모리 64%, 실행 중 VM 메모리 112%, " +
+      "VM 3개(실행 중 1, 변경 중 1, 실패 1), 볼 수 없음 2, 경보 2",
   );
   expect(labels.get(`vm:${vmId(1)}`)).toBe(
-    "VM web, 마이그레이션 중, 노드 n3, HA, n5(으)로 옮기는 중 62%",
+    "VM web, 마이그레이션 중, 노드 n3, HA, n5(으)로 이동 중 62%",
   );
   expect(labels.get(`node:${off.id}`)).toBe(
-    "노드 n7, 영역 없음, 오프라인, 얼림, 부하 모름, VM 1개(켜짐 1)",
+    "노드 n7, 영역 없음, 오프라인, 동결됨, 부하 알 수 없음, VM 1개(실행 중 1)",
   );
   expect(labels.get("unplaced")).toBe("배치 안 됨, VM 1개");
   expect(labels.get(`move:${vmId(1)}`)).toBe("web → n5 · 62%");
@@ -113,7 +113,7 @@ it("writes arrow labels for progress, stage and recommendations", () => {
     "web → b · Migrating memory",
   );
   expect(linkText(i18n.getFixedT("ko"), { ...base, stage: "migrating-memory" }, name)).toBe(
-    "web → b · 메모리 옮기는 중",
+    "web → b · 메모리 마이그레이션 중",
   );
   expect(linkText(t, { ...base, stage: "disks" }, name)).toBe("web → b");
   expect(linkText(t, { ...base, kind: "recommendation" }, name)).toBe("Recommended: web a → b");
@@ -191,7 +191,7 @@ it("has the unknown rail text in both languages (review 2)", async () => {
   const en = (await import("@/clusterMap/i18n/en.json")).default;
   const ko = (await import("@/clusterMap/i18n/ko.json")).default;
   expect(en.clusterMap.label.railUnknown).toBe("{{count}} unknown");
-  expect(ko.clusterMap.label.railUnknown).toBe("모름 {{count}}");
+  expect(ko.clusterMap.label.railUnknown).toBe("알 수 없음 {{count}}");
 });
 
 it("names hardware faults, failed fencing checks and pools not ready in both languages", async () => {
@@ -211,6 +211,6 @@ it("names hardware faults, failed fencing checks and pools not ready in both lan
   );
   await i18n.loadLanguages("ko");
   expect(mapLabels(i18n.getFixedT("ko"), model, scene).get(`node:${sick.id}`)).toBe(
-    "노드 s1, 온라인, 부하 모름, VM 없음, 하드웨어 주의, 강제 차단 장치 확인 실패, 준비 안 된 풀 local",
+    "노드 s1, 온라인, 부하 알 수 없음, VM 없음, 하드웨어 주의, 강제 차단 장치 확인 실패, 준비되지 않은 풀: local",
   );
 });

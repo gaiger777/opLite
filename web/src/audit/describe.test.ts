@@ -37,13 +37,13 @@ it("fills the route's slots from the real path", () => {
   const t = i18n.getFixedT("ko");
   expect(
     describeAudit(entry("POST /vms/{key}/actions/{action}", "/vms/web/actions/start"), t),
-  ).toBe("VM web 켜기");
+  ).toBe("VM web 시작");
   expect(
     describeAudit(
       entry("POST /vms/{key}/snapshots/{name}/revert", "/vms/web/snapshots/s1/revert"),
       t,
     ),
-  ).toBe("VM web을(를) 스냅샷 s1(으)로 되돌리기");
+  ).toBe("VM web을(를) 스냅샷 s1(으)로 복원");
   // 모르는 VM 동작은 그 낱말 그대로, 이름에 든 꺾쇠는 글 그대로
   expect(
     describeAudit(
@@ -125,18 +125,18 @@ it("names every entry the nodes write on their own (system_entry in the server)"
 it("tells results apart: preview, started, failed SSO and plain success", () => {
   const t = i18n.getFixedT("ko");
   const outcome = (extra: Partial<AuditEntry>) => auditOutcome({ ...BASE, ...extra }, t)?.text;
-  expect(outcome({ action: "POST /apply", status: 200 })).toBe("미리 보기(바꾼 것 없음)");
+  expect(outcome({ action: "POST /apply", status: 200 })).toBe("미리 보기(변경 없음)");
   expect(outcome({ action: "POST /vms", status: 200, outcome: "dry_run" })).toBe(
-    "미리 보기(바꾼 것 없음)",
+    "미리 보기(변경 없음)",
   );
-  expect(outcome({ action: "POST /apply", status: 202 })).toBe("시작함");
+  expect(outcome({ action: "POST /apply", status: 202 })).toBe("시작됨");
   expect(auditOutcome({ ...BASE, status: 202, task: "t1" }, t)?.task).toBe("t1");
   const sso = { action: "GET /auth/oidc/callback", status: 302 };
   expect(outcome({ ...sso, detail: "realm=okta error=no_role" })).toBe(
-    "실패(로그인 화면으로 돌려보냄)",
+    "실패(로그인 화면으로 이동)",
   );
   expect(outcome({ ...sso, detail: "realm=okta username=a", outcome: "failed" })).toBe(
-    "실패(로그인 화면으로 돌려보냄)",
+    "실패(로그인 화면으로 이동)",
   );
   expect(outcome({ ...sso, detail: "realm=okta username=a" })).toBe("성공");
   expect(outcome({ status: 0 })).toBeUndefined();
@@ -144,9 +144,9 @@ it("tells results apart: preview, started, failed SSO and plain success", () => 
 
 it("shows the target only when the action's name does not already say it", () => {
   const e = { ...BASE, target: { kind: "folders", key: "f1" } };
-  expect(auditTarget(e, "폴더 지우기")).toBe("folders/f1");
-  expect(auditTarget(e, "폴더 지우기", new Map([["f1", "prod"]]))).toBe("folders/prod");
-  expect(auditTarget({ ...e, target: { kind: "vms", key: "web" } }, "VM web 켜기")).toBeNull();
+  expect(auditTarget(e, "폴더 삭제")).toBe("folders/f1");
+  expect(auditTarget(e, "폴더 삭제", new Map([["f1", "prod"]]))).toBe("folders/prod");
+  expect(auditTarget({ ...e, target: { kind: "vms", key: "web" } }, "VM web 시작")).toBeNull();
   expect(auditTarget({ ...BASE, target: null }, null)).toBeNull();
 });
 

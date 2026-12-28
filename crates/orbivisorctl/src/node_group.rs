@@ -19,11 +19,11 @@ pub(crate) enum NodeGroupCmd {
     Get {
         group: String,
     },
-    /// 그룹을 만든다(admin). 멤버는 `--node`(손)·`--selector`(레이블)·`--auto-gpu`(GPU가 있는 노드)의 합이다.
+    /// 그룹을 생성한다(admin). 멤버는 `--node`(수동)·`--selector`(레이블)·`--auto-gpu`(GPU가 있는 노드)의 합집합이다.
     Create(Box<GroupCreate>),
-    /// 준 값만 바꾼다(노드 목록은 통째로).
+    /// 지정한 값만 변경한다(노드 목록은 전체 교체).
     Set(Box<GroupSet>),
-    /// 그룹을 지운다(쓰는 규칙·HA 그룹·풀·VM이 있으면 서버가 거절한다).
+    /// 그룹을 삭제한다(사용 중인 규칙·HA 그룹·풀·VM이 있으면 서버가 거부한다).
     Delete {
         group: String,
     },
@@ -33,22 +33,22 @@ pub(crate) enum NodeGroupCmd {
 #[command(group(ArgGroup::new("members").required(true).multiple(true).args(["nodes", "selector", "auto_gpu"])))]
 pub(crate) struct GroupCreate {
     name: String,
-    /// 넣을 노드 이름(여러 번)
+    /// 추가할 노드 이름(여러 번)
     #[arg(long = "node", value_name = "NAME")]
     nodes: Vec<String>,
     /// 이 레이블을 가진 노드(예: `gpu=a100`)
     #[arg(long, value_name = "KEY=VALUE")]
     selector: Option<String>,
-    /// GPU가 있는 노드를 자동으로(`--pool`이면 그 풀의 장치가 있는 노드만)
+    /// GPU가 있는 노드를 자동으로 추가(`--pool`이면 해당 풀의 장치가 있는 노드만)
     #[arg(long)]
     auto_gpu: bool,
     #[arg(long, value_name = "POOL", requires = "auto_gpu")]
     pool: Option<String>,
-    /// 노드를 아낀다: `gpu`(GPU를 청하지 않는 VM을 밀어냄), `folder`(그룹 폴더 밖 VM을 밀어냄 — 계획 101 공간 전용) 또는
-    /// `KEY=VALUE`(그 레이블이 없는 VM을 밀어냄)
+    /// 노드를 예약한다: `gpu`(GPU를 요청하지 않는 VM을 배제), `folder`(그룹 폴더 외부 VM을 배제 — 계획 101 공간 전용) 또는
+    /// `KEY=VALUE`(해당 레이블이 없는 VM을 배제)
     #[arg(long, value_name = "gpu|folder|KEY=VALUE")]
     reserve: Option<String>,
-    /// 아끼기 세기: soft(기본 — 벌점)·hard(못 들어감)
+    /// 예약 강도: soft(기본 — 벌점)·hard(배치 불가)
     #[arg(long, value_enum, requires = "reserve")]
     mode: Option<StrictArg>,
     /// soft 벌점(1~100, 기본 80)
@@ -65,35 +65,35 @@ pub(crate) struct GroupCreate {
 ])))]
 pub(crate) struct GroupSet {
     group: String,
-    /// 노드 목록 전체를 바꾼다.
+    /// 노드 목록 전체를 교체한다.
     #[arg(long = "node", value_name = "NAME")]
     nodes: Vec<String>,
-    /// 손 목록을 비운다.
+    /// 수동 노드 목록을 비운다.
     #[arg(long, conflicts_with = "nodes")]
     no_nodes: bool,
-    /// 레이블 셀렉터(`""`이면 뺀다)
+    /// 레이블 셀렉터(`""`이면 제거한다)
     #[arg(long, value_name = "KEY=VALUE")]
     selector: Option<String>,
-    /// GPU 자동 멤버를 켠다(`--pool`이면 그 풀만).
+    /// GPU 자동 멤버를 활성화한다(`--pool`이면 해당 풀만).
     #[arg(long)]
     auto_gpu: bool,
-    /// GPU 자동 멤버를 끈다.
+    /// GPU 자동 멤버를 비활성화한다.
     #[arg(long, conflicts_with_all = ["auto_gpu", "pool"])]
     no_auto_gpu: bool,
-    /// GPU 자동 멤버의 풀(`""`이면 모든 GPU 노드). GPU 자동 멤버를 켠다.
+    /// GPU 자동 멤버의 풀(`""`이면 모든 GPU 노드). GPU 자동 멤버를 활성화한다.
     #[arg(long, value_name = "POOL")]
     pool: Option<String>,
-    /// 아끼기 대상(`gpu`, `folder` 또는 `KEY=VALUE`)
+    /// 예약 대상(`gpu`, `folder` 또는 `KEY=VALUE`)
     #[arg(long, value_name = "gpu|folder|KEY=VALUE")]
     reserve: Option<String>,
-    /// 아끼기를 끈다.
+    /// 노드 예약을 해제한다.
     #[arg(long, conflicts_with_all = ["reserve", "mode", "weight"])]
     no_reserve: bool,
     #[arg(long, value_enum)]
     mode: Option<StrictArg>,
     #[arg(long)]
     weight: Option<u8>,
-    /// 설명(`""`이면 뺀다)
+    /// 설명(`""`이면 제거한다)
     #[arg(long)]
     description: Option<String>,
 }

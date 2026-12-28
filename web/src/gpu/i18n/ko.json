@@ -1,22 +1,22 @@
 {
   "gpu": {
-    "pageHint": "GPU 풀은 VM에 GPU를 통째로(passthrough)·MIG 조각으로·vGPU로 이름으로 줍니다. 그래서 VM은 그 풀의 장치가 있는 노드면 어디서든 돕니다. NPU(AI 가속기)도 같은 풀로 통째로 줍니다.",
-    "empty": "찾은 GPU가 없습니다",
-    "emptyHint": "노드가 GPU를 찾으면 여기에 보입니다. 노드마다 IOMMU와 vfio를 확인하세요.",
+    "pageHint": "GPU 풀은 VM에 GPU를 전체(passthrough)·MIG 슬라이스·vGPU 단위로, 이름을 지정해 제공합니다. 따라서 VM은 해당 풀의 장치가 있는 모든 노드에서 실행할 수 있습니다. NPU(AI 가속기)도 같은 풀을 통해 장치 전체로 제공합니다.",
+    "empty": "검색된 GPU가 없습니다",
+    "emptyHint": "노드가 GPU를 검색하면 여기에 표시됩니다. 노드마다 IOMMU와 vfio를 확인하세요.",
     "pools": "풀",
-    "poolsHint": "프로필별 쓰임: passthrough는 장치 수, vGPU·MIG는 인스턴스 수입니다.",
+    "poolsHint": "프로필별 사용량: passthrough는 장치 수, vGPU·MIG는 인스턴스 수입니다.",
     "devices": "GPU",
     "noDevices": "GPU 없음",
-    "notReady": "준비 안 된 노드",
-    "notReadyHint": "이 노드들은 아직 GPU를 내줄 수 없습니다. 노드의 GPU 점검에서 고칠 방법을 보세요.",
+    "notReady": "준비되지 않은 노드",
+    "notReadyHint": "이 노드는 아직 GPU를 제공할 수 없습니다. 노드의 GPU 점검에서 해결 방법을 확인하세요.",
     "openCheck": "GPU 점검 열기",
     "openCheckOf": "{{node}} GPU 점검 열기",
     "on": "켜짐",
-    "off": "꺼짐",
+    "off": "사용 안 함",
     "reason": {
-      "iommu": "IOMMU가 꺼져 있음",
-      "vfio": "vfio-pci 모듈이 없음",
-      "error": "GPU 찾기 실패: {{error}}",
+      "iommu": "IOMMU가 비활성화됨",
+      "vfio": "vfio-pci 모듈이 로드되지 않음",
+      "error": "GPU 검색 실패: {{error}}",
       "pool": "풀 {{pool}}: {{error}}"
     },
     "mode": {
@@ -25,9 +25,9 @@
       "mig": "MIG"
     },
     "modeHint": {
-      "passthrough": "VM이 vfio-pci에 묶인 GPU 하나(또는 SR-IOV VF)를 통째로 받습니다.",
-      "vgpu": "VM들이 GPU 하나를 나눠 씁니다. NVIDIA는 vGPU 형식(vGPU 관리자 필요), AMD·Intel은 GPU를 VF 여럿으로 나눈 몫(MxGPU·SR-IOV)입니다.",
-      "mig": "GPU를 MIG 인스턴스로 쪼개고 VM은 MIG 바탕 vGPU 형식을 받습니다."
+      "passthrough": "VM에 vfio-pci에 바인딩된 GPU 전체(또는 SR-IOV VF)를 할당합니다.",
+      "vgpu": "여러 VM이 GPU 하나를 공유합니다. NVIDIA는 vGPU 형식(vGPU 관리자 필요), AMD·Intel은 GPU를 SR-IOV VF로 분할한 단위(MxGPU·SR-IOV)를 사용합니다.",
+      "mig": "GPU를 MIG 인스턴스로 분할하고 VM에 MIG 기반 vGPU 형식을 할당합니다."
     },
     "table": {
       "node": "노드",
@@ -43,23 +43,23 @@
       "power": "전력"
     },
     "pool": {
-      "create": "풀 만들기",
-      "createTitle": "GPU 풀 만들기",
-      "editTitle": "GPU 풀 {{name}} 고치기",
-      "editNamed": "{{name}} 고치기",
-      "dialogHint": "방식과 노드에서 찾은 GPU 모델을 고른 뒤, 풀이 가질 장치를 미리 보세요.",
-      "created": "GPU 풀 {{name}}을(를) 만들었습니다.",
+      "create": "풀 생성",
+      "createTitle": "GPU 풀 생성",
+      "editTitle": "GPU 풀 {{name}} 수정",
+      "editNamed": "{{name}} 수정",
+      "dialogHint": "방식과 노드에서 검색된 GPU 모델을 선택한 뒤, 풀에 포함될 장치를 미리 확인하세요.",
+      "created": "GPU 풀 {{name}}을(를) 생성했습니다.",
       "saved": "GPU 풀 {{name}}을(를) 저장했습니다.",
       "deleted": "GPU 풀 {{name}}을(를) 삭제했습니다.",
       "deleteTitle": "GPU 풀 {{name}}을(를) 삭제할까요?",
-      "deleteDescription": "노드가 풀의 장치를 원래 드라이버로 되돌립니다. MIG 모드는 켜진 채 둡니다.",
-      "empty": "아직 풀이 없습니다. 풀을 만들면 VM에 GPU를 줄 수 있습니다.",
-      "disabled": "꺼짐",
+      "deleteDescription": "노드가 풀의 장치를 원래 드라이버로 복원합니다. MIG 모드는 활성화된 상태로 유지됩니다.",
+      "empty": "풀이 없습니다. 풀을 생성하면 VM에 GPU를 할당할 수 있습니다.",
+      "disabled": "사용 안 함",
       "summary_one": "{{models}} · 장치 {{count}}개",
       "summary_other": "{{models}} · 장치 {{count}}개",
-      "usage": "프로필별 쓰임",
-      "wholeDevice": "장치 통째",
-      "noCapacity": "아직 준비된 장치가 없습니다.",
+      "usage": "프로필별 사용량",
+      "wholeDevice": "장치 전체",
+      "noCapacity": "준비된 장치가 없습니다.",
       "ready": "노드 {{total}}개 중 {{ready}}개 준비됨"
     },
     "form": {
@@ -67,60 +67,60 @@
       "nameRequired": "이름을 입력하세요.",
       "mode": "방식",
       "model": "GPU·NPU 모델",
-      "modelHint": "벤더·장치 ID가 같은 장치들입니다. 풀 하나에는 한 모델을 두세요.",
-      "noModels": "노드에서 찾은 GPU·NPU가 없습니다.",
-      "modelRequired": "GPU·NPU 모델을 고르세요.",
-      "pickModel": "모델 고르기",
-      "keepSelector": "지금 장치 조건 그대로",
+      "modelHint": "벤더·장치 ID가 같은 장치입니다. 풀 하나에는 한 가지 모델만 포함하세요.",
+      "noModels": "노드에서 검색된 GPU·NPU가 없습니다.",
+      "modelRequired": "GPU·NPU 모델을 선택하세요.",
+      "pickModel": "모델 선택",
+      "keepSelector": "현재 장치 조건 유지",
       "modelOption_one": "{{model}} ({{key}}) · 장치 {{count}}개",
       "modelOption_other": "{{model}} ({{key}}) · 장치 {{count}}개",
       "nodeGroup": "노드 그룹",
-      "nodeGroupHint": "이 그룹 노드의 장치만 풀에 듭니다.",
-      "newGroup": "새 노드 그룹 만들기(GPU 자동)",
+      "nodeGroupHint": "이 그룹의 노드에 있는 장치만 풀에 포함됩니다.",
+      "newGroup": "새 노드 그룹 생성(GPU 자동)",
       "allNodes": "모든 노드",
       "vgpuTypes": "허용할 vGPU 형식",
-      "vgpuTypesHint": "하나도 고르지 않으면 노드가 보이는 모든 형식을 허용합니다.",
-      "shareHintIntel": "형식은 GPU를 몇 VF로 나눌지입니다(FLEX170-4 = 넷으로 — VM마다 메모리 1/4과 시간 몫). 노드가 GPU가 비었을 때 VF 수를 형식에 맞춥니다.",
-      "shareHintAmd": "형식은 GIM이 켠 VF 수입니다(MI300X-8 = 여덟으로 — VM마다 메모리 1/8). VF 수는 노드의 GIM 설정(vf_num·amd-smi 분할)으로 바꿉니다.",
-      "noTypes": "노드가 이 모델의 형식을 알리지 않았습니다.",
-      "layout": "GPU마다 MIG 배치",
-      "layoutHint": "MIG 프로필을 쉼표로 나눠 적습니다. 예: 3g.40gb, 2g.20gb, 2g.20gb",
-      "layoutInvalid": "3g.40gb 같은 MIG 프로필을 하나 이상 적으세요.",
-      "addProfile": "더하기",
-      "addProfileNamed": "배치에 {{profile}} 더하기",
+      "vgpuTypesHint": "선택하지 않으면 노드가 제공하는 모든 형식을 허용합니다.",
+      "shareHintIntel": "형식은 GPU를 분할할 VF 수입니다(FLEX170-4 = 4개 — VM마다 메모리 1/4과 시간 할당). GPU가 사용 중이 아닐 때 노드가 VF 수를 설정합니다.",
+      "shareHintAmd": "형식은 GIM이 활성화한 VF 수입니다(MI300X-8 = 8개 — VM마다 메모리 1/8). VF 수는 노드의 GIM 설정(vf_num·amd-smi 분할)에서 변경합니다.",
+      "noTypes": "노드가 이 모델의 형식을 보고하지 않았습니다.",
+      "layout": "GPU별 MIG 배치",
+      "layoutHint": "MIG 프로필을 쉼표로 구분해 입력합니다. 예: 3g.40gb, 2g.20gb, 2g.20gb",
+      "layoutInvalid": "3g.40gb와 같은 MIG 프로필을 하나 이상 입력하세요.",
+      "addProfile": "추가",
+      "addProfileNamed": "배치에 {{profile}} 추가",
       "description": "설명",
-      "enabled": "풀 켜기",
-      "folders": "쓸 수 있는 VM 폴더",
-      "foldersHint": "이 폴더(와 하위 폴더)의 VM만 이 풀을 청할 수 있습니다. 하나도 고르지 않으면 모든 폴더입니다.",
-      "pickBy": "풀이 장치를 찾는 방법",
+      "enabled": "풀 사용",
+      "folders": "사용할 수 있는 VM 폴더",
+      "foldersHint": "이 폴더(하위 폴더 포함)의 VM만 이 풀을 요청할 수 있습니다. 선택하지 않으면 모든 폴더에 허용됩니다.",
+      "pickBy": "풀의 장치 선택 방법",
       "pickByChoice": {
-        "model": "모델로 — 맞는 장치 모두(나중에 더한 노드의 것도)",
-        "devices": "장치를 하나하나 고르기"
+        "model": "모델 기준 — 일치하는 모든 장치(나중에 추가된 노드의 장치 포함)",
+        "devices": "장치 개별 선택"
       },
       "devices": "장치",
-      "devicesHint": "이 장치만 풀에 듭니다. 장치 하나는 풀 하나에만 들 수 있습니다.",
-      "devicesRequired": "장치를 하나 이상 고르세요.",
+      "devicesHint": "이 장치만 풀에 포함됩니다. 장치 하나는 풀 하나에만 포함할 수 있습니다.",
+      "devicesRequired": "장치를 하나 이상 선택하세요.",
       "deviceInPool": "{{model}} · 풀 {{pool}}에 있음",
-      "deviceMissing": "지금 노드에서 보이지 않음"
+      "deviceMissing": "현재 노드에서 검색되지 않음"
     },
     "preview": {
       "title": "미리 보기",
       "run": "미리 보기",
-      "hint": "저장하지 않고 풀이 가질 장치와 노드가 vfio-pci에 묶을 것을 보입니다.",
+      "hint": "저장하지 않고 풀에 포함될 장치와 노드가 vfio-pci에 바인딩할 항목을 표시합니다.",
       "devices_one": "{{nodes}}의 장치 {{count}}개",
       "devices_other": "{{nodes}}의 장치 {{count}}개",
-      "bind": "노드가 vfio-pci에 묶을 함수:",
-      "noBind": "드라이버를 바꾸지 않습니다."
+      "bind": "노드가 vfio-pci에 바인딩할 함수:",
+      "noBind": "드라이버 변경이 없습니다."
     },
     "errors": {
-      "deviceTaken": "노드 {{node}}의 장치 {{address}}은(는) 이미 GPU 풀 {{pool}}에 들어 있습니다.",
-      "poolInUse_one": "VM {{vms}}이(가) 이 풀을 씁니다. 먼저 그 VM의 GPU를 바꾸거나 빼세요.",
-      "poolInUse_other": "VM {{vms}}이(가) 이 풀을 씁니다. 먼저 그 VM들의 GPU를 바꾸거나 빼세요."
+      "deviceTaken": "노드 {{node}}의 장치 {{address}}은(는) 이미 GPU 풀 {{pool}}에 포함되어 있습니다.",
+      "poolInUse_one": "VM {{vms}}이(가) 이 풀을 사용합니다. 먼저 해당 VM의 GPU를 변경하거나 제거하세요.",
+      "poolInUse_other": "VM {{vms}}이(가) 이 풀을 사용합니다. 먼저 해당 VM의 GPU를 변경하거나 제거하세요."
     },
     "node": {
       "title": "GPU 호스트",
       "config": "GPU 설정",
-      "none": "이 노드는 GPU 정보를 알리지 않았습니다.",
+      "none": "이 노드는 GPU 정보를 보고하지 않습니다.",
       "iommu": "IOMMU",
       "noRemapping": "인터럽트 재매핑 없음",
       "vfio": "vfio-pci",
@@ -135,9 +135,9 @@
     },
     "check": {
       "title": "준비 점검",
-      "hint": "Orbivisor는 드라이버 묶음과 MIG·VF 수만 바꿉니다. 커널·모듈 설정은 직접 하세요.",
-      "empty": "점검할 것이 없습니다.",
-      "copyFix": "{{item}} 고칠 명령 복사",
+      "hint": "Orbivisor는 드라이버 바인딩과 MIG·VF 수 설정만 수행합니다. 커널·모듈 설정은 직접 해야 합니다.",
+      "empty": "점검할 항목이 없습니다.",
+      "copyFix": "{{item}} 해결 명령 복사",
       "state": {
         "ok": "정상",
         "warn": "주의",
@@ -156,18 +156,18 @@
       "isolated": "IOMMU 격리됨",
       "shared": "IOMMU 그룹 공유",
       "no_iommu": "IOMMU 없음",
-      "sharedWith": "IOMMU 그룹을 {{others}}와(과) 함께 써서 패스스루할 수 없습니다."
+      "sharedWith": "IOMMU 그룹을 {{others}}와(과) 공유하여 패스스루할 수 없습니다."
     },
     "mig": {
       "title": "MIG 배치",
-      "summary": "{{label}}: {{profiles}} — {{slots}}칸 중 {{used}}칸",
+      "summary": "{{label}}: {{profiles}} — 슬라이스 {{slots}}개 중 {{used}}개",
       "none": "인스턴스 없음",
-      "layoutPending": "배치 바꾸기는 GPU를 쓰는 VM이 없을 때 합니다.",
-      "resetRequired": "MIG 모드를 켜려면 GPU를 다시 시작해야 합니다."
+      "layoutPending": "배치 변경은 GPU를 사용하는 VM이 없을 때 적용됩니다.",
+      "resetRequired": "MIG 모드를 활성화하려면 GPU를 재설정해야 합니다."
     },
     "vgpu": {
       "title": "vGPU 형식",
-      "current": "지금 형식",
+      "current": "현재",
       "slots": "{{used}}/{{total}} · {{memory}}"
     },
     "chart": {
@@ -189,71 +189,71 @@
     },
     "config": {
       "title": "{{name}} GPU 설정",
-      "hint": "호스트가 쓸 장치와, 노드가 다시 켤 때 되살리는 SR-IOV VF 수입니다.",
-      "exclude": "GPU로 쓰지 않음",
-      "excludeHint": "예: 호스트 화면. 뺀 장치는 어느 풀에도 들지 않습니다.",
+      "hint": "호스트용으로 남겨 둘 장치와, 재부팅 후 노드가 복원할 SR-IOV VF 수입니다.",
+      "exclude": "GPU로 사용 안 함",
+      "excludeHint": "예: 호스트 화면. 제외된 장치는 어느 풀에도 포함되지 않습니다.",
       "vfs": "SR-IOV VF",
-      "vfsHint": "NVIDIA는 0보다 큰 수면 모든 VF를 켭니다.",
+      "vfsHint": "NVIDIA는 0보다 큰 값을 입력하면 모든 VF를 활성화합니다.",
       "vfsOf": "{{address}}의 VF 수(0–{{total}})",
       "vfsInvalid": "{{address}}의 VF 수는 0–{{total}}이어야 합니다.",
       "saved": "{{name}} GPU 설정을 저장했습니다."
     },
     "vm": {
-      "requests": "청구",
+      "requests": "요청",
       "request": "{{pool}} · {{profile}} × {{count}}",
-      "noRequests": "이 VM은 GPU를 청하지 않습니다.",
+      "noRequests": "이 VM은 GPU를 요청하지 않습니다.",
       "device": "장치",
       "auto": "자동",
       "assignments": "할당",
       "where": "{{node}} · {{address}}",
-      "noAssignments": "VM을 켜면 GPU를 할당합니다.",
+      "noAssignments": "VM을 시작하면 GPU가 할당됩니다.",
       "metrics": "GPU 지표",
-      "noMetrics": "VM이 도는 동안 지표가 보입니다.",
-      "hostBlind": "호스트에서 보이지 않음 — 게스트 지표 켜기",
-      "guestHint": "게스트 지표를 켜면 게스트 에이전트가 30초마다 게스트 안에서 nvidia-smi를 돌립니다.",
+      "noMetrics": "VM이 실행되는 동안 지표가 표시됩니다.",
+      "hostBlind": "호스트에서 확인할 수 없음 — 게스트 지표를 활성화하세요",
+      "guestHint": "게스트 지표를 활성화하면 게스트 에이전트가 30초마다 게스트 내부에서 nvidia-smi를 실행합니다.",
       "guestMetrics": "게스트 지표",
-      "guestOn": "{{name}}의 게스트 GPU 지표를 켰습니다.",
-      "guestOff": "{{name}}의 게스트 GPU 지표를 껐습니다.",
+      "guestOn": "{{name}}의 게스트 GPU 지표를 활성화했습니다.",
+      "guestOff": "{{name}}의 게스트 GPU 지표를 비활성화했습니다.",
       "policy": {
-        "block": "노드를 비울 때 이 VM을 손으로 옮길 때까지 기다립니다(GPU는 라이브 마이그레이션이 안 됨).",
-        "restart": "노드를 비울 때 이 VM을 끄고 다른 GPU 노드에서 켭니다.",
-        "stop": "노드를 비울 때 이 VM을 끕니다."
+        "block": "노드를 비울 때 이 VM을 수동으로 이동할 때까지 대기합니다(GPU는 라이브 마이그레이션 불가).",
+        "restart": "노드를 비울 때 이 VM을 종료하고 다른 GPU 노드에서 시작합니다.",
+        "stop": "노드를 비울 때 이 VM을 정지합니다."
       },
       "edit": {
-        "button": "고치기",
-        "title": "GPU 청구 고치기",
-        "hint": "VM을 켤 때 이 GPU를 받습니다.",
-        "hintRunning": "VM이 켜져 있어 다음에 켤 때 새 GPU를 받습니다(켜진 VM에는 GPU를 더하지 못함).",
+        "button": "수정",
+        "title": "GPU 요청 수정",
+        "hint": "VM을 시작할 때 이 GPU가 할당됩니다.",
+        "hintRunning": "VM이 켜져 있어 다음에 시작할 때 새 GPU가 할당됩니다(실행 중인 VM에는 GPU를 추가할 수 없음).",
         "pool": "풀",
         "noGpu": "GPU 없음",
         "profile": "프로필",
         "count": "개수",
         "policy": "노드를 비울 때",
         "policies": {
-          "block": "손으로 옮길 때까지 기다림",
-          "restart": "다른 GPU 노드에서 다시 켬",
-          "stop": "끔"
+          "block": "수동으로 이동할 때까지 대기",
+          "restart": "다른 GPU 노드에서 재시작",
+          "stop": "정지"
         },
-        "saved": "{{name}}의 GPU 청구를 바꿨습니다."
+        "saved": "{{name}}의 GPU 요청을 변경했습니다."
       }
     },
     "kind": {
       "npu": "NPU"
     },
     "policy": {
-      "title": "라이브로 옮길 수 없을 때",
-      "hint": "GPU VM과 기밀 VM은 라이브 마이그레이션이 안 됩니다. 정책을 정하지 않은 이런 VM을 노드 비우기·전원 관리·HA 되돌아가기가 어떻게 다룰지 정합니다. VM마다 정한 정책이 먼저입니다.",
-      "label": "클러스터 기본",
+      "title": "라이브 마이그레이션할 수 없을 때",
+      "hint": "GPU VM과 기밀 VM은 라이브 마이그레이션할 수 없습니다. 자체 정책이 없는 이러한 VM을 노드 비우기·전원 관리·HA 페일백에서 어떻게 처리할지 정합니다. VM에 지정한 정책이 우선합니다.",
+      "label": "클러스터 기본값",
       "saved": "클러스터 기본 이동 정책: {{name}}",
       "name": {
-        "block": "비우기를 멈춤",
-        "restart": "다른 GPU 노드에서 다시 켬",
-        "stop": "VM을 끔"
+        "block": "비우기 차단",
+        "restart": "다른 GPU 노드에서 재시작",
+        "stop": "VM 정지"
       },
       "desc": {
-        "block": "비우기가 기다리며 어느 GPU VM이 막는지 알립니다. 직접 옮기세요.",
-        "restart": "VM을 정상 종료하고 GPU 자리가 있는 다른 노드에서 켭니다(잠시 멈춤).",
-        "stop": "VM을 정상 종료하고 꺼 둡니다."
+        "block": "비우기가 대기하며 어느 GPU VM이 차단하는지 표시합니다. 직접 이동하세요.",
+        "restart": "VM을 종료하고 여유 GPU가 있는 다른 노드에서 시작합니다(일시 중단 발생).",
+        "stop": "VM을 종료하고 정지 상태로 유지합니다."
       }
     }
   }

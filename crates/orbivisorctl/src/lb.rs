@@ -14,31 +14,31 @@ use crate::output::{cell, json as print_json, table};
 #[derive(Subcommand)]
 pub(crate) enum LbCmd {
     List,
-    /// 부하 분산기와 리스너, 멤버 표(주소·포트·건강·경고)
+    /// 로드 밸런서와 리스너, 멤버 표(주소·포트·상태·경고)
     Get {
         lb: String,
     },
-    /// 부하 분산기를 만든다(네트워크 폴더의 network.config, VIP 네트워크의 network.assign). 멤버는 `lb member add`로 더한다.
+    /// 로드 밸런서를 생성한다(네트워크 폴더의 network.config, VIP 네트워크의 network.assign). 멤버는 `lb member add`로 추가한다.
     Create {
         name: String,
         /// VIP 네트워크(라우터 인터페이스인 오버레이 SDN 네트워크)
         #[arg(long)]
         network: String,
-        /// VIP(IPv4). 없으면 서버가 그 서브넷 풀에서 고른다.
+        /// VIP(IPv4). 없으면 서버가 해당 서브넷 풀에서 선택한다.
         #[arg(long)]
         vip: Option<String>,
-        /// 바깥 VIP `NET[,ip=A]`(VIP 네트워크 라우터의 바깥 공급자 네트워크)
+        /// 외부 VIP `NET[,ip=A]`(VIP 네트워크 라우터의 외부 공급자 네트워크)
         #[arg(long, value_name = "NET[,ip=A]", value_parser = parse_external)]
         external: Option<Value>,
         /// 리스너 `tcp/80`·`udp/53`(여러 번, 하나 이상)
         #[arg(long = "listener", value_name = "PROTO/PORT", required = true, value_parser = parse_listener)]
         listeners: Vec<(String, u16)>,
-        /// 같은 클라이언트를 이 시간(초) 동안 같은 멤버로
+        /// 같은 클라이언트를 이 시간(초) 동안 같은 멤버로 연결
         #[arg(long, value_name = "SECS")]
         affinity: Option<u32>,
         #[arg(long)]
         description: Option<String>,
-        /// 넣을 네트워크 폴더(경로나 id)
+        /// 배치할 네트워크 폴더(경로나 id)
         #[arg(long)]
         folder: Option<String>,
     },
@@ -50,32 +50,33 @@ pub(crate) enum LbCmd {
         #[command(subcommand)]
         cmd: MemberCmd,
     },
-    /// 리스너의 건강 검사(OVN 서비스 모니터 — NIC 멤버만 검사한다)
+    /// 리스너의 상태 검사(OVN 서비스 모니터 — NIC 멤버만 검사한다)
     Health {
         #[command(subcommand)]
         cmd: HealthCmd,
     },
-    /// 바깥 VIP(라우터 바깥 공급자 네트워크의 유동 IP 범위에서)
+    /// 외부 VIP(라우터 외부 공급자 네트워크의 유동 IP 범위에서 할당)
     External {
         #[command(subcommand)]
         cmd: LbExternalCmd,
     },
-    /// 자동 확장·축소: 멤버 VM이 바쁘면 고른 멤버를 복제해 붙이고, 한가하면 그 복제만 떼고 지운다. 상태는 `lb get`이 보인다.
+    /// 자동 확장·축소: 멤버 VM의 부하가 높으면 선택한 멤버를 복제해 연결하고, 부하가 낮으면 그 복제만 분리하고 삭제한다. 상태는 `lb get`이 표시한다.
     Autoscale {
         #[command(subcommand)]
         cmd: AutoscaleCmd,
     },
-    /// 프록시 VM으로 나누기: 호스트·경로로 나누는 HTTP 규칙을 쓸 수 있다. 상태는 `lb get`이 보인다.
+    /// 프록시 VM으로 분산: 호스트·경로로 분산하는 HTTP 규칙을 사용할 수 있다. 상태는 `lb get`이 표시한다.
     Proxy {
         #[command(subcommand)]
         cmd: ProxyCmd,
     },
-    /// 리스너의 HTTP 규칙(프록시를 켠 부하 분산기만). 차례대로 보고 처음 맞는 규칙의 멤버로 보내며, 맞는 것이 없으면 리스너의 멤버로 간다.
+    /// 리스너의 HTTP 규칙(프록시를 활성화한 로드 밸런서만). 순서대로 확인해 처음 일치하는 규칙의 멤버로 보내며, 일치하는 규칙이 없으면
+    /// 리스너의 멤버로 보낸다.
     Rule {
         #[command(subcommand)]
         cmd: RuleCmd,
     },
-    /// 리스너의 TLS(프록시를 켠 부하 분산기만): 인증서와 가장 낮은 버전, http를 https로 보내기
+    /// 리스너의 TLS(프록시를 활성화한 로드 밸런서만): 인증서와 최소 버전, http를 https로 리디렉트
     Tls {
         #[command(subcommand)]
         cmd: TlsCmd,
@@ -84,31 +85,31 @@ pub(crate) enum LbCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum TlsCmd {
-    /// TLS로 받는다. 주지 않은 값은 지금 값이다.
+    /// TLS로 수신한다. 지정하지 않은 값은 현재 값을 유지한다.
     Set {
         lb: String,
         #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
         listener: (String, u16),
-        /// 인증서(여러 번, 처음 것이 기본). `NAME`은 올린 인증서(`cert uploaded`), `acme:NAME`은 `install`이 load_balancer인 ACME
-        /// 인증서. 주면 지금 목록을 통째로 바꾼다.
+        /// 인증서(여러 번, 처음 것이 기본). `NAME`은 업로드한 인증서(`cert uploaded`), `acme:NAME`은 `install`이 load_balancer인 ACME
+        /// 인증서. 지정하면 현재 목록 전체를 교체한다.
         #[arg(long = "cert", value_name = "NAME|acme:NAME")]
         certs: Vec<String>,
-        /// 받는 가장 낮은 버전(기본 1.2)
+        /// 허용하는 최소 버전(기본 1.2)
         #[arg(long, value_name = "VERSION", value_parser = ["1.2", "1.3"])]
         min_version: Option<String>,
     },
-    /// 암호를 풀지 않고 그대로 나눈다.
+    /// 암호화를 해제하지 않고 그대로 분산한다.
     Clear {
         lb: String,
         #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
         listener: (String, u16),
     },
-    /// 이 리스너의 모든 요청을 https로 보낸다(308). 리스너에 멤버·규칙이 없어야 하고 tcp/443이 TLS로 받아야 한다.
+    /// 이 리스너의 모든 요청을 https로 리디렉트한다(308). 리스너에 멤버·규칙이 없어야 하고 tcp/443이 TLS로 수신해야 한다.
     Redirect {
         lb: String,
         #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
         listener: (String, u16),
-        /// 보내지 않는다.
+        /// 리디렉트하지 않는다.
         #[arg(long)]
         off: bool,
     },
@@ -116,7 +117,7 @@ pub(crate) enum TlsCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum ProxyCmd {
-    /// 켜거나 바꾼다(주지 않은 값은 지금 값, 없으면 기본: 2대, 1 vCPU, 256 MiB). 프록시 폴더의 vm.create가 있어야 한다.
+    /// 활성화하거나 변경한다(지정하지 않은 값은 현재 값, 없으면 기본: 2대, 1 vCPU, 256 MiB). 프록시 폴더의 vm.create가 있어야 한다.
     Set {
         lb: String,
         /// 프록시 VM 수(2~4)
@@ -132,31 +133,31 @@ pub(crate) enum ProxyCmd {
         #[arg(long)]
         folder: Option<String>,
     },
-    /// 끈다. 멤버로 바로 보내고 프록시 VM을 지운다. HTTP 규칙이 있으면 먼저 `lb rule clear`로 없앤다.
+    /// 비활성화한다. 멤버로 직접 보내고 프록시 VM을 삭제한다. HTTP 규칙이 있으면 먼저 `lb rule clear`로 삭제한다.
     Clear { lb: String },
 }
 
 #[derive(Subcommand)]
 pub(crate) enum RuleCmd {
-    /// 규칙을 끝에(또는 `--at` 자리에) 더한다. TCP로 나누던 리스너는 HTTP로 바뀐다.
+    /// 규칙을 마지막에(또는 `--at` 위치에) 추가한다. TCP로 분산하던 리스너는 HTTP로 전환된다.
     Add {
         lb: String,
         #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
         listener: (String, u16),
-        /// 맞출 호스트(여러 번, `*.example.com`은 그 아래 모든 이름)
+        /// 일치시킬 호스트(여러 번, `*.example.com`은 그 하위 모든 이름)
         #[arg(long = "host", value_name = "HOST", required_unless_present = "path")]
         hosts: Vec<String>,
-        /// 맞출 경로와 그 아래(`/api`)
+        /// 일치시킬 경로와 그 하위 경로(`/api`)
         #[arg(long, value_name = "PATH")]
         path: Option<String>,
-        /// 받을 멤버(여러 번). 없으면 503으로 답한다.
+        /// 요청을 받을 멤버(여러 번). 없으면 503으로 응답한다.
         #[arg(long = "member", value_name = "VM[:NIC][@PORT]|IP[:PORT]")]
         members: Vec<String>,
-        /// 넣을 자리(1부터)
+        /// 추가할 위치(1부터)
         #[arg(long, value_name = "N")]
         at: Option<usize>,
     },
-    /// 규칙 하나를 뺀다(번호는 `lb get`이 보인다).
+    /// 규칙 하나를 제거한다(번호는 `lb get`이 표시한다).
     Remove {
         lb: String,
         #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
@@ -164,7 +165,7 @@ pub(crate) enum RuleCmd {
         #[arg(value_name = "N")]
         rule: usize,
     },
-    /// 규칙을 모두 없애고 리스너를 TCP로 되돌린다.
+    /// 규칙을 모두 삭제하고 리스너를 TCP로 되돌린다.
     Clear {
         lb: String,
         #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
@@ -174,38 +175,38 @@ pub(crate) enum RuleCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum AutoscaleCmd {
-    /// 켜거나 바꾼다(주지 않은 값은 지금 값, 없으면 기본: 최대 3대, CPU 90% 5분 늘리기, 50% 10분 줄이기).
+    /// 활성화하거나 변경한다(지정하지 않은 값은 현재 값, 없으면 기본: 최대 3대, CPU 90% 5분이면 확장, 50% 10분이면 축소).
     Set {
         lb: String,
-        /// 복제할 VM(이 부하 분산기의 멤버). 처음 켤 때는 있어야 한다.
+        /// 복제할 VM(이 로드 밸런서의 멤버). 처음 활성화할 때는 필수이다.
         #[arg(long, value_name = "VM")]
         source: Option<String>,
-        /// 복제 VM 최대 수(0~32). 지금 수보다 낮추면 하나씩 지운다.
+        /// 복제 VM 최대 수(0~32). 현재 수보다 낮추면 하나씩 삭제한다.
         #[arg(long, value_name = "N")]
         max: Option<u8>,
-        /// 평균 CPU가 이 % 이상이면 늘린다. `off`는 CPU를 보지 않는다.
+        /// 평균 CPU가 이 % 이상이면 확장한다. `off`는 CPU를 확인하지 않는다.
         #[arg(long, value_name = "PERCENT|off", value_parser = parse_percent)]
         out_cpu: Option<Value>,
-        /// 게스트 메모리 평균이 이 % 이상이면 늘린다(원본에 Orbivisor 게스트 에이전트가 있어야 한다). `off`는 보지 않는다.
+        /// 게스트 메모리 평균이 이 % 이상이면 확장한다(원본에 Orbivisor 게스트 에이전트가 있어야 한다). `off`는 확인하지 않는다.
         #[arg(long, value_name = "PERCENT|off", value_parser = parse_percent)]
         out_memory: Option<Value>,
-        /// 늘리기까지 이어져야 하는 시간(분)
+        /// 확장하기까지 지속되어야 하는 시간(분)
         #[arg(long, value_name = "MIN")]
         out_minutes: Option<u8>,
-        /// 켠 지표가 모두 이 % 이하면 줄인다.
+        /// 활성화한 지표가 모두 이 % 이하이면 축소한다.
         #[arg(long, value_name = "PERCENT")]
         in_percent: Option<u8>,
-        /// 줄이기까지 이어져야 하는 시간(분)
+        /// 축소하기까지 지속되어야 하는 시간(분)
         #[arg(long, value_name = "MIN")]
         in_minutes: Option<u8>,
-        /// 멈춤: 만든 복제는 그대로 두고 늘리거나 줄이지 않는다.
+        /// 일시 중지: 생성한 복제는 그대로 두고 확장하거나 축소하지 않는다.
         #[arg(long, conflicts_with = "resume")]
         pause: bool,
-        /// 멈춘 것을 다시 움직인다.
+        /// 일시 중지한 자동 확장·축소를 재개한다.
         #[arg(long)]
         resume: bool,
     },
-    /// 없앤다. 만든 복제는 보통 VM과 멤버로 남는다(지우려면 먼저 `set --max 0`).
+    /// 설정을 삭제한다. 생성한 복제는 일반 VM과 멤버로 남는다(삭제하려면 먼저 `set --max 0`).
     Clear { lb: String },
 }
 
@@ -223,7 +224,7 @@ fn parse_percent(s: &str) -> Result<Value, String> {
 
 #[derive(Subcommand)]
 pub(crate) enum MemberCmd {
-    /// 멤버를 더한다. VM NIC 멤버는 그 VM의 vm.config가 있어야 한다.
+    /// 멤버를 추가한다. VM NIC 멤버는 해당 VM의 vm.config가 있어야 한다.
     Add {
         lb: String,
         #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
@@ -243,7 +244,7 @@ pub(crate) enum MemberCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum HealthCmd {
-    /// 건강 검사를 켜거나 바꾼다(주지 않은 값은 지금 값, 없으면 기본 5초·3초·2·3). `--off`는 끈다.
+    /// 상태 검사를 활성화하거나 변경한다(지정하지 않은 값은 현재 값, 없으면 기본 5초·3초·2·3). `--off`는 비활성화한다.
     Set {
         lb: String,
         #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
@@ -256,7 +257,7 @@ pub(crate) enum HealthCmd {
         rise: Option<u8>,
         #[arg(long, value_name = "N")]
         fall: Option<u8>,
-        /// 연결만 보지 않고 이 경로를 GET해 2xx·3xx인지 본다(프록시를 켠 부하 분산기만). `off`는 연결만 본다.
+        /// 연결만 확인하지 않고 이 경로를 GET해 2xx·3xx인지 확인한다(프록시를 활성화한 로드 밸런서만). `off`는 연결만 확인한다.
         #[arg(long, value_name = "PATH|off")]
         http_path: Option<String>,
         #[arg(long, conflicts_with_all = ["interval", "timeout", "rise", "fall", "http_path"])]
@@ -266,7 +267,7 @@ pub(crate) enum HealthCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum LbExternalCmd {
-    /// 바깥 VIP를 정한다(ip가 없으면 서버가 고른다).
+    /// 외부 VIP를 설정한다(ip가 없으면 서버가 선택한다).
     Set {
         lb: String,
         #[arg(value_name = "NET[,ip=A]", value_parser = parse_external)]

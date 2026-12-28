@@ -1,53 +1,53 @@
 {
   "rehearsal": {
     "button": "미리 보기",
-    "nodeOff": "이 노드를 끄면 어떻게 되는지 보기",
-    "running": "지난 7일의 통신과 견주는 중…",
+    "nodeOff": "이 노드 종료 시 영향 미리 보기",
+    "running": "지난 7일의 트래픽과 비교하는 중…",
     "verdict": {
-      "clear": "지난 7일의 통신 가운데 끊기는 것이 없습니다.",
-      "partial": "본 것 가운데 끊기는 것은 없지만, 확인하지 못한 것이 있습니다.",
-      "impact": "영향을 받는 것이 있습니다."
+      "clear": "지난 7일의 트래픽 중 끊기는 것이 없습니다.",
+      "partial": "관측된 트래픽 중 끊기는 것은 없지만, 확인하지 못한 항목이 있습니다.",
+      "impact": "이 변경으로 영향을 받는 항목이 있습니다."
     },
-    "refused": "지금 저장하면 거절됩니다: {{message}}",
-    "cut": "끊기는 통신 {{count}}건",
-    "changed": "다시 연결해야 하는 통신 {{count}}건",
-    "opened": "지금 막히는 통신 {{count}}건이 새로 열립니다.",
+    "refused": "지금 저장하면 거부됩니다: {{message}}",
+    "cut": "끊기는 트래픽 {{count}}건",
+    "changed": "다시 연결해야 하는 트래픽 {{count}}건",
+    "opened": "현재 차단된 트래픽 {{count}}건이 새로 허용됩니다.",
     "more": "외 {{count}}건",
-    "from": "보낸 쪽",
-    "to": "받는 쪽",
+    "from": "출발지",
+    "to": "목적지",
     "service": "서비스",
-    "last": "마지막",
-    "reasonColumn": "까닭",
-    "anywhere": "어디든",
+    "last": "마지막 관측",
+    "reasonColumn": "사유",
+    "anywhere": "모든 위치",
     "hiddenVm": "볼 수 없는 VM",
     "reason": {
-      "rule": "보안 그룹 규칙이 막음",
-      "policy_drop": "라우터 정책이 버림",
-      "no_route": "가는 경로가 없음",
-      "no_address": "주소가 없어짐",
-      "no_member": "부하 분산기에 대상이 없음",
+      "rule": "보안 그룹 규칙이 차단",
+      "policy_drop": "라우터 정책이 드롭",
+      "no_route": "경로 없음",
+      "no_address": "주소가 삭제됨",
+      "no_member": "로드 밸런서에 대상이 없음",
       "no_gateway": "게이트웨이 노드가 없음",
-      "endpoint_stops": "VM이 멈춤"
+      "endpoint_stops": "VM이 정지됨"
     },
     "vms": "VM",
     "effect": {
-      "moves": "{{node}} 노드로 옮김",
-      "movesHidden": "다른 노드로 옮김",
-      "stops": "멈춤",
-      "left_behind": "꺼진 채 이 노드에 남음",
-      "unprotected": "무중단 이중화를 잃음"
+      "moves": "{{node}} 노드로 이동",
+      "movesHidden": "다른 노드로 이동",
+      "stops": "정지",
+      "left_behind": "꺼진 상태로 이 노드에 남음",
+      "unprotected": "무중단 이중화 상실"
     },
     "unknown": {
-      "title": "확인하지 못한 것",
+      "title": "확인하지 못한 항목",
       "unobserved": "이 기간에 흐름을 관측하지 않은 NIC {{count}}개",
       "partly": "이 기간의 일부만 관측한 NIC {{count}}개",
-      "lbs": "흐름을 기록할 수 없는 대상이 있는 부하 분산기 {{count}}개",
+      "lbs": "흐름을 기록할 수 없는 대상이 있는 로드 밸런서 {{count}}개",
       "hidden": "흐름을 볼 권한이 없는 VM의 NIC {{count}}개",
-      "flows": "경로를 알 수 없는 통신 {{count}}건",
-      "vms": "볼 수 없는 VM {{count}}대",
-      "harmed": "볼 수 없는 VM 가운데 멈추거나 이중화를 잃는 VM {{count}}대",
-      "nodes": "답하지 않은 노드: {{nodes}}",
-      "truncated": "기록이 너무 많아 일부를 뺐거나, 오래된 기록이 지워졌음"
+      "flows": "경로를 알 수 없는 트래픽 {{count}}건",
+      "vms": "볼 권한이 없는 VM {{count}}대",
+      "harmed": "볼 권한이 없는 VM 중 정지되거나 이중화를 잃는 VM {{count}}대",
+      "nodes": "응답하지 않은 노드: {{nodes}}",
+      "truncated": "기록이 너무 많거나 오래되어 일부가 제외됨"
     }
   }
 }

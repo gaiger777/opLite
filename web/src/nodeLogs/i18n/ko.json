@@ -1,13 +1,13 @@
 {
   "nodeLogsUi": {
     "title": "노드 로그",
-    "masked": "비밀번호·토큰 같은 값은 ••••로 가려 보입니다.",
+    "masked": "비밀번호·토큰 같은 값은 ••••로 가려서 표시합니다.",
     "source": "출처",
     "sources": {
       "orbivisord": "Orbivisor",
       "kernel": "커널",
       "network": "네트워크",
-      "storage": "저장소",
+      "storage": "스토리지",
       "ceph": "Ceph",
       "system": "시스템"
     },
@@ -25,7 +25,7 @@
       "error": "오류",
       "warning": "주의 이상",
       "info": "정보 이상",
-      "debug": "전부"
+      "debug": "전체"
     },
     "badge": {
       "error": "오류",
@@ -40,16 +40,16 @@
       "6h": "6시간",
       "24h": "24시간"
     },
-    "search": "찾기",
-    "searchHint": "글자 그대로 찾기(대소문자 무시)",
+    "search": "검색",
+    "searchHint": "일반 텍스트 검색(대소문자 무시)",
     "follow": "실시간",
-    "refresh": "새로 읽기",
-    "older": "더 앞 보기",
-    "empty": "이 시간에 이 수준 이상의 로그가 없습니다.",
+    "refresh": "새로고침",
+    "older": "이전 로그 보기",
+    "empty": "이 시간 범위에 이 수준 이상의 로그가 없습니다.",
     "lines": "로그 줄",
     "truncated": "8 KiB에서 잘림",
-    "around": "{{at}} 무렵 로그입니다.",
-    "toNow": "지금 로그 보기",
-    "copy": "글 복사"
+    "around": "{{at}} 전후의 로그입니다.",
+    "toNow": "최신 로그 보기",
+    "copy": "텍스트 복사"
   }
 }

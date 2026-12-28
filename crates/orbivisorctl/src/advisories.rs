@@ -13,16 +13,16 @@ use crate::output::{cell, json as print_json, table};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum AdvisoriesCmd {
-    /// 서명된 권고 파일을 가져온다(앞 파일을 바꾼다). 서명은 릴리스 키로 확인한다.
+    /// 서명된 권고 파일을 가져온다(이전 파일을 교체한다). 서명은 릴리스 키로 검증한다.
     Import {
         /// `advisories.json`
         json: PathBuf,
         /// `advisories.json.sig`(Ed25519 64바이트 또는 그 16진)
         signature: PathBuf,
     },
-    /// 마지막으로 가져온 권고 파일(가져온 때·항목 수)과 이 노드에 확인 키가 있는지
+    /// 마지막으로 가져온 권고 파일(가져온 시각·항목 수)과 이 노드에 검증 키가 있는지 여부
     List,
-    /// 노드마다 알려진 취약점에 걸린 구성 요소
+    /// 노드마다 알려진 취약점에 해당하는 구성 요소
     Findings,
 }
 

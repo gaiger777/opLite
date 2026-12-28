@@ -31,25 +31,26 @@ const PATH: &str = "/cluster/ca/rotation";
 
 #[derive(Debug, Args)]
 pub struct RotateArgs {
-    /// 옛 CA의 서명 없이 바꾼다(복구 코드를 잃었거나 옛 키가 샜을 때). 노드마다 root가 `orbivisord trust-ca <지문>`을 돌려야 한다.
+    /// 기존 CA의 서명 없이 교체한다(복구 코드를 분실했거나 기존 키가 유출됐을 때).
+    /// 노드마다 root가 `orbivisord trust-ca <지문>`을 실행해야 한다.
     #[arg(long, conflicts_with_all = ["finish", "abort"])]
     confirm_on_nodes: bool,
-    /// 노드에서 `trust-ca`가 찍은 그대로(노드마다 하나). 이 키에는 묻지 않고 서명한다.
+    /// 노드에서 `trust-ca`가 출력한 값 그대로(노드마다 하나). 이 키는 확인 없이 서명한다.
     #[arg(long, value_name = "NODE=KEYS", value_parser = parse_node_key, requires = "confirm_on_nodes")]
     node_key: Vec<(Uuid, Vec<String>)>,
-    /// 옛 CA를 버리고 끝낸다. 되돌릴 수 없다. 앞서 새 지문을 다른 CLI·원격 클러스터·자동화 도구에 더한다.
+    /// 기존 CA를 폐기하고 완료한다. 되돌릴 수 없다. 그 전에 새 지문을 다른 CLI·원격 클러스터·자동화 도구에 추가한다.
     #[arg(long, conflicts_with = "abort")]
     finish: bool,
-    /// 옛 CA로 되돌린다(`--finish` 앞에서만).
+    /// 기존 CA로 롤백한다(`--finish` 전에만 가능).
     #[arg(long)]
     abort: bool,
-    /// 묻지 않는다.
+    /// 확인을 생략한다.
     #[arg(long)]
     yes: bool,
-    /// 새 복구 코드의 파일. 시작할 때는 화면에 보이는 대신 여기에 새로 만들고(0600), 이어 갈 때는 여기서 읽는다.
+    /// 새 복구 코드의 파일. 시작할 때는 화면에 표시하는 대신 여기에 새로 생성하고(0600), 이어서 진행할 때는 여기서 읽는다.
     #[arg(long, value_name = "FILE")]
     new_recovery_code_file: Option<PathBuf>,
-    /// 지금(옛) 복구 코드. CA 키가 잠긴 클러스터에서 시작할 때 쓴다.
+    /// 현재(기존) 복구 코드. CA 키가 잠긴 클러스터에서 시작할 때 사용한다.
     #[command(flatten)]
     code: RecoveryCodeArgs,
 }

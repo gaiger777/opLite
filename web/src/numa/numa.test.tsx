@@ -687,7 +687,7 @@ it("recommends reserving a core when no CPU is reserved", async () => {
   await i18n.changeLanguage("ko");
   try {
     expect(
-      await within(section).findByText(/예약 CPU가 없습니다\. .*코어 하나\(형제 스레드 포함\)/),
+      await within(section).findByText(/예약 CPU가 없습니다\. .*코어 1개\(형제 스레드 포함\)/),
     ).toBeInTheDocument();
   } finally {
     await i18n.changeLanguage("en");

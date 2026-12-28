@@ -228,13 +228,13 @@ pub(crate) async fn resolve_folder(
     Ok(Folders::load(client).await?.resolve(Some(tree), s)?.1)
 }
 
-/// 목록의 `--folder` 거르기
+/// 목록의 `--folder` 필터
 #[derive(Debug, Clone, Default, Args)]
 pub(crate) struct FolderFilter {
-    /// 이 폴더에 바로 든 것만(경로 `/teamA`, `/`는 루트, 또는 폴더 id)
+    /// 이 폴더에 직접 포함된 것만(경로 `/teamA`, `/`는 루트, 또는 폴더 id)
     #[arg(long)]
     pub folder: Option<String>,
-    /// `--folder`의 하위 폴더에 든 것도
+    /// `--folder`의 하위 폴더에 포함된 것도
     #[arg(long, requires = "folder")]
     pub recursive: bool,
 }
@@ -266,40 +266,40 @@ impl FolderFilter {
 
 // ---- 폴더 명령 ----
 
-/// 할당량 인자. 주지 않은 차원은 그대로, `none`은 그 차원을 지운다.
+/// 할당량 인자. 지정하지 않은 항목은 그대로, `none`은 그 항목의 상한을 해제한다.
 #[derive(Debug, Clone, Default, Args)]
 pub(crate) struct QuotaArgs {
-    /// vCPU 수 상한(`none`은 지우기)
+    /// vCPU 수 상한(`none`은 해제)
     #[arg(long, value_name = "N|none")]
     vcpus: Option<String>,
-    /// 메모리 상한(`128G`, 단위가 없으면 MiB, `none`은 지우기)
+    /// 메모리 상한(`128G`, 단위가 없으면 MiB, `none`은 해제)
     #[arg(long, value_name = "SIZE|none")]
     memory: Option<String>,
-    /// 붙은 디스크 크기 합의 상한(`2T`, 단위가 없으면 바이트, `none`은 지우기)
+    /// 연결된 디스크 크기 합의 상한(`2T`, 단위가 없으면 바이트, `none`은 해제)
     #[arg(long, value_name = "SIZE|none")]
     disk: Option<String>,
-    /// VM 수 상한(템플릿은 세지 않는다, `none`은 지우기)
+    /// VM 수 상한(템플릿은 집계하지 않는다, `none`은 해제)
     #[arg(long, value_name = "N|none")]
     vms: Option<String>,
-    /// 전용 CPU VM의 vCPU 수 상한(핫플러그 상한까지, 에뮬레이터 `isolate`는 하나 더, `none`은 지우기)
+    /// 전용 CPU VM의 vCPU 수 상한(핫플러그 상한까지, 에뮬레이터 `isolate`는 하나 더, `none`은 해제)
     #[arg(long, value_name = "N|none")]
     dedicated_vcpus: Option<String>,
-    /// 라우터 수 상한(네트워크 폴더, `none`은 지우기)
+    /// 라우터 수 상한(네트워크 폴더, `none`은 해제)
     #[arg(long, value_name = "N|none")]
     routers: Option<String>,
-    /// 유동 IP 수 상한(네트워크 폴더, 부하 분산기의 바깥 VIP도 센다, `none`은 지우기)
+    /// 유동 IP 수 상한(네트워크 폴더, 로드 밸런서의 외부 VIP도 집계한다, `none`은 해제)
     #[arg(long, value_name = "N|none")]
     floating_ips: Option<String>,
-    /// 네트워크 수 상한(네트워크 폴더 — 하위 트리, `none`은 지우기)
+    /// 네트워크 수 상한(네트워크 폴더 — 하위 트리, `none`은 해제)
     #[arg(long, value_name = "N|none")]
     networks: Option<String>,
-    /// 부하 분산기 수 상한(네트워크 폴더, `none`은 지우기)
+    /// 로드 밸런서 수 상한(네트워크 폴더, `none`은 해제)
     #[arg(long, value_name = "N|none")]
     load_balancers: Option<String>,
-    /// 백업이 차지하는 바이트 상한(VM 폴더 — 저장소 백업은 처음 쓴 바이트, `2T`, `none`은 지우기)
+    /// 백업이 차지하는 바이트 상한(VM 폴더 — 저장소 백업은 처음 기록한 바이트, `2T`, `none`은 해제)
     #[arg(long, value_name = "SIZE|none")]
     backup_bytes: Option<String>,
-    /// GPU 풀마다 GPU 단위 수 상한(VM 폴더 — 켠 VM의 passthrough 장치·vGPU·MIG 인스턴스 하나 = 1, 여러 번, `POOL=none`은 지우기)
+    /// GPU 풀마다 GPU 단위 수 상한(VM 폴더 — 켜진 VM의 passthrough 장치·vGPU·MIG 인스턴스 하나 = 1, 여러 번, `POOL=none`은 해제)
     #[arg(long = "gpu", value_name = "POOL=N|POOL=none", value_parser = parse_gpu_quota)]
     gpus: Vec<(String, Option<u32>)>,
 }
@@ -453,7 +453,7 @@ pub(crate) enum FolderCmd {
         #[arg(long, value_enum)]
         kind: Option<Tree>,
     },
-    /// 폴더를 트리로 보인다.
+    /// 폴더를 트리로 표시한다.
     Tree {
         #[arg(long, value_enum)]
         kind: Option<Tree>,
@@ -463,8 +463,8 @@ pub(crate) enum FolderCmd {
         #[arg(long, value_enum, default_value = "vm")]
         kind: Tree,
     },
-    /// 폴더를 만든다(`/teamA/prod`면 `/teamA` 아래 `prod`). 부모의 `inventory.folder`가 필요하다. 기본은 공간이다(계획
-    /// 102 — 모든 노드가 `spaces-only`를 알면 서버가 다른 종류도 공간으로 만든다).
+    /// 폴더를 생성한다(`/teamA/prod`면 `/teamA` 아래 `prod`). 부모의 `inventory.folder`가 필요하다. 기본은 공간이다(계획
+    /// 102 — 모든 노드가 `spaces-only`를 지원하면 서버가 다른 종류도 공간으로 생성한다).
     Create {
         path: String,
         #[arg(long, value_enum, default_value = "workspace")]
@@ -472,14 +472,14 @@ pub(crate) enum FolderCmd {
         #[command(flatten)]
         quota: Box<QuotaArgs>,
     },
-    /// 폴더 이름을 바꾼다.
+    /// 폴더 이름을 변경한다.
     Rename {
         folder: String,
         name: String,
         #[arg(long, value_enum, default_value = "vm")]
         kind: Tree,
     },
-    /// 폴더를 다른 부모 아래로 옮긴다(`--to /`는 트리의 맨 위).
+    /// 폴더를 다른 부모 아래로 이동한다(`--to /`는 트리의 최상위).
     Move {
         folder: String,
         #[arg(long)]
@@ -487,21 +487,21 @@ pub(crate) enum FolderCmd {
         #[arg(long, value_enum, default_value = "vm")]
         kind: Tree,
     },
-    /// 빈 폴더를 지운다(자식 폴더나 리소스가 있으면 409 `folder_not_empty`).
+    /// 빈 폴더를 삭제한다(하위 폴더나 리소스가 있으면 409 `folder_not_empty`).
     Delete {
         folder: String,
         #[arg(long, value_enum, default_value = "vm")]
         kind: Tree,
     },
-    /// 종류 폴더를 공간으로(기본), 또는 공간을 종류 폴더로 바꾼다(계획 83). 공간으로는 부모가 루트·공간일 때, 되돌리기는
-    /// 담긴 것이 그 종류뿐일 때만 된다. 그 폴더의 `inventory.folder`가 필요하다.
+    /// 종류 폴더를 공간으로(기본), 또는 공간을 종류 폴더로 전환한다(계획 83). 공간으로는 부모가 루트·공간일 때, 반대로는
+    /// 포함된 것이 그 종류뿐일 때만 전환할 수 있다. 그 폴더의 `inventory.folder`가 필요하다.
     Convert {
         folder: String,
-        /// 바꿀 종류
+        /// 전환할 종류
         #[arg(long, value_enum, default_value = "workspace")]
         to: Tree,
     },
-    /// 리소스를 폴더로 옮기기
+    /// 리소스를 폴더로 이동
     Members {
         #[command(subcommand)]
         cmd: MembersCmd,
@@ -511,18 +511,18 @@ pub(crate) enum FolderCmd {
         #[command(subcommand)]
         cmd: QuotaCmd,
     },
-    /// 하위 트리 사용량과 이 폴더를 묶는 할당량(네트워크 폴더는 `network:/tenant`)
+    /// 하위 트리 사용량과 이 폴더에 적용되는 할당량(네트워크 폴더는 `network:/tenant`)
     Usage { folder: String },
-    /// 폴더의 하위 폴더와 자원(종류 섞어 이름순, 계획 83). `/`는 그 트리의 맨 위(`network:/`, `workspace:/`).
+    /// 폴더의 하위 폴더와 리소스(종류 구분 없이 이름순, 계획 83). `/`는 그 트리의 최상위(`network:/`, `workspace:/`).
     Contents {
         folder: String,
-        /// 하위 폴더에 든 것도
+        /// 하위 폴더에 포함된 것도
         #[arg(long)]
         deep: bool,
         /// 이 종류만(쉼표로: vm, template, network, router, floating-ip, load-balancer, storage-pool, node, node-group)
         #[arg(long)]
         kinds: Option<String>,
-        /// 이름에 이 글자가 든 것만
+        /// 이름에 이 문자열이 포함된 것만
         #[arg(long)]
         name: Option<String>,
     },
@@ -530,10 +530,10 @@ pub(crate) enum FolderCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum MembersCmd {
-    /// 리소스를 폴더 `DEST`로 옮긴다(`/`는 트리의 맨 위). 항목은 `vm/NAME`·`network/NAME`·`router/NAME`·
+    /// 리소스를 폴더 `DEST`로 이동한다(`/`는 트리의 최상위). 항목은 `vm/NAME`·`network/NAME`·`router/NAME`·
     /// `floating-ip/NAME`(`fip/NAME`)·`storage-pool/NAME`(`pool/NAME`)·`node/NAME`·`node-group/NAME`이고 모두 같은
     /// 트리여야 한다(네트워크·라우터·유동 IP는 네트워크 트리, 노드·노드 그룹은 호스트 트리). 공간(`workspace:/team-a`)에는
-    /// 여러 트리의 항목을 함께 옮길 수 있다. 항목마다 결과를 보인다.
+    /// 여러 트리의 항목을 함께 이동할 수 있다. 항목마다 결과를 표시한다.
     Move {
         dest: String,
         #[arg(required = true, value_name = "KIND/NAME")]
@@ -543,13 +543,13 @@ pub(crate) enum MembersCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum QuotaCmd {
-    /// 준 차원만 바꾼다(`none`은 그 차원을 지운다). 사용량보다 낮게 둘 수 있다(늘리는 쓰기만 막는다).
+    /// 지정한 항목만 변경한다(`none`은 그 항목의 상한을 해제한다). 사용량보다 낮게 설정할 수 있다(사용량을 늘리는 요청만 차단한다).
     Set {
         folder: String,
         #[command(flatten)]
         quota: Box<QuotaArgs>,
     },
-    /// 할당량을 지운다.
+    /// 할당량을 삭제한다.
     Clear { folder: String },
 }
 
@@ -1289,18 +1289,18 @@ pub(crate) enum RoleCmd {
     Get {
         role: String,
     },
-    /// 권한 이름 목록(역할과 토큰 범위에 쓴다)
+    /// 권한 이름 목록(역할과 토큰 범위에 사용한다)
     Privileges,
-    /// 사용자 정의 역할을 만든다(`cluster.admin`).
+    /// 사용자 정의 역할을 생성한다(`cluster.admin`).
     Create {
         name: String,
-        /// 권한 이름(`vm.power,vm.console`). `role privileges`가 목록을 보인다.
+        /// 권한 이름(`vm.power,vm.console`). `role privileges`로 목록을 확인한다.
         #[arg(long, required = true, value_delimiter = ',')]
         privileges: Vec<String>,
         #[arg(long, default_value = "")]
         description: String,
     },
-    /// 권한 목록을 바꾼다. 이 역할을 건 모든 grant가 바로 바뀐다.
+    /// 권한 목록을 변경한다. 이 역할을 사용하는 모든 grant에 즉시 적용된다.
     Set {
         role: String,
         #[arg(long, required = true, value_delimiter = ',')]
@@ -1309,7 +1309,7 @@ pub(crate) enum RoleCmd {
         #[arg(long)]
         description: Option<String>,
     },
-    /// 사용자 정의 역할을 지운다(grant가 쓰고 있으면 409 `role_in_use`).
+    /// 사용자 정의 역할을 삭제한다(grant가 사용 중이면 409 `role_in_use`).
     Delete {
         role: String,
     },
@@ -1412,19 +1412,19 @@ pub(crate) enum GroupCmd {
     Get {
         group: String,
     },
-    /// 로컬 그룹을 만든다(`cluster.admin`). 외부 그룹에 든 영역 사용자는 로그인 때 이 그룹에 든다.
+    /// 로컬 그룹을 생성한다(`cluster.admin`). 외부 그룹에 속한 영역 사용자는 로그인할 때 이 그룹에 포함된다.
     Create {
         name: String,
-        /// 멤버 사용자(이름이나 id). 여러 번 줄 수 있다.
+        /// 멤버 사용자(이름이나 id). 여러 번 지정할 수 있다.
         #[arg(long = "member")]
         members: Vec<String>,
-        /// 연결할 외부 그룹 `REALM:GROUP`(LDAP 그룹 DN, OIDC `groups` 값). 여러 번 줄 수 있다.
+        /// 연결할 외부 그룹 `REALM:GROUP`(LDAP 그룹 DN, OIDC `groups` 값). 여러 번 지정할 수 있다.
         #[arg(long = "external", value_parser = parse_external)]
         external: Vec<Value>,
         #[arg(long, default_value = "")]
         description: String,
     },
-    /// 멤버·외부 그룹·설명을 바꾼다(준 것만).
+    /// 멤버·외부 그룹·설명을 변경한다(지정한 것만).
     Set {
         group: String,
         #[arg(long)]
@@ -1438,7 +1438,7 @@ pub(crate) enum GroupCmd {
         #[arg(long)]
         description: Option<String>,
     },
-    /// 그룹을 지운다(grant가 쓰고 있으면 409 `group_in_use`).
+    /// 그룹을 삭제한다(grant가 사용 중이면 409 `group_in_use`).
     Delete {
         group: String,
     },
@@ -1584,7 +1584,7 @@ impl Principal {
 
 #[derive(Subcommand)]
 pub(crate) enum GrantCmd {
-    /// 볼 수 있는 grant(`cluster.admin`은 전부, 그 밖에는 자기·자기 그룹의 것과 `permission.modify`가 있는 대상의 것)
+    /// 볼 수 있는 grant(`cluster.admin`은 전부, 그 외에는 자신·자기 그룹의 것과 `permission.modify`가 있는 대상의 것)
     List {
         /// 이 대상의 것만
         #[arg(long)]
@@ -1592,7 +1592,7 @@ pub(crate) enum GrantCmd {
         #[command(flatten)]
         who: Principal,
     },
-    /// 주체에게 대상에서 역할을 준다. 루트는 `cluster.admin`, 그 밖에는 대상의 `permission.modify`가 필요하고 역할의
+    /// 주체에게 대상에 대한 역할을 부여한다. 루트는 `cluster.admin`, 그 외에는 대상의 `permission.modify`가 필요하고 역할의
     /// 권한을 그 대상에서 가지고 있어야 한다.
     Add {
         #[command(flatten)]
@@ -1603,7 +1603,7 @@ pub(crate) enum GrantCmd {
         /// `root`, 폴더(`/teamA`, `network:/lan`), `vm/NAME`, `network/NAME`, `storage-pool/NAME`
         #[arg(long)]
         on: String,
-        /// 하위 폴더와 그 안의 객체로 내려가지 않는다(폴더 자체에만).
+        /// 하위 폴더와 그 안의 객체로 상속하지 않는다(폴더 자체에만 적용).
         #[arg(long)]
         no_propagate: bool,
     },
@@ -1689,22 +1689,22 @@ fn target_query(t: &Value) -> String {
 pub(crate) enum PermCmd {
     /// 내 권한: 루트, 폴더마다(폴더 자체와 그 안의 것), 객체마다
     Mine,
-    /// 사용자의 대상 권한과 그 근거 grant(남의 것은 대상의 `permission.modify`가 필요하다)
+    /// 사용자의 대상 권한과 그 근거 grant(다른 사용자의 권한은 대상의 `permission.modify`가 필요하다)
     #[command(alias = "check")]
     Effective {
         /// `root`, 폴더(`/teamA`), `vm/NAME`, `network/NAME`, `storage-pool/NAME`
         object: String,
-        /// 사용자(이름이나 id). 없으면 나
+        /// 사용자(이름이나 id). 없으면 현재 사용자
         #[arg(long)]
         user: Option<String>,
-        /// 권한마다 근거(grant·전역 역할)를 보인다(계획 83).
+        /// 권한마다 근거(grant·전역 역할)를 표시한다(계획 83).
         #[arg(long)]
         sources: bool,
-        /// 폴더·루트 대상이면 그 자체 대신 그 안의 자원 권한(계획 83 `scope=contents`)
+        /// 폴더·루트 대상이면 그 자체 대신 그 안의 리소스 권한(계획 83 `scope=contents`)
         #[arg(long)]
         contents: bool,
     },
-    /// 대상에 닿는 grant와 그 사용자들(대상의 `permission.modify`가 필요하다)
+    /// 대상에 적용되는 grant와 그 사용자들(대상의 `permission.modify`가 필요하다)
     Who { object: String },
 }
 

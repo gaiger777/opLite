@@ -14,16 +14,16 @@ use crate::output::{cell, json as print_json};
 /// `node power-settings`
 #[derive(Subcommand)]
 pub(crate) enum PowerSettingsCmd {
-    /// 설정과 단계를 보인다.
+    /// 설정과 단계를 표시한다.
     Get { node: String },
-    /// 설정을 통째로 둔다(admin). 파일은 `{"wake": [...], "dpm": "auto|exclude", "standby_w": W}` JSON(`-`면 표준 입력,
-    /// `get --json`의 출력도 된다 — 그 `spec`을 쓰고 `revision`으로 `If-Match`).
+    /// 설정 전체를 교체한다(admin). 파일은 `{"wake": [...], "dpm": "auto|exclude", "standby_w": W}` JSON(`-`면 표준 입력,
+    /// `get --json`의 출력도 가능 — 그 `spec`을 사용하고 `revision`으로 `If-Match`).
     Set {
         node: String,
         #[arg(short = 'f', long = "file", value_name = "FILE")]
         file: PathBuf,
     },
-    /// 설정을 지운다(admin, 대기·깨우는 중이 아닐 때).
+    /// 설정을 삭제한다(admin, 대기·깨우는 중이 아닐 때).
     Delete { node: String },
 }
 

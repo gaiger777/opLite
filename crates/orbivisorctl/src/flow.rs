@@ -15,25 +15,25 @@ use crate::output::{cell, json as print_json, table};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum FlowCmd {
-    /// 흐름 관측 범위(어느 VM NIC의 새 연결을 언제까지 기록하나)
+    /// 흐름 관측 범위(어느 VM NIC의 신규 연결을 언제까지 기록할지)
     Watch {
         #[command(subcommand)]
         cmd: WatchCmd,
     },
-    /// 기록한 흐름(시간 칸 — UTC 정시 단위로 합침). 수가 큰 것부터
+    /// 기록한 흐름(시간 단위 — UTC 정시 기준으로 집계). 수가 큰 순
     List(ListArgs),
-    /// "지금" 흐름: 최근 `--minutes`분(기본 10)의 분 칸, 기본 상대마다
+    /// "지금" 흐름: 최근 `--minutes`분(기본 10)의 분 단위 집계, 기본은 상대별
     Top(TopArgs),
-    /// 기록된 흐름에서 보안 그룹을 제안한다(셈이 끝날 때까지 기다려 요약을 보인다)
+    /// 기록된 흐름에서 보안 그룹을 제안한다(계산이 완료될 때까지 대기한 뒤 요약을 표시한다)
     Suggest(SuggestArgs),
-    /// 보안 그룹 제안 보기·버리기
+    /// 보안 그룹 제안 조회·폐기
     Suggestion {
         #[command(subcommand)]
         cmd: SuggestionCmd,
     },
 }
 
-/// 읽을 범위(하나까지 — 없으면 볼 수 있는 모든 VM)와 거르기
+/// 읽을 범위(하나까지 — 없으면 볼 수 있는 모든 VM)와 필터
 #[derive(Debug, Clone, Args)]
 #[command(group(ArgGroup::new("read_scope").args(["vm", "folder", "network", "security_group"])))]
 pub(crate) struct ReadArgs {
@@ -43,18 +43,18 @@ pub(crate) struct ReadArgs {
     /// 이 VM 폴더(경로 `/prod` 또는 id)와 그 하위 폴더
     #[arg(long)]
     pub folder: Option<String>,
-    /// 이 네트워크에 붙은 NIC
+    /// 이 네트워크에 연결된 NIC
     #[arg(long)]
     pub network: Option<String>,
-    /// 이 보안 그룹을 건 NIC
+    /// 이 보안 그룹을 적용한 NIC
     #[arg(long)]
     pub security_group: Option<String>,
-    /// 묶기
+    /// 그룹 기준
     #[arg(long, value_parser = ["flow", "peer", "port", "vm-pair", "rule"])]
     pub group_by: Option<String>,
     #[arg(long, value_parser = ["in", "out"])]
     pub dir: Option<String>,
-    /// 판정(쉼표로 여럿: allow,deny,would_deny,observe)
+    /// 판정(쉼표로 여러 개: allow,deny,would_deny,observe)
     #[arg(long)]
     pub verdict: Option<String>,
     /// tcp·udp·icmp·icmpv6 또는 번호
@@ -71,10 +71,10 @@ pub(crate) struct ReadArgs {
 pub(crate) struct ListArgs {
     #[command(flatten)]
     pub read: ReadArgs,
-    /// 이 시각부터: `24h`·`7d`(지금에서 뺌), 유닉스 밀리초나 RFC 3339(기본 24시간 전)
+    /// 이 시각부터: `24h`·`7d`(현재 시각 기준 이전), 유닉스 밀리초나 RFC 3339(기본 24시간 전)
     #[arg(long)]
     pub since: Option<String>,
-    /// 이 시각까지(같은 형식, 기본 지금)
+    /// 이 시각까지(같은 형식, 기본 현재 시각)
     #[arg(long)]
     pub until: Option<String>,
 }
@@ -92,37 +92,37 @@ pub(crate) struct TopArgs {
 pub(crate) enum SuggestionCmd {
     /// 볼 수 있는 제안
     List,
-    /// 제안 하나: 묶음·규칙(확신도)·고치기·경고
+    /// 제안 하나: 그룹·규칙(신뢰도)·수정·경고
     Get { suggestion: String },
-    /// 버린다(이미 버렸거나 실패한 제안은 지운다)
+    /// 폐기한다(이미 폐기했거나 실패한 제안은 삭제한다)
     Dismiss { suggestion: String },
-    /// 기록된 흐름에 돌려 본다: 새 그룹을 집행하면 막힐 흐름·풀릴 흐름(그룹마다)
+    /// 기록된 흐름으로 시뮬레이션한다: 새 그룹을 집행하면 차단될 흐름·허용될 흐름(그룹별)
     Simulate {
         suggestion: String,
         #[command(flatten)]
         pick: PickArgs,
-        /// 다른 기간: 지금까지 `7d`·`36h`(기본: 제안의 기간)
+        /// 다른 기간: 현재까지 `7d`·`36h`(기본: 제안의 기간)
         #[arg(long, value_parser = parse_since)]
         since: Option<u64>,
     },
-    /// 적용한다(기본 기록만 — 막을 것을 기록하고 통과, 뒤에 `enforce`로 올림). 끝날 때까지 기다린다.
+    /// 적용한다(기본 기록 전용 — 차단할 연결을 기록하고 통과, 나중에 `enforce`로 전환). 완료될 때까지 대기한다.
     Apply {
         suggestion: String,
         #[command(flatten)]
         pick: PickArgs,
-        /// 새 그룹을 곧바로 집행으로
+        /// 새 그룹을 즉시 집행으로 적용
         #[arg(long)]
         enforce: bool,
-        /// 적용한 VM의 막힘을 지켜볼 일수(0이면 지켜보지 않음)
+        /// 적용한 VM의 차단을 모니터링할 일수(0이면 모니터링하지 않음)
         #[arg(long, default_value_t = 14, value_parser = clap::value_parser!(u16).range(0..=30))]
         monitor_days: u16,
-        /// 기다리지 않고 Task만 보인다
+        /// 기다리지 않고 Task만 표시한다
         #[arg(long)]
         no_wait: bool,
     },
-    /// 기록만으로 적용한 그룹을 집행으로 올린다
+    /// 기록 전용으로 적용한 그룹을 집행으로 전환한다
     Enforce { suggestion: String },
-    /// 선언형 SecurityGroup 문서(YAML)와 NIC에 걸 그룹(주석). 적용한 제안은 지금 그룹 그대로
+    /// 선언형 SecurityGroup 문서(YAML)와 NIC에 적용할 그룹(주석). 적용한 제안은 현재 그룹 그대로
     Manifest {
         suggestion: String,
         /// 새 그룹 문서의 모드(기본 audit)
@@ -131,13 +131,13 @@ pub(crate) enum SuggestionCmd {
     },
 }
 
-/// 묶음·고치기 고르기(없으면 모두)
+/// 그룹·수정 선택(없으면 전체)
 #[derive(Debug, Clone, Args)]
 pub(crate) struct PickArgs {
-    /// 이 묶음만(묶음 이름 — `suggestion get`의 GROUP에서 `sg-` 앞, 여럿)
+    /// 이 그룹만(그룹 이름 — `suggestion get`의 GROUP에서 `sg-` 앞, 여러 개)
     #[arg(long = "group", value_name = "NAME")]
     pub groups: Vec<String>,
-    /// 이 고치기만(고치기 열쇠, 여럿)
+    /// 이 수정만(수정 키, 여러 개)
     #[arg(long = "fix", value_name = "KEY")]
     pub fixes: Vec<String>,
 }
@@ -161,19 +161,19 @@ pub(crate) struct SuggestArgs {
     pub name: Option<String>,
     #[command(flatten)]
     pub scope: ScopeArgs,
-    /// 기간: 지금까지 `7d`·`36h`(기본: 7일, 관측이 늦게 시작했으면 그때부터)
+    /// 기간: 현재까지 `7d`·`36h`(기본: 7일, 관측이 늦게 시작했으면 그때부터)
     #[arg(long, value_parser = parse_since)]
     pub since: Option<u64>,
-    /// 묶기: `auto`(기본)·`label:<키>`·`folder`·`behavior`·`none`
+    /// 그룹 기준: `auto`(기본)·`label:<키>`·`folder`·`behavior`·`none`
     #[arg(long)]
     pub group_by: Option<String>,
-    /// 나가기 규칙도(+ 끝 out drop)
+    /// 아웃바운드 규칙도 포함(+ 마지막 out drop)
     #[arg(long)]
     pub egress: bool,
-    /// 막힌(막힐 뻔한) 흐름도 규칙으로(확신도 낮음)
+    /// 차단된(차단 예상) 흐름도 규칙으로 생성(신뢰도 낮음)
     #[arg(long)]
     pub include_denied: bool,
-    /// 셈을 기다리지 않는다
+    /// 계산을 기다리지 않는다
     #[arg(long)]
     pub no_wait: bool,
 }
@@ -196,11 +196,11 @@ pub(crate) fn parse_since(s: &str) -> Result<u64, String> {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum WatchCmd {
-    /// 관측을 만든다(범위는 하나, 기본 7일·최대 30일). 범위는 늘 다시 셈한다(폴더에 새로 든 VM도).
+    /// 관측을 생성한다(범위는 하나, 기본 7일·최대 30일). 범위는 항상 다시 계산한다(폴더에 새로 추가된 VM도 포함).
     Create(CreateArgs),
     /// 볼 수 있는 관측
     List,
-    /// 관측을 지금부터 `--days`일 뒤까지로(끝난 관측도 다시 켠다)
+    /// 관측을 지금부터 `--days`일 뒤까지 연장(종료된 관측도 다시 활성화한다)
     Extend {
         watch: String,
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..=30))]
@@ -221,33 +221,33 @@ pub(crate) struct CreateArgs {
     /// 관측 일수(1~30)
     #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u64).range(1..=30))]
     pub days: u64,
-    /// 막힌(그리고 막힐 뻔한) 연결만 기록한다.
+    /// 차단된(그리고 차단 예상) 연결만 기록한다.
     #[arg(long)]
     pub denied_only: bool,
     #[arg(long)]
     pub note: Option<String>,
 }
 
-/// 범위(칸 하나)
+/// 범위(항목 하나)
 #[derive(Debug, Clone, Args)]
 #[command(group(ArgGroup::new("scope").required(true).args(["vms", "folder", "network", "security_group", "labels"])))]
 pub(crate) struct ScopeArgs {
-    /// 이 VM들(이름 또는 id, 여럿)
+    /// 이 VM들(이름 또는 id, 여러 개)
     #[arg(long = "vm")]
     pub vms: Vec<String>,
     /// 이 VM 폴더(경로 `/prod` 또는 id)와 그 하위 폴더
     #[arg(long)]
     pub folder: Option<String>,
-    /// `--folder`의 하위 폴더는 빼고
+    /// `--folder`의 하위 폴더는 제외
     #[arg(long, requires = "folder", conflicts_with_all = ["vms", "network", "security_group", "labels"])]
     pub no_recursive: bool,
-    /// 이 네트워크에 붙은 NIC
+    /// 이 네트워크에 연결된 NIC
     #[arg(long)]
     pub network: Option<String>,
-    /// 이 보안 그룹을 건 NIC
+    /// 이 보안 그룹을 적용한 NIC
     #[arg(long)]
     pub security_group: Option<String>,
-    /// 레이블이 모두 맞는 VM(`k=v`, 여럿)
+    /// 레이블이 모두 일치하는 VM(`k=v`, 여러 개)
     #[arg(long = "label", value_parser = parse_label)]
     pub labels: Vec<(String, String)>,
 }

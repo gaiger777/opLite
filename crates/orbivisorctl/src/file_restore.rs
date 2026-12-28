@@ -22,38 +22,39 @@ const POLL: Duration = Duration::from_millis(500);
 
 #[derive(Subcommand)]
 pub(crate) enum FilesCmd {
-    /// 세션을 연다(이미 열려 있으면 그것). 세션 id를 보인다.
+    /// 세션을 연다(이미 열려 있으면 그 세션을 사용). 세션 id를 표시한다.
     Open {
         backup: String,
-        /// 도우미가 디스크를 다 찾을 때까지(`ready`) 기다린다.
+        /// 도우미가 디스크를 모두 검색할 때까지(`ready`) 대기한다.
         #[arg(long)]
         wait: bool,
     },
     /// 백업의 볼륨(디스크·파티션·LVM 논리 볼륨)과 파일시스템
     Volumes { backup: String },
-    /// 디렉터리 나열. 경로는 `VOLUME:/dir`(볼륨만 주면 루트)
+    /// 디렉터리 목록. 경로는 `VOLUME:/dir`(볼륨만 지정하면 루트)
     Ls {
         backup: String,
         #[arg(value_name = "VOLUME:/PATH")]
         path: String,
-        /// 모드·소유자·크기·수정 시각도
+        /// 모드·소유자·크기·수정 시각도 표시
         #[arg(short, long)]
         long: bool,
     },
-    /// 파일·디렉터리를 내려받는다(여럿·디렉터리는 zip, `--format tar.gz`는 권한·링크 보존). 진행은 표준 오류에.
+    /// 파일·디렉터리를 다운로드한다(여러 개·디렉터리는 zip, `--format tar.gz`는 권한·링크 보존). 진행 상황은 표준 오류로 출력.
     Get {
         backup: String,
         /// 같은 볼륨의 `VOLUME:/path`(여러 개)
         #[arg(value_name = "VOLUME:/PATH", required = true)]
         paths: Vec<String>,
-        /// 쓸 파일(`-`면 표준 출력). 없으면 서버가 정한 이름으로 지금 디렉터리에(`-o`는 전역 출력 형식이라 wget처럼 `-O`)
+        /// 저장할 파일(`-`면 표준 출력). 없으면 서버가 정한 이름으로 현재 디렉터리에 저장(`-o`는 전역 출력 형식이라 wget처럼
+        /// `-O` 사용)
         #[arg(short = 'O', long, value_name = "FILE")]
         out_file: Option<String>,
         #[arg(long, value_enum, default_value_t = FormatArg::Auto)]
         format: FormatArg,
     },
-    /// 실행 중인 VM 안으로 되돌려 쓴다(게스트 에이전트 `guest-file-*` — 디렉터리·덮어쓰기는 `guest-exec`도). 소유자·모드·
-    /// 시각은 되돌리지 않는다.
+    /// 실행 중인 VM 내부로 복원한다(게스트 에이전트 `guest-file-*` — 디렉터리·덮어쓰기는 `guest-exec`도 사용).
+    /// 소유자·모드·시각은 복원하지 않는다.
     Restore {
         backup: String,
         /// 같은 볼륨의 `VOLUME:/path`(여러 개)
@@ -62,22 +63,22 @@ pub(crate) enum FilesCmd {
         /// 대상 VM(실행 중, 게스트 에이전트 채널)
         #[arg(long)]
         vm: String,
-        /// 게스트 안 대상 디렉터리(Linux `/srv/restored`, Windows `C:\restored`)
+        /// 게스트 내 대상 디렉터리(Linux `/srv/restored`, Windows `C:\restored`)
         #[arg(long = "to", value_name = "DIR")]
         to: String,
-        /// 같은 이름이 있을 때: keep(`.restored-…`로 새 이름), skip, overwrite(임시 파일에 다 쓴 뒤 바꿔 넣음)
+        /// 같은 이름이 있을 때: keep(`.restored-…`로 새 이름), skip, overwrite(임시 파일에 모두 기록한 뒤 교체)
         #[arg(long, value_enum, default_value_t = ConflictArg::Keep)]
         conflict: ConflictArg,
-        /// Task가 끝날 때까지 기다린다.
+        /// Task가 완료될 때까지 대기한다.
         #[arg(long)]
         wait: bool,
     },
-    /// 열린 세션(자기 것, `--all`이면 모두 — admin)
+    /// 열린 세션(본인 세션, `--all`이면 전체 — admin)
     Sessions {
         #[arg(long)]
         all: bool,
     },
-    /// 세션을 닫는다(세션 id 또는 백업 — 그 백업의 자기 세션)
+    /// 세션을 닫는다(세션 id 또는 백업 — 그 백업의 본인 세션)
     Close {
         #[arg(value_name = "BACKUP|SESSION")]
         target: String,

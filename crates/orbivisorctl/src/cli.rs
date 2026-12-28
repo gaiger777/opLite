@@ -49,10 +49,10 @@ use crate::two_factor::{TwoFactorCmd, ask_terminal, second_step, two_factor};
     about = "Orbivisor command-line client"
 )]
 struct Cli {
-    /// 로그인 정보 파일 (기본: ~/.config/orbivisor/orbivisorctl.json — 없으면 옛 ~/.config/opl/oplctl.json을 읽는다)
+    /// 로그인 정보 파일 (기본: ~/.config/orbivisor/orbivisorctl.json — 없으면 이전 ~/.config/opl/oplctl.json을 읽는다)
     #[arg(long, global = true, env = "ORBIVISOR_CONFIG")]
     config: Option<PathBuf>,
-    /// API 주소. 로그인할 때 저장한 주소 대신 쓴다.
+    /// API 주소. 로그인할 때 저장한 주소 대신 사용한다.
     #[arg(long, global = true, env = "ORBIVISOR_SERVER")]
     server: Option<String>,
     #[arg(short, long, global = true, value_enum, default_value = "table")]
@@ -73,11 +73,11 @@ enum Output {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// 로그인해 API 토큰을 만들고 저장한다.
+    /// 로그인해 API 토큰을 생성하고 저장한다.
     Login(LoginArgs),
-    /// 저장한 API 토큰을 지운다(login이 만든 토큰 `oplctl-…`이면 서버에서도).
+    /// 저장한 API 토큰을 삭제한다(login이 생성한 토큰 `oplctl-…`이면 서버에서도).
     Logout,
-    /// 클러스터 만들기, 노드 합류와 탈퇴, 상태
+    /// 클러스터 생성, 노드 합류와 탈퇴, 상태
     Cluster {
         #[command(subcommand)]
         cmd: ClusterCmd,
@@ -86,24 +86,24 @@ enum Cmd {
         #[command(subcommand)]
         cmd: NodeCmd,
     },
-    /// 노드 그룹(계획 94): 이름 있는 노드 묶음(손·레이블·GPU 자동). 배치 규칙·HA 그룹·GPU 풀·VM 배치가 가리키고, `--reserve`는
-    /// 그룹 노드를 GPU VM에 아낀다.
+    /// 노드 그룹(계획 94): 이름을 지정한 노드 그룹(수동·레이블·GPU 자동). 배치 규칙·HA 그룹·GPU 풀·VM 배치가 참조하고, `--reserve`는
+    /// 그룹 노드를 GPU VM용으로 예약한다.
     NodeGroup {
         #[command(subcommand)]
         cmd: crate::node_group::NodeGroupCmd,
     },
     /// 디스크 암호화 키 공급자(계획 103): 내장(노드의 KEK + 종이 복구 키)·KMIP(외부 KMS). 암호화 VM·볼륨은 `vm create
-    /// --encrypt`·`volume create --encrypt`, 있는 VM은 `vm encrypt|decrypt`.
+    /// --encrypt`·`volume create --encrypt`, 기존 VM은 `vm encrypt|decrypt`.
     KeyProvider {
         #[command(subcommand)]
         cmd: crate::key_provider::KeyProviderCmd,
     },
-    /// 보안 기준 점검(계획 104): 노드·VM·클러스터 설정의 점수와 고칠 것. 잠금 모드는 `settings lockdown`.
+    /// 보안 기준 점검(계획 104): 노드·VM·클러스터 설정의 점수와 해결할 항목. 잠금 모드는 `settings lockdown`.
     Security {
         #[command(subcommand)]
         cmd: crate::security::SecurityCmd,
     },
-    /// GPU(계획 94): 클러스터 GPU 표, GPU 풀(passthrough·vgpu·mig). VM은 `vm create --gpu POOL[:PROFILE]`로 청한다.
+    /// GPU(계획 94): 클러스터 GPU 표, GPU 풀(passthrough·vgpu·mig). VM은 `vm create --gpu POOL[:PROFILE]`로 요청한다.
     Gpu {
         #[command(subcommand)]
         cmd: crate::gpu::GpuCmd,
@@ -112,31 +112,31 @@ enum Cmd {
         #[command(subcommand)]
         cmd: PoolCmd,
     },
-    /// Orbivisor가 노드에 설치·구성하는 Ceph: 부트스트랩, 모니터·매니저·OSD 더하기, RBD 풀 만들기, 상태(admin만
-    /// 바꾼다). 바깥 Ceph는 `pool create --rbd`로 쓴다.
+    /// Orbivisor가 노드에 설치·구성하는 Ceph: 부트스트랩, 모니터·매니저·OSD 추가, RBD 풀 생성, 상태(변경은 admin만).
+    /// 외부 Ceph는 `pool create --rbd`로 사용한다.
     Ceph {
         #[command(subcommand)]
         cmd: CephCmd,
     },
-    /// Orbivisor가 노드에 설치·구성하는 OVN(SDN): 켜기·끄기와 자동 관리, 첫 중앙 세우기, 중앙 더하기·빼기, chassis 설치,
-    /// 상태(admin만 바꾼다)
+    /// Orbivisor가 노드에 설치·구성하는 OVN(SDN): 활성화·비활성화와 자동 관리, 첫 중앙 노드 구성, 중앙 노드 추가·제거, chassis 설치,
+    /// 상태(변경은 admin만)
     Sdn {
         #[command(subcommand)]
         cmd: SdnCmd,
     },
-    /// VM NIC가 연결하는 네트워크(노드에 미리 만든 Linux 브리지, orbivisord가 만드는 VXLAN 네트워크, OVN 논리 스위치인
+    /// VM NIC가 연결하는 네트워크(노드에 미리 생성한 Linux 브리지, orbivisord가 생성하는 VXLAN 네트워크, OVN 논리 스위치인
     /// SDN 네트워크)
     Network {
         #[command(subcommand)]
         cmd: NetworkCmd,
     },
-    /// 네트워크 영역(계획 107): 네트워크가 펼쳐지는 곳 — 노드의 Linux 브리지(VLAN)·커널 VXLAN·OVN 오버레이·OVN 물리망.
-    /// 네트워크는 `network create NAME --zone Z`로 영역 안에 만든다. 이미 있는 네트워크의 영역은 리더가 만든다.
+    /// 네트워크 영역(계획 107): 네트워크가 구성되는 범위 — 노드의 Linux 브리지(VLAN)·커널 VXLAN·OVN 오버레이·OVN 물리 네트워크.
+    /// 네트워크는 `network create NAME --zone Z`로 영역 안에 생성한다. 기존 네트워크의 영역은 리더가 생성한다.
     Zone {
         #[command(subcommand)]
         cmd: crate::zone::ZoneCmd,
     },
-    /// SDN 라우터(계획 66): 오버레이 SDN 네트워크를 잇고 공급자 네트워크로 나가는 OVN 분산 라우터, 게이트웨이 HA, SNAT
+    /// SDN 라우터(계획 66): 오버레이 SDN 네트워크를 연결하고 공급자 네트워크로 나가는 OVN 분산 라우터, 게이트웨이 HA, SNAT
     Router {
         #[command(subcommand)]
         cmd: crate::routing::RouterCmd,
@@ -146,12 +146,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::routing::FipCmd,
     },
-    /// 부하 분산기(계획 67): OVN Load_Balancer로 VIP 하나를 VM NIC·주소 여럿에 L4(TCP·UDP)로, 건강 검사·바깥 VIP
+    /// 로드 밸런서(계획 67): OVN Load_Balancer로 VIP 하나를 여러 VM NIC·주소에 L4(TCP·UDP)로 분산, 상태 검사·외부 VIP
     Lb {
         #[command(subcommand)]
         cmd: crate::lb::LbCmd,
     },
-    /// VM NIC에 거는 방화벽 규칙 묶음. 단순 NIC는 nftables가 있는 노드가, SDN NIC는 OVN ACL이 적용한다.
+    /// VM NIC에 적용하는 방화벽 규칙 그룹. 단순 NIC는 nftables가 있는 노드가, SDN NIC는 OVN ACL이 적용한다.
     SecurityGroup {
         #[command(subcommand)]
         cmd: SecurityGroupCmd,
@@ -160,7 +160,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: VolumeCmd,
     },
-    /// 설치 매체(ISO 이미지): 올리기, URL에서 받기, 목록과 쓰는 VM, 지우기. VM에는 `vm cdrom`으로 넣는다.
+    /// 설치 매체(ISO 이미지): 업로드, URL에서 다운로드, 목록과 사용 중인 VM, 삭제. VM에는 `vm cdrom`으로 연결한다.
     Iso {
         #[command(subcommand)]
         cmd: IsoCmd,
@@ -169,117 +169,118 @@ enum Cmd {
         #[command(subcommand)]
         cmd: VmCmd,
     },
-    /// 게스트 CPU 모델·플래그와 클러스터 CPU 기준: 쓸 수 있는 모델, 플래그, 기준
+    /// 게스트 CPU 모델·플래그와 클러스터 CPU 기준: 사용할 수 있는 모델, 플래그, 기준
     Cpu {
         #[command(subcommand)]
         cmd: CpuCmd,
     },
-    /// 템플릿(켤 수 없는 원본 VM): 바꾸기·되돌리기, 목록, 배포(연결 복제·여러 VM)
+    /// 템플릿(시작할 수 없는 원본 VM): 템플릿으로 전환·VM으로 되돌리기, 목록, 배포(연결 복제·여러 VM)
     Template {
         #[command(subcommand)]
         cmd: TemplateCmd,
     },
-    /// 이미지 라이브러리: 잘 알려진 클라우드 이미지 카탈로그, 받기(→ 템플릿), 관리자 항목
+    /// 이미지 라이브러리: 잘 알려진 클라우드 이미지 카탈로그, 다운로드(→ 템플릿), 관리자 항목
     Image {
         #[command(subcommand)]
         cmd: ImageCmd,
     },
-    /// HA 그룹: HA VM을 놓고 복구할 노드와 우선순위
+    /// HA 그룹: HA VM을 배치하고 복구할 노드와 우선순위
     HaGroup {
         #[command(subcommand)]
         cmd: HaGroupCmd,
     },
-    /// HA 검사: 노드가 링크·핑·스토리지 풀 경로를 검사하고, 오래 실패하면 리더가 HA VM을 옮기거나 노드를
-    /// 끈다.
+    /// HA 검사: 노드가 링크·핑·스토리지 풀 경로를 검사하고, 오래 실패하면 리더가 HA VM을 이동하거나 노드를
+    /// 정지한다.
     HaCheck {
         #[command(subcommand)]
         cmd: HaCheckCmd,
     },
-    /// 배치 규칙: VM끼리(같은 노드·다른 노드)나 VM과 노드(이 노드들 중·이 노드들은 안 됨). hard 규칙은
-    /// 조건이고 soft 규칙은 벌점이다.
+    /// 배치 규칙: VM끼리(같은 노드·다른 노드)나 VM과 노드(이 노드들 중에서만·이 노드들은 제외). hard 규칙은
+    /// 필수 조건이고 soft 규칙은 벌점이다.
     PlacementRule {
         #[command(subcommand)]
         cmd: PlacementRuleCmd,
     },
-    /// 최적 배치: 노드 부하(리더가 리스로 받은 요약), 점수 정책과 최적 배치 설정
+    /// 최적 배치: 노드 부하(리더가 리스로 수신한 요약), 점수 정책과 최적 배치 설정
     Placement {
         #[command(subcommand)]
         cmd: PlacementCmd,
     },
-    /// HA의 N+1 판정(계획 81): 노드 하나하나가 죽으면 못 켜는 HA VM·넘치는 노드
+    /// HA의 N+1 판정(계획 81): 노드마다 장애가 발생했을 때 시작할 수 없는 HA VM·용량을 초과하는 노드
     Ha {
         #[command(subcommand)]
         cmd: crate::simulate::HaCmd,
     },
-    /// DPM(계획 93): 한가할 때 비투표 노드를 대기에 넣고 필요하면 깨운다 — 상태·설정·미리 보기·추천 적용
+    /// DPM(계획 93): 부하가 낮을 때 비투표 노드를 대기 상태로 전환하고 필요하면 깨운다 — 상태·설정·미리 보기·추천 적용
     Dpm {
         #[command(subcommand)]
         cmd: crate::dpm::DpmCmd,
     },
-    /// AI 운영 도우미에게 묻는다(계획 84): 답과 근거 목록(누르면 그 화면), 바꾸기는 서버 미리 보기로 만든 제안 카드로만 —
-    /// `ai approve`로 사람이 승인해야 적용된다. 진행 줄은 표준 오류가 터미널일 때만, Ctrl-C는 질문을 멈춘다.
+    /// AI 도우미에 질문한다(계획 84): 답변과 근거 목록(누르면 해당 화면), 변경은 서버 미리 보기로 생성한 제안 카드로만 —
+    /// `ai approve`로 사용자가 승인해야 적용된다. 진행 표시는 표준 오류가 터미널일 때만, Ctrl-C는 질문을 중지한다.
     Ask(crate::ask::AskArgs),
-    /// AI 운영 도우미의 대화·제안·사용량·설정(계획 84)
+    /// AI 도우미의 대화·제안·사용량·설정(계획 84)
     Ai {
         #[command(subcommand)]
         cmd: crate::ask::AiCmd,
     },
-    /// "이것을 하면?"(계획 81, 읽기 전용): 노드 장애·영역 장애·VM 더하기·노드 더하기·비우기, 겹친 질문은 `-f steps.yaml`
+    /// 가정 분석(계획 81, 읽기 전용): 노드 장애·영역 장애·VM 추가·노드 추가·비우기, 여러 단계를 결합한 분석은 `-f steps.yaml`
     Simulate(crate::simulate::SimulateArgs),
-    /// SAN 연결(계획 181): 노드 준비, 배열의 LUN 훑어보기, 공유 볼륨 그룹 만들기
+    /// SAN 연결(계획 181): 노드 준비, 스토리지 배열의 LUN 검색, 공유 볼륨 그룹 생성
     San {
         #[command(subcommand)]
         cmd: crate::san::SanCmd,
     },
-    /// 저장하기 전에 무엇이 끊기고 멈추는지(계획 180, 읽기 전용): 노드 끄기, 라우터·유동 IP·LB 지우기, 그 밖의 바뀜은
-    /// `-f changes.yaml`. 끝 코드: 영향 없음 0, 있음 2(`--strict`면 모르는 것이 있어도 2)
+    /// 저장하기 전에 무엇이 끊기고 중지되는지 확인(계획 180, 읽기 전용): 노드 정지, 라우터·유동 IP·LB 삭제, 그 밖의 변경은
+    /// `-f changes.yaml`. 종료 코드: 영향 없음 0, 있음 2(`--strict`면 알 수 없는 항목이 있어도 2)
     Rehearse(crate::rehearse::RehearseArgs),
-    /// 노드마다 할당·사용(vCPU·오버커밋·CPU 사용률, 메모리, 로컬 풀 프로비전)과 공유 풀(계획 75 `GET /capacity`). 오버커밋
-    /// 한도가 있으면(계획 86) 노드마다 "vCPU allocated 3 / 32 (8 threads × 4.0, cluster)"와 넘침
+    /// 노드마다 할당·사용(vCPU·오버커밋·CPU 사용률, 메모리, 로컬 풀 프로비저닝)과 공유 풀(계획 75 `GET /capacity`). 오버커밋
+    /// 한도가 있으면(계획 86) 노드마다 "vCPU allocated 3 / 32 (8 threads × 4.0, cluster)"와 초과 여부
     Capacity,
-    /// 오버커밋 한도(계획 86): 바꾸면 무엇이 바뀌나 미리 보기(읽기 전용). 값을 바꾸려면 `settings set overcommit.cpu=…`·
+    /// 오버커밋 한도(계획 86): 변경할 때의 영향 미리 보기(읽기 전용). 값을 변경하려면 `settings set overcommit.cpu=…`·
     /// `node overcommit`
     Overcommit {
         #[command(subcommand)]
         cmd: OvercommitCmd,
     },
-    /// 용량 예측(계획 81 `GET /forecast`): 클러스터·노드·풀의 하루 값 추세와 주의(80 %)·가득이 되는 날(80 % 구간)
+    /// 용량 예측(계획 81 `GET /forecast`): 클러스터·노드·풀의 일별 값 추세와 주의(80 %)·가득 차는 날(80 % 구간)
     Forecast {
-        /// 직선을 맞추는 창(일): 14, 28, 56, 91
+        /// 추세선 계산 기간(일): 14, 28, 56, 91
         #[arg(long, default_value_t = 28)]
         window: u32,
-        /// "만약" 할당 vCPU 기준 = 공유 스레드 × 이 비율. 주지 않으면 설정 `overcommit`의 비율(설정이 없으면 4)
+        /// 가정에 사용할 할당 vCPU 기준 = 공유 스레드 × 이 비율. 지정하지 않으면 설정 `overcommit`의 비율(설정이 없으면 4)
         #[arg(long)]
         vcpu_ratio: Option<f64>,
     },
-    /// VM 백업(백업 풀에 담은 디스크 복사본과 VM 설정)과 복원
+    /// VM 백업(백업 풀에 저장한 디스크 복사본과 VM 설정)과 복원
     Backup {
         #[command(subcommand)]
         cmd: BackupCmd,
     },
-    /// 백업 저장소(계획 68): 중복 제거 청크 저장소(백업 풀 안·S3), 암호화 키, GC·검증, DR(읽기 전용 붙이기·넘겨받기)
+    /// 백업 저장소(계획 68): 중복 제거 청크 저장소(백업 풀 안·S3), 암호화 키, GC·검증, DR(읽기 전용 연결·소유권 가져오기)
     BackupStore {
         #[command(subcommand)]
         cmd: crate::backup_store::BackupStoreCmd,
     },
-    /// 백업 작업: 정한 시각(UTC)에 고른 VM들을 백업하고 보존 규칙대로 옛 백업을 지운다.
+    /// 백업 작업: 지정한 시각(UTC)에 선택한 VM들을 백업하고 보존 규칙대로 이전 백업을 삭제한다.
     BackupJob {
         #[command(subcommand)]
         cmd: BackupJobCmd,
     },
-    /// DR 오케스트레이션(계획 76): 복구 계획(부팅 그룹·네트워크 맵·IP), 시험 장애 조치·장애 조치·뒷정리·취소, 실행 기록,
-    /// RPO/RTO 보고, 되돌리기용 백업 작업
+    /// DR 오케스트레이션(계획 76): 복구 계획(부팅 그룹·네트워크 맵·IP), 테스트 장애 조치·장애 조치·정리·취소, 실행 기록,
+    /// RPO/RTO 보고, 페일백용 백업 작업
     Dr {
         #[command(subcommand)]
         cmd: crate::dr::DrCmd,
     },
-    /// 복구 시험(계획 108): 백업을 격리된 거품 네트워크에 복원해 켜 본 시험의 목록·보기·취소·뒷정리·지우기, 켜 둔 VM(격리
-    /// 복원)을 운영으로 넘기기. 시작은 `backup check`·`backup recovery-points --check`·`backup restore --isolated`.
+    /// 복구 테스트(계획 108): 백업을 격리된 버블 네트워크에 복원해 시작한 테스트의 목록·보기·취소·정리·삭제, 켜 둔 VM(격리
+    /// 복원)을 운영으로 전환. 시작은 `backup check`·`backup recovery-points --check`·`backup restore --isolated`.
     RecoveryCheck {
         #[command(subcommand)]
         cmd: crate::recovery_check::RecoveryCheckCmd,
     },
-    /// 라이브 마이그레이션 입장 제어(계획 118): 도는·기다리는 이동과 노드마다의 이동망, 설정(동시 수·비율·이동망)
+    /// 라이브 마이그레이션 동시 실행 제한(계획 118): 실행·대기 중인 마이그레이션과 노드별 마이그레이션 네트워크,
+    /// 설정(동시 수·비율·마이그레이션 네트워크)
     Migrations {
         #[command(subcommand)]
         cmd: crate::upgrade::MigrationsCmd,
@@ -289,28 +290,28 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ImportCmd,
     },
-    /// VMware 이전(계획 72): 저장한 vCenter·ESXi 연결과 인벤토리, 여러 VM의 이전 계획·미리 확인
+    /// VMware 이전(계획 72): 저장한 vCenter·ESXi 연결과 인벤토리, 여러 VM의 이전 계획·사전 점검
     Vmware {
         #[command(subcommand)]
         cmd: crate::vmware::VmwareCmd,
     },
-    /// 클러스터 상태 백업(계획 143): 설정·봉인 키·지금 백업·파일 목록·내려받기(admin)
+    /// 클러스터 상태 백업(계획 143): 설정·봉인 키·지금 백업·파일 목록·다운로드(admin)
     StateBackup {
         #[command(subcommand)]
         cmd: crate::state_backup::StateBackupCmd,
     },
-    /// 스마트 랙 PDU(계획 123): 콘센트 전력 읽기(SNMPv3·Redfish)와 깨우기용 콘센트 제어 계정
+    /// 스마트 랙 PDU(계획 123): 콘센트 전력 읽기(SNMPv3·Redfish)와 노드 깨우기용 콘센트 제어 계정
     Pdu {
         #[command(subcommand)]
         cmd: crate::pdu::PduCmd,
     },
-    /// ACME 인증서(계획 73): 계정·DNS-01 공급자·인증서(노드마다·공유), 지금 갱신
+    /// ACME 인증서(계획 73): 계정·DNS-01 공급자·인증서(노드별·공유), 지금 갱신
     Cert {
         #[command(subcommand)]
         cmd: crate::cert::CertCmd,
     },
-    /// 하위 명령 없이: 지금 클러스터를 매니페스트 YAML로 내보낸다(계획 73). 하위 명령은 VM 내보내기(OVA/OVF, 계획 72):
-    /// 목록·보기·내려받기·지우기(만들기는 `vm export`)
+    /// 하위 명령 없이: 현재 클러스터를 매니페스트 YAML로 내보낸다(계획 73). 하위 명령은 VM 내보내기(OVA/OVF, 계획 72):
+    /// 목록·보기·다운로드·삭제(생성은 `vm export`)
     #[command(args_conflicts_with_subcommands = true)]
     Export {
         #[command(subcommand)]
@@ -318,23 +319,23 @@ enum Cmd {
         #[command(flatten)]
         manifests: crate::declarative::ExportArgs,
     },
-    /// 매니페스트 파일을 계획해 보이고 묻고 적용한다(계획 73 — 서버가 계획한다, 다시 적용하면 바뀐 것만).
+    /// 매니페스트 파일의 계획을 표시하고 확인을 받아 적용한다(계획 73 — 서버가 계획한다, 다시 적용하면 변경된 것만).
     Apply(crate::declarative::ApplyArgs),
-    /// 매니페스트와 클러스터의 차이(끝 코드 0 같음, 1 다름, 2 오류 — CI에서 쓴다)
+    /// 매니페스트와 클러스터의 차이(종료 코드 0 같음, 1 다름, 2 오류 — CI에서 사용한다)
     Diff(crate::declarative::Files),
-    /// 적용하지 않고 계획만 보인다(`--out`이면 저장해 `apply --plan`으로 그대로 적용한다).
+    /// 적용하지 않고 계획만 표시한다(`--out`이면 저장해 `apply --plan`으로 그대로 적용한다).
     Plan(crate::declarative::PlanArgs),
-    /// 적용 묶음(계획 73): 마지막 선언을 기억하는 이름
+    /// 적용 세트(계획 73): 마지막 선언을 기억하는 이름
     Set {
         #[command(subcommand)]
         cmd: crate::declarative::SetCmd,
     },
-    /// 설정 이력(계획 73): 누가·언제·어디서·왜 바꿨나(`history show`는 줄 하나의 비교)
+    /// 설정 이력(계획 73): 누가·언제·어디서·왜 변경했는지(`history show`는 이력 항목 하나의 비교)
     History(crate::history::HistoryArgs),
-    /// 사용량(계획 87): VM별 기간 합(vCPU·메모리·디스크 GiB·시간, CPU 초, 받은/보낸 바이트·패킷), `usage vm`·`usage folders`·
+    /// 사용량(계획 87): VM별 기간 합계(vCPU·메모리·디스크 GiB·시간, CPU 초, 수신/송신 바이트·패킷), `usage vm`·`usage folders`·
     /// `usage volumes --unattached`, `-o csv`는 결정적 내보내기
     Usage(crate::usage::UsageArgs),
-    /// 에너지(계획 93-2): 클러스터 지금 W·오늘/이번 달 kWh·탄소, `energy history [--node N] [--range …] [--recompute]`,
+    /// 에너지(계획 93-2): 클러스터 현재 W·오늘/이번 달 kWh·탄소, `energy history [--node N] [--range …] [--recompute]`,
     /// `energy carbon set --intensity G [--timezone TZ] [--schedule-file F] [--pue X]`
     Energy(crate::energy::EnergyArgs),
     /// 흐름 관측(계획 89): `flow watch create|list|extend|delete`
@@ -342,16 +343,16 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::flow::FlowCmd,
     },
-    /// 쿠버네티스 연동(계획 88): `k8s credentials create <클러스터>`는 구성 요소 자격(폴더·사용자·울타리 토큰·Secret YAML)
+    /// Kubernetes 연동(계획 88): `k8s credentials create <클러스터>`는 구성 요소 자격 증명(폴더·사용자·범위 제한 토큰·Secret YAML)
     K8s {
         #[command(subcommand)]
         cmd: crate::k8s::K8sCmd,
     },
-    /// 설정 되돌리기(계획 73): 리소스 하나를 이력 줄로(지운 것은 같은 id로 살림), 또는 `--at`으로 여러 개를 한 시점으로
+    /// 설정 복원(계획 73): 리소스 하나를 이력 항목으로(삭제한 것은 같은 id로 복원), 또는 `--at`으로 여러 개를 한 시점으로
     Restore(crate::history::RestoreArgs),
-    /// 적용 묶음의 드리프트(선언과 실제의 차이·누가 바꿨나) — 끝 코드 0 없음, 1 있음
+    /// 적용 세트의 드리프트(선언과 실제의 차이·변경한 사용자) — 종료 코드 0 없음, 1 있음
     Drift {
-        /// 이 묶음만
+        /// 이 세트만
         set: Option<String>,
     },
     Task {
@@ -366,12 +367,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: TokenCmd,
     },
-    /// 인벤토리 폴더(VM·네트워크·스토리지 풀 트리), 리소스 옮기기, 할당량과 사용량
+    /// 인벤토리 폴더(VM·네트워크·스토리지 풀 트리), 리소스 이동, 할당량과 사용량
     Folder {
         #[command(subcommand)]
         cmd: FolderCmd,
     },
-    /// 역할: 내장(admin·operator·viewer·auditor)과 권한 목록으로 만든 사용자 정의 역할
+    /// 역할: 내장(admin·operator·viewer·auditor)과 권한 목록으로 생성한 사용자 정의 역할
     Role {
         #[command(subcommand)]
         cmd: RoleCmd,
@@ -381,12 +382,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: GroupCmd,
     },
-    /// 권한 주기: (사용자·그룹, 역할, 루트·폴더·객체). 하위로 내려간다(propagate).
+    /// 권한 부여: (사용자·그룹, 역할, 루트·폴더·객체). 하위로 상속된다(propagate).
     Grant {
         #[command(subcommand)]
         cmd: GrantCmd,
     },
-    /// 유효 권한: 내 것, 사용자의 대상 권한과 근거, 대상에 닿는 사람
+    /// 유효 권한: 내 권한, 사용자의 대상 권한과 근거, 대상에 접근할 수 있는 사용자
     Perm {
         #[command(subcommand)]
         cmd: PermCmd,
@@ -397,7 +398,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: TwoFactorCmd,
     },
-    /// 인증 영역(admin만): 바깥 LDAP 디렉터리나 OIDC IdP로 로그인하게 한다.
+    /// 인증 영역(admin만): 외부 LDAP 디렉터리나 OIDC IdP로 로그인할 수 있게 한다.
     Realm {
         #[command(subcommand)]
         cmd: RealmCmd,
@@ -407,22 +408,22 @@ enum Cmd {
         #[command(subcommand)]
         cmd: SettingsCmd,
     },
-    /// 구독 키와 상태(옛 명령 — 키 하나). 여러 키·코어 기준은 `license`.
+    /// 구독 키와 상태(이전 명령 — 키 하나). 여러 키·코어 기준은 `license`.
     Subscription {
         #[command(subcommand)]
         cmd: SubscriptionCmd,
     },
-    /// 라이선스: 키 목록(여러 키의 합), 사용/권리, 유예, 노드 더하기 검사, 사용 보고서, 클러스터 ID
+    /// 라이선스: 키 목록(여러 키의 합계), 사용/권리, 유예, 노드 추가 검사, 사용 보고서, 클러스터 ID
     License {
         #[command(subcommand)]
         cmd: crate::license::LicenseCmd,
     },
-    /// 취약점 권고 파일(계획 143-5b): 서명된 파일 가져오기, 요약, 노드 판 대조
+    /// 취약점 권고 파일(계획 143-5b): 서명된 파일 가져오기, 요약, 노드 버전 대조
     Advisories {
         #[command(subcommand)]
         cmd: crate::advisories::AdvisoriesCmd,
     },
-    /// 옵트인 텔레메트리(기본 꺼짐). 켜면 리더가 하루 한 번 클러스터 규모를 보낸다.
+    /// 옵트인 텔레메트리(기본 비활성화). 활성화하면 리더가 하루 한 번 클러스터 규모를 전송한다.
     Telemetry {
         #[command(subcommand)]
         cmd: TelemetryCmd,
@@ -432,12 +433,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: AlertCmd,
     },
-    /// 알림 대상(SMTP, webhook·Slack·Teams·ntfy·Gotify)과 시험 보내기(admin만)
+    /// 알림 대상(SMTP, webhook·Slack·Teams·ntfy·Gotify)과 테스트 전송(admin만)
     Notify {
         #[command(subcommand)]
         cmd: NotifyCmd,
     },
-    /// Prometheus 끌어가기 끝점 `GET /api/v1/metrics`(기본 꺼짐)
+    /// Prometheus 수집 엔드포인트 `GET /api/v1/metrics`(기본 비활성화)
     Prometheus {
         #[command(subcommand)]
         cmd: PrometheusCmd,
@@ -447,16 +448,16 @@ enum Cmd {
         #[command(subcommand)]
         cmd: MetricsCmd,
     },
-    /// 감사 로그(admin만): 모든 노드의 바꾸는 요청·로그인·콘솔 열기를 새 것부터. `audit verify`는 해시 사슬 확인
+    /// 감사 로그(admin만): 모든 노드의 변경 요청·로그인·콘솔 열기를 최신순으로. `audit verify`는 해시 체인 확인
     Audit(AuditArgs),
     /// 원격 클러스터: 다른 Orbivisor 클러스터를 등록해 상태를 모아 보고, 그 클러스터의 API를 이 클러스터를
-    /// 거쳐 부른다(저장한 그 클러스터의 API 토큰으로).
+    /// 거쳐 호출한다(저장한 그 클러스터의 API 토큰으로).
     Remote {
         #[command(subcommand)]
         cmd: RemoteCmd,
     },
-    /// 여러 클러스터 한 화면(허브): `fleet status`(클러스터 표 — 신선함), `fleet nodes`(노드 건강 칸), `fleet search <q>`
-    /// (모든 클러스터 찾기)
+    /// 여러 클러스터 통합 화면(허브): `fleet status`(클러스터 표 — 최신 여부), `fleet nodes`(노드별 상태), `fleet search <q>`
+    /// (모든 클러스터 검색)
     Fleet {
         #[command(subcommand)]
         cmd: crate::fleet::FleetCmd,
@@ -470,13 +471,13 @@ struct LoginArgs {
     /// 인증 영역. `local`이 아니면 그 영역의 사용자 이름(`@영역` 없이)으로 로그인한다.
     #[arg(long, default_value = "local", conflicts_with = "token_file")]
     realm: String,
-    /// 비밀번호가 든 파일. 없으면 터미널에서 묻는다.
+    /// 비밀번호가 저장된 파일. 없으면 터미널에서 입력받는다.
     #[arg(long, conflicts_with = "token_file")]
     password_file: Option<PathBuf>,
-    /// 2단계 인증 코드(인증 앱의 코드나 복구 코드). 없으면 필요할 때 터미널에서 묻는다.
+    /// 2단계 인증 코드(인증 앱의 코드나 복구 코드). 없으면 필요할 때 터미널에서 입력받는다.
     #[arg(long, conflicts_with = "token_file")]
     code: Option<String>,
-    /// 웹 UI에서 만든 API 토큰이 든 파일(`-`면 표준 입력). 비밀번호 대신 이 토큰을 확인해 저장한다
+    /// 웹 UI에서 생성한 API 토큰이 저장된 파일(`-`면 표준 입력). 비밀번호 대신 이 토큰을 확인해 저장한다
     /// (SSO(OIDC) 사용자).
     #[arg(long)]
     token_file: Option<PathBuf>,
@@ -484,16 +485,16 @@ struct LoginArgs {
     /// `orbivisorctl cluster init`의 출력이나 다른 노드의 `orbivisorctl cluster status`에서 확인한다.
     #[arg(long)]
     ca_fingerprint: Option<String>,
-    /// 서버 인증서를 클러스터 CA 대신 OS 신뢰 저장소로 확인한다(관리자 인증서 `[api] tls_cert`를 둔 노드,
-    /// 공인 인증서로 끝내는 프록시). 저장해 다음 명령도 같게 한다.
+    /// 서버 인증서를 클러스터 CA 대신 OS 신뢰 저장소로 검증한다(관리자 인증서 `[api] tls_cert`를 설정한 노드,
+    /// 공인 인증서로 TLS를 종료하는 프록시). 설정을 저장해 다음 명령에도 적용한다.
     #[arg(long, conflicts_with = "ca_fingerprint")]
     system_ca: bool,
 }
 
-/// 이 기계의 opld에 제어 소켓으로 보내는 명령의 공통 인자
+/// 이 서버의 opld에 제어 소켓으로 보내는 명령의 공통 인자
 #[derive(Args)]
 struct LocalArgs {
-    /// orbivisord 제어 소켓 (기본: /run/orbivisor/orbivisord.sock — 없고 옛 /run/opl/opld.sock이 있으면 그것)
+    /// orbivisord 제어 소켓 (기본: /run/orbivisor/orbivisord.sock — 없고 이전 /run/opl/opld.sock이 있으면 그것)
     #[arg(long, env = "ORBIVISOR_SOCKET")]
     socket: Option<PathBuf>,
 }
@@ -520,49 +521,49 @@ fn default_socket(new: &Path, old: &Path) -> PathBuf {
 
 #[derive(Subcommand)]
 enum ClusterCmd {
-    /// 이 노드 하나로 새 클러스터를 만든다. 관리자 비밀번호와 다음 노드의 조인 URL을 출력한다. SDN(OVN)을 켠 채 만들고
-    /// (이 노드가 OVN을 돌릴 수 있을 때 — 꾸러미는 뒤에서 배포판 저장소로 깐다) 들어오는 노드는 저절로 chassis가 된다.
+    /// 이 노드 하나로 새 클러스터를 생성한다. 관리자 비밀번호와 다음 노드의 조인 URL을 출력한다. SDN(OVN)을 활성화한 상태로
+    /// 생성하고(이 노드가 OVN을 실행할 수 있을 때 — 패키지는 백그라운드에서 배포판 저장소로 설치한다) 참여하는 노드는 자동으로 chassis가 된다.
     Init {
         /// 클러스터 이름
         #[arg(long)]
         name: String,
-        /// SDN(OVN)을 켜지 않는다(나중에 `orbivisorctl sdn enable`로 켤 수 있다).
+        /// SDN(OVN)을 활성화하지 않는다(나중에 `orbivisorctl sdn enable`로 활성화할 수 있다).
         #[arg(long)]
         no_sdn: bool,
-        /// CA 키를 잠그지 않는다: 모든 노드가 키를 갖고, 합류 토큰에 노드 이름이 필요 없다. 시험용.
+        /// CA 키를 잠그지 않는다: 모든 노드가 키를 갖고, 조인 토큰에 노드 이름이 필요 없다. 테스트용.
         #[arg(long, hide = true)]
         unlocked_ca: bool,
         #[command(flatten)]
         local: LocalArgs,
     },
-    /// 이 노드를 조인 URL의 클러스터에 더한다.
+    /// 이 노드를 조인 URL의 클러스터에 추가한다.
     Join {
         url: String,
         #[command(flatten)]
         local: LocalArgs,
     },
-    /// 이 노드를 클러스터에서 뺀다. 이 노드에 배정된 VM이 없어야 한다. 노드 2대의 단독 투표 노드면 대기 노드가 따라잡기를
-    /// 기다려 투표 자리를 넘기고 빠진다(계획 142).
+    /// 이 노드를 클러스터에서 제거한다. 이 노드에 배정된 VM이 없어야 한다. 노드 2대 클러스터의 단독 투표 노드이면 대기 노드의
+    /// 동기화가 완료될 때까지 기다린 뒤 투표 역할을 넘기고 제거된다(계획 142).
     Leave {
         #[command(flatten)]
         local: LocalArgs,
     },
     /// 클러스터 이름, CA 지문, 멤버
     Status,
-    /// 클러스터 CA 인증서(PEM). 앞단 프록시가 노드 인증서를 확인할 때 쓴다. 하위 명령은 CA 키를 잠근 클러스터의 것이다(계획 171).
+    /// 클러스터 CA 인증서(PEM). 프런트엔드 프록시가 노드 인증서를 확인할 때 사용한다. 하위 명령은 CA 키를 잠근 클러스터용이다(계획 171).
     Ca {
         #[command(subcommand)]
         cmd: Option<crate::ca::CaCmd>,
     },
-    /// 클러스터에 저장된 비밀번호·토큰·키를, 위트니스가 아닌 노드만 가진 키로 잠그기(계획 172)
+    /// 클러스터에 저장된 비밀번호·토큰·키를, 위트니스가 아닌 노드만 가진 키로 봉인(계획 172)
     Secrets {
         #[command(subcommand)]
         cmd: crate::secrets::SecretsCmd,
     },
-    /// 앞단(로드 밸런서)이 부를 API 노드(`api` 역할)의 이름·주소·zone. `-o haproxy`면 HAProxy `server` 줄
+    /// 프런트엔드(로드 밸런서)가 호출할 API 노드(`api` 역할)의 이름·주소·zone. `-o haproxy`면 HAProxy `server` 줄
     ApiEndpoints,
-    /// 새 노드를 더할 조인 URL을 만든다. 한 번만 쓸 수 있다. CA 키를 잠근 클러스터에서는 새 노드의 `--name`·`--address`와 복구
-    /// 코드가 필요하고, 인증서는 이 명령을 돌리는 컴퓨터에서 만든다.
+    /// 새 노드를 추가할 조인 URL을 생성한다. 한 번만 사용할 수 있다. CA 키를 잠근 클러스터에서는 새 노드의 `--name`·`--address`와 복구
+    /// 코드가 필요하고, 인증서는 이 명령을 실행하는 컴퓨터에서 생성한다.
     JoinToken {
         /// 유효 시간(초)
         #[arg(long, default_value_t = 3600)]
@@ -570,27 +571,27 @@ enum ClusterCmd {
         #[command(flatten)]
         node: crate::ca::NewNodeArgs,
     },
-    /// 죽은 노드를 클러스터에서 뺀다. 되돌릴 수 없다.
+    /// 장애 노드를 클러스터에서 제거한다. 되돌릴 수 없다.
     RemoveNode {
         node: String,
         /// 확인
         #[arg(long)]
         force: bool,
     },
-    /// 노드 2대 자동 넘겨받기(계획 142): 응답한 노드(`--server`)의 자리(주·대기·붙잡힘), 상대가 답하는지, 넘겨받지 못하는 까닭
+    /// 노드 2대 자동 역할 인계(계획 142): 응답한 노드(`--server`)의 역할(주·대기·보류), 상대 노드의 응답 여부, 인계할 수 없는 사유
     Failover,
-    /// 노드 2대 클러스터에서 상대 노드가 꺼졌다고 보증하고 응답한 노드(`--server`)를 단독 투표 노드로 올린다. 상대가 답하면
-    /// 거절된다. 상대가 실제로 돌고 있으면 두 노드가 함께 주 노드가 될 수 있으니 꺼진 것을 확인한 뒤에만 쓴다.
+    /// 노드 2대 클러스터에서 상대 노드가 꺼졌다고 보증하고 응답한 노드(`--server`)를 단독 투표 노드로 승격한다. 상대가 응답하면
+    /// 거부된다. 상대가 실제로 실행 중이면 두 노드가 함께 주 노드가 될 수 있으니 꺼진 것을 확인한 뒤에만 사용한다.
     Promote {
         /// 상대 노드 이름(확인)
         #[arg(long)]
         confirm: String,
     },
-    /// 복구 보류를 푼다(계획 143-3): `orbivisord restore-state`로 되살린 클러스터는 확인 전까지 HA·자동 시작·배치·예약 작업을
-    /// 하지 않는다. VM이 실제로 도는 노드를 확인한 뒤 부른다.
+    /// 복구 보류를 해제한다(계획 143-3): `orbivisord restore-state`로 복원한 클러스터는 확인 전까지 HA·자동 시작·배치·예약 작업을
+    /// 하지 않는다. VM이 실제로 실행 중인 노드를 확인한 뒤 실행한다.
     RestoreConfirm,
     /// 클러스터 업그레이드(계획 118): 사전 점검·계획, 노드를 하나씩(위트니스 처음, 리더 마지막) 유지보수 → 비우기 →
-    /// 꾸러미 → 다시 켜기 → 건강 확인 → 유지보수 풀기, 일시정지·이어 가기·중단·다시 시도·건너뛰기
+    /// 패키지 → 재시작 → 상태 확인 → 유지보수 해제, 일시 중지·재개·중단·재시도·건너뛰기
     Upgrade {
         #[command(subcommand)]
         cmd: crate::upgrade::UpgradeCmd,
@@ -603,128 +604,129 @@ enum NodeCmd {
     Get {
         node: String,
     },
-    /// 노드의 CPU 탐침 결과(QEMU·가속기·호스트 CPU)와 그 노드 QEMU의 CPU 모델(쓸 수 있음·빠진 플래그)
+    /// 노드의 CPU 검사 결과(QEMU·가속기·호스트 CPU)와 그 노드 QEMU의 CPU 모델(사용 가능 여부·누락된 플래그)
     Cpu {
         node: String,
-        /// 먼저 노드 QEMU에 다시 묻는다(Task가 끝날 때까지 기다린다). 보통은 QEMU를 올리면 스스로 다시 읽는다.
+        /// 먼저 노드 QEMU에서 다시 조회한다(Task가 완료될 때까지 기다린다). 보통은 QEMU를 업그레이드하면 자동으로 다시 읽는다.
         #[arg(long)]
         refresh: bool,
     },
-    /// 노드의 NUMA 토폴로지(소켓·NUMA 노드·L3·거리·hugepages), 예약·전용·공유 CPU, 호스트 노드마다 사용, 도는 VM의
+    /// 노드의 NUMA 토폴로지(소켓·NUMA 노드·L3·거리·hugepages), 예약·전용·공유 CPU, 호스트 노드별 사용량, 실행 중인 VM의
     /// 고정과 경고
     Topology {
         node: String,
-        /// 노드에 직접 물은 빈 메모리·빈 hugepages·orbivisord 친화도 보인다.
+        /// 노드에서 직접 조회한 여유 메모리·여유 hugepages·orbivisord 친화도도 표시한다.
         #[arg(long)]
         live: bool,
     },
-    /// 노드의 SDN 설정(계획 66): 공급자 네트워크가 쓰는 physnet(Linux 브리지)과 게이트웨이 우선순위를 보이거나 바꾼다.
-    /// 준 칸만 바꾼다(admin).
+    /// 노드의 SDN 설정(계획 66): 공급자 네트워크가 사용하는 physnet(Linux 브리지)과 게이트웨이 우선순위를 표시하거나 변경한다.
+    /// 지정한 항목만 변경한다(admin).
     Sdn(crate::routing::NodeSdnArgs),
-    /// 노드의 호스트 자원 설정(예약·전용 CPU, 실행 중 hugepages 예약, 호스트 예약 메모리)을 보이거나 바꾼다. 준 칸만 바꾼다.
+    /// 노드의 호스트 리소스 설정(예약·전용 CPU, 실행 중 hugepages 예약, 호스트 예약 메모리)을 표시하거나 변경한다.
+    /// 지정한 항목만 변경한다.
     Resources {
         node: String,
         #[command(flatten)]
         args: ResourcesArgs,
     },
-    /// 노드의 업데이트 확인 결과(올릴 수 있는 패키지)를 보인다.
+    /// 노드의 업데이트 확인 결과(업그레이드할 수 있는 패키지)를 표시한다.
     Updates {
         node: String,
-        /// 먼저 노드에서 다시 확인하고(Task가 끝날 때까지 기다린다) 결과를 보인다.
+        /// 먼저 노드에서 다시 확인하고(Task가 완료될 때까지 기다린다) 결과를 표시한다.
         #[arg(long)]
         refresh: bool,
     },
-    /// 노드의 패키지를 올린다(`apt-get dist-upgrade`). VM은 계속 돌고 orbivisord가 잠깐 다시 시작한다. 한 번에
+    /// 노드의 패키지를 업그레이드한다(`apt-get dist-upgrade`). VM은 계속 실행되고 orbivisord가 잠깐 재시작된다. 한 번에
     /// 한 노드만 한다.
     Upgrade {
         node: String,
-        /// 업그레이드 Task가 끝날 때까지 기다린다.
+        /// 업그레이드 Task가 완료될 때까지 기다린다.
         #[arg(long)]
         wait: bool,
     },
-    /// 노드를 유지보수로 바꾸거나(`on` — 새 VM을 놓지 않는다) 끝낸다(`off`). 도는 VM은 그대로다.
+    /// 노드를 유지보수로 전환하거나(`on` — 새 VM을 배치하지 않는다) 종료한다(`off`). 실행 중인 VM은 그대로다.
     Maintenance {
         node: String,
         state: Switch,
-        /// Ceph가 지금 이 노드를 멈추면 안 된다고 해도(`ceph osd ok-to-stop`·`ceph mon ok-to-stop`) 유지보수로 바꾼다.
+        /// Ceph가 지금 이 노드를 중지하면 안 된다고 해도(`ceph osd ok-to-stop`·`ceph mon ok-to-stop`) 유지보수로 전환한다.
         #[arg(long)]
         force: bool,
     },
-    /// 노드의 역할을 바꾼다. `api`(앞단이 부르는 API 노드), `none`(역할 없음), `default`(기본: 위트니스가
-    /// 아니면 `api`). API 노드가 아니면 헬스 체크(`GET /api/v1/health`)가 503이다.
+    /// 노드의 역할을 변경한다. `api`(프런트엔드가 호출하는 API 노드), `none`(역할 없음), `default`(기본: 위트니스가
+    /// 아니면 `api`). API 노드가 아니면 상태 검사(`GET /api/v1/health`)가 503이다.
     Roles {
         node: String,
         /// `api`, `none`, `default`
         roles: String,
     },
-    /// 노드 레이블을 더하거나 바꾸고(`KEY=VALUE`) 지운다(`--rm KEY`). 배치 규칙의 `node_tag`(예:
-    /// `zone=rack-a`)가 이 레이블을 본다.
+    /// 노드 레이블을 추가하거나 변경하고(`KEY=VALUE`) 삭제한다(`--rm KEY`). 배치 규칙의 `node_tag`(예:
+    /// `zone=rack-a`)가 이 레이블을 참조한다.
     #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["labels", "remove"])))]
     Label {
         node: String,
         #[arg(value_name = "KEY=VALUE", value_parser = parse_label)]
         labels: Vec<(String, String)>,
-        /// 지울 레이블 키(여러 번 줄 수 있다)
+        /// 삭제할 레이블 키(여러 번 지정할 수 있다)
         #[arg(long = "rm", value_name = "KEY")]
         remove: Vec<String>,
     },
-    /// 노드를 유지보수로 바꾸고 실행 중인 VM을 하나씩 다른 노드로 라이브 마이그레이션한다. 로컬 풀
-    /// 디스크 VM은 옮기지 못한다.
+    /// 노드를 유지보수로 전환하고 실행 중인 VM을 하나씩 다른 노드로 라이브 마이그레이션한다. 로컬 풀
+    /// 디스크 VM은 마이그레이션할 수 없다.
     Drain {
         node: String,
-        /// 비우기 Task가 끝날 때까지 기다린다. 옮기지 못한 VM이 있으면 실패한다.
+        /// 비우기 Task가 완료될 때까지 기다린다. 마이그레이션하지 못한 VM이 있으면 실패한다.
         #[arg(long)]
         wait: bool,
-        /// Ceph가 지금 이 노드를 멈추면 안 된다고 해도 비운다.
+        /// Ceph가 지금 이 노드를 중지하면 안 된다고 해도 비운다.
         #[arg(long)]
         force: bool,
     },
-    /// 노드마다 마지막 사용량 점(CPU, 메모리, 디스크, 네트워크, 데이터 파일 시스템). `-o json`은 남은 모든
-    /// 점(1시간)이다. `--range`·`--from`이면 NODE의 기록 요약이고, NODE가 없으면 클러스터 요약(클러스터 열, 노드 줄,
-    /// 상위 VM, 풀)이다. NODE만 주면 지난 1시간의 기록 요약이다.
+    /// 노드별 최근 사용량 측정값(CPU, 메모리, 디스크, 네트워크, 데이터 파일 시스템). `-o json`은 보관 중인 모든
+    /// 측정값(1시간)이다. `--range`·`--from`이면 NODE의 기록 요약이고, NODE가 없으면 클러스터 요약(클러스터 열, 노드 줄,
+    /// 상위 VM, 풀)이다. NODE만 지정하면 지난 1시간의 기록 요약이다.
     Stats {
         node: Option<String>,
         #[command(flatten)]
         stats: StatsArgs,
     },
-    /// 노드의 오버커밋 배수(계획 86): 주지 않으면 실효 배수와 그 출처(이 노드·클러스터)를 보이고, `--cpu`·`--memory`는 이
-    /// 노드만 덮어쓰며, `--reset`은 덮어쓰기를 지워 클러스터 값을 따르게 한다(admin). 클러스터 한도가 꺼져 있으면 먼저
+    /// 노드의 오버커밋 배수(계획 86): 지정하지 않으면 실효 배수와 그 출처(이 노드·클러스터)를 표시하고, `--cpu`·`--memory`는 이
+    /// 노드만 재정의하며, `--reset`은 재정의를 삭제해 클러스터 값을 따르게 한다(admin). 클러스터 한도가 비활성화되어 있으면 먼저
     /// `settings set overcommit=on`.
     #[command(group(ArgGroup::new("ratio").multiple(true).args(["cpu", "memory"]).conflicts_with("reset")))]
     Overcommit {
         node: String,
-        /// 공유 CPU 스레드 하나에 내줄 vCPU 배수(1.0~16.0)
+        /// 공유 CPU 스레드 하나에 할당할 vCPU 배수(1.0~16.0)
         #[arg(long)]
         cpu: Option<String>,
-        /// 보통 메모리 대비 배수(0.5~1.5). 1.0을 넘으면 `--acknowledge-memory-risk`
+        /// 일반 메모리 대비 배수(0.5~1.5). 1.0을 초과하면 `--acknowledge-memory-risk`
         #[arg(long)]
         memory: Option<String>,
-        /// 이 노드의 덮어쓰기를 지운다.
+        /// 이 노드의 재정의를 삭제한다.
         #[arg(long)]
         reset: bool,
-        /// 메모리 배수 1.0 초과의 위험을 안다고 확인한다.
+        /// 메모리 배수 1.0 초과의 위험을 인지했음을 확인한다.
         #[arg(long)]
         acknowledge_memory_risk: bool,
     },
-    /// 얼린 노드(호스트 종료 정책 `freeze`로 HA VM을 끄고 꺼진 노드)의 표시를 지워 리더가 그 HA VM을 다른 노드로
-    /// 옮기게 한다. 돌아오지 않는 노드에 쓴다(오프라인일 때만).
+    /// 동결된 노드(호스트 종료 정책 `freeze`로 HA VM을 정지하고 꺼진 노드)의 표시를 삭제해 리더가 그 HA VM을 다른 노드로
+    /// 이동하게 한다. 복귀하지 않는 노드에 사용한다(오프라인일 때만).
     Unfreeze {
         node: String,
     },
-    /// 노드가 기억하는 포트를 잊는다(계획 75 리뷰 2): NIC를 빼거나 다른 이름의 NIC로 바꿨거나 주소를 일부러 지운 포트가
-    /// 사라짐(missing)·끊김으로 남아 링크 경보가 울리는 것을 멈춘다. 지금 쓰는 포트는 다음 수집이 다시 기억한다.
+    /// 노드의 포트 기록을 삭제한다(계획 75 리뷰 2): NIC를 제거했거나 다른 이름의 NIC로 교체했거나 주소를 의도적으로 삭제한 포트가
+    /// 사라짐(missing)·끊김으로 남아 링크 경보가 발생하는 것을 중지한다. 현재 사용하는 포트는 다음 수집 때 다시 기록된다.
     ForgetPorts {
         node: String,
         #[arg(required = true)]
         ports: Vec<String>,
     },
-    /// 노드의 전원 끄기 강제 차단(IPMI·Redfish·명령). 리더가 리스를 잃은 노드를 끄고 꺼진 것을 확인하면 watchdog를
-    /// 기다리지 않고 HA VM을 옮긴다. admin만 다룬다.
+    /// 노드의 전원 끄기 강제 차단(IPMI·Redfish·명령). 리더가 리스를 잃은 노드의 전원을 끄고 꺼진 것을 확인하면 watchdog를
+    /// 기다리지 않고 HA VM을 이동한다. admin만 사용할 수 있다.
     Fence {
         #[command(subcommand)]
         cmd: FenceCmd,
     },
-    /// 노드의 강제 차단 방법마다 전원을 읽는다(전원은 건드리지 않는다). 그 노드에 연결한 API면 이웃 노드가 읽는다.
+    /// 노드의 강제 차단 방법마다 전원 상태를 읽는다(전원은 변경하지 않는다). 그 노드에 연결한 API면 이웃 노드가 읽는다.
     FenceTest {
         node: String,
     },
@@ -732,15 +734,15 @@ enum NodeCmd {
     Interfaces {
         node: String,
     },
-    /// 노드의 HA 검사 결과(노드가 5초마다 검사한다). 실패가 grace 넘게 이어지면 리더가 검사의 대응을 한다.
+    /// 노드의 HA 검사 결과(노드가 5초마다 검사한다). 실패가 grace를 초과해 이어지면 리더가 검사의 대응을 실행한다.
     Checks {
         node: String,
     },
-    /// 노드의 디스크와 Ceph OSD로 쓸 수 있는지(`available`, 지워야 쓸 수 있는 `wipeable`, 쓸 수 없는 `in use`)
+    /// 노드의 디스크와 Ceph OSD로 사용할 수 있는지 여부(`available`, 초기화해야 사용할 수 있는 `wipeable`, 사용할 수 없는 `in use`)
     Disks {
         node: String,
     },
-    /// 노드의 하드웨어(계획 82): 전원 공급 장치·팬·온도·전압·메모리 ECC·디스크 SMART·RAID의 건강과 값
+    /// 노드의 하드웨어(계획 82): 전원 공급 장치·팬·온도·전압·메모리 ECC·디스크 SMART·RAID의 상태와 값
     Hardware {
         #[command(subcommand)]
         cmd: NodeHardwareCmd,
@@ -750,21 +752,21 @@ enum NodeCmd {
         #[command(subcommand)]
         cmd: crate::gpu::NodeGpuCmd,
     },
-    /// 호스트 신뢰(계획 105): 판정·까닭·PCR 비교 표. `approve <node>`(admin — 이름 확인)는 지금 TPM 상태를 승인하고
-    /// `revoke <node>`는 승인을 거둔다.
+    /// 호스트 신뢰(계획 105): 판정·사유·PCR 비교 표. `approve <node>`(admin — 이름 확인)는 현재 TPM 상태를 승인하고
+    /// `revoke <node>`는 승인을 철회한다.
     Trust(crate::host_trust::NodeTrustArgs),
-    /// 노드 전력(계획 93-1): 지금 W·원천(BMC·IPMI·hwmon 전력계·RAPL·모델)·나이, 유휴 W, 원천마다 값, WoL 포트.
-    /// 원천·유휴/최대 W는 `node hardware set --power-source|--idle-w|--max-w|--rapl-overhead-w`로 둔다.
+    /// 노드 전력(계획 93-1): 현재 W·소스(BMC·IPMI·hwmon 전력계·RAPL·모델)·경과 시간, 유휴 W, 소스별 값, WoL 포트.
+    /// 소스·유휴/최대 W는 `node hardware set --power-source|--idle-w|--max-w|--rapl-overhead-w`로 설정한다.
     Power {
         node: String,
     },
-    /// 노드의 전원 관리 설정(계획 93): 깨우기 방법(WoL·BMC·명령)·DPM 넣기/빼기·대기 전력과 단계
+    /// 노드의 전원 관리 설정(계획 93): 깨우기 방법(WoL·BMC·명령)·DPM 포함/제외·대기 전력과 단계
     PowerSettings {
         #[command(subcommand)]
         cmd: crate::power::PowerSettingsCmd,
     },
-    /// 노드를 대기에 넣는다(admin): DPM과 같은 판정 뒤 유지보수·비우기·OS 종료. `--dry-run`은 판정과 미리 보기만,
-    /// `--ignore-limits`는 켜 둘 최소 노드·조절·허용 창을 넘는다.
+    /// 노드를 대기 상태로 전환한다(admin): DPM과 같은 판정 뒤 유지보수·비우기·OS 종료. `--dry-run`은 판정과 미리 보기만,
+    /// `--ignore-limits`는 켜 둘 최소 노드·제한·허용 시간대를 무시한다.
     Standby {
         node: String,
         #[arg(long)]
@@ -772,14 +774,14 @@ enum NodeCmd {
         #[arg(long)]
         ignore_limits: bool,
     },
-    /// 대기·깨우기 실패 노드를 첫 깨우기 방법부터 깨운다(admin). `--all`이면 그런 노드 모두.
+    /// 대기·깨우기 실패 노드를 첫 번째 깨우기 방법부터 시도해 깨운다(admin). `--all`이면 해당 노드 모두.
     Wake {
         #[arg(required_unless_present = "all", conflicts_with = "all")]
         node: Option<String>,
         #[arg(long)]
         all: bool,
     },
-    /// 깨우기 시험(admin): 대기에 넣고 `--wake-after`초(기본 60) 뒤 깨워 `wake_verified`를 남긴다.
+    /// 깨우기 테스트(admin): 대기 상태로 전환하고 `--wake-after`초(기본 60) 뒤 깨워 `wake_verified`를 기록한다.
     PowerTest {
         node: String,
         #[arg(long, value_name = "SECS")]
@@ -792,16 +794,16 @@ enum NodeCmd {
 /// `node hardware`
 #[derive(Subcommand)]
 enum NodeHardwareCmd {
-    /// 전체 단계, 원천(hwmon·EDAC·SMART·mdraid·IPMI)마다 상태, 전원 이중화, 메모리 오류 수, 마지막 하드웨어 이벤트와 부품
-    /// 표(나쁜 것 먼저 — 노드에 물은 값이 있으면 값까지)
+    /// 전체 단계, 소스(hwmon·EDAC·SMART·mdraid·IPMI)별 상태, 전원 이중화, 메모리 오류 수, 마지막 하드웨어 이벤트와 부품
+    /// 표(심각한 것 먼저 — 노드에서 조회한 값이 있으면 값까지)
     Show { node: String },
-    /// BMC 연결과 원천을 둔다(admin). `--redfish URL`·`--ipmi ADDRESS`·`--from-fence`(이 노드 강제 차단 설정의 첫 Redfish·IPMI
-    /// 방법 — 전원 권한이 있는 계정이니 읽기 전용 계정을 권한다)·`--no-bmc` 가운데 하나, 주지 않으면 지금 BMC를 그대로 둔다.
-    /// 비밀번호는 `--password-stdin`(표준 입력 한 줄)으로만 받고, 주지 않으면 같은 종류·주소·사용자의 저장된 비밀번호를 쓴다.
+    /// BMC 연결과 소스를 설정한다(admin). `--redfish URL`·`--ipmi ADDRESS`·`--from-fence`(이 노드 강제 차단 설정의 첫 Redfish·IPMI
+    /// 방법 — 전원 권한이 있는 계정이므로 읽기 전용 계정을 권장한다)·`--no-bmc` 중 하나, 지정하지 않으면 현재 BMC를 유지한다.
+    /// 비밀번호는 `--password-stdin`(표준 입력 한 줄)으로만 받고, 지정하지 않으면 같은 종류·주소·사용자의 저장된 비밀번호를 사용한다.
     Set(crate::hardware::HardwareSetArgs),
-    /// 저장된 BMC 설정으로 한 번 읽어 본다(그 노드 자신이 읽는다 — 롤업·전원, IPMI는 센서 목록).
+    /// 저장된 BMC 설정으로 한 번 읽기를 테스트한다(그 노드가 직접 읽는다 — 롤업·전원, IPMI는 센서 목록).
     Test { node: String },
-    /// 부품 id를 무시 목록에 더한다(단계 `ok`·이유 `ignored` — 빈 PSU 슬롯·늘 빨간 센서, 32개까지). `--remove`면 뺀다.
+    /// 부품 id를 무시 목록에 추가한다(단계 `ok`·이유 `ignored` — 빈 PSU 슬롯·항상 빨간색인 센서, 32개까지). `--remove`면 제거한다.
     Ignore {
         node: String,
         #[arg(required = true, value_name = "PART")]
@@ -814,17 +816,17 @@ enum NodeHardwareCmd {
 /// `node fence`
 #[derive(Subcommand)]
 enum FenceCmd {
-    /// 방법들을 보인다(비밀번호는 저장되어 있는지만).
+    /// 방법들을 표시한다(비밀번호는 저장 여부만).
     Get { node: String },
-    /// 방법들을 통째로 둔다. 파일은 `{"methods": [...]}` JSON(`-`면 표준 입력, `get --json`의 출력도 된다 — 그
+    /// 방법 전체를 교체한다. 파일은 `{"methods": [...]}` JSON(`-`면 표준 입력, `get --json`의 출력도 된다 — 그
     /// `revision`이 있으면 `If-Match`로 보낸다)이다.
-    /// 방법의 `password`를 빼면 같은 종류·주소·사용자의 저장된 비밀번호를 쓰고, 빈 글이면 지운다.
+    /// 방법의 `password`를 생략하면 같은 종류·주소·사용자의 저장된 비밀번호를 사용하고, 빈 문자열이면 삭제한다.
     Set {
         node: String,
         #[arg(short = 'f', long = "file", value_name = "FILE")]
         file: PathBuf,
     },
-    /// 강제 차단을 지운다(리더는 watchdog만 기다린다).
+    /// 강제 차단 설정을 삭제한다(리더는 watchdog만 기다린다).
     Delete { node: String },
 }
 
@@ -1078,15 +1080,15 @@ async fn node_fence_test(
 /// `node stats`·`vm stats`의 공통 인자
 #[derive(Args)]
 struct StatsArgs {
-    /// 5초마다 다시 읽어 새 표를 이어 찍는다(Ctrl-C로 끝낸다).
+    /// 5초마다 다시 읽어 새 표를 이어서 출력한다(Ctrl-C로 종료한다).
     #[arg(long, conflicts_with_all = ["range", "from", "points"])]
     watch: bool,
-    /// 기록 요약(`--range`·`--from`·`--until`·`--points`): 칸마다 범위의 AVG·MAX·MIN·p50·p95. 근사면 `P95~`이다.
+    /// 기록 요약(`--range`·`--from`·`--until`·`--points`): 항목별 범위의 AVG·MAX·MIN·p50·p95. 근삿값이면 `P95~`이다.
     #[command(flatten)]
     range: RangeArgs,
 }
 
-/// `node maintenance`의 켜기·끄기
+/// `node maintenance`의 활성화·비활성화
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Switch {
     On,
@@ -1268,17 +1270,17 @@ async fn node_unfreeze(
 /// `overcommit` 하위 명령
 #[derive(Subcommand)]
 enum OvercommitCmd {
-    /// 제안한 배수로 바꾸면 무엇이 바뀌나(`POST /overcommit/preview`, 쓰지 않음): 노드마다 할당 가능 지금 → 제안, 바로
-    /// 넘치는 노드(도는 VM은 그대로, 새 켜기만 막힘), 더는 켜지 못하는 꺼진 VM, HA N+1. 주지 않은 배수는 지금 값(한도가
-    /// 꺼져 있으면 추천값 ×4.0·×1.0). `--node`를 주면 `--cpu`·`--memory`는 그 노드의 덮어쓰기다.
+    /// 제안한 배수로 변경할 때의 영향(`POST /overcommit/preview`, 저장하지 않음): 노드별 할당 가능량 현재 → 제안, 즉시
+    /// 초과하는 노드(실행 중인 VM은 그대로, 새로 시작하는 것만 차단), 더는 시작할 수 없는 꺼진 VM, HA N+1. 지정하지 않은 배수는
+    /// 현재 값(한도가 비활성화되어 있으면 추천값 ×4.0·×1.0). `--node`를 지정하면 `--cpu`·`--memory`는 그 노드의 재정의다.
     Preview {
-        /// 공유 CPU 스레드 하나에 내줄 vCPU 배수(1.0~16.0)
+        /// 공유 CPU 스레드 하나에 할당할 vCPU 배수(1.0~16.0)
         #[arg(long)]
         cpu: Option<String>,
-        /// 보통 메모리 대비 배수(0.5~1.5)
+        /// 일반 메모리 대비 배수(0.5~1.5)
         #[arg(long)]
         memory: Option<String>,
-        /// 이 노드의 덮어쓰기로 미리 본다(이름이나 id).
+        /// 이 노드의 재정의로 미리 보기한다(이름이나 id).
         #[arg(long)]
         node: Option<String>,
     },
@@ -1661,14 +1663,14 @@ enum PoolCmd {
     Get {
         pool: String,
     },
-    /// 파일 풀의 가져오기 폴더(`<루트>/import/`)에 놓인 파일(계획 97). `volume import NAME --pool P --pool-file POOL/FILE`로
+    /// 파일 풀의 가져오기 폴더(`<루트>/import/`)에 있는 파일(계획 97). `volume import NAME --pool P --pool-file POOL/FILE`로
     /// 가져온다.
     ImportFiles {
         pool: String,
     },
-    /// 로컬 디렉터리 풀, NFS 풀, LVM-thin 풀, ZFS 풀, Ceph RBD 풀, 공유 LVM 풀을 만든다.
+    /// 로컬 디렉터리 풀, NFS 풀, LVM-thin 풀, ZFS 풀, Ceph RBD 풀, 공유 LVM 풀을 생성한다.
     Create(Box<PoolCreate>),
-    /// 디렉터리 풀을 공유 스토리지로 표시하거나 노드 로컬로 되돌린다. 백업을 담는 풀로 표시하거나 끈다.
+    /// 디렉터리 풀을 공유 스토리지로 표시하거나 노드 로컬로 되돌린다. 백업을 저장하는 풀로 표시하거나 해제한다.
     Set(PoolSet),
     Delete {
         pool: String,
@@ -1681,13 +1683,13 @@ enum PoolCmd {
     },
 }
 
-/// iSCSI CHAP 자격(계획 91). 비밀은 인자로 받지 않는다 — 파일이나 표준 입력 한 줄.
+/// iSCSI CHAP 자격 증명(계획 91). 비밀은 인자로 받지 않는다 — 파일이나 표준 입력 한 줄.
 #[derive(Args, Default)]
 pub(crate) struct ChapArgs {
-    /// iSCSI CHAP 사용자 이름(공유 LVM 풀의 iSCSI 타깃). 모든 노드가 같은 자격으로 로그인한다.
+    /// iSCSI CHAP 사용자 이름(공유 LVM 풀의 iSCSI 타깃). 모든 노드가 같은 자격 증명으로 로그인한다.
     #[arg(long)]
     chap_user: Option<String>,
-    /// CHAP 비밀(12~255자, 보이는 ASCII)을 담은 파일(끝의 줄바꿈은 뗀다)
+    /// CHAP 비밀(12~255자, 출력 가능한 ASCII)이 저장된 파일(끝의 줄바꿈은 제거한다)
     #[arg(
         long,
         value_name = "FILE",
@@ -1698,10 +1700,10 @@ pub(crate) struct ChapArgs {
     /// CHAP 비밀을 표준 입력 한 줄로 받는다.
     #[arg(long, requires = "chap_user")]
     chap_secret_stdin: bool,
-    /// 상호 CHAP: 타깃이 노드에 자기를 증명하는 사용자 이름(가짜 타깃을 막는다 — 권함)
+    /// 상호 CHAP: 타깃이 노드에 자신을 인증하는 사용자 이름(가짜 타깃을 차단한다 — 권장)
     #[arg(long, requires = "chap_user")]
     mutual_chap_user: Option<String>,
-    /// 상호 CHAP 비밀을 담은 파일(단방향 비밀과 달라야 한다)
+    /// 상호 CHAP 비밀이 저장된 파일(단방향 비밀과 달라야 한다)
     #[arg(long, value_name = "FILE", requires = "mutual_chap_user")]
     mutual_chap_secret_file: Option<PathBuf>,
 }
@@ -1744,47 +1746,47 @@ struct PoolSet {
     /// 모든 노드가 이 경로에서 같은 파일을 보는 공유 스토리지다.
     #[arg(long, conflicts_with = "no_shared")]
     shared: bool,
-    /// 노드 로컬 풀로 되돌린다. 볼륨은 만든 노드에 있는 것으로 돌아간다(그 볼륨을 다른 노드에서
-    /// 쓰는 VM이나 마이그레이션 중인 VM이 있으면 거절한다).
+    /// 노드 로컬 풀로 되돌린다. 볼륨은 생성한 노드에 있는 것으로 돌아간다(그 볼륨을 다른 노드에서
+    /// 사용하는 VM이나 마이그레이션 중인 VM이 있으면 거부한다).
     #[arg(long)]
     no_shared: bool,
-    /// VM 백업을 담는 풀로 표시한다(true, 디렉터리·NFS 풀만)거나 끈다(false, 백업이 남아 있으면 거절한다).
+    /// VM 백업을 저장하는 풀로 표시한다(true, 디렉터리·NFS 풀만)거나 해제한다(false, 백업이 남아 있으면 거부한다).
     #[arg(long, value_name = "true|false")]
     backups: Option<bool>,
-    /// 백업 잠금 정책(계획 78, 백업 풀만): 이 풀의 백업은 만든 뒤 이 날 수(1~3650) 동안 누구도 지우지 못한다. 늘리기·켜기만
-    /// 된다 — 줄이면 서버가 거절한다(409 `lock_policy_decrease`). 켜거나 늘리면 되돌릴 수 없으므로 `--confirm <풀 이름>`이
+    /// 백업 잠금 정책(계획 78, 백업 풀만): 이 풀의 백업은 생성 후 이 일수(1~3650) 동안 누구도 삭제할 수 없다. 늘리기·활성화만
+    /// 된다 — 줄이면 서버가 거부한다(409 `lock_policy_decrease`). 활성화하거나 늘리면 되돌릴 수 없으므로 `--confirm <풀 이름>`이
     /// 있어야 한다.
     #[arg(long, value_name = "N")]
     backup_lock_days: Option<u32>,
-    /// `--backup-lock-days`로 정책을 켜거나 늘릴 때의 확인: 풀 이름
+    /// `--backup-lock-days`로 정책을 활성화하거나 늘릴 때의 확인: 풀 이름
     #[arg(long, value_name = "NAME", requires = "backup_lock_days")]
     confirm: Option<String>,
-    /// iSCSI CHAP 자격을 통째로 바꾼다(계획 91 — 노드는 기록을 바꾸지만 있는 세션은 끊지 않는다: 다음 다시 로그인부터).
+    /// iSCSI CHAP 자격 증명 전체를 교체한다(계획 91 — 노드는 기록을 변경하지만 기존 세션은 끊지 않는다: 다음 재로그인부터).
     #[command(flatten)]
     chap: ChapArgs,
-    /// iSCSI CHAP을 끈다(세션은 끊지 않는다).
+    /// iSCSI CHAP을 비활성화한다(세션은 끊지 않는다).
     #[arg(long, conflicts_with = "chap_user")]
     no_chap: bool,
-    /// 더 로그인할 iSCSI 포털(다중 경로, 여러 번 — 목록 통째). 목록에서 뺀 포털의 세션은 끊지 않는다.
+    /// 추가로 로그인할 iSCSI 포털(다중 경로, 여러 번 — 목록 전체). 목록에서 제거한 포털의 세션은 끊지 않는다.
     #[arg(
         long,
         value_name = "HOST[:PORT]",
         conflicts_with = "no_iscsi_extra_portals"
     )]
     iscsi_extra_portal: Vec<String>,
-    /// 추가 iSCSI 포털을 모두 뺀다.
+    /// 추가 iSCSI 포털을 모두 제거한다.
     #[arg(long)]
     no_iscsi_extra_portals: bool,
-    /// 붙을 NVMe/TCP 포털(여러 번 — 목록 통째, 계획 181). 목록에서 뺀 포털의 연결은 끊지 않는다.
+    /// 연결할 NVMe/TCP 포털(여러 번 — 목록 전체, 계획 181). 목록에서 제거한 포털의 연결은 끊지 않는다.
     #[arg(long, value_name = "HOST[:PORT]")]
     nvme_portal: Vec<String>,
-    /// NVMe DH-HMAC-CHAP 키를 통째로 바꾼다(있는 연결은 끊지 않는다: 다음에 다시 붙을 때부터).
+    /// NVMe DH-HMAC-CHAP 키 전체를 교체한다(기존 연결은 끊지 않는다: 다음에 다시 연결할 때부터).
     #[command(flatten)]
     nvme_auth: crate::san::NvmeAuthArgs,
-    /// NVMe 인증을 끈다(연결은 끊지 않는다).
+    /// NVMe 인증을 비활성화한다(연결은 끊지 않는다).
     #[arg(long, conflicts_with = "nvme_key_file")]
     no_nvme_auth: bool,
-    /// 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5): none(지우지 않음), zero(0으로 덮기), discard(블록 돌려주기)
+    /// 볼륨을 삭제할 때 남은 데이터를 삭제하는 방법(계획 127-5): none(삭제하지 않음), zero(0으로 덮어쓰기), discard(블록 반환)
     #[arg(long, value_enum, value_name = "MODE")]
     wipe_on_delete: Option<WipeOnDelete>,
 }
@@ -1890,64 +1892,64 @@ struct PoolCreate {
     /// 풀 디렉터리(절대 경로)
     #[arg(long, conflicts_with = "nfs")]
     path: Option<PathBuf>,
-    /// NFS 내보내기 `SERVER:/EXPORT`(IPv6는 `[ADDR]:/EXPORT`). 노드마다 마운트하는 공유 풀이다.
+    /// NFS export `SERVER:/EXPORT`(IPv6는 `[ADDR]:/EXPORT`). 노드마다 마운트하는 공유 풀이다.
     #[arg(long, value_parser = parse_nfs)]
     nfs: Option<NfsSource>,
-    /// `mount -o`에 넘길 쉼표 목록(예: vers=4.2,hard)
+    /// `mount -o`에 전달할 쉼표 목록(예: vers=4.2,hard)
     #[arg(long, requires = "nfs", conflicts_with = "path")]
     nfs_options: Option<String>,
-    /// 관리자가 준비한 VG와 thin pool `VG/THINPOOL`. 노드 로컬 풀이고 볼륨은 raw만 담는다.
+    /// 관리자가 준비한 VG와 thin pool `VG/THINPOOL`. 노드 로컬 풀이고 볼륨은 raw만 저장한다.
     #[arg(long, value_parser = parse_lvm_thin, conflicts_with_all = ["path", "nfs", "nfs_options", "shared"])]
     lvm_thin: Option<LvmThinSource>,
-    /// 관리자가 준비한 ZFS 데이터셋 `POOL/DATASET`. 노드 로컬 풀이고 볼륨은 raw zvol만 담는다.
+    /// 관리자가 준비한 ZFS 데이터셋 `POOL/DATASET`. 노드 로컬 풀이고 볼륨은 raw zvol만 저장한다.
     #[arg(long, conflicts_with_all = ["path", "nfs", "nfs_options", "lvm_thin", "shared"])]
     zfs: Option<String>,
-    /// 관리자가 준비한 Ceph 풀과 RBD 네임스페이스 `POOL[/NAMESPACE]`. 늘 공유 풀이고 볼륨은 raw
-    /// 이미지만 담는다.
+    /// 관리자가 준비한 Ceph 풀과 RBD 네임스페이스 `POOL[/NAMESPACE]`. 항상 공유 풀이고 볼륨은 raw
+    /// 이미지만 저장한다.
     #[arg(long, value_parser = parse_rbd, conflicts_with_all = ["path", "nfs", "nfs_options", "lvm_thin", "zfs", "shared"])]
     rbd: Option<RbdSource>,
-    /// RBD 풀에 쓸 Ceph 클라이언트 id(`client.` 없이). 생략하면 admin.
+    /// RBD 풀에 사용할 Ceph 클라이언트 id(`client.` 없이). 생략하면 admin.
     #[arg(long, requires = "rbd", conflicts_with_all = ["path", "nfs", "lvm_thin", "zfs"])]
     rbd_user: Option<String>,
-    /// RBD 풀에 쓸 ceph.conf 절대 경로. 생략하면 Ceph 기본(/etc/ceph/ceph.conf).
+    /// RBD 풀에 사용할 ceph.conf 절대 경로. 생략하면 Ceph 기본(/etc/ceph/ceph.conf).
     #[arg(long, requires = "rbd", conflicts_with_all = ["path", "nfs", "lvm_thin", "zfs"])]
     rbd_conf: Option<String>,
-    /// 관리자가 준비한 공유 VG(lvmlockd). 늘 공유 풀이고 볼륨은 raw 두꺼운 LV만 담는다.
+    /// 관리자가 준비한 공유 VG(lvmlockd). 항상 공유 풀이고 볼륨은 raw thick LV만 저장한다.
     #[arg(long, conflicts_with_all = ["path", "nfs", "nfs_options", "lvm_thin", "zfs", "rbd", "rbd_user", "rbd_conf", "shared"])]
     lvm_shared: Option<String>,
-    /// 공유 VG가 놓인 iSCSI 타깃의 포털 `HOST[:PORT]`(IPv6는 `[ADDR][:PORT]`). 노드가 로그인한다.
+    /// 공유 VG가 있는 iSCSI 타깃의 포털 `HOST[:PORT]`(IPv6는 `[ADDR][:PORT]`). 노드가 로그인한다.
     #[arg(long, requires_all = ["lvm_shared", "iscsi_target"], conflicts_with_all = ["path", "nfs", "lvm_thin", "zfs", "rbd"])]
     iscsi_portal: Option<String>,
-    /// 공유 VG가 놓인 iSCSI 타깃 이름(IQN)
+    /// 공유 VG가 있는 iSCSI 타깃 이름(IQN)
     #[arg(long, requires_all = ["lvm_shared", "iscsi_portal"], conflicts_with_all = ["path", "nfs", "lvm_thin", "zfs", "rbd"])]
     iscsi_target: Option<String>,
-    /// 더 로그인할 iSCSI 포털(다중 경로, 여러 번 — 최대 7). 노드는 포털마다 세션을 열고, 세션이 둘 이상이면 VG가
+    /// 추가로 로그인할 iSCSI 포털(다중 경로, 여러 번 — 최대 7). 노드는 포털마다 세션을 열고, 세션이 2개 이상이면 VG가
     /// multipath 장치 위에 있어야 준비된다.
     #[arg(long, value_name = "HOST[:PORT]", requires = "iscsi_portal")]
     iscsi_extra_portal: Vec<String>,
-    /// iSCSI CHAP 자격(계획 91, `--iscsi-portal`과 함께)
+    /// iSCSI CHAP 자격 증명(계획 91, `--iscsi-portal`과 함께)
     #[command(flatten)]
     chap: ChapArgs,
-    /// 공유 VG가 놓인 NVMe/TCP 서브시스템(계획 181, `--lvm-shared`와 함께). iSCSI와 함께 쓰지 못한다.
+    /// 공유 VG가 있는 NVMe/TCP 서브시스템(계획 181, `--lvm-shared`와 함께). iSCSI와 함께 사용할 수 없다.
     #[command(flatten)]
     nvme: crate::san::NvmeArgs,
-    /// `--path`가 모든 노드가 같은 데이터를 보는 공유 스토리지(밖에서 마운트한 공유 디렉터리)다.
-    /// NFS·RBD·공유 LVM 풀은 늘 공유다.
+    /// `--path`가 모든 노드가 같은 데이터를 보는 공유 스토리지(외부에서 마운트한 공유 디렉터리)다.
+    /// NFS·RBD·공유 LVM 풀은 항상 공유다.
     #[arg(long, requires = "path", conflicts_with = "nfs")]
     shared: bool,
-    /// 이 풀을 쓸 수 있는 노드 id. 생략하면 모든 노드.
+    /// 이 풀을 사용할 수 있는 노드 id. 생략하면 모든 노드.
     #[arg(long = "node")]
     nodes: Vec<String>,
-    /// VM 백업을 담는 풀로 표시한다. 디렉터리·NFS 풀만 된다.
+    /// VM 백업을 저장하는 풀로 표시한다. 디렉터리·NFS 풀만 된다.
     #[arg(long, conflicts_with_all = ["lvm_thin", "zfs", "rbd", "lvm_shared"])]
     backups: bool,
-    /// 백업 잠금 정책(계획 78): 이 풀의 백업은 만든 뒤 이 날 수(1~3650) 동안 누구도 지우지 못한다. 뒤에 늘리기만 된다.
+    /// 백업 잠금 정책(계획 78): 이 풀의 백업은 생성 후 이 일수(1~3650) 동안 누구도 삭제할 수 없다. 이후에는 늘리기만 된다.
     #[arg(long, value_name = "N", requires = "backups")]
     backup_lock_days: Option<u32>,
-    /// 넣을 폴더(경로 `/teamA/prod`나 id). 없으면 트리의 맨 위다(루트에 만들 권한이 없으면 400 `folder_required`).
+    /// 추가할 폴더(경로 `/teamA/prod`나 id). 없으면 트리의 최상위다(루트에 생성할 권한이 없으면 400 `folder_required`).
     #[arg(long)]
     folder: Option<String>,
-    /// 볼륨을 지울 때 남은 데이터를 지우는 방법(계획 127-5): none(기본), zero(0으로 덮기), discard(블록 돌려주기)
+    /// 볼륨을 삭제할 때 남은 데이터를 삭제하는 방법(계획 127-5): none(기본), zero(0으로 덮어쓰기), discard(블록 반환)
     #[arg(long, value_enum, value_name = "MODE")]
     wipe_on_delete: Option<WipeOnDelete>,
 }
@@ -2096,7 +2098,7 @@ enum NetworkCmd {
     Get {
         network: String,
     },
-    /// 네트워크를 만든다: 영역 안에(`--zone`, 계획 107) 또는 뒷받침을 직접(`--bridge`·`--vxlan`·`--sdn`).
+    /// 네트워크를 생성한다: 영역 내부에(`--zone`, 계획 107) 또는 기반 네트워크를 직접 지정(`--bridge`·`--vxlan`·`--sdn`).
     Create(NetworkCreate),
     Delete {
         network: String,
@@ -2106,16 +2108,16 @@ enum NetworkCmd {
         #[command(subcommand)]
         cmd: SubnetCmd,
     },
-    /// 서브넷이 있는 네트워크의 주소(서브넷 사용, NIC마다 주소와 SDN이면 OVN 포트 상태)
+    /// 서브넷이 있는 네트워크의 주소(서브넷 사용량, NIC별 주소와 SDN이면 OVN 포트 상태)
     Ips(NetworkIps),
-    /// 단순 네트워크(브리지·VLAN·VXLAN)의 VM NIC를 SDN 네트워크로 옮긴다(계획 67): 계획을 보이고 시작한다.
+    /// 단순 네트워크(브리지·VLAN·VXLAN)의 VM NIC를 SDN 네트워크로 전환한다(계획 67): 계획을 표시하고 시작한다.
     Migrate(crate::migration::MigrateArgs),
-    /// 단순 → SDN 옮기기(목록·상태·시작·멈춤·이어 하기·끝내기·되돌리기·지우기)
+    /// 단순 → SDN 네트워크 마이그레이션(목록·상태·시작·일시 중지·재개·완료·롤백·삭제)
     Migration {
         #[command(subcommand)]
         cmd: crate::migration::MigrationCmd,
     },
-    /// 네트워크·라우터·부하 분산기·유동 IP·VM의 연결을 나무로 보인다(읽을 수 있는 것만).
+    /// 네트워크·라우터·로드 밸런서·유동 IP·VM의 연결을 트리로 표시한다(읽을 수 있는 것만).
     Topology {
         /// 이 네트워크 폴더(경로나 id)와 그 아래만
         #[arg(long)]
@@ -2127,38 +2129,38 @@ enum NetworkCmd {
 #[command(group(ArgGroup::new("kind").required(true).args(["zone", "bridge", "vxlan", "sdn"])))]
 struct NetworkCreate {
     name: String,
-    /// 네트워크 영역(`zone list`, 계획 107). 서버가 영역의 뒷받침과 `--tag`로 펼친다.
+    /// 네트워크 영역(`zone list`, 계획 107). 서버가 영역의 기반 네트워크와 `--tag`로 변환한다.
     #[arg(long, conflicts_with_all = ["vlan", "provider"])]
     zone: Option<String>,
-    /// 영역 안의 태그: 브리지·물리망 영역은 VLAN(없으면 태그 없음), VXLAN 영역은 VNI(없으면 영역 범위의 빈 VNI)
+    /// 영역 내부의 태그: 브리지·물리 네트워크 영역은 VLAN(없으면 태그 없음), VXLAN 영역은 VNI(없으면 영역 범위의 미사용 VNI)
     #[arg(long, requires = "zone", conflicts_with_all = ["bridge", "vxlan", "sdn"])]
     tag: Option<u32>,
-    /// 브리지 이름(예: vmbr0). 이 네트워크를 쓰는 VM은 이 브리지가 있는 노드에서만 돈다.
+    /// 브리지 이름(예: vmbr0). 이 네트워크를 사용하는 VM은 이 브리지가 있는 노드에서만 실행된다.
     #[arg(long)]
     bridge: Option<String>,
     /// VLAN 태그(1-4094). 브리지가 VLAN-aware(vlan_filtering 1)여야 한다.
     #[arg(long, conflicts_with = "vxlan")]
     vlan: Option<u16>,
-    /// VXLAN 네트워크 식별자(VNI, 1-16777215). orbivisord가 모든 노드에 브리지 oplv<VNI>를 만든다.
+    /// VXLAN 네트워크 식별자(VNI, 1-16777215). orbivisord가 모든 노드에 브리지 oplv<VNI>를 생성한다.
     #[arg(long, value_name = "VNI")]
     vxlan: Option<u32>,
-    /// SDN(OVN) 네트워크: OVN 논리 스위치(Geneve). `sdn init`으로 OVN을 세운 뒤 만든다.
+    /// SDN(OVN) 네트워크: OVN 논리 스위치(Geneve). `sdn init`으로 OVN을 구성한 뒤 생성한다.
     #[arg(long, conflicts_with = "vlan")]
     sdn: bool,
     /// 서브넷 `CIDR[,dhcp|static][,gw=IP][,dns=IP+IP][,pool=A-B+C-D][,floating=A-B+C-D]
-    /// [,ipv6-mode=slaac|dhcpv6-stateful|dhcpv6-stateless]`(IPv4·IPv6 하나씩까지). NIC는 서브넷에서 주소를 받는다(SDN은 OVN
+    /// [,ipv6-mode=slaac|dhcpv6-stateful|dhcpv6-stateless]`(IPv4·IPv6 하나씩까지). NIC는 서브넷에서 주소를 할당받는다(SDN은 OVN
     /// DHCP, 브리지·VXLAN은 내장 DHCP(`dhcp`) 또는 cloud-init 고정 주소(`static`) — IPv6는 고정만). `ipv6-mode`가 있으면
     /// 라우터의 RA·DHCPv6, `floating`은 공급자 네트워크의 라우터 외부 주소·유동 IP 풀이다.
     #[arg(long = "subnet", value_name = "CIDR[,OPTION...]", value_parser = crate::sdn::parse_subnet)]
     subnets: Vec<orbivisor_types::network::Subnet>,
-    /// 공급자(외부) SDN 네트워크: 노드의 물리 망 PHYSNET(`node sdn --physnet`)에 붙는다. `:VLAN`이 없으면 태그 없음(flat).
-    /// admin만 만든다. 서브넷의 DHCP는 기본 꺼짐, MTU는 기본 1500.
+    /// 공급자(외부) SDN 네트워크: 노드의 물리 네트워크 PHYSNET(`node sdn --physnet`)에 연결된다. `:VLAN`이 없으면 태그 없음(flat).
+    /// admin만 생성한다. 서브넷의 DHCP는 기본 비활성화, MTU는 기본 1500.
     #[arg(long, value_name = "PHYSNET[:VLAN]", requires = "sdn", value_parser = parse_provider)]
     provider: Option<Value>,
     /// VXLAN·SDN 네트워크의 MTU(1280-9000, 기본 영역 MTU, 없으면 VXLAN 1450·SDN 1442·공급자 1500)
     #[arg(long, conflicts_with = "bridge")]
     mtu: Option<u16>,
-    /// 넣을 폴더(경로 `/teamA/prod`나 id). 없으면 트리의 맨 위다(루트에 만들 권한이 없으면 400 `folder_required`).
+    /// 추가할 폴더(경로 `/teamA/prod`나 id). 없으면 트리의 최상위다(루트에 생성할 권한이 없으면 400 `folder_required`).
     #[arg(long)]
     folder: Option<String>,
 }
@@ -2218,48 +2220,48 @@ enum SecurityGroupCmd {
     Get {
         group: String,
     },
-    /// 보안 그룹을 만든다. 규칙은 적힌 순서대로 보고 처음 맞는 것을 따른다. 맞는 규칙이 없으면
-    /// 들어오는 것은 막고 나가는 것은 보낸다.
+    /// 보안 그룹을 생성한다. 규칙은 지정한 순서대로 검사해 처음 일치하는 것을 적용한다. 일치하는 규칙이 없으면
+    /// 인바운드는 차단하고 아웃바운드는 허용한다.
     Create {
         name: String,
         #[arg(long)]
         description: Option<String>,
         /// 규칙 `in|out accept|drop [tcp|udp|icmp|icmpv6] [PORTS] [CIDR|@GROUP]`
-        /// (예: "in accept tcp 22 10.0.0.0/8", "in accept tcp 5432 @app" — 그룹 app을 건 SDN NIC의 주소).
-        /// 여러 번 줄 수 있다.
+        /// (예: "in accept tcp 22 10.0.0.0/8", "in accept tcp 5432 @app" — 그룹 app을 적용한 SDN NIC의 주소).
+        /// 여러 번 지정할 수 있다.
         #[arg(long = "rule", value_name = "RULE", value_parser = parse_rule)]
         rules: Vec<Value>,
-        /// `audit`이면 막을 것을 기록하고 통과시킨다(기록만 — 계획 89). 생략하면 집행.
+        /// `audit`이면 차단 대상을 기록하고 통과시킨다(기록 전용 — 계획 89). 생략하면 집행.
         #[arg(long, value_parser = ["enforce", "audit"])]
         mode: Option<String>,
-        /// 넣을 공간이나 네트워크 폴더(`/team-a`, 계획 102). 생략하면 루트(모든 공간 구성원이 쓰는 공용 그룹)
+        /// 추가할 공간이나 네트워크 폴더(`/team-a`, 계획 102). 생략하면 루트(모든 공간 구성원이 사용하는 공용 그룹)
         #[arg(long)]
         folder: Option<String>,
     },
-    /// 보안 그룹을 지운다. 그룹을 쓰는 VM NIC가 없어야 한다.
+    /// 보안 그룹을 삭제한다. 그룹을 사용하는 VM NIC가 없어야 한다.
     Delete {
         group: String,
     },
-    /// 규칙을 더하거나 뺀다. 그룹을 쓰는 노드가 곧바로 적용한다.
+    /// 규칙을 추가하거나 제거한다. 그룹을 사용하는 노드가 즉시 적용한다.
     Rule {
         #[command(subcommand)]
         cmd: RuleCmd,
     },
-    /// 규칙마다 허용·막음·막을 뻔함 수와 마지막 맞음(관측 NIC에서만 셈 — 계획 89). 0인 규칙은 지울 후보다.
+    /// 규칙별 허용·차단·차단 예상 수와 마지막 적중(관측 NIC에서만 집계 — 계획 89). 0인 규칙은 삭제 후보다.
     Hits {
         group: String,
         /// 이 시각부터: `24h`·`7d`, 유닉스 밀리초나 RFC 3339(기본 24시간 전)
         #[arg(long)]
         since: Option<String>,
     },
-    /// 모드를 바꾼다: `audit`(막을 것을 기록하고 통과 — 계획 89) 또는 `enforce`(기록만에서 집행으로 올리기).
+    /// 모드를 변경한다: `audit`(차단 대상을 기록하고 통과 — 계획 89) 또는 `enforce`(기록 전용에서 집행으로 전환).
     Mode {
         group: String,
         #[arg(value_parser = ["enforce", "audit"])]
         mode: String,
     },
-    /// 규칙을 바꾸기 전에 기록된 흐름에 돌려 본다(아무것도 바꾸지 않음 — 계획 89): 막힐 흐름·풀릴 흐름. 파일은 규칙 JSON
-    /// 목록이나 `{"rules": [...]}`(`-`면 표준 입력, `get --json`의 출력도 된다). 없는 그룹이면 새 그룹으로 셈한다.
+    /// 규칙을 변경하기 전에 기록된 흐름으로 시뮬레이션한다(아무것도 변경하지 않음 — 계획 89): 차단될 흐름·허용될 흐름. 파일은 규칙 JSON
+    /// 목록이나 `{"rules": [...]}`(`-`면 표준 입력, `get --json`의 출력도 된다). 없는 그룹이면 새 그룹으로 계산한다.
     Simulate {
         group: String,
         #[arg(short = 'f', long = "file", value_name = "FILE")]
@@ -2272,16 +2274,16 @@ enum SecurityGroupCmd {
 
 #[derive(Subcommand)]
 enum RuleCmd {
-    /// 규칙 하나를 더한다(RULE은 `security-group create --rule`과 같다).
+    /// 규칙 하나를 추가한다(RULE은 `security-group create --rule`과 같다).
     Add {
         group: String,
         #[arg(value_parser = parse_rule)]
         rule: Value,
-        /// 이 번호(1부터) 자리에 넣는다. 생략하면 맨 끝이다.
+        /// 이 번호(1부터) 위치에 추가한다. 생략하면 맨 끝이다.
         #[arg(long, value_name = "N")]
         at: Option<usize>,
     },
-    /// N번 규칙(1부터, `security-group get`의 순서)을 뺀다.
+    /// N번 규칙(1부터, `security-group get`의 순서)을 제거한다.
     Rm { group: String, n: usize },
 }
 
@@ -2475,28 +2477,28 @@ enum VolumeCmd {
     Get {
         volume: String,
     },
-    /// 빈 볼륨을, `--from-snapshot`·`--from-volume`이면 같은 풀의 출처를 전체 복사한 볼륨을 만든다(계획 88).
+    /// 빈 볼륨을, `--from-snapshot`·`--from-volume`이면 같은 풀의 원본을 전체 복사한 볼륨을 생성한다(계획 88).
     Create {
         name: String,
-        /// 출처가 있으면 생략할 수 있다(출처의 풀).
+        /// 원본이 있으면 생략할 수 있다(원본의 풀).
         #[arg(long, required_unless_present_any = ["from_snapshot", "from_volume"])]
         pool: Option<String>,
-        /// 크기. 단위 K, M, G, T(1024 배수)를 붙일 수 있다. 출처가 있으면 생략할 수 있다(출처 크기 — 그보다 작을 수 없다).
+        /// 크기. 단위 K, M, G, T(1024 배수)를 사용할 수 있다. 원본이 있으면 생략할 수 있다(원본 크기 — 그보다 작을 수 없다).
         #[arg(long, value_parser = parse_size, required_unless_present_any = ["from_snapshot", "from_volume"])]
         size: Option<u64>,
-        /// 생략하면 풀 종류로 정한다(LVM-thin, ZFS, RBD, 공유 LVM은 raw, 그 밖은 qcow2). 출처가 있으면 출처의 형식.
+        /// 생략하면 풀 종류로 결정한다(LVM-thin, ZFS, RBD, 공유 LVM은 raw, 그 밖은 qcow2). 원본이 있으면 원본의 형식.
         #[arg(long, value_enum)]
         format: Option<Format>,
-        /// 이 볼륨 스냅샷 때의 내용으로
+        /// 이 볼륨 스냅샷 시점의 내용으로
         #[arg(long, value_name = "SNAPSHOT", conflicts_with = "from_volume")]
         from_snapshot: Option<String>,
-        /// 이 볼륨의 지금 내용으로
+        /// 이 볼륨의 현재 내용으로
         #[arg(long, value_name = "VOLUME")]
         from_volume: Option<String>,
-        /// 암호화 볼륨으로(계획 103 — 출처가 있으면 출처를 따른다: 암호화 볼륨의 복사본은 늘 암호화)
+        /// 암호화 볼륨으로(계획 103 — 원본이 있으면 원본을 따른다: 암호화 볼륨의 복사본은 항상 암호화)
         #[command(flatten)]
         encrypt: crate::key_provider::EncryptArg,
-        /// 공유 디스크로(계획 121 — 여러 VM이 함께 붙인다, 공유 풀의 raw만. 형식을 생략하면 raw)
+        /// 공유 디스크로(계획 121 — 여러 VM에 함께 연결한다, 공유 풀의 raw만. 형식을 생략하면 raw)
         #[arg(long, conflicts_with_all = ["from_snapshot", "from_volume"])]
         shared: bool,
     },
@@ -2505,8 +2507,8 @@ enum VolumeCmd {
         #[command(subcommand)]
         cmd: crate::volume::VolumeSnapshotCmd,
     },
-    /// 이미지 파일(VMDK 등)을 올려 새 볼륨으로 가져온다. `--pool-file`이면 올리지 않고 파일 풀의 가져오기 폴더(`<루트>/import/`)에
-    /// 놓인 파일을 가져온다(계획 97 — 같은 풀·같은 형식이면 옮기기만, 아니면 변환한 뒤 폴더에서 지운다).
+    /// 이미지 파일(VMDK 등)을 업로드해 새 볼륨으로 가져온다. `--pool-file`이면 업로드하지 않고 파일 풀의 가져오기 폴더(`<루트>/import/`)에
+    /// 있는 파일을 가져온다(계획 97 — 같은 풀·같은 형식이면 이동만, 아니면 변환한 뒤 폴더에서 삭제한다).
     Import {
         name: String,
         #[arg(long)]
@@ -2517,23 +2519,23 @@ enum VolumeCmd {
             conflicts_with = "pool_file"
         )]
         file: Option<PathBuf>,
-        /// 가져오기 폴더의 파일 `POOL/FILE`(`pool import-files POOL`이 보이는 이름)
+        /// 가져오기 폴더의 파일 `POOL/FILE`(`pool import-files POOL`이 표시하는 이름)
         #[arg(long, value_name = "POOL/FILE")]
         pool_file: Option<String>,
-        /// 가져오기를 돌릴 노드(`--pool-file`만 — 생략하면 파일을 보는 노드)
+        /// 가져오기를 실행할 노드(`--pool-file`만 — 생략하면 파일에 접근할 수 있는 노드)
         #[arg(long, conflicts_with = "file")]
         node: Option<String>,
         /// ISO(설치 매체)로 가져온다(`--pool-file`만 — 업로드 ISO는 `iso upload`)
         #[arg(long, conflicts_with = "file")]
         iso: bool,
-        /// 원본 형식. 올리기는 기본 vmdk, `--pool-file`은 노드가 알아본 형식
+        /// 원본 형식. 업로드는 기본 vmdk, `--pool-file`은 노드가 감지한 형식
         #[arg(long, value_enum)]
         source_format: Option<SourceFormat>,
-        /// 생략하면 풀 종류로 정한다(LVM-thin, ZFS, RBD, 공유 LVM은 raw, 그 밖은 qcow2).
+        /// 생략하면 풀 종류로 결정한다(LVM-thin, ZFS, RBD, 공유 LVM은 raw, 그 밖은 qcow2).
         #[arg(long, value_enum)]
         format: Option<Format>,
     },
-    /// 노드가 http·https URL에서 이미지(클라우드 이미지 등)를 받아 새 볼륨으로 가져온다. 그 노드가 URL에 닿아야
+    /// 노드가 http·https URL에서 이미지(클라우드 이미지 등)를 다운로드해 새 볼륨으로 가져온다. 그 노드가 URL에 연결할 수 있어야
     /// 한다.
     Download {
         name: String,
@@ -2541,57 +2543,57 @@ enum VolumeCmd {
         pool: String,
         #[arg(long)]
         url: String,
-        /// 받은 파일의 SHA-256(16진 64자). 다르면 실패하고 지운다.
+        /// 다운로드한 파일의 SHA-256(16진 64자). 다르면 실패하고 삭제한다.
         #[arg(long, value_name = "HEX", conflicts_with_all = ["sha512", "checksum_url"])]
         sha256: Option<String>,
-        /// 받은 파일의 SHA-512(16진 128자). 다르면 실패하고 지운다.
+        /// 다운로드한 파일의 SHA-512(16진 128자). 다르면 실패하고 삭제한다.
         #[arg(long, value_name = "HEX", conflicts_with = "checksum_url")]
         sha512: Option<String>,
-        /// 이미지와 같은 곳의 체크섬 파일(`SHA256SUMS`·`SHA512SUMS`·`CHECKSUM` 등). 받기 전에 이미지 파일 이름의 줄을
+        /// 이미지와 같은 위치의 체크섬 파일(`SHA256SUMS`·`SHA512SUMS`·`CHECKSUM` 등). 다운로드하기 전에 이미지 파일 이름의 줄을
         /// 찾아 그 해시로 확인한다.
         #[arg(long, value_name = "URL")]
         checksum_url: Option<String>,
-        /// 받은 파일의 형식(기본 raw)
+        /// 다운로드한 파일의 형식(기본 raw)
         #[arg(long, value_enum)]
         source_format: Option<SourceFormat>,
-        /// 생략하면 풀 종류로 정한다(LVM-thin, ZFS, RBD, 공유 LVM은 raw, 그 밖은 qcow2).
+        /// 생략하면 풀 종류로 결정한다(LVM-thin, ZFS, RBD, 공유 LVM은 raw, 그 밖은 qcow2).
         #[arg(long, value_enum)]
         format: Option<Format>,
-        /// 받기 Task를 기다리지 않는다.
+        /// 다운로드 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
     /// 볼륨 크기를 늘린다. 줄이지는 않는다.
     Resize {
         volume: String,
-        /// 새 크기. 단위 K, M, G, T(1024 배수)를 붙일 수 있다.
+        /// 새 크기. 단위 K, M, G, T(1024 배수)를 사용할 수 있다.
         #[arg(long, value_parser = parse_size)]
         size: u64,
     },
     Delete {
         volume: String,
     },
-    /// 연결 복제 볼륨을 기반과 떼어 독립 볼륨으로 만든다. 쓰는 VM은 꺼져 있어야 한다.
+    /// 연결 복제 볼륨을 기반에서 분리해 독립 볼륨으로 변환한다. 사용하는 VM은 꺼져 있어야 한다.
     Flatten {
         volume: String,
         /// 평탄화 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// 볼륨을 다른 풀로 옮긴다(계획 121): 켜진 VM이 쓰면 멈추지 않고, 아니면 복사해서. id·이름은 그대로다.
+    /// 볼륨을 다른 풀로 이동한다(계획 121): 실행 중인 VM이 사용하면 VM을 정지하지 않고, 아니면 복사해서. id·이름은 그대로다.
     Move {
         volume: String,
         /// 대상 풀
         #[arg(long)]
         pool: String,
-        /// 옮기지 않고 계획(방식·노드·필요 공간·막는 까닭)만 보인다.
+        /// 이동하지 않고 계획(방식·노드·필요 공간·불가 사유)만 표시한다.
         #[arg(long)]
         preview: bool,
-        /// 옮기기 Task를 기다리지 않는다.
+        /// 이동 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// 볼륨을 공유 디스크로 바꾼다(계획 121 — 여러 VM이 함께 붙인다, 공유 풀의 raw만). `--off`면 되돌린다.
+    /// 볼륨을 공유 디스크로 전환한다(계획 121 — 여러 VM에 함께 연결한다, 공유 풀의 raw만). `--off`면 되돌린다.
     Share {
         volume: String,
         #[arg(long)]
@@ -2620,42 +2622,42 @@ enum Restart {
 /// VM의 HA 상태(`ha.state`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum HaStateArg {
-    /// 노드가 죽으면 다른 노드에서 켠다(기본).
+    /// 노드 장애 시 다른 노드에서 시작한다(기본).
     Started,
-    /// 노드가 죽으면 다른 노드로 옮기기만 하고 켜지 않는다.
+    /// 노드 장애 시 다른 노드로 이동만 하고 시작하지 않는다.
     Stopped,
-    /// HA를 잠시 끈다(정책은 남긴다).
+    /// HA를 일시 중지한다(정책은 유지한다).
     Ignored,
 }
 
-/// `vm create|set`의 HA 정책 값. 하나라도 주면 HA VM이 되고 정책 객체를 보낸다(모든 노드가 업그레이드돼야
-/// 함). 주지 않은 값은 지금 값(새 VM은 기본)이다.
+/// `vm create|set`의 HA 정책 값. 하나라도 지정하면 HA VM이 되고 정책 객체를 보낸다(모든 노드가 업그레이드돼야
+/// 함). 지정하지 않은 값은 현재 값(새 VM은 기본)이다.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Args)]
 struct HaPolicy {
     /// HA 상태
     #[arg(long, value_enum)]
     ha_state: Option<HaStateArg>,
-    /// HA 그룹 이름(`""`이면 그룹에서 뺀다)
+    /// HA 그룹 이름(`""`이면 그룹에서 제외한다)
     #[arg(long)]
     ha_group: Option<String>,
-    /// 같은 노드에서 다시 켜는 횟수(0~10, 기본 1). 넘으면 다른 노드로 옮긴다.
+    /// 같은 노드에서 재시작하는 횟수(0~10, 기본 1). 초과하면 다른 노드로 이동한다.
     #[arg(long)]
     max_restart: Option<u8>,
-    /// 다른 노드로 옮기는 횟수(0~10, 기본 1). 넘으면 끄고 오류로 둔다.
+    /// 다른 노드로 이동하는 횟수(0~10, 기본 1). 초과하면 정지하고 오류로 표시한다.
     #[arg(long)]
     max_relocate: Option<u8>,
-    /// 복구 우선순위(0~100, 기본 50). 클수록 먼저 다른 노드에서 켠다.
+    /// 복구 우선순위(0~100, 기본 50). 클수록 먼저 다른 노드에서 시작한다.
     #[arg(long)]
     ha_priority: Option<u8>,
-    /// 게스트 에이전트 감시: 한 번 답한 에이전트가 이 초(30~3600) 동안 답하지 않으면 VM을 다시 켠다.
+    /// 게스트 에이전트 감시: 한 번 응답한 에이전트가 이 시간(초, 30~3600) 동안 응답하지 않으면 VM을 재시작한다.
     /// 다음 시작부터 적용되고 게스트에 qemu-guest-agent가 있어야 한다.
     #[arg(long, value_name = "SECS")]
     guest_watch: Option<u32>,
-    /// 게스트 감시가 보는 것: `agent`(기본, 에이전트의 답) 또는 `app`(게스트의 건강 검사 `/etc/orbivisor-agent/health.d`도 —
-    /// Orbivisor 에이전트가 있어야 한다). 감시가 꺼져 있으면 60초로 켠다.
+    /// 게스트 감시 대상: `agent`(기본, 에이전트의 응답) 또는 `app`(게스트의 상태 검사 `/etc/orbivisor-agent/health.d`도 —
+    /// Orbivisor 에이전트가 있어야 한다). 감시가 비활성화되어 있으면 60초로 활성화한다.
     #[arg(long, value_name = "MODE", value_parser = ["agent", "app"], conflicts_with = "no_guest_watch")]
     guest_watch_mode: Option<String>,
-    /// 게스트 에이전트 감시를 끈다.
+    /// 게스트 에이전트 감시를 비활성화한다.
     #[arg(long, conflicts_with = "guest_watch")]
     no_guest_watch: bool,
 }
@@ -2722,40 +2724,40 @@ enum VmCmd {
         vm: String,
     },
     Create(Box<VmCreate>),
-    /// VM 설정을 바꾼다. 실행 중이어도 된다.
+    /// VM 설정을 변경한다. 실행 중이어도 된다.
     Set(VmSet),
-    /// VM의 CPU(스펙·켤 때 쓴 것·전원 껐다 켜기 보류)와 노드마다 켤 수 있는지·빠진 플래그·경고
+    /// VM의 CPU(스펙·시작할 때 사용한 값·재시작(전원 껐다 켜기) 보류)와 노드별 시작 가능 여부·누락된 플래그·경고
     Cpu {
         vm: String,
     },
-    /// VM의 CPU 배치와 NUMA(스펙·켤 때 정한 모양·고정한 pCPU·보류)와 노드마다 맞는지·까닭·계획
+    /// VM의 CPU 배치와 NUMA(스펙·시작할 때 정한 구성·고정한 pCPU·보류)와 노드별 적합 여부·사유·계획
     Numa {
         vm: String,
     },
-    /// 라이브 복원(계획 68) 진행 보기와 취소
+    /// 라이브 복원(계획 68) 진행률 표시와 취소
     LiveRestore {
         #[command(subcommand)]
         cmd: crate::backup_store::LiveRestoreCmd,
     },
-    /// 꺼진 VM을 파일 풀(dir·NFS)에 OVF 패키지로 내보낸다(vSphere·Workstation·VirtualBox가 받는 OVA로 내려받는다, `vm.export`).
+    /// 꺼진 VM을 파일 풀(dir·NFS)에 OVF 패키지로 내보낸다(vSphere·Workstation·VirtualBox가 지원하는 OVA로 다운로드한다, `vm.export`).
     Export(crate::vm_export::VmExportArgs),
-    /// 꺼진 VM을 다른 클러스터(원격)로 같은 id로 옮긴다(QEMU 판이 달라도 — 계획 90-8, `vm.fleet_move`). `--dry-run`은
-    /// 미리 보기, `--shutdown`은 켜진 VM을 먼저 끈다, `--start`는 옮긴 뒤 대상에서 켠다.
+    /// 꺼진 VM을 다른 클러스터(원격)로 같은 id로 이동한다(QEMU 버전이 달라도 — 계획 90-8, `vm.fleet_move`). `--dry-run`은
+    /// 미리 보기, `--shutdown`은 실행 중인 VM을 먼저 종료한다, `--start`는 이동한 뒤 대상에서 시작한다.
     FleetMove(crate::fleet_move::FleetMoveArgs),
-    /// NIC의 보안 그룹을 바꾼다. 실행 중이어도 곧바로 적용된다. 그룹을 주지 않으면 모두 뺀다.
+    /// NIC의 보안 그룹을 변경한다. 실행 중이어도 즉시 적용된다. 그룹을 지정하지 않으면 모두 제거한다.
     NicSg {
         vm: String,
         /// NIC 번호(0부터, `vm get`의 nics 순서)
         index: usize,
         groups: Vec<String>,
     },
-    /// NIC의 QoS(계획 67 — 속도 제한·DSCP)를 바꾼다. 실행 중이어도 곧바로 적용된다. 준 값만 바꾸고 `--clear`는 모두 뺀다.
+    /// NIC의 QoS(계획 67 — 속도 제한·DSCP)를 변경한다. 실행 중이어도 즉시 적용된다. 지정한 값만 변경하고 `--clear`는 모두 제거한다.
     /// DSCP는 SDN NIC만이다.
     NicQos {
         vm: String,
         /// NIC 번호(0부터, `vm get`의 nics 순서)
         index: usize,
-        /// `out=MBPS`(VM이 보냄), `in=MBPS`(VM이 받음), `burst=KBIT`, `dscp=0-63`
+        /// `out=MBPS`(VM 송신), `in=MBPS`(VM 수신), `burst=KBIT`, `dscp=0-63`
         #[arg(value_name = "KEY=N", value_parser = parse_qos_setting)]
         settings: Vec<(String, String)>,
         #[arg(long, conflicts_with = "settings")]
@@ -2764,40 +2766,40 @@ enum VmCmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// VM 디스크를 붙이거나 뗀다. 실행 중이면 바로 적용한다(끝에 붙이기, 실행 중 붙인 디스크 떼기).
+    /// VM 디스크를 연결하거나 분리한다. 실행 중이면 바로 적용한다(끝에 연결, 실행 중 연결한 디스크 분리).
     Disk {
         #[command(subcommand)]
         cmd: VmDiskCmd,
     },
-    /// VM NIC를 붙이거나 뗀다. 실행 중이면 바로 적용한다(끝에 붙이기, 실행 중 붙인 NIC 떼기).
+    /// VM NIC를 연결하거나 분리한다. 실행 중이면 바로 적용한다(끝에 연결, 실행 중 연결한 NIC 분리).
     Nic {
         #[command(subcommand)]
         cmd: VmNicCmd,
     },
-    /// CD-ROM 드라이브: 매체 넣기·빼기(실행 중에도), 드라이브 더하기·빼기(꺼진 VM)
+    /// CD-ROM 드라이브: 미디어 삽입·꺼내기(실행 중에도), 드라이브 추가·제거(꺼진 VM)
     Cdrom {
         #[command(subcommand)]
         cmd: VmCdromCmd,
     },
-    /// 실행 중인 VM의 하드웨어를 지금 설정에 다시 맞춘다(실패한 핫플러그를 다시 해 본다. 예: 게스트가 드라이버를
-    /// 올린 뒤).
+    /// 실행 중인 VM의 하드웨어를 현재 설정에 다시 맞춘다(실패한 핫플러그를 재시도한다. 예: 게스트가 드라이버를
+    /// 로드한 뒤).
     Hotplug {
         vm: String,
         /// 핫플러그 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// 실행 중인 VM의 노드 로컬 풀 디스크를 복제 대상 노드로 지금 복제한다(처음은 전체, 다음부터는 바뀐 블록만).
+    /// 실행 중인 VM의 노드 로컬 풀 디스크를 복제 대상 노드로 지금 복제한다(처음은 전체, 다음부터는 변경된 블록만).
     Replicate {
         vm: String,
-        /// 대상 노드 이름이나 id. 복제 대상이 하나면 생략할 수 있다.
+        /// 대상 노드 이름이나 id. 복제 대상이 1개면 생략할 수 있다.
         #[arg(long)]
         node: Option<String>,
         /// 복제 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// VM 복제본의 상태(대상 노드마다 상태, 마지막 시점과 나이, 마지막 회차, 크기, 오류)
+    /// VM 복제본의 상태(대상 노드별 상태, 마지막 시점과 경과 시간, 마지막 회차, 크기, 오류)
     Replication {
         vm: String,
     },
@@ -2806,46 +2808,46 @@ enum VmCmd {
     },
     Stop {
         vm: String,
-        /// ACPI 응답을 기다리지 않고 곧바로 끈다.
+        /// ACPI 응답을 기다리지 않고 즉시 전원을 끈다.
         #[arg(long)]
         force: bool,
     },
     Reboot {
         vm: String,
     },
-    /// 실행 중인 VM을 멈추지 않고 다른 노드로 옮긴다. 노드 로컬 풀의 디스크는 대상 노드에 복사한다
-    /// (로컬 디스크가 있는 VM에 스냅샷이 있으면 옮기지 못한다).
+    /// 실행 중인 VM을 정지하지 않고 다른 노드로 마이그레이션한다. 노드 로컬 풀의 디스크는 대상 노드에 복사한다
+    /// (로컬 디스크가 있는 VM에 스냅샷이 있으면 마이그레이션할 수 없다).
     Migrate {
         vm: String,
         /// 대상 노드 이름이나 id
         node: String,
-        /// 노드 로컬 풀의 디스크를 둘 대상 노드의 풀. 없으면 디스크마다 같은 이름의 풀이다.
+        /// 노드 로컬 풀의 디스크를 저장할 대상 노드의 풀. 없으면 디스크마다 같은 이름의 풀이다.
         #[arg(long)]
         pool: Option<String>,
-        /// 디스크마다 대상 풀(계획 121): `DISK=POOL`(디스크는 볼륨 이름), 여러 번. 적지 않은 디스크는 `--pool`을 따른다.
+        /// 디스크별 대상 풀(계획 121): `DISK=POOL`(디스크는 볼륨 이름), 여러 번. 지정하지 않은 디스크는 `--pool`을 따른다.
         #[arg(long = "disk-pool", value_name = "DISK=POOL", value_parser = crate::disk_move::parse_disk_pool)]
         disk_pools: Vec<(String, String)>,
-        /// hard 배치 규칙을 넘어 옮긴다(관리자만, 감사 로그에 남음). 노드 조건과 메모리는 그대로 본다.
+        /// hard 배치 규칙을 무시하고 마이그레이션한다(관리자만, 감사 로그에 기록됨). 노드 조건과 메모리는 그대로 검사한다.
         #[arg(long)]
         force: bool,
     },
-    /// VM을 끄고 다른 노드로 옮겨 다시 켠다(계획 94 — 라이브로 옮길 수 없는 GPU VM의 길, `--cold`만). 꺼진 VM은 노드만
-    /// 바꾼다. 공유 풀 디스크만 옮긴다. 대상에서 켜지 못하면 원래 노드에서 다시 켠다.
+    /// VM을 정지하고 다른 노드로 이동해 다시 시작한다(계획 94 — 라이브 마이그레이션할 수 없는 GPU VM용, `--cold`만). 꺼진 VM은
+    /// 노드만 변경한다. 공유 풀 디스크만 이동할 수 있다. 대상에서 시작하지 못하면 원래 노드에서 다시 시작한다.
     Move {
         vm: String,
         /// 대상 노드 이름이나 id
         node: String,
-        /// 끄고 옮겨 켠다(지금은 이것만 — 라이브는 `vm migrate`).
+        /// 정지한 뒤 이동해 시작한다(지금은 이것만 — 라이브는 `vm migrate`).
         #[arg(long, required = true)]
         cold: bool,
     },
-    /// 무중단 이중화(계획 177): 켜고 끄기, 잠시 풀기, 넘겨 보기, 상태
+    /// 무중단 이중화(계획 177): 활성화·비활성화, 일시 중지, 테스트 장애 조치, 상태
     Ft {
         #[command(subcommand)]
         cmd: crate::ft::FtCmd,
     },
-    /// 꺼진 VM을 암호화한다(계획 103): 디스크마다 같은 풀에 새 암호화 볼륨으로 복사해 바꿔 끼우고 옛 볼륨을 지운다. vTPM도
-    /// 암호화한다. 스냅샷이 있으면 먼저 지운다.
+    /// 꺼진 VM을 암호화한다(계획 103): 디스크마다 같은 풀에 새 암호화 볼륨으로 복사해 교체하고 기존 볼륨을 삭제한다. vTPM도
+    /// 암호화한다. 스냅샷이 있으면 먼저 삭제한다.
     Encrypt {
         vm: String,
         /// 키 공급자(생략하면 기본 공급자)
@@ -2855,42 +2857,42 @@ enum VmCmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// 꺼진 암호화 VM을 평문으로 되돌린다(디스크마다 새 평문 볼륨으로 복사, vTPM 상태도 평문으로).
+    /// 꺼진 암호화 VM의 암호화를 해제한다(디스크마다 새 평문 볼륨으로 복사, vTPM 상태도 평문으로).
     Decrypt {
         vm: String,
         /// Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// VM의 GPU: 청구, 켠 노드가 준 장치(풀·프로필·노드·주소·vGPU/MIG 인스턴스), GPU 지표 기록 요약(기본 지난 1시간)
+    /// VM의 GPU: 요청, 시작한 노드가 할당한 장치(풀·프로필·노드·주소·vGPU/MIG 인스턴스), GPU 지표 기록 요약(기본 지난 1시간)
     Gpu {
         vm: String,
         #[command(flatten)]
         range: crate::metrics::RangeArgs,
     },
-    /// 실행 중인 VM을 다른 클러스터(원격)로 라이브로 옮긴다 — 같은 id·MAC·IP, 디스크는 복사하거나(같은 저장소면 복사 없음)
-    /// 원본 클러스터에서 지운다(계획 90-7). `--wait`이면 단계·바이트를 보이고, 확정을 모르면(`in_doubt`) 끝 코드 3.
+    /// 실행 중인 VM을 다른 클러스터(원격)로 라이브 마이그레이션한다 — 같은 id·MAC·IP, 디스크는 복사하거나(같은 저장소면 복사 없음)
+    /// 원본 클러스터에서 삭제한다(계획 90-7). `--wait`이면 단계·바이트를 표시하고, 확정 불명이면(`in_doubt`) 종료 코드 3.
     FleetMigrate(crate::fleet::FleetMigrateArgs),
-    /// 확정을 모르는(`in_doubt`) 클러스터 사이 옮기기를 대상에 다시 물어 푼다(계획 90-7).
+    /// 확정 불명(`in_doubt`)인 클러스터 간 마이그레이션을 대상에 다시 확인해 해결한다(계획 90-7).
     FleetResolve {
         vm: String,
-        /// 대상에 묻지 않고 원본을 다시 돌린다(admin) — 대상이 확정했다면 VM이 두 클러스터에서 돈다.
+        /// 대상에 확인하지 않고 원본을 다시 실행한다(admin) — 대상이 확정했다면 VM이 두 클러스터에서 실행된다.
         #[arg(long)]
         force_keep_source: bool,
     },
     Delete {
         vm: String,
-        /// 스냅샷을 하나씩 먼저 지운다.
+        /// 스냅샷을 하나씩 먼저 삭제한다.
         #[arg(long)]
         with_snapshots: bool,
     },
-    /// VM을 복제해 새 VM(꺼짐)을 만든다. 디스크는 새 볼륨에 복사하고 NIC는 새 MAC을 받는다. 템플릿이면 되는
-    /// 디스크는 연결 복제다(바꾸는 배포는 `template deploy`).
+    /// VM을 복제해 새 VM(꺼짐)을 생성한다. 디스크는 새 볼륨에 복사하고 NIC는 새 MAC을 할당받는다. 템플릿이면 가능한
+    /// 디스크는 연결 복제다(설정을 변경하는 배포는 `template deploy`).
     Clone {
         vm: String,
-        /// 새 VM 이름. `--count`면 틀이다: `{n}` 자리에 번호(`{n}`이 없으면 끝에 `-{n}`).
+        /// 새 VM 이름. `--count`면 이름 패턴이다: `{n}` 위치에 번호(`{n}`이 없으면 끝에 `-{n}`).
         name: String,
-        /// 똑같은 VM을 여러 대(100까지) 한꺼번에 복제한다. 스냅샷 하나에서 복제해 모두 같은 시점이다.
+        /// 동일한 VM을 여러 대(100까지) 일괄 복제한다. 스냅샷 하나에서 복제해 모두 같은 시점이다.
         #[arg(long, conflicts_with = "ips", value_parser = clap::value_parser!(u16).range(1..=100))]
         count: Option<u16>,
         /// 첫 번호(기본 1)
@@ -2899,22 +2901,22 @@ enum VmCmd {
         /// 번호 자릿수(0 채움, 기본은 마지막 번호의 자릿수)
         #[arg(long, requires = "count", value_parser = clap::value_parser!(u8).range(0..=6))]
         pad: Option<u8>,
-        /// 이 스냅샷(이름이나 id)의 상태에서 복제한다. 생략하면 지금 상태다(켜져 있어도 된다 — 임시 스냅샷을 찍어 복제하고 지운다).
+        /// 이 스냅샷(이름이나 id)의 상태에서 복제한다. 생략하면 현재 상태다(실행 중이어도 된다 — 임시 스냅샷을 생성해 복제하고 삭제한다).
         #[arg(long)]
         snapshot: Option<String>,
-        /// 새 디스크를 둘 풀. 생략하면 원본 볼륨과 같은 풀이다.
+        /// 새 디스크를 저장할 풀. 생략하면 원본 볼륨과 같은 풀이다.
         #[arg(long)]
         pool: Option<String>,
-        /// 모든 디스크를 연결 복제로(템플릿만, 안 되면 실패)
+        /// 모든 디스크를 연결 복제로(템플릿만, 불가능하면 실패)
         #[arg(long, conflicts_with = "full")]
         linked: bool,
         /// 모든 디스크를 전체 복사로
         #[arg(long)]
         full: bool,
-        /// 새 VM의 CPU 배치(계획 64, `none`은 원본의 것을 지운다)
+        /// 새 VM의 CPU 배치(계획 64, `none`은 원본의 설정을 삭제한다)
         #[command(flatten)]
         numa: NumaArgs,
-        /// NIC의 SDN 주소 `[nicN=]A[+B]`(계획 65, `nicN=`이 없으면 준 순서대로 NIC 0, 1, …). 없는 NIC는 서브넷에서 받는다.
+        /// NIC의 SDN 주소 `[nicN=]A[+B]`(계획 65, `nicN=`이 없으면 지정한 순서대로 NIC 0, 1, …). 지정하지 않은 NIC는 서브넷에서 할당받는다.
         #[arg(long = "ip", value_name = "[nicN=]ADDRESS[+ADDRESS]", value_parser = crate::sdn::parse_nic_ips)]
         ips: Vec<(Option<usize>, Vec<std::net::IpAddr>)>,
     },
@@ -2923,8 +2925,8 @@ enum VmCmd {
         #[command(subcommand)]
         cmd: SnapshotCmd,
     },
-    /// VM의 마지막 사용량 점(QEMU 프로세스의 CPU·RSS, 디스크, 네트워크). `-o json`은 남은 모든 점(1시간)이다.
-    /// `--range`·`--from`이면 VM이 도는 노드의 기록 요약이다(마이그레이션 뒤에도 기록이 따라간다).
+    /// VM의 최근 사용량 측정값(QEMU 프로세스의 CPU·RSS, 디스크, 네트워크). `-o json`은 보관 중인 모든 측정값(1시간)이다.
+    /// `--range`·`--from`이면 VM이 실행 중인 노드의 기록 요약이다(마이그레이션 뒤에도 기록이 유지된다).
     Stats {
         vm: String,
         #[command(flatten)]
@@ -2935,18 +2937,18 @@ enum VmCmd {
         #[command(subcommand)]
         cmd: FirmwareCmd,
     },
-    /// 게스트 에이전트가 알린 정보(OS·호스트 이름·NIC 주소·파일 시스템). `vm guest password VM --user U`는 게스트
-    /// 사용자의 비밀번호를 바꾼다.
+    /// 게스트 에이전트가 보고한 정보(OS·호스트 이름·NIC 주소·파일 시스템). `vm guest password VM --user U`는 게스트
+    /// 사용자의 비밀번호를 변경한다.
     Guest(GuestArgs),
-    /// 켠 기밀 VM의 증명 재료(계획 106): 예상 launch measurement(SNP)·MRTD(TDX), host_data·mrconfigid, 펌웨어 해시, vCPU 수.
-    /// 검증 서비스가 게스트 보고서와 견줄 값이다. `-o json`은 `status.confidential` 그대로다.
+    /// 실행 중인 기밀 VM의 증명 데이터(계획 106): 예상 launch measurement(SNP)·MRTD(TDX), host_data·mrconfigid, 펌웨어 해시, vCPU 수.
+    /// 검증 서비스가 게스트 보고서와 비교할 값이다. `-o json`은 `status.confidential` 그대로다.
     Attestation {
         vm: String,
     },
-    /// 로컬 포트에서 VNC 연결을 받아 VM 콘솔로 잇는다. Ctrl-C로 끝낸다.
+    /// 로컬 포트에서 VNC 연결을 받아 VM 콘솔로 연결한다. Ctrl-C로 종료한다.
     Console {
         vm: String,
-        /// 0이면 비어 있는 포트를 고른다.
+        /// 0이면 비어 있는 포트를 선택한다.
         #[arg(long, default_value_t = 0)]
         port: u16,
     },
@@ -2964,10 +2966,10 @@ struct VmCreate {
     /// 메모리(MiB, 기본 1024, `--preset windows11`은 4096)
     #[arg(long)]
     memory: Option<u32>,
-    /// 실행 중 늘릴 수 있는 vCPU 상한(`--sockets`의 배수, 256 이하). 실행 중에는 `--cores`를 이 안에서 바꾼다.
+    /// 실행 중 늘릴 수 있는 vCPU 상한(`--sockets`의 배수, 256 이하). 실행 중에는 `--cores`를 이 범위에서 변경한다.
     #[arg(long)]
     max_vcpus: Option<u16>,
-    /// 실행 중 늘릴 수 있는 메모리 상한(MiB). 주면 `--memory`와 함께 128의 배수여야 한다.
+    /// 실행 중 늘릴 수 있는 메모리 상한(MiB). 지정하면 `--memory`와 함께 128의 배수여야 한다.
     #[arg(long)]
     max_memory: Option<u32>,
     /// 기본값은 노드 아키텍처에 맞춘다(aarch64: virt, x86_64: q35).
@@ -2976,16 +2978,16 @@ struct VmCreate {
     /// 펌웨어(기본 uefi)
     #[arg(long, value_enum)]
     firmware: Option<Firmware>,
-    /// 미리 채우기. `windows11`은 q35·UEFI·Secure Boot·TPM 2.0·게스트 에이전트, vCPU 2, 4096 MiB, SATA 디스크,
-    /// e1000e NIC다(드라이버 없이 설치). 따로 준 값이 이긴다.
+    /// 사전 설정. `windows11`은 q35·UEFI·Secure Boot·TPM 2.0·게스트 에이전트, vCPU 2, 4096 MiB, SATA 디스크,
+    /// e1000e NIC다(드라이버 없이 설치). 별도로 지정한 값이 우선한다.
     #[arg(long, value_enum)]
     preset: Option<Preset>,
     #[command(flatten)]
     fw: FirmwareArgs,
-    /// 붙일 볼륨 이름. 여러 번 줄 수 있고 첫 디스크로 부팅한다.
+    /// 연결할 볼륨 이름. 여러 번 지정할 수 있고 첫 디스크로 부팅한다.
     #[arg(long = "disk")]
     disks: Vec<String>,
-    /// CD-ROM 드라이브에 넣을 ISO(`none`은 빈 드라이브). 4번까지 줄 수 있다. 부팅 순서는 디스크 뒤다.
+    /// CD-ROM 드라이브에 삽입할 ISO(`none`은 빈 드라이브). 4번까지 지정할 수 있다. 부팅 순서는 디스크 뒤다.
     #[arg(long = "cdrom", value_name = "ISO|none")]
     cdroms: Vec<String>,
     #[command(flatten)]
@@ -2993,31 +2995,32 @@ struct VmCreate {
     #[command(flatten)]
     numa: NumaArgs,
     /// 부팅 순서(예: `cdrom,disk` — `disk`는 `disk0`, `cdrom`은 `cdrom0`). 목록에 없는 디스크로는 부팅하지 않는다(디스크를
-    /// 하나도 적지 않으면 디스크는 목록 뒤에 차례로 온다).
+    /// 하나도 지정하지 않으면 디스크는 목록 뒤에 차례로 온다).
     #[arg(long, value_name = "DEVICE,...")]
     boot: Option<String>,
-    /// 연결할 네트워크 이름(`user`는 QEMU NAT). 여러 번 줄 수 있다. `,sg=A+B`를 붙이면 그 NIC에
-    /// 보안 그룹을 건다(예: `lan,sg=web+db`). 서브넷이 있는 네트워크(SDN·계획 107 커널 네트워크)면 `,ip=A[+B]`로 주소를 고른다(없으면 서브넷에서 받는다).
-    /// `,qos-out=MBPS,qos-in=MBPS,qos-burst=KBIT,dscp=N`은 속도 제한(VM이 보냄·받음)과 DSCP 표시(SDN NIC만)다.
+    /// 연결할 네트워크 이름(`user`는 QEMU NAT). 여러 번 지정할 수 있다. `,sg=A+B`를 추가하면 그 NIC에
+    /// 보안 그룹을 적용한다(예: `lan,sg=web+db`). 서브넷이 있는 네트워크(SDN·계획 107 커널 네트워크)면 `,ip=A[+B]`로 주소를
+    /// 선택한다(없으면 서브넷에서 할당받는다).
+    /// `,qos-out=MBPS,qos-in=MBPS,qos-burst=KBIT,dscp=N`은 속도 제한(VM 송신·수신)과 DSCP 표시(SDN NIC만)다.
     #[arg(long = "nic", value_name = "NETWORK[,sg=GROUP+...][,ip=ADDRESS+...][,qos-out=N][,qos-in=N][,qos-burst=N][,dscp=N]", value_parser = parse_nic)]
     nics: Vec<NicArg>,
     #[arg(long, value_enum, default_value = "never")]
     restart: Restart,
-    /// 넣을 폴더(경로 `/teamA/prod`나 id). 없으면 트리의 맨 위다(루트에 만들 권한이 없으면 400 `folder_required`).
+    /// 추가할 폴더(경로 `/teamA/prod`나 id). 없으면 트리의 최상위다(루트에 생성할 권한이 없으면 400 `folder_required`).
     #[arg(long)]
     folder: Option<String>,
-    /// 노드 이름이나 id. 생략하면 시작할 때 스케줄러가 고른다.
+    /// 노드 이름이나 id. 생략하면 시작할 때 스케줄러가 선택한다.
     #[arg(long)]
     node: Option<String>,
-    /// 만든 뒤 바로 시작하고 실행될 때까지 기다린다.
+    /// 생성한 뒤 바로 시작하고 실행될 때까지 기다린다.
     #[arg(long)]
     start: bool,
-    /// HA VM: 노드가 강제 차단되면 다른 노드에서 켠다. 강제 차단이 켜진 노드에서만 돈다.
+    /// HA VM: 노드가 강제 차단되면 다른 노드에서 시작한다. 강제 차단이 활성화된 노드에서만 실행된다.
     #[arg(long)]
     ha: bool,
     #[command(flatten)]
     policy: HaPolicy,
-    /// 최적 배치가 옮기지 않는다(HA 복구·비우기·직접 옮기기는 그대로).
+    /// 최적 배치가 이동하지 않는다(HA 복구·비우기·수동 마이그레이션은 그대로).
     #[arg(long)]
     pinned: bool,
     #[command(flatten)]
@@ -3026,18 +3029,18 @@ struct VmCreate {
     #[command(flatten)]
     encrypt: crate::key_provider::EncryptArg,
     /// 노드 로컬 풀의 디스크를 이 노드로 주기적으로 복제한다(`*/N`은 N분마다, 기본 `*/15`; `pool=`은 그 노드에서
-    /// 복제본을 둘 풀, 기본은 같은 이름). 세 번까지 줄 수 있다. HA는 복제본으로 다른 노드에서 다시 켠다.
+    /// 복제본을 저장할 풀, 기본은 같은 이름). 세 번까지 지정할 수 있다. HA는 복제본으로 다른 노드에서 재시작한다.
     #[arg(long = "replicate", value_name = "NODE[,*/N][,pool=POOL]", value_parser = parse_replica_target)]
     replicate: Vec<ReplicateArg>,
     #[command(flatten)]
     cloud_init: CloudInitArgs,
-    /// 만들지 않고 서버가 만들기와 같은 검사를 돌린다(`POST /vm-checks`): 문제를 `AT  CODE  MESSAGE` 표로 찍고(통과면 고를
-    /// 노드·CPU 모델·머신), 오류가 있으면 끝 코드 1이다. `--start`와 함께면 켠 채로 확인해 놓을 노드·용량·배치 규칙까지
-    /// 본다(켜지도 않는다). `--count`면 묶음 미리 보기(`POST /vm-batch-checks`)다.
+    /// 생성하지 않고 서버가 생성과 같은 검사를 실행한다(`POST /vm-checks`): 문제를 `AT  CODE  MESSAGE` 표로 출력하고(통과면 선택될
+    /// 노드·CPU 모델·머신), 오류가 있으면 종료 코드 1이다. `--start`와 함께면 시작하는 것으로 확인해 배치할 노드·용량·배치 규칙까지
+    /// 검사한다(시작하지도 않는다). `--count`면 일괄 생성 미리 보기(`POST /vm-batch-checks`)다.
     #[arg(long)]
     dry_run: bool,
-    /// 같은 모양의 VM을 여러 대(2~100) 한꺼번에 만든다(계획 124). 이름은 틀이다: `{n}` 자리에 번호(`web-{n}` → web-1, web-2…,
-    /// `{n}`이 없으면 끝에 `-{n}`). 새 디스크는 `--new-disk`로(대마다 `<이름>-diskK`), `--disk`는 받지 않는다.
+    /// 같은 구성의 VM을 여러 대(2~100) 일괄 생성한다(계획 124). 이름은 패턴이다: `{n}` 위치에 번호(`web-{n}` → web-1, web-2…,
+    /// `{n}`이 없으면 끝에 `-{n}`). 새 디스크는 `--new-disk`로(VM마다 `<이름>-diskK`), `--disk`는 받지 않는다.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=100))]
     count: Option<u16>,
     /// 첫 번호(기본 1)
@@ -3046,34 +3049,34 @@ struct VmCreate {
     /// 번호 자릿수(0 채움, 기본은 마지막 번호의 자릿수 — web-01…web-10)
     #[arg(long, requires = "count", value_parser = clap::value_parser!(u8).range(0..=6))]
     pad: Option<u8>,
-    /// 대마다 만들 새 디스크 `POOL:GIB[:IMAGE]`(IMAGE는 복사할 같은 풀의 이미지 볼륨). 여러 번 줄 수 있다.
+    /// VM마다 생성할 새 디스크 `POOL:GIB[:IMAGE]`(IMAGE는 복사할 같은 풀의 이미지 볼륨). 여러 번 지정할 수 있다.
     #[arg(long = "new-disk", value_name = "POOL:GIB[:IMAGE]", requires = "count", value_parser = parse_new_disk)]
     new_disks: Vec<NewDiskArg>,
-    /// LAN NIC(서브넷 없는 브리지)의 고정 IPv4 범위 `nicN=ADDRESS/PREFIX[,gw=GATEWAY]`: 대마다 차례로 다음 빈 주소를 cloud-init
-    /// 고정 주소로 준다(클러스터가 아는 주소만 건너뛴다 — LAN에서 비어 있는 범위인지 확인할 것). 없으면 DHCP.
+    /// LAN NIC(서브넷 없는 브리지)의 고정 IPv4 범위 `nicN=ADDRESS/PREFIX[,gw=GATEWAY]`: VM마다 차례로 다음 미사용 주소를 cloud-init
+    /// 고정 주소로 할당한다(클러스터가 아는 주소만 건너뛴다 — LAN에서 비어 있는 범위인지 확인할 것). 없으면 DHCP.
     #[arg(long = "static-ip", value_name = "nicN=ADDRESS/PREFIX[,gw=GATEWAY]", requires = "count", value_parser = parse_static_ip)]
     static_ips: Vec<(usize, Value)>,
-    /// 노드에 고르게 나누지 않는다(기본은 켜진 채 만드는 대를 서로 다른 노드에 — soft anti-affinity)
+    /// 노드에 균등 분산하지 않는다(기본은 생성 후 시작하는 VM을 서로 다른 노드에 — soft anti-affinity)
     #[arg(long, requires = "count")]
     no_spread: bool,
-    /// VM 대신 시스템 컨테이너로 만든다: 이미지의 루트 묶음을 풀어 루트 볼륨을 만든다. 노드의 커널을 함께 쓴다(믿지 못하는 사용자나
-    /// 프로그램에는 VM을 쓴다). 호스트 이름, root의 비밀번호·SSH 키, 주소는 `--ci-*`로 준다.
+    /// VM 대신 시스템 컨테이너로 생성한다: 이미지의 루트 아카이브를 풀어 루트 볼륨을 생성한다. 노드의 커널을 공유한다(신뢰할 수 없는
+    /// 사용자나 프로그램에는 VM을 사용한다). 호스트 이름, root의 비밀번호·SSH 키, 주소는 `--ci-*`로 지정한다.
     #[arg(long, requires_all = ["image", "pool", "size"], conflicts_with_all = ["disks", "count", "dry_run", "preset"])]
     container: bool,
-    /// 컨테이너의 루트를 만들 카탈로그 이미지의 id(종류 `rootfs`)
+    /// 컨테이너의 루트를 생성할 카탈로그 이미지의 id(종류 `rootfs`)
     #[arg(long, requires = "container")]
     image: Option<String>,
-    /// 컨테이너의 루트 볼륨을 둘 풀
+    /// 컨테이너의 루트 볼륨을 저장할 풀
     #[arg(long, requires = "container")]
     pool: Option<String>,
     /// 컨테이너의 루트 볼륨 크기(GiB)
     #[arg(long, value_name = "GIB", requires = "container")]
     size: Option<u32>,
-    /// 컨테이너의 격리: `vm`은 자기 커널을 가진 작은 VM에서, `shared`는 노드의 커널로 돈다. 없으면 켤 수 있는 노드가 있을 때 `vm`,
-    /// 아니면(또는 `--nesting`이면) `shared`다.
+    /// 컨테이너의 격리: `vm`은 자체 커널을 가진 작은 VM에서, `shared`는 노드의 커널로 실행된다. 없으면 시작할 수 있는 노드가 있을 때
+    /// `vm`, 아니면(또는 `--nesting`이면) `shared`다.
     #[arg(long, value_enum, requires = "container")]
     isolation: Option<Isolation>,
-    /// 컨테이너 안에서 컨테이너를 돌릴 수 있게 한다(격리가 약해진다). `--isolation vm`에서는 늘 되므로 주지 않는다.
+    /// 컨테이너 내부에서 컨테이너를 실행할 수 있게 한다(격리가 약해진다). `--isolation vm`에서는 항상 가능하므로 지정하지 않는다.
     #[arg(long, requires = "container")]
     nesting: bool,
 }
@@ -3629,12 +3632,12 @@ fn nic_body(nic: &NicArg) -> Value {
 ])))]
 struct VmSet {
     vm: String,
-    /// HA VM으로 만든다(이미 HA면 정책은 그대로, 잠시 끈 `ignored`는 `started`로). VM의 노드가 강제 차단이 켜진 노드여야
-    /// 한다. 켜진 VM이면 그 노드가 확인할 때까지 "보호 준비 중"이다(`vm get`의 `status.ha.protect_pending`, 계획 135 —
-    /// 옛 노드가 남은 클러스터에서는 멈춘 VM에서만).
+    /// HA VM으로 전환한다(이미 HA면 정책은 그대로, 일시 중지한 `ignored`는 `started`로). VM의 노드가 강제 차단이 활성화된 노드여야
+    /// 한다. 실행 중인 VM이면 그 노드가 확인할 때까지 "보호 준비 중"이다(`vm get`의 `status.ha.protect_pending`, 계획 135 —
+    /// 이전 버전 노드가 남은 클러스터에서는 정지된 VM에서만).
     #[arg(long)]
     ha: bool,
-    /// HA를 끈다.
+    /// HA를 비활성화한다.
     #[arg(long, conflicts_with_all = [
         "ha", "ha_state", "ha_group", "max_restart", "max_relocate", "ha_priority", "guest_watch",
         "guest_watch_mode", "no_guest_watch"
@@ -3642,74 +3645,74 @@ struct VmSet {
     no_ha: bool,
     #[command(flatten)]
     policy: HaPolicy,
-    /// 최적 배치가 옮기지 않는다. 실행 중이어도 된다.
+    /// 최적 배치가 이동하지 않는다. 실행 중이어도 된다.
     #[arg(long)]
     pinned: bool,
-    /// 최적 배치가 다시 옮길 수 있다.
+    /// 최적 배치가 다시 이동할 수 있다.
     #[arg(long, conflicts_with = "pinned")]
     no_pinned: bool,
     #[command(flatten)]
     gpu: crate::gpu::VmGpuArgs,
-    /// GPU 청구를 모두 뺀다(실행 중이면 다음 켤 때).
+    /// GPU 요청을 모두 제거한다(실행 중이면 다음 시작 때 적용).
     #[arg(long, conflicts_with = "gpus")]
     no_gpu: bool,
-    /// 꺼진 컨테이너를 강한 격리(자기 커널)로 바꾼다. 되돌릴 수 없다.
+    /// 꺼진 컨테이너를 강한 격리(자체 커널)로 전환한다. 되돌릴 수 없다.
     #[arg(long, value_parser = ["vm"])]
     isolation: Option<String>,
     /// 소켓 수. 실행 중이면 다음 재시작 때 적용한다.
     #[arg(long)]
     sockets: Option<u16>,
-    /// 소켓당 코어 수. 실행 중이면 vCPU 상한 안에서 바로 바꾼다(x86_64 노드).
+    /// 소켓당 코어 수. 실행 중이면 vCPU 상한 안에서 바로 변경한다(x86_64 노드).
     #[arg(long)]
     cores: Option<u16>,
-    /// 메모리(MiB). 실행 중이면 메모리 상한 안에서 바로 바꾼다(virtio-mem이 있는 노드).
+    /// 메모리(MiB). 실행 중이면 메모리 상한 안에서 바로 변경한다(virtio-mem이 있는 노드).
     #[arg(long)]
     memory: Option<u32>,
     /// vCPU 상한. 실행 중이면 다음 재시작 때 적용한다.
     #[arg(long)]
     max_vcpus: Option<u16>,
-    /// vCPU 상한을 뺀다(지금 수와 같음).
+    /// vCPU 상한을 제거한다(현재 수와 같음).
     #[arg(long, conflicts_with = "max_vcpus")]
     no_max_vcpus: bool,
     /// 메모리 상한(MiB). 실행 중이면 다음 재시작 때 적용한다.
     #[arg(long)]
     max_memory: Option<u32>,
-    /// 메모리 상한을 뺀다(지금 메모리와 같음).
+    /// 메모리 상한을 제거한다(현재 메모리와 같음).
     #[arg(long, conflicts_with = "max_memory")]
     no_max_memory: bool,
     #[command(flatten)]
     cpu: CpuArgs,
     #[command(flatten)]
     numa: NumaArgs,
-    /// 복제 대상 목록을 이것으로 통째로 바꾼다(`vm create --replicate`와 같은 모양, 세 번까지).
+    /// 복제 대상 목록 전체를 이것으로 교체한다(`vm create --replicate`와 같은 형식, 세 번까지).
     #[arg(long = "replicate", value_name = "NODE[,*/N][,pool=POOL]", value_parser = parse_replica_target)]
     replicate: Vec<ReplicateArg>,
-    /// 복제를 끈다(복제본은 대상 노드가 지운다).
+    /// 복제를 비활성화한다(복제본은 대상 노드가 삭제한다).
     #[arg(long, conflicts_with = "replicate")]
     no_replicate: bool,
-    /// 부팅 순서(예: `cdrom,disk`). 목록에 없는 장치는 순서를 뺀다. 실행 중이면 디스크 순서는 바꾸지 못하고 CD-ROM
+    /// 부팅 순서(예: `cdrom,disk`). 목록에 없는 장치는 순서에서 제외한다. 실행 중이면 디스크 순서는 변경할 수 없고 CD-ROM
     /// 순서는 다음 재시작 때 적용한다.
     #[arg(long, value_name = "DEVICE,...")]
     boot: Option<String>,
-    /// cloud-init 값. 준 값만 바꾸고, 실행 중이면 다음 QEMU 시작(`vm reboot`) 때 적용한다.
+    /// cloud-init 값. 지정한 값만 변경하고, 실행 중이면 다음 QEMU 시작(`vm reboot`) 때 적용한다.
     #[command(flatten)]
     cloud_init: Box<CloudInitArgs>,
-    /// cloud-init 씨앗 드라이브를 뗀다(설정을 지운다).
+    /// cloud-init 시드 드라이브를 분리한다(설정을 삭제한다).
     #[arg(long, conflicts_with_all = [
         "cloud_init", "ci_hostname", "ci_user", "ci_password_file", "ci_password_prompt",
         "ci_password_hash", "ci_ssh_keys", "ci_ip", "ci_ip6", "ci_dns", "ci_search", "ci_user_data",
         "ci_vendor_data", "ci_no_password", "ci_clear_ssh_keys"
     ])]
     no_cloud_init: bool,
-    /// cloud-init 비밀번호를 지운다.
+    /// cloud-init 비밀번호를 삭제한다.
     #[arg(long, conflicts_with_all = ["ci_password_file", "ci_password_prompt", "ci_password_hash"])]
     ci_no_password: bool,
-    /// cloud-init SSH 키를 모두 지운다(`--ci-ssh-key`가 있으면 그 키만 남긴다).
+    /// cloud-init SSH 키를 모두 삭제한다(`--ci-ssh-key`가 있으면 그 키만 남긴다).
     #[arg(long)]
     ci_clear_ssh_keys: bool,
     #[command(flatten)]
     fw: FirmwareArgs,
-    /// `--secure-boot`을 UEFI 변수 초기화와 함께 바꾼다(UEFI 변수가 이미 있는 VM에 필요하다). 부팅 항목을 잃는다.
+    /// `--secure-boot`을 UEFI 변수 초기화와 함께 변경한다(UEFI 변수가 이미 있는 VM에 필요하다). 부팅 항목이 삭제된다.
     /// VM이 꺼져 있어야 한다.
     #[arg(long, requires = "secure_boot")]
     reset_uefi_vars: bool,
@@ -3879,7 +3882,7 @@ fn media_set(
 
 #[derive(Subcommand)]
 enum VmDiskCmd {
-    /// 볼륨을 디스크 목록 끝에 붙인다. 실행 중이면 바로 붙인다(virtio-blk만, 핫플러그 포트 8개까지).
+    /// 볼륨을 디스크 목록 끝에 연결한다. 실행 중이면 바로 연결한다(virtio-blk만, 핫플러그 포트 8개까지).
     Add {
         vm: String,
         volume: String,
@@ -3892,7 +3895,7 @@ enum VmDiskCmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// 디스크를 뗀다(볼륨은 남는다). 실행 중이면 실행 중 붙인 디스크와 scsi 디스크만 뗄 수 있다(계획 88 — 가운데서도).
+    /// 디스크를 분리한다(볼륨은 남는다). 실행 중이면 실행 중 연결한 디스크와 scsi 디스크만 분리할 수 있다(계획 88 — 중간 순서도 가능).
     Remove {
         vm: String,
         volume: String,
@@ -3900,8 +3903,8 @@ enum VmDiskCmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// 볼륨을 붙인다(`POST /vms/{vm}/disks` — 멱등, 권한 `vm.disk`). serial·WWN을 주지 않으면 서버가 볼륨 id에서 채운다.
-    /// 버스를 주지 않으면 VM에 virtio-scsi 컨트롤러가 있으면 scsi, 아니면 virtio-blk다.
+    /// 볼륨을 연결한다(`POST /vms/{vm}/disks` — 멱등, 권한 `vm.disk`). serial·WWN을 지정하지 않으면 서버가 볼륨 id에서 생성한다.
+    /// 버스를 지정하지 않으면 VM에 virtio-scsi 컨트롤러가 있으면 scsi, 아니면 virtio-blk다.
     Attach {
         vm: String,
         /// 볼륨 이름 또는 id
@@ -3919,7 +3922,7 @@ enum VmDiskCmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// 디스크를 다른 풀로 옮긴다(계획 121 — `volume move`와 같다, 켜진 VM이면 멈추지 않고).
+    /// 디스크를 다른 풀로 이동한다(계획 121 — `volume move`와 같다, 실행 중인 VM이면 정지하지 않고).
     Move {
         vm: String,
         /// 디스크(볼륨 이름 또는 id)
@@ -3927,15 +3930,15 @@ enum VmDiskCmd {
         /// 대상 풀
         #[arg(long)]
         pool: String,
-        /// 옮기지 않고 계획만 보인다.
+        /// 이동하지 않고 계획만 표시한다.
         #[arg(long)]
         preview: bool,
-        /// 옮기기 Task를 기다리지 않는다.
+        /// 이동 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// 볼륨을 뗀다(`DELETE /vms/{vm}/disks/{volume}` — 멱등, 권한 `vm.disk`). 실행 중 붙인 디스크와 scsi 디스크는
-    /// 가운데서도 뗀다.
+    /// 볼륨을 분리한다(`DELETE /vms/{vm}/disks/{volume}` — 멱등, 권한 `vm.disk`). 실행 중 연결한 디스크와 scsi 디스크는
+    /// 중간 순서여도 분리한다.
     Detach {
         vm: String,
         /// 볼륨 이름 또는 id
@@ -3979,21 +3982,21 @@ fn disk_attach_body(
 
 #[derive(Subcommand)]
 enum VmNicCmd {
-    /// NIC를 목록 끝에 붙인다. 실행 중이면 바로 붙인다(핫플러그 포트 8개까지). `,sg=A+B`를 붙이면 그 NIC에
-    /// 보안 그룹을 건다.
+    /// NIC를 목록 끝에 연결한다. 실행 중이면 바로 연결한다(핫플러그 포트 8개까지). `,sg=A+B`를 추가하면 그 NIC에
+    /// 보안 그룹을 적용한다.
     Add {
         vm: String,
         #[arg(value_name = "NETWORK[,sg=GROUP+...][,ip=ADDRESS+...]", value_parser = parse_nic)]
         nic: NicArg,
         #[arg(long, value_enum, default_value = "virtio")]
         model: NicModel,
-        /// 생략하면 서버가 정한다.
+        /// 생략하면 서버가 할당한다.
         #[arg(long)]
         mac: Option<String>,
-        /// virtio NIC의 큐 수(2~16, VM vCPU 수 이하). 생략하면 큐 하나다.
+        /// virtio NIC의 큐 수(2~16, VM vCPU 수 이하). 생략하면 큐 1개다.
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=16))]
         queues: Option<u8>,
-        /// 이 NIC가 제 주소 밖에서 보낼 수 있는 대역(계획 139-2 — 라우터·방화벽 VM, 여러 번, 16개까지). 주소 있는 NIC에만, 그
+        /// 이 NIC가 할당된 주소 외에 송신할 수 있는 대역(계획 139-2 — 라우터·방화벽 VM, 여러 번, 16개까지). 주소 있는 NIC에만, 그
         /// 네트워크의 `network.config`가 있어야 한다.
         #[arg(long = "allowed-address", value_name = "CIDR", value_parser = parse_allowed_address)]
         allowed_address: Vec<String>,
@@ -4001,24 +4004,24 @@ enum VmNicCmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// 있는 NIC를 바꾼다(준 것만). 큐 수는 꺼진 VM에서만 바꾼다. 허용 주소(계획 139-2 — 포트 보안이 제 주소 밖에서 더 받는
-    /// 대역)는 실행 중에도 곧바로 적용되고, 넣거나 넓히려면 그 네트워크의 `network.config`가 있어야 한다.
+    /// 기존 NIC를 변경한다(지정한 것만). 큐 수는 꺼진 VM에서만 변경한다. 허용 주소(계획 139-2 — 포트 보안이 할당된 주소 외에 추가로 허용하는
+    /// 대역)는 실행 중에도 즉시 적용되고, 추가하거나 넓히려면 그 네트워크의 `network.config`가 있어야 한다.
     #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["queues", "allowed_address", "no_allowed_addresses"])))]
     Set {
         vm: String,
         /// NIC 번호(0부터, `vm get`의 nics 순서)나 MAC 주소
         nic: String,
-        /// virtio NIC의 큐 수(1~16, VM vCPU 수 이하). 1이면 큐 하나다.
+        /// virtio NIC의 큐 수(1~16, VM vCPU 수 이하). 1이면 큐 1개다.
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=16))]
         queues: Option<u8>,
-        /// 보낼 수 있는 대역(여러 번, 예: `10.0.0.0/8`, `0.0.0.0/0`)
+        /// 송신할 수 있는 대역(여러 번, 예: `10.0.0.0/8`, `0.0.0.0/0`)
         #[arg(long = "allowed-address", value_name = "CIDR", value_parser = parse_allowed_address)]
         allowed_address: Vec<String>,
-        /// 허용 주소를 모두 뺀다.
+        /// 허용 주소를 모두 제거한다.
         #[arg(long, conflicts_with = "allowed_address")]
         no_allowed_addresses: bool,
     },
-    /// NIC를 뗀다. 실행 중이면 실행 중 붙인 NIC만 끝에서부터 뗄 수 있다.
+    /// NIC를 분리한다. 실행 중이면 실행 중 연결한 NIC만 끝에서부터 분리할 수 있다.
     Remove {
         vm: String,
         /// NIC 번호(0부터, `vm get`의 nics 순서)나 MAC 주소
@@ -4238,21 +4241,21 @@ fn ha_set(current: &Value, args: &VmSet) -> Value {
 
 #[derive(Subcommand)]
 enum SnapshotCmd {
-    /// 스냅샷을 만든다. 실행 중인 VM은 기본으로 메모리 상태까지 담는다.
+    /// 스냅샷을 생성한다. 실행 중인 VM은 기본으로 메모리 상태까지 포함한다.
     Create {
         vm: String,
         name: String,
         #[arg(long)]
         description: Option<String>,
-        /// 메모리 상태 없이 디스크만 담는다.
+        /// 메모리 상태 없이 디스크만 포함한다.
         #[arg(long)]
         no_memory: bool,
     },
-    /// 스냅샷을 나무 모양으로 보여 준다. `*`가 VM의 현재 위치다.
+    /// 스냅샷을 트리로 표시한다. `*`가 VM의 현재 위치다.
     List {
         vm: String,
     },
-    /// VM을 스냅샷 때로 되돌린다. 실행 중이면 끈다. 메모리 스냅샷이면 그 상태로 다시 시작한다.
+    /// VM을 스냅샷 시점으로 복원한다. 실행 중이면 정지한다. 메모리 스냅샷이면 그 상태로 다시 시작한다.
     Revert {
         vm: String,
         name: String,
@@ -4261,7 +4264,7 @@ enum SnapshotCmd {
         vm: String,
         name: String,
     },
-    /// 예약 스냅샷을 설정하거나 끈다. 옵션이 없으면 지금 예약과 마지막 예약 오류를 보여 준다.
+    /// 예약 스냅샷을 설정하거나 비활성화한다. 옵션이 없으면 현재 예약과 마지막 예약 오류를 표시한다.
     Schedule(ScheduleArgs),
 }
 
@@ -4275,16 +4278,16 @@ enum Every {
 #[derive(Args)]
 struct ScheduleArgs {
     vm: String,
-    /// 스냅샷을 만드는 주기
+    /// 스냅샷을 생성하는 주기
     #[arg(long, value_enum, requires = "keep")]
     every: Option<Every>,
-    /// 남길 예약 스냅샷 수(1-100). 넘으면 오래된 것부터 지운다.
+    /// 보존할 예약 스냅샷 수(1-100). 초과하면 오래된 것부터 삭제한다.
     #[arg(long, requires = "every")]
     keep: Option<u32>,
-    /// 실행 중이면 메모리 상태도 담는다.
+    /// 실행 중이면 메모리 상태도 포함한다.
     #[arg(long, requires = "every")]
     memory: bool,
-    /// 예약을 끈다. 이미 만든 스냅샷은 남는다.
+    /// 예약을 비활성화한다. 이미 생성한 스냅샷은 남는다.
     #[arg(long, conflicts_with_all = ["every", "keep", "memory"])]
     off: bool,
 }
@@ -4297,7 +4300,7 @@ fn schedule_value(args: &ScheduleArgs) -> Option<Value> {
 
 #[derive(Subcommand)]
 enum BackupCmd {
-    /// VM을 백업한다. 실행 중이면 디스크를 잠깐 스냅샷한 때의 상태(crash-consistent)를 담는다(저장소는 fleecing).
+    /// VM을 백업한다. 실행 중이면 디스크를 잠깐 스냅샷한 시점의 상태(crash-consistent)를 저장한다(저장소는 fleecing).
     #[command(group(ArgGroup::new("target").required(true).args(["pool", "store"])))]
     Create {
         vm: String,
@@ -4310,37 +4313,37 @@ enum BackupCmd {
         /// 생략하면 `{VM 이름}-{yyyymmdd-HHMMSS}`(UTC)다.
         #[arg(long)]
         name: Option<String>,
-        /// 할 수 있으면 증분으로(같은 풀의 바로 앞 백업을 부모로 바뀐 블록만) 백업한다. 할 수 없으면
-        /// 전체로 하고 그 이유를 보인다.
+        /// 가능하면 증분으로(같은 풀의 직전 백업을 부모로 변경된 블록만) 백업한다. 불가능하면
+        /// 전체로 하고 그 이유를 표시한다.
         #[arg(long)]
         incremental: bool,
     },
-    /// 백업 목록. VM을 지운 백업도 보인다.
+    /// 백업 목록. 삭제된 VM의 백업도 표시한다.
     List {
-        /// 이 VM(이름이나 id)의 백업만. 지운 VM은 백업에 남은 이름으로 찾는다.
+        /// 이 VM(이름이나 id)의 백업만. 삭제된 VM은 백업에 남은 이름으로 검색한다.
         #[arg(long)]
         vm: Option<String>,
     },
     /// 백업(JSON). 증분 백업은 `chain`에 전체 백업부터 이 백업까지의 이름과 체인 파일 크기의 합, 원격
-    /// 사본마다 체인의 몇 백업이 원격에 있는지(`replicas`의 "k of n copied")를 더한다.
+    /// 사본마다 체인의 백업 중 몇 개가 원격에 있는지(`replicas`의 "k of n copied")를 추가한다.
     Get { backup: String },
-    /// 백업 파일과 기록을 지운다. 실패한 백업도 지운다.
+    /// 백업 파일과 기록을 삭제한다. 실패한 백업도 삭제한다.
     Delete {
         backup: String,
-        /// 파일을 지울 노드가 없으면 기록만 지운다(파일은 백업 풀에 남는다).
+        /// 파일을 삭제할 노드가 없으면 기록만 삭제한다(파일은 백업 풀에 남는다).
         #[arg(long)]
         force: bool,
     },
-    /// VM 하나의 백업을 새것부터 판정하고(깨끗함·의심 뒤·의심·검증 실패·부팅 실패·체인 깨짐) 권하는 복구 지점을 보인다
-    /// (계획 108). 의심 백업이 있으면 그보다 앞선 백업만 권한다. `--check`면 권하는 지점부터 깨끗한 후보로 복구 시험을
-    /// 시작한다(새것부터 차례로, 처음 통과한 것에서 멈춤).
+    /// VM 하나의 백업을 최신 것부터 판정하고(정상·의심 이후·의심·검증 실패·부팅 실패·체인 손상) 권장 복구 지점을 표시한다
+    /// (계획 108). 의심 백업이 있으면 그보다 앞선 백업만 권장한다. `--check`면 권장 지점부터 정상 후보로 복구 테스트를
+    /// 시작한다(최신 것부터 차례로, 처음 통과한 것에서 중지).
     RecoveryPoints {
-        /// VM 이름이나 id(지운 VM은 백업에 남은 이름)
+        /// VM 이름이나 id(삭제된 VM은 백업에 남은 이름)
         vm: String,
-        /// 이 시각(RFC 3339) 이후의 백업은 의심 뒤로 본다(공격 시각을 알 때).
+        /// 이 시각(RFC 3339) 이후의 백업은 의심 이후로 간주한다(공격 시각을 알 때).
         #[arg(long, value_name = "RFC3339", value_parser = crate::vmware::parse_time)]
         before: Option<u64>,
-        /// 권하는 지점부터 후보로 복구 시험을 시작한다(`--pool`이 있어야 한다).
+        /// 권장 지점부터 후보로 복구 테스트를 시작한다(`--pool`이 있어야 한다).
         #[arg(long, requires = "pool")]
         check: bool,
         /// `--check`의 후보 수(1~5)
@@ -4350,50 +4353,50 @@ enum BackupCmd {
         #[command(flatten)]
         args: crate::recovery_check::CheckArgs,
     },
-    /// 부팅 검증(계획 108): 백업을 밖과 끊긴 거품 네트워크에 새 VM으로 복원해 켜 보고(실행 유지·게스트 에이전트·주소),
-    /// 결과를 백업에 남긴 뒤(`backup list`의 BOOT) 치운다.
+    /// 부팅 검증(계획 108): 백업을 외부와 격리된 버블 네트워크에 새 VM으로 복원해 시작하고(실행 유지·게스트 에이전트·주소),
+    /// 결과를 백업에 기록한 뒤(`backup list`의 BOOT) 정리한다.
     Check {
         backup: String,
         #[command(flatten)]
         args: crate::recovery_check::CheckArgs,
     },
-    /// 백업에서 새 VM(꺼짐)을 만든다. 디스크는 새 볼륨에 복사하고 NIC는 새 MAC을 받는다.
+    /// 백업에서 새 VM(꺼짐)을 생성한다. 디스크는 새 볼륨에 복사하고 NIC는 새 MAC을 할당받는다.
     Restore {
         backup: String,
-        /// 새 VM 이름(`--isolated`면 주지 않는다 — 시험 VM 이름은 서버가 정한다)
+        /// 새 VM 이름(`--isolated`면 지정하지 않는다 — 테스트 VM 이름은 서버가 정한다)
         #[arg(long, required_unless_present = "isolated")]
         name: Option<String>,
-        /// 새 디스크를 둘 풀
+        /// 새 디스크를 저장할 풀
         #[arg(long)]
         pool: String,
-        /// 복원을 실행할 노드(이름이나 id). 생략하면 백업 풀과 대상 풀을 함께 쓸 수 있는 노드다.
+        /// 복원을 실행할 노드(이름이나 id). 생략하면 백업 풀과 대상 풀을 함께 사용할 수 있는 노드다.
         #[arg(long)]
         node: Option<String>,
-        /// 라이브 복원: 새 VM을 곧바로 켜고 디스크는 뒤에서 옮긴다(`vm live-restore status`로 본다).
+        /// 라이브 복원: 새 VM을 즉시 시작하고 디스크는 백그라운드에서 복사한다(`vm live-restore status`로 확인한다).
         #[arg(long)]
         live: bool,
-        /// 라이브 복원이 다 옮기고 갈아탈 때까지 기다린다(보통 복원은 늘 기다린다).
+        /// 라이브 복원이 복사와 전환을 완료할 때까지 기다린다(일반 복원은 항상 기다린다).
         #[arg(long, requires = "live")]
         wait: bool,
         #[command(flatten)]
         map: crate::media::RestoreMapArgs,
-        /// 격리 복원(계획 108): 밖과 끊긴 거품 네트워크(또는 `--network`로 고른 격리 네트워크)에서 켜 두는 복구 시험을
-        /// 시작한다. 부팅을 확인한 VM을 콘솔로 보고 `recovery-check promote`(운영으로 넘기기)나 `cleanup`을 한다.
+        /// 격리 복원(계획 108): 외부와 격리된 버블 네트워크(또는 `--network`로 선택한 격리 네트워크)에서 VM을 실행 상태로 유지하는 복구
+        /// 테스트를 시작한다. 부팅을 확인한 VM을 콘솔로 점검하고 `recovery-check promote`(운영으로 전환)나 `cleanup`을 한다.
         #[arg(long, conflicts_with_all = ["name", "live"])]
         isolated: bool,
     },
-    /// 저장소 백업을 지금 검증한다(청크를 읽어 맞춰 봄).
+    /// 저장소 백업을 지금 검증한다(청크를 읽어 대조).
     Verify {
         backup: String,
-        /// 끝날 때까지 기다리고 결과를 보인다.
+        /// 완료될 때까지 기다리고 결과를 표시한다.
         #[arg(long)]
         wait: bool,
     },
-    /// 옛 풀 백업을 백업 저장소로 옮긴다(체인 포함). 원본은 남는다.
+    /// 기존 풀 백업을 백업 저장소로 변환한다(체인 포함). 원본은 남는다.
     #[command(group(ArgGroup::new("what").required(true).args(["backup", "all_in_pool"])))]
     Convert {
         backup: Option<String>,
-        /// 이 백업 풀의 ready 백업을 만든 차례로 하나씩
+        /// 이 백업 풀의 ready 백업을 생성된 순서로 하나씩
         #[arg(long, value_name = "POOL")]
         all_in_pool: Option<String>,
         #[arg(long)]
@@ -4407,30 +4410,30 @@ enum BackupCmd {
         #[arg(long)]
         wait: bool,
     },
-    /// 백업을 잠근다(계획 78, admin): 잠금이 끝날 때까지 누구도(관리자도) 백업을 지우거나 잠금을 앞당기지 못한다. 늘리기만
-    /// 되고 풀 수 없다. 저장소·풀의 잠금 정책보다 짧게는 걸 수 없다.
+    /// 백업을 잠근다(계획 78, admin): 잠금이 만료될 때까지 누구도(관리자도) 백업을 삭제하거나 잠금을 앞당길 수 없다. 늘리기만
+    /// 되고 해제할 수 없다. 저장소·풀의 잠금 정책보다 짧게는 설정할 수 없다.
     #[command(group(ArgGroup::new("how").required(true).args(["days", "until"])))]
     Lock {
         backup: String,
-        /// 지금부터 이 날 수(1~3650)
+        /// 지금부터 이 일수(1~3650)
         #[arg(long, value_name = "N")]
         days: Option<u32>,
         /// 이 시각(RFC 3339)까지
         #[arg(long, value_name = "RFC3339", value_parser = crate::vmware::parse_time)]
         until: Option<u64>,
-        /// 확인: 백업 이름을 다시 적는다(잠금은 되돌릴 수 없다).
+        /// 확인: 백업 이름을 다시 입력한다(잠금은 되돌릴 수 없다).
         #[arg(long, value_name = "NAME")]
         confirm: String,
     },
-    /// 의심 백업(계획 78 — 바뀐 양·압축률이 평소와 크게 다름)을 오탐으로 표시한다(admin): 경보가 풀리고 다음 판정의 기준에
-    /// 다시 든다. 자동으로 건 잠금은 그대로다.
+    /// 의심 백업(계획 78 — 변경량·압축률이 평소와 크게 다름)을 오탐으로 표시한다(admin): 경보가 해제되고 다음 판정의 기준에
+    /// 다시 포함된다. 자동으로 설정된 잠금은 그대로다.
     DismissSuspicion { backup: String },
-    /// 파일 단위 복원(계획 69): 백업을 도우미 VM에 붙인 세션으로 파일을 찾아보고 내려받는다(`backup.file_restore`).
+    /// 파일 단위 복원(계획 69): 백업을 도우미 VM에 연결한 세션으로 파일을 탐색하고 다운로드한다(`backup.file_restore`).
     Files {
         #[command(subcommand)]
         cmd: crate::file_restore::FilesCmd,
     },
-    /// 백업을 원격 클러스터(`remote add`로 등록)의 백업 풀에 사본으로 보낸다. 원격 쪽 토큰 주인은
+    /// 백업을 원격 클러스터(`remote add`로 등록)의 백업 풀에 사본으로 전송한다. 원격 측 토큰 소유자는
     /// operator 이상이어야 한다.
     Replicate {
         backup: String,
@@ -4440,7 +4443,7 @@ enum BackupCmd {
         /// 원격의 백업 풀
         #[arg(long)]
         pool: String,
-        /// 복제 Task가 끝날 때까지 기다린다.
+        /// 복제 Task가 완료될 때까지 기다린다.
         #[arg(long)]
         wait: bool,
     },
@@ -4448,52 +4451,52 @@ enum BackupCmd {
 
 #[derive(Subcommand)]
 enum BackupJobCmd {
-    /// 백업 작업을 만든다. 정한 요일의 시각(UTC)에 고른 VM들을 백업하고 보존 규칙에 맞지 않는 옛
-    /// 백업을 지운다.
+    /// 백업 작업을 생성한다. 지정한 요일의 시각(UTC)에 선택한 VM들을 백업하고 보존 규칙에 맞지 않는 이전
+    /// 백업을 삭제한다.
     Create(BackupJobCreate),
     List,
     Get {
         job: String,
     },
-    /// 준 값만 바꾼다. 일정이나 보존 규칙의 일부만 주면 나머지는 지금 값을 그대로 둔다.
+    /// 지정한 값만 변경한다. 일정이나 보존 규칙의 일부만 지정하면 나머지는 현재 값을 유지한다.
     Set(BackupJobSet),
-    /// 작업만 지운다. 작업이 만든 백업은 남는다.
+    /// 작업만 삭제한다. 작업이 생성한 백업은 남는다.
     Delete {
         job: String,
     },
-    /// 지금 실행한다. 리더의 스케줄러가 다음 차례에 시작하며 끝나기를 기다리지 않는다.
+    /// 지금 실행한다. 리더의 스케줄러가 다음 차례에 시작하며 완료를 기다리지 않는다.
     Run {
         job: String,
     },
 }
 
-/// 백업할 VM 고르기. 셋 중 하나만 준다.
+/// 백업할 VM 선택. 3개 중 하나만 지정한다.
 #[derive(Args)]
 struct VmsArgs {
     /// 모든 VM
     #[arg(long)]
     all: bool,
-    /// 이 이름의 VM(여러 번 줄 수 있다)
+    /// 이 이름의 VM(여러 번 지정할 수 있다)
     #[arg(long = "vm", value_name = "NAME")]
     vms: Vec<String>,
-    /// 이 라벨을 모두 가진 VM(여러 번 줄 수 있다)
+    /// 이 레이블을 모두 가진 VM(여러 번 지정할 수 있다)
     #[arg(long = "label", value_name = "KEY=VALUE", value_parser = parse_label)]
     labels: Vec<(String, String)>,
 }
 
-/// 보존 규칙. 모두 0이면 지우지 않는다.
+/// 보존 규칙. 모두 0이면 삭제하지 않는다.
 #[derive(Args)]
 pub(crate) struct KeepArgs {
-    /// 최신 N개를 남긴다.
+    /// 최신 N개를 보존한다.
     #[arg(long, value_name = "N")]
     keep_last: Option<u32>,
-    /// 그다음 하루(UTC)마다 가장 새 것 하나씩 N일
+    /// 그다음 하루(UTC)마다 최신 백업 하나씩 N일
     #[arg(long, value_name = "N")]
     keep_daily: Option<u32>,
-    /// 그다음 ISO 주마다 가장 새 것 하나씩 N주
+    /// 그다음 ISO 주마다 최신 백업 하나씩 N주
     #[arg(long, value_name = "N")]
     keep_weekly: Option<u32>,
-    /// 그다음 달마다 가장 새 것 하나씩 N달
+    /// 그다음 달마다 최신 백업 하나씩 N달
     #[arg(long, value_name = "N")]
     keep_monthly: Option<u32>,
 }
@@ -4529,7 +4532,7 @@ struct BackupJobCreate {
     /// 백업 저장소(계획 68)
     #[arg(long)]
     store: Option<String>,
-    /// 작업의 백업을 이 저장소에도 복사해 둔다(저장소 작업만, 보존은 `--copy-keep-*`, 없으면 작업의 보존)
+    /// 작업의 백업을 이 저장소에도 복사한다(저장소 작업만, 보존은 `--copy-keep-*`, 없으면 작업의 보존)
     #[arg(long, value_name = "STORE", requires = "store")]
     copy_to: Option<String>,
     #[command(flatten)]
@@ -4539,18 +4542,18 @@ struct BackupJobCreate {
     /// 실행 시각(UTC)
     #[arg(long, value_name = "HH:MM")]
     at: String,
-    /// 실행할 요일(쉼표로 나눔). 생략하면 매일.
+    /// 실행할 요일(쉼표로 구분). 생략하면 매일.
     #[arg(long, value_enum, value_delimiter = ',', value_name = "mon,tue,...")]
     days: Vec<Day>,
     #[command(flatten)]
     keep: KeepArgs,
-    /// 예약 실행을 꺼 둔 채로 만든다.
+    /// 예약 실행을 비활성화한 상태로 생성한다.
     #[arg(long)]
     disabled: bool,
-    /// 작업이 만든 백업을 원격의 백업 풀에 사본으로 보낸다.
+    /// 작업이 생성한 백업을 원격의 백업 풀에 사본으로 전송한다.
     #[arg(long, value_name = "REMOTE/POOL", value_parser = parse_replicate)]
     replicate: Option<Value>,
-    /// 1 이상이면 할 수 있을 때 증분으로 백업하고, 체인의 증분이 N개가 되면 다음은 전체다. 0이면 늘 전체.
+    /// 1 이상이면 가능할 때 증분으로 백업하고, 체인의 증분이 N개가 되면 다음은 전체다. 0이면 항상 전체.
     #[arg(long, value_name = "N")]
     full_every: Option<u32>,
 }
@@ -4571,32 +4574,32 @@ struct BackupJobSet {
     /// 실행 시각(UTC)
     #[arg(long, value_name = "HH:MM")]
     at: Option<String>,
-    /// 실행할 요일(쉼표로 나눔). 모든 요일을 주면 매일이다.
+    /// 실행할 요일(쉼표로 구분). 모든 요일을 지정하면 매일이다.
     #[arg(long, value_enum, value_delimiter = ',', value_name = "mon,tue,...")]
     days: Vec<Day>,
     #[command(flatten)]
     keep: KeepArgs,
-    /// 백업 저장소로 바꾼다(그 뒤의 백업만 — 풀의 백업은 보존 규칙대로 줄어든다).
+    /// 백업 저장소로 전환한다(그 뒤의 백업만 — 풀의 백업은 보존 규칙대로 줄어든다).
     #[arg(long, conflicts_with = "pool")]
     store: Option<String>,
-    /// 복사본을 보낼 저장소(보존은 `--copy-keep-*`)
+    /// 복사본을 전송할 저장소(보존은 `--copy-keep-*`)
     #[arg(long, value_name = "STORE", conflicts_with = "no_copy")]
     copy_to: Option<String>,
     #[command(flatten)]
     copy_keep: CopyKeepArgs,
-    /// 복사본 보내기를 끈다(이미 만든 복사본은 남는다).
+    /// 복사본 전송을 비활성화한다(이미 생성한 복사본은 남는다).
     #[arg(long)]
     no_copy: bool,
-    /// 예약 실행을 켜거나(다음 실행 시각을 지금부터 다시 정한다) 끈다. 진행 중인 실행은 끝까지 간다.
+    /// 예약 실행을 활성화하거나(다음 실행 시각을 지금부터 다시 정한다) 비활성화한다. 진행 중인 실행은 끝까지 완료한다.
     #[arg(long, value_name = "true|false")]
     enabled: Option<bool>,
-    /// 작업이 만든 백업을 원격의 백업 풀에 사본으로 보낸다.
+    /// 작업이 생성한 백업을 원격의 백업 풀에 사본으로 전송한다.
     #[arg(long, value_name = "REMOTE/POOL", value_parser = parse_replicate, conflicts_with = "no_replicate")]
     replicate: Option<Value>,
-    /// 원격 복제를 끈다. 이미 보낸 사본은 남는다.
+    /// 원격 복제를 비활성화한다. 이미 전송한 사본은 유지된다.
     #[arg(long)]
     no_replicate: bool,
-    /// 1 이상이면 할 수 있을 때 증분으로 백업하고, 체인의 증분이 N개가 되면 다음은 전체다. 0이면 늘 전체.
+    /// 1 이상이면 가능할 때 증분으로 백업하고, 체인의 증분이 N개가 되면 다음은 전체 백업이다. 0이면 항상 전체 백업.
     #[arg(long, value_name = "N")]
     full_every: Option<u32>,
 }
@@ -4769,26 +4772,26 @@ enum HaGroupCmd {
     Get {
         group: String,
     },
-    /// HA 그룹을 만든다. HA VM은 `ha.group`으로 쓰고, 우선순위가 큰 노드에 먼저 놓인다.
+    /// HA 그룹을 생성한다. HA VM은 `ha.group`으로 지정하고, 우선순위가 큰 노드에 먼저 배치된다.
     Create {
         name: String,
-        /// 그룹 노드와 우선순위(0~1000, 클수록 먼저, 기본 0). 여러 번 준다.
+        /// 그룹 노드와 우선순위(0~1000, 클수록 먼저, 기본 0). 여러 번 지정할 수 있다.
         #[arg(long = "node", value_name = "NAME[:PRIORITY]", required_unless_present = "node_group",
               conflicts_with = "node_group", value_parser = parse_group_node)]
         nodes: Vec<Value>,
         /// 노드 목록 대신 이 노드 그룹의 멤버(계획 94 — 우선순위는 모두 0)
         #[arg(long, value_name = "GROUP")]
         node_group: Option<String>,
-        /// 그룹 밖 노드에는 놓지 않는다.
+        /// 그룹 외부 노드에는 배치하지 않는다.
         #[arg(long)]
         restricted: bool,
-        /// 우선순위가 더 높은 노드가 돌아와도 되돌아가지 않는다.
+        /// 우선순위가 더 높은 노드가 복귀해도 페일백하지 않는다.
         #[arg(long)]
         nofailback: bool,
     },
-    /// 준 값만 바꾼다. `--node`를 주면 노드 목록 전체를 바꾼다.
+    /// 지정한 값만 변경한다. `--node`를 지정하면 노드 목록 전체를 변경한다.
     Set(HaGroupSet),
-    /// 그룹을 지운다. 그룹을 쓰는 VM이 없어야 한다.
+    /// 그룹을 삭제한다. 그룹을 사용하는 VM이 없어야 한다.
     Delete {
         group: String,
     },
@@ -4798,7 +4801,7 @@ enum HaGroupCmd {
 #[command(group(ArgGroup::new("change").required(true).multiple(true).args(["nodes", "node_group", "restricted", "nofailback"])))]
 struct HaGroupSet {
     group: String,
-    /// 그룹 노드와 우선순위(여러 번 준다). 주면 노드 목록 전체를 바꾼다(노드 그룹 대신).
+    /// 그룹 노드와 우선순위(여러 번 지정 가능). 지정하면 노드 목록 전체를 변경한다(노드 그룹 대신).
     #[arg(long = "node", value_name = "NAME[:PRIORITY]", value_parser = parse_group_node, conflicts_with = "node_group")]
     nodes: Vec<Value>,
     /// 노드 목록 대신 이 노드 그룹의 멤버(계획 94)
@@ -4883,23 +4886,23 @@ enum HaCheckCmd {
     Get {
         check: String,
     },
-    /// HA 검사를 만든다. 노드가 5초마다 대상을 검사하고, `--grace`초 넘게 실패하면 리더가 `--on-fail`대로
+    /// HA 검사를 생성한다. 노드가 5초마다 대상을 검사하고, `--grace`초 넘게 실패하면 리더가 `--on-fail`대로
     /// 대응한다(기본: storage → restart-elsewhere, vm → migrate, management·node → warn). 대상 대신 `--when`으로
-    /// 다중 조건을 준다(계획 82 — `'power_off or (link(bond0) and pool(ceph-rbd))'`). 위험 대응(fence·restart-elsewhere)은
-    /// `--observe`로 먼저 관찰하기를 권한다.
+    /// 다중 조건을 지정한다(계획 82 — `'power_off or (link(bond0) and pool(ceph-rbd))'`). 위험 대응(fence·restart-elsewhere)은
+    /// `--observe`로 먼저 관찰하기를 권장한다.
     #[command(alias = "add")]
     Create(Box<HaCheckCreate>),
-    /// 준 값만 바꾼다. 대상(`--link`·`--ping`·`--pool`·`--when`)을 주면 대상 전체를, `--node`를 주면 노드별 대상
-    /// 전체를 바꾼다.
+    /// 지정한 값만 변경한다. 대상(`--link`·`--ping`·`--pool`·`--when`)을 지정하면 대상 전체를, `--node`를 지정하면
+    /// 노드별 대상 전체를 변경한다.
     Set(Box<HaCheckSet>),
     Delete {
         check: String,
     },
-    /// 다중 조건을 저장하지 않고 지금 값으로 평가한다(노드마다 참·거짓·모름, 리더가 할 일).
+    /// 다중 조건을 저장하지 않고 현재 값으로 평가한다(노드별 참·거짓·알 수 없음, 리더의 예상 대응).
     Preview(Box<HaCheckPreview>),
 }
 
-/// 검사하는 것의 쓰임
+/// 검사 대상의 용도
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum CheckRoleArg {
     Management,
@@ -4929,26 +4932,26 @@ fn check_action(action: CheckActionArg) -> String {
     value_name(action).replace('-', "_")
 }
 
-/// 검사 대상. 셋 가운데 하나다.
+/// 검사 대상. 3가지 중 하나다.
 #[derive(Args)]
 struct CheckTargetArgs {
     /// 인터페이스(본딩이면 본딩)의 링크·carrier
     #[arg(long, value_name = "IFACE", value_parser = |s: &str| parse_check_target("link", s))]
     link: Option<Value>,
-    /// 주소마다 ping 하나(쉼표로 여럿, `@IFACE`로 보낼 인터페이스)
+    /// 주소마다 ping 하나(쉼표로 여러 개, `@IFACE`로 송신 인터페이스 지정)
     #[arg(long, value_name = "ADDR[,ADDR...][@IFACE]", value_parser = |s: &str| parse_check_target("ping", s))]
     ping: Option<Value>,
-    /// ping을 보낼 인터페이스(Linux만)
+    /// ping을 송신할 인터페이스(Linux만)
     #[arg(long, value_name = "IFACE", requires = "ping", conflicts_with_all = ["link", "pool"])]
     via: Option<String>,
-    /// 이만큼의 주소가 답하면 통과(기본 1)
+    /// 이 수만큼의 주소가 응답하면 통과(기본 1)
     #[arg(long, value_name = "N", requires = "ping", conflicts_with_all = ["link", "pool"])]
     need: Option<u8>,
     /// 공유 스토리지 풀의 경로(역할 storage·node만)
     #[arg(long, value_name = "NAME", value_parser = |s: &str| parse_check_target("pool", s))]
     pool: Option<Value>,
-    /// 다중 조건(대상 대신, 잎이 참이면 실패): `power_off`, `link(IFACE)`, `ping(ADDR, need=N, via=IFACE)`,
-    /// `pool(NAME[, degraded])`, `cluster_link(N)`, `hw.PART[(level=warning)]`을 and·or·not·괄호로
+    /// 다중 조건(대상 대신, 개별 조건이 참이면 실패): `power_off`, `link(IFACE)`, `ping(ADDR, need=N, via=IFACE)`,
+    /// `pool(NAME[, degraded])`, `cluster_link(N)`, `hw.PART[(level=warning)]`을 and·or·not·괄호로 조합
     #[arg(long, value_name = "EXPR", value_parser = parse_when, conflicts_with_all = ["link", "ping", "pool", "via", "need"])]
     when: Option<Value>,
 }
@@ -4981,16 +4984,16 @@ struct HaCheckCreate {
     target: CheckTargetArgs,
     #[arg(long, value_enum)]
     on_fail: Option<CheckActionArg>,
-    /// 이만큼(초, 10~600) 넘게 실패해야 대응한다(기본 10).
+    /// 이 시간(초, 10~600) 넘게 실패해야 대응한다(기본 10).
     #[arg(long, value_name = "SECS")]
     grace: Option<u32>,
-    /// 이 노드의 대상(종류는 검사 대상과 같아야 한다). 여러 번 준다.
+    /// 이 노드의 대상(종류는 검사 대상과 같아야 한다). 여러 번 지정할 수 있다.
     #[arg(long = "node", value_name = "NAME=link:IFACE|ping:ADDR[,ADDR][@IFACE]|pool:NAME", value_parser = parse_node_override)]
     nodes: Vec<(String, Value)>,
-    /// 꺼 둔 채로 만든다.
+    /// 비활성화 상태로 생성한다.
     #[arg(long)]
     disabled: bool,
-    /// 관찰 모드(`--when`만 — 서버가 확인한다): 대응하지 않고 했을 일만 기록한다.
+    /// 관찰 모드(`--when`만 — 서버가 확인한다): 대응하지 않고 예상 대응만 기록한다.
     #[arg(long)]
     observe: bool,
 }
@@ -5011,20 +5014,20 @@ struct HaCheckSet {
     on_fail: Option<CheckActionArg>,
     #[arg(long, value_name = "SECS")]
     grace: Option<u32>,
-    /// 노드별 대상 전체를 바꾼다(여러 번 준다).
+    /// 노드별 대상 전체를 변경한다(여러 번 지정 가능).
     #[arg(long = "node", value_name = "NAME=link:IFACE|ping:ADDR[,ADDR][@IFACE]|pool:NAME", value_parser = parse_node_override)]
     nodes: Vec<(String, Value)>,
-    /// 노드별 대상을 모두 지운다.
+    /// 노드별 대상을 모두 삭제한다.
     #[arg(long, conflicts_with = "nodes")]
     no_node_overrides: bool,
     #[arg(long, conflicts_with = "disable")]
     enable: bool,
     #[arg(long)]
     disable: bool,
-    /// 관찰 모드로 바꾼다(대응하지 않고 했을 일만 기록).
+    /// 관찰 모드로 전환한다(대응하지 않고 예상 대응만 기록).
     #[arg(long, conflicts_with = "act")]
     observe: bool,
-    /// 관찰을 끝내고 대응한다.
+    /// 관찰을 종료하고 대응한다.
     #[arg(long)]
     act: bool,
 }
@@ -5040,7 +5043,7 @@ struct HaCheckPreview {
     on_fail: Option<CheckActionArg>,
     #[arg(long, value_name = "SECS")]
     grace: Option<u32>,
-    /// 고치는 검사의 이름(같은 spec이면 노드가 잰 그 검사의 결과를 쓴다)
+    /// 수정할 검사의 이름(같은 spec이면 노드가 측정한 그 검사의 결과를 사용한다)
     #[arg(long, value_name = "CHECK")]
     name: Option<String>,
 }
@@ -5290,16 +5293,16 @@ enum PlacementRuleCmd {
     Get {
         rule: String,
     },
-    /// 배치 규칙을 만든다. hard 규칙(`affinity`, `anti-affinity`, `node-affinity`, `node-anti-affinity`)은
-    /// 조건이고 `soft-` 규칙은 벌점(`--weight`)이다. 이미 놓인 VM은 옮기지 않는다.
+    /// 배치 규칙을 생성한다. 필수(hard) 규칙(`affinity`, `anti-affinity`, `node-affinity`, `node-anti-affinity`)은
+    /// 조건이고 권장(`soft-`) 규칙은 벌점(`--weight`)이다. 이미 배치된 VM은 이동하지 않는다.
     Create(Box<PlacementRuleCreate>),
-    /// 준 값만 바꾼다. `--kind`를 바꾸면 그 종류에 없는 값(노드, weight, ha-may-violate)은 뺀다.
+    /// 지정한 값만 변경한다. `--kind`를 변경하면 그 종류에 없는 값(노드, weight, ha-may-violate)은 제거한다.
     Set(Box<PlacementRuleSet>),
-    /// 규칙을 켠다.
+    /// 규칙을 활성화한다.
     Enable {
         rule: String,
     },
-    /// 규칙을 끈다(없는 것으로 본다).
+    /// 규칙을 비활성화한다(없는 것으로 간주한다).
     Disable {
         rule: String,
     },
@@ -5338,13 +5341,13 @@ struct PlacementRuleCreate {
     name: String,
     #[arg(long, value_enum)]
     kind: RuleKindArg,
-    /// 규칙의 VM(여러 번 준다, 아직 없는 VM이어도 된다)
+    /// 규칙의 VM(여러 번 지정 가능, 아직 없는 VM도 지정할 수 있다)
     #[arg(long = "vm", value_name = "NAME")]
     vms: Vec<String>,
     /// 이 레이블을 가진 VM들
     #[arg(long, value_name = "KEY=VALUE")]
     vm_tag: Option<String>,
-    /// VM과 노드 규칙의 노드(여러 번 준다)
+    /// VM과 노드 규칙의 노드(여러 번 지정 가능)
     #[arg(long = "node", value_name = "NAME")]
     nodes: Vec<String>,
     /// 이 레이블을 가진 노드들(예: `zone=rack-a`)
@@ -5353,13 +5356,13 @@ struct PlacementRuleCreate {
     /// 이 노드 그룹의 멤버(계획 94 — 예: GPU 노드 그룹)
     #[arg(long, value_name = "GROUP")]
     node_group: Option<String>,
-    /// soft 규칙의 벌점(1~100, 기본 50)
+    /// 권장(soft) 규칙의 벌점(1~100, 기본 50)
     #[arg(long, value_name = "1-100")]
     weight: Option<u8>,
-    /// hard 규칙만: HA 복구가 지킬 수 없으면 어기고 켠다.
+    /// 필수(hard) 규칙만: HA 복구 때 규칙을 지킬 수 없으면 위반하고 시작한다.
     #[arg(long)]
     ha_may_violate: bool,
-    /// 꺼 둔 채로 만든다.
+    /// 비활성화 상태로 생성한다.
     #[arg(long)]
     disabled: bool,
 }
@@ -5374,17 +5377,17 @@ struct PlacementRuleSet {
     rule: String,
     #[arg(long, value_enum)]
     kind: Option<RuleKindArg>,
-    /// VM 목록 전체를 바꾼다(태그 대신).
+    /// VM 목록 전체를 변경한다(태그 대신).
     #[arg(long = "vm", value_name = "NAME")]
     vms: Vec<String>,
     #[arg(long, value_name = "KEY=VALUE")]
     vm_tag: Option<String>,
-    /// 노드 목록 전체를 바꾼다(태그 대신).
+    /// 노드 목록 전체를 변경한다(태그 대신).
     #[arg(long = "node", value_name = "NAME")]
     nodes: Vec<String>,
     #[arg(long, value_name = "KEY=VALUE")]
     node_tag: Option<String>,
-    /// 노드 그룹으로 바꾼다(목록·태그 대신).
+    /// 노드 그룹으로 전환한다(목록·태그 대신).
     #[arg(long, value_name = "GROUP")]
     node_group: Option<String>,
     #[arg(long, value_name = "1-100")]
@@ -5508,36 +5511,37 @@ fn placement_rule_row(r: &Value) -> Vec<String> {
 
 #[derive(Subcommand)]
 enum ImportCmd {
-    /// VMware 등에서 내보낸 OVA를 이 서버의 노드에 올리고, 원본 VM을 읽어 VM 설정을 제안받는다.
-    /// 원본 파일은 그 노드에 남고 실행도 그 노드에서 한다.
+    /// VMware 등에서 내보낸 OVA를 이 서버의 노드에 업로드하고, 원본 VM을 읽어 VM 설정을 제안받는다.
+    /// 원본 파일은 그 노드에 유지되고 실행도 그 노드에서 한다.
     Ova {
         file: PathBuf,
         /// 가져오기 이름
         #[arg(long)]
         name: String,
     },
-    /// ESXi·vCenter의 데이터스토어에 있는 VM을 보인다. 비밀번호는 `--password-file`이나
-    /// `ORBIVISOR_ESXI_PASSWORD`에서, 없으면 터미널에서 묻는다. 지문을 주지 않으면 서버 인증서의 지문을 알려 준다.
+    /// ESXi·vCenter의 데이터스토어에 있는 VM을 표시한다. 비밀번호는 `--password-file`이나
+    /// `ORBIVISOR_ESXI_PASSWORD`에서 읽고, 없으면 터미널에서 입력받는다. 지문을 지정하지 않으면 서버 인증서의
+    /// 지문을 표시한다.
     EsxiBrowse {
         #[command(flatten)]
         conn: EsxiArgs,
-        /// 믿을 서버 인증서의 SHA-256 지문
+        /// 신뢰할 서버 인증서의 SHA-256 지문
         #[arg(long)]
         fingerprint: Option<String>,
     },
-    /// ESXi·vCenter의 꺼진 VM을 읽어 VM 설정을 제안받는다. 비밀번호는 `esxi-browse`처럼 받고 연결을
-    /// 받은 노드의 메모리에만 남으므로, 그 orbivisord를 다시 시작하면 가져오기를 다시 만들어야 한다.
+    /// ESXi·vCenter의 꺼진 VM을 읽어 VM 설정을 제안받는다. 비밀번호는 `esxi-browse`처럼 입력받고 연결을
+    /// 받은 노드의 메모리에만 유지되므로, 그 orbivisord를 재시작하면 가져오기를 다시 생성해야 한다.
     Esxi {
         /// 가져오기 이름
         name: String,
         #[command(flatten)]
         conn: EsxiArgs,
-        /// 믿을 서버 인증서의 SHA-256 지문(`import esxi-browse`가 알려 준다)
+        /// 신뢰할 서버 인증서의 SHA-256 지문(`import esxi-browse`가 표시한다)
         #[arg(long)]
         fingerprint: String,
         #[arg(long)]
         datastore: String,
-        /// 데이터스토어 안의 `.vmx` 경로(예: `web01/web01.vmx`)
+        /// 데이터스토어 내 `.vmx` 경로(예: `web01/web01.vmx`)
         #[arg(long)]
         vmx: String,
     },
@@ -5546,12 +5550,12 @@ enum ImportCmd {
     Get {
         import: String,
     },
-    /// 원본 디스크를 볼륨으로 옮겨 새 VM(꺼짐)을 만든다. 주지 않은 값은 제안 값이다.
+    /// 원본 디스크를 볼륨으로 가져와 새 VM(꺼짐)을 생성한다. 지정하지 않은 값은 제안 값이다.
     Run(Box<ImportRunArgs>),
-    /// 가져오기와 원본 파일을 지운다(만든 VM은 남는다).
+    /// 가져오기와 원본 파일을 삭제한다(생성한 VM은 유지된다).
     Delete {
         import: String,
-        /// 원본 노드가 없거나 오프라인이면 기록만 지운다(원본 파일은 그 노드에 남는다).
+        /// 원본 노드가 없거나 오프라인이면 기록만 삭제한다(원본 파일은 그 노드에 남는다).
         #[arg(long)]
         force: bool,
     },
@@ -5570,7 +5574,7 @@ struct EsxiArgs {
     /// vCenter면 데이터센터 이름
     #[arg(long, default_value = "ha-datacenter")]
     datacenter: String,
-    /// 비밀번호가 든 파일. 없으면 `ORBIVISOR_ESXI_PASSWORD`, 그것도 없으면 터미널에서 묻는다.
+    /// 비밀번호가 저장된 파일. 없으면 `ORBIVISOR_ESXI_PASSWORD`, 그것도 없으면 터미널에서 입력받는다.
     #[arg(long)]
     password_file: Option<PathBuf>,
 }
@@ -5612,11 +5616,11 @@ struct ImportRunArgs {
     /// 새 VM 이름
     #[arg(long)]
     name: String,
-    /// 디스크 볼륨을 만들 풀
+    /// 디스크 볼륨을 생성할 풀
     #[arg(long)]
     pool: String,
-    /// 원본 네트워크를 Orbivisor 네트워크에 잇는다(예: `"VM Network=lan"`). 원본 NIC의 네트워크마다
-    /// 준다. 원본 네트워크가 하나면 `NETWORK`만 줘도 된다.
+    /// 원본 네트워크를 Orbivisor 네트워크에 연결한다(예: `"VM Network=lan"`). 원본 NIC의 네트워크마다
+    /// 지정한다. 원본 네트워크가 하나면 `NETWORK`만 지정해도 된다.
     #[arg(long = "net", value_name = "SOURCE=NETWORK", value_parser = parse_net)]
     nets: Vec<NetArg>,
     #[arg(long, value_enum)]
@@ -5632,10 +5636,10 @@ struct ImportRunArgs {
     /// 메모리(MiB)
     #[arg(long)]
     memory: Option<u32>,
-    /// 원본 MAC 주소 대신 새 MAC을 받는다.
+    /// 원본 MAC 주소 대신 새 MAC을 할당받는다.
     #[arg(long)]
     new_macs: bool,
-    /// 원본 NIC의 SDN 주소 `[nicN=]A[+B]`(계획 65, `nicN=`이 없으면 준 순서대로 NIC 0, 1, …). 없는 NIC는 서브넷에서 받는다.
+    /// 원본 NIC의 SDN 주소 `[nicN=]A[+B]`(계획 65, `nicN=`이 없으면 지정한 순서대로 NIC 0, 1, …). 없는 NIC는 서브넷에서 할당받는다.
     #[arg(long = "ip", value_name = "[nicN=]ADDRESS[+ADDRESS]", value_parser = crate::sdn::parse_nic_ips)]
     ips: Vec<(Option<usize>, Vec<std::net::IpAddr>)>,
 
@@ -5736,7 +5740,7 @@ enum TaskCmd {
     Get {
         task: String,
     },
-    /// 디스크 옮기기·디스크를 복사 중인 마이그레이션 Task를 취소한다(계획 121 — 원본은 그대로).
+    /// 디스크 이동·디스크를 복사 중인 마이그레이션 Task를 취소한다(계획 121 — 원본은 그대로).
     Cancel {
         task: String,
     },
@@ -5744,71 +5748,75 @@ enum TaskCmd {
 
 #[derive(Subcommand)]
 enum SettingsCmd {
-    /// 설정을 `키: 값` 줄로 보인다.
+    /// 설정을 `키: 값` 줄로 표시한다.
     Get,
-    /// 설정을 바꾼다. 키: `updates.channel`(stable|testing|enterprise), `web_origins`(쿠키 요청을 받는 다른
-    /// 출처, 쉼표로 여럿, 비우면 같은 출처만), `api_names`(노드 API 인증서에 더할 DNS 이름·IP, 쉼표로 여럿),
-    /// `voters`(투표 멤버 상한 3|5, 위트니스도 센다, 늘 홀수 — 노드 2대 이하면 1), `shutdown_policy`(호스트가 꺼질 때 HA VM:
-    /// conditional|freeze|failover|migrate), `ha_reserve`(HA 복구 자리로 비워 둘 용량:
+    /// 설정을 변경한다. 키: `updates.channel`(stable|testing|enterprise), `web_origins`(쿠키 요청을 허용할 다른
+    /// 출처, 쉼표로 여러 개, 비우면 같은 출처만), `api_names`(노드 API 인증서에 추가할 DNS 이름·IP, 쉼표로 여러 개),
+    /// `voters`(투표 멤버 상한 3|5, 위트니스도 포함, 항상 홀수 — 노드 2대 이하면 1), `shutdown_policy`(호스트를 종료할 때
+    /// HA VM: conditional|freeze|failover|migrate), `ha_reserve`(HA 복구용으로 예약할 용량:
     /// none|nodes:N|percent:P), `ha_start_concurrency`(HA 복구 때 대상 노드당 동시 시작 수 1~32, 기본 4),
-    /// `ha_flap.count`·`ha_flap.window_secs`·`ha_flap.premigrate`(불안정 노드 판단: 창 60~86400초 안에 리스 끊김
-    /// 2~20번이면 불안정, 기본 600초에 3번 — 준 칸만 바꾸고 나머지는 지금 값, `premigrate=true`면 켜진 HA VM을 미리 옮김),
+    /// `ha_flap.count`·`ha_flap.window_secs`·`ha_flap.premigrate`(불안정 노드 감지: 60~86400초의 감지 시간 안에 리스 끊김
+    /// 2~20번이면 불안정, 기본 600초에 3번 — 지정한 항목만 변경하고 나머지는 현재 값, `premigrate=true`면 실행 중인
+    /// HA VM을 미리 마이그레이션),
     /// `dr_max_parallel`(DR 실행 하나의 동시 복원·시작 수 1~32, 기본 4 — 새 실행부터),
-    /// `cpu.baseline`(클러스터 CPU 기준 off|auto), `cpu.pinned`(아키텍처마다 고정 기준 `x86_64:Haswell-v4,-hle`, `;`로 여럿,
-    /// 비우면 없음), `cpu.auto_flags`(true|false), `cpu.mask`(모든 VM에서 숨길 플래그, 쉼표로 여럿, 비우면 없음 — 다음 전원
-    /// 껐다 켜기부터), `cpu.force=true`(고정 기준을 켤 수 없는 노드가 있어도), `overcommit.cpu`(공유 CPU 스레드 하나에
-    /// 내줄 vCPU 배수 1.0~16.0), `overcommit.memory`(보통 메모리 대비 배수 0.5~1.5 — 1.0을 넘으면
-    /// `--acknowledge-memory-risk`), `overcommit=on`(한도를 켬 — 처음이면 추천값 ×4.0·×1.0), `overcommit=off`(한도 없는 옛 동작),
-    /// `audit.on_failure`(감사 로그를 쓰지 못할 때 continue|block — 막힌 노드에서는 `audit.on_failure=continue` 하나만 준다),
-    /// `audit.retention_days`(감사 로그 보존 90~3650일, 한 번 정하면 없앨 수 없음)
+    /// `cpu.baseline`(클러스터 CPU 기준 off|auto), `cpu.pinned`(아키텍처별 고정 기준 `x86_64:Haswell-v4,-hle`,
+    /// `;`로 여러 개, 비우면 없음), `cpu.auto_flags`(true|false), `cpu.mask`(모든 VM에서 숨길 플래그, 쉼표로 여러 개,
+    /// 비우면 없음 — 다음 재시작(전원 껐다 켜기)부터), `cpu.force=true`(고정 기준을 실행할 수 없는 노드가 있어도 적용),
+    /// `overcommit.cpu`(공유 CPU 스레드 하나에 할당할 vCPU 배수 1.0~16.0), `overcommit.memory`(일반 메모리 대비
+    /// 배수 0.5~1.5 — 1.0을 초과하면 `--acknowledge-memory-risk` 필요), `overcommit=on`(한도를 활성화 —
+    /// 처음이면 추천값 ×4.0·×1.0), `overcommit=off`(한도 없는 이전 동작),
+    /// `audit.on_failure`(감사 로그를 기록하지 못할 때 continue|block — 차단된 노드에서는 `audit.on_failure=continue`
+    /// 하나만 지정한다),
+    /// `audit.retention_days`(감사 로그 보존 90~3650일, 한 번 정하면 제거할 수 없음)
     Set {
         /// 예: `updates.channel=testing`, `web_origins=https://portal.example.com`,
         /// `api_names=orbivisor.example.com,192.168.0.200`, `voters=3`, `shutdown_policy=migrate`,
         /// `ha_reserve=nodes:1`, `ha_start_concurrency=8`, `ha_flap.count=5`, `dr_max_parallel=8`, `overcommit.cpu=4`
         #[arg(required = true, value_name = "KEY=VALUE")]
         values: Vec<String>,
-        /// 메모리 배수 1.0 초과의 위험(메모리를 되찾는 장치가 없어 실제로 넘치면 VM이 강제 종료될 수 있음)을 안다고 확인한다.
+        /// 메모리 배수 1.0 초과의 위험(메모리를 회수하는 기능이 없어 실제로 초과하면 VM이 강제 종료될 수 있음)을 이해했음을 확인한다.
         #[arg(long)]
         acknowledge_memory_risk: bool,
     },
-    /// 잠금 모드(계획 104, admin): 모든 노드의 원격 셸을 끈다. normal은 SSH·Cockpit, strict는 로컬 콘솔 로그인까지.
-    /// 모든 노드가 기능 `lockdown`을 알아야 한다. 비상 해제는 노드 콘솔에서 `orbivisord lockdown release`.
+    /// 잠금 모드(계획 104, admin): 모든 노드의 원격 셸을 비활성화한다. normal은 SSH·Cockpit, strict는 로컬 콘솔
+    /// 로그인까지. 모든 노드가 기능 `lockdown`을 지원해야 한다. 비상 해제는 노드 콘솔에서 `orbivisord lockdown release`.
     Lockdown {
         #[arg(value_enum)]
         mode: crate::security::LockdownModeArg,
-        /// SSH를 그대로 쓰는 노드 사용자(쉼표로 여럿, 16명까지, root는 안 됨 — root 원격 로그인은 늘 꺼짐). 주지 않으면 SSH를
-        /// 끈다. 늘 준 값 전체로 바꾼다.
+        /// SSH를 계속 사용할 노드 사용자(쉼표로 여러 개, 16명까지, root는 불가 — root 원격 로그인은 항상 비활성화).
+        /// 지정하지 않으면 SSH를 비활성화한다. 항상 지정한 값 전체로 변경한다.
         #[arg(long = "except", value_name = "USER,...", value_delimiter = ',')]
         except: Vec<String>,
-        /// strict가 로컬 콘솔까지 잠근다는 것(복구는 부트 로더의 rescue.target)을 안다고 확인한다.
+        /// strict가 로컬 콘솔까지 잠근다는 것(복구는 부트 로더의 rescue.target)을 이해했음을 확인한다.
         #[arg(long)]
         yes_strict: bool,
     },
-    /// 호스트 신뢰(계획 105, admin): 리더가 노드 TPM quote를 검증한다. audit는 경보·점검만, enforce는 신뢰되지 않은 노드가
-    /// VM을 새로 받지 않는다. 모든 노드가 기능 `host-trust`를 알아야 한다.
+    /// 호스트 신뢰(계획 105, admin): 리더가 노드 TPM quote를 검증한다. audit는 경보·점검만, enforce는 신뢰되지 않은 노드에
+    /// VM을 새로 배치하지 않는다. 모든 노드가 기능 `host-trust`를 지원해야 한다.
     HostTrust {
         #[arg(long, value_enum)]
         mode: crate::host_trust::HostTrustModeArg,
-        /// quote에 넣을 PCR(쉼표로, 0~23). 주지 않으면 지금 값(기본 0~7 — 펌웨어·부트 로더·Secure Boot 정책)
+        /// quote에 포함할 PCR(쉼표로, 0~23). 지정하지 않으면 현재 값(기본 0~7 — 펌웨어·부트 로더·Secure Boot 정책)
         #[arg(long, value_name = "N,...", value_delimiter = ',')]
         pcrs: Vec<u8>,
-        /// 신뢰할 TPM 제조사 CA 인증서(PEM 묶음 파일). 이 CA로 이어지는 TPM은 "제조사 확인"이 된다.
+        /// 신뢰할 TPM 제조사 CA 인증서(PEM 번들 파일). 이 CA로 이어지는 TPM은 "제조사 확인"이 된다.
         #[arg(long, value_name = "FILE")]
         tpm_ca: Option<std::path::PathBuf>,
-        /// 넣은 TPM 제조사 CA를 모두 지운다.
+        /// 등록한 TPM 제조사 CA를 모두 삭제한다.
         #[arg(long, conflicts_with = "tpm_ca")]
         clear_tpm_ca: bool,
         /// 제조사가 확인된 TPM만 승인한다(true|false). 이미 승인한 노드는 그대로다.
         #[arg(long, value_name = "BOOL")]
         require_tpm_cert: Option<bool>,
-        /// 실행 파일 감시를 켜고 믿을 RPM 서명 키를 정한다(지문, 쉼표로). 노드의 키는 `node trust files <노드>`가 보인다. 모드와 상관없이
-        /// 켤 수 있다. 노드의 커널에 쓴 측정 규칙은 감시를 꺼도 노드를 다시 켤 때까지 남는다.
+        /// 실행 파일 감시를 활성화하고 신뢰할 RPM 서명 키를 지정한다(지문, 쉼표로). 노드의 키는 `node trust files <노드>`로
+        /// 확인한다. 모드와 상관없이 활성화할 수 있다. 노드의 커널에 기록한 측정 규칙은 감시를 비활성화해도 노드를
+        /// 재부팅할 때까지 유지된다.
         #[arg(long, value_name = "FINGERPRINT,...", value_delimiter = ',')]
         exec_watch_keys: Vec<String>,
-        /// 실행 파일 감시를 끈다.
+        /// 실행 파일 감시를 비활성화한다.
         #[arg(long, conflicts_with = "exec_watch_keys")]
         no_exec_watch: bool,
-        /// enforce로 바꿀 때 신뢰되지 않은 노드에서 VM이 돌아도 바꾼다(그 VM은 그대로 돈다).
+        /// enforce로 전환할 때 신뢰되지 않은 노드에서 VM이 실행 중이어도 전환한다(그 VM은 계속 실행된다).
         #[arg(long)]
         force: bool,
     },
@@ -6159,28 +6167,28 @@ async fn settings(
 
 #[derive(Subcommand)]
 enum PlacementCmd {
-    /// 설정, 불균형, 노드마다의 부하(CPU 1분·5분, 실제·할당·전체 메모리, 점수가 보는 사용률, 요약 나이)
+    /// 설정, 불균형, 노드별 부하(CPU 1분·5분, 실제·할당·전체 메모리, 점수 계산에 쓰는 사용률, 요약 경과 시간)
     Status,
-    /// 최적 배치 설정을 바꾼다(admin). 준 값만 바꾼다.
+    /// 최적 배치 설정을 변경한다(admin). 지정한 값만 변경한다.
     Set(PlacementSet),
-    /// 최적 배치의 마지막 회차가 추천한 옮기기(auto면 시작한 옮기기)
+    /// 최적 배치의 마지막 회차가 추천한 마이그레이션(auto면 시작한 마이그레이션)
     Recommendations,
-    /// 추천을 적용한다: 그 VM을 추천한 노드로 옮기는 마이그레이션 Task를 만들고 그 id를 보인다.
+    /// 추천을 적용한다: 그 VM을 추천한 노드로 이동하는 마이그레이션 Task를 생성하고 그 id를 표시한다.
     Apply {
-        /// 추천 id(전체, 앞부분, 또는 `placement recommendations`가 보이는 끝 12자)
+        /// 추천 id(전체, 앞부분, 또는 `placement recommendations`가 표시하는 끝 12자)
         id: String,
     },
 }
 
 #[derive(Debug, Default, Args)]
 struct PlacementSet {
-    /// 최적 배치: off(계산하지 않음), recommend(추천만, 기본), auto(스스로 옮김)
+    /// 최적 배치: off(계산하지 않음), recommend(추천만, 기본), auto(자동 마이그레이션)
     #[arg(long, value_enum)]
     mode: Option<PlacementModeArg>,
-    /// 점수 정책: balance(고르게, 기본), pack(적은 노드에 모음)
+    /// 점수 정책: balance(균등 분산, 기본), pack(적은 노드에 집중 배치)
     #[arg(long, value_enum)]
     policy: Option<PlacementPolicyArg>,
-    /// 불균형 문턱(백분율 1~50, 기본 15)
+    /// 불균형 임계값(백분율 1~50, 기본 15)
     #[arg(long, value_name = "PERCENT")]
     threshold: Option<u8>,
 }
@@ -6648,18 +6656,18 @@ async fn placement(
 
 #[derive(Subcommand)]
 enum SubscriptionCmd {
-    /// 구독 상태를 보인다.
+    /// 구독 상태를 표시한다.
     Show,
-    /// 구독 키를 넣는다(있던 키는 바꾼다).
+    /// 구독 키를 등록한다(기존 키는 교체한다).
     #[command(group(ArgGroup::new("source").required(true).args(["key", "file"])))]
     Set {
-        /// `opl2.<payload>.<signature>`(옛 `opl1`도)
+        /// `opl2.<payload>.<signature>`(이전 `opl1`도 가능)
         key: Option<String>,
-        /// 키가 든 파일(`-`면 표준 입력)
+        /// 키가 저장된 파일(`-`면 표준 입력)
         #[arg(long)]
         file: Option<PathBuf>,
     },
-    /// 구독 키를 지운다.
+    /// 구독 키를 삭제한다.
     Remove,
 }
 
@@ -6740,19 +6748,19 @@ async fn subscription(
 
 #[derive(Subcommand)]
 enum TelemetryCmd {
-    /// 텔레메트리 설정과 마지막 전송을 보인다.
+    /// 텔레메트리 설정과 마지막 전송을 표시한다.
     Show,
-    /// 텔레메트리를 켠다. 무엇을 보내는지는 `preview`로 먼저 본다.
+    /// 텔레메트리를 활성화한다. 전송 내용은 `preview`로 먼저 확인한다.
     Enable {
-        /// 보낼 `https://` 주소. 없으면 지금 끝점(설정 또는 빌드 기본값)
+        /// 전송할 `https://` 주소. 없으면 현재 엔드포인트(설정 또는 빌드 기본값)
         #[arg(long)]
         endpoint: Option<String>,
     },
-    /// 텔레메트리를 끈다(id는 남는다).
+    /// 텔레메트리를 비활성화한다(id는 유지된다).
     Disable,
-    /// 지금 보낼 보고를 JSON 그대로 보인다(admin).
+    /// 지금 전송할 보고를 JSON 그대로 표시한다(admin).
     Preview,
-    /// 보고에 붙는 id를 새로 만든다.
+    /// 보고에 포함되는 id를 새로 생성한다.
     ResetId,
 }
 
@@ -6833,28 +6841,28 @@ async fn telemetry(
 
 #[derive(Subcommand)]
 enum RemoteCmd {
-    /// 원격 클러스터들과 마지막으로 모은 상태(이름, 클러스터, 버전, 노드 online/total, VM running/total)
+    /// 원격 클러스터 목록과 마지막으로 수집한 상태(이름, 클러스터, 버전, 노드 online/total, VM running/total)
     List,
-    /// 원격 하나의 설정과 상태를 보인다(토큰은 id만).
+    /// 원격 하나의 설정과 상태를 표시한다(토큰은 id만).
     Show { name: String },
     /// 원격을 등록한다(admin). 서버가 그 클러스터에 연결해 CA 지문과 토큰을 확인한다.
     Add(RemoteAdd),
-    /// 원격을 바꾼다(admin). 준 것만 바꾼다. 주소나 지문을 바꾸면 토큰도 다시 준다.
+    /// 원격을 변경한다(admin). 지정한 값만 변경한다. 주소나 지문을 변경하면 토큰도 다시 지정한다.
     Set(RemoteSet),
-    /// 원격을 지운다(admin). 원격 클러스터의 토큰은 그대로 남는다.
+    /// 원격을 삭제한다(admin). 원격 클러스터의 토큰은 그대로 유지된다.
     Remove { name: String },
-    /// 원격 상태를 곧 다시 모아 보인다(admin).
+    /// 원격 상태를 즉시 다시 수집해 표시한다(admin).
     Refresh { name: String },
     /// 원격 클러스터의 VM 목록(이 클러스터를 거쳐 읽는다)
     Vms { name: String },
     /// 원격 클러스터의 VM을 시작하거나(start) 정지한다(stop — 로컬 `vm stop`처럼 ACPI, `--force`면
-    /// 곧바로 끄기). 원격 쪽 권한은 토큰 주인의 역할이 정한다. Task를 기다리지 않는다.
+    /// 즉시 전원 끄기). 원격 클러스터의 권한은 토큰 소유자의 역할이 정한다. Task를 기다리지 않는다.
     Vm {
         name: String,
         #[arg(value_enum)]
         action: RemoteVmAction,
         vm: String,
-        /// stop에서 ACPI 응답을 기다리지 않고 곧바로 끈다.
+        /// stop에서 ACPI 응답을 기다리지 않고 즉시 전원을 끈다.
         #[arg(long)]
         force: bool,
     },
@@ -6866,15 +6874,15 @@ struct RemoteAdd {
     /// 원격 클러스터 노드의 API 주소(`https://<호스트>[:포트]`)
     #[arg(long)]
     url: String,
-    /// 원격 클러스터 CA의 지문(`sha256:...`, 원격 노드의 `orbivisorctl cluster status`). 없으면 CA를 받아
-    /// 지문을 보이고 확인을 묻는다.
+    /// 원격 클러스터 CA의 지문(`sha256:...`, 원격 노드의 `orbivisorctl cluster status`). 없으면 CA를 가져와
+    /// 지문을 표시하고 확인을 요청한다.
     #[arg(long)]
     ca_fingerprint: Option<String>,
-    /// 원격 클러스터에서 만든 API 토큰이 든 파일(`-`면 표준 입력 — 그때는 확인을 물을 수 없으므로
+    /// 원격 클러스터에서 생성한 API 토큰이 저장된 파일(`-`면 표준 입력 — 이때는 확인을 요청할 수 없으므로
     /// `--ca-fingerprint`나 `--yes`가 필요하다)
     #[arg(long)]
     token_file: PathBuf,
-    /// 받은 CA 지문을 묻지 않고 믿는다.
+    /// 가져온 CA 지문을 확인 없이 신뢰한다.
     #[arg(long)]
     yes: bool,
 }
@@ -6886,10 +6894,10 @@ struct RemoteSet {
     url: Option<String>,
     #[arg(long)]
     ca_fingerprint: Option<String>,
-    /// 원격이 CA를 교체하는 동안 함께 믿을 새 CA의 지문(빈 글이면 지운다). 더할 때는 토큰을 다시 준다.
+    /// 원격이 CA를 교체하는 동안 함께 신뢰할 새 CA의 지문(빈 문자열이면 삭제한다). 추가할 때는 토큰을 다시 지정한다.
     #[arg(long, value_name = "SHA256")]
     next_ca_fingerprint: Option<String>,
-    /// 새 API 토큰이 든 파일(`-`면 표준 입력). 주지 않으면 저장된 토큰을 그대로 둔다.
+    /// 새 API 토큰이 저장된 파일(`-`면 표준 입력). 지정하지 않으면 저장된 토큰을 그대로 유지한다.
     #[arg(long)]
     token_file: Option<PathBuf>,
 }
@@ -7185,19 +7193,19 @@ async fn remote(
 struct AuditArgs {
     #[command(subcommand)]
     cmd: Option<AuditCmd>,
-    /// 이 시각부터: `30m`·`1h`·`7d`(지금에서 뺌)나 RFC 3339. 기본은 `--until`의 24시간 전
+    /// 이 시각부터: `30m`·`1h`·`7d`(현재 시각 기준 이전)나 RFC 3339. 기본은 `--until`의 24시간 전
     #[arg(long)]
     since: Option<String>,
-    /// 이 시각까지(RFC 3339). 기본은 지금
+    /// 이 시각까지(RFC 3339). 기본은 현재 시각
     #[arg(long)]
     until: Option<String>,
-    /// 사용자 이름(정확히 같은 것)
+    /// 사용자 이름(정확히 일치)
     #[arg(long)]
     user: Option<String>,
     /// 노드 이름
     #[arg(long)]
     node: Option<String>,
-    /// 동작(`POST /vms/{key}`)이나 경로에 든 문자열
+    /// 동작(`POST /vms/{key}`)이나 경로에 포함된 문자열
     #[arg(long)]
     action: Option<String>,
     /// 최대 개수(1~5000, 기본 200)
@@ -7207,18 +7215,18 @@ struct AuditArgs {
 
 #[derive(Subcommand)]
 enum AuditCmd {
-    /// 감사 로그 해시 사슬 확인(계획 127-1): 모든 노드의 사슬과 닻을 견준다. 깨진 노드가 있으면 끝 코드 1
+    /// 감사 로그 해시 체인 확인(계획 127-1): 모든 노드의 체인과 앵커를 비교한다. 손상된 노드가 있으면 종료 코드 1
     Verify {
         /// 서버 없이 이 감사 로그 파일이나 디렉터리(`audit.log`, `audit.log.N`)를 확인한다(복사본·SIEM 사본)
         #[arg(long, value_name = "PATH")]
         path: Option<PathBuf>,
-        /// 줄 서명을 이 클러스터 CA 인증서(`ca.crt`)로 확인한다(계획 151). 서명이 없으면 문제다. `--path`와 함께
+        /// 줄 서명을 이 클러스터 CA 인증서(`ca.crt`)로 확인한다(계획 151). 서명이 없으면 문제로 처리한다. `--path`와 함께 사용
         #[arg(long, value_name = "FILE", requires = "path")]
         ca: Option<PathBuf>,
-        /// 마지막에 서명한 키의 지문이 이것이어야 한다(`sha256:…` — 미리 받아 둔 것). `--path`와 함께
+        /// 마지막에 서명한 키의 지문이 이 값이어야 한다(`sha256:…` — 미리 확보해 둔 값). `--path`와 함께 사용
         #[arg(long, value_name = "SHA256", requires = "path")]
         key_fingerprint: Option<String>,
-        /// 뒤 서명이 덮는 앞 줄까지 모든 서명을 확인한다(느림). `--path`와 함께
+        /// 뒤 서명이 포함하는 앞 줄까지 모든 서명을 확인한다(느림). `--path`와 함께 사용
         #[arg(long, requires = "path")]
         every_signature: bool,
     },
@@ -7622,8 +7630,8 @@ struct VmStatsState {
 
 #[derive(Subcommand)]
 enum MetricsCmd {
-    /// VM마다 할당(vCPU·메모리·디스크 크기 합)과 최근 사용(CPU·메모리 RSS·디스크 I/O·네트워크). 읽을 수 있는 VM만,
-    /// 꺼진 VM은 사용이 `-`다(`GET /metrics/vms`).
+    /// VM별 할당량(vCPU·메모리·디스크 크기 합계)과 최근 사용량(CPU·메모리 RSS·디스크 I/O·네트워크). 읽기 권한이 있는
+    /// VM만, 꺼진 VM은 사용량이 `-`다(`GET /metrics/vms`).
     Vms(MetricsVmsArgs),
 }
 
@@ -7631,10 +7639,10 @@ enum MetricsCmd {
 struct MetricsVmsArgs {
     /// 이 VM만(이름이나 id, 200개까지). 없으면 모든 VM
     vms: Vec<String>,
-    /// 정렬: 이름 순이거나 최근 값 큰 순
+    /// 정렬: 이름순 또는 최근 값이 큰 순
     #[arg(long, value_enum, default_value = "name")]
     sort: UsageSort,
-    /// 보일 VM 수(1~100, 기본 25)
+    /// 표시할 VM 수(1~100, 기본 25)
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=100))]
     limit: Option<u16>,
 }
@@ -7803,7 +7811,7 @@ enum Role {
     Viewer,
     /// 읽기와 감사 로그 읽기(계획 151)
     Auditor,
-    /// 전역 역할 없음: 권한은 grant로만 받는다(계획 62).
+    /// 전역 역할 없음: 권한은 grant로만 부여된다(계획 62).
     None,
 }
 
@@ -7817,25 +7825,25 @@ enum UserCmd {
         #[arg(long)]
         password_file: Option<PathBuf>,
     },
-    /// 비밀번호를 바꾼다.
+    /// 비밀번호를 변경한다.
     Passwd {
         name: String,
         #[arg(long)]
         password_file: Option<PathBuf>,
-        /// 자기 비밀번호를 바꿀 때 현재 비밀번호가 든 파일. 없으면 터미널에서 묻는다.
+        /// 본인 비밀번호를 변경할 때 현재 비밀번호가 저장된 파일. 없으면 터미널에서 입력받는다.
         #[arg(long)]
         current_password_file: Option<PathBuf>,
     },
     Delete {
         name: String,
     },
-    /// 사용자의 2단계 인증 요소를 모두 지우고 세션을 끝낸다(admin, 자기 자신은 안 된다). API 토큰은 남는다.
+    /// 사용자의 2단계 인증 요소를 모두 삭제하고 세션을 종료한다(admin, 본인은 불가). API 토큰은 유지된다.
     #[command(name = "2fa-reset")]
     TwoFactorReset {
         name: String,
     },
-    /// 연속 로그인 실패로 잠긴 계정을 푼다(admin, 계획 127). `--local`은 로그인 없이 이 노드의 제어 소켓으로(노드 root —
-    /// 관리자가 모두 잠겼을 때).
+    /// 연속 로그인 실패로 잠긴 계정을 잠금 해제한다(admin, 계획 127). `--local`은 로그인 없이 이 노드의 제어 소켓을 사용한다
+    /// (노드 root — 관리자가 모두 잠겼을 때).
     Unlock {
         name: String,
         #[arg(long)]
@@ -7848,18 +7856,18 @@ enum UserCmd {
 #[derive(Subcommand)]
 enum TokenCmd {
     List,
-    /// 새 토큰을 만들어 출력한다. 다시 볼 수 없다.
+    /// 새 토큰을 생성해 출력한다. 다시 확인할 수 없다.
     Create {
         name: String,
         /// 권한 범위 `PRIVILEGES@TARGET`(예: `vm.power,vm.console@/teamA`). 토큰의 권한은 내 권한과 이 범위의
-        /// 교집합이다. 대상을 여럿 주려면 같은 권한으로 여러 번 준다. 대상은 `root`, 폴더(`/teamA`, `network:/lan`),
+        /// 교집합이다. 대상을 여러 개 지정하려면 같은 권한으로 여러 번 지정한다. 대상은 `root`, 폴더(`/teamA`, `network:/lan`),
         /// `vm/NAME`, `network/NAME`, `storage-pool/NAME`.
         #[arg(long, value_name = "PRIVILEGES@TARGET")]
         scope: Vec<String>,
-        /// 만료: `30d`·`90d`·`1y`(날·해), RFC 3339 시각, `never`(클러스터 정책이 허락할 때만). 빼면 서버 기본(90일).
+        /// 만료: `30d`·`90d`·`1y`(일·년), RFC 3339 시각, `never`(클러스터 정책이 허용할 때만). 생략하면 서버 기본값(90일).
         #[arg(long, value_name = "30d|90d|1y|RFC3339|never")]
         expires: Option<String>,
-        /// 자동 교체 가능 토큰(원격 연결용 — `POST /auth/tokens/self/rotate`). 기한이 있어야 한다.
+        /// 자동 교체 가능 토큰(원격 연결용 — `POST /auth/tokens/self/rotate`). 만료 기한이 있어야 한다.
         #[arg(long)]
         rotatable: bool,
     },
@@ -7899,30 +7907,30 @@ fn token_expiry(s: &str, now: u64) -> Result<(&'static str, Value), String> {
 #[derive(Subcommand)]
 enum RealmCmd {
     List,
-    /// 영역 설정을 보인다(서비스 계정 비밀번호·클라이언트 비밀은 있는지만).
+    /// 영역 설정을 표시한다(서비스 계정 비밀번호·클라이언트 비밀은 설정 여부만).
     Show {
         name: String,
     },
-    /// LDAP 영역을 만든다.
+    /// LDAP 영역을 생성한다.
     AddLdap(RealmAdd),
-    /// LDAP 영역을 바꾼다. 준 것만 바꾼다.
+    /// LDAP 영역을 변경한다. 지정한 값만 변경한다.
     SetLdap(RealmSet),
-    /// OIDC 영역을 만든다. IdP에는 `<노드 주소>/api/v1/auth/oidc/callback`을 리디렉트 URI로 등록한다.
+    /// OIDC 영역을 생성한다. IdP에는 `<노드 주소>/api/v1/auth/oidc/callback`을 리디렉트 URI로 등록한다.
     AddOidc(RealmAddOidc),
-    /// OIDC 영역을 바꾼다. 준 것만 바꾼다.
+    /// OIDC 영역을 변경한다. 지정한 값만 변경한다.
     SetOidc(RealmSetOidc),
-    /// 영역을 지운다. 그 영역 사용자들의 세션과 토큰은 멈춘다.
+    /// 영역을 삭제한다. 그 영역 사용자들의 세션과 토큰은 중지된다.
     Remove {
         name: String,
     },
-    /// 영역을 시험한다(사용자를 만들지 않는다). LDAP은 사용자 이름과 비밀번호로 디렉터리를,
+    /// 영역을 테스트한다(사용자를 생성하지 않는다). LDAP은 사용자 이름과 비밀번호로 디렉터리를,
     /// OIDC는 입력 없이 IdP의 discovery 문서와 키를 확인한다.
     Test {
         name: String,
-        /// 영역 안의 사용자 이름(`@영역` 없이). LDAP 영역에는 꼭 필요하고, OIDC 영역이면 무시한다(경고).
+        /// 영역 내 사용자 이름(`@영역` 없이). LDAP 영역에는 필수이고, OIDC 영역이면 무시한다(경고).
         #[arg(long)]
         user: Option<String>,
-        /// 비밀번호가 든 파일(`-`면 표준 입력). 없으면 터미널에서 묻는다.
+        /// 비밀번호가 저장된 파일(`-`면 표준 입력). 없으면 터미널에서 입력받는다.
         #[arg(long, requires = "user")]
         password_file: Option<PathBuf>,
     },
@@ -7934,7 +7942,7 @@ struct RealmAdd {
     /// `ldap://host[:port]`(StartTLS) 또는 `ldaps://host[:port]`
     #[arg(long)]
     url: String,
-    /// 사용자를 찾을 기준 DN
+    /// 사용자를 검색할 기준 DN
     #[arg(long)]
     base_dn: String,
     #[command(flatten)]
@@ -7950,16 +7958,16 @@ struct RealmSet {
     base_dn: Option<String>,
     #[command(flatten)]
     ldap: LdapArgs,
-    /// 저장된 서비스 계정 비밀번호를 지운다. 서비스 계정 DN이 남으면 안 된다(`--clear-bind-dn`).
+    /// 저장된 서비스 계정 비밀번호를 삭제한다. 서비스 계정 DN이 남아 있으면 안 된다(`--clear-bind-dn`).
     #[arg(long, conflicts_with = "bind_password_file")]
     clear_bind_password: bool,
-    /// 서비스 계정 DN과 비밀번호를 지운다(익명 검색).
+    /// 서비스 계정 DN과 비밀번호를 삭제한다(익명 검색).
     #[arg(long, conflicts_with_all = ["bind_dn", "bind_password_file"])]
     clear_bind_dn: bool,
-    /// CA를 지운다(시스템 루트).
+    /// CA를 삭제한다(시스템 루트 사용).
     #[arg(long, conflicts_with = "ca_file")]
     clear_ca: bool,
-    /// 기본 역할을 지운다(맞는 그룹이 없으면 로그인 거절).
+    /// 기본 역할을 삭제한다(일치하는 그룹이 없으면 로그인 거부).
     #[arg(long, conflicts_with = "default_role")]
     clear_default_role: bool,
     /// 그룹 → 역할 표를 비운다.
@@ -7970,7 +7978,7 @@ struct RealmSet {
 #[derive(Args)]
 struct RealmAddOidc {
     name: String,
-    /// IdP의 issuer(`https://...`). discovery 문서의 `issuer`와 글자 그대로 같아야 한다.
+    /// IdP의 issuer(`https://...`). discovery 문서의 `issuer`와 정확히 일치해야 한다.
     #[arg(long)]
     issuer: String,
     /// IdP에 등록한 클라이언트 ID
@@ -7989,13 +7997,13 @@ struct RealmSetOidc {
     client_id: Option<String>,
     #[command(flatten)]
     oidc: OidcArgs,
-    /// 저장된 클라이언트 비밀을 지운다(공개 클라이언트).
+    /// 저장된 클라이언트 비밀을 삭제한다(공개 클라이언트).
     #[arg(long, conflicts_with = "client_secret_file")]
     clear_client_secret: bool,
-    /// CA를 지운다(시스템 루트).
+    /// CA를 삭제한다(시스템 루트 사용).
     #[arg(long, conflicts_with = "ca_file")]
     clear_ca: bool,
-    /// 기본 역할을 지운다(맞는 그룹이 없으면 로그인 거절).
+    /// 기본 역할을 삭제한다(일치하는 그룹이 없으면 로그인 거부).
     #[arg(long, conflicts_with = "default_role")]
     clear_default_role: bool,
     /// 그룹 → 역할 표를 비운다.
@@ -8003,13 +8011,13 @@ struct RealmSetOidc {
     clear_groups: bool,
 }
 
-/// `realm add-oidc`와 `set-oidc`의 공통 선택
+/// `realm add-oidc`와 `set-oidc`의 공통 옵션
 #[derive(Args)]
 struct OidcArgs {
-    /// 클라이언트 비밀이 든 파일(`-`면 표준 입력). 없으면 공개 클라이언트(PKCE만)
+    /// 클라이언트 비밀이 저장된 파일(`-`면 표준 입력). 없으면 공개 클라이언트(PKCE만)
     #[arg(long)]
     client_secret_file: Option<PathBuf>,
-    /// 요청할 scope(여러 번, `openid`가 있어야 함). set-oidc에서 주면 목록 전체를 바꾼다.
+    /// 요청할 scope(여러 번 지정 가능, `openid` 필수). set-oidc에서 지정하면 목록 전체를 변경한다.
     #[arg(long = "scope", value_name = "SCOPE")]
     scopes: Vec<String>,
     /// 사용자 이름을 담은 클레임(기본 preferred_username)
@@ -8021,30 +8029,30 @@ struct OidcArgs {
     /// IdP 인증서를 확인할 CA(PEM) 파일. 없으면 시스템 루트
     #[arg(long)]
     ca_file: Option<PathBuf>,
-    /// IdP 요청마다의 시간 제한(초)
+    /// IdP 요청별 시간 제한(초)
     #[arg(long)]
     timeout: Option<u64>,
-    /// 로그인 화면에 보일 이름
+    /// 로그인 화면에 표시할 이름
     #[arg(long)]
     display: Option<String>,
-    /// 그룹 클레임 값을 가진 사용자의 역할(`<그룹>=<role>`, 여러 번). set-oidc에서 주면 표 전체를 바꾼다.
+    /// 그룹 클레임 값을 가진 사용자의 역할(`<그룹>=<role>`, 여러 번 지정 가능). set-oidc에서 지정하면 표 전체를 변경한다.
     #[arg(long = "group", value_name = "GROUP=ROLE", value_parser = parse_group_role)]
     groups: Vec<(String, Role)>,
-    /// 맞는 그룹이 없을 때의 역할. 없으면 그런 사용자의 로그인을 거절한다.
+    /// 일치하는 그룹이 없을 때의 역할. 없으면 해당 사용자의 로그인을 거부한다.
     #[arg(long, value_enum)]
     default_role: Option<Role>,
 }
 
-/// `realm add-ldap`과 `set-ldap`의 공통 선택
+/// `realm add-ldap`과 `set-ldap`의 공통 옵션
 #[derive(Args)]
 struct LdapArgs {
-    /// 사용자를 찾을 때 바인드할 서비스 계정. 없으면 익명으로 찾는다.
+    /// 사용자를 검색할 때 바인드할 서비스 계정. 없으면 익명으로 검색한다.
     #[arg(long)]
     bind_dn: Option<String>,
-    /// 서비스 계정 비밀번호가 든 파일(`-`면 표준 입력)
+    /// 서비스 계정 비밀번호가 저장된 파일(`-`면 표준 입력)
     #[arg(long)]
     bind_password_file: Option<PathBuf>,
-    /// 사용자 찾기 필터. `{username}`이 로그인 이름으로 바뀐다.
+    /// 사용자 검색 필터. `{username}`이 로그인 이름으로 치환된다.
     #[arg(long)]
     user_filter: Option<String>,
     /// 그룹 DN을 담은 사용자 속성(기본 memberOf)
@@ -8053,16 +8061,16 @@ struct LdapArgs {
     /// 서버 인증서를 확인할 CA(PEM) 파일. 없으면 시스템 루트
     #[arg(long)]
     ca_file: Option<PathBuf>,
-    /// 연결과 작업마다의 시간 제한(초)
+    /// 연결과 작업별 시간 제한(초)
     #[arg(long)]
     timeout: Option<u64>,
-    /// 로그인 화면에 보일 이름
+    /// 로그인 화면에 표시할 이름
     #[arg(long)]
     display: Option<String>,
-    /// 그룹에 든 사용자의 역할(`<그룹 DN>=<role>`, 여러 번). set-ldap에서 주면 표 전체를 바꾼다.
+    /// 그룹에 속한 사용자의 역할(`<그룹 DN>=<role>`, 여러 번 지정 가능). set-ldap에서 지정하면 표 전체를 변경한다.
     #[arg(long = "group", value_name = "DN=ROLE", value_parser = parse_group_role)]
     groups: Vec<(String, Role)>,
-    /// 맞는 그룹이 없을 때의 역할. 없으면 그런 사용자의 로그인을 거절한다.
+    /// 일치하는 그룹이 없을 때의 역할. 없으면 해당 사용자의 로그인을 거부한다.
     #[arg(long, value_enum)]
     default_role: Option<Role>,
 }

@@ -13,20 +13,21 @@ use crate::output::{cell, json as print_json, table};
 /// `dpm`
 #[derive(Subcommand)]
 pub(crate) enum DpmCmd {
-    /// 설정·리더의 마지막 판단(끄기를 멈춘 까닭·추천·최근 행동)·노드마다 전원 단계와 아낀 Wh
+    /// 설정·리더의 마지막 판단(전원 끄기를 중지한 사유·추천·최근 동작)·노드별 전원 단계와 절감한 Wh
     Status,
-    /// DPM 설정의 준 칸만 바꾼다(admin): `KEY=VALUE`(예: `mode=auto target_low_pct=40 require_history=false`). 값은 JSON으로
-    /// 읽고 아니면 문자열이다. 모드를 `off`로 바꾸면 리더가 DPM이 재운 대기 노드를 깨운다(손으로 재운 노드는 그대로).
+    /// DPM 설정에서 지정한 항목만 변경한다(admin): `KEY=VALUE`(예: `mode=auto target_low_pct=40 require_history=false`).
+    /// 값은 JSON으로 읽고 아니면 문자열이다. 모드를 `off`로 변경하면 리더가 DPM이 전원을 끈 대기 노드를 깨운다
+    /// (수동으로 전원을 끈 노드는 그대로).
     Set {
         #[arg(value_name = "KEY=VALUE", required = true)]
         values: Vec<String>,
     },
-    /// 바꿀 설정(`KEY=VALUE`, 없으면 지금 설정)으로 판단해 본다 — 아무것도 바꾸지 않는다.
+    /// 변경할 설정(`KEY=VALUE`, 없으면 현재 설정)으로 판단 결과를 미리 확인한다 — 아무것도 변경하지 않는다.
     Preview {
         #[arg(value_name = "KEY=VALUE")]
         values: Vec<String>,
     },
-    /// 추천을 적용한다(admin, 리더가 다시 확인한 뒤 비우기·깨우기 Task).
+    /// 추천을 적용한다(admin, 리더가 다시 확인한 뒤 노드 비우기·깨우기 Task).
     Apply { id: String },
 }
 

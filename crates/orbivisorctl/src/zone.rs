@@ -17,15 +17,15 @@ use crate::output::{cell, json as print_json};
 /// `zone`
 #[derive(Subcommand)]
 pub(crate) enum ZoneCmd {
-    /// 영역 목록(종류·뒷받침·네트워크 수·준비된 노드·쓸 수 있는지)
+    /// 영역 목록(종류·기반·네트워크 수·준비된 노드·사용 가능 여부)
     List,
     /// 영역 하나(JSON)
     Show { zone: String },
-    /// 영역을 만든다(admin). 뒷받침 하나에 영역 하나다.
+    /// 영역을 생성한다(admin). 기반 네트워크 하나에 영역 하나이다.
     Create(ZoneCreate),
-    /// 설명·MTU·태그 범위를 바꾼다(admin). 뒷받침은 바꿀 수 없다.
+    /// 설명·MTU·태그 범위를 변경한다(admin). 기반 네트워크는 변경할 수 없다.
     Update(ZoneUpdate),
-    /// 영역을 지운다(admin). 그 영역의 네트워크가 없어야 한다.
+    /// 영역을 삭제한다(admin). 해당 영역의 네트워크가 없어야 한다.
     Delete { zone: String },
 }
 
@@ -33,22 +33,22 @@ pub(crate) enum ZoneCmd {
 #[command(group(ArgGroup::new("backing").required(true).args(["bridge", "vxlan", "overlay", "physnet"])))]
 pub(crate) struct ZoneCreate {
     name: String,
-    /// 노드마다 있는 Linux 브리지(예: vmbr0) — 네트워크는 VLAN 태그로 나뉜다.
+    /// 노드마다 있는 Linux 브리지(예: vmbr0) — 네트워크는 VLAN 태그로 구분된다.
     #[arg(long, value_name = "BRIDGE")]
     bridge: Option<String>,
-    /// 커널 VXLAN(OVN 없이 노드 사이 터널) — 네트워크는 VNI로 나뉜다.
+    /// 커널 VXLAN(OVN 없이 노드 간 터널) — 네트워크는 VNI로 구분된다.
     #[arg(long)]
     vxlan: bool,
-    /// OVN Geneve 오버레이(라우터·유동 IP·분산 방화벽). SDN(OVN)이 세워져 있어야 쓴다.
+    /// OVN Geneve 오버레이(라우터·유동 IP·분산 방화벽). SDN(OVN)이 구성되어 있어야 사용할 수 있다.
     #[arg(long)]
     overlay: bool,
-    /// OVN 물리망(`node sdn --physnet`의 이름) — 네트워크는 VLAN 태그로 나뉜다.
+    /// OVN 물리 네트워크(`node sdn --physnet`의 이름) — 네트워크는 VLAN 태그로 구분된다.
     #[arg(long, value_name = "PHYSNET")]
     physnet: Option<String>,
     /// 새 네트워크의 기본 MTU(vxlan·overlay만, 1280-9000)
     #[arg(long)]
     mtu: Option<u16>,
-    /// 태그를 자동으로 고를 범위 `A-B`(vxlan은 VNI, bridge·physnet은 VLAN)
+    /// 태그를 자동으로 선택할 범위 `A-B`(vxlan은 VNI, bridge·physnet은 VLAN)
     #[arg(long, value_name = "A-B", value_parser = parse_tags)]
     tags: Option<TagRange>,
     #[arg(long)]
@@ -63,15 +63,15 @@ pub(crate) struct ZoneUpdate {
     zone: String,
     #[arg(long)]
     mtu: Option<u16>,
-    /// 기본 MTU를 뺀다(종류 기본값).
+    /// 기본 MTU를 제거한다(종류 기본값).
     #[arg(long, conflicts_with = "mtu")]
     no_mtu: bool,
     #[arg(long, value_name = "A-B", value_parser = parse_tags)]
     tags: Option<TagRange>,
-    /// 태그 범위를 뺀다(종류 전체).
+    /// 태그 범위를 제거한다(종류 전체).
     #[arg(long, conflicts_with = "tags")]
     no_tags: bool,
-    /// 설명(`""`이면 뺀다)
+    /// 설명(`""`이면 제거한다)
     #[arg(long)]
     description: Option<String>,
 }

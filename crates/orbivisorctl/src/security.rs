@@ -13,8 +13,8 @@ use crate::output::{cell, json as print_json, table};
 /// `security`
 #[derive(Subcommand)]
 pub(crate) enum SecurityCmd {
-    /// 보안 기준 점검: 점수(통과 무게 ÷ 모름을 뺀 무게)와 대상(클러스터·노드·VM)마다 항목 결과. 클러스터·노드 항목은
-    /// `cluster.read`가 있을 때만, VM은 볼 수 있는 것만 나온다.
+    /// 보안 기준 점검: 점수(통과 가중치 ÷ 알 수 없음을 제외한 가중치)와 대상(클러스터·노드·VM)별 항목 결과. 클러스터·노드 항목은
+    /// `cluster.read`가 있을 때만, VM은 볼 수 있는 것만 표시된다.
     Baseline {
         /// 실패·경고 항목만
         #[arg(long)]
@@ -25,11 +25,11 @@ pub(crate) enum SecurityCmd {
 /// 잠금 모드(`settings lockdown`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum LockdownModeArg {
-    /// 노드의 SSH·Cockpit·콘솔을 처음 상태로 되돌린다.
+    /// 노드의 SSH·Cockpit·콘솔을 처음 상태로 복원한다.
     Off,
-    /// SSH(예외 사용자만 남김)와 Cockpit을 끈다. 로컬 콘솔은 비상용으로 남는다.
+    /// SSH(예외 사용자만 허용)와 Cockpit을 비활성화한다. 로컬 콘솔은 비상용으로 유지한다.
     Normal,
-    /// normal에 더해 로컬 콘솔 로그인도 끈다(복구는 부트 로더의 rescue.target).
+    /// normal에 더해 로컬 콘솔 로그인도 비활성화한다(복구는 부트 로더의 rescue.target).
     Strict,
 }
 

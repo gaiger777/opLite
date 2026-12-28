@@ -132,7 +132,7 @@ describe("evidence labels by code", () => {
     expect(evidenceLabel(ko, pool)).toBe("스토리지 풀 nas 지표");
     // 계획 138-4: 원인 찾기·로그
     const diagnose = { ...E1, code: "diagnose", params: { kind: "alert", name: "r1" } };
-    expect(evidenceLabel(ko, diagnose)).toBe("경보 r1 원인 찾기");
+    expect(evidenceLabel(ko, diagnose)).toBe("경보 r1 진단");
     expect(evidenceLabel(en, diagnose)).toBe("Diagnosis of Alert r1");
     const logs = { ...E1, code: "node_logs", params: { node: "svc01", source: "kernel" } };
     expect(evidenceLabel(ko, logs)).toBe("노드 svc01 로그(kernel)");

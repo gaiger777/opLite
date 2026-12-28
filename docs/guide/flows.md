@@ -1,7 +1,7 @@
 # 흐름 관측과 보안 그룹 제안
 
 VM NIC마다 **새 연결의 머리와 판정**(누가·누구에게·어느 프로토콜·포트로, 허용·막힘·막힐 뻔함, 어느 규칙)을 모아 보고, 그 흐름에서
-**보안 그룹을 제안**받아 기록된 흐름에 **돌려 본** 뒤 **기록만**(audit)으로 걸었다가 **집행**으로 올린다(계획 89). 페이로드는 모으지 않는다.
+**보안 그룹을 제안**받아 기록된 흐름에 **돌려 본** 뒤 **기록 전용**(audit)으로 걸었다가 **집행**으로 올린다(계획 89). 페이로드는 모으지 않는다.
 웹은 **인프라 › 방화벽**의 탭 셋(보안 그룹·흐름·제안)과 VM 상세 **모니터 › 흐름**, CLI는 `orbivisorctl flow …`·`security-group hits|simulate|mode`다.
 설계는 [흐름 관측 → 보안 그룹 제안 설계](../superpowers/specs/2026-12-06-flow-sg-design.md), 보안 그룹 자체는 [네트워크 › VM 방화벽](network.md#vm-방화벽-보안-그룹).
 
@@ -96,11 +96,11 @@ orbivisorctl -o json flow list --folder /shop --group-by vm-pair
   `incomplete_nodes`(그 노드의 기록은 빠짐), 노드 답 상한(16 MiB)으로 줄이 빠지면 `truncated`, 파일 상한으로 앞 기간을 지웠으면 `truncated_before_ms`.
   같은 질의는 10초 캐시.
 - **줄**: `count`는 새 연결 수(같은 5튜플·방향·꼬리표의 1초 안 되풀이 — 다시 보낸 SYN·답 전 UDP — 는 하나), `sampled`는 그 칸에 상한으로 놓친 기록이
-  있었다는 표시(CLI `*`, 웹 ≈), `folded`는 상대를 /24·/64나 "어디서나"로 접은 칸(CLI·웹 `/`). `rule`은 꼬리표 `<그룹 id 끝 12자>.<순번 0부터>`·`default-in`·
+  있었다는 표시(CLI `*`, 웹 ≈), `folded`는 상대를 /24·/64나 "모든 위치"로 접은 칸(CLI·웹 `/`). `rule`은 꼬리표 `<그룹 id 끝 12자>.<순번 0부터>`·`default-in`·
   `default-out`·`observe`(그룹 없는 관측 NIC), 화면은 "그룹 #n"(1부터)으로 옮겨 적는다.
 - **상대 정체**: 클러스터 VM(NIC), 부하 분산기, 유동 IP, 라우터, 노드, 바깥(사설·공인)으로 푼다. 단순 NIC의 상대는 보낸 IP 그대로라 위조될 수 있다.
 - **웹**: 방화벽 › 흐름 — 범위·기간(1시간 = `/flows/live`, 24시간·7일·30일)·판정·묶기, 표와 **2D 묶음 다이어그램**(폴더·보안 그룹·레이블
-  `tier`/`role`/`app`/k8s 역할로 상자, 바깥 구름, 막힘은 붉은 끊은 선, VM 200·선 1,000을 넘으면 묶음 상자만). VM 상세 모니터 › **흐름**은 그 VM 표와 "막힘만".
+  `tier`/`role`/`app`/k8s 역할로 상자, 바깥 구름, 막힘은 붉은 끊은 선, VM 200·선 1,000을 넘으면 묶음 상자만). VM 상세 모니터 › **흐름**은 그 VM 표와 "차단만".
 
 ## 규칙 맞은 수
 
@@ -116,7 +116,7 @@ orbivisorctl security-group hits sg-web --since 7d
 수는 **기록된** 새 연결이다 — 상한([보관·상한·성능](#보관상한성능))에 걸려 기록하지 못한 몫은 세지 않는다(실험실: SYN 2,000개 몰림에 막힘 106, 흐름 줄에는 `*`·`≈`).
 
 `GET /security-groups/{key}/hits?from&to` → `{rules: [{rule(1부터), allowed, denied, would_deny, last_ms?}], default_in, counted_nics, total_nics, incomplete_nodes}`.
-**관측된 NIC에서만 센다** — `counted_nics < total_nics`면 수는 일부다. 그룹 화면의 규칙 표에 "맞은 수" 열(지난 7일)이 붙는다. 읽기는 `cluster.read`.
+**관측된 NIC에서만 센다** — `counted_nics < total_nics`면 수는 일부다. 그룹 화면의 규칙 표에 "적중 수" 열(지난 7일)이 붙는다. 읽기는 `cluster.read`.
 
 ## 제안
 
@@ -136,11 +136,11 @@ Task `flow-suggest`가 범위 VM의 흐름을 노드에서 읽어(`incomplete_no
   `--group-by label:tier`로 준다. `label:<키>`, `folder`, `behavior`(받는 서비스
   집합이 자카드 0.75 이상 닮은 VM — 결정적 이름), `none`(VM마다). 64개까지.
 - **규칙**: 묶음마다 들어오기 규칙(나가기는 `--egress`일 때만 + 끝 `out drop` 경고). 원격은 **SDN NIC 묶음이면 새 원격 그룹**(`@sg-app` — `Rule.remote_group`),
-  기존 그룹·LB 주소, 바깥 CIDR은 16개 넘으면 /24·/16으로 접고 공인 주소가 많으면 "어디서나". 포트는 서비스 포트로 접고 동적 포트 범위는 범위로.
+  기존 그룹·LB 주소, 바깥 CIDR은 16개 넘으면 /24·/16으로 접고 공인 주소가 많으면 "모든 위치". 포트는 서비스 포트로 접고 동적 포트 범위는 범위로.
   **단순 NIC는 원격 그룹 구성원이 될 수 없어**(주소를 모르고 IP 위조 가능) CIDR을 쓴다.
 - **확신도·근거**: 규칙마다 높음·보통·낮음(본 날 수·연결 수·막힘 포함 여부), 근거 흐름 20줄. 기간이 7일보다 짧으면 경고 `short_window`("한 주를 다 보지
   못함" — 주간 일·백업이 빠졌을 수 있음).
-- **고치기**: 범위 VM에 이미 그룹이 있으면 너무 넓은 규칙 좁히기(`0.0.0.0/0` → 본 주소)와 맞은 적 없는 규칙 빼기를 제안한다(그 그룹을 단 NIC가 모두
+- **수정**: 범위 VM에 이미 그룹이 있으면 너무 넓은 규칙 좁히기(`0.0.0.0/0` → 본 주소)와 맞은 적 없는 규칙 빼기를 제안한다(그 그룹을 단 NIC가 모두
   범위 안이고 끝까지 관측됐을 때만).
 - **고치기(사람)**: `PATCH /flow-suggestions/{key} {edits}` — VM을 다른 묶음으로 옮기기·새 묶음·규칙 빼기·되살리기, 또는 `{recompute: true}`. 웹 제안 상세의
   "옮기기" 메뉴·규칙 빼기.
@@ -156,16 +156,16 @@ orbivisorctl security-group simulate sg-db -f db.json --since 7d      # 파일�
 ```
 
 기록된 흐름 한 줄마다 **그 NIC 쪽 판정**을 지금 정책과 바뀐 정책으로 셈한다(순수 함수 — 100만 줄 0.3초). 답 `FlowSimulation`은 `would_block`(막힐 줄)·
-`newly_allowed`(풀릴 줄)·`unknown`(판정할 수 없는 줄)·`unobserved_nics`(관측 안 된 NIC — 그 NIC는 "모름")와 그룹마다 막힐 흐름 100줄. 제안 돌려 보기는
+`newly_allowed`(풀릴 줄)·`unknown`(판정할 수 없는 줄)·`unobserved_nics`(관측 안 된 NIC — 그 NIC는 "알 수 없음")와 그룹마다 막힐 흐름 100줄. 제안 돌려 보기는
 새 그룹을 **집행으로** 셈한다("집행하면 막힐 것"). `POST /flow-suggestions/{key}/simulate`, `POST /security-groups/-simulate {groups, nics, window?}`. 웹은 제안
-상세의 돌려 보기 띠·막힐 흐름 서랍, 그룹 화면의 "저장 전 돌려 보기". 실험실(VM 다섯, 흐름 수십 줄): 제안 셈 0.25초, 돌려 보기 20~30 ms.
+상세의 돌려 보기 띠·막힐 흐름 서랍, 그룹 화면의 "저장 전 시뮬레이션". 실험실(VM 다섯, 흐름 수십 줄): 제안 셈 0.25초, 돌려 보기 20~30 ms.
 
 ## 저장하기 전에 미리 보기
 
 라우터·유동 IP·부하 분산기·보안 그룹을 바꾸거나 노드를 끄기 전에, 지난 흐름(기본 7일)이 바꾼 뒤에도 가는지 견주어 본다. 아무것도 바꾸지 않는다.
 
 웹에서는 라우터의 외부·정책 고치기와 인터페이스 빼기, 유동 IP 붙이기·떼기, 라우터·유동 IP·부하 분산기 지우기 창의 **미리 보기**, 노드 비우기·제거 창의
-**이 노드를 끄면 어떻게 되는지 보기** 단추다.
+**이 노드 종료 시 영향 미리 보기** 단추다.
 
 ```sh
 orbivisorctl rehearse node-off svc02              # 비우고 끄면
@@ -189,7 +189,7 @@ orbivisorctl rehearse -f changes.yaml --window 14d
 | `partial` | 본 것 가운데 끊기는 것은 없지만 확인하지 못한 것이 있다 | 0(`--strict`면 2) |
 | `impact` | 끊기거나 다시 연결할 통신, 멈추거나 남는 VM, 저장이 거절될 까닭이 있다 | 2 |
 
-**알 수 없는 것.** 다음은 "확인하지 못한 것"으로 나온다.
+**알 수 없는 것.** 다음은 "확인하지 못한 항목"으로 나온다.
 
 - 관측하지 않았거나 기간의 일부만 관측한 NIC. 관측을 방금 켰으면 기간이 찰 때까지 `partial`이다(짧게 보려면 `--window 1d`).
 - 흐름을 볼 권한이 없는 VM(수만 알린다)
@@ -216,7 +216,7 @@ orbivisorctl security-group mode sg-web enforce                          # 그�
   새 그룹(VM마다 `If-Match`) → 적용한 VM의 막힘만 관측(지켜보기). 중간에 실패하면(예: VM이 그 사이 바뀜 412) **거꾸로 되돌리고**(NIC → 고친 규칙 → 만든 그룹)
   제안은 `ready` + 오류 글("…; everything this apply changed was undone"). 그 사이 남이 바꾼 것은 두고 글에 적는다.
 - **기록만(`mode: audit`)**: 그룹의 drop 규칙과 기본 들어오기 막기를 **기록하고 통과**시킨다(`would_deny`). 기본 막기는 NIC의 그룹이 **모두** 기록만일 때만
-  늦춘다 — 이미 집행 중인 그룹이 있는 NIC는 느슨해지지 않는다. 그룹 목록의 "기록만" 칩.
+  늦춘다 — 이미 집행 중인 그룹이 있는 NIC는 느슨해지지 않는다. 그룹 목록의 "기록 전용" 칩.
 - **집행**: `POST …/enforce` — 만든 그룹마다 `mode: enforce`. 웹은 막힐 뻔한 것이 있거나 아직 모르면 제안 이름을 입력해야 집행한다.
 - **원격 그룹 규칙**: `in accept tcp 5432 @sg-app`(CLI 규칙 글), `{"remote_group": "sg-app"}`(API) — 그 그룹을 건 **SDN NIC의 주소**(OVN `Address_Set`·nft 이름 있는 집합).
   `remote`와 함께면 400 `remote_conflict`, 없는 그룹 400 `remote_group_not_found`, 가리켜진 그룹 지우기 409 `security_group_in_use{by_rule}`. 단순 NIC 구성원은

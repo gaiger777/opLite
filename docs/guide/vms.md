@@ -38,7 +38,7 @@ orbivisorctl iso delete alpine
 
 - 내용을 확인한다: 32 KiB 뒤에 `CD001`(ISO 9660)이나 `BEA01`(UDF — Windows 설치 매체)이 없으면 Task가
   `not an ISO 9660 or UDF image`로 실패하고 볼륨을 지운다. 크기 상한은 따로 없다(업로드 디렉터리의 여유 공간과 풀 용량).
-- **URL에서 받기**(`iso download`, 디스크 이미지는 `volume download`, 웹 "URL에서 받기", `POST /volumes/download` → Task
+- **URL에서 다운로드**(`iso download`, 디스크 이미지는 `volume download`, 웹 "URL에서 다운로드", `POST /volumes/download` → Task
   `volume-download`)는 풀을 쓸 수 있는 노드가 받는다 — **그 노드가 URL에 닿아야 한다**. `http`·`https`만, 리디렉션 10번,
   연결 30초·읽기 쉼 120초, 진행률은 Task에(`downloading 1.2 GiB / 2.5 GiB`). `--sha256`을 주면 받은 파일이 같아야 한다
   (다르면 실패하고 지운다). 프록시는 노드의 `HTTPS_PROXY`·`HTTP_PROXY`·`NO_PROXY` 환경 변수다(systemd 유닛에
@@ -176,7 +176,7 @@ orbivisorctl vm clone web 'web-{n}' --count 5         # 똑같은 VM 5대: web-1
 - **IP는 자동**: 새 VM은 MAC과 IP를 새로 받는다. 서브넷이 있는 네트워크에서는 빈 주소를 할당받고, cloud-init에 적힌 고정 주소는
   DHCP(IPv6는 SLAAC)로 바뀐다(바꾼 주소는 Task 경고에 남는다). `--ip`나 요청의 `cloud_init.networks`로 준 주소만 그대로 쓴다.
   cloud-init 없이 게스트 안에 손으로 적은 고정 주소는 바꿀 수 없다 — 새 VM을 켜서 바꾼다.
-- **여러 대**(계획 162): 복제 창의 "개수"나 `--count`(100까지, `--first`·`--pad`는 `vm create`와 같다)로 똑같은 VM을 한 번에 만든다. 스냅샷을
+- **다수 VM**(계획 162): 복제 창의 "개수"나 `--count`(100까지, `--first`·`--pad`는 `vm create`와 같다)로 똑같은 VM을 한 번에 만든다. 스냅샷을
   한 번만 찍어 모두 거기서 복제하므로 디스크가 같은 시점이다. 이름·MAC·IP는 대마다 새로 받고 호스트 이름은 저마다 VM 이름이며, 할당량은 모두 합쳐 미리 본다. 차례로 만들며, 한
   대가 실패하면 멈춘다 — 만든 VM은 남고 만들지 못한 이름이 Task에 적힌다. API는 `more: ["web-2", …]`이고 `ips`·cloud-init 호스트 이름·고정
   주소처럼 한 대에만 맞는 값과 함께 쓸 수 없다(400). 이 버전이 아닌 노드가 있으면 409 `cluster_upgrading`(한 대 복제는 된다).
@@ -324,9 +324,9 @@ orbivisorctl volume flatten web-1-disk0          # POST /volumes/{key}/flatten �
 | 409 `volume_has_clones` | 연결 복제의 기반 볼륨 지우기 |
 | 409 `cluster_upgrading` | `templates` 기능이 없는 노드가 있을 때 새 칸·새 Task |
 
-웹: 가상 머신 › 템플릿 화면(이름·디스크·풀·연결 복제 수, "배포"·"VM으로 되돌리기"·"삭제"), 배포 창(개수와 `{n}` 미리 보기, 디스크
+웹: 가상 머신 › 템플릿 화면(이름·디스크·풀·연결 복제 수, "배포"·"VM으로 변환"·"삭제"), 배포 창(개수와 `{n}` 미리 보기, 디스크
 복제 방식 — 되는 디스크만 연결·모두 연결·전체 복사 — 와 디스크별 가능 여부, 노드·풀, vCPU·메모리, NIC별 네트워크, 디스크
-크기, cloud-init, "배포 뒤 켜기"; VM마다 Task 알림), VM 목록 행 메뉴와 VM 상세 동작 메뉴(⋯)의 "템플릿으로 바꾸기"(안 되면 이유)와 "템플릿만 보기"
+크기, cloud-init, "배포 후 시작"; VM마다 Task 알림), VM 목록 행 메뉴와 VM 상세 동작 메뉴(⋯)의 "템플릿으로 변환"(안 되면 이유)와 "템플릿만 보기"
 칩, 볼륨 화면의 "기반" 열과 "평탄화".
 
 **넣지 않은 것(나중).** 실행 중 평탄화(`block-stream`), 노드마다 기반 사본을 두는 "기반 캐시"(로컬 풀의 다른 노드 연결
@@ -349,10 +349,10 @@ ZFS 평탄화는 복제 크기만큼 공간이 더 들고, LVM-thin 연결 복�
 - **디스크 이미지** — 풀의 볼륨 가운데 레이블 `orbivisor.io/role=image`인 것(qcow2·raw·img·vmdk). 올리기는 볼륨 올리기와 같은 조각
   업로드(이어 올리기)·URL 받기·가져오기 폴더에 이미지 표시를 붙인 것이다(`POST /uploads`·`POST /volumes/-download`·가져오기
   폴더 요청의 `image: true`, 한 번 올리기 `?image=true`). 열마다 저장 위치(공유 — 모든 노드 / 어느 노드에만), 크기·형식, **이 이미지로
-  만든 VM**(복사본 볼륨의 레이블 `orbivisor.io/image=<이미지>`). 줄의 **[VM 만들기]**는 VM 만들기 화면을 이미지를 복사한 첫 디스크로
+  만든 VM**(복사본 볼륨의 레이블 `orbivisor.io/image=<이미지>`). 줄의 **[VM 생성]**는 VM 만들기 화면을 이미지를 복사한 첫 디스크로
   연다(`/vms/-new?purpose=image&image=<이름>` — 새 볼륨 `source: {volume}`, 같은 풀의 전체 복사라 이미지는 그대로다). 로컬 풀의 이미지는
   복사본도 그 노드에 생기므로 VM을 그 노드에 놓고, 그렇다고 알린다(다른 노드로는 만든 뒤 옮기기 — 다른 노드로 바로 복사는 아직 없다).
-  "데이터 디스크로 바꾸기"는 표시를 뗀다(`PUT /volumes/{key}/role {"image": false}`).
+  "데이터 디스크로 전환"은 표시를 뗀다(`PUT /volumes/{key}/role {"image": false}`).
 - **ISO** — 옛 `/isos` 화면(그 주소는 이 보기로 넘긴다).
 - **카탈로그** — 아래 내장·관리자 항목. 클러스터 설정 `images.offline`(폐쇄망)이 켜졌거나 노드가 카탈로그 주소에 닿지 않으면
   (`GET /image-catalog/reachability` — HEAD 3초, 10분 기억) 보기를 감추고 한 줄로 알린다.
@@ -362,7 +362,7 @@ ZFS 평탄화는 복제 크기만큼 공간이 더 들고, LVM-thin 연결 복�
 기능 `image-library`를 알아야 한다(섞인 판이면 설정·표시 바꾸기는 **409** `cluster_upgrading`).
 
 **이미지로 표시.** 볼륨 화면의 행 동작 "이미지로 표시"(VM이 쓰지 않는 준비된 디스크 — 쓰는 중이면 **409** `volume_in_use`, ISO는 400).
-[이전·가져오기](../guide/web-ui.md#이전가져오기-화면)의 디스크 이미지 원본은 **이미지로도 남기기**를 고르면 올린 디스크를 이미지로 표시하고
+[이전·가져오기](../guide/web-ui.md#이전가져오기-화면)의 디스크 이미지 원본은 **이미지로도 보관**을 고르면 올린 디스크를 이미지로 표시하고
 VM은 그 복사본(`<VM>-disk`)으로 만든다.
 
 잘 알려진 클라우드 이미지의 목록(카탈로그)에서 고르면 풀에 받아 체크섬을 확인하고, 원하면 **받기 → 템플릿을 한 번에**
@@ -452,8 +452,8 @@ orbivisorctl volume download noble --pool nas --source-format qcow2 \
   않은 업로드는 지운다 — 받는 풀이 마운트되지 않았거나 응답하지 않으면(NFS) 지우지 않고 다음에 다시 본다. 풀 경로 호출은
   30초 제한 시간을 두고(멈춘 NFS는 503 `pool_not_responding`), 감사 로그에는 열기·끝내기·버리기만 적는다(조각은 적지 않음).
   웹은 업로드 창과 작업·알림 센터에 단계(올리는 중 → 확인 → 변환 → 마무리 → 끝)·올린 양·속도·남은 시간·일시정지·취소를
-  보이고, 실패했지만 서버에 받은 것이 남았으면 "이어 올리기"·"업로드 버리기"를,
-  끝나면 "이 이미지로 VM 만들기"(`/vms/-new?purpose=image&disk=` — ISO는 `?purpose=iso&iso=`)로 간다. 기능이 없는 노드에
+  보이고, 실패했지만 서버에 받은 것이 남았으면 "업로드 재개"·"업로드 폐기"를,
+  끝나면 "이 이미지로 VM 생성"(`/vms/-new?purpose=image&disk=` — ISO는 `?purpose=iso&iso=`)로 간다. 기능이 없는 노드에
   접속했으면 옛 한 번 올리기(`POST /volumes/import`)를 쓴다.
 - **처리 대기.** 웹에서 파일을 다 보낸 뒤 서버가 2분 동안 응답하지 않으면 "처리 중" 알림이 "<이름>: 서버
   응답이 없습니다. 볼륨 목록에서 결과를 확인하세요."로 바뀌고 닫을 수 있다. 업로드는 끊지 않고 서버에서 계속된다.
@@ -637,7 +637,7 @@ TPM 상태를 얻지 못하면 **켜지 않는다**.
 - **복제(`vm clone`)·템플릿 배포·스냅샷에서 복제**: 새 VM은 **늘 새 TPM**이다(EK와 봉인한 비밀이 겹치지 않게 — 템플릿은
   일반화된 원본이다). UEFI 변수와 Secure Boot 키는 복사한다. 원본에 TPM 상태가 있었으면 Task 경고 `VM "web-1" got a new
   TPM; secrets sealed to the TPM of "tmpl" do not carry over`. TPM까지 옮기려면 백업 → 복원을 쓴다.
-- **VM 지우기**: 노드마다 30분마다 `{data_dir}/vm/{id}` 가운데 VM이 없어진 디렉터리(1시간 넘음, 그 VM의 Task 없음, 리더와
+- **VM 삭제**: 노드마다 30분마다 `{data_dir}/vm/{id}` 가운데 VM이 없어진 디렉터리(1시간 넘음, 그 VM의 Task 없음, 리더와
   맞춘 클러스터 기록으로 확인)를 지운다. 거쳐 간 노드의 변수·TPM 비밀이 남지 않는다.
 
 **버전이 섞인 클러스터.** `vtpm`을 모르는 노드가 있으면 위 409이고, 옛 노드는 `tpm`·`secure_boot`가 든 VM 스펙을 풀지
@@ -696,7 +696,7 @@ orbivisorctl vm guest net-apply web --nic 0              # 켜진 채 바꾼 NIC
 - **스펙**: `guest_agent: { freeze_fs: true, shutdown: "agent" | "acpi" }`, 둘 다 기본값이면 `{}`이다. 끄면(`--guest-agent
   off`) 칸을 뺀다. 채널은 장치라 실행 중에 붙이거나 떼면 보류(`guest_agent`, 재시작)이고 `freeze_fs`·`shutdown`은 바로
   적용된다. HA 게스트 감시(`ha.guest_watch`)만 있는 VM도 같은 채널을 쓰므로 게스트 정보가 보인다.
-- **에이전트로 끄기**: `shutdown: agent`이고 이 QEMU에서 에이전트가 답한 적이 있으면 `vm stop`·`vm reboot` 등 노드가
+- **에이전트로 종료**: `shutdown: agent`이고 이 QEMU에서 에이전트가 답한 적이 있으면 `vm stop`·`vm reboot` 등 노드가
   VM을 끄는 길이 `guest-shutdown`을 보낸다(ACPI 단추를 무시하는 게스트도 꺼진다). 채널이 없거나 답하지 않거나 오류면 곧바로 ACPI로
   넘어가고, 나머지는 지금처럼 `acpi_timeout` 뒤 강제 종료다.
 
@@ -725,8 +725,8 @@ MOUNT  TYPE  USED    SIZE
   total_bytes}`이다. 게스트가 보낸 값은 믿지 않고 자른다(NIC 64, NIC마다 주소 32, 파일 시스템 64, 문자열 256바이트).
 - `refresh=true`는 지금 묻는다(VM마다 5초에 한 번, 다른 노드면 25초 제한). 에이전트가 답하지 않으면 앞 정보를 둔다. VM이
   꺼지거나 노드를 떠나면 정보를 지운다.
-- 웹: VM 요약의 "게스트 에이전트" 카드와 "게스트" 탭(OS·호스트 이름·IP·파일 시스템 사용량, 수집 시각, "새로 고치기"),
-  60초마다 다시 읽는다. 게스트 탭 아래 "에이전트별로 되는 일" 표가 에이전트 없음·QEMU 게스트 에이전트·Orbivisor 에이전트로 되는 일을
+- 웹: VM 요약의 "게스트 에이전트" 카드와 "게스트" 탭(OS·호스트 이름·IP·파일 시스템 사용량, 수집 시각, "새로고침"),
+  60초마다 다시 읽는다. 게스트 탭 아래 "에이전트별 지원 기능" 표가 에이전트 없음·QEMU 게스트 에이전트·Orbivisor 에이전트로 되는 일을
   견주어 보이고 이 VM이 지금 쓰는 열을 칠한다.
 
 **게스트 비밀번호.** `POST /vms/{key}/guest/password {user, password}`(`Write` Vm — 게스트 root와 같은 무게) → **200**
@@ -744,7 +744,7 @@ channel; turn on guest_agent and restart the VM`) 에이전트가 답하지 않�
 모든 노드가 `live-nic-ip`를 알아야 하고(**409** `cluster_upgrading`), 없는 NIC **404**, 서브넷 주소가 없는 NIC **400**, 꺼진 VM
 **409** `vm_not_running`, 채널이 없거나 답이 없으면 **409** `guest_agent_unavailable`, 게스트가 막거나 실패하면 **409**
 `guest_apply_refused`(까닭 — 콘솔에서 한다). 감사 `vm nic apply web nic0 via orbivisor-agent nmcli`. 자세한 것은
-[네트워크 — 켜진 VM의 주소 바꾸기](network.md#켜진-vm의-주소-바꾸기). 게스트 탭의 "에이전트별로 되는 일" 표에 "바꾼 NIC 주소를
+[네트워크 — 켜진 VM의 주소 바꾸기](network.md#켜진-vm의-주소-바꾸기). 게스트 탭의 "에이전트별 지원 기능" 표에 "바꾼 NIC 주소를
 게스트에 적용" 줄(에이전트 없음 안 됨, QEMU 게스트 에이전트는 게스트 정책이 guest-exec를 열 때만, Orbivisor 에이전트 됨)이 있다.
 
 **fs-freeze.** `freeze_fs`(기본 on)인 실행 중 VM은 디스크 스냅샷(메모리 없음)·백업(전체·증분)·[로컬 디스크
@@ -818,7 +818,7 @@ orbivisorctl vm get web                           # 표준 출력은 JSON, 하�
 실행 중 붙인 마지막 것 떼기만 연다(켤 때 단 장치는 잠금, 핫플러그 없이 켠 VM이면 "한 번 재시작(전원 껐다 켜기)하세요" 안내). 저장하면
 "<VM> 하드웨어 바꾸기" Task 알림이 뜬다(보류가 있으면 경고와 함께 끝난다). VM 상세는 머리에 "재시작 필요" 배지, 요약에
 vCPU `4 (최대 8)`·메모리 `8 GiB (최대 16 GiB)`·핫플러그 포트, "재시작 뒤 적용할 변경" 목록(항목·지금 값 → 바랄 값·이유,
-실패면 그 까닭과 "다시 적용" 단추), 하드웨어 탭의 "실행 중 붙임" 표시를 보인다. 노드 표의 하이퍼바이저 칸에 "핫플러그:
+실패면 그 까닭과 "다시 적용" 단추), 하드웨어 탭의 "실행 중 추가됨" 표시를 보인다. 노드 표의 하이퍼바이저 칸에 "핫플러그:
 vCPU 예/아니오, 메모리 예/아니오"가 있다. API는 `PUT /api/v1/vms/{key}`(**200** VM, Task를 만들었으면 응답 헤더
 `orbivisor-task: <Task id>` — CORS로도 읽힌다), `POST /api/v1/vms/{key}/actions/hotplug`(**202** Task, 운영자 권한),
 VM `spec.cpu.max_vcpus`·`spec.max_memory_mib`, `status.hardware`(아래), Node `status.hotplug`다.
@@ -841,7 +841,7 @@ VM `spec.cpu.max_vcpus`·`spec.max_memory_mib`, `status.hardware`(아래), Node 
 - **게스트 요건.** 늘린 메모리는 게스트의 virtio-mem 드라이버가 받아야 보인다(Linux 5.8 이상, Windows는 virtio-win
   드라이버) — 드라이버가 없어도 QEMU는 요청을 받으므로 Task는 성공하고 기록은 요청한 크기다. 더한 vCPU·메모리 블록을 켜는
   것(online)은 게스트 몫이다 — udev 규칙이나 커널 기본값이 없는 Linux 게스트는 [Orbivisor 게스트 에이전트](guest-tools.md#orbivisor-게스트-에이전트)가
-  켠다(계획 129, 정책 `auto_online`). 그 에이전트가 있으면 하드웨어 탭의 vCPU·메모리 칸이 "게스트가 받음" 또는 "게스트가 아직 못
+  켠다(계획 129, 정책 `auto_online`). 그 에이전트가 있으면 하드웨어 탭의 vCPU·메모리 칸이 "게스트에 적용됨" 또는 "게스트가 아직 못
   받음: 켜진 vCPU 2/4"를 보인다(실행 중에 더한 것만, 메모리는 Linux 게스트만). 메모리 줄이기, x86 vCPU 떼기,
   q35에서 디스크·NIC 떼기(ACPI PCIe 핫플러그)는 **게스트가 내려 줘야** 끝난다 — 60초 안에 끝나지 않으면 Task가 실패한다
   (아래). QEMU 8.2의 q35는 게스트 OS가 ACPI CPU 핫플러그를 켜기 전에는(OS가 아직 없거나 옛 OS) vCPU 떼기를 곧바로
@@ -1001,7 +1001,7 @@ orbivisorctl vm reboot web                # 전원 껐다 켜기 — 보류 cpu�
 `template deploy`·`image get --template`·`import run`도 `--cpu-model`·`--cpu-flags`·`--no-cpu-flags`를 받는다(API가 Task를
 만들기 전에 확인·고정한다). 템플릿은 VM 스펙이라 모델·플래그가 연결·전체 복제로 그대로 가고, 스냅샷에서 복제(`vm clone`)와
 백업 복원도 원본 그대로다(받는 클러스터가 모르는 모델이면 꺼진 VM으로 만들어지고 켜기가 409와 까닭이다). VMware 가져오기는
-지금처럼 `host`가 기본이다(VMX의 EVC·`featMask`는 읽지 않는다). 웹은 복제 카드의 "자세히…"·템플릿 배포 작성기의 계산 패널에 **"CPU 모델과 플래그"**
+지금처럼 `host`가 기본이다(VMX의 EVC·`featMask`는 읽지 않는다). 웹은 복제 카드의 "추가 옵션…"·템플릿 배포 작성기의 계산 패널에 **"CPU 모델과 플래그"**
 (원본 값이 요약에 보이고 바꾼 칸만 보낸다)와 가져오기 대상 맞추기에 같은 칸이 있고, 클러스터 기준이 있으면(자동·고정)
 가져오기는 `cluster`를 미리 고른다.
 
@@ -1009,7 +1009,7 @@ orbivisorctl vm reboot web                # 전원 껐다 켜기 — 보류 cpu�
 "노드 n/m에서 켤 수 있음", 고르면 못 켜는 노드와 빠진 것)과 **"CPU 플래그"**(칩 입력 — 이름을 넣고 Enter나 "숨기기"는 `-`,
 "켜기"는 `+`, 칩을 누르면 바뀜, 노드가 모르는 이름은 받지 않음)가 있다. 루트 `cluster.admin`이 아니면 "켜기"는 허용 목록의
 이름만 받고, 입력 아래에 켤 수 있는 이름과 까닭을 적으며 자동 완성은 그 이름만 `+이름`으로 제안한다. 켠 `invtsc` 칩에는
-"라이브 마이그레이션을 막음"이 붙는다. 별칭은 목록에 없고 별칭 이름으로 찾으면 버전 모델이
+"라이브 마이그레이션 차단"이 붙는다. 별칭은 목록에 없고 별칭 이름으로 찾으면 버전 모델이
 나온다. 클러스터 기준이 있으면 새 VM은 `cluster`로 시작한다. VM 상세 요약의 CPU 줄은 스펙과 "지금 … (으)로 실행 중"을,
 보류 `cpu`가 있으면 **"전원 껐다 켜기 필요"** 띠와 **"지금 전원 껐다 켜기"** 단추(재시작 확인 대화상자)를 보인다. 마이그레이션
 대화상자는 VM의 CPU를 켤 수 없는 노드를 "(VM의 CPU를 켤 수 없음)"으로 막고 까닭을 보인다. 화면 위치는 [웹 화면
@@ -1370,7 +1370,7 @@ orbivisorctl migrations settings --network 10.0.1.0/24 --link-mbps 25000   # 클
 orbivisorctl migrations settings --reset
 ```
 
-웹은 **설정 › 자원·CPU**의 "라이브 마이그레이션" 카드(동시 이동과 대역폭, 이동망, 지금 이동 표)다. API는 `GET /api/v1/migrations`와
+웹은 **설정 › 리소스·CPU**의 "라이브 마이그레이션" 카드(동시 이동과 대역폭, 이동망, 지금 이동 표)다. API는 `GET /api/v1/migrations`와
 설정 `PATCH /api/v1/settings`의 `migration`(`send`·`receive` 1~16 기본 2, `cluster` 1~256 기본 노드 수, `bandwidth_pct` 10~100 기본 80,
 `network` CIDR, `link_mbps` 100~400000 — 없으면 노드가 알린 인터페이스 속도, 모르면 1000으로 어림하고 "어림"이라 적음). 틀린 값은
 **400**, 옛 판 노드가 남았으면 **409** `cluster_upgrading`. 이동망은 노드 인증서에 이름이 있는 클러스터 링크만 쓸 수 있다(그 밖의 주소는
@@ -1436,7 +1436,7 @@ orbivisorctl -o json vm create web --disk web-disk0 --nic lan --dry-run   # 응�
   `left_vcpus`·`vcpus`·`left_mib`·`total_mib`. `node`는 준 노드나 켜진 채 노드 없이 만들 때 스케줄러가 고를 노드의 이름이고(**예상** — 확인과 만들기 사이 부하가
   바뀌면 다르게 고를 수 있고, 꺼진 채 만드는 VM에도 나올 수 있다 — 켤 때 다시 고른다), 준비 단계를 지나지 못했거나 노드가 정해지지 않았거나 루트
   `cluster.read`가 없으면 `null`이다. `start_node`는 **꺼진 채 노드 없이** 만들 때 지금 켜면 스케줄러가 고를 노드다(계획 77-5 — 웹 만들기
-  화면의 "놓일 노드"와 여유 막대가 쓴다, 예상이고 잡아 두지 않는다). 켜진 채이거나 노드를 줬거나 놓을 노드가 없거나(만들기는 받는다 — 켤 때
+  화면의 "배치될 노드"와 여유 막대가 쓴다, 예상이고 잡아 두지 않는다). 켜진 채이거나 노드를 줬거나 놓을 노드가 없거나(만들기는 받는다 — 켤 때
   까닭이 나온다) 노드 이름을 볼 수 없으면 칸이 없다(노드 이름을 볼 수 없는 사용자에게는 이 예상을 셈하지도, 부하 요약을 읽지도 않는다). `machine`(채운 머신)·`cpu_model`(별칭을
   버전 모델로 고정한 것)·`ips`(NIC마다 받을 SDN 주소 — 예상이고 잡아 두지 않음)는 준비 단계를 지났을 때만 채우고, 아니면 `null`·빈 목록이다.
 - **`at` 자리**(웹 빌더의 칸이자 폼 오류 열쇠의 꼴): `name`, `compute`, `disks`·`disks.N`, `cdroms`·`cdroms.N`, `nics`·`nics.N`, `cloudInit`,
@@ -1462,9 +1462,9 @@ orbivisorctl -o json vm create web --disk web-disk0 --nic lan --dry-run   # 응�
 같은 구성으로 이름만 다른 VM을 1~100대 한 번에 만든다(계획 124). 서버가 먼저 모든 대를 한꺼번에 검사하고, 통과하면 Task 하나가 대마다
 디스크(새 볼륨) → VM을 차례로 만든다. 대마다 디스크는 따로 만들고 MAC은 자동이며 cloud-init 호스트 이름은 VM 이름이다.
 
-- **웹.** VM 만들기 화면 이름·폴더 밑 **만들 개수**를 2 이상으로 두면 만들기 단추가 "N대 만들기…"가 되고 대화상자가 열린다. 이름 틀(`web-{n}` —
+- **웹.** VM 만들기 화면 이름·폴더 밑 **생성 개수**를 2 이상으로 두면 만들기 단추가 "N대 만들기…"가 되고 대화상자가 열린다. 이름 틀(`web-{n}` —
   `{n}`이 번호), 첫 번호(기본 1), 번호 자릿수(기본은 마지막 번호의 자릿수 — 10대면 `web-01`…`web-10`), 서브넷 없는 LAN NIC마다 **DHCP**(기본)
-  또는 **고정 IP 범위**(시작 주소·접두사·게이트웨이 — 대마다 다음 빈 주소를 cloud-init 고정 주소로), **노드에 고르게 나누기**(기본 켬)를 고르면
+  또는 **고정 IP 범위**(시작 주소·접두사·게이트웨이 — 대마다 다음 빈 주소를 cloud-init 고정 주소로), **노드에 균등 분산**(기본 켬)를 고르면
   아래 **미리 보기 표**가 대마다 이름·NIC 주소(SDN은 IPAM이 줄 주소, LAN 고정 범위는 줄 주소)·놓일 노드·문제를 보인다. 이름 충돌·주소
   모자람·할당량 초과는 표·위 줄에 나오고 만들기를 막는다. 만든 뒤 진행(`3/10 web-03`)을 보이고 끝나면 VM 목록으로 간다. 일부가 실패하면
   **빠진 N대 다시 만들기**가 아직 없는 이름만 다시 보낸다(고정 범위는 그사이 쓴 주소를 건너뛰어 다시 셈한다). 템플릿 바탕에는 없다.

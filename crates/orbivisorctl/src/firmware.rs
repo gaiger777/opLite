@@ -14,24 +14,24 @@ use crate::output::{bytes, cell, json as print_json, table};
 /// 게스트 에이전트의 종료 방법(`guest_agent.shutdown`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum AgentShutdownArg {
-    /// 에이전트의 `guest-shutdown`(답하지 않으면 ACPI)
+    /// 에이전트의 `guest-shutdown`(응답하지 않으면 ACPI)
     Agent,
-    /// 늘 ACPI 전원 단추
+    /// 항상 ACPI 전원 버튼
     Acpi,
 }
 
-/// 깔고 먼저 쓸 게스트 에이전트(`guest_agent.kind`, 계획 96)
+/// 설치하고 우선 사용할 게스트 에이전트(`guest_agent.kind`, 계획 96)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum AgentKindArg {
-    /// 배포판 qemu-guest-agent를 먼저, 안 되면 Orbivisor 에이전트
+    /// 배포판 qemu-guest-agent를 우선 사용하고, 실패하면 Orbivisor 에이전트
     Auto,
     /// 배포판 qemu-guest-agent만
     QemuGa,
-    /// 도구 CD의 Orbivisor 에이전트(망 필요 없음)
+    /// 도구 CD의 Orbivisor 에이전트(네트워크 필요 없음)
     Orbivisor,
 }
 
-/// 기밀 VM 기술(`confidential`, 계획 106). `off`는 `vm set`에서 끈다.
+/// 기밀 VM 기술(`confidential`, 계획 106). `off`는 `vm set`에서 비활성화한다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum ConfidentialArg {
     /// AMD SEV-SNP
@@ -42,36 +42,36 @@ pub(crate) enum ConfidentialArg {
     Off,
 }
 
-/// `vm create|set`의 펌웨어·게스트 에이전트 값. 주지 않은 값은 지금 값(새 VM은 끔)이다.
+/// `vm create|set`의 펌웨어·게스트 에이전트 값. 지정하지 않은 값은 현재 값(새 VM은 사용 안 함)이다.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Args)]
 pub(crate) struct FirmwareArgs {
-    /// TPM 2.0(노드의 swtpm). UEFI VM만 되고, 실행 중이면 다음 재시작 때 적용한다. 꺼도 TPM 상태는 남는다.
+    /// TPM 2.0(노드의 swtpm). UEFI VM만 지원하고, 실행 중이면 다음 재시작 때 적용한다. 비활성화해도 TPM 상태는 유지된다.
     #[arg(long, value_enum, value_name = "on|off")]
     pub(crate) tpm: Option<Switch>,
-    /// Secure Boot(Microsoft 키를 넣은 UEFI 변수). UEFI VM만 되고 VM이 꺼져 있어야 한다. 이미 UEFI 변수가 있는
-    /// VM은 `vm set`의 `--reset-uefi-vars`와 함께 준다.
+    /// Secure Boot(Microsoft 키를 등록한 UEFI 변수). UEFI VM만 지원하고 VM이 꺼져 있어야 한다. 이미 UEFI 변수가 있는
+    /// VM은 `vm set`의 `--reset-uefi-vars`와 함께 지정한다.
     #[arg(long, value_enum, value_name = "on|off")]
     pub(crate) secure_boot: Option<Switch>,
-    /// QEMU 게스트 에이전트 채널(게스트에 qemu-guest-agent가 있어야 함): 게스트 정보, 에이전트로 끄기, 스냅샷·백업의
-    /// fs-freeze. 실행 중이면 채널은 다음 재시작 때 붙는다.
+    /// QEMU 게스트 에이전트 채널(게스트에 qemu-guest-agent가 있어야 함): 게스트 정보, 에이전트로 종료, 스냅샷·백업의
+    /// fs-freeze. 실행 중이면 채널은 다음 재시작 때 연결된다.
     #[arg(long, value_enum, value_name = "on|off")]
     pub(crate) guest_agent: Option<Switch>,
-    /// 디스크 스냅샷·백업·복제 때 게스트 파일 시스템을 얼린다(기본 on).
+    /// 디스크 스냅샷·백업·복제 때 게스트 파일 시스템을 동결한다(기본 on).
     #[arg(long, value_enum, value_name = "on|off")]
     pub(crate) agent_freeze: Option<Switch>,
-    /// VM을 끌 때 쓰는 길(기본 agent: 에이전트가 답하지 않으면 ACPI).
+    /// VM을 정지할 때 사용하는 방법(기본 agent: 에이전트가 응답하지 않으면 ACPI).
     #[arg(long, value_enum)]
     pub(crate) agent_shutdown: Option<AgentShutdownArg>,
-    /// 게스트 안에 에이전트를 자동으로 깐다(계획 96 — cloud-init vendor-data·도구 CD). 값 없이 주면 on. 게스트 에이전트를
-    /// 함께 켠다.
+    /// 게스트에 에이전트를 자동으로 설치한다(계획 96 — cloud-init vendor-data·도구 CD). 값 없이 지정하면 on. 게스트
+    /// 에이전트를 함께 활성화한다.
     #[arg(long, value_enum, value_name = "on|off", num_args = 0..=1, default_missing_value = "on")]
     pub(crate) guest_agent_install: Option<Switch>,
-    /// 깔고 먼저 쓸 에이전트(기본 auto). 게스트 에이전트를 함께 켠다.
+    /// 설치하고 우선 사용할 에이전트(기본 auto). 게스트 에이전트를 함께 활성화한다.
     #[arg(long, value_enum)]
     pub(crate) guest_agent_kind: Option<AgentKindArg>,
-    /// 강화 VM(계획 104): UEFI·Secure Boot·TPM·암호화를 요구하고 GPU를 막으며 강화 노드에서만 돈다. 주지 않은 `--tpm`·
-    /// `--secure-boot`을 켜고, 만들기는 `--encrypt`가 없으면 기본 키 공급자로 암호화한다(`--disk`는 암호화 볼륨이어야 함).
-    /// 있는 VM은 먼저 `vm encrypt`. `--hardened=false`로 끈다.
+    /// 강화 VM(계획 104): UEFI·Secure Boot·TPM·암호화를 요구하고 GPU를 차단하며 강화 노드에서만 실행된다. 지정하지 않은
+    /// `--tpm`·`--secure-boot`을 활성화하고, 생성할 때 `--encrypt`가 없으면 기본 키 공급자로 암호화한다(`--disk`는
+    /// 암호화 볼륨이어야 함). 기존 VM은 먼저 `vm encrypt`. `--hardened=false`로 비활성화한다.
     #[arg(
         long,
         value_name = "true|false",
@@ -80,9 +80,10 @@ pub(crate) struct FirmwareArgs {
         default_missing_value = "true"
     )]
     pub(crate) hardened: Option<bool>,
-    /// 기밀 VM(계획 106): CPU가 게스트 메모리를 암호화해 호스트가 읽지 못한다. q35·UEFI·`host` CPU만 되고 TPM·Secure Boot·
-    /// GPU·hugepages·핫플러그 상한·CPU 플래그·NUMA 메모리 묶기와 함께 쓸 수 없다. 그 기술이 ready인 노드에서만 돌고 라이브로
-    /// 옮기지 않는다(비우기·HA는 `gpu_policy`대로 다시 켠다). 꺼진 VM만 바꾼다. `off`로 끈다.
+    /// 기밀 VM(계획 106): CPU가 게스트 메모리를 암호화해 호스트가 읽지 못한다. q35·UEFI·`host` CPU만 지원하고
+    /// TPM·Secure Boot·GPU·hugepages·핫플러그 상한·CPU 플래그·NUMA 메모리 고정과 함께 사용할 수 없다. 그 기술이 ready인
+    /// 노드에서만 실행되고 라이브 마이그레이션하지 않는다(노드 비우기·HA는 `gpu_policy`대로 재시작한다). 꺼진 VM만
+    /// 변경할 수 있다. `off`로 비활성화한다.
     #[arg(long, value_enum, value_name = "sev-snp|tdx|off")]
     pub(crate) confidential: Option<ConfidentialArg>,
 }
@@ -328,18 +329,18 @@ pub(crate) async fn reset_with_secure_boot(
 /// `vm firmware`
 #[derive(Subcommand)]
 pub(crate) enum FirmwareCmd {
-    /// 꺼진 VM의 UEFI 변수(부팅 항목)나 TPM 상태를 지운다. 다음 시작 때 새로 만든다. TPM을 지우면 TPM에 봉인한
+    /// 꺼진 VM의 UEFI 변수(부팅 항목)나 TPM 상태를 삭제한다. 다음 시작 때 새로 생성한다. TPM을 삭제하면 TPM에 봉인한
     /// 비밀(BitLocker 키 등)을 잃는다.
     #[command(group(ArgGroup::new("what").required(true).multiple(true).args(["uefi_vars", "tpm"])))]
     Reset {
         vm: String,
-        /// UEFI 변수를 지운다(부팅 항목을 잃는다).
+        /// UEFI 변수를 삭제한다(부팅 항목을 잃는다).
         #[arg(long)]
         uefi_vars: bool,
-        /// TPM 상태를 지운다(새 TPM이 된다).
+        /// TPM 상태를 삭제한다(새 TPM이 된다).
         #[arg(long)]
         tpm: bool,
-        /// `--tpm`을 묻지 않고 한다(터미널이 아니면 필요하다).
+        /// `--tpm`을 확인 없이 실행한다(터미널이 아니면 필요하다).
         #[arg(long)]
         yes: bool,
         /// Task를 기다리지 않는다.
@@ -416,7 +417,7 @@ pub(crate) async fn firmware(
     Ok(())
 }
 
-/// `vm guest`: 게스트 에이전트가 알린 정보, 또는 `vm guest password`
+/// `vm guest`: 게스트 에이전트가 보고한 정보, 또는 `vm guest password`
 #[derive(Args)]
 #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
 pub(crate) struct GuestArgs {
@@ -425,27 +426,28 @@ pub(crate) struct GuestArgs {
     /// VM 이름이나 id
     #[arg(required = true)]
     pub(crate) vm: Option<String>,
-    /// 모아 둔 정보(60초마다) 대신 지금 묻는다(VM마다 5초에 한 번).
+    /// 수집된 정보(60초마다) 대신 지금 조회한다(VM마다 5초에 한 번).
     #[arg(long)]
     pub(crate) refresh: bool,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum GuestCmd {
-    /// 게스트 사용자의 비밀번호를 게스트 에이전트로 바꾼다. 비밀번호는 표준 입력(터미널이면 두 번 묻기)으로 받는다.
+    /// 게스트 사용자의 비밀번호를 게스트 에이전트로 변경한다. 비밀번호는 표준 입력(터미널이면 두 번 확인)으로 받는다.
     Password {
         vm: String,
         /// 게스트 사용자 이름(Windows는 `Administrator` 등)
         #[arg(long)]
         user: String,
     },
-    /// 게스트 에이전트를 다시 깐다(계획 96): 다음 시작 때 도구 CD와 설치 부분을 단다. `guest_agent.install`인 VM만.
+    /// 게스트 에이전트를 재설치한다(계획 96): 다음 시작 때 도구 CD와 설치 부분을 연결한다. `guest_agent.install`인 VM만.
     Reinstall { vm: String },
-    /// 켜진 Linux VM의 Orbivisor 에이전트를 VM이 도는 노드의 도구 ISO 판으로 바꾼다(계획 140 — 다시 켜지 않음). 에이전트가
-    /// 서명을 확인한다. 서명 없는 ISO·키 없는 에이전트·qemu-ga는 거절한다(그때는 `reinstall` 뒤 다시 시작).
+    /// 켜진 Linux VM의 Orbivisor 에이전트를 VM이 실행 중인 노드의 도구 ISO 버전으로 업데이트한다(계획 140 — 재시작 없음).
+    /// 에이전트가 서명을 확인한다. 서명 없는 ISO·키 없는 에이전트·qemu-ga는 거부한다(이때는 `reinstall` 뒤 재시작).
     Update { vm: String },
-    /// 켜진 VM의 NIC 주소를 게스트 안에서 다시 올린다(계획 128 — DHCP 갱신 또는 정적 주소). Orbivisor 에이전트의
-    /// `orbivisor-net-apply`, 아니면 에이전트가 연 `guest-exec`의 정해진 명령만 쓴다. 막히면 까닭이 나온다(콘솔에서).
+    /// 켜진 VM의 NIC 주소를 게스트에서 다시 적용한다(계획 128 — DHCP 갱신 또는 정적 주소). Orbivisor 에이전트의
+    /// `orbivisor-net-apply`, 아니면 에이전트가 허용한 `guest-exec`의 정해진 명령만 사용한다. 차단되면 사유를 표시한다
+    /// (콘솔에서 적용).
     NetApply {
         vm: String,
         /// NIC 순번

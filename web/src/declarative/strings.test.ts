@@ -26,11 +26,11 @@ it("adds the history, apply set and certificate strings of both languages when t
   expect(fresh.i18n.t("configMenu.history")).toBe("변경 기록…");
   expect(fresh.i18n.t("configMenu.yaml")).toBe("YAML로 내보내기");
   await loadDeclarativeStrings();
-  expect(fresh.i18n.t("history.point.title")).toBe("한 시점으로 되돌리기");
+  expect(fresh.i18n.t("history.point.title")).toBe("특정 시점으로 복원");
   expect(fresh.i18n.getFixedT("en")("declarative.state.modified")).toBe("Different");
   expect(fresh.i18n.exists("certs.pageHint")).toBe(false);
   await loadCertStrings();
-  expect(fresh.i18n.t("certs.account.title")).toBe("ACME 계정 더하기");
+  expect(fresh.i18n.t("certs.account.title")).toBe("ACME 계정 추가");
   // 원래 문구는 그대로
   expect(fresh.i18n.t("nav.audit")).toBe("감사 로그");
   await loadDeclarativeStrings();

@@ -22,17 +22,18 @@ use crate::output::{cell, json as print_json, table};
 /// `gpu`
 #[derive(Subcommand)]
 pub(crate) enum GpuCmd {
-    /// 클러스터 GPU 표: 노드·주소·모델·드라이버·풀·쓰는 VM·최신 사용률·메모리·온도·전력
+    /// 클러스터 GPU 표: 노드·주소·모델·드라이버·풀·사용 중인 VM·최신 사용률·메모리·온도·전력
     List,
-    /// GPU 풀 목록: 방식·장치 조건·프로필·자리(쓰임/전체)·준비된 노드·켬
+    /// GPU 풀 목록: 방식·장치 조건·프로필·용량(사용/전체)·준비된 노드·활성화 여부
     Pools,
-    /// GPU 풀(admin): 같은 방식으로 쓰는 같은 종류 GPU의 모음. VM은 풀 이름과 프로필로 GPU를 청한다.
+    /// GPU 풀(admin): 같은 방식으로 사용하는 같은 종류 GPU의 모음. VM은 풀 이름과 프로필로 GPU를 요청한다.
     Pool {
         #[command(subcommand)]
         cmd: GpuPoolCmd,
     },
-    /// 클러스터 기본 GPU 이동 정책: GPU VM을 라이브로 옮길 수 없을 때(비우기·DPM·되돌아가기) 할 일. VM의 `--gpu-policy`가
-    /// 먼저다. 값 없이 쓰면 지금 값을 보이고, 값을 주면 바꾼다(admin, 모든 노드가 `gpu-default-policy`를 알아야 함).
+    /// 클러스터 기본 GPU 이동 정책: GPU VM을 라이브 마이그레이션할 수 없을 때(노드 비우기·DPM·페일백)의 동작. VM의
+    /// `--gpu-policy`가 우선한다. 값 없이 실행하면 현재 값을 표시하고, 값을 지정하면 변경한다(admin, 모든 노드가
+    /// `gpu-default-policy`를 지원해야 함).
     Policy {
         #[arg(value_enum)]
         policy: Option<PolicyArg>,
@@ -42,15 +43,16 @@ pub(crate) enum GpuCmd {
 /// `gpu pool`
 #[derive(Subcommand)]
 pub(crate) enum GpuPoolCmd {
-    /// 풀을 만든다. 장치는 조건(`--vendor`·`--device`·`--node-group`)으로 고르거나 하나하나 적는다(`--pci`). 노드가 고른 장치를 풀 방식대로 맞춘다
-    /// (passthrough는 vfio-pci에 묶음, mig는 비었을 때 MIG 배치). `--dry-run`은 만들지 않고 묶을 함수를 보인다.
+    /// 풀을 생성한다. 장치는 조건(`--vendor`·`--device`·`--node-group`)으로 선택하거나 개별로 지정한다(`--pci`). 노드가
+    /// 선택한 장치를 풀 방식대로 구성한다(passthrough는 vfio-pci에 바인딩, mig는 비었을 때 MIG 배치). `--dry-run`은
+    /// 생성하지 않고 바인딩할 함수를 표시한다.
     Create(Box<PoolCreate>),
     Get {
         pool: String,
     },
-    /// 준 값만 바꾼다(목록은 통째로). `--dry-run`은 바꾸지 않고 묶을 함수를 보인다.
+    /// 지정한 값만 변경한다(목록은 전체 교체). `--dry-run`은 변경하지 않고 바인딩할 함수를 표시한다.
     Set(Box<PoolSet>),
-    /// 풀을 지운다. 장치는 원래 드라이버로 돌아간다(GPU를 쓰는 VM이 있으면 409 `gpu_pool_in_use`).
+    /// 풀을 삭제한다. 장치는 원래 드라이버로 복원된다(GPU를 사용하는 VM이 있으면 409 `gpu_pool_in_use`).
     Delete {
         pool: String,
     },
@@ -59,11 +61,11 @@ pub(crate) enum GpuPoolCmd {
 /// 풀 방식
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum ModeArg {
-    /// 장치를 통째로(vfio-pci). 프로필이 없다.
+    /// 장치 전체를 할당(vfio-pci). 프로필이 없다.
     Passthrough,
-    /// 시분할 vGPU: NVIDIA 형식(`L40S-4Q`), AMD MxGPU·Intel SR-IOV는 GPU를 VF N개로 나눈 몫(`FLEX170-4`·`MI300X-8`)
+    /// 시분할 vGPU: NVIDIA 형식(`L40S-4Q`), AMD MxGPU·Intel SR-IOV는 GPU를 VF N개로 분할한 단위(`FLEX170-4`·`MI300X-8`)
     Vgpu,
-    /// MIG 인스턴스 위의 vGPU(형식 이름 `A100-3-20C`, `--mig-layout`이 필요)
+    /// MIG 인스턴스 기반 vGPU(형식 이름 `A100-3-20C`, `--mig-layout`이 필요)
     Mig,
 }
 
@@ -96,11 +98,11 @@ impl From<StrictArg> for Strictness {
 /// GPU VM 이동 정책
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum PolicyArg {
-    /// 비우기·DPM을 멈추고 까닭을 보인다(기본).
+    /// 노드 비우기·DPM을 중지하고 사유를 표시한다(기본).
     Block,
-    /// 끄고 다른 GPU 노드에서 켠다.
+    /// 정지하고 다른 GPU 노드에서 시작한다.
     Restart,
-    /// 끄고 둔다.
+    /// 정지한 상태로 둔다.
     Stop,
 }
 
@@ -119,34 +121,35 @@ pub(crate) struct PoolCreate {
     name: String,
     #[arg(long, value_enum)]
     mode: ModeArg,
-    /// PCI vendor id(16진 네 자리, 예: `10de`)
+    /// PCI vendor id(16진수 4자리, 예: `10de`)
     #[arg(long, value_name = "ID", required_unless_present = "pci")]
     vendor: Option<String>,
-    /// 장치를 하나하나 적는다 `NODE/ADDRESS`(여러 번, 예: `svc01/0000:41:00.0`). 조건(`--vendor` 등)과 함께 쓰지 않는다.
+    /// 장치를 개별로 지정한다 `NODE/ADDRESS`(여러 번 지정 가능, 예: `svc01/0000:41:00.0`). 조건(`--vendor` 등)과 함께
+    /// 사용하지 않는다.
     #[arg(long, value_name = "NODE/ADDRESS", value_parser = parse_pci,
           conflicts_with_all = ["vendor", "devices", "node_group", "vf"])]
     pci: Vec<PoolDevice>,
-    /// passthrough에서 PF 대신 SR-IOV VF를 고른다.
+    /// passthrough에서 PF 대신 SR-IOV VF를 선택한다.
     #[arg(long)]
     vf: bool,
-    /// 이 풀을 청할 수 있는 VM 폴더(경로나 id, 여러 번). 없으면 모든 폴더
+    /// 이 풀을 요청할 수 있는 VM 폴더(경로나 id, 여러 번 지정 가능). 없으면 모든 폴더
     #[arg(long = "allowed-folder", value_name = "FOLDER")]
     allowed_folders: Vec<String>,
-    /// PCI device id(예: `20b5`, 여러 번 또는 쉼표). 없으면 그 제조사의 모든 장치
+    /// PCI device id(예: `20b5`, 여러 번 또는 쉼표로 지정). 없으면 그 제조사의 모든 장치
     #[arg(long = "device", value_name = "ID", value_delimiter = ',')]
     devices: Vec<String>,
     /// 이 노드 그룹의 노드만
     #[arg(long, value_name = "GROUP")]
     node_group: Option<String>,
-    /// 허용하는 vGPU 형식(vgpu·mig, 여러 번 또는 쉼표). 없으면 노드가 보이는 모든 형식
+    /// 허용하는 vGPU 형식(vgpu·mig, 여러 번 또는 쉼표로 지정). 없으면 노드가 제공하는 모든 형식
     #[arg(long = "vgpu-type", value_name = "TYPE", value_delimiter = ',')]
     vgpu_types: Vec<String>,
-    /// GPU마다 둘 MIG 배치(mig, 예: `3g.40gb,2g.20gb,2g.20gb`)
+    /// GPU별 MIG 배치(mig, 예: `3g.40gb,2g.20gb,2g.20gb`)
     #[arg(long, value_name = "PROFILE,...", value_delimiter = ',')]
     mig_layout: Vec<String>,
     #[arg(long)]
     description: Option<String>,
-    /// 만들지 않고 노드가 vfio에 묶을 함수를 보인다.
+    /// 생성하지 않고 노드가 vfio에 바인딩할 함수를 표시한다.
     #[arg(long)]
     dry_run: bool,
 }
@@ -158,40 +161,40 @@ pub(crate) struct PoolCreate {
 ])))]
 pub(crate) struct PoolSet {
     pool: String,
-    /// 손으로 적은 장치 목록을 통째로 바꾼다 `NODE/ADDRESS`(손 목록 풀만)
+    /// 개별 지정한 장치 목록 전체를 변경한다 `NODE/ADDRESS`(개별 지정 풀만)
     #[arg(long, value_name = "NODE/ADDRESS", value_parser = parse_pci,
           conflicts_with_all = ["vendor", "devices", "node_group"])]
     pci: Vec<PoolDevice>,
-    /// 청할 수 있는 VM 폴더 목록을 통째로 바꾼다(경로나 id).
+    /// 요청할 수 있는 VM 폴더 목록 전체를 변경한다(경로나 id).
     #[arg(long = "allowed-folder", value_name = "FOLDER")]
     allowed_folders: Vec<String>,
-    /// 폴더 제한을 없앤다(모든 폴더).
+    /// 폴더 제한을 제거한다(모든 폴더).
     #[arg(long, conflicts_with = "allowed_folders")]
     no_allowed_folders: bool,
     #[arg(long, value_name = "ID")]
     vendor: Option<String>,
-    /// device id 목록을 통째로 바꾼다.
+    /// device id 목록 전체를 변경한다.
     #[arg(long = "device", value_name = "ID", value_delimiter = ',')]
     devices: Vec<String>,
-    /// 노드 그룹(`""`이면 뺀다)
+    /// 노드 그룹(`""`이면 제거한다)
     #[arg(long, value_name = "GROUP")]
     node_group: Option<String>,
-    /// 허용 vGPU 형식 목록을 통째로 바꾼다.
+    /// 허용 vGPU 형식 목록 전체를 변경한다.
     #[arg(long = "vgpu-type", value_name = "TYPE", value_delimiter = ',')]
     vgpu_types: Vec<String>,
-    /// 허용 vGPU 형식 목록을 비운다(노드가 보이는 모든 형식).
+    /// 허용 vGPU 형식 목록을 비운다(노드가 제공하는 모든 형식).
     #[arg(long, conflicts_with = "vgpu_types")]
     no_vgpu_types: bool,
-    /// MIG 배치를 바꾼다(쓰는 VM이 있는 GPU는 비워질 때까지 그대로 — 상태 `layout_pending`).
+    /// MIG 배치를 변경한다(사용 중인 VM이 있는 GPU는 비워질 때까지 그대로 — 상태 `layout_pending`).
     #[arg(long, value_name = "PROFILE,...", value_delimiter = ',')]
     mig_layout: Vec<String>,
-    /// 설명(`""`이면 뺀다)
+    /// 설명(`""`이면 제거한다)
     #[arg(long)]
     description: Option<String>,
-    /// 새 청구에 장치를 준다.
+    /// 새 요청에 장치를 할당한다.
     #[arg(long)]
     enable: bool,
-    /// 새 청구에 장치를 주지 않는다(붙은 VM은 그대로).
+    /// 새 요청에 장치를 할당하지 않는다(연결된 VM은 그대로).
     #[arg(long, conflicts_with = "enable")]
     disable: bool,
     #[arg(long)]
@@ -578,11 +581,11 @@ fn dry_run_out(out: &mut (dyn Write + Send), reply: &Value, json_out: bool) -> a
 /// `node gpu`
 #[derive(Subcommand)]
 pub(crate) enum NodeGpuCmd {
-    /// 준비 점검: IOMMU·인터럽트 재매핑·vfio·NVIDIA·장치마다 격리·드라이버·VF·MIG. 줄마다 ok|warn|fail과 고칠 명령 한 줄
+    /// 준비 점검: IOMMU·인터럽트 재매핑·vfio·NVIDIA·장치별 격리·드라이버·VF·MIG. 줄마다 ok|warn|fail과 해결 명령 한 줄
     Check { node: String },
-    /// 노드 GPU 설정(admin): SR-IOV VF 수와 GPU로 쓰지 않을 장치. 준 칸만 통째로 바꾼다.
+    /// 노드 GPU 설정(admin): SR-IOV VF 수와 GPU로 사용하지 않을 장치. 지정한 항목만 전체 교체한다.
     Set(NodeGpuSet),
-    /// 노드 GPU 하나의 지표 기록 요약(사용률·메모리·온도·전력… — `GET /metrics/gpu/{node}/{address}`, 기본 지난 1시간)
+    /// 노드 GPU 하나의 지표 기록 요약(사용률·메모리·온도·전력… — `GET /metrics/gpu/{node}/{address}`, 기본 최근 1시간)
     History {
         node: String,
         /// GPU의 PCI 주소(예: `0000:41:00.0`)
@@ -598,13 +601,13 @@ pub(crate) enum NodeGpuCmd {
 ])))]
 pub(crate) struct NodeGpuSet {
     node: String,
-    /// PF의 SR-IOV VF 수 `ADDRESS=N`(여러 번, VF 목록 전체를 바꾼다). NVIDIA는 0이 아니면 모든 VF를 켠다.
+    /// PF의 SR-IOV VF 수 `ADDRESS=N`(여러 번 지정 가능, VF 목록 전체를 변경한다). NVIDIA는 0이 아니면 모든 VF를 활성화한다.
     #[arg(long, value_name = "ADDRESS=N", value_parser = parse_vfs)]
     vfs: Vec<(String, u16)>,
-    /// VF 설정을 모두 뺀다.
+    /// VF 설정을 모두 제거한다.
     #[arg(long, conflicts_with = "vfs")]
     no_vfs: bool,
-    /// GPU로 쓰지 않을 장치 주소(여러 번, 목록 전체를 바꾼다 — 예: 호스트 콘솔 GPU)
+    /// GPU로 사용하지 않을 장치 주소(여러 번 지정 가능, 목록 전체를 변경한다 — 예: 호스트 콘솔 GPU)
     #[arg(long, value_name = "ADDRESS")]
     exclude: Vec<String>,
     /// 제외 목록을 비운다.
@@ -734,26 +737,27 @@ pub(crate) async fn node_gpu(
     Ok(())
 }
 
-/// `vm create|set`의 GPU 값. 주지 않은 값은 그대로다.
+/// `vm create|set`의 GPU 값. 지정하지 않은 값은 그대로다.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Args)]
 pub(crate) struct VmGpuArgs {
-    /// GPU 청구 `POOL[:PROFILE][xN][@DEVICE][,soft][,display]`(여러 번, `vm set`은 목록 전체를 바꾼다): 예 `a100x2`,
-    /// `l40s:L40S-4Q`, `a100@0000:41:00.0`(그 장치에 고정 — `--node`가 필요, `,soft`면 그 장치가 안 될 때 같은 풀의 다른
-    /// 장치), `a100,display`(이 GPU를 주 화면으로 — 흉내 화면 끔). vgpu·mig 풀은 프로필이 필요하다. x와 숫자로 끝나는
-    /// 이름은 개수를 적어야 한다(`rtx6000x1`). 실행 중인 VM은 다음 켤 때 바뀐다.
+    /// GPU 요청 `POOL[:PROFILE][xN][@DEVICE][,soft][,display]`(여러 번 지정 가능, `vm set`은 목록 전체를 변경한다):
+    /// 예 `a100x2`, `l40s:L40S-4Q`, `a100@0000:41:00.0`(그 장치에 고정 — `--node`가 필요, `,soft`면 그 장치를
+    /// 사용할 수 없을 때 같은 풀의 다른 장치), `a100,display`(이 GPU를 주 화면으로 — 에뮬레이션 화면 비활성화).
+    /// vgpu·mig 풀은 프로필이 필요하다. x와 숫자로 끝나는 이름은 개수를 지정해야 한다(`rtx6000x1`). 실행 중인 VM은
+    /// 다음 시작 때 변경된다.
     #[arg(
         long = "gpu",
         value_name = "POOL[:PROFILE][xN][@DEVICE][,soft][,display]",
         value_parser = parse_gpu
     )]
     pub gpus: Vec<GpuRequest>,
-    /// 이 노드 그룹의 노드에 놓는다(`vm set`에서 `""`이면 뺀다).
+    /// 이 노드 그룹의 노드에 배치한다(`vm set`에서 `""`이면 제거한다).
     #[arg(long, value_name = "GROUP")]
     pub node_group: Option<String>,
-    /// 노드 그룹의 세기: hard(기본 — 그룹 밖에 놓지 않음)·soft(벌점)
+    /// 노드 그룹의 적용 수준: hard(필수, 기본 — 그룹 외부에 배치하지 않음)·soft(권장, 벌점)
     #[arg(long, value_enum, requires = "node_group")]
     pub node_group_mode: Option<StrictArg>,
-    /// GPU VM을 라이브로 옮길 수 없을 때(비우기·DPM) 할 일(기본 block)
+    /// GPU VM을 라이브 마이그레이션할 수 없을 때(노드 비우기·DPM)의 동작(기본 block)
     #[arg(long, value_enum)]
     pub gpu_policy: Option<PolicyArg>,
     /// passthrough GPU 지표를 게스트 에이전트(`nvidia-smi`)로 읽는다.

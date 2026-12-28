@@ -97,7 +97,7 @@ orbivisorctl node hardware set svc03 --no-bmc --smart false   # BMC를 읽지 �
 - **BMC 부하.** 한 BMC에 동시에 요청 하나(연결 시험도 같은 자물쇠), Redfish는 시간당 요청 180개 상한(전력 읽기 60번 포함 — 계획 93, 전력은 회차 끝에 예산 여유가 있을 때만), IPMI LAN은 명령마다 세션을 닫는다
   (세션이 4~8개뿐인 BMC가 많다 — 강제 차단 명령과 겹쳐도 세션을 다 먹지 않게). 실패하면 1분 → 2 → 4 … 10분까지 물러나고, **세 번 이어**
   실패하면 BMC가 닿지 않음(`hw_bmc_unreachable`)이다.
-- **연결 시험**(`node hardware test`, 웹 "연결 시험")은 저장한 설정으로 **그 노드 자신이** 한 번 읽는다(롤업·전원, IPMI는 센서 목록). BMC
+- **연결 테스트**(`node hardware test`, 웹 "연결 테스트")은 저장한 설정으로 **그 노드 자신이** 한 번 읽는다(롤업·전원, IPMI는 센서 목록). BMC
   설정이 없으면 **404**, 노드가 오프라인이면 **409** `node_offline`, 하드웨어를 읽지 않는 노드(macOS·옛 판)는 **409** `hardware_unsupported`,
   읽지 못하면 **502** `bmc_test_failed`(일반 이유만 — 주소·비밀번호 없이).
 - API: `GET`·`PUT`(If-Match)·`DELETE /api/v1/nodes/{key}/hardware-settings`, `POST …/hardware-settings/test`(모두 admin). 몸은
@@ -124,7 +124,7 @@ orbivisorctl node power svc01                                         # 지금 W
 - API는 `PUT /nodes/{key}/hardware-settings`의 `power{source, idle_w?, max_w?, rapl_overhead_w?, outlets?}`(W 1~20,000, `idle_w < max_w`, `0`은 CLI에서 지움,
   `outlets`는 `[{pdu, outlet}]` 8개까지 — `--no-pdu-outlets`로 지움) — 모든 노드가 `power-metrics`를 알아야 한다(409 `cluster_upgrading`), 콘센트·원천 `pdu`는
   `pdu-power`도. PDU 등록·콘센트 id·매핑 확인·콘센트로 깨우기는 [스마트 PDU](energy.md#스마트-pdu). `power`를 주지 않은 다른 `hardware set`·BMC 대화상자는 전력 설정을 그대로 둔다.
-- 웹은 하드웨어 탭의 **전력 원천** 대화상자(지금 쓰는 원천·원천마다 지금 값·배운 유휴 W)와 **전원 관리** 대화상자(DPM 깨우기 방법 — [깨우기 준비](energy.md#깨우기-준비)).
+- 웹은 하드웨어 탭의 **전력 소스** 대화상자(지금 쓰는 원천·원천마다 지금 값·배운 유휴 W)와 **전원 관리** 대화상자(DPM 깨우기 방법 — [깨우기 준비](energy.md#깨우기-준비)).
 - **BMC로 깨우기(DPM)는 이 BMC 설정의 계정을 먼저 쓴다** — 위 [BMC 연결](#bmc-연결)이 권하는 읽기 전용 계정은 전원을 켤 수 없다. BMC로 깨울 노드는 `--from-fence`나 전원 권한
   계정으로 두고 깨우기 시험을 한다.
 - 원천마다 간격·RAPL 한계·유휴 W 배우기·kWh·탄소는 [에너지와 전원 관리](energy.md#전력-읽기-원천과-차례).
@@ -143,7 +143,7 @@ orbivisorctl node power svc01                                         # 지금 W
 ## 하드웨어 경보
 
 조건은 노드 레코드의 요약만 보는 순수 판정이라 노드·리더 어느 쪽에서나 같은 답이다(평가 자리 `either`). 오프라인·유지보수 노드, 요약이 없는
-노드(옛 판·위트니스·macOS·아직 읽지 않음)는 **모름**이다 — 거짓이 아니므로 울리지도 풀리지도 않는다.
+노드(옛 판·위트니스·macOS·아직 읽지 않음)는 **알 수 없음**이다 — 거짓이 아니므로 울리지도 풀리지도 않는다.
 
 | 조건(`kind`, 식) | 참일 때 | 칸 |
 |---|---|---|

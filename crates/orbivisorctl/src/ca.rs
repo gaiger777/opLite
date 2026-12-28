@@ -27,7 +27,7 @@ const CLUSTER_PORT: u16 = 8007;
 
 #[derive(Debug, Args)]
 pub struct RecoveryCodeArgs {
-    /// 복구 코드가 든 파일(없으면 터미널에서 묻는다)
+    /// 복구 코드가 저장된 파일(없으면 터미널에서 입력받는다)
     #[arg(long, value_name = "FILE")]
     pub recovery_code_file: Option<PathBuf>,
 }
@@ -46,16 +46,16 @@ pub(crate) fn read_file(file: &Path) -> anyhow::Result<String> {
     std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))
 }
 
-/// 잠근 클러스터의 합류 토큰을 받을 새 노드
+/// CA 키가 잠긴 클러스터의 합류 토큰을 받을 새 노드
 #[derive(Debug, Args)]
 pub struct NewNodeArgs {
-    /// 새 노드의 이름(설정 `name`과 같아야 한다). CA 키를 잠근 클러스터에서만 쓴다.
+    /// 새 노드의 이름(설정 `name`과 같아야 한다). CA 키가 잠긴 클러스터에서만 사용한다.
     #[arg(long, requires = "address")]
     pub name: Option<String>,
     /// 새 노드의 API 주소 `host[:port]`(설정 `address`). 포트 기본값 8006
     #[arg(long, requires = "name")]
     pub address: Option<String>,
-    /// 새 노드의 노드 간 링크 `host[:port]`(설정 `cluster_addresses`의 순서대로 되풀이). 기본값은 `--address`의 호스트와 포트 8007
+    /// 새 노드의 노드 간 링크 `host[:port]`(설정 `cluster_addresses`의 순서대로 반복 지정). 기본값은 `--address`의 호스트와 포트 8007
     #[arg(long, requires = "name")]
     pub cluster_address: Vec<String>,
     /// 새 노드가 위트니스다.
@@ -187,18 +187,18 @@ pub async fn signed_join_url(
 
 #[derive(Debug, Subcommand)]
 pub enum CaCmd {
-    /// CA 키가 잠겼는지와, 서명을 기다리는 노드 인증서
+    /// CA 키 잠금 여부와 서명 대기 중인 노드 인증서
     Status,
-    /// 기다리는 노드 인증서를 보이고, 묻고, 복구 코드로 CA 키를 풀어 이 컴퓨터에서 서명한다. 다른 노드의 주소를 달라는 요청은
-    /// 거절한다.
+    /// 대기 중인 노드 인증서를 표시하고, 확인을 받은 뒤 복구 코드로 CA 키를 잠금 해제해 이 컴퓨터에서 서명한다.
+    /// 다른 노드의 주소를 요구하는 요청은 거부한다.
     Sign {
-        /// 묻지 않는다.
+        /// 확인을 생략한다.
         #[arg(long)]
         yes: bool,
         #[command(flatten)]
         code: RecoveryCodeArgs,
     },
-    /// 클러스터 CA를 새 것으로 바꾸고 새 키를 복구 코드로 잠근다. 다시 부르면 이어 간다.
+    /// 클러스터 CA를 새 CA로 교체하고 새 키를 복구 코드로 잠근다. 다시 실행하면 이어서 진행한다.
     Rotate(crate::ca_rotate::RotateArgs),
 }
 

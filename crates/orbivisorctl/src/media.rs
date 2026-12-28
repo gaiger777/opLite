@@ -19,13 +19,13 @@ use crate::output::{bytes, cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum IsoCmd {
-    /// ISO 이미지(내용 종류가 iso인 볼륨)와 그것을 CD-ROM 드라이브에 넣은 VM
+    /// ISO 이미지(콘텐츠 종류가 iso인 볼륨)와 이를 CD-ROM 드라이브에 삽입한 VM
     List {
         /// 이 풀의 ISO만
         #[arg(long)]
         pool: Option<String>,
     },
-    /// ISO 파일을 올린다(dir·NFS 풀만, ISO 9660이나 UDF 이미지여야 함).
+    /// ISO 파일을 업로드한다(dir·NFS 풀만, ISO 9660이나 UDF 이미지여야 함).
     Upload {
         name: String,
         #[arg(long)]
@@ -33,21 +33,21 @@ pub(crate) enum IsoCmd {
         #[arg(long)]
         file: PathBuf,
     },
-    /// 노드가 http·https URL에서 ISO를 받는다. 그 노드가 URL에 닿아야 한다.
+    /// 노드가 http·https URL에서 ISO를 다운로드한다. 해당 노드가 URL에 연결할 수 있어야 한다.
     Download {
         name: String,
         #[arg(long)]
         pool: String,
         #[arg(long)]
         url: String,
-        /// 받은 파일의 SHA-256(16진 64자). 다르면 실패하고 지운다.
+        /// 다운로드한 파일의 SHA-256(16진 64자). 다르면 실패하고 삭제한다.
         #[arg(long, value_name = "HEX")]
         sha256: Option<String>,
-        /// 받기 Task를 기다리지 않는다.
+        /// 다운로드 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
-    /// ISO를 지운다. CD-ROM 드라이브에 꽂혀 있거나 스냅샷이 가리키면 지우지 못한다.
+    /// ISO를 삭제한다. CD-ROM 드라이브에 삽입되어 있거나 스냅샷이 참조하면 삭제할 수 없다.
     Delete { name: String },
 }
 
@@ -252,7 +252,7 @@ fn gib(n: u64) -> String {
 
 #[derive(Subcommand)]
 pub(crate) enum VmCdromCmd {
-    /// ISO를 CD-ROM 드라이브에 넣는다. 실행 중이면 바로 바꾼다(게스트가 트레이를 잠가도 강제로 연다).
+    /// ISO를 CD-ROM 드라이브에 삽입한다. 실행 중이면 즉시 교체한다(게스트가 트레이를 잠가도 강제로 연다).
     Insert {
         vm: String,
         iso: String,
@@ -263,7 +263,7 @@ pub(crate) enum VmCdromCmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// CD-ROM 드라이브의 매체를 뺀다(드라이브는 빈 채로 남는다). 실행 중이면 바로 뺀다.
+    /// CD-ROM 드라이브의 매체를 꺼낸다(드라이브는 빈 상태로 남는다). 실행 중이면 즉시 꺼낸다.
     Eject {
         vm: String,
         /// 드라이브 번호(0부터, `cdroms` 순서)
@@ -273,15 +273,15 @@ pub(crate) enum VmCdromCmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// CD-ROM 드라이브를 끝에 더한다(꺼진 VM만, 4개까지). ISO를 주지 않으면 빈 드라이브다.
+    /// CD-ROM 드라이브를 마지막에 추가한다(정지된 VM만, 4개까지). ISO를 지정하지 않으면 빈 드라이브이다.
     Add {
         vm: String,
         iso: Option<String>,
-        /// 부팅 순서(1이 먼저). 없으면 디스크 뒤다.
+        /// 부팅 순서(1이 먼저). 없으면 디스크 다음이다.
         #[arg(long)]
         boot_order: Option<u8>,
     },
-    /// CD-ROM 드라이브를 뺀다(꺼진 VM만). 번호를 주지 않으면 마지막 드라이브다.
+    /// CD-ROM 드라이브를 제거한다(정지된 VM만). 번호를 지정하지 않으면 마지막 드라이브이다.
     Remove {
         vm: String,
         #[arg(long)]
@@ -561,23 +561,23 @@ pub(crate) fn parse_restore_ip(s: &str) -> Result<DrIpRule, String> {
     })
 }
 
-/// `backup restore`의 복원 맵(계획 76 §3.3): 네트워크·보안 그룹 바꾸기와 NIC 주소(cloud-init)
+/// `backup restore`의 복원 맵(계획 76 §3.3): 네트워크·보안 그룹 매핑과 NIC 주소 변경(cloud-init)
 #[derive(Debug, Default, Clone, PartialEq, Eq, Args)]
 pub(crate) struct RestoreMapArgs {
-    /// 백업의 네트워크 → 이 클러스터의 네트워크(여러 번). 주지 않은 네트워크는 같은 이름이어야 한다.
+    /// 백업의 네트워크 → 이 클러스터의 네트워크(여러 번). 지정하지 않은 네트워크는 같은 이름이어야 한다.
     #[arg(long = "network", value_name = "OLD=NEW", value_parser = crate::vmware::parse_pair)]
     pub networks: Vec<(String, String)>,
     /// 백업의 보안 그룹 → 이 클러스터의 보안 그룹(여러 번)
     #[arg(long = "security-group", value_name = "OLD=NEW", value_parser = crate::vmware::parse_pair)]
     pub security_groups: Vec<(String, String)>,
-    /// NIC의 주소를 cloud-init으로 바꾼다(여러 번): `N=dhcp` 또는 `N=ADDRESS/PREFIX[,gw=GATEWAY][,dns=IP]`. 준 NIC·주소
-    /// 체계만 바꾸고 나머지는 백업의 cloud-init 그대로다(없던 cloud-init은 새로 붙는다). 게스트에 cloud-init이 있어야 한다.
+    /// NIC의 주소를 cloud-init으로 변경한다(여러 번): `N=dhcp` 또는 `N=ADDRESS/PREFIX[,gw=GATEWAY][,dns=IP]`. 지정한 NIC·주소
+    /// 체계만 변경하고 나머지는 백업의 cloud-init 그대로이다(cloud-init이 없었으면 새로 추가된다). 게스트에 cloud-init이 있어야 한다.
     #[arg(long = "ip", value_name = "N=dhcp|ADDR/PFX[,gw=GW][,dns=IP]", value_parser = parse_restore_ip)]
     pub ips: Vec<DrIpRule>,
-    /// 백업의 GPU 풀 → 이 클러스터의 GPU 풀(여러 번, 계획 94). 주지 않은 풀은 같은 이름이어야 한다.
+    /// 백업의 GPU 풀 → 이 클러스터의 GPU 풀(여러 번, 계획 94). 지정하지 않은 풀은 같은 이름이어야 한다.
     #[arg(long = "gpu-pool", value_name = "OLD=NEW", value_parser = crate::vmware::parse_pair)]
     pub gpu_pools: Vec<(String, String)>,
-    /// 새 VM에서 GPU 청구를 뺀다(GPU 풀이 없는 클러스터로 복원할 때).
+    /// 새 VM에서 GPU 요청을 제거한다(GPU 풀이 없는 클러스터로 복원할 때).
     #[arg(long, conflicts_with = "gpu_pools")]
     pub no_gpu: bool,
 }
@@ -626,48 +626,48 @@ impl RestoreMapArgs {
     }
 }
 
-/// `vm create|set`의 cloud-init 값. 하나라도 주면 cloud-init을 켠다. `vm set`은 준 값만 바꾼다.
+/// `vm create|set`의 cloud-init 값. 하나라도 지정하면 cloud-init을 활성화한다. `vm set`은 지정한 값만 변경한다.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Args)]
 pub(crate) struct CloudInitArgs {
-    /// cloud-init NoCloud 씨앗 드라이브를 단다(다른 `--ci-*`를 주면 저절로 켠다). 배포판 기본 사용자·DHCP다.
+    /// cloud-init NoCloud 시드 드라이브를 연결한다(다른 `--ci-*`를 지정하면 자동으로 활성화한다). 배포판 기본 사용자·DHCP를 사용한다.
     #[arg(long)]
     pub cloud_init: bool,
-    /// 호스트 이름(FQDN도 됨). 없으면 VM 이름
+    /// 호스트 이름(FQDN도 가능). 없으면 VM 이름
     #[arg(long, value_name = "NAME")]
     pub ci_hostname: Option<String>,
-    /// 배포판 기본 사용자의 새 이름(root는 안 됨)
+    /// 배포판 기본 사용자의 새 이름(root는 사용할 수 없음)
     #[arg(long, value_name = "USER")]
     pub ci_user: Option<String>,
-    /// 기본 사용자의 비밀번호를 이 파일의 첫 줄로(`-`는 표준 입력). 서버는 SHA-512 crypt 해시만 저장한다.
+    /// 기본 사용자의 비밀번호를 이 파일의 첫 줄에서 읽는다(`-`는 표준 입력). 서버는 SHA-512 crypt 해시만 저장한다.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["ci_password_prompt", "ci_password_hash"])]
     pub ci_password_file: Option<PathBuf>,
-    /// 기본 사용자의 비밀번호를 묻는다(두 번).
+    /// 기본 사용자의 비밀번호를 터미널에서 입력받는다(두 번).
     #[arg(long, conflicts_with = "ci_password_hash")]
     pub ci_password_prompt: bool,
-    /// 기본 사용자의 비밀번호를 crypt 해시로(SHA-512 `$6$…` — `mkpasswd -m sha-512`; `$5$`·`$1$`·`$2a$`·`$2y$`도 됨).
-    /// cloud-init이 yescrypt(`$y$`)·bcrypt `$2b$`는 해시로 보지 않으므로 받지 않는다.
+    /// 기본 사용자의 비밀번호를 crypt 해시로 지정(SHA-512 `$6$…` — `mkpasswd -m sha-512`; `$5$`·`$1$`·`$2a$`·`$2y$`도 가능).
+    /// cloud-init이 yescrypt(`$y$`)·bcrypt `$2b$`는 해시로 인식하지 않으므로 허용하지 않는다.
     #[arg(long, value_name = "HASH")]
     pub ci_password_hash: Option<String>,
-    /// 기본 사용자의 SSH 공개 키 한 줄, 또는 `@FILE`(줄마다 키, 빈 줄과 `#` 줄은 건너뜀). 여러 번 줄 수 있다.
+    /// 기본 사용자의 SSH 공개 키 한 줄, 또는 `@FILE`(줄마다 키, 빈 줄과 `#` 줄은 건너뜀). 여러 번 지정할 수 있다.
     #[arg(long = "ci-ssh-key", value_name = "KEY|@FILE")]
     pub ci_ssh_keys: Vec<String>,
-    /// NIC의 IPv4: `dhcp`나 `ADDRESS/PREFIX[,gw=GATEWAY]`. `nicN=`이 없으면 준 순서대로 NIC 0, 1, …이다.
+    /// NIC의 IPv4: `dhcp`나 `ADDRESS/PREFIX[,gw=GATEWAY]`. `nicN=`이 없으면 지정한 순서대로 NIC 0, 1, …이다.
     #[arg(long = "ci-ip", value_name = "[nicN=]dhcp|ADDR/PFX[,gw=GW]", value_parser = parse_ci_ip4)]
     pub ci_ip: Vec<(Option<usize>, IpConfig)>,
-    /// NIC의 IPv6: `dhcp`, `slaac`나 `ADDRESS/PREFIX[,gw=GATEWAY]`. 그 NIC에 `--ci-ip`가 없으면 IPv4를 두지 않는다
-    /// (IPv4 DHCP도 쓰려면 `--ci-ip nicN=dhcp`).
+    /// NIC의 IPv6: `dhcp`, `slaac`나 `ADDRESS/PREFIX[,gw=GATEWAY]`. 해당 NIC에 `--ci-ip`가 없으면 IPv4를 설정하지 않는다
+    /// (IPv4 DHCP도 사용하려면 `--ci-ip nicN=dhcp`).
     #[arg(long = "ci-ip6", value_name = "[nicN=]dhcp|slaac|ADDR/PFX[,gw=GW]", value_parser = parse_ci_ip6)]
     pub ci_ip6: Vec<(Option<usize>, IpConfig)>,
-    /// DNS 서버(3개까지). 주면 목록을 통째로 바꾼다.
+    /// DNS 서버(3개까지). 지정하면 목록 전체를 교체한다.
     #[arg(long = "ci-dns", value_name = "IP")]
     pub ci_dns: Vec<IpAddr>,
-    /// DNS 검색 도메인(6개까지). 주면 목록을 통째로 바꾼다.
+    /// DNS 검색 도메인(6개까지). 지정하면 목록 전체를 교체한다.
     #[arg(long = "ci-search", value_name = "DOMAIN")]
     pub ci_search: Vec<String>,
-    /// 만든 user-data 대신 쓸 user-data 파일(사용자·비밀번호·SSH 키는 쓰이지 않는다)
+    /// 생성된 user-data 대신 사용할 user-data 파일(사용자·비밀번호·SSH 키는 사용되지 않는다)
     #[arg(long, value_name = "FILE")]
     pub ci_user_data: Option<PathBuf>,
-    /// vendor-data 파일(만든 user-data와 함께 돈다 — 꾸러미·runcmd)
+    /// vendor-data 파일(생성된 user-data와 함께 실행된다 — 패키지·runcmd)
     #[arg(long, value_name = "FILE")]
     pub ci_vendor_data: Option<PathBuf>,
 }

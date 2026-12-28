@@ -229,11 +229,11 @@ describe("경보 줄(계획 120)", () => {
 
   it("기본 규칙은 규칙 화면과 같은 조건 종류의 말로, 조건을 모르면 이름에서 읽는다", () => {
     const t = i18n.getFixedT("ko");
-    expect(alertRuleTitle(t, "default-sdn-quorum-lost", "sdn_quorum_lost")).toBe("SDN 정족수 잃음");
-    expect(alertRuleTitle(t, "default-capacity-runway")).toBe("용량 가득 예상");
+    expect(alertRuleTitle(t, "default-sdn-quorum-lost", "sdn_quorum_lost")).toBe("SDN 정족수 상실");
+    expect(alertRuleTitle(t, "default-capacity-runway")).toBe("용량 소진 예상");
     expect(alertRuleTitle(t, "cpu-high", "node_metric")).toBe("cpu-high");
     // "SDN 경보 켜기"가 만든 규칙
-    expect(alertRuleTitle(t, "sdn-lb-no-members")).toBe("부하 분산기에 살아 있는 대상 없음");
+    expect(alertRuleTitle(t, "sdn-lb-no-members")).toBe("로드 밸런서에 정상 대상 없음");
     expect(alertRuleTitle(i18n.getFixedT("en"), "default-sdn-quorum-lost")).not.toContain(
       "default-",
     );

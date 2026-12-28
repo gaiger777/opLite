@@ -15,14 +15,15 @@ use crate::output::{cell, json as print_json, table};
 #[derive(Args, Debug, Default, Clone)]
 pub(crate) struct CpuArgs {
     /// CPU 모델: `host`(기본), `max`, `cluster`(클러스터 기준), `x86-64-v2`…`v4`, QEMU 모델(`Icelake-Server-v7`; 별칭은
-    /// 버전 모델로 고정해 저장한다). `orbivisorctl cpu models`가 목록이다. 실행 중이면 다음 전원 껐다 켜기 때 적용한다.
+    /// 버전 모델로 고정해 저장한다). 목록은 `orbivisorctl cpu models`로 확인한다. 실행 중이면 다음 재시작(전원 껐다 켜기) 때
+    /// 적용한다.
     #[arg(long, value_name = "MODEL")]
     pub cpu_model: Option<String>,
-    /// CPU 플래그 전체(`-avx512vbmi,+aes`: `-`는 게스트에게 숨기고 `+`는 켠다). 이 목록으로 바꾼다. 실행 중이면 다음
-    /// 전원 껐다 켜기 때 적용한다(게스트 안 재부팅으로는 안 된다).
+    /// CPU 플래그 전체(`-avx512vbmi,+aes`: `-`는 게스트에 숨기고 `+`는 활성화한다). 이 목록으로 변경한다. 실행 중이면
+    /// 다음 재시작(전원 껐다 켜기) 때 적용한다(게스트 내부 재부팅으로는 적용되지 않는다).
     #[arg(long, value_name = "±FLAG,...", allow_hyphen_values = true, conflicts_with = "no_cpu_flags", value_parser = flag_list)]
     pub cpu_flags: Option<FlagList>,
-    /// CPU 플래그를 모두 지운다.
+    /// CPU 플래그를 모두 삭제한다.
     #[arg(long)]
     pub no_cpu_flags: bool,
 }
@@ -242,24 +243,24 @@ fn names(list: &Value) -> String {
 /// CPU 모델·플래그·클러스터 기준(계획 63)
 #[derive(Subcommand, Debug)]
 pub(crate) enum CpuCmd {
-    /// 아키텍처의 CPU 모델과 켤 수 있는 노드 수(`host`·`max`·`cluster`·`x86-64-v*`·노드 QEMU의 모델)
+    /// 아키텍처의 CPU 모델과 실행할 수 있는 노드 수(`host`·`max`·`cluster`·`x86-64-v*`·노드 QEMU의 모델)
     Models {
         /// `x86_64`·`aarch64`(기본: 노드들의 아키텍처)
         #[arg(long)]
         arch: Option<String>,
-        /// 이 노드에서 켤 수 있는지만(빠진 플래그도 보인다)
+        /// 이 노드에서 실행할 수 있는지만(누락된 플래그도 표시한다)
         #[arg(long)]
         node: Option<String>,
-        /// 켤 수 있는 노드가 있는 모델만
+        /// 실행할 수 있는 노드가 있는 모델만
         #[arg(long)]
         usable: bool,
     },
-    /// 아키텍처의 CPU 플래그(노드 QEMU가 아는 이름)와 그것을 줄 수 있는 노드 수
+    /// 아키텍처의 CPU 플래그(노드 QEMU가 인식하는 이름)와 이를 제공할 수 있는 노드 수
     Flags {
         #[arg(long)]
         arch: Option<String>,
     },
-    /// 클러스터 CPU 기준(설정 `cpu.*`와 아키텍처마다 리더가 기록한 기준). 바꾸기는 `settings set cpu.baseline=…`
+    /// 클러스터 CPU 기준(설정 `cpu.*`와 아키텍처별로 리더가 기록한 기준). 변경은 `settings set cpu.baseline=…`
     Baseline,
 }
 

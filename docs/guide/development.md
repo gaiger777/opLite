@@ -370,7 +370,7 @@ orbivisord 다시 띄우기를 본다. 시험은 **호스트에 OVN 꾸러미·�
 `ipv6_slaac`, 그리고 **보안 그룹의 같은 뜻**(같은 그룹을 건 nftables 이름공간과 OVN 이름공간의 탐침 표, 처음 맞는 규칙, 목록을
 바꾸는 동안의 연속 탐침, 허용을 빼면 OVN만 맺은 연결이 끊김)을 본다. 작업이 `tcpdump`·`nftables`·`python3`를 깐다.
 계획 67부터 `ovn` 작업은 세운 직후 잠금 모양(SB `sb.json`·6645)을 보고 `sdn lockdown off`로 이전 절을 돈 뒤(127.0.0.2의 두 번째 ovsdb는
-Orbivisor 중앙이 아니라 허용 목록에 막히므로), 새 절 넷을 CLI·API로 돈다: **부하 분산**(`services_section` — 이름공간 멤버 둘·같은 서브넷과
+Orbivisor 중앙이 아니라 허용 목록에 막히므로), 새 절 넷을 CLI·API로 돈다: **로드 밸런싱**(`services_section` — 이름공간 멤버 둘·같은 서브넷과
 다른 서브넷 클라이언트가 VIP로 두 멤버에 나뉨, 바깥을 뗀 라우터, 출발지 고정, 건강 검사 넘김 시간·되살림·둘 다 죽으면 거절, `lb get`의
 건강, 바깥 VIP와 멤버가 본 출발 주소, `lb_in_use`), **QoS**(같은 절 — iperf3 `-O 3`으로 `out`·`in`·실행 중 바꿈 ±15%, DSCP 46의 `tos 0xb8`;
 `plain_tc_section` — veth를 tap 자리로 드라이버 tc 명령의 속도·다시 맞추기·남의 필터), **옮기기**(`migration_section` — Linux 브리지 `oplmig0`의

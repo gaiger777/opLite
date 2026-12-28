@@ -536,53 +536,53 @@ fn card_title(p: &Value) -> String {
 const WARNINGS_KO: &[(&str, &str)] = &[
     (
         "vm_force_stop",
-        "VM을 바로 강제로 끕니다(전원을 뽑는 것과 같음). 게스트에서 저장하지 않은 자료는 잃습니다.",
+        "VM을 즉시 강제 정지합니다(전원을 뽑는 것과 같음). 게스트에서 저장하지 않은 데이터는 손실됩니다.",
     ),
     (
         "vm_shutdown",
-        "VM을 끕니다. 누가 다시 켤 때까지 꺼져 있습니다.",
+        "VM을 정지합니다. 다시 시작할 때까지 정지 상태로 유지됩니다.",
     ),
     (
         "vm_reboot",
-        "VM을 다시 시작합니다. 다시 시작하는 동안 쓸 수 없습니다.",
+        "VM을 재시작합니다. 재시작하는 동안 사용할 수 없습니다.",
     ),
     (
         "node_drain",
-        "노드를 유지보수로 넣고 그 위의 모든 VM을 옮기거나 끕니다.",
+        "노드를 유지보수 상태로 전환하고 해당 노드의 모든 VM을 마이그레이션하거나 정지합니다.",
     ),
     (
         "folder_changes",
-        "{object}: 폴더가 바뀝니다 — 물려받는 권한과 할당량도 함께 바뀝니다.",
+        "{object}: 폴더가 변경됩니다 — 상속되는 권한과 할당량도 함께 변경됩니다.",
     ),
     (
         "folder_inherit",
-        "{object}: 폴더 {folder}에 만들어지고 그 폴더의 권한과 할당량을 물려받습니다.",
+        "{object}: 폴더 {folder}에 생성되며 해당 폴더의 권한과 할당량을 상속합니다.",
     ),
     (
         "hardware_running",
-        "{object}: 실행 중인 VM의 하드웨어를 바꿉니다(지금 핫플러그하거나 다음에 다시 시작할 때 적용).",
+        "{object}: 실행 중인 VM의 하드웨어를 변경합니다(즉시 핫플러그하거나 다음 재시작 시 적용).",
     ),
     (
         "vm_state_stopped",
-        "{object}: `state: stopped` — VM이 실행 중이면 꺼집니다.",
+        "{object}: `state: stopped` — VM이 실행 중이면 정지됩니다.",
     ),
-    ("vm_power_changes", "{object}: 전원 상태가 바뀝니다."),
+    ("vm_power_changes", "{object}: 전원 상태가 변경됩니다."),
     (
         "folder_quota",
-        "{object}: 폴더 할당량이 바뀝니다 — 이 폴더 아래 모든 것이 그 한도에 묶입니다.",
+        "{object}: 폴더 할당량이 변경됩니다 — 이 폴더 아래의 모든 항목에 해당 한도가 적용됩니다.",
     ),
-    ("backup_keep", "{object}: 백업 보존(`keep`)이 바뀝니다."),
+    ("backup_keep", "{object}: 백업 보존(`keep`)이 변경됩니다."),
     (
         "backup_keep_fewer",
-        "{object}: 백업 보존(`keep`)이 바뀝니다 — 다음 실행 때 오래된 백업이 지워질 수 있습니다.",
+        "{object}: 백업 보존(`keep`)이 변경됩니다 — 다음 실행 시 오래된 백업이 삭제될 수 있습니다.",
     ),
     (
         "backup_disabled",
-        "{object}: 작업을 끕니다 — 예약 백업이 멈춥니다.",
+        "{object}: 작업을 비활성화합니다 — 예약 백업이 중지됩니다.",
     ),
     (
         "backup_target",
-        "{object}: `{field}`이(가) 바뀝니다 — 백업을 두거나 복사하는 곳이 바뀝니다.",
+        "{object}: `{field}`이(가) 변경됩니다 — 백업을 보관하거나 복사하는 위치가 변경됩니다.",
     ),
     (
         "ha_check_acts",
@@ -590,35 +590,35 @@ const WARNINGS_KO: &[(&str, &str)] = &[
     ),
     (
         "ha_check_observe_off",
-        "{object}: 관찰 모드를 끕니다 — 실패를 적기만 하지 않고 실제로 조치합니다.",
+        "{object}: 관찰 모드를 비활성화합니다 — 실패를 기록만 하지 않고 실제로 조치합니다.",
     ),
     (
         "already_in_state",
-        "VM이 이미 {power} 상태로 정해져 있습니다. 이 동작은 아무것도 바꾸지 않습니다.",
+        "VM이 이미 {power} 상태로 설정되어 있습니다. 이 동작으로 변경되는 내용은 없습니다.",
     ),
     (
         "ha_not_restarted",
-        "HA VM입니다: 일부러 끈 VM은 HA가 다시 켜지 않습니다.",
+        "HA VM입니다: 의도적으로 정지한 VM은 HA가 재시작하지 않습니다.",
     ),
     (
         "force_stop_data_loss",
-        "강제 정지는 게스트가 꺼지기를 기다리지 않습니다. 게스트에서 저장하지 않은 자료는 잃습니다.",
+        "강제 정지는 게스트 종료를 기다리지 않습니다. 게스트에서 저장하지 않은 데이터는 손실됩니다.",
     ),
     (
         "placement_rules_overridden",
-        "강제 옮기기가 배치 규칙을 넘습니다: {rules}",
+        "강제 이동은 배치 규칙을 무시합니다: {rules}",
     ),
     (
         "cpu_differs",
-        "대상 노드에 게스트가 쓰고 있을 수 있는 CPU 기능이 없습니다: {flags}",
+        "대상 노드에 게스트가 사용 중일 수 있는 CPU 기능이 없습니다: {flags}",
     ),
     (
         "sim_drain_local_disks",
-        "비우기 미리 보기는 로컬 풀에 디스크가 있는 VM의 스냅숏과 저장소 마이그레이션 지원을 확인하지 않습니다.",
+        "비우기 미리 보기는 로컬 풀에 디스크가 있는 VM의 스냅샷과 스토리지 마이그레이션 지원 여부를 확인하지 않습니다.",
     ),
     (
         "sim_failed_nodes",
-        "죽은 노드는 클러스터 상태로 흉내 냅니다: 받는 노드는 온라인 HA 노드이고(리스는 보지 않음), HA 상태 검사는 적용하지 않으며, 동시 켜기 한도는 켜기를 늦출 뿐입니다.",
+        "장애 노드는 클러스터 상태를 기준으로 시뮬레이션합니다: 수신 노드는 온라인 HA 노드이고(리스는 확인하지 않음), HA 상태 검사는 적용하지 않으며, 동시 시작 한도는 시작을 지연시킬 뿐입니다.",
     ),
 ];
 
@@ -644,7 +644,7 @@ const EVIDENCE_KO: &[(&str, &str)] = &[
     ("numa", "노드 {node} NUMA 구성"),
     ("hardware", "노드 {node} 하드웨어 상태"),
     ("flows", "기록된 흐름"),
-    ("rule_hits", "보안 그룹 {group} 규칙 맞은 수"),
+    ("rule_hits", "보안 그룹 {group} 규칙 적중 수"),
     ("change", "{kind} {name}의 변경 {revision}"),
     ("history", "{kind} {name} 설정 이력"),
     ("config_history", "설정 이력"),
@@ -652,7 +652,7 @@ const EVIDENCE_KO: &[(&str, &str)] = &[
     ("backup_jobs", "백업 작업"),
     ("dr_plans", "DR 계획"),
     ("dr_report", "DR 계획 {plan} 보고서"),
-    ("diagnose", "{kind} {name} 원인 찾기"),
+    ("diagnose", "{kind} {name} 진단"),
     ("node_logs", "노드 {node} 로그({source})"),
     ("vm_logs", "VM {vm} QEMU 로그"),
 ];
@@ -725,8 +725,8 @@ fn warning_text(w: &Value, korean: bool) -> String {
             ("power", "stopped") => "정지",
             ("effect", effect) => match effect {
                 "migrate" => "노드의 HA VM을 라이브 마이그레이션합니다",
-                "restart_elsewhere" => "노드의 HA VM을 강제로 끄고 다른 노드에서 켭니다",
-                "fence" => "노드의 전원을 끕니다(펜싱)",
+                "restart_elsewhere" => "노드의 HA VM을 강제 정지하고 다른 노드에서 시작합니다",
+                "fence" => "노드의 전원을 끕니다(강제 차단)",
                 other => other,
             },
             (_, value) => value,
@@ -933,13 +933,13 @@ pub(crate) struct AskArgs {
     /// 질문이 가리키는 객체(`vm/web-1`·`node/svc02`·`alert/…`)
     #[arg(long, value_name = "KIND/NAME", value_parser = parse_context)]
     pub context: Option<(String, String)>,
-    /// 이 대화에 이어 묻는다(`ai list`의 ID).
+    /// 이 대화에 이어서 질문한다(`ai list`의 ID).
     #[arg(long = "continue", value_name = "ID", conflicts_with = "last")]
     pub continue_: Option<String>,
-    /// 가장 최근 대화에 이어 묻는다.
+    /// 가장 최근 대화에 이어서 질문한다.
     #[arg(long)]
     pub last: bool,
-    /// 끝난 뒤 JSON 하나로 낸다(답·근거·제안·알림·사용량 — `-o json`과 같다).
+    /// 완료 후 JSON 하나로 출력한다(답변·근거·제안·알림·사용량 — `-o json`과 같다).
     #[arg(long)]
     pub json: bool,
 }
@@ -1129,36 +1129,36 @@ async fn ask_within(
 /// `ai`
 #[derive(clap::Subcommand, Debug)]
 pub(crate) enum AiCmd {
-    /// 내 대화 목록(고친 시각이 새 것부터)
+    /// 내 대화 목록(최근 수정순)
     List {
-        /// admin: 모든 사용자의 대화(메타만)
+        /// admin: 모든 사용자의 대화(메타데이터만)
         #[arg(long, conflicts_with = "user")]
         all: bool,
-        /// admin: 이 사용자의 대화(메타만)
+        /// admin: 이 사용자의 대화(메타데이터만)
         #[arg(long)]
         user: Option<String>,
     },
-    /// 대화 하나: 질문마다 답·근거 목록·제안 카드
+    /// 대화 하나: 질문마다 답변·근거 목록·제안 카드
     Show { id: String },
-    /// 이 대화에서 공급자에 실제로 보낸 요청 몸들(가린 뒤 — API 키는 없다)
+    /// 이 대화에서 공급자에 실제로 보낸 요청 본문(마스킹 후 — API 키는 포함되지 않는다)
     Sent { id: String },
-    /// 대화를 지운다(도는 질문은 멈춘다).
+    /// 대화를 삭제한다(실행 중인 질문은 중지한다).
     Rm { id: String },
     /// 제안(계획 카드)
     Proposal {
         #[command(subcommand)]
         cmd: ProposalCmd,
     },
-    /// 제안을 승인해 적용한다: 지금의 서버 미리 보기를 보이고 묻는다(`--yes`면 묻지 않는다 — 표준 입력이 터미널이
-    /// 아니면 `--yes`가 있어야 한다). 그사이 미리 보기가 달라졌으면 새 미리 보기를 보이고 다시 묻는다.
+    /// 제안을 승인해 적용한다: 현재 서버 미리 보기를 표시하고 확인을 요청한다(`--yes`면 확인을 생략한다 — 표준 입력이 터미널이
+    /// 아니면 `--yes`가 있어야 한다). 그사이 미리 보기가 달라졌으면 새 미리 보기를 표시하고 다시 확인을 요청한다.
     Approve {
         id: String,
         #[arg(long)]
         yes: bool,
     },
-    /// 제안을 거절한다(아무것도 바꾸지 않는다).
+    /// 제안을 거절한다(아무것도 변경하지 않는다).
     Reject { id: String },
-    /// 오늘(UTC) 쓴 토큰과 한도(admin은 사용자별 표도)
+    /// 오늘(UTC) 사용한 토큰과 한도(admin은 사용자별 표도)
     Usage,
     /// 도우미 설정(admin)
     Settings {
@@ -1177,15 +1177,15 @@ pub(crate) enum ProposalCmd {
 /// `ai settings`
 #[derive(clap::Subcommand, Debug)]
 pub(crate) enum SettingsCmd {
-    /// 설정을 보인다(API 키는 있는지만).
+    /// 설정을 표시한다(API 키는 저장 여부만).
     Show,
-    /// 준 것만 바꾼다. API 키는 `--api-key-stdin`(표준 입력 한 줄 — 터미널이면 보이지 않게 묻는다)이나
+    /// 지정한 것만 변경한다. API 키는 `--api-key-stdin`(표준 입력 한 줄 — 터미널이면 화면에 표시하지 않고 입력받는다)이나
     /// `--api-key-file`로만 받는다.
     Set(Box<SettingsSetArgs>),
-    /// 저장된 설정으로 공급자에 작은 요청 하나를 보내 본다(꺼져 있어도 된다).
+    /// 저장된 설정으로 공급자에 작은 요청 하나를 보내 테스트한다(비활성화되어 있어도 된다).
     Test,
-    /// 설정을 지운다(API 키 포함) — 한 번도 저장하지 않은 상태로 돌아간다. 키를 클러스터에서 없앨 때, 노드를 앞 판으로
-    /// 내리기 전에 쓴다. 묻고 지운다(`--yes`면 묻지 않는다 — 표준 입력이 터미널이 아니면 `--yes`가 있어야 한다).
+    /// 설정을 삭제한다(API 키 포함) — 한 번도 저장하지 않은 상태로 돌아간다. 키를 클러스터에서 제거할 때, 노드를 이전 버전으로
+    /// 다운그레이드하기 전에 사용한다. 확인 후 삭제한다(`--yes`면 확인을 생략한다 — 표준 입력이 터미널이 아니면 `--yes`가 있어야 한다).
     Delete {
         #[arg(long)]
         yes: bool,
@@ -1211,22 +1211,22 @@ fn parse_switch(s: &str) -> Result<(String, bool), String> {
 /// `ai settings set`
 #[derive(clap::Args, Debug, Default)]
 pub(crate) struct SettingsSetArgs {
-    /// 도우미를 켠다(켜기 전에는 어떤 노드도 바깥에 연결하지 않는다).
+    /// 도우미를 활성화한다(활성화하기 전에는 어떤 노드도 외부에 연결하지 않는다).
     #[arg(long, conflicts_with = "disable")]
     pub enable: bool,
-    /// 도우미를 끈다.
+    /// 도우미를 비활성화한다.
     #[arg(long)]
     pub disable: bool,
-    /// 공급자 주소(https — 사내 게이트웨이·프록시). 빈 글이면 기본 주소로 되돌린다.
+    /// 공급자 주소(https — 사내 게이트웨이·프록시). 빈 문자열이면 기본 주소로 초기화한다.
     #[arg(long, value_name = "URL")]
     pub base_url: Option<String>,
     /// 게이트웨이의 사설 CA(PEM 파일)
     #[arg(long, value_name = "FILE", conflicts_with = "no_ca")]
     pub ca_file: Option<PathBuf>,
-    /// 사설 CA를 지운다.
+    /// 사설 CA를 삭제한다.
     #[arg(long)]
     pub no_ca: bool,
-    /// API 키를 표준 입력 한 줄로 받는다(터미널이면 보이지 않게 묻는다).
+    /// API 키를 표준 입력 한 줄로 받는다(터미널이면 화면에 표시하지 않고 입력받는다).
     #[arg(long, conflicts_with = "api_key_file")]
     pub api_key_stdin: bool,
     /// API 키를 파일에서 읽는다.
@@ -1244,19 +1244,20 @@ pub(crate) struct SettingsSetArgs {
     /// low·medium·high·xhigh
     #[arg(long)]
     pub effort: Option<String>,
-    /// 응답 하나(생각 + 글)의 최대 토큰
+    /// 응답 하나(추론 + 텍스트)의 최대 토큰
     #[arg(long)]
     pub max_tokens: Option<u32>,
-    /// 공급자 쪽 대체 모델(게이트웨이가 모르면 끈다)
+    /// 공급자 측 대체 모델(게이트웨이가 지원하지 않으면 비활성화한다)
     #[arg(long, value_name = "BOOL")]
     pub server_fallback: Option<bool>,
-    /// 허용할 도구 묶음(쉼표로 — inventory,metrics,alerts,tasks,audit,capacity,topology,hardware,history,backup_dr,proposals,logs)
+    /// 허용할 도구 그룹(쉼표로 —
+    /// inventory,metrics,alerts,tasks,audit,capacity,topology,hardware,history,backup_dr,proposals,logs)
     #[arg(long, value_name = "GROUPS", value_delimiter = ',')]
     pub tools: Option<Vec<String>>,
-    /// 가리기: `ip`·`mac`·`names`·`users`를 `=on|off`로(여러 번)
+    /// 마스킹: `ip`·`mac`·`names`·`users`를 `=on|off`로(여러 번)
     #[arg(long, value_name = "NAME=on|off", value_parser = parse_switch)]
     pub redact: Vec<(String, bool)>,
-    /// 자유 글 칸: keep·truncate·drop
+    /// 자유 텍스트 필드: keep·truncate·drop
     #[arg(long)]
     pub free_text: Option<String>,
     /// 한도(여러 번): `daily_tokens_per_user`·`daily_tokens_cluster`·`max_calls`·`max_tool_calls`·
@@ -1266,16 +1267,16 @@ pub(crate) struct SettingsSetArgs {
     /// 대화 보존 일수
     #[arg(long)]
     pub retention_days: Option<u16>,
-    /// admin이 남의 대화 내용도 읽는다.
+    /// admin이 다른 사용자의 대화 내용도 읽을 수 있다.
     #[arg(long, value_name = "BOOL")]
     pub admin_transcripts: Option<bool>,
-    /// 바깥에 연결할 노드(쉼표로). 빈 글이면 아무 노드.
+    /// 외부에 연결할 노드(쉼표로). 빈 문자열이면 모든 노드 가능.
     #[arg(long, value_name = "NODES", value_delimiter = ',')]
     pub egress_nodes: Option<Vec<String>>,
-    /// 사용자에게 보이는 공개 문구. 빈 글이면 지운다.
+    /// 사용자에게 표시되는 공지 문구. 빈 문자열이면 삭제한다.
     #[arg(long)]
     pub notice: Option<String>,
-    /// MCP 서버 `POST /api/v1/mcp`를 연다(계획 125-2 — API 토큰만, 기본 끔).
+    /// MCP 서버 `POST /api/v1/mcp`를 활성화한다(계획 125-2 — API 토큰만, 기본 비활성화).
     #[arg(long, value_name = "BOOL")]
     pub mcp_server: Option<bool>,
 }
@@ -3522,7 +3523,7 @@ mod tests {
             "params": { "object": "HaCheck ping", "effect": "fence" } });
         assert_eq!(
             warning_text(&acts, true),
-            "HaCheck ping: 이 검사가 실패하면 클러스터가 노드의 전원을 끕니다(펜싱) — 관찰 모드가 아닙니다."
+            "HaCheck ping: 이 검사가 실패하면 클러스터가 노드의 전원을 끕니다(강제 차단) — 관찰 모드가 아닙니다."
         );
         assert_eq!(
             warning_text(&acts, false),
@@ -3535,7 +3536,7 @@ mod tests {
             "params": { "flags": "avx" } });
         assert_eq!(
             warning_text(&cpu, true),
-            "대상 노드에 게스트가 쓰고 있을 수 있는 CPU 기능이 없습니다: avx"
+            "대상 노드에 게스트가 사용 중일 수 있는 CPU 기능이 없습니다: avx"
         );
         // 값이 모자라면(옛 서버의 경고) 영어 문구
         let old_cpu = json!({ "code": "cpu_differs", "message": "host model differs" });

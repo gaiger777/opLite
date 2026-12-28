@@ -189,7 +189,7 @@ orbivisorctl gpu pool delete a100                               # 장치는 원�
 
 **인프라 › 노드·클러스터 › GPU**(`/gpu`): 풀 카드(방식·모델·장치 수·프로필마다 쓰임 막대·준비/노드·경고, admin은 고치기·지우기), GPU 표(노드 → 노드 GPU 탭,
 VM → VM GPU 탭, 30초마다), 준비 안 된 노드(IOMMU 꺼짐·vfio 없음·찾기 오류·풀 노드 `ready: false`의 까닭 → 점검), **GPU 노드 그룹 만들기**(GPU 자동·이름
-`gpu-nodes`로 미리 채운 서랍). **풀 만들기** 서랍: 방식 → 모델(찾은 장치에서) → 노드 그룹 → 허용 vGPU 형식 → MIG 배치(찾은 프로필 단추 + 7칸 그림) → 설명·켬
+`gpu-nodes`로 미리 채운 서랍). **풀 생성** 서랍: 방식 → 모델(찾은 장치에서) → 노드 그룹 → 허용 vGPU 형식 → MIG 배치(찾은 프로필 단추 + 7칸 그림) → 설명·켬
 → **미리 보기** → 만들기. 409는 무엇이 막는지 문장으로 보인다. 화면에 없는 칸(`allowed_folders`·손 장치 등)은 고칠 때 그대로 둔다.
 
 ### 선언형·Terraform
@@ -251,7 +251,7 @@ orbivisorctl node gpu history svc03 0000:41:00.0 --range day   # GPU 하나의 �
 - **웹.** VM 만들기 화면의 구성도 아래 **GPU** 칸(GPU를 알린 노드가 있고, 이 폴더에 `gpu.use`가 있고, 쓸 수 있는 풀이 있을 때만): 풀 → 프로필(남은 자리) →
   개수 → 자동/수동(노드·장치) → 노드 그룹(soft 체크)·이동 정책·게스트 지표 → 자리 미리 보기 한 줄("들어감: node-a에서 켜집니다" — `POST /simulate`). 칸은
   청구 하나만 짓는다(여럿은 JSON·CLI·`apply`). VM 상세 **GPU** 탭: 이동 정책, 청구, 할당, 차트(사용률·메모리·인코더/디코더), passthrough에 게스트 지표가 꺼져
-  있으면 "호스트에서 보이지 않음 — 게스트 지표 켜기" 스위치. VM 목록에는 GPU VM이 있을 때만 GPU 열(`L40S-4Q`·`2× a100`).
+  있으면 "호스트에서 확인할 수 없음 — 게스트 지표를 활성화하세요" 스위치. VM 목록에는 GPU VM이 있을 때만 GPU 열(`L40S-4Q`·`2× a100`).
 
 ## 노드 그룹과 GPU 노드 아끼기
 
@@ -270,7 +270,7 @@ orbivisorctl node-group list | get NAME | set NAME … | delete NAME           #
 (노드 목록 대신, 멤버 우선순위는 모두 0 — `nodes: []`), GPU 풀 셀렉터 `node_group`. CLI는 `placement-rule create|set … --node-group GROUP`,
 `ha-group create|set … --node-group GROUP`(목록 `--node`와 함께 쓰지 않음 — 표의 노드 칸은 `group:GROUP`)이다.
 
-**아끼기**(`reserve`): GPU 노드가 GPU 없는 VM으로 차서 GPU VM이 못 들어가는 것을 막는다.
+**예약 대상**(`reserve`): GPU 노드가 GPU 없는 VM으로 차서 GPU VM이 못 들어가는 것을 막는다.
 
 | `reserve.for` | `mode: soft`(기본) | `mode: hard` |
 |---|---|---|
@@ -285,8 +285,8 @@ soft 벌점은 배치 규칙의 soft 벌점과 같이 더해지고, [최적 배�
 
 GPU VM은 라이브로 옮기지 않는다. 그래서 "라이브로 옮겨 비우는" 길에는 VM마다 **이동 정책**(`gpu_policy`)을 쓴다. VM에 없으면 클러스터 기본
 (설정 `gpu_policy` — `orbivisorctl gpu policy restart`, admin, 모든 노드가 `gpu-default-policy`를 알아야 함, 아니면 **409** `cluster_upgrading`),
-그것도 없으면 `block`이다. 웹은 GPU 화면의 **이동 정책 › 클러스터 기본**(admin만 바꿈), 선언형은 `Settings` 문서의 `gpu_policy`다.
-VM 만들기 GPU 칸의 "클러스터 기본"은 VM에 정책을 적지 않는다는 뜻이다.
+그것도 없으면 `block`이다. 웹은 GPU 화면의 **이동 정책 › 클러스터 기본값**(admin만 바꿈), 선언형은 `Settings` 문서의 `gpu_policy`다.
+VM 만들기 GPU 칸의 "클러스터 기본값"은 VM에 정책을 적지 않는다는 뜻이다.
 
 | 정책 | 비우기·유지보수 | HA 되돌아가기(failback) |
 |---|---|---|
@@ -304,7 +304,7 @@ orbivisorctl vm move train svc04 --cold     # 끔(15분) → 대상 다시 확�
 - **콜드 마이그레이션**(`POST /vms/{key}/move {node, cold: true}`, 권한 `vm.migrate`, Task `vm-move-cold`): 꺼진 VM은 노드만 바꾼다. 대상에 GPU 자리가 없으면 **409**
   `insufficient_gpu`, hard 규칙이면 `placement_rule`. **공유 풀 디스크만** 옮긴다 — 노드 로컬 디스크 VM은 **409** `migration_unsupported`(먼저 공유 풀로 옮긴다).
   GPU가 없는 VM에도 쓸 수 있다.
-- **비우기 대화상자**(웹 "노드 비우기…")에는 그 노드에 GPU VM이 있을 때 VM·청구·지금 정책과 "모두의 정책을 이것으로" + 적용이 붙는다. 비우기 미리 보기는 GPU VM을
+- **비우기 대화상자**(웹 "노드 비우기…")에는 그 노드에 GPU VM이 있을 때 VM·청구·지금 정책과 "모든 VM의 정책을 다음으로 설정" + 적용이 붙는다. 비우기 미리 보기는 GPU VM을
   `gpu_live_migration_unsupported`로 막힘에 보인다.
 - **HA 다시 켜기**는 GPU 자리가 있는 노드만 고른다. 자리가 없으면(GPU 노드가 모두 꺼졌거나 대기 포함) VM은 `status.ha.waiting: insufficient_gpu`와 `last_error`
   "HA cannot find a node for this VM: no node has …"로 기다린다. HA 옮기기(라이브)는 GPU VM을 건너뛴다.

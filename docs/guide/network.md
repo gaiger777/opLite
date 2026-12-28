@@ -108,7 +108,7 @@ orbivisorctl network list
 
 | 주소 주기 | 서브넷 | 커널 네트워크(bridge·vxlan) | OVN 네트워크(overlay·physnet) |
 |---|---|---|---|
-| **DHCP로 자동** | 있음, `dhcp` | orbivisord의 내장 DHCP가 VM tap 위에서 그 NIC의 주소만 준다(아래). cloud-init은 `dhcp` | OVN 내장 DHCP |
+| **DHCP 자동 할당** | 있음, `dhcp` | orbivisord의 내장 DHCP가 VM tap 위에서 그 NIC의 주소만 준다(아래). cloud-init은 `dhcp` | OVN 내장 DHCP |
 | **고정 주소** | 있음, `static`(`dhcp=off`) | cloud-init이 network-config에 `static` 주소·게이트웨이(준 경우)·DNS를 넣는다 | cloud-init `static` |
 | **관리 안 함** | 없음 | 지금처럼 L2만 — 바깥 LAN DHCP나 게스트 설정, VM마다 cloud-init 칸 | L2만(포트 보안은 MAC만) |
 
@@ -185,7 +185,7 @@ orbivisorctl vm get fw                                        # stderr: nic 1 (l
 - MAC 검사는 그대로다(VNF도 제 MAC으로 보낸다). 보안 그룹 규칙도 그대로 걸린다. 내장 DHCP·ARP 응답·IPAM은 NIC 주소만 쓴다 —
   허용 주소에는 DHCP 임대도 ARP 응답도 주지 않는다.
 - 켜진 VM에서도 바꿀 수 있고 곧바로 적용된다(장치가 아니다). 웹은 VM 편집의 NIC 주소 칸 아래 [허용 주소] 칸(쉼표로 여럿)이고,
-  값이 있으면 "이 NIC가 다른 주소로 보낼 수 있습니다(라우터·방화벽 VM용)"를 보인다.
+  값이 있으면 "이 NIC는 다른 주소로 송신할 수 있습니다(라우터·방화벽 VM용)"을 보인다.
 - **보안.** 허용 주소는 같은 네트워크의 다른 VM 주소로 보내기(흉내)를 연다. 그래서 VM 설정 권한(`vm.config`)이나 NIC 붙이기
   (`network.assign`)로는 안 되고, **그 NIC 네트워크의 `network.config`**가 있어야 넣거나 넓힌다(403). VM 만들기·고치기·NIC 더하기뿐
   아니라 복제·템플릿 배포(원본의 허용 주소를 가져올 때), 스냅샷 되돌리기(지금보다 넓은 목록을 되살릴 때), 백업 복원, 다른 클러스터에서
@@ -242,7 +242,7 @@ orbivisorctl vm get fw                                        # stderr: nic 1 (l
 | 400 `cloud_init_managed_nic` | 서브넷이 있는 NIC 자리의 cloud-init 주소 항목(옛 `cloud_init_sdn_nic`) |
 | 409 `no_node` … `kernel_dhcp_unsupported` | 내장 DHCP NIC가 있는 VM을 둘 Linux 노드 없음 |
 
-웹은 네트워크 화면의 **영역** 탭(`?tab=zones` — 영역 표, 영역 만들기 서랍의 [종류]·[뒷받침]·[이름]·[MTU·태그 범위], 상세 서랍 `?zone=<이름>`의 네트워크·노드 준비·지우기)과 네트워크 작성기의 [영역]·[이름]·태그 패널(영역 종류마다 [태그(VLAN)]·[VNI와 MTU]·[MTU])·[주소](DHCP로 자동·고정 주소·관리 안 함)·[폴더]다. 쓰고 있는 커널 네트워크에 서브넷을 더하면 저장 전에 붙은 NIC 수와 주소·포트 보안이 켜진다는 경고를 보인다. 노드의 내장 DHCP 상태는 노드 상세 **네트워크** 탭에 있다.
+웹은 네트워크 화면의 **영역** 탭(`?tab=zones` — 영역 표, 영역 만들기 서랍의 [종류]·[기반]·[이름]·[MTU·태그 범위], 상세 서랍 `?zone=<이름>`의 네트워크·노드 준비·지우기)과 네트워크 작성기의 [영역]·[이름]·태그 패널(영역 종류마다 [태그(VLAN)]·[VNI와 MTU]·[MTU])·[주소](DHCP로 자동·고정 주소·관리 안 함)·[폴더]다. 쓰고 있는 커널 네트워크에 서브넷을 더하면 저장 전에 붙은 NIC 수와 주소·포트 보안이 켜진다는 경고를 보인다. 노드의 내장 DHCP 상태는 노드 상세 **네트워크** 탭에 있다.
 선언형은 종류 `NetworkZone`(내보내기 `300-network-zones.yaml`, 네트워크보다 먼저 적용), Terraform은 `orbivisor_network_zone`([선언형](declarative.md)).
 
 ### Proxmox·NSX와 견주기
@@ -413,14 +413,14 @@ revision), VM NIC의 `security_groups: ["web"]`, Node `status.firewall`이다.
   다른 그룹 규칙이 가리키는 그룹 지우기는 409 `security_group_in_use{by_rule}`. 선언형·Terraform `rule.remote_group`, 웹 규칙 편집기의 원격 고르기.
 - **기록만 모드**(계획 89, 기능 `sg-audit`). `mode: audit` 그룹은 drop 규칙에 맞은 새 연결을 **기록하고 통과**시킨다(`would_deny`) — 새 그룹을 걸기 전에
   무엇이 막힐지 실제 흐름으로 본다. 기본 들어오기 막기는 NIC의 그룹이 **모두** 기록만일 때만 늦춘다(이미 집행 중인 그룹이 있는 NIC는 느슨해지지 않음).
-  CLI `security-group create … --mode audit`, `security-group mode GROUP enforce|audit`, API `PATCH {mode}`. 그룹 목록의 "기록만" 칩.
+  CLI `security-group create … --mode audit`, `security-group mode GROUP enforce|audit`, API `PATCH {mode}`. 그룹 목록의 "기록 전용" 칩.
   막힐 뻔한 것은 [흐름](flows.md#흐름-보기)·[규칙 맞은 수](flows.md#규칙-맞은-수)(`orbivisorctl security-group hits`)로 본다.
 - **통신 확인**(계획 120). 그룹 화면 아래 "통신 확인" 카드는 "이 VM(NIC)에서 저 VM(또는 주소)으로 tcp 443 새 연결이 지나가나"를
   보낸 쪽 나가기와 받는 쪽 들어오기로 나눠 답하고 어느 그룹의 몇 번 규칙(또는 기본값) 때문인지 말한다("허용 — admin → web 22/tcp ·
   들어오기(web, 10.0.0.5): 그룹 ssh의 규칙 1번이 허용합니다."). 판정은 노드 nftables·OVN ACL이 쓰는 것과 같은 펼치기다. 처음 값은 받는 쪽 =
   이 그룹을 건 NIC, 보낸 쪽 = 다른 VM, 포트 = 이 그룹의 첫 들어오기 허용 규칙(없으면 443)이다. 규칙 표를 고치고 저장하지 않았으면 "저장하지
-  않은 고침 얹기"(기본 켬)로 그 고침을 얹어 본다. 상대 주소를 몰라(단순 NIC에 서브넷이 없음) 주소·원격 그룹 규칙을 맞춰 보지 못하면 "모름",
-  기록만 그룹이 막을 것이면 "감사 모드라 지나가지만 강제하면 거절"이다. 라우팅·게스트 방화벽은 보지 않고, 이미 맺은 연결의 응답은 늘 지나간다.
+  않은 고침 얹기"(기본 켬)로 그 고침을 얹어 본다. 상대 주소를 몰라(단순 NIC에 서브넷이 없음) 주소·원격 그룹 규칙을 맞춰 보지 못하면 "알 수 없음",
+  기록만 그룹이 막을 것이면 "기록 전용이라 통과하지만 집행하면 차단"이다. 라우팅·게스트 방화벽은 보지 않고, 이미 맺은 연결의 응답은 늘 지나간다.
   API는 `POST /api/v1/security-groups/-check` — 몸 `{from: {vm, nic} | {address}, to: …, protocol, port, change?}`(`change`는 `-simulate`와
   같은 꼴, 아무것도 바꾸지 않음, 끝 VM을 볼 수 있어야 함 — 아니면 404) → `{result: allow|deny|would_deny|unknown, from_ip, to_ip, out, in}`
   (쪽마다 `verdict`·`group`·`rule`(1부터)·`default`·`missing_group`·`groups`). 읽기만 하는 끝점이라 기능 상수가 없다 — 옛 노드가 받으면 404라
@@ -482,7 +482,7 @@ API가 "물리 포트 → 본딩 → VLAN → 브리지 → 네트워크 → VM"
   `orbivisorctl node forget-ports <노드> <포트>…`([링크 경보](cluster.md#링크-경보)). 본딩 상태(사라진 구성 포트 포함)가 바뀌면 감사 항목과
   기록 Task `bond-degraded`도 남는다([HA 상태 검사](ha.md#ha-상태-검사)).
 - **LLDP(스위치 쪽 이웃).** 노드에 **lldpd**가 있으면 같은 30초 회차에 `lldpcli -f json show neighbors`(3초 상한)를 따로 띄워(검사
-  회차를 막지 않음) 끝난 뒤의 회차가 포트마다 건너편 스위치 이름·섀시 id·스위치 포트·포트 설명·관리 주소를 붙인다. 없으면 칸이 비고 화면이 "lldpd를 설치하면 스위치 포트가 보입니다."를 보인다.
+  회차를 막지 않음) 끝난 뒤의 회차가 포트마다 건너편 스위치 이름·섀시 id·스위치 포트·포트 설명·관리 주소를 붙인다. 없으면 칸이 비고 화면이 "lldpd를 설치하면 스위치 포트가 표시됩니다."를 보인다.
   Orbivisor가 직접 LLDP를 받지는 않는다.
 
   ```bash
@@ -530,14 +530,14 @@ ML2/OVN이 하는 자리(OVN에 원하는 상태를 쓰는 관리 시스템)를 
 **계획 92부터 SDN은 기본으로 켜진다.** `orbivisorctl cluster init`으로 만든 새 클러스터는 첫 노드에 SDN을 켜 두고(`--no-sdn`으로 끔),
 리더의 **자동 관리자**가 OVN을 세우고, 들어오는 노드마다 chassis를 깔고, 중앙을 목표 수(기본 3)까지 홀수로 늘린다 — 손 명령이 없다
 ([자동 관리](#자동-관리-계획-92)). SDN을 켜지 않은 클러스터(`--no-sdn`, 켤 수 없는 첫 노드, 이 판으로 올린 옛 클러스터)는 지금처럼
-아무것도 설치하지 않고 OVN에 붙지도 않는다 — 켜는 것은 관리자가 미리 보기를 본 뒤 `sdn enable`·웹 "SDN 켜기"로 한다.
+아무것도 설치하지 않고 OVN에 붙지도 않는다 — 켜는 것은 관리자가 미리 보기를 본 뒤 `sdn enable`·웹 "SDN 활성화"로 한다.
 
 계획 66부터 SDN 네트워크는 밖과 이어진다: 노드의 물리 망에 붙는 **외부(공급자) 네트워크**, SDN 네트워크를 잇는 **분산
 라우터**와 정적 경로, 라우터의 바깥 포트를 노드 사이에서 넘기는 **게이트웨이 HA**, **SNAT**와 **유동 IP**(플로팅 IP),
 **IPv6 SLAAC·DHCPv6·RA**, 그리고 SDN NIC의 **보안 그룹**(OVN ACL). 자세한 비교는 [Neutron·Proxmox SDN·NSX와
 견주기](#neutronproxmox-sdnnsx와-견주기).
 
-계획 67은 **서비스와 운영**이다: OVN 내장 **부하 분산**(VIP·건강 검사·바깥 VIP), NIC마다 **QoS**(속도 제한·DSCP — 단순 NIC도 tc로
+계획 67은 **서비스와 운영**이다: OVN 내장 **로드 밸런싱**(VIP·건강 검사·바깥 VIP), NIC마다 **QoS**(속도 제한·DSCP — 단순 NIC도 tc로
 속도 제한), 네트워크·라우터·VM·LB를 한 그림으로 보는 **토폴로지**(계획 78부터 세로 층 그림), 단순 네트워크의 VM NIC를 SDN으로 옮기는 **옮기기 도구**
 (미리 보기·라이브·되돌리기), 지운 노드를 끊는 **OVN 접근 잠금**(SB RBAC·주소 허용 목록), **SDN 경보** 여덟, 네트워크 폴더 할당량
 `networks`·`load_balancers`. 기능 하나 **`sdn-services`**가 이것을 가린다. 견주기는 [부하 분산·QoS·옮기기: Octavia·Proxmox·NSX와
@@ -689,8 +689,8 @@ orbivisorctl sdn status
 orbivisorctl sdn central remove n3        # 마지막 중앙은 뺄 수 없다(409 sdn_last_central). 꺼진 노드는 다른 중앙이 내쫓는다
 ```
 
-웹은 **인프라 › 네트워크 › SDN 상태** 보기의 "SDN 켜기"가 여는 작성기 서랍이다. 모든 노드가 계획 92 판이면 맨 위 [관리 방식]의 기본이
-"Orbivisor가 관리"([자동 관리](#자동-관리-계획-92))이고, 둘째 카드 "직접 고르기"가 손으로 세우기다(만들기 개편 CX-11 — [중앙 노드](투표 멤버 셋
+웹은 **인프라 › 네트워크 › SDN 상태** 보기의 "SDN 활성화"가 여는 작성기 서랍이다. 모든 노드가 계획 92 판이면 맨 위 [관리 방식]의 기본이
+"Orbivisor가 관리"([자동 관리](#자동-관리-계획-92))이고, 둘째 카드 "직접 선택"이 손으로 세우기다(만들기 개편 CX-11 — [중앙 노드](투표 멤버 셋
 자동)·[첫 노드 주소]·[연결할 노드(chassis)](기본 다른 노드 모두) → "설치"를 누르면 첫 세우기·나머지 중앙 합류·chassis 설치를 차례로, 실패하면 멈추고 "다시").
 옛 노드가 남은 클러스터는 관리 방식 없이 직접 고르기만 보인다. 자세한 것은 [웹 화면 둘러보기](web-ui.md#sdn-화면). 손으로 세우는 API는
 `GET/POST /api/v1/sdn`(`{"node": "n1", "address": "10.1.0.11"}`), `POST /api/v1/sdn/centrals`(`{"node": "n2"}`),
@@ -713,7 +713,7 @@ orbivisorctl sdn central remove n3        # 마지막 중앙은 뺄 수 없다(4
 - **중앙 더하기가 실패하면** 합류한 Raft를 다시 떠나고(`cluster/leave`) 단위를 멈추고 DB는 이름만 바꾼다 — 목록에 없는
   멤버가 남아 정족수를 깎지 않게. 아직 합류 중이거나(OVS는 합류 중 떠나기를 거절한다) 서버가 한 번도 돌지 않은(클러스터
   id를 아직 모르는) DB는 Raft 구성에 없으므로 떠나기 없이 멈추고 치운다. 떠나지 못하면(멤버인데 서버가 돌지 않음 등) 그대로
-  둔다: 노드 상태가 중앙 칸을 알리고(`sdn status`·웹의 "남은 중앙 DB"), `sdn central add`로 다시 하거나 `sdn central remove`로
+  둔다: 노드 상태가 중앙 칸을 알리고(`sdn status`·웹의 "잔여 중앙 DB"), `sdn central add`로 다시 하거나 `sdn central remove`로
   떠나게 한다.
 - **아무것도 몰래 지우지 않는다.** 다른 OVN·OpenStack이 쓰는 노드(`ovn-remote`가 이미 있고 이 클러스터 표시가 아님),
   Raft가 모르는 클러스터 id의 DB, 논리 스위치가 든 배포판 NB DB가 있으면 거절한다(400, 까닭과 함께). 중앙에서 빠진 노드의
@@ -728,10 +728,10 @@ orbivisorctl sdn central remove n3        # 마지막 중앙은 뺄 수 없다(4
   DB를 알린 노드의 `cluster leave`는 409 `sdn_central_on_node`다 — 먼저 `sdn central remove`.
 - **꺼진 중앙 빼기.** `sdn central remove`는 노드가 온라인이면 그 노드가 떠나고(`cluster/leave`), 꺼졌으면 살아 있는 다른
   중앙이 그 노드의 Raft 주소(`ssl:IP:6643`·`:6644`)를 `cluster/kick`으로 내쫓고 목록에서 뺀다(Task `sdn-central-kick`).
-  꺼진 노드의 단위와 DB는 손대지 못하므로 그 노드를 되살리면 "남은 중앙 DB"로 보이고 다시 `sdn central remove`로 치운다.
+  꺼진 노드의 단위와 DB는 손대지 못하므로 그 노드를 되살리면 "잔여 중앙 DB"로 보이고 다시 `sdn central remove`로 치운다.
   내쫓기도 Raft 정족수(중앙 셋이면 둘)가 있어야 한다.
 - **노드 지우기.** 목록의 중앙인 노드는 먼저 `sdn central remove`(409 `sdn_central_on_node` — 꺼졌으면 위처럼 내쫓는다. 자동 관리면 409 글에
-  그 안내가 붙고, 웹은 "중앙 역할 넘기고 지우기"로 빼기 Task를 기다린 뒤 지운다. 손으로 뺀 노드는 `no_central`에 들어가 자동 관리자가 다시
+  그 안내가 붙고, 웹은 "중앙 역할 이전 후 제거"로 빼기 Task를 기다린 뒤 지운다. 손으로 뺀 노드는 `no_central`에 들어가 자동 관리자가 다시
   중앙으로 넣지 않으며, 지우면 그 노드 id는 `no_chassis`·`no_central`·자동 기록에서 빠진다).
   끝나지 않은 중앙 더하기의 DB를 알린 채 꺼진 노드는 막지 않는다: 지운 뒤 `SdnStatus.departed`에 적고 살아 있는 중앙이
   내쫓는 Task를 만든다(응답 경고에 그 Task, 다른 중앙 Task가 돌면 나중에 `sdn central remove 이름`). chassis만인 노드의 SB
@@ -793,7 +793,7 @@ orbivisorctl cluster init --name lab --no-sdn
 - **영구 오류는 멈춘다**(`blocked`): `sdn_unsupported_host`(지원 안 되는 배포판 등), `sdn_foreign_ovn`(다른 OVN·OpenStack이 쓰는 노드 —
   `ovn-remote`가 남의 것), `sdn_release_mismatch`(클러스터 OVN 판 — 첫 중앙이 정함 — 이 그 노드 저장소에 없음, 섞인 배포판), `sdn_no_ovn_packages`
   (OVN·OVS 꾸러미가 아예 없음, NFV 저장소를 켜지 못함). 노드의 모양(판·기능·`status.sdn`·underlay)이 바뀌거나 손으로 다시 할 때까지 그대로다.
-- **"지금 다시".** 그 노드에 손 명령(`sdn init 노드`·`sdn central add 노드`·`sdn chassis install 노드`, 웹 자동 기록의 "지금 다시")을 하면 기록을
+- **"지금 재시도".** 그 노드에 손 명령(`sdn init 노드`·`sdn central add 노드`·`sdn chassis install 노드`, 웹 자동 기록의 "지금 재시도")을 하면 기록을
   지우고 곧바로 Task를 만든다. 성공하면 기록이 사라진다 — chassis는 노드가 chassis를 알릴 때(보통 1~2분, ovn-controller가 SB에 붙을 때)까지
   2분 기다리는 기록으로 남고 그 사이 다시 깔지 않는다. 2분이 지나도 알리지 않으면 다시 깔아 확인 단계가 까닭(firewalld 따위)을 경고한다.
 - **경보 `sdn_auto_failed`**(대상 노드 — 아래 [SDN 경보](#sdn-경보)): 둘째 실패부터 또는 멈췄을 때. 기본 안전 규칙
@@ -852,21 +852,21 @@ API는 `PUT /api/v1/sdn/auto`(본문 `{centrals?, replace_after_secs?, no_chassi
 
 **웹.** SDN 상태 보기(인프라 › 네트워크 › SDN 상태)에서:
 
-- SDN이 없으면 빈 상태의 **"SDN 켜기"** — 작성기 [관리 방식]의 기본 "Orbivisor가 관리"(권장): [중앙 노드](1·3·5, 기본 3)·[첫 노드](자동 또는 고름)·
+- SDN이 없으면 빈 상태의 **"SDN 활성화"** — 작성기 [관리 방식]의 기본 "Orbivisor가 관리"(권장): [중앙 노드](1·3·5, 기본 3)·[첫 노드](자동 또는 고름)·
   [첫 노드 주소](고를 때만)·[빠질 노드](chassis·중앙 두 목록)·[할 일](값이 바뀔 때마다 받는 미리 보기). "켜기"를 누르면 서랍이 닫히고 상태
   보기가 진행을 그린다.
-- 준비 전에는 맨 위 띠 "SDN을 자동으로 세우는 중"(첫 세우기 Task 단계·대기 까닭·마지막 오류)과 **"SDN 끄기"**(확인 — 도는 Task가 있으면 막힘).
+- 준비 전에는 맨 위 띠 "SDN 자동 구성 중"(첫 세우기 Task 단계·대기 까닭·마지막 오류)과 **"SDN 비활성화"**(확인 — 도는 Task가 있으면 막힘).
 - **"자동 관리" 구획** — 켬·끔, 목표, 바꾸기 시간, 빠진 노드, 대기 까닭, 마지막 일, 첫 세우기·중앙 기록과 "지금 다시". admin에게 "바꾸기"(목표·
-  바꾸기 시간·빠질 노드)와 "끄기"(SDN은 그대로). chassis 표 줄에는 자동 기록(설치 중·실패 n번째·다음 시각·멈춤 까닭)과 실패한 줄의 "지금 다시".
-- 손으로 세운 준비된 SDN에는 **"자동 관리 켜기"** 카드(미리 보기 대화상자 → 켜기).
+  바꾸기 시간·빠질 노드)와 "끄기"(SDN은 그대로). chassis 표 줄에는 자동 기록(설치 중·실패 n번째·다음 시각·멈춤 까닭)과 실패한 줄의 "지금 재시도".
+- 손으로 세운 준비된 SDN에는 **"자동 관리 활성화"** 카드(미리 보기 대화상자 → 켜기).
 - 처음 설정 도우미 맨 앞의 SDN 줄(꺼짐 "SDN 켜기 →"·"나중에", 세우는 중·마지막 오류, 준비됨 ✓)과 네트워크 단계의 종류 기본값 SDN(준비됐을 때),
-  노드 목록 SDN 칸의 자동 설치 칩, 노드 지우기의 "중앙 역할 넘기고 지우기" — [웹 화면 둘러보기](web-ui.md#sdn-화면).
+  노드 목록 SDN 칸의 자동 설치 칩, 노드 지우기의 "중앙 역할 이전 후 제거" — [웹 화면 둘러보기](web-ui.md#sdn-화면).
 
 **이미 있는 클러스터(업그레이드).** 판을 올려도 **아무것도 바뀌지 않는다**: SDN이 없던 클러스터는 Sdn이 생기지 않고(꾸러미도 찾지 않음),
 손으로 세운 SDN은 `auto` 없이 그대로 손 관리다. 모든 노드를 올린 뒤(기능 `sdn-builtin`):
 
-1. SDN이 없으면 `orbivisorctl sdn enable --dry-run`(또는 웹 SDN 화면·처음 설정 도우미의 "SDN 켜기")으로 할 일을 보고 켠다.
-2. 손으로 세운 SDN이면 `orbivisorctl sdn auto on --dry-run` → `sdn auto on`(웹 "자동 관리 켜기"). 이미 있는 중앙·chassis는 그대로 쓰고,
+1. SDN이 없으면 `orbivisorctl sdn enable --dry-run`(또는 웹 SDN 화면·처음 설정 도우미의 "SDN 활성화")으로 할 일을 보고 켠다.
+2. 손으로 세운 SDN이면 `orbivisorctl sdn auto on --dry-run` → `sdn auto on`(웹 "자동 관리 활성화"). 이미 있는 중앙·chassis는 그대로 쓰고,
    빠진 chassis와 목표까지의 중앙만 더한다.
 3. 일부 노드만 올린 동안은 켜기·미리 보기가 409 `cluster_upgrading`이고 자동 관리자는 쉰다("waiting for every node to be upgraded").
 
@@ -1064,7 +1064,7 @@ orbivisorctl network list
 ```
 
 웹은 **인프라 › 노드·클러스터 › 노드 › 노드 상세의 "SDN 물리 네트워크" 카드**(physnet 표 — 이름 → 브리지, 준비·적용 중·빼는 중·오류 — 와
-게이트웨이 줄, admin의 "고치기" 대화상자)와 **네트워크 만들기의 종류 "외부(공급자)"**(admin만, SDN 설정 전에는 막힘 — physnet은
+게이트웨이 줄, admin의 "수정" 대화상자)와 **네트워크 만들기의 종류 "외부(공급자)"**(admin만, SDN 설정 전에는 막힘 — physnet은
 노드가 알린 이름을 제안하는 입력, VLAN, MTU 기본 1500, 서브넷 표에 "유동 IP 범위"와 DHCP 기본 끔)다. 네트워크 목록은 공급자
 행에 `physnet[:vlan]`과 physnet이 준비된 chassis를 보인다. 자세한 것은 [웹 화면 둘러보기](web-ui.md#sdn-화면).
 
@@ -1157,7 +1157,7 @@ orbivisorctl router get r1
 orbivisorctl router delete r1                                     # 인터페이스가 없어야 한다(409 router_in_use)
 ```
 
-웹은 **인프라 › 네트워크 › 라우터·유동 IP › 라우터**(`/routers`) 보기다. "라우터 만들기" 작성기 서랍([바깥 네트워크](없으면 창 안 공급자 망 빠른 카드)·[이을 네트워크] — 만든 뒤 "열기")와, 이름을 누르면
+웹은 **인프라 › 네트워크 › 라우터·유동 IP › 라우터**(`/routers`) 보기다. "라우터 생성" 작성기 서랍([바깥 네트워크](없으면 창 안 공급자 망 빠른 카드)·[이을 네트워크] — 만든 뒤 "열기")와, 이름을 누르면
 여는 서랍: 인터페이스 더하기·빼기(붙일 수 있는 네트워크만 보임), 바깥 네트워크와 SNAT 바꾸기, 정적 경로 표, 게이트웨이 표
 (노드·노드 우선순위·순위·주인), "게이트웨이 노드 없음" 경고 띠, 물리 라우터에 둘 IPv6 경로.
 
@@ -1218,14 +1218,14 @@ orbivisorctl router get r1
   보내고 받으므로 그 NIC에 허용 주소(계획 139-2)를 준다.
 - **조건식은 쓰지 않는다.** 서버가 칸에서 OVN `match`를 만든다. 예: `inport == "opl-lrp-<t1 id>" && ip4 && tcp && tcp.dst >= 80 &&
   tcp.dst <= 443`(접두사 0인 주소는 그 체계 전체 `ip4`로).
-- **웹.** 라우터 서랍의 **정책** 표(우선순위 순 — 조건·동작·설명, 빼기)와 "정책 더하기" 폼.
+- **웹.** 라우터 서랍의 **정책** 표(우선순위 순 — 조건·동작·설명, 빼기)와 "정책 추가" 폼.
 - **API.** `RouterSpec.policies`(목록) — 만들기와 `PATCH /api/v1/routers/{name}`의 `policies`(목록 통째로, `If-Match`). 한 정책은
   `{"priority": 100, "from_network": "t1", "destination": "0.0.0.0/0", "protocol": "tcp", "ports": "80-443", "action": {"type":
   "reroute", "nexthop": "10.30.0.5"}, "description": "..."}`이고 동작은 `{"type": "drop"}`·`{"type": "allow"}`도 된다. 정책이 든
   요청은 모든 노드가 기능 `router-policies`를 알려야 한다(아니면 409 `cluster_upgrading`). 다음 홉은 NB `Logical_Router_Policy`의
   `nexthops` 열(OVN 20.06부터)에 쓴다 — 지원하는 배포판(Debian 13, Rocky·Alma 소스 빌드)의 OVN은 모두 그 뒤다.
 
-**체이닝(방화벽 → IDS).** "체인" 리소스는 따로 없다. 정책을 **들어온 네트워크**로 이어 건다. t1의 VM이 바깥으로 나가는 트래픽을
+**체이닝(방화벽 → IDS).** "체인" 리소스는 따로 없다. 정책을 **수신 네트워크**로 이어 건다. t1의 VM이 바깥으로 나가는 트래픽을
 방화벽 VNF(svc1 망의 10.30.0.5)에, 방화벽을 나온 것을 IDS VNF(svc2 망의 10.40.0.5)에 지나게 하려면:
 
 ```text
@@ -1266,7 +1266,7 @@ VNF로 돌려 고리가 된다.
   그 노드가 이기거나 지던 라우터만 움직인다. 관리자 우선순위는 "이 노드를 먼저"의 손잡이다(바깥 회선이 좋은 노드 200, 나머지
   100 따위). `router get`·웹 라우터 서랍의 게이트웨이 표가 순위와 지금 주인(`ACTIVE`, OVN의 `hosting-chassis`)을 보인다. 웹
   라우터 목록의 **"1순위 게이트웨이"** 칸은 OVN을 읽지 않고 순위가 가장 높은 후보(또는 "게이트웨이 노드 없음")와 "지금 활성
-  노드는 라우터를 열어 봅니다" 줄을 보인다. 그 노드가 꺼져 있으면(`gateways[].online` 거짓) "꺼짐 — 대기 노드가 맡음" 칩이
+  노드는 라우터를 열어 봅니다" 줄을 보인다. 그 노드가 꺼져 있으면(`gateways[].online` 거짓) "중단 — 대기 노드가 인계" 칩이
   붙는다(OVN이 다음 살아 있는 후보로 넘겼다). 서랍의 표도 노드마다 같은 칩을 달고, OVN을 읽지 못했으면 활성 칸이 "?"(모름)다.
 - **후보가 없으면** 바깥 포트를 꺼 둔다(물리 망에 라우터가 보이지 않음, SNAT·유동 IP 없음). 동서 라우팅은 그대로 된다.
   `router get`이 "warning: no gateway node has physnet ext ready; the external gateway is off", 웹이 "게이트웨이 노드 없음" 띠를
@@ -1318,10 +1318,10 @@ orbivisorctl fip detach web
 orbivisorctl fip delete web                                     # 붙어 있어도 지운다(떼고 지움)
 ```
 
-웹은 **인프라 › 네트워크 › 라우터·유동 IP › 유동 IP**(`/floating-ips`) 보기다. 목록(주소·붙은 VM 링크·상태 칩), "유동 IP 만들기" 빠른 카드(바깥 네트워크 하나면 자동,
-주소는 빈 첫 주소 자동·이름은 선택, 곧바로 붙일 곳), 행마다 "붙이기"(라우팅되는 오버레이 SDN 인터페이스만 고를 수 있고, 못 고르는 것에는 까닭 —
+웹은 **인프라 › 네트워크 › 라우터·유동 IP › 유동 IP**(`/floating-ips`) 보기다. 목록(주소·붙은 VM 링크·상태 칩), "유동 IP 생성" 빠른 카드(바깥 네트워크 하나면 자동,
+주소는 빈 첫 주소 자동·이름은 선택, 곧바로 붙일 곳), 행마다 "연결"(라우팅되는 오버레이 SDN 인터페이스만 고를 수 있고, 못 고르는 것에는 까닭 —
 템플릿, 라우터에 없음, IPv4 없음, 다른 유동 IP가 붙음, 권한 없음. 라우팅은 서버가 `GET /routers`의 `routed`로 알려 볼 수 없는
-라우터 뒤의 인터페이스도 고를 수 있다)·"떼기"·삭제. VM 상세 › 하드웨어의 NIC 표에 "유동 IP" 칸(링크)이 있다
+라우터 뒤의 인터페이스도 고를 수 있다)·"분리"·삭제. VM 상세 › 하드웨어의 NIC 표에 "유동 IP" 칸(링크)이 있다
 — 붙이기·떼기는 유동 IP 보기에서 한다.
 
 - **붙일 수 있는 NIC.** NIC의 네트워크가 **유동 IP의 네트워크를 바깥으로 가진 라우터의 인터페이스**이고 NIC에 IPv4 주소가 있어야
@@ -1421,7 +1421,7 @@ orbivisorctl vm nic-sg web1 0 web          # 실행 중에도 그룹만 바꾼�
 
 부하 분산기(LB, 계획 67)는 VIP 하나로 오는 TCP·UDP 연결을 VM NIC(또는 주소) 여럿에 L4로 나눈다. OVN 내장 `Load_Balancer`라
 서비스 VM·에이전트가 없고(Octavia의 OVN 공급자와 같은 자리), 안쪽 트래픽은 **클라이언트 chassis에서 분산**으로 DNAT된다(게이트웨이를
-지나지 않음). 건강 검사가 죽은 멤버를 빼고, 라우터 바깥의 유동 IP 범위에서 받은 **바깥 VIP**로 물리 망에도 연다.
+지나지 않음). 건강 검사가 죽은 멤버를 빼고, 라우터 바깥의 유동 IP 범위에서 받은 **외부 VIP**로 물리 망에도 연다.
 
 ```bash
 orbivisorctl lb create web-lb --network t1 --listener tcp/80 --listener tcp/443 --folder /tenant-a   # VIP는 t1 풀에서
@@ -1671,7 +1671,7 @@ NAT 주소·유동 IP·LB 수, 바깥 네트워크로 업링크) → 라우터 �
 - **찾기·거르기.** 찾기 칸(VM·IP·유동 IP·네트워크·CIDR·라우터·LB 이름)은 맞는 VM과 그 네트워크, 맞는 네트워크와 그 VM, 그리고 그 길
   (라우터 → 바깥)만 남긴다. **네트워크** 거르기는 그 네트워크와 그 라우터·바깥만(물리 네트워크면 그것을 바깥으로 쓰는 라우터도),
   **노드**·**VM 상태**(켜짐·꺼짐·실패·바뀌는 중) 거르기는 VM만 거른다. 맞는 것이 없으면 그렇다고 한 줄로 알린다. 네트워크 폴더(하위
-  포함), "단순 네트워크 감추기", "VM 감추기"도 있다.
+  포함), "단순 네트워크 숨기기", "VM 숨기기"도 있다.
 - **누르기·밝히기.** 누르면 그 서랍(SDN·공급자 네트워크는 네트워크 서랍, 라우터·LB는 그 보기로 가서 서랍, VM은 상세, 단순 네트워크는
   네트워크 목록), 가리키거나 초점이 가면 이어진 길(VM → 네트워크 → 라우터 → 물리 네트워크, LB → 멤버)이 밝아진다.
 - **키보드.** 그림은 탭 차례 하나(로빙 탭 — 원소마다 `aria-label`)이고 화살표가 이웃 원소로(왼오른은 같은 줄, 위아래는 이웃 줄에서
@@ -1722,10 +1722,10 @@ orbivisorctl network migration finish lan-to-t-lan --router r1   # 다리를 걷
   수(`hidden`)만 나오고 옮기지 않으며 리소스의 VM 기록에도 적히지 않는다. 스펙의 `vms`·`addresses`에 그런 VM을 주면 없는 VM과
   같다(400). `network-migrate` Task의 오류·경고는 VM id 없이 수만 적는다(`2 NIC(s) failed to move`) — 까닭은 옮기기 기록의 VM마다
   `error`에 있고, 읽을 수 없는 VM의 것은 보기에서 빠진다.
-- **웹 마법사.** 네트워크 목록의 단순 네트워크 줄 "SDN으로 옮기기"(진행 중이면 진행 칩)가 연다. 순서는 ① 대상(또는 같은 CIDR의 새 SDN
+- **웹 마법사.** 네트워크 목록의 단순 네트워크 줄 "SDN으로 전환"(진행 중이면 진행 칩)가 연다. 순서는 ① 대상(또는 같은 CIDR의 새 SDN
   네트워크)과 방식·다리 노드, ② 계획 표, ③ 진행, ④ 끝내기다. 마법사가 지키는 것:
   - **미리 보기는 늘 원본의 모든 VM이다.** VM을 빼면 그 줄이 흐려지고 다시 넣을 수 있다. `vms`는 만들 때만 보낸다.
-  - **화면의 계획대로만 시작한다.** 방식이나 주소를 고치면 시작 단추가 막히고 "다시 계획"을 하라고 알린다.
+  - **화면의 계획대로만 시작한다.** 방식이나 주소를 고치면 시작 단추가 막히고 "계획 다시 생성"을 하라고 알린다.
   - **만들 때 서버가 다시 계획한다.** 그새 VM이 켜져 `auto`가 꺼진 채 → 라이브·다시 켬이 되는 따위로 달라졌으면, 시작하기 전에 다른 점을
     보이고 묻는다. 꺼졌다 켜지거나 라이브로 옮겨질 VM이 맨 앞이다. 시작하지 않으면 옮기기는 `planned`로 남아 진행 단계에서 시작하거나
     지운다. 시작이 실패해도 그렇다.
@@ -1735,7 +1735,7 @@ orbivisorctl network migration finish lan-to-t-lan --router r1   # 다리를 걷
   - **시작 단추 위에 무엇이 일어나는지 센다**: 꺼졌다 켜질 VM, 라이브로 옮겨질 VM(약 1초 끊김), 꺼진 채 바뀔 VM(뺀 VM·막힌 NIC 빼고).
     다시 켜질 VM이 있으면 경고색이다.
   - **공급자 대상에는 `bridge: false`를 보낸다**(다리를 놓지 않으니 같은 공급자 네트워크로 여럿을 함께 옮길 수 있다).
-  - **다리 노드가 꺼지거나 지워지면** 진행 단계에 "새 다리 노드"가 나와 다른 노드로 이어 한다(꺼진 노드는 후보에서 뺌).
+  - **다리 노드가 꺼지거나 지워지면** 진행 단계에 "새 브리지 노드"가 나와 다른 노드로 이어 한다(꺼진 노드는 후보에서 뺌).
   - **이어 가기의 새 다리 노드 후보는 원본 브리지가 있는 chassis뿐이다.**
   - **볼 수 없는 VM은 수로만 나온다.** 원본에 그런 VM이 있으면 "볼 수 없는 VM N대 — 옮기지 않음"이다.
 - **방식**(`--mode`, 옮기기 하나에 하나 — 기본 `auto`):
@@ -1762,7 +1762,7 @@ orbivisorctl network migration finish lan-to-t-lan --router r1   # 다리를 걷
 - **cloud-init instance-id가 바뀐다.** 씨앗 키가 cloud-init 주소 항목과 NIC 주소를 함께 세므로 옮긴 VM의 instance-id가 달라지고, 그
   게스트는 **다음 부팅에 인스턴스마다 하는 일(SSH 호스트 키 새로 만들기 따위)을 다시 한다.** 계획과 웹 마법사가 cloud-init이 있는 VM에
   이 경고를 단다. 피할 수 없다면 옮긴 뒤 SSH 호스트 키가 바뀐다고 알린다.
-- **다리**(`l2gateway`). 대상이 오버레이면 첫 VM 앞에서 T 스위치에 `l2gateway` 포트 `opl-l2gw-<옮기기 id>`를 두고, **다리 노드**(원본
+- **브리지**(`l2gateway`). 대상이 오버레이면 첫 VM 앞에서 T 스위치에 `l2gateway` 포트 `opl-l2gw-<옮기기 id>`를 두고, **브리지 노드**(원본
   브리지가 있는 chassis 가운데 옮길 VM이 가장 많은 노드, 또는 `--bridge-node`)가 계획 66 physnet 길(veth `oplp<h8>{o,b}`·OVS 브리지·
   `ovn-bridge-mappings`의 `mig<h8>`)로 원본 브리지에 잇는다. 옮긴 VM과 남은 VM이 같은 서브넷으로 서로 닿는다(잰 값: 노드 하나 ping 1.0초
   안, 여러 노드 VXLAN 원본 0.04초 — 다리 노드의 veth를 지남). 다리 동안 T의 DHCP는 `router` = 서브넷 게이트웨이(원본 망의 물리
@@ -1856,9 +1856,9 @@ orbivisorctl sdn lockdown off
   같다. 중앙 더하기는 잠금 상태를 따르고, 더할 노드는 합류 전에 중앙 집합에 든다.
 - **보기.** `GET /api/v1/sdn`의 `lockdown { enabled, applied, pending, error, allowed, nodes[{node, firewall, error}] }`(켠 적이 있을 때만),
   `sdn status`의 잠금 줄, 웹 SDN 보기의 잠금 카드. 켜졌는데 표가 맞지 않는 노드는 경보 `sdn_sync_failed`의 까닭으로 보인다. 웹 잠금 카드의
-  "먼저 확인"은 집합 밖 상대마다 그 중앙을 보이고, Raft 포트(6643·6644)에서 본 상대에는 "Raft" 꼬리표를 단다. 서버 경고(예: 중앙이 둘이면
-  차례마다 정족수를 잃음)도 보인다. 켜기 Task가 중간에 실패하면(켜짐인데 아직 바꾸는 중이거나 오류, 도는 Task 없음) 칩이 "중간에 멈춤"이
-  되고 "마저 켜기"가 나온다. 끄기가 중간에 멈추면 같은 칩에 "마저 끄기"(`POST {enabled: false}`)가 나온다. 서버의 잠금 경고·오류
+  "사전 확인"은 집합 밖 상대마다 그 중앙을 보이고, Raft 포트(6643·6644)에서 본 상대에는 "Raft" 꼬리표를 단다. 서버 경고(예: 중앙이 둘이면
+  차례마다 정족수를 잃음)도 보인다. 켜기 Task가 중간에 실패하면(켜짐인데 아직 바꾸는 중이거나 오류, 도는 Task 없음) 칩이 "중간에 중단됨"이
+  되고 "활성화 완료하기"가 나온다. 끄기가 중간에 멈추면 같은 칩에 "비활성화 완료하기"(`POST {enabled: false}`)가 나온다. 서버의 잠금 경고·오류
   문장은 번역해 보인다. 같은 `POST {enabled: true}`가 남은 일을 마저 하고, 새 미리 확인에서 집합 밖 상대가 있으면 "그래도 켬"을 골라야
   한다.
 - **남는 것.** OVN 24.03 RBAC는 `Port_Binding`·`MAC_Binding`·`FDB` 쓰기에 id를 보지 않는다 — 망가진 chassis가 남의 포트를 자기에게
@@ -1950,7 +1950,7 @@ orbivisorctl alert rule create gw --condition sdn_gateway_unavailable --for 30s 
   network:/tenant`), API `PATCH /api/v1/folders/{id}`의 `quota: {"routers": 2, "floating_ips": 8, "networks": 10, "load_balancers": 4}`, 웹
   네트워크 폴더 상세의 할당량 탭. `GET /api/v1/folders/{id}/usage`가 넷을 센다(0이면 칸이 없음). 계획 67 차원은 기능 `sdn-services` 뒤다.
 - **옮기기.** `orbivisorctl folder members move network:/tenant router/r1 fip/web lb/web-lb`, 웹 네트워크 폴더의 내용 탭(라우터·유동 IP·LB도
-  종류 칸과 함께 나오고 끌어 놓기·"폴더로 옮기기"), API `POST /api/v1/folders/{id}/members {"items": [{"kind": "router", "key":
+  종류 칸과 함께 나오고 끌어 놓기·"폴더로 이동"), API `POST /api/v1/folders/{id}/members {"items": [{"kind": "router", "key":
   "r1"}, {"kind": "floating-ip", "key": "web"}]}`. 객체 grant도 CLI가 받는다(`orbivisorctl grant add --user bob --role operator --on router/r1`).
 
 ### MTU: 바깥에서 들어오는 큰 패킷
@@ -2142,7 +2142,7 @@ ovn-nbctl --db=unix:/run/orbivisor/ovn/nb.sock --no-leader-only lsp-list opl-<�
 ### 한계
 
 - **꺼진 중앙을 내쫓아도 그 노드는 모른다.** 내쫓은 노드의 단위·DB는 그대로라, 되살리면 옛 OVN 서버가 다시 켜진다(클러스터는
-  받지 않는다). "남은 중앙 DB"로 보이므로 `sdn central remove`로 치운다.
+  받지 않는다). "잔여 중앙 DB"로 보이므로 `sdn central remove`로 치운다.
 - **여러 노드 시험은 컨테이너다.** chassis 셋 사이의 Geneve, 실제 OVN Raft 셋, 두 chassis 라이브 마이그레이션, 게이트웨이 넘김,
   노드 통째 죽음과 죽은 중앙의 실제 `cluster/kick`, 계획 67의 여러 chassis 보안 그룹(c1 → c3 ping이 그룹을 건 뒤 2.1초에 막힘, tcp 22는
   됨)·LB 넘김·바깥 VIP의 게이트웨이 넘김·Geneve 너머 QoS·VXLAN 원본 옮기기와 다리 노드 바꾸기·잠금과 지운 노드·경보는 GitHub

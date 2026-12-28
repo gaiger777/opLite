@@ -215,7 +215,7 @@ it("speaks Korean too", async () => {
   setup();
   part("ceph").focus();
   fireEvent.keyDown(part("ceph"), { key: " " });
-  expect(live()).toHaveTextContent("ceph을(를) 들었습니다. 놓을 수 있는 곳 1개.");
+  expect(live()).toHaveTextContent("ceph을(를) 선택했습니다. 놓을 수 있는 위치 1개.");
 });
 
 /** 지도처럼 칸이 원소가 아닌 그림: 찾기 함수로 칸을 준다 */
