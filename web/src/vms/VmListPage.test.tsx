@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 import type { List } from "@/api/live";
 import { putResource } from "@/api/optimistic";
-import type { Task } from "@/api/types";
+import type { Task, Vm } from "@/api/types";
 import i18n from "@/i18n";
 import { folder, snapshot, task, NODE, vm, volume } from "@/test/fixtures";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -395,6 +395,35 @@ it("moves the old saved sort over", async () => {
     "aria-sort",
     "descending",
   );
+});
+
+it("shows a fault tolerant VM once, with the node of its copy or why it is not protected", async () => {
+  const ft = (name: string, status: Partial<NonNullable<Vm["status"]["ft"]>>) => {
+    const base = vm(name, "running");
+    return vm(name, "running", {
+      spec: { ...base.spec, ft: {} },
+      status: {
+        ...base.status,
+        ft: {
+          epoch: 1,
+          primary: NODE.id,
+          secondary: "n-b",
+          state: { kind: "protected" },
+          ...status,
+        },
+      },
+    });
+  };
+  const paused = ft("paused", { state: { kind: "paused" } });
+  mockLists({
+    vm: [web, ft("pair", {}), paused],
+    node: [NODE, { ...NODE, id: "n-b", name: "node-b" }],
+  });
+  renderPage(<VmListPage />);
+  expect(await screen.findAllByRole("link", { name: "pair" })).toHaveLength(1);
+  await waitFor(() => expect(rowOf("pair")).toHaveTextContent("node-aCopy on node-b"));
+  expect(rowOf("paused")).toHaveTextContent("Paused");
+  expect(rowOf("web")).not.toHaveTextContent("Copy on");
 });
 
 it("shows a dash for a VM without a node", async () => {

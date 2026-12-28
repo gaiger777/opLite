@@ -36,6 +36,8 @@
     "merging": "넘어온 뒤의 쓰기를 디스크에 합치는 중입니다.",
     "primary": "실행 노드",
     "secondary": "보조 노드",
+    "listSecondary": "보조 {{node}}",
+    "listTitle": "무중단 이중화: {{state}}. VM은 하나이고 보조 노드에 사본이 있습니다.",
     "auto": "자동",
     "lastFailover": "마지막 넘어감",
     "failover": "{{from}} → {{to}} · {{secs}}초",

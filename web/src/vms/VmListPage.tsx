@@ -1,5 +1,5 @@
 import { Copy, Monitor, Plus } from "lucide-react";
-import { lazy, Suspense, useCallback, useId, useMemo, useState } from "react";
+import { lazy, type ReactNode, Suspense, useCallback, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -48,6 +48,7 @@ import {
   tagsOf,
   useGuestInfos,
 } from "@/vms/facts";
+import { FtNode } from "@/vms/ft/FtNode";
 import { agentChannel } from "@/vms/guest";
 import {
   type BulkAction,
@@ -234,7 +235,12 @@ export function VmListPage() {
       id: "node",
       header: t("common.node"),
       value: (vm) => nodeName(vm.spec.node ?? vm.status.node),
-      cell: (vm) => nodeName(vm.spec.node ?? vm.status.node),
+      cell: (vm) => (
+        <span className="inline-flex items-center gap-2">
+          {nodeName(vm.spec.node ?? vm.status.node)}
+          <FtNode vm={vm} nodeName={nodeName} />
+        </span>
+      ),
       priority: pri(2, 3),
     },
     // 운영자가 먼저 찾는 주소(진단 §2.2): 늘 열이다. 모르면 "—" 대신 까닭(올리면 주소를 보이게 하는 길).
@@ -597,6 +603,7 @@ export function VmListPage() {
           <VmCard
             vm={vm}
             node={nodeName(vm.spec.node ?? vm.status.node)}
+            ft={<FtNode vm={vm} nodeName={nodeName} />}
             ip={ipOf(vm)}
             disk={disksOf(vm, sizes).bytes}
             usage={usageOn ? usageOf(vm) : undefined}
@@ -665,6 +672,7 @@ function ConsoleLink({ vm, allowed }: { vm: Vm; allowed: boolean }) {
 function VmCard({
   vm,
   node,
+  ft,
   ip,
   disk,
   usage,
@@ -672,6 +680,7 @@ function VmCard({
 }: {
   vm: Vm;
   node: string;
+  ft: ReactNode;
   ip: IpFacts;
   disk: number | null;
   usage?: VmUsage;
@@ -683,6 +692,7 @@ function VmCard({
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
         <VmPhaseBadge vm={vm} />
         <span>{node}</span>
+        {ft}
         <IpText facts={ip} />
         {vmHasGpu(vm) && (
           <span>

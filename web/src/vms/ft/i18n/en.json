@@ -36,6 +36,8 @@
     "merging": "Merging the writes made since the failover into the disk.",
     "primary": "Runs on",
     "secondary": "Second node",
+    "listSecondary": "Copy on {{node}}",
+    "listTitle": "Fault tolerance: {{state}}. This is one VM with a copy on a second node.",
     "auto": "Automatic",
     "lastFailover": "Last failover",
     "failover": "{{from}} → {{to}} · {{secs}} s",
