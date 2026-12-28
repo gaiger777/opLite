@@ -128,10 +128,14 @@ impl NvmeFs {
         }
     }
 
-    /// 커널의 NVMe 다중 경로가 켜져 있는지(`nvme_core.multipath`). 모듈이 없거나 값이 없으면 꺼진 것으로 본다.
+    /// 커널의 NVMe 다중 경로가 켜져 있는지(`nvme_core.multipath`). Rocky 10의 커널은 이 값을 없애고 늘 켠다: 값이 없으면 다중 경로를
+    /// 넣은 커널에만 있는 `iopolicy`로 안다. 모듈이 없으면 꺼진 것으로 본다.
     pub fn multipath(&self) -> bool {
-        read_trim(&self.sys.join("module/nvme_core/parameters/multipath"))
-            .is_some_and(|v| v == "Y" || v == "1")
+        let parameters = self.sys.join("module/nvme_core/parameters");
+        match read_trim(&parameters.join("multipath")) {
+            Some(v) => v == "Y" || v == "1",
+            None => parameters.join("iopolicy").exists(),
+        }
     }
 
     /// 이 노드의 호스트 NQN과 호스트 id. 없으면 만든다 — 커널은 둘이 늘 같은 짝이기를 바라므로 하나만 있어도 있는 것은 그대로 둔다.
@@ -240,7 +244,7 @@ impl NvmeFs {
                     error = format!(
                         "nvme connect to {} failed: {}",
                         portal.text,
-                        connect_error(&e, target.auth.is_some())
+                        connect_error(&e)
                     );
                 }
             }
@@ -309,13 +313,20 @@ fn connect_options(target: &NvmeTarget, address: SocketAddr, host: &(String, Str
 /// 리눅스 `EKEYREJECTED`(맥의 libc에는 없다)
 const EKEYREJECTED: i32 = 129;
 
-/// 연결 실패를 운영자의 말로. 커널은 인증 거절과 허용 목록에 없음을 여러 오류 번호로 돌려준다.
-fn connect_error(e: &std::io::Error, auth: bool) -> String {
+/// 리눅스 `ENOKEY`(배열은 인증을 바라는데 노드에 키가 없다)
+const ENOKEY: i32 = 126;
+
+/// 연결 실패를 운영자의 말로. 오류 번호는 리눅스 6.12의 nvmet-tcp 타깃으로 확인했다.
+fn connect_error(e: &std::io::Error) -> String {
     match e.raw_os_error() {
         Some(libc::ENOENT) => "the nvme-tcp kernel module is not loaded".into(),
-        Some(libc::ECONNREFUSED) if !auth => "connection refused (check the address and that the array allows this node's host NQN)".into(),
-        Some(libc::ECONNREFUSED | EKEYREJECTED | libc::EACCES | libc::EPERM) if auth => {
-            "refused (check the address, the nvme keys and that the array allows this node's host NQN)".into()
+        Some(libc::ECONNREFUSED) => "connection refused (check the address and the port)".into(),
+        Some(ENOKEY) => "the array asks for authentication (give the nvme keys)".into(),
+        Some(EKEYREJECTED | libc::EACCES | libc::EPERM) => {
+            "authentication failed (check the nvme keys)".into()
+        }
+        Some(libc::EIO) => {
+            "rejected by the array (check the nvme target NQN and that the array allows this node's host NQN)".into()
         }
         _ => e.to_string(),
     }
@@ -527,11 +538,13 @@ mod tests {
         write(&dir.join("nvme-subsys0/iopolicy"), "round-robin");
         h.fs.spread_io(NQN);
         assert_eq!(policy("nvme-subsys0"), "round-robin");
+        let parameters = h.fs.sys.join("module/nvme_core/parameters");
         assert!(!h.fs.multipath());
-        write(
-            &h.fs.sys.join("module/nvme_core/parameters/multipath"),
-            "Y\n",
-        );
+        write(&parameters.join("iopolicy"), "numa\n");
+        assert!(h.fs.multipath());
+        write(&parameters.join("multipath"), "N\n");
+        assert!(!h.fs.multipath());
+        write(&parameters.join("multipath"), "Y\n");
         assert!(h.fs.multipath());
     }
 }

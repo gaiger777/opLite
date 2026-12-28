@@ -1413,8 +1413,9 @@ impl Pools {
                         Some(uuid) => Some(uuid.clone()),
                         None => self.shared_vg_uuid(pool)?,
                     };
+                    let late = self.lvm_shared_checks.contains_key(&pool.id);
                     let task = self.lvm_shared_check(pool.id, vg, link, known, in_use);
-                    lvm_shared_checks.push((*pool, task));
+                    lvm_shared_checks.push((*pool, task, late));
                 }
             }
         }
@@ -1439,12 +1440,18 @@ impl Pools {
             states.insert(pool.name.clone(), state);
         }
         // 공유 LVM 확인은 죽이지 않는다. 시간 안에 끝나지 않으면 두고 다음에 결과를 거둔다.
-        for (pool, mut task) in lvm_shared_checks {
+        // 준비돼 있던 풀은 처음 늦은 것까지 봐준다(다른 볼륨 그룹을 만드는 동안 LVM 명령이 전역 잠금을 기다린다).
+        for (pool, mut task, late) in lvm_shared_checks {
             let state = match tokio::time::timeout_at(deadline, &mut task).await {
                 Ok(state) => state.unwrap_or_else(|e| not_ready(pool.id, e.to_string())),
                 Err(_) => {
                     self.lvm_shared_checks.insert(pool.id, task);
-                    not_ready(pool.id, LVM_SHARED_STARTING.into())
+                    me.status
+                        .pools
+                        .get(&pool.name)
+                        .filter(|s| !late && s.ready && s.pool_id == pool.id)
+                        .cloned()
+                        .unwrap_or_else(|| not_ready(pool.id, LVM_SHARED_STARTING.into()))
                 }
             };
             states.insert(pool.name.clone(), state);
@@ -3878,6 +3885,34 @@ mod tests {
         assert_eq!(s.fake.calls(), ["vgs san"]);
         assert_eq!(s.states()["san"], ready(&san));
         assert!(s.pools.lvm_shared_checks.is_empty());
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 다른 볼륨 그룹을 만드는 동안 LVM 명령이 전역 잠금을 기다린다: 준비된 풀은 한 번 늦었다고 내리지 않고, 다음에도 늦으면 내린다.
+    #[tokio::test]
+    async fn one_late_check_does_not_take_a_ready_shared_pool_down() {
+        let mut s = setup().await;
+        s.fake
+            .vgs
+            .lock()
+            .unwrap()
+            .insert("san".into(), vg("san", "sanlock", 100 * GIB, 40 * GIB));
+        let san = s.pool("san", lvm_shared("san", None), vec![]).await;
+        s.pools.tick().await.unwrap();
+        assert_eq!(s.states()["san"], ready(&san));
+
+        s.fake.hang_lockstart.store(true, Ordering::SeqCst);
+        s.pools.tick().await.unwrap();
+        assert_eq!(s.states()["san"], ready(&san));
+        s.pools.tick().await.unwrap();
+        assert_eq!(
+            s.states()["san"],
+            not_ready(san.id, LVM_SHARED_STARTING.into())
+        );
+
+        s.fake.hang_lockstart.store(false, Ordering::SeqCst);
+        s.pools.tick().await.unwrap();
+        assert_eq!(s.states()["san"], ready(&san));
         s.cluster.shutdown().await.unwrap();
     }
 
