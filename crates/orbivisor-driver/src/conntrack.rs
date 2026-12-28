@@ -2,6 +2,7 @@
 //! ([`parse_dump`])는 순수 함수라 어디서나 시험하고, 떠 오기([`dump_balanced`])는 Linux에만 있다. 입력은 길이를 검사하고
 //! 모르는 속성은 건너뛴다(패닉 없음).
 
+use std::collections::{BTreeMap, HashMap};
 use std::net::Ipv4Addr;
 
 const NLMSG_HDRLEN: usize = 16;
@@ -142,6 +143,51 @@ pub fn parse_dump(buf: &[u8], out: &mut Vec<Balanced>) -> Result<bool, Conntrack
         rest = &rest[align4(len).min(rest.len())..];
     }
     Ok(false)
+}
+
+/// 멤버 하나의 셈: 앞서 뜬 뒤로 새로 생긴 연결과 바이트, 지금 열린 연결
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Tally {
+    pub new: u64,
+    pub open: u64,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+}
+
+/// (프로토콜, VIP, 멤버)
+pub type Target = (u8, (Ipv4Addr, u16), (Ipv4Addr, u16));
+
+/// 뜬 목록을 앞의 것과 견주어 멤버마다 센다. 두 번 뜨는 사이에 생겼다가 항목까지 사라진 연결은 세지 못한다.
+#[derive(Debug, Default)]
+pub struct Counter {
+    /// 앞서 본 연결과 그때의 바이트. 처음에는 없다(이미 있던 연결을 새것으로 세지 않게).
+    seen: Option<HashMap<(u32, Target, (Ipv4Addr, u16)), (u64, u64)>>,
+}
+
+impl Counter {
+    pub fn observe(&mut self, dump: &[Balanced]) -> BTreeMap<Target, Tally> {
+        let mut out: BTreeMap<Target, Tally> = BTreeMap::new();
+        let mut now = HashMap::with_capacity(dump.len());
+        for c in dump {
+            let target = (c.proto, c.vip, c.member);
+            let key = (c.id, target, c.client);
+            let bytes = (c.bytes_in, c.bytes_out);
+            // 떠 오는 동안 표가 바뀌면 커널이 같은 항목을 두 번 줄 수 있다.
+            if now.insert(key, bytes).is_some() {
+                continue;
+            }
+            let t = out.entry(target).or_default();
+            t.open += u64::from(c.open());
+            let Some(seen) = &self.seen else { continue };
+            let before = seen.get(&key);
+            t.new += u64::from(before.is_none());
+            let (i, o) = before.copied().unwrap_or_default();
+            t.bytes_in += bytes.0.saturating_sub(i);
+            t.bytes_out += bytes.1.saturating_sub(o);
+        }
+        self.seen = Some(now);
+        out
+    }
 }
 
 /// 부하 분산된 IPv4 연결을 모두 떠 온다(커널이 mark로 거른다). 막히는 호출이다.
@@ -335,6 +381,49 @@ mod tests {
                 let _ = parse_dump(&cut, &mut vec![]);
             }
         }
+    }
+
+    fn balanced(id: u32, member: u8, state: u8, bytes: u64) -> Balanced {
+        Balanced {
+            id,
+            proto: 6,
+            client: (Ipv4Addr::new(10, 0, 0, 1), 40000),
+            vip: (Ipv4Addr::new(10, 0, 0, 100), 80),
+            member: (Ipv4Addr::new(10, 0, 0, member), 80),
+            tcp_state: Some(state),
+            bytes_in: bytes,
+            bytes_out: bytes * 10,
+        }
+    }
+
+    #[test]
+    fn the_counter_counts_what_changed_since_the_last_dump() {
+        let mut c = Counter::default();
+        let one = |m: BTreeMap<Target, Tally>, member: u8| {
+            m.into_iter()
+                .find(|(t, _)| t.2.0.octets()[3] == member)
+                .map(|(_, t)| t)
+        };
+        let tally = |new, open, bytes| {
+            Some(Tally {
+                new,
+                open,
+                bytes_in: bytes,
+                bytes_out: bytes * 10,
+            })
+        };
+        // 처음 뜬 것은 이미 있던 연결이다.
+        assert_eq!(one(c.observe(&[balanced(1, 2, 3, 100)]), 2), tally(0, 1, 0));
+        // 1은 닫히는 중(7 = TIME_WAIT)이고, 같은 포트의 새 연결(다른 번호)이 다른 멤버로 갔다. 두 번 온 항목은 한 번.
+        let dump = [
+            balanced(1, 2, 7, 150),
+            balanced(2, 3, 3, 30),
+            balanced(2, 3, 3, 30),
+        ];
+        let m = c.observe(&dump);
+        assert_eq!(one(m.clone(), 2), tally(0, 0, 50));
+        assert_eq!(one(m, 3), tally(1, 1, 30));
+        assert_eq!(c.observe(&[]), BTreeMap::new());
     }
 
     #[test]
