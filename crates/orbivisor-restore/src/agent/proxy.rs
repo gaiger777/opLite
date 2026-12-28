@@ -34,8 +34,8 @@ const CHECK_LOG: &str = "/run/proxy/check.log";
 const MASTER: &str = "/run/proxy/master.sock";
 /// 작업자가 갇히는 빈 폴더
 const EMPTY: &str = "/run/proxy/empty";
-/// 연결 하나의 몫(KiB): HAProxy의 버퍼 둘과 커널의 소켓 둘
-const KIB_PER_CONNECTION: u64 = 64;
+/// 연결 하나의 몫(KiB): HAProxy의 버퍼 둘, 커널의 소켓 둘, TLS 32(잰 값 — 노는 연결이 평문 1, TLS 30이다)
+const KIB_PER_CONNECTION: u64 = 96;
 /// 설정 확인과 다시 읽기의 한도
 const CONFIG_TIMEOUT: Duration = Duration::from_secs(30);
 /// 답을 기다리는 한도와, 이어서 이만큼 답이 없으면 다시 띄우는 횟수(1초마다 묻는다)
@@ -190,7 +190,6 @@ impl Haproxy {
             Ok(()) => {
                 self.revision = Some(revision);
                 self.misses = 0;
-                drop_certificates(config);
                 Ok(())
             }
             Err(e) => {
@@ -235,8 +234,9 @@ fn store_certificate(name: &str, pem: &str) -> Result<(), String> {
     file.write_all(pem.as_bytes()).map_err(io)
 }
 
-/// 도는 설정이 가리키지 않는 인증서를 지운다.
-fn drop_certificates(config: &str) {
+/// 도는 설정이 가리키지 않는 인증서를 지운다. 거절한 설정과 함께 온 것도 남기지 않는다(다시 할 때 또 온다).
+fn drop_certificates() {
+    let config = fs::read_to_string(CONFIG).unwrap_or_default();
     let used: HashSet<&str> = config.split_ascii_whitespace().collect();
     for entry in fs::read_dir(CERTIFICATES).into_iter().flatten().flatten() {
         if !entry.file_name().to_str().is_some_and(|n| used.contains(n)) {
@@ -328,9 +328,9 @@ fn handle(
                 return Err(super::bad_request("the configuration is too large"));
             }
             let mut haproxy = lock(haproxy);
-            set_network(&nic)
-                .and_then(|()| haproxy.apply(revision, &config))
-                .map_err(|e| AgentError::new(ErrorCode::Io, short(e)))?;
+            let done = set_network(&nic).and_then(|()| haproxy.apply(revision, &config));
+            drop_certificates();
+            done.map_err(|e| AgentError::new(ErrorCode::Io, short(e)))?;
             Ok(vec![ProxyReply::Status(haproxy.status(image_version))])
         }
         ProxyRequest::Status => {

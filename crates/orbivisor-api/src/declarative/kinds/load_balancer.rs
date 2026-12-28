@@ -59,7 +59,7 @@ fn map_member_vms(spec: &mut Value, f: impl Fn(&str) -> String) {
 }
 
 /// TLS 리스너의 인증서마다: 종류와 가리키는 값
-fn certificates(spec: &mut Value) -> impl Iterator<Item = (ManifestKind, &mut Value)> {
+pub(crate) fn certificates(spec: &mut Value) -> impl Iterator<Item = (ManifestKind, &mut Value)> {
     let listeners = spec.get_mut("listeners").and_then(Value::as_array_mut);
     (listeners.into_iter().flatten())
         .filter_map(|l| l.pointer_mut("/tls/certificates")?.as_array_mut())

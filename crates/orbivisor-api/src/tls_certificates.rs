@@ -76,6 +76,20 @@ pub(crate) fn check(spec: &mut TlsCertificateSpec) -> Result<(), ApiError> {
     }
     spec.chain_pem = clean_chain(&spec.chain_pem);
     let leaf = ari::leaf(&spec.chain_pem).map_err(|e| invalid(format!("chain_pem: {e}")))?;
+    // HAProxy는 읽지 못하는 중간 인증서가 있으면 그 뒤의 설정을 모두 거절한다.
+    for der in ari::chain_ders(&spec.chain_pem) {
+        ari::leaf_of_der(&der).map_err(|e| invalid(format!("chain_pem: {e}")))?;
+    }
+    // 이름은 경보와 터미널에 그대로 나간다.
+    let plain = |n: &String| {
+        let ok = |b: u8| b.is_ascii_alphanumeric() || b"-._*:".contains(&b);
+        n.len() <= 253 && n.bytes().all(ok)
+    };
+    if !leaf.names.iter().all(plain) {
+        return Err(invalid(
+            "the certificate names something that is not a host name",
+        ));
+    }
     let key = spec.key_pem.expose().trim();
     if key.contains("ENCRYPTED") {
         return Err(invalid(

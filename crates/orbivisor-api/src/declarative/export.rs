@@ -13,6 +13,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::diff::strip_empty;
+use super::kinds::load_balancer::certificates;
 use super::kinds::{Live, ORDER, World, readable};
 use crate::auth::Principal;
 use crate::error::ApiError;
@@ -65,8 +66,26 @@ pub(crate) fn parse_kind(s: &str) -> Result<ManifestKind, ApiError> {
 }
 
 /// 내보내는 매니페스트 하나
-fn document(world: &World, live: &Live, minimal: bool) -> Manifest {
+fn document(
+    state: &AppState,
+    principal: &Principal,
+    world: &World,
+    live: &Live,
+    minimal: bool,
+) -> Manifest {
     let mut m = world.manifest_of(live);
+    if live.kind == ManifestKind::LoadBalancer {
+        // 부른 사용자가 볼 수 없는 인증서는 이름 대신 id로 둔다(부하 분산기의 보기와 같다).
+        let hidden = |kind, name: &str| {
+            let cert = world.objects.get(&(kind, name.to_string()))?;
+            (!readable(state, principal, cert)).then(|| cert.id.to_string())
+        };
+        for (kind, v) in certificates(&mut m.spec) {
+            if let Some(id) = v.as_str().and_then(|name| hidden(kind, name)) {
+                *v = Value::String(id);
+            }
+        }
+    }
     if minimal {
         if live.kind == ManifestKind::Vm
             && let Some(nics) = m.spec.get_mut("nics").and_then(Value::as_array_mut)
@@ -127,7 +146,7 @@ pub(crate) fn list(
             if !readable(state, principal, live) {
                 continue;
             }
-            let m = document(&world, live, q.minimal);
+            let m = document(state, principal, &world, live, q.minimal);
             if let Some(path) = q.folder.as_deref().filter(|p| *p != "/") {
                 // 폴더 문서는 자기 경로, 그 밖은 든 폴더
                 let at = if kind == ManifestKind::Folder {
@@ -210,7 +229,7 @@ pub(crate) fn one(
     let kind = parse_kind(kind)?;
     let world = World::load(&state.cluster)?;
     let live = find(state, principal, &world, kind, key)?;
-    let mut doc = document(&world, &live, false);
+    let mut doc = document(state, principal, &world, &live, false);
     if !world.objects.contains_key(&(kind, key.to_string()))
         && let Some((_, old)) = legacy_key(state, kind, key)
     {

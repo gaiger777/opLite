@@ -125,6 +125,18 @@ async fn uploaded_certificates_are_redacted_renewed_and_kept_while_used() {
     };
     let bad = "invalid_tls_certificate";
     refused(patch(other).await, StatusCode::BAD_REQUEST, bad);
+    // 읽을 수 없는 중간 인증서와, 호스트 이름이 아닌 이름은 받지 않는다.
+    let broken = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    let (odd, odd_key) = ca.issue(&["a.example.com\nhttps://evil.test/"]);
+    for (chain, key, why) in [
+        (format!("{chain}{broken}"), key.clone(), "cannot parse"),
+        (odd, odd_key, "not a host name"),
+    ] {
+        let body = json!({ "chain_pem": chain, "key_pem": key });
+        let got = admin.patch("/tls-certificates/web", body, None).await;
+        let said = refused(got, StatusCode::BAD_REQUEST, bad);
+        assert!(said.contains(why), "{said}");
+    }
     let renewed = ok(patch(key.clone()).await);
     assert_eq!(
         (&renewed["id"], renewed["names"][1].as_str()),
@@ -231,6 +243,11 @@ async fn attaching_needs_the_right_on_each_new_certificate() {
         (Some("waiting"), None)
     );
     assert_eq!(of(1)["name"], "mine");
+    let docs = ok(user.get("/manifests?kinds=LoadBalancer").await)["documents"].clone();
+    assert_eq!(
+        docs[0]["spec"]["listeners"][1]["tls"]["certificates"],
+        json!([{ "acme": public }, { "uploaded": "mine" }])
+    );
 
     // 쓰는 동안 ACME 인증서를 지우거나 다른 용도로 돌리지 못한다.
     let used = "certificate_in_use";
@@ -279,11 +296,11 @@ async fn manifests_name_the_certificates_and_keep_the_key() {
             json!({ "network": "t1", "proxy": {},
             "listeners": listeners(80, json!([{ "uploaded": "web" }])) })
         ),
-        // 사슬 앞의 설명 글은 저장하지 않고, 다시 적용해도 바뀜이 아니다.
+        // 사슬 앞의 설명 글과 개인 키는 저장하지 않고, 다시 적용해도 바뀜이 아니다.
         doc(
             "TlsCertificate",
             "web",
-            json!({ "chain_pem": format!("subject=a\n{chain}"), "key_pem": key })
+            json!({ "chain_pem": format!("{key}\nsubject=a\n{chain}"), "key_pem": key })
         ),
     ]);
     let plan = |docs: Value| {
@@ -297,6 +314,12 @@ async fn manifests_name_the_certificates_and_keep_the_key() {
     let task = ok(admin.post("/apply", body).await)["task"].clone();
     let task = admin.wait_task(&task).await;
     assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let set = ok(admin.get("/apply-sets/s").await);
+    assert!(set.to_string().contains("BEGIN CERTIFICATE"), "{set}");
+    assert!(
+        !format!("{task}{set}").contains("PRIVATE KEY"),
+        "{task}{set}"
+    );
     let stored = env.cluster.get_by_name::<TlsCertificateSpec>("web");
     let stored = stored.unwrap().unwrap();
     let lb = ok(admin.get("/load-balancers/front?live=false").await);

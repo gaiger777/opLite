@@ -1,7 +1,7 @@
 //! 이 노드에서 도는 부하 분산 프록시 VM(계획 178-2)에 HAProxy 설정을 넣는다. 노드마다 자기 상태 사본에서 설정을 만드므로 리더가
 //! 없어도 돈다. 프록시가 말하는 `revision`이 지금 설정의 해시와 다르면(새로 켜졌거나 설정이 바뀌었으면) 보낸다.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,13 +14,13 @@ use orbivisor_driver::lb_proxy::{ProxyError, ask};
 use orbivisor_reconciler::resolve::managed_subnets;
 use orbivisor_restore::proxy::{MAX_CONFIG, ProxyNic, ProxyRequest, ProxyStatus};
 use orbivisor_types::acme::{
-    AcmeAccount, AcmeAccountSpec, Certificate, CertificateInstall, CertificateSpec, ChallengeKind,
+    AcmeAccount, AcmeAccountSpec, Certificate, CertificateInstall, ChallengeKind,
 };
 use orbivisor_types::cloud_init::ManagedNic;
 use orbivisor_types::lb_proxy::{LbCertRef, LbProxyReport, ProxyTls, haproxy_config};
 use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec, member_networks, member_nic};
 use orbivisor_types::router::{Router, RouterSpec};
-use orbivisor_types::tls_certificate::{TlsCertificate, TlsCertificateSpec};
+use orbivisor_types::tls_certificate::TlsCertificate;
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec, VmStatus};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -66,12 +66,24 @@ struct Certs {
 }
 
 impl Certs {
-    fn load(cluster: &Cluster) -> Result<Self, ClusterError> {
-        Ok(Self {
-            acme: cluster.list::<CertificateSpec>()?.1,
-            accounts: cluster.list::<AcmeAccountSpec>()?.1,
-            uploaded: cluster.list::<TlsCertificateSpec>()?.1,
-        })
+    /// `lbs`에 붙은 것만 읽는다.
+    fn load(cluster: &Cluster, lbs: &[LoadBalancer]) -> Result<Self, ClusterError> {
+        let mut out = Self::default();
+        let tls = lbs
+            .iter()
+            .flat_map(|l| &l.spec.listeners)
+            .filter_map(|l| l.tls.as_ref());
+        let used: HashSet<LbCertRef> = tls.flat_map(|t| t.certificates.clone()).collect();
+        for cert in used {
+            match cert {
+                LbCertRef::Uploaded(id) => out.uploaded.extend(cluster.get(id)?),
+                LbCertRef::Acme(id) => out.acme.extend(cluster.get(id)?),
+            }
+        }
+        if !out.acme.is_empty() {
+            out.accounts = cluster.list::<AcmeAccountSpec>()?.1;
+        }
+        Ok(out)
     }
 
     /// 부하 분산기의 TLS 자료. 아직 받지 못한 인증서는 뺀다. 받았는데 개인 키가 비어 있으면(이 노드가 저장된 비밀을 풀지 못한다)
@@ -291,7 +303,7 @@ pub async fn run(cluster: Arc<Cluster>, driver: Arc<QemuHypervisor>) {
         let Ok((_, routers)) = cluster.list::<RouterSpec>() else {
             continue;
         };
-        let Ok(certs) = Certs::load(&cluster) else {
+        let Ok(certs) = Certs::load(&cluster, &lbs) else {
             continue;
         };
         for (vm, socket) in mine {

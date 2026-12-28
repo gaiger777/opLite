@@ -86,6 +86,13 @@ impl Adapter for TlsCertificateAdapter {
         SECRETS
     }
 
+    /// 사슬과 함께 붙여 넣은 개인 키를 묶음에 남기지 않는다.
+    fn redact_declared(&self, spec: &mut Value) {
+        if let Some(chain) = spec["chain_pem"].as_str() {
+            spec["chain_pem"] = json!(clean_chain(chain));
+        }
+    }
+
     fn keeps_id_on_restore(&self) -> bool {
         true
     }
