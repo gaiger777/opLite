@@ -1,0 +1,27 @@
+nbd: do not hang in nbd-server-stop while a client is in its TLS handshake
+
+nbd_server_free() waits for the clients in aio_poll(), but the TLS handshake
+of a client is a GLib source of the default main context. If a client connects
+just before the server stops, the main loop never returns: the VM is lost. The
+old primary of a COLO pair does just that when its connection is cut.
+
+--- a/blockdev-nbd.c
++++ b/blockdev-nbd.c
+@@ -122,7 +122,16 @@
+                              NULL);
+     }
+ 
+-    AIO_WAIT_WHILE_UNLOCKED(NULL, server->connections > 0);
++    /*
++     * A client in its TLS handshake waits for a GLib source, which aio_poll()
++     * does not run. Such a client would keep us here forever.
++     */
++    while (server->connections > 0) {
++        if (!aio_poll(qemu_get_aio_context(), false) &&
++            !g_main_context_iteration(NULL, false)) {
++            g_usleep(1000);
++        }
++    }
+ 
+     if (server->tlscreds) {
+         object_unref(OBJECT(server->tlscreds));

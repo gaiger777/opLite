@@ -65,4 +65,27 @@ check "QMP commands and block drivers" "python3 '$WORK/qmp.py' $QEMU"
 # 노드가 VM을 켤 때 쓰는 것
 check "seccomp" "$QEMU -M none -sandbox on,obsolete=deny,resourcecontrol=deny,spawn=deny -display none -version"
 check "devices" "for d in virtio-blk-pci virtio-net-pci virtio-scsi-pci virtio-serial-pci virtio-mem-pci pcie-root-port; do $QEMU -device help 2>&1 | grep -q \"\\\"\$d\\\"\" || { echo \$d; exit 1; }; done"
+# TLS 악수를 시작하고 말이 없는 손님이 있어도 NBD 서버가 멈춘다(nbd-stop-handshake.patch).
+cat >"$WORK/nbd.py" <<'PY'
+import json, socket, struct, subprocess, sys, threading
+p = subprocess.Popen([sys.argv[1], "-M", "none", "-nodefaults", "-display", "none", "-qmp", "stdio",
+                      "-object", "tls-creds-anon,id=tls,endpoint=server"], stdin=-1, stdout=-1, text=True)
+def ask(cmd, **args):
+    p.stdin.write(json.dumps({"execute": cmd, "arguments": args}) + "\n"); p.stdin.flush()
+    while True:
+        r = json.loads(p.stdout.readline())
+        if "event" not in r: return r
+p.stdout.readline()
+ask("qmp_capabilities")
+r = ask("nbd-server-start", addr={"type": "inet", "data": {"host": "127.0.0.1", "port": "10809"}}, **{"tls-creds": "tls"})
+assert "return" in r, r
+s = socket.create_connection(("127.0.0.1", 10809), 5)
+s.recv(18, socket.MSG_WAITALL)
+s.sendall(struct.pack(">I", 3) + b"IHAVEOPT" + struct.pack(">II", 5, 0))
+assert struct.unpack(">QIII", s.recv(20, socket.MSG_WAITALL))[2] == 1
+t = threading.Timer(10, p.kill); t.start()
+assert ask("nbd-server-stop") == {"return": {}}
+t.cancel(); ask("quit")
+PY
+check "the NBD server stops during a TLS handshake" "python3 '$WORK/nbd.py' '$QEMU'"
 exit $FAILED
