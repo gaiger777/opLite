@@ -2574,3 +2574,68 @@ async fn clone_without_the_feature_needs_a_stopped_vm() {
     succeeded(&admin.wait_task(&task).await);
     assert!(storage.copy_sources()[0].2.is_none());
 }
+
+/// 되돌리기도 VM 수정과 같은 권한을 본다(Q-264): 스냅샷 뒤에 관리자가 뺀 네트워크·제한된 CPU 플래그·전용 CPU를 VM의
+/// 스냅샷 권한만으로 되살리지 못한다.
+#[tokio::test]
+async fn revert_needs_the_rights_for_what_it_brings_back() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (status, body) = admin
+        .post(
+            "/networks",
+            json!({ "name": "lan", "spec": { "bridge": "vmbr0" } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = admin.post("/vms", vm_request("web")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let vm: Uuid = serde_json::from_value(body["id"].clone()).unwrap();
+    let plain = body["spec"].clone();
+    let (status, body) = admin
+        .post(
+            "/tokens",
+            json!({ "name": "tenant", "scope": {
+                "privileges": ["vm.snapshot", "vm.config", "system.read"],
+                "targets": [{ "type": "object", "kind": "vm", "id": vm }],
+            } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let tenant = Client {
+        base: admin.base.clone(),
+        http: reqwest::Client::new(),
+        token: Some(body["secret"].as_str().unwrap().to_string()),
+    };
+    let put = async |spec: &Value| {
+        let (status, body) = admin.put("/vms/web", json!({ "spec": spec }), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    };
+    let mut lan = plain.clone();
+    lan["nics"] = json!([{ "network": "lan", "model": "virtio" }]);
+    let mut flags = plain.clone();
+    flags["cpu"]["flags"] = json!(["+vmx"]);
+    let mut dedicated = plain.clone();
+    dedicated["cpu"]["policy"] = json!("dedicated");
+    for (name, spec) in [("lan", &lan), ("flags", &flags), ("dedicated", &dedicated)] {
+        put(spec).await;
+        succeeded(&snapshot(&admin, "web", json!({ "name": name })).await);
+        put(&plain).await;
+        let path = format!("/vms/web/snapshots/{name}/revert");
+        let (status, body) = tenant.post(&path, Value::Null).await;
+        assert!(
+            status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND,
+            "{name}: {status} {body}"
+        );
+        let (status, task) = admin.post(&path, Value::Null).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{name}: {task}");
+        succeeded(&admin.wait_task(&task).await);
+    }
+    // 더하는 것이 없으면 VM의 권한만으로 된다.
+    put(&plain).await;
+    succeeded(&snapshot(&admin, "web", json!({ "name": "same" })).await);
+    let (status, body) = tenant
+        .post("/vms/web/snapshots/same/revert", Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+}

@@ -13,7 +13,8 @@ use std::sync::{Arc, LazyLock};
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::{DriverError, Hypervisor, Storage};
 use orbivisor_types::runtime::ImageFormat;
-use orbivisor_types::storage::{StoragePoolSpec, Volume, VolumeSpec};
+use orbivisor_types::storage::{StoragePoolSpec, Volume, VolumeSpec, is_shared};
+use orbivisor_types::task::{TaskOp, TaskSpec};
 use orbivisor_types::vm::{Vm, VmSpec};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -291,11 +292,32 @@ pub(crate) async fn clean_up(
         if vm.is_some_and(|vm| vm != record.vm) {
             continue;
         }
+        // 디스크 옮기기(계획 121)가 도는 볼륨의 기록은 그 Task가 끝난 뒤에 본다. 앞선 마이그레이션의 기록이 새 사본이 놓이는
+        // 풀을 가리킬 수 있어, 볼륨 기록이 아직 원래 풀인 동안 정리하면 새 사본을 지운다(Q-525). 끝난 것을 본 뒤에 볼륨을 읽는다.
+        match being_moved(cluster, &record) {
+            Ok(false) => {}
+            Ok(true) => continue,
+            Err(e) => {
+                tracing::warn!(task = %record.task, error = %e, "cannot read tasks");
+                continue;
+            }
+        }
         let read = || -> Result<(Option<Vm>, Vec<Volume>), ClusterError> {
             let current = cluster.get::<VmSpec>(record.vm)?;
             let mut volumes = Vec::new();
             for v in &record.volumes {
-                volumes.extend(cluster.get::<VolumeSpec>(v.id)?);
+                let Some(mut volume) = cluster.get::<VolumeSpec>(v.id)? else {
+                    continue;
+                };
+                // 공유 풀의 볼륨은 어느 노드에서나 같은 파일이다. 볼륨 기록의 노드가 비었거나 다른 노드여도 이 노드에서
+                // 지우면 진짜 디스크를 잃는다(Q-534).
+                if cluster
+                    .get_by_name::<StoragePoolSpec>(&volume.spec.pool)?
+                    .is_some_and(|p| is_shared(&p))
+                {
+                    volume.status.node = Some(me);
+                }
+                volumes.push(volume);
             }
             Ok((current, volumes))
         };
@@ -306,17 +328,6 @@ pub(crate) async fn clean_up(
                 continue;
             }
         };
-        // 옮기기 기록은 그 Task가 끝난 뒤에 본다(도는 동안은 Task가 맡는다).
-        if record.role == Role::Move {
-            match cluster.get::<orbivisor_types::task::TaskSpec>(record.task) {
-                Ok(Some(t)) if !t.status.state.is_finished() => continue,
-                Ok(_) => {}
-                Err(e) => {
-                    tracing::warn!(task = %record.task, error = %e, "cannot read task");
-                    continue;
-                }
-            }
-        }
         let volume = |id| volumes.iter().find(|v| v.id == id).cloned();
         let (mut delete, unused) = match decide(&record, me, current.as_ref(), volume, abandoned) {
             Cleanup::Keep => continue,
@@ -355,6 +366,16 @@ pub(crate) async fn clean_up(
             tracing::warn!(vm = %record.vm, error = %e, "cannot remove a migration disk record");
         }
     }
+}
+
+/// 기록의 볼륨을 옮기는 디스크 옮기기 Task가 끝나지 않았는지
+fn being_moved(cluster: &Cluster, record: &DiskRecord) -> Result<bool, ClusterError> {
+    let (_, tasks) = cluster.list::<TaskSpec>()?;
+    Ok(tasks.iter().any(|t| {
+        matches!(t.spec.op, TaskOp::VolumeMove { .. })
+            && !t.status.state.is_finished()
+            && record.volumes.iter().any(|v| v.id == t.spec.target)
+    }))
 }
 
 /// `delete` 가운데 기록 `now`에 아직 (지울 수 있게) 적힌 항목

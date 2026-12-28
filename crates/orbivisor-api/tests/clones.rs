@@ -876,7 +876,7 @@ async fn name_taken_during_the_copy_removes_volumes_and_uefi_vars() {
 }
 
 #[tokio::test]
-async fn timed_out_clone_removes_the_volumes_it_made() {
+async fn a_clone_may_take_longer_than_the_task_timeout() {
     let mut env = Env::start().await;
     let admin = env.admin().await;
     pool(&env, "local", vec![]).await;
@@ -894,12 +894,14 @@ async fn timed_out_clone_removes_the_volumes_it_made() {
         .await;
     succeeded(&admin.wait_task(&body).await);
 
-    // 복사가 끝나지 않는다(있던 스냅샷에서 복제는 시간 한도가 있다).
+    // 복사는 디스크 크기만큼 걸린다. 있던 스냅샷에서 복제해도 Task의 시간 한도로 끊지 않는다(Q-270).
     storage.pause();
-    let task = clone_and_wait(&admin, "web", json!({ "name": "web-2", "snapshot": "s1" })).await;
-    failed_with(&task, "timed out");
-    assert!(volumes_named(&env, "web-2").is_empty());
-    assert!(get_vm(&env, "web-2").is_none());
+    let (status, task) = clone(&admin, "web", json!({ "name": "web-2", "snapshot": "s1" })).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    storage.resume();
+    succeeded(&admin.wait_task(&task).await);
+    assert!(get_vm(&env, "web-2").is_some());
 }
 
 #[tokio::test]

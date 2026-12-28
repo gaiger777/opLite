@@ -67,7 +67,7 @@ pub async fn set_volume_shared(
     // 공유 볼륨의 주인은 풀이라 쓰는 VM들의 디스크 권한도 본다(계획 121 보안 검토).
     state.authz.require_shared_users(&principal, &volume.name)?;
     if volume.spec.shared == req.shared {
-        return Ok(Json(volume));
+        return Ok(Json(redacted(volume)));
     }
     let (_, vms) = state.cluster.list::<VmSpec>()?;
     let users: Vec<&Vm> = vms
@@ -157,5 +157,13 @@ pub async fn set_volume_shared(
         volume.name,
         if req.shared { "on" } else { "off" }
     ));
-    Ok(Json(volume))
+    Ok(Json(redacted(volume)))
+}
+
+/// 답에서 감싼 DEK(계획 103)를 뺀 볼륨
+fn redacted(mut volume: Volume) -> Volume {
+    if let Some(e) = volume.spec.encryption.as_mut() {
+        e.redact();
+    }
+    volume
 }

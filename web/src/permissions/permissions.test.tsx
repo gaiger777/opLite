@@ -619,3 +619,34 @@ it("creates a group from the quick card with members found by search, or hands i
     },
   });
 });
+
+it("keeps a group's labels when it is edited", async () => {
+  const group = {
+    id: "00000000-0000-0000-0000-000000000201",
+    name: "ops",
+    revision: 4,
+    labels: { team: "infra" },
+    spec: { members: [], external: [], description: "" },
+  };
+  const puts: unknown[] = [];
+  server.use(
+    http.get(apiUrl("/users"), () => HttpResponse.json({ revision: 1, items: [] })),
+    http.get(apiUrl("/realms"), () => HttpResponse.json({ revision: 1, items: [] })),
+    http.get(apiUrl("/groups"), () => HttpResponse.json({ revision: 4, items: [group] })),
+    http.put(apiUrl("/groups/:key"), async ({ request }) => {
+      puts.push(await request.json());
+      return HttpResponse.json(group);
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<GroupsPage />, { as: ADMIN, path: "/settings/groups", url: "/settings/groups" });
+  await user.click(await screen.findByRole("button", { name: /Edit/ }));
+  const dialog = await screen.findByRole("dialog");
+  await user.type(within(dialog).getByLabelText("Description"), "on call");
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(puts).toEqual([
+      { labels: { team: "infra" }, spec: { members: [], external: [], description: "on call" } },
+    ]),
+  );
+});

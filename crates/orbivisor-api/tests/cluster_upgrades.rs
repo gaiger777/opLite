@@ -5,7 +5,7 @@
 mod common;
 
 use common::Env;
-use orbivisor_types::node::CLUSTER_UPGRADE;
+use orbivisor_types::node::{CLUSTER_UPGRADE, NodeSpec};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -91,6 +91,16 @@ async fn create_and_control() {
     // 끝나지 않은 업그레이드는 하나뿐
     let (status, body) = admin.post("/cluster-upgrades", opts).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    // 그동안 노드 하나를 따로 올리지 못한다(Q-1754).
+    let mut node = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    node.status.updates = Some(Default::default());
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &node.status)
+        .await
+        .unwrap();
+    let (status, body) = admin.post("/nodes/node1/upgrade", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "upgrade_in_progress", "{body}");
     let (_, list) = admin.get("/cluster-upgrades").await;
     assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
     // 멈춰 있지 않으면 다시 시도·건너뛰기는 409

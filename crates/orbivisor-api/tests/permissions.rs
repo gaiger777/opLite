@@ -2352,3 +2352,48 @@ async fn a_custom_cluster_admin_role_still_reads_the_audit_log() {
     assert_eq!(user.get("/audit").await.0, StatusCode::OK);
     assert_eq!(user.get("/audit/verify").await.0, StatusCode::OK);
 }
+
+/// 노드·노드 그룹·보안 그룹에 건 grant는 대상이 있는 한 남고(Q-754), 대상을 지우면 함께 지워진다.
+#[tokio::test]
+async fn grants_on_nodes_and_groups_survive_the_orphan_cleanup() {
+    use orbivisor_types::authz::GrantSpec;
+    let w = world().await;
+    let cluster = &w.env.cluster;
+    let group: orbivisor_types::gpu::NodeGroup = Resource::new(
+        "racks",
+        serde_json::from_value(json!({ "nodes": [w.env.node] })).unwrap(),
+    );
+    cluster.create(&group).await.unwrap();
+    let sg: Resource<orbivisor_types::security_group::SecurityGroupSpec, _> = Resource::new(
+        "web",
+        serde_json::from_value(json!({ "rules": [] })).unwrap(),
+    );
+    cluster.create(&sg).await.unwrap();
+    let mut ids = Vec::new();
+    for (kind, id) in [
+        ("node", w.env.node),
+        ("node-group", group.id),
+        ("security-group", sg.id),
+        ("node", Uuid::now_v7()),
+    ] {
+        let g: Resource<GrantSpec, _> = Resource::new(
+            Uuid::now_v7().to_string(),
+            serde_json::from_value(json!({
+                "principal": { "type": "user", "id": w.alice_id },
+                "role": { "type": "builtin", "role": "viewer" },
+                "target": { "type": "object", "kind": kind, "id": id },
+            }))
+            .unwrap(),
+        );
+        cluster.create(&g).await.unwrap();
+        ids.push(g.id);
+    }
+    // VM을 지우면 고아 정리가 돈다.
+    let (status, body) = w.admin.delete("/vms/r1").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let left: Vec<bool> = ids
+        .iter()
+        .map(|id| cluster.get::<GrantSpec>(*id).unwrap().is_some())
+        .collect();
+    assert_eq!(left, [true, true, true, false]);
+}

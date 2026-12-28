@@ -393,6 +393,27 @@ pub(crate) async fn drop_orphans(cluster: &Cluster) -> usize {
                 .iter()
                 .map(|m| (Kind::NetworkMigration, m.id)),
         );
+        objects.extend(
+            cluster
+                .list::<orbivisor_types::security_group::SecurityGroupSpec>()?
+                .1
+                .iter()
+                .map(|g| (Kind::SecurityGroup, g.id)),
+        );
+        objects.extend(
+            cluster
+                .list::<orbivisor_types::node::NodeSpec>()?
+                .1
+                .iter()
+                .map(|n| (Kind::Node, n.id)),
+        );
+        objects.extend(
+            cluster
+                .list::<orbivisor_types::gpu::NodeGroupSpec>()?
+                .1
+                .iter()
+                .map(|g| (Kind::NodeGroup, g.id)),
+        );
         Ok::<_, orbivisor_cluster::ClusterError>((users, groups, objects, grants))
     })();
     let Ok((users, groups, objects, grants)) = found else {

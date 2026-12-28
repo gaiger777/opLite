@@ -782,3 +782,18 @@ async fn shared_lvm_reservations_hand_over_or_refuse_clearly() {
         got.1
     );
 }
+
+/// 예약 본문의 평문 cloud-init 비밀번호도 VM 만들기처럼 crypt 해시로 저장한다(Q-546).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reservations_store_the_password_hashed() {
+    let env = target().await;
+    let admin = env.admin().await;
+    let (vm, task) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut body = incoming("db", vm, task, false);
+    body["vm"]["spec"]["cloud_init"] = json!({ "user": "demo", "password": "plain-secret" });
+    let (status, got) = admin.post("/fleet/incoming", body).await;
+    assert_eq!(status, StatusCode::CREATED, "{got}");
+    let stored = env.cluster.get::<VmSpec>(vm).unwrap().unwrap();
+    let password = stored.spec.cloud_init.unwrap().password.unwrap();
+    assert!(password.starts_with("$6$"), "{password}");
+}

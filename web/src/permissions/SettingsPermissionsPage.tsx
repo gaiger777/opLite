@@ -672,7 +672,7 @@ function GroupDialog({
       await call(
         api.PUT("/groups/{key}", {
           params: { path: { key: group.id }, header: { "If-Match": group.revision } },
-          body: { spec },
+          body: { labels: group.labels, spec },
         }),
       );
     } else {

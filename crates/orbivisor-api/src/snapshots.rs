@@ -1065,6 +1065,15 @@ pub async fn revert_snapshot(
     reverted.spec.container = vm.spec.container;
     // 되돌리기가 지금보다 넓은 허용 주소를 되살리면 그 네트워크의 `network.config`(계획 139-2 — 뒤에 줄인 것을 되돌려 열지 않게)
     crate::vms::check_allowed_addresses(&state, &principal, &reverted.spec, Some(&vm.spec))?;
+    // 그 뒤에 뺀 네트워크·보안 그룹·장치, 제한된 CPU 플래그, 전용 CPU·메모리도 VM 수정처럼 권한이 있어야 되살린다(Q-264)
+    crate::vms::check_attachments(&state, &principal, &reverted.spec, Some(&vm.spec))?;
+    crate::cpu::check_flag_privilege(
+        &state,
+        &principal,
+        &reverted.spec.cpu.flags,
+        &vm.spec.cpu.flags,
+    )?;
+    crate::numa::check_privilege(&state, &principal, &reverted.spec, Some(&vm))?;
     // 꺼진 채 검증하므로 노드를 고르지 않는다(부하를 읽지 않는다).
     prepare(&state, &mut reverted, &Scorer::default())?;
     let op = TaskOp::SnapshotRevert {

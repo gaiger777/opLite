@@ -962,6 +962,63 @@ export function toSpec(
   } as VmSpec;
 }
 
+/** {@link toSpec}이 다루는 `VmSpec`의 칸(여기 있는데 결과에 없으면 사용자가 비운 것이다) */
+const FORM_FIELDS: ReadonlySet<string> = new Set<keyof VmSpec>([
+  "cpu",
+  "memory_mib",
+  "max_memory_mib",
+  "numa",
+  "hugepages",
+  "firmware",
+  "machine",
+  "folder",
+  "disks",
+  "cdroms",
+  "nics",
+  "cloud_init",
+  "node",
+  "power",
+  "restart",
+  "snapshot_schedule",
+  "replication",
+  "ha",
+  "placement",
+  "tpm",
+  "secure_boot",
+  "hardened",
+  "confidential",
+  "guest_os",
+  "guest_agent",
+  "container",
+]);
+
+/**
+ * 폼에 없는 칸을 지금 스펙(`current`)에서 그대로 옮긴 새 스펙. PUT은 스펙 전체를 바꾸므로 이렇게 하지 않으면 GPU, SCSI
+ * 컨트롤러, 노드 그룹, 디스크의 일련번호·WWN·읽기 전용이 편집할 때마다 사라진다(Q-236).
+ */
+export function keepUnedited(current: VmSpec, spec: VmSpec): VmSpec {
+  const rest = Object.fromEntries(
+    Object.entries(current).filter(([field]) => !FORM_FIELDS.has(field)),
+  );
+  const placement = { ...current.placement };
+  delete placement.pinned;
+  const instanceId = current.cloud_init?.instance_id;
+  return {
+    ...rest,
+    ...spec,
+    disks: spec.disks?.map((d) => ({
+      ...current.disks?.find((old) => old.volume === d.volume),
+      ...d,
+    })),
+    ...((spec.placement || placement.node_group) && {
+      placement: { ...placement, ...spec.placement },
+    }),
+    ...(spec.cloud_init && {
+      cloud_init: { ...(instanceId && { instance_id: instanceId }), ...spec.cloud_init },
+    }),
+  };
+}
+
 /** 서버의 `ha_capable`: 위트니스가 아니고 펜싱이 켜진 노드. HA VM은 이런 노드에서만 돈다. */
 export function haCapable(node: Node): boolean {
   return !node.spec.witness && node.status.ha != null;

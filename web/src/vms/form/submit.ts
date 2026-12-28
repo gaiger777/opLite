@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { ApiError, api, type ApiClient, call } from "@/api/client";
 import type { Vm } from "@/api/types";
 import { trackTask, waitForTask } from "@/tasks/tasks";
-import { toSpec, type VmFormValues, volumeRequest } from "@/vms/form";
+import { keepUnedited, toSpec, type VmFormValues, volumeRequest } from "@/vms/form";
 
 /** `POST /volumes` 본문 그대로 볼륨을 만들고 Task를 기다린다(VM 빌더의 `requests()` 본문 — 폼도 이 길로 보낸다). */
 export async function postVolume(
@@ -42,7 +42,7 @@ export async function updateVm(
         },
         body: {
           labels: vm.labels,
-          spec: toSpec(values, vm.spec.power ?? "stopped", sdn),
+          spec: keepUnedited(vm.spec, toSpec(values, vm.spec.power ?? "stopped", sdn)),
         },
       })
       .then((result) => {

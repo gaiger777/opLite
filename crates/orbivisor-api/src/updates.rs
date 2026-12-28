@@ -16,6 +16,7 @@ use orbivisor_types::resource::{Kind, Resource, ResourceSpec};
 use orbivisor_types::settings::{Channel, SettingsSpec};
 use orbivisor_types::subscription;
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
+use orbivisor_types::upgrade::ClusterUpgradeSpec;
 use orbivisor_types::version::{BUILD, SUITE};
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
@@ -1052,6 +1053,19 @@ pub async fn upgrade_node(
     // 요청과의 경합은 실행기가 막는다(`other_upgrade`).
     static REQUESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = REQUESTS.lock().await;
+    // 클러스터 업그레이드는 노드를 하나씩 비우며 올린다. 그사이 다른 노드를 따로 올리면 둘이 함께 멈출 수 있다.
+    if let Some(u) = state
+        .cluster
+        .list::<ClusterUpgradeSpec>()?
+        .1
+        .iter()
+        .find(|u| !u.status.state.is_finished())
+    {
+        return Err(ApiError::conflict(
+            "upgrade_in_progress",
+            format!("cluster upgrade {:?} has not finished", u.name),
+        ));
+    }
     let (_, tasks) = state.cluster.list::<TaskSpec>()?;
     if let Some(task) = tasks
         .iter()

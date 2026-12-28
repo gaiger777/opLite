@@ -1007,7 +1007,11 @@ fn check_cdrom_node(
 /// cloud-init 비밀번호를 저장할 모양으로 바꾼다: crypt 해시는 그대로, 평문은 SHA-512 crypt(무작위 솔트 16자),
 /// [`PASSWORD_MASK`]는 저장된 VM(`current`)의 해시(없으면 400). 검증([`VmSpec::validate`]) 뒤에 부른다. `crypt`가
 /// 거짓이면(미리 확인) 평문을 그대로 둔다.
-fn hash_password(spec: &mut VmSpec, current: Option<&Vm>, crypt: bool) -> Result<(), ApiError> {
+pub(crate) fn hash_password(
+    spec: &mut VmSpec,
+    current: Option<&Vm>,
+    crypt: bool,
+) -> Result<(), ApiError> {
     let Some(password) = spec.cloud_init.as_mut().and_then(|c| c.password.as_mut()) else {
         return Ok(());
     };

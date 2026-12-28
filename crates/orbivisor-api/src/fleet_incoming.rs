@@ -466,6 +466,8 @@ async fn plan(
         }
     }
     let mut vm = placed.ok_or(last)?;
+    // 미리 확인처럼 놓아 봤으므로 평문 cloud-init 비밀번호가 그대로다. 저장할 모양(crypt 해시)으로 바꾼다(Q-546).
+    crate::vms::hash_password(&mut vm.spec, None, true)?;
     if !live {
         vm.spec.power = PowerState::Stopped;
     }

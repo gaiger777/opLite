@@ -23,7 +23,8 @@ use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{FEATURES, Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{ImageFormat, VmRuntimeSpec};
-use orbivisor_types::storage::{Volume, VolumePhase, VolumeSpec};
+use orbivisor_types::storage::{StoragePoolSpec, Volume, VolumePhase, VolumeSpec};
+use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
 use orbivisor_types::vm::{DiskMove, MigrationStatus, Vm, VmPhase, VmSpec};
 use reqwest::StatusCode;
 use serde_json::json;
@@ -1460,4 +1461,98 @@ async fn a_secondary_keeps_the_hardware_it_started_with() {
     hw.disks[0].volume = "root-ft".into();
     hw.host_placement = Some(placement(s.env.node));
     assert_eq!(s.env.hv.saved_hardware(vm.id), Some(hw));
+}
+
+/// 공유 풀의 볼륨은 어느 노드에서나 같은 파일이다(Q-534). 확정 뒤 받은 기록이 남아 있고 볼륨 기록의 노드가 비었거나 다른
+/// 노드여도, VM이 이 노드에 없어도 정리는 기록만 지운다.
+#[tokio::test]
+async fn sweep_keeps_the_disks_of_shared_pools() {
+    let mut s = setup().await;
+    let data = s.local_disk().await;
+    let cluster = s.env.cluster.clone();
+    let mut pool = cluster
+        .get_by_name::<StoragePoolSpec>("local")
+        .unwrap()
+        .unwrap();
+    pool.spec.shared = true;
+    cluster
+        .update_spec(pool.id, None, pool.labels.clone(), &pool.spec)
+        .await
+        .unwrap();
+    s.storage.place(data, LOCAL_SIZE);
+    s.sweep_often().await;
+    for node in [None, Some(Uuid::now_v7())] {
+        let mut volume = cluster.get::<VolumeSpec>(data).unwrap().unwrap();
+        volume.status.node = node;
+        cluster
+            .update_status::<VolumeSpec>(data, &volume.status)
+            .await
+            .unwrap();
+        let task = Uuid::now_v7();
+        s.write_record(s.vm, task, data, true);
+        let deadline = std::time::Instant::now() + common::WAIT;
+        while s.record(task).is_some() {
+            assert!(std::time::Instant::now() < deadline, "record left");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(s.storage.has_file(data), "deleted with node {node:?}");
+        assert!(s.storage.deleted().is_empty());
+    }
+}
+
+/// 끝난 마이그레이션의 받은 기록이 남은 채 디스크를 그 풀로 되옮기는 동안(볼륨 기록은 아직 원래 풀) 정리는 새 사본을 지우지
+/// 않는다(Q-525). 옮기기가 끝나면 기록만 지운다.
+#[tokio::test]
+async fn sweep_leaves_a_disk_being_moved_alone() {
+    let mut s = setup().await;
+    let data = s.local_disk().await;
+    let cluster = s.env.cluster.clone();
+    let node = s.env.node;
+    let set_pool = async |pool: &str| {
+        let mut v = cluster.get::<VolumeSpec>(data).unwrap().unwrap();
+        v.spec.pool = pool.into();
+        v.status.node = Some(node);
+        cluster
+            .update_spec(data, None, v.labels.clone(), &v.spec)
+            .await
+            .unwrap();
+        cluster
+            .update_status::<VolumeSpec>(data, &v.status)
+            .await
+            .unwrap();
+    };
+    set_pool("nas").await;
+    // 다른 노드의 Task라 이 노드의 실행기는 돌리지 않는다.
+    let mut moving: Task = Resource::new(
+        "move",
+        TaskSpec {
+            op: TaskOp::VolumeMove {
+                pool: "local".into(),
+            },
+            target: data,
+            node: s.source,
+        },
+    );
+    moving.status = TaskStatus::record(TaskState::Running, None);
+    cluster.create(&moving).await.unwrap();
+    s.storage.place(data, LOCAL_SIZE);
+    let migration = Uuid::now_v7();
+    s.write_record(s.vm, migration, data, true);
+    s.sweep_often().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(s.storage.has_file(data));
+    assert!(s.record(migration).is_some());
+
+    set_pool("local").await;
+    moving.status.state = TaskState::Succeeded;
+    cluster
+        .update_status::<TaskSpec>(moving.id, &moving.status)
+        .await
+        .unwrap();
+    let deadline = std::time::Instant::now() + common::WAIT;
+    while s.record(migration).is_some() {
+        assert!(std::time::Instant::now() < deadline, "record left");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(s.storage.has_file(data));
 }

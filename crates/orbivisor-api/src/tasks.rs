@@ -1239,11 +1239,11 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::VmFleetMove { .. }
             // 꺼서 옮기기(계획 94-5)는 끄기·켜기마다 한도가 있고 노드를 바꾼 뒤 버리면 VM이 꺼진 채 남는다.
             | TaskOp::VmMoveCold { .. }
-            // 임시 스냅샷에서 복제(계획 157)는 디스크 크기만큼 복사한다.
-            | TaskOp::VmClone { auto_snapshot: true, .. }
+            // 복제는 디스크 크기만큼 복사한다.
+            | TaskOp::VmClone { .. }
             // 디스크 옮기기(계획 121)도 디스크 크기만큼 복사한다(라이브는 마이그레이션처럼 멈춤 한도가 있다).
             | TaskOp::VolumeMove { .. }
-    ) || task.spec.op.needs_clone_many()
+    )
         || task.spec.op.is_ceph()
         || task.spec.op.is_sdn()
         // 저장소 Task(계획 68)는 저장소 크기만큼 읽고 쓴다(S3는 다시 하기 60초를 품는다).

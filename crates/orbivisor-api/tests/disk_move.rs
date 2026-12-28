@@ -482,3 +482,35 @@ async fn encrypted_moves_wait_for_every_node_to_know_them() {
     assert_eq!(status, StatusCode::OK, "{plan}");
     assert_eq!(plan["problems"], json!([]), "{plan}");
 }
+
+/// 공유 바꾸기의 답에도 감싼 DEK가 없다(Q-161) — 바뀐 것이 없을 때도.
+#[tokio::test]
+async fn changing_sharing_does_not_show_the_wrapped_key() {
+    let (env, _) = setup().await;
+    let admin = env.admin().await;
+    let mut v = volume(&env, "quorum");
+    v.spec.encryption = Some(
+        serde_json::from_value(json!({
+            "provider": "main", "kek_id": "k1", "wrapped": "c2VjcmV0", "nonce": "bm9uY2U=",
+        }))
+        .unwrap(),
+    );
+    v.spec.shared = true;
+    env.cluster
+        .update_spec(v.id, None, v.labels.clone(), &v.spec)
+        .await
+        .unwrap();
+    for shared in [true, false] {
+        let (status, body) = admin
+            .put("/volumes/quorum/shared", json!({ "shared": shared }), None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["spec"]["encryption"]["kek_id"], "k1", "{body}");
+        let text = body.to_string();
+        assert!(
+            !text.contains("c2VjcmV0") && !text.contains("bm9uY2U="),
+            "{body}"
+        );
+    }
+    assert_eq!(volume(&env, "quorum").spec.encryption, v.spec.encryption);
+}
