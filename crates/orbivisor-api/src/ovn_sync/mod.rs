@@ -75,6 +75,8 @@ const OBSERVE_EVERY: Duration = Duration::from_secs(10);
 /// 다시 세운 중앙에서 northd가 NB를 SB에 옮기기를 한 차례에 기다리는 시간과, 다 채우지 못했을 때 다시 맞추는 간격(계획 186)
 const FILL_WAIT: Duration = Duration::from_secs(10);
 const FILL_RETRY: Duration = Duration::from_secs(2);
+/// 객체 하나가 NB에 끝내 들어가지 않아도 이만큼 맞춘 뒤에는 노드들을 옮긴다: 그 하나 때문에 모두가 죽은 중앙에 매이지 않게(계획 186)
+const FILL_ROUNDS: u32 = 5;
 
 /// 리더 OvnSync가 읽은 SDN 관찰(계획 67 §11 `SdnObservations`). 같은 프로세스의 경보 엔진이 읽는다(Raft에 쓰지 않음).
 /// OvnSync 설정을 복제한 모든 곳(API 상태·OvnSync)이 같은 칸을 나눈다.
@@ -310,6 +312,8 @@ pub struct OvnSyncer {
     leaving: acl::LeavingMembers,
     /// 다시 세운 중앙을 아직 다 채우지 못했다(계획 186 — 곧 다시 맞춘다).
     filling: bool,
+    /// 채우기를 시작한 뒤 NB를 끝까지 쓴 차례의 수
+    fill_rounds: u32,
 }
 
 impl OvnSyncer {
@@ -323,6 +327,7 @@ impl OvnSyncer {
             seen_nodes: HashMap::new(),
             leaving: acl::LeavingMembers::default(),
             filling: false,
+            fill_rounds: 0,
         }
     }
 
@@ -366,6 +371,9 @@ impl OvnSyncer {
             Err(e) => return SyncOutcome::Skipped(e.to_string()),
         };
         self.filling = sdn.status.filling;
+        if !self.filling {
+            self.fill_rounds = 0;
+        }
         let index = cluster.revision();
         let (networks, vms, nodes) = match (
             cluster.list::<NetworkSpec>(),
@@ -513,10 +521,13 @@ impl OvnSyncer {
         }
         if self.filling
             && let Ok(done) = &result
-            && done.error.is_none()
-            && !done.deferred
+            && !done.stopped
         {
-            self.filling = !self.filled(&sdn).await;
+            self.fill_rounds += 1;
+            let whole = done.error.is_none() && !done.deferred;
+            if whole || self.fill_rounds >= FILL_ROUNDS {
+                self.filling = !self.filled(&sdn).await;
+            }
         }
         match result {
             Ok(done) => SyncOutcome::Synced {
@@ -664,6 +675,7 @@ impl OvnSyncer {
                         "{}: the northbound DB changed while syncing ({e})",
                         batch.key
                     ));
+                    done.stopped = true;
                     break;
                 }
                 Err(e @ (OvsdbError::Op { .. } | OvsdbError::Rpc { .. })) => {
@@ -672,6 +684,7 @@ impl OvnSyncer {
                 }
                 Err(e) => {
                     // 연결이 끊겼다.
+                    done.stopped = true;
                     done.failed += plan.len() - i;
                     errors.push(format!("{}: {e}", batch.key));
                     break;
@@ -686,7 +699,10 @@ impl OvnSyncer {
                     bumped = true;
                     global = Some(bumped_global(global, ids, &results, true));
                 }
-                Err(e) => errors.push(format!("NB_Global: {e}")),
+                Err(e) => {
+                    done.stopped = true;
+                    errors.push(format!("NB_Global: {e}"));
+                }
             }
         }
         if bumped {
@@ -809,6 +825,8 @@ struct Done {
     transactions: usize,
     operations: usize,
     failed: usize,
+    /// 묶음 하나의 거절이 아니라 연결 끊김·펜싱으로 도중에 멈췄다.
+    stopped: bool,
     error: Option<String>,
 }
 

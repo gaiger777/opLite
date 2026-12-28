@@ -21,8 +21,8 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::status::{
-    ClusterStatus, OvsInterface, SslConfig, major_minor, parse_cluster_status, parse_external_ids,
-    parse_interfaces, parse_ssl, parse_table, parse_tunnels_down, parse_version,
+    ClusterStatus, OvsInterface, SslConfig, Tunnels, major_minor, parse_cluster_status,
+    parse_external_ids, parse_interfaces, parse_ssl, parse_table, parse_tunnels, parse_version,
 };
 use super::units::{
     Db, LEGACY_UNIT_PREFIX, NORTHD_UNIT, UNIT_PREFIX, db_unit, is_managed, legacy_unit,
@@ -1943,8 +1943,8 @@ impl OvnHost {
         parse_interfaces(&out.stdout).map_err(OvnError::Command)
     }
 
-    /// 터널 BFD가 끊긴 상대의 Geneve 주소(계획 186). `known`은 지난번 답([`parse_tunnels_down`]). OVS가 없으면 비어 있다.
-    pub async fn tunnels_down(&self, known: &[IpAddr]) -> Result<Vec<IpAddr>, OvnError> {
+    /// 터널 BFD(계획 186). `known`은 지난번에 끊겼던 상대([`parse_tunnels`])로, OVS를 읽은 **뒤에** 부른다. OVS가 없으면 비어 있다.
+    pub async fn tunnels(&self, known: impl FnOnce() -> Vec<IpAddr>) -> Result<Tunnels, OvnError> {
         let args = [
             "--format=json",
             "--columns=options,bfd_status",
@@ -1953,8 +1953,8 @@ impl OvnHost {
             "type=geneve",
         ];
         match self.run_optional(&Cmd::new("ovs-vsctl", &args)).await? {
-            Some(out) => parse_tunnels_down(&out.stdout, known).map_err(OvnError::Command),
-            None => Ok(Vec::new()),
+            Some(out) => parse_tunnels(&out.stdout, &known()).map_err(OvnError::Command),
+            None => Ok(Tunnels::default()),
         }
     }
 

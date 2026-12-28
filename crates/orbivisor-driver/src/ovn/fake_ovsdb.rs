@@ -327,6 +327,8 @@ pub struct FakeState {
     pub echo_replies: usize,
     /// 받은 연결 수
     pub accepted: usize,
+    /// 이 글이 든 연산을 거절한다(제약 위반을 흉내).
+    pub reject: Option<String>,
 }
 
 impl FakeState {
@@ -342,6 +344,7 @@ impl FakeState {
             probe: None,
             echo_replies: 0,
             accepted: 0,
+            reject: None,
         }
     }
 
@@ -635,7 +638,19 @@ fn transact(s: &mut FakeState, params: &Value) -> Result<Value, String> {
     let mut results = Vec::new();
     let mut changed = false;
     for (i, op) in ops.iter().enumerate() {
-        match run_op(&mut tables, &mut named, op) {
+        let rejected = s
+            .reject
+            .as_ref()
+            .is_some_and(|r| op.to_string().contains(r.as_str()));
+        let done = if rejected {
+            Err(op_error(
+                "constraint violation",
+                "rejected by the test".into(),
+            ))
+        } else {
+            run_op(&mut tables, &mut named, op)
+        };
+        match done {
             Ok((r, wrote)) => {
                 changed |= wrote;
                 results.push(r);

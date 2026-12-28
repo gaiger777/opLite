@@ -1095,6 +1095,7 @@ impl State {
                     s.raft_peers.clear();
                 }
                 if !sdn::failover_ready(&self.cluster, &self.name) {
+                    s.tunnels_up.clear();
                     s.tunnels_down.clear();
                 }
                 s

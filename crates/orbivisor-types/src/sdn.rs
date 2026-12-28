@@ -534,6 +534,10 @@ pub struct NodeSdn {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(value_type = Vec<String>, default))]
     pub tunnels_down: Vec<IpAddr>,
+    /// 터널 BFD가 이어진 상대의 Geneve 주소(이름 순, 계획 186). BFD를 켜지 않은 상대는 두 목록 어디에도 없다. 비면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<String>, default))]
+    pub tunnels_up: Vec<IpAddr>,
 }
 
 /// 노드 OVN TLS가 무엇을 믿고 무엇을 내미는지(`NodeSdn.ovn_tls`). 클러스터 CA로 돌던 OVN을 OVN 전용 CA로 끊김 없이 옮기는
@@ -1619,6 +1623,7 @@ mod tests {
             peers: Vec::new(),
             raft_peers: vec![ip("10.0.0.3")],
             tunnels_down: vec![ip("10.0.0.4")],
+            tunnels_up: vec![ip("10.0.0.5")],
             chassis: ChassisState::Ready,
             ovn_version: Some("24.03.4".into()),
             ovs_version: Some("3.3.0".into()),

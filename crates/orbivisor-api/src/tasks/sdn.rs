@@ -1285,7 +1285,8 @@ impl Run<'_> {
 
     /// `sdn-central-rebuild`(계획 186): 죽은 하나뿐인 중앙 대신 이 노드에 새 NB·SB 클러스터를 세운다. 다 서고 옛 중앙이 여전히
     /// 꺼져 있을 때만 중앙 목록·클러스터 id를 한 번에 바꾸고 `filling`을 세운다 — 리더 OvnSync가 NB를 채운 뒤 노드들이 옮겨
-    /// 온다. 실패하면 만든 것을 치워 앞 상태 그대로다.
+    /// 온다. 세우지 못하면 만든 것을 치워 앞 상태 그대로다. 바꾸기가 실패하면 치우지 않는다: 쓴 것이 늦게 적용될 수 있어, 이
+    /// Task가 끝난 뒤 에이전트가 과반에게 확인하고 치운다.
     async fn rebuild_central(&self) -> Result<Option<String>, String> {
         self.require_slot()?;
         let old = match self.status().centrals.as_slice() {
@@ -1301,27 +1302,34 @@ impl Run<'_> {
         let warnings = self.check(true).await?;
         self.install(true).await?;
         self.write_tls(true).await?;
-        if let Err(e) = self.replace_central(&old, address).await {
-            return Err(match self.retire_unlisted().await {
-                Ok(()) => e,
-                Err(why) => format!("{e}; cannot remove the unused OVN databases: {why}"),
-            });
-        }
+        let cids = match self.new_central(&old, address).await {
+            Ok(cids) => cids,
+            Err(e) => {
+                return Err(match self.retire_unlisted().await {
+                    Ok(()) => e,
+                    Err(why) => format!("{e}; cannot remove the unused OVN databases: {why}"),
+                });
+            }
+        };
+        self.replace_central(&old, address, cids).await?;
         Ok(join_warnings(warnings))
     }
 
-    /// 새 NB·SB를 세우고 중앙을 `old`에서 이 노드로 바꾼다.
-    async fn replace_central(&self, old: &SdnCentral, address: IpAddr) -> Result<(), String> {
+    /// `old`를 대신할 새 NB·SB를 이 노드에 세운다. 그 클러스터 id
+    async fn new_central(
+        &self,
+        old: &SdnCentral,
+        address: IpAddr,
+    ) -> Result<[Option<Uuid>; 2], String> {
         self.stage("creating-cluster").await;
-        let mut cids = Vec::new();
-        for db in Db::ALL {
-            let cid = self
+        let mut cids = [None; 2];
+        for (db, cid) in Db::ALL.into_iter().zip(&mut cids) {
+            *cid = self
                 .host
                 .create_cluster(db, address)
                 .await
                 .map_err(|e| e.to_string())?;
             self.host.commit_db(db).map_err(|e| e.to_string())?;
-            cids.push(cid);
         }
         self.start(address, &[address]).await?;
         self.stage("waiting-for-leader").await;
@@ -1329,10 +1337,20 @@ impl Run<'_> {
             self.host.wait_leader(db).await.map_err(|e| e.to_string())?;
         }
         self.still_down(old).await?;
+        Ok(cids)
+    }
+
+    /// 중앙을 `old`에서 이 노드의 새 클러스터 `cids`로 바꾼다.
+    async fn replace_central(
+        &self,
+        old: &SdnCentral,
+        address: IpAddr,
+        cids: [Option<Uuid>; 2],
+    ) -> Result<(), String> {
         let me = self.me.id;
         let lockdown = self.sdn.spec.lockdown;
         let mut replaced = false;
-        update_sdn(&self.ctx.cluster, |s| {
+        let result = update_sdn(&self.ctx.cluster, |s| {
             replaced = s.centrals.as_slice() == std::slice::from_ref(old)
                 && s.pending.as_ref().is_some_and(|p| p.task == self.task);
             if !replaced {
@@ -1347,11 +1365,22 @@ impl Run<'_> {
             }
             true
         })
-        .await?;
-        if !replaced {
-            return Err("the OVN centrals changed while this task ran".into());
+        .await;
+        if result.is_ok() && replaced {
+            return Ok(());
         }
-        Ok(())
+        // 응답만 잃고 적용되었을 수 있다(다시 보낸 것은 리비전이 달라 거절된다).
+        let cluster = &self.ctx.cluster;
+        if cluster.read_index(Duration::from_secs(10)).await.is_ok()
+            && let Ok(Some(sdn)) = cluster.get_by_name::<SdnSpec>(SDN_NAME)
+            && sdn.status.centrals.iter().any(|c| c.node == me)
+            && [sdn.status.nb_cid, sdn.status.sb_cid] == cids
+        {
+            return Ok(());
+        }
+        Err(result
+            .err()
+            .unwrap_or_else(|| "the OVN centrals changed while this task ran".into()))
     }
 
     /// 옛 중앙 `old`가 여전히 꺼져 있고 그 SB가 답하지 않는지 본다. 답하면 데몬만 멈춘 것이라 새로 세우면 SDN이 둘로 갈린다.
@@ -1433,6 +1462,11 @@ impl Run<'_> {
         }
         if listed && centrals.len() <= 1 {
             return Err("the last OVN central node cannot be removed".into());
+        }
+        // 다른 노드에 다시 세워진 옛 중앙(계획 186): 떠날 클러스터가 없으므로 멈추고 이름만 바꾼다.
+        if !listed && self.host.has_replaced_db(known_cids(self.status())).await {
+            self.retire_unlisted().await?;
+            return Ok(None);
         }
         self.stage("checking").await;
         self.host.check_platform().map_err(|e| e.to_string())?;

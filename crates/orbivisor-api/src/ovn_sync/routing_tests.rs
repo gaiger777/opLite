@@ -343,11 +343,11 @@ fn a_dead_gateway_node_leaves_the_group_and_comes_back() {
         "터널은 살아 있다"
     );
     nodes[1].status.sdn.as_mut().unwrap().tunnels_down = vec![IpAddr::from([10, 0, 0, 1])];
-    assert_eq!(chassis(&nodes), [n2.clone()]);
+    assert_eq!(chassis(&nodes), std::slice::from_ref(&n2));
     // 남은 노드가 이 physnet을 갖고 있지 않으면 빼지 않는다.
     let mut alone = nodes.clone();
     alone[1].status.sdn.as_mut().unwrap().physnets.clear();
-    assert_eq!(chassis(&alone), [n1.clone()]);
+    assert_eq!(chassis(&alone), std::slice::from_ref(&n1));
     nodes[0].status.online = true;
     assert_eq!(chassis(&nodes), [n1, n2]);
 }

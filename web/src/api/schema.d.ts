@@ -27833,6 +27833,8 @@ export interface components {
              *     켠다. 꺼진 터널은 마지막 답을 잇는다. 비면 쓰지 않는다.
              */
             tunnels_down?: string[];
+            /** @description 터널 BFD가 이어진 상대의 Geneve 주소(이름 순, 계획 186). BFD를 켜지 않은 상대는 두 목록 어디에도 없다. 비면 쓰지 않는다. */
+            tunnels_up?: string[];
         };
         /** @description 노드의 SDN 설정(`NodeSpec.sdn`, 계획 66 §7). 관리자가 노드 쓰기(`cluster.admin`)로 바꾼다. */
         NodeSdnConfig: {

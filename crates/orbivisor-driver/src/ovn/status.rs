@@ -1,7 +1,8 @@
 //! OVN·OVS 명령 출력 해석(계획 65): `ovs-appctl cluster/status`, 판(`--version`), `ovs-vsctl --format=json` 표,
 //! `ovs-vsctl get-ssl`. 고정물(`fixtures/`)은 Ubuntu 24.04의 OVN 24.03.8·OVS 3.3.9에서 받은 실제 출력이다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 
 use orbivisor_types::sdn::RaftRole;
 use serde_json::Value;
@@ -296,31 +297,44 @@ pub fn parse_external_ids(json: &[u8]) -> Result<BTreeMap<String, String>, Strin
     Ok(row.get("external_ids").map(atom_map).unwrap_or_default())
 }
 
-/// `ovs-vsctl --format=json --columns=options,bfd_status find Interface type=geneve`에서 BFD가 끊긴 상대 주소(이름 순).
-/// `known`은 지난번 답이다: OVN은 후보가 하나 남은 그룹의 BFD를 끄므로(`bfd_status`가 빈다) 죽은 노드를 후보에서 빼면 끊김을 더
-/// 볼 수 없다. BFD가 꺼진 터널은 지난번 답을 잇고, 다시 이어진 것을 볼 때 지운다.
-pub fn parse_tunnels_down(
-    json: &[u8],
-    known: &[std::net::IpAddr],
-) -> Result<Vec<std::net::IpAddr>, String> {
-    let mut down: Vec<_> = parse_table(json)?
-        .iter()
-        .filter_map(|row| {
-            let ip = atom_map(row.get("options")?)
-                .get("remote_ip")?
-                .parse()
-                .ok()?;
-            let status = row.get("bfd_status").map(atom_map).unwrap_or_default();
-            match status.get("state") {
-                Some(state) => state == "down",
-                None => known.contains(&ip),
+/// 터널 BFD가 이어진 상대와 끊긴 상대의 Geneve 주소(계획 186, 이름 순). BFD를 켜지 않은 상대는 어디에도 없다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tunnels {
+    pub up: Vec<IpAddr>,
+    pub down: Vec<IpAddr>,
+}
+
+/// `ovs-vsctl --format=json --columns=options,bfd_status find Interface type=geneve`의 터널 BFD.
+/// `known`은 지난번에 끊겼던 상대다. 죽은 노드를 후보에서 빼면 OVN이 후보가 하나 남은 그룹의 BFD를 끄고(`bfd_status`가 빈다),
+/// 다시 세운 중앙으로 옮기면 터널까지 지워 끊김을 더 볼 수 없다. BFD 상태가 없는 상대는 지난번 답을 잇는다.
+pub fn parse_tunnels(json: &[u8], known: &[IpAddr]) -> Result<Tunnels, String> {
+    let mut up = BTreeSet::new();
+    let mut down: BTreeSet<IpAddr> = known.iter().copied().collect();
+    for row in parse_table(json)? {
+        let Some(ip) = row
+            .get("options")
+            .and_then(|o| atom_map(o).get("remote_ip")?.parse().ok())
+        else {
+            continue;
+        };
+        let status = row.get("bfd_status").map(atom_map).unwrap_or_default();
+        match status.get("state").map(String::as_str) {
+            Some("down") => {
+                down.insert(ip);
             }
-            .then_some(ip)
-        })
-        .collect();
-    down.sort();
-    down.dedup();
-    Ok(down)
+            Some(state) => {
+                down.remove(&ip);
+                if state == "up" {
+                    up.insert(ip);
+                }
+            }
+            None => {}
+        }
+    }
+    Ok(Tunnels {
+        up: up.into_iter().collect(),
+        down: down.into_iter().collect(),
+    })
 }
 
 /// OVS `Interface` 행 하나
@@ -393,14 +407,16 @@ mod tests {
             [["map",[["key","flow"],["remote_ip","10.0.0.3"]]],["map",[]]],
             [["map",[["key","flow"],["remote_ip","10.0.0.1"]]],["map",[["state","down"]]]]
         ],"headings":["options","bfd_status"]}"#;
-        let want: Vec<std::net::IpAddr> =
-            ["10.0.0.1", "10.0.0.9"].map(|a| a.parse().unwrap()).into();
-        assert_eq!(parse_tunnels_down(json, &[]).unwrap(), want);
-        let known = ["10.0.0.2", "10.0.0.3", "10.0.0.4"].map(|a| a.parse().unwrap());
-        let want: Vec<std::net::IpAddr> = ["10.0.0.1", "10.0.0.3", "10.0.0.9"]
-            .map(|a| a.parse().unwrap())
-            .into();
-        assert_eq!(parse_tunnels_down(json, &known).unwrap(), want);
+        let ips = |v: &[&str]| -> Vec<IpAddr> { v.iter().map(|a| a.parse().unwrap()).collect() };
+        let got = parse_tunnels(json, &[]).unwrap();
+        assert_eq!(got.down, ips(&["10.0.0.1", "10.0.0.9"]));
+        assert_eq!(got.up, ips(&["10.0.0.2"]));
+        // 다시 이어진 `.2`는 지우고, BFD가 꺼진 `.3`과 터널이 지워진 `.4`(다시 세운 중앙은 죽은 노드를 모른다)는 잇는다.
+        let known = ips(&["10.0.0.2", "10.0.0.3", "10.0.0.4"]);
+        assert_eq!(
+            parse_tunnels(json, &known).unwrap().down,
+            ips(&["10.0.0.1", "10.0.0.3", "10.0.0.4", "10.0.0.9"])
+        );
     }
 
     /// 처음 만든 클러스터의 하나뿐인 서버는 리더다.

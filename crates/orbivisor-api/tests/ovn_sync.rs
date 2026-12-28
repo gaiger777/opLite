@@ -766,3 +766,36 @@ async fn filling_ends_only_after_northd_copied_the_nb() {
     );
     assert!(!read().status.filling);
 }
+
+/// 객체 하나가 NB에 끝내 들어가지 않아도 몇 차례 뒤에는 `filling`을 지운다: 노드들이 죽은 중앙에 매이지 않게(계획 186).
+#[tokio::test]
+async fn one_rejected_object_does_not_hold_the_filling_forever() {
+    let ovn = Ovn::start().await;
+    ovn.sdn(SdnPhase::Ready).await;
+    ovn.network("good").await;
+    let bad = ovn.network("bad").await;
+    ovn.nb.with(|n| n.reject = Some(bad.id.to_string()));
+    let cluster = &ovn.env.cluster;
+    let read = || {
+        let sdn = cluster.get_by_name::<SdnSpec>(SDN_NAME);
+        sdn.unwrap().unwrap()
+    };
+    let sdn = read();
+    let mut status = sdn.status.clone();
+    status.filling = true;
+    let r = cluster.update_status::<SdnSpec>(sdn.id, &status);
+    r.await.unwrap();
+    let mut s = ovn.syncer();
+    for _ in 0..4 {
+        let outcome = s.sync().await;
+        assert!(
+            matches!(outcome, SyncOutcome::Synced { failed: 1, .. }),
+            "{outcome:?}"
+        );
+        assert!(read().status.filling);
+    }
+    ovn.nb.with(|n| n.northd_copied());
+    s.sync().await;
+    assert!(!read().status.filling);
+    assert_eq!(ovn.switches().len(), 1);
+}
