@@ -1,6 +1,6 @@
 # ceph-keys
 
-> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 131 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 storage · 계보 계획 131, 181 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
 
 ## Purpose
 
@@ -587,7 +587,7 @@ CLI는 `ceph key rotate`와 `ceph key revoke`가 만든 Task를 `--no-wait`가 �
     끊긴 노드라면 그 VM의 세션이 목록에 없을 수 있고, 그때 옛 키를 지우면 노드가 돌아와도 그 VM이 다시 붙지 못할 수 있다. 모니터가 끊긴 세션을
     언제 빼는지는 확인하지 않았다. 앵커 — `crates/orbivisor-api/src/tasks/ceph/keys.rs::revoke_key`.
   - 의문: 매니페스트로 선언한 관리 풀을 키 교체 뒤에 다시 적용할 수 있는지. `StoragePool` 매니페스트의 `backend.user`가 옛 이름이면 미리 확인이
-    `backend` 전체(iSCSI의 CHAP·포털만 뺀다)를 견주어 `immutable` 문제를 낸다. 키 교체를 염두에 둔 처리는 찾지 못했고, 적용 묶음의 드리프트로도
+    `backend` 전체(iSCSI의 CHAP·추가 포털과 NVMe의 인증·포털을 뺀다)를 견주어 `immutable` 문제를 낸다. 키 교체를 염두에 둔 처리는 찾지 못했고, 적용 묶음의 드리프트로도
     잡히는지는 따라가지 않았다. 앵커 — `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::fixed_backend`.
   - 켜진 VM이 옛 이름으로 계속 도는 것은 Task가 VM을 건드리지 않고 옛 키를 Ceph에 남긴다는 것까지만 코드로 확인했다. 도는 QEMU가 다시 붙을 때의
     동작은 Ceph 쪽 일이라 보지 않았다.

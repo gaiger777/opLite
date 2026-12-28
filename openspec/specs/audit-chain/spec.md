@@ -1,6 +1,6 @@
 # audit-chain
 
-> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 127, 151, 171 · 안내서 `docs/guide/access.md#감사-로그`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 access · 계보 계획 127, 151, 171 · 안내서 `docs/guide/access.md#감사-로그`
 
 ## Purpose
 
@@ -904,7 +904,8 @@ CLI는 `audit verify --path`를 받으면 서버에 묻지 않고 준 파일 하
   - 409 `cluster_upgrading`의 공통 판정과 기능 알리기 — `version-compat`, `GET /nodes`의 거르기와 `status.audit` 밖의 칸 — `nodes`, 루트 권한의 셈 — `effective-permissions`
   - 클러스터에서 빠지기와 합류 — `cluster-membership`, 상태 백업을 되살리는 절차 — `cluster-restore`, 보안 기준 점검(감사 사슬을 보는 항목은 없다) — `security-baseline`
   - 노드 사이 연결의 인증(멤버가 아닌 노드의 확인 요청은 거절된다) — 가진 capability가 없다(대장 `Q-28`)
-- **남은 의문**(`Q-890`은 모의 노드로 재현, 나머지는 코드 대조):
+- **경보 규칙** `Q-890`에서 빠졌던 `default-audit-chain-broken`은 기능을 늦게 알려도 추가된다(`crates/orbivisor-api/tests/alerts.rs::defaults_of_a_late_feature_are_still_added`).
+- **남은 의문**(코드 대조):
   - 결함 의심(확신 높음): 읽지 못하는 로그 파일이 하나 있으면 그 노드는 깨짐도 경보도 새로 남기지 않는다. 지금 동작 — 파일 하나의 열기·읽기 오류가 확인 전체를 오류로 끝내, 다른 파일에서 찾은 문제까지 버린다. 첫 읽기가
     문제를 찾았어도 다시 읽기가 오류면 같다. `GET /audit/verify`는 `unreachable`이고 자기 확인은 경고 로그뿐이다. 의심하는 까닭 — `Writer::resume`의 주석은 읽지 못하는 파일도 확인이 문제로 알린다고 하고, 보통 파일이
     아닌 것은 실제로 그렇게 알린다. 앵커 —
@@ -912,10 +913,6 @@ CLI는 `audit verify --path`를 받으면 서버에 묻지 않고 준 파일 하
   - 결함 의심(확신 중간): 디스크에 내린 사슬 줄이 하나도 없으면 찾은 깨짐을 노드 상태에 적지 않는다. 지금 동작 — 닻은 있는데 로그가 비었고 새 첫 줄도 쓰지 못하면(디스크가 찬 때 등) 확인은 `truncated`를 찾지만, 마지막 줄이
     없어 노드 상태를 쓰기 전에 돌아간다. 줄을 하나라도 디스크에 내릴 때까지 `broken`도 경보도 없다. 로그가 정상으로 써지는 노드는 다음 회차(1분 뒤)에 적힌다. 의심하는 까닭 — 파일 머리 주석은 깨졌으면 `broken`에 까닭을
     적는다고 하고, 지키던 기준은 마지막 줄 없이도 쓸 수 있다. 앵커 — `crates/orbivisor-api/src/audit_anchor.rs::sync`.
-  - 결함 의심(확신 높음): 섞인 동안 리더였던 새 판 프로세스는 업그레이드가 끝난 뒤에도 기본 규칙 `default-audit-chain-broken`을 깔지 않는다. 지금 동작 — 리더는 더 깔 것이 없다고 정하면 그 프로세스가 도는 동안 기본 규칙을
-    다시 보지 않는데, 그 판정에 드는 기능 15개에 `audit-chain`이 없다. 앞 판이 그 15개는 모두 알고 `audit-chain`은 모르면 섞인 동안 끝난 것으로 정해져, 데몬을 다시 켜거나 섞인 동안 이 판정을 하지 않은 노드가 리더가 될 때까지
-    규칙이 없다(`audit.broken`과 감사 항목은 남는다). 의심하는 까닭 — 같은 함수의 주석은 아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다고 하고, 안내서는 업그레이드가 끝나면 새로 더해진 것을 한 번 더한다고 한다. 규칙을 까는
-    일의 주인은 `alert-defaults`다. `Q-890`에서 다섯 기능을 늦게 알리자 빠진 일곱 규칙 중 이 규칙도 엔진 재시작 후 추가됐다. 앵커 — `crates/orbivisor-api/src/alerts/engine.rs::install_defaults`.
   - 결함 의심(확신 높음): `max_files`를 줄이고 다시 켜면 온전한 로그가 깨진 것으로 보인다. 지금 동작 — 파일 수 정책이 확인된 뒤 넘는 옛 파일을 지우지만 닻의 줄은 아직 가장 새 파일에 있어, 회전하지 않았는데 앞이
     없는 것으로 보고 `missing`을 알린다. `audit.chain-broken`과 critical 경보가 나고, 닻의 줄이 가장 새 파일에서 밀려난 뒤의 확인까지 남는다(지울 파일이 있었을 때만). 의심하는 까닭 — 안내서는
     `max_files`를 줄이면 옛 파일을 지운다고만 하고, 보관 한도로 지워진 앞은 정상이라고 한다. 앵커 — `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::finish`,

@@ -1,6 +1,6 @@
 # audit-policy
 
-> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 151 · 안내서 `docs/guide/access.md#감사-로그`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 access · 계보 계획 151 · 안내서 `docs/guide/access.md#감사-로그`
 
 ## Purpose
 
@@ -364,4 +364,5 @@ CLI는 `settings set`에서 주어진 감사 설정을 `audit` 아래에 넣고 
 - **문서와 코드의 차이**: `D-1339` `docs/guide/access.md`는 설정한 기간과 디스크 기준이 최대 1분 뒤에 적용된다고 설명한다. `crates/orbivisor-api/src/audit_anchor.rs::sync`가 기본 60초마다 설정을 읽고 `crates/orbivisor-api/src/audit.rs::run`이 1초마다 반영하므로 설정을 읽지 못하거나 쓰기 스레드가 지연되면 더 늦을 수 있다. 요청 거절 여부는 그때의 클러스터 설정으로 판단한다.
 - **시험이 없는 시나리오**: 기간을 정한 적 없는 기존 노드, 변경 메서드를 쓰는 예외, 공백을 포함한 본문 길이, 재시도 간격과 종료, 다시 쓸 수 있는 경계의 63·64 MiB 차이. 1시간 재시도 제한은 즉시 반복하지 않는 것까지만 시험한다.
 - **다루지 않는 것**: 경로별 기록과 잘리는 칸은 `audit-recording`, 파일 수에 따른 회전과 조회는 `audit-log`, 닻·서명·삭제 범위 검증은 `audit-chain`, 감사자 권한 부여는 `permissions`와 `effective-permissions`, 공통 설정 변경 절차는 `cluster-settings`가 다룬다.
-- **남은 의문**: 결함 의심 — `crates/orbivisor-api/src/alerts/engine.rs::install_defaults`는 기본 규칙을 설치할 때 `audit-hardening`을 확인하지만 설치를 모두 마쳤는지 판단할 때 이 기능을 빼므로, 판이 섞인 동안 설치가 끝났다고 판단한 리더가 두 감사 규칙을 다시 살피지 않을 수 있다(`alert-defaults`, 대장 `Q-890`). 쓰기를 복구하기 전 프로세스가 중단되면 메모리에 있던 줄의 수는 사후에 확정할 수 없다. 이번 대조에서는 디스크 고갈을 실기에서 재현하지 않았다.
+- **기본 규칙** `audit-hardening`도 설치 완료 판정에 반영한다(`alert-defaults`, `Q-890`).
+- **남은 의문** 쓰기를 복구하기 전 프로세스가 중단되면 메모리에 있던 줄의 수는 사후에 확정할 수 없다. 이번 대조에서는 디스크 고갈을 실기에서 재현하지 않았다.

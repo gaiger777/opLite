@@ -1,6 +1,6 @@
 # cluster-upgrade
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 cluster · 계보 계획 118, 143, 152, 169, 171, 177, 179 · 안내서 `docs/guide/cluster.md#클러스터-업그레이드`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 cluster · 계보 계획 118, 143, 152, 169, 171, 177, 179, 181 · 안내서 `docs/guide/cluster.md#클러스터-업그레이드`
 
 ## Purpose
 
@@ -116,7 +116,13 @@ API는 `GET /cluster-upgrades/check`(기본 선택), `POST /cluster-upgrades/pre
 ### Requirement: 꺼진 노드나 끝나지 않은 일이 있으면 시작하지 않는다
 
 사전 점검은 끝나지 않은 업그레이드(`upgrade_running`), 오프라인 노드(`offline`), 끝나지 않은 `vm-migrate`·`node-drain`·`node-upgrade`·`node-package-install`·
-`node-restart`·`vm-move-cold`·`vm-ft-protect` Task(`busy`)가 있으면 각각 `blocking`으로 내야 한다(SHALL).
+`node-restart`·`san-prepare`·`vm-move-cold`·`vm-ft-protect` Task(`busy`)가 있으면 각각 `blocking`으로 내야 한다(SHALL).
+
+#### Scenario: 공유 LVM 준비가 대기 중이다
+
+- **GIVEN** `pending` 상태의 `san-prepare` Task가 있다
+- **WHEN** 클러스터 업그레이드를 사전 점검한다
+- **THEN** `busy`가 시작을 막고 종류에 `san-prepare`를 포함한다
 
 #### Scenario: 이동과 비우기가 돌고 있다
 
@@ -898,6 +904,7 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
   - 웹의 확인 문구(`web/src/settings/i18n/ko.json`과 `en.json`의 `settingsUi.upgrade.confirm`) — 중단은 하던 단계를 끝내고, 건너뛴 노드는 옛 판으로
     남는다 — 비우기는 끝내지 않고, 다시 켠 뒤 멈춘 노드는 이미 새 판일 수 있다. 앵커 `crates/orbivisor-types/src/upgrade.rs::next`.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 진행 중인 `san-prepare`를 보고 시작을 막는 경우는 코드로 확인했다.
   - 파일 방식의 75초 예상, 기본 재시작, 일부 노드 건너뛰기, 설치 Task 선택, CA 교체 중 재개 거절과 기능 검사 순서는 코드에서 확인했다.
   - 모든 노드가 기능을 알릴 때만 시작하고 나아간다: "도는 중에 옛 판의 노드가 나타난다".
     `rolling_upgrade_from_the_previous_build`의 단언은 앞 판이 `cluster-upgrade`를 모를 때만 돈다. CI의 기본 앞 판(직전 커밋)은 이미 알아 돌지 않는다(대장 `Q-1791`).
@@ -980,4 +987,4 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
     apt가 어떻게 실패하는지는 따라가지 않았다. 앵커 — `crates/orbivisor-api/src/cluster_upgrades/manager.rs::act`, `crates/orbivisor-api/src/updates.rs::check_license`.
   - 이미 대장에 있는 것: `Q-125`(Ceph에 묻지 않고 다음 노드로 간다. `busy`도 Ceph의 차례 재시작을 세지 않는다), `Q-359`(손으로 한 비우기도 업그레이드의 처리를 따른다), `Q-361`(GPU·기밀 VM에 고른 `cold`가
     먹지 않는다. `gpu_policy`가 `stop`이면 옮기지 않고 꺼진 채 비우기가 성공한다), `Q-420`(계획의 비우기 차례가 비우기 Task와 다르다), `Q-484`(대기 노드를 오프라인으로만 본다),
-    `Q-1754`(`node-updates` — 비우기나 다시 켜기 단계인 동안에도 다른 노드의 `POST /nodes/{key}/upgrade`를 받는다. 그 올리기가 돌면 꾸러미 단계가 `upgrade_in_progress`로 실패할 수 있다).
+    `Q-1754`(클러스터 업그레이드가 끝나기 전에 별도 노드를 올리는 요청은 이제 `node-updates`에서 막는다).
