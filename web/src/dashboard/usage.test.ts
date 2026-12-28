@@ -427,6 +427,18 @@ describe("live cluster line with dead, stalled and lagging nodes", () => {
     expect(live.lagging).toEqual([]);
   });
 
+  it("keeps the total when a node's daemon restarts, and drops it when the node is really gone", () => {
+    const mem = (n: number) => run(0, n, 10).map((p) => ({ ...p, mem_total_mib: 100 }));
+    const total = (from: number, to: number) => {
+      const b = mem(40).filter((_, i) => i < from || i >= to);
+      return clusterLive({ a: mem(40), b }, ["a", "b"], { a: 1, b: 1 }).memTotal;
+    };
+    expect(total(10, 14)).toEqual(Array.from({ length: 40 }, () => 200));
+    const gone = total(10, 30);
+    expect(gone[20]).toBe(100);
+    expect(gone[30]).toBe(200);
+  });
+
   it("clamps to the window even when a node's own series is longer", () => {
     const long = run(-HOUR_SLOTS, 2 * HOUR_SLOTS, 20);
     const live = clusterLive({ a: long }, ["a"], { a: 1 });

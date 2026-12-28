@@ -269,10 +269,15 @@ export const emptyLive = (): ClusterLive => ({
 /** 가장 새 점에서 이만큼(눈금 수 — 15초) 넘게 뒤처진 노드는 기다리지 않는다 */
 export const LIVE_LAG_SLOTS = 3;
 
+/** 한 노드의 점이 이만큼(눈금 수 — 1분)까지 비었다가 돌아오면 직전 점으로 잇는다(데몬을 다시 시작한 동안) */
+export const LIVE_BRIDGE_SLOTS = 12;
+
 /**
  * 노드의 5초 점을 클러스터 한 줄로 모은다(대시보드 2차 — "실시간인데 차트가 느리다": 클러스터 모으기 `/metrics/cluster`의 1시간은
  * 35초 칸이라 선이 35초에 한 번만 나아갔다). 노드마다 재는 때가 몇 초씩 어긋나므로 5초 눈금(`stepMs`)에 맞춰 더한다:
  * - 눈금 하나에 그 노드의 점이 없으면 바로 앞 눈금의 점을 쓴다(5.003초 간격이 눈금 하나를 건너뛸 때).
+ * - 점이 잠깐(`LIVE_BRIDGE_SLOTS`) 비었다가 돌아온 노드는 그 사이를 직전 점으로 잇는다 — 노드의 데몬이 다시 시작하는 몇 초 동안
+ *   클러스터 메모리 전체가 노드 하나만큼 줄어 보이지 않게. 더 길면 정말 빠진 것이라 잇지 않는다.
  * - 끝: 답하는 노드 가운데 가장 새 눈금에서 `LIVE_LAG_SLOTS` 안에 있는 노드들이 **모두 다다른** 눈금까지 — 한 노드만 먼저 온 새
  *   점으로 합이 푹 꺼졌다 올라오지 않게. 그보다 뒤처진 노드(수집이 멈춤·시계가 느림·빈 답)는 기다리지 않고 `lagging`에 적는다 —
  *   노드 하나가 클러스터 선 전체를 얼리지 않는다.
@@ -293,7 +298,15 @@ export function clusterLive(
     .filter(([, samples]) => samples.length > 0)
     .map(([id, samples]) => {
       const map = new Map<number, NodeSample>();
-      for (const s of samples) map.set(slot(s.t), s);
+      let prev: NodeSample | undefined;
+      for (const s of samples) {
+        const at = slot(s.t);
+        if (prev && at - slot(prev.t) <= LIVE_BRIDGE_SLOTS) {
+          for (let gap = slot(prev.t) + 1; gap < at; gap += 1) map.set(gap, prev);
+        }
+        map.set(at, s);
+        prev = s;
+      }
       return { id, map, first: slot(samples[0]!.t), last: slot(samples.at(-1)!.t) };
     });
   // 답했지만 점이 하나도 없는 노드도 뒤처진 것이다
