@@ -35,7 +35,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
@@ -303,6 +303,8 @@ pub struct OvnSyncer {
     seen: HashMap<Uuid, nb::VmInputs>,
     /// 지난 차례가 읽은 노드마다 라우터 행에 쓰이는 칸(계획 66)
     seen_nodes: HashMap<Uuid, nb::NodeInputs>,
+    /// 부하 분산 프록시가 방금 뺀 멤버(계획 178)
+    leaving: acl::LeavingMembers,
 }
 
 impl OvnSyncer {
@@ -314,6 +316,7 @@ impl OvnSyncer {
             sb: None,
             seen: HashMap::new(),
             seen_nodes: HashMap::new(),
+            leaving: acl::LeavingMembers::default(),
         }
     }
 
@@ -428,6 +431,9 @@ impl OvnSyncer {
             &observed,
             &self.config.tag,
         );
+        let tag = &self.config.tag;
+        self.leaving
+            .keep(&mut want, &lbs, &vms, &routers, tag, Instant::now());
         // 옮기기 다리(계획 67 §9.5)
         migration::add_bridges(&mut want, &migrations, &networks, &self.config.tag);
         let centrals = central_hosts(&sdn, &nodes);
