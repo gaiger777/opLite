@@ -23,7 +23,9 @@ use orbivisor_types::flow_watch::{LogPolicy, NicRef};
 use orbivisor_types::ipam;
 use orbivisor_types::network::{Ipv6Mode, Network, Subnet};
 use orbivisor_types::node::Node;
-use orbivisor_types::router::{PolicyAction, PolicyProtocol, Router, RouterExternal, RouterPolicy};
+use orbivisor_types::router::{
+    PolicyAction, PolicyProtocol, Router, RouterExternal, RouterPolicy, bgp,
+};
 use orbivisor_types::sdn::{dead_gateways, gateway_ranking, router_mac};
 use orbivisor_types::security_group::{SecurityGroup, nic_policy};
 use orbivisor_types::vm::{PowerState, Vm, VmPhase};
@@ -842,6 +844,25 @@ pub fn desired_observed(
                         true,
                         tag,
                     ));
+                    // 게이트웨이 노드의 BGP 장치(계획 184). MAC이 라우터 포트와 같아 주소를 적지 않는다.
+                    if plan.router.spec.bgp.is_some() {
+                        ports.push(PortRow {
+                            name: bgp::port_name(r),
+                            kind: String::new(),
+                            addresses: vec!["unknown".into()],
+                            port_security: Vec::new(),
+                            dhcpv4: None,
+                            dhcpv6: None,
+                            enabled: None,
+                            tag: None,
+                            options: BTreeMap::new(),
+                            external_ids: BTreeMap::from([
+                                (CLUSTER_KEY.to_string(), tag.to_string()),
+                                (ROUTER_KEY.to_string(), r.to_string()),
+                            ]),
+                            port_group: None,
+                        });
+                    }
                 }
             }
             ports.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1043,7 +1064,37 @@ fn router_row(
     policies.sort_by_key(|p| std::cmp::Reverse(p.priority));
     let mut nat = Vec::new();
     let mut ha = None;
+    let mut options = BTreeMap::from([
+        ("dynamic_neigh_routers".to_string(), "true".to_string()),
+        (
+            "always_learn_from_arp_request".to_string(),
+            "false".to_string(),
+        ),
+    ]);
     if let Some(e) = &plan.external {
+        // BGP(계획 184): 게이트웨이인 노드에 VRF를 만들게 하고, 라우터의 외부 주소로 온 BGP·BFD를 그 노드의 장치로 넘긴다.
+        let on = r.spec.bgp.as_ref().filter(|_| e.enabled());
+        let mut gateway_options = BTreeMap::new();
+        if on.is_some() {
+            for (k, v) in [
+                ("dynamic-routing", "true".to_string()),
+                ("dynamic-routing-vrf-name", bgp::vrf_name(r.id)),
+                ("dynamic-routing-vrf-id", bgp::vrf_table(r.id).to_string()),
+            ] {
+                options.insert(k.to_string(), v);
+            }
+            gateway_options.extend([
+                (
+                    "dynamic-routing-maintain-vrf".to_string(),
+                    "true".to_string(),
+                ),
+                (
+                    "routing-protocol-redirect".to_string(),
+                    bgp::port_name(r.id),
+                ),
+                ("routing-protocols".to_string(), "BGP,BFD".to_string()),
+            ]);
+        }
         // 게이트웨이 후보가 없으면 포트를 닫는다: 그룹 없는 포트는 모든 chassis가 같은 라우터 MAC으로 물리 망에 답한다.
         ports.push(RouterPortRow {
             name: gateway_port_name(r.id),
@@ -1051,12 +1102,18 @@ fn router_row(
             networks: e.addresses.clone(),
             enabled: (!e.enabled()).then_some(false),
             gateway: e.enabled(),
-            options: BTreeMap::new(),
+            options: gateway_options,
             ipv6_ra_configs: BTreeMap::new(),
             external_ids: ours(),
         });
-        // 외부 주소의 체계마다 기본 경로 → 외부 서브넷의 게이트웨이(물리 라우터)
-        for ip in &e.spec.ips {
+        // 외부 주소의 체계마다 기본 경로 → 외부 서브넷의 게이트웨이(물리 라우터). 기본 경로를 BGP로 받는 체계는 뺀다.
+        let learned = |ip: &IpAddr| {
+            on.is_some_and(|b| {
+                let mut all = b.accept.iter().filter(|c| c.prefix == 0);
+                all.any(|c| c.addr.is_ipv4() == ip.is_ipv4())
+            })
+        };
+        for ip in e.spec.ips.iter().filter(|ip| !learned(ip)) {
             if let Some(s) = ipam::nic_subnet(&e.network.spec, *ip) {
                 routes.push(RouteRow {
                     ip_prefix: if ip.is_ipv4() { "0.0.0.0/0" } else { "::/0" }.into(),
@@ -1087,13 +1144,7 @@ fn router_row(
     RouterRow {
         router: r.id,
         name: router_name(r.id),
-        options: BTreeMap::from([
-            ("dynamic_neigh_routers".to_string(), "true".to_string()),
-            (
-                "always_learn_from_arp_request".to_string(),
-                "false".to_string(),
-            ),
-        ]),
+        options,
         external_ids,
         ports,
         routes,

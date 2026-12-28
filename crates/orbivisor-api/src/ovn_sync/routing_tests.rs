@@ -9,7 +9,7 @@ use orbivisor_types::floating_ip::FloatingIp;
 use orbivisor_types::network::Network;
 use orbivisor_types::node::Node;
 use orbivisor_types::resource::Resource;
-use orbivisor_types::router::Router;
+use orbivisor_types::router::{Router, bgp};
 use orbivisor_types::sdn::{TOP_GATEWAY_PRIORITY, gateway_ranking, router_mac};
 use orbivisor_types::vm::{MigrationStatus, PowerState, Vm, VmPhase};
 use serde_json::{Value, json};
@@ -1188,4 +1188,83 @@ fn rehearsal_paths_agree_with_nb_rows() {
     assert_eq!(balanced, vips);
     assert_eq!(balanced["10.10.0.100:80"].len(), 3);
     assert_eq!(balanced.len(), 4);
+}
+
+/// BGP(계획 184): 라우터·DGP의 옵션과 BGP용 포트, 유동 IP는 게이트웨이에서, 기본 경로를 받는 체계의 자동 경로는 없음. 게이트웨이
+/// 후보가 없으면 아무것도 쓰지 않는다.
+#[test]
+fn a_bgp_router_gets_a_vrf_and_a_redirect_port() {
+    let w = world();
+    let mut r = r1();
+    let vm = running(
+        vm_on(
+            "web",
+            json!([{"network": "t1", "model": "virtio", "mac": "02:00:00:00:00:01", "ips": ["10.10.0.5"]}]),
+        ),
+        &w.nodes[0],
+    );
+    let f = fip("203.0.113.100", Some((&vm, "02:00:00:00:00:01")));
+    let rows = |r: &Router, nodes: &[Node]| {
+        let vms = std::slice::from_ref(&vm);
+        desired_routing(
+            &w.networks,
+            vms,
+            nodes,
+            std::slice::from_ref(r),
+            std::slice::from_ref(&f),
+            TAG,
+        )
+    };
+    let gateway = |s: &NbState, r: &Router| {
+        let mut ports = s.routers[0].ports.iter();
+        ports
+            .find(|p| p.name == gateway_port_name(r.id))
+            .unwrap()
+            .clone()
+    };
+    let defaults = |s: &NbState| -> Vec<String> {
+        let all = s.routers[0].routes.iter().map(|r| r.ip_prefix.clone());
+        all.filter(|p| p.ends_with("/0")).collect()
+    };
+    let before = rows(&r, &w.nodes);
+    assert!(gateway(&before, &r).options.is_empty());
+    assert_eq!(defaults(&before), ["0.0.0.0/0", "::/0"]);
+    let fip_row = |s: &NbState| {
+        let mut nat = s.routers[0].nat.iter();
+        nat.find(|n| n.kind == "dnat_and_snat").unwrap().clone()
+    };
+    assert!(fip_row(&before).logical_port.is_some());
+
+    r.spec.bgp = Some(
+        serde_json::from_value(json!({
+            "asn": 65010, "neighbors": [{"address": "203.0.113.1", "asn": 65000}],
+            "accept": ["0.0.0.0/0", "2001:db8:99::/48"]
+        }))
+        .unwrap(),
+    );
+    let on = rows(&r, &w.nodes);
+    let options = &on.routers[0].options;
+    assert_eq!(options["dynamic-routing"], "true");
+    assert_eq!(options["dynamic-routing-vrf-name"], bgp::vrf_name(r.id));
+    assert_eq!(
+        options["dynamic-routing-vrf-id"],
+        bgp::vrf_table(r.id).to_string()
+    );
+    let gw = gateway(&on, &r).options;
+    assert_eq!(gw["routing-protocol-redirect"], bgp::port_name(r.id));
+    assert_eq!(gw["routing-protocols"], "BGP,BFD");
+    assert_eq!(gw["dynamic-routing-maintain-vrf"], "true");
+    let p = port(sw(&on, &w.ext), &bgp::port_name(r.id));
+    assert_eq!(
+        (p.kind.as_str(), &p.addresses[..]),
+        ("", &["unknown".to_string()][..])
+    );
+    assert_eq!(defaults(&on), ["::/0"]);
+    assert!(fip_row(&on).logical_port.is_none());
+
+    let none = rows(&r, &w.nodes[3..]);
+    assert!(!none.routers[0].options.contains_key("dynamic-routing"));
+    assert!(gateway(&none, &r).options.is_empty());
+    let names = sw(&none, &w.ext).ports.iter().map(|p| p.name.clone());
+    assert!(!names.collect::<Vec<_>>().contains(&bgp::port_name(r.id)));
 }

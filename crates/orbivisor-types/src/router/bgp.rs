@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use super::RouterSpec;
 use crate::cloud_init::PASSWORD_MASK;
@@ -24,6 +25,21 @@ pub const MAX_ACCEPT: usize = 64;
 pub const MAX_PASSWORD: usize = 80;
 /// 이웃 하나에서 받는 경로 수 상한. 넘으면 세션을 내린다.
 pub const MAX_PREFIXES: u32 = 1000;
+
+/// ovn-controller가 게이트웨이 노드에 만드는, 라우터 `router`의 VRF 장치 이름(15자)
+pub fn vrf_name(router: Uuid) -> String {
+    format!("oplr{:011x}", router.as_u128() & 0xfff_ffff_ffff)
+}
+
+/// 그 VRF의 경로 표 번호. 노드의 다른 표(main·local·6081)와 겹치지 않게 2^30부터 쓴다.
+pub fn vrf_table(router: Uuid) -> u32 {
+    (1 << 30) | (router.as_u128() as u32 & 0x3fff_ffff)
+}
+
+/// 라우터의 외부 주소로 온 BGP·BFD를 받는 논리 스위치 포트(노드 장치의 `iface-id`)
+pub fn port_name(router: Uuid) -> String {
+    format!("opl-bgp-{router}")
+}
 
 /// 라우터의 BGP
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -336,6 +352,15 @@ mod tests {
         assert_eq!(moved.keep_passwords(Some(&old)), Err(ip));
         assert_eq!(back.keep_passwords(Some(&old)), Ok(()));
         assert_eq!(back, old);
+    }
+
+    #[test]
+    fn device_names_fit_and_tables_stay_out_of_the_way() {
+        let id = Uuid::from_u128(u128::MAX);
+        assert_eq!(vrf_name(id), "oplrfffffffffff");
+        assert_eq!(vrf_name(Uuid::from_u128(1)).len(), 15);
+        assert_eq!(vrf_table(id), i32::MAX as u32);
+        assert_eq!(vrf_table(Uuid::from_u128(1)), (1 << 30) + 1);
     }
 
     #[test]
