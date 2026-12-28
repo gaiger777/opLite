@@ -485,6 +485,8 @@ async fn record_node(
             started_at: Some(process_started_at()),
             data_format: Some(crate::data_format::DATA_FORMAT),
             components,
+            // 노드가 재부팅됐으면 장치가 없다. 암호화 에이전트가 맞춘 뒤 다시 쓴다.
+            wire: None,
         };
         true
     })
@@ -1604,6 +1606,7 @@ pub(crate) mod tests {
                 "lb-metrics",
                 "lb-proxy",
                 "lb-tls",
+                "wire-encryption",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1776,6 +1779,7 @@ pub(crate) mod tests {
                 "lb-metrics",
                 "lb-proxy",
                 "lb-tls",
+                "wire-encryption",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1967,6 +1971,7 @@ pub(crate) mod tests {
                 "lb-metrics",
                 "lb-proxy",
                 "lb-tls",
+                "wire-encryption",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2378,6 +2383,7 @@ pub(crate) mod tests {
                     "lb-metrics",
                     "lb-proxy",
                     "lb-tls",
+                    "wire-encryption",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

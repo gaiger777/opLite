@@ -181,6 +181,7 @@ async fn node_with(
         data_format: None,
         audit: None,
         components: Default::default(),
+        wire: None,
     };
     tweak(&mut node);
     env.cluster.create(&node).await.unwrap();

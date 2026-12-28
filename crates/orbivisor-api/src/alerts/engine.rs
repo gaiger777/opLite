@@ -1084,6 +1084,18 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // 노드 간 암호화가 막힌 노드(계획 182): 설정의 단계와 노드 상태 `wire`
+                AlertCondition::WireEncryptionFailed => {
+                    match wire_findings(self.cluster(), &rule.spec, nodes) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The node was removed from the cluster.",
+                        ),
+                        None => continue,
+                    }
+                }
                 // 불안정 노드(계획 117 §b): 리더가 쓴 노드 상태 `unstable`
                 AlertCondition::NodeUnstable => {
                     let f = unstable_findings(&rule.spec, nodes);
@@ -1506,7 +1518,8 @@ impl Engine {
             ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, CA_LOCK,
             CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, EXEC_WATCH, GPU, HA_FLAP, HARDWARE_HEALTH,
             HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER,
-            SAN_CONNECT, SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, VM_FT, all_have,
+            SAN_CONNECT, SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, VM_FT, WIRE_ENCRYPTION,
+            all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1529,6 +1542,7 @@ impl Engine {
         let exec_watch = all_have(nodes, EXEC_WATCH);
         let ca_lock = all_have(nodes, CA_LOCK);
         let sealed_secrets = all_have(nodes, SEALED_SECRETS);
+        let wire_encryption = all_have(nodes, WIRE_ENCRYPTION);
         let kernel_ipam = all_have(nodes, KERNEL_IPAM);
         let ha_flap = all_have(nodes, HA_FLAP);
         let token_policy = all_have(nodes, API_TOKEN_POLICY);
@@ -1551,6 +1565,7 @@ impl Engine {
                 && (exec_watch || !spec.condition.is_exec_watch())
                 && (ca_lock || !spec.condition.is_ca_lock())
                 && (sealed_secrets || !spec.condition.is_sealed_secrets())
+                && (wire_encryption || !spec.condition.is_wire_encryption())
                 && (kernel_ipam || !spec.condition.is_kernel_dhcp())
                 && (ha_flap || !spec.condition.is_ha_flap())
                 && (token_policy || !spec.condition.is_token_policy())
@@ -3273,6 +3288,45 @@ pub(super) fn key_provider_findings(
             (subject, !errors.is_empty(), detail)
         })
         .collect()
+}
+
+/// 노드 간 암호화가 막힌 노드(계획 182): 온라인 노드가 지금 단계를 마치지 못했거나 온라인인 상대와 연결되지 않으면 참. 꺼진
+/// 클러스터와 꺼진 노드(`node_offline`이 알린다)는 거짓이고, 설정을 읽지 못하면 None이다.
+pub(super) fn wire_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let set = crate::wire_encryption::current(cluster).ok()?;
+    let blocked = if set == Default::default() {
+        Vec::new()
+    } else {
+        orbivisor_types::wire::wire_blocked(set, nodes)
+    };
+    Some(
+        nodes
+            .iter()
+            .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
+            .map(|n| {
+                let mine = blocked.iter().find(|b| b.node == n.id && n.status.online);
+                let detail = mine.map(|b| {
+                    format!(
+                        "Node-to-node encryption: {}.",
+                        crate::wire_encryption::describe(b, nodes)
+                    )
+                });
+                let subject = AlertSubject {
+                    kind: SubjectKind::Node,
+                    id: n.id,
+                    name: n.name.clone(),
+                    node: Some(n.name.clone()),
+                    port: None,
+                    component: None,
+                };
+                (subject, mine.is_some(), detail)
+            })
+            .collect(),
+    )
 }
 
 /// 저장된 비밀을 푸는 지금 키가 없는 노드(계획 172): 온라인 노드마다 상태 `crypto.ready_keks`에 클러스터의 지금 키가 없으면 참.

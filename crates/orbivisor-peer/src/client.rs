@@ -67,6 +67,7 @@ use crate::topology::TopologyRequest;
 use crate::update_bundle::UpdateBundleFileRequest;
 use crate::vm_export::ExportDownloadRequest;
 use crate::wire::FollowRequest;
+use crate::wire_keys::WireKey;
 use crate::{
     CONTROL_KEEPALIVE_INTERVAL, CONTROL_KEEPALIVE_TIMEOUT, FIRMWARE_EPOCH_METADATA,
     KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT, MAX_MESSAGE_BYTES, TARGET_METADATA, VM_METADATA,
@@ -1303,6 +1304,24 @@ impl Peers {
 }
 
 impl Peers {
+    /// 노드 `to`(첫 링크 `addr`)에 이 노드의 노드 간 암호화 키를 알린다.
+    pub async fn announce_wire_key(
+        &self,
+        to: NodeId,
+        addr: &str,
+        key: &WireKey,
+        timeout: Duration,
+    ) -> Result<(), Status> {
+        self.send_bulk(addr, |mut client| {
+            let mut req = Request::new(key.clone());
+            req.set_timeout(timeout);
+            addressed(&mut req, Some(to));
+            async move { within(timeout, client.announce_wire_key(req)).await }
+        })
+        .await?;
+        Ok(())
+    }
+
     /// 노드 `to`(첫 링크 `addr`)에 이 노드가 바라는 인증서를 알리고 서명된 것을 받는다. 위트니스·옛 노드는 `unimplemented`다.
     pub async fn sync_certs(
         &self,

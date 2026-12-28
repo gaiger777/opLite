@@ -73,6 +73,7 @@ use crate::wire::{
     InstallSnapshotRequest, LeaderReply, MigrateIncomingReply, ReplicaPrepareReply, ReplicaReply,
     VoteReply, VoteRequest,
 };
+use crate::wire_keys::{WireKey, WireKeys};
 use crate::{
     FIRMWARE_EPOCH_METADATA, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT, MAX_MESSAGE_BYTES,
     TARGET_METADATA, VM_METADATA,
@@ -96,6 +97,7 @@ pub struct PeerService {
     ft: Option<Arc<dyn FtSource>>,
     /// 인증서 서명 요청을 받는 처리(계획 171). 없으면 `unimplemented`로 거부한다(옛 노드·위트니스와 같다).
     certs: Option<Arc<dyn CertDesk>>,
+    wire_keys: Option<Arc<dyn WireKeys>>,
     placement: Option<Arc<dyn PlacementSource>>,
     ceph: Option<Arc<dyn CephSource>>,
     /// 이 노드의 SAN 훑어보기(계획 181). 없으면 `unimplemented`로 거부한다(옛 노드·위트니스와 같다).
@@ -151,6 +153,7 @@ impl PeerService {
             fence: None,
             ft: None,
             certs: None,
+            wire_keys: None,
             placement: None,
             ceph: None,
             san: None,
@@ -303,6 +306,12 @@ impl PeerService {
     /// 인증서 서명 요청을 받는다.
     pub fn with_certs(mut self, desk: Arc<dyn CertDesk>) -> Self {
         self.certs = Some(desk);
+        self
+    }
+
+    /// 노드 간 암호화의 키를 받는다. 없으면(위트니스·macOS) `unimplemented`다.
+    pub fn with_wire_keys(mut self, keys: Arc<dyn WireKeys>) -> Self {
+        self.wire_keys = Some(keys);
         self
     }
 
@@ -830,6 +839,18 @@ impl Peer for PeerService {
             .await?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(CertSyncReply { certs }))
+    }
+
+    async fn announce_wire_key(&self, req: Request<WireKey>) -> Result<Response<()>, Status> {
+        // VM을 돌리는 지금 멤버에게서만 받는다(디스크 키와 같은 조건).
+        let node = self.authorize_keys(&req)?;
+        let keys = self
+            .wire_keys
+            .as_ref()
+            .ok_or_else(|| Status::unimplemented("this node does not encrypt tunnels"))?;
+        keys.announced(node.0, req.into_inner())
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(()))
     }
 
     async fn read_placement(

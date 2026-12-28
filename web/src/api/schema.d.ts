@@ -3122,6 +3122,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cluster/wire-encryption": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 노드 간 암호화의 상태: 단계, 노드마다의 보고, 막는 노드, 경고 */
+        get: operations["get_wire_encryption"];
+        put?: never;
+        /**
+         * 노드 사이의 VM 네트워크 터널(Geneve·VXLAN)을 WireGuard로 암호화하거나 그만둔다. 리더가 노드들을 한 단계씩 옮기므로 VM 통신은
+         *     끊기지 않는다. 켤 수 없는 노드(오프라인, FIPS 모드, WireGuard 없음)가 있으면 409 `wire_not_ready`, 옛 버전 노드가 있으면 409
+         *     `cluster_upgrading`, 끄면서 `confirm`이 `"disable"`이 아니면 400 `confirmation_required`. `dry_run`이면 바꾸지 않는다.
+         */
+        post: operations["set_wire_encryption"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/containers": {
         parameters: {
             query?: never;
@@ -11554,6 +11576,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "node_secrets_locked";
+        } | {
+            /** @enum {string} */
+            kind: "wire_encryption_failed";
         } | {
             /** @enum {string} */
             kind: "dhcp_failing";
@@ -23703,6 +23728,11 @@ export interface components {
                      *     QEMU가 패킷을 나른다(TCG·장치 없음·옛 노드·macOS·위트니스). 옛 노드는 무시한다.
                      */
                     vhost_net?: boolean;
+                    /**
+                     * @description 노드 간 암호화(계획 182): 마친 단계, 키를 등록한 상대, 켤 수 없는 까닭. 터널 주소가 있는 노드가 바뀔 때만, 모든 노드가
+                     *     `wire-encryption`을 알릴 때만 쓴다. 옛 노드는 무시한다.
+                     */
+                    wire?: components["schemas"]["NodeWire"];
                 };
             }[];
             /** Format: int64 */
@@ -27998,6 +28028,11 @@ export interface components {
              *     QEMU가 패킷을 나른다(TCG·장치 없음·옛 노드·macOS·위트니스). 옛 노드는 무시한다.
              */
             vhost_net?: boolean;
+            /**
+             * @description 노드 간 암호화(계획 182): 마친 단계, 키를 등록한 상대, 켤 수 없는 까닭. 터널 주소가 있는 노드가 바뀔 때만, 모든 노드가
+             *     `wire-encryption`을 알릴 때만 쓴다. 옛 노드는 무시한다.
+             */
+            wire?: components["schemas"]["NodeWire"];
         };
         /**
          * @description 노드 하나가 본 저장소(§6 — `NodeStatus.backup_stores`). 이 노드가 그 저장소를 쓸 수 있을 때만 60초마다
@@ -28184,6 +28219,38 @@ export interface components {
             node: string;
             /** @description vCPU를 고정할 수 있다(토폴로지가 있는 Linux 노드) */
             pinning: boolean;
+        };
+        /**
+         * @description 노드의 보고(`NodeStatus.wire`). 바뀔 때만 쓴다. 보여 주기와 단계 판단에만 쓰고, 공개 키는 싣지 않는다 — 구성원은 복제
+         *     상태를 무엇이든 쓸 수 있으므로 키는 상대 노드에게서 직접 받는다(설계 §5).
+         */
+        NodeWire: {
+            /**
+             * @description 다음 단계로 가지 못한 까닭
+             * @default null
+             */
+            error: string;
+            /**
+             * @description 키를 등록한 상대 노드
+             * @default []
+             */
+            peers: components["schemas"]["WirePeer"][];
+            /**
+             * @description 이 노드가 마친 단계
+             * @default off
+             */
+            stage: components["schemas"]["WireStage"];
+            /**
+             * Format: int32
+             * @description 터널 주소가 있는 장치의 MTU
+             * @default null
+             */
+            underlay_mtu: number;
+            /**
+             * @description 켤 수 없는 까닭
+             * @default null
+             */
+            unsupported: components["schemas"]["WireUnsupported"];
         };
         /** @description 옮길 수 없는 까닭 */
         NotMovable: {
@@ -32894,6 +32961,11 @@ export interface components {
                  *     QEMU가 패킷을 나른다(TCG·장치 없음·옛 노드·macOS·위트니스). 옛 노드는 무시한다.
                  */
                 vhost_net?: boolean;
+                /**
+                 * @description 노드 간 암호화(계획 182): 마친 단계, 키를 등록한 상대, 켤 수 없는 까닭. 터널 주소가 있는 노드가 바뀔 때만, 모든 노드가
+                 *     `wire-encryption`을 알릴 때만 쓴다. 옛 노드는 무시한다.
+                 */
+                wire?: components["schemas"]["NodeWire"];
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
@@ -33377,6 +33449,11 @@ export interface components {
                  *     비어 있으면 같은 출처만 받고, 쓰지 않아 옛 노드도 설정을 계속 푼다.
                  */
                 web_origins?: string[];
+                /**
+                 * @description 노드 간 암호화(계획 182): 켜기와 지금 단계. 없으면 꺼짐이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능
+                 *     `wire-encryption`이 모두 있을 때만 받는다).
+                 */
+                wire_encryption?: components["schemas"]["WireEncryption"];
             };
             status: {
                 /** @description 경보 상태(계획 79). 기본 안전 규칙을 깐 뒤에 생기고, 없으면 쓰지 않는다(옛 노드도 푼다). */
@@ -35646,6 +35723,11 @@ export interface components {
              *     비어 있으면 같은 출처만 받고, 쓰지 않아 옛 노드도 설정을 계속 푼다.
              */
             web_origins?: string[];
+            /**
+             * @description 노드 간 암호화(계획 182): 켜기와 지금 단계. 없으면 꺼짐이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능
+             *     `wire-encryption`이 모두 있을 때만 받는다).
+             */
+            wire_encryption?: components["schemas"]["WireEncryption"];
         };
         SettingsStatus: {
             /** @description 경보 상태(계획 79). 기본 안전 규칙을 깐 뒤에 생기고, 없으면 쓰지 않는다(옛 노드도 푼다). */
@@ -41676,6 +41758,96 @@ export interface components {
          * @enum {string}
          */
         WipeMode: "none" | "zero" | "discard";
+        /** @description 단계를 옮기지 못하게 막는 노드 */
+        WireBlocked: {
+            /** Format: uuid */
+            node: string;
+            reason: components["schemas"]["WireBlockedReason"];
+        };
+        WireBlockedReason: {
+            /** @enum {string} */
+            kind: "offline";
+        } | {
+            /** @enum {string} */
+            kind: "not_reported";
+        } | {
+            cause: components["schemas"]["WireUnsupported"];
+            /** @enum {string} */
+            kind: "unsupported";
+        } | {
+            error?: string;
+            /** @enum {string} */
+            kind: "behind";
+        } | {
+            /** @enum {string} */
+            kind: "missing_peers";
+            peers: string[];
+        } | {
+            /** @enum {string} */
+            kind: "unreachable";
+            peers: string[];
+        };
+        /** @description 클러스터 설정(`SettingsSpec.wire_encryption`). 다 꺼지면(`enabled`가 거짓이고 `off`) 설정에서 지운다. */
+        WireEncryption: {
+            /** @description 사용자가 켰는지 */
+            enabled: boolean;
+            /** @description 노드들이 맞출 단계. 리더가 하나씩 옮긴다. */
+            stage: components["schemas"]["WireStage"];
+        };
+        WireEncryptionRequest: {
+            /** @description 끌 때 `"disable"`로 확인한다. */
+            confirm?: string;
+            enabled: boolean;
+        };
+        /** @description 노드 간 암호화의 상태 */
+        WireEncryptionView: {
+            /** @description 지금 단계를 마치지 못했거나 상대와 연결되지 않는 노드. 꺼져 있을 때는 켜기를 막는 노드다. */
+            blocked: components["schemas"]["WireBlocked"][];
+            enabled: boolean;
+            /** @description 터널로 VM 통신을 나르는 노드(위트니스와 터널 주소 없는 노드는 빠진다) */
+            nodes: components["schemas"]["WireNodeView"][];
+            /** @description 노드들이 맞추는 단계. `enabled`이고 `enforced`면 다 켜졌다. */
+            stage: components["schemas"]["WireStage"];
+            warnings: components["schemas"]["WireWarning"][];
+        };
+        WireNodeView: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description 노드의 보고. 아직 알리지 않았으면 없다. */
+            report?: components["schemas"]["NodeWire"];
+        };
+        /** @description 키를 등록한 상대 노드 하나 */
+        WirePeer: {
+            /**
+             * Format: int64
+             * @description WireGuard로 연결되지 않기 시작한 때(유닉스 초). 연결돼 있으면 없다. 마지막 연결 시각은 2분마다 바뀌므로 싣지 않는다.
+             */
+            lost_since?: number;
+            /** Format: uuid */
+            node: string;
+        };
+        /**
+         * @description 켜고 끄는 단계. 켤 때는 하나씩 오르고 끌 때는 하나씩 내려간다. 이웃한 두 단계의 노드끼리는 늘 통신한다.
+         * @enum {string}
+         */
+        WireStage: "off" | "keys" | "sending" | "enforced";
+        /**
+         * @description 이 노드에서 암호화를 켤 수 없는 까닭
+         * @enum {string}
+         */
+        WireUnsupported: "fips" | "no_module" | "no_tool";
+        /** @description 켜기를 막지는 않는 경고 */
+        WireWarning: {
+            /** @enum {string} */
+            kind: "small_mtu";
+            nodes: string[];
+            /** Format: int32 */
+            recommended: number;
+        } | {
+            /** @enum {string} */
+            kind: "ca_key_not_locked";
+        };
         /** @description 물리 이더넷 포트 하나의 Wake-on-LAN(`ethtool IF` — `Supports Wake-on`에 `g`, `Wake-on`에 `g`) */
         WolPort: {
             /** @description 지금 켜져 있다(`Wake-on: g`). */
@@ -47889,6 +48061,67 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_wire_encryption: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WireEncryptionView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_wire_encryption: {
+        parameters: {
+            query?: {
+                /** @description 바꾸지 않고 막는 노드와 경고만 본다. */
+                dry_run?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WireEncryptionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WireEncryptionView"];
                 };
             };
             "4XX": {

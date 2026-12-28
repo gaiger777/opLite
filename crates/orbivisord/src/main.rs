@@ -67,6 +67,7 @@ mod topology;
 mod upgrade_copy;
 mod volume_usage;
 mod web;
+mod wire;
 
 use std::fs::File;
 use std::io::IsTerminal;

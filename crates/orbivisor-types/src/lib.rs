@@ -133,3 +133,4 @@ pub mod vm_export;
 pub mod vm_import;
 pub mod vm_log;
 pub mod vmware;
+pub mod wire;

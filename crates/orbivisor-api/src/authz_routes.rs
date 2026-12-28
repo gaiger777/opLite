@@ -362,6 +362,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ),
     ("GET", "/settings", Root(ClusterRead)),
     ("PATCH", "/settings", Root(ClusterAdmin)),
+    ("GET", "/cluster/wire-encryption", Root(ClusterRead)),
+    ("POST", "/cluster/wire-encryption", Root(ClusterAdmin)),
     // 보안 기준 점검(계획 104): 클러스터·노드 항목은 루트 `cluster.read`, VM 항목은 볼 수 있는 VM만(핸들러가 거름)
     ("GET", "/security-baseline", List),
     // 취약점 권고 파일(계획 143-5b): 가져오기·요약·대조 모두 관리자만

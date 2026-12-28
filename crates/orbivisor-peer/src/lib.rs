@@ -43,6 +43,7 @@ pub mod topology;
 pub mod update_bundle;
 pub mod vm_export;
 mod wire;
+pub mod wire_keys;
 
 pub use ai::{
     AiAnswer, AiAsker, AiCallRequest, AiEventStream, AiFault, AiOp, AiProposalAct, AiRecord,
@@ -103,6 +104,7 @@ pub use state_backup::{StateBackupDownloadRequest, StateBackupFilesReply, StateB
 pub use topology::{TopologyRequest, TopologySource};
 pub use update_bundle::{UpdateBundleFileRequest, UpdateBundleSource};
 pub use vm_export::{ExportDownloadRequest, ExportSource};
+pub use wire_keys::{WireKey, WireKeys};
 
 /// 생성된 gRPC 클라이언트와 서버. 생성 코드가 단위 구조체 코덱을 `default()`로 만든다.
 #[allow(clippy::default_constructed_unit_structs)]

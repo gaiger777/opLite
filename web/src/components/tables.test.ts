@@ -29,6 +29,7 @@ const ALLOWED: Record<string, number> = {
   "/src/ceph/crush.tsx": 1, // Ceph 상태: 노드별 랙·줄·방 배치(계획 131)
   "/src/sdn/SdnStatusView.tsx": 2, // SDN 상태: 중앙·섀시
   "/src/sdn/LockdownCard.tsx": 1, // SDN 잠금 카드
+  "/src/sdn/WireCard.tsx": 1, // 노드 간 암호화 카드
   "/src/topology/NodeView.tsx": 1, // 네트워크 구성도의 노드 배치(네트워크 × 노드 격자)
   "/src/assistant/AiSettingsPage.tsx": 1, // 설정 › AI 도우미 사용량
   "/src/assistant/EvidenceTable.tsx": 1, // AI 도우미 답 아래 근거 표(계획 146, 대화 서랍 안)

@@ -529,6 +529,7 @@ fn reported(link: &IpLink) -> bool {
         && link.link_type.as_deref() != Some("loopback")
         && link.info_kind.as_deref() != Some("tun")
         && !is_managed_ifname(&link.name)
+        && link.name != crate::wire::DEVICE
 }
 
 fn interface_kind(link: &IpLink) -> InterfaceKind {

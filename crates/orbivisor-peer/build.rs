@@ -166,6 +166,12 @@ fn main() {
             "crate::certs::CertSyncReply",
         ))
         .method(json(
+            "announce_wire_key",
+            "AnnounceWireKey",
+            "crate::wire_keys::WireKey",
+            "crate::wire::Empty",
+        ))
+        .method(json(
             "read_placement",
             "ReadPlacement",
             "crate::placement::PlacementRequest",

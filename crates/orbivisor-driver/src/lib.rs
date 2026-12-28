@@ -46,6 +46,8 @@ pub mod split;
 pub mod storage;
 pub mod tpm;
 pub mod vip;
+// 노드 간 암호화(계획 182)
+pub mod wire;
 // DPM 대기·깨우기의 노드 몫(계획 93-5): WoL 보내기, WoL 켜기·OS 정상 종료
 pub mod wake;
 

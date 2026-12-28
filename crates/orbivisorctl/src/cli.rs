@@ -2117,6 +2117,11 @@ enum NetworkCmd {
         #[command(subcommand)]
         cmd: crate::migration::MigrationCmd,
     },
+    /// 노드 간 암호화(계획 182): 노드 사이의 VM 네트워크 터널을 WireGuard로 암호화
+    Encryption {
+        #[command(subcommand)]
+        cmd: crate::wire::WireCmd,
+    },
     /// 네트워크·라우터·로드 밸런서·유동 IP·VM의 연결을 트리로 표시한다(읽을 수 있는 것만).
     Topology {
         /// 이 네트워크 폴더(경로나 id)와 그 아래만
@@ -9271,6 +9276,10 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                     &mut std::io::stderr(),
                 ))
                 .await?
+            }
+            NetworkCmd::Encryption { cmd } => {
+                let ask = &mut crate::ask::confirm_stdin;
+                crate::wire::run(&client, cmd, json_out, out, ask).await?
             }
             NetworkCmd::Migration { cmd } => {
                 Box::pin(crate::migration::migration(

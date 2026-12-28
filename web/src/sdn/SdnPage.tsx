@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import type { SdnPlan } from "@/sdn/create/SdnSetup";
 import { sdnBuiltin, useSdn } from "@/sdn/sdn";
 import { SdnStatusView } from "@/sdn/SdnStatusView";
+import { WIRE_ENCRYPTION_FEATURE, WireCard } from "@/sdn/WireCard";
+import { clusterHas } from "@/storage/san";
 
 const setup = () => import("@/sdn/create/load").then((m) => m.loadSdnSetup());
 const SdnCompose = lazy(() => setup().then((m) => ({ default: m.SdnCompose })));
@@ -34,6 +36,7 @@ export function SdnPage() {
   const admin = perms.can("write", "sdn");
   const unset = sdn.data !== undefined && sdn.data.phase === undefined;
   const builtin = sdnBuiltin(nodes.data);
+  const wire = clusterHas(nodes.data, WIRE_ENCRYPTION_FEATURE);
   const close = () => {
     setOpened(false);
     if (params.has("create")) {
@@ -98,6 +101,8 @@ export function SdnPage() {
       ) : (
         <SdnStatusView sdn={sdn.data} admin={admin} />
       )}
+      {/* 계획 182: SDN이 없어도 VXLAN 네트워크가 쓴다 */}
+      {wire && <WireCard admin={perms.has("cluster.admin")} />}
     </div>
   );
 }

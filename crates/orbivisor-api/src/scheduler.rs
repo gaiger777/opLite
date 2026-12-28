@@ -2812,6 +2812,7 @@ mod tests {
             data_format: None,
             audit: None,
             components: Default::default(),
+            wire: None,
         };
         n
     }

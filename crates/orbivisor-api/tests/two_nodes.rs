@@ -662,6 +662,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         data_format: None,
         audit: None,
         components: Default::default(),
+        wire: None,
     };
     r
 }

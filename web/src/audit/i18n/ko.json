@@ -79,6 +79,7 @@
       "POST /cluster-upgrades/{key}/actions/skip": "클러스터 업그레이드 {{key}}의 중지된 노드 건너뛰기",
       "PUT /cluster/name": "클러스터 이름 변경",
       "POST /cluster/secrets/seal": "저장된 비밀 봉인 활성화",
+      "POST /cluster/wire-encryption": "노드 간 암호화 변경",
       "POST /cluster/secrets/rotate": "저장된 비밀 봉인 키 교체",
       "PUT /cluster/state-backup": "클러스터 상태 백업 설정 변경",
       "POST /cluster/state-backup/key": "클러스터 상태 백업 키 생성",

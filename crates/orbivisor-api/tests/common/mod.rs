@@ -267,6 +267,7 @@ impl Env {
             data_format: None,
             audit: None,
             components: Default::default(),
+            wire: None,
         };
         // 이 노드는 지금 빌드를 돌린다.
         me.status.version = Some(BUILD.into());

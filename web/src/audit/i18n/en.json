@@ -79,6 +79,7 @@
       "POST /cluster-upgrades/{key}/actions/skip": "Skip the stopped node of cluster upgrade {{key}}",
       "PUT /cluster/name": "Rename the cluster",
       "POST /cluster/secrets/seal": "Turn on sealing of stored secrets",
+      "POST /cluster/wire-encryption": "Change node-to-node encryption",
       "POST /cluster/secrets/rotate": "Rotate the key that seals stored secrets",
       "PUT /cluster/state-backup": "Change the cluster state backup settings",
       "POST /cluster/state-backup/key": "Create the cluster state backup key",

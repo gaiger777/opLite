@@ -336,6 +336,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub components: BTreeMap<String, String>,
+    /// 노드 간 암호화(계획 182): 마친 단계, 키를 등록한 상대, 켤 수 없는 까닭. 터널 주소가 있는 노드가 바뀔 때만, 모든 노드가
+    /// `wire-encryption`을 알릴 때만 쓴다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub wire: Option<crate::wire::NodeWire>,
 }
 
 /// 불안정 표시(`NodeStatus.unstable`, 계획 117 §b)
@@ -1084,6 +1089,7 @@ pub const FEATURES: &[&str] = &[
     LB_METRICS,
     LB_PROXY,
     LB_TLS,
+    WIRE_ENCRYPTION,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1474,6 +1480,9 @@ pub const LB_PROXY: &str = "lb-proxy";
 /// 부하 분산기의 TLS와 올린 인증서(계획 178-3): 종류 `TlsCertificate`, 리스너의 `tls`·`http.redirect_https`, 인증서 `install`의
 /// `load_balancer`. 옛 노드는 이것들을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const LB_TLS: &str = "lb-tls";
+/// 노드 간 암호화(계획 182): 설정 `wire_encryption`, `NodeStatus.wire`. 옛 노드는 새 칸이 든 설정을 풀지 못하고 암호화된 터널을
+/// 받지 못하므로 모든 노드가 알릴 때만 켠다(409 `cluster_upgrading`).
+pub const WIRE_ENCRYPTION: &str = "wire-encryption";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2457,6 +2466,7 @@ mod tests {
                 "lb-metrics",
                 "lb-proxy",
                 "lb-tls",
+                "wire-encryption",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

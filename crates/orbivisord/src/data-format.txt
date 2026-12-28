@@ -582,3 +582,5 @@
 1 75132307a1f2162f7b5bf6965dec2a4aeb415a7852d8421a74bd7a1653e0b64d
 # 네트워크 구성도: 토폴로지 응답의 부하 분산기에 ports — API 응답만, 저장 자료 그대로 → 같은 번호
 1 b5b158e2d4f37cadbb9e71340d9a68b0f01414011cdabfb515c030498c8a4cf9
+# 계획 182: SettingsSpec wire_encryption·NodeStatus wire·경보 조건 wire_encryption_failed — 기능 wire-encryption이 모든 노드에 있을 때만 적고, 다 끄면 설정에서 지움 → 같은 번호
+1 3d6fba417c902ecd59477a21f564c920fb80131b418de17aae1745da0e560ff6

@@ -3285,6 +3285,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-sdn-auto-failed",
             "default-security-advisory",
             "default-token-reuse-detected",
+            "default-wire-encryption-failed",
         ]
     );
     // 하나를 지우고 새 리더(새 엔진)가 와도 다시 생기지 않는다.
@@ -3294,7 +3295,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 34);
+    assert_eq!(names(&rig.env).len(), 35);
     engine.shutdown().await;
 }
 
@@ -3365,6 +3366,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-sdn-auto-failed",
             "default-security-advisory",
             "default-token-reuse-detected",
+            "default-wire-encryption-failed",
         ]
     );
     let mark = rig
@@ -3411,7 +3413,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`·`san-connect`는 안다 — 계획
     // 86·91-4·92·93·181 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 42 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 43 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3440,10 +3442,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 46 + host_trust_defaults()
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 47 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 46 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 47 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3477,7 +3479,7 @@ async fn lockdown_default_waits_for_the_last_node() {
             .count()
     };
     until("the other defaults", || {
-        default_rules(&rig.env).len() == 45 + host_trust_defaults()
+        default_rules(&rig.env).len() == 46 + host_trust_defaults()
     })
     .await;
     assert_eq!(lockdown(&rig.env), 0);
@@ -3495,7 +3497,7 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 46 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 47 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3549,7 +3551,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
             .filter(|r| r.spec.condition.is_host_trust())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 46).await;
+    until("the other defaults", || default_rules(&rig.env).len() == 47).await;
     assert_eq!(trust(&rig.env), 0);
     let mut status = rig
         .env
@@ -3565,7 +3567,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
         .await
         .unwrap();
     until("the host trust defaults", || trust(&rig.env) == 2).await;
-    assert_eq!(default_rules(&rig.env).len(), 48);
+    assert_eq!(default_rules(&rig.env).len(), 49);
     let severity = |name: &str| {
         default_rules(&rig.env)
             .into_iter()
@@ -3982,6 +3984,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-sdn-quorum-lost",
             "default-security-advisory",
             "default-token-reuse-detected",
+            "default-wire-encryption-failed",
         ]
     );
     assert!(rules.iter().all(|r| r.spec.targets.is_empty()));
@@ -4006,7 +4009,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 44 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 45 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4773,8 +4776,8 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117),
-    // 무중단 이중화 셋(계획 177)
-    assert_eq!(default_rules(&rig.env).len(), 46 + host_trust_defaults());
+    // 무중단 이중화 셋(계획 177), 노드 간 암호화 하나(계획 182)
+    assert_eq!(default_rules(&rig.env).len(), 47 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4797,7 +4800,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 45 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 46 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -5255,6 +5258,77 @@ async fn a_node_without_the_secrets_key_raises_node_secrets_locked() {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         let (_, rule) = admin.get("/alert-rules/locked").await;
+        if rule["status"]["active"][0]["clear_since"].is_i64() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{rule}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    engine.shutdown().await;
+}
+
+/// 계획 182: 노드 간 암호화가 켜졌는데 단계를 마치지 못한 온라인 노드에 `wire_encryption_failed`가 울리고, 마치면 풀린다.
+#[tokio::test]
+async fn a_node_that_cannot_encrypt_tunnels_raises_wire_encryption_failed() {
+    use orbivisor_types::settings::{SETTINGS_NAME, Settings, SettingsSpec};
+    use orbivisor_types::wire::{NodeWire, WireEncryption, WireStage};
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let (cluster, me) = (&rig.env.cluster, rig.env.node);
+    let report = async |wire: NodeWire| {
+        let mut node = cluster.get::<NodeSpec>(me).unwrap().unwrap();
+        node.status.underlay = Some("192.0.2.1".parse().unwrap());
+        node.status.wire = Some(wire);
+        cluster
+            .update_status::<NodeSpec>(me, &node.status)
+            .await
+            .unwrap();
+    };
+    report(NodeWire {
+        stage: WireStage::Sending,
+        error: Some("no route".into()),
+        ..Default::default()
+    })
+    .await;
+    let mut spec = SettingsSpec::default();
+    let old = cluster.get_by_name::<SettingsSpec>(SETTINGS_NAME).unwrap();
+    if let Some(s) = &old {
+        spec = s.spec.clone();
+    }
+    spec.wire_encryption = Some(WireEncryption {
+        enabled: true,
+        stage: WireStage::Enforced,
+    });
+    match old {
+        Some(s) => {
+            cluster
+                .update_spec(s.id, None, s.labels.clone(), &spec)
+                .await
+                .unwrap();
+        }
+        None => {
+            let settings = Settings::new(SETTINGS_NAME, spec);
+            cluster.create(&settings).await.unwrap();
+        }
+    }
+    rig.rule(
+        "wire",
+        json!({"condition": {"kind": "wire_encryption_failed"}, "severity": "critical", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let text = hits[0].json()["text"].as_str().unwrap().to_string();
+    assert!(text.contains("is not done: no route"), "{text}");
+    report(NodeWire {
+        stage: WireStage::Enforced,
+        ..Default::default()
+    })
+    .await;
+    let admin = rig.env.admin().await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (_, rule) = admin.get("/alert-rules/wire").await;
         if rule["status"]["active"][0]["clear_since"].is_i64() {
             break;
         }

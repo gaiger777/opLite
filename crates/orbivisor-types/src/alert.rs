@@ -612,6 +612,9 @@ pub enum AlertCondition {
     /// 노드가 저장된 비밀을 푸는 지금 키를 갖지 못함(계획 172 — 기능 `sealed-secrets`, 리더가 노드 상태 `crypto.ready_keks`로 평가,
     /// 대상 노드): 그 노드에서는 저장된 비밀번호를 쓰는 로그인·백업·HA 차단이 되지 않는다. VM은 그대로 돈다.
     NodeSecretsLocked,
+    /// 노드 간 암호화(계획 182 — 기능 `wire-encryption`, 리더, 대상 노드): 온라인 노드가 지금 단계를 마치지 못했거나 다른 노드와
+    /// WireGuard로 연결되지 않음. 다 켜진 클러스터에서는 그 노드들의 VM끼리 통신하지 못한다. 값 글은 까닭.
+    WireEncryptionFailed,
     /// 노드 내장 DHCP가 tap에 소켓을 열지 못함(계획 107 §5.3 — 기능 `kernel-ipam`, 리더가 노드 상태 `dhcp.errors`로 평가,
     /// 대상 노드): 그 tap의 게스트는 DHCP로 주소를 받지 못한다. 값 글은 tap과 까닭.
     DhcpFailing,
@@ -935,6 +938,7 @@ impl AlertCondition {
             Self::NodeExecLogTampered => "node_exec_log_tampered",
             Self::CaRequestWaiting => "ca_request_waiting",
             Self::NodeSecretsLocked => "node_secrets_locked",
+            Self::WireEncryptionFailed => "wire_encryption_failed",
             Self::DhcpFailing => "dhcp_failing",
             Self::RecoveryCheckFailed => "recovery_check_failed",
             Self::NodeUnstable => "node_unstable",
@@ -1218,6 +1222,16 @@ impl AlertCondition {
         matches!(self, Self::NodeSecretsLocked)
     }
 
+    /// 계획 182 조건(기능 `wire-encryption`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_wire_encryption(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_wire_encryption());
+        }
+        matches!(self, Self::WireEncryptionFailed)
+    }
+
     /// 계획 170 조건(기능 `exec-watch`)인지. 트리면 잎 가운데 하나라도
     pub fn is_exec_watch(&self) -> bool {
         if self.is_tree() {
@@ -1366,6 +1380,7 @@ impl AlertCondition {
             | Self::NodeExecLogTampered
             | Self::CaRequestWaiting
             | Self::NodeSecretsLocked
+            | Self::WireEncryptionFailed
             | Self::DhcpFailing
             | Self::RecoveryCheckFailed
             | Self::NodeUnstable
@@ -1435,6 +1450,7 @@ impl AlertCondition {
             | Self::NodeExecLogTampered
             | Self::CaRequestWaiting
             | Self::NodeSecretsLocked
+            | Self::WireEncryptionFailed
             | Self::DhcpFailing
             | Self::NodeUnstable
             | Self::AuditChainBroken
@@ -3157,6 +3173,16 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-node-secrets-locked",
             rule(AlertCondition::NodeSecretsLocked, Severity::Critical, 60),
         ),
+        // 계획 182: 노드 간 암호화가 막힌 노드(기능 `wire-encryption`). 켜는 동안과 노드가 재부팅한 뒤 키를 주고받는 사이에 울리지
+        // 않게 3분 내내일 때. 꺼져 있으면 늘 거짓이다.
+        (
+            "default-wire-encryption-failed",
+            rule(
+                AlertCondition::WireEncryptionFailed,
+                Severity::Critical,
+                180,
+            ),
+        ),
         // 계획 170: 모르는 파일이 실행된 노드(기능 `exec-watch` — 모든 노드가 알 때 깐다). 꾸러미를 까는 도중에는 아직 rpm DB에
         // 없는 파일이 돌 수 있어 5분 내내일 때. 감시가 꺼져 있으면 늘 거짓이다.
         (
@@ -3582,6 +3608,22 @@ mod tests {
         assert_eq!((spec.severity, spec.for_secs), (Severity::Critical, 60));
     }
 
+    /// 계획 182: 노드 간 암호화 조건은 리더가 노드마다 보고 기능 `wire-encryption`이다. 기본 규칙은 critical, 3분.
+    #[test]
+    fn wire_encryption_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "wire_encryption_failed" })).unwrap();
+        assert_eq!(c.kind(), "wire_encryption_failed");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_wire_encryption() && !c.is_sdn() && !c.is_event());
+        let (_, spec) = default_safety_rules()
+            .into_iter()
+            .find(|(n, _)| *n == "default-wire-encryption-failed")
+            .unwrap();
+        assert_eq!((spec.severity, spec.for_secs), (Severity::Critical, 180));
+    }
+
     /// 계획 170: 모르는 실행 파일 조건은 리더가 노드마다 보고 기능 `exec-watch`다. 기본 규칙은 warning, 5분.
     #[test]
     fn exec_watch_condition() {
@@ -3751,7 +3793,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 48);
+        assert_eq!(rules.len(), 49);
         assert_eq!(
             rules
                 .iter()
@@ -3772,6 +3814,7 @@ mod tests {
             || s.condition.is_exec_watch()
             || s.condition.is_ca_lock()
             || s.condition.is_sealed_secrets()
+            || s.condition.is_wire_encryption()
             || s.condition.is_kernel_dhcp()
             || s.condition.is_ha_flap()
             || s.condition.is_token_policy()

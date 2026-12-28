@@ -590,6 +590,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
         data_format: None,
         audit: None,
         components: Default::default(),
+        wire: None,
     };
     env.cluster.create(&node).await.unwrap();
     node.id

@@ -80,6 +80,7 @@ use crate::shutdown;
 use crate::store_watch::StoreWatch;
 use crate::topology::TopologyWatch;
 use crate::volume_usage::VolumeUsage;
+use crate::wire::WireAgent;
 
 /// 데이터 디렉터리 아래 클러스터 저장소(Raft 로그와 상태)를 두는 디렉터리
 pub const CLUSTER_DIR: &str = "cluster";
@@ -317,6 +318,7 @@ struct Services {
     sdn_auto: orbivisor_api::SdnAutoKeeper,
     /// 리더가 이미 있는 네트워크의 영역을 만든다(계획 107).
     zones: orbivisor_api::ZoneKeeper,
+    wire_keeper: orbivisor_api::WireKeeper,
     ip_transitions: orbivisor_api::IpTransitionKeeper,
     /// 리더가 노드 그룹 멤버·GPU 풀 상태를 셈한다(계획 94).
     gpu_status: orbivisor_api::GpuStatusKeeper,
@@ -366,6 +368,7 @@ struct Services {
     history: Option<HistoryWriter>,
     /// VXLAN 네트워크의 장치를 맞춘다(호스트 네트워크가 없으면 없다).
     overlay: Option<OverlayAgent>,
+    wire: Option<WireAgent>,
     /// VM 방화벽 규칙을 맞춘다(방화벽이 없으면 없다).
     firewall: Option<FirewallAgent>,
     /// 커널 네트워크 VM NIC의 tap에서 DHCP로 답한다(계획 107 §5 — Linux만).
@@ -433,6 +436,7 @@ impl Services {
         self.drift.shutdown().await;
         self.sdn_auto.shutdown().await;
         self.zones.shutdown().await;
+        self.wire_keeper.shutdown().await;
         self.ip_transitions.shutdown().await;
         self.gpu_status.shutdown().await;
         self.host_trust.shutdown().await;
@@ -480,6 +484,9 @@ impl Services {
         }
         if let Some(overlay) = self.overlay {
             overlay.shutdown(left).await;
+        }
+        if let Some(wire) = self.wire {
+            wire.shutdown(left).await;
         }
         self.replica_sweep.abort();
         self.bundle_sweep.abort();
@@ -1197,6 +1204,11 @@ impl Member {
             .with_fleet_tunnels(fleet_tunnels.clone())
             .with_ceph(ceph_source)
             .with_work(rt.work.clone());
+        // 노드 간 암호화의 키(계획 182): 위트니스와 macOS는 터널이 없다.
+        let wire_keys = Arc::new(crate::wire::KeyBook::default());
+        if cfg!(target_os = "linux") && !config.witness {
+            service = service.with_wire_keys(wire_keys.clone());
+        }
         if let Some(ft) = &ft {
             service = service.with_ft(ft.clone());
         }
@@ -1394,7 +1406,10 @@ impl Member {
         });
         // 장치를 만들거나 지우면 곧바로 브리지 목록을 기록한다(아래 주기 갱신을 기다리지 않는다).
         let overlay = on(&rt.work, || {
-            OverlayAgent::spawn(cluster.clone(), config, &host, tag)
+            OverlayAgent::spawn(cluster.clone(), config, &host, tag.clone())
+        });
+        let wire = on(&rt.work, || {
+            WireAgent::spawn(cluster.clone(), peers.clone(), wire_keys, config, tag)
         });
         let firewall = on(&rt.work, || firewall.map(FirewallAgent::spawn));
         // 내장 DHCP(계획 107 §5.3): AF_PACKET이 있는 Linux에서만. reconciler가 VM을 켠 뒤 깨운다.
@@ -1868,6 +1883,10 @@ impl Member {
         let zones = on(&rt.work, || {
             orbivisor_api::ZoneKeeper::spawn(state.clone(), orbivisor_api::ZONE_KEEPER_INTERVAL)
         });
+        // 노드 간 암호화: 모든 노드가 단계를 마치면 리더가 다음 단계로 옮긴다(계획 182 §4).
+        let wire_keeper = on(&rt.work, || {
+            orbivisor_api::WireKeeper::spawn(cluster.clone(), orbivisor_api::WIRE_KEEPER_INTERVAL)
+        });
         // 주소 전환: 리더가 게스트가 새 주소를 쓰거나 VM을 다시 켜거나 시한이 지나면 옛 주소를 놓는다(계획 128).
         let ip_transitions = on(&rt.work, || {
             orbivisor_api::IpTransitionKeeper::spawn(
@@ -2036,6 +2055,7 @@ impl Member {
                 drift,
                 sdn_auto,
                 zones,
+                wire_keeper,
                 ip_transitions,
                 gpu_status,
                 host_trust,
@@ -2067,6 +2087,7 @@ impl Member {
                 gpu,
                 history,
                 overlay,
+                wire,
                 firewall,
                 dhcp,
                 #[cfg(target_os = "linux")]

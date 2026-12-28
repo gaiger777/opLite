@@ -4878,6 +4878,7 @@
       "node_exec_log_tampered": "Node's execution log does not match its TPM",
       "ca_request_waiting": "Node certificate waiting to be signed",
       "node_secrets_locked": "Node without the key of the stored secrets",
+      "wire_encryption_failed": "Node-to-node encryption failed",
       "dhcp_failing": "Built-in DHCP failing (node)",
       "audit_chain_broken": "Audit log tampering suspected (node)",
       "audit_write_failed": "Audit log not being written (node)",
@@ -4966,6 +4967,7 @@
       "node_exec_log_tampered": "Node's execution log does not match its TPM",
       "ca_request_waiting": "Node certificate waiting to be signed",
       "node_secrets_locked": "Node without the key of the stored secrets",
+      "wire_encryption_failed": "Node-to-node encryption failed",
       "node_untrusted": "Node not trusted (TPM attestation)",
       "node_wake_failed": "Node wake failed",
       "pool_lock_host_conflict": "Shared LVM host_id conflict",
@@ -8213,5 +8215,50 @@
     "cgroup": "This node does not use cgroup v2.",
     "userns": "User namespaces are turned off (user.max_user_namespaces is 0).",
     "selinux": "Install the container-selinux package."
+  },
+  "wire": {
+    "title": "Node-to-node encryption",
+    "hint": "Encrypts traffic between VMs on different nodes (SDN and VXLAN) with WireGuard. VM traffic keeps flowing while it turns on.",
+    "node": "Node",
+    "status": "Status",
+    "ready": "Ready to turn on",
+    "state": {
+      "on": "On",
+      "off": "Off",
+      "turningOn": "Turning on",
+      "turningOff": "Turning off"
+    },
+    "stage": {
+      "off": "Checking the settings of the nodes.",
+      "keys": "The nodes are exchanging keys and checking their connections. Traffic is not encrypted yet.",
+      "sending": "The nodes are switching to encrypted sending. Plain traffic is still accepted."
+    },
+    "nodeStage": {
+      "off": "Not set up",
+      "keys": "Keys exchanged",
+      "sending": "Sending encrypted",
+      "enforced": "Encrypted (plain traffic blocked)"
+    },
+    "problem": {
+      "offline": "Offline. Start the node or remove it from the cluster.",
+      "not_reported": "Waiting for the node to report.",
+      "fips": "FIPS mode does not allow WireGuard.",
+      "no_module": "The WireGuard kernel module is missing.",
+      "no_tool": "The wg command is missing. Install the wireguard-tools package.",
+      "behind": "Being applied.",
+      "error": "Failed to apply: {{error}}",
+      "missing_peers": "Waiting for the key of {{nodes}}.",
+      "unreachable": "No tunnel to {{nodes}}. Allow UDP port 51820 in the firewall."
+    },
+    "warning": {
+      "small_mtu": "The physical network MTU of {{nodes}} is below {{mtu}}. Encrypted packets are fragmented, which lowers throughput.",
+      "ca_key_not_locked": "The cluster CA key is not locked, so a compromised node can pose as another node. Lock it with orbivisorctl cluster ca rotate."
+    },
+    "turnOn": "Turn on",
+    "turnOff": "Turn off",
+    "onTitle": "Turn on node-to-node encryption?",
+    "onText": "All nodes are switched step by step. Once done, VM traffic to a node without an encrypted tunnel is blocked. UDP port 51820 must be allowed between the nodes.",
+    "offTitle": "Turn off node-to-node encryption?",
+    "offText": "VM traffic between nodes is sent in plain text again. VM traffic keeps flowing during the switch."
   }
 }

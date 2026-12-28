@@ -215,6 +215,7 @@ pub mod volume_usage;
 mod volumes;
 mod watch;
 pub mod webauthn;
+mod wire_encryption;
 mod zone_keeper;
 
 use std::sync::Arc;
@@ -290,6 +291,7 @@ pub use updates::{AUTH_FILE, KEYRING, UpdateAgent, Updates, UpdatesConfig};
 pub use vip::{VipAgent, VipAgentConfig, VipManager, VipManagerConfig};
 pub use vm_exports::ExportFiles;
 pub use vmware_scheduler::{VmwareScheduler, VmwareSchedulerConfig};
+pub use wire_encryption::{WIRE_KEEPER_INTERVAL, WireKeeper, advance_wire_encryption};
 pub use zone_keeper::{ZONE_KEEPER_INTERVAL, ZoneKeeper, ZoneTicker};
 
 use crate::declarative::ManifestSchemas;
@@ -546,6 +548,10 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(stored_secrets::list_stored_secrets))
         .routes(routes!(stored_secrets::seal_secrets))
         .routes(routes!(stored_secrets::rotate_secrets))
+        .routes(routes!(
+            wire_encryption::get_wire_encryption,
+            wire_encryption::set_wire_encryption
+        ))
         .routes(routes!(ca_rotation::abort_rotation))
         .routes(routes!(ca_rotation::get_next_ca))
         .routes(routes!(ca_rotation::get_ca_trust))
