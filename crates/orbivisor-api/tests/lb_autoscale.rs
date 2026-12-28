@@ -6,7 +6,7 @@ mod common;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{Client, Env, FakeStorage, vm_request};
+use common::{Client, Env, FakeStorage, sdn, vm_request};
 use orbivisor_api::AutoscaleTicker;
 use orbivisor_peer::{HistoryError, MetricsReply, MetricsSource};
 use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec};
@@ -14,10 +14,9 @@ use orbivisor_types::metrics::{
     HistoryQuery, HistoryReply, HistoryScope, MetricsQuery, MetricsScope, VmSample, VmSeries,
 };
 use orbivisor_types::network::NetworkSpec;
-use orbivisor_types::node::{LB_AUTOSCALE, NodeSpec};
+use orbivisor_types::node::LB_AUTOSCALE;
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
-use orbivisor_types::sdn::{SDN_NAME, SdnCentral, SdnPhase, SdnSpec, SdnStatus};
 use orbivisor_types::snapshot::SnapshotSpec;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, Volume, VolumePhase, VolumeSpec};
 use orbivisor_types::task::{TaskOp, TaskSpec};
@@ -275,38 +274,6 @@ fn read((status, body): (StatusCode, Value)) -> Value {
 fn refused((status, body): (StatusCode, Value), want: StatusCode, code: &str) {
     assert_eq!(status, want, "{body}");
     assert_eq!(body["code"], code, "{body}");
-}
-
-/// 세워진 SDN(중앙 하나)과 이 노드의 chassis를 저장소에 바로 둔다.
-async fn sdn(env: &Env) {
-    let mut sdn = Resource::new(
-        SDN_NAME,
-        SdnSpec {
-            lockdown: false,
-            auto: None,
-        },
-    );
-    sdn.status = SdnStatus {
-        phase: SdnPhase::Ready,
-        centrals: vec![SdnCentral {
-            node: env.node,
-            address: "127.0.0.1".parse().unwrap(),
-        }],
-        init_node: Some(env.node),
-        ..SdnStatus::default()
-    };
-    env.cluster.create(&sdn).await.unwrap();
-    let mut status = env
-        .cluster
-        .get::<NodeSpec>(env.node)
-        .unwrap()
-        .unwrap()
-        .status;
-    status.sdn = Some(serde_json::from_value(json!({ "chassis": "ready", "peers": [] })).unwrap());
-    env.cluster
-        .update_status::<NodeSpec>(env.node, &status)
-        .await
-        .unwrap();
 }
 
 /// 늘리기: 바쁜 채로 1분이면 원본을 복제해 켜고, 1분 뒤 같은 포트로 붙인다. 원본은 켜진 그대로고 스펙에는 복제가 없다.

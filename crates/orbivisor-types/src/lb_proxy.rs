@@ -96,6 +96,9 @@ pub struct LbHttpRule {
     pub members: Vec<LbMember>,
 }
 
+/// 프록시 VM의 레이블: 그 부하 분산기의 id. 서로 다른 노드에 놓는 규칙이 본다.
+pub const PROXY_LABEL: &str = "orbivisor.io/lb-proxy";
+
 /// 시스템이 만들고 지우는 VM. 사람은 고칠 수 없다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -103,6 +106,21 @@ pub struct LbHttpRule {
 pub struct VmAppliance {
     /// 이 부하 분산기의 프록시다.
     pub load_balancer: Uuid,
+}
+
+/// 프록시가 마지막으로 알린 모습. 프록시를 돌리는 노드가 바뀔 때만 쓴다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct LbProxyReport {
+    /// 설정을 받았고 HAProxy가 돈다.
+    pub ready: bool,
+    /// 프록시가 켜진 이미지의 버전
+    pub image: String,
+    /// 새 설정을 거절했거나 HAProxy를 다시 띄운 까닭
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub error: Option<String>,
 }
 
 /// 프록시들의 지금 모습(리더만 쓴다)
@@ -114,6 +132,13 @@ pub struct LbProxyState {
     pub vms: Vec<LbProxyVm>,
     /// VIP가 프록시로 간다. 처음에 모두 건강해지면 켜지고, 그 뒤로 꺼지지 않는다.
     pub serving: bool,
+    /// 이어진 실패의 수와, 그 뒤 다시 만들어 볼 때(유닉스 초)
+    pub failures: u32,
+    pub retry_at: u64,
+    /// 프록시를 만들거나 지우지 못하는 까닭
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -645,6 +670,7 @@ mod tests {
                 proxy(23, ProxyPhase::Draining),
             ],
             serving: false,
+            ..Default::default()
         });
         assert_eq!(vip(&lb), before);
         lb.status.proxy.as_mut().unwrap().serving = true;

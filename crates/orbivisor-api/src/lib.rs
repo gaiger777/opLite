@@ -101,6 +101,7 @@ pub mod key_providers;
 pub mod key_ring;
 pub mod kmip;
 mod lb_autoscale;
+mod lb_proxy;
 pub mod ldap;
 pub mod limit;
 mod load_balancers;
@@ -257,6 +258,7 @@ pub use janitor::{ClusterJanitor, ClusterJanitorConfig};
 pub use key_ring::TpmSeal;
 pub use key_ring::{KeyRing, KeyRingKeeper, KeyRingKeeperConfig};
 pub use lb_autoscale::{AUTOSCALE_INTERVAL, AutoscaleKeeper, AutoscaleTicker};
+pub use lb_proxy::ProxyTicker;
 pub use migration_disks::recheck_disk_record;
 pub use overcommit_api::install_new_cluster_overcommit;
 pub use ovn_pins::{

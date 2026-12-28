@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use orbivisor_cluster::ClusterError;
+use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::lb_autoscale::{
     AUTOSCALE_LABEL, AutoscaleClone, AutoscaleEvent, AutoscaleEventKind as Event, ClonePhase,
@@ -87,7 +87,8 @@ impl AutoscaleKeeper {
 async fn run(state: Arc<AppState>, every: Duration, mut shutdown: oneshot::Receiver<()>) {
     let mut interval = tokio::time::interval(every);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut ticker = AutoscaleTicker::new(state);
+    let mut ticker = AutoscaleTicker::new(state.clone());
+    let mut proxies = crate::lb_proxy::ProxyTicker::new(state);
     loop {
         tokio::select! {
             _ = &mut shutdown => return,
@@ -98,20 +99,83 @@ async fn run(state: Arc<AppState>, every: Duration, mut shutdown: oneshot::Recei
             .map_or(0, |d| d.as_secs());
         tokio::select! {
             _ = &mut shutdown => return,
-            _ = Box::pin(ticker.tick_once(now)) => {}
+            _ = Box::pin(async {
+                // 프록시가 모자란 것이 먼저다.
+                proxies.tick_once(now).await;
+                ticker.tick_once(now).await;
+            }) => {}
         }
     }
 }
 
 /// 원본 `source`의 복제 이름: `<원본>-as-<무작위 4자리>`(63자 안)
 pub(crate) fn clone_name(source: &str) -> String {
+    derived_name(source, "as")
+}
+
+/// `<source>-<tag>-<무작위 4자리>`(63자 안)
+pub(crate) fn derived_name(source: &str, tag: &str) -> String {
     let id = Uuid::new_v4().simple().to_string();
-    let suffix = format!("-as-{}", &id[..4]);
+    let suffix = format!("-{tag}-{}", &id[..4]);
     let mut end = (MAX_NAME - suffix.len()).min(source.len());
     while !source.is_char_boundary(end) {
         end -= 1;
     }
     format!("{}{suffix}", source[..end].trim_end_matches('-'))
+}
+
+/// 이어진 실패가 `failures`번일 때 다시 해 보기까지(초)
+pub(crate) fn backoff(failures: u32) -> u64 {
+    (BACKOFF << failures.saturating_sub(1).min(5)).min(BACKOFF_MAX)
+}
+
+/// 옛 노드가 있거나 클러스터 업그레이드 중이거나 백업에서 되살린 것을 확인하기 전이면 움직이지 않는다.
+pub(crate) async fn may_act(cluster: &Cluster, feature: &str) -> bool {
+    let upgrading = cluster.list::<ClusterUpgradeSpec>().map_or(true, |(_, u)| {
+        u.iter().any(|u| !u.status.state.is_finished())
+    });
+    crate::cluster::missing_feature(cluster, feature).is_ok_and(|m| m.is_empty())
+        && !upgrading
+        && !crate::restore_hold::active(cluster)
+        && cluster.read_barrier().await.is_ok()
+}
+
+/// 게스트에 끄라고 하고, 시킨 지(`age`) 오래면 강제로 끈다. 여러 번 불러도 된다.
+pub(crate) async fn stop_vm(
+    state: &Arc<AppState>,
+    vm: &Vm,
+    age: u64,
+    now: u64,
+) -> Result<(), String> {
+    let mode = if age >= STOP_LIMIT {
+        // 노드가 꺼져 있으면 Task가 끝나지 않는다: 하던 것이 있거나 방금 실패했으면 더 만들지 않는다.
+        let tasks = state.cluster.list::<TaskSpec>();
+        let (_, tasks) = tasks.map_err(|e| e.to_string())?;
+        let recent = |t: &Task| {
+            let at = t.status.finished_at.unwrap_or(0) / 1000;
+            !t.status.state.is_finished() || now.saturating_sub(at) < STOP_RETRY
+        };
+        if tasks
+            .iter()
+            .any(|t| t.spec.target == vm.id && t.spec.op == TaskOp::VmForceStop && recent(t))
+        {
+            return Ok(());
+        }
+        StopMode::Force
+    } else if vm.spec.power == PowerState::Stopped {
+        return Ok(());
+    } else {
+        StopMode::default()
+    };
+    let query = ActionQuery {
+        mode,
+        dry_run: false,
+    };
+    let stop = crate::vms::act_on_vm(state, engine(), vm.id.to_string(), "stop".into(), query);
+    match Box::pin(stop).await {
+        Ok(_) => Ok(()),
+        Err(e) => Err(format!("cannot stop {}: {}", vm.name, e.message)),
+    }
 }
 
 /// 복제 요청: 만든 뒤 켜고, 만든 Task의 id를 레이블에 적는다.
@@ -262,15 +326,7 @@ impl AutoscaleTicker {
             self.running_since.clear();
             return;
         }
-        // 옛 노드가 있거나 클러스터 업그레이드 중이거나 백업에서 되살린 것을 확인하기 전이면 움직이지 않는다.
-        let upgrading = cluster.list::<ClusterUpgradeSpec>().map_or(true, |(_, u)| {
-            u.iter().any(|u| !u.status.state.is_finished())
-        });
-        if !crate::cluster::missing_feature(cluster, LB_AUTOSCALE).is_ok_and(|m| m.is_empty())
-            || upgrading
-            || crate::restore_hold::active(cluster)
-            || cluster.read_barrier().await.is_err()
-        {
+        if !may_act(cluster, LB_AUTOSCALE).await {
             // 보지 못한 동안은 이어진 시간으로 세지 않는다.
             self.trackers.clear();
             return;
@@ -473,8 +529,7 @@ impl Run<'_> {
     /// 실패를 적고 물러난다.
     fn fail(&mut self, vm: &str, why: String) {
         self.next.failures = self.next.failures.saturating_add(1);
-        let wait = BACKOFF << (self.next.failures - 1).min(5);
-        self.next.retry_at = self.now + wait.min(BACKOFF_MAX);
+        self.next.retry_at = self.now + backoff(self.next.failures);
         self.next.last_error = Some(why.clone());
         self.event(Event::Failed, vm, why);
     }
@@ -542,7 +597,11 @@ impl Run<'_> {
                     self.drop_detached(c, vm);
                     self.to(c, ClonePhase::Deleting);
                 }
-                Ok(None) => self.stop(vm, age).await,
+                Ok(None) => {
+                    if let Err(why) = stop_vm(self.state, vm, age, self.now).await {
+                        self.note(why);
+                    }
+                }
             },
             _ => {}
         }
@@ -668,46 +727,6 @@ impl Run<'_> {
         let (op, node, _) = crate::snapshots::plan_clone(self.state, None, source, request)?;
         crate::tasks::create_task_with_id(&self.state.cluster, c.task, op, source.id, node).await?;
         Ok(())
-    }
-
-    /// 게스트에 끄라고 하고, 오래 걸리면 강제로 끈다.
-    async fn stop(&mut self, vm: &Vm, age: u64) {
-        let mode = if age >= STOP_LIMIT {
-            // 노드가 꺼져 있으면 Task가 끝나지 않는다: 하던 것이 있거나 방금 실패했으면 더 만들지 않는다.
-            let tasks = match self.state.cluster.list::<TaskSpec>() {
-                Ok((_, tasks)) => tasks,
-                Err(e) => return self.note(e.to_string()),
-            };
-            let recent = |t: &Task| {
-                let at = t.status.finished_at.unwrap_or(0) / 1000;
-                !t.status.state.is_finished() || self.now.saturating_sub(at) < STOP_RETRY
-            };
-            if tasks
-                .iter()
-                .any(|t| t.spec.target == vm.id && t.spec.op == TaskOp::VmForceStop && recent(t))
-            {
-                return;
-            }
-            StopMode::Force
-        } else if vm.spec.power == PowerState::Stopped {
-            return;
-        } else {
-            StopMode::default()
-        };
-        let query = ActionQuery {
-            mode,
-            dry_run: false,
-        };
-        let stop = crate::vms::act_on_vm(
-            self.state,
-            engine(),
-            vm.id.to_string(),
-            "stop".into(),
-            query,
-        );
-        if let Err(e) = Box::pin(stop).await {
-            self.note(format!("cannot stop {}: {}", vm.name, e.message));
-        }
     }
 
     /// VM을 지우고, 적어 둔 볼륨을 지운다. 다 지웠으면 거짓(목록에서 뺀다).

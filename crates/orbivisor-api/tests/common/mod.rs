@@ -1844,3 +1844,35 @@ pub async fn fleet_target(storage: Arc<FakeStorage>) -> Env {
     env.start_runner_with(storage).await;
     env
 }
+
+/// 세워진 SDN(중앙 하나)과 이 노드의 chassis를 저장소에 바로 둔다.
+pub async fn sdn(env: &Env) {
+    let mut sdn = Resource::new(
+        orbivisor_types::sdn::SDN_NAME,
+        orbivisor_types::sdn::SdnSpec {
+            lockdown: false,
+            auto: None,
+        },
+    );
+    sdn.status = orbivisor_types::sdn::SdnStatus {
+        phase: orbivisor_types::sdn::SdnPhase::Ready,
+        centrals: vec![orbivisor_types::sdn::SdnCentral {
+            node: env.node,
+            address: "127.0.0.1".parse().unwrap(),
+        }],
+        init_node: Some(env.node),
+        ..orbivisor_types::sdn::SdnStatus::default()
+    };
+    env.cluster.create(&sdn).await.unwrap();
+    let mut status = env
+        .cluster
+        .get::<orbivisor_types::node::NodeSpec>(env.node)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.sdn = Some(serde_json::from_value(json!({ "chassis": "ready", "peers": [] })).unwrap());
+    env.cluster
+        .update_status::<orbivisor_types::node::NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+}

@@ -13,6 +13,7 @@ use orbivisor_types::gpu::{
     ReserveEffect, ReserveFor, Strictness, gpu_fits, groups_of, is_member, reserve_effect,
 };
 use orbivisor_types::hotplug;
+use orbivisor_types::lb_proxy::PROXY_LABEL;
 use orbivisor_types::network::{Network, NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{
     CPU_MODELS, GPU, MIGRATE_MACHINE_PIN, Node, NodeSpec, ShutdownAction, all_have, ha_capable,
@@ -22,7 +23,9 @@ use orbivisor_types::numa::{
     NumaRefusal, ResolvedNuma,
 };
 use orbivisor_types::overcommit::{self, Allocatable, OvercommitSettings};
-use orbivisor_types::placement::{HaGroup, HaGroupSpec, PlacementRule, PlacementRuleSpec};
+use orbivisor_types::placement::{
+    HaGroup, HaGroupSpec, PlacementRule, PlacementRuleSpec, RuleKind,
+};
 use orbivisor_types::qemu_version;
 use orbivisor_types::replication::{ReplicaVolume, replica_ready};
 use orbivisor_types::sdn::ChassisState;
@@ -88,6 +91,33 @@ pub struct Inventory {
     /// 아직 만들지 않은 볼륨(계획 175 컨테이너 루트): 풀을 쓸 수 있으면 어느 노드에든 만들 수 있다.
     pub unplaced: BTreeSet<Uuid>,
 }
+
+/// 부하 분산기마다 그 프록시들을 되도록 서로 다른 노드에 놓는 규칙(저장하지 않는다, 계획 178-2). 노드가 모자라 겹치면 다른 규칙처럼
+/// `rule_violations`에 보인다. 푸는 것은 [`crate::lb_proxy`]다.
+fn proxy_rules(vms: &[Vm]) -> Vec<PlacementRule> {
+    let lbs: BTreeSet<Uuid> = (vms.iter())
+        .filter_map(|v| Some(v.spec.appliance?.load_balancer))
+        .collect();
+    lbs.into_iter()
+        .map(|lb| {
+            let spec = PlacementRuleSpec {
+                kind: RuleKind::SoftAntiAffinity,
+                vms: vec![],
+                vm_tag: Some(format!("{PROXY_LABEL}={lb}")),
+                nodes: vec![],
+                node_tag: None,
+                node_group: None,
+                weight: Some(100),
+                enabled: true,
+                ha_may_violate: false,
+            };
+            PlacementRule::new(PROXY_RULE, spec)
+        })
+        .collect()
+}
+
+/// [`proxy_rules`]의 이름
+const PROXY_RULE: &str = "load-balancer-proxies";
 
 /// 풀어 둔 CPU 카탈로그(이름 = 내용의 해시라 한 번 풀면 바뀌지 않는다). `Inventory::load`는 VM API·HA·균형 조정·건강
 /// tick마다 불리고 x86 카탈로그 하나가 40 KB이므로 해시마다 한 번만 푼다(리뷰 2 #9).
@@ -185,6 +215,7 @@ impl Inventory {
             node_groups: cluster.list::<NodeGroupSpec>()?.1,
             ..Self::default()
         };
+        inv.rules.extend(proxy_rules(&inv.vms));
         if inv.node_groups.iter().any(|g| {
             g.spec
                 .reserve
@@ -2185,7 +2216,7 @@ pub(crate) fn not_hardened(spec: &VmSpec, node: &Node) -> Option<String> {
     })
 }
 
-/// 컨테이너(계획 175)인데 노드가 켤 수 없거나, 컨테이너와 강화 VM이 한 노드에 있게 되면 그 까닭. 컨테이너는 노드의 커널을 함께 쓰므로
+/// 컨테이너(계획 175)나 강한 격리로 도는 부하 분산 프록시(계획 178)인데 노드가 켤 수 없거나, 컨테이너와 강화 VM이 한 노드에 있게 되면 그 까닭. 컨테이너는 노드의 커널을 함께 쓰므로
 /// 강화 VM이 막으려는 이웃이다.
 pub(crate) fn no_container(
     spec: &VmSpec,
@@ -2195,7 +2226,7 @@ pub(crate) fn no_container(
     assign: &Assign,
 ) -> Option<String> {
     let name = &node.name;
-    if spec.container.is_some() {
+    if spec.container.is_some() || spec.appliance.is_some() {
         let status = node.status.containers.as_ref();
         let (ready, reason, what) = if spec.shares_kernel() {
             let c = status.map(|c| (c.ready, c.reason.as_deref()));
@@ -2205,7 +2236,10 @@ pub(crate) fn no_container(
             (
                 i.is_some_and(|i| i.ready),
                 i.and_then(|i| i.reason.as_deref()),
-                "containers with strong isolation",
+                match spec.appliance {
+                    Some(_) => "load balancer proxies",
+                    None => "containers with strong isolation",
+                },
             )
         };
         if !ready {

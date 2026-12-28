@@ -1568,6 +1568,10 @@ pub struct VmStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub ft: Option<crate::ft::FtStatus>,
+    /// 부하 분산 프록시가 알린 모습(계획 178-2). 프록시 VM만, 없으면 쓰지 않는다. 옛 노드는 이 필드를 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub proxy: Option<crate::lb_proxy::LbProxyReport>,
 }
 
 impl VmStatus {

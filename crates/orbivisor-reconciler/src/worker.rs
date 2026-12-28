@@ -2980,6 +2980,8 @@ impl Worker {
             status.incoming = vm.status.incoming.clone();
             // 이중화 기록은 그 관리자만 `step`을 거쳐 쓴다(계획 177). 되돌리면 두 노드가 함께 이길 수 있다.
             status.ft = vm.status.ft.clone();
+            // 프록시의 모습은 그것에 묻는 고리만 쓴다(계획 178-2).
+            status.proxy = vm.status.proxy.clone();
             status.ha = merge_ha(&read_ha, &mine, vm.status.ha.clone(), first);
             first = false;
             match self
@@ -3059,6 +3061,7 @@ impl Worker {
             // 기밀 VM 증명 재료(계획 106)는 QEMU와 함께 지운다.
             confidential: None,
             ft: vm.status.ft.clone(),
+            proxy: vm.status.proxy.clone(),
         };
         self.write_status(status, vm).await?;
         self.power_off = None;

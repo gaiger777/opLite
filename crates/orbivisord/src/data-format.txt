@@ -571,3 +571,5 @@
 1 da9baca88f7bcf144f3ffb4d24c90c424a1475605c07c8fa4b05e3bab9b8711a
 # 계획 178-2: 부하 분산기의 proxy·http·http_path와 상태의 proxy, VmSpec.appliance — 기능 lb-proxy가 모든 노드에 있을 때만 적음 → 같은 번호
 1 c011baea25d16927f76b80c0d67d317c9f36911488fad997ac750aacb616c036
+# 계획 178-2: 프록시 상태의 failures·retry_at·last_error, VmStatus.proxy — 기능 lb-proxy가 모든 노드에 있을 때만 적음 → 같은 번호
+1 79a60cf43527b0cdfc68f4f897b461f6da0279c61d327431d2e12904181357d9

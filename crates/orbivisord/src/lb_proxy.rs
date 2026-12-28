@@ -11,11 +11,11 @@ use orbivisor_cluster::Cluster;
 use orbivisor_driver::QemuHypervisor;
 use orbivisor_driver::lb_proxy::{ProxyError, ask};
 use orbivisor_reconciler::resolve::managed_subnets;
-use orbivisor_restore::proxy::{ProxyNic, ProxyRequest};
+use orbivisor_restore::proxy::{ProxyNic, ProxyRequest, ProxyStatus};
 use orbivisor_types::cloud_init::ManagedNic;
-use orbivisor_types::lb_proxy::haproxy_config;
+use orbivisor_types::lb_proxy::{LbProxyReport, haproxy_config};
 use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec};
-use orbivisor_types::vm::{Vm, VmSpec};
+use orbivisor_types::vm::{Vm, VmPhase, VmSpec, VmStatus};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -71,16 +71,30 @@ fn wanted(vm: &Vm, lbs: &[LoadBalancer], vms: &[Vm], network: &ManagedNic) -> Op
 #[derive(Debug, Default)]
 struct Last {
     /// 거절된 설정과 그때
-    refused: Option<(String, Instant)>,
+    refused: Option<(String, Instant, String)>,
     /// 답이 없다고 이미 적었다.
     silent: bool,
+    /// 리더에 알릴 모습. 한 번도 답하지 않았으면 없다.
+    report: Option<LbProxyReport>,
+}
+
+/// 프록시의 답에서 리더에 알릴 모습을 만든다. 새 설정을 거절해도 옛 설정으로 돌고 있으면 준비된 것이다.
+fn report(status: &ProxyStatus, refused: Option<&str>) -> LbProxyReport {
+    let ready = status.running && status.revision.is_some();
+    let died = status.last_error.as_deref().filter(|_| !ready);
+    LbProxyReport {
+        ready,
+        image: status.image_version.clone(),
+        error: refused.or(died).map(Into::into),
+    }
 }
 
 async fn sync(vm: Uuid, socket: PathBuf, want: Wanted, mut last: Last) -> (Uuid, Last) {
     let result = async {
         let (status, _) = ask(&socket, &ProxyRequest::Status, TIMEOUT).await?;
-        let refused = (last.refused.as_ref())
-            .is_some_and(|(r, at)| *r == want.revision && at.elapsed() < RETRY);
+        let refused = (last.refused.as_ref()).filter(|(r, ..)| *r == want.revision);
+        last.report = Some(report(&status, refused.map(|(.., why)| why.as_str())));
+        let refused = refused.is_some_and(|(_, at, _)| at.elapsed() < RETRY);
         if status.revision.as_ref() == Some(&want.revision) || refused {
             return Ok(());
         }
@@ -97,17 +111,38 @@ async fn sync(vm: Uuid, socket: PathBuf, want: Wanted, mut last: Last) -> (Uuid,
         Ok(()) => last.silent = false,
         Err(ProxyError::Refused(why)) => {
             tracing::warn!(%vm, %why, "the load balancer proxy refused its configuration and keeps the old one");
-            last.refused = Some((want.revision, Instant::now()));
+            last.refused = Some((want.revision, Instant::now(), why));
             last.silent = false;
         }
         // 켜지는 동안에는 답이 없다. 한 번만 적는다.
         Err(e @ ProxyError::NoAnswer(_)) => {
+            if let Some(r) = &mut last.report {
+                r.ready = false;
+            }
             if !std::mem::replace(&mut last.silent, true) {
                 tracing::info!(%vm, error = %e, "waiting for the load balancer proxy");
             }
         }
     }
     (vm, last)
+}
+
+/// 프록시의 모습이 바뀌었으면 VM 상태에 적는다. 그새 VM이 바뀌었으면 다음에 다시 한다.
+async fn tell(cluster: &Cluster, vm: &Vm, last: Option<&Last>) {
+    let Some(report) = last.and_then(|l| l.report.as_ref()) else {
+        return;
+    };
+    if vm.status.phase != VmPhase::Running || vm.status.proxy.as_ref() == Some(report) {
+        return;
+    }
+    let status = VmStatus {
+        proxy: Some(report.clone()),
+        ..vm.status.clone()
+    };
+    let write = cluster.update_status_checked::<VmSpec>(vm.id, vm.revision, &status);
+    if let Err(e) = write.await {
+        tracing::debug!(vm = %vm.id, error = %e, "cannot store the proxy's state; will retry");
+    }
 }
 
 /// 끝나지 않으므로 부른 쪽이 멈춘다.
@@ -150,6 +185,7 @@ pub async fn run(cluster: Arc<Cluster>, driver: Arc<QemuHypervisor>) {
             continue;
         };
         for (vm, socket) in mine {
+            tell(&cluster, vm, state.get(&vm.id)).await;
             if busy.contains(&vm.id) {
                 continue;
             }
@@ -182,6 +218,28 @@ mod tests {
         let mut vm = Vm::new(format!("vm-{id}"), serde_json::from_value(base).unwrap());
         vm.id = Uuid::from_u128(id);
         vm
+    }
+
+    #[test]
+    fn a_proxy_that_refused_a_change_is_still_ready() {
+        let mut status = ProxyStatus {
+            image_version: "v1".into(),
+            last_error: Some("worker died".into()),
+            ..Default::default()
+        };
+        let booted = report(&status, None);
+        assert!(!booted.ready);
+        assert_eq!(booted.error.as_deref(), Some("worker died"));
+        status.running = true;
+        assert!(!report(&status, None).ready, "no configuration yet");
+        status.revision = Some("r".into());
+        let ready = report(&status, None);
+        assert_eq!((ready.ready, ready.error), (true, None));
+        let refused = report(&status, Some("bad line"));
+        assert_eq!(
+            (refused.ready, refused.error.as_deref()),
+            (true, Some("bad line"))
+        );
     }
 
     #[test]

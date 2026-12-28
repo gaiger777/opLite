@@ -443,6 +443,10 @@ pub(crate) fn prepare_with(
         require_feature(&state.cluster, orbivisor_types::node::CONFIDENTIAL_VM)?;
     }
     crate::containers::require_containers(&state.cluster, spec)?;
+    // 부하 분산 프록시(계획 178)는 옛 노드가 풀지 못한다.
+    if spec.appliance.is_some() {
+        require_feature(&state.cluster, orbivisor_types::node::LB_PROXY)?;
+    }
     // 무중단 이중화(계획 177)는 옛 노드가 풀지 못한다.
     if spec.ft.is_some() {
         require_feature(&state.cluster, orbivisor_types::node::VM_FT)?;
