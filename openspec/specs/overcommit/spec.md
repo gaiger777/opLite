@@ -1,6 +1,6 @@
 # overcommit
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 86, 147 · 안내서 `docs/guide/capacity.md#오버커밋할당-배율`
+> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 86, 147, 177 · 안내서 `docs/guide/capacity.md#오버커밋할당-배율`
 
 ## Purpose
 
@@ -190,7 +190,21 @@ API는 기능 `overcommit`을 알리지 않은 노드가 하나라도 있으면 
 
 ### Requirement: 켜기로 된 VM의 몫
 
-스케줄러는 한도가 있으면 노드에서 켜기로 된 VM과 그 노드로 마이그레이션 중인 VM의 공유 vCPU와 보통 메모리를 쓴 몫으로 세되, 전용 CPU VM의 vCPU와 hugepages VM의 메모리는 0으로 계산해야 한다(SHALL).
+스케줄러는 한도가 있으면 노드에서 켜기로 된 VM과 그 노드로 마이그레이션 중인 VM 및 이중화 보조의 공유 vCPU와 보통 메모리를 쓴 몫으로 세되, 전용 CPU VM의 공유 vCPU와 hugepages VM의 실행 메모리는 0으로 계산하고 이중화 보조의 체크포인트는 보통 메모리로 더해야 한다(SHALL).
+
+#### Scenario: hugepages를 쓰는 VM의 보조
+
+- **GIVEN** 메모리 1024 MiB, 2 MiB hugepages인 VM의 보조가 `n3`에 있다
+- **WHEN** 보조가 차지하는 몫을 계산한다
+- **THEN** `small_mib`는 1024, `allocated_mib`는 2048이다
+- **AND** `spec.power`를 `stopped`로 바꾸면 배치에서 보조의 자리도 사라진다
+
+#### Scenario: 보조 사본이 차지하는 자리
+
+- **GIVEN** `n1`에서 도는 1024 MiB VM의 보조로 `n2`를 지정했고 `n2`에는 일반 VM 1024 MiB가 있다
+- **WHEN** 스케줄러가 두 노드의 할당 메모리를 센다
+- **THEN** `n1`은 1024 MiB이고 `n2`는 보조의 실행 메모리와 체크포인트 사본을 더해 3072 MiB다
+- **AND** 기록에 실제 보조가 있으면 지정한 `secondary_node`보다 그 노드를 우선한다
 
 #### Scenario: 도는 크기와 스펙이 다른 VM
 
@@ -607,7 +621,7 @@ CLI는 `settings set overcommit.cpu`·`settings set overcommit.memory`, `node ov
 | 섞인 판에서는 받지 않는다 | `crates/orbivisor-types/src/node.rs::OVERCOMMIT` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/alert.rs::is_overcommit` | `crates/orbivisor-api/tests/overcommit.rs::overcommit_waits_for_every_node_to_know_it` `crates/orbivisor-api/tests/overcommit.rs::preview_changes_nothing_and_names_what_would_change` | 시험 |
 | 새 클러스터만 추천값으로 시작한다 | `crates/orbivisor-api/src/overcommit_api.rs::install_new_cluster_overcommit` | `crates/orbivisor-api/tests/overcommit.rs::new_clusters_start_with_the_recommended_limits` `crates/orbivisor-api/tests/overcommit.rs::upgraded_clusters_never_get_limits_even_without_vms` `crates/orbivisord/tests/web.rs::browser_sets_overcommit_limits` | 시험 |
 | 할당 가능은 물리 몫에 배율을 곱해 내림한 값이다 | `crates/orbivisor-types/src/overcommit.rs::allocatable` `crates/orbivisor-types/src/overcommit.rs::shared_threads` `crates/orbivisor-types/src/overcommit.rs::normal_memory_mib` `crates/orbivisor-types/src/overcommit.rs::host_reserve` | `crates/orbivisor-types/src/overcommit.rs::allocatable_is_shared_threads_and_normal_memory_times_the_ratio` `crates/orbivisor-types/src/overcommit.rs::allocatable_memory_leaves_the_host_reserve_out_before_the_ratio` `crates/orbivisor-types/src/overcommit.rs::node_overrides_replace_only_the_given_ratio` | 시험 |
-| 켜기로 된 VM의 몫 | `crates/orbivisor-api/src/placement.rs::committed` `crates/orbivisor-api/src/placement.rs::occupied` `crates/orbivisor-types/src/overcommit.rs::shared_vcpus` `crates/orbivisor-api/src/scheduler.rs::vm_small_mib` | `crates/orbivisor-types/src/overcommit.rs::shared_vcpus_skip_dedicated_vms_and_count_hotplugged_cpus` `crates/orbivisor-api/src/scheduler.rs::room_is_the_old_free_memory_without_limits_and_allocatable_minus_committed_with_them` `crates/orbivisor-api/src/scheduler.rs::a_migrating_vm_counts_on_both_nodes` `crates/orbivisor-api/src/scheduler.rs::dedicated_cpus_and_hugepages_are_never_overcommitted` | 시험 |
+| 켜기로 된 VM의 몫 | `crates/orbivisor-api/src/placement.rs::committed` `crates/orbivisor-api/src/placement.rs::occupied` `crates/orbivisor-types/src/overcommit.rs::shared_vcpus` `crates/orbivisor-api/src/scheduler.rs::vm_small_mib` `crates/orbivisor-api/src/placement.rs::ft_secondary` `crates/orbivisor-api/src/placement.rs::seat_on` `crates/orbivisor-api/src/placement.rs::Load::of` | `crates/orbivisor-types/src/overcommit.rs::shared_vcpus_skip_dedicated_vms_and_count_hotplugged_cpus` `crates/orbivisor-api/src/scheduler.rs::room_is_the_old_free_memory_without_limits_and_allocatable_minus_committed_with_them` `crates/orbivisor-api/src/scheduler.rs::a_migrating_vm_counts_on_both_nodes` `crates/orbivisor-api/src/scheduler.rs::dedicated_cpus_and_hugepages_are_never_overcommitted` `crates/orbivisor-api/src/placement.rs::the_secondary_takes_its_place` | 시험 |
 | 한도와 같으면 들고 넘으면 들지 않는다 | `crates/orbivisor-api/src/scheduler.rs::room_check_as` `crates/orbivisor-api/src/scheduler.rs::RoomRefusal` `crates/orbivisor-api/src/scheduler.rs::fits_as` | `crates/orbivisor-api/src/scheduler.rs::fits_refuses_nodes_over_the_vcpu_or_memory_limit_at_the_boundary` `crates/orbivisor-api/src/scheduler.rs::the_host_reserve_comes_out_of_the_room_and_refusals_name_it` | 시험 |
 | 만들기와 켜기는 자리가 있는 노드로 간다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::start_spec` `crates/orbivisor-api/src/vms.rs::no_node_error` `crates/orbivisor-api/src/vms.rs::hide_node_reasons` `crates/orbivisor-api/src/scheduler.rs::room_starts` `crates/orbivisor-api/src/scheduler.rs::schedule_with` | `crates/orbivisor-api/tests/overcommit.rs::creates_and_starts_go_where_the_limit_leaves_room` `crates/orbivisor-api/tests/overcommit.rs::pinned_starts_move_or_refuse_with_the_overcommit_code` `crates/orbivisor-api/tests/overcommit.rs::growing_a_running_vm_for_the_next_restart_stays_within_the_limits` | 시험 (실기 미확인) |
 | 복제와 템플릿 배포는 한도 안에서만 켠다 | `crates/orbivisor-api/src/tasks/clone.rs::clone` `crates/orbivisor-api/src/tasks/clone.rs::start_node` | — | 코드 |
@@ -628,6 +642,8 @@ CLI는 `settings set overcommit.cpu`·`settings set overcommit.memory`, `node ov
 | CLI는 배율을 배수로 주고받는다 | `crates/orbivisorctl/src/cli.rs::overcommit_pct` `crates/orbivisorctl/src/cli.rs::settings_set_body` `crates/orbivisorctl/src/cli.rs::node_overcommit` `crates/orbivisorctl/src/cli.rs::overcommit_preview` | `crates/orbivisorctl/src/cli.rs::settings_set_body_maps_overcommit_ratios` `crates/orbivisorctl/src/cli.rs::settings_set_sends_the_memory_risk_acknowledgement` `crates/orbivisorctl/src/cli.rs::node_overcommit_shows_and_overrides_one_node` `crates/orbivisorctl/src/cli.rs::overcommit_preview_args_rows_and_lines` | 시험 |
 
 ## 확인 메모
+
+- **이번 증분** — 계획 177의 `vm-ft`가 보조를 정한다. `crates/orbivisor-api/src/overcommit_api.rs::defined_on`은 꺼진 VM도 포함하는 정의량에서 주 노드와 다른 보조의 몫을 더한다. 이 분기는 코드로 확인했다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-03-overcommit-design.md`: 1절의 길 목록과, 막는 곳의 표에서 복제·VMware 이전 줄만 읽었다. 구현 전 조사라 "넘으면 막나" 칸은 지금 코드와 다르다.

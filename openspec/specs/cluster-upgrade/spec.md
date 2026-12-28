@@ -1,6 +1,6 @@
 # cluster-upgrade
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 118, 143, 152, 169, 171 · 안내서 `docs/guide/cluster.md#클러스터-업그레이드`
+> 기준 main `834cb920` (2026-12-28) · 도메인 cluster · 계보 계획 118, 143, 152, 169, 171, 177, 179 · 안내서 `docs/guide/cluster.md#클러스터-업그레이드`
 
 ## Purpose
 
@@ -50,6 +50,13 @@ API는 기능 `cluster-upgrade`를 알리지 않은 노드(위트니스 포함)�
 API는 `GET /cluster-upgrades/check`(기본 선택), `POST /cluster-upgrades/preview`, `POST /cluster-upgrades`에서 같은 계획 셈을 돌려, 앞의 둘은
 점검과 계획을 200으로 답하고 만들기는 `blocking` 점검이 없을 때만 202로 업그레이드를 만들고 있으면 409 `upgrade_precheck_failed`와
 `details.checks`로 거절해야 한다(SHALL).
+
+#### Scenario: 묶음으로 앞 판을 지정한다
+
+- **GIVEN** `packages`가 `file`이고 `bundle`은 현재 노드보다 낮은 판이다
+- **WHEN** `rollback`을 켜지 않은 계획을 미리 본다
+- **THEN** `bundle_older`가 시작을 막는다
+- **AND** `rollback: true`면 앞 판의 읽기 검사 결과를 적용하고 `rollback_lossy`에 한해서만 `accept_loss`로 손실을 받아들일 수 있다
 
 #### Scenario: 막는 점검이 있다
 
@@ -133,6 +140,12 @@ API는 `GET /cluster-upgrades/check`(기본 선택), `POST /cluster-upgrades/pre
 
 사전 점검은 노드를 차례로 비우는 시뮬레이션에서 그 노드에 지금 도는 `live` VM이 갈 곳이 없으면 `evacuation`을, 비운 동안 설정 `ha_reserve`를
 지키지 못하는 노드가 있으면 `ha_reserve`를 `blocking`으로 내야 한다(SHALL).
+
+#### Scenario: 이중화 VM을 보조로 넘길 수 있다
+
+- **GIVEN** 실행 노드 `a`와 보조 노드 `b`가 있고 VM은 `protected`다
+- **WHEN** `a`를 비우는 단계를 계산한다
+- **THEN** `b`로 인계할 수 있으면 이 VM 때문에 `evacuation`으로 막히지 않는다
 
 #### Scenario: 받을 노드가 없다
 
@@ -668,6 +681,11 @@ API는 끝난(`succeeded`·`aborted`) 업그레이드에 온 다섯 동작을 40
 CLI는 `cluster upgrade preview`와 `cluster upgrade start`의 `--vm VM=ACTION`에서 VM 이름을 id로 바꿔 보내고, `cluster upgrade start --wait`이면
 업그레이드가 끝나거나 멈출 때까지 3초마다 읽어 단계를 stderr에 쓰며 `succeeded`가 아니면 0이 아닌 코드로 끝나야 한다(SHALL).
 
+#### Scenario: 앞 판으로 내리면서 VM 배치도 복귀시킨다
+
+- **WHEN** `cluster upgrade preview` 또는 `cluster upgrade start`에 `--bundle 0.1.24 --rollback --accept-loss --move-back`을 준다
+- **THEN** 앞 판으로 내리는 `rollback`과 손실 동의 `accept_loss`, 옮긴 VM을 제자리로 돌리는 `move_back`을 각각 참으로 보낸다
+
 #### Scenario: 서명한 업데이트 파일을 선택한다
 
 - **WHEN** `cluster upgrade preview --bundle 9.9.9` 또는 `cluster upgrade start --bundle 9.9.9`를 실행한다
@@ -693,7 +711,9 @@ CLI는 `cluster upgrade preview`와 `cluster upgrade start`의 `--vm VM=ACTION`�
 #### Scenario: 점검과 목록
 
 - **WHEN** `cluster upgrade check`와 `cluster upgrade list`를 실행한다
-- **THEN** 앞은 기본 선택의 점검·노드 차례·VM 표를, 뒤는 `NAME STATE NODES MOVED STARTED`를 새것부터 보인다
+- **THEN** 앞은 기본 선택의 점검·노드 차례·VM 표를, 뒤는 `NAME KIND VERSIONS STATE NODES MOVED STARTED BY`를 새것부터 보인다
+- **AND** `cluster upgrade history`도 같은 목록이다. `spec.rollback`이 객체인 기록은 `rollback`으로, 나머지는 `upgrade`로 표시한다
+- **AND** 관리자가 시작한 롤백 기록의 판이 0.1.25와 0.1.24이고 `created_by`가 `admin`이면 `0.1.25 -> 0.1.24`와 `admin`이 나온다
 
 ### Requirement: 웹은 시작할 수 있는 계획을 본 뒤에만 시작한다
 
@@ -779,11 +799,11 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
 |---|---|---|---|
 | 읽기는 클러스터 읽기, 바꾸기는 클러스터 관리 권한이다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/cluster_upgrades.rs::create_and_control` | 시험 |
 | 모든 노드가 기능을 알릴 때만 시작하고 나아간다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::create_upgrade` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::tick` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-types/src/node.rs::CLUSTER_UPGRADE` `crates/orbivisor-api/src/ca_rotation.rs::refuse_during_rotation` | `crates/orbivisor-api/tests/cluster_upgrades.rs::mixed_versions_refuse_upgrades_and_migration_settings` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
-| 미리 보기와 시작은 같은 계획을 쓴다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::check_upgrade` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::preview_upgrade` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::create_upgrade` `crates/orbivisor-types/src/upgrade.rs::UpgradeOptions` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::bundle_checks` | `crates/orbivisor-api/tests/cluster_upgrades.rs::precheck_and_plan` `crates/orbivisor-api/tests/cluster_upgrades.rs::create_and_control` `crates/orbivisor-api/tests/update_bundles.rs::older_and_equal_bundles_do_not_start_an_upgrade` | 시험 |
+| 미리 보기와 시작은 같은 계획을 쓴다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::check_upgrade` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::preview_upgrade` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::create_upgrade` `crates/orbivisor-types/src/upgrade.rs::UpgradeOptions` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::bundle_checks` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::rollback_checks` | `crates/orbivisor-api/tests/cluster_upgrades.rs::precheck_and_plan` `crates/orbivisor-api/tests/cluster_upgrades.rs::create_and_control` `crates/orbivisor-api/tests/update_bundles.rs::older_and_equal_bundles_do_not_start_an_upgrade` `crates/orbivisor-api/tests/update_bundles.rs::each_rollback_check_blocks_and_names_the_record` | 시험 |
 | 투표 노드가 셋보다 적으면 알고 받아들여야 시작한다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` | `crates/orbivisor-api/tests/cluster_upgrades.rs::precheck_and_plan` | 시험 |
 | 업데이트를 확인하지 않는 노드는 apt로 올리지 않는다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` | `crates/orbivisor-api/tests/cluster_upgrades.rs::precheck_and_plan` | 시험 |
 | 꺼진 노드나 끝나지 않은 일이 있으면 시작하지 않는다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` | — | 코드 |
-| 비운 VM이 갈 곳과 HA 예약이 있어야 시작한다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-api/src/simulate_api.rs::simulate_upgrade_drain` | — | 코드 |
+| 비운 VM이 갈 곳과 HA 예약이 있어야 시작한다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-api/src/simulate_api.rs::simulate_upgrade_drain` `crates/orbivisor-api/src/simulate_api.rs::drain` | `crates/orbivisor-api/src/simulate_api.rs::a_protected_vm_is_handed_to_its_second_copy` | 시험 |
 | 시작을 막지 않는 사정은 주의로 알린다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-api/src/state_backup.rs::no_recent_backup` `crates/orbivisor-types/src/upgrade.rs::skips_versions` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::candidate` | — | 코드 |
 | 위트니스가 처음이고 리더가 마지막이다 | `crates/orbivisor-types/src/upgrade.rs::order_nodes` `crates/orbivisor-types/src/upgrade.rs::pick_next` | `crates/orbivisor-types/src/upgrade.rs::order_and_versions` `crates/orbivisor-types/src/upgrade.rs::nodes_go_one_by_one_through_every_step_with_the_leader_last` `crates/orbivisord/tests/rolling.rs::rolling_upgrade_with_a_failing_step_and_a_leader_change` | 시험 |
 | 위트니스와 `skip`을 고른 VM의 노드는 건드리지 않는다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-types/src/upgrade.rs::ClusterUpgradeStatus` | `crates/orbivisor-types/src/upgrade.rs::stay_vms_are_not_drained_and_skipped_nodes_are_not_touched` | 시험 |
@@ -804,11 +824,13 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
 | 리더가 Raft의 기록에서 이어 간다 | `crates/orbivisor-api/src/cluster_upgrades/manager.rs::tick` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::step` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::save` `crates/orbivisor-api/src/restore_hold.rs::active` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::open_task` | `crates/orbivisor-types/src/upgrade.rs::a_new_leader_resumes_from_the_record` `crates/orbivisord/tests/rolling.rs::rolling_upgrade_with_a_failing_step_and_a_leader_change` | 시험 |
 | 끝나면 한 줄 요약을 남긴다 | `crates/orbivisor-types/src/upgrade.rs::summary` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::step` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::candidate` | `crates/orbivisor-types/src/upgrade.rs::nodes_go_one_by_one_through_every_step_with_the_leader_last` `crates/orbivisor-types/src/upgrade.rs::abort_releases_the_current_node_and_skips_the_rest` | 시험 |
 | 끝난 업그레이드는 지울 수만 있다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::mark` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::delete_upgrade` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::prune` `crates/orbivisor-types/src/upgrade.rs::KEEP_FINISHED` | `crates/orbivisor-api/tests/cluster_upgrades.rs::create_and_control` | 시험 |
-| CLI는 이름을 풀고 끝나거나 멈출 때까지 따라간다 | `crates/orbivisorctl/src/upgrade.rs::upgrade` `crates/orbivisorctl/src/upgrade.rs::follow` `crates/orbivisorctl/src/upgrade.rs::resolve` `crates/orbivisorctl/src/upgrade.rs::body` `crates/orbivisorctl/src/upgrade.rs::show_plan` | — | 코드 |
+| CLI는 이름을 풀고 끝나거나 멈출 때까지 따라간다 | `crates/orbivisorctl/src/upgrade.rs::upgrade` `crates/orbivisorctl/src/upgrade.rs::follow` `crates/orbivisorctl/src/upgrade.rs::resolve` `crates/orbivisorctl/src/upgrade.rs::body` `crates/orbivisorctl/src/upgrade.rs::show_plan` | `crates/orbivisorctl/src/upgrade.rs::history_tells_rollbacks_apart` | 시험 |
 | 웹은 시작할 수 있는 계획을 본 뒤에만 시작한다 | `web/src/settings/ClusterUpgradeSection.tsx::ClusterUpgradeSection` `web/src/settings/ClusterUpgradeSection.tsx::Planner` `web/src/settings/ClusterUpgradeSection.tsx::Progress` `web/src/settings/ClusterUpgradeSection.tsx::checkText` `web/src/api/live.ts::REFRESH_ON` | — | 코드 |
 | 판이 바뀐 노드는 사본을 남긴 뒤에만 저장소를 연다 | `crates/orbivisord/src/upgrade_copy.rs::before_open` `crates/orbivisord/src/upgrade_copy.rs::mark_opened` `crates/orbivisord/src/upgrade_copy.rs::prune` `crates/orbivisord/src/main.rs::skip_upgrade_copy` `crates/orbivisord/src/upgrade_copy.rs::copied_since` | `crates/orbivisord/src/upgrade_copy.rs::copies_when_version_changes` `crates/orbivisord/src/upgrade_copy.rs::keeps_two_newest` `crates/orbivisord/src/upgrade_copy.rs::refuses_when_copy_fails` `crates/orbivisord/src/upgrade_copy.rs::skip_flag_skips` `crates/orbivisord/src/upgrade_copy.rs::no_copy_when_same_or_first_start` `crates/orbivisord/src/upgrade_copy.rs::mark_opened_writes_version_private` `crates/orbivisord/src/upgrade_copy.rs::restarts_keep_the_copy_taken_before_the_upgrade` | 시험 |
 
 ## 확인 메모
+
+- **이번 증분** — `upgrade-rollback`은 계획 179에서 추가된 버전 롤백을 다룬다. 기존 `move_back`은 VM 배치만 복귀시킨다. 세 CLI 옵션을 함께 보내는 예는 코드 기준이다. 계획 177의 보조 인계와 재보호 대기는 `node-maintenance`에서 다룬다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-17-operator-experience-design.md` §4와 계획 118이 사전 점검·계획·조율·CLI·웹과 Task `node-restart`, 기능

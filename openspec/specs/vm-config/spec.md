@@ -1,6 +1,6 @@
 # vm-config
 
-> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 1, 4, 5, 8, 85, 136, 137, 96-8, 175, 176 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`
+> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 1, 4, 5, 8, 85, 136, 137, 96-8, 175, 176, 177 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`
 
 ## Purpose
 
@@ -285,9 +285,16 @@ MAC이 없는 NIC에는 `52:54:00:`으로 시작하는 MAC을 채워 저장하�
 - **WHEN** alice가 자기 폴더의 `a2`의 `memory_mib`를 512로 바꾼다
 - **THEN** 200이다
 
-### Requirement: 폴더·이전 출처·템플릿 표시는 바꾸기로 바뀌지 않는다
+### Requirement: 폴더·이전 출처·템플릿·이중화 설정은 일반 편집으로 바뀌지 않는다
 
-`PUT /vms/{key}`는 `spec.folder`를 바꾸는 요청을 400으로 거절하고, 만들 때 서버만 다는 이전 출처 레이블과 `spec.template`은 요청에 무엇이 있든 지금 값으로 남겨야 한다(SHALL).
+`PUT /vms/{key}`는 `spec.folder`를 바꾸는 요청을 400으로 거절하고, 만들 때 서버만 다는 이전 출처 레이블과 `spec.template`, `spec.ft`는 요청에 무엇이 있든 지금 값으로 남겨야 한다(SHALL).
+
+#### Scenario: 일반 편집에서 이중화 설정을 빼고 보낸다
+
+- **GIVEN** 이중화를 켠 VM `web`에 `spec.ft`가 있다
+- **WHEN** `PUT /vms/web`에 `ft`를 빼고 레이블 `team`을 `x`로 바꿔 보낸다
+- **THEN** 200이고 레이블은 바뀌지만 이중화 설정은 남는다
+- **AND** 같은 VM의 메모리 크기를 바꾸거나 디스크를 더하면 409 `ft_active`다
 
 #### Scenario: 폴더 바꾸기
 
@@ -777,7 +784,7 @@ VM을 지우면 Task 없이 204로 끝내고, 그 VM의 볼륨과 백업은 남�
 | 켜진 채 만들면 노드를 고른다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/scheduler.rs::schedule_with` `crates/orbivisor-api/src/vms.rs::hide_node_reasons` | `crates/orbivisor-api/tests/vms.rs::running_creation_follows_placement_rules` `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` | 시험 |
 | guest_os는 Arm용 Windows의 장치를 정한다 | `crates/orbivisor-qemu/src/cmdline.rs::build_cmdline` `crates/orbivisor-types/src/node.rs::GUEST_OS` `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-qemu/src/cmdline.rs::windows_on_arm_uses_ramfb_and_usb_cdroms` `crates/orbivisor-api/tests/vtpm_api.rs::windows_on_arm_spec_is_accepted` | 시험 |
 | 바꾸기는 스펙과 레이블을 통째로 바꾼다 | `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/vms.rs::update_checks_if_match_revision` `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` | 시험 |
-| 폴더·이전 출처·템플릿 표시는 바꾸기로 바뀌지 않는다 | `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-types/src/resource.rs::keep_migrated_from` `crates/orbivisor-types/src/resource.rs::set_migrated_from` `crates/orbivisor-api/src/containers.rs::check_spec` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/vms.rs::the_server_alone_sets_the_migrated_from_label` `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` `crates/orbivisor-api/tests/containers.rs::a_vm_never_becomes_a_container_or_back` | 시험 |
+| 폴더·이전 출처·템플릿·이중화 설정은 일반 편집으로 바뀌지 않는다 | `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-types/src/resource.rs::keep_migrated_from` `crates/orbivisor-types/src/resource.rs::set_migrated_from` `crates/orbivisor-api/src/containers.rs::check_spec` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-api/src/ft_api.rs::holds` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/vms.rs::the_server_alone_sets_the_migrated_from_label` `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` `crates/orbivisor-api/tests/containers.rs::a_vm_never_becomes_a_container_or_back` `crates/orbivisor-api/tests/ft_api.rs::only_names_and_power_can_change` | 시험 |
 | 바꾸기는 읽은 뒤의 변경을 덮어쓰지 않는다 | `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/resources.rs::if_match` | `crates/orbivisor-api/tests/vms.rs::update_checks_if_match_revision` | 시험 |
 | 진행 중인 작업이 있으면 바꾸거나 지우지 않는다 | `crates/orbivisor-api/src/snapshots.rs::check_no_migration` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/migrate.rs::assert_busy` `crates/orbivisor-api/tests/backups.rs::an_unfinished_backup_holds_the_vm` `crates/orbivisor-api/tests/templates_api.rs::an_unfinished_untemplate_blocks_start_update_and_delete` `crates/orbivisor-api/tests/live_restore_tasks.rs::store_backup_live_restore_runs_survives_restarts_and_pivots` `crates/orbivisor-api/tests/fleet_incoming.rs::reservations_hold_renew_and_commit_once` `crates/orbivisor-api/tests/template_tools.rs::refused_before_a_task_is_made` | 시험 |
 | 켜진 VM의 노드는 바꾸기로 옮기지 않는다 | `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-api/tests/vms.rs::start_schedules_and_stop_completes` | 시험 |
@@ -796,6 +803,8 @@ VM을 지우면 Task 없이 204로 끝내고, 그 VM의 볼륨과 백업은 남�
 | Terraform은 VM을 선언한 대로 맞춘다 | `terraform/internal/resources/kinds.go` `terraform/internal/resources/resource.go` `crates/orbivisor-api/src/declarative/kinds/vm.rs::to_store` | `terraform/internal/provider/acc_test.go::TestAccVmLifecycle` | 시험 |
 
 ## 확인 메모
+
+- **이번 증분** — 계획 177의 `vm-ft`에서 이중화를 켜고 끈다. 이중화 설정을 지우더라도 짝이 바쁘거나 보조·보관 볼륨이 남아 있으면 `holds`가 참일 수 있어 편집 제한이 이어진다. 이 경계는 코드로 확인했다.
 
 - **계보**:
   - 계획 1이 VM 리소스와 스펙을, 계획 4가 노드에서 스펙을 맞추는 reconciler를, 계획 5가 API와 CLI를, 계획 8이 웹의 VM 화면을 만들었다

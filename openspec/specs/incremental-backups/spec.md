@@ -1,6 +1,6 @@
 # incremental-backups
 
-> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 40, 42, 55, 58, 59, 68, 103, 121 · 안내서 `docs/guide/backup.md#백업과-복원`
+> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 40, 42, 55, 58, 59, 68, 103, 121, 177 · 안내서 `docs/guide/backup.md#백업과-복원`
 
 ## Purpose
 
@@ -90,7 +90,19 @@ API는 `incremental`이 `true`인 백업 요청을 기능 `incremental-backup`�
 
 ### Requirement: 디스크가 앞 백업과 같아야 증분이다
 
-백업 Task는 디스크의 볼륨 이름과 차례, 가상 크기가 앞 백업에 적힌 것과 하나라도 다르면 전체로 백업해야 한다(SHALL).
+백업 Task는 디스크의 볼륨 이름과 차례, 가상 크기가 앞 백업에 적힌 것과 하나라도 다르거나 마지막 이중화 전환이 기준 백업 시각과 같은 초 또는 그 뒤이면 전체로 백업해야 한다(SHALL).
+
+#### Scenario: 앞 백업을 만든 뒤 보조로 넘어갔다
+
+- **GIVEN** 실행 중인 VM이 `swapped` 백업을 만든 뒤 이중화한 다른 노드로 넘어갔다가 돌아왔다
+- **WHEN** 디스크 이름과 크기가 같은 채로 풀 또는 저장소에 증분을 요청한다
+- **THEN** 앞 백업을 사용하지 않고 전체를 읽으며 `full_reason`은 `the VM moved to its second copy since backup "swapped"`다
+
+#### Scenario: 백업과 장애 전환의 초가 같다
+
+- **WHEN** 기준 백업의 `created_at`이 100초이고 `status.ft.last_failover.at`이 100001밀리초다
+- **THEN** 초 단위 비교에서 같으므로 전체를 읽는다
+- **AND** 전환 기록은 있으나 기준 백업의 시각이 없어도 기준 시각을 0으로 본다
 
 #### Scenario: 디스크를 늘렸다
 
@@ -521,7 +533,7 @@ CLI의 `backup create --incremental`은 Task가 끝난 뒤 백업을 읽어 증�
 | 증분은 모든 노드가 기능을 알 때만 청할 수 있다 | `crates/orbivisor-api/src/backups.rs::create_backup` | `crates/orbivisor-api/tests/backups.rs::incremental_backups_need_every_node_to_support_them` | 시험 |
 | 증분을 할 수 없으면 전체로 하고 까닭을 적는다 | `crates/orbivisor-api/src/tasks/backup.rs::choose_parent` `crates/orbivisor-api/src/tasks/backup.rs::backup` `crates/orbivisor-api/src/tasks/backup_store.rs::choose_base` `crates/orbivisor-api/src/tasks/backup.rs::NO_BITMAPS` | `crates/orbivisor-api/tests/backup_tasks.rs::incremental_requests_fall_back_to_full_backups_with_a_reason` | 시험 |
 | 앞 백업은 모든 디스크의 비트맵이 가리키는 백업이다 | `crates/orbivisor-api/src/tasks/backup.rs::choose_parent` `crates/orbivisor-api/src/tasks/backup_store.rs::choose_base` `crates/orbivisor-types/src/backup.rs::is_backup_bitmap` `crates/orbivisor-driver/src/qemu/disk_move.rs::move_disk_in_place` | `crates/orbivisor-api/tests/backup_tasks.rs::incremental_requests_fall_back_to_full_backups_with_a_reason` | 시험 |
-| 디스크가 앞 백업과 같아야 증분이다 | `crates/orbivisor-api/src/tasks/backup.rs::choose_parent` `crates/orbivisor-api/src/tasks/backup_store.rs::choose_base` | `crates/orbivisor-api/tests/backup_tasks.rs::incremental_requests_fall_back_to_full_backups_with_a_reason` `crates/orbivisor-api/tests/backup_tasks.rs::a_disk_added_while_running_makes_the_next_backup_full` | 시험 |
+| 디스크가 앞 백업과 같아야 증분이다 | `crates/orbivisor-api/src/tasks/backup.rs::choose_parent` `crates/orbivisor-api/src/tasks/backup_store.rs::choose_base` `crates/orbivisor-api/src/ft.rs::failed_over_since` | `crates/orbivisor-api/tests/backup_tasks.rs::incremental_requests_fall_back_to_full_backups_with_a_reason` `crates/orbivisor-api/tests/backup_tasks.rs::a_disk_added_while_running_makes_the_next_backup_full` | 시험 |
 | 풀 증분의 부모는 이 노드에서 읽을 수 있어야 한다 | `crates/orbivisor-api/src/tasks/backup.rs::choose_parent` `crates/orbivisor-api/src/tasks/backup.rs::has_manifest` | `crates/orbivisor-api/tests/backup_tasks.rs::parents_must_be_readable_on_this_node` | 시험 |
 | 저장소 증분의 base는 검증에 실패하지 않은 읽을 수 있는 백업이다 | `crates/orbivisor-api/src/tasks/backup_store.rs::choose_base` | `crates/orbivisor-api/tests/backup_store_tasks.rs::verify_quarantines_bad_chunks_and_the_next_backup_heals_them` | 시험 |
 | 꺼진 VM과 암호화 디스크의 풀 백업은 늘 전체다 | `crates/orbivisor-api/src/tasks/backup.rs::choose_parent` `crates/orbivisor-api/src/tasks/backup_store.rs::backup` | `crates/orbivisor-api/tests/backup_tasks.rs::stopped_vm_backups_are_full_and_leave_their_bitmap_on_qcow2_disks` | 시험 |
@@ -544,6 +556,8 @@ CLI의 `backup create --incremental`은 Task가 끝난 뒤 백업을 읽어 증�
 | 웹은 앞 백업과 전체로 한 까닭을 보인다 | `web/src/backups/BackupTable.tsx` `web/src/backups/create/BackupNow.tsx::backupNowBody` | `web/src/backups/BackupsPage.test.tsx` `web/src/backups/storeBackups.test.tsx` `web/src/backups/VmBackups.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **이번 증분** — 계획 177의 장애 전환은 `vm-ft`가 기록한다. 풀 백업의 전환 사유는 직접 시험한다. 저장소의 전환 분기, 시각이 없는 경우와 같은 초 경계는 코드로 확인했다.
 
 - **계보**: 계획 40(증분 백업, `docs/superpowers/specs/2026-11-09-incremental-backup-design.md`)이 풀의 증분과 비트맵 규칙을 두었다. 계획 42가 미러하는 디스크의 비트맵을,
   계획 55가 백업 비트맵과 복제 비트맵의 구분을, 계획 58이 템플릿의 예외를, 계획 59가 증분에도 통째로 담는 TPM 상태를, 계획 68(`docs/superpowers/specs/2026-11-23-backup-store2-design.md`)이 저장소의 증분(`base`)을, 계획 103이

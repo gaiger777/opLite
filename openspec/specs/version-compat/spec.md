@@ -1,6 +1,6 @@
 # version-compat
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 32, 74, 79, 88 · 안내서 `docs/guide/patching.md#스키마-판-규칙`
+> 기준 main `834cb920` (2026-12-28) · 도메인 cluster · 계보 계획 32, 74, 79, 88, 177, 179 · 안내서 `docs/guide/patching.md#스키마-판-규칙`
 
 ## Purpose
 
@@ -129,11 +129,11 @@ API는 클러스터 전체를 보는 공통 기능 검사로 막는 요청에서
 
 - **WHEN** 앞 판 노드 셋을 하나씩 이 빌드로 바꾼다
 - **THEN** 마지막 노드가 기능을 알리기 전에는 이미 올린 노드로 보낸 새 기능의 쓰기가 409 `cluster_upgrading`이다
-- **AND** 모든 노드가 알린 뒤에는 어느 노드로 보내도 받는다
+- **AND** 롤백이 없고 모든 노드가 알린 뒤에는 어느 노드로 보내도 받는다
 
 ### Requirement: 기능으로 막을 때는 판을 보지 않는다
 
-API는 공통 기능 검사로 막는 요청에서 노드의 `version`을 견주지 않고, 모든 노드가 그 기능을 알리면 판이 섞여 있어도 받아야 한다(SHALL).
+API는 공통 기능 검사로 막는 요청에서 노드의 `version`을 견주지 않고, 모든 노드가 그 기능을 알리고 롤백이 그 기능을 제한하지 않으면 판이 섞여 있어도 받아야 한다(SHALL).
 
 #### Scenario: 판은 낮지만 기능을 안다
 
@@ -176,9 +176,24 @@ API는 판의 유무로 막는 쓰기에서 `version`을 적지 않은 노드가
 - **WHEN** 같은 요청을 부른다
 - **THEN** 200이다
 
+### Requirement: 롤백 시작부터 대상 판의 기능만 공통 기능에 남긴다
+
+API는 끝나지 않은 롤백이 있으면 그 대상 판이 모르는 기능을 공통 목록에서 빼고 해당 기능을 요구하는 쓰기를 409 `cluster_upgrading`으로 거절해야 한다(SHALL).
+
+#### Scenario: 내린 노드가 아직 없다
+
+- **GIVEN** 모든 노드는 `update-bundles`를 알지만 롤백 대상의 `spec.rollback.features`에는 없다
+- **WHEN** 롤백을 시작하고 `GET /cluster/features`를 읽는다
+- **THEN** `features`에서 `update-bundles`가 빠지고 `POST /update-bundles`는 409 `cluster_upgrading`이다
+
+#### Scenario: 앞 판을 설치하기 전에 중단했다
+
+- **WHEN** 같은 롤백이 `aborted`로 끝나고 모든 노드가 계속 `update-bundles`를 알린다
+- **THEN** 공통 목록에 기능이 다시 보이고 유효한 묶음을 올리면 201이다
+
 ### Requirement: 클러스터가 쓸 수 있는 기능을 한 번에 읽는다
 
-API는 `GET /cluster/features`에 클러스터의 최초 이름 `name`, 답한 노드의 판 `version`, 모든 노드가 알리는 기능만 이름 순으로 담은 `features`를 200으로
+API는 `GET /cluster/features`에 클러스터의 최초 이름 `name`, 답한 노드의 판 `version`, 모든 노드가 알리고 진행 중인 롤백이 허용하는 기능만 이름 순으로 담은 `features`를 200으로
 답해야 한다(SHALL).
 
 #### Scenario: 한 노드가 기능 하나를 모른다
@@ -313,6 +328,7 @@ VM 만들기·지우기를 받아야 한다(SHALL).
 | 기능으로 막을 때는 판을 보지 않는다 | `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/drain.rs::drain_needs_every_node_to_support_it` | 시험 |
 | 기능 이름이 없는 새 칸은 이 빌드보다 낮은 노드가 없을 때만 쓴다 | `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/cluster.rs::upgrading` | `crates/orbivisor-api/tests/subscription.rs::subscription_waits_until_every_node_runs_this_build` `crates/orbivisor-api/tests/telemetry.rs::telemetry_waits_until_every_node_runs_this_build` | 시험 |
 | 판의 유무로 막을 때는 판을 적지 않은 노드만 본다 | `crates/orbivisor-api/src/cluster.rs::require_upgraded` `crates/orbivisor-api/src/updates.rs::refresh_updates` `crates/orbivisor-api/src/updates.rs::upgrade_node` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/settings.rs::settings_wait_until_every_node_is_upgraded` `crates/orbivisor-api/tests/telemetry.rs::telemetry_waits_until_every_node_runs_this_build` | 시험 |
+| 롤백 시작부터 대상 판의 기능만 공통 기능에 남긴다 | `crates/orbivisor-api/src/cluster.rs::shared_features` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::rollback_features` | `crates/orbivisor-api/tests/update_bundles.rs::new_feature_writes_are_refused_from_the_start_of_a_rollback` | 시험 |
 | 클러스터가 쓸 수 있는 기능을 한 번에 읽는다 | `crates/orbivisor-api/src/cluster.rs::get_cluster_features` | `crates/orbivisor-api/tests/cluster.rs::cluster_features_are_read_by_any_principal` | 시험 |
 | 기능 목록은 로그인한 누구나 읽는다 | `crates/orbivisor-api/src/cluster.rs::get_cluster_features` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/cluster.rs::cluster_features_are_read_by_any_principal` | 시험 |
 | 웹 홈은 판이 섞인 동안 경고한다 | `web/src/dashboard/HealthStrip.tsx::nodeVersions` `web/src/dashboard/HealthStrip.tsx::HealthStrip` | `web/src/pages/DashboardPage.test.tsx` | 시험 |
@@ -323,6 +339,8 @@ VM 만들기·지우기를 받아야 한다(SHALL).
 | 모르는 저장소 파일 형식은 할 일과 함께 거절한다 | `crates/orbivisor-cluster/src/store.rs::open_error` `crates/orbivisor-cluster/src/store.rs::file_format` | `crates/orbivisor-cluster/src/store.rs::unknown_file_format_is_explained` | 시험 |
 
 ## 확인 메모
+
+- **이번 증분** — 계획 177의 `vm-ft`와 계획 179의 `upgrade-rollback`이 새 기능에 포함된다. `upgrade-rollback`은 앞 판의 기능 목록을 정하고, 이 문서는 공통 검사와 조회를 다룬다.
 
 - **계보**:
   - 계획 32가 노드 상태의 판, `GET /version`, Debian 규칙의 비교, 판을 적지 않은 노드가 있을 때의 409 `cluster_upgrading`을 만들었다.

@@ -1,0 +1,32 @@
+추가계약	소유스펙	대표요구사항	구현근거	요구사항근거
+api:DELETE /vms/{key}/ft	vm-ft	끌 때는 남은 짝과 디스크부터 정리한다	crates/orbivisor-api/src/ft_api.rs::disable_ft	시험
+api:POST /vms/{key}/ft/pause	vm-ft	누가 잠시 풀었는지에 따라 재개한다	crates/orbivisor-api/src/ft_api.rs::pause_ft	시험
+api:POST /vms/{key}/ft/resume	vm-ft	누가 잠시 풀었는지에 따라 재개한다	crates/orbivisor-api/src/ft_api.rs::resume_ft	시험
+api:POST /vms/{key}/ft/take-over	vm-ft	주를 잃은 보호 기록은 확인을 받아 보조로 넘긴다	crates/orbivisor-api/src/ft_api.rs::take_over_ft	시험
+api:POST /vms/{key}/ft/test-failover	vm-ft	시험과 노드 비우기는 보호된 짝에 넘긴다	crates/orbivisor-api/src/ft_api.rs::test_ft_failover	시험(실기 미확인)
+api:PUT /vms/{key}/ft	vm-ft	설정 저장과 보호 시작을 구별한다	crates/orbivisor-api/src/ft_api.rs::enable_ft	코드
+cli:vm ft	vm-ft	CLI는 응답 종류에 맞춰 결과와 상태를 보인다	crates/orbivisorctl/src/ft.rs::run	시험
+cli:vm ft disable	vm-ft	CLI는 응답 종류에 맞춰 결과와 상태를 보인다	crates/orbivisorctl/src/ft.rs::run	시험
+cli:vm ft enable	vm-ft	CLI는 응답 종류에 맞춰 결과와 상태를 보인다	crates/orbivisorctl/src/ft.rs::run	시험
+cli:vm ft pause	vm-ft	CLI는 응답 종류에 맞춰 결과와 상태를 보인다	crates/orbivisorctl/src/ft.rs::run	시험
+cli:vm ft resume	vm-ft	CLI는 응답 종류에 맞춰 결과와 상태를 보인다	crates/orbivisorctl/src/ft.rs::run	시험
+cli:vm ft status	vm-ft	CLI는 응답 종류에 맞춰 결과와 상태를 보인다	crates/orbivisorctl/src/ft.rs::run	시험
+cli:vm ft take-over	vm-ft	CLI는 응답 종류에 맞춰 결과와 상태를 보인다	crates/orbivisorctl/src/ft.rs::run	시험
+cli:vm ft test-failover	vm-ft	CLI는 응답 종류에 맞춰 결과와 상태를 보인다	crates/orbivisorctl/src/ft.rs::run	시험
+task:vm-ft-disable	vm-ft	끌 때는 남은 짝과 디스크부터 정리한다	crates/orbivisor-api/src/ft_api.rs::disable_ft	시험
+task:vm-ft-protect	vm-ft	주 노드가 보호 시작을 예약한다	crates/orbivisor-api/src/ft/keep.rs::keep_vm	시험
+task:vm-ft-test-failover	vm-ft	시험과 노드 비우기는 보호된 짝에 넘긴다	crates/orbivisor-api/src/ft_api.rs::test_ft_failover	시험(실기 미확인)
+alert:ft_failover	vm-ft	보호 상실과 실패 횟수와 전환 시각으로 경보를 판단한다	crates/orbivisor-api/src/alerts/engine.rs::ft_findings	시험
+alert:ft_seed_failed	vm-ft	보호 상실과 실패 횟수와 전환 시각으로 경보를 판단한다	crates/orbivisor-api/src/alerts/engine.rs::ft_findings	시험
+alert:ft_unprotected	vm-ft	보호 상실과 실패 횟수와 전환 시각으로 경보를 판단한다	crates/orbivisor-api/src/alerts/engine.rs::ft_findings	시험
+feature:vm-ft	vm-ft	모든 노드가 이중화 기능을 알아야 한다	crates/orbivisor-api/src/cluster.rs::require_feature	시험
+api:POST /update-bundles/{key}/actions/check-rollback	upgrade-rollback	확인 요청은 더 새 판이 도는 온라인 노드에만 작업을 보낸다	crates/orbivisor-api/src/update_bundles.rs::check_bundle_rollback	시험
+cli:cluster upgrade check-rollback	upgrade-rollback	CLI는 요청한 묶음의 확인 결과를 기다릴 수 있다	crates/orbivisorctl/src/upgrade.rs::upgrade	시험
+task:node-rollback-check	upgrade-rollback	확인 요청은 더 새 판이 도는 온라인 노드에만 작업을 보낸다	crates/orbivisor-api/src/update_bundles.rs::check_bundle_rollback	시험
+feature:upgrade-rollback	upgrade-rollback	롤백 확인과 시작에는 관리자 권한과 모든 노드의 기능 지원이 필요하다	crates/orbivisor-api/src/cluster.rs::require_feature	시험
+api:POST /rehearsals	change-rehearsal	사본에 변경을 차례로 쌓아 끝 상태와 견준다	crates/orbivisor-api/src/rehearsals.rs::rehearse	시험
+cli:rehearse	change-rehearsal	CLI는 하위 명령 하나 또는 변경 파일 하나를 요청으로 만든다	crates/orbivisorctl/src/rehearse.rs::RehearseArgs	시험
+cli:rehearse fip	change-rehearsal	CLI는 하위 명령 하나 또는 변경 파일 하나를 요청으로 만든다	crates/orbivisorctl/src/rehearse.rs::request	시험
+cli:rehearse lb	change-rehearsal	CLI는 하위 명령 하나 또는 변경 파일 하나를 요청으로 만든다	crates/orbivisorctl/src/rehearse.rs::request	시험
+cli:rehearse node-off	change-rehearsal	CLI는 하위 명령 하나 또는 변경 파일 하나를 요청으로 만든다	crates/orbivisorctl/src/rehearse.rs::request	시험
+cli:rehearse router	change-rehearsal	CLI는 하위 명령 하나 또는 변경 파일 하나를 요청으로 만든다	crates/orbivisorctl/src/rehearse.rs::request	시험

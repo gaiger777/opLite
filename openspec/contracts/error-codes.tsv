@@ -18,7 +18,7 @@ error:ai_response_too_large		1	crates/orbivisor-api/src/ai/client.rs
 error:ai_settings_changed	409	1	crates/orbivisor-api/src/ai/service.rs
 error:ai_too_many_conversations	409	1	crates/orbivisor-api/src/ai/service.rs
 error:already_enrolled	409	1	crates/orbivisor-api/src/two_factor.rs
-error:already_exists	409	2	crates/orbivisor-api/src/error.rs
+error:already_exists	409	3	crates/orbivisor-api/src/error.rs
 error:already_member	409	1	crates/orbivisor-api/src/cluster.rs
 error:already_signed_in	409	1	crates/orbivisor-api/src/auth.rs
 error:ambiguous_folder	409	1	crates/orbivisor-api/src/declarative/apply.rs
@@ -136,17 +136,23 @@ error:fleet_commit_unknown	409	1	crates/orbivisor-api/src/fleet_move.rs
 error:fleet_not_in_doubt	409	1	crates/orbivisor-api/src/fleet_move.rs
 error:fleet_protocol_unsupported	409	1	crates/orbivisor-api/src/fleet_incoming.rs
 error:fleet_unavailable	SERVICE_UNAVAILABLE	1	crates/orbivisor-api/src/fleet.rs
-error:flow_source_missing	409	1	crates/orbivisor-api/src/flow_suggestions.rs
+error:flow_source_missing	409	2	crates/orbivisor-api/src/flow_suggestions.rs
 error:flow_suggestion_limit	409	2	crates/orbivisor-api/src/flow_suggestions.rs
 error:flow_watch_limit	409	3	crates/orbivisor-api/src/flow_watches.rs
 error:flows_not_observed	409	1	crates/orbivisor-api/src/flow_suggestions.rs
-error:flows_unavailable	409	1	crates/orbivisor-api/src/flow_suggestions.rs
+error:flows_unavailable	409	2	crates/orbivisor-api/src/flow_suggestions.rs
 error:folder_cycle	409	1	crates/orbivisor-api/src/error.rs
 error:folder_not_empty	409	1	crates/orbivisor-api/src/error.rs
 error:folder_required		1	crates/orbivisor-api/src/authz/mod.rs
 error:folder_reserved		1	crates/orbivisor-api/src/scheduler.rs
 error:folder_too_deep	409	1	crates/orbivisor-api/src/error.rs
-error:forbidden	FORBIDDEN	12	crates/orbivisor-api/src/containers.rs
+error:forbidden	FORBIDDEN	13	crates/orbivisor-api/src/containers.rs
+error:ft_active	409	1	crates/orbivisor-api/src/ft_api.rs
+error:ft_conflict	409	1	crates/orbivisor-api/src/ft_api.rs
+error:ft_live_migration_unsupported		1	crates/orbivisor-api/src/tasks/drain.rs
+error:ft_off	409	1	crates/orbivisor-api/src/ft_api.rs
+error:ft_primary_lost	409	1	crates/orbivisor-api/src/ft_api.rs
+error:ft_state	409	4	crates/orbivisor-api/src/ft_api.rs
 error:gpu_device_taken	409	1	crates/orbivisor-api/src/gpu_api.rs
 error:gpu_feature_missing		1	crates/orbivisor-api/src/scheduler.rs
 error:gpu_live_migration_unsupported	409	3	crates/orbivisor-api/src/fleet_move.rs
@@ -380,6 +386,7 @@ error:restore_tasks_busy	409	1	crates/orbivisor-api/src/restore_hold.rs
 error:revision_mismatch	PRECONDITION_FAILED	1	crates/orbivisor-api/src/error.rs
 error:role_in_use	409	1	crates/orbivisor-api/src/permissions.rs
 error:role_name_taken	409	1	crates/orbivisor-api/src/permissions.rs
+error:rollback_not_older	409	1	crates/orbivisor-api/src/update_bundles.rs
 error:rootfs_image		2	crates/orbivisor-api/src/containers.rs
 error:rootfs_volume		1	crates/orbivisor-api/src/containers.rs
 error:router_in_use	409	1	crates/orbivisor-api/src/routing.rs
@@ -402,7 +409,7 @@ error:session_not_found		3	crates/orbivisor-api/src/backup_api.rs
 error:session_not_ready	409	4	crates/orbivisor-api/src/backup_api.rs
 error:shared_disk	409	6	crates/orbivisor-api/src/disk_move.rs
 error:shared_volume_missing	409	1	crates/orbivisor-api/src/fleet_incoming.rs
-error:simulation_busy	TOO_MANY_REQUESTS	1	crates/orbivisor-api/src/simulate_api.rs
+error:simulation_busy	TOO_MANY_REQUESTS	2	crates/orbivisor-api/src/rehearsals.rs
 error:simulation_timeout	SERVICE_UNAVAILABLE	1	crates/orbivisor-api/src/simulate_api.rs
 error:snapshot_mismatch	409	2	crates/orbivisor-api/src/snapshots.rs
 error:snapshot_not_ready	409	3	crates/orbivisor-api/src/snapshots.rs
@@ -487,7 +494,7 @@ error:upload_stalled	REQUEST_TIMEOUT	1	crates/orbivisor-api/src/update_bundles.r
 error:user_changed	409	1	crates/orbivisor-api/src/user_prefs.rs
 error:version_too_old	409	1	crates/orbivisor-api/src/cluster.rs
 error:vm_batch_invalid	409	1	crates/orbivisor-api/src/vm_batches.rs
-error:vm_busy	409	20	crates/orbivisor-api/src/balancer.rs
+error:vm_busy	409	21	crates/orbivisor-api/src/balancer.rs
 error:vm_encrypted	409	1	crates/orbivisor-api/src/vm_encrypt.rs
 error:vm_exists	409	3	crates/orbivisor-api/src/fleet_incoming.rs
 error:vm_exporting	409	1	crates/orbivisor-api/src/snapshots.rs
@@ -517,7 +524,7 @@ error:volume_busy	409	1	crates/orbivisor-api/src/disk_move.rs
 error:volume_has_clones	409	1	crates/orbivisor-api/src/volumes.rs
 error:volume_has_snapshots	409	3	crates/orbivisor-api/src/disk_move.rs
 error:volume_in_snapshot	409	1	crates/orbivisor-api/src/volumes.rs
-error:volume_in_use	409	10	crates/orbivisor-api/src/backup_api.rs
+error:volume_in_use	409	11	crates/orbivisor-api/src/backup_api.rs
 error:volume_is_base	409	1	crates/orbivisor-api/src/disk_move.rs
 error:volume_is_template	409	1	crates/orbivisor-api/src/volumes.rs
 error:volume_not_found	409	2	crates/orbivisor-api/src/file_restore.rs

@@ -1,6 +1,6 @@
 # dpm
 
-> 기준 main `79184548` (2026-12-27) · 도메인 placement · 계보 계획 93, 94, 143 · 안내서 `docs/guide/energy.md#dpm-모드와-설정`
+> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 93, 94, 143, 177 · 안내서 `docs/guide/energy.md#dpm-모드와-설정`
 
 ## Purpose
 
@@ -301,8 +301,14 @@ API는 `PATCH /settings`의 `energy.dpm`에서 준 칸만 지금 설정에 합�
 
 ### Requirement: 비운 뒤의 클러스터가 건강할 때만 끈다
 
-리더는 지금 N+1 판정이 `ok`이고, 후보를 비우고 끈 상태를 미리 셈했을 때 옮기지 못하는 VM이 없고 N+1이 `ok`이며 HA 예약이 지켜지고 남은 노드의
+리더는 지금 N+1 판정이 `ok`이고, 후보를 비우고 끈 상태를 미리 셈했을 때 옮기지 못하는 VM과 이중화 인계 대상이 모두 없고 N+1이 `ok`이며 HA 예약이 지켜지고 남은 노드의
 메모리 사용률이 한도 아래일 때만 그 노드를 꺼야 한다(SHALL).
+
+#### Scenario: 보호 중인 이중화 VM이 있는 노드
+
+- **GIVEN** `a`의 VM `vm0000`은 보호 중이고 `b`에서 이어 갈 수 있다
+- **WHEN** 리더가 `a`를 비운 뒤 계속 꺼 둘 수 있는지 계산한다
+- **THEN** 인계가 가능해도 `vm0000`을 `blocked`에 넣고 `a`를 끄지 않는다
 
 #### Scenario: 옮길 수 없는 VM이 있다
 
@@ -680,7 +686,7 @@ CLI는 `dpm status`로 `GET /dpm`을, `dpm set`으로 준 칸만 담은 `PATCH /
 | 클러스터 구성원의 여유를 지키는 노드만 끈다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` `crates/orbivisor-types/src/dpm.rs::MIN_SPARE_MEMBERS` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-types/src/dpm/tests.rs::a_cluster_of_voters_only_has_no_candidate` `crates/orbivisor-api/tests/dpm.rs::voters_only_stay_on` | 시험 |
 | 다른 일을 맡은 노드는 끄지 않는다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` `crates/orbivisor-api/src/node_power.rs::collect` `crates/orbivisor-types/src/task.rs::is_node_upgrade` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-api/tests/dpm.rs::a_node_running_gpu_vms_is_not_put_in_standby` | 시험 |
 | 깨울 수 있다고 확인된 노드만 끈다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-types/src/dpm/tests.rs::recommend_shows_an_untested_wake_as_a_note_not_a_refusal` `crates/orbivisor-types/src/dpm/tests.rs::rules_pass_at_their_edges` | 시험 |
-| 비운 뒤의 클러스터가 건강할 때만 끈다 | `crates/orbivisor-types/src/dpm.rs::simulated_rules` `crates/orbivisor-api/src/simulate_api.rs::simulate_off` `crates/orbivisor-api/src/tasks/drain.rs::target` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-types/src/dpm/tests.rs::a_not_ok_readiness_now_refuses_before_simulating` | 시험 |
+| 비운 뒤의 클러스터가 건강할 때만 끈다 | `crates/orbivisor-types/src/dpm.rs::simulated_rules` `crates/orbivisor-api/src/simulate_api.rs::simulate_off` `crates/orbivisor-api/src/tasks/drain.rs::target` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-types/src/dpm/tests.rs::a_not_ok_readiness_now_refuses_before_simulating` `crates/orbivisor-api/src/simulate_api.rs::a_protected_vm_is_handed_to_its_second_copy` | 시험 |
 | 켜 둘 노드 수와 끄기 간격과 허용 창을 지킨다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules` `crates/orbivisor-types/src/dpm.rs::in_windows` `crates/orbivisor-api/src/power_manager.rs::timezone` | `crates/orbivisor-types/src/dpm/tests.rs::every_rule_refuses_with_its_code_and_passes_otherwise` `crates/orbivisor-types/src/dpm/tests.rs::the_window_follows_the_time_zone_and_crosses_midnight` `crates/orbivisor-api/tests/dpm.rs::an_idle_cluster_puts_one_learner_in_standby_at_a_time` | 시험 |
 | 옮길 것이 적은 노드부터 끈다 | `crates/orbivisor-types/src/dpm.rs::plan` | `crates/orbivisor-types/src/dpm/tests.rs::candidates_go_by_memory_to_move_then_idle_watts_then_name` `crates/orbivisor-types/src/dpm/tests.rs::a_failed_simulation_moves_on_to_the_next_candidate` | 시험 |
 | 비우는 동안 다시 보고 어긋나면 되돌린다 | `crates/orbivisor-api/src/power_manager.rs::recheck` `crates/orbivisor-types/src/dpm.rs::judge_off` `crates/orbivisor-api/src/power_manager.rs::revert` `crates/orbivisor-api/src/power_manager.rs::tick_once` | `crates/orbivisor-api/tests/dpm.rs::turning_dpm_off_wakes_every_node` `crates/orbivisor-api/tests/dpm.rs::a_new_leader_continues_or_reverts_an_evacuation` | 시험 |
@@ -697,6 +703,8 @@ CLI는 `dpm status`로 `GET /dpm`을, `dpm set`으로 준 칸만 담은 `PATCH /
 | 웹은 모든 노드가 `dpm`을 알릴 때만 전원 관리 화면을 보인다 | `web/src/settings/EnergySection.tsx::DpmCard` `web/src/settings/SettingsPage.tsx::EnergySlot` `web/src/capacity/PowerTab.tsx::PowerTab` `web/src/energy/api.ts::useDpm` `web/src/energy/settings.ts::dpmErrors` | `web/src/settings/EnergySection.test.tsx` `web/src/capacity/PowerTab.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **이번 증분** — 계획 177의 이중화 VM은 노드가 돌아오는 업그레이드 비우기와 노드를 계속 끄는 DPM에서 다르게 취급한다. 전자는 `ha-simulation`에서 다룬다.
 
 - **계보**: 설계 `docs/superpowers/specs/2026-12-07-energy-design.md` §8~§10·§13·§16이 모드·판단·안전 규칙·기능을 정했고, 계획 93
   (`docs/superpowers/plans/2026-12-07-plan93-energy.md`)이 만들었다. 계획 94가 거절 `gpu_vms`와 깨우기 까닭 `insufficient_gpu`를, 계획 143이 복구 보류

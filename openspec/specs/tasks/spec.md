@@ -1,6 +1,6 @@
 # tasks
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175 · 안내서 `docs/guide/web-ui.md#알림-센터`
+> 기준 main `834cb920` (2026-12-28) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179 · 안내서 `docs/guide/web-ui.md#알림-센터`
 
 ## Purpose
 
@@ -105,6 +105,12 @@ Task만 남겨야 한다(SHALL).
 
 API는 주인을 따르는 종류(아래 시나리오)의 Task를 그 대상의 주인에 대한 `system.read`로, 노드·Ceph·SDN처럼 폴더에 속하지 않는 것이 대상인
 Task를 루트의 `cluster.read`로 읽게 하고, 읽을 수 없는 Task는 `GET /tasks/{key}`에서 없는 Task와 같은 404로 답해야 한다(SHALL).
+
+#### Scenario: 무중단 이중화 작업을 읽는다
+
+- **GIVEN** 루트 범위의 `vm.power` 권한이 있고 대상은 이중화 VM이다
+- **WHEN** `vm-ft-protect`, `vm-ft-disable`, `vm-ft-test-failover`의 `GET /tasks/{key}`를 부른다
+- **THEN** 세 작업 모두 대상 VM을 기준으로 판단해 200이다
 
 #### Scenario: 주인을 따르는 종류
 
@@ -228,7 +234,7 @@ user-data를 가리고, `GET /tasks`와 `GET /tasks/{key}`에서는 그 Task의 
 
 실행기는 한 노드 안에서 같은 줄에 선 Task를 앞 Task가 끝난 뒤에 시작하고, 줄은 볼륨을 만들거나 가져오거나 지우는 Task는 볼륨, 있는
 볼륨을 늘리기·옮기기·평탄화·찍기·스냅샷 지우기·복사(출처 볼륨)하는 Task와 백업 API의 쓰기 세션은 그 볼륨을 쓰는 VM(없으면 그 볼륨을 담은 VM 스냅샷의 VM, 그것도 없으면 볼륨), VM의 디스크나
-장치를 다루는 Task는 VM,
+장치를 다루는 Task와 `vm-ft-protect`·`vm-ft-disable`·`vm-ft-test-failover`는 VM,
 백업을 복원·복제·복사·옮기기·지우는 Task는 백업, VM 가져오기는 그 가져오기, VMware 이전은 이전 항목, 백업 저장소·네트워크 옮기기·인증서·적용·
 묶음 만들기·흐름 제안·내보내기 지우기는 그 대상, `node-drain`은 노드, Ceph·SDN Task는 그 클러스터 리소스로 정해야 한다(SHALL).
 
@@ -286,6 +292,11 @@ user-data를 가리고, `GET /tasks`와 `GET /tasks/{key}`에서는 그 Task의 
 
 실행기는 데이터 크기에 비례해 걸리거나 단계마다 한도를 가진 것으로 정한 종류의 Task에는 전체 제한 시간을 두지 않아야 한다(SHALL).
 
+#### Scenario: 이중화 시작·해제 또는 롤백 확인
+
+- **WHEN** 실행기가 `vm-ft-protect`, `vm-ft-disable` 또는 `node-rollback-check`를 실행한다
+- **THEN** 세 작업 모두 기본 600초의 전체 제한을 적용하지 않는다
+
 #### Scenario: 새 작업의 제한 시간
 
 - **WHEN** `node-package-install`, `node-update-prepare`, `container-create`, `vm-template-tools` 또는 임시 스냅샷을 쓰거나 `more`가 비어 있지 않은 여러 대 복제가 600초를 넘긴다
@@ -310,7 +321,7 @@ user-data를 가리고, `GET /tasks`와 `GET /tasks/{key}`에서는 그 Task의 
 
 ### Requirement: 재시작으로 끊긴 Task는 이어 하는 종류만 잇는다
 
-실행기는 다시 뜰 때 자기 노드의 `running` Task를, `node-upgrade`·`node-package-install`·`node-update-prepare`·`network-migrate`·`backup-live-restore`·`vmware-sync`·`vmware-cutover`·
+실행기는 다시 뜰 때 자기 노드의 `running` Task를, `node-upgrade`·`node-package-install`·`node-update-prepare`·`node-rollback-check`·`network-migrate`·`backup-live-restore`·`vmware-sync`·`vmware-cutover`·
 `vmware-revert`·`vmware-cleanup`이면 이어서 실행하고 그 밖의 종류면 실패로 끝내야 한다(SHALL).
 
 #### Scenario: 끊긴 VM 정지
@@ -523,8 +534,13 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
 
 ### Requirement: 서랍은 취소할 수 있는 종류에만 취소 단추를 둔다
 
-웹의 작업 서랍은 종류가 `volume-move`나 `vm-migrate`이고 상태가 `pending`이나 `running`인 Task에만 취소 단추를 두고, 요청을 보내는 중이거나
+웹의 작업 서랍은 종류가 `volume-move`, `vm-migrate`, `vm-ft-protect` 중 하나이고 상태가 `pending`이나 `running`인 Task에만 취소 단추를 두고, 요청을 보내는 중이거나
 이미 취소를 요청한 Task면 단추를 흐리게 해야 한다(SHALL).
+
+#### Scenario: 이중화를 시작하는 중이다
+
+- **WHEN** 웹에서 `running` 상태의 `vm-ft-protect` Task를 연다
+- **THEN** 취소 단추가 보이고 `vm-ft-disable`이나 `vm-ft-test-failover`에는 보이지 않는다
 
 #### Scenario: 디스크 옮기기를 취소한다
 
@@ -675,7 +691,7 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
 | 이미 일어난 일은 끝난 채 만드는 기록 Task로 남긴다 | `crates/orbivisor-types/src/task.rs::TaskStatus::record` `crates/orbivisor-api/src/ha.rs::finish` `crates/orbivisor-api/src/ha.rs::record_power_off` `crates/orbivisor-api/src/ha_health.rs::record_check` `crates/orbivisor-api/src/ha_health.rs::record_observe` `crates/orbivisor-api/src/flap.rs::record` `crates/orbivisor-api/src/cpu_baseline.rs::record` `crates/orbivisor-api/src/node_power.rs::record` `crates/orbivisord/src/checks.rs::record_bond` | `crates/orbivisor-api/tests/ha.rs::the_task_runner_does_not_run_a_record_task` `crates/orbivisor-types/src/task.rs::status_times_are_optional_and_carried_over` | 시험 |
 | 모르는 노드가 있는 종류의 Task는 만들지 않는다 | `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/src/tasks.rs::vmware_and_export_tasks_need_every_node` | 시험 |
 | 목록은 볼 수 있는 Task만 준다 | `crates/orbivisor-api/src/resources.rs::list` `crates/orbivisor-api/src/resources.rs::LabelFilter` `crates/orbivisor-api/src/authz/mod.rs::filter_by` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` | 시험 |
-| Task를 읽을 권한은 대상을 따른다 | `crates/orbivisor-api/src/authz/owners.rs::task` `crates/orbivisor-api/src/authz/owners.rs::around_task` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/resources.rs::lookup` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` | 시험 |
+| Task를 읽을 권한은 대상을 따른다 | `crates/orbivisor-api/src/authz/owners.rs::task` `crates/orbivisor-api/src/authz/owners.rs::around_task` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/resources.rs::lookup` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/ft_api.rs::the_tasks_belong_to_the_vm` | 시험 |
 | Task의 답은 비밀을 가린다 | `crates/orbivisor-api/src/volumes.rs::public_task` `crates/orbivisor-api/src/vms.rs::writes_vm` | `crates/orbivisor-api/tests/downloads.rs::downloads_an_iso_and_checks_its_sha256` `crates/orbivisor-api/tests/templates_api.rs::deploy_from_a_template_with_overrides` | 시험 |
 | 실행기는 자기 노드의 Task만 실행한다 | `crates/orbivisor-api/src/tasks.rs::run` | — | 코드 |
 | 시작 전에 끝났거나 지워진 Task는 실행하지 않는다 | `crates/orbivisor-api/src/tasks.rs::begin` `crates/orbivisor-api/src/janitor.rs::apply` | `crates/orbivisor-api/tests/snapshot_tasks.rs::task_failed_by_someone_else_before_it_starts_is_not_run` `crates/orbivisor-api/src/janitor.rs::failing_a_task_the_executor_started_meanwhile_is_rejected` | 시험 |
@@ -701,6 +717,8 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
 
 ## 확인 메모
 
+- **이번 증분** — 계획 177·179의 실행 조건은 `vm-ft`와 `upgrade-rollback`에서 다룬다. 새 작업의 전체 기한 예외와 이중화 시작 취소 단추는 코드로 확인했다.
+
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-10-20-opl-node-core-design.md`와 계획 5가 Task 리소스와 노드의 실행기를 만들었다.
   - 설계 `docs/superpowers/specs/2026-10-27-robustness-design.md`와 계획 12가 리더의 정리(오프라인·제거된 노드의 Task)와 리비전을 건 상태
@@ -720,7 +738,7 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
   - 설계 `2026-10-20-opl-node-core-design.md` — 진행률과 로그를 WebSocket으로 보낸다 — Task에는 로그 칸이 없고 진행률(`status.progress`)만 있다.
   - `crates/orbivisor-types/src/task.rs`의 `TaskStatus::progress` 주석 — 진행률은 로컬 디스크를 복사하는 마이그레이션만 — 받기·가져오기·
     지우기 등 다른 종류도 적는다.
-  - `crates/orbivisor-api/src/tasks.rs`의 `execute` 주석 — 이어 하는 것은 업그레이드만 — `start`는 일곱 종류를 잇는다.
+  - `crates/orbivisor-api/src/tasks.rs`의 `execute` 주석 — 이어 하는 것은 업그레이드만 — `start`는 열 종류를 잇는다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 묶음 준비·설치 재개와 컨테이너 생성 작업의 VM 등록 전후 권한 및 초안 가림은 코드에서 확인했다.
   - Task에 요청자와 대상의 이름을 남긴다: "사람이 시키지 않은 Task"(SDN 자동 관리 Task만 `sdn_auto.rs`가 본다), "대상을 지운 뒤".
@@ -733,7 +751,7 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
   - Task의 기본 제한 시간은 600초다: "줄에서 기다린 시간", 기본값 600초(시험은 제한을 줄여 돌린다). 복제 시험은 오류 문구만 보고 코드는 보지
     않는다.
   - 크기나 단계마다 한도가 따로 있는 종류에는 제한 시간을 두지 않는다: "제한이 없는 종류"에서 복원과 VM 가져오기 밖의 종류.
-  - 재시작으로 끊긴 Task는 이어 하는 종류만 잇는다: `vmware-revert`, `vmware-cleanup`. `vmware-cutover`는 끊긴 항목을 새 Task로 잇는 시험만 있고
+  - 재시작으로 끊긴 Task는 이어 하는 종류만 잇는다: `node-rollback-check`, `vmware-revert`, `vmware-cleanup`. `vmware-cutover`는 끊긴 항목을 새 Task로 잇는 시험만 있고
     도는 Task를 실행기가 잇는 시험은 없다.
   - 오프라인 노드의 시작하지 않은 Task는 유예 뒤 실패한다: "유예 중에 리더가 바뀐다".
   - 끝난 Task는 7일과 1000개까지 남긴다: 상한 200개(시험은 더 작은 상한으로 본다).

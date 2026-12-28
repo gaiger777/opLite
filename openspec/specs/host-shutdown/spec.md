@@ -1,6 +1,6 @@
 # host-shutdown
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 50 (함께 읽음 101) · 안내서 `docs/guide/ha.md#배치-규칙과-ha-정책`
+> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 50, 177 (함께 읽음 101) · 안내서 `docs/guide/ha.md#배치-규칙과-ha-정책`
 
 ## Purpose
 
@@ -60,8 +60,15 @@ API는 클러스터 설정 `shutdown_policy`로 `conditional`·`freeze`·`failov
 
 ### Requirement: 꺼지는 호스트의 HA VM은 ACPI로 끄고 남으면 강제로 끈다
 
-노드는 종료 정책을 따를 때 reconciler를 멈춘 뒤 그 노드에서 도는 HA VM(`ha.state`가 `ignored`가 아닌 것) 모두에 게스트 에이전트 설정과 상관없이
+노드는 종료 정책을 따를 때 reconciler를 멈춘 뒤 그 노드에서 도는 HA VM 중 `ha.state`가 `ignored`가 아니고 이중화가 실행을 결정하지 않는 VM에 게스트 에이전트 설정과 상관없이
 ACPI 종료를 보내고, `[reconciler] acpi_timeout_secs`(기본 60초) 안에 꺼지지 않은 VM을 강제로 꺼야 한다(SHALL).
+
+#### Scenario: 이중화한 HA VM을 넘기는 중이다
+
+- **GIVEN** 꺼지는 노드가 보호된 HA VM의 주다
+- **WHEN** 데몬이 호스트 종료 정책에 따라 HA VM을 정지한다
+- **THEN** 다른 VM의 ACPI 종료에 앞서 이중화한 VM의 출력을 차단하고 보조에 인계를 시도한다
+- **AND** 10초 안에 인계되지 않아도 `protected`이거나 `overlay`가 남아 있으면 일괄 종료 대상에서 뺀다
 
 #### Scenario: HA VM과 HA가 아닌 VM이 함께 돈다
 
@@ -85,7 +92,7 @@ ACPI 종료를 보내고, `[reconciler] acpi_timeout_secs`(기본 60초) 안에 
 - **GIVEN** 과반수가 없어 종료 표시를 쓰지 못한다
 - **WHEN** 호스트를 끈다
 - **THEN** 표시 없이 HA VM을 끄므로 리더는 평소처럼 다른 노드에서 복구한다
-- **AND** 정책이 `migrate`여도 비우기를 시작하지 않고 곧바로 HA VM을 끈다
+- **AND** 정책이 `migrate`여도 비우기를 시작하지 않고 일괄 종료 대상인 HA VM을 끈다
 
 ### Requirement: 얼린 노드의 HA VM은 다른 노드로 옮기지 않는다
 
@@ -107,7 +114,7 @@ ACPI 종료를 보내고, `[reconciler] acpi_timeout_secs`(기본 60초) 안에 
 
 ### Requirement: `migrate`는 노드를 비운 뒤에 멈춘다
 
-노드는 종료 정책이 `migrate`이면 자기 노드의 비우기를 Ceph에 묻지 않고 시작해 그 Task가 끝나거나 600초가 될 때까지 기다린 뒤 남은 HA VM을 꺼야 한다(SHALL).
+노드는 종료 정책이 `migrate`이면 자기 노드의 비우기를 Ceph에 묻지 않고 시작해 그 Task가 끝나거나 600초가 될 때까지 기다린 뒤 이중화가 실행을 결정하지 않는 나머지 HA VM을 꺼야 한다(SHALL).
 
 #### Scenario: 전원을 끈다
 
@@ -119,7 +126,7 @@ ACPI 종료를 보내고, `[reconciler] acpi_timeout_secs`(기본 60초) 안에 
 #### Scenario: 시간이 모자라다
 
 - **WHEN** 비우기가 600초 안에 끝나지 않는다
-- **THEN** 노드는 기다리기를 그치고 남은 HA VM을 꺼 리더가 다른 노드에서 켜게 한다
+- **THEN** 노드는 기다리기를 그치고 일괄 종료 대상인 나머지 HA VM을 꺼 리더가 다른 노드에서 켜게 한다
 
 #### Scenario: 비우기를 시작할 수 없다
 
@@ -219,7 +226,7 @@ API는 `POST /nodes/{key}/unfreeze`를 받으면 오프라인 노드의 `status.
 |---|---|---|---|
 | 종료 정책은 네 값이고 기본은 적지 않는다 | `crates/orbivisor-types/src/settings.rs::ShutdownPolicy` `crates/orbivisor-api/src/settings.rs::SettingsPatch` `crates/orbivisor-types/src/node.rs::HA_PLACEMENT` | `crates/orbivisor-api/tests/settings.rs::shutdown_policy_is_written_unless_default_and_waits_for_the_feature` `crates/orbivisor-types/src/settings.rs::shutdown_policy_is_written_only_when_set` | 시험 |
 | 호스트가 꺼지는 중일 때만 종료 정책대로 한다 | `crates/orbivisord/src/shutdown.rs::parse_list_jobs` `crates/orbivisord/src/shutdown.rs::detect` `crates/orbivisord/src/shutdown.rs::action` `crates/orbivisord/src/member.rs::prepare_shutdown` `crates/orbivisor-types/src/node.rs::NodeShutdown` | `crates/orbivisord/src/shutdown.rs::list_jobs_tells_reboot_from_poweroff` `crates/orbivisord/src/shutdown.rs::action_follows_the_policy_only_on_a_host_shutdown` `crates/orbivisord/tests/ha.rs::a_host_reboot_with_the_default_policy_freezes_the_ha_vm_on_its_node` `crates/orbivisord/tests/ha.rs::a_host_poweroff_with_failover_stops_the_ha_vm_and_another_node_runs_it` | 시험 |
-| 꺼지는 호스트의 HA VM은 ACPI로 끄고 남으면 강제로 끈다 | `crates/orbivisord/src/member.rs::stop_ha_vms` `crates/orbivisord/src/member.rs::shutdown` `crates/orbivisord/src/member.rs::prepare_shutdown` `crates/orbivisor-types/src/vm.rs::ha_active` `crates/orbivisord/src/config.rs::default_acpi_timeout` | — | 코드 |
+| 꺼지는 호스트의 HA VM은 ACPI로 끄고 남으면 강제로 끈다 | `crates/orbivisord/src/member.rs::stop_ha_vms` `crates/orbivisord/src/member.rs::shutdown` `crates/orbivisord/src/member.rs::prepare_shutdown` `crates/orbivisor-types/src/vm.rs::ha_active` `crates/orbivisord/src/config.rs::default_acpi_timeout` `crates/orbivisor-api/src/ft.rs::hand_over` `crates/orbivisor-types/src/ft.rs::decides` | `crates/orbivisor-api/tests/ft.rs::a_host_shutdown_hands_over` | 시험 |
 | 얼린 노드의 HA VM은 다른 노드로 옮기지 않는다 | `crates/orbivisor-types/src/node.rs::frozen` `crates/orbivisor-api/src/ha.rs::tick` `crates/orbivisor-api/src/ha.rs::recover_node` | `crates/orbivisor-api/tests/ha.rs::a_frozen_offline_node_is_not_recovered_until_unfrozen` `crates/orbivisord/tests/ha.rs::a_host_reboot_with_the_default_policy_freezes_the_ha_vm_on_its_node` | 시험 |
 | `migrate`는 노드를 비운 뒤에 멈춘다 | `crates/orbivisord/src/member.rs::migrate_away` `crates/orbivisord/src/member.rs::SHUTDOWN_MIGRATE_LIMIT` `crates/orbivisord/src/member.rs::prepare_shutdown` `crates/orbivisor-api/src/drain.rs::start_drain` | `crates/orbivisord/tests/ha.rs::a_host_poweroff_with_migrate_drains_the_node_before_stopping` | 시험 |
 | 돌아온 노드는 표시와 정책이 켠 유지보수를 지운다 | `crates/orbivisord/src/bootstrap.rs::end_shutdown_maintenance` `crates/orbivisord/src/bootstrap.rs::record_node` | `crates/orbivisord/src/bootstrap.rs::registration_clears_the_shutdown_mark_and_its_maintenance` | 시험 |
@@ -227,6 +234,8 @@ API는 `POST /nodes/{key}/unfreeze`를 받으면 오프라인 노드의 `status.
 | 호스트가 꺼질 때 VM은 orbivisord보다 늦게 멈춘다 | `crates/orbivisor-driver/src/qemu.rs::scope_args` `packaging/deb/orbivisord.service::TimeoutStopSec` | `crates/orbivisor-driver/src/qemu.rs::the_vm_scope_is_ordered_before_opld` | 시험 |
 
 ## 확인 메모
+
+- **이번 증분** — `vm-ft`의 호스트 종료 인계와 데몬만 재시작할 때의 박동 유예를 구분한다. 보조가 이어 가는 경우는 시험으로, 인계가 늦어질 때의 일괄 종료 제외는 코드로 확인했다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-11-availability-scale-design.md` 8절·17절과 계획 50이 종료 정책, 종료 표시, 얼림 풀기, systemd 순서를 만들었다.
@@ -254,7 +263,7 @@ API는 `POST /nodes/{key}/unfreeze`를 받으면 오프라인 노드의 `status.
   - 사용자가 VM을 끌 때 에이전트로 끌지 정하는 것 — `guest-agent`, Task의 공통 규칙 — `tasks`
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
   - 결함 의심: 이미 비우는 중인 노드의 호스트가 `migrate` 정책으로 꺼지면 도는 비우기를 기다리지 않는다. 지금 동작 — 새 비우기가 409 `node_busy`로
-    거절되면 경고만 남기고 곧바로 실행기를 멈추고 남은 HA VM을 끈다. 의심하는 까닭 — 안내서와 `prepare_shutdown`의 주석은 비우기가 끝나거나 10분이 될
+    거절되면 경고만 남기고 곧바로 실행기를 멈추고 일괄 종료 대상인 나머지 HA VM을 끈다. 의심하는 까닭 — 안내서와 `prepare_shutdown`의 주석은 비우기가 끝나거나 10분이 될
     때까지 기다린다고 한다. 앵커 — `crates/orbivisord/src/member.rs::migrate_away`, `crates/orbivisor-api/src/drain.rs::start_drain`.
   - 결함 의심: 얼림 풀기가 `migrate` 표시도 지워 정책이 켠 유지보수가 남는다. 지금 동작 — 동작의 종류를 보지 않고 오프라인 노드의 표시를 지우므로,
     `maintenance`가 `true`인 표시를 지운 노드는 돌아와도 유지보수를 끄지 않는다. 의심하는 까닭 — API 설명과 CLI 도움말은 `freeze`로 얼린 노드만 말하고,

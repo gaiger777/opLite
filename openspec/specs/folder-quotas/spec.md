@@ -1,6 +1,6 @@
 # folder-quotas
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 62, 64, 66, 67, 68, 83, 94 · 안내서 `docs/guide/folders.md#할당량`
+> 기준 main `834cb920` (2026-12-28) · 도메인 access · 계보 계획 62, 64, 66, 67, 68, 83, 94, 177 · 안내서 `docs/guide/folders.md#할당량`
 
 ## Purpose
 
@@ -143,6 +143,13 @@ API와 상태 머신은 할당량만 바꾸는 요청에서 새 상한을 지금
 ### Requirement: 사용량은 하위 트리에 할당한 양이다
 
 API와 상태 머신은 폴더의 사용량을 그 폴더와 모든 하위 폴더에 든 리소스의 합으로, VM이 켜졌는지와 상관없이 스펙에 적힌 양으로 세야 한다(SHALL).
+
+#### Scenario: 이중화한 VM은 보조와 체크포인트 몫도 쓴다
+
+- **GIVEN** 템플릿이 아닌 VM 하나의 `spec.ft`가 있고 소켓 2개, 코어 3개, 메모리 1024 MiB, 디스크 합계 15바이트다
+- **WHEN** 하위 폴더의 VM 사용량을 더한다
+- **THEN** VM은 한 대이고 vCPU는 12개, 메모리는 3072 MiB, 디스크는 30바이트로 센다
+- **AND** 형식이 정해진 스펙과 저장된 JSON에서 계산한 값이 같다
 
 #### Scenario: VM 하나의 몫
 
@@ -565,7 +572,7 @@ CLI의 `folder usage`는 차원마다 한 줄로 사용량을 보이고, 상한�
 | 할당량은 통째로 바꾼다 | `crates/orbivisor-api/src/folders.rs::patch_folder` `crates/orbivisor-types/src/folder.rs::is_empty` | — | 코드 |
 | 할당량은 부모 쪽의 권한으로 바꾼다 | `crates/orbivisor-api/src/folders.rs::patch_folder` `crates/orbivisor-api/src/folders.rs::create_folder` `crates/orbivisor-api/src/folders.rs::parent_target` `crates/orbivisor-types/src/authz.rs::InventoryQuota` | `crates/orbivisor-api/tests/permissions.rs::folder_api_checks_names_cycles_and_parent_privileges` `crates/orbivisord/tests/permissions.rs::folder_grants_quotas_scoped_tokens_and_two_factor_on_one_node` | 시험 |
 | 상한은 지금 사용량보다 낮게 둘 수 있다 | `crates/orbivisor-api/src/folders.rs::patch_folder` `crates/orbivisor-cluster/src/folders.rs::quota_check` | `crates/orbivisor-api/tests/quotas.rs::only_growing_updates_are_refused` `crates/orbivisor-cluster/src/folders.rs::only_growing_writes_are_refused` | 시험 |
-| 사용량은 하위 트리에 할당한 양이다 | `crates/orbivisor-types/src/quota.rs::of_vm` `crates/orbivisor-types/src/quota.rs::of_vm_value` `crates/orbivisor-types/src/quota.rs::subtree_usage` `crates/orbivisor-api/src/quota.rs::direct_usage` | `crates/orbivisor-types/src/quota.rs::vm_usage_counts_allocation_and_templates_count_disks_only` `crates/orbivisor-types/src/quota.rs::nested_quotas_all_hold` `crates/orbivisor-cluster/src/folders.rs::vm_count_quota_refuses_the_extra_vm` | 시험 |
+| 사용량은 하위 트리에 할당한 양이다 | `crates/orbivisor-types/src/quota.rs::of_vm` `crates/orbivisor-types/src/quota.rs::of_vm_value` `crates/orbivisor-types/src/quota.rs::subtree_usage` `crates/orbivisor-api/src/quota.rs::direct_usage` `crates/orbivisor-types/src/quota.rs::vm_usage` | `crates/orbivisor-types/src/quota.rs::vm_usage_counts_allocation_and_templates_count_disks_only` `crates/orbivisor-types/src/quota.rs::nested_quotas_all_hold` `crates/orbivisor-cluster/src/folders.rs::vm_count_quota_refuses_the_extra_vm` | 시험 |
 | 디스크는 붙은 볼륨의 크기를 VM마다 센다 | `crates/orbivisor-types/src/quota.rs::disk_names` `crates/orbivisor-api/src/quota.rs::disk_bytes` `crates/orbivisor-cluster/src/folders.rs::vm_usage` `crates/orbivisor-cluster/src/folders.rs::add` | `crates/orbivisor-cluster/src/folders.rs::disk_quota_counts_attached_volumes_and_their_growth` `crates/orbivisor-api/tests/quotas.rs::growing_an_attached_disk_is_refused` | 시험 |
 | 전용 vCPU는 잡을 자리의 수로 따로 센다 | `crates/orbivisor-types/src/quota.rs::of_vm` `crates/orbivisor-types/src/quota.rs::of_vm_value` | `crates/orbivisor-types/src/quota.rs::dedicated_vcpus_count_slots_and_isolated_emulator` `crates/orbivisor-api/tests/numa.rs::dedicated_vms_need_the_privilege_and_count_in_the_quota` | 시험 |
 | 네트워크 차원은 리소스의 수를 센다 | `crates/orbivisor-types/src/quota.rs::of_network_member` `crates/orbivisor-types/src/quota.rs::of_network_member_value` `crates/orbivisor-cluster/src/folders.rs::quota_check` | `crates/orbivisor-types/src/quota.rs::network_members_count_routers_and_floating_ips` `crates/orbivisor-cluster/src/folders.rs::network_and_load_balancer_quotas_count_network_folder_members` `crates/orbivisor-cluster/src/folders.rs::router_and_floating_ip_quotas_count_network_folder_members` | 시험 |
@@ -585,6 +592,8 @@ CLI의 `folder usage`는 차원마다 한 줄로 사용량을 보이고, 상한�
 | 웹은 모든 칸이 맞을 때만 할당량을 저장한다 | `web/src/folders/FolderDialogs.tsx::QuotaDialog` `web/src/folders/FolderDialogs.tsx::NetworkQuotaDialog` `web/src/folders/FolderDialogs.tsx::parseLimit` `web/src/inventory/SidePanel.tsx::QuotaTab` `web/src/inventory/InventoryPage.tsx::InventoryPage` | `web/src/folders/FolderDialogs.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **이번 증분** — 계획 177의 `vm-ft` 설정이 있는 VM은 보조 사본의 vCPU와 디스크를 한 번 더 세고 메모리는 체크포인트 몫까지 두 번 더 센다. 전용 vCPU 자리도 두 배지만 템플릿은 이 계산에 앞서 디스크만 한 번 센다. 이 두 예외는 코드로 확인했다. 실제 노드별 자리는 `overcommit`에서 계산한다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md` §9와 계획 62가 vCPU·메모리·디스크·VM 수의 상한, 상태 머신의

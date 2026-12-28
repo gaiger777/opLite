@@ -1,6 +1,6 @@
 # volume-move
 
-> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 121, 145, 150 · 안내서 `docs/guide/storage.md#디스크-옮기기`
+> 기준 main `834cb920` (2026-12-28) · 도메인 storage · 계보 계획 121, 145, 150, 177 · 안내서 `docs/guide/storage.md#디스크-옮기기`
 
 ## Purpose
 
@@ -13,7 +13,7 @@
 ### Requirement: 미리보기와 옮기기는 같은 판단을 쓴다
 
 API는 `POST /volumes/{key}/move/-preview`와 `POST /volumes/{key}/move`를 받으면 같은 계획 셈을 돌려, 미리보기는 그 셈이 찾은 막는 까닭을
-모두 `problems`에 담아 200으로 답하고 옮기기는 까닭이 없을 때만 Task `volume-move`를 만들어 202로 답하며 까닭이 있으면 첫 까닭의 상태와
+모두 `problems`에 담아 200으로 답하고 옮기기는 계획과 Task 생성 검사를 모두 통과할 때만 Task `volume-move`를 만들어 202로 답하며 까닭이 있으면 첫 까닭의 상태와
 코드로 거절해야 한다(SHALL).
 
 #### Scenario: 막는 까닭이 없는 미리보기
@@ -577,10 +577,16 @@ API는 끝나지 않은 `volume-move`에 `POST /tasks/{key}/cancel`을 받으면
 - **WHEN** 취소 요청을 202로 받았지만 실행기가 그것을 보기 전에 복사와 갈아타기가 끝난다
 - **THEN** 옮기기는 그대로 확정되고 Task는 `succeeded`다
 
-### Requirement: 디스크를 복사하는 Task만 취소할 수 있다
+### Requirement: 디스크 옮기기와 복사 중 마이그레이션 및 이중화 시작을 취소할 수 있다
 
-API는 `POST /tasks/{key}/cancel`을 끝나지 않은 `volume-move`와, 시작하지 않았거나 진행 단계가 없거나 `queued`·`copying-disks`인
+API는 `POST /tasks/{key}/cancel`을 끝나지 않은 `volume-move`와 `vm-ft-protect`, 시작하지 않았거나 진행 단계가 없거나 `queued`·`copying-disks`인
 `vm-migrate`에만 허용하고 그 밖의 Task는 409 `not_cancellable`로 거절해야 한다(SHALL).
+
+#### Scenario: 이중화 시작 중 취소
+
+- **GIVEN** 대상 VM의 `vm.config` 권한이 있고 실행 노드는 `disk-move`를 안다
+- **WHEN** 실행 중인 `vm-ft-protect` 작업의 취소를 요청한다
+- **THEN** 202로 취소 요청을 받으며 `vm-migrate`의 복사 단계 제한을 적용하지 않는다
 
 #### Scenario: 마이그레이션의 단계
 
@@ -602,7 +608,7 @@ API는 `POST /tasks/{key}/cancel`을 끝나지 않은 `volume-move`와, 시작�
 
 ### Requirement: 취소 권한은 Task 종류의 대상에서 본다
 
-API는 `volume-move`의 취소에는 볼륨의 `storage.allocate`를, `vm-migrate`의 취소에는 VM의 `vm.migrate`를 요구해야 한다(SHALL).
+API는 `volume-move`의 취소에는 볼륨의 `storage.allocate`를, `vm-migrate`의 취소에는 VM의 `vm.migrate`를, `vm-ft-protect`의 취소에는 VM의 `vm.config`를 요구해야 한다(SHALL).
 
 #### Scenario: 볼륨 권한이 없는 사용자
 
@@ -680,7 +686,7 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 미리보기와 옮기기는 같은 판단을 쓴다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/disk_move.rs::preview_move` `crates/orbivisor-api/src/disk_move.rs::move_volume` | `crates/orbivisor-api/tests/disk_move.rs::preview_shows_the_plan_and_its_problems` `crates/orbivisor-api/tests/disk_move.rs::a_stopped_disk_is_copied_to_the_new_pool` | 시험 |
+| 미리보기와 옮기기는 같은 판단을 쓴다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/disk_move.rs::preview_move` `crates/orbivisor-api/src/disk_move.rs::move_volume` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/ft_api.rs::check_op` `crates/orbivisor-types/src/ft.rs::ft_allows` | `crates/orbivisor-api/tests/disk_move.rs::preview_shows_the_plan_and_its_problems` `crates/orbivisor-api/tests/disk_move.rs::a_stopped_disk_is_copied_to_the_new_pool` | 시험 |
 | 대상은 지금과 다른, 있는 풀이다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` | `crates/orbivisor-api/tests/disk_move.rs::preview_shows_the_plan_and_its_problems` | 시험 |
 | 볼륨과 대상 풀 양쪽의 할당 권한이 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/disk_move.rs::require_target` `crates/orbivisor-api/src/authz/owners.rs::pool_target` `crates/orbivisor-api/src/authz/owners.rs::around_volume` `crates/orbivisor-api/src/authz/mod.rs::require` | — | 코드 |
 | 공유 볼륨은 쓰는 VM마다 디스크 권한도 있어야 한다 | `crates/orbivisor-api/src/authz/mod.rs::require_shared_users` `crates/orbivisor-api/src/authz/mod.rs::require_volumes` | `crates/orbivisor-api/tests/disk_move.rs::a_shared_volume_needs_rights_on_the_vms_using_it` | 시험 |
@@ -704,12 +710,15 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
 | 재시작으로 끊긴 옮기기는 장치가 붙은 사본을 따른다 | `crates/orbivisor-api/src/tasks/volume_move.rs::settle` `crates/orbivisor-driver/src/qemu/disk_move.rs::settle_move` `crates/orbivisor-api/src/migration_disks.rs::decide_move` `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-api/src/tasks/migrate.rs::sweep_every` | — | 코드 |
 | 옮기는 중인 볼륨은 새로 열지 않는다 | `crates/orbivisor-reconciler/src/resolve.rs::VolumeMoving` `crates/orbivisor-reconciler/src/resolve.rs::runtime_disk` `crates/orbivisor-reconciler/src/config.rs::retry_interval` `crates/orbivisor-api/src/vms.rs::act_on_vm` | — | 코드 |
 | 취소한 옮기기는 원본에서 끝난다 | `crates/orbivisor-api/src/disk_move.rs::cancel_task` `crates/orbivisor-api/src/tasks/volume_move.rs::watch_cancel` `crates/orbivisor-api/src/tasks/volume_move.rs::until_cancelled` `crates/orbivisor-types/src/task.rs::CANCEL_LABEL` | `crates/orbivisor-api/tests/disk_move.rs::a_running_disk_moves_live_and_can_be_cancelled` | 시험 |
-| 디스크를 복사하는 Task만 취소할 수 있다 | `crates/orbivisor-api/src/disk_move.rs::cancellable` `crates/orbivisor-api/src/disk_move.rs::cancel_task` | — | 코드 |
+| 디스크 옮기기와 복사 중 마이그레이션 및 이중화 시작을 취소할 수 있다 | `crates/orbivisor-api/src/disk_move.rs::cancellable` `crates/orbivisor-api/src/disk_move.rs::cancel_task` | — | 코드 |
 | 취소 권한은 Task 종류의 대상에서 본다 | `crates/orbivisor-api/src/disk_move.rs::cancel_task` `crates/orbivisor-api/src/authz/mod.rs::require_volumes` | — | 코드 |
 | CLI는 같은 API로 옮기고 끝까지 기다린다 | `crates/orbivisorctl/src/disk_move.rs::volume_move` `crates/orbivisorctl/src/disk_move.rs::vm_disk_move` `crates/orbivisorctl/src/disk_move.rs::task_cancel` `crates/orbivisorctl/src/client.rs::IMPORT_WAIT` | — | 코드 |
 | 웹은 막는 까닭이 없는 미리보기를 받은 뒤에만 옮기기를 보낸다 | `web/src/storage/MoveVolumeDialog.tsx::MoveVolumeDialog` `web/src/storage/MoveVolumeDialog.tsx::MovePlanView` `web/src/storage/VolumesPage.tsx::VolumesPage` | `web/src/storage/VolumesPage.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **이번 증분** — 계획 177에서 작업 취소 경로가 `vm-ft-protect`도 받는다. 요청 권한과 202 응답은 `crates/orbivisor-api/src/disk_move.rs::cancel_task`에서 확인했다. 보조 정리 절차는 `vm-ft`에 있다.
+- **미리보기와 실행 차이** — `D-15`·`Q-18`. `plan_move`가 통과한 안정 상태의 이중화 VM 디스크에서도 Task 생성 시 `check_op`가 `volume-move`를 거절한다. `problems`가 비어도 실행은 409 `ft_active`가 될 수 있다. 코드로만 확인했다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-17-disk-move-shared-disk-design.md`와 계획 121이 옮기기·미리보기·취소와 기능 `disk-move`를 만들었다.

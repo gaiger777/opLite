@@ -1,6 +1,6 @@
 # backups
 
-> 기준 main `79184548` (2026-12-27) · 도메인 protection · 계보 계획 27, 59, 68, 91, 103, 160, 175, 176 · 안내서 `docs/guide/backup.md#백업과-복원`, `docs/guide/backup.md#저장소로-백업과-복원`
+> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 27, 59, 68, 91, 103, 160, 175, 176, 177 · 안내서 `docs/guide/backup.md#백업과-복원`, `docs/guide/backup.md#저장소로-백업과-복원`
 
 ## Purpose
 
@@ -209,6 +209,13 @@ API는 백업 만들기에 그 VM의 `backup.create`를, `DELETE /backups/{key}`
 
 노드는 백업 Task를 시작할 때 VM의 상태, 백업할 곳, 디스크를 다시 확인하고, 요청한 뒤에 VM의 이름이나 스펙이 바뀌었으면 지금 것을 백업에 적고
 담아야 한다(SHALL).
+
+#### Scenario: 이중화를 보호 중인 VM을 백업한다
+
+- **GIVEN** `web`의 이중화 상태가 `protected`다
+- **WHEN** `POST /vms/web/backups`로 풀 `bk`에 백업을 요청한다
+- **THEN** 202로 받은 백업 Task가 이중화를 잠시 풀고 `paused`에 자기 Task ID를 남긴다
+- **AND** 해당 작업이 끝나거나 사라지면 다시 보호를 시도한다. 사용자가 직접 푼 이중화는 자동으로 재개하지 않는다
 
 #### Scenario: 기다리는 사이 VM의 폴더가 바뀌었다
 
@@ -708,7 +715,7 @@ CLI는 `orbivisorctl backup list`에 만든 때의 VM 이름, 백업할 곳, 단
 | 백업 이름은 클러스터에서 하나다 | `crates/orbivisor-types/src/backup.rs::default_backup_name`, `crates/orbivisor-api/src/backups.rs::start_backup` | `crates/orbivisor-api/tests/backups.rs::backup_records_a_pending_backup_and_a_task_on_the_vm`, `crates/orbivisor-types/src/backup.rs::default_names_are_utc_seconds` | 시험 |
 | 백업 요청은 대기 백업과 Task를 함께 만든다 | `crates/orbivisor-api/src/backups.rs::start_backup`, `crates/orbivisor-api/src/backups.rs::create_backup` | `crates/orbivisor-api/tests/backups.rs::backup_records_a_pending_backup_and_a_task_on_the_vm` | 시험 |
 | 만들기는 VM의, 지우기는 백업의 권한이 든다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/backups.rs::viewers_read_backups_and_operators_manage_them` | 시험 |
-| Task는 실행할 때의 VM을 담는다 | `crates/orbivisor-api/src/tasks/backup.rs::backup`, `crates/orbivisor-api/src/tasks/backup_store.rs::backup`, `crates/orbivisor-api/src/folders.rs::move_one` | — | 코드 |
+| Task는 실행할 때의 VM을 담는다 | `crates/orbivisor-api/src/tasks/backup.rs::backup`, `crates/orbivisor-api/src/tasks/backup_store.rs::backup`, `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-api/src/tasks.rs::perform` `crates/orbivisor-api/src/tasks/ft_protect.rs::pause_for` `crates/orbivisor-api/src/ft/keep.rs::keep_vm` | `crates/orbivisor-api/tests/ft_api.rs::a_backup_pauses_the_pair_itself` `crates/orbivisor-api/tests/ft.rs::a_backup_pauses_and_resumes` `crates/orbivisor-api/tests/ft.rs::a_dead_backup_task_does_not_leave_it_paused` `crates/orbivisor-api/tests/ft.rs::a_user_pause_stays` | 시험 |
 | 켜진 VM의 풀 백업은 임시 스냅샷에서 읽는다 | `crates/orbivisor-api/src/tasks/backup.rs::full_disks`, `crates/orbivisor-api/src/tasks/snapshot.rs::take_tags`, `crates/orbivisor-api/src/snapshot_reserve.rs::check_room` | `crates/orbivisor-api/tests/backup_tasks.rs::running_vm_backup_reads_the_temporary_snapshot`, `crates/orbivisor-api/tests/snapshot_tasks.rs::backup_fails_before_exporting_when_the_paused_vm_cannot_resume` | 시험 (실기 미확인) |
 | 저장소 백업은 시점을 고정한 내보내기로 읽는다 | `crates/orbivisor-api/src/tasks/backup_store.rs::backup`, `crates/orbivisor-api/src/tasks/backup_store.rs::write_disk` `crates/orbivisor-api/src/tasks/backup.rs::NO_BITMAPS` `crates/orbivisor-api/src/tasks/snapshot.rs::take_tags` | `crates/orbivisor-api/tests/backup_store_tasks.rs::running_vm_backups_are_incremental_from_the_dirty_bitmap`, `crates/orbivisor-api/tests/backup_store_tasks.rs::stopped_vm_backup_restores_and_deletes` `crates/orbivisor-api/tests/containers.rs::a_running_container_is_backed_up_from_a_snapshot` | 시험 |
 | 저장소 백업은 옛 블록 사본의 공간이 모자라면 시작하지 않거나 멈춘다 | `crates/orbivisor-driver/src/qemu/store_backup.rs::check_reserve`, `crates/orbivisor-driver/src/qemu/store_backup.rs::spawn_guard`, `crates/orbivisor-driver/src/qemu.rs::check_fleece_space`, `crates/orbivisord/src/config.rs::BackupSection` | `crates/orbivisor-driver/tests/qemu_fleece.rs::the_fleece_guard_stops_the_read_and_the_guest_keeps_writing`, `crates/orbivisor-driver/src/qemu.rs::fleecing_needs_a_tenth_of_the_disks_free`, `crates/orbivisord/src/config.rs::backup_section_sets_the_store_backup_limits` | 시험 |
@@ -732,6 +739,8 @@ CLI는 `orbivisorctl backup list`에 만든 때의 VM 이름, 백업할 곳, 단
 | 웹은 할 수 있는 동작만 연다 | `web/src/backups/BackupsPage.tsx::BackupsPage`, `web/src/backups/BackupTable.tsx::BackupTable`, `web/src/backups/VmBackups.tsx::VmBackups`, `web/src/backups/create/BackupNow.tsx::BackupNowCard`, `web/src/backups/create/job.ts::bestTarget` | `web/src/backups/BackupsPage.test.tsx`, `web/src/backups/VmBackups.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **이번 증분** — 계획 177의 `vm-ft`가 관리하는 이중화 일시 해제와 VM 실행 일시정지는 다른 동작이다. 사용자에 의한 해제는 `vm-ft`, 전환 후 첫 증분의 전체 읽기는 `incremental-backups`에서 다룬다.
 
 - 템플릿용 에이전트 설치와 겹치는 경우의 `vm_busy`는 공통 검사 코드로 확인했다.
 - **계보**: 설계 `docs/superpowers/specs/2026-11-04-backup-design.md`(계획 27: 백업 풀, `Backup` 리소스, 백업·지우기 Task, CLI)의 규칙 부분만 찾아 읽었다. 그 뒤의 번호는 계획 문서의 제목과

@@ -451,6 +451,7 @@ api:GET /recovery-checks/{key}	backups	Root		system.read	200 4XX	yes	crates/orbi
 api:POST /recovery-checks/{key}/actions/cancel	backups	Root		backup.restore	200 4XX	yes	crates/orbivisor-api/src/recovery_checks/mod.rs::cancel_check
 api:POST /recovery-checks/{key}/actions/cleanup	backups	Root		backup.restore	200 4XX	yes	crates/orbivisor-api/src/recovery_checks/mod.rs::cleanup_check
 api:POST /recovery-checks/{key}/actions/promote	backups	Root		backup.restore	200 4XX	yes	crates/orbivisor-api/src/recovery_checks/mod.rs::promote_check
+api:POST /rehearsals	flows	Handler			200 4XX 503	yes	crates/orbivisor-api/src/rehearsals.rs::rehearse
 api:GET /remotes	remotes	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/remotes.rs::list_remotes
 api:POST /remotes	remotes	Root		cluster.admin	201 4XX 502	yes	crates/orbivisor-api/src/remotes.rs::create_remote
 api:POST /remotes/probe	remotes	Root		cluster.admin	200 4XX 502	yes	crates/orbivisor-api/src/remotes.rs::probe_remote
@@ -510,6 +511,7 @@ api:GET /topology/usage	nodes	Root		cluster.read	200 4XX	yes	crates/orbivisor-ap
 api:GET /update-bundles	cluster	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/update_bundles.rs::list_bundles
 api:POST /update-bundles	cluster	Root		cluster.admin	201 4XX	yes	crates/orbivisor-api/src/update_bundles.rs::upload_bundle
 api:DELETE /update-bundles/{key}	cluster	Root		cluster.admin	204 4XX	yes	crates/orbivisor-api/src/update_bundles.rs::delete_bundle
+api:POST /update-bundles/{key}/actions/check-rollback	cluster	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/update_bundles.rs::check_bundle_rollback
 api:POST /update-bundles/{key}/actions/prepare	cluster	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/update_bundles.rs::prepare_bundle
 api:GET /uploads	storage	List			200 4XX	yes	crates/orbivisor-api/src/uploads.rs::list_uploads
 api:POST /uploads	storage	Handler			201 4XX	yes	crates/orbivisor-api/src/uploads.rs::create_upload
@@ -567,6 +569,12 @@ api:POST /vms/{key}/firmware/reset	vms	Object	Vm	vm.config	202 4XX	yes	crates/or
 api:POST /vms/{key}/fleet-migrate	vms	Object	Vm	vm.fleet_move	200 202 4XX	yes	crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm
 api:POST /vms/{key}/fleet-migrate/resolve	vms	Object	Vm	vm.fleet_move	200 4XX	yes	crates/orbivisor-api/src/fleet_move.rs::resolve_fleet_migrate
 api:POST /vms/{key}/fleet-move	vms	Object	Vm	vm.fleet_move	200 202 4XX	yes	crates/orbivisor-api/src/fleet_move.rs::fleet_move_vm
+api:DELETE /vms/{key}/ft	vms	Object	Vm	vm.config	200 202 4XX	yes	crates/orbivisor-api/src/ft_api.rs::disable_ft
+api:PUT /vms/{key}/ft	vms	Object	Vm	vm.config	200 4XX	yes	crates/orbivisor-api/src/ft_api.rs::enable_ft
+api:POST /vms/{key}/ft/pause	vms	Object	Vm	vm.config	200 4XX	yes	crates/orbivisor-api/src/ft_api.rs::pause_ft
+api:POST /vms/{key}/ft/resume	vms	Object	Vm	vm.config	200 4XX	yes	crates/orbivisor-api/src/ft_api.rs::resume_ft
+api:POST /vms/{key}/ft/take-over	vms	Object	Vm	vm.config	200 4XX	yes	crates/orbivisor-api/src/ft_api.rs::take_over_ft
+api:POST /vms/{key}/ft/test-failover	vms	Object	Vm	vm.power	202 4XX	yes	crates/orbivisor-api/src/ft_api.rs::test_ft_failover
 api:GET /vms/{key}/guest	vms	Read	Vm		200 4XX	yes	crates/orbivisor-api/src/guest.rs::get_guest
 api:POST /vms/{key}/guest/password	vms	Object	Vm	vm.config	200 4XX 503	yes	crates/orbivisor-api/src/guest.rs::set_guest_password
 api:GET /vms/{key}/guest/restore-caps	vms	Read	Vm		200 4XX 503	yes	crates/orbivisor-api/src/guest.rs::restore_caps

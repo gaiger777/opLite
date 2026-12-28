@@ -1,6 +1,6 @@
 # ha-simulation
 
-> 기준 main `79184548` (2026-12-27) · 도메인 placement · 계보 계획 81, 86, 94, 117, 159 · 안내서 `docs/guide/capacity.md#ha-대비n1`
+> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 81, 86, 94, 117, 159, 177, 179, 180 · 안내서 `docs/guide/capacity.md#ha-대비n1`
 
 ## Purpose
 
@@ -409,8 +409,19 @@ API는 `add_vms` 단계에서 가짜 VM `sim-vm-<번호>`을 하나씩 HA 예약
 
 ### Requirement: 비우기 단계는 비우기 Task와 같은 고르기로 옮긴다
 
-API는 `drain` 단계에서 노드를 유지보수로 두고 켜진 VM마다(hard `affinity` 묶음은 함께) 비우기 Task와 같은 함수로 옮길 노드를 골라, 옮긴 VM(`moved`)과 까닭이
+API는 `drain` 단계에서 노드를 유지보수로 두고 일반 VM은 비우기 Task와 같은 함수로 대상 노드를 고르고 보호된 이중화 VM은 보조로 넘겨, 옮긴 VM(`moved`)과 까닭이
 붙은 남는 VM(`blocked`)을 답해야 한다(SHALL).
+
+#### Scenario: 보호된 VM의 주 노드와 보조를 차례로 비운다
+
+- **GIVEN** `a`에서 도는 이중화 VM의 보조가 `b`이고 상태는 `protected`다
+- **WHEN** 업그레이드 계획에서 `a`를 비우고 돌아온 뒤 `b`를 비우는 순서를 모의한다
+- **THEN** 첫 단계의 목적지는 `b`, 다음 단계의 목적지는 `a`다
+
+#### Scenario: 아직 보조가 준비되지 않았다
+
+- **WHEN** `unprotected` 상태에서 주 노드를 비우는 계획을 계산한다
+- **THEN** 해당 VM은 `moved`에 없고 `blocked`의 코드는 `ft_live_migration_unsupported`다
 
 #### Scenario: 배치 규칙이 막는다
 
@@ -794,7 +805,7 @@ VM을 `degraded`로 답해야 한다(SHALL).
 | 장애 단계는 HA 복구가 놓을 곳에 놓는다 | `crates/orbivisor-api/src/simulate_api.rs::fail` `crates/orbivisor-api/src/simulate_api.rs::eligible` `crates/orbivisor-api/src/simulate.rs::failure_outcome` | `crates/orbivisor-api/tests/simulate.rs::the_real_recovery_matches_the_simulation` `crates/orbivisor-api/src/simulate.rs::a_later_failed_node_counts_the_moves_of_an_earlier_one` `crates/orbivisor-api/src/simulate_api.rs::a_tpm_vm_follows_its_copy_when_the_holder_fails_too` | 시험 (실기 미확인) |
 | 더한 노드는 본뜬 노드의 용량과 공유 풀만 가진다 | `crates/orbivisor-api/src/simulate_api.rs::add_nodes` | `crates/orbivisor-api/tests/simulate.rs::stacked_steps_are_deterministic` | 시험 |
 | 더한 VM은 하나씩 스케줄러로 놓는다 | `crates/orbivisor-api/src/simulate_api.rs::add_vms` `crates/orbivisor-api/src/scheduler.rs::ha_capacity` | `crates/orbivisor-api/tests/simulate.rs::add_vms_refuses_past_the_ha_reserve_and_drain_reports_blocked_vms` `crates/orbivisor-api/src/simulate_api.rs::add_vms_places_gpu_requests_on_gpu_nodes_only` | 시험 |
-| 비우기 단계는 비우기 Task와 같은 고르기로 옮긴다 | `crates/orbivisor-api/src/simulate_api.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::target` `crates/orbivisor-api/src/tasks/drain.rs::bundle` | `crates/orbivisor-api/tests/simulate.rs::add_vms_refuses_past_the_ha_reserve_and_drain_reports_blocked_vms` | 시험 |
+| 비우기 단계는 비우기 Task와 같은 고르기로 옮긴다 | `crates/orbivisor-api/src/simulate_api.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::target` `crates/orbivisor-api/src/tasks/drain.rs::bundle` `crates/orbivisor-api/src/simulate_api.rs::simulate_upgrade_drain` | `crates/orbivisor-api/tests/simulate.rs::add_vms_refuses_past_the_ha_reserve_and_drain_reports_blocked_vms` `crates/orbivisor-api/src/simulate_api.rs::a_protected_vm_is_handed_to_its_second_copy` | 시험 |
 | 시뮬레이션은 끝 상태의 판정과 용량을 답한다 | `crates/orbivisor-api/src/simulate_api.rs::run` `crates/orbivisor-api/src/simulate.rs::readiness` | `crates/orbivisor-api/tests/simulate.rs::stacked_steps_are_deterministic` | 시험 |
 | CLI는 단계 하나나 파일로 묻고 N+1 줄로 맺는다 | `crates/orbivisorctl/src/simulate.rs::request` `crates/orbivisorctl/src/simulate.rs::nodes_table` `crates/orbivisorctl/src/simulate.rs::print_step` | `crates/orbivisorctl/src/simulate.rs::each_command_makes_one_step` `crates/orbivisorctl/src/simulate.rs::a_steps_file_is_read_as_yaml` `crates/orbivisorctl/src/simulate.rs::prints_moves_stranded_vms_and_the_n_plus_one_line` | 시험 |
 | 장애 미리보기는 장애 하나를 모의 시계로 돌린다 | `crates/orbivisor-api/src/ha_sim.rs::simulate` `crates/orbivisor-api/src/ha_sim.rs::simulate_ha` | `crates/orbivisor-api/tests/ha_simulate.rs::a_power_loss_preview_follows_the_node_times` `crates/orbivisor-api/src/ha_sim.rs::bad_requests_are_refused` | 시험 (실기 미확인) |
@@ -810,6 +821,8 @@ VM을 `degraded`로 답해야 한다(SHALL).
 | 장애 미리보기 화면은 고를 때마다 서버에 다시 묻는다 | `web/src/ha-preview/HaPreviewPage.tsx::HaPreviewPage` `web/src/ha-preview/preview.ts::presets` `web/src/ha-preview/preview.ts::overrides` | `web/src/ha-preview/HaPreviewPage.test.tsx` `web/src/ha-preview/preview.test.ts` | 시험 |
 
 ## 확인 메모
+
+- **이번 증분** — 계획 177·179의 이중화 인계와 계획 180의 노드 종료 예행이 비우기 계산을 공유한다. 실제 재보호 대기는 `node-maintenance`에서 다룬다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-01-capacity-forecast-design.md`와 계획 81이 N+1 판정·`POST /simulate`·경보를 만들었다. 리뷰에서 복구
@@ -833,7 +846,7 @@ VM을 `degraded`로 답해야 한다(SHALL).
     늘 같은 문장(`simulate_api.rs::FAIL_WARNING`)을 싣는다.
   - `docs/guide/capacity.md` "시뮬레이션" — 비우기의 남는 까닭이 비우기 Task가 남길 것과 같다 — GPU VM과 기밀 VM은 Task가 정책에 따라 꺼서 옮기거나 끌
     수 있는데(`tasks/drain.rs`), 시뮬레이션은 늘 `gpu_live_migration_unsupported`·`confidential_live_migration_unsupported`로 남긴다.
-  - 같은 절의 `drain` 줄 — 비우기 Task와 같은 차례로 옮긴다 — 시뮬레이션은 이름 순이고 Task는 HA 우선순위·메모리·이름 순이다(`simulate_api.rs::drain`).
+  - 같은 절의 `drain` 줄 — 비우기 Task와 같은 차례로 옮긴다 — 시뮬레이션은 이름 순이고 Task는 재보호 대상을 뒤로 두고 HA 우선순위·메모리·이름 순이다(`simulate_api.rs::drain`).
   - 같은 절 — 400은 모르는 노드·풀·HA 그룹, 레이블 모양, 위트니스 — 코드는 모르는 노드 그룹·GPU 풀, 0인 수, 65535를 넘는 vCPU, 100을 넘는 우선순위, 형식에
     없는 칸도 거절한다.
   - 같은 절 — 단계 없이 물으면 HA 대비 탭과 같은 판정이다 — 단계가 비면 400이다(`simulate_api.rs::validate`).
@@ -878,10 +891,10 @@ VM을 `degraded`로 답해야 한다(SHALL).
     `no_quorum`이 있어도 `quorum_kept`는 `true`다. HA 상태 검사의 전원 끄기 대응도 같다. `crates/orbivisor-api/src/ha_sim.rs::simulate`. 코드로만 확인, 재현하지 않음.
   - 결함 의심: CLI의 N+1 줄과 `CANNOT START` 칸이 꺼진 채 두는 VM(`stays_stopped`)도 못 켜는 것으로 센다. 서버의 판정과 경보 문구는 빼므로 판정 `ok` 옆에 못 켠다는 글이 붙을 수
     있다. 볼 수 없는 VM을 세는 것은 주석과 시험이 밝힌 의도다. `crates/orbivisorctl/src/simulate.rs::stranded_count`. 코드로만 확인, 재현하지 않음.
-  - 결함 의심(대장 `Q-420`. 요구사항 "비우기 단계는 비우기 Task와 같은 고르기로 옮긴다"는 노드 고르기만 말하고 VM의 차례는 정하지 않는다): 비우기 시뮬레이션의 차례가 비우기 Task와 다르다. 시뮬레이션은 이름 순이고 Task는 HA 우선순위가 높은 것, 메모리가 작은 것, 이름 순이라 자리가 모자라면 옮겨 갈 곳과
+  - 결함 의심(대장 `Q-420`. 요구사항 "비우기 단계는 비우기 Task와 같은 고르기로 옮긴다"는 노드 고르기만 말하고 VM의 차례는 정하지 않는다): 비우기 시뮬레이션의 차례가 비우기 Task와 다르다. 시뮬레이션은 이름 순이고 Task는 재보호 대상을 뒤로 두고 HA 우선순위가 높은 것, 메모리가 작은 것, 이름 순이라 자리가 모자라면 옮겨 갈 곳과
     남는 VM이 달라진다. 계획 118이 Task의 차례만 바꿨고 시뮬레이션의 주석과 안내서는 Task와 같다고 한다. 시뮬레이션은 Task가 건너뛰는, 다른 클러스터와 주고받는 VM도 옮긴다. 같은
-    함수를 쓰는 업그레이드 계획과 `dpm`의 끄기 전 계산도 같다. `crates/orbivisor-api/src/simulate_api.rs::drain`, `crates/orbivisor-api/src/tasks/drain.rs::drain`. 코드로만 확인,
-    재현하지 않음.
+    함수를 쓰는 업그레이드 계획과 `dpm`의 끄기 전 계산도 같다. `crates/orbivisor-api/src/simulate_api.rs::drain`, `crates/orbivisor-api/src/tasks/drain.rs::drain`.
+    `change-rehearsal`의 노드 종료 예행과 비우기 작업의 [첫 선택 차이](../../revision-834cb920.md#경보와-비우기)를 모의 노드로 확인했다. 최종 배치와 클러스터 간 이동은 미확인이다.
   - 결함 의심: 리스가 살아 있는 유지보수 노드의 남는 메모리가 리더 판정의 `spare_mib`에 든다. `POST /simulate`의 끝 판정에는 들지 않아 `spare_mib`와 `worst`가 다를 수 있다(`level`은 같다).
     안내서는 두 판정이 같고 유지보수인 대기 노드는 남는 메모리에 없다고 한다. `crates/orbivisor-api/src/ha.rs::plan`, `crates/orbivisor-api/src/simulate_api.rs::eligible`. 코드로만 확인,
     재현하지 않음.

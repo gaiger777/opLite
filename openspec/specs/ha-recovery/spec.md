@@ -1,6 +1,6 @@
 # ha-recovery
 
-> 기준 main `79184548` (2026-12-27) · 도메인 placement · 계보 계획 23, 24, 51, 109, 117, 135, 158, 159 · 안내서 `docs/guide/ha.md#ha-vm과-자기-강제-차단`
+> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 23, 24, 51, 109, 117, 135, 158, 159, 177 · 안내서 `docs/guide/ha.md#ha-vm과-자기-강제-차단`
 
 ## Purpose
 
@@ -410,7 +410,14 @@ VM을 뺀 그 노드의 도는 HA VM을 강제로 꺼야 한다(SHALL).
 ### Requirement: 리더는 노드가 스스로 껐을 시간이 지난 뒤에 복구한다
 
 리더는 1초마다 리스를 보고, 다른 HA 가능 노드의 리스가 그 노드의 `recover_after_secs`보다 오래 끝났거나 전원이 꺼진 것을 확인했을 때만 그 노드의
-HA VM을 옮겨야 한다(SHALL).
+HA VM 중 이중화가 소유권을 결정하지 않는 VM을 옮겨야 한다(SHALL).
+
+#### Scenario: 이중화가 보호하거나 디스크를 합치는 중이다
+
+- **GIVEN** 일반 HA 조건도 갖춘 VM이 `protected`이거나 `status.ft.overlay`가 남아 있다
+- **WHEN** 주 노드의 리스가 끊기고 복구 시간이 지난다
+- **THEN** 리더는 일반 HA 복구나 재배치 대상으로 세지 않는다
+- **AND** `solo`나 `paused`로 바뀌어도 덧씌움이 남으면 제외하고 합치기가 끝나면 일반 HA 조건으로 다시 판단한다
 
 #### Scenario: 노드가 죽었다
 
@@ -437,7 +444,7 @@ HA VM을 옮겨야 한다(SHALL).
 
 ### Requirement: 켜기로 된 HA VM을 우선순위 차례로 옮긴다
 
-리더는 죽은 노드에 배정된 HA VM 가운데 켜기로 된 것과 `state: stopped`인 것을 `ha.priority`가 높은 것부터, 같으면 이름 순서로 옮겨야 한다(SHALL).
+리더는 죽은 노드에 배정된 HA VM 가운데 이중화가 소유권을 결정하는 VM을 빼고 켜기로 된 것과 `state: stopped`인 것을 `ha.priority`가 높은 것부터, 같으면 이름 순서로 옮겨야 한다(SHALL).
 
 #### Scenario: 차례
 
@@ -839,7 +846,7 @@ CLI는 `orbivisorctl vm create`와 `vm set`에서 `--ha-state`·`--ha-group`·`-
 | 리스 없이 HA VM이 돌면 watchdog 쓰다듬기를 멈춘다 | `crates/orbivisor-reconciler/src/ha.rs::ping_loop` `crates/orbivisor-reconciler/src/ha.rs::arm` `crates/orbivisor-reconciler/src/ha.rs::DeviceWatchdog` | `crates/orbivisor-reconciler/src/ha.rs::pings_only_while_fresh_or_without_running_ha_vms` `crates/orbivisor-reconciler/src/ha.rs::the_watchdog_thread_pings_while_the_runtime_is_blocked` | 시험 |
 | 도는 HA VM을 두고 멈춘 노드는 watchdog를 멈추지 않는다 | `crates/orbivisor-reconciler/src/ha.rs::close` | `crates/orbivisor-reconciler/src/ha.rs::close_stops_the_watchdog_without_running_ha_vms` `crates/orbivisor-reconciler/src/ha.rs::close_leaves_the_watchdog_running_with_running_ha_vms` `crates/orbivisor-reconciler/tests/ha.rs::shutdown_keeps_running_ha_vms_armed` | 시험 |
 | sanlock의 wdmd가 도는 노드는 wdmd로 watchdog를 나눠 쓴다 | `crates/orbivisord/src/config.rs::resolve_wdmd` `crates/orbivisor-types/src/node.rs::WdmdTimes` `crates/orbivisor-reconciler/src/wdmd.rs::WdmdWatchdog` `crates/orbivisord/src/notify.rs::take_wdmd` `crates/orbivisor-reconciler/src/wdmd.rs::inherit` `crates/orbivisor-reconciler/src/reconciler.rs::claim_watchdog` | `crates/orbivisord/src/config.rs::wdmd_times_lengthen_recover_after` `crates/orbivisor-reconciler/src/wdmd.rs::the_expiry_is_at_least_two_test_intervals` `crates/orbivisor-reconciler/tests/ha.rs::an_inherited_watchdog_is_taken_over_without_ha_vms` `crates/orbivisor-reconciler/tests/ha.rs::an_inherited_watchdog_is_not_taken_over_with_an_unknown_ha_vm` | 시험 |
-| 리더는 노드가 스스로 껐을 시간이 지난 뒤에 복구한다 | `crates/orbivisor-api/src/ha.rs::tick` `crates/orbivisor-api/src/ha.rs::dead` `crates/orbivisor-api/src/ha.rs::base_at` | `crates/orbivisor-api/tests/ha.rs::leaves_vms_of_a_node_whose_lease_is_alive` `crates/orbivisor-api/tests/ha.rs::a_node_is_not_fenced_before_recover_after_from_becoming_leader` `crates/orbivisor-api/tests/ha.rs::powers_off_a_node_past_fence_after_once_and_recovers_without_waiting` `crates/orbivisor-api/tests/restore_hold.rs::hold_blocks_ha_restart` | 시험 (실기 미확인) |
+| 리더는 노드가 스스로 껐을 시간이 지난 뒤에 복구한다 | `crates/orbivisor-api/src/ha.rs::tick` `crates/orbivisor-api/src/ha.rs::dead` `crates/orbivisor-api/src/ha.rs::base_at` `crates/orbivisor-api/src/ha.rs::protected` `crates/orbivisor-types/src/ft.rs::decides` | `crates/orbivisor-api/tests/ha.rs::leaves_vms_of_a_node_whose_lease_is_alive` `crates/orbivisor-api/tests/ha.rs::a_node_is_not_fenced_before_recover_after_from_becoming_leader` `crates/orbivisor-api/tests/ha.rs::powers_off_a_node_past_fence_after_once_and_recovers_without_waiting` `crates/orbivisor-api/tests/restore_hold.rs::hold_blocks_ha_restart` `crates/orbivisor-api/src/ha.rs::ha_leaves_ft_vms_alone` | 시험 (실기 미확인) |
 | 켜기로 된 HA VM을 우선순위 차례로 옮긴다 | `crates/orbivisor-api/src/ha.rs::recoverable` `crates/orbivisor-api/src/ha.rs::recovery_order` | `crates/orbivisor-api/tests/ha.rs::recovers_higher_priority_vms_first_then_by_name` `crates/orbivisor-api/tests/ha.rs::recovers_ha_vms_of_a_failed_node_in_name_order` `crates/orbivisor-api/tests/ha.rs::a_stopped_ha_vm_moves_without_starting_and_an_ignored_one_stays` `crates/orbivisor-api/tests/ha.rs::a_frozen_offline_node_is_not_recovered_until_unfrozen` | 시험 |
 | 살아 있고 VM을 돌릴 수 있는 노드로만 복구한다 | `crates/orbivisor-api/src/ha.rs::ready` `crates/orbivisor-api/src/ha.rs::may_receive` `crates/orbivisor-api/src/ha.rs::recovery_pick` `crates/orbivisor-api/src/ha.rs::tpm_copies` `crates/orbivisor-api/src/ha.rs::pick_by` `crates/orbivisor-api/src/ha.rs::count_move` | `crates/orbivisor-api/tests/ha.rs::does_not_recover_to_a_node_that_died_too` `crates/orbivisor-api/src/ha.rs::a_tpm_vm_is_recovered_only_on_a_node_with_a_current_copy` `crates/orbivisor-api/src/scheduler.rs::ha_recovery_picks_only_nodes_that_can_run_the_cpu` `crates/orbivisor-api/tests/ha.rs::recovery_avoids_a_node_failing_a_storage_check` `crates/orbivisor-api/tests/ha.rs::a_hard_rule_blocks_recovery_unless_it_may_be_violated` `crates/orbivisor-api/tests/ha.rs::anti_affinity_recovers_two_vms_to_different_nodes` `crates/orbivisor-api/tests/ha.rs::affinity_recovers_two_vms_to_the_same_node` `crates/orbivisor-api/tests/ha.rs::recovers_ha_vms_of_a_failed_node_in_name_order` | 시험 |
 | 놓을 곳이 없는 HA VM은 까닭을 남기고 기다린다 | `crates/orbivisor-api/src/ha.rs::placed` `crates/orbivisor-api/src/ha.rs::pick_error` `crates/orbivisor-api/src/ha.rs::pick` `crates/orbivisor-types/src/firmware.rs::tpm_unavailable` | `crates/orbivisor-api/tests/ha.rs::records_the_error_once_when_no_node_can_take_the_vm` `crates/orbivisor-api/tests/gpu_moves.rs::ha_waits_for_gpu_room_and_recovers_on_another_gpu_node` | 시험 |
@@ -856,6 +863,8 @@ CLI는 `orbivisorctl vm create`와 `vm set`에서 `--ha-state`·`--ha-group`·`-
 | 웹 VM 목록은 HA 보호 상태를 보이고 켤 수 없으면 까닭을 보인다 | `web/src/vms/HaCell.tsx` `web/src/vms/haList.ts::haProtection` `web/src/vms/haList.ts::haBlock` `web/src/vms/haList.ts::haToggleReady` `web/src/vms/bulk.ts::bulkReason` | `web/src/vms/haList.test.ts` | 시험 |
 
 ## 확인 메모
+
+- **이번 증분** — 계획 177의 이중화 판정과 디스크 합치기는 `vm-ft`가 맡는다. `crates/orbivisor-api/src/ha.rs::fail_back`에서는 이중화 설정이 남은 VM을 원래 노드로 자동 복귀시키지 않는다.
 
 - **계보**: 계획 23(리스와 자기 강제 차단), 24(리더의 복구), 51(빠른 HA: 프로필·우선순위·미리 고른 대상·동시 시작·예약·게스트 감시), 109(실험실
   장애 주입, wdmd), 117(경우 표, 링크 수에 따른 기본 프로필), 135(켜진 VM에서 HA 켜기), 158(앱 감시), 159(wdmd 연결 인수). 계획 문서는 통독하지 않고 상태 줄, 실행 후 기록,
