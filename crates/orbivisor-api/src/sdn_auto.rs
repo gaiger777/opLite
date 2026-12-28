@@ -422,7 +422,7 @@ impl SdnAutoTicker {
         }
     }
 
-    /// 자동 관리로 SDN이 준비되면 SDN 경보 묶음(계획 67 "SDN 경보 켜기" 여덟, 대상 없음)을 한 번 깐다. 같은 이름의 규칙은 둔다.
+    /// 자동 관리로 SDN이 준비되면 SDN 경보 묶음(계획 67 "SDN 경보 켜기" 열, 대상 없음)을 한 번 깐다. 같은 이름의 규칙은 둔다.
     /// 기본 안전 규칙이 같은 조건을 맡으면([`orbivisor_types::alert::sdn::COVERED_BY_DEFAULT`]) 그 규칙은 깔지 않는다.
     /// 손으로 세운 SDN에 자동 관리를 켜면 켜는 쪽이 표지를 미리 세운다(계획 92-3 — 지금처럼 버튼).
     async fn install_sdn_rules(&self, sdn: &Sdn) -> bool {
@@ -435,7 +435,14 @@ impl SdnAutoTicker {
             return false;
         }
         use orbivisor_types::alert::sdn::{COVERED_BY_DEFAULT, default_rules};
+        let lb_metrics =
+            crate::cluster::require_feature(self.cluster(), orbivisor_types::node::LB_METRICS)
+                .is_ok();
         for (name, spec) in default_rules(&[]) {
+            // 섞인 버전에서는 옛 노드가 모르는 조건을 깔지 않는다(나중에 "SDN 경보 켜기"로 더한다).
+            if spec.condition.is_lb_metrics() && !lb_metrics {
+                continue;
+            }
             // 같은 이름, 또는 같은 조건을 맡는 기본 안전 규칙이 있으면 둔다.
             let covering = COVERED_BY_DEFAULT
                 .iter()

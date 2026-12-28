@@ -11,7 +11,7 @@ use orbivisor_api::AutoscaleTicker;
 use orbivisor_peer::{HistoryError, MetricsReply, MetricsSource};
 use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec};
 use orbivisor_types::metrics::{
-    HistoryQuery, HistoryReply, MetricsQuery, MetricsScope, VmSample, VmSeries,
+    HistoryQuery, HistoryReply, HistoryScope, MetricsQuery, MetricsScope, VmSample, VmSeries,
 };
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{LB_AUTOSCALE, NodeSpec};
@@ -25,6 +25,9 @@ use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+/// 가짜 지표가 목록 기록으로 낼 부하 분산기
+static LISTED: Mutex<Uuid> = Mutex::new(Uuid::nil());
 
 /// 첫 고리의 시각(유닉스 초)
 const T0: u64 = 1_800_000_000;
@@ -64,8 +67,19 @@ impl MetricsSource for Load {
         }
     }
 
-    fn history(&self, _: &HistoryQuery) -> Result<HistoryReply, HistoryError> {
-        unreachable!("autoscale does not read history")
+    /// 부하 분산 모니터링(계획 178)이 읽는 칸 하나
+    fn history(&self, q: &HistoryQuery) -> Result<HistoryReply, HistoryError> {
+        let column = match &q.scope {
+            HistoryScope::Lb { .. } => "lb_new".to_string(),
+            HistoryScope::LbScale { .. } => "lb_members".to_string(),
+            HistoryScope::LbList => LISTED.lock().unwrap().to_string(),
+            other => panic!("{other:?}"),
+        };
+        Ok(serde_json::from_value(json!({
+            "tier": "raw5s", "step_ms": 5000, "start": 0,
+            "columns": { column: { "avg": [2.0], "max": [], "min": [] } }, "stats": {},
+        }))
+        .unwrap())
     }
 }
 
@@ -250,6 +264,11 @@ impl Rig {
 
 fn ok((status, body): (StatusCode, Value)) -> Value {
     assert_eq!(status, StatusCode::CREATED, "{body}");
+    body
+}
+
+fn read((status, body): (StatusCode, Value)) -> Value {
+    assert_eq!(status, StatusCode::OK, "{body}");
     body
 }
 
@@ -489,6 +508,20 @@ async fn a_failed_clone_backs_off() {
 async fn max_clones_and_pause() {
     let mut rig = Rig::start().await;
     rig.scale_out().await;
+    let capped = |rig: &Rig| rig.lb().status.autoscale.unwrap().capped_since.is_some();
+    assert!(!capped(&rig));
+    // 최대 수인데 계속 바쁘면 상태에 적는다(경보 `sdn_lb_autoscale_max`). 한가해지면 지운다.
+    let mut full = rig.config();
+    full["max_clones"] = json!(1);
+    rig.patch(json!({ "autoscale": full })).await;
+    rig.load.set(95.0);
+    rig.after(600).await;
+    rig.after(600).await;
+    assert_eq!(rig.phases(), ["in-service"]);
+    assert!(capped(&rig));
+    rig.load.set(50.0);
+    rig.after(10).await;
+    assert!(!capped(&rig));
     let mut paused = rig.config();
     paused["enabled"] = json!(false);
     paused["max_clones"] = json!(0);
@@ -677,6 +710,42 @@ async fn clones_are_hidden_from_users_who_cannot_see_the_source() {
         assert!(seen.contains("front"), "{path}: {seen}");
         assert!(!seen.contains(&name), "{path}: {seen}");
     }
+    // 모니터링(계획 178): 수치는 보이고 VM의 이름·주소와 자동 확장은 보이지 않는다.
+    *LISTED.lock().unwrap() = rig.lb().id;
+    let path = "/load-balancers/front/metrics?range=hour";
+    let all = read(rig.admin.get(path).await);
+    assert_eq!(all["columns"]["lb_new"]["avg"], json!([2.0]), "{all}");
+    assert_eq!(all["autoscale"]["lb_members"]["avg"], json!([2.0]), "{all}");
+    assert!(all["members"].to_string().contains(&name), "{all}");
+    assert!(all["members"][0]["ip"].is_string(), "{all}");
+    let seen = read(user.get(path).await);
+    assert_eq!(seen["columns"], all["columns"]);
+    assert!(seen.get("autoscale").is_none(), "{seen}");
+    assert_eq!(seen["members"].as_array().unwrap().len(), 2, "{seen}");
+    for m in seen["members"].as_array().unwrap() {
+        for hidden in ["vm", "vm_name", "ip"] {
+            assert!(m.get(hidden).is_none(), "{hidden}: {seen}");
+        }
+    }
+    let id = rig.lb().id.to_string();
+    let list = read(user.get("/metrics/load-balancers").await);
+    assert_eq!(list["items"][&id], json!([2.0]), "{list}");
+    let other = ok(rig
+        .admin
+        .post(
+            "/tokens",
+            json!({ "name": "other", "scope": { "privileges": ["system.read"],
+                "targets": [{ "type": "object", "kind": "network", "id": network }] } }),
+        )
+        .await);
+    let other = Client {
+        base: rig.env.base.clone(),
+        http: reqwest::Client::new(),
+        token: Some(other["secret"].as_str().unwrap().into()),
+    };
+    let list = read(other.get("/metrics/load-balancers").await);
+    assert_eq!(list["items"], json!({}), "{list}");
+    assert!(other.get(path).await.0.is_client_error());
     // 멈추기의 답에도 없다.
     let mut paused = rig.config();
     paused["enabled"] = json!(false);

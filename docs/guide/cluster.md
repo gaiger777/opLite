@@ -1709,7 +1709,7 @@ orbivisorctl alert rule create start-failed --task-failed --op vm-start --op vm-
 orbivisorctl alert rule create ha --ha-recovery --severity critical --target phone
 orbivisorctl alert rule create backup --backup-job-failed --target ops-mail
 orbivisorctl alert rule create chassis --condition sdn_chassis_down --for 1m --node n2 --target ops-mail
-orbivisorctl alert rule add-sdn-defaults --target ops-mail   # 권하는 SDN 규칙 여덟을 한 번에(같은 이름은 그대로 둠)
+orbivisorctl alert rule add-sdn-defaults --target ops-mail   # 권하는 SDN 규칙 열을 한 번에(같은 이름은 그대로 둠)
 orbivisorctl alert rule add-link-defaults --target ops-mail  # 권하는 링크 규칙 둘(업링크 포트 끊김·본딩 저하)
 orbivisorctl alert rule add-dr-defaults --target ops-mail    # 권하는 DR 규칙 셋(RPO 넘음·DR 실행 실패·재해 뒤 운영 쪽이 돌아옴, 계획 76)
 orbivisorctl alert rule list                     # NAME ENABLED SEVERITY CONDITION FOR TARGETS
@@ -1737,6 +1737,8 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `--condition sdn_sync_failed` | OvnSync 오류, 300초 넘게 동기화 없음, 또는 OVN 잠금 표가 맞지 않는 노드 | **리더** | SDN |
 | `--condition sdn_physnet_not_ready` | 설정한 physnet(옮기기 다리 포함)이 준비 안 됨 | **리더** | 노드 |
 | `--condition sdn_lb_member_down` | 부하 분산기의 건강 검사 멤버 가운데 죽은 것이 있음(LB마다 하나) | **리더** | 부하 분산기 |
+| `--condition sdn_lb_no_members` | 리스너 하나의 대상이 모두 죽음(계획 178) | **리더** | 부하 분산기 |
+| `--condition sdn_lb_autoscale_max` | 자동 확장이 최대 수인데 늘림 기준을 계속 넘음(계획 178) | **리더** | 부하 분산기 |
 | `--condition sdn_auto_failed` | SDN 자동 관리자의 그 노드 일(첫 세우기·chassis·중앙 더하기)이 두 번 이상 잇달아 실패했거나 영구 오류로 멈춤(계획 92, [SDN 자동 관리](network.md#자동-관리-계획-92)). 첫 세우기 중에도 본다. 모든 노드가 `sdn-builtin`을 알아야 만든다 | **리더** | 노드 |
 | `--condition node_wake_failed` | 대기 노드를 15분 안에 깨우지 못함(단계 `wake_failed`), 또는 대기 노드가 BMC로 켜졌는데 15분 넘게 들어오지 않음(계획 93, [에너지와 전원 관리](energy.md#경보감사prometheus)). 모든 노드가 `dpm`을 알아야 만든다 | **리더** | 노드 |
 | `--when 'gpu_xid'` 등 GPU 조건 다섯 | `gpu_xid`·`gpu_ecc_uncorrectable`·`gpu_temperature`·`gpu_missing`·`gpu_pool_exhausted`(계획 94, [GPU 경보](gpu.md#경보)) — `--condition`이 아니라 `--when`으로, 조건 트리에는 넣지 못한다. 모든 노드가 `gpu`를 알아야 만든다 | 노드(앞 셋)·**리더**(뒤 둘) | 노드·GPU 풀 |
@@ -1980,8 +1982,9 @@ orbivisorctl alert history --since 1h   # 보낸 알림(새 것부터, 기본 �
 - **SDN 경보 묶음.** `alert rule add-sdn-defaults --target T`(API `POST /api/v1/alert-rules/sdn-defaults {"targets": [...]}` → `{created,
   existing}`, 웹 SDN 보기의 "SDN 경보 켜기")가 `sdn-quorum-lost` critical 0초, `sdn-central-down`·`sdn-chassis-down` warning 60초,
   `sdn-gateway-unavailable` critical 30초, `sdn-gateway-failover` info, `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초,
-  `sdn-lb-member-down` warning 30초를 만든다. 같은 이름이 있으면 건드리지 않으므로 다시 불러도 된다. SDN 자동 관리(계획 92)면 SDN이 준비된 뒤
-  리더가 같은 여덟을 대상 없이 한 번 깐다(지운 것은 다시 깔지 않음). 모든 노드가 기능 `sdn-services`를
+  `sdn-lb-member-down` warning 30초, `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초를 만든다(뒤의 둘은 모든 노드가
+  기능 `lb-metrics`를 알 때만). 같은 이름이 있으면 건드리지 않으므로 다시 불러도 된다. SDN 자동 관리(계획 92)면 SDN이 준비된 뒤
+  리더가 같은 규칙을 대상 없이 한 번 깐다(지운 것은 다시 깔지 않음). 모든 노드가 기능 `sdn-services`를
   알아야 SDN 조건을 쓸 수 있다(409 `cluster_upgrading`).
 
 ### 경보 무음

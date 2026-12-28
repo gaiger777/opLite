@@ -387,7 +387,7 @@ struct ConditionArgs {
     /// 리더가 보는 조건: 백업(계획 68) backup_verify_failed, backup_store_unavailable, 의심 백업(계획 78)
     /// backup_suspicious, SDN(계획 67) sdn_quorum_lost,
     /// sdn_central_down, sdn_chassis_down, sdn_gateway_unavailable, sdn_gateway_failover(이벤트), sdn_sync_failed,
-    /// sdn_physnet_not_ready, sdn_lb_member_down, SDN 자동 관리(계획 92) sdn_auto_failed, 용량(계획 81) ha_capacity_insufficient(`--level`),
+    /// sdn_physnet_not_ready, sdn_lb_member_down, sdn_lb_no_members(살아 있는 대상이 없는 리스너), sdn_lb_autoscale_max(자동 확장이 최대인데 바쁨), SDN 자동 관리(계획 92) sdn_auto_failed, 용량(계획 81) ha_capacity_insufficient(`--level`),
     /// capacity_runway(`--days`·`--resource`), 오버커밋(계획 86) overcommit_exceeded(CPU나 메모리), 공유 LVM(계획 91-4)
     /// pool_lock_host_conflict(같은 sanlock VG에 같은 host_id)·pool_path_down(끊긴 경로가 있는 노드, 계획 181), DPM(계획 93) node_wake_failed(깨우지 못한 대기 노드),
     /// 디스크 암호화(계획 103) key_provider_unreachable(키 공급자의 KEK가 없는 노드), 잠금 모드(계획 104)
@@ -446,6 +446,8 @@ const SDN_CONDITIONS: &[&str] = &[
     "sdn_sync_failed",
     "sdn_physnet_not_ready",
     "sdn_lb_member_down",
+    "sdn_lb_no_members",
+    "sdn_lb_autoscale_max",
     "sdn_auto_failed",
     "ha_capacity_insufficient",
     "capacity_runway",

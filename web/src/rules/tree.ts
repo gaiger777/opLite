@@ -528,6 +528,8 @@ export function subjectOf(kind: LeafKind): Subject {
     case "sdn_gateway_failover":
       return "router";
     case "sdn_lb_member_down":
+    case "sdn_lb_no_members":
+    case "sdn_lb_autoscale_max":
       return "load_balancer";
     case "vm_metric":
     case "vm_failed":
@@ -619,6 +621,8 @@ export const TREE_KINDS: readonly LeafKind[] = [
   "sdn_sync_failed",
   "sdn_physnet_not_ready",
   "sdn_lb_member_down",
+  "sdn_lb_no_members",
+  "sdn_lb_autoscale_max",
   "backup_verify_failed",
   "backup_store_unavailable",
   "backup_suspicious",

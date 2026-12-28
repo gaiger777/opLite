@@ -202,6 +202,7 @@ impl MetricsSource for FakeMetrics {
             covered_from: None,
             top: vec![],
             host_mem_mib: None,
+            lb_members: vec![],
         })
     }
 }
@@ -1271,7 +1272,7 @@ async fn pool_usage_and_maintenance() {
     engine.shutdown().await;
 }
 
-/// SDN 경보(계획 67 §11): "SDN 경보 켜기"가 권하는 여덟 규칙을 만들고(다시 부르면 그대로 둠), 리더 엔진이 chassis 꺼짐을
+/// SDN 경보(계획 67 §11): "SDN 경보 켜기"가 권하는 열 규칙을 만들고(다시 부르면 그대로 둠), 리더 엔진이 chassis 꺼짐을
 /// `for_secs` 뒤 알리고(까닭 문구), OvnSync 관찰의 게이트웨이 주인이 바뀌면 넘김 이벤트를 한 번 보낸다(같은 임기의 앞
 /// 관찰과 견줌). 다른 임기의 관찰은 쓰지 않는다. chassis가 돌아오면 해제한다.
 #[tokio::test]
@@ -1291,12 +1292,12 @@ async fn sdn_alerts_fire_from_node_state_and_observations() {
         .post("/alert-rules/sdn-defaults", json!({"targets": ["ops"]}))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["created"].as_array().unwrap().len(), 8, "{body}");
+    assert_eq!(body["created"].as_array().unwrap().len(), 10, "{body}");
     let (_, again) = admin
         .post("/alert-rules/sdn-defaults", json!({"targets": ["ops"]}))
         .await;
     assert_eq!(again["created"], json!([]), "{again}");
-    assert_eq!(again["existing"].as_array().unwrap().len(), 8, "{again}");
+    assert_eq!(again["existing"].as_array().unwrap().len(), 10, "{again}");
     let missing = admin
         .post("/alert-rules/sdn-defaults", json!({"targets": ["nobody"]}))
         .await;
@@ -2646,7 +2647,7 @@ async fn previews_evaluate_without_saving() {
 }
 
 /// 링크 조건은 모든 노드가 `link-alerts`를 알 때만 받는다(409 `cluster_upgrading`). "링크 경보 켜기"(`link-defaults`)도
-/// 그동안 409이고, SDN 묶음은 링크 규칙 없이 여덟 그대로다. 모두 알면 묶음이 둘을 만들고 다시 부르면 그대로 둔다.
+/// 그동안 409이고, SDN 묶음은 링크 규칙 없이 열 그대로다. 모두 알면 묶음이 둘을 만들고 다시 부르면 그대로 둔다.
 #[tokio::test]
 async fn link_rules_wait_for_every_node_to_know_link_alerts() {
     use orbivisor_types::node::{FEATURES, LINK_ALERTS};
@@ -2703,7 +2704,7 @@ async fn link_rules_wait_for_every_node_to_know_link_alerts() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let created = names(&body, "created");
-    assert_eq!(created.len(), 8, "{body}");
+    assert_eq!(created.len(), 10, "{body}");
     assert!(created.iter().all(|n| n.starts_with("sdn-")), "{body}");
     // 나쁜 글롭은 400
     let mut n = rig
@@ -4162,7 +4163,7 @@ async fn sdn_quorum_rule_is_not_doubled_by_the_default_rule() {
         .post("/alert-rules/sdn-defaults", json!({"targets": ["ops"]}))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["created"].as_array().unwrap().len(), 8, "{body}");
+    assert_eq!(body["created"].as_array().unwrap().len(), 10, "{body}");
     let engine = rig.engine();
     let deadline = tokio::time::Instant::now() + WAIT;
     while !admin

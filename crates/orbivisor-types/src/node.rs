@@ -1081,6 +1081,7 @@ pub const FEATURES: &[&str] = &[
     VM_FT,
     UPGRADE_ROLLBACK,
     SAN_CONNECT,
+    LB_METRICS,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1504,6 +1505,10 @@ pub const UPGRADE_ROLLBACK: &str = "upgrade-rollback";
 /// SAN 연결(계획 181): 공유 LVM 풀의 `nvme` 접속. 옛 노드는 새 칸이 든 풀을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409
 /// `cluster_upgrading`).
 pub const SAN_CONNECT: &str = "san-connect";
+
+/// 부하 분산 모니터링(계획 178): 노드 사이 기록 읽기의 범위 `lb`·`lb_scale`·`lb_list`. 옛 노드는 그 범위를 풀지 못하므로 알리는
+/// 노드에만 묻는다.
+pub const LB_METRICS: &str = "lb-metrics";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2441,6 +2446,7 @@ mod tests {
                 "vm-ft",
                 "upgrade-rollback",
                 "san-connect",
+                "lb-metrics",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

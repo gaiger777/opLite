@@ -157,11 +157,14 @@ pub struct Tally {
 /// (프로토콜, VIP, 멤버)
 pub type Target = (u8, (Ipv4Addr, u16), (Ipv4Addr, u16));
 
+/// 연결 하나를 가리키는 열쇠: 커널 번호, 묶음, 클라이언트
+type Connection = (u32, Target, (Ipv4Addr, u16));
+
 /// 뜬 목록을 앞의 것과 견주어 멤버마다 센다. 두 번 뜨는 사이에 생겼다가 항목까지 사라진 연결은 세지 못한다.
 #[derive(Debug, Default)]
 pub struct Counter {
     /// 앞서 본 연결과 그때의 바이트. 처음에는 없다(이미 있던 연결을 새것으로 세지 않게).
-    seen: Option<HashMap<(u32, Target, (Ipv4Addr, u16)), (u64, u64)>>,
+    seen: Option<HashMap<Connection, (u64, u64)>>,
 }
 
 impl Counter {

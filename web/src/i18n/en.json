@@ -4818,6 +4818,8 @@
       "sdn_sync_failed": "SDN sync failed",
       "sdn_physnet_not_ready": "Physical network not ready",
       "sdn_lb_member_down": "Load balancer member down",
+      "sdn_lb_no_members": "Load balancer has no live members",
+      "sdn_lb_autoscale_max": "Autoscaling at its maximum and busy",
       "backup_verify_failed": "Backup verification failed",
       "backup_store_unavailable": "Backup store unreachable",
       "backup_suspicious": "Suspicious backup (possible ransomware)",
@@ -4894,6 +4896,8 @@
       "sdn_sync_failed": "SDN sync failed",
       "sdn_physnet_not_ready": "Physical network not ready",
       "sdn_lb_member_down": "Load balancer member down",
+      "sdn_lb_no_members": "Load balancer has no live members",
+      "sdn_lb_autoscale_max": "Autoscaling at its maximum and busy",
       "backup_verify_failed": "Backup verification failed",
       "backup_store_unavailable": "Backup store unreachable",
       "backup_suspicious": "Suspicious backup (possible ransomware)",
@@ -6321,6 +6325,12 @@
     }
   },
   "lb": {
+    "tabs": {
+      "overview": "Overview",
+      "monitor": "Monitor"
+    },
+    "rate": "New connections",
+    "rateLabel": "New connections per second of {{name}}, last hour",
     "sdnNotReady": "Load balancers need SDN set up first, under Infrastructure › Networking › SDN status.",
     "empty": {
       "title": "No load balancers",

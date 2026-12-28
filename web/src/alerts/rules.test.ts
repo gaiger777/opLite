@@ -129,7 +129,7 @@ it("offers SDN conditions and filters nodes only on node subjects (plan 67)", ()
   expect(CONDITION_KINDS).toContain("ha_check_observed");
   expect(isEvent("ha_check_observed")).toBe(true);
   expect(ruleSpecOf({ ...form, kind: "sdn_gateway_failover", forSecs: "60" }).for_secs).toBe(0);
-  expect(CONDITION_KINDS.filter(isSdn)).toHaveLength(8);
+  expect(CONDITION_KINDS.filter(isSdn)).toHaveLength(10);
   expect(SDN_DEFAULTS.map((r) => r.kind).sort()).toEqual(CONDITION_KINDS.filter(isSdn).sort());
 });
 

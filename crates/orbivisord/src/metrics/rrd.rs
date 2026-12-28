@@ -19,8 +19,8 @@ use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use orbivisor_types::metrics::{
-    ALLOC_FIELDS, GPU_FIELDS, MetricField, NODE_FIELDS, POOL_FIELDS, POWER_FIELDS, PROV_FIELDS,
-    TIERS, Tier, VM_FIELDS, VM_GPU_FIELDS,
+    ALLOC_FIELDS, GPU_FIELDS, LB_FIELDS, LB_SCALE_FIELDS, MetricField, NODE_FIELDS, POOL_FIELDS,
+    POWER_FIELDS, PROV_FIELDS, TIERS, Tier, VM_FIELDS, VM_GPU_FIELDS,
 };
 use orbivisor_types::metrics_math::{Agg, bucket_window, consolidate, consolidate_aggs};
 use sha2::{Digest, Sha256};
@@ -65,6 +65,10 @@ pub enum SeriesKind {
     /// 계획 94-6: GPU 장치([`GPU_FIELDS`])·VM GPU([`VM_GPU_FIELDS`] — 칸 id 20~29). 따로 둔 파일(`gpu/…`, `vm-gpu/…`)에만 든다.
     Gpu,
     VmGpu,
+    /// 계획 178: 부하 분산기의 통신([`LB_FIELDS`])·자동 확장([`LB_SCALE_FIELDS`] — 칸 id 30~39). 따로 둔 파일(`lb/…`,
+    /// `lb-scale/…`)에만 든다.
+    Lb,
+    LbScale,
 }
 
 impl SeriesKind {
@@ -79,6 +83,8 @@ impl SeriesKind {
             Self::NodePower => &POWER_FIELDS,
             Self::Gpu => &GPU_FIELDS,
             Self::VmGpu => &VM_GPU_FIELDS,
+            Self::Lb => &LB_FIELDS,
+            Self::LbScale => &LB_SCALE_FIELDS,
         }
     }
 
@@ -93,6 +99,8 @@ impl SeriesKind {
             Self::NodePower => 7,
             Self::Gpu => 8,
             Self::VmGpu => 9,
+            Self::Lb => 10,
+            Self::LbScale => 11,
         }
     }
 
@@ -107,6 +115,8 @@ impl SeriesKind {
             7 => Some(Self::NodePower),
             8 => Some(Self::Gpu),
             9 => Some(Self::VmGpu),
+            10 => Some(Self::Lb),
+            11 => Some(Self::LbScale),
             _ => None,
         }
     }
@@ -144,11 +154,21 @@ fn field_id(f: MetricField) -> u8 {
         MetricField::EccUncorrected => 27,
         MetricField::EncUtil => 28,
         MetricField::DecUtil => 29,
+        MetricField::LbNew => 30,
+        MetricField::LbOpen => 31,
+        MetricField::LbIn => 32,
+        MetricField::LbOut => 33,
+        MetricField::LbMembers => 34,
+        MetricField::LbCpu => 35,
+        MetricField::LbMemory => 36,
+        MetricField::LbScaleOut => 37,
+        MetricField::LbScaleIn => 38,
+        MetricField::LbScaleFailed => 39,
     }
 }
 
 fn field_from_id(id: u8) -> Option<MetricField> {
-    const ALL: [MetricField; 29] = [
+    const ALL: [MetricField; 39] = [
         MetricField::Cpu,
         MetricField::MemUsed,
         MetricField::MemTotal,
@@ -178,6 +198,16 @@ fn field_from_id(id: u8) -> Option<MetricField> {
         MetricField::EccUncorrected,
         MetricField::EncUtil,
         MetricField::DecUtil,
+        MetricField::LbNew,
+        MetricField::LbOpen,
+        MetricField::LbIn,
+        MetricField::LbOut,
+        MetricField::LbMembers,
+        MetricField::LbCpu,
+        MetricField::LbMemory,
+        MetricField::LbScaleOut,
+        MetricField::LbScaleIn,
+        MetricField::LbScaleFailed,
     ];
     ALL.into_iter().find(|f| field_id(*f) == id)
 }
@@ -244,6 +274,20 @@ pub fn gpu_path(dir: &Path, address: &str) -> PathBuf {
 /// `{dir}/vm-gpu/{id}.rrd`
 pub fn vm_gpu_path(dir: &Path, vm: Uuid) -> PathBuf {
     dir.join(VM_GPU_DIR).join(format!("{vm}.{EXT}"))
+}
+
+/// 부하 분산기 기록 디렉터리(계획 178): `{dir}/lb`(통신)·`{dir}/lb-scale`(자동 확장). 앞 버전은 이 디렉터리를 보지 않는다.
+pub const LB_DIR: &str = "lb";
+pub const LB_SCALE_DIR: &str = "lb-scale";
+
+/// `{dir}/lb/{id}.rrd`
+pub fn lb_path(dir: &Path, lb: Uuid) -> PathBuf {
+    dir.join(LB_DIR).join(format!("{lb}.{EXT}"))
+}
+
+/// `{dir}/lb-scale/{id}.rrd`
+pub fn lb_scale_path(dir: &Path, lb: Uuid) -> PathBuf {
+    dir.join(LB_SCALE_DIR).join(format!("{lb}.{EXT}"))
 }
 
 /// 받은 기록 파일 바이트의 종류(머리가 깨졌거나 더 새 형식이면 `None`) — 밀어 넘긴 VM 파일이 기록인지 할당인지 가른다.
@@ -1734,7 +1778,10 @@ mod tests {
         // 계획 94-6: GPU 칸은 20~29
         assert_eq!(field_from_id(20), Some(MetricField::Util));
         assert_eq!(field_from_id(29), Some(MetricField::DecUtil));
-        assert_eq!(field_from_id(30), None);
+        // 계획 178: 부하 분산 칸은 30~39
+        assert_eq!(field_from_id(30), Some(MetricField::LbNew));
+        assert_eq!(field_from_id(39), Some(MetricField::LbScaleFailed));
+        assert_eq!(field_from_id(40), None);
         let dir = tempfile::tempdir().unwrap();
         let path = node_power_path(dir.path());
         assert_eq!(path, dir.path().join("power").join("node.rrd"));

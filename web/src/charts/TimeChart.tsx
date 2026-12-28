@@ -23,6 +23,13 @@ export interface ChartLine {
   fill?: boolean;
 }
 
+export interface ChartMark {
+  /** 유닉스 ms */
+  time: number;
+  symbol: string;
+  tone?: "danger";
+}
+
 export interface TimeChartProps {
   /** 점마다의 시각(유닉스 ms) */
   times: number[];
@@ -39,6 +46,8 @@ export interface TimeChartProps {
    * 밀어(끝 점이 늘 오른쪽 끝) 선이 왼쪽으로 흐른다. 자료만 바뀌므로 캔버스만 다시 그린다(자리·크기는 그대로).
    */
   window?: [number, number];
+  /** 시각마다의 일(자동 확장의 늘림·줄임·실패 — 계획 178): 세로 점선과 꼭대기의 기호. 화면 읽기 글은 부르는 쪽이 둔다. */
+  marks?: ChartMark[];
   /** 세로축 꼭대기를 이 값 이상으로(메모리 차트의 전체 메모리 — 사용 선이 "얼마 중 얼마"로 읽히게) */
   top?: number;
 }
@@ -97,6 +106,7 @@ export const Y_STEP_FLOOR: Record<Unit, number> = {
   vcpu: 0.1,
   celsius: 0.1,
   watts: 0.1,
+  count: 1,
   mib: 1,
   bytesRate: 1,
 };
@@ -143,6 +153,36 @@ export function ySplits(unit: Unit, top: number, compact = false): number[] {
 interface Live {
   window?: [number, number];
   top?: number;
+  marks?: ChartMark[];
+}
+
+/** 일의 세로 점선과 기호를 선 위에 그린다. */
+function marksPlugin(colors: ChartColors, live: { current: Live }): uPlot.Plugin {
+  return {
+    hooks: {
+      draw: (u) => {
+        const { ctx, bbox } = u;
+        ctx.save();
+        ctx.font = `${11 * uPlot.pxRatio}px sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.setLineDash([3 * uPlot.pxRatio, 3 * uPlot.pxRatio]);
+        for (const m of live.current.marks ?? []) {
+          const x = Math.round(u.valToPos(m.time / 1000, "x", true));
+          if (x < bbox.left || x > bbox.left + bbox.width) {
+            continue;
+          }
+          ctx.strokeStyle = ctx.fillStyle = m.tone ? colors[m.tone] : colors.text;
+          ctx.beginPath();
+          ctx.moveTo(x, bbox.top + 14 * uPlot.pxRatio);
+          ctx.lineTo(x, bbox.top + bbox.height);
+          ctx.stroke();
+          ctx.fillText(m.symbol, x, bbox.top);
+        }
+        ctx.restore();
+      },
+    },
+  };
 }
 
 function options(
@@ -188,7 +228,7 @@ function options(
     series,
     bands,
     legend: { show: false },
-    plugins: [tooltipPlugin(mains, unit)],
+    plugins: [tooltipPlugin(mains, unit), marksPlugin(colors, live)],
     ...(compact && { padding: [8, 8, 0, 0] as uPlot.Padding }),
     scales: {
       x: {
@@ -376,6 +416,7 @@ export default function TimeChart({
   compact,
   window: span,
   top,
+  marks,
 }: TimeChartProps) {
   const box = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
@@ -386,7 +427,7 @@ export default function TimeChart({
     .map((l) => `${l.label}:${l.color}:${l.tone}:${l.dash}:${l.fill}:${l.max && l.min ? 1 : 0}`)
     .join("|");
   const latest = useRef({ data, lines });
-  const live = useRef<Live>({ window: span, top });
+  const live = useRef<Live>({ window: span, top, marks });
   const from = span?.[0];
   const to = span?.[1];
 
@@ -394,9 +435,13 @@ export default function TimeChart({
   // 읽는 상자에 먼저 넣는다 — `setData`가 눈금을 다시 잡으며 읽는다.
   useEffect(() => {
     latest.current = { data, lines };
-    live.current = { window: from === undefined || to === undefined ? undefined : [from, to], top };
+    live.current = {
+      window: from === undefined || to === undefined ? undefined : [from, to],
+      top,
+      marks,
+    };
     plot.current?.setData(data);
-  }, [data, lines, from, to, top]);
+  }, [data, lines, from, to, top, marks]);
 
   useEffect(() => {
     const el = box.current!;

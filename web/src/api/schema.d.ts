@@ -589,10 +589,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * "SDN 경보 켜기"(계획 67 §11): 권하는 SDN 규칙 여덟을 한 번에 만든다 — `sdn-quorum-lost` critical 0초,
+         * "SDN 경보 켜기"(계획 67 §11): 권하는 SDN 규칙 열을 한 번에 만든다 — `sdn-quorum-lost` critical 0초,
          *     `sdn-central-down`·`sdn-chassis-down` warning 60초, `sdn-gateway-unavailable` critical 30초, `sdn-gateway-failover` info,
-         *     `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초, `sdn-lb-member-down` warning 30초. 같은 이름의
-         *     규칙이 있으면 건드리지 않는다. 같은 조건을 맡는 기본 안전 규칙(`default-sdn-quorum-lost`)이 있으면 `sdn-quorum-lost`는
+         *     `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초, `sdn-lb-member-down` warning 30초,
+         *     `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초(뒤의 둘은 모든 노드가 `lb-metrics`를 알 때만). 같은
+         *     이름의 규칙이 있으면 건드리지 않는다. 같은 조건을 맡는 기본 안전 규칙(`default-sdn-quorum-lost`)이 있으면 `sdn-quorum-lost`는
          *     만들지 않고 `existing`에 넣는다. 만든 뒤는 보통 규칙이다. admin만 쓰고 모든 노드가 `notifications`·`sdn-services`를 알아야
          *     한다.
          */
@@ -5177,6 +5178,26 @@ export interface paths {
         patch: operations["patch_load_balancer"];
         trace?: never;
     };
+    "/load-balancers/{key}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 부하 분산기 하나의 통신과 자동 확장의 기록, 멤버마다의 지난 1분. `sdn` 방식의 값은 노드마다 conntrack을 5초마다 읽어 센다: 두 번
+         *     읽는 사이에 생겼다가 사라진 연결은 빠진다.
+         */
+        get: operations["get_load_balancer_metrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/manifests": {
         parameters: {
             query?: never;
@@ -5294,6 +5315,23 @@ export interface paths {
          *     그 GPU를 잰 적이 없으면 칸이 비어 있다.
          */
         get: operations["get_gpu_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/metrics/load-balancers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 볼 수 있는 부하 분산기마다 지난 1시간의 초당 새 연결(목록의 작은 그래프). 답하지 않은 노드의 몫은 빠진다. */
+        get: operations["list_load_balancer_rates"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11244,6 +11282,12 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "sdn_lb_member_down";
+        } | {
+            /** @enum {string} */
+            kind: "sdn_lb_no_members";
+        } | {
+            /** @enum {string} */
+            kind: "sdn_lb_autoscale_max";
         } | {
             /** @enum {string} */
             kind: "sdn_auto_failed";
@@ -19957,6 +20001,8 @@ export interface components {
              * @description `Demand`의 호스트 몫(MiB): 지금 노드 사용 메모리 − 이 노드 VM RSS 합(0 이상). 모르면 없다.
              */
             host_mem_mib?: number;
+            /** @description `Lb`의 멤버마다 지난 1분 */
+            lb_members?: components["schemas"]["LbMemberRate"][];
             /** @description 칸 이름 → p50·p95 */
             pct?: {
                 [key: string]: components["schemas"]["Pct"];
@@ -21248,6 +21294,11 @@ export interface components {
         /** @description 자동 확장의 지금 모습(리더만 쓴다) */
         LbAutoscaleState: {
             /**
+             * Format: int64
+             * @description 최대 수인데 늘리기 조건이 이어지기 시작한 때(유닉스 초, 계획 178 — 모든 노드가 기능 `lb-metrics`를 알 때만 씀)
+             */
+            capped_since?: number;
+            /**
              * @description 만든 차례의 복제 VM. 이 목록에 있는 VM만 지운다.
              * @default []
              */
@@ -21338,6 +21389,66 @@ export interface components {
             port: number;
             /** Format: uuid */
             vm?: string;
+        };
+        /** @description 부하 분산기 멤버 하나의 지난 1분(계획 178). 노드마다 자기가 나눈 몫이다. */
+        LbMemberRate: {
+            /**
+             * Format: double
+             * @description 클라이언트 → 멤버, 멤버 → 클라이언트 바이트/초
+             */
+            bytes_in: number;
+            /** Format: double */
+            bytes_out: number;
+            /** Format: ipv4 */
+            ip: string;
+            /** Format: int32 */
+            member_port: number;
+            /**
+             * Format: double
+             * @description 초당 새 연결
+             */
+            new: number;
+            /**
+             * Format: double
+             * @description 열린 연결
+             */
+            open: number;
+            /**
+             * Format: int32
+             * @description 리스너 포트
+             */
+            port: number;
+            protocol: components["schemas"]["LbProtocol"];
+        };
+        /** @description 멤버 하나의 지난 1분 */
+        LbMemberTraffic: {
+            /**
+             * Format: double
+             * @description 클라이언트 → 멤버, 멤버 → 클라이언트 바이트/초
+             */
+            bytes_in: number;
+            /** Format: double */
+            bytes_out: number;
+            /** Format: ipv4 */
+            ip?: string;
+            /** @description 리스너 `tcp/80` */
+            listener: string;
+            /**
+             * Format: double
+             * @description 초당 새 연결
+             */
+            new: number;
+            /**
+             * Format: double
+             * @description 열린 연결
+             */
+            open: number;
+            /** Format: int32 */
+            port: number;
+            /** Format: uuid */
+            vm?: string;
+            /** @description VM 이름(부른 사용자가 읽을 수 있을 때만) */
+            vm_name?: string;
         };
         /** @description 멤버 하나의 보기 */
         LbMemberView: {
@@ -24673,6 +24784,31 @@ export interface components {
             /** Format: int64 */
             revision: number;
         };
+        /** @description `GET /load-balancers/{key}/metrics`. 점 `i`의 시각은 `start + i × step_ms`다. */
+        LoadBalancerMetrics: {
+            /**
+             * @description 자동 확장의 `lb_members`·`lb_cpu`·`lb_memory`(%)·`lb_scale_out`·`lb_scale_in`·`lb_scale_failed`(MAX가 0보다 크면 그
+             *     칸에 있었다). 설정하지 않았거나 원본 VM을 읽을 수 없으면 없다.
+             */
+            autoscale?: {
+                [key: string]: components["schemas"]["Cf"];
+            };
+            /** @description `lb_new`(초당 새 연결)·`lb_open`(열린 연결)·`lb_in`·`lb_out`(바이트/초): 노드의 합(AVG만) */
+            columns: {
+                [key: string]: components["schemas"]["Cf"];
+            };
+            /** @description 지금 멤버마다의 지난 1분(리스너 차례) */
+            members: components["schemas"]["LbMemberTraffic"][];
+            /** Format: int64 */
+            start: number;
+            /** Format: int64 */
+            step_ms: number;
+            tier: components["schemas"]["Tier"];
+            /** @description 답하지 않은 노드 이름(그 노드가 나눈 몫이 빠진다) */
+            unreachable: string[];
+            /** @description 이 기록을 모르는 옛 노드 이름 */
+            unsupported: string[];
+        };
         /** @description `PATCH /load-balancers/{key}`: 준 칸만 바꾼다(리스너는 통째로). VIP 네트워크는 바꿀 수 없다(새로 만든다). */
         LoadBalancerPatch: {
             /**
@@ -24686,6 +24822,17 @@ export interface components {
             external?: components["schemas"]["LbExternal"] | null;
             /** @description 리스너 전체 */
             listeners?: components["schemas"]["LbListener"][];
+        };
+        /** @description `GET /metrics/load-balancers`: 볼 수 있는 부하 분산기마다의 초당 새 연결 */
+        LoadBalancerRates: {
+            /** @description 부하 분산기 id → 초당 새 연결(노드의 합) */
+            items: {
+                [key: string]: (number | null)[];
+            };
+            /** Format: int64 */
+            start: number;
+            /** Format: int64 */
+            step_ms: number;
         };
         LoadBalancerSpec: {
             /**
@@ -51888,6 +52035,45 @@ export interface operations {
             };
         };
     };
+    get_load_balancer_metrics: {
+        parameters: {
+            query?: {
+                /** @description 지금에서 끝나는 범위: `hour`, `day`, `week`, `month`(30일), `year`(365일). `from`·`until`과 함께 쓰지 않는다. */
+                range?: "hour" | "day" | "week" | "month" | "year";
+                /** @description 범위 시작(유닉스 밀리초) */
+                from?: number;
+                /** @description 범위 끝(유닉스 밀리초, 없으면 지금). `from`과 함께만 쓴다. 범위는 366일까지다. */
+                until?: number;
+                /** @description 돌려줄 점 수의 상한(1~1000). 기본은 300이고 클러스터 모으기는 120이다. */
+                points?: number;
+            };
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoadBalancerMetrics"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_manifests: {
         parameters: {
             query?: {
@@ -52127,6 +52313,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_load_balancer_rates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoadBalancerRates"];
                 };
             };
             "4XX": {

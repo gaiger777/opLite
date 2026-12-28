@@ -464,6 +464,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/load-balancers", List),
     ("POST", "/load-balancers", Handler),
     ("GET", "/load-balancers/{key}", Read(LoadBalancer)),
+    // 모니터링(계획 178): 목록은 핸들러가 읽을 수 있는 것만 돌려준다.
+    ("GET", "/load-balancers/{key}/metrics", Read(LoadBalancer)),
+    ("GET", "/metrics/load-balancers", List),
     (
         "PATCH",
         "/load-balancers/{key}",

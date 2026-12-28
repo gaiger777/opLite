@@ -294,6 +294,8 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   sdn_gateway_failover: true,
   sdn_gateway_unavailable: true,
   sdn_lb_member_down: true,
+  sdn_lb_no_members: true,
+  sdn_lb_autoscale_max: true,
   sdn_physnet_not_ready: true,
   sdn_quorum_lost: true,
   sdn_sync_failed: true,

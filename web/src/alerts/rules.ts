@@ -40,6 +40,8 @@ export const CONDITION_KINDS: readonly ConditionKind[] = [
   "sdn_sync_failed",
   "sdn_physnet_not_ready",
   "sdn_lb_member_down",
+  "sdn_lb_no_members",
+  "sdn_lb_autoscale_max",
   // 백업 저장소(계획 68 §10.5·§6) — 리더가 평가한다.
   "backup_verify_failed",
   "backup_store_unavailable",
@@ -226,6 +228,8 @@ export const SDN_DEFAULTS: readonly {
     forSecs: 60,
   },
   { name: "sdn-lb-member-down", kind: "sdn_lb_member_down", severity: "warning", forSecs: 30 },
+  { name: "sdn-lb-no-members", kind: "sdn_lb_no_members", severity: "critical", forSecs: 30 },
+  { name: "sdn-lb-autoscale-max", kind: "sdn_lb_autoscale_max", severity: "warning", forSecs: 0 },
 ];
 
 /** 이미 있는 규칙 이름에 기본 안전 규칙이 맡아 만들지 않을 권하는 규칙 이름을 더한다(묶음 대화상자의 "이미 있음") */

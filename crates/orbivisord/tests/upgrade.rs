@@ -36,12 +36,12 @@ use orbivisor_types::node::{
     FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
     GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN, HA_FLAP,
     HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY,
-    KERNEL_IPAM, LB_AUTOSCALE, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, METRICS_STREAM,
-    MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA,
-    OVN_PINS, PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK,
-    RESTORE_RUNNING_ON, ROUTER_POLICIES, RULE_BUILDER, SAN_CONNECT, SDN_BUILTIN, SEALED_SECRETS,
-    SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES,
-    UPGRADE_ROLLBACK, USAGE_ENERGY, VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_WIPE,
+    KERNEL_IPAM, LB_AUTOSCALE, LB_METRICS, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY,
+    METRICS_STREAM, MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE,
+    NODE_LOGS, OVN_CA, OVN_PINS, PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS,
+    RECOVERY_CHECK, RESTORE_RUNNING_ON, ROUTER_POLICIES, RULE_BUILDER, SAN_CONNECT, SDN_BUILTIN,
+    SEALED_SECRETS, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP,
+    UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY, VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -180,6 +180,8 @@ const MIXED_CHECKED: &[&str] = &[
     CLONE_SNAPSHOT,
     // 계획 156: 부하 분산 자동 확장 설정이 섞인 판에서 409(SDN·원본을 보기 전에)
     LB_AUTOSCALE,
+    // 계획 178: 부하 분산 경보 조건 둘이 섞인 버전에서 409
+    LB_METRICS,
     // 계획 171: CA 교체가 섞인 판에서 409
     CA_LOCK,
     // 계획 172: 저장된 비밀 잠그기 켜기가 섞인 판에서 409(옛 노드는 잠근 값을 비밀번호로 쓴다)
@@ -860,6 +862,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let pdu_fence_is_new = new.contains(&PDU_FENCE);
     let clone_snapshot_is_new = new.contains(&CLONE_SNAPSHOT);
     let lb_autoscale_is_new = new.contains(&LB_AUTOSCALE);
+    let lb_metrics_is_new = new.contains(&LB_METRICS);
     let api_token_policy_is_new = new.contains(&API_TOKEN_POLICY);
     let disk_move_is_new = new.contains(&DISK_MOVE);
     let shared_disks_is_new = new.contains(&SHARED_DISKS);
@@ -1498,6 +1501,21 @@ async fn rolling_upgrade_from_the_previous_build() {
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && lb_metrics_is_new {
+            // 섞인 버전: 옛 노드는 이 경보 조건을 풀지 못한다(계획 178).
+            for kind in ["sdn_lb_no_members", "sdn_lb_autoscale_max"] {
+                let (status, body) = post_api(
+                    &nodes[i],
+                    &token,
+                    "/alert-rules",
+                    serde_json::json!({ "name": "lb", "spec": { "condition": { "kind": kind },
+                        "severity": "warning", "targets": [] } }),
+                )
+                .await;
+                assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+                assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+            }
         }
         if i + 1 < nodes.len() && clone_snapshot_is_new {
             // 섞인 판: 옛 노드는 `auto_snapshot`이 든 복제 Task를 풀지 못하므로 새 노드가 켜진 VM의 복제를 409 `cluster_upgrading`으로

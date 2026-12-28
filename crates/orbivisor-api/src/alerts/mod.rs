@@ -65,6 +65,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_sdn() {
         require_feature(&state.cluster, orbivisor_types::node::SDN_SERVICES)?;
     }
+    // 부하 분산 조건 둘(계획 178)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_lb_metrics() {
+        require_feature(&state.cluster, orbivisor_types::node::LB_METRICS)?;
+    }
     // 백업 저장소 조건(계획 68)도 옛 노드가 풀지 못한다.
     if spec.condition.is_backup_store() {
         require_feature(&state.cluster, orbivisor_types::node::BACKUP_STORE)?;
@@ -306,10 +310,11 @@ pub struct SdnDefaultsResponse {
     pub existing: Vec<String>,
 }
 
-/// "SDN 경보 켜기"(계획 67 §11): 권하는 SDN 규칙 여덟을 한 번에 만든다 — `sdn-quorum-lost` critical 0초,
+/// "SDN 경보 켜기"(계획 67 §11): 권하는 SDN 규칙 열을 한 번에 만든다 — `sdn-quorum-lost` critical 0초,
 /// `sdn-central-down`·`sdn-chassis-down` warning 60초, `sdn-gateway-unavailable` critical 30초, `sdn-gateway-failover` info,
-/// `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초, `sdn-lb-member-down` warning 30초. 같은 이름의
-/// 규칙이 있으면 건드리지 않는다. 같은 조건을 맡는 기본 안전 규칙(`default-sdn-quorum-lost`)이 있으면 `sdn-quorum-lost`는
+/// `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초, `sdn-lb-member-down` warning 30초,
+/// `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초(뒤의 둘은 모든 노드가 `lb-metrics`를 알 때만). 같은
+/// 이름의 규칙이 있으면 건드리지 않는다. 같은 조건을 맡는 기본 안전 규칙(`default-sdn-quorum-lost`)이 있으면 `sdn-quorum-lost`는
 /// 만들지 않고 `existing`에 넣는다. 만든 뒤는 보통 규칙이다. admin만 쓰고 모든 노드가 `notifications`·`sdn-services`를 알아야
 /// 한다.
 #[utoipa::path(post, path = "/alert-rules/sdn-defaults", tag = "alerts",
@@ -338,9 +343,12 @@ pub async fn create_sdn_default_rules(
             covered.push(name.to_string());
         }
     }
+    let lb_metrics = require_feature(&state.cluster, orbivisor_types::node::LB_METRICS).is_ok();
     let rules = default_rules(&req.targets)
         .into_iter()
-        .filter(|(name, _)| !covered.iter().any(|c| c == name))
+        .filter(|(name, spec)| {
+            !covered.iter().any(|c| c == name) && (lb_metrics || !spec.condition.is_lb_metrics())
+        })
         .collect();
     let mut out = create_default_rules(&state, rules).await?;
     out.existing.extend(covered);

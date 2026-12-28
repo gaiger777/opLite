@@ -1,0 +1,43 @@
+{
+  "lbMonitor": {
+    "chart": {
+      "new": "New connections",
+      "open": "Open connections",
+      "traffic": "Traffic",
+      "scale": "Average usage of target VMs",
+      "members": "Running target VMs"
+    },
+    "field": {
+      "lb_new": "New connections",
+      "lb_open": "Open connections",
+      "lb_in": "In (from clients)",
+      "lb_out": "Out (to clients)",
+      "lb_cpu": "Average CPU",
+      "lb_memory": "Average memory",
+      "lb_members": "Running VMs"
+    },
+    "cpuLine": "CPU scale-out at {{n}}%",
+    "memoryLine": "Memory scale-out at {{n}}%",
+    "inLine": "Scale-in at {{n}}%",
+    "events": "In this range: scaled out {{out}} times (▲), in {{in}} times (▼), failed {{failed}} times (✕)",
+    "noEvents": "Nothing was scaled out or in during this range.",
+    "cooldown": "Waiting until {{time}} before scaling out or in again.",
+    "above": "Above the threshold for {{n}} min. After {{minutes}} min, one VM is added.",
+    "below": "Idle for {{n}} min. After {{minutes}} min, one VM is removed.",
+    "members": "Each target, last minute",
+    "share": "Share",
+    "newPerSec": "New/s",
+    "open": "Open",
+    "in": "In",
+    "out": "Out",
+    "listener": "Listener",
+    "member": "Target",
+    "addressMember": "Address",
+    "hiddenVm": "A VM you cannot see",
+    "noMembers": "There are no targets.",
+    "missing": "The share of nodes that did not answer is missing: {{nodes}}",
+    "old": "The share of nodes on an older version without these metrics is missing: {{nodes}}",
+    "note": "Each node reads its connection table every 5 seconds. Connections that appear and fully vanish in between are missed, and traffic covers only connections made after this feature was turned on.",
+    "capped": "Above the threshold for {{n}} min with the most clones allowed."
+  }
+}

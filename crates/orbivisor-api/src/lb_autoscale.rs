@@ -209,6 +209,33 @@ fn members(lb: &LoadBalancer) -> BTreeSet<Uuid> {
     members.filter_map(|m| m.nic().map(|(vm, _)| vm)).collect()
 }
 
+/// 기록 한 점([`LB_SCALE_FIELDS`] 순서): 켜진 멤버 VM 수, 그 평균 CPU·메모리 %, 늘림·줄임·실패 수
+///
+/// [`LB_SCALE_FIELDS`]: orbivisor_types::metrics::LB_SCALE_FIELDS
+fn scale_values(
+    members: &BTreeSet<Uuid>,
+    world: &World,
+    log: &[AutoscaleEvent],
+) -> [Option<f32>; 6] {
+    let running = members
+        .iter()
+        .filter(|id| (world.vm(**id)).is_some_and(|v| v.status.phase == VmPhase::Running));
+    let mean = |f: fn(&Usage) -> Option<f64>| {
+        let used = members.iter().filter_map(|id| world.usage.get(id));
+        let v: Vec<f64> = used.filter(|u| u.running).filter_map(f).collect();
+        (!v.is_empty()).then(|| (v.iter().sum::<f64>() / v.len() as f64) as f32)
+    };
+    let count = |k: Event| Some(log.iter().filter(|e| e.kind == k).count() as f32);
+    [
+        Some(running.count() as f32),
+        mean(|u| u.cpu),
+        mean(|u| u.memory),
+        count(Event::ScaleOut),
+        count(Event::ScaleIn),
+        count(Event::Failed),
+    ]
+}
+
 /// 한 고리의 일(시험이 직접 부른다)
 pub struct AutoscaleTicker {
     state: Arc<AppState>,
@@ -363,9 +390,13 @@ impl AutoscaleTicker {
             }
         } else {
             self.trackers.remove(&lb.id);
+            run.next.capped_since = None;
         }
         let Run { next, log, .. } = run;
-        if next == old || !self.store(lb, Some(next)).await {
+        let stored = next != old && self.store(lb, Some(next)).await;
+        self.record(lb, world, if stored { &log } else { &[] }, now)
+            .await;
+        if !stored {
             return;
         }
         for e in log {
@@ -381,6 +412,19 @@ impl AutoscaleTicker {
                 ),
             ));
         }
+    }
+
+    /// 이번 고리의 멤버 수와 평균 사용률, 있은 일을 이 노드(리더)의 지표 기록에 적는다(계획 178). 고리가 10초라 5초 칸 둘에 쓴다.
+    async fn record(&self, lb: &LoadBalancer, world: &World, log: &[AutoscaleEvent], now: u64) {
+        let Some(source) = self.state.metrics.clone() else {
+            return;
+        };
+        let t = now as i64 * 1000;
+        let (id, values) = (lb.id, scale_values(&members(lb), world, log));
+        let mut before = values;
+        before[3..].fill(Some(0.0));
+        let points = [(t - 5000, before), (t, values)];
+        let _ = tokio::task::spawn_blocking(move || source.record_lb_scale(id, &points)).await;
     }
 
     async fn store(&self, lb: &LoadBalancer, autoscale: Option<LbAutoscaleState>) -> bool {
@@ -740,6 +784,19 @@ impl Run<'_> {
     /// 하던 일이 없을 때: 최대 수를 넘었으면 줄이고, 아니면 판단대로 하나 늘리거나 줄인다. 여기서는 상태만 바꾼다.
     fn decide(&mut self, decision: Decision) {
         let max = usize::from(self.cfg.max_clones);
+        let capped =
+            max > 0 && matches!(decision, Decision::Out(_)) && self.next.clones.len() >= max;
+        if !capped {
+            self.next.capped_since = None;
+        } else if self.next.capped_since.is_none()
+            && crate::cluster::require_feature(
+                &self.state.cluster,
+                orbivisor_types::node::LB_METRICS,
+            )
+            .is_ok()
+        {
+            self.next.capped_since = Some(self.now);
+        }
         if self.next.clones.len() > max {
             self.shrink(format!("max_clones is {max}"));
             return;

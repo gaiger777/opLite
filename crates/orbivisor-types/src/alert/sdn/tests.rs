@@ -623,6 +623,60 @@ fn lb_member_down_per_load_balancer() {
     assert_eq!(run(Some(&obs("error")))[0].holds, Some(true));
 }
 
+/// 살아 있는 대상 없음: 리스너의 대상이 모두 죽었을 때만. 검사하지 못하는 주소 대상이 있으면 아니다.
+#[test]
+fn lb_no_members_needs_every_member_dead() {
+    let s = sdn(&[1]);
+    let (a, b) = (Uuid::from_u128(500), Uuid::from_u128(501));
+    let mac = "52:54:00:00:00:01";
+    let member = |vm: Uuid| json!({"vm": vm, "mac": mac, "port": 8080});
+    let lb = |members: serde_json::Value| {
+        let spec = serde_json::from_value(json!({
+            "network": "t1", "vip": "10.10.0.50",
+            "listeners": [{"protocol": "tcp", "port": 80, "health": {}, "members": members}]
+        }))
+        .unwrap();
+        Resource::new("web", spec)
+    };
+    let monitor = |vm: Uuid, status: &str| MonitorObservation {
+        logical_port: port_name(vm, mac.parse().unwrap()),
+        port: 8080,
+        protocol: "tcp".into(),
+        status: status.into(),
+    };
+    let run = |members: serde_json::Value, status_b: Option<&str>| {
+        let lbs = vec![lb(members)];
+        let obs = SdnObservations {
+            term: 1,
+            at: NOW,
+            hosting: BTreeMap::new(),
+            monitors: [
+                Some(monitor(a, "offline")),
+                status_b.map(|st| monitor(b, st)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        };
+        let mut i = inputs(Some(&s), &[]);
+        i.load_balancers = &lbs;
+        i.observed = Some(&obs);
+        let f = evaluate(&rule("sdn_lb_no_members"), &i).remove(0);
+        (f.holds, f.detail)
+    };
+    let both = json!([member(a), member(b)]);
+    assert_eq!(run(both.clone(), Some("online")).0, Some(false));
+    assert_eq!(run(both.clone(), None).0, Some(false));
+    let (holds, detail) = run(both, Some("error"));
+    assert_eq!(holds, Some(true));
+    assert_eq!(
+        detail.as_deref(),
+        Some("Load balancer web has no live members on tcp/80")
+    );
+    let with_address = json!([member(a), {"ip": "10.10.0.9", "port": 8080}]);
+    assert_eq!(run(with_address, None).0, Some(false));
+}
+
 /// 기본 안전 규칙이 맡는 권하는 규칙: 묶음에 있고, 기본 규칙도 있으며 조건·심각도·지속 시간이 같다.
 #[test]
 fn covered_rules_match_their_default_rule() {
@@ -641,11 +695,11 @@ fn covered_rules_match_their_default_rule() {
     }
 }
 
-/// 권하는 묶음(§11): 여덟 조건, 이름·심각도·지속 시간, 모두 검증을 지난다.
+/// 권하는 묶음(§11): 열 조건, 이름·심각도·지속 시간, 모두 검증을 지난다.
 #[test]
 fn default_rules_cover_every_condition() {
     let rules = default_rules(&["ops".into()]);
-    assert_eq!(rules.len(), 8);
+    assert_eq!(rules.len(), 10);
     let mut kinds = BTreeSet::new();
     for (name, spec) in &rules {
         spec.validate().unwrap();
@@ -653,7 +707,7 @@ fn default_rules_cover_every_condition() {
         assert_eq!(*name, spec.condition.kind().replace('_', "-"));
         kinds.insert(spec.condition.kind());
     }
-    assert_eq!(kinds.len(), 8);
+    assert_eq!(kinds.len(), 10);
     let find = |n: &str| rules.iter().find(|(name, _)| *name == n).unwrap().1.clone();
     assert_eq!(
         (

@@ -567,3 +567,5 @@
 1 d23ac69c161e267cc2a70b2d155e7ec334e9835b6d38b0d3d07afc18a855f78f
 # 계획 181: 공유 LVM 풀의 nvme 접속·상태, NodeStatus.san, Task san-prepare·san-volume-group-create, 경보 조건 pool_path_down — 기능 san-connect가 모든 노드에 있을 때만 적음 → 같은 번호
 1 0db7ffd4796b544d9aea582e477bd2a5500b99bdc312e11352dcc0b2107ed4d3
+# 계획 178: 자동 확장 상태의 capped_since, 경보 조건 sdn_lb_no_members·sdn_lb_autoscale_max — 기능 lb-metrics가 모든 노드에 있을 때만 적음. 지표 기록의 새 칸(id 30~39)은 앞 버전이 보지 않는 따로 둔 디렉터리(lb·lb-scale)에만 씀 → 같은 번호
+1 da9baca88f7bcf144f3ffb4d24c90c424a1475605c07c8fa4b05e3bab9b8711a

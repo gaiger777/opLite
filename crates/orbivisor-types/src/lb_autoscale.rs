@@ -178,6 +178,10 @@ pub struct LbAutoscaleState {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub last_error: Option<String>,
+    /// 최대 수인데 늘리기 조건이 이어지기 시작한 때(유닉스 초, 계획 178 — 모든 노드가 기능 `lb-metrics`를 알 때만 씀)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub capped_since: Option<u64>,
     /// 최근 일(새것이 뒤)
     pub events: Vec<AutoscaleEvent>,
 }

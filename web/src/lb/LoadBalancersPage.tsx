@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { api, call } from "@/api/client";
 import { objectTarget } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
+import { formatValue } from "@/charts/format";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { ConfigRowActions } from "@/components/ConfigRowActions";
@@ -26,6 +27,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Sparkline } from "@/dashboard/Sparkline";
 import { useFolderPaths } from "@/folders/useFolderPaths";
 import { KubernetesChip, KubernetesDeleteWarning } from "@/kubernetes/chip";
 import { type CreateParams, useCreateParam, useOpenParam } from "@/lib/createParam";
@@ -37,6 +40,7 @@ import {
   refreshLbs,
   useLoadBalancers,
 } from "@/lb/lb";
+import { useLbRates } from "@/lb/monitor/monitor";
 import { PermissionsSheet } from "@/permissions/PermissionsSheet";
 import { serverText } from "@/routing/routing";
 import { sdnReady, useSdn } from "@/sdn/sdn";
@@ -59,6 +63,15 @@ const AutoscaleSection = lazy(async () => {
     import("@/lb/autoscale/strings").then((x) => x.loadAutoscaleStrings()),
   ]);
   return { default: m.AutoscaleSection };
+});
+
+// 모니터 탭은 열 때 받는다(차트·문구 — 계획 178)
+const MonitorTab = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/lb/monitor/MonitorTab"),
+    import("@/lb/monitor/strings").then((x) => x.loadMonitorStrings()),
+  ]);
+  return { default: m.MonitorTab };
 });
 
 const HEALTH_TONE: Record<string, StatusTone> = {
@@ -145,6 +158,7 @@ export function LoadBalancersPage() {
   const delegates = (l: LoadBalancer) =>
     perms.has("permission.modify", objectTarget("load-balancer", l));
   const items = lbs.data ?? [];
+  const rates = useLbRates(items.length > 0).data;
   const state = useTableState("load-balancers");
   const opener = useOpener();
   const openedLb = items.find((l) => l.id === opened);
@@ -204,6 +218,26 @@ export function LoadBalancersPage() {
       cell: (l) => l.spec.listeners.map(listenerName).join(", "),
     },
     { id: "health", header: t("lb.memberHealth"), cell: (l) => <HealthBar lb={l} /> },
+    {
+      id: "rate",
+      header: t("lb.rate"),
+      priority: 2,
+      cell: (l) => {
+        const values = rates?.items[l.id];
+        return values ? (
+          <Sparkline
+            values={values}
+            times={values.map((_, i) => rates.start + i * rates.step_ms)}
+            resource="net"
+            label={t("lb.rateLabel", { name: l.name })}
+            format={(v) => formatValue(v, "opsRate")}
+            className="w-28"
+          />
+        ) : (
+          "—"
+        );
+      },
+    },
     {
       id: "folder",
       header: t("folders.folder"),
@@ -377,146 +411,163 @@ function LbSheet({
           <KubernetesChip labels={lb.labels} />
         </div>
         <div className="flex flex-col gap-6 px-4 pb-4">
-          {lb.spec.description && (
-            <p className="text-sm text-muted-foreground">{lb.spec.description}</p>
-          )}
-          {lb.live_error && (
-            <p role="status" className="text-sm text-warning-fg">
-              {t("lb.liveError", { error: lb.live_error })}
-            </p>
-          )}
-          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
-            <dt className="text-muted-foreground">{t("lb.vip")}</dt>
-            <dd className="flex flex-wrap items-center gap-2">
-              <span className="font-mono">{lb.spec.vip ?? "—"}</span>
-              <span className="text-muted-foreground">{lb.spec.network}</span>
-              <StateChip state={lb.vip_state} />
-            </dd>
-            <dt className="text-muted-foreground">{t("lb.externalVip")}</dt>
-            <dd className="flex flex-wrap items-center gap-2">
-              {lb.spec.external ? (
-                <>
-                  <span className="font-mono">{lb.spec.external.ip ?? "—"}</span>
-                  <span className="text-muted-foreground">{lb.spec.external.network}</span>
-                  {lb.external_state && <StateChip state={lb.external_state} />}
-                </>
-              ) : (
-                <span className="text-muted-foreground">{t("lb.noExternal")}</span>
+          <Tabs defaultValue="overview" className="gap-6">
+            <TabsList>
+              <TabsTrigger value="overview">{t("lb.tabs.overview")}</TabsTrigger>
+              <TabsTrigger value="monitor">{t("lb.tabs.monitor")}</TabsTrigger>
+            </TabsList>
+            <TabsContent value="overview" className="flex flex-col gap-6">
+              {lb.spec.description && (
+                <p className="text-sm text-muted-foreground">{lb.spec.description}</p>
               )}
-            </dd>
-            <dt className="text-muted-foreground">{t("lb.affinity")}</dt>
-            <dd>
-              {lb.spec.affinity_secs
-                ? t("lb.affinitySecs", { secs: lb.spec.affinity_secs })
-                : t("lb.affinityOff")}
-            </dd>
-            {(lb.spec.monitors ?? []).length > 0 && (
-              <>
-                <dt className="text-muted-foreground">{t("lb.monitors")}</dt>
-                <dd className="font-mono text-xs">
-                  {(lb.spec.monitors ?? []).map((m) => `${m.ip} (${m.network})`).join(", ")}
-                </dd>
-              </>
-            )}
-          </dl>
-          {writes && (
-            <div>
-              <Button variant="outline" size="sm" onClick={onEdit}>
-                <Pencil />
-                {t("lb.edit")}
-              </Button>
-            </div>
-          )}
-          {lb.spec.listeners.map((l) => {
-            const name = listenerName(l);
-            const members = lb.members.filter((m) => m.listener === name);
-            return (
-              <section key={name} aria-labelledby={`lb-l-${name}`} className="flex flex-col gap-2">
-                <h2 id={`lb-l-${name}`} className="font-medium">
-                  {t("lb.listenerTitle", { listener: name })}
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  {l.health
-                    ? t("lb.healthCheck", {
-                        interval: l.health.interval_secs,
-                        timeout: l.health.timeout_secs,
-                        rise: l.health.rise,
-                        fall: l.health.fall,
-                      })
-                    : t("lb.noHealthCheck")}
+              {lb.live_error && (
+                <p role="status" className="text-sm text-warning-fg">
+                  {t("lb.liveError", { error: lb.live_error })}
                 </p>
-                <Table aria-labelledby={`lb-l-${name}`}>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t("lb.member")}</TableHead>
-                      <TableHead>{t("lb.address")}</TableHead>
-                      <TableHead>{t("lb.port")}</TableHead>
-                      <TableHead>{t("lb.health")}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {members.length === 0 && (
-                      <TableRow>
-                        <TableCell colSpan={4} className="text-muted-foreground">
-                          {t("lb.noMembersReject")}
-                        </TableCell>
-                      </TableRow>
-                    )}
-                    {members.map((m, i) => (
-                      <TableRow key={i}>
-                        <TableCell>
-                          {m.vm_name ? (
-                            <span className="flex flex-col">
-                              <Link
-                                to={`/vms/${encodeURIComponent(m.vm_name)}`}
-                                className="underline"
-                              >
-                                {m.vm_name}
-                              </Link>
-                              <span className="font-mono text-xs text-muted-foreground">
-                                {m.mac}
+              )}
+              <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+                <dt className="text-muted-foreground">{t("lb.vip")}</dt>
+                <dd className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono">{lb.spec.vip ?? "—"}</span>
+                  <span className="text-muted-foreground">{lb.spec.network}</span>
+                  <StateChip state={lb.vip_state} />
+                </dd>
+                <dt className="text-muted-foreground">{t("lb.externalVip")}</dt>
+                <dd className="flex flex-wrap items-center gap-2">
+                  {lb.spec.external ? (
+                    <>
+                      <span className="font-mono">{lb.spec.external.ip ?? "—"}</span>
+                      <span className="text-muted-foreground">{lb.spec.external.network}</span>
+                      {lb.external_state && <StateChip state={lb.external_state} />}
+                    </>
+                  ) : (
+                    <span className="text-muted-foreground">{t("lb.noExternal")}</span>
+                  )}
+                </dd>
+                <dt className="text-muted-foreground">{t("lb.affinity")}</dt>
+                <dd>
+                  {lb.spec.affinity_secs
+                    ? t("lb.affinitySecs", { secs: lb.spec.affinity_secs })
+                    : t("lb.affinityOff")}
+                </dd>
+                {(lb.spec.monitors ?? []).length > 0 && (
+                  <>
+                    <dt className="text-muted-foreground">{t("lb.monitors")}</dt>
+                    <dd className="font-mono text-xs">
+                      {(lb.spec.monitors ?? []).map((m) => `${m.ip} (${m.network})`).join(", ")}
+                    </dd>
+                  </>
+                )}
+              </dl>
+              {writes && (
+                <div>
+                  <Button variant="outline" size="sm" onClick={onEdit}>
+                    <Pencil />
+                    {t("lb.edit")}
+                  </Button>
+                </div>
+              )}
+              {lb.spec.listeners.map((l) => {
+                const name = listenerName(l);
+                const members = lb.members.filter((m) => m.listener === name);
+                return (
+                  <section
+                    key={name}
+                    aria-labelledby={`lb-l-${name}`}
+                    className="flex flex-col gap-2"
+                  >
+                    <h2 id={`lb-l-${name}`} className="font-medium">
+                      {t("lb.listenerTitle", { listener: name })}
+                    </h2>
+                    <p className="text-xs text-muted-foreground">
+                      {l.health
+                        ? t("lb.healthCheck", {
+                            interval: l.health.interval_secs,
+                            timeout: l.health.timeout_secs,
+                            rise: l.health.rise,
+                            fall: l.health.fall,
+                          })
+                        : t("lb.noHealthCheck")}
+                    </p>
+                    <Table aria-labelledby={`lb-l-${name}`}>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>{t("lb.member")}</TableHead>
+                          <TableHead>{t("lb.address")}</TableHead>
+                          <TableHead>{t("lb.port")}</TableHead>
+                          <TableHead>{t("lb.health")}</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {members.length === 0 && (
+                          <TableRow>
+                            <TableCell colSpan={4} className="text-muted-foreground">
+                              {t("lb.noMembersReject")}
+                            </TableCell>
+                          </TableRow>
+                        )}
+                        {members.map((m, i) => (
+                          <TableRow key={i}>
+                            <TableCell>
+                              {m.vm_name ? (
+                                <span className="flex flex-col">
+                                  <Link
+                                    to={`/vms/${encodeURIComponent(m.vm_name)}`}
+                                    className="underline"
+                                  >
+                                    {m.vm_name}
+                                  </Link>
+                                  <span className="font-mono text-xs text-muted-foreground">
+                                    {m.mac}
+                                  </span>
+                                </span>
+                              ) : m.vm || !m.ip ? (
+                                // 읽을 수 없는 VM의 NIC 멤버는 서버가 `vm`·`mac`·`ip`를 비워 보낸다(리뷰 2 서버 m1).
+                                <span className="text-muted-foreground">{t("lb.hiddenVm")}</span>
+                              ) : (
+                                t("lb.addressMember")
+                              )}
+                              {m.warning && (
+                                <p className="mt-1 text-xs text-warning-fg">
+                                  {/* 서버는 한 멤버의 경고 여럿을 "; "로 잇는다(리뷰 1 M7) */}
+                                  {m.warning
+                                    .split("; ")
+                                    .map((w) => serverText(t, w))
+                                    .join("; ")}
+                                </p>
+                              )}
+                            </TableCell>
+                            <TableCell className="font-mono text-xs">{m.ip ?? "—"}</TableCell>
+                            <TableCell>{m.port}</TableCell>
+                            <TableCell>
+                              <span className="flex flex-col items-start gap-0.5">
+                                <StatusChip tone={HEALTH_TONE[m.health] ?? "neutral"}>
+                                  {t(`lb.healthState.${m.health}`)}
+                                </StatusChip>
+                                {m.reason && (
+                                  <span className="text-xs text-muted-foreground">
+                                    {serverText(t, m.reason)}
+                                  </span>
+                                )}
                               </span>
-                            </span>
-                          ) : m.vm || !m.ip ? (
-                            // 읽을 수 없는 VM의 NIC 멤버는 서버가 `vm`·`mac`·`ip`를 비워 보낸다(리뷰 2 서버 m1).
-                            <span className="text-muted-foreground">{t("lb.hiddenVm")}</span>
-                          ) : (
-                            t("lb.addressMember")
-                          )}
-                          {m.warning && (
-                            <p className="mt-1 text-xs text-warning-fg">
-                              {/* 서버는 한 멤버의 경고 여럿을 "; "로 잇는다(리뷰 1 M7) */}
-                              {m.warning
-                                .split("; ")
-                                .map((w) => serverText(t, w))
-                                .join("; ")}
-                            </p>
-                          )}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs">{m.ip ?? "—"}</TableCell>
-                        <TableCell>{m.port}</TableCell>
-                        <TableCell>
-                          <span className="flex flex-col items-start gap-0.5">
-                            <StatusChip tone={HEALTH_TONE[m.health] ?? "neutral"}>
-                              {t(`lb.healthState.${m.health}`)}
-                            </StatusChip>
-                            {m.reason && (
-                              <span className="text-xs text-muted-foreground">
-                                {serverText(t, m.reason)}
-                              </span>
-                            )}
-                          </span>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </section>
-            );
-          })}
-          <Suspense fallback={null}>
-            <AutoscaleSection lb={lb} writes={writes} />
-          </Suspense>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </section>
+                );
+              })}
+              <Suspense fallback={null}>
+                <AutoscaleSection lb={lb} writes={writes} />
+              </Suspense>
+            </TabsContent>
+            <TabsContent value="monitor">
+              <Suspense fallback={null}>
+                <MonitorTab lb={lb} />
+              </Suspense>
+            </TabsContent>
+          </Tabs>
         </div>
       </SheetContent>
     </Sheet>

@@ -295,14 +295,14 @@ async fn bootstrap_chassis_and_centrals_without_commands() {
         .map(|(n, _)| n.to_string())
         .filter(|n| n != "sdn-quorum-lost")
         .collect();
-    assert_eq!(all.len(), 7);
+    assert_eq!(all.len(), 9);
     assert_eq!(sdn_rule_names(&rig.env), all);
     assert!(rig.sdn().status.auto.unwrap().sdn_rules_installed);
     // 지운 경보 규칙은 다시 깔지 않는다.
     let (status, _) = admin.delete("/alert-rules/sdn-chassis-down").await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     rig.tick(NOW + 15).await;
-    assert_eq!(sdn_rule_names(&rig.env).len(), 6);
+    assert_eq!(sdn_rule_names(&rig.env).len(), 8);
 
     // 노드 셋이 들어온다 → chassis 셋(동시 넷까지)
     let n2 = rig.add_node("n2", 2).await;

@@ -47,6 +47,8 @@ use crate::resources::{check_name, if_match, lookup};
 use crate::routing::{ipam_error, is_admin, present, warning_header};
 use crate::state::AppState;
 
+pub mod metrics;
+
 fn invalid(message: impl Into<String>) -> ApiError {
     ApiError::bad_request(message).with_code("invalid_load_balancer")
 }

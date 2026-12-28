@@ -407,6 +407,14 @@
       "cause": "부하 분산의 대상 서버가 응답하지 않습니다.",
       "fix": "그 VM과 서비스 포트를 확인합니다."
     },
+    "sdn_lb_no_members": {
+      "cause": "리스너 하나의 대상 서버가 모두 응답하지 않습니다. 새 연결이 실패합니다.",
+      "fix": "대상 VM이 켜져 있는지, 서비스 포트가 열려 있는지 확인합니다."
+    },
+    "sdn_lb_autoscale_max": {
+      "cause": "자동 확장이 최대 수까지 늘렸는데도 바쁩니다.",
+      "fix": "최대 수를 올리거나 원본 VM의 CPU·메모리를 늘립니다."
+    },
     "sdn_auto_failed": {
       "cause": "노드의 SDN(OVN) 자동 설정이 두 번 실패했거나 넘어갈 수 없는 오류로 멈췄습니다.",
       "fix": "SDN 화면에서 까닭을 읽고 고친 뒤 orbivisorctl sdn chassis install NODE로 다시 하거나 노드를 뺍니다."

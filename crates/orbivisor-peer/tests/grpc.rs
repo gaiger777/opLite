@@ -2095,6 +2095,7 @@ impl MetricsSource for FakeHistory {
             covered_from: None,
             top: vec![],
             host_mem_mib: None,
+            lb_members: vec![],
         })
     }
 

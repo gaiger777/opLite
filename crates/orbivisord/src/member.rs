@@ -352,6 +352,8 @@ struct Services {
     volume_usage: VolumeUsage,
     /// 이 노드와 그 VM의 사용량 지표를 잰다.
     metrics: MetricsSampler,
+    /// 부하 분산기 측정(계획 178)
+    lb_metrics: JoinHandle<()>,
     /// VM 사용량 계량기의 주기 일(계획 87-3 — 닫기·체크포인트·`Meter` 내기)
     metering: crate::metering::MeteringLoop,
     /// 이 노드의 하드웨어를 읽어 노드 상태에 요약을 쓴다(계획 82, Linux가 아니면 없다).
@@ -452,6 +454,7 @@ impl Services {
         self.stores.shutdown().await;
         self.volume_usage.shutdown().await;
         self.metrics.shutdown().await;
+        self.lb_metrics.abort();
         if let Some(hardware) = self.hardware {
             hardware.shutdown().await;
         }
@@ -1567,6 +1570,9 @@ impl Member {
                 gpu_reader,
             )
         });
+        let lb_metrics = on(&rt.work, || {
+            tokio::spawn(crate::metrics::lb::run(cluster.clone(), history.clone()))
+        });
         let metering = on(&rt.work, || {
             crate::metering::MeteringLoop::spawn(meter_collector.clone(), cluster.clone())
         });
@@ -2034,6 +2040,7 @@ impl Member {
                 stores,
                 volume_usage,
                 metrics,
+                lb_metrics,
                 metering,
                 hardware,
                 gpu,

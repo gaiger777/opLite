@@ -668,6 +668,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             load_balancers::patch_load_balancer,
             load_balancers::delete_load_balancer
         ))
+        .routes(routes!(load_balancers::metrics::get_load_balancer_metrics))
+        .routes(routes!(load_balancers::metrics::list_load_balancer_rates))
         .routes(routes!(
             network_migrations::list_network_migrations,
             network_migrations::create_network_migration

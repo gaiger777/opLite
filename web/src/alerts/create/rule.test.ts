@@ -53,6 +53,10 @@ const FIXTURES: Record<string, string> = {
     '{"enabled":true,"condition":{"kind":"sdn_physnet_not_ready"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   sdn_lb_member_down:
     '{"enabled":true,"condition":{"kind":"sdn_lb_member_down"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
+  sdn_lb_no_members:
+    '{"enabled":true,"condition":{"kind":"sdn_lb_no_members"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
+  sdn_lb_autoscale_max:
+    '{"enabled":true,"condition":{"kind":"sdn_lb_autoscale_max"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   backup_verify_failed:
     '{"enabled":true,"condition":{"kind":"backup_verify_failed"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   backup_store_unavailable:

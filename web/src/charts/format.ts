@@ -4,9 +4,10 @@ import { formatBytes } from "@/lib/format";
 
 /**
  * 값의 단위: CPU %, 메모리·용량 MiB, 디스크·네트워크 바이트/초, IOPS, CPU 수(용량 예측 — 논리 CPU도 vCPU로 센다),
- * GPU 온도 ℃·전력 W(계획 94-8)
+ * GPU 온도 ℃·전력 W(계획 94-8), 개수(부하 분산의 연결·멤버 — 계획 178)
  */
-export type Unit = "percent" | "mib" | "bytesRate" | "opsRate" | "vcpu" | "celsius" | "watts";
+export type Unit =
+  "percent" | "mib" | "bytesRate" | "opsRate" | "vcpu" | "celsius" | "watts" | "count";
 
 /** 값을 단위와 함께. 모르는 값(`null`)은 "—" */
 export function formatValue(value: number | null | undefined, unit: Unit): string {
@@ -26,6 +27,8 @@ export function formatValue(value: number | null | undefined, unit: Unit): strin
       return `${+value.toFixed(1)} vCPU`;
     case "celsius":
       return `${+value.toFixed(1)} °C`;
+    case "count":
+      return String(+value.toFixed(1));
     case "watts":
       return `${+value.toFixed(1)} W`;
   }

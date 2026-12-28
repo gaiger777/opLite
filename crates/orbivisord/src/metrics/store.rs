@@ -337,6 +337,12 @@ impl MetricsSource for StoreSource {
             .receive(vm, bytes)
     }
 
+    fn record_lb_scale(&self, lb: Uuid, points: &[(i64, [Option<f32>; 6])]) {
+        if let Some(h) = &self.history {
+            h.record_lb_scale(lb, points);
+        }
+    }
+
     fn subscribe(&self) -> Option<broadcast::Receiver<Arc<MetricsTick>>> {
         Some(self.store.subscribe())
     }

@@ -347,6 +347,10 @@ pub enum AlertCondition {
     SdnPhysnetNotReady,
     /// 부하 분산기의 건강 검사 멤버가 죽음(계획 67, 리더, 대상 부하 분산기)
     SdnLbMemberDown,
+    /// 부하 분산기의 리스너 하나에 살아 있는 대상이 하나도 없음(계획 178, 리더, 대상 부하 분산기). 기능 `lb-metrics`
+    SdnLbNoMembers,
+    /// 자동 확장이 최대 수인데 늘리기 조건이 이어짐(계획 178, 리더, 대상 부하 분산기). 기능 `lb-metrics`
+    SdnLbAutoscaleMax,
     /// SDN 자동 관리(계획 92)의 노드 일(chassis 설치·첫 세우기·중앙 더하기)이 두 번 넘게 실패했거나 영구 오류로 멈춤(리더,
     /// 대상 노드 — `SdnStatus.auto.nodes`). 자동 관리가 없으면 대상이 없다. 기능 `sdn-builtin`
     SdnAutoFailed,
@@ -861,6 +865,8 @@ impl AlertCondition {
             Self::SdnSyncFailed => "sdn_sync_failed",
             Self::SdnPhysnetNotReady => "sdn_physnet_not_ready",
             Self::SdnLbMemberDown => "sdn_lb_member_down",
+            Self::SdnLbNoMembers => "sdn_lb_no_members",
+            Self::SdnLbAutoscaleMax => "sdn_lb_autoscale_max",
             Self::SdnAutoFailed => "sdn_auto_failed",
             Self::BackupVerifyFailed => "backup_verify_failed",
             Self::BackupStoreUnavailable => "backup_store_unavailable",
@@ -951,6 +957,8 @@ impl AlertCondition {
                 | Self::SdnSyncFailed
                 | Self::SdnPhysnetNotReady
                 | Self::SdnLbMemberDown
+                | Self::SdnLbNoMembers
+                | Self::SdnLbAutoscaleMax
                 | Self::SdnAutoFailed
         )
     }
@@ -1089,6 +1097,16 @@ impl AlertCondition {
                 .any(|(_, t)| t.condition.is_lvm_shared_identity());
         }
         matches!(self, Self::PoolLockHostConflict)
+    }
+
+    /// 계획 178 조건(기능 `lb-metrics`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_lb_metrics(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_lb_metrics());
+        }
+        matches!(self, Self::SdnLbNoMembers | Self::SdnLbAutoscaleMax)
     }
 
     /// 계획 181 조건(기능 `san-connect`)인지. 트리면 잎 가운데 하나라도
@@ -1388,7 +1406,9 @@ impl AlertCondition {
             Self::CapacityRunway { .. } => SubjectKind::Cluster,
             Self::SdnQuorumLost | Self::SdnSyncFailed => SubjectKind::Sdn,
             Self::SdnGatewayUnavailable | Self::SdnGatewayFailover => SubjectKind::Router,
-            Self::SdnLbMemberDown => SubjectKind::LoadBalancer,
+            Self::SdnLbMemberDown | Self::SdnLbNoMembers | Self::SdnLbAutoscaleMax => {
+                SubjectKind::LoadBalancer
+            }
             Self::VmMetric { .. }
             | Self::VmFailed
             | Self::FlowDenied { .. }
@@ -4012,6 +4032,16 @@ mod tests {
             (
                 AlertCondition::SdnLbMemberDown,
                 "sdn_lb_member_down",
+                SubjectKind::LoadBalancer,
+            ),
+            (
+                AlertCondition::SdnLbNoMembers,
+                "sdn_lb_no_members",
+                SubjectKind::LoadBalancer,
+            ),
+            (
+                AlertCondition::SdnLbAutoscaleMax,
+                "sdn_lb_autoscale_max",
                 SubjectKind::LoadBalancer,
             ),
             (

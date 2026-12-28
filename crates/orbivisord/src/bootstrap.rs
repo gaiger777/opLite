@@ -1601,6 +1601,7 @@ pub(crate) mod tests {
                 "vm-ft",
                 "upgrade-rollback",
                 "san-connect",
+                "lb-metrics",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1770,6 +1771,7 @@ pub(crate) mod tests {
                 "vm-ft",
                 "upgrade-rollback",
                 "san-connect",
+                "lb-metrics",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1958,6 +1960,7 @@ pub(crate) mod tests {
                 "vm-ft",
                 "upgrade-rollback",
                 "san-connect",
+                "lb-metrics",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2366,6 +2369,7 @@ pub(crate) mod tests {
                     "vm-ft",
                     "upgrade-rollback",
                     "san-connect",
+                    "lb-metrics",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

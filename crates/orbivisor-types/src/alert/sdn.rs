@@ -114,7 +114,9 @@ pub fn evaluate(rule: &AlertRuleSpec, inputs: &SdnInputs) -> Vec<SdnFinding> {
         AlertCondition::SdnGatewayFailover => gateway_failover(inputs, observed),
         AlertCondition::SdnSyncFailed => vec![sync_failed(sdn, inputs)],
         AlertCondition::SdnPhysnetNotReady => physnet_not_ready(inputs.nodes),
-        AlertCondition::SdnLbMemberDown => lb_member_down(inputs, observed),
+        AlertCondition::SdnLbMemberDown => lb_member_down(inputs, observed, false),
+        AlertCondition::SdnLbNoMembers => lb_member_down(inputs, observed, true),
+        AlertCondition::SdnLbAutoscaleMax => lb_autoscale_max(inputs),
         _ => Vec::new(),
     };
     // 노드 거르기는 대상이 노드인 조건만 받는다(규칙 검증).
@@ -503,68 +505,111 @@ fn physnet_not_ready(nodes: &[Node]) -> Vec<SdnFinding> {
         .collect()
 }
 
-fn lb_member_down(inputs: &SdnInputs, observed: Option<&SdnObservations>) -> Vec<SdnFinding> {
+fn lb_subject(lb: &LoadBalancer) -> AlertSubject {
+    AlertSubject {
+        kind: SubjectKind::LoadBalancer,
+        id: lb.id,
+        name: lb.name.clone(),
+        node: None,
+        port: None,
+        component: None,
+    }
+}
+
+/// 죽은 대상. `all`이면 대상이 모두 죽은 리스너만 본다(검사하지 못하는 주소 대상이 있는 리스너는 모두 죽었다고 보지 않는다).
+fn lb_member_down(
+    inputs: &SdnInputs,
+    observed: Option<&SdnObservations>,
+    all: bool,
+) -> Vec<SdnFinding> {
     inputs
         .load_balancers
         .iter()
         .filter_map(|lb| {
-            // 건강 검사가 있는 NIC 멤버: (논리 포트, 멤버 포트, 프로토콜, 이름)
             let spec = lb.effective_spec();
-            let checked: Vec<(String, u16, &str, String)> = spec
+            let listeners: Vec<_> = spec
                 .listeners
                 .iter()
-                .filter(|l| l.health.is_some())
-                .flat_map(|l| {
-                    l.members.iter().filter_map(move |m| {
+                .filter(|l| l.health.is_some() && l.members.iter().any(|m| m.nic().is_some()))
+                .collect();
+            if listeners.is_empty() {
+                return None;
+            }
+            let subject = lb_subject(lb);
+            let Some(obs) = observed else {
+                return Some(SdnFinding::new(subject, None, None));
+            };
+            let mut down = Vec::new();
+            for l in listeners {
+                let proto = l.protocol.as_str();
+                let dead: Vec<String> = l
+                    .members
+                    .iter()
+                    .filter_map(|m| {
                         let (vm, mac) = m.nic()?;
+                        let lport = port_name(vm, mac);
+                        let seen = obs.monitors.iter().find(|o| {
+                            o.logical_port == lport
+                                && o.port == m.port
+                                && (o.protocol == proto
+                                    || (o.protocol.is_empty() && proto == "tcp"))
+                        })?;
+                        if !matches!(seen.status.as_str(), "offline" | "error") {
+                            return None;
+                        }
                         let name = inputs
                             .vms
                             .iter()
                             .find(|v| v.id == vm)
                             .map_or_else(|| vm.to_string(), |v| v.name.clone());
-                        Some((
-                            port_name(vm, mac),
-                            m.port,
-                            l.protocol.as_str(),
-                            format!("{name}:{} ({}/{})", m.port, l.protocol.as_str(), l.port),
+                        Some(format!(
+                            "{name}:{} ({proto}/{}) {}",
+                            m.port, l.port, seen.status
                         ))
                     })
-                })
-                .collect();
-            if checked.is_empty() {
-                return None;
+                    .collect();
+                if !all {
+                    down.extend(dead);
+                } else if dead.len() == l.members.len() {
+                    down.push(format!("{proto}/{}", l.port));
+                }
             }
-            let subject = AlertSubject {
-                kind: SubjectKind::LoadBalancer,
-                id: lb.id,
-                name: lb.name.clone(),
-                node: None,
-                port: None,
-                component: None,
+            let what = if all {
+                "no live members on"
+            } else {
+                "members down:"
             };
-            let Some(obs) = observed else {
-                return Some(SdnFinding::new(subject, None, None));
-            };
-            let down: Vec<String> = checked
-                .iter()
-                .filter_map(|(lport, port, proto, name)| {
-                    let m = obs.monitors.iter().find(|m| {
-                        m.logical_port == *lport
-                            && m.port == *port
-                            && (m.protocol.as_str() == *proto
-                                || (m.protocol.is_empty() && *proto == "tcp"))
-                    })?;
-                    matches!(m.status.as_str(), "offline" | "error")
-                        .then(|| format!("{name} {}", m.status))
-                })
-                .collect();
             Some(SdnFinding::new(
                 subject,
                 Some(!down.is_empty()),
                 Some(format!(
-                    "Load balancer {} has members down: {}",
+                    "Load balancer {} has {what} {}",
                     lb.name,
                     down.join(", ")
+                )),
+            ))
+        })
+        .collect()
+}
+
+/// 자동 확장이 최대 수인데 늘리기 조건이 이어진 부하 분산기(리더가 상태에 적은 `capped_since`)
+fn lb_autoscale_max(inputs: &SdnInputs) -> Vec<SdnFinding> {
+    inputs
+        .load_balancers
+        .iter()
+        .filter_map(|lb| {
+            let cfg = lb.spec.autoscale.as_ref().filter(|a| a.enabled)?;
+            let capped = lb
+                .status
+                .autoscale
+                .as_ref()
+                .is_some_and(|s| s.capped_since.is_some());
+            Some(SdnFinding::new(
+                lb_subject(lb),
+                Some(capped),
+                Some(format!(
+                    "Load balancer {} is still busy with the most clones allowed ({})",
+                    lb.name, cfg.max_clones
                 )),
             ))
         })
@@ -620,6 +665,14 @@ pub fn default_rules(targets: &[String]) -> Vec<(&'static str, AlertRuleSpec)> {
         (
             "sdn-lb-member-down",
             rule(AlertCondition::SdnLbMemberDown, Severity::Warning, 30),
+        ),
+        (
+            "sdn-lb-no-members",
+            rule(AlertCondition::SdnLbNoMembers, Severity::Critical, 30),
+        ),
+        (
+            "sdn-lb-autoscale-max",
+            rule(AlertCondition::SdnLbAutoscaleMax, Severity::Warning, 0),
         ),
     ]
 }

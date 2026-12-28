@@ -1526,6 +1526,24 @@ orbivisorctl lb get web-lb                                # 설정, 복제마다
 - 모든 노드가 기능 `lb-autoscale`을 알려야 한다(아니면 409 `cluster_upgrading`). 매니페스트의 `autoscale.source`는 VM 이름이고, 칸이 없으면
   지금 설정을 둔다(없애려면 `autoscale: null`).
 
+#### 부하 분산 모니터링
+
+부하 분산기를 열고 **모니터** 탭을 봅니다. 목록에는 지난 1시간의 새 연결이 작은 그래프로 나옵니다(계획 178).
+
+- **차트.** 초당 새 연결, 열린 연결, 통신량(받음 = 클라이언트에서 온 것, 보냄 = 클라이언트로 간 것). 기간은 다른 지표처럼 고릅니다.
+- **대상마다 지난 1분.** 리스너 안에서의 몫, 초당 새 연결, 열린 연결, 통신량. 볼 권한이 없는 VM은 이름과 주소를 감추고 수치만 냅니다.
+- **자동 확장.** 대상 VM의 평균 CPU·메모리와 기준선, 켜진 대상 수, 늘림(▲)·줄임(▼)·실패(✕)가 있은 때, 다음에 일어날 일. 원본 VM을 볼 수
+  없으면 나오지 않습니다.
+- **API.** `GET /api/v1/load-balancers/{이름}/metrics?range=hour`, 목록은 `GET /api/v1/metrics/load-balancers`.
+- **경보.** 살아 있는 대상이 없음(`sdn_lb_no_members`), 자동 확장이 최대인데 바쁨(`sdn_lb_autoscale_max`) — [SDN 경보](#sdn-경보).
+
+알아 둘 것:
+
+- 노드마다 5초에 한 번 커널의 연결 표를 읽어 셉니다. 그 사이에 생겼다가 완전히 사라진 연결은 세지 못합니다.
+- 통신량을 세려고 커널 설정 `net.netfilter.nf_conntrack_acct`를 1로 켭니다. 켜기 전에 있던 연결의 통신량은 세지 않습니다.
+- 답하지 않은 노드나 이 기능이 없는 이전 버전 노드의 몫은 빠지고, 화면에 그 노드를 적습니다.
+- 지표 기록을 끈 노드(`[metrics] history = false`)의 몫은 없습니다.
+
 ### QoS
 
 NIC마다 보내기·받기 속도 상한과 DSCP 표시를 둔다(계획 67). **SDN NIC는 OVN `QoS` 행**, **단순 NIC(브리지·VLAN·VXLAN)는 tap의 tc**가
@@ -1789,21 +1807,23 @@ SDN을 세우기 전에는 모두 거짓이다. 계획 92의 아홉째 `sdn_auto
 | `sdn_sync_failed` | SDN | OvnSync 오류, 또는 300초 넘게 동기화 없음, 또는 잠금 표가 맞지 않는 노드 — 문구에 실패한 묶음 |
 | `sdn_physnet_not_ready` | 노드 | 설정한 physnet(옮기기 다리 `mig…` 포함)이 준비 안 됨 — 문구에 까닭 |
 | `sdn_lb_member_down` | LB | 건강 검사 멤버 가운데 `offline`·`error`가 있음(LB마다 하나 — 문구에 멤버 목록) |
+| `sdn_lb_no_members` | LB | (계획 178) 리스너 하나의 대상이 모두 `offline`·`error`. 건강 검사를 하지 못하는 주소 대상이 있으면 울리지 않음 |
+| `sdn_lb_autoscale_max` | LB | (계획 178) 자동 확장이 최대 수인데 늘림 기준이 정한 시간 넘게 이어짐 |
 | `sdn_auto_failed` | 노드 | (계획 92) 자동 관리자의 그 노드 일(첫 세우기·chassis·중앙 더하기)이 두 번 이상 잇달아 실패했거나 멈춤(영구 오류) — 문구에 시도·다음 시각·까닭과 다시 할 명령. 오프라인 노드는 모르는 것으로 둔다. 만들기는 모든 노드가 `sdn-builtin`을 알아야 함([자동 관리](#자동-관리-계획-92)) |
 
 ```bash
-orbivisorctl alert rule add-sdn-defaults --target ops-mail       # 권하는 여덟 규칙을 한 번에(같은 이름은 그대로 둠)
+orbivisorctl alert rule add-sdn-defaults --target ops-mail       # 권하는 열 규칙을 한 번에(같은 이름은 그대로 둠)
 orbivisorctl alert rule create gw --condition sdn_gateway_unavailable --for 30s --severity critical --target phone
 ```
 
 - **권하는 묶음**(`add-sdn-defaults`, `POST /api/v1/alert-rules/sdn-defaults {targets}` → `{created, existing}`, 웹 SDN 보기의 "SDN 경보
   켜기"): `sdn-quorum-lost` critical 0초, `sdn-central-down`·`sdn-chassis-down` warning 60초, `sdn-gateway-unavailable` critical 30초,
   `sdn-gateway-failover` info(이벤트), `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초, `sdn-lb-member-down` warning
-  30초, 반복 4시간, 해제 알림. 만든 뒤는 보통 규칙이고 다시 불러도 안전하다(같은 이름이면 건드리지 않음 — 웹·CLI가 같은 서버 묶음을 부른다).
+  30초, `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초(뒤의 둘은 모든 노드가 `lb-metrics`를 알 때만), 반복 4시간, 해제 알림. 만든 뒤는 보통 규칙이고 다시 불러도 안전하다(같은 이름이면 건드리지 않음 — 웹·CLI가 같은 서버 묶음을 부른다).
   SDN 정족수는 [기본 안전 규칙](cluster.md#기본-안전-규칙) `default-sdn-quorum-lost`가 맡으므로, 그 규칙이 있으면 `sdn-quorum-lost`는
   만들지 않고 `existing`에 넣는다(같은 사건에 경보 두 벌). 앞 판이 만든 권하는 그대로의 `sdn-quorum-lost`는 리더가 대상을 기본 규칙에
   옮기고 지운다(손으로 고친 것은 둠).
-- **자동 관리면 저절로.** 자동 관리인 SDN이 `ready`이면(손으로 세운 SDN에 켰을 때도) 위 여덟을 대상 없이(화면에만) 한 번 깐다(같은 이름은 둠, 지운 것은 다시
+- **자동 관리면 저절로.** 자동 관리인 SDN이 `ready`이면(손으로 세운 SDN에 켰을 때도) 위 규칙을 대상 없이(화면에만) 한 번 깐다(같은 이름은 둠, 지운 것은 다시
   깔지 않음). `sdn_auto_failed`는 [기본 안전 규칙](cluster.md#기본-안전-규칙) `default-sdn-auto-failed`(warning, 0초)로 깔린다. 알림을 보내려면
   `alert rule attach-defaults --target …`(기본 안전 규칙)과 `add-sdn-defaults --target …`(같은 이름이면 그대로이므로, 대상은 `alert rule
   update`나 웹 규칙 화면에서 붙인다).

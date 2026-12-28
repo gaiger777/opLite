@@ -2745,7 +2745,10 @@ impl MetricsSource for FakeMetrics {
             HistoryScope::Vm { .. }
             | HistoryScope::Pool { .. }
             | HistoryScope::Gpu { .. }
-            | HistoryScope::VmGpu { .. } => 1.0,
+            | HistoryScope::VmGpu { .. }
+            | HistoryScope::Lb { .. }
+            | HistoryScope::LbScale { .. }
+            | HistoryScope::LbList => 1.0,
         };
         let cf = |v: f32| HistoryCf {
             avg: vec![Some(v)],
@@ -2772,6 +2775,7 @@ impl MetricsSource for FakeMetrics {
                 vec![]
             },
             host_mem_mib: None,
+            lb_members: vec![],
         })
     }
 

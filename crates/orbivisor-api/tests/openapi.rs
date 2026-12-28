@@ -122,6 +122,8 @@ async fn openapi_document_is_served_without_login() {
         "/node-groups/{key}",
         "/metrics/gpu/{key}/{address}",
         "/metrics/vm-gpu/{key}",
+        "/load-balancers/{key}/metrics",
+        "/metrics/load-balancers",
         "/vms/{key}/move",
         "/placement",
         "/topology/physical",

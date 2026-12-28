@@ -23,9 +23,10 @@ use orbivisor_peer::{HistoryError, MAX_HISTORY_BYTES, Peers};
 use orbivisor_types::capacity::placed_on;
 use orbivisor_types::clock::Clock;
 use orbivisor_types::hotplug::allocated_memory_mib;
+use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::metrics::{
-    Cf, HistoryQuery, HistoryReply, HistoryScope, MetricField, NodeSample, Tier, TopVm, VmSample,
-    alloc_values, pool_values, prov_values, vm_gpu_values,
+    Cf, HistoryQuery, HistoryReply, HistoryScope, LbMemberRate, MetricField, NodeSample, Tier,
+    TopVm, VmSample, alloc_values, pool_values, prov_values, vm_gpu_values,
 };
 use orbivisor_types::metrics_math::{
     Agg, bucket_window, choose_tier, downsample, group_size, merge_top, percentiles, stats, to_cf,
@@ -96,6 +97,9 @@ enum Key {
     /// 계획 94-6: 이 노드의 GPU 하나(`gpu/<주소>.rrd`)와 VM의 GPU 합(`vm-gpu/<id>.rrd`)
     Gpu(GpuAddr),
     VmGpu(Uuid),
+    /// 계획 178: 부하 분산기의 통신(`lb/<id>.rrd`)·자동 확장(`lb-scale/<id>.rrd`)
+    Lb(Uuid),
+    LbScale(Uuid),
 }
 
 /// GPU PCI 주소(`0000:41:00.0`)를 [`Key`]가 복사되게 숫자 하나로(도메인 16비트, 버스 8, 장치 5, 함수 3)
@@ -145,6 +149,8 @@ impl Key {
             Self::NodePower => SeriesKind::NodePower,
             Self::Gpu(_) => SeriesKind::Gpu,
             Self::VmGpu(_) => SeriesKind::VmGpu,
+            Self::Lb(_) => SeriesKind::Lb,
+            Self::LbScale(_) => SeriesKind::LbScale,
         }
     }
 
@@ -159,6 +165,8 @@ impl Key {
             Self::NodePower => rrd::node_power_path(dir),
             Self::Gpu(a) => rrd::gpu_path(dir, &a.to_string()),
             Self::VmGpu(id) => rrd::vm_gpu_path(dir, id),
+            Self::Lb(id) => rrd::lb_path(dir, id),
+            Self::LbScale(id) => rrd::lb_scale_path(dir, id),
         }
     }
 
@@ -252,6 +260,8 @@ pub struct History {
     idle_sink: Mutex<Option<IdleSink>>,
     /// 다음 유휴 배우기 시각(ms)
     next_learn: Mutex<i64>,
+    /// 부하 분산기마다 멤버의 지난 1분(계획 178 — [`super::lb`]가 바꿔 넣는다)
+    lb_members: Mutex<HashMap<Uuid, Vec<LbMemberRate>>>,
 }
 
 /// 유휴 W를 배우는 쪽(하드웨어 수집기의 전력 캐시): (MIN 열, AVG 열) → 배웠는지
@@ -388,6 +398,7 @@ fn build_reply(
         covered_from: None,
         top: vec![],
         host_mem_mib: None,
+        lb_members: vec![],
     };
     for (field, col) in fields.iter().zip(columns) {
         let cf = to_cf(col);
@@ -446,6 +457,7 @@ impl History {
             warned: Mutex::default(),
             idle_sink: Mutex::default(),
             next_learn: Mutex::default(),
+            lb_members: Mutex::default(),
         };
         history.restore();
         history
@@ -606,6 +618,8 @@ impl History {
             SeriesKind::VmAlloc => format!("{}/vm", rrd::ALLOC_DIR),
             SeriesKind::PoolProv => format!("{}/pool", rrd::ALLOC_DIR),
             SeriesKind::VmGpu => rrd::VM_GPU_DIR.to_string(),
+            SeriesKind::Lb => rrd::LB_DIR.to_string(),
+            SeriesKind::LbScale => rrd::LB_SCALE_DIR.to_string(),
             SeriesKind::Node | SeriesKind::NodeAlloc | SeriesKind::NodePower | SeriesKind::Gpu => {
                 return vec![];
             }
@@ -919,7 +933,67 @@ impl History {
                 self.series(Key::Gpu(a), q, now, true)
             }
             HistoryScope::VmGpu { id } => self.series(Key::VmGpu(*id), q, now, true),
+            HistoryScope::Lb { id } => {
+                let mut reply = self.series(Key::Lb(*id), q, now, true)?;
+                if let Some(m) = self.lb_members.lock().unwrap().get(id) {
+                    reply.lb_members = m.clone();
+                }
+                Ok(reply)
+            }
+            HistoryScope::LbScale { id } => self.series(Key::LbScale(*id), q, now, true),
+            HistoryScope::LbList => self.lb_list(q, now),
         }
+    }
+
+    /// 부하 분산기마다 초당 새 연결 한 열(계획 178 — 열 이름은 id). 파일 하나를 읽지 못하면 그것만 뺀다. 막히는 호출이다.
+    fn lb_list(&self, q: &HistoryQuery, now: i64) -> Result<HistoryReply, HistoryError> {
+        let tier = choose_tier(q.from, q.until, now);
+        let (first, count) = bucket_window(tier, q.from, q.until);
+        let group = group_size(count, q.points);
+        let mut reply = build_reply(tier, first, &[], &[], q.points, false);
+        reply.step_ms = tier.step_ms() * group as i64;
+        for id in self.files(SeriesKind::Lb) {
+            match self.columns(Key::Lb(id), tier, q.from, q.until) {
+                Ok((_, columns)) => {
+                    let mut cf = downsample(&to_cf(&columns[0]), group);
+                    cf.max.clear();
+                    cf.min.clear();
+                    reply.columns.insert(id.to_string(), cf);
+                }
+                Err(e) => {
+                    tracing::debug!(lb = %id, error = %e, "cannot read a load balancer's metrics history");
+                }
+            }
+        }
+        Ok(reply)
+    }
+
+    /// 부하 분산기 `id`의 통신 한 점([`LB_FIELDS`] 순서). 다음 [`Self::flush`]가 디스크에 닿게 한다. 막히는 호출이다.
+    ///
+    /// [`LB_FIELDS`]: orbivisor_types::metrics::LB_FIELDS
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn record_lb(&self, id: Uuid, t: i64, values: [Option<f32>; 4]) {
+        self.record(Key::Lb(id), &[(t, values.to_vec())]);
+    }
+
+    /// 자동 확장의 점들([`LB_SCALE_FIELDS`] 순서, 시각 순). 막히는 호출이다.
+    ///
+    /// [`LB_SCALE_FIELDS`]: orbivisor_types::metrics::LB_SCALE_FIELDS
+    pub fn record_lb_scale(&self, id: Uuid, points: &[(i64, [Option<f32>; 6])]) {
+        let points: Vec<_> = points.iter().map(|(t, v)| (*t, v.to_vec())).collect();
+        self.record(Key::LbScale(id), &points);
+    }
+
+    fn record(&self, key: Key, points: &[(i64, Vec<Option<f32>>)]) {
+        let mut failures = Failures::default();
+        self.append(key, points, &mut failures);
+        self.report(&failures, self.clock.now_ms());
+    }
+
+    /// 멤버마다의 지난 1분을 바꿔 넣는다(없어진 부하 분산기는 빠진다).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn set_lb_members(&self, members: HashMap<Uuid, Vec<LbMemberRate>>) {
+        *self.lb_members.lock().unwrap() = members;
     }
 
     /// 노드 전력 기록(계획 93-2): `power_w`·`co2_rate` 열을 칸 그대로(점을 묶지 않음 — 읽는 쪽이 kWh를 셈한다). 지난
@@ -938,6 +1012,7 @@ impl History {
             covered_from: None,
             top: vec![],
             host_mem_mib: None,
+            lb_members: vec![],
         };
         for (field, column) in SeriesKind::NodePower.fields().iter().zip(&columns) {
             reply
@@ -1076,6 +1151,7 @@ impl History {
             covered_from: None,
             top: vec![],
             host_mem_mib,
+            lb_members: vec![],
         })
     }
 
@@ -1325,6 +1401,8 @@ impl History {
             (dir.join(rrd::POWER_DIR), node),
             (dir.join(rrd::GPU_DIR), gpu),
             (dir.join(rrd::VM_GPU_DIR), uuid),
+            (dir.join(rrd::LB_DIR), uuid),
+            (dir.join(rrd::LB_SCALE_DIR), uuid),
         ];
         let now = std::time::SystemTime::now();
         let mut removed = 0;
@@ -1647,16 +1725,18 @@ impl Scanner {
                 [
                     keys(SeriesKind::Pool, Key::Pool),
                     keys(SeriesKind::PoolProv, Key::PoolProv),
+                    keys(SeriesKind::Lb, Key::Lb),
+                    keys(SeriesKind::LbScale, Key::LbScale),
                 ]
                 .concat(),
                 history.gpu_files(),
             )
         })
         .await;
-        let Ok((vm_files, pool_files, gpu_files)) = files else {
+        let Ok((vm_files, other_files, gpu_files)) = files else {
             return;
         };
-        if vm_files.is_empty() && pool_files.is_empty() && gpu_files.is_empty() {
+        if vm_files.is_empty() && other_files.is_empty() && gpu_files.is_empty() {
             self.seen = Seen::default();
             return;
         }
@@ -1667,10 +1747,11 @@ impl Scanner {
                 false
             }
         };
-        let (Ok((_, vms)), Ok((_, tasks)), Ok((_, pools)), Ok((_, nodes))) = (
+        let (Ok((_, vms)), Ok((_, tasks)), Ok((_, pools)), Ok((_, lbs)), Ok((_, nodes))) = (
             self.cluster.list::<VmSpec>(),
             self.cluster.list::<TaskSpec>(),
             self.cluster.list::<StoragePoolSpec>(),
+            self.cluster.list::<LoadBalancerSpec>(),
             self.cluster.list::<NodeSpec>(),
         ) else {
             return;
@@ -1721,11 +1802,13 @@ impl Scanner {
                 pushes.push((owner, key));
             }
         }
-        for key in pool_files {
-            let (Key::Pool(id) | Key::PoolProv(id)) = key else {
-                continue;
+        for key in other_files {
+            let (id, kept) = match key {
+                Key::Pool(id) | Key::PoolProv(id) => (id, pools.iter().any(|p| p.id == id)),
+                Key::Lb(id) | Key::LbScale(id) => (id, lbs.iter().any(|l| l.id == id)),
+                _ => continue,
             };
-            if busy(id) || pools.iter().any(|p| p.id == id) {
+            if busy(id) || kept {
                 continue;
             }
             seen.keys.insert(key);
@@ -1827,6 +1910,9 @@ impl Scanner {
         let still_gone = match key {
             Key::Pool(id) | Key::PoolProv(id) => {
                 matches!(self.cluster.get::<StoragePoolSpec>(id), Ok(None))
+            }
+            Key::Lb(id) | Key::LbScale(id) => {
+                matches!(self.cluster.get::<LoadBalancerSpec>(id), Ok(None))
             }
             Key::Gpu(a) => {
                 let me = self.cluster.id().0;

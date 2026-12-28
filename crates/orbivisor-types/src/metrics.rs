@@ -482,6 +482,21 @@ pub enum MetricField {
     /// VM GPU 인코더·디코더 사용률 %
     EncUtil,
     DecUtil,
+    /// 부하 분산기의 초당 새 연결(계획 178 — `lb/` 기록에만, 노드마다 자기가 나눈 몫)
+    LbNew,
+    /// 부하 분산기의 열린 연결 수
+    LbOpen,
+    /// 부하 분산기의 클라이언트 → 멤버, 멤버 → 클라이언트 바이트/초
+    LbIn,
+    LbOut,
+    /// 자동 확장(계획 178 — `lb-scale/` 기록에만, 그때의 리더): 쓰는 멤버 수와 멤버의 평균 CPU·메모리 %
+    LbMembers,
+    LbCpu,
+    LbMemory,
+    /// 그 칸에 있은 늘림·줄임·실패 수
+    LbScaleOut,
+    LbScaleIn,
+    LbScaleFailed,
 }
 
 impl MetricField {
@@ -516,6 +531,16 @@ impl MetricField {
             Self::EccUncorrected => "ecc_uncorrected",
             Self::EncUtil => "enc_util",
             Self::DecUtil => "dec_util",
+            Self::LbNew => "lb_new",
+            Self::LbOpen => "lb_open",
+            Self::LbIn => "lb_in",
+            Self::LbOut => "lb_out",
+            Self::LbMembers => "lb_members",
+            Self::LbCpu => "lb_cpu",
+            Self::LbMemory => "lb_memory",
+            Self::LbScaleOut => "lb_scale_out",
+            Self::LbScaleIn => "lb_scale_in",
+            Self::LbScaleFailed => "lb_scale_failed",
         }
     }
 }
@@ -584,6 +609,24 @@ pub const VM_GPU_FIELDS: [MetricField; 5] = [
     MetricField::FbUsedMib,
     MetricField::EncUtil,
     MetricField::DecUtil,
+];
+
+/// 부하 분산기 통신 기록의 칸(계획 178 — `lb/<id>.rrd`)
+pub const LB_FIELDS: [MetricField; 4] = [
+    MetricField::LbNew,
+    MetricField::LbOpen,
+    MetricField::LbIn,
+    MetricField::LbOut,
+];
+
+/// 자동 확장 기록의 칸(계획 178 — `lb-scale/<id>.rrd`)
+pub const LB_SCALE_FIELDS: [MetricField; 6] = [
+    MetricField::LbMembers,
+    MetricField::LbCpu,
+    MetricField::LbMemory,
+    MetricField::LbScaleOut,
+    MetricField::LbScaleIn,
+    MetricField::LbScaleFailed,
 ];
 
 const MIB: f64 = 1024.0 * 1024.0;
@@ -902,6 +945,32 @@ pub enum HistoryScope {
     Gpu { address: String },
     /// 그 노드가 가진 VM 하나의 GPU 합(계획 94-6 — `vm-gpu/<id>.rrd`)
     VmGpu { id: Uuid },
+    /// 그 노드가 나눈 부하 분산기 하나의 통신(계획 178 — `lb/<id>.rrd`)과 멤버마다의 지난 1분([`HistoryReply::lb_members`]).
+    /// 아래 둘과 함께 기능 `lb-metrics`를 알리는 노드에만 묻는다.
+    Lb { id: Uuid },
+    /// 그 노드가 리더일 때 적은 자동 확장(`lb-scale/<id>.rrd`)
+    LbScale { id: Uuid },
+    /// 모든 부하 분산기의 초당 새 연결(목록의 작은 그래프): 열 이름이 부하 분산기 id다(AVG만).
+    LbList,
+}
+
+/// 부하 분산기 멤버 하나의 지난 1분(계획 178). 노드마다 자기가 나눈 몫이다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LbMemberRate {
+    pub protocol: crate::load_balancer::LbProtocol,
+    /// 리스너 포트
+    pub port: u16,
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = "ipv4"))]
+    pub ip: std::net::Ipv4Addr,
+    pub member_port: u16,
+    /// 초당 새 연결
+    pub new: f64,
+    /// 열린 연결
+    pub open: f64,
+    /// 클라이언트 → 멤버, 멤버 → 클라이언트 바이트/초
+    pub bytes_in: f64,
+    pub bytes_out: f64,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -1018,6 +1087,10 @@ pub struct HistoryReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub host_mem_mib: Option<f32>,
+    /// `Lb`의 멤버마다 지난 1분
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub lb_members: Vec<LbMemberRate>,
 }
 
 /// 클러스터 모으기의 노드 줄은 이만큼까지다(넘으면 범위 평균 CPU 상위).
@@ -1532,6 +1605,7 @@ mod tests {
             covered_from: None,
             top: vec![],
             host_mem_mib: None,
+            lb_members: vec![],
         };
         let json = serde_json::to_value(&reply).unwrap();
         assert_eq!(

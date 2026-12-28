@@ -407,6 +407,14 @@
       "cause": "A load balancer member is not answering.",
       "fix": "Check that VM and its service port."
     },
+    "sdn_lb_no_members": {
+      "cause": "Every target of a listener stopped answering, so new connections fail.",
+      "fix": "Check that the target VMs are running and their service ports are open."
+    },
+    "sdn_lb_autoscale_max": {
+      "cause": "Autoscaling has added as many VMs as it may, and they are still busy.",
+      "fix": "Raise the maximum, or give the source VM more CPU or memory."
+    },
     "sdn_auto_failed": {
       "cause": "Automatic SDN (OVN) setup on a node failed twice or stopped on an error it cannot get past.",
       "fix": "Read the reason on the SDN page, fix it, then retry with orbivisorctl sdn chassis install NODE (or leave the node out)."

@@ -129,6 +129,14 @@ pub trait MetricsSource: Send + Sync {
         Err(HistoryError::Unsupported)
     }
 
+    /// 자동 확장 리더가 부하 분산기 `lb`의 점들([`LB_SCALE_FIELDS`] 순서, 시각 순)을 이 노드의 기록에 적는다(계획 178). 막히는
+    /// 호출이다. 기본은 적지 않는다.
+    ///
+    /// [`LB_SCALE_FIELDS`]: orbivisor_types::metrics::LB_SCALE_FIELDS
+    fn record_lb_scale(&self, lb: Uuid, points: &[(i64, [Option<f32>; 6])]) {
+        let _ = (lb, points);
+    }
+
     /// 틱마다 새 표본을 받는다(계획 100-2). 기본은 밀어 주지 않는 노드(`None` — `StreamMetrics`는 `unimplemented`)다.
     fn subscribe(&self) -> Option<broadcast::Receiver<Arc<MetricsTick>>> {
         None

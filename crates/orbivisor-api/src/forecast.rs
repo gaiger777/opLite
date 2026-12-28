@@ -706,6 +706,7 @@ mod tests {
             covered_from: None,
             top: vec![],
             host_mem_mib: host,
+            lb_members: vec![],
         }
     }
 
