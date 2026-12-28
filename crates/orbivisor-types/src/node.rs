@@ -1097,6 +1097,7 @@ pub const FEATURES: &[&str] = &[
     WIRE_ENCRYPTION,
     PORT_MIRROR,
     SDN_FAILOVER,
+    ROUTER_BGP,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1497,6 +1498,9 @@ pub const PORT_MIRROR: &str = "port-mirror";
 /// `sdn-central-rebuild`, `SdnStatus.filling`). 모든 노드가 알릴 때만 적는다(옛 리더가 모르는 칸을 지우고 다시 쓰기를
 /// 되풀이하지 않게).
 pub const SDN_FAILOVER: &str = "sdn-failover";
+/// SDN 라우터의 BGP(계획 184): `RouterSpec.bgp`, `NodeSdn.bgp`. 옛 노드는 새 칸이 든 라우터를 풀지 못하므로 모든 노드가 알릴
+/// 때만 받는다(409 `cluster_upgrading`).
+pub const ROUTER_BGP: &str = "router-bgp";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";

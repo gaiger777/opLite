@@ -7,23 +7,28 @@ use axum::extract::{Path, State};
 use orbivisor_cluster::Cluster;
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::folder::FolderKind;
-use orbivisor_types::manifest::ManifestKind;
+use orbivisor_types::manifest::{ManifestKind, ManifestState, secret_fields};
 use orbivisor_types::resource::ResourceSpec;
 use orbivisor_types::router::RouterSpec;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::{
-    Adapter, Done, Fut, Live, Update, bad, lives_of, names_at, refs_of, roundtrip, typed,
-    write_labels_as,
+    Adapter, Check, Done, Fut, Live, Update, World, bad, lives_of, names_at, refs_of, roundtrip,
+    secret, typed, write_labels_as,
 };
 use crate::audit::AuditNote;
 use crate::auth::Principal;
+use crate::declarative::Problem;
 use crate::error::{ApiError, Json};
 use crate::routing::{CreateRouter, RouterPatch, create_router, delete_router, patch_router};
 use crate::state::AppState;
 
 pub(crate) struct RouterAdapter;
+
+fn secrets() -> &'static [&'static str] {
+    secret_fields(ManifestKind::Router)
+}
 
 /// 바뀐 칸만 담은 PATCH 본문. 없어진 칸은 `null`(외부·대상 떼기)이고, 설명은 빈 글(설명 지우기)이다.
 pub(crate) fn patch_body(desired: &Value, fields: &[String]) -> Value {
@@ -48,6 +53,42 @@ impl Adapter for RouterAdapter {
         lives_of::<RouterSpec>(cluster, ManifestKind::Router)
     }
 
+    fn to_store(
+        &self,
+        spec: &Value,
+        _name: &str,
+        _folder: Option<Uuid>,
+        _state: Option<ManifestState>,
+        _world: &World,
+    ) -> Result<Value, String> {
+        let mut out = spec.clone();
+        secret::refs_to_keep(&mut out, secrets());
+        Ok(out)
+    }
+
+    /// BGP 비밀번호 참조는 같은 자리의 이웃(주소·AS)이 그대로일 때 지금 값
+    fn keep_server_fields(
+        &self,
+        _state: &AppState,
+        _declared: &Value,
+        desired: &mut Value,
+        live: &Value,
+    ) {
+        for (i, path) in secrets().iter().enumerate() {
+            let at = |k: &str| format!("/bgp/neighbors/{i}/{k}");
+            let same = secret::same_at(desired, live, &[&at("address"), &at("asn")]);
+            secret::restore_kept_if(desired, live, &[path], same);
+        }
+    }
+
+    fn secret_paths(&self) -> &'static [&'static str] {
+        secrets()
+    }
+
+    fn precheck<'a>(&'a self, check: Check<'a>) -> Fut<'a, Vec<Problem>> {
+        Box::pin(async move { Ok(secret::missing(check.desired, secrets())) })
+    }
+
     fn normalize(&self, store: &Value) -> Result<Value, String> {
         roundtrip::<RouterSpec>(store)
     }
@@ -59,6 +100,7 @@ impl Adapter for RouterAdapter {
             "interfaces",
             "routes",
             "policies",
+            "bgp",
         ])
     }
 
@@ -107,6 +149,7 @@ impl Adapter for RouterAdapter {
         spec: Value,
     ) -> Fut<'a, Done> {
         Box::pin(async move {
+            secret::ensure_resolved(&spec, secrets())?;
             let spec: RouterSpec = typed(&spec).map_err(bad)?;
             let (_, _, Json(router)) = Box::pin(create_router(
                 State(state.clone()),
@@ -132,6 +175,7 @@ impl Adapter for RouterAdapter {
         fields: Vec<String>,
     ) -> Fut<'a, Done> {
         Box::pin(async move {
+            secret::ensure_resolved(&desired, secrets())?;
             let patch: RouterPatch = typed(&patch_body(&desired, &fields)).map_err(bad)?;
             Box::pin(patch_router(
                 State(state.clone()),

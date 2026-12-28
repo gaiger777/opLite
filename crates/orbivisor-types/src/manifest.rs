@@ -354,6 +354,13 @@ pub fn secret_fields(kind: ManifestKind) -> &'static [&'static str] {
         ManifestKind::AcmeAccount => &["eab.hmac_key"],
         ManifestKind::TlsCertificate => &["key_pem"],
         ManifestKind::NodeHardware => &["bmc.password"],
+        // BGP 이웃은 넷까지다(계획 184, `router::bgp::MAX_NEIGHBORS`).
+        ManifestKind::Router => &[
+            "bgp.neighbors.0.password",
+            "bgp.neighbors.1.password",
+            "bgp.neighbors.2.password",
+            "bgp.neighbors.3.password",
+        ],
         ManifestKind::StoragePool => &[
             "backend.iscsi.chap.secret",
             "backend.iscsi.chap.mutual.secret",

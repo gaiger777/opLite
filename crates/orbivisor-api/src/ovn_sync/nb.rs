@@ -1160,7 +1160,9 @@ fn router_nat(
             continue;
         }
         let on = chassis_nodes(vm, node_ids);
-        let distributed = !on.is_empty()
+        // BGP로 배운 경로는 게이트웨이 노드에만 있다(계획 184): 분산하면 VM이 그 경로로 나가지 못한다.
+        let distributed = plan.router.spec.bgp.is_none()
+            && !on.is_empty()
             && on.iter().all(|id| {
                 nodes
                     .get(id)

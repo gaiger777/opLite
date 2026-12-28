@@ -23,8 +23,9 @@ use orbivisor_types::ipam;
 use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec};
 use orbivisor_types::network::{Network, NetworkSpec};
 use orbivisor_types::network_migration::{NetworkMigration, NetworkMigrationSpec};
-use orbivisor_types::node::{Node, NodeSpec, ROUTER_POLICIES, SDN_ROUTING};
+use orbivisor_types::node::{Node, NodeSpec, ROUTER_BGP, ROUTER_POLICIES, SDN_ROUTING};
 use orbivisor_types::resource::{Kind, Resource};
+use orbivisor_types::router::bgp::{RouterBgp, advertised};
 use orbivisor_types::router::{
     PolicyAction, Router, RouterExternal, RouterInterface, RouterPolicy, RouterSpec, StaticRoute,
 };
@@ -66,6 +67,38 @@ fn require_policies(state: &AppState, policies: Option<&[RouterPolicy]>) -> Resu
         require_feature(&state.cluster, ROUTER_POLICIES)?;
     }
     Ok(())
+}
+
+/// BGP(계획 184)를 `old`에서 `new`로 바꾸려면 루트 `cluster.admin`(물리망의 경로가 바뀐다)이고, 켜려면 모든 노드가 `router-bgp`를
+/// 알아야 한다. 가린 비밀번호는 저장한 것으로 되돌린다.
+fn change_bgp(
+    state: &AppState,
+    principal: &Principal,
+    old: Option<&RouterBgp>,
+    new: &mut Option<RouterBgp>,
+) -> Result<(), ApiError> {
+    if let Some(b) = new {
+        require_feature(&state.cluster, ROUTER_BGP)?;
+        b.keep_passwords(old).map_err(|ip| {
+            invalid_router(format!(
+                "BGP neighbor {ip}: no password is stored for this address and AS number; give the password"
+            ))
+        })?;
+    }
+    if old != new.as_ref() {
+        state
+            .authz
+            .require_root(principal, Privilege::ClusterAdmin)?;
+    }
+    Ok(())
+}
+
+/// 응답으로 낼 라우터(BGP 비밀번호를 가린다)
+fn shown(mut router: Router) -> Router {
+    if let Some(b) = &mut router.spec.bgp {
+        b.redact();
+    }
+    router
 }
 
 /// 클러스터의 라우터·유동 IP·네트워크·VM·노드(한 번 떠 쓴다)
@@ -374,6 +407,31 @@ fn check_router(
             }
         }
     }
+    // BGP 이웃(계획 184)은 외부 서브넷 안의 다른 장비다: 한 홉(TTL 1)이고 라우터가 그 체계의 외부 주소로 이야기한다.
+    if let (Some(b), Some(e)) = (&spec.bgp, &spec.external)
+        && let Some(n) = world.network(&e.network)
+    {
+        for p in &b.neighbors {
+            let ip = p.address.to_canonical();
+            let ours = |i: &IpAddr| i.to_canonical();
+            if ipam::nic_subnet(&n.spec, ip).is_none() {
+                return Err(invalid_router(format!(
+                    "BGP neighbor {ip} is not in a subnet of the external network {:?}",
+                    n.name
+                )));
+            }
+            if e.ips.iter().any(|i| ours(i) == ip) {
+                return Err(invalid_router(format!(
+                    "BGP neighbor {ip} is the router's own address"
+                )));
+            }
+            if !e.ips.is_empty() && !e.ips.iter().any(|i| ours(i).is_ipv4() == ip.is_ipv4()) {
+                return Err(invalid_router(format!(
+                    "BGP neighbor {ip}: the router has no external address of that address family"
+                )));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -535,6 +593,16 @@ fn external_note(world: &World, e: &RouterExternal) -> String {
     out
 }
 
+/// 감사의 BGP 설명(비밀번호는 바뀜도 적지 않는다): `AS65010, neighbors 172.24.4.1 AS65000`
+fn bgp_note(b: &RouterBgp) -> String {
+    let neighbors: Vec<String> = b
+        .neighbors
+        .iter()
+        .map(|n| format!("{} AS{}", n.address, n.asn))
+        .collect();
+    format!("AS{}, neighbors {}", b.asn, neighbors.join(", "))
+}
+
 /// 게이트웨이 노드 하나(Raft의 순위 — `HA_Chassis`)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct RouterGateway {
@@ -577,6 +645,10 @@ pub struct RouterView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(default)]
     pub upstream_routes: Vec<String>,
+    /// BGP로 알리는 접두사(계획 184). BGP가 없으면 없다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(value_type = Vec<String>, default)]
+    pub advertised: Vec<orbivisor_types::security_group::Cidr>,
 }
 
 /// 보기의 질의
@@ -689,7 +761,14 @@ fn router_view(
         hosting: None,
         live_error: None,
         upstream_routes: Vec::new(),
-        router,
+        advertised: advertised(
+            &router.spec,
+            &world.networks,
+            &world.vms,
+            &world.fips,
+            &world.lbs,
+        ),
+        router: shown(router),
     };
     let host = hosting.and_then(|h| h.get(&view.router.id));
     view.hosting = host.map(|c| match c.parse::<Uuid>() {
@@ -854,10 +933,13 @@ pub async fn create_router(
         &principal,
         req.spec.external.iter().map(|e| e.network.as_str()),
     )?;
+    let mut bgp = req.spec.bgp.clone();
+    change_bgp(&state, &principal, None, &mut bgp)?;
     let admin = is_admin(&state, &principal);
     for _ in 0..RETRIES {
         let world = World::load(&state)?;
         let mut spec = req.spec.clone();
+        spec.bgp.clone_from(&bgp);
         check_router(&world, &spec, None, &reads(&state, &principal))?;
         if let Some(e) = &mut spec.external {
             fill_external(&world, e, None, None, admin)?;
@@ -881,6 +963,9 @@ pub async fn create_router(
         if !router.spec.policies.is_empty() {
             detail.push_str(&format!(" --policies {}", router.spec.policies.len()));
         }
+        if let Some(b) = &router.spec.bgp {
+            detail.push_str(&format!(" --bgp {}", bgp_note(b)));
+        }
         let mut warnings = Vec::new();
         if let Some(e) = &router.spec.external {
             detail.push_str(&format!(" --external {}", external_note(&world, e)));
@@ -895,7 +980,11 @@ pub async fn create_router(
             }
         }
         audit.detail(detail);
-        return Ok((StatusCode::CREATED, warning_header(&warnings), Json(router)));
+        return Ok((
+            StatusCode::CREATED,
+            warning_header(&warnings),
+            Json(shown(router)),
+        ));
     }
     Err(ApiError::conflict(
         "ip_in_use",
@@ -936,6 +1025,10 @@ pub struct RouterPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub policies: Option<Vec<RouterPolicy>>,
+    /// BGP 전체, `null`은 끄기(계획 184, 루트 `cluster.admin`, 기능 `router-bgp`). 비밀번호 `********`는 저장한 값을 둔다.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<RouterBgp>)]
+    pub bgp: Option<Option<RouterBgp>>,
 }
 
 /// 라우터의 설명·외부·인터페이스·경로·정책을 바꾼다(`If-Match`로 리비전 확인, 없으면 읽은 리비전에 쓰고 그새 바뀌었으면 다시
@@ -979,6 +1072,10 @@ pub async fn patch_router(
         }
         if let Some(p) = &req.policies {
             spec.policies.clone_from(p);
+        }
+        if let Some(b) = &req.bgp {
+            spec.bgp.clone_from(b);
+            change_bgp(&state, &principal, old.bgp.as_ref(), &mut spec.bgp)?;
         }
         let external = external_changes(req.external.as_ref(), old.external.as_ref());
         require_router_change(&state, &principal, old, &spec, external)?;
@@ -1025,7 +1122,7 @@ pub async fn patch_router(
                 let mut out = router;
                 out.spec = spec;
                 out.revision = written;
-                return Ok((warning_header(&warnings), Json(out)));
+                return Ok((warning_header(&warnings), Json(shown(out))));
             }
             Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. }))
                 if expected.is_none() => {}
@@ -1197,6 +1294,9 @@ pub async fn detach_network_router(
         spec.policies
             .retain(|p| p.from_network.as_deref() != Some(network.name.as_str()));
         let dropped = policies - spec.policies.len();
+        if let Some(b) = &mut spec.bgp {
+            b.advertise.networks.retain(|n| *n != network.name);
+        }
         check_lost_fips(&state, &principal, &world, &router, &spec)?;
         check_lost_lbs(&state, &principal, &world, &router, &spec)?;
         match state
@@ -1258,6 +1358,12 @@ fn router_change(world: &World, name: &str, old: &RouterSpec, new: &RouterSpec) 
     }
     if old.policies != new.policies {
         parts.push(format!("router policies {name} ({})", new.policies.len()));
+    }
+    if old.bgp != new.bgp {
+        parts.push(match &new.bgp {
+            Some(b) => format!("router bgp set {name} {}", bgp_note(b)),
+            None => format!("router bgp clear {name}"),
+        });
     }
     if parts.is_empty() {
         parts.push(format!("router update {name}"));
@@ -1383,6 +1489,11 @@ fn routable<'a>(
     Ok((router, ip))
 }
 
+/// 이 NIC의 유동 IP가 지나는 라우터가 BGP를 쓰는지
+fn routed_by_bgp(world: &World, vm: &Vm, mac: orbivisor_types::vm::MacAddr, network: &str) -> bool {
+    routable(world, network, vm, mac, "").is_ok_and(|(r, _)| r.spec.bgp.is_some())
+}
+
 /// VM을 읽을 수 없으면(`sees_vm` 거짓) 까닭에 VM 이름을, 루트 `cluster.read`가 없으면(`sees_nodes` 거짓) 노드 이름을
 /// 넣지 않는다(리뷰 1 M-4).
 fn fip_state(world: &World, f: &FloatingIp, sees_vm: bool, sees_nodes: bool) -> FipState {
@@ -1406,6 +1517,12 @@ fn fip_state(world: &World, f: &FloatingIp, sees_vm: bool, sees_nodes: bool) -> 
     };
     if let Some(reason) = no_gateway(world, ext) {
         return unrouted(reason);
+    }
+    // BGP로 배운 경로는 게이트웨이 노드에만 있다(계획 184).
+    if routed_by_bgp(world, vm, t.mac, &f.spec.network) {
+        return FipState::Centralized {
+            reason: "the router uses BGP".into(),
+        };
     }
     let physnet = ext.spec.physnet().unwrap_or_default();
     let ids: BTreeSet<Uuid> = world.nodes.iter().map(|n| n.id).collect();
@@ -1934,6 +2051,7 @@ pub(crate) fn rehearse_router(
             )?;
         }
     }
+    change_bgp(state, principal, before.bgp.as_ref(), &mut spec.bgp)?;
     let external = external_changes(Some(&spec.external), before.external.as_ref());
     require_router_change(state, principal, before, &spec, external)?;
     let me = old.as_ref().map(|r| r.id);

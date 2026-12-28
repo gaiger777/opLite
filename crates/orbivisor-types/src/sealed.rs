@@ -69,6 +69,8 @@ fn fields(kind: Kind) -> &'static [Field] {
         Kind::TlsCertificate => &[At("/spec/key_pem")],
         Kind::TwoFactor => &[At("/spec/totp/secret")],
         Kind::Cluster => &[At("/spec/shared_key"), At("/spec/ovn_ca/key_pem")],
+        // BGP 이웃의 TCP MD5 비밀번호(계획 184)
+        Kind::Router => &[Key("password")],
         Kind::Ceph => &[
             At("/spec/keys/mon"),
             At("/spec/keys/admin"),
@@ -105,7 +107,6 @@ fn fields(kind: Kind) -> &'static [Field] {
         | Kind::Group
         | Kind::CpuCatalog
         | Kind::Sdn
-        | Kind::Router
         | Kind::FloatingIp
         | Kind::LoadBalancer
         | Kind::NetworkMigration
@@ -384,6 +385,12 @@ mod tests {
                 json!({ "read": { "password": "MARK1", "priv_password": "MARK2" }, "write": { "password": "MARK3" } }),
             ),
             spec(Kind::Remote, json!({ "url": "https://r", "token": "MARK" })),
+            spec(
+                Kind::Router,
+                json!({ "bgp": { "asn": 65010, "neighbors": [
+                    { "address": "172.24.4.1", "asn": 65000, "password": "MARK1" },
+                    { "address": "172.24.4.2", "asn": 65000, "password": "MARK2" }] } }),
+            ),
             spec(
                 Kind::NotificationTarget,
                 json!({ "target": { "kind": "webhook", "url": "https://h/MARK1",

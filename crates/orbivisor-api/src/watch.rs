@@ -312,6 +312,7 @@ impl Filter {
                     &resource.spec,
                     &mut resource.status,
                 ),
+                Kind::Router => orbivisor_types::router::bgp::redact_json(&mut resource.spec),
                 Kind::AcmeAccount => orbivisor_types::acme::redact_account_json(&mut resource.spec),
                 Kind::AcmeDns => orbivisor_types::acme::redact_dns_json(&mut resource.spec),
                 Kind::TlsCertificate => {

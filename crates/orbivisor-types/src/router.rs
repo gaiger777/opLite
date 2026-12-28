@@ -11,6 +11,8 @@ use uuid::Uuid;
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::security_group::{Cidr, PortRange};
 
+pub mod bgp;
+
 pub type Router = Resource<RouterSpec, RouterStatus>;
 
 /// 라우터 하나의 인터페이스 수 상한
@@ -53,6 +55,10 @@ pub struct RouterSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub policies: Vec<RouterPolicy>,
+    /// 물리 라우터와의 BGP(계획 184). 켜고 바꾸기는 루트 `cluster.admin`. 기능 `router-bgp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub bgp: Option<bgp::RouterBgp>,
 }
 
 impl ResourceSpec for RouterSpec {
@@ -278,6 +284,8 @@ pub enum RouterError {
     PolicyPortsNeedTcpOrUdp(u16),
     #[error("policy {0}: source, destination and nexthop must be of the same address family")]
     PolicyFamily(u16),
+    #[error(transparent)]
+    Bgp(#[from] bgp::BgpError),
 }
 
 impl RouterSpec {
@@ -330,6 +338,9 @@ impl RouterSpec {
             if v4.count() > 1 || ext.ips.iter().filter(|ip| ip.is_ipv6()).count() > 1 {
                 return Err(RouterError::ExternalIps);
             }
+        }
+        if let Some(b) = &self.bgp {
+            b.validate(self)?;
         }
         Ok(())
     }
