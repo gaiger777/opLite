@@ -1,6 +1,6 @@
 # home-attention
 
-> 기준 main `79184548` (2026-12-27) · 도메인 web · 계보 계획 80, 82, 85, 110, 115, 117, 119, 120 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`, `docs/guide/web-ui.md#활동-계획-110-8`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 web · 계보 계획 80, 82, 85, 110, 115, 117, 119, 120 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`, `docs/guide/web-ui.md#활동-계획-110-8`
 
 ## Purpose
 
@@ -383,7 +383,13 @@
 
 - **WHEN** 실패 코드가 없는 오류의 마지막 줄이 경로와 UUID를 담고 `: Input/output error`로 끝난다
 - **THEN** 까닭은 `Input/output error`다(경로와 UUID를 뺀 마지막 절, 80자까지)
-- **AND** 마지막 절이 `timeout`처럼 한 낱말이면 앞 절을 함께 보인다
+- **AND** 마지막 절이 `timeout`처럼 한 낱말이거나 숫자로 시작하면 바로 앞 절이 있을 때 그 절까지 함께 보인다
+
+#### Scenario: 마지막 절이 필요한 수량으로 시작한다
+
+- **WHEN** 실패 코드가 없는 오류가 `lvcreate failed: Volume group "labsan" has insufficient free space (813 extents): 1024 required.`다
+- **THEN** 짧은 원인은 `Volume group "labsan" has insufficient free space (813 extents): 1024 required.`다
+- **AND** "지금 처리할 것"과 "지난 24시간" 모두 이 원인을 쓴다
 
 #### Scenario: 실패 코드가 있다
 
@@ -694,7 +700,7 @@
 | 배지는 모른다고 하는 타일이 있으면 정상이라 하지 않는다 | `web/src/dashboard/HealthStrip.tsx::HealthBadge` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
 | 처리할 것은 급한 차례로 한 목록에 모은다 | `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/dashboard/attentionItems.ts::orderItems` `web/src/alerts/severity.ts::severityTone` | `web/src/dashboard/attentionItems.test.ts` `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
 | 같은 규칙의 경보는 한 줄로 묶는다 | `web/src/dashboard/attentionItems.ts::groupAlerts` `web/src/dashboard/attentionItems.ts::alertRuleTitle` `web/src/dashboard/attentionItems.ts::runwayDays` `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/tasks/target.ts::alertHref` | `web/src/dashboard/attentionItems.test.ts` | 시험 |
-| 실패 작업은 같은 일과 같은 원인으로 묶고 풀린 것은 뺀다 | `web/src/dashboard/attentionItems.ts::groupFailures` `web/src/dashboard/attentionItems.ts::bundleFailures` `web/src/dashboard/attentionItems.ts::shortReason` `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/tasks/target.ts::taskTarget` `web/src/tasks/failures/failure.ts::failureTitle` | `web/src/dashboard/attentionItems.test.ts` `web/src/pages/DashboardPage.test.tsx` | 시험 |
+| 실패 작업은 같은 일과 같은 원인으로 묶고 풀린 것은 뺀다 | `web/src/dashboard/attentionItems.ts::groupFailures` `web/src/dashboard/attentionItems.ts::bundleFailures` `web/src/dashboard/attentionItems.ts::shortReason` `web/src/dashboard/Recent24h.tsx::Recent24h` `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/tasks/target.ts::taskTarget` `web/src/tasks/failures/failure.ts::failureTitle` | `web/src/dashboard/attentionItems.test.ts` `web/src/pages/DashboardPage.test.tsx` | 시험 |
 | 대상이 지워진 실패는 처리할 것에서 뺀다 | `web/src/dashboard/attentionItems.ts::targetGone` `web/src/dashboard/Attention.tsx::useAttentionItems` | `web/src/dashboard/attentionItems.test.ts` | 시험 |
 | 남은 처음 설정은 할 일로 적는다 | `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/settings/SetupGuide.tsx::useSetupSteps` `web/src/dashboard/FirstSteps.tsx::useFirstStepsShown` | `web/src/dashboard/Home.test.tsx` | 시험 |
 | 라이선스 안내는 상태에 맞는 급으로 적는다 | `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/settings/licenseNotice.ts::licenseNotice` `web/src/api/live.ts::useLicense` | — | 코드 |
@@ -743,7 +749,7 @@
   - 배지는 모른다고 하는…: "할 일과 알림만 남았다"의 줄 수.
   - 처리할 것은…: 타일·경보·작업마다 어떤 영향 값을 주는지(시험은 값이 주어진 뒤의 차례만 본다), "알림 급의 경보 하나".
   - 같은 규칙의 경보는…: 묶은 줄의 글과 급과 `/alerts` 단추, "한 대상에서만 울린다", "약 12일 남음"의 글(시험은 묶음과 날수만 본다).
-  - 실패 작업은…: "여러 대상이…"의 줄 글, "실패 코드가 있다".
+  - 실패 작업은…: "여러 대상이…"의 줄 글, "실패 코드가 있다", 수량으로 시작하는 절을 두 목록 모두에서 보이는지 여부(짧은 원인 자체는 시험이 본다).
   - 대상이 지워진 실패는…: 지난 24시간에 남는 것, 폴더 사용자(시험은 VM 목록이 없는 때만 본다). `vm-clone` 등 나머지 세 종류.
   - 남은 처음 설정은…: "새 클러스터다"의 목록 쪽(시험은 첫 걸음 카드 안의 한 줄만 본다).
   - "나중에"는…: "경보 줄", "미룬 작업이 또 실패한다".

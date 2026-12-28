@@ -1,6 +1,6 @@
 # tasks
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179 · 안내서 `docs/guide/web-ui.md#알림-센터`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181 · 안내서 `docs/guide/web-ui.md#알림-센터`
 
 ## Purpose
 
@@ -291,6 +291,12 @@ user-data를 가리고, `GET /tasks`와 `GET /tasks/{key}`에서는 그 Task의 
 
 실행기는 데이터 크기에 비례해 걸리거나 단계마다 한도를 가진 것으로 정한 종류의 Task에는 전체 제한 시간을 두지 않아야 한다(SHALL).
 
+#### Scenario: 공유 볼륨 그룹을 만든다
+
+- **WHEN** 실행기가 `san-volume-group-create`를 실행한다
+- **THEN** 실행기의 전체 600초 제한은 적용하지 않고 드라이버에서 `vgcreate` 시간을 제한한다
+- **AND** `san-prepare`에는 실행기의 기본 제한이 적용된다
+
 #### Scenario: 이중화 시작·해제 또는 롤백 확인
 
 - **WHEN** 실행기가 `vm-ft-protect`, `vm-ft-disable` 또는 `node-rollback-check`를 실행한다
@@ -322,7 +328,13 @@ user-data를 가리고, `GET /tasks`와 `GET /tasks/{key}`에서는 그 Task의 
 ### Requirement: 재시작으로 끊긴 Task는 이어 하는 종류만 잇는다
 
 실행기는 다시 뜰 때 자기 노드의 `running` Task를, `node-upgrade`·`node-package-install`·`node-update-prepare`·`node-rollback-check`·`network-migrate`·`backup-live-restore`·`vmware-sync`·`vmware-cutover`·
-`vmware-revert`·`vmware-cleanup`이면 이어서 실행하고 그 밖의 종류면 실패로 끝내야 한다(SHALL).
+`vmware-revert`·`vmware-cleanup`·`san-prepare`이면 이어서 실행하고 그 밖의 종류면 실패로 끝내야 한다(SHALL).
+
+#### Scenario: SAN 작업 중 데몬이 다시 뜬다
+
+- **GIVEN** 이 노드에서 SAN 작업이 `running`이었다
+- **WHEN** 데몬이 다시 뜬다
+- **THEN** `san-prepare`는 준비 결과를 확인하고 `san-volume-group-create`는 이어서 실행하지 않는다
 
 #### Scenario: 끊긴 VM 정지
 
@@ -699,7 +711,7 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
 | 같은 대상의 Task는 맡은 노드에서 차례로 돈다 | `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/tasks.rs::set_status` | `crates/orbivisor-api/tests/clones.rs::clone_fails_cleanly_when_the_source_is_gone` `crates/orbivisor-api/tests/snapshot_tasks.rs::force_stop_during_a_memory_snapshot_fails_it_and_removes_the_tag` `crates/orbivisor-api/tests/tasks.rs::a_task_deleted_while_running_does_not_block_its_queue` | 시험 |
 | Task의 기본 제한 시간은 600초다 | `crates/orbivisor-api/src/tasks.rs::TaskRunnerConfig` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-api/src/tasks/failure.rs::resolve` | `crates/orbivisor-api/src/tasks/failure.rs::executor_errors` | 시험 |
 | 크기나 단계마다 한도가 따로 있는 종류에는 제한 시간을 두지 않는다 | `crates/orbivisor-api/src/tasks.rs` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-types/src/task.rs::is_ceph` `crates/orbivisor-types/src/task.rs::is_sdn` | `crates/orbivisor-api/tests/backup_tasks.rs::restore_makes_a_stopped_vm_from_the_backup` `crates/orbivisor-api/tests/vm_import_tasks.rs::imports_an_ova_into_a_stopped_vm` `crates/orbivisor-api/tests/clones.rs::a_clone_may_take_longer_than_the_task_timeout` | 시험 |
-| 재시작으로 끊긴 Task는 이어 하는 종류만 잇는다 | `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/tasks/failure.rs::INTERRUPTED` | `crates/orbivisor-api/tests/tasks.rs::tasks_left_running_by_a_previous_opld_are_failed` `crates/orbivisor-api/tests/updates.rs::a_restarted_opld_keeps_watching_the_upgrade_unit` `crates/orbivisor-api/tests/network_migrate.rs::an_interrupted_migration_task_resumes` `crates/orbivisor-api/tests/vmware_sync.rs::a_restart_resumes_from_the_checkpoint_and_keeps_the_volumes` `crates/orbivisor-api/tests/live_restore_tasks.rs::store_backup_live_restore_runs_survives_restarts_and_pivots` | 시험 |
+| 재시작으로 끊긴 Task는 이어 하는 종류만 잇는다 | `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/tasks/failure.rs::INTERRUPTED` `crates/orbivisor-api/src/tasks/san.rs::prepare` | `crates/orbivisor-api/tests/tasks.rs::tasks_left_running_by_a_previous_opld_are_failed` `crates/orbivisor-api/tests/updates.rs::a_restarted_opld_keeps_watching_the_upgrade_unit` `crates/orbivisor-api/tests/network_migrate.rs::an_interrupted_migration_task_resumes` `crates/orbivisor-api/tests/vmware_sync.rs::a_restart_resumes_from_the_checkpoint_and_keeps_the_volumes` `crates/orbivisor-api/tests/live_restore_tasks.rs::store_backup_live_restore_runs_survives_restarts_and_pivots` | 시험 |
 | 실패는 원문과 원인 코드를 남긴다 | `crates/orbivisor-api/src/tasks.rs::fail` `crates/orbivisor-api/src/tasks/failure.rs::resolve` `crates/orbivisor-api/src/tasks/failure.rs::coded_over` `crates/orbivisor-types/src/task_failure.rs::TaskFailure` | `crates/orbivisor-api/src/tasks/failure.rs::picks_the_innermost_code_still_in_the_error` `crates/orbivisor-api/src/tasks/failure.rs::coded_over_replaces_the_inner_codes` `crates/orbivisor-api/src/tasks/failure.rs::outside_a_task_nothing_is_recorded` | 시험 |
 | 오프라인 노드의 시작하지 않은 Task는 유예 뒤 실패한다 | `crates/orbivisor-api/src/janitor.rs::decide` `crates/orbivisor-api/src/janitor.rs::offline_failure` `crates/orbivisord/src/config.rs::JanitorSection` | `crates/orbivisor-api/tests/janitor.rs::offline_node_tasks_fail_after_the_grace_and_free_the_vm` `crates/orbivisor-api/src/janitor.rs::coming_back_online_restarts_the_grace` | 시험 |
 | 제거된 노드의 끝나지 않은 Task는 바로 실패한다 | `crates/orbivisor-api/src/janitor.rs::decide` `crates/orbivisor-api/src/janitor.rs::offline_failure` | `crates/orbivisor-api/tests/janitor.rs::removed_node_tasks_fail_at_once` `crates/orbivisor-api/src/janitor.rs::unfinished_tasks_of_a_removed_node_fail_at_once` | 시험 |
@@ -740,6 +752,7 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
     지우기 등 다른 종류도 적는다.
   - `crates/orbivisor-api/src/tasks.rs`의 `execute` 주석 — 이어 하는 것은 업그레이드만 — `start`는 열 종류를 잇는다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 두 SAN 작업의 데몬 재시작과 전체 시간 제한 차이는 코드로 확인했다.
   - 묶음 준비·설치 재개와 컨테이너 생성 작업의 VM 등록 전후 권한 및 초안 가림은 코드에서 확인했다.
   - Task에 요청자와 대상의 이름을 남긴다: "사람이 시키지 않은 Task"(SDN 자동 관리 Task만 `sdn_auto.rs`가 본다), "대상을 지운 뒤".
   - 이미 일어난 일은 끝난 채 만드는 기록 Task로 남긴다: "기록으로만 쓰는 종류"는 HA 검사 기록만 `ha.rs`의 시험이 시각까지 본다.

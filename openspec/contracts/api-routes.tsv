@@ -466,6 +466,9 @@ api:POST /routers	routers	Handler			201 4XX	yes	crates/orbivisor-api/src/routing
 api:DELETE /routers/{key}	routers	Object	Router	network.config	204 4XX	yes	crates/orbivisor-api/src/routing.rs::delete_router
 api:GET /routers/{key}	routers	Read	Router		200 4XX	yes	crates/orbivisor-api/src/routing.rs::get_router
 api:PATCH /routers/{key}	routers	Object	Router	network.config	200 4XX	yes	crates/orbivisor-api/src/routing.rs::patch_router
+api:POST /san/prepare	storage-pools	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/san.rs::prepare
+api:POST /san/scan	storage-pools	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/san.rs::scan
+api:POST /san/volume-groups	storage-pools	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/san.rs::create_volume_group
 api:DELETE /sdn	sdn	Root		cluster.admin	204 4XX	yes	crates/orbivisor-api/src/sdn.rs::delete_sdn
 api:GET /sdn	sdn	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/sdn.rs::get_sdn
 api:POST /sdn	sdn	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/sdn.rs::init_sdn

@@ -1,6 +1,6 @@
 # declarative-compare
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 automation · 계보 계획 73, 82, 88, 177 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 automation · 계보 계획 73, 82, 88, 177, 181 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -269,6 +269,13 @@ API는 새로 만드는 리소스나 VM이 아닌 있는 리소스의 비밀 칸
 API는 문서가 비밀을 `secretRef`로 적었고 그 비밀을 보내는 대상(주소·사용자·CA 등)이 지금 값과 다르면, 그 참조를 저장한 비밀로 채우지 않고 그 단계를 `secret_target_changed`로
 막아야 한다(SHALL).
 
+#### Scenario: 공유 풀의 NVMe 인증 키를 참조한다
+
+- **GIVEN** 양방향 인증을 쓰는 풀에서 내보낸 매니페스트의 키 참조를 유지한다
+- **WHEN** 포털만 바꾸거나 NQN만 바꿔 적용을 미리 본다
+- **THEN** 두 경우 모두 키 두 개에 각각 `secret_target_changed`가 나오고 NQN 변경에는 `immutable`도 함께 나온다
+- **AND** 원본을 그대로 미리 보면 `unchanged`가 1이다
+
 #### Scenario: 영역의 서버를 바꿨다
 
 - **GIVEN** 영역 `corp`의 내보낸 문서가 있다
@@ -348,7 +355,7 @@ API는 계획의 `diff`에서 비밀 칸이 바뀌면 앞뒤 값을 `(changed)`�
 
 - **WHEN** VM의 `cloud_init.password`·`cloud_init.user_data`, 원격의 `token`, 영역의 `backend.bind_password`·`backend.client_secret`, 알림 대상의 `target.password`·`target.token`,
   백업 저장소의 `encryption.key`·`backend.s3.secret_access_key`가 계획에 든다
-- **THEN** 모두 가린다(스토리지 풀의 CHAP 비밀, `bmc.password`, `eab.hmac_key`, ACME DNS 공급자의 비밀도 같다)
+- **THEN** 모두 가린다(스토리지 풀의 CHAP 비밀과 NVMe의 양쪽 인증 키, `bmc.password`, `eab.hmac_key`, ACME DNS 공급자의 비밀도 같다)
 
 ### Requirement: 켜진 VM의 하드웨어 바꿈은 알리기만 한다
 
@@ -533,7 +540,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 | force_conflicts는 막지 않고 관리를 넘겨받는다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/plan.rs::labels_of` | `crates/orbivisor-api/src/declarative/plan.rs::terraform_and_sets_do_not_take_each_others_objects` `crates/orbivisor-api/tests/history_api.rs::terraform_objects_are_not_taken_without_force` | 시험 |
 | secretRef는 저장한 비밀을 그대로 둔다 | `crates/orbivisor-api/src/declarative/kinds/secret.rs::refs_to_keep` `crates/orbivisor-api/src/declarative/kinds/secret.rs::restore_kept` `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/declarative.rs::secrets_are_compared_without_being_shown_or_exported` | 시험 |
 | 저장한 비밀이 없는 참조는 막는다 | `crates/orbivisor-api/src/declarative/kinds/secret.rs::missing` `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/declarative.rs::secrets_are_compared_without_being_shown_or_exported` `crates/orbivisor-api/src/declarative/kinds/secret.rs::references_keep_the_stored_secret_or_report_it_missing` | 시험 |
-| 보낼 곳이 바뀐 비밀 참조는 채우지 않고 막는다 | `crates/orbivisor-api/src/declarative/kinds/secret.rs::restore_kept_if` `crates/orbivisor-api/src/declarative/kinds/secret.rs::same_at` `crates/orbivisor-api/src/declarative/kinds/realm.rs::TARGET` `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::TARGET` `crates/orbivisor-api/src/declarative/kinds/remote.rs::RemoteAdapter` `crates/orbivisor-api/src/declarative/kinds/backup_store.rs::S3_TARGET` `crates/orbivisor-api/src/declarative/kinds/acme_dns.rs::DnsAdapter` `crates/orbivisor-api/src/declarative/kinds/acme_account.rs::AccountAdapter` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/src/declarative/kinds/secret.rs::a_changed_target_does_not_get_the_stored_secret` `crates/orbivisor-api/src/declarative/kinds/secret.rs::targets_compare_like_the_handler_stores_them` `crates/orbivisor-api/src/declarative/kinds/backup_store.rs::the_s3_secret_is_kept_only_for_the_same_target` `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::a_new_url_does_not_get_the_stored_token_or_headers` | 시험 |
+| 보낼 곳이 바뀐 비밀 참조는 채우지 않고 막는다 | `crates/orbivisor-api/src/declarative/kinds/secret.rs::restore_kept_if` `crates/orbivisor-api/src/declarative/kinds/secret.rs::same_at` `crates/orbivisor-api/src/declarative/kinds/realm.rs::TARGET` `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::TARGET` `crates/orbivisor-api/src/declarative/kinds/remote.rs::RemoteAdapter` `crates/orbivisor-api/src/declarative/kinds/backup_store.rs::S3_TARGET` `crates/orbivisor-api/src/declarative/kinds/acme_dns.rs::DnsAdapter` `crates/orbivisor-api/src/declarative/kinds/acme_account.rs::AccountAdapter` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::fixed_backend` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/src/declarative/kinds/secret.rs::a_changed_target_does_not_get_the_stored_secret` `crates/orbivisor-api/src/declarative/kinds/secret.rs::targets_compare_like_the_handler_stores_them` `crates/orbivisor-api/src/declarative/kinds/backup_store.rs::the_s3_secret_is_kept_only_for_the_same_target` `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::a_new_url_does_not_get_the_stored_token_or_headers` `crates/orbivisor-api/tests/pools_nvme.rs::declarative_keeps_nvme_keys_by_reference` | 시험 |
 | webhook의 줄인 URL과 빈 헤더 값은 저장한 값을 뜻한다 | `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::keep` `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::unresolved` | `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::exported_webhooks_keep_the_stored_url_headers_and_token` `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::a_new_url_does_not_get_the_stored_token_or_headers` | 시험 |
 | 평문 비밀은 저장한 값과 같은지만 견준다 | `crates/orbivisor-api/src/declarative/kinds/vm.rs::password_matches` `crates/orbivisor-api/src/declarative/plan.rs::compare` | `crates/orbivisor-api/tests/declarative.rs::secrets_are_compared_without_being_shown_or_exported` | 시험 |
 | 계획은 비밀 칸의 값을 보이지 않는다 | `crates/orbivisor-api/src/declarative/plan.rs::mask` `crates/orbivisor-types/src/manifest.rs::secret_fields` | `crates/orbivisor-api/tests/declarative.rs::secrets_are_compared_without_being_shown_or_exported` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/src/declarative/kinds/mod.rs::cli_secret_fields_match_the_adapters` | 시험 |
@@ -548,6 +555,8 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 
 ## 확인 메모
 
+- **NVMe 참조 검사** 기존 시험은 변경마다 기대한 오류 문자열이 있는지 확인한다. [추가 모의 시험](../../reviews/0f8586d5/reproduction.md#nvme)에서 포털만 변경하면 오류 2개, NQN만 변경하면 3개를 확인했다.
+
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-25-declarative-design.md` §6·§8.2·§9와 계획 73이 비교·비밀 참조·CLI를 만들었다. §18의 리뷰 1이 `plan --out`에서 문서를 빼고
     `secretFrom`을 비밀 칸으로 좁혔다. `diff`의 막힘이 끝 코드 2인 것과 `--restart`를 두지 않은 것도 §18에서 정했다.
@@ -558,7 +567,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
   - `docs/guide/declarative.md` 매니페스트 "비밀" — `user_data`의 `secretFrom`은 오류다 — 코드와 시험은 비밀 칸으로 받는다.
   - 같은 곳 — 저장한 값이 없는데 참조만 오면 `secret_missing`이다 — 없는 VM의 cloud-init 참조는 `secret_unresolved`다.
   - 같은 곳 — ACME DNS도 대상(종류 포함)이 다른데 참조만 오면 `secret_target_changed`다 — 공급자의 `kind`가 다르면 `secret_missing`이다.
-  - 같은 곳의 비밀 칸 나열에 iSCSI CHAP 비밀과 BMC 비밀번호가 빠진 것은 `manifest-export`의 `D-1199`다.
+  - 같은 곳의 비밀 칸 나열에 iSCSI CHAP 비밀·NVMe 인증 키·BMC 비밀번호가 빠진 것은 `manifest-export`의 `D-1199`다.
   - `docs/guide/declarative.md` "한계" — `--reason`은 `apply`·`plan`·`diff`·`restore`가 보낸다 — `plan`과 `diff`에는 그 인자가 없다. 바로 아래 줄도 `plan`에는 `--reason`이 없다고 적었다(`D-1228`).
   - 같은 곳 — 견줄 때 URL·CA의 앞뒤 공백과 CRLF를 처리기처럼 다듬는다 — 비밀을 채울지 정할 때만 그렇고(원격은 그때도 글자대로 견준다), 바뀐 칸을 찾는 비교는
     영역·원격·알림 대상·백업 저장소에서 다듬지 않는다(남은 의문). `NodeHardware`의 `bmc`는 다듬는다.
@@ -594,7 +603,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
   - 내보내기에서 비밀을 `secretRef`와 줄인 URL로 바꾸는 것, `minimal`, `GET /manifests` — `manifest-export`
   - 묶음이 앞 선언을 기억하고 비밀을 가리는 것, 가지치기, 같은 비교를 쓰는 드리프트 — `apply-sets`
   - 되돌리기의 통째 비교와 비밀, 이력의 가림 — `config-history`
-  - 종류마다의 칸 검증과 바꿀 수 있는 칸 — 그 종류의 스펙. BMC 비밀번호의 참조는 `hardware-health`, CHAP 비밀의 참조는 `shared-lvm`이 이미 적었고, 원격과
+  - 종류마다의 칸 검증과 바꿀 수 있는 칸 — 그 종류의 스펙. BMC 비밀번호의 참조는 `hardware-health`, CHAP 비밀의 참조는 `shared-lvm`, NVMe 인증 키의 참조는 `san-connect`가 적었고, 원격과
     S3 끝점이 바뀐 참조의 막힘은 `remotes`·`backup-stores`에도 있다. 백업 작업의 바꾸기 본문은 `backup-jobs`에 있다.
   - 메모리 위험 확인의 뜻 — `overcommit`, 하드웨어 바꿈이 곧 적용되는지 다음 재시작인지 — `vm-hotplug`, 별칭 CPU 모델을 고정하는 규칙 — `cpu-models`
   - 알림 대상·영역·원격의 API가 비밀을 다루는 규칙 — `notification-targets`·`auth-realms`·`remotes`

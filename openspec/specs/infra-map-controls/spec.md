@@ -1,6 +1,6 @@
 # infra-map-controls
 
-> 기준 main `79184548` (2026-12-27) · 도메인 web · 계보 계획 70, 75, 77, 80, 82, 101 · 안내서 `docs/guide/web-ui.md#클러스터-지도-화면`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 web · 계보 계획 70, 75, 77, 80, 82, 101 · 안내서 `docs/guide/web-ui.md#클러스터-지도-화면`
 
 ## Purpose
 
@@ -66,7 +66,7 @@
 
 ### Requirement: 포트와 레일의 초점은 네트워크 층을 기억하지 않고 켠다
 
-웹은 `focus`가 포트나 레일이면 네트워크 층을 켜서 그리되 사용자의 층 기억은 바꾸지 않아야 한다(SHALL).
+웹은 포트나 레일의 초점 요청에 네트워크 층을 켜고 포트 요청을 처리할 때에는 그림 보기로 전환하되 사용자가 저장한 층과 보기는 바꾸지 않아야 한다(SHALL).
 
 #### Scenario: 포트를 가리킨 주소
 
@@ -74,6 +74,12 @@
 - **WHEN** `focus=port:n1/eno1`로 맵을 연다
 - **THEN** 네트워크 층이 켜지고 물리 관계를 읽은 뒤 `eno1`의 카드가 뜬다
 - **AND** 브라우저에 기억한 층은 여전히 없고 포트 서랍은 열리지 않는다
+
+#### Scenario: 목록을 저장한 사용자가 포트 주소를 연다
+
+- **GIVEN** 저장한 보기는 `list`이고 물리 관계에 `n1`의 `eno1`이 있다
+- **WHEN** `/?map=1&focus=port:n1/eno1`을 연다
+- **THEN** 그림에서 `n1`의 `eno1` 카드가 보이고 브라우저의 `clusterMap.mode`는 `list`다
 
 #### Scenario: 그 뒤에 층을 끈다
 
@@ -149,7 +155,7 @@
 
 ### Requirement: 확대는 맞춘 크기의 0.25배에서 24배까지다
 
-웹은 맵의 확대를 그림 전체를 맞춘 크기의 0.25배에서 24배 사이로 묶어야 한다(SHALL).
+웹은 맵의 확대를 그림 전체를 맞춘 크기의 0.25배에서 24배 사이로 제한하고 휠로 확대하거나 축소할 때에는 맞춤 여백을 반영해 포인터가 가리키는 점을 유지해야 한다(SHALL).
 
 #### Scenario: 확대 단추
 
@@ -161,6 +167,12 @@
 - **GIVEN** 그림과 상자의 가로세로 비가 같아 맞춤 여백이 없고 현재 배율은 1배다
 - **WHEN** 그림 위에서 픽셀 단위 `deltaY=-100`으로 휠을 굴린다
 - **THEN** 포인터가 가리키는 점을 유지하며 1.35배로 커진다
+
+#### Scenario: 그림 양옆에 맞춤 여백이 있다
+
+- **GIVEN** 원점이 (0, 0)인 100×100 보기를 200×100px 상자 가운데에 맞춰 양옆에 50px씩 남았다
+- **WHEN** 상자 왼쪽 위에서 (75, 50)px인 점을 기준으로 1.35배 확대한다
+- **THEN** 그 위치의 보기 좌표는 확대 전후 모두 (25, 50)이다
 
 #### Scenario: 축소의 한도
 
@@ -181,13 +193,19 @@
 
 ### Requirement: 두 손가락의 간격에 따라 확대하거나 축소한다
 
-웹은 두 번째 손가락이 닿으면 진행 중인 VM 끌기를 취소하고, 두 손가락이 닿은 동안 간격의 변화 비율로 보기를 확대하거나 축소해야 한다(SHALL).
+웹은 두 번째 손가락이 닿으면 진행 중인 VM 끌기를 취소하고, 두 손가락이 닿은 동안 맞춤 여백을 반영한 두 손가락의 중점을 기준으로 간격의 변화 비율만큼 보기를 확대하거나 축소해야 한다(SHALL).
 
 #### Scenario: 두 손가락의 중점
 
 - **GIVEN** 맞춤 여백이 없고 1배인 그림 위에 손가락 둘을 80px 간격으로 댔다
 - **WHEN** 중점을 유지하며 120px로 벌렸다가 60px로 오므린다
 - **THEN** 중점을 기준으로 배율이 1.5배, 0.75배가 된다
+
+#### Scenario: 위아래에 맞춤 여백이 있는 그림의 두 손가락 확대
+
+- **GIVEN** 원점이 (0, 0)인 100×100 보기를 100×200px 상자 가운데에 맞추고 상자 왼쪽 위에서 (20, 75)px와 (60, 75)px에 손가락을 댔다
+- **WHEN** 두 번째 손가락을 (80, 75)px로 움직인다
+- **THEN** 새 중점 (50, 75)px에 해당하는 보기 좌표 (50, 25)를 기준으로 1.5배 확대한다
 
 #### Scenario: 두 번째 손가락을 댔다가 뗀다
 
@@ -878,8 +896,8 @@
 | 포트와 레일의 초점은 네트워크 층을 기억하지 않고 켠다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` | `web/src/clusterMap/ClusterMapPage.test.tsx` | 시험 |
 | 주소가 가리키는 포트나 레일의 초점을 정한다 | `web/src/clusterMap/selection.ts::focusOf` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/layout.ts::portRowShown` `web/src/physical/api.ts::isUnavailable` `web/src/auth/permissions.ts::Permissions` `web/src/api/live.ts::useList` `web/src/clusterMap/data.ts::useClusterMapData` | `web/src/clusterMap/selection.test.ts` | 시험 |
 | 주소의 초점은 한 번만 쓰고 맵은 주소를 고치지 않는다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/pages/DashboardPage.tsx::closeMap` | — | 코드 |
-| 확대는 맞춘 크기의 0.25배에서 24배까지다 | `web/src/components/iso/viewport.ts::zoomAt` `web/src/components/iso/viewport.ts::wheelFactor` `web/src/components/iso/viewport.ts::useIsoViewport` `web/src/clusterMap/MapScene.tsx::MapScene` | `web/src/components/iso/viewport.test.ts` | 시험 |
-| 두 손가락의 간격에 따라 확대하거나 축소한다 | `web/src/components/iso/viewport.ts::useIsoViewport` `web/src/clusterMap/MapScene.tsx::MapScene` | — | 코드 |
+| 확대는 맞춘 크기의 0.25배에서 24배까지다 | `web/src/components/iso/viewport.ts::toView` `web/src/components/iso/viewport.ts::zoomAt` `web/src/components/iso/viewport.ts::wheelFactor` `web/src/components/iso/viewport.ts::useIsoViewport` `web/src/clusterMap/MapScene.tsx::MapScene` | `web/src/components/iso/viewport.test.ts` | 시험 |
+| 두 손가락의 간격에 따라 확대하거나 축소한다 | `web/src/components/iso/viewport.ts::toView` `web/src/components/iso/viewport.ts::zoomAt` `web/src/components/iso/viewport.ts::useIsoViewport` `web/src/clusterMap/MapScene.tsx::MapScene` | — | 코드 |
 | 그림을 끌면 보기가 손을 따라 움직인다 | `web/src/components/iso/viewport.ts::useIsoViewport` `web/src/components/iso/viewport.ts::unitsPerPixel` | `web/src/clusterMap/ClusterMapDrag.test.tsx` `web/src/components/iso/viewport.test.ts` | 시험 |
 | 보기를 움직인 뒤에는 자료가 바뀌어도 다시 맞추지 않는다 | `web/src/components/iso/viewport.ts::useIsoViewport` | — | 코드 |
 | 초점의 기준점이 보기 밖이면 가운데로 옮긴다 | `web/src/clusterMap/MapScene.tsx::moveTo` `web/src/clusterMap/MapScene.tsx::anchorOf` `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/components/iso/viewport.ts::useIsoViewport` | — | 코드 |
@@ -921,8 +939,9 @@
   - `docs/guide/web-ui.md` 915행 노드 동작 — 노드 목록의 행 메뉴와 같은 유지보수 등이 있다. 맵 메뉴는 유지보수를 포함할 수 있고 목록은 주 동작으로 분리한다(`web/src/clusterMap/MapSheet.tsx::NodeSheet` `web/src/nodes/NodesPage.tsx::NodesPage` `web/src/nodes/NodeActions.tsx::items`).
   - `docs/superpowers/specs/2026-11-24-cluster-view-design.md` 10.1절 강조 — 가리킨 노드와 같은 판도 밝힌다. 노드와 그 노드를 통해 연결된 이웃만 강조한다(`web/src/clusterMap/MapScene.tsx::glowStyle`).
 - **시험이 없는 시나리오**(코드로만 확인한 경우와 일부 조건)
+  - 저장한 목록에서 포트 요청을 받으면 그림으로 바뀌고 저장값이 남는 것은 같은 맵을 단독으로 띄워 확인한다. 경보 링크에서 홈 서랍까지 이어지는 전 과정은 시험하지 않았다.
   - 주소 초점에서 이름과 id가 겹치는 경우, 요약 단계 VM·포트, 네트워크 층 다시 끄기, 끊긴 본딩 구성 포트 우선, 물리 자료가 없을 때의 초점 대체.
-  - 확대·축소의 실제 단추·휠 좌표와 0.25배 하한, 쪽 단위, Alt 조합, 마우스 오른쪽 단추와 포인터 취소. 여백 문제는 아래에 별도 기록했다.
+  - 확대·축소의 실제 단추·휠 좌표와 0.25배 하한, 쪽 단위, Alt 조합, 마우스 오른쪽 단추와 포인터 취소. 맞춤 여백이 있을 때의 좌표 변환과 확대는 모의 상자에서 계산을 시험했고 실제 브라우저의 휠과 두 손가락 조작은 확인하지 않았다.
   - 서로 다른 판의 레일 강조, 포인터와 초점의 우선순위, 터치, 자원·위트니스 카드, 경보 세 건 제한, 유령 타일의 카드와 서랍, 화살표와 글이 겹친 경우.
   - VM 목록 검색, 4px 경계와 되돌아온 클릭, 상세 서랍의 휴대폰 경계, Ctrl·⌘ 클릭 및 더블클릭 이벤트의 주소 부호화.
   - 노드 삭제 후 실제 탭 진입점, 숨김 칸이나 띠만 남은 노드 진입, 띠 없는 격자 끝, 포트·레일의 Home·End와 선이 없을 때 이동, 전환 단추에서 대괄호.
@@ -937,12 +956,11 @@
   - 하드웨어 상태의 값 — `hardware-health`. 포트·레일의 상태와 영향, 링크 경보의 맵 주소 — `physical-network`. 네트워크 토폴로지 화면과 그 화면의 `?focus=` — `network-topology`.
   - 노드 상세와 노드 동작 — `nodes`. 경보 화면 — `alerts`. 작업 화면 — `tasks`. 옛 `/cluster/map` 주소와 사이드바 단축키 — `web-shell`. 홈의 노드별 현황 — `home-nodes`.
   - VM 상세·전원·콘솔은 `vm-config`·`vm-power`·`vm-console`, 콜드 이동은 `cold-move`, 노드 유지보수 실행은 `node-maintenance`, 유효 권한은 `effective-permissions`이 다룬다.
-- **남은 의문** — 확대 중심의 계산 외에는 코드로만 확인했고 재현하지 않았다.
+- **남은 의문** — 코드로만 확인했고 재현하지 않았다.
   - 결함 의심: 거르기로 사라진 주소 대상 — 판 선택이나 꺼진 VM 감추기로 없어진 대상을 찾지 못해도 요청을 처리한 것으로 친다. 접힌 VM은 펼쳐 주지만 거른 대상은 안내도 재시도도 없다(`web/src/clusterMap/InfraMap.tsx::filterModel` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/selection.ts::focusOf`). 코드로만 확인, 재현하지 않음.
-  - 결함 의심: 목록으로 시작한 주소 초점 — 저장한 목록 보기에서는 focus 대상에 초점이 가지 않는다. 경보에서 포트를 직접 가리켜도 요청을 그림만 받는다(`web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/MapList.tsx::MapList` `web/src/tasks/target.ts::alertHref`). 코드로만 확인, 재현하지 않음.
+  - `Q-1937`의 남은 범위 — 포트 이외의 주소 초점은 저장한 목록 보기에서 대상을 가리키지 않는다. 노드·VM은 목록에도 있지만 `focusRequest`는 그림만 받고 레일은 목록에 없다. 앵커 — `web/src/clusterMap/InfraMap.tsx::InfraMapBody`, `web/src/clusterMap/MapList.tsx::MapList`.
   - 결함 의심: 대기 노드의 서랍 표시 — 대기 중이고 online이 거짓인 노드의 미리 보기가 오프라인으로 표시된다. 같은 노드의 그림·카드·목록은 대기로 표시한다(`web/src/nodes/NodePeek.tsx::NodePeek` `web/src/clusterMap/MapCard.tsx::NodeCard` `web/src/clusterMap/MapList.tsx::nodeState`). 코드로만 확인, 재현하지 않음.
   - 결함 의심: 더블클릭의 두 번째 입력 — 첫 클릭이 즉시 서랍과 화면을 덮는 배경을 열어 두 번째 클릭이 그림에 닿지 않을 수 있다. 안내서 920행과 설계 10.2절은 서랍 없이 상세로 이동한다고 적었다(`web/src/clusterMap/MapScene.tsx::MapScene` `web/src/components/ui/sheet.tsx::SheetOverlay`). 코드로만 확인, 재현하지 않음.
-  - 결함 의심: 맞춤 여백이 있는 확대 중심 — 임시 Vitest 계산으로 재현 확인. 100×100 보기를 200×100px에 맞추고 x=75에서 휠 −100px로 1.35배 확대하면 원래 점의 x가 70.625px로 이동한다. 100×100px에서는 75px를 유지한다. 브라우저 실측은 하지 않았다. 포인터를 보기 좌표로 바꿀 때 SVG 맞춤 여백을 빼지 않는다. 두 손가락 중점도 같은 변환을 쓰지만 재현은 휠만 했다(`web/src/components/iso/viewport.ts::useIsoViewport` `web/src/clusterMap/MapScene.tsx::toPixel`).
   - 결함 의심: 꺼진 추천 층의 강조 — 추천 층을 꺼도 추천만으로 이어진 이웃을 강조한다. 그림과 목록은 해당 추천을 제외하지만 강조는 모든 선을 본다(`web/src/clusterMap/MapScene.tsx::glowStyle` `web/src/clusterMap/MapScene.tsx::MapScene`). 코드로만 확인, 재현하지 않음.
   - 결함 의심: 사라진 타일의 Enter — 타일이 없어지면 노드를 강조하면서도 Enter는 이전 VM의 열쇠를 쓸 수 있다. 노드가 사라진 경우에도 새 탭 진입점과 내부 초점이 어긋날 수 있다(`web/src/clusterMap/MapScene.tsx::MapScene` `web/src/clusterMap/MapScene.tsx::onKey`). 코드로만 확인, 재현하지 않음.
   - 결함 의심: 맵 목록이 두 개일 때의 복귀 — 화살표 단추가 사라지면 문서 첫 맵 목록에서 복귀할 대상을 찾는다. 홈 맵과 넓은 서랍이 모두 목록이면 뒤쪽 홈 단추가 선택될 수 있다(`web/src/clusterMap/InfraMap.tsx::resolveReturn` `web/src/pages/DashboardPage.tsx::DashboardPage` `web/src/dashboard/NodesOverview.tsx::NodesOverview` `web/src/dashboard/HomeMap.tsx::HomeMap`). 코드로만 확인, 재현하지 않음.

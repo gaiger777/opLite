@@ -1,6 +1,6 @@
 # shared-disks
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 storage · 계보 계획 121, 177 · 안내서 `docs/guide/storage.md#공유-디스크여러-vm이-함께-쓰기`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 storage · 계보 계획 121, 177 · 안내서 `docs/guide/storage.md#공유-디스크여러-vm이-함께-쓰기`
 
 ## Purpose
 
@@ -13,7 +13,13 @@
 ### Requirement: 공유를 바꾸면 볼륨과 붙은 VM의 디스크 줄이 함께 바뀐다
 
 API는 `PUT /volumes/{key}/shared`의 검사를 모두 지나면 볼륨의 `spec.shared`와 그 볼륨을 쓰는 VM의 디스크 줄 `shared`를 요청 값으로 쓰고
-200과 바뀐 볼륨으로 답해야 한다(SHALL).
+200과 볼륨으로 답하되, 변경 없이 성공할 때도 암호화 정보에서 `wrapped`와 `nonce`를 빼야 한다(SHALL).
+
+#### Scenario: 이미 공유 중인 암호화 볼륨의 공유를 유지하거나 끈다
+
+- **GIVEN** 저장된 볼륨의 `shared`가 참이고 암호화 정보에 `kek_id`와 감싼 키, 논스가 있다
+- **WHEN** 차례로 `true`와 `false`를 보낸다
+- **THEN** 두 응답 모두 200이고 `kek_id`는 남지만 감싼 키와 논스 값은 없다
 
 #### Scenario: 붙지 않은 볼륨을 공유로 바꾼다
 
@@ -483,7 +489,7 @@ CLI의 `volume create --shared`는 `--format`이 없으면 풀의 기본 형식 
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 공유를 바꾸면 볼륨과 붙은 VM의 디스크 줄이 함께 바뀐다 | `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` | — | 코드 |
+| 공유를 바꾸면 볼륨과 붙은 VM의 디스크 줄이 함께 바뀐다 | `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` `crates/orbivisor-api/src/shared_disks.rs::redacted` | `crates/orbivisor-api/tests/disk_move.rs::changing_sharing_does_not_show_the_wrapped_key` | 시험 |
 | 이미 그 값이면 쓰지 않는다 | `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` | — | 코드 |
 | 공유 풀의 평문 raw 디스크만 공유한다 | `crates/orbivisor-types/src/storage.rs::shared_volume_problem` `crates/orbivisor-types/src/storage.rs::is_shared` `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` `crates/orbivisor-api/src/volumes.rs::check_new_volume` | — | 코드 |
 | 볼륨은 처음부터 공유로 만들 수 있다 | `crates/orbivisor-api/src/volumes.rs::check_new_volume` `crates/orbivisor-api/src/volumes.rs::check_source` `crates/orbivisor-api/src/volumes.rs::create_volume` | — | 코드 |
@@ -538,6 +544,7 @@ CLI의 `volume create --shared`는 `--format`이 없으면 풀의 기본 형식 
     실패해 `failed`로 남은 VM은 웹이 꺼진 것으로, 서버가 켜진 것으로 본다(남은 의문). 떼는 중인 디스크만 쥔 켜진 VM은 웹이 세지 않아 메뉴는
     열려 있고 서버가 409 `vm_running`으로 거절한다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 공유 변경 응답 시험은 두 경로의 키 가림을 본다. VM 디스크 줄 동기화와 감사 문구는 이 시험에서 확인하지 않는다.
   - 둘 이상의 VM이 쓰는 동안은 공유를 끄지 않는다: "하나만 남았다".
   - 다른 VM이 쓰는 공유 볼륨은 그 VM들의 디스크 권한도 있어야 다룬다: "복원 세션". 나머지 거절도 시험은 403과 404를 모두 통과시키며,
     403으로 정해지는 것은 코드로 확인했다.
@@ -614,8 +621,6 @@ CLI의 `volume create --shared`는 `--format`이 없으면 풀의 기본 형식 
   - 결함 의심: 켜기에 실패해 phase가 `failed`로 남은 꺼진 VM을 켜진 것으로 본다. 지금 동작 — 공유 켜기·끄기는 409 `vm_running`, 늘리기는 409
     `shared_disk`다. 의심하는 까닭 — `is_stopped`와 웹은 `failed`를 꺼짐으로 본다. 앵커 — `crates/orbivisor-api/src/shared_disks.rs::running`,
     `crates/orbivisor-api/src/volumes.rs::resize_volume`, `crates/orbivisor-api/src/vms.rs::is_stopped`.
-  - 결함 의심: 암호화 볼륨에 `{"shared": false}`를 보내면 `PUT /volumes/{key}/shared`의 답에 감싼 키가 나간다. 자세한 것은 `disk-encryption`의
-    남은 의문에 있다. 앵커 — `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared`.
   - 핫플러그로 뗀 뒤와 마이그레이션을 보낸 뒤의 정리는 같은 노드의 다른 VM이 공유 볼륨을 쓰는지 보지 않고 비활성화를 부른다
     (`crates/orbivisor-api/src/tasks/hotplug.rs::deactivate`, `crates/orbivisor-api/src/incoming.rs::deactivate_disks`). reconciler는 본다. 다른
     QEMU가 LV를 열고 있으면 비활성화가 실패하고 경고만 남을 것으로 보이지만 확인하지 못했다. reconciler도 다른 VM의 스펙만 보므로, 스펙에서

@@ -1,6 +1,6 @@
 # storage-pools
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 storage · 계보 계획 2, 15, 16, 17, 18, 21, 116 · 안내서 `docs/guide/storage.md#스토리지-풀과-nfs`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 storage · 계보 계획 2, 15, 16, 17, 18, 21, 116, 181 · 안내서 `docs/guide/storage.md#스토리지-풀과-nfs`
 
 ## Purpose
 
@@ -98,7 +98,7 @@ API는 풀 만들기를 만들 자리의 `storage.config`와 루트의 `cluster.
 - **GIVEN** 풀 `pool-a`가 든 폴더의 `storage.config`만 가진 사용자다
 - **WHEN** `{"backups": true}`를 보내거나 빈 `pool-a`를 지운다
 - **THEN** 바꾸기는 200, 지우기는 204다(`cluster.admin`은 필요 없다)
-- **AND** `shared` 바꾸기, `wipe_on_delete` 낮추기, `iscsi_chap`·`iscsi_portals` 바꾸기에는 루트 `cluster.admin`도 든다
+- **AND** `shared` 바꾸기, `wipe_on_delete` 낮추기, `iscsi_chap`·`iscsi_portals`·`nvme_auth`·`nvme_portals` 바꾸기에는 루트 `cluster.admin`도 든다
 
 ### Requirement: 읽을 수 있는 풀만 보인다
 
@@ -118,8 +118,8 @@ API는 `GET /storage-pools`에서 사용자가 읽을 수 있는 풀만 돌려�
 
 ### Requirement: 바꾸기는 정한 칸만 받는다
 
-API는 `PATCH /storage-pools/{key}`에서 `shared`, `backups`, `backup_lock_days`, `wipe_on_delete`, `iscsi_chap`, `iscsi_portals`만 받고, 다른
-칸이 있거나 하나도 적지 않은 요청은 400 `invalid_request`로 거절해야 한다(SHALL).
+API는 `PATCH /storage-pools/{key}`에서 `shared`, `backups`, `backup_lock_days`, `wipe_on_delete`, `iscsi_chap`, `iscsi_portals`, `nvme_auth`, `nvme_portals`만 받고,
+다른 칸이 있거나 하나도 적지 않은 요청은 400 `invalid_request`로 거절해야 한다(SHALL).
 
 #### Scenario: 쓸 노드를 바꾼다
 
@@ -133,7 +133,7 @@ API는 `PATCH /storage-pools/{key}`에서 `shared`, `backups`, `backup_lock_days
 
 #### Scenario: 같은 값
 
-- **GIVEN** 풀의 `shared`가 `true`다
+- **GIVEN** 디렉터리 풀의 `shared`가 `true`다
 - **WHEN** `{"shared": true}`를 보낸다
 - **THEN** 200이고 `revision`이 바뀌지 않는다
 
@@ -546,10 +546,16 @@ CLI의 `pool create`는 `--path`·`--nfs`·`--lvm-thin`·`--zfs`·`--rbd`·`--lv
 - **WHEN** 종류 없이, `--path`와 `--nfs`를 함께, `--nfs`와 `--shared`를 함께, `--lvm-thin`과 `--backups`를 함께 준다
 - **THEN** 모두 인자 오류로 끝난다
 
+#### Scenario: NVMe/TCP 접속을 지정한다
+
+- **WHEN** `pool create fast --lvm-shared vg1 --nvme-portal san-a --nvme-nqn nqn.example`을 부른다
+- **THEN** `spec.backend.nvme`로 `{"portals":["san-a"],"nqn":"nqn.example"}`을 보낸다
+- **AND** `--lvm-shared` 대신 `--path`를 주거나 iSCSI 접속도 함께 주면 풀 만들기 요청을 보내지 않는다
+
 ### Requirement: CLI는 노드마다 풀이 준비됐는지 보인다
 
-CLI의 `pool list`는 풀마다 `NAME KIND LOCATION NODES READY`를, `pool get`은 풀의 값과 노드별 `NODE READY SIZE AVAILABLE ERROR`(iSCSI 풀은 ERROR
-앞에 `INITIATOR SESSIONS`도)를 보이고, READY는 온라인이면서 준비된 노드만 세야 한다(SHALL).
+CLI의 `pool list`는 풀마다 `NAME KIND LOCATION NODES READY`를, `pool get`은 풀의 값과 노드별 `NODE READY SIZE AVAILABLE ERROR`(ERROR 앞에
+iSCSI는 `INITIATOR SESSIONS`, NVMe/TCP는 `HOST NQN`과 `PATHS`도)를 보이고, READY는 온라인이면서 준비된 노드만 세야 한다(SHALL).
 
 #### Scenario: 다섯 노드의 NFS 풀
 
@@ -569,6 +575,13 @@ CLI의 `pool list`는 풀마다 `NAME KIND LOCATION NODES READY`를, `pool get`�
 - **WHEN** `pool set nas --no-shared --backups false`나 `pool delete nas`를 부른다
 - **THEN** `pool set`은 준 값만 `PATCH`로 보내고 `pool delete`는 `DELETE`를 부른다(`pool`의 모든 명령은 같은 API를 쓴다)
 - **AND** `pool set`에 바꿀 값을 하나도 주지 않거나 `--shared`와 `--no-shared`를 함께 주면 요청 없이 인자 오류로 끝난다
+
+#### Scenario: NVMe/TCP 경로 조회와 변경
+
+- **WHEN** NVMe/TCP 풀 `fast`의 경로가 둘이고 하나가 끊긴 상태에서 `pool get fast`를 부른다
+- **THEN** 노드의 `PATHS`에는 `san-a live, san-b down`처럼 포털과 상태가 쌍으로 나온다
+- **AND** `pool set fast --nvme-portal san-a --no-nvme-auth`는 `{"nvme_portals":["san-a"],"nvme_auth":null}`을 보낸다
+- **AND** 키를 바꿀 때는 `--nvme-key-file`과 선택한 `--nvme-mutual-key-file`을 읽어 `nvme_auth`에 담는다
 
 #### Scenario: JSON 출력
 
@@ -669,7 +682,7 @@ CLI의 `pool list`는 풀마다 `NAME KIND LOCATION NODES READY`를, `pool get`�
 - **GIVEN** 백업을 담는 NFS 풀 `nas`의 내보내기가 `/srv/vm`이다
 - **WHEN** 관리자가 `nas`와 비슷하게 만든다
 - **THEN** 이름은 `nas-2`이고 종류·서버·쓸 노드·백업 표시는 그대로 채우며 내보내기 경로는 비운다
-- **AND** 다른 종류에서는 디렉터리 경로, thin pool, ZFS 데이터셋, RBD 네임스페이스, 공유 VG, CHAP 비밀을 비운다
+- **AND** 다른 종류에서는 디렉터리 경로, thin pool, ZFS 데이터셋, RBD 네임스페이스, 공유 VG, CHAP 비밀과 NVMe 키를 비운다
 
 ### Requirement: Terraform은 풀을 읽기만 한다
 
@@ -689,8 +702,8 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
 
 ### Requirement: 선언형 적용은 풀의 바꿀 수 있는 칸만 바꾼다
 
-선언형 적용은 이미 있는 풀에서 `shared`·`backups`·`backup_lock_days`·`wipe_on_delete`와 iSCSI의 CHAP·추가 포털만 바꾸고, `nodes`나 `backend`의 다른 값이
-다른 `StoragePool` 매니페스트는 코드 `immutable`인 문제로 막아야 한다(SHALL).
+선언형 적용은 이미 있는 풀에서 `shared`·`backups`·`backup_lock_days`·`wipe_on_delete`, iSCSI의 CHAP·추가 포털, NVMe의 인증·포털만 바꾸고,
+`nodes`나 `backend`의 다른 값이 다른 `StoragePool` 매니페스트는 코드 `immutable`인 문제로 막아야 한다(SHALL).
 
 #### Scenario: 백업 표시를 바꾼다
 
@@ -702,6 +715,11 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
 
 - **WHEN** `backend.path`를 `/elsewhere`로 바꾼 매니페스트로 계획한다
 - **THEN** 막힌 단계 하나이고 문제의 코드는 `immutable`이다
+
+#### Scenario: NVMe의 서브시스템을 바꾼다
+
+- **WHEN** 내보낸 풀의 `backend.nvme.nqn`만 `nqn.other`로 바꿔 계획한다
+- **THEN** `immutable` 문제가 있다
 
 #### Scenario: 노드 이름
 
@@ -716,7 +734,7 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
 | 공유 여부는 백엔드가 정한다 | `crates/orbivisor-api/src/resources.rs::check_pool_spec` | `crates/orbivisor-api/tests/pools.rs::nfs_pools_are_always_shared` `crates/orbivisor-api/tests/pools.rs::lvm_thin_pools_are_node_local_and_hold_raw_volumes` `crates/orbivisor-api/tests/pools.rs::zfs_pools_are_node_local_and_hold_raw_volumes` `crates/orbivisor-api/tests/pools.rs::rbd_pools_are_always_shared_and_hold_raw_volumes` | 시험 |
 | 만들기는 클러스터 관리자가, 바꾸기와 지우기는 그 풀의 storage.config로 한다 | `crates/orbivisor-api/src/resources.rs::create_pool` `crates/orbivisor-api/src/resources.rs::require_host_admin` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/permissions.rs::host_pools_and_bridges_need_cluster_admin` `crates/orbivisor-api/tests/auth.rs::roles_limit_what_users_can_do` `crates/orbivisor-api/tests/pools.rs::patch_changes_shared_of_dir_pools` | 시험 |
 | 읽을 수 있는 풀만 보인다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/resources.rs::lookup` | `crates/orbivisor-api/tests/workspaces.rs::one_workspace_one_grant_covers_every_kind` `crates/orbivisor-api/tests/shared_resources.rs::space_members_use_shared_networks_pools_and_templates` | 시험 |
-| 바꾸기는 정한 칸만 받는다 | `crates/orbivisor-api/src/resources.rs::patch_pool` `crates/orbivisor-api/src/resources.rs::PoolPatch` | `crates/orbivisor-api/tests/pools.rs::patch_changes_shared_of_dir_pools` | 시험 |
+| 바꾸기는 정한 칸만 받는다 | `crates/orbivisor-api/src/resources.rs::patch_pool` `crates/orbivisor-api/src/resources.rs::PoolPatch` | `crates/orbivisor-api/tests/pools_nvme.rs::nvme_keys_are_write_only_and_can_be_replaced` `crates/orbivisor-api/tests/pools.rs::patch_changes_shared_of_dir_pools` | 시험 |
 | 디렉터리 풀의 공유 여부만 클러스터 관리자가 바꾼다 | `crates/orbivisor-api/src/resources.rs::patch_pool` | `crates/orbivisor-api/tests/pools.rs::patch_changes_shared_of_dir_pools` `crates/orbivisor-api/tests/permissions.rs::host_pools_and_bridges_need_cluster_admin` | 시험 |
 | 볼륨을 다른 노드에서 쓰는 풀은 로컬로 되돌리지 않는다 | `crates/orbivisor-api/src/resources.rs::patch_pool` `crates/orbivisor-api/src/resources.rs::check_pool_local` | `crates/orbivisor-api/tests/pools.rs::patch_to_local_needs_vms_on_their_volume_nodes` | 시험 |
 | 백업 풀 표시는 파일 풀에만 하고 백업이 남은 동안 지킨다 | `crates/orbivisor-api/src/resources.rs::patch_pool` `crates/orbivisor-api/src/backups.rs::check_no_backups` `crates/orbivisor-types/src/storage.rs::StoragePoolSpec` | `crates/orbivisor-api/tests/pools.rs::only_dir_and_nfs_pools_can_store_backups` `crates/orbivisor-api/tests/backups.rs::pools_holding_backups_stay` | 시험 |
@@ -735,13 +753,13 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
 | 마운트되지 않았거나 응답하지 않는 파일 풀의 작업은 다시 시도할 오류로 끝난다 | `crates/orbivisor-driver/src/storage.rs::check_pool_root` `crates/orbivisor-driver/src/storage.rs::pool_dir` `crates/orbivisor-driver/src/storage.rs::on_pool` `crates/orbivisor-driver/src/storage.rs::FS_TIMEOUT` | `crates/orbivisor-driver/src/storage.rs::nfs_pool_is_mounted_only_when_mountinfo_lists_it` `crates/orbivisor-driver/src/storage.rs::unmounted_nfs_pool_is_refused_everywhere` `crates/orbivisor-driver/src/storage.rs::missing_volume_on_a_pool_unmounted_meanwhile_is_not_mounted` `crates/orbivisor-driver/src/storage.rs::stuck_pool_calls_time_out` `crates/orbivisor-reconciler/tests/resolve.rs::refuses_nfs_volumes_until_mounted` | 시험 |
 | 준비되지 않은 풀의 VM은 끄지 않고 기다린다 | `crates/orbivisor-reconciler/src/resolve.rs::usable_pool` `crates/orbivisor-reconciler/src/worker.rs::start` | `crates/orbivisor-reconciler/tests/reconcile.rs::unavailable_pool_is_retried_without_powering_off` `crates/orbivisor-reconciler/tests/resolve.rs::refuses_pools_this_node_reports_not_ready` | 시험 |
 | 풀 사용률이 문턱을 넘으면 경보가 울린다 | `crates/orbivisor-types/src/alert.rs::observe_pool` `crates/orbivisor-api/src/alerts/engine.rs::observe` | `crates/orbivisor-api/tests/alerts.rs::pool_usage_and_maintenance` `crates/orbivisor-types/src/alert.rs::reads_metrics_from_samples` `crates/orbivisor-types/src/alert.rs::validates_rules` | 시험 |
-| CLI로 풀을 만들 때 종류를 하나만 고른다 | `crates/orbivisorctl/src/cli.rs::PoolCreate` `crates/orbivisorctl/src/cli.rs::pool_create_body` | `crates/orbivisorctl/src/cli.rs::parses_pool_create_commands` `crates/orbivisorctl/src/cli.rs::parses_lvm_thin_pool_create` `crates/orbivisorctl/src/cli.rs::pool_create_sends_the_backend` `crates/orbivisorctl/src/cli.rs::pool_create_marks_backup_pools` | 시험 |
-| CLI는 노드마다 풀이 준비됐는지 보인다 | `crates/orbivisorctl/src/cli.rs::pool_row` `crates/orbivisorctl/src/cli.rs::pool_node_rows` `crates/orbivisorctl/src/cli.rs::pool_iscsi_node_rows` `crates/orbivisorctl/src/cli.rs::describe_pool` `crates/orbivisorctl/src/cli.rs::PoolSet` `crates/orbivisorctl/src/cli.rs::pool_set_body` | `crates/orbivisorctl/src/cli.rs::pool_list_and_details_show_each_node` `crates/orbivisorctl/src/cli.rs::pool_get_shows_iscsi_initiators_and_sessions` `crates/orbivisorctl/src/cli.rs::parses_pool_set` | 시험 |
+| CLI로 풀을 만들 때 종류를 하나만 고른다 | `crates/orbivisorctl/src/cli.rs::PoolCreate` `crates/orbivisorctl/src/cli.rs::pool_create_body` `crates/orbivisorctl/src/cli.rs::run_cli` `crates/orbivisorctl/src/san.rs::NvmeArgs` | `crates/orbivisorctl/src/cli.rs::parses_pool_create_commands` `crates/orbivisorctl/src/cli.rs::parses_lvm_thin_pool_create` `crates/orbivisorctl/src/cli.rs::pool_create_sends_the_backend` `crates/orbivisorctl/src/cli.rs::pool_create_marks_backup_pools` | 시험 |
+| CLI는 노드마다 풀이 준비됐는지 보인다 | `crates/orbivisorctl/src/cli.rs::pool_row` `crates/orbivisorctl/src/cli.rs::pool_node_rows` `crates/orbivisorctl/src/cli.rs::pool_iscsi_node_rows` `crates/orbivisorctl/src/cli.rs::describe_pool` `crates/orbivisorctl/src/cli.rs::PoolSet` `crates/orbivisorctl/src/cli.rs::pool_set_body` `crates/orbivisorctl/src/cli.rs::pool_nvme_node_rows` `crates/orbivisorctl/src/cli.rs::run_cli` `crates/orbivisorctl/src/san.rs::NvmeAuthArgs` | `crates/orbivisorctl/src/cli.rs::pool_list_and_details_show_each_node` `crates/orbivisorctl/src/cli.rs::pool_get_shows_iscsi_initiators_and_sessions` `crates/orbivisorctl/src/cli.rs::parses_pool_set` | 시험 |
 | 웹 화면은 할 수 있는 동작만 보인다 | `web/src/storage/PoolsPage.tsx::PoolsPage` `web/src/storage/PoolSheet.tsx::PoolSettings` `web/src/storage/create/pool.ts::poolErrors` | `web/src/storage/PoolsPage.test.tsx` | 시험 |
 | 웹 목록은 노드마다의 풀 상태를 하나로 모아 보인다 | `web/src/storage/pools.ts::poolHealth` `web/src/storage/pools.ts::poolCapacity` `web/src/storage/pools.ts::fullestCapacity` `web/src/storage/PoolsPage.tsx::HEALTH_RANK` | `web/src/storage/PoolsPage.test.tsx` `web/src/storage/pools.test.ts` | 시험 |
-| 웹은 새 풀의 종류를 권하고 베껴 만들 때 자리는 비운다 | `web/src/storage/kinds/kinds.ts::recommend` `web/src/storage/kinds/KindGuide.tsx::KindGuide` `web/src/storage/create/pool.ts::poolFormFrom` | `web/src/storage/kinds/kinds.test.ts` `web/src/storage/kinds/KindGuide.test.tsx` `web/src/storage/PoolsPage.test.tsx` | 시험 |
+| 웹은 새 풀의 종류를 권하고 베껴 만들 때 자리는 비운다 | `web/src/storage/kinds/kinds.ts::recommend` `web/src/storage/kinds/KindGuide.tsx::KindGuide` `web/src/storage/create/pool.ts::poolFormFrom` | `web/src/storage/create/pool.test.ts` `web/src/storage/kinds/kinds.test.ts` `web/src/storage/kinds/KindGuide.test.tsx` `web/src/storage/PoolsPage.test.tsx` | 시험 |
 | Terraform은 풀을 읽기만 한다 | `terraform/internal/datasources/datasources.go::storagePool` `terraform/internal/datasources/datasources.go::poolModel` | `terraform/internal/provider/acc_test.go::TestAccDataSources` | 시험 |
-| 선언형 적용은 풀의 바꿀 수 있는 칸만 바꾼다 | `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::PoolAdapter` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::fixed_backend` | `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` | 시험 |
+| 선언형 적용은 풀의 바꿀 수 있는 칸만 바꾼다 | `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::PoolAdapter` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::fixed_backend` | `crates/orbivisor-api/tests/pools_nvme.rs::declarative_keeps_nvme_keys_by_reference` `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` | 시험 |
 
 ## 확인 메모
 
@@ -750,6 +768,7 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
     NFS, 노드가 알리는 풀 상태를 더했다.
   - 계획 16(LVM-thin)·17(ZFS)·18(Ceph RBD)이 블록 백엔드를 하나씩 더했다. 계획 21이 디렉터리 풀의 `shared` 바꾸기를, 계획 116이 웹의 스토리지
     종류 안내를 더했다.
+  - 계획 181(`docs/superpowers/specs/2026-12-28-plan181-san-connect-design.md` §3·§5)이 공유 LVM 풀에 NVMe/TCP 접속과 인증 변경을 더했다.
 - **실기 확인**: 계획 15~18·21에서 "실기"·"미확인"으로 찾아 "실기 미확인"이라고 밝힌 동작은 없었다(통독하지는 않았다). 계획 15~18은 실제
   NFS·LVM·ZFS·Ceph 시험을 Linux CI에서 돌린다고 적었다. 이 스펙을 쓰며 시험을 돌리지는 않았다.
 - **문서와 코드의 차이**:
@@ -767,7 +786,7 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 백엔드 값은 만들 때 검사한다: "없는 노드".
   - 만들기는 클러스터 관리자가, 바꾸기와 지우기는 그 풀의 storage.config로 한다: "폴더를 적지 않은 위임 사용자"(시험은 다른 종류의 리소스로
-    `folder_required`를 본다), 위임 사용자의 풀 지우기 204.
+    `folder_required`를 본다), 위임 사용자의 풀 지우기 204, NVMe 접속 변경의 추가 권한.
   - 읽을 수 있는 풀만 보인다: 읽을 수 없는 풀 하나를 조회한 404(시험은 VM·네트워크의 404와 풀의 목록만 본다).
   - 바꾸기는 정한 칸만 받는다: "If-Match 없이 겹친 바꾸기".
   - 볼륨을 다른 노드에서 쓰는 풀은 로컬로 되돌리지 않는다: "쓰는 사이에 VM이 옮겨 갔다".
@@ -783,13 +802,14 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
   - 작은 용량 변화는 노드 상태를 다시 쓰지 않는다: "자료 크기를 적는 풀"에서 5분 간격, 공유 디렉터리 풀을 재지 않는 것, 하드 링크.
   - 마운트되지 않았거나 응답하지 않는 파일 풀의 작업은 다시 시도할 오류로 끝난다: 30초라는 값(시험은 짧은 제한으로 본다).
   - 풀 사용률이 문턱을 넘으면 경보가 울린다: 공유 풀을 노드 하나만 판정하는 것, "준비되지 않은 로컬 풀"의 준비되지 않은 쪽.
-  - CLI로 풀을 만들 때 종류를 하나만 고른다: NFS 풀에서 `shared`를 보내지 않는 것.
-  - CLI는 노드마다 풀이 준비됐는지 보인다: `pool delete`, "JSON 출력".
+  - CLI로 풀을 만들 때 종류를 하나만 고른다: NFS 풀에서 `shared`를 보내지 않는 것, "NVMe/TCP 접속을 지정한다".
+  - CLI는 노드마다 풀이 준비됐는지 보인다: `pool delete`, "JSON 출력", "NVMe/TCP 경로 조회와 변경".
   - 웹 화면은 할 수 있는 동작만 보인다: "지우기 방법을 모르는 노드가 있다"의 설정 탭 쪽.
   - 웹은 새 풀의 종류를 권하고 베껴 만들 때 자리는 비운다: "비슷하게 만들기"의 NFS가 아닌 종류.
   - Terraform은 풀을 읽기만 한다: "없는 풀", null인 `backup_lock_days`.
   - 선언형 적용은 풀의 바꿀 수 있는 칸만 바꾼다: `nodes`가 다른 매니페스트.
 - **다루지 않는 것**:
+  - NVMe/TCP 대상 검사·접속·인증, LUN 찾기와 공유 VG 만들기, 경로 경보 — `san-connect`
   - 공유 LVM의 준비·iSCSI·CHAP·잠금과 `pool get`의 iSCSI·VG 열 — `shared-lvm`
   - 볼륨 만들기, `wipe_on_delete`가 실제로 지우는 방식, 볼륨 Task의 노드 고르기 — `volumes`
   - 기능 `volume-wipe`를 모르는 노드가 있으면 `none`이 아닌 `wipe_on_delete`를 409 `cluster_upgrading`으로 거절하는 것 — `volumes`

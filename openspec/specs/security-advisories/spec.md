@@ -1,6 +1,6 @@
 # security-advisories
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 lifecycle · 계보 계획 143 · 안내서 `docs/guide/patching.md#알려진-취약점-보기`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 lifecycle · 계보 계획 143 · 안내서 `docs/guide/patching.md#알려진-취약점-보기`
 
 ## Purpose
 
@@ -289,7 +289,7 @@ CLI의 `node get`과 웹의 노드 개요는 노드 상태에 `components`가 �
 
 - **GIVEN** 노드가 `redb`·`kernel`·`qemu`·`orbivisord`의 판을 알렸다
 - **WHEN** 노드 개요를 연다
-- **THEN** "구성 요소 판" 카드에 orbivisord, QEMU, 커널, redb 차례로 판이 나온다
+- **THEN** "구성 요소 버전" 카드에 orbivisord, QEMU, 커널, redb 차례로 판이 나온다
 
 #### Scenario: 알리지 않은 노드
 
@@ -606,7 +606,7 @@ CLI는 `--output json`이 아니면 `advisories import`와 `advisories list`에 
   - 설계 143-5 "대조" — 리더가 권고와 노드 판을 맞춰 `GET /advisories/findings`로 낸다 — 요청을 받은 노드가 자기 저장소로 그때그때 센다. 리더가 세는 것은 경보뿐이다
     (`crates/orbivisor-api/src/advisories.rs::get_advisory_findings`). `docs/guide/patching.md` "알려진 취약점 보기"의 "가져오면 리더가 노드 판과 견준다"는 경보에 대해서는 맞는 말이라 차이로 세지 않았다.
   - 설계 143-5와 계획 Task 9 — 웹에 절차서로 가는 "올리기 방법" 링크 — 링크가 아니라 절차를 적은 말풍선이고 안내서의 경로를 글로 보인다(`web/src/security/AdvisoriesCard.tsx::HowTo`).
-  - `docs/guide/patching.md` "알려진 취약점 보기" — 노드 개요의 "구성 요소" 카드 — 화면의 제목은 "구성 요소 판"이다(`web/src/i18n/ko.json`).
+  - `docs/guide/patching.md` "알려진 취약점 보기" — 노드 개요의 "구성 요소" 카드 — 화면의 제목은 "구성 요소 버전"이다(`web/src/i18n/ko.json`).
 - **계약 목록에 없는 오류 코드**: 400 `bad_signature`·`advisories_too_large`·`invalid_advisories`는 코드에 있고 응답으로 나가지만 `contracts/error-codes.tsv`에는 없다. 가져오기가 코드를 `match`로 고른 변수로 넘겨
   추출 도구가 잡지 못한다(`crates/orbivisor-api/src/advisories.rs::import_advisories`). 같은 일을 모은 대장 줄은 `Q-676`이다.
 - **시험이 없는 시나리오**(시험은 돌리지 않고 본문만 읽었다):
@@ -694,4 +694,4 @@ CLI는 `--output json`이 아니면 `advisories import`와 `advisories list`에 
     나온다고 한 `advisories.json`을 싣는 단계도 없다(손으로 부르는 서명 스크립트만 있다). 저장소 밖의 릴리스 과정은 모른다. 대장 `Q-317`과 뿌리가 같다. 앵커 —
     `crates/orbivisor-types/src/advisory.rs::RELEASE_PUBLIC_KEY_HEX`, `.github/actions/build-deb/action.yml`.
   - 이미 대장에 있는 것: 권한 플러그인을 쓰면 루트 권한을 스스로 보지 않는 경로가 로그인만으로 열리는 것 — `Q-777`(`effective-permissions`). 이 스펙의 API 셋도 처리기에서 권한을 보지 않고 경로표에만 기댄다. 내장 규칙에서는 생기지
-    않고 제품 코드에 플러그인을 끼우는 곳은 없다. 섞인 동안 리더였던 새 판 프로세스가 `default-security-advisory`를 깔지 않는 때 — `Q-890`(`alert-defaults`). 기본 규칙 표에 이 규칙이 없는 것 — `D-135`.
+    않고 제품 코드에 플러그인을 끼우는 곳은 없다. `default-security-advisory`의 지연 공지 누락 수정 — `Q-890`(`alert-defaults`). 기본 규칙 표에 이 규칙이 없는 것 — `D-135`.

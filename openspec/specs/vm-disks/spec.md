@@ -1,6 +1,6 @@
 # vm-disks
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 54, 88, 177 · 안내서 `docs/guide/vms.md#vm-무중단-유형-변경`, `docs/guide/kubernetes.md#csi-storageclass스냅샷`, `docs/guide/ft.md`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 compute · 계보 계획 54, 88, 177 · 안내서 `docs/guide/vms.md#vm-무중단-유형-변경`, `docs/guide/kubernetes.md#csi-storageclass스냅샷`, `docs/guide/ft.md`
 
 ## Purpose
 
@@ -766,6 +766,7 @@ CLI는 `vm disk` 아래 `vm disk add`와 `vm disk remove`에서 VM을 읽어 디
 - **다루지 않는 것**:
   - 이중화 설정과 보호 상태 전환은 `vm-ft`에서 다룬다.
   - Task `vm-hotplug`의 단계 순서, vCPU·메모리, 보류, `vm hotplug`로 다시 적용 — `vm-hotplug`
+  - 웹 편집이 남긴 디스크의 `volume`으로 기존 `serial`·`wwn`·`read_only`를 찾아 합치고 `scsi_controller`를 유지하는 규칙(`Q-236`), WWN이 있는 디스크를 웹에서 SATA로 바꾸는 경우(`Q-1963`) — `vm-config`
   - VM 만들기와 스펙 바꾸기의 공통 규칙(`If-Match`) — `vm-config`, CD-ROM과 부팅 순서 검증 — `install-media`, NIC — `vm-nics`
   - 공유 볼륨을 붙일 때의 거절과 쓰는 VM들의 권한 — `shared-disks`, 볼륨 만들기·늘리기·지우기 — `volumes`, `vm disk move` — `volume-move`
   - 암호화 VM에 붙일 수 있는 볼륨 — `disk-encryption`, 떼는 중인 VM의 마이그레이션 거절 — `live-migration`
@@ -773,9 +774,6 @@ CLI는 `vm disk` 아래 `vm disk add`와 `vm disk remove`에서 VM을 읽어 디
   - 켜기·끄기, 장치를 바꾼 채 꺼지는 중인 VM의 다시 켜기, VM 상태 글 — `vm-power`, Task의 공통 규칙 — `tasks`, VM 스냅샷 — `vm-snapshots`, 볼륨 스냅샷 — `volume-snapshots`
   - CSI가 끝점을 부르는 방식 — `kubernetes-csi`, 붙이기의 계량 사건 — `usage-metering`
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
-  - 결함 의심: 웹 VM 편집이 디스크의 serial·WWN·읽기 전용과 `scsi_controller`를 버리고 저장한다. 꺼진 VM이면 네 값이 사라지고, 실행 중이면 그런
-    디스크가 있는 VM의 저장은 409 `vm_running`이며 `scsi_controller`만 켠 VM은 저장되어 컨트롤러 끄기가 보류로 남는다. 다른 칸도 함께
-    버리는 한 뿌리의 문제라 `vm-config`의 남은 의문에 있다.
   - 결함 의심: 붙이기 끝점이 볼륨 권한보다 먼저 다른 VM의 이름을 알려 준다. 지금 동작 — `storage.allocate`를 보기 전에 409의
     `details.vm`과 문구로 볼륨을 쓰는 VM 이름을 돌려주므로, 볼 수 없는 볼륨과 VM의 이름이 드러난다. 같은 순서
     때문에 다른 VM의 CD-ROM에 든 ISO를 붙이면 CD로 붙이라는 400이 아니라 거기서 먼저 떼라는 409다. 의심하는 까닭 — `PUT /vms/{key}`는 권한을

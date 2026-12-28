@@ -1,6 +1,6 @@
 # disk-encryption
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 storage · 계보 계획 103, 177 · 안내서 `docs/guide/encryption.md#암호화-vm볼륨-만들기`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 storage · 계보 계획 103, 177 · 안내서 `docs/guide/encryption.md#암호화-vm볼륨-만들기`
 
 ## Purpose
 
@@ -642,9 +642,7 @@ CLI는 `vm encrypt`와 `vm decrypt`로 전환을 청하고 `--no-wait`이 없으
     스냅샷만 세므로 그 볼륨을 지운다. 의심하는 까닭 — 볼륨 지우기는 409 `volume_in_snapshot`으로 막는다. 앞 VM의 되돌리기가 어떻게
     끝나는지는 따라가지 않았다. 앵커 — `crates/orbivisor-api/src/snapshots.rs::count_snapshots`,
     `crates/orbivisor-api/src/volumes.rs::delete_volume`.
-  - 결함 의심: `PUT /volumes/{key}/shared`가 감싼 키를 응답에 낸다. 지금 동작 — 공유가 아닌 암호화 볼륨에 `{"shared": false}`를 보내면 바꿀 것이
-    없어 저장된 볼륨을 가리지 않고 200으로 답하므로 `wrapped`와 `nonce`가 나간다. 의심하는 까닭 — 볼륨 목록과 조회는 같은 칸을 뺀다.
-    앵커 — `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared`.
+  - `Q-161`의 공유 변경 응답은 변경 유무와 관계없이 감싼 키와 논스를 가린다. `shared-disks`의 응답 시험과 `crates/orbivisor-api/src/shared_disks.rs::redacted` 참조.
   - 결함 의심: 전환 중에 뗀 디스크의 볼륨을 지운다. 지금 동작 — 디스크 떼기는 전환 Task를 보지 않는다. 복사하는 동안 떼면 바꿔 끼우기는 그 디스크를
     건너뛰지만 실행기는 옛 볼륨을 지워, 내용은 붙지 않은 `-enc`·`-plain` 볼륨에만 남는다. 의심하는 까닭 — 사용자가 떼어 둔 볼륨이 사라진다.
     켜기는 같은 Task를 409 `vm_busy`로 막는다. 앵커 — `crates/orbivisor-api/src/vm_disks.rs::detach_disk`,

@@ -1,6 +1,6 @@
 # key-providers
 
-> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 103 · 안내서 `docs/guide/encryption.md#키-공급자-내장과-kmip`, `docs/guide/encryption.md#복구-키`, `docs/guide/encryption.md#키-바꾸기회전`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 storage · 계보 계획 103, 181 · 안내서 `docs/guide/encryption.md#키-공급자-내장과-kmip`, `docs/guide/encryption.md#복구-키`, `docs/guide/encryption.md#키-바꾸기회전`
 
 ## Purpose
 
@@ -695,8 +695,8 @@ CLI는 `key-provider list`에서 공급자마다 지금 KEK를 `ready_keks`로 �
   - `docs/guide/encryption.md` 키 공급자 절 — 모든 노드가 `disk-encryption`을 알 때만 "만들 수 있다" — 코드는 회전과 복원도 막는다.
   - `docs/guide/encryption.md` 노드 준비와 경보 — 경보는 "KMIP에 닿지 않음·어느 노드에도 KEK 없음"이다 — 코드는 KMS의 거절과 지문이 다른 키에도
     울리고, KEK를 이미 가진 노드에서는 KMS가 멈춰도 울리지 않는다.
-  - `docs/guide/cluster.md` 기본 안전 규칙 — 규칙 29개의 표에 `default-key-provider-unreachable`이 없다 — `default_safety_rules`에는 있다(critical,
-    60초). 표에 없는 기본 규칙이 이것까지 아홉이라 고칠 자리는 `alert-defaults`다.
+  - `docs/guide/cluster.md` 기본 안전 규칙 — 본문은 29개라고 하고 규칙 30개를 실은 표에 `default-key-provider-unreachable`이 없다 — `default_safety_rules`에는 있다(critical,
+    60초). 구현 48개 중 표에 없는 기본 규칙은 이를 포함해 18개다(`alert-defaults`, `D-135`).
   - 계획 103의 103-4 기록 — "KMS 거절·이상한 답은 502 `kms_error`" — KMIP 메시지가 아닌 답은 502 `kms_unreachable`이다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 기본 공급자는 하나다: "이미 그 값이다". 기본을 거짓으로 하기의 시험은 상태 400만 본다.

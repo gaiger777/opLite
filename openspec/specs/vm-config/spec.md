@@ -1,6 +1,6 @@
 # vm-config
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 1, 4, 5, 8, 85, 136, 137, 96-8, 175, 176, 177 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`, `docs/guide/ft.md`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 compute · 계보 계획 1, 4, 5, 8, 85, 136, 137, 96-8, 175, 176, 177 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`, `docs/guide/ft.md`
 
 ## Purpose
 
@@ -719,13 +719,32 @@ API는 VM을 지울 때 일반 볼륨과 백업은 남기고 유동 IP와 VM 권
 
 ### Requirement: 웹 편집은 바뀐 것과 적용 시점을 보인다
 
-편집 화면은 고친 항목의 수와 항목마다 언제 적용되는지를 저장하기 전에 보이고, 읽은 revision의 `If-Match`로만 저장해야 한다(SHALL).
+편집 화면은 저장 전에 고친 항목 수와 적용 시점을 보이고, 읽은 revision의 `If-Match`와 함께 폼에서 다루지 않는 최상위 설정을 유지한 전체 스펙을 보내야 한다(SHALL).
 
 #### Scenario: 바뀐 것 목록
 
 - **GIVEN** 핫플러그 상한 안에서 메모리를 늘릴 수 있는 켜진 VM `web`의 편집 화면을 열었다
 - **WHEN** 메모리를 4096으로 바꾸고 게스트 에이전트를 켠다
 - **THEN** 저장 막대가 바뀐 것 2개를 보이고, 펼치면 메모리는 바로, 게스트 에이전트는 재시작 뒤 적용된다고 보인다. 꺼진 VM이면 다음에 켤 때다
+
+#### Scenario: 메모리를 바꾸고 디스크 하나를 뺀다
+
+- **GIVEN** 정지한 VM에 `gpus`의 `a100` 청구, `scsi_controller: true`, `placement: {pinned: true, node_group: gpu, mode: soft}`, `cloud_init.instance_id: vm`과 디스크 `root`(`serial: S1`, `read_only: true`)와 `data`가 있다
+- **WHEN** 웹에서 메모리를 4096 MiB로 바꾸고 `data`를 빼서 저장한다
+- **THEN** `PUT /vms/{key}` 본문은 `memory_mib: 4096`과 기존 GPU 청구, SCSI 컨트롤러, 배치 설정, `instance_id`를 함께 보낸다
+- **AND** 디스크는 `root`만 남고 같은 `volume`의 `serial: S1`과 `read_only: true`가 유지된다
+
+#### Scenario: 노드 고정과 cloud-init을 끈다
+
+- **GIVEN** 노드 그룹 `gpu`에 `mode: soft`로 배치한 VM에 `pinned: true`와 `cloud_init.instance_id: vm`이 있다
+- **WHEN** 고정을 풀고 cloud-init을 끈 채 저장한다
+- **THEN** 보낼 `placement`에는 `node_group: gpu`와 `mode: soft`만 남고 `cloud_init`은 보내지 않는다
+
+#### Scenario: 앞 디스크를 빼도 남은 볼륨의 식별자를 유지한다
+
+- **GIVEN** 정지한 VM의 `gpu_policy`는 `restart`, `gpu_guest_metrics`는 `true`이고 첫 디스크 `a`와 둘째 디스크 `b`의 `wwn`이 서로 다르다
+- **WHEN** 편집 폼에서 `a`를 빼고 `b`의 부팅 순서를 1로 바꿔 저장한다
+- **THEN** 요청에는 두 GPU 설정이 그대로 남고 유일한 디스크 `b`는 기존 `b`의 `wwn`과 새 `boot_order: 1`을 가진다
 
 #### Scenario: 틀린 입력
 
@@ -828,7 +847,7 @@ API는 VM을 지울 때 일반 볼륨과 백업은 남기고 유동 IP와 VM 권
 | CLI의 vm delete는 스냅샷을 함께 지울 수 있다 | `crates/orbivisorctl/src/cli.rs::vm` `crates/orbivisorctl/src/cli.rs::check_deletable` `crates/orbivisorctl/src/cli.rs::schedule_is_on` | `crates/orbivisord/tests/snapshots.rs::stopped_vm_snapshot_restores_disk_content` `crates/orbivisord/tests/snapshots.rs::running_vm_snapshots_revert_resize_and_delete` `crates/orbivisorctl/src/cli.rs::delete_with_snapshots_checks_everything_first` `crates/orbivisorctl/src/cli.rs::delete_with_snapshots_turns_a_schedule_off` | 시험 |
 | 웹에서 지우려면 이름이나 수를 입력한다 | `web/src/vms/VmDeleteDialog.tsx::VmDeleteDialog` `web/src/vms/VmBulkDialog.tsx::VmBulkDialog` `web/src/vms/bulk.ts::TYPED` | `web/src/vms/VmListPage.test.tsx` | 시험 |
 | 웹의 VM 화면은 할 수 있는 동작만 내놓는다 | `web/src/vms/VmListPage.tsx` `web/src/vms/VmMenu.tsx::VmMenu` `web/src/vms/VmBulkDialog.tsx::VmBulkDialog` `web/src/vms/bulk.ts::bulkReason` `web/src/vms/bulk.ts::snapshotName` `web/src/vms/quick.ts::withExcluded` `web/src/vms/VmDetailPage.tsx` `web/src/vms/detail/tabs.ts::VM_TABS` | `web/src/vms/VmListPage.test.tsx` `web/src/vms/bulk.test.ts` `web/src/vms/VmQuickActions.test.tsx` `web/src/vms/VmDetailPage.test.tsx` `web/src/vms/detail/VmDetail.test.tsx` | 시험 |
-| 웹 편집은 바뀐 것과 적용 시점을 보인다 | `web/src/vms/VmFormPage.tsx::VmForm` `web/src/vms/form/changes.ts::formChanges` `web/src/vms/form/useVmEdit.tsx::useVmEdit` `web/src/vms/form/useVmEdit.tsx::rebase` `web/src/vms/form/submit.ts::updateVm` `web/src/vms/detail/HardwareSheet.tsx::HardwareSheet` | `web/src/vms/VmFormPage.test.tsx` `web/src/vms/detail/VmDetail.test.tsx` | 시험 |
+| 웹 편집은 바뀐 것과 적용 시점을 보인다 | `web/src/vms/VmFormPage.tsx::VmForm` `web/src/vms/form/changes.ts::formChanges` `web/src/vms/form/useVmEdit.tsx::useVmEdit` `web/src/vms/form/useVmEdit.tsx::rebase` `web/src/vms/form.ts::toSpec` `web/src/vms/form.ts::keepUnedited` `web/src/vms/form/submit.ts::updateVm` `web/src/vms/detail/HardwareSheet.tsx::HardwareSheet` | `web/src/vms/form/submit.test.ts` `web/src/vms/VmFormPage.test.tsx` `web/src/vms/detail/VmDetail.test.tsx` | 시험 |
 | Terraform은 VM을 선언한 대로 맞춘다 | `terraform/internal/resources/kinds.go` `terraform/internal/resources/resource.go` `crates/orbivisor-api/src/declarative/kinds/vm.rs::to_store` | `terraform/internal/provider/acc_test.go::TestAccVmLifecycle` | 시험 |
 
 ## 확인 메모
@@ -855,6 +874,7 @@ API는 VM을 지울 때 일반 볼륨과 백업은 남기고 유동 IP와 VM 권
     기록, 켜지 못한 VM 지우기, If-Match를 단 지우기, 백업이 있는 VM 지우기
   - CLI·웹·Terraform: `vm list`의 템플릿 PHASE와 `--recursive` 거절, 옵션 없는 `vm set` 거절, 지우기 창의 남는 디스크·백업 수, 꺼진 VM에서 다음에
     켤 때라는 안내, Terraform에서 전원을 정하지 않은 VM·밖에서 지운 VM·템플릿 지우기·`cloud_init_password_wo_version`
+  - 웹 편집의 "앞 디스크를 빼도 남은 볼륨의 식별자를 유지한다"는 저장소의 시험에 없다. `Q-236` 회귀 시험은 모의 PUT 본문의 GPU 청구·SCSI 컨트롤러·배치·`instance_id`·`serial`·읽기 전용과 삭제한 디스크를 확인하며, 서버 저장 결과나 `gpu_policy`·`gpu_guest_metrics`·`wwn`은 직접 확인하지 않는다.
   - 근거가 `코드`인 `vm create`에서도 `--dry-run`, 머신 고르기, Windows 11 미리 채우기는 시험이 있다
     (`crates/orbivisorctl/src/cli.rs`, `crates/orbivisorctl/src/firmware.rs`)
 - **다루지 않는 것**:
@@ -873,15 +893,9 @@ API는 VM을 지울 때 일반 볼륨과 백업은 남기고 유동 IP와 VM 권
   - 게스트 에이전트·게스트 도구 — `guest-agent`·`guest-tools`. 콘솔 — `vm-console`. 선언형 문서의 적용 — `declarative-apply`.
     Task의 공통 규칙 — `tasks`. 유동 IP — `floating-ips`
   - 컨테이너 생성·격리 기준은 `containers`에 둔다.
-- **남은 의문**(모두 코드로만 확인, 재현하지 않음):
-  - 결함 의심: 웹에서 VM을 편집해 저장하면 폼에 없는 칸이 스펙에서 사라진다 · 편집 화면과 하드웨어 탭의 서랍은 폼 값만으로 스펙을 새로 만들어
-    `PUT`으로 보낸다. 사라지는 칸은 열이다: `gpus`, `gpu_policy`, `gpu_guest_metrics`, `scsi_controller`, `placement.node_group`,
-    `placement.mode`, 디스크의 `serial`·`wwn`·`read_only`, `cloud_init.instance_id`. 꺼진 VM은 메모리만 바꿔 저장해도 이 값이 모두 지워지고, 실행
-    중이면 디스크 칸이 있는 VM의 저장은 409 `vm_running`이다. 바뀐 것 목록도 같은 함수로 만든 두 스펙을 견줘 이 손실을 보이지 않는다 · 시험
-    "changes one field of a fully configured VM and sends everything else untouched"의 이름과 어긋나고(그 시험의 VM에는 이 칸들이 없다), 같은 웹의
-    행 메뉴는 받은 스펙을 펼쳐 써 노드 그룹을 남긴다. `template`·`encryption`·NIC의 `ip_transition`·디스크의 `shared`도 폼에 없지만 서버가 다시
-    채운다 · `web/src/vms/form.ts::toSpec`, `web/src/vms/form.ts::fromVm`, `web/src/vms/cloudInit.ts::toCloudInit`,
-    `web/src/vms/form/submit.ts::updateVm`
+- **이번 증분의 임시 시험** — 저장소 밖의 모의 PUT에서 앞 디스크를 뺀 뒤 남은 디스크의 `wwn`, 바꾼 `boot_order: 1`, `gpu_policy: restart`와 `gpu_guest_metrics: true`를 추가로 확인했다. 저장소의 회귀 시험 범위에는 포함하지 않았다.
+- **남은 의문**(별도 표시가 없으면 코드로만 확인, 재현하지 않음):
+  - `Q-1963` 의문 — WWN이 있는 디스크의 볼륨을 그대로 두고 버스만 `scsi`에서 `sata`로 바꾸면 기존 `wwn`이 남는다. 임시 모의 PUT에서 `bus: sata`와 기존 `wwn`이 함께 전송됐다. 서버는 이 조합을 `SataWwn`으로 거절한다(400). 웹에는 WWN을 지울 입력이 없어 버스 변경을 어떻게 처리하려는지 불분명하다. 실제 서버로 요청하지 않았다. 앵커 — `web/src/vms/form/DisksSection.tsx::DisksSection`, `web/src/vms/form.ts::keepUnedited`, `crates/orbivisor-types/src/vm.rs::validate_disk_ids`, `crates/orbivisor-api/src/cpu.rs::validation_error`.
   - 결함 의심: `vm.power` 없이 VM을 켜고 끌 수 있다 · `PUT /vms/{key}`는 `vm.config`만, `POST /vms`는 `vm.create`만 보고 `spec.power`를 따로 확인하지
     않는다. 켜면서 복제하기(`start: true`)도 `vm.power`를 보지 않는다 · 안내서 `docs/guide/folders.md`는 켜기·끄기를 `vm.power`로 나누고, 새 VM을 바로 켜는 라이브 복원은 `vm.create`와 함께 `vm.power`를
     요구한다. 내장 역할 `operator`는 둘 다 있어 드러나지 않고 사용자 정의 역할과 범위 토큰에서 생긴다. 의도라고 밝힌 곳은 찾지 못했다 ·

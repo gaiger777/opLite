@@ -1,6 +1,6 @@
 # watch-stream
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 62, 100 · 안내서 `docs/guide/web-ui.md`, `docs/guide/folders.md#404와-403-거르는-곳`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 cluster · 계보 계획 62, 100, 181 · 안내서 `docs/guide/web-ui.md`, `docs/guide/folders.md#404와-403-거르는-곳`
 
 ## Purpose
 
@@ -291,7 +291,7 @@ API는 목록·조회 응답이 빼거나 가리는 비밀을 변경 메시지�
 #### Scenario: 자격 증명을 담은 종류
 
 - **WHEN** 자격 증명을 담은 종류의 변경이 온다
-- **THEN** `storage-pool`의 CHAP 비밀, `vmware-source`의 비밀번호, `ai-assistant`의 API 키와 MCP 비밀(`mcp_secrets`), `backup-store`의 저장소 키와 S3 비밀 키, `key-provider`의 KMIP
+- **THEN** `storage-pool`의 CHAP 비밀과 NVMe의 양쪽 인증 키, `vmware-source`의 비밀번호, `ai-assistant`의 API 키와 MCP 비밀(`mcp_secrets`), `backup-store`의 저장소 키와 S3 비밀 키, `key-provider`의 KMIP
   클라이언트 키, `acme-account`·`acme-dns`·`certificate`의 비밀은 `put`에도 `deleted`에도 없다
 - **AND** `vm`·`volume`·`snapshot`·`backup`의 감싼 데이터 키도 없다
 
@@ -638,7 +638,7 @@ API는 연결 하나에 보내지 못한 지표 묶음(노드 하나의 틱 하�
 | 흐름 관측과 제안은 범위의 VM을 모두 볼 수 있을 때만 보낸다 | `crates/orbivisor-api/src/flow_watches.rs::visible_json` `crates/orbivisor-api/src/flow_suggestions.rs::present_json` | `crates/orbivisor-api/tests/flow_watches.rs::network_flows_is_required_per_vm` `crates/orbivisor-api/tests/flow_suggestions.rs::suggestions_follow_permissions_and_limits` | 시험 |
 | 네트워크 옮기기의 변경에서 볼 수 없는 VM의 기록을 뺀다 | `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-api/src/network_migrations.rs::redact_json` | `crates/orbivisor-api/tests/network_migrate.rs::unreadable_vms_are_left_out_of_plans_and_records` | 시험 |
 | 변경은 저장된 객체를 담는다 | `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-api/src/security_groups.rs::count_nics` `crates/orbivisor-types/src/alert.rs::AlertRuleStatus` `crates/orbivisor-api/src/routing.rs::fip_view` `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/load_balancers.rs::redact_json` | — | 코드 |
-| 비밀은 변경에 싣지 않는다 | `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-api/src/watch.rs::public` `crates/orbivisor-api/src/watch.rs::redact_task_json` | `crates/orbivisor-api/src/watch.rs::events_hide_the_cloud_init_password` `crates/orbivisor-api/src/watch.rs::events_hide_download_credentials` `crates/orbivisor-api/src/watch.rs::task_events_hide_template_passwords_and_checksum_urls` `crates/orbivisor-api/src/watch.rs::settings_events_hide_catalog_url_queries` `crates/orbivisor-api/tests/subscription.rs::watch_does_not_send_the_key` `crates/orbivisor-api/tests/pools_chap.rs::chap_secrets_are_write_only_everywhere` `crates/orbivisor-api/tests/vmware_types.rs::vmware_source_events_hide_the_password` `crates/orbivisor-api/tests/ai_settings.rs::the_api_key_is_write_only` | 시험 |
+| 비밀은 변경에 싣지 않는다 | `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-api/src/watch.rs::public` `crates/orbivisor-api/src/watch.rs::redact_task_json` `crates/orbivisor-api/src/pools.rs::redact_json` | `crates/orbivisor-api/src/watch.rs::events_hide_the_cloud_init_password` `crates/orbivisor-api/src/watch.rs::events_hide_download_credentials` `crates/orbivisor-api/src/watch.rs::task_events_hide_template_passwords_and_checksum_urls` `crates/orbivisor-api/src/watch.rs::settings_events_hide_catalog_url_queries` `crates/orbivisor-api/tests/subscription.rs::watch_does_not_send_the_key` `crates/orbivisor-api/tests/pools_chap.rs::chap_secrets_are_write_only_everywhere` `crates/orbivisor-api/tests/vmware_types.rs::vmware_source_events_hide_the_password` `crates/orbivisor-api/tests/ai_settings.rs::the_api_key_is_write_only` `crates/orbivisor-api/src/pools.rs::nvme_views_drop_only_the_keys` | 시험 |
 | vendor-data는 VM을 고칠 수 있는 구독자에게만 보인다 | `crates/orbivisor-api/src/watch.rs::writer` `crates/orbivisor-api/src/watch.rs::public` `crates/orbivisor-api/src/watch.rs::redact_task_json` `crates/orbivisor-api/src/authz/owners.rs::task` | — | 코드 |
 | 백업의 변경은 셈한 잠금을 담는다 | `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-api/src/backup_locks.rs::lock_json` | `crates/orbivisor-api/tests/backup_locks.rs::watch_events_carry_the_lock` | 시험 |
 | 바라면 30초마다 하트비트를 보낸다 | `crates/orbivisor-api/src/watch.rs::HEARTBEAT` `crates/orbivisor-api/src/watch.rs::stream` | `crates/orbivisor-api/tests/streams.rs::watch_sends_heartbeats_when_asked` | 시험 |
@@ -657,6 +657,8 @@ API는 연결 하나에 보내지 못한 지표 묶음(노드 하나의 틱 하�
 | 웹의 1시간 차트는 지표를 받는 동안 덜 묻는다 | `web/src/charts/metrics.ts::useHistoryStream` `web/src/charts/metrics.ts::STREAMING_REFETCH_MS` `web/src/api/metricsStream.ts::MetricsHub` `web/src/api/metricsStream.ts::appendPoint` | `web/src/api/LiveProvider.test.tsx` `web/src/api/metricsStream.test.ts` | 시험 |
 
 ## 확인 메모
+
+- **NVMe 키** 시험은 응답과 이벤트가 쓰는 두 가림 함수의 결과를 확인한다. 실제 구독에서의 수신은 코드로 대조했다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-10-27-robustness-design.md`(계획 12)와 계획 14는 구독을 만든 문서가 아니어서 지도의 계보에서 뺐다. 구독이 나오는 문장을 모두 찾아보니 스냅샷을 구독 종류로

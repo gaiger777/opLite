@@ -561,8 +561,9 @@ uses = [
   "feature:upgrade-rollback",
   "cli:cluster upgrade check-rollback",
   "task:vm-ft-protect",
+  "task:san-prepare",
 ]
-plans = [118, 143, 152, 169, 171, 177, 179]
+plans = [118, 143, 152, 169, 171, 177, 179, 181]
 docs = [
   "docs/guide/cluster.md#클러스터-업그레이드",
   "docs/guide/patching.md#롤링-업그레이드-순서",
@@ -885,8 +886,11 @@ uses = [
   "task:vm-ft-disable",
   "task:vm-ft-test-failover",
   "task:node-rollback-check",
+  "feature:san-connect",
+  "task:san-prepare",
+  "task:san-volume-group-create",
 ]
-plans = [5, 12, 45, 152, 157, 175, 177, 179]
+plans = [5, 12, 45, 152, 157, 175, 177, 179, 181]
 docs = [
   "docs/guide/web-ui.md#알림-센터",
   "docs/superpowers/specs/2026-10-27-robustness-design.md",
@@ -933,6 +937,7 @@ code = [
   "web/src/tasks/tasks.ts",
   "web/src/tasks/unread.ts",
   "web/src/tasks/useRetry.ts",
+  "crates/orbivisor-api/src/tasks/san.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/tasks.rs",
@@ -996,7 +1001,7 @@ uses = [
   "task:vm-clone",
   "task:container-create",
 ]
-plans = [62, 100]
+plans = [62, 100, 181]
 docs = [
   "docs/superpowers/specs/2026-12-11-metrics-stream-design.md",
   "docs/architecture.md",
@@ -1032,6 +1037,7 @@ code = [
   "web/src/api/metricsStream.ts",
   "web/src/auth/permissions.ts",
   "web/src/charts/metrics.ts",
+  "crates/orbivisor-api/src/pools.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ai_settings.rs",
@@ -1051,6 +1057,8 @@ tests = [
   "web/src/api/LiveProvider.test.tsx",
   "web/src/api/live.test.ts",
   "web/src/api/metricsStream.test.ts",
+  "crates/orbivisor-api/src/pools.rs",
+  "crates/orbivisor-api/src/watch.rs",
 ]
 
 [[capability]]
@@ -1641,6 +1649,9 @@ code = [
   "crates/orbivisor-api/src/ft_api.rs",
   "crates/orbivisor-api/src/routing.rs",
   "crates/orbivisor-api/src/tasks/ft_protect.rs",
+  "crates/orbivisor-api/src/cpu.rs",
+  "web/src/vms/form.ts",
+  "web/src/vms/form/DisksSection.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/vms.rs",
@@ -1675,6 +1686,7 @@ tests = [
   "crates/orbivisor-api/tests/template_tools.rs",
   "crates/orbivisor-api/tests/ft_api.rs",
   "crates/orbivisor-api/src/tasks/ft_protect.rs",
+  "web/src/vms/form/submit.test.ts",
 ]
 
 [[capability]]
@@ -2274,6 +2286,7 @@ code = [
   "web/src/vmBuilder/BuilderPage.tsx",
   "web/src/vms/VmListPage.tsx",
   "web/src/vms/detail/PendingChanges.tsx",
+  "crates/orbivisor-api/src/snapshots.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/cpu_models.rs",
@@ -2392,6 +2405,7 @@ code = [
   "web/src/numa/VmPlacement.tsx",
   "web/src/numa/numa.ts",
   "crates/orbivisor-api/src/placement.rs",
+  "crates/orbivisor-api/src/snapshots.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/incoming.rs",
@@ -2602,6 +2616,8 @@ code = [
   "crates/orbivisor-types/src/authz.rs",
   "crates/orbivisor-types/src/vm.rs",
   "crates/orbivisor-api/src/tasks/clone_snapshot.rs",
+  "crates/orbivisor-api/src/cpu.rs",
+  "crates/orbivisor-api/src/numa.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/snapshots.rs",
@@ -3688,8 +3704,9 @@ uses = [
   "error:revision_mismatch",
   "error:vm_busy",
   "feature:vm-ft",
+  "alert:pool_path_down",
 ]
-plans = [52, 82, 177]
+plans = [52, 82, 177, 181]
 docs = [
   "docs/guide/ha.md#ha-상태-검사",
   "docs/guide/ha.md#다중-조건-검사",
@@ -3726,6 +3743,8 @@ tests = [
   "web/src/ha-checks/HaChecksPage.test.tsx",
   "crates/orbivisor-cluster/tests/lease.rs",
   "crates/orbivisor-api/src/ha_health.rs",
+  "crates/orbivisor-driver/src/hostcheck.rs",
+  "crates/orbivisord/src/checks.rs",
 ]
 
 [[capability]]
@@ -4088,6 +4107,7 @@ uses = [
   "feature:vm-ft",
   "api:POST /rehearsals",
   "error:ft_live_migration_unsupported",
+  "task:vm-ft-protect",
 ]
 plans = [39, 101, 148, 177, 179, 180]
 docs = [
@@ -4120,6 +4140,7 @@ code = [
   "web/src/api/optimistic.ts",
   "crates/orbivisor-types/src/ft.rs",
   "crates/orbivisor-api/src/ft.rs",
+  "crates/orbivisor-api/src/ft/keep.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/scheduler.rs",
@@ -4700,6 +4721,7 @@ code = [
   "web/src/storage/MoveVolumeDialog.tsx",
   "web/src/storage/VolumesPage.tsx",
   "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-types/src/task.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/disk_move.rs",
@@ -4708,6 +4730,7 @@ tests = [
   "crates/orbivisor-reconciler/tests/resolve.rs",
   "crates/orbivisord/tests/upgrade.rs",
   "web/src/storage/VolumesPage.test.tsx",
+  "crates/orbivisor-api/tests/incoming.rs",
 ]
 
 [[capability]]
@@ -4747,8 +4770,9 @@ uses = [
   "priv:cluster.admin",
   "task:vm-move-cold",
   "api:GET /manifests/{kind}/{key}",
+  "feature:san-connect",
 ]
-plans = [2, 15, 16, 17, 18, 21, 116]
+plans = [2, 15, 16, 17, 18, 21, 116, 181]
 docs = [
   "docs/guide/storage.md#스토리지-풀과-nfs",
   "docs/guide/storage.md#lvm-thin-풀",
@@ -4786,6 +4810,7 @@ code = [
   "web/src/storage/kinds/KindGuide.tsx",
   "web/src/storage/kinds/kinds.ts",
   "web/src/storage/pools.ts",
+  "crates/orbivisorctl/src/san.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/pools.rs",
@@ -4812,6 +4837,9 @@ tests = [
   "web/src/storage/kinds/KindGuide.test.tsx",
   "web/src/storage/kinds/kinds.test.ts",
   "web/src/storage/pools.test.ts",
+  "crates/orbivisor-api/tests/pools_nvme.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "web/src/storage/create/pool.test.ts",
 ]
 
 [[capability]]
@@ -4844,8 +4872,9 @@ uses = [
   "error:snapshot_unsupported",
   "web:/storage-pools",
   "feature:vm-ft",
+  "feature:san-connect",
 ]
-plans = [19, 91, 177]
+plans = [19, 91, 177, 181]
 docs = [
   "docs/guide/storage.md#공유-lvmiscsinvmetcp-풀",
   "docs/superpowers/specs/2026-10-30-shared-storage-iscsi-lvm-design.md",
@@ -4888,6 +4917,7 @@ tests = [
   "crates/orbivisor-types/src/alert.rs",
   "web/src/storage/SanParts.test.tsx",
   "web/src/storage/create/pool.test.ts",
+  "crates/orbivisord/src/pools.rs",
 ]
 
 [[capability]]
@@ -5513,7 +5543,7 @@ uses = [
   "error:key_provider_in_use",
   "error:key_provider_default",
 ]
-plans = [103]
+plans = [103, 181]
 docs = [
   "docs/guide/encryption.md#키-공급자-내장과-kmip",
   "docs/guide/encryption.md#복구-키",
@@ -5847,7 +5877,7 @@ uses = [
   "error:node_offline",
   "error:not_found",
 ]
-plans = [131]
+plans = [131, 181]
 docs = ["docs/guide/storage.md#ceph-자동-구성"]
 code = [
   "crates/orbivisor-api/src/ceph_keys.rs",
@@ -5878,6 +5908,7 @@ code = [
   "crates/orbivisord/src/pools.rs",
   "web/src/ceph/CephStatusView.tsx",
   "web/src/ceph/clientKey.tsx",
+  "crates/orbivisor-api/src/declarative/kinds/storage_pool.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ceph.rs",
@@ -5940,12 +5971,13 @@ uses = [
   "priv:cluster.admin",
   "priv:permission.modify",
 ]
-plans = [7, 25, 107]
+plans = [7, 25, 107, 177]
 docs = [
   "docs/guide/network.md#영역에-네트워크-만들기",
   "docs/guide/network.md#vxlan-네트워크",
   "docs/superpowers/specs/2026-11-03-network-sdn-design.md",
   "docs/superpowers/specs/2026-12-15-network-zones-design.md",
+  "docs/superpowers/specs/2026-12-27-plan177-ft-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -5982,6 +6014,7 @@ tests = [
   "terraform/internal/provider/acc_test.go",
   "web/src/networks/NetworksPage.test.tsx",
   "web/src/networks/create/network.test.ts",
+  "crates/orbivisor-driver/src/net.rs",
 ]
 
 [[capability]]
@@ -7804,6 +7837,7 @@ uses = [
   "error:forbidden",
   "error:no_capacity",
   "error:migration_unsupported",
+  "task:volume-move",
 ]
 plans = [42, 121]
 docs = [
@@ -7831,6 +7865,7 @@ code = [
   "crates/orbivisorctl/src/disk_move.rs",
   "crates/orbivisord/src/config.rs",
   "web/src/vms/VmMigrateDialog.tsx",
+  "crates/orbivisor-cluster/src/cluster.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/incoming.rs",
@@ -7842,6 +7877,7 @@ tests = [
   "crates/orbivisor-reconciler/tests/resolve.rs",
   "crates/orbivisord/tests/migration.rs",
   "web/src/vms/VmMigrateDialog.test.tsx",
+  "crates/orbivisor-api/src/migration_disks.rs",
 ]
 [[capability]]
 id = "migration-admission"
@@ -7960,6 +7996,9 @@ code = [
   "web/src/vms/actions.ts",
   "web/src/vms/bulk.ts",
   "crates/orbivisor-api/src/ft.rs",
+  "crates/orbivisor-api/src/ft/keep.rs",
+  "web/src/vms/form.ts",
+  "web/src/vms/form/submit.ts",
 ]
 tests = [
   "crates/orbivisor-api/src/scheduler.rs",
@@ -7973,6 +8012,7 @@ tests = [
   "web/src/vms/bulk.test.ts",
   "crates/orbivisor-api/tests/drain.rs",
   "crates/orbivisor-api/tests/ha.rs",
+  "crates/orbivisor-api/tests/ft.rs",
 ]
 
 [[capability]]
@@ -8074,6 +8114,8 @@ code = [
   "crates/orbivisor-api/src/containers.rs",
   "crates/orbivisor-pki/src/lib.rs",
   "crates/orbivisor-types/src/cluster.rs",
+  "crates/orbivisor-api/src/migration_disks.rs",
+  "crates/orbivisor-types/src/storage.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/confidential.rs",
@@ -8086,6 +8128,7 @@ tests = [
   "web/src/fleet/FleetMoveProgress.test.tsx",
   "web/src/fleet/MovesPage.test.tsx",
   "web/src/fleet/move.test.ts",
+  "crates/orbivisor-api/tests/incoming.rs",
 ]
 
 [[capability]]
@@ -8164,6 +8207,8 @@ code = [
   "crates/orbivisor-types/src/storage.rs",
   "crates/orbivisor-types/src/vm.rs",
   "crates/orbivisor-types/src/remote.rs",
+  "crates/orbivisor-api/src/restore_hold.rs",
+  "crates/orbivisor-types/src/cloud_init.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/fleet_incoming.rs",
@@ -8220,6 +8265,9 @@ code = [
   "crates/orbivisor-api/src/tasks/fleet_receive.rs",
   "crates/orbivisor-api/src/tasks/migrate.rs",
   "crates/orbivisor-types/src/fleet_move.rs",
+  "crates/orbivisor-api/src/tasks.rs",
+  "crates/orbivisor-cluster/src/cluster.rs",
+  "crates/orbivisor-types/src/storage.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/fleet_incoming.rs",
@@ -8227,6 +8275,7 @@ tests = [
   "crates/orbivisor-api/tests/fleet_move.rs",
   "crates/orbivisor-api/tests/fleet_tunnel.rs",
   "crates/orbivisor-api/tests/two_nodes.rs",
+  "crates/orbivisor-api/tests/incoming.rs",
 ]
 [[capability]]
 id = "backups"
@@ -11426,6 +11475,8 @@ code = [
   "web/src/components/FormDialog.tsx",
   "web/src/lib/validName.ts",
   "web/src/permissions",
+  "web/src/permissions/SettingsPermissionsPage.tsx",
+  "web/src/permissions/groupForm.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative_kinds_b.rs",
@@ -11545,6 +11596,9 @@ code = [
   "crates/orbivisor-types/src/audit.rs",
   "crates/orbivisor-types/src/image_catalog.rs",
   "crates/orbivisord/src/checks.rs",
+  "crates/orbivisor-api/src/ha.rs",
+  "crates/orbivisor-api/src/janitor.rs",
+  "crates/orbivisor-api/src/node_fence.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ai_chat.rs",
@@ -12206,6 +12260,7 @@ tests = [
   "web/src/nodes/NodeDetailPage.test.tsx",
   "web/src/vms/VmMetrics.test.tsx",
   "web/src/charts/TimeChart.test.ts",
+  "web/src/charts/timeText.test.ts",
 ]
 
 [[capability]]
@@ -12357,8 +12412,10 @@ uses = [
   "alert:ft_unprotected",
   "feature:upgrade-rollback",
   "feature:vm-ft",
+  "alert:pool_path_down",
+  "feature:san-connect",
 ]
-plans = [60, 79, 82, 85, 177, 179]
+plans = [60, 79, 82, 85, 177, 179, 181]
 docs = [
   "docs/guide/cluster.md#경보-규칙",
   "docs/guide/cluster.md#여러-조건-규칙조건-트리",
@@ -12420,8 +12477,9 @@ uses = [
   "kind:alert-rule",
   "kind:notification-target",
   "priv:alert.read",
+  "alert:pool_path_down",
 ]
-plans = [82, 120]
+plans = [82, 120, 181]
 docs = [
   "docs/guide/cluster.md#여러-조건-규칙조건-트리",
   "docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md",
@@ -12438,6 +12496,10 @@ code = [
   "web/src/alerts/create/rule.tsx",
   "web/src/alerts/create/RulePreview.tsx",
   "web/src/alerts/create/target.tsx",
+  "web/src/rules/TemplateMenu.tsx",
+  "web/src/rules/expr.ts",
+  "web/src/rules/templates.ts",
+  "web/src/rules/tree.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/alerts.rs",
@@ -12512,8 +12574,10 @@ uses = [
   "alert:ft_unprotected",
   "alert:ft_failover",
   "alert:ft_seed_failed",
+  "alert:pool_path_down",
+  "feature:san-connect",
 ]
-plans = [67, 75, 76, 79, 81, 82, 151, 170, 171, 172, 177]
+plans = [67, 75, 76, 79, 81, 82, 151, 170, 171, 172, 177, 181]
 docs = [
   "docs/guide/cluster.md#기본-안전-규칙",
   "docs/superpowers/specs/2026-11-30-reliability-evidence-design.md",
@@ -12587,8 +12651,10 @@ uses = [
   "alert:ft_seed_failed",
   "alert:ft_unprotected",
   "feature:vm-ft",
+  "alert:pool_path_down",
+  "feature:san-connect",
 ]
-plans = [60, 79, 111, 177]
+plans = [60, 79, 111, 177, 181]
 docs = [
   "docs/guide/cluster.md#평가와-상태",
   "docs/guide/cluster.md#보내기와-보낸-기록",
@@ -12629,6 +12695,7 @@ tests = [
   "web/src/alerts/Silences.test.tsx",
   "web/src/dashboard/widgets.test.tsx",
   "web/src/dashboard/attentionItems.test.ts",
+  "crates/orbivisor-types/src/alert.rs",
 ]
 
 [[capability]]
@@ -13176,8 +13243,9 @@ uses = [
   "alert:dhcp_failing",
   "alert:certificate_expiring",
   "priv:audit.read",
+  "alert:pool_path_down",
 ]
-plans = [138, 147]
+plans = [138, 147, 181]
 docs = [
   "docs/guide/logs.md#원인-찾기",
   "docs/superpowers/specs/2026-12-19-plan138-logs-diagnosis-design.md",
@@ -13707,7 +13775,7 @@ uses = [
   "error:secret_target_changed",
   "feature:vm-ft",
 ]
-plans = [73, 82, 88, 177]
+plans = [73, 82, 88, 177, 181]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
@@ -13753,6 +13821,10 @@ tests = [
   "crates/orbivisor-api/tests/history_api.rs",
   "crates/orbivisord/tests/declarative.rs",
   "crates/orbivisor-api/src/declarative/plan.rs",
+  "crates/orbivisor-api/src/declarative/kinds/backup_store.rs",
+  "crates/orbivisor-api/src/declarative/kinds/notification_target.rs",
+  "crates/orbivisor-api/src/declarative/kinds/secret.rs",
+  "crates/orbivisor-api/tests/pools_nvme.rs",
 ]
 
 [[capability]]
@@ -13794,7 +13866,7 @@ uses = [
   "cli:apply",
   "cli:diff",
 ]
-plans = [73, 77, 88, 91, 102]
+plans = [73, 77, 88, 91, 102, 181]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
@@ -13856,6 +13928,7 @@ tests = [
   "web/src/declarative/toYaml.test.ts",
   "crates/orbivisorctl/src/web_cross.rs",
   "crates/orbivisor-api/tests/pools_chap.rs",
+  "crates/orbivisor-api/tests/pools_nvme.rs",
 ]
 [[capability]]
 id = "apply-sets"
@@ -13960,7 +14033,7 @@ uses = [
   "error:secret_missing",
   "error:secret_target_changed",
 ]
-plans = [73]
+plans = [73, 181]
 docs = [
   "docs/guide/declarative.md#설정-기록",
   "docs/guide/declarative.md#되돌리기",
@@ -14012,6 +14085,7 @@ tests = [
   "crates/orbivisord/tests/web.rs",
   "web/e2e/history.spec.ts",
   "web/src/history/HistoryPage.test.tsx",
+  "crates/orbivisor-api/tests/pools_nvme.rs",
 ]
 
 [[capability]]
@@ -14691,8 +14765,9 @@ uses = [
   "error:ca_rotation_running",
   "task:node-package-install",
   "task:node-update-prepare",
+  "task:san-prepare",
 ]
-plans = [32, 33, 74, 93, 119, 143, 152]
+plans = [32, 33, 74, 93, 119, 143, 152, 181]
 docs = [
   "docs/guide/getting-started.md#업데이트",
   "docs/guide/patching.md#구성-요소별로-무엇이-멈추나",
@@ -14744,6 +14819,7 @@ tests = [
   "crates/orbivisorctl/src/cli.rs",
   "crates/orbivisord/src/bootstrap.rs",
   "crates/orbivisord/src/config.rs",
+  "crates/orbivisor-api/tests/cluster_upgrades.rs",
 ]
 
 [[capability]]
@@ -15442,6 +15518,7 @@ code = [
   "web/src/vms/VmListPage.tsx",
   "crates/orbivisor-api/src/placement.rs",
   "crates/orbivisor-api/src/scheduler.rs",
+  "web/src/i18n/ko.json",
 ]
 tests = [
   "web/src/dashboard/ClusterDashboard.test.tsx",
@@ -15813,6 +15890,7 @@ code = [
   "web/src/dashboard/NodesOverview.tsx",
   "web/src/physical/api.ts",
   "web/src/tasks/tasks.ts",
+  "web/src/clusterMap/i18n/ko.json",
 ]
 tests = [
   "web/src/clusterMap/network.test.ts",
@@ -16064,7 +16142,7 @@ uses = [
   "task:state-backup",
   "api:GET /cluster/state-backup",
 ]
-plans = [172]
+plans = [172, 181]
 docs = [
   "docs/guide/cluster.md",
   "docs/superpowers/specs/2026-12-26-plan172-stored-secrets-design.md",
@@ -16445,8 +16523,10 @@ uses = [
   "error:ft_off",
   "error:ft_primary_lost",
   "error:ft_state",
+  "task:san-prepare",
+  "task:san-volume-group-create",
 ]
-plans = [177]
+plans = [177, 181]
 docs = [
   "docs/guide/ft.md",
   "docs/superpowers/specs/2026-12-27-plan177-ft-design.md",
@@ -16471,6 +16551,9 @@ code = [
   "web/src/vms/ft/FtDialog.tsx",
   "web/src/vms/detail/FtCard.tsx",
   "crates/orbivisor-api/src/authz/mod.rs",
+  "packaging/qemu-ft/build.sh",
+  "packaging/qemu-ft/nbd-stop-handshake.patch",
+  "packaging/qemu-ft/qemu.lock",
 ]
 tests = [
   "crates/orbivisor-api/tests/ft.rs",
@@ -16479,6 +16562,9 @@ tests = [
   "crates/orbivisor-driver/tests/qemu_ft.rs",
   "crates/orbivisor-api/tests/alerts.rs",
   "web/src/vms/detail/FtCard.test.tsx",
+  "crates/orbivisor-api/src/tasks/ft_protect.rs",
+  "crates/orbivisor-driver/src/qemu/ft.rs",
+  "packaging/tests/qemu-ft-test.sh",
 ]
 
 [[capability]]
@@ -16573,4 +16659,109 @@ tests = [
   "crates/orbivisor-api/src/ovn_sync/routing_tests.rs",
   "web/src/rehearsal/RehearseButton.test.tsx",
   "web/src/rehearsal/pages.test.tsx",
+]
+
+[[capability]]
+id = "san-connect"
+domain = "storage"
+title = "SAN 연결과 공유 볼륨 그룹 준비"
+status = "verified"
+owns = [
+  "alert:pool_path_down",
+  "api:POST /san/prepare",
+  "api:POST /san/scan",
+  "api:POST /san/volume-groups",
+  "cli:san",
+  "cli:san create-vg",
+  "cli:san prepare",
+  "cli:san scan",
+  "feature:san-connect",
+  "task:san-prepare",
+  "task:san-volume-group-create",
+]
+uses = [
+  "api:POST /storage-pools",
+  "api:PATCH /storage-pools/{key}",
+  "api:GET /storage-pools",
+  "api:GET /manifests",
+  "api:POST /apply",
+  "web:/storage-pools",
+  "priv:cluster.admin",
+  "priv:storage.config",
+  "cli:pool create",
+  "cli:pool get",
+  "cli:pool set",
+  "error:cluster_upgrading",
+  "error:forbidden",
+  "error:invalid_request",
+  "error:node_offline",
+  "error:san_busy",
+  "error:upgrade_running",
+  "error:ha_vms_running",
+  "error:host_id_set",
+  "error:host_id_taken",
+  "error:target_in_use",
+  "error:san_not_prepared",
+  "error:vg_in_use",
+  "error:secret_target_changed",
+  "error:immutable",
+]
+plans = [181]
+docs = [
+  "docs/guide/storage.md#공유-lvmiscsinvmetcp-풀",
+  "docs/superpowers/specs/2026-12-28-plan181-san-connect-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisor-api/src/alerts/mod.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/backups.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/declarative/kinds/storage_pool.rs",
+  "crates/orbivisor-api/src/pools.rs",
+  "crates/orbivisor-api/src/resources.rs",
+  "crates/orbivisor-api/src/san.rs",
+  "crates/orbivisor-api/src/tasks.rs",
+  "crates/orbivisor-api/src/tasks/san.rs",
+  "crates/orbivisor-driver/src/luns.rs",
+  "crates/orbivisor-driver/src/nvme.rs",
+  "crates/orbivisor-driver/src/san.rs",
+  "crates/orbivisor-peer/src/client.rs",
+  "crates/orbivisor-peer/src/san.rs",
+  "crates/orbivisor-peer/src/server.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/history.rs",
+  "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisor-types/src/san.rs",
+  "crates/orbivisor-types/src/storage.rs",
+  "crates/orbivisor-types/src/task.rs",
+  "crates/orbivisor-types/src/vm.rs",
+  "crates/orbivisorctl/src/san.rs",
+  "crates/orbivisord/src/pools.rs",
+  "packaging/rpm/orbivisor.spec",
+  "web/src/audit/i18n/en.json",
+  "web/src/audit/i18n/ko.json",
+  "web/src/storage/SanParts.tsx",
+  "web/src/storage/create/PoolCreate.tsx",
+  "web/src/storage/create/SanLunFinder.tsx",
+  "web/src/storage/create/parts.tsx",
+  "web/src/storage/create/pool.ts",
+]
+tests = [
+  "crates/orbivisor-api/src/pools.rs",
+  "crates/orbivisor-api/src/san.rs",
+  "crates/orbivisor-api/tests/alerts.rs",
+  "crates/orbivisor-api/tests/pools_nvme.rs",
+  "crates/orbivisor-api/tests/san.rs",
+  "crates/orbivisor-driver/src/luns.rs",
+  "crates/orbivisor-driver/src/nvme.rs",
+  "crates/orbivisor-driver/src/san.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/san.rs",
+  "crates/orbivisor-types/src/storage.rs",
+  "crates/orbivisor-types/src/task.rs",
+  "crates/orbivisorctl/src/san.rs",
+  "crates/orbivisord/src/pools.rs",
+  "web/src/storage/create/SanLunFinder.test.tsx",
+  "web/src/storage/create/pool.test.ts",
 ]

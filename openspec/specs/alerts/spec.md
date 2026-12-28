@@ -1,6 +1,6 @@
 # alerts
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 observe · 계보 계획 60, 79, 111, 177 · 안내서 `docs/guide/cluster.md#평가와-상태`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 observe · 계보 계획 60, 79, 111, 177, 181 · 안내서 `docs/guide/cluster.md#평가와-상태`
 
 ## Purpose
 
@@ -13,6 +13,12 @@
 
 경보 엔진은 켜진 규칙을 5초마다 평가하되, 노드·VM 지표와 로컬 풀·인증서 만료 조건은 해당 노드가, 공유 풀 사용률은 그 풀이 준비된 온라인 노드 가운데
 id가 가장 작은 노드가, VM 이중화·노드 꺼짐·링크·하드웨어·백업·SDN처럼 클러스터에 적힌 상태를 보는 조건은 리더가 맡아야 한다(SHALL).
+
+#### Scenario: 공유 풀의 경로가 일부 끊겼다
+
+- **GIVEN** 같은 공유 LVM 풀에서 노드 둘이 각각 일부 경로를 잃었다
+- **WHEN** 리더가 `pool_path_down`을 단독 조건 또는 트리의 잎으로 평가한다
+- **THEN** 노드별로 나누지 않고 해당 풀 하나를 참으로 보고 노드별 정상 경로 수와 전체 수를 상세에 넣는다
 
 #### Scenario: 노드가 맡는 조건
 
@@ -685,7 +691,7 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 일이 일어난 자리가 5초마다 평가한다 | `crates/orbivisor-api/src/alerts/engine.rs::AlertEngineConfig` `crates/orbivisor-api/src/alerts/engine.rs::observe` `crates/orbivisor-api/src/alerts/engine.rs::leader_rules` `crates/orbivisor-types/src/alert.rs::evaluator` `crates/orbivisord/src/member.rs::start_witness` `crates/orbivisor-api/src/alerts/engine.rs::ft_findings` | — | 코드 |
+| 일이 일어난 자리가 5초마다 평가한다 | `crates/orbivisor-api/src/alerts/engine.rs::AlertEngineConfig` `crates/orbivisor-api/src/alerts/engine.rs::observe` `crates/orbivisor-api/src/alerts/engine.rs::leader_rules` `crates/orbivisor-types/src/alert.rs::evaluator` `crates/orbivisord/src/member.rs::start_witness` `crates/orbivisor-api/src/alerts/engine.rs::ft_findings` `crates/orbivisor-api/src/alerts/engine.rs::path_down_findings` `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf` | `crates/orbivisor-types/src/alert.rs::pool_path_down_condition` | 시험 |
 | 지속 시간 동안 참이어야 울린다 | `crates/orbivisor-types/src/alert.rs::advance` | `crates/orbivisor-api/tests/alerts.rs::a_metric_alert_goes_pending_firing_repeats_and_resolves` `crates/orbivisor-types/src/alert.rs::pending_that_clears_is_dropped_silently` `crates/orbivisor-types/src/alert.rs::for_zero_fires_at_once_and_repeat_works_while_unknown` | 시험 |
 | 울리는 동안 정한 간격으로 다시 알린다 | `crates/orbivisor-types/src/alert.rs::advance` `crates/orbivisor-api/src/alerts/engine.rs::leader_rules` `crates/orbivisor-api/src/alerts/engine.rs::hw_rule_findings` `crates/orbivisor-api/src/alerts/engine.rs::link_findings` | `crates/orbivisor-api/tests/alerts.rs::a_metric_alert_goes_pending_firing_repeats_and_resolves` `crates/orbivisor-api/tests/alerts.rs::link_alerts_hold_vanished_ports_and_stay_quiet_offline` `crates/orbivisor-types/src/alert.rs::pending_firing_repeat_resolved` `crates/orbivisor-types/src/alert.rs::for_zero_fires_at_once_and_repeat_works_while_unknown` | 시험 |
 | 거짓인 채 60초가 지나야 풀린다 | `crates/orbivisor-types/src/alert.rs::advance` `crates/orbivisor-types/src/alert.rs::RESOLVE_AFTER_MS` | `crates/orbivisor-api/tests/alerts.rs::a_metric_alert_goes_pending_firing_repeats_and_resolves` `crates/orbivisor-types/src/alert.rs::pending_firing_repeat_resolved` | 시험 |
@@ -742,6 +748,7 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
     `crates/orbivisor-api/src/alerts/silences.rs::create_alert_silence`)
   - 안내서 "상태 기계"의 "대상이 사라지면 알림 없이 끝난다"는 노드 경보에만 맞다. 대장 `D-541`이다
 - **시험이 없는 시나리오**:
+  - 공유 풀 경로 시험은 리더·풀 대상 분류를 확인한다. 복수 노드 상세와 트리 평가 경로는 코드로 확인했다.
   - 값을 모르면 경보를 그대로 둔다: 준비되지 않은 로컬 풀과 옮기는 중인 VM, 규칙이나 노드 목록을 읽지 못한 주기
   - 노드 경보는 볼 대상이 없어지면 알림 없이 빠진다: 멈추거나 떠난 VM, 공유 풀을 보는 노드가 바뀐다
   - 리더 경보는 사라진 대상을 해제로 알린다: 클러스터에서 뺀 노드, 60초를 기다리지 않는 것(시험은 시계를 60초 넘게 옮긴다)

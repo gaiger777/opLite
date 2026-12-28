@@ -1,0 +1,26 @@
+묶음	대상	통과	제외	비고
+API 통합	alerts	64	0	—
+API 통합	clones	22	0	—
+API 통합	cluster_upgrades	4	0	—
+API 통합	containers	30	0	qemu-nbd를 경로에 추가하고 같은 실행 파일로 재시험
+API 통합	disk_move	9	0	—
+API 통합	drain	23	0	—
+API 통합	fleet_incoming	8	0	—
+API 통합	incoming	31	0	—
+API 통합	openapi	1	0	—
+API 통합	permissions	27	0	—
+API 통합	pools_nvme	3	0	—
+API 통합	san	7	0	—
+API 통합	snapshot_tasks	59	0	—
+API 통합	updates	24	0	—
+API 통합	fleet_migrate	4	2	Linux 전용 공유 LVM과 RBD
+API 통합	tasks	8	0	—
+라이브러리	orbivisor-api	1082	3	대규모 시험 세 건
+라이브러리	orbivisor-driver	807	0	—
+라이브러리	orbivisor-peer	30	0	—
+라이브러리	orbivisor-types	1575	0	—
+라이브러리	orbivisorctl	555	0	—
+노드 데몬	orbivisord pools::	51	0	pools:: 필터 적용
+웹	Vitest 전체	4694	0	421개 파일
+별도 모의 시험	Rust	3	0	Q-1962, Q-890, NVMe 적용 오류 조합
+별도 모의 시험	Vitest	7	0	Q-1506, Q-1875, Q-1960, Q-1961, Q-236, Q-1963

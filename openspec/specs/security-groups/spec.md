@@ -1,6 +1,6 @@
 # security-groups
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 network · 계보 계획 26, 66, 89, 102, 120, 177 · 안내서 `docs/guide/network.md#vm-방화벽-보안-그룹`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 network · 계보 계획 26, 66, 89, 102, 120, 177 · 안내서 `docs/guide/network.md#vm-방화벽-보안-그룹`
 
 ## Purpose
 
@@ -535,7 +535,7 @@ CLI는 `security-group hits`에서 규칙마다의 맞은 수를, `security-grou
     흐름 조회와 경보 — `flow-observe`, 호스트 방화벽 — `security-baseline`
   - 주소·MAC 속이기를 막는 포트 보안과 그 노드 조건, 허용 주소, QoS — `vm-nics`
   - 켜진 VM의 NIC 붙이기·떼기 — `vm-hotplug`
-  - 그룹을 다른 폴더로 옮기기 — `folder-members`, 권한의 셈 — `effective-permissions`, 그룹에 건 grant의 결함 의심(대장 `Q-754`·`Q-755`·`Q-756`) — `permissions`
+  - 그룹을 다른 폴더로 옮기기 — `folder-members`, 권한의 셈 — `effective-permissions`, 그룹에 건 grant의 고아 정리 수정(`Q-754`)과 남은 의문(`Q-755`·`Q-756`) — `permissions`
   - 복원 맵 — `backup-restore`(복원이 새로 거는 그룹의 권한은 대장 `Q-1026`), 클러스터 사이 옮길 때의 그룹 맵 — `fleet-incoming`, 선언형 적용의 공통 규칙 — `declarative-apply`(Terraform 공급자의 공통 동작은 맡은 스펙이 없다)
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
   - 대장 `Q-646`: 웹의 주소를 모으지 못한 구성원 경고가 변경 뒤 사라진다.

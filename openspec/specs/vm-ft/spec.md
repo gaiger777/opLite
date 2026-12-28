@@ -1,6 +1,6 @@
 # vm-ft
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 177 · 안내서 `docs/guide/ft.md#무중단-이중화ft`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 compute · 계보 계획 177, 181 · 안내서 `docs/guide/ft.md#무중단-이중화ft`
 
 ## Purpose
 
@@ -107,6 +107,11 @@ API는 이중화 설정·보조·합칠 쓰기가 남은 동안 VM이나 관련 
 - **THEN** 이중화 검사는 409 `ft_active`로 막는다
 - **AND** 전원 동작과 백업은 이 검사에서 허용한다
 
+#### Scenario: 노드의 SAN 작업을 판정한다
+
+- **WHEN** `san-prepare` 또는 `san-volume-group-create`의 이중화 제약을 판정한다
+- **THEN** 둘 다 `Allowed`에 속해 이중화 규칙은 보호를 먼저 풀도록 요구하지 않는다
+
 #### Scenario: 보조 사본을 가리키는 요청
 
 - **WHEN** `replicas`에 든 `a-ft`를 다른 VM에 붙이거나 지우려 한다
@@ -122,6 +127,13 @@ API는 이중화 설정·보조·합칠 쓰기가 남은 동안 VM이나 관련 
 - **WHEN** 필요한 기능을 갖춘 QEMU `11.1.2 (x)`를 TCG 노드에서 `[ft] allow_emulated = true`로 검사한다
 - **THEN** `ready`와 `emulated`가 모두 `true`이고 `qemu`에는 빌드 표시까지 들어간다
 - **AND** 허용하지 않은 TCG, HVF, 꾸러미가 없는 노드, 11.0.3이나 디스크 복제 기능이 빠진 QEMU는 `ready=false`와 `reason`을 알린다
+
+#### Scenario: FT용 QEMU만 교체했다
+
+- **GIVEN** 두 Linux 노드가 `11.1.2 (orbivisor-2)`를 알리던 중 두 곳에 `11.1.2-3`을 설치했다
+- **WHEN** 한 노드에서만 `orbivisord`를 다시 시작했다
+- **THEN** 다시 시작한 노드는 `status.ft.qemu`에 `11.1.2 (orbivisor-3)`을 알리고 다른 노드는 기존 값을 유지해 새 짝을 맺을 수 없다
+- **AND** 다른 노드도 데몬을 다시 시작해 같은 빌드를 알리면 빌드 차이로는 짝을 거절하지 않는다
 
 ### Requirement: 보조를 돌릴 자리와 한도를 함께 센다
 
@@ -299,6 +311,16 @@ API는 이중화 설정·보조·합칠 쓰기가 남은 동안 VM이나 관련 
 - **WHEN** A가 과반과 끊긴 사이 B가 이어 간다
 - **THEN** A는 기록에 실패하고 혼자 네트워크를 열지 못한다
 - **AND** A가 따라잡아 B가 이겼음을 확인하면 A의 손님과 덧씌움을 정리한다
+
+### Requirement: 보조의 NBD 서버를 멈출 때 TLS 연결 처리도 진행한다
+
+FT용 QEMU는 보조의 인계 중 `nbd-server-stop`으로 기존 연결의 종료를 기다릴 때 TLS 협상도 진행되도록 입출력 처리와 함께 GLib 기본 문맥을 처리해야 한다(SHALL).
+
+#### Scenario: TLS를 시작한 연결이 응답하지 않는다
+
+- **GIVEN** `orbivisor-qemu-ft` `11.1.2-3`의 NBD 서버가 클라이언트의 TLS 시작 요청을 받아들였다
+- **WHEN** 클라이언트가 협상을 마치기 전에 `nbd-server-stop`을 보낸다
+- **THEN** 시험의 10초 제한 안에 QMP가 `{"return": {}}`로 응답한다
 
 ### Requirement: 보조가 이기면 디스크 주인을 바꾸고 쓰기를 합친다
 
@@ -518,7 +540,7 @@ CLI는 `vm ft`에서 선택한 보조 위치를 id로 보내고, Task를 받은 
 | 설정 저장과 보호 시작을 구별한다 | `crates/orbivisor-api/src/ft_api.rs::enable_ft` `crates/orbivisor-api/src/vms.rs::is_stopped` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/scheduler.rs::pick_ft_secondary` `crates/orbivisor-api/src/ft_api.rs::pause_ft` `crates/orbivisor-api/src/ft_api.rs::resume_ft` `crates/orbivisor-api/src/ft_api.rs::test_ft_failover` `crates/orbivisor-api/src/ft_api.rs::take_over_ft` `crates/orbivisor-api/src/ft_api.rs::disable_ft` | — | 코드 |
 | 이중화와 함께 쓸 수 없는 항목을 모아 알린다 | `crates/orbivisor-api/src/ft_api.rs::check_idle` `crates/orbivisor-api/src/ft_api.rs::check_conflicts` `crates/orbivisor-types/src/ft.rs::ft_conflicts` | `crates/orbivisor-api/tests/ft_api.rs::conflicts_are_named` `crates/orbivisor-types/src/ft.rs::ft_conflicts` | 시험 |
 | 짝이 쓰는 VM과 디스크를 다른 작업에서 보호한다 | `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-api/src/ft_api.rs::check_attach` `crates/orbivisor-api/src/ft_api.rs::check_op` `crates/orbivisor-types/src/ft.rs::ft_allows` `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/tasks/ft_protect.rs::keep_label` `crates/orbivisor-api/src/volumes.rs::delete_volume` | `crates/orbivisor-api/tests/ft_api.rs::only_names_and_power_can_change` `crates/orbivisor-api/src/ft_api.rs::every_task_has_an_ft_rule` `crates/orbivisor-api/tests/ft_api.rs::a_replica_volume_cannot_be_attached` `crates/orbivisor-api/tests/ft_api.rs::nobody_else_moves_the_label_of_a_replica` | 시험 |
-| 노드의 가속 방식과 전용 QEMU를 확인한다 | `crates/orbivisor-driver/src/qemu/ft.rs::probe` `crates/orbivisor-driver/src/qemu/ft.rs::check_qemu` | `crates/orbivisor-driver/src/qemu/ft.rs::probe_reports_why` | 시험 |
+| 노드의 가속 방식과 전용 QEMU를 확인한다 | `crates/orbivisor-driver/src/qemu/ft.rs::probe` `crates/orbivisor-driver/src/qemu/ft.rs::check_qemu` `crates/orbivisord/src/member.rs::start_inner` `crates/orbivisor-api/src/tasks/ft_protect.rs::cannot_pair` | `crates/orbivisor-driver/src/qemu/ft.rs::probe_reports_why` `crates/orbivisor-api/src/tasks/ft_protect.rs::different_qemu_builds_do_not_pair` | 시험 |
 | 보조를 돌릴 자리와 한도를 함께 센다 | `crates/orbivisor-api/src/scheduler.rs::pick_ft_secondary` `crates/orbivisor-api/src/placement.rs::seat_on` `crates/orbivisor-api/src/placement.rs::of` `crates/orbivisor-types/src/quota.rs::vm_usage` `crates/orbivisor-api/src/placement.rs::ft_secondary` | `crates/orbivisor-api/src/scheduler.rs::four_ft_guests_per_node` `crates/orbivisor-types/src/quota.rs::vm_usage_counts_allocation_and_templates_count_disks_only` `crates/orbivisor-api/src/placement.rs::the_secondary_takes_its_place` | 시험 |
 | 보조 노드는 지정한 곳 또는 조건에 맞는 후보 중에서 고른다 | `crates/orbivisor-api/src/scheduler.rs::pick_ft_secondary` `crates/orbivisor-api/src/tasks/ft_protect.rs::cannot_pair` | `crates/orbivisor-api/src/scheduler.rs::the_secondary_avoids_the_primary_zone` `crates/orbivisor-api/src/tasks/ft_protect.rs::different_qemu_builds_do_not_pair` | 시험 |
 | 주 노드가 보호 시작을 예약한다 | `crates/orbivisor-api/src/ft/keep.rs::keep_on` `crates/orbivisor-api/src/ft/keep.rs::keep_vm` `crates/orbivisor-api/src/ft/keep.rs::protect_again` `crates/orbivisor-api/src/ft/keep.rs::note` `crates/orbivisor-api/src/ft.rs::first_record` `crates/orbivisor-types/src/ft.rs::new` | `crates/orbivisor-api/tests/ft.rs::protects_itself_after_boot_and_after_a_failover` `crates/orbivisor-api/tests/ft.rs::backs_off_and_says_why` | 시험 |
@@ -529,6 +551,7 @@ CLI는 `vm ft`에서 선택한 보조 위치를 id로 보내고, Task를 받은 
 | tap을 짝의 상태에 맞춰 제한한다 | `crates/orbivisor-driver/src/ft_gate.rs::set_rules` `crates/orbivisor-driver/src/ft_gate.rs::refresh_rules` `crates/orbivisor-api/src/ft.rs::keep_alive` | `crates/orbivisor-driver/tests/ft_gate.rs::the_kernel_decides_what_leaves_the_tap` `crates/orbivisor-driver/src/ft_gate.rs::rules_name_only_this_tap` | 시험 |
 | 같은 회차의 새 박동으로 상대의 생존을 판단한다 | `crates/orbivisor-api/src/ft.rs::run` `crates/orbivisor-api/src/ft.rs::watch` `crates/orbivisor-api/src/ft.rs::hear` `crates/orbivisor-api/src/ft.rs::contact` `crates/orbivisor-api/src/ft.rs::leave` `crates/orbivisor-api/src/ft.rs::go_on` | `crates/orbivisor-api/tests/ft.rs::lost_after_one_second` `crates/orbivisor-api/tests/ft.rs::a_planned_restart_keeps_the_protection` | 시험(실기 미확인) |
 | 기록 경쟁에서 이긴 한쪽만 혼자 이어 간다 | `crates/orbivisor-api/src/ft.rs::claim` `crates/orbivisor-api/src/ft.rs::record` `crates/orbivisor-types/src/ft.rs::step` `crates/orbivisor-api/src/ft.rs::give_up` `crates/orbivisor-api/src/ft.rs::confirmed_lost` `crates/orbivisor-api/src/ft.rs::go_alone` `crates/orbivisor-api/src/ft.rs::resume_seat` `crates/orbivisor-api/src/ft.rs::go_on` | `crates/orbivisor-api/tests/ft.rs::one_winner_when_both_claim` `crates/orbivisor-api/tests/ft.rs::asking_again_after_a_lost_reply_still_wins` `crates/orbivisor-api/tests/ft.rs::no_quorum_means_no_claim` `crates/orbivisor-api/tests/ft.rs::never_two_open_gates` `crates/orbivisor-api/tests/ft.rs::a_loser_that_wakes_up_dies` `crates/orbivisor-api/tests/ft.rs::an_orphan_secondary_is_removed` `crates/orbivisor-api/tests/ft.rs::a_lagging_store_neither_starts_nor_kills` | 시험(실기 미확인) |
+| 보조의 NBD 서버를 멈출 때 TLS 연결 처리도 진행한다 | `crates/orbivisor-driver/src/qemu/ft.rs::promote` `packaging/qemu-ft/nbd-stop-handshake.patch` `packaging/qemu-ft/qemu.lock::release` `packaging/qemu-ft/build.sh::lock` | `packaging/tests/qemu-ft-test.sh` | 시험 |
 | 보조가 이기면 디스크 주인을 바꾸고 쓰기를 합친다 | `crates/orbivisor-api/src/ft.rs::record` `crates/orbivisor-api/src/ft.rs::go_alone` `crates/orbivisor-api/src/ft.rs::adopt` `crates/orbivisor-api/src/ft.rs::merged` `crates/orbivisor-api/src/ft.rs::before_start` `crates/orbivisor-driver/src/qemu/ft.rs::merge` `crates/orbivisor-driver/src/qemu/ft.rs::merge_offline` | `crates/orbivisor-api/tests/ft.rs::the_winner_owns_the_vm_and_its_disks` `crates/orbivisor-api/tests/ft.rs::both_die_right_after_a_failover` `crates/orbivisor-driver/tests/qemu_ft.rs::a_filling_disk_holds_the_guest_while_merging` `crates/orbivisor-driver/tests/qemu_ft.rs::a_broken_overlay_does_not_boot` | 시험(실기 미확인) |
 | 멈춘 짝이나 공간이 부족한 짝을 푼다 | `crates/orbivisor-api/src/ft/keep.rs::look` `crates/orbivisor-api/src/ft/keep.rs::part` `crates/orbivisor-api/src/ft.rs::yield_to_partner` | `crates/orbivisor-api/tests/ft.rs::a_stalled_guest_ends_the_pair` `crates/orbivisor-api/tests/ft.rs::an_idle_guest_does_not` `crates/orbivisor-api/tests/ft.rs::a_filling_overlay_ends_the_pair` | 시험(실기 미확인) |
 | 전원을 멈추거나 다시 켤 때 다른 쪽의 실행을 확인한다 | `crates/orbivisor-api/src/ft.rs::before_start` `crates/orbivisor-api/src/ft.rs::before_stop` `crates/orbivisor-api/src/ft.rs::claim_cold` `crates/orbivisor-reconciler/src/worker.rs::start` `crates/orbivisor-reconciler/src/worker.rs::write_power_off` `crates/orbivisor-reconciler/src/worker.rs::write_status` `crates/orbivisord/src/member.rs::shutdown` `crates/orbivisord/src/member.rs::stop_ha_vms` `crates/orbivisor-api/src/ft.rs::hand_over` `crates/orbivisor-types/src/ft.rs::decides` `crates/orbivisor-api/src/ft.rs::record` `crates/orbivisor-types/src/ft.rs::step` | `crates/orbivisor-reconciler/tests/ft.rs::stopping_ends_the_pair_first` `crates/orbivisor-reconciler/tests/ft.rs::the_loser_writes_nothing` `crates/orbivisor-api/tests/ft.rs::a_cold_start_lets_the_other_side_win` `crates/orbivisor-api/tests/ft.rs::stopping_does_not_fail_over` `crates/orbivisor-api/tests/ft.rs::a_host_shutdown_hands_over` `crates/orbivisor-api/tests/ft.rs::a_moved_vm_starts_on_its_new_node` `crates/orbivisor-reconciler/tests/ft.rs::a_node_without_the_guard_does_not_start_ft_vms` `crates/orbivisor-reconciler/tests/ft.rs::a_vm_with_fault_tolerance_off_starts_anywhere` | 시험(실기 미확인) |
@@ -545,11 +568,14 @@ CLI는 `vm ft`에서 선택한 보조 위치를 id로 보내고, Task를 받은 
 - **코드 대조** — 첫 기록의 로컬 등록 조건, 미완료 삭제 중복 방지의 범위, 인계 뒤 지정 풀 변경, 배정 전 일시 해제와 비활성 상태 인계 거절, 빈 노드 목록의 처리와 인계 시간 경계는 코드로 확인했다. 설정 재전송 시의 권한과 이중화 보조 디스크용 공용 풀의 구성원 예외, 동작별 감사 설명과 보조 준비의 정확한 기한도 코드로 대조했다.
 
 - **계보** — `docs/superpowers/specs/2026-12-27-plan177-ft-design.md`의 판정 기록과 네트워크·디스크 보호, `docs/superpowers/plans/2026-12-27-plan177-ft-1.md`의 전용 QEMU·두 노드 시험, `docs/superpowers/plans/2026-12-27-plan177-ft-2.md`의 API·재시도·백업·CLI·웹을 대조했다. 설계 3절의 두 노드 결과는 TCG에서 잰 값이다. 안내서 `docs/guide/ft.md`가 밝힌 대로 KVM에서의 속도와 안정성은 실기 미확인이다(대장 `U-163`).
+- **전용 꾸러미와 확인 범위** — 잠금 파일의 QEMU 11.1.2, `release=3`에 패치 네 개를 적용한다. `nbd-stop-handshake.patch`는 `aio_poll`이 처리한 일이 없을 때 `g_main_context_iteration`을 호출하고 양쪽 모두 일이 없으면 1 ms 쉰다. 10초는 꾸러미 시험의 제한이다. 설계 끝의 2026-12-28 TCG 실험 기록은 인계 3회 성공, ping 응답 간격 1.4~1.9초, 재보호 중 한 번 5.9초, 이중화를 켠 클러스터 업그레이드 중 최대 1.7초와 손님 재시작 없음을 보고했다. KVM은 측정하지 않았다.
+- **업데이트 순서** — `docs/guide/ft.md`는 두 노드에 꾸러미를 설치하고 양쪽 데몬을 차례로 다시 시작한 뒤 VM을 껐다 켜도록 안내한다. 새 짝의 빌드 확인은 노드가 알린 값을 쓴다.
 - **문서와 코드의 차이**
   - `D-1402` — 설계 4절에는 마지막 체크포인트 시각도 있으나 `FtStatus`에 시각을 담는 기록은 `last_failover`뿐이다.
   - `D-1403` — 설계 5·6절에는 의도적으로 풀 때 `solo`부터 쓰고 ARP를 0.5초마다 갱신한다고 적혀 있다. 사용자 해제는 `paused`를 바로 기록하며 평소 ARP 갱신 시도는 200 ms 박동 주기를 따른다.
   - `D-1404` — 설계 9절의 거절 목록에 백업이 있고 편집은 이름·설명만 허용한다고 한다. 일반 VM 백업은 짝을 풀고 진행하며 전원·HA·폴더도 이중화 검사에서 허용한다. 안내서의 백업 설명은 구현과 맞다. 설계 11절의 켜기·끄기 권한은 `vm.update`지만 라우트는 `vm.config`를 검사한다. 9절은 비우기에서 건너뛰거나 보조만 다시 만든다고 하지만 주를 비우면 보호 중인 VM을 보조에 넘긴다.
   - `D-1405` — 안내서 ‘상태의 뜻’의 다른 노드 자동 선택은 보조를 고정하지 않았을 때에 해당한다. `secondary_node`가 지정돼 있으면 그 노드를 쓸 수 없는 동안은 이유를 남긴다.
-- **시험이 없는 시나리오** — 섞인 판의 기존 VM·경보 요청, 켜기 중 `vm_busy`, 폴더 변경, 후보가 모두 동률일 때의 이름순, 노드별 로그, 복사 진행률과 대역폭 나눗셈, 덧씌움 공간 산식, 미러 전환과 진행 확인의 정확한 시간, ARP 17초와 합치기 1,800초, 넘겨 보기 10초 만료와 비우기 대상 검사 코드, 수동 인계의 `took_ms=0`, 백업 중 미보호 경보, CLI의 재시작 경고와 웹의 노드 선택 권한은 코드로 확인했다.
-- **다루지 않는 것** — 일반 VM 편집과 전원은 `vm-config`·`vm-power`, 필수 배치 규칙과 공간 한도 집행은 `placement-rules`·`folder-quotas`, 노드 비우기와 HA 복구·장애 노드 강제 차단은 `node-maintenance`·`ha-recovery`·`node-fencing`, 전환 뒤 증분 백업 기준은 `incremental-backups`, Task의 공통 대기·정리는 `tasks`, 기본 경보 설치와 일반 평가 주기는 `alert-defaults`·`alerts`에서 다룬다.
+  - `D-1406` — 설계 8절은 패치를 바꾸고 꾸러미 번호를 그대로 두면 빌드가 멈춘다고 설명한다. `packaging/qemu-ft/build.sh::lock`으로 읽은 `patches`와 실제 패치 묶음의 합이 다르면 멈춘다. `release`는 비어 있는지만 검사하고 이전 번호와 비교하지 않는다. 꾸러미 시험도 합을 갱신하지 않은 경우를 검사한다.
+- **시험이 없는 시나리오** — SAN 작업 두 종류의 이중화 판정, 데몬을 한쪽만 다시 시작했을 때의 공지 차이, 섞인 판의 기존 VM·경보 요청, 켜기 중 `vm_busy`, 폴더 변경, 후보가 모두 동률일 때의 이름순, 노드별 로그, 복사 진행률과 대역폭 나눗셈, 덧씌움 공간 산식, 미러 전환과 진행 확인의 정확한 시간, ARP 17초와 합치기 1,800초, 넘겨 보기 10초 만료와 비우기 대상 검사 코드, 수동 인계의 `took_ms=0`, 백업 중 미보호 경보, CLI의 재시작 경고와 웹의 노드 선택 권한은 코드로 확인했다.
+- **다루지 않는 것** — Linux 브리지에 붙는 tap·veth의 노드 쪽 MAC은 `networks`, 일반 VM 편집과 전원은 `vm-config`·`vm-power`, 필수 배치 규칙과 공간 한도 집행은 `placement-rules`·`folder-quotas`, 노드 비우기와 HA 복구·장애 노드 강제 차단은 `node-maintenance`·`ha-recovery`·`node-fencing`, 전환 뒤 증분 백업 기준은 `incremental-backups`, Task의 공통 대기·정리는 `tasks`, 기본 경보 설치와 일반 평가 주기는 `alert-defaults`·`alerts`에서 다룬다.
 - **남은 의문** — 결함 의심(대장 `Q-1956`, 수동 인계 상태와 경보 문구를 별도의 모의 시험으로 확인, 실기 미확인). 두 쪽이 다 꺼져 관리자가 보조 디스크로 다시 켜는 경우에도 `take_over_ft`가 `last_failover`를 기록한다. `ft_findings`는 이 시각만 보고 1시간 동안 `ft_failover`의 설명에 `without a restart`를 넣는다. 실제로 새로 부팅한 경우를 무중단 전환으로 오인할 수 있다. 근거는 `crates/orbivisor-api/src/ft_api.rs::take_over_ft`, `crates/orbivisor-api/src/ft.rs::before_start`, `crates/orbivisor-api/src/alerts/engine.rs::ft_findings`다.

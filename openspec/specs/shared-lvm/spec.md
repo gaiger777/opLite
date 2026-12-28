@@ -1,12 +1,12 @@
 # shared-lvm
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 storage · 계보 계획 19, 91, 177 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 storage · 계보 계획 19, 91, 177, 181 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
 
 ## Purpose
 
-공유 LVM 풀은 모든 노드가 함께 보는 LUN(iSCSI·FC) 위의 공유 볼륨 그룹(VG)에 볼륨마다 LV 하나를 두는 공유 스토리지 풀이다. SAN을
-가진 운영자가 VM을 디스크 복사 없이 옮기고 HA로 되살리려고 쓴다. VG와 잠금 데몬(lvmlockd·sanlock)은 관리자가 준비하고, 노드는 iSCSI
-로그인·잠금 시작·LV 켜고 끄기를 맡는다.
+공유 LVM 풀은 모든 노드가 함께 보는 LUN(iSCSI·NVMe/TCP·FC) 위의 공유 볼륨 그룹(VG)에 볼륨마다 LV 하나를 두는 공유 스토리지 풀이다. SAN을
+가진 운영자가 VM을 디스크 복사 없이 옮기고 HA로 되살리려고 쓴다. 관리자는 기존 공유 VG를 쓰거나 SAN 연결 기능으로 잠금 데몬과 새 VG를 준비할 수 있다.
+노드는 SAN 접속·잠금 시작·LV 켜고 끄기를 맡는다.
 
 ## Requirements
 
@@ -142,7 +142,7 @@ API는 선언형 적용에서 `secretRef`로 적은 CHAP 비밀을 저장한 값
 
 ### Requirement: 노드는 잠금이 시작된 공유 VG만 준비됐다고 알린다
 
-노드는 15초마다(`[pools] refresh_secs`)와 풀이 바뀔 때마다 iSCSI 로그인(적었으면)·`vgchange --lockstart`·`vgs`를 차례로 하고, VG의 잠금
+노드는 15초마다(`[pools] refresh_secs`)와 풀이 바뀔 때마다 SAN 접속(적었으면)·`vgchange --lockstart`·`vgs`를 차례로 하고, VG의 잠금
 종류가 `sanlock`이나 `dlm`일 때만 풀을 준비됨으로 알려야 한다(SHALL).
 
 #### Scenario: 준비된 VG
@@ -151,6 +151,13 @@ API는 선언형 적용에서 `secretRef`로 적은 CHAP 비밀을 저장한 값
 - **WHEN** 노드가 풀을 확인한다
 - **THEN** `status.pools`의 그 풀은 `ready`가 `true`이고 `total_bytes`·`available_bytes`는 VG의 크기와 남은 공간이다
 - **AND** 준비 여부와 오류가 그대로이고 두 값의 변화가 모두 1 GiB 미만이면 앞서 적은 값을 둔다
+
+#### Scenario: 다른 노드와 VG 이름만 같다
+
+- **GIVEN** 같은 풀 id로 준비된 온라인 노드가 VG `san`의 UUID `theirs`를 알렸다
+- **WHEN** 아직 준비되지 않은 노드가 같은 이름으로 UUID `mine`을 읽는다
+- **THEN** `ready`는 `false`이고 오류는 두 UUID와 `is not the one other nodes use`를 담는다
+- **AND** 두 노드가 모두 이미 준비됐으면 자신보다 id가 작은 온라인 준비 노드의 UUID만 비교 대상으로 삼는다
 
 #### Scenario: 잠금이 없는 VG
 
@@ -218,28 +225,34 @@ SHA-256이 앞서 적은 값과 다를 때만 써야 한다(SHALL).
 노드는 타깃의 세션이 둘 이상인데 VG의 PV 가운데 경로가 둘 이상인 다중 경로 장치가 아닌 것이 있으면 풀을 준비되지 않음으로 알려야
 한다(SHALL).
 
-#### Scenario: multipathd가 없다
+#### Scenario: 다중 경로 장치가 없다
 
 - **GIVEN** 세션이 2이고 VG가 다중 경로 장치 위에 있지 않다
 - **WHEN** 노드가 풀을 확인한다
-- **THEN** 준비되지 않았고 오류는 `multiple iscsi sessions to`로 시작해 `configure multipathd`로 끝난다
+- **THEN** 준비되지 않았고 오류는 `multiple iscsi sessions to`로 시작하며, 자동 설정이 실패했다면 그 까닭으로, 아니면 `configure multipathd`로 끝난다
 - **AND** VG가 다중 경로 장치 위에 놓이면 다음 확인에서 준비된다
 
 ### Requirement: 오래 걸리는 준비는 죽이지 않고 기다린다
 
-노드는 로그인이나 잠금 시작이 10초 안에 끝나지 않으면 그 작업을 그대로 두고 풀을 `iscsi login or vg lock start in progress`로 알리며, 같은
-풀의 준비를 겹쳐 시작하지 않고 다른 풀의 상태 기록을 그 10초보다 오래 붙들지 않아야 한다(SHALL).
+노드는 공유 LVM 확인이 10초의 공통 기한을 넘기면 같은 작업을 다음 확인에서 이어 기다리며, 같은 id의 풀이 준비된 상태에서 처음 늦었을 때만 앞 상태를 유지하고 그 밖에는 `iscsi login or vg lock start in progress`로 알려야 한다(SHALL).
+
+#### Scenario: 준비된 풀이 두 번 연속 늦는다
+
+- **GIVEN** `san`의 `ready`가 `true`다
+- **WHEN** 새 잠금 시작 작업이 첫 확인 기한을 넘기고 다음 확인 기한도 넘긴다
+- **THEN** 처음에는 `ready`가 `true`인 앞 상태가 남고 다음에는 `false`와 `iscsi login or vg lock start in progress`가 적힌다
+- **AND** 작업이 끝난 뒤 확인에서 성공한 결과를 거두면 다시 `true`다
 
 #### Scenario: 잠금 시작이 느리다
 
-- **GIVEN** `vgchange --lockstart san`이 끝나지 않고 디렉터리 풀 `local`도 있다
+- **GIVEN** 아직 준비되지 않은 풀의 `vgchange --lockstart san`이 끝나지 않고 디렉터리 풀 `local`도 있다
 - **WHEN** 노드가 두 번 확인한다
 - **THEN** `local`은 준비됨이고 `san`은 `iscsi login or vg lock start in progress`이며 `vgchange`는 한 번만 불린다
 - **AND** 잠금 시작이 끝나면 뒤의 확인이 그 결과를 거둬 `san`이 준비된다
 
 ### Requirement: 준비 실패는 고칠 곳을 알린다
 
-노드는 풀을 준비하지 못한 까닭을 풀 상태의 `error`에 적되, 정적 기록 로그인의 CHAP 거절과 iSCSI 풀의 VG를 찾지 못한 때는 고칠 길을 함께
+노드는 풀을 준비하지 못한 까닭을 풀 상태의 `error`에 적되, 정적 기록 로그인의 CHAP 거절과 SAN 접속 뒤 VG를 찾지 못한 때는 고칠 길을 함께
 적고 어느 글에도 비밀을 넣지 않아야 한다(SHALL).
 
 #### Scenario: 타깃이 CHAP을 거절한다
@@ -251,14 +264,14 @@ SHA-256이 앞서 적은 값과 다를 때만 써야 한다(SHALL).
 
 #### Scenario: 로그인했는데 VG가 없다
 
-- **WHEN** iSCSI 풀의 잠금 시작이 `Volume group "san" not found`로 실패한다
+- **WHEN** 잠금을 준비한 노드에서 iSCSI 풀의 잠금 시작이 `Volume group "san" not found`로 실패하고 자동 등록할 VG도 없다
 - **THEN** 세션이 하나면 `vgimportdevices san`으로 장치 파일에 더하라는 말이, 둘 이상이면 multipathd부터 구성하라는 말이 붙는다
-- **AND** iSCSI가 없는 풀이면 명령의 오류만 적는다
+- **AND** NVMe/TCP면 장치 파일 안내를 붙이고, 접속을 적지 않은 풀은 이 안내를 붙이지 않는다
 
 #### Scenario: VG 조회가 느리다
 
 - **WHEN** 잠금을 시작한 뒤의 `vgs`가 10초 안에 끝나지 않는다
-- **THEN** 그 확인의 결과는 준비되지 않음이고 오류는 `vgs timed out`이다(다음 확인이 결과를 거두기 전에는 `iscsi login or vg lock start in progress`다)
+- **THEN** 그 확인의 결과는 준비되지 않음이고 오류는 `vgs timed out`이다(결과를 거두기 전에는 앞 상태를 한 번 유지할 수 있다)
 - **AND** 세션이 둘 이상인 풀의 `pvs`가 그러면 오류는 `pvs timed out`이다
 
 ### Requirement: 임대를 잃은 잠금 공간은 켜진 LV가 없을 때만 버린다
@@ -590,11 +603,11 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
 | iSCSI 자격과 추가 포털은 통째로 바꾼다 | `crates/orbivisor-api/src/resources.rs::patch_pool` `crates/orbivisor-api/src/resources.rs::require_host_admin` `crates/orbivisorctl/src/cli.rs::pool_set_body` | `crates/orbivisor-api/tests/pools_chap.rs::patch_replaces_or_clears_chap_and_portals` `crates/orbivisorctl/src/cli.rs::pool_chap_and_extra_portals` | 시험 |
 | CHAP 비밀은 쓰기만 한다 | `crates/orbivisor-api/src/pools.rs::redact` `crates/orbivisor-api/src/pools.rs::redact_json` `crates/orbivisor-api/src/ai/redact.rs::mask_secrets` | `crates/orbivisor-api/tests/pools_chap.rs::chap_secrets_are_write_only_everywhere` `crates/orbivisor-api/src/pools.rs::history_masks_every_field_the_view_drops` `crates/orbivisor-api/src/ai/redact.rs::chap_secrets_are_masked_for_audit_excerpts` | 시험 |
 | 선언형 적용은 보낼 곳이 바뀐 비밀을 채우지 않는다 | `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::SECRET_TARGETS` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::fixed_backend` | `crates/orbivisor-api/tests/pools_chap.rs::declarative_keeps_chap_secrets_by_reference` | 시험 |
-| 노드는 잠금이 시작된 공유 VG만 준비됐다고 알린다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::run_pools` `crates/orbivisord/src/config.rs::default_pools_refresh_secs` `crates/orbivisord/src/pools.rs::keep_capacity` | `crates/orbivisord/src/pools.rs::records_lvm_shared_pool_states` `crates/orbivisord/src/pools.rs::lvm_shared_is_not_checked_where_unsupported` | 시험 |
+| 노드는 잠금이 시작된 공유 VG만 준비됐다고 알린다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::run_pools` `crates/orbivisord/src/config.rs::default_pools_refresh_secs` `crates/orbivisord/src/pools.rs::keep_capacity` `crates/orbivisord/src/pools.rs::vg_in_use` | `crates/orbivisord/src/pools.rs::records_lvm_shared_pool_states` `crates/orbivisord/src/pools.rs::a_different_vg_of_the_same_name_is_not_ready` `crates/orbivisord/src/pools.rs::lvm_shared_is_not_checked_where_unsupported` | 시험 |
 | CHAP이나 추가 포털이 있으면 정적 기록으로 로그인한다 | `crates/orbivisord/src/pools.rs::iscsi_login_static` `crates/orbivisord/src/pools.rs::iscsi_login_discovery` `crates/orbivisord/src/pools.rs::write_applied` | `crates/orbivisord/src/pools.rs::the_static_login_writes_records_and_auth_only_when_changed` `crates/orbivisord/src/pools.rs::the_discovery_login_keeps_its_commands` | 시험 |
 | 포털 하나라도 붙으면 풀을 쓴다 | `crates/orbivisord/src/pools.rs::repair_san` `crates/orbivisord/src/pools.rs::iscsi_login_static` `crates/orbivisord/src/pools.rs::lvm_shared_check` | `crates/orbivisord/src/pools.rs::a_missing_portal_does_not_hold_a_degraded_pool_back` `crates/orbivisord/src/pools.rs::one_logged_in_portal_is_enough` | 시험 |
-| 세션이 둘 이상이면 다중 경로 장치여야 한다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::vg_multipath` | `crates/orbivisord/src/pools.rs::lvm_shared_pools_pass_chap_and_need_multipath_for_many_sessions` | 시험 |
-| 오래 걸리는 준비는 죽이지 않고 기다린다 | `crates/orbivisord/src/pools.rs::tick` `crates/orbivisord/src/pools.rs::CHECK_TIMEOUT` `crates/orbivisord/src/pools.rs::LVM_SHARED_STARTING` | `crates/orbivisord/src/pools.rs::slow_lock_start_does_not_hold_up_other_pools` | 시험 |
+| 세션이 둘 이상이면 다중 경로 장치여야 한다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::vg_multipath` | `crates/orbivisord/src/pools.rs::lvm_shared_pools_pass_chap_and_need_multipath_for_many_sessions` `crates/orbivisord/src/pools.rs::iscsi_pools_with_many_portals_turn_multipathd_on` | 시험 |
+| 오래 걸리는 준비는 죽이지 않고 기다린다 | `crates/orbivisord/src/pools.rs::tick` `crates/orbivisord/src/pools.rs::CHECK_TIMEOUT` `crates/orbivisord/src/pools.rs::LVM_SHARED_STARTING` | `crates/orbivisord/src/pools.rs::slow_lock_start_does_not_hold_up_other_pools` `crates/orbivisord/src/pools.rs::one_late_check_does_not_take_a_ready_shared_pool_down` | 시험 |
 | 준비 실패는 고칠 곳을 알린다 | `crates/orbivisord/src/pools.rs::iscsi_login_result` `crates/orbivisord/src/pools.rs::devices_file_hint` `crates/orbivisord/src/pools.rs::iscsi_login_discovery` `crates/orbivisord/src/pools.rs::lvm_shared_check` | `crates/orbivisord/src/pools.rs::login_failures_name_chap_and_never_the_secret` `crates/orbivisord/src/pools.rs::a_missing_vg_after_the_iscsi_login_points_at_the_devices_file` `crates/orbivisord/src/pools.rs::a_missing_vg_with_many_sessions_points_at_multipathd` `crates/orbivisord/src/pools.rs::the_discovery_login_keeps_its_commands` | 시험 |
 | 임대를 잃은 잠금 공간은 켜진 LV가 없을 때만 버린다 | `crates/orbivisord/src/pools.rs::recover_lost_leases` `crates/orbivisord/src/pools.rs::lvm_lockstart` | `crates/orbivisord/src/pools.rs::a_lock_space_that_lost_its_leases_is_dropped_when_no_lv_is_active` | 시험 |
 | 풀을 지우거나 접속을 바꿔도 세션과 잠금 공간은 남는다 | `crates/orbivisord/src/pools.rs::tick` `crates/orbivisord/src/pools.rs::iscsi_login_static` | — | 코드 |
@@ -621,13 +634,14 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
     이번에는 계획 문서를 통독하지 않았다.
   - 계획 91(설계 `docs/superpowers/specs/2026-12-07-san-design.md`)이 CHAP·추가 포털(`iscsi-chap`), LV 위 qcow2(`lvm-shared-qcow2`), 클러스터
     사이 같은 저장소와 host_id 경보(`lvm-shared-identity`)를 더했다.
+  - 계획 181(`docs/superpowers/specs/2026-12-28-plan181-san-connect-design.md` §4·§10)이 VG UUID 대조와 준비된 풀의 첫 지연 처리를 더했다.
 - **실기 확인**: 계획 91의 실험실 기록(2026-12-08)은 CHAP 로그인·거절 글, 임대를 잃은 잠금 공간 버리기(켜진 LV가 없을 때), qcow2 볼륨, 라이브
-  마이그레이션을 확인했다고 적었다. 켜진 LV가 있는 채 임대를 잃은 경우는 단위 시험만이라고 밝혔다. 다중 경로와 TRIM은 안내서가 2026-12-23에
-  확인했다고 적었다. `dlm` 잠금의 실기 확인 기록은 찾지 못했다. 계획 91의 91-3 기록은 켜진 VM의 LV를 늘린 뒤
+  마이그레이션을 확인했다고 적었다. 켜진 LV가 있는 채 임대를 잃은 경우는 단위 시험만이라고 밝혔다. 기존 다중 경로와 TRIM은 안내서가 2026-12-23에
+  확인했다고 적었다. 계획 181의 새 multipathd 자동 설정에 대한 실기 확인 범위는 `san-connect`에 적었다. `dlm` 잠금의 실기 확인 기록은 찾지 못했다. 계획 91의 91-3 기록은 켜진 VM의 LV를 늘린 뒤
   QEMU가 옛 끝을 넘어 쓰는지 보는 탐침(`running_qemu_writes_past_the_old_end_after_lvextend`)을 확인하지 못했다고 적었고, 뒤에 돌린 기록은 찾지
   못했다.
 - **문서와 코드의 차이**:
-  - `docs/guide/storage.md` 공유 LVM(iSCSI) 풀 — "`orbivisorctl`·웹·API는 형식을 생략하면" 기본 형식을 정한다 — `POST /volumes`의 `spec.format`은
+  - `docs/guide/storage.md` 공유 LVM(iSCSI·NVMe/TCP) 풀 — "`orbivisorctl`·웹·API는 형식을 생략하면" 기본 형식을 정한다 — `POST /volumes`의 `spec.format`은
     필수 칸이라 서버가 기본을 정하지 않는다. 기본은 가져오기·내려받기 요청에서만 서버가 정하고, `volume create`는 CLI가 풀과 기능을 읽어 정한다.
   - 같은 절 — 노드가 "그 타깃의 세션이 없을 때 `iscsiadm`으로 찾아 로그인"한다 — CHAP이나 추가 포털이 없는 풀만 그렇다(같은 절의 CHAP
     항목은 맞게 적었다).
@@ -641,9 +655,9 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 공유 LVM 풀은 늘 공유 풀이다: "만든 뒤 shared를 바꾼다"는 공유 LVM 풀로 단언하는 시험을 확인하지 못했다.
   - iSCSI 자격과 추가 포털은 통째로 바꾼다: 403의 코드 `forbidden`(시험은 상태만 본다).
-  - 노드는 잠금이 시작된 공유 VG만 준비됐다고 알린다: 15초 주기.
+  - 노드는 잠금이 시작된 공유 VG만 준비됐다고 알린다: 15초 주기와 두 노드가 이미 준비됐을 때 더 큰 id에서 본 결과(시험은 더 작은 id 쪽만 본다).
   - 포털 하나라도 붙으면 풀을 쓴다: 첫 로그인이 끝나기 전에는 준비됨이 아니라는 것.
-  - 준비 실패는 고칠 곳을 알린다: "VG 조회가 느리다", 포털과 타깃만 적은 풀의 로그인 실패(시험은 발견 실패의 글만 단언한다).
+  - 준비 실패는 고칠 곳을 알린다: VG가 없을 때 NVMe/TCP의 안내, "VG 조회가 느리다", 포털과 타깃만 적은 풀의 로그인 실패(시험은 발견 실패의 글만 단언한다).
   - 노드는 이니시에이터와 VG의 정체를 알린다: 진행 중인 상태에 `iscsi`가 없다는 것은 `iscsi`가 없는 풀로만 단언한다.
   - 공유 LVM qcow2의 LV는 스냅샷마다 디스크 한 벌의 자리를 갖는다: 끝나지 않은 풀 백업과 지금 내용 복사를 세는 것.
   - CLI는 비밀을 인자로 받지 않는다: `--iscsi-portal` 없이 `--chap-user`를 준 때.
@@ -658,6 +672,7 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
   `crates/orbivisord/tests/lvm_shared_chap.rs`는 실제 공유 VG와 기능 `lvm-shared-it`이 있어야 돌아서 근거로 적지 않았다. 이 작업에서는 어떤
   시험도 돌리지 않았다.
 - **다루지 않는 것**:
+  - 잠금 데몬 준비, LUN 찾기, VG 생성과 자동 등록, NVMe/TCP 접속, iSCSI 다중 경로 자동 설정, 경로 경보 — `san-connect`
   - 풀의 조회·지우기·풀 사용률 경보와 다른 백엔드 — `storage-pools`
   - 볼륨 만들기·늘리기·지우기 API와 볼륨 Task를 맡는 노드(공유 LVM은 준비된 온라인 노드 가운데 id가 가장 작은 노드) — `volumes`
   - 스냅샷을 찍기 전에 자리를 잡는 때와 VG가 모자랄 때의 507 `insufficient_storage`, raw 볼륨의 `snapshot_unsupported` — VM 스냅샷은
