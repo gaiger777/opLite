@@ -72,8 +72,8 @@ export function HaCell({
       </span>
     );
 
-  // 켤 수 없는 VM에는 알릴 것을 보이지 않는다(까닭이 먼저다).
-  const warn = caution && !(!on && block) && (
+  // 경고 아이콘은 HA를 켠 VM에만 보인다. 꺼진 VM은 켜기 전에 알 수 있게 스위치의 title로만 알린다.
+  const warn = caution && on && (
     <span className="inline-flex text-warning-fg" title={caution}>
       <TriangleAlert aria-hidden className="size-3.5" />
       <span className="sr-only">{caution}</span>
@@ -91,7 +91,10 @@ export function HaCell({
   // 켤 수 없으면 스위치를 막고 까닭을 title·sr-only로 보인다(끄기는 언제든 된다).
   const blocked = !on && block !== null;
   return (
-    <span className="inline-flex items-center gap-2" title={blocked ? block : undefined}>
+    <span
+      className="inline-flex items-center gap-2"
+      title={(blocked ? block : !on && caution) || undefined}
+    >
       <Switch
         checked={on}
         disabled={busy || blocked}

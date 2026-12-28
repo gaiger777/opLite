@@ -27,6 +27,7 @@ import { ScheduleSection } from "@/vms/form/ScheduleSection";
 import type { FormStep } from "@/vms/form/steps";
 import { updateVm } from "@/vms/form/submit";
 import { HARDENED_VM } from "@/vms/hardened";
+import { holdsFt } from "@/vms/ft/model";
 import { haEnabled } from "@/vms/ha";
 import { haToggleReady } from "@/vms/haList";
 import { deviceMode } from "@/vms/hotplug";
@@ -120,7 +121,11 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
   // 볼륨·풀 목록을 다 읽어야 안다.
   const liveHa = haToggleReady(nodes.data, perms.reads("node"));
   const noReplica =
-    haActive(values) && values.replication.length === 0 && volumes.isSuccess && pools.isSuccess
+    haActive(values) &&
+    !holdsFt(vm) &&
+    values.replication.length === 0 &&
+    volumes.isSuccess &&
+    pools.isSuccess
       ? firstLocalDisk(
           values.disks.map((d) => ({
             volume: d.volume,

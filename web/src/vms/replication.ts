@@ -8,6 +8,7 @@ import type {
   Volume,
 } from "@/api/types";
 import { isShared } from "@/storage/pools";
+import { holdsFt } from "@/vms/ft/model";
 import { haEnabled } from "@/vms/ha";
 
 /** 서버의 `MAX_REPLICATION_TARGETS` */
@@ -124,14 +125,14 @@ export function firstLocalDisk(
 
 /**
  * HA VM의 디스크가 노드 로컬 풀에 있는데 복제가 없으면 그 디스크(CLI의 경고와 같은 조건): 그 노드가 죽으면 HA가
- * 다른 노드에서 켤 수 없다. 아니면 null
+ * 다른 노드에서 켤 수 없다. 이중화한 VM은 보조 노드에 사본이 있다. 아니면 null
  */
 export function replicationWarning(
   vm: Vm,
   volumes: readonly Volume[],
   pools: readonly StoragePool[],
 ): { volume: string; pool: string } | null {
-  if (!haEnabled(vm.spec) || (vm.spec.replication ?? []).length > 0) {
+  if (!haEnabled(vm.spec) || (vm.spec.replication ?? []).length > 0 || holdsFt(vm)) {
     return null;
   }
   return firstLocalDisk(vm.spec.disks ?? [], volumes, pools);

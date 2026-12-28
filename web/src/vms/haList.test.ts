@@ -1,5 +1,6 @@
 import { isoVolume, NODE, pool, vm, volume } from "@/test/fixtures";
 import { haBlock, haCaution, haProtection, haToggleReady } from "@/vms/haList";
+import { replicationWarning } from "@/vms/replication";
 
 const FENCED = {
   ...NODE,
@@ -58,6 +59,10 @@ it("warns about a node-local disk without replication", () => {
     haCaution(withDisk, [volume("root", "shared")], [pool("shared", { shared: true })]),
   ).toBeNull();
   expect(haCaution(withDisk, undefined, [local])).toBeNull();
+  // 이중화한 VM은 보조 노드에 디스크 사본이 있다.
+  const pair = { ...withDisk, spec: { ...withDisk.spec, ha: true, ft: {} } };
+  expect(haCaution(pair, [volume("root", "local")], [local])).toBeNull();
+  expect(replicationWarning(pair, [volume("root", "local")], [local])).toBeNull();
 });
 
 it("toggles HA from the list only when every node knows ha-live-enable", () => {

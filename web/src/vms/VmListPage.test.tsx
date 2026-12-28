@@ -7,7 +7,7 @@ import type { List } from "@/api/live";
 import { putResource } from "@/api/optimistic";
 import type { Task, Vm } from "@/api/types";
 import i18n from "@/i18n";
-import { folder, snapshot, task, NODE, vm, volume } from "@/test/fixtures";
+import { folder, snapshot, task, NODE, pool, vm, volume } from "@/test/fixtures";
 import { expectNoAxeViolations } from "@/test/axe";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { resetTasks } from "@/tasks/tasks";
@@ -555,6 +555,29 @@ it("shows HA protection and why HA can't be turned on (plan 135)", async () => {
   expect(tplSwitch).toBeDisabled();
   expect(tplSwitch).toHaveAccessibleDescription("Templates can't use HA.");
   expect(within(rowOf("tpl")).getByText("Unavailable")).toBeInTheDocument();
+});
+
+it("shows the no-replica warning only for VMs with HA on", async () => {
+  const on = (name: string, ha: boolean) => {
+    const base = vm(name, "running");
+    return {
+      ...base,
+      spec: { ...base.spec, ha, disks: [{ volume: "root", bus: "virtio-blk" as const }] },
+    };
+  };
+  mockLists({
+    vm: [on("app", true), on("lab", false)],
+    node: [HA_NODE],
+    volume: [volume("root", "local")],
+    "storage-pool": [pool("local")],
+  });
+  renderPage(<VmListPage />);
+  await screen.findByRole("link", { name: "app" });
+  expect(await within(rowOf("app")).findByText(/has no replica/)).toBeInTheDocument();
+  const lab = within(rowOf("lab"));
+  expect(lab.queryByText(/has no replica/)).not.toBeInTheDocument();
+  // 켜기 전에 알 수 있게 스위치 칸의 title에 남는다.
+  expect(lab.getByTitle(/has no replica/)).toBeInTheDocument();
 });
 
 it("turns HA on from the list and asks before turning it off", async () => {

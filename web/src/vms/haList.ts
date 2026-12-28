@@ -4,6 +4,7 @@ import { isShared } from "@/storage/pools";
 import { clusterHas } from "@/storage/san";
 import { haUnavailable } from "@/vms/form";
 import { haEnabled } from "@/vms/ha";
+import { holdsFt } from "@/vms/ft/model";
 import { firstLocalDisk } from "@/vms/replication";
 
 /** 서버 기능 `ha-live-enable`: 켜진 VM의 HA 켜기와 `POST /vms/{key}/ha` */
@@ -52,14 +53,20 @@ export function haBlock(
 
 /**
  * 켤 수는 있지만 알릴 것: 복제 없이 노드 로컬 풀에 있는 디스크(그 노드가 죽으면 다른 노드에서 켤 수 없다 — 편집 화면의
- * `vmForm.haNoReplica`와 같은 조건). 없거나 목록을 모르면 null
+ * `vmForm.haNoReplica`와 같은 조건). 이중화한 VM은 보조 노드에 디스크 사본이 있다. 없거나 목록을 모르면 null
  */
 export function haCaution(
   vm: Vm,
   volumes: readonly Volume[] | undefined,
   pools: readonly StoragePool[] | undefined,
 ): { key: string; values?: Record<string, string> } | null {
-  if (!volumes || !pools || (vm.spec.replication ?? []).length > 0 || vm.spec.template === true) {
+  if (
+    !volumes ||
+    !pools ||
+    (vm.spec.replication ?? []).length > 0 ||
+    vm.spec.template === true ||
+    holdsFt(vm)
+  ) {
     return null;
   }
   const disk = firstLocalDisk(vm.spec.disks ?? [], volumes, pools);
