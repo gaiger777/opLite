@@ -1047,12 +1047,26 @@ fn tuntap_add(tap: &Tap) -> Vec<String> {
     cmd
 }
 
+/// 장치 이름에서 정한 `fe:…` MAC. 실제 NIC의 MAC보다 높아 브리지가 고르지 않는다.
+fn high_mac(dev: &str) -> String {
+    let mut hash = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(dev, &mut hash);
+    let [a, b, c, d, e, ..] = std::hash::Hasher::finish(&hash).to_be_bytes();
+    format!("fe:{a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}")
+}
+
 /// tap을 만들고 브리지에 붙여 올리는 명령. 브리지 MTU를 알면 붙이기 전에 tap도 같게 맞춘다
 /// (VXLAN 브리지의 MTU가 tap 기본값 1500으로 바뀌지 않게). VLAN이면 브리지 기본 VLAN 대신
 /// 그 VLAN만 태그 없이 주고받게 한다.
+/// 브리지는 포트의 가장 낮은 MAC을 자기 MAC으로 쓰므로, tap에는 늘 높은 MAC을 준다. 그러지 않으면 VM을 켜고 끄거나 옮길 때마다
+/// 브리지에 주소를 둔 노드의 MAC이 바뀌어, 옛 MAC을 아는 상대와 끊긴다.
 fn tap_commands(tap: &Tap, default_pvid: u16, mtu: Option<u32>) -> Vec<Command> {
     let dev = tap.ifname.as_str();
-    let mut cmds = vec![("ip", device_add(tap, mtu))];
+    let mac = high_mac(dev);
+    let mut cmds = vec![
+        ("ip", device_add(tap, mtu)),
+        ("ip", args(&["link", "set", "dev", dev, "address", &mac])),
+    ];
     if let Some(mtu) = mtu {
         let mtu = mtu.to_string();
         cmds.push(("ip", args(&["link", "set", "dev", dev, "mtu", &mtu])));
@@ -1518,6 +1532,7 @@ filter protocol all pref 49152 matchall chain 0 handle 0x1 \n\
             joined(relink_commands(&sdn, &plain, None, Some((1, Some(1500))))),
             [
                 "ovs-vsctl --timeout=10 --if-exists del-port op6789abcdefn1",
+                &address("op6789abcdefn1"),
                 "ip link set dev op6789abcdefn1 mtu 1500",
                 "ip link set dev op6789abcdefn1 master oplmig0",
                 "bridge vlan del dev op6789abcdefn1 vid 1",
@@ -1652,12 +1667,29 @@ filter protocol all pref 49152 matchall chain 0 handle 0x1 \n\
         assert!(!tap_commands(&veth, 1, None)[0].1.join(" ").contains("mtu"));
     }
 
+    fn address(dev: &str) -> String {
+        format!("ip link set dev {dev} address {}", high_mac(dev))
+    }
+
+    #[test]
+    fn taps_have_their_own_high_mac() {
+        let (a, b) = (high_mac("op0123456789n0"), high_mac("op0123456789n1"));
+        assert_ne!(a, b);
+        for mac in [a, b] {
+            assert!(
+                mac.starts_with("fe:") && mac.parse::<MacAddr>().is_ok(),
+                "{mac}"
+            );
+        }
+    }
+
     #[test]
     fn plain_tap_joins_the_bridge() {
         assert_eq!(
             joined(tap_commands(&tap(None), 1, None)),
             [
                 "ip tuntap add dev op0123456789n0 mode tap",
+                &address("op0123456789n0"),
                 "ip link set dev op0123456789n0 master vmbr0",
                 "ip link set dev op0123456789n0 up",
             ]
@@ -1670,6 +1702,7 @@ filter protocol all pref 49152 matchall chain 0 handle 0x1 \n\
             joined(tap_commands(&tap(Some(10)), 1, None)),
             [
                 "ip tuntap add dev op0123456789n0 mode tap",
+                &address("op0123456789n0"),
                 "ip link set dev op0123456789n0 master vmbr0",
                 "bridge vlan del dev op0123456789n0 vid 1",
                 "bridge vlan add dev op0123456789n0 vid 10 pvid untagged",
@@ -1689,6 +1722,7 @@ filter protocol all pref 49152 matchall chain 0 handle 0x1 \n\
             joined(tap_commands(&tap(None), 1, Some(1450))),
             [
                 "ip tuntap add dev op0123456789n0 mode tap",
+                &address("op0123456789n0"),
                 "ip link set dev op0123456789n0 mtu 1450",
                 "ip link set dev op0123456789n0 master vmbr0",
                 "ip link set dev op0123456789n0 up",
