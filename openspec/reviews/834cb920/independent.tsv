@@ -1,0 +1,20 @@
+스펙	범위	검토한동작	대조근거	반영내용	검증한계	이전요구사항	이전시나리오	현재요구사항	현재시나리오
+vm-ft	신규	무중단 이중화 설정·권한, 보호·인계, 자원과 경보, CLI와 웹	ft/keep.rs::keep_vm, ft.rs::prepare_seat·adopt·hand_over, member.rs::stop_ha_vms, tests/ft.rs, FtCard.test.tsx	로컬 실행 등록, 사본 삭제 중복, ARP 응답 경계와 빈 목록을 정정했다. 보조 준비·재시작·호스트 종료·배정 변경·감사와 화면 동작을 보강했다.	실제 KVM 전환은 U-163에 남겼다.	0	0	26	64
+upgrade-rollback	신규	준비, 상태 검사, 손실 동의, 설치, CLI와 웹, 로컬 롤백	rollback_check.rs::check_state·go_back, check_state.rs::drop_privileges, tests/update_bundles.rs, RollbackDialog.tsx	일반 사용자 보호 설정, 손실만 있을 때 종료 상태, 웹 문제 합산·재조회와 후보 선택 후 실패를 보강했다.	실제 손실·미지원 열거형은 U-164에 남겼다.	0	0	25	58
+change-rehearsal	신규	권한, 노드와 네트워크 변경, 관측 범위, 결과 합산, CLI와 웹	rehearsals.rs::run·own_end, load_balancers.rs::rehearse_load_balancer, tests/rehearsals.rs, rehearse.rs	기존 모니터 보존과 주소 할당, 알 수 없는 필드 거절, 숨긴 그룹과 충돌한 변경 전체 제외, 표시 주소 선정을 명시했다.	실제 변경과 예측 대조 범위는 U-165에 남겼다.	0	0	25	61
+version-compat	증분	롤백 중 공통 기능 제한	cluster.rs::shared_features·rollback_features, tests/update_bundles.rs	시작부터 대상 판의 기능으로 제한하고 중단 뒤 제한을 푼다.	기록 형식별 호환성 판단은 upgrade-rollback에서 다룬다.	18	35	19	37
+cluster-upgrade	증분	앞 판 대상 선택, 보호 VM의 비우기, CLI 이력	cluster_upgrades/mod.rs::build_plan, simulate_api.rs::drain, upgrade.rs::history_tells_rollbacks_apart	롤백과 손실 동의 인자, 보호 VM 인계, 이력 표와 history 별칭을 반영했다.	인자 조합 중 일부는 코드로 확인했다.	30	105	30	108
+tasks	증분	재시작, 작업 대기열, 시간 제한	tasks.rs::start·queue·execute	롤백 확인 작업을 재개 목록에 추가하고 세 이중화 작업의 대기열과 시간 제한 예외를 구분했다.	재시작의 모든 조합을 실행하지 않았다.	28	87	28	90
+vm-config	증분	일반 PUT의 이중화 설정 유지와 편집 제한	vms.rs, ft_api.rs::holds·check_edit, tests/ft_api.rs::only_names_and_power_can_change	설정을 생략해도 유지하며 보호 중 이름과 자원 변경을 다르게 처리한다.	보조 위치 권한은 vm-ft에서 다룬다.	30	110	30	111
+overcommit	증분	보조 노드 사용량과 hugepages	placement.rs::seat_on·the_secondary_takes_its_place	실행 메모리를 제외하는 경우에도 보조 체크포인트 메모리는 더한다.	배치 계산값을 대조했다.	27	75	27	77
+ha-recovery	증분	보호·덧씌움 중 복구 제외	ha.rs::protected·relocating·ha_leaves_ft_vms_alone	일반 HA 복구와 원위치 복귀에 적용하는 제외 조건을 구분했다.	실제 전원 장애는 재현하지 않았다.	30	117	30	118
+ha-simulation	증분	이중화 VM 인계와 순서	simulate_api.rs::drain·simulate_upgrade_drain, tasks/drain.rs::drain	주·보조 교환과 역방향 인계를 반영했다. Q-420은 첫 이동 선택까지 확인했다.	최종 배치는 미확인이다.	30	110	30	112
+node-maintenance	증분	비우기 순서와 기한	tasks/drain.rs::being_protected·drain, tests/drain.rs	재보호 대상을 뒤로 미루고 기한을 공유한다. 잔여 보조는 별도 기한을 적용한다.	보조 대기 만료는 코드로 확인했다.	23	85	24	88
+host-shutdown	증분	호스트 종료 정책과 데몬 재시작	member.rs::shutdown·stop_ha_vms, ft.rs::hand_over, tests/ft.rs::a_host_shutdown_hands_over	인계를 먼저 시도하고 보호 상태 또는 덧씌움이 남으면 일괄 ACPI 종료에서 제외한다.	인계 만료 후 필터는 코드로 확인했다.	8	29	8	30
+dpm	증분	전원 관리 시 이중화 제약	simulate_api.rs::simulate_off, dpm.rs::simulated_rules	비우기 결과 중 이중화 VM이 있으면 끄기 후보에서 막는 조건을 명시했다.	실제 전원 제어는 실행하지 않았다.	28	88	28	89
+volume-move	증분	작업 취소와 이중화 디스크 이동 제한	disk_move.rs::cancel_task·preview_move, tasks.rs::create_task_with_id, ft_api.rs::check_op	보호 작업의 취소 권한과 응답을 추가했다. 미리보기와 실행 차이는 D-15와 Q-18에 연결했다.	이중화 디스크 이동 차이는 코드 대조다.	28	89	28	90
+backups	증분	백업 중 보호 일시 해제와 복귀	tasks/ft_protect.rs::pause_for, ft/keep.rs::keep_vm, tests/ft.rs::a_user_pause_stays	사용자의 일시 해제와 백업 Task에 묶인 해제·재개의 차이를 명시했다.	VM 실행 일시정지와 구분했다.	30	93	30	94
+incremental-backups	증분	장애 전환 이후 전체 읽기	backup.rs::choose_parent, backup_store.rs::choose_base, ft.rs::failed_over_since	기준 시각과 같은 초를 포함해 전환 뒤 전체로 읽는 두 경로를 반영했다.	저장소 시험의 실행 조건은 증분 검토에 기록했다.	24	74	24	76
+folder-quotas	증분	이중화 VM 할당량	quota.rs::vm_usage·vm_usage_counts_allocation_and_templates_count_disks_only	메모리 3배, CPU와 디스크 2배, 템플릿과 전용 vCPU의 조건을 보완했다.	노드별 실제 배치와 별개다.	24	77	24	78
+alert-defaults	증분	규칙 수·지속 시간과 설치 시점	alert.rs::default_safety_rules, alerts/engine.rs::install_defaults	47개 이름·등급·지속 시간을 대조하고 완료 판정에서 빠진 vm-ft 사례를 Q-890에 반영했다.	동일 엔진을 유지한 모의 결과다.	26	69	26	70
+update-bundles	증분	앞 판 파일 준비와 호환성 표시	update_bundles.rs::prepare, tests/update_bundles.rs, upgrade.rs::rollback_cell	자동 확인의 세 조건과 CLI의 ROLLBACK 표시 우선순위를 반영했다.	실제 패키지 설치는 하지 않았다.	14	40	15	42

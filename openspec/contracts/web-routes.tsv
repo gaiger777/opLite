@@ -1,0 +1,117 @@
+id	page	module	source
+web:/fleet/c/:remote	RemoteScopeLayout		web/src/App.tsx:107
+web:/fleet/c/:remote/vms/-new	RemoteElsewherePage		web/src/App.tsx:115
+web:/fleet/c/:remote/*	RemoteElsewherePage		web/src/App.tsx:116
+web:/login	LoginPage	@/pages/LoginPage	web/src/App.tsx:126
+web:/	DashboardPage		web/src/App.tsx:150
+web:/vms	VmListPage	@/vms/VmListPage	web/src/App.tsx:151
+web:/inventory		@/inventory/pages	web/src/App.tsx:155
+web:/vm-folders/:id	FolderRedirect		web/src/App.tsx:163
+web:/network-folders/:id	FolderRedirect		web/src/App.tsx:163
+web:/storage-folders/:id	FolderRedirect		web/src/App.tsx:163
+web:/vms/-new		@/vmBuilder/BuilderPage	web/src/App.tsx:169
+web:/vms/:name	VmDetailPage	@/vms/VmDetailPage	web/src/App.tsx:180
+web:/vms/:name/edit	VmEditPage	@/vms/VmFormPage	web/src/App.tsx:182
+web:/vms/:name/console	ConsolePage	@/vms/ConsolePage	web/src/App.tsx:186
+web:/templates	TemplatesPage	@/templates/TemplatesPage	web/src/App.tsx:190
+web:/usage		@/usage/pages	web/src/App.tsx:194
+web:/kubernetes		@/kubernetes/pages	web/src/App.tsx:203
+web:/images	ImagesPage	@/images/ImagesPage	web/src/App.tsx:211
+web:/imports/:name	ImportPage	@/imports/ImportPage	web/src/App.tsx:213
+web:/migrations	MigrationsPage		web/src/App.tsx:218
+web:/migrations/-new	NewMigrationPage		web/src/App.tsx:219
+web:/migrations/sources	SourcesPage		web/src/App.tsx:220
+web:/vmware-migrations/:name	MigrationPage		web/src/App.tsx:222
+web:/vm-exports		@/exports/pages	web/src/App.tsx:226
+web:/volumes	VolumesPage	@/storage/VolumesPage	web/src/App.tsx:233
+web:/storage-pools	PoolsPage	@/storage/PoolsPage	web/src/App.tsx:235
+web:/ceph	CephPage	@/ceph/CephPage	web/src/App.tsx:238
+web:/backups	BackupsPage	@/backups/BackupsPage	web/src/App.tsx:239
+web:/backups/:id/files	FileRestorePage	@/fileRestore/FileRestorePage	web/src/App.tsx:242
+web:/backup-jobs	BackupJobsPage	@/backups/BackupJobsPage	web/src/App.tsx:246
+web:/backup-stores	BackupStoresPage	@/backupStores/BackupStoresPage	web/src/App.tsx:250
+web:/dr-plans	PlansPage		web/src/App.tsx:254
+web:/dr-plans/-new	NewPlanPage		web/src/App.tsx:255
+web:/dr-plans/:name	PlanPage		web/src/App.tsx:256
+web:/dr-runs/:id	RunPage		web/src/App.tsx:257
+web:/networks	NetworksPage	@/networks/NetworksPage	web/src/App.tsx:259
+web:/sdn		@/sdn/SdnPage	web/src/App.tsx:264
+web:/routers	RoutersPage	@/routing/RoutersPage	web/src/App.tsx:274
+web:/floating-ips	FloatingIpsPage	@/routing/FloatingIpsPage	web/src/App.tsx:278
+web:/load-balancers	LoadBalancersPage	@/lb/LoadBalancersPage	web/src/App.tsx:283
+web:/networks/topology	TopologyPage	@/topology/TopologyPage	web/src/App.tsx:287
+web:/security-groups	SecurityGroupsPage		web/src/App.tsx:291
+web:/security-groups/:name	SecurityGroupPage		web/src/App.tsx:292
+web:/flows	FlowsPage		web/src/App.tsx:293
+web:/flow-suggestions	SuggestionsPage		web/src/App.tsx:294
+web:/flow-suggestions/:name	SuggestionPage		web/src/App.tsx:295
+web:/nodes	NodesPage	@/nodes/NodesPage	web/src/App.tsx:296
+web:/nodes/:name	NodeDetailPage	@/nodes/NodeDetailPage	web/src/App.tsx:298
+web:/capacity-planning		@/capacity/pages	web/src/App.tsx:302
+web:/gpu		@/gpu/pages	web/src/App.tsx:312
+web:/node-groups		@/nodeGroups/pages	web/src/App.tsx:320
+web:/ha-groups	HaGroupsPage	@/ha-groups/HaGroupsPage	web/src/App.tsx:328
+web:/ha-checks	HaChecksPage	@/ha-checks/HaChecksPage	web/src/App.tsx:332
+web:/ha-checks/:name		@/ha-checks/HaCheckEditor	web/src/App.tsx:337
+web:/ha-preview		@/ha-preview/HaPreviewPage	web/src/App.tsx:349
+web:/placement-rules	PlacementRulesPage	@/placement/PlacementRulesPage	web/src/App.tsx:360
+web:/placement	PlacementPage	@/placement/PlacementPage	web/src/App.tsx:364
+web:/tasks	TasksPage	@/tasks/TasksPage	web/src/App.tsx:367
+web:/activity		@/activity/ActivityPage	web/src/App.tsx:370
+web:/alerts	AlertsPage	@/alerts/AlertsPage	web/src/App.tsx:381
+web:/diagnose		@/diagnose/DiagnosePage	web/src/App.tsx:384
+web:/alerts/rules/-new	AlertsPage	@/alerts/AlertsPage	web/src/App.tsx:396
+web:/audit		@/audit/AuditPage	web/src/App.tsx:400
+web:/history	HistoryPage		web/src/App.tsx:412
+web:/apply-sets	ApplySetsPage		web/src/App.tsx:413
+web:/apply-sets/:name	ApplySetPage		web/src/App.tsx:414
+web:/remotes	RemotesPage	@/remotes/RemotesPage	web/src/App.tsx:415
+web:/fleet	FleetPage		web/src/App.tsx:418
+web:/fleet/search	FleetSearchPage		web/src/App.tsx:419
+web:/fleet/moves	MovesPage		web/src/App.tsx:420
+web:/fleet/connections	RemotesManagePage	@/remotes/RemotesManagePage	web/src/App.tsx:422
+web:/remotes/:name	RemotePage	@/remotes/RemotePage	web/src/App.tsx:426
+web:/settings	SettingsPage	@/settings/SettingsPage	web/src/App.tsx:440
+web:/settings/notifications		@/alerts/NotificationTargetsPage	web/src/App.tsx:455
+web:/settings/ai		@/assistant/load	web/src/App.tsx:463
+web:/settings/security	SecurityPage	@/accounts/TwoFactorPages	web/src/App.tsx:467
+web:/settings/certificates	CertificatesPage		web/src/App.tsx:471
+web:/settings/key-providers		@/encryption/KeyProvidersPage	web/src/App.tsx:474
+web:/security		@/security/SecurityPage	web/src/App.tsx:485
+web:/settings/license	LicensePage	@/settings/LicensePage	web/src/App.tsx:496
+web:/settings/users	UsersPage	@/accounts/UsersPage	web/src/App.tsx:502
+web:/settings/realms	RealmsPage	@/realms/RealmsPage	web/src/App.tsx:506
+web:/settings/permissions	GrantsPage	@/permissions/SettingsPermissionsPage	web/src/App.tsx:510
+web:/settings/roles	RolesPage	@/permissions/SettingsPermissionsPage	web/src/App.tsx:514
+web:/settings/groups	GroupsPage	@/permissions/SettingsPermissionsPage	web/src/App.tsx:518
+web:/settings/account	AccountPage	@/accounts/TwoFactorPages	web/src/App.tsx:522
+web:/settings/tokens	TokensPage	@/accounts/TokensPage	web/src/App.tsx:526
+web:/users	Redirect	→ /settings/users	web/src/layout/nav.ts
+web:/realms	Redirect	→ /settings/realms	web/src/layout/nav.ts
+web:/tokens	Redirect	→ /settings/tokens	web/src/layout/nav.ts
+web:/infra	Redirect	→ /nodes	web/src/layout/nav.ts
+web:/protect	Redirect	→ /backups	web/src/layout/nav.ts
+web:/settings/remotes	Redirect	→ /fleet/connections	web/src/layout/nav.ts
+web:/remotes/-manage	Redirect	→ /fleet/connections	web/src/layout/nav.ts
+web:/vms/-new/builder	Redirect	→ /vms/-new	web/src/layout/nav.ts
+web:/imports	Redirect	→ /migrations?source=import	web/src/layout/nav.ts
+web:/vmware-migrations	Redirect	→ /migrations?source=vmware	web/src/layout/nav.ts
+web:/vmware-migrations/-new	Redirect	→ /migrations/-new?source=vmware	web/src/layout/nav.ts
+web:/vmware-sources	Redirect	→ /migrations/sources	web/src/layout/nav.ts
+web:/cluster/map	Redirect	→ /?map=1	web/src/layout/nav.ts
+web:/cluster	Redirect	→ /nodes	web/src/layout/nav.ts
+web:/vm-folders	Redirect	→ /inventory?kind=vm	web/src/layout/nav.ts
+web:/network-folders	Redirect	→ /inventory?kind=network	web/src/layout/nav.ts
+web:/storage-folders	Redirect	→ /inventory?kind=storage	web/src/layout/nav.ts
+web:/isos	Redirect	→ /images?tab=iso	web/src/layout/nav.ts
+web:/settings/subscription	Redirect	→ /settings/license	web/src/layout/nav.ts
+web:/*	NotFoundPage		web/src/App.tsx:533
+web:/fleet/c/:remote/vms	VmListPage	@/vms/VmListPage	web/src/fleet/remoteRoutes.ts
+web:/fleet/c/:remote/vms/:name	VmDetailPage	@/vms/VmDetailPage	web/src/fleet/remoteRoutes.ts
+web:/fleet/c/:remote/vms/:name/console	ConsolePage	@/vms/ConsolePage	web/src/fleet/remoteRoutes.ts
+web:/fleet/c/:remote/nodes	NodesPage	@/nodes/NodesPage	web/src/fleet/remoteRoutes.ts
+web:/fleet/c/:remote/nodes/:name	NodeDetailPage	@/nodes/NodeDetailPage	web/src/fleet/remoteRoutes.ts
+web:/fleet/c/:remote/storage-pools	PoolsPage	@/storage/PoolsPage	web/src/fleet/remoteRoutes.ts
+web:/fleet/c/:remote/networks	NetworksPage	@/networks/NetworksPage	web/src/fleet/remoteRoutes.ts
+web:/fleet/c/:remote/tasks	TasksPage	@/tasks/TasksPage	web/src/fleet/remoteRoutes.ts
+web:/fleet/c/:remote/alerts	AlertsPage	@/alerts/AlertsPage	web/src/fleet/remoteRoutes.ts

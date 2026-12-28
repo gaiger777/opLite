@@ -1,0 +1,606 @@
+--- a/crates/orbivisor-api/tests/drain.rs
++++ b/crates/orbivisor-api/tests/drain.rs
+@@ -1025,2 +1025,131 @@
+     assert_eq!(migrations(&env), []);
+ }
++
++async fn recheck_vm(env: &Env, admin: &Client, name: &str, pool: &str, shared: bool) {
++    let (status, body) = admin
++        .post(
++            "/storage-pools",
++            json!({
++                "name": pool,
++                "spec": {
++                    "backend": { "kind": "dir", "path": env.dir.path().join(pool) },
++                    "shared": shared
++                }
++            }),
++        )
++        .await;
++    assert_eq!(status, StatusCode::CREATED, "{body}");
++    env.pool_ready(pool).await;
++    let mut volume: Volume = Resource::new(
++        format!("{name}-root"),
++        VolumeSpec {
++            shared: false,
++            encryption: None,
++            pool: pool.into(),
++            size_bytes: 1 << 20,
++            format: ImageFormat::Qcow2,
++            content: Default::default(),
++            base: None,
++        },
++    );
++    volume.status.node = Some(env.node);
++    volume.status.phase = VolumePhase::Ready;
++    env.cluster.create(&volume).await.unwrap();
++    let mut req = vm_request(name);
++    if name == "a-large" {
++        req["spec"]["memory_mib"] = json!(512);
++    }
++    req["spec"]["disks"] = json!([{ "volume": volume.name, "bus": "virtio-blk" }]);
++    req["spec"]["node"] = json!(env.node);
++    let (status, body) = admin.post("/vms", req).await;
++    assert_eq!(status, StatusCode::CREATED, "{body}");
++    let task = admin.act(name, "start").await;
++    assert_eq!(task["status"]["state"], "succeeded", "{task}");
++}
++
++#[tokio::test]
++async fn recheck_834_review_420() {
++    let env = Env::start().await;
++    let admin = env.admin().await;
++    recheck_vm(&env, &admin, "a-large", "nas-a", true).await;
++    recheck_vm(&env, &admin, "z-small", "nas-z", true).await;
++    add_node(&env, "node2", |n| n.status.memory_mib = 800).await;
++    let (http, preview) = admin
++        .post(
++            "/rehearsals",
++            json!({"changes":[{"node_off":{"node":env.node}}]}),
++        )
++        .await;
++    assert_eq!(http, StatusCode::OK, "{preview}");
++    eprintln!("PREDICTED {}", preview["vms"]);
++    let (status, task) = drain(&admin, "node1").await;
++    assert_eq!(status, StatusCode::ACCEPTED);
++    let task = admin.wait_task(&task).await;
++    let (_, tasks) = env.cluster.list::<TaskSpec>().unwrap();
++    let (_, vms) = env.cluster.list::<VmSpec>().unwrap();
++    let mut moves: Vec<_> = tasks
++        .iter()
++        .filter_map(|t| match t.spec.op {
++            TaskOp::VmMigrate { .. } => Some((
++                t.status.started_at,
++                t.revision,
++                vms.iter()
++                    .find(|v| v.id == t.spec.target)
++                    .unwrap()
++                    .name
++                    .clone(),
++            )),
++            _ => None,
++        })
++        .collect();
++    moves.sort();
++    eprintln!("ACTUAL {moves:?}, result={}", task["status"]["error"]);
++    let p = preview["vms"].as_array().unwrap();
++    assert!(
++        p.iter()
++            .any(|v| v["vm_name"] == "a-large" && v["effect"] == "moves")
++    );
++    assert!(
++        p.iter()
++            .any(|v| v["vm_name"] == "z-small" && v["effect"] == "stops")
++    );
++    assert_eq!(moves[0].2, "z-small");
++    assert!(moves[0].0.is_some());
++}
++
++#[tokio::test]
++async fn recheck_834_probe_pair_offline() {
++    use orbivisor_types::ft::{FtState, FtStatus};
++    let env = Env::start().await;
++    let admin = env.admin().await;
++    running_vm(&env, &admin, "ft", "nas", true).await;
++    let b = add_node(&env, "b", |_| {}).await;
++    let vm = env.cluster.get_by_name::<VmSpec>("ft").unwrap().unwrap();
++    let mut spec = vm.spec;
++    spec.ft = Some(Default::default());
++    env.cluster
++        .update_spec(vm.id, None, vm.labels, &spec)
++        .await
++        .unwrap();
++    let mut status = vm.status;
++    let mut ft = FtStatus::new(env.node);
++    ft.secondary = Some(b);
++    ft.state = FtState::Protected;
++    status.ft = Some(ft);
++    env.cluster
++        .update_status::<VmSpec>(vm.id, &status)
++        .await
++        .unwrap();
++    for remove in [false, true] {
++        let (http,p)=admin.post("/rehearsals",json!({"changes":[{"node_off":{"node":env.node,"remove":remove}},{"node_off":{"node":b}}]})).await;
++        eprintln!("DOUBLE remove={remove} {http} {}", p["vms"]);
++        assert_eq!(http, StatusCode::OK, "{p}");
++        assert_eq!(
++            p["vms"][0]["effect"],
++            if remove { "stops" } else { "unprotected" }
++        );
++        if !remove {
++            assert_eq!(p["vms"][0]["to"], "node1");
++        }
++    }
++}
+--- a/crates/orbivisor-api/tests/alerts.rs
++++ b/crates/orbivisor-api/tests/alerts.rs
+@@ -5884,2 +5884,256 @@
+     engine.shutdown().await;
+ }
++
++#[tokio::test]
++async fn recheck_834_spec_mixed_defaults() {
++    use orbivisor_types::node::{
++        API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, SEALED_SECRETS, SECURITY_ADVISORIES,
++    };
++    let mut rig = Rig::start().await;
++    rig.install_defaults = true;
++    let late = [
++        SEALED_SECRETS,
++        API_TOKEN_POLICY,
++        AUDIT_CHAIN,
++        SECURITY_ADVISORIES,
++        AUDIT_HARDENING,
++    ];
++    let all: Vec<String> = with_host_trust(FEATURES.iter().map(|f| f.to_string()).collect());
++    assert!(late.iter().all(|x| all.iter().any(|s| s == x)));
++    let mut me = rig
++        .env
++        .cluster
++        .get::<NodeSpec>(rig.env.node)
++        .unwrap()
++        .unwrap();
++    me.status.features = all.clone();
++    rig.env
++        .cluster
++        .update_status::<NodeSpec>(rig.env.node, &me.status)
++        .await
++        .unwrap();
++    let old = add_node(
++        &rig.env,
++        "old1",
++        NodeStatus {
++            online: true,
++            features: all
++                .iter()
++                .filter(|f| !late.contains(&f.as_str()))
++                .cloned()
++                .collect(),
++            ..Default::default()
++        },
++    )
++    .await;
++    let engine = rig.engine();
++    until("defaults", || defaults_marked(&rig.env)).await;
++    tokio::time::sleep(Duration::from_millis(300)).await;
++    let count = default_rules(&rig.env).len();
++    let mut status = rig
++        .env
++        .cluster
++        .get::<NodeSpec>(old)
++        .unwrap()
++        .unwrap()
++        .status;
++    status.features = all;
++    rig.env
++        .cluster
++        .update_status::<NodeSpec>(old, &status)
++        .await
++        .unwrap();
++    tokio::time::sleep(Duration::from_secs(2)).await;
++    let after = default_rules(&rig.env);
++    engine.shutdown().await;
++    let second = rig.engine();
++    until("defaults on new engine", || {
++        default_rules(&rig.env).len() == 47
++    })
++    .await;
++    let final_rules = default_rules(&rig.env);
++    let changed: Vec<_> = final_rules
++        .iter()
++        .filter(|r| !after.iter().any(|x| x.name == r.name))
++        .map(|r| r.name.clone())
++        .collect();
++    eprintln!(
++        "SPEC890 first={count} after={} new_engine={} missing={changed:?}",
++        after.len(),
++        final_rules.len()
++    );
++    second.shutdown().await;
++    assert_eq!(count, 40);
++    assert_eq!(count, after.len());
++}
++
++#[tokio::test]
++async fn recheck_834_spec_delayed_ft_defaults() {
++    let mut rig = Rig::start().await;
++    rig.install_defaults = true;
++    let late = [orbivisor_types::node::VM_FT];
++    let all: Vec<String> = with_host_trust(FEATURES.iter().map(|f| f.to_string()).collect());
++    assert!(late.iter().all(|x| all.iter().any(|s| s == x)));
++    let mut me = rig
++        .env
++        .cluster
++        .get::<NodeSpec>(rig.env.node)
++        .unwrap()
++        .unwrap();
++    me.status.features = all.clone();
++    rig.env
++        .cluster
++        .update_status::<NodeSpec>(rig.env.node, &me.status)
++        .await
++        .unwrap();
++    let old = add_node(
++        &rig.env,
++        "old1",
++        NodeStatus {
++            online: true,
++            features: all
++                .iter()
++                .filter(|f| !late.contains(&f.as_str()))
++                .cloned()
++                .collect(),
++            ..Default::default()
++        },
++    )
++    .await;
++    let engine = rig.engine();
++    until("defaults", || defaults_marked(&rig.env)).await;
++    tokio::time::sleep(Duration::from_millis(300)).await;
++    let count = default_rules(&rig.env).len();
++    let mut status = rig
++        .env
++        .cluster
++        .get::<NodeSpec>(old)
++        .unwrap()
++        .unwrap()
++        .status;
++    status.features = all;
++    rig.env
++        .cluster
++        .update_status::<NodeSpec>(old, &status)
++        .await
++        .unwrap();
++    tokio::time::sleep(Duration::from_secs(2)).await;
++    let after = default_rules(&rig.env);
++    engine.shutdown().await;
++    let second = rig.engine();
++    until("defaults on new engine", || {
++        default_rules(&rig.env).len() == 47
++    })
++    .await;
++    let final_rules = default_rules(&rig.env);
++    let changed: Vec<_> = final_rules
++        .iter()
++        .filter(|r| !after.iter().any(|x| x.name == r.name))
++        .map(|r| r.name.clone())
++        .collect();
++    eprintln!(
++        "SPEC_FT first={count} after={} new_engine={} missing={changed:?}",
++        after.len(),
++        final_rules.len()
++    );
++    second.shutdown().await;
++    assert_eq!(count, 44);
++    assert_eq!(count, after.len());
++}
++
++#[tokio::test]
++async fn recheck_834_probe_restart_alert() {
++    use orbivisor_types::ft::{FtFailover, FtReason, FtState, FtStatus};
++    use orbivisor_types::task::{TaskOp, TaskSpec, TaskState, TaskStatus};
++    use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
++
++    let rig = Rig::start().await;
++    rig.target("ops", "json").await;
++    for kind in ["ft_failover"] {
++        let spec = json!({"condition": {"kind": kind}, "severity": "warning", "targets": ["ops"]});
++        rig.rule(&kind.replace('_', "-"), spec).await;
++    }
++    let c = &rig.env.cluster;
++    let make = async |name: &str, state: FtState, ends: &[TaskState]| {
++        let mut body = common::vm_request(name)["spec"].clone();
++        body["ft"] = json!({});
++        let mut vm: Vm = Resource::new(name, serde_json::from_value(body).unwrap());
++        vm.status.phase = VmPhase::Running;
++        vm.status.ft = Some(FtStatus {
++            state,
++            ..FtStatus::new(rig.env.node)
++        });
++        c.create(&vm).await.unwrap();
++        c.update_status::<VmSpec>(vm.id, &vm.status).await.unwrap();
++        for (i, state) in ends.iter().enumerate() {
++            let (op, node) = (TaskOp::VmFtProtect, Uuid::from_u128(5));
++            let spec = TaskSpec {
++                op,
++                target: vm.id,
++                node,
++            };
++            let task = Resource::<TaskSpec, TaskStatus>::new(format!("{name}-{i}"), spec);
++            c.create(&task).await.unwrap();
++            let status = TaskStatus {
++                finished_at: Some(i as u64 + 1),
++                ..TaskStatus::finished(*state, None, None)
++            };
++            c.update_status::<TaskSpec>(task.id, &status).await.unwrap();
++        }
++        vm
++    };
++
++    let mut vm = make(
++        "manual",
++        FtState::Solo {
++            node: rig.env.node,
++            reason: FtReason::Restarted,
++        },
++        &[],
++    )
++    .await;
++    vm.status.phase = VmPhase::Stopped;
++    vm.status.ft.as_mut().unwrap().last_failover = Some(FtFailover {
++        at: (T0 - 1000) as u64,
++        from: Uuid::from_u128(5),
++        to: rig.env.node,
++        took_ms: 0,
++    });
++    c.update_status::<VmSpec>(vm.id, &vm.status).await.unwrap();
++    let engine = rig.engine();
++    let hits = rig.hook.wait(1).await;
++    let msg = hits[0].json()["detail"].to_string();
++    eprintln!("RESTART {msg}");
++    assert!(msg.contains("without a restart"));
++    engine.shutdown().await;
++}
++#[test]
++fn recheck_834_probe_paths() {
++    use orbivisor_types::state_check::{
++        MAX_REPORTED, StateProblem, StateProblemLevel, StateReport,
++    };
++    let report = |count: usize| StateReport {
++        checked: 1,
++        problems: vec![StateProblem {
++            level: StateProblemLevel::Lossy,
++            what: "vm".into(),
++            name: "a".into(),
++            id: None,
++            reason: String::new(),
++            paths: (1..=count).map(|n| format!("spec.p{n:02}")).collect(),
++        }],
++        ..StateReport::default()
++    };
++    let (mut base, mut old) = (report(20), report(21));
++    let diff = old.clone().without(&base);
++    assert_eq!(diff.problems[0].paths, ["spec.p21"]);
++    base.cap(MAX_REPORTED);
++    old.cap(MAX_REPORTED);
++    let after = old.without(&base);
++    eprintln!(
++        "PATHS before={:?}, after={:?}, more={}",
++        diff.problems[0].paths, after.problems, after.more
++    );
++    assert!(after.problems.is_empty());
++    assert_eq!(after.more, 0);
++}
+--- a/crates/orbivisor-api/tests/ca_rotation.rs
++++ b/crates/orbivisor-api/tests/ca_rotation.rs
+@@ -321,2 +321,44 @@
+     }
+ }
++
++#[tokio::test]
++async fn recheck_834_spec_changes_during_rotation() {
++    use orbivisor_cluster::watch::WatchEvent;
++    use orbivisor_types::resource::Kind;
++    let env = Env::start().await;
++    let admin = env.admin().await;
++    report(&env, true, None).await;
++    let new = ClusterCa::generate("c").unwrap();
++    let key = lock(&new, &RecoveryCode::generate(), info(&env).id).unwrap();
++    assert_eq!(
++        admin.post("/cluster/join-tokens", json!({})).await.0,
++        StatusCode::CREATED
++    );
++    let mut stream = env.cluster.watch(env.cluster.revision()).unwrap();
++    let start = json!({"new_ca_pem":new.cert_pem,"new_key":key});
++    assert_eq!(
++        admin.post("/cluster/ca/rotation", start).await.0,
++        StatusCode::OK
++    );
++    let mut first = None;
++    let last = loop {
++        let event = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
++            .await
++            .unwrap()
++            .unwrap();
++        match &event {
++            WatchEvent::Put {
++                kind: Kind::Cluster,
++                resource,
++            } if resource.spec.get("ca_rotation").is_some() => first = Some(event.revision()),
++            WatchEvent::Deleted {
++                kind: Kind::JoinToken,
++                ..
++            } => break event.revision(),
++            _ => (),
++        }
++    };
++    assert!(env.cluster.list::<JoinTokenSpec>().unwrap().1.is_empty());
++    eprintln!("SPEC1874 rotation_at={first:?} invalidated_at={last}");
++    assert!(first.is_some_and(|n| n < last));
++}
+--- a/crates/orbivisor-api/tests/containers.rs
++++ b/crates/orbivisor-api/tests/containers.rs
+@@ -1204,2 +1204,35 @@
+     assert!(status.is_success(), "{body}");
+ }
++
++#[tokio::test]
++async fn recheck_834_resume_fails_six_times() {
++    let (mut env, admin) = rig().await;
++    backup_targets(&env, &admin).await;
++    let storage = running_on_thin(&mut env, &admin).await;
++    let web = vm(&env, "web");
++    storage.pause();
++    let (status, task) = admin
++        .post(
++            "/vms/web/backups",
++            json!({"name":"b","store":"st","incremental":true}),
++        )
++        .await;
++    assert_eq!(status, StatusCode::ACCEPTED);
++    storage.reached().await;
++    assert!(env.hv.is_paused(web.id));
++    env.hv.set_unresponsive(web.id, true);
++    storage.resume();
++    let result = admin.wait_task(&task).await;
++    let message = result["status"]["error"].as_str().unwrap();
++    let calls = env.hv.pause_calls(web.id);
++    eprintln!(
++        "SPEC1873 sequence={calls:?} paused={} source_read_attempt={}",
++        env.hv.is_paused(web.id),
++        message.contains("cannot read volume")
++    );
++    assert_eq!(calls.iter().filter(|c| **c == "resume").count(), 6);
++    assert!(message.contains("cannot read volume"));
++    assert!(env.hv.is_paused(web.id));
++    env.hv.set_unresponsive(web.id, false);
++    env.hv.resume(web.id).await.unwrap();
++}
+--- a/crates/orbivisor-api/tests/quotas.rs
++++ b/crates/orbivisor-api/tests/quotas.rs
+@@ -408,2 +408,82 @@
+     assert_eq!(get().status.disk_bytes, None);
+ }
++
++#[tokio::test]
++async fn recheck_834_probe_restore_quota() {
++    for ft in [false, true] {
++        let mut env = Env::start().await;
++        env.stop_runner().await;
++        let admin = env.admin().await;
++        let pool = Resource::new(
++            "local",
++            StoragePoolSpec {
++                backend: PoolBackend::Dir {
++                    path: env.dir.path().join("local"),
++                },
++                nodes: vec![],
++                shared: false,
++                backups: true,
++                folder: None,
++                backup_lock_days: None,
++                wipe_on_delete: Default::default(),
++            },
++        );
++        env.cluster.create(&pool).await.unwrap();
++        env.pool_ready("local").await;
++        let team = folder(&admin, "team", None, json!({"memory_mib": 512})).await;
++        let (status, body) = admin.post("/vms", vm_in("a", Some(&team))).await;
++        assert_eq!(status, StatusCode::CREATED, "{body}");
++        let (_, vm) = admin.get("/vms/a").await;
++        let mut backup = Resource::new(
++            "a-backup",
++            BackupSpec {
++                vm: vm["id"].as_str().unwrap().parse().unwrap(),
++                vm_name: "a".into(),
++                pool: "local".into(),
++                vm_spec: serde_json::from_value(vm["spec"].clone()).unwrap(),
++                job: None,
++                origin: None,
++                incremental: false,
++                max_chain: None,
++                source: None,
++                store: None,
++            },
++        );
++        if ft {
++            backup.spec.vm_spec.ft = Some(Default::default());
++        }
++        env.cluster.create(&backup).await.unwrap();
++        backup.status = BackupStatus {
++            phase: orbivisor_types::backup::BackupPhase::Ready,
++            disks: vec![BackupDisk {
++                name: "disk0".into(),
++                file: "disk0.qcow2".into(),
++                virtual_bytes: GIB,
++                stored_bytes: 1,
++                sha256: None,
++                encryption: None,
++            }],
++            ..BackupStatus::default()
++        };
++        env.cluster
++            .update_status::<BackupSpec>(backup.id, &backup.status)
++            .await
++            .unwrap();
++        // 원본은 256 MiB다. 복원용 백업의 FT 설정만 달리한다.
++        let (status, body) = admin
++            .post(
++                "/backups/a-backup/restore",
++                json!({"name": "a3", "pool": "local"}),
++            )
++            .await;
++
++        eprintln!("RESTORE ft={ft} status={status} msg={}", body["message"]);
++        if ft {
++            assert_eq!(status, StatusCode::CONFLICT);
++            assert_eq!(body["details"]["used"], 1024);
++            assert_eq!(body["code"], "quota_exceeded");
++        } else {
++            assert_eq!(status, StatusCode::ACCEPTED, "{body}");
++        }
++    }
++}
+--- a/crates/orbivisor-api/tests/rehearsals.rs
++++ b/crates/orbivisor-api/tests/rehearsals.rs
+@@ -820,2 +820,40 @@
+     );
+ }
++
++#[tokio::test]
++async fn recheck_834_probe_impact() {
++    let lab = Lab::start().await;
++    let web = lab.vm("web").id;
++    let sg = json!({ "security_groups": {
++            "groups": [{ "name": "closed", "spec": { "rules": [{"direction":"out","action":"drop","protocol":"tcp","ports":"443"}] } }],
++            "nics": [{ "vm": web, "nic": 0, "security_groups": ["closed"] }] } });
++    let mut loose = lab.spec("/floating-ips/f1").await;
++    loose.as_object_mut().unwrap().remove("target");
++    let detach = json!({ "floating_ip": { "name": "f1", "spec": loose } });
++    for (i, changes) in [json!([detach]), json!([sg]), json!([detach, sg])]
++        .into_iter()
++        .enumerate()
++    {
++        let out = lab.ok(changes).await;
++        assert_eq!(out["unknown"]["unobserved_nics"], [3, 1, 4][i]);
++        eprintln!(
++            "UNOBSERVED {} {}",
++            out["unknown"]["unobserved_nics"], out["refused"]
++        );
++    }
++    lab.watch().await;
++    lab.flow("web", FlowDir::Out, OUTSIDE, 443, 4);
++    for (i, changes) in [json!([detach]), json!([sg]), json!([detach, sg])]
++        .into_iter()
++        .enumerate()
++    {
++        let out = lab.ok(changes).await;
++        if i == 2 {
++            for field in ["from", "to", "proto", "port", "last_ms", "count"] {
++                assert_eq!(out["changed"][0][field], out["cut"][0][field]);
++            }
++            assert_eq!(out["cut"][0]["port"], 443);
++        }
++        eprintln!("FLOW {} {}", out["changed"], out["cut"]);
++    }
++}

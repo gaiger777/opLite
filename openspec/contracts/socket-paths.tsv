@@ -1,0 +1,15 @@
+id	use	source
+socket:/v1/init	operate	crates/orbivisord/src/control.rs
+socket:/v1/join	operate	crates/orbivisord/src/control.rs
+socket:/v1/leave	operate	crates/orbivisord/src/control.rs
+socket:/v1/status	operate	crates/orbivisord/src/control.rs
+socket:/v1/test/block-api	test	crates/orbivisord/src/starve.rs
+socket:/v1/test/cpu-catalog	test	crates/orbivisord/src/cpu_hook.rs
+socket:/v1/test/drop-peer	test	crates/orbivisord/src/chaos.rs
+socket:/v1/test/heal	test	crates/orbivisord/src/fault.rs
+socket:/v1/test/isolate	test	crates/orbivisord/src/fault.rs
+socket:/v1/test/raft	test	crates/orbivisord/src/starve.rs
+socket:/v1/test/restore-peer	test	crates/orbivisord/src/chaos.rs
+socket:/v1/test/runtime	test	crates/orbivisord/src/soak.rs
+socket:/v1/test/vcpu-props	test	crates/orbivisord/src/cpu_hook.rs
+socket:/v1/unlock-user	operate	crates/orbivisord/src/control.rs

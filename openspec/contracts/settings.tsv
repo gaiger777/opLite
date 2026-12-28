@@ -1,0 +1,33 @@
+id	type	summary	source
+setting:updates	UpdateSettings		crates/orbivisor-types/src/settings.rs::SettingsSpec::updates
+setting:subscription	Option<String>	구독 키 문자열. API는 내보내지 않고 `GET /subscription`이 상태만 보인다. 없으면 쓰지 않아 구독을 모르는 옛 노드도 설정을 계속 푼다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::subscription
+setting:licenses	Vec<String>	라이선스 키 문자열 목록(계획 119, 넣은 순서). `subscription`의 키는 이 목록 앞의 키로 읽는다([`SettingsSpec::license_keys`]). API는 내보내지 않는다. 비면 쓰지 않아 옛 노드도 설정을 계속 푼다(쓰기는 기능 `license-keys` 뒤).	crates/orbivisor-types/src/settings.rs::SettingsSpec::licenses
+setting:telemetry	TelemetrySettings	옵트인 텔레메트리. 기본값(꺼짐, 끝점 없음)이면 쓰지 않아 옛 노드도 설정을 계속 푼다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::telemetry
+setting:web_origins	Vec<String>	쿠키 요청을 받는 다른 출처(`https://portal.example.com`). 따로 띄운 웹 포털이 API를 부를 때 쓴다. 비어 있으면 같은 출처만 받고, 쓰지 않아 옛 노드도 설정을 계속 푼다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::web_origins
+setting:api_names	Vec<String>	앞단·VIP에서 API를 부르는 이름(DNS 이름·IP). 각 노드가 자기 API 인증서에 더한다(피어 인증서는 그대로). 비어 있으면 쓰지 않는다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::api_names
+setting:voters	Option<u8>	투표 멤버 상한: 3 또는 5. 없으면 3이고, 쓰지 않아 옛 노드도 설정을 계속 푼다. 위트니스도 센다. 투표 멤버는 늘 홀수다: 노드가 이보다 적으면 노드 수 이하의 가장 큰 홀수만큼이다(노드 2대면 1). 옛 값 7은 5로, 1은 3으로 본다(계획 142).	crates/orbivisor-types/src/settings.rs::SettingsSpec::voters
+setting:shutdown_policy	Option<ShutdownPolicy>	호스트가 꺼지는 중(재부팅·전원 끄기)일 때 노드가 HA VM을 다루는 방법. 없으면 `conditional`이고, 쓰지 않아 옛 노드도 설정을 계속 푼다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::shutdown_policy
+setting:ha_reserve	Option<HaReserve>	HA 복구를 위해 비워 두는 용량. 없으면 예약하지 않고(`none`), 쓰지 않아 옛 노드도 설정을 계속 푼다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::ha_reserve
+setting:ha_start_concurrency	Option<u8>	리더가 HA 복구 때 대상 노드 하나에 한꺼번에 옮겨 켜는 VM 수(1~32). 없으면 4이고 쓰지 않는다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::ha_start_concurrency
+setting:ha_flap	Option<HaFlap>	플랩 감지(계획 117 §b): 창 안의 리스 끊김이 문턱 이상인 노드를 불안정으로 표시하고, 고르면 그 노드의 HA VM을 미리 옮긴다. 없으면 기본값(10분에 3번, 미리 옮기지 않음)이고 쓰지 않는다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::ha_flap
+setting:placement	Option<PlacementSettings>	최적 배치(계획 53): 점수 정책과 균형 조정기. 없으면 기본값(`balance`, `recommend`, 15%)이고 쓰지 않아 옛 노드도 설정을 계속 푼다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::placement
+setting:image_catalog	Vec<CatalogImage>	이미지 라이브러리의 관리자 항목(계획 58, 200개까지, 내장 id와 겹치지 않게). 비어 있으면 쓰지 않아 옛 노드도 설정을 계속 푼다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::image_catalog
+setting:prometheus	Option<PrometheusSettings>	Prometheus 끝점 `GET /api/v1/metrics`(계획 60). 없으면 꺼짐이고 쓰지 않아 옛 노드도 설정을 계속 푼다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::prometheus
+setting:two_factor	Option<TwoFactorPolicy>	2단계 인증 정책(계획 62). 없으면 아무에게도 요구하지 않고 쓰지 않아 옛 노드도 설정을 계속 푼다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::two_factor
+setting:cpu	Option<CpuSettings>	게스트 CPU 클러스터 기준과 숨김 목록(계획 63). 없으면 기준 없음·숨김 없음이고 쓰지 않아 옛 노드도 설정을 계속 푼다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::cpu
+setting:history	Option<HistorySettings>	설정 이력 보존 한도(계획 73). 없으면 기본값(리소스당 100줄·365일·64 MiB)이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `config-history`가 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::history
+setting:acme	Option<AcmeSettings>	ACME 동작(계획 73). 없으면 기본값(포트 80 리다이렉트·갱신 시각 흩뜨리기 켬)이고 쓰지 않는다(기능 `acme`).	crates/orbivisor-types/src/settings.rs::SettingsSpec::acme
+setting:dr_max_parallel	Option<u8>	DR 실행 하나가 동시에 진행하는 복원·시작 수(계획 76, 1~32). 없으면 4이고 쓰지 않는다(기능 `dr-plans`).	crates/orbivisor-types/src/settings.rs::SettingsSpec::dr_max_parallel
+setting:metering	Option<MeteringSettings>	VM 사용량 계량(계획 87): 켜짐·보존. 없으면 아직 켜지 않은 것이다 — 리더가 모든 노드가 기능 `metering`을 알 때 한 번 켠다(설계 §8.2). 없으면 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::metering
+setting:overcommit	Option<OvercommitSettings>	오버커밋률(계획 86): CPU·메모리 비율과 노드별 덮어쓰기. 없으면 한도가 없는 옛 동작이고 쓰지 않는다(기능 `overcommit`).	crates/orbivisor-types/src/settings.rs::SettingsSpec::overcommit
+setting:energy	Option<EnergySettings>	에너지(계획 93): 탄소(`carbon`, 기능 `power-metrics`)·DPM(`dpm`, 기능 `dpm`). 없으면 탄소 모름·DPM `off`이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::energy
+setting:gpu_policy	Option<crate::gpu::GpuMovePolicy>	GPU VM을 라이브로 옮길 수 없을 때(비우기·DPM·되돌아가기)의 클러스터 기본 정책(계획 94 남은 것). VM의 `gpu_policy`가 먼저다. 없으면 `block`이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `gpu-default-policy`가 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::gpu_policy
+setting:lockdown	Option<crate::lockdown::LockdownSettings>	잠금 모드(계획 104 §2): 노드의 원격 셸(SSH·Cockpit)을 끈다. 없으면 `off`이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `lockdown`이 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::lockdown
+setting:host_trust	Option<crate::host_trust::HostTrustSettings>	호스트 신뢰(계획 105 §3.5): TPM 원격 증명 모드와 PCR 선택. 없으면 `off`·기본 PCR이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `host-trust`가 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::host_trust
+setting:images	Option<ImageSettings>	이미지 라이브러리(계획 116): 이미지를 둘 기본 풀과 폐쇄망 표시. 없으면 기본 풀 없음·온라인이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `image-library`가 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::images
+setting:migration	Option<crate::admission::MigrationSettings>	라이브 마이그레이션 입장 제어(계획 118): 이동망·동시 보내기·받기 수·클러스터 동시 수·대역폭 비율. 없으면 기본값 (노드당 2·2, 노드 수, 80 %)이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `cluster-upgrade`가 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::migration
+setting:api_tokens	Option<ApiTokenPolicy>	API 토큰 정책(계획 122 §1): 최대 기한·기한 없는 토큰 허용·자동 교체 최대 기간. 없으면 기본값(365일·끔·365일)이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `api-token-policy`가 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::api_tokens
+setting:passwords	Option<PasswordPolicy>	로컬 사용자의 비밀번호 정책과 계정 잠금(계획 127). 없으면 기본값([`PasswordPolicy::default`])이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `login-policy`가 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::passwords
+setting:sessions	Option<SessionPolicy>	웹 세션 정책(계획 127): 유휴 시간 끊기. 없으면 기본값(30분).	crates/orbivisor-types/src/settings.rs::SettingsSpec::sessions
+setting:login_notice	Option<LoginNotice>	로그인 경고문(계획 127). 없으면 보이지 않는다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::login_notice
+setting:audit	Option<AuditSettings>	감사 기록 설정(계획 151). 없으면 기본값이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `audit-hardening`이 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::audit
