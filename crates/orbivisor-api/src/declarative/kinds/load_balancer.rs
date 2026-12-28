@@ -259,8 +259,10 @@ impl Adapter for LbAdapter {
         );
         let mut out = refs_of(ManifestKind::Network, nets);
         out.extend(refs_of(ManifestKind::Vm, member_vms(spec)));
+        // id로 내보낸 것(볼 수 없는 인증서)은 처리기의 검사가 본다: 이미 붙은 것이면 그대로 둘 수 있다.
         for (kind, v) in certificates(&mut spec.clone()) {
-            out.extend(v.as_str().map(|name| (kind, name.to_string())));
+            let name = v.as_str().filter(|s| s.parse::<Uuid>().is_err());
+            out.extend(name.map(|name| (kind, name.to_string())));
         }
         out
     }

@@ -13,6 +13,8 @@ pub type TlsCertificate = Resource<TlsCertificateSpec, TlsCertificateStatus>;
 pub const MAX_CHAIN: usize = 64 << 10;
 /// 개인 키의 길이 상한
 pub const MAX_KEY: usize = 16 << 10;
+/// 클러스터 전체의 개수 상한
+pub const MAX_TLS_CERTIFICATES: usize = 1_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

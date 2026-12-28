@@ -36,12 +36,13 @@ use orbivisor_types::node::{
     FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
     GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN, HA_FLAP,
     HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY,
-    KERNEL_IPAM, LB_AUTOSCALE, LB_METRICS, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY,
-    METRICS_STREAM, MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE,
-    NODE_LOGS, OVN_CA, OVN_PINS, PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS,
-    RECOVERY_CHECK, RESTORE_RUNNING_ON, ROUTER_POLICIES, RULE_BUILDER, SAN_CONNECT, SDN_BUILTIN,
-    SEALED_SECRETS, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP,
-    UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY, VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_WIPE,
+    KERNEL_IPAM, LB_AUTOSCALE, LB_METRICS, LB_PROXY, LB_TLS, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN,
+    LOGIN_POLICY, METRICS_STREAM, MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES,
+    NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, OVN_PINS, PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES,
+    POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROUTER_POLICIES, RULE_BUILDER, SAN_CONNECT,
+    SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY,
+    STATE_BACKUP, UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY, VM_BATCH, VM_FT, VM_SERIAL_LOG,
+    VOLUME_WIPE,
 };
 use serde_json::Value;
 
@@ -182,6 +183,10 @@ const MIXED_CHECKED: &[&str] = &[
     LB_AUTOSCALE,
     // 계획 178: 부하 분산 경보 조건 둘이 섞인 버전에서 409
     LB_METRICS,
+    // 계획 178-2: 프록시 방식의 부하 분산기 만들기와 그 경보 조건이 섞인 버전에서 409
+    LB_PROXY,
+    // 계획 178-3: 인증서 올리기와 그 경보 조건이 섞인 버전에서 409
+    LB_TLS,
     // 계획 171: CA 교체가 섞인 판에서 409
     CA_LOCK,
     // 계획 172: 저장된 비밀 잠그기 켜기가 섞인 판에서 409(옛 노드는 잠근 값을 비밀번호로 쓴다)
@@ -863,6 +868,8 @@ async fn rolling_upgrade_from_the_previous_build() {
     let clone_snapshot_is_new = new.contains(&CLONE_SNAPSHOT);
     let lb_autoscale_is_new = new.contains(&LB_AUTOSCALE);
     let lb_metrics_is_new = new.contains(&LB_METRICS);
+    let lb_proxy_is_new = new.contains(&LB_PROXY);
+    let lb_tls_is_new = new.contains(&LB_TLS);
     let api_token_policy_is_new = new.contains(&API_TOKEN_POLICY);
     let disk_move_is_new = new.contains(&DISK_MOVE);
     let shared_disks_is_new = new.contains(&SHARED_DISKS);
@@ -1515,6 +1522,44 @@ async fn rolling_upgrade_from_the_previous_build() {
                 .await;
                 assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
                 assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+            }
+        }
+        // 섞인 버전: 옛 노드는 프록시 방식·인증서와 그 경보 조건을 풀지 못한다(계획 178-2·178-3).
+        for (is_new, path, body) in [
+            (
+                lb_proxy_is_new,
+                "/load-balancers",
+                serde_json::json!({ "name": "l7", "spec": { "network": "none", "proxy": {},
+                    "listeners": [{ "protocol": "tcp", "port": 80 }] } }),
+            ),
+            (
+                lb_proxy_is_new,
+                "/alert-rules",
+                serde_json::json!({ "name": "lb", "spec": { "condition": {
+                    "kind": "sdn_lb_server_errors", "percent": 5 },
+                    "severity": "warning", "targets": [] } }),
+            ),
+            (
+                lb_tls_is_new,
+                "/tls-certificates",
+                serde_json::json!({ "name": "web", "spec": { "chain_pem": "", "key_pem": "" } }),
+            ),
+            (
+                lb_tls_is_new,
+                "/alert-rules",
+                serde_json::json!({ "name": "lb", "spec": { "condition": {
+                    "kind": "sdn_lb_certificate_expiring", "days": 14 },
+                    "severity": "warning", "targets": [] } }),
+            ),
+        ] {
+            if i + 1 < nodes.len() && is_new {
+                let (status, body) = post_api(&nodes[i], &token, path, body).await;
+                assert_eq!(
+                    status,
+                    reqwest::StatusCode::CONFLICT,
+                    "{step} {path}: {body}"
+                );
+                assert_eq!(body["code"], "cluster_upgrading", "{step} {path}: {body}");
             }
         }
         if i + 1 < nodes.len() && clone_snapshot_is_new {

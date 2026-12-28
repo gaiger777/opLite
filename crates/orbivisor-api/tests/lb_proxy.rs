@@ -16,7 +16,7 @@ use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::metrics::{
     HistoryQuery, HistoryReply, HistoryScope, LbMemberRate, LbProxyTraffic, MetricsQuery,
 };
-use orbivisor_types::node::{CONTAINERS, LB_PROXY, Node, NodeSpec};
+use orbivisor_types::node::{LB_PROXY, Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec, VmStatus};
 use reqwest::StatusCode;
@@ -42,9 +42,6 @@ impl Rig {
     async fn with(env: Env) -> Self {
         let admin = env.admin().await;
         sdn(&env).await;
-        for feature in [CONTAINERS, LB_PROXY] {
-            env.with_feature(feature).await;
-        }
         let rig = Self {
             ticker: ProxyTicker::new(env.state.clone()),
             env,

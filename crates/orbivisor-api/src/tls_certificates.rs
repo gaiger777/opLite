@@ -11,7 +11,8 @@ use orbivisor_types::lb_proxy::LbCertRef;
 use orbivisor_types::node::LB_TLS;
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::tls_certificate::{
-    MAX_CHAIN, MAX_KEY, TlsCertificate, TlsCertificateSpec, TlsCertificateStatus,
+    MAX_CHAIN, MAX_KEY, MAX_TLS_CERTIFICATES, TlsCertificate, TlsCertificateSpec,
+    TlsCertificateStatus,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -159,6 +160,12 @@ pub async fn create_tls_certificate(
         spec.folder,
     )?;
     check(&mut spec)?;
+    if state.cluster.list::<TlsCertificateSpec>()?.1.len() >= MAX_TLS_CERTIFICATES {
+        return Err(ApiError::conflict(
+            "too_many_tls_certificates",
+            format!("a cluster can have at most {MAX_TLS_CERTIFICATES} TLS certificates"),
+        ));
+    }
     let mut cert = Resource::new(req.name, spec);
     cert.labels = req.labels;
     cert.revision = state.cluster.create(&cert).await?;

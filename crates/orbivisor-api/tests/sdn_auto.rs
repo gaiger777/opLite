@@ -293,24 +293,16 @@ async fn bootstrap_chassis_and_centrals_without_commands() {
     let all: BTreeSet<String> = orbivisor_types::alert::sdn::default_rules(&[])
         .into_iter()
         .map(|(n, _)| n.to_string())
-        // 뒤의 둘은 모든 노드가 `lb-tls`·`lb-proxy`를 알 때만 깐다.
-        .filter(|n| {
-            ![
-                "sdn-quorum-lost",
-                "sdn-lb-certificate-expiring",
-                "sdn-lb-server-errors",
-            ]
-            .contains(&n.as_str())
-        })
+        .filter(|n| n != "sdn-quorum-lost")
         .collect();
-    assert_eq!(all.len(), 9);
+    assert_eq!(all.len(), 11);
     assert_eq!(sdn_rule_names(&rig.env), all);
     assert!(rig.sdn().status.auto.unwrap().sdn_rules_installed);
     // 지운 경보 규칙은 다시 깔지 않는다.
     let (status, _) = admin.delete("/alert-rules/sdn-chassis-down").await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     rig.tick(NOW + 15).await;
-    assert_eq!(sdn_rule_names(&rig.env).len(), 8);
+    assert_eq!(sdn_rule_names(&rig.env).len(), 10);
 
     // 노드 셋이 들어온다 → chassis 셋(동시 넷까지)
     let n2 = rig.add_node("n2", 2).await;

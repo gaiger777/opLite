@@ -251,7 +251,7 @@
 - [계획 174: 클러스터 이름 바꾸기](superpowers/specs/2026-12-26-plan174-cluster-name-design.md) — [클러스터](guide/cluster.md#클러스터-이름-바꾸기)
 - [계획 175: 시스템 컨테이너(LXC 방식)](superpowers/plans/2026-12-26-plan175-containers.md) — [설계](superpowers/specs/2026-12-26-plan175-containers-design.md), [컨테이너](guide/containers.md)
 - [계획 176: 컨테이너의 강한 격리](superpowers/plans/2026-12-27-plan176-strong-isolation.md) — [설계](superpowers/specs/2026-12-27-plan176-strong-isolation-design.md), [컨테이너](guide/containers.md)
-- [계획 178: 부하 분산 방식 고르기와 모니터링](superpowers/specs/2026-12-27-plan178-lb-modes-design.md) — 178-1 모니터링 끝, 178-2 프록시 방식 만드는 중
+- [계획 178: 부하 분산 방식 고르기와 모니터링](superpowers/specs/2026-12-27-plan178-lb-modes-design.md) — [부하 분산](guide/network.md#부하-분산)
 - [계획 179: 업그레이드 되돌리기](superpowers/plans/2026-12-28-plan179-upgrade-rollback.md) — [설계](superpowers/specs/2026-12-28-plan179-upgrade-rollback-design.md), [되돌리기](guide/patching.md#되돌리기)
 - [계획 180: 변경 예행(저장하기 전에 미리 보기)](superpowers/plans/2026-12-28-plan180-change-rehearsal.md) — [설계](superpowers/specs/2026-12-28-plan180-change-rehearsal-design.md), [흐름](guide/flows.md#저장하기-전에-미리-보기)
 - [계획 181: SAN 연결(NVMe/TCP, LUN 찾기, 잠금 준비)](superpowers/specs/2026-12-28-plan181-san-connect-design.md) — [스토리지](guide/storage.md#공유-lvmiscsinvmetcp-풀)

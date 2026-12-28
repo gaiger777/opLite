@@ -17,7 +17,7 @@ fn refs(spec: &LoadBalancerSpec) -> impl Iterator<Item = (&LbListener, LbCertRef
 }
 
 /// 인증서를 붙일 수 있는지. 새로 붙이는 것만 권한을 본다(올린 것은 그 인증서의 `network.config`, ACME는 루트 `cluster.admin`):
-/// 이미 붙은 것은 부하 분산기를 고치는 사람이 그대로 둘 수 있다.
+/// 이미 붙은 것은 부하 분산기를 고치는 사람이 그대로 둘 수 있다. 울타리 토큰은 울타리 안의 올린 인증서만 새로 붙인다.
 pub(super) fn check(
     state: &AppState,
     principal: &Principal,
@@ -31,6 +31,7 @@ pub(super) fn check(
     require_feature(&state.cluster, LB_TLS)?;
     let had: HashSet<LbCertRef> = old.iter().flat_map(|o| refs(o)).map(|(_, c)| c).collect();
     let new: HashSet<LbCertRef> = refs(spec).map(|(_, c)| c).collect();
+    let fence = crate::fence::of(state, principal)?;
     for cert in new.difference(&had) {
         match cert {
             LbCertRef::Uploaded(id) => {
@@ -41,6 +42,8 @@ pub(super) fn check(
                 state
                     .authz
                     .require(principal, Privilege::NetworkConfig, &c)?;
+                let what = format!("tls-certificate {:?}", c.name);
+                crate::fence::require_inside(fence.as_ref(), &what, &c.labels)?;
             }
             LbCertRef::Acme(id) => {
                 state

@@ -6,7 +6,8 @@ use common::acme::{TestCa, seed_account};
 use common::{Client, Env, sdn};
 use orbivisor_types::acme::{CertificateSpec, IssuedCert, Secret};
 use orbivisor_types::container::{NodeContainers, NodeIsolation};
-use orbivisor_types::node::{CONTAINERS, LB_PROXY, LB_TLS, NodeSpec};
+use orbivisor_types::load_balancer::LoadBalancerSpec;
+use orbivisor_types::node::{LB_TLS, NodeSpec};
 use orbivisor_types::tls_certificate::TlsCertificateSpec;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -16,9 +17,6 @@ async fn start() -> (Env, Client) {
     let env = Env::start().await;
     let admin = env.admin().await;
     sdn(&env).await;
-    for feature in [CONTAINERS, LB_PROXY] {
-        env.with_feature(feature).await;
-    }
     let mut status = (env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap()).status;
     status.containers = Some(NodeContainers {
         ready: true,
@@ -71,7 +69,11 @@ fn front(certificates: Value) -> Value {
 
 async fn token(env: &Env, admin: &Client, privileges: &[&str], targets: Value) -> Client {
     let scope = json!({ "privileges": privileges, "targets": targets });
-    let made = admin.post("/tokens", json!({ "name": "t", "scope": scope }));
+    scoped(env, admin, "t", scope).await
+}
+
+async fn scoped(env: &Env, admin: &Client, name: &str, scope: Value) -> Client {
+    let made = admin.post("/tokens", json!({ "name": name, "scope": scope }));
     Client {
         base: env.base.clone(),
         http: reqwest::Client::new(),
@@ -86,6 +88,7 @@ async fn uploaded_certificates_are_redacted_renewed_and_kept_while_used() {
     let (chain, key) = ca.issue(&["a.example.com"]);
     let body = json!({ "name": "web", "spec": { "chain_pem": chain, "key_pem": key } });
     let post = || admin.post("/tls-certificates", body.clone());
+    env.without_feature(LB_TLS).await;
     refused(post().await, StatusCode::CONFLICT, "cluster_upgrading");
     env.with_feature(LB_TLS).await;
     let made = ok(post().await);
@@ -159,7 +162,6 @@ async fn uploaded_certificates_are_redacted_renewed_and_kept_while_used() {
 #[tokio::test]
 async fn attaching_needs_the_right_on_each_new_certificate() {
     let (env, admin) = start().await;
-    env.with_feature(LB_TLS).await;
     seed_account(&env.cluster, "le", "https://127.0.0.1:1/dir").await;
     let ca = TestCa::new("corp");
     let mut ids = Vec::new();
@@ -221,6 +223,22 @@ async fn attaching_needs_the_right_on_each_new_certificate() {
         why.contains("not found") && !why.contains("theirs"),
         "{why}"
     );
+    // 울타리 토큰은 울타리 안의 부하 분산기라도 울타리 밖의 인증서를 새로 붙이지 못한다.
+    let labels = std::collections::BTreeMap::from([("team".to_string(), "x".to_string())]);
+    let found = env.cluster.get_by_name::<LoadBalancerSpec>("front");
+    let found = found.unwrap().unwrap();
+    let write = (env.cluster).update_spec(found.id, None, labels, &found.spec);
+    write.await.unwrap();
+    let scope =
+        json!({ "privileges": rights, "targets": [{ "type": "root" }], "fence": { "team": "x" } });
+    let fenced = scoped(&env, &admin, "fenced", scope).await;
+    refused(
+        patch(&fenced, 80, json!([{ "uploaded": ids[1] }])).await,
+        StatusCode::FORBIDDEN,
+        "fence_violation",
+    );
+    ok(patch(&fenced, 80, json!([{ "uploaded": ids[0] }])).await);
+
     let both = json!([{ "uploaded": ids[0] }, { "acme": public }]);
     let (status, _) = patch(&user, 80, both.clone()).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -248,6 +266,10 @@ async fn attaching_needs_the_right_on_each_new_certificate() {
         docs[0]["spec"]["listeners"][1]["tls"]["certificates"],
         json!([{ "acme": public }, { "uploaded": "mine" }])
     );
+    // 볼 수 없어 id로 나온 인증서도 그대로 다시 적용할 수 있다.
+    let body = json!({ "documents": docs });
+    let same = ok(user.post("/apply?dry_run=true", body).await);
+    assert_eq!(same["summary"]["unchanged"], 1, "{same}");
 
     // 쓰는 동안 ACME 인증서를 지우거나 다른 용도로 돌리지 못한다.
     let used = "certificate_in_use";
@@ -283,7 +305,6 @@ async fn attaching_needs_the_right_on_each_new_certificate() {
 #[tokio::test]
 async fn manifests_name_the_certificates_and_keep_the_key() {
     let (env, admin) = start().await;
-    env.with_feature(LB_TLS).await;
     let (chain, key) = TestCa::new("corp").issue(&["a.example.com"]);
     let doc = |kind: &str, name: &str, spec: Value| {
         json!({ "apiVersion": orbivisor_types::manifest::API_VERSION, "kind": kind,

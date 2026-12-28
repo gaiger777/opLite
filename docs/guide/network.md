@@ -1473,7 +1473,7 @@ orbivisorctl lb list                                      # NAME NETWORK VIP EXT
 - **자동 확장.** 멤버 VM이 바쁘면 고른 VM을 복제해 붙이고, 한가하면 그 복제만 떼고 지운다 — [자동 확장](#자동-확장).
 - **다른 기능과.** 같은 멤버 NIC에 유동 IP를 붙여도 된다. 멤버 VM이 라이브 마이그레이션하면 검사 chassis가 따라간다. LB는 VM 복제·
   템플릿·원격 복제를 따라가지 않는다(멤버는 MAC으로 가리키고 복제본은 새 MAC). 호스트·경로로 나누는 HTTP 규칙은 [프록시로 나누기](#프록시로-나누기)에
-  있다. TLS를 푸는 일은 아직 하지 않는다.
+  있고, 그 방식의 리스너는 TLS도 푼다.
 - **API.** `GET|POST /api/v1/load-balancers`, `GET|PATCH|DELETE /api/v1/load-balancers/{key}`(`PATCH`는 보낸 칸만, `listeners`는 통째로,
   `If-Match`). 보기 `LoadBalancerView`는 리소스에 `vip_state`·`external_state`(`ready | unrouted {reason}`)와 멤버마다 `address`·`health`
   (`online|offline|error|unchecked|missing`)·`warning`, `live_error`를 더한다(`?live=false`면 OVN을 읽지 않음). 감사 `lb create web-lb …`.
@@ -1594,7 +1594,8 @@ orbivisorctl lb tls clear web-lb tcp/443
   `invalid_tls_certificate`). 연결을 받는 동안 키는 프록시 VM의 메모리에 있다. 새어 나갔다고 보면 새 키로 다시 발급해 바꾼다.
 - **권한.** 올린 인증서는 네트워크 폴더의 객체다. 올리고 붙이려면 그 폴더의 `network.config`, ACME 인증서를 붙이려면 루트의
   `cluster.admin`이 있어야 한다. 이미 붙은 것은 부하 분산기를 고치는 사람이 그대로 둘 수 있다. 쓰는 인증서는 지우지 못한다(409
-  `certificate_in_use`).
+  `certificate_in_use`). 울타리 토큰은 울타리 레이블이 있는 올린 인증서만 새로 붙인다(403 `fence_violation`). 올린 인증서는 클러스터 전체에
+  1,000개까지다(409 `too_many_tls_certificates`).
 - **만료.** 올린 인증서는 저절로 갱신되지 않는다. 경보 `sdn_lb_certificate_expiring`이 끝나기 14일 전부터 알린다([SDN 경보](#sdn-경보)).
 - 모든 노드가 기능 `lb-tls`를 알려야 한다(아니면 409 `cluster_upgrading`).
 

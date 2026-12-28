@@ -1082,6 +1082,8 @@ pub const FEATURES: &[&str] = &[
     UPGRADE_ROLLBACK,
     SAN_CONNECT,
     LB_METRICS,
+    LB_PROXY,
+    LB_TLS,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1466,11 +1468,11 @@ pub const CLONE_SNAPSHOT: &str = "clone-snapshot";
 /// 부하 분산 자동 확장(계획 156): 부하 분산기 스펙·상태의 `autoscale`. 옛 노드는 새 칸이 든 스펙을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const LB_AUTOSCALE: &str = "lb-autoscale";
-/// 부하 분산기의 `proxy` 방식과 HTTP 규칙(계획 178-2): 부하 분산기 스펙의 `proxy`·`http`·`health.http_path`. 끝까지 되기 전에는 어느
-/// 노드도 알리지 않는다(409 `cluster_upgrading`).
+/// 부하 분산기의 `proxy` 방식과 HTTP 규칙(계획 178-2): 부하 분산기 스펙의 `proxy`·`http`·`health.http_path`. 옛 노드는
+/// 새 칸이 든 스펙을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const LB_PROXY: &str = "lb-proxy";
 /// 부하 분산기의 TLS와 올린 인증서(계획 178-3): 종류 `TlsCertificate`, 리스너의 `tls`·`http.redirect_https`, 인증서 `install`의
-/// `load_balancer`. 끝까지 되기 전에는 어느 노드도 알리지 않는다(409 `cluster_upgrading`).
+/// `load_balancer`. 옛 노드는 이것들을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const LB_TLS: &str = "lb-tls";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
@@ -2453,6 +2455,8 @@ mod tests {
                 "upgrade-rollback",
                 "san-connect",
                 "lb-metrics",
+                "lb-proxy",
+                "lb-tls",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

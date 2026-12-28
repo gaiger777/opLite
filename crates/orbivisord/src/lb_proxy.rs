@@ -317,7 +317,13 @@ pub async fn run(cluster: Arc<Cluster>, driver: Arc<QemuHypervisor>, history: Ar
         let Ok((_, routers)) = cluster.list::<RouterSpec>() else {
             continue;
         };
-        let Ok(certs) = Certs::load(&cluster, &lbs) else {
+        // 이 노드의 프록시가 맡은 부하 분산기의 개인 키만 푼다.
+        let served = |lb: &LoadBalancer| {
+            let of = |vm: &Vm| vm.spec.appliance.as_ref().map(|a| a.load_balancer);
+            mine.iter().any(|(vm, _)| of(vm) == Some(lb.id))
+        };
+        let served: Vec<_> = lbs.iter().filter(|lb| served(lb)).cloned().collect();
+        let Ok(certs) = Certs::load(&cluster, &served) else {
             continue;
         };
         for (vm, socket) in mine {
