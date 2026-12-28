@@ -4099,6 +4099,7 @@ uses = [
   "feature:vm-ft",
   "api:POST /rehearsals",
   "error:ft_live_migration_unsupported",
+  "task:vm-ft-protect",
 ]
 plans = [39, 101, 148, 177, 179, 180]
 docs = [
@@ -4131,6 +4132,7 @@ code = [
   "web/src/api/optimistic.ts",
   "crates/orbivisor-types/src/ft.rs",
   "crates/orbivisor-api/src/ft.rs",
+  "crates/orbivisor-api/src/ft/keep.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/scheduler.rs",
@@ -4711,6 +4713,7 @@ code = [
   "web/src/storage/MoveVolumeDialog.tsx",
   "web/src/storage/VolumesPage.tsx",
   "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-types/src/task.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/disk_move.rs",
@@ -4719,6 +4722,7 @@ tests = [
   "crates/orbivisor-reconciler/tests/resolve.rs",
   "crates/orbivisord/tests/upgrade.rs",
   "web/src/storage/VolumesPage.test.tsx",
+  "crates/orbivisor-api/tests/incoming.rs",
 ]
 
 [[capability]]
@@ -5959,12 +5963,13 @@ uses = [
   "priv:cluster.admin",
   "priv:permission.modify",
 ]
-plans = [7, 25, 107]
+plans = [7, 25, 107, 177]
 docs = [
   "docs/guide/network.md#영역에-네트워크-만들기",
   "docs/guide/network.md#vxlan-네트워크",
   "docs/superpowers/specs/2026-11-03-network-sdn-design.md",
   "docs/superpowers/specs/2026-12-15-network-zones-design.md",
+  "docs/superpowers/specs/2026-12-27-plan177-ft-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -6001,6 +6006,7 @@ tests = [
   "terraform/internal/provider/acc_test.go",
   "web/src/networks/NetworksPage.test.tsx",
   "web/src/networks/create/network.test.ts",
+  "crates/orbivisor-driver/src/net.rs",
 ]
 
 [[capability]]
@@ -7823,6 +7829,7 @@ uses = [
   "error:forbidden",
   "error:no_capacity",
   "error:migration_unsupported",
+  "task:volume-move",
 ]
 plans = [42, 121]
 docs = [
@@ -7850,6 +7857,7 @@ code = [
   "crates/orbivisorctl/src/disk_move.rs",
   "crates/orbivisord/src/config.rs",
   "web/src/vms/VmMigrateDialog.tsx",
+  "crates/orbivisor-cluster/src/cluster.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/incoming.rs",
@@ -7861,6 +7869,7 @@ tests = [
   "crates/orbivisor-reconciler/tests/resolve.rs",
   "crates/orbivisord/tests/migration.rs",
   "web/src/vms/VmMigrateDialog.test.tsx",
+  "crates/orbivisor-api/src/migration_disks.rs",
 ]
 [[capability]]
 id = "migration-admission"
@@ -7979,6 +7988,9 @@ code = [
   "web/src/vms/actions.ts",
   "web/src/vms/bulk.ts",
   "crates/orbivisor-api/src/ft.rs",
+  "crates/orbivisor-api/src/ft/keep.rs",
+  "web/src/vms/form.ts",
+  "web/src/vms/form/submit.ts",
 ]
 tests = [
   "crates/orbivisor-api/src/scheduler.rs",
@@ -7992,6 +8004,7 @@ tests = [
   "web/src/vms/bulk.test.ts",
   "crates/orbivisor-api/tests/drain.rs",
   "crates/orbivisor-api/tests/ha.rs",
+  "crates/orbivisor-api/tests/ft.rs",
 ]
 
 [[capability]]
@@ -8093,6 +8106,8 @@ code = [
   "crates/orbivisor-api/src/containers.rs",
   "crates/orbivisor-pki/src/lib.rs",
   "crates/orbivisor-types/src/cluster.rs",
+  "crates/orbivisor-api/src/migration_disks.rs",
+  "crates/orbivisor-types/src/storage.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/confidential.rs",
@@ -8105,6 +8120,7 @@ tests = [
   "web/src/fleet/FleetMoveProgress.test.tsx",
   "web/src/fleet/MovesPage.test.tsx",
   "web/src/fleet/move.test.ts",
+  "crates/orbivisor-api/tests/incoming.rs",
 ]
 
 [[capability]]
@@ -8183,6 +8199,8 @@ code = [
   "crates/orbivisor-types/src/storage.rs",
   "crates/orbivisor-types/src/vm.rs",
   "crates/orbivisor-types/src/remote.rs",
+  "crates/orbivisor-api/src/restore_hold.rs",
+  "crates/orbivisor-types/src/cloud_init.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/fleet_incoming.rs",
@@ -8239,6 +8257,9 @@ code = [
   "crates/orbivisor-api/src/tasks/fleet_receive.rs",
   "crates/orbivisor-api/src/tasks/migrate.rs",
   "crates/orbivisor-types/src/fleet_move.rs",
+  "crates/orbivisor-api/src/tasks.rs",
+  "crates/orbivisor-cluster/src/cluster.rs",
+  "crates/orbivisor-types/src/storage.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/fleet_incoming.rs",
@@ -8246,6 +8267,7 @@ tests = [
   "crates/orbivisor-api/tests/fleet_move.rs",
   "crates/orbivisor-api/tests/fleet_tunnel.rs",
   "crates/orbivisor-api/tests/two_nodes.rs",
+  "crates/orbivisor-api/tests/incoming.rs",
 ]
 [[capability]]
 id = "backups"
@@ -16485,8 +16507,10 @@ uses = [
   "error:ft_off",
   "error:ft_primary_lost",
   "error:ft_state",
+  "task:san-prepare",
+  "task:san-volume-group-create",
 ]
-plans = [177]
+plans = [177, 181]
 docs = [
   "docs/guide/ft.md",
   "docs/superpowers/specs/2026-12-27-plan177-ft-design.md",
@@ -16511,6 +16535,9 @@ code = [
   "web/src/vms/ft/FtDialog.tsx",
   "web/src/vms/detail/FtCard.tsx",
   "crates/orbivisor-api/src/authz/mod.rs",
+  "packaging/qemu-ft/build.sh",
+  "packaging/qemu-ft/nbd-stop-handshake.patch",
+  "packaging/qemu-ft/qemu.lock",
 ]
 tests = [
   "crates/orbivisor-api/tests/ft.rs",
@@ -16519,6 +16546,9 @@ tests = [
   "crates/orbivisor-driver/tests/qemu_ft.rs",
   "crates/orbivisor-api/tests/alerts.rs",
   "web/src/vms/detail/FtCard.test.tsx",
+  "crates/orbivisor-api/src/tasks/ft_protect.rs",
+  "crates/orbivisor-driver/src/qemu/ft.rs",
+  "packaging/tests/qemu-ft-test.sh",
 ]
 
 [[capability]]

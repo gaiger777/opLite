@@ -1,6 +1,6 @@
 # cold-move
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 mobility · 계보 계획 94, 106, 148, 175, 176, 177 · 안내서 `docs/guide/gpu.md#옮기기-이동-정책과-콜드-마이그레이션`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 mobility · 계보 계획 94, 106, 148, 175, 176, 177 · 안내서 `docs/guide/gpu.md#옮기기-이동-정책과-콜드-마이그레이션`
 
 ## Purpose
 
@@ -285,8 +285,9 @@ API는 대상 노드가 VM의 hard 배치 규칙이나 제한된 HA 그룹을 �
 
 - **GIVEN** VM `db`에 `spec.ft`가 있다
 - **WHEN** `db`의 주 노드를 비운다
-- **THEN** 이동 정책을 적용하지 않고, 보호가 진행 중이면 `migration_timeout`까지 기다린 뒤 보조에 인계를 시도한다
-- **AND** `seeding`이거나 실패(`failed`) 이외의 사유로 `unprotected`·`solo`인 동안만 기다린다. 인계할 수 없으면 `fault tolerant VM not handed over`와 까닭을 남긴다
+- **THEN** 이동 정책을 적용하지 않고, 재보호 중이면 비우기에서 함께 쓰는 `migration_timeout` 안에서 기다린 뒤 보조에 인계를 시도한다
+- **AND** `seeding`이거나 `unprotected`·`solo`의 사유가 `failed` 이외이면 기다린다. 사유가 `failed`여도 VM을 켠 뒤의 보호 시작 연속 실패가 0회이고 지금 보조를 고를 수 있으면 기다린다
+- **AND** 인계할 수 없으면 `fault tolerant VM not handed over`와 까닭을 남긴다
 - **AND** HA 리더는 더 우선인 노드가 돌아와도 `db`를 자동으로 되돌리지 않는다
 
 ### Requirement: VM의 이동 정책이 없으면 대상 종류에 맞는 기본값을 쓴다
@@ -459,7 +460,7 @@ CLI `orbivisorctl gpu policy`는 값이 없으면 지금 설정(칸이 없으면
 | 끈 뒤 대상을 다시 보고 안 되면 원래 노드에 둔다 | `crates/orbivisor-api/src/tasks/move_cold.rs::run` `crates/orbivisor-api/src/vms.rs::cold_move_fits` | — | 코드 (실기 미확인) |
 | 대상에서 켜지 못하면 원래 노드에서 다시 켜고 실패한다 | `crates/orbivisor-api/src/tasks/move_cold.rs::run` `crates/orbivisor-api/src/tasks/move_cold.rs::START_WAIT` `crates/orbivisor-reconciler/src/worker.rs::write_power_off` | `crates/orbivisor-api/tests/gpu_moves.rs::a_cold_move_restarts_the_vm_on_the_target_or_back_on_its_node` | 시험 (실기 미확인) |
 | 끄는 동안 다시 켠 VM은 옮기지 않는다 | `crates/orbivisor-api/src/tasks/move_cold.rs::run` `crates/orbivisor-api/src/vms.rs::act_on_vm` | — | 코드 |
-| 이동 정책은 라이브로 옮길 수 없는 VM에만 쓴다 | `crates/orbivisor-api/src/scheduler.rs::cold_only` `crates/orbivisor-api/src/scheduler.rs::gpu_vm` `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::being_protected` `crates/orbivisor-api/src/ha.rs::fail_back` `crates/orbivisor-api/src/tasks/drain.rs::move_gpu_vm` `crates/orbivisor-api/src/ft.rs::yield_to_partner` | `crates/orbivisor-api/src/scheduler.rs::cold_only_names_gpu_and_confidential_vms` `crates/orbivisor-api/src/scheduler.rs::containers_are_moved_by_a_restart` `crates/orbivisor-api/tests/drain.rs::an_unprotected_ft_vm_stops_the_drain` `crates/orbivisor-api/tests/ha.rs::fails_back_to_a_preferred_node_that_stayed_alive` | 시험 |
+| 이동 정책은 라이브로 옮길 수 없는 VM에만 쓴다 | `crates/orbivisor-api/src/scheduler.rs::cold_only` `crates/orbivisor-api/src/scheduler.rs::gpu_vm` `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::being_protected` `crates/orbivisor-api/src/ha.rs::fail_back` `crates/orbivisor-api/src/tasks/drain.rs::move_gpu_vm` `crates/orbivisor-api/src/ft.rs::yield_to_partner` `crates/orbivisor-api/src/ft/keep.rs::failed_starts` `crates/orbivisor-api/src/ft/keep.rs::started_at` `crates/orbivisor-api/src/scheduler.rs::pick_ft_secondary` | `crates/orbivisor-api/src/scheduler.rs::cold_only_names_gpu_and_confidential_vms` `crates/orbivisor-api/src/scheduler.rs::containers_are_moved_by_a_restart` `crates/orbivisor-api/tests/drain.rs::an_unprotected_ft_vm_stops_the_drain` `crates/orbivisor-api/tests/ha.rs::fails_back_to_a_preferred_node_that_stayed_alive` `crates/orbivisor-api/tests/drain.rs::the_drain_waits_when_the_node_for_the_second_copy_is_back` | 시험 |
 | VM의 이동 정책이 없으면 대상 종류에 맞는 기본값을 쓴다 | `crates/orbivisor-api/src/scheduler.rs::gpu_policy` `crates/orbivisor-api/src/scheduler.rs::cluster_gpu_policy` `crates/orbivisor-types/src/gpu/request.rs::GpuMovePolicy` | `crates/orbivisor-api/src/scheduler.rs::gpu_policy_prefers_the_vm_then_the_cluster_default` `crates/orbivisor-api/tests/gpu_moves.rs::a_drain_uses_the_cluster_gpu_policy_when_the_vm_has_none` `crates/orbivisor-api/src/scheduler.rs::containers_are_moved_by_a_restart` | 시험 |
 | 클러스터 기본 정책은 관리자가 바꾸고 `block`은 저장하지 않는다 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-types/src/gpu/request.rs::GpuMovePolicy` | `crates/orbivisor-api/tests/gpu_moves.rs::a_drain_uses_the_cluster_gpu_policy_when_the_vm_has_none` | 시험 |
 | 클러스터 기본 정책은 모든 노드가 알 때만 쓴다 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/node.rs::GPU_DEFAULT_POLICY` | `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
@@ -498,7 +499,7 @@ CLI `orbivisorctl gpu policy`는 값이 없으면 지금 설정(칸이 없으면
   - 대상은 그 VM을 새로 켤 수 있는 노드여야 한다: "노드 그룹과 메모리 고정", "그 밖의 노드 조건"의 오프라인·유지보수와 코드 `no_capacity`(기밀 VM 시험은 409와 문구만 본다).
   - 꺼진 VM은 노드만 바꾼다: "노드가 정해지지 않은 VM".
   - 대상에서 켜지 못하면 원래 노드에서 다시 켜고 실패한다: "5분을 넘겼다".
-  - 이동 정책은 라이브로 옮길 수 없는 VM에만 쓴다: "정책만 적은 보통 VM", 청구 없이 할당만 남은 VM. "이중화를 설정한 VM"의 인계 성공은 `crates/orbivisor-api/tests/ft.rs::draining_moves_the_secondary_or_hands_over`가 인계 함수를 직접 불러 확인하며, 비우기 Task부터 이어진 성공은 코드로 확인했다.
+  - 이동 정책은 라이브로 옮길 수 없는 VM에만 쓴다: "정책만 적은 보통 VM", 청구 없이 할당만 남은 VM. "이중화를 설정한 VM"의 인계 성공은 `crates/orbivisor-api/tests/ft.rs::draining_moves_the_secondary_or_hands_over`가 인계 함수를 직접 불러 확인하며, 비우기 Task부터 이어진 성공과 `solo`에서의 대기 조건은 코드로 확인했다.
   - 이동 정책은 VM, 클러스터 설정, `block` 차례로 정한다: "VM에 `block`을 적었다".
   - 클러스터 기본 정책은 관리자가 바꾸고 `block`은 저장하지 않는다: 권한, "모르는 값".
   - 클러스터 기본 정책은 모든 노드가 알 때만 쓴다: 시험은 앞 판이 `gpu-default-policy`를 모를 때만 도는 단언이다(업그레이드 시험).
@@ -508,6 +509,7 @@ CLI `orbivisorctl gpu policy`는 값이 없으면 지금 설정(칸이 없으면
     (라이브를 막는 판정만 `web/src/vms/actions.test.ts`가 본다).
   - 웹의 일괄 옮기기는 콜드로 할 수 있는 VM에만 요청을 보낸다: 이미 대상에 있는 VM과 권한이 없는 VM을 빼는 것, 대상 노드 목록은 라이브로만 시험한다. 동시에 넷까지인 것은
     `web/src/vms/bulk.ts::runLimited`의 시험만 있다.
+- **일반 편집의 이동 정책** — `web/src/vms/form/submit.ts::updateVm`은 `web/src/vms/form.ts::keepUnedited`를 거쳐 폼에서 편집하지 않는 `gpu_policy`를 유지한다(`Q-236`). GPU 전용 대화상자에서 정책을 정하는 동작과 별개다.
 - **다루지 않는 것**:
   - 라이브 마이그레이션과 GPU VM·기밀 VM의 409 `gpu_live_migration_unsupported`·`confidential_live_migration_unsupported`, 옮기기 대화상자와 일괄 옮기기의 라이브 쪽 —
     `live-migration`. 노드 로컬 디스크를 대상 노드로 복사하며 옮기는 것과 대화상자의 대상 풀 고르기 — `local-disk-migration`. 라이브의 입장 제어 줄 —
@@ -579,4 +581,4 @@ CLI `orbivisorctl gpu policy`는 값이 없으면 지금 설정(칸이 없으면
     모른다. 앵커 — `crates/orbivisor-api/src/vms.rs::start_cold_move`.
   - `Q-388`: 409 `placement_rule`에 규칙 이름 목록(`details.rules`)이 없다. 요구사항은 `message`만 적었다.
   - `Q-17`·`Q-170`: Task 주인 표에 `VmMoveCold`도 없다. `vm.migrate`만 가진 사용자는 꺼서 옮기기를 시작하고도 그 Task를 읽지 못해, 기다리는 CLI는 Task 조회에서 실패한다.
-  - `Q-361`: 업그레이드에서 `cold`를 고른 GPU VM이 정책대로 막힌다. `Q-236`: 웹의 VM 편집이 `gpu_policy`를 지운다.
+  - `Q-361`: 업그레이드에서 `cold`를 고른 GPU VM이 정책대로 막힌다.

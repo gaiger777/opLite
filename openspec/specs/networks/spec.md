@@ -1,6 +1,6 @@
 # networks
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 network · 계보 계획 7, 25, 107 · 안내서 `docs/guide/network.md#영역에-네트워크-만들기`, `docs/guide/network.md#vxlan-네트워크`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 network · 계보 계획 7, 25, 107, 177 · 안내서 `docs/guide/network.md#영역에-네트워크-만들기`, `docs/guide/network.md#vxlan-네트워크`
 
 ## Purpose
 
@@ -308,6 +308,25 @@ VM을 네트워크에 붙일 때, 노드는 브리지 네트워크면 그 브리
 - **WHEN** VM을 켠다
 - **THEN** tap의 MTU는 1450이고 virtio 장치에 `host_mtu=1450`이 붙는다
 
+### Requirement: Linux 브리지에 붙일 장치의 노드 쪽 MAC을 먼저 정한다
+
+노드는 tap이나 veth를 Linux 브리지에 붙이기 전에 노드 쪽 장치의 MAC을 `fe`와 장치 이름의 해시 앞 5바이트로 정해야 한다(SHALL).
+
+#### Scenario: 두 NIC의 tap을 만든다
+
+- **WHEN** `op0123456789n0`과 `op0123456789n1`을 만들어 `vmbr0`에 붙인다
+- **THEN** 두 장치는 `fe:`로 시작하는 서로 다른 주소를 받으며 `ip link set dev … address`는 MTU 설정과 `master vmbr0`보다 앞선다
+
+#### Scenario: 컨테이너의 veth를 만든다
+
+- **WHEN** 안쪽 끝이 `oc1n0`인 veth 한 쌍을 Linux 브리지에 붙인다
+- **THEN** 안쪽 끝에는 스펙의 MAC을 주고 노드 쪽 끝에만 장치 이름에서 구한 `fe:` 주소를 준다
+
+#### Scenario: OVS에서 Linux 브리지로 되돌린다
+
+- **WHEN** `op6789abcdefn1`을 OVS에서 `oplmig0`으로 옮긴다
+- **THEN** OVS 포트를 지운 뒤 tap을 다시 만들지 않고 노드 쪽 MAC을 설정한 다음 MTU 1500과 `master oplmig0`을 적용한다
+
 ### Requirement: tap은 네트워크의 VLAN과 브리지의 MTU를 따른다
 
 VM의 NIC를 Linux 브리지에 붙일 때, 노드는 tap의 MTU를 브리지에 맞추고 `vlan`이 있으면 그 VLAN만 태그 없이 드나들게 해야 한다(SHALL).
@@ -472,6 +491,7 @@ VM의 NIC를 Linux 브리지에 붙일 때, 노드는 tap의 MTU를 브리지에
 | 주소가 모자란 서브넷 더하기는 통째로 거절한다 | `crates/orbivisor-api/src/sdn.rs::patch_network` `crates/orbivisor-api/src/sdn.rs::fill_empty_nics` | `crates/orbivisor-api/tests/sdn.rs::adding_subnets_fills_interfaces_without_addresses` | 시험 |
 | 볼 수 있는 네트워크를 이름이나 id로 읽는다 | `crates/orbivisor-api/src/resources.rs::list` `crates/orbivisor-api/src/resources.rs::lookup` `crates/orbivisor-api/src/resources.rs::LabelFilter` | `crates/orbivisor-api/tests/networks.rs::admins_manage_networks_and_others_read` `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` | 시험 |
 | 붙을 브리지와 기본 MTU는 종류가 정한다 | `crates/orbivisor-types/src/network.rs::bridge_name` `crates/orbivisor-types/src/network.rs::DEFAULT_VXLAN_MTU` `crates/orbivisor-reconciler/src/resolve.rs::runtime_nic` | `crates/orbivisor-types/src/network.rs::names_the_bridge_and_mtu_of_each_kind` `crates/orbivisor-types/src/network.rs::names_the_bridge_and_mtu_of_sdn_networks` `crates/orbivisor-types/src/network.rs::validates_provider_networks` `crates/orbivisord/tests/vxlan.rs::vxlan_networks_get_devices_and_vm_nics_join_them` | 시험 |
+| Linux 브리지에 붙일 장치의 노드 쪽 MAC을 먼저 정한다 | `crates/orbivisor-driver/src/net.rs::high_mac` `crates/orbivisor-driver/src/net.rs::tap_commands` `crates/orbivisor-driver/src/net.rs::device_add` `crates/orbivisor-driver/src/net.rs::relink_commands` | `crates/orbivisor-driver/src/net.rs::taps_have_their_own_high_mac` `crates/orbivisor-driver/src/net.rs::plain_tap_joins_the_bridge` `crates/orbivisor-driver/src/net.rs::tap_takes_the_bridge_mtu_before_joining` `crates/orbivisor-driver/src/net.rs::a_container_nic_is_a_veth_pair` `crates/orbivisor-driver/src/net.rs::relinking_moves_the_tap_without_recreating_it` | 시험 |
 | tap은 네트워크의 VLAN과 브리지의 MTU를 따른다 | `crates/orbivisor-driver/src/net.rs::tap_commands` `crates/orbivisor-driver/src/net.rs::linux_bridge` | `crates/orbivisor-driver/src/net.rs::vlan_tap_replaces_the_default_pvid` `crates/orbivisor-driver/src/net.rs::tap_takes_the_bridge_mtu_before_joining` `crates/orbivisord/tests/bridge.rs::vm_nics_join_the_bridge_with_their_vlan` | 시험 |
 | CLI는 뒷받침 하나로 네트워크를 만들고 표로 보인다 | `crates/orbivisorctl/src/cli.rs::NetworkCreate` `crates/orbivisorctl/src/cli.rs::network_row` `crates/orbivisorctl/src/zone.rs::zone_of` | `crates/orbivisorctl/src/cli.rs::parses_network_create` `crates/orbivisorctl/src/cli.rs::network_list_shows_kind_bridge_and_mtu` | 시험 |
 | 웹은 네트워크마다 쓸 수 있는 노드와 쓰는 VM을 보인다 | `web/src/networks/NetworksPage.tsx::NetworksPage` `web/src/networks/networks.ts::bridgeNodes` | `web/src/networks/NetworksPage.test.tsx` | 시험 |
@@ -485,6 +505,7 @@ VM의 NIC를 Linux 브리지에 붙일 때, 노드는 tap의 MTU를 브리지에
 - **계보**: 계획 7이 브리지 네트워크를, 계획 25가 VXLAN 네트워크를, 계획 107이 영역 꼴의 만들기와 커널 네트워크의 서브넷, 저장소의 VNI 겹침 막기를
   다룬다(번호는 지도의 값이고 계획 본문은 통독하지 않고 검색했다). 까닭은 `docs/superpowers/specs/2026-11-03-network-sdn-design.md`와
   `docs/superpowers/specs/2026-12-15-network-zones-design.md`에 있다. 계획 25 가운데 노드의 장치는 `vxlan-devices`로 나눴다.
+- **브리지 MAC** — `docs/superpowers/specs/2026-12-27-plan177-ft-design.md` 3절은 VM 인계 때 브리지 MAC이 바뀌어 기존 연결이 멎은 사례를 기록했다. 변경은 일반 VM에도 적용한다. `fe:` 주소는 Linux 브리지 쪽 포트에 주며 브리지 자체의 MAC을 고정하지 않는다. OVS에 바로 붙이는 `crates/orbivisor-driver/src/net.rs::ovs_tap_commands`에는 이 단계가 없다.
 - **실기 미확인의 까닭**: 계획 107의 "실험실" 절과 "107-4" 절이 네트워크 만들기 화면을 직접 보지 못했다고 적었다(대장 `U-87`).
 - **문서와 코드의 차이**:
   - `docs/guide/folders.md` "노드 자원" — 폴더의 `network.config`로 네트워크를 지울 수 있다 — 공급자 네트워크의 지우기는 루트 `cluster.admin`도 요구한다

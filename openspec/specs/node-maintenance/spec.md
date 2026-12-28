@@ -1,6 +1,6 @@
 # node-maintenance
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 39, 101, 148, 177, 179, 180 (함께 읽음 42, 50, 94, 106, 118, 149) · 안내서 `docs/guide/cluster.md#노드-유지보수와-비우기`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 placement · 계보 계획 39, 101, 148, 177, 179, 180 (함께 읽음 42, 50, 94, 106, 118, 149) · 안내서 `docs/guide/cluster.md#노드-유지보수와-비우기`
 
 ## Purpose
 
@@ -193,7 +193,7 @@ API는 위트니스를 포함해 기능 `node-drain`을 알리지 않은 노드�
 
 ### Requirement: 이중화한 VM은 보조에 넘기고 보조가 떠날 때까지 기다린다
 
-비우기 Task는 이중화한 VM을 보조에 인계하고 비울 노드에 남은 이중화 보조가 풀릴 때까지 기다려야 한다(SHALL).
+비우기 Task는 다시 보호되는 중인 VM의 인계를 기한 안에서 미루고, 보호된 VM을 보조에 넘기며 비울 노드에 남은 보조가 풀릴 때까지 기다려야 한다(SHALL).
 
 #### Scenario: 여러 VM이 동시에 다시 보호되는 중이다
 
@@ -206,7 +206,20 @@ API는 위트니스를 포함해 기능 `node-drain`을 알리지 않은 노드�
 - **GIVEN** 실행 중인 VM `ft`의 `spec.ft`가 있고 상태가 `seeding`이다
 - **WHEN** 실행 노드를 비우기 시작하고 1초 뒤에 작업을 읽는다
 - **THEN** 상태는 `running`이고 일반 라이브 마이그레이션을 시작하지 않는다
-- **AND** 보호 실패가 확정되어 상대에게 넘기지 못하면 `fault tolerant VM not handed over`와 VM 이름을 남긴다
+- **AND** 이후 `unprotected`의 이유가 `failed`로 바뀌고 보조를 고르지 못해 인계도 실패하면 `fault tolerant VM not handed over`와 VM 이름을 남긴다
+
+#### Scenario: 보조를 둘 곳이 없다는 기록이 남은 채 후보가 돌아온다
+
+- **GIVEN** `ft`는 `unprotected`이고 이유는 `failed`지만 VM을 켠 뒤 끝난 `vm-ft-protect`의 연속 실패 횟수는 0이다
+- **WHEN** 지금 보조로 고를 수 있는 `b`가 있는 상태에서 주 노드를 비운다
+- **THEN** 1초 뒤에도 비우기 Task는 `running`이며 다시 보호되기를 기다린다
+- **AND** 보호되기 전에 `b`가 다시 오프라인이 되고 다른 후보가 없으면 인계를 시도하고, 실패하면 `ft (fault tolerant VM not handed over`가 든 오류를 남긴다
+
+#### Scenario: 실패 사유의 문구와 Task 실패 횟수를 구별한다
+
+- **WHEN** `solo` 또는 `unprotected`의 사유가 `failed`이고 지금 보조를 고를 수 있다
+- **THEN** 사유의 문구에 관계없이 `status.started_at` 이후 마지막 성공 뒤의 보호 시작 실패가 0회면 기다리고 1회 이상이면 기다리지 않고 인계를 시도한다
+- **AND** `paused`도 재보호 대기에서 빠지며, 대기 중이던 VM도 공통 기한을 넘기면 인계를 시도한다
 
 #### Scenario: 보조가 비울 노드에 남았다
 
@@ -664,7 +677,7 @@ CLI `node drain`은 비우기 Task를 만들고, `--wait`이면 Task가 끝나�
 | 한 노드의 비우기는 한 번에 하나다 | `crates/orbivisor-api/src/drain.rs::start_drain` `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/tasks.rs::start` | `crates/orbivisor-api/tests/drain.rs::drain_puts_the_node_in_maintenance_and_creates_a_task` | 시험 |
 | 모든 노드가 `node-drain`을 알릴 때만 비운다 | `crates/orbivisor-api/src/drain.rs::start_drain` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::FEATURES` | `crates/orbivisor-api/tests/drain.rs::drain_needs_every_node_to_support_it` | 시험 |
 | 비우기는 남기기로 한 VM 말고 모두 내보낸 뒤에 성공한다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::upgrade_vm_actions` `crates/orbivisor-api/src/tasks/drain.rs::incoming` `crates/orbivisor-api/src/tasks/drain.rs::wait_for_incoming` | `crates/orbivisor-api/tests/two_nodes.rs::drain_moves_running_vms_to_the_other_node` `crates/orbivisor-api/tests/two_nodes.rs::drain_also_moves_a_vm_that_was_coming_in` `crates/orbivisord/tests/migration.rs` | 시험 |
-| 이중화한 VM은 보조에 넘기고 보조가 떠날 때까지 기다린다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::being_protected` `crates/orbivisor-types/src/ft.rs::ft_pairs_on` | `crates/orbivisor-api/tests/drain.rs::an_unprotected_ft_vm_stops_the_drain` `crates/orbivisor-api/tests/drain.rs::the_drain_waits_for_an_ft_vm_that_is_being_protected_again` | 시험 |
+| 이중화한 VM은 보조에 넘기고 보조가 떠날 때까지 기다린다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::being_protected` `crates/orbivisor-types/src/ft.rs::ft_pairs_on` `crates/orbivisor-api/src/ft/keep.rs::failed_starts` `crates/orbivisor-api/src/ft/keep.rs::started_at` `crates/orbivisor-api/src/scheduler.rs::pick_ft_secondary` | `crates/orbivisor-api/tests/drain.rs::an_unprotected_ft_vm_stops_the_drain` `crates/orbivisor-api/tests/drain.rs::the_drain_waits_for_an_ft_vm_that_is_being_protected_again` `crates/orbivisor-api/tests/drain.rs::the_drain_waits_when_the_node_for_the_second_copy_is_back` | 시험 |
 | 보내기 수만큼 함께 옮긴다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::priority` `crates/orbivisor-types/src/admission.rs::limits` | `crates/orbivisor-api/tests/confidential.rs::a_drain_moves_cold_vms_together_and_counts_their_slots` `crates/orbivisor-api/tests/two_nodes.rs::ending_maintenance_stops_the_drain` | 시험 |
 | 라이브로 옮길 노드는 스케줄러의 조건과 점수로 고른다 | `crates/orbivisor-api/src/tasks/drain.rs::pick_target` `crates/orbivisor-api/src/tasks/drain.rs::mark_planned` `crates/orbivisor-api/src/scheduler.rs::migration_fits_with` `crates/orbivisor-api/src/placement.rs::score_with` `crates/orbivisor-api/src/placement.rs::small_free` `crates/orbivisor-api/src/placement.rs::compare` | `crates/orbivisor-api/tests/drain.rs::drain_skips_nodes_that_cannot_take_the_vm` `crates/orbivisor-api/tests/drain.rs::drain_picks_the_less_busy_node` `crates/orbivisor-api/tests/drain.rs::drain_keeps_anti_affinity` | 시험 |
 | 노드 로컬 디스크는 대상 노드의 같은 이름 풀로 복사한다 | `crates/orbivisor-api/src/tasks/drain.rs::begin_move` `crates/orbivisor-api/src/tasks/drain.rs::pick_target` `crates/orbivisor-api/src/scheduler.rs::migration_moves` `crates/orbivisor-api/src/scheduler.rs::replica_moves` | `crates/orbivisor-api/tests/drain.rs::local_disk_vms_go_to_a_node_that_can_use_the_same_pool` `crates/orbivisor-api/tests/drain.rs::local_disk_vms_go_to_their_replica_node_first` `crates/orbivisor-api/tests/drain.rs::a_replication_target_fits_with_its_replica_pool` `crates/orbivisor-api/tests/two_nodes.rs::drain_moves_vms_with_local_disks` | 시험 |
@@ -683,7 +696,7 @@ CLI `node drain`은 비우기 Task를 만들고, `--wait`이면 Task가 끝나�
 
 ## 확인 메모
 
-- **이번 증분** — 계획 177·179에서 인계와 재보호 대기를 추가했다. 재보호 대기 기한 공유와 보조가 남아 기한을 넘기는 경로는 코드로 확인했다. 계획 180의 노드 종료 미리 보기는 `change-rehearsal`에서 다룬다. 실제 비우기와 예행의 순서 차이는 `Q-420`이다.
+- **이번 증분** — 계획 177·179에서 인계와 재보호 대기를 추가했다. 보조 후보가 돌아왔을 때의 대기와 다시 사라졌을 때의 실패를 모의 시험에서 단언한다. 계획 180의 노드 종료 미리 보기는 `change-rehearsal`에서 다룬다. 실제 비우기와 예행의 순서 차이는 `Q-420`이다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-09-node-maintenance-design.md`와 계획 39가 비우기·유지보수 CLI·기능 `node-drain`을 만들었다. 처음에는
@@ -714,6 +727,7 @@ CLI `node drain`은 비우기 Task를 만들고, `--wait`이면 Task가 끝나�
   - 유지보수 API는 표시만 바꾸고 VM을 옮기지 않는다: 도는 VM이 남는 것과 감사 설명, "이미 그 값이다", "위트니스", "오프라인 노드", "노드가 계속 바뀐다".
   - 유지보수 중이거나 꺼지는 중인 노드에는 VM을 새로 놓지 않는다: "호스트가 꺼지는 중인 노드"는 공통 조건 함수만 시험하고 부르는 곳마다 보지는 않는다.
   - 한 노드의 비우기는 한 번에 하나다: "서로 다른 노드의 API로 함께 왔다".
+  - 이중화 재보호 대기의 공통 기한, `solo` 및 연속 실패 1회 이상일 때의 분기, `paused`와 남은 보조 대기 만료는 코드로만 확인했다.
   - 비우기는 남기기로 한 VM 말고 모두 내보낸 뒤에 성공한다: "꺼졌거나 꺼지는 중인 VM", "클러스터 업그레이드가 처리를 고른 VM".
   - 보내기 수만큼 함께 옮긴다: "HA 우선순위"(메모리·이름 차례도 직접 단언하는 시험을 찾지 못했다). 시험의 수는 기본값 2다.
   - 라이브로 옮길 노드는 스케줄러의 조건과 점수로 고른다: HA 그룹 우선순위와 soft 벌점의 차례, 함께 도는 라이브 옮기기가 잡은 자리.
