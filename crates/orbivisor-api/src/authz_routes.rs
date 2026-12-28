@@ -1147,6 +1147,13 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/fleet/incoming/{vm}/tunnel/{channel}", Handler),
     ("POST", "/vms/{key}/fleet-migrate", Object(Vm, VmFleetMove)),
     ("POST", "/vms/{key}/fleet-move", Object(Vm, VmFleetMove)),
+    // 계획 183: 복사본에는 통신 내용이 그대로 있다(쓰기는 클러스터 관리자만)
+    ("GET", "/port-mirrors", Root(ClusterRead)),
+    ("POST", "/port-mirrors", Root(ClusterAdmin)),
+    ("GET", "/port-mirrors/{key}", Root(ClusterRead)),
+    ("PUT", "/port-mirrors/{key}", Root(ClusterAdmin)),
+    ("DELETE", "/port-mirrors/{key}", Root(ClusterAdmin)),
+    ("GET", "/vms/{key}/port-mirrors", Read(Vm)),
     // 흐름 관측(계획 89): 범위의 VM마다 `network.flows`(핸들러 — 못 보는 관측은 404)
     ("GET", "/flow-watches", List),
     ("POST", "/flow-watches", Handler),

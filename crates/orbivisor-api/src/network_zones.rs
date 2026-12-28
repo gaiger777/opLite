@@ -15,6 +15,7 @@ use orbivisor_types::network_zone::{
     MAX_VNI, NetworkZone, NetworkZoneSpec, NetworkZoneStatus, ZoneBacking,
 };
 use orbivisor_types::node::{NETWORK_ZONES, Node, NodeSpec};
+use orbivisor_types::port_mirror::{PortMirror, PortMirrorSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::sdn::ChassisState;
 use serde::Serialize;
@@ -153,12 +154,19 @@ pub(crate) fn load_view(state: &AppState, zone: NetworkZone) -> Result<NetworkZo
     Ok(view(zone, &networks, &nodes, sdn_ready(&state.cluster)))
 }
 
-/// 영역 `tags` 범위(없으면 1~16777215)에서 어느 네트워크도 쓰지 않는 가장 작은 VNI(설계 §3 — 웹 `nextFreeVni`와 같은 셈).
+/// 영역 `tags` 범위(없으면 1~16777215)에서 어느 네트워크도, 포트 미러링도 쓰지 않는 가장 작은 VNI(설계 §3).
 /// 범위가 다 쓰였으면 None.
-pub(crate) fn next_free_vni(zone: &NetworkZoneSpec, networks: &[Network]) -> Option<u32> {
+pub(crate) fn next_free_vni(
+    zone: &NetworkZoneSpec,
+    networks: &[Network],
+    mirrors: &[PortMirror],
+) -> Option<u32> {
     let (start, end) = zone.tags.map_or((1, MAX_VNI), |t| (t.start, t.end));
-    let used: std::collections::BTreeSet<u32> =
-        networks.iter().filter_map(|n| n.spec.vni()).collect();
+    let used: std::collections::BTreeSet<u32> = networks
+        .iter()
+        .filter_map(|n| n.spec.vni())
+        .chain(mirrors.iter().map(|m| m.spec.vni))
+        .collect();
     (start..=end).find(|v| !used.contains(v))
 }
 
@@ -350,7 +358,8 @@ pub(crate) fn expand(
     }
     let tag = match (&spec.backing, tag) {
         (ZoneBacking::Vxlan {}, None) => {
-            Some(next_free_vni(&spec, &networks).ok_or_else(|| {
+            let (_, mirrors) = state.cluster.list::<PortMirrorSpec>()?;
+            Some(next_free_vni(&spec, &networks, &mirrors).ok_or_else(|| {
                 ApiError::conflict(
                     "vni_in_use",
                     format!("network zone {zone_name:?} has no free VNI in its tag range"),
@@ -507,16 +516,23 @@ mod tests {
             net("c", json!({ "vxlan": { "vni": 101 } })),
         ];
         let mut z = zone(json!({"kind": "vxlan"})).spec;
-        assert_eq!(next_free_vni(&z, &networks), Some(3));
+        assert_eq!(next_free_vni(&z, &networks, &[]), Some(3));
+        let mirror: PortMirrorSpec = serde_json::from_value(json!({
+            "source": { "labels": { "a": "b" } }, "vni": 3,
+            "destination": { "kind": "collector", "address": "192.0.2.9", "id": 1 },
+        }))
+        .unwrap();
+        let mirrors = [Resource::new("m", mirror)];
+        assert_eq!(next_free_vni(&z, &networks, &mirrors), Some(4));
         z.tags = Some(TagRange {
             start: 100,
             end: 102,
         });
-        assert_eq!(next_free_vni(&z, &networks), Some(100));
+        assert_eq!(next_free_vni(&z, &networks, &[]), Some(100));
         z.tags = Some(TagRange {
             start: 101,
             end: 101,
         });
-        assert_eq!(next_free_vni(&z, &networks), None);
+        assert_eq!(next_free_vni(&z, &networks, &[]), None);
     }
 }

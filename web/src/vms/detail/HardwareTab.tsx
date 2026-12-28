@@ -36,6 +36,7 @@ import { VmPlacement } from "@/numa/VmPlacement";
 import { fipOn, isOverlay, refreshRouting, useFloatingIps } from "@/routing/routing";
 import { PortOffChip } from "@/sdn/chips";
 import { formatIps, portOff } from "@/sdn/ips";
+import { useVmMirrors } from "@/sdn/mirrors/vm";
 import { bootList } from "@/vms/boot";
 import { sharesKernel } from "@/vms/container";
 import { bootLine, Field, useSize } from "@/vms/detail/facts";
@@ -128,6 +129,7 @@ export function HardwareTab({ vm }: { vm: Vm }) {
     return network !== undefined && isOverlay(network);
   });
   const fips = useFloatingIps(sdnNics);
+  const mirrored = useVmMirrors(vm);
   // NIC QoS(계획 67)가 하나라도 있으면 칸을 보인다.
   const qos = (vm.spec.nics ?? []).some((nic) => nic.qos);
   const { cpu } = vm.spec;
@@ -267,6 +269,11 @@ export function HardwareTab({ vm }: { vm: Vm }) {
                 <TableCell>
                   {nic.network}
                   <HotAdded vm={vm} kind="nic" index={i} />
+                  {mirrored.has(i) && (
+                    <Badge variant="secondary" title={mirrored.get(i)}>
+                      {t("vms.mirrored")}
+                    </Badge>
+                  )}
                 </TableCell>
                 <TableCell>{nic.model}</TableCell>
                 <TableCell className="font-mono text-xs">{nic.mac ?? "—"}</TableCell>

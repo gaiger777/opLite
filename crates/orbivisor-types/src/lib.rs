@@ -89,6 +89,7 @@ pub mod overcommit;
 pub mod pdu;
 pub mod physical;
 pub mod placement;
+pub mod port_mirror;
 pub mod power;
 pub mod qemu_version;
 pub mod qos;

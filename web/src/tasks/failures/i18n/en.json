@@ -555,6 +555,10 @@
       "cause": "On a watched node, a file ran that is neither in a package signed by a trusted key nor approved. It can be a program you built yourself or a sign of an intrusion. The alert also fires when a node cannot watch.",
       "fix": "Check the path and first-seen time under Executable watch on the node page. Approve files you know; isolate and investigate the node otherwise. The alert clears when the list is empty."
     },
+    "port_mirror_failed": {
+      "cause": "This node cannot copy the packets of a port mirror to its destination. The destination VM or its NIC was deleted, the destination VM is not running, or the node could not create the mirror device. The original VM traffic is not affected.",
+      "fix": "Check the state and the reason under Networking › Port mirroring. Start the destination VM if it is stopped. If the destination was deleted, delete the mirror and add it again with a new destination. The alert clears when copying resumes."
+    },
     "wire_encryption_failed": {
       "cause": "Node-to-node encryption is on, but this node has not finished setting it up or has no encrypted tunnel to another node. A firewall may block UDP port 51820, or the network between the nodes may be down. Once encryption is fully applied, VMs on the affected nodes cannot reach each other.",
       "fix": "Run orbivisorctl network encryption show to see the reason for each node. Allow UDP port 51820 between the nodes and check the connection between them. The alert clears when the tunnel connects. If you cannot fix it right away, turn encryption off to restore traffic."

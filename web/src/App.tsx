@@ -294,6 +294,17 @@ export const appRoutes: RouteObject[] = [
                 },
               },
               {
+                path: "port-mirrors",
+                lazy: async () => {
+                  const [m] = await Promise.all([
+                    import("@/sdn/mirrors/PortMirrorsPage"),
+                    import("@/sdn/mirrors/strings").then((s) => s.loadMirrorStrings()),
+                    import("@/flows/strings").then((s) => s.loadFlowStrings()),
+                  ]);
+                  return { Component: m.PortMirrorsPage };
+                },
+              },
+              {
                 path: "networks/topology",
                 lazy: page(() => import("@/topology/TopologyPage"), "TopologyPage"),
               },

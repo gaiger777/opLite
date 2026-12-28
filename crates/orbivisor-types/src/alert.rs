@@ -615,6 +615,9 @@ pub enum AlertCondition {
     /// 노드 간 암호화(계획 182 — 기능 `wire-encryption`, 리더, 대상 노드): 온라인 노드가 지금 단계를 마치지 못했거나 다른 노드와
     /// WireGuard로 연결되지 않음. 다 켜진 클러스터에서는 그 노드들의 VM끼리 통신하지 못한다. 값 글은 까닭.
     WireEncryptionFailed,
+    /// 포트 미러링이 복사하지 못함(계획 183 — 기능 `port-mirror`, 리더가 노드 상태 `mirrors`로 평가, 대상 노드): 대상 VM이 없거나
+    /// 꺼졌거나 노드가 장치를 두지 못했다. 원본 통신은 그대로다. 값 글은 미러링 이름과 까닭.
+    PortMirrorFailed,
     /// 노드 내장 DHCP가 tap에 소켓을 열지 못함(계획 107 §5.3 — 기능 `kernel-ipam`, 리더가 노드 상태 `dhcp.errors`로 평가,
     /// 대상 노드): 그 tap의 게스트는 DHCP로 주소를 받지 못한다. 값 글은 tap과 까닭.
     DhcpFailing,
@@ -939,6 +942,7 @@ impl AlertCondition {
             Self::CaRequestWaiting => "ca_request_waiting",
             Self::NodeSecretsLocked => "node_secrets_locked",
             Self::WireEncryptionFailed => "wire_encryption_failed",
+            Self::PortMirrorFailed => "port_mirror_failed",
             Self::DhcpFailing => "dhcp_failing",
             Self::RecoveryCheckFailed => "recovery_check_failed",
             Self::NodeUnstable => "node_unstable",
@@ -1232,6 +1236,16 @@ impl AlertCondition {
         matches!(self, Self::WireEncryptionFailed)
     }
 
+    /// 계획 183 조건(기능 `port-mirror`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_port_mirror(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_port_mirror());
+        }
+        matches!(self, Self::PortMirrorFailed)
+    }
+
     /// 계획 170 조건(기능 `exec-watch`)인지. 트리면 잎 가운데 하나라도
     pub fn is_exec_watch(&self) -> bool {
         if self.is_tree() {
@@ -1381,6 +1395,7 @@ impl AlertCondition {
             | Self::CaRequestWaiting
             | Self::NodeSecretsLocked
             | Self::WireEncryptionFailed
+            | Self::PortMirrorFailed
             | Self::DhcpFailing
             | Self::RecoveryCheckFailed
             | Self::NodeUnstable
@@ -1451,6 +1466,7 @@ impl AlertCondition {
             | Self::CaRequestWaiting
             | Self::NodeSecretsLocked
             | Self::WireEncryptionFailed
+            | Self::PortMirrorFailed
             | Self::DhcpFailing
             | Self::NodeUnstable
             | Self::AuditChainBroken
@@ -3183,6 +3199,12 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
                 180,
             ),
         ),
+        // 계획 183: 복사하지 못하는 포트 미러링이 있는 노드(기능 `port-mirror`). 대상 VM이 재시작하거나 옮겨 가는 사이에 울리지 않게
+        // 5분 내내일 때
+        (
+            "default-port-mirror-failed",
+            rule(AlertCondition::PortMirrorFailed, Severity::Warning, 300),
+        ),
         // 계획 170: 모르는 파일이 실행된 노드(기능 `exec-watch` — 모든 노드가 알 때 깐다). 꾸러미를 까는 도중에는 아직 rpm DB에
         // 없는 파일이 돌 수 있어 5분 내내일 때. 감시가 꺼져 있으면 늘 거짓이다.
         (
@@ -3624,6 +3646,22 @@ mod tests {
         assert_eq!((spec.severity, spec.for_secs), (Severity::Critical, 180));
     }
 
+    /// 계획 183: 포트 미러링 조건은 리더가 노드마다 보고 기능 `port-mirror`다. 기본 규칙은 warning, 5분.
+    #[test]
+    fn port_mirror_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "port_mirror_failed" })).unwrap();
+        assert_eq!(c.kind(), "port_mirror_failed");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_port_mirror() && !c.is_sdn() && !c.is_event());
+        let (_, spec) = default_safety_rules()
+            .into_iter()
+            .find(|(n, _)| *n == "default-port-mirror-failed")
+            .unwrap();
+        assert_eq!((spec.severity, spec.for_secs), (Severity::Warning, 300));
+    }
+
     /// 계획 170: 모르는 실행 파일 조건은 리더가 노드마다 보고 기능 `exec-watch`다. 기본 규칙은 warning, 5분.
     #[test]
     fn exec_watch_condition() {
@@ -3793,7 +3831,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 49);
+        assert_eq!(rules.len(), 50);
         assert_eq!(
             rules
                 .iter()
@@ -3815,6 +3853,7 @@ mod tests {
             || s.condition.is_ca_lock()
             || s.condition.is_sealed_secrets()
             || s.condition.is_wire_encryption()
+            || s.condition.is_port_mirror()
             || s.condition.is_kernel_dhcp()
             || s.condition.is_ha_flap()
             || s.condition.is_token_policy()

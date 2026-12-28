@@ -48,6 +48,8 @@ export type Kind =
   | "dr-run"
   // 네트워크 영역(계획 107, 루트 — 읽기 `system.read`, 쓰기 `cluster.admin`). watch로는 사건만 받아 보기를 다시 읽는다.
   | "network-zone"
+  // 포트 미러링(계획 183, 루트 — 읽기 `cluster.read`, 쓰기 `cluster.admin`)
+  | "port-mirror"
   // 키 공급자(계획 103, 루트 — 읽기 `cluster.read`(KMIP 클라이언트 키를 뺀 보기), 쓰기 `cluster.admin`)
   | "key-provider"
   // 복구 시험(계획 108, 루트 — 읽기 `system.read`, 쓰기·동작 `backup.restore`). watch로는 사건만 받아 목록을 다시 읽는다.

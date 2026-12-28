@@ -250,6 +250,13 @@ export const GROUPS: NavGroup[] = [
           { to: "/load-balancers", key: "nav.loadBalancers" },
           // 부하 분산기에 붙일 올린 인증서(계획 178-3)
           { to: "/tls-certificates", key: "nav.tlsCertificates" },
+          // 포트 미러링(계획 183)
+          {
+            to: "/port-mirrors",
+            key: "nav.portMirrors",
+            kind: "port-mirror",
+            keywords: "nav.portMirrorsKeywords",
+          },
           // SDN(OVN) 설정·상태(계획 65)
           { to: "/sdn", key: "nav.sdn", kind: "sdn" },
         ],

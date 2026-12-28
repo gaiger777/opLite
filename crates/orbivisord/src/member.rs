@@ -74,6 +74,7 @@ use crate::metrics::store::{MetricsStore, StoreSource};
 use crate::notify::Notifier;
 use crate::overlay::{OverlayAgent, cluster_tag};
 use crate::pools::{PoolMounter, SanScanner};
+use crate::port_mirror::MirrorAgent;
 use crate::runtime::{Handles, on, run_on};
 use crate::sdn::{SdnAgent, SdnReport};
 use crate::shutdown;
@@ -369,6 +370,7 @@ struct Services {
     /// VXLAN 네트워크의 장치를 맞춘다(호스트 네트워크가 없으면 없다).
     overlay: Option<OverlayAgent>,
     wire: Option<WireAgent>,
+    mirrors: Option<MirrorAgent>,
     /// VM 방화벽 규칙을 맞춘다(방화벽이 없으면 없다).
     firewall: Option<FirewallAgent>,
     /// 커널 네트워크 VM NIC의 tap에서 DHCP로 답한다(계획 107 §5 — Linux만).
@@ -484,6 +486,10 @@ impl Services {
         }
         if let Some(overlay) = self.overlay {
             overlay.shutdown(left).await;
+        }
+        // 암호화보다 먼저 치운다(복사본이 평문으로 나가지 않게).
+        if let Some(mirrors) = self.mirrors {
+            mirrors.shutdown(left).await;
         }
         if let Some(wire) = self.wire {
             wire.shutdown(left).await;
@@ -1005,6 +1011,7 @@ impl Member {
         // 전원 끄기 펜싱: API(`fence-test`)와 다른 노드의 이웃 확인이 쓴다.
         // PDU 방법(계획 154)은 API·폴러와 같은 PDU 자물쇠를 쓴다.
         let pdu_memory = Arc::new(orbivisor_api::pdu::PduMemory::default());
+        let mirror_totals = Arc::new(orbivisor_api::port_mirrors::MirrorTotals::default());
         let fence: Arc<dyn PowerFence> = Arc::new(orbivisor_api::Fencer {
             pdu: Some(orbivisor_api::pdu::fence::PduFencer {
                 cluster: cluster.clone(),
@@ -1303,6 +1310,7 @@ impl Member {
             state.dpm_minute_secs = config.dpm_minute_secs();
             state.fence = fence;
             state.pdu = pdu_memory;
+            state.mirrors = mirror_totals.clone();
             state.placement = placement;
             state.fleet = fleet;
             state.fleet_tunnels = fleet_tunnels;
@@ -1407,6 +1415,9 @@ impl Member {
         // 장치를 만들거나 지우면 곧바로 브리지 목록을 기록한다(아래 주기 갱신을 기다리지 않는다).
         let overlay = on(&rt.work, || {
             OverlayAgent::spawn(cluster.clone(), config, &host, tag.clone())
+        });
+        let mirrors = on(&rt.work, || {
+            MirrorAgent::spawn(cluster.clone(), config, &host, tag.clone(), mirror_totals)
         });
         let wire = on(&rt.work, || {
             WireAgent::spawn(cluster.clone(), peers.clone(), wire_keys, config, tag)
@@ -2088,6 +2099,7 @@ impl Member {
                 history,
                 overlay,
                 wire,
+                mirrors,
                 firewall,
                 dhcp,
                 #[cfg(target_os = "linux")]

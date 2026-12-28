@@ -184,6 +184,7 @@ it("marks the item of a tab page and shows its page tabs", async () => {
       ["Floating IPs", "/floating-ips"],
       ["Load balancers", "/load-balancers"],
       ["TLS certificates", "/tls-certificates"],
+      ["Port mirroring", "/port-mirrors"],
       ["SDN status", "/sdn"],
     ]),
   );
@@ -216,6 +217,7 @@ it("shows the router, floating IP and load balancer tabs without an SDN network"
       ["Floating IPs", "/floating-ips"],
       ["Load balancers", "/load-balancers"],
       ["TLS certificates", "/tls-certificates"],
+      ["Port mirroring", "/port-mirrors"],
       ["SDN status", "/sdn"],
     ]),
   );

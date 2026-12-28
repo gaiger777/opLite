@@ -2122,6 +2122,11 @@ enum NetworkCmd {
         #[command(subcommand)]
         cmd: crate::wire::WireCmd,
     },
+    /// 포트 미러링(계획 183): VM NIC의 패킷을 센서 VM이나 외부 수집기로 복사
+    Mirror {
+        #[command(subcommand)]
+        cmd: crate::port_mirror::MirrorCmd,
+    },
     /// 네트워크·라우터·로드 밸런서·유동 IP·VM의 연결을 트리로 표시한다(읽을 수 있는 것만).
     Topology {
         /// 이 네트워크 폴더(경로나 id)와 그 아래만
@@ -9280,6 +9285,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             NetworkCmd::Encryption { cmd } => {
                 let ask = &mut crate::ask::confirm_stdin;
                 crate::wire::run(&client, cmd, json_out, out, ask).await?
+            }
+            NetworkCmd::Mirror { cmd } => {
+                Box::pin(crate::port_mirror::run(&client, cmd, json_out, out)).await?
             }
             NetworkCmd::Migration { cmd } => {
                 Box::pin(crate::migration::migration(

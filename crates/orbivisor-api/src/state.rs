@@ -178,6 +178,8 @@ pub struct AppState {
     pub keys: Arc<crate::key_ring::KeyRing>,
     /// 스마트 PDU(계획 123): PDU별 자물쇠·시험 속도 제한·리더의 마지막 읽기
     pub pdu: Arc<crate::pdu::PduMemory>,
+    /// 이 노드의 포트 미러링이 보낸 양(계획 183 — 지표)
+    pub mirrors: Arc<crate::port_mirrors::MirrorTotals>,
     /// 노드 2대 자동 넘겨받기(계획 142 — opld가 띄운다). 없으면 `GET /cluster/failover`는 `off`다.
     pub failover: Option<Arc<crate::failover::Failover>>,
     /// 권고 파일 서명 확인 키(계획 143-5b): 기본은 빌드에 박은 릴리스 키, opld는 `[security] advisory_public_key`가 있으면 그것.
@@ -213,6 +215,7 @@ impl AppState {
             update_bundles,
             keys,
             pdu: Arc::default(),
+            mirrors: Arc::default(),
             authz: Arc::new(crate::authz::Authz::new(cluster.clone())),
             inventory: Arc::new(crate::inventory::Inventory::new(cluster.clone())),
             cluster,

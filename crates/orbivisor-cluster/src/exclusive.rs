@@ -12,6 +12,9 @@ use serde_json::Value;
 pub(crate) const SHARED_IP_KINDS: [Kind; 4] =
     [Kind::Vm, Kind::Router, Kind::FloatingIp, Kind::LoadBalancer];
 
+/// VXLAN 네트워크와 포트 미러링은 같은 UDP 포트를 쓰므로 `vni`를 함께 쓴다(계획 183). 겹치면 복사본이 다른 네트워크로 들어간다.
+pub(crate) const SHARED_VNI_KINDS: [Kind; 2] = [Kind::Network, Kind::PortMirror];
+
 /// spec에서 다른 리소스와 겹치면 안 되는 값을 `(필드, 값)`으로 꺼낸다. 지금은 VM이 붙인
 /// 볼륨 이름과 NIC의 MAC 주소, SDN NIC 주소의 `{네트워크 이름}/{주소}`(계획 65 — 템플릿은 보지 않는다), 스냅샷의
 /// `{vm id}/{이름}`, 폴더의 형제 이름 키(`FolderSpec::sibling_key`)다. 계획 66: 라우터 외부 주소와 유동 IP도 같은
@@ -137,6 +140,14 @@ pub(crate) fn exclusive_values(
                     .map(|v| ("vni", v.to_string())),
             );
             return values;
+        }
+        // 계획 183: 미러의 복사본도 VXLAN 네트워크와 같은 포트로 다니므로 VNI를 나눠 쓴다.
+        Kind::PortMirror => {
+            return spec["vni"]
+                .as_u64()
+                .map(|v| ("vni", v.to_string()))
+                .into_iter()
+                .collect();
         }
         Kind::NetworkZone => {
             // 풀 수 없는 영역 스펙은 API가 쓰지 않는다. 겹침 검사에서는 없는 것으로 본다.

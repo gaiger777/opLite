@@ -229,6 +229,23 @@ impl Wire {
         ))
     }
 
+    /// 장치 `dev`의 firewalld zone이 UDP `port`를 받지 않으면 그 까닭과 여는 명령(포트 미러링, 계획 183). 설정은 바꾸지 않는다.
+    /// firewalld가 없거나 읽지 못하면 None이다.
+    pub async fn closed_port(&self, dev: &str, port: u16) -> Option<String> {
+        let state = self.run("firewall-cmd", &["--state"]).await.ok()?;
+        if state.trim() != "running" {
+            return None;
+        }
+        let zone = self.zone(dev).await?;
+        if self.accepts_all(&zone).await || self.port_open(&zone, port).await {
+            return None;
+        }
+        Some(format!(
+            "firewalld zone {zone:?} (interface {dev}) does not allow UDP port {port}; open it with \
+             `firewall-cmd --permanent --zone={zone} --add-port={port}/udp` and `firewall-cmd --reload`"
+        ))
+    }
+
     /// 장치의 zone. 정하지 않은 장치는 기본 zone이다.
     async fn zone(&self, dev: &str) -> Option<String> {
         let of = format!("--get-zone-of-interface={dev}");

@@ -2813,6 +2813,7 @@ mod tests {
             audit: None,
             components: Default::default(),
             wire: None,
+            mirrors: Vec::new(),
         };
         n
     }

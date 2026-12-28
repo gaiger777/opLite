@@ -43,6 +43,7 @@ mod node_group;
 mod numa;
 mod output;
 mod pdu;
+mod port_mirror;
 mod power;
 mod recovery_check;
 mod rehearse;

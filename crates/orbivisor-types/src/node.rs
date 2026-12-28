@@ -341,6 +341,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub wire: Option<crate::wire::NodeWire>,
+    /// 이 노드가 맡은 포트 미러링(계획 183): 복사하는 NIC 수와 하지 못하는 까닭. 바뀔 때만, 모든 노드가 `port-mirror`를 알릴
+    /// 때만 쓴다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub mirrors: Vec<crate::port_mirror::NodeMirror>,
 }
 
 /// 불안정 표시(`NodeStatus.unstable`, 계획 117 §b)
@@ -1090,6 +1095,7 @@ pub const FEATURES: &[&str] = &[
     LB_PROXY,
     LB_TLS,
     WIRE_ENCRYPTION,
+    PORT_MIRROR,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1483,6 +1489,9 @@ pub const LB_TLS: &str = "lb-tls";
 /// 노드 간 암호화(계획 182): 설정 `wire_encryption`, `NodeStatus.wire`. 옛 노드는 새 칸이 든 설정을 풀지 못하고 암호화된 터널을
 /// 받지 못하므로 모든 노드가 알릴 때만 켠다(409 `cluster_upgrading`).
 pub const WIRE_ENCRYPTION: &str = "wire-encryption";
+/// 포트 미러링(계획 183): 종류 `port-mirror`, `NodeStatus.mirrors`. 옛 노드는 새 종류를 풀지 못하므로 모든 노드가 알릴 때만
+/// 만든다(409 `cluster_upgrading`).
+pub const PORT_MIRROR: &str = "port-mirror";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2467,6 +2476,7 @@ mod tests {
                 "lb-proxy",
                 "lb-tls",
                 "wire-encryption",
+                "port-mirror",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

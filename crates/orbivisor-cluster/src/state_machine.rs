@@ -12,7 +12,7 @@ use redb::{Database, ReadableDatabase, ReadableTable, Table};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::exclusive::{SHARED_IP_KINDS, exclusive_values};
+use crate::exclusive::{SHARED_IP_KINDS, SHARED_VNI_KINDS, exclusive_values};
 use crate::history::{Prev, Recorder, SnapshotRow, Tables};
 use crate::metering::{self, Ledger};
 use crate::store::{
@@ -761,10 +761,13 @@ fn check_exclusive(
             }
         }
     }
-    // 주소 `ip`는 VM NIC·라우터 외부 주소·유동 IP·부하 분산기 주소가 한 키 공간을 쓴다(계획 66·67). 다른 종류는 주소가
-    // 있을 때만 훑는다.
-    if SHARED_IP_KINDS.contains(&kind) && wanted.iter().any(|(f, _)| *f == "ip") {
-        for other_kind in SHARED_IP_KINDS.into_iter().filter(|k| *k != kind) {
+    // 주소 `ip`는 VM NIC·라우터 외부 주소·유동 IP·부하 분산기 주소가, `vni`는 VXLAN 네트워크와 포트 미러링이 한 키 공간을
+    // 쓴다(계획 66·67·183). 다른 종류는 그 값이 있을 때만 훑는다.
+    for (shared, kinds) in [("ip", &SHARED_IP_KINDS[..]), ("vni", &SHARED_VNI_KINDS[..])] {
+        if !kinds.contains(&kind) || !wanted.iter().any(|(f, _)| *f == shared) {
+            continue;
+        }
+        for other_kind in kinds.iter().copied().filter(|k| *k != kind) {
             let name = other_kind.as_str();
             for item in objects.range((name, 0u128)..=(name, u128::MAX))? {
                 let (key, v) = item?;
@@ -772,7 +775,7 @@ fn check_exclusive(
                 for (field, value) in
                     exclusive_values(other_kind, &other_spec.spec, &other_spec.status)
                 {
-                    if field == "ip" && wanted.iter().any(|(f, v)| *f == field && *v == value) {
+                    if field == shared && wanted.iter().any(|(f, v)| *f == field && *v == value) {
                         return Ok(Err(in_use(field, &value, Uuid::from_u128(key.value().1))));
                     }
                 }

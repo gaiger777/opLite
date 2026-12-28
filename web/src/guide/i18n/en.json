@@ -116,6 +116,9 @@
       "load-balancers": {
         "how": "A load balancer spreads connections to one address over several VMs, skipping ones that fail health checks."
       },
+      "port-mirrors": {
+        "how": "Port mirroring copies the packets VM NICs send and receive to a sensor VM or an external collector. The original traffic is unchanged."
+      },
       "tls-certificates": {
         "how": "Proxies of a load balancer accept HTTPS with a TLS certificate. With several domains, they use the one that matches the domain the client asked for."
       },

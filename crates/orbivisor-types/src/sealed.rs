@@ -117,6 +117,7 @@ fn fields(kind: Kind) -> &'static [Field] {
         | Kind::DrRun
         | Kind::VolumeSnapshot
         | Kind::FlowWatch
+        | Kind::PortMirror
         | Kind::FlowSuggestion
         | Kind::NodePower
         | Kind::GpuPool

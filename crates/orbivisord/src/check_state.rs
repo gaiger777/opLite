@@ -250,6 +250,7 @@ fn object(kind: Kind, v: &Value) -> Result<Value> {
         Kind::AiAssistant => one::<types::ai::AiAssistantSpec>(v),
         Kind::VolumeSnapshot => one::<types::storage::VolumeSnapshotSpec>(v),
         Kind::FlowWatch => one::<types::flow_watch::FlowWatchSpec>(v),
+        Kind::PortMirror => one::<types::port_mirror::PortMirrorSpec>(v),
         Kind::FlowSuggestion => one::<types::flow_suggestion::FlowSuggestionSpec>(v),
         Kind::NodePower => one::<types::dpm::NodePowerSpec>(v),
         Kind::GpuPool => one::<types::gpu::pool::GpuPoolSpec>(v),

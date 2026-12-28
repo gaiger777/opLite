@@ -188,6 +188,8 @@ pub(crate) struct Snapshot {
     pub standby: Vec<(String, bool)>,
     /// 스마트 PDU(계획 123 — 리더만, 폴러의 게시판): 이름, 마지막 회차 성공, 읽은 콘센트 수
     pub pdus: Vec<(String, bool, u32)>,
+    /// 이 노드의 포트 미러링(이름, 보낸 바이트, 버린 패킷 — 계획 183)
+    pub mirrors: Vec<(String, u64, u64)>,
     /// PDU 카운터로 센 노드 kWh(리더만 — 이 리더가 센 것부터)
     pub pdu_energy: Vec<(String, f64)>,
     /// 이 노드 GPU의 마지막 표본(주소 순)과 모델·풀 이름(계획 94-6 — 풀에 없으면 빈 글)
@@ -366,6 +368,7 @@ fn snapshot(state: &AppState) -> Result<Snapshot, ApiError> {
         cluster_power_w: None,
         standby: Vec::new(),
         pdus: Vec::new(),
+        mirrors: state.mirrors.get(),
         pdu_energy: Vec::new(),
         gpus,
         gpu_assigned,
@@ -613,6 +616,21 @@ pub(crate) fn render(s: &Snapshot) -> String {
     }
     families.push(up);
     families.push(outlets);
+    let mut sent = Family::counter(
+        "orbivisor_port_mirror_sent_bytes_total",
+        "Mirrored traffic this node sent, since it set up the mirror; read once a minute.",
+    );
+    let mut dropped = Family::counter(
+        "orbivisor_port_mirror_dropped_packets_total",
+        "Mirrored packets this node dropped over the limit, since it set up the mirror; read once a minute.",
+    );
+    for (name, bytes, packets) in &s.mirrors {
+        let labels = [("node", s.node.as_str()), ("mirror", name.as_str())];
+        sent.add(&labels, Some(*bytes as f64));
+        dropped.add(&labels, Some(*packets as f64));
+    }
+    families.push(sent);
+    families.push(dropped);
     let mut f = Family::counter(
         "orbivisor_pdu_node_energy_kwh_total",
         "Energy the node drew in kWh by its PDU outlet counters, since this leader started counting; only the Raft leader exports it.",
@@ -948,6 +966,7 @@ mod tests {
             cluster_power_w: None,
             standby: Vec::new(),
             pdus: Vec::new(),
+            mirrors: Vec::new(),
             pdu_energy: Vec::new(),
             ..Default::default()
         };
@@ -1092,6 +1111,7 @@ orbivisor_vm_network_transmit_bytes_per_second{vm_id="00000000-0000-0000-0000-00
             node: "node1".into(),
             standby: vec![("node2".into(), true), ("node3".into(), false)],
             pdus: vec![("rack1-a".into(), true, 24)],
+            mirrors: vec![("ids".into(), 1500, 7)],
             pdu_energy: vec![("node2".into(), 1.5)],
             ..Snapshot::default()
         });
@@ -1101,6 +1121,8 @@ orbivisor_vm_network_transmit_bytes_per_second{vm_id="00000000-0000-0000-0000-00
             "orbivisor_node_standby{node=\"node3\"} 0",
             "orbivisor_pdu_up{pdu=\"rack1-a\"} 1",
             "orbivisor_pdu_outlets{pdu=\"rack1-a\"} 24",
+            "orbivisor_port_mirror_sent_bytes_total{node=\"node1\",mirror=\"ids\"} 1500",
+            "orbivisor_port_mirror_dropped_packets_total{node=\"node1\",mirror=\"ids\"} 7",
             "# TYPE orbivisor_pdu_node_energy_kwh_total counter",
             "orbivisor_pdu_node_energy_kwh_total{node=\"node2\"} 1.5",
         ] {

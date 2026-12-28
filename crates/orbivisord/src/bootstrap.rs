@@ -487,6 +487,7 @@ async fn record_node(
             components,
             // 노드가 재부팅됐으면 장치가 없다. 암호화 에이전트가 맞춘 뒤 다시 쓴다.
             wire: None,
+            mirrors: Vec::new(),
         };
         true
     })
@@ -1607,6 +1608,7 @@ pub(crate) mod tests {
                 "lb-proxy",
                 "lb-tls",
                 "wire-encryption",
+                "port-mirror",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1780,6 +1782,7 @@ pub(crate) mod tests {
                 "lb-proxy",
                 "lb-tls",
                 "wire-encryption",
+                "port-mirror",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1972,6 +1975,7 @@ pub(crate) mod tests {
                 "lb-proxy",
                 "lb-tls",
                 "wire-encryption",
+                "port-mirror",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2384,6 +2388,7 @@ pub(crate) mod tests {
                     "lb-proxy",
                     "lb-tls",
                     "wire-encryption",
+                    "port-mirror",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

@@ -176,6 +176,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_wire_encryption() {
         require_feature(&state.cluster, orbivisor_types::node::WIRE_ENCRYPTION)?;
     }
+    // 포트 미러링 조건(계획 183)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_port_mirror() {
+        require_feature(&state.cluster, orbivisor_types::node::PORT_MIRROR)?;
+    }
     // 내장 DHCP 조건(계획 107)도 옛 노드가 풀지 못한다.
     if spec.condition.is_kernel_dhcp() {
         require_feature(&state.cluster, orbivisor_types::node::KERNEL_IPAM)?;

@@ -1096,6 +1096,18 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // 복사하지 못하는 포트 미러링이 있는 노드(계획 183): 노드 상태 `mirrors`
+                AlertCondition::PortMirrorFailed => {
+                    match mirror_findings(self.cluster(), &rule.spec, nodes) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The node was removed from the cluster.",
+                        ),
+                        None => continue,
+                    }
+                }
                 // 불안정 노드(계획 117 §b): 리더가 쓴 노드 상태 `unstable`
                 AlertCondition::NodeUnstable => {
                     let f = unstable_findings(&rule.spec, nodes);
@@ -1517,9 +1529,9 @@ impl Engine {
         use orbivisor_types::node::{
             ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, CA_LOCK,
             CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, EXEC_WATCH, GPU, HA_FLAP, HARDWARE_HEALTH,
-            HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER,
-            SAN_CONNECT, SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, VM_FT, WIRE_ENCRYPTION,
-            all_have,
+            HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, PORT_MIRROR,
+            RULE_BUILDER, SAN_CONNECT, SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, VM_FT,
+            WIRE_ENCRYPTION, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1543,6 +1555,7 @@ impl Engine {
         let ca_lock = all_have(nodes, CA_LOCK);
         let sealed_secrets = all_have(nodes, SEALED_SECRETS);
         let wire_encryption = all_have(nodes, WIRE_ENCRYPTION);
+        let port_mirror = all_have(nodes, PORT_MIRROR);
         let kernel_ipam = all_have(nodes, KERNEL_IPAM);
         let ha_flap = all_have(nodes, HA_FLAP);
         let token_policy = all_have(nodes, API_TOKEN_POLICY);
@@ -1566,6 +1579,7 @@ impl Engine {
                 && (ca_lock || !spec.condition.is_ca_lock())
                 && (sealed_secrets || !spec.condition.is_sealed_secrets())
                 && (wire_encryption || !spec.condition.is_wire_encryption())
+                && (port_mirror || !spec.condition.is_port_mirror())
                 && (kernel_ipam || !spec.condition.is_kernel_dhcp())
                 && (ha_flap || !spec.condition.is_ha_flap())
                 && (token_policy || !spec.condition.is_token_policy())
@@ -3288,6 +3302,49 @@ pub(super) fn key_provider_findings(
             (subject, !errors.is_empty(), detail)
         })
         .collect()
+}
+
+/// 복사하지 못하는 포트 미러링이 있는 온라인 노드(계획 183). 지워졌거나 끝난 미러링의 남은 보고는 세지 않는다. 미러링을 읽지
+/// 못하면 None이다.
+pub(super) fn mirror_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let (_, mirrors) = cluster
+        .list::<orbivisor_types::port_mirror::PortMirrorSpec>()
+        .ok()?;
+    let now = crate::auth::unix_now();
+    Some(
+        nodes
+            .iter()
+            .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
+            .map(|n| {
+                let failed: Vec<String> = n
+                    .status
+                    .mirrors
+                    .iter()
+                    .filter(|_| n.status.online)
+                    .filter_map(|r| {
+                        let m = mirrors.iter().find(|m| m.id == r.id)?;
+                        let error = r.error.as_ref().filter(|_| !m.spec.expired(now))?;
+                        Some(format!("{:?}: {error}", m.name))
+                    })
+                    .collect();
+                let detail =
+                    (!failed.is_empty()).then(|| format!("Port mirror {}.", failed.join("; ")));
+                let subject = AlertSubject {
+                    kind: SubjectKind::Node,
+                    id: n.id,
+                    name: n.name.clone(),
+                    node: Some(n.name.clone()),
+                    port: None,
+                    component: None,
+                };
+                (subject, !failed.is_empty(), detail)
+            })
+            .collect(),
+    )
 }
 
 /// 노드 간 암호화가 막힌 노드(계획 182): 온라인 노드가 지금 단계를 마치지 못했거나 온라인인 상대와 연결되지 않으면 참. 꺼진

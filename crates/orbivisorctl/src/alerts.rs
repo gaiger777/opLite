@@ -402,7 +402,8 @@ struct ConditionArgs {
     /// 잠긴 CA 키(계획 171)
     /// ca_request_waiting(인증서 서명 대기 중인 노드), 저장된 비밀(계획 172)
     /// node_secrets_locked(비밀의 봉인을 해제하는 키가 없는 노드), 노드 간 암호화(계획 182)
-    /// wire_encryption_failed(다른 노드와 암호화 터널이 연결되지 않는 노드), 내장 DHCP(계획 107) dhcp_failing(tap에 연결하지 못한 노드),
+    /// wire_encryption_failed(다른 노드와 암호화 터널이 연결되지 않는 노드), 포트 미러링(계획 183)
+    /// port_mirror_failed(패킷을 복사하지 못하는 노드), 내장 DHCP(계획 107) dhcp_failing(tap에 연결하지 못한 노드),
     /// 복구 테스트(계획 108)
     /// recovery_check_failed(모든 후보가 부팅 검증에 실패한 테스트), HA 플랩(계획 117) node_unstable(리스가 반복해서 끊기는 노드),
     /// 감사 체인(계획 127-1) audit_chain_broken(감사 로그 해시 체인이 손상된 노드), 권고(계획 143-5b)
@@ -478,6 +479,7 @@ const SDN_CONDITIONS: &[&str] = &[
     "ca_request_waiting",
     "node_secrets_locked",
     "wire_encryption_failed",
+    "port_mirror_failed",
     "dhcp_failing",
     "recovery_check_failed",
     "node_unstable",
@@ -1961,6 +1963,7 @@ mod tests {
             "ca_request_waiting",
             "node_secrets_locked",
             "wire_encryption_failed",
+            "port_mirror_failed",
             "dhcp_failing",
             "recovery_check_failed",
             "node_unstable",

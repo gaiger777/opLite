@@ -13,6 +13,7 @@ use orbivisor_types::network::{
     VXLAN_PORT, is_managed_ifname, tap_prefix, vxlan_bridge, vxlan_device,
 };
 use orbivisor_types::node::BridgeInfo;
+use orbivisor_types::port_mirror::{MirrorPlan, TapMirror};
 use orbivisor_types::qos::{NicQos, TC_PREF, TcPolice, TcState, tc_commands};
 use orbivisor_types::runtime::{NicBackend, RuntimeNic};
 use orbivisor_types::vm::MacAddr;
@@ -20,6 +21,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::error::DriverError;
+use crate::port_mirror::{self, MirrorSync};
 
 /// 드라이버가 만들어 브리지에 붙이는 tap 장치
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,6 +250,21 @@ pub trait HostNet: Send + Sync + std::fmt::Debug {
         tag: &str,
         desired: &[Overlay],
     ) -> Result<OverlayChanges, DriverError>;
+    /// 포트 미러링(계획 183)의 장치와 VM tap의 필터를 `plan`에 맞춘다. 내 장치(별칭 `opl:<tag>:…`)와 미러 자리의 필터만 다룬다.
+    /// 하나가 실패해도 나머지는 맞춘다. 기본(시험의 가짜)은 할 것이 없을 때만 된다.
+    async fn sync_mirrors(&self, tag: &str, plan: &MirrorPlan) -> Result<MirrorSync, DriverError> {
+        let _ = tag;
+        if plan.devices.is_empty() && plan.taps.is_empty() {
+            return Ok(MirrorSync::default());
+        }
+        Err(DriverError::InvalidSpec(
+            "port mirroring is not supported on this node".into(),
+        ))
+    }
+    /// 미러 장치마다 보낸 양과 버린 패킷 수(지표)
+    async fn mirror_traffic(&self) -> Result<Vec<port_mirror::MirrorTraffic>, DriverError> {
+        Ok(Vec::new())
+    }
 }
 
 /// iproute2로 tap과 VXLAN 장치를 다룬다.
@@ -258,13 +275,15 @@ pub struct IpRoute {
     /// 이 노드의 클러스터 태그. 관리 이름 브리지(`oplv…`)는 alias가 `opl:<tag>`인 것만 브리지 목록에
     /// 넣고 tap을 붙인다. 없으면(위트니스, 클러스터 전) 관리 이름 브리지를 모두 뺀다.
     tag: Option<String>,
+    /// tap의 `clsact`와 필터를 바꾸는 차례. 속도 제한을 풀며 `clsact`를 지우는 일과 미러 필터를 거는 일이 겹치지 않게 한다.
+    tc: tokio::sync::Mutex<()>,
 }
 
 impl IpRoute {
     pub fn in_netns(name: impl Into<String>) -> Self {
         Self {
             netns: Some(name.into()),
-            tag: None,
+            ..Self::default()
         }
     }
 
@@ -284,6 +303,27 @@ impl IpRoute {
             return run(program, args).await;
         }
         run(program, &netns_args(self.netns.as_deref(), args)).await
+    }
+
+    /// tap 하나의 미러 필터를 `want`에 맞춘다.
+    async fn sync_tap_mirrors(
+        &self,
+        tap: &str,
+        want: &[TapMirror],
+        clsact: bool,
+    ) -> Result<(), DriverError> {
+        let mut have = port_mirror::TapState {
+            clsact,
+            ..Default::default()
+        };
+        if clsact {
+            let ingress = ["filter", "show", "dev", tap, "ingress"];
+            let egress = ["filter", "show", "dev", tap, "egress"];
+            have.ingress = port_mirror::parse_filters(&self.run("tc", &ingress).await?);
+            have.egress = port_mirror::parse_filters(&self.run("tc", &egress).await?);
+        }
+        self.run_all(port_mirror::tap_commands(tap, want, &have))
+            .await
     }
 
     /// 장치 `ifname`을 지운다. `ovs`면(OVS 포트) 먼저 OVS 포트를 지운다(아니면 OVS DB에 장치 없는 포트가 남는다).
@@ -479,6 +519,7 @@ impl HostNet for IpRoute {
     }
 
     async fn set_tap_qos(&self, ifname: &str, qos: Option<&NicQos>) -> Result<(), DriverError> {
+        let _tc = self.tc.lock().await;
         let actual = self.tc_state(ifname).await?;
         let actual = snap_burst(actual, qos);
         for cmd in tc_commands(ifname, qos, &actual) {
@@ -638,6 +679,64 @@ impl HostNet for IpRoute {
         } else {
             Err(DriverError::Overlay(errors.join("; ")))
         }
+    }
+
+    async fn sync_mirrors(&self, tag: &str, plan: &MirrorPlan) -> Result<MirrorSync, DriverError> {
+        let links = port_mirror::parse_links(&self.run("ip", &["-j", "link", "show"]).await?)?;
+        let devices = port_mirror::device_plan(tag, &plan.devices, &links);
+        let mut out = MirrorSync::default();
+        for name in &devices.remove {
+            if let Err(e) = self.delete_link(name).await {
+                out.devices.insert(name.clone(), e.to_string());
+            }
+        }
+        for name in devices.waiting {
+            out.devices
+                .insert(name, "the destination NIC is not on this node yet".into());
+        }
+        for (name, cmds) in devices.create {
+            if out.devices.contains_key(&name) {
+                continue;
+            }
+            if let Err(e) = self.run_all(cmds).await {
+                // 만들다 만 장치는 별칭이 없어 다음에 지우지만, 켜진 채 남지 않게 바로 지운다.
+                let _ = self.delete_link(&name).await;
+                out.devices.insert(name, e.to_string());
+            }
+        }
+        let _tc = self.tc.lock().await;
+        for tap in plan.taps.keys() {
+            if !links.iter().any(|l| l.ifname == *tap) {
+                out.taps
+                    .insert(tap.clone(), "the source NIC is not on this node yet".into());
+            }
+        }
+        let qdiscs = self.run("tc", &["-j", "qdisc", "show"]).await?;
+        let clsact = port_mirror::clsact_devices(&qdiscs)?;
+        for link in &links {
+            let tap = &link.ifname;
+            // 두지 못한 장치로는 걸지 않는다.
+            let want: Vec<_> = plan
+                .taps
+                .get(tap)
+                .into_iter()
+                .flatten()
+                .filter(|m| !out.devices.contains_key(&m.to))
+                .cloned()
+                .collect();
+            let has = clsact.contains(tap);
+            if !port_mirror::is_vm_tap(tap) || (want.is_empty() && !has) {
+                continue;
+            }
+            if let Err(e) = self.sync_tap_mirrors(tap, &want, has).await {
+                out.taps.insert(tap.clone(), e.to_string());
+            }
+        }
+        Ok(out)
+    }
+
+    async fn mirror_traffic(&self) -> Result<Vec<port_mirror::MirrorTraffic>, DriverError> {
+        port_mirror::mirror_traffic(&self.run("tc", &["-s", "-j", "qdisc", "show"]).await?)
     }
 }
 

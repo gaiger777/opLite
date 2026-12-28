@@ -141,6 +141,7 @@ mod placement_preview;
 mod placement_rules;
 mod pool_import;
 mod pools;
+pub mod port_mirrors;
 pub mod power_fence;
 pub mod power_manager;
 mod principals;
@@ -720,6 +721,16 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             flow_watches::list_flow_watches,
             flow_watches::create_flow_watch
         ))
+        .routes(routes!(
+            port_mirrors::list_port_mirrors,
+            port_mirrors::create_port_mirror
+        ))
+        .routes(routes!(
+            port_mirrors::get_port_mirror,
+            port_mirrors::put_port_mirror,
+            port_mirrors::delete_port_mirror
+        ))
+        .routes(routes!(port_mirrors::list_vm_mirrors))
         .routes(routes!(flows::list_flows))
         .routes(routes!(flows::live_flows))
         .routes(routes!(flows::security_group_hits))

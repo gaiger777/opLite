@@ -35,6 +35,7 @@ pub mod net;
 pub mod nflog;
 pub mod nvme;
 pub mod ovn;
+pub mod port_mirror;
 pub mod qemu;
 pub mod qemu_user;
 mod records;

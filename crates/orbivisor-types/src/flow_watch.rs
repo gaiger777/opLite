@@ -217,10 +217,10 @@ pub enum FlowWatchError {
     UntilTooFar,
 }
 
-impl FlowWatchSpec {
-    /// 모양 검사(시각과 무관한 것). `until`은 [`check_until`]이 만들기·늘리기 때 본다.
+impl FlowWatchScope {
+    /// 모양 검사: 칸 하나만, VM·레이블 수 상한
     pub fn validate(&self) -> Result<(), FlowWatchError> {
-        match self.scope.kind()? {
+        match self.kind()? {
             ScopeRef::Vms(vms) => {
                 if vms.len() > MAX_SCOPE_VMS {
                     return Err(FlowWatchError::TooManyVms);
@@ -240,6 +240,14 @@ impl FlowWatchSpec {
             }
             _ => {}
         }
+        Ok(())
+    }
+}
+
+impl FlowWatchSpec {
+    /// 모양 검사(시각과 무관한 것). `until`은 [`check_until`]이 만들기·늘리기 때 본다.
+    pub fn validate(&self) -> Result<(), FlowWatchError> {
+        self.scope.validate()?;
         if !self.log.allowed && !self.log.denied {
             return Err(FlowWatchError::LogNothing);
         }
@@ -316,8 +324,8 @@ struct Matcher<'a> {
 
 impl<'a> Matcher<'a> {
     /// 범위가 가리키는 네트워크·그룹이 지워졌으면 없음(아무것도 덮지 않음)
-    fn new(spec: &'a FlowWatchSpec, world: &World<'a>) -> Option<Self> {
-        let scope = spec.scope.kind().ok()?;
+    fn new(scope: &'a FlowWatchScope, world: &World<'a>) -> Option<Self> {
+        let scope = scope.kind().ok()?;
         let parents = match scope {
             ScopeRef::Folder { .. } => world
                 .folders
@@ -371,7 +379,12 @@ impl<'a> Matcher<'a> {
 /// 관측 하나가 지금 덮는 NIC(템플릿과 사용자 모드 NAT NIC는 뺀다 — 켤 수 없거나 브리지를 타지 않는다).
 /// 범위가 가리키는 폴더·네트워크·그룹이 지워졌으면 비어 있다.
 pub fn watch_nics(spec: &FlowWatchSpec, world: &World<'_>) -> BTreeSet<NicRef> {
-    let Some(m) = Matcher::new(spec, world) else {
+    scope_nics(&spec.scope, world)
+}
+
+/// 범위 하나가 지금 덮는 NIC([`watch_nics`] — 포트 미러링의 출발도 같은 셈을 쓴다)
+pub fn scope_nics(scope: &FlowWatchScope, world: &World<'_>) -> BTreeSet<NicRef> {
+    let Some(m) = Matcher::new(scope, world) else {
         return BTreeSet::new();
     };
     let mut out = BTreeSet::new();
@@ -495,7 +508,7 @@ pub fn fill_collector(
 /// 관측이 지금 덮는 VM(권한 확인용): VM 범위(`vms`·`folder`·`labels`)는 NIC가 없어도 그 VM(템플릿 포함 — 나중에 배포로
 /// 켜질 수 있다), 네트워크·그룹 범위는 덮인 NIC가 있는 VM
 pub fn watch_vms(spec: &FlowWatchSpec, world: &World<'_>) -> BTreeSet<Uuid> {
-    let Some(m) = Matcher::new(spec, world) else {
+    let Some(m) = Matcher::new(&spec.scope, world) else {
         return BTreeSet::new();
     };
     let by_nic = matches!(m.scope, ScopeRef::Network(_) | ScopeRef::SecurityGroup(_));

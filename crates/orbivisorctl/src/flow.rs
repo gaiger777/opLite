@@ -259,7 +259,7 @@ fn parse_label(s: &str) -> Result<(String, String), String> {
     }
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
@@ -272,7 +272,7 @@ async fn id_of(client: &Client, path: &str, key: &str) -> anyhow::Result<String>
 }
 
 /// 인자의 범위(이름은 id로)
-async fn scope(client: &Client, a: &ScopeArgs) -> anyhow::Result<Value> {
+pub(crate) async fn scope(client: &Client, a: &ScopeArgs) -> anyhow::Result<Value> {
     if !a.vms.is_empty() {
         let mut ids = vec![];
         for vm in &a.vms {
@@ -320,7 +320,7 @@ fn create_body(a: &CreateArgs, scope: Value, now: u64) -> Value {
 }
 
 /// 범위를 한 칸으로(`folder <id>`, `vms 3`, `labels tier=web` …)
-fn scope_cell(s: &Value) -> String {
+pub(crate) fn scope_cell(s: &Value) -> String {
     if let Some(vms) = s["vms"].as_array() {
         return format!("vms {}", vms.len());
     }

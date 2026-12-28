@@ -106,6 +106,8 @@ pub enum Kind {
     VolumeSnapshot,
     /// 흐름 관측 범위(계획 89)
     FlowWatch,
+    /// 포트 미러링(계획 183)
+    PortMirror,
     /// 흐름 → 보안 그룹 제안(계획 89)
     FlowSuggestion,
     /// 노드 전원 관리 — 깨우기 방법·DPM 단계(계획 93)
@@ -144,7 +146,7 @@ pub enum Kind {
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 70] = [
+    pub const ALL: [Kind; 71] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -198,6 +200,7 @@ impl Kind {
         Kind::AiAssistant,
         Kind::VolumeSnapshot,
         Kind::FlowWatch,
+        Kind::PortMirror,
         Kind::FlowSuggestion,
         Kind::NodePower,
         Kind::GpuPool,
@@ -272,6 +275,7 @@ impl Kind {
             Kind::AiAssistant => "ai-assistant",
             Kind::VolumeSnapshot => "volume-snapshot",
             Kind::FlowWatch => "flow-watch",
+            Kind::PortMirror => "port-mirror",
             Kind::FlowSuggestion => "flow-suggestion",
             Kind::NodePower => "node-power",
             Kind::GpuPool => "gpu-pool",
@@ -336,6 +340,7 @@ impl Kind {
             | Kind::Certificate
             | Kind::TlsCertificate
             | Kind::RecoveryPlan
+            | Kind::PortMirror
             | Kind::User => true,
             Kind::Node
             | Kind::Task
@@ -542,7 +547,7 @@ mod tests {
             .filter(|k| k.history_tracked())
             .map(Kind::as_str)
             .collect();
-        assert_eq!(tracked.len(), 39, "{tracked:?}");
+        assert_eq!(tracked.len(), 40, "{tracked:?}");
         for k in [
             "task",
             "session",

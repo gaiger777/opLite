@@ -6870,6 +6870,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/port-mirrors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 포트 미러링 목록 */
+        get: operations["list_port_mirrors"];
+        put?: never;
+        /**
+         * VM NIC의 패킷을 다른 VM의 NIC나 외부 수집기(ERSPAN·GRE, 평문)로 복사한다. 출발은 VM·폴더·네트워크·보안 그룹·레이블 중 하나이고 늘
+         *     다시 셈한다. 도착 NIC와 관리용 VM은 출발에서 빠진다(`skipped`). 32개가 넘으면 409 `port_mirror_limit`, 다른 미러가
+         *     같은 수집기에 같은 `id`를 쓰면 409 `mirror_session_in_use`, 옛 버전 노드가 있으면 409
+         *     `cluster_upgrading`.
+         */
+        post: operations["create_port_mirror"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/port-mirrors/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_port_mirror"];
+        /** 포트 미러링을 바꾼다(스펙 전체). `vni`는 바꾸지 않는다. `If-Match`로 revision을 볼 수 있다. */
+        put: operations["put_port_mirror"];
+        post?: never;
+        /** 포트 미러링을 지운다(204). */
+        delete: operations["delete_port_mirror"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/principals": {
         parameters: {
             query?: never;
@@ -9466,6 +9507,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/port-mirrors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 이 VM의 NIC를 복사하는 포트 미러링. 도착은 알리지 않는다. */
+        get: operations["list_vm_mirrors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vms/{key}/replicate": {
         parameters: {
             query?: never;
@@ -11579,6 +11637,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "wire_encryption_failed";
+        } | {
+            /** @enum {string} */
+            kind: "port_mirror_failed";
         } | {
             /** @enum {string} */
             kind: "dhcp_failing";
@@ -15324,6 +15385,37 @@ export interface components {
                  * @description soft 규칙의 벌점 1~100. 없으면 50.
                  */
                 weight?: number;
+            };
+        };
+        CreateRequest_PortMirrorSpec: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /** @description 포트 미러링 하나 */
+            spec: {
+                destination: components["schemas"]["MirrorDestination"];
+                direction?: components["schemas"]["MirrorDirection"];
+                /**
+                 * Format: int32
+                 * @description 노드마다 이 미러가 내보내는 양의 상한(Mbit/s). 넘은 복사본은 버린다(원본은 그대로 지나간다).
+                 * @default 1000
+                 */
+                limit_mbps: number;
+                /** @description 무엇을 복사하나(칸 하나만 — 흐름 관측의 범위와 같다) */
+                source: components["schemas"]["FlowWatchScope"];
+                /** @description VM 하나를 고른 때(`source.vms`가 하나) 그 VM의 이 NIC만 */
+                source_mac?: string;
+                /**
+                 * Format: int64
+                 * @description 이 시각(유닉스 초)까지. 없으면 지울 때까지.
+                 */
+                until?: number;
+                /**
+                 * Format: int32
+                 * @description 노드 사이로 복사본을 나르는 VXLAN의 식별자. 서버가 정한다(요청의 값은 버린다).
+                 */
+                vni?: number;
             };
         };
         CreateRequest_RecoveryPlanSpec: {
@@ -21286,7 +21378,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -22199,6 +22291,33 @@ export interface components {
                 /** Format: int64 */
                 revision: number;
                 target: components["schemas"]["TargetConfigView"];
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_PortMirrorView: {
+            items: {
+                /** @description `until`이 지났다(복사하지 않는다). */
+                expired: boolean;
+                /** Format: uuid */
+                id: string;
+                labels: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int32
+                 * @description 출발 NIC 수(꺼진 VM 포함)
+                 */
+                nics: number;
+                /** @description 이 미러를 맡은 노드 */
+                nodes: components["schemas"]["MirrorNode"][];
+                /** Format: int64 */
+                revision: number;
+                /** @description 범위에 들지만 복사하지 않는 NIC */
+                skipped: components["schemas"]["SkippedNic"][];
+                spec: components["schemas"]["PortMirrorSpec"];
             }[];
             /** Format: int64 */
             revision: number;
@@ -23651,6 +23770,11 @@ export interface components {
                      * @default 0
                      */
                     memory_mib: number;
+                    /**
+                     * @description 이 노드가 맡은 포트 미러링(계획 183): 복사하는 NIC 수와 하지 못하는 까닭. 바뀔 때만, 모든 노드가 `port-mirror`를 알릴
+                     *     때만 쓴다. 옛 노드는 무시한다.
+                     */
+                    mirrors?: components["schemas"]["NodeMirror"][];
                     /** @default false */
                     online: boolean;
                     /**
@@ -26136,6 +26260,61 @@ export interface components {
             migrations: components["schemas"]["MigrationEntry"][];
             settings: components["schemas"]["MigrationSettings"];
         };
+        /** @description 복사본이 가는 곳 */
+        MirrorDestination: {
+            /** @enum {string} */
+            kind: "vm";
+            mac: string;
+            /** Format: uuid */
+            vm: string;
+        } | {
+            address: string;
+            /**
+             * Format: int32
+             * @description ERSPAN 세션 번호(1~1023)나 GRE 키
+             */
+            id: number;
+            /** @enum {string} */
+            kind: "collector";
+            protocol?: components["schemas"]["MirrorProtocol"];
+        };
+        /**
+         * @description VM에서 본 방향
+         * @enum {string}
+         */
+        MirrorDirection: "both" | "out" | "in";
+        MirrorNode: {
+            error?: components["schemas"]["MirrorProblem"];
+            /**
+             * Format: int32
+             * @description 이 노드에서 복사하는 NIC 수
+             */
+            nics: number;
+            /** Format: uuid */
+            node: string;
+        };
+        /** @description 복사하지 못하는 까닭 */
+        MirrorProblem: {
+            /** @enum {string} */
+            kind: "destination_missing";
+        } | {
+            /** @enum {string} */
+            kind: "destination_stopped";
+        } | {
+            /** @enum {string} */
+            kind: "no_tunnel_address";
+        } | {
+            /** @enum {string} */
+            kind: "failed";
+            message: string;
+        };
+        /** @enum {string} */
+        MirrorProtocol: "erspan" | "erspan3" | "gre";
+        /**
+         * @description 복사하지 않는 NIC와 그 까닭
+         * @enum {string}
+         */
+        MirrorSkip: "destination" | "collector" | "managed" | "nic_limit" | "mirror_limit";
         /** @description 받는 쪽 저장소에 없는 청크 */
         MissingChunks: {
             missing: string[];
@@ -27343,6 +27522,17 @@ export interface components {
             /** @description 지표를 모르는 옛 노드의 이름(정렬) */
             unsupported: string[];
         };
+        /** @description 노드가 알리는 미러의 상태(`NodeStatus.mirrors`) */
+        NodeMirror: {
+            error?: components["schemas"]["MirrorProblem"];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int32
+             * @description 이 노드에서 복사하는 NIC 수
+             */
+            nics: number;
+        };
         /** @description 노드를 비우고 끈다. */
         NodeOff: {
             /** @description 노드 이름이나 id */
@@ -27951,6 +28141,11 @@ export interface components {
              * @default 0
              */
             memory_mib: number;
+            /**
+             * @description 이 노드가 맡은 포트 미러링(계획 183): 복사하는 NIC 수와 하지 못하는 까닭. 바뀔 때만, 모든 노드가 `port-mirror`를 알릴
+             *     때만 쓴다. 옛 노드는 무시한다.
+             */
+            mirrors?: components["schemas"]["NodeMirror"][];
             /** @default false */
             online: boolean;
             /**
@@ -29844,6 +30039,54 @@ export interface components {
             node?: string;
             /** @description 포트가 바인딩되어 흐름이 깔렸다(NB `up`). */
             up: boolean;
+        };
+        /** @description 포트 미러링 하나 */
+        PortMirrorSpec: {
+            destination: components["schemas"]["MirrorDestination"];
+            direction?: components["schemas"]["MirrorDirection"];
+            /**
+             * Format: int32
+             * @description 노드마다 이 미러가 내보내는 양의 상한(Mbit/s). 넘은 복사본은 버린다(원본은 그대로 지나간다).
+             * @default 1000
+             */
+            limit_mbps: number;
+            /** @description 무엇을 복사하나(칸 하나만 — 흐름 관측의 범위와 같다) */
+            source: components["schemas"]["FlowWatchScope"];
+            /** @description VM 하나를 고른 때(`source.vms`가 하나) 그 VM의 이 NIC만 */
+            source_mac?: string;
+            /**
+             * Format: int64
+             * @description 이 시각(유닉스 초)까지. 없으면 지울 때까지.
+             */
+            until?: number;
+            /**
+             * Format: int32
+             * @description 노드 사이로 복사본을 나르는 VXLAN의 식별자. 서버가 정한다(요청의 값은 버린다).
+             */
+            vni?: number;
+        };
+        /** @description 포트 미러링과 지금의 모습 */
+        PortMirrorView: {
+            /** @description `until`이 지났다(복사하지 않는다). */
+            expired: boolean;
+            /** Format: uuid */
+            id: string;
+            labels: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int32
+             * @description 출발 NIC 수(꺼진 VM 포함)
+             */
+            nics: number;
+            /** @description 이 미러를 맡은 노드 */
+            nodes: components["schemas"]["MirrorNode"][];
+            /** Format: int64 */
+            revision: number;
+            /** @description 범위에 들지만 복사하지 않는 NIC */
+            skipped: components["schemas"]["SkippedNic"][];
+            spec: components["schemas"]["PortMirrorSpec"];
         };
         /**
          * @description 포트가 쓰이는 곳
@@ -32884,6 +33127,11 @@ export interface components {
                  * @default 0
                  */
                 memory_mib: number;
+                /**
+                 * @description 이 노드가 맡은 포트 미러링(계획 183): 복사하는 NIC 수와 하지 못하는 까닭. 바뀔 때만, 모든 노드가 `port-mirror`를 알릴
+                 *     때만 쓴다. 옛 노드는 무시한다.
+                 */
+                mirrors?: components["schemas"]["NodeMirror"][];
                 /** @default false */
                 online: boolean;
                 /**
@@ -36251,6 +36499,16 @@ export interface components {
             /** Format: uuid */
             node: string;
         };
+        SkippedNic: {
+            /**
+             * Format: int32
+             * @description NIC 순번
+             */
+            nic: number;
+            reason: components["schemas"]["MirrorSkip"];
+            /** Format: uuid */
+            vm: string;
+        };
         /** @description 노드 하나의 이어진 주문 실패 */
         SlotFailure: {
             error?: string;
@@ -39079,6 +39337,40 @@ export interface components {
                 weight?: number;
             };
         };
+        UpdateRequest_PortMirrorSpec: {
+            /**
+             * @description 바꾼 뒤의 레이블 전체. 없거나 `null`이면 레이블이 없다(GET은 빈 레이블을 빼므로 읽어 다시 쓰는 클라이언트가
+             *     `null`을 보낼 수 있다).
+             */
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description 포트 미러링 하나 */
+            spec: {
+                destination: components["schemas"]["MirrorDestination"];
+                direction?: components["schemas"]["MirrorDirection"];
+                /**
+                 * Format: int32
+                 * @description 노드마다 이 미러가 내보내는 양의 상한(Mbit/s). 넘은 복사본은 버린다(원본은 그대로 지나간다).
+                 * @default 1000
+                 */
+                limit_mbps: number;
+                /** @description 무엇을 복사하나(칸 하나만 — 흐름 관측의 범위와 같다) */
+                source: components["schemas"]["FlowWatchScope"];
+                /** @description VM 하나를 고른 때(`source.vms`가 하나) 그 VM의 이 NIC만 */
+                source_mac?: string;
+                /**
+                 * Format: int64
+                 * @description 이 시각(유닉스 초)까지. 없으면 지울 때까지.
+                 */
+                until?: number;
+                /**
+                 * Format: int32
+                 * @description 노드 사이로 복사본을 나르는 VXLAN의 식별자. 서버가 정한다(요청의 값은 버린다).
+                 */
+                vni?: number;
+            };
+        };
         UpdateRequest_RecoveryPlanSpec: {
             /**
              * @description 바꾼 뒤의 레이블 전체. 없거나 `null`이면 레이블이 없다(GET은 빈 레이블을 빼므로 읽어 다시 쓰는 클라이언트가
@@ -40455,6 +40747,17 @@ export interface components {
             vm: string;
             /** @description 알아 둘 것(넘은 배치 규칙, `host`·`max` VM의 CPU 차이) — 화면이 번역할 `code`와 영어 문구 */
             warnings: components["schemas"]["AiWarning"][];
+        };
+        /** @description VM의 NIC 하나가 미러링된다. */
+        VmMirror: {
+            direction: components["schemas"]["MirrorDirection"];
+            /** @description 포트 미러링 이름 */
+            mirror: string;
+            /**
+             * Format: int32
+             * @description NIC 순번
+             */
+            nic: number;
         };
         /** @description VM NIC 하나의 옮기기 */
         VmMove: {
@@ -56230,6 +56533,161 @@ export interface operations {
             };
         };
     };
+    list_port_mirrors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_PortMirrorView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_port_mirror: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest_PortMirrorSpec"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortMirrorView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_port_mirror: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortMirrorView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_port_mirror: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRequest_PortMirrorSpec"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortMirrorView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_port_mirror: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_principals: {
         parameters: {
             query?: {
@@ -61576,6 +62034,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VmNumaInfo"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_vm_mirrors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VmMirror"][];
                 };
             };
             "4XX": {

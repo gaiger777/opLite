@@ -374,6 +374,34 @@ orbivisorctl network encryption disable            # 다시 평문으로(확인�
 
 API는 `GET`·`POST /cluster/wire-encryption`이고 켜기·끄기는 루트의 `cluster.admin`이 필요하다.
 
+## 포트 미러링
+
+VM NIC가 주고받는 패킷을 침입 탐지 센서 VM이나 외부 수집기로 복사한다. 브리지·VXLAN·SDN 네트워크의 NIC에 모두 쓸 수 있고, 원본 통신은 바뀌지
+않는다. 원본이나 센서가 다른 노드로 마이그레이션되면 복사도 따라간다.
+
+```sh
+orbivisorctl network mirror create ids --network web-net --to-vm sensor --to-nic 1
+orbivisorctl network mirror create tap1 --vm db1 --nic 0 --collector 192.0.2.9 --session-id 10 --hours 4
+orbivisorctl network mirror show ids                # 노드마다의 상태, 제외된 NIC
+orbivisorctl network mirror update ids --limit 500
+orbivisorctl network mirror delete ids
+```
+
+- **원본**: VM, 폴더, 네트워크, 보안 그룹, 라벨. 나중에 거기 든 VM도 자동으로 복사한다. 센서 자신의 NIC, 수집기 주소를 가진 NIC, 시스템이
+  관리하는 VM은 뺀다.
+- **센서 VM**: 다른 노드에 있어도 VLAN 태그까지 원래 프레임 그대로 받는다. 센서 NIC는 미러링 전용으로 두는 것이 좋다. 노드 간 암호화를 켰으면
+  복사본도 암호화된다. 다른 노드의 센서로 보내려면 두 노드의 터널 주소가 IPv4여야 한다.
+- **외부 수집기**: ERSPAN Type II·III, GRE. 수집기 주소와 노드의 터널 주소가 IPv4여야 한다. **암호화하지 않고** 클러스터 밖으로 나가므로 믿는 망에서만 쓴다.
+- **한도**: 노드마다 기본 1,000 Mbit/s이고 넘은 복사본은 버린다. 원본은 제한하지 않는다.
+- 클러스터에 32개, 한 미러링에 NIC 256개, NIC 하나에 미러링 4개까지다.
+
+복사하지 못하는 상태(센서가 꺼졌거나 지워짐, 노드가 장치를 두지 못함)가 5분 이어지면 경보 `port_mirror_failed`가 울린다. 노드마다 보낸 양과
+한도를 넘어 버린 패킷 수는 Prometheus의 `orbivisor_port_mirror_sent_bytes_total`·`orbivisor_port_mirror_dropped_packets_total`(레이블
+`node`·`mirror`)로 본다.
+
+API는 `/port-mirrors`이고 보기는 루트의 `cluster.read`, 추가·수정·삭제는 루트의 `cluster.admin`이 필요하다. 지금 복사되는 NIC는 그 VM을 볼 수
+있는 사람이면 `GET /vms/{key}/port-mirrors`로 확인할 수 있다. 추가·수정·삭제는 감사 로그에 원본과 대상까지 남는다.
+
 ## VM 방화벽 (보안 그룹)
 
 보안 그룹은 VM NIC에 거는 규칙 목록이다(Proxmox의 VM 방화벽, 클라우드의 security group과 같은 자리). 그룹을 건

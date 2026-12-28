@@ -1873,6 +1873,18 @@ mod tests {
         assert_eq!(sm.update(Kind::Network, id(13), with_subnet), Ok(()));
         assert!(in_use(sm.update(Kind::Network, id(11), vx(100))).is_some());
 
+        // 계획 183: 포트 미러링과 VXLAN 네트워크는 서로의 VNI도 쓰지 못한다.
+        sm.create(Kind::PortMirror, id(14), json!({"vni": 900}))
+            .unwrap();
+        assert_eq!(
+            in_use(sm.create(Kind::Network, id(15), vx(900))),
+            Some((Kind::Network, "vni".into(), "900".into(), id(14)))
+        );
+        assert_eq!(
+            in_use(sm.create(Kind::PortMirror, id(15), json!({"vni": 101}))).map(|r| r.3),
+            Some(id(11))
+        );
+
         // 쥔 값을 빼는 것은 다른 리소스와의 겹침만이다: 쥔 주소를 NIC 둘에 넣는 바꾸기는 그대로 거절한다.
         let mut v = vm(None);
         v["nics"] = json!([{"network": "ext", "mac": "52:54:00:00:00:01", "ips": ["203.0.113.9"]}]);

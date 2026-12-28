@@ -3281,6 +3281,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
             "default-pool-path-down",
+            "default-port-mirror-failed",
             "default-remote-token-expiring",
             "default-sdn-auto-failed",
             "default-security-advisory",
@@ -3295,7 +3296,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 35);
+    assert_eq!(names(&rig.env).len(), 36);
     engine.shutdown().await;
 }
 
@@ -3362,6 +3363,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
             "default-pool-path-down",
+            "default-port-mirror-failed",
             "default-remote-token-expiring",
             "default-sdn-auto-failed",
             "default-security-advisory",
@@ -3413,7 +3415,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`·`san-connect`는 안다 — 계획
     // 86·91-4·92·93·181 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 43 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 44 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3442,10 +3444,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 47 + host_trust_defaults()
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 48 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 47 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 48 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3479,7 +3481,7 @@ async fn lockdown_default_waits_for_the_last_node() {
             .count()
     };
     until("the other defaults", || {
-        default_rules(&rig.env).len() == 46 + host_trust_defaults()
+        default_rules(&rig.env).len() == 47 + host_trust_defaults()
     })
     .await;
     assert_eq!(lockdown(&rig.env), 0);
@@ -3497,7 +3499,7 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 47 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 48 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3551,7 +3553,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
             .filter(|r| r.spec.condition.is_host_trust())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 47).await;
+    until("the other defaults", || default_rules(&rig.env).len() == 48).await;
     assert_eq!(trust(&rig.env), 0);
     let mut status = rig
         .env
@@ -3567,7 +3569,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
         .await
         .unwrap();
     until("the host trust defaults", || trust(&rig.env) == 2).await;
-    assert_eq!(default_rules(&rig.env).len(), 49);
+    assert_eq!(default_rules(&rig.env).len(), 50);
     let severity = |name: &str| {
         default_rules(&rig.env)
             .into_iter()
@@ -3979,6 +3981,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
             "default-pool-path-down",
+            "default-port-mirror-failed",
             "default-remote-token-expiring",
             "default-sdn-auto-failed",
             "default-sdn-quorum-lost",
@@ -4009,7 +4012,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 45 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 46 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4776,8 +4779,8 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117),
-    // 무중단 이중화 셋(계획 177), 노드 간 암호화 하나(계획 182)
-    assert_eq!(default_rules(&rig.env).len(), 47 + host_trust_defaults());
+    // 무중단 이중화 셋(계획 177), 노드 간 암호화 하나(계획 182), 포트 미러링 하나(계획 183)
+    assert_eq!(default_rules(&rig.env).len(), 48 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4800,7 +4803,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 46 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 47 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -5329,6 +5332,61 @@ async fn a_node_that_cannot_encrypt_tunnels_raises_wire_encryption_failed() {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         let (_, rule) = admin.get("/alert-rules/wire").await;
+        if rule["status"]["active"][0]["clear_since"].is_i64() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{rule}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    engine.shutdown().await;
+}
+
+/// 계획 183: 복사하지 못하는 포트 미러링이 있는 노드에 `port_mirror_failed`가 이름·까닭과 함께 울리고, 미러링을 지우면 (보고가
+/// 남아 있어도) 풀린다.
+#[tokio::test]
+async fn a_node_that_cannot_copy_raises_port_mirror_failed() {
+    use orbivisor_types::port_mirror::{MirrorProblem, NodeMirror, PortMirror, PortMirrorSpec};
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let (cluster, me) = (&rig.env.cluster, rig.env.node);
+    let spec: PortMirrorSpec = serde_json::from_value(json!({
+        "source": {"labels": {"app": "web"}},
+        "destination": {"kind": "vm", "vm": uuid::Uuid::now_v7(), "mac": "52:54:00:00:00:09"},
+        "vni": 4242,
+    }))
+    .unwrap();
+    let mirror = PortMirror::new("ids", spec);
+    cluster.create(&mirror).await.unwrap();
+    let mut node = cluster.get::<NodeSpec>(me).unwrap().unwrap();
+    node.status.mirrors = vec![NodeMirror {
+        id: mirror.id,
+        nics: 0,
+        error: Some(MirrorProblem::DestinationStopped),
+    }];
+    cluster
+        .update_status::<NodeSpec>(me, &node.status)
+        .await
+        .unwrap();
+    rig.rule(
+        "mirror",
+        json!({"condition": {"kind": "port_mirror_failed"}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let text = hits[0].json()["text"].as_str().unwrap().to_string();
+    assert!(
+        text.contains("\"ids\": the destination VM is not running"),
+        "{text}"
+    );
+    cluster
+        .delete::<PortMirrorSpec>(mirror.id, None)
+        .await
+        .unwrap();
+    let admin = rig.env.admin().await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (_, rule) = admin.get("/alert-rules/mirror").await;
         if rule["status"]["active"][0]["clear_since"].is_i64() {
             break;
         }
