@@ -289,8 +289,14 @@ pub(crate) async fn clean_up(
 ) {
     let dir = records.dir();
     let found = list(dir);
-    // 막 켜진 노드의 옛 상태로는 그 사이 이 풀로 돌아온 볼륨을 지울 수 있다. 따라잡지 못하면 다음 정리가 한다.
-    if found.is_empty() || cluster.read_barrier().await.is_err() {
+    // 막 켜진 노드의 옛 상태로는 그 사이 이 풀로 돌아온 볼륨을 지울 수 있다. 따라잡지 못하면 다음 정리가 한다. 리더가 아닌
+    // 노드에서도 도는 일이라 `read_barrier`(리더만 됨)는 쓰지 못한다.
+    if found.is_empty()
+        || cluster
+            .read_index(std::time::Duration::from_secs(5))
+            .await
+            .is_err()
+    {
         return;
     }
     for record in found {

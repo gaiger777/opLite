@@ -2448,6 +2448,12 @@ async fn drain_moves_vms_with_local_disks() {
     assert_eq!(moved.status.node, Some(b.id));
     assert_eq!(moved.spec.pool, "local");
     assert!(b.storage.has_file(volumes[0]));
+    // 원본은 VM이 넘어간 뒤에 지운다(드레인은 그때까지 기다리지 않는다).
+    let deadline = Instant::now() + WAIT;
+    while a.storage.deleted().is_empty() {
+        assert!(Instant::now() < deadline, "the source disk is still on A");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert_eq!(a.storage.deleted(), [volumes[0]]);
     wait_vm(&b, db.id, "running on B", |v| {
         v.status.phase == VmPhase::Running && v.status.node == Some(b.id)
