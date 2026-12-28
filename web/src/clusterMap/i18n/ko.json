@@ -216,7 +216,7 @@
       "underlay": "underlay(VXLAN)",
       "moreRails_one": "레일 +{{count}}",
       "moreRails_other": "레일 +{{count}}",
-      "legacy": "옛 판 — 일부 정보 없음",
+      "legacy": "이전 버전 — 일부 정보 없음",
       "kind": "종류",
       "speed": "속도",
       "mtu": "MTU",

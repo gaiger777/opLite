@@ -19,7 +19,7 @@
       "title": "k8s 클러스터가 없습니다",
       "description": "Orbivisor Cluster API 공급자로 작업 클러스터를 만들면 그 노드 VM에 레이블 k8s.orbivisor.io/cluster가 붙고 여기 클러스터마다 모입니다.",
       "oldTitle": "이 클러스터는 아직 쿠버네티스 연동을 모릅니다",
-      "old": "모든 노드를 쿠버네티스 연동(k8s-integration)이 있는 판으로 올리면 Cluster API·CSI·CCM 공급자를 쓸 수 있습니다."
+      "old": "모든 노드를 쿠버네티스 연동(k8s-integration)이 있는 버전으로 올리면 Cluster API·CSI·CCM 공급자를 쓸 수 있습니다."
     },
     "oldServer": "쿠버네티스 연동(k8s-integration)을 모르는 노드가 있습니다 — 모든 노드를 올리기 전에는 공급자가 새 클러스터를 만들지 못합니다.",
     "drawer": {

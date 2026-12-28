@@ -27,7 +27,7 @@
     "upgrading": "업그레이드 중",
     "limitedHint": "이 클러스터를 올리면 건강·경보·찾기가 온전해집니다.",
     "truncated": "인벤토리 일부만 있음",
-    "version": "판 {{version}}",
+    "version": "버전 {{version}}",
     "cpu": "CPU",
     "memory": "메모리",
     "storage": "저장소",
@@ -55,7 +55,7 @@
     "empty": "등록한 원격 클러스터가 없습니다",
     "emptyHint": "연결 탭에서 원격 클러스터의 주소와 토큰을 더하면 여기에 함께 보입니다.",
     "addRemote": "원격 클러스터 더하기",
-    "upgradingCluster": "이 클러스터의 노드가 모두 새 판이 되면 전체 클러스터 화면이 열립니다.",
+    "upgradingCluster": "이 클러스터의 노드가 모두 새 버전이 되면 전체 클러스터 화면이 열립니다.",
     "oldServer": "이 클러스터의 서버가 전체 클러스터 화면을 모릅니다. 업그레이드한 뒤 쓸 수 있습니다.",
     "unavailable": "허브 리더에 닿지 않아 마지막으로 받은 값을 보입니다.",
     "search": {
@@ -81,7 +81,7 @@
         "stale": "오래됨",
         "unreachable": "닿지 않음",
         "truncated": "인벤토리 일부",
-        "limited": "옛 판",
+        "limited": "이전 버전",
         "unauthorized": "토큰 거절",
         "other": "알 수 없음"
       },
@@ -100,7 +100,7 @@
     },
     "scope": {
       "banner": "원격 클러스터: {{name}}",
-      "version": "판 {{version}}",
+      "version": "버전 {{version}}",
       "openWeb": "{{name}}의 웹에서 열기",
       "back": "전체 클러스터",
       "readOnly": "읽기 전용 — 원격에 바꾸는 일은 이 클러스터의 관리자만 합니다.",
@@ -124,7 +124,7 @@
         "live": "라이브",
         "liveHint": "게스트가 계속 돌고 MAC·IP가 같습니다.",
         "cold": "콜드",
-        "coldHint": "QEMU 판·CPU가 달라도 됩니다. 옮기는 동안 VM이 꺼져 있습니다."
+        "coldHint": "QEMU 버전·CPU가 달라도 됩니다. 옮기는 동안 VM이 꺼져 있습니다."
       },
       "liveNeedsRunning": "실행 중인 VM만 라이브로 옮깁니다.",
       "liveConfidential": "기밀 VM은 라이브로 옮길 수 없습니다.",
@@ -160,13 +160,13 @@
       "ipsChange": "대상 클러스터에서 새 주소를 받는 NIC가 있습니다.",
       "warnings": "경고",
       "blockedTitle": "이 옮기기를 시작할 수 없습니다",
-      "coldHint": "콜드 마이그레이션은 QEMU 판·CPU가 같지 않아도 됩니다.",
+      "coldHint": "콜드 마이그레이션은 QEMU 버전·CPU가 같지 않아도 됩니다.",
       "useCold": "대신 콜드 마이그레이션",
       "codes": {
-        "migration_incompatible": "대상 노드의 QEMU 판이 달라 라이브로 옮길 수 없습니다.",
+        "migration_incompatible": "대상 노드의 QEMU 버전이 달라 라이브로 옮길 수 없습니다.",
         "cpu_incompatible": "대상 노드가 이 VM의 CPU 모델을 라이브로 받을 수 없습니다.",
         "remote_upgrading": "대상 클러스터가 아직 옮기기를 모릅니다(업그레이드하세요).",
-        "cluster_upgrading": "이 클러스터가 업그레이드 중입니다. 모든 노드가 새 판이 되면 옮길 수 있습니다.",
+        "cluster_upgrading": "이 클러스터가 업그레이드 중입니다. 모든 노드가 새 버전이 되면 옮길 수 있습니다.",
         "forbidden": "대상 클러스터의 토큰이 그곳에 VM을 받을 권한이 없습니다(vm.fleet_move·vm.create·스토리지·네트워크).",
         "vm_running": "VM이 켜져 있습니다. 끄거나 라이브로 옮기세요.",
         "vm_replicated": "복제 중인 VM입니다. 복제를 끄고 옮기세요.",

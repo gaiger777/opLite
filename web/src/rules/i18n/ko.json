@@ -118,7 +118,7 @@
       "show": "{{name}}의 값을 블록에 보기",
       "active": "참인 채 {{time}}",
       "unreachable": "응답하지 않은 노드: {{nodes}}",
-      "unsupported": "옛 판이라 평가하지 못한 노드: {{nodes}}",
+      "unsupported": "이전 버전이라 평가하지 못한 노드: {{nodes}}",
       "truncated": "대상이 많아 200개까지만 보입니다.",
       "result": "{{name}}: {{truth}}",
       "value": "값 {{value}}",

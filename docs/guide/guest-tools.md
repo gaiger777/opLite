@@ -251,7 +251,7 @@ $D/pre-freeze/50-postgresql freeze; echo $?                                     
 
 켜진 Linux VM의 Orbivisor 에이전트를 **다시 켜지 않고** VM이 도는 노드의 도구 ISO 판으로 바꾼다(계획 140).
 
-- 웹: VM의 **게스트** 탭 "Orbivisor 에이전트 업데이트" 줄 — 노드 도구 ISO의 판이 에이전트가 알린 판과 다르면 "새 판 있음 <판>", 쓰기 권한이면
+- 웹: VM의 **게스트** 탭 "Orbivisor 에이전트 업데이트" 줄 — 노드 도구 ISO의 판이 에이전트가 알린 판과 다르면 "새 버전 있음 <버전>", 쓰기 권한이면
   "에이전트 업데이트"(확인 창). CLI `orbivisorctl vm guest update web`, API `POST /vms/{key}/guest/tools/update`(202, Task
   `vm-guest-agent-update`).
 - 하는 일: VM이 도는 노드가 자기 도구 ISO에서 `VERSION`·`SHA256SUMS`·`SHA256SUMS.sig`·`linux/orbivisor-agent.<arch>`를 읽어

@@ -4,7 +4,7 @@
     "advisories": {
       "title": "알려진 취약점",
       "never": "가져온 권고 파일이 없습니다.",
-      "imported": "{{at}}에 가져온 권고 {{count}}개와 노드 판을 견줍니다.",
+      "imported": "{{at}}에 가져온 권고 {{count}}개와 노드 버전을 견줍니다.",
       "upload": "권고 파일 올리기",
       "uploadHint": "릴리스 키로 서명한 advisories.json과 그 서명 파일을 고릅니다. 서명이 맞아야 가져옵니다.",
       "uploadSubmit": "올리기",
@@ -18,8 +18,8 @@
       "col": {
         "node": "노드",
         "component": "구성 요소",
-        "current": "지금 판",
-        "fixed": "고친 판",
+        "current": "현재 버전",
+        "fixed": "수정된 버전",
         "id": "권고",
         "severity": "심각도"
       },
