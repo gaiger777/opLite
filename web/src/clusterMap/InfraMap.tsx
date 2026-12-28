@@ -383,6 +383,10 @@ function InfraMapBody({
       setFocusRequest((r) => ({ focus: f, seq: (r?.seq ?? 0) + 1, dom: !home }));
     }
     setFocusLit(f?.key ?? null);
+    // 목록에는 포트가 없다 — 저장한 보기가 목록이어도 그림에서 보여 준다(저장은 바꾸지 않음)
+    if (focusTarget.kind === "port") {
+      setModeState("picture");
+    }
   }
 
   // 레일 이름 글(계획 134): "vmbr0 · prod (VLAN 10), dev" — 네트워크가 셋 이상이면 첫 것과 "+n"

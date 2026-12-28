@@ -4658,6 +4658,38 @@ async fn ha_check_observations_are_sent_once() {
 
 // ---- 계획 81 용량 조건 ----
 
+/// 기능 하나를 뒤늦게 알린 노드가 있어도 그 기능의 기본 규칙이 빠지지 않는다(Q-890).
+#[tokio::test]
+async fn defaults_of_a_late_feature_are_still_added() {
+    use orbivisor_types::node::AUDIT_CHAIN;
+    let mut rig = Rig::start().await;
+    rig.install_defaults = true;
+    let all: Vec<String> = FEATURES.iter().map(|f| f.to_string()).collect();
+    let mut status = NodeStatus {
+        online: true,
+        features: all.iter().filter(|f| *f != AUDIT_CHAIN).cloned().collect(),
+        ..NodeStatus::default()
+    };
+    let late = add_node(&rig.env, "late1", status.clone()).await;
+    let chain = |env: &Env| {
+        default_rules(env)
+            .iter()
+            .filter(|r| r.spec.condition.is_audit_chain())
+            .count()
+    };
+    let _engine = rig.engine();
+    until("the defaults are installed", || defaults_marked(&rig.env)).await;
+    settle().await;
+    assert_eq!(chain(&rig.env), 0);
+    status.features = all;
+    rig.env
+        .cluster
+        .update_status::<NodeSpec>(late, &status)
+        .await
+        .unwrap();
+    until("the late default", || chain(&rig.env) > 0).await;
+}
+
 /// 기본 규칙이 이미 깔린 클러스터(계획 79)에도 용량 기본 규칙 둘은 모든 노드가 `capacity-forecast`를 알게 된 뒤 한 번 더한다
 /// (따로 표지). 그 전에는 용량 조건 규칙을 받지 않고(409), 지운 용량 규칙은 다시 생기지 않는다.
 #[tokio::test]

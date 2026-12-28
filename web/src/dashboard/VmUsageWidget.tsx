@@ -351,7 +351,9 @@ function UsageCell({
           {used && (
             <>
               <span className="text-xs text-muted-foreground">
-                / {formatBytes(used.provisioned)} ({percentText(used.used, used.provisioned)})
+                / {formatBytes(used.provisioned)}
+                {/* 스냅샷까지 담은 자리는 할당보다 클 수 있다 — 그때의 비율은 뜻이 없다 */}
+                {used.used <= used.provisioned && ` (${percentText(used.used, used.provisioned)})`}
               </span>
               <span className="text-xs text-muted-foreground">
                 · {t("disk.io", { rate: text })}

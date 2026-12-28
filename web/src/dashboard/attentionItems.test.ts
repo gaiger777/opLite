@@ -137,6 +137,14 @@ describe("shortReason", () => {
     expect(shortReason("backup store s3: timeout")).toBe("backup store s3: timeout");
   });
 
+  it("keeps the clause a trailing number belongs to", () => {
+    expect(
+      shortReason(
+        'lvcreate failed: Volume group "labsan" has insufficient free space (813 extents): 1024 required.',
+      ),
+    ).toBe('Volume group "labsan" has insufficient free space (813 extents): 1024 required.');
+  });
+
   it("cuts at 80 characters", () => {
     const out = shortReason(`failed: ${"very long reason ".repeat(10)}`);
     expect(out.length).toBeLessThanOrEqual(80);

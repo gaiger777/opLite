@@ -1558,21 +1558,11 @@ impl Engine {
             })
             .filter(|(_, spec)| eligible(spec))
             .collect();
+        // 모든 기본 규칙을 깔 수 있어야 끝이다. 기능을 뒤늦게 알린 노드의 규칙은 그때 깐다.
         let done = listed
-            && capacity
-            && hardware
-            && overcommit
-            && sdn_builtin
-            && lvm_identity
-            && dpm
-            && gpu
-            && disk_encryption
-            && lockdown
-            && host_trust
-            && exec_watch
-            && ca_lock
-            && kernel_ipam
-            && ha_flap;
+            && default_safety_rules()
+                .iter()
+                .all(|(_, spec)| eligible(spec));
         // 깔 것이 없고 표지도 그대로면 끝(아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다).
         let mut same = mark.clone();
         next_mark(&mut same);

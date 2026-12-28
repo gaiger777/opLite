@@ -899,6 +899,7 @@ pub(super) async fn backup(
         (written, export.quiesced.warning())
     } else {
         let mut warning = None;
+        let mut failed = None;
         let tag = (running && !disks.is_empty()).then(|| temp_tag(id));
         if let Some(tag) = &tag {
             let (resumed, quiesced) =
@@ -907,6 +908,10 @@ pub(super) async fn backup(
                 tracing::warn!(vm = %vm.id, error = %e, "cannot resume the container after the temporary snapshot; retrying");
                 if let Err(e) = resume_vm(&*ctx.hv, vm.id).await {
                     tracing::error!(vm = %vm.id, error = %e, "cannot resume the container after the temporary snapshot");
+                    // 멈춘 채 오래 읽지 않고 실패한다(풀 백업과 같다). 임시 스냅샷은 아래에서 지운다.
+                    failed = Some(format!(
+                        "cannot resume the container after its temporary snapshot: {e}"
+                    ));
                 }
             }
             consistency = Some(super::snapshot::consistency(&quiesced));
@@ -915,8 +920,10 @@ pub(super) async fn backup(
         let mut opened: Vec<NbdSource> = Vec::new();
         let mut sources = Vec::new();
         let mut released = Vec::new();
-        let mut failed = None;
         for (i, (volume, pool)) in disks.iter().enumerate() {
+            if failed.is_some() {
+                break;
+            }
             let src = match ctx
                 .storage
                 .volume_source(pool, volume.id, volume.spec.format, tag.as_deref())

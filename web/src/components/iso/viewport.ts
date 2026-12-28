@@ -59,6 +59,16 @@ export function unitsPerPixel(view: ViewBox, width: number, height: number): num
   return Math.max(view.w / width, view.h / height);
 }
 
+/** 화면 픽셀 → viewBox 좌표. meet로 맞춘 그림은 상자의 가운데에 있으므로 남는 여백을 뺀다. */
+export function toView(el: Element, v: ViewBox, clientX: number, clientY: number) {
+  const rect = el.getBoundingClientRect();
+  const k = unitsPerPixel(v, rect.width, rect.height);
+  return {
+    x: v.x + v.w / 2 + (clientX - rect.left - rect.width / 2) * k,
+    y: v.y + v.h / 2 + (clientY - rect.top - rect.height / 2) * k,
+  };
+}
+
 /** 그림 전체가 들어가는 viewBox(가장자리 `pad`) */
 export function fitBox(bounds: Bounds, pad = 32): ViewBox {
   return {
@@ -113,18 +123,6 @@ export function useIsoViewport(fit: ViewBox, { wheelZoom = false }: { wheelZoom?
     setState((s) => ({ ...s, view: next(s.view), moved: true }));
   }, []);
 
-  // 화면 픽셀 → viewBox 좌표(지금 viewBox `v` 기준)
-  const toView = useCallback((el: Element, v: ViewBox, clientX: number, clientY: number) => {
-    const rect = el.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) {
-      return { x: v.x + v.w / 2, y: v.y + v.h / 2 };
-    }
-    return {
-      x: v.x + ((clientX - rect.left) / rect.width) * v.w,
-      y: v.y + ((clientY - rect.top) / rect.height) * v.h,
-    };
-  }, []);
-
   // Ctrl+휠(트랙패드 확대 몸짓도 ctrlKey)은 늘 확대한다. 그냥 휠은 `wheelZoom`이면 확대(지도 화면), 아니면 쪽을 내린다(홈의
   // 지도 칸 — 쪽 안에 있다). React의 휠 리스너는 수동이라 막을 수 없다.
   useEffect(() => {
@@ -147,7 +145,7 @@ export function useIsoViewport(fit: ViewBox, { wheelZoom = false }: { wheelZoom?
     };
     svg.addEventListener("wheel", onWheel, { passive: false });
     return () => svg.removeEventListener("wheel", onWheel);
-  }, [svg, toView, wheelZoom]);
+  }, [svg, wheelZoom]);
 
   const handlers = {
     onPointerDown(e: React.PointerEvent<SVGSVGElement>) {

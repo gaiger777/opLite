@@ -33,11 +33,15 @@ export function ChartSkeleton({ height = CHART_HEIGHT }: { height?: number }) {
   );
 }
 
-/** 시각을 범위에 맞게: 1시간·1일은 날짜 없이 */
-function timeText(ms: number, range: Range, language: string): string {
+/** 시각을 범위에 맞게: 1시간·1일은 날짜 없이, 1시간은 칸이 1분보다 짧으므로 초까지 */
+export function timeText(ms: number, range: Range, language: string): string {
   const date = new Date(ms);
   return range === "hour" || range === "day"
-    ? date.toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" })
+    ? date.toLocaleTimeString(language, {
+        hour: "2-digit",
+        minute: "2-digit",
+        ...(range === "hour" && { second: "2-digit" }),
+      })
     : date.toLocaleString(language, { dateStyle: "short", timeStyle: "short" });
 }
 

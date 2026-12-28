@@ -46,8 +46,8 @@ const PATH = /(^|\s)\/\S+/g;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 
 /**
- * 원문 오류의 짧은 원인(한 줄): 마지막 줄에서 경로·UUID를 빼고 `:`로 나눈 마지막 절. 마지막 절이 한 낱말이면("timeout") 앞 절과
- * 함께. 최대 80자(넘으면 "…"). 원문 전체는 상세(작업 서랍)에 있다.
+ * 원문 오류의 짧은 원인(한 줄): 마지막 줄에서 경로·UUID를 빼고 `:`로 나눈 마지막 절. 마지막 절이 한 낱말이거나("timeout") 수로
+ * 시작하면("1024 required.") 앞 절과 함께. 최대 80자(넘으면 "…"). 원문 전체는 상세(작업 서랍)에 있다.
  */
 export function shortReason(raw: string): string {
   const line =
@@ -64,7 +64,7 @@ export function shortReason(raw: string): string {
     .filter(Boolean);
   const last = clauses.at(-1) ?? "";
   const prev = clauses.at(-2);
-  const text = !last.includes(" ") && prev ? `${prev}: ${last}` : last;
+  const text = prev && (!last.includes(" ") || /^\d/.test(last)) ? `${prev}: ${last}` : last;
   return text.length > REASON_MAX ? `${text.slice(0, REASON_MAX - 1).trimEnd()}…` : text;
 }
 

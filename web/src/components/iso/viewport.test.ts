@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { unitsPerPixel, wheelFactor, zoomAt } from "@/components/iso/viewport";
+import { toView, unitsPerPixel, wheelFactor, zoomAt } from "@/components/iso/viewport";
 
 // 2026-11-30 사용자: 끌기가 손보다 느렸다 — meet로 맞춘 그림은 세로가 더 줄어든 쪽이면 세로 비로 셈해야 한다.
 it("pans by the axis the picture is fitted to", () => {
@@ -30,4 +30,15 @@ it("lets the map zoom in far enough to read names on a big cluster", () => {
     view = zoomAt(view, 1.5, 5000, 2500, fit);
   }
   expect(fit.w / view.w).toBeCloseTo(24);
+});
+
+it("keeps the point under the cursor when the box is wider than the picture", () => {
+  const view = { x: 0, y: 0, w: 100, h: 100 };
+  const el = document.createElement("div");
+  // 100×100 그림이 200×100 상자의 가운데(x 50~150px)에 있다
+  el.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+  const at = toView(el, view, 75, 50);
+  expect(at).toEqual({ x: 25, y: 50 });
+  const zoomed = zoomAt(view, 1.35, at.x, at.y, view);
+  expect(toView(el, zoomed, 75, 50).x).toBeCloseTo(25);
 });

@@ -1170,6 +1170,26 @@ async fn a_running_container_is_backed_up_from_a_snapshot() {
     );
 }
 
+/// 임시 스냅샷 뒤에 이어 돌리지 못하면 멈춘 채 오래 읽지 않고 실패한다(Q-1873).
+#[tokio::test]
+async fn a_store_backup_does_not_read_a_container_that_cannot_resume() {
+    let (mut env, admin) = rig().await;
+    backup_targets(&env, &admin).await;
+    let storage = running_on_thin(&mut env, &admin).await;
+    let web = vm(&env, "web").id;
+    storage.pause();
+    let body = json!({ "name": "b", "store": "st" });
+    let (status, task) = admin.post("/vms/web/backups", body).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    storage.reached().await;
+    env.hv.set_unresponsive(web, true);
+    storage.resume();
+    let done = admin.wait_task(&task).await;
+    env.hv.set_unresponsive(web, false);
+    let error = done["status"]["error"].as_str().unwrap();
+    assert!(error.contains("cannot resume the container"), "{error}");
+}
+
 /// 다른 클러스터가 보낸 디스크에는 무엇이든 들어 있을 수 있다. 노드 커널이 마운트할 루트로 받지 않는다.
 #[tokio::test]
 async fn containers_are_not_received_from_other_clusters() {

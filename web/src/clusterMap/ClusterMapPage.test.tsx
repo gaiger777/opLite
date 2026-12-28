@@ -851,6 +851,17 @@ it("focuses the port named in ?focus=port: and opens its sheet with the impact",
   expect(within(next).getByText("Install lldpd to see the switch port.")).toBeVisible();
 });
 
+it("shows the picture for a port even when the list was the saved view", async () => {
+  localStorage.setItem(`opl.${ADMIN.user}.clusterMap.mode`, "list");
+  mockCluster();
+  renderPage(<ClusterMapPage />, {
+    path: "/cluster/map",
+    url: "/cluster/map?focus=port:n1/eno1",
+  });
+  expect(await screen.findByText("Port eno1 on n1")).toBeVisible();
+  expect(pref("mode")).toBe("list");
+});
+
 it.each([409, 403])(
   "keeps the single uplink band when the physical topology answers %i",
   async (status) => {
