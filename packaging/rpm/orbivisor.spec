@@ -35,6 +35,7 @@ cp -a %{stage}/. %{buildroot}/
 /usr/bin/oplctl
 %attr(0644,root,root) /usr/lib/systemd/system/orbivisord.service
 /usr/lib/systemd/system/opld.service
+%attr(0644,root,root) /usr/lib/sysctl.d/60-orbivisor.conf
 %dir /usr/share/orbivisor
 %attr(0644,root,root) /usr/share/orbivisor/orbivisord.toml.example
 %dir /usr/share/orbivisor/selinux

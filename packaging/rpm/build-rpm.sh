@@ -46,12 +46,13 @@ fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 STAGE=$WORK/stage
-mkdir -p "$STAGE/usr/bin" "$STAGE/usr/lib/systemd/system" "$STAGE/usr/share/orbivisor/selinux" "$STAGE/usr/share/doc/orbivisor"
+mkdir -p "$STAGE/usr/bin" "$STAGE/usr/lib/systemd/system" "$STAGE/usr/lib/sysctl.d" "$STAGE/usr/share/orbivisor/selinux" "$STAGE/usr/share/doc/orbivisor"
 install -m 0755 "$BIN_DIR/orbivisord" "$BIN_DIR/orbivisorctl" "$STAGE/usr/bin/"
 ln -s orbivisord "$STAGE/usr/bin/opld"
 ln -s orbivisorctl "$STAGE/usr/bin/oplctl"
 install -m 0644 "$DEB_DIR/orbivisord.service" "$STAGE/usr/lib/systemd/system/orbivisord.service"
 ln -s orbivisord.service "$STAGE/usr/lib/systemd/system/opld.service"
+install -m 0644 "$DEB_DIR/orbivisor-sysctl.conf" "$STAGE/usr/lib/sysctl.d/60-orbivisor.conf"
 install -m 0644 "$DEB_DIR/orbivisord.toml.example" "$STAGE/usr/share/orbivisor/orbivisord.toml.example"
 install -m 0644 "$DEB_DIR/selinux/orbivisor.cil" "$STAGE/usr/share/orbivisor/selinux/orbivisor.cil"
 install -m 0644 "$DEB_DIR/copyright" "$STAGE/usr/share/doc/orbivisor/copyright"
