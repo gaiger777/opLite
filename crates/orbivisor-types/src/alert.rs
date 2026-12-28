@@ -351,6 +351,12 @@ pub enum AlertCondition {
     SdnLbNoMembers,
     /// 자동 확장이 최대 수인데 늘리기 조건이 이어짐(계획 178, 리더, 대상 부하 분산기). 기능 `lb-metrics`
     SdnLbAutoscaleMax,
+    /// 부하 분산기의 TLS 리스너에 붙은 인증서가 `days`일 안에 끝남(계획 178-3, 리더, 대상 부하 분산기). 기능 `lb-tls`
+    SdnLbCertificateExpiring {
+        #[serde(default = "default_expiring_days")]
+        #[cfg_attr(feature = "openapi", schema(default = 14, minimum = 1, maximum = 365))]
+        days: u16,
+    },
     /// SDN 자동 관리(계획 92)의 노드 일(chassis 설치·첫 세우기·중앙 더하기)이 두 번 넘게 실패했거나 영구 오류로 멈춤(리더,
     /// 대상 노드 — `SdnStatus.auto.nodes`). 자동 관리가 없으면 대상이 없다. 기능 `sdn-builtin`
     SdnAutoFailed,
@@ -867,6 +873,7 @@ impl AlertCondition {
             Self::SdnLbMemberDown => "sdn_lb_member_down",
             Self::SdnLbNoMembers => "sdn_lb_no_members",
             Self::SdnLbAutoscaleMax => "sdn_lb_autoscale_max",
+            Self::SdnLbCertificateExpiring { .. } => "sdn_lb_certificate_expiring",
             Self::SdnAutoFailed => "sdn_auto_failed",
             Self::BackupVerifyFailed => "backup_verify_failed",
             Self::BackupStoreUnavailable => "backup_store_unavailable",
@@ -959,6 +966,7 @@ impl AlertCondition {
                 | Self::SdnLbMemberDown
                 | Self::SdnLbNoMembers
                 | Self::SdnLbAutoscaleMax
+                | Self::SdnLbCertificateExpiring { .. }
                 | Self::SdnAutoFailed
         )
     }
@@ -1107,6 +1115,16 @@ impl AlertCondition {
                 .any(|(_, t)| t.condition.is_lb_metrics());
         }
         matches!(self, Self::SdnLbNoMembers | Self::SdnLbAutoscaleMax)
+    }
+
+    /// 계획 178-3 조건(기능 `lb-tls`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_lb_tls(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_lb_tls());
+        }
+        matches!(self, Self::SdnLbCertificateExpiring { .. })
     }
 
     /// 계획 181 조건(기능 `san-connect`)인지. 트리면 잎 가운데 하나라도
@@ -1406,9 +1424,10 @@ impl AlertCondition {
             Self::CapacityRunway { .. } => SubjectKind::Cluster,
             Self::SdnQuorumLost | Self::SdnSyncFailed => SubjectKind::Sdn,
             Self::SdnGatewayUnavailable | Self::SdnGatewayFailover => SubjectKind::Router,
-            Self::SdnLbMemberDown | Self::SdnLbNoMembers | Self::SdnLbAutoscaleMax => {
-                SubjectKind::LoadBalancer
-            }
+            Self::SdnLbMemberDown
+            | Self::SdnLbNoMembers
+            | Self::SdnLbAutoscaleMax
+            | Self::SdnLbCertificateExpiring { .. } => SubjectKind::LoadBalancer,
             Self::VmMetric { .. }
             | Self::VmFailed
             | Self::FlowDenied { .. }
@@ -1521,6 +1540,7 @@ impl AlertCondition {
             AlertCondition::CertificateExpiring { days }
             | AlertCondition::TokenExpiring { days }
             | AlertCondition::RemoteTokenExpiring { days }
+            | AlertCondition::SdnLbCertificateExpiring { days }
             | AlertCondition::CapacityRunway { days, .. }
                 if !(1..=365).contains(days) =>
             {

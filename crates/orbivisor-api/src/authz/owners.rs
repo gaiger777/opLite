@@ -110,6 +110,13 @@ impl Owners {
         {
             o.routing.insert(g.id, (Kind::SecurityGroup, g.spec.folder));
         }
+        for c in cluster
+            .list::<orbivisor_types::tls_certificate::TlsCertificateSpec>()?
+            .1
+        {
+            o.routing
+                .insert(c.id, (Kind::TlsCertificate, c.spec.folder));
+        }
         for n in cluster.list::<orbivisor_types::node::NodeSpec>()?.1 {
             o.hosts.insert(n.id, (Kind::Node, n.spec.folder));
         }
@@ -421,6 +428,7 @@ impl Owners {
             | Kind::FloatingIp
             | Kind::LoadBalancer
             | Kind::NetworkMigration
+            | Kind::TlsCertificate
             | Kind::SecurityGroup => self.routing.get(&id).filter(|(k, _)| *k == kind)?.1,
             Kind::Node | Kind::NodeGroup => self.hosts.get(&id).filter(|(k, _)| *k == kind)?.1,
             _ => return None,
@@ -453,6 +461,7 @@ impl Owners {
                     | Kind::FloatingIp
                     | Kind::LoadBalancer
                     | Kind::NetworkMigration
+                    | Kind::TlsCertificate
                     | Kind::SecurityGroup => {
                         self.routing.insert(id, (*kind, folder_of(&resource.spec)));
                     }
@@ -508,6 +517,7 @@ impl Owners {
                     | Kind::FloatingIp
                     | Kind::LoadBalancer
                     | Kind::NetworkMigration
+                    | Kind::TlsCertificate
                     | Kind::SecurityGroup => {
                         self.routing.remove(&id);
                     }
@@ -556,6 +566,7 @@ impl Owners {
             | Kind::FloatingIp
             | Kind::LoadBalancer
             | Kind::NetworkMigration
+            | Kind::TlsCertificate
             | Kind::Node
             | Kind::NodeGroup => AuthzTarget::Object {
                 kind,

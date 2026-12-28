@@ -31,6 +31,7 @@ mod secret;
 mod security_group;
 mod settings;
 mod storage_pool;
+mod tls_certificate;
 mod vm;
 mod volume;
 
@@ -69,9 +70,9 @@ use crate::state::AppState;
 pub(crate) type Fut<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send + 'a>>;
 
 /// 적용 차례(같은 층 안의 종류 차례 — §8.1 표): 폴더·풀·네트워크 영역·네트워크·보안 그룹 → 라우터 → 노드 그룹 → GPU 풀 →
-/// HA 묶음 → 볼륨 → VM → 유동 IP·부하 분산기·배치 규칙 → HA 검사 → 백업 저장소·원격·백업 작업 → realm·역할·그룹·grant →
+/// HA 묶음 → 볼륨 → VM → 유동 IP·올린 인증서·부하 분산기·배치 규칙 → HA 검사 → 백업 저장소·원격·백업 작업 → realm·역할·그룹·grant →
 /// 알림 대상·경보 규칙 → 설정 → ACME 계정·DNS 공급자·인증서. 내보내기도 이 차례다(grant 열쇠가 앞 종류의 이름을 쓴다 — 역할·그룹이 grant보다 앞).
-pub(crate) const ORDER: [ManifestKind; 30] = [
+pub(crate) const ORDER: [ManifestKind; 31] = [
     ManifestKind::Folder,
     ManifestKind::StoragePool,
     ManifestKind::NetworkZone,
@@ -84,6 +85,7 @@ pub(crate) const ORDER: [ManifestKind; 30] = [
     ManifestKind::Volume,
     ManifestKind::Vm,
     ManifestKind::FloatingIp,
+    ManifestKind::TlsCertificate,
     ManifestKind::LoadBalancer,
     ManifestKind::PlacementRule,
     ManifestKind::HaCheck,
@@ -142,6 +144,7 @@ pub(crate) fn adapter(kind: ManifestKind) -> Option<&'static dyn Adapter> {
         ManifestKind::NodeGroup => &node_group::NodeGroupAdapter,
         ManifestKind::GpuPool => &gpu_pool::GpuPoolAdapter,
         ManifestKind::NetworkZone => &network_zone::NetworkZoneAdapter,
+        ManifestKind::TlsCertificate => &tls_certificate::TlsCertificateAdapter,
     })
 }
 
@@ -520,6 +523,7 @@ fn obj(kind: ManifestKind) -> Option<Obj> {
         ManifestKind::FloatingIp => Obj::FloatingIp,
         ManifestKind::LoadBalancer => Obj::LoadBalancer,
         ManifestKind::SecurityGroup => Obj::SecurityGroup,
+        ManifestKind::TlsCertificate => Obj::TlsCertificate,
         _ => return None,
     })
 }
@@ -864,6 +868,17 @@ impl World {
             return Some(id);
         }
         self.vms.iter().find(|(_, n)| n == name).map(|(id, _)| *id)
+    }
+
+    /// 이름이나 id로 찾은 객체의 id
+    pub(crate) fn object_id(&self, kind: ManifestKind, name: &str) -> Option<Uuid> {
+        let named = self.objects.get(&(kind, name.to_string())).map(|l| l.id);
+        named.or_else(|| name.parse().ok())
+    }
+
+    pub(crate) fn object_name(&self, kind: ManifestKind, id: Uuid) -> Option<&str> {
+        let mut same = self.objects.values().filter(|l| l.kind == kind);
+        same.find(|l| l.id == id).map(|l| l.name.as_str())
     }
 
     pub(crate) fn vm_name(&self, id: Uuid) -> String {

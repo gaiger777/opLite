@@ -66,6 +66,7 @@ fn fields(kind: Kind) -> &'static [Field] {
             Key("api_key"),
         ],
         Kind::Certificate => &[At("/status/shared_key")],
+        Kind::TlsCertificate => &[At("/spec/key_pem")],
         Kind::TwoFactor => &[At("/spec/totp/secret")],
         Kind::Cluster => &[At("/spec/shared_key"), At("/spec/ovn_ca/key_pem")],
         Kind::Ceph => &[
@@ -434,6 +435,10 @@ mod tests {
                 Kind::Certificate,
                 json!({ "names": ["a.b"] }),
                 json!({ "shared_key": "MARK", "failures": 1 }),
+            ),
+            spec(
+                Kind::TlsCertificate,
+                json!({ "chain_pem": "C", "key_pem": "MARK" }),
             ),
             spec(
                 Kind::TwoFactor,

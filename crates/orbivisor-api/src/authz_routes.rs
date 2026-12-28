@@ -24,6 +24,7 @@ use orbivisor_types::resource::ResourceSpec;
 use orbivisor_types::router::RouterSpec;
 use orbivisor_types::storage::{StoragePoolSpec, VolumeSnapshotSpec, VolumeSpec};
 use orbivisor_types::task::TaskSpec;
+use orbivisor_types::tls_certificate::TlsCertificateSpec;
 use orbivisor_types::vm::VmSpec;
 use orbivisor_types::vm_export::VmExportSpec;
 use orbivisor_types::vm_import::VmImportSpec;
@@ -49,6 +50,7 @@ pub(crate) enum Obj {
     FloatingIp,
     LoadBalancer,
     NetworkMigration,
+    TlsCertificate,
     /// VM 내보내기(계획 72) — 내보낸 VM이 주인
     Export,
     /// 볼륨 스냅샷(계획 88) — 그 볼륨의 풀이 주인
@@ -476,6 +478,20 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "DELETE",
         "/load-balancers/{key}",
         Object(LoadBalancer, NetworkConfig),
+    ),
+    // 올린 TLS 인증서(계획 178-3): 네트워크 폴더의 객체. 만들기는 폴더의 `network.config`(핸들러)
+    ("GET", "/tls-certificates", List),
+    ("POST", "/tls-certificates", Handler),
+    ("GET", "/tls-certificates/{key}", Read(TlsCertificate)),
+    (
+        "PATCH",
+        "/tls-certificates/{key}",
+        Object(TlsCertificate, NetworkConfig),
+    ),
+    (
+        "DELETE",
+        "/tls-certificates/{key}",
+        Object(TlsCertificate, NetworkConfig),
     ),
     // 단순 → SDN 옮기기(계획 67): 원본 네트워크 폴더의 객체. 만들기와 걸음은 원본의 `network.config`·대상의
     // `network.assign`·VM마다 `vm.config`(핸들러), 걸음·지우기는 그 객체의 `network.config`도
@@ -1280,6 +1296,10 @@ pub(crate) fn resolve(cluster: &Cluster, obj: Obj, key: &str) -> Result<Option<F
         LoadBalancer => get::<LoadBalancerSpec>(cluster, key)?.map(|l| Found {
             owned: object(crate::authz::AuthzObject::authz_target(&l)),
             missing: missing::<LoadBalancerSpec>(key),
+        }),
+        TlsCertificate => get::<TlsCertificateSpec>(cluster, key)?.map(|c| Found {
+            owned: object(crate::authz::AuthzObject::authz_target(&c)),
+            missing: missing::<TlsCertificateSpec>(key),
         }),
         NetworkMigration => get::<NetworkMigrationSpec>(cluster, key)?.map(|m| Found {
             owned: object(crate::authz::AuthzObject::authz_target(&m)),

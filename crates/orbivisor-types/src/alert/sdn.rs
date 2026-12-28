@@ -5,11 +5,12 @@
 //! chassis·physnet, 이번 임기의 관찰이 아직 없음) — 엔진은 단계를 그대로 둔다. SDN이 설정 전이거나 준비되지 않았으면
 //! 대상이 없다(경보 없음). `sdn_gateway_failover`는 이벤트라 바뀐 라우터만 `holds: Some(true)`로 낸다.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use uuid::Uuid;
 
 use super::{AlertCondition, AlertRuleSpec, AlertSubject, Severity, SubjectKind};
+use crate::lb_proxy::LbCertRef;
 use crate::load_balancer::LoadBalancer;
 use crate::network::Network;
 use crate::node::Node;
@@ -56,12 +57,24 @@ pub struct SdnInputs<'a> {
     pub routers: &'a [Router],
     pub load_balancers: &'a [LoadBalancer],
     pub vms: &'a [Vm],
+    /// 부하 분산기에 붙은 인증서들(이미 받은 것만)
+    pub lb_certificates: &'a [LbCertExpiry],
     /// 지금 임기의 마지막 관찰(없으면 관찰 조건을 모른다)
     pub observed: Option<&'a SdnObservations>,
     /// 같은 임기의 그 앞 관찰(`sdn_gateway_failover`가 견준다. 없으면 견주지 않는다)
     pub previous: Option<&'a SdnObservations>,
     /// 지금(유닉스 ms)
     pub now_ms: i64,
+}
+
+/// 부하 분산기에 붙은 인증서 하나가 끝나는 때
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LbCertExpiry {
+    pub certificate: LbCertRef,
+    /// 인증서의 첫 도메인
+    pub domain: String,
+    /// 유닉스 초
+    pub not_after: i64,
 }
 
 /// 대상 하나를 본 결과
@@ -117,6 +130,7 @@ pub fn evaluate(rule: &AlertRuleSpec, inputs: &SdnInputs) -> Vec<SdnFinding> {
         AlertCondition::SdnLbMemberDown => lb_member_down(inputs, observed, false),
         AlertCondition::SdnLbNoMembers => lb_member_down(inputs, observed, true),
         AlertCondition::SdnLbAutoscaleMax => lb_autoscale_max(inputs),
+        AlertCondition::SdnLbCertificateExpiring { days } => lb_certificate_expiring(inputs, *days),
         _ => Vec::new(),
     };
     // 노드 거르기는 대상이 노드인 조건만 받는다(규칙 검증).
@@ -616,6 +630,42 @@ fn lb_autoscale_max(inputs: &SdnInputs) -> Vec<SdnFinding> {
         .collect()
 }
 
+/// TLS 리스너가 있는 부하 분산기마다 하나(계획 178-3). 문구에는 인증서의 이름 대신 도메인을 적는다: 부하 분산기를 보는 사람이
+/// 인증서는 볼 수 없을 수 있다. 아직 받지 않은 인증서는 세지 않는다.
+fn lb_certificate_expiring(inputs: &SdnInputs, days: u16) -> Vec<SdnFinding> {
+    let mut out = Vec::new();
+    for lb in inputs.load_balancers {
+        let tls = lb.spec.listeners.iter().filter_map(|l| l.tls.as_ref());
+        let used: HashSet<LbCertRef> = tls.flat_map(|t| t.certificates.clone()).collect();
+        if used.is_empty() {
+            continue;
+        }
+        let expiring: Vec<String> = inputs
+            .lb_certificates
+            .iter()
+            .filter(|c| used.contains(&c.certificate))
+            .filter_map(|c| {
+                let left = (c.not_after - inputs.now_ms / 1000).div_euclid(86_400);
+                match left {
+                    ..0 => Some(format!("{} has expired", c.domain)),
+                    l if l < i64::from(days) => Some(format!("{} expires in {l} day(s)", c.domain)),
+                    _ => None,
+                }
+            })
+            .collect();
+        out.push(SdnFinding::new(
+            lb_subject(lb),
+            Some(!expiring.is_empty()),
+            Some(format!(
+                "Certificates of load balancer {}: {}",
+                lb.name,
+                expiring.join(", ")
+            )),
+        ));
+    }
+    out
+}
+
 /// "SDN 경보 켜기"(§11)의 권하는 규칙: (이름, 스펙). 대상은 `targets`다.
 pub fn default_rules(targets: &[String]) -> Vec<(&'static str, AlertRuleSpec)> {
     let rule = |condition, severity, for_secs| AlertRuleSpec {
@@ -673,6 +723,14 @@ pub fn default_rules(targets: &[String]) -> Vec<(&'static str, AlertRuleSpec)> {
         (
             "sdn-lb-autoscale-max",
             rule(AlertCondition::SdnLbAutoscaleMax, Severity::Warning, 0),
+        ),
+        (
+            "sdn-lb-certificate-expiring",
+            rule(
+                AlertCondition::SdnLbCertificateExpiring { days: 14 },
+                Severity::Warning,
+                0,
+            ),
         ),
     ]
 }

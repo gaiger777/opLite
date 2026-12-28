@@ -58,6 +58,20 @@ fn map_member_vms(spec: &mut Value, f: impl Fn(&str) -> String) {
     }
 }
 
+/// TLS 리스너의 인증서마다: 종류와 가리키는 값
+fn certificates(spec: &mut Value) -> impl Iterator<Item = (ManifestKind, &mut Value)> {
+    let listeners = spec.get_mut("listeners").and_then(Value::as_array_mut);
+    (listeners.into_iter().flatten())
+        .filter_map(|l| l.pointer_mut("/tls/certificates")?.as_array_mut())
+        .flatten()
+        .filter_map(|c| c.as_object_mut()?.iter_mut().next())
+        .filter_map(|(source, v)| match source.as_str() {
+            "uploaded" => Some((ManifestKind::TlsCertificate, v)),
+            "acme" => Some((ManifestKind::Certificate, v)),
+            _ => None,
+        })
+}
+
 fn member_vms(spec: &Value) -> Vec<String> {
     spec.get("listeners")
         .and_then(Value::as_array)
@@ -117,6 +131,13 @@ impl Adapter for LbAdapter {
             s.parse::<Uuid>()
                 .map_or_else(|_| s.to_string(), |id| world.vm_name(id))
         });
+        // 인증서는 이름으로(모르면 id 그대로)
+        for (kind, v) in certificates(&mut out) {
+            let id = v.as_str().and_then(|s| s.parse().ok());
+            if let Some(name) = id.and_then(|id| world.object_name(kind, id)) {
+                *v = json!(name);
+            }
+        }
         // 프록시 VM의 폴더는 경로로(모르는 폴더면 id 그대로)
         let folder = proxy_folder(&out).map(|f| {
             let id = f.parse::<Uuid>().ok();
@@ -142,6 +163,11 @@ impl Adapter for LbAdapter {
                 .vm_id(s)
                 .map_or_else(|| Uuid::nil().to_string(), |id| id.to_string())
         });
+        for (kind, v) in certificates(&mut out) {
+            if let Some(name) = v.as_str() {
+                *v = json!(world.object_id(kind, name).unwrap_or_default());
+            }
+        }
         // 아직 없는 폴더도 적용 때 다시 푼다. 정말 없으면 `precheck`가 알린다.
         let folder = proxy_folder(&out).map(|f| {
             let id = f.parse::<Uuid>().ok();
@@ -233,6 +259,9 @@ impl Adapter for LbAdapter {
         );
         let mut out = refs_of(ManifestKind::Network, nets);
         out.extend(refs_of(ManifestKind::Vm, member_vms(spec)));
+        for (kind, v) in certificates(&mut spec.clone()) {
+            out.extend(v.as_str().map(|name| (kind, name.to_string())));
+        }
         out
     }
 

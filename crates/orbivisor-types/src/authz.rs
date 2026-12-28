@@ -376,6 +376,7 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
             | Kind::FloatingIp
             | Kind::LoadBalancer
             | Kind::NetworkMigration
+            | Kind::TlsCertificate
             // 계획 102-3: 보안 그룹도 폴더를 따른다(목록은 볼 수 있는 것만).
             | Kind::SecurityGroup
             | Kind::StoragePool
@@ -404,6 +405,7 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
             | Kind::FloatingIp
             | Kind::LoadBalancer
             | Kind::NetworkMigration
+            | Kind::TlsCertificate
             | Kind::NetworkZone => NetworkConfig,
             Kind::AlertRule | Kind::AlertSilence => AlertManage,
             Kind::Folder => InventoryFolder,

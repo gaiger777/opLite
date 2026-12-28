@@ -185,6 +185,7 @@ pub mod stores;
 mod subscription;
 mod tasks;
 mod telemetry;
+mod tls_certificates;
 mod token_rotation;
 mod topology;
 pub mod two_factor;
@@ -672,6 +673,15 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         ))
         .routes(routes!(load_balancers::metrics::get_load_balancer_metrics))
         .routes(routes!(load_balancers::metrics::list_load_balancer_rates))
+        .routes(routes!(
+            tls_certificates::list_tls_certificates,
+            tls_certificates::create_tls_certificate
+        ))
+        .routes(routes!(
+            tls_certificates::get_tls_certificate,
+            tls_certificates::patch_tls_certificate,
+            tls_certificates::delete_tls_certificate
+        ))
         .routes(routes!(
             network_migrations::list_network_migrations,
             network_migrations::create_network_migration

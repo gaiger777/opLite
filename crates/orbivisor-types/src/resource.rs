@@ -138,11 +138,13 @@ pub enum Kind {
     UserPrefs,
     /// 노드가 올린 인증서 서명 요청(계획 171)
     CaRequest,
+    /// 올린 TLS 인증서 — 부하 분산기의 TLS 리스너에 붙인다(계획 178-3)
+    TlsCertificate,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 69] = [
+    pub const ALL: [Kind; 70] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -212,6 +214,7 @@ impl Kind {
         Kind::UpdateBundle,
         Kind::UserPrefs,
         Kind::CaRequest,
+        Kind::TlsCertificate,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -284,6 +287,7 @@ impl Kind {
             Kind::UpdateBundle => "update-bundle",
             Kind::UserPrefs => "user-prefs",
             Kind::CaRequest => "ca-request",
+            Kind::TlsCertificate => "tls-certificate",
             Kind::StateBackup => "state-backup",
         }
     }
@@ -330,6 +334,7 @@ impl Kind {
             | Kind::AcmeAccount
             | Kind::AcmeDns
             | Kind::Certificate
+            | Kind::TlsCertificate
             | Kind::RecoveryPlan
             | Kind::User => true,
             Kind::Node
@@ -521,7 +526,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("ca-request"),
+            Some("tls-certificate"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));
@@ -537,7 +542,7 @@ mod tests {
             .filter(|k| k.history_tracked())
             .map(Kind::as_str)
             .collect();
-        assert_eq!(tracked.len(), 38, "{tracked:?}");
+        assert_eq!(tracked.len(), 39, "{tracked:?}");
         for k in [
             "task",
             "session",

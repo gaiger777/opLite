@@ -20,7 +20,7 @@ use orbivisor_cluster::types::RawResource;
 use orbivisor_types::authz::Privilege;
 
 /// 구독할 수 있는 종류. 사용자와 토큰은 해시를 담고 있어 내보내지 않는다.
-const WATCHABLE: [Kind; 43] = [
+const WATCHABLE: [Kind; 44] = [
     Kind::Vm,
     Kind::Volume,
     Kind::StoragePool,
@@ -50,6 +50,8 @@ const WATCHABLE: [Kind; 43] = [
     Kind::FloatingIp,
     Kind::LoadBalancer,
     Kind::NetworkMigration,
+    // 계획 178-3: 올린 TLS 인증서(볼 수 있는 것만). 개인 키는 이벤트에서 뺀다.
+    Kind::TlsCertificate,
     // 계획 68: 백업 저장소(루트 — system.read). S3 비밀 키·주 키는 이벤트에서 뺀다.
     Kind::BackupStore,
     // 계획 72: 저장한 vCenter·ESXi 연결(루트 — cluster.read). 비밀번호는 이벤트에서 뺀다.
@@ -312,6 +314,9 @@ impl Filter {
                 ),
                 Kind::AcmeAccount => orbivisor_types::acme::redact_account_json(&mut resource.spec),
                 Kind::AcmeDns => orbivisor_types::acme::redact_dns_json(&mut resource.spec),
+                Kind::TlsCertificate => {
+                    orbivisor_types::tls_certificate::redact_json(&mut resource.spec)
+                }
                 Kind::AiAssistant => orbivisor_types::ai::redact_json(&mut resource.spec),
                 // 감싼 DEK·KMIP 클라이언트 키(계획 103)
                 Kind::Vm | Kind::Volume => {

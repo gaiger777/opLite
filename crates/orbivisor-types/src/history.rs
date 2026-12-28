@@ -381,6 +381,7 @@ fn secret_paths(kind: Kind) -> &'static [SecretPath] {
                 redact_source_url,
             ),
         ],
+        Kind::TlsCertificate => &[Pointer(&["key_pem"])],
         Kind::AcmeAccount => &[Pointer(&["eab", "hmac_key"]), Pointer(&["key"])],
         Kind::AcmeDns => &[
             Key("api_token"),
@@ -837,6 +838,11 @@ mod tests {
                 json!({ "provider": { "kind": "route53", "access_key_id": "A",
                                       "secret_access_key": "S", "region": "us-east-1" } }),
                 crate::acme::redact_dns_json,
+            ),
+            (
+                Kind::TlsCertificate,
+                json!({ "chain_pem": "C", "key_pem": "K" }),
+                crate::tls_certificate::redact_json,
             ),
             (
                 Kind::NotificationTarget,

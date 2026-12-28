@@ -395,6 +395,13 @@ pub(crate) async fn drop_orphans(cluster: &Cluster) -> usize {
         );
         objects.extend(
             cluster
+                .list::<orbivisor_types::tls_certificate::TlsCertificateSpec>()?
+                .1
+                .iter()
+                .map(|c| (Kind::TlsCertificate, c.id)),
+        );
+        objects.extend(
+            cluster
                 .list::<orbivisor_types::security_group::SecurityGroupSpec>()?
                 .1
                 .iter()
@@ -626,6 +633,10 @@ fn grant_target(state: &AppState, target: &GrantTarget) -> Result<Option<AuthzTa
                     .cluster
                     .get::<orbivisor_types::load_balancer::LoadBalancerSpec>(id)?
                     .map(|l| l.spec.folder),
+                Kind::TlsCertificate => state
+                    .cluster
+                    .get::<orbivisor_types::tls_certificate::TlsCertificateSpec>(id)?
+                    .map(|c| c.spec.folder),
                 Kind::NetworkMigration => state
                     .cluster
                     .get::<orbivisor_types::network_migration::NetworkMigrationSpec>(id)?
@@ -742,6 +753,10 @@ fn parse_grant_target(s: &str) -> Result<GrantTarget, ApiError> {
         },
         "network-migration" => GrantTarget::Object {
             kind: Kind::NetworkMigration,
+            id,
+        },
+        "tls-certificate" => GrantTarget::Object {
+            kind: Kind::TlsCertificate,
             id,
         },
         _ => return Err(ApiError::bad_request(format!("bad target {s:?}"))),
@@ -1296,6 +1311,7 @@ fn object_target(
         "floating-ip" => crate::authz_routes::Obj::FloatingIp,
         "load-balancer" => crate::authz_routes::Obj::LoadBalancer,
         "network-migration" => crate::authz_routes::Obj::NetworkMigration,
+        "tls-certificate" => crate::authz_routes::Obj::TlsCertificate,
         "node" => crate::authz_routes::Obj::Node,
         "node-group" => crate::authz_routes::Obj::NodeGroup,
         "security-group" => crate::authz_routes::Obj::SecurityGroup,

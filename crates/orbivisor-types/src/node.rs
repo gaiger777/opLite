@@ -1469,6 +1469,9 @@ pub const LB_AUTOSCALE: &str = "lb-autoscale";
 /// 부하 분산기의 `proxy` 방식과 HTTP 규칙(계획 178-2): 부하 분산기 스펙의 `proxy`·`http`·`health.http_path`. 끝까지 되기 전에는 어느
 /// 노드도 알리지 않는다(409 `cluster_upgrading`).
 pub const LB_PROXY: &str = "lb-proxy";
+/// 부하 분산기의 TLS와 올린 인증서(계획 178-3): 종류 `TlsCertificate`, 리스너의 `tls`·`http.redirect_https`, 인증서 `install`의
+/// `load_balancer`. 끝까지 되기 전에는 어느 노드도 알리지 않는다(409 `cluster_upgrading`).
+pub const LB_TLS: &str = "lb-tls";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";

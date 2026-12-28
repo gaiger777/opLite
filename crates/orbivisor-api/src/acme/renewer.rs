@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use orbivisor_cluster::ClusterError;
 use orbivisor_types::acme::{
-    AcmeAccountSpec, Certificate, CertificateScope, CertificateSpec, ChallengeKind, IssuedCert,
-    RenewPolicy,
+    AcmeAccountSpec, Certificate, CertificateInstall, CertificateScope, CertificateSpec,
+    ChallengeKind, IssuedCert, RenewPolicy,
 };
 use orbivisor_types::node::{ACME, Node, NodeSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
@@ -261,9 +261,20 @@ pub async fn tick(state: &AppState, config: &AcmeRenewerConfig) {
             cluster.list::<TaskSpec>()?.1,
         ))
     })();
-    let Ok((certs, nodes, tasks)) = lists else {
+    let Ok((mut certs, nodes, tasks)) = lists else {
         return;
     };
+    // 부하 분산기의 프록시가 HTTP-01에 답하는 인증서는 붙인 뒤에 주문한다(붙이기 전에는 답할 곳이 없다, 계획 178-3).
+    let waits = |c: &Certificate| {
+        c.spec.install == CertificateInstall::LoadBalancer
+            && c.spec.challenge == ChallengeKind::Http01
+    };
+    if certs.iter().any(waits) {
+        let Ok(attached) = crate::load_balancers::tls::attached(cluster) else {
+            return;
+        };
+        certs.retain(|c| !waits(c) || attached.contains(&c.id));
+    }
     if certs.is_empty() {
         return;
     }

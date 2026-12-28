@@ -233,6 +233,7 @@ fn object(kind: Kind, v: &Value) -> Result<Value> {
         Kind::Router => one::<types::router::RouterSpec>(v),
         Kind::FloatingIp => one::<types::floating_ip::FloatingIpSpec>(v),
         Kind::LoadBalancer => one::<types::load_balancer::LoadBalancerSpec>(v),
+        Kind::TlsCertificate => one::<types::tls_certificate::TlsCertificateSpec>(v),
         Kind::NetworkMigration => one::<types::network_migration::NetworkMigrationSpec>(v),
         Kind::BackupStore => one::<types::backup_store::BackupStoreSpec>(v),
         Kind::VmwareSource => one::<types::vmware::VmwareSourceSpec>(v),

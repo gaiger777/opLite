@@ -302,6 +302,7 @@ pub(super) struct SdnWorld {
     networks: Vec<orbivisor_types::network::Network>,
     routers: Vec<orbivisor_types::router::Router>,
     load_balancers: Vec<orbivisor_types::load_balancer::LoadBalancer>,
+    lb_certificates: Vec<orbivisor_types::alert::sdn::LbCertExpiry>,
     vms: Vec<Vm>,
 }
 
@@ -319,6 +320,7 @@ impl SdnWorld {
             networks: &self.networks,
             routers: &self.routers,
             load_balancers: &self.load_balancers,
+            lb_certificates: &self.lb_certificates,
             vms: &self.vms,
             observed,
             previous,
@@ -3084,11 +3086,13 @@ pub(super) fn source_returned(
 
 /// SDN 조건의 Raft 입력. 하나라도 읽지 못하면 None이다.
 pub(super) fn read_sdn_world(c: &Cluster) -> Option<SdnWorld> {
+    let load_balancers = c.list::<LoadBalancerSpec>().ok()?.1;
     Some(SdnWorld {
+        lb_certificates: crate::load_balancers::tls::expiries(c, &load_balancers).ok()?,
+        load_balancers,
         sdn: c.get_by_name::<SdnSpec>(SDN_NAME).ok()?,
         networks: c.list::<NetworkSpec>().ok()?.1,
         routers: c.list::<RouterSpec>().ok()?.1,
-        load_balancers: c.list::<LoadBalancerSpec>().ok()?.1,
         vms: c.list::<VmSpec>().ok()?.1,
     })
 }

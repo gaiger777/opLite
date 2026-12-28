@@ -83,6 +83,7 @@ fn inputs<'a>(s: Option<&'a Sdn>, nodes: &'a [Node]) -> SdnInputs<'a> {
         networks: &[],
         routers: &[],
         load_balancers: &[],
+        lb_certificates: &[],
         vms: &[],
         observed: None,
         previous: None,
@@ -677,6 +678,51 @@ fn lb_no_members_needs_every_member_dead() {
     assert_eq!(run(with_address, None).0, Some(false));
 }
 
+/// 인증서 만료: 기한 안의 것이 붙은 부하 분산기에만 하나. TLS가 없으면 대상이 아니다.
+#[test]
+fn lb_certificates_near_their_end_hold() {
+    let s = sdn(&[1]);
+    let certs: Vec<LbCertExpiry> = [("old.test", -1), ("soon.test", 13), ("later.test", 14)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (domain, days))| LbCertExpiry {
+            certificate: LbCertRef::Uploaded(Uuid::from_u128(i as u128)),
+            domain: domain.into(),
+            not_after: NOW / 1000 + days * 86_400,
+        })
+        .collect();
+    let lb = |name: &str, used: &[u128]| -> LoadBalancer {
+        let used: Vec<_> = used
+            .iter()
+            .map(|i| json!({ "uploaded": Uuid::from_u128(*i) }))
+            .collect();
+        let mut listener = json!({ "protocol": "tcp", "port": 443 });
+        if !used.is_empty() {
+            listener["tls"] = json!({ "certificates": used });
+        }
+        let spec = json!({ "network": "n", "listeners": [listener] });
+        Resource::new(name, serde_json::from_value(spec).unwrap())
+    };
+    // 9는 아직 받지 않은 인증서다.
+    let lbs = [lb("plain", &[]), lb("fine", &[2, 9]), lb("due", &[0, 1, 2])];
+    let mut i = inputs(Some(&s), &[]);
+    i.load_balancers = &lbs;
+    i.lb_certificates = &certs;
+    let mut r = rule("sdn_lb_autoscale_max");
+    r.condition = AlertCondition::SdnLbCertificateExpiring { days: 14 };
+    let f = evaluate(&r, &i);
+    assert_eq!(
+        holds(&f),
+        [("fine".into(), Some(false)), ("due".into(), Some(true))]
+    );
+    assert_eq!(
+        f[1].detail.as_deref(),
+        Some(
+            "Certificates of load balancer due: old.test has expired, soon.test expires in 13 day(s)"
+        )
+    );
+}
+
 /// 기본 안전 규칙이 맡는 권하는 규칙: 묶음에 있고, 기본 규칙도 있으며 조건·심각도·지속 시간이 같다.
 #[test]
 fn covered_rules_match_their_default_rule() {
@@ -695,11 +741,11 @@ fn covered_rules_match_their_default_rule() {
     }
 }
 
-/// 권하는 묶음(§11): 열 조건, 이름·심각도·지속 시간, 모두 검증을 지난다.
+/// 권하는 묶음(§11): 열한 조건, 이름·심각도·지속 시간, 모두 검증을 지난다.
 #[test]
 fn default_rules_cover_every_condition() {
     let rules = default_rules(&["ops".into()]);
-    assert_eq!(rules.len(), 10);
+    assert_eq!(rules.len(), 11);
     let mut kinds = BTreeSet::new();
     for (name, spec) in &rules {
         spec.validate().unwrap();
@@ -707,7 +753,7 @@ fn default_rules_cover_every_condition() {
         assert_eq!(*name, spec.condition.kind().replace('_', "-"));
         kinds.insert(spec.condition.kind());
     }
-    assert_eq!(kinds.len(), 10);
+    assert_eq!(kinds.len(), 11);
     let find = |n: &str| rules.iter().find(|(name, _)| *name == n).unwrap().1.clone();
     assert_eq!(
         (

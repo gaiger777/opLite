@@ -750,6 +750,12 @@ async fn move_one(
                 |_: &_, _: &_| Ok::<_, ApiError>(())
             )
         }
+        Kind::TlsCertificate => {
+            move_resource!(
+                orbivisor_types::tls_certificate::TlsCertificateSpec,
+                |_: &_, _: &_| Ok::<_, ApiError>(())
+            )
+        }
         // 계획 102-3: 보안 그룹. 옛 노드는 그 `folder` 칸을 풀지 못한다.
         Kind::SecurityGroup => {
             require_feature(&state.cluster, orbivisor_types::node::SPACES_ONLY)?;

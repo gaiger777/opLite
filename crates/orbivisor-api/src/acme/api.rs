@@ -13,7 +13,8 @@ use orbivisor_types::acme::{
     CertificateStatus, ChallengeKind, DnsProvider, ExternalAccountBinding, Propagation,
     RenewPolicy, Secret, redact_account_json, redact_certificate_status_json, redact_dns_json,
 };
-use orbivisor_types::node::{ACME, HTTP01, NodeSpec, ORBIVISOR_LAYOUT};
+use orbivisor_types::lb_proxy::LbCertRef;
+use orbivisor_types::node::{ACME, HTTP01, LB_TLS, NodeSpec, ORBIVISOR_LAYOUT};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
 use serde::{Deserialize, Serialize};
@@ -588,6 +589,9 @@ pub struct CertificatePatch {
 
 /// 스펙 검사: 꼴, 계정·DNS 공급자가 있는지, 키 종류, HTTP-01이면 대상 노드가 포트 80을 듣는지
 pub(crate) fn check_certificate(state: &AppState, spec: &CertificateSpec) -> Result<(), ApiError> {
+    if spec.install == CertificateInstall::LoadBalancer {
+        require_feature(&state.cluster, LB_TLS)?;
+    }
     spec.validate().map_err(invalid)?;
     if spec.key == CertificateKey::Rsa2048 {
         return Err(invalid(
@@ -610,6 +614,8 @@ pub(crate) fn check_certificate(state: &AppState, spec: &CertificateSpec) -> Res
                 return Err(invalid(format!("acme-dns {dns:?} not found")));
             }
         }
+        // 부하 분산기에 붙일 인증서의 이름은 VIP를 가리킨다: 노드가 아니라 프록시가 답한다(계획 178-3).
+        ChallengeKind::Http01 if spec.install == CertificateInstall::LoadBalancer => {}
         ChallengeKind::Http01 => {
             let (_, nodes) = state.cluster.list::<NodeSpec>()?;
             let mut missing: Vec<String> = super::covered_nodes(spec, &nodes)
@@ -702,7 +708,7 @@ pub async fn create_certificate(
     responses((status = 200, body = Resource<CertificateSpec, CertificateStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn patch_certificate(
     State(state): State<Arc<AppState>>,
-    _principal: Principal,
+    principal: Principal,
     audit: AuditNote,
     Path(key): Path<String>,
     headers: HeaderMap,
@@ -743,6 +749,9 @@ pub async fn patch_certificate(
         spec.precheck = v;
     }
     check_certificate(&state, &spec)?;
+    let mut changed = cert.clone();
+    changed.spec = spec.clone();
+    crate::load_balancers::tls::check_change(&state, &principal, &changed)?;
     audit.detail(format!(
         "certificate update {} ({})",
         cert.name,
@@ -758,19 +767,20 @@ pub async fn patch_certificate(
     )?)?))
 }
 
-/// 인증서를 지운다(204). 끼워 둔 노드는 다음 차례(다른 ACME 인증서·내부 CA)로 돌아간다. CA 쪽 인증서는 취소하지 않는다.
+/// 인증서를 지운다(204). 부하 분산기가 쓰면 409 `certificate_in_use`. 끼워 둔 노드는 다음 차례(다른 ACME 인증서·내부 CA)로 돌아간다. CA 쪽 인증서는 취소하지 않는다.
 #[utoipa::path(delete, path = "/certificates/{key}", tag = "acme",
     params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
     responses((status = 204, description = "Deleted"), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn delete_certificate(
     State(state): State<Arc<AppState>>,
-    _principal: Principal,
+    principal: Principal,
     audit: AuditNote,
     Path(key): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let cert = lookup::<CertificateSpec>(&state.cluster, &key)?;
     audit.detail(format!("certificate delete {}", cert.name));
+    crate::load_balancers::tls::refuse_used(&state, &principal, LbCertRef::Acme(cert.id))?;
     state
         .cluster
         .delete::<CertificateSpec>(cert.id, if_match(&headers)?)

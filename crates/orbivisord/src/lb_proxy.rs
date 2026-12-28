@@ -20,6 +20,7 @@ use orbivisor_types::cloud_init::ManagedNic;
 use orbivisor_types::lb_proxy::{LbCertRef, LbProxyReport, ProxyTls, haproxy_config};
 use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec, member_networks, member_nic};
 use orbivisor_types::router::{Router, RouterSpec};
+use orbivisor_types::tls_certificate::{TlsCertificate, TlsCertificateSpec};
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec, VmStatus};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -61,6 +62,7 @@ impl std::fmt::Debug for Wanted {
 struct Certs {
     acme: Vec<Certificate>,
     accounts: Vec<AcmeAccount>,
+    uploaded: Vec<TlsCertificate>,
 }
 
 impl Certs {
@@ -68,6 +70,7 @@ impl Certs {
         Ok(Self {
             acme: cluster.list::<CertificateSpec>()?.1,
             accounts: cluster.list::<AcmeAccountSpec>()?.1,
+            uploaded: cluster.list::<TlsCertificateSpec>()?.1,
         })
     }
 
@@ -78,27 +81,34 @@ impl Certs {
         let mut files = Vec::new();
         let refs = (spec.listeners.iter()).flat_map(|l| l.tls.iter().flat_map(|t| &t.certificates));
         for r in refs {
-            let LbCertRef::Acme(id) = r else { continue };
-            let found = (self.acme.iter())
-                .find(|c| c.id == *id && c.spec.install == CertificateInstall::LoadBalancer);
-            let Some(cert) = found else { continue };
-            if cert.spec.challenge == ChallengeKind::Http01
-                && let Some(a) = self.accounts.iter().find(|a| a.name == cert.spec.account)
-            {
-                tls.acme_thumbprint =
-                    Some(AccountKey::from_pem(a.spec.key.expose()).ok()?.thumbprint());
-            }
-            let Some(issued) = &cert.status.shared else {
-                continue;
+            let (chain, key) = match r {
+                LbCertRef::Uploaded(id) => {
+                    let Some(cert) = self.uploaded.iter().find(|c| c.id == *id) else {
+                        continue;
+                    };
+                    (&cert.spec.chain_pem, &cert.spec.key_pem)
+                }
+                LbCertRef::Acme(id) => {
+                    let found = (self.acme.iter()).find(|c| {
+                        c.id == *id && c.spec.install == CertificateInstall::LoadBalancer
+                    });
+                    let Some(cert) = found else { continue };
+                    if cert.spec.challenge == ChallengeKind::Http01
+                        && let Some(a) = self.accounts.iter().find(|a| a.name == cert.spec.account)
+                    {
+                        tls.acme_thumbprint =
+                            Some(AccountKey::from_pem(a.spec.key.expose()).ok()?.thumbprint());
+                    }
+                    let Some(issued) = &cert.status.shared else {
+                        continue;
+                    };
+                    (&issued.chain_pem, &cert.status.shared_key)
+                }
             };
-            if cert.status.shared_key.is_empty() {
+            if key.is_empty() {
                 return None;
             }
-            let pem = format!(
-                "{}\n{}",
-                issued.chain_pem.trim_end(),
-                cert.status.shared_key.expose()
-            );
+            let pem = format!("{}\n{}", chain.trim_end(), key.expose());
             let name = hex::encode(Sha256::digest(&pem));
             if tls.files.insert(*r, name.clone()).is_none() {
                 files.push((name, pem));
@@ -473,6 +483,7 @@ mod tests {
             let certs = Certs {
                 acme: vec![cert.clone()],
                 accounts: vec![account.clone()],
+                uploaded: Vec::new(),
             };
             certs.of(&spec)
         };
@@ -500,5 +511,30 @@ mod tests {
         cert.spec.install = CertificateInstall::Api;
         let (tls, files) = of(&cert).unwrap();
         assert!(tls == ProxyTls::default() && files.is_empty());
+    }
+
+    #[test]
+    fn an_uploaded_certificate_is_sent_with_its_key() {
+        let spec = json!({ "chain_pem": "CHAIN\n", "key_pem": "KEY\n" });
+        let mut cert: TlsCertificate = Resource::new("own", serde_json::from_value(spec).unwrap());
+        let gone = uuid::Uuid::now_v7();
+        let spec: LoadBalancerSpec = serde_json::from_value(json!({
+            "network": "n", "proxy": {}, "listeners": [{ "protocol": "tcp", "port": 443,
+                "tls": { "certificates": [{ "uploaded": gone }, { "uploaded": cert.id }] } }]
+        }))
+        .unwrap();
+        let of = |cert: &TlsCertificate| {
+            let certs = Certs {
+                uploaded: vec![cert.clone()],
+                ..Default::default()
+            };
+            certs.of(&spec)
+        };
+        let (tls, files) = of(&cert).unwrap();
+        assert_eq!(files[0].1, "CHAIN\nKEY\n");
+        assert_eq!(tls.files.len(), 1);
+        // 이 노드가 저장된 비밀을 풀지 못하면 쓰던 설정을 둔다.
+        cert.spec.key_pem = Secret::default();
+        assert!(of(&cert).is_none());
     }
 }

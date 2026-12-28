@@ -438,9 +438,13 @@ impl SdnAutoTicker {
         let lb_metrics =
             crate::cluster::require_feature(self.cluster(), orbivisor_types::node::LB_METRICS)
                 .is_ok();
+        let lb_tls =
+            crate::cluster::require_feature(self.cluster(), orbivisor_types::node::LB_TLS).is_ok();
         for (name, spec) in default_rules(&[]) {
             // 섞인 버전에서는 옛 노드가 모르는 조건을 깔지 않는다(나중에 "SDN 경보 켜기"로 더한다).
-            if spec.condition.is_lb_metrics() && !lb_metrics {
+            if (spec.condition.is_lb_metrics() && !lb_metrics)
+                || (spec.condition.is_lb_tls() && !lb_tls)
+            {
                 continue;
             }
             // 같은 이름, 또는 같은 조건을 맡는 기본 안전 규칙이 있으면 둔다.

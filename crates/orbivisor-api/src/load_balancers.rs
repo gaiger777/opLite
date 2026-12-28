@@ -50,6 +50,7 @@ use crate::routing::{ipam_error, is_admin, present, warning_header};
 use crate::state::AppState;
 
 pub mod metrics;
+pub mod tls;
 
 fn invalid(message: impl Into<String>) -> ApiError {
     ApiError::bad_request(message).with_code("invalid_load_balancer")
@@ -648,6 +649,10 @@ pub struct LoadBalancerView {
     pub external_state: Option<LbState>,
     /// 리스너 차례의 멤버
     pub members: Vec<LbMemberView>,
+    /// TLS 리스너에 붙은 인증서들(계획 178-3)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(default)]
+    pub certificates: Vec<tls::LbCertView>,
     /// SB를 읽지 못한 까닭(멤버 건강이 `unchecked`로 남는다)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false, default)]
@@ -863,6 +868,7 @@ fn lb_view(
         vip_state,
         external_state,
         members,
+        certificates: Vec::new(),
         live_error: None,
     }
 }
@@ -944,9 +950,10 @@ pub async fn list_load_balancers(
             let hide = |l: &mut LoadBalancer| hide_status(&state, &principal, l);
             let mut v = lb_view(&world, &sees, &hide, monitors.as_ref(), l);
             v.live_error.clone_from(&error);
-            v
+            v.certificates = tls::views(&state, &principal, &v.lb.spec)?;
+            Ok(v)
         })
-        .collect();
+        .collect::<Result<_, ApiError>>()?;
     Ok(Json(LoadBalancerList { revision, items }))
 }
 
@@ -968,6 +975,7 @@ pub async fn get_load_balancer(
     let hide = |l: &mut LoadBalancer| hide_status(&state, &principal, l);
     let mut view = lb_view(&world, &sees, &hide, monitors.as_ref(), lb);
     view.live_error = error;
+    view.certificates = tls::views(&state, &principal, &view.lb.spec)?;
     Ok(Json(view))
 }
 
@@ -1312,7 +1320,8 @@ fn listener_note(world: &World, l: &LbListener) -> String {
             None => m.ip.map(|ip| ip.to_string()).unwrap_or_default(),
         })
         .collect();
-    format!("{}/{} → {}", l.protocol, l.port, members.join(","))
+    let tls = if l.tls.is_some() { " tls" } else { "" };
+    format!("{}/{}{tls} → {}", l.protocol, l.port, members.join(","))
 }
 
 /// 부하 분산기를 만든다(계획 67 §7): 폴더의 `network.config`, VIP 네트워크의 `network.assign`, NIC 멤버의 VM마다
@@ -1358,6 +1367,7 @@ pub async fn create_load_balancer(
     if let Some(p) = &req.spec.proxy {
         check_proxy(&state, &principal, p, true)?;
     }
+    tls::check(&state, &principal, &req.spec, None)?;
     if let Some(a) = &req.spec.autoscale {
         req.spec.validate().map_err(|e| invalid(e.to_string()))?;
         Box::pin(check_autoscale(&state, &principal, a)).await?;
@@ -1568,6 +1578,7 @@ pub async fn patch_load_balancer(
             {
                 check_proxy(&state, &principal, p, old.proxy.is_none())?;
             }
+            tls::check(&state, &principal, &spec, Some(old))?;
             Some(router)
         };
         if spec.autoscale != old.autoscale {
@@ -1706,6 +1717,7 @@ pub(crate) fn rehearse_load_balancer(
         let on = before.is_none_or(|o| o.proxy.is_none());
         check_proxy(state, principal, p, on)?;
     }
+    tls::check(state, principal, &spec, before)?;
     state.authz.require_networks(
         principal,
         std::iter::once(spec.network.as_str()).chain(

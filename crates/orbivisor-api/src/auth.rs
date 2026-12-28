@@ -1012,6 +1012,7 @@ pub(crate) fn folder_kind(kind: Kind) -> bool {
             | Kind::FloatingIp
             | Kind::LoadBalancer
             | Kind::NetworkMigration
+            | Kind::TlsCertificate
             | Kind::SecurityGroup
             | Kind::StoragePool
             | Kind::Task

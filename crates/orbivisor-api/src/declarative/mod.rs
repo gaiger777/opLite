@@ -727,6 +727,7 @@ impl Modify for ManifestSchemas {
                 ManifestKind::NodeGroup => "NodeGroupSpec",
                 ManifestKind::GpuPool => "GpuPoolSpec",
                 ManifestKind::NetworkZone => "NetworkZoneSpec",
+                ManifestKind::TlsCertificate => "TlsCertificateSpec",
             };
             let mut object = ObjectBuilder::new()
                 .property(

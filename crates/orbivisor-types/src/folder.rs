@@ -114,6 +114,7 @@ impl FolderKind {
             | Kind::FloatingIp
             | Kind::LoadBalancer
             | Kind::NetworkMigration
+            | Kind::TlsCertificate
             | Kind::SecurityGroup => Some(FolderKind::Network),
             Kind::StoragePool => Some(FolderKind::Storage),
             Kind::Node | Kind::NodeGroup => Some(FolderKind::Host),
@@ -132,6 +133,7 @@ impl FolderKind {
                 Kind::FloatingIp,
                 Kind::LoadBalancer,
                 Kind::NetworkMigration,
+                Kind::TlsCertificate,
                 Kind::SecurityGroup,
             ],
             FolderKind::Storage => &[Kind::StoragePool],
@@ -143,6 +145,7 @@ impl FolderKind {
                 Kind::FloatingIp,
                 Kind::LoadBalancer,
                 Kind::NetworkMigration,
+                Kind::TlsCertificate,
                 Kind::SecurityGroup,
                 Kind::StoragePool,
                 Kind::Node,
