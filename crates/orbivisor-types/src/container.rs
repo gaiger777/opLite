@@ -273,6 +273,7 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::SdnCentralAdd
         | TaskOp::SdnCentralRemove
         | TaskOp::SdnCentralKick { .. }
+        | TaskOp::SdnCentralRebuild
         | TaskOp::SdnChassisInstall
         | TaskOp::SdnLockdown { .. }
         | TaskOp::BackupStoreInit

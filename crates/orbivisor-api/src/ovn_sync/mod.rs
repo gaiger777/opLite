@@ -51,7 +51,7 @@ use orbivisor_types::network_migration::NetworkMigrationSpec;
 use orbivisor_types::node::{Node, NodeSpec, SDN_SERVICES};
 use orbivisor_types::resource::Kind;
 use orbivisor_types::router::RouterSpec;
-use orbivisor_types::sdn::{NB_PORT, SB_PORT, SDN_NAME, SdnPhase, SdnSpec, SdnSync};
+use orbivisor_types::sdn::{NB_PORT, SB_PORT, SDN_NAME, Sdn, SdnPhase, SdnSpec, SdnSync};
 use orbivisor_types::security_group::{SecurityGroupMode, SecurityGroupSpec};
 use orbivisor_types::vm::VmSpec;
 use rustls_pki_types::{CertificateDer, pem::PemObject};
@@ -72,6 +72,11 @@ const LEADER_POLL: Duration = Duration::from_secs(1);
 const RESUBSCRIBE: Duration = Duration::from_secs(1);
 /// SDN 경보의 관찰(게이트웨이 주인·건강 검사)을 다시 읽는 간격(계획 67 §11)
 const OBSERVE_EVERY: Duration = Duration::from_secs(10);
+/// 다시 세운 중앙에서 northd가 NB를 SB에 옮기기를 한 차례에 기다리는 시간과, 다 채우지 못했을 때 다시 맞추는 간격(계획 186)
+const FILL_WAIT: Duration = Duration::from_secs(10);
+const FILL_RETRY: Duration = Duration::from_secs(2);
+/// 객체 하나가 NB에 끝내 들어가지 않아도 이만큼 맞춘 뒤에는 노드들을 옮긴다: 그 하나 때문에 모두가 죽은 중앙에 매이지 않게(계획 186)
+const FILL_ROUNDS: u32 = 5;
 
 /// 리더 OvnSync가 읽은 SDN 관찰(계획 67 §11 `SdnObservations`). 같은 프로세스의 경보 엔진이 읽는다(Raft에 쓰지 않음).
 /// OvnSync 설정을 복제한 모든 곳(API 상태·OvnSync)이 같은 칸을 나눈다.
@@ -305,6 +310,10 @@ pub struct OvnSyncer {
     seen_nodes: HashMap<Uuid, nb::NodeInputs>,
     /// 부하 분산 프록시가 방금 뺀 멤버(계획 178)
     leaving: acl::LeavingMembers,
+    /// 다시 세운 중앙을 아직 다 채우지 못했다(계획 186 — 곧 다시 맞춘다).
+    filling: bool,
+    /// 채우는 NB 클러스터와, 그것을 끝까지 쓴 차례의 수
+    fill_rounds: (Option<Uuid>, u32),
 }
 
 impl OvnSyncer {
@@ -317,6 +326,8 @@ impl OvnSyncer {
             seen: HashMap::new(),
             seen_nodes: HashMap::new(),
             leaving: acl::LeavingMembers::default(),
+            filling: false,
+            fill_rounds: (None, 0),
         }
     }
 
@@ -359,6 +370,10 @@ impl OvnSyncer {
             }
             Err(e) => return SyncOutcome::Skipped(e.to_string()),
         };
+        self.filling = sdn.status.filling;
+        if !self.filling || self.fill_rounds.0 != sdn.status.nb_cid {
+            self.fill_rounds = (sdn.status.nb_cid, 0);
+        }
         let index = cluster.revision();
         let (networks, vms, nodes) = match (
             cluster.list::<NetworkSpec>(),
@@ -504,6 +519,18 @@ impl OvnSyncer {
         if let Err(e) = report(&cluster, old.as_ref(), sync).await {
             tracing::warn!(error = %e, "cannot record the OVN sync");
         }
+        if self.filling
+            && let Ok(done) = &result
+            && !done.stopped
+        {
+            self.fill_rounds.1 += 1;
+            let whole = done.error.is_none() && !done.deferred;
+            // 아무것도 들어가지 않은 NB(토큰 없음)로는 옮기지 않는다: VM 사이 흐름까지 잃는다.
+            let written = done.token != (0, 0);
+            if whole || (written && self.fill_rounds.1 >= FILL_ROUNDS) {
+                self.filling = !self.filled(&sdn).await;
+            }
+        }
         match result {
             Ok(done) => SyncOutcome::Synced {
                 transactions: done.transactions,
@@ -518,6 +545,43 @@ impl OvnSyncer {
         }
     }
 
+    /// 다시 세운 중앙(계획 186): northd가 방금 쓴 NB를 SB에 다 옮겼으면 `SdnStatus.filling`을 지워 노드들이 옮겨 오게 한다. 지웠으면
+    /// 참
+    async fn filled(&self, sdn: &Sdn) -> bool {
+        let Some(nb) = &self.nb else { return false };
+        let read = json!({"op": "select", "table": "NB_Global", "where": [],
+            "columns": ["nb_cfg", "sb_cfg"]});
+        let deadline = Instant::now() + FILL_WAIT;
+        loop {
+            let copied = match nb.transact(NB_DB, vec![read.clone()]).await {
+                Ok(results) => {
+                    let row = &results[0]["rows"][0];
+                    row["nb_cfg"].is_i64() && row["nb_cfg"] == row["sb_cfg"]
+                }
+                Err(_) => return false,
+            };
+            if copied {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let cid = sdn.status.nb_cid;
+        let result = update_sdn(&self.cluster, |s| {
+            let mine = s.filling && s.nb_cid == cid;
+            s.filling &= !mine;
+            mine
+        })
+        .await;
+        match result {
+            Ok(()) => tracing::info!("the rebuilt OVN central is filled; the nodes move to it"),
+            Err(e) => tracing::warn!(error = %e, "cannot record that the OVN central is filled"),
+        }
+        true
+    }
+
     /// `db`의 리더에 붙은 연결(있던 연결이 아직 리더면 그것)
     async fn leader(
         &self,
@@ -529,6 +593,8 @@ impl OvnSyncer {
         let prefer = current.as_ref().map(|c| c.endpoint().addr);
         if let Some(c) = current
             && !c.is_closed()
+            // 다시 세운 중앙으로 바뀌었으면(계획 186) 옛 중앙과의 연결은 쓰지 않는다.
+            && centrals.iter().any(|h| h.address == c.endpoint().addr.ip())
             && c.server_db(db)
                 .await
                 .is_ok_and(|s| s.is_some_and(|s| s.is_leader()))
@@ -611,6 +677,7 @@ impl OvnSyncer {
                         "{}: the northbound DB changed while syncing ({e})",
                         batch.key
                     ));
+                    done.stopped = true;
                     break;
                 }
                 Err(e @ (OvsdbError::Op { .. } | OvsdbError::Rpc { .. })) => {
@@ -619,6 +686,7 @@ impl OvnSyncer {
                 }
                 Err(e) => {
                     // 연결이 끊겼다.
+                    done.stopped = true;
                     done.failed += plan.len() - i;
                     errors.push(format!("{}: {e}", batch.key));
                     break;
@@ -633,7 +701,10 @@ impl OvnSyncer {
                     bumped = true;
                     global = Some(bumped_global(global, ids, &results, true));
                 }
-                Err(e) => errors.push(format!("NB_Global: {e}")),
+                Err(e) => {
+                    done.stopped = true;
+                    errors.push(format!("NB_Global: {e}"));
+                }
             }
         }
         if bumped {
@@ -756,6 +827,8 @@ struct Done {
     transactions: usize,
     operations: usize,
     failed: usize,
+    /// 묶음 하나의 거절이 아니라 연결 끊김·펜싱으로 도중에 멈췄다.
+    stopped: bool,
     error: Option<String>,
 }
 
@@ -831,7 +904,8 @@ async fn run(cluster: Arc<Cluster>, config: OvnSyncConfig, mut shutdown: oneshot
         } else {
             syncer.disconnect();
         }
-        let deadline = tokio::time::sleep(resync);
+        let wait = if syncer.filling { FILL_RETRY } else { resync };
+        let deadline = tokio::time::sleep(wait);
         tokio::pin!(deadline);
         loop {
             tokio::select! {

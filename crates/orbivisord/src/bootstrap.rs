@@ -1609,6 +1609,7 @@ pub(crate) mod tests {
                 "lb-tls",
                 "wire-encryption",
                 "port-mirror",
+                "sdn-failover",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1783,6 +1784,7 @@ pub(crate) mod tests {
                 "lb-tls",
                 "wire-encryption",
                 "port-mirror",
+                "sdn-failover",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1976,6 +1978,7 @@ pub(crate) mod tests {
                 "lb-tls",
                 "wire-encryption",
                 "port-mirror",
+                "sdn-failover",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2389,6 +2392,7 @@ pub(crate) mod tests {
                     "lb-tls",
                     "wire-encryption",
                     "port-mirror",
+                    "sdn-failover",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

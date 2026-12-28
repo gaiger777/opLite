@@ -327,6 +327,8 @@ pub struct FakeState {
     pub echo_replies: usize,
     /// 받은 연결 수
     pub accepted: usize,
+    /// 이 글이 든 연산을 거절한다(제약 위반을 흉내).
+    pub reject: Option<String>,
 }
 
 impl FakeState {
@@ -342,6 +344,7 @@ impl FakeState {
             probe: None,
             echo_replies: 0,
             accepted: 0,
+            reject: None,
         }
     }
 
@@ -362,6 +365,19 @@ impl FakeState {
             .or_default()
             .insert(uuid.clone(), row);
         uuid
+    }
+
+    /// northd가 NB를 SB에 다 옮긴 것처럼 `sb_cfg`를 `nb_cfg`에 맞춘다.
+    pub fn northd_copied(&mut self) {
+        for row in self
+            .tables
+            .entry("NB_Global".into())
+            .or_default()
+            .values_mut()
+        {
+            let cfg = row["nb_cfg"].clone();
+            row.insert("sb_cfg".into(), cfg);
+        }
     }
 
     /// `table`에서 `column`이 `value`인 행들을 지운다(참조 검사 없이, `ovn-nbctl lsp-del` 따위를 흉내 낼 때는
@@ -622,7 +638,19 @@ fn transact(s: &mut FakeState, params: &Value) -> Result<Value, String> {
     let mut results = Vec::new();
     let mut changed = false;
     for (i, op) in ops.iter().enumerate() {
-        match run_op(&mut tables, &mut named, op) {
+        let rejected = s
+            .reject
+            .as_ref()
+            .is_some_and(|r| op.to_string().contains(r.as_str()));
+        let done = if rejected {
+            Err(op_error(
+                "constraint violation",
+                "rejected by the test".into(),
+            ))
+        } else {
+            run_op(&mut tables, &mut named, op)
+        };
+        match done {
             Ok((r, wrote)) => {
                 changed |= wrote;
                 results.push(r);

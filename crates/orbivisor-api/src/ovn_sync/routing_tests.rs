@@ -2,6 +2,7 @@
 //! 유동 IP, DHCP `router`·DHCPv6·RA, 남의 행, 다시 맞추면 연산 0개, 옮기기·지우기.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 
 use orbivisor_driver::ovn::ovsdb::{parse_int, parse_map, parse_strings, parse_uuids};
 use orbivisor_types::floating_ip::FloatingIp;
@@ -313,6 +314,42 @@ fn equal_priority_gateways_are_spread_by_hrw() {
             .map(|(n, p)| (n.to_string(), p))
             .collect();
     assert_eq!(want.routers[0].ha.as_ref().unwrap().chassis, expected);
+}
+
+/// 노드가 둘이면 OVN은 죽은 노드의 게이트웨이를 넘기지 않으므로 그 노드를 뺀다(계획 186).
+#[test]
+fn a_dead_gateway_node_leaves_the_group_and_comes_back() {
+    let w = world();
+    let r = r1();
+    let mut nodes = vec![
+        gw_node("n1", Some(500), &["ext"], false),
+        gw_node("n2", Some(100), &["ext"], false),
+    ];
+    for (i, n) in nodes.iter_mut().enumerate() {
+        n.status.online = true;
+        n.status.sdn.as_mut().unwrap().encap_ip = Some(IpAddr::from([10, 0, 0, i as u8 + 1]));
+    }
+    let chassis = |nodes: &[Node]| -> Vec<String> {
+        let want = desired_routing(&w.networks, &[], nodes, std::slice::from_ref(&r), &[], TAG);
+        let ha = want.routers[0].ha.as_ref().unwrap();
+        ha.chassis.iter().map(|(name, _)| name.clone()).collect()
+    };
+    let (n1, n2) = (nodes[0].id.to_string(), nodes[1].id.to_string());
+    assert_eq!(chassis(&nodes), [n1.clone(), n2.clone()]);
+    nodes[0].status.online = false;
+    assert_eq!(
+        chassis(&nodes),
+        [n1.clone(), n2.clone()],
+        "터널은 살아 있다"
+    );
+    nodes[1].status.sdn.as_mut().unwrap().tunnels_down = vec![IpAddr::from([10, 0, 0, 1])];
+    assert_eq!(chassis(&nodes), std::slice::from_ref(&n2));
+    // 남은 노드가 이 physnet을 갖고 있지 않으면 빼지 않는다.
+    let mut alone = nodes.clone();
+    alone[1].status.sdn.as_mut().unwrap().physnets.clear();
+    assert_eq!(chassis(&alone), std::slice::from_ref(&n1));
+    nodes[0].status.online = true;
+    assert_eq!(chassis(&nodes), [n1, n2]);
 }
 
 #[test]

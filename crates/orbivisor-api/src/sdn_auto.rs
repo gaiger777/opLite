@@ -258,6 +258,24 @@ impl SdnAutoTicker {
                         .await
                         .or(last_action);
                 }
+                AutoAction::RebuildCentral { node } => {
+                    let what = format!(
+                        "rebuilding the OVN central on {} (attempt {})",
+                        name(node),
+                        attempt(node)
+                    );
+                    let mut note = String::new();
+                    let r =
+                        crate::sdn_ops::rebuild_central(&self.state, &node.to_string(), &mut |d| {
+                            note = d
+                        })
+                        .await
+                        .map(|t| vec![t]);
+                    last_action = self
+                        .started(r, node, AutoRole::Central, &what, &note, now)
+                        .await
+                        .or(last_action);
+                }
                 AutoAction::RemoveCentral { node } => {
                     let mut note = String::new();
                     match crate::sdn_ops::remove_central(&self.state, &node.to_string(), &mut |d| {

@@ -26,8 +26,9 @@ pub use physnet::{
     merge_mappings, physnet_commands,
 };
 pub use status::{
-    ClusterServer, ClusterStatus, OvsInterface, SslConfig, major_minor, parse_cluster_status,
-    parse_external_ids, parse_interfaces, parse_ssl, parse_table, parse_version,
+    ClusterServer, ClusterStatus, OvsInterface, SslConfig, Tunnels, major_minor,
+    parse_cluster_status, parse_external_ids, parse_interfaces, parse_ssl, parse_table,
+    parse_version,
 };
 pub use units::{
     Db, NORTHD_UNIT, UNIT_MARK, db_unit, listen_addr, northd_args, northd_unit, ovsdb_server_args,

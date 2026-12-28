@@ -1,7 +1,8 @@
 //! OVN·OVS 명령 출력 해석(계획 65): `ovs-appctl cluster/status`, 판(`--version`), `ovs-vsctl --format=json` 표,
 //! `ovs-vsctl get-ssl`. 고정물(`fixtures/`)은 Ubuntu 24.04의 OVN 24.03.8·OVS 3.3.9에서 받은 실제 출력이다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 
 use orbivisor_types::sdn::RaftRole;
 use serde_json::Value;
@@ -296,6 +297,50 @@ pub fn parse_external_ids(json: &[u8]) -> Result<BTreeMap<String, String>, Strin
     Ok(row.get("external_ids").map(atom_map).unwrap_or_default())
 }
 
+/// 터널 BFD가 이어진 상대와 끊긴 상대의 Geneve 주소(계획 186, 이름 순). BFD를 켜지 않은 상대는 어디에도 없다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tunnels {
+    pub up: Vec<IpAddr>,
+    pub down: Vec<IpAddr>,
+}
+
+/// `ovs-vsctl --format=json --columns=options,bfd_status find Interface type=geneve`의 터널 BFD.
+/// `known`은 지난번에 끊겼던 상대와 그 노드가 지금 온라인인지다. 죽은 노드를 후보에서 빼면 OVN이 후보가 하나 남은 그룹의 BFD를
+/// 끄고(`bfd_status`가 빈다), 다시 세운 중앙으로 옮기면 터널까지 지워 끊김을 더 볼 수 없다. 그래서 BFD 상태가 없는 상대는
+/// 지난번 답을 잇는다. 터널이 다시 생겼고 온라인이면 잊는다: 남기면 나중에 데몬만 멈춰도 죽은 것으로 본다.
+pub fn parse_tunnels(json: &[u8], known: &[(IpAddr, bool)]) -> Result<Tunnels, String> {
+    let mut up = BTreeSet::new();
+    let mut down: BTreeSet<IpAddr> = known.iter().map(|(ip, _)| *ip).collect();
+    for row in parse_table(json)? {
+        let Some(ip) = row
+            .get("options")
+            .and_then(|o| atom_map(o).get("remote_ip")?.parse().ok())
+        else {
+            continue;
+        };
+        let status = row.get("bfd_status").map(atom_map).unwrap_or_default();
+        match status.get("state").map(String::as_str) {
+            Some("down") => {
+                down.insert(ip);
+            }
+            Some(state) => {
+                down.remove(&ip);
+                if state == "up" {
+                    up.insert(ip);
+                }
+            }
+            None if known.contains(&(ip, true)) => {
+                down.remove(&ip);
+            }
+            None => {}
+        }
+    }
+    Ok(Tunnels {
+        up: up.into_iter().collect(),
+        down: down.into_iter().collect(),
+    })
+}
+
 /// OVS `Interface` 행 하나
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OvsInterface {
@@ -356,6 +401,35 @@ mod tests {
     const JOINING: &str = include_str!("fixtures/cluster-status-joining.txt");
     const FOLLOWER: &str = include_str!("fixtures/cluster-status-follower.txt");
     const LEADER_TWO: &str = include_str!("fixtures/cluster-status-leader-two.txt");
+
+    /// 실제 출력의 모양(OVS 3.5.3): BFD를 켜지 않은 터널은 빈 map이고, 지난번 답을 잇는다.
+    #[test]
+    fn tunnels_with_bfd_down_are_reported_by_address() {
+        let json = br#"{"data":[
+            [["map",[["csum","true"],["key","flow"],["remote_ip","10.0.0.9"]]],["map",[["forwarding","false"],["state","down"]]]],
+            [["map",[["key","flow"],["remote_ip","10.0.0.2"]]],["map",[["forwarding","true"],["state","up"]]]],
+            [["map",[["key","flow"],["remote_ip","10.0.0.3"]]],["map",[]]],
+            [["map",[["key","flow"],["remote_ip","10.0.0.1"]]],["map",[["state","down"]]]]
+        ],"headings":["options","bfd_status"]}"#;
+        let ips = |v: &[&str]| -> Vec<IpAddr> { v.iter().map(|a| a.parse().unwrap()).collect() };
+        let got = parse_tunnels(json, &[]).unwrap();
+        assert_eq!(got.down, ips(&["10.0.0.1", "10.0.0.9"]));
+        assert_eq!(got.up, ips(&["10.0.0.2"]));
+        // 다시 이어진 `.2`는 지우고, BFD가 꺼진 `.3`과 터널이 지워진 `.4`(다시 세운 중앙은 죽은 노드를 모른다)는 잇는다.
+        let known = |online: bool| -> Vec<(IpAddr, bool)> {
+            let known = ips(&["10.0.0.2", "10.0.0.3", "10.0.0.4"]);
+            known.into_iter().map(|ip| (ip, online)).collect()
+        };
+        assert_eq!(
+            parse_tunnels(json, &known(false)).unwrap().down,
+            ips(&["10.0.0.1", "10.0.0.3", "10.0.0.4", "10.0.0.9"])
+        );
+        // 돌아온 노드는 터널이 다시 생겨야 잊는다.
+        assert_eq!(
+            parse_tunnels(json, &known(true)).unwrap().down,
+            ips(&["10.0.0.1", "10.0.0.4", "10.0.0.9"])
+        );
+    }
 
     /// 처음 만든 클러스터의 하나뿐인 서버는 리더다.
     #[test]

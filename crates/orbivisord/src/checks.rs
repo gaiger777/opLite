@@ -1094,6 +1094,10 @@ impl State {
                     s.peers.clear();
                     s.raft_peers.clear();
                 }
+                if !sdn::failover_ready(&self.cluster, &self.name) {
+                    s.tunnels_up.clear();
+                    s.tunnels_down.clear();
+                }
                 s
             });
         // 모든 노드가 `sdn-services`를 알 때만 쓴다(계획 67 §13).

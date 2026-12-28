@@ -21,8 +21,8 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::status::{
-    ClusterStatus, OvsInterface, SslConfig, major_minor, parse_cluster_status, parse_external_ids,
-    parse_interfaces, parse_ssl, parse_table, parse_version,
+    ClusterStatus, OvsInterface, SslConfig, Tunnels, major_minor, parse_cluster_status,
+    parse_external_ids, parse_interfaces, parse_ssl, parse_table, parse_tunnels, parse_version,
 };
 use super::units::{
     Db, LEGACY_UNIT_PREFIX, NORTHD_UNIT, UNIT_PREFIX, db_unit, is_managed, legacy_unit,
@@ -1029,6 +1029,21 @@ impl OvnHost {
         false
     }
 
+    /// 이 노드에 `known`이 아닌 클러스터의 DB 파일이 있는지: 꺼진 사이 다른 노드에 다시 세워져 버려진 옛 중앙의 것이다(계획
+    /// 186). 둘 가운데 하나라도 모르면 거짓이다.
+    pub async fn has_replaced_db(&self, known: KnownCids) -> bool {
+        for db in Db::ALL {
+            let path = self.paths.db_file(db);
+            let Some(cid) = known.get(db).filter(|_| path.exists()) else {
+                continue;
+            };
+            if matches!(self.db_cid(&path).await, Ok(Some(found)) if found != cid) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// 새 클러스터 DB `db`를 임시 파일(`.{nb,sb}.db.opl-new`)에 만들고(`ovsdb-tool create-cluster`, Raft 주소
     /// `ssl:ADDR:6643·6644`) 그 클러스터 id를 돌려준다. 부르는 쪽이 id를 Raft에 적은 뒤 [`commit_db`](Self::commit_db)로
     /// 제자리에 옮긴다 — 그래서 제자리의 DB는 늘 Raft가 아는 id다(§7.4 검사). DB가 이미 제자리에 있으면 None
@@ -1374,6 +1389,26 @@ impl OvnHost {
             }
         }
         Ok(started)
+    }
+
+    /// 중앙이 돌고 있는지(SB 단위)
+    pub async fn central_active(&self) -> Result<bool, OvnError> {
+        let cmd = Cmd::new("systemctl", &["is-active", &Db::Sb.unit()]);
+        Ok(self.exec(&cmd).await?.success())
+    }
+
+    /// 단위 셋이 부팅 때 저절로 켜질지를 `on`으로 맞춘다(돌고 있는 것은 그대로). 바꿨으면 참
+    pub async fn set_central_autostart(&self, on: bool) -> Result<bool, OvnError> {
+        let wants = self.paths.systemd.join("multi-user.target.wants");
+        let units = central_units();
+        let enabled = |u: &String| std::fs::symlink_metadata(wants.join(u)).is_ok();
+        if units.iter().all(|u| enabled(u) == on) {
+            return Ok(false);
+        }
+        let mut args = vec![if on { "enable" } else { "disable" }.to_string()];
+        args.extend(units);
+        self.run_ok(&Cmd::new("systemctl", &args)).await?;
+        Ok(true)
     }
 
     /// Orbivisor 단위 셋을 멈추고 끈다(파일은 남긴다).
@@ -1906,6 +1941,24 @@ impl OvnHost {
             return Ok(Vec::new());
         };
         parse_interfaces(&out.stdout).map_err(OvnError::Command)
+    }
+
+    /// 터널 BFD(계획 186). `known`은 지난번에 끊겼던 상대([`parse_tunnels`])로, OVS를 읽은 **뒤에** 부른다. OVS가 없으면 비어 있다.
+    pub async fn tunnels(
+        &self,
+        known: impl FnOnce() -> Vec<(IpAddr, bool)>,
+    ) -> Result<Tunnels, OvnError> {
+        let args = [
+            "--format=json",
+            "--columns=options,bfd_status",
+            "find",
+            "Interface",
+            "type=geneve",
+        ];
+        match self.run_optional(&Cmd::new("ovs-vsctl", &args)).await? {
+            Some(out) => parse_tunnels(&out.stdout, &known()).map_err(OvnError::Command),
+            None => Ok(Tunnels::default()),
+        }
     }
 
     /// 오래된 OVS 포트를 지운다(§7.2): 이 클러스터 표시가 있고 장치가 없으며(`ofport` -1 — 재부팅 뒤 OVS DB에 남은
