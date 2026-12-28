@@ -67,3 +67,23 @@ export function proxySupport(nodes: readonly Node[] | undefined): ProxySupport {
   }
   return nodes.some((n) => n.status.containers?.isolation?.ready === true) ? "yes" : "no-host";
 }
+
+type Translate = (key: string, values?: Record<string, unknown>) => string;
+
+/** 서버가 `status.proxy.last_error`에 적는 영어 문제(`orbivisor-api` `lb_proxy.rs`). 모르는 꼴은 그대로다. */
+export function proxyProblem(t: Translate, text: string): string {
+  const late = /^(\S+) was not ready in (\d+) seconds: (.+)$/s.exec(text);
+  if (late) {
+    const [, vm, secs, why] = late;
+    return why === "it did not answer"
+      ? t("lbProxy.problems.noAnswer", { vm, secs })
+      : t("lbProxy.problems.notReady", { vm, secs, reason: why });
+  }
+  const create = /^cannot create a proxy: (.+)$/s.exec(text);
+  if (create) {
+    return t("lbProxy.problems.create", { reason: create[1] });
+  }
+  return text.startsWith("too many old proxies are waiting to be deleted")
+    ? t("lbProxy.problems.tooManyOld")
+    : text;
+}

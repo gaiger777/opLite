@@ -58,6 +58,12 @@
     "ruleCount_one": "규칙 {{count}}개",
     "ruleCount_other": "규칙 {{count}}개",
     "noRuleMembers": "대상이 없습니다: 503으로 답합니다.",
+    "problems": {
+      "noAnswer": "{{vm}}이(가) {{secs}}초 안에 준비되지 않음: 답이 없음",
+      "notReady": "{{vm}}이(가) {{secs}}초 안에 준비되지 않음: {{reason}}",
+      "create": "프록시를 만들 수 없음: {{reason}}",
+      "tooManyOld": "지우기를 기다리는 옛 프록시가 너무 많습니다. 그 노드를 다시 켜거나 클러스터에서 빼세요."
+    },
     "errors": {
       "count": "2~4대를 쓰세요.",
       "vcpus": "1~8을 쓰세요.",

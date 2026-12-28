@@ -14,6 +14,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { LoadBalancer } from "@/lb/lb";
+import { proxyProblem } from "@/lb/proxy/proxy";
 import { formatStamp } from "@/lib/format";
 
 /** 프록시의 상태와 프록시 VM들(서랍). 바꾸기는 작성기의 "나누는 방식" 칸에서 한다. */
@@ -56,9 +57,9 @@ export function ProxySection({ lb }: { lb: LoadBalancer }) {
             {state.failures > 0
               ? t("lbProxy.retry", {
                   time: formatStamp(at(state.retry_at)),
-                  error: state.last_error,
+                  error: proxyProblem(t, state.last_error),
                 })
-              : t("lbProxy.lastError", { error: state.last_error })}
+              : t("lbProxy.lastError", { error: proxyProblem(t, state.last_error) })}
           </p>
         )}
         {(state?.vms ?? []).length > 0 && (

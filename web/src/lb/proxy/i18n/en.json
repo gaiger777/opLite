@@ -58,6 +58,12 @@
     "ruleCount_one": "{{count}} rule",
     "ruleCount_other": "{{count}} rules",
     "noRuleMembers": "No members: answered with 503.",
+    "problems": {
+      "noAnswer": "{{vm}} was not ready within {{secs}} seconds: no answer",
+      "notReady": "{{vm}} was not ready within {{secs}} seconds: {{reason}}",
+      "create": "the proxy could not be created: {{reason}}",
+      "tooManyOld": "too many old proxies are waiting to be deleted. Bring their nodes back or remove the nodes."
+    },
     "errors": {
       "count": "Use 2 to 4.",
       "vcpus": "Use 1 to 8.",
