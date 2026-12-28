@@ -38301,6 +38301,8 @@ export interface components {
              * @description VIP 네트워크 id
              */
             network: string;
+            /** @description 리스너의 포트(작은 것부터, 겹침 없이) */
+            ports: number[];
             /** Format: ipv4 */
             vip?: string;
         };

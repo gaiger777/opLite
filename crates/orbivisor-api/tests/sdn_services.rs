@@ -488,6 +488,7 @@ async fn load_balancers() {
     };
     assert_eq!(names("routers"), ["r1"]);
     assert_eq!(names("load_balancers"), ["a"]);
+    assert_eq!(topo["load_balancers"][0]["ports"], json!([53]), "{topo}");
     assert!(names("networks").contains(&"ext".to_string()), "{topo}");
     assert_eq!(topo["networks"][0]["kind"], "provider", "{topo}");
     assert!(names("vms").contains(&"web1".to_string()), "{topo}");

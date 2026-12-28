@@ -149,6 +149,8 @@ pub struct TopoLb {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = String, format = "ipv4", nullable = false, default)]
     pub external_ip: Option<Ipv4Addr>,
+    /// 리스너의 포트(작은 것부터, 겹침 없이)
+    pub ports: Vec<u16>,
     pub members: Vec<TopoLbMember>,
 }
 
@@ -503,6 +505,10 @@ pub async fn network_topology(
             network,
             vip: v.lb.spec.vip,
             external_ip: v.lb.spec.external.as_ref().and_then(|e| e.ip),
+            ports: (v.lb.spec.listeners.iter().map(|l| l.port))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
             members: v
                 .members
                 .iter()

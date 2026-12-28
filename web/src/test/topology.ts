@@ -55,6 +55,7 @@ export function sampleGraph(): Topology {
         network: T1,
         vip: "10.10.0.50",
         external_ip: "203.0.113.130",
+        ports: [80],
         members: [{ vm: WEB, ip: "10.10.0.2", health: "online" }],
       },
     ],
