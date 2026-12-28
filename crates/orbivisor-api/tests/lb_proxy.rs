@@ -387,6 +387,16 @@ async fn users_cannot_touch_the_proxies() {
     ] {
         no(admin.post(&at(path), body).await);
     }
+    // VM 경로 밖의 길: 권한 주기
+    let group = ok(admin
+        .post("/groups", json!({ "name": "ops", "spec": {} }))
+        .await);
+    let grant = json!({
+        "principal": { "type": "group", "id": group["id"] },
+        "role": { "type": "builtin", "role": "operator" },
+        "target": { "type": "object", "kind": "vm", "id": vm.id },
+    });
+    no(admin.post("/grants", grant).await);
     // 옮기기는 이 검사를 지난다(다른 노드가 없어 거절된다).
     let (_, body) = admin.post(&at("/migrate"), json!({})).await;
     assert_ne!(body["code"], "managed_vm", "{body}");

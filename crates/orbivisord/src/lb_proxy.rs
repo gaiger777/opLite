@@ -11,10 +11,11 @@ use orbivisor_cluster::Cluster;
 use orbivisor_driver::QemuHypervisor;
 use orbivisor_driver::lb_proxy::{ProxyError, ask};
 use orbivisor_reconciler::resolve::managed_subnets;
-use orbivisor_restore::proxy::{ProxyNic, ProxyRequest, ProxyStatus};
+use orbivisor_restore::proxy::{MAX_CONFIG, ProxyNic, ProxyRequest, ProxyStatus};
 use orbivisor_types::cloud_init::ManagedNic;
 use orbivisor_types::lb_proxy::{LbProxyReport, haproxy_config};
-use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec, member_nic};
+use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec, member_networks, member_nic};
+use orbivisor_types::router::{Router, RouterSpec};
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec, VmStatus};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -25,6 +26,8 @@ const INTERVAL: Duration = Duration::from_secs(2);
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// 거절한 설정을 다시 보내기까지
 const RETRY: Duration = Duration::from_secs(60);
+/// 한 프록시의 모습을 알리는 사이. 프록시가 답을 자꾸 바꿔도 클러스터 쓰기가 잦아지지 않는다.
+const TELL: Duration = Duration::from_secs(10);
 /// 네트워크에 MTU가 없을 때(브리지)
 const DEFAULT_MTU: u16 = 1500;
 
@@ -37,7 +40,13 @@ struct Wanted {
 }
 
 /// 프록시 `vm`의 설정. 부하 분산기나 주소가 아직 없으면 `None`이다.
-fn wanted(vm: &Vm, lbs: &[LoadBalancer], vms: &[Vm], network: &ManagedNic) -> Option<Wanted> {
+fn wanted(
+    vm: &Vm,
+    lbs: &[LoadBalancer],
+    vms: &[Vm],
+    routers: &[Router],
+    network: &ManagedNic,
+) -> Option<Wanted> {
     let id = vm.spec.appliance?.load_balancer;
     let lb = lbs.iter().find(|lb| lb.id == id)?;
     let nic = vm.spec.nics.first()?;
@@ -56,7 +65,10 @@ fn wanted(vm: &Vm, lbs: &[LoadBalancer], vms: &[Vm], network: &ManagedNic) -> Op
         gateway,
         mtu: network.spec.mtu().unwrap_or(DEFAULT_MTU).into(),
     };
-    let config = haproxy_config(&lb.effective_spec(), |vm, mac| member_nic(vms, vm, mac));
+    let near = member_networks(routers, &lb.spec.network);
+    let config = haproxy_config(&lb.effective_spec(), |vm, mac| {
+        member_nic(vms, vm, mac).filter(|n| near.contains(n.network.as_str()))
+    });
     let revision = hex::encode(Sha256::digest(format!("{nic:?}\n{config}")));
     Some(Wanted {
         nic,
@@ -74,6 +86,8 @@ struct Last {
     silent: bool,
     /// 리더에 알릴 모습. 한 번도 답하지 않았으면 없다.
     report: Option<LbProxyReport>,
+    /// 마지막으로 알린 때
+    told: Option<Instant>,
 }
 
 /// 프록시의 답에서 리더에 알릴 모습을 만든다. 새 설정을 거절해도 옛 설정으로 돌고 있으면 준비된 것이다.
@@ -95,6 +109,10 @@ async fn sync(vm: Uuid, socket: PathBuf, want: Wanted, mut last: Last) -> (Uuid,
         let refused = refused.is_some_and(|(_, at, _)| at.elapsed() < RETRY);
         if status.revision.as_ref() == Some(&want.revision) || refused {
             return Ok(());
+        }
+        // 저장할 때 막지만, 최대 수를 낮춘 뒤에도 복제가 남아 있는 동안에는 넘을 수 있다.
+        if want.config.len() > MAX_CONFIG {
+            return Err(ProxyError::Refused("the configuration is too long".into()));
         }
         let apply = ProxyRequest::Apply {
             nic: want.nic,
@@ -125,11 +143,12 @@ async fn sync(vm: Uuid, socket: PathBuf, want: Wanted, mut last: Last) -> (Uuid,
     (vm, last)
 }
 
-/// 프록시의 모습이 바뀌었으면 VM 상태에 적는다. 그새 VM이 바뀌었으면 다음에 다시 한다.
-async fn tell(cluster: &Cluster, vm: &Vm, last: Option<&Last>) {
-    let Some(report) = last.and_then(|l| l.report.as_ref()) else {
+/// 프록시의 모습이 바뀌었으면 VM 상태에 적는다. 그새 VM이 바뀌었거나 정족수가 없으면 다음에 다시 한다.
+async fn tell(cluster: &Cluster, vm: &Vm, last: &mut Last) {
+    let Some(report) = &last.report else { return };
+    if last.told.is_some_and(|at| at.elapsed() < TELL) {
         return;
-    };
+    }
     if vm.status.phase != VmPhase::Running || vm.status.proxy.as_ref() == Some(report) {
         return;
     }
@@ -138,8 +157,12 @@ async fn tell(cluster: &Cluster, vm: &Vm, last: Option<&Last>) {
         ..vm.status.clone()
     };
     let write = cluster.update_status_checked::<VmSpec>(vm.id, vm.revision, &status);
-    if let Err(e) = write.await {
-        tracing::debug!(vm = %vm.id, error = %e, "cannot store the proxy's state; will retry");
+    match tokio::time::timeout(INTERVAL, write).await {
+        Ok(Ok(_)) => last.told = Some(Instant::now()),
+        Ok(Err(e)) => {
+            tracing::debug!(vm = %vm.id, error = %e, "cannot store the proxy's state; will retry");
+        }
+        Err(_) => tracing::debug!(vm = %vm.id, "storing the proxy's state timed out; will retry"),
     }
 }
 
@@ -150,20 +173,18 @@ pub async fn run(cluster: Arc<Cluster>, driver: Arc<QemuHypervisor>) {
     let mut state: HashMap<Uuid, Last> = HashMap::new();
     // 답이 늦는 프록시 하나가 다른 것을 막지 않는다. 한 프록시에는 한 번에 하나만 묻는다.
     let mut asking = tokio::task::JoinSet::new();
-    let mut busy = std::collections::HashSet::new();
+    let mut busy: HashMap<tokio::task::Id, Uuid> = HashMap::new();
     loop {
         interval.tick().await;
-        while let Some(done) = asking.try_join_next() {
+        while let Some(done) = asking.try_join_next_with_id() {
             match done {
-                Ok((vm, last)) => {
-                    busy.remove(&vm);
+                Ok((task, (vm, last))) => {
+                    busy.remove(&task);
                     state.insert(vm, last);
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e, "a load balancer proxy task failed");
-                    // 어느 프록시의 것인지 모른다. 모두 그만두고 다시 묻는다.
-                    busy.clear();
-                    asking = tokio::task::JoinSet::new();
+                    let vm = busy.remove(&e.id());
+                    tracing::warn!(?vm, error = %e, "a load balancer proxy task failed");
                 }
             }
         }
@@ -182,20 +203,28 @@ pub async fn run(cluster: Arc<Cluster>, driver: Arc<QemuHypervisor>) {
         let Ok((_, lbs)) = cluster.list::<LoadBalancerSpec>() else {
             continue;
         };
+        let Ok((_, routers)) = cluster.list::<RouterSpec>() else {
+            continue;
+        };
         for (vm, socket) in mine {
-            tell(&cluster, vm, state.get(&vm.id)).await;
-            if busy.contains(&vm.id) {
+            if busy.values().any(|id| *id == vm.id) {
                 continue;
             }
             let network = match managed_subnets(&cluster, &vm.spec.nics) {
                 Ok(n) => n.into_values().next(),
                 Err(_) => continue,
             };
-            let want = network.and_then(|n| wanted(vm, &lbs, &vms, &n));
+            let want = network.and_then(|n| wanted(vm, &lbs, &vms, &routers, &n));
             let Some(want) = want else { continue };
             let last = state.remove(&vm.id).unwrap_or_default();
-            busy.insert(vm.id);
-            asking.spawn(sync(vm.id, socket, want, last));
+            let (cluster, vm) = (cluster.clone(), vm.clone());
+            let id = vm.id;
+            let task = asking.spawn(async move {
+                let (id, mut last) = sync(id, socket, want, last).await;
+                tell(&cluster, &vm, &mut last).await;
+                (id, last)
+            });
+            busy.insert(task.id(), id);
         }
     }
 }
@@ -266,7 +295,7 @@ mod tests {
             routed,
         };
         let vms = [member, proxy.clone()];
-        let first = wanted(&proxy, &[lb.clone()], &vms, &net(true)).unwrap();
+        let first = wanted(&proxy, &[lb.clone()], &vms, &[], &net(true)).unwrap();
         assert_eq!(
             first.nic,
             ProxyNic {
@@ -279,17 +308,17 @@ mod tests {
         assert!(first.config.contains("server 10.0.0.1:8080 10.0.0.1:8080"));
 
         // 멤버나 게이트웨이가 바뀌면 다른 설정이다. 그대로면 같은 해시다.
-        let same = wanted(&proxy, &[lb.clone()], &vms, &net(true)).unwrap();
+        let same = wanted(&proxy, &[lb.clone()], &vms, &[], &net(true)).unwrap();
         assert_eq!(same, first);
-        let unrouted = wanted(&proxy, &[lb.clone()], &vms, &net(false)).unwrap();
+        let unrouted = wanted(&proxy, &[lb.clone()], &vms, &[], &net(false)).unwrap();
         assert_eq!(unrouted.nic.gateway, None);
         assert_ne!(unrouted.revision, first.revision);
         lb.spec.listeners[0].port = 81;
-        let moved = wanted(&proxy, &[lb.clone()], &vms, &net(true)).unwrap();
+        let moved = wanted(&proxy, &[lb.clone()], &vms, &[], &net(true)).unwrap();
         assert_ne!(moved.revision, first.revision);
 
         // 부하 분산기가 없어졌거나 보통 VM이면 보낼 것이 없다.
-        assert_eq!(wanted(&proxy, &[], &vms, &net(true)), None);
-        assert_eq!(wanted(&vms[0], &[lb], &vms, &net(true)), None);
+        assert_eq!(wanted(&proxy, &[], &vms, &[], &net(true)), None);
+        assert_eq!(wanted(&vms[0], &[lb], &vms, &[], &net(true)), None);
     }
 }

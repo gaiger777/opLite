@@ -554,4 +554,10 @@ fn proxies_only_listen_on_their_ports_and_only_reach_their_members() {
     open.extend(closed);
     assert_eq!(rows(&state), open);
     assert_eq!(rows(&want(&w, &vms, &[])), closed);
+
+    // 라우터에서 떼어 닿지 않는 네트워크의 NIC로는 열어 두지 않는다.
+    let mut apart = w;
+    apart.r1.spec.interfaces.retain(|i| i.network != "t2");
+    let state = want(&apart, &vms, std::slice::from_ref(&web));
+    assert!(!rows(&state).concat().contains("10.20.0.11"));
 }

@@ -1595,6 +1595,7 @@ fn check_target(
         Kind::Vm,
         &target.vm.to_string(),
     )?;
+    crate::lb_proxy::refuse_managed(vm)?;
     routable(world, network, vm, target.mac, &format!("VM {:?}", vm.name))
         .map_err(|reason| ApiError::conflict("fip_not_routable", reason))?;
     if let Some(other) = world.fips.iter().find(|f| {

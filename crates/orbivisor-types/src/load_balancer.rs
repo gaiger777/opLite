@@ -518,6 +518,18 @@ pub fn ip_port_mappings(
     out
 }
 
+/// 부하 분산기의 네트워크 `network`에서 닿는 네트워크: 자신과, 같은 라우터에 붙은 것. 다른 네트워크로 옮긴 NIC는 멤버로 치지 않는다.
+pub fn member_networks<'a>(
+    routers: &'a [crate::router::Router],
+    network: &'a str,
+) -> std::collections::BTreeSet<&'a str> {
+    let names = |r: &'a crate::router::Router| r.spec.interfaces.iter().map(|i| i.network.as_str());
+    let router = routers.iter().find(|r| names(r).any(|n| n == network));
+    (router.into_iter().flat_map(names))
+        .chain([network])
+        .collect()
+}
+
 /// 멤버로 고른 VM NIC의 IPv4 주소와 네트워크
 pub fn member_nic(vms: &[crate::vm::Vm], vm: Uuid, mac: MacAddr) -> Option<MemberNic> {
     let v = vms.iter().find(|v| v.id == vm)?;

@@ -68,6 +68,7 @@
       "tooManyHosts": "Use at most 16 hosts per rule.",
       "host": "Use a host name, such as www.example.com or *.example.com.",
       "path": "Use a path starting with /, with letters, digits and -._~%/@:+= only, up to 256 characters.",
+      "pathForm": "Write the path decoded, without %, // or . and .. segments.",
       "rules": "Use at most 32 rules per listener."
     }
   }

@@ -441,6 +441,25 @@ async fn provider_networks_routers_and_floating_ips() {
         )
         .await;
     code(status, &body, StatusCode::CONFLICT, "fip_not_routable");
+    // 부하 분산 프록시(계획 178)에는 붙이지 않는다.
+    let id: uuid::Uuid = web_id.parse().unwrap();
+    let mut proxy = env.cluster.get::<VmSpec>(id).unwrap().unwrap();
+    (proxy.id, proxy.name) = (uuid::Uuid::now_v7(), "px".into());
+    proxy.spec.appliance = Some(orbivisor_types::lb_proxy::VmAppliance { load_balancer: id });
+    let mac = "52:54:00:00:0f:01";
+    proxy.spec.nics.truncate(1);
+    proxy.spec.nics[0].mac = Some(mac.parse().unwrap());
+    proxy.spec.nics[0].ips.clear();
+    proxy.spec.disks.clear();
+    env.cluster.create(&proxy).await.unwrap();
+    let (status, body) = admin
+        .post(
+            "/floating-ips",
+            json!({ "name": "f2", "spec": { "network": "ext", "target": { "vm": proxy.id, "mac": mac } } }),
+        )
+        .await;
+    code(status, &body, StatusCode::CONFLICT, "managed_vm");
+    env.cluster.delete::<VmSpec>(proxy.id, None).await.unwrap();
     // 공급자가 아닌 네트워크·IPv6 주소·쓰인 주소
     for (spec, want) in [
         (json!({ "network": "t1" }), StatusCode::BAD_REQUEST),

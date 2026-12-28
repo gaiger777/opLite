@@ -25,7 +25,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use orbivisor_driver::ovn::ovsdb::{cond, map_value, named_uuid, set_value, uuid_value};
 use orbivisor_types::flow::{LogTag, RuleRef, Verdict, group_prefix};
 use orbivisor_types::flow_watch::LogPolicy;
-use orbivisor_types::load_balancer::{LoadBalancer, member_nic};
+use orbivisor_types::load_balancer::{LoadBalancer, member_networks, member_nic};
+use orbivisor_types::router::Router;
 use orbivisor_types::security_group::{
     Action, Direction, GroupMembers, NicPolicy, Protocol, Rule, RuleOrigin, SecurityGroup,
 };
@@ -365,22 +366,25 @@ pub fn proxy_key(lb: uuid::Uuid) -> String {
 
 /// 프록시 NIC의 시스템 규칙: 들어오는 것은 리스너 포트의 TCP만(앞단의 건강 검사도 같은 포트다), 나가는 것은 멤버의
 /// 주소·포트만. 나머지 IP는 두 쪽 모두 막는다. 부하 분산기가 없어졌으면(`None`) 모두 막는다. 멤버의 주소는 HAProxy 설정과
-/// 같은 함수([`member_nic`])로 찾는다.
+/// 같은 함수([`member_nic`]·[`member_networks`])로 찾는다.
 pub fn proxy_group(
     tag: &str,
     id: uuid::Uuid,
     lb: Option<&LoadBalancer>,
     vms: &[Vm],
+    routers: &[Router],
 ) -> PortGroupRow {
     let name = port_group_name(tag, &proxy_key(id));
     let mut listen = BTreeSet::new();
     // 포트 → 그 포트로 받는 멤버의 주소
     let mut members: BTreeMap<u16, BTreeSet<Ipv4Addr>> = BTreeMap::new();
     if let Some(lb) = lb {
+        let near = member_networks(routers, &lb.spec.network);
         for l in &lb.effective_spec().listeners {
             listen.insert(l.port);
             for m in l.all_members() {
                 let nic = m.nic().and_then(|(vm, mac)| member_nic(vms, vm, mac));
+                let nic = nic.filter(|n| near.contains(n.network.as_str()));
                 if let Some(ip) = m.ip.or(nic.map(|n| n.ip)) {
                     members.entry(m.port).or_default().insert(ip);
                 }

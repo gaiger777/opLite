@@ -339,6 +339,8 @@ function validHost(host: string): boolean {
 
 /** 서버의 `valid_path` */
 const validPath = (path: string) => /^\/[\w.~%/@:+=-]{0,255}$/.test(path);
+/** 서버의 `decoded_path` — 규칙은 푼 경로와 견준다 */
+const decodedPath = (path: string) => !/%|\/\/|\/\.\.?(\/|$)/.test(path);
 
 function checkRule(r: RuleRow, at: string, errors: Record<string, string>): LbHttpRule {
   const hosts = r.hosts.split(/[\s,]+/).filter((h) => h !== "");
@@ -350,8 +352,8 @@ function checkRule(r: RuleRow, at: string, errors: Record<string, string>): LbHt
   } else if (!hosts.every(validHost)) {
     errors[`${at}.hosts`] = "lbProxy.errors.host";
   }
-  if (path !== "" && !validPath(path)) {
-    errors[`${at}.path`] = "lbProxy.errors.path";
+  if (path !== "" && !(validPath(path) && decodedPath(path))) {
+    errors[`${at}.path`] = validPath(path) ? "lbProxy.errors.pathForm" : "lbProxy.errors.path";
   }
   const members = checkMembers(r.members, at, errors);
   return {

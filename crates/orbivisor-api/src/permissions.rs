@@ -997,6 +997,11 @@ pub async fn create_grant(
     let (privileges, role_name) = role_set(&state, &spec.role)?;
     let who = principal_name(&state, &spec.principal)?;
     check_delegation(&state, &principal, &spec.target, spec.propagate, privileges)?;
+    if let GrantTarget::Object { kind: Kind::Vm, id } = spec.target
+        && let Some(vm) = state.cluster.get::<VmSpec>(id)?
+    {
+        crate::lb_proxy::refuse_managed(&vm)?;
+    }
     if state.cluster.list::<GrantSpec>()?.1.len() >= MAX_GRANTS {
         return Err(ApiError::conflict(
             "too_many_grants",

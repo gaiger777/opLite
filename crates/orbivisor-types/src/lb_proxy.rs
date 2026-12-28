@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::load_balancer::{
-    LbHealth, LbListener, LbMember, LbProtocol, LoadBalancer, LoadBalancerSpec, MemberNic,
-    member_addrs,
+    LbHealth, LbListener, LbMember, LbProtocol, LoadBalancer, LoadBalancerSpec, MAX_MEMBERS,
+    MemberNic, member_addrs,
 };
 use crate::vm::MacAddr;
 
@@ -26,9 +26,9 @@ pub const MAX_PROXY_MEMORY_MIB: u32 = 8192;
 /// 리스너 하나의 규칙 수, 규칙 하나의 호스트 수
 pub const MAX_RULES: usize = 32;
 pub const MAX_HOSTS: usize = 16;
-/// 부하 분산기 하나의 규칙에 든 멤버의 합(HAProxy 설정과 통계의 크기를 묶는다)
+/// 부하 분산기 하나의 규칙에 든 멤버의 합. 자동 확장이 붙일 수 있는 복제까지 센다(HAProxy 설정과 통계의 크기를 묶는다).
 pub const MAX_RULE_MEMBERS: usize = 1024;
-/// 설정의 길이 상한. 프록시가 받는 480KiB보다 작게 두어 자동 확장의 복제가 들 자리를 남긴다.
+/// 자동 확장의 복제가 모두 붙었을 때의 설정 길이 상한(프록시는 480KiB까지 받는다)
 pub const MAX_CONFIG: usize = 256 << 10;
 /// 경로의 길이 상한
 pub const MAX_PATH: usize = 256;
@@ -86,7 +86,8 @@ pub struct LbHttpRule {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub hosts: Vec<String>,
-    /// 이 경로와 그 아래(`/api`는 `/api`·`/api/x`에 맞고 `/apix`에는 맞지 않는다)
+    /// 이 경로와 그 아래(`/api`는 `/api`·`/api/x`에 맞고 `/apix`에는 맞지 않는다). 요청의 `%61` 같은 표기는 풀고 이어진 `/`는 하나로
+    /// 보므로, 여기에는 `%`·`//`·`.`이나 `..`뿐인 마디를 쓸 수 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub path_prefix: Option<String>,
@@ -193,6 +194,8 @@ pub enum LbProxyError {
         "{0:?} is not a path: start with /, use letters, digits and -._~%/@:+= only, at most {MAX_PATH} characters"
     )]
     Path(String),
+    #[error("path_prefix {0:?}: write it decoded, without %, // or . and .. segments")]
+    PathForm(String),
 }
 
 /// 호스트 이름이거나 `*.` 뒤의 호스트 이름
@@ -218,6 +221,29 @@ fn valid_path(path: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-._~%/@:+=".contains(&b))
 }
 
+/// 요청의 경로를 푼 꼴([`haproxy_config`])과 견줄 수 있는 경로
+fn decoded_path(path: &str) -> bool {
+    !path.contains('%') && !path.contains("//") && !path.split('/').any(|s| s == "." || s == "..")
+}
+
+/// 자동 확장이 복제를 가장 많이 붙였을 때의 스펙(수와 길이만 맞다). [`LoadBalancer::effective_spec`]처럼 목록마다 원본의 NIC를
+/// 복제 수만큼 더한다.
+fn fully_scaled(spec: &LoadBalancerSpec) -> Cow<'_, LoadBalancerSpec> {
+    let Some(a) = &spec.autoscale else {
+        return Cow::Borrowed(spec);
+    };
+    let mut spec = spec.clone();
+    for members in (spec.listeners.iter_mut()).flat_map(LbListener::member_lists_mut) {
+        let source = |m: &&LbMember| m.nic().is_some_and(|(vm, _)| vm == a.source);
+        let clones: Vec<LbMember> = members.iter().filter(source).copied().collect();
+        for _ in 0..a.max_clones {
+            members.extend(&clones);
+        }
+        members.truncate(MAX_MEMBERS);
+    }
+    Cow::Owned(spec)
+}
+
 impl LbProxy {
     fn validate(&self) -> Result<(), LbProxyError> {
         if !(MIN_PROXIES..=MAX_PROXIES).contains(&self.count) {
@@ -237,7 +263,6 @@ pub(crate) fn validate(spec: &LoadBalancerSpec) -> Result<(), LbProxyError> {
     if let Some(p) = &spec.proxy {
         p.validate()?;
     }
-    let mut rule_members = 0;
     for l in &spec.listeners {
         let (proto, port) = (l.protocol, l.port);
         let http_path = l.health.as_ref().and_then(|h| h.http_path.as_ref());
@@ -261,24 +286,39 @@ pub(crate) fn validate(spec: &LoadBalancerSpec) -> Result<(), LbProxyError> {
             if let Some(h) = r.hosts.iter().find(|h| !valid_host(h)) {
                 return Err(LbProxyError::Host(h.clone()));
             }
-            rule_members += r.members.len();
+        }
+        let mut prefixes = rules.iter().filter_map(|r| r.path_prefix.as_ref());
+        if let Some(p) = prefixes.find(|p| valid_path(p) && !decoded_path(p)) {
+            return Err(LbProxyError::PathForm(p.clone()));
         }
         let paths = rules.iter().filter_map(|r| r.path_prefix.as_ref());
         if let Some(p) = paths.chain(http_path).find(|p| !valid_path(p)) {
             return Err(LbProxyError::Path(p.clone()));
         }
     }
-    if rule_members > MAX_RULE_MEMBERS {
+    if spec.proxy.is_none() {
+        return Ok(());
+    }
+    let spec = fully_scaled(spec);
+    let rules = (spec.listeners.iter()).flat_map(|l| l.http.iter().flat_map(|h| &h.rules));
+    if rules.map(|r| r.members.len()).sum::<usize>() > MAX_RULE_MEMBERS {
         return Err(LbProxyError::TooManyRuleMembers);
     }
-    // 주소를 가장 긴 글로 센다.
+    // 멤버마다 다른 주소를 가장 긴 글로 센다.
+    let seen = std::cell::Cell::new(0u32);
     let longest = |_, _| {
+        let n = seen.replace(seen.get() + 1);
         Some(MemberNic {
-            ip: std::net::Ipv4Addr::BROADCAST,
+            ip: std::net::Ipv4Addr::new(
+                255,
+                255,
+                100 + (n / 100 % 100) as u8,
+                100 + (n % 100) as u8,
+            ),
             network: String::new(),
         })
     };
-    if spec.proxy.is_some() && haproxy_config(spec, longest).len() > MAX_CONFIG {
+    if haproxy_config(&spec, longest).len() > MAX_CONFIG {
         return Err(LbProxyError::TooLong);
     }
     Ok(())
@@ -373,6 +413,17 @@ pub fn haproxy_config(
         } else {
             out += "  mode tcp\n  option clitcpka\n  timeout client 1h\n";
         }
+        // 같은 곳을 다르게 적은 요청이 규칙을 비켜 가지 않게 푼 꼴로 견준다. 멤버에는 온 그대로 보내므로, 풀 수 없거나 `..`이 있어
+        // 멤버가 다르게 읽을 수 있는 경로는 거절한다.
+        if rules.iter().any(|r| !r.hosts.is_empty()) {
+            out += "  http-request set-var(txn.host) req.hdr(host),host_only,lower,rtrim(.)\n";
+        }
+        if rules.iter().any(|r| r.path_prefix.is_some()) {
+            out += "  http-request set-var(txn.path) path,url_dec,regsub(/+,/,g)
+  http-request deny deny_status 400 unless { var(txn.path) -m found }
+  http-request deny deny_status 400 if { var(txn.path) -m reg /[.][.]?(/|$) }
+";
+        }
         for (i, r) in rules.iter().enumerate() {
             let rule = format!("{name}-r{i}");
             let mut when = String::new();
@@ -383,10 +434,7 @@ pub fn haproxy_config(
                     Some(end) => ("end", end),
                     None => ("str", h.as_str()),
                 };
-                let _ = writeln!(
-                    out,
-                    "  acl {rule}-host req.hdr(host),host_only,lower -m {how} {h}"
-                );
+                let _ = writeln!(out, "  acl {rule}-host var(txn.host) -m {how} {h}");
             }
             if !r.hosts.is_empty() {
                 let _ = write!(when, " {rule}-host");
@@ -394,9 +442,9 @@ pub fn haproxy_config(
             if let Some(p) = &r.path_prefix {
                 let p = p.trim_end_matches('/');
                 if !p.is_empty() {
-                    let _ = writeln!(out, "  acl {rule}-path path -m str {p}");
+                    let _ = writeln!(out, "  acl {rule}-path var(txn.path) -m str {p}");
                 }
-                let _ = writeln!(out, "  acl {rule}-path path -m beg {p}/");
+                let _ = writeln!(out, "  acl {rule}-path var(txn.path) -m beg {p}/");
                 let _ = write!(when, " {rule}-path");
             }
             let _ = writeln!(out, "  use_backend {rule} if{when}");
@@ -563,6 +611,37 @@ mod tests {
             s.listeners[0].health.as_mut().unwrap().http_path = Some(path.into());
             assert!(s.validate().is_err(), "{path:?}");
         }
+        // 푼 요청과 견주므로 맞을 수 없는 꼴
+        for path in ["/%61", "//a", "/a//", "/a/../b", "/.", "/a/."] {
+            let form = LbProxyError::PathForm(path.into());
+            assert_eq!(with("a", path), Err(form.into()));
+        }
+        assert_eq!(with("a", "/.well-known/a..b/"), Ok(()));
+    }
+
+    /// 지금은 작아도 자동 확장이 복제를 다 붙이면 프록시가 받지 못할 스펙은 처음부터 거절한다.
+    #[test]
+    fn the_clones_that_autoscale_may_add_are_counted() {
+        let mut s = web(true);
+        let source = s.listeners[0].members[0];
+        let http = s.listeners[0].http.as_mut().unwrap();
+        http.rules[1].members = vec![source];
+        http.rules = vec![http.rules[1].clone(); MAX_RULES];
+        assert_eq!(s.validate(), Ok(()));
+        let scaled = |max: u8| {
+            let mut s = s.clone();
+            s.autoscale =
+                Some(serde_json::from_value(json!({ "source": VM1, "max_clones": max })).unwrap());
+            s
+        };
+        assert_eq!(scaled(31).validate(), Ok(()));
+        let over = scaled(32);
+        assert_eq!(
+            over.validate(),
+            Err(LbProxyError::TooManyRuleMembers.into())
+        );
+        assert_eq!(fully_scaled(&over).listeners[0].members.len(), 33);
+        assert_eq!(fully_scaled(&over).listeners[1], over.listeners[1]);
     }
 
     #[test]
@@ -708,12 +787,16 @@ frontend tcp-80
   http-request del-header Forwarded
   http-request set-header X-Forwarded-For %[src]
   http-request set-header X-Forwarded-Proto http
-  acl tcp-80-r0-host req.hdr(host),host_only,lower -m str api.example.com
-  acl tcp-80-r0-host req.hdr(host),host_only,lower -m end .api.example.com
-  acl tcp-80-r0-path path -m str /v1
-  acl tcp-80-r0-path path -m beg /v1/
+  http-request set-var(txn.host) req.hdr(host),host_only,lower,rtrim(.)
+  http-request set-var(txn.path) path,url_dec,regsub(/+,/,g)
+  http-request deny deny_status 400 unless { var(txn.path) -m found }
+  http-request deny deny_status 400 if { var(txn.path) -m reg /[.][.]?(/|$) }
+  acl tcp-80-r0-host var(txn.host) -m str api.example.com
+  acl tcp-80-r0-host var(txn.host) -m end .api.example.com
+  acl tcp-80-r0-path var(txn.path) -m str /v1
+  acl tcp-80-r0-path var(txn.path) -m beg /v1/
   use_backend tcp-80-r0 if tcp-80-r0-host tcp-80-r0-path
-  acl tcp-80-r1-path path -m beg /
+  acl tcp-80-r1-path var(txn.path) -m beg /
   use_backend tcp-80-r1 if tcp-80-r1-path
   default_backend tcp-80
 
