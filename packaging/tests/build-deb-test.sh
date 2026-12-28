@@ -160,6 +160,7 @@ fi
 # md5sums에는 파일만(링크는 dpkg --verify가 보지 않는다)
 if [ "$(awk '{ print $2 }' "$T/DEBIAN/md5sums")" = "usr/bin/orbivisorctl
 usr/bin/orbivisord
+usr/lib/sysctl.d/60-orbivisor.conf
 usr/lib/systemd/system/orbivisord.service
 usr/share/doc/orbivisor/copyright
 usr/share/orbivisor/orbivisord.toml.example
