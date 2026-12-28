@@ -28,6 +28,8 @@ pub const MAX_RULES: usize = 32;
 pub const MAX_HOSTS: usize = 16;
 /// 부하 분산기 하나의 규칙에 든 멤버의 합(HAProxy 설정과 통계의 크기를 묶는다)
 pub const MAX_RULE_MEMBERS: usize = 1024;
+/// 설정의 길이 상한. 프록시가 받는 480KiB보다 작게 두어 자동 확장의 복제가 들 자리를 남긴다.
+pub const MAX_CONFIG: usize = 256 << 10;
 /// 경로의 길이 상한
 pub const MAX_PATH: usize = 256;
 
@@ -94,6 +96,15 @@ pub struct LbHttpRule {
     pub members: Vec<LbMember>,
 }
 
+/// 시스템이 만들고 지우는 VM. 사람은 고칠 수 없다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VmAppliance {
+    /// 이 부하 분산기의 프록시다.
+    pub load_balancer: Uuid,
+}
+
 /// 프록시들의 지금 모습(리더만 쓴다)
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -147,6 +158,8 @@ pub enum LbProxyError {
     TooManyRules(LbProtocol, u16),
     #[error("the HTTP rules can have at most {MAX_RULE_MEMBERS} members in total")]
     TooManyRuleMembers,
+    #[error("the HTTP rules are too long; use fewer or shorter hosts and paths")]
+    TooLong,
     #[error("listener {0}/{1}, rule {2}: give hosts (at most {MAX_HOSTS}), path_prefix or both")]
     RuleMatch(LbProtocol, u16, usize),
     #[error("{0:?} is not a host name (example: www.example.com or *.example.com)")]
@@ -232,6 +245,16 @@ pub(crate) fn validate(spec: &LoadBalancerSpec) -> Result<(), LbProxyError> {
     }
     if rule_members > MAX_RULE_MEMBERS {
         return Err(LbProxyError::TooManyRuleMembers);
+    }
+    // 주소를 가장 긴 글로 센다.
+    let longest = |_, _| {
+        Some(MemberNic {
+            ip: std::net::Ipv4Addr::BROADCAST,
+            network: String::new(),
+        })
+    };
+    if spec.proxy.is_some() && haproxy_config(spec, longest).len() > MAX_CONFIG {
+        return Err(LbProxyError::TooLong);
     }
     Ok(())
 }
@@ -568,6 +591,25 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    /// 칸마다의 한도 안이어도 모두 채우면 프록시가 받는 크기를 넘는다.
+    #[test]
+    fn a_config_the_proxy_could_not_take_is_refused() {
+        let mut s = web(true);
+        let host = ["a".repeat(63), "b".repeat(63), "c".repeat(63)].join(".");
+        let rules = &mut s.listeners[0].http.as_mut().unwrap().rules;
+        *rules = vec![rules[1].clone(); MAX_RULES];
+        for r in rules.iter_mut() {
+            r.hosts = vec![host.clone(); MAX_HOSTS];
+        }
+        assert_eq!(s.validate(), Ok(()));
+        for port in [81, 82] {
+            let mut l = s.listeners[0].clone();
+            l.port = port;
+            s.listeners.push(l);
+        }
+        assert_eq!(s.validate(), Err(LbProxyError::TooLong.into()));
     }
 
     /// 프록시가 준비되기 전에는 규칙이 있는 리스너만 닫고, 준비된 뒤에는 멤버가 붙어 있는 프록시들이다.

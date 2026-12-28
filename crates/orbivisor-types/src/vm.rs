@@ -168,6 +168,10 @@ pub struct VmSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub ft: Option<crate::ft::VmFt>,
+    /// 부하 분산기가 만들고 지우는 프록시 VM(계획 178-2). 서버만 적는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `lb-proxy` 뒤).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub appliance: Option<crate::lb_proxy::VmAppliance>,
 }
 
 /// VM의 게스트 OS(장치를 고르는 데 쓴다 — [`VmSpec::guest_os`])

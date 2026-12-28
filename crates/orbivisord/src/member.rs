@@ -354,6 +354,7 @@ struct Services {
     metrics: MetricsSampler,
     /// 부하 분산기 측정(계획 178)
     lb_metrics: JoinHandle<()>,
+    lb_proxy: Option<JoinHandle<()>>,
     /// VM 사용량 계량기의 주기 일(계획 87-3 — 닫기·체크포인트·`Meter` 내기)
     metering: crate::metering::MeteringLoop,
     /// 이 노드의 하드웨어를 읽어 노드 상태에 요약을 쓴다(계획 82, Linux가 아니면 없다).
@@ -455,6 +456,9 @@ impl Services {
         self.volume_usage.shutdown().await;
         self.metrics.shutdown().await;
         self.lb_metrics.abort();
+        if let Some(t) = &self.lb_proxy {
+            t.abort();
+        }
         if let Some(hardware) = self.hardware {
             hardware.shutdown().await;
         }
@@ -1155,6 +1159,7 @@ impl Member {
             cluster.clone(),
             config.data_dir.join(UPDATES_DIR),
         ));
+        let proxy_driver = ft_driver.clone();
         let ft = ft_driver
             .map(|hv| Arc::new(FtManager::new(cluster.clone(), hv).with_room(incoming.clone())));
         let mut service = PeerService::new(cluster.clone(), Some(hv.clone()))
@@ -1572,6 +1577,11 @@ impl Member {
         });
         let lb_metrics = on(&rt.work, || {
             tokio::spawn(crate::metrics::lb::run(cluster.clone(), history.clone()))
+        });
+        let lb_proxy = proxy_driver.map(|driver| {
+            on(&rt.work, || {
+                tokio::spawn(crate::lb_proxy::run(cluster.clone(), driver))
+            })
         });
         let metering = on(&rt.work, || {
             crate::metering::MeteringLoop::spawn(meter_collector.clone(), cluster.clone())
@@ -2041,6 +2051,7 @@ impl Member {
                 volume_usage,
                 metrics,
                 lb_metrics,
+                lb_proxy,
                 metering,
                 hardware,
                 gpu,

@@ -43,6 +43,7 @@ mod hardware;
 mod host;
 mod join;
 mod layout;
+mod lb_proxy;
 mod local_state;
 mod lockdown;
 mod member;

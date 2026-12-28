@@ -727,8 +727,14 @@ impl QemuHypervisor {
         self
     }
 
-    /// 강한 격리 컨테이너의 커널. 켤 때마다 manifest의 해시로 확인한다.
-    async fn box_image(&self) -> Result<BoxImage, DriverError> {
+    /// 돌고 있는 부하 분산 프록시(계획 178-2)의 에이전트 소켓([`crate::lb_proxy::ask`])
+    pub fn proxy_socket(&self, id: Uuid) -> Result<PathBuf, DriverError> {
+        let handle = self.handle(id).ok_or(DriverError::NotRunning(id))?;
+        Ok(handle.paths.proxy_socket.clone())
+    }
+
+    /// 강한 격리 컨테이너나 프록시(`proxy`)의 커널. 켤 때마다 manifest의 해시로 확인한다.
+    async fn box_image(&self, proxy: bool) -> Result<BoxImage, DriverError> {
         let dir = self.images.clone();
         let dir =
             dir.ok_or_else(|| DriverError::StartFailed("no helper image is set up".into()))?;
@@ -745,15 +751,18 @@ impl QemuHypervisor {
         .await
         .map_err(std::io::Error::other)?
         .map_err(DriverError::StartFailed)?;
-        if !image.boxed {
-            return Err(DriverError::StartFailed(
-                "the helper image cannot start containers; install the image of this version"
-                    .into(),
-            ));
-        }
+        let initrd = match proxy {
+            true => image.proxy.ok_or("load balancer proxies"),
+            false if image.boxed => Ok(image.initrd),
+            false => Err("containers"),
+        };
         Ok(BoxImage {
             kernel: image.kernel,
-            initrd: image.initrd,
+            initrd: initrd.map_err(|what| {
+                DriverError::StartFailed(format!(
+                    "the helper image cannot start {what}; install the image of this version"
+                ))
+            })?,
         })
     }
 
@@ -896,7 +905,7 @@ impl QemuHypervisor {
             )));
         }
         let box_image = match vm.kernel_boot() {
-            true => Some(self.box_image().await?),
+            true => Some(self.box_image(vm.appliance.is_some()).await?),
             false => None,
         };
         // 배치가 이미 보지만, 그 뒤 꾸러미나 KVM이 없어졌을 수 있다. 일반 QEMU로 대신 켜지 않는다.
@@ -965,6 +974,7 @@ impl QemuHypervisor {
             &paths.vnc_socket,
             &paths.serial_socket,
             &paths.qga_socket,
+            &paths.proxy_socket,
         ] {
             remove_if_exists(sock)?;
         }
@@ -6911,6 +6921,7 @@ mod tests {
             confidential: None,
             container: None,
             ft: None,
+            appliance: None,
         }
     }
 
@@ -7097,6 +7108,21 @@ mod tests {
         manifest(1);
         let args = failure(hv(true).await).await;
         assert!(args.contains("opl.box=1"), "{args}");
+        // 프록시는 자기 initramfs가 있는 이미지여야 한다(계획 178-2).
+        assert_eq!(
+            orbivisor_qemu::PROXY_PORT,
+            orbivisor_restore::proxy::PORT_NAME
+        );
+        let mut proxy = vm.clone();
+        proxy.container = None;
+        proxy.appliance = Some(orbivisor_types::lb_proxy::VmAppliance {
+            load_balancer: Uuid::nil(),
+        });
+        let why = match hv(true).await.start(&proxy, None).await.unwrap_err() {
+            DriverError::StartFailed(why) => why,
+            other => panic!("unexpected error: {other:?}"),
+        };
+        assert!(why.contains("cannot start load balancer proxies"), "{why}");
         // KVM이 없어진 노드: 흉내 내도록 허락하지 않았으면 켜지 않는다.
         let strict = QemuHypervisor::new(config(tmp.path(), fake.clone())).await;
         let strict = strict.unwrap().with_images(images.clone(), false);

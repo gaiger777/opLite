@@ -581,6 +581,7 @@ mod tests {
                 confidential: None,
                 container: None,
                 ft: None,
+                appliance: None,
             };
             let mut v: Vm = Resource::new("v", spec);
             v.status.phase = phase;

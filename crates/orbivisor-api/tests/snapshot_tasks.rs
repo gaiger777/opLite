@@ -1113,6 +1113,7 @@ async fn running_block_vm(env: &Env, admin: &Client, name: &str, disks: &[&str])
         confidential: None,
         container: None,
         ft: None,
+        appliance: None,
     };
     env.hv.start(&runtime, None).await.unwrap();
     let mut spec = current.spec.clone();

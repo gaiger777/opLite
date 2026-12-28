@@ -110,6 +110,7 @@ fn spec(disks: Vec<RuntimeDisk>) -> VmRuntimeSpec {
         confidential: None,
         container: None,
         ft: None,
+        appliance: None,
     }
 }
 

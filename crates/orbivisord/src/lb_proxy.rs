@@ -1,0 +1,239 @@
+//! 이 노드에서 도는 부하 분산 프록시 VM(계획 178-2)에 HAProxy 설정을 넣는다. 노드마다 자기 상태 사본에서 설정을 만드므로 리더가
+//! 없어도 돈다. 프록시가 말하는 `revision`이 지금 설정의 해시와 다르면(새로 켜졌거나 설정이 바뀌었으면) 보낸다.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use orbivisor_cluster::Cluster;
+use orbivisor_driver::QemuHypervisor;
+use orbivisor_driver::lb_proxy::{ProxyError, ask};
+use orbivisor_reconciler::resolve::managed_subnets;
+use orbivisor_restore::proxy::{ProxyNic, ProxyRequest};
+use orbivisor_types::cloud_init::ManagedNic;
+use orbivisor_types::lb_proxy::haproxy_config;
+use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec};
+use orbivisor_types::vm::{Vm, VmSpec};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::metrics::lb::member_nic;
+
+/// 에이전트는 끊긴 것을 1초 안에 알아챈다. 다시 붙기까지 그보다 길게 둔다.
+const INTERVAL: Duration = Duration::from_secs(2);
+/// 설정을 확인하고 다시 읽는 데 드는 시간까지
+const TIMEOUT: Duration = Duration::from_secs(20);
+/// 거절한 설정을 다시 보내기까지
+const RETRY: Duration = Duration::from_secs(60);
+/// 네트워크에 MTU가 없을 때(브리지)
+const DEFAULT_MTU: u16 = 1500;
+
+/// 프록시에 보낼 것
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Wanted {
+    nic: ProxyNic,
+    revision: String,
+    config: String,
+}
+
+/// 프록시 `vm`의 설정. 부하 분산기나 주소가 아직 없으면 `None`이다.
+fn wanted(vm: &Vm, lbs: &[LoadBalancer], vms: &[Vm], network: &ManagedNic) -> Option<Wanted> {
+    let id = vm.spec.appliance?.load_balancer;
+    let lb = lbs.iter().find(|lb| lb.id == id)?;
+    let nic = vm.spec.nics.first()?;
+    let (address, subnet) = nic.ips.iter().find_map(|ip| {
+        let IpAddr::V4(v4) = ip else { return None };
+        let subnet = network.spec.subnets.iter().find(|s| s.cidr.contains(*ip))?;
+        Some((*v4, subnet))
+    })?;
+    let gateway = match network.spec.advertised_gateway(subnet, network.routed) {
+        Some(IpAddr::V4(v4)) => Some(v4),
+        _ => None,
+    };
+    let nic = ProxyNic {
+        address,
+        prefix: subnet.cidr.prefix,
+        gateway,
+        mtu: network.spec.mtu().unwrap_or(DEFAULT_MTU).into(),
+    };
+    let config = haproxy_config(&lb.effective_spec(), |vm, mac| member_nic(vms, vm, mac));
+    let revision = hex::encode(Sha256::digest(format!("{nic:?}\n{config}")));
+    Some(Wanted {
+        nic,
+        revision,
+        config,
+    })
+}
+
+/// 프록시 하나에 마지막으로 한 일
+#[derive(Debug, Default)]
+struct Last {
+    /// 거절된 설정과 그때
+    refused: Option<(String, Instant)>,
+    /// 답이 없다고 이미 적었다.
+    silent: bool,
+}
+
+async fn sync(vm: Uuid, socket: PathBuf, want: Wanted, mut last: Last) -> (Uuid, Last) {
+    let result = async {
+        let (status, _) = ask(&socket, &ProxyRequest::Status, TIMEOUT).await?;
+        let refused = (last.refused.as_ref())
+            .is_some_and(|(r, at)| *r == want.revision && at.elapsed() < RETRY);
+        if status.revision.as_ref() == Some(&want.revision) || refused {
+            return Ok(());
+        }
+        let apply = ProxyRequest::Apply {
+            nic: want.nic,
+            revision: want.revision.clone(),
+            config: want.config,
+        };
+        ask(&socket, &apply, TIMEOUT).await?;
+        tracing::info!(%vm, revision = &want.revision[..12], "configured the load balancer proxy");
+        Ok(())
+    };
+    match result.await {
+        Ok(()) => last.silent = false,
+        Err(ProxyError::Refused(why)) => {
+            tracing::warn!(%vm, %why, "the load balancer proxy refused its configuration and keeps the old one");
+            last.refused = Some((want.revision, Instant::now()));
+            last.silent = false;
+        }
+        // 켜지는 동안에는 답이 없다. 한 번만 적는다.
+        Err(e @ ProxyError::NoAnswer(_)) => {
+            if !std::mem::replace(&mut last.silent, true) {
+                tracing::info!(%vm, error = %e, "waiting for the load balancer proxy");
+            }
+        }
+    }
+    (vm, last)
+}
+
+/// 끝나지 않으므로 부른 쪽이 멈춘다.
+pub async fn run(cluster: Arc<Cluster>, driver: Arc<QemuHypervisor>) {
+    let mut interval = tokio::time::interval(INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut state: HashMap<Uuid, Last> = HashMap::new();
+    // 답이 늦는 프록시 하나가 다른 것을 막지 않는다. 한 프록시에는 한 번에 하나만 묻는다.
+    let mut asking = tokio::task::JoinSet::new();
+    let mut busy = std::collections::HashSet::new();
+    loop {
+        interval.tick().await;
+        while let Some(done) = asking.try_join_next() {
+            match done {
+                Ok((vm, last)) => {
+                    busy.remove(&vm);
+                    state.insert(vm, last);
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "a load balancer proxy task failed");
+                    // 어느 프록시의 것인지 모른다. 모두 그만두고 다시 묻는다.
+                    busy.clear();
+                    asking = tokio::task::JoinSet::new();
+                }
+            }
+        }
+        let Ok((_, vms)) = cluster.list::<VmSpec>() else {
+            continue;
+        };
+        let mine: Vec<_> = vms
+            .iter()
+            .filter(|vm| vm.spec.appliance.is_some())
+            .filter_map(|vm| Some((vm, driver.proxy_socket(vm.id).ok()?)))
+            .collect();
+        state.retain(|id, _| mine.iter().any(|(vm, _)| vm.id == *id));
+        if mine.is_empty() {
+            continue;
+        }
+        let Ok((_, lbs)) = cluster.list::<LoadBalancerSpec>() else {
+            continue;
+        };
+        for (vm, socket) in mine {
+            if busy.contains(&vm.id) {
+                continue;
+            }
+            let network = match managed_subnets(&cluster, &vm.spec.nics) {
+                Ok(n) => n.into_values().next(),
+                Err(_) => continue,
+            };
+            let want = network.and_then(|n| wanted(vm, &lbs, &vms, &n));
+            let Some(want) = want else { continue };
+            let last = state.remove(&vm.id).unwrap_or_default();
+            busy.insert(vm.id);
+            asking.spawn(sync(vm.id, socket, want, last));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use orbivisor_types::resource::Resource;
+    use serde_json::json;
+
+    use super::*;
+
+    fn vm(id: u128, spec: serde_json::Value) -> Vm {
+        let mut base = json!({
+            "cpu": { "sockets": 1, "cores": 1 }, "memory_mib": 256,
+            "machine": "virt", "firmware": "uefi",
+        });
+        (base.as_object_mut().unwrap()).extend(spec.as_object().unwrap().clone());
+        let mut vm = Vm::new(format!("vm-{id}"), serde_json::from_value(base).unwrap());
+        vm.id = Uuid::from_u128(id);
+        vm
+    }
+
+    #[test]
+    fn the_config_follows_the_balancer_and_the_network() {
+        let nic = |ip: &str, mac: &str| json!([{ "network": "n", "model": "virtio", "mac": mac, "ips": ["fd00::5", ip] }]);
+        let mut lb: LoadBalancer = Resource::new(
+            "web",
+            serde_json::from_value(json!({
+                "network": "n", "proxy": {}, "listeners": [{
+                    "protocol": "tcp", "port": 80,
+                    "members": [{ "vm": Uuid::from_u128(1), "mac": "52:54:00:00:00:01", "port": 8080 }],
+                }]
+            }))
+            .unwrap(),
+        );
+        let member = vm(1, json!({ "nics": nic("10.0.0.1", "52:54:00:00:00:01") }));
+        let proxy = vm(
+            2,
+            json!({ "nics": nic("10.0.0.2", "52:54:00:00:00:02"), "appliance": { "load_balancer": lb.id } }),
+        );
+        let net = |routed| ManagedNic {
+            spec: serde_json::from_value(
+                json!({ "sdn": {}, "mtu": 1400, "subnets": [{ "cidr": "10.0.0.0/24" }] }),
+            )
+            .unwrap(),
+            routed,
+        };
+        let vms = [member, proxy.clone()];
+        let first = wanted(&proxy, &[lb.clone()], &vms, &net(true)).unwrap();
+        assert_eq!(
+            first.nic,
+            ProxyNic {
+                address: "10.0.0.2".parse().unwrap(),
+                prefix: 24,
+                gateway: Some("10.0.0.1".parse().unwrap()),
+                mtu: 1400,
+            }
+        );
+        assert!(first.config.contains("server 10.0.0.1:8080 10.0.0.1:8080"));
+
+        // 멤버나 게이트웨이가 바뀌면 다른 설정이다. 그대로면 같은 해시다.
+        let same = wanted(&proxy, &[lb.clone()], &vms, &net(true)).unwrap();
+        assert_eq!(same, first);
+        let unrouted = wanted(&proxy, &[lb.clone()], &vms, &net(false)).unwrap();
+        assert_eq!(unrouted.nic.gateway, None);
+        assert_ne!(unrouted.revision, first.revision);
+        lb.spec.listeners[0].port = 81;
+        let moved = wanted(&proxy, &[lb.clone()], &vms, &net(true)).unwrap();
+        assert_ne!(moved.revision, first.revision);
+
+        // 부하 분산기가 없어졌거나 보통 VM이면 보낼 것이 없다.
+        assert_eq!(wanted(&proxy, &[], &vms, &net(true)), None);
+        assert_eq!(wanted(&vms[0], &[lb], &vms, &net(true)), None);
+    }
+}

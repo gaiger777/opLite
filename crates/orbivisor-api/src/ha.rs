@@ -2678,6 +2678,7 @@ mod tests {
                 confidential: None,
                 container: None,
                 ft: None,
+                appliance: None,
             },
         )
     }

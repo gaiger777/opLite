@@ -421,7 +421,8 @@ fn build(
         }
     }
 
-    // 강한 격리 컨테이너(계획 176)는 펌웨어 없이 이미지의 커널로 켠다. 그 안의 에이전트가 첫 디스크를 루트로 붙인다.
+    // 강한 격리 컨테이너(계획 176)와 부하 분산 프록시(계획 178-2)는 펌웨어 없이 이미지의 커널로 켠다. 컨테이너 안의 에이전트는 첫
+    // 디스크를 루트로 붙이고, 프록시의 에이전트는 PID 1로 남는다.
     let boxed = match (&host.box_image, spec.kernel_boot()) {
         (_, false) => None,
         (Some(image), true) => Some(image),
@@ -432,11 +433,15 @@ fn build(
             Arch::X86_64 => "ttyS0",
             Arch::Aarch64 => "ttyAMA0",
         };
+        let role = match spec.appliance {
+            Some(_) => "proxy",
+            None => "box",
+        };
         a.opt("-kernel", image.kernel.display().to_string());
         a.opt("-initrd", image.initrd.display().to_string());
         a.opt(
             "-append",
-            format!("console={tty} quiet panic=-1 net.ifnames=0 opl.box=1"),
+            format!("console={tty} quiet panic=-1 net.ifnames=0 opl.{role}=1"),
         );
     } else if let Some(c) = &cvm {
         // 기밀 VM은 상태 없는 펌웨어 하나 — 변수 저장소(pflash)가 없다.
@@ -765,6 +770,21 @@ fn build(
                 ),
             );
         }
+    }
+
+    if spec.appliance.is_some() {
+        a.opt(
+            "-chardev",
+            format!(
+                "socket,id=proxy0,path={},server=on,wait=off",
+                esc_path(&paths.proxy_socket)
+            ),
+        );
+        a.opt("-device", format!("virtio-serial-pci,id=proxyser{iommu}"));
+        a.opt(
+            "-device",
+            format!("virtserialport,bus=proxyser.0,chardev=proxy0,name={PROXY_PORT}"),
+        );
     }
 
     // virtio-mem도 앞 장치들의 PCI 주소가 그대로이게 뒤에 단다. NUMA 노드는 `maxmem`이 있으면 QEMU가 만든다. vNUMA
@@ -1346,6 +1366,9 @@ pub struct RestoreHelperArgs<'a> {
 /// 도우미 VM 디스크 수 상한(virtio-blk-pci는 PCI 자리 하나씩 — q35·virt 모두 넉넉히 남는 수)
 pub const MAX_HELPER_DISKS: usize = 24;
 
+/// 프록시 VM(계획 178-2)의 virtio-serial 포트. `orbivisor_restore::proxy::PORT_NAME`과 같아야 한다(orbivisor-driver 시험이 본다).
+pub const PROXY_PORT: &str = "org.orbivisor.proxy.0";
+
 /// 도우미 이미지의 통신 규약 판(`opl.proto=` — 에이전트가 다르면 끈다). `orbivisor_restore::proto::PROTO_VERSION`과 같아야
 /// 한다(orbivisor-driver 시험이 본다).
 pub const HELPER_PROTO: u32 = 4;
@@ -1632,6 +1655,36 @@ mod tests {
         }
     }
 
+    /// 부하 분산 프록시(계획 178-2)는 컨테이너와 같은 모양에 에이전트 포트가 하나 더 있다.
+    #[test]
+    fn a_proxy_boots_the_kernel_with_its_own_port() {
+        let mut spec = x86_spec();
+        let mut host = x86_host();
+        spec.disks.clear();
+        spec.appliance = Some(orbivisor_types::lb_proxy::VmAppliance {
+            load_balancer: Uuid::nil(),
+        });
+        let refused = build_cmdline(&spec, &host, &paths());
+        assert_eq!(refused, Err(CmdlineError::NoBoxImage));
+        host.box_image = Some(BoxImage {
+            kernel: "/img/vmlinuz".into(),
+            initrd: "/img/proxy.img".into(),
+        });
+        let all = build_cmdline(&spec, &host, &paths()).unwrap().join(" ");
+        for part in [
+            "-initrd /img/proxy.img",
+            "net.ifnames=0 opl.proxy=1",
+            "/lbp.sock,server=on,wait=off",
+            "virtserialport,bus=proxyser.0,chardev=proxy0,name=org.orbivisor.proxy.0",
+            "-display none",
+        ] {
+            assert!(all.contains(part), "{part}: {all}");
+        }
+        for gone in ["pflash", "-bios", "-vnc", "virtio-blk", "opl.box"] {
+            assert!(!all.contains(gone), "{gone}: {all}");
+        }
+    }
+
     /// 이미 갈아탄 디스크(`pivoted`, 리뷰 1 I3)는 다시 켜도 대상(`disk{i}`)에 붙는다 — 다른 디스크는 그대로 오버레이에.
     #[test]
     fn pivoted_live_restore_disks_attach_their_target() {
@@ -1890,6 +1943,7 @@ mod tests {
             confidential: None,
             container: None,
             ft: None,
+            appliance: None,
         }
     }
 

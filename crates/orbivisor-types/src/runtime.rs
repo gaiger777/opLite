@@ -114,12 +114,15 @@ pub struct VmRuntimeSpec {
     /// 무중단 이중화(계획 177): FT용 QEMU로 켜고 vhost를 쓰지 않는다. 없으면 쓰지 않아 옛 정의와 바이트까지 같다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ft: Option<crate::ft::VmFt>,
+    /// 부하 분산 프록시(계획 178-2): 디스크 없이 도우미 이미지의 `proxy.img`로 켠다. 없으면 쓰지 않아 옛 정의와 바이트까지 같다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appliance: Option<crate::lb_proxy::VmAppliance>,
 }
 
 impl VmRuntimeSpec {
-    /// 강한 격리 컨테이너(계획 176): 펌웨어 없이 이미지의 커널로 바로 켠다.
+    /// 강한 격리 컨테이너(계획 176)와 프록시(계획 178-2): 펌웨어 없이 이미지의 커널로 바로 켠다.
     pub fn kernel_boot(&self) -> bool {
-        self.container.is_some_and(|c| !c.isolation.is_shared())
+        self.appliance.is_some() || self.container.is_some_and(|c| !c.isolation.is_shared())
     }
 
     /// 노드의 커널을 함께 쓰는 컨테이너

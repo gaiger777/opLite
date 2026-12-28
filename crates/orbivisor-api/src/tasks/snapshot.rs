@@ -1278,6 +1278,7 @@ mod tests {
             confidential: None,
             container: None,
             ft: None,
+            appliance: None,
         };
         hv.start(&vm, None).await.unwrap();
         hv.pause(id).await.unwrap();

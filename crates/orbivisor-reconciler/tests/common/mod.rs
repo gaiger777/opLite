@@ -166,6 +166,7 @@ pub fn vm(name: &str, node: Uuid) -> Vm {
             confidential: None,
             container: None,
             ft: None,
+            appliance: None,
         },
     )
 }

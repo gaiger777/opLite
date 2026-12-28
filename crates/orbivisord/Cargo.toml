@@ -186,6 +186,7 @@ openraft.workspace = true
 orbivisor-api.workspace = true
 orbivisor-cluster.workspace = true
 orbivisor-driver.workspace = true
+orbivisor-restore.workspace = true
 orbivisor-peer.workspace = true
 orbivisor-qemu.workspace = true
 orbivisor-reconciler.workspace = true

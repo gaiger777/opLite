@@ -100,6 +100,7 @@ fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> V
         confidential: None,
         container: None,
         ft: None,
+        appliance: None,
     }
 }
 

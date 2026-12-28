@@ -26,6 +26,7 @@ pub mod hostcheck;
 pub mod hypervisor;
 pub mod import_dir;
 pub mod journal;
+pub mod lb_proxy;
 pub mod luns;
 pub mod migration;
 pub mod mock;

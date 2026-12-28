@@ -423,6 +423,7 @@ impl TemplateDraft {
             confidential: None,
             container: None,
             ft: None,
+            appliance: None,
         };
         spec.validate()?;
         Ok(spec)

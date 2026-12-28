@@ -819,6 +819,7 @@ mod tests {
             confidential: None,
             container: None,
             ft: None,
+            appliance: None,
         };
         Resource::new("v", spec)
     }

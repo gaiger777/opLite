@@ -80,6 +80,7 @@ fn spec(id: Uuid, disk: PathBuf) -> VmRuntimeSpec {
         confidential: None,
         container: None,
         ft: None,
+        appliance: None,
     }
 }
 

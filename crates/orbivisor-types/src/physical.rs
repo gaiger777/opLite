@@ -1913,6 +1913,7 @@ mod tests {
                 confidential: None,
                 container: None,
                 ft: None,
+                appliance: None,
             },
         );
         v.status.phase = phase;

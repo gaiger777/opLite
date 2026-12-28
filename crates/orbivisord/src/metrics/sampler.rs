@@ -1075,6 +1075,7 @@ mod tests {
                 confidential: None,
                 container: None,
                 ft: None,
+                appliance: None,
             },
         );
         f.cluster.create(&vm).await.unwrap();
@@ -1127,6 +1128,7 @@ mod tests {
                 confidential: None,
                 container: None,
                 ft: None,
+                appliance: None,
             },
             None,
         )

@@ -569,4 +569,5 @@
 1 0db7ffd4796b544d9aea582e477bd2a5500b99bdc312e11352dcc0b2107ed4d3
 # 계획 178: 자동 확장 상태의 capped_since, 경보 조건 sdn_lb_no_members·sdn_lb_autoscale_max — 기능 lb-metrics가 모든 노드에 있을 때만 적음. 지표 기록의 새 칸(id 30~39)은 앞 버전이 보지 않는 따로 둔 디렉터리(lb·lb-scale)에만 씀 → 같은 번호
 1 da9baca88f7bcf144f3ffb4d24c90c424a1475605c07c8fa4b05e3bab9b8711a
-1 4f0b0cfb7a4fb09c049513c4f322ca8a8eee861bd8293f7251a1b01e1565f4fb
+# 계획 178-2: 부하 분산기의 proxy·http·http_path와 상태의 proxy, VmSpec.appliance — 기능 lb-proxy가 모든 노드에 있을 때만 적음 → 같은 번호
+1 c011baea25d16927f76b80c0d67d317c9f36911488fad997ac750aacb616c036

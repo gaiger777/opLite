@@ -18,6 +18,8 @@ pub struct RuntimePaths {
     pub qga_socket: PathBuf,
     /// Orbivisor 게스트 에이전트 채널(계획 96, `io.orbivisor.agent.0`). 그 포트를 단 VM만 QEMU가 만든다.
     pub agent_socket: PathBuf,
+    /// 부하 분산 프록시(계획 178-2)의 에이전트 포트
+    pub proxy_socket: PathBuf,
     /// swtpm 제어 채널(계획 59). `tpm`인 VM만 swtpm이 만든다.
     pub tpm_socket: PathBuf,
     /// swtpm의 pid 파일
@@ -44,6 +46,7 @@ impl RuntimePaths {
             serial_socket: dir.join("tty.sock"),
             qga_socket: dir.join("qga.sock"),
             agent_socket: dir.join("oga.sock"),
+            proxy_socket: dir.join("lbp.sock"),
             tpm_socket: dir.join("tpm.sock"),
             tpm_pidfile: dir.join("swtpm.pid"),
             pidfile: dir.join("qemu.pid"),
@@ -57,6 +60,7 @@ impl RuntimePaths {
             &paths.serial_socket,
             &paths.qga_socket,
             &paths.agent_socket,
+            &paths.proxy_socket,
             &paths.tpm_socket,
         ] {
             let len = sock.as_os_str().len();

@@ -665,6 +665,7 @@ fn x86_spec(model: &str, node: Uuid, power: PowerState) -> VmSpec {
         confidential: None,
         container: None,
         ft: None,
+        appliance: None,
     }
 }
 

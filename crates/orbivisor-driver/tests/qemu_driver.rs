@@ -82,6 +82,7 @@ fn spec() -> VmRuntimeSpec {
         confidential: None,
         container: None,
         ft: None,
+        appliance: None,
     }
 }
 
