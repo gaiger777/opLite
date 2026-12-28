@@ -150,7 +150,7 @@ trap 'rm -rf "$STAGE" "$TRANS" "$IMAGE" "$TOOLS"' EXIT
 chmod 0755 "$STAGE" "$TRANS" "$IMAGE" "$TOOLS"
 
 # 파일 트리. 옛 이름(opld, oplctl, 유닛 opld.service)은 상대 심볼릭 링크다.
-mkdir -p "$STAGE/usr/bin" "$STAGE/usr/lib/systemd/system" \
+mkdir -p "$STAGE/usr/bin" "$STAGE/usr/lib/systemd/system" "$STAGE/usr/lib/sysctl.d" \
 	"$STAGE/usr/share/orbivisor" "$STAGE/usr/share/doc/orbivisor"
 install -m 0755 "$BIN_DIR/orbivisord" "$BIN_DIR/orbivisorctl" "$STAGE/usr/bin/"
 ln -s orbivisord "$STAGE/usr/bin/opld"
@@ -158,6 +158,7 @@ ln -s orbivisorctl "$STAGE/usr/bin/oplctl"
 install -m 0644 "$DEB_DIR/orbivisord.service" "$STAGE/usr/lib/systemd/system/orbivisord.service"
 # 정적 별칭(계획 74): systemctl status|restart opld와 옛 VM 스코프의 Before=opld.service가 orbivisord.service를 가리킨다.
 ln -s orbivisord.service "$STAGE/usr/lib/systemd/system/opld.service"
+install -m 0644 "$DEB_DIR/orbivisor-sysctl.conf" "$STAGE/usr/lib/sysctl.d/60-orbivisor.conf"
 install -m 0644 "$DEB_DIR/orbivisord.toml.example" "$STAGE/usr/share/orbivisor/orbivisord.toml.example"
 # SELinux 정책 모듈(계획 98-6): postinst가 SELinux가 켜진 노드에서 넣는다.
 mkdir -p "$STAGE/usr/share/orbivisor/selinux"

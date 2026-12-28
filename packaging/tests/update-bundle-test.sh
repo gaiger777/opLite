@@ -129,7 +129,7 @@ if build 0.2.0 >/dev/null; then fail "구독 키 없이 만들었다"; else ok "
 export ORBIVISOR_DEV_LICENSE=1
 if build 0.3.0 >/dev/null; then fail "다른 판의 바이너리로 만들었다"; else ok "바이너리의 판이 다르면 거절"; fi
 if build 0.2.0-rc1 >/dev/null; then fail "'-'가 든 판을 받았다"; else ok "RPM이 받지 않는 판은 거절"; fi
-if [ "$(build 0.2.0)" = "$WORK/rpms/$RPM" ] && [ "$(tr '\n' ' ' <"$WORK/rpms/$RPM")" = "./usr/bin/oplctl ./usr/bin/opld ./usr/bin/orbivisorctl ./usr/bin/orbivisord ./usr/lib/systemd/system/opld.service ./usr/lib/systemd/system/orbivisord.service ./usr/share/doc/orbivisor/copyright ./usr/share/orbivisor/orbivisord.toml.example ./usr/share/orbivisor/selinux/orbivisor.cil " ]; then
+if [ "$(build 0.2.0)" = "$WORK/rpms/$RPM" ] && [ "$(tr '\n' ' ' <"$WORK/rpms/$RPM")" = "./usr/bin/oplctl ./usr/bin/opld ./usr/bin/orbivisorctl ./usr/bin/orbivisord ./usr/lib/sysctl.d/60-orbivisor.conf ./usr/lib/systemd/system/opld.service ./usr/lib/systemd/system/orbivisord.service ./usr/share/doc/orbivisor/copyright ./usr/share/orbivisor/orbivisord.toml.example ./usr/share/orbivisor/selinux/orbivisor.cil " ]; then
 	ok "RPM의 파일 자리"
 else
 	fail "RPM: $(cat "$WORK/stderr" "$WORK/rpms/$RPM" 2>&1)"

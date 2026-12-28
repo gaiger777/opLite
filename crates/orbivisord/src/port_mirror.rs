@@ -257,8 +257,10 @@ impl Agent {
         } else {
             wire.underlay(local).await?.map(|(dev, _)| dev)
         };
+        let others = nodes.iter().filter(|n| n.id != self.me);
+        let peers: Vec<_> = others.filter_map(|n| n.status.underlay).collect();
         Ok(match dev {
-            Some(dev) => wire.closed_port(&dev, VXLAN_PORT).await,
+            Some(dev) => wire.closed_port(&dev, &peers, VXLAN_PORT).await,
             None => None,
         })
     }

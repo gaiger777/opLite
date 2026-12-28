@@ -380,8 +380,9 @@ impl Agent {
         let mut reached = self.report.as_ref().map(|r| r.stage);
         if !self.fresh(Some(&set)) {
             self.wire.apply(&set).await?;
+            let addrs: Vec<_> = set.peers.iter().map(|p| p.addr).collect();
             let firewall = match self.wire.underlay(local).await? {
-                Some((dev, _)) => self.wire.firewall_problem(&dev).await,
+                Some((dev, _)) => self.wire.firewall_problem(&dev, &addrs).await,
                 None => None,
             };
             // 풀린 패킷을 방화벽이 버릴 것이면 통신을 옮기지 않게 첫 단계를 마치지 않은 것으로 한다.
