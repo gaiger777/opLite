@@ -9,7 +9,11 @@ pub mod inject;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod mount;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod netlink;
 pub mod probe;
+#[cfg(target_os = "linux")]
+mod proxy;
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};

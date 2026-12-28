@@ -10,6 +10,7 @@ use super::*;
 fn image() -> CheckedImage {
     CheckedImage {
         boxed: true,
+        proxy: None,
         arch: Arch::native(),
         kernel: "/img/Image".into(),
         initrd: "/img/initrd.img".into(),
@@ -499,6 +500,23 @@ fn image_check() {
     assert_eq!(img.kernel, dir.path().join("aarch64/Image"));
     assert_eq!(img.initrd, dir.path().join("aarch64/initrd.img"));
     assert_eq!(img.kernel_release, "6.12.117+deb13-arm64");
+
+    // 프록시 이미지(계획 178)도 manifest에 적혀 있으면 해시를 본다. 옛 이미지에는 없다.
+    assert_eq!(img.proxy, None);
+    let manifest = dir.path().join("aarch64/manifest.json");
+    let mut m: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    let proxy = dir.path().join("aarch64/proxy.img");
+    std::fs::write(&proxy, b"proxy").unwrap();
+    m["proxy"] = "proxy.img".into();
+    m["files"]["proxy.img"] = sha256_file(&proxy).unwrap().into();
+    std::fs::write(&manifest, m.to_string()).unwrap();
+    let img = check_image(dir.path(), arch, "0.1.0").unwrap();
+    assert_eq!(img.proxy.as_ref(), Some(&proxy));
+    assert_eq!(img.initrd, dir.path().join("aarch64/initrd.img"));
+    std::fs::write(&proxy, b"other").unwrap();
+    let err = check_image(dir.path(), arch, "0.1.0").unwrap_err();
+    assert!(err.contains("proxy.img does not match its hash"), "{err}");
 
     let err = check_image(dir.path(), arch, "0.2.0").unwrap_err();
     assert!(

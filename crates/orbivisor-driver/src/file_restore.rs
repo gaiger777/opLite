@@ -167,6 +167,8 @@ pub struct CheckedImage {
     pub kernel_release: String,
     /// 강한 격리 컨테이너를 켤 수 있는 이미지(계획 176)
     pub boxed: bool,
+    /// 부하 분산 프록시의 initramfs(계획 178). 옛 이미지에는 없다.
+    pub proxy: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -181,6 +183,8 @@ struct Manifest {
     proto: u32,
     #[serde(default, rename = "box")]
     boxed: u32,
+    #[serde(default)]
+    proxy: Option<String>,
 }
 
 /// 아키텍처의 이미지 디렉터리 이름(`x86_64`·`aarch64`)
@@ -270,7 +274,7 @@ pub fn check_image(image_dir: &Path, arch: Arch, build: &str) -> Result<CheckedI
     }
     let dir = path.parent().unwrap_or(image_dir);
     let mut files = Vec::new();
-    for name in [&m.kernel, &m.initrd] {
+    for name in [&m.kernel, &m.initrd].into_iter().chain(&m.proxy) {
         if !plain_name(name) {
             return Err(format!("bad file name {name:?} in {}", path.display()));
         }
@@ -288,8 +292,9 @@ pub fn check_image(image_dir: &Path, arch: Arch, build: &str) -> Result<CheckedI
         }
         files.push(file);
     }
-    let initrd = files.pop().expect("two files");
-    let kernel = files.pop().expect("two files");
+    let mut files = files.into_iter();
+    let kernel = files.next().expect("two files");
+    let initrd = files.next().expect("two files");
     Ok(CheckedImage {
         arch,
         kernel,
@@ -297,6 +302,7 @@ pub fn check_image(image_dir: &Path, arch: Arch, build: &str) -> Result<CheckedI
         image_version: m.image_version,
         kernel_release: m.kernel_release.chars().take(proto::MAX_TEXT).collect(),
         boxed: m.boxed == 1,
+        proxy: files.next(),
     })
 }
 

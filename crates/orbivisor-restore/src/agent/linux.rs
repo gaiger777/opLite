@@ -484,13 +484,13 @@ fn load_modules(list: &str) {
     }
 }
 
-/// `/sys/class/virtio-ports/*/name`이 [`PORT_NAME`]인 포트의 장치
-fn wait_port(timeout: Duration) -> io::Result<PathBuf> {
+/// `/sys/class/virtio-ports/*/name`이 `port`인 포트의 장치
+pub(super) fn wait_port(port: &str, timeout: Duration) -> io::Result<PathBuf> {
     let deadline = Instant::now() + timeout;
     loop {
         if let Ok(entries) = fs::read_dir("/sys/class/virtio-ports") {
             for e in entries.flatten() {
-                if read_trim(e.path().join("name")).as_deref() == Some(PORT_NAME) {
+                if read_trim(e.path().join("name")).as_deref() == Some(port) {
                     return Ok(PathBuf::from("/dev").join(e.file_name()));
                 }
             }
@@ -498,11 +498,18 @@ fn wait_port(timeout: Duration) -> io::Result<PathBuf> {
         if Instant::now() >= deadline {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                format!("virtio-serial port {PORT_NAME} did not appear"),
+                format!("virtio-serial port {port} did not appear"),
             ));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn image_version() -> String {
+    let version = read_trim(IMAGE_VERSION_FILE)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| concat!("orbivisor ", env!("CARGO_PKG_VERSION")).to_string());
+    probe::clip(&version)
 }
 
 fn boot() -> io::Result<()> {
@@ -512,6 +519,10 @@ fn boot() -> io::Result<()> {
         load_modules("modules.box");
         return super::boxed::run().map(|never| match never {});
     }
+    if super::cmdline_value(&cmdline, "opl.proxy") == Some("1") {
+        load_modules("modules.proxy");
+        return super::proxy::run(&image_version());
+    }
     let proto = super::cmdline_value(&cmdline, "opl.proto").and_then(|v| v.parse::<u32>().ok());
     if proto != Some(PROTO_VERSION) {
         return Err(io::Error::other(format!(
@@ -519,15 +530,12 @@ fn boot() -> io::Result<()> {
         )));
     }
     load_modules("modules.order");
-    let port = wait_port(Duration::from_secs(30))?;
+    let port = wait_port(PORT_NAME, Duration::from_secs(30))?;
     let reader = OpenOptions::new().read(true).write(true).open(&port)?;
     let writer = reader.try_clone()?;
-    let image_version = read_trim(IMAGE_VERSION_FILE)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| concat!("orbivisor ", env!("CARGO_PKG_VERSION")).to_string());
     let hello = Hello {
         proto: PROTO_VERSION,
-        image_version: probe::clip(&image_version),
+        image_version: image_version(),
         kernel: probe::clip(&rustix::system::uname().release().to_string_lossy()),
     };
     serve(
@@ -541,7 +549,7 @@ fn boot() -> io::Result<()> {
     )
 }
 
-fn power_off() -> ! {
+pub(super) fn power_off() -> ! {
     rustix::fs::sync();
     let _ = rustix::system::reboot(rustix::system::RebootCommand::PowerOff);
     loop {

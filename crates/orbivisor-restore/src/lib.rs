@@ -9,3 +9,4 @@ pub mod agent;
 pub mod archive;
 pub mod personalise;
 pub mod proto;
+pub mod proxy;

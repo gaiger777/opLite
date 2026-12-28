@@ -22,7 +22,7 @@ storage-it = []
 [dependencies]
 base64.workspace = true
 flate2.workspace = true
-rustix = { workspace = true, features = ["fs", "mount", "system"] }
+rustix = { workspace = true, features = ["fs", "mount", "net", "process", "system"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -61,6 +61,7 @@ mod tests {
     fn a_node_needs_virtualization_and_a_checked_image() {
         let image = |boxed| CheckedImage {
             boxed,
+            proxy: None,
             arch: Arch::X86_64,
             kernel: "/img/vmlinuz".into(),
             initrd: "/img/initrd.img".into(),

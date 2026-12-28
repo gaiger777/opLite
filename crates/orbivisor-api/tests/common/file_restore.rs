@@ -53,6 +53,7 @@ pub fn node_state(
     ));
     state.set_checked_image(CheckedImage {
         boxed: true,
+        proxy: None,
         arch: Arch::Aarch64,
         kernel: "/nonexistent/Image".into(),
         initrd: "/nonexistent/initrd.img".into(),
