@@ -9,13 +9,16 @@ import { nextFreeVni } from "@/composer/suggest";
 export type ZoneKind = ZoneBacking["kind"];
 
 /** 영역 종류(카드·칩 차례) */
-export const ZONE_KINDS: readonly ZoneKind[] = ["bridge", "vxlan", "overlay", "physnet"];
+export const ZONE_KINDS: readonly ZoneKind[] = ["bridge", "vxlan", "evpn", "overlay", "physnet"];
 
 /** OVN이 있어야 하는 종류 */
 export const OVN_ZONE_KINDS: readonly ZoneKind[] = ["overlay", "physnet"];
 
+/** 노드의 커널이 터널을 만드는 종류(태그는 VNI) */
+export const isVxlan = (kind: ZoneKind | undefined) => kind === "vxlan" || kind === "evpn";
+
 /** 위임자(폴더 `network.config`)도 네트워크를 만드는 종류 — bridge·physnet은 루트 `cluster.admin`(설계 §3) */
-export const DELEGATED_ZONE_KINDS: readonly ZoneKind[] = ["vxlan", "overlay"];
+export const DELEGATED_ZONE_KINDS: readonly ZoneKind[] = ["vxlan", "evpn", "overlay"];
 
 export const ZONES_KEY = ["network-zones"] as const;
 
@@ -34,7 +37,7 @@ export function useZones(enabled = true) {
   });
 }
 
-/** 서버 `ZoneBacking::key`: `bridge/<b>`·`vxlan`·`overlay`·`physnet/<p>` */
+/** 서버 `ZoneBacking::key`: `bridge/<b>`·`vxlan`·`evpn`·`overlay`·`physnet/<p>` */
 export function backingKey(backing: ZoneBacking): string {
   switch (backing.kind) {
     case "bridge":
@@ -56,7 +59,7 @@ export function zoneKeyOf(spec: Network["spec"]): string {
   if (spec.sdn) {
     return spec.sdn.provider ? `physnet/${spec.sdn.provider.physnet}` : "overlay";
   }
-  return spec.vxlan ? "vxlan" : `bridge/${spec.bridge ?? ""}`;
+  return spec.vxlan ? (spec.vxlan.evpn ? "evpn" : "vxlan") : `bridge/${spec.bridge ?? ""}`;
 }
 
 /** 네트워크의 영역(없으면 — 키퍼가 아직 만들지 않았거나 읽지 못함 — undefined) */
@@ -76,7 +79,8 @@ export function zoneNetworks(zone: NetworkZone, networks: readonly Network[]): N
 
 /** 네트워크의 영역 종류(영역을 몰라도 스펙에서) */
 export function zoneKindOf(spec: Network["spec"]): ZoneKind {
-  return spec.sdn ? (spec.sdn.provider ? "physnet" : "overlay") : spec.vxlan ? "vxlan" : "bridge";
+  const key = zoneKeyOf(spec);
+  return (key.includes("/") ? key.slice(0, key.indexOf("/")) : key) as ZoneKind;
 }
 
 /** 뒷받침 이름(브리지·physnet 이름, VXLAN·오버레이는 없음 "") */
@@ -88,15 +92,16 @@ export function backingLabel(backing: ZoneBacking): string {
       : "";
 }
 
-/** 태그 칸이 뜻하는 것: bridge·physnet은 VLAN, vxlan은 VNI, overlay는 없음 */
+/** 태그 칸이 뜻하는 것: bridge·physnet은 VLAN, vxlan·evpn은 VNI, overlay는 없음 */
 export function tagKind(kind: ZoneKind): "vlan" | "vni" | null {
-  return kind === "vxlan" ? "vni" : kind === "overlay" ? null : "vlan";
+  return isVxlan(kind) ? "vni" : kind === "overlay" ? null : "vlan";
 }
 
 /** 태그의 범위(영역 `tags`가 없으면 종류 전체) */
 export function tagRange(zone: NetworkZone): { start: number; end: number } {
-  const whole =
-    zone.spec.backing.kind === "vxlan" ? { start: 1, end: 16777215 } : { start: 1, end: 4094 };
+  const whole = isVxlan(zone.spec.backing.kind)
+    ? { start: 1, end: 16777215 }
+    : { start: 1, end: 4094 };
   return zone.spec.tags ?? whole;
 }
 

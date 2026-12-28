@@ -57,10 +57,10 @@ function Overview() {
   );
 }
 
-/** 영역(계획 107) → 네트워크 → 서브넷, 오른쪽에 영역 종류 넷 */
+/** 영역(계획 107) → 네트워크 → 서브넷, 오른쪽에 영역 종류 다섯 */
 function Zone() {
   const d = useD("zone");
-  const kinds = ["bridge", "vxlan", "overlay", "physnet"] as const;
+  const kinds = ["bridge", "vxlan", "evpn", "overlay", "physnet"] as const;
   return (
     <Frame topic="zone" h={232}>
       <Box x={8} y={8} w={262} h={186} tone="brand" dashed />
@@ -89,10 +89,10 @@ function Zone() {
         <Box
           key={k}
           x={286}
-          y={28 + i * 42}
+          y={28 + i * 35}
           w={226}
-          h={36}
-          tone={i < 2 ? "plain" : "warn"}
+          h={31}
+          tone={i < 3 ? "plain" : "warn"}
           label={d(k)}
           sub={d(`${k}Sub`)}
         />

@@ -1219,6 +1219,7 @@ pub async fn create_network(
     if req.spec.is_sdn() {
         crate::sdn::require_ready(&state.cluster)?;
     }
+    crate::network_zones::check_evpn_network(&state.cluster, &req.spec)?;
     if let Some(vni) = req.spec.vni() {
         let (_, networks) = state.cluster.list::<NetworkSpec>()?;
         if let Some(other) = networks.iter().find(|n| n.spec.vni() == Some(vni)) {

@@ -1109,6 +1109,17 @@ impl Engine {
                     }
                 }
                 // BGP 세션이 끊긴 라우터의 게이트웨이 노드(계획 184): 노드 상태 `bgp`
+                AlertCondition::EvpnDown => {
+                    match evpn_findings(self.cluster(), &rule.spec, nodes) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The node was removed from the cluster.",
+                        ),
+                        None => continue,
+                    }
+                }
                 AlertCondition::RouterBgpDown => {
                     match bgp_findings(self.cluster(), &rule.spec, nodes) {
                         Some(f) => self.subject_rule(
@@ -1540,9 +1551,9 @@ impl Engine {
         };
         use orbivisor_types::node::{
             ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, CA_LOCK,
-            CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, EXEC_WATCH, GPU, HA_FLAP, HARDWARE_HEALTH,
-            HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, PORT_MIRROR,
-            ROUTER_BGP, RULE_BUILDER, SAN_CONNECT, SDN_BUILTIN, SEALED_SECRETS,
+            CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, EVPN_ZONE, EXEC_WATCH, GPU, HA_FLAP,
+            HARDWARE_HEALTH, HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT,
+            PORT_MIRROR, ROUTER_BGP, RULE_BUILDER, SAN_CONNECT, SDN_BUILTIN, SEALED_SECRETS,
             SECURITY_ADVISORIES, VM_FT, WIRE_ENCRYPTION, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
@@ -1569,6 +1580,7 @@ impl Engine {
         let wire_encryption = all_have(nodes, WIRE_ENCRYPTION);
         let port_mirror = all_have(nodes, PORT_MIRROR);
         let router_bgp = all_have(nodes, ROUTER_BGP);
+        let evpn = all_have(nodes, EVPN_ZONE);
         let kernel_ipam = all_have(nodes, KERNEL_IPAM);
         let ha_flap = all_have(nodes, HA_FLAP);
         let token_policy = all_have(nodes, API_TOKEN_POLICY);
@@ -1594,6 +1606,7 @@ impl Engine {
                 && (wire_encryption || !spec.condition.is_wire_encryption())
                 && (port_mirror || !spec.condition.is_port_mirror())
                 && (router_bgp || !spec.condition.is_router_bgp())
+                && (evpn || !spec.condition.is_evpn())
                 && (kernel_ipam || !spec.condition.is_kernel_dhcp())
                 && (ha_flap || !spec.condition.is_ha_flap())
                 && (token_policy || !spec.condition.is_token_policy())
@@ -3425,6 +3438,48 @@ pub(super) fn bgp_findings(
                 };
                 (subject, !failed.is_empty(), detail)
             })
+            .collect(),
+    )
+}
+
+/// EVPN 이웃과 하나도 연결되지 않은 온라인 노드(계획 185). evpn 영역이 없으면 모두 거짓이고, 읽지 못하면 None이다.
+pub(super) fn evpn_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::network_zone::NetworkZoneSpec;
+    let (_, zones) = cluster.list::<NetworkZoneSpec>().ok()?;
+    let on = zones.iter().any(|z| z.spec.evpn.is_some());
+    let why = |n: &Node| -> Option<String> {
+        if !on || !n.status.online {
+            return None;
+        }
+        let Some(e) = &n.status.evpn else {
+            return Some("The node does not run EVPN.".into());
+        };
+        match &e.error {
+            Some(e) => Some(format!("EVPN: {e}.")),
+            None => (!e.sessions.iter().any(|s| s.established))
+                .then(|| "The node has no BGP session with any EVPN neighbor.".into()),
+        }
+    };
+    let row = |n: &Node| {
+        let detail = why(n);
+        let subject = AlertSubject {
+            kind: SubjectKind::Node,
+            id: n.id,
+            name: n.name.clone(),
+            node: Some(n.name.clone()),
+            port: None,
+            component: None,
+        };
+        (subject, detail.is_some(), detail)
+    };
+    let ours = nodes.iter().filter(|n| !n.spec.witness);
+    Some(
+        ours.filter(|n| spec.applies_to_node(&n.name))
+            .map(row)
             .collect(),
     )
 }

@@ -352,8 +352,8 @@ fn secret_paths(kind: Kind) -> &'static [SecretPath] {
         // 계획 123: PDU 읽기·쓰기 자격 증명(SNMPv3 인증·암호 비밀번호, Redfish 비밀번호, v2c 커뮤니티)
         Kind::Pdu => &[Key("password"), Key("priv_password")],
         Kind::Remote => &[Key("token")],
-        // BGP 이웃 비밀번호(계획 184)
-        Kind::Router => &[Key("password")],
+        // BGP 이웃 비밀번호(계획 184·185)
+        Kind::Router | Kind::NetworkZone => &[Key("password")],
         Kind::NotificationTarget => &[
             Key("password"),
             Key("token"),

@@ -105,6 +105,8 @@ pub struct Overlay {
     pub local: IpAddr,
     /// 다른 노드의 underlay 주소. BUM 패킷을 모두에게 보낸다.
     pub peers: Vec<IpAddr>,
+    /// 클러스터 밖의 VTEP(계획 185). 이리로 보내는 항목은 FRR이 넣고 뺀다. 넣지도 지우지도 않는다.
+    pub vteps: Vec<IpAddr>,
 }
 
 /// `sync_overlays`가 바꾼 것
@@ -455,7 +457,8 @@ impl IpRoute {
         let out = self
             .run("bridge", &["-j", "fdb", "show", "dev", &dev])
             .await?;
-        let current = parse_fdb_dsts(&out)?;
+        let mut current = parse_fdb_dsts(&out)?;
+        current.retain(|ip| !overlay.vteps.contains(ip));
         self.run_all(fdb_commands(&dev, &current, &peers)).await?;
         Ok(!plan.created.is_empty())
     }
@@ -1886,6 +1889,7 @@ filter protocol all pref 49152 matchall chain 0 handle 0x1 \n\
             mtu: 1450,
             local: "10.0.0.1".parse().unwrap(),
             peers: peers.iter().map(|p| p.parse().unwrap()).collect(),
+            vteps: Vec::new(),
         }
     }
 

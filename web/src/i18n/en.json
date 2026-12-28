@@ -4886,6 +4886,7 @@
       "wire_encryption_failed": "Node-to-node encryption failed",
       "port_mirror_failed": "Port mirroring failed",
       "router_bgp_down": "BGP session down",
+      "evpn_down": "EVPN session down",
       "dhcp_failing": "Built-in DHCP failing (node)",
       "audit_chain_broken": "Audit log tampering suspected (node)",
       "audit_write_failed": "Audit log not being written (node)",
@@ -4977,6 +4978,7 @@
       "wire_encryption_failed": "Node-to-node encryption failed",
       "port_mirror_failed": "Port mirroring failed",
       "router_bgp_down": "BGP session down",
+      "evpn_down": "EVPN session down",
       "node_untrusted": "Node not trusted (TPM attestation)",
       "node_wake_failed": "Node wake failed",
       "pool_lock_host_conflict": "Shared LVM host_id conflict",
@@ -7981,12 +7983,14 @@
     "kind": {
       "bridge": "Bridge",
       "vxlan": "VXLAN",
+      "evpn": "EVPN",
       "overlay": "Overlay (OVN)",
       "physnet": "Physical network (OVN)"
     },
     "kindHint": {
       "bridge": "Joins the node's Linux bridge (vmbr0), with VLANs.",
       "vxlan": "Tunnels between nodes, without OVN.",
+      "evpn": "Extends VXLAN networks to physical switches with BGP EVPN.",
       "overlay": "OVN virtual networks with routers, floating IPs and a distributed firewall.",
       "physnet": "Joins a physical network through OVN and serves as the outside of routers."
     },

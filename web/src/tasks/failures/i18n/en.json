@@ -559,6 +559,10 @@
       "cause": "This node cannot copy the packets of a port mirror to its destination. The destination VM or its NIC was deleted, the destination VM is not running, or the node could not create the mirror device. The original VM traffic is not affected.",
       "fix": "Check the state and the reason under Networking › Port mirroring. Start the destination VM if it is stopped. If the destination was deleted, delete the mirror and add it again with a new destination. The alert clears when copying resumes."
     },
+    "evpn_down": {
+      "cause": "This node has no BGP session with any EVPN neighbor. The physical switches are down, the addresses, AS numbers or passwords do not match, or the node could not run FRR. VMs on this node may not reach the physical network through networks in the EVPN zone.",
+      "fix": "Open the zone under Networking › Zones and check the EVPN sessions and the reason. Compare the neighbor settings on the physical switch (node address, AS number, password). If the reason says FRR is missing, install the frr package on the node. The alert clears when a session is established."
+    },
     "router_bgp_down": {
       "cause": "A router whose gateway is this node has no BGP session with a physical router. The physical router is down, the addresses, AS numbers or passwords do not match, or the node could not run FRR. The physical network does not learn the routes to floating IPs and load balancers, so they may be unreachable from outside.",
       "fix": "Open the router under Networking › Routers and check the BGP session state and the reason. Compare the neighbor settings on the physical router (address, AS number, password). If the reason says FRR is missing, install the frr package on the node. The alert clears when the session is established."

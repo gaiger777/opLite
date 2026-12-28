@@ -34,6 +34,8 @@ const BOOT_UNIT: &str = "orbivisor-wire-block.service";
 /// 장치의 주소. 주소가 하나도 없으면 커널이 `rp_filter=2`에서도 받은 패킷을 버린다.
 const LINK_ADDR: &str = "169.254.60.81/32";
 /// 암호화해 보내는 터널 포트
+/// 클러스터 밖의 VTEP과 평문으로 주고받아도 되는 VXLAN의 표시("OEVN")
+pub(crate) const EVPN_MARK: u32 = 0x4f45_564e;
 const TUNNEL_PORTS: [u16; 2] = [GENEVE_PORT, VXLAN_PORT];
 
 /// 상대 노드 하나: 그 노드에게서 직접 받은 공개 키와 터널 주소
@@ -623,7 +625,8 @@ fn boot_unit() -> String {
     )
 }
 
-/// 터널 포트의 평문을 나가는 쪽과 들어오는 쪽에서 버리는 규칙. 한 번에 바뀐다.
+/// 터널 포트의 평문을 나가는 쪽과 들어오는 쪽에서 버리는 규칙. 한 번에 바뀐다. EVPN 필터(계획 185)가 [`EVPN_MARK`]로 표시한
+/// 것(클러스터 밖의 VTEP과 주고받는 evpn 영역의 VNI)만 뺀다. 그 상대는 WireGuard를 하지 못한다.
 fn ruleset(tag: &str) -> String {
     let table = table(tag);
     let ports = TUNNEL_PORTS.map(|p| p.to_string()).join(", ");
@@ -633,10 +636,12 @@ fn ruleset(tag: &str) -> String {
          table inet {table} {{\n\
          \tchain out {{\n\
          \t\ttype filter hook output priority 0; policy accept;\n\
+         \t\tmeta mark {EVPN_MARK} accept\n\
          \t\toifname != \"{DEVICE}\" udp dport {{ {ports} }} counter drop\n\
          \t}}\n\
          \tchain in {{\n\
          \t\ttype filter hook input priority 0; policy accept;\n\
+         \t\tmeta mark {EVPN_MARK} accept\n\
          \t\tiifname != \"{DEVICE}\" udp dport {{ {ports} }} counter drop\n\
          \t}}\n\
          }}\n"

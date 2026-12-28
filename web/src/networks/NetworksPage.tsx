@@ -60,6 +60,7 @@ const NetworkCreate = lazy(async () => {
 const ZoneCreate = lazy(async () => {
   const [m] = await Promise.all([
     import("@/networks/zones/ZoneCreate"),
+    import("@/routing/bgp/strings").then((x) => x.loadBgpStrings()),
     import("@/networks/create/strings").then((x) => x.loadNetCreateStrings()),
   ]);
   return { default: m.ZoneCreate };

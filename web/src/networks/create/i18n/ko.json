@@ -118,13 +118,22 @@
       "tagTo": "끝",
       "tagsHint": "이 영역 네트워크의 태그를 이 범위에서 선택합니다. 비워 두면 전체 범위입니다.",
       "descriptionOptional": "설명(선택)",
+      "evpn": "EVPN 설정",
+      "asnHint": "모든 노드가 사용할 번호입니다. 사설 번호는 64512~65534, 4200000000~4294967294입니다.",
+      "neighborHint": "모든 노드가 연결할 leaf 스위치나 route reflector의 IPv4 주소",
+      "vteps": "VTEP 주소",
+      "vtepsHint": "VXLAN 트래픽을 주고받을 외부 스위치의 IPv4 주소를 쉼표로 구분합니다. 다른 VTEP의 경로는 받지 않습니다.",
+      "evpnPlain": "노드 간 암호화를 사용해도 노드와 VTEP 사이의 트래픽은 암호화되지 않습니다.",
+      "vniFromRequired": "VNI 범위 시작",
+      "evpnTagsHint": "이 범위의 VNI만 물리망에 연결됩니다. 네트워크를 생성할 때 이 범위에서 선택합니다.",
       "errors": {
         "nameTaken": "이 이름의 영역이 이미 있습니다.",
         "oneOnly": "이 종류의 영역은 클러스터에 하나만 둘 수 있으며 이미 있습니다.",
         "oneOnlyNamed": "이미 있음(영역 {{name}})",
         "backingTaken": "이 기반을 사용하는 영역이 이미 있습니다.",
         "vniRange": "1~16777215 범위로, 시작이 끝보다 크지 않게 입력하세요.",
-        "vlanRange": "1~4094 범위로, 시작이 끝보다 크지 않게 입력하세요."
+        "vlanRange": "1~4094 범위로, 시작이 끝보다 크지 않게 입력하세요.",
+        "vteps": "IPv4 주소를 1~64개 입력하세요."
       }
     }
   }

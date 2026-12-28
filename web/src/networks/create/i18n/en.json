@@ -118,13 +118,22 @@
       "tagTo": "End",
       "tagsHint": "Tags of this zone's networks are picked in this range. Empty means the whole range.",
       "descriptionOptional": "Description (optional)",
+      "evpn": "EVPN settings",
+      "asnHint": "Every node uses this number. Private numbers are 64512–65534 and 4200000000–4294967294.",
+      "neighborHint": "IPv4 address of the leaf switch or route reflector that every node connects to",
+      "vteps": "VTEP addresses",
+      "vtepsHint": "IPv4 addresses of the outside switches that exchange VXLAN traffic, separated by commas. Routes from other VTEPs are not accepted.",
+      "evpnPlain": "Traffic between nodes and VTEPs is not encrypted, even with node-to-node encryption on.",
+      "vniFromRequired": "VNI range start",
+      "evpnTagsHint": "Only VNIs in this range reach the physical network. New networks take their VNI from it.",
       "errors": {
         "nameTaken": "A zone with this name already exists.",
         "oneOnly": "A cluster has only one zone of this type, and it exists.",
         "oneOnlyNamed": "Already exists (zone {{name}})",
         "backingTaken": "Another zone already uses this backing.",
         "vniRange": "Use 1 to 16777215, with the start not above the end.",
-        "vlanRange": "Use 1 to 4094, with the start not above the end."
+        "vlanRange": "Use 1 to 4094, with the start not above the end.",
+        "vteps": "Enter 1 to 64 IPv4 addresses."
       }
     }
   }

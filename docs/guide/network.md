@@ -29,12 +29,13 @@ OVN이 없는 커널 네트워크(브리지·VXLAN)도 서브넷·IPAM·고정 I
              └─ VM NIC 주소(IPAM, NIC 스펙 `ips`) → 내장 DHCP·OVN DHCP·cloud-init이 게스트에 넣음
 ```
 
-### 영역 넷
+### 영역 다섯
 
 | 종류(`kind`) | 뒷받침 | 태그 | 주소를 주는 것 | 쓸 수 있는 때 | 만드는 사람 |
 |---|---|---|---|---|---|
 | `bridge` | 노드마다 같은 이름의 Linux 브리지(`vmbr0`, 관리자가 만들어 둠) | VLAN 1~4094(브리지가 VLAN-aware여야), 없으면 태그 없음 | 내장 DHCP·cloud-init 고정, 또는 바깥 LAN DHCP | 그 브리지가 있는 노드가 하나 이상 | 루트 `cluster.admin` |
 | `vxlan` | 커널 VXLAN([VXLAN 네트워크](#vxlan-네트워크), OVN 없음) | VNI 1~16777215, 없으면 영역 범위에서 비어 있는 가장 작은 VNI | 내장 DHCP·cloud-init 고정 | 늘 | 폴더 `network.config` |
+| `evpn` | 커널 VXLAN을 BGP EVPN으로 물리 스위치까지([EVPN 영역](#evpn-영역), OVN 없음) | 영역 범위 안의 VNI, 없으면 비어 있는 가장 작은 VNI | 내장 DHCP·cloud-init 고정 | 노드의 underlay 주소가 있을 때 | 폴더 `network.config` |
 | `overlay` | OVN Geneve 논리 스위치([SDN](#sdn-ovn)) | 없음 | OVN DHCPv4·DHCPv6·RA | SDN이 준비됨 | 폴더 `network.config` |
 | `physnet` | OVN 물리망([공급자 네트워크](#외부공급자-네트워크와-노드-physnet)) | VLAN 1~4094, 없으면 flat | OVN DHCP(기본 끔) | SDN이 준비되고 그 physnet이 준비된 노드가 하나 이상 | 루트 `cluster.admin` |
 
@@ -324,11 +325,38 @@ underlay = "10.1.0.11"    # VXLAN 패킷을 주고받을 이 노드의 주소. �
   한다(아무나 UDP 4789로 VM 네트워크에 패킷을 넣을 수 있다). 모든 노드의 underlay는 같은 주소 체계(IPv4끼리나 IPv6끼리)
   여야 한다. 다른 체계의 노드는 FDB에 넣지 않고 경고한다. underlay를 바꾸고 orbivisord를 다시 띄우면 장치를 다시 만들고
   다른 노드가 FDB를 고친다.
-- **한계.** 라우팅·SNAT, DHCPv6·RA, EVPN·BGP, 암호화는 없다(서브넷이 없으면 게스트 주소는 게스트나 VM이 둔 DHCP 서버가 정한다 —
+- **한계.** 라우팅·SNAT, DHCPv6·RA, 암호화는 없다(서브넷이 없으면 게스트 주소는 게스트나 VM이 둔 DHCP 서버가 정한다 —
   주소는 [서브넷](#주소-dhcp고정관리-안-함)으로, 밖으로 나가는 길은 overlay 영역과 [라우터](#라우터와-경로)로).
   노드 사이 브로드캐스트를 노드 수만큼 복제하므로 수십 노드까지가 알맞다. 브리지 `oplv<VNI>`를 다시 만들면(누가
   지웠을 때 등) 이미 도는 VM의 tap은 다시 붙지 않는다 — VM을 껐다 켠다. 한 호스트에서 두 클러스터가 같은 VNI를
   쓰면 서로 방해할 수 있다(장치 이름이 겹쳐 나중 쪽의 그 네트워크는 장치를 만들지 못한다) — 클러스터마다 VNI를 나눈다.
+
+### EVPN 영역
+
+VXLAN 네트워크를 클러스터 외부의 VTEP(leaf 스위치 등)까지 연장한다. 물리 서버와 VM이 같은 L2에 있게 된다. 노드는 leaf나 route reflector와
+BGP EVPN 세션을 맺어 MAC 주소를 주고받고, 노드 사이는 VXLAN 영역처럼 직접 잇는다. 세션이 끊겨도 노드 사이 통신은 그대로다.
+
+```sh
+orbivisorctl zone create fabric --evpn-asn 65010 \
+  --neighbor 10.0.0.3,asn=65000,password-file=/root/leaf1.pw --neighbor 10.0.0.4,asn=65000 \
+  --vtep 10.0.0.3 --vtep 10.0.0.4 --tags 10000-10999
+orbivisorctl network create app --zone fabric --tag 10010
+orbivisorctl zone update fabric --vtep 10.0.0.3 --vtep 10.0.0.4 --vtep 10.0.0.5   # 전체를 교체한다
+```
+
+웹에서는 네트워크 › 영역의 "영역 생성"에서 EVPN을 고른다. 영역 상세에 노드와 이웃마다의 세션이 있다.
+
+- **준비**: 모든 노드에 `frr`([라우터의 BGP](#라우터의-bgp)와 같다)와 IPv4 underlay 주소. 스위치에는 노드마다의 underlay 주소를 이웃으로 적고, 라우트
+  타깃을 `<AS>:<VNI>`로 둔다(FRR과 대부분의 스위치에서 자동 값). AS 번호가 같으면 iBGP로 맺으며, 이때는 route reflector를 이웃으로 적는다.
+- **VNI**: `--tags`가 반드시 있어야 한다. 이 범위의 VNI만 물리망과 이어지고, 이미 있는 네트워크를 범위 밖에 두는 변경은 받지 않는다(409
+  `zone_in_use`).
+- **VTEP**: 적은 VTEP의 경로와 VXLAN만 받는다. 클러스터 노드의 주소는 적을 수 없다.
+- **암호화**: [노드 간 암호화](#노드-간-암호화)를 사용해도 노드와 VTEP 사이는 **평문이다**(스위치는 WireGuard를 지원하지 않는다). 노드 사이의
+  통신은 계속 암호화된다.
+- **한계**: L2만 잇는다(L3 EVPN 없음). underlay는 IPv4만이다. 이미 있는 VXLAN 네트워크를 EVPN 영역으로 옮길 수 없다. 이웃에는 BFD를 쓰지 않는다.
+  물리망에 DHCP 서버가 있으면 서브넷을 두지 않거나 고정 주소를 쓴다.
+
+노드가 어느 이웃과도 1분 넘게 연결되지 않으면 경보 `evpn_down`이 그 노드에 울린다. 영역을 만들고 바꾸려면 루트의 `cluster.admin`이 필요하다.
 
 ## 노드 간 암호화
 

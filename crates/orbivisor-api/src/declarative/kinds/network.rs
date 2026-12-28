@@ -89,6 +89,11 @@ impl Adapter for NetworkAdapter {
             if check.live.is_none()
                 && let Some(vni) = spec.vni()
             {
+                // 같은 적용에서 만드는 evpn 영역은 아직 없다. 처리기가 다시 본다.
+                match crate::network_zones::check_evpn_network(&check.state.cluster, &spec) {
+                    Err(e) if e.code != "zone_not_found" => out.push(problem(Some("vxlan"), e)),
+                    _ => {}
+                }
                 let (_, networks) = check.state.cluster.list::<NetworkSpec>()?;
                 if let Some(other) = networks.iter().find(|n| n.spec.vni() == Some(vni)) {
                     out.push(problem(

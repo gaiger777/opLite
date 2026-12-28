@@ -77,6 +77,10 @@ pub struct NetworkSpec {
 pub struct Vxlan {
     /// VXLAN 네트워크 식별자(1~16777215). 클러스터 안에서 겹치지 않는다.
     pub vni: u32,
+    /// evpn 영역의 네트워크(계획 185): 클러스터 밖의 VTEP까지 늘린다. 기능 `evpn-zone`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub evpn: bool,
 }
 
 /// SDN(OVN) 네트워크. 칸이 없으면 오버레이(Geneve) 네트워크다.
@@ -647,7 +651,7 @@ mod tests {
         NetworkSpec {
             bridge: None,
             vlan: None,
-            vxlan: Some(Vxlan { vni }),
+            vxlan: Some(Vxlan { vni, evpn: false }),
             sdn: None,
             mtu,
             subnets: Vec::new(),
@@ -905,7 +909,10 @@ mod tests {
     fn validates_the_three_kinds() {
         assert_eq!(sdn(Vec::new()).validate(), Ok(()));
         let two = NetworkSpec {
-            vxlan: Some(Vxlan { vni: 5 }),
+            vxlan: Some(Vxlan {
+                vni: 5,
+                evpn: false,
+            }),
             ..sdn(Vec::new())
         };
         assert_eq!(two.validate(), Err(NetworkError::KindRequired));

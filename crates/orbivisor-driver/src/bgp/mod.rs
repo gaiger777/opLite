@@ -1,6 +1,7 @@
-//! 라우터 BGP(계획 184 §4)의 노드 쪽. ovn-controller가 이 노드에 라우터의 VRF를 만들면(= 지금 게이트웨이) 그 VRF에 라우터의
+//! 라우터 BGP(계획 184 §4)와 EVPN(계획 185 §4)의 노드 쪽. ovn-controller가 이 노드에 라우터의 VRF를 만들면(= 지금 게이트웨이) 그 VRF에 라우터의
 //! 외부 주소를 가진 장치를 붙이고, Orbivisor 전용 FRR(경로 공간 [`SPACE`])이 그 주소로 물리 라우터와 이야기한다. 관리하는 것은
-//! `br-int`의 `oplb…` 포트, [`DAEMONS`]의 단위, [`RUN`] 아래의 파일뿐이다.
+//! `br-int`의 `oplb…` 포트, [`DAEMONS`]의 단위, [`RUN`] 아래의 파일, nftables 표 둘뿐이다. EVPN은 같은 FRR이 노드의 underlay
+//! 주소로 물리망과 이야기해 `oplx<vni>`의 FDB에 클러스터 밖의 VTEP을 넣는다.
 
 mod config;
 
@@ -8,15 +9,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::Path;
 
+use orbivisor_types::network::VXLAN_PORT;
 use orbivisor_types::router::bgp::{port_name, vrf_name, vrf_table};
 use orbivisor_types::vm::MacAddr;
 use serde::Deserialize;
 use uuid::Uuid;
 
-pub use config::{Speaker, changes, config};
+pub use config::{Evpn, Speaker, changes, config};
 
 use crate::error::DriverError;
-use crate::wire::run_in;
+use crate::wire::{EVPN_MARK, run_in};
 
 /// FRR의 경로 공간(`-N`). 관리자의 FRR과 소켓을 나눈다.
 const SPACE: &str = "orbivisor";
@@ -52,6 +54,47 @@ table inet orbivisor_bgp {
     }
 }
 "#;
+
+/// 클러스터 밖의 VTEP과는 evpn 영역의 VNI만 주고받는다(FRR의 경로 필터는 상대가 보내는 패킷을 막지 못한다). 통과한 것은
+/// 표시해, 암호화가 강제여도 나가고 들어오게 한다. BGP는 이웃에게서만 받는다. `None`이면 표를 없앤다.
+fn evpn_filter(evpn: Option<&Evpn>) -> String {
+    let mut text = "table inet orbivisor_evpn\ndelete table inet orbivisor_evpn\n".to_string();
+    let Some(e) = evpn else {
+        return text;
+    };
+    let join = |l: Vec<String>| l.join(", ");
+    let vteps = join(e.fabric.vteps.iter().map(|v| v.to_string()).collect());
+    let vnis = join(e.vnis.iter().map(|v| v.to_string()).collect());
+    let neighbors = e.fabric.neighbors.iter().map(|n| n.address.to_string());
+    let neighbors = join(neighbors.collect());
+    // VXLAN 머리는 UDP 머리(64비트) 뒤에 있고, VNI는 그 33번째 비트부터다.
+    let side = |way: &str| {
+        let ours = match e.vnis.is_empty() {
+            true => String::new(),
+            false => format!(
+                "        ip {way} {{ {vteps} }} udp dport {VXLAN_PORT} @th,96,24 {{ {vnis} }} meta mark set {EVPN_MARK} accept\n"
+            ),
+        };
+        ours + &format!("        ip {way} {{ {vteps} }} udp dport {VXLAN_PORT} counter drop\n")
+    };
+    text += &format!(
+        r#"table inet orbivisor_evpn {{
+    chain output {{
+        type filter hook output priority filter - 10;
+{}    }}
+    chain input {{
+        type filter hook input priority filter - 10;
+{}        iifname {{ "oplb*", "oplr*" }} return
+        tcp dport 179 ip saddr != {{ {neighbors} }} drop
+        tcp dport 179 meta nfproto ipv6 drop
+    }}
+}}
+"#,
+        side("daddr"),
+        side("saddr")
+    );
+    text
+}
 
 /// 이웃 하나의 세션
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,12 +156,13 @@ impl Bgp {
         })
     }
 
-    /// 장치와 FRR을 `speakers`(이 노드가 게이트웨이인 라우터와 그 외부 포트의 MAC)에 맞춘다. 비면 모두 치운다.
+    /// 장치와 FRR을 `speakers`(이 노드가 게이트웨이인 라우터와 그 외부 포트의 MAC)와 `evpn`에 맞춘다. 둘 다 없으면 모두 치운다.
     /// 장치를 맞추지 못한 라우터와 까닭을 돌려준다. 그 라우터도 FRR 설정에는 남긴다: 명령 하나가 잠깐 실패했다고 돌던 세션과
     /// 광고를 거두지 않는다.
     pub async fn sync(
         &self,
         speakers: &[(Speaker, MacAddr)],
+        evpn: Option<&Evpn>,
     ) -> Result<BTreeMap<Uuid, String>, DriverError> {
         let wanted: BTreeSet<String> = speakers.iter().map(|(s, _)| device(s.router)).collect();
         for dev in self.ports().await?.difference(&wanted) {
@@ -128,9 +172,13 @@ impl Bgp {
             )
             .await?;
         }
+        let load = ["-f", "/dev/stdin"];
         if !speakers.is_empty() {
-            let load = ["-f", "/dev/stdin"];
             run_in(None, "nft", &load, Some(FILTER.as_bytes())).await?;
+        }
+        let filter = evpn_filter(evpn);
+        if evpn.is_some() {
+            run_in(None, "nft", &load, Some(filter.as_bytes())).await?;
         }
         let mut failed = BTreeMap::new();
         for (s, mac) in speakers {
@@ -139,7 +187,11 @@ impl Bgp {
             }
         }
         let all: Vec<Speaker> = speakers.iter().map(|(s, _)| s.clone()).collect();
-        apply(&config(&all)).await?;
+        apply(&config(&all, evpn)).await?;
+        if evpn.is_none() {
+            // nft가 없는 노드에는 표도 없다.
+            let _ = run_in(None, "nft", &load, Some(filter.as_bytes())).await;
+        }
         Ok(failed)
     }
 
@@ -258,10 +310,22 @@ impl Bgp {
     pub async fn sessions(&self, router: Uuid) -> Result<Vec<Session>, DriverError> {
         let show = format!("show bgp vrf {} summary json", vrf_name(router));
         let out = run("vtysh", &["-N", SPACE, "-c", &show]).await?;
-        parse_sessions(&out).map_err(|e| DriverError::ToolFailed {
-            tool: "vtysh",
-            stderr: format!("unexpected output: {e}"),
-        })
+        parse_sessions(&out).map_err(unexpected)
+    }
+
+    /// EVPN 이웃들과의 세션
+    pub async fn evpn_sessions(&self) -> Result<Vec<Session>, DriverError> {
+        let show = "show bgp l2vpn evpn summary json";
+        let out = run("vtysh", &["-N", SPACE, "-c", show]).await?;
+        // 주소 체계 하나만 물으면 이웃이 맨 바깥에 있다.
+        parse_sessions(&format!(r#"{{"evpn":{out}}}"#)).map_err(unexpected)
+    }
+}
+
+fn unexpected(e: serde_json::Error) -> DriverError {
+    DriverError::ToolFailed {
+        tool: "vtysh",
+        stderr: format!("unexpected output: {e}"),
     }
 }
 
@@ -412,7 +476,7 @@ fn unit_text(dir: &str, daemon: &str) -> String {
     };
     format!(
         "[Unit]\n\
-         Description=Orbivisor BGP for SDN routers ({daemon})\n\
+         Description=Orbivisor BGP ({daemon})\n\
          {after}\n\
          [Service]\n\
          Type=forking\n\
@@ -438,6 +502,37 @@ mod tests {
         assert_eq!(subnet("172.24.4.10".parse().unwrap(), 24), "172.24.4.0/24");
         assert_eq!(subnet("172.24.4.10".parse().unwrap(), 0), "0.0.0.0/0");
         assert_eq!(subnet("fd24::10".parse().unwrap(), 64), "fd24::/64");
+    }
+
+    #[test]
+    fn only_evpn_vnis_pass_to_outside_vteps() {
+        let mut e = Evpn {
+            local: "10.0.0.1".parse().unwrap(),
+            fabric: serde_json::from_str(
+                r#"{"asn": 65010, "neighbors": [{"address": "10.0.0.3", "asn": 65000}], "vteps": ["10.0.0.3", "10.0.0.4"]}"#,
+            )
+            .unwrap(),
+            vnis: vec![100, 200],
+        };
+        let text = evpn_filter(Some(&e));
+        let ours = |way| {
+            format!(
+                "ip {way} {{ 10.0.0.3, 10.0.0.4 }} udp dport 4789 @th,96,24 {{ 100, 200 }} meta mark set {EVPN_MARK} accept\n        ip {way} {{ 10.0.0.3, 10.0.0.4 }} udp dport 4789 counter drop\n"
+            )
+        };
+        assert!(
+            text.contains(&ours("daddr")) && text.contains(&ours("saddr")),
+            "{text}"
+        );
+        assert!(
+            text.contains("tcp dport 179 ip saddr != { 10.0.0.3 } drop"),
+            "{text}"
+        );
+        // 네트워크가 없으면 아무 VNI도 지나지 않는다(빈 집합은 nft가 거절한다).
+        e.vnis.clear();
+        let text = evpn_filter(Some(&e));
+        assert!(!text.contains("accept") && text.matches("counter drop").count() == 2);
+        assert!(!evpn_filter(None).contains("chain"));
     }
 
     #[test]

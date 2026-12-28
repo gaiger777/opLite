@@ -43,7 +43,7 @@ VXLAN 네트워크는 지금 클러스터의 노드 사이에서만 이어진다
 
 ## 5. 화면·CLI
 - 영역 만들기에 **EVPN** 종류: AS 번호, 이웃, VTEP, VNI 범위. 영역 서랍에 노드 × 이웃의 세션 표.
-- `orbivisorctl zone create fabric --evpn-asn 65010 --neighbor 10.0.0.3,as=65000 --vtep 10.0.0.3 --tags 10000-10999`, `zone update`로 바꾸기.
+- `orbivisorctl zone create fabric --evpn-asn 65010 --neighbor 10.0.0.3,asn=65000 --vtep 10.0.0.3 --tags 10000-10999`, `zone update`로 바꾸기.
 - 경보 `evpn_down`(대상 노드): 세션이 하나도 맺히지 않음.
 
 ## 6. 보안

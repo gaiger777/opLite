@@ -45,6 +45,13 @@
       "password": "공백 없는 영문·숫자·기호로 80자까지 입력하세요.",
       "passwordAgain": "주소나 AS 번호를 변경하면 비밀번호를 다시 입력해야 합니다.",
       "accept": "10.20.0.0/16과 같은 CIDR을 입력하세요."
+    },
+    "evpn": {
+      "title": "EVPN",
+      "vteps": "VTEP 주소",
+      "sessions": "EVPN 세션",
+      "node": "노드",
+      "error": "노드 {{node}}에서 EVPN을 실행하지 못했습니다: {{error}}"
     }
   }
 }

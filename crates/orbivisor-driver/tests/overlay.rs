@@ -118,6 +118,7 @@ fn overlay(vni: u32, local: IpAddr, peers: &[IpAddr]) -> Overlay {
         mtu: 1450,
         local,
         peers: peers.to_vec(),
+        vteps: Vec::new(),
     }
 }
 

@@ -1,5 +1,4 @@
 // 라우터 서랍의 BGP 구획(계획 184): 이웃과 세션, 광고 중인 접두사, 설정 폼. 바꾸기는 루트 `cluster.admin`만 한다(서버도 같다).
-import { Plus, X } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -22,16 +21,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatTime } from "@/lib/format";
-import {
-  type BgpForm,
-  bgpErrors,
-  bgpForm,
-  emptyNeighbor,
-  MAX_NEIGHBORS,
-  type NeighborForm,
-  peerExample,
-  toBgp,
-} from "@/routing/bgp/form";
+import { type BgpForm, bgpErrors, bgpForm, peerExample, toBgp } from "@/routing/bgp/form";
+import { NeighborFields } from "@/routing/bgp/NeighborFields";
 import type { Router, RouterPatch } from "@/routing/routing";
 
 interface Props {
@@ -207,8 +198,6 @@ function BgpEditor({
   const [checked, setChecked] = useState(false);
   const errors = checked ? bgpErrors(form) : {};
   const set = (change: Partial<BgpForm>) => setForm({ ...form, ...change });
-  const setNeighbor = (i: number, change: Partial<NeighborForm>) =>
-    set({ neighbors: form.neighbors.map((n, j) => (j === i ? { ...n, ...change } : n)) });
   const snatOff = router.spec.external?.snat === false;
   const networks = useList("network").data ?? [];
   const inside = networks.filter((n) => router.spec.interfaces?.some((i) => i.network === n.name));
@@ -248,88 +237,15 @@ function BgpEditor({
           />
         )}
       </Field>
-      {form.neighbors.map((n, i) => (
-        <fieldset key={i} className="flex flex-col gap-3 rounded-md border p-3">
-          <legend className="px-1 text-sm">{t("routerBgp.neighborN", { n: i + 1 })}</legend>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field
-              id={`router-bgp-${i}-address`}
-              label={t("routerBgp.neighbor")}
-              help={t("routerBgp.neighborHint")}
-              error={errors[`${i}.address`]}
-            >
-              {(a11y) => (
-                <Input
-                  id={`router-bgp-${i}-address`}
-                  placeholder="203.0.113.1"
-                  disabled={busy}
-                  value={n.address}
-                  onChange={(e) => setNeighbor(i, { address: e.target.value })}
-                  {...a11y}
-                />
-              )}
-            </Field>
-            <Field id={`router-bgp-${i}-asn`} label={t("routerBgp.asn")} error={errors[`${i}.asn`]}>
-              {(a11y) => (
-                <Input
-                  id={`router-bgp-${i}-asn`}
-                  inputMode="numeric"
-                  placeholder="65000"
-                  disabled={busy}
-                  value={n.asn}
-                  onChange={(e) => setNeighbor(i, { asn: e.target.value })}
-                  {...a11y}
-                />
-              )}
-            </Field>
-            <Field
-              id={`router-bgp-${i}-password`}
-              label={t("routerBgp.password")}
-              error={errors[`${i}.password`]}
-            >
-              {(a11y) => (
-                <Input
-                  id={`router-bgp-${i}-password`}
-                  type="password"
-                  autoComplete="new-password"
-                  disabled={busy}
-                  value={n.password}
-                  onChange={(e) => setNeighbor(i, { password: e.target.value })}
-                  {...a11y}
-                />
-              )}
-            </Field>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            {check(`router-bgp-${i}-bfd`, t("routerBgp.bfd"), n.bfd, (bfd) =>
-              setNeighbor(i, { bfd }),
-            )}
-            {form.neighbors.length > 1 && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                disabled={busy}
-                aria-label={t("routerBgp.removeNeighbor", { n: i + 1 })}
-                onClick={() => set({ neighbors: form.neighbors.filter((_, j) => j !== i) })}
-              >
-                <X />
-              </Button>
-            )}
-          </div>
-        </fieldset>
-      ))}
-      {form.neighbors.length < MAX_NEIGHBORS && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="self-start"
-          disabled={busy}
-          onClick={() => set({ neighbors: [...form.neighbors, emptyNeighbor()] })}
-        >
-          <Plus />
-          {t("routerBgp.addNeighbor")}
-        </Button>
-      )}
+      <NeighborFields
+        id="router-bgp"
+        neighbors={form.neighbors}
+        errors={errors}
+        busy={busy}
+        hint={t("routerBgp.neighborHint")}
+        bfd
+        onChange={(neighbors) => set({ neighbors })}
+      />
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-sm font-medium">{t("routerBgp.advertise")}</legend>
         {check("router-bgp-fips", t("routerBgp.floatingIps"), form.floatingIps, (floatingIps) =>

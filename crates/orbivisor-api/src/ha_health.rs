@@ -2088,7 +2088,7 @@ mod tests {
                 subnets: Vec::new(),
                 bridge: None,
                 vlan: None,
-                vxlan: Some(Vxlan { vni }),
+                vxlan: Some(Vxlan { vni, evpn: false }),
                 mtu: None,
                 folder: None,
             },

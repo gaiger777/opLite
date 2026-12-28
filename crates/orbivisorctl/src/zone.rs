@@ -7,12 +7,14 @@ use std::io::Write;
 
 use anyhow::Context;
 use clap::{ArgGroup, Args, Subcommand};
+use orbivisor_types::evpn::EvpnFabric;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::network_zone::{NetworkZoneSpec, TagRange, ZoneBacking};
 use serde_json::{Value, json};
 
 use crate::client::{Client, seg};
 use crate::output::{cell, json as print_json};
+use crate::routing::{parse_neighbor, with_kept};
 
 /// `zone`
 #[derive(Subcommand)]
@@ -30,7 +32,7 @@ pub(crate) enum ZoneCmd {
 }
 
 #[derive(Args)]
-#[command(group(ArgGroup::new("backing").required(true).args(["bridge", "vxlan", "overlay", "physnet"])))]
+#[command(group(ArgGroup::new("backing").required(true).args(["bridge", "vxlan", "evpn_asn", "overlay", "physnet"])))]
 pub(crate) struct ZoneCreate {
     name: String,
     /// 노드마다 있는 Linux 브리지(예: vmbr0) — 네트워크는 VLAN 태그로 구분된다.
@@ -39,6 +41,16 @@ pub(crate) struct ZoneCreate {
     /// 커널 VXLAN(OVN 없이 노드 간 터널) — 네트워크는 VNI로 구분된다.
     #[arg(long)]
     vxlan: bool,
+    /// BGP EVPN으로 물리 네트워크까지 연장하는 VXLAN. 노드의 AS 번호이며 --neighbor, --vtep, --tags가 필요하다.
+    #[arg(long, value_name = "ASN", requires_all = ["neighbors", "vteps", "tags"])]
+    evpn_asn: Option<u32>,
+    /// EVPN 이웃 `IP,asn=N[,password-env=VAR|password-file=PATH|password=none]`(1-4번, 모든 노드가 연결한다)
+    #[arg(long = "neighbor", value_parser = parse_neighbor, requires = "evpn_asn",
+          value_name = "IP,asn=N[,password-env=VAR|password-file=PATH|password=none]")]
+    neighbors: Vec<Value>,
+    /// VXLAN을 주고받을 클러스터 외부의 VTEP 주소(여러 번)
+    #[arg(long = "vtep", value_name = "IP", requires = "evpn_asn")]
+    vteps: Vec<std::net::Ipv4Addr>,
     /// OVN Geneve 오버레이(라우터·유동 IP·분산 방화벽). SDN(OVN)이 구성되어 있어야 사용할 수 있다.
     #[arg(long)]
     overlay: bool,
@@ -57,7 +69,7 @@ pub(crate) struct ZoneCreate {
 
 #[derive(Args)]
 #[command(group(ArgGroup::new("change").required(true).multiple(true).args([
-    "mtu", "no_mtu", "tags", "no_tags", "description",
+    "mtu", "no_mtu", "tags", "no_tags", "description", "evpn_asn", "neighbors", "vteps",
 ])))]
 pub(crate) struct ZoneUpdate {
     zone: String,
@@ -68,6 +80,16 @@ pub(crate) struct ZoneUpdate {
     no_mtu: bool,
     #[arg(long, value_name = "A-B", value_parser = parse_tags)]
     tags: Option<TagRange>,
+    /// 노드의 AS 번호(evpn 영역만)
+    #[arg(long, value_name = "ASN")]
+    evpn_asn: Option<u32>,
+    /// EVPN 이웃 전체를 교체한다. `IP,asn=N[,password-env=VAR|password-file=PATH|password=none]`(1-4번, 모든 노드가 연결한다)
+    #[arg(long = "neighbor", value_parser = parse_neighbor,
+          value_name = "IP,asn=N[,password-env=VAR|password-file=PATH|password=none]")]
+    neighbors: Vec<Value>,
+    /// VXLAN을 주고받을 클러스터 외부의 VTEP 주소 전체를 교체한다(여러 번).
+    #[arg(long = "vtep", value_name = "IP")]
+    vteps: Vec<std::net::Ipv4Addr>,
     /// 태그 범위를 제거한다(종류 전체).
     #[arg(long, conflicts_with = "tags")]
     no_tags: bool,
@@ -95,6 +117,7 @@ fn parse_tags(s: &str) -> Result<TagRange, String> {
 /// `zone create`의 spec(모양 검사를 먼저 한다)
 fn create_spec(a: &ZoneCreate) -> anyhow::Result<NetworkZoneSpec> {
     let backing = match (&a.bridge, a.vxlan, a.overlay, &a.physnet) {
+        _ if a.evpn_asn.is_some() => ZoneBacking::Evpn {},
         (Some(bridge), ..) => ZoneBacking::Bridge {
             bridge: bridge.clone(),
         },
@@ -104,7 +127,7 @@ fn create_spec(a: &ZoneCreate) -> anyhow::Result<NetworkZoneSpec> {
             physnet: physnet.clone(),
         },
         (None, false, false, None) => {
-            anyhow::bail!("give --bridge, --vxlan, --overlay or --physnet")
+            anyhow::bail!("give --bridge, --vxlan, --evpn-asn, --overlay or --physnet")
         }
     };
     let spec = NetworkZoneSpec {
@@ -112,10 +135,26 @@ fn create_spec(a: &ZoneCreate) -> anyhow::Result<NetworkZoneSpec> {
         description: a.description.clone().unwrap_or_default(),
         mtu: a.mtu,
         tags: a.tags,
+        evpn: match a.evpn_asn {
+            None => None,
+            Some(asn) => Some(fabric(asn, &a.neighbors, &a.vteps, &Value::Null)?),
+        },
     };
     spec.validate()
         .with_context(|| format!("zone {}", a.name))?;
     Ok(spec)
+}
+
+fn fabric(
+    asn: u32,
+    neighbors: &[Value],
+    vteps: &[std::net::Ipv4Addr],
+    old: &Value,
+) -> anyhow::Result<EvpnFabric> {
+    let neighbors = with_kept(neighbors, old);
+    Ok(serde_json::from_value(
+        json!({ "asn": asn, "neighbors": neighbors, "vteps": vteps }),
+    )?)
 }
 
 /// `zone update`의 새 spec: 읽은 영역에서 준 값만 바꾼다(뒷받침은 그대로).
@@ -136,6 +175,17 @@ fn update_spec(a: &ZoneUpdate, current: &Value) -> anyhow::Result<NetworkZoneSpe
     }
     if let Some(d) = &a.description {
         spec.description = d.clone();
+    }
+    if a.evpn_asn.is_some() || !a.neighbors.is_empty() || !a.vteps.is_empty() {
+        let e = spec.evpn.as_mut().context("this is not an evpn zone")?;
+        e.asn = a.evpn_asn.unwrap_or(e.asn);
+        if !a.vteps.is_empty() {
+            e.vteps.clone_from(&a.vteps);
+        }
+        if !a.neighbors.is_empty() {
+            let old = &current["spec"]["evpn"];
+            e.neighbors = fabric(e.asn, &a.neighbors, &e.vteps, old)?.neighbors;
+        }
     }
     spec.validate()
         .with_context(|| format!("zone {}", a.zone))?;
@@ -271,6 +321,17 @@ mod tests {
             &["create", "z", "--vxlan", "--overlay"],
             &["create", "z", "--bridge", "vmbr0", "--physnet", "ext"],
             &["create", "z", "--vxlan", "--tags", "5"],
+            &[
+                "create",
+                "z",
+                "--evpn-asn",
+                "65010",
+                "--vtep",
+                "10.0.0.3",
+                "--tags",
+                "1-9",
+            ],
+            &["create", "z", "--vxlan", "--vtep", "10.0.0.3"],
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
@@ -282,6 +343,41 @@ mod tests {
             let err = format!("{:#}", create(args).unwrap_err());
             assert!(err.contains(why), "{args:?}: {err}");
         }
+    }
+
+    #[test]
+    fn evpn_zones_take_a_fabric() {
+        let peer = "10.0.0.3,asn=65000";
+        let args = [
+            "--evpn-asn",
+            "65010",
+            "--neighbor",
+            peer,
+            "--vtep",
+            "10.0.0.3",
+            "--tags",
+            "100-199",
+        ];
+        let made = create(&args).unwrap();
+        let fabric = json!({ "asn": 65010, "vteps": ["10.0.0.3"],
+            "neighbors": [{ "address": "10.0.0.3", "asn": 65000 }] });
+        assert_eq!(made["evpn"], fabric);
+        // 바꿀 때 지정하지 않은 비밀번호는 가린 채 되보내 저장한 것을 둔다.
+        let mut current = json!({ "spec": made });
+        current["spec"]["evpn"]["neighbors"][0]["password"] = "********".into();
+        let update = |args: &[&str]| match parse(&[&["update", "z"][..], args].concat()).unwrap() {
+            ZoneCmd::Update(a) => update_spec(&a, &current).map(|s| json!(s)["evpn"].clone()),
+            _ => unreachable!(),
+        };
+        let e = update(&["--neighbor", peer, "--vtep", "10.0.0.4"]).unwrap();
+        assert_eq!(e["neighbors"][0]["password"], "********");
+        assert_eq!(
+            (&e["asn"], &e["vteps"]),
+            (&json!(65010), &json!(["10.0.0.4"]))
+        );
+        let e = update(&["--neighbor", "10.0.0.3,asn=65000,password=none"]).unwrap();
+        assert_eq!(e["neighbors"][0].get("password"), None);
+        assert!(update(&["--no-tags"]).is_err());
     }
 
     /// 바꾸기는 준 값만, 뒷받침은 그대로

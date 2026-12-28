@@ -665,6 +665,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         wire: None,
         mirrors: Vec::new(),
         bgp: Vec::new(),
+        evpn: None,
     };
     r
 }

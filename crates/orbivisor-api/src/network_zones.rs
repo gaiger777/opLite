@@ -14,7 +14,7 @@ use orbivisor_types::network::{Network, NetworkSpec};
 use orbivisor_types::network_zone::{
     MAX_VNI, NetworkZone, NetworkZoneSpec, NetworkZoneStatus, ZoneBacking,
 };
-use orbivisor_types::node::{NETWORK_ZONES, Node, NodeSpec};
+use orbivisor_types::node::{EVPN_ZONE, NETWORK_ZONES, Node, NodeSpec};
 use orbivisor_types::port_mirror::{PortMirror, PortMirrorSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::sdn::ChassisState;
@@ -58,7 +58,7 @@ pub struct NetworkZoneView {
     pub zone: Resource<NetworkZoneSpec, NetworkZoneStatus>,
     /// 이 영역의 네트워크 수(뒷받침이 같은 네트워크 — 읽을 수 없는 것도 센다)
     pub networks: u32,
-    /// 이 영역을 쓸 수 있는 노드 수: bridge는 그 브리지가 있는 노드, vxlan은 underlay가 있는 노드, overlay는 chassis가
+    /// 이 영역을 쓸 수 있는 노드 수: bridge는 그 브리지가 있는 노드, vxlan·evpn은 underlay가 있는 노드, overlay는 chassis가
     /// 준비된 노드, physnet은 그 physnet이 준비된 노드(위트니스 빼고)
     pub nodes_ready: u32,
     /// 위트니스가 아닌 노드 수
@@ -75,13 +75,16 @@ pub struct NetworkZoneView {
     pub reason: Option<ZoneUnusable>,
 }
 
-/// 영역 뷰의 셈(순수): 뒷받침 `backing`, 클러스터의 네트워크·노드, SDN(OVN)이 세워졌는지
+/// 영역 뷰의 셈(순수): 뒷받침 `backing`, 클러스터의 네트워크·노드, SDN(OVN)이 세워졌는지. EVPN 이웃의 비밀번호는 가린다.
 pub(crate) fn view(
-    zone: NetworkZone,
+    mut zone: NetworkZone,
     networks: &[Network],
     nodes: &[Node],
     sdn_ready: bool,
 ) -> NetworkZoneView {
+    if let Some(e) = &mut zone.spec.evpn {
+        e.redact();
+    }
     let key = zone.spec.backing.key();
     let count = networks.iter().filter(|n| n.spec.zone_key() == key).count();
     let nodes: Vec<&Node> = nodes.iter().filter(|n| !n.spec.witness).collect();
@@ -105,7 +108,9 @@ pub(crate) fn view(
                 reason,
             )
         }
-        ZoneBacking::Vxlan {} => (ready(&|n| n.status.underlay.is_some()), None, None),
+        ZoneBacking::Vxlan {} | ZoneBacking::Evpn {} => {
+            (ready(&|n| n.status.underlay.is_some()), None, None)
+        }
         ZoneBacking::Overlay {} => (
             ready(&|n| {
                 n.status
@@ -181,6 +186,69 @@ fn validate(spec: &NetworkZoneSpec) -> Result<(), ApiError> {
         .map_err(|e| ApiError::bad_request(e.to_string()))
 }
 
+/// EVPN 설정(계획 185)의 나머지 검사: 기능 `evpn-zone`, 가린 비밀번호를 `old`의 것으로, VTEP이 클러스터 노드가 아닌지
+/// (이웃이 노드로 가는 VXLAN을 가로채지 못하게), 있는 네트워크의 VNI가 새 범위 안인지
+fn check_fabric(
+    state: &AppState,
+    old: Option<&NetworkZoneSpec>,
+    spec: &mut NetworkZoneSpec,
+) -> Result<(), ApiError> {
+    let Some(fabric) = &mut spec.evpn else {
+        return Ok(());
+    };
+    require_feature(&state.cluster, EVPN_ZONE)?;
+    fabric
+        .keep_passwords(old.and_then(|o| o.evpn.as_ref()))
+        .map_err(|ip| {
+            ApiError::bad_request(format!(
+                "EVPN neighbor {ip}: no password is stored for this address and AS number; give the password"
+            ))
+        })?;
+    let (_, nodes) = state.cluster.list::<NodeSpec>()?;
+    for vtep in &fabric.vteps {
+        let vtep = std::net::IpAddr::from(*vtep);
+        if let Some(n) = nodes.iter().find(|n| n.status.underlay == Some(vtep)) {
+            return Err(ApiError::bad_request(format!(
+                "VTEP {vtep} is node {:?} of this cluster; give only VTEPs outside the cluster",
+                n.name
+            )));
+        }
+    }
+    let (_, networks) = state.cluster.list::<NetworkSpec>()?;
+    let outside = |n: &&Network| {
+        let evpn = n.spec.vxlan.filter(|v| v.evpn);
+        evpn.is_some_and(|v| !spec.tags.is_some_and(|t| t.contains(v.vni)))
+    };
+    match networks.iter().find(outside) {
+        Some(n) => Err(ApiError::conflict(
+            "zone_in_use",
+            format!("network {:?} is outside the new tag range", n.name),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// evpn 영역의 네트워크(계획 185)는 관리자가 정한 VNI 범위 안에서만 만든다(물리망과 이어진다).
+pub(crate) fn check_evpn_network(cluster: &Cluster, spec: &NetworkSpec) -> Result<(), ApiError> {
+    let Some(vxlan) = spec.vxlan.filter(|v| v.evpn) else {
+        return Ok(());
+    };
+    require_feature(cluster, EVPN_ZONE)?;
+    let (_, zones) = cluster.list::<NetworkZoneSpec>()?;
+    let zone = zones
+        .iter()
+        .find(|z| z.spec.backing == ZoneBacking::Evpn {});
+    match zone.and_then(|z| z.spec.tags) {
+        Some(t) if t.contains(vxlan.vni) => Ok(()),
+        Some(t) => Err(ApiError::bad_request(format!(
+            "VNI {} is outside the evpn zone's tag range {}-{}",
+            vxlan.vni, t.start, t.end
+        ))
+        .with_code("vni_not_allowed")),
+        None => Err(ApiError::not_found("there is no evpn zone").with_code("zone_not_found")),
+    }
+}
+
 /// 영역 목록(셈한 쓰임과 함께). 루트 `system.read` 또는 공간 구성원.
 #[utoipa::path(get, path = "/network-zones", tag = "networks",
     responses((status = 200, body = List<NetworkZoneView>), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -214,7 +282,7 @@ pub async fn get_network_zone(
     Ok(Json(load_view(&state, zone)?))
 }
 
-/// 영역을 만든다(관리자). 한 뒷받침에 영역 하나다(같은 브리지·physnet, vxlan·overlay는 클러스터에 하나): 이미 있으면 409
+/// 영역을 만든다(관리자). 한 뒷받침에 영역 하나다(같은 브리지·physnet, vxlan·evpn·overlay는 클러스터에 하나): 이미 있으면 409
 /// `zone_backing_in_use`.
 #[utoipa::path(post, path = "/network-zones", tag = "networks",
     request_body = CreateRequest<NetworkZoneSpec>,
@@ -223,11 +291,12 @@ pub async fn create_network_zone(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     audit: AuditNote,
-    Json(req): Json<CreateRequest<NetworkZoneSpec>>,
+    Json(mut req): Json<CreateRequest<NetworkZoneSpec>>,
 ) -> Result<(StatusCode, Json<NetworkZoneView>), ApiError> {
     require_writer(&state, &principal)?;
     check_name(&req.name)?;
     validate(&req.spec)?;
+    check_fabric(&state, None, &mut req.spec)?;
     let key = req.spec.backing.key();
     let (_, zones) = state.cluster.list::<NetworkZoneSpec>()?;
     if let Some(other) = zones.iter().find(|z| z.spec.backing.key() == key) {
@@ -243,7 +312,7 @@ pub async fn create_network_zone(
     Ok((StatusCode::CREATED, Json(load_view(&state, zone)?)))
 }
 
-/// 영역을 바꾼다(관리자): `description`·`mtu`·`tags`만. 뒷받침을 바꾸면 409 `zone_immutable`. 이미 있는 네트워크는 그대로다
+/// 영역을 바꾼다(관리자): `description`·`mtu`·`tags`·`evpn`만. 뒷받침을 바꾸면 409 `zone_immutable`. 이미 있는 네트워크는 그대로다
 /// (MTU·태그 범위는 새 네트워크의 기본값이다).
 #[utoipa::path(put, path = "/network-zones/{key}", tag = "networks",
     params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
@@ -255,7 +324,7 @@ pub async fn update_network_zone(
     audit: AuditNote,
     Path(key): Path<String>,
     headers: HeaderMap,
-    Json(req): Json<UpdateRequest<NetworkZoneSpec>>,
+    Json(mut req): Json<UpdateRequest<NetworkZoneSpec>>,
 ) -> Result<Json<NetworkZoneView>, ApiError> {
     require_writer(&state, &principal)?;
     let zone = lookup::<NetworkZoneSpec>(&state.cluster, &key)?;
@@ -270,6 +339,7 @@ pub async fn update_network_zone(
         ));
     }
     validate(&req.spec)?;
+    check_fabric(&state, Some(&zone.spec), &mut req.spec)?;
     state
         .cluster
         .update_spec(zone.id, if_match(&headers)?, req.labels, &req.spec)
@@ -357,7 +427,7 @@ pub(crate) fn expand(
         return Err(e);
     }
     let tag = match (&spec.backing, tag) {
-        (ZoneBacking::Vxlan {}, None) => {
+        (ZoneBacking::Vxlan {} | ZoneBacking::Evpn {}, None) => {
             let (_, mirrors) = state.cluster.list::<PortMirrorSpec>()?;
             Some(next_free_vni(&spec, &networks, &mirrors).ok_or_else(|| {
                 ApiError::conflict(

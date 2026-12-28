@@ -489,6 +489,7 @@ async fn record_node(
             wire: None,
             mirrors: Vec::new(),
             bgp: Vec::new(),
+            evpn: None,
         };
         true
     })

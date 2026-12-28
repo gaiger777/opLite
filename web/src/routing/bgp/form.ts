@@ -57,8 +57,8 @@ function validAsn(text: string): boolean {
   return /^\d+$/.test(text.trim()) && n >= 1 && n <= 4294967294 && n !== 23456 && n !== 65535;
 }
 
-/** 칸(`asn`·`accept`·`<이웃 순번>.<칸>`)마다의 오류 키 */
-export function bgpErrors(form: BgpForm): Record<string, string> {
+/** AS 번호와 이웃: 칸(`asn`·`<이웃 순번>.<칸>`)마다의 오류 키 */
+export function peeringErrors(form: Pick<BgpForm, "asn" | "neighbors">): Record<string, string> {
   const errors: Record<string, string> = {};
   const fail = (field: string, key: string) => {
     errors[field] ??= `routerBgp.errors.${key}`;
@@ -82,23 +82,34 @@ export function bgpErrors(form: BgpForm): Record<string, string> {
       fail(`${i}.password`, "password");
     }
   });
+  return errors;
+}
+
+/** 칸(`accept`와 `peeringErrors`의 것)마다의 오류 키 */
+export function bgpErrors(form: BgpForm): Record<string, string> {
+  const errors = peeringErrors(form);
   if (splitList(form.accept).some((c) => cidrFamily(c) === undefined)) {
-    fail("accept", "accept");
+    errors.accept = "routerBgp.errors.accept";
   }
   return errors;
+}
+
+/** 검사를 넘은 이웃 칸들 */
+export function toNeighbors(neighbors: readonly NeighborForm[]): BgpNeighbor[] {
+  return neighbors.map((n) => ({
+    address: n.address.trim(),
+    asn: Number(n.asn),
+    ...(n.password !== "" && { password: n.password }),
+    ...(!n.bfd && { bfd: false }),
+    ...(n.old?.description && { description: n.old.description }),
+  }));
 }
 
 /** 검사를 넘은 폼의 `RouterBgp` */
 export function toBgp(form: BgpForm): RouterBgp {
   return {
     asn: Number(form.asn),
-    neighbors: form.neighbors.map((n) => ({
-      address: n.address.trim(),
-      asn: Number(n.asn),
-      ...(n.password !== "" && { password: n.password }),
-      ...(!n.bfd && { bfd: false }),
-      ...(n.old?.description && { description: n.old.description }),
-    })),
+    neighbors: toNeighbors(form.neighbors),
     advertise: {
       ...(!form.floatingIps && { floating_ips: false }),
       ...(!form.loadBalancers && { load_balancers: false }),

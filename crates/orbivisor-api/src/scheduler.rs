@@ -2815,6 +2815,7 @@ mod tests {
             wire: None,
             mirrors: Vec::new(),
             bgp: Vec::new(),
+            evpn: None,
         };
         n
     }
@@ -4060,7 +4061,10 @@ mod tests {
                     subnets: Vec::new(),
                     bridge: None,
                     vlan: None,
-                    vxlan: Some(Vxlan { vni: 1000 }),
+                    vxlan: Some(Vxlan {
+                        vni: 1000,
+                        evpn: false,
+                    }),
                     mtu: None,
                     folder: None,
                 },

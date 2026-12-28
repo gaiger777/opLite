@@ -621,6 +621,9 @@ pub enum AlertCondition {
     /// 라우터의 BGP 세션이 끊김(계획 184 — 기능 `router-bgp`, 리더가 노드 상태 `bgp`로 평가, 대상 게이트웨이 노드): 이웃과 연결되지
     /// 않았거나 노드가 FRR을 돌리지 못한다. 그 라우터의 주소가 물리망에 알려지지 않는다. 값 글은 라우터와 이웃·까닭.
     RouterBgpDown,
+    /// 노드의 EVPN 세션이 하나도 없음(계획 185 — 기능 `evpn-zone`, 리더가 노드 상태 `evpn`으로 평가, 대상 노드): 그 노드의 VM은 물리망에
+    /// 이어진 네트워크에서 클러스터 밖과 통신하지 못한다. 값 글은 까닭.
+    EvpnDown,
     /// 노드 내장 DHCP가 tap에 소켓을 열지 못함(계획 107 §5.3 — 기능 `kernel-ipam`, 리더가 노드 상태 `dhcp.errors`로 평가,
     /// 대상 노드): 그 tap의 게스트는 DHCP로 주소를 받지 못한다. 값 글은 tap과 까닭.
     DhcpFailing,
@@ -947,6 +950,7 @@ impl AlertCondition {
             Self::WireEncryptionFailed => "wire_encryption_failed",
             Self::PortMirrorFailed => "port_mirror_failed",
             Self::RouterBgpDown => "router_bgp_down",
+            Self::EvpnDown => "evpn_down",
             Self::DhcpFailing => "dhcp_failing",
             Self::RecoveryCheckFailed => "recovery_check_failed",
             Self::NodeUnstable => "node_unstable",
@@ -1260,6 +1264,16 @@ impl AlertCondition {
         matches!(self, Self::RouterBgpDown)
     }
 
+    /// 계획 185 조건(기능 `evpn-zone`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_evpn(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_evpn());
+        }
+        matches!(self, Self::EvpnDown)
+    }
+
     /// 계획 170 조건(기능 `exec-watch`)인지. 트리면 잎 가운데 하나라도
     pub fn is_exec_watch(&self) -> bool {
         if self.is_tree() {
@@ -1411,6 +1425,7 @@ impl AlertCondition {
             | Self::WireEncryptionFailed
             | Self::PortMirrorFailed
             | Self::RouterBgpDown
+            | Self::EvpnDown
             | Self::DhcpFailing
             | Self::RecoveryCheckFailed
             | Self::NodeUnstable
@@ -1483,6 +1498,7 @@ impl AlertCondition {
             | Self::WireEncryptionFailed
             | Self::PortMirrorFailed
             | Self::RouterBgpDown
+            | Self::EvpnDown
             | Self::DhcpFailing
             | Self::NodeUnstable
             | Self::AuditChainBroken
@@ -3226,6 +3242,11 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-router-bgp-down",
             rule(AlertCondition::RouterBgpDown, Severity::Critical, 60),
         ),
+        // 계획 185: EVPN 이웃과 하나도 연결되지 않은 노드(기능 `evpn-zone`). 데몬이 다시 시작하는 사이에는 울리지 않게 1분 내내일 때
+        (
+            "default-evpn-down",
+            rule(AlertCondition::EvpnDown, Severity::Critical, 60),
+        ),
         // 계획 170: 모르는 파일이 실행된 노드(기능 `exec-watch` — 모든 노드가 알 때 깐다). 꾸러미를 까는 도중에는 아직 rpm DB에
         // 없는 파일이 돌 수 있어 5분 내내일 때. 감시가 꺼져 있으면 늘 거짓이다.
         (
@@ -3699,6 +3720,16 @@ mod tests {
         assert_eq!((spec.severity, spec.for_secs), (Severity::Critical, 60));
     }
 
+    /// 계획 185: EVPN 조건은 리더가 노드마다 보고 기능 `evpn-zone`이다. 기본 규칙은 critical, 1분.
+    #[test]
+    fn evpn_condition() {
+        let c: AlertCondition = serde_json::from_value(json!({ "kind": "evpn_down" })).unwrap();
+        assert_eq!(c.kind(), "evpn_down");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_evpn() && !c.is_router_bgp() && !c.is_event());
+    }
+
     /// 계획 170: 모르는 실행 파일 조건은 리더가 노드마다 보고 기능 `exec-watch`다. 기본 규칙은 warning, 5분.
     #[test]
     fn exec_watch_condition() {
@@ -3868,7 +3899,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 51);
+        assert_eq!(rules.len(), 52);
         assert_eq!(
             rules
                 .iter()
@@ -3892,6 +3923,7 @@ mod tests {
             || s.condition.is_wire_encryption()
             || s.condition.is_port_mirror()
             || s.condition.is_router_bgp()
+            || s.condition.is_evpn()
             || s.condition.is_kernel_dhcp()
             || s.condition.is_ha_flap()
             || s.condition.is_token_policy()

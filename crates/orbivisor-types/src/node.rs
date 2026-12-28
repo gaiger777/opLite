@@ -351,6 +351,10 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub bgp: Vec<crate::router::bgp::NodeBgp>,
+    /// 이 노드의 EVPN 세션(계획 185). evpn 영역이 있을 때만, 바뀔 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub evpn: Option<crate::evpn::NodeEvpn>,
 }
 
 /// 불안정 표시(`NodeStatus.unstable`, 계획 117 §b)
@@ -1103,6 +1107,7 @@ pub const FEATURES: &[&str] = &[
     PORT_MIRROR,
     SDN_FAILOVER,
     ROUTER_BGP,
+    EVPN_ZONE,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1506,6 +1511,8 @@ pub const SDN_FAILOVER: &str = "sdn-failover";
 /// SDN 라우터의 BGP(계획 184): `RouterSpec.bgp`, `NodeStatus.bgp`. 옛 노드는 새 칸이 든 라우터를 풀지 못하므로 모든 노드가 알릴
 /// 때만 받는다(409 `cluster_upgrading`).
 pub const ROUTER_BGP: &str = "router-bgp";
+/// EVPN 영역(계획 185): 영역 종류 `evpn`, `Vxlan.evpn`, `NodeStatus.evpn`. 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const EVPN_ZONE: &str = "evpn-zone";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2493,6 +2500,7 @@ mod tests {
                 "port-mirror",
                 "sdn-failover",
                 "router-bgp",
+                "evpn-zone",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

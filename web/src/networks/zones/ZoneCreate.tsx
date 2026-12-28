@@ -1,6 +1,6 @@
-// 영역 만들기 작성기(계획 107 설계 §8.3 — 관리자): 서랍 그릇. [종류 카드 넷] → [뒷받침(브리지: 노드 브리지 목록에서, 모든
-// 노드에 있는지 / physnet: 노드 physnet 목록)] → [이름(자동 `bridge-vmbr0`)] → [MTU·태그 범위·설명]. OVN 종류는 SDN이 준비되기
-// 전에는 막고 `/sdn` 링크. vxlan·overlay와 같은 뒷받침의 영역은 클러스터에 하나뿐이라(겹침 키) 이미 있으면 막는다.
+// 영역 만들기 작성기(계획 107 설계 §8.3 — 관리자): 서랍 그릇. [종류 카드 다섯] → [뒷받침(브리지: 노드 브리지 목록에서, 모든
+// 노드에 있는지 / physnet: 노드 physnet 목록 / evpn: AS·이웃·VTEP)] → [이름(자동 `bridge-vmbr0`)] → [MTU·태그 범위·설명]. OVN 종류는 SDN이 준비되기
+// 전에는 막고 `/sdn` 링크. vxlan·evpn·overlay와 같은 뒷받침의 영역은 클러스터에 하나뿐이라(겹침 키) 이미 있으면 막는다.
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useMemo } from "react";
@@ -23,6 +23,7 @@ import { knownBridges, managedName, validBridge } from "@/networks/networks";
 import {
   autoZoneName,
   backingKey,
+  isVxlan,
   OVN_ZONE_KINDS,
   useZones,
   ZONE_KINDS,
@@ -31,12 +32,20 @@ import {
 } from "@/networks/zones";
 import { knownPhysnets, physnetNodes, validPhysnet } from "@/routing/routing";
 import { sdnReady, useSdn } from "@/sdn/sdn";
+import { emptyNeighbor, type NeighborForm, peeringErrors, toNeighbors } from "@/routing/bgp/form";
+import { NeighborFields } from "@/routing/bgp/NeighborFields";
+import { ipFamily, splitList } from "@/sdn/ips";
 import { validName } from "@/vms/form";
 
 export interface ZoneForm {
   kind: ZoneKind;
   bridge: string;
   physnet: string;
+  /** evpn 영역만 */
+  asn: string;
+  neighbors: NeighborForm[];
+  /** 쉼표로 나눈 VTEP 주소 */
+  vteps: string;
   name: string;
   /** 이름을 손으로 바꿨는지(아니면 뒷받침을 따라 자동) */
   named: boolean;
@@ -53,6 +62,7 @@ export type ZoneRequest = {
     description?: string;
     mtu?: number;
     tags?: { start: number; end: number };
+    evpn?: NetworkZone["spec"]["evpn"];
   };
 };
 
@@ -94,9 +104,12 @@ function named(v: ZoneForm, zones: readonly NetworkZone[]): ZoneForm {
   return v.named ? v : { ...v, name: autoName(v, zones) };
 }
 
-/** 뒷받침 열쇠가 이미 쓰인 종류(vxlan·overlay — 클러스터에 하나뿐) */
+/** 서버의 `MAX_VTEPS` */
+const MAX_VTEPS = 64;
+
+/** 뒷받침 열쇠가 이미 쓰인 종류(vxlan·evpn·overlay — 클러스터에 하나뿐) */
 function taken(kind: ZoneKind, zones: readonly NetworkZone[]): NetworkZone | undefined {
-  return kind === "vxlan" || kind === "overlay"
+  return isVxlan(kind) || kind === "overlay"
     ? zones.find((z) => backingKey(z.spec.backing) === kind)
     : undefined;
 }
@@ -115,6 +128,9 @@ export function initialZone(world: ZoneWorld): ZoneForm {
       kind,
       bridge: "",
       physnet: "",
+      asn: "",
+      neighbors: [emptyNeighbor()],
+      vteps: "",
       name: "",
       named: false,
       mtu: "",
@@ -136,7 +152,7 @@ export function withKind(v: ZoneForm, kind: ZoneKind, world: ZoneWorld): ZoneFor
       kind,
       bridge: v.bridge || only(knownBridges(world.nodes)),
       physnet: v.physnet || only(physnetsOf(world.nodes)),
-      mtu: kind === "vxlan" || kind === "overlay" ? v.mtu : "",
+      mtu: isVxlan(kind) || kind === "overlay" ? v.mtu : "",
       tagStart: kind === "overlay" ? "" : v.tagStart,
       tagEnd: kind === "overlay" ? "" : v.tagEnd,
     },
@@ -176,18 +192,27 @@ export function zoneErrors(v: ZoneForm, world: ZoneWorld): Record<string, string
   ) {
     found[v.kind] = "netCreate.zone.errors.backingTaken";
   }
-  if ((v.kind === "vxlan" || v.kind === "overlay") && v.mtu !== "" && !inRange(v.mtu, 1280, 9000)) {
+  if ((isVxlan(v.kind) || v.kind === "overlay") && v.mtu !== "" && !inRange(v.mtu, 1280, 9000)) {
     found.mtu = "networks.errors.mtu";
   }
-  if (v.kind !== "overlay" && (v.tagStart !== "" || v.tagEnd !== "")) {
-    const max = v.kind === "vxlan" ? 16777215 : 4094;
+  if (v.kind === "evpn") {
+    Object.assign(found, peeringErrors(v));
+    const vteps = splitList(v.vteps);
+    if (vteps.length === 0 || vteps.length > MAX_VTEPS || vteps.some((ip) => ipFamily(ip) !== 4)) {
+      found.vteps = "netCreate.zone.errors.vteps";
+    }
+  }
+  // evpn은 물리망과 이을 VNI를 반드시 정한다.
+  if (v.kind === "evpn" || (v.kind !== "overlay" && (v.tagStart !== "" || v.tagEnd !== ""))) {
+    const max = isVxlan(v.kind) ? 16777215 : 4094;
     if (
       !inRange(v.tagStart, 1, max) ||
       !inRange(v.tagEnd, 1, max) ||
       Number(v.tagStart) > Number(v.tagEnd)
     ) {
-      found.tags =
-        v.kind === "vxlan" ? "netCreate.zone.errors.vniRange" : "netCreate.zone.errors.vlanRange";
+      found.tags = isVxlan(v.kind)
+        ? "netCreate.zone.errors.vniRange"
+        : "netCreate.zone.errors.vlanRange";
     }
   }
   if (v.description.length > 200) {
@@ -208,11 +233,22 @@ export function zoneRequest(v: ZoneForm): ZoneRequest {
         v.tagEnd !== "" && {
           tags: { start: Number(v.tagStart), end: Number(v.tagEnd) },
         }),
+      ...(v.kind === "evpn" && {
+        evpn: {
+          asn: Number(v.asn),
+          neighbors: toNeighbors(v.neighbors),
+          vteps: splitList(v.vteps),
+        },
+      }),
     },
   };
 }
 
 function place(key: string): { at: string; field?: string } {
+  const [i, field] = key.split(".");
+  if (field) {
+    return { at: "evpn", field: `zone-evpn-${i}-${field}` };
+  }
   switch (key) {
     case "kind":
       return { at: "kind" };
@@ -221,6 +257,9 @@ function place(key: string): { at: string; field?: string } {
     case "bridge":
     case "physnet":
       return { at: "backing", field: `zone-${key}` };
+    case "asn":
+    case "vteps":
+      return { at: "evpn", field: `zone-${key}` };
     default:
       return { at: "options", field: `zone-${key === "tags" ? "tag-start" : key}` };
   }
@@ -256,6 +295,21 @@ export function zoneSpec(
         return known.length === 1 && value === known[0] ? t("composer.why.onlyOne") : null;
       },
       picker: (p) => <BackingPicker {...p} />,
+    },
+    {
+      id: "evpn",
+      title: t("netCreate.zone.evpn"),
+      required: true,
+      at: { col: 2, row: 1 },
+      visible: (v) => v.kind === "evpn",
+      filled: (v) => v.asn !== "",
+      summary: (v) =>
+        v.asn &&
+        `AS ${v.asn} · ${v.neighbors
+          .map((n) => n.address)
+          .filter(Boolean)
+          .join(", ")}`,
+      picker: (p) => <EvpnForm {...p} />,
     },
     {
       id: "name",
@@ -311,7 +365,10 @@ export function zoneSpec(
     initial: (ctx) => initialZone(ctx.world),
     cols: 2,
     panels,
-    links: [{ from: "kind", to: "backing" }],
+    links: [
+      { from: "kind", to: "backing" },
+      { from: "kind", to: "evpn" },
+    ],
     problems: (v, ctx) => problemsOf(zoneErrors(v, ctx.world), place),
     request: (v) => zoneRequest(v),
     async submit(req) {
@@ -428,6 +485,64 @@ function BackingPicker(p: PickerProps<ZoneForm, ZoneWorld>) {
   );
 }
 
+/** 물리망과 경로를 주고받는 방법: 노드의 AS, 이웃, VTEP */
+function EvpnForm(p: PickerProps<ZoneForm, ZoneWorld>) {
+  const { t } = useTranslation();
+  return (
+    <DraftForm p={p}>
+      {(d, set) => {
+        const errors = zoneErrors(d, p.ctx.world);
+        return (
+          <>
+            <Field
+              id="zone-asn"
+              label={t("routerBgp.asn")}
+              help={t("netCreate.zone.asnHint")}
+              error={errors.asn}
+            >
+              {(a11y) => (
+                <Input
+                  id="zone-asn"
+                  inputMode="numeric"
+                  placeholder="65010"
+                  value={d.asn}
+                  onChange={(e) => set({ asn: e.target.value })}
+                  {...a11y}
+                />
+              )}
+            </Field>
+            <NeighborFields
+              id="zone-evpn"
+              neighbors={d.neighbors}
+              errors={errors}
+              hint={t("netCreate.zone.neighborHint")}
+              onChange={(neighbors) => set({ neighbors })}
+            />
+            <Field
+              id="zone-vteps"
+              label={t("netCreate.zone.vteps")}
+              help={t("netCreate.zone.vtepsHint")}
+              error={errors.vteps}
+            >
+              {(a11y) => (
+                <Input
+                  id="zone-vteps"
+                  autoComplete="off"
+                  placeholder="10.0.0.3, 10.0.0.4"
+                  value={d.vteps}
+                  onChange={(e) => set({ vteps: e.target.value })}
+                  {...a11y}
+                />
+              )}
+            </Field>
+            <p className="text-xs text-muted-foreground">{t("netCreate.zone.evpnPlain")}</p>
+          </>
+        );
+      }}
+    </DraftForm>
+  );
+}
+
 function OptionsForm(p: PickerProps<ZoneForm, ZoneWorld>) {
   const { t } = useTranslation();
   const world = p.ctx.world;
@@ -437,7 +552,7 @@ function OptionsForm(p: PickerProps<ZoneForm, ZoneWorld>) {
         const errors = zoneErrors(d, world);
         return (
           <>
-            {(d.kind === "vxlan" || d.kind === "overlay") && (
+            {(isVxlan(d.kind) || d.kind === "overlay") && (
               <Field
                 id="zone-mtu"
                 label={t("networks.mtuOptional")}
@@ -449,7 +564,7 @@ function OptionsForm(p: PickerProps<ZoneForm, ZoneWorld>) {
                   <Input
                     id="zone-mtu"
                     inputMode="numeric"
-                    placeholder={d.kind === "vxlan" ? "1450" : "1442"}
+                    placeholder={isVxlan(d.kind) ? "1450" : "1442"}
                     value={d.mtu}
                     onChange={(e) => set({ mtu: e.target.value })}
                     {...a11y}
@@ -462,10 +577,16 @@ function OptionsForm(p: PickerProps<ZoneForm, ZoneWorld>) {
                 <Field
                   id="zone-tag-start"
                   label={t(
-                    d.kind === "vxlan" ? "netCreate.zone.vniFrom" : "netCreate.zone.vlanFrom",
+                    d.kind === "evpn"
+                      ? "netCreate.zone.vniFromRequired"
+                      : d.kind === "vxlan"
+                        ? "netCreate.zone.vniFrom"
+                        : "netCreate.zone.vlanFrom",
                   )}
                   error={errors.tags}
-                  help={t("netCreate.zone.tagsHint")}
+                  help={t(
+                    d.kind === "evpn" ? "netCreate.zone.evpnTagsHint" : "netCreate.zone.tagsHint",
+                  )}
                 >
                   {(a11y) => (
                     <Input

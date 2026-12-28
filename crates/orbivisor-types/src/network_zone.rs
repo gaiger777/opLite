@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::evpn::{EvpnError, EvpnFabric};
 use crate::network::{NetworkError, NetworkSpec, Provider, SdnNet, Vxlan, check_bridge};
 use crate::resource::{Kind, Resource, ResourceSpec};
 
@@ -33,10 +34,15 @@ pub struct NetworkZoneSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub mtu: Option<u16>,
-    /// 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan은 VNI 1~16777215). 없으면 종류 전체다.
+    /// 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan·evpn은 VNI 1~16777215). 없으면 종류 전체다. evpn 영역에는
+    /// 반드시 있어야 하고, 밖의 VNI로는 네트워크를 만들지 못한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub tags: Option<TagRange>,
+    /// 물리망과 잇는 방법(계획 185). evpn 영역에만, 반드시.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub evpn: Option<EvpnFabric>,
 }
 
 /// 영역의 뒷받침(`kind`로 가름)
@@ -48,6 +54,8 @@ pub enum ZoneBacking {
     Bridge { bridge: String },
     /// 커널 VXLAN(모든 노드)
     Vxlan {},
+    /// 커널 VXLAN을 BGP EVPN으로 클러스터 밖까지 늘린 것(모든 노드, 계획 185)
+    Evpn {},
     /// OVN Geneve 오버레이
     Overlay {},
     /// OVN 물리망(노드 physnet 매핑은 `NodeSpec.sdn.physnets`)
@@ -61,6 +69,12 @@ pub enum ZoneBacking {
 pub struct TagRange {
     pub start: u32,
     pub end: u32,
+}
+
+impl TagRange {
+    pub fn contains(&self, tag: u32) -> bool {
+        (self.start..=self.end).contains(&tag)
+    }
 }
 
 /// 지금은 칸이 없다(노드 준비·네트워크 수는 API가 노드 상태에서 셈해 보인다 — 설계 §2.4).
@@ -83,12 +97,12 @@ impl NetworkZoneSpec {
                 vlan: None,
             }
             .validate()?,
-            ZoneBacking::Vxlan {} | ZoneBacking::Overlay {} => {}
+            ZoneBacking::Vxlan {} | ZoneBacking::Evpn {} | ZoneBacking::Overlay {} => {}
         }
         if let Some(mtu) = self.mtu {
             if !matches!(
                 self.backing,
-                ZoneBacking::Vxlan {} | ZoneBacking::Overlay {}
+                ZoneBacking::Vxlan {} | ZoneBacking::Evpn {} | ZoneBacking::Overlay {}
             ) {
                 return Err(ZoneError::MtuNotAllowed);
             }
@@ -106,6 +120,16 @@ impl NetworkZoneSpec {
                 });
             }
         }
+        match (&self.backing, &self.evpn) {
+            (ZoneBacking::Evpn {}, Some(fabric)) => {
+                fabric.validate()?;
+                self.tags.ok_or(EvpnError::NoTags)?;
+            }
+            (ZoneBacking::Evpn {}, None) | (_, Some(_)) => {
+                return Err(EvpnError::Settings.into());
+            }
+            (_, None) => {}
+        }
         if self.description.chars().count() > MAX_ZONE_DESCRIPTION {
             return Err(ZoneError::LongDescription);
         }
@@ -114,12 +138,13 @@ impl NetworkZoneSpec {
 }
 
 impl ZoneBacking {
-    /// 클러스터에서 하나뿐이어야 하는 열쇠(Raft 겹침 `zone-backing`): `bridge/<bridge>`·`vxlan`·`overlay`·
+    /// 클러스터에서 하나뿐이어야 하는 열쇠(Raft 겹침 `zone-backing`): `bridge/<bridge>`·`vxlan`·`evpn`·`overlay`·
     /// `physnet/<physnet>`. 같은 뒷받침의 네트워크는 [`NetworkSpec::zone_key`]가 같은 값이다.
     pub fn key(&self) -> String {
         match self {
             ZoneBacking::Bridge { bridge } => format!("bridge/{bridge}"),
             ZoneBacking::Vxlan {} => "vxlan".into(),
+            ZoneBacking::Evpn {} => "evpn".into(),
             ZoneBacking::Overlay {} => "overlay".into(),
             ZoneBacking::Physnet { physnet } => format!("physnet/{physnet}"),
         }
@@ -131,6 +156,7 @@ impl ZoneBacking {
         let name = match self {
             ZoneBacking::Bridge { bridge } => format!("bridge-{bridge}"),
             ZoneBacking::Vxlan {} => "vxlan".into(),
+            ZoneBacking::Evpn {} => "evpn".into(),
             ZoneBacking::Overlay {} => "overlay".into(),
             ZoneBacking::Physnet { physnet } => format!("physnet-{physnet}"),
         };
@@ -148,7 +174,7 @@ impl ZoneBacking {
     pub fn max_tag(&self) -> Option<u32> {
         match self {
             ZoneBacking::Bridge { .. } | ZoneBacking::Physnet { .. } => Some(MAX_VLAN),
-            ZoneBacking::Vxlan {} => Some(MAX_VNI),
+            ZoneBacking::Vxlan {} | ZoneBacking::Evpn {} => Some(MAX_VNI),
             ZoneBacking::Overlay {} => None,
         }
     }
@@ -181,9 +207,10 @@ impl ZoneBacking {
                 vlan,
                 ..spec
             },
-            ZoneBacking::Vxlan {} => NetworkSpec {
+            ZoneBacking::Vxlan {} | ZoneBacking::Evpn {} => NetworkSpec {
                 vxlan: Some(Vxlan {
                     vni: tag.ok_or(ZoneError::VniRequired)?,
+                    evpn: matches!(self, ZoneBacking::Evpn {}),
                 }),
                 ..spec
             },
@@ -211,6 +238,7 @@ impl NetworkSpec {
             (Some(bridge), _, _) => Some(ZoneBacking::Bridge {
                 bridge: bridge.clone(),
             }),
+            (None, Some(v), _) if v.evpn => Some(ZoneBacking::Evpn {}),
             (None, Some(_), _) => Some(ZoneBacking::Vxlan {}),
             (None, None, Some(sdn)) => Some(match &sdn.provider {
                 Some(p) => ZoneBacking::Physnet {
@@ -232,7 +260,9 @@ impl NetworkSpec {
 pub enum ZoneError {
     #[error(transparent)]
     Network(#[from] NetworkError),
-    #[error("mtu can only be set on a vxlan or overlay zone")]
+    #[error(transparent)]
+    Evpn(#[from] EvpnError),
+    #[error("mtu can only be set on a vxlan, evpn or overlay zone")]
     MtuNotAllowed,
     #[error("invalid MTU {0}: use 1280-9000")]
     BadMtu(u16),
@@ -246,7 +276,7 @@ pub enum ZoneError {
     TagWithOverlay,
     #[error("invalid tag {0}: use 1-{1}")]
     BadTag(u32, u32),
-    #[error("a network in a vxlan zone needs a VNI (tag)")]
+    #[error("a network in a vxlan or evpn zone needs a VNI (tag)")]
     VniRequired,
 }
 
@@ -273,6 +303,7 @@ mod tests {
             description: String::new(),
             mtu: None,
             tags: None,
+            evpn: None,
         }
     }
 
@@ -293,7 +324,7 @@ mod tests {
             physnet("ext")
         );
         for bad in [
-            json!({ "backing": { "kind": "evpn" } }),
+            json!({ "backing": { "kind": "vlan" } }),
             json!({ "backing": { "kind": "bridge" } }),
             json!({ "backing": { "kind": "vxlan", "bridge": "vmbr0" } }),
             json!({ "backing": { "kind": "vxlan" }, "x": 1 }),

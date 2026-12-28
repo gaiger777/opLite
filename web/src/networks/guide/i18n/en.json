@@ -33,16 +33,16 @@
       },
       "zone": {
         "name": "Zones",
-        "alt": "Zone diagram: zone bridge-vmbr0 holds two networks, one of them with a subnet. On the right are the four zone kinds (bridge, VXLAN, overlay, physical network).",
+        "alt": "Zone diagram: zone bridge-vmbr0 holds two networks, one of them with a subnet. On the right are the five zone kinds (bridge, VXLAN, EVPN, overlay, physical network).",
         "body": [
           "Networking has three layers: zone → network → subnet. The zone says where a network's packets leave the node (its backing), the network says which network inside it (a tag such as a VLAN or VNI), and the subnet says which addresses that network uses.",
-          "There are four zone kinds. Bridge — attaches to the node's Linux bridge (for example vmbr0) and splits networks with VLAN tags. VXLAN — joins nodes with tunnels, without OVN, and splits networks with VNIs. Overlay (SDN) — OVN virtual networks with routers, floating IPs and a distributed firewall. Physical network (physnet) — attaches to a real physical network through OVN and serves as the outside of routers.",
+          "There are five zone kinds. Bridge — attaches to the node's Linux bridge (for example vmbr0) and splits networks with VLAN tags. VXLAN — joins nodes with tunnels, without OVN, and splits networks with VNIs. EVPN — extends VXLAN networks to physical switches with BGP EVPN. Overlay (SDN) — OVN virtual networks with routers, floating IPs and a distributed firewall. Physical network (physnet) — attaches to a real physical network through OVN and serves as the outside of routers.",
           "To create a network you pick a zone and set only the tag and the addressing. Things that touch node setup, like the bridge or physnet name, an administrator sets once on the zone. Zones belong to the whole cluster, and Orbivisor creates the zones of networks that already existed.",
           "Whatever the zone kind, a network can have subnets. With a subnet, Orbivisor picks an address for each NIC (IPAM), and built-in DHCP or first-boot setup gives it to the VM."
         ],
         "pointsTitle": "Good to know",
         "points": [
-          "Only administrators create bridge and physical network zones and the networks in them. Networks in VXLAN and overlay zones can be created with folder permissions.",
+          "Only administrators create bridge and physical network zones and the networks in them. Networks in VXLAN, EVPN and overlay zones can be created with folder permissions.",
           "'n/m nodes ready' on a zone card counts the nodes that can use the zone. VMs only start on ready nodes.",
           "A zone can be deleted only when it has no networks."
         ],
@@ -53,11 +53,13 @@
           "subnet1": "Subnet 10.0.20.0/24 · DHCP",
           "net2": "Network lan · untagged",
           "subnet2": "No subnet — addresses not managed",
-          "kinds": "Four zone kinds",
+          "kinds": "Five zone kinds",
           "bridge": "Bridge",
           "bridgeSub": "Node bridge + VLAN",
           "vxlan": "VXLAN",
           "vxlanSub": "Tunnels between nodes + VNI",
+          "evpn": "EVPN",
+          "evpnSub": "VXLAN + physical switches",
           "overlay": "Overlay (SDN)",
           "overlaySub": "OVN · routers, floating IPs",
           "physnet": "Physical network (physnet)",

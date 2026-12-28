@@ -45,6 +45,13 @@
       "password": "Use up to 80 letters, digits and symbols without spaces.",
       "passwordAgain": "Enter the password again after changing the address or AS number.",
       "accept": "Enter CIDRs such as 10.20.0.0/16."
+    },
+    "evpn": {
+      "title": "EVPN",
+      "vteps": "VTEP addresses",
+      "sessions": "EVPN sessions",
+      "node": "Node",
+      "error": "Node {{node}} could not run EVPN: {{error}}"
     }
   }
 }

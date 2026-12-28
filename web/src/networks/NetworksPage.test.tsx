@@ -1438,7 +1438,7 @@ it("creates a bridge zone from the zones tab and blocks OVN zones until SDN is s
     within(kinds)
       .getAllByRole("option")
       .map((o) => o.getAttribute("data-label")),
-  ).toEqual(["Bridge", "VXLAN", "Overlay (OVN)", "Physical network (OVN)"]);
+  ).toEqual(["Bridge", "VXLAN", "EVPN", "Overlay (OVN)", "Physical network (OVN)"]);
   // VXLAN 영역은 하나뿐이고 이미 있다. OVN 종류는 SDN이 준비되기 전에는 막는다.
   expect(within(kinds).getByRole("option", { name: /^VXLAN/ })).toHaveTextContent(
     "Already exists (zone vxlan)",
@@ -1497,4 +1497,84 @@ it("warns before adding a subnet to a bridge network whose NICs would get addres
     "Saving gives addresses to the 2 NICs on this network and turns on anti-spoofing for them.",
   );
   expect(ipsReads).toBe(0);
+});
+
+it("creates an EVPN zone with its neighbors, VTEPs and VNI range", async () => {
+  mockLists({ node: [bridged] });
+  zonesAre(BRIDGE_ZONE);
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/network-zones"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(zoneView("evpn", { kind: "evpn" }), { status: 201 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<NetworksPage />, { path: "/networks", url: "/networks?tab=zones" });
+  await user.click(await screen.findByRole("button", { name: "Create a zone" }));
+  const sheet = await screen.findByRole("dialog", { name: "Create a zone" });
+  await choose(user, await openPanel(user, "Type"), "EVPN");
+  const settings = await openPanel(user, "EVPN settings");
+  const numbers = within(settings).getAllByLabelText("AS number");
+  await user.type(numbers[0]!, "65010");
+  await user.type(within(settings).getByLabelText("Address"), "10.0.0.3");
+  await user.type(numbers[1]!, "65000");
+  await user.type(within(settings).getByLabelText("Password (optional)"), "s3cret");
+  expect(within(settings).queryByRole("checkbox")).not.toBeInTheDocument();
+  // VTEP은 IPv4만이다.
+  await user.type(within(settings).getByLabelText("VTEP addresses"), "10.0.0.3, fd00::4");
+  expect(within(settings).getByText("Enter 1 to 64 IPv4 addresses.")).toBeVisible();
+  await user.clear(within(settings).getByLabelText("VTEP addresses"));
+  await user.type(within(settings).getByLabelText("VTEP addresses"), "10.0.0.3, 10.0.0.4");
+  await user.click(within(settings).getByRole("button", { name: "Apply" }));
+  await fillPanel(user, "MTU and tag range", { "VNI range start": "10000", End: "10999" });
+  await user.click(within(sheet).getByRole("button", { name: "Create" }));
+  await waitFor(() =>
+    expect(body).toEqual({
+      name: "evpn",
+      spec: {
+        backing: { kind: "evpn" },
+        tags: { start: 10000, end: 10999 },
+        evpn: {
+          asn: 65010,
+          neighbors: [{ address: "10.0.0.3", asn: 65000, password: "s3cret" }],
+          vteps: ["10.0.0.3", "10.0.0.4"],
+        },
+      },
+    }),
+  );
+});
+
+it("shows each node's EVPN sessions in the zone drawer", async () => {
+  const [a, b] = [sdnNode(1, readyChassis(1)), sdnNode(2, readyChassis(2))];
+  a.status.evpn = {
+    sessions: [
+      { neighbor: "10.0.0.3", established: true, since: 1_770_000_000, received: 12, sent: 4 },
+    ],
+  };
+  b.status.evpn = { sessions: [], error: "FRR is not installed" };
+  mockLists({ node: [a, b] });
+  zonesAre(
+    zoneView(
+      "fabric",
+      { kind: "evpn" },
+      {
+        spec: {
+          tags: { start: 100, end: 199 },
+          evpn: {
+            asn: 65010,
+            neighbors: [{ address: "10.0.0.3", asn: 65000 }],
+            vteps: ["10.0.0.3"],
+          },
+        },
+      },
+    ),
+  );
+  renderPage(<NetworksPage />, { path: "/networks", url: "/networks?tab=zones&zone=fabric" });
+  const table = await screen.findByRole("table", { name: "EVPN sessions" });
+  const rows = within(table).getAllByRole("row");
+  expect(rows[1]).toHaveTextContent(/^node-a10\.0\.0\.3 \(AS 65000\)Established.*124$/);
+  expect(rows[2]).toHaveTextContent(/^node-b10\.0\.0\.3 \(AS 65000\)Waiting———$/);
+  expect(screen.getByText("Node node-b could not run EVPN: FRR is not installed")).toBeVisible();
+  await expectNoAxeViolations(document.body);
 });

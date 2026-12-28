@@ -6,14 +6,14 @@ use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use orbivisor_cluster::Cluster;
-use orbivisor_types::manifest::{ManifestKind, ManifestState};
+use orbivisor_types::manifest::{ManifestKind, ManifestState, secret_fields};
 use orbivisor_types::network_zone::NetworkZoneSpec;
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
     Adapter, Check, Done, Fut, Live, Update, World, bad, check_route, lives_of, problem, roundtrip,
-    typed, write_labels_as,
+    secret, typed, write_labels_as,
 };
 use crate::audit::AuditNote;
 use crate::auth::Principal;
@@ -24,6 +24,10 @@ use crate::resources::{CreateRequest, UpdateRequest};
 use crate::state::AppState;
 
 pub(crate) struct NetworkZoneAdapter;
+
+fn secrets() -> &'static [&'static str] {
+    secret_fields(ManifestKind::NetworkZone)
+}
 
 impl Adapter for NetworkZoneAdapter {
     fn lives(&self, cluster: &Cluster) -> Result<Vec<Live>, ApiError> {
@@ -42,7 +46,28 @@ impl Adapter for NetworkZoneAdapter {
         _state: Option<ManifestState>,
         _world: &World,
     ) -> Result<Value, String> {
-        Ok(spec.clone())
+        let mut out = spec.clone();
+        secret::refs_to_keep(&mut out, secrets());
+        Ok(out)
+    }
+
+    /// EVPN 비밀번호 참조는 같은 자리의 이웃(주소·AS)이 그대로일 때 지금 값
+    fn keep_server_fields(
+        &self,
+        _state: &AppState,
+        _declared: &Value,
+        desired: &mut Value,
+        live: &Value,
+    ) {
+        for (i, path) in secrets().iter().enumerate() {
+            let at = |k: &str| format!("/evpn/neighbors/{i}/{k}");
+            let same = secret::same_at(desired, live, &[&at("address"), &at("asn")]);
+            secret::restore_kept_if(desired, live, &[path], same);
+        }
+    }
+
+    fn secret_paths(&self) -> &'static [&'static str] {
+        secrets()
     }
 
     fn normalize(&self, store: &Value) -> Result<Value, String> {
@@ -78,13 +103,14 @@ impl Adapter for NetworkZoneAdapter {
     /// 처리기의 검사(모양)
     fn precheck<'a>(&'a self, check: Check<'a>) -> Fut<'a, Vec<Problem>> {
         Box::pin(async move {
+            let mut out = secret::missing(check.desired, secrets());
             let Ok(spec) = typed::<NetworkZoneSpec>(check.desired) else {
-                return Ok(Vec::new());
+                return Ok(out);
             };
-            Ok(match spec.validate() {
-                Err(e) => vec![problem(None, ApiError::bad_request(e.to_string()))],
-                Ok(()) => Vec::new(),
-            })
+            if let Err(e) = spec.validate() {
+                out.push(problem(None, ApiError::bad_request(e.to_string())));
+            }
+            Ok(out)
         })
     }
 
@@ -97,6 +123,7 @@ impl Adapter for NetworkZoneAdapter {
         spec: Value,
     ) -> Fut<'a, Done> {
         Box::pin(async move {
+            secret::ensure_resolved(&spec, secrets())?;
             let spec: NetworkZoneSpec = typed(&spec).map_err(bad)?;
             let (_, Json(zone)) = Box::pin(create_network_zone(
                 State(state.clone()),
@@ -122,6 +149,7 @@ impl Adapter for NetworkZoneAdapter {
         _fields: Vec<String>,
     ) -> Fut<'a, Done> {
         Box::pin(async move {
+            secret::ensure_resolved(&desired, secrets())?;
             let spec: NetworkZoneSpec = typed(&desired).map_err(bad)?;
             Box::pin(update_network_zone(
                 State(state.clone()),

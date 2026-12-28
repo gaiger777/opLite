@@ -4886,6 +4886,7 @@
       "wire_encryption_failed": "노드 간 암호화 실패",
       "port_mirror_failed": "포트 미러링 실패",
       "router_bgp_down": "BGP 세션 끊김",
+      "evpn_down": "EVPN 세션 끊김",
       "dhcp_failing": "내장 DHCP 실패(노드)",
       "audit_chain_broken": "감사 로그 변조 의심(노드)",
       "audit_write_failed": "감사 로그 저장 실패(노드)",
@@ -4977,6 +4978,7 @@
       "wire_encryption_failed": "노드 간 암호화 실패",
       "port_mirror_failed": "포트 미러링 실패",
       "router_bgp_down": "BGP 세션 끊김",
+      "evpn_down": "EVPN 세션 끊김",
       "node_untrusted": "노드 신뢰 안 됨(TPM 증명)",
       "node_wake_failed": "노드 깨우기 실패",
       "pool_lock_host_conflict": "공유 LVM host_id 충돌",
@@ -7981,12 +7983,14 @@
     "kind": {
       "bridge": "브리지",
       "vxlan": "VXLAN",
+      "evpn": "EVPN",
       "overlay": "오버레이(OVN)",
       "physnet": "물리 네트워크(OVN)"
     },
     "kindHint": {
       "bridge": "노드의 Linux 브리지(vmbr0)에 VLAN으로 연결합니다.",
       "vxlan": "OVN 없이 노드 간 터널로 연결합니다.",
+      "evpn": "VXLAN 네트워크를 BGP EVPN으로 물리 스위치까지 연장합니다.",
       "overlay": "라우터·유동 IP·분산 방화벽을 지원하는 OVN 가상 네트워크입니다.",
       "physnet": "OVN으로 물리 네트워크에 연결하며, 라우터의 외부 네트워크로 사용합니다."
     },

@@ -10,6 +10,7 @@ import { validName } from "@/vms/form";
 import { USER_NETWORK } from "@/networks/networks";
 import {
   DELEGATED_ZONE_KINDS,
+  isVxlan,
   suggestVni,
   tagKind,
   tagRange,
@@ -88,7 +89,7 @@ export function kindIn(
   return zoneNamed(world, v.zone)?.spec.backing.kind;
 }
 
-/** 종류마다 주소 기본: vxlan·overlay는 DHCP, bridge·physnet은 관리 안 함 */
+/** 종류마다 주소 기본: vxlan·overlay는 DHCP, bridge·physnet·evpn(물리망)은 관리 안 함 */
 export function defaultAddressing(kind: ZoneKind): Addressing {
   return kind === "vxlan" || kind === "overlay" ? "dhcp" : "none";
 }
@@ -115,13 +116,12 @@ export function withAddressing(
 export function withZone(v: NetworkForm, zone: NetworkZone, world: NetworkWorldBase): NetworkForm {
   const kind = zone.spec.backing.kind;
   const before = kindIn(v, world);
-  const tag =
-    kind === "vxlan"
-      ? String(suggestVni(zone, world.networks) ?? "")
-      : before === kind
-        ? v.tag
-        : "";
-  const mtu = kind === "vxlan" || kind === "overlay" ? v.mtu : "";
+  const tag = isVxlan(kind)
+    ? String(suggestVni(zone, world.networks) ?? "")
+    : before === kind
+      ? v.tag
+      : "";
+  const mtu = isVxlan(kind) || kind === "overlay" ? v.mtu : "";
   const next = { ...v, zone: zone.name, tag: kind === "overlay" ? "" : tag, mtu };
   if (before === kind) {
     return next;
@@ -154,7 +154,7 @@ function addressingOf(rows: readonly SubnetRow[]): Addressing {
 
 /**
  * "비슷하게 만들기"(설계 §7): 영역·태그(VLAN)·MTU·DNS·주소 셋을 베끼고, 유일 값(이름·VNI·오버레이·VXLAN 서브넷 CIDR과
- * 게이트웨이·풀)은 다음 빈 값으로 다시 셈한다. 물리망(bridge·physnet) 서브넷은 실제 망이라 그대로 두되 유동 IP 범위는 비운다.
+ * 게이트웨이·풀)은 다음 빈 값으로 다시 셈한다. 물리망(bridge·physnet·evpn) 서브넷은 실제 망이라 그대로 두되 유동 IP 범위는 비운다.
  */
 export function fromNetwork(source: Network, world: NetworkWorldBase, folder: string): NetworkForm {
   const s = source.spec;
@@ -166,7 +166,7 @@ export function fromNetwork(source: Network, world: NetworkWorldBase, folder: st
     saved: false,
     floating: "",
   }));
-  if (s.vxlan || (s.sdn && !provider)) {
+  if ((s.vxlan && !s.vxlan.evpn) || (s.sdn && !provider)) {
     const v4 = subnets.findIndex((r) => !r.cidr.includes(":"));
     const auto = autoSubnet(world.networks);
     if (v4 >= 0 && auto) {
@@ -235,6 +235,8 @@ function specOfZone(zone: NetworkZone): Network["spec"] {
       return { bridge: b.bridge };
     case "vxlan":
       return { vxlan: { vni: 1 } };
+    case "evpn":
+      return { vxlan: { vni: 1, evpn: true } };
     case "overlay":
       return { sdn: {} };
     case "physnet":
@@ -270,7 +272,7 @@ export function networkErrors(v: NetworkForm, world: NetworkWorldBase): Record<s
   } else if (tags === "vlan" && v.tag !== "" && !inRange(v.tag, range.start, range.end)) {
     found.tag = zone.spec.tags ? "netCreate.errors.tagRange" : "networks.errors.vlan";
   }
-  if ((kind === "vxlan" || kind === "overlay") && v.mtu !== "" && !inRange(v.mtu, 1280, 9000)) {
+  if ((isVxlan(kind) || kind === "overlay") && v.mtu !== "" && !inRange(v.mtu, 1280, 9000)) {
     found.mtu = "networks.errors.mtu";
   }
   if (v.addressing !== "none" && v.subnets.length === 0) {
@@ -298,7 +300,7 @@ export function networkRequest(v: NetworkForm, world: NetworkWorldBase): Network
   const spec = {
     ...(subnets.length > 0 && { subnets }),
     ...(v.folder && { folder: v.folder }),
-    ...(v.mtu !== "" && (kind === "vxlan" || kind === "overlay") && { mtu: Number(v.mtu) }),
+    ...(v.mtu !== "" && (isVxlan(kind) || kind === "overlay") && { mtu: Number(v.mtu) }),
   };
   return {
     name: v.name,

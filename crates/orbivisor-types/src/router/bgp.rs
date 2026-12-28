@@ -112,35 +112,46 @@ pub struct BgpAdvertise {
 impl RouterBgp {
     /// 응답으로 낼 때: 비밀번호를 [`PASSWORD_MASK`]로 가린다.
     pub fn redact(&mut self) {
-        for n in &mut self.neighbors {
-            if n.password.is_some() {
-                n.password = Some(Secret::new(PASSWORD_MASK));
-            }
-        }
+        redact(&mut self.neighbors);
     }
 
     /// 가린 비밀번호를 저장한 것(`old`의 같은 주소·AS 이웃)으로 되돌린다. 저장한 것이 없으면 그 이웃의 주소
     pub fn keep_passwords(&mut self, old: Option<&RouterBgp>) -> Result<(), IpAddr> {
-        for n in &mut self.neighbors {
-            if n.password.as_ref().map(Secret::expose) != Some(PASSWORD_MASK) {
-                continue;
-            }
-            n.password = Some(
-                old.iter()
-                    .flat_map(|o| &o.neighbors)
-                    .find(|o| (o.address, o.asn) == (n.address, n.asn))
-                    .and_then(|o| o.password.clone())
-                    .ok_or(n.address)?,
-            );
-        }
-        Ok(())
+        keep_passwords(&mut self.neighbors, old.map_or(&[], |o| &o.neighbors))
     }
 }
 
-/// [`RouterBgp::redact`]의 JSON 판(watch 이벤트의 라우터 스펙)
-pub fn redact_json(spec: &mut serde_json::Value) {
+pub(crate) fn redact(neighbors: &mut [BgpNeighbor]) {
+    for n in neighbors {
+        if n.password.is_some() {
+            n.password = Some(Secret::new(PASSWORD_MASK));
+        }
+    }
+}
+
+pub(crate) fn keep_passwords(
+    neighbors: &mut [BgpNeighbor],
+    old: &[BgpNeighbor],
+) -> Result<(), IpAddr> {
+    for n in neighbors {
+        if n.password.as_ref().map(Secret::expose) != Some(PASSWORD_MASK) {
+            continue;
+        }
+        n.password = Some(
+            old.iter()
+                .find(|o| (o.address, o.asn) == (n.address, n.asn))
+                .and_then(|o| o.password.clone())
+                .ok_or(n.address)?,
+        );
+    }
+    Ok(())
+}
+
+/// 이웃 비밀번호 가리기의 JSON 판(watch 이벤트의 라우터 스펙 `bgp`, 네트워크 영역 스펙 `evpn`)
+pub fn redact_json(spec: &mut serde_json::Value, field: &str) {
     let neighbors = spec
-        .pointer_mut("/bgp/neighbors")
+        .get_mut(field)
+        .and_then(|b| b.get_mut("neighbors"))
         .and_then(serde_json::Value::as_array_mut);
     for n in neighbors.into_iter().flatten() {
         if let Some(p) = n.get_mut("password") {
@@ -209,10 +220,36 @@ pub enum BgpError {
     DuplicateSubnet(Cidr),
 }
 
-fn check_asn(asn: u32) -> Result<(), BgpError> {
+pub(crate) fn check_asn(asn: u32) -> Result<(), BgpError> {
     // 0(RFC 7607), AS_TRANS(RFC 6793), 마지막 16·32비트 번호(RFC 7300)
     if matches!(asn, 0 | 23456 | 65535 | u32::MAX) {
         return Err(BgpError::ReservedAsn(asn));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_neighbors(neighbors: &[BgpNeighbor]) -> Result<(), BgpError> {
+    if neighbors.is_empty() || neighbors.len() > MAX_NEIGHBORS {
+        return Err(BgpError::NeighborCount);
+    }
+    let mut seen = BTreeSet::new();
+    for n in neighbors {
+        check_asn(n.asn)?;
+        if !seen.insert(n.address.to_canonical()) {
+            return Err(BgpError::DuplicateNeighbor(n.address));
+        }
+        // 노드의 FRR 설정 한 줄에 들어간다: 공백·줄바꿈이 있으면 다른 설정이 된다.
+        if let Some(p) = n.password.as_ref().map(Secret::expose)
+            && (p.is_empty() || p.len() > MAX_PASSWORD || !p.bytes().all(|b| b.is_ascii_graphic()))
+        {
+            return Err(BgpError::Password(n.address));
+        }
+        if n.description
+            .as_ref()
+            .is_some_and(|d| d.chars().count() > super::MAX_DESCRIPTION)
+        {
+            return Err(BgpError::LongDescription(n.address));
+        }
     }
     Ok(())
 }
@@ -222,30 +259,7 @@ impl RouterBgp {
     pub(super) fn validate(&self, router: &RouterSpec) -> Result<(), BgpError> {
         let external = router.external.as_ref().ok_or(BgpError::NoExternal)?;
         check_asn(self.asn)?;
-        if self.neighbors.is_empty() || self.neighbors.len() > MAX_NEIGHBORS {
-            return Err(BgpError::NeighborCount);
-        }
-        let mut seen = BTreeSet::new();
-        for n in &self.neighbors {
-            check_asn(n.asn)?;
-            if !seen.insert(n.address.to_canonical()) {
-                return Err(BgpError::DuplicateNeighbor(n.address));
-            }
-            // 노드의 FRR 설정 한 줄에 들어간다: 공백·줄바꿈이 있으면 다른 설정이 된다.
-            if let Some(p) = n.password.as_ref().map(Secret::expose)
-                && (p.is_empty()
-                    || p.len() > MAX_PASSWORD
-                    || !p.bytes().all(|b| b.is_ascii_graphic()))
-            {
-                return Err(BgpError::Password(n.address));
-            }
-            if n.description
-                .as_ref()
-                .is_some_and(|d| d.chars().count() > super::MAX_DESCRIPTION)
-            {
-                return Err(BgpError::LongDescription(n.address));
-            }
-        }
+        check_neighbors(&self.neighbors)?;
         if self.accept.len() > MAX_ACCEPT {
             return Err(BgpError::TooManyAccept);
         }
@@ -381,7 +395,7 @@ mod tests {
         let mut shown = old.clone();
         shown.bgp.as_mut().unwrap().redact();
         let mut json = serde_json::to_value(&old).unwrap();
-        redact_json(&mut json);
+        redact_json(&mut json, "bgp");
         assert_eq!(json, serde_json::to_value(&shown).unwrap());
         assert_eq!(json["bgp"]["neighbors"][0]["password"], PASSWORD_MASK);
         let (old, mut back) = (old.bgp.unwrap(), shown.bgp.unwrap());

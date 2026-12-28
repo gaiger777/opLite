@@ -11,7 +11,9 @@ use orbivisor_cluster::Cluster;
 use orbivisor_cluster::types::NodeId;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_driver::{HostNet, Overlay};
+use orbivisor_types::evpn::EvpnFabric;
 use orbivisor_types::network::{Network, NetworkSpec};
+use orbivisor_types::network_zone::{NetworkZone, NetworkZoneSpec};
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Kind;
 use tokio::sync::oneshot;
@@ -37,11 +39,23 @@ pub fn cluster_tag(info: Option<&ClusterSpec>, ca_pem: &str) -> anyhow::Result<S
     })
 }
 
+/// evpn 영역(계획 185)의 설정에서 노드가 쓸 것. 영역이 없으면 None
+pub fn fabric(zones: &[NetworkZone], nodes: &[Node]) -> Option<EvpnFabric> {
+    let ours: Vec<_> = nodes.iter().filter_map(|n| n.status.underlay).collect();
+    let mut all = zones.iter().filter_map(|z| z.spec.evpn.as_ref());
+    all.next()?.outside(&ours)
+}
+
 /// 이 노드(`me`)에 있어야 할 VXLAN 네트워크. 내 Node가 없거나, 내가 위트니스거나, 내 underlay가
 /// 없으면 정할 수 없어 None이다(장치를 건드리지 않는다). 피어는 나 아닌, 위트니스가 아니고 underlay가
 /// 있는 노드의 underlay다(내 것과 같은 주소는 뺀다). VNI 순이고, 같은 VNI가 둘이면(동시에 만든 경우)
-/// 이름이 앞선 것만 쓴다.
-pub fn desired_overlays(networks: &[Network], nodes: &[Node], me: Uuid) -> Option<Vec<Overlay>> {
+/// 이름이 앞선 것만 쓴다. evpn 영역의 네트워크에는 `fabric`의 VTEP을 적는다.
+pub fn desired_overlays(
+    networks: &[Network],
+    nodes: &[Node],
+    fabric: Option<&EvpnFabric>,
+    me: Uuid,
+) -> Option<Vec<Overlay>> {
     let local = nodes
         .iter()
         .find(|n| n.id == me && !n.spec.witness)
@@ -56,17 +70,21 @@ pub fn desired_overlays(networks: &[Network], nodes: &[Node], me: Uuid) -> Optio
     peers.dedup();
     let mut vxlans: Vec<_> = networks
         .iter()
-        .filter_map(|n| Some((n.spec.vni()?, &n.name, n.spec.mtu()?)))
+        .filter_map(|n| Some((n.spec.vxlan?, &n.name, n.spec.mtu()?)))
+        .map(|(v, name, mtu)| (v.vni, name, mtu, v.evpn))
         .collect();
     vxlans.sort();
     vxlans.dedup_by_key(|(vni, ..)| *vni);
     let overlays = vxlans
         .into_iter()
-        .map(|(vni, _, mtu)| Overlay {
+        .map(|(vni, _, mtu, evpn)| Overlay {
             vni,
             mtu,
             local,
             peers: peers.clone(),
+            vteps: (fabric.filter(|_| evpn).iter())
+                .flat_map(|f| f.vteps.iter().map(|v| (*v).into()))
+                .collect(),
         })
         .collect();
     Some(overlays)
@@ -139,7 +157,10 @@ impl Overlays {
         const READ: &str = "cannot read cluster state for VXLAN networks";
         let (_, networks) = self.cluster.list::<NetworkSpec>().context(READ)?;
         let (_, nodes) = self.cluster.list::<NodeSpec>().context(READ)?;
-        let Some(desired) = desired_overlays(&networks, &nodes, self.node) else {
+        let (_, zones) = self.cluster.list::<NetworkZoneSpec>().context(READ)?;
+        let fabric = fabric(&zones, &nodes);
+        let desired = desired_overlays(&networks, &nodes, fabric.as_ref(), self.node);
+        let Some(desired) = desired else {
             // 잠깐 underlay를 잃었다고 VM이 쓰는 장치를 지우지 않는다.
             if !nodes.iter().any(|n| n.id == self.node) {
                 // 첫 부팅에서 Node 리소스를 아직 기록하지 않았다.
@@ -201,7 +222,7 @@ async fn run_overlays(overlays: Overlays, refresh: Duration, mut shutdown: onesh
     }
 }
 
-/// Network나 Node 리소스가 바뀔 때까지 기다린다. 구독이 끊기면(뒤처짐, 스냅샷 설치) 구독을 버리고
+/// Network나 NetworkZone, Node 리소스가 바뀔 때까지 기다린다. 구독이 끊기면(뒤처짐, 스냅샷 설치) 구독을 버리고
 /// 돌아가 맞춘 뒤 다시 구독하게 한다. 구독이 없으면 기다리기만 한다.
 async fn overlay_changed(watch: &mut Option<Watch>) {
     let Some(w) = watch else {
@@ -211,11 +232,11 @@ async fn overlay_changed(watch: &mut Option<Watch>) {
         match w.next().await {
             Ok(
                 WatchEvent::Put {
-                    kind: Kind::Network | Kind::Node,
+                    kind: Kind::Network | Kind::NetworkZone | Kind::Node,
                     ..
                 }
                 | WatchEvent::Deleted {
-                    kind: Kind::Network | Kind::Node,
+                    kind: Kind::Network | Kind::NetworkZone | Kind::Node,
                     ..
                 },
             ) => return,
@@ -233,6 +254,8 @@ mod tests {
     use std::net::IpAddr;
     use std::sync::Mutex;
     use std::sync::atomic::AtomicUsize;
+
+    use serde_json::json;
 
     use super::*;
     use async_trait::async_trait;
@@ -331,7 +354,7 @@ mod tests {
                 subnets: Vec::new(),
                 bridge: None,
                 vlan: None,
-                vxlan: Some(Vxlan { vni }),
+                vxlan: Some(Vxlan { vni, evpn: false }),
                 mtu,
                 folder: None,
             },
@@ -402,41 +425,59 @@ mod tests {
         ];
         let peers = vec![ip("10.0.0.2"), ip("10.0.0.3")];
         assert_eq!(
-            desired_overlays(&networks, &nodes, me.id),
+            desired_overlays(&networks, &nodes, None, me.id),
             Some(vec![
                 Overlay {
                     vni: 100,
                     mtu: 9000,
                     local: ip("10.0.0.1"),
                     peers: peers.clone(),
+                    vteps: vec![],
                 },
                 Overlay {
                     vni: 200,
                     mtu: 1450,
                     local: ip("10.0.0.1"),
                     peers,
+                    vteps: vec![],
                 },
             ])
         );
+
+        // evpn 영역의 네트워크만 클러스터 밖의 VTEP을 갖는다. 노드의 주소는 VTEP이 아니다.
+        let zone = json!({ "backing": { "kind": "evpn" }, "tags": { "start": 1, "end": 999 }, "evpn": {
+            "asn": 65010, "neighbors": [{ "address": "10.0.0.8", "asn": 65000 }],
+            "vteps": ["10.0.0.8", "10.0.0.3"] } });
+        let zones = [Resource::new(
+            "fabric",
+            serde_json::from_value(zone).unwrap(),
+        )];
+        let out = fabric(&zones, &nodes);
+        let mut stretched = networks.clone();
+        stretched[0].spec.vxlan.as_mut().unwrap().evpn = true;
+        let got = desired_overlays(&stretched, &nodes, out.as_ref(), me.id).unwrap();
+        let vteps: Vec<_> = got.iter().map(|o| (o.vni, o.vteps.clone())).collect();
+        assert_eq!(vteps, [(100, vec![]), (200, vec![ip("10.0.0.8")])]);
 
         // 내 underlay가 없거나, 내가 위트니스거나, 내 Node가 없으면 정할 수 없다(장치를 건드리지
         // 않는다). VXLAN 네트워크가 없으면 빈 목록이다(내 장치를 정리한다).
         let mut no_underlay = nodes.clone();
         no_underlay[0].status.underlay = None;
-        assert_eq!(desired_overlays(&networks, &no_underlay, me.id), None);
+        assert_eq!(desired_overlays(&networks, &no_underlay, None, me.id), None);
         let mut witness = nodes.clone();
         witness[0].spec.witness = true;
-        assert_eq!(desired_overlays(&networks, &witness, me.id), None);
-        assert_eq!(desired_overlays(&networks, &nodes[1..], me.id), None);
-        assert_eq!(desired_overlays(&[], &nodes, me.id), Some(vec![]));
+        assert_eq!(desired_overlays(&networks, &witness, None, me.id), None);
+        assert_eq!(desired_overlays(&networks, &nodes[1..], None, me.id), None);
+        assert_eq!(desired_overlays(&[], &nodes, None, me.id), Some(vec![]));
         // 혼자면 피어가 없다.
         assert_eq!(
-            desired_overlays(&networks[..1], std::slice::from_ref(&me), me.id),
+            desired_overlays(&networks[..1], std::slice::from_ref(&me), None, me.id),
             Some(vec![Overlay {
                 vni: 200,
                 mtu: 1450,
                 local: ip("10.0.0.1"),
                 peers: vec![],
+                vteps: vec![],
             }])
         );
     }

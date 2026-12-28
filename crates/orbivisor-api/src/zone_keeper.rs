@@ -108,6 +108,7 @@ impl ZoneTicker {
                 description: AUTO_DESCRIPTION.into(),
                 mtu: None,
                 tags: None,
+                evpn: None,
             };
             // 옛 네트워크의 브리지·physnet 이름은 같은 규칙으로 검증되었다. 그래도 맞지 않으면 만들지 않는다.
             if spec.validate().is_err() {

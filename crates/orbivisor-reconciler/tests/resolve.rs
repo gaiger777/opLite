@@ -1601,7 +1601,10 @@ async fn resolves_vxlan_networks_to_taps_on_the_managed_bridge() {
             subnets: Vec::new(),
             bridge: None,
             vlan: None,
-            vxlan: Some(Vxlan { vni: 1000 }),
+            vxlan: Some(Vxlan {
+                vni: 1000,
+                evpn: false,
+            }),
             mtu: None,
             folder: None,
         },
@@ -1614,7 +1617,10 @@ async fn resolves_vxlan_networks_to_taps_on_the_managed_bridge() {
             subnets: Vec::new(),
             bridge: None,
             vlan: None,
-            vxlan: Some(Vxlan { vni: 2000 }),
+            vxlan: Some(Vxlan {
+                vni: 2000,
+                evpn: false,
+            }),
             mtu: Some(8950),
             folder: None,
         },

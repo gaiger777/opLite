@@ -103,9 +103,30 @@ pub(crate) struct BgpSetArgs {
     accept: Vec<String>,
 }
 
+/// `--neighbor`로 받은 이웃들에 저장된 것(`old`의 같은 주소·AS)의 설명과, 비밀번호를 지정하지 않았으면 그것도 잇는다.
+pub(crate) fn with_kept(neighbors: &[Value], old: &Value) -> Vec<Value> {
+    let mut neighbors = neighbors.to_vec();
+    for n in &mut neighbors {
+        let was = arr(&old["neighbors"])
+            .into_iter()
+            .find(|o| o["address"] == n["address"] && o["asn"] == n["asn"]);
+        let keep = n["keep_password"] == true;
+        if let Some(m) = n.as_object_mut() {
+            m.remove("keep_password");
+            for key in ["password", "description"] {
+                let hidden = was.as_ref().and_then(|w| w.get(key));
+                if let Some(v) = hidden.filter(|_| keep || key == "description") {
+                    m.insert(key.into(), v.clone());
+                }
+            }
+        }
+    }
+    neighbors
+}
+
 /// `--neighbor`를 `BgpNeighbor` 꼴로. 비밀번호는 명령줄에 남지 않게 환경 변수나 파일에서만 읽는다. 지정하지 않으면
 /// `keep_password`를 두어 보낼 때 저장된 것을 잇는다.
-fn parse_neighbor(s: &str) -> Result<Value, String> {
+pub(crate) fn parse_neighbor(s: &str) -> Result<Value, String> {
     let mut parts = s.split(',');
     let mut n = json!({ "address": parts.next().unwrap_or_default(), "keep_password": true });
     for part in parts {
@@ -150,25 +171,9 @@ fn parse_neighbor(s: &str) -> Result<Value, String> {
 impl BgpSetArgs {
     /// `RouterBgp` 꼴. `old`는 지금 설정(비밀번호는 가려져 있고, 그대로 보내면 서버가 저장한 것을 둔다)
     fn bgp(&self, old: &Value) -> Value {
-        let mut neighbors = self.neighbors.clone();
-        for n in &mut neighbors {
-            let was = arr(&old["neighbors"])
-                .into_iter()
-                .find(|o| o["address"] == n["address"] && o["asn"] == n["asn"]);
-            let keep = n["keep_password"] == true;
-            if let Some(m) = n.as_object_mut() {
-                m.remove("keep_password");
-                for key in ["password", "description"] {
-                    let hidden = was.as_ref().and_then(|w| w.get(key));
-                    if let Some(v) = hidden.filter(|_| keep || key == "description") {
-                        m.insert(key.into(), v.clone());
-                    }
-                }
-            }
-        }
         json!({
             "asn": self.asn,
-            "neighbors": neighbors,
+            "neighbors": with_kept(&self.neighbors, old),
             "advertise": {
                 "floating_ips": !self.no_floating_ips,
                 "load_balancers": !self.no_load_balancers,

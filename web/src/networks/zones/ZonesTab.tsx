@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 
 import { call, useApi } from "@/api/client";
 import type { Network, NetworkZone } from "@/api/types";
@@ -20,6 +20,15 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { useDrawerParam, useDrawerTarget } from "@/lib/drawerParam";
 import { backingLabel, useZones, ZONES_KEY, zoneNetworks } from "@/networks/zones";
+
+// EVPN 구획(계획 185)은 evpn 영역을 열 때 받는다(문구도 함께).
+const EvpnSection = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/networks/zones/EvpnSection"),
+    import("@/routing/bgp/strings").then((x) => x.loadBgpStrings()),
+  ]);
+  return { default: m.EvpnSection };
+});
 
 /** 영역 상세 서랍의 주소 키(`/networks?zone=vxlan`) */
 export const ZONE_PARAM = "zone";
@@ -246,6 +255,11 @@ function ZoneSheet({
               )}
             </div>
           </Section>
+          {zone.spec.evpn && (
+            <Suspense fallback={null}>
+              <EvpnSection evpn={zone.spec.evpn} />
+            </Suspense>
+          )}
           <Section level={3} title={t("zones.networksOf", { name: zone.name })}>
             {networks.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t("zones.noNetworks")}</p>

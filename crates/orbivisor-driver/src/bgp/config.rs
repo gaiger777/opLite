@@ -1,10 +1,11 @@
-//! 라우터 BGP(계획 184)의 bgpd 설정 글과, 도는 bgpd를 세션을 끊지 않고 새 글로 옮기는 명령. 모두 순수 함수다.
+//! 라우터 BGP(계획 184)와 EVPN(계획 185)의 bgpd 설정 글과, 도는 bgpd를 세션을 끊지 않고 새 글로 옮기는 명령. 모두 순수 함수다.
 
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::net::{IpAddr, Ipv4Addr};
 
-use orbivisor_types::router::bgp::{MAX_PREFIXES, RouterBgp, vrf_name};
+use orbivisor_types::evpn::EvpnFabric;
+use orbivisor_types::router::bgp::{BgpNeighbor, MAX_PREFIXES, RouterBgp, vrf_name};
 use orbivisor_types::security_group::Cidr;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -22,14 +23,90 @@ pub struct Speaker {
     pub own: Vec<Cidr>,
 }
 
+/// 이 노드의 EVPN
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Evpn {
+    /// 노드의 underlay(VTEP) 주소
+    pub local: Ipv4Addr,
+    pub fabric: EvpnFabric,
+    /// evpn 영역 네트워크의 VNI(정렬)
+    pub vnis: Vec<u32>,
+}
+
+/// EVPN 이웃 하나에서 받는 경로 수 상한. 넘으면 세션을 내린다.
+const MAX_EVPN_PREFIXES: u32 = 10_000;
+
 /// bgpd 설정 글. 접두사 목록의 이름에 내용의 해시가 들어 있어, 바뀐 목록은 새 이름으로 만들고 한 번에 바꿔 건다.
-pub fn config(speakers: &[Speaker]) -> String {
+pub fn config(speakers: &[Speaker], evpn: Option<&Evpn>) -> String {
     let mut lists = String::new();
     let mut routers = String::new();
+    if let Some(e) = evpn {
+        fabric(e, &mut lists, &mut routers);
+    }
     for s in speakers {
         speaker(s, &mut lists, &mut routers);
     }
     lists + &routers
+}
+
+/// EVPN 인스턴스. 들어오고 나가는 경로를 VTEP과 VNI로 거른다. VNI는 경로 표적으로 본다: `match evpn vni`는 type-3 경로를 거르지
+/// 않아 evpn 영역이 아닌 네트워크까지 물리망과 이어진다. 다음 홉은 주소 하나씩만 견줄 수 있다(접두사 목록은 모두 거절한다).
+fn fabric(e: &Evpn, lists: &mut String, out: &mut String) {
+    for vni in &e.vnis {
+        let _ = writeln!(
+            lists,
+            "bgp extcommunity-list expanded opl-vni seq {vni} permit RT:[0-9]+:{vni}( |$)"
+        );
+    }
+    lists.push_str("bgp as-path access-list opl-own seq 1 permit ^$\n");
+    for (i, vtep) in e.fabric.vteps.iter().enumerate() {
+        let _ = write!(
+            out,
+            "route-map opl-in permit {}\n match ip next-hop address {vtep}\n \
+             match extcommunity opl-vni\nexit\n",
+            i + 1
+        );
+    }
+    let _ = write!(
+        out,
+        "route-map opl-out permit 1\n match as-path opl-own\n match extcommunity opl-vni\nexit\n\
+         router bgp {}\n bgp router-id {}\n bgp graceful-restart\n \
+         bgp graceful-restart preserve-fw-state\n no bgp ebgp-requires-policy\n \
+         no bgp default ipv4-unicast\n",
+        e.fabric.asn, e.local
+    );
+    for n in &e.fabric.neighbors {
+        neighbor(n, out);
+        let a = n.address;
+        let _ = writeln!(out, " neighbor {a} update-source {}", e.local);
+        if n.asn != e.fabric.asn {
+            let _ = writeln!(out, " neighbor {a} ebgp-multihop 8");
+        }
+    }
+    out.push_str(" address-family l2vpn evpn\n");
+    for n in &e.fabric.neighbors {
+        let a = n.address;
+        let _ = write!(
+            out,
+            "  neighbor {a} activate\n  neighbor {a} route-map opl-in in\n  \
+             neighbor {a} route-map opl-out out\n  \
+             neighbor {a} maximum-prefix {MAX_EVPN_PREFIXES} restart 10\n"
+        );
+    }
+    out.push_str("  advertise-all-vni\n exit-address-family\nexit\n");
+}
+
+/// 이웃의 AS·시간·비밀번호
+fn neighbor(n: &BgpNeighbor, out: &mut String) {
+    let a = n.address.to_canonical();
+    let _ = write!(
+        out,
+        " neighbor {a} remote-as {}\n neighbor {a} timers 3 9\n neighbor {a} timers connect 5\n",
+        n.asn
+    );
+    if let Some(p) = &n.password {
+        let _ = writeln!(out, " neighbor {a} password {}", p.expose());
+    }
 }
 
 fn speaker(s: &Speaker, lists: &mut String, out: &mut String) {
@@ -50,14 +127,7 @@ fn speaker(s: &Speaker, lists: &mut String, out: &mut String) {
     );
     for n in &s.bgp.neighbors {
         let a = n.address.to_canonical();
-        let _ = write!(
-            out,
-            " neighbor {a} remote-as {}\n neighbor {a} timers 3 9\n neighbor {a} timers connect 5\n",
-            n.asn
-        );
-        if let Some(p) = &n.password {
-            let _ = writeln!(out, " neighbor {a} password {}", p.expose());
-        }
+        neighbor(n, out);
         if n.bfd() {
             let _ = write!(
                 out,
@@ -117,7 +187,7 @@ fn speaker(s: &Speaker, lists: &mut String, out: &mut String) {
     out.push_str("exit\n");
 }
 
-/// 설정 한 줄과 그 줄이 든 자리(`router bgp …`, `address-family …`)
+/// 설정 한 줄과 그 줄이 든 자리(`router bgp …`이나 `route-map …`, `address-family …`)
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Line<'a> {
     router: Option<&'a str>,
@@ -132,7 +202,7 @@ fn lines(config: &str) -> Vec<Line<'_>> {
         match text {
             "exit" => router = None,
             "exit-address-family" => family = None,
-            t if t.starts_with("router bgp ") => router = Some(t),
+            t if t.starts_with("router bgp ") || t.starts_with("route-map ") => router = Some(t),
             t if t.starts_with("address-family ") => family = Some(t),
             text => out.push(Line {
                 router,
@@ -151,6 +221,8 @@ fn slot(text: &str) -> String {
         ["neighbor", a, "prefix-list", _, way] => format!("neighbor {a} prefix-list {way}"),
         ["neighbor", a, what @ ("remote-as" | "password"), ..] => format!("neighbor {a} {what}"),
         ["bgp", "router-id", _] => "bgp router-id".into(),
+        ["neighbor", a, "update-source", _] => format!("neighbor {a} update-source"),
+        ["match", "ip", "next-hop", ..] => "match ip next-hop".into(),
         _ => text.into(),
     }
 }
@@ -166,8 +238,9 @@ pub fn changes(old: &str, new: &str) -> String {
     };
     let gone: BTreeSet<String> = (routers(&was).difference(&routers(&want)).cloned()).collect();
     let mut out = String::new();
-    // AS 번호가 바뀌면 같은 VRF의 옛것을 먼저 없애야 한다.
-    for r in &gone {
+    // AS 번호가 바뀌면 같은 VRF의 옛것을 먼저 없애야 한다. 라우터가 걸고 있는 필터는 그 뒤에 없앤다.
+    let (first, then): (Vec<_>, Vec<_>) = gone.iter().partition(|r| r.starts_with("router "));
+    for r in first.into_iter().chain(then) {
         let _ = writeln!(out, "no {r}");
     }
     let is_list = |l: &Line<'_>| l.router.is_none();
@@ -284,7 +357,7 @@ mod tests {
     #[test]
     fn the_config_filters_both_ways() {
         assert_eq!(
-            plain(&config(&[one()])),
+            plain(&config(&[one()], None)),
             "\
 ip prefix-list LIST seq 1 deny 10.10.0.0/24 le 32
 ip prefix-list LIST seq 2 deny 198.51.100.7/32
@@ -333,11 +406,11 @@ exit
 
     #[test]
     fn a_new_prefix_is_added_before_the_old_filter_goes() {
-        let old = config(&[one()]);
+        let old = config(&[one()], None);
         assert_eq!(changes(&old, &old), "");
         let mut s = one();
         s.advertise.push("172.24.4.101/32".parse().unwrap());
-        let text = plain(&changes(&old, &config(&[s])));
+        let text = plain(&changes(&old, &config(&[s], None)));
         assert_eq!(
             text,
             "\
@@ -362,11 +435,11 @@ no ip prefix-list LIST
 
     #[test]
     fn neighbors_and_routers_go_with_one_command() {
-        let old = config(&[one()]);
+        let old = config(&[one()], None);
         let mut s = one();
         s.bgp.neighbors[0].password = None;
         s.bgp.neighbors.pop();
-        let text = changes(&old, &config(&[s]));
+        let text = changes(&old, &config(&[s], None));
         let undo: Vec<&str> = text.lines().filter(|l| l.starts_with("no ")).collect();
         assert_eq!(
             undo[..2],
@@ -379,17 +452,99 @@ no ip prefix-list LIST
         // BFD는 한 줄로 끈다.
         let mut s = one();
         s.bgp.neighbors[0].bfd = Some(false);
-        let text = changes(&old, &config(&[s]));
+        let text = changes(&old, &config(&[s], None));
         let undo: Vec<&str> = text.lines().filter(|l| l.starts_with("no ")).collect();
         assert_eq!(undo, ["no neighbor 172.24.4.1 bfd"]);
 
         let mut s = one();
         s.bgp.asn = 65011;
-        let text = changes(&old, &config(&[s]));
+        let text = changes(&old, &config(&[s], None));
         assert!(text.starts_with("no router bgp 65010 vrf oplr00000000abc\nrouter bgp 65011 "));
         assert_eq!(
             changes(&old, "").lines().next(),
             Some("no router bgp 65010 vrf oplr00000000abc")
         );
+    }
+    fn evpn(vteps: &[&str], vnis: &[u32]) -> Evpn {
+        Evpn {
+            local: "10.0.0.1".parse().unwrap(),
+            fabric: serde_json::from_value(json!({
+                "asn": 65010,
+                "neighbors": [{"address": "10.0.0.3", "asn": 65000, "password": "s3cret"}],
+                "vteps": vteps,
+            }))
+            .unwrap(),
+            vnis: vnis.to_vec(),
+        }
+    }
+
+    #[test]
+    fn evpn_takes_and_tells_only_its_vnis() {
+        let text = config(&[], Some(&evpn(&["10.0.0.3", "10.0.0.4"], &[100, 200])));
+        assert_eq!(
+            text,
+            "\
+bgp extcommunity-list expanded opl-vni seq 100 permit RT:[0-9]+:100( |$)
+bgp extcommunity-list expanded opl-vni seq 200 permit RT:[0-9]+:200( |$)
+bgp as-path access-list opl-own seq 1 permit ^$
+route-map opl-in permit 1
+ match ip next-hop address 10.0.0.3
+ match extcommunity opl-vni
+exit
+route-map opl-in permit 2
+ match ip next-hop address 10.0.0.4
+ match extcommunity opl-vni
+exit
+route-map opl-out permit 1
+ match as-path opl-own
+ match extcommunity opl-vni
+exit
+router bgp 65010
+ bgp router-id 10.0.0.1
+ bgp graceful-restart
+ bgp graceful-restart preserve-fw-state
+ no bgp ebgp-requires-policy
+ no bgp default ipv4-unicast
+ neighbor 10.0.0.3 remote-as 65000
+ neighbor 10.0.0.3 timers 3 9
+ neighbor 10.0.0.3 timers connect 5
+ neighbor 10.0.0.3 password s3cret
+ neighbor 10.0.0.3 update-source 10.0.0.1
+ neighbor 10.0.0.3 ebgp-multihop 8
+ address-family l2vpn evpn
+  neighbor 10.0.0.3 activate
+  neighbor 10.0.0.3 route-map opl-in in
+  neighbor 10.0.0.3 route-map opl-out out
+  neighbor 10.0.0.3 maximum-prefix 10000 restart 10
+  advertise-all-vni
+ exit-address-family
+exit
+"
+        );
+    }
+
+    #[test]
+    fn evpn_changes_touch_only_what_changed() {
+        let old = config(
+            &[one()],
+            Some(&evpn(&["10.0.0.3", "10.0.0.4"], &[100, 200])),
+        );
+        let new = config(&[one()], Some(&evpn(&["10.0.0.4"], &[100, 300])));
+        assert_eq!(
+            changes(&old, &new),
+            "\
+no route-map opl-in permit 2
+bgp extcommunity-list expanded opl-vni seq 300 permit RT:[0-9]+:300( |$)
+route-map opl-in permit 1
+match ip next-hop address 10.0.0.4
+exit
+no bgp extcommunity-list expanded opl-vni seq 200 permit RT:[0-9]+:200( |$)
+"
+        );
+        // 라우터만 남으면 EVPN 인스턴스와 목록이 모두 없어진다.
+        let off = changes(&old, &config(&[one()], None));
+        assert!(off.contains("no router bgp 65010\n"), "{off}");
+        assert!(!off.contains("no router bgp 65010 vrf"), "{off}");
+        assert!(off.contains("no bgp as-path access-list opl-own"), "{off}");
     }
 }

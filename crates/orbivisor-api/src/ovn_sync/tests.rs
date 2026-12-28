@@ -140,7 +140,10 @@ fn desired_has_a_switch_per_sdn_network_in_id_order() {
     let vxlan = Resource::new(
         "x",
         NetworkSpec {
-            vxlan: Some(Vxlan { vni: 5 }),
+            vxlan: Some(Vxlan {
+                vni: 5,
+                evpn: false,
+            }),
             ..spec()
         },
     );

@@ -1,7 +1,9 @@
-//! 라우터 BGP 에이전트(계획 184 §4). ovn-controller가 이 노드에 만든 라우터 VRF를 보고(= 지금 게이트웨이) 그 라우터의 장치와 FRR을
-//! 맞추고, 세션을 `NodeStatus.bgp`에 쓴다. 게이트웨이를 정하는 것은 OVN 하나다.
+//! 라우터 BGP와 EVPN(계획 185 §4) 에이전트. 둘은 노드의 FRR 하나를 같이 쓴다. ovn-controller가 이 노드에 만든 라우터 VRF를 보고(= 지금 게이트웨이) 그 라우터의 장치와 FRR을
+//! 맞추고, 세션을 `NodeStatus.bgp`에 쓴다. 게이트웨이를 정하는 것은 OVN 하나다. evpn 영역이 있으면 모든 노드가 그 이웃과 세션을
+//! 맺고 `NodeStatus.evpn`에 쓴다.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,11 +11,14 @@ use anyhow::Context;
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::types::NodeId;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
-use orbivisor_driver::bgp::{Bgp, Speaker};
+use orbivisor_driver::bgp::{Bgp, Evpn, Speaker};
+use orbivisor_types::evpn::{EvpnFabric, NodeEvpn};
 use orbivisor_types::floating_ip::{FloatingIp, FloatingIpSpec};
 use orbivisor_types::ipam;
 use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec};
 use orbivisor_types::network::{Network, NetworkSpec};
+use orbivisor_types::network_zone::NetworkZoneSpec;
+use orbivisor_types::node::NodeSpec;
 use orbivisor_types::resource::Kind;
 use orbivisor_types::router::bgp::{BgpSession, NodeBgp, advertised, vrf_name};
 use orbivisor_types::router::{Router, RouterSpec};
@@ -58,6 +63,7 @@ impl BgpAgent {
             bgp: bgp.clone(),
             me,
             speakers: None,
+            evpn: None,
             applied: None,
             vrfs: BTreeMap::new(),
             uncleaned: None,
@@ -76,14 +82,18 @@ impl BgpAgent {
     pub async fn shutdown(self, left: bool) {
         let _ = self.shutdown.send(());
         let _ = self.task.await;
-        if left && let Err(e) = self.bgp.sync(&[]).await {
+        if left && let Err(e) = self.bgp.sync(&[], None).await {
             tracing::warn!(error = %e, "cannot remove router BGP after leaving the cluster");
         }
     }
 }
 
 type Speakers = Vec<(Speaker, MacAddr)>;
-/// BGP를 돌리지 못한 라우터와 까닭
+/// 보고에서 EVPN의 자리. 라우터의 id와 겹치지 않는다.
+const EVPN: Uuid = Uuid::nil();
+/// 이 노드가 돌릴 것: 게이트웨이인 라우터들과 EVPN
+type Work = (Speakers, Option<Evpn>);
+/// BGP를 돌리지 못한 라우터(EVPN은 [`EVPN`])와 까닭
 type Failures = BTreeMap<Uuid, String>;
 
 struct Agent {
@@ -92,8 +102,10 @@ struct Agent {
     me: Uuid,
     /// 클러스터의 BGP 라우터 모두. 저장소가 바뀌면 다시 셈한다.
     speakers: Option<Speakers>,
+    /// 이 노드의 EVPN과, 돌리지 못하는 까닭. `speakers`와 함께 셈한다.
+    evpn: Option<Result<Evpn, String>>,
     /// 마지막으로 맞춘 것과 그 결과
-    applied: Option<(Speakers, Failures, Instant)>,
+    applied: Option<(Work, Failures, Instant)>,
     /// 맞출 때 있던 VRF
     vrfs: BTreeMap<String, u32>,
     /// 치우지 못한 때(OVS가 멈춘 노드 따위)
@@ -116,10 +128,14 @@ impl Agent {
             if let Err(e) = self.tick().await {
                 tracing::warn!(error = format!("{e:#}"), "cannot sync router BGP");
             }
-            let busy = self.speakers.as_ref().is_some_and(|s| !s.is_empty());
+            let rest = match &self.speakers {
+                Some(s) if !s.is_empty() => POLL,
+                _ if self.evpn.is_some() => CHECK,
+                _ => REFRESH,
+            };
             tokio::select! {
                 _ = &mut shutdown => return,
-                () = tokio::time::sleep(if busy { POLL } else { REFRESH }) => {}
+                () = tokio::time::sleep(rest) => {}
                 () = changed(&mut watch) => {
                     watch = None;
                     tokio::time::sleep(SETTLE).await;
@@ -140,11 +156,22 @@ impl Agent {
             } else {
                 Vec::new()
             });
+            let (_, zones) = self.cluster.list::<NetworkZoneSpec>()?;
+            self.evpn = None;
+            if zones.iter().any(|z| z.spec.evpn.is_some()) {
+                let (_, networks) = self.cluster.list::<NetworkSpec>()?;
+                let (_, nodes) = self.cluster.list::<NodeSpec>()?;
+                let me = nodes.iter().find(|n| n.id == self.me);
+                let underlay = me.and_then(|n| n.status.underlay);
+                let fabric = crate::overlay::fabric(&zones, &nodes);
+                self.evpn = Some(evpn(underlay, fabric, &networks));
+            }
         }
         let all = self.speakers.as_deref().unwrap_or_default();
-        let idle = |a: &(Speakers, Failures, Instant)| a.0.is_empty() && a.1.is_empty();
-        // BGP 라우터가 없으면 데몬이 시작한 뒤 한 번 치우고는 아무것도 하지 않는다.
-        if all.is_empty() && self.applied.as_ref().is_some_and(idle) {
+        let idle = |a: &(Work, Failures, Instant)| a.0 == (Vec::new(), None) && a.1.is_empty();
+        let none = all.is_empty() && self.evpn.is_none();
+        // BGP 라우터도 evpn 영역도 없으면 데몬이 시작한 뒤 한 번 치우고는 아무것도 하지 않는다.
+        if none && self.applied.as_ref().is_some_and(idle) {
             return Ok(());
         }
         let vrfs = if all.is_empty() {
@@ -157,39 +184,45 @@ impl Agent {
             .filter(|(s, _)| vrfs.contains_key(&vrf_name(s.router)))
             .cloned()
             .collect();
+        let here: Work = (here, self.evpn.as_ref().and_then(|e| e.clone().ok()));
+        let nothing = here.0.is_empty() && here.1.is_none();
         let fresh = self.applied.as_ref().is_some_and(|(was, done, at)| {
             *was == here
                 && self.vrfs == vrfs
                 && at.elapsed() < if done.is_empty() { REFRESH } else { CHECK }
         });
-        let wait = if all.is_empty() { REFRESH } else { CHECK };
-        if here.is_empty() && self.uncleaned.is_some_and(|t| t.elapsed() < wait) {
+        let wait = if none { REFRESH } else { CHECK };
+        if nothing && self.uncleaned.is_some_and(|t| t.elapsed() < wait) {
             return Ok(());
         }
         if !fresh {
-            let unsupported = match here.is_empty() {
+            let unsupported = match nothing {
                 true => None,
                 false => self.bgp.unsupported().await,
             };
             // 관리자의 FRR과 함께 돌면 서로의 경로를 지우므로 우리 것을 내린다.
-            let wanted = if unsupported.is_some() {
-                &[][..]
-            } else {
-                &here
+            let (speakers, evpn) = match unsupported {
+                Some(_) => (&[][..], None),
+                None => (&here.0[..], here.1.as_ref()),
             };
             let all = |why: String| -> Failures {
-                here.iter().map(|(s, _)| (s.router, why.clone())).collect()
+                let routers = here.0.iter().map(|(s, _)| s.router);
+                let ids = routers.chain(here.1.iter().map(|_| EVPN));
+                ids.map(|id| (id, why.clone())).collect()
             };
-            let done = match (self.bgp.sync(wanted).await, unsupported) {
+            let mut done = match (self.bgp.sync(speakers, evpn).await, unsupported) {
                 (_, Some(why)) => all(why),
                 (Ok(failed), None) => failed,
                 // 라우터가 없을 때의 실패는 치우지 못한 것이다. 다시 해 본다.
-                (Err(e), None) if here.is_empty() => {
+                (Err(e), None) if nothing => {
                     self.uncleaned = Some(Instant::now());
                     return Err(e.into());
                 }
                 (Err(e), None) => all(e.to_string()),
             };
+            if let Some(Err(why)) = &self.evpn {
+                done.insert(EVPN, why.clone());
+            }
             if !done.is_empty() {
                 tracing::warn!(errors = ?done, "cannot run router BGP");
             }
@@ -207,14 +240,16 @@ impl Agent {
 
     /// 세션을 읽어, 바뀌었으면 노드 상태에 쓴다.
     async fn report(&mut self) -> anyhow::Result<()> {
-        let Some((here, done, _)) = &self.applied else {
+        let Some(((here, evpn), done, _)) = &self.applied else {
             return Ok(());
         };
         let now = orbivisor_types::task::now_ms() / 1000;
         let mut rows = Vec::new();
-        for (s, _) in here {
-            let read = match done.get(&s.router) {
-                None => (self.bgp.sessions(s.router).await).map_err(|e| e.to_string()),
+        let evpn = evpn.is_some() || done.contains_key(&EVPN);
+        for id in (here.iter().map(|(s, _)| s.router)).chain(evpn.then_some(EVPN)) {
+            let read = match done.get(&id) {
+                None if id == EVPN => (self.bgp.evpn_sessions().await).map_err(|e| e.to_string()),
+                None => (self.bgp.sessions(id).await).map_err(|e| e.to_string()),
                 Some(e) => Err(e.clone()),
             };
             let (sessions, error) = match read {
@@ -229,7 +264,7 @@ impl Agent {
                 sent: l.sent,
             });
             rows.push(NodeBgp {
-                router: s.router,
+                router: id,
                 sessions: sessions.collect(),
                 error,
             });
@@ -237,9 +272,20 @@ impl Agent {
         let counts = self.wrote.is_none_or(|t| t.elapsed() >= COUNTS);
         let mut wrote = false;
         bootstrap::update_node_status(&self.cluster, |status| {
-            let next = keep_since(&status.bgp, rows.clone());
-            wrote = differs(&status.bgp, &next, counts);
+            let mut was = status.bgp.clone();
+            was.extend(status.evpn.clone().map(|e| NodeBgp {
+                router: EVPN,
+                sessions: e.sessions,
+                error: e.error,
+            }));
+            let mut next = keep_since(&was, rows.clone());
+            wrote = differs(&was, &next, counts);
             if wrote {
+                let evpn = next.pop_if(|r| r.router == EVPN);
+                status.evpn = evpn.map(|r| NodeEvpn {
+                    sessions: r.sessions,
+                    error: r.error,
+                });
                 status.bgp = next;
             }
             wrote
@@ -332,6 +378,25 @@ fn speakers(
     out
 }
 
+/// 이 노드가 돌릴 EVPN. 돌릴 수 없으면 까닭
+fn evpn(
+    underlay: Option<IpAddr>,
+    fabric: Option<EvpnFabric>,
+    networks: &[Network],
+) -> Result<Evpn, String> {
+    let Some(IpAddr::V4(local)) = underlay else {
+        return Err("EVPN needs an IPv4 underlay address on this node".into());
+    };
+    let fabric = fabric.ok_or("every VTEP of the evpn zone is a node of this cluster")?;
+    let stretched = networks.iter().filter_map(|n| n.spec.vxlan);
+    let vnis: BTreeSet<u32> = stretched.filter(|v| v.evpn).map(|v| v.vni).collect();
+    Ok(Evpn {
+        local,
+        fabric,
+        vnis: vnis.into_iter().collect(),
+    })
+}
+
 /// 셈에 쓰는 것이 바뀔 때까지 기다린다. 구독이 끊기면 돌아가 다시 구독하게 한다. 구독이 없으면 기다리기만 한다.
 async fn changed(watch: &mut Option<Watch>) {
     let Some(w) = watch else {
@@ -340,7 +405,13 @@ async fn changed(watch: &mut Option<Watch>) {
     let matters = |kind: Kind| {
         matches!(
             kind,
-            Kind::Router | Kind::Network | Kind::Vm | Kind::FloatingIp | Kind::LoadBalancer
+            Kind::Router
+                | Kind::Network
+                | Kind::NetworkZone
+                | Kind::Node
+                | Kind::Vm
+                | Kind::FloatingIp
+                | Kind::LoadBalancer
         )
     };
     loop {
@@ -381,6 +452,29 @@ mod tests {
         assert!(!differs(&old, &row(true, 100, 6), false));
         assert!(differs(&old, &row(true, 100, 6), true));
         assert!(differs(&old, &row(false, 200, 0), false));
+    }
+
+    #[test]
+    fn evpn_carries_only_the_networks_of_its_zone() {
+        let net = |name: &str, vxlan| -> Network {
+            Resource::new(
+                name,
+                serde_json::from_value(json!({ "vxlan": vxlan })).unwrap(),
+            )
+        };
+        let networks = [
+            net("b", json!({ "vni": 200, "evpn": true })),
+            net("a", json!({ "vni": 100, "evpn": true })),
+            net("inside", json!({ "vni": 300 })),
+        ];
+        let fabric: EvpnFabric = serde_json::from_value(json!({ "asn": 65010,
+            "neighbors": [{ "address": "10.0.0.8", "asn": 65000 }], "vteps": ["10.0.0.8"] }))
+        .unwrap();
+        let v4 = Some("10.0.0.1".parse().unwrap());
+        let e = evpn(v4, Some(fabric.clone()), &networks).unwrap();
+        assert_eq!(e.vnis, [100, 200]);
+        assert!(evpn(v4, None, &networks).is_err());
+        assert!(evpn(Some("fd00::1".parse().unwrap()), Some(fabric), &networks).is_err());
     }
 
     #[test]

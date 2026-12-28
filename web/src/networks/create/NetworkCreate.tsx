@@ -50,15 +50,19 @@ import {
 import { NetworkGuideButton } from "@/networks/guide/NetworkGuideButton";
 import { topicOfZoneKind } from "@/networks/guide/topics";
 import { DEFAULT_VXLAN_MTU } from "@/networks/networks";
-import { backingLabel, suggestVni, type ZoneKind, useZones } from "@/networks/zones";
+import { backingLabel, isVxlan, suggestVni, type ZoneKind, useZones } from "@/networks/zones";
 import { serverText } from "@/routing/routing";
 import { callWarned, DEFAULT_SDN_MTU } from "@/sdn/sdn";
 import { SubnetsEditor } from "@/sdn/SubnetsEditor";
 import { subnetErrors } from "@/sdn/subnets";
 
-const ZoneCreate = lazy(async () => ({
-  default: (await import("@/networks/zones/ZoneCreate")).ZoneCreate,
-}));
+const ZoneCreate = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/networks/zones/ZoneCreate"),
+    import("@/routing/bgp/strings").then((x) => x.loadBgpStrings()),
+  ]);
+  return { default: m.ZoneCreate };
+});
 
 export interface NetworkWorld extends NetworkWorldBase {
   networks: Network[];
@@ -86,13 +90,14 @@ function place(kind: ZoneKind | undefined) {
     if (key === "name") {
       return { at: "name", field: "network-name" };
     }
-    const at = kind === "vxlan" ? "vxlan" : kind === "overlay" ? "overlay" : "vlan";
+    const at = isVxlan(kind) ? "vxlan" : kind === "overlay" ? "overlay" : "vlan";
     return { at, field: `network-${key}` };
   };
 }
 
 const MTU_DEFAULT: Partial<Record<ZoneKind, number>> = {
   vxlan: DEFAULT_VXLAN_MTU,
+  evpn: DEFAULT_VXLAN_MTU,
   overlay: DEFAULT_SDN_MTU,
 };
 
@@ -181,7 +186,7 @@ export function networkSpec(
       title: t("netCreate.panel.vxlan"),
       required: true,
       at: { col: 1, row: 2 },
-      visible: kindIs("vxlan"),
+      visible: kindIs("vxlan", "evpn"),
       summary: (v, ctx) => `${t("netCreate.vni", { vni: v.tag })} · ${mtuText(v, ctx.world)}`,
       filled: (v) => v.tag !== "",
       auto: (v, ctx) => {
@@ -520,8 +525,8 @@ function AddressingForm(p: PickerProps<NetworkForm, NetworkWorld>) {
   const world = p.ctx.world;
   const kind = kindIn(p.v, world);
   const provider = kind === "physnet";
-  const kernel = kind === "bridge" || kind === "vxlan";
-  const physical = kind === "bridge" || kind === "physnet";
+  const kernel = kind === "bridge" || isVxlan(kind);
+  const physical = kind === "bridge" || kind === "physnet" || kind === "evpn";
   return (
     <DraftForm p={p}>
       {(d, set) => (

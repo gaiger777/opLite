@@ -104,6 +104,7 @@ async fn add_node(env: &Env, name: &str, edit: impl FnOnce(&mut Node)) -> Uuid {
         wire: None,
         mirrors: Vec::new(),
         bgp: Vec::new(),
+        evpn: None,
     };
     edit(&mut node);
     env.cluster.create(&node).await.unwrap();

@@ -361,6 +361,12 @@ pub fn secret_fields(kind: ManifestKind) -> &'static [&'static str] {
             "bgp.neighbors.2.password",
             "bgp.neighbors.3.password",
         ],
+        ManifestKind::NetworkZone => &[
+            "evpn.neighbors.0.password",
+            "evpn.neighbors.1.password",
+            "evpn.neighbors.2.password",
+            "evpn.neighbors.3.password",
+        ],
         ManifestKind::StoragePool => &[
             "backend.iscsi.chap.secret",
             "backend.iscsi.chap.mutual.secret",

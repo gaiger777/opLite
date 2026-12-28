@@ -69,8 +69,8 @@ fn fields(kind: Kind) -> &'static [Field] {
         Kind::TlsCertificate => &[At("/spec/key_pem")],
         Kind::TwoFactor => &[At("/spec/totp/secret")],
         Kind::Cluster => &[At("/spec/shared_key"), At("/spec/ovn_ca/key_pem")],
-        // BGP 이웃의 TCP MD5 비밀번호(계획 184)
-        Kind::Router => &[Key("password")],
+        // BGP 이웃의 TCP MD5 비밀번호(계획 184·185)
+        Kind::Router | Kind::NetworkZone => &[Key("password")],
         Kind::Ceph => &[
             At("/spec/keys/mon"),
             At("/spec/keys/admin"),
@@ -124,7 +124,6 @@ fn fields(kind: Kind) -> &'static [Field] {
         | Kind::GpuPool
         | Kind::NodeGroup
         | Kind::NodeTrust
-        | Kind::NetworkZone
         | Kind::RecoveryCheck
         | Kind::AlertSilence
         | Kind::ClusterUpgrade
@@ -390,6 +389,11 @@ mod tests {
                 json!({ "bgp": { "asn": 65010, "neighbors": [
                     { "address": "172.24.4.1", "asn": 65000, "password": "MARK1" },
                     { "address": "172.24.4.2", "asn": 65000, "password": "MARK2" }] } }),
+            ),
+            spec(
+                Kind::NetworkZone,
+                json!({ "backing": { "kind": "evpn" }, "evpn": { "asn": 65010, "neighbors": [
+                    { "address": "10.0.0.3", "asn": 65000, "password": "MARK" }], "vteps": ["10.0.0.3"] } }),
             ),
             spec(
                 Kind::NotificationTarget,

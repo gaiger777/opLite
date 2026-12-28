@@ -2344,7 +2344,12 @@ mod tests {
         let mut a = node("a", vec![down(ul), eth("eno1", None)], &[]);
         a.status.underlay = Some("10.1.0.11".parse().unwrap());
         let b = node("b", vec![], &[]);
-        let vx = net("vx", |s| s.vxlan = Some(Vxlan { vni: 5000 }));
+        let vx = net("vx", |s| {
+            s.vxlan = Some(Vxlan {
+                vni: 5000,
+                evpn: false,
+            })
+        });
         let vms = [vm("x", &a, VmPhase::Migrating, &["vx"])];
         let p = build(&[a.clone(), b], std::slice::from_ref(&vx), &vms);
         assert_eq!(p.networks[0].kind, RailKind::Vxlan);
@@ -2595,7 +2600,12 @@ mod tests {
         let mut a = node("a", vec![down(eth("eno4", None))], &[]);
         a.status.underlay = Some("10.1.0.11".parse().unwrap());
         a.status.known_ports = vec![known("eno4", PortRole::Underlay, &["10.1.0.11"])];
-        let vx = net("vx", |s| s.vxlan = Some(Vxlan { vni: 5000 }));
+        let vx = net("vx", |s| {
+            s.vxlan = Some(Vxlan {
+                vni: 5000,
+                evpn: false,
+            })
+        });
         let p = build(std::slice::from_ref(&a), std::slice::from_ref(&vx), &[]);
         assert_eq!(port(&p, "a", "eno4").role, PortRole::Underlay);
         assert_eq!(port(&p, "a", "eno4").addresses, ["10.1.0.11"]);
