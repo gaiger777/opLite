@@ -1613,6 +1613,7 @@ pub(crate) mod tests {
                 "port-mirror",
                 "sdn-failover",
                 "router-bgp",
+                "evpn-zone",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1789,6 +1790,7 @@ pub(crate) mod tests {
                 "port-mirror",
                 "sdn-failover",
                 "router-bgp",
+                "evpn-zone",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1984,6 +1986,7 @@ pub(crate) mod tests {
                 "port-mirror",
                 "sdn-failover",
                 "router-bgp",
+                "evpn-zone",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2399,6 +2402,7 @@ pub(crate) mod tests {
                     "port-mirror",
                     "sdn-failover",
                     "router-bgp",
+                    "evpn-zone",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

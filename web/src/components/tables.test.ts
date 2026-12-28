@@ -49,6 +49,7 @@ const ALLOWED: Record<string, number> = {
   "/src/lb/monitor/MonitorTab.tsx": 1, // 부하 분산 서랍 › 모니터: 대상마다의 통신량(계획 178)
   "/src/routing/RoutersPage.tsx": 3, // 라우터 서랍: 인터페이스·경로·게이트웨이
   "/src/routing/bgp/BgpSection.tsx": 1,
+  "/src/networks/zones/EvpnSection.tsx": 1, // 네트워크 영역 서랍: 노드 × 이웃의 BGP 세션(계획 185)
   "/src/rehearsal/RehearsalResult.tsx": 1, // 저장 전 미리 보기 결과: 끊길 통신·다시 맺을 통신(계획 180)
   "/src/routing/PoliciesSection.tsx": 1, // 라우터 서랍: 정책(계획 139-3)
   "/src/vmware/VmDrawer.tsx": 1, // VMware 이전 VM 서랍: 디스크
