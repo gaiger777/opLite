@@ -227,6 +227,13 @@ fn refs(doc: &Manifest) -> Vec<(ManifestKind, String)> {
     let a = adapter(doc.kind).expect("checked");
     let mut out = a.refs(&doc.spec);
     out.extend(folder_ref(doc));
+    // 프록시 VM을 둘 폴더(계획 178)
+    if doc.kind == ManifestKind::LoadBalancer
+        && let Some(path) = super::kinds::load_balancer::proxy_folder(&doc.spec)
+    {
+        let keys = folder_keys(orbivisor_types::folder::FolderKind::Vm, path);
+        out.extend(keys.into_iter().map(|k| (ManifestKind::Folder, k)));
+    }
     out
 }
 

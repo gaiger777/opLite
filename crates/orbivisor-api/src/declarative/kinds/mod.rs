@@ -16,7 +16,7 @@ pub(crate) mod grant;
 mod group;
 mod ha_check;
 mod ha_group;
-mod load_balancer;
+pub(crate) mod load_balancer;
 mod network;
 mod network_zone;
 mod node_group;

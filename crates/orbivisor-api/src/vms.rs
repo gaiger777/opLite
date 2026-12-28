@@ -356,6 +356,8 @@ pub(crate) struct Planned {
     pub unplaced: BTreeSet<Uuid>,
     /// 미리 확인이다: 평문 cloud-init 비밀번호를 해시하지 않는다(저장하지 않으니 검증만 하면 된다 — 리뷰 1 4).
     pub preview: bool,
+    /// 시스템이 만드는 VM이다: 사용자가 적을 수 없는 `appliance`(계획 178)를 받는다.
+    pub system: bool,
 }
 
 /// [`prepare`]를 `planned`를 얹은 목록으로 돈다(검사는 같다).
@@ -443,8 +445,16 @@ pub(crate) fn prepare_with(
         require_feature(&state.cluster, orbivisor_types::node::CONFIDENTIAL_VM)?;
     }
     crate::containers::require_containers(&state.cluster, spec)?;
-    // 부하 분산 프록시(계획 178)는 옛 노드가 풀지 못한다.
+    // 부하 분산 프록시(계획 178)는 부하 분산기만 만들고 바꾸지 않는다. 옛 노드가 풀지 못한다.
+    if let Some(stored) = inv.vms.iter().find(|v| v.id == id) {
+        crate::lb_proxy::refuse_managed(stored)?;
+    }
     if spec.appliance.is_some() {
+        if !planned.system {
+            return Err(ApiError::bad_request(
+                "appliance is set by the system; create a load balancer with proxy instead",
+            ));
+        }
         require_feature(&state.cluster, orbivisor_types::node::LB_PROXY)?;
     }
     // 무중단 이중화(계획 177)는 옛 노드가 풀지 못한다.

@@ -1436,6 +1436,10 @@ pub(crate) async fn layer(
     ) {
         return e.into_response();
     }
+    // 부하 분산 프록시 VM(계획 178)
+    if let Err(e) = crate::lb_proxy::check_route(&state, &parts.method, &template, key.as_deref()) {
+        return e.into_response();
+    }
     // 감사 로그를 쓰지 못하는 노드(계획 151-2): 인증·권한을 통과한 뒤에 봐 익명 요청에 상태를 알리지 않는다.
     let body = match refuse_unaudited(&state, &parts, &template, body).await {
         Ok(body) => body,

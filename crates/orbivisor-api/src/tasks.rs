@@ -218,6 +218,7 @@ pub(crate) async fn create_task_with_id(
     check_shared_disks(cluster, &op, target)?;
     crate::containers::check_op(cluster, &op, target)?;
     crate::ft_api::check_op(cluster, &op, target)?;
+    crate::lb_proxy::check_op(cluster, &op, target)?;
     // 템플릿 Task와 새 칸은 옛 노드가 풀지 못한다(계획 58). 경로마다 검증 전에 보지만, 빠뜨린 길이 없게 여기서도 본다.
     if op.needs_templates() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::TEMPLATES)?;

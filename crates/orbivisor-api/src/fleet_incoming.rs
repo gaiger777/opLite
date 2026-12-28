@@ -455,6 +455,7 @@ async fn plan(
             rules: Vec::new(),
             vms: Vec::new(),
             preview: true,
+            system: false,
         };
         let mut attempt = vm.clone();
         match crate::vms::prepare_with(state, &mut attempt, &scoring.scorer(), &planned) {

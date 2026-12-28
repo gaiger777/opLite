@@ -36,7 +36,8 @@ pub async fn get_security_baseline(
     let key_providers = state.cluster.list::<KeyProviderSpec>()?.1;
     let pdus = state.cluster.list::<orbivisor_types::pdu::PduSpec>()?.1;
     let mut vms = state.cluster.list::<VmSpec>()?.1;
-    vms.retain(|v| !v.spec.template);
+    // 프록시 VM(계획 178)은 사용자가 고칠 수 없다.
+    vms.retain(|v| !v.spec.template && v.spec.appliance.is_none());
     let vms = crate::resources::visible(&state, &principal, vms)?;
     // 호스트 신뢰 판정(`NodeTrust`, 계획 105) — 리더가 아직 본 적 없는 노드는 모름
     let trust = crate::host_trust::verdicts(&state.cluster)?;

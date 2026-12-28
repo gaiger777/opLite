@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use common::{Client, Env, sdn, vm_request};
 use orbivisor_api::ProxyTicker;
+use orbivisor_types::backup_job::VmSelector;
 use orbivisor_types::container::{NodeContainers, NodeIsolation};
 use orbivisor_types::lb_proxy::{LbProxyReport, LbProxyState, ProxyPhase};
 use orbivisor_types::load_balancer::LoadBalancerSpec;
@@ -85,13 +86,27 @@ impl Rig {
     }
 
     async fn patch(&self, proxy: Value) {
+        let (status, body) = self.try_patch(&self.admin, proxy).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    async fn try_patch(&self, who: &Client, proxy: Value) -> (StatusCode, Value) {
         let body = json!({ "proxy": proxy });
-        // PATCH의 `proxy`는 178-2e에서 생긴다. 그때까지 저장소를 바로 고친다.
-        let lb = self.lb();
-        let mut spec = lb.spec.clone();
-        spec.proxy = serde_json::from_value(body["proxy"].clone()).unwrap();
-        let write = (self.env.cluster).update_spec(lb.id, Some(lb.revision), lb.labels, &spec);
-        write.await.unwrap();
+        who.patch("/load-balancers/front", body, None).await
+    }
+
+    /// 뿌리에서 이 권한만 있는 토큰
+    async fn token(&self, privileges: &[&str], targets: Value) -> Client {
+        let scope = json!({ "privileges": privileges, "targets": targets });
+        let name = format!("t{}", Uuid::now_v7().simple());
+        let made = self
+            .admin
+            .post("/tokens", json!({ "name": name, "scope": scope }));
+        Client {
+            base: self.env.base.clone(),
+            http: reqwest::Client::new(),
+            token: Some(ok(made.await)["secret"].as_str().unwrap().into()),
+        }
     }
 
     fn lb(&self) -> orbivisor_types::load_balancer::LoadBalancer {
@@ -174,6 +189,11 @@ impl Rig {
 fn ok((status, body): (StatusCode, Value)) -> Value {
     assert_eq!(status, StatusCode::CREATED, "{body}");
     body
+}
+
+fn refused((status, body): (StatusCode, Value), want: StatusCode, code: &str) {
+    assert_eq!(status, want, "{body}");
+    assert_eq!(body["code"], code, "{body}");
 }
 
 /// 만들기: 둘 다 준비되어야 VIP가 프록시로 간다. 리더가 바뀌어도 둘뿐이다. 끄면 VIP는 바로 멤버로 가고 프록시만 지운다.
@@ -331,4 +351,169 @@ async fn spreads_the_proxies_when_another_node_appears() {
     let vm = rig.proxies().into_iter().find(|v| v.id == new).unwrap();
     assert_eq!(vm.spec.node, Some(second.id));
     assert_eq!(rig.in_phase(ProxyPhase::InService).len(), 2);
+}
+
+/// 프록시 VM은 부하 분산기의 것이다: 사용자는 고치기·끄기·지우기·콘솔·스냅샷·백업·복제·폴더 옮기기를 할 수 없고, 옮기기와 읽기만 된다.
+/// 보통 VM을 프록시로 만들 수도 없다.
+#[tokio::test]
+async fn users_cannot_touch_the_proxies() {
+    let mut rig = Rig::start().await;
+    rig.serve().await;
+    let vm = rig.proxies().remove(0);
+    let at = |rest: &str| format!("/vms/{}{rest}", vm.name);
+    let no = |r| refused(r, StatusCode::CONFLICT, "managed_vm");
+    let admin = &rig.admin;
+    let shown = admin.get(&at("")).await.1;
+    assert_eq!(shown["spec"]["memory_mib"], 256, "{shown}");
+    let mut body = json!({ "labels": {}, "spec": shown["spec"] });
+    body["spec"]["memory_mib"] = json!(512);
+    no(admin.put(&at(""), body.clone(), None).await);
+    // 프록시 표시를 떼고 보통 VM으로 만드는 것도
+    body["spec"].as_object_mut().unwrap().remove("appliance");
+    no(admin.put(&at(""), body, None).await);
+    no(admin.delete(&at("")).await);
+    no(admin.get(&at("/console")).await);
+    for (path, body) in [
+        ("/actions/stop", json!({})),
+        ("/actions/reboot", json!({})),
+        ("/clone", json!({ "name": "copy" })),
+        ("/snapshots", json!({ "name": "s1" })),
+        ("/backups", json!({ "pool": "local" })),
+        ("/export", json!({})),
+        ("/move", json!({})),
+        ("/disks", json!({ "volume": "x" })),
+        ("/template", json!({})),
+        ("/ha", json!({ "enabled": true })),
+    ] {
+        no(admin.post(&at(path), body).await);
+    }
+    // 옮기기는 이 검사를 지난다(다른 노드가 없어 거절된다).
+    let (_, body) = admin.post(&at("/migrate"), json!({})).await;
+    assert_ne!(body["code"], "managed_vm", "{body}");
+    // 권한이 없는 사용자에게는 프록시인지도 말하지 않는다.
+    let nobody = rig
+        .token(&["system.read"], json!([{ "type": "root" }]))
+        .await;
+    let (status, body) = nobody.delete(&at("")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let folder = ok(admin
+        .post("/folders", json!({ "name": "f", "kind": "vm" }))
+        .await);
+    let into = format!("/folders/{}/members", folder["id"].as_str().unwrap());
+    let items = json!({ "items": [{ "kind": "vm", "key": vm.name }] });
+    let (_, moved) = admin.post(&into, items).await;
+    assert!(moved.to_string().contains("managed_vm"), "{moved}");
+
+    let mut fake = vm_request("fake");
+    fake["spec"]["appliance"] = json!({ "load_balancer": rig.lb().id });
+    let (status, body) = admin.post("/vms", fake).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // 백업 작업·선언은 프록시를 보지 않는다.
+    assert!(!VmSelector::All.matches(&vm));
+    let (_, all) = admin.get("/manifests").await;
+    assert!(all.to_string().contains("mine"), "{all}");
+    assert!(!all.to_string().contains(&vm.name), "{all}");
+    assert_eq!(rig.proxies().len(), 2);
+}
+
+/// 켜려면 프록시 폴더의 `vm.create`와 켤 수 있는 노드가 있어야 한다. 끄기에는 필요 없다. 읽을 수 없는 프록시와 노드 이름이 든 까닭은
+/// 보이지 않는다.
+#[tokio::test]
+async fn proxy_settings_are_checked() {
+    let mut rig = Rig::start().await;
+    let network = ["system.read", "network.config", "network.assign"];
+    let root = json!([{ "type": "root" }]);
+    let user = rig.token(&network, root.clone()).await;
+    let big = json!({ "memory_mib": 512 });
+    let (status, body) = rig.try_patch(&user, big.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let more = [&network[..], &["vm.create"]].concat();
+    let maker = rig.token(&more, root).await;
+    let (status, body) = rig.try_patch(&maker, big).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    refused(
+        rig.try_patch(&rig.admin, json!({ "folder": Uuid::now_v7() }))
+            .await,
+        StatusCode::NOT_FOUND,
+        "not_found",
+    );
+    refused(
+        rig.try_patch(&rig.admin, json!({ "count": 9 })).await,
+        StatusCode::BAD_REQUEST,
+        "invalid_load_balancer",
+    );
+
+    rig.serve().await;
+    let id = rig.lb().id;
+    let only = json!([{ "type": "object", "kind": "load-balancer", "id": id }]);
+    let blind = rig.token(&["system.read"], only).await;
+    let lb = rig.lb();
+    let mut status = lb.status.clone();
+    status.proxy.as_mut().unwrap().last_error = Some("node-7 is full".into());
+    let write = rig
+        .env
+        .cluster
+        .update_status::<LoadBalancerSpec>(lb.id, &status);
+    write.await.unwrap();
+    let vm = rig.proxies()[0].id.to_string();
+    for path in ["/load-balancers/front", "/load-balancers"] {
+        let seen = rig.admin.get(path).await.1.to_string();
+        assert!(seen.contains(&vm) && seen.contains("node-7"), "{seen}");
+        let seen = blind.get(path).await.1.to_string();
+        assert!(seen.contains("serving"), "{seen}");
+        assert!(!seen.contains(&vm) && !seen.contains("node-7"), "{seen}");
+    }
+
+    let (status, body) = rig.try_patch(&user, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    rig.image(None).await;
+    refused(
+        rig.try_patch(&rig.admin, json!({})).await,
+        StatusCode::CONFLICT,
+        "proxy_unavailable",
+    );
+    rig.image(Some("v1")).await;
+    rig.env.without_feature(LB_PROXY).await;
+    refused(
+        rig.try_patch(&rig.admin, json!({})).await,
+        StatusCode::CONFLICT,
+        "cluster_upgrading",
+    );
+}
+
+/// 매니페스트의 프록시 폴더는 경로다. 적지 않으면 지금 설정이 남고 `null`이면 끈다. 없는 폴더는 계획에서 알리고, 같은 계획이 만들
+/// 폴더는 쓸 수 있다.
+#[tokio::test]
+async fn manifests_name_the_proxy_folder() {
+    let rig = Rig::start().await;
+    let folder = json!({ "name": "edge", "kind": "vm" });
+    let folder = ok(rig.admin.post("/folders", folder).await);
+    rig.patch(json!({ "folder": folder["id"] })).await;
+    let one = rig.admin.get("/manifests/LoadBalancer/front").await.1;
+    assert_eq!(one["spec"]["proxy"]["folder"], "/edge", "{one}");
+    let plan = async |docs: Vec<Value>| {
+        let body = json!({ "documents": docs });
+        rig.admin.post("/apply?dry_run=true", body).await.1
+    };
+    let same = plan(vec![one.clone()]).await;
+    assert_eq!(same["summary"]["unchanged"], 1, "{same}");
+    let mut other = one.clone();
+    other["spec"].as_object_mut().unwrap().remove("proxy");
+    let same = plan(vec![other.clone()]).await;
+    assert_eq!(same["summary"]["unchanged"], 1, "{same}");
+    other["spec"]["proxy"] = Value::Null;
+    let off = plan(vec![other.clone()]).await;
+    assert_eq!(off["summary"]["update"], 1, "{off}");
+    other["spec"]["proxy"] = json!({ "folder": "/new" });
+    let missing = plan(vec![other.clone()]).await;
+    assert!(
+        missing.to_string().contains("missing_reference"),
+        "{missing}"
+    );
+    let mut made = rig.admin.get("/manifests/Folder/vm:%2Fedge").await.1;
+    made["metadata"]["name"] = json!("new");
+    let both = plan(vec![other, made]).await;
+    assert!(!both.to_string().contains("missing_reference"), "{both}");
 }

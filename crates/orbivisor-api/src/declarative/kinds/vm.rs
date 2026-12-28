@@ -70,7 +70,10 @@ impl Adapter for VmAdapter {
     }
 
     fn lives(&self, cluster: &Cluster) -> Result<Vec<Live>, ApiError> {
-        lives_of::<VmSpec>(cluster, ManifestKind::Vm)
+        // 부하 분산 프록시(계획 178)는 부하 분산기의 것이라 내보내거나 가지치기하지 않는다.
+        let mut lives = lives_of::<VmSpec>(cluster, ManifestKind::Vm)?;
+        lives.retain(|l| l.spec.get("appliance").is_none_or(Value::is_null));
+        Ok(lives)
     }
 
     /// 폴더·전원(→ `state`)·노드(스케줄러가 고른다)를 빼고 비밀번호는 참조로

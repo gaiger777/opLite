@@ -11,16 +11,17 @@ use orbivisor_types::authz::Privilege;
 use orbivisor_types::folder::FolderKind;
 use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::manifest::{ManifestKind, ManifestState};
-use orbivisor_types::resource::ResourceSpec;
+use orbivisor_types::resource::{Kind, ResourceSpec};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::{
-    Adapter, Done, Fut, Live, Update, World, bad, lives_of, refs_of, roundtrip, typed,
-    write_labels_as,
+    Adapter, Check, Done, Fut, Live, Update, World, bad, folder_keys, lives_of, problem, refs_of,
+    roundtrip, typed, write_labels_as,
 };
 use crate::audit::AuditNote;
 use crate::auth::Principal;
+use crate::declarative::Problem;
 use crate::error::{ApiError, Json};
 use crate::load_balancers::{
     CreateLoadBalancer, LoadBalancerPatch, create_load_balancer, delete_load_balancer,
@@ -86,6 +87,21 @@ fn patch_body(desired: &Value, fields: &[String]) -> Value {
     Value::Object(out)
 }
 
+/// 프록시 VM 폴더(`proxy.folder`)의 경로. 뿌리면 없다.
+pub(crate) fn proxy_folder(spec: &Value) -> Option<&str> {
+    let path = spec.pointer("/proxy/folder")?.as_str()?;
+    (path != "/").then_some(path)
+}
+
+fn set_proxy_folder(spec: &mut Value, folder: Option<String>) {
+    if let Some(proxy) = spec.get_mut("proxy").and_then(Value::as_object_mut) {
+        match folder {
+            Some(f) => proxy.insert("folder".into(), Value::String(f)),
+            None => proxy.remove("folder"),
+        };
+    }
+}
+
 impl Adapter for LbAdapter {
     fn tree(&self) -> Option<FolderKind> {
         Some(FolderKind::Network)
@@ -101,6 +117,13 @@ impl Adapter for LbAdapter {
             s.parse::<Uuid>()
                 .map_or_else(|_| s.to_string(), |id| world.vm_name(id))
         });
+        // 프록시 VM의 폴더는 경로로(모르는 폴더면 id 그대로)
+        let folder = proxy_folder(&out).map(|f| {
+            let id = f.parse::<Uuid>().ok();
+            id.and_then(|id| world.folder_path(id))
+                .unwrap_or_else(|| f.to_string())
+        });
+        set_proxy_folder(&mut out, folder);
         out
     }
 
@@ -119,6 +142,14 @@ impl Adapter for LbAdapter {
                 .vm_id(s)
                 .map_or_else(|| Uuid::nil().to_string(), |id| id.to_string())
         });
+        // 아직 없는 폴더도 적용 때 다시 푼다. 정말 없으면 `precheck`가 알린다.
+        let folder = proxy_folder(&out).map(|f| {
+            let id = f.parse::<Uuid>().ok();
+            id.or_else(|| world.folder_id(FolderKind::Vm, f))
+                .unwrap_or_default()
+                .to_string()
+        });
+        set_proxy_folder(&mut out, folder);
         Ok(out)
     }
 
@@ -142,11 +173,13 @@ impl Adapter for LbAdapter {
         {
             obj.insert("vip".into(), v.clone());
         }
-        // 매니페스트에 자동 확장이 없으면 지금 설정을 둔다(없애려면 `null`을 적는다, 계획 156).
-        if declared.get("autoscale").is_none()
-            && let Some(a) = live.get("autoscale")
-        {
-            obj.insert("autoscale".into(), a.clone());
+        // 매니페스트에 자동 확장·프록시가 없으면 지금 설정을 둔다(없애려면 `null`을 적는다, 계획 156·178).
+        for field in ["autoscale", "proxy"] {
+            if declared.get(field).is_none()
+                && let Some(v) = live.get(field)
+            {
+                obj.insert(field.into(), v.clone());
+            }
         }
         if let Some(m) = live.get("monitors") {
             obj.insert("monitors".into(), m.clone());
@@ -177,6 +210,7 @@ impl Adapter for LbAdapter {
             "listeners",
             "affinity_secs",
             "autoscale",
+            "proxy",
             "monitors",
         ])
     }
@@ -215,6 +249,51 @@ impl Adapter for LbAdapter {
             LoadBalancerSpec::KIND,
             folder,
         )
+    }
+
+    /// 프록시 VM을 둘 폴더가 있고 거기에 만들 수 있는지. 같은 계획이 만들 폴더는 적용 때 본다.
+    fn precheck<'a>(&'a self, check: Check<'a>) -> Fut<'a, Vec<Problem>> {
+        Box::pin(async move {
+            let proxy = |spec: &Value| spec.get("proxy").filter(|p| !p.is_null()).cloned();
+            let Some(wanted) = proxy(check.desired) else {
+                return Ok(Vec::new());
+            };
+            if check.live.and_then(|l| proxy(&l.spec)).as_ref() == Some(&wanted) {
+                return Ok(Vec::new());
+            }
+            let folder = wanted["folder"].as_str().and_then(|f| f.parse().ok());
+            if folder == Some(Uuid::nil()) {
+                let me = (ManifestKind::LoadBalancer, check.name.to_string());
+                let path = check
+                    .planned
+                    .docs
+                    .get(&me)
+                    .and_then(|d| proxy_folder(&d.spec));
+                let path = path.unwrap_or_default();
+                let planned = folder_keys(FolderKind::Vm, path)
+                    .into_iter()
+                    .any(|k| check.planned.docs.contains_key(&(ManifestKind::Folder, k)));
+                return Ok(match planned {
+                    true => Vec::new(),
+                    false => vec![Problem::error(
+                        "missing_reference",
+                        format!("folder {path:?} not found"),
+                        Some("proxy.folder".into()),
+                    )],
+                });
+            }
+            let may = check.state.authz.require_new(
+                check.principal,
+                Privilege::VmCreate,
+                Kind::Vm,
+                folder,
+            );
+            Ok(may
+                .err()
+                .map(|e| problem(Some("proxy.folder"), e))
+                .into_iter()
+                .collect())
+        })
     }
 
     fn update_route(&self) -> (&'static str, &'static str) {

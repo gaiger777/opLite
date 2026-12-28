@@ -959,6 +959,12 @@ pub(crate) async fn start_restore(
         crate::containers::check_privilege(&state, principal, &new, None)?;
     }
     crate::containers::require_containers(&state.cluster, &remapped)?;
+    // 프록시 VM은 백업하지 않는다. 밖에서 받은 백업이 그렇다고 적었어도 시스템의 VM을 만들지 않는다.
+    if remapped.appliance.is_some() {
+        return Err(ApiError::bad_request(
+            "the backup says it is a load balancer proxy; proxies cannot be restored",
+        ));
+    }
     // 계획 64 칸은 모든 노드가 `numa`를 알아야 한다.
     crate::numa::require_numa_feature(&state.cluster, &backup.spec.vm_spec)?;
     if let Some(principal) = principal {

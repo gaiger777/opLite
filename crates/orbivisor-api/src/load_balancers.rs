@@ -18,9 +18,10 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::floating_ip::{FloatingIp, FloatingIpSpec};
+use orbivisor_types::folder::{FolderKind, FolderSpec};
 use orbivisor_types::ipam;
 use orbivisor_types::lb_autoscale::LbAutoscale;
-use orbivisor_types::lb_proxy::LbHttpRule;
+use orbivisor_types::lb_proxy::{LbHttpRule, LbProxy, LbProxyState};
 use orbivisor_types::load_balancer::{
     LbExternal, LbListener, LbMember, LbMonitor, LbProtocol, LoadBalancer, LoadBalancerSpec,
     LoadBalancerStatus, MAX_MEMBERS,
@@ -688,6 +689,25 @@ fn hide_autoscale(state: &AppState, principal: &Principal, lb: &mut LoadBalancer
     }
 }
 
+/// 읽을 수 없는 프록시 VM을 빼고, 노드 이름을 볼 수 없으면 만들지 못한 까닭도 뺀다(계획 178-2).
+fn hide_proxy(state: &AppState, principal: &Principal, proxy: &mut LbProxyState) {
+    proxy.vms.retain(|p| {
+        let vm = state.cluster.get::<VmSpec>(p.vm);
+        vm.is_ok_and(|vm| vm.is_none_or(|v| sees_vm(state, principal)(&v)))
+    });
+    if !crate::cpu::sees_node_names(state, principal) {
+        proxy.last_error = None;
+    }
+}
+
+/// 상태에서 부른 사용자가 볼 수 없는 것을 뺀다.
+fn hide_status(state: &AppState, principal: &Principal, lb: &mut LoadBalancer) {
+    hide_autoscale(state, principal, lb);
+    if let Some(proxy) = &mut lb.status.proxy {
+        hide_proxy(state, principal, proxy);
+    }
+}
+
 /// 원본을 읽을 수 있는지. 지워진 원본이면 모두를 읽는 사람만(까닭을 보고 치울 수 있게)
 fn sees_source(state: &AppState, principal: &Principal, source: Option<Uuid>) -> bool {
     let Some(id) = source else { return false };
@@ -701,7 +721,7 @@ fn sees_source(state: &AppState, principal: &Principal, source: Option<Uuid>) ->
     }
 }
 
-/// [`hide_autoscale`]의 JSON 판(watch 이벤트의 스펙·상태)
+/// [`hide_status`]의 JSON 판(watch 이벤트의 스펙·상태)
 pub(crate) fn redact_json(
     state: &AppState,
     principal: &Principal,
@@ -711,10 +731,17 @@ pub(crate) fn redact_json(
     let source = spec["autoscale"]["source"]
         .as_str()
         .and_then(|s| s.parse::<Uuid>().ok());
-    if !sees_source(state, principal, source)
-        && let Some(status) = status.as_object_mut()
-    {
+    let Some(status) = status.as_object_mut() else {
+        return;
+    };
+    if !sees_source(state, principal, source) {
         status.remove("autoscale");
+    }
+    if let Some(raw) = status.remove("proxy")
+        && let Ok(mut proxy) = serde_json::from_value::<LbProxyState>(raw)
+    {
+        hide_proxy(state, principal, &mut proxy);
+        status.insert("proxy".into(), serde_json::json!(proxy));
     }
 }
 
@@ -862,7 +889,7 @@ pub(crate) async fn views(
     Ok(lbs
         .into_iter()
         .map(|l| {
-            let hide = |l: &mut LoadBalancer| hide_autoscale(state, principal, l);
+            let hide = |l: &mut LoadBalancer| hide_status(state, principal, l);
             lb_view(&world, &sees, &hide, monitors.as_ref(), l)
         })
         .collect())
@@ -893,7 +920,7 @@ pub async fn list_load_balancers(
     let items = lbs
         .into_iter()
         .map(|l| {
-            let hide = |l: &mut LoadBalancer| hide_autoscale(&state, &principal, l);
+            let hide = |l: &mut LoadBalancer| hide_status(&state, &principal, l);
             let mut v = lb_view(&world, &sees, &hide, monitors.as_ref(), l);
             v.live_error.clone_from(&error);
             v
@@ -917,7 +944,7 @@ pub async fn get_load_balancer(
     let world = World::load(&state)?;
     let (monitors, error) = live_monitors(&state, query.live, std::slice::from_ref(&lb)).await;
     let sees = sees_vm(&state, &principal);
-    let hide = |l: &mut LoadBalancer| hide_autoscale(&state, &principal, l);
+    let hide = |l: &mut LoadBalancer| hide_status(&state, &principal, l);
     let mut view = lb_view(&world, &sees, &hide, monitors.as_ref(), lb);
     view.live_error = error;
     Ok(Json(view))
@@ -1037,8 +1064,44 @@ async fn check_autoscale(
     Ok(())
 }
 
+/// 프록시 설정(계획 178-2)을 쓸 수 있는지. 뒤에는 시스템이 사람 없이 VM을 만들므로 그 폴더의 `vm.create`가 있어야 하고 울타리
+/// 토큰은 쓸 수 없다. `on`은 지금 켜는 것: 켤 수 있는 노드가 하나도 없으면 409 `proxy_unavailable`.
+fn check_proxy(
+    state: &AppState,
+    principal: &Principal,
+    cfg: &LbProxy,
+    on: bool,
+) -> Result<(), ApiError> {
+    require_feature(&state.cluster, LB_PROXY)?;
+    if crate::fence::of(state, principal)?.is_some() {
+        return Err(ApiError::forbidden());
+    }
+    state
+        .authz
+        .require_new(principal, Privilege::VmCreate, Kind::Vm, cfg.folder)?;
+    if let Some(id) = cfg.folder {
+        let folder = lookup::<FolderSpec>(&state.cluster, &id.to_string())?;
+        if !folder.spec.kind.accepts(FolderKind::Vm) {
+            return Err(invalid("proxy.folder must be a VM folder"));
+        }
+    }
+    let ready = |n: &Node| {
+        let c = n.status.containers.as_ref();
+        c.and_then(|c| c.isolation.as_ref())
+            .is_some_and(|i| i.ready)
+    };
+    if on && !state.cluster.list::<NodeSpec>()?.1.iter().any(ready) {
+        return Err(ApiError::conflict(
+            "proxy_unavailable",
+            "no node can run load balancer proxies; they need nodes with KVM that are ready for containers with strong isolation",
+        ));
+    }
+    Ok(())
+}
+
 /// 자동 확장이 복제할 수 있는 VM인지(설정할 때와 늘릴 때 본다)
 pub(crate) fn check_source(vm: &Vm) -> Result<(), ApiError> {
+    crate::lb_proxy::refuse_managed(vm)?;
     if vm.spec.template {
         return Err(bad_autoscale("the source VM is a template"));
     }
@@ -1201,6 +1264,20 @@ fn autoscale_note(world: &World, name: &str, cfg: Option<&LbAutoscale>) -> Strin
     )
 }
 
+/// 감사의 프록시 설명
+fn proxy_note(name: &str, cfg: Option<&LbProxy>) -> String {
+    match cfg {
+        Some(p) => format!(
+            "lb proxy {name} on count {} vcpus {} memory {} folder {}",
+            p.count,
+            p.vcpus,
+            p.memory_mib,
+            p.folder.map_or_else(|| "/".into(), |f| f.to_string())
+        ),
+        None => format!("lb proxy {name} off"),
+    }
+}
+
 /// 감사의 리스너 설명: `tcp/80 → web1,web2`
 fn listener_note(world: &World, l: &LbListener) -> String {
     let members: Vec<String> = l
@@ -1257,6 +1334,9 @@ pub async fn create_load_balancer(
         std::iter::once(req.spec.network.as_str())
             .chain(req.spec.external.iter().map(|e| e.network.as_str())),
     )?;
+    if let Some(p) = &req.spec.proxy {
+        check_proxy(&state, &principal, p, true)?;
+    }
     if let Some(a) = &req.spec.autoscale {
         req.spec.validate().map_err(|e| invalid(e.to_string()))?;
         Box::pin(check_autoscale(&state, &principal, a)).await?;
@@ -1306,6 +1386,9 @@ pub async fn create_load_balancer(
         if let Some(a) = &lb.spec.autoscale {
             detail.push_str(&format!(", {}", autoscale_note(&world, &lb.name, Some(a))));
         }
+        if let Some(p) = &lb.spec.proxy {
+            detail.push_str(&format!(", {}", proxy_note(&lb.name, Some(p))));
+        }
         audit.detail(detail);
         let warnings = write_warnings(&world, router, &lb.spec);
         return Ok((StatusCode::CREATED, warning_header(&warnings), Json(lb)));
@@ -1341,6 +1424,11 @@ pub struct LoadBalancerPatch {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<LbAutoscale>)]
     pub autoscale: Option<Option<LbAutoscale>>,
+    /// 프록시 VM으로 나누기(계획 178-2 — HTTP 규칙), `null`은 끄기(프록시 VM을 지우고 멤버로 바로 보낸다). 통째로 바꾼다. 프록시
+    /// 폴더의 `vm.create`가 있어야 한다.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<LbProxy>)]
+    pub proxy: Option<Option<LbProxy>>,
 }
 
 /// 감사 설명: 바뀐 것
@@ -1372,6 +1460,9 @@ fn lb_change(world: &World, name: &str, old: &LoadBalancerSpec, new: &LoadBalanc
     }
     if old.autoscale != new.autoscale {
         parts.push(autoscale_note(world, name, new.autoscale.as_ref()));
+    }
+    if old.proxy != new.proxy {
+        parts.push(proxy_note(name, new.proxy.as_ref()));
     }
     if parts.is_empty() {
         parts.push(format!("lb update {name}"));
@@ -1428,6 +1519,9 @@ pub async fn patch_load_balancer(
         if let Some(a) = &req.autoscale {
             spec.autoscale.clone_from(a);
         }
+        if let Some(p) = &req.proxy {
+            spec.proxy.clone_from(p);
+        }
         state.authz.require_networks(
             &principal,
             std::iter::once(spec.network.as_str()).chain(
@@ -1447,6 +1541,11 @@ pub async fn patch_load_balancer(
                 && let Some(a) = &spec.autoscale
             {
                 Box::pin(check_autoscale(&state, &principal, a)).await?;
+            }
+            if spec.proxy != old.proxy
+                && let Some(p) = &spec.proxy
+            {
+                check_proxy(&state, &principal, p, old.proxy.is_none())?;
             }
             Some(router)
         };
@@ -1469,7 +1568,7 @@ pub async fn patch_load_balancer(
                 let mut out = lb;
                 out.spec = spec;
                 out.revision = written;
-                hide_autoscale(&state, &principal, &mut out);
+                hide_status(&state, &principal, &mut out);
                 return Ok((warning_header(&warnings), Json(out)));
             }
             Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. }))
@@ -1579,6 +1678,12 @@ pub(crate) fn rehearse_load_balancer(
     }
     if spec.autoscale.as_ref() != before.and_then(|o| o.autoscale.as_ref()) {
         return Err(invalid("changes to autoscale cannot be rehearsed"));
+    }
+    if let Some(p) = &spec.proxy
+        && before.and_then(|o| o.proxy.as_ref()) != Some(p)
+    {
+        let on = before.is_none_or(|o| o.proxy.is_none());
+        check_proxy(state, principal, p, on)?;
     }
     state.authz.require_networks(
         principal,

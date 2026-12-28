@@ -15351,6 +15351,8 @@ export interface components {
             name: string;
             /** @description VM의 원하는 상태. */
             spec: {
+                /** @description 부하 분산기가 만들고 지우는 프록시 VM(계획 178-2). 서버만 적는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `lb-proxy` 뒤). */
+                appliance?: components["schemas"]["VmAppliance"];
                 /** @description CD-ROM 드라이브(계획 57, 넷까지, 순번 = 드라이브 번호). 비면 쓰지 않아 옛 노드도 VM을 푼다. */
                 cdroms?: components["schemas"]["CdromSpec"][];
                 /** @description cloud-init NoCloud 씨앗(계획 57). 없으면 쓰지 않아 옛 노드도 VM을 푼다. */
@@ -21345,6 +21347,8 @@ export interface components {
              * @default 3
              */
             fall: number;
+            /** @description 이 경로를 GET해서 2xx·3xx면 건강하다(`proxy`가 있을 때만). 없으면 연결만 본다. */
+            http_path?: string;
             /**
              * Format: int32
              * @description 검사 간격(초, 1~300)
@@ -21364,10 +21368,26 @@ export interface components {
              */
             timeout_secs: number;
         };
+        /** @description 리스너를 HTTP로 읽는다. */
+        LbHttp: {
+            /** @description 차례대로 보고 처음 맞는 것을 쓴다(0~32개). 맞는 것이 없으면 리스너의 멤버로 간다. */
+            rules?: components["schemas"]["LbHttpRule"][];
+        };
+        /** @description 호스트와 경로 가운데 준 것이 모두 맞아야 한다. */
+        LbHttpRule: {
+            /** @description 이 가운데 하나(0~16개). `*.example.com`은 그 아래 모든 이름이다. 대소문자와 포트는 보지 않는다. */
+            hosts?: string[];
+            /** @description 맞는 요청을 받는 멤버(0~64개). 없으면 503으로 답한다. */
+            members?: components["schemas"]["LbMember"][];
+            /** @description 이 경로와 그 아래(`/api`는 `/api`·`/api/x`에 맞고 `/apix`에는 맞지 않는다) */
+            path_prefix?: string;
+        };
         /** @description 리스너 하나: 프로토콜·포트와 멤버 */
         LbListener: {
             /** @description 건강 검사. 없으면 멤버를 늘 쓴다. */
             health?: components["schemas"]["LbHealth"];
+            /** @description HTTP로 읽고 규칙으로 나눈다(`proxy`가 있을 때만). 없으면 TCP 그대로다. */
+            http?: components["schemas"]["LbHttp"];
             /** @description 멤버(0~64개). 없으면 연결을 거절한다(TCP RST·ICMP). */
             members?: components["schemas"]["LbMember"][];
             /**
@@ -21481,6 +21501,87 @@ export interface components {
         };
         /** @enum {string} */
         LbProtocol: "tcp" | "udp";
+        /** @description 프록시 VM들의 크기와 자리 */
+        LbProxy: {
+            /**
+             * Format: int32
+             * @description 프록시 수(2~4). 모두 함께 일하고 서로 다른 노드에 놓는다.
+             * @default 2
+             */
+            count: number;
+            /**
+             * Format: uuid
+             * @description 프록시 VM이 드는 VM 폴더. 없으면 VM 트리의 루트다.
+             */
+            folder?: string;
+            /**
+             * Format: int32
+             * @description 프록시 하나의 메모리(MiB, 256~8192)
+             * @default 256
+             */
+            memory_mib: number;
+            /**
+             * Format: int32
+             * @description 프록시 하나의 vCPU(1~8)
+             * @default 1
+             */
+            vcpus: number;
+        };
+        /** @description 프록시가 마지막으로 알린 모습. 프록시를 돌리는 노드가 바뀔 때만 쓴다. */
+        LbProxyReport: {
+            /** @description 새 설정을 거절했거나 HAProxy를 다시 띄운 까닭 */
+            error?: string;
+            /**
+             * @description 프록시가 켜진 이미지의 버전
+             * @default
+             */
+            image: string;
+            /**
+             * @description 설정을 받았고 HAProxy가 돈다.
+             * @default false
+             */
+            ready: boolean;
+        };
+        /** @description 프록시들의 지금 모습(리더만 쓴다) */
+        LbProxyState: {
+            /**
+             * Format: int32
+             * @description 이어진 실패의 수와, 그 뒤 다시 만들어 볼 때(유닉스 초)
+             * @default 0
+             */
+            failures: number;
+            /** @description 프록시를 만들거나 지우지 못하는 까닭 */
+            last_error?: string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            retry_at: number;
+            /**
+             * @description VIP가 프록시로 간다. 처음에 모두 건강해지면 켜지고, 그 뒤로 꺼지지 않는다.
+             * @default false
+             */
+            serving: boolean;
+            /**
+             * @description 만든 프록시 VM. 이 목록에 있는 VM만 지운다.
+             * @default []
+             */
+            vms: components["schemas"]["LbProxyVm"][];
+        };
+        LbProxyVm: {
+            mac: string;
+            phase: components["schemas"]["ProxyPhase"];
+            /**
+             * Format: int64
+             * @description 이 단계가 시작한 때(유닉스 초)
+             */
+            since: number;
+            /**
+             * Format: uuid
+             * @description VM id와 그 NIC(만들기 전에 정한다)
+             */
+            vm: string;
+        };
         /** @description VIP·바깥 VIP의 지금 모양(Raft에서 셈) */
         LbState: {
             /** @enum {string} */
@@ -24065,6 +24166,8 @@ export interface components {
                 revision: number;
                 /** @description VM의 원하는 상태. */
                 spec: {
+                    /** @description 부하 분산기가 만들고 지우는 프록시 VM(계획 178-2). 서버만 적는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `lb-proxy` 뒤). */
+                    appliance?: components["schemas"]["VmAppliance"];
                     /** @description CD-ROM 드라이브(계획 57, 넷까지, 순번 = 드라이브 번호). 비면 쓰지 않아 옛 노드도 VM을 푼다. */
                     cdroms?: components["schemas"]["CdromSpec"][];
                     /** @description cloud-init NoCloud 씨앗(계획 57). 없으면 쓰지 않아 옛 노드도 VM을 푼다. */
@@ -24261,6 +24364,8 @@ export interface components {
                      * @default null
                      */
                     pid: number | null;
+                    /** @description 부하 분산 프록시가 알린 모습(계획 178-2). 프록시 VM만, 없으면 쓰지 않는다. 옛 노드는 이 필드를 무시한다. */
+                    proxy?: components["schemas"]["LbProxyReport"];
                     /**
                      * @description 로컬 디스크 복제 대상마다의 상태(계획 55). 원본 노드의 복제 Task, 리더의 HA 복구·스케줄러, 마이그레이션
                      *     확정이 쓴다. 옛 노드는 이 필드를 무시한다.
@@ -24822,6 +24927,7 @@ export interface components {
             external?: components["schemas"]["LbExternal"] | null;
             /** @description 리스너 전체 */
             listeners?: components["schemas"]["LbListener"][];
+            proxy?: components["schemas"]["LbProxy"] | null;
         };
         /** @description `GET /metrics/load-balancers`: 볼 수 있는 부하 분산기마다의 초당 새 연결 */
         LoadBalancerRates: {
@@ -24860,6 +24966,8 @@ export interface components {
             monitors?: components["schemas"]["LbMonitor"][];
             /** @description VIP 네트워크(IPv4 서브넷이 있고 라우터 인터페이스인 오버레이 SDN 네트워크) 이름 */
             network: string;
+            /** @description 작은 프록시 VM들을 거친다(계획 178-2). 없으면 노드의 SDN이 멤버로 바로 나눈다. */
+            proxy?: components["schemas"]["LbProxy"];
             /**
              * Format: ipv4
              * @description VIP(IPv4). API가 그 서브넷 풀에서 채운다(직접 주면 풀 안).
@@ -24870,6 +24978,8 @@ export interface components {
         LoadBalancerStatus: {
             /** @description 자동 확장이 만든 복제와 하던 일(계획 156) */
             autoscale?: components["schemas"]["LbAutoscaleState"];
+            /** @description 프록시 VM들(계획 178-2) */
+            proxy?: components["schemas"]["LbProxyState"];
         };
         /** @description `GET /load-balancers/{key}`: 부하 분산기와 VIP·바깥 VIP·멤버의 지금 모양 */
         LoadBalancerView: components["schemas"]["Resource_LoadBalancerSpec_LoadBalancerStatus"] & {
@@ -29874,6 +29984,8 @@ export interface components {
              */
             vlan?: number;
         };
+        /** @enum {string} */
+        ProxyPhase: "starting" | "in-service" | "draining" | "deleting";
         /** @description VM QEMU의 격리(계획 98). 노드가 시작할 때 정하고 그 뒤에 켜는 VM에 건다(이미 돌던 VM은 다시 켤 때 바뀐다). */
         QemuIsolation: {
             /** @description SMT 형제 코어 가르기(계획 99 §2 — VM마다 core scheduling 쿠키). 없으면 옛 노드다. */
@@ -32146,6 +32258,8 @@ export interface components {
                 monitors?: components["schemas"]["LbMonitor"][];
                 /** @description VIP 네트워크(IPv4 서브넷이 있고 라우터 인터페이스인 오버레이 SDN 네트워크) 이름 */
                 network: string;
+                /** @description 작은 프록시 VM들을 거친다(계획 178-2). 없으면 노드의 SDN이 멤버로 바로 나눈다. */
+                proxy?: components["schemas"]["LbProxy"];
                 /**
                  * Format: ipv4
                  * @description VIP(IPv4). API가 그 서브넷 풀에서 채운다(직접 주면 풀 안).
@@ -32156,6 +32270,8 @@ export interface components {
             status: {
                 /** @description 자동 확장이 만든 복제와 하던 일(계획 156) */
                 autoscale?: components["schemas"]["LbAutoscaleState"];
+                /** @description 프록시 VM들(계획 178-2) */
+                proxy?: components["schemas"]["LbProxyState"];
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
@@ -33374,6 +33490,8 @@ export interface components {
             revision: number;
             /** @description VM의 원하는 상태. */
             spec: {
+                /** @description 부하 분산기가 만들고 지우는 프록시 VM(계획 178-2). 서버만 적는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `lb-proxy` 뒤). */
+                appliance?: components["schemas"]["VmAppliance"];
                 /** @description CD-ROM 드라이브(계획 57, 넷까지, 순번 = 드라이브 번호). 비면 쓰지 않아 옛 노드도 VM을 푼다. */
                 cdroms?: components["schemas"]["CdromSpec"][];
                 /** @description cloud-init NoCloud 씨앗(계획 57). 없으면 쓰지 않아 옛 노드도 VM을 푼다. */
@@ -33570,6 +33688,8 @@ export interface components {
                  * @default null
                  */
                 pid: number | null;
+                /** @description 부하 분산 프록시가 알린 모습(계획 178-2). 프록시 VM만, 없으면 쓰지 않는다. 옛 노드는 이 필드를 무시한다. */
+                proxy?: components["schemas"]["LbProxyReport"];
                 /**
                  * @description 로컬 디스크 복제 대상마다의 상태(계획 55). 원본 노드의 복제 Task, 리더의 HA 복구·스케줄러, 마이그레이션
                  *     확정이 쓴다. 옛 노드는 이 필드를 무시한다.
@@ -38696,6 +38816,8 @@ export interface components {
             };
             /** @description VM의 원하는 상태. */
             spec: {
+                /** @description 부하 분산기가 만들고 지우는 프록시 VM(계획 178-2). 서버만 적는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `lb-proxy` 뒤). */
+                appliance?: components["schemas"]["VmAppliance"];
                 /** @description CD-ROM 드라이브(계획 57, 넷까지, 순번 = 드라이브 번호). 비면 쓰지 않아 옛 노드도 VM을 푼다. */
                 cdroms?: components["schemas"]["CdromSpec"][];
                 /** @description cloud-init NoCloud 씨앗(계획 57). 없으면 쓰지 않아 옛 노드도 VM을 푼다. */
@@ -39587,6 +39709,14 @@ export interface components {
              */
             vcpus: number;
         };
+        /** @description 시스템이 만들고 지우는 VM. 사람은 고칠 수 없다. */
+        VmAppliance: {
+            /**
+             * Format: uuid
+             * @description 이 부하 분산기의 프록시다.
+             */
+            load_balancer: string;
+        };
         /** @description 묶음 미리 보기의 답(`POST /vm-batch-checks`, 409 `vm_batch_invalid`의 `details`). 문제가 있어도 200이다. */
         VmBatchCheck: {
             /** @description 묶음 문제에도 대마다의 문제에도 오류가 없다 */
@@ -40175,6 +40305,8 @@ export interface components {
         };
         /** @description VM의 원하는 상태. */
         VmSpec: {
+            /** @description 부하 분산기가 만들고 지우는 프록시 VM(계획 178-2). 서버만 적는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `lb-proxy` 뒤). */
+            appliance?: components["schemas"]["VmAppliance"];
             /** @description CD-ROM 드라이브(계획 57, 넷까지, 순번 = 드라이브 번호). 비면 쓰지 않아 옛 노드도 VM을 푼다. */
             cdroms?: components["schemas"]["CdromSpec"][];
             /** @description cloud-init NoCloud 씨앗(계획 57). 없으면 쓰지 않아 옛 노드도 VM을 푼다. */
@@ -40371,6 +40503,8 @@ export interface components {
              * @default null
              */
             pid: number | null;
+            /** @description 부하 분산 프록시가 알린 모습(계획 178-2). 프록시 VM만, 없으면 쓰지 않는다. 옛 노드는 이 필드를 무시한다. */
+            proxy?: components["schemas"]["LbProxyReport"];
             /**
              * @description 로컬 디스크 복제 대상마다의 상태(계획 55). 원본 노드의 복제 Task, 리더의 HA 복구·스케줄러, 마이그레이션
              *     확정이 쓴다. 옛 노드는 이 필드를 무시한다.

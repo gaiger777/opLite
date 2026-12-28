@@ -171,7 +171,11 @@ pub enum VmSelector {
 }
 
 impl VmSelector {
+    /// 부하 분산 프록시(계획 178)는 디스크가 없고 언제든 새로 만들므로 고르지 않는다.
     pub fn matches(&self, vm: &Vm) -> bool {
+        if vm.spec.appliance.is_some() {
+            return false;
+        }
         match self {
             VmSelector::All => true,
             VmSelector::Names(names) => names.contains(&vm.name),

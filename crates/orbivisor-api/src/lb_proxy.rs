@@ -8,13 +8,15 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
+use orbivisor_cluster::Cluster;
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::lb_proxy::{
     LbProxy, LbProxyState, LbProxyVm, MAX_PROXIES, PROXY_LABEL, ProxyPhase,
 };
 use orbivisor_types::load_balancer::{LoadBalancer, LoadBalancerSpec, LoadBalancerStatus};
 use orbivisor_types::node::{LB_PROXY, Node, NodeSpec};
+use orbivisor_types::task::TaskOp;
 use orbivisor_types::vm::{Arch, MacAddr, Vm, VmPhase, VmSpec};
 use serde_json::json;
 use uuid::Uuid;
@@ -24,9 +26,10 @@ use crate::dr::scheduler::engine;
 use crate::error::ApiError;
 use crate::lb_autoscale::{backoff, derived_name, may_act, stop_vm};
 use crate::placement::{self, Assign};
+use crate::resources::lookup;
 use crate::scheduler::Inventory;
 use crate::state::AppState;
-use crate::vms::is_stopped;
+use crate::vms::{Planned, is_stopped};
 
 /// 이만큼 이어서 답이 없으면 새것으로 바꾼다(초).
 const LOST: u64 = 60;
@@ -38,6 +41,62 @@ const DRAIN: u64 = 60;
 const SPREAD_AFTER: u64 = 300;
 /// 지우지 못한 것까지 합쳐 부하 분산기 하나가 적어 두는 VM의 상한
 const MAX_LISTED: usize = MAX_PROXIES as usize * 3;
+
+/// 프록시 VM은 부하 분산기가 맡는다. 사용자는 옮기기만 할 수 있다(설계 §7.6).
+fn managed(name: &str) -> ApiError {
+    ApiError::conflict(
+        "managed_vm",
+        format!("{name:?} is a load balancer proxy; change the load balancer instead"),
+    )
+}
+
+/// 프록시 VM이면 409 `managed_vm`
+pub(crate) fn refuse_managed(vm: &Vm) -> Result<(), ApiError> {
+    match vm.spec.appliance {
+        Some(_) => Err(managed(&vm.name)),
+        None => Ok(()),
+    }
+}
+
+/// 프록시 VM을 바꾸거나 그 콘솔을 여는 요청이면 409 `managed_vm`. 새 경로도 막히도록 되는 것만 적는다: 읽기와 켜진 채 옮기기.
+/// 권한을 본 뒤에 부른다.
+pub(crate) fn check_route(
+    state: &AppState,
+    method: &Method,
+    template: &str,
+    key: Option<&str>,
+) -> Result<(), ApiError> {
+    let read = matches!(*method, Method::GET | Method::HEAD);
+    let (Some(key), Some(rest)) = (key, template.strip_prefix("/vms/{key}")) else {
+        return Ok(());
+    };
+    if (read && rest != "/console") || rest == "/migrate" {
+        return Ok(());
+    }
+    match lookup::<VmSpec>(&state.cluster, key) {
+        Ok(vm) => refuse_managed(&vm),
+        // 없는 VM은 핸들러가 답한다.
+        Err(_) => Ok(()),
+    }
+}
+
+/// 프록시 VM에는 이 고리와 노드 비우기가 쓰는 Task만 만든다. 경로를 거치지 않는 길(백업 작업, 일정)도 여기서 막힌다.
+pub(crate) fn check_op(cluster: &Cluster, op: &TaskOp, target: Uuid) -> Result<(), ApiError> {
+    if matches!(
+        op,
+        TaskOp::VmStart
+            | TaskOp::VmStop
+            | TaskOp::VmForceStop
+            | TaskOp::VmMigrate { .. }
+            | TaskOp::VmMoveCold { .. }
+    ) {
+        return Ok(());
+    }
+    match cluster.get::<VmSpec>(target)? {
+        Some(vm) => refuse_managed(&vm),
+        None => Ok(()),
+    }
+}
 
 /// 한 번 떠 쓰는 클러스터
 struct World {
@@ -408,7 +467,11 @@ impl Run<'_> {
         vm.labels.insert(PROXY_LABEL.into(), lb.id.to_string());
         let scoring = crate::score::scorer(self.state, true).await;
         let _lock = self.state.vm_lock.lock().await;
-        crate::vms::prepare(self.state, &mut vm, &scoring.scorer())?;
+        let planned = Planned {
+            system: true,
+            ..Planned::default()
+        };
+        crate::vms::prepare_with(self.state, &mut vm, &scoring.scorer(), &planned)?;
         // 다른 API 노드가 그새 같은 주소를 잡았으면 다음 고리에서 다시 고른다.
         match self.state.cluster.create(&vm).await {
             Err(e) if crate::ipam::is_ip_taken(&e) => Err(ApiError::new(
