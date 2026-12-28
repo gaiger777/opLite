@@ -2282,6 +2282,7 @@ code = [
   "web/src/vmBuilder/BuilderPage.tsx",
   "web/src/vms/VmListPage.tsx",
   "web/src/vms/detail/PendingChanges.tsx",
+  "crates/orbivisor-api/src/snapshots.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/cpu_models.rs",
@@ -2400,6 +2401,7 @@ code = [
   "web/src/numa/VmPlacement.tsx",
   "web/src/numa/numa.ts",
   "crates/orbivisor-api/src/placement.rs",
+  "crates/orbivisor-api/src/snapshots.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/incoming.rs",
@@ -2610,6 +2612,8 @@ code = [
   "crates/orbivisor-types/src/authz.rs",
   "crates/orbivisor-types/src/vm.rs",
   "crates/orbivisor-api/src/tasks/clone_snapshot.rs",
+  "crates/orbivisor-api/src/cpu.rs",
+  "crates/orbivisor-api/src/numa.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/snapshots.rs",
@@ -11467,6 +11471,8 @@ code = [
   "web/src/components/FormDialog.tsx",
   "web/src/lib/validName.ts",
   "web/src/permissions",
+  "web/src/permissions/SettingsPermissionsPage.tsx",
+  "web/src/permissions/groupForm.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative_kinds_b.rs",
@@ -11586,6 +11592,9 @@ code = [
   "crates/orbivisor-types/src/audit.rs",
   "crates/orbivisor-types/src/image_catalog.rs",
   "crates/orbivisord/src/checks.rs",
+  "crates/orbivisor-api/src/ha.rs",
+  "crates/orbivisor-api/src/janitor.rs",
+  "crates/orbivisor-api/src/node_fence.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ai_chat.rs",

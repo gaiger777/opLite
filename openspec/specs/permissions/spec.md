@@ -1,6 +1,6 @@
 # permissions
 
-> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 175 · 안내서 `docs/guide/folders.md#권한`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 175 · 안내서 `docs/guide/folders.md#권한`
 
 ## Purpose
 
@@ -347,6 +347,12 @@ API는 `GET /grants`의 `target`(`root`, `folder/<id>`, 또는 `vm`·`network`·
 API는 사용자·폴더·VM·네트워크·스토리지 풀·라우터·유동 IP·부하 분산기·네트워크 옮기기를 지우는 요청에서 그것을 지운 직후에, 리더는 60초 간격으로, 없는 주체나 없는 대상을 가리키는 grant를 한 번에
 200개까지 지워야 한다(SHALL).
 
+#### Scenario: 노드와 그룹에 직접 건 권한이 남는다
+
+- **GIVEN** 주체와 대상이 모두 있는 노드·노드 그룹·보안 그룹의 직접 grant가 있다
+- **WHEN** 고아 grant를 정리한다
+- **THEN** 세 대상에 걸린 grant가 모두 남는다
+
 #### Scenario: 자원과 폴더를 지운다
 
 - **GIVEN** 폴더 `empty`와 VM `r1`에 grant가 하나씩 있다
@@ -617,7 +623,7 @@ API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에
 | 빼기는 주기와 같은 규칙을 따른다 | `crates/orbivisor-api/src/permissions.rs::delete_grant` `crates/orbivisor-api/src/permissions.rs::visible_grant` | `crates/orbivisor-api/tests/permissions.rs::a_non_propagating_grant_cannot_be_widened` | 시험 |
 | grant는 자기 것과 다스리는 대상의 것만 보인다 | `crates/orbivisor-api/src/permissions.rs::grant_visible` `crates/orbivisor-api/src/permissions.rs::visible_grant` `crates/orbivisor-api/src/permissions.rs::grant_target_or_root` | — | 코드 |
 | grant 목록은 대상과 주체로 좁힌다 | `crates/orbivisor-api/src/permissions.rs::list_grants` `crates/orbivisor-api/src/permissions.rs::parse_grant_target` `crates/orbivisor-api/src/permissions.rs::parse_principal` | — | 코드 |
-| 주체나 대상이 없어진 grant는 지운다 | `crates/orbivisor-api/src/permissions.rs::drop_orphans` `crates/orbivisor-api/src/permissions.rs::ORPHANS_PER_PASS` `crates/orbivisor-api/src/janitor.rs::GRANT_SWEEP_EVERY` | `crates/orbivisor-api/tests/permissions.rs::deleting_users_folders_and_objects_drops_their_grants` | 시험 |
+| 주체나 대상이 없어진 grant는 지운다 | `crates/orbivisor-api/src/permissions.rs::drop_orphans` `crates/orbivisor-api/src/permissions.rs::ORPHANS_PER_PASS` `crates/orbivisor-api/src/janitor.rs::GRANT_SWEEP_EVERY` `crates/orbivisor-api/src/permissions.rs::orphan_grant` | `crates/orbivisor-api/tests/permissions.rs::deleting_users_folders_and_objects_drops_their_grants` `crates/orbivisor-api/tests/permissions.rs::grants_on_nodes_and_groups_survive_the_orphan_cleanup` | 시험 |
 | 역할과 grant를 바꾼 일은 감사에 남는다 | `crates/orbivisor-api/src/permissions.rs::create_grant` `crates/orbivisor-api/src/permissions.rs::delete_grant` `crates/orbivisor-api/src/permissions.rs::target_folder` `crates/orbivisor-api/src/permissions.rs::target_name` | `crates/orbivisor-api/tests/previews.rs::audit_filters_by_folder` | 시험 |
 | 주체 찾기는 권한을 줄 수 있는 사람만 쓰고 감사에 남는다 | `crates/orbivisor-api/src/principals.rs::list_principals` `crates/orbivisor-api/src/authz/mod.rs::require_anywhere` | `crates/orbivisor-api/tests/inventory.rs::delegates_find_principals_by_name` | 시험 |
 | 주체 찾기는 두 글자부터 20개까지 이름만 준다 | `crates/orbivisor-api/src/principals.rs::list_principals` `crates/orbivisor-api/src/principals.rs::rank` `crates/orbivisor-api/src/principals.rs::MAX_PRINCIPALS` `crates/orbivisor-api/src/principals.rs::MIN_QUERY` | `crates/orbivisor-api/tests/inventory.rs::delegates_find_principals_by_name` | 시험 |
@@ -689,12 +695,6 @@ API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에
   - 선언형의 계획·적용의 공통 규칙 — `declarative-apply`, 가지치기 — `apply-sets`
   - 권한 하나하나가 여는 동작 — 그 API를 가진 capability
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
-  - 결함 의심(확신 높음, 권한을 잃는 쪽): 노드·노드 그룹·보안 그룹에 직접 건 grant를 고아로 보고 지운다. 지금 동작 — `POST /grants`는 세 종류를 받아 201로 답하지만, 고아 정리가 모으는 "있는 대상"에 세 종류가 없어 대상이
-    있어도 다음 정리(길어야 60초쯤, 또는 다른 사용자·VM·폴더를 지울 때)에 grant가 사라진다. 정리는 감사에 적지 않는다. CLI의 `--on node/…`와, 웹 폴더 화면에서 보안 그룹의 이름을
-    누르면 열리는 권한 서랍으로도 그런 grant를 줄 수 있다. 폴더에 건 grant는 영향이 없다. 의심하는 까닭 — `orphan_grant`는
-    `FolderKind::of`가 있는 종류를 모두 있는지 볼 대상으로 삼는데, 그 함수에 세 종류가 더해진 뒤 `drop_orphans`의 목록은 늘지 않았다. 안내서는 노드의 `node.maintain`을 노드에 걸리는 권한이라고 한다.
-    세 종류에 grant를 거는 API 시험은 찾지 못했다. 앵커 — `crates/orbivisor-api/src/permissions.rs::drop_orphans`, `crates/orbivisor-api/src/permissions.rs::orphan_grant`,
-    `crates/orbivisor-types/src/folder.rs::of`.
   - 결함 의심(확신 높음): 같은 세 종류로는 grant 목록을 좁힐 수 없다. 지금 동작 — `GET /grants?target=node/<id>`는 400 `bad target`이고, 그래서 `grant list --on node/<이름>`도 이름을 id로 바꾼 뒤 실패한다.
     의심하는 까닭 — `POST /grants`와 CLI의 `--on`은 노드와 노드 그룹을 받는다. 앵커 — `crates/orbivisor-api/src/permissions.rs::parse_grant_target`, `crates/orbivisorctl/src/access.rs::target_query`.
   - 결함 의심(확신 높음): 선언형 `Grant` 문서는 같은 세 종류를 대상으로 적을 수 없다. 지금 동작 — 문서의 `target`이 받는 자원은 일곱 종류인데, 저장된 grant를 문서로 바꿀 때는 종류를 가리지 않고 `node/…`처럼 적는다.

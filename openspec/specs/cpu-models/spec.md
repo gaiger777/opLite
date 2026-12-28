@@ -1,6 +1,6 @@
 # cpu-models
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 63 · 안내서 `docs/guide/vms.md#cpu-모델과-플래그`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 compute · 계보 계획 63 · 안내서 `docs/guide/vms.md#cpu-모델과-플래그`
 
 ## Purpose
 
@@ -481,6 +481,4 @@ CLI는 `vm create`·`vm set`의 `--cpu-model`·`--cpu-flags`·`--no-cpu-flags`�
     `status.last_error`에 남고, VM 읽기는 상태를 가리지 않아 루트 `cluster.read`가 없는 폴더 사용자도 본다. 의심하는 까닭 — 켤 수 없을 때의 까닭은 그런
     사용자가 읽는다며 노드 이름을 빼고, 안내서도 VM 상태에 노드 이름을 적지 않는다고 한다. 앵커 — `crates/orbivisor-reconciler/src/cpu.rs::check`,
     `crates/orbivisor-reconciler/src/worker.rs::start`.
-  - 대장 `Q-264`(`numa-pinning`·`vm-snapshots`와 같은 뿌리): 스냅샷 되돌리기가 제한된 CPU 플래그의 권한을 보지 않는다. 지금 동작 — 관리자가 켰다가 뺀 제한
-    플래그가 든 스냅샷으로 되돌리면 루트 `cluster.admin`이 없는 사용자도 403 `cpu_flag_restricted` 없이 그 플래그를 되살린다. 의심하는 까닭 — 만들기·바꾸기·복제·
-    가져오기·이미지 템플릿은 이 권한을 본다. 앵커 — `crates/orbivisor-api/src/snapshots.rs::revert_snapshot`, `crates/orbivisor-api/src/cpu.rs::check_flag_privilege`.
+  - 스냅샷 되돌리기로 다시 더할 제한 CPU 플래그도 현재 플래그와 비교해 권한을 검사한다(`Q-264`, `crates/orbivisor-api/src/snapshots.rs::revert_snapshot`).
