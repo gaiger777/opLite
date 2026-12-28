@@ -1,4 +1,396 @@
-//! 라우터 BGP(계획 184)의 노드 쪽
+//! 라우터 BGP(계획 184 §4)의 노드 쪽. ovn-controller가 이 노드에 라우터의 VRF를 만들면(= 지금 게이트웨이) 그 VRF에 라우터의
+//! 외부 주소를 가진 장치를 붙이고, Orbivisor 전용 FRR(경로 공간 [`SPACE`])이 그 주소로 물리 라우터와 이야기한다. 관리하는 것은
+//! `br-int`의 `oplb…` 포트, [`daemons`]의 단위, [`RUN`] 아래의 파일뿐이다.
+
 mod config;
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
+use std::path::Path;
+
+use orbivisor_types::router::bgp::{port_name, vrf_name, vrf_table};
+use orbivisor_types::vm::MacAddr;
+use serde::Deserialize;
+use uuid::Uuid;
+
 pub use config::{Speaker, changes, config};
+
+use crate::error::DriverError;
+use crate::wire::run_in;
+
+/// FRR의 경로 공간(`-N`). 관리자의 FRR과 소켓을 나눈다.
+const SPACE: &str = "orbivisor";
+const RUN: &str = "/run/frr/orbivisor";
+/// 우리 포트의 표시(`external_ids`의 열쇠, 값은 클러스터 태그)
+const PORT_KEY: &str = "orbivisor-bgp";
+/// 배포판마다 다른 FRR 데몬의 자리
+const DIRS: [&str; 2] = ["/usr/libexec/frr", "/usr/lib/frr"];
+/// 띄우는 차례
+const DAEMONS: [&str; 4] = ["mgmtd", "zebra", "bfdd", "bgpd"];
+
+/// 이웃 하나의 세션
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    pub neighbor: IpAddr,
+    pub established: bool,
+    /// 받아들인 경로와 알린 경로의 수
+    pub received: u32,
+    pub sent: u32,
+}
+
+/// 라우터 BGP의 장치와 FRR
+#[derive(Debug, Clone)]
+pub struct Bgp {
+    tag: String,
+}
+
+/// 라우터의 BGP 장치 이름(15자)
+fn device(router: Uuid) -> String {
+    vrf_name(router).replacen("oplr", "oplb", 1)
+}
+
+fn unit(daemon: &str) -> String {
+    format!("orbivisor-bgp-{daemon}.service")
+}
+
+impl Bgp {
+    pub fn new(tag: impl Into<String>) -> Self {
+        Self { tag: tag.into() }
+    }
+
+    /// 이 노드에 있는 VRF 장치의 이름
+    pub async fn vrfs(&self) -> Result<BTreeSet<String>, DriverError> {
+        #[derive(Deserialize)]
+        struct Link {
+            #[serde(default)]
+            ifname: String,
+        }
+        let out = run("ip", &["-j", "link", "show", "type", "vrf"]).await?;
+        let links: Vec<Link> = serde_json::from_str(&out).map_err(|e| DriverError::ToolFailed {
+            tool: "ip",
+            stderr: format!("unexpected output: {e}"),
+        })?;
+        Ok(links.into_iter().map(|l| l.ifname).collect())
+    }
+
+    /// 이 노드에서 BGP를 쓸 수 없는 까닭
+    pub async fn unsupported(&self) -> Option<String> {
+        if frr_dir().is_none() {
+            return Some("FRR is not installed on this node; install the frr package".into());
+        }
+        // 두 zebra는 서로의 경로를 지운다.
+        let theirs = run("systemctl", &["is-active", "frr.service"]).await;
+        theirs.is_ok().then(|| {
+            "frr.service is running on this node; stop it so that Orbivisor can run its own FRR"
+                .into()
+        })
+    }
+
+    /// 장치와 FRR을 `speakers`(이 노드가 게이트웨이인 라우터와 그 외부 포트의 MAC)에 맞춘다. 비면 모두 치운다.
+    pub async fn sync(&self, speakers: &[(Speaker, MacAddr)]) -> Result<(), DriverError> {
+        let wanted: BTreeSet<String> = speakers.iter().map(|(s, _)| device(s.router)).collect();
+        for dev in self.ports().await?.difference(&wanted) {
+            run(
+                "ovs-vsctl",
+                &["--timeout=5", "--if-exists", "del-port", "br-int", dev],
+            )
+            .await?;
+        }
+        for (s, mac) in speakers {
+            self.ensure_port(s, *mac).await?;
+        }
+        let all: Vec<Speaker> = speakers.iter().map(|(s, _)| s.clone()).collect();
+        apply(&config(&all)).await
+    }
+
+    /// 이 클러스터 표시가 있는 포트. OVS가 없으면 비어 있다.
+    async fn ports(&self) -> Result<BTreeSet<String>, DriverError> {
+        let mine = format!("external_ids:{PORT_KEY}={}", self.tag);
+        let find = [
+            "--timeout=5",
+            "--bare",
+            "--columns=name",
+            "find",
+            "Interface",
+            &mine,
+        ];
+        match run("ovs-vsctl", &find).await {
+            Err(DriverError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok(BTreeSet::new())
+            }
+            out => Ok(out?.split_whitespace().map(String::from).collect()),
+        }
+    }
+
+    async fn ensure_port(&self, s: &Speaker, mac: MacAddr) -> Result<(), DriverError> {
+        let (dev, vrf) = (device(s.router), vrf_name(s.router));
+        let table = vrf_table(s.router).to_string();
+        let add = [
+            "--timeout=5",
+            "--may-exist",
+            "add-port",
+            "br-int",
+            &dev,
+            "--",
+            "set",
+            "Interface",
+            &dev,
+            "type=internal",
+            &format!("mac=\"{mac}\""),
+            &format!("external_ids:iface-id={}", port_name(s.router)),
+            &format!("external_ids:{PORT_KEY}={}", self.tag),
+        ];
+        run("ovs-vsctl", &add).await?;
+        // 게스트 통신이 이 장치를 지나 노드의 다른 곳으로 가지 않게 하고, 링크 전용 주소는 아래에서 직접 넣는다(커널이 만들면
+        // 라우터 포트의 답 때문에 중복으로 걸린다).
+        run("ip", &["link", "set", &dev, "addrgenmode", "none"]).await?;
+        for key in [
+            format!("net.ipv4.conf.{dev}.forwarding=0"),
+            format!("net.ipv6.conf.{dev}.forwarding=0"),
+            format!("net.ipv6.conf.{dev}.accept_ra=0"),
+        ] {
+            run("sysctl", &["-q", "-w", &key]).await?;
+        }
+        run("ip", &["link", "set", &dev, "master", &vrf, "up"]).await?;
+        let mut addresses = s.addresses.clone();
+        if addresses.iter().any(|(ip, _)| ip.is_ipv6()) {
+            let link: std::net::Ipv6Addr = "fe80::".parse().expect("constant");
+            addresses.push((orbivisor_types::ipam::eui64(link, mac).into(), 64));
+        }
+        for (ip, prefix) in &addresses {
+            let net = orbivisor_types::security_group::Cidr {
+                addr: *ip,
+                prefix: *prefix,
+            };
+            // `noprefixroute`: ovn-controller가 VRF를 없애면 커널이 서브넷 경로를 노드의 기본 표로 옮겨 관리 통신을 가로챈다.
+            let mut set = vec!["address", "replace"];
+            let text = net.to_string();
+            set.extend([text.as_str(), "dev", &dev, "noprefixroute"]);
+            if ip.is_ipv6() {
+                set.push("nodad");
+            }
+            run("ip", &set).await?;
+            let subnet = subnet(*ip, *prefix);
+            run(
+                "ip",
+                &["route", "replace", &subnet, "dev", &dev, "table", &table],
+            )
+            .await?;
+        }
+        self.prune_addresses(&dev, &addresses).await?;
+        // 이 장치에는 OVN이 넘긴 BGP·BFD만 온다. firewalld가 있으면 기본 zone이 BFD를 막으므로 이 장치만(지금 설정에만) 넣는다.
+        let zone = format!("--change-interface={dev}");
+        let _ = run("firewall-cmd", &["--zone=trusted", &zone]).await;
+        Ok(())
+    }
+
+    /// 바뀐 라우터의 옛 주소를 뺀다.
+    async fn prune_addresses(&self, dev: &str, keep: &[(IpAddr, u8)]) -> Result<(), DriverError> {
+        #[derive(Deserialize)]
+        struct Link {
+            #[serde(default)]
+            addr_info: Vec<Addr>,
+        }
+        #[derive(Deserialize)]
+        struct Addr {
+            local: IpAddr,
+            prefixlen: u8,
+        }
+        let out = run("ip", &["-j", "address", "show", "dev", dev]).await?;
+        let links: Vec<Link> = serde_json::from_str(&out).unwrap_or_default();
+        for a in links.iter().flat_map(|l| &l.addr_info) {
+            if !keep.contains(&(a.local, a.prefixlen)) {
+                let old = format!("{}/{}", a.local, a.prefixlen);
+                run("ip", &["address", "del", &old, "dev", dev]).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 라우터 `router`의 세션들
+    pub async fn sessions(&self, router: Uuid) -> Result<Vec<Session>, DriverError> {
+        let show = format!("show bgp vrf {} summary json", vrf_name(router));
+        let out = run("vtysh", &["-N", SPACE, "-c", &show]).await?;
+        parse_sessions(&out).map_err(|e| DriverError::ToolFailed {
+            tool: "vtysh",
+            stderr: format!("unexpected output: {e}"),
+        })
+    }
+}
+
+fn parse_sessions(json: &str) -> Result<Vec<Session>, serde_json::Error> {
+    #[derive(Deserialize, Default)]
+    #[serde(rename_all = "camelCase", default)]
+    struct Family {
+        peers: BTreeMap<IpAddr, Peer>,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(rename_all = "camelCase", default)]
+    struct Peer {
+        state: String,
+        pfx_rcd: u32,
+        pfx_snt: u32,
+    }
+    let families: BTreeMap<String, serde_json::Value> = serde_json::from_str(json)?;
+    let mut out = Vec::new();
+    for family in families.into_values() {
+        let family: Family = serde_json::from_value(family).unwrap_or_default();
+        out.extend(family.peers.into_iter().map(|(neighbor, p)| Session {
+            neighbor,
+            established: p.state == "Established",
+            received: p.pfx_rcd,
+            sent: p.pfx_snt,
+        }));
+    }
+    Ok(out)
+}
+
+/// 주소가 든 서브넷(`주소/길이`)
+fn subnet(ip: IpAddr, prefix: u8) -> String {
+    let net: IpAddr = match ip {
+        IpAddr::V4(a) => {
+            let mask = u32::MAX.checked_shl(32 - u32::from(prefix)).unwrap_or(0);
+            std::net::Ipv4Addr::from(u32::from(a) & mask).into()
+        }
+        IpAddr::V6(a) => {
+            let mask = u128::MAX.checked_shl(128 - u32::from(prefix)).unwrap_or(0);
+            std::net::Ipv6Addr::from(u128::from(a) & mask).into()
+        }
+    };
+    format!("{net}/{prefix}")
+}
+
+fn frr_dir() -> Option<&'static str> {
+    DIRS.into_iter()
+        .find(|d| Path::new(d).join("bgpd").exists())
+}
+
+/// FRR이 `text`로 돌게 한다. 도는 bgpd에는 바뀐 줄만 준다. 비면 멈춘다.
+async fn apply(text: &str) -> Result<(), DriverError> {
+    let file = format!("{RUN}/bgpd.conf");
+    // 바꾸다 멈춘 표시: 도는 bgpd가 파일과 다를 수 있다.
+    let dirty = format!("{RUN}/changing");
+    let units = DAEMONS.map(unit);
+    let units: Vec<&str> = units.iter().map(String::as_str).collect();
+    if text.is_empty() {
+        if Path::new(RUN).exists() {
+            let stop: Vec<&str> = std::iter::once("stop").chain(units).collect();
+            run("systemctl", &stop).await?;
+            std::fs::remove_dir_all(RUN)?;
+        }
+        return Ok(());
+    }
+    let Some(dir) = frr_dir() else {
+        return Err(DriverError::Overlay("FRR is not installed".into()));
+    };
+    std::fs::create_dir_all(RUN)?;
+    run("chown", &["frr:frr", "/run/frr", RUN]).await?;
+    let mut reload = false;
+    for d in DAEMONS {
+        let path = format!("/etc/systemd/system/{}", unit(d));
+        let want = unit_text(dir, d);
+        if std::fs::read_to_string(&path).is_ok_and(|now| now == want) {
+            continue;
+        }
+        std::fs::write(&path, want)?;
+        reload = true;
+    }
+    if reload {
+        run("systemctl", &["daemon-reload"]).await?;
+    }
+    let old = std::fs::read_to_string(&file).unwrap_or_default();
+    let running = run("systemctl", &["is-active", &unit("bgpd")])
+        .await
+        .is_ok();
+    let mut restart = !running || Path::new(&dirty).exists();
+    if old != text {
+        std::fs::write(&dirty, "")?;
+        write_config(&file, text).await?;
+        restart = restart || {
+            let load = ["-N", SPACE, "-f", "/dev/stdin"];
+            let commands = changes(&old, text);
+            let done = run_in(None, "vtysh", &load, Some(commands.as_bytes())).await;
+            done.inspect_err(|e| tracing::warn!(error = %e, "bgpd refused a change; restarting it"))
+                .is_err()
+        };
+    }
+    let start: Vec<&str> = std::iter::once("start").chain(units).collect();
+    if restart && running {
+        run("systemctl", &["restart", &unit("bgpd")]).await?;
+    }
+    run("systemctl", &start).await?;
+    match std::fs::remove_file(&dirty) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// 비밀번호가 든 파일이라 만들 때부터 0600이다. 권한을 버린 bgpd가 읽는다.
+async fn write_config(file: &str, text: &str) -> Result<(), DriverError> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let new = format!("{file}.new");
+    let _ = std::fs::remove_file(&new);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&new)?;
+    f.write_all(text.as_bytes())?;
+    run("chown", &["frr:frr", &new]).await?;
+    std::fs::rename(&new, file)?;
+    Ok(())
+}
+
+/// TCP 관리 포트는 열지 않는다(`-P 0`). 켜고 끄는 것은 에이전트가 하므로 부팅 때 저절로 뜨지 않는다.
+fn unit_text(dir: &str, daemon: &str) -> String {
+    let (after, extra) = match daemon {
+        "mgmtd" => (String::new(), String::new()),
+        "bgpd" => (
+            format!("After={} {}\n", unit("zebra"), unit("bfdd")),
+            format!(" -f {RUN}/bgpd.conf"),
+        ),
+        _ => (format!("After={}\n", unit("mgmtd")), String::new()),
+    };
+    format!(
+        "[Unit]\n\
+         Description=Orbivisor BGP for SDN routers ({daemon})\n\
+         {after}\n\
+         [Service]\n\
+         Type=notify\n\
+         ExecStart={dir}/{daemon} -N {SPACE} -P 0{extra}\n\
+         Restart=always\n\
+         RestartSec=1\n"
+    )
+}
+
+async fn run(program: &'static str, args: &[&str]) -> Result<String, DriverError> {
+    run_in(None, program, args, None).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_and_subnet_names() {
+        let id = Uuid::from_u128(0xabc);
+        assert_eq!(device(id), "oplb00000000abc");
+        assert_eq!(subnet("172.24.4.10".parse().unwrap(), 24), "172.24.4.0/24");
+        assert_eq!(subnet("172.24.4.10".parse().unwrap(), 0), "0.0.0.0/0");
+        assert_eq!(subnet("fd24::10".parse().unwrap(), 64), "fd24::/64");
+    }
+
+    #[test]
+    fn sessions_are_read_from_the_summary() {
+        let json = r#"{"ipv4Unicast": {"routerId": "172.24.4.10", "as": 65010, "peers": {
+            "172.24.4.1": {"remoteAs": 65000, "state": "Established", "pfxRcd": 3, "pfxSnt": 2},
+            "172.24.4.2": {"remoteAs": 65000, "state": "Active", "pfxRcd": 0, "pfxSnt": 0}}},
+            "ipv6Unicast": {"warning": "no neighbors"}}"#;
+        let s = parse_sessions(json).unwrap();
+        assert_eq!(s.len(), 2);
+        assert!(s[0].established && !s[1].established);
+        assert_eq!((s[0].received, s[0].sent), (3, 2));
+        assert!(parse_sessions("{}").unwrap().is_empty());
+    }
+}

@@ -93,6 +93,7 @@ async fn add_node(env: &Env, name: &str) -> Uuid {
         components: Default::default(),
         wire: None,
         mirrors: Vec::new(),
+        bgp: Vec::new(),
     };
     env.cluster.create(&node).await.unwrap();
     node.id

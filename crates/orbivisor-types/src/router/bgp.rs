@@ -148,6 +148,32 @@ pub fn redact_json(spec: &mut serde_json::Value) {
     }
 }
 
+/// 게이트웨이 노드가 알리는 라우터 하나의 BGP(`NodeStatus.bgp`)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NodeBgp {
+    pub router: Uuid,
+    pub sessions: Vec<BgpSession>,
+    /// BGP를 돌리지 못하는 까닭
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub error: Option<String>,
+}
+
+/// 이웃 하나의 세션
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct BgpSession {
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = "ip"))]
+    pub neighbor: IpAddr,
+    pub established: bool,
+    /// 지금 상태가 된 때(유닉스 초)
+    pub since: u64,
+    /// 받아들인 경로와 알린 경로의 수
+    pub received: u32,
+    pub sent: u32,
+}
+
 fn is_default(a: &BgpAdvertise) -> bool {
     *a == BgpAdvertise::default()
 }

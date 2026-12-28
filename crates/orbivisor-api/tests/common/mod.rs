@@ -269,6 +269,7 @@ impl Env {
             components: Default::default(),
             wire: None,
             mirrors: Vec::new(),
+            bgp: Vec::new(),
         };
         // 이 노드는 지금 빌드를 돌린다.
         me.status.version = Some(BUILD.into());

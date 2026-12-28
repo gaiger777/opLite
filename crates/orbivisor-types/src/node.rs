@@ -346,6 +346,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub mirrors: Vec<crate::port_mirror::NodeMirror>,
+    /// 이 노드가 게이트웨이인 라우터의 BGP 세션(계획 184). 바뀔 때만 쓴다. BGP 라우터는 모든 노드가 `router-bgp`를 알릴 때만
+    /// 있으므로 옛 노드는 보지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub bgp: Vec<crate::router::bgp::NodeBgp>,
 }
 
 /// 불안정 표시(`NodeStatus.unstable`, 계획 117 §b)
@@ -1498,7 +1503,7 @@ pub const PORT_MIRROR: &str = "port-mirror";
 /// `sdn-central-rebuild`, `SdnStatus.filling`). 모든 노드가 알릴 때만 적는다(옛 리더가 모르는 칸을 지우고 다시 쓰기를
 /// 되풀이하지 않게).
 pub const SDN_FAILOVER: &str = "sdn-failover";
-/// SDN 라우터의 BGP(계획 184): `RouterSpec.bgp`, `NodeSdn.bgp`. 옛 노드는 새 칸이 든 라우터를 풀지 못하므로 모든 노드가 알릴
+/// SDN 라우터의 BGP(계획 184): `RouterSpec.bgp`, `NodeStatus.bgp`. 옛 노드는 새 칸이 든 라우터를 풀지 못하므로 모든 노드가 알릴
 /// 때만 받는다(409 `cluster_upgrading`).
 pub const ROUTER_BGP: &str = "router-bgp";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가

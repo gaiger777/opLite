@@ -55,6 +55,7 @@ mod pools;
 mod port_mirror;
 mod restore_state;
 mod rollback_local;
+mod router_bgp;
 mod runtime;
 mod sdn;
 mod security;

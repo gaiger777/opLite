@@ -478,38 +478,48 @@ impl Wire {
         args: &[&str],
         input: Option<&[u8]>,
     ) -> Result<String, DriverError> {
-        let mut cmd = match &self.netns {
-            None => tokio::process::Command::new(program),
-            Some(ns) => {
-                let mut c = tokio::process::Command::new("ip");
-                c.args(["netns", "exec", ns, program]);
-                c
-            }
-        };
-        let mut child = cmd
-            .args(args)
-            .stdin(if input.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
-        if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
-            // 명령이 먼저 끝났으면 아래의 종료 상태가 까닭을 말한다.
-            let _ = stdin.write_all(input).await;
-        }
-        let output = child.wait_with_output().await?;
-        if !output.status.success() {
-            return Err(DriverError::ToolFailed {
-                tool: program,
-                stderr: failure_text(&output.stderr, output.status),
-            });
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        run_in(self.netns.as_deref(), program, args, input).await
     }
+}
+
+/// 명령 하나를 이름공간 `netns`(없으면 호스트)에서 돌린다. `input`은 표준 입력으로 준다.
+pub(crate) async fn run_in(
+    netns: Option<&str>,
+    program: &'static str,
+    args: &[&str],
+    input: Option<&[u8]>,
+) -> Result<String, DriverError> {
+    let mut cmd = match netns {
+        None => tokio::process::Command::new(program),
+        Some(ns) => {
+            let mut c = tokio::process::Command::new("ip");
+            c.args(["netns", "exec", ns, program]);
+            c
+        }
+    };
+    let mut child = cmd
+        .args(args)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
+        // 명령이 먼저 끝났으면 아래의 종료 상태가 까닭을 말한다.
+        let _ = stdin.write_all(input).await;
+    }
+    let output = child.wait_with_output().await?;
+    if !output.status.success() {
+        return Err(DriverError::ToolFailed {
+            tool: program,
+            stderr: failure_text(&output.stderr, output.status),
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn bad_output(e: serde_json::Error) -> DriverError {

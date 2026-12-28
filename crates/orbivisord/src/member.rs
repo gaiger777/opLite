@@ -75,6 +75,7 @@ use crate::notify::Notifier;
 use crate::overlay::{OverlayAgent, cluster_tag};
 use crate::pools::{PoolMounter, SanScanner};
 use crate::port_mirror::MirrorAgent;
+use crate::router_bgp::BgpAgent;
 use crate::runtime::{Handles, on, run_on};
 use crate::sdn::{SdnAgent, SdnReport};
 use crate::shutdown;
@@ -371,6 +372,7 @@ struct Services {
     overlay: Option<OverlayAgent>,
     wire: Option<WireAgent>,
     mirrors: Option<MirrorAgent>,
+    router_bgp: Option<BgpAgent>,
     /// VM 방화벽 규칙을 맞춘다(방화벽이 없으면 없다).
     firewall: Option<FirewallAgent>,
     /// 커널 네트워크 VM NIC의 tap에서 DHCP로 답한다(계획 107 §5 — Linux만).
@@ -481,6 +483,9 @@ impl Services {
             updates.shutdown().await;
         }
         self.ceph.shutdown().await;
+        if let Some(bgp) = self.router_bgp {
+            bgp.shutdown(left).await;
+        }
         if let Some(sdn) = self.sdn {
             sdn.shutdown(left).await;
         }
@@ -1419,6 +1424,9 @@ impl Member {
         let mirrors = on(&rt.work, || {
             MirrorAgent::spawn(cluster.clone(), config, &host, tag.clone(), mirror_totals)
         });
+        let router_bgp = on(&rt.work, || {
+            BgpAgent::spawn(cluster.clone(), config, tag.clone())
+        });
         let wire = on(&rt.work, || {
             WireAgent::spawn(cluster.clone(), peers.clone(), wire_keys, config, tag)
         });
@@ -2100,6 +2108,7 @@ impl Member {
                 overlay,
                 wire,
                 mirrors,
+                router_bgp,
                 firewall,
                 dhcp,
                 #[cfg(target_os = "linux")]

@@ -2814,6 +2814,7 @@ mod tests {
             components: Default::default(),
             wire: None,
             mirrors: Vec::new(),
+            bgp: Vec::new(),
         };
         n
     }

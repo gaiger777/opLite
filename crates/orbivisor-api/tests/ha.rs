@@ -183,6 +183,7 @@ async fn node_with(
         components: Default::default(),
         wire: None,
         mirrors: Vec::new(),
+        bgp: Vec::new(),
     };
     tweak(&mut node);
     env.cluster.create(&node).await.unwrap();
