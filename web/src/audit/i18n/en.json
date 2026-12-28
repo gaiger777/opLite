@@ -405,7 +405,8 @@
     },
     "system": {
       "lb": {
-        "autoscale": "Autoscaling — load balancer {{key}}"
+        "autoscale": "Autoscaling — load balancer {{key}}",
+        "proxy": "Proxy VMs — load balancer {{key}}"
       },
       "vm": {
         "logs": {

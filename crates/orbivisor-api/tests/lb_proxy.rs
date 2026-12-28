@@ -517,3 +517,43 @@ async fn manifests_name_the_proxy_folder() {
     let both = plan(vec![other, made]).await;
     assert!(!both.to_string().contains("missing_reference"), "{both}");
 }
+
+/// 멤버로 오는 것은 프록시에서 오므로 경고도 VIP 네트워크를 본다. 규칙의 멤버는 몇째 규칙인지 보인다(2f).
+#[tokio::test(flavor = "multi_thread")]
+async fn members_say_their_rule_and_whether_proxies_reach_them() {
+    let rig = Rig::start().await;
+    let done = |(status, body): (StatusCode, Value)| {
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    };
+    let allow = |from: &str| {
+        json!([{ "direction": "in", "action": "accept", "protocol": "tcp", "ports": "8080",
+                 "remote": from }])
+    };
+    // 클라이언트만 받는다: SDN으로 바로 나누면 되지만 프록시는 막힌다.
+    let group = json!({ "name": "web", "spec": { "rules": allow("192.0.2.0/24") } });
+    ok(rig.admin.post("/security-groups", group).await);
+    let mut vm = vm_request("web1");
+    vm["spec"]["nics"] =
+        json!([{ "network": "t1", "model": "virtio", "security_groups": ["web"] }]);
+    let vm = ok(rig.admin.post("/vms", vm).await);
+    let member = json!({ "vm": vm["id"], "mac": vm["spec"]["nics"][0]["mac"], "port": 8080 });
+    let rules = json!([{ "hosts": ["a.test"] }, { "path_prefix": "/api", "members": [member] }]);
+    let listeners = json!([{ "protocol": "tcp", "port": 80, "http": { "rules": rules },
+        "members": [{ "ip": "10.10.0.200", "port": 8080 }] }]);
+    let body = json!({ "listeners": listeners });
+    done(rig.admin.patch("/load-balancers/front", body, None).await);
+    let view = done(rig.admin.get("/load-balancers/front").await);
+    assert_eq!(view["members"][0].get("rule"), None, "{view}");
+    assert_eq!(view["members"][1]["rule"], 2, "{view}");
+    let warning = view["members"][1]["warning"].as_str().unwrap();
+    assert!(
+        warning.ends_with("do not admit tcp/8080 from the proxies on network \"t1\""),
+        "{warning}"
+    );
+
+    let body = json!({ "rules": allow("10.10.0.0/24") });
+    done(rig.admin.patch("/security-groups/web", body, None).await);
+    let view = done(rig.admin.get("/load-balancers/front").await);
+    assert_eq!(view["members"][1].get("warning"), None, "{view}");
+}

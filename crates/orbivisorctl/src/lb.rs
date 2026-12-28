@@ -65,6 +65,74 @@ pub(crate) enum LbCmd {
         #[command(subcommand)]
         cmd: AutoscaleCmd,
     },
+    /// 프록시 VM으로 나누기: 호스트·경로로 나누는 HTTP 규칙을 쓸 수 있다. 상태는 `lb get`이 보인다.
+    Proxy {
+        #[command(subcommand)]
+        cmd: ProxyCmd,
+    },
+    /// 리스너의 HTTP 규칙(프록시를 켠 부하 분산기만). 차례대로 보고 처음 맞는 규칙의 멤버로 보내며, 맞는 것이 없으면 리스너의 멤버로 간다.
+    Rule {
+        #[command(subcommand)]
+        cmd: RuleCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ProxyCmd {
+    /// 켜거나 바꾼다(주지 않은 값은 지금 값, 없으면 기본: 2대, 1 vCPU, 256 MiB). 프록시 폴더의 vm.create가 있어야 한다.
+    Set {
+        lb: String,
+        /// 프록시 VM 수(2~4)
+        #[arg(long, value_name = "N")]
+        count: Option<u8>,
+        /// 프록시 하나의 vCPU(1~8)
+        #[arg(long, value_name = "N")]
+        vcpus: Option<u16>,
+        /// 프록시 하나의 메모리(MiB, 256~8192)
+        #[arg(long, value_name = "MIB")]
+        memory: Option<u32>,
+        /// 프록시 VM을 둘 VM 폴더(경로나 id, `/`는 루트)
+        #[arg(long)]
+        folder: Option<String>,
+    },
+    /// 끈다. 멤버로 바로 보내고 프록시 VM을 지운다. HTTP 규칙이 있으면 먼저 `lb rule clear`로 없앤다.
+    Clear { lb: String },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum RuleCmd {
+    /// 규칙을 끝에(또는 `--at` 자리에) 더한다. TCP로 나누던 리스너는 HTTP로 바뀐다.
+    Add {
+        lb: String,
+        #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
+        listener: (String, u16),
+        /// 맞출 호스트(여러 번, `*.example.com`은 그 아래 모든 이름)
+        #[arg(long = "host", value_name = "HOST", required_unless_present = "path")]
+        hosts: Vec<String>,
+        /// 맞출 경로와 그 아래(`/api`)
+        #[arg(long, value_name = "PATH")]
+        path: Option<String>,
+        /// 받을 멤버(여러 번). 없으면 503으로 답한다.
+        #[arg(long = "member", value_name = "VM[:NIC][@PORT]|IP[:PORT]")]
+        members: Vec<String>,
+        /// 넣을 자리(1부터)
+        #[arg(long, value_name = "N")]
+        at: Option<usize>,
+    },
+    /// 규칙 하나를 뺀다(번호는 `lb get`이 보인다).
+    Remove {
+        lb: String,
+        #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
+        listener: (String, u16),
+        #[arg(value_name = "N")]
+        rule: usize,
+    },
+    /// 규칙을 모두 없애고 리스너를 TCP로 되돌린다.
+    Clear {
+        lb: String,
+        #[arg(value_name = "PROTO/PORT", value_parser = parse_listener)]
+        listener: (String, u16),
+    },
 }
 
 #[derive(Subcommand)]
@@ -151,7 +219,10 @@ pub(crate) enum HealthCmd {
         rise: Option<u8>,
         #[arg(long, value_name = "N")]
         fall: Option<u8>,
-        #[arg(long, conflicts_with_all = ["interval", "timeout", "rise", "fall"])]
+        /// 연결만 보지 않고 이 경로를 GET해 2xx·3xx인지 본다(프록시를 켠 부하 분산기만). `off`는 연결만 본다.
+        #[arg(long, value_name = "PATH|off")]
+        http_path: Option<String>,
+        #[arg(long, conflicts_with_all = ["interval", "timeout", "rise", "fall", "http_path"])]
         off: bool,
     },
 }
@@ -269,18 +340,26 @@ fn lb_row(l: &Value) -> Vec<String> {
     ]
 }
 
-fn member_row(m: &Value) -> Vec<String> {
+fn member_row(m: &Value, proxied: bool) -> Vec<String> {
     let who = match (m["vm_name"].as_str(), m["vm"].as_str()) {
         (Some(n), _) => format!("{n}/{}", cell(&m["mac"])),
         (None, Some(id)) => format!("{id}/{}", cell(&m["mac"])),
         _ => "address".into(),
     };
-    let mut health = cell(&m["health"]);
+    let mut health = match m["health"].as_str() {
+        // 프록시의 검사 결과는 아직 여기까지 오지 않는다.
+        Some("unchecked") if proxied => "by proxy".into(),
+        _ => cell(&m["health"]),
+    };
     if let Some(r) = m["reason"].as_str() {
         health.push_str(&format!(" ({r})"));
     }
+    let mut listener = cell(&m["listener"]);
+    if let Some(n) = m["rule"].as_u64() {
+        listener.push_str(&format!(" rule {n}"));
+    }
     vec![
-        cell(&m["listener"]),
+        listener,
         who,
         cell(&m["ip"]),
         cell(&m["port"]),
@@ -318,8 +397,10 @@ fn print_lb(
     for li in arr(&s["listeners"]) {
         let h = &li["health"];
         let health = if h.is_object() {
+            let path = h["http_path"].as_str().map(|p| format!(" GET {p}"));
             format!(
-                "health every {}s, timeout {}s, rise {}, fall {}",
+                "health{} every {}s, timeout {}s, rise {}, fall {}",
+                path.unwrap_or_default(),
                 cell(&h["interval_secs"]),
                 cell(&h["timeout_secs"]),
                 cell(&h["rise"]),
@@ -330,17 +411,43 @@ fn print_lb(
         };
         writeln!(
             out,
-            "listener {}/{}: {} members, {health}",
+            "listener {}/{}: {} members, {}{health}",
             cell(&li["protocol"]),
             cell(&li["port"]),
-            arr(&li["members"]).len()
+            arr(&li["members"]).len(),
+            if li["http"].is_object() { "HTTP, " } else { "" }
         )?;
+        for (i, r) in arr(&li["http"]["rules"]).iter().enumerate() {
+            let hosts: Vec<String> = arr(&r["hosts"]).iter().map(cell).collect();
+            let mut when = Vec::new();
+            if !hosts.is_empty() {
+                when.push(format!("host {}", hosts.join(",")));
+            }
+            if let Some(p) = r["path_prefix"].as_str() {
+                when.push(format!("path {p}"));
+            }
+            writeln!(
+                out,
+                "  rule {}: {}, {} members",
+                i + 1,
+                when.join(" and "),
+                arr(&r["members"]).len()
+            )?;
+        }
     }
     print_autoscale(out, l)?;
+    print_proxy(out, l)?;
     if let Some(e) = l["live_error"].as_str() {
         writeln!(err, "warning: cannot read member health from OVN: {e}")?;
     }
-    let rows: Vec<_> = arr(&l["members"]).iter().map(member_row).collect();
+    let serving = l["status"]["proxy"]["serving"] == true;
+    let checked: Vec<Value> = (arr(&s["listeners"]).iter())
+        .filter(|l| l["health"].is_object())
+        .map(|l| json!(format!("{}/{}", cell(&l["protocol"]), cell(&l["port"]))))
+        .collect();
+    let rows: Vec<_> = (arr(&l["members"]).iter())
+        .map(|m| member_row(m, serving && checked.contains(&m["listener"])))
+        .collect();
     if !rows.is_empty() {
         writeln!(out)?;
         table(out, MEMBER_HEADERS, &rows)?;
@@ -412,6 +519,33 @@ fn print_autoscale(out: &mut (dyn Write + Send), l: &Value) -> anyhow::Result<()
     }
     if let Some(e) = state["last_error"].as_str() {
         writeln!(out, "autoscale last error: {e}")?;
+    }
+    Ok(())
+}
+
+/// `lb get`의 프록시 부분
+fn print_proxy(out: &mut (dyn Write + Send), l: &Value) -> anyhow::Result<()> {
+    let p = &l["spec"]["proxy"];
+    let state = &l["status"]["proxy"];
+    if p.is_object() {
+        writeln!(
+            out,
+            "proxy: {} x {} vCPU, {} MiB, {}",
+            cell(&p["count"]),
+            cell(&p["vcpus"]),
+            cell(&p["memory_mib"]),
+            if state["serving"] == true {
+                "serving the VIP"
+            } else {
+                "starting (the VIP still goes straight to the members)"
+            }
+        )?;
+    }
+    for v in arr(&state["vms"]) {
+        writeln!(out, "proxy VM {}: {}", cell(&v["vm"]), cell(&v["phase"]))?;
+    }
+    if let Some(e) = state["last_error"].as_str() {
+        writeln!(out, "proxy last error: {e}")?;
     }
     Ok(())
 }
@@ -698,6 +832,7 @@ pub(crate) async fn lb(
                     timeout,
                     rise,
                     fall,
+                    http_path,
                     off,
                 },
         } => {
@@ -716,12 +851,20 @@ pub(crate) async fn lb(
                         let pick = |v: Option<u64>, key: &str, default: u64| {
                             v.or_else(|| now[key].as_u64()).unwrap_or(default)
                         };
-                        let health = json!({
+                        let mut health = json!({
                             "interval_secs": pick(interval.map(u64::from), "interval_secs", 5),
                             "timeout_secs": pick(timeout.map(u64::from), "timeout_secs", 3),
                             "rise": pick(rise.map(u64::from), "rise", 2),
                             "fall": pick(fall.map(u64::from), "fall", 3),
                         });
+                        let path = match http_path.as_deref() {
+                            Some("off") => Value::Null,
+                            Some(p) => json!(p),
+                            None => now["http_path"].clone(),
+                        };
+                        if !path.is_null() {
+                            health["http_path"] = path;
+                        }
                         listeners[i]["health"] = health;
                     }
                     Ok(json!({ "listeners": listeners }))
@@ -733,6 +876,114 @@ pub(crate) async fn lb(
             writeln!(
                 out,
                 "load balancer {lb} {}/{}: health check {state}",
+                listener.0, listener.1
+            )?;
+        }
+        LbCmd::Proxy {
+            cmd: ProxyCmd::Clear { lb },
+        } => {
+            patch_lb(client, &lb, |_| Ok(json!({ "proxy": null })), err).await?;
+            writeln!(
+                out,
+                "load balancer {lb}: proxy off, its proxy VMs are being deleted"
+            )?;
+        }
+        LbCmd::Proxy {
+            cmd:
+                ProxyCmd::Set {
+                    lb,
+                    count,
+                    vcpus,
+                    memory,
+                    folder,
+                },
+        } => {
+            let folder = match &folder {
+                Some(f) => Some(json!(crate::access::resolve_folder(client, "vm", f).await?)),
+                None => None,
+            };
+            patch_lb(
+                client,
+                &lb,
+                |spec| {
+                    let mut p = match &spec["proxy"] {
+                        Value::Object(_) => spec["proxy"].clone(),
+                        _ => json!({}),
+                    };
+                    put(&mut p, ["", "count"], count.map(Value::from));
+                    put(&mut p, ["", "vcpus"], vcpus.map(Value::from));
+                    put(&mut p, ["", "memory_mib"], memory.map(Value::from));
+                    put(&mut p, ["", "folder"], folder);
+                    Ok(json!({ "proxy": p }))
+                },
+                err,
+            )
+            .await?;
+            writeln!(out, "proxy of load balancer {lb} saved")?;
+        }
+        LbCmd::Rule { cmd } => {
+            let (lb, listener) = match &cmd {
+                RuleCmd::Add { lb, listener, .. }
+                | RuleCmd::Remove { lb, listener, .. }
+                | RuleCmd::Clear { lb, listener } => (lb.clone(), listener.clone()),
+            };
+            let mut found = Vec::new();
+            if let RuleCmd::Add { members, .. } = &cmd {
+                for m in members {
+                    found.push(member_value(client, m, listener.1).await?);
+                }
+            }
+            let what = match &cmd {
+                RuleCmd::Add { .. } => "HTTP rule added".to_string(),
+                RuleCmd::Remove { rule, .. } => format!("HTTP rule {rule} removed"),
+                RuleCmd::Clear { .. } => "HTTP rules cleared, back to TCP".to_string(),
+            };
+            patch_lb(
+                client,
+                &lb,
+                |spec| {
+                    let mut listeners = arr(&spec["listeners"]);
+                    let i = listener_index(&listeners, &lb, &listener)?;
+                    let mut rules = arr(&listeners[i]["http"]["rules"]);
+                    match cmd {
+                        RuleCmd::Add {
+                            hosts, path, at, ..
+                        } => {
+                            let mut rule = json!({ "members": found });
+                            if !hosts.is_empty() {
+                                rule["hosts"] = json!(hosts);
+                            }
+                            if let Some(p) = path {
+                                rule["path_prefix"] = json!(p);
+                            }
+                            let at = at.unwrap_or(rules.len() + 1);
+                            if !(1..=rules.len() + 1).contains(&at) {
+                                bail!("--at must be 1-{}", rules.len() + 1);
+                            }
+                            rules.insert(at - 1, rule);
+                        }
+                        RuleCmd::Remove { rule, .. } => {
+                            if !(1..=rules.len()).contains(&rule) {
+                                bail!("{}/{} has no rule {rule}", listener.0, listener.1);
+                            }
+                            rules.remove(rule - 1);
+                        }
+                        RuleCmd::Clear { .. } => {
+                            if let Some(o) = listeners[i].as_object_mut() {
+                                o.remove("http");
+                            }
+                            return Ok(json!({ "listeners": listeners }));
+                        }
+                    }
+                    listeners[i]["http"] = json!({ "rules": rules });
+                    Ok(json!({ "listeners": listeners }))
+                },
+                err,
+            )
+            .await?;
+            writeln!(
+                out,
+                "load balancer {lb} {}/{}: {what}",
                 listener.0, listener.1
             )?;
         }
@@ -809,7 +1060,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            member_row(&arr(&l["members"])[1]),
+            member_row(&arr(&l["members"])[1], false),
             [
                 "tcp/80",
                 "address",
@@ -891,6 +1142,91 @@ mod tests {
         assert!(
             text.contains("load balancer web-lb created (vip 10.10.0.50)"),
             "{text}"
+        );
+    }
+
+    /// 프록시 설정과 규칙은 지금 스펙에 더해 보내고, 건강 검사를 바꿔도 경로가 남는다.
+    #[tokio::test]
+    async fn proxy_and_rules_keep_the_rest_of_the_spec() {
+        let (client, seen) = fake_api(|method, path| match (method, path) {
+            ("GET", "/api/v1/load-balancers/front?live=false") => (
+                200,
+                json!({ "name": "front", "revision": 7, "spec": { "network": "t1",
+                    "proxy": { "count": 2, "vcpus": 1, "memory_mib": 256 },
+                    "listeners": [{ "protocol": "tcp", "port": 80,
+                        "health": { "interval_secs": 5, "timeout_secs": 3, "rise": 2, "fall": 3, "http_path": "/ok" },
+                        "http": { "rules": [{ "hosts": ["a.test"] }] } }] } }),
+            ),
+            _ => (200, json!({})),
+        })
+        .await;
+        let listener = || ("tcp".to_string(), 80);
+        let front = || "front".to_string();
+        let cmds = [
+            LbCmd::Proxy {
+                cmd: ProxyCmd::Set {
+                    lb: front(),
+                    count: Some(3),
+                    vcpus: None,
+                    memory: None,
+                    folder: None,
+                },
+            },
+            LbCmd::Rule {
+                cmd: RuleCmd::Add {
+                    lb: front(),
+                    listener: listener(),
+                    hosts: vec![],
+                    path: Some("/api".into()),
+                    members: vec!["10.0.0.9:8080".into()],
+                    at: Some(1),
+                },
+            },
+            LbCmd::Rule {
+                cmd: RuleCmd::Clear {
+                    lb: front(),
+                    listener: listener(),
+                },
+            },
+            LbCmd::Health {
+                cmd: HealthCmd::Set {
+                    lb: front(),
+                    listener: listener(),
+                    interval: Some(9),
+                    timeout: None,
+                    rise: None,
+                    fall: None,
+                    http_path: None,
+                    off: false,
+                },
+            },
+        ];
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        for cmd in cmds {
+            lb(&client, cmd, false, &mut out, &mut err).await.unwrap();
+        }
+        let seen = seen.lock().unwrap().clone();
+        let sent: Vec<&Value> = (seen.iter())
+            .filter(|s| s.line.starts_with("PATCH"))
+            .map(|s| &s.body)
+            .collect();
+        assert_eq!(
+            sent[0],
+            &json!({ "proxy": { "count": 3, "vcpus": 1, "memory_mib": 256 } })
+        );
+        assert_eq!(
+            sent[1]["listeners"][0]["http"]["rules"],
+            json!([
+                { "path_prefix": "/api", "members": [{ "ip": "10.0.0.9", "port": 8080 }] },
+                { "hosts": ["a.test"] }
+            ])
+        );
+        assert_eq!(sent[2]["listeners"][0].get("http"), None);
+        assert_eq!(sent[2]["listeners"][0]["health"]["http_path"], "/ok");
+        let health = &sent[3]["listeners"][0]["health"];
+        assert_eq!(
+            (&health["interval_secs"], &health["http_path"]),
+            (&json!(9), &json!("/ok"))
         );
     }
 }

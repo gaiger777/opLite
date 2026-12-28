@@ -41,7 +41,8 @@ const ALLOWED: Record<string, number> = {
   // 서랍 안의 표
   "/src/backupStores/StoreSheet.tsx": 1, // 백업 저장소 서랍: 노드별 닿음
   "/src/sdn/NetworkSheet.tsx": 2, // 네트워크 서랍: 서브넷·IP
-  "/src/lb/LoadBalancersPage.tsx": 1, // 부하 분산 서랍: 리스너 뒤 대상
+  "/src/lb/MemberTable.tsx": 1, // 부하 분산 서랍: 리스너와 HTTP 규칙의 대상
+  "/src/lb/proxy/ProxySection.tsx": 1, // 부하 분산 서랍: 프록시 VM(계획 178-2)
   "/src/lb/autoscale/AutoscaleSection.tsx": 1, // 부하 분산 서랍: 자동 확장의 복제 VM(계획 156)
   "/src/lb/monitor/MonitorTab.tsx": 1, // 부하 분산 서랍 › 모니터: 대상마다의 통신량(계획 178)
   "/src/routing/RoutersPage.tsx": 3, // 라우터 서랍: 인터페이스·경로·게이트웨이

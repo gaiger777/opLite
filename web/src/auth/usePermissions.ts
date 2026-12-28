@@ -69,7 +69,11 @@ export function useNavUser(): { user: string; gate: Permissions } {
 export function useVmCan(vm: Vm | null | undefined): (privilege: Privilege) => boolean {
   const perms = usePermissions();
   return useCallback(
-    (privilege: Privilege) => !!vm && perms.has(privilege, objectTarget("vm", vm)),
+    (privilege: Privilege) =>
+      !!vm &&
+      // 부하 분산기의 프록시 VM(계획 178-2)은 서버가 옮기기 말고는 모두 거절한다(409 `managed_vm`).
+      (!vm.spec.appliance || privilege === "vm.migrate") &&
+      perms.has(privilege, objectTarget("vm", vm)),
     [perms, vm],
   );
 }

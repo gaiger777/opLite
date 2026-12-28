@@ -2,7 +2,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
@@ -16,17 +15,9 @@ import { useOpener } from "@/components/RowActions";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { PageHeader } from "@/components/PageHeader";
-import { StatusChip, type StatusTone } from "@/components/StatusChip";
+import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sparkline } from "@/dashboard/Sparkline";
 import { useFolderPaths } from "@/folders/useFolderPaths";
@@ -40,6 +31,7 @@ import {
   refreshLbs,
   useLoadBalancers,
 } from "@/lb/lb";
+import { MemberTable } from "@/lb/MemberTable";
 import { useLbRates } from "@/lb/monitor/monitor";
 import { PermissionsSheet } from "@/permissions/PermissionsSheet";
 import { serverText } from "@/routing/routing";
@@ -52,6 +44,7 @@ const LbCreate = lazy(async () => {
     import("@/lb/create/LbCreate"),
     import("@/networks/create/strings").then((x) => x.loadNetCreateStrings()),
     import("@/lb/autoscale/strings").then((x) => x.loadAutoscaleStrings()),
+    import("@/lb/proxy/strings").then((x) => x.loadProxyStrings()),
   ]);
   return { default: m.LbCreate };
 });
@@ -65,6 +58,22 @@ const AutoscaleSection = lazy(async () => {
   return { default: m.AutoscaleSection };
 });
 
+// 프록시 칸과 HTTP 규칙은 쓰는 부하 분산기의 서랍에서만 받는다(계획 178-2)
+const ProxySection = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/lb/proxy/ProxySection"),
+    import("@/lb/proxy/strings").then((x) => x.loadProxyStrings()),
+  ]);
+  return { default: m.ProxySection };
+});
+const RuleList = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/lb/proxy/RuleList"),
+    import("@/lb/proxy/strings").then((x) => x.loadProxyStrings()),
+  ]);
+  return { default: m.RuleList };
+});
+
 // 모니터 탭은 열 때 받는다(차트·문구 — 계획 178)
 const MonitorTab = lazy(async () => {
   const [m] = await Promise.all([
@@ -73,14 +82,6 @@ const MonitorTab = lazy(async () => {
   ]);
   return { default: m.MonitorTab };
 });
-
-const HEALTH_TONE: Record<string, StatusTone> = {
-  online: "success",
-  offline: "danger",
-  error: "danger",
-  unchecked: "neutral",
-  missing: "warning",
-};
 
 /** VIP·바깥 VIP의 상태 칩 */
 function StateChip({ state }: { state: LbState }) {
@@ -401,6 +402,8 @@ function LbSheet({
   onClose(): void;
 }) {
   const { t } = useTranslation();
+  // 프록시를 거치면 대상은 프록시가 검사한다(계획 178-2). 그 결과는 아직 여기까지 오지 않는다.
+  const byProxy = lb.status.proxy?.serving === true;
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
       <SheetContent size="xl" className="overflow-y-auto" aria-describedby={undefined}>
@@ -489,75 +492,29 @@ function LbSheet({
                           })
                         : t("lb.noHealthCheck")}
                     </p>
-                    <Table aria-labelledby={`lb-l-${name}`}>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>{t("lb.member")}</TableHead>
-                          <TableHead>{t("lb.address")}</TableHead>
-                          <TableHead>{t("lb.port")}</TableHead>
-                          <TableHead>{t("lb.health")}</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {members.length === 0 && (
-                          <TableRow>
-                            <TableCell colSpan={4} className="text-muted-foreground">
-                              {t("lb.noMembersReject")}
-                            </TableCell>
-                          </TableRow>
-                        )}
-                        {members.map((m, i) => (
-                          <TableRow key={i}>
-                            <TableCell>
-                              {m.vm_name ? (
-                                <span className="flex flex-col">
-                                  <Link
-                                    to={`/vms/${encodeURIComponent(m.vm_name)}`}
-                                    className="underline"
-                                  >
-                                    {m.vm_name}
-                                  </Link>
-                                  <span className="font-mono text-xs text-muted-foreground">
-                                    {m.mac}
-                                  </span>
-                                </span>
-                              ) : m.vm || !m.ip ? (
-                                // 읽을 수 없는 VM의 NIC 멤버는 서버가 `vm`·`mac`·`ip`를 비워 보낸다(리뷰 2 서버 m1).
-                                <span className="text-muted-foreground">{t("lb.hiddenVm")}</span>
-                              ) : (
-                                t("lb.addressMember")
-                              )}
-                              {m.warning && (
-                                <p className="mt-1 text-xs text-warning-fg">
-                                  {/* 서버는 한 멤버의 경고 여럿을 "; "로 잇는다(리뷰 1 M7) */}
-                                  {m.warning
-                                    .split("; ")
-                                    .map((w) => serverText(t, w))
-                                    .join("; ")}
-                                </p>
-                              )}
-                            </TableCell>
-                            <TableCell className="font-mono text-xs">{m.ip ?? "—"}</TableCell>
-                            <TableCell>{m.port}</TableCell>
-                            <TableCell>
-                              <span className="flex flex-col items-start gap-0.5">
-                                <StatusChip tone={HEALTH_TONE[m.health] ?? "neutral"}>
-                                  {t(`lb.healthState.${m.health}`)}
-                                </StatusChip>
-                                {m.reason && (
-                                  <span className="text-xs text-muted-foreground">
-                                    {serverText(t, m.reason)}
-                                  </span>
-                                )}
-                              </span>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
+                    <MemberTable
+                      labelledBy={`lb-l-${name}`}
+                      members={members.filter((m) => m.rule === undefined)}
+                      empty={t("lb.noMembersReject")}
+                      byProxy={byProxy && l.health !== undefined}
+                    />
+                    {l.http && (
+                      <Suspense fallback={null}>
+                        <RuleList
+                          listener={l}
+                          members={members}
+                          byProxy={byProxy && l.health !== undefined}
+                        />
+                      </Suspense>
+                    )}
                   </section>
                 );
               })}
+              {(lb.spec.proxy || lb.status.proxy) && (
+                <Suspense fallback={null}>
+                  <ProxySection lb={lb} />
+                </Suspense>
+              )}
               <Suspense fallback={null}>
                 <AutoscaleSection lb={lb} writes={writes} />
               </Suspense>

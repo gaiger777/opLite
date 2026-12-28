@@ -18,6 +18,7 @@ export type LbHealth = Schemas["LbHealth"];
 export type LbMemberView = Schemas["LbMemberView"];
 export type LbState = Schemas["LbState"];
 export type MemberHealth = Schemas["MemberHealth"];
+export type LbHttpRule = Schemas["LbHttpRule"];
 export type LbProtocol = Schemas["LbProtocol"];
 
 export const LBS_KEY = ["load-balancers"] as const;
@@ -28,13 +29,18 @@ export const DEFAULT_HEALTH: LbHealth = { interval_secs: 5, timeout_secs: 3, ris
 /** 서버의 한도: 리스너 1~16, 리스너마다 멤버 0~64 */
 export const MAX_LISTENERS = 16;
 export const MAX_MEMBERS = 64;
+/** 리스너마다 규칙, 규칙마다 호스트(계획 178-2) */
+export const MAX_RULES = 32;
+const MAX_HOSTS = 16;
 
 /** 멤버 건강(SB)을 함께 읽은 목록의 키 — watch 사건이 버리지 않는다(`REFRESH_ON`의 `load-balancers`와 다른 앞부분) */
 export const LBS_LIVE_KEY = ["load-balancers-live"] as const;
 
 /** 멤버 하나를 가리키는 열쇠(리스너·주소 또는 MAC·포트) */
-function memberKey(m: Pick<LbMemberView, "listener" | "ip" | "mac" | "vm" | "port">): string {
-  return `${m.listener}|${m.vm ?? ""}|${m.ip ?? m.mac ?? ""}|${m.port}`;
+function memberKey(
+  m: Pick<LbMemberView, "listener" | "rule" | "ip" | "mac" | "vm" | "port">,
+): string {
+  return `${m.listener}|${m.rule ?? ""}|${m.vm ?? ""}|${m.ip ?? m.mac ?? ""}|${m.port}`;
 }
 
 /**
@@ -210,6 +216,23 @@ export interface ListenerRow {
   rise: string;
   fall: string;
   members: MemberRow[];
+  /** 건강 검사가 GET할 경로(비면 연결만, 프록시만) */
+  httpPath: string;
+  /** HTTP로 읽기(프록시만)와 그 규칙 */
+  http: boolean;
+  rules: RuleRow[];
+}
+
+/** HTTP 규칙 한 줄. 호스트는 쉼표로 나눈 글 */
+export interface RuleRow {
+  hosts: string;
+  path: string;
+  members: MemberRow[];
+}
+
+/** 리스너와 그 규칙의 모든 멤버 */
+export function allMembers(row: ListenerRow): MemberRow[] {
+  return [...row.members, ...(row.http ? row.rules.flatMap((r) => r.members) : [])];
 }
 
 /** 멤버 한 줄: NIC(`vm`·`mac`) 또는 주소(`ip`), 포트 */
@@ -218,6 +241,15 @@ export interface MemberRow {
   mac?: string;
   ip?: string;
   port: string;
+}
+
+function memberRows(members: readonly LbMember[] | undefined): MemberRow[] {
+  return (members ?? []).map((m) => ({
+    ...(m.vm && { vm: m.vm }),
+    ...(m.mac && { mac: m.mac }),
+    ...(m.ip && { ip: m.ip }),
+    port: String(m.port),
+  }));
 }
 
 export function listenerRows(listeners: readonly LbListener[]): ListenerRow[] {
@@ -229,11 +261,13 @@ export function listenerRows(listeners: readonly LbListener[]): ListenerRow[] {
     timeout: String(l.health?.timeout_secs ?? DEFAULT_HEALTH.timeout_secs),
     rise: String(l.health?.rise ?? DEFAULT_HEALTH.rise),
     fall: String(l.health?.fall ?? DEFAULT_HEALTH.fall),
-    members: (l.members ?? []).map((m) => ({
-      ...(m.vm && { vm: m.vm }),
-      ...(m.mac && { mac: m.mac }),
-      ...(m.ip && { ip: m.ip }),
-      port: String(m.port),
+    members: memberRows(l.members),
+    httpPath: l.health?.http_path ?? "",
+    http: l.http !== undefined,
+    rules: (l.http?.rules ?? []).map((r) => ({
+      hosts: (r.hosts ?? []).join(", "),
+      path: r.path_prefix ?? "",
+      members: memberRows(r.members),
     })),
   }));
 }
@@ -248,6 +282,9 @@ export function newListener(): ListenerRow {
     rise: String(DEFAULT_HEALTH.rise),
     fall: String(DEFAULT_HEALTH.fall),
     members: [],
+    httpPath: "",
+    http: false,
+    rules: [],
   };
 }
 
@@ -260,11 +297,79 @@ function int(text: string, min: number, max: number): number | null {
   return n >= min && n <= max ? n : null;
 }
 
+/** 멤버 줄들의 오류(`<at>.m<j>.…`·`<at>.members`)와 보낼 멤버 */
+function checkMembers(
+  rows: readonly MemberRow[],
+  at: string,
+  errors: Record<string, string>,
+): LbMember[] {
+  if (rows.length > MAX_MEMBERS) {
+    errors[`${at}.members`] = "lb.errors.members";
+  }
+  const seen = new Set<string>();
+  return rows.map((m, j) => {
+    const port = int(m.port, 1, 65535);
+    if (port === null) {
+      errors[`${at}.m${j}.port`] = "lb.errors.port";
+    }
+    if (!m.vm && (!m.ip || ipFamily(m.ip) !== 4)) {
+      errors[`${at}.m${j}.ip`] = "lb.errors.memberIp";
+    }
+    const id = `${m.vm ?? ""}/${m.mac ?? ""}/${m.ip ?? ""}/${port}`;
+    if (seen.has(id)) {
+      errors[`${at}.m${j}.port`] = "lb.errors.memberTaken";
+    }
+    seen.add(id);
+    return {
+      ...(m.vm && { vm: m.vm, mac: m.mac }),
+      ...(!m.vm && m.ip && { ip: m.ip.trim() }),
+      port: port ?? 0,
+    };
+  });
+}
+
+/** 서버의 `valid_host`: 호스트 이름이거나 `*.` 뒤의 호스트 이름 */
+function validHost(host: string): boolean {
+  const name = host.replace(/^\*\./, "");
+  return (
+    name.length <= 253 &&
+    name.split(".").every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i.test(l))
+  );
+}
+
+/** 서버의 `valid_path` */
+const validPath = (path: string) => /^\/[\w.~%/@:+=-]{0,255}$/.test(path);
+
+function checkRule(r: RuleRow, at: string, errors: Record<string, string>): LbHttpRule {
+  const hosts = r.hosts.split(/[\s,]+/).filter((h) => h !== "");
+  const path = r.path.trim();
+  if (hosts.length === 0 && path === "") {
+    errors[`${at}.hosts`] = "lbProxy.errors.ruleMatch";
+  } else if (hosts.length > MAX_HOSTS) {
+    errors[`${at}.hosts`] = "lbProxy.errors.tooManyHosts";
+  } else if (!hosts.every(validHost)) {
+    errors[`${at}.hosts`] = "lbProxy.errors.host";
+  }
+  if (path !== "" && !validPath(path)) {
+    errors[`${at}.path`] = "lbProxy.errors.path";
+  }
+  const members = checkMembers(r.members, at, errors);
+  return {
+    ...(hosts.length > 0 && { hosts }),
+    ...(path !== "" && { path_prefix: path }),
+    ...(members.length > 0 && { members }),
+  };
+}
+
 /**
  * 리스너 줄의 오류(칸 열쇠 → 번역 키)와 보낼 리스너(서버 `LoadBalancerSpec::validate`와 같은 검사: 1~16개, 포트 1~65535,
- * 같은 프로토콜·포트 두 번, 멤버 0~64·같은 멤버 두 번, 건강 검사 범위).
+ * 같은 프로토콜·포트 두 번, 멤버 0~64·같은 멤버 두 번, 건강 검사 범위). `proxy`는 프록시로 나누는지: UDP는 프록시에서 안 되고
+ * HTTP는 프록시에서만 된다(규칙을 몰래 버리지 않고 `proxy.rules`로 알린다).
  */
-export function checkListeners(rows: readonly ListenerRow[]): {
+export function checkListeners(
+  rows: readonly ListenerRow[],
+  proxy: boolean,
+): {
   errors: Record<string, string>;
   listeners: LbListener[];
 } {
@@ -281,46 +386,46 @@ export function checkListeners(rows: readonly ListenerRow[]): {
       errors[`l${i}.port`] = "lb.errors.listenerTaken";
     }
     seen.add(`${row.protocol}/${port}`);
+    if (proxy && row.protocol !== "tcp") {
+      errors[`l${i}.protocol`] = "lbProxy.errors.udp";
+    }
     let health: LbHealth | undefined;
     if (row.health) {
       const interval = int(row.interval, 1, 300);
       const timeout = interval === null ? null : int(row.timeout, 1, interval);
       const rise = int(row.rise, 1, 10);
       const fall = int(row.fall, 1, 10);
+      const path = row.httpPath.trim();
       if (interval === null || timeout === null || rise === null || fall === null) {
         errors[`l${i}.health`] = "lb.errors.health";
       } else {
-        health = { interval_secs: interval, timeout_secs: timeout, rise, fall };
+        health = {
+          interval_secs: interval,
+          timeout_secs: timeout,
+          rise,
+          fall,
+          ...(path !== "" && { http_path: path }),
+        };
+      }
+      if (path !== "" && !validPath(path)) {
+        errors[`l${i}.httpPath`] = "lbProxy.errors.path";
       }
     }
-    if (row.members.length > MAX_MEMBERS) {
-      errors[`l${i}.members`] = "lb.errors.members";
+    if (!proxy && (row.http || health?.http_path)) {
+      errors["proxy.rules"] = "lbProxy.errors.needsProxy";
     }
-    const members = new Set<string>();
-    const out: LbMember[] = row.members.map((m, j) => {
-      const mport = int(m.port, 1, 65535);
-      if (mport === null) {
-        errors[`l${i}.m${j}.port`] = "lb.errors.port";
-      }
-      if (!m.vm && (!m.ip || ipFamily(m.ip) !== 4)) {
-        errors[`l${i}.m${j}.ip`] = "lb.errors.memberIp";
-      }
-      const id = `${m.vm ?? ""}/${m.mac ?? ""}/${m.ip ?? ""}/${mport}`;
-      if (members.has(id)) {
-        errors[`l${i}.m${j}.port`] = "lb.errors.memberTaken";
-      }
-      members.add(id);
-      return {
-        ...(m.vm && { vm: m.vm, mac: m.mac }),
-        ...(!m.vm && m.ip && { ip: m.ip.trim() }),
-        port: mport ?? 0,
-      };
-    });
+    if (row.http && row.rules.length > MAX_RULES) {
+      errors[`l${i}.rules`] = "lbProxy.errors.rules";
+    }
+    const out = checkMembers(row.members, `l${i}`, errors);
     return {
       protocol: row.protocol,
       port: port ?? 0,
       ...(out.length > 0 && { members: out }),
       ...(health && { health }),
+      ...(row.http && {
+        http: { rules: row.rules.map((r, k) => checkRule(r, `l${i}.r${k}`, errors)) },
+      }),
     };
   });
   return { errors, listeners };

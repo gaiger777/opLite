@@ -232,6 +232,11 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
               {t("vms.hardened")}
             </Badge>
           )}
+          {vm.spec.appliance && (
+            <Badge variant="outline" title={t("vms.lbProxyTitle")}>
+              {t("vms.lbProxy")}
+            </Badge>
+          )}
           {vm.spec.container && (
             <Badge
               variant="outline"

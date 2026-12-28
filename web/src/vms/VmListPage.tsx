@@ -208,6 +208,11 @@ export function VmListPage() {
               {t("vms.hardened")}
             </Badge>
           )}
+          {vm.spec.appliance && (
+            <Badge variant="outline" className="ml-2" title={t("vms.lbProxyTitle")}>
+              {t("vms.lbProxy")}
+            </Badge>
+          )}
           {vm.spec.container && (
             <Badge
               variant="outline"

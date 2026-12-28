@@ -22,6 +22,8 @@ import builderEn from "@/vmBuilder/i18n/en.json";
 import builderKo from "@/vmBuilder/i18n/ko.json";
 import exportsEn from "@/exports/i18n/en.json";
 import exportsKo from "@/exports/i18n/ko.json";
+import lbProxyEn from "@/lb/proxy/i18n/en.json";
+import lbProxyKo from "@/lb/proxy/i18n/ko.json";
 import vmwareEn from "@/vmware/i18n/en.json";
 import vmwareKo from "@/vmware/i18n/ko.json";
 import migrateEn from "@/migrate/i18n/en.json";
@@ -119,6 +121,8 @@ it("has the same keys in every language", () => {
   // VMware 이전(`vmware/strings.ts`)과 VM 내보내기(`exports/strings.ts`) 문구도(계획 72)
   expect(keys(vmwareKo).sort()).toEqual(keys(vmwareEn).sort());
   expect(keys(exportsKo).sort()).toEqual(keys(exportsEn).sort());
+  // 부하 분산 프록시(`lb/proxy/strings.ts`) 문구도(계획 178-2)
+  expect(keys(lbProxyKo).sort()).toEqual(keys(lbProxyEn).sort());
   expect(Object.keys(vmwareEn)).toEqual(["vmware"]);
   expect(Object.keys(exportsEn)).toEqual(["vmExports"]);
   expect(Object.keys(en)).not.toContain("vmware");

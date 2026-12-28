@@ -1472,8 +1472,8 @@ orbivisorctl lb list                                      # NAME NETWORK VIP EXT
   `sdn_gateway_unavailable`이 뜬다. 바깥 VIP는 폴더 할당량 `floating_ips`를 하나 쓴다.
 - **자동 확장.** 멤버 VM이 바쁘면 고른 VM을 복제해 붙이고, 한가하면 그 복제만 떼고 지운다 — [자동 확장](#자동-확장).
 - **다른 기능과.** 같은 멤버 NIC에 유동 IP를 붙여도 된다. 멤버 VM이 라이브 마이그레이션하면 검사 chassis가 따라간다. LB는 VM 복제·
-  템플릿·원격 복제를 따라가지 않는다(멤버는 MAC으로 가리키고 복제본은 새 MAC). L7(HTTP 규칙·TLS 종료)이 필요하면 LB 뒤에 HAProxy VM을
-  둔다.
+  템플릿·원격 복제를 따라가지 않는다(멤버는 MAC으로 가리키고 복제본은 새 MAC). 호스트·경로로 나누는 HTTP 규칙은 [프록시로 나누기](#프록시로-나누기)에
+  있다. TLS를 푸는 일은 아직 하지 않는다.
 - **API.** `GET|POST /api/v1/load-balancers`, `GET|PATCH|DELETE /api/v1/load-balancers/{key}`(`PATCH`는 보낸 칸만, `listeners`는 통째로,
   `If-Match`). 보기 `LoadBalancerView`는 리소스에 `vip_state`·`external_state`(`ready | unrouted {reason}`)와 멤버마다 `address`·`health`
   (`online|offline|error|unchecked|missing`)·`warning`, `live_error`를 더한다(`?live=false`면 OVN을 읽지 않음). 감사 `lb create web-lb …`.
@@ -1525,6 +1525,42 @@ orbivisorctl lb get web-lb                                # 설정, 복제마다
   디스크에 자료를 쌓는 VM(데이터베이스)은 자료가 갈라진다. GPU·공유 디스크가 붙은 VM과 템플릿은 고를 수 없다.
 - 모든 노드가 기능 `lb-autoscale`을 알려야 한다(아니면 409 `cluster_upgrading`). 매니페스트의 `autoscale.source`는 VM 이름이고, 칸이 없으면
   지금 설정을 둔다(없애려면 `autoscale: null`).
+
+#### 프록시로 나누기
+
+보통은 노드의 SDN이 연결을 대상에게 바로 나눈다(L4). 호스트나 경로로 나누려면 **프록시**를 켠다(계획 178). 시스템이 디스크 없는 작은
+프록시 VM(HAProxy)을 2~4대 만들어 서로 다른 노드에 놓고, 모두 함께 VIP의 연결을 받는다. 화면은 부하 분산기 만들기·고치기의 **나누는
+방식** 칸이고, 상태와 프록시 VM은 서랍에 나온다.
+
+```bash
+orbivisorctl lb proxy set web-lb                                   # 켜기: 2대, 1 vCPU, 256 MiB
+orbivisorctl lb proxy set web-lb --count 3 --memory 512 --folder /infra
+orbivisorctl lb get web-lb                                         # "serving the VIP"가 되면 규칙을 더한다
+orbivisorctl lb rule add web-lb tcp/80 --host api.example.com --member api1@8080 --member api2@8080
+orbivisorctl lb rule add web-lb tcp/80 --path /static --member 10.20.0.30:80
+orbivisorctl lb health set web-lb tcp/80 --http-path /healthz      # 연결만 보지 않고 이 경로가 2xx·3xx인지
+orbivisorctl lb rule remove web-lb tcp/80 1
+orbivisorctl lb rule clear web-lb tcp/80                           # 규칙을 없애고 TCP로
+orbivisorctl lb proxy clear web-lb                                 # 끄기: 프록시 VM을 지움
+```
+
+- **쓰던 부하 분산기는 프록시를 먼저 켜고 규칙은 나중에 더한다.** 프록시가 모두 준비될 때까지 VIP는 전처럼 대상에게 바로 가지만, HTTP로
+  읽는 리스너는 그동안 연결을 거절한다. 규칙을 모르는 채로 엉뚱한 대상에게 보내지 않기 위해서다.
+- **규칙.** 리스너마다 32개까지. 위에서부터 보고 처음 맞는 규칙의 대상으로 보내고, 맞는 것이 없으면 리스너의 대상으로 간다. 호스트와
+  경로를 둘 다 적으면 둘 다 맞아야 한다. `*.example.com`은 그 아래 모든 이름이고, 경로 `/api`는 `/api`와 `/api/x`에 맞고 `/apix`에는 맞지
+  않는다. 규칙에 대상이 없으면 503으로 답한다.
+- **TCP만** 된다. UDP 리스너가 있으면 프록시를 켤 수 없다(400). HTTP로 읽지 않는 리스너는 TCP 그대로 나눈다.
+- **대상이 보는 주소는 프록시의 주소**다. HTTP로 읽는 리스너는 `X-Forwarded-For`로 클라이언트 주소를 알린다. 대상 NIC의 보안 그룹은 VIP
+  네트워크에서 오는 것을 받아야 한다. 막혀 있으면 경고를 단다.
+- **프록시 하나가 멈추면** 그 프록시를 지나던 연결은 끊긴다. 새 연결은 남은 프록시가 받고, 시스템이 그 자리를 다시 채운다. 크기를 바꾸면
+  한 대씩 새로 만들어 바꾼다.
+- **프록시 VM은 부하 분산기만 바꾼다.** 고른 폴더의 할당량을 쓴다. 보기와 켜진 채 옮기기는 되고, 전원·설정·콘솔·복제·백업·지우기는
+  막힌다(409 `managed_vm`).
+- **켜려면** 그 VM 폴더의 `vm.create`가 있어야 하고(울타리 토큰은 안 됨), 하드웨어 가상화(KVM)가 되고 강한 격리를 켤 수 있는 노드가 있어야
+  한다(아니면 409 `proxy_unavailable`). 모든 노드가 기능 `lb-proxy`를 알려야 한다.
+- **건강.** 대상은 프록시가 검사한다. 대상마다의 결과는 아직 화면에 나오지 않고 "프록시가 검사"로만 보인다.
+- **API·매니페스트.** 스펙의 `proxy`(`count`·`vcpus`·`memory_mib`·`folder`), 리스너의 `http.rules`, `health.http_path`. `PATCH`의
+  `proxy: null`은 끄기이고, HTTP를 쓰는 리스너가 남아 있으면 400이다. 매니페스트에 칸이 없으면 지금 설정을 둔다.
 
 #### 부하 분산 모니터링
 

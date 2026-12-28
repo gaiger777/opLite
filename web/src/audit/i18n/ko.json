@@ -405,7 +405,8 @@
     },
     "system": {
       "lb": {
-        "autoscale": "자동 확장 — 부하 분산기 {{key}}"
+        "autoscale": "자동 확장 — 부하 분산기 {{key}}",
+        "proxy": "프록시 VM — 부하 분산기 {{key}}"
       },
       "vm": {
         "logs": {

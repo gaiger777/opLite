@@ -11,7 +11,7 @@ import type { TFunction } from "i18next";
 
 import { api } from "@/api/client";
 import { useList } from "@/api/live";
-import type { Network, Vm } from "@/api/types";
+import type { Network, Node, Vm } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
@@ -31,6 +31,7 @@ import type { CreateParams } from "@/lib/createParam";
 import { type AutoscaleForm, autoscaleForm, checkAutoscale } from "@/lb/autoscale/autoscale";
 import { AutoscaleFields } from "@/lb/autoscale/AutoscaleFields";
 import {
+  allMembers,
   checkListeners,
   type LbProtocol,
   type ListenerRow,
@@ -38,14 +39,19 @@ import {
   listenerRows,
   type LoadBalancer,
   type MemberChoice,
+  type MemberRow,
   memberChoices,
   memberNetworks,
   MAX_LISTENERS,
+  MAX_RULES,
   newListener,
   refreshLbs,
+  type RuleRow,
   useLoadBalancers,
   vipNetworks,
 } from "@/lb/lb";
+import { checkProxy, type ProxyForm, proxyForm, proxySupport, sameProxy } from "@/lb/proxy/proxy";
+import { ProxyFields } from "@/lb/proxy/ProxyFields";
 import {
   DraftForm,
   folderPanel,
@@ -78,6 +84,8 @@ export interface LbForm {
   affinity: string;
   /** 자동 확장(만들 때만 — 만든 뒤에는 서랍의 칸). 끄면 null */
   autoscale: AutoscaleForm | null;
+  /** 프록시 VM으로 나누기(계획 178-2). SDN으로 바로 나누면 null */
+  proxy: ProxyForm | null;
   rows: ListenerRow[];
 }
 
@@ -93,6 +101,11 @@ export interface LbWorld {
   /** NIC의 VM에 `vm.config`가 있는지 */
   configures(vm: Vm): boolean;
   folders: FolderOptions;
+  /** 프록시를 켤 수 있는지 볼 노드(읽을 수 없으면 undefined) */
+  nodes: Node[] | undefined;
+  /** 프록시 VM을 둘 수 있는 VM 폴더와 첫 값 */
+  vmFolders: FolderOptions;
+  vmFolder: string;
 }
 
 type Ctx = CreateCtx<LbWorld>;
@@ -117,7 +130,7 @@ function externalChanged(v: LbForm, lb: LoadBalancer | null): boolean {
 
 /** 자동 확장이 복제할 수 있는 것: 고른 대상 VM(id, 이름). 볼 수 없는 VM은 뺀다. */
 function autoscaleSources(v: LbForm, vms: readonly Vm[]): [string, string][] {
-  const chosen = new Set(v.rows.flatMap((r) => r.members.map((m) => m.vm)));
+  const chosen = new Set(v.rows.flatMap((r) => allMembers(r).map((m) => m.vm)));
   return vms
     .filter((vm) => chosen.has(vm.id))
     .map((vm): [string, string] => [vm.id, vm.name])
@@ -126,7 +139,7 @@ function autoscaleSources(v: LbForm, vms: readonly Vm[]): [string, string][] {
 
 /** 대상에서 뺀 VM은 고르지 않은 것으로 본다. */
 function checkedAutoscale(v: LbForm, a: AutoscaleForm) {
-  const target = v.rows.some((r) => r.members.some((m) => m.vm === a.source));
+  const target = v.rows.some((r) => allMembers(r).some((m) => m.vm === a.source));
   return checkAutoscale(target ? a : { ...a, source: "" });
 }
 
@@ -153,7 +166,12 @@ export function lbErrors(v: LbForm, w: Pick<LbWorld, "lb" | "routed">): Record<s
   if (aff !== "" && !(/^\d+$/.test(aff) && Number(aff) >= 1 && Number(aff) <= 65535)) {
     found.affinity = "lb.errors.affinity";
   }
-  Object.assign(found, checkListeners(v.rows).errors);
+  Object.assign(found, checkListeners(v.rows, v.proxy !== null).errors);
+  if (v.proxy) {
+    for (const [key, msg] of Object.entries(checkProxy(v.proxy).errors)) {
+      found[`proxy.${key}`] = msg;
+    }
+  }
   if (!w.lb && v.autoscale) {
     for (const [key, msg] of Object.entries(checkedAutoscale(v, v.autoscale).errors)) {
       found[`autoscale.${key}`] = msg;
@@ -164,7 +182,8 @@ export function lbErrors(v: LbForm, w: Pick<LbWorld, "lb" | "routed">): Record<s
 
 /** 옛 서랍이 보내던 요청 그대로(만들기 `POST`, 고치기 바꾼 칸 `PATCH`) */
 export function lbRequest(v: LbForm, w: Pick<LbWorld, "lb" | "routed">): LbRequest {
-  const listeners = checkListeners(v.rows).listeners;
+  const listeners = checkListeners(v.rows, v.proxy !== null).listeners;
+  const proxy = v.proxy ? checkProxy(v.proxy).value : undefined;
   const aff = v.affinity.trim();
   const ext = externalOf(v, w);
   const externalSpec =
@@ -181,6 +200,7 @@ export function lbRequest(v: LbForm, w: Pick<LbWorld, "lb" | "routed">): LbReque
         ...(externalChanged(v, w.lb) && { external: externalSpec ?? null }),
         listeners,
         affinity_secs: aff === "" ? null : Number(aff),
+        ...(!sameProxy(proxy, w.lb.spec.proxy) && { proxy: proxy ?? null }),
       },
     };
   }
@@ -196,6 +216,7 @@ export function lbRequest(v: LbForm, w: Pick<LbWorld, "lb" | "routed">): LbReque
         ...(v.vip.trim() !== "" && { vip: v.vip.trim() }),
         ...(externalSpec && { external: externalSpec }),
         ...(aff !== "" && { affinity_secs: Number(aff) }),
+        ...(proxy && { proxy }),
         ...(v.autoscale && { autoscale: checkedAutoscale(v, v.autoscale).value }),
       },
     },
@@ -214,6 +235,7 @@ export function initialLb(w: Pick<LbWorld, "lbs" | "candidates">, folder: string
     externalIp: "",
     affinity: "",
     autoscale: null,
+    proxy: null,
     rows: [newListener()],
   };
 }
@@ -230,6 +252,7 @@ export function lbForm(lb: LoadBalancer): LbForm {
     externalIp: lb.spec.external?.ip ?? "",
     affinity: lb.spec.affinity_secs?.toString() ?? "",
     autoscale: lb.spec.autoscale ? autoscaleForm(lb.spec.autoscale) : null,
+    proxy: lb.spec.proxy ? proxyForm(lb.spec.proxy) : null,
     rows: listenerRows(lb.spec.listeners),
   };
 }
@@ -262,18 +285,22 @@ function choicesOf(v: LbForm, w: LbWorld): MemberChoice[] {
 /** 칸 열쇠 → 패널·칸 id */
 function place(edit: boolean) {
   return (key: string): { at: string; field?: string } => {
-    const m = /^l(\d+)\.(?:m(\d+)\.)?(\w+)$/.exec(key);
+    const m = /^l(\d+)\.(.+)$/.exec(key);
     if (m) {
-      const [, i, j, field] = m;
+      const [, i, rest] = m;
       return {
-        at: j !== undefined || field === "members" ? `targets-${i}` : `listener-${i}`,
-        field:
-          j !== undefined
-            ? `lb-l${i}-m${j}-${field}`
-            : field === "port"
-              ? `lb-l${i}-port`
-              : undefined,
+        at: /^(m\d|r\d|members|rules)/.test(rest!) ? `targets-${i}` : `listener-${i}`,
+        // 줄 전체의 오류는 들어갈 칸이 없다
+        field: /(^|\.)(members|rules|health)$/.test(rest!)
+          ? undefined
+          : `lb-${key.replaceAll(".", "-")}`,
       };
+    }
+    if (key === "proxy.rules") {
+      return { at: "proxy" };
+    }
+    if (key.startsWith("proxy.")) {
+      return { at: "proxy", field: `lb-proxy-${key.slice("proxy.".length)}` };
     }
     if (key.startsWith("autoscale.")) {
       return { at: "autoscale", field: `lb-autoscale-${key.slice("autoscale.".length)}` };
@@ -297,9 +324,10 @@ function place(edit: boolean) {
   };
 }
 
-/** 듣개는 VIP 망 아래에 한 줄씩(오른쪽 옆이 그 듣개의 대상 VM). 자동 확장, 바깥 VIP·출발지 고정은 그 아래 */
+/** 듣개는 VIP 망 아래에 한 줄씩(오른쪽 옆이 그 듣개의 대상 VM). 나누는 방식, 자동 확장, 바깥 VIP·출발지 고정은 그 아래 */
 const LISTENER_ROW = 3;
-const AUTOSCALE_ROW = LISTENER_ROW + MAX_LISTENERS + 1;
+const PROXY_ROW = LISTENER_ROW + MAX_LISTENERS + 1;
+const AUTOSCALE_ROW = PROXY_ROW + 1;
 const LAST_ROW = AUTOSCALE_ROW + 1;
 
 export function lbSpec(
@@ -330,7 +358,7 @@ export function lbSpec(
       at: { col: 2, row: LISTENER_ROW + i },
       wide: true,
       visible: (v) => i < v.rows.length,
-      filled: (v) => (v.rows[i]?.members.length ?? 0) > 0,
+      filled: (v) => i < v.rows.length && allMembers(v.rows[i]!).length > 0,
       summary: (v, ctx) => targetSummary(t, v.rows[i], ctx.world.vms),
       picker: (p) => <TargetPicker {...p} index={i} />,
     }),
@@ -442,6 +470,21 @@ export function lbSpec(
       },
       ...listenerPanels.flatMap((p, i) => [p, targetPanels[i]!]),
       ...addPanels,
+      {
+        id: "proxy",
+        title: t("lbProxy.title"),
+        at: { col: 1, row: PROXY_ROW, span: 2 },
+        wide: true,
+        summary: (v) =>
+          v.proxy
+            ? t("lbProxy.summary", {
+                n: v.proxy.count,
+                vcpus: v.proxy.vcpus,
+                memory: v.proxy.memory,
+              })
+            : t("lbProxy.sdn"),
+        picker: (p) => <ProxyPicker {...p} />,
+      },
       {
         id: "autoscale",
         title: t("lbAutoscale.title"),
@@ -586,19 +629,25 @@ function listenerSummary(t: TFunction, row: ListenerRow | undefined): string {
     return "";
   }
   const head = `${listenerName({ protocol: row.protocol, port: Number(row.port) || 0 }).toUpperCase()}`;
-  return [head, ...(row.health ? [t("lb.healthOn")] : [])].join(" · ");
+  return [head, ...(row.http ? ["HTTP"] : []), ...(row.health ? [t("lb.healthOn")] : [])].join(
+    " · ",
+  );
 }
 
 /** 대상 수와 이름:포트(볼 수 없는 VM은 MAC) */
 function targetSummary(t: TFunction, row: ListenerRow | undefined, vms: readonly Vm[]): string {
+  const rules =
+    row?.http && row.rules.length > 0
+      ? ` · ${t("lbProxy.ruleCount", { count: row.rules.length })}`
+      : "";
   if (!row || row.members.length === 0) {
-    return t("netCreate.lb.noMembers");
+    return `${t("netCreate.lb.noMembers")}${rules}`;
   }
   const names = row.members.map((m) => {
     const name = m.vm ? (vms.find((vm) => vm.id === m.vm)?.name ?? m.mac) : m.ip;
     return `${name || "?"}:${m.port}`;
   });
-  return `${t("netCreate.lb.members", { count: names.length })} · ${names.join(", ")}`;
+  return `${t("netCreate.lb.members", { count: names.length })} · ${names.join(", ")}${rules}`;
 }
 
 function autoscaleSummary(t: TFunction, v: LbForm, vms: readonly Vm[]): string {
@@ -612,6 +661,68 @@ function autoscaleSummary(t: TFunction, v: LbForm, vms: readonly Vm[]): string {
   ].join(t("lbAutoscale.or"));
   const vm = autoscaleSources(v, vms).find(([id]) => id === a.source)?.[1] ?? "?";
   return t("lbAutoscale.summary", { vm, max: a.max, metrics });
+}
+
+/** 나누는 방식: SDN(L4)이나 프록시 VM(HTTP 규칙) */
+function ProxyPicker(p: PickerProps<LbForm, LbWorld>) {
+  const { t } = useTranslation();
+  const { nodes, vmFolders, vmFolder } = p.ctx.world;
+  const support = proxySupport(nodes);
+  const blocked =
+    support === "old-nodes"
+      ? "lbProxy.oldNodes"
+      : support === "no-host"
+        ? "lbProxy.noHost"
+        : !vmFolders.root && vmFolders.inside.length === 0
+          ? "lbProxy.noFolder"
+          : null;
+  return (
+    <DraftForm p={p}>
+      {(d, set) => {
+        const errors = lbErrors(d, p.ctx.world);
+        return (
+          <div className="flex flex-col gap-3">
+            <p className="text-xs text-muted-foreground">{t("lbProxy.intro")}</p>
+            <div role="radiogroup" aria-label={t("lbProxy.title")} className="flex flex-col gap-3">
+              {(["sdn", "proxy"] as const).map((mode) => (
+                <div key={mode} className="flex flex-col gap-1">
+                  <Label className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name="lb-mode"
+                      className="accent-primary"
+                      checked={(d.proxy ? "proxy" : "sdn") === mode}
+                      disabled={mode === "proxy" && blocked !== null && !d.proxy}
+                      aria-describedby={`lb-mode-${mode}`}
+                      onChange={() =>
+                        set({ proxy: mode === "proxy" ? proxyForm(undefined, vmFolder) : null })
+                      }
+                    />
+                    {t(`lbProxy.${mode}`)}
+                  </Label>
+                  <p id={`lb-mode-${mode}`} className="pl-6 text-xs text-muted-foreground">
+                    {t(`lbProxy.${mode}Hint`)}
+                    {mode === "proxy" && blocked && ` ${t(blocked)}`}
+                  </p>
+                </div>
+              ))}
+            </div>
+            {errors["proxy.rules"] && (
+              <p className="text-xs text-destructive">{t(errors["proxy.rules"])}</p>
+            )}
+            {d.proxy && (
+              <ProxyFields
+                form={d.proxy}
+                set={(change) => set({ proxy: { ...d.proxy!, ...change } })}
+                errors={checkProxy(d.proxy).errors}
+                folders={vmFolders}
+              />
+            )}
+          </div>
+        );
+      }}
+    </DraftForm>
+  );
 }
 
 /** 자동 확장 켜기와 설정(만든 뒤에는 서랍의 "자동 확장" 칸). 복제할 VM은 고른 대상 VM 중 하나 */
@@ -811,6 +922,7 @@ function AddListener({ v, choose }: PickerProps<LbForm, LbWorld>) {
 /** 듣개 하나: 프로토콜·포트·건강 검사, 빼기 */
 function ListenerPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { index: number }) {
   const { t } = useTranslation();
+  const { lb } = p.ctx.world;
   return (
     <DraftForm p={p}>
       {(d, set) => {
@@ -821,7 +933,12 @@ function ListenerPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { ind
         return (
           <div className="flex flex-col gap-3">
             <div className="grid grid-cols-[auto_minmax(6rem,1fr)] items-start gap-2">
-              <Field id={`lb-l${i}-protocol`} label={t("lb.protocol")} help={t("help.lb.protocol")}>
+              <Field
+                id={`lb-l${i}-protocol`}
+                label={t("lb.protocol")}
+                error={errors[`l${i}.protocol`]}
+                help={t("help.lb.protocol")}
+              >
                 {(a11y) => (
                   <NativeSelect
                     id={`lb-l${i}-protocol`}
@@ -887,8 +1004,46 @@ function ListenerPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { ind
                     {t(errors[`l${i}.health`]!)}
                   </p>
                 )}
+                {(d.proxy || row.httpPath !== "") && (
+                  <div className="col-span-full">
+                    <Field
+                      id={`lb-l${i}-httpPath`}
+                      label={t("lbProxy.httpPath")}
+                      error={errors[`l${i}.httpPath`]}
+                      help={t("lbProxy.httpPathHint")}
+                    >
+                      {(a11y) => (
+                        <Input
+                          id={`lb-l${i}-httpPath`}
+                          placeholder="/healthz"
+                          value={row.httpPath}
+                          onChange={(e) => setRow({ httpPath: e.target.value })}
+                          {...a11y}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                )}
               </div>
             )}
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id={`lb-l${i}-http`}
+                  checked={row.http}
+                  disabled={!row.http && (!d.proxy || row.protocol !== "tcp")}
+                  aria-describedby={`lb-l${i}-http-hint`}
+                  onCheckedChange={(on) => setRow({ http: on === true })}
+                />
+                <Label htmlFor={`lb-l${i}-http`}>{t("lbProxy.http")}</Label>
+              </div>
+              <p id={`lb-l${i}-http-hint`} className="text-xs text-muted-foreground">
+                {t(d.proxy ? "lbProxy.httpHint" : "lbProxy.httpOnlyProxy")}
+              </p>
+              {row.http && lb && !lb.status.proxy?.serving && (
+                <p className="text-xs text-warning-fg">{t("lbProxy.httpFirst")}</p>
+              )}
+            </div>
             {d.rows.length > 1 && (
               <Button
                 type="button"
@@ -907,13 +1062,10 @@ function ListenerPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { ind
   );
 }
 
-/** 듣개 하나의 대상: VM NIC 여럿 고르기(닿는 것만, 막힌 것은 까닭)와 주소 */
+/** 듣개 하나의 대상과(HTTP로 읽으면) 규칙마다의 대상 */
 function TargetPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { index: number }) {
   const { t } = useTranslation();
   const choices = choicesOf(p.v, p.ctx.world);
-  const usable = choices.filter((c) => !c.reason);
-  const blocked = choices.filter((c) => c.reason);
-  const key = (vm?: string, mac?: string) => `${vm ?? ""}/${(mac ?? "").toLowerCase()}`;
   return (
     <DraftForm p={p}>
       {(d, set) => {
@@ -921,138 +1073,232 @@ function TargetPicker({ index: i, ...p }: PickerProps<LbForm, LbWorld> & { index
         const errors = lbErrors(d, p.ctx.world);
         const setRow = (patch: Partial<ListenerRow>) =>
           set({ rows: d.rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
-        // 고를 수 있는 NIC만 여럿 고르기에 — 숨은·막힌 VM의 멤버는 아래 줄에 그대로 남는다
-        const usableIds = new Set(usable.map((c) => key(c.vm.id, c.mac)));
-        const chosen = row.members
-          .filter((m) => m.vm && usableIds.has(key(m.vm, m.mac)))
-          .map((m) => key(m.vm, m.mac));
-        const label = (m: (typeof row.members)[number]) => {
-          const c = choices.find((x) => key(x.vm.id, x.mac) === key(m.vm, m.mac));
-          return c ? choiceLabel(t, c) : t("lb.nicMac", { mac: m.mac ?? "" });
-        };
+        const setRule = (k: number, patch: Partial<RuleRow>) =>
+          setRow({ rules: row.rules.map((r, j) => (j === k ? { ...r, ...patch } : r)) });
+        const common = { choices, errors, port: row.port, pickFirst: p.v.network === "" };
         return (
-          <div className="flex flex-col gap-2">
-            {usable.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                {t(p.v.network === "" ? "lb.pickNetworkFirst" : "lb.noUsableNic")}
-              </p>
-            ) : (
-              <>
-                <p className="text-xs text-muted-foreground">{t("help.lb.pickNic")}</p>
-                <MultiPick
-                  label={t("lb.addNicMember")}
-                  focus={false}
-                  items={usable.map((c) => ({
-                    id: key(c.vm.id, c.mac),
-                    label: choiceLabel(t, c),
-                  }))}
-                  value={chosen}
-                  onChange={(next) => {
-                    const kept = row.members.filter(
-                      (m) => !usableIds.has(key(m.vm, m.mac)) || next.includes(key(m.vm, m.mac)),
-                    );
-                    const added = next
-                      .filter((id) => !chosen.includes(id))
-                      .map((id) => {
-                        const c = usable.find((x) => key(x.vm.id, x.mac) === id)!;
-                        return { vm: c.vm.id, mac: c.mac, port: row.port };
-                      });
-                    setRow({ members: [...kept, ...added] });
-                  }}
-                />
-              </>
-            )}
-            {blocked.length > 0 && (
-              <ul className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-                {blocked.map((c) => (
-                  <li key={`${c.vm.id}/${c.mac}/${c.index}`}>
-                    {t("lb.blockedNic", {
-                      nic: choiceLabel(t, c),
-                      reason: t(c.reason!.key, c.reason!.values),
-                    })}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {row.members.length === 0 && (
-              <p className="text-xs text-muted-foreground">{t("lb.noMembersReject")}</p>
-            )}
-            {errors[`l${i}.members`] && (
-              <p className="text-xs text-destructive">{t(errors[`l${i}.members`]!)}</p>
-            )}
-            {row.members.map((m, j) => (
-              <div key={j} className="grid grid-cols-[1fr_5.5rem_auto] items-end gap-2">
-                {m.vm ? (
-                  <p className="pb-2 text-sm break-words">{label(m)}</p>
-                ) : (
-                  <Field
-                    id={`lb-l${i}-m${j}-ip`}
-                    label={t("lb.address")}
-                    error={errors[`l${i}.m${j}.ip`]}
-                    help={t("help.lb.memberIp")}
-                  >
-                    {(a11y) => (
-                      <Input
-                        id={`lb-l${i}-m${j}-ip`}
-                        value={m.ip ?? ""}
-                        onChange={(e) =>
-                          setRow({
-                            members: row.members.map((x, k) =>
-                              k === j ? { ...x, ip: e.target.value } : x,
-                            ),
-                          })
-                        }
-                        {...a11y}
-                      />
-                    )}
-                  </Field>
-                )}
-                <Field
-                  id={`lb-l${i}-m${j}-port`}
-                  label={t("lb.port")}
-                  error={errors[`l${i}.m${j}.port`]}
-                  help={t("help.lb.memberPort")}
-                >
-                  {(a11y) => (
-                    <Input
-                      id={`lb-l${i}-m${j}-port`}
-                      inputMode="numeric"
-                      value={m.port}
-                      onChange={(e) =>
-                        setRow({
-                          members: row.members.map((x, k) =>
-                            k === j ? { ...x, port: e.target.value } : x,
-                          ),
-                        })
-                      }
-                      {...a11y}
+          <div className="flex flex-col gap-4">
+            <MembersEditor
+              {...common}
+              at={`l${i}`}
+              members={row.members}
+              setMembers={(members) => setRow({ members })}
+              empty="lb.noMembersReject"
+            />
+            {row.http && (
+              <section className="flex flex-col gap-3" aria-label={t("lbProxy.rules")}>
+                <h3 className="text-sm font-medium">{t("lbProxy.rules")}</h3>
+                <p className="text-xs text-muted-foreground">{t("lbProxy.rulesHint")}</p>
+                {row.rules.map((rule, k) => (
+                  <fieldset key={k} className="flex flex-col gap-3 rounded-lg border p-3">
+                    <legend className="px-1 text-sm font-medium">
+                      {t("lbProxy.ruleN", { n: k + 1 })}
+                    </legend>
+                    {(["hosts", "path"] as const).map((field) => (
+                      <Field
+                        key={field}
+                        id={`lb-l${i}-r${k}-${field}`}
+                        label={t(`lbProxy.${field}`)}
+                        error={errors[`l${i}.r${k}.${field}`]}
+                        help={t(`lbProxy.${field}Hint`)}
+                      >
+                        {(a11y) => (
+                          <Input
+                            id={`lb-l${i}-r${k}-${field}`}
+                            placeholder={field === "hosts" ? "www.example.com" : "/api"}
+                            value={rule[field]}
+                            onChange={(e) => setRule(k, { [field]: e.target.value })}
+                            {...a11y}
+                          />
+                        )}
+                      </Field>
+                    ))}
+                    <MembersEditor
+                      {...common}
+                      at={`l${i}.r${k}`}
+                      members={rule.members}
+                      setMembers={(members) => setRule(k, { members })}
+                      empty="lbProxy.noRuleMembers"
                     />
-                  )}
-                </Field>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("lb.removeMember", { n: j + 1 })}
-                  onClick={() => setRow({ members: row.members.filter((_, k) => k !== j) })}
-                >
-                  <X />
-                </Button>
-              </div>
-            ))}
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="self-start"
-              onClick={() => setRow({ members: [...row.members, { ip: "", port: row.port }] })}
-            >
-              {t("lb.addAddressMember")}
-            </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="self-start"
+                      onClick={() => setRow({ rules: row.rules.filter((_, j) => j !== k) })}
+                    >
+                      {t("lbProxy.removeRule", { n: k + 1 })}
+                    </Button>
+                  </fieldset>
+                ))}
+                {row.rules.length < MAX_RULES && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="self-start"
+                    onClick={() =>
+                      setRow({ rules: [...row.rules, { hosts: "", path: "", members: [] }] })
+                    }
+                  >
+                    {t("lbProxy.addRule")}
+                  </Button>
+                )}
+              </section>
+            )}
           </div>
         );
       }}
     </DraftForm>
+  );
+}
+
+/** 대상 고르기: VM NIC 여럿 고르기(닿는 것만, 막힌 것은 까닭)와 주소. `at`은 오류 열쇠의 앞(`l0`·`l0.r1`) */
+function MembersEditor({
+  at,
+  members,
+  setMembers,
+  choices,
+  errors,
+  port,
+  pickFirst,
+  empty,
+}: {
+  at: string;
+  members: MemberRow[];
+  setMembers(members: MemberRow[]): void;
+  choices: MemberChoice[];
+  errors: Record<string, string>;
+  /** 새 대상의 첫 포트 */
+  port: string;
+  pickFirst: boolean;
+  /** 대상이 없을 때의 글(번역 키) */
+  empty: string;
+}) {
+  const { t } = useTranslation();
+  const id = `lb-${at.replaceAll(".", "-")}`;
+  const key = (vm?: string, mac?: string) => `${vm ?? ""}/${(mac ?? "").toLowerCase()}`;
+  const usable = choices.filter((c) => !c.reason);
+  const blocked = choices.filter((c) => c.reason);
+  // 고를 수 있는 NIC만 여럿 고르기에 — 숨은·막힌 VM의 멤버는 아래 줄에 그대로 남는다
+  const usableIds = new Set(usable.map((c) => key(c.vm.id, c.mac)));
+  const chosen = members
+    .filter((m) => m.vm && usableIds.has(key(m.vm, m.mac)))
+    .map((m) => key(m.vm, m.mac));
+  const label = (m: MemberRow) => {
+    const c = choices.find((x) => key(x.vm.id, x.mac) === key(m.vm, m.mac));
+    return c ? choiceLabel(t, c) : t("lb.nicMac", { mac: m.mac ?? "" });
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      {usable.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          {t(pickFirst ? "lb.pickNetworkFirst" : "lb.noUsableNic")}
+        </p>
+      ) : (
+        <>
+          <p className="text-xs text-muted-foreground">{t("help.lb.pickNic")}</p>
+          <MultiPick
+            label={t("lb.addNicMember")}
+            focus={false}
+            items={usable.map((c) => ({
+              id: key(c.vm.id, c.mac),
+              label: choiceLabel(t, c),
+            }))}
+            value={chosen}
+            onChange={(next) => {
+              const kept = members.filter(
+                (m) => !usableIds.has(key(m.vm, m.mac)) || next.includes(key(m.vm, m.mac)),
+              );
+              const added = next
+                .filter((id) => !chosen.includes(id))
+                .map((id) => {
+                  const c = usable.find((x) => key(x.vm.id, x.mac) === id)!;
+                  return { vm: c.vm.id, mac: c.mac, port };
+                });
+              setMembers([...kept, ...added]);
+            }}
+          />
+        </>
+      )}
+      {blocked.length > 0 && (
+        <ul className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+          {blocked.map((c) => (
+            <li key={`${c.vm.id}/${c.mac}/${c.index}`}>
+              {t("lb.blockedNic", {
+                nic: choiceLabel(t, c),
+                reason: t(c.reason!.key, c.reason!.values),
+              })}
+            </li>
+          ))}
+        </ul>
+      )}
+      {members.length === 0 && <p className="text-xs text-muted-foreground">{t(empty)}</p>}
+      {errors[`${at}.members`] && (
+        <p className="text-xs text-destructive">{t(errors[`${at}.members`]!)}</p>
+      )}
+      {members.map((m, j) => (
+        <div key={j} className="grid grid-cols-[1fr_5.5rem_auto] items-end gap-2">
+          {m.vm ? (
+            <p className="pb-2 text-sm break-words">{label(m)}</p>
+          ) : (
+            <Field
+              id={`${id}-m${j}-ip`}
+              label={t("lb.address")}
+              error={errors[`${at}.m${j}.ip`]}
+              help={t("help.lb.memberIp")}
+            >
+              {(a11y) => (
+                <Input
+                  id={`${id}-m${j}-ip`}
+                  value={m.ip ?? ""}
+                  onChange={(e) =>
+                    setMembers(members.map((x, k) => (k === j ? { ...x, ip: e.target.value } : x)))
+                  }
+                  {...a11y}
+                />
+              )}
+            </Field>
+          )}
+          <Field
+            id={`${id}-m${j}-port`}
+            label={t("lb.port")}
+            error={errors[`${at}.m${j}.port`]}
+            help={t("help.lb.memberPort")}
+          >
+            {(a11y) => (
+              <Input
+                id={`${id}-m${j}-port`}
+                inputMode="numeric"
+                value={m.port}
+                onChange={(e) =>
+                  setMembers(members.map((x, k) => (k === j ? { ...x, port: e.target.value } : x)))
+                }
+                {...a11y}
+              />
+            )}
+          </Field>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={t("lb.removeMember", { n: j + 1 })}
+            onClick={() => setMembers(members.filter((_, k) => k !== j))}
+          >
+            <X />
+          </Button>
+        </div>
+      ))}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="self-start"
+        onClick={() => setMembers([...members, { ip: "", port }])}
+      >
+        {t("lb.addAddressMember")}
+      </Button>
+    </div>
   );
 }
 
@@ -1070,7 +1316,9 @@ export function LbCreate({
   const perms = usePermissions();
   const queryClient = useQueryClient();
   const folder = useNewFolder("network", "network.config");
+  const vmFolder = useNewFolder("vm", "vm.create");
   const folders = useList("folder");
+  const nodes = useList("node");
   const networks = useList("network");
   const vms = useList("vm");
   const routed = useRouted();
@@ -1080,6 +1328,7 @@ export function LbCreate({
     settled(folders) &&
     settled(networks) &&
     settled(vms) &&
+    settled(nodes) &&
     settled(routed) &&
     lbs.data !== undefined;
   const world: LbWorld = {
@@ -1093,6 +1342,9 @@ export function LbCreate({
     vms: vms.data ?? [],
     configures: (vm) => perms.has("vm.config", objectTarget("vm", vm)),
     folders: folder.options,
+    nodes: nodes.data,
+    vmFolders: vmFolder.options,
+    vmFolder: vmFolder.value,
   };
   const ctx: Ctx = { world, perms, folder: folder.value, ready };
   const { from, preset, draft } = start;

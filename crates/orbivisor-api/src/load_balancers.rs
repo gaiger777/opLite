@@ -489,6 +489,20 @@ fn member_warnings(
         LbProtocol::Udp => Protocol::Udp,
     };
     let mut out = Vec::new();
+    // 프록시(계획 178-2)를 거치면 멤버로 오는 것은 연결도 검사도 프록시의 주소에서 온다. 프록시는 VIP와 같은 풀에서 주소를
+    // 받으므로 VIP로 대신 본다.
+    if spec.proxy.is_some() {
+        if spec
+            .vip
+            .is_some_and(|v| !policy.admits_in(proto, m.port, IpAddr::V4(v), &members))
+        {
+            out.push(format!(
+                "the security groups of the member NIC {mac} do not admit {}/{} from the proxies on network {:?}",
+                l.protocol, m.port, spec.network
+            ));
+        }
+        return out;
+    }
     // 클라이언트: 이 포트를 받는 `in accept` 규칙의 출발 범위(없으면 아무 주소, 원격 그룹이면 그 구성원 주소) 가운데
     // 하나라도 받는지
     let candidates: Vec<IpAddr> = policy
@@ -593,6 +607,10 @@ pub enum MemberHealth {
 pub struct LbMemberView {
     /// 리스너 `tcp/80`
     pub listener: String,
+    /// HTTP 규칙의 멤버면 그 리스너의 몇째 규칙인지(1부터, 계획 178-2). 없으면 리스너의 멤버
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, default)]
+    pub rule: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false, default)]
     pub vm: Option<Uuid>,
@@ -785,10 +803,13 @@ fn lb_view(
     });
     let mut members = Vec::new();
     for l in &spec.listeners {
-        for m in l.all_members() {
+        let rules = l.http.iter().flat_map(|h| &h.rules).zip(1u32..);
+        let ruled = rules.flat_map(|(r, n)| r.members.iter().map(move |m| (Some(n), m)));
+        for (rule, m) in l.members.iter().map(|m| (None, m)).chain(ruled) {
             let vm = m.vm.and_then(|id| world.vms.iter().find(|v| v.id == id));
             let mut view = LbMemberView {
                 listener: format!("{}/{}", l.protocol, l.port),
+                rule,
                 vm: m.vm,
                 vm_name: vm.filter(|v| sees_vm(v)).map(|v| v.name.clone()),
                 mac: m.mac,

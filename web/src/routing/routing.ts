@@ -290,6 +290,11 @@ const SERVER_TEXTS: readonly [RegExp, string, readonly string[]][] = [
     ["mac", "listener"],
   ],
   [
+    /^the security groups of the member NIC (\S+) do not admit (\S+) from the proxies on network "(.+)"$/,
+    "routing.server.lbProxies",
+    ["mac", "listener", "network"],
+  ],
+  [
     /^the security groups of the member NIC (\S+) block health checks from (\S+) to (\S+)$/,
     "routing.server.lbHealth",
     ["mac", "source", "listener"],

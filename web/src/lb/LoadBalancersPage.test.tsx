@@ -645,3 +645,193 @@ it("shows NIC members of VMs the user can't read without their details (server r
   expect(within(table).getByText("A VM you can't see")).toBeVisible();
   expect(within(table).queryAllByRole("cell", { name: "Address" })).toHaveLength(0);
 });
+
+/** 프록시를 켤 수 있는 노드 */
+const PROXY_NODE = {
+  ...N1,
+  status: {
+    ...N1.status,
+    features: [...(N1.status.features ?? []), "lb-proxy"],
+    containers: { ready: true, isolation: { ready: true } },
+  },
+};
+
+/** 프록시와 HTTP 규칙, 검사할 경로가 있는 부하 분산기 */
+const HTTP_LB = {
+  ...lbView(
+    "http-lb",
+    {
+      network: "t1",
+      vip: "10.10.0.51",
+      proxy: { count: 2, vcpus: 1, memory_mib: 256 },
+      listeners: [
+        {
+          protocol: "tcp",
+          port: 80,
+          members: [{ ip: "10.10.0.9", port: 8080 }],
+          health: { interval_secs: 5, timeout_secs: 3, rise: 2, fall: 3, http_path: "/ok" },
+          http: {
+            rules: [
+              {
+                hosts: ["a.test", "*.b.test"],
+                path_prefix: "/api",
+                members: [{ vm: WEB.id, mac: "52:54:00:00:00:01", port: 9000 }],
+              },
+            ],
+          },
+        },
+      ],
+    },
+    {
+      members: [
+        { listener: "tcp/80", ip: "10.10.0.9", port: 8080, health: "unchecked" },
+        {
+          listener: "tcp/80",
+          rule: 1,
+          vm: WEB.id,
+          vm_name: "web",
+          mac: "52:54:00:00:00:01",
+          ip: "10.10.0.2",
+          port: 9000,
+          health: "unchecked",
+        },
+      ],
+    },
+  ),
+  status: {
+    proxy: {
+      serving: true,
+      failures: 0,
+      retry_at: 0,
+      vms: [{ vm: API.id, mac: "52:54:00:00:00:02", phase: "in-service", since: 1_790_000_000 }],
+    },
+  },
+};
+
+it("creates a load balancer with proxies and HTTP rules (plan 178-2)", async () => {
+  mockLists({ node: [PROXY_NODE], network: [EXT, T1, T2], vm: [WEB, API] });
+  ready([]);
+  const sent: { spec: Record<string, unknown> }[] = [];
+  server.use(
+    http.post(apiUrl("/load-balancers"), async ({ request }) => {
+      const body = (await request.json()) as { name: string; spec: Record<string, unknown> };
+      sent.push(body);
+      return HttpResponse.json(
+        { id: "019a0f3c-0000-7000-800c-00000000000e", revision: 1, status: {}, ...body },
+        { status: 201 },
+      );
+    }),
+  );
+  const user = userEvent.setup();
+  const { container } = renderPage(<LoadBalancersPage />);
+  await user.click(await screen.findByRole("button", { name: "Create a load balancer" }));
+  await screen.findByRole("dialog", { name: "Create a load balancer" });
+  // SDN으로 나누면 HTTP로 읽을 수 없다
+  let listener = await openPanel(user, "Listener 1");
+  expect(within(listener).getByRole("checkbox", { name: "Read as HTTP" })).toBeDisabled();
+  await user.keyboard("{Escape}");
+
+  const mode = await openPanel(user, "How it spreads traffic");
+  await user.click(within(mode).getByRole("radio", { name: "Proxies" }));
+  await user.clear(within(mode).getByRole("textbox", { name: "Proxies" }));
+  await user.type(within(mode).getByRole("textbox", { name: "Proxies" }), "5");
+  expect(within(mode).getByText("Use 2 to 4.")).toBeVisible();
+  await user.clear(within(mode).getByRole("textbox", { name: "Proxies" }));
+  await user.type(within(mode).getByRole("textbox", { name: "Proxies" }), "3");
+  await expectNoAxeViolations(container);
+  await apply(user, mode);
+  expect(
+    screen.getByRole("button", {
+      name: "How it spreads traffic: 3 proxies · 1 vCPU · 256 MiB",
+    }),
+  ).toBeVisible();
+
+  listener = await openPanel(user, "Listener 1");
+  await user.click(within(listener).getByRole("checkbox", { name: "Read as HTTP" }));
+  await fillIn(user, "Path to check (optional)", "/healthz", listener);
+  await apply(user, listener);
+
+  const targets = await openPanel(user, "Member VMs");
+  await user.click(within(targets).getByRole("button", { name: "Add a rule" }));
+  const rule = within(targets).getByRole("group", { name: "Rule 1" });
+  expect(within(rule).getByText("Give a host or a path.")).toBeVisible();
+  await fillIn(user, "Hosts", "bad host_name", rule);
+  expect(within(rule).getByText(/^Use a host name/)).toBeVisible();
+  await fillIn(user, "Hosts", "www.a.test, *.b.test", rule);
+  await fillIn(user, "Path", "/api", rule);
+  await choose(user, rule, "web #1");
+  await expectNoAxeViolations(container);
+  await apply(user, targets);
+  await create(user);
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]!.spec).toEqual({
+    network: "t1",
+    proxy: { count: 3, vcpus: 1, memory_mib: 256 },
+    listeners: [
+      {
+        protocol: "tcp",
+        port: 80,
+        health: { interval_secs: 5, timeout_secs: 3, rise: 2, fall: 3, http_path: "/healthz" },
+        http: {
+          rules: [
+            {
+              hosts: ["www.a.test", "*.b.test"],
+              path_prefix: "/api",
+              members: [{ vm: WEB.id, mac: "52:54:00:00:00:01", port: 80 }],
+            },
+          ],
+        },
+      },
+    ],
+  });
+});
+
+it("says why proxies can't be chosen", async () => {
+  mockLists({ node: [N1], network: [EXT, T1, T2], vm: [WEB, API] });
+  ready([]);
+  const user = userEvent.setup();
+  renderPage(<LoadBalancersPage />);
+  await user.click(await screen.findByRole("button", { name: "Create a load balancer" }));
+  await screen.findByRole("dialog", { name: "Create a load balancer" });
+  const mode = await openPanel(user, "How it spreads traffic");
+  expect(within(mode).getByRole("radio", { name: "Proxies" })).toBeDisabled();
+  expect(within(mode).getByText(/Available once every node runs this version/)).toBeVisible();
+});
+
+it("shows proxies and rules, and keeps the rules when something else is edited", async () => {
+  mockLists({ node: [PROXY_NODE], network: [EXT, T1, T2], vm: [WEB, API] });
+  ready([HTTP_LB]);
+  const bodies: Record<string, unknown>[] = [];
+  server.use(
+    http.patch(apiUrl(`/load-balancers/${HTTP_LB.id}`), async ({ request }) => {
+      bodies.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json({ ...HTTP_LB, revision: 10 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<LoadBalancersPage />);
+  await user.click(await screen.findByRole("button", { name: "Open load balancer http-lb" }));
+  const sheet = await screen.findByRole("dialog", { name: "Load balancer http-lb" });
+  const rule = await within(sheet).findByRole("region", { name: "Rule 1 a.test, *.b.test /api" });
+  expect(within(rule).getByRole("link", { name: "web" })).toBeVisible();
+  expect(within(rule).getByText("checked by proxies")).toBeVisible();
+  const proxies = await within(sheet).findByRole("table", { name: "Proxy VMs" });
+  expect(await within(proxies).findByRole("link", { name: "api" })).toBeVisible();
+
+  await user.click(within(sheet).getByRole("button", { name: "Edit" }));
+  await screen.findByRole("dialog", { name: "Edit load balancer http-lb" });
+  const description = await openPanel(user, "Description (optional)");
+  await user.type(within(description).getByLabelText("Description (optional)"), "x");
+  await apply(user, description);
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0]!.listeners).toEqual(HTTP_LB.spec.listeners);
+  expect(bodies[0]).not.toHaveProperty("proxy");
+
+  // 규칙이 있는데 SDN으로 바꾸면 규칙을 몰래 버리지 않고 막는다
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  await screen.findByRole("dialog", { name: "Edit load balancer http-lb" });
+  const mode = await openPanel(user, "How it spreads traffic");
+  await user.click(within(mode).getByRole("radio", { name: "SDN" }));
+  expect(within(mode).getByText(/^A listener uses HTTP/)).toBeVisible();
+});

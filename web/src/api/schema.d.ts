@@ -21485,6 +21485,11 @@ export interface components {
             port: number;
             /** @description `missing`의 까닭 */
             reason?: string;
+            /**
+             * Format: int32
+             * @description HTTP 규칙의 멤버면 그 리스너의 몇째 규칙인지(1부터, 계획 178-2). 없으면 리스너의 멤버
+             */
+            rule?: number;
             /** Format: uuid */
             vm?: string;
             /** @description VM 이름(부른 사용자가 읽을 수 있을 때만) */
