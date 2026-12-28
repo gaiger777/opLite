@@ -400,6 +400,36 @@ async fn two_nodes_keep_one_central() {
     );
 }
 
+/// 하나뿐인 중앙이 꺼지면 남은 노드에 새로 세우는 Task를 만든다(계획 186). 그새 돌아왔으면 만들지 않는다.
+#[tokio::test]
+async fn a_dead_sole_central_is_rebuilt_on_the_other_node() {
+    let mut rig = Rig::start().await;
+    let me = rig.env.node;
+    let n2 = rig.add_node("n2", 2).await;
+    rig.report(me, false).await;
+    rig.report(n2, true).await;
+    rig.create_sdn(SdnAuto::default(), ready_status(&[(n2, "10.0.0.2")]))
+        .await;
+    rig.node_status(n2, |s| s.online = false).await;
+    rig.tick(NOW).await;
+    assert!(rig.tasks().is_empty());
+    rig.tick(NOW + 1801).await;
+    let t = rig.tasks().remove(0);
+    assert_eq!(
+        (t.spec.op.clone(), t.spec.node),
+        (TaskOp::SdnCentralRebuild, me)
+    );
+    assert_eq!(rig.sdn().status.pending.unwrap().task, t.id);
+    assert_eq!(
+        rig.sdn().status.auto.unwrap().last_action.as_deref(),
+        Some("rebuilding the OVN central on node1 (attempt 1)")
+    );
+    rig.finish(&t, None).await;
+    rig.node_status(n2, |s| s.online = true).await;
+    rig.tick(NOW + 1900).await;
+    assert!(rig.tasks().is_empty());
+}
+
 /// 실패는 물러서고(일시) 멈춘다(영구). 멈춘 노드는 모양이 바뀌면 다시, 손 `POST /sdn/chassis`는 기록을 지우고 곧바로
 /// Task. 새 관리자(리더 바뀜)도 `next_at`을 이어 간다.
 #[tokio::test]

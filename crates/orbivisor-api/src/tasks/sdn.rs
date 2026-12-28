@@ -75,6 +75,7 @@ pub(super) async fn perform(ctx: &Ctx, task: &Task) -> Result<Option<String>, St
         TaskOp::SdnCentralAdd => run.add_central().await,
         TaskOp::SdnCentralRemove => run.remove_central().await,
         TaskOp::SdnCentralKick { node, address } => run.kick(*node, *address).await,
+        TaskOp::SdnCentralRebuild => run.rebuild_central().await,
         TaskOp::SdnChassisInstall => run.install_chassis().await,
         op => Err(format!("{op:?} is not an SDN task")),
     }
@@ -1280,6 +1281,116 @@ impl Run<'_> {
             changed
         })
         .await
+    }
+
+    /// `sdn-central-rebuild`(계획 186): 죽은 하나뿐인 중앙 대신 이 노드에 새 NB·SB 클러스터를 세운다. 다 서고 옛 중앙이 여전히
+    /// 꺼져 있을 때만 중앙 목록·클러스터 id를 한 번에 바꾸고 `filling`을 세운다 — 리더 OvnSync가 NB를 채운 뒤 노드들이 옮겨
+    /// 온다. 실패하면 만든 것을 치워 앞 상태 그대로다.
+    async fn rebuild_central(&self) -> Result<Option<String>, String> {
+        self.require_slot()?;
+        let old = match self.status().centrals.as_slice() {
+            [c] if c.node == self.me.id => return Ok(None),
+            [c] => c.clone(),
+            _ => return Err("SDN (OVN) has more than one central; use its quorum".into()),
+        };
+        self.encap_ip()?;
+        let address = self.central_address(None)?;
+        self.still_down(&old).await?;
+        // 앞 시도가 치우지 못하고 멈췄으면 그 DB는 아무도 쓰지 않는다(중앙 목록에 없다).
+        self.retire_unlisted().await?;
+        let warnings = self.check(true).await?;
+        self.install(true).await?;
+        self.write_tls(true).await?;
+        if let Err(e) = self.replace_central(&old, address).await {
+            return Err(match self.retire_unlisted().await {
+                Ok(()) => e,
+                Err(why) => format!("{e}; cannot remove the unused OVN databases: {why}"),
+            });
+        }
+        Ok(join_warnings(warnings))
+    }
+
+    /// 새 NB·SB를 세우고 중앙을 `old`에서 이 노드로 바꾼다.
+    async fn replace_central(&self, old: &SdnCentral, address: IpAddr) -> Result<(), String> {
+        self.stage("creating-cluster").await;
+        let mut cids = Vec::new();
+        for db in Db::ALL {
+            let cid = self
+                .host
+                .create_cluster(db, address)
+                .await
+                .map_err(|e| e.to_string())?;
+            self.host.commit_db(db).map_err(|e| e.to_string())?;
+            cids.push(cid);
+        }
+        self.start(address, &[address]).await?;
+        self.stage("waiting-for-leader").await;
+        for db in Db::ALL {
+            self.host.wait_leader(db).await.map_err(|e| e.to_string())?;
+        }
+        self.still_down(old).await?;
+        let me = self.me.id;
+        let lockdown = self.sdn.spec.lockdown;
+        let mut replaced = false;
+        update_sdn(&self.ctx.cluster, |s| {
+            replaced = s.centrals.as_slice() == std::slice::from_ref(old)
+                && s.pending.as_ref().is_some_and(|p| p.task == self.task);
+            if !replaced {
+                return false;
+            }
+            s.centrals = vec![SdnCentral { node: me, address }];
+            (s.nb_cid, s.sb_cid) = (cids[0], cids[1]);
+            s.filling = true;
+            unmark_locked(s, old.node);
+            if lockdown {
+                mark_locked(s, me);
+            }
+            true
+        })
+        .await?;
+        if !replaced {
+            return Err("the OVN centrals changed while this task ran".into());
+        }
+        Ok(())
+    }
+
+    /// 옛 중앙 `old`가 여전히 꺼져 있고 그 SB가 답하지 않는지 본다. 답하면 데몬만 멈춘 것이라 새로 세우면 SDN이 둘로 갈린다.
+    async fn still_down(&self, old: &SdnCentral) -> Result<(), String> {
+        let node = self
+            .ctx
+            .cluster
+            .get::<NodeSpec>(old.node)
+            .map_err(|e| e.to_string())?;
+        let answers = async {
+            let at = (old.address, Db::Sb.port());
+            let connect = tokio::net::TcpStream::connect(at);
+            let limit = Duration::from_secs(3);
+            matches!(tokio::time::timeout(limit, connect).await, Ok(Ok(_)))
+        };
+        if node.is_some_and(|n| n.status.online) || answers.await {
+            return Err(format!(
+                "the OVN central at {} is still running; not replacing it",
+                old.address
+            ));
+        }
+        Ok(())
+    }
+
+    /// 중앙 목록에 없는 이 노드의 NB·SB를 멈추고 이름만 바꾼다(없으면 아무것도 하지 않는다).
+    async fn retire_unlisted(&self) -> Result<(), String> {
+        if !Db::ALL
+            .iter()
+            .any(|db| self.host.paths().db_file(*db).exists())
+        {
+            return Ok(());
+        }
+        self.host.stop_central().await.map_err(|e| e.to_string())?;
+        let kept = self
+            .host
+            .retire_dbs(unix_now())
+            .map_err(|e| e.to_string())?;
+        tracing::info!(files = ?kept, "kept the unused OVN databases of this node");
+        Ok(())
     }
 
     /// `leaving-cluster`·`stopping`: 이 노드의 NB·SB가 클러스터를 떠나고(떠나지 못하면 단위를 멈추지 않고 실패 —

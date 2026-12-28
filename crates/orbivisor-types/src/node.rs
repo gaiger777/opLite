@@ -1096,6 +1096,7 @@ pub const FEATURES: &[&str] = &[
     LB_TLS,
     WIRE_ENCRYPTION,
     PORT_MIRROR,
+    SDN_FAILOVER,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1492,6 +1493,10 @@ pub const WIRE_ENCRYPTION: &str = "wire-encryption";
 /// 포트 미러링(계획 183): 종류 `port-mirror`, `NodeStatus.mirrors`. 옛 노드는 새 종류를 풀지 못하므로 모든 노드가 알릴 때만
 /// 만든다(409 `cluster_upgrading`).
 pub const PORT_MIRROR: &str = "port-mirror";
+/// SDN 장애 조치(계획 186): 죽은 게이트웨이 빼기(`NodeSdn.tunnels_down`)와 하나뿐인 중앙 다시 세우기(Task
+/// `sdn-central-rebuild`, `SdnStatus.filling`). 모든 노드가 알릴 때만 적는다(옛 리더가 모르는 칸을 지우고 다시 쓰기를
+/// 되풀이하지 않게).
+pub const SDN_FAILOVER: &str = "sdn-failover";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2477,6 +2482,7 @@ mod tests {
                 "lb-tls",
                 "wire-encryption",
                 "port-mirror",
+                "sdn-failover",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

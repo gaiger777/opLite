@@ -452,6 +452,8 @@ pub enum TaskOp {
         #[cfg_attr(feature = "openapi", schema(value_type = String, format = "ip"))]
         address: std::net::IpAddr,
     },
+    /// 하나뿐인 중앙이 죽었을 때 이 노드에 새 NB·SB 클러스터를 세워 그 자리를 바꾼다(계획 186). 대상은 `Sdn` 리소스다.
+    SdnCentralRebuild,
     /// 대상 노드에 OVS·ovn-controller를 설치하고 chassis로 구성한다. 대상은 그 노드다(노드마다 함께 돈다).
     SdnChassisInstall,
     /// OVN 접근 잠금(계획 67 §10.4)을 켜거나 끈다: `SdnSpec.lockdown`을 `enabled`로 쓰고, 중앙마다의 SDN 에이전트가
@@ -800,6 +802,7 @@ impl TaskOp {
                 | TaskOp::SdnCentralAdd
                 | TaskOp::SdnCentralRemove
                 | TaskOp::SdnCentralKick { .. }
+                | TaskOp::SdnCentralRebuild
                 | TaskOp::SdnChassisInstall
                 | TaskOp::SdnLockdown { .. }
         )
@@ -2104,6 +2107,10 @@ mod tests {
             (
                 TaskOp::SdnCentralRemove,
                 serde_json::json!({ "kind": "sdn-central-remove" }),
+            ),
+            (
+                TaskOp::SdnCentralRebuild,
+                serde_json::json!({ "kind": "sdn-central-rebuild" }),
             ),
             (
                 TaskOp::SdnChassisInstall,

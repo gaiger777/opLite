@@ -220,6 +220,29 @@ pub fn gateway_candidates(nodes: &[Node], physnet: &str) -> Vec<(Uuid, u16)> {
         .collect()
 }
 
+/// 죽은 것으로 보고 게이트웨이 후보에서 뺄 노드(계획 186 §2). OVN은 살아 있는 터널이 하나도 없는 노드에게 게이트웨이를 넘기지
+/// 않으므로(노드가 둘이면 늘 그렇다) 리더가 죽은 후보를 빼 준다. 데몬만 멈춘 노드는 오프라인이어도 게이트웨이로 잘 돌므로,
+/// 온라인인 다른 후보가 **모두** 그 노드와의 터널도 끊겼다고 알려야 한다.
+pub fn dead_gateways(nodes: &[Node]) -> Vec<Uuid> {
+    let gateway = |n: &&Node| n.spec.sdn.as_ref().is_some_and(|s| s.gateway.is_some());
+    let live: Vec<&NodeSdn> = nodes
+        .iter()
+        .filter(gateway)
+        .filter(|n| n.status.online)
+        .filter_map(|n| n.status.sdn.as_ref())
+        .collect();
+    nodes
+        .iter()
+        .filter(gateway)
+        .filter(|n| !n.status.online && !live.is_empty())
+        .filter(|n| {
+            let encap = n.status.sdn.as_ref().and_then(|s| s.encap_ip);
+            encap.is_some_and(|ip| live.iter().all(|s| s.tunnels_down.contains(&ip)))
+        })
+        .map(|n| n.id)
+        .collect()
+}
+
 /// 노드의 SDN 설정(`NodeSpec.sdn`, 계획 66 §7). 관리자가 노드 쓰기(`cluster.admin`)로 바꾼다.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -360,6 +383,10 @@ pub struct SdnStatus {
     /// 자동 관리자의 기록(계획 92 — 노드마다의 시도·물러서기, 마지막 일, 대기 까닭). 자동 관리를 켠 적이 없으면 없다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto: Option<SdnAutoState>,
+    /// 다시 세운 중앙(`sdn-central-rebuild`, 계획 186)을 채우는 중이다. 참인 동안 chassis는 새 중앙으로 옮기지 않는다(빈 SB를
+    /// 보고 흐름을 걷지 않게). 리더 OvnSync가 다 채운 뒤 지운다.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub filling: bool,
 }
 
 /// 중앙의 OVN 접근 잠금 상태(`SdnStatus.lockdown`, 계획 67 §10.4)
@@ -502,6 +529,11 @@ pub struct NodeSdn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub ovn_tls: Option<OvnTlsState>,
+    /// 터널 BFD가 끊긴 상대의 Geneve 주소(이름 순, 계획 186 — 기능 `sdn-failover`). OVN은 게이트웨이 후보와의 터널에만 BFD를
+    /// 켠다. 꺼진 터널은 마지막 답을 잇는다. 비면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<String>, default))]
+    pub tunnels_down: Vec<IpAddr>,
 }
 
 /// 노드 OVN TLS가 무엇을 믿고 무엇을 내미는지(`NodeSdn.ovn_tls`). 클러스터 CA로 돌던 OVN을 OVN 전용 CA로 끊김 없이 옮기는
@@ -1556,6 +1588,7 @@ mod tests {
                 address: ip("10.0.0.9"),
             }],
             lockdown: None,
+            filling: true,
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["departed"][0]["name"], "n9");
@@ -1585,6 +1618,7 @@ mod tests {
             lockdown: None,
             peers: Vec::new(),
             raft_peers: vec![ip("10.0.0.3")],
+            tunnels_down: vec![ip("10.0.0.4")],
             chassis: ChassisState::Ready,
             ovn_version: Some("24.03.4".into()),
             ovs_version: Some("3.3.0".into()),
@@ -1912,6 +1946,47 @@ mod tests {
         assert_eq!(set.len(), 4);
         // DHCP 서버 MAC(네트워크 id만)과 겹치지 않는다.
         assert_ne!(router_mac(r1, n1), crate::ipam::server_mac(n1));
+    }
+
+    #[test]
+    fn a_gateway_is_dead_only_when_it_is_offline_and_its_tunnels_are_down() {
+        let node = |ip: &str, gateway: Option<u16>, down: &[&str]| {
+            let mut n: Node = Resource::new(
+                ip,
+                serde_json::from_value(serde_json::json!({ "address": ip })).unwrap(),
+            );
+            n.spec.sdn = Some(NodeSdnConfig {
+                gateway,
+                ..NodeSdnConfig::default()
+            });
+            n.status.online = true;
+            n.status.sdn = Some(NodeSdn {
+                encap_ip: Some(ip.parse().unwrap()),
+                tunnels_down: down.iter().map(|d| d.parse().unwrap()).collect(),
+                ..NodeSdn::default()
+            });
+            n
+        };
+        let check = |nodes: &[Node], offline: &[usize]| -> Vec<String> {
+            let mut nodes = nodes.to_vec();
+            offline.iter().for_each(|i| nodes[*i].status.online = false);
+            let dead = dead_gateways(&nodes);
+            let dead = nodes.iter().filter(|n| dead.contains(&n.id));
+            dead.map(|n| n.name.clone()).collect()
+        };
+        let one = || node("10.0.0.1", Some(100), &[]);
+        let sees = |down: &[&str]| node("10.0.0.2", Some(100), down);
+        let two = [one(), sees(&["10.0.0.1"])];
+        assert_eq!(check(&two, &[0]), ["10.0.0.1"]);
+        // 터널만 끊김, 데몬만 멈춤, 둘 다 오프라인(보는 노드가 없음)
+        assert!(check(&two, &[]).is_empty());
+        assert!(check(&[one(), sees(&[])], &[0]).is_empty());
+        assert!(check(&two, &[0, 1]).is_empty());
+        // 살아 있는 후보 하나라도 닿으면 OVN에 맡긴다. 후보가 아닌 노드가 알린 것은 세지 않는다.
+        let three = [one(), sees(&["10.0.0.1"]), node("10.0.0.3", Some(1), &[])];
+        assert!(check(&three, &[0]).is_empty());
+        let compute = [one(), node("10.0.0.2", None, &["10.0.0.1"])];
+        assert!(check(&compute, &[0]).is_empty());
     }
 
     #[test]

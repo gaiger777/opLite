@@ -364,6 +364,19 @@ impl FakeState {
         uuid
     }
 
+    /// northd가 NB를 SB에 다 옮긴 것처럼 `sb_cfg`를 `nb_cfg`에 맞춘다.
+    pub fn northd_copied(&mut self) {
+        for row in self
+            .tables
+            .entry("NB_Global".into())
+            .or_default()
+            .values_mut()
+        {
+            let cfg = row["nb_cfg"].clone();
+            row.insert("sb_cfg".into(), cfg);
+        }
+    }
+
     /// `table`에서 `column`이 `value`인 행들을 지운다(참조 검사 없이, `ovn-nbctl lsp-del` 따위를 흉내 낼 때는
     /// 부모의 참조도 시험이 지운다).
     pub fn delete_where(&mut self, table: &str, column: &str, value: &Value) -> usize {
