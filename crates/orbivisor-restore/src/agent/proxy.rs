@@ -298,14 +298,29 @@ fn reload() -> Result<(), String> {
     Err(format!("HAProxy did not reload: {}", answer.trim()))
 }
 
-/// 하나뿐인 NIC(명령줄의 `net.ifnames=0`)
-fn set_network(nic: &ProxyNic) -> Result<(), String> {
-    netlink::check(nic)?;
-    let index = fs::read_to_string("/sys/class/net/eth0/ifindex")
+/// 하나뿐인 NIC(명령줄의 `net.ifnames=0`)의 순번
+fn nic_index() -> Result<u32, String> {
+    fs::read_to_string("/sys/class/net/eth0/ifindex")
         .ok()
         .and_then(|s| s.trim().parse().ok())
-        .ok_or("this VM has no network interface")?;
-    netlink::apply(index, nic).map_err(|e| e.to_string())
+        .ok_or_else(|| "this VM has no network interface".into())
+}
+
+fn set_network(nic: &ProxyNic) -> Result<(), String> {
+    netlink::check(nic)?;
+    netlink::apply(nic_index()?, nic).map_err(|e| e.to_string())
+}
+
+/// 이웃에게 주소를 알린다. 못 알려도 프록시는 돈다.
+fn announce(nic: &ProxyNic) {
+    let done = || -> Result<(), String> {
+        let mac = fs::read_to_string("/sys/class/net/eth0/address").map_err(|e| e.to_string())?;
+        let mac = netlink::parse_mac(mac.trim()).ok_or("bad MAC address")?;
+        netlink::announce(nic_index()?, mac, nic.address).map_err(|e| e.to_string())
+    };
+    if let Err(e) = done() {
+        eprintln!("orbivisor-proxy: cannot announce {}: {e}", nic.address);
+    }
 }
 
 fn handle(
@@ -331,6 +346,7 @@ fn handle(
             let done = set_network(&nic).and_then(|()| haproxy.apply(revision, &config));
             drop_certificates();
             done.map_err(|e| AgentError::new(ErrorCode::Io, short(e)))?;
+            announce(&nic);
             Ok(vec![ProxyReply::Status(haproxy.status(image_version))])
         }
         ProxyRequest::Status => {

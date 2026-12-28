@@ -1,4 +1,4 @@
-//! 프록시 VM의 NIC에 주소를 준다(계획 178-2). 이미지에 `ip` 프로그램이 없으므로 rtnetlink 메시지를 직접 만든다.
+//! 프록시 VM의 NIC에 주소를 주고 이웃에게 알린다(계획 178-2). 이미지에 `ip` 프로그램이 없으므로 rtnetlink 메시지를 직접 만든다.
 
 use std::net::Ipv4Addr;
 
@@ -114,9 +114,98 @@ pub(super) fn apply(index: u32, nic: &ProxyNic) -> std::io::Result<()> {
     Ok(())
 }
 
+/// `52:54:00:12:34:56`
+pub(super) fn parse_mac(text: &str) -> Option<[u8; 6]> {
+    let bytes: Option<Vec<u8>> = (text.split(':'))
+        .map(|b| u8::from_str_radix(b, 16).ok())
+        .collect();
+    bytes?.try_into().ok()
+}
+
+/// "이 주소는 이 MAC이다"를 모두에게 알리는 이더넷 틀(gratuitous ARP 요청)
+fn announcement(mac: [u8; 6], address: Ipv4Addr) -> [u8; 42] {
+    let mut f = [0; 42];
+    f[..6].fill(0xff);
+    f[6..12].copy_from_slice(&mac);
+    f[12..14].copy_from_slice(&[0x08, 0x06]);
+    // 이더넷(1), IPv4(0x0800), 길이 6·4, 요청(1)
+    f[14..22].copy_from_slice(&[0, 1, 8, 0, 6, 4, 0, 1]);
+    f[22..28].copy_from_slice(&mac);
+    f[28..32].copy_from_slice(&address.octets());
+    f[38..42].copy_from_slice(&address.octets());
+    f
+}
+
+/// 새 주소를 이웃에게 알린다. 지운 프록시의 IP를 다른 MAC으로 다시 쓰면, 알리지 않을 때 멤버는 옛 MAC으로 답하다가 몇 초
+/// 뒤에야 고친다(OVN이 ARP에 대신 답해 우리의 ARP 요청은 멤버에게 닿지 않는다).
+#[cfg(target_os = "linux")]
+pub(super) fn announce(index: u32, mac: [u8; 6], address: Ipv4Addr) -> std::io::Result<()> {
+    use rustix::net::addr::{SocketAddrArg, SocketAddrLen, SocketAddrOpaque};
+    use rustix::net::{AddressFamily, SendFlags, SocketFlags, SocketType, sendto, socket_with};
+
+    /// C의 `struct sockaddr_ll`
+    #[repr(C)]
+    struct Link {
+        family: u16,
+        protocol: u16,
+        index: i32,
+        hatype: u16,
+        pkttype: u8,
+        halen: u8,
+        addr: [u8; 8],
+    }
+    // SAFETY: `self`는 부르는 동안 살아 있고, 커널이 AF_PACKET 주소로 읽는 `struct sockaddr_ll`과 배치·길이(20)가 같다.
+    unsafe impl SocketAddrArg for Link {
+        unsafe fn with_sockaddr<R>(
+            &self,
+            f: impl FnOnce(*const SocketAddrOpaque, SocketAddrLen) -> R,
+        ) -> R {
+            f(
+                std::ptr::from_ref(self).cast(),
+                size_of::<Self>() as SocketAddrLen,
+            )
+        }
+    }
+    let socket = socket_with(
+        AddressFamily::PACKET,
+        SocketType::RAW,
+        SocketFlags::CLOEXEC,
+        None, // 받지 않는다
+    )?;
+    let to = Link {
+        family: AddressFamily::PACKET.as_raw(),
+        protocol: 0x0806u16.to_be(),
+        index: index as i32,
+        hatype: 0,
+        pkttype: 0,
+        halen: 6,
+        addr: [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0],
+    };
+    sendto(
+        &socket,
+        &announcement(mac, address),
+        SendFlags::empty(),
+        &to,
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_announcement_names_the_address_twice_and_the_mac_as_its_owner() {
+        let mac = [0x52, 0x54, 0, 1, 2, 3];
+        let f = announcement(mac, Ipv4Addr::new(10, 1, 2, 3));
+        assert_eq!(parse_mac("52:54:00:01:02:03"), Some(mac));
+        assert_eq!(parse_mac("52:54:00:01:02"), None);
+        assert_eq!(f[..6], [0xff; 6]);
+        assert_eq!(f[6..14], [0x52, 0x54, 0, 1, 2, 3, 8, 6]);
+        assert_eq!(f[14..22], [0, 1, 8, 0, 6, 4, 0, 1]);
+        assert_eq!(f[22..32], [0x52, 0x54, 0, 1, 2, 3, 10, 1, 2, 3]);
+        assert_eq!(f[32..], [0, 0, 0, 0, 0, 0, 10, 1, 2, 3]);
+    }
 
     fn nic(gateway: Option<Ipv4Addr>) -> ProxyNic {
         ProxyNic {
