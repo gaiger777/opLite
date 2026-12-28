@@ -58,6 +58,7 @@ fn history(loads: Loads) -> orbivisor_api::power_manager::DpmHistory {
             top: vec![],
             host_mem_mib: None,
             lb_members: vec![],
+            lb_proxies: vec![],
         })
     })
 }

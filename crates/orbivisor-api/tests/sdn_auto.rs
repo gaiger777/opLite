@@ -293,8 +293,15 @@ async fn bootstrap_chassis_and_centrals_without_commands() {
     let all: BTreeSet<String> = orbivisor_types::alert::sdn::default_rules(&[])
         .into_iter()
         .map(|(n, _)| n.to_string())
-        // 인증서 만료 규칙은 모든 노드가 `lb-tls`를 알 때만 깐다.
-        .filter(|n| n != "sdn-quorum-lost" && n != "sdn-lb-certificate-expiring")
+        // 뒤의 둘은 모든 노드가 `lb-tls`·`lb-proxy`를 알 때만 깐다.
+        .filter(|n| {
+            ![
+                "sdn-quorum-lost",
+                "sdn-lb-certificate-expiring",
+                "sdn-lb-server-errors",
+            ]
+            .contains(&n.as_str())
+        })
         .collect();
     assert_eq!(all.len(), 9);
     assert_eq!(sdn_rule_names(&rig.env), all);
@@ -473,6 +480,7 @@ async fn failures_back_off_block_and_retry_by_hand() {
             routers: &[],
             load_balancers: &[],
             lb_certificates: &[],
+            lb_proxies: None,
             vms: &[],
             observed: None,
             previous: None,

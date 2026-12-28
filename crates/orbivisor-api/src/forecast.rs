@@ -707,6 +707,7 @@ mod tests {
             top: vec![],
             host_mem_mib: host,
             lb_members: vec![],
+            lb_proxies: vec![],
         }
     }
 

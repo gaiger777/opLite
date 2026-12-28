@@ -4,6 +4,10 @@
       "new": "New connections",
       "open": "Open connections",
       "traffic": "Traffic",
+      "requests": "Requests",
+      "codes": "Response codes",
+      "time": "Response time",
+      "tls": "Failed TLS connections",
       "scale": "Average usage of target VMs",
       "members": "Running target VMs"
     },
@@ -14,7 +18,14 @@
       "lb_out": "Out (to clients)",
       "lb_cpu": "Average CPU",
       "lb_memory": "Average memory",
-      "lb_members": "Running VMs"
+      "lb_members": "Running VMs",
+      "lb_requests": "Requests",
+      "lb_2xx": "2xx",
+      "lb_3xx": "3xx",
+      "lb_4xx": "4xx",
+      "lb_5xx": "5xx",
+      "lb_response_ms": "Average response time",
+      "lb_tls_failed": "Failed"
     },
     "cpuLine": "CPU scale-out at {{n}}%",
     "memoryLine": "Memory scale-out at {{n}}%",
@@ -27,6 +38,8 @@
     "members": "Each target, last minute",
     "share": "Share",
     "newPerSec": "New/s",
+    "requestsPerSec": "Requests or connections/s",
+    "rule": "Rule {{n}}",
     "open": "Open",
     "in": "In",
     "out": "Out",
@@ -38,6 +51,7 @@
     "missing": "The share of nodes that did not answer is missing: {{nodes}}",
     "old": "The share of nodes on an older version without these metrics is missing: {{nodes}}",
     "note": "Each node reads its connection table every 5 seconds. Connections that appear and fully vanish in between are missed, and traffic covers only connections made after this feature was turned on.",
+    "proxyNote": "The proxies count requests and response codes only, never paths or contents. Response time is the average until a target starts to answer.",
     "capped": "Above the threshold for {{n}} min with the most clones allowed."
   }
 }

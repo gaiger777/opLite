@@ -354,6 +354,7 @@ struct Services {
     metrics: MetricsSampler,
     /// 부하 분산기 측정(계획 178)
     lb_metrics: JoinHandle<()>,
+    lb_proxy_metrics: JoinHandle<()>,
     lb_proxy: Option<JoinHandle<()>>,
     /// VM 사용량 계량기의 주기 일(계획 87-3 — 닫기·체크포인트·`Meter` 내기)
     metering: crate::metering::MeteringLoop,
@@ -456,6 +457,7 @@ impl Services {
         self.volume_usage.shutdown().await;
         self.metrics.shutdown().await;
         self.lb_metrics.abort();
+        self.lb_proxy_metrics.abort();
         if let Some(t) = &self.lb_proxy {
             t.abort();
         }
@@ -1578,9 +1580,16 @@ impl Member {
         let lb_metrics = on(&rt.work, || {
             tokio::spawn(crate::metrics::lb::run(cluster.clone(), history.clone()))
         });
+        let lb_proxy_metrics = on(&rt.work, || {
+            tokio::spawn(crate::metrics::lb_proxy::run(history.clone()))
+        });
         let lb_proxy = proxy_driver.map(|driver| {
             on(&rt.work, || {
-                tokio::spawn(crate::lb_proxy::run(cluster.clone(), driver))
+                tokio::spawn(crate::lb_proxy::run(
+                    cluster.clone(),
+                    driver,
+                    history.clone(),
+                ))
             })
         });
         let metering = on(&rt.work, || {
@@ -2051,6 +2060,7 @@ impl Member {
                 volume_usage,
                 metrics,
                 lb_metrics,
+                lb_proxy_metrics,
                 lb_proxy,
                 metering,
                 hardware,

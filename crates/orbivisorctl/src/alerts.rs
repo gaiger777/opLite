@@ -387,7 +387,7 @@ struct ConditionArgs {
     /// 리더가 보는 조건: 백업(계획 68) backup_verify_failed, backup_store_unavailable, 의심 백업(계획 78)
     /// backup_suspicious, SDN(계획 67) sdn_quorum_lost,
     /// sdn_central_down, sdn_chassis_down, sdn_gateway_unavailable, sdn_gateway_failover(이벤트), sdn_sync_failed,
-    /// sdn_physnet_not_ready, sdn_lb_member_down, sdn_lb_no_members(살아 있는 대상이 없는 리스너), sdn_lb_autoscale_max(자동 확장이 최대인데 바쁨), sdn_lb_certificate_expiring(부하 분산기의 인증서 만료 임박, `--days`), SDN 자동 관리(계획 92) sdn_auto_failed, 용량(계획 81) ha_capacity_insufficient(`--level`),
+    /// sdn_physnet_not_ready, sdn_lb_member_down, sdn_lb_no_members(살아 있는 대상이 없는 리스너), sdn_lb_autoscale_max(자동 확장이 최대인데 바쁨), sdn_lb_certificate_expiring(부하 분산기의 인증서 만료 임박, `--days`), sdn_lb_server_errors(부하 분산 프록시의 5xx 답 비율, `--percent`), SDN 자동 관리(계획 92) sdn_auto_failed, 용량(계획 81) ha_capacity_insufficient(`--level`),
     /// capacity_runway(`--days`·`--resource`), 오버커밋(계획 86) overcommit_exceeded(CPU나 메모리), 공유 LVM(계획 91-4)
     /// pool_lock_host_conflict(같은 sanlock VG에 같은 host_id)·pool_path_down(끊긴 경로가 있는 노드, 계획 181), DPM(계획 93) node_wake_failed(깨우지 못한 대기 노드),
     /// 디스크 암호화(계획 103) key_provider_unreachable(키 공급자의 KEK가 없는 노드), 잠금 모드(계획 104)
@@ -411,6 +411,9 @@ struct ConditionArgs {
     /// 끝나면(기본 14)
     #[arg(long, value_name = "DAYS")]
     days: Option<u16>,
+    /// `--condition sdn_lb_server_errors`: 지난 5분의 답 가운데 5xx가 이 비율 이상이면(1~100, 기본 5)
+    #[arg(long, value_name = "PERCENT")]
+    percent: Option<u8>,
     /// `--condition capacity_runway`가 볼 자원(여러 번 줄 수 있다. 없으면 cpu·memory·pool-used)
     #[arg(long = "resource", value_enum, value_name = "RESOURCE")]
     resources: Vec<RunwayResource>,
@@ -450,6 +453,7 @@ const SDN_CONDITIONS: &[&str] = &[
     "sdn_lb_no_members",
     "sdn_lb_autoscale_max",
     "sdn_lb_certificate_expiring",
+    "sdn_lb_server_errors",
     "sdn_auto_failed",
     "ha_capacity_insufficient",
     "capacity_runway",
@@ -549,6 +553,9 @@ impl ConditionArgs {
             if let Some(days) = self.days {
                 c["days"] = json!(days);
             }
+            if let Some(percent) = self.percent {
+                c["percent"] = json!(percent);
+            }
             if !self.resources.is_empty() {
                 c["resources"] = json!(
                     self.resources
@@ -566,6 +573,9 @@ impl ConditionArgs {
         }
         if self.days.is_some() && !takes_days(&cond["kind"]) {
             bail!("--days goes with --condition capacity_runway or sdn_lb_certificate_expiring");
+        }
+        if self.percent.is_some() && cond["kind"] != "sdn_lb_server_errors" {
+            bail!("--percent goes with --condition sdn_lb_server_errors");
         }
         if !self.resources.is_empty() && cond["kind"] != "capacity_runway" {
             bail!("--resource goes with --condition capacity_runway");
@@ -790,6 +800,12 @@ fn rule_set_spec(current: &Value, s: &RuleSet) -> anyhow::Result<Value> {
                 }
                 spec["condition"]["level"] = json!(api_name(level));
             }
+            if let Some(percent) = c.percent {
+                if spec["condition"]["kind"] != "sdn_lb_server_errors" {
+                    bail!("--percent goes with an sdn_lb_server_errors condition");
+                }
+                spec["condition"]["percent"] = json!(percent);
+            }
             if c.days.is_some() || !c.resources.is_empty() {
                 let kind = &spec["condition"]["kind"];
                 if c.days.is_some() && !takes_days(kind) {
@@ -840,6 +856,9 @@ fn condition_text(c: &Value) -> String {
         }
         "sdn_lb_certificate_expiring" => {
             format!("{kind} {}d", c["days"].as_u64().unwrap_or(14))
+        }
+        "sdn_lb_server_errors" => {
+            format!("{kind} >= {}%", c["percent"].as_u64().unwrap_or(5))
         }
         "capacity_runway" => {
             let days = c["days"].as_u64().unwrap_or(30);
@@ -1959,6 +1978,23 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("--days")
+        );
+        // 부하 분산 프록시의 5xx(계획 178-4)
+        let errors = [
+            "r",
+            "--condition",
+            "sdn_lb_server_errors",
+            "--percent",
+            "10",
+        ];
+        let c = json!({ "kind": "sdn_lb_server_errors", "percent": 10 });
+        assert_eq!(rule_create(&errors).unwrap()["spec"]["condition"], c);
+        assert_eq!(condition_text(&c), "sdn_lb_server_errors >= 10%");
+        assert!(
+            rule_create(&["r", "--node-offline", "--percent", "3"])
+                .unwrap_err()
+                .to_string()
+                .contains("--percent")
         );
         // 의심 백업(계획 78)
         assert_eq!(

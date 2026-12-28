@@ -4,6 +4,7 @@ pub mod gpu;
 pub mod history;
 pub mod host;
 pub mod lb;
+pub mod lb_proxy;
 pub mod rrd;
 pub mod sampler;
 pub mod store;

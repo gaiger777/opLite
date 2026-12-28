@@ -73,6 +73,7 @@ impl MetricsSource for FakeHistory {
             },
             host_mem_mib: None,
             lb_members: vec![],
+            lb_proxies: vec![],
         })
     }
 }

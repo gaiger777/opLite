@@ -357,6 +357,13 @@ pub enum AlertCondition {
         #[cfg_attr(feature = "openapi", schema(default = 14, minimum = 1, maximum = 365))]
         days: u16,
     },
+    /// 부하 분산 프록시가 지난 5분에 낸 HTTP 답 가운데 5xx가 `percent`% 이상(계획 178-4, 리더, 대상 부하 분산기). 답이
+    /// 20개보다 적으면 거짓이다. 기능 `lb-proxy`
+    SdnLbServerErrors {
+        #[serde(default = "default_error_percent")]
+        #[cfg_attr(feature = "openapi", schema(default = 5, minimum = 1, maximum = 100))]
+        percent: u8,
+    },
     /// SDN 자동 관리(계획 92)의 노드 일(chassis 설치·첫 세우기·중앙 더하기)이 두 번 넘게 실패했거나 영구 오류로 멈춤(리더,
     /// 대상 노드 — `SdnStatus.auto.nodes`). 자동 관리가 없으면 대상이 없다. 기능 `sdn-builtin`
     SdnAutoFailed,
@@ -770,6 +777,10 @@ fn default_runway_days() -> u16 {
     30
 }
 
+fn default_error_percent() -> u8 {
+    5
+}
+
 fn default_expiring_days() -> u16 {
     14
 }
@@ -874,6 +885,7 @@ impl AlertCondition {
             Self::SdnLbNoMembers => "sdn_lb_no_members",
             Self::SdnLbAutoscaleMax => "sdn_lb_autoscale_max",
             Self::SdnLbCertificateExpiring { .. } => "sdn_lb_certificate_expiring",
+            Self::SdnLbServerErrors { .. } => "sdn_lb_server_errors",
             Self::SdnAutoFailed => "sdn_auto_failed",
             Self::BackupVerifyFailed => "backup_verify_failed",
             Self::BackupStoreUnavailable => "backup_store_unavailable",
@@ -967,6 +979,7 @@ impl AlertCondition {
                 | Self::SdnLbNoMembers
                 | Self::SdnLbAutoscaleMax
                 | Self::SdnLbCertificateExpiring { .. }
+                | Self::SdnLbServerErrors { .. }
                 | Self::SdnAutoFailed
         )
     }
@@ -1125,6 +1138,16 @@ impl AlertCondition {
                 .any(|(_, t)| t.condition.is_lb_tls());
         }
         matches!(self, Self::SdnLbCertificateExpiring { .. })
+    }
+
+    /// 계획 178-4 조건(기능 `lb-proxy`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_lb_proxy(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_lb_proxy());
+        }
+        matches!(self, Self::SdnLbServerErrors { .. })
     }
 
     /// 계획 181 조건(기능 `san-connect`)인지. 트리면 잎 가운데 하나라도
@@ -1427,7 +1450,8 @@ impl AlertCondition {
             Self::SdnLbMemberDown
             | Self::SdnLbNoMembers
             | Self::SdnLbAutoscaleMax
-            | Self::SdnLbCertificateExpiring { .. } => SubjectKind::LoadBalancer,
+            | Self::SdnLbCertificateExpiring { .. }
+            | Self::SdnLbServerErrors { .. } => SubjectKind::LoadBalancer,
             Self::VmMetric { .. }
             | Self::VmFailed
             | Self::FlowDenied { .. }
@@ -1573,6 +1597,9 @@ impl AlertCondition {
                 ports: Some(ports), ..
             } if !crate::physical::valid_port_glob(ports) => {
                 return Err(AlertRuleError::Ports(ports.clone()));
+            }
+            AlertCondition::SdnLbServerErrors { percent } if !(1..=100).contains(percent) => {
+                return Err(AlertRuleError::Range("percent", "use 1-100"));
             }
             AlertCondition::HwDiskFailing { wear_percent, .. }
                 if !(1..=100).contains(wear_percent) =>
@@ -4070,6 +4097,10 @@ mod tests {
                 SubjectKind::Node,
             ),
         ];
+        for percent in [0, 101] {
+            let c = AlertCondition::SdnLbServerErrors { percent };
+            assert!(c.validate_leaf().is_err(), "{percent}");
+        }
         for (c, kind, subject) in all {
             let json = json!({ "kind": kind });
             assert_eq!(serde_json::to_value(&c).unwrap(), json);

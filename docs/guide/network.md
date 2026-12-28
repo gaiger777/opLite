@@ -1562,7 +1562,7 @@ orbivisorctl lb proxy clear web-lb                                 # 끄기: 프
   막힌다(409 `managed_vm`).
 - **켜려면** 그 VM 폴더의 `vm.create`가 있어야 하고(울타리 토큰은 안 됨), 하드웨어 가상화(KVM)가 되고 강한 격리를 켤 수 있는 노드가 있어야
   한다(아니면 409 `proxy_unavailable`). 모든 노드가 기능 `lb-proxy`를 알려야 한다.
-- **건강.** 대상은 프록시가 검사한다. 대상마다의 결과는 아직 화면에 나오지 않고 "프록시가 검사"로만 보인다.
+- **건강.** 대상은 프록시가 검사한다(주소로 적은 대상도). 프록시 하나라도 닿으면 살아 있는 것으로 보인다.
 - **API·매니페스트.** 스펙의 `proxy`(`count`·`vcpus`·`memory_mib`·`folder`), 리스너의 `http.rules`, `health.http_path`. `PATCH`의
   `proxy: null`은 끄기이고, HTTP를 쓰는 리스너가 남아 있으면 400이다. 매니페스트에 칸이 없으면 지금 설정을 둔다.
 
@@ -1604,14 +1604,18 @@ orbivisorctl lb tls clear web-lb tcp/443
 
 - **차트.** 초당 새 연결, 열린 연결, 통신량(받음 = 클라이언트에서 온 것, 보냄 = 클라이언트로 간 것). 기간은 다른 지표처럼 고릅니다.
 - **대상마다 지난 1분.** 리스너 안에서의 몫, 초당 새 연결, 열린 연결, 통신량. 볼 권한이 없는 VM은 이름과 주소를 감추고 수치만 냅니다.
+- **프록시를 켠 부하 분산기**는 HTTP로 읽는 리스너의 초당 요청, 응답 코드(2xx~5xx), 평균 응답 시간(대상이 답을 시작하기까지, 최근 요청 수백
+  개의 평균)과 TLS 리스너의 실패한 연결도 보인다(계획 178-4). 대상마다의 값은 규칙별로 나뉘고, HTTP 리스너에서는 연결이 아니라 요청의 수다.
 - **자동 확장.** 대상 VM의 평균 CPU·메모리와 기준선, 켜진 대상 수, 늘림(▲)·줄임(▼)·실패(✕)가 있은 때, 다음에 일어날 일. 원본 VM을 볼 수
   없으면 나오지 않습니다.
 - **API.** `GET /api/v1/load-balancers/{이름}/metrics?range=hour`, 목록은 `GET /api/v1/metrics/load-balancers`.
-- **경보.** 살아 있는 대상이 없음(`sdn_lb_no_members`), 자동 확장이 최대인데 바쁨(`sdn_lb_autoscale_max`) — [SDN 경보](#sdn-경보).
+- **경보.** 살아 있는 대상이 없음(`sdn_lb_no_members`), 자동 확장이 최대인데 바쁨(`sdn_lb_autoscale_max`), 프록시의 5xx 답이 많음(`sdn_lb_server_errors`) — [SDN 경보](#sdn-경보).
 
 알아 둘 것:
 
 - 노드마다 5초에 한 번 커널의 연결 표를 읽어 셉니다. 그 사이에 생겼다가 완전히 사라진 연결은 세지 못합니다.
+- 프록시의 값은 데몬이 2초마다 프록시에 물어 셉니다. 요청의 경로와 내용은 모으지 않습니다. 설정이 바뀌는 순간의 2초쯤과, 그때 이미 열려 있던
+  연결의 나머지 통신량은 대상마다의 값에서 빠집니다.
 - 통신량을 세려고 커널 설정 `net.netfilter.nf_conntrack_acct`를 1로 켭니다. 켜기 전에 있던 연결의 통신량은 세지 않습니다.
 - 답하지 않은 노드나 이 기능이 없는 이전 버전 노드의 몫은 빠지고, 화면에 그 노드를 적습니다.
 - 지표 기록을 끈 노드(`[metrics] history = false`)의 몫은 없습니다.
@@ -1878,10 +1882,11 @@ SDN을 세우기 전에는 모두 거짓이다. 계획 92의 아홉째 `sdn_auto
 | `sdn_gateway_failover` | 라우터 | (이벤트) 게이트웨이 주인 노드가 바뀜 — 문구에 옛·새 노드. 주인이 없던 관찰을 지나 바뀌어도 잡고(같은 임기에서 마지막으로 안 주인과 견줌), 같은 라우터의 같은 넘김(A→B)은 규칙의 `repeat_secs` 안에 한 번만 보낸다(오가는 BFD) |
 | `sdn_sync_failed` | SDN | OvnSync 오류, 또는 300초 넘게 동기화 없음, 또는 잠금 표가 맞지 않는 노드 — 문구에 실패한 묶음 |
 | `sdn_physnet_not_ready` | 노드 | 설정한 physnet(옮기기 다리 `mig…` 포함)이 준비 안 됨 — 문구에 까닭 |
-| `sdn_lb_member_down` | LB | 건강 검사 멤버 가운데 `offline`·`error`가 있음(LB마다 하나 — 문구에 멤버 목록) |
+| `sdn_lb_member_down` | LB | 건강 검사 멤버 가운데 `offline`·`error`가 있음(LB마다 하나 — 문구에 멤버 목록). 프록시를 켰으면 프록시가 검사한 대상과 프록시 자신 |
 | `sdn_lb_no_members` | LB | (계획 178) 리스너 하나의 대상이 모두 `offline`·`error`. 건강 검사를 하지 못하는 주소 대상이 있으면 울리지 않음 |
 | `sdn_lb_autoscale_max` | LB | (계획 178) 자동 확장이 최대 수인데 늘림 기준이 정한 시간 넘게 이어짐 |
 | `sdn_lb_certificate_expiring` | LB | (계획 178-3) TLS 리스너에 붙은 인증서가 `days`(기본 14)일 안에 끝나거나 이미 끝남(LB마다 하나 — 문구에 도메인 목록) |
+| `sdn_lb_server_errors` | LB | (계획 178-4) 프록시가 지난 5분에 보낸 HTTP 답 가운데 5xx가 `percent`(기본 5)% 이상. 답이 20개보다 적으면 울리지 않음 |
 | `sdn_auto_failed` | 노드 | (계획 92) 자동 관리자의 그 노드 일(첫 세우기·chassis·중앙 더하기)이 두 번 이상 잇달아 실패했거나 멈춤(영구 오류) — 문구에 시도·다음 시각·까닭과 다시 할 명령. 오프라인 노드는 모르는 것으로 둔다. 만들기는 모든 노드가 `sdn-builtin`을 알아야 함([자동 관리](#자동-관리-계획-92)) |
 
 ```bash
@@ -1892,7 +1897,7 @@ orbivisorctl alert rule create gw --condition sdn_gateway_unavailable --for 30s 
 - **권하는 묶음**(`add-sdn-defaults`, `POST /api/v1/alert-rules/sdn-defaults {targets}` → `{created, existing}`, 웹 SDN 보기의 "SDN 경보
   켜기"): `sdn-quorum-lost` critical 0초, `sdn-central-down`·`sdn-chassis-down` warning 60초, `sdn-gateway-unavailable` critical 30초,
   `sdn-gateway-failover` info(이벤트), `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초, `sdn-lb-member-down` warning
-  30초, `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초(뒤의 둘은 모든 노드가 `lb-metrics`를 알 때만), `sdn-lb-certificate-expiring` warning 0초(모든 노드가 `lb-tls`를 알 때만), 반복 4시간, 해제 알림. 만든 뒤는 보통 규칙이고 다시 불러도 안전하다(같은 이름이면 건드리지 않음 — 웹·CLI가 같은 서버 묶음을 부른다).
+  30초, `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초(뒤의 둘은 모든 노드가 `lb-metrics`를 알 때만), `sdn-lb-certificate-expiring` warning 0초(모든 노드가 `lb-tls`를 알 때만), `sdn-lb-server-errors` warning 60초(모든 노드가 `lb-proxy`를 알 때만), 반복 4시간, 해제 알림. 만든 뒤는 보통 규칙이고 다시 불러도 안전하다(같은 이름이면 건드리지 않음 — 웹·CLI가 같은 서버 묶음을 부른다).
   SDN 정족수는 [기본 안전 규칙](cluster.md#기본-안전-규칙) `default-sdn-quorum-lost`가 맡으므로, 그 규칙이 있으면 `sdn-quorum-lost`는
   만들지 않고 `existing`에 넣는다(같은 사건에 경보 두 벌). 앞 판이 만든 권하는 그대로의 `sdn-quorum-lost`는 리더가 대상을 기본 규칙에
   옮기고 지운다(손으로 고친 것은 둠).

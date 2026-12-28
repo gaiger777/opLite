@@ -84,6 +84,7 @@ fn inputs<'a>(s: Option<&'a Sdn>, nodes: &'a [Node]) -> SdnInputs<'a> {
         routers: &[],
         load_balancers: &[],
         lb_certificates: &[],
+        lb_proxies: None,
         vms: &[],
         observed: None,
         previous: None,
@@ -678,6 +679,161 @@ fn lb_no_members_needs_every_member_dead() {
     assert_eq!(run(with_address, None).0, Some(false));
 }
 
+/// `proxy` 방식: 멤버의 건강과 5xx는 프록시들이 본 것을 쓴다. 한 프록시만 못 본 멤버는 살아 있다. 프록시가 답하지 않으면 모른다.
+#[test]
+fn members_behind_proxies_and_their_errors() {
+    let s = sdn(&[1]);
+    let spec = json!({
+        "network": "t1", "vip": "10.10.0.50", "proxy": {},
+        "listeners": [{
+            "protocol": "tcp", "port": 80, "health": {},
+            "members": [{"ip": "10.10.0.8", "port": 8080}, {"ip": "10.10.0.9", "port": 8080}],
+            "http": {"rules": [{"hosts": ["a.test"], "members": [{"ip": "10.10.0.9", "port": 81}]}]}
+        }]
+    });
+    let mut lb: LoadBalancer = Resource::new("web", serde_json::from_value(spec).unwrap());
+    let (one_vm, other_vm) = (Uuid::from_u128(71), Uuid::from_u128(72));
+    let vm = |id, mac: &str| json!({"vm": id, "mac": mac, "phase": "in-service", "since": 0});
+    let state = json!({"serving": true, "failures": 0, "retry_at": 0,
+        "vms": [vm(one_vm, "52:54:00:00:00:71"), vm(other_vm, "52:54:00:00:00:72")]});
+    lb.status.proxy = Some(serde_json::from_value(state).unwrap());
+    let mut obs = SdnObservations {
+        term: 1,
+        at: NOW,
+        ..Default::default()
+    };
+    // 프록시 하나가 본 것: (끝자리, 멤버 포트, 규칙, 삶)과 답·5xx의 수
+    let proxy = |vm, members: &[(u8, u16, Option<u32>, bool)], answers, errors| LbProxyTraffic {
+        lb: lb.id,
+        vm,
+        whole: true,
+        answers,
+        errors,
+        members: (members.iter())
+            .map(
+                |&(last, member_port, rule, up)| crate::metrics::LbMemberRate {
+                    protocol: crate::load_balancer::LbProtocol::Tcp,
+                    port: 80,
+                    rule,
+                    ip: [10, 10, 0, last].into(),
+                    member_port,
+                    up: Some(up),
+                    new: 0.0,
+                    open: 0.0,
+                    bytes_in: 0.0,
+                    bytes_out: 0.0,
+                },
+            )
+            .collect(),
+    };
+    let run_with = |obs: &SdnObservations, condition, seen: Option<&[LbProxyTraffic]>| {
+        let lbs = [lb.clone()];
+        let mut i = inputs(Some(&s), &[]);
+        i.load_balancers = &lbs;
+        i.lb_proxies = seen;
+        i.observed = Some(obs);
+        let mut r = rule("sdn_lb_member_down");
+        r.condition = condition;
+        let f = evaluate(&r, &i).remove(0);
+        (f.holds, f.detail.unwrap_or_default())
+    };
+    let quiet = obs.clone();
+    let run = |condition, seen: Option<&[LbProxyTraffic]>| run_with(&quiet, condition, seen);
+    let errors = || AlertCondition::SdnLbServerErrors { percent: 5 };
+    for c in [
+        AlertCondition::SdnLbMemberDown,
+        AlertCondition::SdnLbNoMembers,
+        errors(),
+    ] {
+        assert_eq!(run(c.clone(), None).0, None, "{c:?}");
+        assert_eq!(run(c.clone(), Some(&[])).0, None, "{c:?}");
+    }
+    let one = proxy(
+        one_vm,
+        &[
+            (8, 8080, None, false),
+            (9, 8080, None, true),
+            (9, 81, Some(1), false),
+        ],
+        100,
+        4,
+    );
+    let other = proxy(
+        other_vm,
+        &[
+            (8, 8080, None, false),
+            (9, 8080, None, false),
+            (9, 81, Some(1), true),
+        ],
+        100,
+        5,
+    );
+    let both = [one.clone(), other];
+    let (down, none) = (
+        || AlertCondition::SdnLbMemberDown,
+        || AlertCondition::SdnLbNoMembers,
+    );
+    assert_eq!(
+        run(down(), Some(&both)),
+        (
+            Some(true),
+            "Load balancer web has members down: 10.10.0.8:8080 (tcp/80) offline".into()
+        )
+    );
+    assert_eq!(run(none(), Some(&both)).0, Some(false));
+    // 프록시 하나가 답하지 않으면 그 프록시에는 닿는 멤버일 수 있다.
+    assert_eq!(run(down(), Some(&both[..1])).0, None);
+    assert_eq!(run(none(), Some(&both[..1])).0, None);
+    let dead = |vm| proxy(vm, &[(8, 8080, None, true), (9, 81, Some(1), false)], 0, 0);
+    assert_eq!(
+        run(none(), Some(&[dead(one_vm), dead(other_vm)])).1,
+        "Load balancer web has no live members on tcp/80 rule 1"
+    );
+    let up = [
+        (8, 8080, None, true),
+        (9, 8080, None, true),
+        (9, 81, Some(1), true),
+    ];
+    let up = proxy(one_vm, &up, 0, 0);
+    assert_eq!(run(down(), Some(std::slice::from_ref(&up))).0, Some(false));
+
+    // 200개 가운데 9개는 5%가 안 된다. 못 본 프록시가 있으면 낮다고 정하지 않는다.
+    assert_eq!(run(errors(), Some(&both)).0, Some(false));
+    assert_eq!(run(errors(), Some(&both[..1])).0, None);
+    assert_eq!(
+        run(errors(), Some(&[proxy(one_vm, &[], 200, 10)])),
+        (
+            Some(true),
+            "Load balancer web answered 10 of 200 requests with a 5xx error in the last 5 minutes"
+                .into()
+        )
+    );
+    // 답이 적으면 보지 않는다. 5분을 다 보기 전이면 모른다.
+    let mut few = [proxy(one_vm, &[], 19, 19), proxy(other_vm, &[], 0, 0)];
+    assert_eq!(run(errors(), Some(&few)).0, Some(false));
+    few[1].whole = false;
+    assert_eq!(run(errors(), Some(&few)).0, None);
+
+    // 프록시가 모두 멈추면 답은 없고 OVN만 안다.
+    let offline = |vm, mac: &str| MonitorObservation {
+        logical_port: port_name(vm, mac.parse().unwrap()),
+        protocol: "tcp".into(),
+        port: 80,
+        status: "offline".into(),
+    };
+    obs.monitors = vec![
+        offline(one_vm, "52:54:00:00:00:71"),
+        offline(other_vm, "52:54:00:00:00:72"),
+    ];
+    assert_eq!(
+        run_with(&obs, none(), Some(&[])),
+        (
+            Some(true),
+            "Load balancer web has no live members on tcp/80".into()
+        )
+    );
+}
+
 /// 인증서 만료: 기한 안의 것이 붙은 부하 분산기에만 하나. TLS가 없으면 대상이 아니다.
 #[test]
 fn lb_certificates_near_their_end_hold() {
@@ -741,11 +897,11 @@ fn covered_rules_match_their_default_rule() {
     }
 }
 
-/// 권하는 묶음(§11): 열한 조건, 이름·심각도·지속 시간, 모두 검증을 지난다.
+/// 권하는 묶음(§11): 열두 조건, 이름·심각도·지속 시간, 모두 검증을 지난다.
 #[test]
 fn default_rules_cover_every_condition() {
     let rules = default_rules(&["ops".into()]);
-    assert_eq!(rules.len(), 11);
+    assert_eq!(rules.len(), 12);
     let mut kinds = BTreeSet::new();
     for (name, spec) in &rules {
         spec.validate().unwrap();
@@ -753,7 +909,7 @@ fn default_rules_cover_every_condition() {
         assert_eq!(*name, spec.condition.kind().replace('_', "-"));
         kinds.insert(spec.condition.kind());
     }
-    assert_eq!(kinds.len(), 11);
+    assert_eq!(kinds.len(), 12);
     let find = |n: &str| rules.iter().find(|(name, _)| *name == n).unwrap().1.clone();
     assert_eq!(
         (

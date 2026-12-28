@@ -31,15 +31,35 @@ import { useNow } from "@/lib/useNow";
 const NEW = { id: "new", unit: "opsRate" as const, fields: ["lb_new"] };
 const OPEN = { id: "open", unit: "count" as const, fields: ["lb_open"] };
 const TRAFFIC = { id: "traffic", unit: "bytesRate" as const, fields: ["lb_in", "lb_out"] };
+const REQUESTS = { id: "requests", unit: "opsRate" as const, fields: ["lb_requests"] };
+const CODES = {
+  id: "codes",
+  unit: "opsRate" as const,
+  fields: ["lb_2xx", "lb_3xx", "lb_4xx", "lb_5xx"],
+};
+const TIME = { id: "time", unit: "ms" as const, fields: ["lb_response_ms"] };
+const TLS = { id: "tls", unit: "opsRate" as const, fields: ["lb_tls_failed"] };
 const MEMBERS = { id: "members", unit: "count" as const, fields: ["lb_members"] };
 
-/** 부하 분산기 서랍의 "모니터" 탭(계획 178): 연결·통신량, 자동 확장의 사용률과 있은 일, 대상마다의 몫 */
+/** 부하 분산기 서랍의 "모니터" 탭(계획 178): 연결·통신량, 프록시의 요청·응답, 자동 확장의 사용률과 있은 일, 대상마다의 몫 */
 export function MonitorTab({ lb }: { lb: LoadBalancer }) {
   const { t } = useTranslation();
   const [range, setRange] = useState<Range>("hour");
   const query = useLbMetrics(lb.id, range);
   const data = query.data;
-  const chart = (spec: typeof NEW | typeof OPEN | typeof TRAFFIC) => (
+  // 프록시만 요청과 TLS를 안다.
+  const http = !!lb.spec.proxy && lb.spec.listeners.some((l) => l.http);
+  const tls = !!lb.spec.proxy && lb.spec.listeners.some((l) => l.tls);
+  const chart = (
+    spec:
+      | typeof NEW
+      | typeof OPEN
+      | typeof TRAFFIC
+      | typeof REQUESTS
+      | typeof CODES
+      | typeof TIME
+      | typeof TLS,
+  ) => (
     <MetricChart
       spec={spec}
       series={data}
@@ -63,6 +83,10 @@ export function MonitorTab({ lb }: { lb: LoadBalancer }) {
         </p>
       )}
       <div className="grid gap-6 lg:grid-cols-2">
+        {http && chart(REQUESTS)}
+        {http && chart(CODES)}
+        {http && chart(TIME)}
+        {tls && chart(TLS)}
         {chart(NEW)}
         {chart(OPEN)}
         {chart(TRAFFIC)}
@@ -70,8 +94,9 @@ export function MonitorTab({ lb }: { lb: LoadBalancer }) {
       {data?.autoscale && lb.spec.autoscale && (
         <ScaleCharts lb={lb} data={data} range={range} query={query} />
       )}
-      {data && <MemberTraffic members={data.members} />}
+      {data && <MemberTraffic members={data.members} requests={http} />}
       <p className="text-xs text-muted-foreground">{t("lbMonitor.note")}</p>
+      {http && <p className="text-xs text-muted-foreground">{t("lbMonitor.proxyNote")}</p>}
     </div>
   );
 }
@@ -194,7 +219,7 @@ function ScaleCharts({
   );
 }
 
-function MemberTraffic({ members }: { members: LbMemberTraffic[] }) {
+function MemberTraffic({ members, requests }: { members: LbMemberTraffic[]; requests: boolean }) {
   const { t } = useTranslation();
   const share = shares(members);
   return (
@@ -208,7 +233,9 @@ function MemberTraffic({ members }: { members: LbMemberTraffic[] }) {
               <TableHead>{t("lbMonitor.listener")}</TableHead>
               <TableHead>{t("lbMonitor.member")}</TableHead>
               <TableHead>{t("lbMonitor.share")}</TableHead>
-              <TableHead>{t("lbMonitor.newPerSec")}</TableHead>
+              <TableHead>
+                {t(requests ? "lbMonitor.requestsPerSec" : "lbMonitor.newPerSec")}
+              </TableHead>
               <TableHead>{t("lbMonitor.open")}</TableHead>
               <TableHead>{t("lbMonitor.in")}</TableHead>
               <TableHead>{t("lbMonitor.out")}</TableHead>
@@ -217,7 +244,14 @@ function MemberTraffic({ members }: { members: LbMemberTraffic[] }) {
           <TableBody>
             {members.map((m, i) => (
               <TableRow key={i} className="tabular-nums">
-                <TableCell className="font-mono text-xs">{m.listener}</TableCell>
+                <TableCell className="font-mono text-xs">
+                  {m.listener}
+                  {m.rule !== undefined && (
+                    <span className="block font-sans text-muted-foreground">
+                      {t("lbMonitor.rule", { n: m.rule })}
+                    </span>
+                  )}
+                </TableCell>
                 <TableCell>
                   {m.vm_name ? (
                     <Link to={`/vms/${encodeURIComponent(m.vm_name)}`} className="underline">

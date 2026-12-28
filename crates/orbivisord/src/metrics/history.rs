@@ -100,6 +100,7 @@ enum Key {
     /// 계획 178: 부하 분산기의 통신(`lb/<id>.rrd`)·자동 확장(`lb-scale/<id>.rrd`)
     Lb(Uuid),
     LbScale(Uuid),
+    LbProxy(Uuid),
 }
 
 /// GPU PCI 주소(`0000:41:00.0`)를 [`Key`]가 복사되게 숫자 하나로(도메인 16비트, 버스 8, 장치 5, 함수 3)
@@ -151,6 +152,7 @@ impl Key {
             Self::VmGpu(_) => SeriesKind::VmGpu,
             Self::Lb(_) => SeriesKind::Lb,
             Self::LbScale(_) => SeriesKind::LbScale,
+            Self::LbProxy(_) => SeriesKind::LbProxy,
         }
     }
 
@@ -167,15 +169,17 @@ impl Key {
             Self::VmGpu(id) => rrd::vm_gpu_path(dir, id),
             Self::Lb(id) => rrd::lb_path(dir, id),
             Self::LbScale(id) => rrd::lb_scale_path(dir, id),
+            Self::LbProxy(id) => rrd::lb_proxy_path(dir, id),
         }
     }
 
-    /// 이 시리즈 곁의 할당·프로비전 시리즈(노드·VM·풀 기록에 함께 읽는다)
+    /// 이 시리즈 곁의 할당·프로비전·프록시 시리즈(노드·VM·풀·부하 분산기 기록에 함께 읽는다)
     fn alloc(self) -> Option<Key> {
         match self {
             Self::Node => Some(Self::NodeAlloc),
             Self::Vm(id) => Some(Self::VmAlloc(id)),
             Self::Pool(id) => Some(Self::PoolProv(id)),
+            Self::Lb(id) => Some(Self::LbProxy(id)),
             _ => None,
         }
     }
@@ -262,6 +266,8 @@ pub struct History {
     next_learn: Mutex<i64>,
     /// 부하 분산기마다 멤버의 지난 1분(계획 178 — [`super::lb`]가 바꿔 넣는다)
     lb_members: Mutex<HashMap<Uuid, Vec<LbMemberRate>>>,
+    /// 이 노드의 부하 분산 프록시들이 본 것(계획 178-4)
+    pub proxies: super::lb_proxy::ProxyTraffic,
 }
 
 /// 유휴 W를 배우는 쪽(하드웨어 수집기의 전력 캐시): (MIN 열, AVG 열) → 배웠는지
@@ -399,6 +405,7 @@ fn build_reply(
         top: vec![],
         host_mem_mib: None,
         lb_members: vec![],
+        lb_proxies: vec![],
     };
     for (field, col) in fields.iter().zip(columns) {
         let cf = to_cf(col);
@@ -458,6 +465,7 @@ impl History {
             idle_sink: Mutex::default(),
             next_learn: Mutex::default(),
             lb_members: Mutex::default(),
+            proxies: Default::default(),
         };
         history.restore();
         history
@@ -620,6 +628,7 @@ impl History {
             SeriesKind::VmGpu => rrd::VM_GPU_DIR.to_string(),
             SeriesKind::Lb => rrd::LB_DIR.to_string(),
             SeriesKind::LbScale => rrd::LB_SCALE_DIR.to_string(),
+            SeriesKind::LbProxy => rrd::LB_PROXY_DIR.to_string(),
             SeriesKind::Node | SeriesKind::NodeAlloc | SeriesKind::NodePower | SeriesKind::Gpu => {
                 return vec![];
             }
@@ -938,10 +947,18 @@ impl History {
                 if let Some(m) = self.lb_members.lock().unwrap().get(id) {
                     reply.lb_members = m.clone();
                 }
+                reply.lb_members.extend(self.proxies.members(*id));
                 Ok(reply)
             }
             HistoryScope::LbScale { id } => self.series(Key::LbScale(*id), q, now, true),
             HistoryScope::LbList => self.lb_list(q, now),
+            HistoryScope::LbProxies => {
+                let tier = choose_tier(q.from, q.until, now);
+                let (first, _) = bucket_window(tier, q.from, q.until);
+                let mut reply = build_reply(tier, first, &[], &[], q.points, false);
+                reply.lb_proxies = self.proxies.all();
+                Ok(reply)
+            }
         }
     }
 
@@ -974,6 +991,13 @@ impl History {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn record_lb(&self, id: Uuid, t: i64, values: [Option<f32>; 4]) {
         self.record(Key::Lb(id), &[(t, values.to_vec())]);
+    }
+
+    /// 부하 분산기 `id`의 프록시들이 본 한 점([`LB_PROXY_FIELDS`] 순서). 막히는 호출이다.
+    ///
+    /// [`LB_PROXY_FIELDS`]: orbivisor_types::metrics::LB_PROXY_FIELDS
+    pub fn record_lb_proxy(&self, id: Uuid, t: i64, values: [Option<f32>; 8]) {
+        self.record(Key::LbProxy(id), &[(t, values.to_vec())]);
     }
 
     /// 자동 확장의 점들([`LB_SCALE_FIELDS`] 순서, 시각 순). 막히는 호출이다.
@@ -1013,6 +1037,7 @@ impl History {
             top: vec![],
             host_mem_mib: None,
             lb_members: vec![],
+            lb_proxies: vec![],
         };
         for (field, column) in SeriesKind::NodePower.fields().iter().zip(&columns) {
             reply
@@ -1152,6 +1177,7 @@ impl History {
             top: vec![],
             host_mem_mib,
             lb_members: vec![],
+            lb_proxies: vec![],
         })
     }
 
@@ -1403,6 +1429,7 @@ impl History {
             (dir.join(rrd::VM_GPU_DIR), uuid),
             (dir.join(rrd::LB_DIR), uuid),
             (dir.join(rrd::LB_SCALE_DIR), uuid),
+            (dir.join(rrd::LB_PROXY_DIR), uuid),
         ];
         let now = std::time::SystemTime::now();
         let mut removed = 0;
@@ -1727,6 +1754,7 @@ impl Scanner {
                     keys(SeriesKind::PoolProv, Key::PoolProv),
                     keys(SeriesKind::Lb, Key::Lb),
                     keys(SeriesKind::LbScale, Key::LbScale),
+                    keys(SeriesKind::LbProxy, Key::LbProxy),
                 ]
                 .concat(),
                 history.gpu_files(),
@@ -1805,7 +1833,9 @@ impl Scanner {
         for key in other_files {
             let (id, kept) = match key {
                 Key::Pool(id) | Key::PoolProv(id) => (id, pools.iter().any(|p| p.id == id)),
-                Key::Lb(id) | Key::LbScale(id) => (id, lbs.iter().any(|l| l.id == id)),
+                Key::Lb(id) | Key::LbScale(id) | Key::LbProxy(id) => {
+                    (id, lbs.iter().any(|l| l.id == id))
+                }
                 _ => continue,
             };
             if busy(id) || kept {
@@ -1911,7 +1941,7 @@ impl Scanner {
             Key::Pool(id) | Key::PoolProv(id) => {
                 matches!(self.cluster.get::<StoragePoolSpec>(id), Ok(None))
             }
-            Key::Lb(id) | Key::LbScale(id) => {
+            Key::Lb(id) | Key::LbScale(id) | Key::LbProxy(id) => {
                 matches!(self.cluster.get::<LoadBalancerSpec>(id), Ok(None))
             }
             Key::Gpu(a) => {

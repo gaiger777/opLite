@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use orbivisor_driver::lb_proxy::{ProxyError, ask};
 use orbivisor_driver::{Hypervisor, QemuConfig, QemuHypervisor, StopMode};
 use orbivisor_qemu::{Accel, HostProfile};
-use orbivisor_restore::proxy::{ProxyNic, ProxyRequest};
+use orbivisor_restore::proxy::{ProxyNic, ProxyRequest, ProxyRow};
 use orbivisor_types::lb_proxy::{LbCertRef, LbTls, ProxyTls, VmAppliance, haproxy_config};
 use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::runtime::VmRuntimeSpec;
@@ -108,7 +108,15 @@ async fn a_proxy_boots_and_follows_its_config() {
         (None, false, 0)
     );
 
-    let config = haproxy_config(&spec, &Default::default(), |_, _| None);
+    // 이 네트워크에는 손님이 없다. VIP의 frontend를 프록시 안의 소켓으로도 열고, HAProxy의 HTTP 검사가 그것을 불러 손님을 대신한다.
+    let with_client = |config: String| {
+        let line = config.lines().find(|l| l.contains("bind 0.0.0.0:80"));
+        let line = line.unwrap();
+        let inside = line.replace("0.0.0.0:80", "abns@vip");
+        let client = "\nbackend client\n  mode http\n  option httpchk GET /\n  server vip abns@vip check inter 200\n";
+        config.replace(line, &format!("{line}\n{inside}")) + client
+    };
+    let config = with_client(haproxy_config(&spec, &Default::default(), |_, _| None));
     let (status, _) = ask(&socket, &apply("1", config), TIMEOUT).await.unwrap();
     assert_eq!(
         (status.revision.as_deref(), status.running),
@@ -126,6 +134,22 @@ async fn a_proxy_boots_and_follows_its_config() {
         assert!(Instant::now() < deadline, "{row:?}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    // 모니터링(계획 178-4)이 세는 칸
+    let counted = async |seen: &dyn Fn(&ProxyRow) -> bool| {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let (_, rows) = ask(&socket, &ProxyRequest::Status, TIMEOUT).await.unwrap();
+            if rows.iter().any(seen) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{rows:?}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    let front = |r: &ProxyRow| r.name == "FRONTEND" && r.proxy != "client";
+    counted(&|r| front(r) && r.requests > 0 && r.responses[1] > 0).await;
+    let server = format!("10.0.2.2:{port}");
+    counted(&|r| r.name == server && r.total > 0 && r.responses[1] > 0).await;
 
     let e = ask(&socket, &apply("2", "nonsense\n".into()), TIMEOUT)
         .await
@@ -176,13 +200,15 @@ async fn a_proxy_boots_and_follows_its_config() {
     ask(&socket, &certificate(&good, pem), TIMEOUT)
         .await
         .unwrap();
-    let (status, _) = ask(&socket, &apply("4", with(&good)), TIMEOUT)
+    let (status, _) = ask(&socket, &apply("4", with_client(with(&good))), TIMEOUT)
         .await
         .unwrap();
     assert_eq!(
         (status.revision.as_deref(), status.running, status.restarts),
         (Some("4"), true, 0)
     );
+    // 이제 80번은 TLS라 평문 요청은 실패한 TLS 연결이다.
+    counted(&|r| front(r) && r.tls_failed > 0).await;
     // 쓰지 않는 인증서는 적용한 뒤 지워졌다. 도는 것은 남아 있다.
     let why = refused(apply("5", with(&bad))).await;
     assert!(why.contains(&bad), "{why}");

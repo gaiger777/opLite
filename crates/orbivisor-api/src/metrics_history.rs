@@ -764,6 +764,7 @@ mod tests {
             top,
             host_mem_mib: None,
             lb_members: vec![],
+            lb_proxies: vec![],
         }
     }
 

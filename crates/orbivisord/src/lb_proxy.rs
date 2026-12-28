@@ -25,6 +25,9 @@ use orbivisor_types::vm::{Vm, VmPhase, VmSpec, VmStatus};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::metrics::history::History;
+use crate::metrics::lb_proxy::ProxyTraffic;
+
 /// 에이전트는 끊긴 것을 1초 안에 알아챈다. 다시 붙기까지 그보다 길게 둔다.
 const INTERVAL: Duration = Duration::from_secs(2);
 /// 설정을 확인하고 다시 읽는 데 드는 시간까지
@@ -195,9 +198,18 @@ fn report(status: &ProxyStatus, refused: Option<&str>) -> LbProxyReport {
     }
 }
 
-async fn sync(vm: Uuid, socket: PathBuf, want: Wanted, mut last: Last) -> (Uuid, Last) {
+async fn sync(
+    (vm, lb): (Uuid, Uuid),
+    socket: PathBuf,
+    want: Wanted,
+    mut last: Last,
+    traffic: &ProxyTraffic,
+) -> (Uuid, Last) {
     let result = async {
-        let (status, _) = ask(&socket, &ProxyRequest::Status, TIMEOUT).await?;
+        let (status, rows) = ask(&socket, &ProxyRequest::Status, TIMEOUT).await?;
+        if status.running {
+            traffic.observe(vm, lb, &status, rows);
+        }
         let refused = (last.refused.as_ref()).filter(|(r, ..)| *r == want.revision);
         last.report = Some(report(&status, refused.map(|(.., why)| why.as_str())));
         let refused = refused.is_some_and(|(_, at, _)| at.elapsed() < RETRY);
@@ -264,7 +276,7 @@ async fn tell(cluster: &Cluster, vm: &Vm, last: &mut Last) {
 }
 
 /// 끝나지 않으므로 부른 쪽이 멈춘다.
-pub async fn run(cluster: Arc<Cluster>, driver: Arc<QemuHypervisor>) {
+pub async fn run(cluster: Arc<Cluster>, driver: Arc<QemuHypervisor>, history: Arc<History>) {
     let mut interval = tokio::time::interval(INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut state: HashMap<Uuid, Last> = HashMap::new();
@@ -293,7 +305,9 @@ pub async fn run(cluster: Arc<Cluster>, driver: Arc<QemuHypervisor>) {
             .filter(|vm| vm.spec.appliance.is_some())
             .filter_map(|vm| Some((vm, driver.proxy_socket(vm.id).ok()?)))
             .collect();
-        state.retain(|id, _| mine.iter().any(|(vm, _)| vm.id == *id));
+        let here = |id: Uuid| mine.iter().any(|(vm, _)| vm.id == id);
+        state.retain(|id, _| here(*id));
+        history.proxies.retain(here);
         if mine.is_empty() {
             continue;
         }
@@ -318,9 +332,12 @@ pub async fn run(cluster: Arc<Cluster>, driver: Arc<QemuHypervisor>) {
             let Some(want) = want else { continue };
             let last = state.remove(&vm.id).unwrap_or_default();
             let (cluster, vm) = (cluster.clone(), vm.clone());
-            let id = vm.id;
+            let Some(lb) = vm.spec.appliance.map(|a| a.load_balancer) else {
+                continue;
+            };
+            let (id, history) = (vm.id, history.clone());
             let task = asking.spawn(async move {
-                let (id, mut last) = sync(id, socket, want, last).await;
+                let (id, mut last) = sync((id, lb), socket, want, last, &history.proxies).await;
                 tell(&cluster, &vm, &mut last).await;
                 (id, last)
             });

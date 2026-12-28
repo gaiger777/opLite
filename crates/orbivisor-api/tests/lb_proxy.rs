@@ -8,10 +8,14 @@ use std::time::Duration;
 
 use common::{Client, Env, sdn, vm_request};
 use orbivisor_api::ProxyTicker;
+use orbivisor_peer::{HistoryError, MetricsReply, MetricsSource};
 use orbivisor_types::backup_job::VmSelector;
 use orbivisor_types::container::{NodeContainers, NodeIsolation};
 use orbivisor_types::lb_proxy::{LbProxyReport, LbProxyState, ProxyPhase};
 use orbivisor_types::load_balancer::LoadBalancerSpec;
+use orbivisor_types::metrics::{
+    HistoryQuery, HistoryReply, HistoryScope, LbMemberRate, LbProxyTraffic, MetricsQuery,
+};
 use orbivisor_types::node::{CONTAINERS, LB_PROXY, Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec, VmStatus};
@@ -32,7 +36,10 @@ struct Rig {
 impl Rig {
     /// SDN 네트워크 `t1`과 프록시 둘을 쓰는 부하 분산기 `front`. 사용자가 만든 보통 VM `mine`도 하나 있다.
     async fn start() -> Self {
-        let env = Env::start().await;
+        Self::with(Env::start().await).await
+    }
+
+    async fn with(env: Env) -> Self {
         let admin = env.admin().await;
         sdn(&env).await;
         for feature in [CONTAINERS, LB_PROXY] {
@@ -526,6 +533,117 @@ async fn manifests_name_the_proxy_folder() {
     made["metadata"]["name"] = json!("new");
     let both = plan(vec![other, made]).await;
     assert!(!both.to_string().contains("missing_reference"), "{both}");
+}
+
+/// 프록시들이 본 것을 내는 가짜 지표
+#[derive(Default)]
+struct Seen(std::sync::Mutex<Vec<LbProxyTraffic>>);
+
+impl MetricsSource for Seen {
+    fn read(&self, _: &MetricsQuery) -> MetricsReply {
+        MetricsReply {
+            node: None,
+            vms: vec![],
+        }
+    }
+
+    fn history(&self, q: &HistoryQuery) -> Result<HistoryReply, HistoryError> {
+        let seen = self.0.lock().unwrap().clone();
+        let mut reply = json!({ "tier": "raw5s", "step_ms": 5000, "start": 0, "columns": {} });
+        match q.scope {
+            HistoryScope::LbProxies => reply["lb_proxies"] = json!(seen),
+            HistoryScope::Lb { .. } => {
+                let one = |v: f64| json!({ "avg": [v] });
+                reply["columns"] = json!({ "lb_new": one(2.0), "lb_requests": one(8.0),
+                    "lb_answered": one(4.0), "lb_wait_ms": one(100.0) });
+                let members = seen.into_iter().flat_map(|s| s.members);
+                reply["lb_members"] = json!(members.collect::<Vec<_>>());
+            }
+            _ => {}
+        }
+        Ok(serde_json::from_value(reply).unwrap())
+    }
+}
+
+/// 프록시가 VIP를 맡으면 멤버의 건강과 몫은 프록시가 본 것이다(계획 178-4).
+#[tokio::test(flavor = "multi_thread")]
+async fn members_show_what_the_proxies_see() {
+    let seen = std::sync::Arc::new(Seen::default());
+    let metrics = seen.clone();
+    let mut rig = Rig::with(Env::start_with_state(move |s| s.metrics = Some(metrics)).await).await;
+    let member = |ip: &str| json!({ "ip": ip, "port": 8080 });
+    let listeners = json!([{ "protocol": "tcp", "port": 80, "health": {},
+        "members": [member("10.10.0.200")],
+        "http": { "rules": [{ "hosts": ["a.test"], "members": [member("10.10.0.200"), member("10.10.0.201")] }] } }]);
+    let body = json!({ "listeners": listeners });
+    let (status, body) = rig.admin.patch("/load-balancers/front", body, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rate = |rule: Option<u32>, last: u8, up: bool, new: f64| LbMemberRate {
+        protocol: orbivisor_types::load_balancer::LbProtocol::Tcp,
+        port: 80,
+        rule,
+        ip: [10, 10, 0, last].into(),
+        member_port: 8080,
+        up: Some(up),
+        new,
+        open: 1.0,
+        bytes_in: 0.0,
+        bytes_out: 0.0,
+    };
+    let traffic = |members| LbProxyTraffic {
+        lb: rig.lb().id,
+        vm: Uuid::nil(),
+        whole: true,
+        answers: 0,
+        errors: 0,
+        members,
+    };
+    // 프록시 둘: 규칙의 200은 한쪽만 살았다고 한다.
+    *seen.0.lock().unwrap() = vec![
+        traffic(vec![
+            rate(None, 200, true, 1.0),
+            rate(Some(1), 200, false, 0.0),
+            rate(Some(1), 201, false, 0.0),
+        ]),
+        traffic(vec![
+            rate(None, 200, true, 2.0),
+            rate(Some(1), 200, true, 5.0),
+            rate(Some(1), 201, false, 0.0),
+        ]),
+    ];
+    let health = async |rig: &Rig, path: &str| {
+        let view = rig.admin.get(path).await.1;
+        let members = view["members"].as_array().unwrap().clone();
+        members
+            .iter()
+            .map(|m| m["health"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    // 아직 VIP가 프록시로 가지 않는다.
+    assert_eq!(
+        health(&rig, "/load-balancers/front").await,
+        ["unchecked"; 3]
+    );
+    rig.serve().await;
+    assert_eq!(
+        health(&rig, "/load-balancers/front").await,
+        ["online", "online", "offline"]
+    );
+    let stale = "/load-balancers/front?live=false";
+    assert_eq!(health(&rig, stale).await, ["unchecked"; 3]);
+
+    let m = rig
+        .admin
+        .get("/load-balancers/front/metrics?range=hour")
+        .await
+        .1;
+    let new: Vec<_> = (m["members"].as_array().unwrap().iter())
+        .map(|m| (m["rule"].as_u64(), m["new"].as_f64().unwrap()))
+        .collect();
+    assert_eq!(new, [(None, 3.0), (Some(1), 5.0), (Some(1), 0.0)], "{m}");
+    assert_eq!(m["columns"]["lb_requests"]["avg"], json!([8.0]), "{m}");
+    assert_eq!(m["columns"]["lb_response_ms"]["avg"], json!([25.0]), "{m}");
+    assert_eq!(m["columns"].get("lb_wait_ms"), None, "{m}");
 }
 
 /// 멤버로 오는 것은 프록시에서 오므로 경고도 VIP 네트워크를 본다. 규칙의 멤버는 몇째 규칙인지 보인다(2f).

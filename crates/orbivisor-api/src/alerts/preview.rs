@@ -27,7 +27,7 @@ use orbivisor_types::storage::StoragePoolSpec;
 use orbivisor_types::vm::{VmPhase, VmSpec};
 use uuid::Uuid;
 
-use super::engine::{cert_days, read_sdn_world};
+use super::engine::{cert_days, on_proxies, read_sdn_world};
 use super::trees::{self, LeaderWorld, NodeWorld, Timers};
 use crate::auth::{Action, Principal};
 use crate::error::{ApiError, Json};
@@ -194,7 +194,7 @@ fn node_world(state: &AppState, c: &AlertCondition, now: i64) -> Option<NodeWorl
 }
 
 /// 리더 자리 규칙을 받은 노드의 Raft 사본으로 평가한다.
-fn leader_preview(state: &AppState, spec: &AlertRuleSpec) -> Result<NodePreview, ApiError> {
+async fn leader_preview(state: &AppState, spec: &AlertRuleSpec) -> Result<NodePreview, ApiError> {
     let now = SystemClock.now_ms();
     let cluster = &state.cluster;
     let (condition, stripped) = trees::without_durations(&spec.condition);
@@ -206,11 +206,17 @@ fn leader_preview(state: &AppState, spec: &AlertRuleSpec) -> Result<NodePreview,
     let mut notes: Vec<PreviewNote> = duration_note(spec, stripped).into_iter().collect();
     let nodes = cluster.list::<NodeSpec>()?.1;
     let has_sdn = trees::has_leaf(&spec.condition, AlertCondition::is_sdn);
-    let sdn = if has_sdn {
+    let mut sdn = if has_sdn {
         read_sdn_world(cluster)
     } else {
         None
     };
+    if let Some(world) = &mut sdn
+        && trees::has_leaf(&spec.condition, on_proxies)
+    {
+        let seen = crate::load_balancers::metrics::proxies(state, &world.load_balancers).await;
+        world.lb_proxies = seen.ok();
+    }
     // SDN 관찰은 리더 OvnSync의 메모리에만 있다.
     let observed = (cluster.members().leader == Some(NodeId(state.node)))
         .then(|| {
@@ -392,7 +398,7 @@ pub async fn preview_alert_rule(
     let mut unsupported = Vec::new();
     match evaluator {
         Evaluator::Leader => {
-            let p = leader_preview(&state, &spec)?;
+            let p = leader_preview(&state, &spec).await?;
             subjects = p.subjects;
             notes = p.notes;
             truncated = p.truncated;

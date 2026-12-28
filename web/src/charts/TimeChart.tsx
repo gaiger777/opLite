@@ -107,6 +107,7 @@ export const Y_STEP_FLOOR: Record<Unit, number> = {
   celsius: 0.1,
   watts: 0.1,
   count: 1,
+  ms: 0.1,
   mib: 1,
   bytesRate: 1,
 };

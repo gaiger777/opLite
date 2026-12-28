@@ -114,6 +114,7 @@ impl MetricsSource for FakeHistory {
             top: vec![],
             host_mem_mib: matches!(q.scope, HistoryScope::Demand).then_some(500.0),
             lb_members: vec![],
+            lb_proxies: vec![],
         })
     }
 }

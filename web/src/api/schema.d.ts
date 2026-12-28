@@ -589,11 +589,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * "SDN 경보 켜기"(계획 67 §11): 권하는 SDN 규칙 열하나를 한 번에 만든다 — `sdn-quorum-lost` critical 0초,
+         * "SDN 경보 켜기"(계획 67 §11): 권하는 SDN 규칙 열둘을 한 번에 만든다 — `sdn-quorum-lost` critical 0초,
          *     `sdn-central-down`·`sdn-chassis-down` warning 60초, `sdn-gateway-unavailable` critical 30초, `sdn-gateway-failover` info,
          *     `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초, `sdn-lb-member-down` warning 30초,
          *     `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초(뒤의 둘은 모든 노드가 `lb-metrics`를 알 때만),
-         *     `sdn-lb-certificate-expiring` warning 0초(모든 노드가 `lb-tls`를 알 때만). 같은
+         *     `sdn-lb-certificate-expiring` warning 0초(모든 노드가 `lb-tls`를 알 때만), `sdn-lb-server-errors` warning 60초(모든 노드가
+         *     `lb-proxy`를 알 때만). 같은
          *     이름의 규칙이 있으면 건드리지 않는다. 같은 조건을 맡는 기본 안전 규칙(`default-sdn-quorum-lost`)이 있으면 `sdn-quorum-lost`는
          *     만들지 않고 `existing`에 넣는다. 만든 뒤는 보통 규칙이다. admin만 쓰고 모든 노드가 `notifications`·`sdn-services`를 알아야
          *     한다.
@@ -5159,7 +5160,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 부하 분산기 하나와 VIP·멤버의 지금 모양(멤버 건강은 SB `Service_Monitor`). `live=false`면 OVN을 읽지 않는다. */
+        /**
+         * 부하 분산기 하나와 VIP·멤버의 지금 모양(멤버 건강은 SB `Service_Monitor`, `proxy` 방식이면 프록시의 검사). `live=false`면 OVN과
+         *     프록시를 읽지 않는다.
+         */
         get: operations["get_load_balancer"];
         put?: never;
         post?: never;
@@ -11333,6 +11337,14 @@ export interface components {
             days: number;
             /** @enum {string} */
             kind: "sdn_lb_certificate_expiring";
+        } | {
+            /** @enum {string} */
+            kind: "sdn_lb_server_errors";
+            /**
+             * Format: int32
+             * @default 5
+             */
+            percent: number;
         } | {
             /** @enum {string} */
             kind: "sdn_auto_failed";
@@ -20067,6 +20079,8 @@ export interface components {
             host_mem_mib?: number;
             /** @description `Lb`의 멤버마다 지난 1분 */
             lb_members?: components["schemas"]["LbMemberRate"][];
+            /** @description `LbProxies`의 부하 분산기들 */
+            lb_proxies?: components["schemas"]["LbProxyTraffic"][];
             /** @description 칸 이름 → p50·p95 */
             pct?: {
                 [key: string]: components["schemas"]["Pct"];
@@ -21530,7 +21544,7 @@ export interface components {
             member_port: number;
             /**
              * Format: double
-             * @description 초당 새 연결
+             * @description 초당 새 연결(프록시의 HTTP 리스너는 요청)
              */
             new: number;
             /**
@@ -21544,6 +21558,13 @@ export interface components {
              */
             port: number;
             protocol: components["schemas"]["LbProtocol"];
+            /**
+             * Format: int32
+             * @description HTTP 규칙의 멤버면 몇째 규칙인지(1부터)
+             */
+            rule?: number;
+            /** @description 프록시의 건강 검사 결과. 검사하지 않거나 프록시가 없으면 없다. */
+            up?: boolean;
         };
         /** @description 멤버 하나의 지난 1분 */
         LbMemberTraffic: {
@@ -21560,7 +21581,7 @@ export interface components {
             listener: string;
             /**
              * Format: double
-             * @description 초당 새 연결
+             * @description 초당 새 연결(`proxy` 방식의 HTTP 리스너는 요청)
              */
             new: number;
             /**
@@ -21570,6 +21591,11 @@ export interface components {
             open: number;
             /** Format: int32 */
             port: number;
+            /**
+             * Format: int32
+             * @description HTTP 규칙의 멤버면 그 리스너의 몇째 규칙인지(1부터)
+             */
+            rule?: number;
             /** Format: uuid */
             vm?: string;
             /** @description VM 이름(부른 사용자가 읽을 수 있을 때만) */
@@ -21677,6 +21703,23 @@ export interface components {
              * @default []
              */
             vms: components["schemas"]["LbProxyVm"][];
+        };
+        /** @description 프록시 VM 하나가 본 부하 분산기(계획 178-4) */
+        LbProxyTraffic: {
+            /**
+             * Format: int64
+             * @description 지난 5분의 HTTP 답과 그 가운데 5xx
+             */
+            answers: number;
+            /** Format: int64 */
+            errors: number;
+            /** Format: uuid */
+            lb: string;
+            members: components["schemas"]["LbMemberRate"][];
+            /** Format: uuid */
+            vm: string;
+            /** @description 5분을 다 봤다. 데몬이나 프록시가 막 시작했으면 거짓이다. */
+            whole: boolean;
         };
         LbProxyVm: {
             mac: string;
@@ -25015,7 +25058,11 @@ export interface components {
             autoscale?: {
                 [key: string]: components["schemas"]["Cf"];
             };
-            /** @description `lb_new`(초당 새 연결)·`lb_open`(열린 연결)·`lb_in`·`lb_out`(바이트/초): 노드의 합(AVG만) */
+            /**
+             * @description `lb_new`(초당 새 연결)·`lb_open`(열린 연결)·`lb_in`·`lb_out`(바이트/초): 노드의 합(AVG만). `proxy` 방식이면 HTTP의
+             *     `lb_requests`(초당 요청)·`lb_2xx`~`lb_5xx`(초당 답)·`lb_response_ms`(멤버가 답을 시작하기까지의 평균)와
+             *     `lb_tls_failed`(초당 실패한 TLS 연결)도 있다.
+             */
             columns: {
                 [key: string]: components["schemas"]["Cf"];
             };

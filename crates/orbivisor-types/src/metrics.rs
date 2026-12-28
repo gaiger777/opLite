@@ -497,6 +497,17 @@ pub enum MetricField {
     LbScaleOut,
     LbScaleIn,
     LbScaleFailed,
+    /// 부하 분산 프록시(계획 178-4 — `lb-proxy/` 기록에만, 노드마다 자기 프록시의 몫): 초당 HTTP 요청, 상태 코드마다의 초당 답,
+    /// 초당 실패한 TLS 연결
+    LbRequests,
+    Lb2xx,
+    Lb3xx,
+    Lb4xx,
+    Lb5xx,
+    LbTlsFailed,
+    /// 멤버가 답한 초당 요청과, 그 요청마다 답을 기다린 시간(ms)의 초당 합. 나누면 평균 응답 시간이다(노드와 칸을 더해도 맞다).
+    LbAnswered,
+    LbWaitMs,
 }
 
 impl MetricField {
@@ -541,6 +552,14 @@ impl MetricField {
             Self::LbScaleOut => "lb_scale_out",
             Self::LbScaleIn => "lb_scale_in",
             Self::LbScaleFailed => "lb_scale_failed",
+            Self::LbRequests => "lb_requests",
+            Self::Lb2xx => "lb_2xx",
+            Self::Lb3xx => "lb_3xx",
+            Self::Lb4xx => "lb_4xx",
+            Self::Lb5xx => "lb_5xx",
+            Self::LbTlsFailed => "lb_tls_failed",
+            Self::LbAnswered => "lb_answered",
+            Self::LbWaitMs => "lb_wait_ms",
         }
     }
 }
@@ -627,6 +646,18 @@ pub const LB_SCALE_FIELDS: [MetricField; 6] = [
     MetricField::LbScaleOut,
     MetricField::LbScaleIn,
     MetricField::LbScaleFailed,
+];
+
+/// 부하 분산 프록시 기록의 칸(계획 178-4 — `lb-proxy/<id>.rrd`)
+pub const LB_PROXY_FIELDS: [MetricField; 8] = [
+    MetricField::LbRequests,
+    MetricField::Lb2xx,
+    MetricField::Lb3xx,
+    MetricField::Lb4xx,
+    MetricField::Lb5xx,
+    MetricField::LbTlsFailed,
+    MetricField::LbAnswered,
+    MetricField::LbWaitMs,
 ];
 
 const MIB: f64 = 1024.0 * 1024.0;
@@ -945,13 +976,45 @@ pub enum HistoryScope {
     Gpu { address: String },
     /// 그 노드가 가진 VM 하나의 GPU 합(계획 94-6 — `vm-gpu/<id>.rrd`)
     VmGpu { id: Uuid },
-    /// 그 노드가 나눈 부하 분산기 하나의 통신(계획 178 — `lb/<id>.rrd`)과 멤버마다의 지난 1분([`HistoryReply::lb_members`]).
+    /// 그 노드가 나눈 부하 분산기 하나의 통신(계획 178 — `lb/<id>.rrd`, 곁의 `lb-proxy/<id>.rrd`)과 멤버마다의 지난
+    /// 1분([`HistoryReply::lb_members`]).
     /// 아래 둘과 함께 기능 `lb-metrics`를 알리는 노드에만 묻는다.
     Lb { id: Uuid },
     /// 그 노드가 리더일 때 적은 자동 확장(`lb-scale/<id>.rrd`)
     LbScale { id: Uuid },
     /// 모든 부하 분산기의 초당 새 연결(목록의 작은 그래프): 열 이름이 부하 분산기 id다(AVG만).
     LbList,
+    /// 그 노드에서 도는 부하 분산 프록시들의 지금([`HistoryReply::lb_proxies`], 계획 178-4). 기능 `lb-proxy`를 알리는 노드에만
+    /// 묻는다.
+    LbProxies,
+}
+
+/// 프록시 VM 하나가 본 부하 분산기(계획 178-4)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LbProxyTraffic {
+    pub lb: Uuid,
+    pub vm: Uuid,
+    /// 5분을 다 봤다. 데몬이나 프록시가 막 시작했으면 거짓이다.
+    pub whole: bool,
+    /// 지난 5분의 HTTP 답과 그 가운데 5xx
+    pub answers: u64,
+    pub errors: u64,
+    pub members: Vec<LbMemberRate>,
+}
+
+/// 부하 분산기 `lb`의 멤버를 프록시들이 본 건강. 하나라도 살았다고 하면 산 것이다. 검사하지 않거나 본 프록시가 없으면 `None`
+pub fn member_up(
+    seen: &[LbProxyTraffic],
+    lb: Uuid,
+    port: u16,
+    rule: Option<u32>,
+    member: (std::net::Ipv4Addr, u16),
+) -> Option<bool> {
+    (seen.iter().filter(|t| t.lb == lb).flat_map(|t| &t.members))
+        .filter(|m| (m.port, m.rule, (m.ip, m.member_port)) == (port, rule, member))
+        .filter_map(|m| m.up)
+        .max()
 }
 
 /// 부하 분산기 멤버 하나의 지난 1분(계획 178). 노드마다 자기가 나눈 몫이다.
@@ -961,10 +1024,18 @@ pub struct LbMemberRate {
     pub protocol: crate::load_balancer::LbProtocol,
     /// 리스너 포트
     pub port: u16,
+    /// HTTP 규칙의 멤버면 몇째 규칙인지(1부터)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub rule: Option<u32>,
     #[cfg_attr(feature = "openapi", schema(value_type = String, format = "ipv4"))]
     pub ip: std::net::Ipv4Addr,
     pub member_port: u16,
-    /// 초당 새 연결
+    /// 프록시의 건강 검사 결과. 검사하지 않거나 프록시가 없으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub up: Option<bool>,
+    /// 초당 새 연결(프록시의 HTTP 리스너는 요청)
     pub new: f64,
     /// 열린 연결
     pub open: f64,
@@ -1091,6 +1162,10 @@ pub struct HistoryReply {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub lb_members: Vec<LbMemberRate>,
+    /// `LbProxies`의 부하 분산기들
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub lb_proxies: Vec<LbProxyTraffic>,
 }
 
 /// 클러스터 모으기의 노드 줄은 이만큼까지다(넘으면 범위 평균 CPU 상위).
@@ -1606,6 +1681,7 @@ mod tests {
             top: vec![],
             host_mem_mib: None,
             lb_members: vec![],
+            lb_proxies: vec![],
         };
         let json = serde_json::to_value(&reply).unwrap();
         assert_eq!(

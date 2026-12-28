@@ -24,6 +24,7 @@
       "apply_set_drift": "적용 묶음 어긋남",
       "token_expiring": "API 토큰 만료 임박",
       "sdn_lb_certificate_expiring": "부하 분산기 인증서 만료 임박",
+      "sdn_lb_server_errors": "부하 분산기 5xx 오류 많음",
       "remote_token_expiring": "원격 토큰 만료 임박",
       "token_reuse_detected": "API 토큰 재사용 감지",
       "hw_psu_redundancy_lost": "전원 이중화 상실",
@@ -40,6 +41,7 @@
     },
     "value": "기준 값",
     "days": "남은 날",
+    "serverErrors": "5xx 비율(5분)",
     "failures": "실패 횟수",
     "unit": {
       "percent": "%",

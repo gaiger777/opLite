@@ -10,8 +10,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use uuid::Uuid;
 
 use super::{AlertCondition, AlertRuleSpec, AlertSubject, Severity, SubjectKind};
-use crate::lb_proxy::LbCertRef;
-use crate::load_balancer::LoadBalancer;
+use crate::lb_proxy::{LbCertRef, ProxyPhase};
+use crate::load_balancer::{LbMember, LoadBalancer, member_networks, member_nic};
+use crate::metrics::{LbProxyTraffic, member_up};
 use crate::network::Network;
 use crate::node::Node;
 use crate::router::Router;
@@ -59,6 +60,8 @@ pub struct SdnInputs<'a> {
     pub vms: &'a [Vm],
     /// 부하 분산기에 붙은 인증서들(이미 받은 것만)
     pub lb_certificates: &'a [LbCertExpiry],
+    /// 노드들의 프록시가 본 것(없으면 `proxy` 방식의 멤버와 답을 모른다)
+    pub lb_proxies: Option<&'a [LbProxyTraffic]>,
     /// 지금 임기의 마지막 관찰(없으면 관찰 조건을 모른다)
     pub observed: Option<&'a SdnObservations>,
     /// 같은 임기의 그 앞 관찰(`sdn_gateway_failover`가 견준다. 없으면 견주지 않는다)
@@ -131,6 +134,7 @@ pub fn evaluate(rule: &AlertRuleSpec, inputs: &SdnInputs) -> Vec<SdnFinding> {
         AlertCondition::SdnLbNoMembers => lb_member_down(inputs, observed, true),
         AlertCondition::SdnLbAutoscaleMax => lb_autoscale_max(inputs),
         AlertCondition::SdnLbCertificateExpiring { days } => lb_certificate_expiring(inputs, *days),
+        AlertCondition::SdnLbServerErrors { percent } => lb_server_errors(inputs, *percent),
         _ => Vec::new(),
     };
     // 노드 거르기는 대상이 노드인 조건만 받는다(규칙 검증).
@@ -546,14 +550,17 @@ fn lb_member_down(
                 .iter()
                 .filter(|l| l.health.is_some() && l.members.iter().any(|m| m.nic().is_some()))
                 .collect();
-            if listeners.is_empty() {
+            let behind = proxied_members_down(inputs, lb, all);
+            if listeners.is_empty() && behind.is_none() {
                 return None;
             }
             let subject = lb_subject(lb);
+            // 프록시들이 답하지 않아도 OVN은 죽은 프록시를 본다.
+            let unknown = behind == Some(None);
+            let mut down = behind.flatten().unwrap_or_default();
             let Some(obs) = observed else {
                 return Some(SdnFinding::new(subject, None, None));
             };
-            let mut down = Vec::new();
             for l in listeners {
                 let proto = l.protocol.as_str();
                 let dead: Vec<String> = l
@@ -595,13 +602,118 @@ fn lb_member_down(
             };
             Some(SdnFinding::new(
                 subject,
-                Some(!down.is_empty()),
+                (!down.is_empty() || !unknown).then_some(!down.is_empty()),
                 Some(format!(
                     "Load balancer {} has {what} {}",
                     lb.name,
                     down.join(", ")
                 )),
             ))
+        })
+        .collect()
+}
+
+/// 프록시 뒤의 멤버 가운데 죽은 것(`all`이면 살아 있는 멤버가 없는 리스너와 규칙). 프록시가 나누지 않거나 검사하는 멤버가 없으면
+/// 바깥이 `None`, 답하지 않은 프록시가 있어 정할 수 없으면 안이 `None`이다.
+fn proxied_members_down(
+    inputs: &SdnInputs,
+    lb: &LoadBalancer,
+    all: bool,
+) -> Option<Option<Vec<String>>> {
+    lb.status.proxy.as_ref().filter(|p| p.serving)?;
+    let spec = lb.effective_spec();
+    spec.proxy.as_ref()?;
+    let mut lists: Vec<(u16, Option<u32>, &[LbMember])> = Vec::new();
+    for l in spec.listeners.iter().filter(|l| l.health.is_some()) {
+        lists.push((l.port, None, &l.members));
+        let rules = l.http.iter().flat_map(|h| &h.rules).zip(1u32..);
+        lists.extend(rules.map(|(r, n)| (l.port, Some(n), r.members.as_slice())));
+    }
+    lists.retain(|(.., members)| !members.is_empty());
+    if lists.is_empty() {
+        return None;
+    }
+    let seen = inputs.lb_proxies.unwrap_or_default();
+    let complete = all_proxies_answered(lb, seen);
+    let near = member_networks(inputs.routers, &lb.spec.network);
+    let mut down = Vec::new();
+    for (port, rule, members) in lists {
+        let place = match rule {
+            Some(n) => format!("tcp/{port} rule {n}"),
+            None => format!("tcp/{port}"),
+        };
+        // 주소를 찾지 못했거나 닿지 않는 네트워크에 있는 멤버는 프록시에 없다.
+        let there: Vec<_> = (members.iter())
+            .filter_map(|m| match m.nic() {
+                Some((vm, mac)) => {
+                    let nic = member_nic(inputs.vms, vm, mac)?;
+                    near.contains(nic.network.as_str()).then_some((m, nic.ip))
+                }
+                None => Some((m, m.ip?)),
+            })
+            .collect();
+        let up = |&(m, ip): &(&LbMember, _)| member_up(seen, lb.id, port, rule, (ip, m.port));
+        // 답하지 않은 프록시에는 닿는 멤버일 수 있다.
+        let sure = if all {
+            there.iter().any(|m| up(m) == Some(true))
+        } else {
+            there.iter().all(|m| up(m) == Some(true))
+        };
+        if !complete && !sure {
+            return Some(None);
+        }
+        let dead: Vec<String> = (there.iter())
+            .filter(|m| up(m) == Some(false))
+            .map(|&(m, ip)| {
+                let vm = inputs.vms.iter().find(|v| Some(v.id) == m.vm);
+                let name = vm.map_or_else(|| ip.to_string(), |v| v.name.clone());
+                format!("{name}:{} ({place}) offline", m.port)
+            })
+            .collect();
+        if !all {
+            down.extend(dead);
+        } else if !dead.is_empty() && dead.len() == there.len() {
+            down.push(place);
+        }
+    }
+    Some(Some(down))
+}
+
+/// VIP 뒤의 프록시가 모두 답했다.
+fn all_proxies_answered(lb: &LoadBalancer, seen: &[LbProxyTraffic]) -> bool {
+    let mut vms = lb.status.proxy.iter().flat_map(|p| &p.vms);
+    seen.iter().any(|t| t.lb == lb.id)
+        && vms.all(|p| p.phase != ProxyPhase::InService || seen.iter().any(|t| t.vm == p.vm))
+}
+
+/// 5xx 비율을 보기 시작하는 답의 수. 적으면 하나의 실패가 큰 비율이 된다.
+const MIN_ANSWERS: f64 = 20.0;
+
+/// HTTP 리스너가 있는 `proxy` 방식의 부하 분산기마다 하나(계획 178-4)
+fn lb_server_errors(inputs: &SdnInputs, percent: u8) -> Vec<SdnFinding> {
+    (inputs.load_balancers.iter())
+        .filter(|lb| {
+            lb.spec.proxy.is_some() && lb.spec.listeners.iter().any(|l| l.http.is_some())
+        })
+        .map(|lb| {
+            let seen: Vec<_> = (inputs.lb_proxies.unwrap_or_default().iter())
+                .filter(|t| t.lb == lb.id)
+                .collect();
+            // 프록시가 말한 수를 믿지 않는다(넘치지 않게 실수로 더한다).
+            let sum = |f: fn(&LbProxyTraffic) -> u64| seen.iter().map(|t| f(t) as f64).sum::<f64>();
+            let (answers, errors) = (sum(|t| t.answers), sum(|t| t.errors));
+            // 못 본 프록시나 못 본 때가 있으면 낮다고 정하지 않는다.
+            let sure = seen.iter().all(|t| t.whole)
+                && all_proxies_answered(lb, inputs.lb_proxies.unwrap_or_default());
+            let high = answers >= MIN_ANSWERS && errors * 100.0 >= f64::from(percent) * answers;
+            SdnFinding::new(
+                lb_subject(lb),
+                (high || sure).then_some(high),
+                Some(format!(
+                    "Load balancer {} answered {errors} of {answers} requests with a 5xx error in the last 5 minutes",
+                    lb.name
+                )),
+            )
         })
         .collect()
 }
@@ -730,6 +842,14 @@ pub fn default_rules(targets: &[String]) -> Vec<(&'static str, AlertRuleSpec)> {
                 AlertCondition::SdnLbCertificateExpiring { days: 14 },
                 Severity::Warning,
                 0,
+            ),
+        ),
+        (
+            "sdn-lb-server-errors",
+            rule(
+                AlertCondition::SdnLbServerErrors { percent: 5 },
+                Severity::Warning,
+                60,
             ),
         ),
     ]

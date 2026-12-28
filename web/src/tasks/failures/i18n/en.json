@@ -419,6 +419,10 @@
       "cause": "A certificate on the load balancer is about to expire or has expired. HTTPS connections fail once it does.",
       "fix": "Replace an uploaded certificate with a new one. For an ACME certificate, check on the Certificates page why renewal failed."
     },
+    "sdn_lb_server_errors": {
+      "cause": "Many of the load balancer's answers are 5xx errors. The targets are failing, or no target can take the requests.",
+      "fix": "Check the response codes and the state of each target in the load balancer's Monitor tab, then the logs of the target servers."
+    },
     "sdn_auto_failed": {
       "cause": "Automatic SDN (OVN) setup on a node failed twice or stopped on an error it cannot get past.",
       "fix": "Read the reason on the SDN page, fix it, then retry with orbivisorctl sdn chassis install NODE (or leave the node out)."

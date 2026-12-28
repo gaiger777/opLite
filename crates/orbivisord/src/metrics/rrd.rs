@@ -19,8 +19,8 @@ use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use orbivisor_types::metrics::{
-    ALLOC_FIELDS, GPU_FIELDS, LB_FIELDS, LB_SCALE_FIELDS, MetricField, NODE_FIELDS, POOL_FIELDS,
-    POWER_FIELDS, PROV_FIELDS, TIERS, Tier, VM_FIELDS, VM_GPU_FIELDS,
+    ALLOC_FIELDS, GPU_FIELDS, LB_FIELDS, LB_PROXY_FIELDS, LB_SCALE_FIELDS, MetricField,
+    NODE_FIELDS, POOL_FIELDS, POWER_FIELDS, PROV_FIELDS, TIERS, Tier, VM_FIELDS, VM_GPU_FIELDS,
 };
 use orbivisor_types::metrics_math::{Agg, bucket_window, consolidate, consolidate_aggs};
 use sha2::{Digest, Sha256};
@@ -69,6 +69,8 @@ pub enum SeriesKind {
     /// `lb-scale/…`)에만 든다.
     Lb,
     LbScale,
+    /// 계획 178-4: 부하 분산 프록시([`LB_PROXY_FIELDS`] — 칸 id 40~47). 따로 둔 파일(`lb-proxy/…`)에만 든다.
+    LbProxy,
 }
 
 impl SeriesKind {
@@ -85,6 +87,7 @@ impl SeriesKind {
             Self::VmGpu => &VM_GPU_FIELDS,
             Self::Lb => &LB_FIELDS,
             Self::LbScale => &LB_SCALE_FIELDS,
+            Self::LbProxy => &LB_PROXY_FIELDS,
         }
     }
 
@@ -101,6 +104,7 @@ impl SeriesKind {
             Self::VmGpu => 9,
             Self::Lb => 10,
             Self::LbScale => 11,
+            Self::LbProxy => 12,
         }
     }
 
@@ -117,6 +121,7 @@ impl SeriesKind {
             9 => Some(Self::VmGpu),
             10 => Some(Self::Lb),
             11 => Some(Self::LbScale),
+            12 => Some(Self::LbProxy),
             _ => None,
         }
     }
@@ -164,11 +169,19 @@ fn field_id(f: MetricField) -> u8 {
         MetricField::LbScaleOut => 37,
         MetricField::LbScaleIn => 38,
         MetricField::LbScaleFailed => 39,
+        MetricField::LbRequests => 40,
+        MetricField::Lb2xx => 41,
+        MetricField::Lb3xx => 42,
+        MetricField::Lb4xx => 43,
+        MetricField::Lb5xx => 44,
+        MetricField::LbTlsFailed => 45,
+        MetricField::LbAnswered => 46,
+        MetricField::LbWaitMs => 47,
     }
 }
 
 fn field_from_id(id: u8) -> Option<MetricField> {
-    const ALL: [MetricField; 39] = [
+    const ALL: [MetricField; 47] = [
         MetricField::Cpu,
         MetricField::MemUsed,
         MetricField::MemTotal,
@@ -208,6 +221,14 @@ fn field_from_id(id: u8) -> Option<MetricField> {
         MetricField::LbScaleOut,
         MetricField::LbScaleIn,
         MetricField::LbScaleFailed,
+        MetricField::LbRequests,
+        MetricField::Lb2xx,
+        MetricField::Lb3xx,
+        MetricField::Lb4xx,
+        MetricField::Lb5xx,
+        MetricField::LbTlsFailed,
+        MetricField::LbAnswered,
+        MetricField::LbWaitMs,
     ];
     ALL.into_iter().find(|f| field_id(*f) == id)
 }
@@ -279,6 +300,8 @@ pub fn vm_gpu_path(dir: &Path, vm: Uuid) -> PathBuf {
 /// 부하 분산기 기록 디렉터리(계획 178): `{dir}/lb`(통신)·`{dir}/lb-scale`(자동 확장). 앞 버전은 이 디렉터리를 보지 않는다.
 pub const LB_DIR: &str = "lb";
 pub const LB_SCALE_DIR: &str = "lb-scale";
+/// 부하 분산 프록시 기록 디렉터리(계획 178-4)
+pub const LB_PROXY_DIR: &str = "lb-proxy";
 
 /// `{dir}/lb/{id}.rrd`
 pub fn lb_path(dir: &Path, lb: Uuid) -> PathBuf {
@@ -288,6 +311,11 @@ pub fn lb_path(dir: &Path, lb: Uuid) -> PathBuf {
 /// `{dir}/lb-scale/{id}.rrd`
 pub fn lb_scale_path(dir: &Path, lb: Uuid) -> PathBuf {
     dir.join(LB_SCALE_DIR).join(format!("{lb}.{EXT}"))
+}
+
+/// `{dir}/lb-proxy/{id}.rrd`
+pub fn lb_proxy_path(dir: &Path, lb: Uuid) -> PathBuf {
+    dir.join(LB_PROXY_DIR).join(format!("{lb}.{EXT}"))
 }
 
 /// 받은 기록 파일 바이트의 종류(머리가 깨졌거나 더 새 형식이면 `None`) — 밀어 넘긴 VM 파일이 기록인지 할당인지 가른다.
@@ -1781,7 +1809,9 @@ mod tests {
         // 계획 178: 부하 분산 칸은 30~39
         assert_eq!(field_from_id(30), Some(MetricField::LbNew));
         assert_eq!(field_from_id(39), Some(MetricField::LbScaleFailed));
-        assert_eq!(field_from_id(40), None);
+        assert_eq!(field_from_id(40), Some(MetricField::LbRequests));
+        assert_eq!(field_from_id(47), Some(MetricField::LbWaitMs));
+        assert_eq!(field_from_id(48), None);
         let dir = tempfile::tempdir().unwrap();
         let path = node_power_path(dir.path());
         assert_eq!(path, dir.path().join("power").join("node.rrd"));

@@ -56,6 +56,7 @@ export function needsBuilder(leaf: Leaf): boolean {
     leaf.kind === "token_expiring" ||
     leaf.kind === "remote_token_expiring" ||
     leaf.kind === "sdn_lb_certificate_expiring" ||
+    leaf.kind === "sdn_lb_server_errors" ||
     leaf.kind === "token_reuse_detected"
   );
 }
@@ -532,6 +533,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "sdn_lb_no_members":
     case "sdn_lb_autoscale_max":
     case "sdn_lb_certificate_expiring":
+    case "sdn_lb_server_errors":
       return "load_balancer";
     case "vm_metric":
     case "vm_failed":
@@ -626,6 +628,7 @@ export const TREE_KINDS: readonly LeafKind[] = [
   "sdn_lb_no_members",
   "sdn_lb_autoscale_max",
   "sdn_lb_certificate_expiring",
+  "sdn_lb_server_errors",
   "backup_verify_failed",
   "backup_store_unavailable",
   "backup_suspicious",
@@ -739,6 +742,8 @@ export function leafOfKind(kind: LeafKind): Leaf {
     case "remote_token_expiring":
     case "sdn_lb_certificate_expiring":
       return { kind, days: 14 };
+    case "sdn_lb_server_errors":
+      return { kind, percent: 5 };
     default:
       return { kind } as Leaf;
   }

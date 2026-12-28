@@ -236,6 +236,7 @@ export const SDN_DEFAULTS: readonly {
     severity: "warning",
     forSecs: 0,
   },
+  { name: "sdn-lb-server-errors", kind: "sdn_lb_server_errors", severity: "warning", forSecs: 60 },
 ];
 
 /** 이미 있는 규칙 이름에 기본 안전 규칙이 맡아 만들지 않을 권하는 규칙 이름을 더한다(묶음 대화상자의 "이미 있음") */

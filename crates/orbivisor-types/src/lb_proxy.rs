@@ -464,6 +464,7 @@ pub fn haproxy_config(
     tls: &ProxyTls,
     resolve: impl Fn(Uuid, MacAddr) -> Option<MemberNic>,
 ) -> String {
+    // `contstats`: 긴 연결의 통신량도 끝나기 전에 센다(모니터링).
     // 머리는 10초 안에 다 와야 한다. 놀던 연결은 다시 읽을 때 바로 끊지 않는다(요청과 엇갈린다).
     let mut out = String::from(
         "defaults
@@ -476,6 +477,7 @@ pub fn haproxy_config(
   timeout http-keep-alive 60s
   timeout tunnel 1h
   option redispatch
+  option contstats
 ",
     );
     for l in &spec.listeners {

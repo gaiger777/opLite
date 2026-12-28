@@ -2028,6 +2028,7 @@ fn flat_cpu_history(
         top: Vec::new(),
         host_mem_mib: None,
         lb_members: vec![],
+        lb_proxies: vec![],
     }
 }
 

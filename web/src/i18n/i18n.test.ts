@@ -301,6 +301,7 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   sdn_lb_no_members: true,
   sdn_lb_autoscale_max: true,
   sdn_lb_certificate_expiring: true,
+  sdn_lb_server_errors: true,
   sdn_physnet_not_ready: true,
   sdn_quorum_lost: true,
   sdn_sync_failed: true,

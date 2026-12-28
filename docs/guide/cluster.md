@@ -1743,6 +1743,7 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `--condition sdn_lb_member_down` | 부하 분산기의 건강 검사 멤버 가운데 죽은 것이 있음(LB마다 하나) | **리더** | 부하 분산기 |
 | `--condition sdn_lb_no_members` | 리스너 하나의 대상이 모두 죽음(계획 178) | **리더** | 부하 분산기 |
 | `--condition sdn_lb_autoscale_max` | 자동 확장이 최대 수인데 늘림 기준을 계속 넘음(계획 178) | **리더** | 부하 분산기 |
+| `--condition sdn_lb_server_errors --percent 5` | 부하 분산 프록시가 지난 5분에 보낸 HTTP 답 가운데 5xx가 이 비율 이상(계획 178-4). 답이 20개보다 적으면 보지 않는다. 모든 노드가 `lb-proxy`를 알아야 만든다 | **리더** | 부하 분산기 |
 | `--condition sdn_lb_certificate_expiring --days 14` | 부하 분산기의 TLS 리스너에 붙은 인증서(올린 것·ACME)가 `days`일 안에 끝나거나 이미 끝남(계획 178-3 — 부하 분산기마다 하나, 문구에 도메인과 남은 날). 아직 받지 않은 인증서는 세지 않는다. 모든 노드가 `lb-tls`를 알아야 만든다 | **리더** | 부하 분산기 |
 | `--condition sdn_auto_failed` | SDN 자동 관리자의 그 노드 일(첫 세우기·chassis·중앙 더하기)이 두 번 이상 잇달아 실패했거나 영구 오류로 멈춤(계획 92, [SDN 자동 관리](network.md#자동-관리-계획-92)). 첫 세우기 중에도 본다. 모든 노드가 `sdn-builtin`을 알아야 만든다 | **리더** | 노드 |
 | `--condition node_wake_failed` | 대기 노드를 15분 안에 깨우지 못함(단계 `wake_failed`), 또는 대기 노드가 BMC로 켜졌는데 15분 넘게 들어오지 않음(계획 93, [에너지와 전원 관리](energy.md#경보감사prometheus)). 모든 노드가 `dpm`을 알아야 만든다 | **리더** | 노드 |
@@ -1988,7 +1989,7 @@ orbivisorctl alert history --since 1h   # 보낸 알림(새 것부터, 기본 �
   existing}`, 웹 SDN 보기의 "SDN 경보 켜기")가 `sdn-quorum-lost` critical 0초, `sdn-central-down`·`sdn-chassis-down` warning 60초,
   `sdn-gateway-unavailable` critical 30초, `sdn-gateway-failover` info, `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초,
   `sdn-lb-member-down` warning 30초, `sdn-lb-no-members` critical 30초, `sdn-lb-autoscale-max` warning 0초(뒤의 둘은 모든 노드가
-  기능 `lb-metrics`를 알 때만), `sdn-lb-certificate-expiring` warning 0초(모든 노드가 `lb-tls`를 알 때만)를 만든다. 같은 이름이 있으면 건드리지 않으므로 다시 불러도 된다. SDN 자동 관리(계획 92)면 SDN이 준비된 뒤
+  기능 `lb-metrics`를 알 때만), `sdn-lb-certificate-expiring` warning 0초(모든 노드가 `lb-tls`를 알 때만), `sdn-lb-server-errors` warning 60초(모든 노드가 `lb-proxy`를 알 때만)를 만든다. 같은 이름이 있으면 건드리지 않으므로 다시 불러도 된다. SDN 자동 관리(계획 92)면 SDN이 준비된 뒤
   리더가 같은 규칙을 대상 없이 한 번 깐다(지운 것은 다시 깔지 않음). 모든 노드가 기능 `sdn-services`를
   알아야 SDN 조건을 쓸 수 있다(409 `cluster_upgrading`).
 

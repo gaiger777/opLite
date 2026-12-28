@@ -5,7 +5,8 @@
 
 use orbivisor_peer::HistoryError;
 use orbivisor_types::metrics::{
-    Cf, DEFAULT_HISTORY_POINTS, HistoryQuery, HistoryReply, HistoryScope, LbMemberRate, Tier,
+    Cf, DEFAULT_HISTORY_POINTS, HistoryQuery, HistoryReply, HistoryScope, LB_PROXY_FIELDS,
+    LbMemberRate, LbProxyTraffic, MetricField, Tier,
 };
 use orbivisor_types::metrics_math::cluster_sum;
 use orbivisor_types::node::LB_METRICS;
@@ -21,6 +22,10 @@ const LIST_POINTS: u16 = 60;
 pub struct LbMemberTraffic {
     /// 리스너 `tcp/80`
     pub listener: String,
+    /// HTTP 규칙의 멤버면 그 리스너의 몇째 규칙인지(1부터)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, default)]
+    pub rule: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false, default)]
     pub vm: Option<Uuid>,
@@ -32,7 +37,7 @@ pub struct LbMemberTraffic {
     #[schema(value_type = String, format = "ipv4", nullable = false, default)]
     pub ip: Option<Ipv4Addr>,
     pub port: u16,
-    /// 초당 새 연결
+    /// 초당 새 연결(`proxy` 방식의 HTTP 리스너는 요청)
     pub new: f64,
     /// 열린 연결
     pub open: f64,
@@ -47,7 +52,9 @@ pub struct LoadBalancerMetrics {
     pub tier: Tier,
     pub step_ms: i64,
     pub start: i64,
-    /// `lb_new`(초당 새 연결)·`lb_open`(열린 연결)·`lb_in`·`lb_out`(바이트/초): 노드의 합(AVG만)
+    /// `lb_new`(초당 새 연결)·`lb_open`(열린 연결)·`lb_in`·`lb_out`(바이트/초): 노드의 합(AVG만). `proxy` 방식이면 HTTP의
+    /// `lb_requests`(초당 요청)·`lb_2xx`~`lb_5xx`(초당 답)·`lb_response_ms`(멤버가 답을 시작하기까지의 평균)와
+    /// `lb_tls_failed`(초당 실패한 TLS 연결)도 있다.
     pub columns: BTreeMap<String, Cf>,
     /// 자동 확장의 `lb_members`·`lb_cpu`·`lb_memory`(%)·`lb_scale_out`·`lb_scale_in`·`lb_scale_failed`(MAX가 0보다 크면 그
     /// 칸에 있었다). 설정하지 않았거나 원본 VM을 읽을 수 없으면 없다.
@@ -142,6 +149,7 @@ fn member_traffic(
         .map(|(m, ip)| {
             let mut out = LbMemberTraffic {
                 listener: m.listener,
+                rule: m.rule,
                 vm: m.vm,
                 vm_name: m.vm_name,
                 ip: m.ip,
@@ -154,6 +162,7 @@ fn member_traffic(
             for r in rates {
                 if Some(r.ip) == ip
                     && r.member_port == out.port
+                    && r.rule == out.rule
                     && format!("{}/{}", r.protocol, r.port) == out.listener
                 {
                     out.new += r.new;
@@ -165,6 +174,56 @@ fn member_traffic(
             out
         })
         .collect()
+}
+
+/// 프록시들이 지금 본 것(계획 178-4). `lbs` 가운데 프록시가 나누는 것이 없으면 묻지 않는다. 답하지 않은 노드의 몫은 빠진다.
+pub(crate) async fn proxies(
+    state: &AppState,
+    lbs: &[LoadBalancer],
+) -> Result<Vec<LbProxyTraffic>, ApiError> {
+    let mut hosts = BTreeSet::new();
+    let serving = lbs.iter().filter_map(|l| l.status.proxy.as_ref());
+    for p in serving.filter(|p| p.serving).flat_map(|p| &p.vms) {
+        let vm = state.cluster.get::<VmSpec>(p.vm)?;
+        hosts.extend(vm.and_then(|v| v.status.node));
+    }
+    if hosts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let until = orbivisor_types::clock::Clock::now_ms(&orbivisor_types::clock::SystemClock);
+    let query = HistoryQuery {
+        scope: HistoryScope::LbProxies,
+        from: until - 60_000,
+        until,
+        points: 1,
+    };
+    let mut nodes = state.cluster.list::<NodeSpec>()?.1;
+    nodes.retain(|n| hosts.contains(&n.id) && n.status.features.iter().any(|f| f == LB_PROXY));
+    let asks = nodes.iter().map(|n| read_history(state, n, query.clone()));
+    let answers = crate::fan_out::gather(asks.collect()).await;
+    Ok((answers.into_iter().flatten())
+        .flat_map(|r| r.lb_proxies)
+        .collect())
+}
+
+/// 노드의 합에서 화면에 낼 열만 남기고 평균 응답 시간을 낸다.
+fn proxy_columns(columns: &mut BTreeMap<String, Cf>, proxied: bool) {
+    let mut take = |f: MetricField| columns.remove(f.as_str()).unwrap_or_default().avg;
+    let (answered, wait) = (take(MetricField::LbAnswered), take(MetricField::LbWaitMs));
+    if !proxied {
+        for f in LB_PROXY_FIELDS {
+            columns.remove(f.as_str());
+        }
+        return;
+    }
+    let avg = (answered.iter().zip(&wait))
+        .map(|(n, ms)| n.filter(|n| *n > 0.0).zip(*ms).map(|(n, ms)| ms / n))
+        .collect();
+    let column = Cf {
+        avg,
+        ..Cf::default()
+    };
+    columns.insert("lb_response_ms".into(), column);
 }
 
 /// 부하 분산기 하나의 통신과 자동 확장의 기록, 멤버마다의 지난 1분. `sdn` 방식의 값은 노드마다 conntrack을 5초마다 읽어 센다: 두 번
@@ -207,7 +266,7 @@ pub async fn get_load_balancer_metrics(
     };
     let world = World::load(&state)?;
     let view =
-        |sees: &dyn Fn(&Vm) -> bool| lb_view(&world, sees, &|_| {}, None, lb.clone()).members;
+        |sees: &dyn Fn(&Vm) -> bool| lb_view(&world, sees, &|_| {}, None, &[], lb.clone()).members;
     // 잇는 데 쓰는 주소는 모두 보는 보기에서, 내는 값은 사용자의 보기에서
     let all = view(&|_| true);
     let mine = view(&sees_vm(&state, &principal));
@@ -218,11 +277,13 @@ pub async fn get_load_balancer_metrics(
     let rates: Vec<LbMemberRate> = (traffic.replies.iter())
         .flat_map(|r| r.lb_members.iter().cloned())
         .collect();
+    let mut columns = cluster_sum(traffic.replies.iter().map(|r| (0, &r.columns)));
+    proxy_columns(&mut columns, lb.spec.proxy.is_some());
     Ok(Json(LoadBalancerMetrics {
         tier: first.tier,
         step_ms: first.step_ms,
         start: first.start,
-        columns: cluster_sum(traffic.replies.iter().map(|r| (0, &r.columns))),
+        columns,
         autoscale,
         members: member_traffic(members, &rates),
         unreachable: traffic.unreachable,
@@ -270,9 +331,32 @@ pub async fn list_load_balancer_rates(
 
 #[cfg(test)]
 mod tests {
-    use orbivisor_types::metrics::MetricField;
-
     use super::*;
+
+    #[test]
+    fn response_time_is_weighted_by_the_answers() {
+        let column = |avg: Vec<Option<f32>>| Cf {
+            avg,
+            ..Cf::default()
+        };
+        let mut columns: BTreeMap<String, Cf> = [
+            ("lb_new", vec![Some(1.0)]),
+            ("lb_5xx", vec![Some(1.0)]),
+            ("lb_answered", vec![Some(4.0), Some(0.0), None]),
+            ("lb_wait_ms", vec![Some(100.0), Some(0.0), None]),
+        ]
+        .map(|(n, v)| (n.to_string(), column(v)))
+        .into();
+        let mut direct = columns.clone();
+        proxy_columns(&mut columns, true);
+        assert_eq!(
+            columns.keys().collect::<Vec<_>>(),
+            ["lb_5xx", "lb_new", "lb_response_ms"]
+        );
+        assert_eq!(columns["lb_response_ms"].avg, [Some(25.0), None, None]);
+        proxy_columns(&mut direct, false);
+        assert_eq!(direct.keys().collect::<Vec<_>>(), ["lb_new"]);
+    }
 
     #[test]
     fn the_leader_that_saw_an_event_wins_each_bucket() {
@@ -295,6 +379,7 @@ mod tests {
             top: vec![],
             host_mem_mib: None,
             lb_members: vec![],
+            lb_proxies: vec![],
         };
         let got = largest(&[
             reply(vec![Some(0.0), None, None, Some(1.0)]),

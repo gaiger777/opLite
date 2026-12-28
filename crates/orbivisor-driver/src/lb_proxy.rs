@@ -14,6 +14,8 @@ use tokio::net::UnixStream;
 
 /// 통계 줄 수의 상한(리스너와 규칙마다 frontend·backend와 멤버를 넉넉히 센 값)
 const MAX_ROWS: usize = 4096;
+/// 답 하나의 크기의 상한
+const MAX_REPLY: usize = 4 << 20;
 const MAX_TEXT: usize = 512;
 
 #[derive(Debug, thiserror::Error)]
@@ -64,6 +66,7 @@ async fn exchange(
     let mut buffer = vec![0; 64 << 10];
     let mut status = None;
     let mut rows = Vec::new();
+    let mut size = 0;
     loop {
         while let Some(frame) = decoder.next_frame().map_err(no_answer)? {
             if frame.stream != stream {
@@ -92,7 +95,13 @@ async fn exchange(
         }
         match port.read(&mut buffer).await.map_err(no_answer)? {
             0 => return Err(no_answer("closed")),
-            n => decoder.push(&buffer[..n]),
+            n => {
+                size += n;
+                if size > MAX_REPLY {
+                    return Err(no_answer("the answer is too long"));
+                }
+                decoder.push(&buffer[..n]);
+            }
         }
     }
 }

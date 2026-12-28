@@ -4,6 +4,7 @@
 //! - 부하 분산기가 하나도 없으면 conntrack을 읽지 않는다.
 //! - 연결은 VIP와 포트로 부하 분산기에 잇는다. 서로 다른 네트워크의 부하 분산기 둘이 같은 VIP와 포트를 쓰면 멤버 주소로
 //!   가리고, 그래도 하나로 정해지지 않으면 어느 쪽에도 넣지 않는다(남의 통신량을 보이지 않게).
+//! - `proxy` 방식의 멤버는 여기서 프록시다. 진짜 멤버의 몫은 [`super::lb_proxy`]가 HAProxy에서 센다.
 //! - 바이트는 `nf_conntrack_acct`가 켜진 뒤에 생긴 연결만 센다. 꺼져 있으면 켜고, 켜지 못하면 바이트를 모름으로 둔다.
 
 // 측정은 Linux에서만 돈다(다른 곳에서는 시험만 부른다).
@@ -160,8 +161,10 @@ impl Window {
                     .map(|((protocol, port, (ip, member_port)), t)| LbMemberRate {
                         protocol,
                         port,
+                        rule: None,
                         ip,
                         member_port,
+                        up: None,
                         new: t.new as f64 / secs,
                         open: t.open as f64 / count,
                         bytes_in: t.bytes_in as f64 / secs,

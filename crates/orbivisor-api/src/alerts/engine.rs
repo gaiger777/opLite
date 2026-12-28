@@ -38,7 +38,7 @@ use orbivisor_types::dr::{
 };
 use orbivisor_types::forecast::ForecastResponse;
 use orbivisor_types::load_balancer::LoadBalancerSpec;
-use orbivisor_types::metrics::{MetricsQuery, MetricsScope, NodeSample, VmSample};
+use orbivisor_types::metrics::{LbProxyTraffic, MetricsQuery, MetricsScope, NodeSample, VmSample};
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::physical::{self, FaultSeverity, Impact, PortKind};
@@ -63,6 +63,9 @@ use crate::state::AppState;
 const REVISION_PERSIST_MS: i64 = 60_000;
 /// `capacity_runway`(계획 81)가 예측을 다시 받는 간격(예측은 6시간 칸의 하루 값이라 더 자주 셀 이유가 없다)
 const RUNWAY_EVERY: Duration = Duration::from_secs(3600);
+/// 부하 분산 프록시들에 묻는 간격과, 마지막 답을 쓰는 한도(지나면 모름)
+const PROXIES_EVERY: Duration = Duration::from_secs(15);
+const PROXIES_STALE: Duration = Duration::from_secs(60);
 /// 예측을 받지 못했을 때 다시 해 보는 간격
 const RUNWAY_RETRY: Duration = Duration::from_secs(300);
 
@@ -156,6 +159,7 @@ async fn run(state: Arc<AppState>, config: AlertEngineConfig, mut stop: oneshot:
         hw_events_seen: HashMap::new(),
         ha_observed_seen: HashMap::new(),
         runway: Runway::default(),
+        proxies: ProxyReads::default(),
         silenced: HashMap::new(),
     };
     let mut watch = engine.subscribe(true);
@@ -225,6 +229,8 @@ struct Engine {
     ha_observed_seen: HashMap<Uuid, u64>,
     /// `capacity_runway`(계획 81)의 예측(리더일 때)
     runway: Runway,
+    /// 부하 분산 프록시들이 본 것(계획 178-4, 리더일 때)
+    proxies: ProxyReads,
     /// 무음(계획 111-2)이 첫 알림을 삼킨 울리는 경보(경보 키 → 규칙 id). 무음이 끝났는데 아직 울리면 곧바로 알리고, 그 해제는
     /// 보내지 않는다(알린 적이 없다). 메모리에만 — 다시 켜거나 리더가 바뀌면 다음 반복 알림까지 기다린다.
     silenced: HashMap<String, Uuid>,
@@ -236,6 +242,13 @@ struct Runway {
     last: Option<Arc<ForecastResponse>>,
     fetching: Option<JoinHandle<Result<Arc<ForecastResponse>, crate::error::ApiError>>>,
     next_at: Option<std::time::Instant>,
+}
+
+/// 리더가 부하 분산 프록시들에 물은 것: 마지막 답과 그때, 묻는 중인 작업
+#[derive(Default)]
+struct ProxyReads {
+    last: Option<(std::time::Instant, Vec<LbProxyTraffic>)>,
+    asking: Option<(std::time::Instant, JoinHandle<Option<Vec<LbProxyTraffic>>>)>,
 }
 
 /// 새 관찰 `now`에 같은 임기의 앞 관찰 `prev`가 알던 게이트웨이 주인 가운데 `now`에 없는 것을 더한다(리뷰 2 m5: A → 주인
@@ -301,8 +314,10 @@ pub(super) struct SdnWorld {
     sdn: Option<orbivisor_types::sdn::Sdn>,
     networks: Vec<orbivisor_types::network::Network>,
     routers: Vec<orbivisor_types::router::Router>,
-    load_balancers: Vec<orbivisor_types::load_balancer::LoadBalancer>,
+    pub(super) load_balancers: Vec<orbivisor_types::load_balancer::LoadBalancer>,
     lb_certificates: Vec<orbivisor_types::alert::sdn::LbCertExpiry>,
+    /// 프록시들이 본 것([`read_sdn_world`]는 비워 두고 부른 쪽이 묻는다)
+    pub(super) lb_proxies: Option<Vec<LbProxyTraffic>>,
     vms: Vec<Vm>,
 }
 
@@ -321,6 +336,7 @@ impl SdnWorld {
             routers: &self.routers,
             load_balancers: &self.load_balancers,
             lb_certificates: &self.lb_certificates,
+            lb_proxies: self.lb_proxies.as_deref(),
             vms: &self.vms,
             observed,
             previous,
@@ -967,6 +983,7 @@ impl Engine {
             self.hw_events_seen.clear();
             self.ha_observed_seen.clear();
             self.runway = Runway::default();
+            self.proxies = ProxyReads::default();
             return;
         }
         // 새 리더는 앞 리더가 쓴 상태를 아직 적용하지 않았을 수 있으므로 장벽 뒤에 다음 tick부터 본다.
@@ -987,11 +1004,17 @@ impl Engine {
             .map(|(_, r)| r)
             .unwrap_or_default();
         // SDN 조건(계획 67 §11)의 입력은 그런 규칙이 있을 때만 한 번 읽는다.
-        let sdn = all
+        let mut sdn = all
             .iter()
             .any(|r| trees::has_leaf(&r.spec.condition, AlertCondition::is_sdn))
             .then(|| self.sdn_world())
             .flatten();
+        if let Some(world) = &mut sdn
+            && (all.iter())
+                .any(|r| r.spec.enabled && trees::has_leaf(&r.spec.condition, on_proxies))
+        {
+            world.lb_proxies = self.lb_proxies(&world.load_balancers).await;
+        }
         // 오프라인 노드의 전원(계획 82): 노드 꺼짐·전원 꺼짐 규칙이 있을 때만 BMC를 읽는다.
         if all.iter().any(|r| {
             r.spec.enabled
@@ -1741,6 +1764,36 @@ impl Engine {
             }));
         }
         self.runway.last.clone()
+    }
+
+    /// 부하 분산 프록시들이 본 것: 뒤에서 15초마다 묻고 마지막 답을 돌려준다(느린 노드가 다른 경보를 막지 않게).
+    async fn lb_proxies(
+        &mut self,
+        lbs: &[orbivisor_types::load_balancer::LoadBalancer],
+    ) -> Option<Vec<LbProxyTraffic>> {
+        let now = std::time::Instant::now();
+        let reads = &mut self.proxies;
+        if let Some((at, h)) = reads.asking.take_if(|(_, h)| h.is_finished())
+            && let Ok(Some(seen)) = h.await
+        {
+            reads.last = Some((at, seen));
+        }
+        let due = |at: std::time::Instant| now - at >= PROXIES_EVERY;
+        if reads.asking.is_none() && reads.last.as_ref().is_none_or(|(at, _)| due(*at)) {
+            let (state, lbs) = (self.state.clone(), lbs.to_vec());
+            let ask = async move {
+                crate::load_balancers::metrics::proxies(&state, &lbs)
+                    .await
+                    .ok()
+            };
+            reads.asking = Some((now, tokio::spawn(ask)));
+        }
+        let fresh = |(at, _): &&(std::time::Instant, _)| now - *at < PROXIES_STALE;
+        reads
+            .last
+            .as_ref()
+            .filter(fresh)
+            .map(|(_, seen)| seen.clone())
     }
 
     /// 지금 임기의 SDN 관찰(리더 OvnSync가 이 프로세스에 둔 것). 다른 임기의 것은 쓰지 않는다(§11 — 새 리더의 첫
@@ -3084,12 +3137,23 @@ pub(super) fn source_returned(
     )
 }
 
+/// 부하 분산 프록시들이 본 것을 쓰는 조건
+pub(super) fn on_proxies(c: &AlertCondition) -> bool {
+    matches!(
+        c,
+        AlertCondition::SdnLbMemberDown
+            | AlertCondition::SdnLbNoMembers
+            | AlertCondition::SdnLbServerErrors { .. }
+    )
+}
+
 /// SDN 조건의 Raft 입력. 하나라도 읽지 못하면 None이다.
 pub(super) fn read_sdn_world(c: &Cluster) -> Option<SdnWorld> {
     let load_balancers = c.list::<LoadBalancerSpec>().ok()?.1;
     Some(SdnWorld {
         lb_certificates: crate::load_balancers::tls::expiries(c, &load_balancers).ok()?,
         load_balancers,
+        lb_proxies: None,
         sdn: c.get_by_name::<SdnSpec>(SDN_NAME).ok()?,
         networks: c.list::<NetworkSpec>().ok()?.1,
         routers: c.list::<RouterSpec>().ok()?.1,

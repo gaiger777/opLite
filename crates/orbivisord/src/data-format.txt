@@ -578,3 +578,5 @@
 1 ca071e3d0a180faac718adc94bb593dafc79287990788c2a500c16b962bf854e
 # 계획 178-3: 리스너의 tls·http.redirect_https, 종류 tls-certificate, ACME 인증서의 install load_balancer, 경보 조건 sdn_lb_certificate_expiring — 기능 lb-tls가 모든 노드에 있을 때만 적음 → 같은 번호
 1 87da4ee43404107b5f4df233906c1fe1ba081ba970917904dd9537c2e879ab17
+# 계획 178-4: 경보 조건 sdn_lb_server_errors — 기능 lb-proxy가 모든 노드에 있을 때만 적음. 지표 기록의 새 칸(id 40~47)은 앞 버전이 보지 않는 따로 둔 디렉터리(lb-proxy)에만 씀 → 같은 번호
+1 75132307a1f2162f7b5bf6965dec2a4aeb415a7852d8421a74bd7a1653e0b64d

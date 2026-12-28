@@ -26,6 +26,7 @@ use orbivisor_types::load_balancer::{
     LbExternal, LbListener, LbMember, LbMonitor, LbProtocol, LoadBalancer, LoadBalancerSpec,
     LoadBalancerStatus, MAX_MEMBERS,
 };
+use orbivisor_types::metrics::{LbProxyTraffic, member_up};
 use orbivisor_types::network::{Network, NetworkSpec, Subnet};
 use orbivisor_types::node::{LB_AUTOSCALE, LB_PROXY, Node, NodeSpec, SDN_SERVICES};
 use orbivisor_types::resource::{Kind, Resource};
@@ -773,10 +774,12 @@ fn lb_view(
     sees_vm: &dyn Fn(&Vm) -> bool,
     hide: &dyn Fn(&mut LoadBalancer),
     monitors: Option<&Monitors>,
+    proxies: &[LbProxyTraffic],
     mut lb: LoadBalancer,
 ) -> LoadBalancerView {
     // 자동 확장(계획 156)이 붙인 복제도 멤버로 보인다.
     let spec = lb.effective_spec().into_owned();
+    let proxied = spec.proxy.is_some() && lb.status.proxy.as_ref().is_some_and(|p| p.serving);
     hide(&mut lb);
     let label = |v: &Vm| {
         if sees_vm(v) {
@@ -837,7 +840,16 @@ fn lb_view(
                     view.ip = Some(ip);
                     let warnings = member_warnings(world, &spec, l, m, &net.name);
                     view.warning = (!warnings.is_empty()).then(|| warnings.join("; "));
-                    if let (Some((vmid, mac)), Some(_), Some(seen)) = (m.nic(), &l.health, monitors)
+                    if proxied {
+                        // 멤버는 프록시가 검사한다.
+                        let up = member_up(proxies, lb.id, l.port, rule, (ip, m.port));
+                        view.health = match up.filter(|_| l.health.is_some()) {
+                            Some(true) => MemberHealth::Online,
+                            Some(false) => MemberHealth::Offline,
+                            None => MemberHealth::Unchecked,
+                        };
+                    } else if let (Some((vmid, mac)), Some(_), Some(seen)) =
+                        (m.nic(), &l.health, monitors)
                     {
                         let key = (
                             ip.to_string(),
@@ -881,23 +893,26 @@ fn sees_vm<'a>(state: &'a AppState, principal: &'a Principal) -> impl Fn(&Vm) ->
     }
 }
 
-/// SB의 건강 검사를 읽을지와 결과(`live`이고 건강 검사가 있는 부하 분산기가 있을 때만 읽는다)
-async fn live_monitors(
+/// 프록시와 SB의 건강 검사를 읽을지와 결과(`live`이고 건강 검사가 있는 부하 분산기가 있을 때만 읽는다)
+async fn live_health(
     state: &AppState,
     live: bool,
     lbs: &[LoadBalancer],
-) -> (Option<Monitors>, Option<String>) {
+) -> Result<(Vec<LbProxyTraffic>, Option<Monitors>, Option<String>), ApiError> {
     if !live
         || !lbs
             .iter()
             .any(|l| l.spec.listeners.iter().any(|x| x.health.is_some()))
     {
-        return (None, None);
+        return Ok((Vec::new(), None, None));
     }
-    match Box::pin(read_monitors(state)).await {
-        Ok(m) => (Some(m), None),
-        Err(e) => (None, Some(e)),
-    }
+    let (proxies, monitors) =
+        tokio::join!(metrics::proxies(state, lbs), Box::pin(read_monitors(state)));
+    let proxies = proxies?;
+    Ok(match monitors {
+        Ok(m) => (proxies, Some(m), None),
+        Err(e) => (proxies, None, Some(e)),
+    })
 }
 
 /// 부하 분산기들의 보기(토폴로지 — 계획 67 §12.3). `live`면 SB 건강 검사를 한 번 읽는다.
@@ -911,13 +926,13 @@ pub(crate) async fn views(
         return Ok(Vec::new());
     }
     let world = World::load(state)?;
-    let (monitors, _) = live_monitors(state, live, &lbs).await;
+    let (proxies, monitors, _) = live_health(state, live, &lbs).await?;
     let sees = sees_vm(state, principal);
     Ok(lbs
         .into_iter()
         .map(|l| {
             let hide = |l: &mut LoadBalancer| hide_status(state, principal, l);
-            lb_view(&world, &sees, &hide, monitors.as_ref(), l)
+            lb_view(&world, &sees, &hide, monitors.as_ref(), &proxies, l)
         })
         .collect())
 }
@@ -942,13 +957,13 @@ pub async fn list_load_balancers(
     }
     lbs.sort_by(|a, b| a.name.cmp(&b.name));
     let world = World::load(&state)?;
-    let (monitors, error) = live_monitors(&state, query.live, &lbs).await;
+    let (proxies, monitors, error) = live_health(&state, query.live, &lbs).await?;
     let sees = sees_vm(&state, &principal);
     let items = lbs
         .into_iter()
         .map(|l| {
             let hide = |l: &mut LoadBalancer| hide_status(&state, &principal, l);
-            let mut v = lb_view(&world, &sees, &hide, monitors.as_ref(), l);
+            let mut v = lb_view(&world, &sees, &hide, monitors.as_ref(), &proxies, l);
             v.live_error.clone_from(&error);
             v.certificates = tls::views(&state, &principal, &v.lb.spec)?;
             Ok(v)
@@ -957,7 +972,8 @@ pub async fn list_load_balancers(
     Ok(Json(LoadBalancerList { revision, items }))
 }
 
-/// 부하 분산기 하나와 VIP·멤버의 지금 모양(멤버 건강은 SB `Service_Monitor`). `live=false`면 OVN을 읽지 않는다.
+/// 부하 분산기 하나와 VIP·멤버의 지금 모양(멤버 건강은 SB `Service_Monitor`, `proxy` 방식이면 프록시의 검사). `live=false`면 OVN과
+/// 프록시를 읽지 않는다.
 #[utoipa::path(get, path = "/load-balancers/{key}", tag = "load-balancers",
     params(("key" = String, Path, description = "id or name"), LbLiveQuery),
     responses((status = 200, body = LoadBalancerView), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -970,10 +986,11 @@ pub async fn get_load_balancer(
     // 경로표가 이 부하 분산기를 읽을 수 있는지 봤다.
     let lb = lookup::<LoadBalancerSpec>(&state.cluster, &key)?;
     let world = World::load(&state)?;
-    let (monitors, error) = live_monitors(&state, query.live, std::slice::from_ref(&lb)).await;
+    let (proxies, monitors, error) =
+        live_health(&state, query.live, std::slice::from_ref(&lb)).await?;
     let sees = sees_vm(&state, &principal);
     let hide = |l: &mut LoadBalancer| hide_status(&state, &principal, l);
-    let mut view = lb_view(&world, &sees, &hide, monitors.as_ref(), lb);
+    let mut view = lb_view(&world, &sees, &hide, monitors.as_ref(), &proxies, lb);
     view.live_error = error;
     view.certificates = tls::views(&state, &principal, &view.lb.spec)?;
     Ok(Json(view))

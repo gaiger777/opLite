@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { LoadBalancersPage } from "@/lb/LoadBalancersPage";
+import { MonitorTab } from "@/lb/monitor/MonitorTab";
 import type { LbMetrics } from "@/lb/monitor/monitor";
 import { expectNoAxeViolations } from "@/test/axe";
 import { lbView } from "@/test/fixtures";
@@ -70,4 +71,49 @@ it("shows traffic, scaling and each target's share in the monitor tab", async ()
   expect(screen.getByText(/scaled out 1 times/)).toBeInTheDocument();
   expect(screen.getByText(/Above the threshold for 2 min/)).toBeInTheDocument();
   await expectNoAxeViolations(container);
+});
+
+it("adds requests, response codes, response time and failed TLS for the proxy mode only", async () => {
+  mockLists({});
+  const member = { listener: "tcp/443", ip: "10.10.0.2", port: 8080, open: 1, bytes_in: 0 };
+  server.use(
+    http.get(apiUrl("/load-balancers/:key/metrics"), () =>
+      HttpResponse.json({
+        ...METRICS,
+        unreachable: [],
+        autoscale: undefined,
+        columns: {
+          ...METRICS.columns,
+          lb_requests: { avg: [8, 8] },
+          lb_5xx: { avg: [0, 2] },
+          lb_response_ms: { avg: [null, 12.5] },
+          lb_tls_failed: { avg: [0, 0] },
+        },
+        members: [
+          { ...member, new: 6, bytes_out: 0 },
+          { ...member, rule: 2, new: 2, bytes_out: 0 },
+        ],
+      }),
+    ),
+  );
+  const secure = lbView("secure", {
+    network: "t1",
+    proxy: {},
+    listeners: [{ protocol: "tcp", port: 443, http: {}, tls: { certificates: [] } }],
+  });
+  const { container, unmount } = renderPage(<MonitorTab lb={secure} />);
+  for (const name of ["Requests", "Response codes", "Response time", "Failed TLS connections"]) {
+    expect(await screen.findByRole("heading", { name })).toBeInTheDocument();
+  }
+  const table = await screen.findByRole("table", { name: "Each target, last minute" });
+  const rows = within(table).getAllByRole("row");
+  expect(rows[0]).toHaveTextContent("Requests or connections/s");
+  expect(rows[2]).toHaveTextContent("Rule 2");
+  expect(screen.getByText(/never paths or contents/)).toBeInTheDocument();
+  await expectNoAxeViolations(container);
+  unmount();
+
+  renderPage(<MonitorTab lb={LB} />);
+  await screen.findByRole("heading", { name: "New connections" });
+  expect(screen.queryByRole("heading", { name: "Requests" })).not.toBeInTheDocument();
 });

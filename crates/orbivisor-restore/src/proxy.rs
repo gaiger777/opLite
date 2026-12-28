@@ -113,6 +113,12 @@ pub struct ProxyRow {
     pub connect_errors: u64,
     /// HTTP 답 1xx~5xx
     pub responses: [u64; 5],
+    /// 받은 HTTP 요청(FRONTEND만)
+    pub requests: u64,
+    /// 실패한 TLS 연결(FRONTEND만)
+    pub tls_failed: u64,
+    /// 마지막 요청 수백 개에서 서버가 답을 시작하기까지의 평균 ms
+    pub response_ms: u64,
 }
 
 /// CSV 한 줄. HAProxy는 쉼표나 따옴표가 든 칸을 큰따옴표로 감싸고 따옴표를 겹쳐 적는다.
@@ -163,6 +169,9 @@ pub fn parse_stats(text: &str) -> Option<Vec<ProxyRow>> {
             bytes_out: number("bout"),
             connect_errors: number("econ"),
             responses: ["hrsp_1xx", "hrsp_2xx", "hrsp_3xx", "hrsp_4xx", "hrsp_5xx"].map(number),
+            requests: number("req_tot"),
+            tls_failed: number("ssl_failed_handshake"),
+            response_ms: number("rtime"),
         }
     });
     Some(rows.collect())
@@ -174,9 +183,9 @@ mod tests {
 
     #[test]
     fn stats_are_read_by_column_name() {
-        let text = "# pxname,svname,scur,stot,bin,bout,econ,status,last_chk,hrsp_1xx,hrsp_2xx,hrsp_3xx,hrsp_4xx,hrsp_5xx,\n\
-            f0,FRONTEND,1,9,100,2000,,OPEN,,0,7,0,1,1,\n\
-            b0,s1,0,3,10,20,2,DOWN,\"refused, \"\"x\"\"\",0,1,0,0,2,\n\n";
+        let text = "# pxname,svname,scur,stot,bin,bout,econ,status,last_chk,hrsp_1xx,hrsp_2xx,hrsp_3xx,hrsp_4xx,hrsp_5xx,req_tot,rtime,ssl_failed_handshake,\n\
+            f0,FRONTEND,1,9,100,2000,,OPEN,,0,7,0,1,1,9,,4,\n\
+            b0,s1,0,3,10,20,2,DOWN,\"refused, \"\"x\"\"\",0,1,0,0,2,3,12,0,\n\n";
         let rows = parse_stats(text).unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].current, rows[0].total), (1, 9));
@@ -186,6 +195,8 @@ mod tests {
         assert_eq!(rows[1].status, "DOWN");
         assert_eq!(rows[1].connect_errors, 2);
         assert_eq!(rows[1].responses, [0, 1, 0, 0, 2]);
+        assert_eq!((rows[0].requests, rows[0].tls_failed), (9, 4));
+        assert_eq!(rows[1].response_ms, 12);
     }
 
     #[test]
@@ -206,6 +217,9 @@ mod tests {
             bytes_out: u64::MAX,
             connect_errors: u64::MAX,
             responses: [u64::MAX; 5],
+            requests: u64::MAX,
+            tls_failed: u64::MAX,
+            response_ms: u64::MAX,
         };
         let reply = ProxyReply::Servers {
             rows: vec![row; MAX_ROWS],

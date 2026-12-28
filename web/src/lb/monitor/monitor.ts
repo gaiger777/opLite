@@ -36,10 +36,10 @@ export function useLbRates(enabled: boolean) {
   });
 }
 
-/** 멤버마다 새 연결의 몫(0~1). 새 연결이 없으면 열린 연결의 몫이고, 둘 다 없으면 0이다. 몫은 같은 리스너 안에서 센다. */
+/** 멤버마다 새 연결의 몫(0~1). 새 연결이 없으면 열린 연결의 몫이고, 둘 다 없으면 0이다. 몫은 같은 리스너와 규칙 안에서 센다. */
 export function shares(members: readonly LbMemberTraffic[]): number[] {
   return members.map((m) => {
-    const same = members.filter((o) => o.listener === m.listener);
+    const same = members.filter((o) => o.listener === m.listener && o.rule === m.rule);
     for (const key of ["new", "open"] as const) {
       const sum = same.reduce((a, o) => a + o[key], 0);
       if (sum > 0) {

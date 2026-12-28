@@ -452,6 +452,18 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
           onValue={(percent) => set({ ...leaf, percent })}
         />
       )}
+      {leaf.kind === "sdn_lb_server_errors" && (
+        <UnitField unit="%" label={t("rules.serverErrors")}>
+          <NumField
+            key={key("percent")}
+            id={key("percent")}
+            label={`${name} ${t("rules.serverErrors")}`}
+            value={leaf.percent ?? 5}
+            check={(n) => Number.isInteger(n) && n >= 1 && n <= 100}
+            onValue={(percent) => set({ ...leaf, percent })}
+          />
+        </UnitField>
+      )}
       {(leaf.kind === "certificate_expiring" ||
         leaf.kind === "token_expiring" ||
         leaf.kind === "remote_token_expiring" ||
