@@ -158,7 +158,7 @@ export function BundleList({
     return null;
   }
   const canGoBack = [...use.values()].includes("rollback");
-  // 자리가 다 찼으면 지울 것을 이름으로 알린다: 지금 판과 롤백용이 아닌 가장 오래된 것
+  // 자리가 다 찼으면 지울 것을 이름으로 알린다: 지금 판과 바로 앞 판이 아닌 가장 오래된 것
   const spare = items
     .filter((b) => use.get(b.id) !== "rollback" && use.get(b.id) !== "current")
     .sort((a, b) => compareVersions(a.version, b.version))[0];
@@ -205,9 +205,11 @@ export function BundleList({
           <li key={b.id} className="flex flex-col gap-2 rounded-lg px-3 py-2 ring-1 ring-border">
             <div className="flex flex-wrap items-center gap-2 text-[13px]">
               <span className="font-medium">Orbivisor {b.version}</span>
-              {(use.get(b.id) === "current" || use.get(b.id) === "rollback") && (
+              {use.has(b.id) && (
                 <Pill tone={use.get(b.id) === "current" ? "success" : "brand"}>
-                  {t(`settingsUi.bundles.use.${use.get(b.id) as "current" | "rollback"}`)}
+                  {t(
+                    `settingsUi.bundles.use.${use.get(b.id) === "current" ? "current" : "rollback"}`,
+                  )}
                 </Pill>
               )}
               <span className="text-xs text-muted-foreground">
@@ -247,7 +249,7 @@ export function BundleList({
           onOpenChange={(open) => !open && setDeleting(null)}
           title={t("settingsUi.bundles.deleteTitle", { version: deleting.version })}
           description={
-            use.get(deleting.id) === "rollback"
+            use.has(deleting.id) && use.get(deleting.id) !== "current"
               ? t("settingsUi.bundles.deleteRollbackText", { version: deleting.version })
               : t("settingsUi.bundles.deleteText")
           }

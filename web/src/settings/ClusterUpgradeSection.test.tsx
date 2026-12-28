@@ -425,7 +425,8 @@ it("shows running versions, marks the files and names the one to delete when ful
   const row = (v: string) => within(list).getByText(`Orbivisor ${v}`).closest("li")!;
   expect(row("0.1.26")).toHaveTextContent("Running");
   expect(row("0.1.25")).toHaveTextContent("For rollback");
-  expect(row("0.1.24")).not.toHaveTextContent("For rollback");
+  expect(row("0.1.24")).toHaveTextContent("For rollback");
+  expect(row("0.1.26")).not.toHaveTextContent("For rollback");
   const goBack = { name: "Roll back to this version" };
   expect(within(row("0.1.26")).queryByRole("button", goBack)).toBeNull();
   expect(within(row("0.1.24")).getByRole("button", goBack)).toBeEnabled();
@@ -439,6 +440,11 @@ it("shows running versions, marks the files and names the one to delete when ful
   await user.click(within(row("0.1.25")).getByRole("button", { name: "Delete" }));
   expect(await screen.findByRole("alertdialog")).toHaveTextContent(
     "You can then no longer roll back to 0.1.25.",
+  );
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await user.click(within(row("0.1.24")).getByRole("button", { name: "Delete" }));
+  expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+    "You can then no longer roll back to 0.1.24.",
   );
 });
 
