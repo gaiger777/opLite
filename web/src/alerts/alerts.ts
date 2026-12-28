@@ -100,6 +100,11 @@ export function subjectText(subject: AlertSubject): string {
   return `${subject.kind}/${subject.name}${subject.node ? `@${subject.node}` : ""}`;
 }
 
+/** 대상 종류를 뺀 이름(대시보드처럼 규칙 이름이 종류를 말하는 곳) */
+export function subjectName(subject: AlertSubject): string {
+  return subject.kind === "node" ? subjectText(subject) : subject.name;
+}
+
 /** 화면에 보이는 단계: 해제를 기다리는 `firing`은 `clearing` */
 export function alertPhase(alert: AlertView): "firing" | "pending" | "clearing" {
   return alert.clear_since !== undefined ? "clearing" : alert.state;

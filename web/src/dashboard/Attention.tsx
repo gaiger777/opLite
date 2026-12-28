@@ -8,7 +8,7 @@ import { useLicense, useList } from "@/api/live";
 import type { Task } from "@/api/types";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
-import { alertPhase, type AlertView, subjectText, useAlerts } from "@/alerts/alerts";
+import { alertPhase, type AlertView, subjectName, useAlerts } from "@/alerts/alerts";
 import { SEVERITIES, severityTone } from "@/alerts/severity";
 import { Button } from "@/components/ui/button";
 import {
@@ -129,7 +129,7 @@ export function useAttentionItems(
       SEVERITIES.indexOf(a.severity) < SEVERITIES.indexOf(w.severity) ? a : w,
     );
     if (group.length > 1) {
-      const shown = group.slice(0, 3).map((a) => [subjectText(a.subject), ...left(a)].join(" "));
+      const shown = group.slice(0, 3).map((a) => [subjectName(a.subject), ...left(a)].join(" "));
       items.push({
         id: `alert:${alert.rule}:${group.length}`,
         kind: "alert",
@@ -149,7 +149,7 @@ export function useAttentionItems(
       tone: severityTone(alert.severity),
       // 노드·풀 경보는 클러스터·데이터, VM 경보는 VM 하나
       impact: alert.subject.kind === "vm" ? 2 : 0,
-      title: [ruleTitle(alert), subjectText(alert.subject), ...left(alert)].join(" · "),
+      title: [ruleTitle(alert), subjectName(alert.subject), ...left(alert)].join(" · "),
       reason: `${t(`alerts.phase.${alertPhase(alert)}`)} · ${t("alerts.since", { time: formatStamp(new Date(alert.since)) })}`,
       // 화면을 모르는 대상(새 종류)이면 경보 화면으로
       action: {

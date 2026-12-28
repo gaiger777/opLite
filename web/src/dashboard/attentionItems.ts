@@ -1,3 +1,4 @@
+import { SDN_DEFAULTS } from "@/alerts/rules";
 import type { Task } from "@/api/types";
 import { uuidTime } from "@/lib/format";
 import { TASK_LABELS } from "@/tasks/target";
@@ -212,10 +213,12 @@ export function isDefaultRule(alert: Pick<AlertLike, "rule_name">): boolean {
 }
 
 /**
- * 경보 줄의 규칙 이름: 기본 안전 규칙은 규칙 화면과 같은 조건 종류의 말(`kindName`), 아니면 규칙 이름. 조건을 모르면(보낸 알림
+ * 경보 줄의 규칙 이름: 기본 안전 규칙과 "SDN 경보 켜기"가 만든 규칙은 규칙 화면과 같은 조건 종류의 말(`kindName`), 아니면 규칙 이름. 조건을 모르면(보낸 알림
  * 기록) 기본 규칙 이름에서 읽는다 — 리더가 `default-<조건>`(`_` → `-`)으로 짓는다(서버 `default_safety_rules`).
  */
 export function alertRuleTitle(t: Tf, ruleName: string, condition?: string): string {
+  const sdn = SDN_DEFAULTS.find((r) => r.name === ruleName);
+  if (sdn) return kindName(t, sdn.kind as LeafKind);
   if (!isDefaultRule({ rule_name: ruleName })) return ruleName;
   const kind = condition ?? ruleName.slice("default-".length).replaceAll("-", "_");
   return kindName(t, kind as LeafKind);

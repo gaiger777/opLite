@@ -232,6 +232,8 @@ describe("경보 줄(계획 120)", () => {
     expect(alertRuleTitle(t, "default-sdn-quorum-lost", "sdn_quorum_lost")).toBe("SDN 정족수 잃음");
     expect(alertRuleTitle(t, "default-capacity-runway")).toBe("용량 가득 예상");
     expect(alertRuleTitle(t, "cpu-high", "node_metric")).toBe("cpu-high");
+    // "SDN 경보 켜기"가 만든 규칙
+    expect(alertRuleTitle(t, "sdn-lb-no-members")).toBe("부하 분산기에 살아 있는 대상 없음");
     expect(alertRuleTitle(i18n.getFixedT("en"), "default-sdn-quorum-lost")).not.toContain(
       "default-",
     );
