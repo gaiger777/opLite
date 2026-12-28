@@ -91,7 +91,7 @@
       "wake_failed": "최근 깨우기에 실패함",
       "unmovable_vm": "옮길 수 없는 VM이 있음",
       "local_disks": "노드 로컬 디스크를 쓰는 VM이 있음",
-      "replica_target": "다른 VM의 복제본이나 이중화 보조를 둠",
+      "replica_target": "다른 VM의 복제본이나 이중화 Secondary를 둠",
       "backup": "백업·복원 세션·복제가 도는 중",
       "ha_readiness": "끄면 HA N+1 대비가 괜찮지 않음",
       "ha_reserve": "끄면 HA 예비가 지켜지지 않음",

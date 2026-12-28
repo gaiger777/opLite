@@ -1673,7 +1673,24 @@
         "unknown": "The node running this VM did not answer, or it is an older node that does not know guest info."
       }
     },
-    "haPending": "HA protection pending"
+    "haPending": "HA protection pending",
+    "ftList": {
+      "header": "Fault tolerance",
+      "primary": "Primary",
+      "secondary": "Secondary",
+      "state": {
+        "unprotected": "Not protected",
+        "seeding": "Making the second copy",
+        "protected": "Protected",
+        "solo": "On one node only",
+        "paused": "Paused",
+        "none": "Not started"
+      },
+      "synced": "In sync",
+      "syncing": "Syncing",
+      "about": "The secondary of a fault tolerant VM. It takes over without a reboot if the primary's node is lost. Manage it through the primary.",
+      "memory": "The secondary's node sets aside twice the VM's memory: the VM and a checkpoint copy."
+    }
   },
   "consistency": {
     "title": "Consistency",

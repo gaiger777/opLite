@@ -421,9 +421,14 @@ it("shows a fault tolerant VM once, with the node of its copy or why it is not p
   });
   renderPage(<VmListPage />);
   expect(await screen.findAllByRole("link", { name: "pair" })).toHaveLength(1);
-  await waitFor(() => expect(rowOf("pair")).toHaveTextContent("node-aCopy on node-b"));
-  expect(rowOf("paused")).toHaveTextContent("Paused");
-  expect(rowOf("web")).not.toHaveTextContent("Copy on");
+  await waitFor(() => expect(rowOf("pair")).toHaveTextContent("node-aPrimaryProtected"));
+  expect(rowOf("paused")).toHaveTextContent("PrimaryPaused");
+  expect(rowOf("web")).not.toHaveTextContent("Primary");
+  // Secondary도 자기 노드의 자원을 쓰므로 바로 아래에 한 줄 더(고를 수 없다). 풀린 VM에는 없다.
+  const copy = rowOf("pair").nextElementSibling as HTMLElement;
+  expect(copy).toHaveTextContent(/pair.*In sync.*node-bSecondaryProtected/);
+  expect(within(copy).queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.getAllByText("Secondary")).toHaveLength(1);
 });
 
 it("shows a dash for a VM without a node", async () => {

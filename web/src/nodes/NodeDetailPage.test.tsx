@@ -336,6 +336,24 @@ describe("moving the node's VMs to another node at once (plan 148)", () => {
   };
   const vmsTab = { ...at, url: "/nodes/node-a?tab=vms" };
 
+  it("lists the secondary of a fault tolerant VM that runs on another node", async () => {
+    const base = vm("pair", "running");
+    const pair = vm("pair", "running", {
+      spec: { ...base.spec, node: nodeB.id, ft: {} },
+      status: {
+        ...base.status,
+        node: nodeB.id,
+        ft: { epoch: 1, primary: nodeB.id, secondary: arm.id, state: { kind: "protected" } },
+      },
+    });
+    mockLists({ node: [arm, nodeB], vm: [pair] });
+    renderPage(<NodeDetailPage />, vmsTab);
+    const table = await screen.findByRole("table", { name: "Virtual machines" });
+    const row = (await within(table).findByText("Secondary")).closest("tr")!;
+    expect(row).toHaveTextContent(/pairSecondaryIn sync/);
+    expect(within(row).queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
   it("selects all, excludes this node from the targets and migrates the running ones", async () => {
     const web = vm("web", "running");
     const app = vm("app", "running");

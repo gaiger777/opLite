@@ -21,6 +21,7 @@ import { NodeGpuTab } from "@/gpu/tabs";
 import { useConfigMenu } from "@/declarative/ConfigMenu";
 import { NodeTopologySection } from "@/numa/NodeTopologySection";
 import { TableMessage } from "@/components/TableMessage";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
@@ -40,6 +41,8 @@ import { NodeSdnSection } from "@/nodes/NodeSdnSection";
 import { TASK_PAGE_SIZE, TaskTable } from "@/tasks/TaskTable";
 import { BULK_PRIVILEGE, bulkPossible } from "@/vms/bulk";
 import { VmBulkDialog } from "@/vms/VmBulkDialog";
+import { ftCopyCells } from "@/vms/ft/copyRow";
+import { ftCopyNode } from "@/vms/ft/model";
 import { vcpus } from "@/vms/vcpus";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
@@ -259,6 +262,8 @@ function NodeVms({ node }: { node: Node }) {
   const nodes = useList("node");
   const tasks = useTaskIndex();
   const here = vmsOn(node, vms.data ?? []);
+  // 다른 노드에서 도는 이중화 VM의 Secondary도 이 노드의 자원을 쓴다. 옮기기의 대상은 아니다.
+  const copies = (vms.data ?? []).filter((vm) => ftCopyNode(vm) === node.id);
   // 고른 VM은 id로만 둔다. 이 노드를 떠난 VM은 고른 것에서 빠진다.
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [bulk, setBulk] = useState<string[] | null>(null);
@@ -337,7 +342,7 @@ function NodeVms({ node }: { node: Node }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {here.length === 0 && (
+          {here.length === 0 && copies.length === 0 && (
             <TableMessage colSpan={selectable ? 5 : 4} query={vms} empty={t("nodes.noVms")} />
           )}
           {here.map((vm) => (
@@ -366,6 +371,28 @@ function NodeVms({ node }: { node: Node }) {
               <TableCell>{formatMib(vm.spec.memory_mib)}</TableCell>
             </TableRow>
           ))}
+          {copies.map((vm) => {
+            const cells = ftCopyCells(t, vm);
+            return (
+              <TableRow key={`${vm.id}-copy`} className="text-muted-foreground">
+                {selectable && <TableCell />}
+                <TableCell className="font-medium" title={t("vms.ftList.about")}>
+                  <span className="inline-flex items-center gap-2">
+                    <Link
+                      to={`/vms/${encodeURIComponent(vm.name)}`}
+                      className="underline-offset-4 hover:underline"
+                    >
+                      {vm.name}
+                    </Link>
+                    <Badge variant="outline">{t("vms.ftList.secondary")}</Badge>
+                  </span>
+                </TableCell>
+                <TableCell>{cells.phase}</TableCell>
+                <TableCell>{cells.cpu}</TableCell>
+                <TableCell>{cells.memory}</TableCell>
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
       {bulk && (

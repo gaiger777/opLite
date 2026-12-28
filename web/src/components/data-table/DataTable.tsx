@@ -279,6 +279,11 @@ interface Props<T> {
   densityToggle?: boolean;
   /** 지금 쪽에 그려진 행이 바뀔 때(보이는 줄만 실시간 값을 묻게) */
   onPageRows?(rows: readonly T[]): void;
+  /**
+   * 줄 바로 아래에 붙는 딸린 줄의 칸(열 id → 내용, 없는 열은 빈 칸). 리소스가 아니므로 고르기·정렬·쪽·줄 수·단축키에 들지 않고 늘 그
+   * 줄을 따라간다(무중단 이중화 VM의 Secondary). 휴대폰 카드에는 없다.
+   */
+  companion?(row: T): Partial<Record<string, ReactNode>> | null;
   /** 휴대폰 카드의 몸통(이름 줄 아래). 주면 열 목록·"자세히" 대신 이것을 그린다. */
   phoneCard?(row: T): ReactNode;
   /** 열 `value`가 행 밖의 자료(실시간 순위 따위)를 읽으면 그 자료 — 바뀌면 다시 정렬한다. */
@@ -945,6 +950,7 @@ export function DataTable<T>(props: Props<T>) {
     const extra = pinned || departed ? undefined : props.rowProps?.(row, chosen);
     const open = expandable && expanded.has(rowId(row));
     const controls = `${detailId}-${pinned ? "p" : ""}${index}`;
+    const companion = pinned || departed ? null : props.companion?.(row);
     return (
       <Fragment key={rowId(row)}>
         <TableRow
@@ -984,6 +990,20 @@ export function DataTable<T>(props: Props<T>) {
             <TableCell className={expandClass}>{expandButton(row, open, controls)}</TableCell>
           )}
         </TableRow>
+        {companion && (
+          <TableRow data-companion="" className="text-muted-foreground hover:bg-transparent">
+            {selectable && <TableCell />}
+            {visible.map((c) => (
+              <TableCell
+                key={c.id}
+                className={cn(prio[c.priority ?? 1], c.numeric && "text-right tabular-nums")}
+              >
+                {companion[c.id]}
+              </TableCell>
+            ))}
+            {expandable && <TableCell className={expandClass} />}
+          </TableRow>
+        )}
         {open && (
           <TableRow
             id={controls}

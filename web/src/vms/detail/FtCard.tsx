@@ -176,7 +176,7 @@ function On({ vm }: { vm: Vm }) {
         <Row label={t("ft.status")}>
           <span className="flex flex-wrap items-center gap-2">
             <StatusChip tone={kind ? TONE[kind] : "neutral"} busy={kind === "seeding"}>
-              {t(`ft.state.${kind ?? "none"}`)}
+              {t(`vms.ftList.state.${kind ?? "none"}`)}
             </StatusChip>
             <StatusChip tone="neutral" title={t("ft.experimentalTitle")}>
               {t("ft.experimental")}
