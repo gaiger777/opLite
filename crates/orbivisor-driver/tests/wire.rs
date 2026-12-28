@@ -248,7 +248,7 @@ async fn keys_survive_a_daemon_restart_and_follow_a_node_reboot() {
     assert!(!ping(a, "10.1.0.2", 56));
     a.stage(Enforced, &new).await;
     assert!(ping(a, "10.1.0.2", 56));
-    assert_eq!(a.wire.peers().await.unwrap(), [new.clone()]);
+    assert_eq!(a.wire.peers().await.unwrap(), std::slice::from_ref(&new));
     let known = a.wire.handshakes().await.unwrap();
     assert_eq!(known.keys().collect::<Vec<_>>(), [&new.public_key]);
 
