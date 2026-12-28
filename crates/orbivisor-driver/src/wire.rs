@@ -10,6 +10,7 @@ use std::process::Stdio;
 
 use orbivisor_types::network::VXLAN_PORT;
 use orbivisor_types::sdn::GENEVE_PORT;
+use orbivisor_types::security_group::Cidr;
 use orbivisor_types::wire::{WireStage, WireUnsupported};
 use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
@@ -198,10 +199,14 @@ impl Wire {
 
     /// 물리망 장치 `underlay`의 firewalld zone은 받는데 [`DEVICE`]의 zone은 막는 터널 포트가 있으면 그 까닭과 여는 명령. 풀려서
     /// 나온 패킷은 [`DEVICE`]로 들어오므로, 그대로 켜면 지금 되던 통신이 끊긴다. 설정은 바꾸지 않는다. firewalld가 없거나 읽지
-    /// 못하면 None이다.
-    pub async fn firewall_problem(&self, underlay: &str) -> Option<String> {
+    /// 못하면 None이다. `peers`(상대 노드)의 주소가 모두 zone의 소스로 묶여 있으면 어느 장치로 들어와도 zone이 같다.
+    pub async fn firewall_problem(&self, underlay: &str, peers: &[IpAddr]) -> Option<String> {
         let state = self.run("firewall-cmd", &["--state"]).await.ok()?;
         if state.trim() != "running" {
+            return None;
+        }
+        let sources = self.source_zones().await;
+        if !peers.is_empty() && peers.iter().all(|p| source_zone(&sources, *p).is_some()) {
             return None;
         }
         let (from, to) = (self.zone(underlay).await?, self.zone(DEVICE).await?);
@@ -229,21 +234,36 @@ impl Wire {
         ))
     }
 
-    /// 장치 `dev`의 firewalld zone이 UDP `port`를 받지 않으면 그 까닭과 여는 명령(포트 미러링, 계획 183). 설정은 바꾸지 않는다.
-    /// firewalld가 없거나 읽지 못하면 None이다.
-    pub async fn closed_port(&self, dev: &str, port: u16) -> Option<String> {
+    /// 장치 `dev`로 들어오는 `peers`(상대 노드)의 UDP `port`를 firewalld가 받지 않으면 그 까닭과 여는 명령(포트 미러링, 계획
+    /// 183). 설정은 바꾸지 않는다. firewalld가 없거나 읽지 못하면 None이다.
+    pub async fn closed_port(&self, dev: &str, peers: &[IpAddr], port: u16) -> Option<String> {
         let state = self.run("firewall-cmd", &["--state"]).await.ok()?;
         if state.trim() != "running" {
             return None;
         }
-        let zone = self.zone(dev).await?;
-        if self.accepts_all(&zone).await || self.port_open(&zone, port).await {
-            return None;
+        let sources = self.source_zones().await;
+        let mut zones = BTreeMap::new();
+        for peer in peers {
+            match source_zone(&sources, *peer) {
+                Some(zone) => zones.insert(zone.to_owned(), format!("source {peer}")),
+                None => zones.insert(self.zone(dev).await?, format!("interface {dev}")),
+            };
         }
-        Some(format!(
-            "firewalld zone {zone:?} (interface {dev}) does not allow UDP port {port}; open it with \
-             `firewall-cmd --permanent --zone={zone} --add-port={port}/udp` and `firewall-cmd --reload`"
-        ))
+        for (zone, of) in zones {
+            if !self.accepts_all(&zone).await && !self.port_open(&zone, port).await {
+                return Some(format!(
+                    "firewalld zone {zone:?} ({of}) does not allow UDP port {port}; open it with \
+                     `firewall-cmd --permanent --zone={zone} --add-port={port}/udp` and `firewall-cmd --reload`"
+                ));
+            }
+        }
+        None
+    }
+
+    /// 소스 주소로 묶은 zone들. firewalld는 이것을 장치의 zone보다 먼저 쓴다.
+    async fn source_zones(&self) -> Vec<(Cidr, String)> {
+        let out = self.run("firewall-cmd", &["--get-active-zones"]).await;
+        parse_source_zones(&out.unwrap_or_default())
     }
 
     /// 장치의 zone. 정하지 않은 장치는 기본 zone이다.
@@ -613,9 +633,42 @@ fn ruleset(tag: &str) -> String {
     )
 }
 
+/// `firewall-cmd --get-active-zones`의 소스 주소와 zone(ipset·MAC 소스는 뺀다)
+fn parse_source_zones(out: &str) -> Vec<(Cidr, String)> {
+    let mut zone = "";
+    let mut found = Vec::new();
+    for line in out.lines() {
+        if let Some(sources) = line.trim_start().strip_prefix("sources:") {
+            let cidrs = sources.split_whitespace().filter_map(|s| s.parse().ok());
+            found.extend(cidrs.map(|c| (c, zone.to_owned())));
+        } else if !line.starts_with(' ') {
+            zone = line.split_whitespace().next().unwrap_or_default();
+        }
+    }
+    found
+}
+
+fn source_zone(zones: &[(Cidr, String)], ip: IpAddr) -> Option<&str> {
+    let found = zones.iter().find(|(c, _)| c.contains(ip));
+    found.map(|(_, zone)| zone.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zone_bound_to_the_peer_address_wins_over_the_interface() {
+        let zones = parse_source_zones(
+            "public (default)\n  interfaces: enp0s1 vmbr0\ntrusted\n  interfaces: tailscale0\n  \
+             sources: 192.0.2.1/32 198.51.100.0/24 ipset:peers\n",
+        );
+        let of = |ip: &str| source_zone(&zones, ip.parse().unwrap());
+        assert_eq!(of("192.0.2.1"), Some("trusted"));
+        assert_eq!(of("198.51.100.7"), Some("trusted"));
+        assert_eq!(of("192.0.2.2"), None);
+        assert!(parse_source_zones("public\n  interfaces: eth0\n").is_empty());
+    }
 
     #[test]
     fn public_keys_are_checked_before_they_reach_a_command() {
