@@ -5621,7 +5621,7 @@ export interface paths {
         get: operations["list_network_zones"];
         put?: never;
         /**
-         * 영역을 만든다(관리자). 한 뒷받침에 영역 하나다(같은 브리지·physnet, vxlan·overlay는 클러스터에 하나): 이미 있으면 409
+         * 영역을 만든다(관리자). 한 뒷받침에 영역 하나다(같은 브리지·physnet, vxlan·evpn·overlay는 클러스터에 하나): 이미 있으면 409
          *     `zone_backing_in_use`.
          */
         post: operations["create_network_zone"];
@@ -5641,7 +5641,7 @@ export interface paths {
         /** 영역 하나(셈한 쓰임과 함께) */
         get: operations["get_network_zone"];
         /**
-         * 영역을 바꾼다(관리자): `description`·`mtu`·`tags`만. 뒷받침을 바꾸면 409 `zone_immutable`. 이미 있는 네트워크는 그대로다
+         * 영역을 바꾼다(관리자): `description`·`mtu`·`tags`·`evpn`만. 뒷받침을 바꾸면 409 `zone_immutable`. 이미 있는 네트워크는 그대로다
          *     (MTU·태그 범위는 새 네트워크의 기본값이다).
          */
         put: operations["update_network_zone"];
@@ -11645,6 +11645,9 @@ export interface components {
             kind: "router_bgp_down";
         } | {
             /** @enum {string} */
+            kind: "evpn_down";
+        } | {
+            /** @enum {string} */
             kind: "dhcp_failing";
         } | {
             /** @enum {string} */
@@ -15316,12 +15319,17 @@ export interface components {
                 backing: components["schemas"]["ZoneBacking"];
                 /** @description 200자 이하 */
                 description?: string;
+                /** @description 물리망과 잇는 방법(계획 185). evpn 영역에만, 반드시. */
+                evpn?: components["schemas"]["EvpnFabric"];
                 /**
                  * Format: int32
                  * @description 새 네트워크의 기본 MTU(vxlan·overlay만, 1280~9000). 없으면 종류 기본(1450·1442)이다.
                  */
                 mtu?: number;
-                /** @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan은 VNI 1~16777215). 없으면 종류 전체다. */
+                /**
+                 * @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan·evpn은 VNI 1~16777215). 없으면 종류 전체다. evpn 영역에는
+                 *     반드시 있어야 하고, 밖의 VNI로는 네트워크를 만들지 못한다.
+                 */
                 tags?: components["schemas"]["TagRange"];
             };
         };
@@ -17193,6 +17201,18 @@ export interface components {
             proto: number;
             /** Format: uuid */
             vm: string;
+        };
+        /** @description EVPN 영역이 물리망과 이야기하는 방법 */
+        EvpnFabric: {
+            /**
+             * Format: int32
+             * @description 노드들의 AS 번호
+             */
+            asn: number;
+            /** @description 모든 노드가 세션을 맺는 leaf·route reflector(1~4개, IPv4). BFD는 쓰지 않는다. */
+            neighbors: components["schemas"]["BgpNeighbor"][];
+            /** @description VXLAN을 주고받을 클러스터 밖의 VTEP 주소(1~64개). 다른 VTEP의 경로는 받지 않는다. */
+            vteps: string[];
         };
         /** @description 리더가 TPM(PCR 10)으로 확인한 노드의 실행 기록(계획 170-2) */
         ExecLogCheck: {
@@ -22290,12 +22310,17 @@ export interface components {
                     backing: components["schemas"]["ZoneBacking"];
                     /** @description 200자 이하 */
                     description?: string;
+                    /** @description 물리망과 잇는 방법(계획 185). evpn 영역에만, 반드시. */
+                    evpn?: components["schemas"]["EvpnFabric"];
                     /**
                      * Format: int32
                      * @description 새 네트워크의 기본 MTU(vxlan·overlay만, 1280~9000). 없으면 종류 기본(1450·1442)이다.
                      */
                     mtu?: number;
-                    /** @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan은 VNI 1~16777215). 없으면 종류 전체다. */
+                    /**
+                     * @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan·evpn은 VNI 1~16777215). 없으면 종류 전체다. evpn 영역에는
+                     *     반드시 있어야 하고, 밖의 VNI로는 네트워크를 만들지 못한다.
+                     */
                     tags?: components["schemas"]["TagRange"];
                 };
                 /** @description 지금은 칸이 없다(노드 준비·네트워크 수는 API가 노드 상태에서 셈해 보인다 — 설계 §2.4). */
@@ -22308,7 +22333,7 @@ export interface components {
                 networks: number;
                 /**
                  * Format: int32
-                 * @description 이 영역을 쓸 수 있는 노드 수: bridge는 그 브리지가 있는 노드, vxlan은 underlay가 있는 노드, overlay는 chassis가
+                 * @description 이 영역을 쓸 수 있는 노드 수: bridge는 그 브리지가 있는 노드, vxlan·evpn은 underlay가 있는 노드, overlay는 chassis가
                  *     준비된 노드, physnet은 그 physnet이 준비된 노드(위트니스 빼고)
                  */
                 nodes_ready: number;
@@ -23719,6 +23744,8 @@ export interface components {
                      *     쓴다. 없으면(macOS·위트니스·옛 노드·아직 돌지 않음) 쓰지 않는다. 옛 노드는 무시한다.
                      */
                     dhcp?: components["schemas"]["DhcpStatus"];
+                    /** @description 이 노드의 EVPN 세션(계획 185). evpn 영역이 있을 때만, 바뀔 때만 쓴다. */
+                    evpn?: components["schemas"]["NodeEvpn"];
                     /**
                      * @description 실행 파일 감시(계획 170). RPM 노드의 검사 루프가 바뀔 때만 쓴다. 없으면(옛 노드·macOS·위트니스) 모른다. 옛 노드는
                      *     무시한다.
@@ -26683,12 +26710,17 @@ export interface components {
             backing: components["schemas"]["ZoneBacking"];
             /** @description 200자 이하 */
             description?: string;
+            /** @description 물리망과 잇는 방법(계획 185). evpn 영역에만, 반드시. */
+            evpn?: components["schemas"]["EvpnFabric"];
             /**
              * Format: int32
              * @description 새 네트워크의 기본 MTU(vxlan·overlay만, 1280~9000). 없으면 종류 기본(1450·1442)이다.
              */
             mtu?: number;
-            /** @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan은 VNI 1~16777215). 없으면 종류 전체다. */
+            /**
+             * @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan·evpn은 VNI 1~16777215). 없으면 종류 전체다. evpn 영역에는
+             *     반드시 있어야 하고, 밖의 VNI로는 네트워크를 만들지 못한다.
+             */
             tags?: components["schemas"]["TagRange"];
         };
         /** @description 지금은 칸이 없다(노드 준비·네트워크 수는 API가 노드 상태에서 셈해 보인다 — 설계 §2.4). */
@@ -26711,12 +26743,17 @@ export interface components {
                 backing: components["schemas"]["ZoneBacking"];
                 /** @description 200자 이하 */
                 description?: string;
+                /** @description 물리망과 잇는 방법(계획 185). evpn 영역에만, 반드시. */
+                evpn?: components["schemas"]["EvpnFabric"];
                 /**
                  * Format: int32
                  * @description 새 네트워크의 기본 MTU(vxlan·overlay만, 1280~9000). 없으면 종류 기본(1450·1442)이다.
                  */
                 mtu?: number;
-                /** @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan은 VNI 1~16777215). 없으면 종류 전체다. */
+                /**
+                 * @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan·evpn은 VNI 1~16777215). 없으면 종류 전체다. evpn 영역에는
+                 *     반드시 있어야 하고, 밖의 VNI로는 네트워크를 만들지 못한다.
+                 */
                 tags?: components["schemas"]["TagRange"];
             };
             /** @description 지금은 칸이 없다(노드 준비·네트워크 수는 API가 노드 상태에서 셈해 보인다 — 설계 §2.4). */
@@ -26729,7 +26766,7 @@ export interface components {
             networks: number;
             /**
              * Format: int32
-             * @description 이 영역을 쓸 수 있는 노드 수: bridge는 그 브리지가 있는 노드, vxlan은 underlay가 있는 노드, overlay는 chassis가
+             * @description 이 영역을 쓸 수 있는 노드 수: bridge는 그 브리지가 있는 노드, vxlan·evpn은 underlay가 있는 노드, overlay는 chassis가
              *     준비된 노드, physnet은 그 physnet이 준비된 노드(위트니스 빼고)
              */
             nodes_ready: number;
@@ -27054,6 +27091,12 @@ export interface components {
             serial?: string;
             /** Format: int64 */
             size_bytes: number;
+        };
+        /** @description 노드 하나의 EVPN(`NodeStatus.evpn`) */
+        NodeEvpn: {
+            /** @description EVPN을 돌리지 못하는 까닭 */
+            error?: string;
+            sessions: components["schemas"]["BgpSession"][];
         };
         /** @description 노드의 실행 파일 감시(계획 170, `NodeStatus.exec_watch`). RPM 노드의 검사 루프가 바뀔 때만 쓴다. */
         NodeExecWatch: {
@@ -28110,6 +28153,8 @@ export interface components {
              *     쓴다. 없으면(macOS·위트니스·옛 노드·아직 돌지 않음) 쓰지 않는다. 옛 노드는 무시한다.
              */
             dhcp?: components["schemas"]["DhcpStatus"];
+            /** @description 이 노드의 EVPN 세션(계획 185). evpn 영역이 있을 때만, 바뀔 때만 쓴다. */
+            evpn?: components["schemas"]["NodeEvpn"];
             /**
              * @description 실행 파일 감시(계획 170). RPM 노드의 검사 루프가 바뀔 때만 쓴다. 없으면(옛 노드·macOS·위트니스) 모른다. 옛 노드는
              *     무시한다.
@@ -33101,6 +33146,8 @@ export interface components {
                  *     쓴다. 없으면(macOS·위트니스·옛 노드·아직 돌지 않음) 쓰지 않는다. 옛 노드는 무시한다.
                  */
                 dhcp?: components["schemas"]["DhcpStatus"];
+                /** @description 이 노드의 EVPN 세션(계획 185). evpn 영역이 있을 때만, 바뀔 때만 쓴다. */
+                evpn?: components["schemas"]["NodeEvpn"];
                 /**
                  * @description 실행 파일 감시(계획 170). RPM 노드의 검사 루프가 바뀔 때만 쓴다. 없으면(옛 노드·macOS·위트니스) 모른다. 옛 노드는
                  *     무시한다.
@@ -39290,12 +39337,17 @@ export interface components {
                 backing: components["schemas"]["ZoneBacking"];
                 /** @description 200자 이하 */
                 description?: string;
+                /** @description 물리망과 잇는 방법(계획 185). evpn 영역에만, 반드시. */
+                evpn?: components["schemas"]["EvpnFabric"];
                 /**
                  * Format: int32
                  * @description 새 네트워크의 기본 MTU(vxlan·overlay만, 1280~9000). 없으면 종류 기본(1450·1442)이다.
                  */
                 mtu?: number;
-                /** @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan은 VNI 1~16777215). 없으면 종류 전체다. */
+                /**
+                 * @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan·evpn은 VNI 1~16777215). 없으면 종류 전체다. evpn 영역에는
+                 *     반드시 있어야 하고, 밖의 VNI로는 네트워크를 만들지 못한다.
+                 */
                 tags?: components["schemas"]["TagRange"];
             };
         };
@@ -41960,6 +42012,8 @@ export interface components {
             uuid?: string;
         };
         Vxlan: {
+            /** @description evpn 영역의 네트워크(계획 185): 클러스터 밖의 VTEP까지 늘린다. 기능 `evpn-zone`. */
+            evpn?: boolean;
             /**
              * Format: int32
              * @description VXLAN 네트워크 식별자(1~16777215). 클러스터 안에서 겹치지 않는다.
@@ -42316,6 +42370,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "vxlan";
+        } | {
+            /** @enum {string} */
+            kind: "evpn";
         } | {
             /** @enum {string} */
             kind: "overlay";
