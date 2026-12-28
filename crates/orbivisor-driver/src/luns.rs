@@ -20,6 +20,8 @@ const LSBLK: &str =
 const HEAD_BYTES: u64 = 1 << 20;
 /// `vgcreate --shared`는 sanlock 임대 자리를 만드느라 오래 걸릴 수 있다.
 const VGCREATE_TIMEOUT: Duration = Duration::from_secs(600);
+/// 답하지 않는 LUN이 많아도 훑어보기는 이만큼에서 그만둔다.
+const LIST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// LUN과 이 노드에서 여는 장치
 struct Found {
@@ -117,6 +119,13 @@ impl SanHost {
 
     async fn read_content(&self, device: &str) -> Result<LunContent, String> {
         let short = Duration::from_secs(20);
+        // 다른 호스트가 쓴 것이 이 노드의 페이지 캐시에 가려지지 않게 비우고 읽는다.
+        let out = self
+            .luns_with("blockdev", &["--flushbufs", device], short)
+            .await?;
+        if !out.success() {
+            return Err(failure("blockdev", &out));
+        }
         // udev의 기억(lsblk)이 아니라 장치를 지금 읽는다.
         let args = ["--no-act", "--noheadings", "--output", "TYPE", device];
         let out = self.luns_with("wipefs", &args, short).await?;
@@ -181,7 +190,8 @@ impl SanHost {
         }
     }
 
-    async fn find_luns(&self) -> Result<Vec<Found>, String> {
+    /// `only`가 있으면 그 WWID만 읽는다.
+    async fn find_luns(&self, only: Option<&str>) -> Result<Vec<Found>, String> {
         let args = ["--json", "--bytes", "--paths", "--output", LSBLK];
         let out = self
             .luns_with("lsblk", &args, Duration::from_secs(20))
@@ -194,6 +204,7 @@ impl SanHost {
             let name = disk.name.strip_prefix("/dev/").unwrap_or(&disk.name);
             if disk.kind == "disk"
                 && let Some(wwid) = san_wwid(self.root(), name)
+                && only.is_none_or(|o| o == wwid)
             {
                 by_wwid.entry(wwid).or_default().push(disk);
             }
@@ -232,7 +243,10 @@ impl SanHost {
 
     /// 이 노드에 보이는 SAN LUN(WWID 순)
     pub async fn luns(&self) -> Result<Vec<SanLun>, String> {
-        Ok(self.find_luns().await?.into_iter().map(|f| f.lun).collect())
+        let found = tokio::time::timeout(LIST_TIMEOUT, self.find_luns(None))
+            .await
+            .map_err(|_| "reading the LUNs takes too long; some do not answer".to_string())??;
+        Ok(found.into_iter().map(|f| f.lun).collect())
     }
 
     /// 배열에 나중에 더한 LUN이 보이게 iSCSI 세션을 다시 읽는다. 세션이 없거나 실패해도 있는 LUN은 보이므로 넘어간다.
@@ -251,10 +265,10 @@ impl SanHost {
     pub async fn create_vg(&self, wwid: &str, vg: &str) -> Result<(), String> {
         self.check_locking().await?;
         let found = self
-            .find_luns()
+            .find_luns(Some(wwid))
             .await?
             .into_iter()
-            .find(|f| f.lun.wwid == wwid)
+            .next()
             .ok_or_else(|| format!("LUN {wwid} is not visible on this node"))?;
         match &found.lun.content {
             LunContent::Empty => {}
@@ -474,6 +488,11 @@ mod tests {
             calls.last().unwrap(),
             "vgcreate --shared --lock-type sanlock san /dev/mapper/mpatha"
         );
+        // 고른 LUN만, 캐시를 비우고 읽는다.
+        let read = |c: &&String| c.starts_with("blockdev") || c.starts_with("wipefs");
+        let last: Vec<_> = calls.iter().rev().filter(read).take(2).collect();
+        assert!(last[1].starts_with("blockdev --flushbufs /dev/mapper/mpatha"));
+        assert!(!calls.iter().any(|c| c.ends_with("/dev/nvme1n1")));
     }
 
     #[tokio::test]

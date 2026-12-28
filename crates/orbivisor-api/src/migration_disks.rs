@@ -288,7 +288,12 @@ pub(crate) async fn clean_up(
     abandoned: Option<Uuid>,
 ) {
     let dir = records.dir();
-    for record in list(dir) {
+    let found = list(dir);
+    // 막 켜진 노드의 옛 상태로는 그 사이 이 풀로 돌아온 볼륨을 지울 수 있다. 따라잡지 못하면 다음 정리가 한다.
+    if found.is_empty() || cluster.read_barrier().await.is_err() {
+        return;
+    }
+    for record in found {
         if vm.is_some_and(|vm| vm != record.vm) {
             continue;
         }

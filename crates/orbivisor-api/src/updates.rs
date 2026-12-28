@@ -935,13 +935,18 @@ fn upgrading(cluster: &Cluster, node: Uuid) -> bool {
     })
 }
 
+/// 노드의 데몬을 멈추므로 다른 노드의 업그레이드와 겹치면 안 되는 Task(업그레이드, 공유 LVM 준비)
+fn stops_node(op: &TaskOp) -> bool {
+    op.is_node_upgrade() || matches!(op, TaskOp::SanPrepare { .. })
+}
+
 /// 업그레이드 Task `task` 말고 running인 업그레이드가 있으면 그 노드 이름(없는 노드면 id). 두 요청이
 /// 함께 지나가 두 Task가 생겨도 running 쓰기는 Raft 순서대로 적용되므로 나중 것이 앞의 것을 본다.
 pub(crate) fn other_upgrade(cluster: &Cluster, task: Uuid) -> Option<String> {
     let (_, tasks) = cluster.list::<TaskSpec>().ok()?;
-    let other = tasks.into_iter().find(|t| {
-        t.id != task && t.spec.op.is_node_upgrade() && t.status.state == TaskState::Running
-    })?;
+    let other = tasks
+        .into_iter()
+        .find(|t| t.id != task && stops_node(&t.spec.op) && t.status.state == TaskState::Running)?;
     Some(match cluster.get::<NodeSpec>(other.spec.node) {
         Ok(Some(node)) => node.name,
         _ => other.spec.node.to_string(),
@@ -1069,12 +1074,12 @@ pub async fn upgrade_node(
     let (_, tasks) = state.cluster.list::<TaskSpec>()?;
     if let Some(task) = tasks
         .iter()
-        .find(|t| t.spec.op.is_node_upgrade() && !t.status.state.is_finished())
+        .find(|t| stops_node(&t.spec.op) && !t.status.state.is_finished())
     {
         return Err(ApiError::conflict(
             "upgrade_in_progress",
             format!(
-                "node {:?} is still being upgraded; upgrade one node at a time",
+                "node {:?} is still being upgraded or prepared; upgrade one node at a time",
                 node_name(&state, task.spec.node)?
             ),
         ));

@@ -697,12 +697,30 @@ async fn upgrade_checks_the_node_the_caller_and_other_upgrades() {
     );
     assert_eq!(
         body["message"],
-        "node \"node1\" is still being upgraded; upgrade one node at a time"
+        "node \"node1\" is still being upgraded or prepared; upgrade one node at a time"
     );
     // 다른 노드의 업그레이드도 막는다.
     let id = first["id"].as_str().unwrap().parse::<Uuid>().unwrap();
     env.cluster.delete::<TaskSpec>(id, None).await.unwrap();
     let other = Uuid::now_v7();
+    // 공유 LVM 준비도 그 노드의 데몬을 멈춘다.
+    let mut prepare: Task = Resource::new(
+        "prepare",
+        TaskSpec {
+            op: TaskOp::SanPrepare { host_id: 1 },
+            target: other,
+            node: other,
+        },
+    );
+    prepare.status.state = TaskState::Running;
+    env.cluster.create(&prepare).await.unwrap();
+    assert_error(
+        &admin.post("/nodes/node1/upgrade", json!({})).await,
+        StatusCode::CONFLICT,
+        "upgrade_in_progress",
+    );
+    let gone = env.cluster.delete::<TaskSpec>(prepare.id, None).await;
+    gone.unwrap();
     let mut task: Task = Resource::new(
         "other",
         TaskSpec {
