@@ -245,6 +245,8 @@ OLD_EXCLUDE=(
 	# 옛 판(V0·계획 74 앞의 orbivisor V1) 픽스처(옛 판 그대로의 파일)
 	':!packaging/tests/fixtures/oplite-v0'
 	':!packaging/tests/fixtures/orbivisor-v1'
+	# 지금 동작을 적은 명세: 옛 이름을 받는 동작도 설명한다
+	':!openspec'
 )
 
 # 허용 규칙 "<파일 glob>|<ERE>"(위 RULES와 같은 모양): 옛 이름을 일부러 받는 줄의 모양
