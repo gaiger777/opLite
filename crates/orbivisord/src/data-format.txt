@@ -586,5 +586,5 @@
 1 3d6fba417c902ecd59477a21f564c920fb80131b418de17aae1745da0e560ff6
 # 계획 183: 종류 port-mirror·NodeStatus의 미러 상태·경보 조건 port_mirror_failed — 기능 port-mirror가 모든 노드에 있을 때만 적음 → 같은 번호
 1 36110ffbe23d2d248680296758d7d5dd3dd29fd75e63e167bca646718c09afd4
-# 계획 186: NodeSdn.tunnels_down·SdnStatus.filling·Task sdn-central-rebuild — 기능 sdn-failover가 모든 노드에 있을 때만 적고, 비면 적지 않음 → 같은 번호
-1 cc6a49af18fb6a4f461663e81ba74dde61ddc224f7271f65dc5abd7fcd8bc707
+# 계획 186: NodeSdn.tunnels_down·tunnels_up·SdnStatus.filling·Task sdn-central-rebuild — 기능 sdn-failover가 모든 노드에 있을 때만 적고, 비면 적지 않음 → 같은 번호
+1 9dcd0b90ab818f29f45ef89f690928ea399ba4e0538c3d986bb4956de73024a8

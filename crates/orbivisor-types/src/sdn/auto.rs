@@ -760,8 +760,8 @@ pub fn plan(inputs: &AutoInputs) -> AutoPlan {
 
 /// 하나뿐인 중앙이 죽었으면 새 중앙을 세울 노드(계획 186 §3), 아직 아니면 까닭. 중앙이 여럿이거나 온라인·유지보수면 None.
 ///
-/// 옛 중앙이 살아 있는데 새로 세우면 SDN이 둘로 갈리고 게이트웨이 주소가 두 곳에 생긴다. 그래서 겹칠 게이트웨이가 있으면 터널까지
-/// 끊겼음([`dead_gateways`])을 확인하고, 없으면 `replace_after_secs`만큼 기다린다.
+/// 옛 중앙이 살아 있는데 새로 세우면 SDN이 둘로 갈리고 게이트웨이 주소가 두 곳에 생긴다. 그래서 터널이 이어져 있으면 하지 않고,
+/// 끊겼으면([`dead_gateways`]) 곧바로, BFD를 켠 게이트웨이가 없어 모르면(외부 라우터가 없음) `replace_after_secs`만큼 기다린다.
 fn rebuild<'a>(inputs: &AutoInputs<'a>, auto: &SdnAuto) -> Result<Option<&'a Node>, String> {
     let [old] = inputs.sdn.status.centrals.as_slice() else {
         return Ok(None);
@@ -772,19 +772,18 @@ fn rebuild<'a>(inputs: &AutoInputs<'a>, auto: &SdnAuto) -> Result<Option<&'a Nod
     if old.status.online || old.spec.maintenance || !all_have(inputs.nodes, SDN_FAILOVER) {
         return Ok(None);
     }
-    let gateway = |n: &Node| n.spec.sdn.as_ref().is_some_and(|s| s.gateway.is_some());
-    let watched = inputs
-        .nodes
-        .iter()
-        .any(|n| n.id != old.id && n.status.online && gateway(n));
-    if gateway(old) && watched {
-        if !dead_gateways(inputs.nodes).contains(&old.id) {
-            return Err(format!(
-                "central {} is offline but its tunnels are not down",
-                old.name
-            ));
-        }
-    } else {
+    let encap = old.status.sdn.as_ref().and_then(|s| s.encap_ip);
+    let reachable = inputs.nodes.iter().filter(|n| n.status.online).any(|n| {
+        let up = n.status.sdn.as_ref().map(|s| s.tunnels_up.as_slice());
+        encap.is_some_and(|ip| up.unwrap_or_default().contains(&ip))
+    });
+    if reachable {
+        return Err(format!(
+            "central {} is offline but its tunnels are up",
+            old.name
+        ));
+    }
+    if !dead_gateways(inputs.nodes).contains(&old.id) {
         let since = inputs.offline_since.get(&old.id).copied();
         let off = inputs.now.saturating_sub(since.unwrap_or(inputs.now));
         if off < u64::from(auto.replace_after_secs) {

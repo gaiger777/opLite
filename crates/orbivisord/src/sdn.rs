@@ -32,7 +32,7 @@ use orbivisor_cluster::Cluster;
 use orbivisor_cluster::types::NodeId;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_driver::ovn::lockdown::{LockdownRole, ruleset};
-use orbivisor_driver::ovn::{Chassis, ChassisProbe, Db, KnownCids, OvnHost};
+use orbivisor_driver::ovn::{Chassis, ChassisProbe, Db, KnownCids, OvnHost, Tunnels};
 use orbivisor_types::network::{NetworkSpec, tap_name};
 use orbivisor_types::network_migration::NetworkMigrationSpec;
 use orbivisor_types::node::{Node, NodeSpec, SDN, SDN_FAILOVER, SDN_ROUTING, SDN_SERVICES};
@@ -69,9 +69,9 @@ impl SdnReport {
         *self.0.lock().unwrap() = value;
     }
 
-    fn set_tunnels_down(&self, down: Vec<IpAddr>) {
+    fn set_tunnels(&self, tunnels: Tunnels) {
         if let Some(sdn) = self.0.lock().unwrap().as_mut() {
-            sdn.tunnels_down = down;
+            (sdn.tunnels_up, sdn.tunnels_down) = (tunnels.up, tunnels.down);
         }
     }
 }
@@ -111,7 +111,7 @@ pub fn services_ready(cluster: &Cluster, me: &str) -> bool {
     }
 }
 
-/// 모든 노드가 `sdn-failover`를 알 때만 `NodeSdn.tunnels_down`을 쓴다(계획 186).
+/// 모든 노드가 `sdn-failover`를 알 때만 `NodeSdn.tunnels_up`·`tunnels_down`을 쓴다(계획 186).
 pub fn failover_ready(cluster: &Cluster, me: &str) -> bool {
     match orbivisor_api::cluster::missing_feature(cluster, SDN_FAILOVER) {
         Ok(old) => old.iter().all(|n| n == me),
@@ -426,8 +426,12 @@ impl Agent {
                 return self.report.set(Some(NodeSdn::default()));
             }
             Err(e) => {
+                // 죽은 게이트웨이가 후보로 되돌아가지 않게 끊긴 터널은 잇는다(계획 186).
+                let last = self.last().unwrap_or_default();
                 self.report.set(Some(NodeSdn {
                     error: Some(e.to_string()),
+                    encap_ip: last.encap_ip,
+                    tunnels_down: last.tunnels_down,
                     ..NodeSdn::default()
                 }));
                 return;
@@ -623,9 +627,10 @@ impl Agent {
         if !errors.is_empty() {
             tracing::warn!(errors = ?errors, "SDN agent");
         }
-        let tunnels_down = self.tunnels_down().await;
+        let tunnels = self.tunnels().await;
         self.report.set(Some(NodeSdn {
-            tunnels_down,
+            tunnels_up: tunnels.up,
+            tunnels_down: tunnels.down,
             physnets,
             gateway,
             lockdown,
@@ -641,16 +646,38 @@ impl Agent {
         }));
     }
 
-    /// 지난번 답(데몬을 다시 띄운 뒤에는 저장된 상태)을 이어 읽는다. 읽지 못하면 지난번 답 그대로다.
-    async fn tunnels_down(&self) -> Vec<IpAddr> {
-        let last = self.report.get().or_else(|| {
+    /// 지난번에 알린 것(데몬을 다시 띄운 뒤에는 저장된 상태)
+    fn last(&self) -> Option<NodeSdn> {
+        self.report.get().or_else(|| {
             let me = self.cluster.get::<NodeSpec>(self.node).ok()??;
             me.status.sdn
-        });
-        let known = last.map(|s| s.tunnels_down).unwrap_or_default();
-        self.host.tunnels_down(&known).await.unwrap_or_else(|e| {
+        })
+    }
+
+    /// 지난번에 끊겼던 터널 가운데 지금도 오프라인인 노드의 것. 돌아온 노드의 옛 끊김을 남기면, 나중에 그 노드의 데몬만 멈춰도 죽은
+    /// 것으로 본다.
+    fn known_down(&self) -> Vec<IpAddr> {
+        let mut down = self.last().map(|s| s.tunnels_down).unwrap_or_default();
+        if let Ok((_, nodes)) = self.cluster.list::<NodeSpec>() {
+            let encap = |n: &Node| n.status.sdn.as_ref().and_then(|s| s.encap_ip);
+            down.retain(|ip| {
+                nodes
+                    .iter()
+                    .any(|n| !n.status.online && encap(n) == Some(*ip))
+            });
+        }
+        down
+    }
+
+    /// 터널 BFD를 읽는다. 읽지 못하면 지난번 끊김을 잇는다.
+    async fn tunnels(&self) -> Tunnels {
+        let read = self.host.tunnels(|| self.known_down()).await;
+        read.unwrap_or_else(|e| {
             tracing::debug!(error = %e, "cannot read the tunnel states");
-            known
+            Tunnels {
+                up: Vec::new(),
+                down: self.known_down(),
+            }
         })
     }
 
@@ -695,9 +722,7 @@ impl Agent {
         let host = &*self.host;
         // 하나뿐인 중앙은 꺼진 사이 다른 노드에 다시 세워졌을 수 있다(계획 186). 옛 SB가 켜지면 이 노드의 ovn-controller가 옛 배치를
         // 보고 게이트웨이를 다시 맡으므로, 부팅 때 저절로 켜지 않고 여전히 중앙임을 과반에게 확인한 뒤 켠다.
-        let sole = centrals.len() == 1
-            && sdn.spec.auto.is_some()
-            && nodes.is_none_or(|nodes| nodes.len() > 1);
+        let sole = centrals.len() == 1 && nodes.is_none_or(|nodes| nodes.len() > 1);
         if sole && !host.central_active().await.unwrap_or(false) {
             match self.confirmed_sdn().await {
                 Ok(s) if s.status.centrals.iter().any(|c| c.node == self.node) => {}
@@ -1048,7 +1073,7 @@ async fn run(agent: Agent, refresh: Duration, mut shutdown: oneshot::Receiver<()
             _ = &mut shutdown => return,
             _ = interval.tick() => {}
             _ = tunnels.tick(), if chassis(&agent.report) => {
-                agent.report.set_tunnels_down(agent.tunnels_down().await);
+                agent.report.set_tunnels(agent.tunnels().await);
                 continue;
             }
             () = changed(&mut watch) => {
@@ -2117,6 +2142,63 @@ mod tests {
         assert!(has("systemctl start orbivisor-ovn-sb.service"), "{calls:?}");
         assert!(has("systemctl disable orbivisor-ovn-"), "{calls:?}");
         assert!(!has("ovs-vsctl set Open_vSwitch"), "{calls:?}");
+    }
+
+    /// 끊긴 터널(계획 186): 터널이 지워지거나 OVN 명령이 실패해도 그 노드가 오프라인인 동안 잇고, 돌아오면 잊는다.
+    #[tokio::test]
+    async fn a_dead_peer_stays_down_until_it_is_back() {
+        let s = setup(false).await;
+        let node = s.agent.node;
+        sole_central(&s, |_| {}).await;
+        let (_, nodes) = s.cluster.list::<NodeSpec>().unwrap();
+        let peer = nodes.iter().find(|n| n.id != node).unwrap();
+        let ip: IpAddr = "10.0.0.2".parse().unwrap();
+        let online = async |online: bool| {
+            let mut status = peer.status.clone();
+            status.online = online;
+            status.sdn = Some(NodeSdn {
+                encap_ip: Some(ip),
+                ..Default::default()
+            });
+            let r = s.cluster.update_status::<NodeSpec>(peer.id, &status);
+            r.await.unwrap();
+        };
+        let f = &s.runner.fake;
+        let bfd = |state: &str| {
+            let row = format!(
+                r#"{{"data":[[["map",[["remote_ip","{ip}"]]],["map",[["state","{state}"]]]]],"headings":["options","bfd_status"]}}"#
+            );
+            f.reply(
+                "ovs-vsctl --format=json --columns=options,bfd_status",
+                CmdOutput::ok(row),
+            );
+        };
+        let down = || s.agent.report.get().unwrap().tunnels_down;
+        online(false).await;
+        bfd("down");
+        s.agent.tick().await;
+        assert_eq!(down(), [ip]);
+        f.reply(
+            "ovs-vsctl --format=json --columns=options,bfd_status",
+            CmdOutput::ok(r#"{"data":[],"headings":["options","bfd_status"]}"#),
+        );
+        s.agent.tick().await;
+        assert_eq!(
+            down(),
+            [ip],
+            "다시 세운 중앙은 죽은 노드를 몰라 터널을 지운다"
+        );
+        f.reply("ovn-controller --version", CmdOutput::fail(1, "boom"));
+        s.agent.tick().await;
+        assert!(s.agent.report.get().unwrap().error.is_some());
+        assert_eq!(down(), [ip]);
+        f.reply("ovn-controller --version", CmdOutput::ok(OVN_VERSION));
+        online(true).await;
+        s.agent.tick().await;
+        assert!(down().is_empty());
+        bfd("up");
+        s.agent.tick().await;
+        assert_eq!(s.agent.report.get().unwrap().tunnels_up, [ip]);
     }
 
     /// 꺼진 사이 다른 노드에 다시 세워진 옛 중앙은 멈추고 DB는 이름만 바꾼다.

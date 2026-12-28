@@ -1805,3 +1805,30 @@ async fn a_failed_central_rebuild_changes_nothing() {
     assert!(!var.join("nb.db").exists() && !var.join("sb.db").exists());
     assert_eq!(h.calls_of("systemctl disable --now orbivisor").len(), 1);
 }
+
+/// 다시 세워진 옛 중앙(계획 186)의 빼기는 떠날 클러스터가 없으므로 단위를 멈추고 DB 이름만 바꾼다.
+#[tokio::test]
+async fn removing_a_replaced_central_only_stops_it() {
+    let s = Sdn::start().await;
+    let h = &s.host;
+    h.installed();
+    let mut ready = s.ready();
+    ready.centrals[0] = SdnCentral {
+        node: Uuid::now_v7(),
+        address: ip("127.0.0.9"),
+    };
+    (ready.nb_cid, ready.sb_cid) = (Some(Uuid::nil()), Some(Uuid::nil()));
+    let id = s.create(ready.clone()).await;
+    let var = h.root.join("var/lib/orbivisor/ovn");
+    std::fs::create_dir_all(&var).unwrap();
+    std::fs::write(var.join("nb.db"), "").unwrap();
+    h.fake()
+        .reply("ovsdb-tool db-cid", CmdOutput::ok(format!("{CID_NB}\n")));
+    let task = s.task(TaskOp::SdnCentralRemove, id);
+    s.hold(&task).await;
+    let done = s.run(task).await;
+    assert_eq!(state(&done), "succeeded", "{done}");
+    assert_eq!(s.sdn().centrals, ready.centrals);
+    assert!(!var.join("nb.db").exists());
+    assert!(h.calls_of("ovs-appctl").is_empty());
+}

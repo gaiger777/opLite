@@ -942,14 +942,19 @@ fn a_dead_sole_central_is_rebuilt() {
     w.offline.insert(id(1), NOW - 1800);
     assert_eq!(central_of(&w.plan()), rebuild);
 
-    // 게이트웨이가 있으면 시간이 아니라 터널로
+    // 게이트웨이가 있어도 BFD가 없으면(외부 라우터가 없음) 시간으로, 있으면 터널로
     gateway(w.node(1));
     gateway(w.node(2));
+    assert_eq!(central_of(&w.plan()), rebuild);
+    let old = vec![IpAddr::from([10, 0, 0, 1])];
+    w.node(2).status.sdn.as_mut().unwrap().tunnels_up = old.clone();
     let p = w.plan();
     assert!(central_of(&p).is_empty());
-    assert!(p.waiting.unwrap().contains("tunnels are not down"));
+    assert!(p.waiting.unwrap().contains("tunnels are up"));
+    let n2 = w.node(2).status.sdn.as_mut().unwrap();
+    n2.tunnels_up.clear();
+    n2.tunnels_down = old;
     w.offline.insert(id(1), NOW);
-    w.node(2).status.sdn.as_mut().unwrap().tunnels_down = vec![IpAddr::from([10, 0, 0, 1])];
     assert_eq!(central_of(&w.plan()), rebuild);
 
     // 유지보수, 옛 버전이 섞임, 후보 없음, 온라인, 중앙이 여럿이면 하지 않는다.
