@@ -1,0 +1,70 @@
+id	variant	manifest	summary	source
+kind:vm	Vm	yes		crates/orbivisor-types/src/resource.rs::Kind::Vm
+kind:storage-pool	StoragePool	yes		crates/orbivisor-types/src/resource.rs::Kind::StoragePool
+kind:volume	Volume	yes		crates/orbivisor-types/src/resource.rs::Kind::Volume
+kind:node	Node	no		crates/orbivisor-types/src/resource.rs::Kind::Node
+kind:task	Task	no		crates/orbivisor-types/src/resource.rs::Kind::Task
+kind:user	User	no		crates/orbivisor-types/src/resource.rs::Kind::User
+kind:api-token	ApiToken	no		crates/orbivisor-types/src/resource.rs::Kind::ApiToken
+kind:cluster	Cluster	no		crates/orbivisor-types/src/resource.rs::Kind::Cluster
+kind:join-token	JoinToken	no		crates/orbivisor-types/src/resource.rs::Kind::JoinToken
+kind:network	Network	yes		crates/orbivisor-types/src/resource.rs::Kind::Network
+kind:snapshot	Snapshot	no		crates/orbivisor-types/src/resource.rs::Kind::Snapshot
+kind:security-group	SecurityGroup	yes		crates/orbivisor-types/src/resource.rs::Kind::SecurityGroup
+kind:backup	Backup	no		crates/orbivisor-types/src/resource.rs::Kind::Backup
+kind:backup-job	BackupJob	yes		crates/orbivisor-types/src/resource.rs::Kind::BackupJob
+kind:vm-import	VmImport	no		crates/orbivisor-types/src/resource.rs::Kind::VmImport
+kind:settings	Settings	yes		crates/orbivisor-types/src/resource.rs::Kind::Settings
+kind:realm	Realm	yes		crates/orbivisor-types/src/resource.rs::Kind::Realm
+kind:remote	Remote	yes		crates/orbivisor-types/src/resource.rs::Kind::Remote
+kind:session	Session	no		crates/orbivisor-types/src/resource.rs::Kind::Session
+kind:vip-holder	VipHolder	no		crates/orbivisor-types/src/resource.rs::Kind::VipHolder
+kind:ha-group	HaGroup	yes		crates/orbivisor-types/src/resource.rs::Kind::HaGroup
+kind:placement-rule	PlacementRule	yes		crates/orbivisor-types/src/resource.rs::Kind::PlacementRule
+kind:node-fence	NodeFence	no		crates/orbivisor-types/src/resource.rs::Kind::NodeFence
+kind:ha-check	HaCheck	yes		crates/orbivisor-types/src/resource.rs::Kind::HaCheck
+kind:ceph	Ceph	no		crates/orbivisor-types/src/resource.rs::Kind::Ceph
+kind:alert-rule	AlertRule	yes		crates/orbivisor-types/src/resource.rs::Kind::AlertRule
+kind:notification-target	NotificationTarget	yes		crates/orbivisor-types/src/resource.rs::Kind::NotificationTarget
+kind:folder	Folder	yes		crates/orbivisor-types/src/resource.rs::Kind::Folder
+kind:grant	Grant	yes		crates/orbivisor-types/src/resource.rs::Kind::Grant
+kind:access-role	AccessRole	yes		crates/orbivisor-types/src/resource.rs::Kind::AccessRole
+kind:group	Group	yes		crates/orbivisor-types/src/resource.rs::Kind::Group
+kind:two-factor	TwoFactor	no		crates/orbivisor-types/src/resource.rs::Kind::TwoFactor
+kind:cpu-catalog	CpuCatalog	no		crates/orbivisor-types/src/resource.rs::Kind::CpuCatalog
+kind:sdn	Sdn	no		crates/orbivisor-types/src/resource.rs::Kind::Sdn
+kind:router	Router	yes		crates/orbivisor-types/src/resource.rs::Kind::Router
+kind:floating-ip	FloatingIp	yes		crates/orbivisor-types/src/resource.rs::Kind::FloatingIp
+kind:load-balancer	LoadBalancer	yes	OVN 부하 분산기(계획 67)	crates/orbivisor-types/src/resource.rs::Kind::LoadBalancer
+kind:network-migration	NetworkMigration	no	단순 → SDN 네트워크 옮기기(계획 67)	crates/orbivisor-types/src/resource.rs::Kind::NetworkMigration
+kind:backup-store	BackupStore	yes	백업 저장소(계획 68)	crates/orbivisor-types/src/resource.rs::Kind::BackupStore
+kind:vmware-source	VmwareSource	no	저장한 vCenter·ESXi 연결(계획 72)	crates/orbivisor-types/src/resource.rs::Kind::VmwareSource
+kind:vmware-migration	VmwareMigration	no	VMware 이전 계획(계획 72)	crates/orbivisor-types/src/resource.rs::Kind::VmwareMigration
+kind:vmware-vm	VmwareVm	no	VMware 이전 계획 안의 VM 하나(계획 72)	crates/orbivisor-types/src/resource.rs::Kind::VmwareVm
+kind:vm-export	VmExport	no	VM의 OVA/OVF 내보내기(계획 72)	crates/orbivisor-types/src/resource.rs::Kind::VmExport
+kind:apply-set	ApplySet	no	선언형 적용 묶음 — 마지막 선언·드리프트(계획 73)	crates/orbivisor-types/src/resource.rs::Kind::ApplySet
+kind:acme-account	AcmeAccount	yes	ACME 계정(계획 73)	crates/orbivisor-types/src/resource.rs::Kind::AcmeAccount
+kind:acme-dns	AcmeDns	yes	ACME DNS-01 공급자(계획 73)	crates/orbivisor-types/src/resource.rs::Kind::AcmeDns
+kind:certificate	Certificate	yes	ACME로 받는 공개 인증서(계획 73)	crates/orbivisor-types/src/resource.rs::Kind::Certificate
+kind:recovery-plan	RecoveryPlan	no	DR 복구 계획(계획 76)	crates/orbivisor-types/src/resource.rs::Kind::RecoveryPlan
+kind:dr-run	DrRun	no	DR 실행 기록 — 시험·장애 조치·뒷정리(계획 76)	crates/orbivisor-types/src/resource.rs::Kind::DrRun
+kind:node-hardware	NodeHardware	yes	노드 하드웨어 감시 설정 — BMC 연결(계획 82)	crates/orbivisor-types/src/resource.rs::Kind::NodeHardware
+kind:ai-assistant	AiAssistant	no	AI 운영 도우미 설정 — 싱글턴 `default`(계획 84)	crates/orbivisor-types/src/resource.rs::Kind::AiAssistant
+kind:volume-snapshot	VolumeSnapshot	no	볼륨 하나의 스냅샷(계획 88)	crates/orbivisor-types/src/resource.rs::Kind::VolumeSnapshot
+kind:flow-watch	FlowWatch	no	흐름 관측 범위(계획 89)	crates/orbivisor-types/src/resource.rs::Kind::FlowWatch
+kind:flow-suggestion	FlowSuggestion	no	흐름 → 보안 그룹 제안(계획 89)	crates/orbivisor-types/src/resource.rs::Kind::FlowSuggestion
+kind:node-power	NodePower	yes	노드 전원 관리 — 깨우기 방법·DPM 단계(계획 93)	crates/orbivisor-types/src/resource.rs::Kind::NodePower
+kind:gpu-pool	GpuPool	yes	GPU 풀 — passthrough·vGPU·MIG(계획 94)	crates/orbivisor-types/src/resource.rs::Kind::GpuPool
+kind:node-group	NodeGroup	yes	노드 그룹 — 호스트 집합(계획 94)	crates/orbivisor-types/src/resource.rs::Kind::NodeGroup
+kind:key-provider	KeyProvider	no	키 공급자 — 디스크 암호화 KEK(계획 103)	crates/orbivisor-types/src/resource.rs::Kind::KeyProvider
+kind:node-trust	NodeTrust	no	노드 신뢰 — 승인한 TPM AK·PCR과 리더의 판정(계획 105, 내부 상태)	crates/orbivisor-types/src/resource.rs::Kind::NodeTrust
+kind:network-zone	NetworkZone	yes	네트워크 영역 — 뒷받침·기본 MTU·태그 범위(계획 107)	crates/orbivisor-types/src/resource.rs::Kind::NetworkZone
+kind:recovery-check	RecoveryCheck	no	복구 시험 — 백업을 거품 네트워크에 복원해 부팅을 확인(계획 108)	crates/orbivisor-types/src/resource.rs::Kind::RecoveryCheck
+kind:alert-silence	AlertSilence	no	경보 무음 — 정한 시간 동안 맞는 경보의 알림만 보내지 않음(계획 111-2)	crates/orbivisor-types/src/resource.rs::Kind::AlertSilence
+kind:cluster-upgrade	ClusterUpgrade	no	클러스터 업그레이드 — 노드를 하나씩 비우고 올리고 되돌리는 조율(계획 118)	crates/orbivisor-types/src/resource.rs::Kind::ClusterUpgrade
+kind:pdu	Pdu	no	스마트 랙 PDU — 콘센트 계량·제어(계획 123)	crates/orbivisor-types/src/resource.rs::Kind::Pdu
+kind:advisories	Advisories	no	서명된 취약점 권고 파일 — 이름 `default` 하나(계획 143-5b)	crates/orbivisor-types/src/resource.rs::Kind::Advisories
+kind:state-backup	StateBackup	no	클러스터 상태 백업 설정 — 싱글턴 `default`(계획 143)	crates/orbivisor-types/src/resource.rs::Kind::StateBackup
+kind:update-bundle	UpdateBundle	no	올린 업데이트 묶음 — 서명한 목록과 노드별 준비(계획 152)	crates/orbivisor-types/src/resource.rs::Kind::UpdateBundle
+kind:user-prefs	UserPrefs	no	사용자별 화면 설정(계획 161)	crates/orbivisor-types/src/resource.rs::Kind::UserPrefs
+kind:ca-request	CaRequest	no	노드가 올린 인증서 서명 요청(계획 171)	crates/orbivisor-types/src/resource.rs::Kind::CaRequest

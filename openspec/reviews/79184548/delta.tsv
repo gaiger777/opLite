@@ -1,0 +1,572 @@
+스펙	이전 기준 행	이전 요구사항	검토 판정	대조 근거와 검토 의견	반영 결과
+ai-chat	13	권한과 기능이 있어야 대화를 쓴다	유지	authz_routes.rs::ROUTES — 추가된 설정·감사·호스트 경로와 대화 API의 권한 검사는 별개다.	유지
+ai-chat	35	질문을 받으면 바로 202로 답하고 뒤에서 처리한다	수정 권장	service.rs::ask · turn.rs::run — 공급자별 클라이언트 설정과 무관하게 202 후 처리한다. OpenAI 호환 마무리 호출이 도구 금지를 무시할 때 실행·기록 없이 도구 정의를 빼고 한 번 더 호출하는 예외를 ai-tools에 추가한다. ai_openai.rs::the_final_call_keeps_the_tools_and_falls_back_without_them 참조.	ai-tools에서 마무리 호출과 재시도의 경계를 보완
+ai-chat	58	이어 묻기는 시작할 때의 설정과 크기 안에서만 된다	유지	service.rs::ask — 공급자별 클라이언트 생성 인자를 바꿨고 기존 대화와 질문 수 및 크기 검사는 유지한다.	유지
+ai-chat	102	동시 질문과 새 대화의 수를 막는다	유지	service.rs::ask — 공급자별 클라이언트 생성 인자를 바꿨고 기존 대화와 질문 수 및 크기 검사는 유지한다.	유지
+ai-chat	285	답 없이 끝난 질문은 화면에만 남는다	유지	member.rs::Services — 번들 청소와 자동 확장 작업을 더했으며 대화 종료·저장 경로는 그대로다.	유지
+ai-chat	386	답의 근거 표시는 서버가 확인한다	수정 권장	ai_openai.rs::a_local_model_that_skips_the_tools_is_asked_once_more — 인사 예외는 반영됐다. turn.rs::run의 재질문에는 호출 여유 외에 캐시 입력 포함 context가 max_context_tokens 미만이어야 한다.	검토 의견 반영
+ai-chat	408	도우미의 일은 질문 글 없이 감사에 남는다	유지	ai_tools.rs::preview_posts_are_audited_with_the_conversation — 시험은 비동기 감사 기록이 끝날 때까지 기다리며 질의 본문을 남기지 않는 판정은 그대로다.	유지
+alert-defaults	12	모든 노드가 기능을 알린 뒤에 리더가 기본 안전 규칙을 깐다	증분 반영 확인	engine.rs::leader_rules · alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety · upgrade.rs::rolling_upgrade_from_the_previous_build — 새 조건 6종을 더해 44종이며 라벨·활성화와 최초 설치 규칙을 유지한다. critical 17종, warning 27종이다.	증분 반영 확인
+alert-defaults	46	기본 안전 규칙은 정해진 꼴로 만든다	증분 반영 확인	alert.rs::default_safety_rules · alert.rs::default_safety_rules_are_named_after_their_conditions · alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety — 새 조건 6종을 더해 44종이며 라벨·활성화와 최초 설치 규칙을 유지한다. critical 17종, warning 27종이다.	증분 반영 확인
+alert-defaults	68	기본 안전 규칙마다 심각도와 지속 시간이 정해져 있다	증분 반영 확인	alert.rs::default_safety_rules — 새 조건 6종을 더해 44종이며 라벨·활성화와 최초 설치 규칙을 유지한다. critical 17종, warning 27종이다.	증분 반영 확인
+alert-defaults	102	조건의 기능을 모르는 노드가 있으면 그 기본 안전 규칙은 기다린다	증분 반영 확인	alerts.rs::hardware_defaults_wait_for_every_node · alerts.rs::lockdown_default_waits_for_the_last_node · alerts.rs::host_trust_defaults_wait_for_the_last_node — 하드웨어 미지원 시 40개, 지원 시 44개이며 새 실행 감시·비밀·CA·감사 기능별 유보가 반영됐다.	증분 반영 확인
+alert-defaults	132	이름 목록을 모르는 노드가 있으면 처음 규칙들만 깐다	유지	alerts.rs::capacity_default_rules_are_added_once_after_every_node_knows_capacity_forecast — 기능별 설치 수와 이름 목록만 늘고 옛 이름 목록이 없을 때의 처리 및 한 번 설치한 이름의 재생성 금지는 유지한다.	유지
+alert-defaults	144	한 번 깐 기본 안전 규칙은 다시 깔지 않는다	유지	alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety · alerts.rs::capacity_default_rules_are_added_once_after_every_node_knows_capacity_forecast — 기능별 설치 수와 이름 목록만 늘고 옛 이름 목록이 없을 때의 처리 및 한 번 설치한 이름의 재생성 금지는 유지한다.	유지
+alert-defaults	160	앞 판이 남긴 표지를 깐 것으로 읽는다	증분 반영 확인	alerts.rs::plan79_marks_become_a_list_without_reinstalling · alerts.rs::plan81_capacity_mark_is_kept_in_the_list — 계획 79의 13개를 제외한 31개, 계획 81의 두 개까지 제외한 29개를 추가한다.	증분 반영 확인
+alert-defaults	178	같은 이름의 규칙이 있으면 건드리지 않고 깐 것으로 적는다	유지	alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety — 기능별 설치 수와 이름 목록만 늘고 옛 이름 목록이 없을 때의 처리 및 한 번 설치한 이름의 재생성 금지는 유지한다.	유지
+alert-defaults	199	대상 없는 묶음은 모든 노드가 기능을 알 때만 받는다	유지	mod.rs::check_rule · alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety — 새 기능을 요구하는 조건 6종을 기존 사전 검사에 추가했다. 추천 묶음의 조건과 대상 검사 후 쓰는 순서는 유지된다.	유지
+alert-defaults	321	권하는 묶음은 규칙을 만들기 전에 기능과 대상을 확인한다	유지	mod.rs::check_rule — 새 기능을 요구하는 조건 6종을 기존 사전 검사에 추가했다. 추천 묶음의 조건과 대상 검사 후 쓰는 순서는 유지된다.	유지
+alert-defaults	386	대상 붙이기는 붙일 수 없는 규칙이 하나라도 있으면 아무것도 바꾸지 않는다	유지	mod.rs::check_rule — 새 기능을 요구하는 조건 6종을 기존 사전 검사에 추가했다. 추천 묶음의 조건과 대상 검사 후 쓰는 순서는 유지된다.	유지
+alert-defaults	409	대상을 붙이는 사이 바뀐 규칙은 덮어쓰지 않는다	유지	cluster.rs::update_spec — 쓰기 전 비밀 봉인을 추가했지만 리비전 조건과 충돌 거절은 그대로 둔다.	유지
+alert-defaults	420	묶음과 대상 붙이기는 경보 관리 권한이 있어야 한다	유지	authz_routes.rs::ROUTES — 새 API 경로와 감사 읽기 권한을 더했으며 해당 경로의 기존 접근 조건을 유지한다.	유지
+api-availability	122	헬스 체크는 인증 없이 받고 내부 정보를 감춘다	유지	authz_routes.rs::ROUTES — 새 API 경로와 감사 읽기 권한을 더했으며 해당 경로의 기존 접근 조건을 유지한다.	유지
+api-availability	209	CLI는 API 노드 목록을 HAProxy 설정 줄로도 낸다	유지	cli.rs::run_cli — 오프라인 감사·CA 명령 처리 추가와 API 노드 목록 HAProxy 출력은 독립적이다.	유지
+api-availability	406	노드는 API 이름을 담은 인증서를 스스로 서명해 끼운다	증분 반영 확인	api_cert.rs::Issuer — Issuer가 보관 인증서와 PKI 경로를 받는다. 잠금 시 노드 키 및 보관 인증서 처리와 관리자·ACME 우선순위가 새 문서에 반영됐는지 API 인증서 선택 코드와 대조했다.	증분 반영 확인
+api-availability	445	관리자 인증서와 ACME 인증서가 API 이름보다 먼저다	증분 반영 확인	member.rs::Services · api_cert.rs::Issuer — Issuer가 보관 인증서와 PKI 경로를 받는다. 잠금 시 노드 키 및 보관 인증서 처리와 관리자·ACME 우선순위가 새 문서에 반영됐는지 API 인증서 선택 코드와 대조했다.	증분 반영 확인
+api-availability	589	노드는 준비된 동안에만, 리스가 끝나기 전까지만 VIP를 쥔다	유지	member.rs::Services — 백그라운드 작업 핸들 추가로 VIP 준비 조건이나 웹 정적 파일 제공 여부는 달라지지 않는다.	유지
+api-availability	693	웹 UI를 끈 노드는 API만 연다	유지	member.rs::Services — 백그라운드 작업 핸들 추가로 VIP 준비 조건이나 웹 정적 파일 제공 여부는 달라지지 않는다.	유지
+audit-chain	13	줄마다 순번과 앞 줄의 해시로 사슬을 잇는다	증분 반영 확인	audit_chain.rs::seal · audit.rs::Writer::rotate · audit.rs::the_chain_resumes_after_a_restart_and_the_head_follows_sync — seal_signed에서 선택적 서명을 직렬화한 뒤 해시한다. 서명 없는 seal도 같은 구현을 쓰며 동기화 실패 뒤 같은 줄을 재사용한다.	증분 반영 확인
+audit-chain	41	해시는 쓴 바이트 그대로를 덮는다	증분 반영 확인	audit_chain.rs::seal · audit_chain.rs::classify · audit_chain.rs::a_sealed_line_parses_back_and_hashes_its_bytes — seal_signed에서 선택적 서명을 직렬화한 뒤 해시한다. 서명 없는 seal도 같은 구현을 쓰며 동기화 실패 뒤 같은 줄을 재사용한다.	증분 반영 확인
+audit-chain	56	다시 켜면 마지막 줄에서 잇고 이을 줄이 없으면 새 사슬을 연다	증분 반영 확인	audit.rs::Writer::resume · audit.rs::the_chain_resumes_after_a_restart_and_the_head_follows_sync · audit.rs::a_legacy_log_is_followed_by_a_new_chain · audit.rs::a_symlink_in_place_of_a_rotated_file_does_not_stop_opening — 마지막 비어 있지 않은 파일에서 순번을 복원하고 미완성 꼬리를 자른다. 새 사슬의 키 알림과 시계 표시 예외를 반영했다.	증분 반영 확인
+audit-chain	97	다 쓰지 못한 줄은 사슬에 남기지 않는다	증분 반영 확인	audit.rs::an_unfinished_last_line_is_cut_when_opening — 마지막 비어 있지 않은 파일에서 순번을 복원하고 미완성 꼬리를 자른다. 새 사슬의 키 알림과 시계 표시 예외를 반영했다.	증분 반영 확인
+audit-chain	113	로그 파일은 오래된 것부터 읽고 쓰는 중인 끝 조각은 건너뛴다	유지	audit_chain.rs::log_file_number · audit_chain.rs::verify_files — log_file_number는 u32로 읽는다. 10·2·1·현재 파일 순서와 마지막 파일 끝 조각 제외는 유지된다.	유지
+audit-chain	136	사슬 안에서 어긋난 줄을 종류로 가른다	증분 반영 확인	audit_chain.rs::ChainVerifier::add · audit_chain.rs::ChainProblemKind — 사슬 검증에 서명 불일치·끝 서명 없음·키 신뢰 실패를 추가하고 기존 순번·본문 이상 검사를 유지한다.	증분 반영 확인
+audit-chain	183	닻보다 짧거나 닻과 다른 로그는 문제다	증분 반영 확인	audit_chain.rs::ChainVerifier::finish · audit.rs::verify_finds_an_edit_and_a_cut_tail — 첫 순번이 닻의 oldest_seq보다 크더라도 audit.expired가 직전까지 덮으면 missing이 아니다.	증분 반영 확인
+audit-chain	218	회전으로 지워진 앞과 사슬 전의 옛 줄은 문제가 아니다	증분 반영 확인	audit_chain.rs::ChainVerifier::add · audit_chain.rs::ChainVerifier::finish · audit.rs::the_oldest_entry_follows_rotation_and_a_removed_start_is_found — 첫 순번이 닻의 oldest_seq보다 크더라도 audit.expired가 직전까지 덮으면 missing이 아니다.	증분 반영 확인
+audit-chain	292	사슬 확인은 루트의 관리 권한이 있어야 한다	증분 반영 확인	audit.rs::verify_audit — 루트 audit.read로 변경했으며 authz/mod.rs::holds가 cluster.admin을 인정한다.	증분 반영 확인
+audit-chain	306	모든 노드의 결과를 노드마다 한 상태로 준다	증분 반영 확인	audit.rs::verify_audit · audit.rs::verify_node · server.rs::verify_audit — 서명 확인을 포함한 요청별 전체 검증이며 취소 시 읽기를 중단한다. 주기 확인 상태와 경보에는 쓰지 않는다.	증분 반영 확인
+audit-chain	338	요청으로 한 확인은 노드의 표시와 경보를 바꾸지 않는다	증분 반영 확인	audit.rs::verify_audit · audit.rs::verify_node · audit_anchor.rs::sync · audit_verify.rs::show — 서명 확인을 포함한 요청별 전체 검증이며 취소 시 읽기를 중단한다. 주기 확인 상태와 경보에는 쓰지 않는다.	증분 반영 확인
+audit-chain	355	확인을 모르는 노드는 온전하다고 하지 않고 따로 알린다	유지	audit.rs::verify_audit · client.rs::verify_audit · upgrade.rs::rolling_upgrade_from_the_previous_build · grpc.rs::audit_logs_are_read_from_a_member — 피어 요청에 signatures를 추가했으나 미지원 응답과 기존 기록의 사용자 서명 부재를 구별한다.	유지
+audit-chain	370	모든 노드가 기능을 알릴 때 디스크에 내린 마지막 줄을 닻으로 남긴다	증분 반영 확인	audit_anchor.rs::sync · audit_anchor.rs::AuditAnchorKeeperConfig · audit.rs::ChainHead · audit_chain.rs::AuditAnchor · audit.rs::the_anchor_is_written_and_a_broken_chain_is_marked · audit.rs::the_chain_resumes_after_a_restart_and_the_head_follows_sync — 즉시·시간별 확인과 검사 중인 닻 보존, 첫 오류 시 이전 broken·checked_at 승계, 일 단위 전체 검사 및 실패·기간 정보가 반영됐다.	증분 반영 확인
+audit-chain	403	노드는 켤 때와 1시간마다 자기 로그를 확인해 깨짐을 적는다	증분 반영 확인	audit_anchor.rs::sync · audit.rs::the_anchor_is_written_and_a_broken_chain_is_marked — 즉시·시간별 확인과 검사 중인 닻 보존, 첫 오류 시 이전 broken·checked_at 승계, 일 단위 전체 검사 및 실패·기간 정보가 반영됐다.	증분 반영 확인
+audit-chain	440	자기 로그를 확인하지 못한 것은 깨짐으로 적지 않는다	증분 반영 확인	audit_anchor.rs::sync · audit_anchor.rs::AnchorState — 즉시·시간별 확인과 검사 중인 닻 보존, 첫 오류 시 이전 broken·checked_at 승계, 일 단위 전체 검사 및 실패·기간 정보가 반영됐다.	증분 반영 확인
+audit-chain	468	닻의 기준은 뒤로 가지 않고 깨진 동안 바뀌지 않는다	증분 반영 확인	audit_anchor.rs::sync · audit.rs::the_anchor_is_written_and_a_broken_chain_is_marked — 즉시·시간별 확인과 검사 중인 닻 보존, 첫 오류 시 이전 broken·checked_at 승계, 일 단위 전체 검사 및 실패·기간 정보가 반영됐다.	증분 반영 확인
+audit-chain	499	닻은 노드를 껐다 켜도 이어진다	유지	audit_anchor.rs::AuditAnchorKeeper::spawn · member.rs::Services::shutdown · bootstrap.rs::record_node · restore.rs::rewrite_objects — 새 작업 정리 및 노드 상태 필드와 CA 복원 정리를 추가했지만 종료 시 닻 동기화와 부팅 시 보존은 유지한다.	유지
+audit-chain	532	노드의 답은 그 노드의 닻과 깨진 까닭을 담는다	증분 반영 확인	authz_routes.rs::ROUTES · node.rs::NodeStatus · audit_chain.rs::AuditAnchor — 닻에 key·failing·retention이 추가되며 지원 판과 상태에 따라 선택적으로 전송된다.	증분 반영 확인
+audit-chain	553	깨졌다고 적힌 노드마다 경보를 울린다	유지	alert.rs::AlertCondition — 새 경보와 기능 조건이 추가됐고 audit_chain_broken의 개별 노드 판정과 기존 audit-chain 검사는 유지한다.	유지
+audit-chain	580	경보 조건은 모든 노드가 기능을 알 때만 쓴다	유지	mod.rs::check_rule · alert.rs::default_safety_rules · upgrade.rs::rolling_upgrade_from_the_previous_build · alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety — 새 경보와 기능 조건이 추가됐고 audit_chain_broken의 개별 노드 판정과 기존 audit-chain 검사는 유지한다.	유지
+audit-chain	603	CLI는 노드마다 결과를 보이고 깨진 노드가 있으면 끝 코드 1이다	증분 반영 확인	audit_verify.rs::show · cli.rs::audit_shows_a_table_and_warnings — CLI에서 서명 이력·경로용 신뢰 옵션과 파일 단독 확인의 부분 검사 처리를 추가했다. 깨짐 종료 코드는 1이다.	증분 반영 확인
+audit-chain	638	CLI는 서버 없이 복사한 로그를 확인한다	증분 반영 확인	audit_verify.rs::verify_path · cli.rs::AuditCmd · audit_verify.rs::a_copied_log_is_verified_without_a_server — CLI에서 서명 이력·경로용 신뢰 옵션과 파일 단독 확인의 부분 검사 처리를 추가했다. 깨짐 종료 코드는 1이다.	증분 반영 확인
+audit-chain	674	웹은 열 때마다 새로 확인하고 확인하지 못한 노드를 온전하다고 하지 않는다	증분 반영 확인	AuditPage.tsx::AuditPage — readsAudit에 따라 서랍에 접근하고 별도 AuditVerifySheet가 지문과 이전 키 시작 순번을 표시한다.	증분 반영 확인
+audit-log	13	노드는 자기 디스크의 비공개 파일에 한 줄씩 적는다	유지	audit.rs::Inner::send — 대기열 집계와 실패 알림을 추가했으며 파일 권한 및 줄 직렬화 조건은 유지한다.	유지
+audit-log	59	파일은 크기로 밀고 개수로 지운다	증분 반영 확인	audit.rs::Writer::append · audit.rs::Writer::rotate · audit.rs::rotates_by_size_and_removes_the_oldest · audit.rs::a_single_file_is_replaced_when_full — 파일 수 정책일 때만 회전 뒤 trim_files가 한도를 넘는 파일을 지운다. 미수신 정책은 보류한다.	증분 반영 확인
+audit-log	107	끈 노드는 아무것도 남기지 않는다	유지	audit.rs::AuditLog::disabled — 비활성 상태의 실패 사유를 알리지만 inner가 없어 항목을 적지 않는다.	유지
+audit-log	124	적은 줄은 1초마다 묶어 디스크에 내린다	유지	audit.rs::run · audit.rs::Writer::rotate — 재시도와 대기 목록을 도입했지만 정상 주기 동기화와 종료 대기 한도는 유지한다.	유지
+audit-log	138	멈출 때 남은 항목을 쓰고 닫는다	유지	audit.rs::run · member.rs::Services::shutdown · audit.rs::shutdown_gives_up_when_the_writer_is_stuck — 재시도와 대기 목록을 도입했지만 정상 주기 동기화와 종료 대기 한도는 유지한다.	유지
+audit-log	160	같은 줄을 데몬 로그로도 내보낸다	증분 반영 확인	main.rs::main — write_sealed에서 append 전에 같은 JSON을 한 번 전송하며 복구 재기록은 중복 전송하지 않는다.	증분 반영 확인
+audit-log	177	파일에 쓰지 못해도 요청은 그대로 처리한다	인접 스펙 반영	audit.rs::Writer::append — 기존의 무조건 계속 처리는 삭제하고 audit-policy의 continue·block 및 재시도 규칙으로 분리했다.	audit-policy와 분담
+audit-log	188	감사 로그는 루트의 `cluster.admin`만 읽는다	증분 반영 확인	audit.rs::list_audit · authz_routes.rs::ROUTES · authz_routes.rs::layer — 루트 감사 읽기와 기존 관리자 권한을 허용한다. 무권한 거절은 질의 처리보다 앞선다.	증분 반영 확인
+audit-log	219	어느 노드에 물어도 모든 노드의 기록을 새 것부터 합쳐 준다	증분 반영 확인	audit.rs::list_audit · audit.rs::read_node — 다른 노드에만 범위별 5·30초 기한을 두며 한 노드의 오류가 나머지 결과에 섞이지 않는다.	증분 반영 확인
+audit-log	247	읽지 못한 노드와 끈 노드를 나눠 알린다	증분 반영 확인	audit.rs::list_audit · audit.rs::read_node — 다른 노드에만 범위별 5·30초 기한을 두며 한 노드의 오류가 나머지 결과에 섞이지 않는다.	증분 반영 확인
+audit-log	281	시간 범위는 양 끝을 포함하고 기본은 24시간이다	유지	audit.rs::list_audit · audit.rs::the_range_takes_milliseconds_or_rfc3339 — 변경점은 읽기 권한과 비동기 시험 대기다. 시간·사용자·동작·폴더 필터 및 잘못된 질의 처리 순서는 유지된다.	유지
+audit-log	307	사용자와 노드는 같은 이름으로, 동작은 일부로 거른다	유지	audit.rs::list_audit — 변경점은 읽기 권한과 비동기 시험 대기다. 시간·사용자·동작·폴더 필터 및 잘못된 질의 처리 순서는 유지된다.	유지
+audit-log	333	개수를 넘으면 새 것만 주고 잘렸다고 알린다	증분 반영 확인	audit.rs::list_audit · audit.rs::read_dir — read_dir는 실제 번호 목록을 순회해 건너뛴 파일 이후도 읽으며 손상 줄 제외·id 중복 제거·limit+1은 유지한다.	증분 반영 확인
+audit-log	359	받지 못하는 질의는 400이다	유지	audit.rs::list_audit · audit.rs::the_range_takes_milliseconds_or_rfc3339 — 변경점은 읽기 권한과 비동기 시험 대기다. 시간·사용자·동작·폴더 필터 및 잘못된 질의 처리 순서는 유지된다.	유지
+audit-log	374	폴더로 거르면 그 폴더에 관한 줄만 준다	유지	audit.rs::list_audit — 변경점은 읽기 권한과 비동기 시험 대기다. 시간·사용자·동작·폴더 필터 및 잘못된 질의 처리 순서는 유지된다.	유지
+audit-log	414	폴더 거르기를 모르는 노드의 기록은 받은 노드가 거른다	유지	audit.rs::list_audit — 변경점은 읽기 권한과 비동기 시험 대기다. 시간·사용자·동작·폴더 필터 및 잘못된 질의 처리 순서는 유지된다.	유지
+audit-log	431	망가진 줄은 건너뛰고 같은 항목은 한 번만 준다	증분 반영 확인	audit.rs::read_dir — read_dir는 실제 번호 목록을 순회해 건너뛴 파일 이후도 읽으며 손상 줄 제외·id 중복 제거·limit+1은 유지한다.	증분 반영 확인
+audit-log	447	CLI는 준 거르기만 보내고 기간은 지금에서 뺀다	유지	cli.rs::audit_shows_a_table_and_warnings — 감사 사본 명령 인자 패턴이 추가됐으나 일반 목록 요청과 표·경고 형식은 그대로다.	유지
+audit-log	483	CLI는 표와 함께 빠진 것을 알린다	유지	cli.rs::audit_shows_a_table_and_warnings — 감사 사본 명령 인자 패턴이 추가됐으나 일반 목록 요청과 표·경고 형식은 그대로다.	유지
+audit-log	506	웹 감사 화면은 관리자가 아니면 읽지 않는다	증분 반영 확인	AuditPage.tsx::AuditPage · nav.ts::pageVisible — readsAudit를 탐색과 페이지 요청에 적용해 권한 없는 요청을 비활성화한다.	증분 반영 확인
+audit-log	517	웹의 거르기는 고르는 대로 서버에 묻는다	유지	AuditPage.tsx::AuditPage — 페이지 요청의 활성화 조건만 바뀌고 필터와 갱신 동작 및 미응답 표시는 유지한다.	유지
+audit-log	551	웹은 새로고침할 때 다시 읽고 빠진 것을 알린다	유지	AuditPage.tsx::AuditPage — 페이지 요청의 활성화 조건만 바뀌고 필터와 갱신 동작 및 미응답 표시는 유지한다.	유지
+audit-recording	13	바꾸는 요청은 결과와 상관없이 한 줄로 남는다	증분 반영 확인	audit.rs::layer — 쓰기 장애로 차단한 거절은 note_quiet와 count_refused로 일반 요청 기록과 구별한다.	증분 반영 확인
+audit-recording	43	맞는 라우트가 없는 요청은 남지 않는다	유지	authz_routes.rs::layer — 라우트가 없는 요청은 감사 레이어 초입에서 넘긴다. 장애 차단은 경로를 찾은 뒤에 적용한다.	유지
+audit-recording	63	읽기는 정한 넷만 남는다	유지	audit.rs::layer · state_backup.rs::audit_on_set_run_download — quiet_route 분리와 기록 경로 일치 검사, 비동기 시험 대기만 바뀌며 읽기 기록 대상은 유지된다.	유지
+audit-recording	84	로그와 내려받기의 읽기는 처리기가 따로 남긴다	유지	audit.rs::record_stream — quiet_route 분리와 기록 경로 일치 검사, 비동기 시험 대기만 바뀌며 읽기 기록 대상은 유지된다.	유지
+audit-recording	131	잦은 확인과 업로드 조각은 결과와 상관없이 남지 않는다	증분 반영 확인	audit.rs::layer — /auth/preferences까지 quiet_route에서 제외하며 업로드 조각은 PUT만 제외한다.	증분 반영 확인
+audit-recording	150	처리기가 조용히 넘기는 요청은 처리기에 닿은 뒤에만 빠진다	유지	vms.rs::migrate_vm · ai_proposals.rs::the_two_dry_runs_check_without_writing — 공유 커널 이동 거절은 미리보기 생략 표시 이전이라 거절 기록을 남긴다는 기존 규칙에 맞는다.	유지
+audit-recording	180	동작과 대상은 경로에서 정한다	유지	audit.rs::layer — 경로 제외 조건을 분리했다. 기록 대상에 대한 요청 식별자·설명·대신 호출한 주체·Task 연결은 유지한다.	유지
+audit-recording	246	줄은 요청을 받은 노드가 이름·주소·때를 붙여 남긴다	유지	audit.rs::layer — 경로 제외 조건을 분리했다. 기록 대상에 대한 요청 식별자·설명·대신 호출한 주체·Task 연결은 유지한다.	유지
+audit-recording	272	설명은 처리기가 남긴 짧은 글이고 요청 본문은 적지 않는다	유지	audit.rs::layer — 경로 제외 조건을 분리했다. 기록 대상에 대한 요청 식별자·설명·대신 호출한 주체·Task 연결은 유지한다.	유지
+audit-recording	307	비밀을 받는 칸은 설명에 넣지 않고 정한 값은 가려 적는다	유지	volumes.rs::download_volume — rootfs 거절을 추가했으며 내려받기 설명에서 비밀을 가리는 동작은 그대로다.	유지
+audit-recording	332	대신 부른 쪽은 설명의 앞뒤에 붙는다	유지	audit.rs::layer · ai_tools.rs::preview_posts_are_audited_with_the_conversation — 경로 제외 조건을 분리했다. 기록 대상에 대한 요청 식별자·설명·대신 호출한 주체·Task 연결은 유지한다.	유지
+audit-recording	386	요청이 만든 첫 Task의 id를 적는다	유지	audit.rs::layer — 경로 제외 조건을 분리했다. 기록 대상에 대한 요청 식별자·설명·대신 호출한 주체·Task 연결은 유지한다.	유지
+audit-recording	431	긴 값은 512바이트에서 자른다	증분 반영 확인	audit.rs::truncate_fields · audit.rs::long_fields_are_cut_at_512_bytes — method는 32바이트, action 등은 512바이트 이내에서 글자 경계로 잘라 …를 덧붙인다.	증분 반영 확인
+audit-recording	473	요청은 감사 쓰기를 기다리지 않는다	증분 반영 확인	audit.rs::Inner · audit.rs::an_overflow_is_recorded_as_audit_dropped — try_send와 별도 대기 목록을 쓰며 재시도 대상과 한도를 넘어 버린 항목을 구분하고 복구 뒤 누락 수를 쓴다.	증분 반영 확인
+audit-recording	483	잃은 줄은 대기열에 넘기지 못한 것만 센다	증분 반영 확인	audit.rs::Inner · audit.rs::Writer — try_send와 별도 대기 목록을 쓰며 재시도 대상과 한도를 넘어 버린 항목을 구분하고 복구 뒤 누락 수를 쓴다.	증분 반영 확인
+audit-recording	513	노드가 스스로 한 일은 정한 것만 남는다	증분 반영 확인	login_policy.rs::failed_logins_lock_the_account_until_unlocked · restore_hold.rs::audits_restore_once — 비동기 기록을 기다리도록 시험을 조정했고 서명·기간·복구 등 새 자체 기록 목록도 반영했다.	증분 반영 확인
+audit-recording	562	감사 줄은 같은 요청의 설정 이력과 id로 이어진다	유지	audit.rs::layer — 경로 제외 조건을 분리했다. 기록 대상에 대한 요청 식별자·설명·대신 호출한 주체·Task 연결은 유지한다.	유지
+auth-realms	13	영역은 클러스터 관리자만 읽고 바꾸고 시험한다	유지	authz.rs::is_account_kind — 계정 종류에 CA 요청과 사용자 설정이 더해졌으며 영역 관리 경로의 권한은 그대로다.	유지
+auth-realms	63	영역 이름은 리소스 이름이고 바꿀 수 없다	증분 반영 확인	realms.rs::create_realm · realms.rs::update_realm — require_role_features가 none·auditor 조건을 점검한다. 이름·리비전·쓰기 전 판 검사는 유지된다.	증분 반영 확인
+auth-realms	179	바꾸기는 영역을 통째로 바꾸고 쓰기는 revision을 지킨다	증분 반영 확인	realms.rs::update_realm — require_role_features가 none·auditor 조건을 점검한다. 이름·리비전·쓰기 전 판 검사는 유지된다.	증분 반영 확인
+auth-realms	219	영역 쓰기는 모든 노드가 이 빌드의 판일 때만 한다	증분 반영 확인	realms.rs::create_realm · realms.rs::update_realm — require_role_features가 none·auditor 조건을 점검한다. 이름·리비전·쓰기 전 판 검사는 유지된다.	증분 반영 확인
+auth-realms	435	로그인은 외부 사용자를 만들고 역할이 바뀌면 옛 세션을 끝낸다	수정 권장	users.rs::upsert_external — users.rs::upsert_external에서 외부 계정을 처음 만들거나 역할을 바꿀 때에만 check_auditor를 다시 호출한다. 매핑 저장 외에 로그인 시 재검사 조건도 명시한다.	검토 의견 반영
+auth-realms	474	로그인 때 본 그룹을 외부 사용자에 적는다	유지	users.rs::upsert_external — 같은 역할에서 그룹만 바뀌면 감사자 기능 재검사 없이 기존처럼 그룹만 저장한다.	유지
+auth-realms	616	CLI의 `set-ldap`은 준 것만 바꾼다	유지	cli.rs::parse_group_role · cli.rs::parses_realm_commands — 역할 오류 안내에 auditor를 추가했다. 준 값만 수정하는 방식과 시험 단계 실패 시 종료는 그대로다.	유지
+auth-realms	654	CLI의 `realm test`는 실패한 단계가 있으면 오류로 끝난다	유지	cli.rs::parses_realm_commands — 역할 오류 안내에 auditor를 추가했다. 준 값만 수정하는 방식과 시험 단계 실패 시 종료는 그대로다.	유지
+backup-restore	12	복원은 꺼진 새 VM을 만든다	증분 반영 확인	backups.rs::start_restore · backup.rs::restore · clone.rs::create_vm — 일반 컨테이너의 vm.container와 격리 기능 검사를 추가했다. 원본의 전원·식별자는 그대로 복원하지 않는다.	증분 반영 확인
+backup-restore	36	백업의 `backup.restore`가 있어야 한다	유지	authz_routes.rs::ROUTES — 감사·설정 경로를 추가한 변경으로 backup.restore의 대상이나 권한은 바뀌지 않는다.	유지
+backup-restore	50	새 VM이 쓸 것마다 그 권한이 든다	증분 반영 확인	backups.rs::start_restore — 일반 컨테이너의 vm.container와 격리 기능 검사를 추가했다. 원본의 전원·식별자는 그대로 복원하지 않는다.	증분 반영 확인
+backup-restore	73	준비된 백업만 되살린다	유지	backups.rs::start_restore · backup.rs::restore — 컨테이너인 경우의 추가 권한·기능·루트 풀 검사 외에 기존 이름·할당량·원본 검증·매핑과 일반 디스크 복구 조건은 그대로다.	유지
+backup-restore	105	쓰이지 않는 이름으로만 되살린다	유지	backups.rs::start_restore · backup.rs::restore — 컨테이너인 경우의 추가 권한·기능·루트 풀 검사 외에 기존 이름·할당량·원본 검증·매핑과 일반 디스크 복구 조건은 그대로다.	유지
+backup-restore	126	새 VM은 백업한 때의 폴더에 놓인다	유지	backups.rs::start_restore · quotas.rs::clone_and_restore_are_checked_before_the_task — 컨테이너인 경우의 추가 권한·기능·루트 풀 검사 외에 기존 이름·할당량·원본 검증·매핑과 일반 디스크 복구 조건은 그대로다.	유지
+backup-restore	149	폴더 할당량을 요청 때 본다	유지	backups.rs::start_restore · clone.rs::create_vm · quotas.rs::clone_and_restore_are_checked_before_the_task — 컨테이너인 경우의 추가 권한·기능·루트 풀 검사 외에 기존 이름·할당량·원본 검증·매핑과 일반 디스크 복구 조건은 그대로다.	유지
+backup-restore	166	백업이 가리키는 네트워크·보안 그룹·GPU 풀이 있어야 한다	유지	backups.rs::start_restore — 컨테이너인 경우의 추가 권한·기능·루트 풀 검사 외에 기존 이름·할당량·원본 검증·매핑과 일반 디스크 복구 조건은 그대로다.	유지
+backup-restore	195	TPM·게스트 에이전트·NUMA 설정이 든 백업은 모든 노드가 알 때만 되살린다	유지	backups.rs::start_restore · backup.rs::restore — 컨테이너인 경우의 추가 권한·기능·루트 풀 검사 외에 기존 이름·할당량·원본 검증·매핑과 일반 디스크 복구 조건은 그대로다.	유지
+backup-restore	212	풀 백업은 파일과 대상 풀을 함께 쓰는 노드에서 되살린다	유지	backups.rs::start_restore · backup.rs::restore — 컨테이너인 경우의 추가 권한·기능·루트 풀 검사 외에 기존 이름·할당량·원본 검증·매핑과 일반 디스크 복구 조건은 그대로다.	유지
+backup-restore	278	증분 백업은 체인을 이어 되살린다	유지	backups.rs::start_restore — 컨테이너인 경우의 추가 권한·기능·루트 풀 검사 외에 기존 이름·할당량·원본 검증·매핑과 일반 디스크 복구 조건은 그대로다.	유지
+backup-restore	301	기록과 맞는 백업 파일만 되살린다	유지	backup.rs::restore — 컨테이너인 경우의 추가 권한·기능·루트 풀 검사 외에 기존 이름·할당량·원본 검증·매핑과 일반 디스크 복구 조건은 그대로다.	유지
+backup-restore	337	디스크마다 대상 풀에 새 볼륨을 만든다	증분 반영 확인	backup.rs::restore · backup_store.rs::restore — 루트는 격리별 content와 raw로 만들고 새 VM 생성 때 컨테이너의 이름·주소를 적용한다. 일반 VM 복사와 IPAM 할당 조건은 유지한다.	증분 반영 확인
+backup-restore	363	새 VM은 원본의 MAC·노드·HA·예약·복제·GPU 장치를 물려받지 않는다	증분 반영 확인	backup.rs::restore · clone.rs::create_vm — 루트는 격리별 content와 raw로 만들고 새 VM 생성 때 컨테이너의 이름·주소를 적용한다. 일반 VM 복사와 IPAM 할당 조건은 유지한다.	증분 반영 확인
+backup-restore	392	IPAM이 관리하는 주소는 비어 있을 때만 지킨다	증분 반영 확인	clone.rs::create_vm — 루트는 격리별 content와 raw로 만들고 새 VM 생성 때 컨테이너의 이름·주소를 적용한다. 일반 VM 복사와 IPAM 할당 조건은 유지한다.	증분 반영 확인
+backup-restore	432	UEFI 변수와 TPM 상태를 되돌린다	유지	backup.rs::restore · backup_store.rs::restore — 루트 포맷 분기와 도우미 사전 검사가 생겼으며 기존 일반 VM의 TPM·UEFI 복원과 암호화 복사 방식은 유지한다.	유지
+backup-restore	447	암호화 백업은 새 키로 되살린다	유지	backup.rs::restore · backup_store.rs::restore — 루트 포맷 분기와 도우미 사전 검사가 생겼으며 기존 일반 VM의 TPM·UEFI 복원과 암호화 복사 방식은 유지한다.	유지
+backup-restore	481	실패한 복원은 만든 것을 지운다	유지	tasks.rs::cleanup · clone.rs::create_vm · tasks.rs::start · tasks.rs::sweep_orphans — 임시 파일 정리와 다른 종류의 재개 작업이 추가됐다. 복원 실패 시 복사본 정리 경로는 유지한다.	유지
+backup-restore	505	복원 맵은 모든 노드가 알 때만 받는다	유지	backups.rs::start_restore — 컨테이너인 경우의 추가 권한·기능·루트 풀 검사 외에 기존 이름·할당량·원본 검증·매핑과 일반 디스크 복구 조건은 그대로다.	유지
+backup-restore	532	맵의 원본 이름은 백업한 VM이 쓰는 것이어야 한다	유지	backups.rs::start_restore — 컨테이너인 경우의 추가 권한·기능·루트 풀 검사 외에 기존 이름·할당량·원본 검증·매핑과 일반 디스크 복구 조건은 그대로다.	유지
+backup-restore	585	SDN NIC에 준 고정 주소는 그대로 잡거나 실패한다	증분 반영 확인	clone.rs::create_vm — 루트는 격리별 content와 raw로 만들고 새 VM 생성 때 컨테이너의 이름·주소를 적용한다. 일반 VM 복사와 IPAM 할당 조건은 유지한다.	증분 반영 확인
+backup-restore	651	웹은 네트워크와 없는 보안 그룹의 대상을 고르게 한다	유지	BackupTable.tsx::BackupTable — 생성 시각 옆의 표시 추가로 기존 네트워크 선택과 크기·종류·사본 표시는 바뀌지 않는다.	유지
+backups	49	자리 잡은 VM만 백업한다	수정 권장	snapshots.rs::check_settled — snapshots.rs::check_not_busy → check_settled → check_no_inject_task에서 vm-template-tools가 끝나기 전이면 백업 두 대상 모두 409 vm_busy다. 전원·이동 외에 이 충돌도 명시한다.	검토 의견 반영
+backups	73	켜진 VM을 풀에 백업하려면 모든 디스크를 같은 방식으로 스냅샷할 수 있어야 한다	증분 반영 확인	backups.rs::check_backup · snapshots.rs::check_disks — 일반 격리의 디스크 스냅샷 불가와 강한 격리의 풀 백업 거절을 구별하고 저장소 예외를 반영했다.	증분 반영 확인
+backups	181	만들기는 VM의, 지우기는 백업의 권한이 든다	유지	authz_routes.rs::ROUTES — 추가 경로와 무관하게 백업 생성·삭제의 권한 대상은 그대로다.	유지
+backups	197	Task는 실행할 때의 VM을 담는다	유지	folders.rs::move_one — 폴더 이동 시 일반 컨테이너 권한 검사를 추가한다. 관리자 이동과 실행 때 명세 재조회는 유지한다.	유지
+backups	214	켜진 VM의 풀 백업은 임시 스냅샷에서 읽는다	증분 반영 확인	snapshot.rs::take_tags — 공유 커널도 동결하고 pre_freeze 및 해동 실패를 구분한다. 임시 스냅샷 정리와 동결 실패 후 경고는 유지한다.	증분 반영 확인
+backups	336	게스트 파일 시스템을 얼리지 못해도 백업은 성공한다	증분 반영 확인	snapshot.rs::take_tags · hypervisor.rs::Quiesced — 공유 커널도 동결하고 pre_freeze 및 해동 실패를 구분한다. 임시 스냅샷 정리와 동결 실패 후 경고는 유지한다.	증분 반영 확인
+backups	589	CLI와 웹은 백업의 크기와 종류, 원격 사본을 보인다	유지	BackupTable.tsx::BackupTable — 생성 시각 옆의 표시 추가로 기존 네트워크 선택과 크기·종류·사본 표시는 바뀌지 않는다.	유지
+backups	639	웹은 할 수 있는 동작만 연다	유지	BackupTable.tsx::BackupTable · BackupNow.tsx::BackupNowCard — 실행 중 강한 격리 안내를 더했다. 기존 백업 동작 단추의 허용 조건은 그대로다.	유지
+capacity	12	용량은 온라인 노드가 모두 기능을 알 때만 답한다	유지	authz_routes.rs::ROUTES — 감사 화면 권한·신설 경보 조건만 달라졌다. 용량 경로 접근과 기존 예측 기능 검사는 유지한다.	유지
+capacity	240	예측은 볼 수 있는 풀만 답한다	유지	authz_routes.rs::ROUTES — 감사 화면 권한·신설 경보 조건만 달라졌다. 용량 경로 접근과 기존 예측 기능 검사는 유지한다.	유지
+capacity	256	예측의 창과 비율은 정한 값만 받는다	유지	forecast.rs::the_forecast_sums_demand_and_reads_nodes_and_pools — 시험에 데이터 파일 시스템과 풀의 현재 값 단언을 더했다. 창·결측·캐시 만료 조건은 유지한다.	유지
+capacity	383	사용과 기준은 같은 몫끼리 견준다	증분 반영 확인	forecast.rs::node_forecast · forecast.rs::compute · forecast.rs::the_forecast_sums_demand_and_reads_nodes_and_pools — 풀 사용과 데이터 파일 시스템 사용은 Usage, 풀 프로비저닝은 Level로 일 집계하므로 수정된 평균·최대 사례와 일치한다.	증분 반영 확인
+capacity	425	읽지 못한 노드와 풀을 따로 알린다	유지	forecast.rs::compute · forecast.rs::the_forecast_sums_demand_and_reads_nodes_and_pools — 시험에 데이터 파일 시스템과 풀의 현재 값 단언을 더했다. 창·결측·캐시 만료 조건은 유지한다.	유지
+capacity	452	같은 창의 예측은 15분 동안 다시 세지 않는다	유지	forecast.rs::the_forecast_sums_demand_and_reads_nodes_and_pools — 시험에 데이터 파일 시스템과 풀의 현재 값 단언을 더했다. 창·결측·캐시 만료 조건은 유지한다.	유지
+capacity	516	capacity_runway 규칙은 모든 노드가 기능을 알 때만 받는다	유지	mod.rs::check_rule · alerts.rs::capacity_default_rules_are_added_once_after_every_node_knows_capacity_forecast — 감사 화면 권한·신설 경보 조건만 달라졌다. 용량 경로 접근과 기존 예측 기능 검사는 유지한다.	유지
+capacity	555	용량 계획 화면은 예측을 범위와 창으로 보인다	유지	nav.ts::pageVisible — 감사 화면 권한·신설 경보 조건만 달라졌다. 용량 경로 접근과 기존 예측 기능 검사는 유지한다.	유지
+cluster-membership	13	클러스터 만들기는 이 노드 하나로 시작하고 첫 자격을 한 번만 보인다	증분 반영 확인	bootstrap.rs::write_new_cluster · main.rs::become_member · smoke.rs::single_node_cluster_serves_cli_over_https_and_survives_restarts — 기본 CA 잠금·초기 키 입력과 CLI 초기화 인자가 추가됐다. 제어 소켓 상태 검사와 선택적 SDN 처리 조건은 유지한다.	증분 반영 확인
+cluster-membership	37	제어 소켓은 주인만 쓰고 노드의 상태에 맞지 않는 요청을 거절한다	증분 반영 확인	main.rs::run · main.rs::become_member · smoke.rs::single_node_cluster_serves_cli_over_https_and_survives_restarts · main.rs::a_witness_refuses_to_start_a_cluster — 기본 CA 잠금·초기 키 입력과 CLI 초기화 인자가 추가됐다. 제어 소켓 상태 검사와 선택적 SDN 처리 조건은 유지한다.	증분 반영 확인
+cluster-membership	72	SDN을 켤 수 없어도 클러스터는 만든다	증분 반영 확인	bootstrap.rs::create_cluster · bootstrap.rs::init_without_the_sdn_field_keeps_sdn_off · cli.rs::cluster_init_and_status_sdn_lines — 기본 CA 잠금·초기 키 입력과 CLI 초기화 인자가 추가됐다. 제어 소켓 상태 검사와 선택적 SDN 처리 조건은 유지한다.	증분 반영 확인
+cluster-membership	105	조인 토큰은 관리자만 만들고 유효 시간은 1초에서 7일이다	증분 반영 확인	cluster.rs::create_join_token — 기존 토큰의 TTL·해시 저장과 잠금 뒤 사전 서명 토큰을 구별한다. 토큰 발급 시 CA 교체 검사는 cluster-ca가 다룬다.	증분 반영 확인
+cluster-membership	130	조인 토큰은 해시로만 저장하고 합류 하나에만 쓴다	증분 반영 확인	cluster.rs::issue_join_token — 기존 토큰의 TTL·해시 저장과 잠금 뒤 사전 서명 토큰을 구별한다. 토큰 발급 시 CA 교체 검사는 cluster-ca가 다룬다.	증분 반영 확인
+cluster-membership	317	새 노드는 토큰을 보내기 전에 상대와 자기 포트를 확인한다	증분 반영 확인	join.rs::request — 기존 토큰의 TTL·해시 저장과 잠금 뒤 사전 서명 토큰을 구별한다. 토큰 발급 시 CA 교체 검사는 cluster-ca가 다룬다.	증분 반영 확인
+cluster-membership	344	멤버십을 받기 전에는 합류를 받은 클러스터의 멤버만 노드를 부른다	유지	member.rs::start_inner — 합류 시 서명 방식과 노드 ID 처리 변경에도 합류 전 호출 주체 제한과 중단 후 기존 멤버 복귀 순서는 유지한다.	유지
+cluster-membership	361	합류 도중 멈춘 노드는 멤버로 다시 뜬다	유지	main.rs::become_member · main.rs::run — 합류 시 서명 방식과 노드 ID 처리 변경에도 합류 전 호출 주체 제한과 중단 후 기존 멤버 복귀 순서는 유지한다.	유지
+cluster-membership	438	떠난 노드는 멤버 자료를 지우고 미초기화로 돌아간다	유지	member.rs::close · bootstrap.rs::node_id — 인증서 작업도 중단하도록 변경했으며 기존 탈퇴 정리와 초기화 상태 복귀는 유지한다.	유지
+cluster-membership	472	클러스터에서 빼는 것은 오프라인인 다른 노드뿐이다	증분 반영 확인	cluster.rs::delete_node — 노드 제거 경로에서 인증서 요청을 추가 정리한다. 제거 조건과 기존 데이터로의 복귀 거절은 유지한다.	증분 반영 확인
+cluster-membership	494	뺀 노드는 남은 데이터로 돌아오지 못한다	증분 반영 확인	main.rs::run — 노드 제거 경로에서 인증서 요청을 추가 정리한다. 제거 조건과 기존 데이터로의 복귀 거절은 유지한다.	증분 반영 확인
+cluster-membership	513	노드를 빼면 그 노드에 딸린 설정도 지운다	증분 반영 확인	cluster.rs::delete_node · network_migrate.rs::a_removed_bridge_node_pauses_the_migration — 노드 제거 경로에서 인증서 요청을 추가 정리한다. 제거 조건과 기존 데이터로의 복귀 거절은 유지한다.	증분 반영 확인
+cluster-membership	548	CLI와 웹은 노드를 빼기 전에 확인받고 남은 일을 보인다	유지	cli.rs::cluster — cluster ca 하위 명령이 추가됐으며 하위 명령 없는 공개 CA 조회와 노드 제거 확인은 유지된다.	유지
+cluster-membership	564	클러스터 보기는 이름·CA 지문·리더와 모든 멤버를 보인다	증분 반영 확인	cluster.rs::get_cluster — get_cluster가 최초 이름 대신 shown_name을 사용한다. 표시 이름 변경과 초기화 사례로 구분했다.	증분 반영 확인
+cluster-membership	581	CA 인증서는 인증 없이 받는다	유지	cli.rs::cluster_ca_prints_the_pem — cluster ca 하위 명령이 추가됐으며 하위 명령 없는 공개 CA 조회와 노드 제거 확인은 유지된다.	유지
+cluster-restore	13	되살리기는 복구 키로 풀고 확인한 뒤에만 쓴다	증분 반영 확인	restore_state.rs::prepare — 잠긴 CA는 별도 복구 코드를 요구한다. 파일·S3에서 온 백업 모두 새 복호화 결과에서 키를 추출하며 기존 헤더·내용 확인을 유지한다.	증분 반영 확인
+cluster-restore	44	되살리기는 S3 버킷에서 바로 읽을 수 있다	증분 반영 확인	restore_state.rs::run · restore_state.rs::restores_from_an_s3_bucket — 잠긴 CA는 별도 복구 코드를 요구한다. 파일·S3에서 온 백업 모두 새 복호화 결과에서 키를 추출하며 기존 헤더·내용 확인을 유지한다.	증분 반영 확인
+cluster-restore	64	되살리기는 도는 데몬이나 이미 있는 클러스터 상태를 덮지 않는다	유지	restore_state.rs::prepare · restore_state.rs::commit — 복구 키 처리와 로컬 키 저장이 추가됐고 실행 중 데몬·기존 상태·다른 CA 확인은 그대로다.	유지
+cluster-restore	85	다른 클러스터의 노드에는 `--yes`가 있어야 되살린다	유지	restore_state.rs::prepare — 복구 키 처리와 로컬 키 저장이 추가됐고 실행 중 데몬·기존 상태·다른 CA 확인은 그대로다.	유지
+cluster-restore	102	되살리는 노드는 백업 안의 노드 하나가 된다	증분 반영 확인	restore_state.rs::prepare · restore.rs::rewrite_objects — 복구할 노드의 ID와 단일 투표 멤버를 유지하면서 ca_rotation과 옛 ca-request를 제거한다. 잠긴 CA의 복구 코드 조건은 별도 항목에 있다.	증분 반영 확인
+cluster-restore	119	되살린 클러스터는 이 노드 하나로 서고 복구 보류로 시작한다	증분 반영 확인	restore_state.rs::commit · restore.rs::restored_store_opens_as_single_member_leader · restore_hold.rs::confirm_requires_admin_and_audits — 복구할 노드의 ID와 단일 투표 멤버를 유지하면서 ca_rotation과 옛 ca-request를 제거한다. 잠긴 CA의 복구 코드 조건은 별도 항목에 있다.	증분 반영 확인
+cluster-restore	135	바꿔 넣다 실패하면 옛 인증서와 노드 id를 되돌린다	증분 반영 확인	restore_state.rs::commit — 로컬 KeyRing에 비밀 키를 저장한다. 기존 PKI 및 node-id 되돌림과 저장소 권한 조건은 유지한다.	증분 반영 확인
+cluster-restore	151	되살린 저장소와 옛 사본은 주인만 읽고 쓴다	증분 반영 확인	restore_state.rs::prepare · restore_state.rs::commit · restore.rs::restored_store_opens_as_single_member_leader — 로컬 KeyRing에 비밀 키를 저장한다. 기존 PKI 및 node-id 되돌림과 저장소 권한 조건은 유지한다.	증분 반영 확인
+cluster-restore	166	되살리기는 내장 키 공급자의 디스크를 따로 복구하라고 알린다	증분 반영 확인	restore_state.rs::contents · restore_state.rs::prepare — 내장 키 공급자 경고 외에 공유 커널 컨테이너 이름과 격리 권고가 추가됐다.	증분 반영 확인
+cluster-restore	181	리더는 되살림을 감사에 한 번 남긴다	증분 반영 확인	restore_hold.rs::leader_tick · restore_hold.rs::audits_restore_once — 감사 설명에 현재 표시 이름을 사용한다. 비동기 기록이 끝난 뒤 복구 감사 한 번을 검증한다.	증분 반영 확인
+cluster-restore	241	복구 보류 중 VM 켜기는 루트의 `cluster.admin`만 한다	유지	vms.rs::update_vm — VM 사양 수정에 컨테이너 권한을 추가했지만 복구 보류의 관리자 조건은 여전히 적용한다.	유지
+cluster-restore	263	되살린 백업에 있던 Task는 돌리지 않고 끝낸다	유지	tasks.rs::run — 임시 복제 스냅샷 정리 작업이 추가됐고 보류 중 남은 Task를 다시 실행하지 않는 규칙은 유지한다.	유지
+cluster-restore	314	다른 노드에서 도는 VM은 도는 노드가 적고 두 번 켜지 않는다	유지	restore_hold.rs::a_vm_running_on_another_node_is_assigned_there_on_confirm — 감사 완료를 기다리는 시험 변경이다. 실행 노드 등록과 중복 시동 방지, 보류 해제 순서를 유지한다.	유지
+cluster-restore	343	확인은 남은 Task를 끝내고 도는 자리로 배정한 뒤 보류를 푼다	유지	restore_hold.rs::a_vm_running_on_another_node_is_assigned_there_on_confirm · restore_hold.rs::confirm_requires_admin_and_audits — 감사 완료를 기다리는 시험 변경이다. 실행 노드 등록과 중복 시동 방지, 보류 해제 순서를 유지한다.	유지
+cluster-upgrade	14	읽기는 클러스터 읽기, 바꾸기는 클러스터 관리 권한이다	유지	authz_routes.rs::ROUTES — 새 경로·감사 권한과 독립적으로 업그레이드 읽기·쓰기 루트 권한은 유지된다.	유지
+cluster-upgrade	25	모든 노드가 기능을 알릴 때만 시작하고 나아간다	증분 반영 확인	mod.rs::create_upgrade · upgrade.rs::rolling_upgrade_from_the_previous_build — 파일 설치 기능과 교체 중인 CA를 시작 시 검사한다. 선택 파일의 목표 판·준비 여부를 공통 계획에 반영한다.	증분 반영 확인
+cluster-upgrade	42	미리 보기와 시작은 같은 계획을 쓴다	증분 반영 확인	mod.rs::build_plan · mod.rs::create_upgrade · upgrade.rs::UpgradeOptions — 파일 설치 기능과 교체 중인 CA를 시작 시 검사한다. 선택 파일의 목표 판·준비 여부를 공통 계획에 반영한다.	증분 반영 확인
+cluster-upgrade	66	투표 노드가 셋보다 적으면 알고 받아들여야 시작한다	유지	mod.rs::build_plan — 파일 조건을 추가했으며 투표 노드 수와 허용 옵션에 따른 blocking·warning은 유지한다.	유지
+cluster-upgrade	82	업데이트를 확인하지 않는 노드는 apt로 올리지 않는다	증분 반영 확인	mod.rs::build_plan — APT 미지원 안내에 업로드 파일 선택을 추가했다. skip일 때 APT 조건이 없는 것도 유지한다.	증분 반영 확인
+cluster-upgrade	98	꺼진 노드나 끝나지 않은 일이 있으면 시작하지 않는다	수정 권장	mod.rs::build_plan — 111~112행 busy Task 목록에 미완료 node-package-install을 추가한다. cluster_upgrades/mod.rs::build_plan은 NodePackageInstall도 blocking으로 집계한다.	검토 의견 반영
+cluster-upgrade	121	비운 VM이 갈 곳과 HA 예약이 있어야 시작한다	유지	mod.rs::build_plan — 묶음과 같은 판 노드를 제외한 뒤 남은 대상에 기존 목적지·HA 예약 조건을 적용한다.	유지
+cluster-upgrade	143	시작을 막지 않는 사정은 주의로 알린다	수정 권장	mod.rs::build_plan — 173행의 꾸러미가 없어 to_version이 없다는 사례는 번들을 고르지 않은 경우로 한정한다. 묶음을 고르면 b.version이 우선한다.	검토 의견 반영
+cluster-upgrade	191	위트니스와 `skip`을 고른 VM의 노드는 건드리지 않는다	증분 반영 확인	mod.rs::build_plan — 위트니스와 VM별 skip 외에 이미 목표 판인 노드 건너뛰기를 반영했다.	증분 반영 확인
+cluster-upgrade	208	VM마다 고를 수 있는 처리와 기본이 정해져 있다	수정 권장	mod.rs::classify · mod.rs::build_plan · scheduler.rs::cold_only · scheduler.rs::gpu_policy — 219~249행에 일반 격리 컨테이너의 choices cold·stay·skip, 기본 restart에 따른 cold, reason_code=container와 빈 reason_params를 추가한다. HVF 판정이 우선한다.	검토 의견 반영
+cluster-upgrade	234	옮길 수 없거나 갈 곳이 없는 VM은 까닭의 갈래를 알린다	수정 권장	mod.rs::classify · mod.rs::build_plan — 219~249행에 일반 격리 컨테이너의 choices cold·stay·skip, 기본 restart에 따른 cold, reason_code=container와 빈 reason_params를 추가한다. HVF 판정이 우선한다.	검토 의견 반영
+cluster-upgrade	250	계획은 노드마다 예상 시간을 알린다	증분 반영 확인	upgrade.rs::node_eta_secs · mod.rs::build_plan — 파일 방식에서 설치 30초를 적용해 재시작과 건강 확인을 합친 75초 사례를 반영했다.	증분 반영 확인
+cluster-upgrade	274	끝나지 않은 업그레이드는 하나뿐이다	유지	mod.rs::create_upgrade — 파일 기능과 CA 검사 이후 미완료 업그레이드의 단일성 검사는 유지한다.	유지
+cluster-upgrade	289	한 노드가 모든 단계를 마친 뒤 다음 노드로 간다	증분 반영 확인	upgrade.rs::next — 선택 묶음을 실행 함수에 전달해 NodePackageInstall을 생성·재사용한다. 순차 처리, stay와 이동 기록 및 되돌림 조건은 유지한다.	증분 반영 확인
+cluster-upgrade	318	비우기는 `stay`인 VM을 남기고 옮긴 VM을 적는다	증분 반영 확인	upgrade.rs::next · manager.rs::act — 선택 묶음을 실행 함수에 전달해 NodePackageInstall을 생성·재사용한다. 순차 처리, stay와 이동 기록 및 되돌림 조건은 유지한다.	증분 반영 확인
+cluster-upgrade	335	재부팅할지는 고른 값과 커널 꾸러미로 정한다	증분 반영 확인	mod.rs::build_plan · upgrade.rs::next — 번들은 커널 업데이트 여부와 관계없이 auto 재부팅을 하지 않는다. APT의 기존 판단은 유지한다.	증분 반영 확인
+cluster-upgrade	359	다시 켜기는 성공을 먼저 적고 데몬 밖에서 한다	유지	upgrade.rs::next — auto 여부 판정과 건강 검사만 바뀌고 다시 시작하는 Task의 완료 기록 및 새 시작 시각 요구는 유지된다.	유지
+cluster-upgrade	388	새 시작 시각을 보아야 다시 켜진 것이다	유지	upgrade.rs::next — auto 여부 판정과 건강 검사만 바뀌고 다시 시작하는 Task의 완료 기록 및 새 시작 시각 요구는 유지된다.	유지
+cluster-upgrade	404	건강이 5초 이어져야 유지보수를 푼다	증분 반영 확인	upgrade.rs::next — 기존 5초 조건에 파일 방식 목표 판 일치를 추가했다.	증분 반영 확인
+cluster-upgrade	433	실패한 단계에서 멈추고 다시 시도나 건너뛰기를 기다린다	유지	upgrade.rs::next — 묶음 목표 판 불일치도 건강 장애에 포함된다. 실패·중단 후 처리와 유지보수 해제 흐름은 유지된다.	유지
+cluster-upgrade	475	일시정지는 다음 일을 시작하지 않는다	수정 권장	upgrade.rs::next · mod.rs::resume_upgrade — resume_upgrade는 CA 교체 중 상태 변경 전에 409 ca_rotation_running을 반환한다. 일시정지 해제 또는 이어 가기 사례에 추가한다.	검토 의견 반영
+cluster-upgrade	503	중단은 지금 노드를 유지보수에서 풀고 끝낸다	유지	upgrade.rs::next — 묶음 목표 판 불일치도 건강 장애에 포함된다. 실패·중단 후 처리와 유지보수 해제 흐름은 유지된다.	유지
+cluster-upgrade	539	되돌리기는 옮긴 VM을 원래 노드로 옮기고 실패해도 멈추지 않는다	증분 반영 확인	upgrade.rs::next · manager.rs::act — 선택 묶음을 실행 함수에 전달해 NodePackageInstall을 생성·재사용한다. 순차 처리, stay와 이동 기록 및 되돌림 조건은 유지한다.	증분 반영 확인
+cluster-upgrade	555	리더가 Raft의 기록에서 이어 간다	유지	manager.rs::step — step이 저장된 bundle ID를 실행 함수에 추가로 전달한다. Raft 이어가기와 종료 요약은 유지한다.	유지
+cluster-upgrade	583	끝나면 한 줄 요약을 남긴다	유지	manager.rs::step — step이 저장된 bundle ID를 실행 함수에 추가로 전달한다. Raft 이어가기와 종료 요약은 유지한다.	유지
+cluster-upgrade	623	CLI는 이름을 풀고 끝나거나 멈출 때까지 따라간다	증분 반영 확인	upgrade.rs::body — CLI 본문의 packages=file과 bundle 선택, 웹 파일 선택 및 Task 변경 시 목록 갱신을 확인했다.	증분 반영 확인
+cluster-upgrade	650	웹은 시작할 수 있는 계획을 본 뒤에만 시작한다	증분 반영 확인	ClusterUpgradeSection.tsx::ClusterUpgradeSection · ClusterUpgradeSection.tsx::Planner · live.ts::REFRESH_ON — CLI 본문의 packages=file과 bundle 선택, 웹 파일 선택 및 Task 변경 시 목록 갱신을 확인했다.	증분 반영 확인
+cluster-upgrade	689	판이 바뀐 노드는 사본을 남긴 뒤에만 저장소를 연다	수정 권장	upgrade_copy.rs::before_open — 727~740행에 이전 판과 일치하는 사본의 파일명 시각이 last-version 수정 초 이상이면 재시작 때 복사를 생략함을 추가한다. upgrade_copy.rs::copied_since, restarts_keep_the_copy_taken_before_the_upgrade 참조.	검토 의견 반영
+cold-move	51	옮기는 권한은 VM의 `vm.migrate` 하나다	유지	authz_routes.rs::ROUTES — 접근 경로와 Task 생성 시 다른 종류의 기능 검사를 추가했으며 start_cold_move의 vm.migrate와 gpu 지원 요구는 유지한다.	유지
+cold-move	67	모든 노드가 `gpu` 기능을 알릴 때만 꺼서 옮긴다	유지	tasks.rs::create_task_with_id — 접근 경로와 Task 생성 시 다른 종류의 기능 검사를 추가했으며 start_cold_move의 vm.migrate와 gpu 지원 요구는 유지한다.	유지
+cold-move	77	자리 잡은 VM만 받는다	수정 권장	snapshots.rs::check_settled — 79~81행 미완료 작업 목록에 vm-template-tools 추가. start_cold_move → check_not_busy → check_settled → check_no_inject_task가 409 vm_busy를 반환한다.	검토 의견 반영
+cold-move	115	대상은 그 VM을 새로 켤 수 있는 노드여야 한다	증분 반영 확인	scheduler.rs::base_fits · confidential.rs::confidential_vm_is_never_migrated_live — base_fits가 기존 자원 조건과 함께 no_container로 노드 준비 여부도 확인한다. 상세 격리 조건은 containers에서 다룬다.	증분 반영 확인
+cold-move	258	이동 정책은 라이브로 옮길 수 없는 VM에만 쓴다	증분 반영 확인	scheduler.rs::cold_only · drain.rs::drain — cold_only와 정책에서 공유 커널을 라이브 제외로 분류하며 별도 정책이 없을 때 restart를 적용한다.	증분 반영 확인
+cold-move	274	이동 정책은 VM, 클러스터 설정, `block` 차례로 정한다	증분 반영 확인	scheduler.rs::gpu_policy — cold_only와 정책에서 공유 커널을 라이브 제외로 분류하며 별도 정책이 없을 때 restart를 적용한다.	증분 반영 확인
+cold-move	300	클러스터 기본 정책은 관리자가 바꾸고 `block`은 저장하지 않는다	유지	settings.rs::patch_settings · authz_routes.rs::ROUTES — 설정과 경로에 감사·컨테이너 관련 항목을 추가했으며 기존 클러스터 기본 GPU 정책의 권한·기능 검사는 유지한다.	유지
+cold-move	315	클러스터 기본 정책은 모든 노드가 알 때만 쓴다	유지	settings.rs::patch_settings · upgrade.rs::rolling_upgrade_from_the_previous_build — 설정과 경로에 감사·컨테이너 관련 항목을 추가했으며 기존 클러스터 기본 GPU 정책의 권한·기능 검사는 유지한다.	유지
+cold-move	326	CLI의 꺼서 옮기기는 `--cold`를 요구하고 끝까지 기다린다	유지	cli.rs::VmCmd — 복제 개수 관련 CLI 인자가 추가됐다. 명시한 cold 옵션과 완료 대기는 유지한다.	유지
+cold-move	366	웹은 콜드를 고른 옮기기를 정한 노드로만 보낸다	유지	actions.ts::availability — 공유 커널이면 migrate 동작을 막지만 cold 전송에서 목적지 노드를 요구하는 동작은 유지한다.	유지
+effective-permissions	118	클러스터 권한은 루트에서만 본다	증분 반영 확인	mod.rs::require_root · authz_routes.rs::ROUTES — 루트 확인에 읽기 호환 조건을 두고 계정 종류에 CA 요청과 사용자 설정을 추가했다.	증분 반영 확인
+effective-permissions	152	계정과 비밀을 담은 종류는 읽기도 cluster.admin이다	증분 반영 확인	authz.rs::is_account_kind · auth.rs::builtin_privileges_match_role_authorizer — 루트 확인에 읽기 호환 조건을 두고 계정 종류에 CA 요청과 사용자 설정을 추가했다.	증분 반영 확인
+effective-permissions	243	규칙이 없는 경로는 막는다	유지	authz_routes.rs::layer — 장애 시 거절이 추가됐지만 권한표에 없는 경로의 기본 거절은 유지한다.	유지
+effective-permissions	590	CLI가 유효 권한과 근거를 보인다	유지	access.rs::grants_resolve_names — 역할 참조 시험에 내장 감사자 예시가 추가됐으며 기존 유효 권한 표시와 이름 풀이는 유지한다.	유지
+guest-agent	45	에이전트 채널이 있는 VM만 묻는다	유지	worker.rs::poll_guest — 주기 호출만 앱 검사와 겹치지 않게 한다. 채널 판정·종료 시 정보 처리·OS 이름 보존은 유지한다.	유지
+guest-agent	96	노드는 도는 VM의 게스트 정보를 60초마다 모은다	수정 권장	worker.rs::poll_guest — 98행 정보 수집·GPU 수집은 앱 상태 검사가 진행 중이면 미룬다. poll_guest가 두 경로에서 모두 !checking을 확인한다.	검토 의견 반영
+guest-agent	119	꺼지거나 떠난 VM의 정보는 지운다	유지	worker.rs::poll_guest — 주기 호출만 앱 검사와 겹치지 않게 한다. 채널 판정·종료 시 정보 처리·OS 이름 보존은 유지한다.	유지
+guest-agent	193	게스트가 알린 OS 이름은 꺼진 뒤에도 남는다	유지	worker.rs::poll_guest — 주기 호출만 앱 검사와 겹치지 않게 한다. 채널 판정·종료 시 정보 처리·OS 이름 보존은 유지한다.	유지
+guest-agent	288	비밀번호를 바꾸려면 VM 설정 권한이 있어야 한다	유지	authz_routes.rs::ROUTES — 새 API 경로를 추가했으며 게스트 비밀번호 변경 권한 vm.config는 그대로다.	유지
+guest-agent	392	에이전트와의 말은 VM마다 한 번에 하나다	수정 권장	qemu.rs::guest_ping · qemu.rs::the_agent_lock_covers_only_the_freeze_window — 401행 잠금 충돌은 단순 미응답이 아니다. guest_ping이 GuestAgentBusy 오류를 반환하고 worker.rs::guest_hung은 미응답 시간의 시작을 지워 재시작을 방지한다.	검토 의견 반영
+guest-agent	410	얼린 채 남은 게스트는 다음에 물을 때 먼저 녹인다	유지	agent.rs::thaw_left · agent.rs::thaw_tries · agent.rs::Freezer · qemu.rs::reattaching_thaws_file_systems_left_frozen — 남은 fsfrozen 표시를 처리하는 경로는 THAW_LEFT_WINDOW 15초 또는 3회가 모두 충족될 때까지 시도하고 성공 시 표시를 지운다.	유지
+guest-agent	437	Orbivisor 에이전트는 qemu-ga 규약으로 답하고 포트를 스스로 다시 연다	증분 반영 확인	agent.rs::health · qga_compat.rs::guest_info_is_filled · qga_compat.rs::orbivisor_hello_metrics_and_health — 건강 검사는 한 기한을 공유하고 소진되면 남은 스크립트를 timed_out으로 보고한다. 판 표기는 BUILD를 따른다.	증분 반영 확인
+guest-agent	502	Orbivisor 에이전트는 얼리기 앞뒤에 훅을 돌린다	수정 권장	agent.rs::run_hooks · agent.rs::a_hook_over_its_time_limit_fails — 517행은 각 훅별 60초가 아니라 pre-freeze 전체가 기본 60초를 공유한다. post-thaw는 최대 15초 안에서 훅별 5초까지 추가 기회가 있다. 757~760행의 호스트 10초 제한 의심은 qga.rs::FREEZE_TIMEOUT=75초이므로 해소한다.	검토 의견 반영
+guest-tools	12	자동 설치와 다시 깔기는 모든 노드가 기능을 알릴 때만 받는다	유지	vms.rs::write_spec — 쓰기 경로에 컨테이너 루트 구분이 추가됐으나 일반 VM 게스트 도구 기능 검사는 유지한다.	유지
+guest-tools	64	노드는 자기 판과 같은 도구 ISO를 먼저 고른다	증분 반영 확인	guest_tools.rs::find — BUILD 일치를 먼저 고르고 없으면 판 비교 뒤 문자열로 동률을 가른다. 0.0.10 선택을 확인했다.	증분 반영 확인
+guest-tools	246	설치 중인 VM은 같은 클러스터 안에서 라이브로 옮기지 않는다	유지	vms.rs::check_migration — 일반 격리 거절 분기가 추가됐고 게스트 도구 설치 중인 일반 VM의 기존 마이그레이션 거절은 유지한다.	유지
+ha-recovery	13	전용 API는 정책을 지키며 HA를 켜고 끈다	유지	authz_routes.rs::ROUTES — 새 API 경로, 루트 표기와 판 혼합 시험이 추가됐으나 전용 HA 경로와 실행 중 HA 인수·기능 조건은 유지한다.	유지
+ha-recovery	48	켜진 VM에서 켠 HA는 노드가 맡을 때까지 보호하지 않는다	유지	vms.rs::write_spec — 새 API 경로, 루트 표기와 판 혼합 시험이 추가됐으나 전용 HA 경로와 실행 중 HA 인수·기능 조건은 유지한다.	유지
+ha-recovery	71	켜진 VM의 HA는 모든 노드가 기능을 알릴 때만 켠다	유지	vms.rs::write_spec · upgrade.rs::rolling_upgrade_from_the_previous_build — 새 API 경로, 루트 표기와 판 혼합 시험이 추가됐으나 전용 HA 경로와 실행 중 HA 인수·기능 조건은 유지한다.	유지
+ha-recovery	120	HA 정책은 범위 안의 값만 받고 모든 노드가 알 때만 저장한다	증분 반영 확인	vms.rs::prepare_with · vm.rs::validate_checks_priority_and_guest_watch — 앱 감시 모드는 guest-watch-app 검사도 필요하다. 우선순위와 시간 범위는 유지한다.	증분 반영 확인
+ha-recovery	172	복구 설정은 정한 범위에서만 바뀐다	유지	cli.rs::settings_set_body_maps_known_keys — CLI의 알려진 설정 목록이 늘었으며 기존 복구 설정의 상하한은 그대로다.	유지
+ha-recovery	309	리스를 잃은 노드는 자기 HA VM을 끈다	유지	worker.rs::fence — fence가 VM 종류에 맞춰 inspect를 호출한다. 리스 상실 시 자기 HA VM 정지 원칙은 유지한다.	유지
+ha-recovery	381	sanlock의 wdmd가 도는 노드는 wdmd로 watchdog를 나눠 쓴다	증분 반영 확인	wdmd.rs::WdmdWatchdog — wdmd 파일 서술자를 넘겨받는 상태 보관과 재인수 조건을 추가했다. 기존 기한 계산은 유지한다.	증분 반영 확인
+ha-recovery	569	옮긴 VM의 남은 Task를 끝내고 기록을 남긴다	유지	tasks.rs::execute — 실행기에 패키지 설치·컨테이너 생성 등 작업 분기가 추가됐고 기존 HA 복구 작업의 종료·기록 조건은 유지한다.	유지
+ha-recovery	673	게스트 감시는 답하다 멈춘 게스트를 다시 켠다	수정 권장	worker.rs::guest_hung · worker.rs::restart_hung — 앱 모드의 지속 실패는 반영됐다. GuestAgentBusy는 에이전트 미응답 누적을 초기화하므로 695행의 세지 않는 시간에 추가한다. tests/ha.rs::a_guest_busy_freezing_is_not_hung 참조.	검토 의견 반영
+ha-recovery	694	게스트 감시는 멈춘 VM에서만 켜고 끈다	수정 권장	vms.rs::write_spec · vms.rs::guest_watch_is_turned_on_or_off_only_while_stopped — 실행 중 켜기·끄기는 409이지만 모드만 agent에서 app으로 바꾸면 200이다. guest_watch_is_turned_on_or_off_only_while_stopped의 새 단언을 시간 변경 사례에 추가한다.	검토 의견 반영
+ha-recovery	725	CLI는 준 HA 값만 바꾸고 HA를 끄면 정책을 없앤다	수정 권장	cli.rs::HaPolicy · cli.rs::priority_and_guest_watch_flags_change_the_policy — 753행에 --guest-watch-mode를 추가한다. --guest-watch로 시간을 고쳐도 app 모드가 유지되며 모드만 줄 수도 있다.	검토 의견 반영
+ha-simulation	141	모자란 판정은 노드마다 경보로 울린다	유지	alert.rs::default_safety_rules · alerts.rs::capacity_default_rules_are_added_once_after_every_node_knows_capacity_forecast — 규칙 수와 추가 기능 목록만 바뀌었다. 기존 HA 용량 경보 조건은 유지한다.	유지
+ha-simulation	213	루트 읽기 권한으로 묻고 클러스터를 바꾸지 않는다	유지	authz_routes.rs::ROUTES · ha_sim.rs::simulate — wdmd 모의 초기화 조건만 바뀌어 미리보기 접근 권한·가상 시계·설정 비저장 원칙은 유지된다.	유지
+ha-simulation	491	장애 미리보기는 장애 하나를 모의 시계로 돌린다	유지	ha_sim.rs::simulate — wdmd 모의 초기화 조건만 바뀌어 미리보기 접근 권한·가상 시계·설정 비저장 원칙은 유지된다.	유지
+ha-simulation	555	관리망 끊김의 결과는 끊긴 길이를 따른다	증분 반영 확인	ha_sim.rs::apply — wdmd 여부만으로 초기화하지 않는다. 기한에 데몬이 복귀했는지로 판단하고 빠른 복귀와 긴 중단 시험을 구별한다.	증분 반영 확인
+ha-simulation	645	데몬만 죽은 노드는 watchdog 시간을 따른다	증분 반영 확인	ha_sim.rs::apply · ha_sim.rs::tick — wdmd 여부만으로 초기화하지 않는다. 기한에 데몬이 복귀했는지로 판단하고 빠른 복귀와 긴 중단 시험을 구별한다.	증분 반영 확인
+ha-simulation	714	저장하지 않은 설정으로 다시 돌려 본다	유지	ha_sim.rs::simulate — wdmd 모의 초기화 조건만 바뀌어 미리보기 접근 권한·가상 시계·설정 비저장 원칙은 유지된다.	유지
+host-trust	13	PCR 선택은 0~23의 겹치지 않는 번호이고 빼면 지금 값을 둔다	증분 반영 확인	host_trust.rs::HostTrustSettings · settings.rs::check_host_trust · settings.rs::patch_settings · settings.rs::host_trust_is_written_only_when_set — 제조사 CA와 실행 키를 추가해도 기존 PCR 선택 및 일반 노드의 host-trust 조건은 유지한다. 추가 기능 검사는 위트니스를 포함한다.	증분 반영 확인
+host-trust	34	위트니스가 아닌 모든 노드가 기능을 알려야 켠다	증분 반영 확인	settings.rs::check_host_trust — 제조사 CA와 실행 키를 추가해도 기존 PCR 선택 및 일반 노드의 host-trust 조건은 유지한다. 추가 기능 검사는 위트니스를 포함한다.	증분 반영 확인
+host-trust	52	신뢰되지 않은 노드에 VM이 돌면 강제로 바꾸지 않는다	증분 반영 확인	settings.rs::check_host_trust · settings.rs::patch_body — 선언형 적용에 새 세 칸이 포함되지만 force는 보내지 않는다. 강제 전환 전 미신뢰 노드의 조건을 유지한다.	증분 반영 확인
+host-trust	82	리더는 노드마다 10분에 한 번 challenge를 낸다	증분 반영 확인	host_trust.rs::tick_at · host_trust.rs::TrustTiming · host_trust.rs::new_challenge · host_trust.rs::challenge_quote_approve_and_revoke · host_trust.rs::stale_answers_become_unknown_after_the_grace — 새 도전에서 credential을 비우고 prove 뒤 변경된 상태만 저장한다. 15초 회차와 10분 도전, 이력 제외를 확인했다.	증분 반영 확인
+host-trust	109	신뢰 기록은 바뀔 때만 쓰고 변경 이력에 남기지 않는다	증분 반영 확인	host_trust.rs::tick_at · host_trust.rs::evaluate · resource.rs::history_tracked · host_trust.rs::challenge_quote_approve_and_revoke · host_trust.rs::node_trust_round_trips — 새 도전에서 credential을 비우고 prove 뒤 변경된 상태만 저장한다. 15초 회차와 10분 도전, 이력 제외를 확인했다.	증분 반영 확인
+host-trust	126	노드는 TPM에 닿는 길을 설정으로 정한다	유지	security.rs::attest_ready_follows_the_device_and_tools — 필요한 TPM 도구에 키 증명용 명령을 추가했다. 장치와 TCTI 선택 및 기존 AK 재사용은 유지한다.	유지
+host-trust	147	증명 키는 TPM에 한 번 만들어 다시 쓴다	유지	attest.rs::quotes_from_swtpm_verify — 필요한 TPM 도구에 키 증명용 명령을 추가했다. 장치와 TCTI 선택 및 기존 AK 재사용은 유지한다.	유지
+host-trust	162	노드는 challenge마다 한 번 quote로 답한다	증분 반영 확인	attest.rs::wanted · attest.rs::quote · checks.rs::AttestWatch · checks.rs::ATTEST_TIMEOUT · checks.rs::challenges_are_answered_once_per_nonce · checks.rs::a_failed_quote_is_retried_later · attest.rs::a_quote_answers_the_nonce — 같은 nonce라도 새 credential이면 다시 답하고 전체 60초 기한으로 처리한다. 활성화 실패와 quote 실패는 구별한다.	증분 반영 확인
+host-trust	190	quote를 만들 수 없는 노드는 unavailable이다	증분 반영 확인	host_trust.rs::evaluate · host_trust.rs::stale_answers_become_unknown_after_the_grace — 기존 unavailable과 미응답 유예를 유지한다. 승인된 키 증명이 24시간 이상 없을 때만 유효 quote에도 신뢰를 거둔다.	증분 반영 확인
+host-trust	237	맞는 quote는 승인한 키와 PCR 값에 견준다	증분 반영 확인	host_trust.rs::challenge_quote_approve_and_revoke — 기존 unavailable과 미응답 유예를 유지한다. 승인된 키 증명이 24시간 이상 없을 때만 유효 quote에도 신뢰를 거둔다.	증분 반영 확인
+host-trust	259	답이 없는 노드는 기다린 뒤 unknown이다	증분 반영 확인	host_trust.rs::evaluate · host_trust.rs::TrustTiming · host_trust.rs::stale_answers_become_unknown_after_the_grace — 기존 unavailable과 미응답 유예를 유지한다. 승인된 키 증명이 24시간 이상 없을 때만 유효 quote에도 신뢰를 거둔다.	증분 반영 확인
+host-trust	281	노드의 신뢰 뷰는 판정과 PCR 비교 표를 준다	증분 반영 확인	host_trust.rs::view · host_trust.rs::NodeTrustView · host_trust.rs::challenge_quote_approve_and_revoke — 뷰에 키 증명·EK 지문·제조사 확인과 실행 기록을 더했다. 노드별 가시성은 그대로다.	증분 반영 확인
+host-trust	303	신뢰 목록은 볼 수 있는 노드만 준다	증분 반영 확인	host_trust.rs::list_node_trust · authz_routes.rs::ROUTES — 뷰에 키 증명·EK 지문·제조사 확인과 실행 기록을 더했다. 노드별 가시성은 그대로다.	증분 반영 확인
+host-trust	318	승인과 승인 취소는 루트의 클러스터 관리자만 한다	증분 반영 확인	authz_routes.rs::ROUTES · host_trust.rs::challenge_quote_approve_and_revoke — confirm 및 최신 quote 후 기능·키 증명·EK 중복·제조사 정책을 차례로 검사한다. 승인 취소는 TPM 기준만 지워 파일 허용 목록을 유지한다.	증분 반영 확인
+host-trust	329	승인은 노드 이름과 최신 challenge에 맞는 quote를 요구한다	증분 반영 확인	host_trust.rs::approve_node_trust · host_trust.rs::revoke_node_trust · host_trust.rs::challenge_quote_approve_and_revoke — confirm 및 최신 quote 후 기능·키 증명·EK 중복·제조사 정책을 차례로 검사한다. 승인 취소는 TPM 기준만 지워 파일 허용 목록을 유지한다.	증분 반영 확인
+host-trust	356	승인하면 그때의 키와 PCR 값이 기준이 되고 곧바로 판정한다	증분 반영 확인	host_trust.rs::approve_node_trust · host_trust.rs::challenge_quote_approve_and_revoke — confirm 및 최신 quote 후 기능·키 증명·EK 중복·제조사 정책을 차례로 검사한다. 승인 취소는 TPM 기준만 지워 파일 허용 목록을 유지한다.	증분 반영 확인
+host-trust	375	승인을 거두면 신뢰도 곧바로 거둔다	증분 반영 확인	host_trust.rs::revoke_node_trust · host_trust.rs::challenge_quote_approve_and_revoke — confirm 및 최신 quote 후 기능·키 증명·EK 중복·제조사 정책을 차례로 검사한다. 승인 취소는 TPM 기준만 지워 파일 허용 목록을 유지한다.	증분 반영 확인
+host-trust	398	강제 모드의 스케줄러는 신뢰되지 않은 노드를 켤 노드에서 뺀다	유지	scheduler.rs::base_fits · vms.rs::prepare_with · vms.rs::start_spec · vms.rs::starts_on · vms.rs::no_node_error · host_trust.rs::enforce_keeps_vms_off_untrusted_nodes — 컨테이너 노드·주입·클러스터 간 수신 조건이 추가됐다. 기존 일반 VM에 대한 강제 모드 신뢰 검사는 유지한다.	유지
+host-trust	452	강제 모드의 거르기는 옮기기, 복구, DPM, 배포, 받기에도 걸린다	유지	scheduler.rs::base_fits · vms.rs::check_migration · fleet_incoming.rs::plan — 컨테이너 노드·주입·클러스터 간 수신 조건이 추가됐다. 기존 일반 VM에 대한 강제 모드 신뢰 검사는 유지한다.	유지
+host-trust	489	신뢰되지 않은 노드와 승인 전 노드는 경보를 울린다	증분 반영 확인	alert.rs::AlertCondition — 기존 부팅 신뢰 경보와 새 실행 파일 감시 경보를 나누고 각각의 기능 지원 여부를 확인한다.	증분 반영 확인
+host-trust	516	두 경보 조건은 모든 노드가 기능을 알 때만 쓴다	증분 반영 확인	alert.rs::default_safety_rules · alerts.rs::host_trust_defaults_wait_for_the_last_node · upgrade.rs::rolling_upgrade_from_the_previous_build — 기존 부팅 신뢰 경보와 새 실행 파일 감시 경보를 나누고 각각의 기능 지원 여부를 확인한다.	증분 반영 확인
+host-trust	539	CLI는 신뢰 판정을 표와 목록 열로 보인다	증분 반영 확인	host_trust.rs::write_view — CLI에 증명·제조사 판정, 미검증 TPM 수락과 CA·실행 키 설정을 더했다. 노드 이름 확인과 기존 PCR 처리도 유지한다.	증분 반영 확인
+host-trust	554	CLI 승인은 노드 이름을 다시 받는다	증분 반영 확인	host_trust.rs::node_trust — CLI에 증명·제조사 판정, 미검증 TPM 수락과 CA·실행 키 설정을 더했다. 노드 이름 확인과 기존 PCR 처리도 유지한다.	증분 반영 확인
+host-trust	574	CLI로 모드와 PCR을 바꾼다	증분 반영 확인	host_trust.rs::host_trust_body · host_trust.rs::set_host_trust · host_trust.rs::host_trust_bodies · cli.rs::host_trust_commands_parse — CLI에 증명·제조사 판정, 미검증 TPM 수락과 CA·실행 키 설정을 더했다. 노드 이름 확인과 기존 PCR 처리도 유지한다.	증분 반영 확인
+host-trust	588	웹은 관리자에게만 승인 단추를 보이고 노드 이름을 다시 받는다	증분 반영 확인	NodeTrustCard.tsx::NodeTrustCard — 웹에서 미검증 수락과 실행 감시 키 선택을 추가했다. 관리자 확인과 강제 재요청 절차는 유지한다.	증분 반영 확인
+host-trust	611	웹 신뢰 카드는 모드와 상관없이 노드의 무결성 사실을 보인다	증분 반영 확인	NodeTrustCard.tsx::NodeTrustCard · NodeOverview.tsx::NodeOverview — 웹에서 미검증 수락과 실행 감시 키 선택을 추가했다. 관리자 확인과 강제 재요청 절차는 유지한다.	증분 반영 확인
+host-trust	638	웹 설정 카드는 서버와 같은 규칙으로 모드를 바꾼다	증분 반영 확인	HostTrustSection.tsx::HostTrustSection — 웹에서 미검증 수락과 실행 감시 키 선택을 추가했다. 관리자 확인과 강제 재요청 절차는 유지한다.	증분 반영 확인
+image-library	13	카탈로그는 내장 항목 뒤에 관리자 항목을 이어 보인다	증분 반영 확인	image_catalog.rs::BUILTIN — 내장 rootfs 항목과 관리자 항목의 raw 형식·containers 기능 조건을 추가했다. 관리자 권한은 유지한다.	증분 반영 확인
+image-library	68	관리자 항목은 받을 수 있는 모양이어야 한다	증분 반영 확인	image_catalog.rs::validate · images.rs::add_catalog_image — 내장 rootfs 항목과 관리자 항목의 raw 형식·containers 기능 조건을 추가했다. 관리자 권한은 유지한다.	증분 반영 확인
+image-library	127	관리자 항목은 클러스터 관리자만 바꾼다	증분 반영 확인	authz_routes.rs::ROUTES · images.rs::add_catalog_image — 내장 rootfs 항목과 관리자 항목의 raw 형식·containers 기능 조건을 추가했다. 관리자 권한은 유지한다.	증분 반영 확인
+image-library	154	항목 URL의 비밀은 관리자에게만 보인다	유지	history.rs::history_mask — 봉인된 URL도 이력에서 가린다. 일반 사용자 대상 URL의 기존 비밀 제외 원칙을 유지한다.	유지
+image-library	194	받기는 항목의 URL과 체크섬으로 받기 Task를 만든다	증분 반영 확인	images.rs::download_catalog_image · volumes.rs::start_download — 루트 묶음으로 직접 내려받으면 rootfs_image로 거절한다. 디스크는 첫 풀 점검을 기다린 뒤 기존 노드·이름·권한·기능 조건을 적용한다.	증분 반영 확인
+image-library	223	적지 않은 아키텍처와 볼륨 이름은 받는 노드와 id로 정한다	증분 반영 확인	images.rs::download_catalog_image — 루트 묶음으로 직접 내려받으면 rootfs_image로 거절한다. 디스크는 첫 풀 점검을 기다린 뒤 기존 노드·이름·권한·기능 조건을 적용한다.	증분 반영 확인
+image-library	257	받기에는 풀의 할당 권한이, 템플릿에는 루트의 만들기 권한도 든다	증분 반영 확인	images.rs::download_catalog_image — 루트 묶음으로 직접 내려받으면 rootfs_image로 거절한다. 디스크는 첫 풀 점검을 기다린 뒤 기존 노드·이름·권한·기능 조건을 적용한다.	증분 반영 확인
+image-library	268	카탈로그를 쓰는 요청은 모든 노드가 알 때만 받는다	증분 반영 확인	images.rs::download_catalog_image · images.rs::add_catalog_image — 루트 묶음으로 직접 내려받으면 rootfs_image로 거절한다. 디스크는 첫 풀 점검을 기다린 뒤 기존 노드·이름·권한·기능 조건을 적용한다.	증분 반영 확인
+image-library	285	템플릿으로 받기는 템플릿을 만들 수 있을 때만 시작한다	증분 반영 확인	images.rs::draft · template.rs::vm_spec — template.guest_tools에 대한 기능·도우미·ISO 검사를 더하고 디스크 설치 뒤 에이전트 설정을 적용한다. 일반 초안의 CPU·네트워크·비밀 처리와 컨테이너 제외는 유지한다.	증분 반영 확인
+image-library	320	템플릿 초안에는 호스트 이름과 고정 주소를 두지 않고 비밀번호는 해시로 둔다	증분 반영 확인	images.rs::draft · volumes.rs::public_task — template.guest_tools에 대한 기능·도우미·ISO 검사를 더하고 디스크 설치 뒤 에이전트 설정을 적용한다. 일반 초안의 CPU·네트워크·비밀 처리와 컨테이너 제외는 유지한다.	증분 반영 확인
+image-library	336	템플릿 초안의 CPU와 노드 자원은 그 권한과 기능을 따른다	증분 반영 확인	images.rs::download_catalog_image · images.rs::draft — template.guest_tools에 대한 기능·도우미·ISO 검사를 더하고 디스크 설치 뒤 에이전트 설정을 적용한다. 일반 초안의 CPU·네트워크·비밀 처리와 컨테이너 제외는 유지한다.	증분 반영 확인
+image-library	365	받은 볼륨으로 만드는 템플릿은 정한 꼴이다	증분 반영 확인	download.rs::make_template · template.rs::vm_spec — template.guest_tools에 대한 기능·도우미·ISO 검사를 더하고 디스크 설치 뒤 에이전트 설정을 적용한다. 일반 초안의 CPU·네트워크·비밀 처리와 컨테이너 제외는 유지한다.	증분 반영 확인
+image-library	389	들여오기는 이미지로 받는 디스크 볼륨에만 이미지 표시를 붙인다	유지	uploads.rs::complete_upload · volumes.rs::start_download · images.rs::download_catalog_image · volumes.rs::create_volume — 풀 점검 대기와 비디스크 거절 문구가 변경됐다. 디스크만 이미지 표시를 받을 수 있고 사용 중인 디스크는 제외된다.	유지
+image-library	423	준비된 디스크 볼륨의 이미지 표시를 바꾼다	유지	volumes.rs::set_volume_role · authz_routes.rs::ROUTES — 풀 점검 대기와 비디스크 거절 문구가 변경됐다. 디스크만 이미지 표시를 받을 수 있고 사용 중인 디스크는 제외된다.	유지
+image-library	441	VM이 쓰는 디스크는 이미지가 되지 못한다	유지	volumes.rs::set_volume_role — 풀 점검 대기와 비디스크 거절 문구가 변경됐다. 디스크만 이미지 표시를 받을 수 있고 사용 중인 디스크는 제외된다.	유지
+image-library	464	이미지 설정은 있는 풀과 폐쇄망 여부를 칸마다 바꾼다	유지	settings.rs::patch_settings — 감사·신뢰 설정 필드가 추가됐고 이미지 풀과 폐쇄망 설정의 부분 적용은 유지한다.	유지
+image-library	605	웹의 카탈로그 보기는 받은 볼륨과 받는 중 진행을 함께 보인다	수정 권장	"CatalogView.tsx::CatalogView — 631~658행에 rootfs는 일반 받기 카드 대신 컨테이너 생성으로 이동한다고 명시한다. 권한은 perms.anywhere(""vm.container"")이며 경로는 /vms/-new?kind=container다."	검토 의견 반영
+image-library	628	웹의 받기 카드는 고르지 않은 값을 채우고 틀린 템플릿을 보내지 않는다	수정 권장	"CatalogView.tsx::CatalogView — 631~658행에 rootfs는 일반 받기 카드 대신 컨테이너 생성으로 이동한다고 명시한다. 권한은 perms.anywhere(""vm.container"")이며 경로는 /vms/-new?kind=container다."	검토 의견 반영
+license	147	묶인 키는 그 클러스터에서만 센다	증분 반영 확인	subscription.rs::context — cluster_identity와 잠금 여부에 따른 형식 1·2의 분기, 최초 식별자 보존과 노드 인증서·서명 보고를 대조했다.	증분 반영 확인
+license	331	라이선스 상태는 키 문자열 없이 보인다	유지	authz_routes.rs::ROUTES — 개별 신설 경로와 감사 권한이 추가됐으며 라이선스 조회·수정 및 보고서 접근 조건은 유지된다.	유지
+license	348	키를 바꾸고 미리 보고 보고서를 받는 요청은 클러스터 관리자만 한다	유지	authz_routes.rs::ROUTES — 개별 신설 경로와 감사 권한이 추가됐으며 라이선스 조회·수정 및 보고서 접근 조건은 유지된다.	유지
+license	445	저장된 키는 옛 칸의 키를 앞에 두고 한 목록으로 읽는다	유지	settings.rs::SettingsSpec · settings.rs::subscription_is_written_only_when_set — SettingsSpec과 시험에 audit 필드가 추가됐고 기존 구독 키와 추가 키를 합치는 순서는 유지한다.	유지
+license	546	사용 보고서는 클러스터 CA 키로 서명한다	증분 반영 확인	subscription.rs::license_report — cluster_identity와 잠금 여부에 따른 형식 1·2의 분기, 최초 식별자 보존과 노드 인증서·서명 보고를 대조했다.	증분 반영 확인
+live-migration	13	옮기기 요청은 원본 노드에서 도는 Task를 만든다	유지	vms.rs::migrate_vm — 공유 커널이면 먼저 거절한다. 지원되는 VM의 원본 노드 배정·권한·대상 검사·세부 내역 비공개 규칙은 유지된다.	유지
+live-migration	33	옮기기는 VM의 vm.migrate 권한이 있어야 한다	유지	authz_routes.rs::ROUTES · vms.rs::migrate_vm · ai_proposals.rs::the_two_dry_runs_check_without_writing — 공유 커널이면 먼저 거절한다. 지원되는 VM의 원본 노드 배정·권한·대상 검사·세부 내역 비공개 규칙은 유지된다.	유지
+live-migration	53	미리 보기는 요청과 같은 검사를 돌리고 아무것도 바꾸지 않는다	증분 반영 확인	vms.rs::migrate_vm · vms.rs::check_migration · ai_proposals.rs::the_two_dry_runs_check_without_writing — 공유 커널은 미리 보기·실제 이동 모두 제한되며 cold_only에 container가 추가됐다. 강한 격리는 이 제한을 받지 않는다.	증분 반영 확인
+live-migration	99	노드 이름을 볼 수 없는 사용자의 미리 보기는 이름을 비운다	유지	vms.rs::migrate_vm — 공유 커널이면 먼저 거절한다. 지원되는 VM의 원본 노드 배정·권한·대상 검사·세부 내역 비공개 규칙은 유지된다.	유지
+live-migration	116	실행 중인 VM만 지금과 다른 노드로 옮긴다	증분 반영 확인	vms.rs::check_migration — 공유 커널은 미리 보기·실제 이동 모두 제한되며 cold_only에 container가 추가됐다. 강한 격리는 이 제한을 받지 않는다.	증분 반영 확인
+live-migration	141	라이브로 옮길 수 없는 VM은 거절한다	증분 반영 확인	scheduler.rs::cold_only · vms.rs::check_migration · confidential.rs::confidential_vm_is_never_migrated_live — 공유 커널은 미리 보기·실제 이동 모두 제한되며 cold_only에 container가 추가됐다. 강한 격리는 이 제한을 받지 않는다.	증분 반영 확인
+live-migration	172	끝나지 않은 다른 작업이 있는 VM은 옮기지 않는다	유지	vms.rs::check_migration — 공유 커널이면 먼저 거절한다. 지원되는 VM의 원본 노드 배정·권한·대상 검사·세부 내역 비공개 규칙은 유지된다.	유지
+live-migration	236	대상은 VM을 켤 수 있는 상태의 노드다	유지	vms.rs::check_migration — 공유 커널이면 먼저 거절한다. 지원되는 VM의 원본 노드 배정·권한·대상 검사·세부 내역 비공개 규칙은 유지된다.	유지
+live-migration	303	대상에 VM의 메모리만큼 미할당 메모리가 있어야 한다	유지	vms.rs::check_migration — 공유 커널이면 먼저 거절한다. 지원되는 VM의 원본 노드 배정·권한·대상 검사·세부 내역 비공개 규칙은 유지된다.	유지
+live-migration	326	대상은 VM의 디스크·네트워크·펌웨어 조건을 갖춘 노드다	증분 반영 확인	scheduler.rs::base_fits — 배치 가능성 검사에 대상 노드의 컨테이너 준비 조건이 추가됐다. 디스크·네트워크 등 기존 조건도 적용된다.	증분 반영 확인
+live-migration	349	hard 배치 규칙은 force로만 넘는다	유지	vms.rs::check_migration — 공유 커널이면 먼저 거절한다. 지원되는 VM의 원본 노드 배정·권한·대상 검사·세부 내역 비공개 규칙은 유지된다.	유지
+live-migration	375	호스트 CPU VM은 플래그가 모자란 대상을 경고한다	유지	vms.rs::migrate_vm — 공유 커널이면 먼저 거절한다. 지원되는 VM의 원본 노드 배정·권한·대상 검사·세부 내역 비공개 규칙은 유지된다.	유지
+live-migration	391	옮기는 동안 VM의 다른 동작을 받지 않는다	유지	snapshots.rs::check_settled — check_settled에 check_no_inject_task가 추가됐다. 이동 중 VM의 기존 상호 배제는 유지된다.	유지
+live-migration	596	확정된 뒤에만 대상에서 이어 돌고 원본을 끈다	유지	worker.rs::reconcile · migration.rs::received_vm_is_continued_after_the_commit · ha.rs::received_ha_vm_is_continued_only_with_the_lease — 상태 조회 및 HA 응답 정지 처리 분기가 추가됐다. 이동 확정 순서는 같다.	유지
+live-migration	686	중간에 끊긴 옮기기는 기록이 가리키는 쪽만 남긴다	유지	incoming.rs::sweep_stops_a_source_qemu_committed_elsewhere · incoming.rs::sweep_stops_a_source_qemu_of_a_deleted_vm — 시험 VM 구성에 container 기본값을 명시했다. 확정된 배치에 따른 원본 정리 단언은 같다.	유지
+live-migration	741	웹의 옮기기 대화상자는 받을 수 없는 대상으로 보내지 않는다	증분 반영 확인	actions.ts::availability — 웹에서도 공유 커널이면 이동을 막는다. 기존 대상별 거절 사유는 유지된다.	증분 반영 확인
+load-balancers	35	만들기와 바꾸기는 부하 분산기의 설정 권한과 네트워크의 할당 권한을 함께 요구한다	증분 반영 확인	load_balancers.rs::create_load_balancer · load_balancers.rs::patch_load_balancer — 자동 확장 설정에 원본 및 생성 대상 권한과 기능 확인이 추가됐다. 해제나 일시 정지는 별도 분기다.	증분 반영 확인
+load-balancers	86	리스너와 멤버의 수와 꼴에 한도가 있다	유지	load_balancer.rs::validate — 자동 확장 원본이 NIC 멤버인지 확인하는 검사가 추가됐다. 리스너·멤버 한도와 건강 검사 범위는 같다.	유지
+load-balancers	108	건강 검사의 값은 정한 범위 안이고 빠진 값은 기본값이다	유지	load_balancer.rs::validate — 자동 확장 원본이 NIC 멤버인지 확인하는 검사가 추가됐다. 리스너·멤버 한도와 건강 검사 범위는 같다.	유지
+load-balancers	228	서버가 고른 주소가 겹치면 다시 고른다	유지	load_balancers.rs::create_load_balancer · load_balancers.rs::patch_load_balancer — 자동 확장과 컨테이너 관련 검사가 늘었으나 주소 재시도와 NIC 네트워크 변경 제한은 유지된다.	유지
+load-balancers	264	VM을 고쳐 멤버 NIC의 네트워크가 바뀌면 출발 주소를 다시 고른다	유지	vms.rs::update_vm — 자동 확장과 컨테이너 관련 검사가 늘었으나 주소 재시도와 NIC 네트워크 변경 제한은 유지된다.	유지
+load-balancers	279	바꾸기는 준 칸만 바꾸고 다른 쓰기를 덮지 않는다	증분 반영 확인	load_balancers.rs::LoadBalancerPatch · load_balancers.rs::patch_load_balancer — autoscale 설정·해제도 부분 변경 대상이다. 리비전 검사와 기존 필드 처리 방식은 같다.	증분 반영 확인
+load-balancers	306	트래픽이 막힐 설정은 받고 경고한다	수정 권장	load_balancers.rs::lb_view — 보기·OVN 행·멤버 장애 경보에 effective_spec을 사용한다. 자동 확장으로 붙인 복제도 대상임을 명시하고 원본 리스너별 추가 조건은 lb-autoscale에 연결한다.	검토 의견 반영
+load-balancers	334	목록과 조회는 볼 수 있는 부하 분산기만 준다	증분 반영 확인	load_balancers.rs::list_load_balancers · load_balancers.rs::get_load_balancer · authz_routes.rs::ROUTES — 부하 분산기 조회 권한과 멤버별 가림은 유지한다. 원본이 보이지 않으면 자동 확장 상태도 숨긴다. lb-autoscale에 이 조건이 있다.	증분 반영 확인
+load-balancers	357	보기는 VIP마다 닿는지와 까닭을 알린다	유지	load_balancers.rs::lb_view — effective_spec은 리스너 멤버를 구성할 때 사용한다. vip_state와 external_state는 여전히 lb.spec을 기준으로 판단한다.	유지
+load-balancers	374	보기는 멤버의 건강을 OVN에서 읽는다	수정 권장	load_balancers.rs::lb_view · mod.rs::read_monitors · sdn.rs::orbivisord_sets_up_ovn — 보기·OVN 행·멤버 장애 경보에 effective_spec을 사용한다. 자동 확장으로 붙인 복제도 대상임을 명시하고 원본 리스너별 추가 조건은 lb-autoscale에 연결한다.	검토 의견 반영
+load-balancers	396	닿지 않게 된 멤버는 스펙에 두고 트래픽에서만 뺀다	수정 권장	lb.rs::desired_rows · load_balancers.rs::lb_view — 보기·OVN 행·멤버 장애 경보에 effective_spec을 사용한다. 자동 확장으로 붙인 복제도 대상임을 명시하고 원본 리스너별 추가 조건은 lb-autoscale에 연결한다.	검토 의견 반영
+load-balancers	420	보기의 멤버 줄은 읽을 수 없는 VM을 감춘다	증분 반영 확인	load_balancers.rs::lb_view · LoadBalancersPage.tsx::LbSheet — 부하 분산기 조회 권한과 멤버별 가림은 유지한다. 원본이 보이지 않으면 자동 확장 상태도 숨긴다. lb-autoscale에 이 조건이 있다.	증분 반영 확인
+load-balancers	436	부하 분산기는 프로토콜마다 OVN 행 하나가 된다	수정 권장	lb.rs::desired_rows · sdn.rs::orbivisord_sets_up_ovn — 보기·OVN 행·멤버 장애 경보에 effective_spec을 사용한다. 자동 확장으로 붙인 복제도 대상임을 명시하고 원본 리스너별 추가 조건은 lb-autoscale에 연결한다.	검토 의견 반영
+load-balancers	465	건강 검사는 NIC 멤버만 하고 죽은 멤버를 뺀다	유지	sdn.rs::orbivisord_sets_up_ovn — OVN 세우기 시험의 인증서 신뢰 준비가 변경됐다. 건강 검사 대상과 실패한 멤버 처리의 단언은 같다.	유지
+load-balancers	486	지우기는 언제든 되고 주소를 푼다	증분 반영 확인	load_balancers.rs::delete_load_balancer — 남은 복제와 정리 중인 복제에 각각 autoscale_has_clones와 autoscale_busy를 돌려준다. 삭제 요구사항을 이미 개정했다.	증분 반영 확인
+load-balancers	501	건강 검사에서 멤버가 죽으면 부하 분산기마다 경보 하나가 된다	수정 권장	sdn.rs::lb_member_down — 보기·OVN 행·멤버 장애 경보에 effective_spec을 사용한다. 자동 확장으로 붙인 복제도 대상임을 명시하고 원본 리스너별 추가 조건은 lb-autoscale에 연결한다.	검토 의견 반영
+load-balancers	525	쓰기는 바뀐 것을 감사 설명에 남긴다	수정 권장	load_balancers.rs::lb_change · load_balancers.rs::delete_load_balancer — lb_change가 자동 확장 변경 설명도 붙인다. 감사 예시에 켬·일시 정지 시 원본과 최대 수·문턱, 해제 시 lb autoscale clear를 추가한다.	검토 의견 반영
+load-balancers	545	orbivisorctl lb는 읽은 부하 분산기에서 준 항목만 고쳐 쓴다	유지	lb.rs::print_lb — 출력에 자동 확장 정보를 더했다. 일반 설정과 조회 대상의 기존 CLI 출력은 유지된다.	유지
+load-balancers	585	웹은 서버가 거절할 입력을 보내기 전에 거른다	수정 권장	LoadBalancersPage.tsx::LoadBalancersPage · LbCreate.tsx::fromLb — 비슷하게 만들기는 autoscale을 비운다. 새로 만들 때 VIP 네트워크 안내와 선택한 멤버 중 원본을 고르는 조건을 보강한다.	검토 의견 반영
+load-balancers	619	웹의 고치기는 바깥 VIP를 바꿨을 때만 보낸다	유지	LbCreate.tsx::lbRequest · LoadBalancersPage.tsx::LoadBalancersPage — 자동 확장 값을 지정한 경우에만 검증해 넣는다. 바깥 VIP 변경 시에만 보내는 조건은 같다.	유지
+login-sessions	73	세션은 클러스터에 두어 모든 노드가 함께 본다	유지	node.rs::FEATURES — 다른 기능 이름이 늘었다. 클러스터에 세션을 함께 기록하는 규칙은 같다.	유지
+login-sessions	276	로그인한 때를 본인에게만 알린다	유지	users.rs::whoami — 응답에 cluster_id를 추가했다. 자기 로그인 시각 반환 조건은 그대로다.	유지
+login-sessions	298	whoami는 지금 주체와 요청을 받은 노드를 알린다	증분 반영 확인	users.rs::whoami — whoami가 노드 정보와 함께 고정 클러스터 식별자를 반환하는 조건이 추가됐다.	증분 반영 확인
+login-sessions	398	처음 로그인하는 HTTPS 서버는 CA 지문을 확인한다	유지	cli.rs::server_ca · smoke.rs::single_node_cluster_serves_cli_over_https_and_survives_restarts — 지문이 다를 때 CLI 안내 문구를 바꿨다. 처음 접속할 때 지문을 확인하는 조건은 그대로다.	유지
+login-sessions	424	login --system-ca는 서버를 OS 신뢰 저장소로 확인한다	유지	cli.rs::run_cli — run_cli에 감사 기록 검증 옵션 처리가 추가됐다. 로그인 저장·사용자 명령의 인자 및 호출 조건은 유지된다.	유지
+login-sessions	441	CLI는 login이 만든 토큰만 서버에서 지운다	유지	cli.rs::run_cli · smoke.rs::single_node_cluster_serves_cli_over_https_and_survives_restarts — run_cli에 감사 기록 검증 옵션 처리가 추가됐다. 로그인 저장·사용자 명령의 인자 및 호출 조건은 유지된다.	유지
+login-sessions	485	옛 로그인 파일은 읽기만 하고 토큰은 지운다	유지	cli.rs::run_cli — run_cli에 감사 기록 검증 옵션 처리가 추가됐다. 로그인 저장·사용자 명령의 인자 및 호출 조건은 유지된다.	유지
+login-sessions	509	CLI는 고른 서버나 저장한 서버에 저장한 토큰을 보낸다	유지	cli.rs::run_cli · smoke.rs::single_node_cluster_serves_cli_over_https_and_survives_restarts — run_cli에 감사 기록 검증 옵션 처리가 추가됐다. 로그인 저장·사용자 명령의 인자 및 호출 조건은 유지된다.	유지
+login-sessions	536	로그인 화면은 비밀번호로 로그인할 영역이 둘 이상일 때만 고르게 한다	유지	AuthProvider.tsx::AuthProvider — 로그인 성공 후 계정 설정을 읽도록 추가됐다. 영역 선택 및 원래 화면으로의 복귀 조건은 유지된다.	유지
+login-sessions	564	웹은 로그인한 뒤 이 사이트의 원래 화면으로만 돌아간다	유지	AuthProvider.tsx::AuthProvider — 로그인 성공 후 계정 설정을 읽도록 추가됐다. 영역 선택 및 원래 화면으로의 복귀 조건은 유지된다.	유지
+login-sessions	595	웹은 세션이 끝나면 앞 사용자의 화면 상태를 버린다	증분 반영 확인	AuthProvider.tsx::AuthProvider — 계정이 바뀌면 늦게 온 응답을 버리고 로그아웃 시 저장을 최대 1초 기다린 후 동기화를 끊는다.	증분 반영 확인
+multi-link	13	링크 목록은 설정의 차례를 따르고 없으면 `address` 하나다	유지	restore_state.rs::prepare — 백업 복원 시 잠근 CA와 봉인 키 처리만 추가됐다. 설정 순서로 링크를 되살리는 규칙은 같다.	유지
+multi-link	37	쓸 수 없거나 겹치는 링크 호스트는 설정에서 거절한다	수정 권장	host.rs::same_host — same_host가 IP를 to_canonical로 비교한다. IPv4와 같은 주소의 IPv4 매핑 IPv6를 함께 설정하면 중복으로 거절하는 예를 추가한다.	검토 의견 반영
+multi-link	57	링크가 여럿인데 한 주소만 들으면 경고한다	유지	main.rs::run — 노드 식별자 갱신 경로가 바뀌었다. 단일 수신 주소 경고 조건은 같다.	유지
+multi-link	68	링크를 더해 다시 시작하면 같은 키로 인증서를 다시 서명한다	증분 반영 확인	member.rs::resign_node_cert · member.rs::a_restart_with_new_links_signs_the_node_cert_again — 이름 누락 외 갱신 시기도 본다. CA가 잠겨 있거나 인증서가 현 CA 서명이 아니면 여기서 서명하지 않는 조건을 개정했다.	증분 반영 확인
+multi-link	96	인증서에 이름이 있는 링크만 클러스터에 알린다	유지	bootstrap.rs::refresh_restores_features_erased_by_an_old_leader — 등록 갱신 시험의 기능 목록이 늘었다. 인증서에 있는 링크 이름만 알리는 조건은 같다.	유지
+multi-link	119	모든 노드가 `multi-link`를 알릴 때만 링크를 맞춘다	유지	node.rs::FEATURES — 새 기능 이름이 늘었지만 multi-link를 모든 노드가 지원해야 하는 조건은 같다.	유지
+multi-link	236	노드 사이 호출은 적용된 멤버십의 링크 목록을 함께 쓴다	유지	single_node.rs::members_include_the_observers_in_the_cluster_info — 관찰자 조회 시험의 보조 필드에 기본값을 쓴다. 적용된 멤버 목록을 쓰는 규칙은 같다.	유지
+multi-link	522	클러스터 보기와 웹은 링크를 우선 차례로 보인다	유지	cluster.rs::get_cluster — 클러스터의 표시 이름을 쓰도록 바뀌었다. 링크 순서는 바뀌지 않았다.	유지
+node-fencing	13	노드마다 끄는 방법을 한 벌 둔다	수정 권장	node_fence.rs::put_node_fence — PDU 차단에 연결된 콘센트와 제어 자격을 확인한다. pdu_check가 있으면 끄기·조회 불가, 사용 중 제어 자격 제거 등 변경은 pdu_in_fencing임을 추가한다.	검토 의견 반영
+node-fencing	47	방법의 형식을 저장하기 전에 본다	수정 권장	fence.rs::validate — PDU 차단에 연결된 콘센트와 제어 자격을 확인한다. pdu_check가 있으면 끄기·조회 불가, 사용 중 제어 자격 제거 등 변경은 pdu_in_fencing임을 추가한다.	검토 의견 반영
+node-fencing	73	비밀번호는 저장되어 있는지만 보인다	유지	audit.rs::layer — 감사 기록을 생략할 경로에 개인 설정 변경이 추가됐다. 이 요구사항의 인증·감사 및 비밀 처리 조건은 그대로다.	유지
+node-fencing	130	강제 차단은 클러스터 관리자만 다룬다	유지	authz_routes.rs::ROUTES · authz.rs::is_account_kind — 경로 표에 개인 설정·신뢰·새 기능을 추가하고 감사 읽기 권한을 분리했다. 이 경로의 기존 권한은 바뀌지 않았다.	유지
+node-fencing	149	옛 노드가 남아 있으면 설정을 쓰지 않는다	증분 반영 확인	node_fence.rs::put_node_fence — 기존 차단 기능 확인에 더해 PDU 방식에는 pdu-fence 지원을 요구한다.	증분 반영 확인
+node-fencing	166	저장된 설정은 읽은 판에서만 바꾼다	유지	node_fence.rs::put_node_fence — PDU 방식 지원 검사를 추가했다. 설정을 읽은 리비전과 비교하는 조건은 같다.	유지
+node-fencing	248	Redfish 방법은 시스템 하나를 강제로 끈다	수정 권장	power_fence.rs::redfish_json — usable_password와 a_blank_password_is_not_tried에서 Redfish·IPMI의 빈 암호 문자열은 저장된 암호를 열지 못했다는 뜻으로 로그인을 시도하지 않는다. 암호 미설정(None)은 허용되는 사례로 구분한다.	검토 의견 반영
+node-fencing	319	강제 차단의 오류에는 일반 이유만 담는다	수정 권장	power_fence.rs::redfish_json — usable_password와 a_blank_password_is_not_tried에서 Redfish·IPMI의 빈 암호 문자열은 저장된 암호를 열지 못했다는 뜻으로 로그인을 시도하지 않는다. 암호 미설정(None)은 허용되는 사례로 구분한다.	검토 의견 반영
+node-fencing	521	끄기의 결과를 기록 Task로 남긴다	유지	tasks.rs::execute — 업데이트·템플릿 도구·컨테이너 등 새 작업의 시간 제한 처리를 추가했다. 이 작업의 실행 결과는 그대로다.	유지
+node-fencing	613	CLI는 파일로 설정하고 읽은 판을 함께 보낸다	증분 반영 확인	cli.rs::node_fence_puts_the_file_and_shows_methods — CLI 시험에 PDU 방식 파일 해석·표시가 더해졌다. 판 번호와 함께 쓰는 요청은 같다.	증분 반영 확인
+node-fencing	634	웹은 저장된 설정만 시험한다	증분 반영 확인	NodeFenceDialog.tsx::NodeFenceDialog · fence.ts::toMethod · fence.ts::fenceErrors — 웹에서 하드웨어 전원 연결을 읽어 PDU 콘센트 선택과 필수 검사를 더했다. 저장된 설정을 시험하는 원칙은 유지된다.	증분 반영 확인
+node-updates	13	업데이트를 확인하는 노드만 상태에 업데이트 칸을 둔다	유지	config.rs::UpdatesSection · bootstrap.rs::record_node · bootstrap.rs::witness_registration_records_only_the_role_and_architecture — 업데이트 묶음과 RPM 경로를 위해 설정과 상태 처리를 확장했다. 확인 주기·저장소 파일의 기존 조건은 같다.	유지
+node-updates	76	노드는 시작 1분 뒤와 그 뒤 24시간마다 스스로 확인한다	유지	config.rs::UpdatesSection — 업데이트 묶음과 RPM 경로를 위해 설정과 상태 처리를 확장했다. 확인 주기·저장소 파일의 기존 조건은 같다.	유지
+node-updates	153	저장소 주소와 공개 키가 있을 때만 소스 파일을 쓴다	유지	config.rs::updates_config — 업데이트 묶음과 RPM 경로를 위해 설정과 상태 처리를 확장했다. 확인 주기·저장소 파일의 기존 조건은 같다.	유지
+node-updates	259	다시 확인 요청은 그 노드에서 도는 확인 Task 하나를 돌려준다	유지	updates.rs::refresh_updates · tasks.rs::start · tasks.rs::execute · tasks.rs::perform — 업그레이드 판별 대상과 별도 묶음 작업 처리가 추가됐다. 허용된 재확인은 여전히 해당 노드에서 처리한다.	유지
+node-updates	293	업데이트 요청은 확인하는 온라인 노드에만 받는다	수정 권장	authz_routes.rs::ROUTES · updates.rs::refresh_updates · updates.rs::upgrade_node — 온라인·업데이트 사용 여부 검사 외에 CA 교체 중 수동 올리기 요청을 409 ca_rotation_running으로 거절한다.	검토 의견 반영
+node-updates	328	올리는 노드의 확인은 올리기가 끝날 때까지 쉰다	수정 권장	updates.rs::refresh_updates · updates.rs::upgrading — is_node_upgrade가 미완료 node-package-install도 포함한다. 해당 노드 재확인과 다른 노드의 수동 올리기를 막으며 node-update-prepare만으로는 이 충돌이 없다.	검토 의견 반영
+node-updates	349	클러스터에서 한 번에 한 노드만 올린다	수정 권장	updates.rs::upgrade_node · updates.rs::other_upgrade · updates.rs::upgrade · janitor.rs::decide — is_node_upgrade가 미완료 node-package-install도 포함한다. 해당 노드 재확인과 다른 노드의 수동 올리기를 막으며 node-update-prepare만으로는 이 충돌이 없다.	검토 의견 반영
+node-updates	405	올리기는 도는 VM을 멈추거나 옮기지 않고 노드를 재부팅하지 않는다	유지	updates.rs::upgrade_node — CA 교체와 패키지 설치 작업을 검사한다. 올리기 요청이 VM을 비우거나 노드를 재부팅하지 않는 점은 같다.	유지
+node-updates	422	올리기는 데몬 밖의 일시 유닛에서 돈다	유지	updates.rs::start_unit · updates.rs::upgrade_script_runs_in_sh · updates.rs::upgrade_unit_and_script — apt_script를 marked_script와 run_unit으로 넘긴다. 기존 apt 경로는 dpkg 검사를 유지하고 종료 기록과 후속 확인도 유지한다.	유지
+node-updates	466	다시 시작한 데몬은 올리기를 이어 본다	유지	tasks.rs::execute — 묶음 준비·설치 작업이 추가됐다. 기존 node-upgrade의 이어 보기 및 시간 제한 예외는 유지한다.	유지
+node-updates	487	사라진 유닛은 로그에 남은 표시로 가린다	유지	updates.rs::judge_gone — apt_script를 marked_script와 run_unit으로 넘긴다. 기존 apt 경로는 dpkg 검사를 유지하고 종료 기록과 후속 확인도 유지한다.	유지
+node-updates	515	올리기가 끝나면 업데이트를 다시 확인한다	유지	updates.rs::upgrade — apt_script를 marked_script와 run_unit으로 넘긴다. 기존 apt 경로는 dpkg 검사를 유지하고 종료 기록과 후속 확인도 유지한다.	유지
+node-updates	536	올리기는 취소하거나 시간으로 끊지 않는다	유지	tasks.rs::execute — 묶음 준비·설치 작업이 추가됐다. 기존 node-upgrade의 이어 보기 및 시간 제한 예외는 유지한다.	유지
+permission-screens	12	웹의 권한·역할 화면은 관리자에게만 연다	유지	PermissionsPanel.tsx::AddGrantDialog — 내장 역할 형식에 감사자도 포함한다. 화면을 여는 권한과 새 grant를 먼저 추가하는 순서는 유지된다.	유지
+permission-screens	90	웹의 역할 바꾸기는 새 grant를 준 뒤 옛 grant를 뺀다	유지	PermissionsPanel.tsx::ChangeRoleDialog — 내장 역할 형식에 감사자도 포함한다. 화면을 여는 권한과 새 grant를 먼저 추가하는 순서는 유지된다.	유지
+permission-screens	107	공간의 구성원 탭은 아래로 내려가는 내장 역할 grant를 구성원으로 보인다	증분 반영 확인	MembersPanel.tsx::memberRole — 공간 구성원 역할은 SPACE_ROLES로 좁혀 감사자 등 다른 내장 역할을 분리한다.	증분 반영 확인
+permissions	13	내장 역할은 admin·operator·viewer 셋이다	증분 반영 확인	authz.rs::builtin_privileges — 내장 감사자는 viewer에 audit.read를 더한다. 기존 역할 수와 권한 수를 개정했다.	증분 반영 확인
+permissions	30	역할은 로그인한 누구나 본다	증분 반영 확인	permissions.rs::list_access_roles · permissions.rs::get_access_role · permissions.rs::delegation_cannot_escalate — 이전 사용자 정의 auditor가 있으면 내장 역할은 숨긴다. 실제 내장 역할만 이름으로 편집·삭제를 차단한다.	증분 반영 확인
+permissions	45	역할은 클러스터 관리자만 쓴다	증분 반영 확인	permissions.rs::update_access_role · permissions.rs::delete_access_role · authz_routes.rs::ROUTES · permissions.rs::delegation_cannot_escalate — 이전 사용자 정의 auditor가 있으면 내장 역할은 숨긴다. 실제 내장 역할만 이름으로 편집·삭제를 차단한다.	증분 반영 확인
+permissions	55	모든 노드가 `folders`를 알려야 역할을 쓰고 grant를 준다	유지	permissions.rs::update_access_role · permissions.rs::create_grant — 감사자 판별을 보강했다. 전체 노드의 folders 지원 조건도 그대로 필요하다.	유지
+permissions	71	기능이 딸린 권한은 모든 노드가 그 기능을 알릴 때만 역할에 넣는다	증분 반영 확인	permissions.rs::check_privilege_features — audit.read에 audit-hardening, vm.container에 containers 기능 검사가 추가됐다.	증분 반영 확인
+permissions	87	역할 이름은 리소스 이름 꼴이고 내장 역할의 이름이 아니다	증분 반영 확인	authz.rs::role_names_are_reserved — 예약 이름 시험에 auditor를 더했다. 이름 규칙에 새 내장 역할도 들어갔다.	증분 반영 확인
+permissions	119	내장 역할은 바꾸거나 지울 수 없다	증분 반영 확인	permissions.rs::builtin_named · permissions.rs::delegation_cannot_escalate — 이전 사용자 정의 auditor가 있으면 내장 역할은 숨긴다. 실제 내장 역할만 이름으로 편집·삭제를 차단한다.	증분 반영 확인
+permissions	128	역할을 바꾸면 그 역할의 모든 grant가 바뀐다	유지	permissions.rs::update_access_role — 기존 사용자 정의 auditor를 실제 내장 역할과 구분한다. 역할 변경의 grant 반영과 사용 중 삭제 제한은 같다.	유지
+permissions	146	grant가 쓰는 역할은 지울 수 없다	유지	permissions.rs::delete_access_role · permissions.rs::delegation_cannot_escalate — 기존 사용자 정의 auditor를 실제 내장 역할과 구분한다. 역할 변경의 grant 반영과 사용 중 삭제 제한은 같다.	유지
+permissions	156	grant는 주체와 역할과 대상 하나씩이고 기본으로 아래로 내려간다	증분 반영 확인	permissions.rs::create_grant — 내장 감사자를 주려면 check_auditor가 기능과 기존 사용자 정의 역할 충돌을 먼저 확인한다.	증분 반영 확인
+permissions	177	없는 주체와 역할은 400이고 없거나 볼 수 없는 대상은 404다	유지	permissions.rs::delegation_cannot_escalate — 위임 권한 상승 방지 시험에 감사자를 추가했다. 주체·대상 확인과 루트 권한 및 위임 범위 제한은 같다.	유지
+permissions	192	루트 grant는 `cluster.admin`이, 그 밖은 대상의 `permission.modify`가 있어야 준다	유지	permissions.rs::delegation_cannot_escalate — 위임 권한 상승 방지 시험에 감사자를 추가했다. 주체·대상 확인과 루트 권한 및 위임 범위 제한은 같다.	유지
+permissions	209	grant가 닿는 모든 곳에서 자기가 가진 권한만 준다	유지	permissions.rs::delegation_cannot_escalate — 위임 권한 상승 방지 시험에 감사자를 추가했다. 주체·대상 확인과 루트 권한 및 위임 범위 제한은 같다.	유지
+permissions	241	미리 확인은 같은 검사를 하고 쓰지 않는다	유지	permissions.rs::create_grant — 감사자 부여 자격 검사는 추가됐다. 미리 확인의 무기록, 개수 상한 및 변경 감사는 유지된다.	유지
+permissions	256	grant는 클러스터에 10,000개까지다	유지	permissions.rs::create_grant — 감사자 부여 자격 검사는 추가됐다. 미리 확인의 무기록, 개수 상한 및 변경 감사는 유지된다.	유지
+permissions	363	역할과 grant를 바꾼 일은 감사에 남는다	유지	permissions.rs::create_grant — 감사자 부여 자격 검사는 추가됐다. 미리 확인의 무기록, 개수 상한 및 변경 감사는 유지된다.	유지
+permissions	432	CLI의 grant 명령은 이름과 경로를 id로 바꾼다	수정 권장	access.rs::role_ref · access.rs::grants_resolve_names — CLI는 auditor를 내장 이름으로 단정하지 않고 목록의 builtin 여부로 내장 역할 또는 사용자 정의 id를 보낸다. 충돌 사례를 추가한다.	검토 의견 반영
+permissions	468	선언형 문서와 Terraform의 grant는 내용 전체가 열쇠다	수정 권장	grant.rs::store — 선언형 grant에서 auditor 이름은 기존 사용자 정의 역할이 있으면 그 id를 쓴다. 이전 역할과의 충돌 예를 추가한다.	검토 의견 반영
+permissions	518	선언형 문서와 Terraform의 역할은 제자리에서 고친다	수정 권장	access_role.rs::precheck — 선언형 역할의 예약 이름 검증은 새로 만들 때만 한다. 기존 사용자 정의 auditor를 같은 이름으로 고치는 예를 추가한다.	검토 의견 반영
+remotes	13	원격은 루트의 권한으로 읽고 바꾼다	유지	authz_routes.rs::ROUTES — 경로 표에 개인 설정·신뢰·새 기능을 추가하고 감사 읽기 권한을 분리했다. 이 경로의 기존 권한은 바뀌지 않았다.	유지
+remotes	24	저장한 토큰과 CA는 응답과 watch로 나가지 않는다	증분 반영 확인	remotes.rs::RemoteView — 응답에 두 번째 지문과 고정 클러스터 신원을 조건부로 추가했다. 토큰 비밀과 인증서 본문은 제외한다.	증분 반영 확인
+remotes	38	주소·지문·토큰·이름은 정한 꼴이어야 한다	증분 반영 확인	remote.rs::RemoteSpec · remotes.rs::create_remote · remote.rs::validates_tokens — 다음 CA 지문도 정규화하고 등록할 때 두 지문과 원격의 고정 신원을 확인하는 조건을 더했다.	증분 반영 확인
+remotes	55	등록하기 전에 원격의 CA와 토큰을 확인한다	증분 반영 확인	remotes.rs::verify · remotes.rs::verify_now — 다음 CA 지문도 정규화하고 등록할 때 두 지문과 원격의 고정 신원을 확인하는 조건을 더했다.	증분 반영 확인
+remotes	77	옛 노드가 남아 있으면 원격을 바꾸지 않는다	증분 반영 확인	remotes.rs::update_remote — update_remote의 check_next_ca는 다음 CA 지문이 있으면 모든 노드의 ca-lock 지원을 요구한다. 다음 지문을 추가하는 혼합 판 사례가 있다.	증분 반영 확인
+remotes	112	지문 미리 보기는 저장하지 않고 받은 CA의 지문만 알린다	유지	remote_client.rs::fetch_ca — 현재·다음 CA를 fetch_cert로 읽도록 공통화했다. 미리 보기는 여전히 현재 CA를 읽어 저장 없이 지문만 돌려준다.	유지
+remotes	160	저장한 토큰은 연결 대상이 그대로일 때만 다시 쓴다	증분 반영 확인	remotes.rs::spec_of · remotes.rs::update_remote · remotes.rs::the_token_is_kept_only_for_the_same_url_and_ca — URL이 같고 바꾸는 지문이 이미 신뢰한 지문에 모두 포함될 때만 저장한 토큰을 재사용한다.	증분 반영 확인
+remotes	185	확인하는 사이의 상태 쓰기는 바꾸기를 막지 않는다	유지	remotes.rs::update_remote — 주소와 지문 쌍의 검증을 추가했다. 확인 중 상태 갱신을 허용하는 기존 리비전 재검사 조건은 같다.	유지
+remotes	234	원격의 상태는 바뀔 때만 적는다	유지	remotes.rs::a_lost_status_write_returns_the_stored_remote — 시험에서 원격 지문·신원 필드를 맞췄다. 상태 저장 충돌과 토큰 만료 경보의 기존 단언은 그대로다.	유지
+remotes	281	아이디와 암호로 원격에서 이 클러스터용 토큰을 받는다	증분 반영 확인	remote_login.rs::remote_token — 원격 토큰에 붙일 클러스터 식별자는 CA 교체 뒤에도 유지되는 cluster_identity에서 얻는다.	증분 반영 확인
+remotes	392	바뀌지 않는 토큰이 곧 끝나면 경보를 울린다	유지	alerts.rs::remote_tokens_and_reuse_raise_alerts — 시험에서 원격 지문·신원 필드를 맞췄다. 상태 저장 충돌과 토큰 만료 경보의 기존 단언은 그대로다.	유지
+remotes	439	CLI의 원격 관리 명령은 같은 API를 쓴다	증분 반영 확인	cli.rs::remote_set_body — CLI는 지정한 경우에만 다음 지문을 보낸다. 기본 지문을 유지할 때 생략과 빈 문자열의 구별이 명시돼 있다.	증분 반영 확인
+sdn-lockdown	13	새 SDN은 모든 노드가 `sdn-services`를 알면 잠근 채 세운다	유지	bootstrap.rs::write_new_cluster · bootstrap.rs::new_cluster_with_and_without_sdn — 새 클러스터의 CA 잠금 처리가 바뀌었다. 첫 SDN의 잠금 기본 조건과 무관하다.	유지
+sdn-lockdown	58	잠금은 `cluster.admin`이 준비된 SDN에서만 바꾼다	유지	authz_routes.rs::ROUTES — 경로 표에 개인 설정·신뢰·새 기능을 추가하고 감사 읽기 권한을 분리했다. 이 경로의 기존 권한은 바뀌지 않았다.	유지
+sdn-lockdown	171	잠긴 중앙의 SB는 역할 포트와 northd 포트를 나눈다	유지	sdn.rs::orbivisord_sets_up_ovn — OVN 시험에 인증서 고정과 자체 신뢰 상태를 추가했다. SB 역할, 허용 목록, 잠금 해제와 CLI 완료 확인 조건은 같다.	유지
+sdn-lockdown	263	허용 목록은 노드가 맡은 OVN 포트만 거른다	유지	sdn.rs::orbivisord_sets_up_ovn — OVN 시험에 인증서 고정과 자체 신뢰 상태를 추가했다. SB 역할, 허용 목록, 잠금 해제와 CLI 완료 확인 조건은 같다.	유지
+sdn-lockdown	455	끄면 역할 없는 모양으로 되돌리고 표를 지운다	유지	sdn.rs::orbivisord_sets_up_ovn — OVN 시험에 인증서 고정과 자체 신뢰 상태를 추가했다. SB 역할, 허용 목록, 잠금 해제와 CLI 완료 확인 조건은 같다.	유지
+sdn-lockdown	473	SDN 상태는 잠금을 켠 적이 있을 때만 잠금을 보인다	유지	checks.rs::write_status — 컨테이너와 실행 감시 상태 보고가 추가됐다. 잠금을 켠 적이 있는지에 따른 잠금 상태 조건은 유지된다.	유지
+sdn-lockdown	511	OVN 전용 CA는 모든 노드가 `ovn-ca`를 알 때 한 번 만든다	증분 반영 확인	cluster.rs::get_cluster — get_cluster는 표시 이름만 바뀌었다. ovn_pins_on과 ovn_ca_unused를 통해 핀 전환 및 전용 CA 제거 조건을 별도 확인했다.	증분 반영 확인
+sdn-lockdown	528	OVN 인증서는 상대가 믿는다고 알린 뒤에만 다음 단계로 옮긴다	증분 반영 확인	sdn.rs::ovn_tls_plan · sdn.rs::ensure_ovn_tls · mod.rs::client_tls · sdn.rs::ovn_tls_moves_to_the_ovn_ca_without_a_gap · sdn.rs::the_ovn_tls_moves_to_the_ovn_ca — 처음 인증서를 고정하려면 모든 노드가 ovn-pins를 지원하고 업그레이드가 없어야 한다. 시작 뒤에는 유지하고 신뢰 전환을 확인한다.	증분 반영 확인
+sdn-lockdown	570	맞지 않거나 곧 끝나는 OVN 인증서는 새 키로 다시 받는다	증분 반영 확인	sdn.rs::ensure_ovn_tls — 기존 인증서와 새 인증서를 함께 보며 신뢰한 지문을 기준으로 갱신한다. 교체 중 두 인증서의 확인 조건이 추가됐다.	증분 반영 확인
+sdn-lockdown	612	옛 판이 둔 노드 신원 키 사본을 지운다	유지	sdn.rs::tick · sdn.rs::remove_node_key_copy · sdn.rs::ensure_ovn_tls — OVN TLS 변경을 잠금으로 직렬화한다. 이전 노드 신원 키 사본을 치우는 동작은 유지한다.	유지
+sdn-lockdown	629	`sdn lockdown`은 끝날 때까지 기다리고 미리 보기를 글로 보인다	유지	sdn.rs::orbivisord_sets_up_ovn — OVN 시험에 인증서 고정과 자체 신뢰 상태를 추가했다. SB 역할, 허용 목록, 잠금 해제와 CLI 완료 확인 조건은 같다.	유지
+security-baseline	13	점검은 부를 때마다 지금 상태로 셈해 정해진 차례로 답한다	증분 반영 확인	security_baseline.rs::get_security_baseline · baseline.rs::evaluate · baseline.rs::vm_checks_and_templates — 봉인 키 및 컨테이너 관련 항목을 추가하고 현재 상태로 계산한다.	증분 반영 확인
+security-baseline	43	부른 주체가 볼 수 있는 대상만 담는다	유지	security_baseline.rs::get_security_baseline · mod.rs::allows · authz_routes.rs::ROUTES — 조회할 수 있는 VM을 대상으로 컨테이너 여부도 확인한다. 감사 권한 예외는 대상 가시성을 완화하지 않는다.	유지
+security-baseline	97	항목마다 무게가 정해져 있고 가벼운 항목의 실패는 경고다	증분 반영 확인	baseline.rs::CHECKS · baseline.rs::evaluate · baseline.rs::the_table_has_unique_ids_and_the_designed_weights — 점검표에 네 항목을 더해 37개가 됐다. 고유 이름과 가중치 검사를 함께 갱신했다.	증분 반영 확인
+security-baseline	119	노드가 알리지 않은 값은 실패가 아니라 모름이다	증분 반영 확인	baseline.rs::node_check · baseline.rs::evaluate · baseline.rs::a_node_without_facts_is_unknown — 공유 커널 컨테이너가 없고 격리 보고가 없으면 container-node와 에뮬레이션 항목은 통과한다. 기존 미보고 항목은 모름을 유지한다.	증분 반영 확인
+security-baseline	145	클러스터 설정 항목은 보호 장치가 켜져 있는지 본다	증분 반영 확인	baseline.rs::cluster_check · baseline.rs::cluster_checks — stored-secrets에서 CA 평문 키 부재와 현재 봉인 키 및 미봉인 데이터 유무를 확인한다.	증분 반영 확인
+security-baseline	173	오래 살거나 약한 자격이 남아 있으면 경고한다	유지	baseline.rs::cluster_check · security_baseline.rs::get_security_baseline · baseline.rs::cluster_checks · baseline.rs::legacy_pdus_warn · pdu.rs::the_registry_hides_secrets_and_is_admin_only — 봉인 및 컨테이너 항목 추가와 별개로 기존 자격·노드 보안 사실의 판정식은 그대로다.	유지
+security-baseline	204	잠금과 SSH 항목은 잠금 결과를 sshd 설정보다 먼저 본다	유지	baseline.rs::node_check — 봉인 및 컨테이너 항목 추가와 별개로 기존 자격·노드 보안 사실의 판정식은 그대로다.	유지
+security-baseline	238	QEMU 격리 항목은 노드가 알린 격리 상태로 판단한다	유지	baseline.rs::node_check — 봉인 및 컨테이너 항목 추가와 별개로 기존 자격·노드 보안 사실의 판정식은 그대로다.	유지
+security-baseline	277	호스트 항목은 노드 OS의 보안 설정과 밀린 업데이트를 본다	유지	baseline.rs::node_check · config.rs::UpdatesSection · bootstrap.rs::record_node — 봉인 및 컨테이너 항목 추가와 별개로 기존 자격·노드 보안 사실의 판정식은 그대로다.	유지
+security-baseline	311	부팅 무결성 항목은 커널 사실과 신뢰 판정을 본다	유지	baseline.rs::node_check · host_trust.rs::the_baseline_shows_the_trust_verdict — 봉인 및 컨테이너 항목 추가와 별개로 기존 자격·노드 보안 사실의 판정식은 그대로다.	유지
+security-baseline	346	VM 항목은 VM 스펙의 보안 칸을 본다	증분 반영 확인	baseline.rs::vm_check · baseline.rs::vm_checks_and_templates — 컨테이너는 중첩 허용 여부만 VM 항목에서 평가한다. 일반 VM의 보안 및 기밀 컴퓨팅 판정은 같다.	증분 반영 확인
+security-baseline	375	기밀 컴퓨팅 항목은 기밀 VM을 켤 준비가 된 노드를 본다	증분 반영 확인	baseline.rs::node_check · baseline.rs::vm_check · baseline.rs::cvm_support_item · baseline.rs::cvm_firmware_same_item · baseline.rs::confidential_vm_items — 컨테이너는 중첩 허용 여부만 VM 항목에서 평가한다. 일반 VM의 보안 및 기밀 컴퓨팅 판정은 같다.	증분 반영 확인
+security-baseline	600	실패와 경고 칩은 고치는 법과 갈 곳을 연다	증분 반영 확인	SecurityPage.tsx::FixAction — 중첩 허용 경고를 해당 VM으로 연결하는 분기가 더해졌다.	증분 반영 확인
+state-backup	12	상태 백업 API는 루트의 `cluster.admin`만 부른다	유지	authz.rs::is_account_kind — 계정 설정·인증서 요청 등의 리소스 종류가 늘었다. 백업 접근 권한과 복구 키를 보이는 범위는 유지된다.	유지
+state-backup	22	설정은 저장소·일정·보관 개수를 검사하고 두지 않은 값은 기본값이다	유지	state_backup.rs::key_never_in_get_and_rotation_changes_the_fingerprint — 시험이 비동기 감사 기록을 기다리도록 바뀌었다. 설정·실행 조건과 키 비공개 단언은 같다.	유지
+state-backup	49	복구 키는 키를 만들 때 한 번만 보인다	유지	resource.rs::Kind · state_backup.rs::key_never_in_get_and_rotation_changes_the_fingerprint — 계정 설정·인증서 요청 등의 리소스 종류가 늘었다. 백업 접근 권한과 복구 키를 보이는 범위는 유지된다.	유지
+state-backup	111	지금 백업은 키·저장소·쓸 수 있는 노드가 있고 도는 것이 없을 때만 받는다	유지	state_backup.rs::audit_on_set_run_download — 시험이 비동기 감사 기록을 기다리도록 바뀌었다. 설정·실행 조건과 키 비공개 단언은 같다.	유지
+state-backup	134	백업은 상태 전체를 봉인해 있던 파일을 덮지 않는 이름으로 쓴다	증분 반영 확인	state_backup.rs::write_backup · state_file.rs::encode — 봉인된 클러스터는 형식 2에 현재 키와 보유 중인 이전·다음 키를 함께 넣는다. 형식 1과 새 파일만 쓰는 조건도 유지한다.	증분 반영 확인
+state-backup	178	실패한 백업은 까닭을 남기고 있던 파일을 지우지 않는다	유지	state_backup.rs::run_task · state_backup.rs::write_backup — 백업 성공 후 담은 키를 기록한다. 실패 원인 기록과 기존 백업 파일의 보존은 유지한다.	유지
+state-backup	271	내려받기는 암호화된 파일을 그대로 주고 감사에 남긴다	수정 권장	audit.rs::layer · state_backup.rs::audit_on_set_run_download — 감사 생략 경로에 개인 설정 변경이 추가됐다. 별도로 authz_routes.rs::refuse_unaudited는 감사 쓰기 실패 중 block이면 해당 GET을 503 audit_unavailable로 차단하고 대기열에도 남기지 않는다. audit-policy 예외를 연결한다.	검토 의견 반영
+tasks	13	Task는 맡은 노드가 정해진 대기 상태로 만든다	유지	tasks.rs::create_task_with_id — 작업별 선행 기능 검사를 보강했다. 허용되면 노드를 정해 대기 상태로 쓰는 동작은 같다.	유지
+tasks	64	모르는 노드가 있는 종류의 Task는 만들지 않는다	수정 권장	tasks.rs::create_task_with_id — 새 필드와 종류에 clone-snapshot, clone-many, update-bundles, guest-tools-inject, containers 검사가 추가됐다. 혼합 판 예에 포함한다.	검토 의견 반영
+tasks	99	Task를 읽을 권한은 대상을 따른다	수정 권장	owners.rs::task — container-create는 VM이 없으면 초안의 폴더, 있으면 실제 VM 권한을 따른다. vm-template-tools도 VM 작업 목록에 포함한다.	검토 의견 반영
+tasks	137	Task의 답은 비밀을 가린다	수정 권장	volumes.rs::public_task — container-create 초안의 url·checksum_url과 cloud_init 비밀 가림을 반환 시나리오에 추가한다.	검토 의견 반영
+tasks	154	실행기는 자기 노드의 Task만 실행한다	유지	tasks.rs::run — 남은 임시 스냅샷의 후속 정리 호출이 늘었다. 실행할 작업을 맡은 노드 기준으로 고르는 조건은 같다.	유지
+tasks	211	같은 대상의 Task는 맡은 노드에서 차례로 돈다	유지	tasks.rs::queue · tasks.rs::start — VmTemplateTools를 VM 작업 줄에 추가했다. 장치를 다루는 작업이 VM을 기준으로 직렬화된다는 일반 규칙에 들어간다.	유지
+tasks	251	Task의 기본 제한 시간은 600초다	유지	tasks.rs::TaskRunnerConfig · tasks.rs::execute · clones.rs::timed_out_clone_removes_the_volumes_it_made — 종류별 시간 제한 예외를 추가하되 기본 제한은 600초 그대로다.	유지
+tasks	269	크기나 단계마다 한도가 따로 있는 종류에는 제한 시간을 두지 않는다	수정 권장	tasks.rs::execute — 600초에서 빠지는 새 종류 중 자동 스냅샷 외 needs_clone_many도 별도 예외다. 여러 대 복제만 하는 경로를 보강한다.	검토 의견 반영
+tasks	290	재시작으로 끊긴 Task는 이어 하는 종류만 잇는다	수정 권장	tasks.rs::start — node-package-install과 node-update-prepare도 데몬 재시작 후 중단으로 실패시키지 않고 이어 본다.	검토 의견 반영
+tasks	330	오프라인 노드의 시작하지 않은 Task는 유예 뒤 실패한다	유지	janitor.rs::decide — janitor의 left_snapshot 예외는 임시 스냅샷 판정이다. 오프라인·제거된 노드의 작업 종료 규칙은 그대로다.	유지
+tasks	353	제거된 노드의 끝나지 않은 Task는 바로 실패한다	유지	janitor.rs::decide — janitor의 left_snapshot 예외는 임시 스냅샷 판정이다. 오프라인·제거된 노드의 작업 종료 규칙은 그대로다.	유지
+templates-clones	13	꺼지고 딸린 것이 없는 VM만 템플릿으로 바꾼다	증분 반영 확인	vms.rs::convert_template · vms.rs::write_spec · templates_api.rs::busy_vms_are_not_converted_and_templates_are_not_reverted — 컨테이너 변환 거절과 guest_tools를 선택하면 설치 후 템플릿이 되는 작업을 추가했다.	증분 반영 확인
+templates-clones	58	템플릿의 디스크 목록과 표시는 `PUT`으로 바뀌지 않는다	유지	vms.rs::update_vm · vms.rs::write_spec — 컨테이너 권한과 루트 표시를 확인한다. 템플릿의 디스크 목록과 표시를 PUT으로 바꿀 수 없다는 조건은 같다.	유지
+templates-clones	89	연결 복제가 남은 템플릿은 되돌리지 않는다	유지	snapshots.rs::check_no_untemplate_task — 설치 작업 확인을 별도 함수로 분리했다. 기존 되돌리기 작업을 확인하고 남은 연결 복제를 거절하는 조건은 같다.	유지
+templates-clones	141	되돌리기와 배포가 엇갈리면 나중에 쓴 쪽이 물러난다	유지	clone.rs::clone — 여러 대 복제와 스냅샷 원본 분기를 추가했다. 연결할 때 템플릿 표시를 다시 검사하는 절차는 유지된다.	유지
+templates-clones	187	새 기능을 쓰는 요청은 모든 노드가 알 때만 받는다	증분 반영 확인	snapshots.rs::clone_vm · vms.rs::convert_template — 검사는 plan_clone으로 옮겼다. 여러 대 복제·임시 스냅샷·도구 설치의 기능 확인을 추가했다.	증분 반영 확인
+templates-clones	212	복제의 원본은 꺼진 VM의 지금 상태이거나 준비된 스냅샷이다	증분 반영 확인	snapshots.rs::clone_vm · clone.rs::clone · clones.rs::clone_records_a_task_on_the_source_vm — 스냅샷을 지정하지 않으면 임시 스냅샷에서 복제하고 불가능할 때만 꺼진 VM의 현 상태를 쓴다. 원본 선택 요구사항과 근거를 개정했다.	증분 반영 확인
+templates-clones	246	원본의 복제 권한과 새 VM을 둘 곳의 권한을 함께 본다	수정 권장	snapshots.rs::clone_vm · nic_allowed_addresses.rs::setting_allowed_addresses_needs_network_config — plan_clone에서 check_auto_snapshot은 울타리 안의 원본만 다룬다. 켜져 있으면 거절되고 꺼진 VM은 임시 스냅샷 대신 현재 디스크로 복제하는 분기와 권한 차이를 확인한다.	검토 의견 반영
+templates-clones	287	새 VM은 확인한 폴더에 들고 그 할당량을 쓴다	증분 반영 확인	snapshots.rs::clone_vm · quotas.rs::clone_and_restore_are_checked_before_the_task — 폴더 할당량 검사를 plan_clone으로 옮겨 한 요청의 여러 대 사용량을 합산한다.	증분 반영 확인
+templates-clones	304	원본이 가리키는 것이 모두 있어야 복제한다	유지	snapshots.rs::clone_vm · clone.rs::clone — 원본 볼륨·풀을 검사하는 위치는 plan_clone으로 옮겼고 누락된 자원을 거절하는 동작은 유지된다.	유지
+templates-clones	326	연결 복제는 템플릿의 디스크와 같은 풀에만 만든다	유지	clone.rs::unlinkable · clone.rs::clone · snapshots.rs::clone_vm — 같은 풀 여부를 먼저 보고 루트 볼륨이면 연결 형식이 raw인지도 본다. 다른 풀에는 연결할 수 없다는 규칙은 유지된다.	유지
+templates-clones	354	연결 복제는 기반을 먼저 기록하고 데이터를 함께 쓴다	유지	clone.rs::clone — 여러 대 복제의 경고를 모은다. 연결 기반을 먼저 기록하는 순서는 같다.	유지
+templates-clones	398	배포가 바꾸는 값은 요청 때 원본에 적용해 검사한다	유지	snapshots.rs::clone_vm · volumes.rs::public_task — plan_clone에서 원본에 overrides를 적용한다. public_task에 컨테이너 초안 가림이 추가됐으나 일반 배포 값과 비밀 가림은 그대로다.	유지
+templates-clones	454	새 VM은 정체와 배치를 새로 받는다	증분 반영 확인	clone.rs::clone · clone.rs::create_vm · clones.rs::clone_copies_disks_into_a_new_stopped_vm · clones.rs::a_clone_keeps_the_cdroms_and_cloud_init — MAC과 SDN은 새로 받는다. 컨테이너는 네트워크의 원본 주소를 그대로 쓰지 않고 현 격리를 유지하는 조건을 추가했다.	증분 반영 확인
+templates-clones	503	UEFI 변수는 복사하고 TPM은 새로 준다	유지	clone.rs::clone · clones.rs::clone_copies_disks_into_a_new_stopped_vm — 임시 스냅샷에는 TPM 상태가 없어 원본의 tpm_sha256도 확인한다. 원본에 TPM 상태가 있으면 새 TPM 경고를 남기는 규칙은 유지한다.	유지
+templates-clones	519	원본과 겹치는 cloud-init 주소와 이름을 경고한다	수정 권장	clones.rs::a_clone_keeps_the_cdroms_and_cloud_init — 시험이 새 경고와 DHCP를 단언한다. clone.rs::automatic_addresses는 원본 IPv4·IPv6 고정 주소를 DHCP·SLAAC로 바꾼다. 새 networks를 주면 보존한다. 한 대는 남은 원본 호스트 이름만 경고하며 여러 대는 이름을 지워 각자 VM 이름을 쓴다.	검토 의견 반영
+templates-clones	534	켜라고 한 새 VM은 놓을 노드가 있을 때만 켠다	유지	clone.rs::clone — 여러 대 복제 시 각 복제 결과와 경고를 모은다. 배치가 안 될 때 꺼진 채 두는 동작과 암호화 디스크 처리 조건은 유지된다.	유지
+templates-clones	550	암호화 디스크의 복제본도 암호화한다	유지	clone.rs::clone — 여러 대 복제 시 각 복제 결과와 경고를 모은다. 배치가 안 될 때 꺼진 채 두는 동작과 암호화 디스크 처리 조건은 유지된다.	유지
+templates-clones	573	실패한 복제는 만든 것을 지운다	수정 권장	tasks.rs::cleanup · clone.rs::clone · clones.rs::failed_copy_removes_the_volumes_already_made · clones.rs::timed_out_clone_removes_the_volumes_it_made — 여러 대 실패 시 성공분 보존은 개정됐다. 임시 스냅샷 삭제 실패는 경고이며 clone_snapshot.rs::settle_every가 보류 해제 후 남은 스냅샷 정리를 재시도한다는 예외를 보강한다.	검토 의견 반영
+templates-clones	593	복제하는 동안 원본을 바꾸지 않는다	유지	tasks.rs::queue — VmTemplateTools도 VM 줄을 쓰도록 추가했다. 복제와 원본 변경을 같은 줄에서 처리하는 동작은 같다.	유지
+templates-clones	609	복제에 레이블과 설명을 붙인다	유지	snapshots.rs::clone_vm — 레이블과 설명 준비는 plan_clone으로 옮겼다. 기존 단일 복제의 표시 값 처리는 같다.	유지
+templates-clones	660	평탄화는 기반과 떼고 기록을 지운다	유지	tasks.rs::execute — 업데이트·템플릿 도구·컨테이너 등 새 작업의 시간 제한 처리를 추가했다. 이 작업의 실행 결과는 그대로다.	유지
+templates-clones	747	웹 화면은 할 수 없는 템플릿 동작과 평탄화를 까닭과 함께 막는다	증분 반영 확인	templates.ts::convertReason — convertReason이 컨테이너 템플릿 변환을 막는다. API와 같은 제한이다.	증분 반영 확인
+templates-clones	784	웹의 복제 카드는 원본과 풀을 자동으로 고른다	증분 반영 확인	CloneCard.tsx::CloneCard — 현재 상태를 기본으로 하고 사라진 스냅샷은 거절한다. 여러 대 이름을 name과 more로 나눠 한 번에 전송하는 예가 추가됐다.	증분 반영 확인
+users	13	사용자 목록과 만들기와 지우기는 관리 권한이 있어야 한다	유지	authz_routes.rs::ROUTES — 경로 표에 개인 설정·신뢰·새 기능을 추가하고 감사 읽기 권한을 분리했다. 이 경로의 기존 권한은 바뀌지 않았다.	유지
+users	27	사용자 응답은 비밀번호 자료를 담지 않는다	유지	login_policy.rs::failed_logins_lock_the_account_until_unlocked — 시험에서 감사 기록 완료를 기다린다. 응답에 비밀번호 자료를 주지 않는 단언은 바뀌지 않았다.	유지
+users	56	로컬 사용자 이름은 리소스 이름 규칙을 따르고 바뀌지 않는다	유지	users.rs::create_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	81	이미 있는 이름으로는 만들지 못한다	유지	users.rs::create_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	91	사용자는 전역 역할 하나를 갖는다	증분 반영 확인	auth.rs::Role — 사용자의 전역 역할로 감사자가 추가됐다. 한 사용자에게 역할 하나를 두는 구조는 같다.	증분 반영 확인
+users	105	역할 none은 모든 노드가 폴더 기능을 알 때만 준다	유지	users.rs::create_user · users.rs::update_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	121	비밀번호는 정책을 지난 것만 해시로 저장한다	유지	users.rs::create_user · users.rs::update_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	142	관리 권한이 없으면 자기 계정만 고치고 남이 있는지 알 수 없다	유지	users.rs::update_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	163	역할은 관리 권한이 있어야 바꾼다	유지	users.rs::update_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	173	자기 비밀번호는 현재 비밀번호를 대야 바꾼다	유지	users.rs::update_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	192	현재 비밀번호 확인은 로그인과 같은 시도 제한을 받는다	유지	users.rs::update_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	210	관리자는 남의 비밀번호를 현재 비밀번호 없이 정한다	유지	users.rs::update_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	219	관리자가 다시 정한 비밀번호는 기본으로 다음 로그인에 바꾸게 한다	유지	users.rs::update_user · users.rs::create_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	256	비밀번호를 바꾸면 모든 노드에서 그 사용자의 세션이 끝난다	유지	users.rs::update_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	278	역할을 바꿔도 세션은 남고 다음 요청부터 새 역할이다	유지	users.rs::update_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	288	외부 사용자는 비밀번호를 바꿀 수 없고 역할만 바꿀 수 있다	유지	users.rs::update_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	303	마지막 관리자는 역할을 내려놓을 수 없다	유지	users.rs::update_user — 감사자 역할을 지정할 때만 추가 검사를 한다. 기존 이름·권한·비밀번호·세션 및 마지막 관리자와 리비전 보호 조건은 유지한다.	유지
+users	320	자기 계정은 지울 수 없다	유지	users.rs::delete_user — 삭제가 성공한 뒤 개인 설정을 정리한다. 자기 삭제를 막는 검사는 그대로다.	유지
+users	329	사용자를 지우면 딸린 자격과 권한 자리도 지운다	증분 반영 확인	users.rs::delete_user — 사용자를 지운 뒤 개인 설정도 지우며 정리 실패는 경고로 남긴다. 남은 설정은 후속 정리 대상이다.	증분 반영 확인
+users	364	그사이 바뀐 사용자를 옛 값으로 덮지 않는다	유지	users.rs::update_user · cluster.rs::update_spec — 감사자 역할 검사와 update_spec의 봉인 처리는 추가됐지만 기존 리비전 충돌 방지는 그대로다.	유지
+users	390	CLI는 자기 비밀번호를 바꿀 때만 현재 비밀번호를 받는다	유지	cli.rs::run_cli — run_cli에 감사 기록 검증 옵션 처리가 추가됐다. 로그인 저장·사용자 명령의 인자 및 호출 조건은 유지된다.	유지
+users	406	CLI의 사용자 명령은 이름을 그대로 서버에 전한다	유지	cli.rs::run_cli — run_cli에 감사 기록 검증 옵션 처리가 추가됐다. 로그인 저장·사용자 명령의 인자 및 호출 조건은 유지된다.	유지
+vm-config	69	만들기는 폴더의 vm.create와 붙이는 자원의 권한이 필요하다	증분 반영 확인	vms.rs::create_vm — 기존 루트로 일반 격리 컨테이너를 만들 때 vm.container를 요구한다. 강한 격리의 예외도 명시돼 있다.	증분 반영 확인
+vm-config	156	NIC의 MAC은 서버가 채우고 겹치지 않는다	유지	vms.rs::prepare_with — 배치 예정 자원 및 컨테이너 검사를 추가했다. MAC의 중복 검출·자동 채움은 똑같이 적용된다.	유지
+vm-config	171	디스크와 네트워크는 있는 것만 붙인다	수정 권장	vms.rs::prepare_with — prepare_with가 디스크 준비 중 check_not_injecting을 호출한다. 다운로드 후 에이전트를 설치 중인 볼륨이면 409 volume_in_use와 작업 id를 돌려준다.	검토 의견 반영
+vm-config	203	지정한 노드는 VM을 둘 수 있어야 한다	유지	vms.rs::prepare_with — 노드 선정에 컨테이너 지원 검사가 추가됐다. 켤 수 있는 노드를 고르며 이름을 볼 수 없을 때 상세 이유를 숨기는 원칙은 유지한다.	유지
+vm-config	220	켜진 채 만들면 노드를 고른다	유지	vms.rs::prepare_with · vms.rs::hide_node_reasons — 노드 선정에 컨테이너 지원 검사가 추가됐다. 켤 수 있는 노드를 고르며 이름을 볼 수 없을 때 상세 이유를 숨기는 원칙은 유지한다.	유지
+vm-config	241	guest_os는 Arm용 Windows의 장치를 정한다	유지	vms.rs::write_spec — write_spec에 컨테이너 루트 표시를 추가했다. 일반 VM의 리비전·노드 이동 제한·하드웨어 적용 및 전원 저장 절차는 유지된다.	유지
+vm-config	263	바꾸기는 스펙과 레이블을 통째로 바꾼다	증분 반영 확인	vms.rs::update_vm · authz_routes.rs::ROUTES — update_vm의 컨테이너 권한 확인과 종류 전환 거절을 추가했다. 전체 스펙과 레이블 교체 방식은 같다.	증분 반영 확인
+vm-config	278	폴더·이전 출처·템플릿 표시는 바꾸기로 바뀌지 않는다	유지	vms.rs::update_vm — 새 격리 권한 확인은 기존 폴더·원본 정보·템플릿 표시 보존에 영향을 주지 않는다.	유지
+vm-config	306	바꾸기는 읽은 뒤의 변경을 덮어쓰지 않는다	유지	vms.rs::write_spec — write_spec에 컨테이너 루트 표시를 추가했다. 일반 VM의 리비전·노드 이동 제한·하드웨어 적용 및 전원 저장 절차는 유지된다.	유지
+vm-config	356	켜진 VM의 노드는 바꾸기로 옮기지 않는다	유지	vms.rs::write_spec — write_spec에 컨테이너 루트 표시를 추가했다. 일반 VM의 리비전·노드 이동 제한·하드웨어 적용 및 전원 저장 절차는 유지된다.	유지
+vm-config	372	켜진 VM의 하드웨어 변경은 Task로 적용한다	유지	vms.rs::write_spec — write_spec에 컨테이너 루트 표시를 추가했다. 일반 VM의 리비전·노드 이동 제한·하드웨어 적용 및 전원 저장 절차는 유지된다.	유지
+vm-config	395	바꾸기의 power는 전원 Task 없이 저장한다	유지	vms.rs::update_vm · vms.rs::write_spec · vms.rs::prepare_with — write_spec에 컨테이너 루트 표시를 추가했다. 일반 VM의 리비전·노드 이동 제한·하드웨어 적용 및 전원 저장 절차는 유지된다.	유지
+vm-config	436	꺼지고 스냅샷이 없는 VM만 지운다	유지	authz_routes.rs::ROUTES — 경로 표에 개인 설정·신뢰·새 기능을 추가하고 감사 읽기 권한을 분리했다. 이 경로의 기존 권한은 바뀌지 않았다.	유지
+vm-config	550	CLI의 vm set은 준 값만 바꾼다	증분 반영 확인	cli.rs::vm_set_spec — CLI의 isolation 지정 시 container를 새 값으로 쓰고 nesting을 빼는 조건을 보강했다.	증분 반영 확인
+vm-config	654	웹 편집은 바뀐 것과 적용 시점을 보인다	유지	VmFormPage.tsx::VmForm · useVmEdit.tsx::useVmEdit · submit.ts::updateVm · HardwareSheet.tsx::HardwareSheet — 컨테이너에 맞는 단계와 예약·실행 중 안내를 별도로 선택한다. 편집한 스펙의 전송과 적용 시점 표시는 유지한다.	유지
+vm-console	13	콘솔은 VM의 VNC 바이트를 WebSocket으로 잇는다	증분 반영 확인	console.rs::console — 일반 VM에 VNC가 적용된다고 한정했다. 컨테이너의 터미널 메시지는 별도 요구사항에서 다룬다.	증분 반영 확인
+vm-console	36	화면은 노드 안의 유닉스 소켓으로만 낸다	수정 권장	paths.rs::RuntimePaths · cmdline.rs::build · qemu.rs::launch · qemu.rs::console_endpoint — 강한 격리의 직렬 소켓을 추가하고 console_endpoint가 VNC와 나눠 고른다. serial_console.rs의 소켓 단절 시 500ms 뒤 재접속을 별도로 명시한다.	검토 의견 반영
+vm-console	53	켜는 VM마다 콘솔이 쓸 화면과 입력 장치를 단다	유지	cmdline.rs::build — 커널 부팅의 직렬 콘솔 분기를 추가했다. 일반 VM의 VNC 장치 구성은 유지한다.	유지
+vm-console	75	콘솔은 API와 같은 인증을 쓴다	유지	authz_routes.rs::layer — 인증·권한 확인 뒤 감사 쓰기 실패 시 차단할 수 있는 검사를 추가했다. 인증 수단 자체는 바뀌지 않았다.	유지
+vm-console	96	콘솔은 그 VM의 vm.console 권한으로 연다	유지	authz_routes.rs::ROUTES · authz.rs::builtin_privileges — 경로 표에 개인 설정·신뢰·새 기능을 추가하고 감사 읽기 권한을 분리했다. 이 경로의 기존 권한은 바뀌지 않았다.	유지
+vm-console	118	돌지 않는 VM의 콘솔은 열지 않는다	유지	console.rs::console · qemu.rs::console_endpoint — console 변경은 프로토콜 설명이다. 콘솔 종류에 맞는 소켓을 고르고 기존 미실행·업그레이드 실패·노드 연결 실패 상태를 유지한다.	유지
+vm-console	140	WebSocket이 아닌 콘솔 요청은 400이다	유지	console.rs::console — console 변경은 프로토콜 설명이다. 콘솔 종류에 맞는 소켓을 고르고 기존 미실행·업그레이드 실패·노드 연결 실패 상태를 유지한다.	유지
+vm-console	183	VM의 노드에 닿지 못하면 502로 답한다	유지	console.rs::console — console 변경은 프로토콜 설명이다. 콘솔 종류에 맞는 소켓을 고르고 기존 미실행·업그레이드 실패·노드 연결 실패 상태를 유지한다.	유지
+vm-console	273	콘솔 열기는 성공·실패 모두 감사 로그에 남긴다	수정 권장	audit.rs::layer — 감사 생략 경로에 개인 설정 변경이 추가됐다. 별도로 authz_routes.rs::refuse_unaudited는 감사 쓰기 실패 중 block이면 해당 GET을 503 audit_unavailable로 차단하고 대기열에도 남기지 않는다. audit-policy 예외를 연결한다.	검토 의견 반영
+vm-console	298	CLI는 로컬 포트로 VNC 뷰어를 콘솔에 잇는다	유지	console.rs::open — 신뢰할 PEM의 인증서를 stack_from_pem으로 모두 추가한다. 로컬 포트와 클라이언트별 WebSocket 전달은 유지한다.	유지
+vm-console	340	웹은 vm.console이 있는 도는 VM에만 콘솔을 권한다	유지	actions.ts::availability — 웹의 availability는 공유 커널일 때 이동만 추가로 막는다. 콘솔·전원 메뉴의 권한 및 상태 조건은 유지된다.	유지
+vm-power	51	전원 동작을 부르려면 vm.power 권한이 있어야 한다	유지	authz_routes.rs::ROUTES — 경로 표에 개인 설정·신뢰·새 기능을 추가하고 감사 읽기 권한을 분리했다. 이 경로의 기존 권한은 바뀌지 않았다.	유지
+vm-power	115	켜기는 노드가 없는 VM에 노드를 정한다	유지	vms.rs::start_spec · vms.rs::no_node_error · vms.rs::hide_node_reasons — 설치 중 시작을 차단하고 컨테이너를 실행할 수 있는 노드인지 추가 검사한다. 배치·재배치와 이름 비공개 원칙은 유지된다.	유지
+vm-power	144	고정된 노드가 켤 수 없으면 꺼진 VM만 다른 노드에서 켠다	유지	vms.rs::start_spec · vms.rs::starts_on — 설치 중 시작을 차단하고 컨테이너를 실행할 수 있는 노드인지 추가 검사한다. 배치·재배치와 이름 비공개 원칙은 유지된다.	유지
+vm-power	207	미리 보기는 스펙과 Task를 쓰지 않는다	유지	ai_proposals.rs::the_two_dry_runs_check_without_writing — 시험에서 감사 기록 동기화를 추가했다. 미리 보기가 상태를 쓰지 않는다는 검증은 같다.	유지
+vm-power	291	노드는 자기에게 배정된 VM만 켜고 실제 상태를 적는다	유지	reconciler.rs::full_sync — 배정에서 빠진 실행 항목은 실제 종료를 확인한 뒤에만 내부 추적을 버린다. 새로 켤 때 자기 노드 배정을 확인하는 조건은 같다.	유지
+vm-power	313	끄기는 게스트에 종료를 요청하고 시간이 지나면 강제로 끈다	수정 권장	worker.rs::reconcile — 게스트 감시 분기 외에 일반 격리 container/driver.rs::stop은 이미 종료한 경우 성공하며 강제 종료 후 감시가 20초 내 끝나지 않으면 Timeout을 반환한다.	검토 의견 반영
+vm-power	380	QMP를 붙잡는 작업 중에는 끄기를 미룬다	유지	worker.rs::reconcile — 게스트 응답 정지와 HA 재기동 분기가 추가됐다. 기존 QMP 작업 중 대기와 일시적인 조건의 실패 처리 방식은 같다.	유지
+vm-power	456	다시 해도 같은 기동 오류는 곧바로 실패로 끝낸다	유지	error.rs::is_transient — GuestAgentBusy를 is_transient의 false 분기에 명시했다. 기존 반복 가능한 기동 오류 분류는 같다.	유지
+vm-power	472	기다리면 풀리는 까닭은 실패로 세지 않는다	유지	worker.rs::reconcile — 게스트 응답 정지와 HA 재기동 분기가 추가됐다. 기존 QMP 작업 중 대기와 일시적인 조건의 실패 처리 방식은 같다.	유지
+vm-power	495	orbivisord가 다시 시작해도 VM은 계속 돈다	증분 반영 확인	qemu.rs::attach · worker.rs::reconcile — 직렬 소켓이 있으면 다시 붙이며 일반 격리 컨테이너도 실행 서비스를 이어받는다. 데몬 부재 중의 정상 종료는 별도 규칙이 있다.	증분 반영 확인
+vm-power	581	실패한 VM은 경보 조건 vm_failed에 걸린다	유지	alert.rs::AlertCondition — 실행 파일·CA·감사 실패 등 경보 종류를 더했다. 기존 vm_failed 조건은 바뀌지 않았다.	유지
+vm-power	608	웹은 지금 할 수 있는 전원 동작만 연다	유지	actions.ts::availability — 웹의 availability는 공유 커널일 때 이동만 추가로 막는다. 콘솔·전원 메뉴의 권한 및 상태 조건은 유지된다.	유지
+vm-snapshots	36	찍기·되돌리기·지우기에는 VM의 `vm.snapshot` 권한이 있어야 한다	유지	authz_routes.rs::ROUTES · authz.rs::builtin_privileges — 경로 표에 개인 설정·신뢰·새 기능을 추가하고 감사 읽기 권한을 분리했다. 이 경로의 기존 권한은 바뀌지 않았다.	유지
+vm-snapshots	64	만들기는 만드는 중인 스냅샷을 먼저 남기고 Task로 한다	유지	snapshot.rs::create — snapshot::create가 TPM 저장 여부를 인자로 받는다. 일반 생성은 true이고 먼저 만드는 중 상태를 기록한다.	유지
+vm-snapshots	113	템플릿과 복제하는 VM은 찍지 않는다	유지	templates_api.rs::busy_vms_are_not_converted_and_templates_are_not_reverted — 시험의 VmClone에 auto_snapshot과 more 기본값을 붙였다. 템플릿·복제 중 VM의 기존 제한은 같다.	유지
+vm-snapshots	129	공유 디스크가 있는 VM은 찍지 않는다	유지	tasks.rs::check_shared_disks — 공유 디스크 제한 대상을 게스트 도구 설치까지 넓혔다. 스냅샷 금지는 기존대로다.	유지
+vm-snapshots	139	디스크는 모두 같은 방식의 스냅샷을 담을 수 있어야 한다	증분 반영 확인	snapshots.rs::check_disks — 컨테이너 루트를 찍을 수 없는 풀의 오류가 추가됐다. LVM-thin 또는 ZFS를 안내한다.	증분 반영 확인
+vm-snapshots	252	스냅샷 Task는 디스크를 쓸 노드에서 VM의 줄에 서서 돈다	유지	tasks.rs::queue — 게스트 도구 설치도 VM 줄을 쓴다. 스냅샷 작업의 담당 노드와 순서 조건은 그대로다.	유지
+vm-snapshots	277	블록 디스크를 쓰는 실행 중 VM은 잠깐 멈추고 찍는다	증분 반영 확인	snapshot.rs::take_tags — 실행 중 블록 디스크에서 동결과 일시정지 순서, 공유 커널의 파일 시스템 동결 및 실패 후 해제 조건을 명시했다.	증분 반영 확인
+vm-snapshots	306	메모리 없이 찍는 qcow2 스냅샷은 게스트 파일 시스템을 얼린다	수정 권장	snapshot.rs::take_tags · hypervisor.rs::warning · vtpm_tasks.rs::disk_snapshots_freeze_the_guest_and_warn_when_they_cannot — 일관성 기록으로 개정됐다. 사전 훅이 성공하고 post-thaw 훅만 실패하면 app을 유지하고 실패한 훅 이름을 경고로 남기는 분기를 보강한다.	검토 의견 반영
+vm-snapshots	325	실패한 만들기는 흔적을 지우고 끝났는지 모르는 것은 남긴다	유지	snapshot.rs::take_tags · tasks.rs::cleanup — 동결 해제와 경고 반환을 확장했다. 실패 확인과 결과 불명에 따라 흔적을 정리하는 기존 원칙은 같다.	유지
+vm-snapshots	346	주인 없는 스냅샷과 블록 태그는 뒤에서 치운다	수정 권장	tasks.rs::sweep_orphans · janitor.rs::decide — sweep_orphans와 janitor::decide가 left_snapshot으로 복제 중 임시 스냅샷을 보호한다. 복제 작업이 보유한 항목을 주인 없는 것으로 지우지 않는 경우를 추가한다.	검토 의견 반영
+vm-snapshots	385	되돌리기는 준비된 스냅샷과 쓸 수 있는 볼륨이 있어야 받는다	증분 반영 확인	snapshots.rs::revert_snapshot · vms.rs::prepare_with — 요청 검사와 되돌리기 기록 모두 스냅샷 때의 격리 대신 현재 container 값을 보존한다.	증분 반영 확인
+vm-snapshots	434	메모리 스냅샷은 찍을 때와 같은 장치에서만 되돌린다	유지	snapshots.rs::revert_snapshot · snapshots.rs::a_memory_snapshot_reverts_only_with_the_same_guest_watch · snapshots.rs::a_disk_only_snapshot_reverts_with_another_guest_watch — 현재 격리를 복원 대상에 반영한다. 일반 VM 메모리와 장치가 맞아야 하는 기존 검사는 유지한다.	유지
+vm-snapshots	478	되돌리기는 디스크·펌웨어·설정을 스냅샷 때로 돌리고 배치와 정책은 지금 것을 지킨다	증분 반영 확인	snapshot.rs::write_reverted_spec — 요청 검사와 되돌리기 기록 모두 스냅샷 때의 격리 대신 현재 container 값을 보존한다.	증분 반영 확인
+vm-snapshots	594	리더는 예약대로 찍고 보관 개수만 남긴다	증분 반영 확인	authz_routes.rs::ROUTES · schedule.rs::memory_only_when_asked_running_and_with_disks · schedule.rs::skips_without_schedule_or_with_unfinished_work — 예약 시험에서 컨테이너는 메모리를 포함하지 않는 조건을 추가했다. 리더 처리와 보관 수는 같다.	증분 반영 확인
+vm-snapshots	660	CLI로 스냅샷을 다루고 예약을 정한다	유지	cli.rs::parses_clone_and_schedule_commands — CLI 파싱 시험은 복제 수와 번호 옵션을 추가했다. 스냅샷과 예약 명령의 기존 인자는 유지된다.	유지
+volume-import	13	사전 확인과 올리기는 같은 확인을 쓴다	증분 반영 확인	volumes.rs::check_import_target_on — 사전 확인과 가져오기, URL 받기 모두 rootfs와 guest-rootfs를 400 rootfs_volume으로 거절한다.	증분 반영 확인
+volume-import	39	대상 풀의 할당 권한이 있어야 한다	유지	volumes.rs::check_import_target_on · volumes.rs::download_volume — 컨테이너 루트 직접 가져오기를 차단했다. 대상 풀 권한 및 ISO의 풀·형식 제한은 같다.	유지
+volume-import	76	ISO는 디렉터리·NFS 풀에 raw로만 둔다	유지	volumes.rs::check_import_target_on — 컨테이너 루트 직접 가져오기를 차단했다. 대상 풀 권한 및 ISO의 풀·형식 제한은 같다.	유지
+volume-import	97	받을 자리에 파일과 1 GiB가 남을 때만 받는다	증분 반영 확인	uploads.rs::create_upload — 새 풀의 첫 확인 전 pool_unavailable이면 100ms 간격으로 최대 10초까지 확인한다. 업로드 검사와 다운로드 노드 선정에 적용한다.	증분 반영 확인
+volume-import	136	조각 업로드는 먼저 열고 받을 자리를 정한다	증분 반영 확인	uploads.rs::create_upload — 새 풀의 첫 확인 전 pool_unavailable이면 100ms 간격으로 최대 10초까지 확인한다. 업로드 검사와 다운로드 노드 선정에 적용한다.	증분 반영 확인
+volume-import	271	다 받은 업로드만 끝내고 끝내지 못하면 받은 것을 남긴다	증분 반영 확인	uploads.rs::complete_upload — 새 풀의 첫 확인 전 pool_unavailable이면 100ms 간격으로 최대 10초까지 확인한다. 업로드 검사와 다운로드 노드 선정에 적용한다.	증분 반영 확인
+volume-import	299	끝낼 때 준 SHA-256이 다르면 업로드를 버린다	유지	uploads.rs::complete_upload — 첫 풀 확인을 기다린 뒤 검사를 다시 한다. SHA-256 불일치 시 처리 방식은 그대로다.	유지
+volume-import	315	24시간 동안 조각이 오지 않은 업로드는 버린다	유지	tasks.rs::sweep_orphans — 복제용 임시 스냅샷과 컨테이너 생성 파일을 구별해 정리한다. 기존 조각 만료와 실패한 가져오기 정리는 같다.	유지
+volume-import	410	끝나지 못한 가져오기는 볼륨과 파일을 남기지 않는다	유지	tasks.rs::cleanup · tasks.rs::sweep_orphans — 복제용 임시 스냅샷과 컨테이너 생성 파일을 구별해 정리한다. 기존 조각 만료와 실패한 가져오기 정리는 같다.	유지
+volume-import	453	URL 받기 요청은 만들기 전에 검사한다	증분 반영 확인	volumes.rs::download_volume — 사전 확인과 가져오기, URL 받기 모두 rootfs와 guest-rootfs를 400 rootfs_volume으로 거절한다.	증분 반영 확인
+volume-import	486	URL 받기는 풀을 쓸 수 있는 노드가 한다	증분 반영 확인	volumes.rs::start_download — 새 풀의 첫 확인 전 pool_unavailable이면 100ms 간격으로 최대 10초까지 확인한다. 업로드 검사와 다운로드 노드 선정에 적용한다.	증분 반영 확인
+volume-import	502	받은 파일을 준 체크섬과 맞춰 본다	유지	download.rs::download — 검증까지 fetch_checked로 분리해 컨테이너와 공유한다. 기존 URL 받기의 체크섬 확인과 전체 시간 제한 예외는 유지한다.	유지
+volume-import	561	받기 URL의 비밀은 가려서 내보낸다	유지	volumes.rs::public_task · volumes.rs::download_volume — public_task에 컨테이너 초안 URL 처리를 더했다. 기존 다운로드의 비밀 가림은 유지된다.	유지
+volume-import	571	URL 받기는 전체 시간 한도 없이 멈춤과 공간만 본다	유지	download.rs::download · tasks.rs::execute — 검증까지 fetch_checked로 분리해 컨테이너와 공유한다. 기존 URL 받기의 체크섬 확인과 전체 시간 제한 예외는 유지한다.	유지
+volume-import	599	업로드는 열기·끝내기·버리기만 감사 로그에 남긴다	유지	audit.rs::layer · uploads.rs::complete_upload — 감사 기록을 생략할 경로에 개인 설정 변경이 추가됐다. 이 요구사항의 인증·감사 및 비밀 처리 조건은 그대로다.	유지
+volumes	12	볼 수 있는 볼륨만 돌려준다	유지	authz_routes.rs::ROUTES — 경로 표에 개인 설정·신뢰·새 기능을 추가하고 감사 읽기 권한을 분리했다. 이 경로의 기존 권한은 바뀌지 않았다.	유지
+volumes	47	볼륨 쓰기에는 할당 권한이 있어야 한다	유지	authz_routes.rs::ROUTES · volumes.rs::check_new_volume · volumes.rs::resize_volume — 새 루트의 직접 생성 차단과 ISO 크기 변경 거절을 분리했다. 대상 및 풀의 할당 권한은 여전히 검사한다.	유지
+volumes	69	빈 디스크 볼륨만 만든다	수정 권장	volumes.rs::check_new_volume — check_new_content가 rootfs·guest-rootfs 직접 생성을 400 rootfs_volume으로 거절한다. check_source에서 출처를 지정한 복사도 disk만 받는 조건을 추가한다.	검토 의견 반영
+volumes	160	만들기 Task가 끝나야 볼륨을 쓸 수 있다	유지	volumes.rs::create_volume — 새 풀에 첫 확인을 기다리는 절차가 추가됐다. 볼륨 생성 작업이 끝나야 ready가 되는 동작은 같다.	유지
+volumes	183	실패한 만들기는 볼륨을 남기지 않는다	유지	tasks.rs::cleanup · tasks.rs::start — 컨테이너 파일과 복제 도중 임시 스냅샷을 정리 대상과 구분한다. 기존 생성 실패 제거·담당 노드의 정리·삭제 전 데이터 처리 조건은 유지한다.	유지
+volumes	205	Task 없이 남은 볼륨은 만든 노드가 치운다	유지	tasks.rs::sweep_orphans — 컨테이너 파일과 복제 도중 임시 스냅샷을 정리 대상과 구분한다. 기존 생성 실패 제거·담당 노드의 정리·삭제 전 데이터 처리 조건은 유지한다.	유지
+volumes	269	크기는 늘리기만 한다	유지	volumes.rs::resize_volume — resize_volume이 ISO만 별도로 거절하게 바뀌었다. 크기 증가, 배치, 작업 직렬화와 할당량 검사는 유지한다.	유지
+volumes	291	늘릴 수 없는 볼륨은 받지 않는다	수정 권장	volumes.rs::resize_volume — resize_volume은 ISO를 거절하고 컨테이너 루트는 늘릴 수 있다. 루트 두 종류를 일반 디스크와 구분해 허용 조건을 명시한다.	검토 의견 반영
+volumes	312	자리 잡은 VM의 디스크만 늘린다	유지	volumes.rs::resize_volume — resize_volume이 ISO만 별도로 거절하게 바뀌었다. 크기 증가, 배치, 작업 직렬화와 할당량 검사는 유지한다.	유지
+volumes	348	늘리기는 디스크를 쓰는 VM의 노드와 줄에서 돈다	유지	volumes.rs::resize_volume · tasks.rs::queue — resize_volume이 ISO만 별도로 거절하게 바뀌었다. 크기 증가, 배치, 작업 직렬화와 할당량 검사는 유지한다.	유지
+volumes	385	켜진 VM의 디스크는 QEMU로 늘린다	수정 권장	tasks.rs::grow_storage — 공유 커널은 파일 풀이어도 저장소를 먼저 늘리고 실제 크기를 확인한 뒤 드라이버에 요청한다. QEMU만 언급한 규칙에 예외를 추가한다.	검토 의견 반영
+volumes	429	늘리기는 디스크를 건드리기 전에 할당량을 잡는다	유지	volumes.rs::resize_volume — resize_volume이 ISO만 별도로 거절하게 바뀌었다. 크기 증가, 배치, 작업 직렬화와 할당량 검사는 유지한다.	유지
+volumes	551	지우는 중인 볼륨은 새로 쓰이지 않는다	수정 권장	backup_api.rs::check_volume_free — check_volume_free가 삭제 검사 외에 사용 VM과 볼륨의 도구 설치 작업도 거절한다. 설치 중 복원·재사용 차단은 backup-api와 연결한다.	검토 의견 반영
+volumes	580	저장소에서 지우기 전에 풀의 방식대로 데이터를 지운다	유지	tasks.rs::cleanup — 컨테이너 파일과 복제 도중 임시 스냅샷을 정리 대상과 구분한다. 기존 생성 실패 제거·담당 노드의 정리·삭제 전 데이터 처리 조건은 유지한다.	유지
+web-shell	13	메뉴는 할 일 네 묶음과 아래에 고정된 관리로 나뉜다	유지	nav.ts::GROUPS — 감사 항목의 가시성 표시만 변경했다. 메뉴 묶음과 고정 위치는 유지된다.	유지
+web-shell	33	메뉴는 볼 수 있는 화면만 잇는다	수정 권장	nav.ts::pageVisible — 감사 메뉴와 활동 탭은 readsAudit가 확인하는 루트 audit.read 또는 cluster.admin이 있으면 보인다. 두 경우 모두 명시한다.	검토 의견 반영
+web-shell	114	메뉴는 보지 않은 경보와 실패를 점으로 알린다	유지	badges.ts::useNavBadges · badges.ts::markFailuresSeen · badges.ts::markAlertsSeen — 확인한 경보 id 목록과 실패 작업의 최종 종료 시각을 사용자별 설정에서 읽고 쓴다. 점을 켜고 끄는 기준은 유지한다.	유지
+web-shell	576	모양 설정은 브라우저에 남고 바로 바뀐다	증분 반영 확인	density.tsx::DensityProvider · theme.tsx::ThemeProvider — 개인 설정을 읽은 뒤 PREFS_LOADED를 받아 테마와 밀도를 해당 계정의 값으로 다시 적용한다.	증분 반영 확인
+web-shell	613	옛 판이 남긴 메뉴 기억은 옮기거나 지운다	유지	Sidebar.tsx::dropLastTabs — 예전 메뉴 기억 삭제를 prefKeys와 removePref로 옮겼다. 이전 사용자 키를 지우는 목적은 같다.	유지
