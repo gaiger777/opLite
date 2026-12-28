@@ -194,6 +194,7 @@ fn central_of(p: &AutoPlan) -> Vec<AutoAction> {
                 AutoAction::Init { .. }
                     | AutoAction::AddCentral { .. }
                     | AutoAction::RemoveCentral { .. }
+                    | AutoAction::RebuildCentral { .. }
             )
         })
         .cloned()
@@ -905,4 +906,74 @@ fn view_names_the_nodes() {
     assert_eq!(v.spec, SdnAuto::default());
     w.sdn.spec.auto = None;
     assert_eq!(SdnAutoView::new(&w.sdn, &w.nodes), None);
+}
+
+/// 하나뿐인 중앙이 죽으면(계획 186): 겹칠 게이트웨이가 있으면 터널까지 끊겼을 때 곧바로, 없으면 `replace_after_secs` 뒤에 다른
+/// chassis(중앙이 없어 `Down`)에 새로 세운다.
+#[test]
+fn a_dead_sole_central_is_rebuilt() {
+    let gateway = |n: &mut Node| {
+        n.spec.sdn = Some(crate::sdn::NodeSdnConfig {
+            gateway: Some(100),
+            ..Default::default()
+        });
+        let ip = n.status.underlay;
+        n.status.sdn.as_mut().unwrap().encap_ip = ip;
+    };
+    let mut nodes = vec![central(1), with_chassis(node(2), ChassisState::Down)];
+    for n in &mut nodes {
+        n.status.features.push(SDN_FAILOVER.into());
+    }
+    let mut w = World::new(sdn(SdnPhase::Ready, &[1]), nodes);
+    let rebuild = [AutoAction::RebuildCentral { node: id(2) }];
+    w.node(1).status.online = false;
+
+    // 게이트웨이가 없으면 시간으로
+    w.offline.insert(id(1), NOW - 1799);
+    let p = w.plan();
+    assert!(central_of(&p).is_empty());
+    assert_eq!(
+        p.waiting.as_deref(),
+        Some(
+            "no quorum: 0 of 1 OVN centrals are in the NB and SB clusters; central n1 is offline (29m); it is \
+             replaced after 30m"
+        )
+    );
+    w.offline.insert(id(1), NOW - 1800);
+    assert_eq!(central_of(&w.plan()), rebuild);
+
+    // 게이트웨이가 있으면 시간이 아니라 터널로
+    gateway(w.node(1));
+    gateway(w.node(2));
+    let p = w.plan();
+    assert!(central_of(&p).is_empty());
+    assert!(p.waiting.unwrap().contains("tunnels are not down"));
+    w.offline.insert(id(1), NOW);
+    w.node(2).status.sdn.as_mut().unwrap().tunnels_down = vec![IpAddr::from([10, 0, 0, 1])];
+    assert_eq!(central_of(&w.plan()), rebuild);
+
+    // 유지보수, 옛 버전이 섞임, 후보 없음, 온라인, 중앙이 여럿이면 하지 않는다.
+    w.node(1).spec.maintenance = true;
+    assert!(central_of(&w.plan()).is_empty());
+    w.node(1).spec.maintenance = false;
+    let features = std::mem::replace(&mut w.node(1).status.features, vec![SDN_BUILTIN.into()]);
+    assert!(central_of(&w.plan()).is_empty());
+    w.node(1).status.features = features;
+    w.auto().no_central.insert(id(2));
+    let p = w.plan();
+    assert!(central_of(&p).is_empty());
+    assert!(
+        p.waiting
+            .unwrap()
+            .contains("no node can replace central n1")
+    );
+    w.auto().no_central.clear();
+    w.node(1).status.online = true;
+    assert!(central_of(&w.plan()).is_empty());
+    w.node(1).status.online = false;
+    w.sdn.status.centrals.push(SdnCentral {
+        node: id(3),
+        address: IpAddr::from([10, 0, 0, 3]),
+    });
+    assert!(central_of(&w.plan()).is_empty());
 }

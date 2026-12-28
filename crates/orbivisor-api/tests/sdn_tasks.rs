@@ -1732,3 +1732,76 @@ async fn auto_records_get_the_failure_codes() {
     assert!(error(&done).contains("CentOS NFV SIG repository"), "{done}");
     assert!(record(&s).blocked);
 }
+
+/// 죽은 하나뿐인 중앙 대신 새 클러스터를 세운다(계획 186): 앞 시도가 남긴 DB는 이름만 바꾸고, 중앙 목록·클러스터 id를 한 번에
+/// 바꾸며 `filling`을 세운다. chassis는 아직 옮기지 않는다.
+#[tokio::test]
+async fn central_rebuild_replaces_the_dead_one() {
+    let s = Sdn::start().await;
+    let h = &s.host;
+    h.installed();
+    h.new_cluster();
+    let mut ready = s.ready();
+    ready.centrals[0].address = ip("127.0.0.9");
+    (ready.nb_cid, ready.sb_cid) = (Some(Uuid::nil()), Some(Uuid::nil()));
+    let id = s.create(ready).await;
+    let var = h.root.join("var/lib/orbivisor/ovn");
+    std::fs::create_dir_all(&var).unwrap();
+    std::fs::write(var.join("nb.db"), "left by a failed attempt").unwrap();
+
+    let task = s.task(TaskOp::SdnCentralRebuild, id);
+    s.hold(&task).await;
+    let done = s.run(task).await;
+    assert_eq!(state(&done), "succeeded", "{done}");
+    let status = s.sdn();
+    assert_eq!(
+        status.centrals,
+        [SdnCentral {
+            node: s.env.node,
+            address: ip("127.0.0.1")
+        }]
+    );
+    assert_eq!(status.nb_cid, Some(CID_NB.parse().unwrap()));
+    assert_eq!(status.sb_cid, Some(CID_SB.parse().unwrap()));
+    assert!(status.filling);
+    assert_eq!(status.pending, None);
+    assert!(h.calls_of("ovs-vsctl set Open_vSwitch").is_empty());
+    let kept = std::fs::read_dir(&var).unwrap();
+    let kept = kept.filter(|f| {
+        let name = f.as_ref().unwrap().file_name();
+        name.to_string_lossy().starts_with("nb.db.left-")
+    });
+    assert_eq!(kept.count(), 1);
+}
+
+/// 옛 중앙의 SB가 답하면(데몬만 멈춤) 세우지 않고, 서지 못하면 만든 DB를 치우고 앞 상태 그대로 둔다.
+#[tokio::test]
+async fn a_failed_central_rebuild_changes_nothing() {
+    let s = Sdn::start().await;
+    let h = &s.host;
+    h.installed();
+    h.new_cluster();
+    h.status(FOLLOWER, FOLLOWER);
+    let mut ready = s.ready();
+    ready.centrals[0].address = ip("127.0.0.1");
+    let id = s.create(ready.clone()).await;
+    if let Ok(_old) = tokio::net::TcpListener::bind("127.0.0.1:6642").await {
+        let task = s.task(TaskOp::SdnCentralRebuild, id);
+        s.hold(&task).await;
+        let done = s.run(task).await;
+        assert!(error(&done).contains("still running"), "{done}");
+        assert!(h.calls_of("ovsdb-tool create-cluster").is_empty());
+    }
+
+    let task = s.task(TaskOp::SdnCentralRebuild, id);
+    s.hold(&task).await;
+    let done = s.run(task).await;
+    assert_eq!(state(&done), "failed", "{done}");
+    let status = s.sdn();
+    assert_eq!(status.centrals, ready.centrals);
+    assert_eq!(status.nb_cid, ready.nb_cid);
+    assert!(!status.filling);
+    let var = h.root.join("var/lib/orbivisor/ovn");
+    assert!(!var.join("nb.db").exists() && !var.join("sb.db").exists());
+    assert_eq!(h.calls_of("systemctl disable --now orbivisor").len(), 1);
+}

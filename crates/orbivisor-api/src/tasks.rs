@@ -1805,6 +1805,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         | TaskOp::SdnCentralAdd
         | TaskOp::SdnCentralRemove
         | TaskOp::SdnCentralKick { .. }
+        | TaskOp::SdnCentralRebuild
         | TaskOp::SdnChassisInstall
         | TaskOp::SdnLockdown { .. } => return boxed(|| sdn::perform(ctx, task)).await,
         // 단순 → SDN 옮기기(계획 67 §9). 원본에 남은 NIC·걷지 못한 다리는 경고로 남긴다.

@@ -383,6 +383,7 @@ pub(crate) fn is_central_op(op: &TaskOp) -> bool {
         TaskOp::SdnInit { .. }
             | TaskOp::SdnCentralAdd
             | TaskOp::SdnCentralRemove
+            | TaskOp::SdnCentralRebuild
             | TaskOp::SdnLockdown { .. }
     )
 }

@@ -7,6 +7,7 @@
 //!   실패하면 [`backoff`]로 물러서고 영구 오류([`is_permanent`])는 노드 모양이 바뀔 때까지 멈춤).
 //! - 중앙: 목표 수(1·3·5)까지 **홀수로만** 늘리고 줄이지 않는다. 오래 꺼진 중앙은 새 중앙을 먼저 더한 뒤 내쫓는다. 목록 밖에서
 //!   이 SDN의 DB를 가진 온라인 노드(stray)는 치운다. 중앙 일은 한 번에 하나(`pending`)이고 정족수가 있을 때만 한다.
+//! - 하나뿐인 중앙이 죽었으면(정족수를 되찾을 길이 없다) 다른 chassis에 새로 세운다([`rebuild`], 계획 186).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
@@ -17,9 +18,9 @@ use uuid::Uuid;
 
 use super::{
     CentralHealth, ChassisState, MAX_CENTRALS, NodeSdn, RaftRole, Sdn, SdnCentral, SdnPhase,
-    central_address,
+    central_address, dead_gateways,
 };
-use crate::node::{Node, SDN_BUILTIN, all_have};
+use crate::node::{Node, SDN_BUILTIN, SDN_FAILOVER, all_have};
 use crate::task::{Task, TaskOp};
 use crate::task_failure::code;
 
@@ -444,6 +445,8 @@ pub enum AutoAction {
     AddCentral { node: Uuid },
     /// 중앙 빼기: 오래 꺼진(바꾼) 중앙 내쫓기, 목록 밖의 온라인 DB(stray) 치우기
     RemoveCentral { node: Uuid },
+    /// 죽은 하나뿐인 중앙 대신 새 중앙 세우기(`sdn-central-rebuild`, 계획 186)
+    RebuildCentral { node: Uuid },
     /// 노드 기록을 바꾼다(None은 지움 — 지운 노드, 모양이 바뀌어 멈춤을 푼 노드)
     Record {
         node: Uuid,
@@ -507,6 +510,15 @@ pub fn target_centrals(target: u8, available: usize) -> usize {
 /// 중앙 주소 있음·OVN 주·부 판이 SDN과 같음(SDN 판을 모르면 보지 않음)·물러서는 중이 아님. 차례: 투표 멤버 → 지금 중앙과 다른
 /// 영역 → 이름.
 pub fn central_candidates<'a>(inputs: &AutoInputs<'a>, auto: &SdnAuto) -> Vec<&'a Node> {
+    candidates(inputs, auto, |c| c == ChassisState::Ready)
+}
+
+/// chassis 상태가 `chassis`에 맞는 중앙 후보([`central_candidates`]의 나머지 조건)
+fn candidates<'a>(
+    inputs: &AutoInputs<'a>,
+    auto: &SdnAuto,
+    chassis: impl Fn(ChassisState) -> bool,
+) -> Vec<&'a Node> {
     let s = &inputs.sdn.status;
     let release = s.release.as_deref().and_then(major_minor);
     let records = s.auto.as_ref().map(|a| &a.nodes);
@@ -527,7 +539,7 @@ pub fn central_candidates<'a>(inputs: &AutoInputs<'a>, auto: &SdnAuto) -> Vec<&'
         .filter(|n| central_address(n).is_some())
         .filter(|n| {
             n.status.sdn.as_ref().is_some_and(|x| {
-                x.chassis == ChassisState::Ready
+                chassis(x.chassis)
                     && x.central.is_none()
                     && release
                         .is_none_or(|r| x.ovn_version.as_deref().and_then(major_minor) == Some(r))
@@ -728,16 +740,67 @@ pub fn plan(inputs: &AutoInputs) -> AutoPlan {
         let (live, has_quorum) = quorum(inputs);
         let centrals = &sdn.status.centrals;
         if !has_quorum {
-            waiting.push(format!(
-                "no quorum: {live} of {} OVN centrals are in the NB and SB clusters",
-                centrals.len()
-            ));
+            match rebuild(inputs, auto) {
+                Ok(Some(n)) => out.actions.push(AutoAction::RebuildCentral { node: n.id }),
+                why => {
+                    waiting.push(format!(
+                        "no quorum: {live} of {} OVN centrals are in the NB and SB clusters",
+                        centrals.len()
+                    ));
+                    waiting.extend(why.err());
+                }
+            }
         } else if let Some(action) = central_action(inputs, auto, &mut waiting) {
             out.actions.push(action);
         }
     }
     out.waiting = (!waiting.is_empty()).then(|| waiting.join("; "));
     out
+}
+
+/// 하나뿐인 중앙이 죽었으면 새 중앙을 세울 노드(계획 186 §3), 아직 아니면 까닭. 중앙이 여럿이거나 온라인·유지보수면 None.
+///
+/// 옛 중앙이 살아 있는데 새로 세우면 SDN이 둘로 갈리고 게이트웨이 주소가 두 곳에 생긴다. 그래서 겹칠 게이트웨이가 있으면 터널까지
+/// 끊겼음([`dead_gateways`])을 확인하고, 없으면 `replace_after_secs`만큼 기다린다.
+fn rebuild<'a>(inputs: &AutoInputs<'a>, auto: &SdnAuto) -> Result<Option<&'a Node>, String> {
+    let [old] = inputs.sdn.status.centrals.as_slice() else {
+        return Ok(None);
+    };
+    let Some(old) = inputs.nodes.iter().find(|n| n.id == old.node) else {
+        return Ok(None);
+    };
+    if old.status.online || old.spec.maintenance || !all_have(inputs.nodes, SDN_FAILOVER) {
+        return Ok(None);
+    }
+    let gateway = |n: &Node| n.spec.sdn.as_ref().is_some_and(|s| s.gateway.is_some());
+    let watched = inputs
+        .nodes
+        .iter()
+        .any(|n| n.id != old.id && n.status.online && gateway(n));
+    if gateway(old) && watched {
+        if !dead_gateways(inputs.nodes).contains(&old.id) {
+            return Err(format!(
+                "central {} is offline but its tunnels are not down",
+                old.name
+            ));
+        }
+    } else {
+        let since = inputs.offline_since.get(&old.id).copied();
+        let off = inputs.now.saturating_sub(since.unwrap_or(inputs.now));
+        if off < u64::from(auto.replace_after_secs) {
+            return Err(format!(
+                "central {} is offline ({}); it is replaced after {}",
+                old.name,
+                minutes(off),
+                minutes(auto.replace_after_secs.into())
+            ));
+        }
+    }
+    // 중앙이 죽었으므로 후보의 ovn-controller는 끊겨 있다(`Down`).
+    match candidates(inputs, auto, |c| c != ChassisState::Missing).first() {
+        Some(n) => Ok(Some(n)),
+        None => Err(format!("no node can replace central {}", old.name)),
+    }
 }
 
 /// 첫 세우기 노드: 정해진 첫 노드가 있고 쓸 수 있으면 그것, 꺼진 지 `replace_after_secs`가 넘었거나 지워졌으면 다른 후보(투표
@@ -987,6 +1050,20 @@ pub fn preview(inputs: &AutoInputs) -> AutoPreview {
                     if let Some(n) = n {
                         n.status.sdn =
                             Some(ready_sdn(release.clone(), Some(health(RaftRole::Follower))));
+                    }
+                }
+                AutoAction::RebuildCentral { node } => {
+                    worked = true;
+                    out.centrals_to_add.push(node);
+                    let n = nodes.iter_mut().find(|n| n.id == node);
+                    let address = n
+                        .as_deref()
+                        .and_then(central_address)
+                        .unwrap_or(IpAddr::from([0, 0, 0, 0]));
+                    sdn.status.centrals = vec![SdnCentral { node, address }];
+                    if let Some(n) = n {
+                        n.status.sdn =
+                            Some(ready_sdn(release.clone(), Some(health(RaftRole::Leader))));
                     }
                 }
                 AutoAction::RemoveCentral { node } => {

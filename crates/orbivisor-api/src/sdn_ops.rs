@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use axum::http::StatusCode;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_types::node::{Node, NodeSpec, SDN};
+use orbivisor_types::node::{Node, NodeSpec, SDN, SDN_FAILOVER};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::sdn::{
     MAX_CENTRALS, SDN_NAME, Sdn, SdnAuto, SdnAutoState, SdnPhase, SdnSpec, central_address,
@@ -198,6 +198,47 @@ pub(crate) async fn add_central(
     note(format!("sdn central add {}", node.name));
     let task = create_exclusive(state, TaskOp::SdnCentralAdd, node.id, check, |_| {}).await?;
     Ok((task, even_warning(count)))
+}
+
+/// 죽은 하나뿐인 중앙 대신 노드 `key`에 새 중앙을 세우는 `sdn-central-rebuild` Task(계획 186). 자동 관리자만 부른다 — 언제 해도
+/// 되는지는 [`orbivisor_types::sdn::auto::plan`]이 정하고, 여기서는 옛 중앙이 그새 돌아왔는지만 다시 본다.
+pub(crate) async fn rebuild_central(
+    state: &AppState,
+    key: &str,
+    note: Note<'_>,
+) -> Result<Task, ApiError> {
+    require_feature(&state.cluster, SDN_FAILOVER)?;
+    let sdn = require_ready(&state.cluster)?;
+    let node = central_node(state, key)?;
+    central_ip(&node, None)?;
+    let check = |sdn: Option<&Sdn>| -> Result<(), ApiError> {
+        let Some(sdn) = sdn else {
+            return Err(not_ready("SDN (OVN) is not set up"));
+        };
+        let gone = match sdn.status.centrals.as_slice() {
+            [c] if c.node != node.id => state
+                .cluster
+                .get::<NodeSpec>(c.node)?
+                .is_none_or(|n| !n.status.online),
+            _ => false,
+        };
+        if !gone {
+            return Err(ApiError::conflict(
+                "sdn_exists",
+                "only a single OVN central that is offline can be rebuilt on another node",
+            ));
+        }
+        check_busy(&state.cluster, sdn, None)
+    };
+    let old = sdn.status.centrals.first().map(|c| c.node);
+    let old = old.map_or_else(String::new, |id| {
+        crate::backups::node_name(state, id).unwrap_or_else(|_| id.to_string())
+    });
+    note(format!(
+        "sdn central rebuild on {} (replaces {old})",
+        node.name
+    ));
+    create_exclusive(state, TaskOp::SdnCentralRebuild, node.id, check, |_| {}).await
 }
 
 /// 중앙 빼기(`DELETE /sdn/centrals/{node}`의 몸): 온라인 노드는 `sdn-central-remove`, 꺼졌거나 지운 노드는 살아 있는

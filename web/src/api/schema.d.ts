@@ -27828,6 +27828,11 @@ export interface components {
              *     견준다, 리뷰 1 I5). 비면 쓰지 않는다.
              */
             raft_peers?: string[];
+            /**
+             * @description 터널 BFD가 끊긴 상대의 Geneve 주소(이름 순, 계획 186 — 기능 `sdn-failover`). OVN은 게이트웨이 후보와의 터널에만 BFD를
+             *     켠다. 꺼진 터널은 마지막 답을 잇는다. 비면 쓰지 않는다.
+             */
+            tunnels_down?: string[];
         };
         /** @description 노드의 SDN 설정(`NodeSpec.sdn`, 계획 66 §7). 관리자가 노드 쓰기(`cluster.admin`)로 바꾼다. */
         NodeSdnConfig: {
@@ -37998,6 +38003,9 @@ export interface components {
             kind: "sdn-central-kick";
             /** Format: uuid */
             node: string;
+        } | {
+            /** @enum {string} */
+            kind: "sdn-central-rebuild";
         } | {
             /** @enum {string} */
             kind: "sdn-chassis-install";

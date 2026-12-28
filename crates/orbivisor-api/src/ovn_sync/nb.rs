@@ -24,7 +24,7 @@ use orbivisor_types::ipam;
 use orbivisor_types::network::{Ipv6Mode, Network, Subnet};
 use orbivisor_types::node::Node;
 use orbivisor_types::router::{PolicyAction, PolicyProtocol, Router, RouterExternal, RouterPolicy};
-use orbivisor_types::sdn::{gateway_ranking, router_mac};
+use orbivisor_types::sdn::{dead_gateways, gateway_ranking, router_mac};
 use orbivisor_types::security_group::{SecurityGroup, nic_policy};
 use orbivisor_types::vm::{PowerState, Vm, VmPhase};
 use serde_json::{Map, Value, json};
@@ -424,6 +424,19 @@ pub(crate) fn gateway_candidates(nodes: &[Node], physnet: &str) -> Vec<(Uuid, u1
     orbivisor_types::sdn::gateway_candidates(nodes, physnet)
 }
 
+/// NB에 쓸 후보: [`gateway_candidates`]에서 죽은 노드([`dead_gateways`], 계획 186)를 뺀 것. 남는 후보가 없으면 빼지 않는다(포트를
+/// 닫았다 여는 헛일을 하지 않게).
+fn live_candidates(nodes: &[Node], physnet: &str) -> Vec<(Uuid, u16)> {
+    let all = gateway_candidates(nodes, physnet);
+    let dead = dead_gateways(nodes);
+    let live: Vec<_> = all
+        .iter()
+        .copied()
+        .filter(|(n, _)| !dead.contains(n))
+        .collect();
+    if live.is_empty() { all } else { live }
+}
+
 /// 쓸 수 있는 라우터 하나: 인터페이스(오버레이 SDN, 서브넷 있음, 다른 라우터가 먼저 갖지 않음), 외부(공급자 네트워크와
 /// 그 서브넷 안의 외부 주소 `"주소/접두사"`), 게이트웨이 순위
 struct RouterPlan<'a> {
@@ -593,7 +606,7 @@ pub fn desired_observed(
                     network,
                     spec: e,
                     addresses,
-                    gateways: gateway_ranking(r.id, &gateway_candidates(nodes, physnet)),
+                    gateways: gateway_ranking(r.id, &live_candidates(nodes, physnet)),
                 })
             });
             RouterPlan {
@@ -2644,6 +2657,8 @@ pub struct NodeInputs {
     gateway: Option<u16>,
     maintenance: bool,
     physnets: Vec<String>,
+    online: bool,
+    tunnels_down: Vec<IpAddr>,
 }
 
 impl NodeInputs {
@@ -2661,6 +2676,12 @@ impl NodeInputs {
                 .filter(|p| p.ready)
                 .map(|p| p.name.clone())
                 .collect(),
+            online: status.online,
+            tunnels_down: status
+                .sdn
+                .as_ref()
+                .map(|s| s.tunnels_down.clone())
+                .unwrap_or_default(),
         }
     }
 }

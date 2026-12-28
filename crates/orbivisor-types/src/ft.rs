@@ -453,6 +453,7 @@ pub fn ft_allows(op: &TaskOp) -> FtRule {
         | TaskOp::SdnCentralAdd
         | TaskOp::SdnCentralRemove
         | TaskOp::SdnCentralKick { .. }
+        | TaskOp::SdnCentralRebuild
         | TaskOp::SdnChassisInstall
         | TaskOp::SdnLockdown { .. }
         | TaskOp::BackupStoreInit
