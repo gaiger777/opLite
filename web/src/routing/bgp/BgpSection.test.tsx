@@ -6,19 +6,27 @@ import { MASK, bgpErrors, bgpForm, peerExample, toBgp } from "@/routing/bgp/form
 import { RoutersPage } from "@/routing/RoutersPage";
 import type { Router } from "@/routing/routing";
 import { expectNoAxeViolations } from "@/test/axe";
-import { providerNetwork, readyChassis, routerView, sdnNode, sdnView } from "@/test/fixtures";
+import {
+  providerNetwork,
+  readyChassis,
+  routerView,
+  sdnNetwork,
+  sdnNode,
+  sdnView,
+} from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
 const N1 = sdnNode(1, readyChassis(1, "leader"));
 const EXT = providerNetwork("ext", "ext", [{ cidr: "203.0.113.0/24", gateway: "203.0.113.1" }]);
+const T1 = sdnNetwork("t1", [{ cidr: "10.10.0.0/24" }]);
 const BGP = {
   asn: 65010,
   neighbors: [
     { address: "203.0.113.1", asn: 65000, password: MASK, description: "tor1" },
     { address: "203.0.113.2", asn: 65000, bfd: false },
   ],
-  advertise: { networks: ["t1"] },
+  advertise: { subnets: ["10.10.0.0/24"] },
   accept: ["0.0.0.0/0"],
 };
 const SPEC = {
@@ -42,7 +50,7 @@ const ON = routerView(
 const OFF = routerView("r1", SPEC);
 
 async function open(router: Router, principal = ADMIN) {
-  mockLists({ node: [N1], network: [EXT] });
+  mockLists({ node: [N1], network: [EXT, T1] });
   const sent: unknown[] = [];
   server.use(
     http.get(apiUrl("/sdn"), () => HttpResponse.json(sdnView([N1], [N1]))),
@@ -86,7 +94,7 @@ it("sets up BGP and checks the fields first", async () => {
   await user.type(asns[0]!, "65010");
   await user.type(asns[1]!, "65000");
   await user.type(within(section).getByLabelText("Address"), "203.0.113.1");
-  await user.click(within(section).getByRole("checkbox", { name: "t1" }));
+  await user.click(within(section).getByRole("checkbox", { name: "10.10.0.0/24 (t1)" }));
   await user.type(within(section).getByLabelText("Accepted prefixes"), "0.0.0.0/0");
   await expectNoAxeViolations(section);
   await user.click(within(section).getByRole("button", { name: "Save" }));
@@ -96,7 +104,7 @@ it("sets up BGP and checks the fields first", async () => {
         bgp: {
           asn: 65010,
           neighbors: [{ address: "203.0.113.1", asn: 65000 }],
-          advertise: { networks: ["t1"] },
+          advertise: { subnets: ["10.10.0.0/24"] },
           accept: ["0.0.0.0/0"],
         },
       },

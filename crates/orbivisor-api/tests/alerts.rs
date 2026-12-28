@@ -5427,7 +5427,7 @@ async fn a_gateway_without_its_bgp_session_raises_router_bgp_down() {
     let mut node = cluster.get::<NodeSpec>(me).unwrap().unwrap();
     node.status.bgp = vec![NodeBgp {
         router: router.id,
-        sessions: vec![session("172.24.4.1", true), session("172.24.4.2", false)],
+        sessions: vec![session("172.24.4.1", true)],
         error: None,
     }];
     cluster

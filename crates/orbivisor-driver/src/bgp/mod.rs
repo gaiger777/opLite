@@ -1,6 +1,6 @@
 //! 라우터 BGP(계획 184 §4)의 노드 쪽. ovn-controller가 이 노드에 라우터의 VRF를 만들면(= 지금 게이트웨이) 그 VRF에 라우터의
 //! 외부 주소를 가진 장치를 붙이고, Orbivisor 전용 FRR(경로 공간 [`SPACE`])이 그 주소로 물리 라우터와 이야기한다. 관리하는 것은
-//! `br-int`의 `oplb…` 포트, [`daemons`]의 단위, [`RUN`] 아래의 파일뿐이다.
+//! `br-int`의 `oplb…` 포트, [`DAEMONS`]의 단위, [`RUN`] 아래의 파일뿐이다.
 
 mod config;
 
@@ -20,7 +20,10 @@ use crate::wire::run_in;
 
 /// FRR의 경로 공간(`-N`). 관리자의 FRR과 소켓을 나눈다.
 const SPACE: &str = "orbivisor";
-const RUN: &str = "/run/frr/orbivisor";
+/// 설정을 두는 곳. root 소유다: frr 권한을 얻은 프로세스가 링크를 놓아 root가 다른 파일을 쓰게 하지 못한다.
+const RUN: &str = "/run/orbivisor-bgp";
+/// FRR의 소켓 자리(frr 소유). `systemd-tmpfiles`는 링크를 따라가지 않고 SELinux 레이블도 맞춘다.
+const SOCKETS: &str = "d /run/frr 0755 frr frr -\nd /run/frr/orbivisor 0755 frr frr -\n";
 /// 우리 포트의 표시(`external_ids`의 열쇠, 값은 클러스터 태그)
 const PORT_KEY: &str = "orbivisor-bgp";
 /// 배포판마다 다른 FRR 데몬의 자리
@@ -29,13 +32,13 @@ const DIRS: [&str; 2] = ["/usr/libexec/frr", "/usr/lib/frr"];
 const DAEMONS: [&str; 4] = ["mgmtd", "zebra", "bfdd", "bgpd"];
 
 /// OVN은 라우터 주소의 179·BFD 포트뿐 아니라 출발 포트가 179인 것도 넘긴다. 외부 서브넷에서 그것으로 노드의 다른 서비스에 닿지
-/// 못하게 이 장치로는 BGP·BFD·이웃 찾기만 받고, 아무것도 전달하지 않는다.
+/// 못하게 이 장치로는 BGP·BFD·이웃 찾기만 받고, 아무것도 전달하지 않는다. VRF에 든 장치로 온 것은 VRF의 이름(`oplr…`)으로 보인다.
 const FILTER: &str = r#"table inet orbivisor_bgp
 delete table inet orbivisor_bgp
 table inet orbivisor_bgp {
     chain input {
         type filter hook input priority filter - 10;
-        iifname != "oplb*" return
+        iifname != { "oplb*", "oplr*" } return
         tcp dport 179 accept
         tcp sport 179 ct state established accept
         udp dport { 3784, 3785 } accept
@@ -44,8 +47,8 @@ table inet orbivisor_bgp {
     }
     chain forward {
         type filter hook forward priority filter - 10;
-        iifname "oplb*" drop
-        oifname "oplb*" drop
+        iifname { "oplb*", "oplr*" } drop
+        oifname { "oplb*", "oplr*" } drop
     }
 }
 "#;
@@ -109,7 +112,11 @@ impl Bgp {
     }
 
     /// 장치와 FRR을 `speakers`(이 노드가 게이트웨이인 라우터와 그 외부 포트의 MAC)에 맞춘다. 비면 모두 치운다.
-    pub async fn sync(&self, speakers: &[(Speaker, MacAddr)]) -> Result<(), DriverError> {
+    /// 장치를 만들지 못한 라우터와 까닭을 돌려준다(나머지는 그대로 돈다).
+    pub async fn sync(
+        &self,
+        speakers: &[(Speaker, MacAddr)],
+    ) -> Result<BTreeMap<Uuid, String>, DriverError> {
         let wanted: BTreeSet<String> = speakers.iter().map(|(s, _)| device(s.router)).collect();
         for dev in self.ports().await?.difference(&wanted) {
             run(
@@ -122,11 +129,15 @@ impl Bgp {
             let load = ["-f", "/dev/stdin"];
             run_in(None, "nft", &load, Some(FILTER.as_bytes())).await?;
         }
+        let (mut ready, mut failed) = (Vec::new(), BTreeMap::new());
         for (s, mac) in speakers {
-            self.ensure_port(s, *mac).await?;
+            match self.ensure_port(s, *mac).await {
+                Ok(()) => ready.push(s.clone()),
+                Err(e) => _ = failed.insert(s.router, e.to_string()),
+            }
         }
-        let all: Vec<Speaker> = speakers.iter().map(|(s, _)| s.clone()).collect();
-        apply(&config(&all)).await
+        apply(&config(&ready)).await?;
+        Ok(failed)
     }
 
     /// 이 클러스터 표시가 있는 포트. OVS가 없으면 비어 있다.
@@ -170,12 +181,17 @@ impl Bgp {
         // 게스트 통신이 이 장치를 지나 노드의 다른 곳으로 가지 않게 하고, 링크 전용 주소는 아래에서 직접 넣는다(커널이 만들면
         // 라우터 포트의 답 때문에 중복으로 걸린다).
         run("ip", &["link", "set", &dev, "addrgenmode", "none"]).await?;
-        for key in [
-            format!("net.ipv4.conf.{dev}.forwarding=0"),
-            format!("net.ipv6.conf.{dev}.forwarding=0"),
-            format!("net.ipv6.conf.{dev}.accept_ra=0"),
-        ] {
-            run("sysctl", &["-q", "-w", &key]).await?;
+        run(
+            "sysctl",
+            &["-q", "-w", &format!("net.ipv4.conf.{dev}.forwarding=0")],
+        )
+        .await?;
+        // IPv6를 끈 커널에는 없다.
+        if Path::new("/proc/sys/net/ipv6").exists() {
+            for key in ["forwarding", "accept_ra"] {
+                let set = format!("net.ipv6.conf.{dev}.{key}=0");
+                run("sysctl", &["-q", "-w", &set]).await?;
+            }
         }
         run("ip", &["link", "set", &dev, "master", &vrf, "up"]).await?;
         let mut addresses = s.addresses.clone();
@@ -205,8 +221,10 @@ impl Bgp {
         }
         self.prune_addresses(&dev, &addresses).await?;
         // 이 장치에는 OVN이 넘긴 BGP·BFD만 온다. firewalld가 있으면 기본 zone이 BFD를 막으므로 이 장치만(지금 설정에만) 넣는다.
-        let zone = format!("--change-interface={dev}");
-        let _ = run("firewall-cmd", &["--zone=trusted", &zone]).await;
+        for d in [&dev, &vrf] {
+            let zone = format!("--change-interface={d}");
+            let _ = run("firewall-cmd", &["--zone=trusted", &zone]).await;
+        }
         Ok(())
     }
 
@@ -310,8 +328,16 @@ async fn apply(text: &str) -> Result<(), DriverError> {
     let Some(dir) = frr_dir() else {
         return Err(DriverError::Overlay("FRR is not installed".into()));
     };
-    std::fs::create_dir_all(RUN)?;
-    run("chown", &["frr:frr", "/run/frr", RUN]).await?;
+    run("install", &["-d", "-m", "755", RUN]).await?;
+    // SELinux가 켜진 노드에서 bgpd가 읽을 수 있게(없으면 실패해도 된다)
+    let _ = run("chcon", &["-t", "frr_var_run_t", RUN]).await;
+    run_in(
+        None,
+        "systemd-tmpfiles",
+        &["--create", "-"],
+        Some(SOCKETS.as_bytes()),
+    )
+    .await?;
     let mut reload = false;
     for d in DAEMONS {
         let path = format!("/etc/systemd/system/{}", unit(d));
@@ -334,7 +360,8 @@ async fn apply(text: &str) -> Result<(), DriverError> {
         std::fs::write(&dirty, "")?;
         write_config(&file, text).await?;
         restart = restart || {
-            let load = ["-N", SPACE, "-f", "/dev/stdin"];
+            // `--no-fork`가 없으면 vtysh가 데몬마다 만든 자식들이 표준 입력을 나눠 읽어, 적용되지 않은 채 성공을 돌려준다.
+            let load = ["-N", SPACE, "--no-fork", "-f", "/dev/stdin"];
             let commands = changes(&old, text);
             let done = run_in(None, "vtysh", &load, Some(commands.as_bytes())).await;
             // 오류 글에는 거절된 줄이 있고, 그 줄에 비밀번호가 있을 수 있다.
@@ -370,7 +397,7 @@ async fn write_config(file: &str, text: &str) -> Result<(), DriverError> {
     Ok(())
 }
 
-/// TCP 관리 포트는 열지 않는다(`-P 0`). 켜고 끄는 것은 에이전트가 하므로 부팅 때 저절로 뜨지 않는다.
+/// FRR 데몬은 준비를 `sd_notify`가 아니라 `-d`의 갈라짐으로 알린다. TCP 관리 포트는 열지 않는다(`-P 0`). 켜고 끄는 것은 에이전트가 하므로 부팅 때 저절로 뜨지 않는다.
 fn unit_text(dir: &str, daemon: &str) -> String {
     let (after, extra) = match daemon {
         "mgmtd" => (String::new(), String::new()),
@@ -385,8 +412,9 @@ fn unit_text(dir: &str, daemon: &str) -> String {
          Description=Orbivisor BGP for SDN routers ({daemon})\n\
          {after}\n\
          [Service]\n\
-         Type=notify\n\
-         ExecStart={dir}/{daemon} -N {SPACE} -P 0{extra}\n\
+         Type=forking\n\
+         LimitCORE=0\n\
+         ExecStart={dir}/{daemon} -d -N {SPACE} -P 0{extra}\n\
          Restart=always\n\
          RestartSec=1\n"
     )

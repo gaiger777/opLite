@@ -12913,8 +12913,11 @@ export interface components {
             floating_ips?: boolean;
             /** @description 이 라우터를 지나는 부하 분산의 외부 VIP. 없으면 참이다. */
             load_balancers?: boolean;
-            /** @description 서브넷을 알릴 인터페이스 네트워크 이름. SNAT를 끈 라우터에서만. */
-            networks?: string[];
+            /**
+             * @description 알려도 되는 내부 서브넷. SNAT를 끈 라우터에서만. 인터페이스 네트워크에 지금 있는 것만 알린다. 이름이 아니라 접두사를
+             *     적는 것은, 네트워크 관리자가 서브넷을 바꿔 허락하지 않은 주소를 물리망에 알리지 못하게 하려는 것이다.
+             */
+            subnets?: string[];
         };
         /** @description BGP 이웃 하나(외부 서브넷 안의 물리 라우터) */
         BgpNeighbor: {
@@ -35021,7 +35024,7 @@ export interface components {
         RouterStatus: Record<string, never>;
         /** @description `GET /routers/{key}`: 라우터와 게이트웨이(Raft의 순위와 NB의 지금 주인) */
         RouterView: components["schemas"]["Resource_RouterSpec_RouterStatus"] & {
-            /** @description BGP로 알리는 접두사(계획 184). BGP가 없으면 없다. */
+            /** @description BGP로 알리는 접두사(계획 184). BGP가 없거나 부른 사용자에게 루트 `cluster.read`가 없으면 없다. */
             advertised?: string[];
             /** @description BGP의 지금 상태(계획 184). BGP를 켰는데 없으면 게이트웨이인 노드가 아직 알리지 않았다. */
             bgp_state?: components["schemas"]["RouterBgpState"];

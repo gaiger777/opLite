@@ -102,10 +102,11 @@ pub struct BgpAdvertise {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub load_balancers: Option<bool>,
-    /// 서브넷을 알릴 인터페이스 네트워크 이름. SNAT를 끈 라우터에서만.
+    /// 알려도 되는 내부 서브넷. SNAT를 끈 라우터에서만. 인터페이스 네트워크에 지금 있는 것만 알린다. 이름이 아니라 접두사를
+    /// 적는 것은, 네트워크 관리자가 서브넷을 바꿔 허락하지 않은 주소를 물리망에 알리지 못하게 하려는 것이다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "openapi", schema(default))]
-    pub networks: Vec<String>,
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<String>, default))]
+    pub subnets: Vec<Cidr>,
 }
 
 impl RouterBgp {
@@ -198,12 +199,14 @@ pub enum BgpError {
     TooManyAccept,
     #[error("BGP accept prefix {0} is given twice")]
     DuplicateAccept(Cidr),
-    #[error("BGP can advertise networks only when the router's SNAT is off")]
-    NetworksNeedNoSnat,
-    #[error("BGP advertised network {0:?} is not an interface of this router")]
-    NotInterface(String),
-    #[error("BGP advertised network {0:?} is given twice")]
-    DuplicateNetwork(String),
+    #[error("BGP accept prefix {0} needs a neighbor of the same address family")]
+    AcceptFamily(Cidr),
+    #[error("BGP can advertise subnets only when the router's SNAT is off")]
+    SubnetsNeedNoSnat,
+    #[error("BGP can advertise at most {MAX_ACCEPT} subnets")]
+    TooManySubnets,
+    #[error("BGP advertised subnet {0} is given twice")]
+    DuplicateSubnet(Cidr),
 }
 
 fn check_asn(asn: u32) -> Result<(), BgpError> {
@@ -250,20 +253,30 @@ impl RouterBgp {
             if self.accept[..i].contains(c) {
                 return Err(BgpError::DuplicateAccept(*c));
             }
-        }
-        let networks = &self.advertise.networks;
-        if !networks.is_empty() && external.snat() {
-            return Err(BgpError::NetworksNeedNoSnat);
-        }
-        for (i, n) in networks.iter().enumerate() {
-            if !router.interfaces.iter().any(|x| &x.network == n) {
-                return Err(BgpError::NotInterface(n.clone()));
+            // 받을 이웃이 없는데 기본 경로를 적으면 자동 기본 경로만 없어진다.
+            if !self.speaks(c) {
+                return Err(BgpError::AcceptFamily(*c));
             }
-            if networks[..i].contains(n) {
-                return Err(BgpError::DuplicateNetwork(n.clone()));
+        }
+        let subnets = &self.advertise.subnets;
+        if !subnets.is_empty() && external.snat() {
+            return Err(BgpError::SubnetsNeedNoSnat);
+        }
+        if subnets.len() > MAX_ACCEPT {
+            return Err(BgpError::TooManySubnets);
+        }
+        for (i, c) in subnets.iter().enumerate() {
+            if subnets[..i].contains(c) {
+                return Err(BgpError::DuplicateSubnet(*c));
             }
         }
         Ok(())
+    }
+
+    /// `c`와 같은 주소 체계의 이웃이 있는지. 체계마다 그 체계의 이웃과만 주고받는다.
+    fn speaks(&self, c: &Cidr) -> bool {
+        let mut all = self.neighbors.iter().map(|n| n.address.to_canonical());
+        all.any(|ip| ip.is_ipv4() == c.addr.is_ipv4())
     }
 }
 
@@ -313,12 +326,14 @@ pub fn advertised(
                 .map(|ip| host(ip.into())),
         );
     }
-    for name in &bgp.advertise.networks {
-        if let Some(n) = networks.iter().find(|n| &n.name == name) {
-            out.extend(n.spec.subnets.iter().map(|s| s.cidr));
-        }
-    }
-    out.into_iter().collect()
+    out.extend(
+        networks
+            .iter()
+            .filter(|n| inside(&n.name))
+            .flat_map(|n| n.spec.subnets.iter().map(|s| s.cidr))
+            .filter(|c| bgp.advertise.subnets.contains(c)),
+    );
+    out.into_iter().filter(|c| bgp.speaks(c)).collect()
 }
 
 #[cfg(test)]
@@ -347,7 +362,7 @@ mod tests {
             one(),
             json!({ "asn": 4200000001u32,
                 "neighbors": [{ "address": "172.24.4.1", "asn": 65000, "password": "s3cret!", "bfd": false, "description": "tor" }],
-                "advertise": { "floating_ips": false, "load_balancers": false, "networks": ["t1"] },
+                "advertise": { "floating_ips": false, "load_balancers": false, "subnets": ["10.10.0.0/24"] },
                 "accept": ["0.0.0.0/0", "10.0.0.0/8"] }),
         ] {
             let r = spec(v.clone());
@@ -436,12 +451,15 @@ mod tests {
                 BgpError::TooManyAccept,
             ),
             (
-                set("advertise", json!({ "networks": ["t2"] })),
-                BgpError::NotInterface("t2".into()),
+                set("accept", json!(["::/0"])),
+                BgpError::AcceptFamily("::/0".parse().unwrap()),
             ),
             (
-                set("advertise", json!({ "networks": ["t1", "t1"] })),
-                BgpError::DuplicateNetwork("t1".into()),
+                set(
+                    "advertise",
+                    json!({ "subnets": ["10.10.0.0/24", "10.10.0.0/24"] }),
+                ),
+                BgpError::DuplicateSubnet("10.10.0.0/24".parse().unwrap()),
             ),
         ];
         for asn in [0, 23456, 65535, u32::MAX] {
@@ -451,9 +469,9 @@ mod tests {
         for p in ["", "a b", "a\nneighbor", "비밀", &"x".repeat(81)] {
             cases.push((peer(json!({ "password": p })), BgpError::Password(ip)));
         }
-        let mut snat = set("advertise", json!({ "networks": ["t1"] }));
+        let mut snat = set("advertise", json!({ "subnets": ["10.10.0.0/24"] }));
         snat.external.as_mut().unwrap().snat = None;
-        cases.push((snat, BgpError::NetworksNeedNoSnat));
+        cases.push((snat, BgpError::SubnetsNeedNoSnat));
         let mut inside = spec(one());
         inside.external = None;
         cases.push((inside, BgpError::NoExternal));
@@ -522,8 +540,11 @@ mod tests {
         b.advertise.floating_ips = Some(false);
         b.advertise.load_balancers = Some(false);
         assert!(list(&r).is_empty());
-        r.bgp.as_mut().unwrap().advertise.networks = vec!["t1".into()];
-        assert_eq!(list(&r), ["10.10.0.0/24", "fd10::/64"]);
+        // 허락한 접두사 가운데 지금 있는 것만, 이웃이 있는 체계만
+        r.bgp.as_mut().unwrap().advertise.subnets = ["10.10.0.0/24", "10.0.5.0/24", "fd10::/64"]
+            .map(|c| c.parse().unwrap())
+            .to_vec();
+        assert_eq!(list(&r), ["10.10.0.0/24"]);
         r.bgp = None;
         assert!(list(&r).is_empty());
     }

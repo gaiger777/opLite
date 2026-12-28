@@ -205,6 +205,8 @@ pub fn changes(old: &str, new: &str) -> String {
         let words: Vec<&str> = l.text.split(' ').collect();
         match words[..] {
             ["neighbor", a, ..] if lost.contains(&(l.router, a)) => {}
+            // `no … bfd`가 함께 없앤다. 뒤이어 이것까지 빼면 bgpd가 BFD를 되살린다.
+            ["neighbor", _, "bfd", "check-control-plane-failure"] => {}
             ["neighbor", a, "password", ..] => {
                 put(&mut out, l, &format!("no neighbor {a} password"))
             }
@@ -373,6 +375,13 @@ no ip prefix-list LIST
         assert!(!text.contains("s3cret"), "{text}");
         // 남는 것은 IPv6 목록 하나(두 방향이 같은 내용)뿐이다.
         assert_eq!(undo.len(), 3, "{text}");
+
+        // BFD는 한 줄로 끈다.
+        let mut s = one();
+        s.bgp.neighbors[0].bfd = Some(false);
+        let text = changes(&old, &config(&[s]));
+        let undo: Vec<&str> = text.lines().filter(|l| l.starts_with("no ")).collect();
+        assert_eq!(undo, ["no neighbor 172.24.4.1 bfd"]);
 
         let mut s = one();
         s.bgp.asn = 65011;

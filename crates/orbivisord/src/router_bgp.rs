@@ -1,7 +1,7 @@
 //! 라우터 BGP 에이전트(계획 184 §4). ovn-controller가 이 노드에 만든 라우터 VRF를 보고(= 지금 게이트웨이) 그 라우터의 장치와 FRR을
 //! 맞추고, 세션을 `NodeStatus.bgp`에 쓴다. 게이트웨이를 정하는 것은 OVN 하나다.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,6 +29,8 @@ use crate::config::Config;
 
 /// BGP 라우터가 있을 때 VRF가 생기고 없어지는 것을 보는 간격. 게이트웨이가 넘어올 때의 끊김에 더해진다.
 const POLL: Duration = Duration::from_millis(500);
+/// 저장소가 바뀐 뒤 모아서 셈하는 시간(VM 상태는 자주 바뀐다)
+const SETTLE: Duration = Duration::from_millis(300);
 /// 바뀐 것이 없어도 다시 맞추는 간격(누가 장치나 단위를 건드렸을 때). BGP 라우터가 없을 때 쉬는 시간이기도 하다.
 const REFRESH: Duration = Duration::from_secs(60);
 /// 세션을 묻고, 맞추지 못한 것을 다시 해 보는 간격
@@ -79,6 +81,8 @@ impl BgpAgent {
 }
 
 type Speakers = Vec<(Speaker, MacAddr)>;
+/// BGP를 돌리지 못한 라우터와 까닭
+type Failures = BTreeMap<Uuid, String>;
 
 struct Agent {
     cluster: Arc<Cluster>,
@@ -87,7 +91,7 @@ struct Agent {
     /// 클러스터의 BGP 라우터 모두. 저장소가 바뀌면 다시 셈한다.
     speakers: Option<Speakers>,
     /// 마지막으로 맞춘 것과 그 결과
-    applied: Option<(Speakers, Result<(), String>, Instant)>,
+    applied: Option<(Speakers, Failures, Instant)>,
     checked: Option<Instant>,
     /// 마지막으로 노드 상태에 쓴 때
     wrote: Option<Instant>,
@@ -110,7 +114,10 @@ impl Agent {
             tokio::select! {
                 _ = &mut shutdown => return,
                 () = tokio::time::sleep(if busy { POLL } else { REFRESH }) => {}
-                () = changed(&mut watch) => watch = None,
+                () = changed(&mut watch) => {
+                    watch = None;
+                    tokio::time::sleep(SETTLE).await;
+                }
             }
         }
     }
@@ -129,7 +136,7 @@ impl Agent {
             });
         }
         let all = self.speakers.as_deref().unwrap_or_default();
-        let idle = |a: &(Speakers, Result<(), String>, Instant)| a.0.is_empty() && a.1.is_ok();
+        let idle = |a: &(Speakers, Failures, Instant)| a.0.is_empty() && a.1.is_empty();
         // BGP 라우터가 없으면 데몬이 시작한 뒤 한 번 치우고는 아무것도 하지 않는다.
         if all.is_empty() && self.applied.as_ref().is_some_and(idle) {
             return Ok(());
@@ -145,19 +152,31 @@ impl Agent {
             .cloned()
             .collect();
         let fresh = self.applied.as_ref().is_some_and(|(was, done, at)| {
-            *was == here && at.elapsed() < if done.is_ok() { REFRESH } else { CHECK }
+            *was == here && at.elapsed() < if done.is_empty() { REFRESH } else { CHECK }
         });
         if !fresh {
             let unsupported = match here.is_empty() {
                 true => None,
                 false => self.bgp.unsupported().await,
             };
-            let done = match unsupported {
-                Some(why) => Err(why),
-                None => self.bgp.sync(&here).await.map_err(|e| e.to_string()),
+            // 관리자의 FRR과 함께 돌면 서로의 경로를 지우므로 우리 것을 내린다.
+            let wanted = if unsupported.is_some() {
+                &[][..]
+            } else {
+                &here
             };
-            if let Err(error) = &done {
-                tracing::warn!(error, "cannot run router BGP");
+            let all = |why: String| -> Failures {
+                here.iter().map(|(s, _)| (s.router, why.clone())).collect()
+            };
+            let done = match (self.bgp.sync(wanted).await, unsupported) {
+                (_, Some(why)) => all(why),
+                (Ok(failed), None) => failed,
+                // 라우터가 없을 때의 실패는 치우지 못한 것이다. 다시 해 본다.
+                (Err(e), None) if here.is_empty() => return Err(e.into()),
+                (Err(e), None) => all(e.to_string()),
+            };
+            if !done.is_empty() {
+                tracing::warn!(errors = ?done, "cannot run router BGP");
             }
             self.applied = Some((here, done, Instant::now()));
             self.checked = None;
@@ -177,9 +196,9 @@ impl Agent {
         let now = orbivisor_types::task::now_ms() / 1000;
         let mut rows = Vec::new();
         for (s, _) in here {
-            let read = match done {
-                Ok(()) => self.bgp.sessions(s.router).await.map_err(|e| e.to_string()),
-                Err(e) => Err(e.clone()),
+            let read = match done.get(&s.router) {
+                None => (self.bgp.sessions(s.router).await).map_err(|e| e.to_string()),
+                Some(e) => Err(e.clone()),
             };
             let (sessions, error) = match read {
                 Ok(l) => (l, None),
@@ -359,7 +378,7 @@ mod tests {
                 "external": { "network": "ext", "ips": [ip], "snat": false },
                 "interfaces": [{ "network": "t1" }],
                 "bgp": { "asn": 65010, "neighbors": [{ "address": "172.24.4.1", "asn": 65000 }],
-                         "advertise": { "networks": ["t1"] } }
+                         "advertise": { "subnets": ["10.10.0.0/24"] } }
             });
             Resource::new("r1", serde_json::from_value(spec).unwrap())
         };

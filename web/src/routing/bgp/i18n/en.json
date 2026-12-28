@@ -20,7 +20,7 @@
     "advertise": "Advertise",
     "floatingIps": "Floating IPs",
     "loadBalancers": "Load balancer addresses",
-    "networksNeedNoSnat": "Internal networks can be advertised only when SNAT is off for the external network.",
+    "subnetsNeedNoSnat": "Internal subnets can be advertised only when SNAT is off for the external network.",
     "accept": "Accepted prefixes",
     "acceptHint": "Separate with commas. Leave empty to accept no routes. 0.0.0.0/0 accepts only the default route, which replaces the external subnet's gateway.",
     "acceptNone": "None",

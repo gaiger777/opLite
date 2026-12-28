@@ -24,7 +24,7 @@ export interface BgpForm {
   neighbors: NeighborForm[];
   floatingIps: boolean;
   loadBalancers: boolean;
-  networks: string[];
+  subnets: string[];
   accept: string;
 }
 
@@ -47,7 +47,7 @@ export function bgpForm(bgp: RouterBgp | undefined): BgpForm {
     })) ?? [emptyNeighbor()],
     floatingIps: bgp?.advertise?.floating_ips !== false,
     loadBalancers: bgp?.advertise?.load_balancers !== false,
-    networks: bgp?.advertise?.networks ?? [],
+    subnets: bgp?.advertise?.subnets ?? [],
     accept: (bgp?.accept ?? []).join(", "),
   };
 }
@@ -102,7 +102,7 @@ export function toBgp(form: BgpForm): RouterBgp {
     advertise: {
       ...(!form.floatingIps && { floating_ips: false }),
       ...(!form.loadBalancers && { load_balancers: false }),
-      networks: form.networks,
+      subnets: form.subnets,
     },
     accept: splitList(form.accept),
   };

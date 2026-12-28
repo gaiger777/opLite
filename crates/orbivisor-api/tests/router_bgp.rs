@@ -52,7 +52,7 @@ fn bgp(address: &str, asn: u32, password: Option<&str>) -> Value {
     if let Some(p) = password {
         n["password"] = json!(p);
     }
-    json!({ "asn": 65010, "neighbors": [n], "advertise": { "networks": ["t1"] } })
+    json!({ "asn": 65010, "neighbors": [n], "advertise": { "subnets": ["10.10.0.0/24"] } })
 }
 
 fn router(bgp: Option<Value>) -> Value {
@@ -146,9 +146,9 @@ async fn the_password_stays_hidden_and_with_its_neighbor() {
     assert!(!audit.contains("s3cret"), "{audit}");
 }
 
-/// 이웃은 외부 서브넷 안의 다른 장비여야 한다. 네트워크를 떼면 알리기에서도 빠진다.
+/// 이웃은 외부 서브넷 안의 다른 장비여야 한다. 관리자가 적은 접두사만 알리므로, 네트워크의 서브넷을 바꿔도 새 주소는 알리지 않는다.
 #[tokio::test]
-async fn neighbors_and_advertised_networks_are_checked() {
+async fn neighbors_and_advertised_subnets_are_checked() {
     let env = Env::start().await;
     let admin = env.admin().await;
     sdn(&env, &admin).await;
@@ -171,14 +171,24 @@ async fn neighbors_and_advertised_networks_are_checked() {
         code(status, &body, StatusCode::BAD_REQUEST, "invalid_router");
         assert!(body["message"].as_str().unwrap().contains(why), "{body}");
     }
-    let (status, body) = admin.delete("/networks/t1/router").await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    let r = env
-        .cluster
-        .get_by_name::<RouterSpec>("r1")
-        .unwrap()
-        .unwrap();
-    assert!(r.spec.bgp.unwrap().advertise.networks.is_empty());
+    let mut other = bgp("172.24.4.1", 65000, None);
+    other["advertise"]["subnets"] = json!(["10.0.5.0/24"]);
+    let (status, body) = admin
+        .patch("/routers/r1", json!({ "bgp": other }), None)
+        .await;
+    code(status, &body, StatusCode::BAD_REQUEST, "invalid_router");
+    let (_, r) = admin.get("/routers/r1?live=false").await;
+    assert_eq!(r["advertised"], json!(["10.10.0.0/24"]), "{r}");
+    let (status, body) = admin
+        .patch(
+            "/networks/t1",
+            json!({ "subnets": [{ "cidr": "10.0.5.0/24" }] }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, r) = admin.get("/routers/r1?live=false").await;
+    assert!(r["advertised"].is_null(), "{r}");
 }
 
 /// 폴더 관리자는 자기 라우터의 BGP를 켜지도 바꾸지도 끄지도 못한다. 다른 칸은 바꾼다.
@@ -220,14 +230,37 @@ async fn only_the_cluster_admin_changes_bgp() {
         "neighbors": [{ "address": "172.24.4.1", "asn": 65000 }] })));
     mine["spec"]["folder"] = folder["id"].clone();
     mine["spec"]["interfaces"] = json!([]);
+    // 같은 서브넷의 다른 물리망
+    let ext2 = json!({ "name": "ext2", "spec": { "folder": folder["id"],
+        "sdn": { "provider": { "physnet": "phys0", "vlan": 7 } },
+        "subnets": [{ "cidr": "172.24.4.0/24", "gateway": "172.24.4.1" }] } });
+    let (status, body) = admin.post("/networks", ext2).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
     let (status, body) = alice.post("/routers", mine.clone()).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let (status, body) = admin.post("/routers", mine).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    for req in [json!({ "bgp": on }), json!({ "bgp": null })] {
+    let secret = json!({ "asn": 65010,
+        "neighbors": [{ "address": "172.24.4.1", "asn": 65000, "password": "s3cret-1" }] });
+    let (status, body) = admin
+        .patch("/routers/r1", json!({ "bgp": secret }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // 맞는 비밀번호를 주어도 틀린 것과 답이 같다.
+    for req in [
+        json!({ "bgp": on }),
+        json!({ "bgp": null }),
+        json!({ "bgp": secret }),
+        json!({ "external": { "network": "ext2" } }),
+    ] {
         let (status, body) = alice.patch("/routers/r1", req, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     }
+    let (_, r) = alice.get("/routers/r1?live=false").await;
+    let shown = json!({ "bgp": r["spec"]["bgp"] });
+    let (status, body) = alice.patch("/routers/r1", shown, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(stored(&env).as_deref(), Some("s3cret-1"));
     let (status, body) = alice
         .patch("/routers/r1", json!({ "description": "edge" }), None)
         .await;

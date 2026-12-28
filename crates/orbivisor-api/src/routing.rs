@@ -75,20 +75,56 @@ fn change_bgp(
     state: &AppState,
     principal: &Principal,
     old: Option<&RouterBgp>,
-    new: &mut Option<RouterBgp>,
+    spec: &mut RouterSpec,
 ) -> Result<(), ApiError> {
-    if let Some(b) = new {
+    if spec.bgp.is_some() {
         require_feature(&state.cluster, ROUTER_BGP)?;
-        b.keep_passwords(old).map_err(|ip| {
-            invalid_router(format!(
-                "BGP neighbor {ip}: no password is stored for this address and AS number; give the password"
-            ))
-        })?;
     }
-    if old != new.as_ref() {
-        state
-            .authz
-            .require_root(principal, Privilege::ClusterAdmin)?;
+    // 가린 것끼리 견준다: 저장한 비밀번호와 견주면 답(200·403)으로 비밀번호를 맞혀 볼 수 있다.
+    let mut hidden = old.cloned();
+    if let Some(b) = &mut hidden {
+        b.redact();
+    }
+    if hidden == spec.bgp {
+        spec.bgp = old.cloned();
+        return Ok(());
+    }
+    require_bgp_admin(state, principal)?;
+    let Some(b) = &mut spec.bgp else {
+        return Ok(());
+    };
+    b.keep_passwords(old).map_err(|ip| {
+        invalid_router(format!(
+            "BGP neighbor {ip}: no password is stored for this address and AS number; give the password"
+        ))
+    })?;
+    let (_, networks) = state.cluster.list::<NetworkSpec>()?;
+    let inside = |n: &&Network| spec.interfaces.iter().any(|i| i.network == n.name);
+    let subnets: Vec<_> = (networks.iter().filter(inside))
+        .flat_map(|n| n.spec.subnets.iter().map(|s| s.cidr))
+        .collect();
+    match b.advertise.subnets.iter().find(|c| !subnets.contains(c)) {
+        Some(c) => Err(invalid_router(format!(
+            "BGP advertised subnet {c} is not a subnet of this router's interface networks"
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn require_bgp_admin(state: &AppState, principal: &Principal) -> Result<(), ApiError> {
+    state.authz.require_root(principal, Privilege::ClusterAdmin)
+}
+
+/// BGP를 켠 라우터의 외부 네트워크를 바꾸면 세션과 광고가 다른 물리망으로 간다.
+fn check_bgp_moves(
+    state: &AppState,
+    principal: &Principal,
+    old: &RouterSpec,
+    new: &RouterSpec,
+) -> Result<(), ApiError> {
+    let network = |s: &RouterSpec| s.external.as_ref().map(|e| e.network.clone());
+    if new.bgp.is_some() && old.bgp.is_some() && network(old) != network(new) {
+        require_bgp_admin(state, principal)?;
     }
     Ok(())
 }
@@ -645,7 +681,7 @@ pub struct RouterView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(default)]
     pub upstream_routes: Vec<String>,
-    /// BGP로 알리는 접두사(계획 184). BGP가 없으면 없다.
+    /// BGP로 알리는 접두사(계획 184). BGP가 없거나 부른 사용자에게 루트 `cluster.read`가 없으면 없다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(value_type = Vec<String>, default)]
     pub advertised: Vec<orbivisor_types::security_group::Cidr>,
@@ -802,13 +838,17 @@ fn router_view(
         hosting: None,
         live_error: None,
         upstream_routes: Vec::new(),
-        advertised: advertised(
-            &router.spec,
-            &world.networks,
-            &world.vms,
-            &world.fips,
-            &world.lbs,
-        ),
+        // 읽을 수 없는 폴더의 유동 IP·부하 분산 주소가 들 수 있다.
+        advertised: match sees_nodes {
+            true => advertised(
+                &router.spec,
+                &world.networks,
+                &world.vms,
+                &world.fips,
+                &world.lbs,
+            ),
+            false => Vec::new(),
+        },
         bgp_state: bgp_state(world, &router, sees_nodes),
         router: shown(router),
     };
@@ -975,13 +1015,12 @@ pub async fn create_router(
         &principal,
         req.spec.external.iter().map(|e| e.network.as_str()),
     )?;
-    let mut bgp = req.spec.bgp.clone();
-    change_bgp(&state, &principal, None, &mut bgp)?;
+    let mut given = req.spec.clone();
+    change_bgp(&state, &principal, None, &mut given)?;
     let admin = is_admin(&state, &principal);
     for _ in 0..RETRIES {
         let world = World::load(&state)?;
-        let mut spec = req.spec.clone();
-        spec.bgp.clone_from(&bgp);
+        let mut spec = given.clone();
         check_router(&world, &spec, None, &reads(&state, &principal))?;
         if let Some(e) = &mut spec.external {
             fill_external(&world, e, None, None, admin)?;
@@ -1117,8 +1156,9 @@ pub async fn patch_router(
         }
         if let Some(b) = &req.bgp {
             spec.bgp.clone_from(b);
-            change_bgp(&state, &principal, old.bgp.as_ref(), &mut spec.bgp)?;
+            change_bgp(&state, &principal, old.bgp.as_ref(), &mut spec)?;
         }
+        check_bgp_moves(&state, &principal, old, &spec)?;
         let external = external_changes(req.external.as_ref(), old.external.as_ref());
         require_router_change(&state, &principal, old, &spec, external)?;
         check_lost_fips(&state, &principal, &world, &router, &spec)?;
@@ -1336,9 +1376,6 @@ pub async fn detach_network_router(
         spec.policies
             .retain(|p| p.from_network.as_deref() != Some(network.name.as_str()));
         let dropped = policies - spec.policies.len();
-        if let Some(b) = &mut spec.bgp {
-            b.advertise.networks.retain(|n| *n != network.name);
-        }
         check_lost_fips(&state, &principal, &world, &router, &spec)?;
         check_lost_lbs(&state, &principal, &world, &router, &spec)?;
         match state
@@ -2093,7 +2130,8 @@ pub(crate) fn rehearse_router(
             )?;
         }
     }
-    change_bgp(state, principal, before.bgp.as_ref(), &mut spec.bgp)?;
+    change_bgp(state, principal, before.bgp.as_ref(), &mut spec)?;
+    check_bgp_moves(state, principal, before, &spec)?;
     let external = external_changes(Some(&spec.external), before.external.as_ref());
     require_router_change(state, principal, before, &spec, external)?;
     let me = old.as_ref().map(|r| r.id);

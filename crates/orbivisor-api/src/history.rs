@@ -947,7 +947,8 @@ fn fill_secrets(v: &mut Value, live: Option<&Value>, found: &mut bool) {
         Value::Object(m) => {
             // 갈래(`kind`)가 지금과 다르다: 그 갈래의 비밀은 지금 값에 없다(리뷰 2)
             let switched = live.is_some_and(|l| {
-                l.is_object() && m.get("kind").is_some() && l.get("kind") != m.get("kind")
+                l.is_null()
+                    || l.is_object() && m.get("kind").is_some() && l.get("kind") != m.get("kind")
             });
             let keys: Vec<String> = m.keys().cloned().collect();
             for k in keys {
@@ -979,7 +980,9 @@ fn fill_secrets(v: &mut Value, live: Option<&Value>, found: &mut bool) {
         }
         Value::Array(a) => {
             for (i, item) in a.iter_mut().enumerate() {
-                fill_secrets(item, live.and_then(|l| l.get(i)), found);
+                // 지금은 없는 항목의 비밀도 채울 값이 없다: 비밀 없는 항목으로 되살리지 않는다.
+                let now = live.map(|l| l.get(i).unwrap_or(&Value::Null));
+                fill_secrets(item, now, found);
             }
         }
         _ => {}

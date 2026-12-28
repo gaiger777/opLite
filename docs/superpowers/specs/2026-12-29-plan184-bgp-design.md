@@ -41,17 +41,18 @@ ovn-controller가 VRF에서 읽어 논리 라우터에 넣는다.
 | 관리자가 게이트웨이를 옮김 | 들어오는 쪽 유실 0, 나가는 쪽(배운 경로)은 새 세션이 맺힐 때까지 약 2초 |
 | 분산 유동 IP(VM의 노드에서 처리) | **VM이 배운 IPv4 경로로 나가지 못함(0/4).** 게이트웨이에서 처리하면 됨 |
 
-**아직 확인하지 않은 것**: systemd 단위로 띄운 FRR의 SELinux.
+실제 `frr` 패키지로 띄운 단위(`deploy/p184-bgp/unit.sh`, Rocky 10, SELinux 강제): `Type=notify`로는 시작하지 못한다(FRR 데몬은 알리지 않음) → `forking`과 `-d`.
+`vtysh -f /dev/stdin`은 `--no-fork`가 없으면 적용하지 않고 성공을 돌려준다. nft의 INPUT에서 VRF에 든 장치는 VRF의 이름으로 보인다.
 
 ## 3. 자료형
 `RouterSpec.bgp: Option<RouterBgp>`(없으면 적지 않음 → 옛 바이트 그대로), 기능 `router-bgp`.
 
 - `asn`(1~4294967295, 23456과 65535·4294967295는 거절).
 - `neighbors`(1~4개): `address`(바깥 서브넷 안), `asn`, `password`(봉인한 비밀, 80자까지, 읽기에는 있는지만), `bfd`(기본 켬), `description`.
-- `advertise`: `floating_ips`(기본 켬), `load_balancers`(기본 켬), `networks`(이 라우터의 인터페이스 이름 목록, 기본 없음).
+- `advertise`: `floating_ips`(기본 켬), `load_balancers`(기본 켬), `subnets`(알려도 되는 내부 서브넷, 기본 없음). 이름이 아니라 접두사를 적는다: 네트워크 관리자가 서브넷을 바꿔 임의의 주소를 알리지 못하게.
 - `accept`: 받을 접두사 목록(기본 없음 = 아무것도 배우지 않음). `0.0.0.0/0`을 넣으면 서브넷 게이트웨이로 가는 자동 기본 경로 대신 배운 것을 쓴다.
 
-검사: 바깥 게이트웨이가 있어야 한다. `advertise.networks`는 SNAT가 꺼진 라우터에서만(안에서 나가는 답의 주소가 바뀔 수 있으므로).
+검사: 바깥 게이트웨이가 있어야 한다. `advertise.subnets`는 SNAT가 꺼진 라우터에서만(안에서 나가는 답의 주소가 바뀔 수 있으므로).
 BGP를 켠 라우터의 유동 IP는 게이트웨이에서 처리한다(§2.1).
 
 ## 4. 노드
@@ -60,9 +61,9 @@ BGP를 켠 라우터의 유동 IP는 게이트웨이에서 처리한다(§2.1).
   치운다. 넘김을 따로 정하지 않는다(정하는 것은 OVN 하나).
 - FRR은 Orbivisor 전용 단위(`orbivisor-bgp-{mgmtd,zebra,bfdd,bgpd}.service`, 경로 공간 `orbivisor`)로 돈다. 노드에서 관리자의 `frr.service`가 돌고 있으면 켜기를 거절한다.
   zebra가 시작할 때 다른 FRR이 넣은 경로를 지울 수 있기 때문이다.
-- 설정 파일은 `/run`(메모리)에 0600으로 쓴다. 비밀번호를 디스크와 명령 인자에 남기지 않는다. 바뀐 줄만 적용해 세션을 끊지 않는다.
+- 설정 파일은 root 소유의 `/run/orbivisor-bgp`(메모리)에 0600으로 쓴다. 비밀번호를 디스크와 명령 인자에 남기지 않는다. 바뀐 줄만 적용해 세션을 끊지 않는다.
 - 광고 목록은 순수 함수가 원하는 상태에서 셈한다. 화면·CLI가 보여 주는 "알릴 주소"와 노드가 쓰는 것이 같은 함수다.
-- RPM·deb `Recommends`에 `frr`.
+- RPM `Recommends`에 `frr`. deb는 넣지 않는다(패키지가 `frr.service`를 저절로 켜서 우리 것을 막는다).
 
 ## 5. 화면·CLI
 - 라우터 서랍의 **BGP** 칸: AS 번호, 이웃, 광고할 것, 받을 접두사. 광고 중인 주소 목록을 보여 준다.

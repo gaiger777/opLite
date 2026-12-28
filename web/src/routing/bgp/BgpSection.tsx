@@ -3,6 +3,7 @@ import { Plus, X } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CopyButton } from "@/components/CopyButton";
@@ -80,8 +81,8 @@ export function BgpSection({ router, busy, patch }: Props) {
           form={form}
           setForm={setForm}
           busy={busy}
-          onSave={async () => {
-            if (await patch({ bgp: toBgp(form) })) {
+          onSave={async (ready) => {
+            if (await patch({ bgp: toBgp(ready) })) {
               setForm(null);
             }
           }}
@@ -105,6 +106,8 @@ export function BgpSection({ router, busy, patch }: Props) {
 
 function BgpState({ router, bgp }: { router: Router; bgp: NonNullable<Router["spec"]["bgp"]> }) {
   const { t, i18n } = useTranslation();
+  // 다른 폴더의 주소가 들 수 있어 서버가 루트 `cluster.read`에만 준다.
+  const seesNodes = usePermissions().has("cluster.read");
   const state = router.bgp_state;
   const examples = bgp.neighbors
     .map((n) => peerExample(bgp, n, router.spec.external?.ips ?? []))
@@ -122,10 +125,14 @@ function BgpState({ router, bgp }: { router: Router; bgp: NonNullable<Router["sp
         <dd>{bgp.asn}</dd>
         <dt className="text-muted-foreground">{t("routerBgp.gateway")}</dt>
         <dd>{state ? state.node || t("router.nodeHidden") : t("routerBgp.waiting")}</dd>
-        <dt className="text-muted-foreground">{t("routerBgp.advertised")}</dt>
-        <dd className="font-mono text-xs leading-5">
-          {(router.advertised ?? []).join(", ") || t("routerBgp.advertisedNone")}
-        </dd>
+        {seesNodes && (
+          <>
+            <dt className="text-muted-foreground">{t("routerBgp.advertised")}</dt>
+            <dd className="font-mono text-xs leading-5">
+              {(router.advertised ?? []).join(", ") || t("routerBgp.advertisedNone")}
+            </dd>
+          </>
+        )}
         <dt className="text-muted-foreground">{t("routerBgp.accept")}</dt>
         <dd className="font-mono text-xs leading-5">
           {(bgp.accept ?? []).join(", ") || t("routerBgp.acceptNone")}
@@ -194,7 +201,7 @@ function BgpEditor({
   form: BgpForm;
   setForm(form: BgpForm | null): void;
   busy: boolean;
-  onSave(): Promise<void>;
+  onSave(form: BgpForm): Promise<void>;
 }) {
   const { t } = useTranslation();
   const [checked, setChecked] = useState(false);
@@ -203,7 +210,13 @@ function BgpEditor({
   const setNeighbor = (i: number, change: Partial<NeighborForm>) =>
     set({ neighbors: form.neighbors.map((n, j) => (j === i ? { ...n, ...change } : n)) });
   const snatOff = router.spec.external?.snat === false;
-  const interfaces = (router.spec.interfaces ?? []).map((i) => i.network);
+  const networks = useList("network").data ?? [];
+  const inside = networks.filter((n) => router.spec.interfaces?.some((i) => i.network === n.name));
+  const subnets = inside.flatMap((n) =>
+    (n.spec.subnets ?? []).map((s) => [s.cidr, n.name] as const),
+  );
+  // 네트워크에서 없어진 서브넷은 보내지 않는다(서버가 거절한다).
+  const current = form.subnets.filter((c) => subnets.some(([cidr]) => cidr === c));
 
   const check = (id: string, label: string, on: boolean, change: (on: boolean) => void) => (
     <div key={id} className="flex items-center gap-2">
@@ -326,15 +339,13 @@ function BgpEditor({
           set({ loadBalancers: on }),
         )}
         {snatOff
-          ? interfaces.map((name) =>
-              check(`router-bgp-net-${name}`, name, form.networks.includes(name), (on) =>
-                set({
-                  networks: on ? [...form.networks, name] : form.networks.filter((x) => x !== name),
-                }),
+          ? subnets.map(([cidr, name]) =>
+              check(`router-bgp-net-${cidr}`, `${cidr} (${name})`, current.includes(cidr), (on) =>
+                set({ subnets: on ? [...current, cidr] : current.filter((x) => x !== cidr) }),
               ),
             )
-          : interfaces.length > 0 && (
-              <p className="text-xs text-muted-foreground">{t("routerBgp.networksNeedNoSnat")}</p>
+          : subnets.length > 0 && (
+              <p className="text-xs text-muted-foreground">{t("routerBgp.subnetsNeedNoSnat")}</p>
             )}
       </fieldset>
       <Field
@@ -361,7 +372,7 @@ function BgpEditor({
           onClick={() => {
             setChecked(true);
             if (Object.keys(bgpErrors(form)).length === 0) {
-              void onSave();
+              void onSave({ ...form, subnets: snatOff ? current : [] });
             }
           }}
         >

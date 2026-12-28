@@ -89,9 +89,9 @@ pub(crate) struct BgpSetArgs {
     #[arg(long = "neighbor", required = true, value_parser = parse_neighbor,
           value_name = "IP,asn=N[,bfd=off][,password-env=VAR|password-file=PATH|password=none]")]
     neighbors: Vec<Value>,
-    /// 서브넷을 알릴 인터페이스 네트워크(여러 번, SNAT를 끈 라우터만)
-    #[arg(long = "advertise-network", value_name = "NET")]
-    networks: Vec<String>,
+    /// 알릴 내부 서브넷(여러 번, 인터페이스 네트워크의 서브넷, SNAT를 끈 라우터만)
+    #[arg(long = "advertise-subnet", value_name = "CIDR")]
+    subnets: Vec<String>,
     /// 유동 IP를 알리지 않는다.
     #[arg(long)]
     no_floating_ips: bool,
@@ -172,7 +172,7 @@ impl BgpSetArgs {
             "advertise": {
                 "floating_ips": !self.no_floating_ips,
                 "load_balancers": !self.no_load_balancers,
-                "networks": self.networks,
+                "subnets": self.subnets,
             },
             "accept": self.accept,
         })
@@ -1512,7 +1512,7 @@ mod tests {
             ]
             .map(|s| parse_neighbor(s).unwrap())
             .to_vec(),
-            networks: vec!["t1".into()],
+            subnets: vec!["10.10.0.0/24".into()],
             no_floating_ips: true,
             no_load_balancers: false,
             accept: vec!["0.0.0.0/0".into()],
@@ -1530,7 +1530,7 @@ mod tests {
                     { "address": "172.24.4.2", "asn": 65000 },
                     { "address": "172.24.4.3", "asn": 65000, "bfd": false, "password": "new secret" },
                 ],
-                "advertise": { "floating_ips": false, "load_balancers": true, "networks": ["t1"] },
+                "advertise": { "floating_ips": false, "load_balancers": true, "subnets": ["10.10.0.0/24"] },
                 "accept": ["0.0.0.0/0"],
             })
         );

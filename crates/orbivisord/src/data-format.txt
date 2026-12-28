@@ -589,4 +589,4 @@
 # 계획 186: NodeSdn.tunnels_down·tunnels_up·SdnStatus.filling·Task sdn-central-rebuild — 기능 sdn-failover가 모든 노드에 있을 때만 적고, 비면 적지 않음 → 같은 번호
 1 9dcd0b90ab818f29f45ef89f690928ea399ba4e0538c3d986bb4956de73024a8
 # 계획 184: RouterSpec.bgp·NodeStatus.bgp·경보 조건 router_bgp_down — 기능 router-bgp가 모든 노드에 있을 때만 적고, 비면 적지 않음 → 같은 번호
-1 8a39f79b127e6d150a461af59e79984ca7e99d04cf0da141c442eaa2594c530d
+1 7ea06306e7c0be384d236c0b9aed44e5990ea4898a17e146a0406145bc6ea661

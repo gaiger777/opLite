@@ -3369,30 +3369,51 @@ pub(super) fn bgp_findings(
     nodes: &[Node],
 ) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
     let (_, routers) = cluster.list::<orbivisor_types::router::RouterSpec>().ok()?;
-    let down = |row: &orbivisor_types::router::bgp::NodeBgp| -> Vec<String> {
-        let router = routers.iter().find(|r| r.id == row.router);
-        let Some((r, bgp)) = router.and_then(|r| Some((r, r.spec.bgp.as_ref()?))) else {
-            return Vec::new();
-        };
-        if let Some(e) = &row.error {
-            return vec![format!("{:?}: {e}", r.name)];
+    let (_, networks) = cluster
+        .list::<orbivisor_types::network::NetworkSpec>()
+        .ok()?;
+    let mut down: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
+    for r in &routers {
+        let Some(bgp) = &r.spec.bgp else { continue };
+        let mut told = false;
+        for n in nodes.iter().filter(|n| n.status.online) {
+            let Some(row) = n.status.bgp.iter().find(|b| b.router == r.id) else {
+                continue;
+            };
+            told = true;
+            let list = down.entry(n.id).or_default();
+            if let Some(e) = &row.error {
+                list.push(format!("{:?}: {e}", r.name));
+                continue;
+            }
+            // 보고에 없는 이웃도 끊긴 것이다.
+            for p in &bgp.neighbors {
+                let ip = p.address.to_canonical();
+                let mut all = row.sessions.iter();
+                if !all.any(|s| s.established && s.neighbor == ip) {
+                    list.push(format!("{:?}: no BGP session with {ip}", r.name));
+                }
+            }
         }
-        let known = |ip: std::net::IpAddr| {
-            let mut all = bgp.neighbors.iter();
-            all.any(|n| n.address.to_canonical() == ip)
-        };
-        (row.sessions.iter())
-            .filter(|s| !s.established && known(s.neighbor))
-            .map(|s| format!("{:?}: no BGP session with {}", r.name, s.neighbor))
-            .collect()
-    };
+        // 맡았다고 알린 노드가 없으면 1순위 게이트웨이 노드의 일이다.
+        let physnet = (r.spec.external.as_ref())
+            .and_then(|e| networks.iter().find(|n| n.name == e.network))
+            .and_then(|n| n.spec.physnet());
+        if let Some(physnet) = physnet.filter(|_| !told) {
+            let candidates = crate::ovn_sync::nb::gateway_candidates(nodes, physnet);
+            let ranking = orbivisor_types::sdn::gateway_ranking(r.id, &candidates);
+            if let Some((node, _)) = ranking.first() {
+                let what = format!("{:?}: no node runs BGP for it", r.name);
+                down.entry(*node).or_default().push(what);
+            }
+        }
+    }
     Some(
         nodes
             .iter()
             .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
             .map(|n| {
-                let online = n.status.bgp.iter().filter(|_| n.status.online);
-                let failed: Vec<String> = online.flat_map(down).collect();
+                let failed = down.remove(&n.id).unwrap_or_default();
                 let detail = (!failed.is_empty()).then(|| format!("Router {}.", failed.join("; ")));
                 let subject = AlertSubject {
                     kind: SubjectKind::Node,
