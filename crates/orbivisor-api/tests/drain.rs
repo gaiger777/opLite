@@ -175,6 +175,56 @@ async fn the_drain_waits_for_an_ft_vm_that_is_being_protected_again() {
     );
 }
 
+/// 둘 노드가 없다고 적힌 뒤 그 노드가 돌아왔으면(업그레이드가 유지보수를 막 풀었을 때) 관리자가 다시 시작하기를 기다린다.
+#[tokio::test]
+async fn the_drain_waits_when_the_node_for_the_second_copy_is_back() {
+    use orbivisor_types::ft::{FtReason, FtState, FtStatus, NodeFt};
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    running_vm(&env, &admin, "ft", "nas", true).await;
+    let ready = NodeFt {
+        ready: true,
+        qemu: Some("11.1.2-1".into()),
+        ..Default::default()
+    };
+    let mut me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    me.status.ft = Some(ready.clone());
+    let write = env.cluster.update_status::<NodeSpec>(env.node, &me.status);
+    write.await.unwrap();
+    let mut other = me.status.clone();
+    other.online = true;
+    let b = add_node(&env, "b", |n| n.status = other).await;
+    let vm = env.cluster.get_by_name::<VmSpec>("ft").unwrap().unwrap();
+    let mut spec = vm.spec;
+    spec.ft = Some(Default::default());
+    let write = env.cluster.update_spec(vm.id, None, vm.labels, &spec);
+    write.await.unwrap();
+    let mut status = env.cluster.get::<VmSpec>(vm.id).unwrap().unwrap().status;
+    let mut ft = FtStatus::new(env.node);
+    let reason = FtReason::failed("no node can hold the second copy of the VM");
+    ft.state = FtState::Unprotected { reason };
+    status.ft = Some(ft);
+    let write = env.cluster.update_status::<VmSpec>(vm.id, &status);
+    write.await.unwrap();
+    let (status, body) = drain(&admin, &env.node.to_string()).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let (_, task) = admin
+        .get(&format!("/tasks/{}", body["id"].as_str().unwrap()))
+        .await;
+    assert_eq!(task["status"]["state"], "running", "{task}");
+    let mut gone = env.cluster.get::<NodeSpec>(b).unwrap().unwrap().status;
+    gone.online = false;
+    let write = env.cluster.update_status::<NodeSpec>(b, &gone);
+    write.await.unwrap();
+    let task = admin.wait_task(&body).await;
+    let error = task["status"]["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("ft (fault tolerant VM not handed over"),
+        "{task}"
+    );
+}
+
 /// 409와 그 code를 확인한다.
 fn assert_conflict((status, body): (StatusCode, Value), code: &str) {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");

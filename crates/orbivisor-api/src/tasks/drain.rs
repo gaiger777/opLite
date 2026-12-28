@@ -19,7 +19,7 @@ use futures_util::stream::FuturesUnordered;
 use orbivisor_types::ft::{FtReason, FtState};
 use orbivisor_types::hotplug;
 use orbivisor_types::node::{Node, NodeSpec};
-use orbivisor_types::task::{TaskOp, TaskSpec, TaskState};
+use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
 use orbivisor_types::upgrade::{ClusterUpgradeSpec, VmAction};
 use orbivisor_types::vm::{DiskMove, MigrationStatus, PowerState, Vm, VmPhase, VmSpec};
 use tokio::time::Instant;
@@ -28,9 +28,10 @@ use uuid::Uuid;
 use super::{Ctx, TaskRunnerConfig};
 use crate::cluster::missing_feature;
 use crate::error::ApiError;
+use crate::ft::{failed_starts, started_at};
 use crate::placement::{self, Assign, affinity_partners, hard_violations};
 use crate::scheduler::{
-    Inventory, disk_moves, migration_fits_with, migration_moves, replica_moves,
+    Inventory, disk_moves, migration_fits_with, migration_moves, pick_ft_secondary, replica_moves,
 };
 use crate::score::{self, Scorer};
 use crate::snapshots::count_snapshots;
@@ -58,13 +59,16 @@ const MAX_GONE: u32 = 3;
 /// HVF(macOS) 노드의 hypervisor 이름. HVF는 VM을 마이그레이션하지 못한다.
 const HVF: &str = "qemu-hvf";
 
-/// 이중화한 VM이 아직 보호되지 않았지만 다시 시작하는 중인지. 시작하지 못한 까닭이 있거나 사용자가 풀었으면 아니다.
-fn being_protected(vm: &Vm) -> bool {
+/// 노드 `node`의 이중화한 VM `vm`이 아직 보호되지 않았지만 다시 시작하는 중인지. 시작하지 못한 까닭이 있거나 사용자가 풀었으면 아니다. 둘
+/// 노드가 없다고 적혔어도 지금 있으면 관리자가 곧 시작한다(업그레이드가 앞 노드의 유지보수를 막 풀었을 때).
+fn being_protected(vm: &Vm, inv: &Inventory, tasks: &[Task], node: Uuid) -> bool {
     vm.spec.ft.is_some()
         && vm.status.ft.as_ref().is_some_and(|ft| match &ft.state {
             FtState::Seeding => true,
             FtState::Unprotected { reason } | FtState::Solo { reason, .. } => {
                 !matches!(reason, FtReason::Failed { .. })
+                    || (failed_starts(tasks, vm.id, started_at(vm)).0 == 0
+                        && pick_ft_secondary(vm, inv, node).is_ok())
             }
             FtState::Protected | FtState::Paused { .. } => false,
         })
@@ -133,10 +137,18 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
                 && !planned.contains_key(&v.id)
                 && actions.get(&v.id) != Some(&VmAction::Stay)
         });
+        // 아직 넘길 수 없는 이중화한 VM
+        let mut starting = HashSet::new();
+        if vms.iter().any(|v| v.spec.ft.is_some()) {
+            let inv = Inventory::load(&ctx.cluster).map_err(|e| e.to_string())?;
+            let tasks = ctx.cluster.list::<TaskSpec>().map_err(|e| e.to_string())?.1;
+            let waits = |v: &&Vm| being_protected(v, &inv, &tasks, node);
+            starting.extend(vms.iter().filter(waits).map(|v| v.id));
+        }
         // 계획 118 줄 순서: HA 우선순위 높은 VM, 메모리 작은 VM, 이름
         vms.sort_by(|a, b| {
             // 아직 넘길 수 없는 이중화한 VM은 나머지를 옮긴 뒤에 본다.
-            (being_protected(a).cmp(&being_protected(b)))
+            (starting.contains(&a.id).cmp(&starting.contains(&b.id)))
                 .then(priority(b).cmp(&priority(a)))
                 .then(a.spec.memory_mib.cmp(&b.spec.memory_mib))
                 .then(a.name.cmp(&b.name))
@@ -179,7 +191,7 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
         // 이중화한 VM(계획 177)은 옮기지 않고 상대에게 넘긴다.
         if vm.spec.ft.is_some() {
             // 보조의 노드가 막 돌아왔으면(업그레이드가 앞 노드를 올린 직후) 곧 다시 보호된다.
-            if being_protected(&vm)
+            if starting.contains(&vm.id)
                 && Instant::now()
                     < *protected_until.get_or_insert(Instant::now() + ctx.config.migration_timeout)
             {
