@@ -1,6 +1,6 @@
 # guest-agent-update
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 96, 140 · 안내서 `docs/guide/guest-tools.md#에이전트-업데이트`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 compute · 계보 계획 96, 140 · 안내서 `docs/guide/guest-tools.md#에이전트-업데이트`
 
 ## Purpose
 
@@ -225,7 +225,7 @@ CLI는 `vm guest update`를 받으면 Task가 끝날 때까지 기다려 옛 판
   - Task의 줄·취소·재시작·읽기 권한 — `tasks`
   - 같은 서명 키를 쓰는 취약점 권고 — `security-advisories`
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
-  - 결함 의심: 옛 판을 "새 판 있음"이라고 알린다. 지금 동작 — 웹은 판이 다른지만 보므로 노드의 도구 ISO가 에이전트보다 옛것이어도 새 판이라고 하고,
+  - 결함 의심: 옛 판을 "새 버전 있음"이라고 알린다. 지금 동작 — 웹은 판이 다른지만 보므로 노드의 도구 ISO가 에이전트보다 옛것이어도 새 판이라고 하고,
     누르면 옛 판으로 내려간다. 의심하는 까닭 — 판이 섞인 클러스터에서 옛 노드로 옮긴 VM이 그렇다. 다만 안내서도 "다르면" 알린다고 적는다. 앵커 —
     `web/src/vms/VmGuest.tsx::AgentUpdate`.
   - 결함 의심: Windows와 FreeBSD 게스트에 듣지 않는 방법을 권한다. 지금 동작 — 409 `agent_update_unsupported`의 문구가 다시 깔기와 다시 시작을

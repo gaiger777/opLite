@@ -1,6 +1,6 @@
 # vm-nics
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 network · 계보 계획 54, 65, 67, 107, 139, 177 · 안내서 `docs/guide/network.md#포트-보안`, `docs/guide/ft.md`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 network · 계보 계획 54, 65, 67, 107, 139, 177 · 안내서 `docs/guide/network.md#포트-보안`, `docs/guide/ft.md`
 
 ## Purpose
 
@@ -755,6 +755,6 @@ CLI의 `vm get`은 `-o json`이 아니면 큐가 둘 이상이거나 QoS나 허�
     앵커 — `crates/orbivisor-api/src/vms.rs::qos_notes`, `crates/orbivisor-api/src/vms.rs::allowed_address_notes`.
   - 의문(낮음): 409 `firewall_unsupported`의 메시지는 주소만 있는 NIC에도 `has no firewall (nftables) for security groups`라고 해 까닭을 보안 그룹으로 알린다. 앵커 —
     `crates/orbivisor-api/src/vms.rs::check_firewall`.
-  - 이미 대장에 있는 것: 볼 수 없는 네트워크는 404, 없는 네트워크는 400이라 이름이 있는지 드러난다 `Q-779`, 되돌리기가 다시 붙는 네트워크의 `network.assign`을 보지 않는다 `Q-264`,
+  - 이미 대장에 있는 것: 볼 수 없는 네트워크는 404, 없는 네트워크는 400이라 이름이 있는지 드러난다 `Q-779`, 되돌릴 때 다시 붙이는 네트워크도 권한을 검사하도록 수정했다 `Q-264`,
     실패한 핫플러그 Task가 허용 주소를 되돌린다 `Q-229`, 하지 않은 QoS 단계가 보류로 남지 않는다 `Q-228`, 시험 VM의 NIC 바꾸기 `Q-1050`, 화면이 허용 주소 문제를 NIC에 붙이지 못한다
     `Q-218`, 내보내기가 `queues`를 말없이 뺀다 `Q-1149`.

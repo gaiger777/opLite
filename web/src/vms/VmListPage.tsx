@@ -48,7 +48,7 @@ import {
   tagsOf,
   useGuestInfos,
 } from "@/vms/facts";
-import { FtNode } from "@/vms/ft/FtNode";
+import { FtRole } from "@/vms/ft/FtRole";
 import { agentChannel } from "@/vms/guest";
 import {
   type BulkAction,
@@ -59,6 +59,8 @@ import {
   snapshotVms,
 } from "@/vms/bulk";
 import { techLabel } from "@/vms/confidential";
+import { ftCopyCells } from "@/vms/ft/copyRow";
+import { ftCopyNode, holdsFt } from "@/vms/ft/model";
 import { HaCell } from "@/vms/HaCell";
 import { haBlock, haCaution, haProtection, haToggleReady } from "@/vms/haList";
 import { USAGE_SORT, useListUsage, useUsageRank } from "@/vms/listUsage";
@@ -164,6 +166,7 @@ export function VmListPage() {
   const anyAgent = (vms.data ?? []).some((vm) => agentChannel(vm) || !!vm.status.guest_os);
   const anyTags = (vms.data ?? []).some((vm) => tagsOf(vm).length > 0);
   // GPU 열(계획 94-8b)은 GPU를 청했거나 받은 VM이 하나라도 있을 때만 — 없는 클러스터는 계획 94 전과 같은 표
+  const anyFt = (vms.data ?? []).some(holdsFt);
   const anyGpu = (vms.data ?? []).some(vmHasGpu);
   // 열의 폭 단계: 사용 열을 켜면 정적인 열이 일찍 접혀 사용 열에 자리를 내준다(1440에서 표 안 가로 스크롤 없이)
   const pri = (off: Priority, on: Priority): Priority => (usageOn ? on : off);
@@ -240,14 +243,21 @@ export function VmListPage() {
       id: "node",
       header: t("common.node"),
       value: (vm) => nodeName(vm.spec.node ?? vm.status.node),
-      cell: (vm) => (
-        <span className="inline-flex items-center gap-2">
-          {nodeName(vm.spec.node ?? vm.status.node)}
-          <FtNode vm={vm} nodeName={nodeName} />
-        </span>
-      ),
+      cell: (vm) => nodeName(vm.spec.node ?? vm.status.node),
       priority: pri(2, 3),
     },
+    // 무중단 이중화(계획 177): 이중화한 VM이 하나라도 있을 때만. Primary는 VM 줄, Secondary는 그 아래 딸린 줄이다.
+    ...(anyFt
+      ? [
+          {
+            id: "ft",
+            header: t("vms.ftList.header"),
+            value: (vm: Vm) => (holdsFt(vm) ? (vm.status.ft?.state.kind ?? "none") : ""),
+            cell: (vm: Vm) => <FtRole vm={vm} role="primary" />,
+            priority: pri(2, 3),
+          } satisfies Column<Vm>,
+        ]
+      : []),
     // 운영자가 먼저 찾는 주소(진단 §2.2): 늘 열이다. 모르면 "—" 대신 까닭(올리면 주소를 보이게 하는 길).
     {
       id: "ip",
@@ -400,7 +410,8 @@ export function VmListPage() {
         );
       },
       numeric: true,
-      priority: pri(3.25, 4),
+      // 이중화 열이 있으면 1440에서 표가 옆으로 밀리지 않게 먼저 접는다
+      priority: anyFt ? 4 : pri(3.25, 4),
     },
     {
       id: "created",
@@ -441,7 +452,8 @@ export function VmListPage() {
       id: "node",
       label: t("common.node"),
       options: (nodes.data ?? []).map((n) => ({ value: n.id, label: n.name })),
-      test: (vm, value) => (vm.spec.node ?? vm.status.node) === value,
+      // Secondary가 있는 노드로도 찾는다
+      test: (vm, value) => (vm.spec.node ?? vm.status.node) === value || ftCopyNode(vm) === value,
     },
     // 네트워크(VM 목록 2차): VM이 붙은 네트워크만 고른다
     {
@@ -604,11 +616,39 @@ export function VmListPage() {
         densityToggle
         onPageRows={onPageRows}
         sortVersion={rank.data}
+        // 이중화한 VM의 Secondary: 다른 노드의 자원을 쓰므로 VM 아래에 한 줄 더 보인다
+        companion={(vm) => {
+          const copy = ftCopyNode(vm);
+          return copy
+            ? {
+                ...ftCopyCells(t, vm),
+                name: (
+                  <span className="inline-flex gap-2 pl-4" title={t("vms.ftList.about")}>
+                    <span aria-hidden>↳</span>
+                    {vm.name}
+                  </span>
+                ),
+                node: nodeName(copy),
+                ft: <FtRole vm={vm} role="secondary" />,
+              }
+            : null;
+        }}
         phoneCard={(vm) => (
           <VmCard
             vm={vm}
             node={nodeName(vm.spec.node ?? vm.status.node)}
-            ft={<FtNode vm={vm} nodeName={nodeName} />}
+            ft={
+              holdsFt(vm) && (
+                <>
+                  <FtRole vm={vm} role="primary" />
+                  {ftCopyNode(vm) && (
+                    <span>
+                      {t("vms.ftList.secondary")} {nodeName(ftCopyNode(vm))}
+                    </span>
+                  )}
+                </>
+              )
+            }
             ip={ipOf(vm)}
             disk={disksOf(vm, sizes).bytes}
             usage={usageOn ? usageOf(vm) : undefined}

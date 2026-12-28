@@ -1,6 +1,6 @@
 # alert-rule-builder
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 observe · 계보 계획 82, 120 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 observe · 계보 계획 82, 120, 181 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
 
 ## Purpose
 
@@ -146,6 +146,11 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 웹 규칙 작성기는 모든 노드가 `rule-builder`를 알릴 때만 조건 더하기와 간단 폼의 템플릿을 열고, 이 규칙의 대상이나 평가 자리와 섞을 수 없는 조건과
 `hardware-health`를 모르는 노드가 있을 때의 하드웨어 조건을 고르지 못하게 하며, 서버의 400 경로를 그 조건 블록에 붙여야 한다(SHALL).
 
+#### Scenario: 공유 풀 경로 잎의 대상을 분류한다
+
+- **WHEN** 웹 빌더가 `pool_path_down` 잎의 대상을 판별한다
+- **THEN** `pool_usage`와 마찬가지로 `pool`로 분류한다
+
 #### Scenario: 옛 노드가 있는 클러스터
 
 - **GIVEN** `rule-builder`를 모르는 노드 `node-old`가 있다
@@ -240,7 +245,7 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 | 미리 보기는 사용자와 대상 수로 묶는다 | `crates/orbivisor-api/src/alerts/book.rs::preview_gate`, `crates/orbivisor-api/src/alerts/preview.rs::preview_alert_rule` | `crates/orbivisor-api/tests/alerts.rs::previews_evaluate_without_saving` | 시험 |
 | 식 언어는 조건 트리와 서로 바뀐다 | `crates/orbivisor-types/src/alert/expr.rs::parse`, `crates/orbivisor-types/src/alert/expr.rs::print_rule`, `web/src/rules/expr.ts::print` | `crates/orbivisor-types/tests/rule_expr.rs::fixture_table_round_trips`, `crates/orbivisor-types/src/alert/expr.rs::errors_have_columns`, `web/src/rules/expr.test.ts`, `crates/orbivisor-types/src/alert/expr.rs::non_canonical_inputs` | 시험 |
 | CLI는 규칙을 식으로 보이고 저장하지 않고 미리 본다 | `crates/orbivisorctl/src/alerts.rs::rule_row`, `crates/orbivisorctl/src/alerts.rs::preview_body`, `crates/orbivisorctl/src/alerts.rs::alert` | `crates/orbivisorctl/src/alerts.rs::preview_asks_without_saving_and_lists_show_expressions` | 시험 |
-| 웹 규칙 빌더는 서버가 받을 트리만 만들게 한다 | `web/src/alerts/RuleForm.tsx::initialState`, `web/src/rules/tree.ts::kindFits`, `web/src/rules/TemplateMenu.tsx::useHardwareReady`, `web/src/alerts/create/rule.tsx`, `web/src/alerts/rules.ts`, `web/src/rules/templates.ts`, `web/src/rules/expr.ts` | `web/src/rules/RuleBuilder.test.tsx`, `web/src/rules/tree.test.ts`, `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/alerts/create/rule.test.ts`, `web/src/rules/RuleHardware.test.tsx`, `web/src/alerts/rules.test.ts` | 시험 |
+| 웹 규칙 빌더는 서버가 받을 트리만 만들게 한다 | `web/src/alerts/RuleForm.tsx::initialState`, `web/src/rules/tree.ts::kindFits`, `web/src/rules/TemplateMenu.tsx::useHardwareReady`, `web/src/alerts/create/rule.tsx`, `web/src/alerts/rules.ts`, `web/src/rules/templates.ts`, `web/src/rules/expr.ts` `web/src/rules/tree.ts::subjectOf` | `web/src/rules/RuleBuilder.test.tsx`, `web/src/rules/tree.test.ts`, `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/alerts/create/rule.test.ts`, `web/src/rules/RuleHardware.test.tsx`, `web/src/alerts/rules.test.ts` | 시험 |
 | 웹 작성기는 지금 평가를 서버의 한도에 맞춰 묻는다 | `web/src/alerts/create/RulePreview.tsx`, `web/src/composer/useServerCheck.ts`, `web/src/rules/RuleTree.tsx` | `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/rules/RuleBuilder.test.tsx` | 시험 |
 | 웹 작성기는 알림 대상이 없으면 그 자리에서 webhook 대상을 만들게 한다 | `web/src/alerts/create/rule.tsx`, `web/src/alerts/create/target.tsx` | `web/src/alerts/create/RuleComposer.test.tsx` | 시험 |
 
@@ -277,11 +282,11 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
     `nodes`를 빼므로 규칙이 모든 노드로 넓어진다. 의심하는 까닭 — 서버와 안내서는 이 조건의 `nodes`를 받는다(거꾸로 `pool_lock_host_conflict`는
     웹이 노드 거르기를 내놓지만 서버는 400이다). 대장 `Q-1503`. 앵커 —
     `web/src/alerts/rules.ts::takesNodes`, `web/src/alerts/rules.ts::ruleSpecOf`. 코드로만 확인, 화면에서 재현하지 않음.
-  - 결함 의심: 웹의 식 파서가 서버의 조건 16종을 모른다. 지금 동작 — `sdn_auto_failed`, `flow_denied`, `pool_lock_host_conflict`, `node_wake_failed`,
+  - 결함 의심: 웹의 식 파서가 서버의 `pool_path_down` 등 일부 조건을 모른다. `web/src/rules/tree.ts::subjectOf`는 이 조건의 대상을 알지만 웹에서 선택할 수 있는 `TREE_KINDS`와 식 파서의 `LEAF_KINDS`에는 없다. 지금 동작 — `sdn_auto_failed`, `flow_denied`, `pool_lock_host_conflict`, `pool_path_down`, `node_wake_failed`,
     `gpu_*` 다섯, `key_provider_unreachable`, `node_lockdown_overridden`, `node_untrusted`, `node_trust_unapproved`, `dhcp_failing`,
     `audit_chain_broken`, `security_advisory`를 `unknown condition`으로 거절해, CLI·API로 만든 그런 트리는 식 보기에서 다시 읽지 못한다. 의심하는
     까닭 — 안내서는 CLI·API·웹의 식이 같은 글이라고 한다(블록의 고르기 목록에서 뺀 것은 계획 107이 `dhcp_failing`에 의도로 적었다). 앵커 —
-    `web/src/rules/expr.ts::generic`, `web/src/rules/tree.ts::LEAF_KINDS`. 코드로만 확인, 재현하지 않음.
+    `web/src/rules/expr.ts::generic`, `web/src/rules/tree.ts::LEAF_KINDS`. `pool_path_down`은 [임시 Vitest로 재현](../../reviews/0f8586d5/reproduction.md#q-1506)했고 나머지는 이번에 재시험하지 않았다.
   - 결함 의심: 웹의 지표 고르기에 `power_w`가 없다. 지금 동작 — 간단 폼과 조건 블록에서 노드 전력을 고를 수 없고, 식으로 적은 것만 읽는다. 의심하는
     까닭 — 안내서의 표는 `node.power_w`를 웹에서도 쓰는 지표로 적고, 식 파서는 `W`·`kW`까지 읽는다. 앵커 — `web/src/alerts/rules.ts::NODE_METRICS`,
     `web/src/rules/RuleTree.tsx`. 코드로만 확인, 재현하지 않음.

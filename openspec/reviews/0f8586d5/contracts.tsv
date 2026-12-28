@@ -1,0 +1,22 @@
+계약	변경	소유	내용
+alert:pool_path_down	추가	san-connect	crates/orbivisor-types/src/alert.rs::AlertCondition::PoolPathDown
+api:POST /san/prepare	추가	san-connect	crates/orbivisor-api/src/san.rs::prepare
+api:POST /san/scan	추가	san-connect	crates/orbivisor-api/src/san.rs::scan
+api:POST /san/volume-groups	추가	san-connect	crates/orbivisor-api/src/san.rs::create_volume_group
+cli:pool create	변경	storage-pools	--nvme-portal --nvme-nqn --nvme-key-file --nvme-mutual-key-file
+cli:pool set	변경	storage-pools	--nvme-portal --nvme-key-file --nvme-mutual-key-file --no-nvme-auth
+cli:san	추가	san-connect	crates/orbivisorctl
+cli:san create-vg	추가	san-connect	crates/orbivisorctl
+cli:san prepare	추가	san-connect	crates/orbivisorctl
+cli:san scan	추가	san-connect	crates/orbivisorctl
+error:ha_vms_running	추가	보조	HTTP 409
+error:host_id_set	추가	보조	HTTP 409
+error:host_id_taken	추가	보조	HTTP 409
+error:san_busy	추가	보조	HTTP 409
+error:san_not_prepared	추가	보조	HTTP 409
+error:target_in_use	추가	보조	HTTP 409
+error:upgrade_in_progress	변경	보조	HTTP 409, 개별 노드 올리기에서 진행 중인 클러스터 업그레이드도 거절
+error:vg_in_use	추가	보조	HTTP 409
+feature:san-connect	추가	san-connect	crates/orbivisor-types/src/node.rs::FEATURES
+task:san-prepare	추가	san-connect	crates/orbivisor-types/src/task.rs::TaskOp::SanPrepare
+task:san-volume-group-create	추가	san-connect	crates/orbivisor-types/src/task.rs::TaskOp::SanVolumeGroupCreate

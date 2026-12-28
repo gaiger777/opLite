@@ -1,6 +1,6 @@
 # stored-secrets
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 172 · 안내서 `docs/guide/cluster.md#저장된-비밀-잠그기`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 cluster · 계보 계획 172, 181 · 안내서 `docs/guide/cluster.md#저장된-비밀-잠그기`
 
 ## Purpose
 
@@ -20,6 +20,12 @@
 ### Requirement: 비밀은 지정한 칸에서만 잠근다
 
 클러스터 저장소는 현재 키가 있으면 종류별로 지정한 비어 있지 않은 비밀 칸을 Raft에 쓰기 전에 AES-256-GCM으로 잠가야 한다(SHALL).
+
+#### Scenario: 양방향 인증을 쓰는 NVMe 공유 풀
+
+- **GIVEN** 비밀 잠금이 켜져 있고 공유 풀의 NVMe 인증에 두 키가 들어 있다
+- **WHEN** 풀 설정을 저장한다
+- **THEN** `/spec/backend/nvme/auth/key`와 `/spec/backend/nvme/auth/mutual/key`를 각각 잠근다
 
 #### Scenario: 설정과 상태에 들어 있는 비밀
 
@@ -280,6 +286,8 @@ CLI는 `seal`이나 `rotate`에서 `--yes`를 주지 않으면 승인 후에만 
 | 웹에서 배포 중인 키를 잃어버렸을 때만 교체를 다시 제안한다 | `web/src/settings/StoredSecretsSection.tsx::StoredSecretsSection` | `web/src/settings/StoredSecretsSection.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **NVMe 키** 두 경로는 `crates/orbivisor-types/src/sealed.rs::fields`에서 확인했다. 풀 API의 응답 가림 시험은 Raft의 원시 값까지 확인하지 않는다.
 
 - **계보**: `docs/superpowers/specs/2026-12-26-plan172-stored-secrets-design.md`의 보호 대상·키 배포·복구 범위를 대조했다. 계획 103의 노드 키 고리와 `KekFetch`를 함께 쓴다.
 - **문서와 코드의 차이**: `D-1336` 설계 172 §4의 종류 목록에 더해 `crates/orbivisor-types/src/sealed.rs::fields`는 Ceph의 서비스 키와 옛 클라이언트 키도 다룬다. `D-1335` `docs/guide/cluster.md`의 한 시간 뒤 삭제는 해당 키를 쓰는 기록이 없어야 한다. `seal`의 평문 CA 차단은 기존 클러스터에서 켜는 경로에 적용된다. 새 클러스터는 `--unlocked-ca`를 사용해도 저장된 비밀은 잠근다.

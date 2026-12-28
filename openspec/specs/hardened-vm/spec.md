@@ -1,6 +1,6 @@
 # hardened-vm
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 access · 계보 계획 104, 106, 177 · 안내서 `docs/guide/security.md#강화-vm`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 access · 계보 계획 104, 106, 177 · 안내서 `docs/guide/security.md#강화-vm`
 
 ## Purpose
 
@@ -544,6 +544,6 @@ VM에서 켜면 UEFI, TPM, Secure Boot를 켠 채 잠가야 한다(SHALL).
   - 의문: 웹은 `no_node`의 까닭이 기밀 VM, 호스트 신뢰, 내장 DHCP이면 할 일을 덧붙이지만 `not_hardened`에는 덧붙이지 않는다. 앵커 —
     `web/src/i18n/errors.ts::errorMessage`.
   - 이미 대장에 있는 것: 펌웨어 초기화로 강화 VM의 Secure Boot를 끌 수 있다(Q-261), 격리에 실패한 노드를 보통 VM의 후보로 남긴다(Q-318), 쿠키 만들기가
-    실패해도 노드 상태는 `on`이라 강화 노드로 판정된다(Q-328), 되돌리기가 `PUT`이 보는 권한을 보지 않는다(Q-264). 노드를 정한 요청의 409 `no_node`는
+    실패해도 노드 상태는 `on`이라 강화 노드로 판정된다(Q-328), 되돌리기의 추가 권한 검사는 Q-264에서 보완했다. 노드를 정한 요청의 409 `no_node`는
     노드를 볼 수 없는 사용자에게도 노드 이름이 든 글을 그대로 준다 — Q-553과 뿌리가 같다(`crates/orbivisor-api/src/vms.rs::hide_node_reasons`는
     `details`가 있을 때만 가린다).

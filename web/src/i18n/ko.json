@@ -671,7 +671,7 @@
       "vm-batch-create": "{{target}} 외 VM 여러 대 만들기",
       "vm-ft-protect": "{{target}} 무중단 이중화 시작",
       "vm-ft-disable": "{{target}} 무중단 이중화 끄기",
-      "vm-ft-test-failover": "{{target}} 보조로 넘겨 보기",
+      "vm-ft-test-failover": "{{target}} Secondary로 넘겨 보기",
       "vm-guest-agent-update": "{{target}} 에이전트 업데이트",
       "ceph-rolling-restart": "Ceph 차례로 재시작",
       "ceph-node-restart": "{{node}}의 Ceph 재시작",
@@ -1677,7 +1677,24 @@
         "unknown": "VM이 도는 노드에 닿지 못했거나 게스트 정보를 모르는 옛 노드입니다."
       }
     },
-    "haPending": "HA 보호 준비 중"
+    "haPending": "HA 보호 준비 중",
+    "ftList": {
+      "header": "이중화(FT)",
+      "primary": "Primary",
+      "secondary": "Secondary",
+      "state": {
+        "unprotected": "보호 안 됨",
+        "seeding": "이중화하는 중",
+        "protected": "보호됨",
+        "solo": "한 노드에서 실행",
+        "paused": "잠시 풀림",
+        "none": "시작 전"
+      },
+      "synced": "동기화됨",
+      "syncing": "동기화 중",
+      "about": "무중단 이중화의 Secondary입니다. Primary 노드를 잃으면 여기서 재부팅 없이 이어 갑니다. 관리는 Primary에서 합니다.",
+      "memory": "Secondary 노드는 VM 메모리와 그 사본까지 두 배를 잡습니다."
+    }
   },
   "consistency": {
     "title": "일관성",

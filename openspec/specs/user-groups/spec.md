@@ -1,6 +1,6 @@
 # user-groups
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 62 · 안내서 `docs/guide/folders.md#그룹과-외부-그룹`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 access · 계보 계획 62 · 안내서 `docs/guide/folders.md#그룹과-외부-그룹`
 
 ## Purpose
 
@@ -374,8 +374,14 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
 
 ### Requirement: 웹은 읽은 리비전으로 그룹을 통째로 고친다
 
-웹 대화상자는 그룹을 고칠 때 이름 칸 없이 그 그룹의 설명·구성원·디렉터리 그룹을 채워 보이고, 저장하면 대화상자를 연 때의 리비전을 `If-Match`에 넣어 그 셋 전체를 `PUT /groups/{key}`로
+웹 대화상자는 그룹을 고칠 때 이름 칸 없이 그 그룹의 설명·구성원·디렉터리 그룹을 채워 보이고, 저장하면 대화상자를 연 때의 리비전을 `If-Match`에 넣어 그 셋을 담은 `spec`과 읽은 `labels`를 함께 `PUT /groups/{key}`로
 보내야 한다(SHALL).
+
+#### Scenario: 레이블을 그대로 두고 설명만 고친다
+
+- **GIVEN** 그룹의 레이블이 `team=infra`다
+- **WHEN** 설명만 `on call`로 바꾸고 저장한다
+- **THEN** 요청 본문에서 `labels.team`은 `infra`이고 `spec.description`은 `on call`이다
 
 #### Scenario: 구성원만 바꾼다
 
@@ -439,7 +445,7 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
 | 선언형은 그룹을 grant보다 먼저 만들고 나중에 지운다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` `crates/orbivisor-api/src/declarative/plan.rs::delete_step` `crates/orbivisor-api/src/declarative/apply.rs::execute` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::ha_and_access_kinds_apply_in_order_and_round_trip` | 시험 |
 | 웹 그룹 화면은 관리자에게만 목록과 동작을 보인다 | `web/src/permissions/SettingsPermissionsPage.tsx::GroupsPage` `web/src/permissions/SettingsPermissionsPage.tsx::AdminOnly` `web/src/permissions/grants.ts::useGroups` | — | 코드 |
 | 웹은 이름·구성원으로 빠르게 만들고 디렉터리 그룹은 대화상자에서 잇는다 | `web/src/permissions/create/group.tsx::QuickGroup` `web/src/permissions/SettingsPermissionsPage.tsx::GroupDialog` `web/src/permissions/groupForm.ts::groupSpec` | `web/src/permissions/permissions.test.tsx` `web/src/accounts/UsersPage.test.tsx` | 시험 |
-| 웹은 읽은 리비전으로 그룹을 통째로 고친다 | `web/src/permissions/SettingsPermissionsPage.tsx::GroupDialog` `web/src/permissions/groupForm.ts::groupSpec` `web/src/components/FormDialog.tsx::useFormSubmit` | — | 코드 |
+| 웹은 읽은 리비전으로 그룹을 통째로 고친다 | `web/src/permissions/SettingsPermissionsPage.tsx::GroupDialog` `web/src/permissions/groupForm.ts::groupSpec` `web/src/components/FormDialog.tsx::useFormSubmit` | `web/src/permissions/permissions.test.tsx` | 시험 |
 | 웹은 틀린 이름과 연결을 보내지 않는다 | `web/src/permissions/groupForm.ts::checkGroup` `web/src/lib/validName.ts::validName` `web/src/permissions/SettingsPermissionsPage.tsx::GroupDialog` `web/src/permissions/create/group.tsx::QuickGroup` | `web/src/permissions/permissions.test.tsx` | 시험 |
 
 ## 확인 메모
@@ -456,6 +462,7 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
   - 외부 그룹 길이의 오류 문구와 웹의 안내 — 1024자까지 — 서버는 바이트로 센다. 한글이 든 그룹 값은 웹의 확인을 지나고도 서버에서 400이 될 수 있다
     (`crates/orbivisor-types/src/authz.rs::GroupSpec::validate`, `web/src/permissions/groupForm.ts::checkGroup`).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 그룹 수정 시험은 설명과 기존 레이블을 함께 보내는 경우를 확인한다. 수정 중 리비전 충돌과 적용 묶음의 가지치기는 이 시험 범위 밖이다.
   - 그룹은 클러스터 관리자만 보고 바꾼다: 시험은 목록의 403만 본다. 조회·만들기·바꾸기·지우기의 403과 404 `not_found`는 코드로 확인했다.
   - 모든 노드가 `folders`를 알릴 때만 만들고 바꾼다: "섞인 판에서 바꾸고 지운다".
   - 외부 그룹 연결은 영역 이름과 1~1024바이트의 그룹 값이다: 시험은 검증 함수의 결과만 보고 API의 400은 보지 않는다.
@@ -482,11 +489,6 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
   - AI 도우미에 보내는 글에서 그룹 이름을 가리는 것 — `ai-tools`
   - 이름이 비슷한 다른 그룹: `ha-groups`(같은 오류 코드 `group_in_use`를 쓴다), `security-groups`, 노드 그룹
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
-  - 결함 의심(확신 높음): 웹에서 그룹을 고치면 레이블이 모두 사라진다. 지금 동작 — 대화상자가 `PUT /groups/{key}`에 `spec`만 보내고, 서버는 본문에 없는 레이블을 빈 것으로 바꾼다.
-    설명만 고쳐도 적용 묶음의 레이블 `orbivisor.io/apply-set`까지 지워져 드리프트가 `unmanaged`(선언한 다른 칸도 다르면 `modified`)가 되고, 묶음에서 그 그룹을 빼도 가지치기가 건너뛰며, 다른
-    묶음이 `managed_elsewhere` 없이 가져갈 수 있다. 같은 묶음을 다시 적용하면 묶음 레이블과 선언한 레이블은 돌아오지만 선언하지 않은 레이블은 돌아오지 않는다. 의심하는 까닭 — HA 그룹·HA
-    검사·배치 규칙·경보 규칙·노드 그룹의 웹 편집과 `orbivisorctl group set`은 읽은 레이블을 함께 보낸다. 앵커 — `web/src/permissions/SettingsPermissionsPage.tsx::GroupDialog`,
-    `crates/orbivisor-api/src/resources.rs::UpdateRequest`.
   - 결함 의심(낮음): 선언형 계획이 긴 설명의 문제를 `external` 칸에 붙인다. 지금 동작 — `Group` 문서의 `description`이 256자를 넘으면 막히고 문구도 설명이 길다고 말하지만, 문제의 칸은
     `external`이다. 의심하는 까닭 — 그룹 스펙의 검증 오류를 가리지 않고 모두 `external`로 적는다. 앵커 — `crates/orbivisor-api/src/declarative/kinds/group.rs::precheck`.
   - 의문: 매핑되는 역할이 없어 403 `no_role`로 거절된 로그인은 앞선 로그인이 적은 것을 고치지 않는다. LDAP도 OIDC도 역할을 정하는 곳에서 먼저 끝나 `external_groups`뿐 아니라 전역 역할과

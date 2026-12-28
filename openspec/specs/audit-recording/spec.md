@@ -1,6 +1,6 @@
 # audit-recording
 
-> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 34, 73, 77, 83, 84, 90, 151, 161 · 안내서 `docs/guide/access.md#감사-로그`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 access · 계보 계획 34, 73, 77, 83, 84, 90, 151, 161 · 안내서 `docs/guide/access.md#감사-로그`
 
 ## Purpose
 
@@ -706,10 +706,10 @@ API는 감사 줄의 `id`를 그 요청이 남긴 설정 이력 줄의 `request`
     `dry_run`을 단다. 앵커 — `crates/orbivisor-api/src/node_power.rs::standby_node`.
   - 의문: `on-behalf-of`는 아무 요청자나 댈 수 있다. 상수의 주석은 쓴 쪽이 댄 말이라고 적어 알고 둔 것으로 보이지만 안내서에는 그 주의가 없다. 앵커 — `crates/orbivisor-api/src/audit.rs::on_behalf_of`.
   - 의문: HA가 VM을 다른 노드에서 다시 켠 일, 노드 강제 차단, 재해 복구와 예약 작업의 실행, 자동 정리는 감사에 남지 않는다. Task·경보·로그에만 보인다. 안내서는 말이 없고 계량 설계의 배경 절은 감사에
-    HA의 일이 없다고 적었다. grant의 고아 정리는 대장 `Q-754`에 있다. 앵커 — `crates/orbivisor-api/src/ha.rs`, `crates/orbivisor-api/src/node_fence.rs`, `crates/orbivisor-api/src/janitor.rs`.
+    HA의 일이 없다고 적었다. `Q-754`에서 정리 대상을 바로잡았다. 정리 자체의 감사 기록은 별개다. 앵커 — `crates/orbivisor-api/src/ha.rs`, `crates/orbivisor-api/src/node_fence.rs`, `crates/orbivisor-api/src/janitor.rs`.
   - 의문: 모두 거절된 폴더로 옮기기가 200에 `detail` `null`로 남아 성공처럼 보인다. 항목마다의 결과는 답에만 있다. 앵커 — `crates/orbivisor-api/src/folders.rs::move_members`.
   - 의문: 원인 찾기가 노드 로그를 읽지 못해도 `node.logs.read` 줄의 `status`는 200이다. 직접 읽으면 503 같은 실제 상태를 적는다. 앵커 — `crates/orbivisor-api/src/diagnose.rs`.
   - 의문: 앞선 읽기 없이 `after_cursor`를 준 노드 로그 읽기는 감사에 남지 않는다(대장 `Q-1551`). 앵커 — `crates/orbivisor-api/src/node_logs.rs::get_node_logs`.
   - 이미 대장에 있는 것: 여러 절을 바꾼 설정의 설명은 마지막 것만 남는다 `Q-566`(처리기의 마지막 글만 남는 공통 규칙의 결과), 설명이 없는 설정 절 `Q-569`, `force`로 넘긴 확인이 남지 않는다 `Q-340`, 토큰의
-    이름은 감사 줄에 없다 `D-31`, grant의 고아 정리가 남지 않는다 `Q-754`, grant의 설명이 일부 종류를 id로 적는다 `Q-764`, 쓰지 않은 항목도 옮긴 것처럼 적는다 `Q-798`, 감사 로그를 닫은 뒤의 줄은 수도
+    이름은 감사 줄에 없다 `D-31`, grant의 고아 정리가 감사에 남지 않는다, grant의 설명이 일부 종류를 id로 적는다 `Q-764`, 쓰지 않은 항목도 옮긴 것처럼 적는다 `Q-798`, 감사 로그를 닫은 뒤의 줄은 수도
     남지 않는다 `Q-850`.

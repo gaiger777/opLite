@@ -1,6 +1,6 @@
 # apply-sets
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 automation · 계보 계획 73, 77 · 안내서 `docs/guide/declarative.md#적용-묶음과-가지치기` `docs/guide/declarative.md#드리프트`
+> 기준 main `0f8586d5` (2026-12-28) · 도메인 automation · 계보 계획 73, 77 · 안내서 `docs/guide/declarative.md#적용-묶음과-가지치기` `docs/guide/declarative.md#드리프트`
 
 ## Purpose
 
@@ -744,8 +744,7 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
   - `apply-set`의 변경 구독 — `watch-stream`, 409 `cluster_upgrading`의 공통 판정 — `version-compat`, 권한 계산 — `permissions`·`effective-permissions`,
     감사의 공통 규칙 — `audit-recording`, Task `apply`의 조회와 진행 — `tasks`
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
-  - 차이 대장에 이미 있는 것: `Q-640`(변경 구독이 볼 수 없는 객체를 가리지 않는다), `Q-720`(웹에서 그룹을 고치면 묶음 레이블도 사라져 `unmanaged`가 되고 가지치기가
-    건너뛴다), `Q-899`(실패한 적용의 오류 글이 `status.last_error`에도 남는다), `Q-1218`(영역의 레이블만 바꾸는 적용에는 `cluster.admin`이 들지 않는다),
+  - 차이 대장에 이미 있는 것: `Q-640`(변경 구독이 볼 수 없는 객체를 가리지 않는다), `Q-720`(웹에서 그룹을 고칠 때 기존 레이블을 함께 보내도록 수정됨), `Q-899`(실패한 적용의 오류 글이 `status.last_error`에도 남는다), `Q-1218`(영역의 레이블만 바꾸는 적용에는 `cluster.admin`이 들지 않는다),
     `Q-1695`(매니페스트 파일이 없는 디렉터리를 `--set`·`--prune`과 함께 주면 묶음의 모든 것이 빠진 것으로 계획된다 — `declarative-compare`).
   - 결함 의심: 밖에서 지운 리소스를 다시 적용해 만들면 `missing` 드리프트가 풀리지 않는다. 지금 동작 — 새 리소스는 새 id로 묶음에 들고, 옛 id의 기억은 이번에 지운 것도
     적용한 것도 아니라서 남는다. 검사는 옛 id를 계속 `missing`으로 보고하고 `apply_set_drift`도 서 있으며, 가지치기도 없는 객체를 건너뛴다. 손으로 같은 이름을

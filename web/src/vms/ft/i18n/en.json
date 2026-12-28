@@ -10,14 +10,6 @@
       "nodes": "Two nodes that can run it are needed. Nodes that are not ready:"
     },
     "status": "Status",
-    "state": {
-      "unprotected": "Not protected",
-      "seeding": "Making the second copy",
-      "protected": "Protected",
-      "solo": "On one node only",
-      "paused": "Paused",
-      "none": "Not started"
-    },
     "why": "Reason",
     "reason": {
       "waiting": "Not started yet. If you turned it on while the VM was running, stop and start the VM.",
@@ -36,8 +28,6 @@
     "merging": "Merging the writes made since the failover into the disk.",
     "primary": "Runs on",
     "secondary": "Second node",
-    "listSecondary": "Copy on {{node}}",
-    "listTitle": "Fault tolerance: {{state}}. This is one VM with a copy on a second node.",
     "auto": "Automatic",
     "lastFailover": "Last failover",
     "failover": "{{from}} → {{to}} · {{secs}} s",
