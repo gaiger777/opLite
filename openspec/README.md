@@ -10,7 +10,8 @@
 스펙 216개에 요구사항 5,296개와 시나리오 16,787개가 있다. 주 계약 2,069개는 각각 한 capability가 소유한다.
 지도는 `verified` 216개와 `excluded` 1개(시험 전용 `test-hooks`)다. `draft`와 `planned`는 없다.
 
-이번에 [VM 무중단 이중화](specs/vm-ft/spec.md), [업그레이드 롤백](specs/upgrade-rollback/spec.md), [변경 예행](specs/change-rehearsal/spec.md)을 작성하고 기존 16개 스펙을 보완했다.
+`834cb920`의 첫 증분에서 [VM 무중단 이중화](specs/vm-ft/spec.md), [업그레이드 롤백](specs/upgrade-rollback/spec.md), [변경 예행](specs/change-rehearsal/spec.md)을 작성하고 기존 16개 스펙을 보완했다.
+이어 재검증에서 확인한 [47개 스펙의 요구사항 77개](reviews/834cb920/corrections.md)를 보완하고 시나리오 86개를 추가했다.
 각 스펙 머리에는 마지막으로 내용을 반영한 기준을 표시한다. `verified`는 해당 기준에서 문서의 동작 설명을 독립 검토한 상태다.
 실장비에서 확인하지 못한 동작과 결함 의심 항목은 [차이 대장](#6-차이-대장)에 따로 표시한다. 과거 도메인별 집계는 작성 당시 기록이다.
 
