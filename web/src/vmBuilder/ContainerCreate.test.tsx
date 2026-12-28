@@ -139,15 +139,18 @@ it("falls back to standard isolation and says why strong isolation cannot run", 
     ...STRONG,
     status: {
       ...STRONG.status,
-      containers: { ready: true, isolation: { ready: false, reason: "no KVM" } },
+      containers: {
+        ready: true,
+        isolation: { ready: false, reason: "this node has no hardware virtualization (KVM)" },
+      },
     },
   });
   const { unmount } = renderPage(<BuilderPage />, page());
   await screen.findByRole("option", { name: "Ubuntu 24.04 container" });
   await waitFor(() => expect(screen.getByRole("radio", { name: /Standard/ })).toBeChecked());
-  expect(screen.queryByText(/no KVM/)).toBeNull();
+  expect(screen.queryByText(/no hardware virtualization/)).toBeNull();
   await user.click(screen.getByRole("radio", { name: /Strong isolation/ }));
-  expect(screen.getByText("node-a: no KVM")).toBeInTheDocument();
+  expect(screen.getByText(/^node-a: .*turn on nested virtualization/)).toBeInTheDocument();
   unmount();
 
   // 옛 노드가 남은 클러스터
@@ -173,7 +176,7 @@ it("says why no node can run a container", async () => {
     status: { ...NODE.status, containers: { ready: false, reason: "crun is not installed" } },
   });
   renderPage(<BuilderPage />, page());
-  expect(await screen.findByText(/node-a: crun is not installed/)).toBeInTheDocument();
+  expect(await screen.findByText(/node-a: crun 1[.]8/)).toBeInTheDocument();
 });
 
 it("offers the kind first and only to those who may create containers", async () => {

@@ -222,7 +222,7 @@ it("says why a node takes no containers and which layer is missing", async () =>
   server.use(http.get(apiUrl("/nodes/:key/trust"), () => HttpResponse.json(UNTRUSTED)));
   renderPage(<NodeTrustCard node={node} />, { as: ADMIN });
   expect(
-    await screen.findByText("This node cannot run containers: crun is not installed"),
+    await screen.findByText("This node cannot run containers: crun 1.8 or newer is needed."),
   ).toBeInTheDocument();
   expect(screen.getByText(/SELinux is off/)).toBeInTheDocument();
 });

@@ -24,6 +24,7 @@ import { trackTask } from "@/tasks/tasks";
 import { clusterHas } from "@/storage/san";
 import { CONTAINER_VM, KindSwitch } from "@/vmBuilder/KindSwitch";
 import { keyLines, validateKeys } from "@/vms/cloudInit";
+import { containerReason } from "@/vms/container";
 
 type Isolation = components["schemas"]["ContainerIsolation"];
 type Request = components["schemas"]["ContainerCreateRequest"];
@@ -88,7 +89,10 @@ export function ContainerCreate() {
   const readiness = (n: (typeof hosts)[number]) =>
     isolation === "vm" ? n.status.containers?.isolation : n.status.containers;
   const blocked = hosts.every((n) => readiness(n)?.ready !== true)
-    ? hosts.map((n) => `${n.name}: ${readiness(n)?.reason ?? t("vmBuilder.container.old")}`)
+    ? hosts.map((n) => {
+        const reason = readiness(n)?.reason;
+        return `${n.name}: ${reason ? containerReason(t, reason) : t("vmBuilder.container.old")}`;
+      })
     : [];
 
   const c = (key: string, values?: Record<string, unknown>) =>

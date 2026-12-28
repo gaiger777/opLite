@@ -34,6 +34,7 @@ import {
   useNodeTrust,
   VERDICT_TONE,
 } from "@/nodes/trust";
+import { containerReason } from "@/vms/container";
 
 type Security = components["schemas"]["NodeSecurity"];
 
@@ -192,12 +193,12 @@ export function NodeTrustCard({ node }: { node: Node }) {
         <IntegrityFacts node={node} />
         {containers?.reason && (
           <p className="text-[13px] break-words">
-            {n("containersBlocked", { reason: containers.reason })}
+            {n("containersBlocked", { reason: containerReason(t, containers.reason) })}
           </p>
         )}
         {containers?.isolation?.reason && (
           <p className="text-[13px] break-words">
-            {n("isolationBlocked", { reason: containers.isolation.reason })}
+            {n("isolationBlocked", { reason: containerReason(t, containers.isolation.reason) })}
           </p>
         )}
         {containers?.isolation?.emulated && (

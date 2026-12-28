@@ -8199,5 +8199,14 @@
     "asNode": "Node {{node}} was taken over by new hardware: check its fencing and PDU settings",
     "runningOn_one": "{{count}} VM runs on a different node than the backup says: confirming assigns it to the node it runs on",
     "runningOn_other": "{{count}} VMs run on a different node than the backup says: confirming assigns them to the nodes they run on"
+  },
+  "containerReason": {
+    "kvm": "This node has no hardware virtualization (KVM). On a physical server, turn on Intel VT-x or AMD-V in the BIOS. If the node is itself a VM, turn on nested virtualization for it.",
+    "image": "The helper image is missing or is not of this version. Install the orbivisor-restore package of the same version.",
+    "crun": "crun 1.8 or newer is needed.",
+    "mount": "util-linux 2.39 or newer is needed.",
+    "cgroup": "This node does not use cgroup v2.",
+    "userns": "User namespaces are turned off (user.max_user_namespaces is 0).",
+    "selinux": "Install the container-selinux package."
   }
 }
