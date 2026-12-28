@@ -1,0 +1,157 @@
+변경 파일	커밋	변경 스펙의 경로 참조	그 밖의 스펙 경로 참조 수
+crates/orbivisor-api/src/alerts/engine.rs	14c0f307, 8847e02f	alert-defaults, alert-rules, alerts, apply-sets, audit-chain, audit-policy, home-attention, key-providers, san-connect, security-advisories, shared-lvm, storage-pools, stored-secrets, tasks, vm-ft	34
+crates/orbivisor-api/src/alerts/mod.rs	14c0f307	alert-defaults, alert-rules, alerts, audit-chain, audit-policy, declarative-compare, diagnose, san-connect, security-advisories, vm-ft	18
+crates/orbivisor-api/src/alerts/trees.rs	14c0f307	alert-rule-builder, alert-rules, alerts, tasks	3
+crates/orbivisor-api/src/authz_routes.rs	d37f564f	alert-defaults, alert-rules, alerts, apply-sets, audit-chain, audit-policy, audit-recording, backups, ceph-keys, cluster-upgrade, cold-move, disk-encryption, fleet-move, guest-agent-update, ha-checks, install-media, key-providers, manifest-export, metrics-history, networks, node-maintenance, node-updates, permissions, san-connect, security-advisories, security-groups, shared-disks, storage-pools, stored-secrets, tasks, user-groups, vm-config, vm-ft, vm-snapshots, volume-move	94
+crates/orbivisor-api/src/cluster_upgrades/mod.rs	14c0f307	cluster-upgrade, node-maintenance	6
+crates/orbivisor-api/src/declarative/kinds/storage_pool.rs	d37f564f	ceph-keys, declarative-compare, manifest-export, san-connect, shared-lvm, storage-pools	1
+crates/orbivisor-api/src/fleet_incoming.rs	d37f564f, 0be4bc3d	audit-recording, disk-encryption, fleet-incoming, fleet-receive, numa-pinning, shared-disks	2
+crates/orbivisor-api/src/lib.rs	d37f564f	audit-recording	3
+crates/orbivisor-api/src/migration_disks.rs	0be4bc3d, 4d2ae620, 506a68fe	fleet-move, fleet-receive, local-disk-migration, volume-move	0
+crates/orbivisor-api/src/permissions.rs	0be4bc3d	audit-recording, fleet-move, manifest-export, permissions, user-groups, vm-config, vm-disks, watch-stream	8
+crates/orbivisor-api/src/pools.rs	d37f564f	san-connect, shared-lvm, storage-pools, watch-stream	0
+crates/orbivisor-api/src/resources.rs	d37f564f	alert-rules, audit-chain, cold-move, disk-encryption, ha-checks, install-media, key-providers, local-disk-migration, networks, node-maintenance, permissions, san-connect, shared-disks, shared-lvm, storage-pools, tasks, user-groups, vm-config	38
+crates/orbivisor-api/src/san.rs	d37f564f, 14c0f307	san-connect	0
+crates/orbivisor-api/src/scheduler.rs	d37f564f	cluster-upgrade, cold-move, cpu-models, diagnose, disk-encryption, fleet-incoming, hardened-vm, home-usage, install-media, local-disk-migration, node-maintenance, numa-pinning, shared-lvm, storage-pools, vm-config, vm-ft, vm-nics	26
+crates/orbivisor-api/src/shared_disks.rs	0be4bc3d	disk-encryption, shared-disks, vm-snapshots	0
+crates/orbivisor-api/src/snapshots.rs	d37f564f, 0be4bc3d	backups, cold-move, cpu-models, disk-encryption, fleet-incoming, fleet-move, hardened-vm, install-media, numa-pinning, shared-disks, vm-config, vm-disks, vm-nics, vm-snapshots, volume-move	21
+crates/orbivisor-api/src/state.rs	d37f564f	security-advisories	3
+crates/orbivisor-api/src/tasks.rs	d37f564f, 14c0f307, 0be4bc3d	audit-recording, backups, ceph-keys, cluster-upgrade, cold-move, config-history, disk-encryption, fleet-move, fleet-receive, node-maintenance, node-updates, san-connect, shared-disks, shared-lvm, tasks, vm-disks, vm-ft, vm-snapshots, volume-move	38
+crates/orbivisor-api/src/tasks/backup_store.rs	8847e02f	backups	12
+crates/orbivisor-api/src/tasks/clone.rs	d37f564f	disk-encryption, hardened-vm	14
+crates/orbivisor-api/src/tasks/drain.rs	fb7b380c	cluster-upgrade, cold-move, install-media, node-maintenance, vm-ft	9
+crates/orbivisor-api/src/tasks/san.rs	d37f564f, 14c0f307	san-connect, tasks	0
+crates/orbivisor-api/src/updates.rs	0be4bc3d, 4d2ae620	cluster-upgrade, node-updates	4
+crates/orbivisor-api/src/vms.rs	0be4bc3d	audit-recording, backups, cluster-upgrade, cold-move, config-history, cpu-models, declarative-compare, disk-encryption, fleet-incoming, ha-checks, hardened-vm, install-media, local-disk-migration, manifest-export, node-maintenance, numa-pinning, security-groups, shared-disks, tasks, user-groups, vm-config, vm-disks, vm-ft, vm-nics, vm-snapshots, volume-move, watch-stream	49
+crates/orbivisor-api/tests/alerts.rs	14c0f307, 8847e02f	alert-defaults, alert-rule-builder, alert-rules, alerts, apply-sets, audit-chain, key-providers, san-connect, security-advisories, shared-lvm, storage-pools, stored-secrets, tasks, vm-ft	29
+crates/orbivisor-api/tests/backups.rs	d37f564f	backups, storage-pools, vm-config	4
+crates/orbivisor-api/tests/clones.rs	0be4bc3d	tasks	2
+crates/orbivisor-api/tests/cluster_upgrades.rs	0be4bc3d	cluster-upgrade, node-updates	2
+crates/orbivisor-api/tests/common/mod.rs	d37f564f		0
+crates/orbivisor-api/tests/containers.rs	8847e02f	backups, disk-encryption, permissions, vm-config, vm-snapshots	10
+crates/orbivisor-api/tests/cpu_models.rs	d37f564f	audit-recording, cpu-models	4
+crates/orbivisor-api/tests/disk_move.rs	0be4bc3d	node-updates, shared-disks, vm-snapshots, volume-move	1
+crates/orbivisor-api/tests/drain.rs	d37f564f, fb7b380c	cold-move, install-media, node-maintenance	1
+crates/orbivisor-api/tests/fleet_incoming.rs	0be4bc3d	fleet-incoming, fleet-move, vm-config	1
+crates/orbivisor-api/tests/fleet_move.rs	d37f564f	fleet-incoming, fleet-move, fleet-receive	0
+crates/orbivisor-api/tests/ha.rs	d37f564f	cold-move, ha-checks, node-maintenance, tasks	8
+crates/orbivisor-api/tests/incoming.rs	0be4bc3d	fleet-incoming, fleet-move, fleet-receive, local-disk-migration, numa-pinning, volume-move	2
+crates/orbivisor-api/tests/migrate.rs	d37f564f	cluster-upgrade, ha-checks, install-media, local-disk-migration, node-maintenance, vm-config	3
+crates/orbivisor-api/tests/openapi.rs	d37f564f		1
+crates/orbivisor-api/tests/permissions.rs	0be4bc3d	alert-rules, audit-chain, backups, cpu-models, install-media, local-disk-migration, metrics-history, networks, permissions, storage-pools, tasks, user-groups, vm-config, vm-nics, vm-snapshots, watch-stream	20
+crates/orbivisor-api/tests/placement.rs	d37f564f		1
+crates/orbivisor-api/tests/pools_nvme.rs	d37f564f	config-history, declarative-compare, manifest-export, san-connect, storage-pools	0
+crates/orbivisor-api/tests/san.rs	d37f564f, 14c0f307	san-connect	0
+crates/orbivisor-api/tests/snapshot_tasks.rs	d37f564f, 0be4bc3d, 506a68fe	backups, shared-lvm, tasks, vm-snapshots	5
+crates/orbivisor-api/tests/snapshots.rs	d37f564f	vm-config, vm-snapshots	1
+crates/orbivisor-api/tests/tasks.rs	d37f564f	shared-lvm, tasks	4
+crates/orbivisor-api/tests/templates.rs	d37f564f		1
+crates/orbivisor-api/tests/templates_api.rs	d37f564f	install-media, tasks, vm-config, vm-disks, vm-snapshots	6
+crates/orbivisor-api/tests/two_nodes.rs	d37f564f, 506a68fe	fleet-receive, local-disk-migration, metrics-history, node-maintenance, security-groups, shared-lvm, vm-snapshots	23
+crates/orbivisor-api/tests/updates.rs	4d2ae620	node-updates, tasks	0
+crates/orbivisor-driver/src/hostcheck.rs	d37f564f	ha-checks	3
+crates/orbivisor-driver/src/lib.rs	d37f564f		0
+crates/orbivisor-driver/src/luns.rs	d37f564f, 14c0f307, 4d2ae620	san-connect	0
+crates/orbivisor-driver/src/net.rs	5acfdfce	networks, vm-nics	4
+crates/orbivisor-driver/src/nvme.rs	d37f564f, 14c0f307, e5c4df7c, 4d2ae620	san-connect	0
+crates/orbivisor-driver/src/san.rs	d37f564f, 14c0f307	san-connect	0
+crates/orbivisor-driver/src/storage.rs	d37f564f	backups, ceph-keys, disk-encryption, storage-pools	11
+crates/orbivisor-driver/src/storage/lvm.rs	d37f564f	disk-encryption, shared-disks, shared-lvm	6
+crates/orbivisor-driver/src/storage/storages.rs	d37f564f	storage-pools	3
+crates/orbivisor-driver/tests/lvm_shared_storage.rs	d37f564f	shared-lvm	0
+crates/orbivisor-peer/build.rs	d37f564f		0
+crates/orbivisor-peer/src/client.rs	d37f564f	audit-chain, fleet-move, san-connect	12
+crates/orbivisor-peer/src/lib.rs	d37f564f		2
+crates/orbivisor-peer/src/san.rs	d37f564f	san-connect	0
+crates/orbivisor-peer/src/server.rs	d37f564f	audit-chain, key-providers, san-connect, stored-secrets, watch-stream	12
+crates/orbivisor-reconciler/tests/reconcile.rs	d37f564f	shared-lvm, storage-pools, vm-config, vm-snapshots	4
+crates/orbivisor-reconciler/tests/resolve.rs	d37f564f	disk-encryption, local-disk-migration, storage-pools, vm-nics, volume-move	1
+crates/orbivisor-types/src/alert.rs	14c0f307	alert-defaults, alert-rules, alerts, apply-sets, audit-chain, audit-policy, audit-recording, diagnose, home-attention, key-providers, manifest-export, san-connect, security-advisories, shared-lvm, storage-pools, tasks, vm-ft, watch-stream	24
+crates/orbivisor-types/src/capacity.rs	d37f564f		2
+crates/orbivisor-types/src/container.rs	d37f564f		1
+crates/orbivisor-types/src/diagnose.rs	14c0f307	diagnose	0
+crates/orbivisor-types/src/ft.rs	d37f564f	disk-encryption, ha-checks, hardened-vm, node-maintenance, vm-disks, vm-ft, vm-nics, volume-move	10
+crates/orbivisor-types/src/history.rs	d37f564f	config-history, disk-encryption, key-providers, manifest-export, san-connect	6
+crates/orbivisor-types/src/lib.rs	d37f564f		0
+crates/orbivisor-types/src/manifest.rs	d37f564f	apply-sets, config-history, declarative-compare, manifest-export	3
+crates/orbivisor-types/src/node.rs	d37f564f	alert-defaults, alerts, audit-chain, ceph-keys, cluster-upgrade, cold-move, cpu-models, diagnose, disk-encryption, fleet-move, guest-agent-update, ha-checks, hardened-vm, install-media, key-providers, local-disk-migration, node-maintenance, node-updates, san-connect, security-advisories, security-groups, shared-disks, shared-lvm, user-groups, vm-config, vm-disks, vm-nics, volume-move, watch-stream	63
+crates/orbivisor-types/src/san.rs	d37f564f	san-connect	0
+crates/orbivisor-types/src/sealed.rs	d37f564f	stored-secrets	0
+crates/orbivisor-types/src/storage.rs	d37f564f, 14c0f307	backups, fleet-incoming, fleet-move, fleet-receive, local-disk-migration, san-connect, shared-disks, shared-lvm, storage-pools, volume-move	11
+crates/orbivisor-types/src/task.rs	d37f564f	ceph-keys, cluster-upgrade, cold-move, guest-agent-update, local-disk-migration, node-updates, san-connect, tasks, vm-ft, volume-move	12
+crates/orbivisorctl/src/alerts.rs	14c0f307	alert-defaults, alert-rule-builder, alert-rules, alerts, vm-ft	1
+crates/orbivisorctl/src/ceph.rs	d37f564f	ceph-keys	4
+crates/orbivisorctl/src/cli.rs	d37f564f	audit-chain, audit-policy, backups, cold-move, declarative-compare, ha-checks, hardened-vm, install-media, local-disk-migration, manifest-export, metrics-history, networks, node-maintenance, node-updates, security-groups, shared-disks, shared-lvm, storage-pools, tasks, vm-config, vm-disks, vm-nics, vm-snapshots	71
+crates/orbivisorctl/src/lib.rs	d37f564f		0
+crates/orbivisorctl/src/san.rs	d37f564f, 14c0f307	san-connect, storage-pools	0
+crates/orbivisord/src/bootstrap.rs	d37f564f	audit-chain, cluster-upgrade, node-updates, security-advisories, storage-pools, stored-secrets	30
+crates/orbivisord/src/checks.rs	d37f564f	audit-recording, ha-checks, numa-pinning, tasks, vm-nics	14
+crates/orbivisord/src/data-format.txt	d37f564f, 14c0f307		0
+crates/orbivisord/src/member.rs	d37f564f	alerts, audit-chain, cluster-upgrade, metrics-history, security-advisories, storage-pools, stored-secrets, vm-ft	30
+crates/orbivisord/src/pools.rs	d37f564f, 14c0f307, e5c4df7c	ceph-keys, metrics-history, san-connect, shared-lvm, storage-pools	1
+crates/orbivisord/tests/upgrade.rs	d37f564f	alert-defaults, audit-chain, ceph-keys, cluster-upgrade, cold-move, hardened-vm, security-advisories, shared-disks, volume-move, watch-stream	23
+docs/guide/cluster.md	14c0f307	alert-defaults, alert-rule-builder, alert-rules, alerts, audit-recording, cluster-upgrade, cold-move, cpu-models, key-providers, metrics-history, node-maintenance, stored-secrets	25
+docs/guide/ft.md	e7c9c55e	alert-defaults, backups, cluster-upgrade, node-maintenance, tasks, vm-config, vm-disks, vm-ft, vm-nics, volume-move	11
+docs/guide/guest-tools.md	ce8f7f7a	guest-agent-update, vm-config	4
+docs/guide/patching.md	ce8f7f7a	cluster-upgrade, node-updates, security-advisories, tasks	7
+docs/guide/storage.md	14c0f307, a9c55a26	ceph-keys, local-disk-migration, san-connect, shared-disks, shared-lvm, storage-pools, vm-snapshots, volume-move	10
+docs/index.md	14c0f307		1
+docs/superpowers/specs/2026-12-27-plan177-ft-design.md	5acfdfce, a61f4031, e7c9c55e	networks, vm-ft	0
+docs/superpowers/specs/2026-12-28-plan181-san-connect-design.md	ab12a833, d37f564f, 14c0f307, a9c55a26, 281c826c, a61f4031	ha-checks, san-connect, shared-lvm, storage-pools	0
+packaging/qemu-ft/nbd-stop-handshake.patch	a61f4031	vm-ft	0
+packaging/qemu-ft/qemu.lock	a61f4031	vm-ft	0
+packaging/rpm/orbivisor.spec	d37f564f	san-connect	1
+packaging/tests/qemu-ft-test.sh	a61f4031	vm-ft	0
+web/src/alerts/create/i18n/ko.json	ce8f7f7a		0
+web/src/api/schema.d.ts	d37f564f, 14c0f307		0
+web/src/assistant/i18n/ko.json	ce8f7f7a		0
+web/src/audit/i18n/en.json	a91d4ac4	san-connect	0
+web/src/audit/i18n/ko.json	a91d4ac4	san-connect	1
+web/src/capacity/i18n/ko.json	ce8f7f7a		0
+web/src/charts/MetricChart.tsx	8847e02f	home-usage, metrics-history	1
+web/src/charts/timeText.test.ts	8847e02f	metrics-history	0
+web/src/clusterMap/ClusterMapPage.test.tsx	8847e02f	infra-map, infra-map-controls, infra-map-layers	0
+web/src/clusterMap/InfraMap.tsx	8847e02f	infra-map, infra-map-controls, infra-map-layers	1
+web/src/clusterMap/i18n/ko.json	ce8f7f7a	infra-map-layers	0
+web/src/components/iso/viewport.test.ts	8847e02f	infra-map-controls	0
+web/src/components/iso/viewport.ts	8847e02f	infra-map, infra-map-controls, infra-map-layers	0
+web/src/components/tables.test.ts	a91d4ac4		0
+web/src/dashboard/VmUsageWidget.tsx	8847e02f	home-usage	1
+web/src/dashboard/attentionItems.test.ts	8847e02f	alerts, home-attention	0
+web/src/dashboard/attentionItems.ts	8847e02f	alerts, home-attention	0
+web/src/diagnose/i18n/ko.json	ce8f7f7a		0
+web/src/energy/i18n/ko.json	ce8f7f7a		0
+web/src/fleet/i18n/ko.json	ce8f7f7a		0
+web/src/flows/i18n/ko.json	ce8f7f7a		0
+web/src/hardware/i18n/ko.json	ce8f7f7a		0
+web/src/help/i18n/ko.json	ce8f7f7a		1
+web/src/history/i18n/ko.json	ce8f7f7a		0
+web/src/i18n/en.json	d37f564f, 14c0f307		0
+web/src/i18n/i18n.test.ts	14c0f307		1
+web/src/i18n/ko.json	d37f564f, 14c0f307, ce8f7f7a	ceph-keys, home-usage, node-maintenance, security-advisories	9
+web/src/kubernetes/i18n/ko.json	ce8f7f7a		0
+web/src/migrate/i18n/ko.json	ce8f7f7a		0
+web/src/permissions/SettingsPermissionsPage.tsx	0be4bc3d	user-groups	1
+web/src/permissions/permissions.test.tsx	0be4bc3d	user-groups	1
+web/src/physical/i18n/ko.json	ce8f7f7a		0
+web/src/rules/i18n/ko.json	ce8f7f7a		0
+web/src/rules/tree.ts	14c0f307	alert-rule-builder, alert-rules	0
+web/src/security/i18n/ko.json	ce8f7f7a		0
+web/src/settings/i18n/ko.json	ce8f7f7a	cluster-upgrade	1
+web/src/storage/SanParts.tsx	d37f564f	san-connect, shared-lvm	1
+web/src/storage/create/PoolCreate.tsx	d37f564f	san-connect	0
+web/src/storage/create/SanLunFinder.test.tsx	d37f564f, 14c0f307	san-connect	0
+web/src/storage/create/SanLunFinder.tsx	d37f564f, 14c0f307	san-connect	0
+web/src/storage/create/parts.tsx	d37f564f	san-connect	0
+web/src/storage/create/pool.test.ts	d37f564f	san-connect, shared-lvm, storage-pools	0
+web/src/storage/create/pool.ts	d37f564f	san-connect, shared-lvm, storage-pools	0
+web/src/storage/i18n/en.json	d37f564f		0
+web/src/storage/i18n/ko.json	d37f564f		0
+web/src/storage/san.ts	d37f564f	hardened-vm, shared-lvm	1
+web/src/tasks/failures/i18n/en.json	14c0f307		0
+web/src/tasks/failures/i18n/ko.json	14c0f307, ce8f7f7a		2
+web/src/templates/create/i18n/ko.json	ce8f7f7a		0
+web/src/usage/i18n/ko.json	ce8f7f7a		0
+web/src/vms/form.ts	0be4bc3d	cold-move, hardened-vm, install-media, vm-config, vm-nics	4
+web/src/vms/form/submit.test.ts	0be4bc3d	vm-config	0
+web/src/vms/form/submit.ts	0be4bc3d	cold-move, vm-config	0
