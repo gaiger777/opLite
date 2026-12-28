@@ -49,7 +49,7 @@ import {
   useGuestInfos,
 } from "@/vms/facts";
 import { FtRole } from "@/vms/ft/FtRole";
-import { agentChannel } from "@/vms/guest";
+import { agentChannel, type GuestInfoResponse } from "@/vms/guest";
 import {
   type BulkAction,
   BULK_ACTIONS,
@@ -389,7 +389,9 @@ export function VmListPage() {
           id: `use_${resource}`,
           header: t(`vms.use.${resource}`),
           value: rankOf,
-          cell: (vm) => <UsageCell vm={vm} usage={usageOf(vm)} resource={resource} />,
+          cell: (vm) => (
+            <UsageCell vm={vm} usage={usageOf(vm)} guest={guestOf(vm)} resource={resource} />
+          ),
           // CPU·메모리는 1024px부터, 디스크 I/O·네트워크는 1920px부터 열로(1440에서 표 안 가로 스크롤 없이)
           priority: resource === "io" || resource === "net" ? 5 : 2,
           group: "use",
@@ -652,6 +654,7 @@ export function VmListPage() {
             ip={ipOf(vm)}
             disk={disksOf(vm, sizes).bytes}
             usage={usageOn ? usageOf(vm) : undefined}
+            guest={guestOf(vm)}
             live={usageOn}
           />
         )}
@@ -721,6 +724,7 @@ function VmCard({
   ip,
   disk,
   usage,
+  guest,
   live,
 }: {
   vm: Vm;
@@ -729,6 +733,7 @@ function VmCard({
   ip: IpFacts;
   disk: number | null;
   usage?: VmUsage;
+  guest: GuestInfoResponse | undefined;
   live: boolean;
 }) {
   const { t } = useTranslation();
@@ -761,7 +766,14 @@ function VmCard({
       {live && vm.status.phase === "running" && (
         <div className="grid grid-cols-2 gap-3">
           {(["cpu", "mem", "net"] as const).map((resource) => (
-            <UsageCell key={resource} vm={vm} usage={usage} resource={resource} stacked />
+            <UsageCell
+              key={resource}
+              vm={vm}
+              usage={usage}
+              guest={guest}
+              resource={resource}
+              stacked
+            />
           ))}
         </div>
       )}

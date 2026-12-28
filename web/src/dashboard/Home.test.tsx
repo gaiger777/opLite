@@ -236,9 +236,9 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
   expect(
     within(db).getByRole("img", { name: "CPU of db over the last hour, now 92 %" }),
   ).toBeVisible();
-  // 메모리는 할당 대비(값 · / 할당 · %)와 막대
+  // 메모리: 게스트 에이전트가 없으면 노드 사용량만(% 없음)
   expect(
-    within(db).getByRole("img", { name: /^Memory of db .* now 6 GiB \/ 8 GiB · 75 %$/ }),
+    within(db).getByRole("img", { name: /^Memory of db .* now 6 GiB used on the node$/ }),
   ).toBeVisible();
   // 막대(꾸밈 — 값은 글로): CPU는 vCPU 대비 %
   expect(db.querySelector("[data-part=fill]")).toHaveStyle({ width: "92%" });
@@ -262,7 +262,7 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
     "href",
     "/vms?sort=-use_mem",
   );
-  expect(screen.getByText("Most memory · top 8")).toBeInTheDocument();
+  expect(screen.getByText("Most node memory · top 8")).toBeInTheDocument();
   // 네트워크 정렬 — "모두 보기"는 VM 목록의 네트워크 사용 열로
   await user.click(screen.getByRole("radio", { name: "Network" }));
   await waitFor(() => expect(asked.vms).toContain("?sort=network&limit=8"));

@@ -72,7 +72,7 @@ import {
   type VmDisks,
   vmDisks,
 } from "@/physical/disks";
-import { ipFacts, osOf, startedOf, useGuestInfos } from "@/vms/facts";
+import { guestMemory, ipFacts, osOf, startedOf, useGuestInfos } from "@/vms/facts";
 import { IpText } from "@/vms/IpText";
 import { vcpus } from "@/vms/vcpus";
 import { PHASE_TONE } from "@/vms/VmPhaseBadge";
@@ -193,7 +193,8 @@ function itemText(t: TFunction, item: Item, now: Now): string {
 type Peaks = Record<"io" | "net", number>;
 
 /**
- * 사용 칸 하나: 작은 차트(기간) + 지금 값 + 막대. CPU는 vCPU 대비 %, 메모리는 할당 대비(넓으면 "/ 할당 · %"도), 디스크 I/O·
+ * 사용 칸 하나: 작은 차트(기간) + 지금 값 + 막대. CPU는 vCPU 대비 %, 메모리는 게스트 안의 %와 노드 사용량(QEMU의 몫과 내결함성
+ * 사본이 들어 할당보다 클 수 있다 — 에이전트가 없으면 노드 사용량만, 차트는 늘 노드 사용량), 디스크 I/O·
  * 네트워크는 보이는 VM 가운데 가장 큰 값 대비. 칸이 좁으면(컨테이너 질의) 할당 글을 접는다 — 풍선·읽어 주기에는 늘 있다.
  */
 function UsageCell({
@@ -204,6 +205,7 @@ function UsageCell({
   range,
   peaks,
   disk,
+  guestMem,
   stacked = false,
 }: {
   vm: VmUsage;
@@ -214,30 +216,32 @@ function UsageCell({
   peaks: Peaks;
   /** VM 디스크의 실제 사용·할당(볼륨 상태) — 디스크 칸이 I/O 앞에 말한다 */
   disk?: VmDisks;
+  /** 게스트 안의 메모리 — 모르면 null */
+  guestMem: ReturnType<typeof guestMemory>;
   stacked?: boolean;
 }) {
   const { t } = useTranslation();
   // 디스크 칸: 실제 사용 / 할당(%) · I/O — 막대는 사용 ÷ 할당. 볼륨 사용을 모르면 I/O만(옛 칸)
   const used = item === "io" && disk && disk.known && disk.provisioned > 0 ? disk : undefined;
-  const text = itemText(t, item, now);
-  const name = t(ITEM_NAME[item]);
   const value = now[item];
+  const mem = item === "mem" && value !== null ? guestMem : null;
+  const nodeMem = item === "mem" && value !== null && t("home.memNode", { size: memText(value) });
+  const text = mem ? percentText(mem.used, mem.total) : itemText(t, item, now);
+  const name = t(ITEM_NAME[item]);
   const total =
-    item === "cpu"
-      ? 100
-      : item === "mem"
-        ? vm.alloc.memory_mib
-        : Math.max(peaks[item as "io" | "net"], 1);
+    item === "cpu" ? 100 : item === "mem" ? (mem?.total ?? 0) : Math.max(peaks[item], 1);
   const alloc = used
     ? `/ ${formatBytes(used.provisioned)} (${percentText(used.used, used.provisioned)}) · ${t("disk.io", { rate: text })}`
     : item === "cpu"
       ? t("home.ofVcpus", { count: vm.alloc.vcpus })
-      : item === "mem"
-        ? `/ ${formatMib(vm.alloc.memory_mib)} · ${percentText(value ?? 0, vm.alloc.memory_mib)}`
-        : null;
+      : mem
+        ? `${memText(mem.used)} / ${memText(mem.total)} · ${nodeMem}`
+        : nodeMem
+          ? t("home.memOnNode")
+          : null;
   const row = used
     ? { name: t("disk.vmUsed"), value: used.used, total: used.provisioned }
-    : { name, value: value ?? 0, total };
+    : { name, value: mem?.used ?? value ?? 0, total };
   const level = item === "cpu" || item === "mem" ? meterLevel(row) : "ok";
   const values = trend?.[item] ?? [];
   const format = item === "cpu" ? pctText : item === "mem" ? memText : rateText;
@@ -271,11 +275,13 @@ function UsageCell({
   ) : item === "net" ? (
     <NetText rx={now.rx} tx={now.tx} className="whitespace-nowrap" />
   ) : (
-    <span className="font-medium">{text}</span>
+    <span className="font-medium" title={nodeMem ? t("home.memNodeTip") : undefined}>
+      {text}
+    </span>
   );
   const bar = used ? (
     <Bar row={row} level={meterLevel(row)} size="sm" />
-  ) : value === null ? (
+  ) : value === null || (item === "mem" && !mem) ? (
     <div className="h-1.5" />
   ) : item === "io" || item === "net" ? (
     // 정한 전체가 없는 값: 보이는 VM 가운데 가장 큰 값 대비 — 수준 색 없이 그 자원 색
@@ -321,7 +327,7 @@ function UsageCell({
         <span
           className={cn(
             "flex min-w-0 items-baseline gap-1 text-[13px] leading-4 tabular-nums",
-            used && "flex-wrap gap-y-0",
+            (used || nodeMem) && "flex-wrap gap-y-0",
           )}
         >
           {item === "net" ? (
@@ -339,7 +345,24 @@ function UsageCell({
           ) : (
             shown
           )}
-          {alloc && !used && (
+          {nodeMem && (
+            <span
+              className="flex flex-wrap gap-x-1 text-xs whitespace-nowrap text-muted-foreground"
+              title={t("home.memNodeTip")}
+            >
+              {mem ? (
+                <>
+                  <span>
+                    {memText(mem.used)} / {memText(mem.total)}
+                  </span>
+                  <span>· {nodeMem}</span>
+                </>
+              ) : (
+                alloc
+              )}
+            </span>
+          )}
+          {alloc && !used && !nodeMem && (
             <span
               className="hidden truncate text-xs text-muted-foreground @min-[8.5rem]:inline"
               title={alloc}
@@ -477,6 +500,7 @@ function VmRow({ vm, full, node, range, peaks, guest, disk }: RowProps) {
               range={range}
               peaks={peaks}
               disk={disk}
+              guestMem={full ? guestMemory(full, guest(full)) : null}
             />
           </TableCell>
         ))
@@ -535,6 +559,7 @@ function VmCard({ vm, full, node, range, peaks, guest, disk }: RowProps) {
               range={range}
               peaks={peaks}
               disk={disk}
+              guestMem={full ? guestMemory(full, guest(full)) : null}
               stacked
             />
           ))}

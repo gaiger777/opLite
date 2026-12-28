@@ -7616,6 +7616,9 @@
     "netRx": "수신",
     "netTx": "송신",
     "netNow": "수신 {{rx}} · 송신 {{tx}}",
+    "memNode": "노드 {{size}}",
+    "memOnNode": "노드 사용량",
+    "memNodeTip": "노드가 이 VM에 쓰는 메모리입니다. QEMU와 내결함성 사본을 포함하므로 할당보다 클 수 있습니다. 게스트의 사용률은 Orbivisor 게스트 에이전트가 있어야 표시됩니다.",
     "used": "사용",
     "alertBreakdown": "위험 {{critical}} · 경고 {{warning}}",
     "failedTasks_one": "실패 작업 {{count}}",
@@ -7646,7 +7649,7 @@
     },
     "sortBy": {
       "cpu": "CPU 높은 순",
-      "memory": "메모리 많은 순",
+      "memory": "노드 메모리 많은 순",
       "disk_io": "디스크 I/O 많은 순",
       "network": "네트워크 많은 순"
     },

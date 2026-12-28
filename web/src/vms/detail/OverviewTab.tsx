@@ -18,6 +18,7 @@ import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { describeResolved, describeSpec } from "@/cpu/cpu";
+import { percentText } from "@/components/UsageMeter";
 import { NetText } from "@/dashboard/NetText";
 import { type Resource, Sparkline } from "@/dashboard/Sparkline";
 import {
@@ -29,7 +30,7 @@ import {
   vmTrend,
 } from "@/dashboard/usage";
 import { errorMessage } from "@/i18n/errors";
-import { formatBytes, formatMib, formatTime, uuidTime } from "@/lib/format";
+import { formatBytes, formatTime, uuidTime } from "@/lib/format";
 import { formatIps } from "@/sdn/ips";
 import { useTaskHref } from "@/tasks/taskLink";
 import { describeTask } from "@/tasks/tasks";
@@ -39,6 +40,7 @@ import { strongContainer } from "@/vms/container";
 import { ConfidentialCard } from "@/vms/detail/ConfidentialCard";
 import { CloudInitLine, Row, TemplateRow, bootLine, useSize } from "@/vms/detail/facts";
 import { BACKUPS_HASH } from "@/vms/detail/tabs";
+import { guestMemory, useGuestInfos } from "@/vms/facts";
 import { haPolicy } from "@/vms/ha";
 import { haProtection } from "@/vms/haList";
 import { needsRestart } from "@/vms/hotplug";
@@ -161,6 +163,7 @@ export function Tile({
   title,
   value,
   unit,
+  hint = unit,
   note,
   children,
 }: {
@@ -169,6 +172,8 @@ export function Tile({
   value: React.ReactNode;
   /** 값 옆 작은 글("/ 512 MiB") */
   unit?: string;
+  /** 작은 글의 풍선(없으면 그 글) */
+  hint?: string;
   /** 값이 없는 까닭("꺼져 있음") — 추세 자리에 */
   note?: string;
   /** 추세 */
@@ -189,7 +194,7 @@ export function Tile({
           {value}
         </span>
         {unit && (
-          <span className="truncate text-xs text-muted-foreground tabular-nums" title={unit}>
+          <span className="truncate text-xs text-muted-foreground tabular-nums" title={hint}>
             {unit}
           </span>
         )}
@@ -214,6 +219,7 @@ function UsageTiles({ vm }: { vm: Vm }) {
   const query = useListUsage(running ? [vm.id] : [], support === "yes");
   const usage = query.data?.get(vm.id);
   const ok = running && usage?.usage === "ok";
+  const mem = guestMemory(vm, useGuestInfos([vm])(vm));
   const trend = useMemo(() => vmTrend(ok ? usage.samples : []), [ok, usage]);
   // 꺼진 VM은 "꺼져 있음", 켜지는·꺼지는·옮기는 중이면 그 상태를 말한다(값이 없는 까닭)
   const phase = vm.status.phase;
@@ -230,16 +236,19 @@ function UsageTiles({ vm }: { vm: Vm }) {
           : query.data
             ? t("vms.overview.usageNone")
             : "";
-  const tile = (
-    resource: Resource,
-    title: string,
-    format: (v: number) => string,
-    unit?: string,
-  ) => {
+  const tile = (resource: Resource, title: string, format: (v: number) => string) => {
     const values = trend[resource];
     const now = ok ? lastValue(values) : null;
     const net = resource === "net";
-    const text = now === null ? "—" : format(now);
+    const text =
+      now === null
+        ? "—"
+        : resource === "mem" && mem
+          ? percentText(mem.used, mem.total)
+          : format(now);
+    // 메모리: 게스트 안의 %와 노드 사용량. 게스트가 알리지 않으면 노드 사용량만
+    const nodeMem = t("home.memNode", { size: memText(now ?? 0) });
+    const small = resource !== "mem" ? undefined : mem ? nodeMem : t("home.memOnNode");
     return (
       <Tile
         key={resource}
@@ -251,7 +260,14 @@ function UsageTiles({ vm }: { vm: Vm }) {
             text
           )
         }
-        unit={now === null ? undefined : unit}
+        unit={now === null ? undefined : small}
+        hint={
+          resource === "mem"
+            ? [mem && `${memText(mem.used)} / ${memText(mem.total)}`, t("home.memNodeTip")]
+                .filter(Boolean)
+                .join(" · ")
+            : undefined
+        }
         note={note}
       >
         {now === null ? undefined : (
@@ -274,7 +290,7 @@ function UsageTiles({ vm }: { vm: Vm }) {
       className="grid grid-cols-2 gap-2 md:grid-cols-4 md:gap-3"
     >
       {tile("cpu", t("vms.use.cpu"), pctText)}
-      {tile("mem", t("vms.use.mem"), memText, `/ ${formatMib(vm.spec.memory_mib)}`)}
+      {tile("mem", t("vms.use.mem"), memText)}
       {tile("io", t("vms.use.io"), rateText)}
       {tile("net", t("vms.use.net"), rateText)}
       <PowerLine watts={ok ? usage.samples.at(-1)?.power_w : undefined} />

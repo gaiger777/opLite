@@ -161,7 +161,7 @@ describe("overview", () => {
     const { container } = at("/vms/web");
     // 사용 타일 넷: 지금 값 + 추세
     await waitFor(() => expect(tile("CPU use")).toHaveTextContent("37 %"));
-    expect(tile("Memory use")).toHaveTextContent("1 GiB/ 2 GiB");
+    expect(tile("Memory use")).toHaveTextContent("1 GiBused on the node");
     expect(tile("Disk I/O")).toHaveTextContent("2 KiB/s");
     expect(tile("Network")).toHaveTextContent("3 KiB/s");
     expect(

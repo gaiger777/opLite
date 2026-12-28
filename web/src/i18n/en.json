@@ -7616,6 +7616,9 @@
     "netRx": "Received",
     "netTx": "Sent",
     "netNow": "Received {{rx}} · sent {{tx}}",
+    "memNode": "node {{size}}",
+    "memOnNode": "used on the node",
+    "memNodeTip": "Memory the node uses for this VM. It includes QEMU and the fault tolerance copy, so it can be larger than the allocation. The guest percentage needs the Orbivisor guest agent.",
     "used": "used",
     "alertBreakdown": "{{critical}} critical · {{warning}} warning",
     "failedTasks_one": "{{count}} failed task",
@@ -7646,7 +7649,7 @@
     },
     "sortBy": {
       "cpu": "Highest CPU",
-      "memory": "Most memory",
+      "memory": "Most node memory",
       "disk_io": "Most disk I/O",
       "network": "Most network"
     },

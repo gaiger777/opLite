@@ -84,6 +84,17 @@ export function useGuestInfos(vms: readonly Vm[]): (vm: Vm) => GuestInfoResponse
   }, [key, stamp]);
 }
 
+/** 게스트 안에서 본 메모리(MiB). 도는 VM의 Orbivisor 에이전트가 알릴 때만 있다. */
+export function guestMemory(
+  vm: Vm,
+  guest: GuestInfoResponse | undefined,
+): { used: number; total: number } | null {
+  const m = running(vm) && guest?.state === "answered" ? guest.info?.metrics : undefined;
+  if (!m || m.mem_total <= 0) return null;
+  const mib = 1024 * 1024;
+  return { used: Math.max(0, m.mem_total - m.mem_available) / mib, total: m.mem_total / mib };
+}
+
 /**
  * 게스트 OS(`Ubuntu 24.04`): 도는 VM은 지금 에이전트의 답, 그 밖(꺼진 VM·아직 읽는 중)은 서버가 VM status에 남긴 마지막 OS
  * (`status.guest_os`). 에이전트가 한 번도 답하지 않았으면(옛 노드가 켠 VM 포함) 없다.

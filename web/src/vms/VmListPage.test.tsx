@@ -1132,7 +1132,7 @@ it("shows allocation and live charts on phone cards (plan 80-6)", async () => {
     const card = (await within(list).findByRole("link", { name: "web" })).closest("li")!;
     expect(card).toHaveTextContent("Allocated 2 vCPU · 2 GiB · 0 B");
     expect(
-      await within(card).findByRole("img", { name: /^Memory use of web, .* now 1 GiB$/ }),
+      await within(card).findByRole("img", { name: /^Memory use of web, .* now node 1 GiB$/ }),
     ).toBeInTheDocument();
     expect(within(card).getByRole("img", { name: /^Network of web, / })).toBeInTheDocument();
   } finally {
