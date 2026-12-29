@@ -604,3 +604,5 @@
 1 4f16ae85e52e67b7b74486389ab77e5e306df70548c406224ceb762bfd963e88
 # 계획 189: FC 포트의 seen_online, 경보 조건 node_fc_port_down(둘 다 모든 노드에 fc-san이 있을 때만 적는다)
 1 c2d43b02afa7d054b3e5c0c8ab320effa6ad69a7331913ec6ce6fc8495ceef2a
+# 계획 189: 받아들인 FC 경로(PoolState.fc[].accepted — 모든 노드에 fc-san이 있을 때만 적고, 아니면 적지 않음), 받아들이기 응답 자료형
+1 07620012c2a37f22b433e603405bda3d60cd2905ba2648f9c2711634e6c73be6

@@ -245,6 +245,7 @@
       "POST /san/prepare": "노드의 공유 볼륨 그룹 잠금 준비",
       "POST /san/volume-groups": "SAN LUN에 공유 볼륨 그룹 생성",
       "POST /san/volume-groups/{pool}/grow": "공유 LVM 풀 용량 확장",
+      "POST /san/volume-groups/{pool}/accept-paths": "FC 끊긴 경로를 정상으로 처리",
       "POST /san/volume-groups/{pool}/luns": "공유 LVM 풀에 LUN 추가",
       "POST /storage-pools": "스토리지 풀 생성",
       "DELETE /storage-pools/{key}": "스토리지 풀 {{key}} 삭제",

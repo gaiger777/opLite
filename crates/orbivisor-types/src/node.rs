@@ -1980,6 +1980,17 @@ pub struct FcPath {
     /// 배열의 포트(WWPN)
     pub target: String,
     pub state: SanPathState,
+    /// 끊긴 채로 두기로 한 경로(`accept-paths`): 끊긴 것으로 세지 않는다. 다시 살아나면 지워진다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub accepted: bool,
+}
+
+impl FcPath {
+    /// 끊겼고 관리자가 받아들이지 않았다.
+    pub fn is_missing(&self) -> bool {
+        self.state != SanPathState::Live && !self.accepted
+    }
 }
 
 /// 노드의 NVMe/TCP 연결 상태(계획 181)

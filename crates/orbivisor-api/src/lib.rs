@@ -405,6 +405,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(san::scan))
         .routes(routes!(san::create_volume_group))
         .routes(routes!(san::grow_volume_group))
+        .routes(routes!(san::accept_paths))
         .routes(routes!(san::add_lun))
         .routes(routes!(updates::refresh_updates))
         .routes(routes!(cpu::get_node_cpu))

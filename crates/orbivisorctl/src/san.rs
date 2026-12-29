@@ -64,6 +64,15 @@ pub(crate) enum SanCmd {
         #[arg(long)]
         no_wait: bool,
     },
+    /// 끊긴 FC 경로를 정상으로 처리해 경로 경보를 해제한다. 경로 수를 의도적으로 줄였을 때 사용한다. 처리한 경로가 복구된 후 다시 끊기거나
+    /// 다른 경로가 끊기면 경보가 다시 발생한다.
+    AcceptPaths {
+        /// 풀 이름
+        pool: String,
+        /// 처리할 노드(여러 번). 생략하면 끊긴 경로가 있는 모든 노드
+        #[arg(long = "node")]
+        nodes: Vec<String>,
+    },
 }
 
 /// NVMe/TCP 접속. 키는 인자로 받지 않고 파일로만 받는다.
@@ -211,6 +220,17 @@ fn write_ports(out: &mut dyn Write, nodes: &[Value]) -> anyhow::Result<()> {
     }
     let head = ["NODE", "WWPN", "STATE", "SPEED", "TARGETS"];
     table(out, &head, &rows)?;
+    Ok(())
+}
+
+fn write_accepted(out: &mut dyn Write, pool: &str, done: &Value) -> anyhow::Result<()> {
+    let row = |n: &Value| vec![cell(&n["name"]), cell(&n["paths"]), cell(&n["error"])];
+    let rows: Vec<_> = list(&done["nodes"]).iter().map(row).collect();
+    if rows.is_empty() {
+        writeln!(out, "no lost FC path to pool {pool}")?;
+        return Ok(());
+    }
+    table(out, &["NODE", "ACCEPTED", "ERROR"], &rows)?;
     Ok(())
 }
 
@@ -380,6 +400,18 @@ pub(crate) async fn san(
             wait(client, &task, &pool, err).await?;
             writeln!(out, "LUN {lun} added to pool {pool}")?;
         }
+        SanCmd::AcceptPaths { pool, nodes } => {
+            let path = format!("/san/volume-groups/{}/accept-paths", seg(&pool));
+            let done = client.post(&path, &json!({ "nodes": nodes })).await?;
+            if json_out {
+                print_json(out, &done)?;
+            } else {
+                write_accepted(out, &pool, &done)?;
+            }
+            if list(&done["nodes"]).iter().any(|n| n["error"].is_string()) {
+                anyhow::bail!("some nodes did not accept their lost paths");
+            }
+        }
     }
     Ok(())
 }
@@ -490,6 +522,23 @@ mod tests {
             line("n2").contains("no") && line("n2").ends_with("refused"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn accepted_paths_are_listed_per_node() {
+        let text = |done: Value| {
+            let mut out = Vec::new();
+            write_accepted(&mut out, "san1", &done).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        assert!(text(json!({ "nodes": [] })).contains("no lost FC path to pool san1"));
+        let shown = text(json!({ "nodes": [
+            { "id": "a", "name": "n1", "paths": 2 },
+            { "id": "b", "name": "n2", "paths": 0, "error": "the node is offline" }
+        ] }));
+        let line = |k: &str| shown.lines().find(|l| l.starts_with(k)).unwrap();
+        assert!(line("n1").trim_end().ends_with('2'), "{shown}");
+        assert!(line("n2").ends_with("the node is offline"), "{shown}");
     }
 
     #[test]

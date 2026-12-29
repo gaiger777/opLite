@@ -4,6 +4,7 @@
 use async_trait::async_trait;
 use orbivisor_types::san::{SanAccess, SanLunSize, SanNodeScan, SanVgStep};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SanScanRequest {
@@ -20,6 +21,17 @@ pub struct SanVgStepReply {
     pub luns: Vec<SanLunSize>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SanAcceptPathsRequest {
+    /// 공유 LVM 풀
+    pub pool: Uuid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SanAcceptPathsReply {
+    pub paths: u32,
+}
+
 /// 이 노드에서 배열에 붙어 보이는 LUN을 읽는 처리
 #[async_trait]
 pub trait SanSource: Send + Sync {
@@ -28,4 +40,7 @@ pub trait SanSource: Send + Sync {
 
     /// 볼륨 그룹을 늘리기 전에 이 노드가 할 일(계획 189). 할 수 없으면 오류다(`failed_precondition`).
     async fn vg_step(&self, step: SanVgStep) -> Result<Vec<SanLunSize>, String>;
+
+    /// 풀 `pool`로 가는 끊긴 FC 경로를 정상으로 받아들이고 그 수를 돌려준다.
+    async fn accept_paths(&self, pool: Uuid) -> Result<u32, String>;
 }

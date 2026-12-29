@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 import { FC_SAN } from "@/storage/fc";
 import { poolNodes, type PoolState } from "@/storage/pools";
 import {
@@ -238,11 +239,13 @@ export function PortalList({
  * (노드는 포털 하나라도 붙으면 준비됨이라 다중 경로가 깨진 것을 이것만 보인다).
  */
 export function SanNodeFacts({
-  node,
+  pool,
+  node: { id, name: node },
   state,
   portals = 1,
 }: {
-  node: string;
+  pool: string;
+  node: { id: string; name: string };
   state: PoolState | undefined;
   portals?: number;
 }) {
@@ -252,6 +255,8 @@ export function SanNodeFacts({
   const vg = state?.shared_vg;
   const fc = state?.fc ?? [];
   const broken = fc.filter((p) => p.state !== "live");
+  const missing = broken.filter((p) => !p.accepted);
+  const total = fc.length - broken.length + missing.length;
   if (!iscsi && !nvme && !vg && fc.length === 0) {
     return null;
   }
@@ -302,16 +307,17 @@ export function SanNodeFacts({
       )}
       {fc.length > 0 && (
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span>{t("san.fc.paths", { count: fc.length - broken.length, total: fc.length })}</span>
+          <span>{t("san.fc.paths", { count: fc.length - broken.length, total })}</span>
           {broken.map((p) => (
             <span
               key={`${p.port} ${p.target}`}
               data-san-path={p.state}
-              className="break-all text-warning-fg"
+              className={cn("break-all", !p.accepted && "text-warning-fg")}
             >
-              {p.port} → {p.target} {t(`san.node.path.${p.state}`)}
+              {p.port} → {p.target} {t(p.accepted ? "san.fc.accepted" : `san.node.path.${p.state}`)}
             </span>
           ))}
+          {missing.length > 0 && <AcceptPaths pool={pool} id={id} node={node} paths={missing} />}
         </div>
       )}
       {vg && (
@@ -326,6 +332,68 @@ export function SanNodeFacts({
         </p>
       )}
     </div>
+  );
+}
+
+/** 끊긴 FC 경로를 정상으로 받아들이는 단추. 클러스터 관리자에게만 보인다. */
+function AcceptPaths({
+  pool,
+  id,
+  node,
+  paths,
+}: {
+  pool: string;
+  id: string;
+  node: string;
+  paths: components["schemas"]["FcPath"][];
+}) {
+  const { t } = useTranslation();
+  const api = useApi();
+  const admin = usePermissions().has("cluster.admin");
+  const [open, setOpen] = useState(false);
+  if (!admin) {
+    return null;
+  }
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label={t("san.fc.acceptNamed", { node })}
+        onClick={() => setOpen(true)}
+      >
+        {t("san.fc.accept")}
+      </Button>
+      {open && (
+        <FormDialog
+          title={t("san.fc.acceptTitle", { node })}
+          description={t("san.fc.acceptDescription")}
+          submitLabel={t("san.fc.accept")}
+          onClose={() => setOpen(false)}
+          onSubmit={async () => {
+            const { nodes } = await call(
+              api.POST("/san/volume-groups/{pool}/accept-paths", {
+                params: { path: { pool } },
+                body: { nodes: [id] },
+              }),
+            );
+            const error = nodes[0]?.error;
+            if (error) {
+              throw new Error(error);
+            }
+            toast.success(t("san.fc.acceptDone", { count: nodes[0]?.paths ?? 0 }));
+          }}
+        >
+          <ul className="flex flex-col gap-1 font-mono text-xs break-all">
+            {paths.map((p) => (
+              <li key={`${p.port} ${p.target}`}>
+                {p.port} → {p.target}
+              </li>
+            ))}
+          </ul>
+        </FormDialog>
+      )}
+    </>
   );
 }
 

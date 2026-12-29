@@ -1520,6 +1520,25 @@ impl Peers {
         Ok(reply.into_inner().luns)
     }
 
+    /// 노드 `node`(첫 링크 `addr`)가 풀 `pool`로 가는 끊긴 FC 경로를 받아들이게 하고 그 수를 돌려준다(계획 189).
+    pub async fn san_accept_paths(
+        &self,
+        node: NodeId,
+        addr: &str,
+        pool: uuid::Uuid,
+        timeout: Duration,
+    ) -> Result<u32, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(crate::san::SanAcceptPathsRequest { pool });
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.san_accept_paths(req)).await }
+            })
+            .await?;
+        Ok(reply.into_inner().paths)
+    }
+
     /// 노드 `node`(첫 링크 `addr`) 토폴로지의 지금 값을 읽는다(계획 64). 그 노드가 이 RPC를 모르면(옛 노드, 토폴로지가
     /// 없는 노드) None이다. 그 노드가 읽지 못하면 `failed_precondition`이다.
     pub async fn read_topology(

@@ -266,7 +266,7 @@ fn fc_luns(root: &Path) -> BTreeMap<String, Vec<String>> {
 ///
 /// `before`에 있다가 사라진 경로도 `down`으로 남긴다: 커널은 오래 끊긴 경로의 장치를, NVMe면 대상까지 지우므로 남은 것만 세면 온전해
 /// 보인다. 떼어 낸 HBA와 LUN만 거둔 대상(보이는데 LUN이 없음)은 남기지 않고, 포트나 대상이 같은 새 경로가 그 자리를 채우면(컨트롤러를
-/// 바꿈, 케이블을 옮김) 잊는다.
+/// 바꿈, 케이블을 옮김) 잊는다. 관리자가 받아들인 경로는 커널에서 사라지면 잊고, 남아 있으면 살아날 때까지 그렇게 적는다.
 pub fn fc_paths(root: &Path, disks: &[String], before: &[FcPath]) -> Vec<FcPath> {
     let mut paths: BTreeMap<(String, String), SanPathState> = BTreeMap::new();
     for (port, target, state) in disks.iter().flat_map(|d| disk_paths(root, d)) {
@@ -294,7 +294,7 @@ pub fn fc_paths(root: &Path, disks: &[String], before: &[FcPath]) -> Vec<FcPath>
     new.retain(|k| !before.iter().any(|b| key(b) == *k));
     let mut gone: Vec<_> = before
         .iter()
-        .filter(|p| !paths.contains_key(&key(p)))
+        .filter(|p| !p.accepted && !paths.contains_key(&key(p)))
         .filter(lost)
         .map(key)
         .collect();
@@ -306,6 +306,10 @@ pub fn fc_paths(root: &Path, disks: &[String], before: &[FcPath]) -> Vec<FcPath>
     paths
         .into_iter()
         .map(|((port, target), state)| FcPath {
+            accepted: state != SanPathState::Live
+                && before
+                    .iter()
+                    .any(|b| b.accepted && b.port == port && b.target == target),
             port,
             target,
             state,
@@ -719,6 +723,22 @@ mod tests {
             "Not Present",
             "FCP Target",
         );
+        // 받아들인 경로는 커널에 남아 있는 동안만 적고, 살아나면 다시 센다.
+        let mut accepted = cut.clone();
+        accepted[1].accepted = true;
+        assert_eq!(
+            states(&fc_paths(root, &left, &accepted)),
+            [("0a", "01", Live)]
+        );
+        let dead = fc_paths(root, &["sdb".into(), "sdd".into()], &accepted);
+        assert_eq!(
+            states(&dead),
+            [("0a", "01", Live), ("0b", "02", Connecting)]
+        );
+        assert!(dead[1].accepted && !dead[1].is_missing());
+        write(root, "sys/class/block/sdd/device/state", "running\n");
+        let back = fc_paths(root, &["sdb".into(), "sdd".into()], &dead);
+        assert_eq!(back, whole);
         // 다른 대상으로 가는 경로가 그 자리를 채웠다. 하나 더 있던 것은 남는다.
         remote(
             root,

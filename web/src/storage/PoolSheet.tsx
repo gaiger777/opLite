@@ -235,7 +235,8 @@ function PoolOverview({ pool }: { pool: StoragePool }) {
                 )}
                 {san && !n.offline && (
                   <SanNodeFacts
-                    node={n.name}
+                    pool={pool.id}
+                    node={n}
                     state={n.state}
                     portals={
                       pool.spec.backend.kind === "lvm-shared"

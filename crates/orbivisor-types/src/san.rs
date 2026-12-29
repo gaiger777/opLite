@@ -112,6 +112,27 @@ pub struct SanLunSize {
     pub size_bytes: u64,
 }
 
+/// 끊긴 FC 경로를 받아들인 결과(`POST /san/volume-groups/{pool}/accept-paths`)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SanAcceptedPaths {
+    /// 끊긴 경로가 있던 노드(이름 순)
+    pub nodes: Vec<SanAcceptedNode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SanAcceptedNode {
+    pub id: Uuid,
+    pub name: String,
+    /// 받아들인 경로 수
+    pub paths: u32,
+    /// 받아들이지 못한 까닭
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub error: Option<String>,
+}
+
 /// 훑어보기 응답(`POST /san/scan`)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

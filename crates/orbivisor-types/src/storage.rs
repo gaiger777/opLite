@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::node::{FcPath, Node, PoolState, SanPath, SanPathState};
+use crate::node::{Node, PoolState, SanPath, SanPathState};
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::runtime::ImageFormat;
 use crate::secret::Secret;
@@ -873,8 +873,11 @@ pub fn pool_missing_paths(pool: &StoragePool, nodes: &[Node]) -> Vec<(String, us
                 let sessions = state.iscsi.as_ref()?.sessions as usize;
                 (sessions, 1 + t.portals.len())
             } else {
-                let live = |p: &&FcPath| p.state == SanPathState::Live;
-                (state.fc.iter().filter(live).count(), state.fc.len())
+                let all = state.fc.iter().filter(|p| !p.accepted).count();
+                (
+                    all - state.fc.iter().filter(|p| p.is_missing()).count(),
+                    all,
+                )
             };
             (up < all).then(|| (n.name.clone(), up, all))
         })
@@ -2978,10 +2981,11 @@ mod tests {
             pool_id: id,
             fc: states
                 .iter()
-                .map(|&state| FcPath {
+                .map(|&state| crate::node::FcPath {
                     port: "p".into(),
                     target: "t".into(),
                     state,
+                    accepted: false,
                 })
                 .collect(),
             ..Default::default()
@@ -2991,6 +2995,9 @@ mod tests {
             node("b", true, fc(&[SanPathState::Live, SanPathState::Down])),
         ];
         assert_eq!(pool_missing_paths(&pool, &nodes), [("b".into(), 1, 2)]);
+        let mut accepted = fc(&[SanPathState::Live, SanPathState::Down]);
+        accepted.fc[1].accepted = true;
+        assert!(pool_missing_paths(&pool, &[node("b", true, accepted)]).is_empty());
         let PoolBackend::LvmShared { iscsi, .. } = &mut pool.spec.backend else {
             unreachable!()
         };

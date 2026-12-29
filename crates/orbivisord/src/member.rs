@@ -1088,11 +1088,13 @@ impl Member {
         let sdn_report = SdnReport::default();
         let ceph_source = Arc::new(CephPeerSource::new(cluster.clone(), node, ceph.clone()));
         // SAN 훑어보기(계획 181, Linux만): API와 다른 노드가 같은 처리를 쓴다.
+        let (accept_paths, accepts) = tokio::sync::mpsc::channel(8);
         let san_source: Option<Arc<dyn orbivisor_peer::SanSource>> = cfg!(target_os = "linux")
             .then(|| {
                 Arc::new(SanScanner::new(
                     &config.data_dir,
                     host.profile.qemu_binary.clone(),
+                    accept_paths,
                 )) as Arc<dyn orbivisor_peer::SanSource>
             });
         // 실행 기록(계획 170-2 `ReadExecLog`, Linux만): 리더가 PCR 10 quote와 함께 읽는다.
@@ -1600,6 +1602,7 @@ impl Member {
                 qemu_binary,
                 config.pools.refresh(),
                 pool_levels.clone(),
+                accepts,
             )
         });
         let stores = on(&rt.work, || {

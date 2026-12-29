@@ -983,6 +983,23 @@ impl Peer for PeerService {
         Ok(Response::new(crate::san::SanVgStepReply { luns }))
     }
 
+    async fn san_accept_paths(
+        &self,
+        req: Request<crate::san::SanAcceptPathsRequest>,
+    ) -> Result<Response<crate::san::SanAcceptPathsReply>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .san
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not use SAN storage"))?;
+        let pool = req.into_inner().pool;
+        let paths = self
+            .offload(async move { source.accept_paths(pool).await })
+            .await?
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(crate::san::SanAcceptPathsReply { paths }))
+    }
+
     async fn ceph_status(
         &self,
         req: Request<CephStatusRequest>,

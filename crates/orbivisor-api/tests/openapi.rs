@@ -61,6 +61,7 @@ async fn openapi_document_is_served_without_login() {
         "/san/volume-groups",
         "/san/volume-groups/{pool}/grow",
         "/san/volume-groups/{pool}/luns",
+        "/san/volume-groups/{pool}/accept-paths",
         "/metrics/nodes",
         "/metrics/cluster",
         "/metrics",

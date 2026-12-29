@@ -99,7 +99,10 @@ pub use replica::{
     PrepareMode, PrepareVolume, ReplicaAbortRequest, ReplicaError, ReplicaFinishRequest,
     ReplicaPrepareRequest, ReplicaPrepareResponse, ReplicaReceiver,
 };
-pub use san::{SanScanRequest, SanSource, SanVgStepReply, SanVgStepRequest};
+pub use san::{
+    SanAcceptPathsReply, SanAcceptPathsRequest, SanScanRequest, SanSource, SanVgStepReply,
+    SanVgStepRequest,
+};
 pub use server::{PeerService, ServeError, serve};
 pub use state_backup::{StateBackupDownloadRequest, StateBackupFilesReply, StateBackupSource};
 pub use topology::{TopologyRequest, TopologySource};

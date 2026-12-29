@@ -192,7 +192,13 @@
       "noTargets": "Sees no array port. Check the switch zoning.",
       "zoning": "Does not see array port {{targets}}, which other nodes see. Check the switch zoning and the port's link.",
       "masking": "{{nodes}} sees every array port, so check the host mapping on the array.",
-      "paths": "FC paths {{count}}/{{total}}"
+      "paths": "FC paths {{count}}/{{total}}",
+      "accepted": "down (accepted)",
+      "accept": "Accept",
+      "acceptNamed": "Accept the lost paths of {{node}}",
+      "acceptTitle": "Accept the lost paths of {{node}}?",
+      "acceptDescription": "These paths are left out of the count and their alert is resolved. Use this only if you reduced the paths on purpose. If one of them returns and is lost again, or another path is lost, the alert fires again.",
+      "acceptDone": "Accepted {{count}} lost paths."
     },
     "grow": {
       "title": "Capacity",

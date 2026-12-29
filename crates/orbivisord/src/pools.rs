@@ -34,7 +34,7 @@ use orbivisor_types::storage::{
     StoragePoolSpec, USAGE_MIN_CHANGE, VolumeSpec, is_shared,
 };
 use orbivisor_types::vm::{VmPhase, VmSpec};
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -973,11 +973,16 @@ pub struct SanScanner {
     iscsi_dir: PathBuf,
     /// 붙는 일은 하나씩. 닿지 않는 배열에는 몇 분 걸리고 도중에 멈추지 않는다.
     connecting: Arc<tokio::sync::Mutex<()>>,
+    accepts: mpsc::Sender<AcceptPaths>,
 }
 
+/// 끊긴 FC 경로를 받아들이라는 요청: 풀 id와 받아들인 수의 답. 경로는 [`PoolMounter`]만 적으므로 그것이 처리한다.
+pub type AcceptPaths = (Uuid, oneshot::Sender<u32>);
+
 impl SanScanner {
-    pub fn new(data_dir: &Path, qemu_binary: PathBuf) -> Self {
+    pub fn new(data_dir: &Path, qemu_binary: PathBuf, accepts: mpsc::Sender<AcceptPaths>) -> Self {
         Self {
+            accepts,
             qemu_binary,
             iscsi_dir: data_dir.join("iscsi"),
             connecting: Default::default(),
@@ -1053,6 +1058,14 @@ impl orbivisor_peer::SanSource for SanScanner {
     async fn vg_step(&self, step: SanVgStep) -> Result<Vec<SanLunSize>, String> {
         SanHost::default().vg_step(&step).await
     }
+
+    async fn accept_paths(&self, pool: Uuid) -> Result<u32, String> {
+        let (answer, done) = oneshot::channel();
+        let sent = self.accepts.send((pool, answer)).await;
+        sent.map_err(|_| "this node is shutting down")?;
+        let done = done.await;
+        done.map_err(|_| "this node cannot check the pool; see its state".into())
+    }
 }
 
 /// 풀 상태를 주기적으로 새로 고치는 작업
@@ -1069,13 +1082,14 @@ impl PoolMounter {
         qemu_binary: PathBuf,
         refresh: Duration,
         levels: Arc<PoolLevels>,
+        accepts: mpsc::Receiver<AcceptPaths>,
     ) -> Self {
         let mut pools = Pools::new(cluster, mount_root, Arc::new(SystemMount { qemu_binary }));
         pools.levels = Some(levels);
         let (shutdown, rx) = oneshot::channel();
         Self {
             shutdown,
-            task: tokio::spawn(run_pools(pools, refresh, rx)),
+            task: tokio::spawn(run_pools(pools, refresh, accepts, rx)),
         }
     }
 
@@ -1086,7 +1100,12 @@ impl PoolMounter {
     }
 }
 
-async fn run_pools(mut pools: Pools, refresh: Duration, mut shutdown: oneshot::Receiver<()>) {
+async fn run_pools(
+    mut pools: Pools,
+    refresh: Duration,
+    mut accepts: mpsc::Receiver<AcceptPaths>,
+    mut shutdown: oneshot::Receiver<()>,
+) {
     let done = pools.done.clone();
     let mut interval = tokio::time::interval(refresh);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1099,6 +1118,7 @@ async fn run_pools(mut pools: Pools, refresh: Duration, mut shutdown: oneshot::R
             () = done.notified() => {}
             _ = interval.tick() => {}
             () = pool_changed(&mut watch) => {}
+            Some(ask) = accepts.recv() => pools.accepts.push(ask),
         }
         // 이 새로 고침이 읽을 목록 뒤의 변경을 놓치지 않게 먼저 구독한다.
         if watch.is_none() {
@@ -1192,6 +1212,8 @@ struct Pools {
     umount_errors: HashMap<PathBuf, String>,
     /// 지표 기록에 넘길 풀 용량(1 GiB 거르기 전 값)
     levels: Option<Arc<PoolLevels>>,
+    /// 끊긴 FC 경로를 받아들이라는, 아직 답하지 않은 요청
+    accepts: Vec<AcceptPaths>,
     /// 마지막으로 읽은 잠금 준비와 읽은 때([`SAN_EVERY`]마다 다시 읽는다)
     san: Option<(Instant, Option<SanNodeState>)>,
 }
@@ -1440,6 +1462,7 @@ impl Pools {
             backoff: HashMap::new(),
             umount_errors: HashMap::new(),
             levels: None,
+            accepts: Vec::new(),
             san: None,
         }
     }
@@ -1544,9 +1567,20 @@ impl Pools {
         }
         // 공유 LVM 확인은 죽이지 않는다. 시간 안에 끝나지 않으면 두고 다음에 결과를 거둔다.
         // 준비돼 있던 풀은 처음 늦은 것까지 봐준다(다른 볼륨 그룹을 만드는 동안 LVM 명령이 전역 잠금을 기다린다).
+        let mut accepted = Vec::new();
         for (pool, mut task, late) in lvm_shared_checks {
             let state = match tokio::time::timeout_at(deadline, &mut task).await {
-                Ok(state) => state.unwrap_or_else(|e| not_ready(pool.id, e.to_string())),
+                Ok(state) => {
+                    let mut state = state.unwrap_or_else(|e| not_ready(pool.id, e.to_string()));
+                    let mine = |(id, _): &mut AcceptPaths| *id == pool.id;
+                    let asked: Vec<_> = self.accepts.extract_if(.., mine).collect();
+                    if !asked.is_empty() {
+                        let missing = state.fc.iter_mut().filter(|p| p.is_missing());
+                        let count = missing.map(|p| p.accepted = true).count() as u32;
+                        accepted.extend(asked.into_iter().map(|(_, answer)| (answer, count)));
+                    }
+                    state
+                }
                 Err(_) => {
                     self.lvm_shared_checks.insert(pool.id, task);
                     let before = me.status.pools.get(&pool.name);
@@ -1585,7 +1619,14 @@ impl Pools {
             levels.set(ready_levels(&states));
         }
         let san = self.san_state().await;
-        self.write(states, san).await
+        self.write(states, san).await?;
+        for (answer, count) in accepted {
+            let _ = answer.send(count);
+        }
+        // 늦는 확인은 다음에 거둔다. 나머지는 이 노드가 확인하지 않는 풀이다.
+        self.accepts
+            .retain(|(pool, _)| self.lvm_shared_checks.contains_key(pool));
+        Ok(())
     }
 
     /// 다른 노드가 알린 풀 `pool`의 볼륨 그룹 UUID(이름이 같은 남의 볼륨 그룹을 등록하지 않게)
@@ -2484,6 +2525,8 @@ mod tests {
         multipath: AtomicBool,
         /// 볼륨 그룹으로 가는 FC 경로
         fc_paths: Mutex<Vec<FcPath>>,
+        /// 잡고 있는 동안 FC 경로를 읽지 못한다.
+        fc_hold: Arc<tokio::sync::Mutex<()>>,
         /// 받은 앞의 FC 경로
         fc_before: Mutex<Vec<FcPath>>,
         /// multipathd를 켤 수 없는 까닭
@@ -2701,6 +2744,7 @@ mod tests {
         }
 
         async fn fc_paths(&self, _vg: &str, before: Vec<FcPath>) -> Vec<FcPath> {
+            let _held = self.fc_hold.lock().await;
             *self.fc_before.lock().unwrap() = before;
             self.fc_paths.lock().unwrap().clone()
         }
@@ -4023,6 +4067,7 @@ mod tests {
             port: "50:01:43:80:00:00:00:0a".into(),
             target: "50:06:00:00:00:00:00:01".into(),
             state: SanPathState::Live,
+            accepted: false,
         };
         *s.fake.fc_paths.lock().unwrap() = vec![path.clone()];
         *s.fake.multipathd_error.lock().unwrap() = Some("multipathd is not installed".into());
@@ -4054,6 +4099,51 @@ mod tests {
         s.fake.fc_paths.lock().unwrap().clear();
         s.pools.tick().await.unwrap();
         assert_eq!(s.states()["fc"].fc, vec![path]);
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 끊긴 경로를 받아들이면 적은 뒤에 답한다. 늦는 확인은 끝날 때 받아들이고, 확인하지 않는 풀은 답하지 않는다.
+    #[tokio::test]
+    async fn lost_fc_paths_are_accepted_when_asked() {
+        let mut s = setup().await;
+        let pool = s.pool("fc", lvm_shared("fc", None), vec![]).await.id;
+        s.fake
+            .vgs
+            .lock()
+            .unwrap()
+            .insert("fc".into(), vg("fc", "sanlock", 100 * GIB, 40 * GIB));
+        let path = |target: &str, state| FcPath {
+            port: "50:01:43:80:00:00:00:0a".into(),
+            target: target.into(),
+            state,
+            accepted: false,
+        };
+        let paths = [
+            path("50:06:00:00:00:00:00:01", SanPathState::Live),
+            path("50:06:00:00:00:00:00:02", SanPathState::Down),
+        ];
+        *s.fake.fc_paths.lock().unwrap() = paths.to_vec();
+        s.pools.tick().await.unwrap();
+        assert_eq!(s.states()["fc"].fc, paths);
+        let ask = |s: &mut Setup, pool| {
+            let (answer, done) = oneshot::channel();
+            s.pools.accepts.push((pool, answer));
+            done
+        };
+        let done = ask(&mut s, pool);
+        let other = ask(&mut s, Uuid::now_v7());
+        let hold = s.fake.fc_hold.clone().lock_owned().await;
+        s.pools.tick().await.unwrap();
+        assert!(other.await.is_err());
+        assert_eq!(
+            (s.pools.accepts.len(), &s.states()["fc"].fc[1]),
+            (1, &paths[1])
+        );
+        drop(hold);
+        s.pools.tick().await.unwrap();
+        assert_eq!(done.await, Ok(1));
+        let flags: Vec<_> = s.states()["fc"].fc.iter().map(|p| p.accepted).collect();
+        assert_eq!(flags, [false, true]);
         s.cluster.shutdown().await.unwrap();
     }
 
@@ -4876,7 +4966,8 @@ mod tests {
         s.pool("first", dir(&s.local), vec![]).await;
         let (stop, rx) = oneshot::channel();
         // 주기는 길게 둔다. 첫 새로 고침 뒤에 만든 풀도 주기를 기다리지 않고 적는다.
-        let task = tokio::spawn(run_pools(s.pools, Duration::from_secs(3600), rx));
+        let (_accepts, asked) = mpsc::channel(1);
+        let task = tokio::spawn(run_pools(s.pools, Duration::from_secs(3600), asked, rx));
         let wait_ready = |name: &'static str| {
             let cluster = s.cluster.clone();
             let node = s.node;

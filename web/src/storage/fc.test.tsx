@@ -136,6 +136,47 @@ it("shows the FC paths of a pool and names the broken one", async () => {
   expect(within(sheet).getByText(`a2 → ${T2} down`)).toHaveClass("text-warning-fg");
 });
 
+it("accepts the lost paths of one node after naming them", async () => {
+  const lost = { port: "a2", target: T2, state: "down" as const };
+  const done = { port: "a3", target: T2, state: "down" as const, accepted: true };
+  const live = { port: "a1", target: T1, state: "live" as const };
+  mockLists({
+    node: [
+      node("n1", "node-a", { pools: { san: state({ fc: [live, lost, done] }) } }),
+      node("n2", "node-b", { pools: { san: state({ fc: [live, done] }) } }),
+    ],
+    "storage-pool": [SAN],
+  });
+  const sent: unknown[] = [];
+  let error: string | undefined = "timed out";
+  server.use(
+    http.post(apiUrl(`/san/volume-groups/${SAN.id}/accept-paths`), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json({ nodes: [{ id: "n1", name: "node-a", paths: 1, error }] });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<PoolsPage />);
+  const sheet = await openSan(user);
+  expect(await within(sheet).findByText("FC paths 1/2")).toBeInTheDocument();
+  expect(within(sheet).getByText("FC paths 1/1")).toBeInTheDocument();
+  expect(within(sheet).getAllByText(`a3 → ${T2} down (accepted)`)).toHaveLength(2);
+  const buttons = within(sheet).getAllByRole("button", { name: /^Accept the lost paths/ });
+  expect(buttons).toHaveLength(1);
+  await user.click(buttons[0]!);
+  const dialog = await screen.findByRole("dialog", { name: "Accept the lost paths of node-a?" });
+  expect(within(dialog).getByText(`a2 → ${T2}`)).toBeInTheDocument();
+  expect(within(dialog).queryByText(`a3 → ${T2}`)).toBeNull();
+  await expectNoAxeViolations(dialog);
+  // 노드가 받아들이지 못하면 까닭을 보이고 열어 둔다.
+  await user.click(within(dialog).getByRole("button", { name: "Accept" }));
+  expect(await within(dialog).findByText(/timed out/)).toBeInTheDocument();
+  error = undefined;
+  await user.click(within(dialog).getByRole("button", { name: "Accept" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Accept/ })).toBeNull());
+  expect(sent).toEqual([{ nodes: ["n1"] }, { nodes: ["n1"] }]);
+});
+
 it("grows a pool by the enlarged LUN or by an empty LUN that every node sees", async () => {
   const users = ["n1", "n2"].map((id, i) =>
     node(id, `node-${"ab"[i]}`, { pools: { san: state() } }),

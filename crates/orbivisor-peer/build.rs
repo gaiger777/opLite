@@ -208,6 +208,12 @@ fn main() {
             "crate::san::SanVgStepReply",
         ))
         .method(json(
+            "san_accept_paths",
+            "SanAcceptPaths",
+            "crate::san::SanAcceptPathsRequest",
+            "crate::san::SanAcceptPathsReply",
+        ))
+        .method(json(
             "ceph_status",
             "CephStatus",
             "crate::ceph::CephStatusRequest",

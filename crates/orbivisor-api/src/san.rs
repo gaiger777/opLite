@@ -12,9 +12,12 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::types::NodeId;
-use orbivisor_types::node::{FC_SAN, Node, NodeSpec, NodeStatus, SAN_CONNECT};
+use orbivisor_types::node::{FC_SAN, FcPath, Node, NodeSpec, NodeStatus, SAN_CONNECT};
 use orbivisor_types::resource::Resource;
-use orbivisor_types::san::{SanAccess, SanNodeScan, SanScan, SanScanNode, clean_text, merge_luns};
+use orbivisor_types::san::{
+    SanAcceptedNode, SanAcceptedPaths, SanAccess, SanNodeScan, SanScan, SanScanNode, clean_text,
+    merge_luns,
+};
 use orbivisor_types::storage::{
     IscsiTarget, NvmeTarget, PoolBackend, StoragePool, StoragePoolSpec, pool_state_on,
     pool_usable_on,
@@ -333,6 +336,22 @@ async fn scan_node(
     }
 }
 
+/// 고른 노드(id나 이름, 비면 모두) 가운데 위트니스가 아닌 것(이름 순)
+fn storage_nodes(cluster: &Cluster, keys: &[String]) -> Result<Vec<Node>, ApiError> {
+    let mut nodes = if keys.is_empty() {
+        let (_, nodes) = cluster.list::<NodeSpec>()?;
+        nodes
+    } else {
+        keys.iter()
+            .map(|key| crate::resources::lookup::<NodeSpec>(cluster, key))
+            .collect::<Result<_, _>>()?
+    };
+    nodes.retain(|n| !n.spec.witness);
+    nodes.sort_by(|a, b| a.name.cmp(&b.name));
+    nodes.dedup_by_key(|n| n.id);
+    Ok(nodes)
+}
+
 /// 노드들이 배열에 붙어 어떤 LUN을 보는지 훑어본다. LUN마다 크기·담긴 것·보이는 노드를, 노드마다 붙지 못한 까닭과 배열의 허용
 /// 목록에 넣을 이름을 알린다. 붙은 연결은 그대로 둔다(풀을 만들면 이어 쓴다). LUN에는 아무것도 쓰지 않는다. 접속 비밀은 클러스터에
 /// 저장하지 않는다(CHAP은 노드의 iscsiadm 기록에 남는다). 풀이 이미 쓰는 타깃이면 409 `target_in_use`(접속 없이 훑어본다). 루트 `cluster.admin`, 기능 `san-connect`. 한 노드가 실패해도 200이고 그 노드의 `error`에 보인다.
@@ -369,18 +388,7 @@ pub async fn scan(
             ),
         ));
     }
-    let mut nodes = if req.nodes.is_empty() {
-        let (_, nodes) = state.cluster.list::<NodeSpec>()?;
-        nodes
-    } else {
-        req.nodes
-            .iter()
-            .map(|key| crate::resources::lookup::<NodeSpec>(&state.cluster, key))
-            .collect::<Result<_, _>>()?
-    };
-    nodes.retain(|n| !n.spec.witness);
-    nodes.sort_by(|a, b| a.name.cmp(&b.name));
-    nodes.dedup_by_key(|n| n.id);
+    let nodes = storage_nodes(&state.cluster, &req.nodes)?;
     // 노드를 임의의 주소에 붙이는 일이므로 주소를 남긴다(비밀은 아니다).
     audit.detail(match (&req.iscsi, &req.nvme) {
         (Some(t), _) => {
@@ -567,6 +575,103 @@ pub async fn add_lun(
     audit.detail(format!("san add lun {} to {pool}", req.wwid));
     let op = TaskOp::SanVolumeGroupExtend { wwid: req.wwid };
     start_vg_change(&state, &pool, op).await
+}
+
+/// 노드가 풀의 경로를 다시 확인하고 적기를 기다리는 시간
+const ACCEPT_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SanAcceptPathsRequest {
+    /// 받아들일 노드(id나 이름). 비우면 끊긴 경로가 있는 모든 노드
+    #[serde(default)]
+    pub nodes: Vec<String>,
+}
+
+/// 노드 `node`가 풀 `pool`로 가는 끊긴 경로를 받아들이게 한다. 오류는 화면에 그대로 보이는 글이다.
+async fn accept_on(state: &AppState, node: &Node, pool: Uuid) -> Result<u32, String> {
+    if !node.status.online {
+        return Err("the node is offline".into());
+    }
+    if node.id == state.node {
+        let source = state.san.clone();
+        let source = source.ok_or("this node does not use SAN storage")?;
+        return tokio::time::timeout(ACCEPT_TIMEOUT, source.accept_paths(pool))
+            .await
+            .map_err(|_| "timed out".to_string())?;
+    }
+    let members = state.cluster.members();
+    let addr = members
+        .addr(NodeId(node.id))
+        .ok_or("not a cluster member")?;
+    let peers = state.peers.as_ref().ok_or("no node-to-node connection")?;
+    peers
+        .san_accept_paths(NodeId(node.id), addr, pool, ACCEPT_TIMEOUT)
+        .await
+        .map_err(|status| status.message().to_string())
+}
+
+/// FC 풀의 지금 끊긴 경로를 정상으로 받아들인다: 경로 수를 일부러 줄였을 때 `pool_path_down` 경보가 풀린다. 받아들인 경로가 다시
+/// 살아났다가 끊기거나 다른 경로가 끊기면 다시 울린다. 끊긴 경로가 있던 노드마다 받아들인 수나 못 한 까닭을 알린다(한 노드가 실패해도
+/// 200). 루트 `cluster.admin`, 기능 `fc-san`. FC로 붙는 공유 LVM 풀이 아니면 400.
+#[utoipa::path(post, path = "/san/volume-groups/{pool}/accept-paths", tag = "storage-pools",
+    params(("pool" = String, Path, description = "storage pool id or name")),
+    request_body = SanAcceptPathsRequest,
+    responses((status = 200, body = SanAcceptedPaths), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn accept_paths(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(pool): Path<String>,
+    Json(req): Json<SanAcceptPathsRequest>,
+) -> Result<Json<SanAcceptedPaths>, ApiError> {
+    require_feature(&state.cluster, FC_SAN)?;
+    require_host_admin(&state, &principal, "accepting lost FC paths")?;
+    let pool = crate::resources::lookup::<StoragePoolSpec>(&state.cluster, &pool)?;
+    let fc = matches!(
+        pool.spec.backend,
+        PoolBackend::LvmShared {
+            iscsi: None,
+            nvme: None,
+            ..
+        }
+    );
+    if !fc {
+        return Err(ApiError::bad_request(format!(
+            "storage pool {:?} is not a shared volume group on FC",
+            pool.name
+        )));
+    }
+    let mut nodes = storage_nodes(&state.cluster, &req.nodes)?;
+    let missing = |n: &Node| -> Vec<String> {
+        let paths = pool_state_on(&pool, n).into_iter().flat_map(|s| &s.fc);
+        let missing = paths.filter(|p| FcPath::is_missing(p));
+        missing
+            .map(|p| format!("{}>{}", p.port, p.target))
+            .collect()
+    };
+    nodes.retain(|n| !missing(n).is_empty());
+    // 무엇을 정상으로 보기로 했는지 남긴다.
+    let paths = nodes
+        .iter()
+        .map(|n| format!("{} {}", n.name, missing(n).join(" ")));
+    let paths: Vec<String> = paths.collect();
+    audit.detail(format!(
+        "san accept paths {}: {}",
+        pool.name,
+        paths.join("; ")
+    ));
+    let done = nodes.iter().map(|n| accept_on(&state, n, pool.id));
+    let done = futures_util::future::join_all(done).await;
+    let nodes = nodes.iter().zip(done).map(|(n, done)| SanAcceptedNode {
+        id: n.id,
+        name: n.name.clone(),
+        paths: *done.as_ref().unwrap_or(&0),
+        error: done.err(),
+    });
+    Ok(Json(SanAcceptedPaths {
+        nodes: nodes.collect(),
+    }))
 }
 
 fn check_wwid(wwid: &str) -> Result<(), ApiError> {

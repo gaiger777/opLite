@@ -410,6 +410,11 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/san/scan", Root(ClusterAdmin)),
     ("POST", "/san/volume-groups", Root(ClusterAdmin)),
     ("POST", "/san/volume-groups/{pool}/grow", Root(ClusterAdmin)),
+    (
+        "POST",
+        "/san/volume-groups/{pool}/accept-paths",
+        Root(ClusterAdmin),
+    ),
     ("POST", "/san/volume-groups/{pool}/luns", Root(ClusterAdmin)),
     // 풀·네트워크·보안 그룹
     ("GET", "/storage-pools", List),

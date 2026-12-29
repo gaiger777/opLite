@@ -197,6 +197,10 @@ impl orbivisor_peer::SanSource for FakeSan {
     async fn vg_step(&self, _step: SanVgStep) -> Result<Vec<SanLunSize>, String> {
         unreachable!()
     }
+
+    async fn accept_paths(&self, _pool: Uuid) -> Result<u32, String> {
+        Ok(1)
+    }
 }
 
 #[tokio::test]
@@ -320,4 +324,62 @@ async fn a_pool_grows_where_it_is_ready_and_once_at_a_time() {
     let req = json!({ "node": "other", "wwid": "naa.1", "vg": "new" });
     let (_, body) = admin.post("/san/volume-groups", req).await;
     assert_eq!(body["code"], "san_busy", "{body}");
+}
+
+/// 끊긴 FC 경로는 고른 노드에서만 받아들이고, 닿지 못한 노드는 까닭을 알린다.
+#[tokio::test]
+async fn lost_paths_are_accepted_on_the_nodes_that_lost_them() {
+    let san = Arc::new(FakeSan(Default::default()));
+    let env = Env::start_with_state(|s| s.san = Some(san)).await;
+    let admin = env.admin().await;
+    let other = nodes(&env).await;
+    let nvme = json!({ "portals": ["10.0.0.5"], "nqn": "nqn.x:y" });
+    for (name, backend) in [
+        ("fc", json!({ "kind": "lvm-shared", "vg": "san" })),
+        (
+            "tcp",
+            json!({ "kind": "lvm-shared", "vg": "tcp", "nvme": nvme }),
+        ),
+        ("dir", json!({ "kind": "dir", "path": "/srv/d" })),
+    ] {
+        let pool = json!({ "name": name, "spec": { "backend": backend } });
+        let (status, body) = admin.post("/storage-pools", pool).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let accept = |pool: &str| format!("/san/volume-groups/{pool}/accept-paths");
+    for pool in ["tcp", "dir"] {
+        let (status, body) = admin.post(&accept(pool), json!({})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let (status, body) = admin.post(&accept("fc"), json!({})).await;
+    assert_eq!((status, &body), (StatusCode::OK, &json!({ "nodes": [] })));
+    let (_, pool) = admin.get("/storage-pools/fc").await;
+    let state: PoolState = serde_json::from_value(json!({
+        "pool_id": pool["id"], "ready": true,
+        "fc": [{ "port": "a1", "target": "t1", "state": "live" },
+               { "port": "a2", "target": "t2", "state": "down" }]
+    }))
+    .unwrap();
+    for id in [env.node, other] {
+        let mut node = env.cluster.get::<NodeSpec>(id).unwrap().unwrap();
+        node.status.pools.insert("fc".into(), state.clone());
+        let status = &node.status;
+        env.cluster
+            .update_status::<NodeSpec>(id, status)
+            .await
+            .unwrap();
+    }
+    let me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap().name;
+    let (_, body) = admin.post(&accept("fc"), json!({ "nodes": [me] })).await;
+    let mine = json!({ "id": env.node, "name": me, "paths": 1 });
+    assert_eq!(body, json!({ "nodes": [mine] }));
+    let (status, body) = admin.post(&accept("fc"), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = body["nodes"].as_array().unwrap();
+    assert!(rows.contains(&mine), "{body}");
+    let failed = rows.iter().find(|n| n["name"] == "other").unwrap();
+    assert!(
+        failed["error"].is_string() && failed["paths"] == 0,
+        "{body}"
+    );
 }
