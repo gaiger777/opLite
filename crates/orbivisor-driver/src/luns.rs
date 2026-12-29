@@ -4,7 +4,7 @@
 //! 지우지 않는다.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,8 +16,13 @@ use crate::san::{SanHost, failure};
 
 const LSBLK: &str =
     "NAME,KNAME,TYPE,SIZE,RO,RM,ROTA,MODEL,SERIAL,WWN,FSTYPE,PTTYPE,MOUNTPOINTS,PKNAME";
-/// 서명이 없어도 이만큼에 0이 아닌 바이트가 있으면 비어 있지 않다고 본다.
+/// 서명이 없어도 앞의 이만큼에 0이 아닌 바이트가 있으면 비어 있지 않다고 본다.
 const HEAD_BYTES: u64 = 1 << 20;
+/// 그 뒤는 맨 끝까지 고르게 나눈 이만큼의 자리를 [`SAMPLE_BYTES`]씩 읽는다: 큰 LUN을 다 읽으면 몇 시간이 걸린다.
+const SAMPLES: u64 = 256;
+const SAMPLE_BYTES: u64 = 64 << 10;
+/// `vgcreate --shared`가 표지 뒤에 만드는 sanlock 임대 LV(`lvmlock`)는 기본 256 MiB이고, 4K 섹터면 더 크다.
+const LEASE_BYTES: u64 = 1 << 30;
 /// `vgcreate --shared`는 sanlock 임대 자리를 만드느라 오래 걸릴 수 있다.
 const VGCREATE_TIMEOUT: Duration = Duration::from_secs(600);
 /// 켠 multipathd가 경로를 묶기를 이만큼 기다린다.
@@ -151,13 +156,21 @@ fn san_target(root: &Path, name: &str) -> Option<String> {
     read_trim(&sessions.join(session).join("targetname"))
 }
 
-/// 장치의 맨 앞이 모두 0인지
-fn head_is_zero(path: &Path) -> std::io::Result<bool> {
-    let mut head = Vec::new();
-    std::fs::File::open(path)?
-        .take(HEAD_BYTES)
-        .read_to_end(&mut head)?;
-    Ok(head.iter().all(|b| *b == 0))
+/// 장치의 맨 앞과 고르게 나눈 자리가 모두 0인지. 16 MiB까지는 빠짐없이 읽는다.
+fn looks_empty(path: &Path) -> std::io::Result<bool> {
+    let mut file = std::fs::File::open(path)?;
+    let last = file.seek(SeekFrom::End(0))?.saturating_sub(SAMPLE_BYTES);
+    let samples = (0..SAMPLES).map(|i| (last - last / SAMPLES * i, SAMPLE_BYTES));
+    let mut data = Vec::new();
+    for (at, length) in std::iter::once((0, HEAD_BYTES)).chain(samples) {
+        data.clear();
+        file.seek(SeekFrom::Start(at))?;
+        (&file).take(length).read_to_end(&mut data)?;
+        if data.iter().any(|b| *b != 0) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 impl SanHost {
@@ -247,7 +260,7 @@ impl SanHost {
             });
         }
         let path = self.path(device);
-        let zero = tokio::task::spawn_blocking(move || head_is_zero(&path));
+        let zero = tokio::task::spawn_blocking(move || looks_empty(&path));
         match tokio::time::timeout(short, zero).await {
             Ok(Ok(Ok(true))) => Ok(LunContent::Empty),
             Ok(Ok(Ok(false))) => Ok(LunContent::Other {
@@ -385,18 +398,26 @@ impl SanHost {
         let found = self.empty_lun(wwid, wait).await?;
         // `--yes`를 주지 않는다: 그 사이 다른 호스트가 쓴 서명을 보면 vgcreate가 묻고, 입력이 없어 그만둔다.
         let args = ["--shared", "--lock-type", "sanlock", vg, &found.device];
-        self.claim("vgcreate", &args, &found.device).await
+        let wrote = HEAD_BYTES + LEASE_BYTES;
+        self.claim("vgcreate", &args, &found.device, wrote).await
     }
 
-    /// 비었다고 확인한 `device`를 볼륨 그룹에 넣는 LVM 명령. LVM은 장치에 표지부터 쓰므로 실패하면 그것을 지우고 앞부분을 비어 있던 대로
-    /// 되돌린다: 남으면 다시 할 때 비어 있지 않다고 거절한다. 볼륨 그룹에 든 장치와 LVM의 것이 아닌 장치는 `pvremove`가 거절한다.
-    async fn claim(&self, program: &str, args: &[&str], device: &str) -> Result<(), String> {
+    /// 비었다고 확인한 `device`를 볼륨 그룹에 넣는 LVM 명령. LVM은 장치에 표지부터 쓰므로 실패하면 그것을 지우고, 명령이 쓰는 자리인 앞의
+    /// `wrote`만큼을 비어 있던 대로 되돌린다: 남으면 다시 할 때 비어 있지 않다고 거절한다. 볼륨 그룹에 든 장치와 LVM의 것이 아닌 장치는
+    /// `pvremove`가 거절한다.
+    async fn claim(
+        &self,
+        program: &str,
+        args: &[&str],
+        device: &str,
+        wrote: u64,
+    ) -> Result<(), String> {
         let done = self.change(program, args, VGCREATE_TIMEOUT).await;
         let short = Duration::from_secs(60);
         if done.is_err() && self.change("pvremove", &[device], short).await.is_ok() {
-            let length = HEAD_BYTES.to_string();
+            let length = wrote.to_string();
             let args = ["--zeroout", "--length", &length, device];
-            if let Err(error) = self.change("blkdiscard", &args, short).await {
+            if let Err(error) = self.change("blkdiscard", &args, VGCREATE_TIMEOUT).await {
                 tracing::warn!(%device, %error, "cannot clear the LVM label of a failed command");
             }
         }
@@ -585,7 +606,8 @@ impl SanHost {
             ));
         }
         // vgcreate처럼 `--yes`를 주지 않는다.
-        self.claim("vgextend", &[vg, &found.device], &found.device)
+        let args = [vg, &*found.device];
+        self.claim("vgextend", &args, &found.device, HEAD_BYTES)
             .await
     }
 
@@ -775,6 +797,19 @@ mod tests {
         std::fs::write(h.dir.path().join("dev/sdd"), "raw data").unwrap();
         let error = h.san.create_vg("naa.bb", "san").await.unwrap_err();
         assert!(error.contains("without a known signature"), "{error}");
+        // 앞이 비어 있는 자료: 작은 LUN은 모두 읽고, 큰 LUN은 고르게 나눈 자리와 맨 끝을 읽는다.
+        const MIB: usize = 1 << 20;
+        for (size, at, len) in [
+            (2 * MIB, MIB, 1),
+            (1024 * MIB, 700 * MIB, 8 * MIB),
+            (1024 * MIB, 1024 * MIB - 1, 1),
+        ] {
+            let lun = std::fs::File::create(h.dir.path().join("dev/sdd")).unwrap();
+            lun.set_len(size as u64).unwrap();
+            std::os::unix::fs::FileExt::write_all_at(&lun, &vec![1; len], at as u64).unwrap();
+            let error = h.san.create_vg("naa.bb", "san").await.unwrap_err();
+            assert!(error.contains("without a known signature"), "{error}");
+        }
         // 읽지 못함
         std::fs::remove_file(h.dir.path().join("dev/sdd")).unwrap();
         let error = h.san.create_vg("naa.bb", "san").await.unwrap_err();
@@ -1111,6 +1146,11 @@ mod tests {
         assert!(error.contains("held by other host"), "{error}");
         let cleared = ["blkdiscard --zeroout --length 1048576 /dev/sdd"];
         assert_eq!(ran(&h, "blkdiscard"), cleared);
+        // 만들기는 표지 뒤에 sanlock 임대도 쓴다.
+        h.runner.reply("vgcreate", CmdOutput::fail(5, why));
+        assert!(h.san.create_vg("naa.bb", "new").await.is_err());
+        let cleared = "blkdiscard --zeroout --length 1074790400 /dev/sdd";
+        assert_eq!(ran(&h, "blkdiscard").last().unwrap(), cleared);
     }
 
     /// 묶이지 않은 LUN이 있으면 까닭을 바로 알리고, 다른 LUN도 늘리지 않는다.
