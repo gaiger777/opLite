@@ -247,6 +247,7 @@ fn alert_symptom(condition: &str) -> Option<Symptom> {
         "pool_usage"
         | "pool_lock_host_conflict"
         | "pool_path_down"
+        | "node_fc_port_down"
         | "hw_disk_failing"
         | "hw_raid_degraded" => Symptom::StorageProblem,
         "node_link_down" | "bond_degraded" | "dhcp_failing" => Symptom::NetworkProblem,

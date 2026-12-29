@@ -11732,6 +11732,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "usb_disconnected";
+        } | {
+            /** @enum {string} */
+            kind: "node_fc_port_down";
         };
         /**
          * @description 비교
@@ -17393,6 +17396,8 @@ export interface components {
         };
         /** @description FC HBA 포트 하나(계획 189) */
         FcPort: {
+            /** @description 링크가 있던 적이 있다. 케이블을 꽂은 적 없는 포트는 경보 `node_fc_port_down`이 울리지 않는다. */
+            seen_online?: boolean;
             /** @description 커널이 알린 링크 속도(`32 Gbit`). 링크가 없으면 없다. */
             speed?: string;
             state: components["schemas"]["FcPortState"];

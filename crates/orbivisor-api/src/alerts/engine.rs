@@ -1176,6 +1176,13 @@ impl Engine {
                     ),
                     None => continue,
                 },
+                // 링크가 있던 FC 포트가 끊긴 노드(계획 189): 노드 상태 `san.fc`
+                AlertCondition::NodeFcPortDown => self.subject_rule(
+                    now,
+                    &rule,
+                    fc_port_findings(&rule.spec, nodes),
+                    "The node left the cluster or no longer has an FC port.",
+                ),
                 // 높음 이상 권고에 걸린 노드(계획 143-5b): 가져온 권고 파일과 노드 상태 `components`. 읽지 못하면 그대로 둔다.
                 AlertCondition::SecurityAdvisory => {
                     match advisory_findings(self.cluster(), &rule.spec, nodes) {
@@ -1561,7 +1568,7 @@ impl Engine {
         };
         use orbivisor_types::node::{
             ALERT_SAFETY, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, CA_LOCK,
-            CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, EVPN_ZONE, EXEC_WATCH, GPU, HA_FLAP,
+            CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, EVPN_ZONE, EXEC_WATCH, FC_SAN, GPU, HA_FLAP,
             HARDWARE_HEALTH, HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT,
             PORT_MIRROR, ROUTER_BGP, RULE_BUILDER, SAN_CONNECT, SDN_BUILTIN, SEALED_SECRETS,
             SECURITY_ADVISORIES, USB_REDIRECT, VM_FT, WIRE_ENCRYPTION, all_have,
@@ -1599,6 +1606,7 @@ impl Engine {
         let audit_hardening = all_have(nodes, AUDIT_HARDENING);
         let vm_ft = all_have(nodes, VM_FT);
         let usb = all_have(nodes, USB_REDIRECT);
+        let fc = all_have(nodes, FC_SAN);
         let reclaim = all_have(nodes, orbivisor_types::node::MEMORY_RECLAIM);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
@@ -1626,6 +1634,7 @@ impl Engine {
                 && (advisories || !spec.condition.is_security_advisory())
                 && (audit_hardening || !spec.condition.is_audit_hardening())
                 && (usb || !spec.condition.is_usb())
+                && (fc || !spec.condition.is_fc())
                 && (reclaim || !spec.condition.is_memory_reclaim())
                 && (vm_ft || !spec.condition.is_ft())
         };
@@ -3704,6 +3713,41 @@ pub(super) fn audit_retention_findings(
                 component: None,
             };
             (subject, short.is_some(), detail)
+        })
+        .collect()
+}
+
+/// FC 포트가 있는 노드마다, 링크가 있던 포트가 끊겼는지(계획 189). 유지 보수 중인 노드는 울리지 않는다.
+pub(super) fn fc_port_findings(
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Vec<(AlertSubject, bool, Option<String>)> {
+    nodes
+        .iter()
+        .filter(|n| spec.applies_to_node(&n.name))
+        .filter_map(|n| Some((n, n.status.san.as_ref().filter(|s| !s.fc.is_empty())?)))
+        .map(|(n, san)| {
+            let lost: Vec<&str> = san
+                .fc
+                .iter()
+                .filter(|p| !n.spec.maintenance && p.is_lost())
+                .map(|p| p.wwpn.as_str())
+                .collect();
+            let detail = (!lost.is_empty()).then(|| {
+                format!(
+                    "FC port {} has no link. Check the cable, the SFP module and the switch port.",
+                    lost.join(", ")
+                )
+            });
+            let subject = AlertSubject {
+                kind: SubjectKind::Node,
+                id: n.id,
+                name: n.name.clone(),
+                node: None,
+                port: None,
+                component: None,
+            };
+            (subject, !lost.is_empty(), detail)
         })
         .collect()
 }

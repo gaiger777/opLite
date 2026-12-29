@@ -138,6 +138,14 @@ impl SanHost {
         ports.ok_or_else(|| crate::fc::NO_ANSWER.into())
     }
 
+    /// FC 포트의 상태와 누적 오류(지표). 제때 읽지 못하면 비었다.
+    pub async fn fc_counters(&self) -> Vec<crate::fc::FcCounters> {
+        let root = self.root.clone();
+        let read = crate::fc::bounded(move || crate::fc::fc_counters(&root));
+        let ports = tokio::time::timeout(Duration::from_secs(3), read).await;
+        ports.ok().flatten().unwrap_or_default()
+    }
+
     /// 볼륨 그룹의 장치 `devices`로 가는 FC 경로. 제때 읽지 못하면 앞에 본 `before` 그대로다.
     pub async fn fc_paths(&self, devices: Vec<String>, before: Vec<FcPath>) -> Vec<FcPath> {
         let (root, known) = (self.root.clone(), before.clone());

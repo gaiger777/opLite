@@ -192,6 +192,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_usb() {
         require_feature(&state.cluster, orbivisor_types::node::USB_REDIRECT)?;
     }
+    // FC 포트 조건(계획 189)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_fc() {
+        require_feature(&state.cluster, orbivisor_types::node::FC_SAN)?;
+    }
     // 메모리 회수 지표(계획 188)도 옛 노드가 풀지 못한다.
     if spec.condition.is_memory_reclaim() {
         require_feature(&state.cluster, orbivisor_types::node::MEMORY_RECLAIM)?;

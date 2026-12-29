@@ -1924,6 +1924,17 @@ pub struct FcPort {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub truncated: bool,
+    /// 링크가 있던 적이 있다. 케이블을 꽂은 적 없는 포트는 경보 `node_fc_port_down`이 울리지 않는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub seen_online: bool,
+}
+
+impl FcPort {
+    /// 켜져 있던 링크가 끊겼는지
+    pub fn is_lost(&self) -> bool {
+        self.seen_online && matches!(self.state, FcPortState::Linkdown | FcPortState::Offline)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

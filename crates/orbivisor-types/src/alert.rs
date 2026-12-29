@@ -672,6 +672,8 @@ pub enum AlertCondition {
     /// 켜진 VM의 USB 장치가 이어지지 않음(계획 187 — 기능 `usb-redirect`, 리더가 VM 상태 `usb`로 평가, 대상 VM). 값 글은 장치와
     /// 까닭
     UsbDisconnected,
+    /// 링크가 있던 FC HBA 포트가 끊김(계획 189 — 기능 `fc-san`, 리더가 노드 상태 `san.fc`로 평가, 대상 노드). 값 글은 끊긴 포트들
+    NodeFcPortDown,
 }
 
 /// 자동 교체 계열 끝을 미리 알리는 기간(초, `remote_token_expiring`)
@@ -968,6 +970,7 @@ impl AlertCondition {
             Self::AuditWriteFailed => "audit_write_failed",
             Self::AuditRetentionShort => "audit_retention_short",
             Self::UsbDisconnected => "usb_disconnected",
+            Self::NodeFcPortDown => "node_fc_port_down",
             Self::FtUnprotected => "ft_unprotected",
             Self::FtFailover => "ft_failover",
             Self::FtSeedFailed => "ft_seed_failed",
@@ -1393,6 +1396,14 @@ impl AlertCondition {
         matches!(self, Self::UsbDisconnected)
     }
 
+    /// 계획 189 조건(기능 `fc-san`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_fc(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self).iter().any(|(_, t)| t.condition.is_fc());
+        }
+        matches!(self, Self::NodeFcPortDown)
+    }
+
     /// 계획 143-5b 조건(기능 `security-advisories`)인지. 트리면 잎 가운데 하나라도
     pub fn is_security_advisory(&self) -> bool {
         if self.is_tree() {
@@ -1470,7 +1481,8 @@ impl AlertCondition {
             | Self::FtUnprotected
             | Self::FtFailover
             | Self::FtSeedFailed
-            | Self::UsbDisconnected => Evaluator::Leader,
+            | Self::UsbDisconnected
+            | Self::NodeFcPortDown => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1537,7 +1549,8 @@ impl AlertCondition {
             | Self::AuditChainBroken
             | Self::SecurityAdvisory
             | Self::AuditWriteFailed
-            | Self::AuditRetentionShort => SubjectKind::Node,
+            | Self::AuditRetentionShort
+            | Self::NodeFcPortDown => SubjectKind::Node,
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
             Self::RecoveryCheckFailed => SubjectKind::RecoveryCheck,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
@@ -3366,6 +3379,11 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-usb-disconnected",
             rule(AlertCondition::UsbDisconnected, Severity::Warning, 300),
         ),
+        // 계획 189: 링크가 있던 FC 포트가 1분 내내 끊김(기능 `fc-san`). 남은 경로로 계속 도는지는 `pool_path_down`이 본다.
+        (
+            "default-node-fc-port-down",
+            rule(AlertCondition::NodeFcPortDown, Severity::Warning, 60),
+        ),
         // 계획 188: 되찾은 메모리를 5분 내내 되읽는 VM(기능 `memory-reclaim`). 보장 메모리를 올리거나 옮길 때다.
         (
             "default-vm-memory-refault",
@@ -3438,6 +3456,22 @@ mod tests {
                 .any(|(n, s)| *n == "default-audit-write-failed"
                     && (s.condition.clone(), s.severity) == (c.clone(), Severity::Critical))
         );
+    }
+
+    /// 계획 189: FC 포트 조건은 리더가 노드마다 보고 기능 `fc-san`이다. 기본 규칙은 warning, 1분.
+    #[test]
+    fn fc_port_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "node_fc_port_down" })).unwrap();
+        assert_eq!(c.kind(), "node_fc_port_down");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_fc() && !c.is_usb() && !c.is_event());
+        let (_, spec) = default_safety_rules()
+            .into_iter()
+            .find(|(n, _)| *n == "default-node-fc-port-down")
+            .unwrap();
+        assert_eq!((spec.severity, spec.for_secs), (Severity::Warning, 60));
     }
 
     /// 계획 188: 되읽기 지표는 기능 `memory-reclaim`이다.
@@ -3993,7 +4027,7 @@ mod tests {
             }
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 55);
+        assert_eq!(rules.len(), 56);
         assert_eq!(
             rules
                 .iter()
@@ -4026,6 +4060,7 @@ mod tests {
             || s.condition.is_audit_hardening()
             || s.condition.is_ft()
             || s.condition.is_usb()
+            || s.condition.is_fc()
             || s.condition.is_memory_reclaim()
             || *n == "default-node-memory-low"
             || PLAN79_DEFAULT_RULES.contains(n)

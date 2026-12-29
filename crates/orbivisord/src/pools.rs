@@ -24,8 +24,8 @@ use orbivisor_driver::nvme::NvmeFs;
 use orbivisor_driver::san::SanHost;
 use orbivisor_driver::{Capacity, LvInfo, RbdSpace, VgInfo, ZfsDataset};
 use orbivisor_types::node::{
-    FC_SAN, FcPath, FcPort, IscsiState, Node, NodeSpec, NodeStatus, NvmeState, PoolImportFile,
-    PoolState, SanNodeState, SanPathState, SharedVgState,
+    FC_SAN, FcPath, FcPort, FcPortState, IscsiState, Node, NodeSpec, NodeStatus, NvmeState,
+    PoolImportFile, PoolState, SanNodeState, SanPathState, SharedVgState,
 };
 use orbivisor_types::resource::Kind;
 use orbivisor_types::san::{SanAccess, SanLunSize, SanNodeScan, SanVgStep};
@@ -1618,11 +1618,19 @@ impl Pools {
             } else {
                 Err(())
             };
-            state.fc = read.unwrap_or_else(|()| {
-                let me = self.cluster.get::<NodeSpec>(self.node).ok().flatten();
-                let before = me.and_then(|n| n.status.san);
-                before.map(|s| s.fc).unwrap_or_default()
-            });
+            let me = self.cluster.get::<NodeSpec>(self.node).ok().flatten();
+            let before = me.and_then(|n| n.status.san);
+            let before = before.map(|s| s.fc).unwrap_or_default();
+            state.fc = match read {
+                Ok(mut ports) => {
+                    for port in &mut ports {
+                        port.seen_online = port.state == FcPortState::Online
+                            || before.iter().any(|b| b.wwpn == port.wwpn && b.seen_online);
+                    }
+                    ports
+                }
+                Err(()) => before,
+            };
         }
         self.san = Some((Instant::now(), state.clone()));
         state
@@ -3840,10 +3848,15 @@ mod tests {
         let port = FcPort {
             wwpn: "50:01:43:80:00:00:00:0a".into(),
             wwnn: "20:00:00:25:b5:00:00:01".into(),
-            state: orbivisor_types::node::FcPortState::Online,
+            state: FcPortState::Online,
             speed: Some("32 Gbit".into()),
             targets: Vec::new(),
             truncated: false,
+            seen_online: false,
+        };
+        let seen = FcPort {
+            seen_online: true,
+            ..port.clone()
         };
         s.fake.san.lock().unwrap().fc = vec![port.clone()];
         let status = |s: &Setup| {
@@ -3856,8 +3869,8 @@ mod tests {
         // 다시 모르는 노드가 생겨도 적은 것을 지우지 않는다.
         for (features, want) in [
             (vec![], vec![]),
-            (vec![FC_SAN.to_string()], vec![port.clone()]),
-            (vec![], vec![port]),
+            (vec![FC_SAN.to_string()], vec![seen.clone()]),
+            (vec![], vec![seen]),
         ] {
             let known = NodeStatus {
                 features,
@@ -3871,6 +3884,35 @@ mod tests {
             s.pools.tick().await.unwrap();
             assert_eq!(status(&s).san.unwrap().fc, want);
         }
+        // 다시 아는 노드만 남았다.
+        let known = NodeStatus {
+            features: vec![FC_SAN.to_string()],
+            ..Default::default()
+        };
+        s.cluster
+            .update_status::<NodeSpec>(old.id, &known)
+            .await
+            .unwrap();
+        // 다시 시작한 뒤에 끊겨도 켜진 적 있음을 잊지 않는다. 처음부터 끊긴 포트는 아니다.
+        let cut = FcPort {
+            state: FcPortState::Linkdown,
+            ..port.clone()
+        };
+        let idle = FcPort {
+            wwpn: "50:01:43:80:00:00:00:0b".into(),
+            ..cut.clone()
+        };
+        s.fake.san.lock().unwrap().fc = vec![cut, idle];
+        s.pools.san = None;
+        s.pools.tick().await.unwrap();
+        let lost: Vec<bool> = status(&s)
+            .san
+            .unwrap()
+            .fc
+            .iter()
+            .map(FcPort::is_lost)
+            .collect();
+        assert_eq!(lost, [true, false]);
         s.cluster.shutdown().await.unwrap();
     }
 

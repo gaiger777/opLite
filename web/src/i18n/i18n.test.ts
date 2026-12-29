@@ -282,6 +282,7 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   router_bgp_down: true,
   evpn_down: true,
   usb_disconnected: true,
+  node_fc_port_down: true,
   node_link_down: true,
   node_lockdown_overridden: true,
   node_metric: true,

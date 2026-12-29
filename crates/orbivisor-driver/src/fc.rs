@@ -137,10 +137,47 @@ fn all_ports(root: &Path) -> Vec<FcPort> {
                 }),
                 targets,
                 truncated: false,
+                seen_online: false,
             })
         })
         .collect();
     ports.sort_by(|a, b| a.wwpn.cmp(&b.wwpn));
+    ports
+}
+
+/// FC 포트 하나의 누적 오류(드라이버를 올린 뒤부터). 드라이버가 세지 않는 값은 없다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FcCounters {
+    pub wwpn: String,
+    pub online: bool,
+    pub link_failures: Option<u64>,
+    pub crc_errors: Option<u64>,
+    pub signal_losses: Option<u64>,
+}
+
+/// 이 노드 FC 포트의 상태와 누적 오류(WWPN 순)
+pub fn fc_counters(root: &Path) -> Vec<FcCounters> {
+    let mut ports: Vec<FcCounters> = hosts(root)
+        .iter()
+        .filter_map(|host| {
+            let dir = root.join("sys/class/fc_host").join(host);
+            let count = |name: &str| {
+                let text = read(&dir.join("statistics").join(name))?;
+                let value = u64::from_str_radix(text.strip_prefix("0x")?, 16).ok()?;
+                // 커널은 드라이버가 세지 않는 값을 -1로 낸다.
+                (value != u64::MAX).then_some(value)
+            };
+            Some(FcCounters {
+                wwpn: wwn(&read(&dir.join("port_name"))?)?,
+                online: read(&dir.join("port_state"))? == "Online",
+                link_failures: count("link_failure_count"),
+                crc_errors: count("invalid_crc_count"),
+                signal_losses: count("loss_of_signal_count"),
+            })
+        })
+        .collect();
+    ports.sort_by(|a, b| a.wwpn.cmp(&b.wwpn));
+    ports.truncate(MAX_FC_PORTS);
     ports
 }
 
@@ -595,6 +632,28 @@ mod tests {
             .iter()
             .map(|p| (&p.port[21..], &p.target[21..], p.state))
             .collect()
+    }
+
+    #[test]
+    fn counters_the_driver_does_not_keep_are_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(fc_counters(root), []);
+        host(root, 1, "0x500143800000000a", "Linkdown", "unknown");
+        let at = "sys/class/fc_host/host1/statistics";
+        write(root, &format!("{at}/link_failure_count"), "0x1f\n");
+        let unknown = "0xffffffffffffffff\n";
+        write(root, &format!("{at}/invalid_crc_count"), unknown);
+        assert_eq!(
+            fc_counters(root),
+            [FcCounters {
+                wwpn: "50:01:43:80:00:00:00:0a".into(),
+                online: false,
+                link_failures: Some(31),
+                crc_errors: None,
+                signal_losses: None,
+            }]
+        );
     }
 
     #[test]

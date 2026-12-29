@@ -1,4 +1,4 @@
-//! `orbivisorctl san`(계획 181): 노드의 잠금 준비, 배열 훑어보기, 공유 볼륨 그룹 만들기. 풀 명령과 함께 쓰는 NVMe/TCP 인자도 여기 있다.
+//! `orbivisorctl san`(계획 181·189): 노드의 잠금 준비, FC 포트 보기, 배열 훑어보기, 공유 볼륨 그룹 만들기와 늘리기. 풀 명령과 함께 쓰는 NVMe/TCP 인자도 여기 있다.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -8,8 +8,8 @@ use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 
 use crate::ceph::{started, wait};
-use crate::cli::{ChapArgs, chap_body, read_password};
-use crate::client::Client;
+use crate::cli::{ChapArgs, chap_body, items, read_password};
+use crate::client::{Client, seg};
 use crate::output::{bytes, cell, json as print_json, table};
 
 #[derive(Subcommand)]
@@ -38,6 +38,29 @@ pub(crate) enum SanCmd {
         /// 생성할 노드(잠금이 준비되고 LUN이 인식되어야 한다)
         #[arg(long)]
         node: String,
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// 노드의 FC HBA 포트를 표시한다. 스위치의 조닝과 배열의 호스트에는 이 WWPN을 등록한다.
+    Ports {
+        /// 표시할 노드(여러 번). 생략하면 모든 노드
+        #[arg(long = "node")]
+        nodes: Vec<String>,
+    },
+    /// 배열에서 LUN을 확장한 만큼 공유 LVM 풀의 용량을 늘린다. VM은 계속 실행된다. 축소는 지원하지 않는다.
+    Grow {
+        /// 풀 이름
+        pool: String,
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// 빈 LUN을 공유 LVM 풀에 추가한다. 비어 있지 않은 LUN은 거부한다(삭제하지 않는다). 추가한 LUN은 제거할 수 없다.
+    AddLun {
+        /// 풀 이름
+        pool: String,
+        /// `san scan`이 보고한 LUN의 WWID
+        #[arg(long, value_name = "WWID")]
+        lun: String,
         #[arg(long)]
         no_wait: bool,
     },
@@ -151,15 +174,49 @@ fn content(lun: &Value) -> String {
     let c = &lun["content"];
     match c["kind"].as_str() {
         Some("empty") => "empty".into(),
+        Some("shared_vg") if lun["growable_bytes"].as_u64().is_some_and(|n| n > 0) => format!(
+            "shared volume group {} (can grow by {})",
+            cell(&c["name"]),
+            bytes(&lun["growable_bytes"])
+        ),
         Some("shared_vg") => format!("shared volume group {}", cell(&c["name"])),
         _ => cell(&c["what"]),
     }
 }
 
+fn list(v: &Value) -> &[Value] {
+    v.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn write_ports(out: &mut dyn Write, nodes: &[Value]) -> anyhow::Result<()> {
+    let mut rows = Vec::new();
+    for node in nodes {
+        for port in list(&node["status"]["san"]["fc"]) {
+            let targets = list(&port["targets"]);
+            let online = targets.iter().filter(|t| t["state"] == "online").count();
+            // 노드는 포트마다 대상을 정한 수까지만 알린다.
+            let more = if port["truncated"] == true { "+" } else { "" };
+            rows.push(vec![
+                cell(&node["name"]),
+                cell(&port["wwpn"]),
+                cell(&port["state"]),
+                cell(&port["speed"]),
+                format!("{online}/{}{more}", targets.len()),
+            ]);
+        }
+    }
+    if rows.is_empty() {
+        writeln!(out, "no node reports an FC port")?;
+        return Ok(());
+    }
+    let head = ["NODE", "WWPN", "STATE", "SPEED", "TARGETS"];
+    table(out, &head, &rows)?;
+    Ok(())
+}
+
 fn write_scan(out: &mut dyn Write, scan: &Value) -> anyhow::Result<()> {
-    let list = |key: &str| scan[key].as_array().cloned().unwrap_or_default();
-    let nodes = list("nodes");
-    let luns: Vec<Vec<String>> = list("luns")
+    let nodes = list(&scan["nodes"]);
+    let luns: Vec<Vec<String>> = list(&scan["luns"])
         .iter()
         .map(|l| {
             let seen = l["nodes"].as_array().map_or(0, Vec::len);
@@ -190,11 +247,17 @@ fn write_scan(out: &mut dyn Write, scan: &Value) -> anyhow::Result<()> {
                 cell(&n["name"]),
                 if n["locking"] == true { "yes" } else { "no" }.into(),
                 cell(&n["initiator"]),
+                list(&n["fc"])
+                    .iter()
+                    .map(|p| cell(&p["wwpn"]))
+                    .collect::<Vec<_>>()
+                    .join(","),
                 cell(&n["error"]),
             ]
         })
         .collect();
-    table(out, &["NODE", "PREPARED", "INITIATOR", "ERROR"], &rows)?;
+    let head = ["NODE", "PREPARED", "INITIATOR", "WWPN", "ERROR"];
+    table(out, &head, &rows)?;
     Ok(())
 }
 
@@ -279,6 +342,44 @@ pub(crate) async fn san(
                 "volume group {vg} created; make a pool on it with `orbivisorctl pool create NAME --lvm-shared {vg}` and the same connection options"
             )?;
         }
+        SanCmd::Ports { nodes: wanted } => {
+            let nodes = if wanted.is_empty() {
+                items(&client.get("/nodes").await?)
+            } else {
+                let mut nodes = Vec::new();
+                for node in &wanted {
+                    nodes.push(client.get(&format!("/nodes/{}", seg(node))).await?);
+                }
+                nodes
+            };
+            if json_out {
+                let ports: Vec<Value> = nodes
+                    .iter()
+                    .map(|n| json!({ "node": n["name"], "ports": list(&n["status"]["san"]["fc"]) }))
+                    .collect();
+                print_json(out, &json!(ports))?;
+            } else {
+                write_ports(out, &nodes)?;
+            }
+        }
+        SanCmd::Grow { pool, no_wait } => {
+            let path = format!("/san/volume-groups/{}/grow", seg(&pool));
+            let task = client.post(&path, &json!({})).await?;
+            if no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &pool, err).await?;
+            writeln!(out, "pool {pool} now uses the full size of its LUNs")?;
+        }
+        SanCmd::AddLun { pool, lun, no_wait } => {
+            let path = format!("/san/volume-groups/{}/luns", seg(&pool));
+            let task = client.post(&path, &json!({ "wwid": lun })).await?;
+            if no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &pool, err).await?;
+            writeln!(out, "LUN {lun} added to pool {pool}")?;
+        }
     }
     Ok(())
 }
@@ -357,11 +458,15 @@ mod tests {
                   "product": "Linux", "content": { "kind": "empty" } },
                 { "wwid": "uuid.2", "size_bytes": 1073741824, "paths": 1, "nodes": ["a"],
                   "content": { "kind": "shared_vg", "name": "san", "uuid": "u" } },
+                { "wwid": "uuid.4", "size_bytes": 2147483648u64, "paths": 1, "nodes": ["a"],
+                  "growable_bytes": 1073741824,
+                  "content": { "kind": "shared_vg", "name": "big", "uuid": "v" } },
                 { "wwid": "uuid.3", "size_bytes": 1073741824, "paths": 1, "nodes": ["a"],
                   "content": { "kind": "other", "what": "xfs" } }
             ],
             "nodes": [
-                { "id": "a", "name": "n1", "locking": true, "initiator": "nqn.h1" },
+                { "id": "a", "name": "n1", "locking": true, "initiator": "nqn.h1",
+                  "fc": [{ "wwpn": "50:01" }, { "wwpn": "50:02" }] },
                 { "id": "b", "name": "n2", "locking": false, "error": "refused" }
             ]
         });
@@ -378,10 +483,31 @@ mod tests {
             "{text}"
         );
         assert!(line("uuid.3").ends_with("xfs"), "{text}");
+        assert!(line("uuid.4").contains("big (can grow by "), "{text}");
         assert!(line("n1").contains("nqn.h1"), "{text}");
+        assert!(line("n1").contains("50:01,50:02"), "{text}");
         assert!(
             line("n2").contains("no") && line("n2").ends_with("refused"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn ports_are_listed_per_node() {
+        let text = |nodes: Value| {
+            let mut out = Vec::new();
+            write_ports(&mut out, nodes.as_array().unwrap()).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        assert!(text(json!([{ "name": "n1", "status": {} }])).contains("no node reports"));
+        let port = json!({ "wwpn": "50:01", "state": "online", "speed": "32 Gbit", "truncated": true,
+            "targets": [{ "wwpn": "50:06", "state": "online" }, { "wwpn": "50:07", "state": "lost" }] });
+        let shown = text(json!([{ "name": "n1", "status": { "san": { "fc": [port] } } }]));
+        let line = shown.lines().last().unwrap();
+        assert!(line.starts_with("n1") && line.ends_with("1/2+"), "{shown}");
+        assert!(
+            line.contains("50:01") && line.contains("32 Gbit"),
+            "{shown}"
         );
     }
 }

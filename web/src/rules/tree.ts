@@ -486,6 +486,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "bond_degraded":
     case "node_joined":
     case "node_unstable":
+    case "node_fc_port_down":
     case "hw_psu_redundancy_lost":
     case "hw_psu_failed":
     case "hw_fan_failed":

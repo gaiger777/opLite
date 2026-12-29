@@ -1914,6 +1914,7 @@ Severity: warning
 | `default-gpu-pool-exhausted` | `gpu_pool_exhausted`(풀 프로필 자리 0이고 기다리는 VM이 있음) | warning | 0 |
 | `default-dhcp-failing` | `dhcp_failing`(노드 내장 DHCP가 VM tap에 붙지 못함 — [내장 DHCP](network.md#내장-dhcp), 서브넷이 있는 브리지·VXLAN 네트워크가 없으면 울리지 않음) | warning | 300초 |
 | `default-usb-disconnected` | `usb_disconnected`(켜진 VM의 [USB 장치](vms.md#usb-장치)가 이어지지 않음 — USB 장치를 쓰는 VM이 없으면 울리지 않음) | warning | 300초 |
+| `default-node-fc-port-down` | `node_fc_port_down`(링크가 있던 FC 포트가 끊긴 노드 — [저장소](storage.md), 꽂은 적 없는 포트와 유지 보수 중인 노드는 울리지 않음) | warning | 60초 |
 | `default-vm-memory-refault` | `vm_metric`(`mem_refault` > 10 MiB/초 — [되찾은 메모리](capacity.md#메모리-회수)를 VM이 계속 다시 읽음) | warning | 300초 |
 | `default-node-memory-low` | `node_metric`(`mem_percent` > 93 — 메모리 회수로도 여유가 모자람) | critical | 60초 |
 
@@ -2148,6 +2149,9 @@ orbivisorctl prometheus disable
   `orbivisor_node_is_raft_leader`만 내보낸다.
 - **GPU(계획 94).** GPU가 있는 노드는 `orbivisor_gpu_*`(레이블 `gpu` = PCI 주소)·`orbivisor_vm_gpu_*`를, 리더는 `orbivisor_gpu_pool_*`를 더 낸다.
   `orbivisor_gpu_ecc_errors_total`·`orbivisor_gpu_xid_errors_total`은 gauge가 아니라 counter다. DCGM 필드 대응표는 [GPU](gpu.md#prometheus와-dcgm).
+- **FC 포트(계획 189).** FC HBA가 있는 노드는 포트마다(레이블 `node`·`wwpn`) `orbivisor_node_fc_port_up`(gauge, 1이면 링크가 있음)과 counter
+  `orbivisor_node_fc_link_failures_total`·`orbivisor_node_fc_crc_errors_total`·`orbivisor_node_fc_signal_losses_total`을 더 낸다. CRC 오류나 신호 없음이
+  늘면 케이블·SFP를 먼저 본다. 드라이버가 세지 않는 값은 줄이 없다.
 
 **Prometheus 설정 예.** viewer 사용자의 토큰과 클러스터 CA를 Prometheus 서버에 둔다(웹 설정의 "Prometheus" 칸에도 이 노드의
 주소로 채운 예와 복사 단추가 있다):

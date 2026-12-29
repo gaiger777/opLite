@@ -4,7 +4,7 @@
 //!
 //! 인증은 지금의 API 토큰이나 세션이고 Node와 Vm 읽기 권한이 있어야 한다(viewer 토큰이면 된다). 설정
 //! `prometheus.enabled`가 꺼져 있으면 404 `not_found`다. 답은 5초 캐시한다(긁는 쪽이 여럿이어도 Raft 목록을 한 번만
-//! 읽는다). 레이블은 `node`·`vm_id`·`pool`·`state`·`phase`(GPU는 `gpu`·`model`·`profile`·`kind`·`xid`도 — 계획 94-6)뿐이고
+//! 읽는다). 레이블은 `node`·`vm_id`·`pool`·`state`·`phase`(GPU는 `gpu`·`model`·`profile`·`kind`·`xid`도 — 계획 94-6, FC 포트는 `wwpn`도)뿐이고
 //! VM 이름은 `orbivisor_vm_info`에만 붙인다(이름을 바꿔도 시리즈가 끊기지 않게). 값을 모르면 그 줄을 뺀다. GPU가 없는
 //! 노드의 답은 GPU 전과 같다.
 
@@ -119,6 +119,10 @@ pub async fn get_prometheus(
                     }
                 }
             }
+            // FC 포트의 누적 오류(계획 189)는 긁을 때 읽는다: 늘 바뀌는 값이라 노드 상태에 적지 않는다.
+            snap.fc = orbivisor_driver::san::SanHost::default()
+                .fc_counters()
+                .await;
             // 클러스터 전력(계획 93-2)은 노드마다 묻는 값이라 리더만 낸다.
             if snap.is_leader {
                 snap.cluster_power_w = crate::energy::cluster_power_now(&state).await;
@@ -190,6 +194,8 @@ pub(crate) struct Snapshot {
     pub pdus: Vec<(String, bool, u32)>,
     /// 이 노드의 포트 미러링(이름, 보낸 바이트, 버린 패킷 — 계획 183)
     pub mirrors: Vec<(String, u64, u64)>,
+    /// 이 노드의 FC 포트(WWPN 순 — 계획 189)
+    pub fc: Vec<orbivisor_driver::fc::FcCounters>,
     /// PDU 카운터로 센 노드 kWh(리더만 — 이 리더가 센 것부터)
     pub pdu_energy: Vec<(String, f64)>,
     /// 이 노드 GPU의 마지막 표본(주소 순)과 모델·풀 이름(계획 94-6 — 풀에 없으면 빈 글)
@@ -369,6 +375,7 @@ fn snapshot(state: &AppState) -> Result<Snapshot, ApiError> {
         standby: Vec::new(),
         pdus: Vec::new(),
         mirrors: state.mirrors.get(),
+        fc: Vec::new(),
         pdu_energy: Vec::new(),
         gpus,
         gpu_assigned,
@@ -587,6 +594,7 @@ pub(crate) fn render(s: &Snapshot) -> String {
             families.push(f);
         }
     }
+    fc_families(s, &mut families);
     gpu_families(s, &mut families);
     let mut f = Family::new(
         "orbivisor_cluster_power_watts",
@@ -762,6 +770,34 @@ pub(crate) fn render(s: &Snapshot) -> String {
         f.write(&mut out);
     }
     out
+}
+
+/// 이 노드의 FC 포트 지표(계획 189). FC HBA가 없으면 아무 줄도 없다.
+fn fc_families(s: &Snapshot, families: &mut Vec<Family>) {
+    let mut up = Family::new(
+        "orbivisor_node_fc_port_up",
+        "1 when the FC port has a link, by WWPN.",
+    );
+    let mut failures = Family::counter(
+        "orbivisor_node_fc_link_failures_total",
+        "Link failures of the FC port since its driver was loaded.",
+    );
+    let mut crc = Family::counter(
+        "orbivisor_node_fc_crc_errors_total",
+        "Frames with a bad CRC received by the FC port since its driver was loaded.",
+    );
+    let mut signal = Family::counter(
+        "orbivisor_node_fc_signal_losses_total",
+        "Times the FC port lost the signal since its driver was loaded.",
+    );
+    for p in &s.fc {
+        let labels = [("node", s.node.as_str()), ("wwpn", p.wwpn.as_str())];
+        up.add(&labels, Some(f64::from(u8::from(p.online))));
+        failures.add(&labels, p.link_failures.map(|n| n as f64));
+        crc.add(&labels, p.crc_errors.map(|n| n as f64));
+        signal.add(&labels, p.signal_losses.map(|n| n as f64));
+    }
+    families.extend([up, failures, crc, signal]);
 }
 
 /// 노드 GPU 지표(계획 94-6, 설계 §10.3 — DCGM의 `DCGM_FI_DEV_GPU_UTIL`·`FB_USED`·`GPU_TEMP`·`POWER_USAGE`·`ECC_*_TOTAL`·
@@ -1118,6 +1154,32 @@ orbivisor_vm_network_transmit_bytes_per_second{vm_id="00000000-0000-0000-0000-00
         ] {
             assert!(text.lines().any(|l| l == line), "{line}\n{text}");
         }
+    }
+
+    /// 계획 189: FC 포트의 링크와 누적 오류. 드라이버가 세지 않는 값과 FC가 없는 노드는 줄이 없다.
+    #[test]
+    fn renders_fc_port_lines() {
+        let none = Snapshot::default();
+        assert!(!render(&none).contains("_fc_"));
+        let text = render(&Snapshot {
+            node: "node1".into(),
+            fc: vec![orbivisor_driver::fc::FcCounters {
+                wwpn: "50:01:43:80:00:00:00:0a".into(),
+                online: true,
+                link_failures: Some(3),
+                ..Default::default()
+            }],
+            ..Snapshot::default()
+        });
+        let labels = "{node=\"node1\",wwpn=\"50:01:43:80:00:00:00:0a\"}";
+        for line in [
+            "# TYPE orbivisor_node_fc_link_failures_total counter".to_string(),
+            format!("orbivisor_node_fc_link_failures_total{labels} 3"),
+            format!("orbivisor_node_fc_port_up{labels} 1"),
+        ] {
+            assert!(text.lines().any(|l| l == line), "{line}\n{text}");
+        }
+        assert!(!text.contains("fc_crc_errors"), "{text}");
     }
 
     /// 계획 93(설계 §13): 전원 관리 설정이 있는 노드의 대기 여부(대기·깨우기 실패면 1) — 꺼진 노드는 스스로 내지 못하므로
