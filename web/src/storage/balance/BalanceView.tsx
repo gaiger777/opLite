@@ -103,7 +103,6 @@ export function BalanceView({
     {
       id: "node",
       header: t("storageBalance.node"),
-      priority: 2,
       value: (p) => p.node ?? "",
       cell: (p) => p.node ?? t("storageBalance.allNodes"),
     },
