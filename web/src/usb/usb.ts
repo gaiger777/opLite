@@ -48,7 +48,7 @@ export function deviceName(d: UsbDevice | undefined): string | undefined {
 
 /** 서버가 적는 연결 까닭(`VmUsbStatus.reason`) → `usb.reasons`의 키. 여기 없는 것은 그대로 보인다. */
 export const REASONS: Partial<
-  Record<string, "unplugged" | "offline" | "removed" | "unreachable" | "taken" | "held">
+  Record<string, "unplugged" | "offline" | "removed" | "unreachable" | "taken" | "held" | "module">
 > = {
   "the device is not plugged in": "unplugged",
   "the node is offline": "offline",
@@ -56,4 +56,5 @@ export const REASONS: Partial<
   "the node of the device does not answer": "unreachable",
   "another VM uses this device": "taken",
   "the guest has not released the device": "held",
+  "the QEMU of the node cannot connect USB devices": "module",
 };

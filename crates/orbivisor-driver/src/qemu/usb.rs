@@ -57,7 +57,7 @@ impl QemuHypervisor {
         });
         if let Err(e) = ask(qmp, "device_add", args).await {
             let _ = ask(qmp, "chardev-remove", json!({ "id": back })).await;
-            return Err(e);
+            return Err(unsupported(e));
         }
         let relay = far.into();
         Ok(UsbEnds { relay, qemu })
@@ -74,6 +74,18 @@ impl QemuHypervisor {
         Ok((0..orbivisor_types::usb::MAX_PER_VM as u8)
             .filter(|s| ids.contains(&device(*s)))
             .collect())
+    }
+}
+
+/// 모듈이 없는 QEMU의 답을 알아볼 수 있는 까닭으로 바꾼다.
+fn unsupported(e: DriverError) -> DriverError {
+    match e {
+        DriverError::Qmp(QmpError::Command { desc, .. })
+            if desc.contains("is not a valid device model name") =>
+        {
+            DriverError::UsbUnsupported
+        }
+        e => e,
     }
 }
 
@@ -99,4 +111,30 @@ async fn ask(
     args: serde_json::Value,
 ) -> Result<(), DriverError> {
     qmp_call(qmp.execute(cmd, Some(args)), cmd).await.map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refused(desc: &str) -> DriverError {
+        unsupported(DriverError::Qmp(QmpError::Command {
+            class: "GenericError".into(),
+            desc: desc.into(),
+        }))
+    }
+
+    #[test]
+    fn qemu_without_the_usb_redir_module_is_a_clear_reason() {
+        let e = refused("'usb-redir' is not a valid device model name");
+        assert_eq!(
+            e.to_string(),
+            "the QEMU of the node cannot connect USB devices"
+        );
+        assert!(
+            refused("Bus 'usb.0' not found")
+                .to_string()
+                .contains("usb.0")
+        );
+    }
 }

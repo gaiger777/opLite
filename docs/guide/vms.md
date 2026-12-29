@@ -1260,8 +1260,9 @@ orbivisorctl vm usb remove web 0
   `usb_attached`)도 되지 않는다. 복제·복원·배포한 VM에는 장치가 따라가지 않는다.
 - **끊길 때.** 장치와 VM이 다른 노드에 있으면, 어느 한쪽 노드의 `orbivisord`가 다시 시작할 때 게스트에서 장치가 한 번 빠졌다 다시 붙는다. 같은 노드면 끊기지 않는다.
   저장 장치는 게스트에서 먼저 꺼낸 뒤 떼거나 업그레이드한다.
-- **준비물.** 장치를 꽂을 노드에 `usbredirect`가 있어야 한다(RPM `usbredir-tools`, DEB `usbredirect` — Orbivisor 패키지가 권장으로 함께 깐다). 없으면 목록만
-  보이고 붙일 수 없다.
+- **준비물.** 장치를 꽂을 노드에 `usbredirect`가 있어야 한다(RPM `usbredir-tools`, DEB `usbredirect`). 없으면 목록만 보이고 붙일 수 없다. VM이 도는 노드의
+  QEMU에는 `usb-redir` 장치가 있어야 한다(RPM `qemu-kvm-device-usb-redirect`). 새로 설치할 때는 Orbivisor 패키지가 권장으로 함께 깔지만, 업데이트 파일로 올린
+  노드에는 깔리지 않으므로 노드마다 `dnf install usbredir-tools qemu-kvm-device-usb-redirect`를 한 번 한다.
 
 QEMU는 노드의 USB를 열지 않는다. 장치마다 따로 가둔 프로세스(장치마다 다른 일회용 사용자, 그 장치 하나만, 네트워크 없음)가 열고, 노드 사이는 노드 인증서 mTLS로 흐른다.
 

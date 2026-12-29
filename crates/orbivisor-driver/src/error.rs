@@ -72,6 +72,9 @@ pub enum DriverError {
     /// 파일 복원 도우미 VM(계획 69)을 띄우지 못했거나 도우미가 끝났다. 내용에 까닭(콘솔 로그의 마지막 줄)이 있다.
     #[error("file restore helper: {0}")]
     FileRestore(String),
+    /// QEMU에 `usb-redir` 장치가 없다(계획 187 — RPM `qemu-kvm-device-usb-redirect`).
+    #[error("the QEMU of the node cannot connect USB devices")]
+    UsbUnsupported,
     #[error(transparent)]
     Qmp(#[from] QmpError),
     #[error("i/o error: {0}")]
@@ -119,6 +122,7 @@ impl DriverError {
             | DriverError::FileRestore(_)
             | DriverError::GuestAgent(_)
             | DriverError::GuestAgentBusy
+            | DriverError::UsbUnsupported
             | DriverError::Overlay(_) => false,
         }
     }

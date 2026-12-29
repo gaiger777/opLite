@@ -42,7 +42,8 @@
       "removed": "The node was removed from the cluster",
       "unreachable": "The node with the device does not answer",
       "taken": "In use by another VM",
-      "held": "The guest still uses the previous device"
+      "held": "The guest still uses the previous device",
+      "module": "The node that runs the VM has no USB redirection package (qemu-kvm-device-usb-redirect)"
     },
     "full": "A VM can have up to {{count}} USB devices.",
     "removeNamed": "Remove {{name}}",

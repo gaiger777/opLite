@@ -84,7 +84,7 @@ USB 장치가 붙은 VM의 마이그레이션은 늘 `pause-before-switchover`�
 - 노드 상세 › USB 장치: 이름, 번호, 일련번호, 속도, 쓰는 VM, 붙일 수 없는 까닭.
 - VM 상세 › 하드웨어 › USB 장치 추가: 모든 노드의 장치를 한 목록에서 고른다. VM과 다른 노드면 "네트워크로 연결"을 보인다.
 - `orbivisorctl node usb <노드>`, `orbivisorctl vm usb add | remove | list`.
-- 패키지: RPM `Requires`에 `qemu-kvm-device-usb-redirect`를, `Recommends`에 `usbredir-tools`를 더한다. 없는 노드는 `usb-redirect`를 못 쓴다고 상태에 알리고 목록만 보인다. DEB는 이름을 확인해 넣는다.
+- 패키지: RPM `Recommends`에 `qemu-kvm-device-usb-redirect`와 `usbredir-tools`를 더한다(`Requires`면 저장소 없이 까는 묶음 업그레이드가 그것이 없는 노드에서 막힌다). 없는 노드는 `usb-redirect`를 못 쓴다고 상태에 알리고 목록만 보인다. DEB는 이름을 확인해 넣는다.
 
 ## 7. 시험
 - 단위: sysfs 읽기(가짜 트리)·못 붙이는 장치 가리기·장치 고르기(일련번호·포트·같은 번호 둘)·겹침 거절·명령 글·옛 바이트 그대로.
