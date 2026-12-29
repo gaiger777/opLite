@@ -313,7 +313,7 @@
     "usb_in_use": "Another VM uses this USB device.",
     "usb_by_serial": "Point to this USB device by its serial number, not by its port.",
     "usb_attached": "A VM with a USB device cannot move to another cluster. Remove the USB device first.",
-    "usb_state_not_savable": "The memory of a VM with a USB device cannot be part of a snapshot.",
+    "usb_state_not_savable": "The memory of a VM that uses a USB device, or whose guest still holds a removed one, cannot be part of a snapshot. Leave the memory out, or try again shortly if you just removed the device.",
     "ft_off": "Fault tolerance is off for this VM."
   },
   "nav": {
@@ -7968,8 +7968,8 @@
   },
   "disk": {
     "totalShared": "{{total}} ({{disks}} disk(s), {{pools}} pools share)",
-    "vmUsed": "VM disks actual use",
-    "vmUsedHint": "Space the VM disks (volumes) actually take — {{pct}} of allocated",
+    "vmUsed": "VM disk use",
+    "vmUsedHint": "Space the VM disks (volumes) take in their pools — {{pct}} of allocated",
     "vmShort": "VM disks",
     "otherUsed": "Other (OS, images, backups)",
     "otherShort": "Other",

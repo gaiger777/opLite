@@ -1260,11 +1260,11 @@
     },
     "lb": {
       "page": {
-        "what": "A load balancer has one address clients connect to (VIP) and spreads incoming connections over several member VMs (L4, TCP and UDP).",
-        "how": "Each listener maps 'VIP port → members'. With health checks on, members that stop answering are taken out and put back when they recover. Turn on the external VIP to reach it from outside through a floating IP (external address).\nSDN (OVN) handles it on every node, so no extra appliance or VM is needed.",
+        "what": "A load balancer has one address clients connect to (VIP) and spreads incoming connections over several member VMs.",
+        "how": "Each listener maps 'VIP port → members'. With health checks on, members that stop answering are taken out and put back when they recover. Turn on the external VIP to reach it from outside through a floating IP (external address).\nIn the default mode (L4), SDN (OVN) handles it on every node, so no extra appliance or VM is needed. In proxy mode, proxy VMs created by the system handle HTTP rules (L7) and HTTPS.",
         "when": "When several web or API servers serve one address, and the service must keep running when one fails.",
         "diagram": "loadBalancer",
-        "caution": "The VIP network must be an SDN (overlay) network attached to a router — not an external (provider) network. Members' security groups must accept clients and the health check addresses. There is no HTTP-aware (L7) balancing."
+        "caution": "The VIP network must be an SDN (overlay) network attached to a router — not an external (provider) network. Members' security groups must accept clients and the health check addresses."
       },
       "vip": {
         "what": "The VIP (virtual address) is the load balancer's address clients connect to. It belongs to no VM.",
@@ -1296,10 +1296,10 @@
     "tlsCerts": {
       "page": {
         "what": "A certificate and private key that a load balancer uses to accept HTTPS connections. Upload certificates issued by your company CA or inside an air-gapped network.",
-        "how": "1. Upload the certificate (PEM) and its private key.\n2. Attach it to a TLS listener of a load balancer. A listener can have up to 16 certificates.\n3. When a client connects, the certificate that matches the requested domain is used. If none matches, the first one is used.\nThe load balancer proxy handles TLS and sends HTTP or TCP to the targets.",
+        "how": "1. Upload the certificate (PEM) and its private key.\n2. Set the load balancer to proxy mode and attach the certificate to a TLS listener. A listener can have up to 16 certificates.\n3. When a client connects, the certificate that matches the requested domain is used. If none matches, the first one is used.\nThe load balancer proxy handles TLS and sends HTTP or TCP to the targets.",
         "when": "To serve a website or API over HTTPS. For a public domain you can also get one automatically with ACME in Settings › Certificates. If the target VMs handle TLS themselves, use a TCP listener without a certificate.",
         "diagram": "tlsCertificate",
-        "caution": "Uploaded certificates are not renewed automatically. An alert fires from 14 days before expiry, so replace them before then. The private key is never shown again after you save it."
+        "caution": "Uploaded certificates are not renewed automatically, so replace them before they expire. For certificates attached to a load balancer, an alert fires from 14 days before expiry. The private key is never shown again after you save it."
       }
     },
     "mirrors": {

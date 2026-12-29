@@ -54,6 +54,8 @@ export function TopologyPage() {
   const [node, setNode] = useState("");
   const [power, setPower] = useState<PowerGroup | "">("");
   const topology = useTopology(folder || null);
+  // 노드 장애의 영향은 고른 폴더 밖의 대상까지 센다
+  const whole = useTopology(null).data;
   const [sheet, setSheet] = useState<string | null>(null);
   const all = topology.data;
   const [params, setParams] = useSearchParams();
@@ -284,7 +286,7 @@ export function TopologyPage() {
             ) : (
               <NodeView
                 graph={graph}
-                all={all}
+                all={whole ?? all}
                 nodes={nodes}
                 selection={related ? selection : null}
                 related={related}

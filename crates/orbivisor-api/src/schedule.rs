@@ -215,9 +215,11 @@ fn plan(
             && running
             && !vm.spec.disks.is_empty()
             && !block_disks
-            // GPU VM·기밀 VM(계획 94-4·106)과 컨테이너는 메모리를 담지 못한다(요청하면 거절된다).
+            // GPU VM·기밀 VM(계획 94-4·106)과 컨테이너, USB 장치가 있는 VM은 메모리를 담지 못한다(요청하면 거절된다).
             && crate::scheduler::cold_only(vm).is_none()
             && vm.spec.container.is_none()
+            && vm.spec.usb.is_empty()
+            && vm.status.usb.is_empty()
             && memory_as_booted(vm, tasks),
     })
 }
@@ -693,6 +695,30 @@ mod tests {
         let last = snap(&weekly, "a", true, Some(NOW - 3600));
         let snaps = std::slice::from_ref(&last);
         assert_eq!(after(NOW + 7200, &weekly, snaps, attempt), None);
+    }
+
+    /// USB 장치가 있거나 뗀 것이 아직 게스트에 있으면 메모리를 담지 못한다: 거절되지 않게 디스크만 담는다.
+    #[test]
+    fn a_vm_with_usb_devices_is_saved_without_memory() {
+        use orbivisor_types::usb::{UsbState, VmUsb, VmUsbStatus};
+        let v = vm(ScheduleEvery::Hourly, 3, true);
+        let planned = |v: &Vm| plan(NOW, HOUR, v, &[], &[]);
+        assert_eq!(planned(&v), create("auto-20261027-0507", true));
+        let mut using = v.clone();
+        using.spec.usb = vec![VmUsb {
+            node: Uuid::now_v7(),
+            vendor_id: "0529".into(),
+            product_id: "0001".into(),
+            serial: Some("A".into()),
+            port: None,
+        }];
+        assert_eq!(planned(&using), create("auto-20261027-0507", false));
+        let mut leaving = v;
+        leaving.status.usb = vec![VmUsbStatus {
+            state: UsbState::Waiting,
+            reason: None,
+        }];
+        assert_eq!(planned(&leaving), create("auto-20261027-0507", false));
     }
 
     #[test]

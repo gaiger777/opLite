@@ -32,7 +32,7 @@ import {
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatTime, uuidTime } from "@/lib/format";
 import { formatIps } from "@/sdn/ips";
-import { onSharedLvm, reservedText } from "@/storage/san";
+import { sizedByLv, reservedText } from "@/storage/san";
 import { useTaskHref } from "@/tasks/taskLink";
 import { describeTask } from "@/tasks/tasks";
 import { newestFirst, TASK_TONE } from "@/tasks/TaskTable";
@@ -330,7 +330,7 @@ function HardwareSummary({ vm }: { vm: Vm }) {
     const used = volume.status.allocated_bytes;
     const size = formatBytes(volume.spec.size_bytes);
     if (used == null) return size;
-    return onSharedLvm(volume, pools.data ?? [])
+    return sizedByLv(volume, pools.data ?? [])
       ? `${size} · ${reservedText(t, volume, used)}`
       : t("disk.useOf", { used: formatBytes(used), size });
   };

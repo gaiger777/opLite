@@ -864,7 +864,7 @@ it("counts pools on one disk once and splits disk use on the home cards, node ca
   );
   const res = container.querySelector<HTMLElement>('[data-resource-card="disk"]')!;
   expect(res).toHaveTextContent("16 %used");
-  expect(res).toHaveTextContent("VM disks actual use1.2 GiB");
+  expect(res).toHaveTextContent("VM disk use1.2 GiB");
   expect(res).toHaveTextContent("Other (OS, images, backups)10.8 GiB");
   expect(within(res).getByText(/^Backups are on the same disk as VM disks/)).toBeVisible();
   // 노드 카드: 디스크 하나(풀 셋 공유) — 3배가 아니다

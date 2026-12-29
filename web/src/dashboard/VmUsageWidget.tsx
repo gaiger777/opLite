@@ -225,7 +225,11 @@ function UsageCell({
   const used = item === "io" && disk && disk.known && disk.provisioned > 0 ? disk : undefined;
   const value = now[item];
   const mem = item === "mem" && value !== null ? guestMem : null;
-  const nodeMem = item === "mem" && value !== null && t("home.memNode", { size: memText(value) });
+  // 좁은 칸에서 줄이 바뀌어도 숫자와 단위는 붙어 있게
+  const nodeMem =
+    item === "mem" &&
+    value !== null &&
+    t("home.memNode", { size: memText(value).replace(" ", "\u00a0") });
   const text = mem ? percentText(mem.used, mem.total) : itemText(t, item, now);
   const name = t(ITEM_NAME[item]);
   const total =
@@ -352,10 +356,10 @@ function UsageCell({
             >
               {mem ? (
                 <>
-                  <span>
-                    {memText(mem.used)} / {memText(mem.total)}
-                  </span>
-                  <span>· {nodeMem}</span>
+                  {/* 좁은 칸에서는 "/ 전체"가 다음 줄로(옆 칸을 덮지 않게) */}
+                  <span>{memText(mem.used)}</span>
+                  <span>/ {memText(mem.total)}</span>
+                  <span className="whitespace-normal">· {nodeMem}</span>
                 </>
               ) : (
                 alloc

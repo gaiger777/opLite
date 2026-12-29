@@ -136,6 +136,16 @@ export function onSharedLvm(volume: Volume, pools: readonly StoragePool[]): bool
 }
 
 /**
+ * `allocated_bytes`가 쓴 양이 아니라 LV의 크기인 볼륨인지. 풀을 볼 수 없으면(권한, 목록을 받기 전) 크기로 짐작한다: LV는 디스크보다
+ * 작지 않다.
+ */
+export function sizedByLv(volume: Volume, pools: readonly StoragePool[]): boolean {
+  return pools.some((p) => p.name === volume.spec.pool)
+    ? onSharedLvm(volume, pools)
+    : (volume.status.allocated_bytes ?? 0) >= volume.spec.size_bytes;
+}
+
+/**
  * 공유 LVM 볼륨이 풀에서 차지한 공간. 이 풀의 `allocated_bytes`는 쓴 양이 아니라 LV의 크기다(서버 `volume_info`). 스냅샷을 만들면
  * LV가 디스크 크기만큼씩 늘고 줄지 않으므로(서버 `snapshot_reserve`), 스냅샷이 없을 때의 크기를 뺀 나머지를 스냅샷 몫으로 적는다.
  */

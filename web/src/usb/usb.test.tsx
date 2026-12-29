@@ -147,7 +147,9 @@ it("counts the USB media of Windows on Arm in the room for devices (Q-1995)", as
   open(arm([{ iso: "win11.iso" }, { iso: "virtio.iso" }]));
   expect(await screen.findByRole("button", { name: "Add a USB device" })).toBeDisabled();
   expect(
-    screen.getByText("The CDs of this VM use its USB ports, so it can have no USB devices."),
+    screen.getByText(
+      "The CDs, cloud-init and guest tools of this VM use its USB ports, so it can have no USB devices.",
+    ),
   ).toBeInTheDocument();
 });
 

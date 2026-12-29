@@ -46,9 +46,9 @@
       "module": "VM이 실행 중인 노드에 USB 리디렉션 패키지(qemu-kvm-device-usb-redirect) 없음"
     },
     "full": "VM당 USB 장치는 {{count}}개까지 추가할 수 있습니다.",
-    "fullMedia_zero": "이 VM은 CD가 USB 포트를 모두 사용하므로 USB 장치를 추가할 수 없습니다.",
-    "fullMedia_one": "이 VM은 CD가 USB 포트를 사용하므로 USB 장치를 {{count}}개까지 추가할 수 있습니다.",
-    "fullMedia_other": "이 VM은 CD가 USB 포트를 사용하므로 USB 장치를 {{count}}개까지 추가할 수 있습니다.",
+    "fullMedia_zero": "이 VM은 CD·cloud-init·게스트 도구가 USB 포트를 모두 사용하므로 USB 장치를 추가할 수 없습니다.",
+    "fullMedia_one": "이 VM은 CD·cloud-init·게스트 도구가 USB 포트를 사용하므로 USB 장치를 {{count}}개까지 추가할 수 있습니다.",
+    "fullMedia_other": "이 VM은 CD·cloud-init·게스트 도구가 USB 포트를 사용하므로 USB 장치를 {{count}}개까지 추가할 수 있습니다.",
     "removeNamed": "{{name}} 삭제",
     "removeTitle": "USB 장치 {{name}}을(를) 삭제할까요?",
     "removeDescription": "실행 중인 VM에서는 장치가 바로 분리됩니다. 저장 장치는 게스트에서 먼저 꺼내기를 실행하세요.",

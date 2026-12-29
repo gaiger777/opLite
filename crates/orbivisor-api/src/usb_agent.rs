@@ -145,7 +145,11 @@ impl UsbAgent {
                 return;
             }
         };
-        for vm in vms.iter().filter(|v| self.runs_here(v)) {
+        // 이어 준 VM은 목록이 비었어도 본다: 잇는 동안 장치를 모두 지웠을 수 있다.
+        let linked: HashSet<Uuid> = self.links.lock().await.keys().map(|(vm, _)| *vm).collect();
+        let used =
+            |v: &Vm| !v.spec.usb.is_empty() || !v.status.usb.is_empty() || linked.contains(&v.id);
+        for vm in vms.iter().filter(|v| self.runs_here(v) && used(v)) {
             self.sync(vm).await;
         }
         self.drop_links().await;
@@ -177,7 +181,6 @@ impl UsbAgent {
             && vm.status.phase == VmPhase::Running
             && vm.status.migration.is_none()
             && vm.spec.container.is_none()
-            && !(vm.spec.usb.is_empty() && vm.status.usb.is_empty())
     }
 
     /// 켜진 VM 하나의 자리를 스펙에 맞추고 모습을 쓴다.
@@ -275,10 +278,11 @@ impl UsbAgent {
             Ok(n) => n,
             Err(e) => return not(UsbState::Waiting, text(e)),
         };
-        let device = node.as_ref().and_then(|n| want.find(&n.status.usb));
-        if present && self.linked(links, vm, slot, want, device).await {
+        let plugged = node.as_ref().map_or(&[][..], |n| &n.status.usb);
+        if present && self.linked(links, vm, slot, want, plugged).await {
             return connected;
         }
+        let device = want.find(plugged);
         links.remove(&(vm, slot));
         let unusable = match (&node, device) {
             (None, _) => Some(not(UsbState::Missing, "the node was removed".into())),
@@ -322,17 +326,19 @@ impl UsbAgent {
         vm: Uuid,
         slot: u8,
         want: &VmUsb,
-        device: Option<&UsbDevice>,
+        plugged: &[UsbDevice],
     ) -> bool {
         if want.node != self.me {
             return (links.get(&(vm, slot))).is_some_and(|l| l.want == *want && !l.closed());
         }
-        let Some(device) = device else { return false };
-        // 데몬이 다시 떠도 이어져 있다: 중계에 묻는다.
-        match self.host.ask(&device.port, Request::Status, None).await {
-            Ok(r) => r.owner == Some(owner(vm, slot)),
-            Err(_) => false,
+        // 데몬이 다시 떠도 이어져 있다: 중계에 묻는다. 같은 장치를 하나 더 꽂았어도 쓰던 것은 이 자리의 것이다.
+        for device in plugged.iter().filter(|d| want.matches(d)) {
+            let r = self.host.ask(&device.port, Request::Status, None).await;
+            if r.is_ok_and(|r| r.owner == Some(owner(vm, slot))) {
+                return true;
+            }
         }
+        false
     }
 
     /// QEMU의 연결을 장치에 잇는다.

@@ -46,9 +46,9 @@
       "module": "The node that runs the VM has no USB redirection package (qemu-kvm-device-usb-redirect)"
     },
     "full": "A VM can have up to {{count}} USB devices.",
-    "fullMedia_zero": "The CDs of this VM use its USB ports, so it can have no USB devices.",
-    "fullMedia_one": "The CDs of this VM use USB ports, so it can have only {{count}} USB device.",
-    "fullMedia_other": "The CDs of this VM use USB ports, so it can have up to {{count}} USB devices.",
+    "fullMedia_zero": "The CDs, cloud-init and guest tools of this VM use its USB ports, so it can have no USB devices.",
+    "fullMedia_one": "The CDs, cloud-init and guest tools of this VM use USB ports, so it can have only {{count}} USB device.",
+    "fullMedia_other": "The CDs, cloud-init and guest tools of this VM use USB ports, so it can have up to {{count}} USB devices.",
     "removeNamed": "Remove {{name}}",
     "removeTitle": "Remove the USB device {{name}}?",
     "removeDescription": "A running VM loses the device right away. Eject storage devices in the guest first.",

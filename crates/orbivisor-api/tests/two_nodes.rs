@@ -5851,18 +5851,19 @@ async fn a_removed_usb_device_leaves_the_guest_when_the_next_one_is_unplugged() 
     assert_eq!(usb_states(&a, id), [UsbState::Missing]);
 }
 
-/// 장치를 여는 사이 VM에서 첫 장치를 지우는 노드
+/// 장치를 여는 사이 VM에서 앞 장치 `removed`개를 지우는 노드
 struct EditWhileOpening {
     host: Arc<common::usb::FakeUsbHost>,
     cluster: Arc<Cluster>,
     vm: Uuid,
+    removed: usize,
 }
 
 #[async_trait::async_trait]
 impl orbivisor_api::usb_agent::UsbHost for EditWhileOpening {
     async fn start(&self, want: &orbivisor_types::usb::VmUsb) -> Result<String, String> {
         let mut vm = self.cluster.get::<VmSpec>(self.vm).unwrap().unwrap();
-        vm.spec.usb.remove(0);
+        vm.spec.usb.drain(..self.removed);
         let write = (self.cluster).update_spec(vm.id, None, vm.labels.clone(), &vm.spec);
         write.await.unwrap();
         self.host.start(want).await
@@ -5883,25 +5884,64 @@ impl orbivisor_api::usb_agent::UsbHost for EditWhileOpening {
     }
 }
 
+/// `a`의 노드에서, 장치를 여는 사이 앞 장치 `removed`개가 지워지는 에이전트
+fn agent_with_edits(a: &Node, vm: Uuid, removed: usize) -> Arc<orbivisor_api::usb_agent::UsbAgent> {
+    let host = EditWhileOpening {
+        host: a.usb_device.clone(),
+        cluster: a.cluster.clone(),
+        vm,
+        removed,
+    };
+    orbivisor_api::usb_agent::UsbAgent::new(
+        a.cluster.clone(),
+        a.hv.clone(),
+        a.peers.clone(),
+        Arc::new(host),
+    )
+}
+
 /// Q-1993: 잇는 동안 목록이 바뀌었으면 앞 목록으로 셈한 모습을 새 목록의 것으로 적지 않는다.
 #[tokio::test]
 async fn usb_states_are_not_written_for_a_list_that_changed_meanwhile() {
     use orbivisor_types::usb::UsbState;
     let (_root, a, _b) = two_nodes().await;
     let (_, id, _) = vm_with_two_usb_devices(&a).await;
-    let host = EditWhileOpening {
-        host: a.usb_device.clone(),
-        cluster: a.cluster.clone(),
-        vm: id,
-    };
-    let agent = orbivisor_api::usb_agent::UsbAgent::new(
-        a.cluster.clone(),
-        a.hv.clone(),
-        a.peers.clone(),
-        Arc::new(host),
-    );
+    let agent = agent_with_edits(&a, id, 1);
     agent.tick().await;
     assert_eq!(usb_states(&a, id), []);
     agent.tick().await;
     assert_eq!(usb_states(&a, id), [UsbState::Missing]);
+}
+
+/// 잇는 동안 장치를 모두 지웠어도, 그때 이은 장치는 게스트에서 떨어진다.
+#[tokio::test]
+async fn a_usb_device_removed_while_it_connects_leaves_the_guest() {
+    let (_root, a, _b) = two_nodes().await;
+    let (_, id, _) = vm_with_two_usb_devices(&a).await;
+    let agent = agent_with_edits(&a, id, 2);
+    agent.tick().await;
+    assert!(a.hv.usb_stream(id, 0).is_some());
+    agent.tick().await;
+    assert!(
+        a.hv.usb_stream(id, 0).is_none(),
+        "the guest kept the device"
+    );
+    assert_eq!(usb_states(&a, id), []);
+}
+
+/// 같은 일련번호의 장치를 하나 더 꽂아도 게스트가 쓰던 장치는 떼지 않는다(데몬이 다시 뜬 뒤에도).
+#[tokio::test]
+async fn a_twin_usb_device_does_not_pull_the_one_in_use() {
+    let (_root, a, _b) = two_nodes().await;
+    let (_, id, _) = vm_with_two_usb_devices(&a).await;
+    let agent = a.usb.clone().unwrap();
+    agent.tick().await;
+    let _dev = a.usb_device.opened().await;
+    let twins = ["1-2", "1-5"].map(|port| common::usb::device(port, Some("X")));
+    common::usb::plug(&a.cluster, a.id, &twins).await;
+    let restarted = agent_with_edits(&a, id, 0);
+    for agent in [&agent, &agent, &restarted] {
+        agent.tick().await;
+        assert!(a.hv.usb_stream(id, 0).is_some(), "the device was pulled");
+    }
 }

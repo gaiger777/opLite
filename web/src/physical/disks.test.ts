@@ -1,7 +1,7 @@
 // 디스크 단위의 스토리지 수: 서버의 디스크 칸(장치로 묶음)이 있으면 그것을, 없으면(옛 서버) 풀마다의 합으로.
 import i18n from "i18next";
 
-import type { Volume } from "@/api/types";
+import type { StoragePool, Volume } from "@/api/types";
 import {
   clusterDisks,
   diskTotalText,
@@ -84,6 +84,21 @@ it("sums a VM's volumes: actual use, allocation and the oldest measurement", () 
   expect(vmDisks(["root", "new"], vols)).toMatchObject({ known: false, measuredAt: undefined });
   // 볼륨 목록이 없으면(권한·읽기 전) 모른다
   expect(vmDisks(["root"], undefined)).toBeUndefined();
+});
+
+it("does not take the LV size of a shared LVM volume for its use, even when the pool is unknown", () => {
+  const lv = volume("san", 2 * GIB, 2 * GIB + 64 * MIB);
+  const shared = {
+    name: "local",
+    spec: { backend: { kind: "lvm-shared", vg: "v" } },
+  } as unknown as StoragePool;
+  const dir = { name: "local", spec: { backend: { kind: "dir" } } } as unknown as StoragePool;
+  expect(vmDisks(["san"], [lv], [shared])).toMatchObject({ known: false });
+  // 풀 목록을 볼 수 없다: LV는 디스크보다 작지 않으므로 크기로 짐작한다
+  expect(vmDisks(["san"], [lv], [])).toMatchObject({ known: false });
+  expect(vmDisks(["san"], [volume("san", 2 * GIB, GIB)], [])).toMatchObject({ known: true });
+  // 풀을 알면 그 종류만 본다(꽉 찬 qcow2 파일은 디스크보다 조금 클 수 있다)
+  expect(vmDisks(["san"], [lv], [dir])).toMatchObject({ known: true });
 });
 
 it("writes a used / total pair with the unit once when they share it", () => {

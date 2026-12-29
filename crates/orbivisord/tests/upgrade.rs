@@ -66,7 +66,8 @@ const MIXED_CHECKED: &[&str] = &[
     SAN_CONNECT,
     // 계획 189: 볼륨 그룹 늘리기가 섞인 판에서 409
     FC_SAN,
-    // 계획 182~185·187·188: 켜기·만들기와 그 경보 조건이 섞인 버전에서 409
+    // 계획 182~185·187·188: 켜기·만들기와 그 경보 조건이 섞인 버전에서 409. 라우터의 BGP 켜기와 설정 `memory_reclaim`은 보지
+    // 않는다(BGP는 경보 조건, 메모리 회수는 VM의 보장과 경보 조건만).
     WIRE_ENCRYPTION,
     PORT_MIRROR,
     ROUTER_BGP,

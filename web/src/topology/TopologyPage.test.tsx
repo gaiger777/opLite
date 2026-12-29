@@ -202,6 +202,41 @@ it("counts every target in the effect of a node failure while searching (Q-1988)
   expect(impact).toHaveTextContent("3 VMs affected");
 });
 
+it("counts targets outside the chosen folder in the effect of a node failure", async () => {
+  const FOLDER = "019a0f3c-0000-7000-8009-000000000001";
+  mockLists({
+    folder: [
+      {
+        id: FOLDER,
+        name: "tenant-a",
+        revision: 1,
+        spec: { kind: "network", name: "tenant-a" },
+        status: {},
+      },
+    ],
+  });
+  const whole = sampleGraph();
+  server.use(
+    http.get(apiUrl("/network-topology"), ({ request }) =>
+      HttpResponse.json(
+        new URL(request.url).searchParams.has("folder")
+          ? { ...whole, load_balancers: [], vms: whole.vms.slice(0, 1) }
+          : whole,
+      ),
+    ),
+  );
+  const user = userEvent.setup();
+  renderPage(<TopologyPage />, PATH);
+  await user.click(await screen.findByRole("radio", { name: "Node placement" }));
+  await user.click(screen.getByRole("button", { name: "Filter by Network folder" }));
+  await user.click(await screen.findByRole("button", { name: "/tenant-a" }));
+  await waitFor(() => expect(screen.queryByText("old")).toBeNull());
+  await user.click(await screen.findByRole("button", { name: /^node-a/ }));
+  const impact = await screen.findByRole("region", { name: "If node-a fails" });
+  expect(impact).toHaveTextContent("2 VMs affectedold, web");
+  expect(impact).toHaveTextContent("1 load balancer stops servingweb-lb (1 → 0)");
+});
+
 it("names the networks without a router when the address selects them (Q-2001)", async () => {
   mockLists({});
   topology(sampleGraph());

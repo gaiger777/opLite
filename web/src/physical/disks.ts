@@ -7,7 +7,7 @@ import type { TFunction } from "i18next";
 import type { StoragePool, Volume } from "@/api/types";
 import { formatBytes } from "@/lib/format";
 import type { Capacity, NodeCapacity } from "@/physical/api";
-import { onSharedLvm } from "@/storage/san";
+import { sizedByLv } from "@/storage/san";
 
 export interface DiskSummary {
   /** 디스크마다 한 번 센 전체·사용(옛 서버면 풀마다의 합) */
@@ -119,7 +119,7 @@ export function vmDisks(
     }
     provisioned += v.spec.size_bytes;
     const a = v.status.allocated_bytes;
-    if (a === undefined || a === null || onSharedLvm(v, pools)) known = false;
+    if (a === undefined || a === null || sizedByLv(v, pools)) known = false;
     else used += a;
     const at = v.status.allocated_at;
     if (at === undefined) stamps = false;

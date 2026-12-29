@@ -157,16 +157,19 @@ impl VmUsb {
 
     /// `devices`(장치 노드의 목록)에서 이 장치. 같은 번호·일련번호가 둘이면 어느 것인지 알 수 없어 없다고 본다.
     pub fn find<'a>(&self, devices: &'a [UsbDevice]) -> Option<&'a UsbDevice> {
-        let mut found = devices.iter().filter(|d| {
-            d.vendor_id == self.vendor_id
-                && d.product_id == self.product_id
-                && match (&self.serial, &self.port) {
-                    (Some(s), _) => d.serial.as_ref() == Some(s),
-                    (None, Some(p)) => d.port == *p,
-                    (None, None) => false,
-                }
-        });
+        let mut found = devices.iter().filter(|d| self.matches(d));
         found.next().filter(|_| found.next().is_none())
+    }
+
+    /// `device`가 적힌 번호·일련번호(또는 포트)의 장치인지. 같은 장치가 둘이면 둘 다 맞다.
+    pub fn matches(&self, device: &UsbDevice) -> bool {
+        device.vendor_id == self.vendor_id
+            && device.product_id == self.product_id
+            && match (&self.serial, &self.port) {
+                (Some(s), _) => device.serial.as_ref() == Some(s),
+                (None, Some(p)) => device.port == *p,
+                (None, None) => false,
+            }
     }
 
     /// `device`를 가리키는 값: 그 노드에서 하나뿐인 일련번호면 일련번호, 아니면 포트
