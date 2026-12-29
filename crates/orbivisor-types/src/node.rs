@@ -1826,6 +1826,11 @@ pub struct PoolState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub shared_vg: Option<SharedVgState>,
+    /// 따로 접속하지 않는 공유 LVM 풀의 FC 경로(계획 189 — 포트·대상 순). 사라진 경로도 그 포트나 대상이 끊긴 동안은 `down`으로
+    /// 남는다. FC가 아니면 쓰지 않는다(옛 노드는 이 칸을 버린다).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub fc: Vec<FcPath>,
     /// 파일 풀의 가져오기 폴더 `<풀 루트>/import/`에 운영자가 넣은 파일(계획 97 — 이름 순, 최대 [`MAX_IMPORT_FILES`]). 비었거나
     /// 파일 풀이 아니면 쓰지 않는다(옛 노드는 이 칸을 버린다).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1955,6 +1960,17 @@ pub enum FcTargetState {
     Lost,
 }
 
+/// 이 노드의 FC 포트에서 배열의 포트로 가는 경로 하나(계획 189). LUN이 여럿이면 가장 나쁜 상태다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FcPath {
+    /// 이 노드의 포트(WWPN)
+    pub port: String,
+    /// 배열의 포트(WWPN)
+    pub target: String,
+    pub state: SanPathState,
+}
+
 /// 노드의 NVMe/TCP 연결 상태(계획 181)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -1976,7 +1992,8 @@ pub struct SanPath {
     pub state: SanPathState,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// 뒤로 갈수록 나쁘다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SanPathState {

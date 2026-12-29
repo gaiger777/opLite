@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use orbivisor_types::node::{FcPort, SanNodeState};
+use orbivisor_types::node::{FcPath, FcPort, SanNodeState};
 
 use crate::ceph::{Cmd, CmdOutput, CommandRunner, SystemRunner};
 
@@ -134,6 +134,31 @@ impl SanHost {
             .map_err(|e| e.to_string())
     }
 
+    /// 볼륨 그룹의 장치 `devices`로 가는 FC 경로. 제때 읽지 못하면 앞에 본 `before` 그대로다.
+    pub async fn fc_paths(&self, devices: Vec<String>, before: Vec<FcPath>) -> Vec<FcPath> {
+        let (root, known) = (self.root.clone(), before.clone());
+        let read = tokio::task::spawn_blocking(move || {
+            let net = crate::NetFs::under(&root);
+            let disks: Vec<String> = devices
+                .iter()
+                .flat_map(|d| crate::hostcheck::pv_disks(&net, d))
+                .collect();
+            crate::fc::fc_paths(&root, &disks, &known)
+        });
+        match tokio::time::timeout(Duration::from_secs(10), read).await {
+            Ok(Ok(paths)) => paths,
+            _ => before,
+        }
+    }
+
+    /// 경로가 둘 이상인데 묶이지 않은 FC LUN이 보이는지. 제때 읽지 못하면 아니라고 본다.
+    pub async fn fc_unbundled(&self) -> bool {
+        let root = self.root.clone();
+        let read = tokio::task::spawn_blocking(move || crate::fc::unbundled(&root));
+        let read = tokio::time::timeout(Duration::from_secs(10), read).await;
+        matches!(read, Ok(Ok(true)))
+    }
+
     /// 잠금 데몬을 쓰도록 설정하고 부팅 때 켜지게 한다. 켜지는 않는다: 감시 장치를 orbivisord가 쥐고 있으면 wdmd가 뜨지
     /// 못하므로 부르는 쪽이 orbivisord를 멈춘 사이에 켠다([`Self::start_script`]).
     ///
@@ -223,7 +248,7 @@ impl SanHost {
         Ok(())
     }
 
-    /// 포털이 둘 이상인 iSCSI 풀을 위해 multipathd를 켠다. 돌고 있으면 아무것도 하지 않고, 설정 파일이 있는데 꺼져 있으면
+    /// 경로가 둘 이상인 iSCSI·FC LUN을 위해 multipathd를 켠다. 돌고 있으면 아무것도 하지 않고, 설정 파일이 있는데 꺼져 있으면
     /// 관리자가 끈 것으로 본다.
     pub async fn ensure_multipath(&self) -> Result<(), String> {
         const UNIT: &str = "multipathd.service";

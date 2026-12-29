@@ -1266,6 +1266,7 @@ mod tests {
             iscsi: None,
             nvme: None,
             shared_vg: None,
+            fc: Vec::new(),
             import_files: Vec::new(),
         }
     }

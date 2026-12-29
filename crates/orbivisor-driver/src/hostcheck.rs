@@ -975,6 +975,22 @@ fn nvme_paths(net: &NetFs, name: &str) -> Option<Paths> {
     })
 }
 
+/// PV 장치 `dev` 아래의 실제 디스크(`sdb`, `nvme0n1`)
+pub(crate) fn pv_disks(net: &NetFs, dev: &str) -> Vec<String> {
+    let dev = &resolve_dev(dev);
+    let name = dev.strip_prefix("/dev/").unwrap_or(dev);
+    let dm = match dev.strip_prefix("/dev/mapper/") {
+        Some(mapped) => dm_by_name(net, mapped),
+        None if name.starts_with("dm-") => Some(name.to_string()),
+        None => return vec![name.to_string()],
+    };
+    let mut disks = Vec::new();
+    if let Some(dm) = dm {
+        dm_paths(net, &dm, DM_DEPTH, &mut disks);
+    }
+    disks
+}
+
 /// PV 장치(`pvs`의 `pv_name`)의 경로 수. dm(multipath)이면 그 아래 장치들, 커널 다중 경로 NVMe면 컨트롤러들, 아니면 장치 하나다. 링크 이름
 /// (`/dev/disk/by-id/…`)은 먼저 따라간다.
 pub fn pv_paths(net: &NetFs, dev: &str) -> Paths {

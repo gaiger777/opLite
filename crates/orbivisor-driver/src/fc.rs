@@ -2,13 +2,14 @@
 //!
 //! LIP(`issue_lip`)은 보내지 않는다: 도는 VM의 입출력을 끊는다.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use orbivisor_types::node::{
-    FcPort, FcPortState, FcTarget, FcTargetState, MAX_FC_PORTS, MAX_FC_TARGETS,
+    FcPath, FcPort, FcPortState, FcTarget, FcTargetState, MAX_FC_PORTS, MAX_FC_TARGETS,
+    SanPathState,
 };
 use orbivisor_types::san::wwn;
 
@@ -104,6 +105,121 @@ pub fn fc_ports(root: &Path) -> Vec<FcPort> {
     ports.sort_by(|a, b| a.wwpn.cmp(&b.wwpn));
     ports.truncate(MAX_FC_PORTS);
     ports
+}
+
+/// SCSI 디스크 `disk`(`sdb`)가 FC로 붙었으면 그 호스트와 원격 포트(`host1`, `rport-1:0-0`)
+fn scsi_ends(root: &Path, disk: &str) -> Option<(String, String)> {
+    let device = root.join("sys/class/block").join(disk).join("device");
+    let real = std::fs::canonicalize(device).ok()?;
+    let part = |wanted: fn(&str) -> bool| {
+        real.components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .find(|c| wanted(c))
+    };
+    let rport = part(|c| c.starts_with("rport-"))?;
+    Some((part(|c| host_number(c).is_some())?, rport))
+}
+
+/// NVMe 컨트롤러 주소(`traddr=nn-0x…:pn-0x…,host_traddr=nn-0x…:pn-0x…`)에서 `key`의 WWPN
+fn nvme_wwpn(address: &str, key: &str) -> Option<String> {
+    let value = address
+        .split(',')
+        .find_map(|part| part.trim().strip_prefix(key)?.strip_prefix('='))?;
+    wwn(value.rsplit_once("pn-")?.1)
+}
+
+/// 디스크 하나의 FC 경로(이 노드의 WWPN, 대상 WWPN, 상태). SCSI 디스크는 하나, 커널 다중 경로 NVMe는 컨트롤러마다 하나다.
+fn disk_paths(root: &Path, disk: &str) -> Vec<(String, String, SanPathState)> {
+    let device = root.join("sys/class/block").join(disk).join("device");
+    if disk.starts_with("nvme") {
+        // 다중 경로가 꺼져 있으면 `device`가 컨트롤러다.
+        let mut controllers = vec![device.clone()];
+        controllers.extend(names(&device).iter().map(|n| device.join(n)));
+        return controllers
+            .iter()
+            .filter(|c| read(&c.join("transport")).as_deref() == Some("fc"))
+            .filter_map(|c| {
+                let address = read(&c.join("address"))?;
+                let state = match read(&c.join("state"))?.as_str() {
+                    "live" => SanPathState::Live,
+                    "new" | "connecting" | "resetting" => SanPathState::Connecting,
+                    _ => SanPathState::Down,
+                };
+                Some((
+                    nvme_wwpn(&address, "host_traddr")?,
+                    nvme_wwpn(&address, "traddr")?,
+                    state,
+                ))
+            })
+            .collect();
+    }
+    let path = || {
+        let (host, rport) = scsi_ends(root, disk)?;
+        let port = root.join("sys/class/fc_host").join(host);
+        let target = root.join("sys/class/fc_remote_ports").join(rport);
+        let state = match read(&device.join("state"))?.as_str() {
+            "running" => SanPathState::Live,
+            "blocked" => SanPathState::Connecting,
+            _ => SanPathState::Down,
+        };
+        Some((
+            wwn(&read(&port.join("port_name"))?)?,
+            wwn(&read(&target.join("port_name"))?)?,
+            state,
+        ))
+    };
+    path().into_iter().collect()
+}
+
+/// 디스크 `disks`로 가는 FC 경로(포트·대상 순). `before`에 있다가 사라진 경로는 그 포트나 대상이 끊긴 동안 `down`으로 남긴다: 커널은
+/// 오래 끊긴 경로의 장치를 지우므로 남은 것만 세면 온전해 보인다. 떼어 낸 HBA와 LUN만 거둔 대상은 남기지 않는다.
+pub fn fc_paths(root: &Path, disks: &[String], before: &[FcPath]) -> Vec<FcPath> {
+    let mut paths: BTreeMap<(String, String), SanPathState> = BTreeMap::new();
+    for (port, target, state) in disks.iter().flat_map(|d| disk_paths(root, d)) {
+        let worst = paths.entry((port, target)).or_insert(state);
+        *worst = state.max(*worst);
+    }
+    let ports = fc_ports(root);
+    for gone in before {
+        let lost = ports.iter().any(|p| {
+            let cut = |t: &FcTarget| t.wwpn == gone.target && t.state != FcTargetState::Online;
+            p.wwpn == gone.port && (p.state != FcPortState::Online || p.targets.iter().any(cut))
+        });
+        if lost {
+            paths
+                .entry((gone.port.clone(), gone.target.clone()))
+                .or_insert(SanPathState::Down);
+        }
+    }
+    paths
+        .into_iter()
+        .map(|((port, target), state)| FcPath {
+            port,
+            target,
+            state,
+        })
+        .collect()
+}
+
+/// 경로가 둘 이상인데 multipath 장치로 묶이지 않은 FC LUN이 있는지
+pub fn unbundled(root: &Path) -> bool {
+    let block = root.join("sys/class/block");
+    let mut luns: BTreeMap<String, (usize, bool)> = BTreeMap::new();
+    for disk in names(&block) {
+        if !disk.starts_with("sd") || scsi_ends(root, &disk).is_none() {
+            continue;
+        }
+        let Some(wwid) = read(&block.join(&disk).join("device/wwid")) else {
+            continue;
+        };
+        let bundled = names(&block.join(&disk).join("holders")).iter().any(|h| {
+            read(&block.join(h).join("dm/uuid")).is_some_and(|uuid| uuid.starts_with("mpath-"))
+        });
+        let lun = luns.entry(wwid).or_default();
+        lun.0 += 1;
+        lun.1 |= bundled;
+    }
+    luns.values().any(|(paths, bundled)| *paths > 1 && !bundled)
 }
 
 /// 다시 읽는 중인 호스트의 `scan` 파일. 끝나지 않은 호스트에 또 쓰면 막힌 스레드가 쌓인다.
@@ -316,6 +432,137 @@ mod tests {
         let ports = fc_ports(root);
         assert_eq!(ports[0].targets.len(), MAX_FC_TARGETS);
         assert!(ports[0].truncated);
+    }
+
+    /// FC로 붙은 SCSI 디스크
+    fn disk(root: &Path, name: &str, host: u32, rport: &str, wwid: &str, state: &str) {
+        let at = format!("sys/devices/pci0/host{host}/{rport}/target{host}:0:0/{name}");
+        write(root, &format!("{at}/wwid"), &format!("{wwid}\n"));
+        write(root, &format!("{at}/state"), &format!("{state}\n"));
+        let block = root.join("sys/class/block").join(name);
+        std::fs::create_dir_all(&block).unwrap();
+        std::os::unix::fs::symlink(root.join(at), block.join("device")).unwrap();
+    }
+
+    fn two_paths(root: &Path) {
+        host(root, 1, "0x500143800000000a", "Online", "32 Gbit");
+        host(root, 2, "0x500143800000000b", "Online", "32 Gbit");
+        for n in [1, 2] {
+            let wwpn = format!("0x500600000000000{n}");
+            remote(
+                root,
+                &format!("rport-{n}:0-0"),
+                &wwpn,
+                "Online",
+                "FCP Target",
+            );
+            let name = ["sdb", "sdc"][n - 1];
+            disk(
+                root,
+                name,
+                n as u32,
+                &format!("rport-{n}:0-0"),
+                "naa.aa",
+                "running",
+            );
+        }
+    }
+
+    fn states(paths: &[FcPath]) -> Vec<(&str, &str, SanPathState)> {
+        paths
+            .iter()
+            .map(|p| (&p.port[21..], &p.target[21..], p.state))
+            .collect()
+    }
+
+    #[test]
+    fn a_path_that_vanished_with_its_port_stays_down() {
+        use SanPathState::*;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        two_paths(root);
+        // 로컬 디스크는 경로가 아니다.
+        write(root, "sys/class/block/sda/device/state", "running\n");
+        let disks = ["sda", "sdb", "sdc"].map(String::from);
+        let whole = fc_paths(root, &disks, &[]);
+        assert_eq!(states(&whole), [("0a", "01", Live), ("0b", "02", Live)]);
+        // 막 끊김 → 커널이 장치를 지움
+        disk(root, "sdd", 2, "rport-2:0-0", "naa.bb", "blocked");
+        let more = ["sdb", "sdc", "sdd"].map(String::from);
+        let worst = fc_paths(root, &more, &whole);
+        assert_eq!(
+            states(&worst),
+            [("0a", "01", Live), ("0b", "02", Connecting)]
+        );
+        let port = "sys/class/fc_host/host2/port_state";
+        write(root, port, "Linkdown\n");
+        let left = ["sdb".to_string()];
+        let cut = fc_paths(root, &left, &whole);
+        assert_eq!(states(&cut), [("0a", "01", Live), ("0b", "02", Down)]);
+        // 포트는 돌아왔으나 대상이 없음
+        write(root, port, "Online\n");
+        let target = "sys/class/fc_remote_ports/rport-2:0-0/port_state";
+        write(root, target, "Not Present\n");
+        assert_eq!(fc_paths(root, &left, &cut), cut);
+        // 대상은 보이나 LUN을 거뒀다.
+        write(root, target, "Online\n");
+        assert_eq!(states(&fc_paths(root, &left, &cut)), [("0a", "01", Live)]);
+        // HBA를 떼어 냈다.
+        std::fs::remove_dir_all(root.join("sys/class/fc_host/host2")).unwrap();
+        assert_eq!(states(&fc_paths(root, &left, &cut)), [("0a", "01", Live)]);
+    }
+
+    #[test]
+    fn nvme_controllers_are_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let at = "sys/class/block/nvme0n1/device";
+        write(root, &format!("{at}/subsysnqn"), "nqn.x\n");
+        for (name, transport, state, address) in [
+            (
+                "nvme0",
+                "fc",
+                "live",
+                "traddr=nn-0x2000000000000001:pn-0x5006000000000001,host_traddr=nn-0x2000000000000002:pn-0x500143800000000a",
+            ),
+            (
+                "nvme1",
+                "fc",
+                "connecting",
+                "traddr=nn-0x2000000000000001:pn-0x5006000000000002,host_traddr=nn-0x2000000000000002:pn-0x500143800000000b",
+            ),
+            ("nvme2", "tcp", "live", "traddr=10.0.0.1,trsvcid=4420"),
+            ("nvme3", "fc", "live", "traddr=<b>"),
+        ] {
+            write(root, &format!("{at}/{name}/transport"), transport);
+            write(root, &format!("{at}/{name}/state"), state);
+            write(root, &format!("{at}/{name}/address"), address);
+        }
+        assert_eq!(
+            states(&fc_paths(root, &["nvme0n1".into()], &[])),
+            [
+                ("0a", "01", SanPathState::Live),
+                ("0b", "02", SanPathState::Connecting)
+            ]
+        );
+    }
+
+    #[test]
+    fn only_a_lun_with_loose_paths_is_unbundled() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(!unbundled(root));
+        two_paths(root);
+        assert!(unbundled(root));
+        // LVM이 바로 쓰는 것은 묶인 것이 아니다.
+        write(root, "sys/class/block/sdb/holders/dm-0", "");
+        write(root, "sys/class/block/dm-0/dm/uuid", "LVM-x\n");
+        assert!(unbundled(root));
+        write(root, "sys/class/block/dm-0/dm/uuid", "mpath-3600\n");
+        assert!(!unbundled(root));
+        // 경로가 하나인 LUN
+        disk(root, "sdd", 1, "rport-1:0-0", "naa.bb", "running");
+        assert!(!unbundled(root));
     }
 
     #[tokio::test]

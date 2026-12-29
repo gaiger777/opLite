@@ -20,6 +20,8 @@ const LSBLK: &str =
 const HEAD_BYTES: u64 = 1 << 20;
 /// `vgcreate --shared`는 sanlock 임대 자리를 만드느라 오래 걸릴 수 있다.
 const VGCREATE_TIMEOUT: Duration = Duration::from_secs(600);
+/// 켠 multipathd가 경로를 묶기를 이만큼 기다린다.
+const BUNDLE_WAIT: Duration = Duration::from_secs(30);
 /// 답하지 않는 LUN이 많아도 훑어보기는 이만큼에서 그만둔다.
 const LIST_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -271,13 +273,30 @@ impl SanHost {
     /// 비어 있는 LUN `wwid`에 공유 볼륨 그룹 `vg`를 만든다. 이미 무엇이든 담겨 있으면(이름이 같은 볼륨 그룹도 남의 것일 수
     /// 있다) 거절한다.
     pub async fn create_vg(&self, wwid: &str, vg: &str) -> Result<(), String> {
-        self.check_locking().await?;
-        let found = self
-            .find_luns(Some(wwid))
+        self.create_vg_within(wwid, vg, BUNDLE_WAIT).await
+    }
+
+    async fn find_lun(&self, wwid: &str) -> Result<Found, String> {
+        self.find_luns(Some(wwid))
             .await?
             .into_iter()
             .next()
-            .ok_or_else(|| format!("LUN {wwid} is not visible on this node"))?;
+            .ok_or_else(|| format!("LUN {wwid} is not visible on this node"))
+    }
+
+    async fn create_vg_within(&self, wwid: &str, vg: &str, wait: Duration) -> Result<(), String> {
+        self.check_locking().await?;
+        let mut found = self.find_lun(wwid).await?;
+        if found.unbundled && found.lun.content == LunContent::Empty {
+            self.ensure_multipath().await?;
+            for _ in 0..30 {
+                tokio::time::sleep(wait / 30).await;
+                found = self.find_lun(wwid).await?;
+                if !found.unbundled {
+                    break;
+                }
+            }
+        }
         match &found.lun.content {
             LunContent::Empty => {}
             LunContent::SharedVg { name, .. } => {
@@ -293,7 +312,7 @@ impl SanHost {
         }
         if found.unbundled {
             return Err(format!(
-                "LUN {wwid} has {} paths but no multipath device; configure multipathd first",
+                "LUN {wwid} has {} paths but multipathd did not combine them; see `multipath -v3` on the node",
                 found.lun.paths
             ));
         }
@@ -522,13 +541,40 @@ mod tests {
     #[tokio::test]
     async fn paths_that_are_not_bundled_are_refused() {
         let h = host();
-        let disk = |n: &str| format!(r#"{{"name":"/dev/{n}","type":"disk","size":10}}"#);
-        let out = format!(r#"{{"blockdevices":[{},{}]}}"#, disk("sdb"), disk("sdc"));
-        h.runner.reply("lsblk", CmdOutput::ok(out));
+        let list = |rest: &str| {
+            let disk = |n: &str| format!(r#"{{"name":"/dev/{n}","type":"disk","size":10{rest}}}"#);
+            CmdOutput::ok(format!(
+                r#"{{"blockdevices":[{},{}]}}"#,
+                disk("sdb"),
+                disk("sdc")
+            ))
+        };
+        h.runner.reply("lsblk", list(""));
         std::fs::write(h.dir.path().join("dev/sdb"), "\0").unwrap();
-        let error = h.san.create_vg("naa.aa", "san").await.unwrap_err();
-        assert!(error.contains("multipathd"), "{error}");
+        let wait = Duration::from_millis(300);
+        let make = || h.san.create_vg_within("naa.aa", "san", wait);
+        let error = make().await.unwrap_err();
+        assert!(error.contains("did not combine"), "{error}");
+        // 관리자가 끈 multipathd는 켜지 않는다.
+        h.runner.reply(
+            "systemctl is-active --quiet multipathd",
+            CmdOutput::fail(3, ""),
+        );
+        let conf = h.dir.path().join("etc/multipath.conf");
+        std::fs::create_dir_all(conf.parent().unwrap()).unwrap();
+        std::fs::write(&conf, "mine").unwrap();
+        let error = make().await.unwrap_err();
+        assert!(error.contains("is not running"), "{error}");
         assert!(!created(&h));
+        // 켜면 묶인 장치가 나타나기를 기다렸다가 그 위에 만든다.
+        std::fs::remove_file(&conf).unwrap();
+        let mapped = r#","children":[{"name":"/dev/mapper/mpatha","type":"mpath","size":10}]"#;
+        h.runner
+            .reply_seq("lsblk", vec![list(""), list(""), list(mapped)]);
+        make().await.unwrap();
+        let calls = h.runner.calls();
+        assert!(calls.contains(&"systemctl enable --now multipathd.service".to_string()));
+        assert!(calls.last().unwrap().ends_with("/dev/mapper/mpatha"));
     }
 
     #[tokio::test]

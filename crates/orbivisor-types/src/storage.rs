@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::node::{Node, PoolState, SanPath, SanPathState};
+use crate::node::{FcPath, Node, PoolState, SanPath, SanPathState};
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::runtime::ImageFormat;
 use crate::secret::Secret;
@@ -869,9 +869,12 @@ pub fn pool_missing_paths(pool: &StoragePool, nodes: &[Node]) -> Vec<(String, us
                 let paths = &state.nvme.as_ref()?.paths;
                 let live = |p: &&SanPath| p.state == SanPathState::Live;
                 (paths.iter().filter(live).count(), t.portals.len())
-            } else {
+            } else if let Some(t) = iscsi {
                 let sessions = state.iscsi.as_ref()?.sessions as usize;
-                (sessions, 1 + iscsi.as_ref()?.portals.len())
+                (sessions, 1 + t.portals.len())
+            } else {
+                let live = |p: &&FcPath| p.state == SanPathState::Live;
+                (state.fc.iter().filter(live).count(), state.fc.len())
             };
             (up < all).then(|| (n.name.clone(), up, all))
         })
@@ -2971,6 +2974,23 @@ mod tests {
             ..Default::default()
         };
         assert!(pool_missing_paths(&pool, &[node("n", true, sessions(0))]).is_empty());
+        let fc = |states: &[SanPathState]| PoolState {
+            pool_id: id,
+            fc: states
+                .iter()
+                .map(|&state| FcPath {
+                    port: "p".into(),
+                    target: "t".into(),
+                    state,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let nodes = [
+            node("a", true, fc(&[SanPathState::Live, SanPathState::Live])),
+            node("b", true, fc(&[SanPathState::Live, SanPathState::Down])),
+        ];
+        assert_eq!(pool_missing_paths(&pool, &nodes), [("b".into(), 1, 2)]);
         let PoolBackend::LvmShared { iscsi, .. } = &mut pool.spec.backend else {
             unreachable!()
         };

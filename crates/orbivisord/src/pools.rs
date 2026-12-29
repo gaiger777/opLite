@@ -24,8 +24,8 @@ use orbivisor_driver::nvme::NvmeFs;
 use orbivisor_driver::san::SanHost;
 use orbivisor_driver::{Capacity, LvInfo, RbdSpace, VgInfo, ZfsDataset};
 use orbivisor_types::node::{
-    FC_SAN, FcPort, IscsiState, Node, NodeSpec, NodeStatus, NvmeState, PoolImportFile, PoolState,
-    SanNodeState, SanPathState, SharedVgState,
+    FC_SAN, FcPath, FcPort, IscsiState, Node, NodeSpec, NodeStatus, NvmeState, PoolImportFile,
+    PoolState, SanNodeState, SanPathState, SharedVgState,
 };
 use orbivisor_types::resource::Kind;
 use orbivisor_types::san::{SanAccess, SanNodeScan};
@@ -464,7 +464,7 @@ pub trait MountOps: Send + Sync + 'static {
     async fn nvme_state(&self, target: &NvmeTarget) -> NvmeState;
     /// 커널의 NVMe 다중 경로가 켜져 있는지
     fn nvme_multipath(&self) -> bool;
-    /// iSCSI 다중 경로(multipathd)를 켠다. 켤 수 없으면 까닭을 돌려준다(계획 181).
+    /// 다중 경로(multipathd)를 켠다. 켤 수 없으면 까닭을 돌려준다(계획 181).
     async fn ensure_multipath(&self) -> Result<(), String>;
     /// 이름이 `vg`인 공유 볼륨 그룹의 LUN을 이 노드의 LVM에 등록한다(계획 181). `uuid`는 다른 노드가 알린 것. 등록했는지를
     /// 돌려준다.
@@ -473,6 +473,10 @@ pub trait MountOps: Send + Sync + 'static {
     async fn san_state(&self) -> Result<SanNodeState, String>;
     /// 이 노드의 FC HBA 포트
     async fn fc_ports(&self) -> Result<Vec<FcPort>, String>;
+    /// VG `vg`로 가는 FC 경로. `before`는 앞에 본 것이다(사라진 경로를 알아본다). FC가 아니면 비었다.
+    async fn fc_paths(&self, vg: &str, before: Vec<FcPath>) -> Vec<FcPath>;
+    /// 경로가 둘 이상인데 묶이지 않은 FC LUN이 보이는지
+    async fn fc_unbundled(&self) -> bool;
     /// VG `vg`의 PV가 모두 다중 경로(dm-multipath, 경로 둘 이상) 장치인지. 읽지 못하면 그 까닭.
     async fn vg_multipath(&self, vg: &str) -> Result<bool, String>;
     /// VG `vg`의 잠금을 시작한다(`vgchange --lockstart`). 실패하면 stderr.
@@ -668,6 +672,19 @@ impl MountOps for SystemMount {
 
     async fn fc_ports(&self) -> Result<Vec<FcPort>, String> {
         SanHost::default().fc_ports().await
+    }
+
+    async fn fc_paths(&self, vg: &str, before: Vec<FcPath>) -> Vec<FcPath> {
+        if !Path::new("/sys/class/fc_host").exists() {
+            return Vec::new();
+        }
+        let devices = orbivisor_driver::pvs(Path::new("pvs"), vg).await;
+        let devices = devices.unwrap_or_default();
+        SanHost::default().fc_paths(devices, before).await
+    }
+
+    async fn fc_unbundled(&self) -> bool {
+        SanHost::default().fc_unbundled().await
     }
 
     async fn vg_multipath(&self, vg: &str) -> Result<bool, String> {
@@ -1421,7 +1438,17 @@ impl Pools {
                         None => self.shared_vg_uuid(pool)?,
                     };
                     let late = self.lvm_shared_checks.contains_key(&pool.id);
-                    let task = self.lvm_shared_check(pool.id, vg, link, known, in_use);
+                    // 옛 노드는 이 칸을 버린다: 모든 노드가 알 때까지 쓰지 않는다.
+                    let fc = (link.is_none()
+                        && crate::hardware::ready(&self.cluster, self.node, FC_SAN))
+                    .then(|| {
+                        let before = me.status.pools.get(&pool.name);
+                        before
+                            .filter(|s| s.pool_id == pool.id)
+                            .map(|s| s.fc.clone())
+                            .unwrap_or_default()
+                    });
+                    let task = self.lvm_shared_check(pool.id, vg, link, known, in_use, fc);
                     lvm_shared_checks.push((*pool, task, late));
                 }
             }
@@ -1741,6 +1768,7 @@ impl Pools {
                     iscsi: None,
                     nvme: None,
                     shared_vg: None,
+                    fc: Vec::new(),
                     import_files: Vec::new(),
                 },
                 Ok(Ok(_)) => not_ready(id, format!("{vg}/{thinpool} is not a thin pool")),
@@ -1768,6 +1796,7 @@ impl Pools {
                     iscsi: None,
                     nvme: None,
                     shared_vg: None,
+                    fc: Vec::new(),
                     import_files: Vec::new(),
                 },
                 Ok(Ok(_)) => not_ready(
@@ -1828,7 +1857,8 @@ impl Pools {
     /// 세션 수를 상태에 적고(로그인이 실패해도 — 타깃 ACL을 맞출 때 쓴다), 세션이 둘 이상인데 VG가 다중 경로 장치 위에
     /// 있지 않으면 준비되지 않았다(같은 LUN을 두 장치로 보면 LVM이 섞어 쓸 수 있다 — 계획 91 §4.2 5번). NVMe도 같고 다중 경로는
     /// 커널의 것이다(계획 181). VG UUID를 읽었으면 그
-    /// 정체·잠금 종류와 이 노드의 host_id(읽지 못하면 없음)를 `shared_vg`에 적는다(계획 91-4 — 같은 저장소 판정).
+    /// 정체·잠금 종류와 이 노드의 host_id(읽지 못하면 없음)를 `shared_vg`에 적는다(계획 91-4 — 같은 저장소 판정). `fc`(앞에 본 FC
+    /// 경로)가 있으면 지금의 FC 경로를 적는다.
     fn lvm_shared_check(
         &mut self,
         id: Uuid,
@@ -1836,6 +1866,7 @@ impl Pools {
         link: Option<SanLink>,
         uuid: Option<String>,
         in_use: Option<String>,
+        fc: Option<Vec<FcPath>>,
     ) -> JoinHandle<PoolState> {
         if let Some(task) = self.lvm_shared_checks.remove(&id) {
             return task;
@@ -1849,6 +1880,8 @@ impl Pools {
                 Some(link @ SanLink::Iscsi(_)) if link.portals() > 1 => {
                     ops.ensure_multipath().await.err()
                 }
+                // 이미 보이는 LUN(FC): 묶이면 다음 확인이 볼륨 그룹을 본다.
+                None if ops.fc_unbundled().await => ops.ensure_multipath().await.err(),
                 _ => None,
             };
             let prepare = async {
@@ -1883,13 +1916,22 @@ impl Pools {
                 Some(link) => Some(link.state(ops.as_ref()).await),
                 None => None,
             };
+            let fc = match fc {
+                Some(before) => ops.fc_paths(&vg, before).await,
+                None => Vec::new(),
+            };
             let with_san = |s: PoolState| {
                 let (iscsi, nvme) = match state.clone() {
                     Some(SanState::Iscsi(i)) => (Some(i), None),
                     Some(SanState::Nvme(n)) => (None, Some(n)),
                     None => (None, None),
                 };
-                PoolState { iscsi, nvme, ..s }
+                PoolState {
+                    iscsi,
+                    nvme,
+                    fc: fc.clone(),
+                    ..s
+                }
             };
             if let Err(e) = prepared {
                 let e = match &state {
@@ -2053,6 +2095,7 @@ impl Pools {
                     iscsi: None,
                     nvme: None,
                     shared_vg: None,
+                    fc: Vec::new(),
                     import_files,
                 },
                 Ok(Ok(Err(e))) => not_ready(pool.id, format!("{}: {e}", dir.display())),
@@ -2330,6 +2373,12 @@ mod tests {
         iscsi_sessions: AtomicU64,
         /// 참이면 VG가 다중 경로 장치 위에 있다.
         multipath: AtomicBool,
+        /// 볼륨 그룹으로 가는 FC 경로
+        fc_paths: Mutex<Vec<FcPath>>,
+        /// 받은 앞의 FC 경로
+        fc_before: Mutex<Vec<FcPath>>,
+        /// 참이면 묶이지 않은 FC LUN이 있다.
+        fc_unbundled: AtomicBool,
         /// multipathd를 켤 수 없는 까닭
         multipathd_error: Mutex<Option<String>>,
         /// 공유 볼륨 그룹의 잠금 준비
@@ -2534,6 +2583,15 @@ mod tests {
                 fc: Vec::new(),
                 ..self.san.lock().unwrap().clone()
             })
+        }
+
+        async fn fc_paths(&self, _vg: &str, before: Vec<FcPath>) -> Vec<FcPath> {
+            *self.fc_before.lock().unwrap() = before;
+            self.fc_paths.lock().unwrap().clone()
+        }
+
+        async fn fc_unbundled(&self) -> bool {
+            self.fc_unbundled.load(Ordering::SeqCst)
         }
 
         async fn fc_ports(&self) -> Result<Vec<FcPort>, String> {
@@ -3741,6 +3799,40 @@ mod tests {
             s.pools.tick().await.unwrap();
             assert_eq!(status(&s).san.unwrap().fc, want);
         }
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 계획 189: 접속 정보가 없는 공유 LVM 풀은 FC 경로를 적고(다음 확인에 앞의 것을 넘긴다), 묶이지 않은 LUN이 있으면 multipathd를
+    /// 켠다.
+    #[tokio::test]
+    async fn fc_pools_show_their_paths_and_turn_multipathd_on() {
+        let mut s = setup().await;
+        s.pool("fc", lvm_shared("fc", None), vec![]).await;
+        s.pool("san", lvm_shared("san", Some(("10.0.0.9", IQN))), vec![])
+            .await;
+        let path = FcPath {
+            port: "50:01:43:80:00:00:00:0a".into(),
+            target: "50:06:00:00:00:00:00:01".into(),
+            state: SanPathState::Live,
+        };
+        *s.fake.fc_paths.lock().unwrap() = vec![path.clone()];
+        s.fake.fc_unbundled.store(true, Ordering::SeqCst);
+        *s.fake.multipathd_error.lock().unwrap() = Some("multipathd is not installed".into());
+        s.pools.tick().await.unwrap();
+        let states = s.states();
+        assert_eq!(states["fc"].fc, vec![path.clone()]);
+        assert_eq!(states["san"].fc, []);
+        let error = states["fc"].error.clone().unwrap();
+        assert!(error.contains("multipathd is not installed"), "{error}");
+        s.fake
+            .vgs
+            .lock()
+            .unwrap()
+            .insert("fc".into(), vg("fc", "sanlock", 100 * GIB, 40 * GIB));
+        s.fake.fc_unbundled.store(false, Ordering::SeqCst);
+        s.pools.tick().await.unwrap();
+        assert!(s.states()["fc"].ready);
+        assert_eq!(*s.fake.fc_before.lock().unwrap(), vec![path]);
         s.cluster.shutdown().await.unwrap();
     }
 

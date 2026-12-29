@@ -17341,6 +17341,14 @@ export interface components {
          * @enum {string}
          */
         FaultSeverity: "down" | "degraded";
+        /** @description 이 노드의 FC 포트에서 배열의 포트로 가는 경로 하나(계획 189). LUN이 여럿이면 가장 나쁜 상태다. */
+        FcPath: {
+            /** @description 이 노드의 포트(WWPN) */
+            port: string;
+            state: components["schemas"]["SanPathState"];
+            /** @description 배열의 포트(WWPN) */
+            target: string;
+        };
         /** @description FC HBA 포트 하나(계획 189) */
         FcPort: {
             /** @description 커널이 알린 링크 속도(`32 Gbit`). 링크가 없으면 없다. */
@@ -30138,6 +30146,11 @@ export interface components {
              */
             error: string | null;
             /**
+             * @description 따로 접속하지 않는 공유 LVM 풀의 FC 경로(계획 189 — 포트·대상 순). 사라진 경로도 그 포트나 대상이 끊긴 동안은 `down`으로
+             *     남는다. FC가 아니면 쓰지 않는다(옛 노드는 이 칸을 버린다).
+             */
+            fc?: components["schemas"]["FcPath"][];
+            /**
              * @description 파일 풀의 가져오기 폴더 `<풀 루트>/import/`에 운영자가 넣은 파일(계획 97 — 이름 순, 최대 [`MAX_IMPORT_FILES`]). 비었거나
              *     파일 풀이 아니면 쓰지 않는다(옛 노드는 이 칸을 버린다).
              */
@@ -35415,7 +35428,10 @@ export interface components {
             portal: string;
             state: components["schemas"]["SanPathState"];
         };
-        /** @enum {string} */
+        /**
+         * @description 뒤로 갈수록 나쁘다.
+         * @enum {string}
+         */
         SanPathState: "live" | "connecting" | "down";
         SanPrepareRequest: {
             /**

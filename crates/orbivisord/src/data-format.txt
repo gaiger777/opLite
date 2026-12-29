@@ -598,3 +598,5 @@
 1 4cc771c8cc426b756074db1559c69cd01556dac4ad91e1c9dbfaf797f69efbcf
 # 계획 189: SanNodeState.fc(옛 판은 모르는 칸을 버림)
 1 2db36afe89b6f6578954ccc219ba5ced39b25a99ac43d6226418dae8eb89bf6f
+# 계획 189: PoolState.fc(모든 노드에 fc-san이 있을 때만 적고, 비면 적지 않음)
+1 45c08dd8f1797ba3e2a162657b9c1bc37857e725a29230e1aebecf0841f43f21
