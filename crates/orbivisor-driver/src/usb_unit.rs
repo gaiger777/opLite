@@ -46,9 +46,10 @@ pub async fn start(daemon: &Path, want: &VmUsb) -> Result<String, String> {
             return Err(b.to_string());
         }
         let node = usb::node(root, &device.port).ok_or("the USB device is not plugged in")?;
-        Ok((device.port.clone(), node))
+        let twins = usb::twins(root, &device.port);
+        Ok((device.port.clone(), node, twins))
     });
-    let (port, node) = found.await.map_err(|e| e.to_string())??;
+    let (port, node, twins) = found.await.map_err(|e| e.to_string())??;
     let control = control(&port);
     match usb_relay::ask(&control, usb_relay::Request::Status, None).await {
         Ok(r) if r.device == node.address() => return Ok(port),
@@ -57,7 +58,7 @@ pub async fn start(daemon: &Path, want: &VmUsb) -> Result<String, String> {
         Err(_) => {}
     }
     let out = Command::new("systemd-run")
-        .args(service_args(&port, &node))
+        .args(service_args(&port, &node, &twins))
         .arg(daemon)
         .args(["usb-relay", &node.address()])
         .arg(&control)
@@ -107,7 +108,7 @@ fn checked(what: &str, out: std::io::Result<Output>) -> Result<(), String> {
     ))
 }
 
-fn service_args(port: &str, node: &UsbNode) -> Vec<String> {
+fn service_args(port: &str, node: &UsbNode, twins: &[PathBuf]) -> Vec<String> {
     let name = name(port);
     let path = node.path().display().to_string();
     let mut args = vec![
@@ -148,6 +149,12 @@ fn service_args(port: &str, node: &UsbNode) -> Vec<String> {
         ]
         .map(|p| format!("--property={p}")),
     );
+    // 같은 모델의 다른 장치를 숨긴다([`usb::twins`]). `-`: 그사이 뽑혔으면 넘어간다.
+    args.extend(
+        twins
+            .iter()
+            .map(|t| format!("--property=InaccessiblePaths=-{}", t.display())),
+    );
     args
 }
 
@@ -158,7 +165,7 @@ mod tests {
     #[test]
     fn the_unit_reaches_one_device_only() {
         let node = UsbNode { bus: 1, device: 23 };
-        let args = service_args("1-2.3", &node);
+        let args = service_args("1-2.3", &node, &["/sys/devices/usb1/1-1".into()]);
         for want in [
             "--unit=opl-usb-1-2.3",
             "--property=DevicePolicy=closed",
@@ -166,6 +173,7 @@ mod tests {
             "--property=PrivateNetwork=yes",
             "--property=CapabilityBoundingSet=",
             "--property=DynamicUser=yes",
+            "--property=InaccessiblePaths=-/sys/devices/usb1/1-1",
             "--property=ExecStartPre=+/usr/bin/chown --reference=/run/opl-usb-1-2.3 /dev/bus/usb/001/023",
         ] {
             assert!(args.iter().any(|a| a == want), "{want}");
