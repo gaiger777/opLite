@@ -1119,7 +1119,7 @@ impl QemuHypervisor {
         let mut cmd = if self.config.systemd_scope {
             clear_stale_scope(&format!("opl-vm-{}.scope", vm.id)).await;
             let mut cmd = tokio::process::Command::new("systemd-run");
-            cmd.args(vm_scope_args(vm.id, vm.pinning.as_ref()))
+            cmd.args(vm_scope_args(vm))
                 .arg("--")
                 .args(self.config.mcs.wrap(mcs))
                 .arg(binary);
@@ -3686,6 +3686,10 @@ impl Hypervisor for QemuHypervisor {
                 qmp_call(qmp.blockdev_del(left), "QMP blockdev-del").await?;
             }
         }
+        // 키를 넘기기 전에 막는다(계획 188 §6). 막지 못하면 붙이지 않는다.
+        if self.config.systemd_scope && disk.secrets.any() {
+            set_scope_property(&format!("opl-vm-{id}.scope"), NO_SWAP).await?;
+        }
         self.open_disk_nodes(id, &handle, disk, &node, None).await?;
         let mut dev = match disk.bus {
             // scsi LUN(계획 88): 루트 포트를 쓰지 않고 디스크 컨트롤러의 LUN = QEMU 번호(cmdline과 같다)
@@ -4185,7 +4189,7 @@ impl Hypervisor for QemuHypervisor {
         {
             let unit = format!("opl-vm-{id}.scope");
             if scope_cpus(&unit).await.as_ref() != Some(cpus) {
-                set_scope_cpus(&unit, cpus).await?;
+                set_scope_property(&unit, &format!("AllowedCPUs={cpus}")).await?;
                 changed += 1;
             }
         }
@@ -6250,13 +6254,24 @@ async fn delete_taps(net: Option<&dyn HostNet>, id: Uuid) -> bool {
     true
 }
 
-/// VM 스코프의 인자: [`scope_args`]에 고정(계획 64)의 `AllowedCPUs`. 고정이 없거나 스코프를 묶지 않으면 지금 그대로다.
-fn vm_scope_args(id: Uuid, pinning: Option<&RuntimePinning>) -> Vec<String> {
-    let mut args = scope_args(id);
-    if let Some(cpus) = pinning.and_then(|p| p.scope.as_ref()) {
+/// VM 스코프의 인자: [`scope_args`]에 고정(계획 64)의 `AllowedCPUs`와, 보호 VM이면 [`NO_SWAP`]. 둘 다 아니면 지금 그대로다.
+fn vm_scope_args(vm: &VmRuntimeSpec) -> Vec<String> {
+    let mut args = scope_args(vm.id);
+    if let Some(cpus) = vm.pinning.as_ref().and_then(|p| p.scope.as_ref()) {
         args.push(format!("--property=AllowedCPUs={cpus}"));
     }
+    if keeps_secrets(vm) {
+        args.push(format!("--property={NO_SWAP}"));
+    }
     args
+}
+
+/// 메모리를 노드 스왑(평문 디스크)으로 내리지 않는 유닛 속성(계획 188 §6)
+pub(crate) const NO_SWAP: &str = "MemorySwapMax=0";
+
+/// 메모리가 디스크에 평문으로 닿으면 안 되는 VM(계획 188 §6): 암호화 디스크(QEMU가 키를, 게스트가 평문을 든다)나 vTPM이 있다.
+fn keeps_secrets(vm: &VmRuntimeSpec) -> bool {
+    vm.tpm.is_some() || vm.disks.iter().any(|d| d.secrets.any())
 }
 
 /// QEMU를 띄우는 시간 한도: 30초 + 미리 잡는 메모리(전용·hugepages VM, 계획 64) GiB마다 1초
@@ -6413,11 +6428,11 @@ async fn scope_cpus(unit: &str) -> Option<CpuSet> {
     crate::affinity::systemd_cpus(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// 도는 스코프 `unit`의 `AllowedCPUs`를 바꾼다(`systemctl set-property --runtime`).
-async fn set_scope_cpus(unit: &str, cpus: &CpuSet) -> Result<(), DriverError> {
+/// 도는 스코프 `unit`의 속성(`이름=값`)을 바꾼다(`systemctl set-property --runtime`).
+async fn set_scope_property(unit: &str, property: &str) -> Result<(), DriverError> {
     let out = tokio::process::Command::new("systemctl")
         .args(["set-property", "--runtime", unit])
-        .arg(format!("AllowedCPUs={cpus}"))
+        .arg(property)
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output();
@@ -6428,7 +6443,7 @@ async fn set_scope_cpus(unit: &str, cpus: &CpuSet) -> Result<(), DriverError> {
         Ok(())
     } else {
         Err(DriverError::Io(std::io::Error::other(format!(
-            "cannot set AllowedCPUs={cpus} on {unit}: {}",
+            "cannot set {property} on {unit}: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         ))))
     }
@@ -7201,21 +7216,47 @@ mod tests {
         );
     }
 
+    /// 암호화 디스크(backing 층만이어도)나 vTPM이 있는 VM의 메모리는 노드 스왑으로 내려가지 않는다(계획 188 §6).
+    #[test]
+    fn vms_with_secrets_are_never_swapped_out() {
+        let no_swap = "--property=MemorySwapMax=0".to_string();
+        let key = orbivisor_types::disk_key::DiskSecret::from(
+            &orbivisor_types::disk_key::Dek::from_bytes([5; 32]),
+        );
+        let mut vm = spec();
+        vm.disks = vec![hot_disk(DiskKind::Block)];
+        assert!(!vm_scope_args(&vm).contains(&no_swap));
+        vm.disks[0].secrets.backing = vec![None, Some(key.clone())];
+        assert!(vm_scope_args(&vm).contains(&no_swap));
+        vm.disks[0].secrets = Default::default();
+        vm.disks[0].secrets.image = Some(key);
+        assert!(vm_scope_args(&vm).contains(&no_swap));
+        vm.disks.clear();
+        vm.tpm = Some(orbivisor_types::runtime::RuntimeTpm {
+            fresh: true,
+            epoch: 0,
+        });
+        assert!(vm_scope_args(&vm).contains(&no_swap));
+    }
+
     /// 고정이 없으면 VM 스코프의 인자는 지금 그대로이고, 스코프를 묶는 고정은 `AllowedCPUs`를 더한다(계획 64). 미리 잡는
     /// 메모리만큼 띄우는 시간이 늘어난다.
     #[test]
     fn pinned_vms_get_allowed_cpus_and_more_time_to_preallocate() {
-        let id = Uuid::nil();
-        assert_eq!(vm_scope_args(id, None), scope_args(id));
+        let mut vm = spec();
+        let id = vm.id;
+        assert_eq!(vm_scope_args(&vm), scope_args(id));
         let mut pin = RuntimePinning {
             emulator: "1".parse().unwrap(),
             vcpus: vec!["2".parse().unwrap(), "3".parse().unwrap()],
             slots_per_socket: 2,
             scope: None,
         };
-        assert_eq!(vm_scope_args(id, Some(&pin)), scope_args(id));
+        vm.pinning = Some(pin.clone());
+        assert_eq!(vm_scope_args(&vm), scope_args(id));
         pin.scope = Some(pin.all());
-        let args = vm_scope_args(id, Some(&pin));
+        vm.pinning = Some(pin);
+        let args = vm_scope_args(&vm);
         assert_eq!(args[..args.len() - 1], scope_args(id)[..]);
         assert_eq!(args.last().unwrap(), "--property=AllowedCPUs=1-3");
 

@@ -109,8 +109,9 @@ else
 fi
 # 호스트 보호(계획 147): OOM killer는 데몬보다 QEMU를 고르고, CPU가 붐벼도 데몬이 먼저 돌고, 데몬 메모리는 회수에서 지킨다.
 if grep -qx 'OOMScoreAdjust=-900' "$UNIT_DIR/orbivisord.service" && grep -qx 'CPUWeight=1000' "$UNIT_DIR/orbivisord.service" &&
-	grep -qx 'MemoryMin=256M' "$UNIT_DIR/orbivisord.service" && grep -qx 'MemoryLow=512M' "$UNIT_DIR/orbivisord.service"; then
-	ok "유닛은 OOMScoreAdjust=-900·CPUWeight=1000·MemoryMin=256M·MemoryLow=512M"
+	grep -qx 'MemoryMin=256M' "$UNIT_DIR/orbivisord.service" && grep -qx 'MemoryLow=512M' "$UNIT_DIR/orbivisord.service" &&
+	grep -qx 'MemorySwapMax=0' "$UNIT_DIR/orbivisord.service"; then
+	ok "유닛은 OOMScoreAdjust=-900·CPUWeight=1000·MemoryMin=256M·MemoryLow=512M·MemorySwapMax=0"
 else
 	fail "유닛 호스트 보호: $(grep -E '^(OOM|CPU|Memory)' "$UNIT_DIR/orbivisord.service")"
 fi

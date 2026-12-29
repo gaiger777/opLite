@@ -42,6 +42,8 @@ CPUWeight=1000
 # 데몬 메모리를 회수에서 지킨다(평소 상주 몇백 MiB). VM 자리는 스케줄러의 호스트 예약 메모리가 따로 남긴다.
 MemoryMin=256M
 MemoryLow=512M
+# 디스크 암호화 키·클러스터 비밀을 메모리에 든다: 노드 스왑(평문 디스크)으로 내리지 않는다(계획 188).
+MemorySwapMax=0
 
 [Install]
 WantedBy=multi-user.target

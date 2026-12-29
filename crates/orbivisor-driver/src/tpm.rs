@@ -317,6 +317,8 @@ fn scope_args(id: Uuid) -> Vec<String> {
         format!("--unit=opl-tpm-{id}"),
         "--property=Before=orbivisord.service".into(),
         "--property=After=network-online.target remote-fs.target".into(),
+        // 봉인된 키를 메모리에 든다: 노드 스왑(평문 디스크)으로 내리지 않는다(계획 188 §6).
+        format!("--property={}", crate::qemu::NO_SWAP),
     ]
 }
 
@@ -933,6 +935,7 @@ mod tests {
             scope_args(Uuid::nil())[3],
             format!("--unit=opl-tpm-{}", Uuid::nil())
         );
+        assert!(scope_args(Uuid::nil()).contains(&"--property=MemorySwapMax=0".to_string()));
     }
 
     /// swtpm 0.7~0.10의 `--print-capabilities`와 QEMU 8.2·11.1의 `-tpmdev help` 모양

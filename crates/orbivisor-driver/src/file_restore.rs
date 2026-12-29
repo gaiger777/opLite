@@ -1492,9 +1492,10 @@ async fn isolation(
     Ok((drop, caps.sandbox))
 }
 
-/// QEMU를 감싸는 `systemd-run`의 인자(`--` 앞): 메모리(설정 + QEMU 몫 256 MiB)·작업 수·CPU 몫을 묶는다(§7.2).
-fn helper_scope_args(id: Uuid, cfg: &HelperConfig) -> Vec<String> {
-    vec![
+/// QEMU를 감싸는 `systemd-run`의 인자(`--` 앞): 메모리(설정 + QEMU 몫 256 MiB)·작업 수·CPU 몫을 묶는다(§7.2). `secrets`(암호화 디스크가 있음)면
+/// 노드 스왑으로 내리지 않는다(계획 188 §6).
+fn helper_scope_args(id: Uuid, cfg: &HelperConfig, secrets: bool) -> Vec<String> {
+    let mut args = vec![
         "--scope".into(),
         "--quiet".into(),
         "--collect".into(),
@@ -1502,7 +1503,11 @@ fn helper_scope_args(id: Uuid, cfg: &HelperConfig) -> Vec<String> {
         format!("--property=MemoryMax={}M", u64::from(cfg.memory_mib) + 256),
         "--property=TasksMax=64".into(),
         format!("--property=CPUQuota={}%", cfg.vcpus * 100),
-    ]
+    ];
+    if secrets {
+        args.push(format!("--property={}", crate::qemu::NO_SWAP));
+    }
+    args
 }
 
 fn check_launch(host: &HostProfile, launch: &HelperLaunch) -> Result<(), DriverError> {
@@ -1732,9 +1737,13 @@ async fn launch_qemu(
     let mut cmd = if systemd_scope {
         crate::qemu::clear_stale_scope(&format!("{UNIT_PREFIX}{}.scope", launch.id)).await;
         let mut cmd = tokio::process::Command::new("systemd-run");
-        cmd.args(helper_scope_args(launch.id, cfg))
-            .arg("--")
-            .arg(&host.qemu_binary);
+        cmd.args(helper_scope_args(
+            launch.id,
+            cfg,
+            launch.disks.iter().any(|d| d.key.is_some()),
+        ))
+        .arg("--")
+        .arg(&host.qemu_binary);
         cmd
     } else {
         tokio::process::Command::new(&host.qemu_binary)
