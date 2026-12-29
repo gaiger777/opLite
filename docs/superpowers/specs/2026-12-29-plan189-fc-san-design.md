@@ -28,7 +28,7 @@ FC LUN은 "이미 보이는 LUN"으로 공유 볼륨 그룹을 만들 수 있다
   `FcTarget{wwpn, state: online|blocked|lost, nvme: bool}`. 포트와 대상은 WWPN 순. 오류 계수처럼 늘 바뀌는 값은 넣지 않는다(Raft 쓰기가 는다)
   → 지표로만 낸다.
 - WWPN은 `50:01:43:80:…` 꼴로 보인다(sysfs의 `0x…`에서 바꿈). 모양이 다르면 그 포트를 버린다.
-- 포트 32개, 포트마다 대상 256개까지. 넘으면 자르고 잘랐다고 알린다.
+- 포트 16개, 포트마다 대상 64개까지. 넘으면 자르고 잘랐다고 알린다.
 
 ## 4. 노드
 - 읽기: `/sys/class/fc_host/*`, `/sys/class/fc_remote_ports/rport-*`(역할이 Target인 것만).

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use orbivisor_types::node::SanNodeState;
+use orbivisor_types::node::{FcPort, SanNodeState};
 
 use crate::ceph::{Cmd, CmdOutput, CommandRunner, SystemRunner};
 
@@ -120,7 +120,18 @@ impl SanHost {
         Ok(SanNodeState {
             locking: self.uses_lvmlockd().await? && self.active("lvmlockd.service").await?,
             host_id: self.host_id().await?,
+            ..Default::default()
         })
+    }
+
+    /// 이 노드의 FC HBA 포트. 드라이버가 제때 답하지 않으면 오류다.
+    pub async fn fc_ports(&self) -> Result<Vec<FcPort>, String> {
+        let root = self.root.clone();
+        let read = tokio::task::spawn_blocking(move || crate::fc::fc_ports(&root));
+        tokio::time::timeout(Duration::from_secs(10), read)
+            .await
+            .map_err(|_| "the FC adapters do not answer".to_string())?
+            .map_err(|e| e.to_string())
     }
 
     /// 잠금 데몬을 쓰도록 설정하고 부팅 때 켜지게 한다. 켜지는 않는다: 감시 장치를 orbivisord가 쥐고 있으면 wdmd가 뜨지
@@ -397,7 +408,8 @@ mod tests {
             h.san.state().await,
             Ok(SanNodeState {
                 locking: true,
-                host_id: Some(3)
+                host_id: Some(3),
+                ..Default::default()
             })
         );
         assert_eq!(h.san.check_locking().await, Ok(()));

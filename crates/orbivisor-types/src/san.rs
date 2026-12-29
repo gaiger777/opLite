@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::node::FcPort;
 use crate::storage::{IscsiTarget, NvmeTarget};
 
 /// 배열이 준 이름(WWID·제품 이름·볼륨 그룹 이름)의 최대 길이
@@ -15,6 +16,17 @@ pub fn clean_text(text: &str) -> String {
         .filter(|c| !c.is_control())
         .take(MAX_SAN_TEXT)
         .collect()
+}
+
+/// sysfs의 WWN(`0x5001438000000001`)을 `50:01:43:80:00:00:00:01` 꼴로. 16진수 16자가 아니면 없다.
+pub fn wwn(raw: &str) -> Option<String> {
+    let hex = raw.strip_prefix("0x").unwrap_or(raw);
+    if hex.len() != 16 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let hex = hex.to_ascii_lowercase();
+    let pairs: Vec<&str> = (0..16).step_by(2).map(|i| &hex[i..i + 2]).collect();
+    Some(pairs.join(":"))
 }
 
 /// 붙을 배열. 둘 다 없으면 이미 보이는 LUN만 본다(FC 등).
@@ -66,6 +78,9 @@ pub struct SanNodeScan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub luns: Vec<SanLun>,
+    /// 이 노드의 FC HBA 포트(계획 189)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fc: Vec<FcPort>,
 }
 
 /// 훑어보기 응답(`POST /san/scan`)
@@ -103,6 +118,10 @@ pub struct SanScanNode {
     pub error: Option<String>,
     /// 공유 볼륨 그룹의 잠금 준비가 되었는지(`san-prepare`)
     pub locking: bool,
+    /// FC HBA 포트(계획 189). 배열의 허용 목록에는 이 포트들의 WWPN을 넣는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub fc: Vec<FcPort>,
 }
 
 /// 노드마다의 결과를 LUN 하나에 한 줄로 모은다. 노드마다 담긴 것이 다르게 보이면(막 만든 볼륨 그룹을 아직 못 읽은 노드) 빈 것보다
@@ -143,6 +162,23 @@ mod tests {
     fn text_from_the_array_is_cleaned() {
         assert_eq!(clean_text("  LIO-ORG\u{1b}[31m disk\n"), "LIO-ORG[31m disk");
         assert_eq!(clean_text(&"가".repeat(500)).chars().count(), MAX_SAN_TEXT);
+    }
+
+    #[test]
+    fn only_a_wwn_becomes_a_wwn() {
+        let shown = Some("50:01:43:80:0a:bc:de:f1".to_string());
+        assert_eq!(wwn("0x500143800abcdef1"), shown);
+        assert_eq!(wwn("500143800ABCDEF1"), shown);
+        for bad in [
+            "",
+            "0x",
+            "0x500143800abcdef",
+            "0x500143800abcdef12",
+            "0x500143800abcdeg1",
+            "가나다라마1",
+        ] {
+            assert_eq!(wwn(bad), None, "{bad}");
+        }
     }
 
     #[test]

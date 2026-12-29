@@ -1119,6 +1119,7 @@ pub const FEATURES: &[&str] = &[
     EVPN_ZONE,
     USB_REDIRECT,
     MEMORY_RECLAIM,
+    FC_SAN,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1529,6 +1530,9 @@ pub const USB_REDIRECT: &str = "usb-redirect";
 /// 메모리 회수(계획 188): 설정 `memory_reclaim`, `VmSpec.memory_guarantee_mib`. 옛 노드는 새 칸을 풀지 못하고 메모리를 되찾지
 /// 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const MEMORY_RECLAIM: &str = "memory-reclaim";
+/// FC SAN(계획 189): `SanNodeState.fc`, 볼륨 그룹 늘리기와 LUN 더하기. 옛 노드는 새 칸을 버리고 새 Task를 풀지 못하므로 모든
+/// 노드가 알릴 때만 쓰고 받는다(409 `cluster_upgrading`).
+pub const FC_SAN: &str = "fc-san";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -1883,6 +1887,72 @@ pub struct SanNodeState {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub host_id: Option<u16>,
+    /// 이 노드의 FC HBA 포트(계획 189 — WWPN 순, [`MAX_FC_PORTS`]개까지). 없으면 쓰지 않는다. 오류 계수처럼 늘 바뀌는 값은 넣지
+    /// 않는다(지표로 낸다).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub fc: Vec<FcPort>,
+}
+
+/// 노드 하나가 알리는 FC 포트 수 상한
+pub const MAX_FC_PORTS: usize = 16;
+/// 포트 하나가 알리는 대상 수 상한
+pub const MAX_FC_TARGETS: usize = 64;
+
+/// FC HBA 포트 하나(계획 189)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FcPort {
+    /// 스위치의 조닝과 배열의 호스트에 넣을 이름(`50:01:43:80:…`)
+    pub wwpn: String,
+    pub wwnn: String,
+    pub state: FcPortState,
+    /// 커널이 알린 링크 속도(`32 Gbit`). 링크가 없으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub speed: Option<String>,
+    /// 이 포트가 보는 배열의 포트(WWPN 순, [`MAX_FC_TARGETS`]개까지)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub targets: Vec<FcTarget>,
+    /// 대상이 더 있으나 잘랐다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FcPortState {
+    Online,
+    /// 케이블이나 스위치 포트가 끊겼다.
+    Linkdown,
+    Offline,
+    Other,
+}
+
+/// FC 포트가 보는 배열의 포트 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FcTarget {
+    pub wwpn: String,
+    pub state: FcTargetState,
+    /// NVMe/FC를 말한다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub nvme: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FcTargetState {
+    Online,
+    /// 방금 끊겨 커널이 돌아오기를 기다린다.
+    Blocked,
+    /// 끊겼다.
+    Lost,
 }
 
 /// 노드의 NVMe/TCP 연결 상태(계획 181)
@@ -2519,6 +2589,7 @@ mod tests {
                 "evpn-zone",
                 "usb-redirect",
                 "memory-reclaim",
+                "fc-san",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

@@ -249,8 +249,9 @@ impl SanHost {
         Ok(found.into_iter().map(|f| f.lun).collect())
     }
 
-    /// 배열에 나중에 더한 LUN이 보이게 iSCSI 세션을 다시 읽는다. 세션이 없거나 실패해도 있는 LUN은 보이므로 넘어간다.
-    pub async fn rescan(&self) {
+    /// 배열에 나중에 더한 LUN이 보이게 iSCSI 세션과 FC 포트를 다시 읽는다. 세션이 없거나 실패해도 있는 LUN은 보이므로 넘어간다.
+    /// FC에서 알릴 것이 있으면 돌려준다.
+    pub async fn rescan(&self) -> Option<String> {
         let args = ["-m", "session", "--rescan"];
         if let Err(error) = self
             .luns_with("iscsiadm", &args, Duration::from_secs(20))
@@ -258,6 +259,13 @@ impl SanHost {
         {
             tracing::debug!(%error, "iscsi rescan failed");
         }
+        let said = crate::fc::rescan(self.root()).await;
+        // 새 장치의 이름과 다중 경로가 정해진 뒤에 목록을 읽는다.
+        let args = ["settle", "--timeout=10"];
+        let _ = self
+            .luns_with("udevadm", &args, Duration::from_secs(15))
+            .await;
+        said
     }
 
     /// 비어 있는 LUN `wwid`에 공유 볼륨 그룹 `vg`를 만든다. 이미 무엇이든 담겨 있으면(이름이 같은 볼륨 그룹도 남의 것일 수

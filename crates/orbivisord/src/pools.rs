@@ -24,8 +24,8 @@ use orbivisor_driver::nvme::NvmeFs;
 use orbivisor_driver::san::SanHost;
 use orbivisor_driver::{Capacity, LvInfo, RbdSpace, VgInfo, ZfsDataset};
 use orbivisor_types::node::{
-    IscsiState, Node, NodeSpec, NodeStatus, NvmeState, PoolImportFile, PoolState, SanNodeState,
-    SanPathState, SharedVgState,
+    FC_SAN, FcPort, IscsiState, Node, NodeSpec, NodeStatus, NvmeState, PoolImportFile, PoolState,
+    SanNodeState, SanPathState, SharedVgState,
 };
 use orbivisor_types::resource::Kind;
 use orbivisor_types::san::{SanAccess, SanNodeScan};
@@ -471,6 +471,8 @@ pub trait MountOps: Send + Sync + 'static {
     async fn import_vg(&self, vg: &str, uuid: Option<&str>) -> Result<bool, String>;
     /// 공유 볼륨 그룹의 잠금 준비(계획 181). LVM이 없으면 오류다.
     async fn san_state(&self) -> Result<SanNodeState, String>;
+    /// 이 노드의 FC HBA 포트
+    async fn fc_ports(&self) -> Result<Vec<FcPort>, String>;
     /// VG `vg`의 PV가 모두 다중 경로(dm-multipath, 경로 둘 이상) 장치인지. 읽지 못하면 그 까닭.
     async fn vg_multipath(&self, vg: &str) -> Result<bool, String>;
     /// VG `vg`의 잠금을 시작한다(`vgchange --lockstart`). 실패하면 stderr.
@@ -662,6 +664,10 @@ impl MountOps for SystemMount {
 
     async fn san_state(&self) -> Result<SanNodeState, String> {
         SanHost::default().state().await
+    }
+
+    async fn fc_ports(&self) -> Result<Vec<FcPort>, String> {
+        SanHost::default().fc_ports().await
     }
 
     async fn vg_multipath(&self, vg: &str) -> Result<bool, String> {
@@ -995,11 +1001,12 @@ impl orbivisor_peer::SanSource for SanScanner {
     async fn scan(&self, access: SanAccess) -> Result<SanNodeScan, String> {
         let (initiator, error) = self.connect(access).await;
         let san = SanHost::default();
-        san.rescan().await;
+        let fc = san.rescan().await;
         Ok(SanNodeScan {
             initiator,
-            error,
+            error: error.or(fc),
             luns: san.luns().await?,
+            fc: san.fc_ports().await.unwrap_or_default(),
         })
     }
 }
@@ -1521,7 +1528,20 @@ impl Pools {
             return state.clone();
         }
         let read = tokio::time::timeout(self.check_timeout, self.ops.san_state()).await;
-        let state = read.ok().and_then(Result::ok);
+        let mut state = read.ok().and_then(Result::ok);
+        // 옛 노드는 이 칸을 버린다: 모든 노드가 알 때까지 쓰지 않는다.
+        if let Some(state) = &mut state
+            && crate::hardware::ready(&self.cluster, self.node, FC_SAN)
+        {
+            state.fc = match self.ops.fc_ports().await {
+                Ok(ports) => ports,
+                Err(error) => {
+                    tracing::warn!(%error, "cannot read the fc ports");
+                    let before = self.san.take().and_then(|(_, s)| s);
+                    before.map(|s| s.fc).unwrap_or_default()
+                }
+            };
+        }
         self.san = Some((Instant::now(), state.clone()));
         state
     }
@@ -2510,7 +2530,14 @@ mod tests {
         }
 
         async fn san_state(&self) -> Result<SanNodeState, String> {
-            Ok(self.san.lock().unwrap().clone())
+            Ok(SanNodeState {
+                fc: Vec::new(),
+                ..self.san.lock().unwrap().clone()
+            })
+        }
+
+        async fn fc_ports(&self) -> Result<Vec<FcPort>, String> {
+            Ok(self.san.lock().unwrap().fc.clone())
         }
 
         async fn vg_multipath(&self, vg: &str) -> Result<bool, String> {
@@ -3670,6 +3697,7 @@ mod tests {
         let ready = SanNodeState {
             locking: true,
             host_id: Some(3),
+            ..Default::default()
         };
         *s.fake.san.lock().unwrap() = ready.clone();
         s.pools.tick().await.unwrap();
@@ -3677,6 +3705,42 @@ mod tests {
         s.pools.san = None;
         s.pools.tick().await.unwrap();
         assert_eq!(san(&s), Some(ready));
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 계획 189: 옛 노드는 FC 포트 칸을 버리므로 모든 노드가 알 때만 쓴다.
+    #[tokio::test]
+    async fn fc_ports_are_written_once_every_node_knows_them() {
+        let mut s = setup().await;
+        let port = FcPort {
+            wwpn: "50:01:43:80:00:00:00:0a".into(),
+            wwnn: "20:00:00:25:b5:00:00:01".into(),
+            state: orbivisor_types::node::FcPortState::Online,
+            speed: Some("32 Gbit".into()),
+            targets: Vec::new(),
+            truncated: false,
+        };
+        s.fake.san.lock().unwrap().fc = vec![port.clone()];
+        let status = |s: &Setup| {
+            let node = s.cluster.get::<NodeSpec>(s.node).unwrap().unwrap();
+            node.status
+        };
+        let me = s.cluster.get::<NodeSpec>(s.node).unwrap().unwrap();
+        let old = Resource::new("old", me.spec.clone());
+        s.cluster.create(&old).await.unwrap();
+        for (features, want) in [(vec![], vec![]), (vec![FC_SAN.to_string()], vec![port])] {
+            let known = NodeStatus {
+                features,
+                ..Default::default()
+            };
+            s.cluster
+                .update_status::<NodeSpec>(old.id, &known)
+                .await
+                .unwrap();
+            s.pools.san = None;
+            s.pools.tick().await.unwrap();
+            assert_eq!(status(&s).san.unwrap().fc, want);
+        }
         s.cluster.shutdown().await.unwrap();
     }
 

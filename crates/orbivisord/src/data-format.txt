@@ -596,3 +596,5 @@
 1 b195aeceae1f272be63c17810b02f8693b5b3f0350fbf3b94bf5c311080a8cd3
 # 계획 188: VmSpec.memory_guarantee_mib·RunningHardware.balloon·SettingsSpec.memory_reclaim·경보 지표 mem_refault — 기능 memory-reclaim이 모든 노드에 있을 때만 적고, 비면 적지 않음. NodeSecurity.swap_plaintext는 늘 적지만 옛 노드가 모르는 필드로 넘김 → 같은 번호
 1 4cc771c8cc426b756074db1559c69cd01556dac4ad91e1c9dbfaf797f69efbcf
+# 계획 189: SanNodeState.fc(옛 판은 모르는 칸을 버림)
+1 2db36afe89b6f6578954ccc219ba5ced39b25a99ac43d6226418dae8eb89bf6f

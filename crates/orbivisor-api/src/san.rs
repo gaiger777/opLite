@@ -398,12 +398,12 @@ pub async fn scan(
     };
     let mut luns = Vec::new();
     for (node, scan) in nodes.iter().zip(scans) {
-        let (initiator, error) = match scan {
+        let (initiator, error, fc) = match scan {
             Ok(scan) => {
                 luns.push((node.id, scan.luns));
-                (scan.initiator, scan.error)
+                (scan.initiator, scan.error, scan.fc)
             }
-            Err(e) => (None, Some(e)),
+            Err(e) => (None, Some(e), Vec::new()),
         };
         out.nodes.push(SanScanNode {
             id: node.id,
@@ -411,6 +411,7 @@ pub async fn scan(
             initiator,
             error,
             locking: node.status.san.as_ref().is_some_and(|s| s.locking),
+            fc,
         });
     }
     out.luns = merge_luns(&luns);
@@ -539,6 +540,7 @@ mod tests {
             initiator: initiator.map(Into::into),
             error: error.map(Into::into),
             locking: true,
+            fc: Vec::new(),
         };
         let mut nodes = [
             node("a", Some("nqn.x"), None),

@@ -16,6 +16,7 @@ pub mod dhcp;
 mod disk_fds;
 pub mod distro;
 pub mod error;
+pub mod fc;
 pub mod file_restore;
 pub mod firewall;
 // FT VM의 tap 막기(계획 177)

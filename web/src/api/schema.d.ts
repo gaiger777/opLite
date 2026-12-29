@@ -17341,6 +17341,30 @@ export interface components {
          * @enum {string}
          */
         FaultSeverity: "down" | "degraded";
+        /** @description FC HBA 포트 하나(계획 189) */
+        FcPort: {
+            /** @description 커널이 알린 링크 속도(`32 Gbit`). 링크가 없으면 없다. */
+            speed?: string;
+            state: components["schemas"]["FcPortState"];
+            /** @description 이 포트가 보는 배열의 포트(WWPN 순, [`MAX_FC_TARGETS`]개까지) */
+            targets?: components["schemas"]["FcTarget"][];
+            /** @description 대상이 더 있으나 잘랐다. */
+            truncated?: boolean;
+            wwnn: string;
+            /** @description 스위치의 조닝과 배열의 호스트에 넣을 이름(`50:01:43:80:…`) */
+            wwpn: string;
+        };
+        /** @enum {string} */
+        FcPortState: "online" | "linkdown" | "offline" | "other";
+        /** @description FC 포트가 보는 배열의 포트 하나 */
+        FcTarget: {
+            /** @description NVMe/FC를 말한다. */
+            nvme?: boolean;
+            state: components["schemas"]["FcTargetState"];
+            wwpn: string;
+        };
+        /** @enum {string} */
+        FcTargetState: "online" | "blocked" | "lost";
         /** @description 이웃 노드의 전원 읽기 결과(설계 §8.1). `error`가 있으면 모든 방법이 실패한 것이다(`fence_unreachable`). */
         FenceCheck: {
             /**
@@ -35371,6 +35395,11 @@ export interface components {
         /** @description 노드가 공유 볼륨 그룹(lvmlockd)을 쓸 준비가 되었는지(계획 181) */
         SanNodeState: {
             /**
+             * @description 이 노드의 FC HBA 포트(계획 189 — WWPN 순, [`MAX_FC_PORTS`]개까지). 없으면 쓰지 않는다. 오류 계수처럼 늘 바뀌는 값은 넣지
+             *     않는다(지표로 낸다).
+             */
+            fc?: components["schemas"]["FcPort"][];
+            /**
              * Format: int32
              * @description 이 노드의 sanlock host_id(`local/host_id`, 1~2000). 정하지 않았으면 없다.
              */
@@ -35412,6 +35441,8 @@ export interface components {
         SanScanNode: {
             /** @description 붙거나 훑어보지 못한 까닭 */
             error?: string;
+            /** @description FC HBA 포트(계획 189). 배열의 허용 목록에는 이 포트들의 WWPN을 넣는다. */
+            fc?: components["schemas"]["FcPort"][];
             /** Format: uuid */
             id: string;
             /** @description 배열의 허용 목록에 넣을 이름(iSCSI 이니시에이터 이름이나 호스트 NQN) */

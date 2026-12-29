@@ -30,6 +30,7 @@ async fn nodes(env: &Env) -> Uuid {
     other.status.san = Some(SanNodeState {
         locking: true,
         host_id: Some(1),
+        ..Default::default()
     });
     env.cluster
         .update_status::<NodeSpec>(other.id, &other.status)
@@ -96,6 +97,7 @@ async fn a_node_keeps_its_host_id() {
     me.status.san = Some(SanNodeState {
         locking: false,
         host_id: Some(7),
+        ..Default::default()
     });
     env.cluster
         .update_status::<NodeSpec>(env.node, &me.status)
@@ -187,6 +189,7 @@ impl orbivisor_peer::SanSource for FakeSan {
                 paths: 2,
                 content: LunContent::Empty,
             }],
+            fc: Vec::new(),
         })
     }
 }
