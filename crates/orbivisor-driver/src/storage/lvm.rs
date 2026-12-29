@@ -5240,6 +5240,27 @@ mod tests {
         assert_eq!(got.unwrap(), None);
         assert!(lvm.taken().is_empty());
         assert!(qemu_calls(tools.path()).is_empty());
+
+        // 자료가 100 MiB까지 흩어져 있고 8 MiB(클러스터 64개)만 쓰면, 그 뒤로 예약의 나머지가 모두 들어갈 만큼 남긴다.
+        storage
+            .reserve_snapshot(&p, id, QCOW2, 300 * MIB)
+            .await
+            .unwrap();
+        lvm.taken();
+        std::fs::write(
+            tools.path().join("check.json"),
+            format!(
+                r#"{{"image-end-offset": {}, "allocated-clusters": 64, "check-errors": 0}}"#,
+                100 * MIB
+            ),
+        )
+        .unwrap();
+        let got = storage.reclaim_snapshot(&p, id, QCOW2, made, &none).await;
+        assert!(got.unwrap().is_some());
+        assert!(
+            lvm.taken()
+                .contains(&format!("reduce vg0/{lv} {}", 92 * MIB + made))
+        );
         // raw 볼륨에는 스냅샷 예약이 없다.
         assert!(matches!(
             storage.reclaim_snapshot(&p, id, RAW, 1, &none).await,
