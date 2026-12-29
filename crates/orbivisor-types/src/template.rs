@@ -418,6 +418,7 @@ impl TemplateDraft {
             folder: None,
             gpu_guest_metrics: false,
             usb: vec![],
+            memory_guarantee_mib: None,
             gpu_policy: None,
             gpus: vec![],
             hardened: false,

@@ -187,6 +187,11 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub wire_encryption: Option<crate::wire::WireEncryption>,
+    /// 메모리 회수(계획 188). 없으면 꺼짐이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `memory-reclaim`이 모두 있을 때만
+    /// 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub memory_reclaim: Option<crate::reclaim::MemoryReclaimSettings>,
 }
 
 /// 감사 기록 설정(계획 151)
@@ -1108,6 +1113,7 @@ mod tests {
             login_notice: None,
             audit: None,
             wire_encryption: None,
+            memory_reclaim: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),

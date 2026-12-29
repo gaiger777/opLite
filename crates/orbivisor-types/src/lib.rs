@@ -96,6 +96,7 @@ pub mod qemu_version;
 pub mod qos;
 pub mod quota;
 pub mod realm;
+pub mod reclaim;
 pub mod recovery_check;
 pub mod rehearsal;
 pub mod remote;

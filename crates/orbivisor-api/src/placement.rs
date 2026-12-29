@@ -13,6 +13,7 @@ use orbivisor_types::hotplug;
 use orbivisor_types::node::Node;
 use orbivisor_types::overcommit::vm_shared_vcpus;
 use orbivisor_types::placement::{DEFAULT_WEIGHT, HaGroup, PlacementRule, RuleKind};
+use orbivisor_types::reclaim;
 use orbivisor_types::vm::{PowerState, Vm};
 use uuid::Uuid;
 
@@ -46,6 +47,8 @@ struct Sums {
     /// [`vm_small_mib`]의 합
     occupied_vcpus: BTreeMap<Uuid, u64>,
     occupied_small: BTreeMap<Uuid, u64>,
+    /// 보장 메모리([`Load::guaranteed_mib`], 계획 188)의 합
+    occupied_guaranteed: BTreeMap<Uuid, u64>,
     index: BTreeMap<Uuid, usize>,
 }
 
@@ -68,6 +71,7 @@ impl Assign {
                 let l = load_on(v, node, &none, true);
                 *sums.occupied_vcpus.entry(node).or_default() += l.vcpus;
                 *sums.occupied_small.entry(node).or_default() += l.small_mib;
+                *sums.occupied_guaranteed.entry(node).or_default() += l.guaranteed_mib;
             }
         }
         Self(BTreeMap::new(), Some(Arc::new(sums)))
@@ -175,6 +179,8 @@ pub(crate) struct Load {
     pub small_mib: u64,
     /// 할당 메모리([`hotplug::allocated_memory_mib`])
     pub allocated_mib: u64,
+    /// 보통 메모리 가운데 회수하지 않는 몫([`reclaim::guarantee_mib`], 계획 188)
+    pub guaranteed_mib: u64,
 }
 
 impl Load {
@@ -185,10 +191,15 @@ impl Load {
             Seat::Main => 0,
             Seat::Second => allocated,
         };
+        let small = u64::from(vm_small_mib(vm));
         Self {
             vcpus: u64::from(vm_shared_vcpus(vm)),
-            small_mib: u64::from(vm_small_mib(vm)) + copy,
+            small_mib: small + copy,
             allocated_mib: allocated + copy,
+            guaranteed_mib: small.min(u64::from(reclaim::guarantee_mib(
+                &vm.spec,
+                vm.status.hardware.as_ref(),
+            ))) + copy,
         }
     }
 }
@@ -534,6 +545,27 @@ pub(crate) fn committed(
         .fold((0, 0), |(c, m), l| (c + l.vcpus, m + l.small_mib))
 }
 
+/// 노드를 차지한 VM([`committed`]와 같은 자리)의 보장 메모리 합(계획 188)
+pub(crate) fn guaranteed(node: &Node, inv: &Inventory, assign: &Assign, skip: &[Uuid]) -> u64 {
+    let indexed = assign.sum_on(
+        inv,
+        node,
+        skip,
+        true,
+        |l| l.guaranteed_mib,
+        |s| {
+            let sums = &s.occupied_guaranteed;
+            sums.get(&node.id).copied().unwrap_or_default()
+        },
+    );
+    indexed.unwrap_or_else(|| {
+        let others = inv.vms.iter().filter(|v| !skip.contains(&v.id));
+        others
+            .map(|v| load_on(v, node.id, assign, true).guaranteed_mib)
+            .sum()
+    })
+}
+
 /// 이 노드에서 실행하기로 된 VM(`skip` 빼고, [`Assign`]의 자리를 따름)에 배정된 메모리의 합
 pub fn allocated_mib(node: &Node, inv: &Inventory, assign: &Assign, skip: &[Uuid]) -> u64 {
     let indexed = assign.sum_on(
@@ -792,6 +824,7 @@ mod tests {
                 folder: None,
                 gpu_guest_metrics: false,
                 usb: vec![],
+                memory_guarantee_mib: None,
                 gpu_policy: None,
                 gpus: vec![],
                 hardened: false,

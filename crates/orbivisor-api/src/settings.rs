@@ -160,6 +160,10 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub gpu_policy: Option<orbivisor_types::gpu::GpuMovePolicy>,
+    /// 메모리 회수(계획 188): 노드의 메모리가 모자랄 때 VM의 덜 쓰는 메모리를 되찾는다. 모든 노드가 `memory-reclaim`을 알아야 한다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub memory_reclaim: Option<orbivisor_types::reclaim::MemoryReclaimSettings>,
     /// 잠금 모드(계획 104 §2) 전체: `mode`(`off`·`normal`·`strict`)와 SSH 예외 사용자(`exception_users`, 16개까지, `root`는
     /// 400). `strict`는 로컬 콘솔 로그인까지 막으므로 `confirm: "strict"`가 있어야 한다(없으면 400
     /// `confirmation_required`). `off`가 아니면 모든 노드가 `lockdown`을 알아야 한다(409 `feature_unavailable`).
@@ -1046,6 +1050,7 @@ pub async fn patch_settings(
         && req.overcommit.is_none()
         && req.energy.is_none()
         && req.gpu_policy.is_none()
+        && req.memory_reclaim.is_none()
         && req.lockdown.is_none()
         && req.host_trust.is_none()
         && req.images.is_none()
@@ -1057,7 +1062,7 @@ pub async fn patch_settings(
         && req.audit.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown, host_trust, images, migration, api_tokens, passwords, sessions, login_notice or audit",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, memory_reclaim, lockdown, host_trust, images, migration, api_tokens, passwords, sessions, login_notice or audit",
         ));
     }
     // 옛 노드는 설정 `images`를 풀지 못한다(계획 116, 검증보다 먼저).
@@ -1123,6 +1128,10 @@ pub async fn patch_settings(
         crate::cluster::require_feature(&state.cluster, orbivisor_types::node::CLUSTER_UPGRADE)?;
         m.validate()
             .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    }
+    // 옛 노드는 설정 `memory_reclaim`을 풀지 못한다(계획 188).
+    if req.memory_reclaim.is_some() {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::MEMORY_RECLAIM)?;
     }
     // 옛 노드는 설정 `gpu_policy`를 풀지 못한다(계획 94 남은 것).
     if req.gpu_policy.is_some() {
@@ -1364,6 +1373,10 @@ pub async fn patch_settings(
             spec.history = (history != HistorySettings::default()).then_some(history);
         }
         // 기본(block)은 쓰지 않는다.
+        // 꺼짐은 없음과 같다: 남기지 않아 옛 버전으로 되돌릴 수 있다.
+        if let Some(r) = req.memory_reclaim {
+            spec.memory_reclaim = r.enabled.then_some(r);
+        }
         if let Some(p) = req.gpu_policy {
             spec.gpu_policy = (p != orbivisor_types::gpu::GpuMovePolicy::Block).then_some(p);
         }
@@ -1601,6 +1614,12 @@ pub async fn patch_settings(
         audit.detail(format!(
             "settings sessions idle_minutes={}",
             written.spec.sessions().idle_minutes
+        ));
+    }
+    if let Some(r) = req.memory_reclaim {
+        audit.detail(format!(
+            "settings memory-reclaim {}",
+            if r.enabled { "on" } else { "off" }
         ));
     }
     if req.audit.is_some() {

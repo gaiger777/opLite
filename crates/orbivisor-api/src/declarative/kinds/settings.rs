@@ -47,6 +47,7 @@ const PATCHABLE: &[&str] = &[
     "metering",
     "overcommit",
     "gpu_policy",
+    "memory_reclaim",
     "host_trust",
 ];
 
@@ -70,6 +71,9 @@ fn patch_body(spec: &SettingsSpec, fields: &[String]) -> Value {
             "ha_start_concurrency" => json!(spec.ha_start_concurrency()),
             "dr_max_parallel" => json!(spec.dr_max_parallel()),
             "gpu_policy" => json!(spec.gpu_policy.unwrap_or_default()),
+            "memory_reclaim" => {
+                json!({ "enabled": spec.memory_reclaim.is_some_and(|r| r.enabled) })
+            }
             // 호스트 신뢰(계획 105): 모드·PCR 전체. `force`는 싣지 않는다 — enforce로 바꿀 때 신뢰되지 않은 노드에 VM이
             // 돌면 400 `untrusted_nodes`(먼저 승인하거나 `settings host-trust --force`).
             "host_trust" => {

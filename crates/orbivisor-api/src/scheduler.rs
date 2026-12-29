@@ -27,6 +27,7 @@ use orbivisor_types::placement::{
     HaGroup, HaGroupSpec, PlacementRule, PlacementRuleSpec, RuleKind,
 };
 use orbivisor_types::qemu_version;
+use orbivisor_types::reclaim;
 use orbivisor_types::replication::{ReplicaVolume, replica_ready};
 use orbivisor_types::sdn::ChassisState;
 use orbivisor_types::settings::{HaReserve, SETTINGS_NAME, SettingsSpec};
@@ -79,6 +80,8 @@ pub struct Inventory {
     /// 오버커밋 한도(설정 `overcommit`, 계획 86). 없으면 한도 없는 옛 동작이다 — [`Inventory::room`]이 지금 셈 그대로를
     /// 돌려주고 노드 조건이 한도를 보지 않는다.
     pub limits: Option<OvercommitSettings>,
+    /// 메모리 회수가 켜졌다(설정 `memory_reclaim`, 계획 188): 한도가 있으면 보장 메모리의 합도 본다([`Inventory::room_check`]).
+    pub reclaim: bool,
     /// GPU 풀(계획 94). GPU 청구가 없는 VM은 보지 않는다.
     pub gpu_pools: Vec<GpuPool>,
     /// 노드 그룹(계획 94 §8 — 멤버는 리더가 계산한 `status.members`). 비면 그룹이 배치에 주는 영향이 없다.
@@ -233,6 +236,10 @@ impl Inventory {
             .get_by_name::<SettingsSpec>(SETTINGS_NAME)?
             .map(|s| s.spec);
         inv.limits = settings.as_ref().and_then(|s| s.overcommit.clone());
+        inv.reclaim = settings
+            .as_ref()
+            .and_then(|s| s.memory_reclaim)
+            .is_some_and(|r| r.enabled);
         let trust_mode = settings.as_ref().map(|s| s.host_trust().mode);
         inv.untrusted = crate::host_trust::untrusted_nodes(
             cluster,
@@ -514,19 +521,21 @@ impl Inventory {
             used: (total as i64 - left).max(0) as u64,
             base: match resource {
                 Resource::Cpu => u64::from(a.shared_threads),
-                Resource::Memory => a.normal_memory_mib,
+                Resource::Memory | Resource::Guarantee => a.normal_memory_mib,
             },
             reserve: match resource {
                 Resource::Cpu => 0,
-                Resource::Memory => a.host_reserve_mib,
+                Resource::Memory | Resource::Guarantee => a.host_reserve_mib,
             },
             pct: match resource {
                 Resource::Cpu => a.cpu_pct,
                 Resource::Memory => a.memory_pct,
+                Resource::Guarantee => 100,
             },
             need: match resource {
                 Resource::Cpu => u64::from(need.vcpus),
                 Resource::Memory => u64::from(need.memory_mib),
+                Resource::Guarantee => u64::from(need.guaranteed_mib),
             },
         };
         if need.vcpus > 0 && room.vcpus < i64::from(need.vcpus) {
@@ -534,6 +543,14 @@ impl Inventory {
         }
         if need.memory_mib > 0 && room.memory_mib < i64::from(need.memory_mib) {
             return Err(refusal(Resource::Memory, room.memory_mib, a.memory_mib));
+        }
+        // 보장 메모리의 합은 비율과 상관없이 물리 안이다(계획 188 §4): 회수가 지킬 수 없는 약속을 하지 않는다.
+        if self.reclaim && need.guaranteed_mib > 0 {
+            let total = a.vm_memory_mib();
+            let left = total as i64 - placement::guaranteed(node, self, assign, skip) as i64;
+            if left < i64::from(need.guaranteed_mib) {
+                return Err(refusal(Resource::Guarantee, left, total));
+            }
         }
         Ok(())
     }
@@ -972,6 +989,8 @@ pub struct Room {
 pub struct RoomNeed {
     pub vcpus: u32,
     pub memory_mib: u32,
+    /// 보통 메모리 가운데 보장 메모리([`reclaim::guarantee_mib`], 계획 188). 회수가 켜졌을 때만 본다.
+    pub guaranteed_mib: u32,
 }
 
 impl RoomNeed {
@@ -980,6 +999,10 @@ impl RoomNeed {
         Self {
             vcpus: overcommit::vm_shared_vcpus(vm),
             memory_mib: vm_small_mib(vm),
+            guaranteed_mib: vm_small_mib(vm).min(reclaim::guarantee_mib(
+                &vm.spec,
+                vm.status.hardware.as_ref(),
+            )),
         }
     }
 
@@ -1001,6 +1024,11 @@ impl RoomNeed {
                 hw.vcpus()
             },
             memory_mib: if hugepages { 0 } else { hw.memory_now() },
+            guaranteed_mib: if hugepages {
+                0
+            } else {
+                reclaim::guarantee_mib(&vm.spec, Some(hw)).min(hw.memory_now())
+            },
         }
     }
 
@@ -1020,6 +1048,11 @@ impl RoomNeed {
                 0
             } else {
                 hw.map_or(spec.memory_mib, |hw| spec.memory_mib.max(hw.memory_now()))
+            },
+            guaranteed_mib: if hugepages {
+                0
+            } else {
+                reclaim::guarantee_mib(spec, hw)
             },
         }
     }
@@ -1043,6 +1076,8 @@ pub enum Admission {
 pub enum Resource {
     Cpu,
     Memory,
+    /// 보장 메모리의 합(계획 188)
+    Guarantee,
 }
 
 /// 오버커밋 한도 때문에 들지 않음(409 `overcommit_cpu`·`overcommit_memory`, 노드 조건의 까닭)
@@ -1069,6 +1104,7 @@ impl RoomRefusal {
         match self.resource {
             Resource::Cpu => "overcommit_cpu",
             Resource::Memory => "overcommit_memory",
+            Resource::Guarantee => "memory_guarantee",
         }
     }
 }
@@ -1088,6 +1124,11 @@ impl std::fmt::Display for RoomRefusal {
                 f,
                 "node {:?} has {left} of {} allocatable vCPUs left{what} ({} used; {} shared threads × {ratio}); the VM needs {} vCPUs",
                 self.node, self.allocatable, self.used, self.base, self.need
+            ),
+            Resource::Guarantee => write!(
+                f,
+                "node {:?} has {left} of {} MiB left to guarantee{what} ({} MiB guaranteed to other VMs; {} MiB normal memory − {} MiB host reserve); the VM needs {} MiB guaranteed",
+                self.node, self.allocatable, self.used, self.base, self.reserve, self.need
             ),
             Resource::Memory if self.reserve > 0 => write!(
                 f,
@@ -1211,6 +1252,7 @@ fn overcommit_hint_for(
         RoomNeed {
             vcpus: acc.vcpus + one.vcpus,
             memory_mib: acc.memory_mib + one.memory_mib,
+            guaranteed_mib: acc.guaranteed_mib + one.guaranteed_mib,
         }
     });
     let skip: Vec<Uuid> = vms.iter().map(|v| v.id).collect();
@@ -2905,6 +2947,7 @@ mod tests {
             folder: None,
             gpu_guest_metrics: false,
             usb: vec![],
+            memory_guarantee_mib: None,
             gpu_policy: None,
             gpus: vec![],
             hardened: false,
@@ -5533,6 +5576,7 @@ mod tests {
                 RoomNeed {
                     vcpus: 0,
                     memory_mib: 6760,
+                    guaranteed_mib: 0,
                 },
                 &[],
                 &none,
@@ -5566,6 +5610,40 @@ mod tests {
     }
 
     /// 전용 CPU의 VM과 hugepages VM은 공유 vCPU·보통 메모리 몫에 들지 않고, 할당 가능도 전용 CPU·풀을 뺀 것이다.
+    #[test]
+    fn guaranteed_memory_stays_within_the_physical_memory() {
+        let n = node(8192);
+        let mut inv = Inventory {
+            nodes: vec![n.clone()],
+            vms: vec![sized("a", 1, 8192, &n)],
+            limits: limits(400, 150),
+            reclaim: true,
+            ..Default::default()
+        };
+        let mut new = wanted(1, 4096);
+        // 4096(8192의 절반) + 2048
+        room_starts(&new, &inv, &n).unwrap();
+        new.spec.memory_guarantee_mib = Some(4096);
+        room_starts(&new, &inv, &n).unwrap();
+        inv.vms[0].spec.memory_guarantee_mib = Some(4097);
+        let refusal = room_starts(&new, &inv, &n).unwrap_err();
+        assert_eq!(refusal.code(), "memory_guarantee");
+        assert_eq!(
+            refusal.to_string(),
+            r#"node "n" has 4095 of 8192 MiB left to guarantee (4097 MiB guaranteed to other VMs; 8192 MiB normal memory − 0 MiB host reserve); the VM needs 4096 MiB guaranteed"#
+        );
+        // 미리 센 표로도, HA 비상 복구도 같다.
+        for admission in [Admission::Normal, Admission::Failover] {
+            let need = RoomNeed::fits_start(&new.spec);
+            let assign = Assign::indexed(&inv);
+            let refusal = inv.room_check_as(&n, need, &[new.id], &assign, admission);
+            assert_eq!(refusal.unwrap_err().left, 4095);
+        }
+        // 회수가 꺼져 있으면 보지 않는다.
+        inv.reclaim = false;
+        room_starts(&new, &inv, &n).unwrap();
+    }
+
     #[test]
     fn dedicated_cpus_and_hugepages_are_never_overcommitted() {
         // CPU 0-7, 전용 0-3 → 공유 4; 2M 풀 512 = 1 GiB → 보통 15 GiB

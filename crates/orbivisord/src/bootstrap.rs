@@ -1616,6 +1616,7 @@ pub(crate) mod tests {
                 "router-bgp",
                 "evpn-zone",
                 "usb-redirect",
+                "memory-reclaim",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1794,6 +1795,7 @@ pub(crate) mod tests {
                 "router-bgp",
                 "evpn-zone",
                 "usb-redirect",
+                "memory-reclaim",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1991,6 +1993,7 @@ pub(crate) mod tests {
                 "router-bgp",
                 "evpn-zone",
                 "usb-redirect",
+                "memory-reclaim",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2408,6 +2411,7 @@ pub(crate) mod tests {
                     "router-bgp",
                     "evpn-zone",
                     "usb-redirect",
+                    "memory-reclaim",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

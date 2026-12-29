@@ -18,8 +18,8 @@ use orbivisor_types::hotplug;
 use orbivisor_types::network::{Network, NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{
     AI_ASSISTANT, DISK_ATTACH, DISK_IDS, FAST_HA, FOLDERS, GUEST_AGENT, GUEST_WATCH_APP,
-    HA_LIVE_ENABLE, HA_PLACEMENT, HOTPLUG, INSTALL_MEDIA, NODE_REPLICATION, Node, NodeSpec,
-    PLACEMENT, TEMPLATES, VTPM, ha_capable,
+    HA_LIVE_ENABLE, HA_PLACEMENT, HOTPLUG, INSTALL_MEDIA, MEMORY_RECLAIM, NODE_REPLICATION, Node,
+    NodeSpec, PLACEMENT, TEMPLATES, VTPM, ha_capable,
 };
 use orbivisor_types::placement::PlacementRuleSpec;
 use orbivisor_types::resource::{
@@ -499,6 +499,10 @@ pub(crate) fn prepare_with(
     if spec.cpu.max_vcpus.is_some() || spec.max_memory_mib.is_some() {
         require_feature(&state.cluster, HOTPLUG)?;
     }
+    // 보장 메모리(계획 188)는 옛 노드가 풀지 못한다.
+    if spec.memory_guarantee_mib.is_some() {
+        require_feature(&state.cluster, MEMORY_RECLAIM)?;
+    }
     // 복제 대상은 옛 노드가 풀지 못한다.
     if !spec.replication.is_empty() {
         require_feature(&state.cluster, NODE_REPLICATION)?;
@@ -765,7 +769,10 @@ pub(crate) fn prepare_with(
                 .filter(|_| placed)
                 .map(RoomNeed::of)
                 .unwrap_or_default();
-            if want.vcpus > had.vcpus || want.memory_mib > had.memory_mib {
+            if want.vcpus > had.vcpus
+                || want.memory_mib > had.memory_mib
+                || want.guaranteed_mib > had.guaranteed_mib
+            {
                 inv.room_check(node, want, &[id], &Assign::default())
                     .map_err(|r| ApiError::conflict(r.code(), r.to_string()))?;
             }
@@ -3481,7 +3488,9 @@ pub(crate) async fn act_on_vm(
                 let pending = RoomNeed::fits_start(&vm.spec);
                 let running = RoomNeed::running(&vm);
                 if inv.limits.is_some()
-                    && (pending.vcpus > running.vcpus || pending.memory_mib > running.memory_mib)
+                    && (pending.vcpus > running.vcpus
+                        || pending.memory_mib > running.memory_mib
+                        || pending.guaranteed_mib > running.guaranteed_mib)
                 {
                     inv.room_check(&node, pending, &[vm.id], &Assign::default())
                         .map_err(|r| ApiError::conflict(r.code(), r.to_string()))?;
@@ -3736,6 +3745,7 @@ fn check_hotplug_memory(
         let need = crate::scheduler::RoomNeed {
             vcpus: want,
             memory_mib: 0,
+            guaranteed_mib: 0,
         };
         inv.room_check(node, need, &[vm.id], &Assign::default())
             .map_err(|r| ApiError::conflict(r.code(), r.to_string()))?;
@@ -3751,6 +3761,8 @@ fn check_hotplug_memory(
             let need = crate::scheduler::RoomNeed {
                 vcpus: 0,
                 memory_mib: want,
+                guaranteed_mib: orbivisor_types::reclaim::guarantee_mib(&vm.spec, Some(hw))
+                    .min(want),
             };
             inv.room_check(node, need, &[vm.id], &Assign::default())
                 .map_err(|r| ApiError::conflict(r.code(), r.to_string()))?;

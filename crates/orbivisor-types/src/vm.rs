@@ -141,6 +141,11 @@ pub struct VmSpec {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub gpu_guest_metrics: bool,
+    /// 보장 메모리(MiB, 계획 188): 노드의 메모리가 모자라도 이만큼은 되찾지 않는다. 없으면 메모리의 50 %이고 쓰지 않아 옛 노드도
+    /// VM을 푼다(넣기는 기능 `memory-reclaim` 뒤).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub memory_guarantee_mib: Option<u32>,
     /// 붙일 USB 장치(계획 187, 2개까지 — 순서가 자리다). 장치가 다른 노드에 꽂혀 있어도 되고, 없어도 VM은 켜진다. 비면 쓰지 않아
     /// 옛 노드도 VM을 푼다(넣기는 기능 `usb-redirect` 뒤).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -562,6 +567,12 @@ impl VmSpec {
                 return Err(ValidationError::MemoryAlign);
             }
         }
+        if self
+            .memory_guarantee_mib
+            .is_some_and(|g| g > self.memory_mib)
+        {
+            return Err(ValidationError::GuaranteeAboveMemory);
+        }
         crate::numa::validate(self)?;
         if self.cdroms.len() > MAX_CDROMS {
             return Err(ValidationError::TooManyCdroms);
@@ -929,6 +940,8 @@ pub enum ValidationError {
     MaxVcpusSockets,
     #[error("cpu.max_vcpus must be at most {MAX_VCPUS}")]
     MaxVcpusTooMany,
+    #[error("memory_guarantee_mib must be at most memory_mib")]
+    GuaranteeAboveMemory,
     #[error("max_memory_mib must be at least memory_mib")]
     MaxMemoryBelow,
     #[error("max_memory_mib must be at most {MAX_HOTPLUG_MEMORY_MIB}")]

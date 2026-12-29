@@ -16,6 +16,7 @@ use orbivisor_types::overcommit::{
     LimitTotals, NodeLimits, OvercommitPreview, OvercommitPreviewNode, OvercommitPreviewRequest,
     OvercommitPreviewVm, OvercommitSettings, ratio_text,
 };
+use orbivisor_types::reclaim::MemoryReclaimSettings;
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use orbivisor_types::simulate::ReadinessLevel;
 use orbivisor_types::vm::{PowerState, Vm, VmSpec};
@@ -388,6 +389,8 @@ pub async fn install_new_cluster_overcommit(cluster: &Cluster) -> Result<bool, C
             SETTINGS_NAME,
             SettingsSpec {
                 overcommit: Some(OvercommitSettings::default()),
+                // 새 클러스터는 메모리 회수를 켠다(계획 188 — 업그레이드한 클러스터는 사람이 켠다).
+                memory_reclaim: Some(MemoryReclaimSettings { enabled: true }),
                 // 새 클러스터는 감사 기록을 1년 남긴다(계획 151-3 — 업그레이드한 클러스터는 정할 때까지 파일 수로 지운다).
                 audit: Some(orbivisor_types::settings::AuditSettings {
                     retention_days: Some(

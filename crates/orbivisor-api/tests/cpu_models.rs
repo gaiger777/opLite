@@ -665,6 +665,7 @@ fn x86_spec(model: &str, node: Uuid, power: PowerState) -> VmSpec {
         folder: None,
         gpu_guest_metrics: false,
         usb: vec![],
+        memory_guarantee_mib: None,
         gpu_policy: None,
         gpus: vec![],
         hardened: false,
