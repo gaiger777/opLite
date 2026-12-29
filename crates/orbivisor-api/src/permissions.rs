@@ -18,7 +18,7 @@ use orbivisor_types::folder::FolderSpec;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{
     AI_ASSISTANT, AUDIT_HARDENING, BACKUP_LOCKS, CONTAINERS, DISK_ATTACH, FILE_RESTORE,
-    FLEET_MIGRATE, FLOW_OBSERVE, FOLDERS, GPU, VM_EXPORT,
+    FLEET_MIGRATE, FLOW_OBSERVE, FOLDERS, GPU, USB_REDIRECT, VM_EXPORT,
 };
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::storage::StoragePoolSpec;
@@ -52,7 +52,8 @@ fn bad(e: impl std::fmt::Display) -> ApiError {
 /// 알 때만. `vm.export`(계획 72)도 같은 까닭으로 모든 노드가 `vm-export`를, `backup.lock`(계획 78)은 `backup-locks`를 알 때만.
 /// `assistant.use`(계획 84)는 `ai-assistant`를 알 때만, `vm.disk`(계획 88)는 `disk-attach`를 알 때만, `network.flows`(계획 89)는
 /// `flow-observe`를 알 때만, `vm.fleet_move`(계획 90)는 `fleet-migrate`를 알 때만, `gpu.use`(계획 94)는 `gpu`를 알 때만,
-/// `audit.read`(계획 151)는 `audit-hardening`을 알 때만, `vm.container`(계획 175)는 `containers`를 알 때만.
+/// `audit.read`(계획 151)는 `audit-hardening`을 알 때만, `vm.container`(계획 175)는 `containers`를 알 때만,
+/// `usb.use`(계획 187)는 `usb-redirect`를 알 때만.
 pub(crate) fn check_privilege_features(
     cluster: &Cluster,
     privileges: &[String],
@@ -68,6 +69,7 @@ pub(crate) fn check_privilege_features(
         (Privilege::GpuUse, GPU),
         (Privilege::AuditRead, AUDIT_HARDENING),
         (Privilege::VmContainer, CONTAINERS),
+        (Privilege::UsbUse, USB_REDIRECT),
     ] {
         if privileges.iter().any(|p| p == privilege.as_str()) {
             require_feature(cluster, feature)?;

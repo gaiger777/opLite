@@ -66,6 +66,19 @@ pub enum UsbBlock {
     Disk,
     /// 노드의 네트워크로 쓰는 어댑터
     Network,
+    /// 노드에 장치를 여는 프로그램(`usbredirect`)이 없다
+    Unsupported,
+}
+
+impl std::fmt::Display for UsbBlock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Console => "it is the keyboard or mouse of the node",
+            Self::Disk => "the node uses the disk",
+            Self::Network => "the node uses the network adapter",
+            Self::Unsupported => "the node does not have the usbredirect program",
+        })
+    }
 }
 
 /// VM에 붙일 장치 하나. 일련번호가 있으면 일련번호로(다른 포트에 꽂아도 따라간다), 없으면 포트로 가리킨다.
@@ -83,6 +96,28 @@ pub struct VmUsb {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub port: Option<String>,
+}
+
+/// 켜진 VM의 USB 자리 하나가 이어졌는지. VM을 돌리는 노드가 바뀔 때만 쓴다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct VmUsbStatus {
+    pub state: UsbState,
+    /// 이어지지 않은 까닭
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum UsbState {
+    Connected,
+    /// 장치는 있으나 아직 잇지 못했다(다시 해 본다).
+    Waiting,
+    /// 장치가 꽂혀 있지 않거나 그 노드가 꺼져 있다.
+    Missing,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

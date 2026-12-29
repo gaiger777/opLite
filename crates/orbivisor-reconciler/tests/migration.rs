@@ -50,6 +50,7 @@ fn opts() -> MigrateOptions {
         switchover_mirrors: false,
         switchover_catch_up: None,
         devices: None,
+        before_switchover: None,
     }
 }
 

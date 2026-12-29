@@ -42,6 +42,7 @@ use crate::backups::now;
 use crate::incoming::deactivate_disks;
 use crate::migration_disks::{self, DiskRecord, RecordedVolume, Role};
 use crate::scheduler::{Inventory, migration_moves, override_pools};
+use crate::usb_agent::UsbMove;
 use orbivisor_types::task_failure::{TaskFailure, code};
 
 /// 확정 쓰기가 (과반수가 없는 등으로) 실패할 때 다시 시도하는 시간. 지나면 되돌린다.
@@ -105,6 +106,10 @@ pub(super) async fn migrate(
     // 대상의 복제본으로 옮기는 디스크의 이 노드 원본(확정 뒤 이 노드의 복제본으로 남는다)
     let kept = kept_volumes(ctx, &migration).await?;
     let _hold = Hold::begin(&ctx.reconciler, id).await;
+    let usb = match &ctx.config.usb {
+        Some(agent) => Some(agent.begin_move(id).await?),
+        None => None,
+    };
     let vm = match mark_migrating(ctx, id, &migration).await {
         Ok(vm) => vm,
         Err(Mark::Refused(e)) => return Err(e),
@@ -120,7 +125,19 @@ pub(super) async fn migrate(
         // 대상 노드가 받는 동안 디스크를 함께 연다(공유 LVM은 LV 잠금을 공유로).
         // 로컬 풀의 디스크는 할 일이 없다(공유 LVM만 잠금을 바꾼다).
         Ok(()) => match set_disks_shared(&ctx.cluster, &vm, &*ctx.storage, true).await {
-            Ok(()) => send(ctx, &peers, &addr, &vm, &migration, slots, task.id).await,
+            Ok(()) => {
+                send(
+                    ctx,
+                    &peers,
+                    &addr,
+                    &vm,
+                    &migration,
+                    slots,
+                    task.id,
+                    usb.as_ref(),
+                )
+                .await
+            }
             Err(e) => Err(coded(
                 TaskFailure::new(code::MIGRATION_STORAGE_NOT_SHARED)
                     .param("vm", &vm.name)
@@ -144,7 +161,11 @@ pub(super) async fn migrate(
         Err(e) => Some(e),
     };
     if let Some(error) = error {
-        match roll_back(ctx, &peers, &addr, id, &migration).await {
+        let rolled_back = roll_back(ctx, &peers, &addr, id, &migration).await;
+        if let (Some(usb), Outcome::RolledBack(_)) = (&usb, &rolled_back) {
+            usb.release().await;
+        }
+        match rolled_back {
             Outcome::RolledBack(None) => return Err(error),
             Outcome::RolledBack(Some(resume)) => {
                 return Err(format!(
@@ -415,6 +436,7 @@ fn check_no_other_task(ctx: &Ctx, vm: &Vm) -> Result<(), String> {
 
 /// 3~5단계: 대상 노드에 받을 준비를 시키고(복사할 디스크가 있으면 기록하고 공간을 본 뒤 대상에 만들게
 /// 하고 미러로 복사한다), 보내고, 대상이 다 받았는지 확인한다.
+#[allow(clippy::too_many_arguments)]
 async fn send(
     ctx: &Ctx,
     peers: &Peers,
@@ -423,6 +445,7 @@ async fn send(
     migration: &MigrationStatus,
     slots: Slots,
     task: Uuid,
+    usb: Option<&UsbMove>,
 ) -> Result<Option<HostPlacement>, String> {
     let id = vm.id;
     // 받는 쪽은 스펙의 디스크·NIC와 하드웨어 기록의 배치로 켠다. 원본 QEMU가 다르면 받는 쪽을 켜거나 디스크를 복사하기
@@ -454,6 +477,7 @@ async fn send(
         disks: disks.clone(),
         transport: Default::default(),
         machine,
+        usb: usb.map(UsbMove::slots).unwrap_or_default(),
     };
     let reply = peers.migrate_incoming(addr, req).await.map_err(|e| {
         let e = e.to_string();
@@ -499,6 +523,7 @@ async fn send(
         switchover_catch_up: catch_up,
         // 그 사이 핫플러그가 없었는지 보내기 직전에 다시 본다.
         devices: Some(devices),
+        before_switchover: usb.and_then(UsbMove::hook),
     };
     if let Some(copied) = copied {
         write_progress(ctx, migration.task, "migrating-memory", copied).await;

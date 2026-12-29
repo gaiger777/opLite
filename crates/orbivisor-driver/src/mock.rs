@@ -801,6 +801,12 @@ impl Default for MockHypervisor {
 }
 
 impl MockHypervisor {
+    /// QEMU가 쥔 USB 자리 `slot`의 연결(시험이 게스트처럼 읽고 쓴다)
+    pub fn usb_stream(&self, id: Uuid, slot: u8) -> Option<std::os::unix::net::UnixStream> {
+        let st = self.state.lock().unwrap();
+        st.usb.get(&(id, slot)).and_then(|s| s.try_clone().ok())
+    }
+
     /// 호출 기록이 끝없이 자라지 않는 가짜 하이퍼바이저(VM을 켤 때마다 기록을 비운다). 시험 빌드 orbivisord(`[test]
     /// fake_hypervisor`)가 장시간 측정에서 쓴다 — 기록은 단언에 쓰이지 않고 RSS 기울기에 잡음만 더한다.
     pub fn without_call_records() -> Self {
@@ -1974,6 +1980,7 @@ impl MockHypervisor {
         st.hot.remove(&id);
         st.saved_hardware.remove(&id);
         st.pinned.remove(&id);
+        st.usb.retain(|(vm, _), _| *vm != id);
         if st.vms.remove(&id).is_some() {
             drop(st);
             let _ = self.events.send(HypervisorEvent { id, kind });
@@ -3253,6 +3260,9 @@ impl Hypervisor for MockHypervisor {
         };
         if let Some(delay) = delay {
             tokio::time::sleep(delay).await;
+        }
+        if let Some(hook) = &opts.before_switchover {
+            hook.0().await;
         }
         let mut st = self.state.lock().unwrap();
         st.sending.remove(&id);
@@ -4818,6 +4828,7 @@ mod tests {
             switchover_mirrors: false,
             switchover_catch_up: None,
             devices: None,
+            before_switchover: None,
         }
     }
 
@@ -5033,6 +5044,7 @@ mod tests {
             switchover_mirrors: true,
             switchover_catch_up: None,
             devices: None,
+            before_switchover: None,
             ..opts()
         };
         assert!(src.migrate(vm.id, &target(), &switchover).await.is_err());
@@ -5130,6 +5142,7 @@ mod tests {
         let switchover = MigrateOptions {
             switchover_catch_up: Some(state.clone()),
             devices: None,
+            before_switchover: None,
             ..opts()
         };
         src.fail_next_switchover("Input/output error");
@@ -5198,6 +5211,7 @@ mod tests {
             switchover_mirrors: true,
             switchover_catch_up: None,
             devices: None,
+            before_switchover: None,
             ..opts()
         };
         hv.mirror_disks(vm.id, &targets, &mirror).await.unwrap();

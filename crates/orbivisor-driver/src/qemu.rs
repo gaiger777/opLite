@@ -3162,7 +3162,8 @@ impl Hypervisor for QemuHypervisor {
         let dirty_bitmaps = catch_up.is_none() && migrated_bitmaps(&disks, &mirrored);
         // 옮긴 디스크(`disk{n}-mv`)는 받는 쪽에서 `disk{n}`이다(계획 121): 이름이 다르면 비트맵 이름표를 준다.
         let mapping = dirty_bitmaps.then(|| bitmap_mapping(&disks)).flatten();
-        let pause = opts.switchover_mirrors || catch_up.is_some();
+        let pause =
+            opts.switchover_mirrors || catch_up.is_some() || opts.before_switchover.is_some();
         let unix = crate::migration::unix_socket(&target.host);
         self.setup_migration(
             qmp,
@@ -3202,6 +3203,7 @@ impl Hypervisor for QemuHypervisor {
                         ))),
                     }
                 }
+                None if mirrored.is_empty() => Ok(()),
                 None => complete_mirrors(qmp, &mirrored).await,
             };
             if let Err(e) = done {
@@ -3211,6 +3213,9 @@ impl Hypervisor for QemuHypervisor {
                     tracing::warn!(%id, error = %clear, "cannot clear disk copies");
                 }
                 return Err(e);
+            }
+            if let Some(hook) = &opts.before_switchover {
+                hook.0().await;
             }
             let cont = tokio::time::timeout(QMP_TIMEOUT, qmp.migrate_continue()).await;
             flatten(cont, "QMP migrate-continue")?;
@@ -7890,6 +7895,7 @@ time.sleep(60)
             switchover_mirrors: false,
             switchover_catch_up: None,
             devices: None,
+            before_switchover: None,
         };
         hv.migrate(vm.id, &target(), &opts).await.unwrap();
 
@@ -7961,6 +7967,7 @@ time.sleep(60)
             switchover_mirrors: false,
             switchover_catch_up: None,
             devices: None,
+            before_switchover: None,
         };
         hv.migrate(vm.id, &target(), &opts).await.unwrap();
 
@@ -7987,6 +7994,7 @@ time.sleep(60)
             switchover_mirrors: false,
             switchover_catch_up: None,
             devices: Some(devices.iter().map(|d| d.to_string()).collect()),
+            before_switchover: None,
         };
         // 게스트가 아직 내려 주지 않은 disk1-dev, 기록에만 있는 cpu2
         let err = hv
@@ -8025,6 +8033,7 @@ time.sleep(60)
             switchover_mirrors: false,
             switchover_catch_up: None,
             devices: None,
+            before_switchover: None,
         };
         match hv.migrate(vm.id, &target(), &opts).await.unwrap_err() {
             DriverError::Migration(msg) => assert_eq!(msg, "Connection refused"),
@@ -8048,6 +8057,7 @@ time.sleep(60)
             switchover_mirrors: false,
             switchover_catch_up: None,
             devices: None,
+            before_switchover: None,
         };
         let err = hv.migrate(vm.id, &target(), &opts).await.unwrap_err();
         assert!(
@@ -8366,6 +8376,7 @@ time.sleep(60)
             switchover_mirrors: true,
             switchover_catch_up: None,
             devices: None,
+            before_switchover: None,
         };
         hv.migrate(vm.id, &target(), &opts).await.unwrap();
 
@@ -8435,6 +8446,7 @@ time.sleep(60)
             switchover_mirrors: true,
             switchover_catch_up: None,
             devices: None,
+            before_switchover: None,
         };
         let err = hv.migrate(vm.id, &target(), &opts).await.unwrap_err();
         assert_eq!(
@@ -8966,6 +8978,7 @@ time.sleep(60)
                 passes: 2,
             }),
             devices: None,
+            before_switchover: None,
         };
         hv.migrate(vm.id, &target(), &opts).await.unwrap();
         let sent = sent(
@@ -9056,6 +9069,7 @@ time.sleep(60)
                 passes: 1,
             }),
             devices: None,
+            before_switchover: None,
         };
         let err = hv.migrate(vm.id, &target(), &opts).await.unwrap_err();
         assert_eq!(

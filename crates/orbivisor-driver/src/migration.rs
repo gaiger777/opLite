@@ -4,6 +4,8 @@ use std::io::Write;
 use std::ops::RangeInclusive;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use orbivisor_types::runtime::ImageFormat;
@@ -36,7 +38,29 @@ pub struct MigrateOptions {
     /// 받는 쪽이 켤 핫플러그·디스크·NIC 장치 id([`orbivisor_types::hotplug::qemu_devices`]). 있으면 보내기 전에 원본
     /// QEMU의 `/machine/peripheral`과 견주고, 다르면(게스트가 아직 내려 주지 않은 장치 등) 보내지 않는다.
     pub devices: Option<Vec<String>>,
+    /// 스위치오버 직전(`pre-switchover`, 게스트가 멈춘 때)에 할 일(계획 187 — USB 장치의 흐름을 멈춘다)
+    pub before_switchover: Option<SwitchoverHook>,
 }
+
+/// 스위치오버 직전에 부를 것. 게스트가 멈춘 동안이므로 부르는 쪽이 시간을 묶는다.
+#[derive(Clone)]
+pub struct SwitchoverHook(pub Arc<dyn Fn() -> HookFuture + Send + Sync>);
+
+pub type HookFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+impl std::fmt::Debug for SwitchoverHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SwitchoverHook")
+    }
+}
+
+impl PartialEq for SwitchoverHook {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for SwitchoverHook {}
 
 /// 클러스터 사이 통로(계획 90-7)의 받는 쪽 소켓 이름: `{run_dir}/fleet-in/<vm>/` 아래 마이그레이션 스트림·NBD 서버.
 /// 통로 채널 이름(`migration`·`nbd`)에 `.sock`을 붙인 것이다.

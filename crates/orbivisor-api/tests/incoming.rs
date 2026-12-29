@@ -157,6 +157,7 @@ impl Setup {
             disks: vec![],
             transport: Default::default(),
             machine: None,
+            usb: vec![],
         }
     }
 
@@ -396,6 +397,7 @@ impl Setup {
         MigrateIncomingRequest {
             qemu_version: version.into(),
             machine: machine.map(str::to_string),
+            usb: vec![],
             ..self.request(task)
         }
     }
@@ -678,6 +680,7 @@ async fn sweep_stops_a_source_qemu_committed_elsewhere() {
         switchover_mirrors: false,
         switchover_catch_up: None,
         devices: None,
+        before_switchover: None,
     };
     // `web`은 원본 노드에 배정돼 있다(이 노드에서 보냈고 원본 노드로 확정된 것과 같다).
     let vm = s.env.cluster.get::<VmSpec>(s.vm).unwrap().unwrap();
@@ -752,6 +755,7 @@ async fn sweep_stops_a_source_qemu_of_a_deleted_vm() {
         switchover_mirrors: false,
         switchover_catch_up: None,
         devices: None,
+        before_switchover: None,
     };
     let vm = s.env.cluster.get::<VmSpec>(s.vm).unwrap().unwrap();
     let spec = VmRuntimeSpec {
@@ -823,6 +827,7 @@ async fn sweep_stops_a_stale_source_qemu_assigned_here() {
         switchover_mirrors: false,
         switchover_catch_up: None,
         devices: None,
+        before_switchover: None,
     };
     s.env.hv.migrate(db.id, &target, &opts).await.unwrap();
     let mut status = db.status.clone();

@@ -453,7 +453,7 @@ mod tests {
     #[test]
     fn only_admins_may_create_containers_by_default() {
         // 새 권한은 목록 끝(비트 순서 유지)
-        assert_eq!(Privilege::ALL.last(), Some(&Privilege::VmContainer));
+        assert_eq!(Privilege::ALL[38], Privilege::VmContainer);
         assert_eq!(
             Privilege::parse("vm.container"),
             Some(Privilege::VmContainer)

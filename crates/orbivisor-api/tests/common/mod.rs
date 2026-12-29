@@ -19,6 +19,7 @@ pub mod mcp;
 pub mod openai;
 pub mod promtext;
 pub mod tunnel;
+pub mod usb;
 pub mod ustar;
 
 use std::collections::BTreeMap;

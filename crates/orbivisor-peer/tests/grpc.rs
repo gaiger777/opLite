@@ -1133,6 +1133,7 @@ async fn migration_requests_reach_the_receiver_of_a_member() {
         disks: vec![],
         transport: Default::default(),
         machine: None,
+        usb: vec![],
     };
     assert_eq!(
         peers
@@ -1307,6 +1308,7 @@ async fn incoming_migrations_run_on_the_work_runtime() {
         disks: vec![],
         transport: Default::default(),
         machine: None,
+        usb: vec![],
     };
     nodes[0]
         .peers
@@ -1492,6 +1494,7 @@ async fn a_panicking_handler_answers_internal() {
         disks: vec![],
         transport: Default::default(),
         machine: None,
+        usb: vec![],
     };
     let err = nodes[0]
         .peers

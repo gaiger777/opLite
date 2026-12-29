@@ -83,6 +83,7 @@ use crate::store_watch::StoreWatch;
 use crate::topology::TopologyWatch;
 use crate::volume_usage::VolumeUsage;
 use crate::wire::WireAgent;
+use orbivisor_api::usb_agent::UsbAgent;
 
 /// 데이터 디렉터리 아래 클러스터 저장소(Raft 로그와 상태)를 두는 디렉터리
 pub const CLUSTER_DIR: &str = "cluster";
@@ -921,6 +922,15 @@ impl Member {
         // 노드 GPU 할당기(계획 94-4): 작업자와 노드 GPU 루프가 잠금을 나눈다. 도는 QEMU의 GPU는 예약으로 남긴다.
         let gpu_alloc = Arc::new(GpuAllocator::new(node, config.gpu_root()));
         gpu_alloc.hold_saved(&*hv).await;
+        // USB 장치를 VM에 잇는 에이전트(계획 187, Linux만): 받는 쪽·Task 실행기·노드 간 서버가 함께 쓴다.
+        let usb_agent = if cfg!(target_os = "linux") {
+            let daemon = std::env::current_exe()?;
+            let host = Arc::new(orbivisor_api::usb_agent::UnitUsbHost { daemon });
+            let (hv, peers) = (hv.clone(), peers.clone());
+            Some(UsbAgent::new(cluster.clone(), hv, peers, host))
+        } else {
+            None
+        };
         // qemu-img·qemu-nbd의 비밀 파일은 `{run_dir}/secrets`(tmpfs)에 둔다.
         orbivisor_driver::set_secret_dir(config.run_dir.join("secrets"));
         // 저장소가 암호화 볼륨을 qemu-img로 열 때(스냅샷·늘리기·복사 — 103-3) 볼륨 기록의 DEK를 이 고리로 푼다.
@@ -944,6 +954,10 @@ impl Member {
                 keys: Some(key_ring.clone()),
             },
         );
+        let incoming = match &usb_agent {
+            Some(agent) => incoming.with_usb(agent.clone()),
+            None => incoming,
+        };
         // 복제 회차도 마이그레이션처럼 reconciler 없이 받는다(복제본은 Raft 리소스가 아니다).
         let replicas = IncomingReplicas::new(
             cluster.clone(),
@@ -1224,6 +1238,9 @@ impl Member {
         let wire_keys = Arc::new(crate::wire::KeyBook::default());
         if cfg!(target_os = "linux") && !config.witness {
             service = service.with_wire_keys(wire_keys.clone());
+        }
+        if let Some(agent) = &usb_agent {
+            service = service.with_usb(agent.clone());
         }
         if let Some(ft) = &ft {
             service = service.with_ft(ft.clone());
@@ -1660,7 +1677,7 @@ impl Member {
         // 꽂힌 USB 장치 찾기(계획 187, Linux만)
         let usb = cfg!(target_os = "linux").then(|| {
             on(&rt.work, || {
-                crate::usb::UsbKeeper::spawn(cluster.clone(), "/".into())
+                crate::usb::UsbKeeper::spawn(cluster.clone(), "/".into(), usb_agent.clone())
             })
         });
         let history = history.enabled().then(|| {
@@ -1687,6 +1704,7 @@ impl Member {
         // 마이그레이션을 보낼 때 대상 노드를 부른다.
         runner_config.peers = Some(peers.clone());
         runner_config.ft = ft_tasks;
+        runner_config.usb = usb_agent.clone();
         runner_config.firmware = Some(firmware);
         runner_config.final_read = Some(meter.clone());
         runner_config.migration_bandwidth =

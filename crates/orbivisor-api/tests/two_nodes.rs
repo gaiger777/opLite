@@ -123,6 +123,9 @@ struct Node {
     /// 클러스터 사이 옮기기 통로의 받는 끝(계획 90-6 — API와 노드 간 서버가 함께 쓴다). 받는 소켓은 짧은 `_tunnel_dir`에.
     tunnels: Arc<orbivisor_api::FleetTunnels>,
     _tunnel_dir: TempDir,
+    /// 이 노드에 꽂힌 가짜 USB 장치(계획 187)
+    usb_device: Arc<common::usb::FakeUsbHost>,
+    usb: Option<Arc<orbivisor_api::usb_agent::UsbAgent>>,
     /// 업데이트 묶음을 까는 가짜 rpm·systemd(계획 152)
     apt: common::fake_apt::FakeApt,
 }
@@ -199,6 +202,8 @@ impl Node {
             tunnels,
             _tunnel_dir: tunnel_dir,
             apt: common::fake_apt::FakeApt::new(),
+            usb_device: Arc::new(common::usb::FakeUsbHost::new().await),
+            usb: None,
             id,
             name: name.into(),
             addr,
@@ -254,6 +259,13 @@ impl Node {
         let hv: Arc<dyn Hypervisor> = self.hv.clone();
         let storage: Arc<dyn Storage> = self.storage.clone();
         let work = root.path().join(format!("{}-work", self.id));
+        let usb = orbivisor_api::usb_agent::UsbAgent::new(
+            self.cluster.clone(),
+            hv.clone(),
+            self.peers.clone(),
+            self.usb_device.clone(),
+        );
+        self.usb = Some(usb.clone());
         let incoming = IncomingMigrations::new(
             self.cluster.clone(),
             hv.clone(),
@@ -269,7 +281,8 @@ impl Node {
             },
         )
         // 다른 클러스터에서 옮겨 오는 VM의 받는 소켓(계획 90-7 — 통로와 같은 뿌리)
-        .with_fleet_in(self._tunnel_dir.path().join("fleet-in"));
+        .with_fleet_in(self._tunnel_dir.path().join("fleet-in"))
+        .with_usb(usb.clone());
         // opld처럼 API와 노드 간 서버가 같은 감사 로그를 쓴다.
         let audit = Arc::new(if self.audit_off {
             AuditLog::disabled()
@@ -341,6 +354,7 @@ impl Node {
         }
         service = service.with_open_usage(self.open_usage.clone());
         service = service.with_flows(self.flows.clone());
+        service = service.with_usb(usb.clone());
         service = service.with_fleet_tunnels(self.tunnels.clone());
         // opld처럼 API와 노드 간 서버가 같은 게시판을 읽는다.
         let board = Arc::new(PlacementBoard::default());
@@ -413,6 +427,7 @@ impl Node {
         // opld처럼 노드 비우기 Task가 API 상태를 쓴다.
         config.api = Some(state.clone());
         config.final_read = Some(self.meter.clone());
+        config.usb = Some(usb);
         config.bundles = Some(common::bundle::installer(
             &self.apt,
             bundles,
@@ -5648,4 +5663,114 @@ async fn an_update_bundle_reaches_the_other_node_only_intact() {
         "{error}"
     );
     assert!(!path(&b).exists());
+}
+
+/// 게스트처럼 QEMU의 USB 연결로 주고받는다.
+fn guest_usb(node: &Node, vm: Uuid) -> tokio::net::UnixStream {
+    let s = node.hv.usb_stream(vm, 0).expect("the slot is attached");
+    s.set_nonblocking(true).unwrap();
+    tokio::net::UnixStream::from_std(s).unwrap()
+}
+
+async fn expect_bytes(from: &mut (impl AsyncReadExt + Unpin), want: &[u8]) {
+    let mut buf = vec![0u8; want.len()];
+    let read = tokio::time::timeout(WAIT, from.read_exact(&mut buf)).await;
+    read.expect("the bytes never came").unwrap();
+    assert_eq!(buf, want);
+}
+
+/// 계획 187: node2에 꽂힌 USB 장치를 node1의 VM이 쓰고, VM이 옮겨 다녀도 장치 연결은 처음의 그 하나다. 실패한 이동 뒤에도 원본이 이어
+/// 쓴다.
+#[tokio::test]
+async fn a_usb_device_follows_the_vm_between_nodes() {
+    let (_root, a, b) = two_nodes().await;
+    let device = common::usb::device("1-2", Some("A1"));
+    common::usb::plug(&b.cluster, b.id, std::slice::from_ref(&device)).await;
+    let admin = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    let mut req = vm_request("web");
+    req["spec"]["node"] = serde_json::json!(a.id);
+    req["spec"]["usb"] = serde_json::json!([{
+        "node": b.id, "vendor_id": "0529", "product_id": "0001", "serial": "A1" }]);
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let task = admin.act("web", "start").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let id = a.cluster.get_by_name::<VmSpec>("web").unwrap().unwrap().id;
+    let (agent_a, agent_b) = (a.usb.clone().unwrap(), b.usb.clone().unwrap());
+    // 장치의 노드가 VM 기록을 받을 때까지 거절될 수 있다.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        agent_a.tick().await;
+        let vm = a.cluster.get::<VmSpec>(id).unwrap().unwrap();
+        if vm.status.usb.first().is_some_and(|u| u.reason.is_none()) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{:?}", vm.status.usb);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let mut dev = b.usb_device.opened().await;
+    let mut guest = guest_usb(&a, id);
+    dev.write_all(b"hello").await.unwrap();
+    expect_bytes(&mut guest, b"hello").await;
+    guest.write_all(b"reply").await.unwrap();
+    expect_bytes(&mut dev, b"reply").await;
+
+    // 실패한 이동: 장치의 흐름이 곧 다시 이어진다.
+    a.hv.fail_next_migrate(DriverError::Migration("boom".into()));
+    let task = migrate(&admin, "node2").await;
+    assert_eq!(task["status"]["state"], "failed", "{task}");
+    dev.write_all(b"again").await.unwrap();
+    expect_bytes(&mut guest, b"again").await;
+    // 시험이 쥔 사본이 남으면 원본이 닫히지 않는다.
+    drop(guest);
+
+    // 장치의 노드로 옮기고 되돌아온다: 원본이 마지막에 보낸 것도 장치에 닿고, 대상은 이어서 받는다.
+    for (from, to) in [(&a, &b), (&b, &a)] {
+        let mut old = guest_usb(from, id);
+        old.write_all(b"last!").await.unwrap();
+        drop(old);
+        let task = migrate(&admin, &to.name).await;
+        assert_eq!(task["status"]["state"], "succeeded", "{task}");
+        expect_bytes(&mut dev, b"last!").await;
+        let mut guest = guest_usb(to, id);
+        dev.write_all(b"moved").await.unwrap();
+        expect_bytes(&mut guest, b"moved").await;
+        guest.write_all(b"there").await.unwrap();
+        expect_bytes(&mut dev, b"there").await;
+        wait_vm(to, id, "running after the move", |v| {
+            v.status.phase == VmPhase::Running && v.status.migration.is_none()
+        })
+        .await;
+        agent_a.tick().await;
+        agent_b.tick().await;
+    }
+    assert_eq!(b.usb_device.opens(), 1, "the device was opened again");
+
+    // 다른 노드가 남의 VM 이름으로 장치를 열지 못한다.
+    use orbivisor_peer::usb::{UsbDesk, UsbOpen};
+    for next in [false, true] {
+        let open = UsbOpen {
+            vm: id,
+            slot: 0,
+            next,
+        };
+        let refused = agent_b.open(b.id, &open).await.unwrap_err();
+        assert_eq!(refused, "the VM is not on this node");
+    }
+
+    // 떼면 장치의 노드가 중계를 끈다.
+    let (_, mut vm) = admin.get("/vms/web").await;
+    vm["spec"].as_object_mut().unwrap().remove("usb");
+    let body = serde_json::json!({ "spec": vm["spec"], "labels": vm["labels"] });
+    let (status, body) = admin.put("/vms/web", body, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let deadline = Instant::now() + WAIT;
+    while b.usb_device.opens() != 0 || a.hv.usb_stream(id, 0).is_some() {
+        assert!(Instant::now() < deadline, "the relay kept running");
+        agent_a.tick().await;
+        agent_b.tick().await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let vm = a.cluster.get::<VmSpec>(id).unwrap().unwrap();
+    assert!(vm.status.usb.is_empty(), "{:?}", vm.status.usb);
 }

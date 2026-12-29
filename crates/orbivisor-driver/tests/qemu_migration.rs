@@ -208,6 +208,7 @@ fn opts() -> MigrateOptions {
         switchover_mirrors: false,
         switchover_catch_up: None,
         devices: None,
+        before_switchover: None,
     }
 }
 
@@ -760,6 +761,7 @@ async fn migrates_local_disks_by_mirroring_them() {
         switchover_mirrors: true,
         switchover_catch_up: None,
         devices: None,
+        before_switchover: None,
         ..opts()
     };
     n.src.migrate(id, &target, &opts).await.unwrap();
@@ -952,6 +954,7 @@ async fn failed_disk_copy_keeps_the_source_running() {
         switchover_mirrors: true,
         switchover_catch_up: None,
         devices: None,
+        before_switchover: None,
         ..opts_short()
     };
     let err = n.src.migrate(id, &target, &migrate).await.unwrap_err();

@@ -147,6 +147,9 @@ privileges! {
     /// 시스템 컨테이너 만들기(계획 175 — VM 폴더에 걸림, 폴더 상속). 컨테이너는 노드의 커널을 함께 쓰므로 operator에 넣지
     /// 않는다. 켜고 끄기는 `vm.power`다.
     VmContainer = "vm.container",
+    /// VM에 노드의 USB 장치 붙이기(계획 187 — VM 폴더에 걸림, 폴더 상속. 장치 노드를 볼 권한도 든다). USB는 노드의 물리 장치라
+    /// operator에 넣지 않는다. 떼기는 `vm.config`다.
+    UsbUse = "usb.use",
 }
 
 impl Privilege {

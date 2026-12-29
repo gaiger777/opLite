@@ -44,7 +44,7 @@ pub async fn start(daemon: &Path, want: &VmUsb) -> Result<String, String> {
         let list = usb::discover(root);
         let device = want.find(&list).ok_or("the USB device is not plugged in")?;
         if let Some(b) = device.blocked {
-            return Err(format!("the node itself uses the USB device ({b:?})"));
+            return Err(b.to_string());
         }
         let node = usb::node(root, &device.port).ok_or("the USB device is not plugged in")?;
         Ok((device.port.clone(), node))
@@ -76,6 +76,16 @@ pub async fn start(daemon: &Path, want: &VmUsb) -> Result<String, String> {
     }
     stop(&port).await;
     Err("the USB relay did not start".into())
+}
+
+/// 중계가 있는 포트
+pub fn list() -> Vec<String> {
+    let dirs = std::fs::read_dir("/run").into_iter().flatten().flatten();
+    let port = |d: std::fs::DirEntry| {
+        let port = d.file_name().to_str()?.strip_prefix("opl-usb-")?.to_owned();
+        orbivisor_types::usb::is_port(&port).then_some(port)
+    };
+    dirs.filter_map(port).collect()
 }
 
 /// 중계를 멈춘다. `usbredirect`가 장치를 노드의 드라이버에 돌려준다.

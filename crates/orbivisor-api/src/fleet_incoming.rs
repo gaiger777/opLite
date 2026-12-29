@@ -856,6 +856,7 @@ async fn prepare_target(
         disks: copies,
         transport: Transport::Tunnel,
         machine: None,
+        usb: vec![],
     });
     call_target(state, target, call).await.map_err(target_error)
 }

@@ -474,6 +474,8 @@ pub struct TaskRunnerConfig {
     pub admission_poll: Duration,
     /// 메모리를 보내는 동안 진행을 Task에 쓰는 간격(기본 5초)
     pub migration_progress_interval: Duration,
+    /// 이 노드의 USB 장치 에이전트(계획 187). 없으면 USB 장치가 붙은 VM을 옮기지 않는다.
+    pub usb: Option<Arc<crate::usb_agent::UsbAgent>>,
 }
 
 impl TaskRunnerConfig {
@@ -535,6 +537,7 @@ impl TaskRunnerConfig {
             fake_upgrade: None,
             admission_poll: Duration::from_secs(1),
             migration_progress_interval: Duration::from_secs(5),
+            usb: None,
         }
     }
 }

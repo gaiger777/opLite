@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use crate::migration_disks::{self, DiskRecord, RecordedVolume, Records, Role};
 use crate::replica_receive::IncomingReplicas;
+use crate::usb_agent::UsbAgent;
 
 /// 원본 노드가 기록한 `Migrating` 상태가 이 노드에 적용되기를 기다리는 시간. 원본은 상태를 쓴 직후
 /// 부르므로 이 노드의 저장소가 조금 늦을 수 있다.
@@ -68,6 +69,8 @@ pub struct IncomingMigrations {
     replicas: Option<IncomingReplicas>,
     /// 이 노드의 할당기(계획 64, reconciler와 같다): 받는 QEMU의 pCPU·호스트 노드·hugepages를 고르고 예약한다.
     pub(crate) host_alloc: Arc<HostAllocator>,
+    /// 이 노드의 USB 장치 에이전트(계획 187). 없으면 USB 장치가 붙은 VM을 받지 않는다.
+    usb: Option<Arc<UsbAgent>>,
     /// 다른 클러스터에서 옮겨 오는 VM의 받는 소켓 뿌리 `{run_dir}/fleet-in`(계획 90-7 — 통로 끝점이 `<vm>/<채널>.sock`에
     /// 잇는다). 없으면 통로 받기(`transport: tunnel`)를 하지 않는다.
     fleet_in: Option<PathBuf>,
@@ -82,6 +85,7 @@ impl IncomingMigrations {
             config: Arc::new(config),
             firewall: None,
             replicas: None,
+            usb: None,
             fleet_in: None,
         }
     }
@@ -89,6 +93,12 @@ impl IncomingMigrations {
     /// 다른 클러스터에서 옮겨 오는 VM을 `{dir}/<vm>/`의 유닉스 소켓으로 받는다(계획 90-7, `dir`은 `{run_dir}/fleet-in`).
     pub fn with_fleet_in(mut self, dir: PathBuf) -> Self {
         self.fleet_in = Some(dir);
+        self
+    }
+
+    /// USB 장치가 붙은 VM도 받는다(계획 187).
+    pub fn with_usb(mut self, usb: Arc<UsbAgent>) -> Self {
+        self.usb = Some(usb);
         self
     }
 
@@ -552,6 +562,16 @@ impl IncomingMigrations {
                 return Err(IncomingError::Failed(error));
             }
         };
+        // 원본에 있는 USB 자리를 메모리를 받기 전에 단다(계획 187). 없으면 원본의 상태를 이을 장치가 없어 받기가 실패한다.
+        if let Err(error) = self.attach_usb(&vm, &req.usb).await {
+            if let Err(e) = self.hv.stop(vm.id, StopMode::Force).await {
+                tracing::warn!(vm = %vm.id, error = %e, "cannot stop the receiving QEMU");
+            }
+            self.host_alloc.release(vm.id);
+            deactivate_disks(&self.cluster, &*c.storage, &vm, &made).await;
+            self.forget_made(&records, vm.id, req.task, &made).await;
+            return Err(IncomingError::Failed(error));
+        }
         // 받는 QEMU의 배치를 실행 디렉터리에 남긴다: opld가 다시 떠도 예약을 잃지 않고, 확정 뒤 이 노드의 작업자가 기록을
         // 이 노드의 배치로 고친다.
         if let (Some(placement), Some(hw)) = (&host_placement, &vm.status.hardware) {
@@ -569,6 +589,17 @@ impl IncomingMigrations {
             refused,
             host_placement,
         })
+    }
+
+    async fn attach_usb(&self, vm: &Vm, slots: &[u8]) -> Result<(), String> {
+        if slots.is_empty() {
+            return Ok(());
+        }
+        let agent = self
+            .usb
+            .as_ref()
+            .ok_or("this node cannot use USB devices")?;
+        agent.receive(vm, slots).await
     }
 
     /// 받는 QEMU의 배치와 고정(계획 64 §11): 게스트 모양·페이지는 원본의 기록 그대로이고 이 노드가 호스트 노드·pCPU를

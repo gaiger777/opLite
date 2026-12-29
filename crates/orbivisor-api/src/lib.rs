@@ -194,6 +194,8 @@ mod update_bundles;
 mod updates;
 mod uploads;
 mod usage;
+mod usb;
+pub mod usb_agent;
 pub mod user_prefs;
 pub mod users;
 pub mod vip;

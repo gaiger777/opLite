@@ -261,6 +261,7 @@ pub(super) async fn run(
         switchover_mirrors: !targets.is_empty(),
         switchover_catch_up: None,
         devices: Some(devices),
+        before_switchover: None,
     };
     ctx.hv
         .migrate(id, &MigrateTarget::unix(&migration), &opts)

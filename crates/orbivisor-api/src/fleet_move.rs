@@ -124,6 +124,7 @@ fn check_source_vm(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
     }
     crate::snapshots::check_not_busy(state, vm)?;
     crate::containers::refuse(vm, "live migration to another cluster")?;
+    crate::usb::refuse(vm, "live migration to another cluster")?;
     // 계획 94-5·106: GPU VM·기밀 VM은 라이브로 옮기지 않는다(꺼서 `fleet-move`로 옮긴다).
     match crate::scheduler::cold_only(vm) {
         Some("has GPUs") => {
@@ -380,6 +381,7 @@ pub async fn fleet_migrate_vm(
     let cluster = &state.cluster;
     let vm = lookup::<VmSpec>(cluster, &key)?;
     crate::containers::refuse(&vm, "moving to another cluster")?;
+    crate::usb::refuse(&vm, "moving to another cluster")?;
     require_feature(cluster, FLEET_MIGRATE)?;
     if req.force_cpu {
         state
@@ -832,6 +834,7 @@ pub async fn fleet_move_vm(
     let cluster = &state.cluster;
     let vm = lookup::<VmSpec>(cluster, &key)?;
     crate::containers::refuse(&vm, "moving to another cluster")?;
+    crate::usb::refuse(&vm, "moving to another cluster")?;
     require_feature(cluster, FLEET_MIGRATE)?;
     if req.force_cpu {
         return Err(ApiError::bad_request(

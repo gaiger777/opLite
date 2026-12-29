@@ -1435,6 +1435,7 @@ async fn ha_source_left_by_a_restart(env: &mut Env) -> (Vm, Option<u32>, Arc<Fak
         switchover_mirrors: false,
         switchover_catch_up: None,
         devices: None,
+        before_switchover: None,
     };
     env.hv.migrate(vm.id, &target, &opts).await.unwrap();
     let renewer = Arc::new(FakeRenewer(Mutex::new(false)));

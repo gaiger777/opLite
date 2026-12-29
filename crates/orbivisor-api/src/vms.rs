@@ -1185,6 +1185,7 @@ pub(crate) fn check_attachments(
     }
     crate::ft_api::check_use(state, principal, spec, current)?;
     check_gpu_use(state, principal, spec, current)?;
+    crate::usb::check(state, principal, spec, current)?;
     check_node_group_use(state, principal, spec, current)?;
     check_allowed_addresses(state, principal, spec, current)
 }
@@ -2008,6 +2009,7 @@ pub async fn create_vm(
         .chain(orbivisor_types::numa::audit(&vm.spec, None))
         .chain(qos_notes(&vm.spec, None))
         .chain(gpu_note(&vm.spec, None))
+        .chain(crate::usb::note(&vm.spec, None))
         .chain(allowed_address_notes(&vm.spec, None))
         .collect();
     if !notes.is_empty() {
@@ -2290,6 +2292,7 @@ pub async fn update_vm(
     .chain(orbivisor_types::numa::audit(&vm.spec, before.as_ref()))
     .chain(qos_notes(&vm.spec, before.as_ref()))
     .chain(gpu_note(&vm.spec, before.as_ref()))
+    .chain(crate::usb::note(&vm.spec, before.as_ref()))
     .chain(size_note(&vm.spec, before.as_ref()))
     .chain(ha_note(&vm.spec, before.as_ref()))
     .chain(crate::ip_transition::audit(&vm.spec, before.as_ref()))

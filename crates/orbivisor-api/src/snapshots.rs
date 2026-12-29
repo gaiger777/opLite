@@ -940,7 +940,8 @@ fn plan_create(
     {
         return Err(e);
     }
-    let memory = if state_not_savable(&vm.spec, vm, "").is_some() {
+    // `status.usb`가 남았으면 뗀 USB 장치가 아직 QEMU에 있다.
+    let memory = if state_not_savable(&vm.spec, vm, "").is_some() || !vm.status.usb.is_empty() {
         Some(false)
     } else {
         memory
@@ -1063,6 +1064,7 @@ pub async fn revert_snapshot(
     reverted.spec.ha = vm.spec.ha.clone();
     reverted.spec.placement = vm.spec.placement.clone();
     reverted.spec.container = vm.spec.container;
+    reverted.spec.usb = vm.spec.usb.clone();
     // 되돌리기가 지금보다 넓은 허용 주소를 되살리면 그 네트워크의 `network.config`(계획 139-2 — 뒤에 줄인 것을 되돌려 열지 않게)
     crate::vms::check_allowed_addresses(&state, &principal, &reverted.spec, Some(&vm.spec))?;
     // 그 뒤에 뺀 네트워크·보안 그룹·장치, 제한된 CPU 플래그, 전용 CPU·메모리도 VM 수정처럼 권한이 있어야 되살린다(Q-264)
@@ -1104,6 +1106,15 @@ fn state_not_savable(spec: &VmSpec, vm: &Vm, instead: &str) -> Option<ApiError> 
             "gpu_state_not_savable",
             format!(
                 "VM {:?} has GPUs whose device state cannot be saved with its memory; {instead}",
+                vm.name
+            ),
+        ));
+    }
+    if !spec.usb.is_empty() {
+        return Some(ApiError::conflict(
+            "usb_state_not_savable",
+            format!(
+                "VM {:?} has USB devices whose state cannot be saved with its memory; {instead}",
                 vm.name
             ),
         ));

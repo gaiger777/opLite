@@ -1901,6 +1901,7 @@ async fn rolled_back_migration_makes_disks_exclusive_again() {
         switchover_mirrors: false,
         switchover_catch_up: None,
         devices: None,
+        before_switchover: None,
     };
     env.hv.migrate(vm.id, &target, &opts).await.unwrap();
     env.start_reconciler();

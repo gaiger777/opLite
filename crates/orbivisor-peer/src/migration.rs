@@ -27,6 +27,9 @@ pub struct MigrateIncomingRequest {
     /// 받고, 원본과 다른(더 새) QEMU도 받을 수 있다. 없으면(옛 원본, 클러스터 사이) 빼고 보내고 받는 쪽은 같은 판만 받는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// 원본 QEMU에 붙은 USB 자리(계획 187). 대상도 같은 자리에 장치를 달고 받는다. 비면 빼고 보낸다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usb: Vec<u8>,
 }
 
 /// 받는 QEMU가 듣는 길
@@ -129,6 +132,7 @@ mod tests {
             disks: vec![],
             transport: Transport::Tcp,
             machine: None,
+            usb: vec![],
         };
         // 옛 노드가 보내고 읽는 모양 그대로다.
         let old = serde_json::json!({ "vm": vm, "task": task, "qemu_version": "8.2.2" });

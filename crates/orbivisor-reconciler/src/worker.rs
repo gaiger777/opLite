@@ -293,7 +293,9 @@ pub(crate) struct Worker {
 impl Worker {
     /// GPU(계획 94-4): 만든 vGPU를 치우고(mdev `remove`·VF 형식 0) 기록을 지운다. GPU 없는 VM은 건드리지 않는다. 멈춘 것을
     /// 쓰는 기록에서 한다(강제 종료 포함) — 다음 차례를 기다리면 꺼서 옮기기가 그 사이에 노드를 바꿔 이 노드의 기록이 남는다.
+    /// 이어진 USB 장치의 기록(계획 187)도 QEMU와 함께 지운다.
     async fn release_gpus(&self, vm: &Vm, status: &mut VmStatus) {
+        status.usb.clear();
         if !status.gpus.is_empty() || !vm.spec.gpus.is_empty() {
             self.config.gpu_alloc.release(self.id, &status.gpus).await;
             status.gpus.clear();
@@ -3057,6 +3059,7 @@ impl Worker {
             fleet_move: vm.status.fleet_move.clone(),
             incoming: vm.status.incoming.clone(),
             gpus: vec![],
+            usb: vec![],
             guest_tools: vm.status.guest_tools.clone(),
             // 기밀 VM 증명 재료(계획 106)는 QEMU와 함께 지운다.
             confidential: None,

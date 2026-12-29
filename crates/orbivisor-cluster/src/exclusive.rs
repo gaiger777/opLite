@@ -251,6 +251,21 @@ pub(crate) fn exclusive_values(
                 }
             }
         }
+        // 계획 187: USB 장치 하나는 VM 하나만 쓴다. 같은 장치를 일련번호와 포트로 달리 가리키는 것은 API가 본다.
+        for u in spec["usb"].as_array().into_iter().flatten() {
+            let part = |k: &str| u[k].as_str().unwrap_or_default();
+            values.push((
+                "usb",
+                format!(
+                    "{}/{}:{}/{}/{}",
+                    part("node"),
+                    part("vendor_id"),
+                    part("product_id"),
+                    part("port"),
+                    part("serial")
+                ),
+            ));
+        }
     }
     values
 }
@@ -287,6 +302,23 @@ mod tests {
                 "{status}"
             );
         }
+    }
+
+    #[test]
+    fn a_usb_device_belongs_to_one_vm() {
+        let mut spec = json!({ "usb": [
+            { "node": "n1", "vendor_id": "0529", "product_id": "0001", "serial": "A" },
+            { "node": "n1", "vendor_id": "0529", "product_id": "0001", "port": "1-2" },
+        ] });
+        assert_eq!(
+            values(Kind::Vm, &spec),
+            vec![
+                ("usb", "n1/0529:0001//A".to_string()),
+                ("usb", "n1/0529:0001/1-2/".to_string()),
+            ]
+        );
+        spec["template"] = json!(true);
+        assert!(values(Kind::Vm, &spec).is_empty());
     }
 
     #[test]

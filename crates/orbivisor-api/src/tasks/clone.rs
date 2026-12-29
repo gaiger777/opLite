@@ -708,6 +708,8 @@ pub(super) async fn create_vm(
     for g in &mut new.spec.gpus {
         g.device = None;
     }
+    // USB 장치 하나는 VM 하나만 쓴다(계획 187).
+    new.spec.usb.clear();
     // 원본(또는 스냅샷)이 가리키던 HA 그룹이 그새 지워졌으면 그룹만 빼고 정책은 남긴다.
     if let Some(group) = new.spec.ha.as_ref().and_then(|ha| ha.group.clone())
         && ctx

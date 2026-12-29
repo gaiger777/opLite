@@ -1573,6 +1573,11 @@ pub struct VmStatus {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub gpus: Vec<crate::gpu::GpuAssignment>,
+    /// 켜진 VM의 USB 자리(계획 187, `spec.usb`의 순서). VM을 돌리는 노드가 쓰고 QEMU가 없어지면 지운다. 비면 쓰지 않는다. 옛 노드는
+    /// 이 필드를 무시한다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub usb: Vec<crate::usb::VmUsbStatus>,
     /// 게스트 에이전트 자동 설치 상태(계획 96 §3.2). `guest_agent.install`인 VM만, 없으면 쓰지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
