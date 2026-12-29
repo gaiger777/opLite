@@ -9,10 +9,13 @@ use std::time::{Duration, Instant};
 use common::{Client, Env, FakeStorage, set_pool_state, vm_request};
 use orbivisor_api::{StorageBalancer, StorageBalancerConfig};
 use orbivisor_types::auth::UserSpec;
+use orbivisor_types::manifest::APPLY_SET_LABEL;
 use orbivisor_types::node::{NodeSpec, PoolState};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, Volume, VolumePhase, VolumeSpec};
+use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
+use orbivisor_types::upgrade::{ClusterUpgrade, ClusterUpgradeSpec, UpgradeState};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -303,6 +306,78 @@ async fn auto_moves_the_disks_of_a_vm_together() {
         .map(|e| e["target"]["key"].as_str().unwrap())
         .collect();
     assert!(keys.contains(&"boot") && keys.contains(&"data"), "{audit}");
+}
+
+/// 클러스터 업그레이드가 끝나지 않았으면(노드와 노드 사이처럼 유지보수 중인 노드가 없어도) 시작하지 않는다. 선언형이 관리하는
+/// 볼륨은 추천만 한다.
+#[tokio::test]
+async fn auto_waits_for_an_upgrade_and_leaves_declared_disks() {
+    let (env, _) = setup().await;
+    let admin = env.admin().await;
+    let spec = serde_json::from_value(json!({ "packages": "apt", "restart": "auto", "nodes": [] }));
+    let mut upgrade: ClusterUpgrade = Resource::new("up", spec.unwrap());
+    env.cluster.create(&upgrade).await.unwrap();
+    let mut spare = env.cluster.get_by_name::<VolumeSpec>("spare").unwrap();
+    let spare = spare.as_mut().unwrap();
+    let labels = [(APPLY_SET_LABEL.to_string(), "web".to_string())].into();
+    env.cluster
+        .update_spec::<VolumeSpec>(spare.id, None, labels, &spare.spec)
+        .await
+        .unwrap();
+    let balancer = balancer(&env);
+    set(&admin, json!({ "mode": "auto", "groups": group() })).await;
+    let got = until(&admin, "paused", |s| s["paused"].is_object()).await;
+    assert_eq!(got["paused"], json!({ "code": "upgrading" }), "{got}");
+    assert_eq!(names(&got["moves"][0]), ["spare"], "{got}");
+    assert_eq!(got["moves"][0]["declared"], true, "{got}");
+
+    upgrade.status.state = UpgradeState::Succeeded;
+    env.cluster
+        .update_status::<ClusterUpgradeSpec>(upgrade.id, &upgrade.status)
+        .await
+        .unwrap();
+    let got = until(&admin, "not paused", |s| {
+        s["paused"].is_null() && s["moves"][0].is_object()
+    })
+    .await;
+    let run = got["last_run"].as_u64().unwrap();
+    until(&admin, "more rounds", |s| {
+        s["last_run"].as_u64() > Some(run + 1)
+    })
+    .await;
+    assert_eq!(pool_of(&env, "spare"), "a");
+    balancer.shutdown().await;
+}
+
+/// 옮긴 볼륨의 원본 사본을 지우는 동안(볼륨은 대상 풀에 있고 Task는 도는 중)에는 셈하지 않는다.
+#[tokio::test]
+async fn rounds_wait_until_the_old_copy_is_gone() {
+    let (env, _) = setup().await;
+    let admin = env.admin().await;
+    let boot = env.cluster.get_by_name::<VolumeSpec>("boot").unwrap();
+    let mut wiping: Task = Resource::new(
+        "",
+        TaskSpec {
+            op: TaskOp::VolumeMove { pool: "a".into() },
+            target: boot.unwrap().id,
+            node: env.node,
+        },
+    );
+    wiping.status.state = TaskState::Running;
+    env.cluster.create(&wiping).await.unwrap();
+    let balancer = balancer(&env);
+    set(&admin, json!({ "groups": group() })).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let got = status(&admin).await;
+    assert!(got["last_run"].is_null(), "{got}");
+    wiping.status.state = TaskState::Succeeded;
+    env.cluster
+        .update_status::<TaskSpec>(wiping.id, &wiping.status)
+        .await
+        .unwrap();
+    let got = until(&admin, "a round", |s| s["last_run"].is_u64()).await;
+    assert_eq!(names(&got["moves"][0]), ["spare"], "{got}");
+    balancer.shutdown().await;
 }
 
 /// 끄면 고르지 않고 사용량만 보인다. 같은 장치의 풀로는 옮기지 않는다.

@@ -5,10 +5,11 @@ use std::io::Write;
 
 use anyhow::bail;
 use clap::{Args, Subcommand, ValueEnum};
+use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::cli::unix_time;
-use crate::client::Client;
+use crate::client::{ApiError, Client};
 use crate::output::{bytes, cell, json as print_json, table};
 
 /// `storage-balance`
@@ -103,6 +104,29 @@ fn groups_body(settings: &Value, change: &GroupCmd) -> anyhow::Result<Value> {
     Ok(json!({ "storage_balance": { "groups": groups } }))
 }
 
+/// 읽은 설정에 `change`를 적용해 `If-Match`로 쓰고, 그 사이 바뀌었으면 세 번까지 다시 읽어 한다(묶음 목록을 통째로 쓰므로 남의
+/// 변경을 덮지 않게).
+async fn change_groups(client: &Client, change: &GroupCmd) -> anyhow::Result<()> {
+    let mut tries = 0;
+    loop {
+        let settings = client.get("/settings").await?;
+        let r = client
+            .request(Method::PATCH, "/settings")
+            .header(reqwest::header::IF_MATCH, cell(&settings["revision"]))
+            .json(&groups_body(&settings, change)?);
+        match client.send(r).await {
+            Err(e)
+                if tries < 3
+                    && e.downcast_ref::<ApiError>()
+                        .is_some_and(|a| a.code == "revision_mismatch") =>
+            {
+                tries += 1;
+            }
+            other => return other.map(drop),
+        }
+    }
+}
+
 fn percent(used: &Value, total: &Value) -> String {
     match (used.as_u64(), total.as_u64()) {
         (Some(u), Some(t)) if t > 0 => format!("{:.1}%", u as f64 * 100.0 / t as f64),
@@ -131,10 +155,11 @@ fn status_lines(status: &Value) -> Vec<String> {
         ),
     ];
     if status["paused"].is_object() {
+        let node = status["paused"]["node"].as_str();
         lines.push(format!(
-            "auto paused: {} ({})",
+            "auto paused: {}{}",
             cell(&status["paused"]["code"]),
-            cell(&status["paused"]["node"])
+            node.map(|n| format!(" ({n})")).unwrap_or_default()
         ));
     }
     if days > 0 && status["last_run"].is_u64() && status["forecast"] == false {
@@ -194,15 +219,19 @@ const MOVE_HEADERS: &[&str] = &[
 
 fn move_rows(m: &Value) -> Vec<Vec<String>> {
     let change = |a: &str, b: &str| format!("{} -> {}", permille(&m[a]), permille(&m[b]));
-    let vm = match m["splits_vm"] == true {
-        true => format!("{} (splits its disks)", cell(&m["vm_name"])),
-        false => cell(&m["vm_name"]),
+    let mut vm = cell(&m["vm_name"]);
+    if m["splits_vm"] == true {
+        vm.push_str(" (splits its disks)");
+    }
+    let note = match m["declared"] == true {
+        true => " (declared)",
+        false => "",
     };
     let disks = m["disks"].as_array().into_iter().flatten();
     disks
         .map(|d| {
             vec![
-                cell(&d["name"]),
+                format!("{}{note}", cell(&d["name"])),
                 vm.clone(),
                 cell(&m["from_pool"]),
                 cell(&m["to_pool"]),
@@ -252,10 +281,7 @@ pub(crate) async fn storage_balance(
             writeln!(out, "storage balance settings updated")?;
         }
         StorageBalanceCmd::Group { cmd } => {
-            let settings = client.get("/settings").await?;
-            client
-                .patch("/settings", &groups_body(&settings, &cmd)?)
-                .await?;
+            change_groups(client, &cmd).await?;
             writeln!(out, "storage balance groups updated")?;
         }
     }
@@ -264,7 +290,10 @@ pub(crate) async fn storage_balance(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
+    use crate::fake_api::{Reply, fake_api_with};
 
     #[test]
     fn set_sends_only_given_values() {
@@ -307,6 +336,39 @@ mod tests {
         assert!(groups_body(&settings(json!([ssd])), &delete("hdd")).is_err());
     }
 
+    /// 묶음은 읽은 revision에 쓰고, 그 사이 바뀌었으면 다시 읽은 묶음에 더한다(남의 묶음을 지우지 않는다).
+    #[tokio::test]
+    async fn a_group_change_does_not_overwrite_another() {
+        let other = json!({ "name": "hdd", "pools": ["c", "d"] });
+        let (theirs, reads) = (other.clone(), AtomicU64::new(0));
+        let (client, seen) = fake_api_with(move |seen| {
+            if seen.method() == "GET" {
+                let n = reads.fetch_add(1, Ordering::SeqCst);
+                let groups = if n == 0 { json!([]) } else { json!([theirs]) };
+                let spec = json!({ "storage_balance": { "groups": groups } });
+                Reply::Json(200, json!({ "revision": 4 + n, "spec": spec }))
+            } else if seen.if_match.as_deref() == Some("4") {
+                let body = json!({ "code": "revision_mismatch", "message": "changed" });
+                Reply::Json(409, body)
+            } else {
+                Reply::Json(200, json!({}))
+            }
+        })
+        .await;
+        let set = GroupCmd::Set {
+            name: "ssd".into(),
+            pools: vec!["a".into(), "b".into()],
+        };
+        change_groups(&client, &set).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 4);
+        assert_eq!(seen[3].if_match.as_deref(), Some("5"));
+        assert_eq!(
+            seen[3].body["storage_balance"]["groups"],
+            json!([other, { "name": "ssd", "pools": ["a", "b"] }])
+        );
+    }
+
     #[test]
     fn status_rows_show_usage_shortage_and_moves() {
         let gib = 1u64 << 30;
@@ -332,13 +394,14 @@ mod tests {
         );
         let m = json!({ "disks": [{ "name": "os", "bytes": gib }, { "name": "data", "bytes": gib, "task": "t1" }],
             "vm_name": "web", "from_pool": "a", "to_pool": "b", "node": "n1", "live": true,
-            "from_before": 900, "from_after": 800, "to_before": 100, "to_after": 200 });
+            "from_before": 900, "from_after": 800, "to_before": 100, "to_after": 200,
+            "declared": true });
         let rows = move_rows(&m);
         assert_eq!(rows.len(), 2);
         assert_eq!(
             rows[1],
             [
-                "data",
+                "data (declared)",
                 "web",
                 "a",
                 "b",
@@ -352,5 +415,14 @@ mod tests {
         let lines = status_lines(&json!({ "settings": {}, "last_run": 1, "forecast": false }));
         assert_eq!(lines[0], "mode: recommend  threshold: 80%  days: 14");
         assert!(lines[2].contains("forecast"));
+        let paused = |v: Value| status_lines(&json!({ "settings": {}, "paused": v }))[2].clone();
+        assert_eq!(
+            paused(json!({ "code": "maintenance", "node": "n1" })),
+            "auto paused: maintenance (n1)"
+        );
+        assert_eq!(
+            paused(json!({ "code": "upgrading" })),
+            "auto paused: upgrading"
+        );
     }
 }

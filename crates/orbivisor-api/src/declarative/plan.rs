@@ -977,12 +977,16 @@ async fn plan_doc(
                     .iter()
                     .filter(|f| *f != field && !allowed.contains(&f.as_str()))
                 {
+                    // 디스크는 지우지 않고 옮긴다(옮긴 뒤 매니페스트만 남았을 수도 있다 — 계획 192).
+                    let fix = match (kind, f.as_str(), live.spec["pool"].as_str()) {
+                        (ManifestKind::Volume, "pool", Some(now)) => format!(
+                            "it is in storage pool {now:?}; set pool to {now:?}, or move it with `orbivisorctl volume move` first"
+                        ),
+                        _ => "delete and recreate it by hand".into(),
+                    };
                     problems.push(Problem::error(
                         "immutable",
-                        format!(
-                            "{} {name:?}: {f} cannot change; delete and recreate it by hand",
-                            kind.as_str()
-                        ),
+                        format!("{} {name:?}: {f} cannot change; {fix}", kind.as_str()),
                         Some(f.clone()),
                     ));
                 }

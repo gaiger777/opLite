@@ -166,6 +166,11 @@ export function BalanceView({
               <StatusChip tone="warning">{t("storageBalance.splits")}</StatusChip>
             </span>
           )}
+          {m.declared && (
+            <span title={t("storageBalance.declaredHint")}>
+              <StatusChip tone="warning">{t("storageBalance.declared")}</StatusChip>
+            </span>
+          )}
         </span>
       ),
     },

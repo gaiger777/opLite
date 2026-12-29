@@ -247,6 +247,35 @@ async fn a_running_disk_moves_live_and_can_be_cancelled() {
     assert_eq!(code(&body), "not_cancellable");
 }
 
+/// 필요한 공간: 켜진 VM의 raw 디스크는 복사가 빈 곳까지 쓰므로 가상 크기다. 꺼진 채면 할당된 크기다(계획 192 검토 H1).
+#[tokio::test]
+async fn a_live_raw_copy_needs_the_whole_size() {
+    let (env, _) = setup().await;
+    let admin = env.admin().await;
+    let mut v = volume(&env, "data");
+    v.spec.format = ImageFormat::Raw;
+    v.status.allocated_bytes = Some(4096);
+    env.cluster
+        .update_spec::<VolumeSpec>(v.id, None, v.labels.clone(), &v.spec)
+        .await
+        .unwrap();
+    env.cluster
+        .update_status::<VolumeSpec>(v.id, &v.status)
+        .await
+        .unwrap();
+    vm(&admin, "web", &["boot", "data"]).await;
+    let need = || async {
+        let (status, plan) = admin
+            .post("/volumes/data/move/-preview", json!({ "pool": "other" }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{plan}");
+        plan["need_bytes"].as_u64().unwrap()
+    };
+    assert_eq!(need().await, 4096);
+    succeeded(&admin.act("web", "start").await);
+    assert_eq!(need().await, MIB);
+}
+
 /// 공유 볼륨: 공유 풀의 raw만, 두 VM이 함께 붙이고 그 VM은 스냅샷을 찍지 않는다. 공유 아닌 볼륨은 여전히 VM 하나다.
 #[tokio::test]
 async fn shared_volumes_attach_to_several_vms() {

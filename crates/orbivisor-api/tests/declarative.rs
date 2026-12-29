@@ -264,6 +264,29 @@ async fn undeclared_fields_stay_and_dropped_fields_go_back_to_defaults() {
     assert_eq!(group.labels.get("team").map(String::as_str), Some("a"));
 }
 
+/// 다른 풀로 옮긴 볼륨(스토리지 균형 — 계획 192)의 매니페스트는 지우고 다시 만들라고 하지 않고, 지금 풀을 적으라고 한다.
+#[tokio::test]
+async fn a_moved_volume_tells_its_pool() {
+    let (env, admin) = start().await;
+    let docs = json!({ "documents": web(256), "apply_set": "web" });
+    let task = apply(&admin, docs.clone()).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let v = env.cluster.get_by_name::<VolumeSpec>("web01-root").unwrap();
+    let mut v = v.unwrap();
+    v.spec.pool = "elsewhere".into();
+    env.cluster
+        .update_spec::<VolumeSpec>(v.id, None, v.labels, &v.spec)
+        .await
+        .unwrap();
+    let plan = dry_run(&admin, docs).await;
+    let steps = plan["steps"].as_array().unwrap();
+    let step = steps.iter().find(|s| s["name"] == "web01-root").unwrap();
+    assert_eq!(step["problems"][0]["code"], "immutable", "{plan}");
+    let text = step["problems"][0]["message"].as_str().unwrap();
+    assert!(text.contains(r#"set pool to "elsewhere""#), "{text}");
+    assert!(!text.contains("delete"), "{text}");
+}
+
 #[tokio::test]
 async fn pruning_keeps_data_and_annotated_objects_unless_asked() {
     let (env, admin) = start().await;

@@ -14,6 +14,7 @@
     "nextRun": "다음 실행",
     "paused": "자동 이동 일시 중지",
     "pausedReasons": {
+      "upgrading": "클러스터 업그레이드가 끝나지 않음",
       "maintenance": "노드 {{node}} 유지보수 중",
       "shutting_down": "노드 {{node}} 종료 중"
     },
@@ -61,6 +62,8 @@
     "to": "대상 풀",
     "size": "크기",
     "live": "라이브",
+    "declared": "선언형 관리",
+    "declaredHint": "매니페스트나 Terraform이 관리하는 디스크라 자동으로 이동하지 않습니다. 이동한 뒤에는 매니페스트의 풀도 수정하세요.",
     "splits": "VM 디스크 분리",
     "splitsHint": "이동하면 VM의 디스크가 여러 풀로 나뉩니다. 한 풀에만 장애가 발생해도 VM이 중지될 수 있어 자동으로 이동하지 않습니다.",
     "apply": "이동",

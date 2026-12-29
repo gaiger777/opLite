@@ -14,9 +14,10 @@ use orbivisor_types::settings::PlacementMode;
 use orbivisor_types::storage::{Volume, VolumeContent, VolumeSpec};
 use orbivisor_types::storage_balance::{
     StorageBalanceGroupView, StorageBalancePause, StorageBalancePauseCode, StorageBalanceSettings,
-    StorageBalanceStatus, StorageBlock, StorageMove, StorageMoveDisk, StoragePlace,
+    StorageBalanceStatus, StorageMove, StorageMoveDisk, StoragePlace,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
+use orbivisor_types::upgrade::ClusterUpgradeSpec;
 use orbivisor_types::vm::VmSpec;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -188,13 +189,7 @@ async fn run_once(
     app.cluster.read_barrier().await?;
     let unix = unix_now();
     let tasks = app.cluster.list::<TaskSpec>()?.1;
-    let settling = tasks.iter().any(|t| {
-        matches!(t.spec.op, TaskOp::VolumeMove { .. })
-            && t.status
-                .finished_at
-                .is_some_and(|at| at / 1000 + settle.as_secs() > unix)
-    });
-    if settling {
+    if settling(app, &tasks, settle, unix)? {
         return Ok(Some(settle));
     }
     m.refused
@@ -221,11 +216,17 @@ async fn run_once(
         .map_err(|e| ApiError::internal(format!("storage balance: {e}")))??
     };
     let nodes = app.cluster.list::<NodeSpec>()?.1;
-    let paused = (settings.mode == PlacementMode::Auto)
-        .then(|| paused(&nodes))
-        .flatten();
+    let paused = match settings.mode {
+        PlacementMode::Auto => paused(&nodes, upgrading(app)?),
+        _ => None,
+    };
     let mut moves = round.moves();
-    if settings.mode == PlacementMode::Auto && paused.is_none() {
+    // 셈하는 사이 바뀐 설정으로는 시작하지 않는다(다음 틱이 새 설정으로 다시 셈한다).
+    let same = crate::settings::current(&app.cluster)?
+        .spec
+        .storage_balance()
+        == *settings;
+    if settings.mode == PlacementMode::Auto && paused.is_none() && same {
         for n in round.model.startable(&round.plan, MAX_RUNNING) {
             start(app, m, &mut moves[n], unix).await;
         }
@@ -259,13 +260,49 @@ async fn run_once(
     Ok(None)
 }
 
-/// 스스로 옮기지 않을 까닭: 비우는 중이거나 꺼지는 노드. 디스크 이동이 비우기와 같은 VM의 줄에서 겨루지 않게 한다.
-fn paused(nodes: &[Node]) -> Option<StorageBalancePause> {
+/// 풀의 사용량이 아직 디스크 이동을 따라오지 못했는지: 끝난 지 `settle`이 안 됐거나, 볼륨은 이미 대상 풀에 있는데 원본의 사본을
+/// 지우는 중이다(`wipe_on_delete`면 오래 걸린다). 노드의 시계가 앞서도 그만큼 멈추지 않고, 꺼진 노드의 Task는 기다리지 않는다.
+fn settling(app: &AppState, tasks: &[Task], settle: Duration, unix: u64) -> Result<bool, ApiError> {
+    for t in tasks {
+        let TaskOp::VolumeMove { pool } = &t.spec.op else {
+            continue;
+        };
+        if t.status.state.is_finished() {
+            // 끝난 시각이 없으면(옛 빌드가 끝낸 Task) 기다리지 않는다.
+            let since = t.status.finished_at.map(|at| (at / 1000).abs_diff(unix));
+            if since.is_some_and(|s| s < settle.as_secs()) {
+                return Ok(true);
+            }
+            continue;
+        }
+        let node = app.cluster.get::<NodeSpec>(t.spec.node)?;
+        let volume = app.cluster.get::<VolumeSpec>(t.spec.target)?;
+        if node.is_some_and(|n| n.status.online) && volume.is_some_and(|v| v.spec.pool == *pool) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn upgrading(app: &AppState) -> Result<bool, ApiError> {
+    let (_, upgrades) = app.cluster.list::<ClusterUpgradeSpec>()?;
+    Ok(upgrades.iter().any(|u| !u.status.state.is_finished()))
+}
+
+/// 스스로 옮기지 않을 까닭: 클러스터 업그레이드, 비우는 중이거나 꺼지는 노드. 디스크 이동이 비우기와 같은 VM의 줄에서 겨루지
+/// 않게 한다. 업그레이드는 노드와 노드 사이·VM을 되돌려 옮기는 동안에는 유지보수 중인 노드가 없어 따로 본다.
+fn paused(nodes: &[Node], upgrading: bool) -> Option<StorageBalancePause> {
+    if upgrading {
+        return Some(StorageBalancePause {
+            code: StorageBalancePauseCode::Upgrading,
+            node: None,
+        });
+    }
     let first = |code, f: &dyn Fn(&&Node) -> bool| {
         let node = nodes.iter().filter(|n| f(n)).map(|n| &n.name).min()?;
         Some(StorageBalancePause {
             code,
-            node: node.clone(),
+            node: Some(node.clone()),
         })
     };
     first(StorageBalancePauseCode::Maintenance, &|n| {
@@ -278,10 +315,19 @@ fn paused(nodes: &[Node]) -> Option<StorageBalancePause> {
     })
 }
 
-/// 추천 하나를 시작한다: 디스크마다 이동 Task(한 VM의 것은 차례로 돈다)와 감사 하나.
+/// 추천 하나를 시작한다: 디스크마다 이동 Task(한 VM의 것은 차례로 돈다)와 감사 하나. 하나라도 막히면 아무것도 시작하지 않는다(VM의
+/// 디스크가 두 풀로 나뉘지 않게).
 async fn start(app: &AppState, m: &mut Memory, mv: &mut StorageMove, unix: u64) {
-    for d in &mut mv.disks {
-        match start_disk(app, d.volume, &mv.from_pool, &mv.to_pool).await {
+    let _lock = app.vm_lock.lock().await;
+    let mut volumes = Vec::new();
+    for d in &mv.disks {
+        match movable(app, d.volume, &mv.from_pool, &mv.to_pool) {
+            Ok(v) => volumes.push(v),
+            Err(e) => return refused(m, d, &e, unix),
+        }
+    }
+    for (d, volume) in mv.disks.iter_mut().zip(&volumes) {
+        match begin_move(app, volume, &mv.to_pool).await.map(|(t, _)| t) {
             Ok(task) => {
                 let pct = |v: u16| f64::from(v) / 10.0;
                 let detail = format!(
@@ -305,28 +351,34 @@ async fn start(app: &AppState, m: &mut Memory, mv: &mut StorageMove, unix: u64) 
                 d.task = Some(task.id);
                 m.started.push(task.id);
             }
-            Err(e) => {
-                tracing::info!(
-                    volume = %d.name,
-                    code = e.code,
-                    error = %e.message,
-                    "storage balance: cannot move the disk"
-                );
-                m.refused.insert(d.volume, unix);
-                return;
-            }
+            Err(e) => return refused(m, d, &e, unix),
         }
     }
 }
 
-async fn start_disk(app: &AppState, id: Uuid, from: &str, to: &str) -> Result<Task, ApiError> {
-    let _lock = app.vm_lock.lock().await;
+fn refused(m: &mut Memory, d: &StorageMoveDisk, e: &ApiError, unix: u64) {
+    tracing::info!(
+        volume = %d.name,
+        code = e.code,
+        error = %e.message,
+        "storage balance: cannot move the disk"
+    );
+    m.refused.insert(d.volume, unix);
+}
+
+/// 아직 `from`에 있고 `to`로 옮길 수 있는 볼륨 `id`
+fn movable(app: &AppState, id: Uuid, from: &str, to: &str) -> Result<Volume, ApiError> {
     let volume = app
         .cluster
         .get::<VolumeSpec>(id)?
         .filter(|v| v.spec.pool == from)
         .ok_or_else(|| ApiError::not_found(format!("volume {id} is no longer in pool {from:?}")))?;
-    Ok(begin_move(app, &volume, to).await?.0)
+    let (_, problems) = plan_move(app, &volume, to)?;
+    crate::volumes::check_not_deleting(app, &volume)?;
+    match problems.into_iter().next() {
+        Some(problem) => Err(problem),
+        None => Ok(volume),
+    }
 }
 
 /// 한 회차의 셈과 그 재료
@@ -339,7 +391,8 @@ struct Round {
     off: bool,
 }
 
-/// 셈한 이동마다 손으로 옮길 때와 같은 검사를 하고, 막힌 디스크는 빼고 다시 셈한다.
+/// 셈한 이동마다 손으로 옮길 때와 같은 검사를 하고, 막힌 것은 빼고 다시 셈한다. 막힌 것이 [`MAX_RETRIES`]보다 많으면 그 앞까지
+/// 통과한 이동만 낸다.
 fn compute(
     app: &AppState,
     settings: &StorageBalanceSettings,
@@ -354,19 +407,16 @@ fn compute(
     let mut nodes = BTreeMap::new();
     let mut checked: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut retries = 0;
+    let mut max = if off { 0 } else { MAX_MOVES };
     let plan = loop {
-        let max = if off || retries > MAX_RETRIES {
-            0
-        } else {
-            MAX_MOVES
-        };
         let plan = model.plan(max, qcow2);
         let mut bad = None;
         let picked = plan
             .moves
             .iter()
-            .flat_map(|m| m.disks.iter().map(move |d| (*d, m.to)));
-        for (disk, to) in picked {
+            .enumerate()
+            .flat_map(|(n, m)| m.disks.iter().map(move |d| (n, *d, m.to)));
+        for (n, disk, to) in picked {
             if !checked.insert((disk, to)) {
                 continue;
             }
@@ -382,13 +432,18 @@ fn compute(
             };
             if let Some(problem) = problem {
                 tracing::debug!(volume = %d.name, problem, "storage balance skips a disk");
-                bad = Some(disk);
+                bad = Some((n, disk, to));
                 break;
             }
         }
-        let Some(disk) = bad else { break plan };
-        model.disks[disk].block = Some(StorageBlock::Other);
-        retries += 1;
+        let Some((n, disk, to)) = bad else { break plan };
+        if retries == MAX_RETRIES {
+            // 셈은 차례로 고르므로 앞의 `n`개는 그대로 나온다.
+            max = n;
+        } else {
+            model.refuse(disk, to, qcow2);
+            retries += 1;
+        }
     };
     let vms = cluster.list::<VmSpec>()?.1;
     Ok(Round {
@@ -427,6 +482,7 @@ impl Round {
                     node: self.nodes.get(&first.id).cloned().unwrap_or_default(),
                     live: first.live,
                     splits_vm: p.splits_vm,
+                    declared: p.disks.iter().any(|i| m.disks[*i].declared),
                     from_before: p.from_before,
                     from_after: p.from_after,
                     to_before: p.to_before,

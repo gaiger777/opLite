@@ -76,6 +76,7 @@ const STATUS: StorageBalanceStatus = {
       node: "n1",
       live: true,
       splits_vm: false,
+      declared: false,
       from_before: 900,
       from_after: 780,
       to_before: 100,
@@ -157,6 +158,17 @@ it("shows moves without actions to a viewer", async () => {
   expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
   expect(screen.getByText("Node n2 is in maintenance")).toBeInTheDocument();
   expect(screen.getByText("1 moves of disks you cannot see are not listed.")).toBeInTheDocument();
+});
+
+it("marks declared disks and names the upgrade that pauses automatic moves", async () => {
+  open({
+    ...STATUS,
+    paused: { code: "upgrading" },
+    moves: STATUS.moves.map((m) => ({ ...m, declared: true })),
+  });
+  const moves = await screen.findByRole("table", { name: "Recommended moves" });
+  expect(within(moves).getByText("Declarative")).toBeInTheDocument();
+  expect(screen.getByText("A cluster upgrade is not finished")).toBeInTheDocument();
 });
 
 it("saves only what changed and keeps a pool in one group", async () => {

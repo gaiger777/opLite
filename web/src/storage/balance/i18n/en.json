@@ -14,6 +14,7 @@
     "nextRun": "Next run",
     "paused": "Automatic moves paused",
     "pausedReasons": {
+      "upgrading": "A cluster upgrade is not finished",
       "maintenance": "Node {{node}} is in maintenance",
       "shutting_down": "Node {{node}} is shutting down"
     },
@@ -61,6 +62,8 @@
     "to": "To pool",
     "size": "Size",
     "live": "Live",
+    "declared": "Declarative",
+    "declaredHint": "A manifest or Terraform manages this disk, so it is never moved automatically. After moving it, change the pool in the manifest too.",
     "splits": "Splits VM disks",
     "splitsHint": "The move spreads the disks of the VM over more pools. The VM can then stop when any one of them fails, so it is never moved automatically.",
     "apply": "Move",

@@ -62,7 +62,7 @@ VM만 `state`(`running`·`stopped`)다. 한 파일에 여러 문서(`---`)를 �
 | `SecurityGroup` | `40-security-groups.yaml` | 규칙 목록 통째 |
 | `Router` | `50-routers.yaml` | 지우기는 인터페이스를 먼저 뗀다 |
 | `HaGroup` | `60-ha-groups.yaml` | VM의 `ha.group`이 가리킨다 |
-| `Volume` | `70-volumes.yaml` | 풀·형식 바꾸기와 줄이기는 막힘, 늘리기는 크기 늘리기 길 |
+| `Volume` | `70-volumes.yaml` | 풀·형식 바꾸기와 줄이기는 막힘, 늘리기는 크기 늘리기 길. 디스크를 다른 풀로 옮겼으면 `pool`을 새 풀로 고친다(스토리지 균형은 매니페스트가 관리하는 볼륨을 스스로 옮기지 않는다) |
 | `Vm` | `80-vms.yaml` | `state`, 내보내기에 `node`(스케줄러 몫)가 없다, 서버가 만든 MAC은 내보낸다 |
 | `FloatingIp`·`LoadBalancer`·`PlacementRule` | `90`·`100`·`110` | 부하 분산기 `monitors`는 매니페스트 밖 |
 | `HaCheck` | `120-ha-checks.yaml` | 클러스터가 만든 `auto-` 검사는 다루지 않는다. 다중 조건(`when`·`observe` — 계획 82)도 그대로 싣고, `when`의 `pool` 잎 이름은 의존 차례에 든다 |

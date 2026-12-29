@@ -37,6 +37,7 @@ use crate::auth::SESSION_TTL;
 use crate::backups::start_backup_delete;
 use crate::schedule::{recorded_vm, set_schedule_error, task_failed};
 use crate::state::AppState;
+use crate::storage_balance::DISK_COOLDOWN;
 
 #[derive(Debug, Clone)]
 pub struct ClusterJanitorConfig {
@@ -292,10 +293,20 @@ fn expired_tasks(
         .take_while(|(at, _)| now.duration_since(*at).unwrap_or_default() > config.task_max_age)
         .count();
     let settled = |t: &Task| instant.duration_since(seen.finished[&t.id]) >= config.finished_grace;
+    // 볼륨마다 마지막 디스크 이동은 개수가 넘어도 하루 동안 남긴다: 스토리지 균형(계획 192)이 방금 옮긴 디스크를 알아본다.
+    let moved: HashMap<Uuid, Uuid> = finished
+        .iter()
+        .filter(|(at, t)| {
+            matches!(t.spec.op, TaskOp::VolumeMove { .. })
+                && now.duration_since(*at).unwrap_or_default() <= DISK_COOLDOWN
+        })
+        .map(|(_, t)| (t.spec.target, t.id))
+        .collect();
+    let kept = |t: &Task| moved.get(&t.spec.target) == Some(&t.id);
     finished
         .iter()
         .enumerate()
-        .filter(|(i, (_, t))| (*i < old || *i < over) && settled(t))
+        .filter(|(i, (_, t))| (*i < old || (*i < over && !kept(t))) && settled(t))
         .take(limit)
         .map(|(_, (_, t))| Action::DeleteTask {
             id: t.id,
@@ -1086,6 +1097,31 @@ mod tests {
         assert_eq!(at(t0 + 2 * FINISHED_GRACE, tasks), vec![delete(&old)]);
         assert!(seen.finished.contains_key(&old.id));
         assert!(!seen.finished.contains_key(&older.id));
+    }
+
+    /// 볼륨마다 마지막 디스크 이동은 개수가 넘어도 하루 동안 남는다(스토리지 균형이 방금 옮긴 디스크를 알아본다 — 계획 192).
+    #[test]
+    fn the_last_disk_move_of_a_volume_stays_for_a_day() {
+        let now = SystemTime::now();
+        let config = ClusterJanitorConfig {
+            task_max_finished: 1,
+            ..CONFIG
+        };
+        let hour = Duration::from_secs(3600);
+        let volume = Uuid::now_v7();
+        let moved = |ago| {
+            let mut t = task_made(now, ago, TaskState::Succeeded);
+            t.spec.target = volume;
+            t.spec.op = TaskOp::VolumeMove { pool: "b".into() };
+            t
+        };
+        let (old, last) = (moved(3 * hour), moved(2 * hour));
+        let newest = task_made(now, hour, TaskState::Succeeded);
+        let tasks = [old.clone(), last, newest.clone()];
+        assert_eq!(expired(now, &config, &tasks, 200), vec![delete(&old)]);
+        let stale = moved(25 * hour);
+        let tasks = [stale.clone(), newest];
+        assert_eq!(expired(now, &config, &tasks, 200), vec![delete(&stale)]);
     }
 
     #[test]

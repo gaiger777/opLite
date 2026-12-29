@@ -26629,7 +26629,7 @@ export interface components {
             mode: components["schemas"]["MoveMode"];
             /**
              * Format: int64
-             * @description 대상 풀에 필요한 공간 어림(할당된 크기, 연결 복제는 가상 크기 — 평탄화된다)
+             * @description 대상 풀에 필요한 공간 어림(할당된 크기. 평탄화되는 연결 복제와 빈 곳까지 쓰는 복사 — 켜진 VM의 raw, 암호화 raw — 는 가상 크기)
              */
             need_bytes: number;
             /**
@@ -37480,11 +37480,11 @@ export interface components {
         /** @description 스스로 옮기지 않는 까닭 */
         StorageBalancePause: {
             code: components["schemas"]["StorageBalancePauseCode"];
-            /** @description 노드 이름 */
-            node: string;
+            /** @description 노드 이름(`upgrading`이면 없다) */
+            node?: string;
         };
         /** @enum {string} */
-        StorageBalancePauseCode: "maintenance" | "shutting_down";
+        StorageBalancePauseCode: "upgrading" | "maintenance" | "shutting_down";
         /** @description 스토리지 균형 설정. 묶음이 없으면 아무 일도 하지 않는다. */
         StorageBalanceSettings: {
             /**
@@ -37551,6 +37551,11 @@ export interface components {
          *     디스크마다 `POST /volumes/{volume}/move`(`pool` = `to_pool`)다.
          */
         StorageMove: {
+            /**
+             * @description 선언형(적용 묶음·Terraform)이 관리하는 디스크가 있다. 옮기면 매니페스트의 `pool`도 고쳐야 하므로 `auto`도 스스로 시작하지
+             *     않는다.
+             */
+            declared?: boolean;
             /** @description 옮길 디스크. 이미 옮긴 것은 뺀다. */
             disks: components["schemas"]["StorageMoveDisk"][];
             /** Format: int32 */

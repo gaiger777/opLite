@@ -182,15 +182,19 @@ pub struct StorageBalanceStatus {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct StorageBalancePause {
     pub code: StorageBalancePauseCode,
-    /// 노드 이름
-    pub node: String,
+    /// 노드 이름(`upgrading`이면 없다)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub node: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StorageBalancePauseCode {
-    /// 유지보수 중인 노드가 있다(업그레이드 중에도).
+    /// 클러스터 업그레이드가 끝나지 않았다.
+    Upgrading,
+    /// 유지보수 중인 노드가 있다.
     Maintenance,
     /// 꺼지는 노드가 있다.
     ShuttingDown,
@@ -315,6 +319,11 @@ pub struct StorageMove {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub splits_vm: bool,
+    /// 선언형(적용 묶음·Terraform)이 관리하는 디스크가 있다. 옮기면 매니페스트의 `pool`도 고쳐야 하므로 `auto`도 스스로 시작하지
+    /// 않는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub declared: bool,
     /// 두 자리의 사용률(0.1 % 단위) — 이 이동 앞과 뒤(앞의 추천은 옮긴 것으로 센다)
     pub from_before: u16,
     pub from_after: u16,

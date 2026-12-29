@@ -10,8 +10,8 @@ use orbivisor_types::node::{DISK_MOVE, ENCRYPTED_DISK_MOVE, Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{
-    StoragePool, StoragePoolSpec, Volume, VolumeContent, VolumePhase, VolumeSnapshotSpec,
-    VolumeSpec, is_shared, pool_formats, pool_state_on, pool_usable_on,
+    PoolBackend, StoragePool, StoragePoolSpec, Volume, VolumeContent, VolumePhase,
+    VolumeSnapshotSpec, VolumeSpec, is_shared, pool_formats, pool_state_on, pool_usable_on,
 };
 use orbivisor_types::task::{
     CANCEL_LABEL, CANCEL_REQUESTED, Task, TaskOp, TaskSpec, TaskState, TaskStatus,
@@ -76,7 +76,7 @@ pub struct MovePlan {
     pub from_format: ImageFormat,
     pub to_format: ImageFormat,
     pub size_bytes: u64,
-    /// 대상 풀에 필요한 공간 어림(할당된 크기, 연결 복제는 가상 크기 — 평탄화된다)
+    /// 대상 풀에 필요한 공간 어림(할당된 크기. 평탄화되는 연결 복제와 빈 곳까지 쓰는 복사 — 켜진 VM의 raw, 암호화 raw — 는 가상 크기)
     pub need_bytes: u64,
     /// 대상 노드가 알린 대상 풀의 남은 공간(모르면 없음)
     #[schema(nullable = false)]
@@ -112,6 +112,12 @@ pub fn move_format(
     } else {
         formats[0]
     }
+}
+
+/// `format`의 사본이 빈 곳까지 차지하는지: 켜진 VM의 디스크는 QEMU 미러가 raw 대상의 빈 곳에도 0을 쓰고(씬 풀에서도 차지한다),
+/// 암호화 볼륨의 빈 곳은 암호문이 된다. qcow2는 빈 곳을 표시만 한다.
+pub(crate) fn copies_holes(format: ImageFormat, live: bool, encrypted: bool) -> bool {
+    format == ImageFormat::Raw && (live || encrypted)
 }
 
 /// 실행할 노드: 켜진 VM이면 그 노드, 아니면 로컬 원본은 볼륨의 노드, 공유 원본은 (VM의 노드, 요청 노드, 나머지 온라인 노드)
@@ -215,7 +221,11 @@ pub(crate) fn plan_move(
         move_format(volume.spec.format, &to, qcow2_ok)
     };
     let flattens = volume.spec.base.is_some();
-    let need_bytes = if flattens {
+    let encrypted = volume.spec.encryption.is_some();
+    // 압축하는 ZFS는 0을 담지 않으므로 암호화하지 않은 것은 할당된 크기로 본다.
+    let holes = copies_holes(to_format, live, encrypted)
+        && (encrypted || !matches!(to.spec.backend, PoolBackend::Zfs { .. }));
+    let need_bytes = if flattens || holes {
         volume.spec.size_bytes
     } else {
         volume
