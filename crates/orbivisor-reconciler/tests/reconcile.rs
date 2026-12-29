@@ -1710,8 +1710,9 @@ async fn a_vm_paused_without_space_goes_on_once_its_volume_has_grown() {
     assert_eq!((got.status.last_error, got.status.pid), (None, pid));
 
     // 하나라도 늘리지 못하면 알리고, 잠시 뒤 늘어나면 이어서 실행하고 글을 지운다. 이미 늘린 볼륨은 또 늘리지 않는다.
-    let held = DriverError::Timeout("another node to stop using the lv");
-    let answers = [Ok(grown), Err(held), Ok(grown)];
+    // 상태를 쓰면 곧바로 다시 맞추므로 글을 볼 때까지 늘리지 못하게 둔다.
+    let held = || Err(DriverError::Timeout("another node to stop using the lv"));
+    let answers = std::iter::once(Ok(grown)).chain(std::iter::repeat_with(held).take(50));
     storage.rooms.lock().unwrap().extend(answers);
     pause(vec![0, 1]);
     let got = env
@@ -1724,11 +1725,14 @@ async fn a_vm_paused_without_space_goes_on_once_its_volume_has_grown() {
              waiting for another node to stop using the lv; the VM is paused; will retry"
         )
     );
+    *storage.rooms.lock().unwrap() = [Ok(grown)].into();
     wait_until("다시 하지 않음", || resumes() == 2).await;
     env.wait(vm.id, "cleared", |v| v.status.last_error.is_none())
         .await;
 
-    assert_eq!(rooms(), [root.id, root.id, data.id, data.id]);
+    let asked = rooms();
+    assert_eq!(asked[..2], [root.id, root.id]);
+    assert!(asked.len() > 3 && asked[2..].iter().all(|id| *id == data.id));
 
     // 멈춘 동안에는 다시 맞출 때마다 묻는다.
     let limits = std::iter::repeat_with(|| Ok(Room::AtLimit)).take(50);
