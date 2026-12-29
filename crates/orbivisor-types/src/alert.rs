@@ -665,7 +665,7 @@ pub enum AlertCondition {
     /// 것은 뺀다. 값 글은 까닭
     FtUnprotected,
     /// 무중단 이중화 VM이 다른 노드로 넘어감(계획 177, 리더, 대상 VM). 넘어간 뒤 [`FT_FAILOVER_WINDOW_MS`] 동안 참이라 한 번
-    /// 울리고 풀린다.
+    /// 울리고 풀린다. 유지보수 중인 노드에서 넘어온 것은 세지 않는다.
     FtFailover,
     /// 다시 이중화하기가 [`FT_FAILED_STARTS`]번 이어 실패함(계획 177, 리더, 대상 VM). 보호되거나 사용자가 풀면 풀린다.
     FtSeedFailed,

@@ -1201,6 +1201,7 @@ async fn incremental_requests_fall_back_to_full_backups_with_a_reason() {
             from: there,
             to: env.node,
             took_ms: 1000,
+            planned: false,
         }),
         ..orbivisor_types::ft::FtStatus::new(env.node)
     });

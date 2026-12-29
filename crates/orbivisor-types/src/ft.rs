@@ -142,6 +142,10 @@ pub struct FtFailover {
     pub to: Uuid,
     /// 상대에게서 마지막으로 들은 때부터 이어 가기로 기록하기까지
     pub took_ms: u64,
+    /// 유지보수 중인 노드에서 넘어왔다(노드 비우기, 업그레이드). 장애가 아니므로 경보하지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub planned: bool,
 }
 
 /// 노드가 FT VM을 돌릴 수 있는지(`NodeStatus.ft`)

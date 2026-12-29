@@ -32,6 +32,7 @@
     "lastFailover": "마지막 장애 조치",
     "failover": "{{from}} → {{to}} · {{secs}}초",
     "failoverUntimed": "{{from}} → {{to}}",
+    "planned": "유지보수",
     "pause": "일시 중지",
     "resume": "이중화 재개",
     "test": "테스트 장애 조치",

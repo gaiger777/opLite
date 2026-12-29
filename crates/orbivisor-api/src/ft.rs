@@ -664,10 +664,12 @@ impl FtManager {
 
     /// 보조의 노드를 비우는 중인지. 보조는 옮기지 않고 풀었다가 다른 노드에 다시 짓는다.
     fn partner_drains(&self, ft: &FtStatus) -> Result<bool, ClusterError> {
-        let Some(id) = ft.secondary else {
-            return Ok(false);
-        };
-        let node = self.cluster.get::<NodeSpec>(id)?;
+        ft.secondary.map_or(Ok(false), |id| self.drains(id))
+    }
+
+    /// 유지보수 중인 노드인지
+    fn drains(&self, node: Uuid) -> Result<bool, ClusterError> {
+        let node = self.cluster.get::<NodeSpec>(node)?;
         Ok(node.is_some_and(|n| n.spec.maintenance))
     }
 
@@ -1521,6 +1523,7 @@ impl FtManager {
                     from: ft.primary,
                     to: me,
                     took_ms: self.quiet_ms(vm),
+                    planned: self.drains(ft.primary)?,
                 });
             }
             status.ft = Some(next.clone());

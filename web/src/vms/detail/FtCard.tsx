@@ -212,6 +212,7 @@ function On({ vm }: { vm: Vm }) {
                 to: name(last.to),
                 secs: (last.took_ms / 1000).toFixed(1),
               })}
+              {last.planned && ` · ${t("ft.planned")}`}
             </span>
           </Row>
         )}

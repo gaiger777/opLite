@@ -32,6 +32,7 @@
     "lastFailover": "Last failover",
     "failover": "{{from}} → {{to}} · {{secs}} s",
     "failoverUntimed": "{{from}} → {{to}}",
+    "planned": "maintenance",
     "pause": "Pause",
     "resume": "Resume",
     "test": "Test failover",

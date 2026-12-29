@@ -212,9 +212,13 @@ fn print_status(
             Some(ms) if ms > 0 => format!(", {ms} ms"),
             _ => String::new(),
         };
+        let planned = match last["planned"] == true {
+            true => ", maintenance",
+            false => "",
+        };
         writeln!(
             out,
-            "last failover: {} ({} -> {}{took})",
+            "last failover: {} ({} -> {}{took}{planned})",
             unix_time((at / 1000) as i64),
             node(&last["from"]),
             node(&last["to"]),
@@ -328,6 +332,12 @@ mod tests {
         print_status(&mut out, "web", &vm, &Value::Null).unwrap();
         let out = String::from_utf8(out).unwrap();
         assert!(out.ends_with("(n2 -> n1)\n"), "{out}");
+        let mut vm = vm;
+        vm["status"]["ft"]["last_failover"]["planned"] = json!(true);
+        let mut out = Vec::new();
+        print_status(&mut out, "web", &vm, &Value::Null).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.ends_with("(n2 -> n1, maintenance)\n"), "{out}");
     }
 
     #[tokio::test]

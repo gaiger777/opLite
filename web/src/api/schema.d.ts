@@ -18931,6 +18931,8 @@ export interface components {
             at: number;
             /** Format: uuid */
             from: string;
+            /** @description 유지보수 중인 노드에서 넘어왔다(노드 비우기, 업그레이드). 장애가 아니므로 경보하지 않는다. */
+            planned?: boolean;
             /** Format: uuid */
             to: string;
             /**

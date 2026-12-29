@@ -3846,7 +3846,9 @@ pub(super) fn ft_findings(
             })
         } else {
             let last = ft.and_then(|ft| ft.last_failover.as_ref());
-            let last = last.filter(|f| (0..FT_FAILOVER_WINDOW_MS).contains(&(now - f.at as i64)));
+            let last = last.filter(|f| {
+                !f.planned && (0..FT_FAILOVER_WINDOW_MS).contains(&(now - f.at as i64))
+            });
             last.map(|f| {
                 let name = |id| node(Some(id)).unwrap_or_else(|| "a removed node".into());
                 format!(

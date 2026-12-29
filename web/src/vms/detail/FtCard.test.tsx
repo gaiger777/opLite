@@ -151,11 +151,11 @@ it("goes on with the second node only when the node that ran the VM is gone", as
   renderPage(
     <FtCard
       vm={ftVm(solo({ code: "peer-lost" }), {
-        last_failover: { at: 1_800_000_000_000, from: "n2", to: "n1", took_ms: 0 },
+        last_failover: { at: 1_800_000_000_000, from: "n2", to: "n1", took_ms: 0, planned: true },
       })}
     />,
   );
-  expect(await screen.findByText("svc02 → svc01")).toBeInTheDocument();
+  expect(await screen.findByText("svc02 → svc01 · maintenance")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Go on with the second node" })).toBeNull();
 });
 

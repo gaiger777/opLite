@@ -175,6 +175,16 @@ it("edits the link conditions with a port pattern and a role (plan 75)", () => {
   expect(checkRuleForm({ ...down, ports: "eno?" }, [])).toEqual({});
 });
 
+it("keeps the VM filter of the fault tolerance conditions", () => {
+  for (const kind of ["ft_unprotected", "ft_failover", "ft_seed_failed"] as const) {
+    const r = rule({ condition: { kind }, vms: ["db*"], for_secs: 0 });
+    expect(ruleSpecOf(ruleFormOf(r)).vms).toEqual(["db*"]);
+    // 서버는 이 조건을 노드로 거르지 않는다(400).
+    expect(takesNodes(kind)).toBe(false);
+  }
+  expect(takesNodes("pool_lock_host_conflict") || takesNodes("pool_path_down")).toBe(false);
+});
+
 it("does not filter the backup store conditions by node or VM", () => {
   expect(CONDITION_KINDS).toContain("backup_verify_failed");
   expect(CONDITION_KINDS).toContain("backup_store_unavailable");

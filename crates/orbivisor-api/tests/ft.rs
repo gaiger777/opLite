@@ -1114,6 +1114,7 @@ async fn a_host_shutdown_hands_over() {
     let _ = run_a.await;
     a.hand_over().await;
     assert_eq!(rig.ft(1).primary, id(2).0);
+    assert!(!rig.ft(1).last_failover.unwrap().planned);
     assert!(!on_a.side(vm).open && !on_a.side(vm).killed);
     until("보조가 이어 가지 않음", || on_b.side(vm).speaks()).await;
     until("진 쪽이 아직 이어졌다고 봄", || !a.in_touch(vm)).await;
@@ -1136,11 +1137,21 @@ async fn draining_moves_the_secondary_or_hands_over() {
         on_a.side(vm).open && a.in_touch(vm)
     })
     .await;
+    let maintenance = |n| {
+        let node = json!({ "address": "127.0.0.1:1", "maintenance": true });
+        let mut node: Node =
+            Resource::new(format!("node-{n}"), serde_json::from_value(node).unwrap());
+        node.id = id(n).0;
+        node
+    };
+    let node = rig.nodes[0].create(&maintenance(1)).await.unwrap();
+    rig.all_at(node).await;
     a.yield_to_partner(vm).await.unwrap();
     assert_eq!(
         (rig.ft(1).primary, rig.vm(1).spec.node),
         (id(2).0, Some(id(2).0))
     );
+    assert!(rig.ft(1).last_failover.unwrap().planned);
     until("보조가 이어 가지 않음", || on_b.side(vm).speaks()).await;
     until("진 쪽이 남음", || on_a.side(vm).killed).await;
 
@@ -1156,10 +1167,7 @@ async fn draining_moves_the_secondary_or_hands_over() {
         on_a.side(vm).open && a.in_touch(vm)
     })
     .await;
-    let node = json!({ "address": "127.0.0.1:1", "maintenance": true });
-    let mut node: Node = Resource::new("node-2", serde_json::from_value(node).unwrap());
-    node.id = id(2).0;
-    rig.nodes[0].create(&node).await.unwrap();
+    rig.nodes[0].create(&maintenance(2)).await.unwrap();
     until("풀지 않음", || {
         matches!(rig.ft(1).state, FtState::Solo { .. })
     })

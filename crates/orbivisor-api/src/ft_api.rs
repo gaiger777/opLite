@@ -501,6 +501,7 @@ pub async fn take_over_ft(
             to: second,
             // 언제 꺼졌는지 모른다.
             took_ms: 0,
+            planned: false,
         });
         Ok(next)
     })

@@ -6087,6 +6087,7 @@ async fn fault_tolerance_alerts() {
             from: Uuid::from_u128(5),
             to: rig.env.node,
             took_ms: 900,
+            planned: false,
         })
     };
     moved.status.ft.as_mut().unwrap().last_failover = last(T0 - 1000);
@@ -6096,6 +6097,14 @@ async fn fault_tolerance_alerts() {
     let mut old = make("old", FtState::Protected, &[]).await;
     old.status.ft.as_mut().unwrap().last_failover = last(T0 - 3_600_000);
     c.update_status::<VmSpec>(old.id, &old.status)
+        .await
+        .unwrap();
+
+    // 노드를 비우느라 넘긴 것은 장애가 아니다.
+    let mut drained = make("drained", FtState::Protected, &[]).await;
+    let last = last(T0 - 1000).map(|f| FtFailover { planned: true, ..f });
+    drained.status.ft.as_mut().unwrap().last_failover = last;
+    c.update_status::<VmSpec>(drained.id, &drained.status)
         .await
         .unwrap();
 

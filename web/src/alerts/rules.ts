@@ -167,20 +167,28 @@ export function validPortGlob(text: string): boolean {
   return /^[!-~]{1,64}$/.test(text) && !/[/:]/.test(text);
 }
 
+/** 무중단 이중화 조건(서버 `AlertCondition::is_ft`) */
+function isFt(kind: ConditionKind): boolean {
+  return kind === "ft_unprotected" || kind === "ft_failover" || kind === "ft_seed_failed";
+}
+
 /** SDN 조건(서버 `AlertCondition::is_sdn`) */
 export function isSdn(kind: ConditionKind): boolean {
   return kind.startsWith("sdn_");
 }
 
 /**
- * `nodes`로 거를 수 있는 조건: 백업 작업 조건이 아니고, SDN 조건이면 대상이 노드인 것만(중앙 꺼짐·chassis 꺼짐·physnet
- * 준비 안 됨 — 나머지는 서버가 400 `NodesFilter`)
+ * `nodes`로 거를 수 있는 조건(서버 `AlertCondition::forbids_nodes`가 아닌 것): SDN 조건이면 대상이 노드인 것만(중앙
+ * 꺼짐·chassis 꺼짐·physnet 준비 안 됨 — 나머지는 서버가 400 `NodesFilter`)
  */
 export function takesNodes(kind: ConditionKind): boolean {
   if (
     kind === "backup_job_failed" ||
     isBackupStore(kind) ||
     isDr(kind) ||
+    isFt(kind) ||
+    kind === "pool_lock_host_conflict" ||
+    kind === "pool_path_down" ||
     kind === "certificate_renew_failed" ||
     kind === "apply_set_drift" ||
     kind === "remote_token_expiring" ||
@@ -278,7 +286,11 @@ export const LINK_DEFAULTS: typeof SDN_DEFAULTS = [
 /** `vms`로 거를 수 있는 조건(서버의 `about_vms`) */
 export function aboutVms(kind: ConditionKind): boolean {
   return (
-    kind === "vm_metric" || kind === "vm_failed" || kind === "ha_recovery" || kind === "flow_denied"
+    kind === "vm_metric" ||
+    kind === "vm_failed" ||
+    kind === "ha_recovery" ||
+    kind === "flow_denied" ||
+    isFt(kind)
   );
 }
 
