@@ -616,6 +616,7 @@ export const TREE_KINDS: readonly LeafKind[] = [
   "ha_recovery",
   "node_joined",
   "node_unstable",
+  "node_fc_port_down",
   "node_link_down",
   "bond_degraded",
   "certificate_expiring",
