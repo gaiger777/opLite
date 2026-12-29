@@ -3809,6 +3809,8 @@ impl VmSet {
             || self.no_max_vcpus
             || self.max_memory.is_some()
             || self.no_max_memory
+            || self.memory_guarantee.is_some()
+            || self.no_memory_guarantee
     }
 }
 
@@ -21518,6 +21520,9 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             vm_set_spec(&vm, &vm_set(&["--max-memory", "32768"]))["spec"]["max_memory_mib"],
             32768
         );
+        for change in [&["--memory-guarantee", "0"][..], &["--no-memory-guarantee"]] {
+            assert!(vm_set(change).changes_spec(), "{change:?}");
+        }
         let guaranteed = vm_set_spec(&vm, &vm_set(&["--memory-guarantee", "1024"]));
         assert_eq!(guaranteed["spec"]["memory_guarantee_mib"], 1024);
         let cleared = vm_set_spec(&guaranteed, &vm_set(&["--no-memory-guarantee"]));

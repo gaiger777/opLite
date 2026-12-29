@@ -148,7 +148,7 @@ impl Pace {
     }
 }
 
-/// 이 노드에서 도는 VM 하나
+/// 이 노드에서 도는 VM 하나(무중단 이중화의 보조도)
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Running {
     vm: Uuid,
@@ -466,11 +466,16 @@ fn load(cluster: &Cluster) -> Option<Node> {
         .collect();
     let vms = vms
         .iter()
-        .filter(|v| v.status.node == Some(me) && v.status.hardware.is_some())
+        // 무중단 이중화의 보조도 이 노드의 메모리를 쓴다: 보장과 스왑 막기만 걸고 되찾지 않는다.
+        .filter(|v| {
+            (v.status.node == Some(me) || v.status.ft_pairs_on(me)) && v.status.hardware.is_some()
+        })
         .map(|v| {
             let hw = v.status.hardware.as_ref();
-            let still =
-                v.status.migration.is_none() && !v.status.fleet_held() && !held.contains(&v.id);
+            let still = v.status.node == Some(me)
+                && v.status.migration.is_none()
+                && !v.status.fleet_held()
+                && !held.contains(&v.id);
             let reclaim = no_reclaim(&v.spec, hw).is_none();
             let secret = hw.is_some_and(|hw| keeps_secrets(&v.spec, hw, &encrypted));
             // hugepages는 보통 메모리가 아니라 바닥에 들지 않는다.
