@@ -1,6 +1,6 @@
 # alert-rule-builder
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 observe · 계보 계획 82, 120, 181 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 observe · 계보 계획 82, 120, 178, 181 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
 
 ## Purpose
 
@@ -62,6 +62,12 @@ API는 노드 자리 규칙이면 받은 노드는 바로 평가하고 위트니
 - **THEN** `notes`에 `sdn_on_leader`가 있다
 - **AND** `node_power_off`가 든 규칙은 어느 노드가 받든 `power_on_leader`가 있고 꺼진 노드는 `unknown`이다
 
+#### Scenario: 부하 분산기 상태와 건강 관찰을 구분한다
+
+- **GIVEN** SDN이 준비되어 중앙이 있고 `front`에는 건강 검사가 있는 NIC 멤버와 켜진 자동 확장, 저장된 `capped_since`가 있다
+- **WHEN** 리더가 아닌 노드에서 `sdn_lb_no_members`와 `sdn_lb_autoscale_max`를 각각 미리 본다
+- **THEN** 두 응답 모두 `sdn_on_leader`를 알리며 `front`의 `truth`는 관찰이 필요한 앞 조건에서 `unknown`, 저장된 상태로 판단하는 뒤 조건에서 `true`다
+
 #### Scenario: 꺼진 옛 노드
 
 - **GIVEN** `rule-builder`를 모르는 노드 `old1`이 꺼져 있다
@@ -100,6 +106,11 @@ CLI와 웹의 파서, API와 웹의 출력기는 같은 식 언어를 써서 지
 
 - **WHEN** `node.cpu > 90 for 5m and (node.mem_percent > 95 or node_link_down)`을 읽는다
 - **THEN** `all` 아래에 `for_secs` 300인 CPU 잎과 `any` 묶음이 된다
+
+#### Scenario: 부하 분산기 조건 둘을 식으로 묶는다
+
+- **WHEN** `sdn_lb_no_members or sdn_lb_autoscale_max`를 읽는다
+- **THEN** `any` 아래에 입력 순서대로 두 잎이 있고 웹에서 다시 식으로 바꾸면 원래 글이 나온다
 
 #### Scenario: 같은 시험 표
 
@@ -145,6 +156,12 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 
 웹 규칙 작성기는 모든 노드가 `rule-builder`를 알릴 때만 조건 더하기와 간단 폼의 템플릿을 열고, 이 규칙의 대상이나 평가 자리와 섞을 수 없는 조건과
 `hardware-health`를 모르는 노드가 있을 때의 하드웨어 조건을 고르지 못하게 하며, 서버의 400 경로를 그 조건 블록에 붙여야 한다(SHALL).
+
+#### Scenario: 부하 분산기 조건을 직접 고른다
+
+- **WHEN** 간단 폼에서 `sdn_lb_no_members`나 `sdn_lb_autoscale_max`를 고르고 기본값을 그대로 쓴다
+- **THEN** 조건에는 `kind`만 넣고 `severity`는 `warning`, `for_secs`는 300, `targets`는 `[]`로 보낸다
+- **AND** 트리에서도 두 잎을 함께 고를 수 있고 대상은 `load_balancer`, 평가 자리는 `leader`다
 
 #### Scenario: 공유 풀 경로 잎의 대상을 분류한다
 
@@ -241,11 +258,11 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 미리 보기는 저장하지 않고 지금 값으로 평가한다 | `crates/orbivisor-api/src/alerts/preview.rs::preview_alert_rule`, `crates/orbivisor-api/src/alerts/preview.rs::here`, `crates/orbivisor-api/src/alerts/trees.rs::without_durations` | `crates/orbivisor-api/tests/alerts.rs::previews_evaluate_without_saving`, `crates/orbivisor-api/src/alerts/trees.rs::node_trees_skip_maintenance_and_read_recent_tasks` | 시험 |
-| 미리 보기는 평가 자리마다 정한 곳에서 묻는다 | `crates/orbivisor-api/src/alerts/preview.rs::ask_node`, `crates/orbivisor-api/src/alerts/preview.rs::leader_preview` | `crates/orbivisor-api/tests/alerts.rs::previews_evaluate_without_saving` | 시험 |
+| 미리 보기는 평가 자리마다 정한 곳에서 묻는다 | `crates/orbivisor-api/src/alerts/preview.rs::ask_node`, `crates/orbivisor-api/src/alerts/preview.rs::leader_preview` `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` | `crates/orbivisor-api/tests/alerts.rs::previews_evaluate_without_saving` | 시험 |
 | 미리 보기는 사용자와 대상 수로 묶는다 | `crates/orbivisor-api/src/alerts/book.rs::preview_gate`, `crates/orbivisor-api/src/alerts/preview.rs::preview_alert_rule` | `crates/orbivisor-api/tests/alerts.rs::previews_evaluate_without_saving` | 시험 |
-| 식 언어는 조건 트리와 서로 바뀐다 | `crates/orbivisor-types/src/alert/expr.rs::parse`, `crates/orbivisor-types/src/alert/expr.rs::print_rule`, `web/src/rules/expr.ts::print` | `crates/orbivisor-types/tests/rule_expr.rs::fixture_table_round_trips`, `crates/orbivisor-types/src/alert/expr.rs::errors_have_columns`, `web/src/rules/expr.test.ts`, `crates/orbivisor-types/src/alert/expr.rs::non_canonical_inputs` | 시험 |
+| 식 언어는 조건 트리와 서로 바뀐다 | `crates/orbivisor-types/src/alert/expr.rs::parse`, `crates/orbivisor-types/src/alert/expr.rs::print_rule`, `web/src/rules/expr.ts::print` `web/src/rules/expr.ts::generic` `web/src/rules/tree.ts::LEAF_KINDS` | `crates/orbivisor-types/tests/rule_expr.rs::fixture_table_round_trips`, `crates/orbivisor-types/src/alert/expr.rs::errors_have_columns`, `web/src/rules/expr.test.ts`, `crates/orbivisor-types/src/alert/expr.rs::non_canonical_inputs` | 시험 |
 | CLI는 규칙을 식으로 보이고 저장하지 않고 미리 본다 | `crates/orbivisorctl/src/alerts.rs::rule_row`, `crates/orbivisorctl/src/alerts.rs::preview_body`, `crates/orbivisorctl/src/alerts.rs::alert` | `crates/orbivisorctl/src/alerts.rs::preview_asks_without_saving_and_lists_show_expressions` | 시험 |
-| 웹 규칙 빌더는 서버가 받을 트리만 만들게 한다 | `web/src/alerts/RuleForm.tsx::initialState`, `web/src/rules/tree.ts::kindFits`, `web/src/rules/TemplateMenu.tsx::useHardwareReady`, `web/src/alerts/create/rule.tsx`, `web/src/alerts/rules.ts`, `web/src/rules/templates.ts`, `web/src/rules/expr.ts` `web/src/rules/tree.ts::subjectOf` | `web/src/rules/RuleBuilder.test.tsx`, `web/src/rules/tree.test.ts`, `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/alerts/create/rule.test.ts`, `web/src/rules/RuleHardware.test.tsx`, `web/src/alerts/rules.test.ts` | 시험 |
+| 웹 규칙 빌더는 서버가 받을 트리만 만들게 한다 | `web/src/alerts/RuleForm.tsx::initialState`, `web/src/rules/tree.ts::kindFits`, `web/src/rules/TemplateMenu.tsx::useHardwareReady`, `web/src/alerts/create/rule.tsx`, `web/src/alerts/rules.ts`, `web/src/rules/templates.ts`, `web/src/rules/expr.ts` `web/src/rules/tree.ts::subjectOf` `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::evaluatorOf` | `web/src/rules/RuleBuilder.test.tsx`, `web/src/rules/tree.test.ts`, `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/alerts/create/rule.test.ts`, `web/src/rules/RuleHardware.test.tsx`, `web/src/alerts/rules.test.ts` | 시험 |
 | 웹 작성기는 지금 평가를 서버의 한도에 맞춰 묻는다 | `web/src/alerts/create/RulePreview.tsx`, `web/src/composer/useServerCheck.ts`, `web/src/rules/RuleTree.tsx` | `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/rules/RuleBuilder.test.tsx` | 시험 |
 | 웹 작성기는 알림 대상이 없으면 그 자리에서 webhook 대상을 만들게 한다 | `web/src/alerts/create/rule.tsx`, `web/src/alerts/create/target.tsx` | `web/src/alerts/create/RuleComposer.test.tsx` | 시험 |
 
@@ -261,6 +278,7 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
   - `docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md` 5.1절과 계획 82의 제한 — 저장된 규칙이면 노드의 잎 타이머로 "참인 채 지난
     시간"을 붙인다고 한다 — 같은 spec으로 저장된 규칙의 활성 경보가 시작된 때로 센다(`crates/orbivisor-api/src/alerts/preview.rs::here`).
 - **시험이 없는 시나리오**:
+  - 제품 시험은 부하 분산기 두 조건의 간단 폼 기본값을 확인한다. 두 조건의 미리 보기, 트리 대상·평가 자리와 식 왕복을 직접 보는 제품 시험은 찾지 못했다. 별도 임시 Vitest에서는 두 조건 모두 `printRule` 뒤 `parse`로 원래 조건이 되는 것을 확인했다.
   - 미리 보기는 저장하지 않고 지금 값으로 평가한다 — "울리고 있는 규칙"(CLI 표시만 시험한다).
   - 미리 보기는 평가 자리마다 정한 곳에서 묻는다 — "리더 메모리에만 있는 값", "꺼진 옛 노드", "상태를 읽지 못하는 노드".
   - 미리 보기는 사용자와 대상 수로 묶는다 — "많은 대상"과 `Retry-After`.
@@ -270,6 +288,7 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
   - 규칙을 저장하는 API의 권한과 기능 `rule-builder`의 409, 칸과 조건 트리의 검증, 트리의 셈과 잎의 모름, 맞은 조건의 글, `status.expression`,
     `alert rule create`·`set`·`get`·`delete`와 목록의 다른 열, 웹 규칙 표와 켬/끔 스위치 — `alert-rules`.
   - CLI가 쓰지 않는 조건 인자를 말없이 버리는 결함 의심(대장 `Q-1505`)은 `alert rule preview`에도 걸리지만 만들기와 함께 `alert-rules`의 메모에 있다.
+  - 부하 분산기 두 조건의 판정은 `load-balancers`·`lb-autoscale`, 권하는 묶음의 심각도와 시간은 `alert-defaults`가 다룬다.
   - 평가 주기와 `pending`·`firing`·`resolved`, 활성 경보의 목록 — `alerts`. 알림 대상의 칸과 검증, 보내기 — `notification-targets`.
   - HA 검사의 조건 트리(`when`)와 웹 편집기 — `ha-checks`, `ha-check-conditions`. 같은 트리 모듈의 웹 부품을 함께 쓴다.
   - 권한 계산 — `permissions`·`effective-permissions`, 감사 기록 — `audit-recording`.
@@ -282,11 +301,11 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
     `nodes`를 빼므로 규칙이 모든 노드로 넓어진다. 의심하는 까닭 — 서버와 안내서는 이 조건의 `nodes`를 받는다(거꾸로 `pool_lock_host_conflict`는
     웹이 노드 거르기를 내놓지만 서버는 400이다). 대장 `Q-1503`. 앵커 —
     `web/src/alerts/rules.ts::takesNodes`, `web/src/alerts/rules.ts::ruleSpecOf`. 코드로만 확인, 화면에서 재현하지 않음.
-  - 결함 의심: 웹의 식 파서가 서버의 `pool_path_down` 등 일부 조건을 모른다. `web/src/rules/tree.ts::subjectOf`는 이 조건의 대상을 알지만 웹에서 선택할 수 있는 `TREE_KINDS`와 식 파서의 `LEAF_KINDS`에는 없다. 지금 동작 — `sdn_auto_failed`, `flow_denied`, `pool_lock_host_conflict`, `pool_path_down`, `node_wake_failed`,
+  - 결함 의심(대장 `Q-1506`) — 새 `sdn_lb_no_members`·`sdn_lb_autoscale_max`는 두 목록에 모두 들어 있다. 웹의 식 파서가 서버의 `pool_path_down` 등 일부 조건을 모른다. `web/src/rules/tree.ts::subjectOf`는 이 조건의 대상을 알지만 웹에서 선택할 수 있는 `TREE_KINDS`와 식 파서의 `LEAF_KINDS`에는 없다. 지금 동작 — `sdn_auto_failed`, `flow_denied`, `pool_lock_host_conflict`, `pool_path_down`, `node_wake_failed`,
     `gpu_*` 다섯, `key_provider_unreachable`, `node_lockdown_overridden`, `node_untrusted`, `node_trust_unapproved`, `dhcp_failing`,
     `audit_chain_broken`, `security_advisory`를 `unknown condition`으로 거절해, CLI·API로 만든 그런 트리는 식 보기에서 다시 읽지 못한다. 의심하는
     까닭 — 안내서는 CLI·API·웹의 식이 같은 글이라고 한다(블록의 고르기 목록에서 뺀 것은 계획 107이 `dhcp_failing`에 의도로 적었다). 앵커 —
-    `web/src/rules/expr.ts::generic`, `web/src/rules/tree.ts::LEAF_KINDS`. `pool_path_down`은 [임시 Vitest로 재현](../../reviews/0f8586d5/reproduction.md#q-1506)했고 나머지는 이번에 재시험하지 않았다.
+    `web/src/rules/expr.ts::generic`, `web/src/rules/tree.ts::LEAF_KINDS`. `pool_path_down`은 [임시 Vitest로 재현](../../reviews/0f8586d5/reproduction.md#q-1506)했고 이번에도 별도 임시 Vitest에서 `unknown condition`으로 거절됐다. 나머지는 이번에 재시험하지 않았다.
   - 결함 의심: 웹의 지표 고르기에 `power_w`가 없다. 지금 동작 — 간단 폼과 조건 블록에서 노드 전력을 고를 수 없고, 식으로 적은 것만 읽는다. 의심하는
     까닭 — 안내서의 표는 `node.power_w`를 웹에서도 쓰는 지표로 적고, 식 파서는 `W`·`kW`까지 읽는다. 앵커 — `web/src/alerts/rules.ts::NODE_METRICS`,
     `web/src/rules/RuleTree.tsx`. 코드로만 확인, 재현하지 않음.

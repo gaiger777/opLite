@@ -15,6 +15,8 @@ alert:sdn_gateway_failover	SdnGatewayFailover	라우터의 활성 게이트웨�
 alert:sdn_sync_failed	SdnSyncFailed	OVN NB 동기화가 실패하거나 멈춤, 또는 잠금 표가 맞지 않는 노드가 있음(계획 67, 리더, 대상 SDN)	crates/orbivisor-types/src/alert.rs::AlertCondition::SdnSyncFailed
 alert:sdn_physnet_not_ready	SdnPhysnetNotReady	설정한 physnet(옮기기 다리 포함)이 준비되지 않음(계획 67, 리더, 대상 노드)	crates/orbivisor-types/src/alert.rs::AlertCondition::SdnPhysnetNotReady
 alert:sdn_lb_member_down	SdnLbMemberDown	부하 분산기의 건강 검사 멤버가 죽음(계획 67, 리더, 대상 부하 분산기)	crates/orbivisor-types/src/alert.rs::AlertCondition::SdnLbMemberDown
+alert:sdn_lb_no_members	SdnLbNoMembers	부하 분산기의 리스너 하나에 살아 있는 대상이 하나도 없음(계획 178, 리더, 대상 부하 분산기). 기능 `lb-metrics`	crates/orbivisor-types/src/alert.rs::AlertCondition::SdnLbNoMembers
+alert:sdn_lb_autoscale_max	SdnLbAutoscaleMax	자동 확장이 최대 수인데 늘리기 조건이 이어짐(계획 178, 리더, 대상 부하 분산기). 기능 `lb-metrics`	crates/orbivisor-types/src/alert.rs::AlertCondition::SdnLbAutoscaleMax
 alert:sdn_auto_failed	SdnAutoFailed	SDN 자동 관리(계획 92)의 노드 일(chassis 설치·첫 세우기·중앙 더하기)이 두 번 넘게 실패했거나 영구 오류로 멈춤(리더, 대상 노드 — `SdnStatus.auto.nodes`). 자동 관리가 없으면 대상이 없다. 기능 `sdn-builtin`	crates/orbivisor-types/src/alert.rs::AlertCondition::SdnAutoFailed
 alert:backup_verify_failed	BackupVerifyFailed	백업의 마지막 검증이 실패함(계획 68, 리더, 대상 백업 — 다시 검증해 통과하거나 백업을 지우면 풀림)	crates/orbivisor-types/src/alert.rs::AlertCondition::BackupVerifyFailed
 alert:backup_store_unavailable	BackupStoreUnavailable	백업 저장소에 닿지 않음(계획 68, 리더가 노드 보고 `backup_stores`로 평가, 대상 저장소)	crates/orbivisor-types/src/alert.rs::AlertCondition::BackupStoreUnavailable
