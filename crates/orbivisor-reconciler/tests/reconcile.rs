@@ -68,6 +68,7 @@ async fn starts_assigned_vm_and_records_status() {
             fleet_move: None,
             incoming: None,
             gpus: vec![],
+            usb: vec![],
             guest_tools: None,
             confidential: None,
             ft: None,
