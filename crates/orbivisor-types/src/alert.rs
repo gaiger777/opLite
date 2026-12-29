@@ -3934,7 +3934,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 52);
+        assert_eq!(rules.len(), 53);
         assert_eq!(
             rules
                 .iter()
