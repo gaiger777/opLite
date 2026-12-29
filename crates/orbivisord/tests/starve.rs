@@ -54,6 +54,21 @@ fn received(socket: &UnixDatagram, within: Duration) -> Vec<String> {
     got
 }
 
+/// `within` 안에 `WATCHDOG=1`이 오는지. 데몬이 부른 systemd 명령도 `NOTIFY_SOCKET`을 물려받아 끝날 때 `EXIT_STATUS=…`를
+/// 보내므로, 다른 알림이 와도 기한까지 기다린다.
+fn petted(socket: &UnixDatagram, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        if received(socket, Duration::from_millis(250))
+            .iter()
+            .any(|s| s == "WATCHDOG=1")
+        {
+            return true;
+        }
+    }
+    false
+}
+
 #[tokio::test]
 async fn a_blocked_api_runtime_does_not_starve_raft_or_ha_leases() {
     let mut nodes = vec![
@@ -87,9 +102,7 @@ async fn a_blocked_api_runtime_does_not_starve_raft_or_ha_leases() {
     .await;
     let before = raft(&nodes[0]).await;
     assert!(
-        received(&socket, Duration::from_secs(12))
-            .iter()
-            .any(|s| s == "WATCHDOG=1"),
+        petted(&socket, Duration::from_secs(12)),
         "no WATCHDOG=1 before blocking"
     );
 
@@ -147,9 +160,7 @@ async fn a_blocked_api_runtime_does_not_starve_raft_or_ha_leases() {
     })
     .await;
     assert!(
-        received(&socket, Duration::from_secs(12))
-            .iter()
-            .any(|s| s == "WATCHDOG=1"),
+        petted(&socket, Duration::from_secs(12)),
         "no WATCHDOG=1 after unblocking"
     );
     let log = nodes[0].log();
