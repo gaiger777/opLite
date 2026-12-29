@@ -1,6 +1,6 @@
 # ha-recovery
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 23, 24, 51, 109, 117, 135, 158, 159, 177 · 안내서 `docs/guide/ha.md#ha-vm과-자기-강제-차단`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 placement · 계보 계획 23, 24, 51, 109, 117, 135, 158, 159, 177 · 안내서 `docs/guide/ha.md#ha-vm과-자기-강제-차단`
 
 ## Purpose
 
@@ -860,6 +860,14 @@ CLI는 `orbivisorctl vm create`와 `vm set`에서 `--ha-state`·`--ha-group`·`-
 - **THEN** 목록에 스위치가 없다
 - **AND** 노드를 읽을 권한이 없는 사용자에게는 스위치를 보이고 서버가 판단한다
 
+#### Scenario: 복제 대상이 없는 로컬 디스크의 경고
+
+- **GIVEN** 볼륨과 풀 목록을 읽었고 템플릿도 이중화 VM도 아닌 VM의 첫 로컬 디스크에 복제 대상이 없다
+- **WHEN** 목록에서 HA 칸을 본다
+- **THEN** HA가 보호 중이거나 보호 준비 중이면 경고 아이콘과 화면 읽기용 경고를 보인다
+- **AND** HA가 꺼져 있으면 아이콘 없이 켤 수 있는 스위치 칸의 `title`에만 경고를 남기며, 켜기를 막은 경우에는 차단 사유를 우선한다
+- **AND** HA가 꺼져 있고 스위치가 없으면 복제 경고가 없으며, `holdsFt`가 참이면 HA 상태와 무관하게 복제 경고를 만들지 않는다
+
 #### Scenario: 끄기와 여러 대
 
 - **WHEN** 스위치로 HA를 끄거나 여러 VM을 골라 켜고 끈다
@@ -898,7 +906,7 @@ CLI는 `orbivisorctl vm create`와 `vm set`에서 `--ha-state`·`--ha-group`·`-
 | 게스트 감시는 멈춘 VM에서만 켜고 끈다 | `crates/orbivisor-api/src/vms.rs::write_spec` | `crates/orbivisor-api/tests/vms.rs::guest_watch_is_turned_on_or_off_only_while_stopped` | 시험 |
 | 복구가 끝나면 경보로 알린다 | `crates/orbivisor-api/src/alerts/engine.rs::on_task` `crates/orbivisor-types/src/alert.rs::HaRecovery` | — | 코드 |
 | CLI는 준 HA 값만 바꾸고 HA를 끄면 정책을 없앤다 | `crates/orbivisorctl/src/cli.rs::ha_set` `crates/orbivisorctl/src/cli.rs::HaPolicy` `crates/orbivisorctl/src/cli.rs::ha_cell` | `crates/orbivisorctl/src/cli.rs::parses_vm_ha_commands` `crates/orbivisorctl/src/cli.rs::ha_values_keep_the_old_shape_unless_a_policy_is_given` `crates/orbivisorctl/src/cli.rs::priority_and_guest_watch_flags_change_the_policy` | 시험 |
-| 웹 VM 목록은 HA 보호 상태를 보이고 켤 수 없으면 까닭을 보인다 | `web/src/vms/HaCell.tsx` `web/src/vms/haList.ts::haProtection` `web/src/vms/haList.ts::haBlock` `web/src/vms/haList.ts::haToggleReady` `web/src/vms/bulk.ts::bulkReason` | `web/src/vms/haList.test.ts` | 시험 |
+| 웹 VM 목록은 HA 보호 상태를 보이고 켤 수 없으면 까닭을 보인다 | `web/src/vms/HaCell.tsx::HaCell` `web/src/vms/VmListPage.tsx::VmListPage` `web/src/vms/haList.ts::haCaution` `web/src/vms/ft/model.ts::holdsFt` `web/src/vms/haList.ts::haProtection` `web/src/vms/haList.ts::haBlock` `web/src/vms/haList.ts::haToggleReady` `web/src/vms/bulk.ts::bulkReason` | `web/src/vms/haList.test.ts` `web/src/vms/VmListPage.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -940,7 +948,7 @@ CLI는 `orbivisorctl vm create`와 `vm set`에서 `--ha-state`·`--ha-group`·`-
   - 어길 수 있는 노드가 여럿이다(시험은 어기고 놓는 것까지만 보고 여럿 가운데 고르는 차례는 보지 않는다)
   - 대상이 상한에 걸렸다의 다시 고르기, 세지 않는 VM
   - `state: stopped`인 VM의 크래시, 켜기 실패와 크래시를 함께 세는 것, 옮길 곳이 없다
-  - CLI의 목록, 웹의 끄기와 여러 대
+  - CLI의 목록, 웹에서 여러 대를 끌 때의 제외 사유, 보호 준비 중 경고와 차단 사유 우선순위, 스위치가 없을 때의 경고. 목록 시험은 한 대의 끄기 확인과 여러 대의 켜기, 복제 경고 글과 스위치 칸의 `title`을 확인한다.
 - **다루지 않는 것**:
   - 앞 노드가 쥔 디스크 이미지 잠금이 풀릴 때까지 기다리기 — `vm-power`(HA VM과 HA가 아닌 VM이 같다)
   - 비상 천장과 설정 배율, 예약을 할당 가능 메모리로 세기 — `overcommit`

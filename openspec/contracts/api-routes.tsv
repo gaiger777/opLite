@@ -331,6 +331,7 @@ api:POST /load-balancers	load-balancers	Handler			201 4XX	yes	crates/orbivisor-a
 api:DELETE /load-balancers/{key}	load-balancers	Object	LoadBalancer	network.config	204 4XX	yes	crates/orbivisor-api/src/load_balancers.rs::delete_load_balancer
 api:GET /load-balancers/{key}	load-balancers	Read	LoadBalancer		200 4XX	yes	crates/orbivisor-api/src/load_balancers.rs::get_load_balancer
 api:PATCH /load-balancers/{key}	load-balancers	Object	LoadBalancer	network.config	200 4XX	yes	crates/orbivisor-api/src/load_balancers.rs::patch_load_balancer
+api:GET /load-balancers/{key}/metrics	load-balancers	Read	LoadBalancer		200 4XX	yes	crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics
 api:GET /manifests	declarative	List			200 4XX	yes	crates/orbivisor-api/src/declarative/mod.rs::list_manifests
 api:DELETE /manifests/{kind}/{key}	declarative	Handler			200 4XX	yes	crates/orbivisor-api/src/declarative/mod.rs::delete_manifest
 api:GET /manifests/{kind}/{key}	declarative	Handler			200 4XX	yes	crates/orbivisor-api/src/declarative/mod.rs::get_manifest
@@ -338,6 +339,7 @@ api:POST /mcp	ai	Root		assistant.use	200 202 4XX	yes	crates/orbivisor-api/src/ai
 api:GET /metrics	metrics	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/prometheus.rs::get_prometheus
 api:GET /metrics/cluster	metrics	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/metrics_history.rs::get_cluster_history
 api:GET /metrics/gpu/{key}/{address}	metrics	Root		cluster.read	200 4XX 503	yes	crates/orbivisor-api/src/metrics_history.rs::get_gpu_history
+api:GET /metrics/load-balancers	load-balancers	List			200 4XX	yes	crates/orbivisor-api/src/load_balancers/metrics.rs::list_load_balancer_rates
 api:GET /metrics/nodes	metrics	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/metrics.rs::list_node_metrics
 api:GET /metrics/vm-gpu/{key}	metrics	Read	Vm		200 4XX 503	yes	crates/orbivisor-api/src/metrics_history.rs::get_vm_gpu_history
 api:GET /metrics/vms	metrics	List			200 4XX	yes	crates/orbivisor-api/src/metrics.rs::list_vm_metrics

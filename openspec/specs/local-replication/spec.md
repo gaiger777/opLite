@@ -1,6 +1,6 @@
 # local-replication
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 55, 59, 103, 177 · 안내서 `docs/guide/ha.md#로컬-디스크-복제와-ha`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 placement · 계보 계획 55, 59, 103, 177 · 안내서 `docs/guide/ha.md#로컬-디스크-복제와-ha`
 
 ## Purpose
 
@@ -659,7 +659,8 @@ CLI는 `vm replicate`로 회차를 돌려 끝나면 보낸 양과 방식을 알�
 
 - **WHEN** 복제하는 VM에 `vm get`을 실행한다
 - **THEN** 표준 오류에 대상마다 상태와 나이를 담은 `replication:` 줄이 나온다
-- **AND** 복제 없는 로컬 디스크 VM을 HA로 만들거나 고치면 `has no replica (add --replicate)`로 끝나는 경고가 나온다
+- **AND** 볼륨·풀을 읽을 수 있고 이중화하지 않은 로컬 디스크 VM을 만들거나 `vm set`으로 HA·복제 설정을 바꾼 결과 HA가 활성이고 복제 대상이 없으면 `has no replica (add --replicate)`로 끝나는 경고가 나온다
+- **AND** HA를 켜 둔 채 `vm set web --no-replicate`로 마지막 대상까지 빼도 같다
 
 #### Scenario: 준비되었지만 쓸 수 없는 복제본
 
@@ -708,9 +709,16 @@ CLI는 `vm replicate`로 회차를 돌려 끝나면 보낸 양과 방식을 알�
 
 #### Scenario: 복제가 없는 HA VM
 
-- **GIVEN** 로컬 풀 디스크가 있는 HA VM에 복제 대상이 없다
-- **WHEN** VM 개요를 연다
-- **THEN** 노드가 죽으면 다른 노드에서 켤 수 없다는 경고가 보인다
+- **GIVEN** 웹이 볼륨과 풀 목록을 읽었고 이중화하지 않은 HA VM에 복제 대상이 없다
+- **WHEN** 로컬 풀 디스크가 있는 VM의 개요나 복제 카드를 연다
+- **THEN** 첫 로컬 디스크를 들어 노드가 죽으면 다른 노드에서 켤 수 없다고 경고한다
+- **AND** 편집 화면에서는 현재 입력한 HA 상태와 복제 대상·디스크를 기준으로 하며 새 디스크는 선택한 풀을 확인한다
+
+#### Scenario: 무중단 이중화 설정이나 사본이 남아 있다
+
+- **WHEN** HA VM의 `spec.ft`가 있거나 `status.ft`에 보조 노드·사본·합칠 덧씌움 중 하나라도 남아 있다
+- **THEN** 웹은 개요·복제 카드·편집 화면에 로컬 디스크 복제 대상이 없다는 경고를 표시하지 않는다
+- **AND** 대상과 이전 상태를 합친 행도 없고 이 경고도 없으면 복제 카드 자체를 보이지 않는다
 
 ## 구현 근거 (코드 앵커)
 
@@ -744,8 +752,8 @@ CLI는 `vm replicate`로 회차를 돌려 끝나면 보낸 양과 방식을 알�
 | 돌아온 노드가 복제 대상이 아니면 옛 원본 디스크를 지운다 | `crates/orbivisor-api/src/replica_receive.rs::sweep_record` `crates/orbivisor-api/src/replica_receive.rs::demote` `crates/orbivisor-api/src/replica_receive.rs::delete_record` | `crates/orbivisor-api/tests/replica_receive.rs::sweep_turns_an_old_primary_into_a_stale_replica` `crates/orbivisor-api/tests/replica_receive.rs::prepare_takes_over_an_old_primary_record` | 시험 |
 | 복제본이 있는 노드로 옮길 때는 바뀐 블록만 보낸다 | `crates/orbivisor-api/src/tasks/migrate.rs::catch_up` `crates/orbivisor-api/src/tasks/migrate.rs::keep_replicas` `crates/orbivisor-api/src/scheduler.rs::migration_moves` | `crates/orbivisor-api/tests/replication.rs::migrating_to_the_replica_node_sends_only_the_changes_and_turns_the_replication_around` `crates/orbivisor-api/tests/replication.rs::a_failed_catch_up_rolls_back_and_leaves_the_replica_syncing` `crates/orbivisor-api/tests/replication.rs::only_replication_targets_are_caught_up` `crates/orbivisord/tests/migration.rs::replicates_a_vm_and_migrates_it_to_its_replica` | 시험 |
 | 복제 설정은 노드 설정 파일이 정한다 | `crates/orbivisord/src/config.rs::ReplicationSection` | `crates/orbivisord/src/config.rs::replication_section_sets_the_tick_limit_and_bandwidth_but_not_zero_limits` `crates/orbivisord/src/config.rs::fills_defaults` | 시험 |
-| CLI로 회차를 돌리고 복제본의 나이를 본다 | `crates/orbivisorctl/src/cli.rs::vm_replicate` `crates/orbivisorctl/src/cli.rs::vm_replication` `crates/orbivisorctl/src/cli.rs::replica_unusable` `crates/orbivisorctl/src/cli.rs::parse_replica_target` `crates/orbivisorctl/src/cli.rs::ha_replica_warning` | `crates/orbivisorctl/src/cli.rs::vm_replicate_waits_and_reports_the_run` `crates/orbivisorctl/src/cli.rs::vm_replicate_reports_a_skipped_run` `crates/orbivisorctl/src/cli.rs::a_ready_replica_missing_a_changed_disk_is_marked_unusable` `crates/orbivisorctl/src/cli.rs::the_last_recovery_shows_when_and_from_where` `crates/orbivisorctl/src/cli.rs::vm_set_replaces_or_removes_the_replication_targets` `crates/orbivisorctl/src/cli.rs::replication_line_shows_each_target` `crates/orbivisorctl/src/cli.rs::ha_without_a_replica_warns` | 시험 |
-| 웹은 복제 대상을 고르고 뒤처진 정도를 보인다 | `web/src/vms/detail/Replication.tsx::Replication` `web/src/vms/replication.ts::replicaRows` `web/src/vms/VmDetailPage.tsx::RecoveryTab` `web/src/vms/form/ReplicationSection.tsx::ReplicationSection` `web/src/nodes/NodesPage.tsx::ReplicasCell` | `web/src/vms/VmDetailPage.test.tsx` `web/src/vms/replication.test.ts` `web/src/vms/VmFormPage.test.tsx` `web/src/nodes/NodesPage.test.tsx` | 시험 |
+| CLI로 회차를 돌리고 복제본의 나이를 본다 | `crates/orbivisorctl/src/cli.rs::vm_replicate` `crates/orbivisorctl/src/cli.rs::vm_replication` `crates/orbivisorctl/src/cli.rs::replica_unusable` `crates/orbivisorctl/src/cli.rs::parse_replica_target` `crates/orbivisorctl/src/cli.rs::ha_replica_warning` `crates/orbivisorctl/src/cli.rs::warn_ha_without_replica` `crates/orbivisorctl/src/cli.rs::vm` | `crates/orbivisorctl/src/cli.rs::vm_replicate_waits_and_reports_the_run` `crates/orbivisorctl/src/cli.rs::vm_replicate_reports_a_skipped_run` `crates/orbivisorctl/src/cli.rs::a_ready_replica_missing_a_changed_disk_is_marked_unusable` `crates/orbivisorctl/src/cli.rs::the_last_recovery_shows_when_and_from_where` `crates/orbivisorctl/src/cli.rs::vm_set_replaces_or_removes_the_replication_targets` `crates/orbivisorctl/src/cli.rs::replication_line_shows_each_target` `crates/orbivisorctl/src/cli.rs::ha_without_a_replica_warns` | 시험 |
+| 웹은 복제 대상을 고르고 뒤처진 정도를 보인다 | `web/src/vms/detail/Replication.tsx::Replication` `web/src/vms/replication.ts::replicaRows` `web/src/vms/replication.ts::replicationWarning` `web/src/vms/replication.ts::firstLocalDisk` `web/src/vms/ft/model.ts::holdsFt` `web/src/vms/detail/OverviewTab.tsx::Protection` `web/src/vms/form/useVmEdit.tsx::useVmEdit` `web/src/vms/VmDetailPage.tsx::RecoveryTab` `web/src/vms/form/ReplicationSection.tsx::ReplicationSection` `web/src/nodes/NodesPage.tsx::ReplicasCell` | `web/src/vms/VmDetailPage.test.tsx` `web/src/vms/replication.test.ts` `web/src/vms/haList.test.ts` `web/src/vms/VmFormPage.test.tsx` `web/src/nodes/NodesPage.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -784,6 +792,7 @@ CLI는 `vm replicate`로 회차를 돌려 끝나면 보낸 양과 방식을 알�
   - 복제본이 있는 노드로 옮길 때는 바뀐 블록만 보낸다: 원본 QEMU가 꺼진 것을 확인하지 못한 경우
   - 근거가 `코드`인 두 요구사항(10분 동안 멈추면 실패, 같은 키로 암호화)은 시험이 부분만 본다: `stalled_replication_is_cancelled`는 한도를 0으로 주고 취소만,
     `replica_receiver_exports_replicas_and_overlays`는 키가 있으면 LUKS로 여는 것만 단언한다
+  - CLI의 `--no-replicate` 처리 뒤 경고는 코드로 확인했다. 웹의 복제 경고에서 이중화 예외는 `spec.ft`가 있는 VM의 판정 함수만 직접 시험한다. 사본만 남은 경우, 편집·상세 화면의 이중화 예외와 빈 카드 숨김은 코드로 확인했다.
 - **다루지 않는 것**:
   - 노드가 죽었다고 정하고 복제본으로 복구를 시작하는 때, 복구 차례와 동시 수 — `ha-recovery`
   - 그룹 우선순위와 되돌아가기 — `ha-groups`. 되돌아가기의 대상도 쓸 수 있는 복제본이 있는 노드여야 한다
@@ -799,6 +808,7 @@ CLI는 `vm replicate`로 회차를 돌려 끝나면 보낸 양과 방식을 알�
   - 문서가 한계로 적은 것: 복제본을 지울 때 풀의 `wipe_on_delete`로 덮어 지우지 않는다(`docs/guide/storage.md`). 되돌린 마이그레이션의 대상은 다음 회차까지 `syncing`이다
     (`docs/guide/ha.md`, 설계 22절)
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
+  - `Q-1972` 결함 의심 — 이중화한 VM에 `vm set`으로 HA를 켜면 볼륨·풀 조회가 되는 로컬 디스크에 CLI가 `add --replicate`를 권할 수 있다. 웹은 이중화 VM을 제외하고 서버는 이중화와 복제를 함께 설정하면 409 `ft_conflict`로 거절한다. 근거는 `crates/orbivisorctl/src/cli.rs::vm`, `crates/orbivisorctl/src/cli.rs::ha_without_replication`, `crates/orbivisor-types/src/ft.rs::ft_conflicts`, `crates/orbivisor-api/src/ft_api.rs::check_conflicts`다.
   - 이미 대장에 있는 것: 복제를 받는 QEMU가 예약 CPU를 물려받는다(`Q-342`), 받는 QEMU에 격리의 겹이 없다(`Q-325`). 받는 QEMU는 OOM 점수를 0으로 되돌리므로 `Q-324`와는
     다르다. 암호화 전환 뒤 옛 볼륨의 복제본(`Q-174`)은 답을 찾았다: 전환은 새 id의 볼륨으로 바꾸므로 대상 노드의 청소나 다음 받기 준비가 옛 id의 복제본을 뗀 디스크로 보고 지운다.
   - 결함 의심: 전체 회차가 복제본에 쓰기 전에 실패해도 앞 복제본을 쓰지 못한다. 지금 동작 — `replicate`는 전체로 보낼 디스크가 하나라도 있으면 받는 쪽에 준비를 묻기 전에

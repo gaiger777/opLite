@@ -1,6 +1,6 @@
 # home-usage
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 web · 계보 계획 80, 85, 86, 147, 161, 177 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 web · 계보 계획 80, 85, 86, 147, 161, 177 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
 
 ## Purpose
 
@@ -261,7 +261,7 @@
 
 #### Scenario: 새 점이 왔다
 
-- **GIVEN** 1시간 창의 왼쪽에서 빠지는 점이 없고 마지막 15초 묶음이 아직 차지 않았다
+- **GIVEN** 1시간 창의 왼쪽에서 빠지는 점이 없고 이전 눈금의 값이 바뀌거나 빈 눈금이 뒤늦게 채워지지 않으며 마지막 15초 묶음이 아직 차지 않았다
 - **WHEN** 5초 뒤 같은 묶음에 새 점이 하나 온다
 - **THEN** 다 찬 15초 묶음의 값은 그대로이고 끝 묶음의 시각과 값만 바뀐다
 
@@ -271,10 +271,19 @@
 - **WHEN** 한 눈금이 더 들어와 첫 점이 기간 밖으로 빠진다
 - **THEN** 남은 두 점의 평균을 쓰므로 첫 묶음의 값은 3 %에서 4.5 %가 된다
 
-#### Scenario: 눈금 하나를 건너뛴 노드
+#### Scenario: 노드가 1분 안에 다시 표본을 보냈다
 
-- **WHEN** 한 노드의 점이 눈금 하나에서 빠졌다
-- **THEN** 바로 앞 눈금의 점으로 메운다
+- **GIVEN** 두 노드의 메모리 전체가 각각 100 MiB이고 한 노드만 5초 눈금 4개를 건너뛰었다
+- **WHEN** 그 노드의 다음 점이 들어와 15초 평균을 내기 전의 합을 다시 계산한다
+- **THEN** 빈 눈금에도 그 노드의 직전 점을 써서 메모리 전체는 계속 200 MiB다
+- **AND** 반올림한 앞뒤 점의 눈금 번호 차이가 12 이하면 CPU·메모리·디스크·네트워크 모두 같은 방법으로 잇는다
+
+#### Scenario: 빠진 눈금이 12개이거나 아직 돌아오지 않았다
+
+- **GIVEN** 한 노드는 매번 100 MiB를 보내고 다른 노드는 0번 눈금에 100 MiB를 보낸 뒤 13번 눈금에 돌아온다
+- **WHEN** 메모리 전체를 모은다
+- **THEN** 1번은 직전 눈금의 점을 써서 200 MiB이고 2~12번은 100 MiB이며 13번은 다시 200 MiB다
+- **AND** 다음 표본이 아직 없을 때도 선이 이어지는 범위에서 마지막 표본의 바로 다음 눈금까지만 그 값을 쓴다
 
 #### Scenario: 보이지 않는 탭
 
@@ -739,7 +748,7 @@
 | 한도를 넘은 노드가 있으면 그 자원의 할당에 초과를 붙인다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` `web/src/dashboard/MeterFacts.tsx::OverTag` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
 | 스토리지 카드는 디스크마다 한 번 세고 사용을 둘로 나눈다 | `web/src/physical/disks.ts::clusterDisks` `web/src/physical/disks.ts::otherUsed` `web/src/physical/disks.ts::diskTotalText` `web/src/dashboard/ResourcesWidget.tsx::fillText` | `web/src/dashboard/Home.test.tsx` `web/src/physical/disks.test.ts` `web/src/dashboard/usage.test.ts` `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
 | 네트워크의 지금 값은 노드의 마지막 점을 더한 것이다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` `web/src/dashboard/usage.ts::rateText` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
-| 1시간 선은 노드의 5초 점을 클러스터 한 줄로 모은 것이다 | `web/src/dashboard/usage.ts::clusterLive` `web/src/dashboard/usage.ts::smoothLive` `web/src/dashboard/usage.ts::useNodeLive` `web/src/dashboard/usage.ts::useVmUsage` | `web/src/dashboard/usage.test.ts` `web/src/dashboard/Home.test.tsx` | 시험 |
+| 1시간 선은 노드의 5초 점을 클러스터 한 줄로 모은 것이다 | `web/src/dashboard/usage.ts::clusterLive` `web/src/dashboard/usage.ts::LIVE_BRIDGE_SLOTS` `web/src/dashboard/usage.ts::smoothLive` `web/src/dashboard/usage.ts::useNodeLive` `web/src/dashboard/usage.ts::useVmUsage` | `web/src/dashboard/usage.test.ts` `web/src/dashboard/Home.test.tsx` | 시험 |
 | 뒤처지거나 답하지 않는 노드가 1시간 선을 붙잡지 않는다 | `web/src/dashboard/usage.ts::clusterLive` `web/src/dashboard/usage.ts::LIVE_LAG_SLOTS` `web/src/dashboard/usage.ts::fetchNodeLive` | `web/src/dashboard/usage.test.ts` | 시험 |
 | 넣지 못한 노드를 이름으로 적는다 | `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget` `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
 | 나아가지 않는 1시간 선은 갱신 멈춤이라 한다 | `web/src/dashboard/ResourcesWidget.tsx::isLiveFresh` `web/src/dashboard/ResourcesWidget.tsx::LIVE_STALE_MS` `web/src/dashboard/ChartRange.tsx::RefreshNote` `web/src/api/queryClient.ts::createQueryClient` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
@@ -762,13 +771,14 @@
 
 ## 확인 메모
 
-[차이 대장](../../README.md#6-차이-대장) · `D-1343`~`D-1351` · `Q-1875`~`Q-1896` · `Q-1960`·`Q-1961`
+[차이 대장](../../README.md#6-차이-대장) · `D-1343`~`D-1351`·`D-1414` · `Q-1875`~`Q-1896` · `Q-1960`·`Q-1961`
 
 - **계보**: 계획 80(80-5가 VM별 사용량과 실시간 홈), 85(빈 줄로 자리를 지키는 것과 큰 차트의 높이), 86(86-4 권유, 86-5 한도 줄), 147(덧붙임의 호스트 예약)과 오버커밋 설계 `docs/superpowers/specs/2026-12-03-overcommit-design.md`
   §3.3·§8에서 이 동작에 닿는 줄만 읽었다. 할당의 뜻(꺼진 VM까지)과 5초 선, 노드별 보기는 계획 문서가 아니라 커밋 `1290c858`·`27df5706`·`f9a035ca`·`c9eb32e7`·`0b6fbd0b`에서 정해졌다.
 - **실기 미확인**: 계획 86은 완료 기준의 실험실 확인(설계 §8의 차례)이 남았다고 적었다. 그 차례에 "권유 보임"과 "대시보드 분모 바뀜"이 있어 두 요구사항에만 표시했다(대장 `U-1`). "초과" 꼬리표는 그 차례에 없어
   붙이지 않았다. 뒤의 `docs/superpowers/plans/2026-12-04-remaining-work.md`는 실험실에서 CPU ×4를 켜 두었다고만 적었고 화면을 확인했다는 글은 아니다.
 - **문서와 코드의 차이**:
+  - `D-1414` — `web/src/dashboard/usage.ts::LIVE_BRIDGE_SLOTS` 주석은 빈 눈금 12개까지 잇는다고 한다. `clusterLive`는 앞뒤 표본의 눈금 번호 차이가 12 이하인지 보므로 사이의 빈 눈금은 최대 11개다.
   - `docs/guide/web-ui.md` 홈과 첫 걸음 "VM별 사용량" — 노드마다 상위 3대다 — 노드 하나를 고르면 최대 8대다. `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget`
   - 같은 절 "VM별 사용량" — 둘째 줄에는 노드와 IP가 있다 — 노드별 보기에서 노드 이름은 머리에만 있다. `web/src/dashboard/VmUsageWidget.tsx::SubLine`
   - 같은 절 "VM별 사용량" — 지금 가장 큰 VM을 요약한다 — 기존 순위를 유지하는 동안에는 현재 값이 역전돼도 첫 번째 `ok` VM을 쓴다. `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget`
@@ -782,7 +792,7 @@
 - **시험이 없는 시나리오**(저장소의 시험에서 개별 조건을 직접 확인하지 않는 경우):
   - "꺼진 VM의 보조 자리"에서 주와 보조의 정의량을 합쳐 카드에 반영하는 과정. 웹 시험은 `/capacity` 응답의 합을 정해 두고 화면을 확인한다.
   - 사라진 노드 ID가 남은 할당, 720개 창의 첫 묶음, 큰 차트의 자원별 계열, 8.5rem 경계와 게스트 OS 표시 조합은 코드로 확인했다.
-  - 시각 차이 16초가 3칸인 경우는 임시 Vitest에서 확인했다. 저장소의 회귀 시험에는 포함되지 않는다.
+  - 저장소 시험은 4칸·20칸 누락의 메모리 전체를 본다. 앞뒤 간격 12칸·13칸의 경계와 돌아오기 전의 합, CPU·디스크·네트워크 값 유지, 시각 차이 16초가 3칸인 경우는 별도 Vitest에서 확인했다. 저장소의 회귀 시험에는 포함되지 않는다.
   - 한 방향만 있는 기록, 기간 재선택과 로그인 시 덮어쓰기, 설정에서 권유 닫기, 노드 필터와 요약의 범위, 장기 기록 실패, 볼륨 측정 시각 누락, 옛 순위와 현재 목록의 차이는 코드로 확인했다.
   - 자원 줄은 네 자원을 …: "섞인 판이라 용량이 없다", "휴대폰", "메모리 차트의 세로축", "카드 조각을 받는 동안"(높이 상수와 카드의 클래스만 본다). 자원 카드의 큰 사용률은 …: "전체가 0이다"(셈만 본다). 전체가 있는 사용 막대는 …: 시험은 공용 셈의
     문턱만 보고 "자원 카드의 글"은 보지 않는다.
@@ -803,7 +813,7 @@
 - **남은 의문**(별도 표시가 없으면 코드로만 확인, 재현하지 않음):
   - 결함 의심: 카드와 큰 차트의 시각이 어긋난다. 지금 동작 — 카드에는 묶음의 마지막 시각을 쓰고 큰 차트에는 시작 시각을 쓴다. 의심하는 까닭 — 같은 사용 값의 시각이 최대 10초 차이 난다. 이번 증분의 임시 Vitest에서도 0·5·10·15·20초의 점을 모았을 때 카드의 10·20초가 큰 차트에서 0·15초로 계산됐다. 브라우저 표시는 미확인이다. 앵커 — `web/src/dashboard/usage.ts::smoothLive`, `web/src/dashboard/usage.ts::liveSeries`.
   - `Q-1960` — 스토리지 카드에서 VM 디스크의 실제 사용이 할당을 넘으면 한국어 도움말의 "할당의" 뒤에 "할당보다 많음"이 붙는다. 이번 증분의 임시 jsdom 시험에서 실제 3 GiB·할당 2 GiB로 [이전 테스트 환경](../../reviews/834cb920/README.md)의 중복 문구를 다시 확인했다. 사용량 계측의 정확성은 이 문구로 판단할 수 없다. 앵커 — `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget`, `web/src/dashboard/ResourcesWidget.tsx::fillText`, `web/src/i18n/ko.json`의 `disk.vmUsedHint`와 `home.usedOverAlloc`.
-  - `Q-1961` 결함 의심 — VM 디스크가 2 GiB 할당에 3 GiB를 쓰면 표에서는 비율을 숨기지만 좁은 화면의 VM 카드에는 150 %가 남는다. 카드에서는 초과 여부를 확인하지 않고 백분율을 붙인다. 임시 jsdom 시험에서 같은 VM의 표와 휴대폰용 카드를 비교했고, 2 GiB 사용 시 표에 100 %가 표시되는 것도 확인했다. 앵커 — `web/src/dashboard/VmUsageWidget.tsx::VmCard`, `web/src/dashboard/VmUsageWidget.tsx::UsageCell`, `web/src/components/UsageMeter.tsx::percentText`.
+  - `Q-1961` 결함 의심 — 별도 jsdom 시험에서 할당 2 GiB·사용 3 GiB를 각각 주면 홈 VM 표는 비율을 숨기고 휴대폰 VM 카드, 노드별 보기의 VM 디스크 합계와 VM 하드웨어 탭의 개별 볼륨에는 150 %가 남는다. 앞선 `0f8586d5` 시험은 2 GiB 사용 시 표의 100 %도 확인했다. 표시 비교로 사용량 측정의 정확성은 판단할 수 없다. 앵커 — `web/src/dashboard/VmUsageWidget.tsx::UsageCell`, `web/src/dashboard/VmUsageWidget.tsx::VmCard`, `web/src/dashboard/VmUsageWidget.tsx::HostDisk`, `web/src/vms/detail/HardwareTab.tsx::ActualUse`, `web/src/components/UsageMeter.tsx::percentText`.
   - 결함 의심: 선택한 노드만 남으면 선택을 풀 수 없다. 지금 동작 — 선택이 유효하지만 노드가 하나라 고르기가 사라진다. 의심하는 까닭 — 이때 미배치 VM도 계속 가려진다. 앵커 — `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget`.
   - 결함 의심: 응답에 표본이 하나도 없으면 계속 읽는 중처럼 보인다. 지금 동작 — 지표 요청에 성공해도 점이 없으면 빈 자리를 유지한다. 의심하는 까닭 — 로딩과 빈 결과를 구별할 수 없다. 앵커 — `web/src/dashboard/ResourcesWidget.tsx::ResourceCard`, `web/src/dashboard/ResourcesWidget.tsx::BigChart`.
   - 결함 의심: 한도가 있을 때 노드별 보기의 노드 줄은 할당의 분자와 분모가 다른 셈이다. 지금 동작 — 분모는 할당 가능인데 분자는 꺼진 것과 전용 CPU까지의 모든 VM이라, 같은 노드가 노드 카드에서는 "3 / 32 vCPU", 노드 줄에서는 "40 / 32 vCPU ×1.3"이 될 수

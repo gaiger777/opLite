@@ -1,6 +1,6 @@
 # sdn-auto
 
-> 기준 main `79184548` (2026-12-27) · 도메인 network · 계보 계획 92 · 안내서 `docs/guide/network.md#자동-관리-계획-92`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 network · 계보 계획 92, 178 · 안내서 `docs/guide/network.md#자동-관리-계획-92`
 
 ## Purpose
 
@@ -499,14 +499,20 @@ API는 자동 관리 중에 `DELETE /sdn/centrals/{node}`가 Task를 만들면 �
 
 ### Requirement: 자동 관리 중인 SDN이 준비되면 SDN 경보 규칙을 한 번 깐다
 
-리더는 자동 관리 중인 SDN이 준비되면 권하는 SDN 경보 규칙을 대상 없이 한 번만 만들고, 같은 이름의 규칙이나 같은 조건을 맡는 기본 안전 규칙이 있으면
-그 규칙은 만들지 않아야 한다(SHALL).
+리더는 자동 관리 중인 SDN이 `ready`이고 중앙이 하나 이상이면 권하는 SDN 경보 규칙 중 지원하는 규칙을 대상 없이 한 번만 만들되 같은 이름의 규칙이나 같은 조건을 맡는 기본 안전 규칙이 있으면 건너뛰어야 한다(SHALL).
 
 #### Scenario: 정족수의 기본 규칙이 이미 있다
 
-- **GIVEN** 규칙 `default-sdn-quorum-lost`가 있다
+- **GIVEN** 모든 노드가 `lb-metrics`를 알리고 규칙 `default-sdn-quorum-lost`만 있다
 - **WHEN** 자동으로 세운 SDN이 준비된다
-- **THEN** 여덟 가운데 `sdn-quorum-lost`를 뺀 일곱을 만들고 `sdn_rules_installed`가 참이 된다
+- **THEN** 열 개 가운데 `sdn-quorum-lost`를 뺀 아홉 개를 만들고 `status.auto.sdn_rules_installed`가 참이 된다
+
+#### Scenario: 앞 판 노드가 있을 때 처음 깐다
+
+- **GIVEN** 모든 노드가 `sdn-builtin`을 알리지만 하나는 `lb-metrics`를 알리지 않고 `default-sdn-quorum-lost`만 있다
+- **WHEN** SDN이 준비되어 자동 설치를 마친다
+- **THEN** `sdn-lb-no-members`와 `sdn-lb-autoscale-max`도 빼고 일곱 개를 만든 뒤 `sdn_rules_installed`를 참으로 적는다
+- **AND** 나중에 모든 노드가 `lb-metrics`를 알려도 이 표지가 남아 있으면 두 규칙을 자동으로 추가하지 않는다
 
 #### Scenario: 관리자가 지운 규칙
 
@@ -775,7 +781,7 @@ CLI는 `sdn auto set`을 받으면 지금 값을 읽어 준 옵션만 바꾼 전
 | 다시 해도 같은 실패는 노드가 바뀔 때까지 멈춘다 | `crates/orbivisor-types/src/sdn/auto.rs::is_permanent` `crates/orbivisor-types/src/sdn/auto.rs::node_shape` `crates/orbivisor-types/src/sdn/auto.rs::plan` | `crates/orbivisor-types/src/sdn/auto/tests.rs::outcomes_back_off_or_block` `crates/orbivisor-types/src/sdn/auto/tests.rs::records_of_gone_or_changed_nodes_are_cleared` `crates/orbivisor-api/tests/sdn_auto.rs::failures_back_off_block_and_retry_by_hand` `crates/orbivisor-api/tests/sdn_tasks.rs::auto_records_get_the_failure_codes` | 시험 |
 | 손으로 다시 하면 그 노드의 자동 기록을 지운다 | `crates/orbivisor-api/src/sdn.rs::forget_auto_records` `crates/orbivisor-api/src/sdn.rs::install_chassis` `crates/orbivisor-api/src/sdn.rs::init_sdn` `crates/orbivisor-api/src/sdn.rs::add_central` | `crates/orbivisor-api/tests/sdn_auto.rs::failures_back_off_block_and_retry_by_hand` | 시험 |
 | 손으로 뺀 중앙은 자동으로 다시 넣지 않는다 | `crates/orbivisor-api/src/sdn.rs::exclude_central` `crates/orbivisor-api/src/sdn.rs::remove_central` `crates/orbivisor-api/src/sdn_ops.rs::add_central` | `crates/orbivisor-api/tests/sdn_auto.rs::manual_central_removal_is_respected` | 시험 |
-| 자동 관리 중인 SDN이 준비되면 SDN 경보 규칙을 한 번 깐다 | `crates/orbivisor-api/src/sdn_auto.rs::install_sdn_rules` `crates/orbivisor-types/src/alert/sdn.rs::COVERED_BY_DEFAULT` | `crates/orbivisor-api/tests/sdn_auto.rs::bootstrap_chassis_and_centrals_without_commands` | 시험 |
+| 자동 관리 중인 SDN이 준비되면 SDN 경보 규칙을 한 번 깐다 | `crates/orbivisor-api/src/sdn_auto.rs::install_sdn_rules` `crates/orbivisor-types/src/alert/sdn.rs::COVERED_BY_DEFAULT` `crates/orbivisor-types/src/alert/sdn.rs::default_rules` `crates/orbivisor-types/src/alert.rs::is_lb_metrics` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/sdn_auto.rs::bootstrap_chassis_and_centrals_without_commands` | 시험 |
 | 자동 관리가 한 일은 시스템의 일로 남는다 | `crates/orbivisor-api/src/sdn_auto.rs::audit` `crates/orbivisor-api/src/sdn_auto.rs::started` | `crates/orbivisor-api/tests/sdn_auto.rs::bootstrap_chassis_and_centrals_without_commands` | 시험 |
 | 자동 일이 두 번 이어 실패하거나 멈추면 `sdn_auto_failed`가 참이다 | `crates/orbivisor-types/src/alert/sdn.rs::auto_failed` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` `crates/orbivisor-types/src/sdn/auto.rs::AutoNodeState` `crates/orbivisor-api/src/alerts/mod.rs` | `crates/orbivisor-types/src/alert/sdn/tests.rs::auto_failed_per_node` `crates/orbivisord/tests/sdn.rs::cluster_init_sets_up_sdn_automatically` | 시험 |
 | 상태는 자동 관리의 값과 기다리는 까닭, 노드마다의 기록을 보인다 | `crates/orbivisor-types/src/sdn/auto.rs::SdnAutoView` `crates/orbivisor-types/src/sdn/auto.rs::plan` `crates/orbivisorctl/src/sdn.rs::print_auto` `crates/orbivisorctl/src/sdn.rs::auto_rows` | `crates/orbivisor-types/src/sdn/auto/tests.rs::view_names_the_nodes` `crates/orbivisor-types/src/sdn/auto/tests.rs::first_central` `crates/orbivisor-types/src/sdn/auto/tests.rs::records_of_gone_or_changed_nodes_are_cleared` `crates/orbivisorctl/src/sdn.rs::status_auto_section` `crates/orbivisor-api/tests/sdn_auto.rs::failures_back_off_block_and_retry_by_hand` | 시험 |
@@ -789,7 +795,7 @@ CLI는 `sdn auto set`을 받으면 지금 값을 읽어 준 옵션만 바꾼 전
 
 ## 확인 메모
 
-- **계보**: 설계 `docs/superpowers/specs/2026-12-07-sdn-builtin-design.md`와 계획 92(`docs/superpowers/plans/2026-12-07-plan92-sdn-builtin.md`)가 모두 만들었다. 실험실에서
+- **계보**: 설계 `docs/superpowers/specs/2026-12-07-sdn-builtin-design.md`와 계획 92(`docs/superpowers/plans/2026-12-07-plan92-sdn-builtin.md`)가 자동 관리를 정했고 계획 178-1이 경보 두 개를 더했다. 실험실에서
   설치가 끝난 chassis를 2초마다 다시 깔던 것을 고쳐, 노드가 알릴 때까지 120초를 기다리는 기록이 생겼다(계획 92-6 실행 기록).
 - **실기 확인**: 노드 둘인 실험실에서 손으로 세운 SDN에 자동 관리를 켜기, 다시 합류한 노드의 자동 설치, `sdn_no_ovn_packages`로 멈춤과 경보, 손으로 다시 하기, 끄기를
   CLI로 보았다(계획 92 "92-6 실험실"). "(실기 미확인)"을 붙인 까닭은 다음 다섯 기록이다.
@@ -801,8 +807,7 @@ CLI는 `sdn auto set`을 받으면 지금 값을 읽어 준 옵션만 바꾼 전
 - **문서와 코드의 차이**(모두 코드로만 확인):
   - `docs/guide/network.md#자동-관리-계획-92` — `sdn status`의 `--json`은 `GET /sdn` 그대로다 — CLI에는 `--json`이 없고 `--output json`(`-o json`)이다
     (`crates/orbivisorctl/src/cli.rs`). 계획 92의 실험실 기록도 `--json`이 없다고 적었다.
-  - 같은 절과 "SDN 경보" — 자동 관리는 SDN 경보 여덟을 깐다 — 기본 안전 규칙 `default-sdn-quorum-lost`가 있으면 `sdn-quorum-lost`를 빼고 일곱을 깐다. 같은 안내서는 손으로
-    부르는 묶음에서만 이 예외를 적는다(`crates/orbivisor-api/src/sdn_auto.rs::install_sdn_rules`).
+  - 같은 절의 표에는 SDN 경보가 여덟 개로 남아 있다(`D-1006`). `lb-metrics`를 지원하면 최대 열 개, 지원하지 않으면 최대 여덟 개이고, `default-sdn-quorum-lost`가 있으면 각각 아홉 개와 일곱 개가 된다(`crates/orbivisor-api/src/sdn_auto.rs::install_sdn_rules`).
   - `install_sdn_rules`의 주석과 설계 §6.4 — 손으로 세운 SDN에 자동 관리를 켜면 경보 규칙을 깔지 않는다(켜는 쪽이 표지를 미리 세운다) — 켜는 요청은 표지를 세우지 않아 규칙을
     깐다. 안내서와 실험실 기록은 코드와 같다(`crates/orbivisor-api/src/sdn.rs::set_auto`).
   - 같은 절의 "꺼진 중앙 바꾸기"와 설계 §7.2 — 후보가 있으면 더하고 다음 차례에 내쫓으며, 후보가 없으면 바꾸지 않는다 — 온라인 중앙이 이미 목표 이상이면 후보와 상관없이
@@ -815,6 +820,7 @@ CLI는 `sdn auto set`을 받으면 지금 값을 읽어 준 옵션만 바꾼 전
     코드와 같다.
   - 미리 보기를 감사에 표시하는 요청의 목록이 안내서에서 빠진 것은 차이 대장 `D-703`이다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 자동 관리 중인 SDN이 준비되면… — 앞 판 노드가 있을 때의 두 규칙 제외와 업그레이드 뒤의 표지 유지.
   - 자동 관리는 켜져 있고…: "보는 때"의 2초·30초와 새 리더의 차례, 리더가 아닌 노드가 쉬는 것.
   - 켜기는 SDN이 없으면…: "첫 노드가 될 수 없는 노드".
   - 켜기와 SDN 끄기는…: `DELETE /sdn`의 403과 409 `cluster_upgrading`, "감사에 남는 글".
@@ -842,7 +848,7 @@ CLI는 `sdn auto set`을 받으면 지금 값을 읽어 준 옵션만 바꾼 전
   - `cluster init`이 SDN을 켤지 정하는 검사와 `--no-sdn`, 그 끝 줄과 `cluster status`의 제안 줄, 합류한 노드에 자동 설치를 알리는 CLI와 웹의 줄, 중앙인 노드의 탈퇴와 제거를
     막는 409와 그 글, 노드를 지울 때 자동 관리의 목록과 기록에서 빼는 것 — `cluster-membership`
   - 처음 설정 도우미의 SDN 줄 자체 — `settings-ui`. 노드 목록의 나머지 칸 — `nodes`. 유지보수의 뜻 — `node-maintenance`
-  - 기본 안전 규칙 `default-sdn-auto-failed`를 까는 것과 권하는 묶음을 손으로 부르는 것 — `alert-defaults`. 경보 규칙의 공통 동작 — `alert-rules`·`alerts`
+  - 기본 안전 규칙 `default-sdn-auto-failed`를 까는 것과 권하는 묶음을 손으로 부르는 것 — `alert-defaults`. 새 두 경보의 판정은 `load-balancers`·`lb-autoscale`, 경보 규칙의 공통 동작은 `alert-rules`·`alerts`가 다룬다.
   - Task의 공통 규칙 — `tasks`. 감사 항목의 꼴 — `audit-recording`. 기능 표시의 틀 — `version-compat`
 - **이미 대장에 있어 번호로만 가리키는 것**: 리더가 첫 중앙을 다른 노드로 옮길 때도 옮긴 첫 세우기의 의심 `Q-1311`·`Q-1312`가 그대로 미친다. 내쫓긴 뒤 돌아온 노드를
   `sdn-central-remove`가 실제로 떠나게 하는지는 `Q-1313`이다. 로컬 OVS를 읽지 못해 `missing`으로 보이는 chassis에 설치를 되풀이하는 것은 `Q-1299`다.

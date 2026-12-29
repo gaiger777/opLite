@@ -580,7 +580,7 @@ Terraform 공급자의 `data.orbivisor_nodes`는 `GET /nodes`로 읽은 노드�
     전력 구획 — `energy`, 구성 요소 판 — `security-advisories`, ⋯ 메뉴의 원인 찾기 — `diagnose`
   - 목록의 다른 열: 검사 배지 — `ha-checks`, 펜싱 배지와 강제 차단 — `node-fencing`, 단계 칩 — `node-standby`, `TRUST` 열 — `host-trust`, 업데이트 배지와 대화상자 — `node-updates`,
     SDN 칸 — `sdn-chassis`, GPU 칩 — `gpu-inventory`, 복제 수 — `local-replication`, 펌웨어 칸 — `vm-firmware`·`qemu-isolation`, 암호화 키 줄 — `key-providers`,
-    Ceph 칸과 디스크 대화상자 — `ceph-osds`. 인터페이스 대화상자와 `known_ports` — `physical-network`. 공용 표의 찾기(여기서는 이름과 API 주소)와 줄 미리 보기 — `web-shell`
+    Ceph 칸과 디스크 대화상자 — `ceph-osds`. 인터페이스 대화상자와 `known_ports` — `physical-network`. 공용 표의 찾기(여기서는 이름과 API 주소)와 줄 미리 보기 — `data-table`
   - 배율의 서버 규칙과 `node overcommit` — `overcommit`. 비우기 미리 보기와 HA 판정의 셈 — `ha-simulation`
 - **남은 의문**: 아래는 모두 코드로만 확인했고 재현하지 않았다. 위트니스의 유지보수는 Q-362, CLI 유지보수의 권한은 Q-356에 있다.
   - 결함 의심: 노드의 답이 칸을 요청자의 권한으로 가리지 않는다. 지금 동작 — 목록과 상세는 노드 단위로만 거르고 가리는 함수가 없어, 그 노드를 볼 수 있으면 풀 이름·크기와 가져오기 폴더의

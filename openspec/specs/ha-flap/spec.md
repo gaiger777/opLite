@@ -469,7 +469,7 @@ CLI는 `settings set`에 `ha_flap.count`, `ha_flap.window_secs`, `ha_flap.premig
   - 경보 규칙의 형식과 조건 트리 — `alert-rules`, 울림·풀림과 무음 — `alerts`, 기본 안전 규칙을 한 번만 까는 표지 — `alert-defaults`
   - 라이브 마이그레이션의 조건과 거절 — `live-migration`, 옮기기의 줄 — `migration-admission`, 배치 규칙 — `placement-rules`
   - 막는 규칙이 모두 `ha_may_violate`면 대상으로 고르고도 시작이 거절되는 것 — `placement-rules`(결함 의심, 대장 `Q-387`). 오프라인 노드의 시작하지 않은 Task를 실패로 끝내는 것 — `tasks`
-  - 기록 Task의 보관·조회 권한과 화면의 작업 이름 — `tasks`, 홈의 "지난 24시간"에 끊김 기록을 보이는 것 — `web-shell`, 원인 찾기가 이 기록과 경보를 읽는 것 — `diagnose`
+  - 기록 Task의 보관·조회 권한과 화면의 작업 이름 — `tasks`, 홈의 "지난 24시간"에 끊김 기록을 보이는 것 — `home-attention`, 원인 찾기가 이 기록과 경보를 읽는 것 — `diagnose`
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
   - 결함 의심: 이름이 앞선 VM 하나를 옮길 수 없으면 그 노드의 다른 HA VM도 미리 옮기지 않는다. 지금 동작 — 이름 순 첫 VM만 본다. 그 VM이 GPU·기밀 VM이거나 받을
     노드가 없거나 hard 배치 규칙에 막히면 틱마다 그대로 끝나고, 마이그레이션 시작이 거절되면(라이브 복원 중, 끝나지 않은 작업 등) 60초를 기다린 뒤 같은 VM을 다시 고른다.

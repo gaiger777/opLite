@@ -1,6 +1,6 @@
 # alert-rules
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 179, 181 · 안내서 `docs/guide/cluster.md#경보-규칙`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 178, 179, 181 · 안내서 `docs/guide/cluster.md#경보-규칙`
 
 ## Purpose
 
@@ -30,6 +30,19 @@ API는 `GET /alert-rules`와 `GET /alert-rules/{key}`에 루트의 `alert.read`�
 API는 규칙을 만들거나 바꿀 때 본문의 JSON 모양·만들기의 이름 꼴·바꿀 규칙이 있는지를 본 뒤, spec의 값 검증에 앞서 `notifications`와 조건별 기능
 (트리면 `rule-builder`도, `targets`가 비면 `alert-safety`도)을 모든 노드(위트니스 포함)가 알리지 않거나 진행 중인 롤백의 대상 판이 지원하지 않으면
 409 `cluster_upgrading`으로 거절해야 한다(SHALL).
+
+#### Scenario: 부하 분산 지표를 모르는 노드가 있다
+
+- **GIVEN** 한 노드가 `lb-metrics`만 알리지 않는다
+- **WHEN** `sdn_lb_no_members`나 `sdn_lb_autoscale_max`를 단독으로 쓰거나 `any` 안에 둘을 넣어 규칙을 만든다
+- **THEN** 409 `cluster_upgrading`이고 바꾸기에도 같은 검사가 적용된다
+- **AND** 모든 노드가 지원해도 진행 중인 롤백의 `rollback.features`에 `lb-metrics`가 없으면 409다
+
+#### Scenario: 부하 분산 단독 조건의 SDN 기능 검사
+
+- **GIVEN** `notifications`와 `lb-metrics`를 알리지만 `sdn-services`를 알리지 않는 노드가 있다
+- **WHEN** `sdn_lb_no_members` 단독 규칙을 저장한다
+- **THEN** 409 `cluster_upgrading`이다
 
 #### Scenario: 공유 풀 경로 조건이 단독 또는 트리 안에 있다
 
@@ -165,6 +178,11 @@ API는 VM에 걸리지 않는 조건의 `vms`, 이중화 조건 등 노드 거�
 - **GIVEN** 이름이 `ghost`인 노드가 없다
 - **WHEN** `nodes`가 `["ghost"]`인 `node_metric` 규칙을 만든다
 - **THEN** 201이고 `nodes`는 `["ghost"]`로 저장된다
+
+#### Scenario: 부하 분산기 조건을 노드나 VM으로 거른다
+
+- **WHEN** `sdn_lb_no_members`와 `sdn_lb_autoscale_max` 각각에 `nodes: ["n1"]` 또는 `vms: ["web"]`을 준다
+- **THEN** 모두 400 `invalid_request`다
 
 #### Scenario: 이중화 경보를 VM으로 거른다
 
@@ -516,6 +534,12 @@ CLI는 `alert rule create`에서 조건 인자 하나, `--when` 식, `-f` 파일
 - **WHEN** `alert rule create cpu-hot --node-metric cpu --gt 90 --for 5m --target ops --severity critical`을 부른다
 - **THEN** 본문은 `node_metric` `cpu` `gt` 90, `for_secs` 300, `severity` `critical`, `targets` `["ops"]`다
 
+#### Scenario: 부하 분산기 조건을 이름으로 지정한다
+
+- **WHEN** `alert rule create empty --condition sdn_lb_no_members --for 30s`를 부른다
+- **THEN** `condition`은 `{"kind":"sdn_lb_no_members"}`이고 `for_secs`는 30, `severity`는 `warning`, `targets`는 `[]`다
+- **AND** `alert rule set empty --condition sdn_lb_autoscale_max --for 0`은 `kind`를 `sdn_lb_autoscale_max`로 바꾸고 지속 시간을 0으로 보낸다
+
 #### Scenario: 지속 시간을 두 곳에
 
 - **WHEN** `--when 'node.cpu > 90 for 2m' --for 1m`을 준다
@@ -616,10 +640,10 @@ Terraform 공급자의 `orbivisor_alert_rule`은 `condition`, `severity`, `targe
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 규칙은 루트 권한으로 읽고 쓴다 | `crates/orbivisor-api/src/authz_routes.rs`, `crates/orbivisor-types/src/authz.rs::kind_privilege`, `crates/orbivisor-api/src/alerts/mod.rs::create_alert_rule` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user`, `crates/orbivisor-types/src/authz.rs::builtin_roles_nest` | 시험 |
-| 모든 노드가 규칙을 풀 수 있을 때만 저장한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule`, `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/alert.rs::is_exec_watch` `crates/orbivisor-types/src/alert.rs::is_ca_lock` `crates/orbivisor-types/src/alert.rs::is_sealed_secrets` `crates/orbivisor-types/src/alert.rs::is_audit_hardening` `crates/orbivisor-types/src/alert.rs::is_ft` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::rollback_features` `crates/orbivisor-types/src/alert.rs::is_san_connect` | `crates/orbivisor-api/tests/alerts.rs::writes_wait_for_every_node_to_know_notifications`, `crates/orbivisor-api/tests/alerts.rs::condition_trees_wait_for_rule_builder`, `crates/orbivisor-api/tests/alerts.rs::suspicion_rules_wait_for_backup_suspicion`, `crates/orbivisor-api/tests/alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety`, `crates/orbivisor-api/tests/alerts.rs::screen_only_rules_fire_on_screen_and_send_nothing` | 시험 |
+| 모든 노드가 규칙을 풀 수 있을 때만 저장한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule`, `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/alert.rs::is_exec_watch` `crates/orbivisor-types/src/alert.rs::is_ca_lock` `crates/orbivisor-types/src/alert.rs::is_sealed_secrets` `crates/orbivisor-types/src/alert.rs::is_audit_hardening` `crates/orbivisor-types/src/alert.rs::is_ft` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::rollback_features` `crates/orbivisor-types/src/alert.rs::is_san_connect` `crates/orbivisor-types/src/alert.rs::is_sdn` `crates/orbivisor-types/src/alert.rs::is_lb_metrics` | `crates/orbivisor-api/tests/alerts.rs::writes_wait_for_every_node_to_know_notifications`, `crates/orbivisor-api/tests/alerts.rs::condition_trees_wait_for_rule_builder`, `crates/orbivisor-api/tests/alerts.rs::suspicion_rules_wait_for_backup_suspicion`, `crates/orbivisor-api/tests/alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety`, `crates/orbivisor-api/tests/alerts.rs::screen_only_rules_fire_on_screen_and_send_nothing` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
 | 규칙의 칸은 정한 꼴과 범위 안이다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-types/src/alert.rs::AlertRuleSpec` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-api/tests/alerts.rs::rules_are_validated` | 시험 |
 | 알림 대상은 겹치지 않는 있는 이름 열여섯까지다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-api/src/alerts/mod.rs::check_rule` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-api/tests/alerts.rs::rules_are_validated`, `crates/orbivisor-api/tests/alerts.rs::targets_are_admin_only_and_never_show_secrets` | 시험 |
-| 노드·VM 거르기는 뜻이 있는 조건에만 받는다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-types/src/alert.rs::forbids_nodes` `crates/orbivisor-types/src/alert.rs::about_vms` `crates/orbivisor-types/src/alert.rs::is_ft` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-types/src/alert/tree.rs::filters_on_trees` `crates/orbivisor-types/src/alert.rs::ft_conditions` | 시험 |
+| 노드·VM 거르기는 뜻이 있는 조건에만 받는다 | `crates/orbivisor-types/src/alert.rs::validate`, `crates/orbivisor-types/src/alert.rs::forbids_nodes` `crates/orbivisor-types/src/alert.rs::about_vms` `crates/orbivisor-types/src/alert.rs::is_ft` | `crates/orbivisor-types/src/alert.rs::validates_rules`, `crates/orbivisor-types/src/alert/tree.rs::filters_on_trees` `crates/orbivisor-types/src/alert.rs::ft_conditions` `crates/orbivisor-types/src/alert.rs::sdn_conditions` | 시험 |
 | 바꾸기는 spec과 레이블을 통째로 바꾼다 | `crates/orbivisor-api/src/alerts/mod.rs::update_alert_rule`, `crates/orbivisor-api/src/resources.rs::UpdateRequest`, `crates/orbivisor-api/src/declarative/kinds/alert_rule.rs::AlertRuleAdapter` | — | 코드 |
 | 규칙은 하나뿐인 이름과 리비전으로 지킨다 | `crates/orbivisor-api/src/alerts/mod.rs::create_alert_rule`, `crates/orbivisor-api/src/alerts/mod.rs::delete_alert_rule`, `crates/orbivisor-api/src/resources.rs::check_name`, `crates/orbivisor-api/src/resources.rs::if_match`, `crates/orbivisor-cluster/src/types.rs::Rejection`, `crates/orbivisor-api/src/error.rs::ApiError` | — | 코드 |
 | 쓰기는 규칙 이름을 감사 설명에 남긴다 | `crates/orbivisor-api/src/alerts/mod.rs::create_alert_rule`, `crates/orbivisor-api/src/alerts/mod.rs::update_alert_rule`, `crates/orbivisor-api/src/alerts/mod.rs::delete_alert_rule` | — | 코드 |
@@ -636,7 +660,7 @@ Terraform 공급자의 `orbivisor_alert_rule`은 `condition`, `severity`, `targe
 | 항의 지속 시간은 이어서 참인 시간만 잰다 | `crates/orbivisor-types/src/alert/tree.rs::hold`, `crates/orbivisor-api/src/alerts/trees.rs::timers_for` | `crates/orbivisor-types/src/alert/tree.rs::leaf_timers_survive_unknown_and_reset_on_false`, `crates/orbivisor-api/src/alerts/trees.rs::timers_reset_when_the_condition_changes` | 시험 |
 | 이벤트 잎은 지난 창 안에 일어났으면 참이다 | `crates/orbivisor-api/src/alerts/trees.rs::last_event`, `crates/orbivisor-types/src/alert/tree.rs::within_ms` | `crates/orbivisor-types/src/alert/tree.rs::event_leaves_use_within`, `crates/orbivisor-api/src/alerts/trees.rs::node_trees_skip_maintenance_and_read_recent_tasks` | 시험 |
 | 트리의 결과에는 맞은 조건을 붙인다 | `crates/orbivisor-types/src/alert/tree.rs::evaluate`, `crates/orbivisor-types/src/alert/tree.rs::leaf_text`, `crates/orbivisor-api/src/alerts/trees.rs::link_leaf` | `crates/orbivisor-types/src/alert/tree.rs::matched_is_bounded`, `crates/orbivisor-api/tests/alerts.rs::a_node_tree_rule_fires_with_condition_and_matched` | 시험 |
-| CLI는 조건 하나나 식이나 파일로 규칙을 만들고 고친다 | `crates/orbivisorctl/src/alerts.rs::rule_create_body`, `crates/orbivisorctl/src/alerts.rs::rule_set_spec`, `crates/orbivisorctl/src/alerts.rs::put_rule` | `crates/orbivisorctl/src/alerts.rs::rule_arguments_become_the_spec`, `crates/orbivisorctl/src/alerts.rs::rule_set_edits_the_spec_and_retries_a_stale_revision`, `crates/orbivisorctl/src/alerts.rs::when_expressions_become_condition_trees`, `crates/orbivisorctl/src/alerts.rs::rule_files_are_whole_specs` | 시험 |
+| CLI는 조건 하나나 식이나 파일로 규칙을 만들고 고친다 | `crates/orbivisorctl/src/alerts.rs::rule_create_body`, `crates/orbivisorctl/src/alerts.rs::rule_set_spec`, `crates/orbivisorctl/src/alerts.rs::put_rule` `crates/orbivisorctl/src/alerts.rs::parse_sdn_condition` `crates/orbivisorctl/src/alerts.rs::single` | `crates/orbivisorctl/src/alerts.rs::rule_arguments_become_the_spec`, `crates/orbivisorctl/src/alerts.rs::rule_set_edits_the_spec_and_retries_a_stale_revision`, `crates/orbivisorctl/src/alerts.rs::when_expressions_become_condition_trees`, `crates/orbivisorctl/src/alerts.rs::rule_files_are_whole_specs` | 시험 |
 | 웹 규칙 표는 규칙을 묶어 보이고 권한이 있을 때만 고치게 한다 | `web/src/alerts/AlertRulesTab.tsx`, `web/src/alerts/RuleForm.tsx` | `web/src/alerts/AlertsPage.test.tsx`, `web/src/alerts/create/RuleComposer.test.tsx` | 시험 |
 | 웹의 켬/끔 스위치는 읽은 리비전으로 켬만 바꾼다 | `web/src/alerts/AlertRulesTab.tsx` | `web/src/alerts/AlertsPage.test.tsx` | 시험 |
 | Terraform은 조건을 서버의 JSON 모양 그대로 싣는다 | `terraform/internal/resources/kinds.go`, `crates/orbivisor-api/src/declarative/kinds/alert_rule.rs::AlertRuleAdapter` | — | 코드 |
@@ -667,6 +691,7 @@ Terraform 공급자의 `orbivisor_alert_rule`은 `condition`, `severity`, `targe
   - 대장에 이미 있는 것: `D-9`(오버커밋 조건의 기능 검사), `D-558`(트리 규칙 알림의 `detail`).
 - **시험이 없는 시나리오**:
   - `pool_path_down`의 단독·트리 저장 거절은 코드로 확인했다.
+  - 부하 분산기 조건의 바꾸기·롤백과 CLI 요청 본문은 코드로 확인했다. 임시 API 시험에서 `lb-metrics`만 뺀 노드를 추가하면 `sdn_lb_no_members` 단독과 두 조건의 `any` 등록은 모두 409였다. `rolling_upgrade_from_the_previous_build`는 앞 판에 `lb-metrics`가 없고 업그레이드가 끝나지 않은 경우에만 단독 조건 두 개의 생성 거절을 확인한다. `sdn_conditions`는 두 조건의 대상과 거르기 오류를 확인하고 HTTP 응답은 직접 보지 않는다.
   - 규칙은 루트 권한으로 읽고 쓴다 — 쓰기의 403(역할에 권한이 없음만 시험한다).
   - 모든 노드가 규칙을 풀 수 있을 때만 저장한다 — "트리 안의 하드웨어 잎", 바꾸기(`PUT`)의 거절.
   - 알림 대상은 겹치지 않는 있는 이름 열여섯까지다 — "없는 대상"의 문구.
@@ -692,7 +717,7 @@ Terraform 공급자의 `orbivisor_alert_rule`은 `condition`, `severity`, `targe
   - 기본 안전 규칙과 권하는 묶음(`/alert-rules/sdn-defaults`, `link-defaults`, `dr-defaults`, `attach-defaults`) — `alert-defaults`. 대상 없는 규칙과 `node_joined`를
     `/alert-rules`로 만들고 바꿀 때의 409는 여기 것이다.
   - 조건 종류마다의 뜻: `hw_*` — `hardware-health`, 링크 — `physical-network`, SDN — `sdn-setup`·`sdn-chassis`·`sdn-auto`·`sdn-gateway-nodes`·
-    `load-balancers`, DR — `dr-plans`·`dr-runs`·`dr-failover`, 백업 — `backup-stores`·`backup-store-upkeep`·`backup-suspicion`·`backup-jobs`·
+    `load-balancers`·`lb-autoscale`, DR — `dr-plans`·`dr-runs`·`dr-failover`, 백업 — `backup-stores`·`backup-store-upkeep`·`backup-suspicion`·`backup-jobs`·
     `recovery-checks`, HA — `ha-recovery`·`ha-simulation`·`ha-flap`·`ha-check-conditions`, 노드 — `node-liveness`·`cluster-membership`·
     `node-fencing`·`node-standby`, 자원 — `overcommit`·`capacity`, 저장소 — `storage-pools`·`shared-lvm`, GPU — `gpu-pools`·`gpu-monitoring`,
     인증서 — `acme-certificates`, 토큰 — `api-tokens`·`remotes`, 보안 — `key-providers`·`lockdown`·`host-trust`·`audit-chain`·
@@ -705,6 +730,7 @@ Terraform 공급자의 `orbivisor_alert_rule`은 `condition`, `severity`, `targe
     오류 없이 사라져 규칙은 지속 시간 0으로 저장된다. 묻는 까닭 — 칸이 있는 조건은 같은 칸을 400으로 거절하고, 안내서는 모양이 틀린 지속
     시간을 400이라고 한다. 시험의 주석은 serde의 한계로 알고 있다고 적었다. 앵커 — `crates/orbivisor-types/src/alert.rs::AlertCondition`,
     `crates/orbivisor-types/src/alert/tree.rs::unknown_fields_are_rejected_inside_trees`. 코드로만 확인, 재현하지 않음.
+  - 의문(대장 `Q-1967`) — `sdn_lb_no_members`·`sdn_lb_autoscale_max`를 넣은 트리는 `lb-metrics`를 잎까지 확인하지만 `sdn-services`는 단독 조건에서만 확인한다. 안내서의 공통 조건과 달라 보인다. 현행 `FEATURES`에는 둘 다 들어 있어 `lb-metrics`와 `rule-builder`만 알고 `sdn-services`를 모르는 실제 배포판은 확인하지 못했다. `crates/orbivisor-api/src/alerts/mod.rs::check_rule`, `crates/orbivisor-types/src/alert.rs::is_sdn`·`is_lb_metrics`, `crates/orbivisor-types/src/node.rs::FEATURES`를 대조했다. 임시 API 시험에서 `sdn-services`만 뺀 노드를 추가하자 `sdn_lb_no_members` 단독 등록은 409 `cluster_upgrading`, 두 조건을 묶은 `any` 등록은 201이었다.
   - 결함 의심(대장 `Q-1499`): 트리 안의 `sdn_auto_failed`는 `sdn-builtin` 확인을 지나친다. 지금 동작 — `rule-builder`는 알지만 `sdn-builtin`을 모르는 노드가 있어도
     저장된다. 의심하는 까닭 — 하나짜리 규칙은 409이고, 뒤에 더한 다른 조건의 검사는 트리의 잎까지 본다. 대장 `Q-22`(`token_expiring`)와 같은 꼴이다.
     앵커 — `crates/orbivisor-types/src/alert.rs::is_sdn_auto`, `crates/orbivisor-api/src/alerts/mod.rs::check_rule`. 코드로만 확인, 재현하지 않음.

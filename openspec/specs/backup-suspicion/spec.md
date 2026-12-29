@@ -629,7 +629,7 @@ API는 조건이 `backup_suspicious`인 경보 규칙에 `nodes`나 `vms`가 비
   - 경보 규칙의 공통 칸과 조건 트리 — `alert-rules`, 평가 주기·풀림 기다림·무음 — `alerts`, 기본 규칙 `default-backup-suspicious` — `alert-defaults`
   - 감사 한 줄의 꼴 — `audit-recording`, 루트 권한의 계산 — `effective-permissions`(권한 플러그인을 쓸 때 루트 규칙 경로가 열리는 것은 대장 `Q-777`이고 오탐
     표시도 그 꼴의 경로다)
-  - 대시보드의 지난 24시간 의심 백업 수 — `web-shell`, AI 도구의 백업 목록에 붙는 의심 표시 — `ai-tools`
+  - 홈 보호 타일의 지난 24시간 의심 백업 수 — `home-attention`, AI 도구의 백업 목록에 붙는 의심 표시 — `ai-tools`
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
   - 결함 의심: 의심 백업의 사본에 의심 판정이 실리지 않는다(`backup-copies`와 함께 걸림). 지금 동작 — 다른 저장소로 복사한 백업과 다른 클러스터가 받은 사본은 `status.suspicion` 없이
     만들어지고, 받는 요청(`ReceiveRequest`)에도 그 칸이 없다. 저장소 가져오기와 시점 되돌리기가 스냅샷에서 새로 만든 백업도 같다. 그래서 사본은 목록·복원 대화상자·경보에서
