@@ -65,6 +65,7 @@ use crate::replica::{
 use crate::state_backup::{StateBackupDownloadRequest, StateBackupFilesReply};
 use crate::topology::TopologyRequest;
 use crate::update_bundle::UpdateBundleFileRequest;
+use crate::usb::{USB_OPEN_METADATA, UsbLink, UsbOpen, UsbSwitch};
 use crate::vm_export::ExportDownloadRequest;
 use crate::wire::FollowRequest;
 use crate::wire_keys::WireKey;
@@ -1320,6 +1321,50 @@ impl Peers {
         })
         .await?;
         Ok(())
+    }
+
+    /// 노드 `to`(첫 링크 `addr`)에 꽂힌 USB 장치를 열어 QEMU 쪽 연결 `qemu`에 잇는다(계획 187).
+    pub async fn usb_open(
+        &self,
+        to: NodeId,
+        addr: &str,
+        open: &UsbOpen,
+        qemu: tokio::net::UnixStream,
+    ) -> Result<UsbLink, Status> {
+        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        let mut req = Request::new(ReceiverStream::new(rx));
+        let value = serde_json::to_string(open)
+            .ok()
+            .and_then(|v| MetadataValue::try_from(v).ok())
+            .ok_or_else(|| Status::invalid_argument("invalid USB request"))?;
+        req.metadata_mut().insert(USB_OPEN_METADATA, value);
+        addressed(&mut req, Some(to));
+        // 요청 스트림은 한 번만 보낼 수 있어 다른 링크로 다시 보내지 않는다.
+        let links = self.node_links(addr, || vec![addr.to_string()]);
+        let pick = self.pick(Lane::Bulk, addr, &links, Counts::ConnectOnly);
+        let (mut client, attempt) = self.attempt(Lane::Bulk, addr, pick, Counts::ConnectOnly)?;
+        let reply = client.usb_open(req).await;
+        attempt.finish(&reply);
+        UsbLink::new(reply?.into_inner(), qemu, tx).map_err(|e| Status::internal(e.to_string()))
+    }
+
+    /// 노드 `to`에 꽂힌 장치의 흐름을 멈추거나 푼다. 그 노드가 지금 연결에 넘긴 바이트를 준다.
+    pub async fn usb_switch(
+        &self,
+        to: NodeId,
+        addr: &str,
+        switch: &UsbSwitch,
+        timeout: Duration,
+    ) -> Result<u64, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(switch.clone());
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(to));
+                async move { within(timeout, client.usb_switch(req)).await }
+            })
+            .await?;
+        Ok(reply.into_inner().sent)
     }
 
     /// 노드 `to`(첫 링크 `addr`)에 이 노드가 바라는 인증서를 알리고 서명된 것을 받는다. 위트니스·옛 노드는 `unimplemented`다.

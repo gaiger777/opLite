@@ -41,6 +41,7 @@ pub mod state_backup;
 pub mod tls;
 pub mod topology;
 pub mod update_bundle;
+pub mod usb;
 pub mod vm_export;
 mod wire;
 pub mod wire_keys;

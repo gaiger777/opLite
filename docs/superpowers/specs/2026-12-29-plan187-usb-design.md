@@ -47,8 +47,8 @@ USB 장치가 붙은 VM의 마이그레이션은 늘 `pause-before-switchover`�
 ## 3. 자료형
 기능 `usb-redirect`(버전이 섞이면 409 `cluster_upgrading`). 새 종류는 두지 않는다.
 
-- `NodeStatus.usb[]`: `{port, vendor_id, product_id, manufacturer, product, serial, speed, class, in_use_by}`. 허브는 뺀다. 바뀔 때만 적는다(uevent와 60초마다 다시 보기). 글자 칸은 장치가 준 값이라 길이 64로 자르고 제어 문자를 지운다.
-- `VmSpec.usb[]`(최대 4): `{node, vendor_id, product_id, serial? | port?}`.
+- `NodeStatus.usb[]`: `{port, vendor_id, product_id, manufacturer, product, serial, speed, class, blocked}`. 허브는 뺀다. 5초마다 sysfs를 읽고 바뀔 때만 적는다. 쓰는 VM은 VM 기록에서 나오므로 적지 않는다. 글자 칸은 장치가 준 값이라 길이 64로 자르고 제어 문자를 지운다.
+- `VmSpec.usb[]`(최대 2 — 컨트롤러 포트 넷 가운데 둘은 화면 입력 장치가 쓰고, 넘으면 QEMU가 12 Mbit/s 허브를 끼운다. Windows on Arm은 CD마다 하나씩 준다): `{node, vendor_id, product_id, serial? | port?}`.
   - 일련번호가 있는 장치는 일련번호로 가리킨다. 다른 포트에 꽂아도 따라간다.
   - 없거나 같은 노드에 같은 번호가 둘이면 포트로 가리킨다. 서버가 고르고, 둘 다 적으면 400.
 - `VmStatus.usb[]`: `{상태: connected | waiting | missing, 까닭}`.
@@ -64,11 +64,11 @@ USB 장치가 붙은 VM의 마이그레이션은 늘 `pause-before-switchover`�
 - 경보 `usb_disconnected`(VM, 기본 warning 5분): 켜진 VM의 장치가 `missing`.
 
 ## 5. 보안
-- **QEMU는 노드의 USB를 열지 않는다.** `/dev/bus/usb`를 여는 것은 `usbredirect` 하나이고, 유닛은 `DynamicUser`, 장치 하나만 `DeviceAllow`, `PrivateNetwork`, `ProtectSystem=strict`, 권한(capability) 없음, 메모리·작업 수 상한으로 묶는다. `usbredirect`는 TCP로만 말하므로 비공개 네트워크 이름공간의 루프백에서만 듣는다. 노드의 다른 사용자가 붙을 수 없다.
-- 중계의 유닉스 소켓은 데몬과 그 VM의 QEMU만 연다.
+- **QEMU는 노드의 USB를 열지 않는다.** `/dev/bus/usb`를 여는 것은 `usbredirect` 하나이고, 유닛은 꾸러미가 만든 사용자 `orbivisor-usb`(장치 파일의 주인을 이 사용자로 바꿔야 해 `DynamicUser`는 쓸 수 없다), 장치 하나만 `DeviceAllow`, `PrivateNetwork`, `ProtectSystem=strict`, 권한(capability) 없음, 메모리·작업 수 상한으로 묶는다. `usbredirect`는 TCP로만 말하므로 비공개 네트워크 이름공간의 루프백에서만 듣는다. 노드의 다른 사용자가 붙을 수 없다.
+- 중계에는 데몬만 말한다(제어 소켓, root만). QEMU 쪽 연결은 데몬이 VM의 SELinux 문맥으로 만든 socketpair이고, 한쪽은 QEMU에, 다른 쪽은 중계에 fd로 넘긴다.
 - 다른 노드로는 노드 인증서 mTLS로만 흐른다. 장치 노드는 기록(`VmSpec.usb`와 VM의 노드·마이그레이션 대상)을 직접 읽어 **그 VM이 있는 노드의 요청만** 받는다. 요청에 적힌 것은 믿지 않는다.
 - 권한: 붙이기·바꾸기는 새 권한 `usb.use`(VM 폴더)와 **장치 노드를 볼 권한**이 함께 있어야 한다. 기본은 관리자 역할만 갖는다. USB는 노드의 물리 장치라 GPU 풀처럼 폴더에 미리 나눠 둔 것이 아니기 때문이다. 떼기는 `vm.config`면 된다.
-- 붙일 수 없는 장치: 허브, 노드의 키보드·마우스(HID 부트 장치), 노드가 마운트하거나 볼륨 그룹·RAID로 쓰는 저장 장치, 노드의 네트워크로 쓰는 어댑터. 목록에는 까닭과 함께 보인다. 이것을 푸는 옵션은 두지 않는다. 붙이기 직전에 노드가 다시 확인한다.
+- 붙일 수 없는 장치: 허브, 노드의 키보드·마우스(HID 부트 장치. 스마트카드 인터페이스가 함께 있는 보안 키는 막지 않는다), 노드가 마운트하거나 볼륨 그룹·RAID로 쓰는 저장 장치, 노드의 네트워크로 쓰는 어댑터. 목록에는 까닭과 함께 보인다. 이것을 푸는 옵션은 두지 않는다. 붙이기 직전에 노드가 다시 확인한다.
 - 강화 VM(계획 104)과 기밀 VM(계획 106)에는 붙일 수 없다(`hardened_missing`에 `usb`). 악성 USB 장치가 게스트 드라이버를 공격할 수 있다.
 - 악성 장치·게스트가 `usbredirect`나 QEMU의 파서를 공격할 수 있다. 앞의 가두기가 피해를 그 장치와 그 VM에 묶는다.
 - 붙이기·떼기는 감사 로그에 노드·장치 번호·일련번호와 함께 남는다. 노드 잠금(계획 104)이 켜져 있어도 이 길은 API로만 열린다.

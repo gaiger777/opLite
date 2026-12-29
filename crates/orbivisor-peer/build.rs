@@ -172,6 +172,12 @@ fn main() {
             "crate::wire::Empty",
         ))
         .method(json(
+            "usb_switch",
+            "UsbSwitch",
+            "crate::usb::UsbSwitch",
+            "crate::usb::UsbSwitched",
+        ))
+        .method(json(
             "read_placement",
             "ReadPlacement",
             "crate::placement::PlacementRequest",
@@ -446,6 +452,18 @@ fn main() {
             Method::builder()
                 .name("fleet_tunnel")
                 .route_name("FleetTunnel")
+                .input_type("bytes::Bytes")
+                .output_type("bytes::Bytes")
+                .codec_path("crate::codec::RawCodec")
+                .client_streaming()
+                .server_streaming()
+                .build(),
+        )
+        // 다른 노드에 꽂힌 USB 장치(계획 187): VM의 노드와 장치 노드 사이의 바이트 흐름
+        .method(
+            Method::builder()
+                .name("usb_open")
+                .route_name("UsbOpen")
                 .input_type("bytes::Bytes")
                 .output_type("bytes::Bytes")
                 .codec_path("crate::codec::RawCodec")

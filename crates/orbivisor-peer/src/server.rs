@@ -67,6 +67,7 @@ use crate::replica::{
 use crate::state_backup::{StateBackupDownloadRequest, StateBackupFilesReply, StateBackupSource};
 use crate::topology::{TopologyRequest, TopologySource};
 use crate::update_bundle::{UpdateBundleFileRequest, UpdateBundleSource};
+use crate::usb::{USB_OPEN_METADATA, UsbDesk, UsbOpen, UsbSwitch, UsbSwitched};
 use crate::vm_export::{ExportDownloadRequest, ExportSource};
 use crate::wire::{
     AppendEntriesReply, AppendEntriesRequest, FollowRequest, IncomingReply, InstallSnapshotReply,
@@ -98,6 +99,7 @@ pub struct PeerService {
     /// 인증서 서명 요청을 받는 처리(계획 171). 없으면 `unimplemented`로 거부한다(옛 노드·위트니스와 같다).
     certs: Option<Arc<dyn CertDesk>>,
     wire_keys: Option<Arc<dyn WireKeys>>,
+    usb: Option<Arc<dyn UsbDesk>>,
     placement: Option<Arc<dyn PlacementSource>>,
     ceph: Option<Arc<dyn CephSource>>,
     /// 이 노드의 SAN 훑어보기(계획 181). 없으면 `unimplemented`로 거부한다(옛 노드·위트니스와 같다).
@@ -154,6 +156,7 @@ impl PeerService {
             ft: None,
             certs: None,
             wire_keys: None,
+            usb: None,
             placement: None,
             ceph: None,
             san: None,
@@ -306,6 +309,12 @@ impl PeerService {
     /// 인증서 서명 요청을 받는다.
     pub fn with_certs(mut self, desk: Arc<dyn CertDesk>) -> Self {
         self.certs = Some(desk);
+        self
+    }
+
+    /// 이 노드에 꽂힌 USB 장치를 다른 노드의 VM에 연다. 없으면(위트니스·macOS) `unimplemented`다.
+    pub fn with_usb(mut self, desk: Arc<dyn UsbDesk>) -> Self {
+        self.usb = Some(desk);
         self
     }
 
@@ -851,6 +860,48 @@ impl Peer for PeerService {
         keys.announced(node.0, req.into_inner())
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(()))
+    }
+
+    async fn usb_switch(&self, req: Request<UsbSwitch>) -> Result<Response<UsbSwitched>, Status> {
+        let node = self.authorize_keys(&req)?;
+        let desk = self.usb_desk()?;
+        let req = req.into_inner();
+        let sent = self
+            .offload(async move { desk.switch(node.0, &req).await })
+            .await?
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(UsbSwitched { sent }))
+    }
+
+    type UsbOpenStream = ReceiverStream<Result<Bytes, Status>>;
+
+    async fn usb_open(
+        &self,
+        req: Request<Streaming<Bytes>>,
+    ) -> Result<Response<Self::UsbOpenStream>, Status> {
+        // VM을 돌리는 지금 멤버에게만 연다(디스크 키와 같은 조건).
+        let node = self.authorize_keys(&req)?;
+        let desk = self.usb_desk()?;
+        let open: UsbOpen = req
+            .metadata()
+            .get(USB_OPEN_METADATA)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| serde_json::from_str(s).ok())
+            .ok_or_else(|| Status::invalid_argument("missing USB request"))?;
+        let inbound = req.into_inner();
+        // 유닉스 소켓은 연 실행기에 묶이므로 연결과 잇기를 함께 work에서 한다.
+        let stream = self
+            .offload(async move {
+                let relay = desk
+                    .open(node.0, &open)
+                    .await
+                    .map_err(Status::failed_precondition)?;
+                let (tx, rx) = mpsc::channel(16);
+                tokio::spawn(crate::fleet::bridge_stream(inbound, relay, tx, Ok));
+                Ok::<_, Status>(ReceiverStream::new(rx))
+            })
+            .await??;
+        Ok(Response::new(stream))
     }
 
     async fn read_placement(
@@ -1730,6 +1781,12 @@ impl Peer for PeerService {
 }
 
 impl PeerService {
+    fn usb_desk(&self) -> Result<Arc<dyn UsbDesk>, Status> {
+        self.usb
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not share USB devices"))
+    }
+
     /// `FleetTunnel`(계획 90-6): 메타데이터의 요청으로 이 노드의 받는 소켓을 열고 요청·응답 흐름과 잇는다(반쯤 닫힘까지).
     async fn open_fleet_tunnel(
         &self,

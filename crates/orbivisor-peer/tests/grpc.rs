@@ -4544,3 +4544,118 @@ async fn ft_beats_carry_the_certified_sender() {
     assert_eq!(denied.unwrap_err().code(), tonic::Code::PermissionDenied);
     assert_eq!(*ft.from.lock().unwrap(), [nodes[0].id().0; 3]);
 }
+
+/// 장치 대신 시험이 쥔 소켓을 주는 USB 처리(계획 187). 부른 노드와 요청을 적어 둔다.
+#[derive(Default)]
+struct FakeUsb {
+    relay: std::sync::Mutex<Option<tokio::net::UnixStream>>,
+    asked: std::sync::Mutex<Vec<(Uuid, u8, bool)>>,
+}
+
+#[async_trait::async_trait]
+impl orbivisor_peer::usb::UsbDesk for FakeUsb {
+    async fn open(
+        &self,
+        node: Uuid,
+        req: &orbivisor_peer::usb::UsbOpen,
+    ) -> Result<tokio::net::UnixStream, String> {
+        self.asked.lock().unwrap().push((node, req.slot, req.next));
+        self.relay
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or_else(|| "in use".into())
+    }
+
+    async fn switch(
+        &self,
+        node: Uuid,
+        req: &orbivisor_peer::usb::UsbSwitch,
+    ) -> Result<u64, String> {
+        self.asked.lock().unwrap().push((node, req.slot, req.hold));
+        Ok(5)
+    }
+}
+
+#[tokio::test]
+async fn a_usb_device_reaches_a_vm_on_another_node() {
+    use orbivisor_peer::usb::{UsbOpen, UsbSwitch};
+    use tokio::net::UnixStream;
+    let (ca, root, nodes) = start(1).await;
+    let (relay, mut device) = UnixStream::pair().unwrap();
+    let desk = Arc::new(FakeUsb::default());
+    *desk.relay.lock().unwrap() = Some(relay);
+    let source = desk.clone();
+    let target = Node::start_serving(&ca, &root, move |s| s.with_usb(source)).await;
+    nodes[0]
+        .cluster
+        .request(LeaderRequest::AddLearner {
+            id: target.id(),
+            addr: target.addr.clone(),
+            addrs: vec![],
+        })
+        .await
+        .unwrap();
+    let (vm, me) = (Uuid::now_v7(), nodes[0].id().0);
+    let open = UsbOpen {
+        vm,
+        slot: 1,
+        next: false,
+    };
+    let call = |qemu| {
+        nodes[0]
+            .peers
+            .usb_open(target.id(), &target.addr, &open, qemu)
+    };
+    // 노드 기록이 없는 상대(합류 중이거나 이미 뺀 노드)에게는 열지 않는다.
+    let refused = call(UnixStream::pair().unwrap().0).await.err().unwrap();
+    assert_eq!(refused.code(), tonic::Code::PermissionDenied);
+    assert!(desk.asked.lock().unwrap().is_empty());
+    register_nodes(&nodes, |_| true, |_| false).await;
+    let deadline = Instant::now() + WAIT;
+    while !(target.cluster.members().contains(nodes[0].id())
+        && target.cluster.get::<NodeSpec>(me).unwrap().is_some())
+    {
+        assert!(Instant::now() < deadline, "the record never came");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let (far, mut qemu) = UnixStream::pair().unwrap();
+    let link = call(far).await.unwrap();
+    device.write_all(b"hello").await.unwrap();
+    let mut buf = [0u8; 5];
+    qemu.read_exact(&mut buf).await.unwrap();
+    assert_eq!(&buf, b"hello");
+    qemu.write_all(b"reply").await.unwrap();
+    device.read_exact(&mut buf).await.unwrap();
+    assert_eq!(&buf, b"reply");
+    let switch = UsbSwitch {
+        vm,
+        slot: 1,
+        hold: true,
+    };
+    let sent = nodes[0]
+        .peers
+        .usb_switch(target.id(), &target.addr, &switch, WAIT)
+        .await
+        .unwrap();
+    assert!(link.settled(sent, WAIT).await);
+    assert!(!link.settled(sent + 1, Duration::from_millis(50)).await);
+    assert_eq!(*desk.asked.lock().unwrap(), [(me, 1, false), (me, 1, true)]);
+
+    // 이미 쓰는 장치는 까닭과 함께 거절한다.
+    let busy = call(UnixStream::pair().unwrap().0).await.err().unwrap();
+    assert_eq!(busy.message(), "in use");
+    // QEMU가 닫으면 장치 쪽도 닫히고, 늦게 보낸 것까지 간다.
+    qemu.write_all(b"late!").await.unwrap();
+    drop(qemu);
+    device.read_exact(&mut buf).await.unwrap();
+    assert_eq!(&buf, b"late!");
+    assert_eq!(device.read(&mut buf).await.unwrap_or(0), 0);
+    drop(device);
+    let deadline = Instant::now() + WAIT;
+    while !link.is_closed() {
+        assert!(Instant::now() < deadline, "the link stayed open");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
