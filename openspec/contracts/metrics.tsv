@@ -35,6 +35,8 @@ metric:orbivisor_pdu_outlets	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_pdu_up	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_pool_total_bytes	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_pool_used_bytes	crates/orbivisor-api/src/prometheus.rs
+metric:orbivisor_port_mirror_dropped_packets_total	crates/orbivisor-api/src/prometheus.rs
+metric:orbivisor_port_mirror_sent_bytes_total	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_vm_cpu_usage_ratio	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_vm_cpu_wait_ratio	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_vm_disk_latency_seconds	crates/orbivisor-api/src/prometheus.rs
