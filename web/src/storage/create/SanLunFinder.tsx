@@ -152,7 +152,7 @@ export function SanLunFinder({
                     )}
                   </TableCell>
                   <TableCell className="whitespace-normal">
-                    {n.initiator ? (
+                    {n.initiator && (
                       <span className="inline-flex items-center gap-1">
                         <span className="font-mono text-xs break-all">{n.initiator}</span>
                         <CopyButton
@@ -160,10 +160,11 @@ export function SanLunFinder({
                           label={t("san.scan.copy", { node: n.name })}
                         />
                       </span>
-                    ) : fc && n.fc?.length ? (
+                    )}
+                    {fc && n.fc?.length ? (
                       <NodeWwpns node={n} gap={gaps.get(n.id)} />
                     ) : (
-                      "—"
+                      !n.initiator && "—"
                     )}
                   </TableCell>
                   <TableCell>

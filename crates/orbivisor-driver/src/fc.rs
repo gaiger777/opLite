@@ -2,14 +2,14 @@
 //!
 //! LIP(`issue_lip`)은 보내지 않는다: 도는 VM의 입출력을 끊는다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use orbivisor_types::node::{
-    FcPath, FcPort, FcPortState, FcTarget, FcTargetState, MAX_FC_PORTS, MAX_FC_TARGETS,
-    SanPathState,
+    FcPath, FcPort, FcPortState, FcTarget, FcTargetState, MAX_FC_PATHS, MAX_FC_PORTS,
+    MAX_FC_TARGETS, SanPathState,
 };
 use orbivisor_types::san::wwn;
 use tokio::sync::{Semaphore, watch};
@@ -276,10 +276,15 @@ fn fc_luns(root: &Path) -> BTreeMap<String, Vec<String>> {
 ///
 /// `before`에 있다가 사라진 경로도 `down`으로 남긴다: 커널은 오래 끊긴 경로의 장치를, NVMe면 대상까지, 고장 난 HBA면 포트까지 지우므로
 /// 남은 것만 세면 온전해 보인다. 새 경로가 생겨도 그 자리를 채운 것인지 더한 것인지 알 수 없으므로 관리자가 받아들일 때까지 둔다. LUN만 거둔
-/// 대상(보이는데 LUN이 없음)은 남기지 않는다. 받아들인 경로는 커널에서 사라지면 잊고, 남아 있으면 살아날 때까지 그렇게 적는다.
+/// 대상(보이는데 LUN이 없음)은 남기지 않는다. 받아들인 경로는 커널에서 사라지면 잊고, 남아 있으면 살아날 때까지 그렇게 적는다. LUN 하나라도
+/// 그 경로를 쓰고 있으면 받아들이지 않는다: 그것까지 끊겨도 모르게 된다.
 pub fn fc_paths(root: &Path, disks: &[String], before: &[FcPath]) -> Vec<FcPath> {
     let mut paths: BTreeMap<(String, String), SanPathState> = BTreeMap::new();
+    let mut used = BTreeSet::new();
     for (port, target, state) in disks.iter().flat_map(|d| disk_paths(root, d)) {
+        if state == SanPathState::Live {
+            used.insert((port.clone(), target.clone()));
+        }
         let worst = paths.entry((port, target)).or_insert(state);
         *worst = state.max(*worst);
     }
@@ -300,18 +305,24 @@ pub fn fc_paths(root: &Path, disks: &[String], before: &[FcPath]) -> Vec<FcPath>
         })
     };
     for gone in before.iter().filter(|p| !p.accepted && !withdrawn(p)) {
+        // 대상 이름을 바꿔 가며 보이는 배열이 노드 상태를 끝없이 키우지 못한다.
+        if paths.len() >= MAX_FC_PATHS {
+            break;
+        }
         let key = (gone.port.clone(), gone.target.clone());
         paths.entry(key).or_insert(SanPathState::Down);
     }
+    let accepted = |path: &(String, String)| {
+        let mut before = before.iter();
+        !used.contains(path) && before.any(|b| b.accepted && b.port == path.0 && b.target == path.1)
+    };
     paths
         .into_iter()
-        .map(|((port, target), state)| FcPath {
-            accepted: state != SanPathState::Live
-                && before
-                    .iter()
-                    .any(|b| b.accepted && b.port == port && b.target == target),
-            port,
-            target,
+        .take(MAX_FC_PATHS)
+        .map(|(path, state)| FcPath {
+            accepted: accepted(&path),
+            port: path.0,
+            target: path.1,
             state,
         })
         .collect()
@@ -476,6 +487,17 @@ async fn connect_nvme(root: &Path) -> Option<String> {
         .any(|t| t.nvme && t.state == FcTargetState::Online);
     if !has_nvme || !discovery.exists() {
         return None;
+    }
+    // 규칙이 부르는 `nvme`는 이름 파일이 없으면 붙을 때마다 새 이름을 지어, 배열이 경로마다 다른 호스트로 본다.
+    let names = crate::nvme::NvmeFs {
+        sys: root.join("sys"),
+        etc: root.join("etc/nvme"),
+        fabrics: root.join("dev/nvme-fabrics"),
+    };
+    match bounded(move || names.host_identity()).await {
+        Some(Ok(_)) => {}
+        Some(Err(e)) => return Some(e),
+        None => return Some(NO_ANSWER.into()),
     }
     let rule = |dir: &str| root.join(dir).join(NVME_RULE).exists();
     if !rule("usr/lib/udev/rules.d") && !rule("etc/udev/rules.d") {
@@ -761,6 +783,41 @@ mod tests {
         assert_eq!(fc_paths(root, &left, &cut), cut);
     }
 
+    /// LUN 하나만 잃은 경로를 받아들이면 나머지가 끊겨도 모른다.
+    #[test]
+    fn a_path_another_lun_uses_is_not_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        two_paths(root);
+        disk(root, "sdd", 2, "rport-2:0-0", "naa.bb", "offline");
+        let disks = ["sdb", "sdc", "sdd"].map(String::from);
+        let mut seen = fc_paths(root, &disks, &[]);
+        assert_eq!(states(&seen)[1], ("0b", "02", SanPathState::Down));
+        seen[1].accepted = true;
+        assert!(fc_paths(root, &disks, &seen)[1].is_missing());
+        write(root, "sys/class/block/sdc/device/state", "offline\n");
+        assert!(!fc_paths(root, &disks, &seen)[1].is_missing());
+    }
+
+    #[test]
+    fn remembered_paths_are_capped() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        two_paths(root);
+        let gone = |i: usize| FcPath {
+            port: "00:00:00:00:00:00:00:0a".into(),
+            target: format!("{i:04}"),
+            state: SanPathState::Down,
+            accepted: false,
+        };
+        let before: Vec<_> = (0..MAX_FC_PATHS + 9).map(gone).collect();
+        let now = fc_paths(root, &["sdb".into(), "sdc".into()], &before);
+        assert_eq!(now.len(), MAX_FC_PATHS);
+        // 커널에 보이는 경로가 먼저다.
+        let live = now.iter().filter(|p| p.state == SanPathState::Live);
+        assert_eq!(live.count(), 2);
+    }
+
     /// 묶이지 않은 경로는 보여도 쓰지 못한다: 쓰는 경로가 끊기면 풀이 멈춘다.
     #[test]
     fn a_loose_path_does_not_count() {
@@ -933,6 +990,8 @@ mod tests {
             "FCP Target",
         );
         assert_eq!(rescan(root).await, None);
+        let names = root.join("etc/nvme");
+        assert!(!names.exists());
         remote(
             root,
             "rport-1:0-2",
@@ -944,12 +1003,17 @@ mod tests {
         assert!(said.contains("nvme-cli"), "{said}");
         let text = || std::fs::read_to_string(root.join(discovery)).unwrap();
         assert_eq!(text(), "");
+        // 배열에 등록할 이름은 `nvme-cli`를 깔기 전에 정해 두고 바꾸지 않는다.
+        let nqn = || std::fs::read_to_string(names.join("hostnqn")).unwrap();
+        let first = nqn();
+        assert!(first.starts_with("nqn.2014-08.org.nvmexpress:uuid:"));
         write(root, &format!("usr/lib/udev/rules.d/{NVME_RULE}"), "");
         // 규칙이 붙인 연결의 키를 커널은 누구나 읽게 둔다.
         let key = "sys/class/nvme/nvme0/dhchap_secret";
         write(root, key, "DHHC-1:00:x:");
         assert_eq!(rescan(root).await, None);
         assert_eq!(text(), "add\n");
+        assert_eq!(nqn(), first);
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(root.join(key)).unwrap().permissions();
         assert_eq!(mode.mode() & 0o777, 0o600);

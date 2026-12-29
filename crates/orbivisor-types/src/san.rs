@@ -146,8 +146,8 @@ pub struct SanAcceptedPaths {
 pub struct SanAcceptedNode {
     pub id: Uuid,
     pub name: String,
-    /// 받아들인 경로 수
-    pub paths: u32,
+    /// 받아들인 경로
+    pub paths: Vec<SanFcPath>,
     /// 받아들이지 못한 까닭
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]

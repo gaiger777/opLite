@@ -201,8 +201,12 @@ impl orbivisor_peer::SanSource for FakeSan {
         unreachable!()
     }
 
-    async fn accept_paths(&self, _pool: Uuid, paths: Vec<SanFcPath>) -> Result<u32, String> {
-        Ok(paths.len() as u32)
+    async fn accept_paths(
+        &self,
+        _pool: Uuid,
+        paths: Vec<SanFcPath>,
+    ) -> Result<Vec<SanFcPath>, String> {
+        Ok(paths)
     }
 }
 
@@ -376,26 +380,30 @@ async fn lost_paths_are_accepted_on_the_nodes_that_lost_them() {
     let me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap().name;
     // 고른 경로 가운데 끊긴 것만 노드에 넘긴다.
     let path = |port: &str, target: &str| json!({ "port": port, "target": target });
-    for (paths, count) in [
-        (json!([path("a2", "t2"), path("a1", "t1")]), 1),
-        (json!([]), 2),
+    let both = json!([path("a2", "t2"), path("a3", "t3")]);
+    for (paths, accepted) in [
+        (
+            json!([path("a2", "t2"), path("a1", "t1")]),
+            json!([path("a2", "t2")]),
+        ),
+        (json!([]), both.clone()),
     ] {
         let req = json!({ "nodes": [me], "paths": paths });
         let (_, body) = admin.post(&accept("fc"), req).await;
-        let mine = json!({ "id": env.node, "name": me, "paths": count });
+        let mine = json!({ "id": env.node, "name": me, "paths": accepted });
         assert_eq!(body, json!({ "nodes": [mine] }));
     }
     let req = json!({ "paths": [path("a2", "t3")] });
     let (_, body) = admin.post(&accept("fc"), req).await;
     assert_eq!(body, json!({ "nodes": [] }));
-    let mine = json!({ "id": env.node, "name": me, "paths": 2 });
+    let mine = json!({ "id": env.node, "name": me, "paths": both });
     let (status, body) = admin.post(&accept("fc"), json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let rows = body["nodes"].as_array().unwrap();
     assert!(rows.contains(&mine), "{body}");
     let failed = rows.iter().find(|n| n["name"] == "other").unwrap();
     assert!(
-        failed["error"].is_string() && failed["paths"] == 0,
+        failed["error"].is_string() && failed["paths"] == json!([]),
         "{body}"
     );
 }

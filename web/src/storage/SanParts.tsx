@@ -385,7 +385,7 @@ function AcceptPaths({
             if (error) {
               throw new Error(error);
             }
-            toast.success(t("san.fc.acceptDone", { count: nodes[0]?.paths ?? 0 }));
+            toast.success(t("san.fc.acceptDone", { count: nodes[0]?.paths.length ?? 0 }));
           }}
         >
           <ul className="flex flex-col gap-1 font-mono text-xs break-all">

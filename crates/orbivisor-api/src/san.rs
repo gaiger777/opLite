@@ -597,7 +597,7 @@ async fn accept_on(
     node: &Node,
     pool: Uuid,
     paths: Vec<SanFcPath>,
-) -> Result<u32, String> {
+) -> Result<Vec<SanFcPath>, String> {
     if !node.status.online {
         return Err("the node is offline".into());
     }
@@ -617,6 +617,27 @@ async fn accept_on(
         .san_accept_paths(NodeId(node.id), addr, pool, paths, ACCEPT_TIMEOUT)
         .await
         .map_err(|status| status.message().to_string())
+}
+
+/// 감사에 남길, 정상으로 보기로 한 경로. 감사 줄은 512바이트에서 잘리므로 노드마다의 수를 먼저 적고 경로는 들어가는 만큼만 적는다:
+/// 넘치면 뒤에 붙는 중계 사용자가 사라진다. 노드는 받아들인 경로를 모두 로그에 남긴다.
+fn accept_detail(pool: &str, nodes: &[(&str, &[SanFcPath])]) -> String {
+    const MAX: usize = 280;
+    let counts = nodes.iter().map(|(node, paths)| (node, paths.len()));
+    let counts = counts.map(|(node, count)| format!(" {node}={count}"));
+    let mut detail = format!("san accept paths {pool}:{}", counts.collect::<String>());
+    let each = |(node, paths): &(&str, &[SanFcPath])| -> Vec<String> {
+        let path = |p: &SanFcPath| format!(" {node}/{}>{}", p.port, p.target);
+        paths.iter().map(path).collect()
+    };
+    for path in nodes.iter().flat_map(each) {
+        if detail.len() + path.len() > MAX {
+            detail.push_str(" …");
+            break;
+        }
+        detail.push_str(&path);
+    }
+    detail
 }
 
 /// FC 풀의 끊긴 경로를 정상으로 받아들인다: 경로 수를 일부러 줄였을 때 `pool_path_down` 경보가 풀린다. 받아들인 경로가 다시
@@ -663,29 +684,23 @@ pub async fn accept_paths(
     };
     let nodes = storage_nodes(&state.cluster, &req.nodes)?;
     let nodes: Vec<(Node, Vec<SanFcPath>)> = nodes.into_iter().filter_map(lost).collect();
-    // 무엇을 정상으로 보기로 했는지 남긴다. 노드는 여기 적은 경로만 받아들인다.
-    let names = nodes.iter().map(|(n, paths)| {
-        let paths = paths.iter().map(|p| format!(" {}>{}", p.port, p.target));
-        format!("{}{}", n.name, paths.collect::<String>())
-    });
-    let names: Vec<String> = names.collect();
-    audit.detail(format!(
-        "san accept paths {}: {}",
-        pool.name,
-        names.join("; ")
-    ));
+    let asked = nodes.iter().map(|(n, paths)| (&*n.name, &**paths));
+    audit.detail(accept_detail(&pool.name, &asked.collect::<Vec<_>>()));
     let done = nodes.iter();
     let done = done.map(|(n, paths)| accept_on(&state, n, pool.id, paths.clone()));
     let done = futures_util::future::join_all(done).await;
-    let nodes = nodes
-        .iter()
-        .zip(done)
-        .map(|((n, _), done)| SanAcceptedNode {
+    let nodes = nodes.iter().zip(done).map(|((n, _), done)| {
+        let (paths, error) = match done {
+            Ok(paths) => (paths, None),
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        SanAcceptedNode {
             id: n.id,
             name: n.name.clone(),
-            paths: *done.as_ref().unwrap_or(&0),
-            error: done.err(),
-        });
+            paths,
+            error,
+        }
+    });
     Ok(Json(SanAcceptedPaths {
         nodes: nodes.collect(),
     }))
@@ -767,6 +782,23 @@ pub async fn create_volume_group(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 감사 줄(512바이트)에 중계 사용자(`on-behalf-of=` 뒤 200바이트까지)도 들어간다.
+    #[test]
+    fn the_audit_line_of_accepted_paths_stays_short() {
+        let path = |i: usize| SanFcPath {
+            port: "50:01:43:80:00:00:00:0a".into(),
+            target: format!("50:06:01:60:00:00:00:{i:02x}"),
+        };
+        let some = [path(1), path(2)];
+        let line = accept_detail("fc", &[("a", &some[..1]), ("b", &some[1..])]);
+        let both = "a/50:01:43:80:00:00:00:0a>50:06:01:60:00:00:00:01 b/50:01:43:80:00:00:00:0a>50:06:01:60:00:00:00:02";
+        assert_eq!(line, format!("san accept paths fc: a=1 b=1 {both}"));
+        let many: Vec<_> = (0..40).map(path).collect();
+        let line = accept_detail("fc", &[("a", &many), ("b", &some)]);
+        assert!(line.starts_with("san accept paths fc: a=40 b=2 a/50:01"));
+        assert!(line.ends_with(":04 …") && line.len() < 290, "{line}");
+    }
 
     #[test]
     fn nodes_that_share_an_initiator_name_are_marked() {

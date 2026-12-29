@@ -1903,6 +1903,8 @@ pub struct SanNodeState {
 pub const MAX_FC_PORTS: usize = 16;
 /// 포트 하나가 알리는 대상 수 상한
 pub const MAX_FC_TARGETS: usize = 64;
+/// 풀마다 적는 FC 경로 수(끊긴 채 기억하는 것 포함). 노드 상태는 Raft로 복제된다.
+pub const MAX_FC_PATHS: usize = 256;
 
 /// FC HBA 포트 하나(계획 189)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

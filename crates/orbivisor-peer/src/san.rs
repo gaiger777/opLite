@@ -30,7 +30,7 @@ pub struct SanAcceptPathsRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SanAcceptPathsReply {
-    pub paths: u32,
+    pub paths: Vec<SanFcPath>,
 }
 
 /// 이 노드에서 배열에 붙어 보이는 LUN을 읽는 처리
@@ -42,6 +42,10 @@ pub trait SanSource: Send + Sync {
     /// 볼륨 그룹을 늘리기 전에 이 노드가 할 일(계획 189). 할 수 없으면 오류다(`failed_precondition`).
     async fn vg_step(&self, step: SanVgStep) -> Result<Vec<SanLunSize>, String>;
 
-    /// 풀 `pool`로 가는 경로 `paths` 가운데 지금도 끊긴 것을 정상으로 받아들이고 그 수를 돌려준다.
-    async fn accept_paths(&self, pool: Uuid, paths: Vec<SanFcPath>) -> Result<u32, String>;
+    /// 풀 `pool`로 가는 경로 `paths` 가운데 지금도 끊긴 것을 정상으로 받아들이고 받아들인 것을 돌려준다.
+    async fn accept_paths(
+        &self,
+        pool: Uuid,
+        paths: Vec<SanFcPath>,
+    ) -> Result<Vec<SanFcPath>, String>;
 }

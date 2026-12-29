@@ -122,6 +122,12 @@ fn read_trim(path: &Path) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
+/// LUN의 이름에서 견줄 것: LVM은 공백과 기호를 `_`로 바꿔 적는다.
+fn plain(name: &str) -> String {
+    let name = name.chars().filter(char::is_ascii_alphanumeric);
+    name.collect::<String>().to_ascii_lowercase()
+}
+
 /// NVMe 장치의 전송 방식. 다중 경로면 `device`가 서브시스템이라 그 아래 컨트롤러들이 안다.
 fn transports(device: &Path) -> Vec<String> {
     let mut found: Vec<String> = read_trim(&device.join("transport")).into_iter().collect();
@@ -157,11 +163,11 @@ pub(crate) fn san_wwid(root: &Path, name: &str) -> Option<String> {
     read_trim(&device.join("wwid")).map(|w| clean_text(&w))
 }
 
-/// 장치 `name`이 FC로 보이는 LUN인지: 커널이 부팅할 때 스스로 붙는다.
+/// 장치 `name`에 FC 경로가 있는지: 커널이 부팅할 때 스스로 붙는다.
 fn on_fc(root: &Path, name: &str) -> bool {
     let device = root.join("sys/class/block").join(name).join("device");
     if name.starts_with("nvme") {
-        return transports(&device).iter().all(|t| t == "fc");
+        return transports(&device).iter().any(|t| t == "fc");
     }
     std::fs::canonicalize(device).is_ok_and(|path| {
         path.components()
@@ -538,21 +544,28 @@ impl SanHost {
     /// 접속 정보가 없는 풀에 넣을 LUN은 FC이거나, 관리자가 스스로 붙게 해 둔 볼륨 그룹 `uuid`의 타깃에 있어야 한다: 훑어보기만 한
     /// 타깃의 LUN은 노드를 재부팅하면 보이지 않는다.
     async fn check_reachable(&self, found: &Found, uuid: &str) -> Result<(), String> {
-        let on_network = |d: &&String| !on_fc(self.root(), d);
-        let Some(disk) = found.disks.iter().find(on_network) else {
-            return Ok(());
-        };
-        let target = san_target(self.root(), disk);
-        let luns = self.all_luns().await?;
-        let mut used = luns.iter().filter(|l| l.holds(uuid)).flat_map(|l| &l.disks);
-        if used.any(|d| !on_fc(self.root(), d) && san_target(self.root(), d) == target) {
+        if found.lun.fc {
             return Ok(());
         }
-        Err(format!(
-            "LUN {} is on {}, which this pool does not connect to; it would disappear when the node restarts",
-            found.lun.wwid,
-            target.unwrap_or_default()
-        ))
+        let targets = |l: &Found| -> BTreeSet<String> {
+            let disks = l.disks.iter();
+            disks.filter_map(|d| san_target(self.root(), d)).collect()
+        };
+        let on = targets(found);
+        let luns = self.all_luns().await?;
+        let (mine, unsure) = self.vg_luns(uuid, &luns);
+        // FC LUN에 섞인 iSCSI 경로는 훑어보기가 남긴 것일 수 있다.
+        let mut network = mine.iter().filter(|l| !l.lun.fc);
+        if network.any(|l| !targets(l).is_disjoint(&on)) {
+            return Ok(());
+        }
+        Err(unsure.unwrap_or_else(|| {
+            format!(
+                "LUN {} is on {}, which this pool does not connect to; it would disappear when the node restarts",
+                found.lun.wwid,
+                clean_text(&Vec::from_iter(on).join(", "))
+            )
+        }))
     }
 
     /// 볼륨 그룹을 늘리기 전에 이 노드가 할 일(계획 189). LUN에는 아무것도 쓰지 않는다.
@@ -562,18 +575,19 @@ impl SanHost {
         match step {
             SanVgStep::Resize { uuid } => {
                 let found = self.all_luns().await?;
-                let original = |f: &&Found| self.check_original(f, &found).is_ok();
+                let (mine, unsure) = self.vg_luns(uuid, &found);
                 // LUN 하나를 재지 못해도 나머지의 크기는 다시 읽는다.
                 let mut read = Vec::new();
-                for lun in found.iter().filter(|f| f.holds(uuid)).filter(original) {
+                for lun in mine {
                     if let Some(map) = lun.device.strip_prefix("/dev/mapper/") {
                         // 답은 믿지 않고 아래에서 크기를 잰다.
                         let args = ["resize", "map", map];
                         let short = Duration::from_secs(30);
-                        let _ = self.luns_with("multipathd", &args, short).await?;
+                        let _ = self.luns_with("multipathd", &args, short).await;
                     }
                     read.push(self.measure(lun).await);
                 }
+                read.extend(unsure.map(Err));
                 sizes = read.into_iter().collect::<Result<_, _>>()?;
             }
             SanVgStep::Offer { wwid, uuid, target } => {
@@ -592,16 +606,22 @@ impl SanHost {
         Ok(sizes)
     }
 
-    /// LUN `found`의 PV를 이 노드의 LVM이 다른 장치로 알고 있으면 오류다. 스냅샷과 복제본은 PV와 볼륨 그룹의 UUID까지 같아, 원본이
-    /// 보이지 않을 때 넣으면 이 노드만 다른 디스크를 쓴다.
-    fn check_original(&self, found: &Found, others: &[Found]) -> Result<(), String> {
-        let id = |text: &str| -> String {
-            let text = text.chars().filter(char::is_ascii_alphanumeric);
-            text.collect::<String>().to_ascii_lowercase()
-        };
-        let (wwid, pv) = (&found.lun.wwid, &found.pv.uuid);
-        // `naa.600…`은 장치 파일에 `naa.600…`이나 `mpath-3600…`으로 적힌다.
-        let mine = id(wwid.split_once('.').map_or(wwid, |(_, id)| id));
+    /// 보이는 LUN `all` 가운데 볼륨 그룹 `uuid`의 것. LVM이 아는 LUN의 스냅샷은 뺀다. 어느 것이 원본인지 LVM도 모르면 그 까닭도
+    /// 준다.
+    fn vg_luns<'a>(&self, uuid: &str, all: &'a [Found]) -> (Vec<&'a Found>, Option<String>) {
+        let (mut mine, mut unsure) = (Vec::new(), None);
+        for lun in all.iter().filter(|l| l.holds(uuid)) {
+            match self.check_original(lun, all) {
+                Ok(()) => mine.push(lun),
+                Err(copy) if self.known_ids(&lun.pv.uuid).is_empty() => unsure = Some(copy),
+                Err(_) => {}
+            }
+        }
+        (mine, unsure)
+    }
+
+    /// 이 노드의 LVM이 PV `pv`의 장치로 적어 둔 이름([`plain`] 꼴)
+    fn known_ids(&self, pv: &str) -> Vec<String> {
         let file = std::fs::read_to_string(self.root().join(DEVICES_FILE)).unwrap_or_default();
         let field = |line: &str, key: &str| -> Option<String> {
             let mut words = line.split_whitespace();
@@ -609,15 +629,25 @@ impl SanHost {
         };
         let ids = file
             .lines()
-            .filter(|l| field(l, "PVID").as_ref() == Some(pv));
+            .filter(|l| field(l, "PVID").as_deref() == Some(pv));
         let ids = ids.filter(|l| field(l, "IDTYPE").is_some_and(|t| t != "devname"));
-        let ids: Vec<String> = ids.filter_map(|l| Some(id(&field(l, "IDNAME")?))).collect();
+        ids.filter_map(|l| Some(plain(&field(l, "IDNAME")?)))
+            .collect()
+    }
+
+    /// LUN `found`의 PV를 이 노드의 LVM이 다른 장치로 알고 있으면 오류다. 스냅샷과 복제본은 PV와 볼륨 그룹의 UUID까지 같아, 원본이
+    /// 보이지 않을 때 넣으면 이 노드만 다른 디스크를 쓴다.
+    fn check_original(&self, found: &Found, others: &[Found]) -> Result<(), String> {
+        let (wwid, pv) = (&found.lun.wwid, &found.pv.uuid);
+        // `naa.600…`은 장치 파일에 `naa.600…`이나 `mpath-3600…`으로 적힌다.
+        let mine = plain(wwid.split_once('.').map_or(wwid, |(_, id)| id));
+        let ids = self.known_ids(pv);
         let copy = if ids.is_empty() {
             others
                 .iter()
                 .any(|o| o.lun.wwid != *wwid && o.pv.uuid == *pv)
         } else {
-            !ids.iter().any(|name| name.contains(&mine))
+            !ids.iter().any(|name| name.ends_with(&mine))
         };
         if copy && !pv.is_empty() {
             return Err(format!(
@@ -1250,13 +1280,24 @@ mod tests {
         let sizes = h.san.vg_step(&resize).await.unwrap();
         let wwids: Vec<_> = sizes.iter().map(|s| &*s.wwid).collect();
         assert_eq!(wwids, ["naa.aa"]);
-        // 아직 아무것도 모르면 어느 것이 원본인지 알 수 없다.
-        std::fs::write(h.dir.path().join(DEVICES_FILE), "").unwrap();
-        assert!(import().await.is_err());
+        // 아직 아무것도 모르면 어느 것이 원본인지 알 수 없다: 커진 LUN이 없다고 하지 않는다.
+        for file in ["", "IDTYPE=devname IDNAME=/dev/sdd PVID=p1\n"] {
+            std::fs::write(h.dir.path().join(DEVICES_FILE), file).unwrap();
+            assert!(import().await.is_err());
+            let error = h.san.vg_step(&resize).await.unwrap_err();
+            assert!(error.contains("is a copy"), "{error}");
+        }
         assert_eq!(ran(&h, "lvmdevices").len(), 1);
         // 다중 경로가 켜지기 전에 적은 이름도 같은 LUN이다.
         holds(&h, "/dev/mapper/mpatha", "");
         listed("naa.bb");
+        assert_eq!(import().await, Ok(true));
+        // 이름이 다른 LUN의 이름으로 시작한다.
+        let wwid = "sys/devices/platform/host3/session1/target3:0:0/3:0:0:1/wwid";
+        std::fs::write(h.dir.path().join(wwid), "t10.LIO-ORG vol1\n").unwrap();
+        listed("t10.LIO-ORG_vol10");
+        assert!(import().await.is_err());
+        listed("mpath-1LIO-ORG_vol1");
         assert_eq!(import().await, Ok(true));
     }
 
@@ -1290,20 +1331,66 @@ mod tests {
         holds(&h, "/dev/mapper/mpatha", "LVM2_member");
         h.runner.reply("pvs", pvs("san", "u1", "sanlock"));
         assert!(h.san.vg_step(&offer).await.is_ok());
-        // FC는 커널이 붙인다.
+        // 그 타깃에 보이는 것이 다른 타깃에 있는 LUN의 스냅샷이다.
+        let row = r#""pv_uuid":"p-1","vg_name":"san","vg_uuid":"u1","vg_lock_type":"sanlock""#;
+        let out = format!(r#"{{"report":[{{"pv":[{{{row}}}]}}]}}"#);
+        h.runner.reply("pvs", CmdOutput::ok(out));
+        holds(&h, "/dev/nvme1n1", "LVM2_member");
+        let error = h.san.vg_step(&offer).await.unwrap_err();
+        assert!(error.contains("is a copy"), "{error}");
+        for (original, ok) in [("uuid.cc", false), ("mpath-3aa", true)] {
+            let line = format!("IDTYPE=x IDNAME={original} PVID=p1\n");
+            std::fs::write(h.dir.path().join(DEVICES_FILE), line).unwrap();
+            let got = h.san.vg_step(&offer).await;
+            assert_eq!(got.is_ok(), ok, "{original}: {got:?}");
+        }
+    }
+
+    /// FC는 커널이 붙인다. 훑어보기가 남긴 iSCSI 경로가 섞여도 FC LUN이다.
+    #[tokio::test]
+    async fn an_fc_pool_takes_every_fc_lun_and_no_other() {
+        let h = host();
+        sessions(&h, &[1, 2]);
         let root = h.dir.path();
-        assert!(!on_fc(root, "sdd") && !on_fc(root, "nvme1n1"));
-        for c in ["nvme1", "nvme2"] {
-            let at = format!("sys/class/block/nvme1n1/device/{c}/transport");
-            std::fs::write(root.join(at), "fc\n").unwrap();
+        for (n, name, wwid) in [(5, "sde", "naa.aa"), (6, "sdf", "naa.bb")] {
+            let at = format!("sys/devices/pci0/host{n}/rport-{n}:0-0/target{n}:0:0/{n}:0:0:0");
+            let (at, block) = (root.join(at), root.join("sys/class/block").join(name));
+            for dir in [&at, &block] {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            std::fs::write(at.join("wwid"), wwid).unwrap();
+            std::os::unix::fs::symlink(at, block.join("device")).unwrap();
         }
-        let at = root.join("sys/devices/pci0/host5/rport-5:0-0/target5:0:0/5:0:0:0");
-        let block = root.join("sys/class/block/sde");
-        for dir in [&at, &block] {
-            std::fs::create_dir_all(dir).unwrap();
-        }
-        std::os::unix::fs::symlink(at, block.join("device")).unwrap();
-        assert!(on_fc(root, "sde") && on_fc(root, "nvme1n1"));
+        std::fs::write(root.join("dev/mapper/mpathb"), "\0").unwrap();
+        let list = |disks: &[(&str, &str)]| {
+            let disk = |(name, map): &(&str, &str)| {
+                let map = format!(r#"{{"name":"/dev/mapper/{map}","type":"mpath","size":10}}"#);
+                format!(r#"{{"name":"/dev/{name}","type":"disk","size":10,"children":[{map}]}}"#)
+            };
+            let disks: Vec<_> = disks.iter().map(disk).collect();
+            let list = format!(r#"{{"blockdevices":[{}]}}"#, disks.join(","));
+            h.runner.reply("lsblk", CmdOutput::ok(list));
+        };
+        h.runner
+            .reply("blockdev --getsize64", CmdOutput::ok("10\n"));
+        holds(&h, "/dev/mapper/mpatha", "LVM2_member");
+        h.runner.reply("pvs", pvs("san", "u1", "sanlock"));
+        let offer = SanVgStep::Offer {
+            wwid: "naa.bb".into(),
+            uuid: "u1".into(),
+            target: None,
+        };
+        let vg = [("sdb", "mpatha"), ("sde", "mpatha")];
+        list(&[vg[0], vg[1], ("sdd", "mpathb")]);
+        let error = h.san.vg_step(&offer).await.unwrap_err();
+        assert!(error.contains("is on iqn.a, which"), "{error}");
+        list(&[vg[0], vg[1], ("sdd", "mpathb"), ("sdf", "mpathb")]);
+        assert!(h.san.vg_step(&offer).await.is_ok());
+        // 커널 다중 경로 NVMe
+        assert!(!on_fc(root, "nvme1n1"));
+        let one = "sys/class/block/nvme1n1/device/nvme2/transport";
+        std::fs::write(root.join(one), "fc\n").unwrap();
+        assert!(on_fc(root, "nvme1n1"));
     }
 
     /// 꺼진 데몬 `units`만 없는 노드

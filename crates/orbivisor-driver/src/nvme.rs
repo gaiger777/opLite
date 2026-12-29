@@ -117,7 +117,7 @@ impl NvmeFs {
                 .unwrap_or(SanPathState::Down)
         };
         NvmeState {
-            host_nqn: read_trim(&self.etc.join("hostnqn")).filter(|n| !n.is_empty()),
+            host_nqn: self.host_nqn(),
             paths: portals
                 .iter()
                 .map(|p| SanPath {
@@ -136,6 +136,11 @@ impl NvmeFs {
             Some(v) => v == "Y" || v == "1",
             None => parameters.join("iopolicy").exists(),
         }
+    }
+
+    /// 이 노드의 호스트 NQN(배열의 허용 목록에 넣는다). 아직 없으면 없다.
+    pub fn host_nqn(&self) -> Option<String> {
+        read_trim(&self.etc.join("hostnqn")).filter(|n| !n.is_empty())
     }
 
     /// 이 노드의 호스트 NQN과 호스트 id. 없으면 만든다 — 커널은 둘이 늘 같은 짝이기를 바라므로 하나만 있어도 있는 것은 그대로 둔다.

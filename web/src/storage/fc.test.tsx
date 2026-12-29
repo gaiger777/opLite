@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import type { Node } from "@/api/types";
+import { SanLunFinder } from "@/storage/create/SanLunFinder";
 import { type FcPort, fcGaps, wwpnList } from "@/storage/fc";
 import NodeFcSection from "@/storage/NodeFcSection";
 import { PoolsPage } from "@/storage/PoolsPage";
@@ -155,7 +156,8 @@ it("accepts the lost paths of one node after naming them", async () => {
   server.use(
     http.post(apiUrl(`/san/volume-groups/${SAN.id}/accept-paths`), async ({ request }) => {
       sent.push(await request.json());
-      return HttpResponse.json({ nodes: [{ id: "n1", name: "node-a", paths: 1, error }] });
+      const paths = error ? [] : [{ port: "a2", target: T2 }];
+      return HttpResponse.json({ nodes: [{ id: "n1", name: "node-a", paths, error }] });
     }),
   );
   const user = userEvent.setup();
@@ -257,6 +259,25 @@ it("offers no growth while a node is too old, and says when there is nothing to 
   const dialog = await screen.findByRole("dialog", { name: "Grow san" });
   expect(await within(dialog).findByText(/^There is nothing to grow into/)).toBeInTheDocument();
   expect(within(dialog).getByText("node-a: slow")).toBeInTheDocument();
+});
+
+it("shows the host NQN next to the WWPNs when the array speaks NVMe", async () => {
+  const found = {
+    luns: [],
+    nodes: [
+      { id: "n1", name: "node-a", locking: true, initiator: "nqn.a", fc: [port("a1", [T1])] },
+      { id: "n2", name: "node-b", locking: true, fc: [port("b1", [T1])] },
+    ],
+  };
+  server.use(http.post(apiUrl("/san/scan"), () => HttpResponse.json(found)));
+  const user = userEvent.setup();
+  renderPage(<SanLunFinder vg="" request={() => ({})} onChoose={() => {}} />, { as: ADMIN });
+  await user.click(await screen.findByRole("button", { name: "Find LUNs" }));
+  const rows = within(await screen.findByRole("table", { name: "Nodes" })).getAllByRole("row");
+  expect(within(rows[1]).getByText("nqn.a")).toBeInTheDocument();
+  expect(within(rows[1]).getByText("a1")).toBeInTheDocument();
+  expect(within(rows[2]).getByText("b1")).toBeInTheDocument();
+  expect(within(rows[2]).queryByText("—")).toBeNull();
 });
 
 it("lists the FC ports of a node", async () => {

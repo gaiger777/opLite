@@ -224,7 +224,15 @@ fn write_ports(out: &mut dyn Write, nodes: &[Value]) -> anyhow::Result<()> {
 }
 
 fn write_accepted(out: &mut dyn Write, pool: &str, done: &Value) -> anyhow::Result<()> {
-    let row = |n: &Value| vec![cell(&n["name"]), cell(&n["paths"]), cell(&n["error"])];
+    let row = |n: &Value| {
+        let paths = list(&n["paths"]).iter();
+        let paths = paths.map(|p| format!("{}>{}", cell(&p["port"]), cell(&p["target"])));
+        let mut paths = paths.collect::<Vec<_>>().join(",");
+        if paths.is_empty() {
+            paths = "-".into();
+        }
+        vec![cell(&n["name"]), paths, cell(&n["error"])]
+    };
     let rows: Vec<_> = list(&done["nodes"]).iter().map(row).collect();
     if rows.is_empty() {
         writeln!(out, "no lost FC path to pool {pool}")?;
@@ -533,12 +541,13 @@ mod tests {
         };
         assert!(text(json!({ "nodes": [] })).contains("no lost FC path to pool san1"));
         let shown = text(json!({ "nodes": [
-            { "id": "a", "name": "n1", "paths": 2 },
-            { "id": "b", "name": "n2", "paths": 0, "error": "the node is offline" }
+            { "id": "a", "name": "n1", "paths": [
+                { "port": "50:01", "target": "50:06" }, { "port": "50:02", "target": "50:07" }] },
+            { "id": "b", "name": "n2", "paths": [], "error": "the node is offline" }
         ] }));
         let line = |k: &str| shown.lines().find(|l| l.starts_with(k)).unwrap();
         let n1: Vec<_> = line("n1").split_whitespace().collect();
-        assert_eq!(n1, ["n1", "2", "-"]);
+        assert_eq!(n1, ["n1", "50:01>50:06,50:02>50:07", "-"]);
         assert!(line("n2").ends_with("the node is offline"), "{shown}");
     }
 
