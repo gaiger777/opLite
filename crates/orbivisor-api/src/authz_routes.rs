@@ -609,6 +609,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/ha/readiness", Root(ClusterRead)),
     ("POST", "/ha/simulate", Root(ClusterRead)),
     ("GET", "/placement/recommendations", Root(ClusterRead)),
+    // 스토리지 균형(계획 192): 볼 수 없는 풀·볼륨은 핸들러가 뺀다.
+    ("GET", "/storage-balance", Root(ClusterRead)),
     // 추천의 VM에서 `vm.migrate`(핸들러가 본다)
     ("POST", "/placement/recommendations/{id}/apply", Handler),
     ("GET", "/placement-rules", Root(ClusterRead)),

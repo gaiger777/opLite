@@ -865,7 +865,7 @@ pub struct PoolPatch {
 }
 
 /// 지우기 방법의 세기: 낮추기에는 루트 `cluster.admin`이 든다.
-fn wipe_strength(mode: WipeMode) -> u8 {
+pub(crate) fn wipe_strength(mode: WipeMode) -> u8 {
     match mode {
         WipeMode::None => 0,
         WipeMode::Discard => 1,

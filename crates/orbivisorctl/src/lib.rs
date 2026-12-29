@@ -54,6 +54,7 @@ mod secrets;
 mod security;
 mod simulate;
 mod state_backup;
+mod storage_balance;
 mod template;
 mod two_factor;
 mod upgrade;

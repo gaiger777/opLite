@@ -405,29 +405,18 @@ pub async fn preview_move(
     Ok(Json(plan))
 }
 
-/// 볼륨을 다른 풀로 옮길 Task(`volume-move`)를 돌려준다(202, 계획 121). 켜진 VM이 쓰면 그 노드에서 멈추지 않고, 아니면
-/// 복사해서 옮긴다. 볼륨 id·이름은 그대로다. 막는 까닭은 미리보기의 `problems`와 같다(첫 것의 코드).
-#[utoipa::path(post, path = "/volumes/{key}/move", tag = "storage",
-    params(("key" = String, Path, description = "id or name")),
-    request_body = MoveRequest,
-    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
-pub async fn move_volume(
-    State(state): State<Arc<AppState>>,
-    principal: Principal,
-    audit: AuditNote,
-    Path(key): Path<String>,
-    Json(req): Json<MoveRequest>,
-) -> Result<(StatusCode, Json<Task>), ApiError> {
-    // 같은 VM을 켜는 요청과 엇갈리지 않게 확인과 Task 만들기를 VM 쓰기와 함께 잠근다.
-    let _lock = state.vm_lock.lock().await;
-    let volume = lookup::<VolumeSpec>(&state.cluster, &key)?;
-    require_target(&state, &principal, &req.pool)?;
-    state.authz.require_shared_users(&principal, &volume.name)?;
-    let (plan, mut problems) = plan_move(&state, &volume, &req.pool)?;
+/// 디스크 이동 Task를 만든다. 막는 까닭이 있으면 첫 것으로 거절한다. `vm_lock`을 쥔 채 부르고, 권한은 부르는 쪽이 본다(스토리지
+/// 균형의 `auto`도 부른다 — 계획 192).
+pub(crate) async fn begin_move(
+    state: &AppState,
+    volume: &Volume,
+    pool: &str,
+) -> Result<(Task, MoveMode), ApiError> {
+    let (plan, mut problems) = plan_move(state, volume, pool)?;
     if !problems.is_empty() {
         return Err(problems.remove(0));
     }
-    crate::volumes::check_not_deleting(&state, &volume)?;
+    crate::volumes::check_not_deleting(state, volume)?;
     let node = plan.node.expect("a plan without problems has a node");
     // 같은 볼륨의 끝나지 않은 옮기기
     let (_, tasks) = state.cluster.list::<TaskSpec>()?;
@@ -447,18 +436,40 @@ pub async fn move_volume(
     let task = create_task(
         &state.cluster,
         TaskOp::VolumeMove {
-            pool: req.pool.clone(),
+            pool: pool.to_string(),
         },
         volume.id,
         node,
     )
     .await?;
+    Ok((task, plan.mode))
+}
+
+/// 볼륨을 다른 풀로 옮길 Task(`volume-move`)를 돌려준다(202, 계획 121). 켜진 VM이 쓰면 그 노드에서 멈추지 않고, 아니면
+/// 복사해서 옮긴다. 볼륨 id·이름은 그대로다. 막는 까닭은 미리보기의 `problems`와 같다(첫 것의 코드).
+#[utoipa::path(post, path = "/volumes/{key}/move", tag = "storage",
+    params(("key" = String, Path, description = "id or name")),
+    request_body = MoveRequest,
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn move_volume(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+    Json(req): Json<MoveRequest>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    // 같은 VM을 켜는 요청과 엇갈리지 않게 확인과 Task 만들기를 VM 쓰기와 함께 잠근다.
+    let _lock = state.vm_lock.lock().await;
+    let volume = lookup::<VolumeSpec>(&state.cluster, &key)?;
+    require_target(&state, &principal, &req.pool)?;
+    state.authz.require_shared_users(&principal, &volume.name)?;
+    let (task, mode) = begin_move(&state, &volume, &req.pool).await?;
     audit.detail(format!(
         "volume {} moves from pool {} to {} ({})",
         volume.name,
         volume.spec.pool,
         req.pool,
-        match plan.mode {
+        match mode {
             MoveMode::Live => "live",
             MoveMode::Offline => "offline",
         }

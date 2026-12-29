@@ -26,6 +26,7 @@ use orbivisor_types::settings::{
     SETTINGS_NAME, Settings, SettingsSpec, SettingsStatus, ShutdownPolicy, TelemetrySettings,
     VOTER_LIMITS,
 };
+use orbivisor_types::storage_balance::StorageBalanceSettings;
 use orbivisor_types::subscription::SubscriptionState;
 use orbivisor_types::version::TELEMETRY_URL;
 use serde::{Deserialize, Serialize};
@@ -164,6 +165,11 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false)]
     pub memory_reclaim: Option<orbivisor_types::reclaim::MemoryReclaimSettings>,
+    /// 스토리지 균형(계획 192): 모드(`off`·`recommend`·`auto`), 사용률 문턱(50~95), 가득 차기 전에 볼 날 수(0~90), 서로
+    /// 대신하는 풀의 묶음(`groups`, 전체를 바꾼다). 준 칸만 바꾼다. 모든 노드가 `storage-balance`를 알아야 한다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub storage_balance: Option<StorageBalancePatch>,
     /// 잠금 모드(계획 104 §2) 전체: `mode`(`off`·`normal`·`strict`)와 SSH 예외 사용자(`exception_users`, 16개까지, `root`는
     /// 400). `strict`는 로컬 콘솔 로그인까지 막으므로 `confirm: "strict"`가 있어야 한다(없으면 400
     /// `confirmation_required`). `off`가 아니면 모든 노드가 `lockdown`을 알아야 한다(409 `feature_unavailable`).
@@ -802,6 +808,70 @@ impl PlacementPatch {
     }
 }
 
+/// 스토리지 균형에서 바꿀 값(계획 192)
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StorageBalancePatch {
+    /// `off`, `recommend`(추천만, 기본), `auto`(스스로 옮김)
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub mode: Option<PlacementMode>,
+    /// 풀 사용률이 이것(%) 이상이면 옮길 디스크를 찾는다.
+    #[serde(default)]
+    #[schema(nullable = false, default, minimum = 50, maximum = 95)]
+    pub threshold: Option<u8>,
+    /// 풀이 이 날 수 안에 가득 찰 것 같으면 옮길 디스크를 찾는다. 0이면 사용률만 본다.
+    #[serde(default)]
+    #[schema(nullable = false, default, minimum = 0, maximum = 90)]
+    pub days: Option<u8>,
+    /// 서로 대신하는 풀의 묶음 전체
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub groups: Option<Vec<orbivisor_types::storage_balance::StorageBalanceGroup>>,
+}
+
+impl StorageBalancePatch {
+    fn apply(&self, mut current: StorageBalanceSettings) -> StorageBalanceSettings {
+        if let Some(mode) = self.mode {
+            current.mode = mode;
+        }
+        if let Some(threshold) = self.threshold {
+            current.threshold = threshold;
+        }
+        if let Some(days) = self.days {
+            current.days = days;
+        }
+        if let Some(groups) = &self.groups {
+            current.groups.clone_from(groups);
+        }
+        current
+    }
+}
+
+/// 옛 노드는 설정 `storage_balance`를 풀지 못한다(검증보다 먼저). 새로 넣는 풀은 있어야 한다 — 묶은 뒤 지운 풀은 그대로 두어
+/// 다른 칸이나 묶음을 바꿀 수 있게 한다.
+fn check_storage_balance(cluster: &Cluster, patch: &StorageBalancePatch) -> Result<(), ApiError> {
+    crate::cluster::require_feature(cluster, orbivisor_types::node::STORAGE_BALANCE)?;
+    let before = current(cluster)?.spec.storage_balance();
+    patch
+        .apply(before.clone())
+        .check()
+        .map_err(ApiError::bad_request)?;
+    let known: Vec<&String> = before.groups.iter().flat_map(|g| &g.pools).collect();
+    for pool in patch.groups.iter().flatten().flat_map(|g| &g.pools) {
+        if !known.contains(&pool)
+            && cluster
+                .get_by_name::<orbivisor_types::storage::StoragePoolSpec>(pool)?
+                .is_none()
+        {
+            return Err(ApiError::bad_request(format!(
+                "storage_balance.groups: storage pool {pool:?} does not exist"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// HA 용량 예약 바꾸기: `"none"`이나 예약
 #[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
 #[serde(untagged)]
@@ -1051,6 +1121,7 @@ pub async fn patch_settings(
         && req.energy.is_none()
         && req.gpu_policy.is_none()
         && req.memory_reclaim.is_none()
+        && req.storage_balance.is_none()
         && req.lockdown.is_none()
         && req.host_trust.is_none()
         && req.images.is_none()
@@ -1062,7 +1133,7 @@ pub async fn patch_settings(
         && req.audit.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, memory_reclaim, lockdown, host_trust, images, migration, api_tokens, passwords, sessions, login_notice or audit",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, memory_reclaim, storage_balance, lockdown, host_trust, images, migration, api_tokens, passwords, sessions, login_notice or audit",
         ));
     }
     // 옛 노드는 설정 `images`를 풀지 못한다(계획 116, 검증보다 먼저).
@@ -1132,6 +1203,9 @@ pub async fn patch_settings(
     // 옛 노드는 설정 `memory_reclaim`을 풀지 못한다(계획 188).
     if req.memory_reclaim.is_some() {
         crate::cluster::require_feature(&state.cluster, orbivisor_types::node::MEMORY_RECLAIM)?;
+    }
+    if let Some(patch) = &req.storage_balance {
+        check_storage_balance(&state.cluster, patch)?;
     }
     // 옛 노드는 설정 `gpu_policy`를 풀지 못한다(계획 94 남은 것).
     if req.gpu_policy.is_some() {
@@ -1377,6 +1451,11 @@ pub async fn patch_settings(
         if let Some(r) = req.memory_reclaim {
             spec.memory_reclaim = r.enabled.then_some(r);
         }
+        // 모두 기본값이면 쓰지 않는다.
+        if let Some(patch) = &req.storage_balance {
+            let balance = patch.apply(spec.storage_balance());
+            spec.storage_balance = (balance != Default::default()).then_some(balance);
+        }
         if let Some(p) = req.gpu_policy {
             spec.gpu_policy = (p != orbivisor_types::gpu::GpuMovePolicy::Block).then_some(p);
         }
@@ -1620,6 +1699,25 @@ pub async fn patch_settings(
         audit.detail(format!(
             "settings memory-reclaim {}",
             if r.enabled { "on" } else { "off" }
+        ));
+    }
+    if req.storage_balance.is_some() {
+        let b = written.spec.storage_balance();
+        let groups: Vec<String> = b
+            .groups
+            .iter()
+            .map(|g| format!("{}({})", g.name, g.pools.join(",")))
+            .collect();
+        audit.detail(format!(
+            "settings storage-balance mode={} threshold={} days={} groups={}",
+            b.mode.as_str(),
+            b.threshold,
+            b.days,
+            if groups.is_empty() {
+                "-".into()
+            } else {
+                groups.join(" ")
+            }
         ));
     }
     if req.audit.is_some() {

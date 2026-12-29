@@ -181,6 +181,8 @@ mod snapshots;
 mod spaces;
 mod state;
 pub mod state_backup;
+mod storage_balance;
+mod storage_balancer;
 pub mod stored_secrets;
 pub mod stores;
 mod subscription;
@@ -283,6 +285,7 @@ pub use sdn_auto::{SdnAutoKeeper, SdnAutoKeeperConfig, SdnAutoTicker};
 pub use sdn_ops::install_new_cluster_sdn;
 pub use state::AppState;
 pub use state_backup::StateBackupFiles;
+pub use storage_balancer::{StorageBalancer, StorageBalancerConfig};
 pub use tasks::live_restore::request_cancel as request_live_restore_cancel;
 pub use tasks::restart::RestartMethod;
 pub use tasks::sdn::update_sdn as update_sdn_status;
@@ -780,6 +783,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(simulate_api::get_readiness))
         .routes(routes!(ha_sim::simulate_ha))
         .routes(routes!(placement_api::list_recommendations))
+        .routes(routes!(storage_balancer::get_storage_balance))
         .routes(routes!(placement_api::apply_recommendation))
         .routes(routes!(placement_preview::preview_placement_rule))
         .routes(routes!(

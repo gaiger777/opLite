@@ -40,6 +40,8 @@ pub async fn get_placement(
     let mut status = crate::score::status(&state).await?;
     // 요청자가 볼 수 없는 VM은 HA 대비의 못 켜는 VM·추천에서 빼고 수로만(리뷰 2)
     crate::simulate_api::hidden_vms(&state, &principal)?.placement(&mut status);
+    // 스토리지 균형은 볼 수 있는 것만 내는 제 끝점(`GET /storage-balance`)이 있다.
+    status.storage = None;
     Ok(Json(status))
 }
 

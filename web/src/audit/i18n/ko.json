@@ -430,6 +430,9 @@
       "placement": {
         "move": "최적 배치의 자동 이동 — VM {{key}}"
       },
+      "storage": {
+        "balance-move": "스토리지 균형의 자동 이동 — 볼륨 {{key}}"
+      },
       "cpu": {
         "baseline": "클러스터 CPU 기준 변경됨({{key}})"
       },

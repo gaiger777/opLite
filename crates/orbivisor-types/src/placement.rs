@@ -460,6 +460,11 @@ pub struct PlacementStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub dpm: Option<crate::dpm::DpmBoard>,
+    /// 스토리지 균형 조정기의 마지막 회차(계획 192). 노드 사이에만 싣고 `GET /placement`의 답에서는 뺀다(`GET
+    /// /storage-balance`가 볼 수 있는 것만 낸다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub storage: Option<Box<crate::storage_balance::StorageBalanceStatus>>,
     /// 요청자가 볼 수 없는(폴더 권한) VM이라 `recommendations`에서 이름·id 없이 뺀 수(계획 81 리뷰 2). API가 요청자마다
     /// 채운다(리더가 만든 상태에는 늘 0).
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -1041,6 +1046,7 @@ mod tests {
             recommendations: vec![],
             ha_readiness: None,
             dpm: None,
+            storage: None,
             hidden_recommendations: 0,
         };
         let json = serde_json::to_value(&status).unwrap();

@@ -79,6 +79,8 @@ import pageGuideEn from "@/guide/i18n/en.json";
 import pageGuideKo from "@/guide/i18n/ko.json";
 import poolKindsEn from "@/storage/kinds/i18n/en.json";
 import poolKindsKo from "@/storage/kinds/i18n/ko.json";
+import storageBalanceEn from "@/storage/balance/i18n/en.json";
+import storageBalanceKo from "@/storage/balance/i18n/ko.json";
 import netGuideKo from "@/networks/guide/i18n/ko.json";
 import alertCreateEn from "@/alerts/create/i18n/en.json";
 import alertCreateKo from "@/alerts/create/i18n/ko.json";
@@ -154,6 +156,7 @@ for (const [en, ko] of [
   [flowsEn, flowsKo],
   [composerEn, composerKo],
   [poolKindsEn, poolKindsKo],
+  [storageBalanceEn, storageBalanceKo],
   [pageGuideEn, pageGuideKo],
   [fleetEn, fleetKo],
   [energyEn, energyKo],

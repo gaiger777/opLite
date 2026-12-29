@@ -7739,6 +7739,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/storage-balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 스토리지 균형: 설정, 묶음마다 풀의 사용률과 가득 차기까지의 날 수, 리더의 마지막 회차가 추천한 디스크 이동. 추천은 디스크마다
+         *     `POST /volumes/{key}/move`로 적용한다. 이미 옮긴 디스크는 빼고, 옮기는 중이면 그 Task를 단다. 볼 수 없는 풀의 자리는 빼고,
+         *     볼 수 없는 볼륨이나 풀의 추천은 수(`hidden_moves`)로만 준다. 루트 `cluster.read`. 리더가 아닌 노드는 리더에 묻고, 묻지
+         *     못하면 503 `placement_unavailable`, 리더가 옛 버전이면 409 `cluster_upgrading`이다.
+         */
+        get: operations["get_storage_balance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/storage-pools": {
         parameters: {
             query?: never;
@@ -33988,6 +34010,11 @@ export interface components {
                  *     옛 노드도 설정을 계속 푼다.
                  */
                 shutdown_policy?: components["schemas"]["ShutdownPolicy"];
+                /**
+                 * @description 스토리지 균형(계획 192): 서로 대신하는 풀의 묶음과 언제 옮길지. 없으면 묶음 없음(아무 일도 하지 않음)이고 쓰지 않아 옛
+                 *     노드도 설정을 계속 푼다(API는 기능 `storage-balance`가 모두 있을 때만 받는다).
+                 */
+                storage_balance?: components["schemas"]["StorageBalanceSettings"];
                 /** @description 옵트인 텔레메트리. 기본값(꺼짐, 끝점 없음)이면 쓰지 않아 옛 노드도 설정을 계속 푼다. */
                 telemetry?: components["schemas"]["TelemetrySettings"];
                 /** @description 2단계 인증 정책(계획 62). 없으면 아무에게도 요구하지 않고 쓰지 않아 옛 노드도 설정을 계속 푼다. */
@@ -36212,6 +36239,11 @@ export interface components {
              *     `freeze`, 끄기면 `failover`), `freeze`, `failover`, `migrate`. `systemctl stop`에는 쓰지 않는다.
              */
             shutdown_policy?: components["schemas"]["ShutdownPolicy"];
+            /**
+             * @description 스토리지 균형(계획 192): 모드(`off`·`recommend`·`auto`), 사용률 문턱(50~95), 가득 차기 전에 볼 날 수(0~90), 서로
+             *     대신하는 풀의 묶음(`groups`, 전체를 바꾼다). 준 칸만 바꾼다. 모든 노드가 `storage-balance`를 알아야 한다.
+             */
+            storage_balance?: components["schemas"]["StorageBalancePatch"];
             telemetry?: components["schemas"]["TelemetryPatch"];
             /**
              * @description 2단계 인증 정책(계획 62) 전체: 전역 역할(`roles`)·영역(`realms`, 로컬 사용자는 `local`)에 요구하고, 패스키의
@@ -36369,6 +36401,11 @@ export interface components {
              *     옛 노드도 설정을 계속 푼다.
              */
             shutdown_policy?: components["schemas"]["ShutdownPolicy"];
+            /**
+             * @description 스토리지 균형(계획 192): 서로 대신하는 풀의 묶음과 언제 옮길지. 없으면 묶음 없음(아무 일도 하지 않음)이고 쓰지 않아 옛
+             *     노드도 설정을 계속 푼다(API는 기능 `storage-balance`가 모두 있을 때만 받는다).
+             */
+            storage_balance?: components["schemas"]["StorageBalanceSettings"];
             /** @description 옵트인 텔레메트리. 기본값(꺼짐, 끝점 없음)이면 쓰지 않아 옛 노드도 설정을 계속 푼다. */
             telemetry?: components["schemas"]["TelemetrySettings"];
             /** @description 2단계 인증 정책(계획 62). 없으면 아무에게도 요구하지 않고 쓰지 않아 옛 노드도 설정을 계속 푼다. */
@@ -37411,6 +37448,191 @@ export interface components {
             /** @description 켜진 VM의 하드웨어를 바꾼다(핫플러그 Task 또는 다음 재시작 때 적용) */
             restart?: boolean;
         };
+        /** @description 서로 대신할 수 있는 풀(성능과 안전이 같다고 관리자가 정한 것) */
+        StorageBalanceGroup: {
+            name: string;
+            /** @description 풀 이름(둘 이상). 풀 하나는 묶음 하나에만 든다. */
+            pools: string[];
+        };
+        /** @description 묶음 하나의 자리들 */
+        StorageBalanceGroupView: {
+            name: string;
+            /** @description 풀 이름·노드 순 */
+            places: components["schemas"]["StoragePlace"][];
+        };
+        /** @description 스토리지 균형에서 바꿀 값(계획 192) */
+        StorageBalancePatch: {
+            /**
+             * Format: int32
+             * @description 풀이 이 날 수 안에 가득 찰 것 같으면 옮길 디스크를 찾는다. 0이면 사용률만 본다.
+             */
+            days?: number;
+            /** @description 서로 대신하는 풀의 묶음 전체 */
+            groups?: components["schemas"]["StorageBalanceGroup"][];
+            /** @description `off`, `recommend`(추천만, 기본), `auto`(스스로 옮김) */
+            mode?: components["schemas"]["PlacementMode"];
+            /**
+             * Format: int32
+             * @description 풀 사용률이 이것(%) 이상이면 옮길 디스크를 찾는다.
+             */
+            threshold?: number;
+        };
+        /** @description 스스로 옮기지 않는 까닭 */
+        StorageBalancePause: {
+            code: components["schemas"]["StorageBalancePauseCode"];
+            /** @description 노드 이름 */
+            node: string;
+        };
+        /** @enum {string} */
+        StorageBalancePauseCode: "maintenance" | "shutting_down";
+        /** @description 스토리지 균형 설정. 묶음이 없으면 아무 일도 하지 않는다. */
+        StorageBalanceSettings: {
+            /**
+             * Format: int32
+             * @description 풀이 이 날 수 안에 가득 찰 것 같으면 옮길 디스크를 찾는다(0~90, 0이면 사용률만 본다).
+             * @default 14
+             */
+            days: number;
+            /** @description 서로 대신할 수 있는 풀의 묶음 */
+            groups?: components["schemas"]["StorageBalanceGroup"][];
+            /** @description `off`, `recommend`(추천만, 기본), `auto`(스스로 옮김) */
+            mode?: components["schemas"]["PlacementMode"];
+            /**
+             * Format: int32
+             * @description 풀 사용률이 이것(%) 이상이면 옮길 디스크를 찾는다(50~95).
+             * @default 80
+             */
+            threshold: number;
+        };
+        /**
+         * @description 스토리지 균형의 상태(`GET /storage-balance`): 리더의 마지막 회차. 리더가 만들고 다른 노드는 노드 사이 RPC(`ReadPlacement`)로
+         *     읽는다.
+         */
+        StorageBalanceStatus: {
+            /** @description 마지막 회차가 용량 예측을 읽었다. 거짓이면 사용률만 보았다. */
+            forecast?: boolean;
+            groups: components["schemas"]["StorageBalanceGroupView"][];
+            /**
+             * Format: int32
+             * @description 요청자가 볼 수 없는 볼륨이나 풀이라 `moves`에서 뺀 수. API가 요청자마다 채운다.
+             */
+            hidden_moves?: number;
+            /**
+             * Format: int64
+             * @description 마지막 회차(유닉스 초)
+             */
+            last_run?: number;
+            /** @description 추천한 이동 */
+            moves: components["schemas"]["StorageMove"][];
+            /**
+             * Format: int64
+             * @description 다음 회차(유닉스 초)
+             */
+            next_run?: number;
+            /** @description `auto`인데 스스로 옮기지 않는 까닭(추천은 그대로 낸다) */
+            paused?: components["schemas"]["StorageBalancePause"];
+            settings: components["schemas"]["StorageBalanceSettings"];
+        };
+        /**
+         * @description 디스크를 옮길 수 없는 까닭
+         * @enum {string}
+         */
+        StorageBlock: "snapshots" | "base" | "shared" | "iso" | "container" | "fault_tolerance" | "replication" | "busy" | "recent" | "other";
+        /** @description 옮길 수 없는 디스크의 수와 크기(이름은 싣지 않는다 — 볼 수 없는 볼륨일 수 있다) */
+        StorageBlocked: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int32 */
+            count: number;
+            reason: components["schemas"]["StorageBlock"];
+        };
+        /**
+         * @description 추천한 이동 하나: 붙지 않은 디스크 하나, 또는 한 VM이 원본 풀에 둔 디스크 모두(VM의 디스크를 여러 풀로 나누지 않게). 적용은
+         *     디스크마다 `POST /volumes/{volume}/move`(`pool` = `to_pool`)다.
+         */
+        StorageMove: {
+            /** @description 옮길 디스크. 이미 옮긴 것은 뺀다. */
+            disks: components["schemas"]["StorageMoveDisk"][];
+            /** Format: int32 */
+            from_after: number;
+            /**
+             * Format: int32
+             * @description 두 자리의 사용률(0.1 % 단위) — 이 이동 앞과 뒤(앞의 추천은 옮긴 것으로 센다)
+             */
+            from_before: number;
+            from_pool: string;
+            /** @description 켜진 VM의 디스크다(멈추지 않고 옮긴다). */
+            live: boolean;
+            /** @description 복사할 노드 */
+            node: string;
+            /** @description 옮기면 VM의 디스크가 더 많은 풀로 나뉜다. `auto`도 스스로 시작하지 않는다. */
+            splits_vm?: boolean;
+            /** Format: int32 */
+            to_after: number;
+            /** Format: int32 */
+            to_before: number;
+            to_pool: string;
+            vm_name?: string;
+        };
+        /** @description 옮길 디스크 */
+        StorageMoveDisk: {
+            /**
+             * Format: int64
+             * @description 복사할 크기
+             */
+            bytes: number;
+            name: string;
+            /**
+             * Format: uuid
+             * @description 이 볼륨을 옮기고 있는 Task
+             */
+            task?: string;
+            /** Format: uuid */
+            volume: string;
+        };
+        /** @description 풀의 자리 하나: 공유 풀은 하나, 로컬 풀은 노드마다 */
+        StoragePlace: {
+            /**
+             * Format: int64
+             * @description 추천을 모두 옮긴 뒤의 사용
+             */
+            after_bytes: number;
+            /** @description 옮길 수 없는 디스크를 까닭마다(넘치는 자리에만) */
+            blocked?: components["schemas"]["StorageBlocked"][];
+            /**
+             * Format: int32
+             * @description 지금 속도로 가득 차기까지의 날 수. 늘지 않거나 모르면 없다.
+             */
+            full_in_days?: number;
+            /**
+             * Format: int64
+             * @description 하루 증가(이웃한 날 차이의 중앙값). 자료가 14일보다 적으면 없다.
+             */
+            growth_per_day?: number;
+            /** @description 옮길 수 있는 디스크가 있는데 받을 자리가 없다. */
+            no_room?: boolean;
+            /** @description 로컬 풀의 노드 이름 */
+            node?: string;
+            /** Format: uuid */
+            pool: string;
+            pool_name: string;
+            /** @description 풀을 쓸 수 있는 온라인 노드가 없으면 거짓(크기는 0) */
+            ready: boolean;
+            /** @description 디스크를 옮겨야 하는 까닭. 없으면 넉넉하다. */
+            reason?: components["schemas"]["StoragePressure"];
+            /**
+             * Format: int64
+             * @description 추천을 모두 옮겨도 더 비워야 하는 크기
+             */
+            short_bytes?: number;
+            /** Format: int64 */
+            total_bytes: number;
+            /**
+             * Format: int64
+             * @description 사용(파일 시스템 전체, 진행 중인 이동은 이미 옮긴 것으로 센다)
+             */
+            used_bytes: number;
+        };
         StoragePoolSpec: {
             backend: components["schemas"]["PoolBackend"];
             /**
@@ -37448,6 +37670,11 @@ export interface components {
              */
             total_bytes: number | null;
         };
+        /**
+         * @description 디스크를 옮겨야 하는 까닭
+         * @enum {string}
+         */
+        StoragePressure: "high" | "filling";
         /**
          * @description 스토리지 합. `total_bytes`·`used_bytes`는 풀마다의 값의 합이라(옛 뜻 그대로) 한 디스크에 풀이 여럿이면 그만큼 겹쳐 센다 —
          *     디스크 단위의 합은 `disk_total_bytes`·`disk_used_bytes`다.
@@ -59014,6 +59241,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["List_Resource_SnapshotSpec_SnapshotStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_storage_balance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageBalanceStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

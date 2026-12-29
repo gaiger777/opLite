@@ -116,6 +116,7 @@ pub mod snapshot;
 pub mod state_backup;
 pub mod state_check;
 pub mod storage;
+pub mod storage_balance;
 pub mod store_recover;
 pub mod subscription;
 pub mod task;

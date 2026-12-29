@@ -44,6 +44,8 @@ pub(crate) struct Board {
     pub ha: Option<HaBoard>,
     /// 전원 관리자의 마지막 판단(리더일 때, 계획 93-6). 전원 관리자가 틱마다 쓰고 리더 자리를 잃으면 비운다.
     pub dpm: Option<orbivisor_types::dpm::DpmBoard>,
+    /// 스토리지 균형 조정기의 마지막 회차(계획 192). 리더 자리를 잃으면 비운다.
+    pub storage: orbivisor_types::storage_balance::StorageBalanceStatus,
     /// 배치가 자리 없음으로 마지막으로 거절한 때(유닉스 초, 계획 93-6 — 이 노드나 다른 노드가 `RecordPlacementShortfall`로 알림)
     pub shortfall_at: Option<u64>,
     /// 대기 노드인데 BMC가 켜졌다고 처음 답한 때(유닉스 초, 전원 관리자가 5분마다 읽음 — 경보 `node_wake_failed`)
@@ -115,7 +117,7 @@ pub fn placement_status(
     cluster: &Cluster,
     board: &PlacementBoard,
 ) -> Result<PlacementStatus, ClusterError> {
-    let settings = crate::settings::current(cluster)?.spec.placement();
+    let settings = crate::settings::current(cluster)?.spec;
     let inv = Inventory::load(cluster)?;
     let leases = cluster.leases();
     let now = Instant::now();
@@ -177,7 +179,7 @@ pub fn placement_status(
     ));
     Ok(PlacementStatus {
         leader: cluster.id().0,
-        settings,
+        settings: settings.placement(),
         last_run: board.last_run,
         next_run: board.next_run,
         imbalance: board.imbalance,
@@ -186,6 +188,10 @@ pub fn placement_status(
         recommendations: board.recommendations,
         ha_readiness,
         dpm: board.dpm,
+        storage: Some(crate::storage_balancer::board_status(
+            board.storage,
+            settings.storage_balance(),
+        )),
         hidden_recommendations: 0,
     })
 }

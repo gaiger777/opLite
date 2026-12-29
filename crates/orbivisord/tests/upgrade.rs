@@ -41,9 +41,9 @@ use orbivisor_types::node::{
     NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, OVN_PINS, PDU_FENCE, PDU_POWER,
     POOL_IMPORT_FILES, PORT_MIRROR, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROUTER_BGP,
     ROUTER_POLICIES, RULE_BUILDER, SAN_CONNECT, SDN_BUILTIN, SDN_FAILOVER, SEALED_SECRETS,
-    SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES,
-    UPGRADE_ROLLBACK, USAGE_ENERGY, USB_REDIRECT, VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_RECLAIM,
-    VOLUME_WIPE, WIRE_ENCRYPTION,
+    SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, STORAGE_BALANCE,
+    UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY, USB_REDIRECT, VM_BATCH, VM_FT, VM_SERIAL_LOG,
+    VOLUME_RECLAIM, VOLUME_WIPE, WIRE_ENCRYPTION,
 };
 use serde_json::Value;
 
@@ -68,6 +68,8 @@ const MIXED_CHECKED: &[&str] = &[
     FC_SAN,
     // 계획 190: 스냅샷 공간 회수가 섞인 버전에서 409
     VOLUME_RECLAIM,
+    // 계획 192: 설정 `storage_balance`가 섞인 버전에서 409
+    STORAGE_BALANCE,
     // 계획 182~185·187·188: 켜기·만들기와 그 경보 조건이 섞인 버전에서 409. 라우터의 BGP 켜기와 설정 `memory_reclaim`은 보지
     // 않는다(BGP는 경보 조건, 메모리 회수는 VM의 보장과 경보 조건만).
     WIRE_ENCRYPTION,
@@ -910,6 +912,7 @@ async fn rolling_upgrade() {
     let san_connect_is_new = new.contains(&SAN_CONNECT);
     let fc_san_is_new = new.contains(&FC_SAN);
     let volume_reclaim_is_new = new.contains(&VOLUME_RECLAIM);
+    let storage_balance_is_new = new.contains(&STORAGE_BALANCE);
     let wire_encryption_is_new = new.contains(&WIRE_ENCRYPTION);
     let port_mirror_is_new = new.contains(&PORT_MIRROR);
     let router_bgp_is_new = new.contains(&ROUTER_BGP);
@@ -1230,6 +1233,17 @@ async fn rolling_upgrade() {
             let (status, body) = reclaim_volume(&nodes[i], &token).await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && storage_balance_is_new {
+            // 섞인 버전: 옛 노드는 설정의 `storage_balance`를 풀지 못하므로 새 노드가 409 `cluster_upgrading`으로 거절한다(계획 192).
+            let err = nodes[i]
+                .ctl(&["storage-balance", "set", "--mode", "auto"])
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
         }
         if i + 1 < nodes.len() && deploy_gpus_is_new {
             // 섞인 판: 옛 노드는 복제 Task 덮어쓰기의 `gpus`를 풀지 못하므로 새 노드가 GPU를 고친 배포를 409

@@ -430,6 +430,9 @@
       "placement": {
         "move": "Automatic move by optimal placement — VM {{key}}"
       },
+      "storage": {
+        "balance-move": "Automatic move by storage balancing — volume {{key}}"
+      },
       "cpu": {
         "baseline": "Cluster CPU baseline changed ({{key}})"
       },

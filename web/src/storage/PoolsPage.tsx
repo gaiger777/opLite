@@ -1,4 +1,4 @@
-import { Lock, Plus } from "lucide-react";
+import { Lock, Plus, SlidersHorizontal } from "lucide-react";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
@@ -47,6 +47,11 @@ import {
 /** 풀 만들기 작성기(늦게 받는 조각 — 문구와 함께) */
 const PoolCreate = lazy(() => import("@/storage/create/load").then((m) => m.loadPoolCreate()));
 
+/** 스토리지 균형 보기(계획 192 — 늦게 받는 조각, 문구와 함께) */
+const BalanceView = lazy(() =>
+  import("@/storage/balance/strings").then((m) => m.loadBalanceView()),
+);
+
 /** 상태 열의 정렬 값(클수록 심각) */
 const HEALTH_RANK: Record<PoolHealth, number> = {
   ready: 0,
@@ -73,14 +78,20 @@ export function PoolsPage() {
   const [creating, setCreating] = useState<{ from?: string; preset?: string } | null>(null);
   const [deleting, setDeleting] = useState<StoragePool | null>(null);
   const drawer = useDrawerParam(POOL_PARAM);
-  // 풀 목록 · 종류 안내(계획 116 — 화면의 보기, 머리 아래 분할 단추)
+  // 스토리지 균형의 설정 서랍
+  const [balancing, setBalancing] = useState(false);
+  // 풀 목록 · 균형 · 종류 안내(계획 116 — 화면의 보기, 머리 아래 분할 단추)
   const [params] = useSearchParams();
   const kindStrings = usePoolKindStrings();
-  const view = params.get("tab") === "guide" && kindStrings ? "guide" : "list";
+  // 균형의 상태는 루트 `cluster.read`로 읽는다.
+  const balance = perms.has("cluster.read");
+  const tab = params.get("tab");
+  const view = kindStrings && (tab === "guide" || (tab === "balance" && balance)) ? tab : "list";
   usePageViews(
     kindStrings
       ? [
           { id: "list", label: t("poolKinds.views.list") },
+          ...(balance ? [{ id: "balance", label: t("poolKinds.views.balance") }] : []),
           { id: "guide", label: t("poolKinds.views.guide") },
         ]
       : [],
@@ -334,6 +345,15 @@ export function PoolsPage() {
         intro={t("help.pools.intro")}
         actions={
           <>
+            {view === "balance" && perms.can("write", "settings") && (
+              <Button
+                variant="outline"
+                onClick={(e) => opener.from(e.currentTarget, () => setBalancing(true))}
+              >
+                <SlidersHorizontal />
+                {t("placement.settingsButton")}
+              </Button>
+            )}
             {create && (
               <Button onClick={() => setCreating({})}>
                 <Plus />
@@ -345,6 +365,14 @@ export function PoolsPage() {
       />
       {view === "guide" ? (
         <KindGuide canCreate={create} />
+      ) : view === "balance" ? (
+        <Suspense fallback={null}>
+          <BalanceView
+            editing={balancing}
+            returnFocus={opener.ref}
+            onClose={() => setBalancing(false)}
+          />
+        </Suspense>
       ) : (
         <DataTable
           id="pools"

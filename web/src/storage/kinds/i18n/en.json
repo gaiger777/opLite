@@ -80,6 +80,6 @@
         "needs": "A LUN on an iSCSI SAN"
       }
     },
-    "views": { "list": "Pools", "guide": "Types guide" }
+    "views": { "list": "Pools", "guide": "Types guide", "balance": "Balance" }
   }
 }

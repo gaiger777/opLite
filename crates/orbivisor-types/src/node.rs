@@ -1121,6 +1121,7 @@ pub const FEATURES: &[&str] = &[
     MEMORY_RECLAIM,
     FC_SAN,
     VOLUME_RECLAIM,
+    STORAGE_BALANCE,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1537,6 +1538,9 @@ pub const FC_SAN: &str = "fc-san";
 /// 스냅샷 공간 회수(계획 190): Task `volume-reclaim`. 옛 노드는 새 Task를 풀지 못하고 도는 동안 VM을 켤 수 있으므로 모든 노드가
 /// 알릴 때만 만든다(409 `cluster_upgrading`).
 pub const VOLUME_RECLAIM: &str = "volume-reclaim";
+/// 스토리지 균형(계획 192): 설정 `storage_balance`, 최적 배치 상태의 `storage`. 옛 노드는 새 칸이 든 설정을 풀지 못하므로 모든
+/// 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const STORAGE_BALANCE: &str = "storage-balance";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2636,6 +2640,7 @@ mod tests {
                 "memory-reclaim",
                 "fc-san",
                 "volume-reclaim",
+                "storage-balance",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

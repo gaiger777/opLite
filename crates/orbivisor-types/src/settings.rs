@@ -192,6 +192,11 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub memory_reclaim: Option<crate::reclaim::MemoryReclaimSettings>,
+    /// 스토리지 균형(계획 192): 서로 대신하는 풀의 묶음과 언제 옮길지. 없으면 묶음 없음(아무 일도 하지 않음)이고 쓰지 않아 옛
+    /// 노드도 설정을 계속 푼다(API는 기능 `storage-balance`가 모두 있을 때만 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub storage_balance: Option<crate::storage_balance::StorageBalanceSettings>,
 }
 
 /// 감사 기록 설정(계획 151)
@@ -880,6 +885,14 @@ impl SettingsSpec {
         self.placement.filter(|p| p.valid()).unwrap_or_default()
     }
 
+    /// 스토리지 균형 설정(계획 192). 없거나 맞지 않으면 기본값(묶음 없음)이다.
+    pub fn storage_balance(&self) -> crate::storage_balance::StorageBalanceSettings {
+        self.storage_balance
+            .clone()
+            .filter(|s| s.check().is_ok())
+            .unwrap_or_default()
+    }
+
     /// 설정 이력 보존 한도. 없거나 범위 밖이면 기본값이다(상태 머신도 같은 규칙으로 읽는다).
     pub fn history(&self) -> HistorySettings {
         self.history.filter(|h| h.valid()).unwrap_or_default()
@@ -1114,6 +1127,7 @@ mod tests {
             audit: None,
             wire_encryption: None,
             memory_reclaim: None,
+            storage_balance: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),

@@ -19,7 +19,7 @@ it("recommends a storage type from three questions and compares the types", asyn
     within(views)
       .getAllByRole("link")
       .map((l) => l.textContent),
-  ).toEqual(["Pools", "Types guide"]);
+  ).toEqual(["Pools", "Balance", "Types guide"]);
   // 기본 답(노드 2대 · 공유 장치 없음 · HA) → 공유 장치가 있어야 한다
   expect(await screen.findByText(/HA with 2 nodes needs shared storage hardware/)).toBeVisible();
   await user.click(screen.getByRole("radio", { name: "3 or more" }));

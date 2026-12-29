@@ -18,9 +18,9 @@ use orbivisor_api::{
     Balancer, CephAgent, CephPeerSource, ClusterJanitor, FenceStatusSource, HaManager,
     HaManagerConfig, IncomingConfig, IncomingMigrations, IncomingReplicas, OvnSync, OvnSyncConfig,
     OvnTransport, PlacementBoard, PlacementStatusSource, PowerFence, RemotePoller, ReplicaConfig,
-    ReplicationScheduler, RuntimeProbe, SnapshotScheduler, TaskRunner, TaskRunnerConfig,
-    TelemetryReporter, UefiVarsFetcher, UpdateAgent, Updates, VipAgent, VipManager,
-    VipManagerConfig, VmwareScheduler,
+    ReplicationScheduler, RuntimeProbe, SnapshotScheduler, StorageBalancer, StorageBalancerConfig,
+    TaskRunner, TaskRunnerConfig, TelemetryReporter, UefiVarsFetcher, UpdateAgent, Updates,
+    VipAgent, VipManager, VipManagerConfig, VmwareScheduler,
 };
 use orbivisor_cluster::types::{LeaderRequest, NodeId, OrbNode};
 use orbivisor_cluster::{
@@ -302,6 +302,7 @@ struct Services {
     janitor: ClusterJanitor,
     /// 리더가 노드 부하의 불균형을 재고 옮기기를 추천하거나 한다.
     balancer: Balancer,
+    storage_balancer: StorageBalancer,
     /// 리더가 백업 작업을 실행한다.
     backups: BackupJobScheduler,
     /// 리더가 주기가 지난 로컬 디스크 복제를 요청한다.
@@ -432,6 +433,7 @@ impl Services {
         self.schedule.shutdown().await;
         self.janitor.shutdown().await;
         self.balancer.shutdown().await;
+        self.storage_balancer.shutdown().await;
         self.backups.shutdown().await;
         self.replication.shutdown().await;
         self.vmware.shutdown().await;
@@ -2031,6 +2033,9 @@ impl Member {
                     AlertEngine::spawn(state.clone(), config.alert_engine_config()),
                 )
             });
+        let storage_balancer = on(&rt.work, || {
+            StorageBalancer::spawn(state.clone(), StorageBalancerConfig::default())
+        });
         let vmware = on(&rt.work, || {
             VmwareScheduler::spawn(state.clone(), config.vmware_scheduler_config())
         });
@@ -2111,6 +2116,7 @@ impl Member {
                 schedule,
                 janitor,
                 balancer,
+                storage_balancer,
                 backups,
                 replication,
                 vmware,

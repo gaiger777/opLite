@@ -48,6 +48,7 @@ const PATCHABLE: &[&str] = &[
     "overcommit",
     "gpu_policy",
     "memory_reclaim",
+    "storage_balance",
     "host_trust",
 ];
 
@@ -73,6 +74,10 @@ fn patch_body(spec: &SettingsSpec, fields: &[String]) -> Value {
             "gpu_policy" => json!(spec.gpu_policy.unwrap_or_default()),
             "memory_reclaim" => {
                 json!({ "enabled": spec.memory_reclaim.is_some_and(|r| r.enabled) })
+            }
+            "storage_balance" => {
+                let b = spec.storage_balance();
+                json!({ "mode": b.mode, "threshold": b.threshold, "days": b.days, "groups": b.groups })
             }
             // 호스트 신뢰(계획 105): 모드·PCR 전체. `force`는 싣지 않는다 — enforce로 바꿀 때 신뢰되지 않은 노드에 VM이
             // 돌면 400 `untrusted_nodes`(먼저 승인하거나 `settings host-trust --force`).

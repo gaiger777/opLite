@@ -206,6 +206,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: PlacementCmd,
     },
+    /// 스토리지 균형(계획 192): 풀이 가득 차기 전에 디스크를 같은 그룹의 다른 풀로 이동(추천 또는 자동)
+    StorageBalance {
+        #[command(subcommand)]
+        cmd: crate::storage_balance::StorageBalanceCmd,
+    },
     /// HA의 N+1 판정(계획 81): 노드마다 장애가 발생했을 때 시작할 수 없는 HA VM·용량을 초과하는 노드
     Ha {
         #[command(subcommand)]
@@ -9769,6 +9774,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::Realm { cmd } => realm(&client, cmd, json_out, out).await?,
         Cmd::Settings { cmd } => settings(&client, cmd, json_out, out).await?,
         Cmd::Placement { cmd } => placement(&client, cmd, json_out, out).await?,
+        Cmd::StorageBalance { cmd } => {
+            crate::storage_balance::storage_balance(&client, cmd, json_out, out).await?
+        }
         Cmd::Ha { cmd } => crate::simulate::ha(&client, cmd, json_out, out).await?,
         Cmd::Dpm { cmd } => crate::dpm::dpm(&client, cmd, json_out, out).await?,
         Cmd::Gpu { cmd } => Box::pin(crate::gpu::gpu(&client, cmd, json_out, out)).await?,

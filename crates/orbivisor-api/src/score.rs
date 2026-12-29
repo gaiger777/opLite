@@ -829,6 +829,7 @@ mod tests {
             recommendations: vec![],
             ha_readiness: None,
             dpm: None,
+            storage: None,
             hidden_recommendations: 0,
         };
         let loads = Loads::from_status(&status);
