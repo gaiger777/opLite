@@ -97,8 +97,8 @@
     },
     "link": {
       "label": "LUN 연결 방법",
-      "none": "노드에 이미 표시됨",
-      "noneHint": "파이버 채널처럼 노드가 이미 LUN을 인식합니다.",
+      "none": "파이버 채널(FC) 또는 이미 표시된 LUN",
+      "noneHint": "노드가 별도 접속 없이 LUN을 인식합니다. LUN을 검색하면 스위치와 배열에 등록할 WWPN도 표시됩니다.",
       "iscsi": "iSCSI",
       "iscsiHint": "모든 노드가 iSCSI 타깃에 로그인합니다.",
       "nvme": "NVMe/TCP",
@@ -171,6 +171,40 @@
       "prepareNamed": "{{node}}의 잠금 준비",
       "prepareTitle": "{{node}}의 잠금을 준비할까요?",
       "prepareDescription": "공유 볼륨 그룹에 필요한 잠금 데몬(lvmlockd·sanlock)을 시작합니다. VM은 계속 실행되고, 이 노드의 Orbivisor 서비스만 약 1분간 재시작합니다. 이 노드에 접속 중이면 화면 연결이 잠시 끊깁니다."
+    },
+    "fc": {
+      "title": "FC 포트",
+      "hint": "스위치 조닝과 배열의 호스트에 등록할 이름(WWPN)입니다.",
+      "port": "포트(WWPN)",
+      "status": "상태",
+      "speed": "속도",
+      "targets": "배열 포트",
+      "online": "{{count}}/{{total}}개 연결됨",
+      "onlineCut": "{{count}}/{{total}}개 이상 연결됨",
+      "state": {
+        "online": "연결됨",
+        "linkdown": "링크 끊김",
+        "offline": "비활성",
+        "other": "알 수 없음"
+      },
+      "copy": "{{node}}의 WWPN {{wwpn}} 복사",
+      "copyAll": "모든 노드의 WWPN 복사",
+      "noTargets": "배열 포트를 인식하지 못합니다. 스위치 조닝을 확인하세요.",
+      "zoning": "다른 노드가 인식하는 배열 포트 {{targets}}을(를) 인식하지 못합니다. 스위치 조닝과 포트 연결을 확인하세요.",
+      "masking": "{{nodes}}은(는) 배열 포트를 모두 인식하므로 배열의 호스트 매핑을 확인하세요.",
+      "paths": "FC 경로 {{count}}/{{total}}개"
+    },
+    "grow": {
+      "title": "용량",
+      "description": "배열에서 LUN을 확장했거나 새 LUN을 매핑했으면 풀 용량을 확장합니다. VM은 계속 실행됩니다.",
+      "button": "확장",
+      "named": "{{name}}의 용량 확장",
+      "dialogTitle": "{{name}}의 용량 확장",
+      "dialogDescription": "확장한 용량은 줄일 수 없고, 추가한 LUN은 제거할 수 없습니다. 비어 있는 LUN만 추가할 수 있습니다.",
+      "grown": "배열에서 확장한 용량 사용",
+      "add": "LUN {{lun}} 추가",
+      "growable": "{{size}} 확장 가능",
+      "none": "확장할 용량이 없습니다. 배열에서 LUN을 확장하거나 비어 있는 새 LUN을 매핑한 후 다시 검색하세요."
     }
   }
 }

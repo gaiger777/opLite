@@ -771,7 +771,7 @@ orbivisorctl san prepare node-a node-b node-c
 orbivisorctl san scan --nvme-portal 10.0.0.5 --nvme-portal 10.0.1.5 --nvme-nqn nqn.2014-08.org.example:s1 \
   --nvme-key-file /root/host.key --nvme-mutual-key-file /root/array.key
 orbivisorctl san scan --iscsi-portal 10.0.0.9 --iscsi-target iqn.2003-01.org.example:storage   # iSCSI
-orbivisorctl san scan                                                                          # 이미 보이는 LUN(FC 등)
+orbivisorctl san scan                                                                          # 이미 보이는 LUN(FC — 아래 "FC SAN")
 # 3. 비어 있는 LUN에 공유 볼륨 그룹을 만든다(이미 공유 볼륨 그룹이 있으면 건너뛴다).
 orbivisorctl san create-vg san --lun uuid.1b4e28ba-2fa1-11d2-883f-0016d3cca427 --node node-a
 # 4. 풀을 만든다. 다른 노드는 그 LUN을 LVM에 스스로 등록한다.
@@ -800,6 +800,54 @@ orbivisorctl pool create san --lvm-shared san --nvme-portal 10.0.0.5 --nvme-port
 - **확인한 범위.** NVMe/TCP는 Linux 커널 타깃(`nvmet-tcp`, 포털 둘, 양방향 인증)으로 확인했다. **실제 배열로는 확인하지 않았고**,
   iSCSI의 multipathd 자동 설정도 실기로 확인하지 않았다.
 - **경보.** 경로가 일부 끊긴 노드가 있으면 기본 규칙 `default-pool-path-down`이 울린다(iSCSI의 빠진 세션도). 모두 끊기면 풀이 준비 안 됨이다.
+
+### FC SAN(계획 189, 기능 `fc-san`)
+
+FC LUN은 접속 정보 없이 쓴다: 스위치의 조닝과 배열의 호스트 매핑을 하면 노드가 LUN을 스스로 본다. 나머지는 위의 순서와 같다.
+
+```bash
+orbivisorctl san ports                               # 모든 노드의 FC 포트: WWPN, 상태, 속도, 보이는 배열 포트 수(--node, --json)
+orbivisorctl san scan                                # 새 LUN까지 다시 훑는다
+orbivisorctl san create-vg fcvg --lun naa.600a0980… --node node-a
+orbivisorctl pool create fc --lvm-shared fcvg
+```
+
+- **WWPN.** 웹은 풀 만들기에서 **파이버 채널(FC) 또는 이미 표시된 LUN**을 고르고 LUN을 검색하면 노드마다 보인다(하나씩, 또는 모든 노드를 노드
+  이름과 함께 복사). 노드 상세의 하드웨어 탭에는 포트마다 링크 상태·속도·보이는 배열 포트 수가 있다.
+- **빠진 곳 짚기.** 검색 결과에서 노드끼리 견준다. 다른 노드에는 보이는 배열 포트가 보이지 않으면 조닝을, 배열 포트는 다 보이는데 LUN만 없으면
+  배열의 호스트 매핑을 확인하라고 알린다. 노드마다 다른 배열 포트를 쓰도록 일부러 나눈 조닝이면 이 글을 넘겨도 된다.
+- **다시 훑기.** 배열에서 나중에 매핑한 LUN과 키운 크기를 셸이나 재부팅 없이 찾는다. 링크를 다시 맺게 하는 LIP은 보내지 않는다(도는 VM의
+  입출력을 끊는다).
+- **다중 경로.** 이 풀의 LUN이 경로가 둘 이상인데 묶여 있지 않으면 볼륨 그룹을 만들거나 풀을 준비할 때 multipathd를 켜고 묶는다. 관리자가 끈
+  multipathd는 켜지 않고 까닭을 알린다. 묶지 못해도 경로 하나로는 쓸 수 있으므로 풀은 준비됨으로 두지만, 쓰지 못하는 경로를 끊긴 것으로 세고
+  까닭을 풀 상태에 적는다: 쓰는 경로가 끊기면 풀이 멈춘다. 패키지는 `device-mapper-multipath`(Debian·Ubuntu `multipath-tools`)다.
+- **NVMe/FC.** 커널과 `nvme-cli`의 udev 규칙이 붙인다. 노드마다 `nvme-cli`가 있어야 한다. 커널이 sysfs에 누구나 읽게 두는 인증 키는 root만
+  읽게 바꾼다.
+- **경로와 경보.** 풀 서랍에 노드마다 산 경로 수와 끊긴 경로(노드의 WWPN → 배열의 WWPN)가 보이고, 일부가 끊기면 `default-pool-path-down`이
+  울린다. 커널이 오래 끊긴 경로를 지워도 앞에 본 경로를 기억해 끊긴 것으로 센다. 케이블을 옮기거나 컨트롤러를 바꿔 새 경로가 그 자리를
+  채우면 잊는다. 경로 수를 일부러 줄였으면 끊긴 것으로 남으니 규칙을 무음으로 둔다.
+- **포트 경보.** 링크가 있던 포트가 1분 넘게 끊기면 `default-node-fc-port-down`이 울린다. 케이블을 꽂은 적 없는 포트는 울리지 않는다. 일부러
+  뽑은 포트는 규칙을 무음으로 둔다.
+- **보안.** FC에는 접속 인증이 없어 조닝과 LUN 마스킹이 전부다. 배열에는 이 클러스터 노드의 WWPN만 허용한다. 훑어보기에 다른 클러스터의
+  볼륨 그룹이 보이면 마스킹이 새는 것이다. 자료는 평문으로 흐르므로 필요하면 볼륨 암호화를 켠다.
+- **확인한 범위.** 실제 FC HBA·스위치·배열로는 확인하지 않았다. 포트와 경로 읽기는 가짜 sysfs로 시험했다.
+- **하지 않는 것.** NPIV(VM마다 가상 WWPN), FCoE, 스위치와 배열의 설정.
+
+### 공유 LVM 풀의 용량 늘리기(계획 189, 기능 `fc-san`)
+
+iSCSI·NVMe/TCP·FC 모두 된다. VM은 계속 돈다. 루트 `cluster.admin`이고, 웹은 풀 서랍 설정 탭의 **용량**이다.
+
+```bash
+orbivisorctl san grow san                            # 배열에서 LUN을 키운 뒤
+orbivisorctl san add-lun san --lun naa.600a0980…     # 비어 있는 새 LUN을 더할 때
+```
+
+- **LUN을 키웠을 때.** 온라인 노드가 LUN의 크기를 다시 읽고, 그 LUN을 보는 노드가 모두 새 크기를 본 뒤에만 볼륨 그룹을 늘린다. 옛 크기로 보는
+  노드가 하나라도 있으면 늘리지 않고 그 노드를 알린다(그 노드가 새 자리의 볼륨을 켜면 입출력 오류가 난다).
+- **LUN을 더할 때.** 풀을 쓰는 온라인 노드 모두에 같은 크기로 보이는 빈 LUN만 된다. 더하기 바로 앞에 다시 읽고, 비어 있지 않으면 언제나
+  거절한다. 그때 꺼져 있던 노드는 돌아와 풀을 확인할 때 새 LUN을 스스로 등록한다.
+- 줄이기와 LUN 빼기는 하지 않는다. LUN을 더하면 풀이 그 LUN 모두에 기대므로, 같은 배열의 LUN을 더하는 것을 권한다.
+- 이미 바꾸는 중이면 **409** `san_busy`, 준비된 노드가 없으면 **409** `pool_not_ready`다.
 
 ### 손으로 준비하기
 

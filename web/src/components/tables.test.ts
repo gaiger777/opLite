@@ -13,6 +13,7 @@ const ALLOWED: Record<string, number> = {
   "/src/vms/detail/HardwareTab.tsx": 3, // VM 하드웨어: 디스크·NIC·CD
   "/src/usb/VmUsbSection.tsx": 1, // VM 하드웨어: USB 장치(계획 187)
   "/src/usb/NodeUsbSection.tsx": 1, // 노드 하드웨어: USB 장치(계획 187)
+  "/src/storage/NodeFcSection.tsx": 1, // 노드 하드웨어: FC 포트(계획 189)
   "/src/vms/VmSnapshots.tsx": 1, // VM 스냅샷 탭
   "/src/vms/VmGuest.tsx": 3, // VM 게스트 탭: NIC·파일 시스템·게스트 안 상위 프로세스(계획 96)
   "/src/vms/AgentCapabilities.tsx": 1, // 에이전트 종류별 기능 비교(고정 표, 목록 아님)

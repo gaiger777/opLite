@@ -129,6 +129,14 @@ const NodeUsbSection = lazy(async () => {
   ]);
   return section;
 });
+// FC 포트(계획 189)의 문구는 SAN 묶음에 있다.
+const NodeFcSection = lazy(async () => {
+  const [section] = await Promise.all([
+    import("@/storage/NodeFcSection"),
+    import("@/storage/sanStrings").then((x) => x.loadSanStrings()),
+  ]);
+  return section;
+});
 const HardwareTab = lazy(async () => {
   const [m] = await Promise.all([
     import("@/hardware/HardwareTab"),
@@ -192,6 +200,7 @@ function NodeTabs({ node }: { node: Node }) {
       <TabsContent value="hardware" className="flex flex-col gap-6">
         <Suspense fallback={<ListPending error={null} />}>
           <HardwareTab node={node} />
+          {(node.status.san?.fc ?? []).length > 0 && <NodeFcSection node={node} />}
           <NodeUsbSection node={node} />
         </Suspense>
       </TabsContent>

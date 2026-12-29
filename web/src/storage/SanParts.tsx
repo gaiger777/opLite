@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FC_SAN } from "@/storage/fc";
 import { poolNodes, type PoolState } from "@/storage/pools";
 import {
   type ChapInput,
@@ -33,6 +34,7 @@ import {
   nvmePortalError,
   SAN_CONNECT,
 } from "@/storage/san";
+import { SanGrowDialog } from "@/storage/SanGrowDialog";
 import { volumeNameError } from "@/storage/volumes";
 import { trackTask } from "@/tasks/tasks";
 
@@ -248,7 +250,9 @@ export function SanNodeFacts({
   const iscsi = state?.iscsi;
   const nvme = state?.nvme;
   const vg = state?.shared_vg;
-  if (!iscsi && !nvme && !vg) {
+  const fc = state?.fc ?? [];
+  const broken = fc.filter((p) => p.state !== "live");
+  if (!iscsi && !nvme && !vg && fc.length === 0) {
     return null;
   }
   return (
@@ -292,6 +296,20 @@ export function SanNodeFacts({
               className={p.state === "live" ? undefined : "text-warning-fg"}
             >
               {p.portal} {t(`san.node.path.${p.state}`)}
+            </span>
+          ))}
+        </div>
+      )}
+      {fc.length > 0 && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span>{t("san.fc.paths", { count: fc.length - broken.length, total: fc.length })}</span>
+          {broken.map((p) => (
+            <span
+              key={`${p.port} ${p.target}`}
+              data-san-path={p.state}
+              className="break-all text-warning-fg"
+            >
+              {p.port} → {p.target} {t(`san.node.path.${p.state}`)}
             </span>
           ))}
         </div>
@@ -364,6 +382,37 @@ function Row({
   );
 }
 
+/** 공유 LVM 풀의 용량 줄(계획 189): 배열에서 키운 LUN만큼 늘리거나 LUN을 더한다. 할 수 없으면 줄이 없다. */
+function CapacityRow({ pool }: { pool: StoragePool }) {
+  const { t } = useTranslation();
+  const nodes = useList("node");
+  const admin = usePermissions().has("cluster.admin");
+  const [growing, setGrowing] = useState(false);
+  if (!admin || !clusterHas(nodes.data, FC_SAN)) {
+    return null;
+  }
+  return (
+    <>
+      <Row
+        id="pool-san-capacity"
+        title={t("san.grow.title")}
+        description={t("san.grow.description")}
+        value={
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={t("san.grow.named", { name: pool.name })}
+            onClick={() => setGrowing(true)}
+          >
+            {t("san.grow.button")}
+          </Button>
+        }
+      />
+      {growing && <SanGrowDialog pool={pool} onClose={() => setGrowing(false)} />}
+    </>
+  );
+}
+
 /**
  * iSCSI 공유 LVM 풀의 설정 줄: CHAP(켜짐·사용자·상호 / 꺼짐, 바꾸기·끄기)과 추가 포털(목록, 고치기). 바꾸기는 루트 `cluster.admin`이고
  * 모든 노드가 `iscsi-chap`을 알 때만(옛 서버면 보이기만). 비밀은 보기에 없으므로 바꿀 때 다시 받는다.
@@ -373,10 +422,15 @@ export function SanSettings({ pool }: { pool: StoragePool }) {
   if (backend.kind !== "lvm-shared") {
     return null;
   }
-  return backend.nvme ? (
-    <NvmeSettings pool={pool} nvme={backend.nvme} />
-  ) : (
-    <IscsiSettings pool={pool} />
+  return (
+    <>
+      <CapacityRow pool={pool} />
+      {backend.nvme ? (
+        <NvmeSettings pool={pool} nvme={backend.nvme} />
+      ) : (
+        <IscsiSettings pool={pool} />
+      )}
+    </>
   );
 }
 

@@ -97,8 +97,8 @@
     },
     "link": {
       "label": "How nodes reach the LUN",
-      "none": "Already visible on the nodes",
-      "noneHint": "The nodes already see the LUN, as with Fibre Channel.",
+      "none": "Fibre Channel (FC) or already visible",
+      "noneHint": "The nodes see the LUN without a connection to set up. Finding LUNs also shows the WWPNs to register on the switches and the array.",
       "iscsi": "iSCSI",
       "iscsiHint": "Every node logs in to an iSCSI target.",
       "nvme": "NVMe/TCP",
@@ -171,6 +171,40 @@
       "prepareNamed": "Prepare locking on {{node}}",
       "prepareTitle": "Prepare locking on {{node}}?",
       "prepareDescription": "Starts the lock daemons that shared volume groups need (lvmlockd and sanlock). VMs keep running; only the Orbivisor service on this node restarts, for about a minute. If you are connected to this node, the page drops for a moment."
+    },
+    "fc": {
+      "title": "FC ports",
+      "hint": "The names (WWPNs) to put in the switch zoning and in the array's host entry.",
+      "port": "Port (WWPN)",
+      "status": "State",
+      "speed": "Speed",
+      "targets": "Array ports",
+      "online": "{{count}}/{{total}} connected",
+      "onlineCut": "{{count}} of more than {{total}} connected",
+      "state": {
+        "online": "connected",
+        "linkdown": "link down",
+        "offline": "offline",
+        "other": "unknown"
+      },
+      "copy": "Copy WWPN {{wwpn}} of {{node}}",
+      "copyAll": "Copy the WWPNs of all nodes",
+      "noTargets": "Sees no array port. Check the switch zoning.",
+      "zoning": "Does not see array port {{targets}}, which other nodes see. Check the switch zoning and the port's link.",
+      "masking": "{{nodes}} sees every array port, so check the host mapping on the array.",
+      "paths": "FC paths {{count}}/{{total}}"
+    },
+    "grow": {
+      "title": "Capacity",
+      "description": "Grows the pool after you enlarge its LUN on the array or map a new LUN. VMs keep running.",
+      "button": "Grow",
+      "named": "Grow {{name}}",
+      "dialogTitle": "Grow {{name}}",
+      "dialogDescription": "The pool cannot shrink again and an added LUN cannot be removed. Only empty LUNs can be added.",
+      "grown": "Use the space added on the array",
+      "add": "Add LUN {{lun}}",
+      "growable": "Can grow by {{size}}",
+      "none": "There is nothing to grow into. Enlarge the LUN on the array or map a new empty LUN, then find again."
     }
   }
 }

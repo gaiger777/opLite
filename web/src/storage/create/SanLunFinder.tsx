@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
+import { fcGaps, wwpnList } from "@/storage/fc";
 import { lvmNameError } from "@/storage/pools";
 import { trackTask, waitForTask } from "@/tasks/tasks";
 
@@ -46,6 +47,8 @@ export function SanLunFinder({
   const { t } = useTranslation();
   const admin = usePermissions().has("cluster.admin");
   const [scan, setScan] = useState<SanScan>();
+  // 접속 없이 훑었으면(이미 보이는 LUN) 배열에 넣을 이름은 FC 포트의 WWPN이다(계획 189).
+  const [direct, setDirect] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [creating, setCreating] = useState<Lun>();
@@ -63,6 +66,7 @@ export function SanLunFinder({
     setError(undefined);
     try {
       setScan(await call(api.POST("/san/scan", { body })));
+      setDirect(!body.iscsi && !body.nvme);
     } catch (err) {
       setError(errorMessage(t, err));
     } finally {
@@ -70,6 +74,8 @@ export function SanLunFinder({
     }
   }
 
+  const fc = direct && scan?.nodes.some((n) => (n.fc ?? []).length > 0);
+  const gaps = fcGaps((fc && scan?.nodes) || []);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-col items-start gap-1.5">
@@ -108,6 +114,7 @@ export function SanLunFinder({
                     key={lun.wwid}
                     lun={lun}
                     nodes={scan.nodes}
+                    gaps={gaps}
                     vg={vg}
                     onChoose={onChoose}
                     onCreate={() => setCreating(lun)}
@@ -115,6 +122,12 @@ export function SanLunFinder({
                 ))}
               </TableBody>
             </Table>
+          )}
+          {fc && (
+            <div className="flex items-center gap-2 text-sm">
+              <CopyButton text={wwpnList(scan.nodes)} label={t("san.fc.copyAll")} />
+              {t("san.fc.copyAll")}
+            </div>
           )}
           <Table aria-label={t("san.scan.nodes")}>
             <TableHeader>
@@ -147,6 +160,8 @@ export function SanLunFinder({
                           label={t("san.scan.copy", { node: n.name })}
                         />
                       </span>
+                    ) : fc && n.fc?.length ? (
+                      <NodeWwpns node={n} gap={gaps.get(n.id)} />
                     ) : (
                       "—"
                     )}
@@ -199,15 +214,48 @@ export function SanLunFinder({
   );
 }
 
+/** 노드의 FC 포트마다 WWPN과 복사 단추, 끊긴 링크, 보이지 않는 배열 포트(조닝 확인) */
+function NodeWwpns({
+  node,
+  gap,
+}: {
+  node: ScanNode;
+  gap: { none: boolean; missing: string[] } | undefined;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-1">
+      {(node.fc ?? []).map((p) => (
+        <span key={p.wwpn} className="inline-flex flex-wrap items-center gap-1">
+          <span className="font-mono text-xs">{p.wwpn}</span>
+          <CopyButton text={p.wwpn} label={t("san.fc.copy", { node: node.name, wwpn: p.wwpn })} />
+          {p.state !== "online" && (
+            <span className="text-xs text-warning-fg">{t(`san.fc.state.${p.state}`)}</span>
+          )}
+        </span>
+      ))}
+      {gap && (gap.none || gap.missing.length > 0) && (
+        <p className="text-xs break-words text-warning-fg">
+          {gap.none
+            ? t("san.fc.noTargets")
+            : t("san.fc.zoning", { targets: gap.missing.join(", ") })}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function LunRow({
   lun,
   nodes,
+  gaps,
   vg,
   onChoose,
   onCreate,
 }: {
   lun: Lun;
   nodes: readonly ScanNode[];
+  gaps: ReturnType<typeof fcGaps>;
   vg: string;
   onChoose(vg: string): void;
   onCreate(): void;
@@ -215,13 +263,25 @@ function LunRow({
   const { t } = useTranslation();
   const { content } = lun;
   const blind = nodes.filter((n) => !lun.nodes.includes(n.id));
+  // 배열 포트는 다 보이는데 LUN만 없는 노드: 조닝이 아니라 배열의 호스트 매핑이다.
+  const unmapped = blind.filter((n) => {
+    const gap = gaps.get(n.id);
+    return gap && !gap.none && gap.missing.length === 0;
+  });
   return (
     <TableRow>
       <TableCell className="whitespace-normal">
         <span className="font-mono text-xs break-all">{lun.wwid}</span>
         {lun.product && <p className="text-xs text-muted-foreground">{lun.product}</p>}
       </TableCell>
-      <TableCell>{formatBytes(lun.size_bytes)}</TableCell>
+      <TableCell className="whitespace-normal">
+        {formatBytes(lun.size_bytes)}
+        {(lun.growable_bytes ?? 0) > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {t("san.grow.growable", { size: formatBytes(lun.growable_bytes!) })}
+          </p>
+        )}
+      </TableCell>
       <TableCell className="whitespace-normal">
         {content.kind === "empty"
           ? t("san.scan.empty")
@@ -234,6 +294,11 @@ function LunRow({
         {blind.length > 0 && (
           <p className="text-xs text-warning-fg">
             {t("san.scan.notAll", { nodes: blind.map((n) => n.name).join(", ") })}
+          </p>
+        )}
+        {unmapped.length > 0 && (
+          <p className="text-xs text-warning-fg">
+            {t("san.fc.masking", { nodes: unmapped.map((n) => n.name).join(", ") })}
           </p>
         )}
       </TableCell>

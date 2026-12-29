@@ -261,6 +261,7 @@
 - [계획 185: EVPN 영역](superpowers/specs/2026-12-29-plan185-evpn-design.md) — [네트워크](guide/network.md#evpn-영역)
 - [계획 187: USB 장치 연결](superpowers/specs/2026-12-29-plan187-usb-design.md) — [가상 머신](guide/vms.md#usb-장치)
 - [계획 188: 메모리 회수](superpowers/specs/2026-12-29-plan188-memory-reclaim-design.md) — [용량](guide/capacity.md#메모리-회수)
+- [계획 189: FC SAN과 공유 LVM 풀의 용량 늘리기](superpowers/specs/2026-12-29-plan189-fc-san-design.md) — [스토리지](guide/storage.md#fc-san계획-189-기능-fc-san)
 - 계획 177: 무중단 이중화(FT, QEMU COLO) — [설계](superpowers/specs/2026-12-27-plan177-ft-design.md), [1부](superpowers/plans/2026-12-27-plan177-ft-1.md), [2부](superpowers/plans/2026-12-27-plan177-ft-2.md), [무중단 이중화](guide/ft.md)
 - [계획 171 검토: 구성원이 넘기는 쓰기를 종류별로 제한하기(구현하지 않음)](superpowers/specs/2026-12-26-plan171-member-writes-review.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)
