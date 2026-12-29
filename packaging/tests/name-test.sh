@@ -282,6 +282,8 @@ OLD_RULES=(
 	# 옛 제어 소켓·옛 설정 경로로 물러서기
 	'crates/orbivisorctl/src/cli.rs|이전 /run/opl/opld\.sock|"/run/opl/opld\.sock"'
 	'crates/orbivisord/src/main.rs|옛 `/etc/opl/opld\.toml`'
+	# USB 중계 유닛 opl-usb-<포트>의 실행 디렉터리(옛 /run/opl이 아님, 계획 187)
+	'crates/orbivisor-driver/src/usb_unit.rs|/run/opl-usb-'
 	# 유닛: 옛 설정 경로 조건과 정적 별칭(옛 VM 스코프의 Before=opld.service)
 	'packaging/deb/orbivisord.service|ConditionPathExists=[|]/etc/opl/opld\.toml|별칭 Before=opld\.service'
 	'packaging/deb/build-deb.sh|유닛 opld\.service|Before=opld\.service|/usr/lib/systemd/system/opld\.service"'
@@ -387,6 +389,8 @@ expect_old clean docs/architecture.md '| 유닛(+ 정적 별칭 링크 `opld.ser
 expect_old left docs/architecture.md '옛 `/etc/opl/opld.toml`이 있으면 그것. 설정은 /etc/opl/opld.toml'
 expect_old clean crates/orbivisorctl/src/cli.rs '                Path::new("/run/opl/opld.sock"),'
 expect_old left crates/orbivisorctl/src/cli.rs '    /// 소켓 (기본: /run/opl/opld.sock)'
+expect_old clean crates/orbivisor-driver/src/usb_unit.rs 'Path::new("/run/opl-usb-1-2.3/ctl")'
+expect_old left crates/orbivisor-driver/src/usb_unit.rs 'Path::new("/run/opl/ctl")'
 expect_old clean packaging/deb/orbivisord.service 'ConditionPathExists=|/etc/opl/opld.toml'
 expect_old left packaging/deb/orbivisord.service 'ExecStart=/usr/bin/opld --config /etc/opl/opld.toml'
 expect_old clean crates/orbivisor-types/src/version.rs '    _ => match option_env!("OPL_VERSION") {'
