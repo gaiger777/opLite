@@ -29,6 +29,7 @@ import {
   deviceName,
   findDevice,
   MAX_PER_VM,
+  REASONS,
   refTo,
   USB_FEATURE,
   type UsbDevice,
@@ -57,6 +58,10 @@ export default function VmUsbSection({ vm }: { vm: Vm }) {
   if (known !== "yes" && list.length === 0) {
     return null;
   }
+  const reasonText = (reason: string) => {
+    const key = REASONS[reason];
+    return key ? t(`usb.reasons.${key}`) : reason;
+  };
   const save = (usb: VmUsb[]) =>
     call(
       api.PUT("/vms/{key}", {
@@ -130,7 +135,9 @@ export default function VmUsbSection({ vm }: { vm: Vm }) {
                       {t(`usb.states.${state}`)}
                     </StatusChip>
                     {status?.reason && (
-                      <span className="block text-xs text-muted-foreground">{status.reason}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {reasonText(status.reason)}
+                      </span>
                     )}
                   </TableCell>
                   {can("vm.config") && (

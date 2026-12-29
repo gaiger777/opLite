@@ -36,6 +36,14 @@
       "missing": "Not plugged in",
       "off": "VM is off"
     },
+    "reasons": {
+      "unplugged": "Not connected to the node",
+      "offline": "The node is offline",
+      "removed": "The node was removed from the cluster",
+      "unreachable": "The node with the device does not answer",
+      "taken": "In use by another VM",
+      "held": "The guest still uses the previous device"
+    },
     "full": "A VM can have up to {{count}} USB devices.",
     "removeNamed": "Remove {{name}}",
     "removeTitle": "Remove the USB device {{name}}?",

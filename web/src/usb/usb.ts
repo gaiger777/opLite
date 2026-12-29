@@ -45,3 +45,15 @@ export function userOf(node: Node, device: UsbDevice, vms: readonly Vm[]): Vm | 
 export function deviceName(d: UsbDevice | undefined): string | undefined {
   return [d?.manufacturer, d?.product].filter(Boolean).join(" ") || undefined;
 }
+
+/** 서버가 적는 연결 까닭(`VmUsbStatus.reason`) → `usb.reasons`의 키. 여기 없는 것은 그대로 보인다. */
+export const REASONS: Partial<
+  Record<string, "unplugged" | "offline" | "removed" | "unreachable" | "taken" | "held">
+> = {
+  "the device is not plugged in": "unplugged",
+  "the node is offline": "offline",
+  "the node was removed": "removed",
+  "the node of the device does not answer": "unreachable",
+  "another VM uses this device": "taken",
+  "the guest has not released the device": "held",
+};

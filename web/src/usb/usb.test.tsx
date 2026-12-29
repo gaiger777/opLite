@@ -85,10 +85,10 @@ it("adds a device of any node to the VM", async () => {
 });
 
 it("shows why a device is not connected and removes it", async () => {
-  const { sent } = open(web([REF], [{ state: "missing", reason: "it is not plugged in" }]));
+  const { sent } = open(web([REF], [{ state: "missing", reason: "the device is not plugged in" }]));
   const user = userEvent.setup();
   expect(await screen.findByText("Not plugged in")).toBeInTheDocument();
-  expect(screen.getByText("it is not plugged in")).toBeInTheDocument();
+  expect(screen.getByText("Not connected to the node")).toBeInTheDocument();
   expect(screen.getByText("Over the network")).toBeInTheDocument();
   await user.click(await screen.findByRole("button", { name: "Remove HASP" }));
   await user.click(await screen.findByRole("button", { name: "Remove" }));
