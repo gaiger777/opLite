@@ -227,7 +227,7 @@ impl Drop for Attempt<'_> {
 fn keepalive(lane: Lane) -> (Duration, Duration) {
     match lane {
         Lane::Control => (CONTROL_KEEPALIVE_INTERVAL, CONTROL_KEEPALIVE_TIMEOUT),
-        Lane::Bulk => (KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT),
+        Lane::Bulk | Lane::Usb => (KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT),
     }
 }
 
@@ -236,7 +236,12 @@ fn keepalive(lane: Lane) -> (Duration, Duration) {
 enum Lane {
     Control,
     Bulk,
+    /// USB 장치의 흐름(계획 187). 멈춘 VM은 읽지 않으므로 다른 요청과 연결을 나누지 않는다.
+    Usb,
 }
+
+/// USB 흐름의 연결 하나에 쌓아 둘 수 있는 양. 읽지 않는 흐름 하나(1 MiB까지)가 다른 장치를 막지 않게 넉넉히 둔다.
+const USB_WINDOW: u32 = 64 << 20;
 
 /// tonic 채널의 작업(요청 버퍼, h2 연결)을 정한 실행기에 띄운다.
 #[derive(Clone)]
@@ -404,7 +409,7 @@ impl Peers {
         let (lane, executor) = match &self.runtimes {
             Some((control, bulk)) => match lane {
                 Lane::Control => (lane, Some(control.clone())),
-                Lane::Bulk => (lane, Some(bulk.clone())),
+                Lane::Bulk | Lane::Usb => (lane, Some(bulk.clone())),
             },
             None => (Lane::Control, None),
         };
@@ -421,6 +426,11 @@ impl Peers {
                     .keep_alive_timeout(wait)
                     .keep_alive_while_idle(true)
                     .tcp_keepalive(Some(interval));
+                if lane == Lane::Usb {
+                    endpoint = endpoint
+                        .initial_stream_window_size(1 << 20)
+                        .initial_connection_window_size(USB_WINDOW);
+                }
                 if let Some(handle) = executor {
                     endpoint = endpoint.executor(OnRuntime(handle));
                 }
@@ -1341,14 +1351,14 @@ impl Peers {
         addressed(&mut req, Some(to));
         // 요청 스트림은 한 번만 보낼 수 있어 다른 링크로 다시 보내지 않는다.
         let links = self.node_links(addr, || vec![addr.to_string()]);
-        let pick = self.pick(Lane::Bulk, addr, &links, Counts::ConnectOnly);
-        let (mut client, attempt) = self.attempt(Lane::Bulk, addr, pick, Counts::ConnectOnly)?;
+        let pick = self.pick(Lane::Usb, addr, &links, Counts::ConnectOnly);
+        let (mut client, attempt) = self.attempt(Lane::Usb, addr, pick, Counts::ConnectOnly)?;
         let reply = client.usb_open(req).await;
         attempt.finish(&reply);
         UsbLink::new(reply?.into_inner(), qemu, tx).map_err(|e| Status::internal(e.to_string()))
     }
 
-    /// 노드 `to`에 꽂힌 장치의 흐름을 멈추거나 푼다. 그 노드가 지금 연결에 넘긴 바이트를 준다.
+    /// 노드 `to`에 꽂힌 장치의 흐름을 멈추고, 넘기고, 푼다. 그 노드가 지금 연결에 넘긴 바이트를 준다.
     pub async fn usb_switch(
         &self,
         to: NodeId,

@@ -6,7 +6,6 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
 use bytes::Bytes;
 use orbivisor_driver::usb_relay::unread;
@@ -30,15 +29,26 @@ pub struct UsbOpen {
     pub next: bool,
 }
 
-/// 전환 때 장치 → VM을 멈추거나(`hold`) 다시 흘린다.
+/// 전환 때 VM의 노드가 장치 노드에 시키는 일
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsbSwitch {
     pub vm: Uuid,
     pub slot: u8,
-    pub hold: bool,
+    pub step: UsbStep,
 }
 
-/// `UsbSwitch`의 답: 지금 연결에 장치 노드가 넘긴 바이트. VM의 노드는 QEMU가 이만큼 받았는지 본다([`UsbLink::settled`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsbStep {
+    /// 장치 → VM을 멈춘다.
+    Hold,
+    /// 멈춘 QEMU가 읽지 않은 것을 돌려준다. 대상이 그것부터 받는다.
+    Handover(Vec<u8>),
+    /// 다시 흘린다.
+    Release,
+}
+
+/// `UsbSwitch`의 답: 지금 연결에 장치 노드가 넘긴 바이트. VM의 노드는 QEMU의 소켓에 이만큼 넣었는지 본다([`UsbLink::given`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsbSwitched {
     pub sent: u64,
@@ -79,16 +89,14 @@ impl UsbLink {
         self.task.is_finished()
     }
 
-    /// QEMU가 장치 노드가 넘긴 `sent` 바이트를 다 읽을 때까지 기다린다.
-    pub async fn settled(&self, sent: u64, limit: Duration) -> bool {
-        let read = async {
-            while self.given.load(Ordering::Acquire) != sent
-                || !unread(&self.socket).is_ok_and(|n| n == 0)
-            {
-                tokio::time::sleep(Duration::from_millis(2)).await;
-            }
-        };
-        tokio::time::timeout(limit, read).await.is_ok()
+    /// QEMU의 소켓에 넣은 바이트
+    pub fn given(&self) -> u64 {
+        self.given.load(Ordering::Acquire)
+    }
+
+    /// QEMU가 넣은 것을 다 읽었는지
+    pub fn all_read(&self) -> bool {
+        unread(&self.socket).is_ok_and(|n| n == 0)
     }
 }
 

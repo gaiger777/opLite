@@ -1490,6 +1490,10 @@ pub(crate) fn attachment_problems(
             require_allowed_addresses(state, principal, &nic.network),
         )?;
     }
+    note(
+        "usb".into(),
+        crate::usb::check(state, principal, spec, current),
+    )?;
     Ok(found)
 }
 

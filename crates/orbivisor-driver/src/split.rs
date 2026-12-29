@@ -746,7 +746,7 @@ impl Hypervisor for SplitHypervisor {
         self.qemu.relink_nic(id, index, from, to, timeout).await
     }
 
-    async fn attach_usb(&self, id: Uuid, slot: u8) -> Result<std::os::fd::OwnedFd, DriverError> {
+    async fn attach_usb(&self, id: Uuid, slot: u8) -> Result<crate::UsbEnds, DriverError> {
         self.qemu.attach_usb(id, slot).await
     }
 

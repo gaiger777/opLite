@@ -9,8 +9,6 @@ use tokio::process::Command;
 use crate::usb::{self, UsbNode};
 use crate::usb_relay;
 
-/// 유닛을 돌리는 사용자(꾸러미가 만든다)
-pub const USER: &str = "orbivisor-usb";
 /// `usbredirect`가 듣는 주소. 유닛마다 비공개 네트워크 이름공간이라 겹치지 않고, 노드의 다른 프로세스가 붙을 수 없다.
 pub const ADDRESS: &str = "127.0.0.1:14187";
 /// 장치를 여는 프로그램(Rocky `usbredir-tools`, Debian `usbredirect`)
@@ -28,6 +26,7 @@ pub fn control(port: &str) -> PathBuf {
 /// 유닛 안에서 도는 `orbivisord usb-relay <버스-번호> <소켓>`
 pub fn relay(device: &str, control: PathBuf) -> usb_relay::Relay {
     usb_relay::Relay {
+        device: device.into(),
         command: [USBREDIRECT, "--device", device, "--as", ADDRESS]
             .map(String::from)
             .into(),
@@ -51,13 +50,12 @@ pub async fn start(daemon: &Path, want: &VmUsb) -> Result<String, String> {
     });
     let (port, node) = found.await.map_err(|e| e.to_string())??;
     let control = control(&port);
-    if usb_relay::ask(&control, usb_relay::Request::Status, None)
-        .await
-        .is_ok()
-    {
-        return Ok(port);
+    match usb_relay::ask(&control, usb_relay::Request::Status, None).await {
+        Ok(r) if r.device == node.address() => return Ok(port),
+        // 뽑았다 다시 꽂았다: 앞 번호는 다른 장치의 것이 될 수 있다.
+        Ok(_) => stop(&port).await,
+        Err(_) => {}
     }
-    give(&node, Some(USER))?;
     let out = Command::new("systemd-run")
         .args(service_args(&port, &node))
         .arg(daemon)
@@ -96,19 +94,6 @@ pub async fn stop(port: &str) {
         .stderr(Stdio::null())
         .status()
         .await;
-    if let Some(node) = usb::node(Path::new("/"), port) {
-        let _ = give(&node, None);
-    }
-}
-
-/// 장치 파일의 주인을 바꾼다(`None`이면 root).
-fn give(node: &UsbNode, user: Option<&str>) -> Result<(), String> {
-    let uid = match user {
-        Some(u) => crate::qemu_user::uid(u).ok_or(format!("the user {u} does not exist"))?,
-        None => 0,
-    };
-    std::os::unix::fs::chown(node.path(), Some(uid), None)
-        .map_err(|e| format!("cannot hand over {}: {e}", node.path().display()))
 }
 
 fn checked(what: &str, out: std::io::Result<Output>) -> Result<(), String> {
@@ -124,6 +109,7 @@ fn checked(what: &str, out: std::io::Result<Output>) -> Result<(), String> {
 
 fn service_args(port: &str, node: &UsbNode) -> Vec<String> {
     let name = name(port);
+    let path = node.path().display().to_string();
     let mut args = vec![
         "--quiet".into(),
         "--collect".into(),
@@ -131,11 +117,15 @@ fn service_args(port: &str, node: &UsbNode) -> Vec<String> {
     ];
     args.extend(
         [
-            &format!("User={USER}"),
+            // 유닛마다 다른 일회용 사용자: 한 중계를 빼앗아도 다른 중계의 소켓·프로세스·장치에 닿지 못한다.
+            "DynamicUser=yes",
             &format!("RuntimeDirectory={name}"),
             "RuntimeDirectoryMode=0700",
             "DevicePolicy=closed",
-            &format!("DeviceAllow={} rw", node.path().display()),
+            &format!("DeviceAllow={path} rw"),
+            // 이 사용자는 뜨기 전에는 번호를 모른다: 그 사용자의 것인 실행 디렉터리를 본뜬다.
+            &format!("ExecStartPre=+/usr/bin/chown --reference=/run/{name} {path}"),
+            &format!("ExecStopPost=-+/usr/bin/chown 0:0 {path}"),
             "PrivateNetwork=yes",
             "RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK",
             "CapabilityBoundingSet=",
@@ -175,7 +165,8 @@ mod tests {
             "--property=DeviceAllow=/dev/bus/usb/001/023 rw",
             "--property=PrivateNetwork=yes",
             "--property=CapabilityBoundingSet=",
-            "--property=User=orbivisor-usb",
+            "--property=DynamicUser=yes",
+            "--property=ExecStartPre=+/usr/bin/chown --reference=/run/opl-usb-1-2.3 /dev/bus/usb/001/023",
         ] {
             assert!(args.iter().any(|a| a == want), "{want}");
         }

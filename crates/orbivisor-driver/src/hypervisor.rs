@@ -280,6 +280,14 @@ pub enum AddOutcome {
     AlreadyPresent,
 }
 
+/// VM에 붙인 USB 장치의 연결(계획 187)
+pub struct UsbEnds {
+    /// 중계에 넘길 쪽
+    pub relay: std::os::fd::OwnedFd,
+    /// QEMU가 쥔 쪽의 사본
+    pub qemu: std::os::fd::OwnedFd,
+}
+
 /// VM 프로세스 수명을 관리한다. 같은 VM에 대한 호출을 직렬화하는 것은 호출자(reconciler)의 책임이다.
 #[async_trait]
 pub trait Hypervisor: Send + Sync {
@@ -823,9 +831,9 @@ pub trait Hypervisor: Send + Sync {
         timeout: Duration,
     ) -> Result<bool, DriverError>;
 
-    /// 실행 중(이나 마이그레이션을 받는 중)인 VM의 USB 자리 `slot`에 장치를 붙이고, 중계에 넘길 연결을 준다(계획 187). 그
-    /// 자리에 남은 장치는 먼저 뗀다.
-    async fn attach_usb(&self, id: Uuid, slot: u8) -> Result<std::os::fd::OwnedFd, DriverError>;
+    /// 실행 중(이나 마이그레이션을 받는 중)인 VM의 USB 자리 `slot`에 장치를 붙이고, 중계에 넘길 연결과 QEMU 쪽 사본을 준다(계획
+    /// 187). 그 자리에 남은 장치는 먼저 뗀다.
+    async fn attach_usb(&self, id: Uuid, slot: u8) -> Result<UsbEnds, DriverError>;
 
     /// USB 자리 `slot`의 장치를 뗀다. 게스트가 내려 주지 않으면 false다. 이미 없으면 true다.
     async fn detach_usb(&self, id: Uuid, slot: u8) -> Result<bool, DriverError>;

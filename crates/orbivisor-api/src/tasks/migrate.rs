@@ -176,6 +176,9 @@ pub(super) async fn migrate(
             Outcome::Committed => {}
         }
     }
+    if let Some(usb) = &usb {
+        usb.finish();
+    }
     finish(
         ctx,
         id,

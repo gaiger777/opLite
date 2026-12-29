@@ -6,9 +6,11 @@ use std::time::Duration;
 
 use orbivisor_api::usb_agent::UsbHost;
 use orbivisor_cluster::Cluster;
+use orbivisor_driver::usb_filter::message::hello;
 use orbivisor_driver::usb_relay::{Relay, Reply, Request, ask};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::usb::{UsbClass, UsbDevice, VmUsb};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use uuid::Uuid;
 
@@ -35,10 +37,12 @@ impl FakeUsbHost {
         }
     }
 
-    /// 중계가 장치를 열면 그 연결
+    /// 중계가 장치를 열면 그 연결(hello를 보낸 뒤)
     pub async fn opened(&self) -> TcpStream {
         let accept = tokio::time::timeout(WAIT, self.listener.accept()).await;
-        accept.expect("the device was never opened").unwrap().0
+        let mut dev = accept.expect("the device was never opened").unwrap().0;
+        dev.write_all(&hello(0)).await.unwrap();
+        dev
     }
 
     /// 장치를 연 횟수: 켠 중계와, 받지 않고 남은 연결(중계가 장치를 다시 열었다)
@@ -61,6 +65,7 @@ impl UsbHost for FakeUsbHost {
             if relay.as_ref().is_none_or(|r| r.is_finished()) {
                 let _ = std::fs::remove_file(&control);
                 let r = Relay {
+                    device: "001-002".into(),
                     command: vec!["sleep".into(), "60".into()],
                     address: self.listener.local_addr().unwrap(),
                     control: control.clone(),

@@ -3957,7 +3957,7 @@ impl Hypervisor for QemuHypervisor {
         Ok(true)
     }
 
-    async fn attach_usb(&self, id: Uuid, slot: u8) -> Result<std::os::fd::OwnedFd, DriverError> {
+    async fn attach_usb(&self, id: Uuid, slot: u8) -> Result<crate::UsbEnds, DriverError> {
         self.usb_attach(id, slot).await
     }
 

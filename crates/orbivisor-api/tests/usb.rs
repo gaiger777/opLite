@@ -109,3 +109,22 @@ async fn memory_and_clones_do_not_take_the_device() {
     let b = env.cluster.get_by_name::<VmSpec>("b").unwrap().unwrap();
     assert!(b.spec.usb.is_empty());
 }
+
+/// 템플릿을 되돌리는 데는 `usb.use`가 들지 않으므로 장치를 돌려주지 않는다. 미리 확인도 만들기와 같은 답을 한다.
+#[tokio::test]
+async fn a_template_turned_back_into_a_vm_has_no_device() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    plug(&env.cluster, env.node, &[device("1-1", Some("A"))]).await;
+    created(&admin, "/vms", usb_vm(&env, "a", json!({ "serial": "A" }))).await;
+    let mut vm = env.cluster.get_by_name::<VmSpec>("a").unwrap().unwrap();
+    vm.spec.template = true;
+    let write = (env.cluster).update_spec(vm.id, None, vm.labels.clone(), &vm.spec);
+    write.await.unwrap();
+    let (status, task) = admin.delete("/vms/a/template").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let task = admin.wait_task(&task).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let vm = env.cluster.get_by_name::<VmSpec>("a").unwrap().unwrap();
+    assert!(!vm.spec.template && vm.spec.usb.is_empty());
+}

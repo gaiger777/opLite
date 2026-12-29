@@ -1263,7 +1263,7 @@ orbivisorctl vm usb remove web 0
 - **준비물.** 장치를 꽂을 노드에 `usbredirect`가 있어야 한다(RPM `usbredir-tools`, DEB `usbredirect` — Orbivisor 패키지가 권장으로 함께 깐다). 없으면 목록만
   보이고 붙일 수 없다.
 
-QEMU는 노드의 USB를 열지 않는다. 장치마다 따로 가둔 프로세스(사용자 `orbivisor-usb`, 그 장치 하나만, 네트워크 없음)가 열고, 노드 사이는 노드 인증서 mTLS로 흐른다.
+QEMU는 노드의 USB를 열지 않는다. 장치마다 따로 가둔 프로세스(장치마다 다른 일회용 사용자, 그 장치 하나만, 네트워크 없음)가 열고, 노드 사이는 노드 인증서 mTLS로 흐른다.
 
 ## 라이브 마이그레이션
 

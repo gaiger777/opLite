@@ -49,6 +49,7 @@ pub mod storage;
 pub mod tpm;
 // 노드에 꽂힌 USB 장치(계획 187)
 pub mod usb;
+pub mod usb_filter;
 pub mod usb_relay;
 pub mod usb_unit;
 pub mod vip;
@@ -77,7 +78,7 @@ pub use hypervisor::{
     ActualState, AddOutcome, BackupTarget, BitmapInfo, CpuProbe, DiskBitmaps, DiskCounters,
     DiskIoError, EventKind, FinalRead, FleeceDisk, FleeceExport, FleeceRequest, GuestExecOutput,
     GuestFreeze, Hypervisor, HypervisorEvent, LiveRestoreJob, MigrationProgress, Quiesced,
-    RuntimeStatus, StopMode, VcpuChange,
+    RuntimeStatus, StopMode, UsbEnds, VcpuChange,
 };
 pub use migration::{
     CatchUp, CatchUpState, FLEET_MIGRATION_SOCKET, FLEET_NBD_SOCKET, IncomingPorts,

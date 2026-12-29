@@ -5672,17 +5672,31 @@ fn guest_usb(node: &Node, vm: Uuid) -> tokio::net::UnixStream {
     tokio::net::UnixStream::from_std(s).unwrap()
 }
 
+/// 장치가 보낸 것이 VM의 소켓까지 갈 틈
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
 async fn expect_bytes(from: &mut (impl AsyncReadExt + Unpin), want: &[u8]) {
-    let mut buf = vec![0u8; want.len()];
-    let read = tokio::time::timeout(WAIT, from.read_exact(&mut buf)).await;
-    read.expect("the bytes never came").unwrap();
-    assert_eq!(buf, want);
+    let (mut got, mut buf) = (Vec::new(), [0; 256]);
+    let read = async {
+        while got.len() < want.len() {
+            let room = buf.len().min(want.len() - got.len());
+            let n = from.read(&mut buf[..room]).await.unwrap();
+            assert_ne!(n, 0, "closed after {:?}", got.escape_ascii().to_string());
+            got.extend_from_slice(&buf[..n]);
+        }
+    };
+    let done = tokio::time::timeout(WAIT, read).await.is_ok();
+    let (got, want) = (got.escape_ascii(), want.escape_ascii());
+    assert_eq!(got.to_string(), want.to_string(), "all came: {done}");
 }
 
 /// 계획 187: node2에 꽂힌 USB 장치를 node1의 VM이 쓰고, VM이 옮겨 다녀도 장치 연결은 처음의 그 하나다. 실패한 이동 뒤에도 원본이 이어
 /// 쓴다.
 #[tokio::test]
 async fn a_usb_device_follows_the_vm_between_nodes() {
+    use orbivisor_driver::usb_filter::message::{data, hello};
     let (_root, a, b) = two_nodes().await;
     let device = common::usb::device("1-2", Some("A1"));
     common::usb::plug(&b.cluster, b.id, std::slice::from_ref(&device)).await;
@@ -5710,33 +5724,39 @@ async fn a_usb_device_follows_the_vm_between_nodes() {
     }
     let mut dev = b.usb_device.opened().await;
     let mut guest = guest_usb(&a, id);
-    dev.write_all(b"hello").await.unwrap();
-    expect_bytes(&mut guest, b"hello").await;
-    guest.write_all(b"reply").await.unwrap();
-    expect_bytes(&mut dev, b"reply").await;
+    expect_bytes(&mut guest, &hello(0)).await;
+    guest.write_all(&hello(0)).await.unwrap();
+    expect_bytes(&mut dev, &hello(0)).await;
+    guest.write_all(&data(b"reply")).await.unwrap();
+    expect_bytes(&mut dev, &data(b"reply")).await;
 
-    // 실패한 이동: 장치의 흐름이 곧 다시 이어진다.
+    // 실패한 이동: 멈춘 동안 읽지 않은 것까지 곧 다시 이어진다.
+    dev.write_all(b"kept ").await.unwrap();
+    settle().await;
     a.hv.fail_next_migrate(DriverError::Migration("boom".into()));
     let task = migrate(&admin, "node2").await;
     assert_eq!(task["status"]["state"], "failed", "{task}");
     dev.write_all(b"again").await.unwrap();
-    expect_bytes(&mut guest, b"again").await;
+    expect_bytes(&mut guest, b"kept again").await;
     // 시험이 쥔 사본이 남으면 원본이 닫히지 않는다.
     drop(guest);
 
     // 장치의 노드로 옮기고 되돌아온다: 원본이 마지막에 보낸 것도 장치에 닿고, 대상은 이어서 받는다.
     for (from, to) in [(&a, &b), (&b, &a)] {
         let mut old = guest_usb(from, id);
-        old.write_all(b"last!").await.unwrap();
+        old.write_all(&data(b"last!")).await.unwrap();
         drop(old);
+        // 원본이 읽지 못한 채 멈춘다: 대상이 그것부터 받는다.
+        dev.write_all(b"unread ").await.unwrap();
+        settle().await;
         let task = migrate(&admin, &to.name).await;
         assert_eq!(task["status"]["state"], "succeeded", "{task}");
-        expect_bytes(&mut dev, b"last!").await;
+        expect_bytes(&mut dev, &data(b"last!")).await;
         let mut guest = guest_usb(to, id);
         dev.write_all(b"moved").await.unwrap();
-        expect_bytes(&mut guest, b"moved").await;
-        guest.write_all(b"there").await.unwrap();
-        expect_bytes(&mut dev, b"there").await;
+        expect_bytes(&mut guest, b"unread moved").await;
+        guest.write_all(&data(b"there")).await.unwrap();
+        expect_bytes(&mut dev, &data(b"there")).await;
         wait_vm(to, id, "running after the move", |v| {
             v.status.phase == VmPhase::Running && v.status.migration.is_none()
         })

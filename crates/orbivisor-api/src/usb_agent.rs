@@ -14,10 +14,10 @@ use std::time::Duration;
 
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::types::NodeId;
-use orbivisor_driver::usb_relay::{Reply, Request};
-use orbivisor_driver::{DriverError, Hypervisor, SwitchoverHook};
+use orbivisor_driver::usb_relay::{QemuEnd, Reply, Request, handover};
+use orbivisor_driver::{DriverError, Hypervisor, SwitchoverHook, UsbEnds};
 use orbivisor_peer::Peers;
-use orbivisor_peer::usb::{UsbDesk, UsbLink, UsbOpen, UsbSwitch};
+use orbivisor_peer::usb::{UsbDesk, UsbLink, UsbOpen, UsbStep, UsbSwitch};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::usb::{UsbDevice, UsbState, VmUsb, VmUsbStatus};
 use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
@@ -30,7 +30,7 @@ use uuid::Uuid;
 const TICK: Duration = Duration::from_secs(3);
 /// 다른 노드의 장치를 여는 상한(그 노드가 중계를 띄우는 시간까지)
 const OPEN_MAX: Duration = Duration::from_secs(12);
-/// 전환 때 장치의 흐름을 멈추는 상한. 게스트가 멈춰 있으므로 짧게 둔다. 넘으면 장치가 게스트에서 한 번 다시 붙을 수 있다.
+/// 전환 때 장치의 흐름을 넘겨주는 상한. 게스트가 멈춰 있으므로 짧게 둔다. 넘으면 장치가 게스트에서 한 번 다시 붙는다.
 const HOLD_MAX: Duration = Duration::from_secs(1);
 
 /// 이 노드에 꽂힌 장치의 중계를 다루는 손
@@ -55,15 +55,28 @@ pub struct UsbAgent {
     peers: Arc<Peers>,
     host: Arc<dyn UsbHost>,
     me: Uuid,
-    /// 다른 노드의 장치를 잇는 연결. 잠근 동안 그 VM들의 USB를 바꾼다.
-    links: tokio::sync::Mutex<HashMap<(Uuid, u8), Link>>,
+    /// 이 데몬이 이은 자리. 잠근 동안 그 VM들의 USB를 바꾼다.
+    links: tokio::sync::Mutex<Links>,
     /// 옮기는 중인 VM
     moving: Mutex<HashSet<Uuid>>,
 }
 
+/// VM과 `spec.usb`의 순번
+type Seat = (Uuid, u8);
+type Links = HashMap<Seat, Arc<Link>>;
+
 struct Link {
     want: VmUsb,
-    link: UsbLink,
+    /// 장치가 다른 노드에 있으면 그 연결
+    remote: Option<UsbLink>,
+    /// QEMU 쪽 소켓의 사본
+    end: Mutex<Option<QemuEnd>>,
+}
+
+impl Link {
+    fn closed(&self) -> bool {
+        self.remote.as_ref().is_some_and(UsbLink::is_closed)
+    }
 }
 
 /// 옮기는 중인 VM의 USB. 버리면 에이전트가 다시 맡는다.
@@ -71,7 +84,15 @@ pub struct UsbMove {
     agent: Arc<UsbAgent>,
     vm: Uuid,
     slots: Vec<u8>,
-    wants: Vec<(u8, VmUsb)>,
+    wants: Vec<Moving>,
+}
+
+#[derive(Clone)]
+struct Moving {
+    slot: u8,
+    want: VmUsb,
+    /// 데몬이 다시 뜬 뒤면 없다(이 노드의 장치는 그래도 이어져 있다).
+    link: Option<Arc<Link>>,
 }
 
 fn owner(vm: Uuid, slot: u8) -> String {
@@ -125,9 +146,28 @@ impl UsbAgent {
         for vm in vms.iter().filter(|v| self.runs_here(v)) {
             self.sync(vm).await;
         }
-        // 떠난 VM의 연결은 양쪽이 닫힌 뒤에 버린다: 먼저 버리면 QEMU가 마지막에 보낸 것이 장치에 닿지 않는다.
-        self.links.lock().await.retain(|_, l| !l.link.is_closed());
-        self.stop_unused(&vms).await;
+        self.drop_links().await;
+        self.stop_unused().await;
+    }
+
+    /// QEMU가 없어진 자리의 소켓 사본을 버린다(그래야 중계가 QEMU가 닫은 것을 안다). 다른 노드로 가는 연결은 양쪽이 닫힌 뒤에
+    /// 버린다: 먼저 버리면 QEMU가 마지막에 보낸 것이 장치에 닿지 않는다.
+    async fn drop_links(&self) {
+        let mut links = self.links.lock().await;
+        let mut gone = HashSet::new();
+        for (vm, slot) in links.keys() {
+            let there = self.hv.usb_slots(*vm).await;
+            if !there.is_ok_and(|s| s.contains(slot)) {
+                gone.insert((*vm, *slot));
+            }
+        }
+        links.retain(|at, l| {
+            if gone.contains(at) {
+                l.end.lock().unwrap().take();
+                return l.remote.is_some() && !l.closed();
+            }
+            !l.closed()
+        });
     }
 
     fn runs_here(&self, vm: &Vm) -> bool {
@@ -142,6 +182,13 @@ impl UsbAgent {
     async fn sync(&self, vm: &Vm) {
         let mut links = self.links.lock().await;
         if self.moving.lock().unwrap().contains(&vm.id) {
+            return;
+        }
+        // 앞 VM을 잇는 동안 바뀌었을 수 있다.
+        let Ok(Some(vm)) = self.cluster.get::<VmSpec>(vm.id) else {
+            return;
+        };
+        if !self.runs_here(&vm) {
             return;
         }
         let present = match self.hv.usb_slots(vm.id).await {
@@ -186,7 +233,7 @@ impl UsbAgent {
         let Ok(Some(vm)) = self.cluster.get::<VmSpec>(id) else {
             return;
         };
-        if !self.runs_here(&vm) && vm.status.phase != VmPhase::Running {
+        if vm.spec.node != Some(self.me) || vm.status.phase != VmPhase::Running {
             return;
         }
         let mut status = vm.status.clone();
@@ -203,7 +250,7 @@ impl UsbAgent {
     /// 자리 하나. 이어져 있으면 그대로 두고, 아니면 장치가 있을 때만 새로 잇는다.
     async fn connect(
         &self,
-        links: &mut HashMap<(Uuid, u8), Link>,
+        links: &mut Links,
         vm: Uuid,
         slot: u8,
         want: &VmUsb,
@@ -230,23 +277,19 @@ impl UsbAgent {
             return not(UsbState::Missing, "the node was removed".into());
         };
         if want.node != self.me && !node.status.online {
-            return not(
-                UsbState::Missing,
-                format!("node {:?} is offline", node.name),
-            );
+            return not(UsbState::Missing, "the node is offline".into());
         }
         let Some(device) = device else {
-            let why = format!("the device is not plugged in to node {:?}", node.name);
-            return not(UsbState::Missing, why);
+            return not(UsbState::Missing, "the device is not plugged in".into());
         };
         if let Some(b) = device.blocked {
             return not(UsbState::Waiting, text(b));
         }
-        let fd = match self.hv.attach_usb(vm, slot).await {
-            Ok(fd) => fd,
+        let ends = match self.hv.attach_usb(vm, slot).await {
+            Ok(e) => e,
             Err(e) => return not(UsbState::Waiting, text(e)),
         };
-        match self.join(links, vm, slot, want, false, fd).await {
+        match self.join(links, vm, slot, want, false, ends).await {
             Ok(()) => connected,
             Err(e) => {
                 let _ = self.hv.detach_usb(vm, slot).await;
@@ -258,15 +301,14 @@ impl UsbAgent {
     /// 이 자리의 연결이 `want`의 것이고 살아 있는지
     async fn linked(
         &self,
-        links: &HashMap<(Uuid, u8), Link>,
+        links: &Links,
         vm: Uuid,
         slot: u8,
         want: &VmUsb,
         device: Option<&UsbDevice>,
     ) -> bool {
         if want.node != self.me {
-            return (links.get(&(vm, slot)))
-                .is_some_and(|l| l.want == *want && !l.link.is_closed());
+            return (links.get(&(vm, slot))).is_some_and(|l| l.want == *want && !l.closed());
         }
         let Some(device) = device else { return false };
         // 데몬이 다시 떠도 이어져 있다: 중계에 묻는다.
@@ -276,32 +318,49 @@ impl UsbAgent {
         }
     }
 
-    /// QEMU의 연결 `fd`를 장치에 잇는다.
+    /// QEMU의 연결을 장치에 잇는다.
     async fn join(
         &self,
-        links: &mut HashMap<(Uuid, u8), Link>,
+        links: &mut Links,
+        vm: Uuid,
+        slot: u8,
+        want: &VmUsb,
+        next: bool,
+        ends: UsbEnds,
+    ) -> Result<(), String> {
+        let remote = if want.node == self.me {
+            self.open_here(vm, slot, want, next, ends.relay).await?;
+            None
+        } else {
+            Some(self.open_there(vm, slot, want, next, ends.relay).await?)
+        };
+        let link = Link {
+            want: want.clone(),
+            remote,
+            end: Mutex::new(Some(QemuEnd::new(ends.qemu))),
+        };
+        links.insert((vm, slot), Arc::new(link));
+        Ok(())
+    }
+
+    async fn open_there(
+        &self,
         vm: Uuid,
         slot: u8,
         want: &VmUsb,
         next: bool,
         fd: OwnedFd,
-    ) -> Result<(), String> {
-        if want.node == self.me {
-            return self.open_here(vm, slot, want, next, fd).await;
-        }
+    ) -> Result<UsbLink, String> {
         let addr = self.addr(want.node)?;
         let qemu = std::os::unix::net::UnixStream::from(fd);
         qemu.set_nonblocking(true).map_err(text)?;
         let qemu = UnixStream::from_std(qemu).map_err(text)?;
         let open = UsbOpen { vm, slot, next };
         let open = self.peers.usb_open(NodeId(want.node), &addr, &open, qemu);
-        let link = timeout(OPEN_MAX, open)
+        timeout(OPEN_MAX, open)
             .await
             .map_err(|_| "the node of the device does not answer")?
-            .map_err(|e| e.message().to_string())?;
-        let want = want.clone();
-        links.insert((vm, slot), Link { want, link });
-        Ok(())
+            .map_err(|e| e.message().to_string())
     }
 
     async fn open_here(
@@ -312,10 +371,40 @@ impl UsbAgent {
         next: bool,
         fd: OwnedFd,
     ) -> Result<(), String> {
+        self.first_claim(vm, slot, want)?;
         let port = self.host.start(want).await?;
         let owner = owner(vm, slot);
         let attach = Request::Attach { next, owner };
         self.host.ask(&port, attach, Some(fd)).await.map(drop)
+    }
+
+    /// 켜진 두 VM이 같은 장치를 일련번호와 포트로 달리 가리킬 수 있다(옮겨 꽂았을 때). 번갈아 빼앗지 않게 늘 같은 하나만 준다.
+    fn first_claim(&self, vm: Uuid, slot: u8, want: &VmUsb) -> Result<(), String> {
+        let node = self.cluster.get::<NodeSpec>(self.me).map_err(text)?;
+        let node = node.ok_or("this node has no record")?;
+        let device = want.find(&node.status.usb);
+        let device = device.ok_or("the device is not plugged in")?;
+        let first = (self.wanted_here()?.into_iter())
+            .filter(|(_, u)| u.find(&node.status.usb) == Some(device))
+            .map(|(at, _)| at)
+            .min();
+        match first {
+            Some(at) if at != (vm, slot) => Err("another VM uses this device".into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// 켜진 VM이 쓰는 이 노드의 장치
+    fn wanted_here(&self) -> Result<Vec<(Seat, VmUsb)>, String> {
+        let (_, vms) = self.cluster.list::<VmSpec>().map_err(text)?;
+        let on = vms
+            .into_iter()
+            .filter(|v| v.spec.power == PowerState::Running);
+        let all = on.flat_map(|v| {
+            let slots = (0u8..).zip(v.spec.usb);
+            slots.map(move |(slot, u)| ((v.id, slot), u))
+        });
+        Ok(all.filter(|(_, u)| u.node == self.me).collect())
     }
 
     fn addr(&self, node: Uuid) -> Result<String, String> {
@@ -325,24 +414,23 @@ impl UsbAgent {
     }
 
     /// 이 노드의 장치를 쓰는 켜진 VM이 없는 중계를 끈다(장치는 노드의 드라이버로 돌아간다).
-    async fn stop_unused(&self, vms: &[Vm]) {
-        let relays = self.host.relays();
-        if relays.is_empty() {
-            return;
-        }
-        let Ok(Some(node)) = self.cluster.get::<NodeSpec>(self.me) else {
-            return;
-        };
-        let wanted: Vec<Option<&UsbDevice>> = (vms.iter())
-            .filter(|v| v.spec.power == PowerState::Running)
-            .flat_map(|v| &v.spec.usb)
-            .filter(|u| u.node == self.me)
-            .map(|u| u.find(&node.status.usb))
-            .collect();
-        for port in relays {
-            // 목록에서 못 찾은 장치는 막 꽂은 것일 수 있어 그동안은 아무것도 끄지 않는다.
-            let used = |d: &Option<&UsbDevice>| d.is_none_or(|d| d.port == port);
-            if !wanted.iter().any(used) {
+    async fn stop_unused(&self) {
+        for port in self.host.relays() {
+            // 다른 노드가 막 열었을 수 있어 중계마다 새로 읽는다.
+            let Ok(Some(node)) = self.cluster.get::<NodeSpec>(self.me) else {
+                return;
+            };
+            let Ok(wanted) = self.wanted_here() else {
+                return;
+            };
+            let plugged = |u: &VmUsb| u.find(&node.status.usb).is_some_and(|d| d.port == port);
+            if wanted.iter().any(|(_, u)| plugged(u)) {
+                continue;
+            }
+            // 막 꽂은 장치는 아직 목록에 없다: 이어 준 자리를 그 VM이 아직 쓰면 둔다.
+            let user = self.host.ask(&port, Request::Status, None).await;
+            let user = user.ok().and_then(|r| r.owner);
+            if !(wanted.iter()).any(|((vm, slot), _)| user == Some(owner(*vm, *slot))) {
                 self.host.stop(&port).await;
             }
         }
@@ -350,7 +438,7 @@ impl UsbAgent {
 
     /// 실시간 마이그레이션의 원본: 끝날 때까지 이 VM의 USB를 그대로 둔다.
     pub async fn begin_move(self: &Arc<Self>, id: Uuid) -> Result<UsbMove, String> {
-        let _links = self.links.lock().await;
+        let links = self.links.lock().await;
         let vm = self.cluster.get::<VmSpec>(id).map_err(text)?;
         let vm = vm.ok_or("VM was deleted")?;
         let slots = match self.hv.usb_slots(id).await {
@@ -359,7 +447,13 @@ impl UsbAgent {
             Err(e) => return Err(format!("cannot read the USB devices of the VM: {e}")),
         };
         let wants = (0u8..).zip(vm.spec.usb);
-        let wants = wants.filter(|(s, _)| slots.contains(s)).collect();
+        let wants = wants.filter(|(s, _)| slots.contains(s));
+        let wants = wants.map(|(slot, want)| Moving {
+            slot,
+            want,
+            link: links.get(&(id, slot)).cloned(),
+        });
+        let wants = wants.collect();
         self.moving.lock().unwrap().insert(id);
         Ok(UsbMove {
             agent: self.clone(),
@@ -374,51 +468,77 @@ impl UsbAgent {
     pub async fn receive(&self, vm: &Vm, slots: &[u8]) -> Result<(), String> {
         let mut links = self.links.lock().await;
         for &slot in slots {
-            let fd = (self.hv.attach_usb(vm.id, slot).await)
+            let ends = (self.hv.attach_usb(vm.id, slot).await)
                 .map_err(|e| format!("cannot add the USB device in slot {slot}: {e}"))?;
             let Some(want) = vm.spec.usb.get(usize::from(slot)) else {
                 continue;
             };
-            if let Err(e) = self.join(&mut links, vm.id, slot, want, true, fd).await {
+            if let Err(e) = self.join(&mut links, vm.id, slot, want, true, ends).await {
                 tracing::warn!(vm = %vm.name, slot, error = %e, "cannot reach the USB device; it will reconnect after the migration");
             }
         }
         Ok(())
     }
 
-    /// 전환 직전에 장치 → 원본을 멈추고 원본 QEMU가 다 읽기를 기다리거나(`hold`), 멈춤을 푼다.
-    async fn switch(&self, vm: Uuid, slot: u8, want: &VmUsb, hold: bool) -> Result<(), String> {
-        if want.node == self.me {
-            return self.switch_here(want, hold).await.map(drop);
+    /// 전환 직전, 게스트가 멈춘 때: 장치 → 원본을 멈추고, 원본 QEMU가 읽지 않은 것을 되찾아 중계에 돌려준다. 하나라도 되지 않으면
+    /// 중계가 이 흐름을 대상에 잇지 않으므로 장치가 게스트에서 새로 붙는다.
+    async fn hand_over(&self, vm: Uuid, m: &Moving) -> Result<(), String> {
+        let remote = m.link.as_ref().and_then(|l| l.remote.as_ref());
+        if remote.is_none() && m.want.node != self.me {
+            return Err("the device is not connected".into());
         }
-        let (node, addr) = (NodeId(want.node), self.addr(want.node)?);
-        let req = UsbSwitch { vm, slot, hold };
-        let sent = (self.peers.usb_switch(node, &addr, &req, HOLD_MAX).await)
-            .map_err(|e| e.message().to_string())?;
-        if !hold {
-            return Ok(());
+        let held = self.step(vm, m, UsbStep::Hold).await?;
+        let end = (m.link.as_ref()).and_then(|l| l.end.lock().unwrap().take());
+        let arrived = || remote.is_none_or(|r| r.given() == held.sent);
+        let Some(mut end) = end else {
+            // 데몬이 다시 떴다: 남은 것이 없을 때만 잇는다.
+            while !arrived() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            if remote.map_or(held.unread, |r| !r.all_read()) {
+                return Err("the VM has not read everything from the device".into());
+            }
+            return self.step(vm, m, UsbStep::Handover(vec![])).await.map(drop);
+        };
+        let tail = end.take_back(arrived).await.map_err(text)?;
+        self.step(vm, m, UsbStep::Handover(tail)).await?;
+        end.returned();
+        // 이동이 실패하면 다음 이동에 또 쓴다. 확정되면 `UsbMove::finish`가 버린다.
+        if let Some(l) = &m.link {
+            *l.end.lock().unwrap() = Some(end);
         }
-        let links = self.links.lock().await;
-        let link = links
-            .get(&(vm, slot))
-            .ok_or("the device is not connected")?;
-        match link.link.settled(sent, HOLD_MAX).await {
-            true => Ok(()),
-            false => Err("the VM does not read from the USB device".into()),
-        }
+        Ok(())
     }
 
-    async fn switch_here(&self, want: &VmUsb, hold: bool) -> Result<u64, String> {
+    /// 장치의 노드에 한 걸음을 시킨다.
+    async fn step(&self, vm: Uuid, m: &Moving, step: UsbStep) -> Result<Reply, String> {
+        if m.want.node == self.me {
+            return self.step_here(&m.want, step).await;
+        }
+        let (node, addr) = (NodeId(m.want.node), self.addr(m.want.node)?);
+        let slot = m.slot;
+        let req = UsbSwitch { vm, slot, step };
+        let sent = self.peers.usb_switch(node, &addr, &req, HOLD_MAX).await;
+        Ok(Reply {
+            sent: sent.map_err(|e| e.message().to_string())?,
+            ..Reply::default()
+        })
+    }
+
+    async fn step_here(&self, want: &VmUsb, step: UsbStep) -> Result<Reply, String> {
         let node = self.cluster.get::<NodeSpec>(self.me).map_err(text)?;
         let node = node.ok_or("this node has no record")?;
         let device = want.find(&node.status.usb);
         let port = &device.ok_or("the device is not plugged in")?.port;
-        let request = if hold {
-            Request::Hold
-        } else {
-            Request::Release
+        let (request, fd) = match step {
+            UsbStep::Hold => (Request::Hold, None),
+            UsbStep::Release => (Request::Release, None),
+            UsbStep::Handover(tail) => {
+                let (request, fd) = handover(tail).map_err(text)?;
+                (request, Some(fd))
+            }
         };
-        self.host.ask(port, request, None).await.map(|r| r.sent)
+        self.host.ask(port, request, fd).await
     }
 
     /// 이 노드의 장치를 쓰게 할지: 요청의 VM 기록에 이 노드의 장치가 적혀 있고, 부른 노드가 그 VM을 돌리거나(`next`면 받는) 노드다.
@@ -454,7 +574,8 @@ impl UsbDesk for UsbAgent {
 
     async fn switch(&self, node: Uuid, req: &UsbSwitch) -> Result<u64, String> {
         let want = self.permitted(node, req.vm, req.slot, false)?;
-        self.switch_here(&want, req.hold).await
+        let reply = self.step_here(&want, req.step.clone()).await?;
+        Ok(reply.sent)
     }
 }
 
@@ -473,12 +594,12 @@ impl UsbMove {
         Some(SwitchoverHook(Arc::new(move || {
             let (agent, wants) = (agent.clone(), wants.clone());
             Box::pin(async move {
-                let all = wants.iter().map(|(slot, want)| {
-                    let hold = timeout(HOLD_MAX, agent.switch(vm, *slot, want, true));
+                let all = wants.iter().map(|m| {
+                    let all = timeout(HOLD_MAX, agent.hand_over(vm, m));
                     async move {
-                        let r = hold.await.unwrap_or_else(|_| Err("timed out".into()));
+                        let r = all.await.unwrap_or_else(|_| Err("timed out".into()));
                         if let Err(e) = r {
-                            tracing::warn!(%vm, slot, error = %e, "cannot pause the USB device; it may reconnect in the guest");
+                            tracing::warn!(%vm, slot = m.slot, error = %e, "cannot hand over the USB device; it reconnects in the guest");
                         }
                     }
                 });
@@ -487,10 +608,17 @@ impl UsbMove {
         })))
     }
 
+    /// VM이 떠났다: 소켓 사본을 버려, 원본 QEMU가 끝나면 중계가 대상으로 바꾸게 한다.
+    pub fn finish(&self) {
+        for link in self.wants.iter().filter_map(|m| m.link.as_ref()) {
+            link.end.lock().unwrap().take();
+        }
+    }
+
     /// 마이그레이션이 실패했다: 멈춘 흐름을 다시 잇는다. 닿지 않으면 중계가 스스로 푼다.
     pub async fn release(&self) {
-        for (slot, want) in &self.wants {
-            let _ = timeout(HOLD_MAX, self.agent.switch(self.vm, *slot, want, false)).await;
+        for m in &self.wants {
+            let _ = timeout(HOLD_MAX, self.agent.step(self.vm, m, UsbStep::Release)).await;
         }
     }
 }

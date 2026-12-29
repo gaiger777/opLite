@@ -4575,14 +4575,18 @@ impl orbivisor_peer::usb::UsbDesk for FakeUsb {
         node: Uuid,
         req: &orbivisor_peer::usb::UsbSwitch,
     ) -> Result<u64, String> {
-        self.asked.lock().unwrap().push((node, req.slot, req.hold));
+        self.asked.lock().unwrap().push((
+            node,
+            req.slot,
+            req.step == orbivisor_peer::usb::UsbStep::Hold,
+        ));
         Ok(5)
     }
 }
 
 #[tokio::test]
 async fn a_usb_device_reaches_a_vm_on_another_node() {
-    use orbivisor_peer::usb::{UsbOpen, UsbSwitch};
+    use orbivisor_peer::usb::{UsbOpen, UsbStep, UsbSwitch};
     use tokio::net::UnixStream;
     let (ca, root, nodes) = start(1).await;
     let (relay, mut device) = UnixStream::pair().unwrap();
@@ -4635,15 +4639,15 @@ async fn a_usb_device_reaches_a_vm_on_another_node() {
     let switch = UsbSwitch {
         vm,
         slot: 1,
-        hold: true,
+        step: UsbStep::Hold,
     };
     let sent = nodes[0]
         .peers
         .usb_switch(target.id(), &target.addr, &switch, WAIT)
         .await
         .unwrap();
-    assert!(link.settled(sent, WAIT).await);
-    assert!(!link.settled(sent + 1, Duration::from_millis(50)).await);
+    assert_eq!(link.given(), sent);
+    assert!(link.all_read());
     assert_eq!(*desk.asked.lock().unwrap(), [(me, 1, false), (me, 1, true)]);
 
     // 이미 쓰는 장치는 까닭과 함께 거절한다.

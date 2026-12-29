@@ -102,10 +102,10 @@ is() {
 	if [ "$2" = "$3" ]; then ok "$1"; else fail "$1: $2"; fi
 }
 is "처음 설치: 사용자·SELinux 모듈, 데몬은 켜지 않음" "$(script post 1)" \
-	"useradd --system --user-group;useradd --system --user-group;semodule -i $WORK/orbivisor.cil;systemctl daemon-reload;"
+	"useradd --system --user-group;semodule -i $WORK/orbivisor.cil;systemctl daemon-reload;"
 : >"$WORK/enabled"
 is "켜져 있으면 다시 시작" "$(script post 2)" \
-	"useradd --system --user-group;useradd --system --user-group;semodule -i $WORK/orbivisor.cil;systemctl daemon-reload;systemctl restart orbivisord.service;"
+	"useradd --system --user-group;semodule -i $WORK/orbivisor.cil;systemctl daemon-reload;systemctl restart orbivisord.service;"
 is "업그레이드의 preun은 아무것도 하지 않는다" "$(script preun 1)" ""
 is "지울 때 멈춘다" "$(script preun 0)" "systemctl disable --now;"
 

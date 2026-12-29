@@ -4,8 +4,9 @@
 //! 데몬이 제어 소켓으로 명령 한 줄(JSON)을 보내고 답 한 줄을 받는다([`ask`]). QEMU 쪽 연결은 데몬이 만든 socketpair의 한쪽을
 //! 명령과 함께 넘긴다(SCM_RIGHTS). 그래서 가둔 QEMU가 중계의 소켓에 붙을 일이 없다.
 //!
-//! 실시간 마이그레이션(§2.2): 대상의 연결을 `attach {next}`로 먼저 걸고, 원본이 멈추면 `hold`로 장치 → 원본을 멈춘 뒤 원본이 다
-//! 읽기를 기다린다. 원본이 닫으면 대상으로 바꾼다. 멈추지 않은 채 원본이 닫히면 세션을 끝내고 다음 연결에서 장치를 새로 연다.
+//! 실시간 마이그레이션(§2.2): 대상의 연결을 `attach {next}`로 먼저 걸고, 원본이 멈추면 `hold`로 장치 → 원본을 멈춘다. 멈춘 QEMU는
+//! 소켓을 읽지 않으므로 VM의 노드가 원본이 읽지 않은 것을 되찾아 `handover`로 돌려준다. 그 뒤 원본이 닫으면 대상이 그것부터 이어
+//! 받는다. `handover` 없이 원본이 닫히면 세션을 끝내고 다음 연결에서 장치를 새로 연다: 바이트를 잃은 흐름을 잇지 않는다.
 
 use std::io::{self, IoSlice, IoSliceMut};
 use std::net::SocketAddr;
@@ -21,6 +22,8 @@ use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
+use crate::usb_filter::Filter;
+
 /// `hold`의 상한: 넘으면 다시 흘린다(장치가 게스트에서 한 번 다시 붙을 수 있다).
 pub const HOLD_MAX: Duration = Duration::from_secs(10);
 /// `usbredirect`가 뜰 때까지
@@ -29,6 +32,8 @@ const OPEN_MAX: Duration = Duration::from_secs(5);
 const ASK_MAX: Duration = Duration::from_secs(15);
 const MAX_LINE: usize = 4096;
 const CHUNK: usize = 64 * 1024;
+/// `handover`가 돌려주는 것의 상한(유닉스 소켓 버퍼보다 넉넉하다)
+pub const TAIL_MAX: usize = 4 * 1024 * 1024;
 
 /// 제어 명령
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,8 +45,12 @@ pub enum Request {
         next: bool,
         owner: String,
     },
-    /// 장치 → 지금 연결을 멈추고, 넘긴 것을 상대가 다 읽으면 답한다.
+    /// 장치 → 지금 연결을 멈춘다. 답의 `sent` 뒤로는 넘기지 않는다.
     Hold,
+    /// 멈춘 뒤 원본이 읽지 않은 `len`바이트를 함께 넘긴 연결로 돌려준다. 원본이 닫히면 대상이, 풀면 원본이 그것부터 받는다.
+    Handover {
+        len: usize,
+    },
     /// 멈춤을 푼다.
     Release,
     Status,
@@ -60,10 +69,17 @@ pub struct Reply {
     pub next: bool,
     /// 지금 연결에 넘긴 바이트. 연결이 다른 노드를 지나면 그쪽이 QEMU에 이만큼 넘겼는지 본다.
     pub sent: u64,
+    /// 넘긴 것 가운데 상대가 아직 읽지 않은 것이 있다.
+    #[serde(default)]
+    pub unread: bool,
+    /// 중계가 여는 장치(`버스-번호`). 뽑았다 꽂으면 번호가 바뀐다.
+    #[serde(default)]
+    pub device: String,
 }
 
 /// 중계 설정
 pub struct Relay {
+    pub device: String,
     /// 장치를 여는 명령(`usbredirect --device … --as {address}`)
     pub command: Vec<String>,
     /// 그 명령이 듣는 주소(중계의 비공개 네트워크 이름공간의 루프백)
@@ -71,37 +87,52 @@ pub struct Relay {
     pub control: PathBuf,
 }
 
-type Asked = (Request, Option<UnixStream>, oneshot::Sender<Reply>);
+/// 명령과 함께 온 것
+enum Given {
+    Client(UnixStream),
+    Tail(Vec<u8>),
+}
+
+type Asked = (Request, Option<Given>, oneshot::Sender<Reply>);
+/// 새 연결과, 장치를 연 뒤에 할 답
+type Waiting = (Client, oneshot::Sender<Reply>);
 
 impl Relay {
     /// 장치가 사라질 때까지 돈다.
     pub async fn run(self) -> io::Result<()> {
         let listener = UnixListener::bind(&self.control)?;
         let (tx, mut requests) = mpsc::channel::<Asked>(4);
+        let device = self.device.clone();
         let server = tokio::spawn(async move {
             loop {
                 match listener.accept().await {
-                    Ok((s, _)) => drop(tokio::spawn(serve(s, tx.clone()))),
+                    Ok((s, _)) => drop(tokio::spawn(serve(s, tx.clone(), device.clone()))),
                     Err(_) => sleep(Duration::from_millis(100)).await,
                 }
             }
         });
-        let mut client: Option<Client> = None;
+        let mut client: Option<Waiting> = None;
         let done = loop {
-            let client_now = match client.take() {
+            let (client_now, reply) = match client.take() {
                 Some(c) => c,
                 None => wait_client(&mut requests).await,
             };
             let (device, child) = match self.open().await {
                 Ok(d) => d,
-                Err(e) => break Err(e),
+                Err(e) => {
+                    let _ = reply.send(failed(&e.to_string()));
+                    // 답이 나갈 틈을 준다(끝나면 소켓과 함께 사라진다).
+                    sleep(Duration::from_millis(100)).await;
+                    break Err(e);
+                }
             };
+            let _ = reply.send(client_now.reply(false));
             let end = Session::new(device, client_now).run(&mut requests).await;
             stop(child).await;
             match end {
                 End::Device => break Ok(()),
                 End::Client => {}
-                End::Replaced(c) => client = Some(c),
+                End::Replaced(c, reply) => client = Some((c, reply)),
             }
         };
         server.abort();
@@ -148,23 +179,19 @@ async fn stop(mut child: Child) {
 }
 
 /// 붙은 연결이 없을 때: 첫 `attach`를 기다린다.
-async fn wait_client(requests: &mut mpsc::Receiver<Asked>) -> Client {
+async fn wait_client(requests: &mut mpsc::Receiver<Asked>) -> Waiting {
     loop {
         let Some((request, stream, reply)) = requests.recv().await else {
             return std::future::pending().await;
         };
-        let (answer, client) = match (request, stream) {
-            (Request::Attach { next: false, owner }, Some(s)) => {
-                let client = Client::new(s, owner);
-                (client.reply(false), Some(client))
+        let answer = match (request, stream) {
+            (Request::Attach { next: false, owner }, Some(Given::Client(s))) => {
+                return (Client::new(s, owner), reply);
             }
-            (Request::Status, _) => (Reply::default(), None),
-            _ => (failed("no VM is attached to the USB device"), None),
+            (Request::Status, _) => Reply::default(),
+            _ => failed("no VM is attached to the USB device"),
         };
         let _ = reply.send(answer);
-        if let Some(c) = client {
-            return c;
-        }
     }
 }
 
@@ -191,6 +218,18 @@ impl Pipe {
         }
     }
 
+    /// 넘겼던 `tail`을 돌려받아 남은 것보다 먼저 넘긴다.
+    fn put_back(&mut self, tail: &[u8]) {
+        let mut data = [tail, self.rest()].concat();
+        (self.start, self.end) = (0, data.len());
+        data.resize(data.len().max(CHUNK), 0);
+        self.data = data.into();
+    }
+
+    fn rest(&self) -> &[u8] {
+        &self.data[self.start..self.end]
+    }
+
     fn is_empty(&self) -> bool {
         self.start == self.end
     }
@@ -203,7 +242,7 @@ impl Pipe {
     }
 
     async fn drain(&mut self, to: &mut (impl AsyncWriteExt + Unpin)) -> io::Result<usize> {
-        let n = to.write(&self.data[self.start..self.end]).await?;
+        let n = to.write(self.rest()).await?;
         if n == 0 {
             return Err(io::ErrorKind::WriteZero.into());
         }
@@ -240,6 +279,8 @@ impl Client {
             owner: Some(self.owner.clone()),
             next,
             sent: self.sent,
+            unread: !self.read_all(),
+            device: String::new(),
         }
     }
 
@@ -267,17 +308,70 @@ pub fn unread(_socket: &impl AsFd) -> io::Result<i32> {
     Ok(0)
 }
 
+/// VM의 노드가 쥔 QEMU 쪽 소켓의 사본. 멈춘 QEMU가 읽지 않은 것을 되찾는 데 쓴다. 쥔 동안은 QEMU가 닫아도 중계가 모르므로
+/// QEMU가 끝날 때 버린다.
+pub struct QemuEnd {
+    fd: OwnedFd,
+    /// 되찾은 것을 아직 돌려주지 못했다. 이대로 버리면 흐름에 구멍이 나므로 연결을 끊는다.
+    taken: bool,
+}
+
+impl QemuEnd {
+    pub fn new(fd: OwnedFd) -> Self {
+        Self { fd, taken: false }
+    }
+
+    /// QEMU가 읽지 않은 것을 모두 읽는다. `arrived`가 참이 된 뒤에는 더 오지 않는다. QEMU가 멈춘 동안에만 부른다.
+    pub async fn take_back(&mut self, arrived: impl Fn() -> bool) -> io::Result<Vec<u8>> {
+        use rustix::net::{RecvFlags, recv};
+        let (mut tail, mut buf) = (Vec::new(), vec![0; CHUNK]);
+        loop {
+            let last = arrived();
+            loop {
+                match recv(&self.fd, &mut buf, RecvFlags::DONTWAIT) {
+                    Ok((0, _)) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                    Ok((n, _)) => {
+                        self.taken = true;
+                        tail.extend_from_slice(&buf[..n]);
+                    }
+                    Err(rustix::io::Errno::AGAIN) => break,
+                    Err(e) => return Err(e.into()),
+                }
+                if tail.len() > TAIL_MAX {
+                    return Err(io::Error::other("too much data is waiting"));
+                }
+            }
+            if last {
+                return Ok(tail);
+            }
+            sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    /// 되찾은 것을 중계에 돌려주었다.
+    pub fn returned(&mut self) {
+        self.taken = false;
+    }
+}
+
+impl Drop for QemuEnd {
+    fn drop(&mut self) {
+        if self.taken {
+            let _ = rustix::net::shutdown(&self.fd, rustix::net::Shutdown::Both);
+        }
+    }
+}
+
 struct Hold {
     until: Instant,
-    /// 원본이 다 읽었다. 이때부터 원본이 닫히면 다음 연결로 바꾼다.
-    drained: bool,
-    reply: Option<oneshot::Sender<Reply>>,
+    /// 원본이 읽지 않아 돌려받은 것. 있어야 원본이 닫힐 때 다음 연결로 바꾼다.
+    tail: Option<Vec<u8>>,
 }
 
 enum End {
     Device,
     Client,
-    Replaced(Client),
+    Replaced(Client, oneshot::Sender<Reply>),
 }
 
 /// 한 방향의 한 걸음(어느 쪽도 취소해도 잃지 않는다)
@@ -307,10 +401,9 @@ async fn early(next: &mut Option<Client>) -> io::Result<usize> {
     }
 }
 
-async fn tick(hold: &Option<Hold>) {
+async fn expired(hold: &Option<Hold>) {
     match hold {
-        Some(h) if h.drained => sleep_until(h.until).await,
-        Some(_) => sleep(Duration::from_millis(2)).await,
+        Some(h) => sleep_until(h.until).await,
         None => std::future::pending().await,
     }
 }
@@ -322,6 +415,7 @@ struct Session {
     current: Client,
     next: Option<Client>,
     hold: Option<Hold>,
+    filter: Filter,
 }
 
 impl Session {
@@ -332,6 +426,7 @@ impl Session {
             current,
             next: None,
             hold: None,
+            filter: Filter::default(),
         }
     }
 
@@ -345,21 +440,30 @@ impl Session {
             let current = &mut self.current;
             tokio::select! {
                 r = step(&mut self.to_client, device_rd, &mut current.wr),
-                    if self.hold.is_none() || !self.to_client.is_empty() => match r {
-                    Step::Read(Ok(1..)) => {}
+                    if self.hold.is_none() => match r {
+                    Step::Read(Ok(1..)) => self.filter.from_device(self.to_client.rest()),
                     Step::Read(_) => return End::Device,
                     Step::Wrote(Ok(n)) => current.sent += n as u64,
                     Step::Wrote(Err(_)) => return End::Client,
                 },
                 r = step(&mut current.from, &mut current.rd, device_wr) => match r {
-                    Step::Read(Ok(1..)) | Step::Wrote(Ok(_)) => {}
+                    Step::Read(Ok(1..)) => {
+                        if refused(&mut self.filter, current) {
+                            return End::Client;
+                        }
+                    }
+                    Step::Wrote(Ok(_)) => {}
                     Step::Wrote(Err(_)) => return End::Device,
                     Step::Read(_) => {
-                        let ready = self.hold.take().is_some_and(|h| h.drained);
-                        match self.next.take() {
-                            Some(n) if ready => self.current = n,
-                            _ => return End::Client,
+                        let tail = self.hold.take().and_then(|h| h.tail);
+                        let (Some(next), Some(tail)) = (self.next.take(), tail) else {
+                            return End::Client;
+                        };
+                        if refused(&mut self.filter, &next) {
+                            return End::Client;
                         }
+                        self.current = next;
+                        self.to_client.put_back(&tail);
                     }
                 },
                 r = early(&mut self.next) => {
@@ -372,7 +476,7 @@ impl Session {
                         return end;
                     }
                 }
-                () = tick(&self.hold) => self.check_hold(),
+                () = expired(&self.hold) => self.release(),
             }
         }
     }
@@ -380,56 +484,64 @@ impl Session {
     fn ask(
         &mut self,
         request: Request,
-        stream: Option<UnixStream>,
+        given: Option<Given>,
         reply: oneshot::Sender<Reply>,
     ) -> Option<End> {
-        match (request, stream) {
-            (Request::Attach { next: true, owner }, Some(s)) => {
+        match (request, given) {
+            (Request::Attach { next: true, owner }, Some(Given::Client(s))) => {
                 self.next = Some(Client::new(s, owner));
             }
-            (Request::Attach { next: false, owner }, Some(s)) => {
-                let client = Client::new(s, owner);
-                let _ = reply.send(client.reply(false));
-                return Some(End::Replaced(client));
+            (Request::Attach { next: false, owner }, Some(Given::Client(s))) => {
+                return Some(End::Replaced(Client::new(s, owner), reply));
             }
-            (Request::Attach { .. }, None) => {
+            (Request::Attach { .. }, _) => {
                 let _ = reply.send(failed("no connection came with the request"));
                 return None;
             }
             (Request::Hold, _) => {
+                self.release();
                 self.hold = Some(Hold {
                     until: Instant::now() + HOLD_MAX,
-                    drained: false,
-                    reply: Some(reply),
+                    tail: None,
                 });
-                return None;
             }
-            (Request::Release, _) => self.hold = None,
+            (Request::Handover { .. }, given) => {
+                match (&mut self.hold, given) {
+                    (Some(h), Some(Given::Tail(t))) => h.tail = Some(t),
+                    _ => {
+                        let _ = reply.send(failed("the USB device is not paused"));
+                        return None;
+                    }
+                };
+            }
+            (Request::Release, _) => self.release(),
             (Request::Status, _) => {}
         }
         let _ = reply.send(self.reply());
         None
     }
 
-    fn check_hold(&mut self) {
-        let answer = self.reply();
-        let Some(hold) = &mut self.hold else { return };
-        if !hold.drained && self.to_client.is_empty() && self.current.read_all() {
-            hold.drained = true;
-            if let Some(r) = hold.reply.take() {
-                let _ = r.send(answer);
-            }
-        } else if Instant::now() >= hold.until {
-            if let Some(r) = hold.reply.take() {
-                let _ = r.send(failed("the VM does not read from the USB device"));
-            }
-            self.hold = None;
+    /// 멈춤을 푼다. 돌려받은 것이 있으면 지금 연결에 다시 넘긴다.
+    fn release(&mut self) {
+        if let Some(tail) = self.hold.take().and_then(|h| h.tail) {
+            self.to_client.put_back(&tail);
+        }
+    }
+}
+
+/// 이 연결이 막 보낸 것을 장치에 넘기면 안 되는지
+fn refused(filter: &mut Filter, client: &Client) -> bool {
+    match filter.from_client(client.from.rest()) {
+        Ok(()) => false,
+        Err(why) => {
+            eprintln!("the VM {} sent {why}; disconnecting it", client.owner);
+            true
         }
     }
 }
 
 /// 제어 연결 하나: 한 줄을 받아 답한다. root나 중계와 같은 사용자만 받는다.
-async fn serve(stream: UnixStream, requests: mpsc::Sender<Asked>) {
+async fn serve(stream: UnixStream, requests: mpsc::Sender<Asked>, device: String) {
     let me = rustix::process::geteuid().as_raw();
     if !stream
         .peer_cred()
@@ -440,24 +552,56 @@ async fn serve(stream: UnixStream, requests: mpsc::Sender<Asked>) {
     let Ok(Ok((line, fd))) = timeout(ASK_MAX, receive(&stream)).await else {
         return;
     };
-    let client = fd.map(std::os::unix::net::UnixStream::from).and_then(|s| {
+    let given = fd.map(std::os::unix::net::UnixStream::from).and_then(|s| {
         s.set_nonblocking(true).ok()?;
         UnixStream::from_std(s).ok()
     });
-    let answer = match serde_json::from_slice(&line) {
+    let mut answer = match serde_json::from_slice(&line) {
         Ok(request) => {
+            let given = match (&request, given) {
+                (Request::Handover { len }, Some(s)) => match read_tail(s, *len).await {
+                    Some(tail) => Some(Given::Tail(tail)),
+                    None => return,
+                },
+                (_, s) => s.map(Given::Client),
+            };
             let (tx, rx) = oneshot::channel();
-            match requests.send((request, client, tx)).await {
+            match requests.send((request, given, tx)).await {
                 Ok(()) => rx.await.unwrap_or_else(|_| failed("the USB session ended")),
                 Err(_) => return,
             }
         }
         Err(e) => failed(&format!("bad request: {e}")),
     };
+    answer.device = device;
     let mut stream = stream;
     let mut out = serde_json::to_vec(&answer).unwrap_or_default();
     out.push(b'\n');
     let _ = stream.write_all(&out).await;
+}
+
+/// `handover`와 함께 온 `len`바이트. 모자라거나 남으면 없다.
+async fn read_tail(stream: UnixStream, len: usize) -> Option<Vec<u8>> {
+    if len > TAIL_MAX {
+        return None;
+    }
+    let mut tail = Vec::with_capacity(len);
+    let mut stream = stream.take(len as u64 + 1);
+    timeout(ASK_MAX, stream.read_to_end(&mut tail))
+        .await
+        .ok()?
+        .ok()?;
+    (tail.len() == len).then_some(tail)
+}
+
+/// 원본이 읽지 않은 `tail`을 중계에 돌려준다.
+pub fn handover(tail: Vec<u8>) -> io::Result<(Request, OwnedFd)> {
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
+    ours.set_nonblocking(true)?;
+    let mut ours = UnixStream::from_std(ours)?;
+    let request = Request::Handover { len: tail.len() };
+    tokio::spawn(async move { ours.write_all(&tail).await });
+    Ok((request, theirs.into()))
 }
 
 /// 줄 하나와 함께 온 fd 하나
@@ -496,7 +640,7 @@ async fn receive(stream: &UnixStream) -> io::Result<(Vec<u8>, Option<OwnedFd>)> 
     }
 }
 
-/// 중계에 명령 하나를 보내고 답을 받는다. `client`(QEMU 쪽 연결의 한쪽)는 `attach`에만 넘긴다.
+/// 중계에 명령 하나를 보내고 답을 받는다. `client`는 `attach`면 QEMU 쪽 연결의 한쪽, `handover`면 [`handover`]가 만든 것이다.
 pub async fn ask(control: &Path, request: Request, client: Option<OwnedFd>) -> io::Result<Reply> {
     use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
     let talk = async {
@@ -545,6 +689,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
+    use crate::usb_filter::message::{data, hello, narrow};
 
     /// 가짜 장치: `usbredirect` 대신 시험이 듣는 주소에 중계가 붙는다.
     struct Bench {
@@ -558,6 +703,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let device = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let relay = Relay {
+                device: "001-004".into(),
                 command: vec!["sleep".into(), "60".into()],
                 address: device.local_addr().unwrap(),
                 control: dir.path().join("ctl"),
@@ -573,21 +719,34 @@ mod tests {
             ask(&self.dir.path().join("ctl"), request, None).await
         }
 
-        /// QEMU 쪽 연결을 붙인다.
-        async fn attach(&self, next: bool) -> UnixStream {
+        /// QEMU 쪽 연결을 붙인다. 첫 연결이면 장치가 열리고, 양쪽이 hello를 주고받는다.
+        async fn attach(&self) -> (UnixStream, TcpStream) {
+            let (mut ours, dev) = tokio::join!(self.connect(false), self.device());
+            let mut dev = dev;
+            dev.write_all(&hello(0)).await.unwrap();
+            expect(&mut ours, &hello(0)).await;
+            ours.write_all(&hello(0)).await.unwrap();
+            expect(&mut dev, &hello(0)).await;
+            (ours, dev)
+        }
+
+        async fn connect(&self, next: bool) -> UnixStream {
             let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
-            ask(
-                &self.dir.path().join("ctl"),
-                Request::Attach {
-                    next,
-                    owner: if next { "target" } else { "source" }.into(),
-                },
-                Some(theirs.into()),
-            )
-            .await
-            .unwrap();
+            let owner = if next { "target" } else { "source" }.into();
+            let request = Request::Attach { next, owner };
+            let control = self.dir.path().join("ctl");
+            ask(&control, request, Some(theirs.into())).await.unwrap();
             ours.set_nonblocking(true).unwrap();
             UnixStream::from_std(ours).unwrap()
+        }
+
+        /// 원본이 읽지 않은 것을 되찾아 돌려준다(VM의 노드가 하는 일).
+        async fn give_back(&self, source: &UnixStream) -> io::Result<()> {
+            let mut end = QemuEnd::new(source.as_fd().try_clone_to_owned().unwrap());
+            let (request, fd) = handover(end.take_back(|| true).await?)?;
+            ask(&self.dir.path().join("ctl"), request, Some(fd)).await?;
+            end.returned();
+            Ok(())
         }
 
         async fn device(&self) -> TcpStream {
@@ -619,48 +778,40 @@ mod tests {
     #[tokio::test]
     async fn carries_bytes_and_opens_the_device_again_for_a_new_client() {
         let b = Bench::new().await;
-        assert_eq!(b.ask(Request::Status).await.unwrap(), Reply::default());
+        let idle = b.ask(Request::Status).await.unwrap();
+        assert_eq!((idle.owner, idle.device.as_str()), (None, "001-004"));
         assert!(b.ask(Request::Hold).await.is_err());
-        let mut vm = b.attach(false).await;
-        let mut dev = b.device().await;
+        let (mut vm, mut dev) = b.attach().await;
         dev.write_all(b"hello").await.unwrap();
         expect(&mut vm, b"hello").await;
-        vm.write_all(b"data").await.unwrap();
-        expect(&mut dev, b"data").await;
+        vm.write_all(&data(b"data")).await.unwrap();
+        expect(&mut dev, &data(b"data")).await;
         let status = b.ask(Request::Status).await.unwrap();
         assert_eq!(
             (status.owner.as_deref(), status.next, status.sent),
-            (Some("source"), false, 5)
+            (Some("source"), false, 5 + hello(0).len() as u64)
         );
         // VM이 끊으면 장치도 놓고, 다음 연결은 장치를 새로 연다.
         drop(vm);
         closed(&mut dev).await;
-        let mut vm = b.attach(false).await;
-        let mut dev = b.device().await;
+        let (mut vm, mut dev) = b.attach().await;
         dev.write_all(b"again").await.unwrap();
         expect(&mut vm, b"again").await;
         // 바꿔 붙이면 앞 연결이 닫힌다.
-        let _other = b.attach(false).await;
+        let (_other, dev) = b.attach().await;
         closed(&mut vm).await;
         // 장치가 사라지면 중계가 끝난다.
         drop(dev);
-        drop(b.device().await);
-        assert!(
-            timeout(Duration::from_secs(5), b.relay)
-                .await
-                .unwrap()
-                .unwrap()
-                .is_ok()
-        );
+        let end = timeout(Duration::from_secs(5), b.relay).await;
+        assert!(end.unwrap().unwrap().is_ok());
     }
 
-    /// 양쪽이 계속 보내는 중에 바꿔 끼운다: 한 바이트도 잃거나 두 번 가지 않는다.
+    /// 양쪽이 계속 보내는 중에 바꿔 끼운다. 멈춘 원본은 QEMU처럼 아무것도 읽지 않는다: 한 바이트도 잃거나 두 번 가지 않는다.
     #[tokio::test]
     async fn switches_to_the_migration_target_without_losing_a_byte() {
         const N: u32 = 200_000;
         let b = Bench::new().await;
-        let mut source = b.attach(false).await;
-        let dev = b.device().await;
+        let (mut source, dev) = b.attach().await;
         let (mut dev_rd, mut dev_wr) = dev.into_split();
         let writer = tokio::spawn(async move {
             for chunk in (0..N).collect::<Vec<_>>().chunks(1000) {
@@ -669,26 +820,31 @@ mod tests {
             }
             dev_wr
         });
-        let mut target = b.attach(true).await;
-        target.write_all(b"-target").await.unwrap();
+        let mut target = b.connect(true).await;
+        target.write_all(&data(b"target")).await.unwrap();
         let mut got = vec![0; 40_000];
         source.read_exact(&mut got).await.unwrap();
-        // 멈춘 뒤 원본이 읽는 것은 답이 말하는 만큼이고, 더 오지 않는다.
-        let ctl = b.dir.path().join("ctl");
-        let hold = tokio::spawn(async move { ask(&ctl, Request::Hold, None).await.unwrap() });
-        let mut buf = vec![0; 65536];
-        while let Ok(n) = timeout(Duration::from_millis(300), source.read(&mut buf)).await {
-            got.extend_from_slice(&buf[..n.unwrap()]);
+        // 실패한 이동이 한 번 끼어도 이어진다.
+        for release in [true, false] {
+            let held = b.ask(Request::Hold).await.unwrap();
+            assert!(held.next);
+            #[cfg(target_os = "linux")]
+            assert!(held.unread);
+            b.give_back(&source).await.unwrap();
+            if release {
+                b.ask(Request::Release).await.unwrap();
+                let mut more = vec![0; 40_000];
+                source.read_exact(&mut more).await.unwrap();
+                got.extend(more);
+            }
         }
-        let held = hold.await.unwrap();
-        assert!(held.next);
-        assert_eq!(held.sent, got.len() as u64);
         // 원본이 늦게 보낸 것도 대상의 것보다 먼저 간다.
-        source.write_all(b"late").await.unwrap();
+        source.write_all(&data(b"late")).await.unwrap();
         drop(source);
-        expect(&mut dev_rd, b"late-target").await;
+        expect(&mut dev_rd, &[data(b"late"), data(b"target")].concat()).await;
         let mut rest = vec![0; N as usize * 4 - got.len()];
-        target.read_exact(&mut rest).await.unwrap();
+        let all = target.read_exact(&mut rest);
+        timeout(Duration::from_secs(5), all).await.unwrap().unwrap();
         got.extend(rest);
         let want: Vec<u8> = (0..N).flat_map(u32::to_be_bytes).collect();
         assert!(got == want);
@@ -703,32 +859,71 @@ mod tests {
     #[tokio::test]
     async fn a_failed_migration_leaves_the_source_attached() {
         let b = Bench::new().await;
-        let mut source = b.attach(false).await;
-        let mut dev = b.device().await;
-        let target = b.attach(true).await;
+        let (mut source, mut dev) = b.attach().await;
+        let target = b.connect(true).await;
         b.ask(Request::Hold).await.unwrap();
         dev.write_all(b"while held").await.unwrap();
         drop(target);
-        assert!(
-            timeout(Duration::from_millis(100), source.readable())
-                .await
-                .is_err()
-        );
+        sleep(Duration::from_millis(100)).await;
+        let held = source.try_read(&mut [0; 1]).unwrap_err();
+        assert_eq!(held.kind(), io::ErrorKind::WouldBlock);
         let r = b.ask(Request::Release).await.unwrap();
         assert!(!r.next);
         expect(&mut source, b"while held").await;
+        // 푼 뒤에 온 것은 받지 않는다: 순서가 어긋난다.
+        assert!(b.give_back(&source).await.is_err());
     }
 
-    /// 멈추지 않은 채 원본이 닫히면 대상은 앞 세션을 잇지 않는다.
+    /// 읽지 않은 것을 돌려받지 못한 채 원본이 닫히면 대상은 앞 세션을 잇지 않는다.
     #[tokio::test]
-    async fn a_source_that_dies_ends_the_session() {
+    async fn a_source_that_leaves_without_a_handover_ends_the_session() {
+        for held in [false, true] {
+            let b = Bench::new().await;
+            let (source, mut dev) = b.attach().await;
+            let mut target = b.connect(true).await;
+            if held {
+                b.ask(Request::Hold).await.unwrap();
+            }
+            drop(source);
+            closed(&mut target).await;
+            closed(&mut dev).await;
+            assert_eq!(b.ask(Request::Status).await.unwrap().owner, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_dangerous_request_never_reaches_the_device() {
         let b = Bench::new().await;
-        let source = b.attach(false).await;
-        let mut dev = b.device().await;
-        let mut target = b.attach(true).await;
-        drop(source);
-        closed(&mut target).await;
+        let (mut vm, mut dev) = b.attach().await;
+        vm.write_all(&narrow(12, &[1, 8, 1])).await.unwrap();
+        closed(&mut vm).await;
         closed(&mut dev).await;
-        assert_eq!(b.ask(Request::Status).await.unwrap(), Reply::default());
+    }
+
+    #[tokio::test]
+    async fn a_device_that_does_not_open_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let control = dir.path().join("ctl");
+        let relay = Relay {
+            device: "001-004".into(),
+            command: vec!["false".into()],
+            address: "127.0.0.1:1".parse().unwrap(),
+            control: control.clone(),
+        };
+        let relay = tokio::spawn(relay.run());
+        while !control.exists() {
+            sleep(Duration::from_millis(5)).await;
+        }
+        let (_ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let owner = "source".into();
+        let attach = Request::Attach { next: false, owner };
+        let e = ask(&control, attach, Some(theirs.into()))
+            .await
+            .unwrap_err();
+        assert!(
+            e.to_string().starts_with("cannot open the USB device"),
+            "{e}"
+        );
+        assert!(relay.await.unwrap().is_err());
     }
 }

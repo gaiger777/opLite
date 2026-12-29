@@ -5,12 +5,6 @@ if ! getent passwd orbivisor-qemu >/dev/null; then
 		--shell /usr/sbin/nologin --comment "Orbivisor VM QEMU" orbivisor-qemu ||
 		echo "orbivisor: cannot create the user orbivisor-qemu; VMs will not start until it exists (or set [hypervisor] qemu_user = \"\")" >&2
 fi
-# 노드의 USB 장치를 여는 사용자(계획 187)
-if ! getent passwd orbivisor-usb >/dev/null; then
-	useradd --system --user-group --no-create-home --home-dir /nonexistent \
-		--shell /usr/sbin/nologin --comment "Orbivisor USB devices" orbivisor-usb ||
-		echo "orbivisor: cannot create the user orbivisor-usb; USB devices of this node cannot be given to VMs" >&2
-fi
 cil="${ORBIVISOR_SELINUX_CIL:-/usr/share/orbivisor/selinux/orbivisor.cil}"
 if [ -f "$cil" ] && command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled &&
 	command -v semodule >/dev/null 2>&1; then

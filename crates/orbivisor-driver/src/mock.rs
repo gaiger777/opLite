@@ -3723,14 +3723,16 @@ impl Hypervisor for MockHypervisor {
         Self::hotplug_call(&mut st, HotplugCall::RelinkNic { id, index, to_ovn })
     }
 
-    async fn attach_usb(&self, id: Uuid, slot: u8) -> Result<std::os::fd::OwnedFd, DriverError> {
+    async fn attach_usb(&self, id: Uuid, slot: u8) -> Result<crate::UsbEnds, DriverError> {
         let mut st = self.state.lock().unwrap();
         if !st.vms.contains_key(&id) {
             return Err(DriverError::NotRunning(id));
         }
         let (near, far) = std::os::unix::net::UnixStream::pair()?;
+        let qemu = near.try_clone()?.into();
         st.usb.insert((id, slot), near);
-        Ok(far.into())
+        let relay = far.into();
+        Ok(crate::UsbEnds { relay, qemu })
     }
 
     async fn detach_usb(&self, id: Uuid, slot: u8) -> Result<bool, DriverError> {

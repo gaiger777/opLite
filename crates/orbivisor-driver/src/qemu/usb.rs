@@ -1,7 +1,6 @@
 //! USB 장치 붙이기(계획 187 §4): 자리마다 `usb-redir` 장치 하나. QEMU 쪽 연결은 여기서 만든 socketpair의 한쪽이고, 다른 쪽을
 //! 부른 쪽이 중계(`usb_relay`)에 넘긴다. QEMU는 노드의 USB를 열지 않는다.
 
-use std::os::fd::OwnedFd;
 use std::time::Duration;
 
 use orbivisor_qemu::{QmpClient, QmpError};
@@ -9,7 +8,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{QemuHypervisor, qmp_call, unplug};
-use crate::DriverError;
+use crate::{DriverError, UsbEnds};
 
 /// 자리 0의 컨트롤러 포트. 켤 때 다는 장치(태블릿·키보드·Windows on Arm의 CD)가 1부터 차지하므로 끝에서부터 쓴다.
 /// 마이그레이션의 두 쪽이 같아야 해 못박는다.
@@ -24,7 +23,7 @@ fn chardev(slot: u8) -> String {
 }
 
 impl QemuHypervisor {
-    pub(super) async fn usb_attach(&self, id: Uuid, slot: u8) -> Result<OwnedFd, DriverError> {
+    pub(super) async fn usb_attach(&self, id: Uuid, slot: u8) -> Result<UsbEnds, DriverError> {
         let handle = self.running_handle(id)?;
         let qmp = &handle.qmp;
         if !remove(qmp, slot, Duration::from_secs(5)).await? {
@@ -37,6 +36,7 @@ impl QemuHypervisor {
             label.as_deref(),
             std::os::unix::net::UnixStream::pair,
         )?;
+        let qemu = near.try_clone()?.into();
         let (dev, back) = (device(slot), chardev(slot));
         qmp_call(qmp.getfd(&back, near.into()), "QMP getfd").await?;
         let backend = json!({ "type": "socket", "data": {
@@ -59,7 +59,8 @@ impl QemuHypervisor {
             let _ = ask(qmp, "chardev-remove", json!({ "id": back })).await;
             return Err(e);
         }
-        Ok(far.into())
+        let relay = far.into();
+        Ok(UsbEnds { relay, qemu })
     }
 
     pub(super) async fn usb_detach(&self, id: Uuid, slot: u8) -> Result<bool, DriverError> {
