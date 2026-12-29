@@ -113,6 +113,14 @@ it("checks first and turns on only with force when peers are outside the allow l
 
 it("turns on the recommended SDN alert rules with the server's sdn-defaults", async () => {
   sdn();
+  // node-b는 `lb-proxy`를 모른다: 서버가 만들지 않을 규칙 하나는 세지 않는다.
+  const knows = (n: typeof N1, features: string[]) => ({
+    ...n,
+    status: { ...n.status, features: [...(n.status.features ?? []), ...features] },
+  });
+  mockLists({
+    node: [knows(N1, ["lb-metrics", "lb-tls", "lb-proxy"]), knows(N2, ["lb-metrics", "lb-tls"])],
+  });
   const sent: unknown[] = [];
   server.use(
     http.get(apiUrl("/alert-rules"), () =>
@@ -194,10 +202,10 @@ it("turns on the recommended SDN alert rules with the server's sdn-defaults", as
   expect(await screen.findByText(/1 SDN alert rule\./)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Turn on SDN alerts" }));
   const dialog = await screen.findByRole("dialog", { name: "Turn on SDN alerts" });
-  await user.click(within(dialog).getByRole("button", { name: "Create 11 rules" }));
+  await user.click(within(dialog).getByRole("button", { name: "Create 10 rules" }));
   expect(await within(dialog).findByText("Choose 1 to 16 notification targets.")).toBeVisible();
   await user.click(within(dialog).getByLabelText("ops"));
-  await user.click(within(dialog).getByRole("button", { name: "Create 11 rules" }));
+  await user.click(within(dialog).getByRole("button", { name: "Create 10 rules" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toEqual({ targets: ["ops"] });
   expect(await screen.findByText("Created 6 SDN alert rules; 2 already existed.")).toBeVisible();

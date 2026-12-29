@@ -63,7 +63,7 @@ pub struct LoadBalancerMetrics {
     pub autoscale: Option<BTreeMap<String, Cf>>,
     /// 지금 멤버마다의 지난 1분(리스너 차례)
     pub members: Vec<LbMemberTraffic>,
-    /// 답하지 않은 노드 이름(그 노드가 나눈 몫이 빠진다)
+    /// 통신이나 자동 확장의 기록을 주지 않은 노드 이름(그 노드의 값이 빠진다)
     pub unreachable: Vec<String>,
     /// 이 기록을 모르는 옛 노드 이름
     pub unsupported: Vec<String>,
@@ -250,10 +250,10 @@ pub async fn get_load_balancer_metrics(
         if !sees_source(&state, &principal, source) {
             return Ok(None);
         }
-        ask(&state, &scale).await.map(|a| Some(largest(&a.replies)))
+        ask(&state, &scale).await.map(Some)
     };
-    let (traffic, autoscale) = tokio::join!(ask(&state, &traffic), scale);
-    let (traffic, autoscale) = (traffic?, autoscale?);
+    let (traffic, scale) = tokio::join!(ask(&state, &traffic), scale);
+    let (mut traffic, scale) = (traffic?, scale?);
     let Some(first) = traffic.replies.first() else {
         return Err(if traffic.unreachable.is_empty() {
             ApiError::conflict(
@@ -261,9 +261,20 @@ pub async fn get_load_balancer_metrics(
                 "no node keeps load balancer metrics yet; upgrade the nodes first",
             )
         } else {
-            unreachable("no node answered with load balancer metrics")
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "node_unreachable",
+                "no node answered with load balancer metrics",
+            )
         });
     };
+    // 자동 확장 기록만 주지 못한 노드도 알린다: 빈 기록이 "있은 일 없음"으로 보이지 않게(Q-1965).
+    let autoscale = scale.map(|a| {
+        traffic.unreachable.extend(a.unreachable);
+        largest(&a.replies)
+    });
+    traffic.unreachable.sort();
+    traffic.unreachable.dedup();
     let world = World::load(&state)?;
     let view =
         |sees: &dyn Fn(&Vm) -> bool| lb_view(&world, sees, &|_| {}, None, &[], lb.clone()).members;

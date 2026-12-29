@@ -117,3 +117,20 @@ it("adds requests, response codes, response time and failed TLS for the proxy mo
   await screen.findByRole("heading", { name: "New connections" });
   expect(screen.queryByRole("heading", { name: "Requests" })).not.toBeInTheDocument();
 });
+
+it("does not say nothing was scaled when a node's record is missing", async () => {
+  mockLists({});
+  const metrics = (unreachable: string[]) =>
+    server.use(
+      http.get(apiUrl("/load-balancers/:key/metrics"), () =>
+        HttpResponse.json({ ...METRICS, unreachable, autoscale: {} }),
+      ),
+    );
+  metrics(["n2"]);
+  const { unmount } = renderPage(<MonitorTab lb={LB} />);
+  expect(await screen.findByText(/No scaling events in the records received/)).toBeInTheDocument();
+  unmount();
+  metrics([]);
+  renderPage(<MonitorTab lb={LB} />);
+  expect(await screen.findByText(/Nothing was scaled out or in/)).toBeInTheDocument();
+});

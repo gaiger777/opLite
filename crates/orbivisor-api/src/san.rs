@@ -252,8 +252,9 @@ pub async fn prepare(
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
-/// 노드 하나의 훑어보기를 기다리는 시간. 닿지 않는 iSCSI 포털은 iscsiadm이 2분까지 붙든다.
-const SCAN_TIMEOUT: Duration = Duration::from_secs(150);
+/// 노드 하나의 훑어보기를 기다리는 시간: 노드의 단계별 한도(붙기 60초, 다시 읽기 20초, LUN 목록 120초)의 합보다 길어야 붙지
+/// 못한 까닭과 본 LUN을 받는다(Q-1973).
+const SCAN_TIMEOUT: Duration = Duration::from_secs(210);
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

@@ -1065,6 +1065,8 @@ pub async fn revert_snapshot(
     reverted.spec.placement = vm.spec.placement.clone();
     reverted.spec.container = vm.spec.container;
     reverted.spec.usb = vm.spec.usb.clone();
+    // 폴더도 Task가 지금 것을 지킨다: `gpu.use`와 풀의 허용 폴더, 할당량을 지금 폴더로 본다(Q-1974).
+    reverted.spec.folder = vm.spec.folder;
     // 되돌리기가 지금보다 넓은 허용 주소를 되살리면 그 네트워크의 `network.config`(계획 139-2 — 뒤에 줄인 것을 되돌려 열지 않게)
     crate::vms::check_allowed_addresses(&state, &principal, &reverted.spec, Some(&vm.spec))?;
     // 그 뒤에 뺀 네트워크·보안 그룹·장치, 제한된 CPU 플래그, 전용 CPU·메모리도 VM 수정처럼 권한이 있어야 되살린다(Q-264)

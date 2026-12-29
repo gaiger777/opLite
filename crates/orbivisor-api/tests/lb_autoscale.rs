@@ -28,6 +28,9 @@ use uuid::Uuid;
 /// 가짜 지표가 목록 기록으로 낼 부하 분산기
 static LISTED: Mutex<Uuid> = Mutex::new(Uuid::nil());
 
+/// 가짜 지표가 읽지 못하는 기록: 부하 분산기 id와 통신(`lb`)·자동 확장(`scale`)
+static BROKEN: Mutex<Vec<(Uuid, &str)>> = Mutex::new(Vec::new());
+
 /// 첫 고리의 시각(유닉스 초)
 const T0: u64 = 1_800_000_000;
 
@@ -68,6 +71,14 @@ impl MetricsSource for Load {
 
     /// 부하 분산 모니터링(계획 178)이 읽는 칸 하나
     fn history(&self, q: &HistoryQuery) -> Result<HistoryReply, HistoryError> {
+        let broken = match &q.scope {
+            HistoryScope::Lb { id } => Some((*id, "lb")),
+            HistoryScope::LbScale { id } => Some((*id, "scale")),
+            _ => None,
+        };
+        if broken.is_some_and(|b| BROKEN.lock().unwrap().contains(&b)) {
+            return Err(HistoryError::Io("broken".into()));
+        }
         let column = match &q.scope {
             HistoryScope::Lb { .. } => "lb_new".to_string(),
             HistoryScope::LbScale { .. } => "lb_members".to_string(),
@@ -826,4 +837,26 @@ async fn manifests_do_not_drift() {
     without["spec"].as_object_mut().unwrap().remove("autoscale");
     let same = plan(without).await.1;
     assert_eq!(same["summary"]["unchanged"], 1, "{same}");
+}
+
+/// 기록을 주지 못한 노드는 알린다: 자동 확장의 기록만 못 읽어도 `unreachable`에 적고(Q-1965), 통신 기록을 준 노드가 없으면
+/// 멤버의 잘못(400)이 아니라 503 `node_unreachable`이다(Q-1964).
+#[tokio::test]
+async fn missing_records_are_told_apart_from_nothing_happened() {
+    let rig = Rig::start().await;
+    rig.enable().await;
+    let id = rig.lb().id;
+    let path = "/load-balancers/front/metrics?range=hour";
+    let all = read(rig.admin.get(path).await);
+    assert_eq!(all["unreachable"], json!([]), "{all}");
+    BROKEN.lock().unwrap().push((id, "scale"));
+    let seen = read(rig.admin.get(path).await);
+    assert_eq!(seen["autoscale"], json!({}), "{seen}");
+    assert_eq!(seen["unreachable"].as_array().unwrap().len(), 1, "{seen}");
+    BROKEN.lock().unwrap().push((id, "lb"));
+    refused(
+        rig.admin.get(path).await,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "node_unreachable",
+    );
 }

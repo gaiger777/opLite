@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { useAlertRules, useNotificationTargets } from "@/alerts/alerts";
 import { isSdn, SDN_DEFAULTS, takenDefaults } from "@/alerts/rules";
 import { api, call } from "@/api/client";
+import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
 import { FormDialog } from "@/components/FormDialog";
 import { Section } from "@/components/Section";
@@ -66,10 +67,16 @@ function SdnDefaultsDialog({ taken, onClose }: { taken: string[]; onClose(): voi
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const targets = useNotificationTargets();
+  const nodes = useList("node");
   const [chosen, setChosen] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const names = (targets.data ?? []).map((x) => x.name);
-  const todo = SDN_DEFAULTS.filter((r) => !taken.includes(r.name));
+  // 옛 노드가 모르는 조건은 서버가 만들지 않으므로 보이지도 세지도 않는다.
+  const rules = SDN_DEFAULTS.filter(
+    (r) =>
+      !r.feature || (nodes.data ?? []).every((n) => (n.status.features ?? []).includes(r.feature!)),
+  );
+  const todo = rules.filter((r) => !taken.includes(r.name));
 
   async function submit() {
     if (chosen.length === 0) {
@@ -95,7 +102,7 @@ function SdnDefaultsDialog({ taken, onClose }: { taken: string[]; onClose(): voi
       onSubmit={submit}
     >
       <ul className="flex flex-col gap-1 text-sm">
-        {SDN_DEFAULTS.map((r) => (
+        {rules.map((r) => (
           <li
             key={r.name}
             className={taken.includes(r.name) ? "text-muted-foreground line-through" : undefined}

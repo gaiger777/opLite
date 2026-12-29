@@ -78,16 +78,20 @@ export function scaleMarks(m: ScaleSeries): { marks: ChartMark[]; counts: number
   return { marks, counts };
 }
 
-/** 끝에서부터 `ok`인 칸이 이어진 분(모르는 칸은 건너뛴다) */
-function lasting(columns: (number | null)[][], stepMs: number, ok: (v: number[]) => boolean) {
+/** 끝에서부터 `ok`인 칸이 이어진 분(아무 열도 모르는 칸은 건너뛴다) */
+function lasting(
+  columns: (number | null)[][],
+  stepMs: number,
+  ok: (v: (number | null)[]) => boolean,
+) {
   const n = Math.max(0, ...columns.map((c) => c.length));
   let from = n;
   for (let i = n - 1; i >= 0; i -= 1) {
-    const known = columns.map((c) => c[i]).filter((v): v is number => v != null);
-    if (known.length === 0) {
+    const slot = columns.map((c) => c[i] ?? null);
+    if (slot.every((v) => v === null)) {
       continue;
     }
-    if (!ok(known)) {
+    if (!ok(slot)) {
       break;
     }
     from = i;
@@ -95,10 +99,14 @@ function lasting(columns: (number | null)[][], stepMs: number, ok: (v: number[])
   return Math.floor(((n - from) * stepMs) / 60_000);
 }
 
-/** 지금 이어지고 있는 조건과 그 분: 늘림 기준 이상 또는 줄임 기준 이하(서버의 판단과 같은 조건) */
+/**
+ * 지금 이어지고 있는 조건과 그 분: 늘림 기준 이상 또는 줄임 기준 이하(서버 `Tracker::observe`와 같은 조건). 줄이기는 서비스 중인
+ * 복제(`clones`)와 도는 VM 둘 이상이 있고, 한 대를 빼도 늘림 기준에 닿지 않을 때만이다.
+ */
 export function pending(
   cfg: Autoscale,
   m: ScaleSeries,
+  clones: number,
 ): { kind: "above" | "below"; minutes: number } | undefined {
   const out = cfg.scale_out!;
   const cpu = m.autoscale.lb_cpu?.avg ?? [];
@@ -109,11 +117,23 @@ export function pending(
   if (above > 0) {
     return { kind: "above", minutes: above };
   }
+  if (clones === 0) {
+    return undefined;
+  }
   const used = [
-    ...(out.cpu_percent === undefined ? [] : [cpu]),
-    ...(out.memory_percent === undefined ? [] : [memory]),
-  ];
-  const limit = cfg.scale_in!.percent;
-  const below = lasting(used, m.step_ms, (v) => v.every((x) => x <= limit));
+    { column: cpu, limit: out.cpu_percent },
+    { column: memory, limit: out.memory_percent },
+  ].filter((u): u is { column: (number | null)[]; limit: number } => u.limit != null);
+  const low = cfg.scale_in!.percent;
+  const below = lasting(
+    [m.autoscale.lb_members?.avg ?? [], ...used.map((u) => u.column)],
+    m.step_ms,
+    ([members, ...values]) =>
+      members != null &&
+      members > 1 &&
+      values.every(
+        (v, i) => v !== null && v <= low && (v * members) / (members - 1) < used[i]!.limit,
+      ),
+  );
   return below > 0 ? { kind: "below", minutes: below } : undefined;
 }
