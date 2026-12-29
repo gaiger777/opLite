@@ -35,7 +35,8 @@
       "movesHidden": "다른 노드로 이동",
       "stops": "정지",
       "left_behind": "꺼진 상태로 이 노드에 남음",
-      "unprotected": "무중단 이중화 상실"
+      "unprotected": "무중단 이중화 상실",
+      "loses_usb": "노드의 USB 장치 연결 끊김"
     },
     "unknown": {
       "title": "확인하지 못한 항목",

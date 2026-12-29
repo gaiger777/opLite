@@ -100,6 +100,8 @@ pub enum Effect {
     LeftBehind,
     /// 돌지만 이중화를 잃는다.
     Unprotected,
+    /// 돌지만(또는 옮겨지지만) 그 노드에 꽂힌 USB 장치를 잃는다(계획 187).
+    LosesUsb,
 }
 
 impl Effect {

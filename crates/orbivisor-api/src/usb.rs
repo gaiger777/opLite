@@ -1,9 +1,10 @@
 //! VM에 USB 장치를 붙이는 요청의 검사(계획 187 §5). 잇는 일은 [`crate::usb_agent`]가 한다.
 
 use axum::http::StatusCode;
+use orbivisor_cluster::Cluster;
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::authz_eval::AuthzTarget;
-use orbivisor_types::node::{NodeSpec, USB_REDIRECT};
+use orbivisor_types::node::{Node, NodeSpec, USB_REDIRECT};
 use orbivisor_types::resource::ResourceSpec;
 use orbivisor_types::usb::VmUsb;
 use orbivisor_types::vm::{Vm, VmSpec};
@@ -14,6 +15,23 @@ use crate::authz::AuthzObject;
 use crate::cluster::require_feature;
 use crate::error::ApiError;
 use crate::state::AppState;
+
+/// 뺀 노드에 꽂힌 장치를 아직 쓰는 VM의 경고. 장치는 돌아오지 않으므로 사람이 VM에서 지운다.
+pub(crate) fn left_with_node(cluster: &Cluster, node: &Node) -> Result<Option<String>, ApiError> {
+    let vms = cluster.list::<VmSpec>()?.1;
+    let names: Vec<String> = vms
+        .iter()
+        .filter(|v| v.spec.usb.iter().any(|u| u.node == node.id))
+        .map(|v| format!("{:?}", v.name))
+        .collect();
+    Ok((!names.is_empty()).then(|| {
+        format!(
+            "these VMs still list a USB device of node {:?}; remove it with `orbivisorctl vm usb remove`: {}",
+            node.name,
+            names.join(", ")
+        )
+    }))
+}
 
 /// 새로 더한 장치마다: VM 폴더의 `usb.use`와 장치 노드를 볼 권한, 꽂혀 있고 노드가 쓰지 않으며 다른 VM이 쓰지 않는지. 있던 장치와
 /// 빼기는 보지 않는다.

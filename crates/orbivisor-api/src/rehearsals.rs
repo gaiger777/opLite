@@ -894,6 +894,20 @@ fn node_off(
             e.effect = Effect::Unprotected;
         }
     }
+    // 노드에 꽂힌 USB 장치를 쓰는 VM(계획 187). 꺼진 VM은 노드를 뺄 때만 — 켜질 때까지 기다리면 되는 것이 아니다.
+    for v in inv.vms.iter().filter(|v| {
+        !v.spec.template
+            && v.spec.usb.iter().any(|u| u.node == node.id)
+            && (remove || v.spec.power == PowerState::Running)
+    }) {
+        let e = copy
+            .vms
+            .entry(v.id)
+            .or_insert_with(|| effect(v, Effect::LosesUsb));
+        if e.effect == Effect::Moves {
+            e.effect = Effect::LosesUsb;
+        }
+    }
     if remove {
         inv.nodes.retain(|n| n.id != node.id);
     } else {

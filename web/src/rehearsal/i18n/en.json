@@ -38,7 +38,8 @@
       "movesHidden": "Moves to another node",
       "stops": "Stops",
       "left_behind": "Stays on this node, powered off",
-      "unprotected": "Loses fault tolerance"
+      "unprotected": "Loses fault tolerance",
+      "loses_usb": "Loses a USB device of the node"
     },
     "unknown": {
       "title": "Not checked",

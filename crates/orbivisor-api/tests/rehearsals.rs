@@ -405,6 +405,39 @@ async fn node_off_stops_vms_and_closes_the_gateway() {
     assert!(out["readiness"].is_object(), "{out}");
 }
 
+/// 계획 187: 끄는 노드에 꽂힌 USB 장치를 쓰는 VM. 꺼진 VM은 노드를 뺄 때만 센다.
+#[tokio::test]
+async fn node_off_lists_vms_that_lose_a_usb_device() {
+    let lab = Lab::start().await;
+    let other = Uuid::now_v7();
+    for (name, power, at) in [
+        ("web", orbivisor_types::vm::PowerState::Running, other),
+        ("db", orbivisor_types::vm::PowerState::Stopped, other),
+    ] {
+        let mut vm = lab.vm(name);
+        vm.spec.node = Some(at);
+        vm.spec.power = power;
+        vm.spec.usb = serde_json::from_value(json!([{ "node": lab.env.node,
+            "vendor_id": "0529", "product_id": "0001", "port": if name == "web" { "1-1" } else { "1-2" } }]))
+        .unwrap();
+        (lab.env.cluster)
+            .update_spec(vm.id, None, vm.labels.clone(), &vm.spec)
+            .await
+            .unwrap();
+    }
+    let node = lab.env.node.to_string();
+    for (remove, want) in [(false, vec!["web"]), (true, vec!["db", "web"])] {
+        let out = lab
+            .ok(json!([{ "node_off": { "node": node, "remove": remove } }]))
+            .await;
+        let vms = out["vms"].as_array().unwrap();
+        let names: Vec<&str> = vms.iter().map(|v| v["vm_name"].as_str().unwrap()).collect();
+        assert_eq!(names, want, "{out}");
+        assert!(vms.iter().all(|v| v["effect"] == "loses_usb"), "{out}");
+        assert_eq!(out["verdict"], "impact", "{out}");
+    }
+}
+
 #[tokio::test]
 async fn security_groups_are_rehearsed_too() {
     let lab = Lab::start().await;

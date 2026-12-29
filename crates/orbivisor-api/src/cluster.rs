@@ -1260,6 +1260,7 @@ pub async fn delete_node(
     warnings.extend(
         crate::tasks::network_migrate::drop_bridge_node(&state.cluster, node.id, &node.name).await,
     );
+    warnings.extend(crate::usb::left_with_node(&state.cluster, &node)?);
     tracing::info!(node = %node.name, "node removed from the cluster");
     if warnings.is_empty() {
         return Ok(StatusCode::NO_CONTENT.into_response());

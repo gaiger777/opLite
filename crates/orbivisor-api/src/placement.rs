@@ -229,17 +229,20 @@ pub struct Candidate {
     pub penalty: u32,
     /// 부하 점수([`score::score`], 클수록 나음)
     pub score: i64,
+    /// VM의 USB 장치가 꽂힌 노드(계획 187 — 장치의 통신이 노드 사이로 가지 않는다)
+    pub usb: bool,
     /// 실행하기로 된 다른 VM에 배정되지 않은 메모리(비우기의 메모리 확인)
     pub free_mib: i64,
 }
 
-/// 나은 후보가 앞(`Less`): 우선순위 높은 것 → 벌점 적은 것 → 점수 큰 것 → 메모리 많은 것 → id 작은 것.
+/// 나은 후보가 앞(`Less`): 우선순위 높은 것 → 벌점 적은 것 → 점수 큰 것 → USB 장치가 꽂힌 것 → 메모리 많은 것 → id 작은 것.
 /// soft 벌점(1~100 단위)은 사용률 점수(0~2)보다 늘 커서 앞 순위로 둔다.
 pub fn compare(a: &Candidate, b: &Candidate) -> Ordering {
     b.priority
         .cmp(&a.priority)
         .then(a.penalty.cmp(&b.penalty))
         .then(b.score.cmp(&a.score))
+        .then(b.usb.cmp(&a.usb))
         .then(b.free_mib.cmp(&a.free_mib))
         .then(a.node.cmp(&b.node))
 }
@@ -310,6 +313,7 @@ pub fn score_with(
         priority: group(vm, inv).and_then(|g| g.spec.priority(&node.name, &inv.node_groups)),
         penalty: soft(vm, node, inv, assign).0,
         score: score::score(after, scorer.policy),
+        usb: vm.spec.usb.iter().any(|u| u.node == node.id),
         free_mib: free_mib(vm, node, inv, assign),
     }
 }
@@ -1135,6 +1139,7 @@ mod tests {
             priority,
             penalty,
             score: 0,
+            usb: false,
             free_mib,
         };
         let mut list = vec![
@@ -1165,6 +1170,19 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(best(&candidates(&me, &inv, &none())).unwrap().node, n2.id);
+        // 부하가 같으면 메모리가 적어도 USB 장치가 꽂힌 노드(계획 187)
+        let mut with_usb = me.clone();
+        with_usb.spec.usb = vec![orbivisor_types::usb::VmUsb {
+            node: n3.id,
+            vendor_id: "0529".into(),
+            product_id: "0001".into(),
+            serial: None,
+            port: Some("1-1".into()),
+        }];
+        assert_eq!(
+            best(&candidates(&with_usb, &inv, &none())).unwrap().node,
+            n3.id
+        );
         inv.rules = vec![avoid];
         assert_eq!(best(&candidates(&me, &inv, &none())).unwrap().node, n1.id);
         // 그룹 우선순위가 벌점보다 앞선다.
@@ -1182,6 +1200,7 @@ mod tests {
             priority: None,
             penalty,
             score,
+            usb: false,
             free_mib,
         };
         let mut list = [
