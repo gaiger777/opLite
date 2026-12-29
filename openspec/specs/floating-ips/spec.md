@@ -1,6 +1,6 @@
 # floating-ips
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 network · 계보 계획 66, 67, 180, 만들기 개편(CX-4) · 안내서 `docs/guide/network.md#snat와-유동-ip`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 66, 67, 180, 만들기 개편(CX-4), 184 · 안내서 `docs/guide/network.md#snat와-유동-ip`
 
 ## Purpose
 
@@ -267,7 +267,7 @@ API는 `DELETE /vms/{key}`로 VM을 지우거나 라이브 복원을 취소해 V
 
 ### Requirement: 보기는 지금 모양을 네 가지로 알린다
 
-API는 `GET /floating-ips`와 `GET /floating-ips/{key}`의 `state.kind`를 붙지 않았으면 `unattached`, NAT를 만들 수 없으면 `unrouted`, VM이 도는 모든 노드가 외부
+API는 `GET /floating-ips`와 `GET /floating-ips/{key}`의 `state.kind`를 붙지 않았으면 `unattached`, NAT를 만들 수 없으면 `unrouted`, 라우터의 BGP가 꺼져 있고 VM이 도는 모든 노드가 외부
 physnet을 준비됨으로 알리면 `distributed`, 그 밖에는 `centralized`로 주어야 한다(SHALL).
 
 #### Scenario: 꺼진 VM
@@ -300,6 +300,11 @@ physnet을 준비됨으로 알리면 `distributed`, 그 밖에는 `centralized`�
 - **WHEN** 유동 IP를 읽는다
 - **THEN** `state`는 `distributed`이고 `node`는 두 노드의 이름을 쉼표로 이은 글이다
 
+#### Scenario: BGP를 켠 라우터
+
+- **WHEN** 게이트웨이 후보가 있고 BGP를 쓰는 라우터로 이어진 유동 IP를 읽는다
+- **THEN** VM 노드의 physnet이 준비됐어도 `state.kind`는 `centralized`이고 까닭은 `the router uses BGP`다
+
 ### Requirement: 볼 수 없는 VM과 노드의 이름은 상태에 넣지 않는다
 
 API는 붙은 VM의 `system.read`가 없는 사용자에게는 `vm_name`과 까닭의 VM 이름을, 루트 `cluster.read`가 없는 사용자에게는 노드 이름을 빼고 주어야 한다(SHALL).
@@ -328,7 +333,7 @@ API는 `GET /floating-ips`에서 부른 사용자가 `system.read`를 가진 유
 
 ### Requirement: 리더는 라우팅되는 유동 IP만 OVN의 1:1 NAT로 옮긴다
 
-리더는 게이트웨이 후보가 있는 라우터로 라우팅되는 유동 IP마다 `dnat_and_snat` 행 하나를 두고, VM이 도는 모든 노드가 외부 physnet을 준비됨으로 알릴 때만
+리더는 게이트웨이 후보가 있는 라우터로 라우팅되는 유동 IP마다 `dnat_and_snat` 행 하나를 두고, 라우터의 BGP가 꺼져 있고 VM이 도는 모든 노드가 외부 physnet을 준비됨으로 알릴 때만
 그 행에 NIC의 논리 포트와 MAC을 적어 분산시켜야 한다(SHALL).
 
 #### Scenario: 도는 노드에 physnet이 있다
@@ -346,6 +351,11 @@ API는 `GET /floating-ips`에서 부른 사용자가 `system.read`를 가진 유
 
 - **WHEN** 유동 IP가 붙지 않았거나, NIC가 없거나, NIC의 네트워크가 그 라우터의 인터페이스가 아니다
 - **THEN** 행을 두지 않는다
+
+#### Scenario: BGP가 경로를 배운다
+
+- **WHEN** 게이트웨이가 있고 분산할 수 있던 라우터에 BGP를 켠다
+- **THEN** `dnat_and_snat` 행의 `logical_port`를 비워 게이트웨이에서 처리한다
 
 ### Requirement: 유동 IP를 바꾸는 요청은 주소와 대상을 감사에 남긴다
 
@@ -535,10 +545,10 @@ API는 종류 `FloatingIp`의 문서에서 `target.vm`을 VM 이름으로 읽고
 | 리비전을 준 쓰기는 그 리비전에만 한다 | `crates/orbivisor-api/src/routing.rs::patch_floating_ip` `crates/orbivisor-api/src/routing.rs::delete_floating_ip` | — | 코드 |
 | 붙어 있는 유동 IP도 지울 수 있다 | `crates/orbivisor-api/src/routing.rs::delete_floating_ip` | `crates/orbivisord/tests/sdn_multinode.rs::security_group_section` | 시험 |
 | VM을 지우면 유동 IP는 떨어져 남는다 | `crates/orbivisor-api/src/routing.rs::detach_vm` `crates/orbivisor-api/src/vms.rs::delete_vm` `crates/orbivisor-api/src/tasks/live_restore.rs::cancel` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` | 시험 |
-| 보기는 지금 모양을 네 가지로 알린다 | `crates/orbivisor-api/src/routing.rs::fip_state` `crates/orbivisor-api/src/routing.rs::routable` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` `crates/orbivisord/tests/sdn_multinode.rs::routing_section` | 시험 |
+| 보기는 지금 모양을 네 가지로 알린다 | `crates/orbivisor-api/src/routing.rs::fip_state` `crates/orbivisor-api/src/routing.rs::routable` `crates/orbivisor-api/src/routing.rs::routed_by_bgp` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` `crates/orbivisord/tests/sdn_multinode.rs::routing_section` | 시험 |
 | 볼 수 없는 VM과 노드의 이름은 상태에 넣지 않는다 | `crates/orbivisor-api/src/routing.rs::fip_state` `crates/orbivisor-api/src/routing.rs::fip_view` | `crates/orbivisor-api/src/routing.rs::fip_reasons_hide_unreadable_vm_names` | 시험 |
 | 목록은 읽을 수 있는 유동 IP만 이름 차례로 준다 | `crates/orbivisor-api/src/routing.rs::list_floating_ips` `crates/orbivisor-api/src/authz/mod.rs::filter` | — | 코드 |
-| 리더는 라우팅되는 유동 IP만 OVN의 1:1 NAT로 옮긴다 | `crates/orbivisor-api/src/ovn_sync/nb.rs::router_nat` | `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::floating_ips_are_distributed_only_when_every_bound_node_has_the_physnet` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::router_rows_reach_the_nb_and_follow_changes` | 시험 |
+| 리더는 라우팅되는 유동 IP만 OVN의 1:1 NAT로 옮긴다 | `crates/orbivisor-api/src/ovn_sync/nb.rs::router_nat` | `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::floating_ips_are_distributed_only_when_every_bound_node_has_the_physnet` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::router_rows_reach_the_nb_and_follow_changes` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::a_bgp_router_gets_a_vrf_and_a_redirect_port` | 시험 |
 | 유동 IP를 바꾸는 요청은 주소와 대상을 감사에 남긴다 | `crates/orbivisor-api/src/routing.rs::create_floating_ip` `crates/orbivisor-api/src/routing.rs::patch_floating_ip` `crates/orbivisor-api/src/routing.rs::delete_floating_ip` | `crates/orbivisor-api/tests/sdn_routing.rs::review2_provider_nics_router_owners_and_gateway_bridges` | 시험 |
 | CLI는 NIC를 순번이나 MAC으로 가리킨다 | `crates/orbivisorctl/src/routing.rs::fip_target` `crates/orbivisorctl/src/routing.rs::pick_nic` `crates/orbivisorctl/src/routing.rs::fip` | `crates/orbivisorctl/src/routing.rs::nics_are_picked_by_index_or_mac` | 시험 |
 | 웹은 붙일 수 없는 인터페이스를 까닭과 함께 막는다 | `web/src/routing/routing.ts::nicChoices` `web/src/routing/fipNics.tsx::useNicChoices` | `web/src/routing/FloatingIpsPage.test.tsx` `web/src/routing/routing.test.ts` | 시험 |
@@ -549,6 +559,7 @@ API는 종류 `FloatingIp`의 문서에서 `target.vm`을 VM 이름으로 읽고
 
 ## 확인 메모
 
+- **이번 반영**: 계획 184에서 BGP 라우터를 지나는 유동 IP의 중앙 NAT와 상태 설명이 바뀌었다.
 - **계보**:
   - 계획 66 설계 `docs/superpowers/specs/2026-11-20-sdn-ovn-plan66-design.md` §9.5·§12·§13이 리소스, 붙일 수 있는 NIC, 분산·중앙 고르기, 권한을 만들었다.
     §18의 리뷰 1이 범위 밖 주소를 관리자만 고르게 하고 VM과 노드의 이름을 감췄으며(M-4), 리뷰 2가 감사 설명에 이름·주소·`admin override`·`--attach`를 더했다(m-8 — §13의
@@ -564,11 +575,12 @@ API는 종류 `FloatingIp`의 문서에서 `target.vm`을 VM 이름으로 읽고
     알림으로 다시 읽는다.
   - 안내서 `docs/guide/web-ui.md`의 SDN 화면 절(`web/src/routing/routing.ts::useFloatingIps`의 주석도) — 네트워크 사건이 오면 유동 IP 상태를 다시 읽는다 — 라우터·유동 IP·VM
     사건에만 다시 읽는다.
-  - 안내서 `docs/guide/network.md` "SNAT와 유동 IP" — 분산과 중앙이 바뀌는 때는 VM이 노드를 옮길 때와 노드의 physnet이 바뀔 때뿐이다 — VM을 켜고 끌 때도 바뀐다(꺼진 VM은
+  - 안내서 `docs/guide/network.md` "SNAT와 유동 IP" — 분산과 중앙이 바뀌는 때는 VM이 노드를 옮길 때와 노드의 physnet이 바뀔 때뿐이다 — VM을 켜고 끌 때나 BGP를 설정·해제할 때도 바뀐다(D-943). BGP를 켜면 중앙으로 고정된다(꺼진 VM은
     `centralized`이고, 같은 절의 앞 문장도 그렇게 적는다).
   - Terraform `orbivisor_floating_ip`의 `target` 설명(`terraform/docs/resources/floating_ip.md`) — 예가 `{ vm = "web01", nic = 0 }`이다 — 서버의 대상은 `vm`과 `mac`뿐이고
     모르는 칸을 받지 않으며, `nic`을 MAC으로 바꾸는 코드가 없다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - BGP를 켠 라우터의 조회 결과와 까닭. 시험은 NB의 논리 포트가 빠지는 것을 본다.
   - 만들기와 바꾸기는 …준비된 때에만 받는다: "SDN을 세우지 않았다"(라우터 쪽 시험만 있다). 바꾸기의 게이트.
   - 유동 IP는 공급자 네트워크의 IPv4 주소다: "긴 설명"의 HTTP 400(타입 검증만 시험이 있다).
   - 주소를 주지 않으면 …: "고른 주소를 다른 요청이 먼저 가져간다".
@@ -589,6 +601,7 @@ API는 종류 `FloatingIp`의 문서에서 `target.vm`을 VM 이름으로 읽고
   - 웹 목록은 …: "줄의 동작"의 권한이 없는 경우와 권한 서랍, 붙은 것을 지울 때의 확인 글, 목록에서 떼기의 `If-Match`, "SDN이 준비되지 않았다".
   - 웹의 VM 상세는 …: 유동 IP를 읽을 수 없는 경우, 칸이 없는 VM.
 - **다루지 않는 것**:
+  - 게이트웨이 노드의 BGP 세션과 유동 IP 광고 — `router-bgp`.
   - 유동 IP가 붙은 길을 라우터에서 빼지 못하는 것(409 `fip_in_use`), SNAT, 외부 주소 — `sdn-routers`. 게이트웨이 노드와 physnet, 유동 IP가 쓰는 physnet을 바꾸지 못하는 것 —
     `sdn-gateway-nodes`. 유동 IP의 행을 OVN에 맞추는 방식과 차례 — `sdn-chassis`
   - `floating_pools`의 값 규칙, 주소를 한 주인만 쓰는 것, `/networks/{key}/ips`와 IP 맵(대장 `Q-1245`·`Q-1246`·`Q-1251`) — `ipam-dhcp`. 유동 IP가 있는 네트워크 지우기와

@@ -1,11 +1,11 @@
 # vxlan-devices
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 network · 계보 계획 25 · 안내서 `docs/guide/network.md#vxlan-네트워크`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 25, 185 · 안내서 `docs/guide/network.md#vxlan-네트워크`
 
 ## Purpose
 
 VXLAN 네트워크를 노드 사이에 잇는 장치를 다룬다. 노드는 자기 underlay 주소를 알리고, VXLAN 네트워크마다 브리지와 VXLAN 장치를 두어 다른 노드와
-잇고, 네트워크나 노드가 바뀌면 다시 맞추고, 없어진 네트워크의 장치를 치운다. 따로 부르는 API나 명령은 없고 네트워크를 만들거나 지우면 노드가 스스로 한다.
+잇고, 네트워크·영역·노드가 바뀌면 다시 맞추고, 없어진 네트워크의 장치를 치운다. 따로 부르는 API나 명령은 없고 네트워크를 만들거나 지우면 노드가 스스로 한다.
 
 ## Requirements
 
@@ -46,6 +46,12 @@ VXLAN 네트워크가 있는 동안, underlay 주소가 있는 위트니스 아�
 - **WHEN** IPv4 underlay인 노드가 장치를 맞춘다
 - **THEN** 그 노드는 전달 표에서 빠지고 경고가 남는다
 
+#### Scenario: 외부 VTEP이 있는 EVPN 네트워크
+- **GIVEN** 일반 VNI 100, EVPN VNI 200이 있고 EVPN 영역의 범위가 1~999다
+- **WHEN** 영역에서 지정한 VTEP 중 `10.0.0.3`은 노드 주소이고 `10.0.0.8`은 외부 주소다
+- **THEN** 외부 목록에는 VNI 200의 `10.0.0.8`만 남는다. 0 MAC 전달 항목을 맞출 때 이 주소의 관리는 FRR에 맡긴다
+- **AND** 범위를 1~199로 줄이면 두 네트워크 모두 외부 목록이 빈다
+
 #### Scenario: 상대가 될 수 없는 노드가 있다
 - **GIVEN** 내 underlay가 `10.0.0.1`이고, 위트니스 `10.0.0.9`, underlay가 없는 노드, underlay가 같은 `10.0.0.1`인 노드, `10.0.0.2`인 노드가 있다
 - **WHEN** 장치를 맞춘다
@@ -58,7 +64,7 @@ VXLAN 네트워크가 있는 동안, underlay 주소가 있는 위트니스 아�
 
 ### Requirement: 네트워크가 바뀌면 곧 맞추고 60초마다 다시 맞춘다
 
-Network나 Node가 바뀌면, 노드는 1초 동안 모아 VXLAN 장치를 맞추고, 바뀌지 않아도 60초마다 다시 맞추며, 장치를 만들거나 지웠거나 맞추기가 일부라도 실패했으면 노드의 브리지 목록을 곧바로 다시 알려야 한다(SHALL).
+Network·NetworkZone·Node가 바뀌면, 노드는 1초 동안 모아 VXLAN 장치를 맞추고, 바뀌지 않아도 60초마다 다시 맞추며, 장치를 만들거나 지웠거나 맞추기가 일부라도 실패했으면 노드의 브리지 목록을 곧바로 다시 알려야 한다(SHALL).
 
 #### Scenario: 네트워크를 만든다
 - **GIVEN** 노드가 돌고 있다
@@ -135,7 +141,7 @@ VXLAN 네트워크가 없어지면, 노드는 이 클러스터의 alias가 있�
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | underlay 주소는 설정, 노드 주소, 푼 이름의 차례로 정한다 | `crates/orbivisord/src/config.rs::underlay_source` `crates/orbivisord/src/config.rs::underlay_with` `crates/orbivisord/src/config.rs::pick_underlay` `crates/orbivisord/src/bootstrap.rs::register_node` | `crates/orbivisord/src/config.rs::underlay_comes_from_the_setting_or_the_address` `crates/orbivisord/src/config.rs::resolved_underlay_skips_local_addresses_and_prefers_ipv4` `crates/orbivisord/src/config.rs::underlay_resolves_a_name_or_is_none` `crates/orbivisord/src/config.rs::underlay_gives_up_a_slow_lookup` `crates/orbivisord/src/bootstrap.rs::registration_records_the_underlay` | 시험 |
-| VXLAN 네트워크마다 모든 노드에 장치를 만든다 | `crates/orbivisord/src/overlay.rs::desired_overlays` `crates/orbivisor-driver/src/net.rs::device_plan` | `crates/orbivisor-driver/src/net.rs::creates_missing_devices` `crates/orbivisord/src/overlay.rs::desired_overlays_cover_vxlan_networks_with_the_other_nodes_as_peers` `crates/orbivisord/tests/vxlan.rs::vxlan_networks_get_devices_and_vm_nics_join_them` `crates/orbivisor-driver/tests/overlay.rs::overlay_connects_vms_across_nodes` | 시험 |
+| VXLAN 네트워크마다 모든 노드에 장치를 만든다 | `crates/orbivisord/src/overlay.rs::desired_overlays` `crates/orbivisor-driver/src/net.rs::device_plan` `crates/orbivisord/src/overlay.rs::fabric` `crates/orbivisor-driver/src/net.rs::IpRoute::sync_overlay` `crates/orbivisor-types/src/evpn.rs::EvpnFabric::outside` | `crates/orbivisor-driver/src/net.rs::creates_missing_devices` `crates/orbivisord/src/overlay.rs::desired_overlays_cover_vxlan_networks_with_the_other_nodes_as_peers` `crates/orbivisord/tests/vxlan.rs::vxlan_networks_get_devices_and_vm_nics_join_them` `crates/orbivisor-driver/tests/overlay.rs::overlay_connects_vms_across_nodes` | 시험 |
 | 네트워크가 바뀌면 곧 맞추고 60초마다 다시 맞춘다 | `crates/orbivisord/src/overlay.rs::run_overlays` `crates/orbivisord/src/overlay.rs::OVERLAY_REFRESH` `crates/orbivisord/src/overlay.rs::Overlays` `crates/orbivisor-driver/src/net.rs::sync_overlays` | `crates/orbivisord/src/overlay.rs::syncs_on_network_and_node_changes_and_records_the_bridges` `crates/orbivisord/tests/vxlan.rs::vxlan_networks_get_devices_and_vm_nics_join_them` `crates/orbivisor-driver/tests/overlay.rs::devices_of_others_are_left_alone` | 시험 |
 | 남이 만든 장치는 건드리지 않는다 | `crates/orbivisor-driver/src/net.rs::device_plan` `crates/orbivisor-driver/src/net.rs::foreign_bridges` | `crates/orbivisor-driver/src/net.rs::foreign_devices_are_left_alone` `crates/orbivisor-driver/src/net.rs::only_my_managed_bridges_take_taps` `crates/orbivisor-driver/src/net.rs::half_made_devices_are_recreated` `crates/orbivisor-driver/tests/overlay.rs::devices_of_others_are_left_alone` | 시험 |
 | 어긋난 장치는 원하는 꼴로 되돌린다 | `crates/orbivisor-driver/src/net.rs::device_plan` `crates/orbivisor-driver/src/net.rs::rollback_links` | `crates/orbivisor-driver/src/net.rs::mismatched_vxlan_is_recreated` `crates/orbivisor-driver/src/net.rs::mtu_and_down_devices_are_adjusted_in_place` `crates/orbivisor-driver/src/net.rs::rollback_removes_only_the_links_added_so_far` | 시험 |
@@ -143,6 +149,8 @@ VXLAN 네트워크가 없어지면, 노드는 이 클러스터의 alias가 있�
 | 멈추거나 underlay를 모르는 동안 장치를 그대로 둔다 | `crates/orbivisord/src/overlay.rs::OverlayAgent` `crates/orbivisord/src/overlay.rs::Overlays` | `crates/orbivisord/src/overlay.rs::skips_sync_without_my_underlay` `crates/orbivisord/src/overlay.rs::leaving_removes_the_devices` `crates/orbivisord/src/overlay.rs::shutdown_waits_for_the_sync_in_progress` | 시험 |
 
 ## 확인 메모
+
+- **EVPN 영역**: 계획 185에서 영역 변경도 구독하고 외부 VTEP은 고정 전달 목록과 나눈다. 시험은 외부 목록의 계산까지 확인하며 실제 전달 표 적용과 영역 변경 감시는 코드로 확인했다. 경로 필터는 `evpn-zones`가 다룬다.
 
 - **계보**: 계획 25가 VXLAN 네트워크와 노드의 장치를 다룬다(번호는 지도의 값이고 계획 본문은 통독하지 않고 검색했다). 까닭은
   `docs/superpowers/specs/2026-11-03-network-sdn-design.md`에 있다. `networks`에서 노드의 장치만 나눈 스펙이다.

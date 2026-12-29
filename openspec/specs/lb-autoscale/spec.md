@@ -1,6 +1,6 @@
 # lb-autoscale
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 network · 계보 계획 156, 178 · 안내서 `docs/guide/network.md#자동-확장`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 156·178-1·178-2 · 안내서 `docs/guide/network.md#자동-확장`
 
 ## Purpose
 
@@ -10,7 +10,7 @@
 
 ### Requirement: 원본은 리스너의 VM 멤버여야 한다
 
-API는 `lb-autoscale` 기능을 확인하고 리스너에 NIC 멤버로 들어 있는 복제 가능한 VM만 원본으로 받아야 한다(SHALL).
+API는 `lb-autoscale` 기능을 확인하고 리스너의 기본 목록 또는 HTTP 규칙에 NIC 멤버로 들어 있는 복제 가능한 VM만 원본으로 받아야 한다(SHALL).
 
 #### Scenario: 옛 노드가 남음
 
@@ -26,6 +26,12 @@ API는 `lb-autoscale` 기능을 확인하고 리스너에 NIC 멤버로 들어 �
 
 - **WHEN** 원본 검사에서 템플릿이거나 GPU가 하나 이상이다
 - **THEN** 400 `invalid_autoscale`이다
+
+#### Scenario: HTTP 규칙에만 있는 원본
+
+- **WHEN** 기본 멤버가 없고 규칙 1에만 VM의 NIC가 있을 때 그 VM을 원본으로 준다
+- **THEN** 원본 멤버 검사를 통과한다
+- **AND** 원본 자체가 시스템 프록시 VM이면 원본 검사에서 409 `managed_vm`으로 거절한다
 
 ### Requirement: 복제와 정리 권한을 설정 시 확인한다
 
@@ -105,7 +111,7 @@ CLI는 `lb autoscale`에서 처음 설정할 때 원본을 요구하고 이후 �
 
 ### Requirement: 확장은 지표 하나의 평균만 높아도 된다
 
-리더는 리스너 사이에 중복된 VM을 한 번만 세고 실행 중인 VM의 유효한 표본을 평균해 켠 지표 중 하나라도 문턱 이상인 상태가 지정 시간 동안 이어지면 확장을 판단해야 한다(SHALL).
+리더는 기본 멤버와 HTTP 규칙을 통틀어 중복된 VM을 한 번만 세고 실행 중인 VM의 유효한 표본을 평균해 켠 지표 중 하나라도 문턱 이상인 상태가 지정 시간 동안 이어지면 확장을 판단해야 한다(SHALL).
 
 #### Scenario: 평균으로 판단
 
@@ -153,7 +159,7 @@ CLI는 `lb autoscale`에서 처음 설정할 때 원본을 요구하고 이후 �
 
 #### Scenario: 원본이 속한 리스너에 빈자리가 없다
 
-- **WHEN** 확장 문턱을 넘었지만 원본이 속한 리스너 중 한 곳이라도 멤버가 64명이다
+- **WHEN** 확장 문턱을 넘었지만 원본이 속한 기본 목록이나 HTTP 규칙 한 곳이라도 멤버가 64개다
 - **THEN** 확장을 요청하지 않고 멤버 수 제한을 사유로 기록한다
 
 ### Requirement: 상한에서 확장 판단이 나오면 처음 확인한 때를 남긴다
@@ -226,13 +232,20 @@ CLI는 `lb autoscale`에서 처음 설정할 때 원본을 요구하고 이후 �
 
 ### Requirement: 실행을 확인한 복제만 멤버가 된다
 
-리더는 원본을 켜 둔 채 복제를 만들고 실행 상태를 처음 본 뒤 60초가 지나면 해당 복제를 원본이 속한 리스너마다 같은 대상 포트로 붙여야 한다(SHALL).
+리더는 원본을 켜 둔 채 복제를 만들고 실행 상태를 처음 본 뒤 60초가 지나면 해당 복제를 원본이 속하고 자리가 있는 각 기본 목록과 HTTP 규칙에 대응하는 NIC와 같은 대상 포트로 붙여야 한다(SHALL).
 
 #### Scenario: 서비스 편입
 
 - **GIVEN** 원본 한 대가 포트 8080으로 서비스한다
 - **WHEN** 복제가 `preparing`, `starting`을 거쳐 `in-service`가 된다
 - **THEN** 저장한 리스너 멤버는 한 대이고 합친 보기에는 포트 8080에 서로 다른 IP 두 개가 있다
+
+#### Scenario: 규칙마다 원본 포트가 다르다
+
+- **GIVEN** 같은 원본 NIC를 규칙 1에서 8080, 규칙 2에서 8081로 쓰고 기본 목록에는 두지 않았다
+- **WHEN** 대응하는 복제 NIC가 있는 복제 하나가 `in-service`에 든다
+- **THEN** 실제 설정에는 규칙 1에 8080, 규칙 2에 8081로 하나씩 더하고 기본 목록에는 넣지 않는다
+- **AND** 부하를 셀 때 원본과 복제는 합쳐 2대다
 
 #### Scenario: 시작 지연
 
@@ -311,6 +324,13 @@ API는 작업 중인 복제가 없는 상태에서 설정을 해제하면 서비
 - **WHEN** 서비스 중인 복제와 원본이 있는 리스너를 그대로 두고 설정을 해제한다
 - **THEN** 200이고 복제 멤버를 리스너에 저장한다
 
+#### Scenario: 설정 해제와 함께 규칙에서 원본을 뺀다
+
+- **GIVEN** 서비스 중인 복제가 하나이며 HTTP 규칙의 조건은 호스트 하나와 경로 `/api`다
+- **WHEN** 해제하면서 같은 리스너·호스트 목록·경로 조건을 두고 원본만 뺀다
+- **THEN** 자리가 있으면 이전 규칙의 복제 멤버를 새 규칙으로 넘긴다
+- **AND** 원본도 빼고 경로를 `/v2`로 바꾸면 이전 조건에 따라 넘길 곳이 없다
+
 ### Requirement: 원본을 읽을 수 없으면 복제 상태를 숨긴다
 
 API는 원본 VM을 볼 수 없는 사용자에게 조회와 watch에서 자동 확장 상태를 내보내지 않아야 한다(SHALL).
@@ -329,7 +349,7 @@ API는 원본 VM을 볼 수 없는 사용자에게 조회와 watch에서 자동 
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 원본은 리스너의 VM 멤버여야 한다 | `crates/orbivisor-types/src/load_balancer.rs::validate` `crates/orbivisor-api/src/load_balancers.rs::check_lb` `crates/orbivisor-api/src/load_balancers.rs::check_autoscale` `crates/orbivisor-api/src/load_balancers.rs::check_source` | `crates/orbivisor-api/tests/lb_autoscale.rs::settings_are_checked` | 시험 |
+| 원본은 리스너의 VM 멤버여야 한다 | `crates/orbivisor-types/src/load_balancer.rs::validate` `crates/orbivisor-api/src/load_balancers.rs::check_lb` `crates/orbivisor-api/src/load_balancers.rs::check_autoscale` `crates/orbivisor-api/src/load_balancers.rs::check_source` `crates/orbivisor-types/src/load_balancer.rs::all_members` `crates/orbivisor-api/src/lb_proxy.rs::refuse_managed` | `crates/orbivisor-api/tests/lb_autoscale.rs::settings_are_checked` | 시험 |
 | 복제와 정리 권한을 설정 시 확인한다 | `crates/orbivisor-api/src/load_balancers.rs::check_autoscale` `crates/orbivisor-api/src/load_balancers.rs::require_fewer` `crates/orbivisor-api/src/load_balancers.rs::patch_load_balancer` `crates/orbivisor-api/src/load_balancers.rs::eases` | `crates/orbivisor-api/tests/lb_autoscale.rs::settings_are_checked` `crates/orbivisor-api/tests/lb_autoscale.rs::clones_are_hidden_from_users_who_cannot_see_the_source` | 시험 |
 | 설정 범위와 문턱이 겹치지 않는지 검사한다 | `crates/orbivisor-types/src/lb_autoscale.rs::validate` `crates/orbivisor-types/src/load_balancer.rs::validate` `crates/orbivisor-api/src/load_balancers.rs::check_autoscale` | `crates/orbivisor-types/src/lb_autoscale.rs::validates_ranges` `crates/orbivisor-api/tests/lb_autoscale.rs::settings_are_checked` | 시험 |
 | CLI는 현재 설정에 지정한 값만 덮어쓴다 | `crates/orbivisorctl/src/lb.rs::lb` `crates/orbivisorctl/src/lb.rs::patch_lb` `crates/orbivisorctl/src/lb.rs::AutoscaleCmd` | — | 코드 |
@@ -341,8 +361,8 @@ API는 원본 VM을 볼 수 없는 사용자에게 조회와 watch에서 자동 
 | 상한에서 확장 판단이 나오면 처음 확인한 때를 남긴다 | `crates/orbivisor-api/src/lb_autoscale.rs::step` `crates/orbivisor-api/src/lb_autoscale.rs::decide` `crates/orbivisor-types/src/lb_autoscale.rs::LbAutoscaleState` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/lb_autoscale.rs::max_clones_and_pause` | 시험 |
 | 최대 수 경보는 저장된 상한 표시를 읽는다 | `crates/orbivisor-types/src/alert/sdn.rs::evaluate` `crates/orbivisor-types/src/alert/sdn.rs::lb_autoscale_max` | — | 코드 |
 | 리더는 멤버 수와 평균 사용률을 두 칸에 기록하고 사건은 한 번만 센다 | `crates/orbivisor-api/src/lb_autoscale.rs::world` `crates/orbivisor-api/src/lb_autoscale.rs::members` `crates/orbivisor-api/src/lb_autoscale.rs::scale_values` `crates/orbivisor-api/src/lb_autoscale.rs::step` `crates/orbivisor-api/src/lb_autoscale.rs::record` `crates/orbivisor-types/src/metrics.rs::LB_SCALE_FIELDS` `crates/orbivisord/src/metrics/store.rs::record_lb_scale` | — | 코드 |
-| 실행을 확인한 복제만 멤버가 된다 | `crates/orbivisor-api/src/lb_autoscale.rs::prepare` `crates/orbivisor-api/src/lb_autoscale.rs::push` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec` | `crates/orbivisor-api/tests/lb_autoscale.rs::scales_out_and_back_in` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec_adds_clone_members_for_each_source_listener` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec_ignores_clones_not_in_service_or_without_autoscale` | 시험 |
-| 축소할 때 먼저 트래픽에서 뺀다 | `crates/orbivisor-api/src/lb_autoscale.rs::shrink` `crates/orbivisor-api/src/lb_autoscale.rs::push` `crates/orbivisor-api/src/lb_autoscale.rs::stop` `crates/orbivisor-api/src/lb_autoscale.rs::delete` | `crates/orbivisor-api/tests/lb_autoscale.rs::scales_out_and_back_in` | 시험 |
+| 실행을 확인한 복제만 멤버가 된다 | `crates/orbivisor-api/src/lb_autoscale.rs::prepare` `crates/orbivisor-api/src/lb_autoscale.rs::push` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec` `crates/orbivisor-types/src/load_balancer.rs::member_lists_mut` `crates/orbivisor-api/src/lb_autoscale.rs::members` | `crates/orbivisor-api/tests/lb_autoscale.rs::scales_out_and_back_in` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec_adds_clone_members_for_each_source_listener` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec_ignores_clones_not_in_service_or_without_autoscale` | 시험 |
+| 축소할 때 먼저 트래픽에서 뺀다 | `crates/orbivisor-api/src/lb_autoscale.rs::shrink` `crates/orbivisor-api/src/lb_autoscale.rs::push` `crates/orbivisor-api/src/lb_autoscale.rs::stop_vm` `crates/orbivisor-api/src/lb_autoscale.rs::delete` | `crates/orbivisor-api/tests/lb_autoscale.rs::scales_out_and_back_in` | 시험 |
 | 소유 관계가 달라진 자원은 보존한다 | `crates/orbivisor-api/src/lb_autoscale.rs::not_ours` `crates/orbivisor-api/src/lb_autoscale.rs::hold` `crates/orbivisor-api/src/lb_autoscale.rs::drop_detached` `crates/orbivisor-api/src/lb_autoscale.rs::delete` `crates/orbivisor-api/src/lb_autoscale.rs::made_by` | `crates/orbivisor-api/tests/lb_autoscale.rs::touched_clones_are_held_not_deleted` `crates/orbivisor-api/tests/lb_autoscale.rs::user_changes_are_respected` `crates/orbivisor-api/tests/lb_autoscale.rs::late_changes_are_respected` `crates/orbivisor-api/src/lb_autoscale.rs::only_volumes_of_the_clone_task_are_ours` | 시험 |
 | 실패 후에는 재시도 간격을 늘린다 | `crates/orbivisor-api/src/lb_autoscale.rs::fail` `crates/orbivisor-api/src/lb_autoscale.rs::decide` `crates/orbivisor-api/src/lb_autoscale.rs::step` `crates/orbivisor-types/src/lb_autoscale.rs::push_event` | `crates/orbivisor-api/tests/lb_autoscale.rs::a_failed_clone_backs_off` `crates/orbivisor-types/src/lb_autoscale.rs::events_keep_the_newest` | 시험 |
 | 설정 해제와 최대 수 0은 결과가 다르다 | `crates/orbivisor-api/src/load_balancers.rs::eases` `crates/orbivisor-api/src/load_balancers.rs::change_autoscale` `crates/orbivisor-api/src/load_balancers.rs::delete_load_balancer` `crates/orbivisor-api/src/lb_autoscale.rs::step` | `crates/orbivisor-api/tests/lb_autoscale.rs::turning_it_off_keeps_the_clones_as_members` `crates/orbivisor-api/tests/lb_autoscale.rs::max_clones_and_pause` `crates/orbivisor-api/tests/lb_autoscale.rs::a_deleted_source_does_not_lock_the_settings` | 시험 |
@@ -350,10 +370,10 @@ API는 원본 VM을 볼 수 없는 사용자에게 조회와 watch에서 자동 
 
 ## 확인 메모
 
-- **계보** — 계획 156에서 원본 선택과 문턱, 복제의 상태 관리, CLI와 웹 설정이 추가됐다. 계획 178-1에서 상한 표시와 경보, 리더의 지표 기록을 더했다.
+- **계보** — 계획 156에서 원본 선택과 문턱, 복제의 상태 관리, CLI와 웹 설정이 추가됐다. 계획 178-1에서 상한 표시와 경보, 리더의 지표 기록을 더했다. 178-2에서 HTTP 규칙으로 원본과 복제의 범위를 넓혔다.
 - **문서와 코드의 차이** — 안내서 ‘자동 확장’에서 새 차이를 찾지 못했다.
-- **시험이 없는 시나리오** — 원본이 템플릿이거나 GPU를 사용함, 시작 지연, 오래 걸리는 종료, 원본 소실 후 상태 표시, 중도 일시정지, 리스너 상한, 디스크 삭제 중단, 감사 기록과 반복 실패의 전체 대기열은 코드로 확인했다. `max_clones_and_pause`는 상한 표시의 생성·해제를 본다. 최초 시각 유지, 상한 초과·0, 기능 미지원과 일시정지 시 표시의 처리, 경보 판정과 회차별 지표 쓰기는 직접 단언하지 않는다.
-- **다루지 않는 것** — 부하 분산기 자체의 권한·삭제·VIP는 `load-balancers`, 임시 스냅샷 복제는 `templates-clones`가 다룬다. 지표 조회와 모니터 탭은 `lb-metrics`, 권하는 규칙과 지속 시간은 `alert-defaults`, 울림과 해제는 `alerts`가 다룬다.
+- **시험이 없는 시나리오** — 규칙에만 있는 원본, 프록시 VM 거절, HTTP 규칙별 포트와 해제 시 조건 비교, 원본이 템플릿이거나 GPU를 사용함, 시작 지연, 오래 걸리는 종료, 원본 소실 후 상태 표시, 중도 일시정지, 리스너 상한, 디스크 삭제 중단, 감사 기록과 반복 실패의 전체 대기열은 코드로 확인했다. `max_clones_and_pause`는 상한 표시의 생성·해제를 본다. 최초 시각 유지, 상한 초과·0, 기능 미지원과 일시정지 시 표시의 처리, 경보 판정과 회차별 지표 쓰기는 직접 단언하지 않는다.
+- **다루지 않는 것** — 프록시 VM과 최대 확장 시 규칙 크기 제한은 `lb-proxy`, 부하 분산기 자체의 권한·삭제·VIP는 `load-balancers`, 임시 스냅샷 복제는 `templates-clones`가 다룬다. 지표 조회와 모니터 탭은 `lb-metrics`, 권하는 규칙과 지속 시간은 `alert-defaults`, 울림과 해제는 `alerts`가 다룬다.
 - **남은 의문**:
   - 결함 의심(`Q-923`) — 부하 분산기를 만들 때 `crates/orbivisor-api/src/load_balancers.rs::create_load_balancer`는 멤버 권한보다 먼저 `check_autoscale`을 부른다. `source` id로 찾은 VM에 `vm.clone`·`vm.config`를 검사할 때 `crates/orbivisor-api/src/authz/mod.rs::Authz::require`가 읽을 수 없는 VM의 저장된 이름을 404에 담을 수 있다. 멤버 검사 `require_members`는 요청한 id를 쓴다. 코드로 대조했고 실제 요청은 재현하지 않았다.
   - 실제 부하에서 기존 연결이 끝나는 시간은 확인하지 않았다.

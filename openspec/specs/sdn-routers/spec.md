@@ -1,6 +1,6 @@
 # sdn-routers
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 network · 계보 계획 66, 67, 139 · 안내서 `docs/guide/network.md#라우터와-경로`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 66, 67, 139, 184, 185, 186 · 안내서 `docs/guide/network.md#라우터와-경로`
 
 ## Purpose
 
@@ -71,6 +71,12 @@ API는 서브넷이 있는 오버레이 SDN 네트워크만 라우터의 인터�
 - **GIVEN** `t1`이 오버레이 네트워크다
 - **WHEN** 외부를 `t1`로 하는 라우터를 만든다
 - **THEN** 400 `invalid_router`이다
+
+#### Scenario: EVPN 영역의 네트워크를 준다
+
+- **GIVEN** SDN이 준비되어 있고 관리자가 EVPN 영역에 커널 VXLAN 네트워크 `fabric-lan`을 만들었다
+- **WHEN** `fabric-lan`을 라우터 인터페이스로 쓰거나 외부 게이트웨이로 지정한다
+- **THEN** 두 요청 모두 400 `invalid_router`다
 
 #### Scenario: 옮기기 다리가 놓인 네트워크
 
@@ -235,7 +241,7 @@ API는 우선순위가 1~32767이 아니거나 라우터 안에서 겹치는 정
 
 ### Requirement: 라우터 바꾸기는 준 칸만 바꾼다
 
-`PATCH /routers/{key}`는 본문에 있는 `description`·`external`·`interfaces`·`routes`·`policies`만 바꾸고, 목록은 통째로 갈며, 없는 칸은 그대로 두어야
+`PATCH /routers/{key}`는 본문에 있는 `description`·`external`·`interfaces`·`routes`·`policies`·`bgp`만 바꾸고, 목록과 BGP 설정은 통째로 갈며, 없는 칸은 그대로 두어야
 한다(SHALL).
 
 #### Scenario: 외부를 지운다
@@ -256,6 +262,11 @@ API는 우선순위가 1~32767이 아니거나 라우터 안에서 겹치는 정
 - **WHEN** API가 쓰려다 리비전이 어긋난 것을 안다
 - **THEN** 바뀐 `r1`을 다시 읽어 준 칸만 고쳐 다시 쓴다
 - **AND** 10번 모두 어긋나면 409 `busy`이다
+
+#### Scenario: BGP만 끈다
+
+- **WHEN** 루트 관리자가 BGP를 쓰는 `r1`에 `{"bgp":null}`을 보낸다
+- **THEN** 200이고 이후 보기에서 `bgp_state`가 사라진다
 
 ### Requirement: 경로·정책·외부를 바꾸려면 모든 인터페이스 네트워크의 권한이 있어야 한다
 
@@ -385,9 +396,9 @@ API는 인터페이스 빼기, 외부 지우기·바꾸기로 붙어 있는 유�
 - **WHEN** 맞춘다
 - **THEN** `t2`의 DHCP 옵션에 `router`가 없다
 
-### Requirement: 외부가 있는 라우터는 기본 경로를 갖고 IPv4만 SNAT한다
+### Requirement: 외부가 있는 라우터는 BGP로 받지 않는 기본 경로를 넣고 IPv4만 SNAT한다
 
-리더는 외부 주소의 체계마다 외부 서브넷 게이트웨이로 가는 기본 경로를 두고, SNAT가 켜져 있으면 인터페이스의 IPv4 서브넷마다 라우터의 외부 IPv4
+리더는 외부 포트가 열리고 BGP로 기본 경로를 받도록 설정한 체계를 제외한 외부 주소 체계마다 서브넷 게이트웨이로 가는 기본 경로를 두고, SNAT가 켜져 있으면 인터페이스의 IPv4 서브넷마다 라우터의 외부 IPv4
 주소로 바꾸는 규칙을 두어야 한다(SHALL).
 
 #### Scenario: IPv4와 IPv6 서브넷
@@ -403,6 +414,11 @@ API는 인터페이스 빼기, 외부 지우기·바꾸기로 붙어 있는 유�
 - **WHEN** `r1`을 맞춘다
 - **THEN** NAT 규칙이 없고 기본 경로는 있다
 
+#### Scenario: 기본 경로를 IPv4만 받는다
+
+- **WHEN** 두 체계를 쓰는 외부 포트가 열렸고 BGP의 `accept`에 `0.0.0.0/0`만 기본 경로로 넣었다
+- **THEN** 자동 기본 경로에는 `::/0`만 있다
+
 ### Requirement: 정책의 OVN 조건식은 서버가 칸에서 만든다
 
 리더는 정책의 들어온 네트워크·주소·프로토콜·포트에서 OVN 조건식을 만들고, 동작이 `reroute`면 다음 홉을, `drop`·`allow`면 그 동작을 정책 행에
@@ -416,7 +432,7 @@ API는 인터페이스 빼기, 외부 지우기·바꾸기로 붙어 있는 유�
 
 ### Requirement: 라우터 보기는 게이트웨이와 물리 라우터에 둘 경로를 함께 준다
 
-`GET /routers`와 `GET /routers/{key}`는 스펙에 더해 게이트웨이 순위(`gateways`), 후보가 없는 까닭(`gateway_error`), 지금 주인(`hosting`), 물리
+`GET /routers`와 `GET /routers/{key}`는 스펙에 더해 터널 끊김으로 노드를 빼기 전 게이트웨이 순위(`gateways`), 후보가 없는 까닭(`gateway_error`), 지금 주인(`hosting`), 물리
 라우터가 가져야 할 경로(`upstream_routes`)를 주어야 한다(SHALL).
 
 #### Scenario: IPv6 서브넷이 있다
@@ -438,6 +454,11 @@ API는 인터페이스 빼기, 외부 지우기·바꾸기로 붙어 있는 유�
 - **WHEN** `GET /routers/r1`을 읽는다
 - **THEN** 200이고 `live_error`에 까닭이 있으며 `hosting`은 없다
 - **AND** `gateways`의 순위와 노드가 살아 있는지(`online`)는 그대로 나오고 `active`는 모두 거짓이다
+
+#### Scenario: 꺼진 게이트웨이
+
+- **WHEN** 1순위 노드가 오프라인이지만 physnet은 준비 상태로 남아 있고 터널 끊김 때문에 해당 노드를 NB에서만 뺀 뒤 `live=false`로 읽는다
+- **THEN** `gateways`에 그 노드가 `online: false`로 남는다
 
 ### Requirement: 라우터 보기는 읽을 수 없는 노드와 라우터의 이름을 감춘다
 
@@ -560,13 +581,13 @@ Terraform의 `orbivisor_router`는 설명, 외부, 인터페이스, 정적 경�
 |---|---|---|---|
 | 라우터를 바꾸는 요청은 모든 노드가 기능을 알린 클러스터에서만 받는다 | `crates/orbivisor-api/src/routing.rs::require_routing` `crates/orbivisor-api/src/routing.rs::require_policies` | `crates/orbivisor-api/tests/sdn_routing.rs::routing_needs_every_node_and_a_ready_sdn` `crates/orbivisor-api/tests/router_policies.rs::policies_need_every_node` | 시험 |
 | 라우터 만들기와 바꾸기는 폴더와 이을 네트워크의 권한을 함께 요구한다 | `crates/orbivisor-api/src/routing.rs::create_router` `crates/orbivisor-api/src/routing.rs::patch_router` | `crates/orbivisor-api/tests/sdn_routing.rs::routers_follow_network_folders` `crates/orbivisor-api/tests/sdn_routing.rs::review1_router_interfaces_and_chosen_addresses` | 시험 |
-| 인터페이스는 오버레이 네트워크이고 외부는 공급자 네트워크다 | `crates/orbivisor-api/src/routing.rs::check_router` `crates/orbivisor-types/src/router.rs::validate` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` `crates/orbivisor-api/tests/network_migrate.rs::offline_and_live_moves_rollback_and_finish` `crates/orbivisor-types/src/router.rs::validates` | 시험 |
+| 인터페이스는 오버레이 네트워크이고 외부는 공급자 네트워크다 | `crates/orbivisor-types/src/network.rs::is_sdn` `crates/orbivisor-types/src/network.rs::is_provider` `crates/orbivisor-api/src/routing.rs::check_router` `crates/orbivisor-types/src/router.rs::validate` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` `crates/orbivisor-api/tests/network_migrate.rs::offline_and_live_moves_rollback_and_finish` `crates/orbivisor-types/src/router.rs::validates` | 시험 |
 | 한 네트워크는 라우터 하나의 인터페이스만 된다 | `crates/orbivisor-api/src/routing.rs::check_router` `crates/orbivisor-cluster/src/exclusive.rs` | `crates/orbivisor-api/tests/sdn_routing.rs::review2_provider_nics_router_owners_and_gateway_bridges` `crates/orbivisor-cluster/src/exclusive.rs::extracts_routing_values` | 시험 |
 | 외부 주소는 external을 준 요청에서만 체계마다 하나씩 정한다 | `crates/orbivisor-api/src/routing.rs::fill_external` `crates/orbivisor-api/src/routing.rs::pick_address` `crates/orbivisor-api/src/routing.rs::patch_router` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` `crates/orbivisor-api/tests/sdn_routing.rs::review1_router_interfaces_and_chosen_addresses` `crates/orbivisor-api/src/routing.rs::only_auto_picked_external_addresses_retry` `crates/orbivisor-api/tests/sdn_routing.rs::review2_provider_nics_router_owners_and_gateway_bridges` `crates/orbivisor-types/src/router.rs::validates` | 시험 |
 | 한 라우터에 이은 서브넷은 서로 겹치지 않는다 | `crates/orbivisor-api/src/routing.rs::check_router` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` | 시험 |
 | 정적 경로의 다음 홉은 붙은 서브넷 안에 있다 | `crates/orbivisor-types/src/router.rs::validate` `crates/orbivisor-api/src/routing.rs::check_router` | `crates/orbivisor-types/src/router.rs::validates` `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` | 시험 |
 | 라우터 정책은 겹치지 않는 우선순위와 조건 하나 이상을 갖는다 | `crates/orbivisor-types/src/router.rs::validate` `crates/orbivisor-api/src/routing.rs::check_router` | `crates/orbivisor-types/src/router.rs::policies_are_checked` `crates/orbivisor-api/tests/router_policies.rs::policies_are_written_and_checked` | 시험 |
-| 라우터 바꾸기는 준 칸만 바꾼다 | `crates/orbivisor-api/src/routing.rs::patch_router` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` | 시험 |
+| 라우터 바꾸기는 준 칸만 바꾼다 | `crates/orbivisor-api/src/routing.rs::patch_router` `crates/orbivisor-api/src/routing.rs::change_bgp` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` `crates/orbivisor-api/tests/router_bgp.rs::the_view_shows_the_gateway_nodes_sessions` | 시험 |
 | 경로·정책·외부를 바꾸려면 모든 인터페이스 네트워크의 권한이 있어야 한다 | `crates/orbivisor-api/src/routing.rs::patch_router` `crates/orbivisor-api/src/routing.rs::external_changes` | `crates/orbivisor-api/tests/router_policies.rs::policies_need_every_interface_network` `crates/orbivisor-api/src/routing.rs::only_real_external_changes_count` `crates/orbivisor-api/tests/sdn_routing.rs::review2_provider_nics_router_owners_and_gateway_bridges` | 시험 |
 | 유동 IP나 부하 분산기가 기대는 길은 빼지 못한다 | `crates/orbivisor-api/src/routing.rs::check_lost_fips` `crates/orbivisor-api/src/routing.rs::check_lost_lbs` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
 | 네트워크 주인은 라우터 권한 없이 자기 네트워크를 뗀다 | `crates/orbivisor-api/src/routing.rs::detach_network_router` | `crates/orbivisor-api/tests/sdn_routing.rs::review2_provider_nics_router_owners_and_gateway_bridges` `crates/orbivisor-api/tests/router_policies.rs::policies_need_every_interface_network` | 시험 |
@@ -574,7 +595,7 @@ Terraform의 `orbivisor_router`는 설명, 외부, 인터페이스, 정적 경�
 | 게이트웨이 후보가 없으면 외부 포트를 닫는다 | `crates/orbivisor-api/src/ovn_sync/nb.rs` `crates/orbivisor-api/src/routing.rs::create_router` | `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::without_gateway_candidates_the_gateway_port_is_closed_and_nat_is_not_written` `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` | 시험 |
 | 라우터의 포트는 서브넷 게이트웨이의 주소와 네트워크의 MTU를 갖는다 | `crates/orbivisor-api/src/ovn_sync/nb.rs::router_row` `crates/orbivisor-api/src/ovn_sync/nb.rs::plan_router` `crates/orbivisor-api/src/ovn_sync/nb.rs::delete_router` | `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::a_router_becomes_router_rows_with_a_ranked_gateway_group_and_snat` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::router_rows_reach_the_nb_and_follow_changes` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::deleting_a_router_with_a_gateway_group_is_one_transaction` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::router_policies_reach_the_nb` | 시험 |
 | 라우터에 이은 네트워크의 게스트는 기본 경로를 저절로 받는다 | `crates/orbivisor-api/src/ovn_sync/nb.rs::dhcp_options` `crates/orbivisor-api/src/ovn_sync/nb.rs::ra_configs` `crates/orbivisor-api/src/ovn_sync/nb.rs::desired_observed` | `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::a_router_becomes_router_rows_with_a_ranked_gateway_group_and_snat` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::dhcpv6_ports_and_provider_dhcp` | 시험 |
-| 외부가 있는 라우터는 기본 경로를 갖고 IPv4만 SNAT한다 | `crates/orbivisor-api/src/ovn_sync/nb.rs` | `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::a_router_becomes_router_rows_with_a_ranked_gateway_group_and_snat` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::without_gateway_candidates_the_gateway_port_is_closed_and_nat_is_not_written` | 시험 |
+| 외부가 있는 라우터는 BGP로 받지 않는 기본 경로를 넣고 IPv4만 SNAT한다 | `crates/orbivisor-api/src/ovn_sync/nb.rs` `crates/orbivisor-api/src/ovn_sync/nb.rs::router_row` `crates/orbivisor-api/src/ovn_sync/nb.rs::router_nat` | `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::a_router_becomes_router_rows_with_a_ranked_gateway_group_and_snat` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::without_gateway_candidates_the_gateway_port_is_closed_and_nat_is_not_written` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::a_bgp_router_gets_a_vrf_and_a_redirect_port` | 시험 |
 | 정책의 OVN 조건식은 서버가 칸에서 만든다 | `crates/orbivisor-api/src/ovn_sync/nb.rs::policy_match` | `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::policy_matches_are_built_from_fields` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::router_policies_reach_the_nb` | 시험 |
 | 라우터 보기는 게이트웨이와 물리 라우터에 둘 경로를 함께 준다 | `crates/orbivisor-api/src/routing.rs` `crates/orbivisor-api/src/routing.rs::router_view` `crates/orbivisor-api/src/routing.rs::list_routers` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::the_hosting_read_selects_only_gateway_ports` `crates/orbivisor-api/tests/sdn_routing.rs::review2_provider_nics_router_owners_and_gateway_bridges` | 시험 |
 | 라우터 보기는 읽을 수 없는 노드와 라우터의 이름을 감춘다 | `crates/orbivisor-api/src/routing.rs` `crates/orbivisor-api/src/routing.rs::routed_networks` `crates/orbivisor-api/src/routing.rs::node_label` | `crates/orbivisor-api/tests/sdn_routing.rs::review1_router_interfaces_and_chosen_addresses` `crates/orbivisor-api/tests/sdn_routing.rs::review2_provider_nics_router_owners_and_gateway_bridges` | 시험 |
@@ -585,6 +606,7 @@ Terraform의 `orbivisor_router`는 설명, 외부, 인터페이스, 정적 경�
 
 ## 확인 메모
 
+- **이번 반영**: 계획 184의 BGP 전체 교체와 기본 경로, 계획 185의 EVPN 네트워크 구분, 계획 186의 조회 순위와 NB 구성 차이를 반영했다.
 - **계보**: 계획 66(라우터·외부·SNAT, 라우터에 이은 네트워크의 DHCP `router`와 라우터 광고 — 설계 `docs/superpowers/specs/2026-11-20-sdn-ovn-plan66-design.md`
   9·10절), 67(네트워크 주인의 떼기에 부하 분산기 검사), 139-3(정책 — 설계 `docs/superpowers/specs/2026-12-20-plan139-nfv-design.md`). 노드의 physnet과 게이트웨이, 경보 셋은
   2026-12-26에 `sdn-gateway-nodes`로 나눴다.
@@ -596,6 +618,8 @@ Terraform의 `orbivisor_router`는 설명, 외부, 인터페이스, 정적 경�
   - 설계 `docs/superpowers/specs/2026-12-20-plan139-nfv-design.md` 139-3 "권한" — 정책은 라우터의 `network.config`면 된다 — 코드는 모든 인터페이스 네트워크의 `network.config`를
     요구하고 시험이 단언한다(`crates/orbivisor-api/src/routing.rs::patch_router`).
 - **시험이 없는 시나리오**: 코드로만 확인했다.
+  - EVPN 영역의 네트워크를 인터페이스나 외부로 지정하는 경우.
+  - 꺼진 게이트웨이에서 NB 제외와 라우터 조회를 함께 보는 경우.
   - 외부 주소: "이미 쓰는 주소를 준다"(같은 거절의 시험은 유동 IP와 NIC 쪽에만 있다), "같은 외부를 주소 없이 다시 준다", "남은 주소가 없다"(유동 IP 쪽 시험만 있다),
     "고른 주소를 다른 요청이 먼저 가져간다"(다시 고를지의 판정만 단언한다),
     "범위 밖의 주소를 고른다"의 문구와 관리자가 받는 부분(라우터 시험은 400만 단언한다).
@@ -605,6 +629,7 @@ Terraform의 `orbivisor_router`는 설명, 외부, 인터페이스, 정적 경�
   - 웹: "만들 폴더를 고른다". Terraform: "인터페이스가 남은 채 지운다". `TestAccNetworking`은 개발 서버가 있어야 돈다.
 - **CLI의 나머지**: `router get`·`router list`·`router delete`·`router detach`는 API를 그대로 부르므로 요구사항을 따로 두지 않았다.
 - **다루지 않는 것**:
+  - EVPN 영역의 L2 연결 — `evpn-zones`. BGP 권한·비밀번호·이웃과 광고·수신 — `router-bgp`. 터널 끊김을 반영한 NB 후보 — `sdn-two-node`.
   - 노드의 SDN 설정(physnet·게이트웨이 우선순위)과 409 `physnet_in_use`, `orbivisorctl node sdn`, physnet 잇기, 공급자 네트워크의 VM이 도는 노드, 게이트웨이 후보와 순위,
     경보 `sdn_gateway_unavailable`·`sdn_gateway_failover`·`sdn_physnet_not_ready`, 웹 노드 상세의 SDN 카드 — `sdn-gateway-nodes`. 여기서는 그 순위를 라우터의 게이트웨이 그룹과 외부
     포트, 보기의 `gateways`에 쓰는 것만 다룬다.

@@ -1,6 +1,6 @@
 # networks
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 network · 계보 계획 7, 25, 107, 177 · 안내서 `docs/guide/network.md#영역에-네트워크-만들기`, `docs/guide/network.md#vxlan-네트워크`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 7, 25, 107, 177, 183, 185 · 안내서 `docs/guide/network.md#영역에-네트워크-만들기`, `docs/guide/network.md#vxlan-네트워크`
 
 ## Purpose
 
@@ -62,14 +62,19 @@ VM의 NIC가 붙을 L2 네트워크를 클러스터에 이름으로 두고, 그 
 - **WHEN** 이름 `user`로 만든다
 - **THEN** 400 `invalid_request`이고 문구는 `network name "user" is reserved for user-mode NAT`이다
 
-### Requirement: VNI 하나는 네트워크 하나만 쓴다
+### Requirement: VNI는 네트워크와 포트 미러링이 나누어 쓴다
 
-VXLAN 네트워크를 만들 때, API와 클러스터 저장소는 다른 네트워크가 쓰는 VNI를 409 `vni_in_use`로 거절해야 한다(SHALL).
+VXLAN 네트워크를 만들 때, API는 다른 네트워크나 포트 미러링이 쓰는 VNI를 409 `vni_in_use`로 거절해야 한다(SHALL).
 
 #### Scenario: 쓰이는 VNI를 준다
 - **GIVEN** 네트워크 `blue`가 VNI 1000을 쓴다
 - **WHEN** 관리자가 다른 이름으로 VNI 1000 네트워크를 만든다
 - **THEN** 409 `vni_in_use`이고 문구는 `VNI 1000 is used by network "blue"`이다
+
+#### Scenario: 포트 미러링이 이미 쓰는 VNI
+- **GIVEN** 포트 미러링 `ids`가 VNI 16777215를 쓴다
+- **WHEN** 같은 VNI로 VXLAN 네트워크를 만든다
+- **THEN** 저장소가 종류를 건너 `vni`의 겹침을 확인하고 API가 409 `vni_in_use`로 답한다
 
 #### Scenario: 저장소가 겹침을 막는다
 - **GIVEN** 저장소에 VNI 100 네트워크가 있다
@@ -149,6 +154,17 @@ SDN이 준비되지 않은 동안 `sdn` 네트워크를 만들라는 요청을 �
 - **WHEN** 태그 없이 만든다
 - **THEN** 범위에서 비어 있는 가장 작은 VNI 1000이 저장된다
 - **AND** 범위가 다 찬 뒤에는 409 `vni_in_use`이다
+
+#### Scenario: EVPN 영역에서 외부까지 잇는다
+- **GIVEN** VNI 100~101을 쓰는 EVPN 영역 `fabric`이 있고 두 번호가 모두 비었다
+- **WHEN** 태그를 주지 않고 `fabric`에 네트워크를 만든다
+- **THEN** `spec.vxlan`은 `{"vni":100,"evpn":true}`다. 일반 VXLAN의 거짓 표시는 저장할 때 생략한다
+- **AND** EVPN을 직접 적어도 영역이 없으면 404 `zone_not_found`이고, 영역이 있지만 VNI가 범위 밖이면 400 `vni_not_allowed`다
+
+#### Scenario: 영역에서 미러링이 쓰는 번호를 건너뛴다
+- **GIVEN** 범위가 없는 VXLAN 영역에서 네트워크가 VNI 1과 2를 쓰고 포트 미러링이 3을 쓴다
+- **WHEN** 서버가 태그 없는 요청에 쓸 VNI를 고른다
+- **THEN** 4를 고른다
 
 #### Scenario: 영역과 뒷받침 칸을 함께 준다
 - **WHEN** `{"zone": "lan", "spec": {"bridge": "vmbr0"}}`로 만든다
@@ -415,12 +431,13 @@ VM의 NIC를 Linux 브리지에 붙일 때, 노드는 tap의 MTU를 브리지에
 
 ### Requirement: 웹은 만들 수 있는 영역만 내어 영역 꼴로 만든다
 
-네트워크 만들기를 열면, 웹 화면은 루트 관리자가 아닌 사용자에게 VXLAN·오버레이 영역만 보이고 고른 폴더와 함께 영역 꼴의 요청을 보내야 한다(SHALL).
+네트워크 만들기를 열면, 웹 화면은 루트 관리자가 아닌 사용자에게 일반 VXLAN·EVPN·오버레이 영역만 보이고 고른 폴더와 함께 영역 꼴의 요청을 보내야 한다(SHALL).
 
 #### Scenario: 폴더의 위임자가 연다
-- **GIVEN** 사용자가 폴더 `teamA`의 `network.config`만 가졌고 네 종류의 영역이 있다
+- **GIVEN** 사용자가 폴더 `teamA`의 `network.config`만 가졌고 EVPN을 뺀 네 종류의 영역이 있다
 - **WHEN** 만들기를 연다
 - **THEN** 폴더는 `teamA`가 골라져 있고 영역은 `vxlan`과 `overlay`만 나온다
+- **AND** EVPN 영역도 있으면 `evpn`을 함께 고를 수 있다
 
 #### Scenario: 만들기 권한이 없다
 - **WHEN** `operator` 역할의 사용자가 `/networks`를 연다
@@ -438,7 +455,7 @@ VM의 NIC를 Linux 브리지에 붙일 때, 노드는 tap의 MTU를 브리지에
 
 ### Requirement: 웹의 만들기는 겹치지 않는 첫 값을 채운다
 
-네트워크 만들기를 열거나 "비슷하게 만들기"를 고르면, 웹 화면은 이름·VNI와 VXLAN·오버레이 네트워크의 IPv4 서브넷을 이미 쓰는 것과 겹치지 않는 값으로 채워야 한다(SHALL).
+네트워크 만들기를 열거나 "비슷하게 만들기"를 고르면, 웹 화면은 이름·VNI와 일반 VXLAN·오버레이 네트워크의 IPv4 서브넷을 화면이 읽은 네트워크와 겹치지 않는 값으로 채워야 한다(SHALL).
 
 #### Scenario: 쓸 수 있는 영역이 하나다
 - **GIVEN** 네트워크 `net-1`(VNI 120)과 서브넷 `10.10.0.0/24`인 네트워크가 있고, 쓸 수 있는 영역이 태그 범위 없는 `vxlan` 하나다
@@ -447,8 +464,12 @@ VM의 NIC를 Linux 브리지에 붙일 때, 노드는 tap의 MTU를 브리지에
 - **AND** 주소는 DHCP이고 서브넷은 `10.10.1.0/24`, 게이트웨이 `10.10.1.1`, 할당 범위 `10.10.1.100`~`10.10.1.199`다
 
 #### Scenario: 물리 망의 영역을 고른다
-- **WHEN** 브리지나 physnet 영역을 고른다
+- **WHEN** 브리지·physnet·EVPN 중 하나를 새로 고른다
 - **THEN** 주소는 관리 안 함이고 서브넷을 채우지 않는다
+
+#### Scenario: EVPN 네트워크를 본뜬다
+- **WHEN** 서브넷이 있는 EVPN 네트워크에서 "비슷하게 만들기"를 고른다
+- **THEN** 영역 범위에서 새 VNI를 제안하고 기존 서브넷을 유지하며 유동 IP 범위는 비운다
 
 #### Scenario: 비슷하게 만든다
 - **GIVEN** VNI 120, MTU 1400인 네트워크 `ov`가 있다
@@ -476,12 +497,12 @@ VM의 NIC를 Linux 브리지에 붙일 때, 노드는 tap의 MTU를 브리지에
 | 태그와 MTU는 종류마다 정한 범위에서만 받는다 | `crates/orbivisor-types/src/network.rs::NetworkSpec` | `crates/orbivisor-types/src/network.rs::validates_the_kind_and_its_fields` `crates/orbivisor-api/tests/networks.rs::admins_manage_networks_and_others_read` `crates/orbivisor-types/src/network.rs::validates_bridge_and_vlan` `crates/orbivisor-types/src/network.rs::validates_the_three_kinds` | 시험 |
 | Orbivisor와 OVN이 쓰는 장치 이름은 브리지로 쓰지 못한다 | `crates/orbivisor-types/src/network.rs::check_bridge` `crates/orbivisor-types/src/network.rs::is_managed_ifname` | `crates/orbivisor-api/tests/sdn.rs::sdn_fields_are_gated_and_need_a_ready_sdn` `crates/orbivisor-types/src/network.rs::recognizes_managed_interface_names` `crates/orbivisor-types/src/network.rs::physnet_devices_are_managed_names` | 시험 |
 | 네트워크 이름은 클러스터에서 하나다 | `crates/orbivisor-api/src/resources.rs::create_network` `crates/orbivisor-api/src/resources.rs::check_name` | `crates/orbivisor-api/tests/networks.rs::admins_manage_networks_and_others_read` | 시험 |
-| VNI 하나는 네트워크 하나만 쓴다 | `crates/orbivisor-api/src/resources.rs::create_network` `crates/orbivisor-cluster/src/exclusive.rs` | `crates/orbivisor-api/tests/networks.rs::vxlan_networks_need_their_own_vni` `crates/orbivisor-cluster/src/folders.rs::zone_backings_and_vnis_are_exclusive` | 시험 |
+| VNI는 네트워크와 포트 미러링이 나누어 쓴다 | `crates/orbivisor-api/src/resources.rs::create_network` `crates/orbivisor-cluster/src/exclusive.rs::SHARED_VNI_KINDS` `crates/orbivisor-cluster/src/state_machine.rs::check_exclusive` `crates/orbivisor-api/src/error.rs::ApiError` | `crates/orbivisor-api/tests/networks.rs::vxlan_networks_need_their_own_vni` `crates/orbivisor-api/tests/port_mirrors.rs::a_mirror_is_created_changed_and_deleted` `crates/orbivisor-cluster/src/folders.rs::zone_backings_and_vnis_are_exclusive` | 시험 |
 | 공급자 네트워크는 physnet과 VLAN의 짝마다 하나다 | `crates/orbivisor-api/src/resources.rs::create_network` `crates/orbivisor-cluster/src/exclusive.rs` | `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` | 시험 |
 | 노드의 자원을 가리키는 네트워크는 루트 관리자만 만든다 | `crates/orbivisor-api/src/resources.rs::create_network` `crates/orbivisor-api/src/resources.rs::require_host_admin` | `crates/orbivisor-api/tests/permissions.rs::host_pools_and_bridges_need_cluster_admin` `crates/orbivisor-api/tests/sdn_routing.rs::routers_follow_network_folders` | 시험 |
 | 모든 노드가 알기 전에는 새 꼴의 네트워크를 받지 않는다 | `crates/orbivisor-api/src/resources.rs::create_network` `crates/orbivisor-api/src/sdn.rs::patch_network` | `crates/orbivisor-api/tests/sdn.rs::sdn_fields_are_gated_and_need_a_ready_sdn` `crates/orbivisor-api/tests/sdn_routing.rs::routing_needs_every_node_and_a_ready_sdn` `crates/orbivisor-api/tests/network_zones.rs::mixed_versions_refuse_zones_and_kernel_subnets` | 시험 |
 | SDN 네트워크는 SDN이 준비된 뒤에만 만든다 | `crates/orbivisor-api/src/resources.rs::create_network` `crates/orbivisor-api/src/sdn.rs::require_ready` | `crates/orbivisor-api/tests/sdn.rs::sdn_fields_are_gated_and_need_a_ready_sdn` | 시험 |
-| 영역으로 만든 네트워크는 뒷받침 칸으로 펼쳐 저장한다 | `crates/orbivisor-api/src/network_zones.rs::expand` `crates/orbivisor-api/src/resources.rs::create_network` | `crates/orbivisor-api/tests/network_zones.rs::networks_are_created_in_zones` | 시험 |
+| 영역으로 만든 네트워크는 뒷받침 칸으로 펼쳐 저장한다 | `crates/orbivisor-api/src/network_zones.rs::expand` `crates/orbivisor-api/src/network_zones.rs::next_free_vni` `crates/orbivisor-api/src/resources.rs::create_network` `crates/orbivisor-api/src/network_zones.rs::check_evpn_network` `crates/orbivisor-types/src/network.rs::Vxlan` `crates/orbivisor-types/src/network_zone.rs::ZoneBacking::expand` | `crates/orbivisor-api/tests/network_zones.rs::networks_are_created_in_zones` `crates/orbivisor-api/src/network_zones.rs::picks_the_lowest_free_vni_in_the_range` `crates/orbivisor-api/tests/evpn_zone.rs::networks_stay_inside_the_vni_range` | 시험 |
 | 지운 이름을 아직 가리키는 것이 있으면 그 이름으로 만들지 못한다 | `crates/orbivisor-api/src/routing.rs::check_name_unreferenced` `crates/orbivisor-api/src/routing.rs::network_users` | `crates/orbivisor-api/tests/sdn_routing.rs::review2_provider_nics_router_owners_and_gateway_bridges` | 시험 |
 | 쓰는 중인 네트워크는 지우지 못한다 | `crates/orbivisor-api/src/resources.rs::delete_network` `crates/orbivisor-api/src/routing.rs::check_network_unused` | `crates/orbivisor-api/tests/networks.rs::vms_use_existing_networks_which_cannot_be_deleted_while_used` `crates/orbivisor-api/tests/sdn_routing.rs::provider_networks_routers_and_floating_ips` | 시험 |
 | 지우기는 공급자 네트워크에만 루트 관리자를 요구한다 | `crates/orbivisor-api/src/resources.rs::delete_network` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | — | 코드 |
@@ -496,15 +517,18 @@ VM의 NIC를 Linux 브리지에 붙일 때, 노드는 tap의 MTU를 브리지에
 | CLI는 뒷받침 하나로 네트워크를 만들고 표로 보인다 | `crates/orbivisorctl/src/cli.rs::NetworkCreate` `crates/orbivisorctl/src/cli.rs::network_row` `crates/orbivisorctl/src/zone.rs::zone_of` | `crates/orbivisorctl/src/cli.rs::parses_network_create` `crates/orbivisorctl/src/cli.rs::network_list_shows_kind_bridge_and_mtu` | 시험 |
 | 웹은 네트워크마다 쓸 수 있는 노드와 쓰는 VM을 보인다 | `web/src/networks/NetworksPage.tsx::NetworksPage` `web/src/networks/networks.ts::bridgeNodes` | `web/src/networks/NetworksPage.test.tsx` | 시험 |
 | 웹의 상세 서랍은 주소로 열리고 고치던 서브넷을 지킨다 | `web/src/networks/NetworkSheet.tsx::NetworkSheet` | `web/src/networks/NetworksPage.test.tsx` | 시험 |
-| 웹은 만들 수 있는 영역만 내어 영역 꼴로 만든다 | `web/src/networks/create/network.ts::pickableZones` `web/src/networks/create/NetworkCreate.tsx::ZoneCards` `web/src/networks/create/NetworkCreate.tsx::VlanForm` | `web/src/networks/NetworksPage.test.tsx` `web/src/networks/create/network.test.ts` | 시험 (실기 미확인) |
-| 웹의 만들기는 겹치지 않는 첫 값을 채운다 | `web/src/networks/create/network.ts::initialNetwork` `web/src/networks/create/network.ts::withZone` `web/src/networks/create/network.ts::fromNetwork` `web/src/networks/zones.ts::suggestVni` | `web/src/networks/create/network.test.ts` `web/src/networks/NetworksPage.test.tsx` | 시험 (실기 미확인) |
+| 웹은 만들 수 있는 영역만 내어 영역 꼴로 만든다 | `web/src/networks/create/network.ts::pickableZones` `web/src/networks/create/NetworkCreate.tsx::ZoneCards` `web/src/networks/create/NetworkCreate.tsx::VlanForm` `web/src/networks/zones.ts::DELEGATED_ZONE_KINDS` | `web/src/networks/NetworksPage.test.tsx` `web/src/networks/create/network.test.ts` | 시험 (실기 미확인) |
+| 웹의 만들기는 겹치지 않는 첫 값을 채운다 | `web/src/networks/create/network.ts::initialNetwork` `web/src/networks/create/network.ts::withZone` `web/src/networks/create/network.ts::fromNetwork` `web/src/networks/zones.ts::suggestVni` `web/src/networks/create/network.ts::defaultAddressing` | `web/src/networks/create/network.test.ts` `web/src/networks/NetworksPage.test.tsx` | 시험 (실기 미확인) |
 | Terraform으로 네트워크를 만들고 읽는다 | `terraform/internal/resources/kinds.go` `terraform/internal/datasources/datasources.go` | `terraform/internal/provider/acc_test.go::TestAccNetworking` `terraform/internal/provider/acc_test.go::TestAccDataSources` | 시험 |
 
 ## 확인 메모
 
+- **EVPN 영역**: 계획 185의 `evpn-zone` 기능은 EVPN 네트워크를 직접 지정해도 필요하다. 만들 때 폴더의 `network.config`를 확인하고 일반 VXLAN과 같은 독점 VNI를 쓴다. EVPN의 권한·웹 기본값과 복제는 코드로 확인했다. 외부 구간과 범위 검사는 `evpn-zones`에서 다룬다.
+
 - **계보**: 계획 7이 브리지 네트워크를, 계획 25가 VXLAN 네트워크를, 계획 107이 영역 꼴의 만들기와 커널 네트워크의 서브넷, 저장소의 VNI 겹침 막기를
   다룬다(번호는 지도의 값이고 계획 본문은 통독하지 않고 검색했다). 까닭은 `docs/superpowers/specs/2026-11-03-network-sdn-design.md`와
   `docs/superpowers/specs/2026-12-15-network-zones-design.md`에 있다. 계획 25 가운데 노드의 장치는 `vxlan-devices`로 나눴다.
+- **계획 183**: `docs/superpowers/specs/2026-12-29-plan183-port-mirror-design.md` §3이 네트워크와 미러링 사이의 VNI 충돌 방지를 더했다. 높은 번호부터 고르는 반대쪽은 `port-mirroring`이 다룬다.
 - **브리지 MAC** — `docs/superpowers/specs/2026-12-27-plan177-ft-design.md` 3절은 VM 인계 때 브리지 MAC이 바뀌어 기존 연결이 멎은 사례를 기록했다. 변경은 일반 VM에도 적용한다. `fe:` 주소는 Linux 브리지 쪽 포트에 주며 브리지 자체의 MAC을 고정하지 않는다. OVS에 바로 붙이는 `crates/orbivisor-driver/src/net.rs::ovs_tap_commands`에는 이 단계가 없다.
 - **실기 미확인의 까닭**: 계획 107의 "실험실" 절과 "107-4" 절이 네트워크 만들기 화면을 직접 보지 못했다고 적었다(대장 `U-87`).
 - **문서와 코드의 차이**:
@@ -519,7 +543,7 @@ VM의 NIC를 Linux 브리지에 붙일 때, 노드는 tap의 MTU를 브리지에
     CLI의 `network create`는 헤더를 버린다. `crates/orbivisorctl/src/client.rs::send`.
 - **시험이 없는 시나리오**(코드로만 확인했다):
   - "네트워크의 뒷받침은 하나다"의 "스펙도 영역도 없다", "영역으로 만든 네트워크는…"의 `tag is given only with zone` 문구(시험은 400만 단언).
-  - "VNI 하나는 네트워크 하나만 쓴다"의 두 API 노드가 동시에 만드는 경우는 저장소 단위 시험으로만 본다.
+  - "VNI는 네트워크와 포트 미러링이 나누어 쓴다"의 두 API 노드가 동시에 만드는 경우는 저장소 단위 시험으로만 본다.
   - "모든 노드가 알기 전에는…"의 네트워크 `folder` 기능, "라우팅을 모르는 노드가 있다"의 만들기에 넣은 `floating_pools`와 `PATCH`로 넣은 `ipv6_mode`.
   - "지운 이름을 아직 가리키는…"의 유동 IP·부하 분산기·네트워크 옮기기와 `still refer to a deleted network named` 문구.
   - "쓰는 중인 네트워크는…"의 부하 분산기·네트워크 옮기기, "쓰는 주소를 잃게 하는…"의 라우터로 이어진 서브넷 겹침.
@@ -553,7 +577,8 @@ VM의 NIC를 Linux 브리지에 붙일 때, 노드는 tap의 MTU를 브리지에
   - 결함 의심(대장 `Q-1413`): 서브넷 겹침 오류가 볼 수 없는 네트워크와 라우터의 이름을 담는다. 지금 동작 — 라우터에 이은 네트워크에 서브넷을 더할 때 겹치면 400의 글에 다른 네트워크의 이름·서브넷과
     라우터 이름이 나오고, 부른 사용자가 그것을 읽을 수 있는지는 보지 않는다. 의심하는 까닭 — 같은 처리기의 409 `subnet_in_use`는 읽을 수 없는 VM을 수로만 적는다. 앵커 —
     `crates/orbivisor-api/src/routing.rs::check_router_overlap`, `crates/orbivisor-api/src/sdn.rs::patch_network`.
-  - 의문: 만들기의 409 `vni_in_use`가 VNI를 쥔 네트워크의 이름을 읽기 권한과 상관없이 담는다. 안내서가 이름이 든 문구를 싣지만 읽을 수 없는 네트워크일 때를 말한 글은 없다. 앵커 —
+  - 결함 의심(대장 `Q-1983`): 웹은 네트워크만 보고 VNI를 채우므로 영역의 첫 빈 번호를 미러링이 쓰면 제안대로 보낸 요청이 409가 될 수 있다. 서버는 태그를 생략하면 그 번호를 건너뛴다. `web/src/networks/create/network.ts::withZone`, `web/src/networks/zones.ts::suggestVni`, `crates/orbivisor-api/src/network_zones.rs::next_free_vni`. 코드로만 확인, 재현하지 않음.
+  - 의문(대장 `Q-1227`): 만들기의 409 `vni_in_use`가 VNI를 쥔 네트워크의 이름을 읽기 권한과 상관없이 담는다. 안내서가 이름이 든 문구를 싣지만 읽을 수 없는 네트워크일 때를 말한 글은 없다. 앵커 —
     `crates/orbivisor-api/src/resources.rs::create_network`.
   - 의문: 웹은 부하 분산기나 끝나지 않은 옮기기만 쓰는 네트워크의 지우기를 막지 않고, 누른 뒤 서버의 409로 알린다. 앵커 — `web/src/networks/NetworksPage.tsx::NetworksPage`.
   - 의문: Terraform에서 다시 만들기로 표시된 칸은 `vlan`뿐이다. `bridge`·`vxlan`·`sdn`·`mtu`도 서버가 바꾸지 못하는데 표시가 없어, 바꾸면 교체 대신 서버의 `immutable` 문제로 막히는 것으로

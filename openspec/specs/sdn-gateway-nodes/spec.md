@@ -1,6 +1,6 @@
 # sdn-gateway-nodes
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 network · 계보 계획 66, 67 · 안내서 `docs/guide/network.md#외부공급자-네트워크와-노드-physnet`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 66, 67, 186 · 안내서 `docs/guide/network.md#외부공급자-네트워크와-노드-physnet`
 
 ## Purpose
 
@@ -127,7 +127,7 @@ API는 노드에 있고 꺼지지 않은 VM이나 그 노드로 마이그레이�
 
 ### Requirement: 게이트웨이는 준비된 후보를 우선순위로 줄 세운 앞 다섯 노드다
 
-리더는 게이트웨이 우선순위가 있고 유지보수가 아니며 외부 네트워크의 physnet이 준비된 노드를, 우선순위가 큰 순으로, 같으면 라우터와 노드의
+API는 라우터 보기를 만들 때 게이트웨이 우선순위가 있고 유지보수가 아니며 외부 네트워크의 physnet이 준비된 노드를, 우선순위가 큰 순으로, 같으면 라우터와 노드의
 해시 순으로 앞 5개까지 그 라우터의 게이트웨이로 정해야 한다(SHALL).
 
 #### Scenario: 우선순위가 다르다
@@ -148,6 +148,12 @@ API는 노드에 있고 꺼지지 않은 VM이나 그 노드로 마이그레이�
 - **WHEN** 라우터 여럿의 순위를 셈한다
 - **THEN** 1순위가 여러 노드에 나뉜다
 - **AND** 노드 하나를 빼면 그 노드가 순위에 든 라우터만 순위가 달라진다
+
+#### Scenario: 조회 순위와 NB의 차이
+
+- **GIVEN** `ext`의 1순위 `n1`이 꺼졌지만 physnet은 준비로 남아 있고 나머지 후보 `n2`가 터널 끊김을 보고했다
+- **WHEN** API로 라우터를 읽고 리더가 NB를 맞춘다
+- **THEN** `gateways`에는 `n1`이 `online: false`로 남고 NB의 그룹에는 `n2`만 남는다
 
 ### Requirement: 게이트웨이가 없는 라우터는 경보를 낸다
 
@@ -277,7 +283,7 @@ API는 노드에 있고 꺼지지 않은 VM이나 그 노드로 마이그레이�
 | 쓰는 중인 physnet은 빼거나 다른 브리지로 바꾸지 못한다 | `crates/orbivisor-api/src/sdn.rs::check_node_sdn` | `crates/orbivisor-api/tests/sdn_routing.rs::node_sdn_settings` `crates/orbivisor-api/tests/sdn_routing.rs::review2_provider_nics_router_owners_and_gateway_bridges` | 시험 |
 | 노드는 관리자 브리지를 고치지 않고 physnet을 잇는다 | `crates/orbivisor-driver/src/ovn/physnet.rs::reconcile_physnets` `crates/orbivisord/src/sdn.rs::not_ready` `crates/orbivisor-driver/src/ovn/physnet.rs::physnet_commands` | `crates/orbivisor-driver/src/ovn/physnet/tests.rs::connects_a_physnet_and_marks_the_gateway` `crates/orbivisor-driver/src/ovn/physnet/tests.rs::refuses_foreign_mappings_and_missing_bridges` `crates/orbivisord/src/sdn.rs::connects_physnets_on_a_chassis` `crates/orbivisor-driver/src/ovn/physnet/tests.rs::commands_for_a_new_physnet` `crates/orbivisor-driver/src/ovn/physnet/tests.rs::removes_only_its_own_physnets` `crates/orbivisor-driver/src/ovn/physnet/tests.rs::keeps_an_existing_connection_and_reports_failures` | 시험 |
 | 공급자 네트워크의 VM은 physnet이 준비된 노드에서만 돈다 | `crates/orbivisor-api/src/scheduler.rs::missing_physnet` | `crates/orbivisor-api/src/scheduler.rs::provider_vms_need_their_physnet` | 시험 |
-| 게이트웨이는 준비된 후보를 우선순위로 줄 세운 앞 다섯 노드다 | `crates/orbivisor-types/src/sdn.rs::gateway_candidates` `crates/orbivisor-types/src/sdn.rs::gateway_ranking` | `crates/orbivisor-types/src/sdn.rs::gateway_ranking_orders_by_priority_then_hash` `crates/orbivisor-types/src/sdn.rs::gateway_ranking_spreads_routers_and_moves_few` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::equal_priority_gateways_are_spread_by_hrw` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::a_router_becomes_router_rows_with_a_ranked_gateway_group_and_snat` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::router_rows_reach_the_nb_and_follow_changes` | 시험 |
+| 게이트웨이는 준비된 후보를 우선순위로 줄 세운 앞 다섯 노드다 | `crates/orbivisor-types/src/sdn.rs::gateway_candidates` `crates/orbivisor-types/src/sdn.rs::gateway_ranking` `crates/orbivisor-api/src/routing.rs::router_view` `crates/orbivisor-api/src/ovn_sync/nb.rs::live_candidates` | `crates/orbivisor-types/src/sdn.rs::gateway_ranking_orders_by_priority_then_hash` `crates/orbivisor-types/src/sdn.rs::gateway_ranking_spreads_routers_and_moves_few` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::equal_priority_gateways_are_spread_by_hrw` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::a_router_becomes_router_rows_with_a_ranked_gateway_group_and_snat` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::router_rows_reach_the_nb_and_follow_changes` `crates/orbivisor-api/src/ovn_sync/routing_tests.rs::a_dead_gateway_node_leaves_the_group_and_comes_back` | 시험 |
 | 게이트웨이가 없는 라우터는 경보를 낸다 | `crates/orbivisor-types/src/alert/sdn.rs::gateway_unavailable` | `crates/orbivisor-types/src/alert/sdn/tests.rs::gateway_unavailable_per_router` | 시험 |
 | 게이트웨이 주인이 바뀌면 넘김 경보를 한 번 보낸다 | `crates/orbivisor-types/src/alert/sdn.rs::gateway_failover` `crates/orbivisor-types/src/alert/sdn.rs::OBSERVATION_STALE_MS` `crates/orbivisor-api/src/alerts/engine.rs::merge_hosting` `crates/orbivisor-api/src/alerts/engine.rs::damp_events` | `crates/orbivisor-types/src/alert/sdn/tests.rs::gateway_failover_compares_observations` `crates/orbivisor-api/src/alerts/engine.rs::hosting_is_remembered_across_observations_without_it` `crates/orbivisor-api/src/alerts/engine.rs::events_are_damped_per_subject` `crates/orbivisor-api/tests/alerts.rs::sdn_alerts_fire_from_node_state_and_observations` | 시험 |
 | 준비되지 않은 physnet은 노드 경보를 낸다 | `crates/orbivisor-types/src/alert/sdn.rs::physnet_not_ready` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` | `crates/orbivisor-types/src/alert/sdn/tests.rs::physnet_not_ready_per_node` | 시험 |
@@ -286,6 +292,7 @@ API는 노드에 있고 꺼지지 않은 VM이나 그 노드로 마이그레이�
 
 ## 확인 메모
 
+- **이번 반영**: 계획 186에서 API가 보여 주는 후보와 실제 NB에 쓰는 후보를 구분한다.
 - **계보**: 계획 66(physnet·게이트웨이 — 설계 `docs/superpowers/specs/2026-11-20-sdn-ovn-plan66-design.md` 7·9절), 67(경보 셋). 2026-12-26에 `sdn-routers`에서 나눴다.
 - **실기 확인**: 안내서 `docs/guide/network.md`의 "게이트웨이 HA"와 "한계" 절은 넘김·SNAT를 한 러너의 컨테이너 셋으로만 보았고 실제 하드웨어 장애의 넘김 시간과 실제
   물리 VLAN 스위치는 보지 않았다고 적는다. 둘 다 이 스펙의 요구사항이 아니어서 `(실기 미확인)`을 붙인 시나리오는 없다.
@@ -293,9 +300,11 @@ API는 노드에 있고 꺼지지 않은 VM이나 그 노드로 마이그레이�
   - `PUT /nodes/{key}`의 API 설명 — 409 `physnet_in_use`는 빠지는 physnet을 쓰는 VM이 그 노드에서 돌 때이고 `details.vms`를 준다 — 코드는 브리지만 바꿀 때도 막고, 그때는
     게이트웨이 후보인 라우터(`details.routers`)와 유동 IP(`details.floating_ips`)로도 막는다(`crates/orbivisor-api/src/sdn.rs::check_node_sdn`). 안내서는 맞다.
 - **시험이 없는 시나리오**: 코드로만 확인했다.
+  - 조회 순위와 NB의 차이에서 API 순위 유지. 시험은 NB 그룹을 직접 확인한다.
   - 노드: "위트니스 노드"와 macOS, "감사에 남는다", 마이그레이션해 오는 VM이 붙드는 physnet. 경보: "SDN이 준비되지 않았다".
   - CLI: "우선순위 없이 게이트웨이로 둔다". 웹: "볼 것이 없다".
 - **다루지 않는 것**:
+  - 터널 끊김을 보고 NB에 쓸 후보를 좁히는 규칙 — `sdn-two-node`.
   - 기능 `sdn-routing`의 게이트(409 `cluster_upgrading`)와 라우터의 외부 네트워크, 게이트웨이 순위를 OVN의 게이트웨이 그룹에 쓰는 것, 후보가 없을 때 외부 포트를 닫는 것,
     라우터 보기의 `gateways`·`gateway_error`·`hosting` — `sdn-routers`. 노드의 SDN 설정도 같은 게이트를 쓴다.
   - `PUT /nodes/{key}`의 나머지와 노드 상세의 다른 칸 — `nodes`. VM 배치의 다른 조건 — `placement-rules`. 물리 포트 — `physical-network`.
