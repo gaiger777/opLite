@@ -162,5 +162,7 @@ feature:port-mirror	PORT_MIRROR	포트 미러링(계획 183): 종류 `port-mirro
 feature:sdn-failover	SDN_FAILOVER	SDN 장애 조치(계획 186): 죽은 게이트웨이 빼기(`NodeSdn.tunnels_down`)와 하나뿐인 중앙 다시 세우기(Task `sdn-central-rebuild`, `SdnStatus.filling`). 모든 노드가 알릴 때만 적는다(옛 리더가 모르는 칸을 지우고 다시 쓰기를 되풀이하지 않게).	crates/orbivisor-types/src/node.rs::FEATURES
 feature:router-bgp	ROUTER_BGP	SDN 라우터의 BGP(계획 184): `RouterSpec.bgp`, `NodeStatus.bgp`. 옛 노드는 새 칸이 든 라우터를 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).	crates/orbivisor-types/src/node.rs::FEATURES
 feature:evpn-zone	EVPN_ZONE	EVPN 영역(계획 185): 영역 종류 `evpn`, `Vxlan.evpn`, `NodeStatus.evpn`. 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).	crates/orbivisor-types/src/node.rs::FEATURES
+feature:usb-redirect	USB_REDIRECT	USB 장치 연결(계획 187): `VmSpec.usb`, `NodeStatus.usb`. 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).	crates/orbivisor-types/src/node.rs::FEATURES
+feature:memory-reclaim	MEMORY_RECLAIM	메모리 회수(계획 188): 설정 `memory_reclaim`, `VmSpec.memory_guarantee_mib`. 옛 노드는 새 칸을 풀지 못하고 메모리를 되찾지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).	crates/orbivisor-types/src/node.rs::FEATURES
 feature:http01	HTTP01	노드가 포트 80 HTTP-01 리스너(`[api] http_listen`)를 연다(계획 73 §11.3). 빌드 기능이 아니라 노드 설정이라 `FEATURES`에 없고, 리스너를 켠 노드만 `features`에 더해 알린다.	crates/orbivisor-types/src/node.rs::HTTP01
 feature:kernel-dhcp	KERNEL_DHCP	내장 DHCP(계획 107 §5): 노드가 VM tap 위에서 커널 네트워크의 DHCP 서브넷 주소를 준다. `AF_PACKET`이 있는 Linux 노드만 덧붙여 알리므로 [`FEATURES`]에 없다 — 스케줄러가 내장 DHCP NIC가 있는 VM을 이 기능의 노드에만 놓는다.	crates/orbivisor-types/src/node.rs::KERNEL_DHCP
