@@ -42,8 +42,8 @@ use orbivisor_types::node::{
     POOL_IMPORT_FILES, PORT_MIRROR, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROUTER_BGP,
     ROUTER_POLICIES, RULE_BUILDER, SAN_CONNECT, SDN_BUILTIN, SDN_FAILOVER, SEALED_SECRETS,
     SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES,
-    UPGRADE_ROLLBACK, USAGE_ENERGY, USB_REDIRECT, VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_WIPE,
-    WIRE_ENCRYPTION,
+    UPGRADE_ROLLBACK, USAGE_ENERGY, USB_REDIRECT, VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_RECLAIM,
+    VOLUME_WIPE, WIRE_ENCRYPTION,
 };
 use serde_json::Value;
 
@@ -66,6 +66,8 @@ const MIXED_CHECKED: &[&str] = &[
     SAN_CONNECT,
     // 계획 189: 볼륨 그룹 늘리기가 섞인 판에서 409
     FC_SAN,
+    // 계획 190: 스냅샷 공간 회수가 섞인 버전에서 409
+    VOLUME_RECLAIM,
     // 계획 182~185·187·188: 켜기·만들기와 그 경보 조건이 섞인 버전에서 409. 라우터의 BGP 켜기와 설정 `memory_reclaim`은 보지
     // 않는다(BGP는 경보 조건, 메모리 회수는 VM의 보장과 경보 조건만).
     WIRE_ENCRYPTION,
@@ -547,6 +549,21 @@ async fn grow_volume_group(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Va
     (status, resp.json().await.unwrap_or(Value::Null))
 }
 
+/// 토큰 `secret`으로 `d`에 볼륨 `probe`의 스냅샷 공간 회수를 청한 응답(상태, 본문). 볼륨이 없어도 기능 확인이 먼저다.
+async fn reclaim_volume(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
+    let resp = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .post(format!("{}/api/v1/volumes/probe/reclaim", d.server()))
+        .bearer_auth(secret)
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    (status, resp.json().await.unwrap_or(Value::Null))
+}
+
 /// 토큰 `secret`으로 `d`에 builtin 키 공급자 `probe`를 만들어 달라고 한 응답(상태, 본문)
 async fn create_key_provider(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
     let resp = reqwest::Client::builder()
@@ -874,6 +891,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let rollback_is_new = new.contains(&UPGRADE_ROLLBACK);
     let san_connect_is_new = new.contains(&SAN_CONNECT);
     let fc_san_is_new = new.contains(&FC_SAN);
+    let volume_reclaim_is_new = new.contains(&VOLUME_RECLAIM);
     let wire_encryption_is_new = new.contains(&WIRE_ENCRYPTION);
     let port_mirror_is_new = new.contains(&PORT_MIRROR);
     let router_bgp_is_new = new.contains(&ROUTER_BGP);
@@ -1186,6 +1204,12 @@ async fn rolling_upgrade_from_the_previous_build() {
         if i + 1 < nodes.len() && fc_san_is_new {
             // 섞인 판: 옛 노드는 늘리기 Task를 풀지 못하므로 새 노드가 409 `cluster_upgrading`으로 거절한다(계획 189).
             let (status, body) = grow_volume_group(&nodes[i], &token).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && volume_reclaim_is_new {
+            // 섞인 버전: 옛 노드는 회수 Task를 풀지 못하므로 새 노드가 409 `cluster_upgrading`으로 거절한다(계획 190).
+            let (status, body) = reclaim_volume(&nodes[i], &token).await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }

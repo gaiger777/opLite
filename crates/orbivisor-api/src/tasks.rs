@@ -43,6 +43,7 @@ mod template;
 mod vm_replicate;
 pub(crate) mod vmware;
 mod volume_move;
+mod volume_reclaim;
 mod volume_snapshot;
 
 pub(crate) use ceph::update_ceph as update_ceph_status;
@@ -333,6 +334,9 @@ pub(crate) async fn create_task_with_id(
     }
     if op.needs_fc_san() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::FC_SAN)?;
+    }
+    if op.needs_volume_reclaim() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::VOLUME_RECLAIM)?;
     }
     // 상태 백업 Task도 옛 노드가 풀지 못한다(계획 143).
     if op.needs_state_backup() {
@@ -1085,6 +1089,7 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
             | TaskOp::VolumeMove { .. }
             | TaskOp::BackupApiSession { .. }
             | TaskOp::VolumeFlatten
+            | TaskOp::VolumeReclaim { .. }
             | TaskOp::VolumeSnapshot
             | TaskOp::VolumeSnapshotDelete
             | TaskOp::VolumeCopy { .. }
@@ -1235,6 +1240,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             // 풀기에는 한도가 있다(드라이버).
             | TaskOp::ContainerCreate { .. }
             | TaskOp::VolumeFlatten
+            // 돌려줄 부분을 0으로 덮으면(풀 `wipe_on_delete`) 그 크기만큼 걸린다.
+            | TaskOp::VolumeReclaim { .. }
             // 볼륨 복사(계획 88)도 디스크 크기만큼 복사한다.
             | TaskOp::VolumeCopy { .. }
             // 클러스터 사이 라이브 옮기기(계획 90-7)는 마이그레이션처럼 단계마다 한도가 있고 확정 중에 버리면 안 된다.
@@ -1654,8 +1661,13 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::SnapshotRevert { snapshot } => {
             boxed(|| snapshot::revert(ctx, task, *snapshot)).await
         }
-        TaskOp::SnapshotDelete { snapshot, .. } => {
-            boxed(|| snapshot::delete(ctx, id, *snapshot)).await
+        // 예약 정리가 지운 자리는 다음 예약 스냅샷이 다시 쓰므로 저절로 돌려주지 않는다(계획 190).
+        TaskOp::SnapshotDelete {
+            snapshot,
+            scheduled,
+        } => boxed(|| snapshot::delete(ctx, id, *snapshot, !*scheduled)).await,
+        TaskOp::VolumeReclaim { auto } => {
+            boxed(|| volume_reclaim::run(ctx, task.id, id, *auto)).await
         }
         TaskOp::VolumeResize { size_bytes } => boxed(|| resize_volume(ctx, id, *size_bytes)).await,
         TaskOp::VolumeSnapshot => boxed(|| volume_snapshot::create(ctx, id)).await,
@@ -2821,6 +2833,71 @@ async fn wipe_volume_for_delete(ctx: &Ctx, task: Uuid, id: Uuid) -> Result<(), R
     }
 }
 
+/// 지운 (바이트, 전체 바이트)
+type WipeCount = Arc<(std::sync::atomic::AtomicU64, std::sync::atomic::AtomicU64)>;
+
+/// 지운 양을 세는 지우기 요청
+fn counted_wipe(
+    mode: orbivisor_types::storage::WipeMode,
+    encrypted: bool,
+) -> (orbivisor_driver::Wipe, WipeCount) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let done = WipeCount::default();
+    let progress: orbivisor_driver::WipeProgress = {
+        let done = done.clone();
+        Arc::new(move |d, t| {
+            done.0.store(d, Relaxed);
+            done.1.store(t, Relaxed);
+        })
+    };
+    let wipe = orbivisor_driver::Wipe {
+        mode,
+        encrypted,
+        progress,
+    };
+    (wipe, done)
+}
+
+/// 지우기 진행([`DELETE_WIPING`])을 Task에 쓴다.
+async fn wipe_stage(ctx: &Ctx, task: Uuid, done_bytes: u64, total_bytes: u64) {
+    migrate::write_progress(
+        ctx,
+        task,
+        DELETE_WIPING,
+        orbivisor_driver::migration::MirrorProgress {
+            done_bytes,
+            total_bytes,
+        },
+    )
+    .await;
+}
+
+/// 지우는 일 `work`가 끝날 때까지 `done`이 바뀌면 [`WIPE_PROGRESS_EVERY`]마다 진행을 쓴다.
+async fn report_wipe<T>(
+    ctx: &Ctx,
+    task: Uuid,
+    done: &WipeCount,
+    work: impl Future<Output = T>,
+) -> T {
+    use std::sync::atomic::Ordering::Relaxed;
+    tokio::pin!(work);
+    let mut tick = tokio::time::interval(WIPE_PROGRESS_EVERY);
+    tick.tick().await;
+    let mut written = 0;
+    loop {
+        tokio::select! {
+            r = &mut work => return r,
+            _ = tick.tick() => {
+                let now = done.0.load(Relaxed);
+                if now != written {
+                    written = now;
+                    wipe_stage(ctx, task, now, done.1.load(Relaxed)).await;
+                }
+            }
+        }
+    }
+}
+
 /// 풀의 `wipe_on_delete`대로 볼륨의 남은 데이터를 지운다(계획 127-5). 평문이고 `none`이면 할 일이 없다. 진행을 Task에
 /// [`DELETE_WIPING`]으로 쓰고, 지웠으면 감사 `volume.wiped`(방법·바이트·걸린 시간·풀)를 남긴다. 저장소에 볼륨이 이미
 /// 없으면(앞 시도가 지웠다) 할 일이 없다.
@@ -2830,59 +2907,18 @@ async fn wipe_before_delete(
     volume: &Volume,
     pool: &StoragePool,
 ) -> Result<(), RemoveError> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
     let mode = pool.spec.wipe_on_delete;
     let encrypted = volume.spec.encryption.is_some();
-    let done = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
-    let progress: orbivisor_driver::WipeProgress = {
-        let done = done.clone();
-        Arc::new(move |d, t| {
-            done.0.store(d, Ordering::Relaxed);
-            done.1.store(t, Ordering::Relaxed);
-        })
-    };
-    let wipe = orbivisor_driver::Wipe {
-        mode,
-        encrypted,
-        progress,
-    };
+    let (wipe, done) = counted_wipe(mode, encrypted);
     if !wipe.needed() {
         return Ok(());
     }
     let started = std::time::Instant::now();
-    let stage = |d: u64, t: u64| {
-        migrate::write_progress(
-            ctx,
-            task,
-            DELETE_WIPING,
-            orbivisor_driver::migration::MirrorProgress {
-                done_bytes: d,
-                total_bytes: t,
-            },
-        )
-    };
-    stage(0, volume.spec.size_bytes).await;
+    wipe_stage(ctx, task, 0, volume.spec.size_bytes).await;
     let work = ctx
         .storage
         .wipe_volume(pool, volume.id, volume.spec.format, &wipe);
-    tokio::pin!(work);
-    let mut tick = tokio::time::interval(WIPE_PROGRESS_EVERY);
-    tick.tick().await;
-    let mut written = 0;
-    let wiped = loop {
-        tokio::select! {
-            r = &mut work => break r,
-            _ = tick.tick() => {
-                let now = done.0.load(Ordering::Relaxed);
-                if now != written {
-                    written = now;
-                    stage(now, done.1.load(Ordering::Relaxed)).await;
-                }
-            }
-        }
-    };
-    let bytes = match wiped {
+    let bytes = match report_wipe(ctx, task, &done, work).await {
         Ok(bytes) => bytes,
         Err(DriverError::VolumeNotFound(_)) => return Ok(()),
         Err(e) => {
@@ -2892,7 +2928,7 @@ async fn wipe_before_delete(
             return Err(RemoveError::Storage(e));
         }
     };
-    stage(bytes, bytes).await;
+    wipe_stage(ctx, task, bytes, bytes).await;
     let ms = started.elapsed().as_millis();
     tracing::info!(volume = %volume.name, pool = %pool.name, mode = mode.as_str(), bytes, ms = %ms, encrypted, "wiped volume before deleting it");
     let mut detail = format!(

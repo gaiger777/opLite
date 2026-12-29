@@ -11,7 +11,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use orbivisor_types::disk_key::DiskSecret;
 use orbivisor_types::runtime::ImageFormat;
-use orbivisor_types::storage::{PoolBackend, SourceFormat, StoragePool, WipeMode};
+use orbivisor_types::storage::{
+    PoolBackend, RECLAIM_MIN_BYTES, SHARED_LV_UNIT, SHARED_QCOW2_CLUSTER, SnapshotReserve,
+    SourceFormat, StoragePool, WipeMode, qcow2_fully_allocated, snapshot_reserve,
+};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -19,8 +22,8 @@ use super::blockcmd::BlockTool;
 use super::luks;
 use super::wipe::{self, Wipe};
 use super::{
-    Capacity, Image, ImportSource, Storage, VolumeInfo, VolumeSource, check_image, convert_from,
-    fmt_name, path_str, run_qemu_img, source_virtual_size,
+    Capacity, Image, ImageCheck, ImportSource, Reclaimed, Storage, VolumeInfo, VolumeSource,
+    check_image, convert_from, fmt_name, path_str, run_qemu_img, source_virtual_size,
 };
 use crate::error::DriverError;
 
@@ -199,6 +202,8 @@ pub trait LvmOps: Send + Sync {
     async fn remove(&self, vg: &str, name: &str) -> Result<(), DriverError>;
     /// 크기를 `size_bytes`로 늘린다(`lvextend`).
     async fn extend(&self, vg: &str, name: &str, size_bytes: u64) -> Result<(), DriverError>;
+    /// 켜 둔 LV의 크기를 `size_bytes`로 줄인다(`lvreduce` — 익스텐트로 올린다). 뒷부분의 내용은 사라진다.
+    async fn reduce(&self, vg: &str, name: &str, size_bytes: u64) -> Result<(), DriverError>;
     async fn rename(&self, vg: &str, from: &str, to: &str) -> Result<(), DriverError>;
     /// 활성화(건너뛰기 표시가 있어도) 또는 비활성화(`lvchange -ay -K` / `-an`)
     async fn set_active(&self, vg: &str, name: &str, active: bool) -> Result<(), DriverError>;
@@ -299,6 +304,19 @@ impl LvmOps for SystemLvm {
     async fn extend(&self, vg: &str, name: &str, size_bytes: u64) -> Result<(), DriverError> {
         let (lv, size) = (format!("{vg}/{name}"), format!("{size_bytes}b"));
         Self::change("lvextend", &["-q", "-L", &size, &lv], vg, &[name]).await
+    }
+
+    /// 묻지 않고(`-f`), 파일 시스템을 찾거나 건드리지 않는다(`--fs ignore` — LV 위는 qcow2이고, 게스트가 쓴 자료가 파일 시스템으로
+    /// 보여도 상관없다). 2.03.17보다 옛 LVM(Ubuntu 24.04)은 `--fs`를 모르고 파일 시스템을 보지 않으므로 빼고 다시 한다.
+    async fn reduce(&self, vg: &str, name: &str, size_bytes: u64) -> Result<(), DriverError> {
+        let (lv, size) = (format!("{vg}/{name}"), format!("{size_bytes}b"));
+        let args = ["-q", "-f", "--fs", "ignore", "-L", &size, &lv];
+        match Self::change("lvreduce", &args, vg, &[name]).await {
+            Err(DriverError::Lvm(msg)) if msg.contains("unrecognized option '--fs'") => {
+                Self::change("lvreduce", &["-q", "-f", "-L", &size, &lv], vg, &[name]).await
+            }
+            r => r,
+        }
     }
 
     async fn rename(&self, vg: &str, from: &str, to: &str) -> Result<(), DriverError> {
@@ -1289,6 +1307,9 @@ const OPEN_WAIT: std::time::Duration =
     std::time::Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 const OPEN_RETRY: std::time::Duration = std::time::Duration::from_millis(200);
 
+/// 이 노드에서 아직 쓰는 LV를 줄이려 했을 때의 일시 오류(`Timeout`)에 담는 말
+const LV_ACTIVE: &str = "this node to stop using the lv";
+
 /// 다른 노드가 켜 둔 LV를 바꾸거나 켜려 했을 때의 일시 오류(`Timeout`)에 담는 말
 const LV_HELD: &str = "another node to stop using the lv";
 
@@ -1312,6 +1333,31 @@ fn held_elsewhere(e: DriverError) -> DriverError {
         DriverError::Lvm(msg) if msg.contains(VG_HELD_BY) => DriverError::Timeout(VG_HELD),
         e => e,
     }
+}
+
+/// 스냅샷 공간 회수가 LV를 줄일 크기(순수, 계획 190 §2): 부르는 쪽이 기록에서 센 예약 `bytes`, 이미지(`qemu-img info`)의
+/// 크기·내부 스냅샷에서 센 예약(기록에 없는 태그가 남았을 수 있다), 자료 끝 가운데 가장 큰 것에 새는 클러스터를 더해 올린다.
+fn reclaim_target(info: &Value, check: ImageCheck, bytes: u64) -> Result<u64, DriverError> {
+    let size = info["virtual-size"]
+        .as_u64()
+        .ok_or_else(|| DriverError::ToolFailed {
+            tool: "qemu-img",
+            stderr: "info output has no virtual-size".into(),
+        })?;
+    let snapshots = info["snapshots"].as_array().map_or(&[][..], Vec::as_slice);
+    let own = snapshot_reserve(SnapshotReserve {
+        fully_allocated: qcow2_fully_allocated(size),
+        snapshots_after: snapshots.len() as u32,
+        vmstate_bytes: snapshots
+            .iter()
+            .filter_map(|s| s["vm-state-size"].as_u64())
+            .sum(),
+    });
+    let cluster = info["cluster-size"]
+        .as_u64()
+        .unwrap_or(SHARED_QCOW2_CLUSTER);
+    let need = bytes.max(own).max(check.end) + check.leaks * cluster;
+    Ok(need.div_ceil(SHARED_LV_UNIT) * SHARED_LV_UNIT)
 }
 
 /// raw 볼륨의 스냅샷을 다루려 했다(공유 LVM은 LV 위 qcow2만 내부 스냅샷을 담는다 — 계획 91 §7.2).
@@ -1339,7 +1385,8 @@ fn in_use(e: &DriverError) -> bool {
 /// [`deactivate_volume`](Storage::deactivate_volume)까지). 라이브 마이그레이션 동안만 원본·대상이
 /// 공유로 켠다([`share_volume`](Storage::share_volume)). qcow2 볼륨은 파일 풀처럼 이미지 안의 내부 스냅샷을 담고(계획 91
 /// §7.2 — 꺼진 볼륨은 잠깐 켜서 `qemu-img snapshot`, 켜진 VM은 API가 QMP로), 찍기 전에 LV를 예약만큼 늘린다
-/// ([`reserve_snapshot`](Storage::reserve_snapshot) — §7.3). raw 볼륨은 스냅샷이 없다.
+/// ([`reserve_snapshot`](Storage::reserve_snapshot) — §7.3). 스냅샷을 지운 뒤 꺼진 볼륨의 LV를 줄여 돌려준다
+/// ([`reclaim_snapshot`](Storage::reclaim_snapshot) — 계획 190). raw 볼륨은 스냅샷이 없다.
 pub struct LvmSharedStorage {
     qemu_img: PathBuf,
     ops: Arc<dyn LvmOps>,
@@ -1748,6 +1795,43 @@ impl LvmSharedStorage {
         }
     }
 
+    /// 배타로 켜 둔 LV `lv`를 검사하고 돌려줄 부분을 지운 뒤 줄이고 다시 검사한다([`reclaim_snapshot`](Storage::reclaim_snapshot)).
+    /// 켜기·끄기와 [`Zeroing`]은 부르는 쪽이 한다. 줄인 뒤의 검사가 실패해도 다시 늘리지 않는다(같은 익스텐트를 돌려받는다는
+    /// 보장이 없어 고쳐진 것처럼만 보인다).
+    async fn reclaim_active(
+        &self,
+        vg: &str,
+        id: Uuid,
+        lv: &LvInfo,
+        bytes: u64,
+        wipe: &Wipe,
+    ) -> Result<Option<Reclaimed>, DriverError> {
+        let path = device_node(&self.dev, vg, &lv.name)?;
+        let image = self.keyed_image(&path, id)?;
+        let info = image.info().await?;
+        let target = reclaim_target(&info, image.check().await?, bytes)?;
+        if lv.size_bytes < target + RECLAIM_MIN_BYTES {
+            return Ok(None);
+        }
+        wipe::wipe_tail(path.clone(), target, lv.size_bytes, wipe).await?;
+        self.ops
+            .reduce(vg, &lv.name, target)
+            .await
+            .map_err(held_elsewhere)?;
+        let after_bytes = self.existing(vg, id).await?.size_bytes;
+        image.check().await.map_err(|e| DriverError::ToolFailed {
+            tool: "qemu-img",
+            stderr: format!(
+                "check failed after shrinking lv {vg}/{} from {} to {after_bytes} bytes: {e}",
+                lv.name, lv.size_bytes
+            ),
+        })?;
+        Ok(Some(Reclaimed {
+            before_bytes: lv.size_bytes,
+            after_bytes,
+        }))
+    }
+
     /// 만들다 만 볼륨 LV를 지운다. 지우지 못하면 로그만 남긴다.
     async fn remove_partial(&self, vg: &str, id: Uuid) {
         if let Err(del) = self.ops.remove(vg, &volume_lv(id)).await {
@@ -2134,6 +2218,52 @@ impl Storage for LvmSharedStorage {
             .await
             .map_err(held_elsewhere)?;
         Ok(true)
+    }
+
+    /// 꺼진 qcow2 볼륨의 LV를 줄인다(계획 190 §3). 돌려줄 것이 [`RECLAIM_MIN_BYTES`]보다 적으면 켜지도 않는다. 끝날 때까지
+    /// [`Zeroing`]을 쥐고 LV를 배타로 켜 두어, 이 노드의 VM 시작·크기 늘리기와 다른 노드의 켜기가 끼어들지 못한다. 이 노드에서
+    /// 켜져 있으면(막 끈 VM의 끄기, 백업의 읽기) 잠깐 기다린 뒤 일시 오류다. 다른 노드가 켜 두었어도 일시 오류다.
+    async fn reclaim_snapshot(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        bytes: u64,
+        wipe: &Wipe,
+    ) -> Result<Option<Reclaimed>, DriverError> {
+        require_snapshots(format)?;
+        let vg = Self::target(pool, format)?;
+        let name = volume_lv(id);
+        let deadline = tokio::time::Instant::now() + OPEN_WAIT;
+        let (_zeroing, lv) = loop {
+            let busy = match Zeroing::begin(&self.zeroing, vg, &name) {
+                Ok(_) if self.ops.changing(vg, &name) => {
+                    DriverError::Timeout("an earlier lvm command still running on the volume")
+                }
+                Ok(zeroing) => {
+                    let lv = self.existing(vg, id).await?;
+                    if !lv.is_active() {
+                        break (zeroing, lv);
+                    }
+                    DriverError::Timeout(LV_ACTIVE)
+                }
+                Err(e) => e,
+            };
+            if tokio::time::Instant::now() >= deadline {
+                return Err(busy);
+            }
+            tokio::time::sleep(OPEN_RETRY).await;
+        };
+        if lv.size_bytes < bytes + RECLAIM_MIN_BYTES {
+            return Ok(None);
+        }
+        self.ops
+            .activate_exclusive(vg, &name)
+            .await
+            .map_err(held_elsewhere)?;
+        let reclaimed = self.reclaim_active(vg, id, &lv, bytes, wipe).await;
+        self.deactivate_quietly(vg, id).await;
+        reclaimed
     }
 
     /// 꺼진 qcow2 볼륨에 증분 백업의 비트맵을 둔다(잠깐 켠다). raw는 할 일이 없다.
@@ -2548,6 +2678,19 @@ mod tests {
                 return Err(DriverError::Lvm("New size not larger".into()));
             }
             lv.size = size_bytes;
+            Ok(())
+        }
+
+        /// 켜 둔 LV만 줄인다(새 LVM은 꺼진 LV를 줄이지 않는다). 4 MiB 익스텐트로 올린다.
+        async fn reduce(&self, vg: &str, name: &str, size_bytes: u64) -> Result<(), DriverError> {
+            self.call(format!("reduce {vg}/{name} {size_bytes}"))?;
+            let mut lvs = self.lvs.lock().unwrap();
+            let lv = lvs.get_mut(name).ok_or_else(|| Self::missing(name))?;
+            let size = size_bytes.div_ceil(4 << 20) * (4 << 20);
+            if !lv.active || size >= lv.size {
+                return Err(DriverError::Lvm(format!("cannot reduce {name}")));
+            }
+            lv.size = size;
             Ok(())
         }
 
@@ -4688,7 +4831,9 @@ mod tests {
     const QCOW2: ImageFormat = ImageFormat::Qcow2;
 
     /// 부를 때마다 인자를 한 줄로 `{dir}/calls`에 덧붙이는 가짜 qemu-img. `measure`는 `--size N`에 대해 모든 클러스터를
-    /// 쓴 크기 N + N/512를, `info`는 `{dir}/info.json`(없으면 가상 크기 1000)을 알린다. `{dir}/fail-{명령}`이 있으면 그 명령이 실패한다.
+    /// 쓴 크기 N + N/512를, `info`는 `{dir}/info.json`(없으면 가상 크기 1000)을 알린다. `check`는 `{dir}/check.json`(없으면 끝이
+    /// 512 KiB인 깨끗한 이미지)을 알리고 `{dir}/check.exit`의 코드로 끝난 뒤, `{dir}/check.next`가 있으면 다음 답으로 삼는다.
+    /// `{dir}/fail-{명령}`이 있으면 그 명령이 실패한다.
     fn logging_qemu_img(dir: &Path) -> PathBuf {
         let path = dir.join("logging-qemu-img");
         let (calls, d) = (dir.join("calls"), dir.display());
@@ -4701,6 +4846,9 @@ mod tests {
                  info) if [ -e \"{d}/info.json\" ]; then cat \"{d}/info.json\"; else echo '{{\"virtual-size\": 1000}}'; fi ;;\n\
                  measure) prev=; for a in \"$@\"; do [ \"$prev\" = --size ] && n=$a; prev=$a; done\n\
                  echo \"{{\\\"required\\\": 393216, \\\"fully-allocated\\\": $((n + n / 512))}}\" ;;\n\
+                 check) if [ -e \"{d}/check.json\" ]; then cat \"{d}/check.json\"; else echo '{{\"image-end-offset\": 524288, \"check-errors\": 0}}'; fi\n\
+                 if [ -e \"{d}/check.next\" ]; then mv \"{d}/check.next\" \"{d}/check.json\"; fi\n\
+                 if [ -e \"{d}/check.exit\" ]; then exit $(cat \"{d}/check.exit\"); fi ;;\n\
                  esac\n"
             ),
         );
@@ -4964,6 +5112,244 @@ mod tests {
                 .unwrap_err(),
             DriverError::VolumeNotFound(_)
         ));
+    }
+
+    /// 계획 190: 스냅샷을 지운 뒤의 공간 회수. LV를 배타로 켠 채 검사하고 남은 예약까지 줄인 뒤 다시 검사하고 끈다. 돌려줄
+    /// 것이 적으면(예약에 맞으면) LV를 켜지도 않는다.
+    #[tokio::test]
+    async fn shared_reclaim_shrinks_the_lv_to_the_reserve() {
+        const MIB: u64 = 1 << 20;
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, MIB, QCOW2).await.unwrap();
+        let made = lvm.lv(&lv).unwrap().size;
+        storage
+            .reserve_snapshot(&p, id, QCOW2, 300 * MIB)
+            .await
+            .unwrap();
+        lvm.taken();
+        qemu_calls(tools.path());
+        let dev = lvm.node(&lv);
+        let check = format!(
+            "check --output=json --image-opts driver=qcow2,file.filename={},file.driver=host_device",
+            dev.display()
+        );
+        let info = format!("info -U --output=json -f qcow2 {}", dev.display());
+
+        let none = Wipe::new(WipeMode::None, false);
+        let got = storage.reclaim_snapshot(&p, id, QCOW2, made, &none).await;
+        let after = made.div_ceil(4 * MIB) * 4 * MIB;
+        assert_eq!(
+            got.unwrap(),
+            Some(Reclaimed {
+                before_bytes: 300 * MIB,
+                after_bytes: after
+            })
+        );
+        assert_eq!(
+            lvm.taken(),
+            [
+                format!("activate-ex vg0/{lv}"),
+                format!("reduce vg0/{lv} {made}"),
+                format!("deactivate vg0/{lv}"),
+            ]
+        );
+        assert_eq!(qemu_calls(tools.path()), [info, check.clone(), check]);
+        assert!(!lvm.lv(&lv).unwrap().active);
+
+        // 다시 하면 돌려줄 것이 없다.
+        let got = storage.reclaim_snapshot(&p, id, QCOW2, made, &none).await;
+        assert_eq!(got.unwrap(), None);
+        assert!(lvm.taken().is_empty());
+        assert!(qemu_calls(tools.path()).is_empty());
+        // raw 볼륨에는 스냅샷 예약이 없다.
+        assert!(matches!(
+            storage.reclaim_snapshot(&p, id, RAW, 1, &none).await,
+            Err(DriverError::InvalidSpec(_))
+        ));
+    }
+
+    /// 계획 190 §2: 자료 끝, 새는 클러스터, 기록에 없는 이미지 안 스냅샷의 몫보다 작게 줄이지 않는다.
+    #[test]
+    fn reclaim_target_covers_the_data_the_leaks_and_unknown_snapshots() {
+        use orbivisor_types::storage::{SnapshotReserve, qcow2_fully_allocated, snapshot_reserve};
+        const MIB: u64 = 1 << 20;
+        let clean = ImageCheck { end: 1, leaks: 0 };
+        let info = serde_json::json!({ "virtual-size": MIB, "cluster-size": 131072 });
+        let target = |info: &Value, check: ImageCheck, bytes: u64| {
+            reclaim_target(info, check, bytes).unwrap()
+        };
+        let m = qcow2_fully_allocated(MIB);
+        let own = snapshot_reserve(SnapshotReserve {
+            fully_allocated: m,
+            ..Default::default()
+        });
+        assert_eq!(target(&info, clean, 0), own);
+        assert_eq!(target(&info, clean, own + 5), own + MIB);
+        // 자료가 예약 뒤까지 있다.
+        let far = ImageCheck {
+            end: 500 * MIB + 1,
+            leaks: 0,
+        };
+        assert_eq!(target(&info, far, own), 501 * MIB);
+        // 새는 클러스터는 다시 쓰지 못하므로 그만큼 더 남긴다.
+        let leaky = ImageCheck { end: 1, leaks: 16 };
+        assert_eq!(target(&info, leaky, own), own + 2 * MIB);
+        // 기록에 없는 태그가 이미지에 남아 있다.
+        let tags = serde_json::json!({ "virtual-size": MIB, "cluster-size": 131072, "snapshots": [
+            { "name": "a", "vm-state-size": 700 * MIB }, { "name": "b", "vm-state-size": 0 },
+        ] });
+        assert_eq!(
+            target(&tags, clean, own),
+            snapshot_reserve(SnapshotReserve {
+                fully_allocated: m,
+                snapshots_after: 2,
+                vmstate_bytes: 700 * MIB,
+            })
+        );
+        assert!(reclaim_target(&serde_json::json!({}), clean, own).is_err());
+    }
+
+    /// 계획 190 §3: 이미지가 깨졌거나 끝을 알 수 없으면, LV를 이 노드나 다른 노드가 쓰면 줄이지 않는다.
+    #[tokio::test]
+    async fn shared_reclaim_refuses_a_broken_or_busy_volume() {
+        const MIB: u64 = 1 << 20;
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, MIB, QCOW2).await.unwrap();
+        let made = lvm.lv(&lv).unwrap().size;
+        storage
+            .reserve_snapshot(&p, id, QCOW2, 300 * MIB)
+            .await
+            .unwrap();
+        let none = Wipe::new(WipeMode::None, false);
+        let file = |name: &str| tools.path().join(name);
+        let untouched = |lvm: &FakeLvm| {
+            let calls = lvm.taken();
+            assert!(!calls.iter().any(|c| c.starts_with("reduce")), "{calls:?}");
+            assert_eq!(lvm.lv(&lv).unwrap().size, 300 * MIB);
+        };
+        for (json, exit) in [
+            (r#"{"image-end-offset": 524288, "check-errors": 1}"#, "1"),
+            (
+                r#"{"image-end-offset": 524288, "check-errors": 0, "corruptions": 2}"#,
+                "2",
+            ),
+            (r#"{"check-errors": 0}"#, "0"),
+            ("", "1"),
+        ] {
+            std::fs::write(file("check.json"), json).unwrap();
+            std::fs::write(file("check.exit"), exit).unwrap();
+            let err = storage
+                .reclaim_snapshot(&p, id, QCOW2, made, &none)
+                .await
+                .unwrap_err();
+            assert!(matches!(err, DriverError::ToolFailed { .. }), "{err:?}");
+            untouched(&lvm);
+            assert!(!lvm.lv(&lv).unwrap().active);
+        }
+        std::fs::remove_file(file("check.json")).unwrap();
+        std::fs::remove_file(file("check.exit")).unwrap();
+
+        // 이 노드의 QEMU나 NBD가 쓰고 있다.
+        storage.activate_volume(&p, id, QCOW2).await.unwrap();
+        lvm.taken();
+        let err = storage
+            .reclaim_snapshot(&p, id, QCOW2, made, &none)
+            .await
+            .unwrap_err();
+        assert!(err.is_transient(), "{err:?}");
+        assert!(lvm.taken().is_empty());
+        storage.deactivate_volume(&p, id, QCOW2).await.unwrap();
+        // 다른 노드가 켜 두었다.
+        lvm.held.lock().unwrap().push(lv.clone());
+        held(
+            storage
+                .reclaim_snapshot(&p, id, QCOW2, made, &none)
+                .await
+                .unwrap_err(),
+        );
+        untouched(&lvm);
+        lvm.held.lock().unwrap().clear();
+
+        // 새는 클러스터만 있으면(끝 코드 3) 줄인다. 줄인 뒤의 검사가 깨졌다고 하면 실패로 알린다.
+        std::fs::write(
+            file("check.json"),
+            r#"{"image-end-offset": 524288, "check-errors": 0, "leaks": 1}"#,
+        )
+        .unwrap();
+        std::fs::write(file("check.exit"), "3").unwrap();
+        std::fs::write(
+            file("check.next"),
+            r#"{"image-end-offset": 524288, "check-errors": 0, "corruptions": 1}"#,
+        )
+        .unwrap();
+        let err = storage
+            .reclaim_snapshot(&p, id, QCOW2, made, &none)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("after shrinking"), "{err}");
+        assert!(lvm.lv(&lv).unwrap().size < 300 * MIB);
+        assert!(!lvm.lv(&lv).unwrap().active);
+    }
+
+    /// 계획 190 §6: 풀이 지우기를 켰으면 돌려줄 부분을 먼저 지운 뒤에만 줄인다. 그동안 이 노드의 VM 시작은 기다린다.
+    #[tokio::test]
+    async fn shared_reclaim_wipes_the_tail_before_shrinking() {
+        const MIB: u64 = 1 << 20;
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let storage = Arc::new(storage);
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, MIB, QCOW2).await.unwrap();
+        let made = lvm.lv(&lv).unwrap().size;
+        storage
+            .reserve_snapshot(&p, id, QCOW2, 200 * MIB)
+            .await
+            .unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let progress: wipe::WipeProgress = {
+            let (seen, lvm, storage, lv) = (seen.clone(), lvm.clone(), storage.clone(), lv.clone());
+            Arc::new(move |done, total| {
+                assert_eq!(lvm.lv(&lv).unwrap().size, 200 << 20);
+                assert!(Zeroing::begin(&storage.zeroing, "vg0", &lv).is_err());
+                seen.lock().unwrap().push((done, total));
+            })
+        };
+        let zero = Wipe {
+            mode: WipeMode::Zero,
+            encrypted: false,
+            progress,
+        };
+        let got = storage.reclaim_snapshot(&p, id, QCOW2, made, &zero).await;
+        assert!(got.unwrap().is_some());
+        let tail = 200 * MIB - made;
+        assert_eq!(seen.lock().unwrap().last(), Some(&(tail, tail)));
+
+        // 지우지 못하면(장치 파일이라 `blkdiscard`가 실패한다) 줄이지 않는다.
+        storage
+            .reserve_snapshot(&p, id, QCOW2, 200 * MIB)
+            .await
+            .unwrap();
+        lvm.taken();
+        let discard = Wipe::new(WipeMode::Discard, false);
+        let got = storage
+            .reclaim_snapshot(&p, id, QCOW2, made, &discard)
+            .await;
+        assert!(got.is_err(), "{got:?}");
+        assert_eq!(
+            lvm.taken(),
+            [
+                format!("activate-ex vg0/{lv}"),
+                format!("deactivate vg0/{lv}")
+            ]
+        );
+        assert_eq!(lvm.lv(&lv).unwrap().size, 200 * MIB);
     }
 
     /// 꺼진 qcow2 볼륨 일(되돌리기 전 비트맵 지우기 등)은 같은 노드의 짧은 LV 일(VM을 끈 뒤의 끄기)이 끝나기를 기다린다.

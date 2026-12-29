@@ -371,6 +371,7 @@ impl Owners {
             | TaskOp::VolumeDownload { .. }
             | TaskOp::VolumeDelete
             | TaskOp::VolumeFlatten
+            | TaskOp::VolumeReclaim { .. }
             | TaskOp::VolumeResize { .. } => {
                 Some(self.volume_id(t).unwrap_or(AuthzTarget::Object {
                     kind: Kind::Volume,

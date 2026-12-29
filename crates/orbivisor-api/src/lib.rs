@@ -1046,6 +1046,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(r::get_volume, volumes::delete_volume))
         .routes(routes!(volumes::resize_volume))
         .routes(routes!(volumes::flatten_volume))
+        .routes(routes!(volumes::reclaim_volume))
         .routes(routes!(volumes::set_volume_role))
         .routes(routes!(disk_move::move_volume))
         .routes(routes!(disk_move::preview_move))

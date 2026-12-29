@@ -16,7 +16,7 @@ use orbivisor_types::cloud_init::PASSWORD_MASK;
 use orbivisor_types::disk_key::Purpose;
 use orbivisor_types::key_provider::VolumeEncryption;
 use orbivisor_types::node::{
-    INSTALL_MEDIA, LVM_SHARED_QCOW2, NodeSpec, TEMPLATES, VOLUME_SNAPSHOTS,
+    INSTALL_MEDIA, LVM_SHARED_QCOW2, NodeSpec, TEMPLATES, VOLUME_RECLAIM, VOLUME_SNAPSHOTS,
 };
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
@@ -55,6 +55,7 @@ pub(crate) fn check_volume_name(name: &str) -> Result<(), ApiError> {
     }
     Ok(())
 }
+use crate::snapshot_reserve;
 use crate::snapshots::{check_no_snapshot_task, check_not_busy, count_snapshots, vm_placement};
 use crate::state::AppState;
 use crate::tasks::create_task;
@@ -1506,6 +1507,75 @@ pub async fn flatten_volume(
     let task = create_task(&state.cluster, TaskOp::VolumeFlatten, volume.id, node).await?;
     let base = base.map_or_else(|| "?".to_string(), |b| b.name);
     audit.detail(format!("volume flatten {} (base {base})", volume.name));
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// 스냅샷을 지운 뒤 남은 예약을 풀에 돌려줄 Task(`volume-reclaim`)를 돌려준다(202, 계획 190). 공유 LVM 풀의 qcow2 볼륨만
+/// 된다(400). 디스크 크기는 그대로이고 LV만 남은 스냅샷까지 센 예약과 자료 끝 가운데 큰 쪽으로 줄인다. 모든 노드가
+/// `volume-reclaim`을 알아야 하고(409 `cluster_upgrading`), 아직 만드는 중이면 409 `volume_not_ready`, 쓰는 VM이 꺼져 있지
+/// 않으면 409 `vm_running`, 돌려줄 것이 없으면 409 `nothing_to_reclaim`이다.
+#[utoipa::path(post, path = "/volumes/{key}/reclaim", tag = "storage",
+    params(("key" = String, Path, description = "id or name")),
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn reclaim_volume(
+    State(state): State<Arc<AppState>>,
+    _principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    require_feature(&state.cluster, VOLUME_RECLAIM)?;
+    // 같은 VM을 켜는 요청과 엇갈리지 않게 확인과 Task 만들기를 VM 쓰기와 함께 잠근다.
+    let _lock = state.vm_lock.lock().await;
+    let volume = lookup::<VolumeSpec>(&state.cluster, &key)?;
+    let pool = find_pool(&state, &volume.spec.pool)?;
+    if !snapshot_reserve::needs_reserve(&pool, &volume) {
+        return Err(ApiError::bad_request(format!(
+            "volume {:?} is not a qcow2 volume in an lvm-shared pool; other volumes hold no space for snapshots",
+            volume.name
+        )));
+    }
+    if volume.status.phase != VolumePhase::Ready {
+        return Err(ApiError::conflict(
+            "volume_not_ready",
+            format!("volume {:?} is still being created", volume.name),
+        ));
+    }
+    let (_, vms) = state.cluster.list::<VmSpec>()?;
+    let user = vms.iter().find(|vm| vm_uses_volume(vm, &volume.name));
+    if let Some(vm) = user {
+        if !is_stopped(vm) {
+            return Err(ApiError::conflict(
+                "vm_running",
+                format!(
+                    "cannot reclaim the space of disk {:?} of VM {:?} while it is running; stop it first",
+                    volume.name, vm.name
+                ),
+            ));
+        }
+        check_not_busy(&state, vm)?;
+    }
+    let disk = [(volume.clone(), pool)];
+    let reserves = snapshot_reserve::reserves(&state.cluster, &disk, Default::default())?;
+    let bytes: u64 = reserves.iter().map(snapshot_reserve::reclaimable).sum();
+    if bytes == 0 {
+        return Err(ApiError::conflict(
+            "nothing_to_reclaim",
+            format!(
+                "volume {:?} holds no more space than the disk and its remaining snapshots need",
+                volume.name
+            ),
+        ));
+    }
+    let node = match user.and_then(|vm| vm_placement(&state.cluster, Some(state.node), vm)) {
+        Some(node) => node,
+        None => volume_node(&state, &volume)?,
+    };
+    let op = TaskOp::VolumeReclaim { auto: false };
+    let task = create_task(&state.cluster, op, volume.id, node).await?;
+    audit.detail(format!(
+        "volume reclaim {} (up to {bytes} bytes)",
+        volume.name
+    ));
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 

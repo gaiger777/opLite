@@ -85,6 +85,7 @@ async fn openapi_document_is_served_without_login() {
         "/volumes/download",
         "/volumes/{key}/resize",
         "/volumes/{key}/flatten",
+        "/volumes/{key}/reclaim",
         "/vms/{key}/template",
         "/image-catalog",
         "/image-catalog/{id}",

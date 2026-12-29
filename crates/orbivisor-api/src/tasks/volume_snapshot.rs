@@ -167,7 +167,8 @@ pub(super) async fn failed(ctx: &Ctx, id: Uuid, error: &str) {
     }
 }
 
-/// 볼륨 스냅샷 `id`의 태그를 지우고 리소스를 지운다. 이미 없으면 성공이다.
+/// 볼륨 스냅샷 `id`의 태그를 지우고 리소스를 지운다. 이미 없으면 성공이다. 공유 LVM 볼륨이 꺼져 있으면 잡아 둔 몫을 돌려주는
+/// Task를 뒤에 만든다(계획 190).
 pub(super) async fn delete(ctx: &Ctx, id: Uuid) -> Result<(), String> {
     let Some(snapshot) = get_snapshot(ctx, id)? else {
         return Ok(());
@@ -184,9 +185,13 @@ pub(super) async fn delete(ctx: &Ctx, id: Uuid) -> Result<(), String> {
             .map_err(|e| format!("cannot remove volume snapshot {:?}: {e}", snapshot.name))?;
     }
     match ctx.cluster.delete::<VolumeSnapshotSpec>(id, None).await {
-        Ok(_) | Err(ClusterError::Rejected(_)) => Ok(()),
-        Err(e) => Err(e.to_string()),
+        Ok(_) | Err(ClusterError::Rejected(_)) => {}
+        Err(e) => return Err(e.to_string()),
     }
+    if let Ok((volume, pool)) = volume_and_pool(ctx, snapshot.spec.volume) {
+        super::volume_reclaim::offer(ctx, &[(volume, pool)]).await;
+    }
+    Ok(())
 }
 
 /// 새 볼륨 `id`를 같은 풀의 볼륨 `source`에서 전체 복사로 채운다. `snapshot`이 있으면 그 스냅샷 때, 없으면 지금 내용이다

@@ -586,6 +586,30 @@ pub(crate) async fn volume_flatten(
     Ok(())
 }
 
+/// `volume reclaim`: 지운 스냅샷 몫으로 잡아 둔 공간을 풀에 돌려준다(계획 190 — 쓰는 VM은 꺼져 있어야 함).
+pub(crate) async fn volume_reclaim(
+    client: &Client,
+    volume: &str,
+    no_wait: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let task = client
+        .post(&format!("/volumes/{}/reclaim", seg(volume)), &json!({}))
+        .await?;
+    if no_wait {
+        writeln!(
+            out,
+            "volume {volume}: reclaim task {} started",
+            cell(&task["id"])
+        )?;
+        return Ok(());
+    }
+    // 풀이 지울 때 데이터를 덮으면(`wipe_on_delete`) 돌려줄 크기만큼 걸린다(Task에 시간 제한이 없음).
+    client.wait_task_for(&task, IMPORT_WAIT).await?;
+    writeln!(out, "snapshot space of volume {volume} reclaimed")?;
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum ArchArg {
     #[value(name = "x86_64")]

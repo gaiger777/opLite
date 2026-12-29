@@ -9,8 +9,8 @@ use orbivisor_types::storage::{PoolBackend, SourceFormat, StoragePool, is_shared
 use uuid::Uuid;
 
 use super::{
-    Capacity, Storage, VolumeInfo, VolumeSource, Wipe, convert_from, create_target, export_to,
-    export_vmdk_to, fmt_name, path_str, rbd, require_absolute, run_qemu_img,
+    Capacity, Reclaimed, Storage, VolumeInfo, VolumeSource, Wipe, convert_from, create_target,
+    export_to, export_vmdk_to, fmt_name, path_str, rbd, require_absolute, run_qemu_img,
 };
 use crate::error::DriverError;
 
@@ -463,6 +463,19 @@ impl Storage for Storages {
     ) -> Result<bool, DriverError> {
         self.backend(pool)?
             .reserve_snapshot(pool, id, format, bytes)
+            .await
+    }
+
+    async fn reclaim_snapshot(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        bytes: u64,
+        wipe: &Wipe,
+    ) -> Result<Option<Reclaimed>, DriverError> {
+        self.backend(pool)?
+            .reclaim_snapshot(pool, id, format, bytes, wipe)
             .await
     }
 

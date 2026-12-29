@@ -33,7 +33,7 @@ pub enum ResolveError {
     PoolNotOnNode(String),
     #[error("storage pool {0:?} is not ready on this node: {1}")]
     PoolUnavailable(String, String),
-    /// 볼륨의 크기 늘리기 Task가 실행 중이다. 끝나면 풀린다.
+    /// 볼륨의 크기 늘리기나 스냅샷 공간 회수(계획 190) Task가 실행 중이다. 끝나면 풀린다.
     #[error("volume {0:?} is being resized")]
     VolumeResizing(String),
     /// 볼륨(연결 복제)의 평탄화 Task가 실행 중이다(계획 58). 끝나면 풀린다.
@@ -868,7 +868,12 @@ impl<'a> DiskLookup<'a> {
                         && op(&t.spec.op)
                 })
             };
-            if running(|op| matches!(op, TaskOp::VolumeResize { .. })) {
+            if running(|op| {
+                matches!(
+                    op,
+                    TaskOp::VolumeResize { .. } | TaskOp::VolumeReclaim { .. }
+                )
+            }) {
                 return Err(ResolveError::VolumeResizing(disk.volume.clone()));
             }
             // 평탄화하는 동안 QEMU가 열면 평탄화가 옮기는 데이터 뒤에 쓴 것을 잃는다(ZFS는 원본을 지운다).

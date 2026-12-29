@@ -2,7 +2,8 @@
 //! 몫(스냅샷마다 디스크 한 벌 + 메모리 상태)까지 늘려 둔다. 디스크마다 내부 스냅샷 수(VM 스냅샷 + 볼륨 스냅샷 + 끝나지 않은 백업·
 //! 복사의 임시 스냅샷)와 메모리 상태를 Raft에서 세어 LV가 가져야 할 크기([`snapshot_reserve`])를 셈한다. API는 그 몫이 VG의
 //! 남은 공간보다 크면 507 `insufficient_storage`로 미리 막고 미리 보기에 보이며, Task는 같은 셈으로 찍기 전에 LV를 늘린다
-//! (늘리기만 — 지운 스냅샷 자리는 qcow2 안에서 다시 쓴다).
+//! (지운 스냅샷 자리는 qcow2 안에서 다시 쓴다). 스냅샷을 지운 뒤 VM이 꺼져 있으면 같은 셈까지 LV를 줄여 풀에 돌려준다
+//! ([`reclaimable`], 계획 190).
 
 use axum::http::StatusCode;
 use orbivisor_cluster::{Cluster, ClusterError};
@@ -11,8 +12,8 @@ use orbivisor_types::node::NodeSpec;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::snapshot::SnapshotSpec;
 use orbivisor_types::storage::{
-    PoolBackend, SnapshotReserve, StoragePool, StoragePoolSpec, Volume, VolumeSnapshotSpec,
-    VolumeSpec, pool_state_on, qcow2_fully_allocated, snapshot_reserve,
+    PoolBackend, RECLAIM_MIN_BYTES, SnapshotReserve, StoragePool, StoragePoolSpec, Volume,
+    VolumeSnapshotSpec, VolumeSpec, pool_state_on, qcow2_fully_allocated, snapshot_reserve,
 };
 use orbivisor_types::task::{TaskOp, TaskSpec};
 use orbivisor_types::vm::VmSpec;
@@ -142,6 +143,15 @@ pub(crate) fn reserves(
         });
     }
     Ok(out)
+}
+
+/// 지금 LV에서 남은 예약을 빼고 풀에 돌려줄 수 있는 몫(계획 190). LV 크기를 모르거나 [`RECLAIM_MIN_BYTES`]보다 적으면 0이다.
+/// 자료가 예약 뒤까지 있으면 실제로는 더 적게 돌려준다(Task가 이미지를 보고 정한다).
+pub(crate) fn reclaimable(r: &LvReserve) -> u64 {
+    match r.volume.status.allocated_bytes {
+        Some(lv) if lv >= r.lv_bytes + RECLAIM_MIN_BYTES => lv - r.lv_bytes,
+        _ => 0,
+    }
 }
 
 /// 더 잡을 몫의 합

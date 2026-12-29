@@ -254,8 +254,8 @@ pub(crate) fn blkdiscard_args(device: &str, offset: u64, len: u64) -> Vec<String
     ]
 }
 
-async fn blkdiscard(device: &Path, len: u64) -> Result<(), DriverError> {
-    let args = blkdiscard_args(path_str(device)?, 0, len);
+async fn blkdiscard(device: &Path, offset: u64, len: u64) -> Result<(), DriverError> {
+    let args = blkdiscard_args(path_str(device)?, offset, len);
     let out = tokio::process::Command::new("blkdiscard")
         .args(&args)
         .env("LC_ALL", "C")
@@ -311,11 +311,42 @@ pub(crate) async fn wipe_device(
     .await
     .map_err(|e| DriverError::Io(io::Error::other(e)))??;
     if wipe.mode == WipeMode::Discard {
-        blkdiscard(&device, size).await?;
+        blkdiscard(&device, 0, size).await?;
         (wipe.progress)(size, size);
         bytes = size;
     }
     Ok(bytes)
+}
+
+/// 블록 장치의 `[from, to)`를 `wipe`의 방법으로 지운다(LV를 줄이기 전에 돌려줄 부분 — 계획 190). 머리 구역은 건드리지 않는다.
+/// 진행은 이 부분의 크기에 대해 알린다.
+pub(crate) async fn wipe_tail(
+    device: PathBuf,
+    from: u64,
+    to: u64,
+    wipe: &Wipe,
+) -> Result<(), DriverError> {
+    let len = to - from;
+    match wipe.mode {
+        WipeMode::None => return Ok(()),
+        WipeMode::Discard => blkdiscard(&device, from, len).await?,
+        WipeMode::Zero => {
+            let progress = wipe.progress.clone();
+            tokio::task::spawn_blocking(move || -> Result<(), DriverError> {
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&device)
+                    .map_err(|e| wipe_error("open", &device, e))?;
+                zero_range(&file, from, to, false, &|done| progress(done - from, len))
+                    .map_err(|e| wipe_error("zero", &device, e))?;
+                file.sync_all().map_err(|e| wipe_error("sync", &device, e))
+            })
+            .await
+            .map_err(|e| DriverError::Io(io::Error::other(e)))??;
+        }
+    }
+    (wipe.progress)(len, len);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -463,6 +494,32 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    /// 계획 190: 뒷부분만 0으로 덮고 앞은 그대로다. `none`은 장치를 열지도 않는다.
+    #[tokio::test]
+    async fn wipe_tail_leaves_the_front_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let dev = dir.path().join("dev");
+        std::fs::write(&dev, vec![0x11; 6 << 20]).unwrap();
+        let (seen, progress) = recorded();
+        let wipe = Wipe {
+            mode: WipeMode::Zero,
+            encrypted: true,
+            progress,
+        };
+        wipe_tail(dev.clone(), 1 << 20, 6 << 20, &wipe)
+            .await
+            .unwrap();
+        let data = std::fs::read(&dev).unwrap();
+        assert!(data[..1 << 20].iter().all(|b| *b == 0x11));
+        assert!(data[1 << 20..].iter().all(|b| *b == 0));
+        assert_eq!(seen.lock().unwrap().first(), Some(&(4 << 20, 5 << 20)));
+        assert_eq!(seen.lock().unwrap().last(), Some(&(5 << 20, 5 << 20)));
+        let none = Wipe::new(WipeMode::None, true);
+        wipe_tail(dir.path().join("missing"), 0, 1, &none)
+            .await
+            .unwrap();
     }
 
     #[test]

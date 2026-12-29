@@ -38,7 +38,7 @@ use crate::output::{bytes, cell, json as print_json, table};
 use crate::sdn::{NetworkIps, SdnCmd, SubnetCmd, network_ips, network_subnet, sdn};
 use crate::template::{
     ImageCmd, TemplateCmd, VOLUME_HEADERS, image, linked_value, template, template_lines,
-    volume_flatten, volume_row,
+    volume_flatten, volume_reclaim, volume_row,
 };
 use crate::two_factor::{TwoFactorCmd, ask_terminal, second_step, two_factor};
 
@@ -2591,6 +2591,13 @@ enum VolumeCmd {
     Flatten {
         volume: String,
         /// 평탄화 Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// 삭제한 스냅샷용으로 할당된 공간을 풀에 반환한다(계획 190, 공유 LVM 풀의 qcow2 볼륨). 사용하는 VM은 꺼져 있어야 한다.
+    Reclaim {
+        volume: String,
+        /// 회수 Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
     },
@@ -9517,6 +9524,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             VolumeCmd::Flatten { volume, no_wait } => {
                 volume_flatten(&client, &volume, no_wait, out).await?
             }
+            VolumeCmd::Reclaim { volume, no_wait } => {
+                volume_reclaim(&client, &volume, no_wait, out).await?
+            }
             VolumeCmd::Move {
                 volume,
                 pool,
@@ -14185,6 +14195,11 @@ mod tests {
             Cmd::Volume { cmd: VolumeCmd::Resize { size, .. } } if size == 20 << 30
         ));
         assert!(Cli::try_parse_from(["oplctl", "volume", "resize", "root"]).is_err());
+        let cli = Cli::try_parse_from(["oplctl", "volume", "reclaim", "root"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Volume { cmd: VolumeCmd::Reclaim { ref volume, no_wait: false } } if volume == "root"
+        ));
     }
 
     #[test]

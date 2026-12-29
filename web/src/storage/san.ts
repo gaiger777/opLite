@@ -147,7 +147,8 @@ export function sizedByLv(volume: Volume, pools: readonly StoragePool[]): boolea
 
 /**
  * 공유 LVM 볼륨이 풀에서 차지한 공간. 이 풀의 `allocated_bytes`는 쓴 양이 아니라 LV의 크기다(서버 `volume_info`). 스냅샷을 만들면
- * LV가 디스크 크기만큼씩 늘고 줄지 않으므로(서버 `snapshot_reserve`), 스냅샷이 없을 때의 크기를 뺀 나머지를 스냅샷 몫으로 적는다.
+ * LV가 디스크 크기만큼씩 늘고(서버 `snapshot_reserve`) 지운 뒤에도 회수(계획 190)하기 전에는 그대로이므로, 스냅샷이 없을 때의 크기를
+ * 뺀 나머지를 스냅샷 몫으로 적는다.
  */
 export function reservedText(t: TFunction, volume: Volume, lv: number): string {
   const size = volume.spec.size_bytes;

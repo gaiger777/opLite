@@ -345,6 +345,7 @@
       "POST /volumes/import/pool-file": "가져오기 폴더의 파일로 볼륨 생성",
       "DELETE /volumes/{key}": "볼륨 {{key}} 삭제",
       "POST /volumes/{key}/flatten": "볼륨 {{key}} 원본에서 분리(flatten)",
+      "POST /volumes/{key}/reclaim": "볼륨 {{key}} 스냅샷 공간 회수",
       "POST /volumes/{key}/resize": "볼륨 {{key}} 크기 조정",
       "POST /volumes/{key}/move": "볼륨 {{key}} 다른 풀로 이동",
       "POST /volumes/{key}/move/-preview": "볼륨 {{key}} 이동 미리 보기",

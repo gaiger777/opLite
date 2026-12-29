@@ -13,11 +13,11 @@ use std::sync::Arc;
 
 use orbivisor_driver::{
     DirStorage, DiskLocation, DriverError, LvmSharedStorage, SourceFormat, Storage, Storages,
-    SystemLvm,
+    SystemLvm, Wipe,
 };
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{DiskKind, ImageFormat};
-use orbivisor_types::storage::{PoolBackend, StoragePool, StoragePoolSpec};
+use orbivisor_types::storage::{PoolBackend, StoragePool, StoragePoolSpec, WipeMode};
 use uuid::Uuid;
 
 const MIB: u64 = 1 << 20;
@@ -770,6 +770,87 @@ async fn qcow2_snapshots_fit_in_the_reserved_lv() {
     );
     assert!(!is_active(id), "{}", state());
     storage.delete_volume(&pool, id, QCOW2).await.unwrap();
+}
+
+/// 계획 190: 스냅샷을 지운 뒤 회수하면 LV가 남은 스냅샷까지 센 예약으로 줄고 자료는 그대로다. 줄인 뒤에도 디스크 전체를 다시 쓸
+/// 수 있고 다음 스냅샷이 다시 늘린다. 풀이 지우기를 켰으면(`zero`) 돌려줄 부분을 먼저 덮는다.
+#[tokio::test]
+async fn reclaim_gives_back_the_share_of_deleted_snapshots() {
+    use orbivisor_types::storage::{SnapshotReserve, qcow2_fully_allocated, snapshot_reserve};
+    const SIZE: u64 = 256 * MIB;
+    let reserve = |n| {
+        snapshot_reserve(SnapshotReserve {
+            fully_allocated: qcow2_fully_allocated(SIZE),
+            snapshots_after: n,
+            vmstate_bytes: 0,
+        })
+    };
+    let wipe = |mode| Wipe {
+        mode,
+        encrypted: false,
+        progress: Arc::new(|_, _| {}),
+    };
+    let _serial = SERIAL.lock().await;
+    let pool = shared_pool();
+    let storage = storage();
+    for mode in [WipeMode::None, WipeMode::Zero] {
+        let id = Uuid::now_v7();
+        let path = storage.create_volume(&pool, id, SIZE, QCOW2).await.unwrap();
+        storage
+            .reserve_snapshot(&pool, id, QCOW2, reserve(1))
+            .await
+            .unwrap();
+        storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+        assert!(qemu_io(&path, "qcow2", "write -P 0x11 0 256M"));
+        storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+        storage
+            .snapshot_create(&pool, id, QCOW2, "s1")
+            .await
+            .unwrap();
+        // 스냅샷이 있는 채로 일부를 고쳐 쓴다: 고친 자료는 이미지 뒤쪽에 놓인다.
+        storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+        assert!(qemu_io(&path, "qcow2", "write -P 0x22 0 8M"));
+        storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+        // 스냅샷이 남은 동안은 돌려줄 것이 없다.
+        let kept = storage
+            .reclaim_snapshot(&pool, id, QCOW2, reserve(1), &wipe(mode))
+            .await
+            .unwrap();
+        assert_eq!(kept, None);
+
+        storage
+            .snapshot_delete(&pool, id, QCOW2, "s1")
+            .await
+            .unwrap();
+        let before = storage.volume_info(&pool, id, QCOW2).await.unwrap();
+        let got = storage
+            .reclaim_snapshot(&pool, id, QCOW2, reserve(0), &wipe(mode))
+            .await
+            .unwrap()
+            .expect("there is space to reclaim");
+        println!("PROBE reclaim {mode:?}: {got:?} (reserve {})", reserve(0));
+        assert!(!is_active(id), "{}", state());
+        let after = storage.volume_info(&pool, id, QCOW2).await.unwrap();
+        assert_eq!(got.before_bytes, before.allocated_bytes);
+        assert_eq!(got.after_bytes, after.allocated_bytes);
+        assert!(after.allocated_bytes >= reserve(0), "{after:?}");
+        assert!(after.allocated_bytes + 64 * MIB <= before.allocated_bytes);
+        assert_eq!(after.virtual_bytes, SIZE);
+
+        storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+        assert!(qemu_io(&path, "qcow2", "read -P 0x22 0 8M"));
+        assert!(qemu_io(&path, "qcow2", "read -P 0x11 8M 248M"));
+        assert!(qemu_io(&path, "qcow2", "write -P 0x33 0 256M"));
+        assert!(image_end(&path) <= after.allocated_bytes);
+        storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+        assert!(
+            storage
+                .reserve_snapshot(&pool, id, QCOW2, reserve(1))
+                .await
+                .unwrap()
+        );
+        storage.delete_volume(&pool, id, QCOW2).await.unwrap();
+    }
 }
 
 /// `qemu-storage-daemon`. 버려지면 끝낸다.

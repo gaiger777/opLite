@@ -745,7 +745,8 @@ pub struct SnapshotReserve {
 
 /// 내부 스냅샷을 담는 공유 LVM qcow2 볼륨의 LV가 가져야 할 크기(계획 91 §7.3, 순수): `M × (1 + n) + V`에 여유
 /// max(64 MiB, 0.5 %)를 더해 1 MiB로 올린다. 스냅샷 뒤 게스트가 모든 블록을 다시 써도(스냅샷마다 디스크 한 벌) LV가 모자라지
-/// 않게 하는 최악 몫이다. 스냅샷이 없으면 만들 때의 LV 크기와 같다. LV는 이만큼 늘리기만 하고 줄이지 않는다.
+/// 않게 하는 최악 몫이다. 스냅샷이 없으면 만들 때의 LV 크기와 같다. 스냅샷을 찍기 전에는 이만큼 늘리기만 하고, 지운 뒤
+/// VM이 꺼져 있을 때 이만큼까지 줄인다(계획 190).
 pub fn snapshot_reserve(r: SnapshotReserve) -> u64 {
     let base = r
         .fully_allocated
@@ -754,6 +755,9 @@ pub fn snapshot_reserve(r: SnapshotReserve) -> u64 {
     let slack = SHARED_QCOW2_SLACK_MIN.max(base.div_ceil(200));
     base.saturating_add(slack).div_ceil(SHARED_LV_UNIT) * SHARED_LV_UNIT
 }
+
+/// 스냅샷 공간 회수(계획 190)가 줄일 만하다고 보는 가장 작은 몫. LV는 익스텐트로 올려 만들므로 예약보다 늘 조금 크다.
+pub const RECLAIM_MIN_BYTES: u64 = 64 << 20;
 
 /// 켜진 VM의 디스크 LV를 스냅샷 전에 늘리는 길(계획 91 §7.3 — 91-2 첫 일 탐침 `running_qemu_writes_past_the_old_end_after_lvextend`가
 /// 정한다). 탐침 결과에 따라 [`RUNNING_SNAPSHOT_RESERVE`] 한 줄만 바꾼다.

@@ -223,6 +223,7 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::SnapshotDelete { .. }
         | TaskOp::NetworkMigrate { .. }
         | TaskOp::VolumeResize { .. }
+        | TaskOp::VolumeReclaim { .. }
         | TaskOp::VolumeMove { .. } => true,
         // VM이 대상이 아닌 것
         TaskOp::ContainerCreate { .. }

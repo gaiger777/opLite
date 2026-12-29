@@ -10350,6 +10350,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/volumes/{key}/reclaim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 스냅샷을 지운 뒤 남은 예약을 풀에 돌려줄 Task(`volume-reclaim`)를 돌려준다(202, 계획 190). 공유 LVM 풀의 qcow2 볼륨만
+         *     된다(400). 디스크 크기는 그대로이고 LV만 남은 스냅샷까지 센 예약과 자료 끝 가운데 큰 쪽으로 줄인다. 모든 노드가
+         *     `volume-reclaim`을 알아야 하고(409 `cluster_upgrading`), 아직 만드는 중이면 409 `volume_not_ready`, 쓰는 VM이 꺼져 있지
+         *     않으면 409 `vm_running`, 돌려줄 것이 없으면 409 `nothing_to_reclaim`이다.
+         */
+        post: operations["reclaim_volume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/volumes/{key}/resize": {
         parameters: {
             query?: never;
@@ -38102,6 +38124,11 @@ export interface components {
             /** Format: uuid */
             snapshot: string;
         } | {
+            /** @description 스냅샷을 지운 뒤 저절로 만든 것이면 true. 그사이 VM이 켜졌거나 돌려줄 것이 없으면 할 일 없이 끝난다. */
+            auto?: boolean;
+            /** @enum {string} */
+            kind: "volume-reclaim";
+        } | {
             /** @enum {string} */
             kind: "volume-resize";
             /** Format: int64 */
@@ -64324,6 +64351,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MovePlan"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reclaim_volume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
                 };
             };
             "4XX": {

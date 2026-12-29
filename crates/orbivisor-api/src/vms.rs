@@ -4575,7 +4575,7 @@ async fn check_migration(
     })
 }
 
-/// VM 디스크의 크기 늘리기·평탄화 Task가 끝나지 않았으면 409 `vm_busy`. 실행 중인 VM의 디스크는 QMP로
+/// VM 디스크의 크기 늘리기·공간 회수·평탄화 Task가 끝나지 않았으면 409 `vm_busy`. 실행 중인 VM의 디스크는 QMP로
 /// 늘리므로 원본 QEMU가 사라지면 안 되고, 평탄화하는 디스크는 그동안 쓰이면 안 된다(계획 58).
 fn check_no_resize_task(state: &AppState, inv: &Inventory, vm: &Vm) -> Result<(), ApiError> {
     let disks: BTreeSet<Uuid> = inv
@@ -4589,7 +4589,7 @@ fn check_no_resize_task(state: &AppState, inv: &Inventory, vm: &Vm) -> Result<()
         .iter()
         .filter(|t| disks.contains(&t.spec.target) && !t.status.state.is_finished())
         .find_map(|t| match t.spec.op {
-            TaskOp::VolumeResize { .. } => Some("resized"),
+            TaskOp::VolumeResize { .. } | TaskOp::VolumeReclaim { .. } => Some("resized"),
             TaskOp::VolumeFlatten => Some("flattened"),
             _ => None,
         });

@@ -897,6 +897,10 @@ pub struct FakeStorage {
     resize_unit: std::sync::Mutex<u64>,
     /// `reserve_snapshot`이 잡은 볼륨마다의 LV 크기(계획 91-3). 더 작은 요청은 늘리지 않는다.
     reserved: std::sync::Mutex<std::collections::HashMap<Uuid, u64>>,
+    /// `reclaim_snapshot`의 (볼륨, 예약, 지우는 방법)(차례대로 — 계획 190)
+    reclaims: std::sync::Mutex<Vec<(Uuid, u64, orbivisor_types::storage::WipeMode)>>,
+    /// 켜면 `reclaim_snapshot`이 실패한다.
+    failing_reclaims: std::sync::atomic::AtomicBool,
     /// `snapshot_many`로 한 번에 찍은 볼륨들
     snapshot_groups: std::sync::Mutex<Vec<Vec<Uuid>>>,
     /// 볼륨마다 스냅샷 태그(만든 순서). 만들기·지우기가 바꾼다.
@@ -970,6 +974,16 @@ impl FakeStorage {
 
     pub fn calls(&self) -> Vec<(&'static str, Uuid)> {
         self.calls.lock().unwrap().clone()
+    }
+
+    /// `reclaim_snapshot`의 (볼륨, 예약, 지우는 방법)
+    pub fn reclaims(&self) -> Vec<(Uuid, u64, orbivisor_types::storage::WipeMode)> {
+        self.reclaims.lock().unwrap().clone()
+    }
+
+    pub fn fail_reclaims(&self, on: bool) {
+        self.failing_reclaims
+            .store(on, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// `reserve_snapshot`이 잡은 LV 크기
@@ -1545,6 +1559,31 @@ impl Storage for FakeStorage {
         let grew = bytes > *lv;
         *lv = (*lv).max(bytes);
         Ok(grew)
+    }
+    async fn reclaim_snapshot(
+        &self,
+        _: &StoragePool,
+        id: Uuid,
+        _: ImageFormat,
+        bytes: u64,
+        wipe: &orbivisor_driver::Wipe,
+    ) -> Result<Option<orbivisor_driver::Reclaimed>, DriverError> {
+        self.reclaims.lock().unwrap().push((id, bytes, wipe.mode));
+        if self
+            .failing_reclaims
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(DriverError::Lvm("injected reclaim failure".into()));
+        }
+        let mut reserved = self.reserved.lock().unwrap();
+        let Some(lv) = reserved.get_mut(&id).filter(|lv| **lv > bytes) else {
+            return Ok(None);
+        };
+        let before_bytes = std::mem::replace(lv, bytes);
+        Ok(Some(orbivisor_driver::Reclaimed {
+            before_bytes,
+            after_bytes: bytes,
+        }))
     }
     async fn resize_volume(
         &self,

@@ -73,7 +73,7 @@ where
         .collect();
     warnings.extend(copy(Some(id)).await?);
     // 새 VM은 다 만들었다: 스냅샷을 못 지웠다고 실패로 끝내지 않는다([`settle_every`]가 한 번 더 지운다).
-    let removed = match snapshot::delete(ctx, vm.id, id).await {
+    let removed = match snapshot::delete(ctx, vm.id, id, true).await {
         Ok(()) => label(ctx, task.id, None).await,
         Err(e) => Err(e),
     };
@@ -129,7 +129,7 @@ pub(super) async fn settle(ctx: &Ctx, id: Uuid) {
         // VM이 그새 다른 노드로 갔으면(HA) 거기서 지워야 한다: [`settle_every`]가 그 노드에 Task를 만든다.
         Ok(Some(_)) => match get_vm(ctx, task.spec.target) {
             Ok(vm) if home(ctx, &vm) != ctx.config.node => return,
-            Ok(vm) => snapshot::delete(ctx, vm.id, id).await,
+            Ok(vm) => snapshot::delete(ctx, vm.id, id, true).await,
             Err(e) => Err(e),
         },
         Err(e) => Err(e),

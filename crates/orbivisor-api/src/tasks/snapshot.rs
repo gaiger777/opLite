@@ -1163,8 +1163,9 @@ async fn record_size(ctx: &Ctx, volume: &Volume, pool: &StoragePool) {
 
 /// 스냅샷을 지운다: 디스크의 태그(실행 중이면 하이퍼바이저로, 그 뒤 떼어 낸 디스크는 스토리지로),
 /// UEFI 변수·TPM 상태 사본, 리소스. 자식은 지운 스냅샷의 부모로 옮겨 붙고, 현재 위치였으면 부모로 옮긴다.
-/// 태그가 이미 없으면 성공으로 보므로 중간에 멈춰도 다시 하면 된다.
-pub(super) async fn delete(ctx: &Ctx, vm_id: Uuid, id: Uuid) -> Result<(), String> {
+/// 태그가 이미 없으면 성공으로 보므로 중간에 멈춰도 다시 하면 된다. `reclaim`이면 꺼진 VM의 공유 LVM 디스크가 잡아 둔 스냅샷
+/// 몫을 돌려주는 Task를 뒤에 만든다(계획 190).
+pub(super) async fn delete(ctx: &Ctx, vm_id: Uuid, id: Uuid, reclaim: bool) -> Result<(), String> {
     let Some(snapshot) = get_snapshot(ctx, id)? else {
         return Ok(());
     };
@@ -1223,7 +1224,11 @@ pub(super) async fn delete(ctx: &Ctx, vm_id: Uuid, id: Uuid) -> Result<(), Strin
         let parent = snapshot.spec.parent;
         set_position(ctx, vm_id, |at| if at == Some(id) { parent } else { at }).await?;
     }
-    delete_resource(ctx, &snapshot).await
+    delete_resource(ctx, &snapshot).await?;
+    if reclaim && vm.is_some() {
+        super::volume_reclaim::after_delete(ctx, &snapshot.spec.vm_spec).await;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

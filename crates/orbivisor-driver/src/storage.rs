@@ -74,6 +74,13 @@ pub struct VolumeSource {
     pub key: Option<DiskSecret>,
 }
 
+/// [`Storage::reclaim_snapshot`]이 줄인 볼륨의 저장소 크기
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reclaimed {
+    pub before_bytes: u64,
+    pub after_bytes: u64,
+}
+
 /// 볼륨 파일의 생성, 가져오기, 삭제. 볼륨은 풀 안에서 id로 식별한다.
 /// 같은 볼륨 id에 대한 호출은 호출자가 직렬화한다.
 #[async_trait]
@@ -350,6 +357,21 @@ pub trait Storage: Send + Sync {
         _bytes: u64,
     ) -> Result<bool, DriverError> {
         Ok(false)
+    }
+
+    /// 스냅샷을 지운 뒤 [`reserve_snapshot`](Self::reserve_snapshot)이 잡았던 자리를 저장소에 돌려준다(계획 190 — 공유 LVM
+    /// qcow2의 LV를 줄인다). 쓰는 VM이 꺼져 있어야 한다. `bytes`는 남은 스냅샷까지 센 예약이고, 백엔드가 이미지에서 센 예약과
+    /// 자료 끝보다 작게는 줄이지 않는다. `wipe`의 방법으로 돌려줄 부분을 먼저 지운다. 돌려준 것이 없으면 None(기본 — 다른
+    /// 백엔드는 스냅샷을 지우면 스스로 돌려준다).
+    async fn reclaim_snapshot(
+        &self,
+        _pool: &StoragePool,
+        _id: Uuid,
+        _format: ImageFormat,
+        _bytes: u64,
+        _wipe: &Wipe,
+    ) -> Result<Option<Reclaimed>, DriverError> {
+        Ok(None)
     }
 
     /// 정지한 볼륨의 크기를 `size_bytes`로 늘린다. 줄이지는 않는다(실패한다).
@@ -1160,13 +1182,7 @@ async fn run_qemu_img(qemu_img: &Path, args: &[&str]) -> Result<Vec<u8>, DriverE
     {
         return run_convert_with_progress(qemu_img, args, report).await;
     }
-    let out = tokio::process::Command::new(qemu_img)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        // 호출자가 취소하면 qemu-img도 끝낸다.
-        .kill_on_drop(true)
-        .output()
-        .await?;
+    let out = qemu_img_output(qemu_img, args).await?;
     if !out.status.success() {
         return Err(DriverError::ToolFailed {
             tool: "qemu-img",
@@ -1174,6 +1190,19 @@ async fn run_qemu_img(qemu_img: &Path, args: &[&str]) -> Result<Vec<u8>, DriverE
         });
     }
     Ok(out.stdout)
+}
+
+async fn qemu_img_output(
+    qemu_img: &Path,
+    args: &[&str],
+) -> Result<std::process::Output, DriverError> {
+    Ok(tokio::process::Command::new(qemu_img)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        // 호출자가 취소하면 qemu-img도 끝낸다.
+        .kill_on_drop(true)
+        .output()
+        .await?)
 }
 
 /// 가져올 원본 `src`의 가상 크기(`qemu-img info`). 블록 풀은 이 크기로 볼륨을 만든 뒤 써 넣는다.
@@ -1871,6 +1900,15 @@ pub(super) struct Image<'a> {
     pub key: Option<DiskSecret>,
 }
 
+/// 깨진 곳이 없는 qcow2 이미지의 [`Image::check`] 결과
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ImageCheck {
+    /// 쓰인 클러스터 가운데 마지막의 끝(바이트)
+    pub end: u64,
+    /// 아무도 가리키지 않는데 쓰이는 것으로 남은 클러스터 수(자료는 멀쩡하고 자리만 버린다)
+    pub leaks: u64,
+}
+
 impl Image<'_> {
     /// `--image-opts` 옵션 문자열([`image_opts`] — 블록 장치면 `file.driver=host_device`를 더한다). 암호화 볼륨은 형식
     /// 드라이버에 문구 secret을 붙인다.
@@ -1899,6 +1937,43 @@ impl Image<'_> {
         let mut keyed = args.to_vec();
         keyed.splice(1..1, ["--object", object.as_str()]);
         run_qemu_img(self.qemu_img, &keyed).await
+    }
+
+    /// `qemu-img check`(고치지 않는다): 자료의 끝과 새는 클러스터. 오류나 깨진 곳이 있거나 끝을 알 수 없으면 실패한다. 쓰는
+    /// VM이 없어야 한다.
+    pub async fn check(&self) -> Result<ImageCheck, DriverError> {
+        let failed = |stderr: String| DriverError::ToolFailed {
+            tool: "qemu-img",
+            stderr,
+        };
+        let opts = self.opts()?;
+        let secret = self.key.as_ref().map(luks::SecretFile::write).transpose()?;
+        let object = secret.as_ref().map(|s| s.object()).transpose()?;
+        let mut args = vec!["check"];
+        if let Some(object) = &object {
+            args.extend(["--object", object.as_str()]);
+        }
+        args.extend(["--output=json", "--image-opts", opts.as_str()]);
+        let out = qemu_img_output(self.qemu_img, &args).await?;
+        // 3은 새는 클러스터만 있다는 뜻이다.
+        if !matches!(out.status.code(), Some(0 | 3)) {
+            return Err(failed(format!(
+                "the image is damaged or cannot be checked: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        let json: Value = serde_json::from_slice(&out.stdout)
+            .map_err(|e| failed(format!("unparseable check output: {e}")))?;
+        let number = |key: &str| json.get(key).and_then(Value::as_u64);
+        let bad = number("check-errors").unwrap_or(0) + number("corruptions").unwrap_or(0);
+        if bad > 0 {
+            return Err(failed(format!("the image has {bad} errors")));
+        }
+        Ok(ImageCheck {
+            end: number("image-end-offset")
+                .ok_or_else(|| failed("check output has no image-end-offset".into()))?,
+            leaks: number("leaks").unwrap_or(0),
+        })
     }
 
     /// `qemu-img info`의 JSON 출력.

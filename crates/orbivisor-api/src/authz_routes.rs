@@ -1109,6 +1109,11 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/volumes/{key}/flatten",
         Object(Volume, StorageAllocate),
     ),
+    (
+        "POST",
+        "/volumes/{key}/reclaim",
+        Object(Volume, StorageAllocate),
+    ),
     // 공유 디스크 켜고 끄기(계획 121)
     (
         "PUT",

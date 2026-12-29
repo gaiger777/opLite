@@ -101,6 +101,13 @@ pub enum TaskOp {
         #[serde(default)]
         scheduled: bool,
     },
+    /// 스냅샷을 지운 뒤 남은 공유 LVM qcow2 볼륨(대상)의 예약을 풀에 돌려준다(계획 190 — LV만 줄고 디스크 크기는 그대로다). 쓰는
+    /// VM은 꺼져 있다. 모든 노드가 `volume-reclaim`을 알 때만 만든다.
+    VolumeReclaim {
+        /// 스냅샷을 지운 뒤 저절로 만든 것이면 true. 그사이 VM이 켜졌거나 돌려줄 것이 없으면 할 일 없이 끝난다.
+        #[serde(default)]
+        auto: bool,
+    },
     /// 볼륨 크기를 늘린다(줄이지 않는다).
     VolumeResize {
         size_bytes: u64,
@@ -1001,6 +1008,11 @@ impl TaskOp {
             self,
             TaskOp::SanVolumeGroupGrow | TaskOp::SanVolumeGroupExtend { .. }
         )
+    }
+
+    /// 스냅샷 공간 회수(계획 190, `node::VOLUME_RECLAIM`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_volume_reclaim(&self) -> bool {
+        matches!(self, TaskOp::VolumeReclaim { .. })
     }
 
     /// 상태 백업(계획 143, `node::STATE_BACKUP`)을 모르는 노드가 풀지 못하는 Task인지
@@ -2463,6 +2475,17 @@ mod tests {
             TaskOp::FlowSuggestionApply
         );
         assert!(TaskOp::FlowSuggestionApply.needs_flow_suggestions());
+
+        // 계획 190: 스냅샷 공간 회수
+        let json = serde_json::json!({ "kind": "volume-reclaim", "auto": true });
+        let op = TaskOp::VolumeReclaim { auto: true };
+        assert_eq!(serde_json::to_value(&op).unwrap(), json);
+        assert!(op.needs_volume_reclaim() && !TaskOp::VolumeFlatten.needs_volume_reclaim());
+        assert_eq!(
+            serde_json::from_value::<TaskOp>(serde_json::json!({ "kind": "volume-reclaim" }))
+                .unwrap(),
+            TaskOp::VolumeReclaim { auto: false }
+        );
 
         for (op, kind) in [
             (TaskOp::VolumeFlatten, "volume-flatten"),

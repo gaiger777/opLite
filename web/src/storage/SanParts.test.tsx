@@ -489,6 +489,48 @@ it("copies a raw shared LVM volume to qcow2 with the same request as the CLI", a
   });
 });
 
+it("reclaims the snapshot space of a stopped VM's shared LVM disk", async () => {
+  const lists = (features: string[]) =>
+    mockLists({
+      "storage-pool": [sanPool, pool("local")],
+      volume: [volume("db", "san"), volume("busy", "san"), rawSan("raw"), volume("logs", "local")],
+      vm: [withDisk(vm("db-vm", "running"), "busy"), withDisk(vm("off", "stopped"), "db")],
+      node: [sanReady(features)],
+    });
+  lists([...FEATURES, "volume-reclaim"]);
+  let asked = false;
+  server.use(
+    http.post(apiUrl(`/volumes/${volume("db", "san").id}/reclaim`), () => {
+      asked = true;
+      return HttpResponse.json(task("t1", "volume-reclaim", "v1"), { status: 202 });
+    }),
+  );
+  const page = renderPage(<VolumesPage />);
+  await screen.findByText("logs");
+  for (const other of ["raw", "logs"]) {
+    expect(await rowMenuItem(other, "Reclaim snapshot space")).toBeNull();
+    await userEvent.keyboard("{Escape}");
+  }
+  expect(await rowMenuItem("busy", "Reclaim snapshot space")).toHaveAccessibleDescription(
+    "Stop the VM using it first.",
+  );
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click((await rowMenuItem("db", "Reclaim snapshot space"))!);
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Reclaim snapshot space of volume db?",
+  });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Reclaim" }));
+  expect(await screen.findByText("Reclaim snapshot space of volume db")).toBeInTheDocument();
+  expect(asked).toBe(true);
+  page.unmount();
+
+  // 옛 노드가 있으면 메뉴에 없다.
+  lists(FEATURES);
+  renderPage(<VolumesPage />);
+  await screen.findByText("logs");
+  expect(await rowMenuItem("db", "Reclaim snapshot space")).toBeNull();
+});
+
 const web = withDisk(vm("web", "running"), "web-root");
 function openVm(v: Vm, tab: string) {
   return renderPage(<VmDetailPage />, {

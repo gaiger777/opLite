@@ -936,6 +936,31 @@ async fn waits_for_resizes_of_its_disks() {
         .unwrap();
     resolve(&cluster, &vm, node, Path::new(MNT)).await.unwrap();
 
+    // 스냅샷 공간 회수도 같다(계획 190): LV를 줄이는 동안 켜지 않는다.
+    let mut reclaim: Task = Resource::new(
+        "",
+        TaskSpec {
+            op: TaskOp::VolumeReclaim { auto: true },
+            target: data.id,
+            node,
+        },
+    );
+    reclaim.name = reclaim.id.to_string();
+    reclaim.status.state = TaskState::Running;
+    cluster.create(&reclaim).await.unwrap();
+    let err = resolve(&cluster, &vm, node, Path::new(MNT))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ResolveError::VolumeResizing(ref v) if v == "data"),
+        "{err:?}"
+    );
+    reclaim.status.state = TaskState::Succeeded;
+    cluster
+        .update_status::<TaskSpec>(reclaim.id, &reclaim.status)
+        .await
+        .unwrap();
+
     // 연결 복제의 평탄화도 같다(계획 58): 실행 중이면 켜지 않는다.
     let mut flatten: Task = Resource::new(
         "",

@@ -388,6 +388,7 @@ pub fn ft_allows(op: &TaskOp) -> FtRule {
         | TaskOp::SnapshotDelete { .. }
         | TaskOp::NetworkMigrate { .. }
         | TaskOp::VolumeResize { .. }
+        | TaskOp::VolumeReclaim { .. }
         | TaskOp::VolumeMove { .. }
         | TaskOp::VolumeDelete
         | TaskOp::VolumeFlatten

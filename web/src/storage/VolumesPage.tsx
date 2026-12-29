@@ -73,6 +73,9 @@ export function VolumesPage() {
   const showIsos = state.get("iso") === "1";
   const [deleting, setDeleting] = useState<Volume | null>(null);
   const [flattening, setFlattening] = useState<Volume | null>(null);
+  // 공유 LVM qcow2 볼륨이 잡아 둔 스냅샷 공간 돌려주기(계획 190): 모든 노드가 알 때만
+  const [reclaiming, setReclaiming] = useState<Volume | null>(null);
+  const reclaims = clusterHas(nodes.data, "volume-reclaim");
   // 공유 LVM raw 볼륨 → 같은 풀 qcow2 사본(계획 91 §11). 모든 노드가 LV 위 qcow2를 알 때만.
   const [copying, setCopying] = useState<Volume | null>(null);
   const copies = useSanStrings() && clusterHas(nodes.data, LVM_SHARED_QCOW2);
@@ -163,7 +166,7 @@ export function VolumesPage() {
             : bases.has(volume.id)
               ? "volumes.reason.hasClones"
               : null;
-    // 평탄화는 꺼진 VM의 디스크만(실행 중 평탄화는 없다).
+    // 평탄화와 스냅샷 공간 회수는 꺼진 VM의 디스크만(실행 중에는 없다).
     const flattenReason = !ready
       ? "volumes.reason.notReady"
       : vm && !isStopped(vm)
@@ -356,6 +359,17 @@ export function VolumesPage() {
                   reason: volume.status.phase === "ready" ? null : t("volumes.reason.notReady"),
                   onSelect: () => void markImage(volume),
                 },
+              reclaims &&
+                volume.spec.format === "qcow2" &&
+                onSharedLvm(volume, pools.data ?? []) && {
+                  id: "reclaim",
+                  label: t("volumes.reclaim"),
+                  reason: flattenReason && t(flattenReason),
+                  onSelect: (el) => {
+                    opener.current = el;
+                    setReclaiming(volume);
+                  },
+                },
               volume.spec.base != null && {
                 id: "flatten",
                 label: t("volumes.flatten"),
@@ -527,6 +541,21 @@ export function VolumesPage() {
             api.POST("/volumes/{key}/flatten", { params: { path: { key: volume.id } } }),
           );
           trackTask(task, t("tasks.op.volume-flatten", { target: volume.name }));
+        }}
+      />
+      <ConfirmDialog
+        open={reclaiming !== null}
+        onOpenChange={(open) => !open && setReclaiming(null)}
+        returnFocus={opener}
+        title={t("volumes.reclaimTitle", { name: reclaiming?.name })}
+        description={t("volumes.reclaimDescription")}
+        confirmLabel={t("volumes.reclaimConfirm")}
+        onConfirm={async () => {
+          const volume = reclaiming!;
+          const task = await call(
+            api.POST("/volumes/{key}/reclaim", { params: { path: { key: volume.id } } }),
+          );
+          trackTask(task, t("tasks.op.volume-reclaim", { target: volume.name }));
         }}
       />
       <ConfirmDialog

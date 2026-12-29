@@ -345,6 +345,7 @@
       "POST /volumes/import/pool-file": "Import a volume from a pool import folder",
       "DELETE /volumes/{key}": "Delete volume {{key}}",
       "POST /volumes/{key}/flatten": "Flatten volume {{key}}",
+      "POST /volumes/{key}/reclaim": "Reclaim snapshot space of volume {{key}}",
       "POST /volumes/{key}/resize": "Resize volume {{key}}",
       "POST /volumes/{key}/move": "Move volume {{key}} to another pool",
       "POST /volumes/{key}/move/-preview": "Preview moving volume {{key}}",
