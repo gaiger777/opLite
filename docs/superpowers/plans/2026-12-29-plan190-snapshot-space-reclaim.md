@@ -12,4 +12,5 @@
   `orbivisorctl volume reclaim`. 확인: 같은 시험 파일, `openapi`·권한 표 시험, orbivisorctl 시험, `upgrade`의 섞인 버전 409.
 - [x] **Task 4: 웹** — 볼륨 ⋯ 메뉴의 "스냅샷 공간 회수", Task·감사 글(ko·en). 확인: vitest, tsc, eslint.
 - [x] **Task 5: 문서** — `docs/guide/storage.md`, `docs/index.md`, 코드 주석의 "줄이지 않는다".
-- [ ] **Task 6: 검토와 시험** — 보안·코드 검토(새 눈), svc01·svc02 전체 시험, 실험실(실제 iSCSI 공유 LVM, 평문·암호화).
+- [x] **Task 6: 검토와 시험** — 보안·코드 검토(새 눈), svc01·svc02 전체 시험, 실험실(실제 iSCSI 공유 LVM, 평문·암호화).
+  - 실험실 결과(0.1.49, 1 GiB 디스크, 스냅샷 둘): 평문은 꺼진 채 삭제하자 저절로 3,140 → 2,260 → 1,232 MiB, 암호화는 켜진 채 거절(409 `vm_running`)되고 끈 뒤 직접 회수로 3,140 → 1,236 MiB(0.8초). 다시 켜서 해시가 같았고, 디스크를 가득 채워도 멈추지 않았고, 새 스냅샷도 찍혔다.
