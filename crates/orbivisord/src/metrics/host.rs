@@ -371,7 +371,10 @@ impl HostProbe for LinuxProbe {
     }
 
     fn memory(&self) -> Option<(u64, u64)> {
-        parse_meminfo(&self.read("proc/meminfo")?)
+        let (used, total) = parse_meminfo(&self.read("proc/meminfo")?)?;
+        // VM의 보장에 묶인 파일 캐시도 쓰는 메모리다(회수기와 같은 셈).
+        let locked = crate::reclaim::locked_cache(&self.root.join("sys/fs/cgroup/system.slice"));
+        Some(((used + (locked >> 20)).min(total), total))
     }
 
     fn disk_bytes(&self) -> Option<(u64, u64)> {

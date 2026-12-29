@@ -291,6 +291,30 @@ fn read_number(path: &Path) -> Option<u64> {
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
+/// `MemAvailable`은 쓸 수 있다고 세지만 `memory.min`이 지켜 커널이 꺼내지 못하는 파일 캐시(바이트): VM과 데몬의 cgroup마다 파일 캐시가
+/// 보장을 넘어 쓰는 양보다 많은 만큼이다. 빼지 않으면 여유가 있는 줄 알다가 OOM이 난다.
+pub(crate) fn locked_cache(slice: &Path) -> u64 {
+    let Ok(units) = std::fs::read_dir(slice) else {
+        return 0;
+    };
+    units
+        .flatten()
+        .filter(|u| {
+            let name = u.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("opl-vm-") || name == "orbivisord.service"
+        })
+        .filter_map(|u| {
+            let dir = u.path();
+            let min = read_number(&dir.join("memory.min")).filter(|min| *min > 0)?;
+            let current = read_number(&dir.join("memory.current"))?;
+            let stat = std::fs::read_to_string(dir.join("memory.stat")).ok()?;
+            let file = field(&stat, "active_file")? + field(&stat, "inactive_file")?;
+            Some(file.saturating_sub(current.saturating_sub(min)))
+        })
+        .sum()
+}
+
 /// VM들에서 모자란 만큼 되찾는다(막히는 쓰기라 따로 띄운 스레드에서). VM마다 되찾은 양을 돌려준다. 느린 스왑이 데몬의 종료와 다음 회차를
 /// 붙잡지 않게 [`CHUNK`]씩 번갈아 쓰고 [`EVERY`]가 지나면 그친다.
 fn reclaim(
@@ -554,6 +578,7 @@ impl State {
         else {
             return self;
         };
+        let available = available.saturating_sub(locked_cache(&host.slice()));
         let before = self.level;
         self.level = level(before, available, total);
         let protect = self.rounds == 0;
@@ -898,6 +923,28 @@ mod tests {
         assert_eq!(want.len(), 4);
         assert!(!want.iter().any(|(unit, _)| unit.contains(&A.to_string())));
         assert_eq!(want[3], ("system.slice".into(), (1200 + 256) * MIB));
+    }
+
+    /// 보장 안에 든 파일 캐시는 쓸 수 있는 메모리가 아니다. 보장이 없는 유닛과 다른 서비스는 세지 않는다.
+    #[test]
+    fn cache_inside_a_guarantee_is_not_available() {
+        let tmp = tempfile::tempdir().unwrap();
+        let unit = |name: &str, current: u64, min: u64, file: u64| {
+            let dir = tmp.path().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("memory.current"), (current * MIB).to_string()).unwrap();
+            std::fs::write(dir.join("memory.min"), (min * MIB).to_string()).unwrap();
+            let stat = format!("active_file {}\ninactive_file {}\n", MIB, (file - 1) * MIB);
+            std::fs::write(dir.join("memory.stat"), stat).unwrap();
+        };
+        unit("opl-vm-a.scope", 700, 768, 200); // 모두 보장 안: 200
+        unit("opl-vm-b.scope", 900, 768, 200); // 132는 꺼낼 수 있음: 68
+        unit("opl-vm-c.scope", 2000, 768, 200); // 모두 꺼낼 수 있음
+        unit("opl-vm-d.scope", 700, 0, 200); // 보장 없음
+        unit("orbivisord.service", 300, 256, 100); // 56
+        unit("sshd.service", 10, 100, 5);
+        assert_eq!(locked_cache(tmp.path()) / MIB, 200 + 68 + 56);
+        assert_eq!(locked_cache(&tmp.path().join("none")), 0);
     }
 
     /// 비밀을 든 VM: vTPM이나 암호화 볼륨(도는 디스크든 스펙의 디스크든)이 있다.
