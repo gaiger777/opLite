@@ -1,6 +1,6 @@
 # containers
 
-> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 175, 176 · 안내서 `docs/guide/containers.md`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 compute · 계보 계획 175, 176 · 안내서 `docs/guide/containers.md`
 
 ## Purpose
 
@@ -334,8 +334,29 @@ CLI는 `vm create --container`의 격리와 중첩을 생략하면 모든 노드
 
 #### Scenario: 강한 격리를 지원하지만 현재 켤 수 없다
 
-- **WHEN** 관리자가 유일한 노드의 `isolation.ready=false`인 상태에서 만들기 화면을 연다
-- **THEN** 일반 격리가 기본이고 강한 격리를 고르면 `node-a: no KVM`처럼 노드별 까닭이 나온다
+- **GIVEN** 유일한 노드 `node-a`가 `container-vm`을 알리고 일반 격리만 준비됐으며 강한 격리의 까닭은 `this node has no hardware virtualization (KVM)`이다
+- **WHEN** 관리자가 만들기 화면을 열고 기본으로 선택된 일반 격리에서 강한 격리로 바꾼다
+- **THEN** 노드 이름과 함께 물리 서버에서는 BIOS의 Intel VT-x 또는 AMD-V를, VM에서는 중첩 가상화를 켜라는 안내가 나온다
+
+### Requirement: 웹은 선택한 격리 방식으로 켤 수 없는 까닭을 노드별로 보인다
+
+컨테이너 만들기 화면은 위트니스를 뺀 노드 중 선택한 격리 방식이 준비된 곳이 하나도 없으면 각 노드가 알린 까닭을 정해진 접두사에 따라 화면 언어로 바꿔 보여야 한다(SHALL).
+
+#### Scenario: 일반 격리를 고른다
+
+- **WHEN** 일반 격리의 `status.containers.reason`이 `crun is not installed`인 노드만 있다
+- **THEN** 그 노드에 crun 1.8 이상이 필요하다고 안내한다
+- **AND** 일반 격리가 준비된 노드가 하나라도 있으면 노드별 목록을 보이지 않는다
+
+#### Scenario: 강한 격리를 고른다
+
+- **WHEN** 모두 강한 격리가 준비되지 않았고 `status.containers.isolation.reason`이 한 노드에는 `no helper image in`으로 시작하고 다른 노드에는 없다
+- **THEN** 첫 노드에는 같은 버전의 `orbivisor-restore` 설치를, 둘째 노드에는 업그레이드를 안내한다
+
+#### Scenario: 번역할 수 있는 까닭과 모르는 까닭
+
+- **WHEN** 서버가 KVM, 도우미 이미지, crun, mount의 사용자 ID 변환, cgroup v2, 사용자 네임스페이스, SELinux 컨테이너 도메인 중 하나에 해당하는 접두사를 보낸다
+- **THEN** 해당 안내 문구로 바꾸며 `crun did not answer in time`처럼 접두사가 맞지 않는 글은 원문으로 보인다
 
 ### Requirement: 복구 보류 중 즉시 시작할 컨테이너에는 관리자 권한이 필요하다
 
@@ -381,7 +402,8 @@ API는 복구 보류 중 `POST /containers`로 즉시 실행을 요청하면 루
 | 중첩 허용은 경로 제한만 푼다 | `crates/orbivisor-driver/src/container/config.rs::oci_config` | `crates/orbivisor-driver/src/container/config.rs::nesting_only_uncovers_proc` | 시험 |
 | 지원하지 않는 작업은 실행기에 넘기지 않는다 | `crates/orbivisor-api/src/containers.rs::refuse` `crates/orbivisor-api/src/containers.rs::check_op` `crates/orbivisor-types/src/container.rs::container_allows` `crates/orbivisor-api/src/backup_receive.rs::adapt_spec` | `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so` `crates/orbivisor-api/src/containers.rs::tasks_that_a_container_cannot_do_are_not_created` `crates/orbivisor-api/tests/containers.rs::containers_are_not_received_from_other_clusters` | 시험 |
 | CLI는 노드 기능과 준비 상태로 기본 격리를 정한다 | `crates/orbivisorctl/src/cli.rs::default_isolation` `crates/orbivisorctl/src/cli.rs::container_body` | `crates/orbivisorctl/src/cli.rs::vm_create_container_prefers_strong_isolation` `crates/orbivisorctl/src/cli.rs::vm_create_container_builds_it_from_an_image` | 시험 |
-| 웹 화면은 사용할 수 있는 격리 방식을 표시한다 | `web/src/vmBuilder/ContainerCreate.tsx::ContainerCreate` | `web/src/vmBuilder/ContainerCreate.test.tsx` | 시험 |
+| 웹은 선택한 격리 방식으로 켤 수 없는 까닭을 노드별로 보인다 | `web/src/vmBuilder/ContainerCreate.tsx::ContainerCreate` `web/src/vms/container.ts::containerReason` `web/src/i18n/ko.json` `crates/orbivisor-driver/src/container/probe.rs::not_ready` `crates/orbivisor-driver/src/container/isolation.rs::probe` | `web/src/vmBuilder/ContainerCreate.test.tsx` | 시험 |
+| 웹 화면은 사용할 수 있는 격리 방식을 표시한다 | `web/src/vmBuilder/ContainerCreate.tsx::ContainerCreate` `web/src/vms/container.ts::containerReason` | `web/src/vmBuilder/ContainerCreate.test.tsx` | 시험 |
 | 복구 보류 중 즉시 시작할 컨테이너에는 관리자 권한이 필요하다 | `crates/orbivisor-api/src/containers.rs::create_container` `crates/orbivisor-api/src/restore_hold.rs::check_start` `crates/orbivisor-api/src/restore_hold.rs::allow_start` | — | 코드 |
 
 ## 확인 메모
@@ -390,6 +412,6 @@ API는 복구 보류 중 `POST /containers`로 즉시 실행을 요청하면 루
 - **문서와 코드의 차이**:
   - `D-1330` 설계 176 §4는 루트와 스펙을 같은 커밋에 바꾼다고 한다. `crates/orbivisor-api/src/containers.rs::mark_root`가 볼륨을 먼저 저장한 뒤 `crates/orbivisor-api/src/vms.rs::update_vm`이 VM을 별도로 저장한다. 중간에 끊기면 루트만 `guest-rootfs`가 되어 일반 격리로 쓸 수 없다.
   - `D-1331` 안내서 첫 표와 설계 176 §8은 강한 격리로 켤 수 있는 노드가 있으면 웹과 CLI가 이를 고른다고 요약한다. `crates/orbivisorctl/src/cli.rs::default_isolation`은 전체 노드의 기능을 확인하며 `--nesting`이면 일반, 노드 조회가 403이면 강한 격리를 고른다. `web/src/vmBuilder/ContainerCreate.tsx::ContainerCreate`는 노드 자료가 없거나 일반 격리 권한이 없어도 강한 격리를 먼저 고른다.
-- **시험이 없는 시나리오**: 실행 중 `nesting` 변경의 409, 강한 격리의 장치 모델 충돌, 루트 크기 정렬·RBD 거절, 강한 격리만 준비된 노드의 배치, 노드별 까닭 숨김은 코드에서 확인했다. 묶음 수 상한 시험은 3개와 2개를 사용하며 운영 상한 2,000,000개는 상수에서 확인했다.
-- **다루지 않는 것**: 전원은 `vm-power`, 콘솔은 `vm-console`, 루트 가져오기는 `volume-import`, 자원 변경은 `vm-hotplug`, 스냅샷과 되돌리기는 `vm-snapshots`, 복제는 `templates-clones`, 백업·복원은 `backups`·`backup-restore`, 클러스터 사이의 백업 전송은 `backup-copies`, 이동은 `cold-move`·`live-migration`이 다룬다.
+- **시험이 없는 시나리오**: 실행 중 `nesting` 변경의 409, 강한 격리의 장치 모델 충돌, 루트 크기 정렬·RBD 거절, 강한 격리만 준비된 노드의 배치, 노드별 까닭 숨김은 코드에서 확인했다. 묶음 수 상한 시험은 3개와 2개를 사용하며 운영 상한 2,000,000개는 상수에서 확인했다. 만들기 시험은 영어의 중첩 가상화 안내와 crun 1.8 문구를 확인한다. BIOS 안내, 준비된 노드가 섞인 경우, 도우미 이미지·업그레이드와 나머지 접두사 분기는 코드로 확인했다. 별도 모의 시험에서 한국어 KVM 안내와 crun 응답 지연 원문을 확인했다.
+- **다루지 않는 것**: 노드 개요의 컨테이너 안내는 `host-trust`, 전원은 `vm-power`, 콘솔은 `vm-console`, 루트 가져오기는 `volume-import`, 자원 변경은 `vm-hotplug`, 스냅샷과 되돌리기는 `vm-snapshots`, 복제는 `templates-clones`, 백업·복원은 `backups`·`backup-restore`, 클러스터 사이의 백업 전송은 `backup-copies`, 이동은 `cold-move`·`live-migration`이 다룬다.
 - **남은 의문**: `U-154` 설계 176 §§3·10과 계획 176의 작업 12에 KVM 실물 검증이 남았다. 커밋 `bd7b54a7`에 커널 판이 다른 노드 간 이동 확인이 있으나 KVM 사용 여부는 명시하지 않았다. 도우미 이미지와 가속 설정을 검증하는 시험과 KVM 장비에서의 부팅을 구별했다.

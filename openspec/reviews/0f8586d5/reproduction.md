@@ -102,7 +102,7 @@ it('Q1506 storage condition round-trip', () => {
 
 | 항목 | 입력과 관찰 방법 | 결과 |
 |---|---|---|
-| Q-1961 · LAB-03 | 같은 VM에 할당 2 GiB, 사용 3 GiB를 설정해 `VmUsageWidget`의 표와 휴대폰 보기 비교. 표에서 2 GiB 사용도 대조 | 표 3/2에서는 비율 없음, 카드 3/2에서는 150%, 표 2/2에서는 100%. 세 시험 |
+| Q-1961 · LAB-03 | 같은 VM에 할당 2 GiB, 사용 3 GiB를 설정해 `VmUsageWidget`의 표와 휴대폰 보기 비교. [후속 시험](../dd3d6195/reproduction.md)에서 노드 머리 줄과 VM 상세로 넓혔다. 표에서 2 GiB 사용도 대조 | 표 3/2에서는 비율 없음, 카드 3/2에서는 150%, 표 2/2에서는 100%. 세 시험 |
 | Q-1960 | `ResourcesWidget`의 한국어 디스크 도움말에 같은 초과 조건 입력 | 제목에 “할당의 할당보다 많음”이 남음 |
 | Q-1875 | 5초 간격인 0~20초에 CPU 1·2·3·4·6 입력. `smoothLive`와 `liveSeries` 비교 | 평균은 2·5로 같지만 시각은 10·20초와 0·15초 |
 | Q-236 · Q-1963 | 정지 VM의 SCSI 디스크 두 개에 서로 다른 WWN 지정. 첫 디스크를 뺀 뒤 `updateVm`의 PUT 본문 수집. 남은 디스크 버스만 SATA로 전환해 다시 수집 | `gpu_policy=restart`, `gpu_guest_metrics=true`, 두 번째 볼륨의 WWN과 새 부팅 순서 1이 남음. SATA로 바꿔도 WWN이 남음 |

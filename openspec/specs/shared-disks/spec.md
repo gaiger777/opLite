@@ -1,6 +1,6 @@
 # shared-disks
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 storage · 계보 계획 121, 177 · 안내서 `docs/guide/storage.md#공유-디스크여러-vm이-함께-쓰기`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 storage · 계보 계획 121, 177 · 안내서 `docs/guide/storage.md#공유-디스크여러-vm이-함께-쓰기`
 
 ## Purpose
 
@@ -489,7 +489,7 @@ CLI의 `volume create --shared`는 `--format`이 없으면 풀의 기본 형식 
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 공유를 바꾸면 볼륨과 붙은 VM의 디스크 줄이 함께 바뀐다 | `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` `crates/orbivisor-api/src/shared_disks.rs::redacted` | `crates/orbivisor-api/tests/disk_move.rs::changing_sharing_does_not_show_the_wrapped_key` | 시험 |
+| 공유를 바꾸면 볼륨과 붙은 VM의 디스크 줄이 함께 바뀐다 | `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` `crates/orbivisor-api/src/shared_disks.rs::redacted` | — | 코드 |
 | 이미 그 값이면 쓰지 않는다 | `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` | — | 코드 |
 | 공유 풀의 평문 raw 디스크만 공유한다 | `crates/orbivisor-types/src/storage.rs::shared_volume_problem` `crates/orbivisor-types/src/storage.rs::is_shared` `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` `crates/orbivisor-api/src/volumes.rs::check_new_volume` | — | 코드 |
 | 볼륨은 처음부터 공유로 만들 수 있다 | `crates/orbivisor-api/src/volumes.rs::check_new_volume` `crates/orbivisor-api/src/volumes.rs::check_source` `crates/orbivisor-api/src/volumes.rs::create_volume` | — | 코드 |
@@ -543,8 +543,8 @@ CLI의 `volume create --shared`는 `--format`이 없으면 풀의 기본 형식 
   - `web/src/storage/VolumesPage.tsx::shareReason`의 주석 — 서버도 같은 규칙으로 409다 — 풀·형식 조건은 서버가 400으로 거절하고, 켜기에
     실패해 `failed`로 남은 VM은 웹이 꺼진 것으로, 서버가 켜진 것으로 본다(남은 의문). 떼는 중인 디스크만 쥔 켜진 VM은 웹이 세지 않아 메뉴는
     열려 있고 서버가 409 `vm_running`으로 거절한다.
+- **시험 범위** `crates/orbivisor-api/tests/disk_move.rs::changing_sharing_does_not_show_the_wrapped_key`는 응답의 키 가림을 확인한다. VM과 볼륨의 동시 변경은 코드로 판정했다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - 공유 변경 응답 시험은 두 경로의 키 가림을 본다. VM 디스크 줄 동기화와 감사 문구는 이 시험에서 확인하지 않는다.
   - 둘 이상의 VM이 쓰는 동안은 공유를 끄지 않는다: "하나만 남았다".
   - 다른 VM이 쓰는 공유 볼륨은 그 VM들의 디스크 권한도 있어야 다룬다: "복원 세션". 나머지 거절도 시험은 403과 404를 모두 통과시키며,
     403으로 정해지는 것은 코드로 확인했다.

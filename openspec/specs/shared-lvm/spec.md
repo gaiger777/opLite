@@ -1,6 +1,6 @@
 # shared-lvm
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 storage · 계보 계획 19, 91, 177, 181 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 storage · 계보 계획 19, 91, 177, 181 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
 
 ## Purpose
 
@@ -257,10 +257,16 @@ SHA-256이 앞서 적은 값과 다를 때만 써야 한다(SHALL).
 
 #### Scenario: 타깃이 CHAP을 거절한다
 
-- **GIVEN** 풀에 CHAP이나 추가 포털이 있고 세션이 없다
+- **GIVEN** 잠금을 준비한 노드에서 풀에 CHAP이나 추가 포털이 있고 세션은 없으며 `multipathd` 준비 오류도 없다
 - **WHEN** 모든 포털의 `iscsiadm --login`이 종료 코드 24로 끝난다
 - **THEN** 오류는 첫 포털의 `iscsi login to <포털> failed: CHAP authentication rejected (check the chap user and secret on the target)`다
-- **AND** 포털과 타깃만 적은 풀의 로그인 실패는 종료 코드와 상관없이 `iscsiadm`의 stderr 첫 줄이다
+- **AND** 포털과 타깃만 적은 풀에서는 0과 15를 로그인 성공으로 본다. 실패하면 24도 `iscsiadm`의 stderr에서 첫 번째 비어 있지 않은 줄을 쓰고, 그런 줄이 없으면 종료 코드나 신호로 끝났다는 글을 쓴다
+
+#### Scenario: 로그인과 노드 준비가 함께 실패한다
+
+- **WHEN** 포털이 여럿인 iSCSI 풀에서 `multipathd` 준비와 로그인이 모두 실패하고 노드의 잠금 상태를 읽은 결과 `locking`이 `false`다
+- **THEN** 로그인 오류 뒤에 `multipathd` 실패 이유가 괄호 안에 붙고 그 뒤에 `orbivisorctl san prepare`를 실행하라는 안내가 붙는다
+- **AND** 잠금 상태를 읽지 못하면 잠금 준비 안내를 붙이지 않는다
 
 #### Scenario: 로그인했는데 VG가 없다
 
@@ -608,7 +614,7 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
 | 포털 하나라도 붙으면 풀을 쓴다 | `crates/orbivisord/src/pools.rs::repair_san` `crates/orbivisord/src/pools.rs::iscsi_login_static` `crates/orbivisord/src/pools.rs::lvm_shared_check` | `crates/orbivisord/src/pools.rs::a_missing_portal_does_not_hold_a_degraded_pool_back` `crates/orbivisord/src/pools.rs::one_logged_in_portal_is_enough` | 시험 |
 | 세션이 둘 이상이면 다중 경로 장치여야 한다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::vg_multipath` | `crates/orbivisord/src/pools.rs::lvm_shared_pools_pass_chap_and_need_multipath_for_many_sessions` `crates/orbivisord/src/pools.rs::iscsi_pools_with_many_portals_turn_multipathd_on` | 시험 |
 | 오래 걸리는 준비는 죽이지 않고 기다린다 | `crates/orbivisord/src/pools.rs::tick` `crates/orbivisord/src/pools.rs::CHECK_TIMEOUT` `crates/orbivisord/src/pools.rs::LVM_SHARED_STARTING` | `crates/orbivisord/src/pools.rs::slow_lock_start_does_not_hold_up_other_pools` `crates/orbivisord/src/pools.rs::one_late_check_does_not_take_a_ready_shared_pool_down` | 시험 |
-| 준비 실패는 고칠 곳을 알린다 | `crates/orbivisord/src/pools.rs::iscsi_login_result` `crates/orbivisord/src/pools.rs::devices_file_hint` `crates/orbivisord/src/pools.rs::iscsi_login_discovery` `crates/orbivisord/src/pools.rs::lvm_shared_check` | `crates/orbivisord/src/pools.rs::login_failures_name_chap_and_never_the_secret` `crates/orbivisord/src/pools.rs::a_missing_vg_after_the_iscsi_login_points_at_the_devices_file` `crates/orbivisord/src/pools.rs::a_missing_vg_with_many_sessions_points_at_multipathd` `crates/orbivisord/src/pools.rs::the_discovery_login_keeps_its_commands` | 시험 |
+| 준비 실패는 고칠 곳을 알린다 | `crates/orbivisord/src/pools.rs::iscsi_login_static` `crates/orbivisord/src/pools.rs::iscsi_login_result` `crates/orbivisord/src/pools.rs::failure` `crates/orbivisord/src/pools.rs::devices_file_hint` `crates/orbivisord/src/pools.rs::iscsi_login_discovery` `crates/orbivisord/src/pools.rs::lvm_shared_check` | `crates/orbivisord/src/pools.rs::login_failures_name_chap_and_never_the_secret` `crates/orbivisord/src/pools.rs::an_unprepared_node_says_so` `crates/orbivisord/src/pools.rs::a_missing_vg_after_the_iscsi_login_points_at_the_devices_file` `crates/orbivisord/src/pools.rs::a_missing_vg_with_many_sessions_points_at_multipathd` `crates/orbivisord/src/pools.rs::the_discovery_login_keeps_its_commands` | 시험 |
 | 임대를 잃은 잠금 공간은 켜진 LV가 없을 때만 버린다 | `crates/orbivisord/src/pools.rs::recover_lost_leases` `crates/orbivisord/src/pools.rs::lvm_lockstart` | `crates/orbivisord/src/pools.rs::a_lock_space_that_lost_its_leases_is_dropped_when_no_lv_is_active` | 시험 |
 | 풀을 지우거나 접속을 바꿔도 세션과 잠금 공간은 남는다 | `crates/orbivisord/src/pools.rs::tick` `crates/orbivisord/src/pools.rs::iscsi_login_static` | — | 코드 |
 | 노드는 이니시에이터와 VG의 정체를 알린다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::parse_lvm_host_id` `crates/orbivisor-types/src/node.rs::SharedVgState` `crates/orbivisord/src/pools.rs::not_ready` | `crates/orbivisord/src/pools.rs::records_the_shared_vg_identity_and_host_id` `crates/orbivisord/src/pools.rs::lvm_shared_pools_need_the_iscsi_login` | 시험 |
@@ -657,7 +663,7 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
   - iSCSI 자격과 추가 포털은 통째로 바꾼다: 403의 코드 `forbidden`(시험은 상태만 본다).
   - 노드는 잠금이 시작된 공유 VG만 준비됐다고 알린다: 15초 주기와 두 노드가 이미 준비됐을 때 더 큰 id에서 본 결과(시험은 더 작은 id 쪽만 본다).
   - 포털 하나라도 붙으면 풀을 쓴다: 첫 로그인이 끝나기 전에는 준비됨이 아니라는 것.
-  - 준비 실패는 고칠 곳을 알린다: VG가 없을 때 NVMe/TCP의 안내, "VG 조회가 느리다", 포털과 타깃만 적은 풀의 로그인 실패(시험은 발견 실패의 글만 단언한다).
+  - 준비 실패는 고칠 곳을 알린다 — "로그인과 노드 준비가 함께 실패한다"(시험은 CHAP 거절과 잠금 미준비 안내를 따로 확인한다), VG가 없을 때 NVMe/TCP의 안내, "VG 조회가 느리다", 포털과 타깃만 적은 풀의 로그인 실패(시험은 발견 실패의 글만 단언한다).
   - 노드는 이니시에이터와 VG의 정체를 알린다: 진행 중인 상태에 `iscsi`가 없다는 것은 `iscsi`가 없는 풀로만 단언한다.
   - 공유 LVM qcow2의 LV는 스냅샷마다 디스크 한 벌의 자리를 갖는다: 끝나지 않은 풀 백업과 지금 내용 복사를 세는 것.
   - CLI는 비밀을 인자로 받지 않는다: `--iscsi-portal` 없이 `--chap-user`를 준 때.

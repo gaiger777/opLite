@@ -1,6 +1,6 @@
 # cluster-upgrade
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 cluster · 계보 계획 118, 143, 152, 169, 171, 177, 179, 181 · 안내서 `docs/guide/cluster.md#클러스터-업그레이드`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 cluster · 계보 계획 118, 143, 152, 169, 171, 177, 179, 181 · 안내서 `docs/guide/cluster.md#클러스터-업그레이드`
 
 ## Purpose
 
@@ -386,6 +386,12 @@ API는 `GET /cluster-upgrades/check`(기본 선택), `POST /cluster-upgrades/pre
 
 업그레이드는 `evacuate` 단계에서 그 노드에 `node-drain` Task를 내고, `stay`가 아닌 켜진 VM 가운데 끝났을 때 다른 노드에 있는 것을 노드 줄의
 `moved`에 간 곳과 함께 적어야 한다(SHALL).
+
+#### Scenario: 이중화용 QEMU를 바꾼 뒤 보조를 다시 맺지 못한다
+
+- **GIVEN** 노드가 시작할 때 읽은 FT용 QEMU 빌드가 상대와 다르게 남아 보호할 수 없고 업그레이드가 실행 노드를 비운다
+- **WHEN** FT VM을 인계할 상대가 없어 넘기기에 실패한다
+- **THEN** `fault tolerant VM not handed over`로 그 VM을 옮기지 못한 것으로 남겨 업그레이드의 비우기도 막힐 수 있다
 
 #### Scenario: 하나는 남기고 하나는 옮긴다
 
@@ -852,7 +858,7 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
 | 계획은 노드마다 예상 시간을 알린다 | `crates/orbivisor-types/src/upgrade.rs::node_eta_secs` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-types/src/admission.rs::makespan_secs` `crates/orbivisor-api/src/admission.rs::link_mbps` | `crates/orbivisor-types/src/upgrade.rs::order_and_versions` `crates/orbivisor-api/tests/cluster_upgrades.rs::precheck_and_plan` | 시험 |
 | 끝나지 않은 업그레이드는 하나뿐이다 | `crates/orbivisor-cluster/src/exclusive.rs::exclusive_values` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::create_upgrade` | `crates/orbivisor-cluster/src/exclusive.rs::only_one_unfinished_cluster_upgrade` `crates/orbivisor-api/tests/cluster_upgrades.rs::create_and_control` | 시험 |
 | 한 노드가 모든 단계를 마친 뒤 다음 노드로 간다 | `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-types/src/upgrade.rs::UpgradeStep` `crates/orbivisor-types/src/upgrade.rs::ClusterUpgradeStatus` `crates/orbivisor-api/src/tasks/drain.rs::upgrade_vm_actions` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::act` | `crates/orbivisor-types/src/upgrade.rs::nodes_go_one_by_one_through_every_step_with_the_leader_last` | 시험 |
-| 비우기는 `stay`인 VM을 남기고 옮긴 VM을 적는다 | `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-types/src/upgrade.rs::record` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::act` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::open_task` | `crates/orbivisor-types/src/upgrade.rs::stay_vms_are_not_drained_and_skipped_nodes_are_not_touched` `crates/orbivisor-types/src/upgrade.rs::nodes_go_one_by_one_through_every_step_with_the_leader_last` | 시험 |
+| 비우기는 `stay`인 VM을 남기고 옮긴 VM을 적는다 | `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-types/src/upgrade.rs::record` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::act` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::open_task` `crates/orbivisor-api/src/tasks/ft_protect.rs::cannot_pair` `crates/orbivisor-api/src/tasks/drain.rs::drain` | `crates/orbivisor-types/src/upgrade.rs::stay_vms_are_not_drained_and_skipped_nodes_are_not_touched` `crates/orbivisor-types/src/upgrade.rs::nodes_go_one_by_one_through_every_step_with_the_leader_last` | 시험 |
 | 재부팅할지는 고른 값과 커널 꾸러미로 정한다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::kernel_update` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-types/src/upgrade.rs::RestartMode` | — | 코드 |
 | 다시 켜기는 성공을 먼저 적고 데몬 밖에서 한다 | `crates/orbivisor-api/src/tasks/restart.rs::restart` `crates/orbivisor-api/src/tasks/restart.rs::RestartMethod` `crates/orbivisor-types/src/task.rs::NodeRestart` `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-api/src/tasks.rs::fail` | — | 코드 |
 | 새 시작 시각을 보아야 다시 켜진 것이다 | `crates/orbivisor-types/src/upgrade.rs::next` `crates/orbivisor-types/src/upgrade.rs::RESTART_TIMEOUT_MS` `crates/orbivisor-types/src/upgrade.rs::REBOOT_TIMEOUT_MS` `crates/orbivisord/src/bootstrap.rs::process_started_at` | `crates/orbivisor-types/src/upgrade.rs::restart_waits_for_a_new_start_and_times_out` | 시험 |
@@ -885,7 +891,7 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
     본다. 앵커 `crates/orbivisor-types/src/upgrade.rs::HEALTHY_FOR_MS`.
   - 같은 곳 — "중단은 하던 단계를 끝내고 지금 노드의 유지보수를 푼다" — 비우는 중이면 비우기가 끝나기를 기다리지 않고 유지보수를 풀고, 꾸러미를
     시작했으면 그 단계만이 아니라 건강 확인까지 간다. 앵커 `crates/orbivisor-types/src/upgrade.rs::next`.
-  - 같은 절 "사전 점검" — `busy`는 마이그레이션·비우기·노드 업그레이드다 — `node-restart`와 `vm-move-cold`도 막는다. 주의 목록에 `state_backup`이 없다
+  - 같은 절 "사전 점검" — `busy`는 마이그레이션·비우기·노드 업그레이드다 — `node-restart`·`vm-move-cold`·`san-prepare`도 막는다. 주의 목록에 `state_backup`이 없다
     (`docs/guide/patching.md`에는 있다). 앵커 `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan`.
   - 같은 절 "고를 것"과 "한계" — 처리를 고르지 않은 VM과 도중에 생긴 VM의 기본은 `live`다 — 라이브로 옮길 수 없는 VM은 `stay`(정책 `restart`인 GPU·기밀 VM은 `cold`)다. 앵커
     `crates/orbivisor-api/src/cluster_upgrades/mod.rs::classify`.
@@ -904,6 +910,7 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
   - 웹의 확인 문구(`web/src/settings/i18n/ko.json`과 `en.json`의 `settingsUi.upgrade.confirm`) — 중단은 하던 단계를 끝내고, 건너뛴 노드는 옛 판으로
     남는다 — 비우기는 끝내지 않고, 다시 켠 뒤 멈춘 노드는 이미 새 판일 수 있다. 앵커 `crates/orbivisor-types/src/upgrade.rs::next`.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - FT용 QEMU 빌드 차이부터 비우기 실패까지는 `docs/guide/ft.md`와 코드로 대조했다. 짝 검사 단위 시험은 실제 업그레이드를 하지 않는다.
   - 진행 중인 `san-prepare`를 보고 시작을 막는 경우는 코드로 확인했다.
   - 파일 방식의 75초 예상, 기본 재시작, 일부 노드 건너뛰기, 설치 Task 선택, CA 교체 중 재개 거절과 기능 검사 순서는 코드에서 확인했다.
   - 모든 노드가 기능을 알릴 때만 시작하고 나아간다: "도는 중에 옛 판의 노드가 나타난다".

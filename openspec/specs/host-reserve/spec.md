@@ -585,7 +585,7 @@ CLI `orbivisorctl node resources <NODE>`는 노드를 읽어 준 옵션의 칸�
   - VM을 전용 CPU·hugepages에 놓기, 공유 집합이 바뀐 뒤 도는 VM의 스레드 다시 고정, 공유 CPU가 비면 온라인 CPU 전체에서 돌리는 것, 기능 `numa` — `numa-pinning`.
   - 한도가 있을 때 배율보다 예약을 먼저 빼는 것, HA 비상 천장, 409 `overcommit_memory`·`overcommit_cpu`, 예약을 늘려 넘친 노드 — `overcommit`.
   - 한도가 없을 때 남은 메모리가 모자라면 막는 것 — 라이브 마이그레이션은 `live-migration`, 메모리 핫플러그는 `vm-hotplug`, 비우기는 `node-maintenance`, 최적 배치는 `optimal-placement`.
-  - `GET /capacity`의 `host_reserve_mib`·`host_reserve_source` — `capacity`. 홈의 용량 표시 — `web-shell`. HA 대비와 시뮬레이션 — `ha-simulation`.
+  - `GET /capacity`의 `host_reserve_mib`·`host_reserve_source` — `capacity`. 홈의 자원 줄·VM별 사용량 — `home-usage`, 노드별 현황 — `home-nodes`. HA 대비와 시뮬레이션 — `ha-simulation`.
   - `PUT /nodes/{key}`의 나머지 칸(주소·역할·유지보수·SDN·GPU)과 `If-Match` — `nodes`. 유지보수에 들어갈 때 같은 `force`가 넘기는 Ceph 확인 — `ceph-lifecycle`.
   - QEMU의 seccomp·사용자·스코프 — `qemu-isolation`. 로컬 디스크 복제를 받는 QEMU의 나머지 동작 — `local-replication`. 역할과 권한 — `permissions`.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):

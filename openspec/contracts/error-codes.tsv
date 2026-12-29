@@ -70,7 +70,7 @@ error:cloud_init_managed_nic		1	crates/orbivisor-api/src/ipam.rs
 error:cluster_changed	409	2	crates/orbivisor-api/src/cluster.rs
 error:cluster_no_quorum	SERVICE_UNAVAILABLE	1	crates/orbivisor-api/src/error.rs
 error:cluster_not_initialized	SERVICE_UNAVAILABLE	1	crates/orbivisor-api/src/cluster.rs
-error:cluster_upgrading	409	15	crates/orbivisor-api/src/backups.rs
+error:cluster_upgrading	409	16	crates/orbivisor-api/src/backups.rs
 error:confidential_conflicts	BAD_REQUEST	1	crates/orbivisor-api/src/vms.rs
 error:confidential_live_migration_unsupported	409	2	crates/orbivisor-api/src/tasks/drain.rs
 error:confidential_state_not_savable	409	1	crates/orbivisor-api/src/snapshots.rs

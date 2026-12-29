@@ -757,7 +757,7 @@ CLI `metrics`의 하위 명령 `metrics vms`는 `--sort`·`--limit`·VM 이름�
   - 점의 전력·탄소 칸(`power_w`, `co2_rate` 들) — `energy`, GPU 칸(`gpus`) — `gpu-monitoring`, 센서마다의 값과 단계, 하드웨어 경보 — `hardware-health`
   - 게스트 안에서 에이전트가 잰 값 — `guest-agent`, VM 사용량 장부 — `usage-metering`
   - 측정한 값으로 만드는 노드 부하 요약과 그 신선도 — `placement-scoring`, 노드 목록의 사용 열 — `nodes`
-  - 포트·본딩의 상태와 링크 경보 — `physical-network`, AI 도우미의 지표 도구 — `ai-tools`, 홈 화면의 틀 — `web-shell`
+  - 포트·본딩의 상태와 링크 경보 — `physical-network`, AI 도우미의 지표 도구 — `ai-tools`, 홈 화면의 배치 — `home-dashboard`, 자원 줄·VM별 사용량 — `home-usage`, 노드별 현황 — `home-nodes`
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
   - 결함 의심: 노드를 볼 수 없는 사용자에게 노드 이름이 나간다. 지금 동작 — 루트 `cluster.read` 없이 VM 하나만 읽을 수 있는 사용자도 `GET /vms/{key}/metrics`에서 위트니스를 뺀 답하지 못한 모든
     노드의 이름을, `GET /metrics/vms`에서 돌려받은 줄의 VM이 도는 노드 가운데 답하지 못한 것의 이름을 `unreachable`·`unsupported`로 받는다. 의심하는 까닭 — `sees_node_names`의 주석은 VM 응답의

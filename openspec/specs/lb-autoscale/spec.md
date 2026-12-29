@@ -1,6 +1,6 @@
 # lb-autoscale
 
-> 기준 main `79184548` (2026-12-27) · 도메인 network · 계보 계획 156 · 안내서 `docs/guide/network.md#자동-확장`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 network · 계보 계획 156, 178 · 안내서 `docs/guide/network.md#자동-확장`
 
 ## Purpose
 
@@ -156,6 +156,74 @@ CLI는 `lb autoscale`에서 처음 설정할 때 원본을 요구하고 이후 �
 - **WHEN** 확장 문턱을 넘었지만 원본이 속한 리스너 중 한 곳이라도 멤버가 64명이다
 - **THEN** 확장을 요청하지 않고 멤버 수 제한을 사유로 기록한다
 
+### Requirement: 상한에서 확장 판단이 나오면 처음 확인한 때를 남긴다
+
+리더는 새 조정을 판단하는 회차에 확장 조건이 충족되고 복제 목록의 수가 0보다 큰 상한 이상이면 모든 노드가 `lb-metrics`를 지원할 때 처음 확인한 시각을 `status.autoscale.capped_since`에 유닉스 초로 기록해야 한다(SHALL).
+
+#### Scenario: 한 대까지 늘리고도 바쁘다
+
+- **GIVEN** 모든 노드가 기능을 지원하고 `max_clones`가 1이며 복제 한 대가 `in-service`다
+- **WHEN** CPU 평균 95%가 설정 시간을 채워 처음으로 상한에서 확장 판단이 나오고 다음 판단 때도 같다
+- **THEN** 복제는 한 대로 남고 `capped_since`는 처음 판단 때의 값으로 유지된다
+- **AND** 다음 판단에서 CPU가 50%로 내려가 확장 조건에서 벗어나면 그 칸이 빠진다
+
+#### Scenario: 상한을 낮춰 당장 줄여야 한다
+
+- **GIVEN** 모든 노드가 기능을 지원하고 복제 두 대가 서비스 중이다
+- **WHEN** 상한을 1로 낮춘 뒤 계속 확장 판단이 나온다
+- **THEN** 상한 초과로 한 대를 `draining`으로 바꾸는 회차에도 `capped_since`를 기록한다
+- **AND** 복제 단계가 진행 중이면 새 판단을 적용할 때까지 이 값을 그대로 둔다
+
+#### Scenario: 상한 표시를 만들지 않는 경우
+
+- **GIVEN** `capped_since`가 없고 모든 노드가 `lb-autoscale`을 지원한다
+- **WHEN** 상한이 0이거나 한 노드가 `lb-metrics`를 지원하지 않는다
+- **THEN** 확장 판단이 나와도 `capped_since`를 새로 넣지 않는다
+
+#### Scenario: 일시정지
+
+- **WHEN** `capped_since`가 있는 상태에서 `enabled=false`가 된 뒤 리더가 다음 회차를 처리한다
+- **THEN** 부하 추적을 멈추고 `capped_since`를 지운다
+
+### Requirement: 최대 수 경보는 저장된 상한 표시를 읽는다
+
+리더는 SDN이 `ready`이고 중앙이 하나 이상일 때 자동 확장이 켜진 부하 분산기마다 `capped_since`가 있으면 `sdn_lb_autoscale_max`를 참으로 평가해야 한다(SHALL).
+
+#### Scenario: 건강 관찰이 없어도 판단한다
+
+- **GIVEN** `front`의 자동 확장 상한은 3이고 OVN 멤버 건강 관찰이 없다
+- **WHEN** 저장된 `capped_since`가 있다
+- **THEN** `front`에서 참이고 문구는 `Load balancer front is still busy with the most clones allowed (3)`이다
+- **AND** 자동 확장은 켜져 있지만 상태나 `capped_since`가 없으면 거짓이다
+
+#### Scenario: 평가 대상이 없다
+
+- **WHEN** 자동 확장 설정이 없거나 꺼져 있거나 SDN이 아직 `bootstrapping`이다
+- **THEN** 해당 부하 분산기에 대한 판정이 없다
+
+### Requirement: 리더는 멤버 수와 평균 사용률을 두 칸에 기록하고 사건은 한 번만 센다
+
+리더는 자동 확장 설정이 남은 부하 분산기의 회차를 처리하면 로컬 지표 기록이 켜져 있을 때 5초 전과 현재 두 칸에 회차 시작 시점의 멤버 수와 사용률을 넣고 상태 저장에 성공한 사건 수만 현재 칸에 넣어야 한다(SHALL).
+
+#### Scenario: 표본이 있는 VM만 지표마다 평균한다
+
+- **GIVEN** 여러 리스너에 겹치는 VM을 한 번씩 세면 실행 중인 멤버는 둘이고 CPU 평균은 각각 80%와 60%이며 메모리는 한 대의 40%만 있다
+- **WHEN** 유닉스 시각 100초에 복제 늘림 하나를 저장한다
+- **THEN** 95000ms와 100000ms 두 칸의 `lb_members`·`lb_cpu`·`lb_memory`는 각각 2·70·40이다
+- **AND** `lb_scale_out`·`lb_scale_in`·`lb_scale_failed`는 앞 칸이 0·0·0, 뒤 칸이 1·0·0이다
+
+#### Scenario: 상태를 쓰지 못했다
+
+- **WHEN** 리비전이 달라 상태 저장에 실패하거나 이전 상태와 같아 쓰지 않는다
+- **THEN** 멤버 수와 사용률은 기록하되 두 칸의 사건 수는 모두 0이다
+
+#### Scenario: 일시정지한 멤버
+
+- **GIVEN** 자동 확장을 일시정지했고 유일한 멤버 VM은 실행 중이며 다른 부하 분산기의 멤버가 아니다
+- **WHEN** 리더가 회차를 처리한다
+- **THEN** 멤버 수는 1이고 사용률 두 값은 비어 있다
+- **AND** 설정 자체를 해제하면 이후 회차에는 이 부하 분산기의 자동 확장 표본을 보내지 않는다
+
 ### Requirement: 실행을 확인한 복제만 멤버가 된다
 
 리더는 원본을 켜 둔 채 복제를 만들고 실행 상태를 처음 본 뒤 60초가 지나면 해당 복제를 원본이 속한 리스너마다 같은 대상 포트로 붙여야 한다(SHALL).
@@ -270,6 +338,9 @@ API는 원본 VM을 볼 수 없는 사용자에게 조회와 watch에서 자동 
 | 확장은 지표 하나의 평균만 높아도 된다 | `crates/orbivisor-api/src/lb_autoscale.rs::members` `crates/orbivisor-api/src/lb_autoscale.rs::step` `crates/orbivisor-types/src/lb_autoscale.rs::average` `crates/orbivisor-types/src/lb_autoscale.rs::observe` | `crates/orbivisor-types/src/lb_autoscale.rs::scale_out_after_the_full_duration_when_any_metric_is_high` `crates/orbivisor-types/src/lb_autoscale.rs::the_average_decides_not_one_member` `crates/orbivisor-types/src/lb_autoscale.rs::stopped_members_do_not_count` | 시험 |
 | 축소 뒤 다시 바빠질 때는 줄이지 않는다 | `crates/orbivisor-types/src/lb_autoscale.rs::average` `crates/orbivisor-types/src/lb_autoscale.rs::observe` | `crates/orbivisor-types/src/lb_autoscale.rs::scale_in_needs_every_metric_low_and_no_missing_sample` `crates/orbivisor-types/src/lb_autoscale.rs::scale_in_is_refused_when_the_rest_would_be_busy` | 시험 |
 | 한 번에 복제 하나를 조정한다 | `crates/orbivisor-api/src/lb_autoscale.rs::step` `crates/orbivisor-api/src/lb_autoscale.rs::decide` `crates/orbivisor-types/src/lb_autoscale.rs::busy` `crates/orbivisor-api/src/lb_autoscale.rs::full` | `crates/orbivisor-api/tests/lb_autoscale.rs::max_clones_and_pause` `crates/orbivisor-api/tests/lb_autoscale.rs::scales_out_and_back_in` | 시험 |
+| 상한에서 확장 판단이 나오면 처음 확인한 때를 남긴다 | `crates/orbivisor-api/src/lb_autoscale.rs::step` `crates/orbivisor-api/src/lb_autoscale.rs::decide` `crates/orbivisor-types/src/lb_autoscale.rs::LbAutoscaleState` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/lb_autoscale.rs::max_clones_and_pause` | 시험 |
+| 최대 수 경보는 저장된 상한 표시를 읽는다 | `crates/orbivisor-types/src/alert/sdn.rs::evaluate` `crates/orbivisor-types/src/alert/sdn.rs::lb_autoscale_max` | — | 코드 |
+| 리더는 멤버 수와 평균 사용률을 두 칸에 기록하고 사건은 한 번만 센다 | `crates/orbivisor-api/src/lb_autoscale.rs::world` `crates/orbivisor-api/src/lb_autoscale.rs::members` `crates/orbivisor-api/src/lb_autoscale.rs::scale_values` `crates/orbivisor-api/src/lb_autoscale.rs::step` `crates/orbivisor-api/src/lb_autoscale.rs::record` `crates/orbivisor-types/src/metrics.rs::LB_SCALE_FIELDS` `crates/orbivisord/src/metrics/store.rs::record_lb_scale` | — | 코드 |
 | 실행을 확인한 복제만 멤버가 된다 | `crates/orbivisor-api/src/lb_autoscale.rs::prepare` `crates/orbivisor-api/src/lb_autoscale.rs::push` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec` | `crates/orbivisor-api/tests/lb_autoscale.rs::scales_out_and_back_in` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec_adds_clone_members_for_each_source_listener` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec_ignores_clones_not_in_service_or_without_autoscale` | 시험 |
 | 축소할 때 먼저 트래픽에서 뺀다 | `crates/orbivisor-api/src/lb_autoscale.rs::shrink` `crates/orbivisor-api/src/lb_autoscale.rs::push` `crates/orbivisor-api/src/lb_autoscale.rs::stop` `crates/orbivisor-api/src/lb_autoscale.rs::delete` | `crates/orbivisor-api/tests/lb_autoscale.rs::scales_out_and_back_in` | 시험 |
 | 소유 관계가 달라진 자원은 보존한다 | `crates/orbivisor-api/src/lb_autoscale.rs::not_ours` `crates/orbivisor-api/src/lb_autoscale.rs::hold` `crates/orbivisor-api/src/lb_autoscale.rs::drop_detached` `crates/orbivisor-api/src/lb_autoscale.rs::delete` `crates/orbivisor-api/src/lb_autoscale.rs::made_by` | `crates/orbivisor-api/tests/lb_autoscale.rs::touched_clones_are_held_not_deleted` `crates/orbivisor-api/tests/lb_autoscale.rs::user_changes_are_respected` `crates/orbivisor-api/tests/lb_autoscale.rs::late_changes_are_respected` `crates/orbivisor-api/src/lb_autoscale.rs::only_volumes_of_the_clone_task_are_ours` | 시험 |
@@ -279,8 +350,10 @@ API는 원본 VM을 볼 수 없는 사용자에게 조회와 watch에서 자동 
 
 ## 확인 메모
 
-- **계보** — 계획 156에서 원본 선택과 문턱, 복제의 상태 관리, CLI와 웹 설정이 추가됐다.
+- **계보** — 계획 156에서 원본 선택과 문턱, 복제의 상태 관리, CLI와 웹 설정이 추가됐다. 계획 178-1에서 상한 표시와 경보, 리더의 지표 기록을 더했다.
 - **문서와 코드의 차이** — 안내서 ‘자동 확장’에서 새 차이를 찾지 못했다.
-- **시험이 없는 시나리오** — 원본이 템플릿이거나 GPU를 사용함, 시작 지연, 오래 걸리는 종료, 원본 소실 후 상태 표시, 중도 일시정지, 리스너 상한, 디스크 삭제 중단, 감사 기록과 반복 실패의 전체 대기열은 코드로 확인했다.
-- **다루지 않는 것** — 부하 분산기 자체의 권한·삭제·VIP는 `load-balancers`, 임시 스냅샷 복제는 `templates-clones`가 다룬다.
-- **남은 의문** — 실제 부하에서 기존 연결이 끝나는 시간은 확인하지 않았다.
+- **시험이 없는 시나리오** — 원본이 템플릿이거나 GPU를 사용함, 시작 지연, 오래 걸리는 종료, 원본 소실 후 상태 표시, 중도 일시정지, 리스너 상한, 디스크 삭제 중단, 감사 기록과 반복 실패의 전체 대기열은 코드로 확인했다. `max_clones_and_pause`는 상한 표시의 생성·해제를 본다. 최초 시각 유지, 상한 초과·0, 기능 미지원과 일시정지 시 표시의 처리, 경보 판정과 회차별 지표 쓰기는 직접 단언하지 않는다.
+- **다루지 않는 것** — 부하 분산기 자체의 권한·삭제·VIP는 `load-balancers`, 임시 스냅샷 복제는 `templates-clones`가 다룬다. 지표 조회와 모니터 탭은 `lb-metrics`, 권하는 규칙과 지속 시간은 `alert-defaults`, 울림과 해제는 `alerts`가 다룬다.
+- **남은 의문**:
+  - 결함 의심(`Q-923`) — 부하 분산기를 만들 때 `crates/orbivisor-api/src/load_balancers.rs::create_load_balancer`는 멤버 권한보다 먼저 `check_autoscale`을 부른다. `source` id로 찾은 VM에 `vm.clone`·`vm.config`를 검사할 때 `crates/orbivisor-api/src/authz/mod.rs::Authz::require`가 읽을 수 없는 VM의 저장된 이름을 404에 담을 수 있다. 멤버 검사 `require_members`는 요청한 id를 쓴다. 코드로 대조했고 실제 요청은 재현하지 않았다.
+  - 실제 부하에서 기존 연결이 끝나는 시간은 확인하지 않았다.

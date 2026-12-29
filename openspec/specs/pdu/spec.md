@@ -1,6 +1,6 @@
 # pdu
 
-> 기준 main `79184548` (2026-12-27) · 도메인 observe · 계보 계획 123 · 안내서 `docs/guide/energy.md#스마트-pdu`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 observe · 계보 계획 123 · 안내서 `docs/guide/energy.md#스마트-pdu`
 
 ## Purpose
 
@@ -736,7 +736,7 @@ CLI와 웹 화면은 노드의 콘센트 목록을 준 것으로 통째로 바�
 | PDU 설정은 프로토콜에 맞는 칸과 범위만 받는다 | `crates/orbivisor-types/src/pdu.rs::validate` `crates/orbivisor-types/src/pdu.rs::credential` `crates/orbivisor-types/src/pdu.rs::tidy` `crates/orbivisor-types/src/pdu.rs::normalize_fingerprint` | `crates/orbivisor-types/src/pdu.rs::secure_defaults_need_an_explicit_opt_in_for_legacy` `crates/orbivisor-types/src/pdu.rs::defaults_stay_out_of_the_bytes` | 시험 |
 | Redfish PDU는 확인한 인증서 지문이 있어야 등록하고 읽는다 | `crates/orbivisor-api/src/pdus.rs::require_fingerprint` `crates/orbivisor-api/src/pdus.rs::put_pdu` `crates/orbivisor-api/src/pdus.rs::probe_pdu` `crates/orbivisor-api/src/vmware/http.rs::probe` `crates/orbivisor-api/src/vmware/http.rs::connect` `crates/orbivisor-api/src/pdu/redfish.rs::http_error` | `crates/orbivisor-api/tests/pdu.rs::redfish_needs_a_pinned_fingerprint` | 시험 (실기 미확인) |
 | 빠진 비밀번호는 같은 곳일 때만 저장된 것을 쓴다 | `crates/orbivisor-api/src/pdus.rs::merge_secrets` `crates/orbivisor-types/src/pdu.rs::same_target` | `crates/orbivisor-api/tests/pdu.rs::the_registry_hides_secrets_and_is_admin_only` `crates/orbivisor-api/src/pdus.rs::keeps_secrets_only_for_the_same_target` `crates/orbivisor-types/src/pdu.rs::same_target_follows_address_user_and_protocol` | 시험 |
-| PDU 바꾸기는 스펙 전체를 판을 확인하고 바꾼다 | `crates/orbivisor-api/src/pdus.rs::put_pdu` `crates/orbivisor-api/src/resources.rs::if_match` `crates/orbivisor-cluster/src/state_machine.rs::apply_command_keeping` `crates/orbivisor-api/src/pdus.rs::check_not_fencing` | `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_needs_every_mapped_outlet_and_keeps_it` | 코드 |
+| PDU 바꾸기는 스펙 전체를 판을 확인하고 바꾼다 | `crates/orbivisor-api/src/pdus.rs::put_pdu` `crates/orbivisor-api/src/resources.rs::if_match` `crates/orbivisor-cluster/src/state_machine.rs::apply_command_keeping` `crates/orbivisor-api/src/pdus.rs::check_not_fencing` | — | 코드 |
 | 노드가 콘센트를 쓰는 PDU는 지우지 않는다 | `crates/orbivisor-api/src/pdus.rs::delete_pdu` `crates/orbivisor-api/src/pdus.rs::mapped` | `crates/orbivisor-api/tests/pdu.rs::the_leader_reads_snmp_outlets_and_feeds_the_node` | 시험 |
 | 노드에는 있는 PDU의 콘센트를 여덟 개까지 짝짓는다 | `crates/orbivisor-api/src/node_hardware.rs::check_outlets` `crates/orbivisor-types/src/pdu.rs::validate_outlets` `crates/orbivisor-types/src/power.rs::PowerMeterConfig` | `crates/orbivisor-api/tests/pdu.rs::the_leader_reads_snmp_outlets_and_feeds_the_node` `crates/orbivisor-types/src/pdu.rs::outlets_are_checked` `crates/orbivisor-types/src/power.rs::config_checks` | 시험 |
 | 콘센트 하나는 한 노드에만 짝짓는다 | `crates/orbivisor-api/src/node_hardware.rs::check_outlets` | — | 코드 |
@@ -790,6 +790,7 @@ CLI와 웹 화면은 노드의 콘센트 목록을 준 것으로 통째로 바�
   - `PUT /nodes/{key}/hardware-settings`의 API 설명 — 원천 목록에 `pdu`가 없고 `outlets`를 적지 않는다 — 둘 다 받는다
     (`crates/orbivisor-api/src/node_hardware.rs::put_hardware_settings`).
   - 깨우기 방법을 늘어놓는 문서가 `pdu`를 빠뜨린 것은 대장 D-398이다.
+- **시험 범위** `crates/orbivisor-api/tests/pdu.rs::pdu_fencing_needs_every_mapped_outlet_and_keeps_it`는 차단 중 변경 거절을 확인한다. 전체 교체와 판 검사는 코드로 확인했다.
 - **시험이 없는 시나리오**:
   - Prometheus에는 리더만…: "리더가 아닌 노드", 읽지 못한 회차의 0, 리더가 바뀌면 0부터 세는 것(시험은 줄을 그리는 것만 본다).
   - PDU는 읽기도…: "이름이 겹친다", "관리자"의 `vendor`·`poll_secs` 기본값과 `status.reachable`이 없는 것. 비밀번호는 저장만…: "설정 이력"(이력 가림의 시험은 다른 종류로 한다), "감사" 설명의 `, legacy allowed`.
@@ -820,6 +821,7 @@ CLI와 웹 화면은 노드의 콘센트 목록을 준 것으로 통째로 바�
   - 보안 점검 `pdu-legacy` — `security-baseline`(이름이 보이는 것은 대장 Q-872), 설정 화면에 카드가 보이는 조건 — `settings-ui`
   - `GET /metrics`의 켜기·권한·캐시 — `prometheus`, 설정 이력의 읽기 — `config-history`, watch로 구독할 수 있는 종류 — `watch-stream`
   - 감사 줄의 공통 꼴 — `audit-recording`, 권한 계산 — `effective-permissions`(권한 플러그인을 쓸 때 PDU 경로는 대장 Q-777)
+- **지적 경로 수정** — `Q-1450`의 APC 중복 번호는 계량 표나 스위치 표에서 겹치면 켜짐을 미상으로 두고 제어 표에서 겹치면 조작을 거절한다. `crates/orbivisor-api/src/pdu/vendors.rs::apc_outlet_numbers_shared_by_linked_units_are_ambiguous`가 두 경우를 모의 행으로 확인한다. 실제 장치는 확인하지 않았다.
 - **남은 의문**:
   - 결함 의심(중간): 웹에서 Redfish PDU를 고치면 `rack_pdu`가 지워진다. 지금 동작 — 폼에 그 칸이 없고 `PUT`은 스펙 전체를 바꾸므로, 간격만 고쳐 저장해도
     `rack_pdu`가 빠지고 그 뒤로는 첫 멤버의 콘센트를 읽고 켜고 끈다. 비밀번호도 다시 묻지 않는다. 의심하는 까닭 — 저장된 것이 첫 멤버가 아니고 같은 콘센트 id가 첫 멤버에도
@@ -845,10 +847,6 @@ CLI와 웹 화면은 노드의 콘센트 목록을 준 것으로 통째로 바�
     `password_required`이고 웹은 그 칸을 보이지 않는다. 쓰기 계정(`control`)도 같다. 의심하는 까닭 — 새 프로토콜은 그 칸을 받지 않아 API에
     빈 글로 보내야만 한다. 웹에서는 지우고 다시 등록해야 한다. 앵커 —
     `crates/orbivisor-api/src/pdus.rs::merge_secrets`, `web/src/settings/pdu.ts::pduSpecOf`. 코드로만 확인, 재현하지 않음.
-  - 결함 의심(낮음): APC 장치 여럿의 콘센트 번호가 겹치면 잠금 확인이 본 콘센트와 켜고 끄는 콘센트가 다를 수 있다. 지금 동작 — 읽기는 번호가 같은 마지막 행, 제어는 첫
-    행을 쓴다. 그러면 전력 합도 다른 콘센트의 값이고 켜진 장치의 전원을 잠금 확인이 막지 못할 수 있다. 의심하는 까닭 — Raritan·Eaton은 장치 번호로 가르고 안내서도 장치가 여럿이면
-    `장치.콘센트`라고 적으며, 같은 코드가 APC의 입력 전력은 장치 여럿의 합으로 센다. 실제로 번호가 겹치는지는 저장소에서 확인하지 못했다. 앵커 —
-    `crates/orbivisor-api/src/pdu/vendors.rs::parse`, `crates/orbivisor-api/src/pdu/mod.rs::switch_inner`. 코드로만 확인, 재현하지 않음.
   - 결함 의심(낮음): 형식 검사가 두 칸을 놓친다. 지금 동작 — SNMP PDU의 `"vendor": "redfish"`를 받아 콘센트 0개를 읽힘으로 적고, Redfish PDU의 `auth`를 그대로
     저장한다. 의심하는 까닭 — 다른 프로토콜의 나머지 칸은 거절한다. 앵커 — `crates/orbivisor-types/src/pdu.rs::validate`. 코드로만 확인, 재현하지 않음.
   - 결함 의심(낮음): 확장을 모르는 Redfish PDU에서 매핑한 콘센트 하나가 없으면 회차 전체가 실패해 그 PDU의 다른 노드도 값을 받지 못한다. 의심하는 까닭 — 다른 읽기

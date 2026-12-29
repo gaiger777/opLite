@@ -1,0 +1,7 @@
+계약	변경	소유	내용
+alert:sdn_lb_autoscale_max	추가	lb-autoscale	crates/orbivisor-types/src/alert.rs::AlertCondition::SdnLbAutoscaleMax
+alert:sdn_lb_no_members	추가	load-balancers	crates/orbivisor-types/src/alert.rs::AlertCondition::SdnLbNoMembers
+api:GET /load-balancers/{key}/metrics	추가	lb-metrics	crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics
+api:GET /metrics/load-balancers	추가	lb-metrics	crates/orbivisor-api/src/load_balancers/metrics.rs::list_load_balancer_rates
+error:cluster_upgrading	출현 수	보조	409 발생 위치 15 → 16. 경보 조건 검사 추가
+feature:lb-metrics	추가	lb-metrics	crates/orbivisor-types/src/node.rs::FEATURES

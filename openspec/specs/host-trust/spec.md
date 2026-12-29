@@ -1,6 +1,6 @@
 # host-trust
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 access · 계보 계획 105, 168, 170, 179 · 안내서 `docs/guide/security.md#호스트-신뢰tpm-원격-증명`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 access · 계보 계획 105, 168, 170, 179 · 안내서 `docs/guide/security.md#호스트-신뢰tpm-원격-증명`
 
 ## Purpose
 
@@ -682,6 +682,12 @@ CLI는 `settings host-trust --mode <off|audit|enforce>`를 받아 준 것만 `PA
 - **WHEN** 모드가 `off`이거나 `GET /nodes/{key}/trust`가 실패한다
 - **THEN** 판정 자리에는 꺼져 있다거나 읽지 못했다는 글이 나오고 무결성 사실은 그대로 보인다
 
+#### Scenario: 컨테이너를 켤 수 없는 까닭
+
+- **WHEN** 노드가 `status.containers.reason`에 `crun is not installed`를, `isolation.reason`에 KVM이 없다는 글을 알린다
+- **THEN** 카드에는 crun 1.8 이상이 필요하다는 일반 격리 안내와 강한 격리의 하드웨어 가상화 안내가 따로 보인다
+- **AND** 두 까닭은 각각 값이 있을 때만 표시하며 `containers`의 만들기 화면과 같은 방식으로 번역한다
+
 #### Scenario: 카드가 보이는 노드
 
 - **WHEN** 위트니스가 아닌 노드가 `host-trust`를 알린다
@@ -857,7 +863,7 @@ API는 루트의 `cluster.admin`에게만 `POST /nodes/{key}/trust/files`와 `DE
 | CLI 승인은 노드 이름을 다시 받는다 | `crates/orbivisorctl/src/host_trust.rs::node_trust` `crates/orbivisorctl/src/host_trust.rs::ask_name` | `crates/orbivisorctl/src/host_trust.rs::the_name_must_be_typed_again` | 시험 |
 | CLI로 모드와 PCR을 바꾼다 | `crates/orbivisorctl/src/host_trust.rs::host_trust_body` `crates/orbivisorctl/src/host_trust.rs::set_host_trust` | `crates/orbivisorctl/src/host_trust.rs::host_trust_bodies` `crates/orbivisorctl/src/cli.rs::host_trust_commands_parse` | 시험 |
 | 웹은 관리자에게만 승인 단추를 보이고 노드 이름을 다시 받는다 | `web/src/nodes/NodeTrustCard.tsx::NodeTrustCard` `web/src/nodes/NodeTrustCard.tsx::PcrDrawer` | `web/src/nodes/NodeTrustCard.test.tsx` | 시험 |
-| 웹 신뢰 카드는 모드와 상관없이 노드의 무결성 사실을 보인다 | `web/src/nodes/NodeTrustCard.tsx::IntegrityFacts` `web/src/nodes/NodeTrustCard.tsx::NodeTrustCard` `web/src/nodes/NodeOverview.tsx::NodeOverview` | `web/src/nodes/NodeTrustCard.test.tsx` | 시험 |
+| 웹 신뢰 카드는 모드와 상관없이 노드의 무결성 사실을 보인다 | `web/src/nodes/NodeTrustCard.tsx::IntegrityFacts` `web/src/vms/container.ts::containerReason` `web/src/nodes/NodeTrustCard.tsx::NodeTrustCard` `web/src/nodes/NodeOverview.tsx::NodeOverview` | `web/src/nodes/NodeTrustCard.test.tsx` | 시험 |
 | 웹 설정 카드는 서버와 같은 규칙으로 모드를 바꾼다 | `web/src/settings/HostTrustSection.tsx::HostTrustSection` `web/src/settings/HostTrustSection.tsx::untrustedNodes` `web/src/nodes/trust.ts::pcrsError` | `web/src/settings/HostTrustSection.test.tsx` `web/src/nodes/NodeTrustCard.test.tsx` | 시험 |
 | 웹 노드 목록은 호스트 신뢰가 켜져 있을 때만 판정 열을 보인다 | `web/src/nodes/NodesPage.tsx::NodesPage` `web/src/nodes/trust.ts::trustCapable` `web/src/nodes/trust.ts::useNodeTrustList` | `web/src/nodes/NodesPage.test.tsx` | 시험 |
 | 승인하려면 키를 증명하고 제조사를 확인하거나 미확인을 명시적으로 수락한다 | `crates/orbivisor-api/src/host_trust.rs::prove` `crates/orbivisor-api/src/host_trust.rs::approvable_tpm` `crates/orbivisor-api/src/host_trust.rs::check_manufacturer` `crates/orbivisor-api/src/host_trust.rs::view` `crates/orbivisor-types/src/tpm_identity.rs::check_identity` `crates/orbivisor-api/src/tpm_cert.rs::verify_ek_cert` | `crates/orbivisor-api/tests/host_trust.rs::approval_needs_a_proven_key_and_an_accepted_tpm` `crates/orbivisor-api/tests/host_trust.rs::a_tpm_serves_one_node_and_old_nodes_block_approval` `crates/orbivisor-api/tests/host_trust.rs::manufacturer_certificates_are_checked_against_the_settings` `crates/orbivisor-types/src/tpm_identity.rs::only_restricted_tpm_signing_keys_are_accepted` `crates/orbivisor-api/src/tpm_cert.rs::usage_and_validity_are_checked` | 시험 (실기 미확인) |
@@ -916,7 +922,7 @@ API는 루트의 `cluster.admin`에게만 `POST /nodes/{key}/trust/files`와 `DE
   - CLI 승인은 노드 이름을 다시 받는다: "스크립트"와 "승인을 거둔다"의 출력.
   - CLI로 모드와 PCR을 바꾼다: 끝난 뒤의 출력.
   - 웹은 관리자에게만 승인 단추를 보이고 노드 이름을 다시 받는다: "꺼져 있다"의 "PCR 비교" 단추와 관리자가 아닌 사용자의 링크.
-  - 웹 신뢰 카드는 모드와 상관없이 노드의 무결성 사실을 보인다: "사실을 모두 알린 노드" 말고 모두(시험은 모드 `audit`만 본다).
+  - 웹 신뢰 카드는 모드와 상관없이 노드의 무결성 사실을 보인다: "사실을 모두 알린 노드"는 모드 `audit`만, "컨테이너를 켤 수 없는 까닭"은 일반 격리의 crun 안내만 직접 시험한다. 강한 격리 안내와 두 까닭의 동시 표시, 그 밖의 시나리오는 코드로 확인했다.
   - “되돌릴 판에 제조사 정책이나 실행 감시 기능이 없다”의 409와 일반 모드 검사 범위는 코드로 확인했다.
 - **다루지 않는 것**:
   - `PATCH /settings`의 권한, 리비전, 기본값인 절을 빼는 공통 규칙 — `cluster-settings`. 카드가 보이는 조건과 설정 화면의 틀 — `settings-ui`.

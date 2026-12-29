@@ -1,6 +1,6 @@
 # metrics-history
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 observe · 계보 계획 60, 62, 81, 101 · 안내서 `docs/guide/cluster.md#기록-파일`, `#기록-조회`, `#클러스터-요약`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 observe · 계보 계획 60, 62, 81, 101, 178 · 안내서 `docs/guide/cluster.md#기록-파일`, `#기록-조회`, `#클러스터-요약`
 
 ## Purpose
 
@@ -14,6 +14,12 @@
 
 노드는 노드·VM·풀마다 사용량 기록을 `raw5s`(5초 × 720), `min1`(1분 × 1440), `min30`(30분 × 336), `hour6`(6시간 × 1460) 네 층을 담은 파일 하나에
 만들 때의 크기 그대로 덮어 써야 한다(SHALL).
+
+#### Scenario: 부하 분산기 기록을 다른 자원과 구분한다
+
+- **WHEN** 같은 부하 분산기의 통신과 자동 확장을 기록한다
+- **THEN** 통신은 `lb/{id}.rrd`(종류 10, 칸 30~33), 자동 확장은 `lb-scale/{id}.rrd`(종류 11, 칸 34~39)에 따로 쓴다
+- **AND** 앞 판의 파일 종류와 칸 번호를 그대로 두고 자료 형식 번호 1을 유지한다. 각 칸의 집계는 `lb-metrics`에서 다룬다
 
 #### Scenario: 층의 기간
 
@@ -113,7 +119,14 @@
 
 ### Requirement: 기록을 끈 노드는 메모리의 1시간만 답한다
 
-`[metrics] history = false`인 노드는 기록 파일을 쓰지 않고, 조회에는 메모리에 있는 5초 점만으로 답해야 한다(SHALL).
+`[metrics] history = false`인 노드는 기록 파일을 쓰지 않고, 노드와 VM의 사용량 조회에는 메모리에 있는 5초 점만으로 답해야 한다(SHALL).
+
+부하 분산기의 시계열에는 노드와 VM의 메모리 점을 보충하지 않아야 한다(SHALL).
+
+#### Scenario: 기록을 끈 노드에 부하 분산기 이력을 묻는다
+
+- **WHEN** `lb`·`lb_scale`의 시계열과 `lb_list`의 새 연결을 조회한다
+- **THEN** 상세 시계열에는 값이 없고 목록에는 열이 없다. 별도로 메모리에 보관한 최근 멤버별 속도는 `lb` 응답에 실릴 수 있다
 
 #### Scenario: 1시간 안의 범위
 
@@ -260,10 +273,16 @@
 - **WHEN** 파일을 읽어 보낸 뒤 지우기 전에 그 파일에 다른 기록이 합쳐졌다
 - **THEN** 지우지 않고 다음 정리에서 다시 보낸다
 
-### Requirement: 지운 VM과 풀의 기록은 확인한 뒤 지운다
+### Requirement: 지운 VM·풀·부하 분산기의 기록은 확인한 뒤 지운다
 
-노드는 클러스터에 없는 VM·풀의 기록 파일을 잇단 두 정리에서 모두 없었고, 리더에게 상태를 확인했으며, 그것을 대상으로 하는 끝나지 않은 Task가 없을 때만
+노드는 클러스터에 없는 VM·풀·부하 분산기의 기록 파일을 잇단 두 정리에서 모두 없었고, 리더에게 상태를 확인했으며, 그것을 대상으로 하는 끝나지 않은 Task가 없을 때만
 지워야 한다(SHALL).
+
+#### Scenario: 지운 부하 분산기에 두 종류의 파일이 있다
+
+- **GIVEN** 두 번 연속 정리할 때 해당 id의 부하 분산기와 그 id를 대상으로 진행 중인 Task가 모두 없다
+- **WHEN** 이번 정리에서 리더의 읽기 위치를 확인하고 파일마다 삭제 직전에 다시 조회해 부하 분산기가 없음을 확인한다
+- **THEN** 통신과 자동 확장 파일을 각각 지운다. 리더 확인 실패나 자원 재조회 오류가 있으면 지우지 않는다
 
 #### Scenario: VM을 지웠다
 
@@ -612,6 +631,11 @@ CLI는 `node stats`에 노드 이름 없이 `--range`·`--from`·`--points` 가�
 
 웹의 노드 상세·VM 모니터 탭과 클러스터 부하 차트는 범위 `hour`·`day`·`week`·`month`·`year`를 같은 이름의 `range`로 읽고, `hour`는 5초마다, 나머지는 60초마다 다시 읽어야 한다(SHALL).
 
+#### Scenario: 부하 분산기 상세와 목록에서 주기가 다르다
+
+- **WHEN** 부하 분산기의 모니터 탭에서 기간을 바꾼다
+- **THEN** 상세는 `refetchMs`를 따라 1시간은 5초, 나머지는 60초로 조회한다. 목록의 한 시간 그래프는 60초 주기다
+
 #### Scenario: 범위마다의 간격
 
 - **WHEN** 범위를 1시간에서 1년으로 바꾼다
@@ -669,19 +693,19 @@ CLI는 `node stats`에 노드 이름 없이 `--range`·`--from`·`--points` 가�
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 기록은 네 층의 고정 크기 파일에 남는다 | `crates/orbivisor-types/src/metrics.rs::Tier` `crates/orbivisord/src/metrics/rrd.rs::layout` `crates/orbivisord/src/metrics/rrd.rs::write_new` | `crates/orbivisord/src/metrics/rrd.rs::file_sizes_match_design` `crates/orbivisord/src/metrics/rrd.rs::wrap_around` `crates/orbivisor-types/src/metrics.rs::tiers_hold_their_spans` `crates/orbivisord/src/metrics/rrd.rs::permissions` | 시험 |
+| 기록은 네 층의 고정 크기 파일에 남는다 | `crates/orbivisor-types/src/metrics.rs::Tier` `crates/orbivisord/src/metrics/rrd.rs::layout` `crates/orbivisord/src/metrics/rrd.rs::write_new` `crates/orbivisord/src/metrics/rrd.rs::lb_path` `crates/orbivisord/src/metrics/rrd.rs::lb_scale_path` `crates/orbivisord/src/metrics/rrd.rs::field_id` `crates/orbivisord/src/data-format.txt` | `crates/orbivisord/src/metrics/rrd.rs::file_sizes_match_design` `crates/orbivisord/src/metrics/rrd.rs::power_file_is_apart_and_reopens` `crates/orbivisord/src/metrics/rrd.rs::wrap_around` `crates/orbivisor-types/src/metrics.rs::tiers_hold_their_spans` `crates/orbivisord/src/metrics/rrd.rs::permissions` | 시험 |
 | 거친 칸은 절반 이상을 알 때만 값을 가진다 | `crates/orbivisord/src/metrics/rrd.rs::close_tiers` `crates/orbivisor-types/src/metrics_math.rs::consolidate` | `crates/orbivisord/src/metrics/rrd.rs::nan_gaps_and_xff` `crates/orbivisord/src/metrics/rrd.rs::hour6_consolidates_from_min1` `crates/orbivisor-types/src/metrics_math.rs::consolidation_needs_half_the_values` | 시험 |
 | 재지 못한 구간은 0이 아니라 모름이다 | `crates/orbivisord/src/metrics/rrd.rs::append` `crates/orbivisor-types/src/metrics_math.rs::to_cf` | `crates/orbivisord/tests/metrics_history.rs::history_survives_a_kill_and_restart` `crates/orbivisord/src/metrics/rrd.rs::gap_longer_than_tier_clears_it` | 시험 |
 | 기록 주기는 노드 설정이 정한다 | `crates/orbivisord/src/config.rs::MetricsSection` `crates/orbivisord/src/metrics/history.rs::until_next_flush` `crates/orbivisord/src/metrics/history.rs::report` | `crates/orbivisord/src/config.rs::metrics_history_can_be_turned_off_and_its_flush_is_bounded` `crates/orbivisord/src/metrics/history.rs::flushes_follow_the_wall_clock_period` `crates/orbivisord/src/metrics/history.rs::file_failures_are_summarized_and_rate_limited` | 시험 |
 | 다시 시작해도 기록이 이어진다 | `crates/orbivisord/src/metrics/history.rs::restore` `crates/orbivisord/src/metrics/history.rs::flush` `crates/orbivisord/src/metrics/history.rs::run_writer` `crates/orbivisord/src/metrics/rrd.rs::commit` | `crates/orbivisord/src/metrics/history.rs::flushed_points_survive_a_restart` `crates/orbivisord/src/metrics/rrd.rs::interrupted_before_header_loses_last_minute` `crates/orbivisord/src/metrics/history.rs::flushes_continue_while_a_scan_is_stuck` | 시험 |
-| 기록을 끈 노드는 메모리의 1시간만 답한다 | `crates/orbivisord/src/metrics/history.rs::columns` `crates/orbivisord/src/metrics/history.rs::open` | `crates/orbivisord/src/metrics/history.rs::unflushed_points_come_from_memory` | 시험 |
+| 기록을 끈 노드는 메모리의 1시간만 답한다 | `crates/orbivisord/src/metrics/history.rs::columns` `crates/orbivisord/src/metrics/history.rs::open` `crates/orbivisord/src/metrics/history.rs::lb_list` `crates/orbivisord/src/metrics/history.rs::set_lb_members` `crates/orbivisord/src/metrics/history.rs::files` | `crates/orbivisord/src/metrics/history.rs::unflushed_points_come_from_memory` | 시험 |
 | 시계가 뒤로 가면 쓴 칸을 덮지 않는다 | `crates/orbivisord/src/metrics/rrd.rs::append` `crates/orbivisord/src/metrics/rrd.rs::rewind` | `crates/orbivisord/src/metrics/rrd.rs::clock_small_backward_is_skipped` `crates/orbivisord/src/metrics/rrd.rs::clock_large_backward_rewinds` `crates/orbivisord/src/metrics/history.rs::a_clock_going_back_is_skipped_or_rewound` | 시험 |
 | 읽을 수 없는 기록 파일은 옆으로 옮기고 새로 시작한다 | `crates/orbivisord/src/metrics/rrd.rs::open_fields` `crates/orbivisord/src/metrics/rrd.rs::migrate` `crates/orbivisord/src/metrics/history.rs::sweep_aside` | `crates/orbivisord/src/metrics/rrd.rs::both_headers_corrupt_moves_aside` `crates/orbivisord/src/metrics/rrd.rs::newer_version_is_moved_aside` `crates/orbivisord/src/metrics/rrd.rs::migrates_added_field` `crates/orbivisord/src/metrics/history.rs::old_set_aside_files_are_removed` | 시험 |
 | 풀 기록은 풀이 준비된 노드가 저마다 남긴다 | `crates/orbivisord/src/metrics/history.rs::flush` `crates/orbivisord/src/pools.rs::ready_levels` | `crates/orbivisord/src/metrics/history.rs::pools_are_written_for_every_bucket_since_the_last_flush` `crates/orbivisord/src/pools.rs::records_dir_and_nfs_pools_usable_on_this_node` | 시험 |
 | VM의 기록은 VM의 노드로 따라간다 | `crates/orbivisord/src/metrics/history.rs::scan` `crates/orbivisord/src/metrics/history.rs::push` | `crates/orbivisord/tests/migration.rs::metrics_history_follows_a_live_migration` `crates/orbivisord/src/metrics/history.rs::scans_push_moved_vms_and_remove_deleted_ones` `crates/orbivisord/src/metrics/history.rs::vms_with_unflushed_points_are_pushed_after_the_flush` `crates/orbivisord/src/metrics/history.rs::allocation_files_follow_the_vm_only_to_forecast_nodes` | 시험 |
 | 받은 기록은 모르는 칸만 메운다 | `crates/orbivisord/src/metrics/rrd.rs::merge` `crates/orbivisord/src/metrics/history.rs::receive` | `crates/orbivisord/src/metrics/rrd.rs::merge_fills_unknown_keeps_own_and_is_idempotent` `crates/orbivisord/src/metrics/history.rs::pushed_history_is_merged_and_bad_files_are_refused` | 시험 |
 | 넘기지 못한 기록은 두고 다시 보낸다 | `crates/orbivisord/src/metrics/history.rs::push` `crates/orbivisord/src/metrics/history.rs::remove_pushed` | `crates/orbivisord/src/metrics/history.rs::a_node_with_history_off_backs_off_and_keeps_the_file` `crates/orbivisord/src/metrics/history.rs::pushes_run_together_under_a_deadline_and_refusals_back_off` `crates/orbivisord/src/metrics/history.rs::a_pushed_file_that_changed_meanwhile_is_kept` | 시험 |
-| 지운 VM과 풀의 기록은 확인한 뒤 지운다 | `crates/orbivisord/src/metrics/history.rs::scan` `crates/orbivisord/src/metrics/history.rs::remove_gone` | `crates/orbivisord/src/metrics/history.rs::scans_push_moved_vms_and_remove_deleted_ones` | 시험 |
+| 지운 VM·풀·부하 분산기의 기록은 확인한 뒤 지운다 | `crates/orbivisord/src/metrics/history.rs::scan` `crates/orbivisord/src/metrics/history.rs::remove_gone` | `crates/orbivisord/src/metrics/history.rs::scans_push_moved_vms_and_remove_deleted_ones` | 시험 |
 | 조회 범위는 이름이나 시각으로 준다 | `crates/orbivisor-api/src/metrics_history.rs::query` `crates/orbivisor-types/src/metrics.rs::validate` | `crates/orbivisor-api/tests/metrics_history.rs::node_history_is_read_with_a_range_or_a_window` `crates/orbivisor-api/src/metrics_history.rs::params_make_a_window_or_say_why_not` | 시험 |
 | 범위를 담는 가장 고운 층으로 답한다 | `crates/orbivisor-types/src/metrics_math.rs::choose_tier` `crates/orbivisord/src/metrics/history.rs::build_reply` | `crates/orbivisor-types/src/metrics_math.rs::chooses_the_finest_tier_that_holds_the_range` `crates/orbivisor-types/src/metrics_math.rs::tier_choice_tolerates_a_little_clock_skew` `crates/orbivisord/src/metrics/history.rs::longer_ranges_read_minute_buckets` | 시험 |
 | 답은 열과 범위 요약을 함께 준다 | `crates/orbivisord/src/metrics/history.rs::build_reply` `crates/orbivisord/src/metrics/history.rs::series` `crates/orbivisord/src/metrics/history.rs::columns` | `crates/orbivisord/src/metrics/history.rs::flushed_points_survive_a_restart` `crates/orbivisord/src/metrics/history.rs::longer_ranges_read_minute_buckets` `crates/orbivisord/src/metrics/history.rs::unflushed_points_come_from_memory` | 시험 |
@@ -697,7 +721,7 @@ CLI는 `node stats`에 노드 이름 없이 `--range`·`--from`·`--points` 가�
 | 같은 조건의 요약은 10초 동안 다시 모으지 않는다 | `crates/orbivisor-api/src/metrics_history.rs::cached_digest` `crates/orbivisor-api/src/fan_out.rs::gather` | `crates/orbivisor-api/src/metrics_history.rs::a_slow_digest_does_not_block_other_keys_and_is_shared` `crates/orbivisor-api/src/metrics_history.rs::the_digest_cache_keeps_ten_seconds_and_a_bounded_number_of_keys` `crates/orbivisor-api/src/metrics_history.rs::three_hundred_nodes_are_asked_32_at_a_time_and_the_answer_stays_small` | 시험 |
 | 기록 명령은 범위 요약 표를 보인다 | `crates/orbivisorctl/src/metrics.rs::history` `crates/orbivisorctl/src/metrics.rs::history_table` | `crates/orbivisorctl/src/cli.rs::stats_with_a_range_call_the_history_routes` `crates/orbivisorctl/src/metrics.rs::history_tables_show_each_field_with_units` `crates/orbivisorctl/src/metrics.rs::range_arguments_become_the_query` | 시험 |
 | 노드 이름 없이 범위를 주면 클러스터 요약 표를 보인다 | `crates/orbivisorctl/src/metrics.rs::cluster_history` `crates/orbivisorctl/src/metrics.rs::cluster_tables` | `crates/orbivisorctl/src/metrics.rs::the_cluster_digest_is_summarised` `crates/orbivisorctl/src/cli.rs::stats_with_a_range_call_the_history_routes` | 시험 |
-| 웹 차트는 1시간만 5초마다 다시 읽는다 | `web/src/charts/metrics.ts::refetchMs` `web/src/charts/metrics.ts::useHistoryStream` `web/src/dashboard/ResourcesWidget.tsx::BigChart` | `web/src/charts/metrics.test.ts` `web/src/api/LiveProvider.test.tsx` `web/src/nodes/NodeDetailPage.test.tsx` | 시험 |
+| 웹 차트는 1시간만 5초마다 다시 읽는다 | `web/src/charts/metrics.ts::refetchMs` `web/src/charts/metrics.ts::useHistoryStream` `web/src/dashboard/ResourcesWidget.tsx::BigChart` `web/src/lb/monitor/monitor.ts::useLbMetrics` `web/src/lb/monitor/monitor.ts::useLbRates` | `web/src/charts/metrics.test.ts` `web/src/api/LiveProvider.test.tsx` `web/src/nodes/NodeDetailPage.test.tsx` | 시험 |
 | 웹 차트는 모르는 칸과 근사를 드러낸다 | `web/src/charts/MetricChart.tsx::MetricChart` `web/src/charts/MetricChart.tsx::timeText` `web/src/charts/TimeChart.tsx::toData` `web/src/charts/useTimeRange.ts::useTimeRange` | `web/src/nodes/NodeDetailPage.test.tsx` `web/src/vms/VmMetrics.test.tsx` `web/src/charts/timeText.test.ts` | 시험 |
 
 ## 확인 메모
@@ -719,6 +743,7 @@ CLI는 `node stats`에 노드 이름 없이 `--range`·`--from`·`--points` 가�
   - 같은 문서 웹 화면 절 "차트" — 1시간 범위는 5초마다 다시 읽는다 — 지표 스트림을 받는 노드·VM 차트는 60초마다 읽고, 홈 자원 카드의 1시간은 기록을 읽지 않는다.
   - `crates/orbivisor-peer/src/metrics.rs`의 `MAX_HISTORY_BYTES` 주석 — VM 파일은 420 KiB — 할당 칸은 따로 둔 파일이라 VM 파일은 336 KiB다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 부하 분산기 두 종류의 파일 배치·기록을 끈 경우·정리 및 차트 조회 주기는 코드로 확인했다. VM의 정리 시험은 부하 분산기 파일을 만들지 않는다.
   - 다시 시작해도 기록이 이어진다: 멈출 때 "측정이 끝난 뒤"의 순서(시험은 마지막 기록과 기다리지 않는 것만 본다), "쓰는 도중에 끊겼다"의 꽉 찬 파일.
   - 기록은 네 층의 고정 크기 파일에 남는다: "위트니스 노드"(위트니스의 시작 경로에 기록을 여는 곳이 없다).
   - 기록 주기는 노드 설정이 정한다: "쓰지 못하는 파일이 있다"에서 나머지 파일을 쓰는 것과 다시 쓰지 않는 것(시험은 경고의 수와 간격만 본다).
@@ -727,7 +752,7 @@ CLI는 `node stats`에 노드 이름 없이 `--range`·`--from`·`--points` 가�
   - 풀 기록은 풀이 준비된 노드가 저마다 남긴다: "준비되지 않은 풀"의 구간이 모름이 되는 것(시험은 준비된 풀만 기록에 넘기는 것을 본다), "여러 노드가 쓰는 공유 풀".
   - VM의 기록은 VM의 노드로 따라간다: 정리의 10분 주기(시험은 주기를 줄여 본다), 끝나지 않은 Task가 있을 때 보내지 않는 것.
   - 넘기지 못한 기록은 두고 다시 보낸다: 두 배씩 하루까지 늘리는 것(시험은 첫 10분만 본다).
-  - 지운 VM과 풀의 기록은 확인한 뒤 지운다: "리더에게 확인하지 못했다".
+  - 지운 VM·풀·부하 분산기의 기록은 확인한 뒤 지운다: "리더에게 확인하지 못했다".
   - 답은 열과 범위 요약을 함께 준다: "칸의 이름"의 전체 목록, "아는 칸이 하나도 없다"의 `covered_from`과 요약 값.
   - 노드 기록은 그 노드에만 묻는다: 5초 안에 답하지 않는 것(시험은 멈춘 노드만 본다).
   - VM 기록은 VM의 노드 하나에만 묻는다: "VM의 노드가 클러스터에 없다".
@@ -740,7 +765,7 @@ CLI는 `node stats`에 노드 이름 없이 `--range`·`--from`·`--points` 가�
 - **다루지 않는 것**:
   - 5초 점을 재는 방법과 실시간 값, 노드 이름도 범위도 없는 `node stats`와 범위 없는 `vm stats`(마지막 점, `--watch`) — `metrics`, 점을 밀어 주는 스트림 — `watch-stream`
   - 설정 `prometheus`를 바꿀 때의 기능 검사 — `cluster-settings`, Prometheus 끝점 — `prometheus`
-  - 홈 화면의 배치 — `web-shell`, 노드 상세의 다른 탭 — `nodes`
+  - 홈 화면의 배치 — `home-dashboard`, 노드 상세의 다른 탭 — `nodes`
   - 전력 기록(`metrics/power/`) — `energy`, GPU 기록(`metrics/gpu/`, `metrics/vm-gpu/`, `/metrics/gpu`, `/metrics/vm-gpu`) — `gpu-monitoring`
   - 할당·프로비전 값을 세는 법과 기록으로 하는 용량 예측 — `capacity`, 사용량 계량 — `usage-metering`, VM 모니터 탭의 사용량 보기와 네트워크 차트 머리의 기간 합 — `usage-reports`
   - 기록이나 점으로 거는 경보 — `alert-rules`, VM 모니터 탭의 흐름 보기 — `flow-observe`

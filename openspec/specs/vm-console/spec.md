@@ -703,7 +703,7 @@ VM 상세의 개요는 사용자가 미리 보기를 켰을 때만 콘솔을 보
   - 켜기·끄기 — `vm-power`, VM 설정과 행 메뉴 전체, Arm용 Windows의 화면 장치 `ramfb` — `vm-config`, 옮기기의 확정 — `live-migration`
   - GPU 청구와 주 화면 GPU(`display`)를 고르는 것 — `vm-gpus`
   - 노드 인증서와 멤버 확인 — `cluster-membership`, 링크 고르기 — `multi-link`, QEMU 프로세스와 런타임 디렉터리의 권한 — `qemu-isolation`
-  - 노드 자체의 로컬 콘솔 로그인 막기 — `lockdown`, 단축키 표와 명령 팔레트 — `web-shell`, 복구 시험의 콘솔 링크 — `recovery-checks`
+  - 노드 자체의 로컬 콘솔 로그인 막기 — `lockdown`, 단축키 표 — `web-shell`, 명령 팔레트 — `command-palette`, 복구 시험의 콘솔 링크 — `recovery-checks`
   - 컨테이너 생성·격리 기준은 `containers`에 둔다.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
   - 대장 Q-20과 같은 뿌리: 토큰을 지우거나 토큰이 만료·폐기돼도 그 토큰으로 연 콘솔은 곧바로 닫히지 않는다. 앵커 —

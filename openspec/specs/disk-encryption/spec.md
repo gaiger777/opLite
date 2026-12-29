@@ -1,6 +1,6 @@
 # disk-encryption
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 storage · 계보 계획 103, 177 · 안내서 `docs/guide/encryption.md#암호화-vm볼륨-만들기`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 storage · 계보 계획 103, 177 · 안내서 `docs/guide/encryption.md#암호화-vm볼륨-만들기`
 
 ## Purpose
 
@@ -556,7 +556,7 @@ CLI는 `vm encrypt`와 `vm decrypt`로 전환을 청하고 `--no-wait`이 없으
 | 이미지 도구에는 문구를 비밀 파일로 넘긴다 | `crates/orbivisor-driver/src/storage/luks.rs::SecretFile` | `crates/orbivisor-driver/src/storage/luks.rs::secret_file_is_private_and_removed_on_drop` `crates/orbivisor-driver/src/storage/luks.rs::create_and_open_options_name_the_secret_only` | 시험 |
 | 암호화 디스크로 켠 VM의 옛 블록 사본은 실행 디렉터리에 둔다 | `crates/orbivisor-driver/src/qemu.rs::fleece_dir` `crates/orbivisor-driver/src/qemu.rs::launch` | — | 코드 |
 | 암호화 VM의 vTPM 상태는 그 VM의 키로 암호화한다 | `crates/orbivisor-driver/src/tpm.rs::swtpm_args` `crates/orbivisor-reconciler/src/resolve.rs::unwrap_key` | `crates/orbivisor-driver/src/tpm.rs::encrypted_vm_passes_the_state_key_by_fd` | 시험 |
-| 꺼진 일반 VM만 암호화 상태를 바꾼다 | `crates/orbivisor-api/src/vm_encrypt.rs::check` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_migration` `crates/orbivisor-api/src/tasks/encrypt.rs::run` `crates/orbivisor-api/src/containers.rs::refuse` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so` | 코드 |
+| 꺼진 일반 VM만 암호화 상태를 바꾼다 | `crates/orbivisor-api/src/vm_encrypt.rs::check` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_migration` `crates/orbivisor-api/src/tasks/encrypt.rs::run` `crates/orbivisor-api/src/containers.rs::refuse` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | — | 코드 |
 | 스냅샷이 있는 VM은 바꾸지 않는다 | `crates/orbivisor-api/src/vm_encrypt.rs::check` `crates/orbivisor-api/src/snapshots.rs::count_snapshots` `crates/orbivisor-api/src/tasks/encrypt.rs::run` | `crates/orbivisor-api/tests/encryption.rs::encrypt_and_decrypt_move_the_disks_of_a_stopped_vm` | 시험 |
 | 이미 그 상태인 VM은 다시 바꾸지 않는다 | `crates/orbivisor-api/src/vm_encrypt.rs::encrypt_vm` `crates/orbivisor-api/src/vm_encrypt.rs::decrypt_vm` `crates/orbivisor-api/src/tasks/encrypt.rs::run` | `crates/orbivisor-api/tests/encryption.rs::encrypt_and_decrypt_move_the_disks_of_a_stopped_vm` | 시험 |
 | 강화 VM은 풀지 않는다 | `crates/orbivisor-api/src/vm_encrypt.rs::decrypt_vm` `crates/orbivisor-api/src/vms.rs::hardened_requires` | `crates/orbivisor-api/tests/hardened.rs::hardened_vm_keeps_its_requirements_until_hardened_is_off` | 시험 |
@@ -596,6 +596,7 @@ CLI는 `vm encrypt`와 `vm decrypt`로 전환을 청하고 `--no-wait`이 없으
     VM에 실행 중 붙인 암호화 디스크에는 맞지 않는다("남은 의문").
   - 설계 §7 — 전환의 진행률·취소는 기존 복사 작업과 같다 — 복사의 진행률을 쓰지 않고, 전환 Task는 취소할 수 없다
     (`crates/orbivisor-api/src/disk_move.rs::cancellable`).
+- **시험 범위** `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so`가 보는 것은 컨테이너에서의 거절이다. 일반 VM의 전체 선행 조건은 코드로 확인했다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 모든 노드가 기능을 알릴 때만 암호화를 받는다: 풀기, 암호화 VM 만들기, 켜진 VM에서의 차례.
   - 만들기 요청은 공급자만 고르고 키는 서버가 만든다, 공급자를 적지 않으면 기본 공급자를 쓴다: 시험은 400만 보고 `invalid_request`는
