@@ -1,0 +1,24 @@
+기준	종류	실행 대상	통과	실패	제외	범위·제한
+93aabc94	Rust 첫 실행	라이브러리 4개	3208	1	3	드라이버 디스크 복제 시험의 로컬 여유 공간 부족. 동일 범위 재실행과 중복
+93aabc94	Rust	라이브러리 4개 재실행	3209	0	3	orbivisor-driver orbivisor-types orbivisorctl orbivisor-cluster
+93aabc94	Rust	orbivisor-api · 6개 대상	101	0	0	alerts evpn_zone network_zones placement router_bgp wire_encryption
+93aabc94	Rust	orbivisord · upgrade-it	1	1	0	dd3d6195에서 시작. 더 새 데이터 디렉터리 거부 통과. 순차 교체 전 확인 목록에서 중단(Q-1991)
+93aabc94	웹	전체 · 428개 파일	4717	0	0	Vitest --maxWorkers=4
+93aabc94	웹 선별	네트워크와 경보 등 8개 파일	109	0	0	전체와 중복되므로 별도 집계
+93aabc94	별도 모의	경보 등록 API	1	0	0	6개 기능 중 하나를 빠뜨리고 단독·트리로 요청한 12개 조합
+93aabc94	별도 모의	웹 · 구성도와 경보, 메모리, 이중화, 번들	14	0	0	Q-1988·1989 등. 병합 직후 모의 시험 13개를 포함
+a4cb899c	Rust	라이브러리 8개	4421	0	6	orbivisor-api orbivisor-driver orbivisor-peer orbivisor-restore orbivisor-types orbivisorctl orbivisor-cluster orbivisor-reconciler
+a4cb899c	Rust	orbivisor-api · 31개 대상	573	0	0	acme_api alerts containers cpu_models declarative declarative_kinds_a declarative_kinds_b dpm drain energy forecast ha incoming lb_autoscale lb_proxy lb_tls metrics_history migrate openapi ovn_sync placement port_mirrors router_bgp sdn sdn_auto sdn_routing sdn_services sdn_tasks snapshot_tasks two_nodes wire_encryption
+a4cb899c	Rust	orbivisor-peer · grpc	51	0	0	로컬 통합 시험
+a4cb899c	Rust	orbivisord · 주 실행 파일	630	0	1	--bin orbivisord
+a4cb899c	Rust	orbivisord · upgrade-it	1	1	0	dd3d6195에서 시작. 더 새 데이터 디렉터리 거부 통과. 순차 교체 전 확인 목록에서 중단(Q-1991)
+a4cb899c	웹	전체 재실행 · 428개 파일	4715	0	0	Vitest --maxWorkers=4
+a4cb899c	웹 첫 실행	전체 · 428개 파일	4714	1	0	Vitest --maxWorkers=3. GpuSlot.test.tsx가 GPU 버튼을 찾지 못함
+a4cb899c	웹 선별	GpuSlot.test.tsx 단독	5	0	0	실패한 파일 재실행. 원인 미확정
+a4cb899c	별도 모의	이력·기능 혼합 API	2	0	0	Q-1964·1965, Q-1967·1968
+a4cb899c	별도 모의	프록시 누계·상세	2	0	0	Q-1976·1977
+a4cb899c	별도 모의	프록시 경보	1	0	0	Q-1978
+a4cb899c	별도 모의	웹 · 디스크와 제목	4	0	0	Q-1960·1961·1969 등
+a4cb899c	별도 모의	웹 · 구성도와 경보 등	13	0	0	최종 기준에서 EVPN 조건을 추가해 재시험
+93aabc94	패키징	name-test.sh	91	0	0	스크립트가 출력한 검사항목 수. 실장비에 설치하지 않음
+93aabc94	패키징	restore-image-test.sh	28	0	0	스크립트가 출력한 검사항목 수. 실장비에 설치하지 않음
