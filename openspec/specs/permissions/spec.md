@@ -1,6 +1,6 @@
 # permissions
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 175, 183, 178 · 안내서 `docs/guide/folders.md#권한`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 175, 183, 178 · 안내서 `docs/guide/folders.md#권한`
 
 ## Purpose
 
@@ -12,7 +12,7 @@
 
 ### Requirement: 내장 역할은 admin·operator·viewer·auditor 네 종류다
 
-API는 저장하지 않은 내장 역할 `admin`(권한 39개 전부), `operator`(22개), `viewer`(`system.read`·`alert.read`·`cluster.read`)와 조회 권한에 `audit.read`를 더한 `auditor`를 지원해야 한다(SHALL).
+API는 저장하지 않은 내장 역할 `admin`(권한 40개 전부), `operator`(22개), `viewer`(`system.read`·`alert.read`·`cluster.read`)와 조회 권한에 `audit.read`를 더한 `auditor`를 지원해야 한다(SHALL).
 
 #### Scenario: 조회자 역할을 본다
 
@@ -78,6 +78,11 @@ API는 기능 `folders`를 알리지 않은 노드가 하나라도 있으면 역
 
 API는 역할의 권한 목록에 기능이 딸린 권한이 있고 그 기능을 알리지 않은 노드가 있으면, 이름과 목록의 다른 검증보다 먼저 409 `cluster_upgrading`으로 거절해야 한다(SHALL).
 
+#### Scenario: USB 장치를 새로 할당하는 권한
+
+- **WHEN** 내장 역할만 있고 별도 권한을 받지 않았다
+- **THEN** `admin`에만 `usb.use`가 있다. 새 참조에는 폴더의 사용 권한과 장치 노드의 조회 권한이 모두 필요하다. 기존 참조를 빼는 변경에는 추가 할당 권한 검사를 하지 않는다
+
 #### Scenario: 파일 복원을 모르는 노드가 있다
 
 - **GIVEN** 기능 `file-restore`를 알리지 않은 노드가 있다
@@ -88,7 +93,7 @@ API는 역할의 권한 목록에 기능이 딸린 권한이 있고 그 기능�
 
 - **WHEN** 역할에 아래 권한을 넣는다
 - **THEN** `backup.file_restore`는 `file-restore`, `vm.export`는 `vm-export`, `backup.lock`은 `backup-locks`, `assistant.use`는 `ai-assistant`, `vm.disk`는 `disk-attach`, `network.flows`는 `flow-observe`,
-  `vm.fleet_move`는 `fleet-migrate`, `gpu.use`는 `gpu`, `audit.read`는 `audit-hardening`, `vm.container`는 `containers`를 모든 노드가 알려야 한다
+  `vm.fleet_move`는 `fleet-migrate`, `gpu.use`는 `gpu`, `usb.use`는 `usb-redirect`, `audit.read`는 `audit-hardening`, `vm.container`는 `containers`를 모든 노드가 알려야 한다
 
 #### Scenario: 감사 또는 컨테이너 권한을 모르는 노드
 
@@ -614,7 +619,7 @@ API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에
 | 역할은 로그인한 누구나 본다 | `crates/orbivisor-api/src/permissions.rs::list_access_roles` `crates/orbivisor-api/src/permissions.rs::get_access_role` | `crates/orbivisor-api/tests/permissions.rs::delegation_cannot_escalate` | 시험 |
 | 역할은 클러스터 관리자만 쓴다 | `crates/orbivisor-api/src/permissions.rs::create_access_role` `crates/orbivisor-api/src/permissions.rs::update_access_role` `crates/orbivisor-api/src/permissions.rs::delete_access_role` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/permissions.rs::delegation_cannot_escalate` | 시험 |
 | 모든 노드가 `folders`를 알려야 역할을 쓰고 grant를 준다 | `crates/orbivisor-api/src/permissions.rs::create_access_role` `crates/orbivisor-api/src/permissions.rs::update_access_role` `crates/orbivisor-api/src/permissions.rs::create_grant` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/permissions.rs::folder_writes_wait_for_every_node` | 시험 |
-| 기능이 딸린 권한은 모든 노드가 그 기능을 알릴 때만 역할에 넣는다 | `crates/orbivisor-api/src/permissions.rs::check_privilege_features` | `crates/orbivisor-api/tests/file_restore_types.rs::file_restore_privilege_needs_every_node` `crates/orbivisor-api/tests/vm_disks.rs::attach_conflicts` `crates/orbivisor-api/tests/permissions.rs::auditor_needs_every_node_to_know_the_feature` `crates/orbivisor-api/tests/containers.rs::containers_wait_for_every_node` | 시험 |
+| 기능이 딸린 권한은 모든 노드가 그 기능을 알릴 때만 역할에 넣는다 | `crates/orbivisor-api/src/permissions.rs::check_privilege_features` `crates/orbivisor-api/src/usb.rs::check` `crates/orbivisor-types/src/authz.rs::builtin_privileges` `crates/orbivisor-api/src/permissions.rs::check_privilege_features` | `crates/orbivisor-api/tests/file_restore_types.rs::file_restore_privilege_needs_every_node` `crates/orbivisor-api/tests/vm_disks.rs::attach_conflicts` `crates/orbivisor-api/tests/permissions.rs::auditor_needs_every_node_to_know_the_feature` `crates/orbivisor-api/tests/containers.rs::containers_wait_for_every_node` | 시험 |
 | 역할 이름은 리소스 이름 꼴이고 내장 역할의 이름이 아니다 | `crates/orbivisor-types/src/authz.rs::validate_role_name` `crates/orbivisor-api/src/resources.rs::check_name` | `crates/orbivisor-types/src/authz.rs::role_names_are_reserved` | 시험 |
 | 역할은 아는 권한을 하나 이상 가진다 | `crates/orbivisor-types/src/authz.rs::AccessRoleSpec` `crates/orbivisor-types/src/authz.rs::check_known` `crates/orbivisor-types/src/authz.rs::from_names` | `crates/orbivisor-types/src/authz.rs::access_role_storage_and_validation` | 시험 |
 | 내장 역할은 바꾸거나 지울 수 없다 | `crates/orbivisor-api/src/permissions.rs::builtin_fixed` `crates/orbivisor-api/src/permissions.rs::builtin_named` | `crates/orbivisor-api/tests/permissions.rs::delegation_cannot_escalate` | 시험 |
@@ -653,7 +658,7 @@ API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에
     계획 101은 설계 `docs/superpowers/specs/2026-12-12-node-folders-design.md`로 잡았고 계획 문서는 찾지 못했다.
   - 기능이 딸린 권한은 계획 69·72·78·84·88·89·90·94가 하나씩 더했고, 선언형 문서는 계획 73이다.
 - **문서와 코드의 차이**:
-  - `docs/guide/folders.md#권한-목록` — 권한 표에 `backup.lock`·`network.flows`·`vm.fleet_move`·`gpu.use`가 없다 — 코드의 권한은 39개이고 넷도 역할에 넣을 수 있다. 앵커 —
+  - `docs/guide/folders.md#권한-목록` — 권한 표에 `backup.lock`·`network.flows`·`vm.fleet_move`·`gpu.use`가 없다 — 코드의 권한은 40개이고 넷도 역할에 넣을 수 있다. 앵커 —
     `crates/orbivisor-types/src/authz.rs::Privilege`.
   - `docs/guide/folders.md#내장-역할과-전역-역할` — `operator` 줄에 `vm.disk`·`network.flows`·`gpu.use`·`node_group.assign`이 없다 — 코드의 `operator`에는 있다. 앵커 —
     `crates/orbivisor-types/src/authz.rs::builtin_privileges`.

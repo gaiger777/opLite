@@ -50,7 +50,11 @@ metric:orbivisor_vm_guest_cpu_ratio	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_vm_guest_memory_available_bytes	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_vm_guest_memory_total_bytes	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_vm_info	crates/orbivisor-api/src/prometheus.rs
+metric:orbivisor_vm_memory_balloon_bytes	crates/orbivisor-api/src/prometheus.rs
+metric:orbivisor_vm_memory_compressed_bytes	crates/orbivisor-api/src/prometheus.rs
+metric:orbivisor_vm_memory_refault_bytes_per_second	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_vm_memory_rss_bytes	crates/orbivisor-api/src/prometheus.rs
+metric:orbivisor_vm_memory_swapped_bytes	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_vm_network_receive_bytes_per_second	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_vm_network_transmit_bytes_per_second	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_vm_power_watts	crates/orbivisor-api/src/prometheus.rs

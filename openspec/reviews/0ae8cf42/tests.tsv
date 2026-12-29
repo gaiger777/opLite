@@ -1,0 +1,22 @@
+기준	종류	실행 대상	통과	실패	제외	범위·제한
+0ae8cf42	Rust 첫 실행	API 변경 대상 16개	446	3	0	containers 3건에서 qemu-nbd를 찾지 못해 볼륨을 읽지 못했다. 아래 최종 집계와 중복된다.
+0ae8cf42	진단	containers 임시 경로 변경	27	3	0	TMPDIR만 /tmp로 바꾸면 같은 세 건이 실패한다.
+0ae8cf42	진단	containers 실행 경로 보완	30	0	0	동일 시험 실행 파일에 로컬 QEMU 11.1.3 경로를 지정했다.
+93aabc94	진단	이전 기준 containers	27	3	0	qemu-nbd가 없는 조건에서 같은 세 건이 실패했다.
+93aabc94	진단	이전 기준 containers 경로 보완	30	0	0	동일 실행 파일에 QEMU 경로만 지정했다.
+0ae8cf42	Rust	orbivisor-api · 16개 대상	449	0	0	containers만 재실행으로 교체했다. alerts, containers, cpu_models, drain, gpu_api, ha, incoming, lb_autoscale, metrics, migrate, placement, prometheus, rehearsals, snapshot_tasks, two_nodes, usb
+0ae8cf42	Rust 첫 실행	라이브러리 8개	4586	1	6	모의 ping-silent가 종료 코드 확인 전 3초 제한을 넘었다.
+0ae8cf42	진단	드라이버 라이브러리 전체	854	0	0	같은 실행 파일을 3스레드로 다시 실행했다. QEMU 경로도 추가했다. 첫 시간 초과 원인은 미확정이다.
+0ae8cf42	Rust	라이브러리 8개	4587	0	6	드라이버 재시험으로 해당 묶음만 교체했다. API, cluster, driver, peer, qemu, reconciler, types, CLI.
+0ae8cf42	Rust	orbivisord	640	0	1	데몬 단위 시험. Linux 메모리 압박과 물리 장치 제외.
+0ae8cf42	Rust	orbivisor-peer · grpc	52	0	0	로컬 RPC 통합 시험.
+0ae8cf42	Rust	orbivisor-reconciler	135	0	0	firmware, ha, hotplug, migration, reconcile.
+0ae8cf42	진단	upgrade-it 도구 경로 확인	1	1	0	QEMU 도구가 빠진 첫 실행은 볼륨 생성 단계에서 멈췄다. 경로를 추가해 재시도했다.
+0ae8cf42	Rust	upgrade-it · 93aabc94 → 0ae8cf42	1	1	0	Q-1991. 두 신규 기능이 혼합 판 시험 목록에서 빠져 노드 교체 전에 중단했다.
+0ae8cf42	웹	Vitest · 431개 파일	4731	0	0	저장소 전체, 모의 백엔드. 브라우저 실환경은 제외한다.
+0ae8cf42	별도 모의	Vitest · 회귀와 경계 조건	18	0	0	필터·초점·건강·주소·규칙 식·추천 개수·이중화·번들. 현상 재현을 기대한 단언을 포함한다.
+0ae8cf42	별도 모의	Vitest · USB 삭제 확인	1	0	5	Q-1997. 기존 시험 5건은 필터로 제외하고 별도 1건만 집계했다.
+0ae8cf42	별도 모의	Rust · 합성 노드와 경보 규칙	2	0	0	기능 8종 각각 2회와 Q-1967의 4회. 요청 20건을 시험 2건으로 집계했다.
+0ae8cf42	별도 모의	Rust · FT 보조 메모리	1	0	0	Q-2000. 8192 MiB, 5120 MiB VM, 150%와 100% 비교. 실제 기동 제외.
+0ae8cf42	도구	웹 타입 검사	1	0	0	pnpm typecheck 명령의 종료 상태. Vitest 수와 구분했다.
+0ae8cf42	도구	패키징 스크립트	2	0	0	Git 작업 트리의 name-test와 격리된 build-deb-test. 실제 패키지 배포 제외.

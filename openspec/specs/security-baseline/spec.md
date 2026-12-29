@@ -1,10 +1,10 @@
 # security-baseline
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 access · 계보 계획 104, 178·105·106·122·123, 172, 175, 176 · 안내서 `docs/guide/security.md#보안-기준-점검`, `docs/guide/security.md#점검-항목과-고치는-법`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 access · 계보 계획 104, 178·105·106·122·123, 172, 175, 176 · 안내서 `docs/guide/security.md#보안-기준-점검`, `docs/guide/security.md#점검-항목과-고치는-법`
 
 ## Purpose
 
-보안 기준 점검은 클러스터 설정, 노드, VM을 정해진 37개 항목과 견주어 점수 하나와 항목마다의 결과를 낸다. 운영자는 CLI나 웹 화면에서 무엇이
+보안 기준 점검은 클러스터 설정, 노드, VM을 정해진 38개 항목과 견주어 점수 하나와 항목마다의 결과를 낸다. 운영자는 CLI나 웹 화면에서 무엇이
 빠졌는지 보고 고칠 곳으로 간다. 점검은 읽기만 하고 아무것도 바꾸지 않으며, 점수가 낮아도 경보를 울리지 않는다. 점검이 보는 노드의 보안 사실을
 노드가 모으는 일도 여기서 다룬다.
 
@@ -101,20 +101,20 @@ API는 `score`를 `pass`인 항목의 무게 합을 `unknown`이 아닌 항목�
 
 ### Requirement: 항목마다 무게가 정해져 있고 가벼운 항목의 실패는 경고다
 
-API는 고정된 항목 표의 무게를 항목의 `weight`에 담고, 표에서 경고형으로 정한 17개 항목의 실패를 `fail`이 아니라 `warn`으로 답해야 한다(SHALL).
+API는 고정된 항목 표의 무게를 항목의 `weight`에 담고, 표에서 경고형으로 정한 18개 항목의 실패를 `fail`이 아니라 `warn`으로 답해야 한다(SHALL).
 
 #### Scenario: 무게 3과 2
 
 - **WHEN** 항목의 무게를 본다
 - **THEN** `lockdown`, `node-lockdown`, `ssh-root-login`, `qemu-seccomp`, `qemu-user`, `node-trust`는 3이다
 - **AND** `two-factor`, `host-trust`, `api-token-expiry`, `stored-secrets`, `selinux`, `qemu-mcs`, `core-scheduling`, `cpu-vulnerabilities`, `kernel-lockdown`, `module-sig`는 2다
-- **AND** 나머지 21개는 1이고, 표의 37개 무게 합은 59다
+- **AND** 나머지 22개는 1이고, 표의 38개 무게 합은 60이다
 
 #### Scenario: 경고형 항목
 
 - **WHEN** 경고형 항목이 실패한다
 - **THEN** `cvm-firmware-same`, `api-token-expiry`, `pdu-legacy`, `ssh-password-auth`, `ksm-shared`, `host-secure-boot`, `host-firewall`, `updates`,
-  `host-tpm`, `measured-boot`, `cvm-support`, `container-node`, `container-isolation-emulated`, `vm-tpm`, `vm-hardened`, `vm-confidential`, `container-nesting`은 `warn`이다
+  `swap-encryption`, `host-tpm`, `measured-boot`, `cvm-support`, `container-node`, `container-isolation-emulated`, `vm-tpm`, `vm-hardened`, `vm-confidential`, `container-nesting`은 `warn`이다
 
 #### Scenario: 정도에 따라 갈리는 항목
 
@@ -130,7 +130,7 @@ API는 노드 항목이 볼 값이 노드 상태에 없으면, 잠금 모드나 
 
 - **GIVEN** 잠금 모드가 `normal`이고 호스트 신뢰가 `audit`인데 노드 상태에 격리·잠금·업데이트·보안 사실이 하나도 없다(예: 이 칸들을 모르는 옛 판)
 - **WHEN** 점검한다
-- **THEN** 커널을 공유하는 컨테이너가 없다면 `container-node`와 `container-isolation-emulated`는 `pass`, 나머지 21개는 `unknown`이다
+- **THEN** 커널을 공유하는 컨테이너가 없다면 `container-node`와 `container-isolation-emulated`는 `pass`, 나머지 22개는 `unknown`이다
 - **AND** `detail`은 `updates`가 `updates are not checked on this node`, `node-trust`가 `no attestation verdict yet`이고 나머지는 `not reported by the node`다
 
 #### Scenario: 섞인 판
@@ -144,7 +144,7 @@ API는 노드 항목이 볼 값이 노드 상태에 없으면, 잠금 모드나 
 
 - **GIVEN** 잠금 모드가 켜져 있고 위트니스가 잠금을 맞춰 `status.lockdown.ssh`를 `off`로 알렸다
 - **WHEN** 점검한다
-- **THEN** 위트니스도 노드 항목 23개로 나온다
+- **THEN** 위트니스도 노드 항목 24개로 나온다
 - **AND** `node-lockdown`, `ssh-root-login`, `ssh-password-auth`, `container-node`, `container-isolation-emulated`는 `pass`이고 나머지는 `unknown`이다
 
 ### Requirement: 클러스터 설정 항목은 보호 장치가 켜져 있는지 본다
@@ -701,6 +701,15 @@ API는 컨테이너 대상에 일반 VM 점검 다섯 항목을 생략하고 `co
 - **WHEN** 컨테이너 `a`는 `nesting=false`, `b`는 `nesting=true`다
 - **THEN** `a`는 `pass`, `b`는 `warn`이고 일반 VM에는 `container-nesting`이 없다
 
+### Requirement: 노드 스왑의 암호화 점검
+
+노드가 보고한 `swap_plaintext`로 무게 1의 경고형 `swap-encryption`을 판정해야 한다(SHALL).
+
+#### Scenario: 보호하지 않는 스왑이 있다
+
+- **WHEN** 한 곳이라도 보호되지 않은 스왑이 확인된다
+- **THEN** `warn`이다. 값이 거짓이면 `pass`이고 보고가 없으면 `unknown`이다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -730,6 +739,7 @@ API는 컨테이너 대상에 일반 VM 점검 다섯 항목을 생략하고 `co
 | 커널을 공유하는 컨테이너를 노드별로 센다 | `crates/orbivisor-api/src/security_baseline.rs::get_security_baseline` `crates/orbivisor-types/src/baseline.rs::container_node` | `crates/orbivisor-types/src/baseline.rs::containers_are_shown_on_their_node` | 시험 |
 | 강한 격리를 에뮬레이션하면 경고한다 | `crates/orbivisor-types/src/baseline.rs::node_check` | `crates/orbivisor-types/src/baseline.rs::emulated_isolation_is_a_warning` `crates/orbivisor-types/src/baseline.rs::a_node_without_facts_is_unknown` | 시험 |
 | 컨테이너에는 중첩 허용 여부만 묻는다 | `crates/orbivisor-types/src/baseline.rs::evaluate` `crates/orbivisor-types/src/baseline.rs::vm_check` | `crates/orbivisor-types/src/baseline.rs::containers_are_shown_on_their_node` | 시험 |
+| 노드 스왑의 암호화 점검 | `crates/orbivisor-types/src/baseline.rs::node_check` `crates/orbivisord/src/security.rs::swap_plaintext` | — | 코드 |
 
 ## 확인 메모
 
@@ -776,7 +786,7 @@ API는 컨테이너 대상에 일반 VM 점검 다섯 항목을 생략하고 `co
   - 현재 키는 있지만 평문이 남은 경우 `stored-secrets` 실패와 위트니스의 컨테이너 항목은 코드로 확인했다.
   - 점검은 부를 때마다…: "오프라인 노드", `detail`이 있는 항목의 직렬화(없는 항목만 시험이 본다), 노드끼리의 이름 순.
   - 부른 주체가…: "위임받은 노드만 볼 수 있는 사용자".
-  - 항목마다 무게가…: 항목 하나하나의 무게(시험은 경고형 목록과 합 59만 본다).
+  - 항목마다 무게가…: 항목 하나하나의 무게(시험은 경고형 목록과 합 60만 본다).
   - 노드가 알리지 않은…: `detail` 글(`cvm-support`의 것만 시험이 본다), "섞인 판"이 409가 아닌 것과 `api-token-policy` 쪽의 노드가 섞인 때, "위트니스".
   - 오래 살거나…: 두 까닭을 `; `로 잇는 것, 토큰 수를 저장된 토큰에서 세는 것(시험은 셈에 수를 직접 넣는다).
   - 잠금과 SSH…: `detail` 글.

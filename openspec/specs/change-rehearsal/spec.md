@@ -1,6 +1,6 @@
 # change-rehearsal
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 network · 계보 계획 180 · 안내서 `docs/guide/flows.md#저장하기-전에-미리-보기`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 network · 계보 계획 180 · 안내서 `docs/guide/flows.md#저장하기-전에-미리-보기`
 
 ## Purpose
 
@@ -468,6 +468,15 @@ CLI는 예행에 성공하면 표 또는 JSON으로 결과를 출력하고 `clea
 - **THEN** 성공 색으로 표시하지 않고 확인하지 못한 항목이나 HA 대비 판정을 함께 보인다
 - **AND** 저장 거절은 통신 표 앞에 표시하고 끊김·재연결·VM 목록은 각각 20개까지만 펴서 나머지는 수로 보인다
 
+### Requirement: 장치가 꽂힌 노드를 잃는 VM
+
+노드 중단 예행에서 해당 노드의 USB를 쓰는 실행 희망 VM을 찾고 제거 예행에서는 정지 희망 VM도 찾아야 한다(SHALL).
+
+#### Scenario: 이동할 수 있어도 장치는 잃는 경우
+
+- **WHEN** 다른 노드로 옮길 수 있으나 원래 노드의 장치를 쓴다
+- **THEN** `moves` 대신 `loses_usb`로 표시한다. 템플릿은 제외하고 다른 기존 영향은 보존한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -497,6 +506,7 @@ CLI는 예행에 성공하면 표 또는 JSON으로 결과를 출력하고 `clea
 | CLI는 하위 명령 하나 또는 변경 파일 하나를 요청으로 만든다 | `crates/orbivisorctl/src/rehearse.rs::RehearseArgs`, `crates/orbivisorctl/src/rehearse.rs::RehearseCmd`, `crates/orbivisorctl/src/rehearse.rs::Gone`, `crates/orbivisorctl/src/rehearse.rs::request`, `crates/orbivisorctl/src/flow.rs::parse_since` | `crates/orbivisorctl/src/rehearse.rs::rehearse_args_build_the_body` | 시험 |
 | CLI는 결과를 출력하고 결론에 맞는 종료 코드를 돌려준다 | `crates/orbivisorctl/src/rehearse.rs::rehearse`, `crates/orbivisorctl/src/rehearse.rs::exit`, `crates/orbivisorctl/src/rehearse.rs::print`, `crates/orbivisorctl/src/rehearse.rs::unknown` | `crates/orbivisorctl/src/rehearse.rs::verdict_exit_codes`, `crates/orbivisorctl/src/rehearse.rs::output_lists_unknowns_last` | 시험 |
 | 웹은 현재 입력에 맞는 예행 결과와 확인하지 못한 항목을 보인다 | `web/src/rehearsal/RehearseButton.tsx::RehearseButton`, `web/src/rehearsal/api.ts::rehearse`, `web/src/rehearsal/RehearsalResult.tsx::RehearsalResult`, `web/src/rehearsal/RehearsalResult.tsx::Lines`, `web/src/routing/RoutersPage.tsx::RoutersPage`, `web/src/routing/RoutersPage.tsx::InterfacesSection`, `web/src/routing/RoutersPage.tsx::ExternalSection`, `web/src/routing/PoliciesSection.tsx::PoliciesSection`, `web/src/routing/FloatingIpsPage.tsx::FloatingIpsPage`, `web/src/routing/FloatingIpsPage.tsx::AttachDialog`, `web/src/lb/LoadBalancersPage.tsx::LoadBalancersPage`, `web/src/nodes/NodeActions.tsx::useNodeActions` | `web/src/rehearsal/RehearseButton.test.tsx`, `web/src/rehearsal/pages.test.tsx` | 시험 |
+| 장치가 꽂힌 노드를 잃는 VM | `crates/orbivisor-api/src/rehearsals.rs::node_off` | — | 코드 |
 
 ## 확인 메모
 

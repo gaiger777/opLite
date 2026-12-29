@@ -63,8 +63,9 @@ uses = [
   "error:sdn_central_on_node",
   "error:version_too_old",
   "error:cluster_changed",
+  "feature:usb-redirect",
 ]
-plans = [5, 6, 12, 65, 79, 92, 119, 142, 171, 172, 174]
+plans = [5, 6, 12, 65, 79, 92, 119, 142, 171, 172, 174, 187]
 docs = [
   "docs/guide/getting-started.md#실행-linux-kvm",
   "docs/superpowers/specs/2026-10-20-opl-node-core-design.md",
@@ -91,6 +92,7 @@ code = [
   "web/src/nodes/NodeActions.tsx",
   "crates/orbivisor-api/src/ca_requests.rs",
   "crates/orbivisor-types/src/cluster.rs",
+  "crates/orbivisor-api/src/usb.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster.rs",
@@ -449,8 +451,10 @@ uses = [
   "feature:router-bgp",
   "feature:sdn-failover",
   "feature:wire-encryption",
+  "feature:memory-reclaim",
+  "feature:usb-redirect",
 ]
-plans = [32, 74, 79, 88, 177, 178, 179, 182, 183, 184, 185, 186]
+plans = [32, 74, 79, 88, 177, 178, 179, 182, 183, 184, 185, 186, 187, 188]
 docs = [
   "docs/guide/patching.md#스키마-판-규칙",
   "docs/support-policy.md",
@@ -478,6 +482,7 @@ code = [
   "crates/orbivisor-api/src/alerts/mod.rs",
   "crates/orbivisor-api/src/load_balancers/metrics.rs",
   "crates/orbivisord/src/data-format.txt",
+  "crates/orbivisor-api/src/usb.rs",
 ]
 tests = [
   "crates/orbivisord/tests/version.rs",
@@ -1140,8 +1145,10 @@ uses = [
   "feature:tpm-identity",
   "feature:wire-encryption",
   "setting:wire_encryption",
+  "feature:memory-reclaim",
+  "setting:memory_reclaim",
 ]
-plans = [32, 182]
+plans = [32, 182, 188]
 docs = [
   "docs/guide/getting-started.md",
   "docs/superpowers/specs/2026-11-05-install-update-subscription-design.md",
@@ -1161,6 +1168,7 @@ code = [
   "crates/orbivisorctl/src/client.rs",
   "crates/orbivisor-api/src/host_trust.rs",
   "crates/orbivisor-api/src/wire_encryption.rs",
+  "crates/orbivisor-api/src/overcommit_api.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster_upgrades.rs",
@@ -1215,8 +1223,10 @@ uses = [
   "feature:cluster-rename",
   "feature:exec-watch",
   "feature:sealed-secrets",
+  "feature:memory-reclaim",
+  "setting:memory_reclaim",
 ]
-plans = [80, 85, 86, 92, 110, 118, 143]
+plans = [80, 85, 86, 92, 110, 118, 143, 188]
 docs = [
   "docs/guide/web-ui.md#설정-화면",
 ]
@@ -1236,6 +1246,7 @@ code = [
   "web/src/settings/draft.tsx",
   "web/src/settings/parts.tsx",
   "web/src/settings/save.ts",
+  "web/src/settings/MemoryReclaimSection.tsx",
 ]
 tests = [
   "web/src/components/setupMode.test.tsx",
@@ -1247,6 +1258,7 @@ tests = [
   "web/src/settings/SettingsHelpColumn.test.tsx",
   "web/src/settings/SettingsPage.test.tsx",
   "web/src/settings/save.test.tsx",
+  "web/src/settings/MemoryReclaimSection.test.tsx",
 ]
 [[capability]]
 id = "remotes"
@@ -1630,8 +1642,11 @@ uses = [
   "error:ft_active",
   "api:PUT /vms/{key}/ft",
   "api:DELETE /vms/{key}/ft",
+  "feature:memory-reclaim",
+  "feature:usb-redirect",
+  "priv:usb.use",
 ]
-plans = [1, 4, 5, 8, 85, 96, 136, 137, 175, 176, 177]
+plans = [1, 4, 5, 8, 85, 96, 136, 137, 175, 176, 177, 187, 188]
 docs = [
   "docs/guide/getting-started.md#실행-macos-apple-silicon",
   "docs/guide/web-ui.md#상세-화면과-파괴-동작",
@@ -1684,6 +1699,7 @@ code = [
   "crates/orbivisor-api/src/cpu.rs",
   "web/src/vms/form.ts",
   "web/src/vms/form/DisksSection.tsx",
+  "crates/orbivisor-api/src/usb.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/vms.rs",
@@ -1797,8 +1813,9 @@ uses = [
   "error:quota_exceeded",
   "error:no_node",
   "web:/vms/-new/builder",
+  "feature:memory-reclaim",
 ]
-plans = [71, 77]
+plans = [71, 77, 188]
 docs = [
   "docs/guide/web-ui.md#vm-만들기-화면",
   "docs/superpowers/specs/2026-11-25-dnd-builder-design.md",
@@ -1809,6 +1826,8 @@ code = [
   "web/src/composer",
   "web/src/vms/form.ts",
   "web/src/layout/nav.ts",
+  "web/src/vmBuilder/model/cli.ts",
+  "web/src/vmBuilder/model/state.ts",
 ]
 tests = [
   "web/src/vmBuilder/BuilderPage.test.tsx",
@@ -2618,8 +2637,11 @@ uses = [
   "error:container_unsupported",
   "feature:containers",
   "task:vm-template-tools",
+  "error:forbidden",
+  "error:usb_state_not_savable",
+  "feature:usb-redirect",
 ]
-plans = [10, 11, 12, 54, 59, 91, 94, 106, 160, 175, 176]
+plans = [10, 11, 12, 54, 59, 91, 94, 106, 160, 175, 176, 187]
 docs = [
   "docs/guide/vms.md",
   "docs/superpowers/specs/2026-10-26-snapshots-design.md",
@@ -2675,6 +2697,7 @@ tests = [
   "crates/orbivisor-driver/src/qemu.rs",
   "crates/orbivisor-types/src/vm.rs",
   "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisor-api/tests/gpu_api.rs",
 ]
 
 [[capability]]
@@ -2758,8 +2781,9 @@ uses = [
   "error:ft_active",
   "error:ft_conflict",
   "feature:vm-ft",
+  "feature:usb-redirect",
 ]
-plans = [11, 58, 94, 96, 157, 162, 175, 176, 177]
+plans = [11, 58, 94, 96, 157, 162, 175, 176, 177, 187]
 docs = [
   "docs/guide/vms.md#템플릿과-링크드-클론",
   "docs/superpowers/specs/2026-11-17-templates-linked-clones-design.md",
@@ -3265,7 +3289,7 @@ title = "QEMU 격리와 부채널·메모리 줄이기"
 status = "verified"
 owns = ["feature:free-page-reporting"]
 uses = ["feature:vm-ft"]
-plans = [98, 99, 177]
+plans = [98, 99, 177, 188]
 docs = [
   "docs/guide/vms.md#qemu-격리",
   "docs/guide/vms.md#부채널과-메모리-줄이기",
@@ -3293,6 +3317,9 @@ code = [
   "crates/orbivisorctl/src/firmware.rs",
   "web/src/nodes/NodesPage.tsx",
   "crates/orbivisor-driver/src/qemu/ft.rs",
+  "crates/orbivisor-driver/src/backup_serve.rs",
+  "crates/orbivisor-driver/src/file_restore.rs",
+  "crates/orbivisor-driver/src/tpm.rs",
 ]
 tests = [
   "crates/orbivisor-driver/tests/qemu_driver.rs",
@@ -3331,8 +3358,11 @@ uses = [
   "priv:cluster.read",
   "priv:cluster.admin",
   "feature:vm-ft",
+  "error:memory_guarantee",
+  "feature:memory-reclaim",
+  "setting:memory_reclaim",
 ]
-plans = [86, 147, 177]
+plans = [86, 147, 177, 188]
 docs = [
   "docs/guide/capacity.md#오버커밋할당-배율",
   "docs/superpowers/specs/2026-12-03-overcommit-design.md",
@@ -3361,6 +3391,7 @@ tests = [
   "crates/orbivisor-api/tests/alerts.rs",
   "crates/orbivisor-api/tests/forecast.rs",
   "crates/orbivisor-api/tests/ha.rs",
+  "crates/orbivisor-api/src/scheduler.rs",
 ]
 
 [[capability]]
@@ -3388,8 +3419,9 @@ uses = [
   "error:rule_conflict",
   "feature:placement",
   "setting:placement",
+  "feature:usb-redirect",
 ]
-plans = [50, 94, 120]
+plans = [50, 94, 120, 187]
 docs = [
   "docs/guide/ha.md#배치-규칙과-ha-정책",
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
@@ -4078,8 +4110,9 @@ uses = [
   "setting:placement",
   "api:GET /ha/readiness",
   "feature:vm-ft",
+  "feature:usb-redirect",
 ]
-plans = [53, 86, 112, 147, 177]
+plans = [53, 86, 112, 147, 177, 187]
 docs = [
   "docs/guide/ha.md#최적-배치",
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
@@ -5588,7 +5621,7 @@ uses = [
   "error:key_provider_in_use",
   "error:key_provider_default",
 ]
-plans = [103, 181]
+plans = [103, 181, 188]
 docs = [
   "docs/guide/encryption.md#키-공급자-내장과-kmip",
   "docs/guide/encryption.md#복구-키",
@@ -7545,6 +7578,9 @@ code = [
   "web/src/topology/TopologyPage.tsx",
   "web/src/topology/model.ts",
   "web/src/topology/parts.tsx",
+  "web/src/i18n/en.json",
+  "web/src/i18n/ko.json",
+  "web/src/topology/topology.ts",
 ]
 tests = [
   "crates/orbivisor-api/src/topology.rs",
@@ -7891,8 +7927,9 @@ uses = [
   "error:pool_in_use",
   "error:container_unsupported",
   "feature:containers",
+  "feature:usb-redirect",
 ]
-plans = [20, 21, 79, 143, 148, 175, 176]
+plans = [20, 21, 79, 143, 148, 175, 176, 187]
 docs = [
   "docs/guide/vms.md#라이브-마이그레이션",
   "docs/guide/patching.md#qemu-올리기",
@@ -7935,6 +7972,7 @@ code = [
   "web/src/vms/bulk.ts",
   "web/src/vms/migrate.ts",
   "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-api/src/usb_agent.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ai_proposals.rs",
@@ -8230,8 +8268,11 @@ uses = [
   "error:ticket_invalid",
   "api:GET /fleet/incoming/{vm}/tunnel/{channel}",
   "error:container_unsupported",
+  "error:forbidden",
+  "error:usb_attached",
+  "feature:usb-redirect",
 ]
-plans = [90, 91, 94, 106]
+plans = [90, 91, 94, 106, 187]
 docs = [
   "docs/guide/fleet.md#쓸-수-있는-때와-권한",
   "docs/guide/fleet.md#라이브로-옮기기",
@@ -8274,6 +8315,8 @@ code = [
   "crates/orbivisor-types/src/cluster.rs",
   "crates/orbivisor-api/src/migration_disks.rs",
   "crates/orbivisor-types/src/storage.rs",
+  "crates/orbivisor-api/src/fleet_incoming.rs",
+  "crates/orbivisor-api/src/usb.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/confidential.rs",
@@ -9120,8 +9163,9 @@ uses = [
   "feature:containers",
   "feature:guest-watch-app",
   "feature:vm-ft",
+  "feature:usb-redirect",
 ]
-plans = [38, 41, 68, 177]
+plans = [38, 41, 68, 177, 187]
 docs = [
   "docs/guide/backup.md#원격-복제dr",
   "docs/guide/backup.md#저장소-백업의-원격-복제",
@@ -9932,8 +9976,10 @@ uses = [
   "error:cpu_flag_restricted",
   "error:not_cancellable",
   "feature:vm-ft",
+  "feature:memory-reclaim",
+  "feature:usb-redirect",
 ]
-plans = [29, 30, 80, 116, 177]
+plans = [29, 30, 80, 116, 177, 187, 188]
 docs = ["docs/guide/backup.md#vmware에서-가져오기", "docs/superpowers/specs/2026-11-04-vmware-import-design.md"]
 code = [
   "crates/orbivisor-api/src/vm_imports.rs",
@@ -11402,8 +11448,10 @@ uses = [
   "priv:vm.container",
   "kind:port-mirror",
   "kind:tls-certificate",
+  "feature:usb-redirect",
+  "priv:usb.use",
 ]
-plans = [62, 83, 101, 102, 151, 175, 178, 183]
+plans = [62, 83, 101, 102, 151, 175, 178, 183, 187]
 docs = [
   "docs/guide/folders.md#권한",
   "docs/guide/folders.md#위임과-상승-막기",
@@ -11430,6 +11478,7 @@ code = [
   "crates/orbivisor-api/src/two_factor.rs",
   "crates/orbivisor-types/src/auth.rs",
   "crates/orbivisor-api/src/authz/owners.rs",
+  "crates/orbivisor-api/src/usb.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/declarative/kinds/grant.rs",
@@ -11480,8 +11529,10 @@ uses = [
   "priv:vm.console",
   "priv:vm.migrate",
   "priv:vm.power",
+  "feature:usb-redirect",
+  "priv:usb.use",
 ]
-plans = [62, 77, 83, 102, 151]
+plans = [62, 77, 83, 102, 151, 187]
 docs = [
   "docs/guide/folders.md#권한",
   "docs/guide/folders.md#공간",
@@ -11504,6 +11555,8 @@ code = [
   "web/src/permissions/i18n/en.json",
   "web/src/permissions/i18n/ko.json",
   "web/src/permissions/strings.ts",
+  "web/src/auth/permissions.ts",
+  "web/src/usb/VmUsbSection.tsx",
 ]
 tests = [
   "web/src/inventory/Permissions.test.tsx",
@@ -11937,8 +11990,9 @@ uses = [
   "web:/vms/:name/edit",
   "feature:containers",
   "feature:lb-proxy",
+  "feature:memory-reclaim",
 ]
-plans = [104, 105, 106, 122, 123, 172, 175, 176, 178]
+plans = [104, 105, 106, 122, 123, 172, 175, 176, 178, 188]
 docs = [
   "docs/guide/security.md#보안-기준-점검",
   "docs/guide/security.md#점검-항목과-고치는-법",
@@ -12309,8 +12363,9 @@ uses = [
   "error:cluster_upgrading",
   "error:node_unavailable",
   "error:node_unreachable",
+  "feature:memory-reclaim",
 ]
-plans = [44, 60, 75, 80, 82, 111]
+plans = [44, 60, 75, 80, 82, 111, 188]
 docs = [
   "docs/guide/cluster.md#측정",
   "docs/guide/cluster.md#지표",
@@ -12480,8 +12535,9 @@ uses = [
   "web:/settings",
   "metric:orbivisor_port_mirror_dropped_packets_total",
   "metric:orbivisor_port_mirror_sent_bytes_total",
+  "feature:memory-reclaim",
 ]
-plans = [60, 62, 93, 94, 96, 111, 123, 183]
+plans = [60, 62, 93, 94, 96, 111, 123, 183, 188]
 docs = [
   "docs/guide/cluster.md#prometheus",
   "docs/superpowers/specs/2026-11-18-dashboard-metrics-notifications-design.md",
@@ -12610,8 +12666,11 @@ uses = [
   "feature:router-bgp",
   "feature:sdn-failover",
   "feature:wire-encryption",
+  "alert:usb_disconnected",
+  "feature:memory-reclaim",
+  "feature:usb-redirect",
 ]
-plans = [60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185]
+plans = [60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185, 187, 188]
 docs = [
   "docs/guide/cluster.md#경보-규칙",
   "docs/guide/cluster.md#여러-조건-규칙조건-트리",
@@ -12687,8 +12746,11 @@ uses = [
   "alert:sdn_lb_server_errors",
   "alert:wire_encryption_failed",
   "feature:evpn-zone",
+  "alert:usb_disconnected",
+  "feature:memory-reclaim",
+  "feature:usb-redirect",
 ]
-plans = [82, 120, 178, 181, 182, 183, 184, 185]
+plans = [82, 120, 178, 181, 182, 183, 184, 185, 187, 188]
 docs = [
   "docs/guide/cluster.md#여러-조건-규칙조건-트리",
   "docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md",
@@ -12806,8 +12868,11 @@ uses = [
   "feature:router-bgp",
   "feature:sdn-failover",
   "feature:wire-encryption",
+  "alert:usb_disconnected",
+  "feature:memory-reclaim",
+  "feature:usb-redirect",
 ]
-plans = [67, 75, 76, 79, 81, 82, 151, 170, 171, 172, 177, 178, 181, 182, 183, 184, 185]
+plans = [67, 75, 76, 79, 81, 82, 151, 170, 171, 172, 177, 178, 181, 182, 183, 184, 185, 187, 188]
 docs = [
   "docs/guide/cluster.md#기본-안전-규칙",
   "docs/superpowers/specs/2026-11-30-reliability-evidence-design.md",
@@ -12892,8 +12957,10 @@ uses = [
   "alert:sdn_lb_server_errors",
   "alert:wire_encryption_failed",
   "feature:evpn-zone",
+  "alert:usb_disconnected",
+  "feature:usb-redirect",
 ]
-plans = [60, 79, 111, 177, 178, 181, 182, 183, 184, 185]
+plans = [60, 79, 111, 177, 178, 181, 182, 183, 184, 185, 187]
 docs = [
   "docs/guide/cluster.md#평가와-상태",
   "docs/guide/cluster.md#보내기와-보낸-기록",
@@ -13971,8 +14038,10 @@ uses = [
   "feature:lb-tls",
   "feature:router-bgp",
   "kind:tls-certificate",
+  "feature:memory-reclaim",
+  "setting:memory_reclaim",
 ]
-plans = [73, 77, 102, 178, 184, 185]
+plans = [73, 77, 102, 178, 184, 185, 188]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
@@ -14034,8 +14103,11 @@ uses = [
   "feature:lb-tls",
   "feature:router-bgp",
   "kind:tls-certificate",
+  "error:forbidden",
+  "feature:memory-reclaim",
+  "setting:memory_reclaim",
 ]
-plans = [73, 82, 88, 177, 178, 181, 184, 185]
+plans = [73, 82, 88, 177, 178, 181, 184, 185, 188]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
@@ -16843,8 +16915,9 @@ uses = [
   "error:ft_state",
   "task:san-prepare",
   "task:san-volume-group-create",
+  "feature:usb-redirect",
 ]
-plans = [177, 181]
+plans = [177, 181, 187]
 docs = [
   "docs/guide/ft.md",
   "docs/superpowers/specs/2026-12-27-plan177-ft-design.md",
@@ -16965,8 +17038,10 @@ uses = [
   "error:simulation_busy",
   "error:flows_unavailable",
   "error:flow_source_missing",
+  "error:forbidden",
+  "feature:usb-redirect",
 ]
-plans = [180]
+plans = [180, 187]
 docs = [
   "docs/guide/flows.md#저장하기-전에-미리-보기",
   "docs/superpowers/specs/2026-12-28-plan180-change-rehearsal-design.md",
@@ -17123,6 +17198,7 @@ uses = [
   "error:lb_member_unreachable",
   "feature:lb-proxy",
   "feature:lb-tls",
+  "error:node_unreachable",
 ]
 plans = [60, 67, 156, 178]
 docs = [
@@ -17675,4 +17751,290 @@ tests = [
   "crates/orbivisord/src/overlay.rs",
   "crates/orbivisord/src/router_bgp.rs",
   "web/src/networks/NetworksPage.test.tsx",
+]
+[[capability]]
+id = "usb-redirection"
+domain = "compute"
+title = "USB 장치 연결"
+status = "verified"
+owns = [
+  "alert:usb_disconnected",
+  "cli:node usb",
+  "cli:vm usb",
+  "cli:vm usb add",
+  "cli:vm usb list",
+  "cli:vm usb remove",
+  "feature:usb-redirect",
+  "priv:usb.use",
+]
+uses = [
+  "api:DELETE /nodes/{key}",
+  "api:DELETE /vms/{key}/template",
+  "api:GET /audit",
+  "api:GET /nodes",
+  "api:GET /nodes/{key}",
+  "api:GET /vms",
+  "api:GET /vms/{key}",
+  "api:POST /access-roles",
+  "api:POST /alert-rules",
+  "api:POST /backups/{key}/restore",
+  "api:POST /rehearsals",
+  "api:POST /tokens",
+  "api:POST /vm-checks",
+  "api:POST /vms",
+  "api:POST /vms/{key}/clone",
+  "api:POST /vms/{key}/fleet-migrate",
+  "api:POST /vms/{key}/fleet-move",
+  "api:POST /vms/{key}/migrate",
+  "api:POST /vms/{key}/snapshots",
+  "api:POST /vms/{key}/snapshots/{name}/revert",
+  "api:PUT /access-roles/{key}",
+  "api:PUT /alert-rules/{key}",
+  "api:PUT /vms/{key}",
+  "api:PUT /vms/{key}/ft",
+  "cli:alert rule create",
+  "error:cluster_upgrading",
+  "error:confidential_conflicts",
+  "error:container_conflicts",
+  "error:forbidden",
+  "error:ft_conflict",
+  "error:hardened_requires",
+  "error:invalid_request",
+  "error:revision_mismatch",
+  "error:vm_busy",
+  "kind:node",
+  "kind:vm",
+  "priv:system.read",
+  "priv:vm.config",
+  "priv:vm.create",
+  "task:backup-live-restore",
+  "task:backup-restore",
+  "task:snapshot-create",
+  "task:snapshot-revert",
+  "task:vm-clone",
+  "task:vm-migrate",
+  "task:vm-untemplate",
+  "web:/nodes/:name",
+  "web:/vms/:name",
+  "error:usb_attached",
+  "error:usb_blocked",
+  "error:usb_in_use",
+  "error:usb_not_found",
+  "error:usb_state_not_savable",
+]
+plans = [187]
+docs = [
+  "docs/guide/vms.md#usb-장치",
+  "docs/guide/folders.md",
+  "docs/guide/cluster.md",
+  "docs/superpowers/specs/2026-12-29-plan187-usb-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisor-api/src/alerts/mod.rs",
+  "crates/orbivisor-api/src/alerts/trees.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/containers.rs",
+  "crates/orbivisor-api/src/cpu.rs",
+  "crates/orbivisor-api/src/error.rs",
+  "crates/orbivisor-api/src/fleet_move.rs",
+  "crates/orbivisor-api/src/ft_api.rs",
+  "crates/orbivisor-api/src/incoming.rs",
+  "crates/orbivisor-api/src/permissions.rs",
+  "crates/orbivisor-api/src/placement.rs",
+  "crates/orbivisor-api/src/rehearsals.rs",
+  "crates/orbivisor-api/src/snapshots.rs",
+  "crates/orbivisor-api/src/tasks/backup.rs",
+  "crates/orbivisor-api/src/tasks/backup_store.rs",
+  "crates/orbivisor-api/src/tasks/clone.rs",
+  "crates/orbivisor-api/src/tasks/migrate.rs",
+  "crates/orbivisor-api/src/tasks/snapshot.rs",
+  "crates/orbivisor-api/src/tasks/template.rs",
+  "crates/orbivisor-api/src/usb.rs",
+  "crates/orbivisor-api/src/usb_agent.rs",
+  "crates/orbivisor-api/src/users.rs",
+  "crates/orbivisor-api/src/vm_checks.rs",
+  "crates/orbivisor-api/src/vms.rs",
+  "crates/orbivisor-cluster/src/exclusive.rs",
+  "crates/orbivisor-driver/src/qemu.rs",
+  "crates/orbivisor-driver/src/qemu/usb.rs",
+  "crates/orbivisor-driver/src/usb.rs",
+  "crates/orbivisor-driver/src/usb_filter.rs",
+  "crates/orbivisor-driver/src/usb_relay.rs",
+  "crates/orbivisor-driver/src/usb_unit.rs",
+  "crates/orbivisor-peer/src/client.rs",
+  "crates/orbivisor-peer/src/migration.rs",
+  "crates/orbivisor-peer/src/server.rs",
+  "crates/orbivisor-peer/src/usb.rs",
+  "crates/orbivisor-reconciler/src/worker.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/authz.rs",
+  "crates/orbivisor-types/src/container.rs",
+  "crates/orbivisor-types/src/ft.rs",
+  "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisor-types/src/usb.rs",
+  "crates/orbivisor-types/src/vm.rs",
+  "crates/orbivisorctl/src/alerts.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisorctl/src/usb.rs",
+  "crates/orbivisord/src/bootstrap.rs",
+  "crates/orbivisord/src/hardware/mod.rs",
+  "crates/orbivisord/src/main.rs",
+  "crates/orbivisord/src/member.rs",
+  "crates/orbivisord/src/usb.rs",
+  "packaging/deb/control.in",
+  "packaging/rpm/orbivisor.spec",
+  "web/src/auth/usePermissions.ts",
+  "web/src/flows/feature.ts",
+  "web/src/nodes/NodeDetailPage.tsx",
+  "web/src/rules/tree.ts",
+  "web/src/usb/NodeUsbSection.tsx",
+  "web/src/usb/VmUsbSection.tsx",
+  "web/src/usb/usb.ts",
+  "web/src/vms/detail/HardwareTab.tsx",
+]
+tests = [
+  "crates/orbivisor-api/src/placement.rs",
+  "crates/orbivisor-api/tests/alerts.rs",
+  "crates/orbivisor-api/tests/rehearsals.rs",
+  "crates/orbivisor-api/tests/two_nodes.rs",
+  "crates/orbivisor-api/tests/usb.rs",
+  "crates/orbivisor-cluster/src/exclusive.rs",
+  "crates/orbivisor-driver/src/qemu/usb.rs",
+  "crates/orbivisor-driver/src/usb.rs",
+  "crates/orbivisor-driver/src/usb_filter.rs",
+  "crates/orbivisor-driver/src/usb_relay.rs",
+  "crates/orbivisor-driver/src/usb_unit.rs",
+  "crates/orbivisor-peer/tests/grpc.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/usb.rs",
+  "crates/orbivisorctl/src/alerts.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisorctl/src/usb.rs",
+  "web/src/usb/usb.test.tsx",
+]
+
+[[capability]]
+id = "memory-reclaim"
+domain = "placement"
+title = "보장 메모리와 노드 메모리 회수"
+status = "verified"
+owns = [
+  "feature:memory-reclaim",
+  "setting:memory_reclaim",
+]
+uses = [
+  "api:GET /settings",
+  "api:PATCH /settings",
+  "api:POST /vms",
+  "api:PUT /vms/{key}",
+  "api:GET /vms/{key}/metrics",
+  "api:GET /metrics",
+  "api:POST /alert-rules",
+  "priv:cluster.admin",
+  "priv:vm.config",
+  "priv:alert.manage",
+  "cli:settings set",
+  "cli:vm create",
+  "cli:vm set",
+  "kind:vm",
+  "kind:settings",
+  "setting:overcommit",
+  "feature:free-page-reporting",
+  "feature:alert-safety",
+  "feature:rule-builder",
+  "alert:node_metric",
+  "alert:vm_metric",
+  "task:snapshot-create",
+  "task:snapshot-revert",
+  "task:vm-migrate",
+  "task:vm-fleet-migrate",
+  "task:vm-hotplug",
+  "web:/settings",
+  "web:/vms",
+  "error:invalid_request",
+  "error:cluster_upgrading",
+  "error:manifest_invalid",
+  "error:memory_guarantee",
+  "error:forbidden",
+  "metric:orbivisor_vm_memory_balloon_bytes",
+  "metric:orbivisor_vm_memory_compressed_bytes",
+  "metric:orbivisor_vm_memory_refault_bytes_per_second",
+  "metric:orbivisor_vm_memory_swapped_bytes",
+]
+plans = [188]
+docs = [
+  "docs/guide/capacity.md#메모리-회수",
+  "docs/guide/vms.md",
+  "docs/guide/cluster.md",
+  "docs/superpowers/specs/2026-12-29-plan188-memory-reclaim-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisor-api/src/alerts/mod.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/cpu.rs",
+  "crates/orbivisor-api/src/declarative/diff.rs",
+  "crates/orbivisor-api/src/declarative/kinds/settings.rs",
+  "crates/orbivisor-api/src/declarative/plan.rs",
+  "crates/orbivisor-api/src/error.rs",
+  "crates/orbivisor-api/src/ft_api.rs",
+  "crates/orbivisor-api/src/overcommit_api.rs",
+  "crates/orbivisor-api/src/placement.rs",
+  "crates/orbivisor-api/src/prometheus.rs",
+  "crates/orbivisor-api/src/scheduler.rs",
+  "crates/orbivisor-api/src/settings.rs",
+  "crates/orbivisor-api/src/vms.rs",
+  "crates/orbivisor-driver/src/backup_serve.rs",
+  "crates/orbivisor-driver/src/file_restore.rs",
+  "crates/orbivisor-driver/src/qemu.rs",
+  "crates/orbivisor-driver/src/tpm.rs",
+  "crates/orbivisor-qemu/src/cmdline.rs",
+  "crates/orbivisor-reconciler/src/resolve.rs",
+  "crates/orbivisor-reconciler/src/worker.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/authz.rs",
+  "crates/orbivisor-types/src/ft.rs",
+  "crates/orbivisor-types/src/hotplug.rs",
+  "crates/orbivisor-types/src/metrics.rs",
+  "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisor-types/src/overcommit.rs",
+  "crates/orbivisor-types/src/reclaim.rs",
+  "crates/orbivisor-types/src/settings.rs",
+  "crates/orbivisor-types/src/vm.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisord/src/guest.rs",
+  "crates/orbivisord/src/member.rs",
+  "crates/orbivisord/src/metrics/host.rs",
+  "crates/orbivisord/src/metrics/sampler.rs",
+  "crates/orbivisord/src/reclaim.rs",
+  "packaging/deb/orbivisord.service",
+  "web/src/charts/Pressure.tsx",
+  "web/src/settings/MemoryReclaimSection.tsx",
+  "web/src/storage/san.ts",
+  "web/src/vms/detail/HardwareTab.tsx",
+  "web/src/vms/form.ts",
+  "web/src/vms/form/GeneralSection.tsx",
+  "web/src/vms/form/changes.ts",
+  "web/src/vms/form/useVmEdit.tsx",
+  "web/src/vms/guarantee.ts",
+]
+tests = [
+  "crates/orbivisor-api/src/scheduler.rs",
+  "crates/orbivisor-api/tests/alerts.rs",
+  "crates/orbivisor-driver/src/qemu.rs",
+  "crates/orbivisor-driver/src/tpm.rs",
+  "crates/orbivisor-qemu/src/cmdline.rs",
+  "crates/orbivisor-reconciler/tests/hotplug.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/reclaim.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisord/src/metrics/host.rs",
+  "crates/orbivisord/src/metrics/sampler.rs",
+  "crates/orbivisord/src/reclaim.rs",
+  "web/src/charts/Pressure.test.tsx",
+  "web/src/settings/MemoryReclaimSection.test.tsx",
+  "web/src/vms/form.test.ts",
+  "web/src/vms/guarantee.test.ts",
 ]

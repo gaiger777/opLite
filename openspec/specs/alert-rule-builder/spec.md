@@ -1,6 +1,6 @@
 # alert-rule-builder
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 observe · 계보 계획 82, 120, 178, 181, 182, 183, 184, 185 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 observe · 계보 계획 82, 120, 178, 181, 182, 183, 184, 185 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
 
 ## Purpose
 
@@ -262,6 +262,15 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 - **WHEN** `sdn_lb_certificate_expiring`에 `days=14`, `sdn_lb_server_errors`에 `percent=5`를 주고 각각 지속 시간 0으로 출력한다
 - **THEN** 두 식을 다시 읽으면 원래 조건과 수가 나온다. 두 조건 모두 `TREE_KINDS`와 `LEAF_KINDS`에 있고 간단 폼의 `CONDITION_KINDS`에는 없다
 
+### Requirement: VM 되읽기 속도를 식으로 바꾼다
+
+웹 규칙 식은 `mem_refault`를 VM 지표로 받아야 한다(SHALL).
+
+#### Scenario: 되읽기 식을 다시 연다
+
+- **WHEN** 되읽기 조건을 식으로 출력해 다시 분석한다
+- **THEN** 해당 VM 지표와 비교값을 보존한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -275,8 +284,11 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 | 웹 작성기는 지금 평가를 서버의 한도에 맞춰 묻는다 | `web/src/alerts/create/RulePreview.tsx`, `web/src/composer/useServerCheck.ts`, `web/src/rules/RuleTree.tsx` | `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/rules/RuleBuilder.test.tsx` | 시험 |
 | 웹 작성기는 알림 대상이 없으면 그 자리에서 webhook 대상을 만들게 한다 | `web/src/alerts/create/rule.tsx`, `web/src/alerts/create/target.tsx` | `web/src/alerts/create/RuleComposer.test.tsx` | 시험 |
 | 부하 분산 인증서와 오류 응답의 문턱을 식으로 주고받는다 | `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::LEAF_KINDS` `web/src/rules/expr.ts::printRule` `web/src/rules/expr.ts::parseRule` `web/src/rules/RuleTree.tsx` `web/src/alerts/rules.ts::CONDITION_KINDS` | — | 코드 |
+| VM 되읽기 속도를 식으로 바꾼다 | `web/src/rules/expr.ts::printRule` `web/src/rules/expr.ts::parseRule` | — | 코드 |
 
 ## 확인 메모
+
+- **이번 검토** — `Q-1506`의 웹 식 왕복 실패가 `usb_disconnected`에서도 재현됐다. `subjectOf`에서 VM 대상으로 처리해도 `parseRule`에서는 알 수 없는 조건으로 처리한다. [추가 시험](../../reviews/0ae8cf42/reproduction.md)
 
 - **계보**: `docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md` 5~6절(계획 82)이 식 언어, 미리 보기, 웹 빌더를 더했다. 계획 120이
   작성기의 미리 보기 칸을 더했다. 2026-12-26에 `alert-rules`에서 나눴다.

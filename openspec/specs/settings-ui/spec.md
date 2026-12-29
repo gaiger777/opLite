@@ -1,6 +1,6 @@
 # settings-ui
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 80, 85, 86, 92, 110, 118, 143 · 안내서 `docs/guide/web-ui.md#설정-화면`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 cluster · 계보 계획 80, 85, 86, 92, 110, 118, 143 · 안내서 `docs/guide/web-ui.md#설정-화면`
 
 ## Purpose
 
@@ -343,6 +343,15 @@ HA 여유 수준의 전과 후를 보여야 한다(SHALL).
 - **WHEN** 관리자가 도우미를 본다
 - **THEN** SDN 줄이 없고 `GET /sdn`도 부르지 않는다
 
+### Requirement: 자원 설정의 메모리 회수 카드
+
+설정과 노드 목록을 읽고 하나 이상의 노드가 있으며 모든 노드가 기능을 지원할 때 회수 카드를 보여야 한다(SHALL).
+
+#### Scenario: 꺼져 있는 회수를 켠다
+
+- **WHEN** 지원하는 노드만 있고 쓰기 권한이 있는 사용자가 회수를 켜서 저장한다
+- **THEN** `memory_reclaim.enabled`를 참으로 보낸다. 쓰기 권한이 없거나 저장 중이면 전환할 수 없다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -362,6 +371,7 @@ HA 여유 수준의 전과 후를 보여야 한다(SHALL).
 | 처음 설정 도우미는 목록으로 끝난 단계를 판정한다 | `web/src/settings/SetupGuide.tsx::useSetupSteps` `web/src/settings/SettingsPage.tsx::useGuide` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
 | 도우미가 연 만들기 창은 만들면 도우미로 돌아간다 | `web/src/components/setupMode.tsx::SetupModeProvider` `web/src/components/FormDialog.tsx::SetupBanner` | `web/src/components/setupMode.test.tsx` | 시험 |
 | 처음 설정 도우미는 SDN의 켜짐 상태를 단계와 따로 보인다 | `web/src/settings/SetupSdnLine.tsx::SdnLine` | `web/src/sdn/SdnAuto.test.tsx` | 시험 |
+| 자원 설정의 메모리 회수 카드 | `web/src/settings/MemoryReclaimSection.tsx::MemoryReclaimSection` | `web/src/settings/MemoryReclaimSection.test.tsx` | 시험 |
 
 ## 확인 메모
 

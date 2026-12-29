@@ -1,6 +1,6 @@
 # network-topology
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 67, 132 · 안내서 `docs/guide/network.md#토폴로지`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 network · 계보 계획 67, 132 · 안내서 `docs/guide/network.md#토폴로지`
 
 ## Purpose
 
@@ -315,7 +315,7 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 
 - **GIVEN** `live=false` 응답의 `r1` 게이트웨이는 `unknown`, `live=true` 응답은 `active`에 `node-a`다
 - **WHEN** 두 응답을 모두 받았다
-- **THEN** 라우터 카드에 활성 게이트웨이 `node-a`가 보인다
+- **THEN** `r1`을 선택하면 그림 아래 패널에 활성 게이트웨이 `node-a`가 보인다. 그림의 라우터 카드에는 연결된 네트워크 수가 보인다
 
 #### Scenario: 그사이 멤버가 바뀌었다
 
@@ -390,10 +390,10 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 - **THEN** 외부 묶음을 순회하면서 처음 만난 쪽에 네트워크를 한 번만 놓는다. 같은 외부 안에서 라우터는 이름순이다
 - **AND** 공급자 네트워크에 VM이나 부하 분산기가 직접 붙으면 그 네트워크도 내부 열에 따로 나온다
 
-#### Scenario: 외부가 없거나 보이지 않는다
+#### Scenario: 라우터 응답에 외부 정보가 일부만 있다
 
-- **WHEN** 라우터의 외부 id가 네트워크 표에 없거나 외부 자체가 없다
-- **THEN** 가려진 외부와 외부 연결 없음을 구분한다. 라우터에 붙지 않은 나머지는 격리된 망과 브리지·VLAN으로 나눈다
+- **WHEN** 한 라우터는 `external.network`가 네트워크 목록에 없고 다른 라우터는 `external`이 없다
+- **THEN** 앞 라우터는 가려진 외부(`hidden`), 뒤 라우터는 외부 연결 없음(`none`)에 놓는다. 라우터에 붙지 않은 일반 네트워크는 격리된 망과 브리지·VLAN으로 나눈다
 
 ### Requirement: 대상을 부하 분산기 조합에 따라 묶고 나머지는 직접 연결로 보인다
 
@@ -427,13 +427,37 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 
 ### Requirement: 선택은 주소에 남으며 연결된 항목을 강조한다
 
-웹은 `focus`의 종류가 `external`·`router`·`network`·`lb`·`vm` 중 하나이고 콜론 뒤에 영문자·숫자·붙임표가 1~64자일 때 선택으로 읽어야 한다(SHALL).
+웹은 `focus`의 종류가 `outside`·`external`·`router`·`network`·`lb`·`vm` 중 하나이고 콜론 뒤에 영문자·숫자·붙임표가 1~64자이면 현재 보기에서 해당 항목을 찾아 연결된 경로를 강조하고 나머지는 그대로 보여야 한다(SHALL).
 
 #### Scenario: 부하 분산기를 선택하고 해제한다
 
 - **WHEN** 부하 분산기를 누른다
-- **THEN** `focus=lb:<id>`를 기록하고 네트워크와 라우터·외부, 멤버 VM을 강조하며 관련 없는 항목은 흐리게 한다
+- **THEN** `focus=lb:<id>`를 기록하고 네트워크와 라우터·외부, 멤버 VM을 강조한다. 대상이 아닌 VM은 흐려지지 않는다
 - **AND** 같은 항목을 다시 누르거나 닫으면 다른 주소 인자는 유지하고 `focus`를 지운다
+
+#### Scenario: 외부 묶음을 고른다
+
+- **GIVEN** 호스트 브리지에 이어진 단순 네트워크 `lan`과 그 위의 VM `web`이 있다
+- **WHEN** 통신 경로에서 물리 네트워크(호스트 브리지)를 누른다
+- **THEN** `focus=outside:bridge`가 되고 묶음의 네트워크와 거기에 붙은 VM·부하 분산기를 강조한다
+- **AND** 외부 연결 없음(`outside:none`)이나 가려진 외부(`outside:hidden`)를 고르면 그 묶음의 라우터와 화면 자료에 남은 모든 인터페이스의 네트워크도 포함한다
+
+#### Scenario: 공급자 네트워크와 격리된 망을 구별한다
+
+- **WHEN** 공급자 네트워크의 외부 카드를 누른다
+- **THEN** `focus=external:<id>`로 그 네트워크와 거기에 연결된 라우터·내부망, 해당 망에 붙은 VM·부하 분산기를 강조한다
+- **AND** `outside:provider`는 선택 대상으로 인정하지 않는다. 격리된 망에는 외부 단추를 그리지 않는다
+
+#### Scenario: 네트워크 상자의 빈 곳을 누른다
+
+- **WHEN** 한 줄로 줄인 네트워크나 펼친 네트워크의 빈 곳을 누른다
+- **THEN** `focus=network:<id>`로 그 네트워크를 고른다. 펼치기·접기와 VM·부하 분산기 카드는 각각 따로 누를 수 있다
+
+#### Scenario: 강조된 경로에 연결선을 그린다
+
+- **WHEN** 출발 상자의 오른쪽과 도착 상자의 왼쪽 사이에 가로로 16픽셀 이상 여유가 있다
+- **THEN** 양쪽이 모두 강조된 선은 굵기 3.5로 일반 선(1.75) 위에 그린다. 부하 분산기에서 대상 묶음으로 가는 선은 출발 부하 분산기의 강조를 따른다
+- **AND** 외부 연결 없음에서 라우터로 가는 선은 화살표 없는 점선이다. 두 상자가 세로로 쌓여 가로 여유가 부족하면 선을 생략한다
 
 #### Scenario: 주소가 가리키는 항목이 보이지 않는다
 
@@ -442,7 +466,13 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 
 ### Requirement: 선택 패널에서 경로 단계와 상세 화면을 연다
 
-웹은 선택의 상태와 이어진 항목을 외부부터 단계별로 보여 주고 고른 항목의 상세 화면을 열 수 있게 해야 한다(SHALL).
+웹은 통신 경로 그림이나 노드 배치 표 아래에 선택 패널을 두고 연결된 항목을 단계별로 보여 주며, 개별 자원에는 상세 화면을 여는 단추를 제공해야 한다(SHALL).
+
+#### Scenario: 외부 묶음에서 연결된 자원으로 간다
+
+- **WHEN** 물리 네트워크(호스트 브리지)를 고른다
+- **THEN** 패널 제목은 그 묶음의 이름이고 상세 화면 열기 단추는 없다. 단계에는 공급자 네트워크·라우터·내부망·부하 분산기·VM 중 해당하는 것만 차례로 보인다
+- **AND** 경로에서 VM을 고르면 VM의 전원 상태와 상세 화면 열기 단추가 보인다
 
 #### Scenario: 경로에서 다른 항목을 고른다
 
@@ -475,6 +505,13 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 - **THEN** 이름 있는 노드 열에 더해 별도 열을 둔다. 한 칸에는 VM 이름 네 개까지 직접 보인다
 - **AND** 같은 네트워크에 NIC가 둘인 VM은 그 칸에 한 번만 넣는다
 
+#### Scenario: 경로를 고른 채 장애 영향을 살핀다
+
+- **GIVEN** 노드 배치 표에 선택한 경로의 네트워크 행과 관련 VM 카드가 강조되어 있다
+- **WHEN** 열 머리의 노드 이름을 누른다
+- **THEN** 행 강조를 끄고 해당 노드의 VM 카드만 배경으로 강조한다. `focus`와 선택 패널은 유지된다
+- **AND** 같은 노드를 다시 누르면 원래 경로를 다시 강조한다
+
 ### Requirement: 노드를 고르면 그 노드가 멈출 때의 영향을 계산한다
 
 노드 배치는 고른 노드의 VM과 게이트웨이, 그 VM을 잃으면 남은 대상 수가 줄어드는 부하 분산기를 현재 화면 자료에서 계산해야 한다(SHALL).
@@ -502,25 +539,33 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 | 유동 IP는 공급자 네트워크와 볼 수 있는 VM을 함께 적는다 | `crates/orbivisor-api/src/topology.rs::network_topology` `crates/orbivisor-api/src/routing.rs::fip_state_names` | — | 코드 |
 | 옮기는 중인 네트워크에는 진행 수를 붙인다 | `crates/orbivisor-api/src/topology.rs::TopoMigration` `crates/orbivisor-types/src/network_migration.rs::is_done` | — | 코드 |
 | CLI는 라우터 아래에 네트워크와 VM을 나무로 적는다 | `crates/orbivisorctl/src/routing.rs::topology_lines` `crates/orbivisorctl/src/routing.rs::topology` `crates/orbivisorctl/src/access.rs::resolve_folder` | `crates/orbivisorctl/src/routing.rs::topology_groups_networks_under_routers` | 시험 |
-| 웹은 그림과 살아 있는 상태를 따로 읽는다 | `web/src/topology/topology.ts::useTopology` `web/src/topology/topology.ts::TOPOLOGY_LIVE_MS` `web/src/topology/topology.ts::withLive` `web/src/api/live.ts::REFRESH_ON` `web/src/api/LiveProvider.tsx::LiveProvider` `web/src/components/ListPending.tsx::ListPending` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 웹은 그림과 살아 있는 상태를 따로 읽는다 | `web/src/topology/topology.ts::useTopology` `web/src/topology/topology.ts::TOPOLOGY_LIVE_MS` `web/src/topology/topology.ts::withLive` `web/src/api/live.ts::REFRESH_ON` `web/src/api/LiveProvider.tsx::LiveProvider` `web/src/components/ListPending.tsx::ListPending` `web/src/topology/PathView.tsx::PathView` `web/src/topology/SelectionPanel.tsx::SelectionPanel` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 웹은 빠진 것과 빈 구성도를 알린다 | `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/topology.ts::withoutNicless` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 웹은 통신 경로와 노드 배치 중 고른 보기를 기억한다 | `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/model.ts::filterGraph` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 네트워크와 VM을 찾으면 바깥까지의 경로를 남긴다 | `web/src/topology/model.ts::filterGraph` `web/src/topology/model.ts::powerGroup` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 통신 경로는 외부와 라우터를 거쳐 네트워크로 이어진다 | `web/src/topology/model.ts::pathBands` `web/src/topology/PathView.tsx::PathView` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 대상을 부하 분산기 조합에 따라 묶고 나머지는 직접 연결로 보인다 | `web/src/topology/model.ts::membersOf` `web/src/topology/model.ts::isDown` `web/src/topology/model.ts::insideOf` `web/src/topology/model.ts::vmsByNetwork` `web/src/topology/parts.tsx::healthText` `web/src/topology/parts.tsx::vipText` `web/src/topology/PathView.tsx::PathView` | `web/src/topology/model.test.ts` | 시험 |
 | 규모가 크면 네트워크마다 한 줄로 줄인다 | `web/src/topology/model.ts::isMany` `web/src/topology/PathView.tsx::PathView` `web/src/topology/PathView.tsx::NetworkLine` `web/src/topology/PathView.tsx::VmList` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
-| 선택은 주소에 남으며 연결된 항목을 강조한다 | `web/src/topology/model.ts::parseSelection` `web/src/topology/model.ts::relatedTo` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 선택은 주소에 남으며 연결된 항목을 강조한다 | `web/src/topology/model.ts::parseSelection` `web/src/topology/model.ts::relatedTo` `web/src/topology/model.ts::pathBands` `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/PathView.tsx::PathView` `web/src/topology/PathView.tsx::OutsideBox` `web/src/topology/PathView.tsx::NetworkBlock` `web/src/topology/PathView.tsx::NetworkLine` `web/src/topology/PathView.tsx::Wires` `web/src/topology/parts.tsx::Card` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 선택 패널에서 경로 단계와 상세 화면을 연다 | `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/SelectionPanel.tsx::SelectionPanel` `web/src/topology/model.ts::relatedTo` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 문제 요약은 전체 응답에서 세 항목까지 이름을 보인다 | `web/src/topology/model.ts::problemsOf` `web/src/topology/model.ts::isDown` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/model.test.ts` | 시험 |
-| 노드 배치는 네트워크별로 VM을 나눠 보인다 | `web/src/topology/NodeView.tsx::NodeView` `web/src/topology/model.ts::vmsByNetwork` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 노드 배치는 네트워크별로 VM을 나눠 보인다 | `web/src/topology/NodeView.tsx::NodeView` `web/src/topology/model.ts::vmsByNetwork` `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/parts.tsx::VmCard` `web/src/topology/parts.tsx::Card` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 노드를 고르면 그 노드가 멈출 때의 영향을 계산한다 | `web/src/topology/model.ts::impactOf` `web/src/topology/model.ts::membersOf` `web/src/topology/NodeView.tsx::NodeView` `web/src/topology/NodeView.tsx::ImpactPanel` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
 
 ## 확인 메모
 
 - **계보** — 계획 67의 조회와 CLI를 유지한다. `637688b3`에서 계획 132의 세로 그림·목록과 접기 방식을 통신 경로·노드 배치로 교체했다.
+  `470d77ca`에서 외부 묶음도 고를 수 있게 하고 관련 항목만 강조하며 패널을 그림 아래에 놓았다.
 - **문서 대조** — `D-968`~`D-974`·`D-976`·`D-977`. 안내서의 예전 크기 경고와 새 보기의 접기 경계를 구분한다(`D-1430`).
+  `docs/guide/web-ui.md`에는 옆 칸과 관련 항목만 남는다는 설명이 남아 있다(`D-1448`). `docs/guide/network.md`의 선택 종류와 상세 열기 설명에는 `outside` 예외가 빠졌다(`D-1449`).
 - **시험이 없는 시나리오** — `ports`의 정렬·중복 제거, 이름 없는 멤버의 키, 칸·단계별 최대 표시 수, 필터 밖 선택과 상세 이동의 모든 조합은 코드로 대조했다.
-  여러 라우터가 같은 내부망을 가리키는 입력은 모의 자료다. `web/src/topology/model.test.ts`와 `web/src/topology/TopologyPage.test.tsx`를 기준으로 삼았다.
+  `web/src/topology/TopologyPage.test.tsx`는 브리지 선택·VM 강조·상세 단추 생략과 부하 분산기 선택 시 비대상 VM의 표시를 단언한다.
+  외부 종류별 주소, 상자의 빈 곳 클릭 범위, 선 굵기·생략, 패널 배치, 노드 선택 시 강조 우선순위는 코드로 확인했다.
+  `web/src/topology/model.test.ts`의 `hidden`은 외부 id를 남기고 공급자 네트워크만 뺀 모의 자료다.
 - **다루지 않는 것** — 물리 포트·네트워크 레일은 `infra-map-layers`, 네트워크 변경은 `networks`와 `sdn-routers`, 실제 접속 통계는 `lb-metrics`가 맡는다.
 - **기존 의문** — `Q-1342`~`Q-1345`·`Q-1350`·`Q-1351`·`Q-1355`의 API·CLI 범위는 유지한다. `Q-1346`~`Q-1349`·`Q-1352`~`Q-1354`·`Q-1356`은 대장에서 새 화면과 구분했다.
-- **추가 확인** — `Q-1988` 필터 밖의 VM이 노드 영향 계산에서 빠지는 경우, `Q-1989` 이전 서버 응답에 `ports`가 없을 때의 처리는 모의 입력으로 대조했다.
+- **남은 의문** — `Q-1354`에서 API는 읽지 못하는 공급자의 `external`을 통째로 뺀다. 화면은 이를 `none`으로 묶지만 라우터를 선택하면 게이트웨이 상태가 활성일 수도 있다.
+- **웹 모의 재현** — `Q-2001` 격리망 `t3`가 있는 `sampleGraph`로 `/networks/topology?focus=outside:isolated`를 직접 열면 패널 제목에 `topology.path.isolated`가 그대로 나온다.
+  `relatedTo`는 이 선택을 받아들이지만 `SelectionPanel`이 찾는 번역은 한국어와 영어에 모두 없다.
+  `Q-1988` 노드 강조가 달라져도 `impactOf`는 필터 뒤의 VM과 남아 있는 부하 분산기의 전체 멤버를 사용한다. 같은 노드의 정상 대상 두 대가 전체에서는 2→0, 한 VM의 IP로 검색하면 2→1로 계산됐다.
+  `Q-1989` 이전 응답처럼 `ports`를 빼면 `vipText`에서 `TypeError`가 난다. 펼친 네트워크와 관련 부하 분산기를 담은 선택 패널이 이 함수를 부르며, 접힌 줄과 노드 배치 표 자체는 부르지 않는다.

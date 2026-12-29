@@ -1,0 +1,225 @@
+변경 파일	커밋	변경 스펙의 경로 참조	그 밖의 스펙 경로 참조 수	변경 성격
+Cargo.toml	dcf326cf	—	0	구현·빌드
+crates/orbivisor-api/src/alerts/engine.rs	a3585fa4 7488b4e3	alert-defaults, alert-rules, alerts, cluster-membership, home-attention, key-providers, lb-proxy-metrics, memory-reclaim, overcommit, prometheus, san-connect, usb-redirection, vm-ft	43	구현·빌드
+crates/orbivisor-api/src/alerts/mod.rs	a3585fa4 7488b4e3	alert-defaults, alert-rules, alerts, declarative-compare, memory-reclaim, san-connect, usb-redirection, version-compat, vm-ft	24	구현·빌드
+crates/orbivisor-api/src/alerts/trees.rs	7488b4e3	alert-rule-builder, alert-rules, alerts, usb-redirection	5	구현·빌드
+crates/orbivisor-api/src/backup_jobs.rs	424bebcf 17a564b9	backup-copies, cluster-settings	9	구현·빌드
+crates/orbivisor-api/src/balance.rs	424bebcf 17a564b9	fleet-move, overcommit, placement-rules, placement-scoring	5	구현·빌드
+crates/orbivisor-api/src/cluster.rs	d714ea7d	alert-defaults, alert-rules, backup-copies, change-rehearsal, cluster-membership, cluster-settings, declarative-apply, fleet-move, key-providers, memory-reclaim, overcommit, permissions, placement-rules, san-connect, usb-redirection, version-compat, vm-ft	81	구현·빌드
+crates/orbivisor-api/src/cpu_baseline.rs	424bebcf 17a564b9	—	2	구현·빌드
+crates/orbivisor-api/src/declarative/kinds/settings.rs	a3585fa4 424bebcf	declarative-apply, declarative-compare, memory-reclaim, overcommit	5	구현·빌드
+crates/orbivisor-api/src/error.rs	7d57f034	alert-defaults, alert-rules, change-rehearsal, key-providers, lb-metrics, memory-reclaim, placement-rules, san-connect, usb-redirection	21	구현·빌드
+crates/orbivisor-api/src/fleet_incoming.rs	7d57f034	fleet-move	8	구현·빌드
+crates/orbivisor-api/src/fleet_move.rs	7d57f034	fleet-move, usb-redirection	3	구현·빌드
+crates/orbivisor-api/src/ha.rs	424bebcf 17a564b9	fleet-move, local-replication, overcommit, placement-rules	19	구현·빌드
+crates/orbivisor-api/src/ha_health.rs	424bebcf 17a564b9	overcommit, placement-rules	9	구현·빌드
+crates/orbivisor-api/src/incoming.rs	7d57f034	live-migration, usb-redirection	8	구현·빌드
+crates/orbivisor-api/src/janitor.rs	424bebcf 17a564b9	alerts, backup-copies, cluster-membership, fleet-move, permissions, vm-snapshots	26	구현·빌드
+crates/orbivisor-api/src/lib.rs	7d57f034	lb-metrics	6	구현·빌드
+crates/orbivisor-api/src/load_balancers/metrics.rs	08b83717	lb-metrics, lb-proxy-metrics, version-compat	0	구현·빌드
+crates/orbivisor-api/src/migration_disks.rs	424bebcf 17a564b9	fleet-move	3	구현·빌드
+crates/orbivisor-api/src/overcommit_api.rs	424bebcf	cluster-settings, home-usage, memory-reclaim, overcommit	1	구현·빌드
+crates/orbivisor-api/src/overcommit_equivalence.rs	424bebcf c22ac6f4 17a564b9	overcommit	0	구현·빌드
+crates/orbivisor-api/src/permissions.rs	7d57f034	fleet-move, permissions, usb-redirection, vm-config	13	구현·빌드
+crates/orbivisor-api/src/placement.rs	424bebcf d714ea7d 17a564b9	home-usage, live-migration, memory-reclaim, overcommit, placement-rules, placement-scoring, usb-redirection, vm-ft	14	구현·빌드
+crates/orbivisor-api/src/prometheus.rs	a3585fa4	memory-reclaim, prometheus	9	구현·빌드
+crates/orbivisor-api/src/rehearsals.rs	d714ea7d	change-rehearsal, usb-redirection	0	구현·빌드
+crates/orbivisor-api/src/san.rs	08b83717	san-connect	0	구현·빌드
+crates/orbivisor-api/src/schedule.rs	424bebcf 17a564b9	vm-snapshots	1	구현·빌드
+crates/orbivisor-api/src/scheduler.rs	a3585fa4 424bebcf 17a564b9 cba51ea1	home-usage, live-migration, local-replication, memory-reclaim, overcommit, placement-rules, placement-scoring, qemu-isolation, version-compat, vm-config, vm-ft	34	구현·빌드
+crates/orbivisor-api/src/score.rs	424bebcf 17a564b9	placement-scoring	5	구현·빌드
+crates/orbivisor-api/src/settings.rs	424bebcf	alert-defaults, cluster-settings, memory-reclaim, overcommit, prometheus, version-compat	24	구현·빌드
+crates/orbivisor-api/src/snapshots.rs	08b83717 7d57f034	fleet-move, live-migration, local-replication, templates-clones, usb-redirection, vm-config, vm-snapshots	30	구현·빌드
+crates/orbivisor-api/src/tasks.rs	7d57f034	declarative-apply, fleet-move, local-replication, overcommit, san-connect, templates-clones, vm-ft, vm-import, vm-snapshots	48	구현·빌드
+crates/orbivisor-api/src/tasks/clone.rs	7d57f034	overcommit, templates-clones, usb-redirection, vm-import	13	구현·빌드
+crates/orbivisor-api/src/tasks/fleet_migrate.rs	7d57f034	fleet-move	0	구현·빌드
+crates/orbivisor-api/src/tasks/migrate.rs	5bc87d24 7d57f034	fleet-move, live-migration, local-replication, prometheus, usb-redirection	10	구현·빌드
+crates/orbivisor-api/src/tasks/replicate.rs	7d57f034	backup-copies	3	구현·빌드
+crates/orbivisor-api/src/tasks/snapshot.rs	2c1c89f8 7d57f034	overcommit, templates-clones, usb-redirection, vm-snapshots	10	구현·빌드
+crates/orbivisor-api/src/tasks/template.rs	5bc87d24	templates-clones, usb-redirection	3	구현·빌드
+crates/orbivisor-api/src/usb.rs	d714ea7d 7d57f034	cluster-membership, fleet-move, permissions, usb-redirection, version-compat, vm-config	0	구현·빌드
+crates/orbivisor-api/src/usb_agent.rs	5bc87d24 7d57f034	live-migration, usb-redirection	0	구현·빌드
+crates/orbivisor-api/src/vm_imports.rs	424bebcf 17a564b9	vm-import	1	구현·빌드
+crates/orbivisor-api/src/vms.rs	424bebcf 5bc87d24 7d57f034	declarative-compare, live-migration, local-replication, memory-reclaim, metrics, overcommit, placement-rules, placement-scoring, templates-clones, usb-redirection, vm-config, vm-ft, vm-snapshots	66	구현·빌드
+crates/orbivisor-api/tests/alerts.rs	a3585fa4 c22ac6f4 7488b4e3	alert-defaults, alert-rule-builder, alert-rules, alerts, cluster-membership, key-providers, memory-reclaim, overcommit, san-connect, usb-redirection, vm-ft	38	시험
+crates/orbivisor-api/tests/common/mod.rs	7d57f034 cba51ea1	—	0	시험
+crates/orbivisor-api/tests/common/usb.rs	5bc87d24 7d57f034	—	0	시험
+crates/orbivisor-api/tests/containers.rs	2c1c89f8	backup-copies, live-migration, permissions, templates-clones, vm-config, vm-snapshots	9	시험
+crates/orbivisor-api/tests/cpu_models.rs	424bebcf 17a564b9 cba51ea1	cluster-settings, live-migration	4	시험
+crates/orbivisor-api/tests/drain.rs	cba51ea1	version-compat	3	시험
+crates/orbivisor-api/tests/gpu_api.rs	08b83717	vm-snapshots	6	시험
+crates/orbivisor-api/tests/ha.rs	cba51ea1	local-replication, overcommit, placement-rules	9	시험
+crates/orbivisor-api/tests/incoming.rs	2c1c89f8 7d57f034	fleet-move, live-migration	6	시험
+crates/orbivisor-api/tests/lb_autoscale.rs	08b83717	lb-metrics	2	시험
+crates/orbivisor-api/tests/metrics.rs	a3585fa4	metrics	1	시험
+crates/orbivisor-api/tests/migrate.rs	cba51ea1	live-migration, vm-config	7	시험
+crates/orbivisor-api/tests/placement.rs	cba51ea1	—	1	시험
+crates/orbivisor-api/tests/prometheus.rs	a3585fa4	cluster-settings, prometheus	0	시험
+crates/orbivisor-api/tests/rehearsals.rs	d714ea7d	change-rehearsal, usb-redirection	2	시험
+crates/orbivisor-api/tests/snapshot_tasks.rs	2c1c89f8	templates-clones, vm-snapshots	7	시험
+crates/orbivisor-api/tests/two_nodes.rs	a3585fa4 5bc87d24 7d57f034 cba51ea1	cluster-membership, live-migration, metrics, placement-scoring, usb-redirection, vm-snapshots	25	시험
+crates/orbivisor-api/tests/usb.rs	5bc87d24 7d57f034	usb-redirection	0	시험
+crates/orbivisor-cluster/src/exclusive.rs	7d57f034	usb-redirection, vm-config, vm-snapshots	17	구현·빌드
+crates/orbivisor-driver/src/backup_serve.rs	a3585fa4	memory-reclaim, qemu-isolation	2	구현·빌드
+crates/orbivisor-driver/src/error.rs	32081f91	—	2	구현·빌드
+crates/orbivisor-driver/src/file_restore.rs	99bebc02	memory-reclaim, qemu-isolation	2	구현·빌드
+crates/orbivisor-driver/src/hypervisor.rs	2c1c89f8 5bc87d24 17a564b9	vm-snapshots	1	구현·빌드
+crates/orbivisor-driver/src/lib.rs	5bc87d24 7d57f034 cba51ea1	lb-metrics	0	구현·빌드
+crates/orbivisor-driver/src/migration.rs	7d57f034	cluster-membership, live-migration	0	구현·빌드
+crates/orbivisor-driver/src/mock.rs	2c1c89f8 5bc87d24 7d57f034 17a564b9	—	0	구현·빌드
+crates/orbivisor-driver/src/qemu.rs	a3585fa4 2c1c89f8 dcf326cf 99bebc02 5bc87d24 7d57f034 17a564b9	live-migration, local-replication, memory-reclaim, qemu-isolation, usb-redirection, vm-snapshots	30	구현·빌드
+crates/orbivisor-driver/src/qemu/usb.rs	32081f91 5bc87d24 17a564b9	usb-redirection	0	구현·빌드
+crates/orbivisor-driver/src/split.rs	2c1c89f8 5bc87d24 17a564b9	—	1	구현·빌드
+crates/orbivisor-driver/src/tpm.rs	99bebc02	memory-reclaim, qemu-isolation	4	구현·빌드
+crates/orbivisor-driver/src/usb.rs	204fbb7e cba51ea1	usb-redirection	0	구현·빌드
+crates/orbivisor-driver/src/usb_filter.rs	5bc87d24	usb-redirection	0	구현·빌드
+crates/orbivisor-driver/src/usb_relay.rs	5bc87d24 cba51ea1	usb-redirection	0	구현·빌드
+crates/orbivisor-driver/src/usb_unit.rs	204fbb7e 5bc87d24 7d57f034 cba51ea1	usb-redirection	0	구현·빌드
+crates/orbivisor-driver/tests/qemu_bridge.rs	2c1c89f8	—	0	시험
+crates/orbivisor-driver/tests/qemu_driver.rs	2c1c89f8	qemu-isolation	5	시험
+crates/orbivisor-driver/tests/qemu_fleece.rs	2c1c89f8	qemu-isolation	3	시험
+crates/orbivisor-driver/tests/qemu_ft.rs	2c1c89f8	vm-ft	1	시험
+crates/orbivisor-driver/tests/qemu_live_restore.rs	2c1c89f8	—	1	시험
+crates/orbivisor-driver/tests/qemu_migration.rs	2c1c89f8 7d57f034	live-migration	1	시험
+crates/orbivisor-driver/tests/qemu_replica.rs	2c1c89f8	local-replication	0	시험
+crates/orbivisor-peer/build.rs	745bf42e	—	0	구현·빌드
+crates/orbivisor-peer/src/client.rs	5bc87d24 745bf42e	fleet-move, metrics, san-connect, usb-redirection	12	구현·빌드
+crates/orbivisor-peer/src/lib.rs	745bf42e	—	2	구현·빌드
+crates/orbivisor-peer/src/migration.rs	7d57f034	live-migration, usb-redirection	0	구현·빌드
+crates/orbivisor-peer/src/server.rs	745bf42e	cluster-membership, key-providers, san-connect, usb-redirection	15	구현·빌드
+crates/orbivisor-peer/src/usb.rs	5bc87d24 745bf42e	usb-redirection	0	구현·빌드
+crates/orbivisor-peer/tests/grpc.rs	5bc87d24 7d57f034 745bf42e	alerts, cluster-membership, usb-redirection	20	시험
+crates/orbivisor-qemu/src/cmdline.rs	2c1c89f8	memory-reclaim, qemu-isolation, vm-config	16	구현·빌드
+crates/orbivisor-qemu/tests/cdrom.rs	2c1c89f8	—	0	시험
+crates/orbivisor-qemu/tests/hotplug.rs	2c1c89f8	—	0	시험
+crates/orbivisor-qemu/tests/qemu_boot.rs	2c1c89f8	—	0	시험
+crates/orbivisor-reconciler/src/resolve.rs	2c1c89f8	key-providers, local-replication, memory-reclaim, qemu-isolation	16	구현·빌드
+crates/orbivisor-reconciler/src/worker.rs	2c1c89f8 7d57f034	fleet-move, live-migration, local-replication, memory-reclaim, prometheus, qemu-isolation, usb-redirection, vm-ft, vm-snapshots	31	구현·빌드
+crates/orbivisor-reconciler/tests/common/mod.rs	424bebcf 17a564b9	—	0	시험
+crates/orbivisor-reconciler/tests/firmware.rs	2c1c89f8	—	2	시험
+crates/orbivisor-reconciler/tests/ha.rs	2c1c89f8 7d57f034	live-migration	3	시험
+crates/orbivisor-reconciler/tests/hotplug.rs	2c1c89f8	memory-reclaim, qemu-isolation, vm-snapshots	2	시험
+crates/orbivisor-reconciler/tests/migration.rs	2c1c89f8 7d57f034	live-migration	2	시험
+crates/orbivisor-reconciler/tests/reconcile.rs	bcddbf46 7d57f034	vm-config, vm-snapshots	6	시험
+crates/orbivisor-types/src/alert.rs	a3585fa4 149321a0 7488b4e3	alert-defaults, alert-rules, alerts, home-attention, key-providers, memory-reclaim, overcommit, san-connect, usb-redirection, vm-ft	39	구현·빌드
+crates/orbivisor-types/src/alert/expr.rs	a3585fa4	alert-rule-builder, alert-rules	1	구현·빌드
+crates/orbivisor-types/src/authz.rs	149321a0 7d57f034	alert-rules, alerts, cluster-settings, fleet-move, memory-reclaim, permissions, usb-redirection, vm-import, vm-snapshots	20	구현·빌드
+crates/orbivisor-types/src/baseline.rs	a3585fa4	security-baseline	0	구현·빌드
+crates/orbivisor-types/src/container.rs	7d57f034 17a564b9	usb-redirection	1	구현·빌드
+crates/orbivisor-types/src/ft.rs	17a564b9	local-replication, memory-reclaim, templates-clones, usb-redirection, vm-ft	15	구현·빌드
+crates/orbivisor-types/src/hotplug.rs	2c1c89f8	live-migration, memory-reclaim	13	구현·빌드
+crates/orbivisor-types/src/lib.rs	424bebcf cba51ea1	—	0	구현·빌드
+crates/orbivisor-types/src/metrics.rs	a3585fa4	lb-metrics, lb-proxy-metrics, memory-reclaim, metrics	4	구현·빌드
+crates/orbivisor-types/src/node.rs	a3585fa4 424bebcf cba51ea1	alert-defaults, alert-rules, alerts, fleet-move, key-providers, lb-metrics, live-migration, local-replication, memory-reclaim, metrics, overcommit, placement-rules, qemu-isolation, san-connect, usb-redirection, version-compat, vm-config	82	구현·빌드
+crates/orbivisor-types/src/overcommit.rs	424bebcf 17a564b9	memory-reclaim, overcommit	2	구현·빌드
+crates/orbivisor-types/src/physical.rs	424bebcf 17a564b9	—	4	구현·빌드
+crates/orbivisor-types/src/reclaim.rs	a3585fa4 424bebcf	memory-reclaim	0	구현·빌드
+crates/orbivisor-types/src/rehearsal.rs	d714ea7d	change-rehearsal	0	구현·빌드
+crates/orbivisor-types/src/runtime.rs	2c1c89f8	vm-config	3	구현·빌드
+crates/orbivisor-types/src/settings.rs	424bebcf	alert-defaults, cluster-settings, memory-reclaim, prometheus	17	구현·빌드
+crates/orbivisor-types/src/template.rs	424bebcf 17a564b9	templates-clones	5	구현·빌드
+crates/orbivisor-types/src/usb.rs	7d57f034 17a564b9 cba51ea1	usb-redirection	0	구현·빌드
+crates/orbivisor-types/src/vm.rs	2c1c89f8 424bebcf 7d57f034 17a564b9	backup-copies, declarative-compare, fleet-move, local-replication, memory-reclaim, placement-rules, qemu-isolation, san-connect, usb-redirection, vm-config, vm-snapshots	27	구현·빌드
+crates/orbivisorctl/src/alerts.rs	7488b4e3	alert-defaults, alert-rule-builder, alert-rules, alerts, usb-redirection, vm-ft	1	구현·빌드
+crates/orbivisorctl/src/cli.rs	0ae8cf42 a3585fa4 08b83717 867dd812	backup-copies, cluster-membership, cluster-settings, declarative-compare, live-migration, local-replication, memory-reclaim, metrics, overcommit, placement-rules, placement-scoring, security-baseline, templates-clones, usb-redirection, version-compat, vm-config, vm-import, vm-snapshots	80	구현·빌드
+crates/orbivisorctl/src/lib.rs	867dd812	—	0	구현·빌드
+crates/orbivisorctl/src/usb.rs	867dd812	usb-redirection	0	구현·빌드
+crates/orbivisord/src/bootstrap.rs	424bebcf cba51ea1	cluster-membership, lb-metrics, qemu-isolation, security-baseline, usb-redirection, version-compat	32	구현·빌드
+crates/orbivisord/src/data-format.txt	a3585fa4 5bc87d24	version-compat	1	구현·빌드
+crates/orbivisord/src/firewall.rs	424bebcf 17a564b9	—	7	구현·빌드
+crates/orbivisord/src/guest.rs	2c1c89f8	memory-reclaim	3	구현·빌드
+crates/orbivisord/src/main.rs	dcf326cf cba51ea1	cluster-membership, prometheus, qemu-isolation, usb-redirection, version-compat	12	구현·빌드
+crates/orbivisord/src/member.rs	a3585fa4 2c1c89f8 dcf326cf 7d57f034 cba51ea1	alerts, cluster-membership, lb-metrics, memory-reclaim, prometheus, san-connect, usb-redirection, version-compat, vm-ft	35	구현·빌드
+crates/orbivisord/src/metrics/history.rs	a3585fa4	lb-metrics, lb-proxy-metrics	4	구현·빌드
+crates/orbivisord/src/metrics/host.rs	b62ce3f4 a3585fa4	memory-reclaim, metrics, prometheus	0	구현·빌드
+crates/orbivisord/src/metrics/sampler.rs	a3585fa4 2c1c89f8 424bebcf 17a564b9	memory-reclaim, metrics, placement-scoring	4	구현·빌드
+crates/orbivisord/src/metrics/store.rs	a3585fa4	lb-metrics, metrics, placement-scoring, prometheus	2	구현·빌드
+crates/orbivisord/src/reclaim.rs	0ae8cf42 b62ce3f4 bcdc9449 a3585fa4 2c1c89f8 dcf326cf	memory-reclaim	0	구현·빌드
+crates/orbivisord/src/security.rs	a3585fa4	security-baseline	2	구현·빌드
+crates/orbivisord/src/usb.rs	7d57f034 cba51ea1	usb-redirection	0	구현·빌드
+crates/orbivisord/tests/starve.rs	e20cddf9	—	0	시험
+docs/guide/capacity.md	a3585fa4	home-usage, memory-reclaim, overcommit	5	설계·계획·안내
+docs/guide/cluster.md	a3585fa4 93bd8fc7	alert-defaults, alert-rule-builder, alert-rules, alerts, cluster-membership, key-providers, memory-reclaim, metrics, prometheus, usb-redirection	29	설계·계획·안내
+docs/guide/folders.md	93bd8fc7	metrics, permission-screens, permissions, prometheus, security-baseline, usb-redirection, vm-config, vm-import	22	설계·계획·안내
+docs/guide/network.md	08b83717 470d77ca	alert-defaults, alert-rule-builder, alert-rules, alerts, cluster-membership, lb-metrics, lb-proxy-metrics, network-topology	31	설계·계획·안내
+docs/guide/security.md	a3585fa4	qemu-isolation, security-baseline	7	설계·계획·안내
+docs/guide/vms.md	a3585fa4 99bebc02 32081f91 5bc87d24 93bd8fc7	live-migration, memory-reclaim, qemu-isolation, templates-clones, usb-redirection, vm-snapshots	23	설계·계획·안내
+docs/index.md	a3585fa4 93bd8fc7	—	1	설계·계획·안내
+docs/superpowers/specs/2026-12-27-plan178-lb-modes-design.md	08b83717	lb-metrics, lb-proxy-metrics, version-compat	3	설계·계획·안내
+docs/superpowers/specs/2026-12-29-plan187-usb-design.md	204fbb7e 32081f91 5bc87d24 93bd8fc7 745bf42e cbd0f0c4 49697c86	usb-redirection	0	설계·계획·안내
+docs/superpowers/specs/2026-12-29-plan188-memory-reclaim-design.md	0ae8cf42 b62ce3f4 bcdc9449 a3585fa4 dcf326cf 99bebc02 15250006	memory-reclaim	0	설계·계획·안내
+packaging/deb/control.in	e5b41208	usb-redirection	1	배포
+packaging/deb/orbivisord.service	99bebc02	memory-reclaim	5	배포
+packaging/rpm/orbivisor.spec	32081f91 e5b41208	san-connect, usb-redirection	2	배포
+packaging/tests/build-deb-test.sh	99bebc02	—	5	시험
+packaging/tests/name-test.sh	1b56ede3	—	0	시험
+web/src/alerts/alerts.ts	08b83717	alert-defaults, alerts, home-attention	2	웹
+web/src/alerts/rules.ts	a3585fa4 08b83717	alert-defaults, alert-rule-builder, alert-rules, alerts, home-attention	1	웹
+web/src/api/schema.d.ts	4998ea76 a3585fa4 e5b41208	lb-metrics	0	웹
+web/src/auth/permissions.ts	e5b41208	permission-screens	9	웹
+web/src/auth/permissions62.test.ts	e5b41208	—	1	시험
+web/src/charts/Pressure.test.tsx	a3585fa4	memory-reclaim, metrics	0	시험
+web/src/charts/Pressure.tsx	a3585fa4	memory-reclaim, metrics	0	웹
+web/src/components/tables.test.ts	6e514563	lb-metrics	0	시험
+web/src/dashboard/attentionItems.test.ts	08b83717	alerts, home-attention	0	시험
+web/src/dashboard/attentionItems.ts	08b83717	alerts, home-attention	0	웹
+web/src/dashboard/usage.ts	08b83717	home-usage, metrics	1	웹
+web/src/help/i18n/en.json	a3585fa4	—	0	웹
+web/src/help/i18n/ko.json	a3585fa4	—	1	웹
+web/src/i18n/en.json	a3585fa4 470d77ca e5b41208 7488b4e3	alerts, network-topology	0	웹
+web/src/i18n/i18n.test.ts	7488b4e3	alert-rule-builder	1	시험
+web/src/i18n/ko.json	a3585fa4 470d77ca e5b41208 7488b4e3	alerts, cluster-membership, home-usage, network-topology, vm-ft	11	웹
+web/src/lb/monitor/MonitorTab.test.tsx	08b83717	lb-metrics, lb-proxy-metrics	1	시험
+web/src/lb/monitor/MonitorTab.tsx	08b83717	lb-metrics, lb-proxy-metrics	0	웹
+web/src/lb/monitor/i18n/en.json	08b83717	lb-metrics	0	웹
+web/src/lb/monitor/i18n/ko.json	08b83717	lb-metrics	0	웹
+web/src/lb/monitor/monitor.test.ts	08b83717	lb-metrics	0	시험
+web/src/lb/monitor/monitor.ts	08b83717	lb-metrics, lb-proxy-metrics	2	웹
+web/src/nodes/NodeDetailPage.tsx	e5b41208	usb-redirection	4	웹
+web/src/permissions/i18n/en.json	e5b41208	permission-screens	0	웹
+web/src/permissions/i18n/ko.json	e5b41208	permission-screens	0	웹
+web/src/rehearsal/i18n/en.json	d714ea7d	—	0	웹
+web/src/rehearsal/i18n/ko.json	d714ea7d	—	0	웹
+web/src/rules/expr.ts	a3585fa4	alert-rule-builder	0	웹
+web/src/rules/i18n/en.json	a3585fa4	—	0	웹
+web/src/rules/i18n/ko.json	a3585fa4	—	0	웹
+web/src/rules/tree.ts	7488b4e3	alert-rule-builder, alert-rules, usb-redirection	0	웹
+web/src/sdn/LockdownCard.test.tsx	08b83717	alert-defaults	1	시험
+web/src/sdn/SdnAlertsCard.tsx	08b83717	alert-defaults	0	웹
+web/src/security/i18n/en.json	a3585fa4	—	0	웹
+web/src/security/i18n/ko.json	a3585fa4	—	0	웹
+web/src/settings/MemoryReclaimSection.test.tsx	a3585fa4	memory-reclaim, settings-ui	0	시험
+web/src/settings/MemoryReclaimSection.tsx	a3585fa4	memory-reclaim, settings-ui	0	웹
+web/src/settings/OvercommitSection.test.tsx	a3585fa4	settings-ui	0	시험
+web/src/settings/SettingsPage.tsx	a3585fa4	prometheus, security-baseline, settings-ui	5	웹
+web/src/settings/SettingsSearch.tsx	a3585fa4	settings-ui	0	웹
+web/src/settings/i18n/en.json	a3585fa4	—	0	웹
+web/src/settings/i18n/ko.json	a3585fa4	—	2	웹
+web/src/tasks/failures/i18n/en.json	7488b4e3	alerts	0	웹
+web/src/tasks/failures/i18n/ko.json	7488b4e3	alerts	2	웹
+web/src/test/setup.ts	e5b41208	vm-ft	0	웹
+web/src/topology/NodeView.tsx	470d77ca	network-topology	0	웹
+web/src/topology/PathView.tsx	470d77ca	network-topology	0	웹
+web/src/topology/SelectionPanel.tsx	470d77ca	network-topology	0	웹
+web/src/topology/TopologyPage.test.tsx	470d77ca	network-topology	0	시험
+web/src/topology/TopologyPage.tsx	470d77ca	network-topology	0	웹
+web/src/topology/model.ts	470d77ca	network-topology	0	웹
+web/src/topology/parts.tsx	470d77ca	network-topology	0	웹
+web/src/usb/NodeUsbSection.tsx	e5b41208	usb-redirection	0	웹
+web/src/usb/VmUsbSection.tsx	f0842edb e5b41208	permission-screens, usb-redirection	0	웹
+web/src/usb/i18n/en.json	32081f91 f0842edb e5b41208	—	0	웹
+web/src/usb/i18n/ko.json	32081f91 f0842edb e5b41208	—	0	웹
+web/src/usb/strings.ts	e5b41208	—	0	웹
+web/src/usb/usb.test.tsx	f0842edb e5b41208	usb-redirection	0	시험
+web/src/usb/usb.ts	32081f91 f0842edb e5b41208	usb-redirection	0	웹
+web/src/vmBuilder/i18n/en.json	a3585fa4	—	0	웹
+web/src/vmBuilder/i18n/ko.json	a3585fa4	—	0	웹
+web/src/vmBuilder/model/cli.ts	a3585fa4	vm-create-wizard	1	웹
+web/src/vmBuilder/model/state.ts	a3585fa4	vm-create-wizard	0	웹
+web/src/vms/detail/HardwareTab.tsx	a3585fa4 e5b41208	home-usage, memory-reclaim, usb-redirection	6	웹
+web/src/vms/form.test.ts	a3585fa4	memory-reclaim	3	시험
+web/src/vms/form.ts	a3585fa4	memory-reclaim, vm-config, vm-create-wizard	7	웹
+web/src/vms/form/GeneralSection.tsx	a3585fa4	memory-reclaim	1	웹
+web/src/vms/form/changes.ts	a3585fa4	memory-reclaim, vm-config	0	웹
+web/src/vms/guarantee.test.ts	a3585fa4	memory-reclaim	0	시험
+web/src/vms/guarantee.ts	a3585fa4	memory-reclaim	0	웹

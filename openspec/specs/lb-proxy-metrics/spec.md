@@ -1,6 +1,6 @@
 # lb-proxy-metrics
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 67·178-1·178-4 · 안내서 `docs/guide/network.md#부하-분산-모니터링`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 network · 계보 계획 67·178-1·178-4 · 안내서 `docs/guide/network.md#부하-분산-모니터링`
 
 ## Purpose
 
@@ -248,7 +248,7 @@ API는 프록시가 VIP를 맡은 뒤 검사를 켠 리스너의 유효한 대�
 ## 확인 메모
 
 - **계보** — `docs/superpowers/specs/2026-12-27-plan178-lb-modes-design.md` §9에서 계획 178-1의 앞단 연결 집계에 HAProxy가 본 응답과 대상별 관찰을 더했다. `docs/guide/network.md` ‘부하 분산 모니터링’·‘SDN 경보’와 대조했다.
-- **문서와 코드의 차이** — `D-1413`과 같이 대상별 1분은 최대 12회차다. `whole`은 60회차가 쌓였다는 표시다. 응답이 없던 회차도 센다. `crates/orbivisord/src/metrics/lb_proxy.rs::old_ticks_leave`는 빈 회차를 채운 뒤에도 참임을 단언한다.
+- **문서와 코드의 차이** — 안내서가 보완된 `D-1413`처럼 대상별 1분은 최대 12회차다. `whole`은 60회차가 쌓였다는 표시다. 응답이 없던 회차도 센다. `crates/orbivisord/src/metrics/lb_proxy.rs::old_ticks_leave`는 빈 회차를 채운 뒤에도 참임을 단언한다.
 - **시험이 없는 시나리오** — 게스트에서 통계 묻기와 기본 주기, 재시작 수만 바뀐 경우, 1xx 제외와 여러 프록시 합산, 실제 5초 기록 및 노드 간 읽기, 웹의 규칙별 100% 계산은 코드로 보았다. `members_show_what_the_proxies_see`는 모의 노드 자료로 조회한다.
 - **다루지 않는 것** — 프록시 VM·전환은 `lb-proxy`, 인증서 관리는 `lb-tls`, 통신과 자동 확장의 공통 조회는 `lb-metrics`, 일반 멤버 경보는 `load-balancers`, 경보 등록과 유지 시간은 `alert-rules`·`alert-defaults`·`alerts`가 다룬다.
 - **남은 의문**

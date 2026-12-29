@@ -1,6 +1,6 @@
 # qemu-isolation
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 98, 99, 177 · 안내서 `docs/guide/vms.md#qemu-격리`, `docs/guide/vms.md#부채널과-메모리-줄이기`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 compute · 계보 계획 98, 99, 177 · 안내서 `docs/guide/vms.md#qemu-격리`, `docs/guide/vms.md#부채널과-메모리-줄이기`
 
 ## Purpose
 
@@ -126,6 +126,11 @@ Linux 노드는 등록할 때와 노드 점검 때 `status.qemu_isolation`에 `s
 - **GIVEN** 강제로 끈 VM의 스코프를 systemd가 아직 거두지 않았다
 - **WHEN** 그 VM을 곧바로 다시 켠다
 - **THEN** 노드가 남은 `opl-vm-<VM id>.scope`를 멈추고 VM이 켜진다
+
+#### Scenario: 비밀을 다루는 스코프의 스왑 제한
+
+- **WHEN** systemd 스코프로 vTPM이나 암호화 디스크를 쓰는 VM을 띄운다
+- **THEN** 회수 설정과 관계없이 `MemorySwapMax=0`을 준다. vTPM 프로세스와 비밀을 다루는 파일 복원 도우미, 키가 있는 백업 제공 유닛에도 적용한다
 
 ### Requirement: QEMU는 받은 것을 연 뒤 권한 없는 사용자로 내려간다
 
@@ -606,7 +611,7 @@ CLI는 `orbivisorctl node get`에서 JSON 출력이 아니고 `status.qemu_isola
 | 격리는 노드가 시작할 때 한 번 정해 그 뒤에 띄우는 QEMU에 건다 | `crates/orbivisord/src/host.rs::detect_sandbox` `crates/orbivisord/src/host.rs::qemu_config` `crates/orbivisor-driver/src/qemu.rs::launch` `crates/orbivisor-driver/src/qemu.rs::attach` `crates/orbivisor-driver/src/qemu/ft.rs::start_secondary` | — | 코드 |
 | 노드 상태가 격리 방식을 알린다 | `crates/orbivisord/src/host.rs::qemu_isolation` `crates/orbivisord/src/bootstrap.rs::qemu_isolation` `crates/orbivisord/src/checks.rs::qemu_isolation` `crates/orbivisord/src/bootstrap.rs::register_witness` `crates/orbivisor-types/src/node.rs::QemuIsolation` | — | 코드 |
 | VM의 QEMU는 seccomp 필터 아래에서 돈다 | `crates/orbivisor-qemu/src/cmdline.rs::VM_SANDBOX` `crates/orbivisor-qemu/src/cmdline.rs::HELPER_SANDBOX_DROPPED` `crates/orbivisor-driver/src/qemu.rs::sandbox_supported` `crates/orbivisor-driver/src/qemu.rs::launch` | `crates/orbivisor-driver/tests/qemu_driver.rs::vm_qemu_runs_under_seccomp_in_its_own_session` | 시험 |
-| QEMU는 orbivisord와 다른 세션과 VM마다의 스코프에서 돈다 | `crates/orbivisor-driver/src/qemu.rs::spawn_detached` `crates/orbivisor-driver/src/qemu.rs::vm_scope_args` `crates/orbivisor-driver/src/qemu.rs::scope_args` `crates/orbivisor-driver/src/qemu.rs::clear_stale_scope` | `crates/orbivisor-driver/tests/qemu_driver.rs::vm_qemu_runs_under_seccomp_in_its_own_session` `crates/orbivisor-driver/tests/qemu_driver.rs::qemu_runs_in_its_own_systemd_scope` | 시험 |
+| QEMU는 orbivisord와 다른 세션과 VM마다의 스코프에서 돈다 | `crates/orbivisor-driver/src/qemu.rs::spawn_detached` `crates/orbivisor-driver/src/qemu.rs::vm_scope_args` `crates/orbivisor-driver/src/qemu.rs::scope_args` `crates/orbivisor-driver/src/qemu.rs::clear_stale_scope` `crates/orbivisor-driver/src/qemu.rs::vm_scope_args` `crates/orbivisor-driver/src/file_restore.rs::helper_scope_args` `crates/orbivisor-driver/src/backup_serve.rs::start_backup_serve` `crates/orbivisor-driver/src/tpm.rs::scope_args` | `crates/orbivisor-driver/tests/qemu_driver.rs::vm_qemu_runs_under_seccomp_in_its_own_session` `crates/orbivisor-driver/tests/qemu_driver.rs::qemu_runs_in_its_own_systemd_scope` `crates/orbivisor-driver/src/qemu.rs::vms_with_secrets_are_never_swapped_out` | 시험 |
 | QEMU는 받은 것을 연 뒤 권한 없는 사용자로 내려간다 | `crates/orbivisor-driver/src/qemu_user.rs::resolve` `crates/orbivisor-driver/src/qemu_user.rs::QemuUser` | `crates/orbivisor-driver/tests/qemu_driver.rs::vm_qemu_drops_to_an_unprivileged_user` `crates/orbivisor-driver/src/qemu_user.rs::drop_arguments` | 시험 |
 | 정한 사용자로 내릴 수 없는 노드는 VM을 켜지 않는다 | `crates/orbivisor-driver/src/qemu_user.rs::resolve` `crates/orbivisor-driver/src/qemu.rs::launch` `crates/orbivisord/src/host.rs::detect_sandbox` | — | 코드 |
 | 디스크는 노드가 열어 파일 설명자로 넘긴다 | `crates/orbivisor-driver/src/disk_fds.rs::open_disks` `crates/orbivisor-driver/src/disk_fds.rs::open_launch` `crates/orbivisor-driver/src/disk_fds.rs::backing_chain` `crates/orbivisor-driver/src/qemu.rs::drop_fdsets` `crates/orbivisor-qemu/src/cmdline.rs::PassedDisk` `crates/orbivisor-qemu/src/cmdline.rs::live_restore_source` | `crates/orbivisor-driver/tests/qemu_driver.rs::disks_are_passed_as_descriptors` `crates/orbivisor-driver/tests/qemu_driver.rs::a_linked_clone_disk_opens_its_backing_file` `crates/orbivisor-driver/src/disk_fds.rs::disks_open_with_their_access_and_missing_files_fail_the_start` `crates/orbivisor-qemu/src/cmdline.rs::passed_media_and_live_restore_chains_open_their_fdsets` | 시험 |

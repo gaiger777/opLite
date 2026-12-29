@@ -1,6 +1,6 @@
 # cluster-membership
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 6, 12, 65, 79, 92, 119, 142, 171, 172, 174 · 안내서 `docs/guide/getting-started.md#실행-linux-kvm`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 cluster · 계보 계획 6, 12, 65, 79, 92, 119, 142, 171, 172, 174 · 안내서 `docs/guide/getting-started.md#실행-linux-kvm`
 
 ## Purpose
 
@@ -521,6 +521,11 @@ API는 `DELETE /nodes/{key}`에 루트 `cluster.admin`을 요구하고, 대상�
 API는 노드를 빼면 그 노드의 인증서 서명 요청, 강제 차단·하드웨어·전원 관리 설정과 호스트 신뢰 기록, 오버커밋 덮어쓰기, SDN 자동 관리의 제외 목록 항목과 기록을 지우고, 모든 VM의 복제
 대상과 복제 상태에서 그 노드를 빼야 한다(SHALL).
 
+#### Scenario: 제거할 노드에 USB 장치가 남은 경우
+
+- **WHEN** 다른 삭제 조건을 만족하고 멈춘 VM에도 해당 참조가 있다
+- **THEN** USB 참조만으로 삭제를 거부하지 않고 VM 이름과 `orbivisorctl vm usb remove` 안내를 포함한다
+
 #### Scenario: 강제 차단 설정과 복제 대상
 
 - **GIVEN** 꺼진 `node3`에 강제 차단 설정이 있고 VM `web`의 복제 대상이 `node2`와 `node3`이다
@@ -673,7 +678,7 @@ API는 루트 `cluster.admin` 권한과 모든 노드의 `cluster-rename` 지원
 | OVN 중앙인 노드는 떠나거나 빠지지 않는다 | `crates/orbivisord/src/member.rs::check_sdn_leave` `crates/orbivisor-api/src/sdn.rs::check_node_removal` | `crates/orbivisord/src/member.rs::ovn_centrals_do_not_leave` `crates/orbivisor-api/tests/sdn.rs::dead_centrals_are_kicked_out_by_a_live_one` `crates/orbivisor-api/tests/sdn_auto.rs::manual_central_removal_is_respected` | 시험 |
 | 클러스터에서 빼는 것은 오프라인인 다른 노드뿐이다 | `crates/orbivisor-api/src/cluster.rs::delete_node` | `crates/orbivisor-api/tests/cluster.rs::only_offline_nodes_are_removed` | 시험 |
 | 뺀 노드는 남은 데이터로 돌아오지 못한다 | `crates/orbivisor-peer/src/server.rs::authorize` `crates/orbivisord/src/main.rs::run` | `crates/orbivisor-peer/tests/grpc.rs::strangers_and_non_members_are_refused` | 시험 |
-| 노드를 빼면 그 노드에 딸린 설정도 지운다 | `crates/orbivisor-api/src/ca_requests.rs::delete_with_node` `crates/orbivisor-api/src/cluster.rs::delete_node` `crates/orbivisor-api/src/cluster.rs::drop_replication_target` `crates/orbivisor-api/src/sdn.rs::forget_auto_node` | `crates/orbivisor-api/tests/node_fence.rs::removing_a_node_removes_its_fencing` `crates/orbivisor-api/tests/vms.rs::a_removed_target_node_does_not_block_vm_changes` `crates/orbivisor-api/tests/host_trust.rs::deleting_a_node_deletes_its_trust` `crates/orbivisor-api/tests/sdn_auto.rs::deleting_a_node_cleans_the_lists` `crates/orbivisor-api/tests/network_migrate.rs::a_removed_bridge_node_pauses_the_migration` | 시험 |
+| 노드를 빼면 그 노드에 딸린 설정도 지운다 | `crates/orbivisor-api/src/cluster.rs::delete_node` `crates/orbivisor-api/src/usb.rs::left_with_node` `crates/orbivisor-api/src/ca_requests.rs::delete_with_node` `crates/orbivisor-api/src/cluster.rs::delete_node` `crates/orbivisor-api/src/cluster.rs::drop_replication_target` `crates/orbivisor-api/src/sdn.rs::forget_auto_node` | `crates/orbivisor-api/tests/node_fence.rs::removing_a_node_removes_its_fencing` `crates/orbivisor-api/tests/vms.rs::a_removed_target_node_does_not_block_vm_changes` `crates/orbivisor-api/tests/host_trust.rs::deleting_a_node_deletes_its_trust` `crates/orbivisor-api/tests/sdn_auto.rs::deleting_a_node_cleans_the_lists` `crates/orbivisor-api/tests/network_migrate.rs::a_removed_bridge_node_pauses_the_migration` | 시험 |
 | 뺀 노드는 Ceph 기록에서 지우고 손으로 치울 명령을 알린다 | `crates/orbivisor-api/src/ceph.rs::forget_node` | `crates/orbivisor-api/tests/ceph.rs::removing_a_ceph_node_forgets_its_daemons` | 시험 |
 | CLI와 웹은 노드를 빼기 전에 확인받고 남은 일을 보인다 | `crates/orbivisorctl/src/cli.rs::cluster` `crates/orbivisorctl/src/cli.rs::removal_warnings` `web/src/nodes/NodeActions.tsx` | `crates/orbivisord/tests/cluster.rs::three_processes_form_a_cluster_that_survives_losing_a_node` `web/src/nodes/NodesPage.test.tsx` | 시험 |
 | 클러스터 보기는 이름·CA 지문·리더와 모든 멤버를 보인다 | `crates/orbivisor-api/src/cluster.rs::get_cluster` | `crates/orbivisor-api/tests/cluster.rs::cluster_view_and_ca` `crates/orbivisor-api/tests/cluster.rs::the_ovn_ca_is_made_once_and_dropped_when_nodes_pin_each_other` | 시험 |
