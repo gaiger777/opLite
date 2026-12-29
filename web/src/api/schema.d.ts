@@ -25337,7 +25337,7 @@ export interface components {
             /** Format: int64 */
             step_ms: number;
             tier: components["schemas"]["Tier"];
-            /** @description 답하지 않은 노드 이름(그 노드가 나눈 몫이 빠진다) */
+            /** @description 통신이나 자동 확장의 기록을 주지 않은 노드 이름(그 노드의 값이 빠진다) */
             unreachable: string[];
             /** @description 이 기록을 모르는 옛 노드 이름 */
             unsupported: string[];
