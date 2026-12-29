@@ -1,6 +1,6 @@
 # node-updates
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 lifecycle · 계보 계획 32, 33, 74, 93, 119, 143, 152, 181 · 안내서 `docs/guide/getting-started.md#업데이트`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 lifecycle · 계보 계획 32, 33, 74, 93, 119, 143, 152, 181 · 안내서 `docs/guide/getting-started.md#업데이트`
 
 ## Purpose
 
@@ -383,7 +383,7 @@ API는 끝나지 않은 클러스터 업그레이드 또는 어느 노드든 끝
 
 #### Scenario: 앞의 올리기가 끝났다
 
-- **WHEN** 앞의 `node-upgrade`가 `succeeded`나 `failed`이고 다른 미완료 올리기가 없을 때 부른다
+- **WHEN** 앞의 `node-upgrade`가 `succeeded`나 `failed`이고 끝나지 않은 클러스터 업그레이드와 `node-upgrade`·`node-package-install`·`san-prepare` Task가 모두 없으며 다른 선행 조건을 만족할 때 부른다
 - **THEN** 202이고 새 Task `node-upgrade`다
 
 #### Scenario: 올리던 노드가 꺼진 채다

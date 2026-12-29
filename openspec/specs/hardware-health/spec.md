@@ -791,7 +791,7 @@ CLI의 `node hardware set`과 `node hardware ignore`는 지금 설정을 읽어 
   - 노드 최고 온도(`temp_max_c`)와 포트 오류의 표본 — `metrics`, 포트의 속도 낮아짐(`speed_drop`)과 링크 — `physical-network`
   - 강제 차단의 방법과 BMC 칸의 형식, 오프라인 노드의 전원 읽기와 `node_power_off` — `node-fencing`. HA 검사의 하드웨어 잎 — `ha-check-conditions`
   - 하드웨어 단계가 `critical`인 노드를 끄지 않는 것 — `dpm`, 이 설정의 BMC로 노드를 켜는 것과 전원 관리 대화상자의 깨우기 시험 — `node-standby`, 그 대화상자의 설정 저장 — `node-power-settings`. 배치 점수는 하드웨어 요약을 읽지 않는다.
-  - 노드를 뺄 때 이 설정을 지우는 것 — `cluster-membership`, 노드 상세의 틀과 다른 탭 — `nodes`, 홈의 하드웨어 칩과 인프라 맵의 하드웨어 표 — `web-shell`
+  - 노드를 뺄 때 이 설정을 지우는 것 — `cluster-membership`, 노드 상세의 틀과 다른 탭 — `nodes`, 홈 상태 띠의 하드웨어 칩 — `home-attention`, 노드 카드·표의 칩 — `home-nodes`, 인프라 맵의 이상 꼬리표 — `infra-map`, 맵 카드·서랍의 하드웨어 표 — `infra-map-controls`
   - 선언 적용의 공통 규칙 — `declarative-apply`, 설정 이력에서 비밀번호를 가리는 규칙 — `config-history`, 구독 — `watch-stream`, 역할의 권한 — `permissions`
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
   - 대장 `Q-1681`(`declarative-compare`): 비밀 칸을 적지 않은 매니페스트가 BMC 비밀번호를 보낼 곳만 바꾸면 막히지 않는다. 비밀을 넣기 전의 줄로 되돌릴 때의 같은 뿌리는 `Q-1697`(`config-history`)이다.

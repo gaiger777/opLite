@@ -1,6 +1,6 @@
 # san-connect
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 storage · 계보 계획 181 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 storage · 계보 계획 181 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
 
 ## Purpose
 
@@ -56,7 +56,7 @@ API는 대상 노드에 HA가 적용되는 VM이나 이중화의 주·보조 VM�
 
 ### Requirement: 노드마다 겹치지 않는 잠금 번호를 정한다
 
-API는 노드가 이미 알린 `host_id`를 유지하고 없으면 요청한 값 또는 1~2000 중 가장 작은 빈 번호를 `san-prepare` Task에 기록해야 한다(SHALL).
+API는 노드가 알린 `host_id`, 요청한 값, 1~2000 중 가장 작은 빈 번호 순서로 하나를 고르고 다른 노드의 번호와 겹치지 않을 때만 `san-prepare` Task에 기록해야 한다(SHALL).
 
 #### Scenario: 다른 노드의 실패한 Task에도 번호가 있다
 
@@ -68,7 +68,15 @@ API는 노드가 이미 알린 `host_id`를 유지하고 없으면 요청한 값
 #### Scenario: 기존 번호가 있다
 
 - **WHEN** `status.san.host_id`가 7인 노드에 9를 요청한다
-- **THEN** 409 `host_id_set`이고 생략하면 7을 쓴다
+- **THEN** 409 `host_id_set`이고 요청에서 번호를 생략하면 다른 노드가 쓰지 않는 한 7을 쓴다
+- **AND** `status.san.host_id`가 없으면 그 노드의 공유 VG에서 처음 찾은 `host_id`도 기존 번호로 본다
+
+#### Scenario: 기존 번호가 다른 노드와 겹친다
+
+- **GIVEN** 두 노드가 모두 7을 알렸다
+- **WHEN** 그중 한 노드에 번호를 생략하거나 7을 지정해 준비를 요청한다
+- **THEN** 409 `host_id_taken`이고 다른 번호로 자동 배정하지 않는다
+- **AND** 기존 번호도 요청 번호도 없고 빈 번호가 하나도 없을 때도 409 `host_id_taken`이다
 
 ### Requirement: 관리자가 지정한 잠금 설정을 보존한다
 
@@ -82,8 +90,25 @@ API는 노드가 이미 알린 `host_id`를 유지하고 없으면 요청한 값
 
 #### Scenario: 관리자가 잠금을 켜 두었다
 
-- **WHEN** 관리자가 `use_lvmlockd = 1`로 설정했지만 `lvmlockd.service`가 꺼져 있다
+- **WHEN** 관리자가 `use_lvmlockd = 1`로 설정했고 `lvmlocal.conf`에 Orbivisor가 덧붙인 표시가 없지만 `lvmlockd.service`가 꺼져 있다
 - **THEN** 파일을 고치거나 서비스를 켜지 않고 `lvmlockd is not running`을 담은 오류를 돌려준다
+
+#### Scenario: 관리자가 켠 잠금 데몬이 이미 돈다
+
+- **GIVEN** `lvmlocal.conf`에 Orbivisor가 덧붙인 표시가 없고 `use_lvmlockd = 1`이며 `lvmlockd.service`가 돈다
+- **WHEN** 실행기가 중단 조건을 통과해 잠금 설정을 확인한다
+- **THEN** `sanlock.service`가 꺼져 있거나 `local/host_id`가 1~2000이면 파일·서비스 설정을 바꾸거나 `orbivisord`를 다시 시작하지 않고 성공한다
+- **AND** `sanlock.service`가 도는데 유효한 번호가 없으면 `host_id is not set`을 담은 오류로 실패한다
+
+#### Scenario: 필요한 패키지가 없다
+
+- **WHEN** 새 설정을 쓰기 전에 `systemctl cat`으로 `wdmd`·`sanlock`·`lvmlockd` 중 한 서비스의 유닛을 찾지 못한다
+- **THEN** 파일을 고치기 전에 실패하고 `lvm2-lockd`와 `sanlock` 설치를 안내한다
+
+#### Scenario: 앞 시도가 설정만 남겼다
+
+- **WHEN** 다시 준비할 때 세 유닛이 있고 앞 시도가 남긴 표시와 `use_lvmlockd = 1`이 있다
+- **THEN** 설정을 또 덧붙이지 않고 세 서비스가 부팅 때 켜지도록 `systemctl enable`을 실행한 뒤 각 서비스가 실행 중인지 확인한다
 
 ### Requirement: 잠금 데몬을 켜는 동안 노드 데몬을 멈춘다
 
@@ -114,38 +139,92 @@ Task 실행기는 준비에 잠금 데몬 시작이 필요하면 노드 중단 �
 
 API는 훑어보기 접속을 공유 LVM 풀과 같은 규칙으로 검사하고 기존 풀과 iSCSI 타깃 이름 또는 NVMe NQN이 같으면 409 `target_in_use`로 거절해야 한다(SHALL).
 
-#### Scenario: 감사에 남는 접속 대상
-
-- **WHEN** 관리자가 아직 풀이 쓰지 않는 `nqn.x:y`와 포털 `san-a`, 인증 정보를 넣어 훑어본다
-- **THEN** API가 감사 설명에 적는 값은 `san scan nvme nqn.x:y san-a`이고 키는 없다
-
 #### Scenario: 같은 타깃과 접속 없는 훑어보기
 
 - **WHEN** 이미 등록된 풀에서 쓰는 `nqn.x:y`를 적어 `POST /san/scan`을 부른다
 - **THEN** 409이고 노드로 접속 요청을 보내지 않는다
 - **AND** `{}`로 보내면 새 접속 없이 이미 보이는 LUN을 찾고, `iscsi`와 `nvme`를 함께 주면 400이다
 
+### Requirement: 감사 설명에 작업 대상과 접속 주소를 적는다
+
+API는 준비와 VG 생성의 Task를 만들기 전에 노드와 작업 대상을, 훑어보기 전에 접속 종류와 대상을 감사 설명에 적고 접속 비밀은 빼야 한다(SHALL).
+
+#### Scenario: 노드 준비와 VG 만들기
+
+- **WHEN** 노드 `a`의 준비 번호로 7을 골랐고 이후 같은 노드에서 `uuid.1`에 `san`을 만드는 요청도 검사를 통과한다
+- **THEN** 두 요청의 감사 설명은 각각 `san prepare a host_id=7`과 `san volume group san on uuid.1 from a`다
+
+#### Scenario: 감사에 남는 접속 대상
+
+- **WHEN** 관리자가 아직 풀이 쓰지 않는 `nqn.x:y`와 포털 `san-a`, 인증 정보를 넣어 훑어본다
+- **THEN** 감사 설명은 `san scan nvme nqn.x:y san-a`이고 키는 없다
+- **AND** iSCSI는 `san scan iscsi` 뒤에 타깃 이름과 주 포털부터 쉼표로 이은 포털 목록을 적고 접속을 생략하면 `san scan`만 적는다
+
+### Requirement: 훑어보기로 붙은 연결은 다음 풀에서 이어 쓴다
+
+API는 훑어보기 접속 비밀을 클러스터에 저장하지 않아야 하며, 노드는 훑어보기 뒤 연결을 끊지 않아야 한다(SHALL).
+
+#### Scenario: 훑어본 타깃으로 풀을 만든다
+
+- **WHEN** 훑어보기로 iSCSI 세션이나 NVMe/TCP 컨트롤러가 생기고 나중에 같은 타깃과 포털로 풀을 만든다
+- **THEN** 노드는 남아 있는 세션이나 컨트롤러를 풀 준비에 쓸 수 있다
+- **AND** CHAP으로 접속할 때 쓴 자격은 그 노드의 `iscsiadm` 기록에 남는다
+
+#### Scenario: 같은 iSCSI 타깃을 다시 훑어본다
+
+- **GIVEN** 아직 풀이 쓰지 않는 타깃에 CHAP이나 추가 포털을 지정한다
+- **WHEN** 노드가 훑어보기의 접속을 시작한다
+- **THEN** 접속 전후로 `{data_dir}/iscsi/scan-<타깃 이름의 SHA-256>.applied` 삭제를 시도하며 삭제 실패는 무시한다
+- **AND** 적용 지문이 없으면 기존 세션이 있어도 포털마다 정적 기록에 인증 설정을 다시 쓰고 세션 수를 확인한다
+
 ### Requirement: 한 노드가 실패해도 다른 노드의 결과를 보인다
 
 API는 `nodes`로 고른 노드(목록이 없거나 비어 있으면 전체)에서 위트니스와 중복을 빼고 병렬로 훑어보며 개별 노드의 실패는 200 응답의 `nodes[].error`에 적어야 한다(SHALL).
+
+#### Scenario: 없는 노드를 고른다
+
+- **WHEN** 접속 검사를 통과했지만 `nodes`에 등록되지 않은 이름이 하나라도 있다
+- **THEN** 훑어보기를 시작하기 전에 요청 전체를 404 `not_found`로 거절한다
+
+#### Scenario: 처리기가 없는 노드를 고른다
+
+- **GIVEN** 노드 데몬은 Linux에서만 훑어보기 처리기를 둔다
+- **WHEN** 온라인 작업 노드에 로컬 처리기가 없거나 원격 호출이 `Unimplemented`로 끝난다
+- **THEN** 그 노드의 오류는 `this node does not scan SAN storage`다
 
 #### Scenario: 일부 노드만 응답한다
 
 - **GIVEN** 노드 `a`만 `uuid.1`을 보고 `b`에는 닿지 않는다
 - **WHEN** 두 노드에 NVMe 접속을 지정해 훑어본다
 - **THEN** `luns[0].nodes`에는 `a`의 id만 있고 `nodes`에는 이름순으로 `a`의 `initiator`, `b`의 오류와 양쪽의 `locking`이 보인다
-- **AND** 오프라인 노드도 `the node is offline`으로 남고 노드별 응답 대기 한도는 150초다
+- **AND** 오프라인 노드도 `the node is offline`으로 남는다
 
 #### Scenario: 이니시에이터 이름이 같다
 
 - **WHEN** `a`와 `b`가 모두 `nqn.x`를 알리고 `b`는 `refused` 오류도 알린다
 - **THEN** 두 노드에 상대와 이름이 같다는 오류가 붙고 `b`의 오류는 `refused`로 시작한다
 
+### Requirement: 노드에서 접속과 LUN 목록을 기다리는 시간을 제한한다
+
+노드는 접속을 최대 60초 기다린 뒤 iSCSI 세션을 다시 읽고 LUN을 찾아야 하며, API는 로컬 훑어보기 전체와 원격 호출 한 번에 각각 150초 한도를 두어야 한다(SHALL).
+
 #### Scenario: 포털이 응답하지 않는다
 
 - **WHEN** 접속이 60초 안에 끝나지 않는다
 - **THEN** 접속 작업은 계속 돌고 `some portals do not answer; still connecting`과 함께 이미 보이는 LUN을 돌려줄 수 있다
-- **AND** 앞 접속이 끝나기 전 새 접속 요청은 겹쳐 시작하지 않고 LUN 목록 읽기 자체의 한도는 120초다
+- **AND** 앞 접속이 끝나기 전 같은 노드에 다시 접속을 지정하면 새 접속을 시작하지 않고 `still connecting from an earlier scan; try again soon`을 붙여 목록 읽기로 넘어간다
+
+#### Scenario: iSCSI 세션이나 LUN을 읽는 데 오래 걸린다
+
+- **WHEN** 노드가 LUN 목록을 읽으려 한다
+- **THEN** 접속을 생략하거나 NVMe를 지정해도 먼저 `iscsiadm -m session --rescan`을 최대 20초 기다리며 실패해도 계속한다
+- **AND** 목록 읽기는 120초 한도다. 이 한도가 먼저 끝나면 `reading the LUNs takes too long; some do not answer`가 노드 오류가 된다
+
+#### Scenario: API의 대기 시간이 먼저 끝난다
+
+- **WHEN** 로컬 노드의 훑어보기가 150초 안에 끝나지 않는다
+- **THEN** 응답은 200이고 그 노드에는 `timed out`을 적으며 그 노드의 LUN과 이니시에이터 이름은 결과에 넣지 않는다
+- **AND** 원격 요청은 RPC마다 150초 한도를 둔다. 채널 생성·연결 실패나 대상 id 불일치로 처리되지 않았다고 판정하고 다른 링크를 고르면 한 번 더 보낸다. 시간 초과는 재시도하지 않는다
 
 ### Requirement: 같은 LUN은 WWID로 합친다
 
@@ -182,6 +261,11 @@ API는 온라인이고 `status.san.locking`이 참인 노드에 사용 중인 VG
 ### Requirement: VG를 만들기 직전에 고른 LUN을 다시 읽는다
 
 노드는 잠금 데몬과 설정을 확인한 뒤 WWID로 장치를 다시 찾아 내용 판정이 `empty`이고 장치가 하나이거나 여러 장치가 다중 경로로 묶였을 때만 공유 VG 생성을 시도해야 한다(SHALL).
+
+#### Scenario: 같은 노드에 다른 LUN도 있다
+
+- **WHEN** `lsblk` 결과와 sysfs에서 SAN 장치의 WWID를 확인한다
+- **THEN** 지정한 WWID의 장치만 내용 검사에 넘기고 다른 LUN에는 `blockdev --flushbufs`나 `wipefs`를 실행하지 않는다
 
 #### Scenario: LUN의 내용이 달라졌다
 
@@ -269,7 +353,40 @@ API는 `StoragePool` 매니페스트의 `secretRef`를 풀 때 NVMe 포털과 NQ
 
 - **WHEN** 첫 접속 때 `/etc/nvme/hostid`와 `hostnqn`이 없다
 - **THEN** UUID와 이를 넣은 호스트 NQN을 만들어 보존하고 읽을 수 없는 파일은 덮어쓰지 않는다
-- **AND** 인증 키를 열 수 없으면 인증 없이 시도하지 않으며 연결할 때 sysfs의 두 인증 키 파일 권한을 0600으로 바꾸려 한다
+- **AND** 인증 키를 열 수 없으면 인증 없이 시도하지 않는다
+
+#### Scenario: 새로 붙일 포털이 없어도 키 파일 권한을 고친다
+
+- **WHEN** 공유 LVM 풀을 확인하거나 훑어보면서 대상과 호스트 식별 검사를 통과해 NVMe 연결을 확인한다
+- **THEN** 새로 연결할 포털이 없어도 `/sys/class/nvme` 아래 다른 대상의 컨트롤러까지 모두 돌며 `dhchap_secret`과 `dhchap_ctrl_secret`의 권한을 `0600`으로 바꾸려 한다
+- **AND** 새 연결 요청을 쓰고 커널의 응답을 읽어 본 뒤에도 같은 처리를 한다. 파일이 없으면 건너뛰고 그 밖의 권한 변경 실패는 경고만 남긴다
+
+#### Scenario: 인증이나 포털을 바꾼 뒤에도 연결이 남는다
+
+- **WHEN** 풀에서 `nvme_auth`로 키를 바꾸거나 인증을 끄고 `nvme_portals`에서 연결된 포털 하나를 뺀다
+- **THEN** 노드는 기존 연결을 끊지 않고 뺀 포털의 컨트롤러도 남겨 둔다
+- **AND** 바뀐 인증 설정은 다음에 새 연결을 만들 때 쓴다. 커널이 다시 연결하는 중인 컨트롤러에도 접속 요청을 따로 쓰지 않는다
+
+### Requirement: NVMe 경로가 하나라도 살아 있으면 연결에 성공한다
+
+드라이버는 연결 결과를 모아 대상 NQN의 TCP 컨트롤러 중 하나라도 `live`면 다른 포털에 오류가 있어도 연결 확인에 성공해야 한다(SHALL).
+
+#### Scenario: 빠진 포털에 연결하지 못한다
+
+- **WHEN** 두 포털 중 하나는 `live`이고 나머지 하나에 연결하지 못한다
+- **THEN** 드라이버는 연결 확인에 성공한다. 풀 준비 여부는 이어지는 VG 검사와 다중 경로 설정에도 달려 있다
+
+#### Scenario: 한 포털의 주소가 여럿이고 다른 포털이 실패한다
+
+- **WHEN** 노드가 포털마다 최대 2초씩 나란히 이름을 풀고 빠진 포털에 병렬로 연결한다
+- **THEN** 각 포털 안에서는 주소를 순서대로 시도해 첫 성공에서 멈추고 모두 실패하면 마지막 오류를 쓴다. 주소가 없으면 이름을 풀 수 없다고 알린다
+- **AND** 대상 NQN에 `live`가 없고 실패가 있으면 포털 목록 순서상 첫 오류를 돌려준다. `connecting`인 기존 컨트롤러만 있고 새 시도의 오류가 없으면 성공한다
+
+#### Scenario: 커널이 연결 요청을 거절한다
+
+- **WHEN** `/dev/nvme-fabrics`를 열거나 연결을 요청하고 결과를 읽을 때 오류가 난다
+- **THEN** `ENOENT`는 커널 모듈 미적재, `ECONNREFUSED`는 주소와 포트 확인, `ENOKEY`는 키 필요, `EKEYREJECTED`·`EACCES`·`EPERM`은 인증 실패로 알린다
+- **AND** `EIO`는 배열이 거절했으니 대상 NQN과 호스트 NQN의 허용 여부를 확인하라고 알리고 나머지는 운영체제 오류 글을 쓴다. 연결 옵션과 키는 붙이지 않는다
 
 ### Requirement: NVMe 포털이 여럿이면 커널 다중 경로가 필요하다
 
@@ -363,20 +480,24 @@ CLI는 `san scan`에서 접속을 생략하거나 iSCSI와 NVMe/TCP 중 하나�
 | 노드 잠금 준비는 한 번에 한 노드만 받는다 | `crates/orbivisor-api/src/san.rs::prepare` `crates/orbivisor-api/src/san.rs::restart_blocker` `crates/orbivisor-api/src/backups.rs::check_online` | `crates/orbivisor-api/tests/san.rs::busy_nodes_are_refused` `crates/orbivisor-api/tests/san.rs::nodes_are_prepared_one_at_a_time` | 시험 |
 | 잠금 준비로 HA와 이중화 VM의 리스를 위태롭게 하지 않는다 | `crates/orbivisor-api/src/san.rs::guarded_vms` `crates/orbivisor-api/src/san.rs::restart_blocker` `crates/orbivisor-api/src/san.rs::prepare` `crates/orbivisor-types/src/vm.rs::ha_active` | `crates/orbivisor-api/tests/san.rs::a_node_the_quorum_needs_is_refused_while_ha_vms_run_elsewhere` | 시험 |
 | 노드마다 겹치지 않는 잠금 번호를 정한다 | `crates/orbivisor-api/src/san.rs::prepare` `crates/orbivisor-api/src/san.rs::pick_host_id` `crates/orbivisor-api/src/san.rs::taken_host_ids` `crates/orbivisor-api/src/san.rs::reported` | `crates/orbivisor-api/tests/san.rs::a_node_gets_the_smallest_free_host_id` `crates/orbivisor-api/tests/san.rs::a_node_keeps_its_host_id` | 시험 |
-| 관리자가 지정한 잠금 설정을 보존한다 | `crates/orbivisor-driver/src/san.rs::configure_locking` | `crates/orbivisor-driver/src/san.rs::a_new_node_gets_its_lock_settings` `crates/orbivisor-driver/src/san.rs::an_existing_host_id_is_kept` `crates/orbivisor-driver/src/san.rs::settings_made_by_the_administrator_are_left_alone` `crates/orbivisor-driver/src/san.rs::invalid_settings_are_taken_back` | 시험 |
+| 관리자가 지정한 잠금 설정을 보존한다 | `crates/orbivisor-driver/src/san.rs::configure_locking` `crates/orbivisor-driver/src/san.rs::host_id` `crates/orbivisor-api/src/tasks/san.rs::prepare` | `crates/orbivisor-driver/src/san.rs::a_new_node_gets_its_lock_settings` `crates/orbivisor-driver/src/san.rs::an_existing_host_id_is_kept` `crates/orbivisor-driver/src/san.rs::settings_made_by_the_administrator_are_left_alone` `crates/orbivisor-driver/src/san.rs::invalid_settings_are_taken_back` `crates/orbivisor-driver/src/san.rs::missing_packages_are_named_before_anything_changes` `crates/orbivisor-driver/src/san.rs::a_second_try_continues` | 시험 |
 | 잠금 데몬을 켜는 동안 노드 데몬을 멈춘다 | `crates/orbivisor-api/src/tasks/san.rs::prepare` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/tasks.rs::perform` `crates/orbivisor-driver/src/san.rs::start_script` `crates/orbivisor-driver/src/san.rs::check_locking` | `crates/orbivisor-driver/src/san.rs::orbivisord_starts_again_even_when_a_lock_daemon_does_not` `crates/orbivisor-driver/src/san.rs::the_state_needs_the_setting_and_the_daemon` | 시험 |
 | 노드는 잠금 준비 상태를 알린다 | `crates/orbivisor-driver/src/san.rs::state` `crates/orbivisord/src/pools.rs::san_state` `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::SAN_EVERY` | `crates/orbivisor-driver/src/san.rs::the_state_needs_the_setting_and_the_daemon` `crates/orbivisord/src/pools.rs::an_unprepared_node_says_so` | 시험 |
 | 기존 풀이 쓰는 타깃으로는 새 접속을 시도하지 않는다 | `crates/orbivisor-api/src/san.rs::scan` `crates/orbivisor-api/src/san.rs::check_like_a_pool` `crates/orbivisord/src/pools.rs::SanScanner` | `crates/orbivisor-api/tests/san.rs::a_scan_shows_which_nodes_see_each_lun` | 시험 |
-| 한 노드가 실패해도 다른 노드의 결과를 보인다 | `crates/orbivisor-api/src/san.rs::scan` `crates/orbivisor-api/src/san.rs::scan_node` `crates/orbivisor-api/src/san.rs::mark_shared_initiators` `crates/orbivisor-peer/src/client.rs::san_scan` `crates/orbivisor-peer/src/server.rs::san_scan` `crates/orbivisord/src/pools.rs::SanScanner` `crates/orbivisord/src/pools.rs::connect` `crates/orbivisord/src/pools.rs::scan` `crates/orbivisord/src/pools.rs::SCAN_CONNECT_TIMEOUT` `crates/orbivisor-driver/src/luns.rs::luns` `crates/orbivisor-driver/src/luns.rs::rescan` | `crates/orbivisor-api/tests/san.rs::a_scan_shows_which_nodes_see_each_lun` `crates/orbivisor-api/src/san.rs::nodes_that_share_an_initiator_name_are_marked` | 시험 (실기 미확인) |
+| 감사 설명에 작업 대상과 접속 주소를 적는다 | `crates/orbivisor-api/src/san.rs::prepare` `crates/orbivisor-api/src/san.rs::create_volume_group` `crates/orbivisor-api/src/san.rs::scan` | — | 코드 |
+| 훑어보기로 붙은 연결은 다음 풀에서 이어 쓴다 | `crates/orbivisor-api/src/san.rs::scan` `crates/orbivisord/src/pools.rs::SanScanner` `crates/orbivisord/src/pools.rs::connect` `crates/orbivisord/src/pools.rs::iscsi_login` `crates/orbivisord/src/pools.rs::extended` `crates/orbivisord/src/pools.rs::iscsi_login_static` `crates/orbivisord/src/pools.rs::iscsi_auth_args` `crates/orbivisord/src/pools.rs::write_applied` `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisor-driver/src/nvme.rs::connect` | — | 코드 (실기 미확인) |
+| 한 노드가 실패해도 다른 노드의 결과를 보인다 | `crates/orbivisor-api/src/resources.rs::lookup` `crates/orbivisor-api/src/error.rs::not_found` `crates/orbivisord/src/member.rs::start_inner` `crates/orbivisor-api/src/san.rs::scan` `crates/orbivisor-api/src/san.rs::scan_node` `crates/orbivisor-api/src/san.rs::mark_shared_initiators` `crates/orbivisor-peer/src/client.rs::san_scan` `crates/orbivisor-peer/src/server.rs::san_scan` | `crates/orbivisor-api/tests/san.rs::a_scan_shows_which_nodes_see_each_lun` `crates/orbivisor-api/src/san.rs::nodes_that_share_an_initiator_name_are_marked` | 시험 (실기 미확인) |
+| 노드에서 접속과 LUN 목록을 기다리는 시간을 제한한다 | `crates/orbivisor-api/src/san.rs::SCAN_TIMEOUT` `crates/orbivisor-api/src/san.rs::scan_node` `crates/orbivisor-api/src/san.rs::scan` `crates/orbivisor-peer/src/client.rs::san_scan` `crates/orbivisor-peer/src/client.rs::send_bulk` `crates/orbivisor-peer/src/client.rs::send` `crates/orbivisor-peer/src/client.rs::not_sent` `crates/orbivisor-peer/src/client.rs::within` `crates/orbivisord/src/pools.rs::SanScanner` `crates/orbivisord/src/pools.rs::connect` `crates/orbivisord/src/pools.rs::scan` `crates/orbivisord/src/pools.rs::SCAN_CONNECT_TIMEOUT` `crates/orbivisor-driver/src/luns.rs::rescan` `crates/orbivisor-driver/src/luns.rs::luns` `crates/orbivisor-driver/src/luns.rs::LIST_TIMEOUT` | — | 코드 (실기 미확인) |
 | 같은 LUN은 WWID로 합친다 | `crates/orbivisor-driver/src/luns.rs::san_wwid` `crates/orbivisor-driver/src/luns.rs::find_luns` `crates/orbivisor-types/src/san.rs::merge_luns` `crates/orbivisor-types/src/san.rs::clean_text` | `crates/orbivisor-driver/src/luns.rs::only_san_luns_are_listed_once_each` `crates/orbivisor-types/src/san.rs::luns_seen_by_several_nodes_become_one` `crates/orbivisor-types/src/san.rs::text_from_the_array_is_cleaned` | 시험 (실기 미확인) |
 | 잠금이 준비된 노드에 겹치지 않는 VG 만들기를 맡긴다 | `crates/orbivisor-api/src/san.rs::create_volume_group` `crates/orbivisor-api/src/san.rs::creating_vg` `crates/orbivisor-api/src/tasks/san.rs::create_vg` `crates/orbivisor-types/src/san.rs::clean_text` | `crates/orbivisor-api/tests/san.rs::a_volume_group_needs_a_prepared_node_and_a_free_name` | 시험 |
-| VG를 만들기 직전에 고른 LUN을 다시 읽는다 | `crates/orbivisor-driver/src/luns.rs::create_vg` `crates/orbivisor-driver/src/luns.rs::read_content` `crates/orbivisor-driver/src/luns.rs::head_is_zero` `crates/orbivisor-driver/src/luns.rs::VGCREATE_TIMEOUT` `crates/orbivisor-driver/src/san.rs::check_locking` | `crates/orbivisor-driver/src/luns.rs::a_vg_is_made_only_on_an_empty_lun` `crates/orbivisor-driver/src/luns.rs::an_existing_vg_is_never_taken_as_made` `crates/orbivisor-driver/src/luns.rs::paths_that_are_not_bundled_are_refused` `crates/orbivisor-driver/src/luns.rs::an_unprepared_node_makes_nothing` | 시험 (실기 미확인) |
+| VG를 만들기 직전에 고른 LUN을 다시 읽는다 | `crates/orbivisor-driver/src/luns.rs::create_vg` `crates/orbivisor-driver/src/luns.rs::find_luns` `crates/orbivisor-driver/src/luns.rs::read_content` `crates/orbivisor-driver/src/luns.rs::head_is_zero` `crates/orbivisor-driver/src/luns.rs::VGCREATE_TIMEOUT` `crates/orbivisor-driver/src/san.rs::check_locking` | `crates/orbivisor-driver/src/luns.rs::a_vg_is_made_only_on_an_empty_lun` `crates/orbivisor-driver/src/luns.rs::an_existing_vg_is_never_taken_as_made` `crates/orbivisor-driver/src/luns.rs::paths_that_are_not_bundled_are_refused` `crates/orbivisor-driver/src/luns.rs::an_unprepared_node_makes_nothing` | 시험 (실기 미확인) |
 | 다른 노드가 만든 공유 VG는 UUID를 대조해 등록한다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::shared_vg_uuid` `crates/orbivisor-driver/src/luns.rs::import_vg` | `crates/orbivisord/src/pools.rs::a_vg_made_on_another_node_is_imported` `crates/orbivisor-driver/src/luns.rs::a_vg_is_imported_only_when_it_is_the_same_one` `crates/orbivisor-driver/src/luns.rs::the_known_vg_is_imported` | 시험 (실기 미확인) |
 | NVMe/TCP 포털과 서브시스템 이름을 검사한다 | `crates/orbivisor-types/src/storage.rs::NvmeTarget` `crates/orbivisor-types/src/storage.rs::nvme_address` `crates/orbivisor-types/src/storage.rs::valid_portal` `crates/orbivisor-types/src/storage.rs::valid_nqn` `crates/orbivisor-api/src/resources.rs::create_pool` | `crates/orbivisor-types/src/storage.rs::validates_nvme_targets` `crates/orbivisor-api/tests/san.rs::a_scan_shows_which_nodes_see_each_lun` | 시험 |
 | NVMe 인증과 포털 목록은 각각 통째로 바꾼다 | `crates/orbivisor-api/src/resources.rs::PoolPatch` `crates/orbivisor-api/src/resources.rs::patch_pool` `crates/orbivisor-types/src/storage.rs::NvmeTarget` `crates/orbivisor-types/src/storage.rs::valid_dhchap_key` | `crates/orbivisor-api/tests/pools_nvme.rs::nvme_keys_are_write_only_and_can_be_replaced` `crates/orbivisor-types/src/storage.rs::validates_nvme_targets` | 시험 |
 | NVMe 키는 쓰기만 한다 | `crates/orbivisor-api/src/pools.rs::redact` `crates/orbivisor-api/src/pools.rs::redact_json` `crates/orbivisor-types/src/history.rs::secret_paths` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::SECRETS` | `crates/orbivisor-api/tests/pools_nvme.rs::nvme_keys_are_write_only_and_can_be_replaced` `crates/orbivisor-api/src/pools.rs::nvme_views_drop_only_the_keys` `crates/orbivisor-api/src/pools.rs::history_masks_every_field_the_view_drops` | 시험 |
-| 선언형 적용은 접속 대상이 달라지면 저장한 키를 채우지 않는다 | `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::SECRET_TARGETS` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::PoolAdapter` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::fixed_backend` | `crates/orbivisor-api/tests/pools_nvme.rs::declarative_keeps_nvme_keys_by_reference` | 시험 |
-| NVMe 컨트롤러가 없는 포털만 연결한다 | `crates/orbivisor-driver/src/nvme.rs::host_identity` `crates/orbivisor-driver/src/nvme.rs::connect` `crates/orbivisor-driver/src/nvme.rs::connect_one` `crates/orbivisor-driver/src/nvme.rs::controllers` `crates/orbivisor-driver/src/nvme.rs::state` `crates/orbivisor-driver/src/nvme.rs::hide_secrets` `crates/orbivisord/src/pools.rs::nvme_connect` | `crates/orbivisor-driver/src/nvme.rs::connects_only_the_missing_portal_and_keeps_the_key_out_of_errors` `crates/orbivisor-driver/src/nvme.rs::leaves_a_reconnecting_controller_to_the_kernel` `crates/orbivisor-driver/src/nvme.rs::keeps_the_host_identity_and_rejects_an_unreadable_one` `crates/orbivisor-driver/src/nvme.rs::refuses_a_missing_key_and_bad_values` `crates/orbivisor-driver/src/nvme.rs::the_keys_of_a_connection_are_readable_by_root_only` | 시험 (실기 미확인) |
+| 선언형 적용은 접속 대상이 달라지면 저장한 키를 채우지 않는다 | `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::SECRET_TARGETS` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::keep_server_fields` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::precheck` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::fixed_backend` | `crates/orbivisor-api/tests/pools_nvme.rs::declarative_keeps_nvme_keys_by_reference` | 시험 |
+| NVMe 컨트롤러가 없는 포털만 연결한다 | `crates/orbivisor-driver/src/nvme.rs::host_identity` `crates/orbivisor-driver/src/nvme.rs::connect` `crates/orbivisor-driver/src/nvme.rs::connect_one` `crates/orbivisor-driver/src/nvme.rs::controllers` `crates/orbivisor-driver/src/nvme.rs::state` `crates/orbivisor-driver/src/nvme.rs::hide_secrets` `crates/orbivisor-driver/src/nvme.rs::connect_options` `crates/orbivisord/src/pools.rs::nvme_connect` `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::repair_san` `crates/orbivisor-api/src/resources.rs::patch_pool` | `crates/orbivisor-driver/src/nvme.rs::connects_only_the_missing_portal_and_keeps_the_key_out_of_errors` `crates/orbivisor-driver/src/nvme.rs::leaves_a_reconnecting_controller_to_the_kernel` `crates/orbivisor-driver/src/nvme.rs::keeps_the_host_identity_and_rejects_an_unreadable_one` `crates/orbivisor-driver/src/nvme.rs::refuses_a_missing_key_and_bad_values` `crates/orbivisor-driver/src/nvme.rs::the_keys_of_a_connection_are_readable_by_root_only` | 시험 (실기 미확인) |
+| NVMe 경로가 하나라도 살아 있으면 연결에 성공한다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisor-driver/src/nvme.rs::resolve` `crates/orbivisor-driver/src/nvme.rs::RESOLVE_TIMEOUT` `crates/orbivisor-driver/src/nvme.rs::connect` `crates/orbivisor-driver/src/nvme.rs::connect_portal` `crates/orbivisor-driver/src/nvme.rs::connect_one` `crates/orbivisor-driver/src/nvme.rs::connect_error` | `crates/orbivisor-driver/src/nvme.rs::connects_only_the_missing_portal_and_keeps_the_key_out_of_errors` `crates/orbivisor-driver/src/nvme.rs::leaves_a_reconnecting_controller_to_the_kernel` | 시험 (실기 미확인) |
 | NVMe 포털이 여럿이면 커널 다중 경로가 필요하다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::repair_san` `crates/orbivisor-driver/src/nvme.rs::multipath` `crates/orbivisor-driver/src/nvme.rs::spread_io` | `crates/orbivisord/src/pools.rs::lvm_shared_pools_connect_over_nvme` `crates/orbivisor-driver/src/nvme.rs::spreads_io_but_keeps_an_admin_choice` | 시험 (실기 미확인) |
 | iSCSI 다중 경로를 준비할 때 관리자의 설정을 보존한다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::SanScanner` `crates/orbivisor-driver/src/san.rs::ensure_multipath` | `crates/orbivisord/src/pools.rs::iscsi_pools_with_many_portals_turn_multipathd_on` `crates/orbivisor-driver/src/san.rs::multipath_is_set_up_once` `crates/orbivisor-driver/src/san.rs::a_multipath_choice_of_the_administrator_is_kept` | 시험 (실기 미확인) |
 | 준비된 풀의 경로가 줄어들면 풀 단위로 경보를 낸다 | `crates/orbivisor-types/src/storage.rs::pool_missing_paths` `crates/orbivisor-types/src/node.rs::IscsiState` `crates/orbivisor-types/src/node.rs::NvmeState` `crates/orbivisor-api/src/alerts/engine.rs::path_down_findings` `crates/orbivisor-api/src/alerts/engine.rs::leader_rules` `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` `crates/orbivisor-types/src/alert.rs::default_safety_rules` `crates/orbivisor-types/src/alert.rs::is_san_connect` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` | `crates/orbivisor-types/src/storage.rs::missing_paths_are_counted_per_ready_node` `crates/orbivisor-types/src/alert.rs::pool_path_down_condition` `crates/orbivisor-api/tests/alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety` | 시험 |
@@ -390,6 +511,7 @@ CLI는 `san scan`에서 접속을 생략하거나 iSCSI와 NVMe/TCP 중 하나�
 
 - **계보** — `docs/superpowers/specs/2026-12-28-plan181-san-connect-design.md` §3~§7·§10. 계획 91의 공유 LVM에 NVMe/TCP 접속, 잠금 준비, LUN 훑어보기, VG 만들기와 경로 경보를 더했다.
 - **설치와 노드 간 호출** RPM은 `device-mapper-multipath`를 권장한다(`packaging/rpm/orbivisor.spec`). 노드 사이의 훑어보기는 `crates/orbivisor-peer/src/san.rs::SanSource`가 맡으며 위트니스는 이 처리기를 제공하지 않는다.
+- **코드로만 확인한 동작** 감사 화면의 세 작업명은 `web/src/audit/i18n/ko.json`과 `web/src/audit/i18n/en.json`에서 확인했다. 감사 설명, 훑어본 연결과 CHAP 기록의 유지, 적용 지문 삭제, 세션 재조회와 60·20·120·150초 한도는 해당 동작을 직접 단언하는 시험을 찾지 못했다.
 - **실기 확인** — 설계 §10과 `docs/guide/storage.md`의 공유 LVM 절은 Linux `nvmet-tcp` 타깃으로 두 노드의 접속과 경로 단절·복구를 확인했다고 적었다. 실제 배열, 장시간 단절, 새 iSCSI 로그인과 multipathd 자동 설정은 확인하지 않았다(`U-166`).
 - **문서와 코드의 차이**
   - 설계 §3·§5의 `host_key`·`controller_key`와 `--nvme-host-key-file`은 구현에서 `auth.key`·`auth.mutual.key`와 `--nvme-key-file`·`--nvme-mutual-key-file`이다(`D-1407`).
@@ -398,11 +520,14 @@ CLI는 `san scan`에서 접속을 생략하거나 iSCSI와 NVMe/TCP 중 하나�
   - 설계 §3은 iSCSI에도 `paths[]`를 적는다. 현재 `IscsiState`는 `initiator`와 `sessions`를 쓰고 `paths`는 `NvmeState`에만 있다(`D-1410`).
 - **시험이 없는 시나리오** — 근거가 `시험`인 규칙 안에서 다음은 코드로 확인했다.
   - 기능 미지원 때 SAN 세 API의 409, 위트니스·오프라인 거절, 다른 노드의 다시 시작·패키지 설치와 클러스터 업그레이드, 이중화 VM의 위치 검사.
+  - 기존 번호를 공유 VG에서 가져오는 경우, 이미 알린 번호의 충돌과 빈 번호 소진, `sanlock`이 꺼져 있고 `lvmlockd`가 돌 때의 성공.
   - 설정 전후의 중단 조건 재검사, 실제 systemd 유닛 실행과 재시작 뒤 Task 이어받기, 잠금 정보 재사용 시간 60초.
-  - 감사 화면의 세 작업명은 `web/src/audit/i18n/ko.json`과 `web/src/audit/i18n/en.json`에서 확인했다. 감사 설명, 접속 없는 훑어보기, 위트니스·중복 제외, 오프라인 오류, 원격 호출과 60·120·150초 대기 한도.
+  - 접속 없는 훑어보기, 위트니스·중복 제외, 오프라인 오류, 없는 노드와 처리기 없는 노드의 구분, Linux에서의 처리기 설치, 원격 호출.
   - 생성할 WWID 정리 검사, LVM-thin 이름 충돌, 실행기에서의 중복 재검사, 600초 한도, 비교할 UUID가 없을 때의 자동 등록과 UUID가 둘인 VG의 등록 거절.
   - 키를 가린 watch 이벤트의 전달, 키 길이의 모든 허용 조합, 포털별 상태 우선순위, `queue-depth` 실패 뒤 대체 정책.
+  - 변경한 키의 적용 시점과 뺀 포털의 연결 유지, 다른 대상의 키 파일 권한 변경과 실패 처리, 이름 풀이 한도, 포털 병렬 처리와 주소 순서, 여러 오류 중 첫 오류 선택, 커널 모듈 미적재 이외의 오류 번호별 설명.
   - 풀 경보의 상세 문구, 지속 시간·등급과 트리 규칙의 기능 검사, 웹의 관리자 권한 검사.
 - **다루지 않는 것** — 풀 공통 API와 `pool create`·`pool set`·`pool get`은 `storage-pools`, 공유 VG의 준비 판정과 iSCSI 세션은 `shared-lvm`, PV 경로의 HA 검사는 `ha-checks`가 다룬다. Task 공통 규칙은 `tasks`, 기본 규칙 설치·평가·알림은 `alert-defaults`·`alert-rules`·`alerts`, 저장 비밀 잠금은 `stored-secrets`, 매니페스트 적용은 `declarative-apply`가 다룬다.
 - **남은 의문**
+  - 의문(`Q-1973`) — 훑어보기의 접속 대기 60초, 세션 재조회 20초, LUN 목록 읽기 120초를 더하면 200초다. 각 단계가 한도 안에 끝나도 합계가 150초를 넘으면 그 노드의 결과를 받지 못할 수 있다. 느린 배열에서의 발생 여부와 150초로 먼저 끊는 의도는 확인하지 않았다. `crates/orbivisord/src/pools.rs::scan`, `crates/orbivisor-driver/src/luns.rs::rescan`, `crates/orbivisor-driver/src/luns.rs::luns`, `crates/orbivisor-api/src/san.rs::scan_node`, `crates/orbivisor-peer/src/client.rs::san_scan`.
   - 결함 의심(`Q-1962`, [모의 드라이버로 재현](../../reviews/0f8586d5/reproduction.md#q-1962)) — 서명 없는 LUN의 첫 1 MiB가 모두 0이고 그 뒤에만 자료가 있으면 `empty`로 분류해 VG 생성을 시도할 수 있다. 설계 §4.4의 비어 있지 않은 LUN 보호 범위와 다르다. 2 MiB 임시 파일의 유일한 비영 바이트를 오프셋 1,048,575에서 1,048,576으로 옮기면 모의 `vgcreate` 호출이 발생했다. 실제 쓰기나 손실 여부는 확인하지 않았다. `crates/orbivisor-driver/src/luns.rs::read_content`, `crates/orbivisor-driver/src/luns.rs::head_is_zero`, `crates/orbivisor-driver/src/luns.rs::create_vg`.
