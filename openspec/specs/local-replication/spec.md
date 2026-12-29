@@ -1,6 +1,6 @@
 # local-replication
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 placement · 계보 계획 55, 59, 103, 177 · 안내서 `docs/guide/ha.md#로컬-디스크-복제와-ha`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 placement · 계보 계획 55, 59, 103, 177 · 안내서 `docs/guide/ha.md#로컬-디스크-복제와-ha`
 
 ## Purpose
 
@@ -661,6 +661,7 @@ CLI는 `vm replicate`로 회차를 돌려 끝나면 보낸 양과 방식을 알�
 - **THEN** 표준 오류에 대상마다 상태와 나이를 담은 `replication:` 줄이 나온다
 - **AND** 볼륨·풀을 읽을 수 있고 이중화하지 않은 로컬 디스크 VM을 만들거나 `vm set`으로 HA·복제 설정을 바꾼 결과 HA가 활성이고 복제 대상이 없으면 `has no replica (add --replicate)`로 끝나는 경고가 나온다
 - **AND** HA를 켜 둔 채 `vm set web --no-replicate`로 마지막 대상까지 빼도 같다
+- **AND** `spec.ft`가 객체인 VM에는 이 경고를 내지 않는다
 
 #### Scenario: 준비되었지만 쓸 수 없는 복제본
 
@@ -808,7 +809,7 @@ CLI는 `vm replicate`로 회차를 돌려 끝나면 보낸 양과 방식을 알�
   - 문서가 한계로 적은 것: 복제본을 지울 때 풀의 `wipe_on_delete`로 덮어 지우지 않는다(`docs/guide/storage.md`). 되돌린 마이그레이션의 대상은 다음 회차까지 `syncing`이다
     (`docs/guide/ha.md`, 설계 22절)
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
-  - `Q-1972` 결함 의심 — 이중화한 VM에 `vm set`으로 HA를 켜면 볼륨·풀 조회가 되는 로컬 디스크에 CLI가 `add --replicate`를 권할 수 있다. 웹은 이중화 VM을 제외하고 서버는 이중화와 복제를 함께 설정하면 409 `ft_conflict`로 거절한다. 근거는 `crates/orbivisorctl/src/cli.rs::vm`, `crates/orbivisorctl/src/cli.rs::ha_without_replication`, `crates/orbivisor-types/src/ft.rs::ft_conflicts`, `crates/orbivisor-api/src/ft_api.rs::check_conflicts`다.
+  - `Q-1972` — `ha_replica_warning`이 이중화 설정을 검사해 복제를 권하지 않는다. 이중화와 일반 복제의 동시 설정 제한은 유지된다.
   - 이미 대장에 있는 것: 복제를 받는 QEMU가 예약 CPU를 물려받는다(`Q-342`), 받는 QEMU에 격리의 겹이 없다(`Q-325`). 받는 QEMU는 OOM 점수를 0으로 되돌리므로 `Q-324`와는
     다르다. 암호화 전환 뒤 옛 볼륨의 복제본(`Q-174`)은 답을 찾았다: 전환은 새 id의 볼륨으로 바꾸므로 대상 노드의 청소나 다음 받기 준비가 옛 id의 복제본을 뗀 디스크로 보고 지운다.
   - 결함 의심: 전체 회차가 복제본에 쓰기 전에 실패해도 앞 복제본을 쓰지 못한다. 지금 동작 — `replicate`는 전체로 보낼 디스크가 하나라도 있으면 받는 쪽에 준비를 묻기 전에

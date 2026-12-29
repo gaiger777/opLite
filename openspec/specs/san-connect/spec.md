@@ -1,6 +1,6 @@
 # san-connect
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 storage · 계보 계획 181 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 storage · 계보 계획 181 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
 
 ## Purpose
 
@@ -206,7 +206,7 @@ API는 `nodes`로 고른 노드(목록이 없거나 비어 있으면 전체)에�
 
 ### Requirement: 노드에서 접속과 LUN 목록을 기다리는 시간을 제한한다
 
-노드는 접속을 최대 60초 기다린 뒤 iSCSI 세션을 다시 읽고 LUN을 찾아야 하며, API는 로컬 훑어보기 전체와 원격 호출 한 번에 각각 150초 한도를 두어야 한다(SHALL).
+노드는 접속을 최대 60초 기다린 뒤 iSCSI 세션을 다시 읽고 LUN을 찾아야 하며, API는 로컬 훑어보기 전체와 원격 호출 한 번에 각각 210초 한도를 두어야 한다(SHALL).
 
 #### Scenario: 포털이 응답하지 않는다
 
@@ -222,9 +222,9 @@ API는 `nodes`로 고른 노드(목록이 없거나 비어 있으면 전체)에�
 
 #### Scenario: API의 대기 시간이 먼저 끝난다
 
-- **WHEN** 로컬 노드의 훑어보기가 150초 안에 끝나지 않는다
+- **WHEN** 로컬 노드의 훑어보기가 210초 안에 끝나지 않는다
 - **THEN** 응답은 200이고 그 노드에는 `timed out`을 적으며 그 노드의 LUN과 이니시에이터 이름은 결과에 넣지 않는다
-- **AND** 원격 요청은 RPC마다 150초 한도를 둔다. 채널 생성·연결 실패나 대상 id 불일치로 처리되지 않았다고 판정하고 다른 링크를 고르면 한 번 더 보낸다. 시간 초과는 재시도하지 않는다
+- **AND** 원격 요청은 RPC마다 210초 한도를 둔다. 채널 생성·연결 실패나 대상 id 불일치로 처리되지 않았다고 판정하고 다른 링크를 고르면 한 번 더 보낸다. 시간 초과는 재시도하지 않는다
 
 ### Requirement: 같은 LUN은 WWID로 합친다
 
@@ -511,7 +511,7 @@ CLI는 `san scan`에서 접속을 생략하거나 iSCSI와 NVMe/TCP 중 하나�
 
 - **계보** — `docs/superpowers/specs/2026-12-28-plan181-san-connect-design.md` §3~§7·§10. 계획 91의 공유 LVM에 NVMe/TCP 접속, 잠금 준비, LUN 훑어보기, VG 만들기와 경로 경보를 더했다.
 - **설치와 노드 간 호출** RPM은 `device-mapper-multipath`를 권장한다(`packaging/rpm/orbivisor.spec`). 노드 사이의 훑어보기는 `crates/orbivisor-peer/src/san.rs::SanSource`가 맡으며 위트니스는 이 처리기를 제공하지 않는다.
-- **코드로만 확인한 동작** 감사 화면의 세 작업명은 `web/src/audit/i18n/ko.json`과 `web/src/audit/i18n/en.json`에서 확인했다. 감사 설명, 훑어본 연결과 CHAP 기록의 유지, 적용 지문 삭제, 세션 재조회와 60·20·120·150초 한도는 해당 동작을 직접 단언하는 시험을 찾지 못했다.
+- **코드로만 확인한 동작** 감사 화면의 세 작업명은 `web/src/audit/i18n/ko.json`과 `web/src/audit/i18n/en.json`에서 확인했다. 감사 설명, 훑어본 연결과 CHAP 기록의 유지, 적용 지문 삭제, 세션 재조회와 60·20·120·210초 한도는 해당 동작을 직접 단언하는 시험을 찾지 못했다.
 - **실기 확인** — 설계 §10과 `docs/guide/storage.md`의 공유 LVM 절은 Linux `nvmet-tcp` 타깃으로 두 노드의 접속과 경로 단절·복구를 확인했다고 적었다. 실제 배열, 장시간 단절, 새 iSCSI 로그인과 multipathd 자동 설정은 확인하지 않았다(`U-166`).
 - **문서와 코드의 차이**
   - 설계 §3·§5의 `host_key`·`controller_key`와 `--nvme-host-key-file`은 구현에서 `auth.key`·`auth.mutual.key`와 `--nvme-key-file`·`--nvme-mutual-key-file`이다(`D-1407`).
@@ -529,5 +529,5 @@ CLI는 `san scan`에서 접속을 생략하거나 iSCSI와 NVMe/TCP 중 하나�
   - 풀 경보의 상세 문구, 지속 시간·등급과 트리 규칙의 기능 검사, 웹의 관리자 권한 검사.
 - **다루지 않는 것** — 풀 공통 API와 `pool create`·`pool set`·`pool get`은 `storage-pools`, 공유 VG의 준비 판정과 iSCSI 세션은 `shared-lvm`, PV 경로의 HA 검사는 `ha-checks`가 다룬다. Task 공통 규칙은 `tasks`, 기본 규칙 설치·평가·알림은 `alert-defaults`·`alert-rules`·`alerts`, 저장 비밀 잠금은 `stored-secrets`, 매니페스트 적용은 `declarative-apply`가 다룬다.
 - **남은 의문**
-  - 의문(`Q-1973`) — 훑어보기의 접속 대기 60초, 세션 재조회 20초, LUN 목록 읽기 120초를 더하면 200초다. 각 단계가 한도 안에 끝나도 합계가 150초를 넘으면 그 노드의 결과를 받지 못할 수 있다. 느린 배열에서의 발생 여부와 150초로 먼저 끊는 의도는 확인하지 않았다. `crates/orbivisord/src/pools.rs::scan`, `crates/orbivisor-driver/src/luns.rs::rescan`, `crates/orbivisor-driver/src/luns.rs::luns`, `crates/orbivisor-api/src/san.rs::scan_node`, `crates/orbivisor-peer/src/client.rs::san_scan`.
+  - `Q-1973` — `SCAN_TIMEOUT`을 210초로 늘렸다. 접속 60초·세션 재조회 20초·LUN 목록 120초의 합보다 길다. 느린 외부 배열의 실제 응답 시간은 확인하지 않았다.
   - 결함 의심(`Q-1962`, [모의 드라이버로 재현](../../reviews/0f8586d5/reproduction.md#q-1962)) — 서명 없는 LUN의 첫 1 MiB가 모두 0이고 그 뒤에만 자료가 있으면 `empty`로 분류해 VG 생성을 시도할 수 있다. 설계 §4.4의 비어 있지 않은 LUN 보호 범위와 다르다. 2 MiB 임시 파일의 유일한 비영 바이트를 오프셋 1,048,575에서 1,048,576으로 옮기면 모의 `vgcreate` 호출이 발생했다. 실제 쓰기나 손실 여부는 확인하지 않았다. `crates/orbivisor-driver/src/luns.rs::read_content`, `crates/orbivisor-driver/src/luns.rs::head_is_zero`, `crates/orbivisor-driver/src/luns.rs::create_vg`.

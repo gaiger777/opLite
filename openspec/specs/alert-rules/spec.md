@@ -1,6 +1,6 @@
 # alert-rules
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185 · 안내서 `docs/guide/cluster.md#경보-규칙`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185 · 안내서 `docs/guide/cluster.md#경보-규칙`
 
 ## Purpose
 
@@ -645,6 +645,15 @@ API는 규칙 생성·변경에서 인증서 만료, 서버 오류, 노드 간 �
 - **THEN** 각각 `lb-tls`·`lb-proxy`·`wire-encryption`·`port-mirror`·`router-bgp`·`evpn-zone`을 확인하고 빠지면 409 `cluster_upgrading`으로 막는다
 - **AND** 인증서 만료 일수는 1~365, 서버 오류 비율은 1~100 범위만 허용한다. CLI에서 `--days`는 용량 소진·부하 분산 인증서 조건에, `--percent`는 `sdn_lb_server_errors`에 쓴다. 부하 분산기 두 조건과 나머지 노드 조건은 대상 종류가 다르다
 
+### Requirement: USB와 되읽기 조건의 공통 지원 확인
+
+규칙을 쓸 때 USB 미연결에는 `usb-redirect`를, VM 되읽기에는 `memory-reclaim`을 요구하고 조합의 잎까지 검사해야 한다(SHALL).
+
+#### Scenario: 한 노드에서만 빠진 기능
+
+- **WHEN** 노드 하나가 조건에 필요한 기능을 알리지 않고 조건을 다른 잎과 `any`로 묶는다
+- **THEN** 단독과 마찬가지로 409 `cluster_upgrading`이다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -675,6 +684,7 @@ API는 규칙 생성·변경에서 인증서 만료, 서버 오류, 노드 간 �
 | 웹의 켬/끔 스위치는 읽은 리비전으로 켬만 바꾼다 | `web/src/alerts/AlertRulesTab.tsx` | `web/src/alerts/AlertsPage.test.tsx` | 시험 |
 | Terraform은 조건을 서버의 JSON 모양 그대로 싣는다 | `terraform/internal/resources/kinds.go`, `crates/orbivisor-api/src/declarative/kinds/alert_rule.rs::AlertRuleAdapter` | — | 코드 |
 | 새 네트워크 조건은 트리 안에서도 공통 기능을 요구한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-types/src/alert.rs::is_lb_proxy` `crates/orbivisor-types/src/alert.rs::is_lb_tls` `crates/orbivisor-types/src/alert.rs::is_wire_encryption` `crates/orbivisor-types/src/alert.rs::is_port_mirror` `crates/orbivisor-types/src/alert.rs::is_router_bgp` `crates/orbivisor-types/src/alert.rs::is_evpn` `crates/orbivisorctl/src/alerts.rs::single` | `crates/orbivisor-types/src/alert.rs::sdn_conditions` `crates/orbivisorctl/src/alerts.rs::rule_arguments_become_the_spec` | 시험 |
+| USB와 되읽기 조건의 공통 지원 확인 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-types/src/alert.rs::is_memory_reclaim` | — | 코드 |
 
 ## 확인 메모
 
