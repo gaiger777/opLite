@@ -119,6 +119,14 @@ pub struct VgInfo {
     pub uuid: String,
     /// 이 노드에 보이지 않는 PV의 수(`vg_missing_pv_count`). 묻지 않았으면 0이다.
     pub missing_pvs: u64,
+    /// 이 노드에 보이는 LUN이 PV보다 작다: 다른 노드가 늘린 뒤의 크기를 아직 읽지 않았다([`vg_has_old_size`]).
+    pub old_size: bool,
+}
+
+/// `vgs`의 출력 `text`(표준 출력과 오류)에 볼륨 그룹 `vg`의 장치가 PV보다 작다는 경고가 있는지. 커널은 그런 장치의 새 자리에 있는 LV를
+/// 켜지 않는다.
+pub fn vg_has_old_size(vg: &str, text: &str) -> bool {
+    text.contains(&format!("PVs in VG {vg} have changed sizes"))
 }
 
 /// `vgs --reportformat json --units b --nosuffix -o vg_name,vg_lock_type,vg_size,vg_free[,vg_uuid]`의 출력을
@@ -157,6 +165,7 @@ pub fn parse_vgs(out: &[u8]) -> Result<Vec<VgInfo>, DriverError> {
             missing_pvs: field("vg_missing_pv_count")
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(0),
+            old_size: false,
         });
     }
     Ok(vgs)
@@ -2668,6 +2677,7 @@ mod tests {
                 free_bytes: 4 << 30,
                 uuid: String::new(),
                 missing_pvs: 0,
+                old_size: false,
             })
         }
     }
@@ -5344,6 +5354,7 @@ mod tests {
                     free_bytes: 4 << 30,
                     uuid: "Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s".into(),
                     missing_pvs: 1,
+                    old_size: false,
                 },
                 VgInfo {
                     name: "local".into(),
@@ -5352,6 +5363,7 @@ mod tests {
                     free_bytes: 0,
                     uuid: String::new(),
                     missing_pvs: 0,
+                    old_size: false,
                 },
             ]
         );

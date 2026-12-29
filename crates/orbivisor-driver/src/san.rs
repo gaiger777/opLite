@@ -115,8 +115,11 @@ impl SanHost {
             .filter(|id| (1..=2000).contains(id)))
     }
 
-    /// 이 노드가 공유 볼륨 그룹을 쓸 준비가 되었는지
+    /// 이 노드가 공유 볼륨 그룹을 쓸 준비가 되었는지. 데몬이 노드마다 늘 부르므로, FC 링크가 돌아올 때 `nvme-cli`의 규칙이 새로 붙인
+    /// 연결의 키도 여기서 가린다.
     pub async fn state(&self) -> Result<SanNodeState, String> {
+        let sys = self.root.join("sys");
+        crate::fc::bounded(move || crate::nvme::hide_secrets(&sys)).await;
         Ok(SanNodeState {
             locking: self.uses_lvmlockd().await? && self.active("lvmlockd.service").await?,
             host_id: self.host_id().await?,
@@ -124,17 +127,10 @@ impl SanHost {
         })
     }
 
-    /// 이 노드의 FC HBA 포트. 드라이버가 제때 답하지 않으면 오류다. 링크가 돌아올 때 `nvme-cli`의 규칙이 새로 붙인 연결의 키도 가린다.
+    /// 이 노드의 FC HBA 포트. 드라이버가 제때 답하지 않으면 오류다.
     pub async fn fc_ports(&self) -> Result<Vec<FcPort>, String> {
         let root = self.root.clone();
-        let read = move || {
-            let ports = crate::fc::fc_ports(&root);
-            if ports.iter().flat_map(|p| &p.targets).any(|t| t.nvme) {
-                crate::nvme::hide_secrets(&root.join("sys"));
-            }
-            ports
-        };
-        let ports = crate::fc::bounded(read).await;
+        let ports = crate::fc::bounded(move || crate::fc::fc_ports(&root)).await;
         ports.ok_or_else(|| crate::fc::NO_ANSWER.into())
     }
 
@@ -160,13 +156,21 @@ impl SanHost {
         crate::fc::bounded(read).await.unwrap_or(false)
     }
 
-    /// 볼륨 그룹의 장치 `devices`가 묶이지 않은 FC LUN이면 multipathd를 켠다. 방금 켰으면 묶일 때까지 `wait`만큼 기다린다: 그 전에
-    /// 볼륨 그룹을 시작하면 경로 하나를 쥐어 묶지 못한다. 묶이지 않았으면 까닭을 돌려준다.
+    /// 볼륨 그룹의 장치 `devices`를 이미 쓰고 있는지. 제때 읽지 못하면 그렇다고 본다.
+    async fn held(&self, devices: &[String]) -> bool {
+        let (root, devices) = (self.root.clone(), devices.to_vec());
+        let read = move || crate::fc::held(&root, &disks_of(&root, &devices));
+        crate::fc::bounded(read).await.unwrap_or(true)
+    }
+
+    /// 볼륨 그룹의 장치 `devices`가 묶이지 않은 FC LUN이면 multipathd를 켜고 묶일 때까지 `wait`만큼 기다린다: 그 전에 볼륨 그룹을
+    /// 시작하면 경로 하나를 쥐어 묶지 못한다. 이미 쓰는 볼륨 그룹이면 기다리지 않는다. 묶이지 않았으면 까닭을 돌려준다.
     pub async fn bundle_fc(&self, devices: &[String], wait: Duration) -> Result<(), String> {
         if !self.fc_unbundled(devices).await {
             return Ok(());
         }
-        if self.ensure_multipath().await? {
+        self.ensure_multipath().await?;
+        if !self.held(devices).await {
             for _ in 0..30 {
                 tokio::time::sleep(wait / 30).await;
                 if !self.fc_unbundled(devices).await {
@@ -253,7 +257,16 @@ impl SanHost {
 
     /// 잠금 데몬이 모두 도는지. 아니면 돌지 않는 것과 볼 곳을 알린다.
     pub async fn check_locking(&self) -> Result<(), String> {
-        for unit in LOCK_UNITS {
+        self.check_units(&LOCK_UNITS).await
+    }
+
+    /// 있는 볼륨 그룹을 바꿀 수 있는지. dlm이면 sanlock과 wdmd가 없다.
+    pub(crate) async fn check_lvmlockd(&self) -> Result<(), String> {
+        self.check_units(&LOCK_UNITS[2..]).await
+    }
+
+    async fn check_units(&self, units: &[&str]) -> Result<(), String> {
+        for unit in units {
             if !self.active(unit).await? {
                 return Err(format!(
                     "{unit} did not start; see `journalctl -u {unit}` on the node"
@@ -448,7 +461,13 @@ mod tests {
         assert_eq!(h.san.state().await, Ok(SanNodeState::default()));
         assert!(h.san.check_locking().await.is_err());
         h.runner.reply("systemctl is-active", CmdOutput::ok(""));
+        // 기능과 상관없이 늘 읽으므로 NVMe 연결의 키도 가린다.
+        let key = h.dir.path().join("sys/class/nvme/nvme0/dhchap_secret");
+        std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+        std::fs::write(&key, "DHHC-1").unwrap();
         assert!(!h.san.state().await.unwrap().locking);
+        let mode = std::os::unix::fs::PermissionsExt::mode(&key.metadata().unwrap().permissions());
+        assert_eq!(mode & 0o777, 0o600);
         h.runner.reply(
             "lvmconfig --typeconfig full global/use_lvmlockd",
             CmdOutput::ok("use_lvmlockd=1\n"),
@@ -533,9 +552,21 @@ mod tests {
         let error = h.san.bundle_fc(&vg, wait).await.unwrap_err();
         assert!(error.contains("did not combine"), "{error}");
         assert!(h.called("systemctl enable --now multipathd"));
-        write("sys/class/block/sdb/holders/dm-0".into(), "");
-        write("sys/class/block/dm-0/dm/uuid".into(), "mpath-3600\n");
-        assert_eq!(h.san.bundle_fc(&vg, wait).await, Ok(()));
+        // 이미 도는 multipathd가 막 묶는 중이다.
+        h.runner.reply("systemctl is-active", CmdOutput::ok(""));
+        let long = Duration::from_secs(3);
+        let combine = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            write("sys/class/block/dm-0/dm/uuid".into(), "mpath-3600\n");
+            write("sys/class/block/sdb/holders/dm-0".into(), "");
+        };
+        let (done, ()) = tokio::join!(h.san.bundle_fc(&vg, long), combine);
+        assert_eq!(done, Ok(()));
+        assert!(!h.san.held(&vg).await);
+        // 볼륨 그룹이 경로 하나를 쥐었으면 기다려도 묶이지 않는다.
+        write("sys/class/block/dm-0/dm/uuid".into(), "LVM-x\n");
+        let hour = Duration::from_secs(3600);
+        assert!(h.san.bundle_fc(&vg, hour).await.is_err());
     }
 
     #[tokio::test]

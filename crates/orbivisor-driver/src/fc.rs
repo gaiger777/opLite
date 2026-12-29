@@ -16,6 +16,8 @@ use tokio::sync::{Semaphore, watch};
 
 /// 이만큼 기다려도 끝나지 않는 다시 읽기는 두고 넘어간다.
 const SCAN_WAIT: Duration = Duration::from_secs(20);
+/// 커널은 NVMe 다시 읽기를 줄만 세우고 끝을 알리지 않는다: 이만큼 기다린 뒤에 크기를 잰다.
+const NVME_SCAN: Duration = Duration::from_secs(2);
 /// sysfs 읽기 하나를 기다리는 시간
 pub(crate) const READ_WAIT: Duration = Duration::from_secs(10);
 /// NVMe/FC 서브시스템에 붙이는 `nvme-cli`의 udev 규칙
@@ -263,8 +265,8 @@ fn fc_luns(root: &Path) -> BTreeMap<String, Vec<String>> {
 /// 디스크 `disks`로 가는 FC 경로(포트·대상 순). 같은 LUN으로 가지만 `disks`에 없는 경로는 묶이지 않아 쓰지 못하므로 `down`이다.
 ///
 /// `before`에 있다가 사라진 경로도 `down`으로 남긴다: 커널은 오래 끊긴 경로의 장치를, NVMe면 대상까지 지우므로 남은 것만 세면 온전해
-/// 보인다. 떼어 낸 HBA와 LUN만 거둔 대상(보이는데 LUN이 없음)은 남기지 않고, 새 경로가 생겨 앞에 본 수를 채우면(케이블을 옮김,
-/// 컨트롤러를 바꿈) 그만큼 잊는다.
+/// 보인다. 떼어 낸 HBA와 LUN만 거둔 대상(보이는데 LUN이 없음)은 남기지 않고, 포트나 대상이 같은 새 경로가 그 자리를 채우면(컨트롤러를
+/// 바꿈, 케이블을 옮김) 잊는다.
 pub fn fc_paths(root: &Path, disks: &[String], before: &[FcPath]) -> Vec<FcPath> {
     let mut paths: BTreeMap<(String, String), SanPathState> = BTreeMap::new();
     for (port, target, state) in disks.iter().flat_map(|d| disk_paths(root, d)) {
@@ -277,7 +279,8 @@ pub fn fc_paths(root: &Path, disks: &[String], before: &[FcPath]) -> Vec<FcPath>
         .flatten()
         .filter(|d| !disks.contains(d));
     for (port, target, _) in loose.flat_map(|d| disk_paths(root, &d)) {
-        paths.entry((port, target)).or_insert(SanPathState::Down);
+        // 같은 포트와 대상으로 다른 LUN은 온전할 수 있다.
+        paths.insert((port, target), SanPathState::Down);
     }
     let ports = all_ports(root);
     let lost = |gone: &&FcPath| {
@@ -287,14 +290,18 @@ pub fn fc_paths(root: &Path, disks: &[String], before: &[FcPath]) -> Vec<FcPath>
         })
     };
     let key = |p: &FcPath| (p.port.clone(), p.target.clone());
-    let missing = before.len().saturating_sub(paths.len());
-    let gone: Vec<_> = before
+    let mut new: Vec<_> = paths.keys().cloned().collect();
+    new.retain(|k| !before.iter().any(|b| key(b) == *k));
+    let mut gone: Vec<_> = before
         .iter()
         .filter(|p| !paths.contains_key(&key(p)))
         .filter(lost)
-        .take(missing)
         .map(key)
         .collect();
+    gone.retain(|(port, target)| {
+        let taken = new.iter().position(|(p, t)| p == port || t == target);
+        taken.map(|at| new.swap_remove(at)).is_none()
+    });
     paths.extend(gone.into_iter().map(|k| (k, SanPathState::Down)));
     paths
         .into_iter()
@@ -317,6 +324,17 @@ pub fn unbundled(root: &Path, disks: &[String]) -> bool {
     fc_luns(root).values().any(|lun| {
         lun.len() > 1 && lun.iter().any(|d| disks.contains(d)) && !lun.iter().any(bundled)
     })
+}
+
+/// 디스크 `disks`의 볼륨 그룹을 이미 쓰고 있는지(켜진 LV가 쥐었다). multipath 장치는 그 위를 본다.
+pub fn held(root: &Path, disks: &[String]) -> bool {
+    let block = root.join("sys/class/block");
+    let holders = |d: &str| names(&block.join(d).join("holders"));
+    let mpath = |h: &str| {
+        read(&block.join(h).join("dm/uuid")).is_some_and(|uuid| uuid.starts_with("mpath-"))
+    };
+    let used = |h: &String| !mpath(h) || !holders(h).is_empty();
+    disks.iter().any(|d| holders(d).iter().any(used))
 }
 
 pub(crate) const NO_ANSWER: &str = "the FC adapters do not answer";
@@ -377,6 +395,7 @@ async fn rescan_within(root: &Path, wait: Duration) -> Option<String> {
     let Some(pokes) = bounded(move || pokes(&at)).await else {
         return Some(NO_ANSWER.into());
     };
+    let has_nvme = pokes.keys().any(|name| name.starts_with("nvme"));
     let mut running = Vec::new();
     let mut slow = Vec::new();
     for (host, files) in pokes {
@@ -423,6 +442,9 @@ async fn rescan_within(root: &Path, wait: Duration) -> Option<String> {
         if tokio::time::timeout_at(until, end).await.is_err() {
             slow.push(host);
         }
+    }
+    if has_nvme {
+        tokio::time::sleep(wait.min(NVME_SCAN)).await;
     }
     let nvme = connect_nvme(root).await;
     let slow = (!slow.is_empty()).then(|| {
@@ -715,8 +737,21 @@ mod tests {
             ..cut[1].clone()
         });
         let kept = fc_paths(root, &moved, &three);
-        assert_eq!(states(&kept), [now[0], ("0b", "02", Down), now[1]]);
+        assert_eq!(states(&kept), [now[0], now[1], ("0b", "09", Down)]);
         std::fs::remove_dir_all(root.join("sys/class/block/sde")).unwrap();
+        // 온전한 포트로 다른 대상의 LUN을 더한 것은 끊긴 경로를 대신하지 않는다.
+        remote(
+            root,
+            "rport-1:0-5",
+            "0x5006000000000005",
+            "Online",
+            "FCP Target",
+        );
+        disk(root, "sdf", 1, "rport-1:0-5", "naa.cc", "running");
+        let added = ["sdb", "sdf"].map(String::from);
+        let now = [("0a", "01", Live), ("0a", "05", Live), ("0b", "02", Down)];
+        assert_eq!(states(&fc_paths(root, &added, &cut)), now);
+        std::fs::remove_dir_all(root.join("sys/class/block/sdf")).unwrap();
         // 대상은 보이나 LUN을 거뒀다.
         write(root, target, "Online\n");
         assert_eq!(states(&fc_paths(root, &left, &cut)), [("0a", "01", Live)]);

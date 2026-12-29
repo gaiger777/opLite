@@ -97,8 +97,12 @@ pub struct SanNodeScan {
 pub enum SanVgStep {
     /// 볼륨 그룹 `uuid`가 있는 LUN의 크기를 배열에서 다시 읽는다. 보이는 LUN이 없으면 빈 목록이다.
     Resize { uuid: String },
-    /// LUN `wwid`가 비어 있는지 보고 이 노드의 LVM이 그 장치를 보게 한다.
-    Offer { wwid: String },
+    /// LUN `wwid`가 비어 있는지 보고 이 노드의 LVM이 그 장치를 보게 한다. 풀이 스스로 붙는 타깃(IQN이나 NQN)이 `target`이면 그
+    /// 타깃의 LUN이어야 한다.
+    Offer {
+        wwid: String,
+        target: Option<String>,
+    },
 }
 
 /// 노드가 본 LUN의 크기

@@ -6250,6 +6250,40 @@ async fn a_lost_fc_link_raises_node_fc_port_down() {
     engine.shutdown().await;
 }
 
+/// 계획 189: 풀이 준비되었어도 그 LUN 가운데 하나가 노드에 보이지 않으면 `pool_path_down`이 까닭과 함께 울린다.
+#[tokio::test]
+async fn a_pool_without_one_of_its_luns_raises_pool_path_down() {
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let admin = rig.env.admin().await;
+    let pool =
+        json!({ "name": "fc", "spec": { "backend": { "kind": "lvm-shared", "vg": "san" } } });
+    let (status, pool) = admin.post("/storage-pools", pool).await;
+    assert_eq!(status, StatusCode::CREATED, "{pool}");
+    let (cluster, me) = (&rig.env.cluster, rig.env.node);
+    let mut node = cluster.get::<NodeSpec>(me).unwrap().unwrap();
+    let state = orbivisor_types::node::PoolState {
+        pool_id: pool["id"].as_str().unwrap().parse().unwrap(),
+        ready: true,
+        error: Some("1 LUN(s) of volume group san are not visible".into()),
+        ..Default::default()
+    };
+    node.status.pools.insert("fc".into(), state);
+    cluster
+        .update_status::<NodeSpec>(me, &node.status)
+        .await
+        .unwrap();
+    let spec =
+        json!({"condition": {"kind": "pool_path_down"}, "severity": "warning", "targets": ["ops"]});
+    rig.rule("path", spec).await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let text = hits[0].json()["text"].as_str().unwrap().to_string();
+    assert!(text.contains("cannot use all of storage pool fc"), "{text}");
+    assert!(text.contains("1 LUN(s) of volume group san"), "{text}");
+    engine.shutdown().await;
+}
+
 /// 계획 185: evpn 영역이 있는데 노드가 어느 이웃과도 연결되지 않으면 `evpn_down`이 까닭과 함께 울리고, 하나라도 연결되면 풀린다.
 #[tokio::test]
 async fn a_node_without_an_evpn_session_raises_evpn_down() {

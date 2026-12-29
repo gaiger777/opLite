@@ -985,6 +985,7 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
             let Some(node) = &f.node else {
                 return node_unknown();
             };
+            let mut notice = None;
             for disk in &vm.spec.disks {
                 let Some(Some(pool)) = f.volumes.get(&disk.volume) else {
                     return new(Problem, "volume_missing").param("volume", &disk.volume);
@@ -994,7 +995,7 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
                         .param("pool", pool)
                         .param("node", &node.name);
                 };
-                if !p.ready || p.error.is_some() {
+                if !p.ready {
                     let mut c = new(Problem, "pool_not_ready")
                         .param("pool", pool)
                         .href(format!("/storage-pools?pool={pool}"));
@@ -1006,6 +1007,16 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
                 if p.total_bytes > 0 && p.available_bytes == 0 {
                     return new(Problem, "pool_full").param("pool", pool);
                 }
+                if let Some(e) = &p.error {
+                    notice.get_or_insert((pool, first_line(e)));
+                }
+            }
+            // 쓸 수 있으나 온전하지 않은 풀(계획 189)은 원인으로 꼽지 않고 알린다.
+            if let Some((pool, text)) = notice {
+                return new(Ok, "pool_notice")
+                    .param("pool", pool)
+                    .href(format!("/storage-pools?pool={pool}"))
+                    .text(text);
             }
             new(Ok, "pools_ready").param("count", vm.spec.disks.len())
         }
@@ -1246,29 +1257,35 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
                 None => f.nodes.iter().collect(),
             };
             let mut bad = Vec::new();
+            let mut notices = Vec::new();
             let mut any = false;
             for n in &nodes {
                 for (name, p) in &n.status.pools {
                     any = true;
-                    if !p.ready
-                        || p.error.is_some()
-                        || (p.total_bytes > 0 && p.available_bytes == 0)
-                    {
-                        bad.push(if f.node.is_some() {
-                            name.clone()
-                        } else {
-                            format!("{}/{name}", n.name)
-                        });
+                    let name = if f.node.is_some() {
+                        name.clone()
+                    } else {
+                        format!("{}/{name}", n.name)
+                    };
+                    if !p.ready || (p.total_bytes > 0 && p.available_bytes == 0) {
+                        bad.push(name);
+                    } else if p.error.is_some() {
+                        notices.push(name);
                     }
                 }
             }
             if !any {
                 return new(Unknown, "no_pools");
             }
-            if bad.is_empty() {
+            if bad.is_empty() && notices.is_empty() {
                 new(Ok, "pools_ready")
             } else {
-                new(Problem, "pools_not_ready")
+                let (code, bad) = if bad.is_empty() {
+                    ("pools_notice", notices)
+                } else {
+                    ("pools_not_ready", bad)
+                };
+                new(Problem, code)
                     .param("count", bad.len())
                     .param(
                         "names",
@@ -1984,6 +2001,19 @@ mod tests {
         assert_eq!(
             state_of(CheckId::DiskPools, &f),
             (DiagnoseCheckState::Problem, "pool_not_ready".into())
+        );
+        // 준비된 풀의 알림(계획 189)은 이 VM의 원인이 아닐 수 있다.
+        let pools = &mut f.node.as_mut().unwrap().status.pools;
+        let pool = pools.get_mut("local").unwrap();
+        (pool.ready, pool.error) = (true, Some("one path left".into()));
+        let c = check(CheckId::DiskPools, &f);
+        assert_eq!(
+            (c.state, &*c.detail_code, c.text.as_deref()),
+            (DiagnoseCheckState::Ok, "pool_notice", Some("one path left"))
+        );
+        assert_eq!(
+            state_of(CheckId::PoolState, &f),
+            (DiagnoseCheckState::Problem, "pools_notice".into())
         );
         f.volumes.insert("web-root".into(), None);
         assert_eq!(

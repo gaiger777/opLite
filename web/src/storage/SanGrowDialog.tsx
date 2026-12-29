@@ -1,5 +1,5 @@
 // 공유 LVM 풀의 용량 늘리기(계획 189): 열면 모든 노드가 LUN을 다시 읽고, 배열에서 키운 만큼 늘리거나 빈 LUN 하나를 더한다.
-// 비어 있지 않은 LUN은 고를 것에 없고, 풀을 쓰는 온라인 노드 모두에 보이지 않는 LUN은 고르지 못한다(서버도 거절한다).
+// 비어 있지 않은 LUN은 고를 것에 없고, 풀이 준비된 온라인 노드 모두에 보이지 않는 LUN은 고르지 못한다(서버도 거절한다).
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -48,7 +48,7 @@ export function SanGrowDialog({ pool, onClose }: { pool: StoragePool; onClose():
         label: t("san.grow.add", { lun: l.wwid }),
         hint: [`+${formatBytes(l.size_bytes)}`, l.product].filter(Boolean).join(" · "),
         blind: users
-          .filter((n) => !l.nodes.includes(n.id))
+          .filter((n) => n.state?.ready && !l.nodes.includes(n.id))
           .map((n) => n.name)
           .join(", "),
       })),

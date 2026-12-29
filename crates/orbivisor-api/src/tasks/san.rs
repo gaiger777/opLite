@@ -2,9 +2,11 @@
 //! `san-volume-group-grow`·`san-volume-group-extend`).
 
 use orbivisor_cluster::types::NodeId;
-use orbivisor_types::node::NodeSpec;
+use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::san::{SanLunSize, SanVgStep};
-use orbivisor_types::storage::{StoragePool, StoragePoolSpec, pool_listed_on, pool_state_on};
+use orbivisor_types::storage::{
+    PoolBackend, StoragePool, StoragePoolSpec, pool_listed_on, pool_state_on,
+};
 use orbivisor_types::task::Task;
 
 use super::Ctx;
@@ -112,15 +114,29 @@ fn target_vg(ctx: &Ctx, task: &Task) -> Result<(StoragePool, String, String), St
     Ok((pool, vg, uuid))
 }
 
-/// 풀을 쓰는 온라인 노드 모두가(이 노드는 따로) `step`을 하고 본 크기. 하나라도 못 하면 오류다.
+/// 다른 노드가 `step`을 하고 본 크기
+struct Seen {
+    node: String,
+    /// 그 노드에서 풀이 준비되어 있다: 볼륨 그룹의 LUN을 모두 봐야 한다.
+    ready: bool,
+    luns: Vec<SanLunSize>,
+}
+
+/// 풀을 쓰는 온라인 노드 모두가(이 노드는 따로) `step`을 하고 본 크기. 하나라도 못 하면 오류다. 크기는 풀이 준비되지 않은 노드에도
+/// 묻는다: 볼륨이 켜져 있을 수 있다. 빈 LUN은 준비된 노드에만 묻는다: 나머지는 준비될 때 스스로 등록한다.
 async fn ask_nodes(
     ctx: &Ctx,
     pool: &StoragePool,
     step: &SanVgStep,
-) -> Result<(Vec<SanLunSize>, Vec<(String, Vec<SanLunSize>)>), String> {
+) -> Result<(Vec<SanLunSize>, Vec<Seen>), String> {
+    let ready = |n: &Node| pool_state_on(pool, n).is_some_and(|s| s.ready);
     let (_, mut nodes) = ctx.cluster.list::<NodeSpec>().map_err(|e| e.to_string())?;
     nodes.retain(|n| {
-        n.id != ctx.config.node && n.status.online && !n.spec.witness && pool_listed_on(pool, n.id)
+        n.id != ctx.config.node
+            && n.status.online
+            && !n.spec.witness
+            && pool_listed_on(pool, n.id)
+            && (ready(n) || matches!(step, SanVgStep::Resize { .. }))
     });
     let members = ctx.cluster.members();
     let asked = nodes.iter().map(|n| {
@@ -135,7 +151,11 @@ async fn ask_nodes(
                     .map_err(|s| s.message().to_string())
             };
             match ask.await {
-                Ok(luns) => Ok((n.name.clone(), luns)),
+                Ok(luns) => Ok(Seen {
+                    node: n.name.clone(),
+                    ready: ready(n),
+                    luns,
+                }),
                 Err::<_, String>(e) => Err(format!("node {}: {e}", n.name)),
             }
         }
@@ -148,9 +168,17 @@ async fn ask_nodes(
 }
 
 /// 다른 노드 `others`가 보는 크기가 이 노드가 본 `mine`과 모두 같은지. 옛 크기를 보는 노드가 새 자리의 볼륨을 켜면 입출력 오류가
-/// 난다. 아예 보지 못하는 LUN은 그 노드가 쓸 수도 없으므로 넘어간다.
-fn same_sizes(mine: &[SanLunSize], others: &[(String, Vec<SanLunSize>)]) -> Result<(), String> {
-    for (node, luns) in others {
+/// 난다. 풀을 쓰는 노드가 답하지 않은 LUN은 크기를 모르는 것이다(경로가 바뀌는 중이라 읽지 못함). 풀을 쓰지 않는 노드는 LUN이 보이지 않아도
+/// 된다.
+fn same_sizes(mine: &[SanLunSize], others: &[Seen]) -> Result<(), String> {
+    for Seen { node, ready, luns } in others {
+        let unknown = |l: &&SanLunSize| *ready && !luns.iter().any(|s| s.wwid == l.wwid);
+        if let Some(lun) = mine.iter().find(unknown) {
+            return Err(format!(
+                "node {node} uses this pool but cannot read LUN {}; check its paths and try again",
+                lun.wwid
+            ));
+        }
         for lun in luns {
             let here = mine.iter().find(|l| l.wwid == lun.wwid);
             let here = here.ok_or_else(|| {
@@ -194,7 +222,17 @@ pub(super) async fn extend_vg(ctx: &Ctx, task: &Task, wwid: &str) -> Result<(), 
     if san.in_vg(wwid, &uuid).await.unwrap_or(false) {
         return Ok(());
     }
-    let step = SanVgStep::Offer { wwid: wwid.into() };
+    let target = match &pool.spec.backend {
+        PoolBackend::LvmShared { iscsi, nvme, .. } => iscsi
+            .as_ref()
+            .map(|i| i.target.clone())
+            .or_else(|| nvme.as_ref().map(|n| n.nqn.clone())),
+        _ => None,
+    };
+    let step = SanVgStep::Offer {
+        wwid: wwid.into(),
+        target,
+    };
     let (mine, others) = ask_nodes(ctx, &pool, &step).await?;
     same_sizes(&mine, &others)?;
     let lun = mine.first().ok_or("the LUN is not visible on this node")?;
@@ -212,14 +250,23 @@ mod tests {
             size_bytes,
         };
         let mine = [lun("naa.1", 200), lun("naa.2", 100)];
-        let check = |luns: Vec<SanLunSize>| same_sizes(&mine, &[("b".into(), luns)]);
+        let node = |ready, luns| Seen {
+            node: "b".into(),
+            ready,
+            luns,
+        };
+        let check = |luns: Vec<SanLunSize>| same_sizes(&mine, &[node(true, luns)]);
         assert_eq!(check(mine.to_vec()), Ok(()));
-        assert_eq!(check(vec![]), Ok(()));
+        // 풀을 쓰지 않는 노드는 보지 못해도 된다. 쓰는 노드가 하나라도 읽지 못했으면 크기를 모른다.
+        assert_eq!(same_sizes(&mine, &[node(false, vec![])]), Ok(()));
+        let error = check(vec![lun("naa.1", 200)]).unwrap_err();
+        assert!(error.contains("cannot read LUN naa.2"), "{error}");
         let error = check(vec![lun("naa.2", 100), lun("naa.1", 100)]).unwrap_err();
         assert!(
             error.starts_with("node b sees LUN naa.1 with 100"),
             "{error}"
         );
-        assert!(check(vec![lun("naa.3", 1)]).is_err());
+        let more = [&mine[..], &[lun("naa.3", 1)]].concat();
+        assert!(check(more).unwrap_err().contains("but not here"));
     }
 }

@@ -51,6 +51,8 @@ struct Found {
     lun: SanLun,
     space: PvSpace,
     device: String,
+    /// 경로마다의 디스크(`sdb`). 커널 다중 경로 NVMe는 하나다.
+    disks: Vec<String>,
     /// 경로가 둘 이상인데 하나로 묶이지 않았다.
     unbundled: bool,
     /// 담긴 것을 읽지 못했다.
@@ -60,6 +62,17 @@ struct Found {
 impl Found {
     fn holds(&self, vg_uuid: &str) -> bool {
         matches!(&self.lun.content, LunContent::SharedVg { uuid, .. } if uuid == vg_uuid)
+    }
+
+    /// 경로가 묶이지 않았으면 오류
+    fn check_bundled(&self) -> Result<(), String> {
+        if self.unbundled {
+            return Err(format!(
+                "LUN {} has {} paths but multipathd did not combine them; see `multipath -v3` on the node",
+                self.lun.wwid, self.lun.paths
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -121,6 +134,21 @@ pub(crate) fn san_wwid(root: &Path, name: &str) -> Option<String> {
         return None;
     }
     read_trim(&device.join("wwid")).map(|w| clean_text(&w))
+}
+
+/// 장치 `name`이 iSCSI나 NVMe LUN이면 그 타깃(IQN이나 NQN)
+fn san_target(root: &Path, name: &str) -> Option<String> {
+    let device = root.join("sys/class/block").join(name).join("device");
+    if name.starts_with("nvme") {
+        return read_trim(&device.join("subsysnqn"));
+    }
+    let real = std::fs::canonicalize(device).ok()?;
+    let session = real
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .find(|c| c.starts_with("session"))?;
+    let sessions = root.join("sys/class/iscsi_session");
+    read_trim(&sessions.join(session).join("targetname"))
 }
 
 /// 장치의 맨 앞이 모두 0인지
@@ -283,6 +311,7 @@ impl SanHost {
                 }
             }
             let device = device.to_string();
+            let short = |d: &BlockDevice| d.name.trim_start_matches("/dev/").to_string();
             let unread = read.is_err();
             // 읽지 못하면 비어 있다고 하지 않는다.
             let content = read.unwrap_or_else(|e| LunContent::Other {
@@ -300,6 +329,7 @@ impl SanHost {
                 space,
                 unbundled: disks.len() > 1 && mapped.is_none(),
                 unread,
+                disks: disks.iter().map(short).collect(),
                 device,
             });
         }
@@ -355,7 +385,22 @@ impl SanHost {
         let found = self.empty_lun(wwid, wait).await?;
         // `--yes`를 주지 않는다: 그 사이 다른 호스트가 쓴 서명을 보면 vgcreate가 묻고, 입력이 없어 그만둔다.
         let args = ["--shared", "--lock-type", "sanlock", vg, &found.device];
-        self.change("vgcreate", &args, VGCREATE_TIMEOUT).await
+        self.claim("vgcreate", &args, &found.device).await
+    }
+
+    /// 비었다고 확인한 `device`를 볼륨 그룹에 넣는 LVM 명령. LVM은 장치에 표지부터 쓰므로 실패하면 그것을 지우고 앞부분을 비어 있던 대로
+    /// 되돌린다: 남으면 다시 할 때 비어 있지 않다고 거절한다. 볼륨 그룹에 든 장치와 LVM의 것이 아닌 장치는 `pvremove`가 거절한다.
+    async fn claim(&self, program: &str, args: &[&str], device: &str) -> Result<(), String> {
+        let done = self.change(program, args, VGCREATE_TIMEOUT).await;
+        let short = Duration::from_secs(60);
+        if done.is_err() && self.change("pvremove", &[device], short).await.is_ok() {
+            let length = HEAD_BYTES.to_string();
+            let args = ["--zeroout", "--length", &length, device];
+            if let Err(error) = self.change("blkdiscard", &args, short).await {
+                tracing::warn!(%device, %error, "cannot clear the LVM label of a failed command");
+            }
+        }
+        done
     }
 
     async fn change(&self, program: &str, args: &[&str], timeout: Duration) -> Result<(), String> {
@@ -401,18 +446,33 @@ impl SanHost {
                 ));
             }
         }
-        if found.unbundled {
+        found.check_bundled()?;
+        Ok(found)
+    }
+
+    /// 풀은 타깃 `target`에만 스스로 붙는다: 다른 타깃의 LUN은 노드를 재부팅하면 보이지 않는다. iSCSI 세션이 둘 이상인데 경로가 하나인
+    /// LUN이 있으면 풀이 준비되지 않는다.
+    fn check_target(&self, found: &Found, target: &str) -> Result<(), String> {
+        let wwid = &found.lun.wwid;
+        let same = |d: &&String| san_target(self.root(), d).as_deref() == Some(target);
+        let paths = found.disks.iter().filter(same).count();
+        if paths == 0 {
             return Err(format!(
-                "LUN {wwid} has {} paths but multipathd did not combine them; see `multipath -v3` on the node",
-                found.lun.paths
+                "LUN {wwid} is not on {target}, the only target this pool connects to"
             ));
         }
-        Ok(found)
+        let net = crate::NetFs::under(self.root());
+        let sessions = crate::iscsi_sessions(&net, target);
+        if sessions > 1 && paths < 2 {
+            return Err(format!(
+                "LUN {wwid} has one path but the pool has {sessions} iSCSI sessions; present it on every portal"
+            ));
+        }
+        Ok(())
     }
 
     /// 볼륨 그룹을 늘리기 전에 이 노드가 할 일(계획 189). LUN에는 아무것도 쓰지 않는다.
     pub async fn vg_step(&self, step: &SanVgStep) -> Result<Vec<SanLunSize>, String> {
-        self.check_locking().await?;
         self.rescan().await;
         let mut sizes = Vec::new();
         match step {
@@ -428,17 +488,26 @@ impl SanHost {
                     sizes.push(self.measure(lun).await?);
                 }
             }
-            SanVgStep::Offer { wwid } => {
+            SanVgStep::Offer { wwid, target } => {
+                self.check_lvmlockd().await?;
                 let found = self.empty_lun(wwid, BUNDLE_WAIT).await?;
+                if let Some(target) = target {
+                    self.check_target(&found, target)?;
+                }
                 if self.root().join(DEVICES_FILE).exists() {
-                    let args = ["--adddev", &found.device];
-                    self.change("lvmdevices", &args, Duration::from_secs(60))
-                        .await?;
+                    self.register(&found.device).await?;
                 }
                 sizes.push(self.measure(&found).await?);
             }
         }
         Ok(sizes)
+    }
+
+    /// 이 노드의 LVM 장치 파일에 `device`를 넣는다. 이미 있으면 그대로다.
+    async fn register(&self, device: &str) -> Result<(), String> {
+        let args = ["--adddev", device];
+        self.change("lvmdevices", &args, Duration::from_secs(60))
+            .await
     }
 
     /// 여는 장치의 크기. 묶인 장치가 경로의 새 크기를 받지 못했으면 옛 크기가 나온다.
@@ -463,11 +532,12 @@ impl SanHost {
     /// 볼륨 그룹 `uuid`의 LUN `sizes`(모든 노드가 본 크기)에서 커진 것만큼 PV를 늘리고 늘린 크기를 돌려준다. `pvresize`는 장치가
     /// 작아졌으면 묻지 않고 줄이므로 커진 것에만 부른다.
     pub async fn grow_vg(&self, uuid: &str, sizes: &[SanLunSize]) -> Result<u64, String> {
-        self.check_locking().await?;
-        let mut grown = 0;
+        self.check_lvmlockd().await?;
+        let mut bigger = Vec::new();
         for size in sizes {
             let found = self.find_lun(&size.wwid).await?;
-            if !found.holds(uuid) || found.unbundled || self.measure(&found).await? != *size {
+            found.check_bundled()?;
+            if !found.holds(uuid) || self.measure(&found).await? != *size {
                 return Err(format!(
                     "LUN {} changed in the meantime; try again",
                     size.wwid
@@ -475,11 +545,14 @@ impl SanHost {
             }
             let more = found.space.growable(size.size_bytes);
             if more > 0 {
-                let args = [found.device.as_str()];
-                self.change("pvresize", &args, Duration::from_secs(60))
-                    .await?;
-                grown += more;
+                bigger.push((found.device, more));
             }
+        }
+        let mut grown = 0;
+        for (device, more) in bigger {
+            self.change("pvresize", &[&device], Duration::from_secs(60))
+                .await?;
+            grown += more;
         }
         Ok(grown)
     }
@@ -491,7 +564,7 @@ impl SanHost {
 
     /// 비어 있는 LUN `lun`(모든 노드가 본 크기)을 이름이 `vg`이고 UUID가 `uuid`인 볼륨 그룹에 더한다.
     pub async fn extend_vg(&self, vg: &str, uuid: &str, lun: &SanLunSize) -> Result<(), String> {
-        self.check_locking().await?;
+        self.check_lvmlockd().await?;
         let args = ["--noheadings", "-o", "vg_uuid", vg];
         let out = self
             .luns_with("vgs", &args, Duration::from_secs(20))
@@ -512,13 +585,13 @@ impl SanHost {
             ));
         }
         // vgcreate처럼 `--yes`를 주지 않는다.
-        self.change("vgextend", &[vg, &found.device], VGCREATE_TIMEOUT)
+        self.claim("vgextend", &[vg, &found.device], &found.device)
             .await
     }
 
     /// 이름이 `vg`인 공유 볼륨 그룹의 LUN을 이 노드의 LVM 장치 파일에 넣는다. `uuid`(다른 노드가 알린 것)를 알면 그것이 맞을 때만,
-    /// 모르면 그런 볼륨 그룹이 하나뿐일 때만 한다. 경로가 묶이지 않은 LUN이면 먼저 multipathd를 켠다: 넣은 뒤에는 볼륨 그룹이 경로 하나를
-    /// 쥐어 묶지 못한다. 넣었는지를 돌려준다.
+    /// 모르면 그런 볼륨 그룹이 하나뿐일 때만 한다. 경로가 묶이지 않은 LUN이면 먼저 multipathd를 켜고 기다린다: 넣은 뒤에는 볼륨 그룹이 경로
+    /// 하나를 쥐어 묶지 못한다. 넣었는지를 돌려준다. `vgimportdevices`는 LUN이 하나라도 보이지 않으면 아무것도 넣지 않으므로 하나씩 넣는다.
     pub async fn import_vg(&self, vg: &str, uuid: Option<&str>) -> Result<bool, String> {
         if !self.root().join(DEVICES_FILE).exists() {
             return Ok(false);
@@ -547,24 +620,23 @@ impl SanHost {
                 ));
             }
         }
-        let mut started = None;
-        for lun in found.iter().filter(|f| f.unbundled) {
-            // 켤 수 없어도 경로 하나로는 쓸 수 있다. 까닭은 풀 확인이 알린다.
-            if started.is_none() {
-                started = Some(self.ensure_multipath().await == Ok(true));
+        for lun in found {
+            let mut device = lun.device;
+            if lun.unbundled {
+                // 이미 쓰는 LUN(다른 LUN이 빠져서 불렸다)
+                if crate::fc::held(self.root(), &lun.disks) {
+                    continue;
+                }
+                // 켤 수 없어도 경로 하나로는 쓸 수 있다. 까닭은 풀 확인이 알린다.
+                if self.ensure_multipath().await.is_ok()
+                    && let Ok(now) = self.bundled(&lun.lun.wwid, BUNDLE_WAIT).await
+                {
+                    device = now.device;
+                }
             }
-            if started == Some(true) {
-                let _ = self.bundled(&lun.lun.wwid, BUNDLE_WAIT).await;
-            }
+            self.register(&device).await?;
         }
-        let out = self
-            .luns_with("vgimportdevices", &[vg], Duration::from_secs(60))
-            .await?;
-        if out.success() {
-            Ok(true)
-        } else {
-            Err(failure("vgimportdevices", &out))
-        }
+        Ok(true)
     }
 
     /// 뿌리 아래의 절대 경로 `path`
@@ -842,7 +914,7 @@ mod tests {
         let at = |line: &str| calls.iter().position(|c| c.starts_with(line));
         let on = at("systemctl enable --now multipathd").unwrap();
         let read = at("wipefs --no-act --noheadings --output TYPE /dev/mapper/mpatha").unwrap();
-        let import = at("vgimportdevices san").unwrap();
+        let import = at("lvmdevices --adddev /dev/mapper/mpatha").unwrap();
         assert!(on < read && read < import, "{calls:?}");
     }
 
@@ -868,8 +940,7 @@ mod tests {
             .reply("pvs --devices /dev/nvme1n1", pvs("san", "u2", "sanlock"));
         h.runner
             .reply("pvs --devices /dev/sdd", pvs("san", "u1", "sanlock"));
-        let imported = |h: &Host| h.runner.calls().iter().any(|c| c == "vgimportdevices san");
-        assert!(!imported(&h));
+        assert!(ran(&h, "lvmdevices").is_empty());
     }
 
     const MIB: u64 = 1 << 20;
@@ -931,6 +1002,7 @@ mod tests {
         let h = host();
         let offer = SanVgStep::Offer {
             wwid: "naa.bb".into(),
+            target: None,
         };
         h.runner
             .reply("blockdev --getsize64", CmdOutput::ok("10\n"));
@@ -957,6 +1029,110 @@ mod tests {
         holds(&h, "/dev/sdd", "LVM2_member");
         h.runner.reply("pvs", pvs("san", "u1", "sanlock"));
         assert_eq!(h.san.import_vg("san", Some("u1")).await, Ok(true));
-        assert_eq!(h.runner.calls().last().unwrap(), "vgimportdevices san");
+        assert_eq!(ran(&h, "lvmdevices"), ["lvmdevices --adddev /dev/sdd"]);
+    }
+
+    /// 꺼진 데몬 `units`만 없는 노드
+    fn without(h: &Host, units: &[&str]) {
+        for unit in units {
+            let line = format!("systemctl is-active --quiet {unit}.service");
+            h.runner.reply(&line, CmdOutput::fail(3, ""));
+        }
+    }
+
+    /// dlm 볼륨 그룹에는 sanlock과 wdmd가 없다. 크기만 다시 읽는 노드는 잠금을 준비하지 않았어도 된다.
+    #[tokio::test]
+    async fn only_the_daemons_in_use_are_needed() {
+        let h = host();
+        without(&h, &["wdmd", "sanlock"]);
+        grown(&h, 200 * MIB);
+        let resize = SanVgStep::Resize { uuid: "u1".into() };
+        let sizes = h.san.vg_step(&resize).await.unwrap();
+        assert_eq!(h.san.grow_vg("u1", &sizes).await, Ok(96 * MIB));
+        without(&h, &["lvmlockd"]);
+        assert_eq!(h.san.vg_step(&resize).await.unwrap(), sizes);
+        let error = h.san.grow_vg("u1", &sizes).await.unwrap_err();
+        assert!(error.contains("lvmlockd"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_lun_must_be_on_the_target_of_the_pool() {
+        let h = host();
+        for (n, target) in [(1, "iqn.a"), (2, "iqn.a")] {
+            let at = format!("sys/class/iscsi_session/session{n}");
+            let at = h.dir.path().join(at);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join("targetname"), target).unwrap();
+            std::fs::write(at.join("state"), "LOGGED_IN\n").unwrap();
+        }
+        h.runner
+            .reply("blockdev --getsize64", CmdOutput::ok("10\n"));
+        let offer = |wwid: &str, target: &str| SanVgStep::Offer {
+            wwid: wwid.into(),
+            target: Some(target.into()),
+        };
+        for (wwid, target, error) in [
+            ("naa.aa", "iqn.a", None),
+            ("uuid.cc", "nqn.x:y", None),
+            ("naa.aa", "iqn.b", Some("is not on iqn.b")),
+            ("uuid.cc", "iqn.a", Some("is not on iqn.a")),
+            // 포털 하나로만 보인다.
+            ("naa.bb", "iqn.a", Some("has one path")),
+        ] {
+            let got = h.san.vg_step(&offer(wwid, target)).await;
+            match error {
+                None => assert!(got.is_ok(), "{got:?}"),
+                Some(why) => assert!(got.clone().unwrap_err().contains(why), "{got:?}"),
+            }
+        }
+        assert_eq!(ran(&h, "lvmdevices").len(), 2);
+    }
+
+    /// LVM은 표지부터 쓴다: 실패하면 비어 있던 대로 되돌린다.
+    #[tokio::test]
+    async fn a_failed_extension_leaves_the_lun_empty() {
+        let h = host();
+        h.runner
+            .reply("blockdev --getsize64", CmdOutput::ok("10\n"));
+        h.runner.reply("vgs", CmdOutput::ok("  u1\n"));
+        let lun = SanLunSize {
+            wwid: "naa.bb".into(),
+            size_bytes: 10,
+        };
+        let why = "VG san lock failed: held by other host.";
+        h.runner.reply("vgextend", CmdOutput::fail(5, why));
+        // 볼륨 그룹에 들어갔거나 표지가 없다.
+        h.runner.reply("pvremove", CmdOutput::fail(5, "used by VG"));
+        let error = h.san.extend_vg("san", "u1", &lun).await.unwrap_err();
+        assert!(error.contains("held by other host"), "{error}");
+        assert!(ran(&h, "blkdiscard").is_empty());
+        h.runner.reply("pvremove", CmdOutput::ok(""));
+        let error = h.san.extend_vg("san", "u1", &lun).await.unwrap_err();
+        assert!(error.contains("held by other host"), "{error}");
+        let cleared = ["blkdiscard --zeroout --length 1048576 /dev/sdd"];
+        assert_eq!(ran(&h, "blkdiscard"), cleared);
+    }
+
+    /// 묶이지 않은 LUN이 있으면 까닭을 바로 알리고, 다른 LUN도 늘리지 않는다.
+    #[tokio::test]
+    async fn nothing_grows_while_a_lun_has_loose_paths() {
+        let h = host();
+        let disk = |n: &str| format!(r#"{{"name":"/dev/{n}","type":"disk","size":10}}"#);
+        let disks = [disk("sdd"), disk("sdb"), disk("sdc")].join(",");
+        let list = format!(r#"{{"blockdevices":[{disks}]}}"#);
+        h.runner.reply("lsblk", CmdOutput::ok(list));
+        grown(&h, 200 * MIB);
+        for device in ["/dev/sdb", "/dev/sdd"] {
+            holds(&h, device, "LVM2_member");
+        }
+        let size = |wwid: &str| SanLunSize {
+            wwid: wwid.into(),
+            size_bytes: 200 * MIB,
+        };
+        let sizes = [size("naa.bb"), size("naa.aa")];
+        let error = h.san.grow_vg("u1", &sizes).await.unwrap_err();
+        assert!(error.contains("did not combine"), "{error}");
+        assert!(ran(&h, "pvresize").is_empty());
+        assert!(h.san.grow_vg("u1", &sizes[..1]).await.is_ok());
     }
 }

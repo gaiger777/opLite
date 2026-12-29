@@ -2980,7 +2980,9 @@ pub(super) fn path_down_findings(
     c: &Cluster,
     nodes: &[Node],
 ) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
-    use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, pool_missing_paths};
+    use orbivisor_types::storage::{
+        PoolBackend, StoragePoolSpec, pool_missing_paths, pool_state_on,
+    };
     let (_, pools) = c.list::<StoragePoolSpec>().ok()?;
     Some(
         pools
@@ -2988,6 +2990,15 @@ pub(super) fn path_down_findings(
             .filter(|p| matches!(p.spec.backend, PoolBackend::LvmShared { .. }))
             .map(|p| {
                 let missing = pool_missing_paths(p, nodes);
+                let mut lines: Vec<String> = missing
+                    .iter()
+                    .map(|(name, up, all)| format!("- {name}: {up} of {all} paths"))
+                    .collect();
+                // 준비되었으나 온전하지 않은 노드(보이지 않는 LUN, 묶이지 않은 경로 — 계획 189)
+                lines.extend(nodes.iter().filter(|n| n.status.online).filter_map(|n| {
+                    let state = pool_state_on(p, n).filter(|s| s.ready)?;
+                    Some(format!("- {}: {}", n.name, state.error.as_ref()?))
+                }));
                 let subject = AlertSubject {
                     kind: SubjectKind::Pool,
                     id: p.id,
@@ -2996,19 +3007,19 @@ pub(super) fn path_down_findings(
                     port: None,
                     component: None,
                 };
-                let detail = (!missing.is_empty()).then(|| {
-                    let lines: Vec<String> = missing
-                        .iter()
-                        .map(|(name, up, all)| format!("- {name}: {up} of {all} paths"))
-                        .collect();
-                    format!(
-                        "Some nodes lost part of their paths to storage pool {}; it still works on the \
-                         remaining paths:\n{}",
-                        p.name,
-                        lines.join("\n")
-                    )
+                let detail = (!lines.is_empty()).then(|| {
+                    let what = if missing.is_empty() {
+                        format!("Some nodes cannot use all of storage pool {}", p.name)
+                    } else {
+                        format!(
+                            "Some nodes lost part of their paths to storage pool {}; it still works on the \
+                             remaining paths",
+                            p.name
+                        )
+                    };
+                    format!("{what}:\n{}", lines.join("\n"))
                 });
-                (subject, !missing.is_empty(), detail)
+                (subject, detail.is_some(), detail)
             })
             .collect(),
     )

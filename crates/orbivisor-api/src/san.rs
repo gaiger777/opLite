@@ -547,8 +547,8 @@ pub async fn grow_volume_group(
     start_vg_change(&state, &pool, TaskOp::SanVolumeGroupGrow).await
 }
 
-/// 빈 LUN을 공유 LVM 풀에 더하는 Task(`san-volume-group-extend`, 202). 풀을 쓰는 온라인 노드 모두에 같은 크기로 보이고 비어
-/// 있어야 한다. 비어 있지 않은 LUN은 언제나 거절하고 지우지 않는다. 더한 LUN은 빼지 못한다. 루트 `cluster.admin`, 기능 `fc-san`.
+/// 빈 LUN을 공유 LVM 풀에 더하는 Task(`san-volume-group-extend`, 202). 풀이 준비된 온라인 노드 모두에 같은 크기로 보이고 비어
+/// 있어야 하며, 풀에 접속 정보가 있으면 그 타깃의 LUN이어야 한다. 비어 있지 않은 LUN은 언제나 거절하고 지우지 않는다. 더한 LUN은 빼지 못한다. 루트 `cluster.admin`, 기능 `fc-san`.
 /// 공유 LVM 풀이 아니거나 이름이 틀리면 400, 준비된 노드가 없으면 409 `pool_not_ready`, 이미 바꾸는 중이면 409 `san_busy`.
 #[utoipa::path(post, path = "/san/volume-groups/{pool}/luns", tag = "storage-pools",
     params(("pool" = String, Path, description = "storage pool id or name")),

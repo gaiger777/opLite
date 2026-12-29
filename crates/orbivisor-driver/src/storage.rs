@@ -24,6 +24,7 @@ mod zfs;
 pub use luks::{VolumeKeys, add_volume_keys, set_secret_dir, with_source_key, with_volume_keys};
 pub use lvm::{
     LvInfo, LvmOps, LvmSharedStorage, LvmThinStorage, SystemLvm, VgInfo, parse_lvs, parse_vgs,
+    vg_has_old_size,
 };
 pub use rbd::{
     DEFAULT_USER as RBD_DEFAULT_USER, RbdOps, RbdSnapshot, RbdSpace, RbdStorage, SystemRbd,

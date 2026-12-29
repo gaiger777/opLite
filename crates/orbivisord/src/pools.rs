@@ -469,6 +469,8 @@ pub trait MountOps: Send + Sync + 'static {
     /// 이름이 `vg`인 공유 볼륨 그룹의 LUN을 이 노드의 LVM에 등록한다(계획 181). `uuid`는 다른 노드가 알린 것. 등록했는지를
     /// 돌려준다.
     async fn import_vg(&self, vg: &str, uuid: Option<&str>) -> Result<bool, String>;
+    /// SAN을 다시 훑고, UUID가 `uuid`인 볼륨 그룹의 LUN 크기를 다시 읽는다(계획 189).
+    async fn reread_luns(&self, uuid: &str) -> Result<(), String>;
     /// 공유 볼륨 그룹의 잠금 준비(계획 181). LVM이 없으면 오류다.
     async fn san_state(&self) -> Result<SanNodeState, String>;
     /// 이 노드의 FC HBA 포트
@@ -666,6 +668,11 @@ impl MountOps for SystemMount {
         SanHost::default().import_vg(vg, uuid).await
     }
 
+    async fn reread_luns(&self, uuid: &str) -> Result<(), String> {
+        let step = SanVgStep::Resize { uuid: uuid.into() };
+        SanHost::default().vg_step(&step).await.map(drop)
+    }
+
     async fn san_state(&self) -> Result<SanNodeState, String> {
         SanHost::default().state().await
     }
@@ -769,11 +776,16 @@ impl MountOps for SystemMount {
         if !out.status.success() {
             return Err(failure("vgs", &out));
         }
-        orbivisor_driver::parse_vgs(&out.stdout)
+        let mut info = orbivisor_driver::parse_vgs(&out.stdout)
             .map_err(|e| e.to_string())?
             .into_iter()
             .find(|v| v.name == vg)
-            .ok_or_else(|| format!("volume group {vg} not found"))
+            .ok_or_else(|| format!("volume group {vg} not found"))?;
+        // LVM 설정에 따라 경고가 JSON의 `log`에도, 표준 오류에도 온다.
+        info.old_size = [&out.stdout, &out.stderr]
+            .iter()
+            .any(|t| orbivisor_driver::vg_has_old_size(vg, &String::from_utf8_lossy(t)));
+        Ok(info)
     }
 
     async fn lvm_host_id(&self) -> Result<u16, String> {
@@ -1164,7 +1176,7 @@ struct Pools {
     lvm_shared_checks: HashMap<Uuid, JoinHandle<PoolState>>,
     /// 경로가 빠진 공유 LVM 풀의 뒤에서 도는 SAN 연결(풀 id). 끝나기 전에는 새로 시작하지 않는다.
     san_repairs: Arc<Mutex<HashSet<Uuid>>>,
-    /// 볼륨 그룹에 더해진 LUN을 등록하는 중이거나 방금 해 본 풀([`import_new_luns`])
+    /// 볼륨 그룹의 바뀐 LUN을 따라잡는 중이거나 방금 해 본 풀([`catch_up_luns`])
     vg_imports: Arc<Mutex<HashSet<Uuid>>>,
     /// 진행 중인 마운트(풀 id)와 언마운트(마운트 지점). 풀마다 따로 돌고, 끝나기 전에는 같은 풀의
     /// 마운트·언마운트를 새로 시작하지 않는다.
@@ -1301,22 +1313,32 @@ impl Drop for Release {
 /// 고장으로 빠진 PV는 등록으로 돌아오지 않는다: 이만큼 지나야 다시 해 본다(모든 LUN을 읽는 일이다).
 const IMPORT_AGAIN: Duration = Duration::from_secs(300);
 
-/// 꺼져 있던 사이 다른 노드가 볼륨 그룹에 더한 LUN(계획 189)을 이 노드의 LVM에 등록한다. 풀은 그대로 쓸 수 있으므로 기다리지 않는다.
-fn import_new_luns(
+/// 꺼져 있던 사이(노드는 켜져 있고 데몬이나 망만 끊겼을 수도 있다) 다른 노드가 볼륨 그룹에 더한 LUN(계획 189)을 이 노드의 LVM에 등록하고,
+/// 늘린 LUN의 크기를 다시 읽는다. 풀은 그대로 쓸 수 있으므로 기다리지 않는다.
+fn catch_up_luns(
     ops: &Arc<dyn MountOps>,
     imports: &Arc<Mutex<HashSet<Uuid>>>,
     id: Uuid,
-    vg: &str,
-    uuid: String,
+    info: &VgInfo,
 ) {
+    if info.missing_pvs == 0 && !info.old_size {
+        return;
+    }
     let Some(release) = Release::take(imports, id) else {
         return;
     };
-    let (ops, vg) = (ops.clone(), vg.to_string());
+    let (ops, info) = (ops.clone(), info.clone());
     tokio::spawn(async move {
         let _release = release;
-        if let Err(error) = ops.import_vg(&vg, Some(&uuid)).await {
-            tracing::warn!(pool = %id, %error, "registering new LUNs of the volume group failed");
+        let caught_up = async {
+            ops.reread_luns(&info.uuid).await?;
+            if info.missing_pvs > 0 {
+                ops.import_vg(&info.name, Some(&info.uuid)).await?;
+            }
+            Ok::<_, String>(())
+        };
+        if let Err(error) = caught_up.await {
+            tracing::warn!(pool = %id, %error, "reading the changed LUNs of the volume group failed");
         }
         tokio::time::sleep(IMPORT_AGAIN).await;
     });
@@ -2079,18 +2101,30 @@ impl Pools {
                     return with_san(not_ready(id, e));
                 }
             }
+            catch_up_luns(&ops, &imports, id, &info);
+            // 온전하지 않아도 도는 VM이 있으므로 막지 않고 알린다(경보 `pool_path_down`도 이것을 본다).
+            let mut notes = Vec::new();
             if info.missing_pvs > 0 {
-                import_new_luns(&ops, &imports, id, &vg, info.uuid.clone());
+                notes.push(format!(
+                    "{} LUN(s) of volume group {vg} are not visible on this node; volumes on them do not start here",
+                    info.missing_pvs
+                ));
             }
-            // 묶이지 않은 FC LUN도 경로 하나로는 쓸 수 있다: 도는 VM이 있으므로 막지 않고 알린다(빠진 경로는 경보가 본다).
-            let error = multipathd.filter(|_| link.is_none());
-            let error = error.map(|why| {
-                format!("if the FC path in use fails, volume group {vg} stops with it: {why}")
-            });
+            if info.old_size {
+                notes.push(format!(
+                    "this node still sees the old size of an enlarged LUN of volume group {vg}; volumes in the new space do not start here"
+                ));
+            }
+            // 묶이지 않은 FC LUN도 경로 하나로는 쓸 수 있다.
+            if let Some(why) = multipathd.filter(|_| link.is_none()) {
+                notes.push(format!(
+                    "if the FC path in use fails, volume group {vg} stops with it: {why}"
+                ));
+            }
             with_san(PoolState {
                 pool_id: id,
                 ready: true,
-                error,
+                error: (!notes.is_empty()).then(|| notes.join("; ")),
                 total_bytes: info.size_bytes,
                 available_bytes: info.free_bytes,
                 shared_vg,
@@ -2649,6 +2683,14 @@ mod tests {
             };
             self.vgs.lock().unwrap().insert(vg.into(), info);
             Ok(true)
+        }
+
+        async fn reread_luns(&self, uuid: &str) -> Result<(), String> {
+            self.calls.lock().unwrap().push(format!("reread {uuid}"));
+            for info in self.vgs.lock().unwrap().values_mut() {
+                info.old_size &= info.uuid != uuid;
+            }
+            Ok(())
         }
 
         async fn san_state(&self) -> Result<SanNodeState, String> {
@@ -3450,6 +3492,7 @@ mod tests {
             free_bytes,
             uuid: String::new(),
             missing_pvs: 0,
+            old_size: false,
         }
     }
 
@@ -3929,11 +3972,43 @@ mod tests {
         s.fake.vgs.lock().unwrap().insert("san".into(), grown);
         for _ in 0..3 {
             s.pools.tick().await.unwrap();
-            assert!(s.states()["san"].ready);
+            let state = s.states()["san"].clone();
+            let error = state.error.unwrap();
+            assert!(state.ready && error.contains("1 LUN(s)"), "{error}");
         }
         let calls = s.fake.calls.lock().unwrap().clone();
-        let imports = calls.iter().filter(|c| *c == "import san u1").count();
-        assert_eq!(imports, 1, "{calls:?}");
+        let at = |call: &str| {
+            let at: Vec<_> = (0..calls.len()).filter(|i| calls[*i] == call).collect();
+            assert_eq!(at.len(), 1, "{call}: {calls:?}");
+            at[0]
+        };
+        // 데몬만 멈춰 있던 노드의 커널은 새 LUN을 아직 모른다.
+        assert!(at("reread u1") < at("import san u1"));
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 계획 189: 끊겨 있던 사이 늘린 LUN을 옛 크기로 보면 알리고 다시 읽는다.
+    #[tokio::test]
+    async fn a_lun_enlarged_elsewhere_is_read_again() {
+        let mut s = setup().await;
+        s.pool("san", lvm_shared("san", None), vec![]).await;
+        let old = VgInfo {
+            uuid: "u1".into(),
+            old_size: true,
+            ..vg("san", "sanlock", 100 * GIB, 40 * GIB)
+        };
+        s.fake.vgs.lock().unwrap().insert("san".into(), old);
+        s.pools.tick().await.unwrap();
+        let state = s.states()["san"].clone();
+        let error = state.error.unwrap();
+        assert!(state.ready && error.contains("old size"), "{error}");
+        let calls = || s.fake.calls.lock().unwrap().clone();
+        while !calls().contains(&"reread u1".into()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!calls().iter().any(|c| c.starts_with("import")));
+        s.pools.tick().await.unwrap();
+        assert_eq!(s.states()["san"].error, None);
         s.cluster.shutdown().await.unwrap();
     }
 
