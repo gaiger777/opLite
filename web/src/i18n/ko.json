@@ -6573,6 +6573,7 @@
       "namesMore": "{{names}} 외 {{count}}개"
     },
     "panel": {
+      "outside": "외부",
       "label": "선택한 항목",
       "close": "선택 해제",
       "open": "상세 화면 열기",

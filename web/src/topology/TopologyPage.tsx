@@ -35,8 +35,8 @@ const POWER_GROUPS: PowerGroup[] = ["running", "stopped", "failed", "busy"];
 type Mode = "path" | "nodes";
 
 /**
- * 네트워크 › 구성도(2026-12-29 새 화면): 통신 경로(외부 → 라우터 → 네트워크 → VM)와 노드 배치. 항목을 고르면 이어진 것만 남기고
- * 흐리게 하고, 옆 칸에 경로를 단계로 보인다. 고른 것은 주소(`?focus=router:<id>`)에 있어 뒤로 가기로 풀린다. 찾기·거르기는 두
+ * 네트워크 › 구성도(2026-12-29 새 화면): 통신 경로(외부 → 라우터 → 네트워크 → VM)와 노드 배치. 항목을 고르면 이어진 것을 강조하고
+ * (나머지는 그대로), 그림 아래에 경로를 단계로 보인다. 고른 것은 주소(`?focus=router:<id>`)에 있어 뒤로 가기로 풀린다. 찾기·거르기는 두
  * 보기에 같이 걸린다.
  */
 export function TopologyPage() {
@@ -272,8 +272,8 @@ export function TopologyPage() {
           {t("topology.noMatch")}
         </p>
       ) : (
-        <div className="flex flex-col-reverse items-stretch gap-4 xl:flex-row">
-          <div className="min-w-0 flex-1">
+        <div className="flex flex-col gap-4">
+          <div className="min-w-0">
             {mode === "path" ? (
               <PathView
                 graph={graph}

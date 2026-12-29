@@ -128,7 +128,7 @@ const MANY_NETWORKS = 8;
 const MANY_VMS = 24;
 export const isMany = (g: Topology) => g.networks.length > MANY_NETWORKS || g.vms.length > MANY_VMS;
 
-export type SelKind = "external" | "router" | "network" | "lb" | "vm";
+export type SelKind = "outside" | "external" | "router" | "network" | "lb" | "vm";
 export interface Selection {
   kind: SelKind;
   id: string;
@@ -137,7 +137,7 @@ export const keyOf = (kind: SelKind, id: string) => `${kind}:${id}`;
 
 /** 주소의 `?focus=router:<id>`. 모르는 모양이면 없다. */
 export function parseSelection(value: string | null): Selection | null {
-  const m = /^(external|router|network|lb|vm):([0-9A-Za-z-]{1,64})$/.exec(value ?? "");
+  const m = /^(outside|external|router|network|lb|vm):([0-9A-Za-z-]{1,64})$/.exec(value ?? "");
   return m ? { kind: m[1] as SelKind, id: m[2]! } : null;
 }
 
@@ -303,6 +303,15 @@ export function relatedTo(g: Topology, sel: Selection): Set<string> | null {
       everythingOn();
       break;
     }
+    case "outside": {
+      const band = pathBands(g).find((b) => b.outside.kind === sel.id);
+      if (!band || band.outside.kind === "provider") return null;
+      routers = band.groups.flatMap((x) => x.router ?? []);
+      routers.forEach((r) => r.interfaces.forEach((id) => nets.add(id)));
+      band.groups.forEach((x) => x.networks.forEach((n) => nets.add(n.id)));
+      everythingOn();
+      break;
+    }
     case "network":
       if (!g.networks.some((n) => n.id === sel.id)) return null;
       nets.add(sel.id);
@@ -340,6 +349,14 @@ export function relatedTo(g: Topology, sel: Selection): Set<string> | null {
     if (!nets.has(n.id)) continue;
     out.add(keyOf("network", n.id));
     if (n.kind === "provider") out.add(keyOf("external", n.id));
+  }
+  for (const { outside, groups } of pathBands(g)) {
+    const on = groups.some(({ router, networks }) =>
+      router
+        ? out.has(keyOf("router", router.id))
+        : networks.some((n) => out.has(keyOf("network", n.id))),
+    );
+    if (on && outside.kind !== "provider") out.add(keyOf("outside", outside.kind));
   }
   lbs.forEach((id) => out.add(keyOf("lb", id)));
   vms.forEach((id) => out.add(keyOf("vm", id)));

@@ -1,4 +1,4 @@
-// 고른 항목의 옆 칸: 상태, 외부부터의 통신 경로(단계), 상세 화면으로 가는 단추
+// 고른 항목의 칸(그림 아래 — 고를 때 그림이 움직이지 않는다): 상태, 외부부터의 통신 경로(단계), 상세 화면으로 가는 단추
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -72,7 +72,12 @@ export function SelectionPanel({
   ];
   const self = steps.flat().find((s) => s.kind === selection.kind && s.id === selection.id);
   // 물리 네트워크를 네트워크로 고르면 외부 단계에 있다
-  const name = self?.name ?? nets.get(selection.id)?.name ?? "";
+  const name =
+    self?.name ??
+    nets.get(selection.id)?.name ??
+    (selection.kind === "outside"
+      ? t(`topology.path.${selection.id as "none" | "hidden" | "bridge" | "isolated"}`)
+      : "");
   const status = ((): { tone: StatusTone; text: string } | null => {
     switch (selection.kind) {
       case "vm": {
@@ -106,7 +111,7 @@ export function SelectionPanel({
   return (
     <aside
       aria-label={t("topology.panel.label")}
-      className="flex w-full shrink-0 flex-col gap-3 self-start rounded-xl border bg-card p-4 xl:sticky xl:top-4 xl:w-64"
+      className="flex flex-col gap-3 rounded-xl border bg-card p-4"
     >
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
@@ -128,11 +133,11 @@ export function SelectionPanel({
         </span>
       )}
       <h3 className="text-xs font-medium text-muted-foreground">{t("topology.path.title")}</h3>
-      <ol className="flex flex-col gap-3">
+      <ol className="flex flex-col gap-x-10 gap-y-3 sm:flex-row sm:flex-wrap">
         {steps
           .filter((s) => s.length > 0)
           .map((level, i) => (
-            <li key={level[0]!.kind} className="flex gap-2.5">
+            <li key={level[0]!.kind} className="flex min-w-0 gap-2.5 sm:max-w-64">
               <span
                 aria-hidden
                 className="flex size-5 shrink-0 items-center justify-center rounded-full bg-brand/10 text-xs font-medium text-brand"
@@ -169,9 +174,11 @@ export function SelectionPanel({
             </li>
           ))}
       </ol>
-      <Button variant="outline" onClick={onOpen}>
-        {t("topology.panel.open")}
-      </Button>
+      {selection.kind !== "outside" && (
+        <Button variant="outline" className="self-start" onClick={onOpen}>
+          {t("topology.panel.open")}
+        </Button>
+      )}
     </aside>
   );
 }

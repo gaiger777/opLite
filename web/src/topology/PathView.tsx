@@ -1,7 +1,7 @@
 // 통신 경로 보기: 외부 → 라우터 → 네트워크(안에 로드 밸런서 → 대상 VM). 자리는 CSS가 정하고, 선은 놓인 카드의 자리를 재어 그린다.
 // 좁은 화면에서는 위에서 아래로 쌓이고 선이 없다.
 import { cn } from "cn";
-import { ChevronDown, ChevronRight, Globe } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -27,6 +27,7 @@ import {
   membersText,
   KIND_ICON,
   LB_COLOR,
+  LIT,
   networkText,
   VmCard,
   vipText,
@@ -87,8 +88,8 @@ export function PathView({ graph, ...shared }: { graph: Topology } & Shared) {
   const isOpen = (id: string) => !many || open.has(id) || holdsSelection(id);
 
   const edges: Edge[] = [];
-  bands.forEach((band, b) => {
-    const outside = outsideKey(band.outside, b);
+  bands.forEach((band) => {
+    const outside = outsideKey(band.outside);
     const color = band.outside.kind === "provider" ? "var(--chart-2)" : "var(--muted-foreground)";
     for (const { router, networks } of band.groups) {
       if (router) {
@@ -114,11 +115,8 @@ export function PathView({ graph, ...shared }: { graph: Topology } & Shared) {
       }
     }
   }
-  const lit = (key: string) => !shared.related || shared.related.has(key);
-  const litEdge = (e: Edge) => {
-    const target = e.to.startsWith("group:") ? e.from : e.to;
-    return lit(target) && (lit(e.from) || e.from.startsWith("outside:"));
-  };
+  const lit = (key: string) => !!shared.related?.has(key);
+  const litEdge = (e: Edge) => lit(e.from) && (e.to.startsWith("group:") || lit(e.to));
 
   return (
     <div className="@container">
@@ -132,24 +130,13 @@ export function PathView({ graph, ...shared }: { graph: Topology } & Shared) {
           <span className="ml-14">{t("topology.networkFilter")}</span>
         </div>
         <ul aria-label={t("topology.pictureLabel")} className="flex flex-col gap-6">
-          {bands.map((band, b) => (
+          {bands.map((band) => (
             <li
-              key={outsideKey(band.outside, b)}
+              key={outsideKey(band.outside)}
               className="flex flex-col gap-3 @min-[760px]:flex-row @min-[760px]:items-center @min-[760px]:gap-14"
             >
               <div className="shrink-0 empty:hidden @min-[760px]:w-36 @min-[760px]:empty:block">
-                <OutsideBox
-                  outside={band.outside}
-                  dataKey={outsideKey(band.outside, b)}
-                  dimmed={
-                    !band.groups.some(
-                      (g) =>
-                        (g.router && lit(keyOf("router", g.router.id))) ||
-                        (!g.router && g.networks.some((n) => lit(keyOf("network", n.id)))),
-                    )
-                  }
-                  {...shared}
-                />
+                <OutsideBox outside={band.outside} dataKey={outsideKey(band.outside)} {...shared} />
               </div>
               <ul className="flex min-w-0 flex-1 flex-col gap-4">
                 {band.groups.map(({ router, networks }) => (
@@ -169,7 +156,7 @@ export function PathView({ graph, ...shared }: { graph: Topology } & Shared) {
                               : t("topology.v.nets", { count: router.interfaces.length })
                           }
                           selected={is(shared.selection, "router", router.id)}
-                          dimmed={!lit(keyOf("router", router.id))}
+                          lit={lit(keyOf("router", router.id))}
                           onSelect={() => shared.onSelect("router", router.id)}
                           className={
                             router.gateway.state === "no-candidate" ? "border-danger" : undefined
@@ -213,18 +200,19 @@ export function PathView({ graph, ...shared }: { graph: Topology } & Shared) {
 
 const is = (sel: Selection | null, kind: SelKind, id: string) =>
   sel?.kind === kind && sel.id === id;
-const outsideKey = (o: Outside, band: number) =>
-  o.kind === "provider" ? keyOf("external", o.net.id) : `outside:${band}`;
+const outsideKey = (o: Outside) =>
+  o.kind === "provider" ? keyOf("external", o.net.id) : keyOf("outside", o.kind);
+/** 상자 안의 단추를 상자 전체로 넓힌다. 상자는 `relative`, 그 위에서 따로 눌리는 것도 `relative`다. */
+const STRETCH = "after:absolute after:inset-0";
 const groupKey = (network: string, g: TargetGroup) => `group:${network}:${g.key}`;
 
 function OutsideBox({
   outside,
   dataKey,
-  dimmed,
   selection,
   related,
   onSelect,
-}: { outside: Outside; dataKey: string; dimmed: boolean } & Shared) {
+}: { outside: Outside; dataKey: string } & Shared) {
   const { t } = useTranslation();
   if (outside.kind === "isolated") return null;
   if (outside.kind === "provider") {
@@ -232,26 +220,31 @@ function OutsideBox({
     return (
       <Card
         dataKey={dataKey}
-        icon={<Globe style={{ color: "var(--chart-2)" }} />}
+        icon={<KIND_ICON.outside style={{ color: "var(--chart-2)" }} />}
         title={net.name}
         text={networkDetail(net) ?? t("topology.kind.provider")}
         selected={is(selection, "external", net.id)}
-        dimmed={!!related && !related.has(dataKey)}
+        lit={!!related?.has(dataKey)}
         onSelect={() => onSelect("external", net.id)}
       />
     );
   }
+  const selected = is(selection, "outside", outside.kind);
   return (
-    <p
+    <button
+      type="button"
       data-key={dataKey}
+      aria-pressed={selected}
+      onClick={() => onSelect("outside", outside.kind)}
       className={cn(
-        "rounded-lg border px-3 py-3 text-center text-xs text-muted-foreground",
+        "w-full rounded-lg border px-3 py-3 text-center text-xs text-muted-foreground transition-colors outline-none hover:border-foreground/40 focus-visible:ring-2 focus-visible:ring-ring",
         outside.kind === "none" && "border-dashed",
-        dimmed && "opacity-35",
+        related?.has(dataKey) && cn(LIT, "text-foreground"),
+        selected && "ring-2 ring-brand",
       )}
     >
       {t(`topology.path.${outside.kind}`)}
-    </p>
+    </button>
   );
 }
 
@@ -275,7 +268,7 @@ function NetworkBlock({
 } & Shared) {
   const { t } = useTranslation();
   const key = keyOf("network", net.id);
-  const dim = (k: string) => !!related && !related.has(k);
+  const lit = (k: string) => !!related?.has(k);
   const selected = is(selection, "network", net.id);
   const list = (vms: TopoVm[]) => (
     <VmList
@@ -287,7 +280,7 @@ function NetworkBlock({
           network={net.id}
           floating={floating.get(vm.id)}
           selected={is(selection, "vm", vm.id)}
-          dimmed={dim(keyOf("vm", vm.id))}
+          lit={lit(keyOf("vm", vm.id))}
           onSelect={() => onSelect("vm", vm.id)}
         />
       )}
@@ -298,17 +291,20 @@ function NetworkBlock({
       data-key={key}
       aria-label={net.name}
       className={cn(
-        "@container/net rounded-xl border p-3",
-        dim(key) ? "border-border" : "border-brand/40 bg-brand/5",
+        "@container/net relative rounded-xl border p-3 transition-colors hover:border-brand",
+        lit(key) ? "border-brand bg-brand/10" : "border-brand/40 bg-brand/5",
         selected && "ring-2 ring-brand",
       )}
     >
-      <div className={cn("flex items-center gap-2", dim(key) && "opacity-35")}>
+      <div className="flex items-center gap-2">
         <button
           type="button"
           aria-pressed={selected}
           onClick={() => onSelect("network", net.id)}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-2 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            STRETCH,
+          )}
         >
           <KIND_ICON.network aria-hidden className="size-4 shrink-0 text-brand" />
           <span className="truncate font-medium">{net.name}</span>
@@ -317,7 +313,7 @@ function NetworkBlock({
           </span>
         </button>
         {onFold && (
-          <Button variant="ghost" size="sm" onClick={onFold}>
+          <Button variant="ghost" size="sm" className="relative" onClick={onFold}>
             <ChevronDown aria-hidden />
             {t("topology.v.collapse")}
           </Button>
@@ -339,7 +335,7 @@ function NetworkBlock({
                   title={lb.name}
                   text={vipText(lb)}
                   selected={is(selection, "lb", lb.id)}
-                  dimmed={dim(keyOf("lb", lb.id))}
+                  lit={lit(keyOf("lb", lb.id))}
                   onSelect={() => onSelect("lb", lb.id)}
                   className={lb.members.some(isDown) ? "border-danger" : undefined}
                 />
@@ -352,13 +348,16 @@ function NetworkBlock({
                 key={g.key}
                 data-key={groupKey(net.id, g)}
                 className="rounded-lg border bg-card p-2"
-                style={{ borderColor: `color-mix(in oklab, ${LB_COLOR} 45%, transparent)` }}
+                style={{
+                  borderColor: g.lbs.some((l) => lit(keyOf("lb", l.id)))
+                    ? LB_COLOR
+                    : `color-mix(in oklab, ${LB_COLOR} 45%, transparent)`,
+                }}
               >
                 <p
                   className={cn(
                     "px-1 pb-1.5 text-xs",
                     g.members.some(isDown) ? "font-medium text-danger-fg" : "text-muted-foreground",
-                    g.lbs.every((l) => dim(keyOf("lb", l.id))) && "opacity-35",
                   )}
                 >
                   {membersText(t, g.members)}
@@ -415,7 +414,7 @@ function VmList({
         ))}
       </ul>
       {vms.length > SHOWN_VMS && (
-        <Button variant="ghost" size="sm" className="mt-1" onClick={() => setAll(!all)}>
+        <Button variant="ghost" size="sm" className="relative mt-1" onClick={() => setAll(!all)}>
           {all ? t("topology.v.fold") : t("topology.v.more", { count: vms.length - shown.length })}
         </Button>
       )}
@@ -447,17 +446,20 @@ function NetworkLine({
     <div
       data-key={key}
       className={cn(
-        "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-card px-3 py-1.5",
+        "relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-card px-3 py-1.5 transition-colors hover:border-brand",
+        related?.has(key) && LIT,
         problems.length > 0 && "border-danger bg-danger-soft",
         selected && "ring-2 ring-brand",
-        related && !related.has(key) && "opacity-35",
       )}
     >
       <button
         type="button"
         aria-pressed={selected}
         onClick={() => onSelect("network", net.id)}
-        className="flex min-w-0 items-baseline gap-2 rounded text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        className={cn(
+          "flex min-w-0 items-baseline gap-2 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          STRETCH,
+        )}
       >
         <span className="truncate text-sm font-medium">{net.name}</span>
         <span className="truncate text-xs text-muted-foreground tabular-nums">
@@ -493,6 +495,7 @@ function NetworkLine({
       <Button
         variant="ghost"
         size="sm"
+        className="relative"
         aria-label={t("topology.path.expand", { name: net.name })}
         onClick={onOpen}
       >
@@ -537,7 +540,7 @@ function Wires({
     seen.observe(el);
     return () => seen.disconnect();
   }, [children]);
-  // 흐린 선을 먼저 그려 강조한 선이 위에 온다
+  // 강조한 선을 나중에 그려 위에 오게 한다
   const drawn = edges.map((e) => ({ e, on: lit(e) })).sort((a, b) => Number(a.on) - Number(b.on));
   return (
     <div ref={box} className="relative">
@@ -550,11 +553,11 @@ function Wires({
           const y2 = b.y + b.height / 2;
           const mid = a.right + 24;
           return (
-            <g key={`${e.from}>${e.to}`} opacity={on ? 1 : 0.2} fill={e.color} stroke={e.color}>
+            <g key={`${e.from}>${e.to}`} fill={e.color} stroke={e.color}>
               <path
                 d={`M${a.right} ${y1}H${mid}V${y2}H${b.x - 6}`}
                 fill="none"
-                strokeWidth={1.75}
+                strokeWidth={on ? 3.5 : 1.75}
                 strokeDasharray={e.dashed ? "5 4" : undefined}
               />
               {!e.dashed && <path d={`M${b.x} ${y2}l-8 -4.5v9z`} stroke="none" />}

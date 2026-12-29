@@ -1,6 +1,6 @@
 // 구성도의 두 보기(통신 경로·노드 배치)가 함께 쓰는 카드와 글
 import { cn } from "cn";
-import { Monitor, Network, Router, Split, Waypoints } from "lucide-react";
+import { Globe, Monitor, Network, Router, Split, Waypoints } from "lucide-react";
 import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -16,6 +16,7 @@ import {
 import type { TopoLb, TopoNetwork, TopoRouter, TopoVm } from "@/topology/topology";
 
 export const KIND_ICON = {
+  outside: Globe,
   external: Waypoints,
   router: Router,
   network: Network,
@@ -72,6 +73,9 @@ export function vmText(t: TFunction, vm: TopoVm, network?: string): string {
   return ips.length > 0 && vm.power === "running" ? ips.join(", ") : t(`vms.phase.${vm.power}`);
 }
 
+/** 고른 것과 이어진 카드의 강조. 나머지는 그대로 둔다. */
+export const LIT = "border-brand bg-brand/10";
+
 /** 고를 수 있는 카드. `data-key`는 선이 자리를 재는 열쇠다. */
 export function Card({
   dataKey,
@@ -79,7 +83,7 @@ export function Card({
   title,
   text,
   selected,
-  dimmed,
+  lit,
   onSelect,
   className,
 }: {
@@ -88,7 +92,7 @@ export function Card({
   title: string;
   text: string;
   selected: boolean;
-  dimmed: boolean;
+  lit: boolean;
   onSelect(): void;
   className?: string;
 }) {
@@ -99,9 +103,9 @@ export function Card({
       aria-pressed={selected}
       onClick={onSelect}
       className={cn(
-        "flex w-full min-w-0 items-center gap-2.5 rounded-lg border bg-card px-3 py-2 text-left transition-opacity outline-none hover:border-foreground/40 focus-visible:ring-2 focus-visible:ring-ring",
+        "relative flex w-full min-w-0 items-center gap-2.5 rounded-lg border bg-card px-3 py-2 text-left transition-colors outline-none hover:border-foreground/40 focus-visible:ring-2 focus-visible:ring-ring",
+        lit && LIT,
         selected && "border-brand ring-2 ring-brand",
-        dimmed && "opacity-35",
         className,
       )}
     >
@@ -134,7 +138,7 @@ export function VmCard({
   showNode?: boolean;
   dataKey?: string;
   selected: boolean;
-  dimmed: boolean;
+  lit: boolean;
   onSelect(): void;
 }) {
   const { t } = useTranslation();

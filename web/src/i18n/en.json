@@ -6573,6 +6573,7 @@
       "namesMore": "{{names}} and {{count}} more"
     },
     "panel": {
+      "outside": "Outside",
       "label": "Selected item",
       "close": "Clear selection",
       "open": "Open details",

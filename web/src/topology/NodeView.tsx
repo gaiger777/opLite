@@ -81,7 +81,10 @@ export function NodeView({
             {rows.map((net) => {
               const lbs = graph.load_balancers.filter((l) => l.network === net.id).length;
               return (
-                <TableRow key={net.id}>
+                <TableRow
+                  key={net.id}
+                  className={cn(!node && related?.has(keyOf("network", net.id)) && "bg-brand/5")}
+                >
                   <TableHead scope="row" className="h-auto py-3 align-top font-normal">
                     <button
                       type="button"
@@ -125,9 +128,10 @@ export function NodeView({
                                   network={net.id}
                                   showNode={false}
                                   selected={selection?.kind === "vm" && selection.id === vm.id}
-                                  dimmed={
-                                    (node !== null && vm.node === node) ||
-                                    (!!related && !related.has(keyOf("vm", vm.id)))
+                                  lit={
+                                    node !== null
+                                      ? vm.node === node
+                                      : !!related?.has(keyOf("vm", vm.id))
                                   }
                                   onSelect={() => onSelect("vm", vm.id)}
                                 />

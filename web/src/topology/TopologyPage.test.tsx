@@ -84,8 +84,12 @@ it("highlights the path of a load balancer, explains it in steps and opens it", 
     "4web-lbLoad balancer · 10.10.0.50 : 80",
     "5webVM · 10.10.0.2, 10.20.0.2 · node-a",
   ]);
-  // 대상이 아닌 VM은 흐리고, 단계에서 다른 항목으로 옮긴다
-  expect(within(picture).getByRole("button", { name: /^db/ })).toHaveClass("opacity-35");
+  // 대상만 강조하고 아닌 VM은 그대로 두며, 단계에서 다른 항목으로 옮긴다
+  expect(within(picture).getAllByRole("button", { name: /^web(?!-lb)/ })[0]).toHaveClass(
+    "bg-brand/10",
+  );
+  expect(within(picture).getByRole("button", { name: /^db/ })).not.toHaveClass("bg-brand/10");
+  expect(picture.querySelector("[class*=opacity-35]")).toBeNull();
   await expectNoAxeViolations(container, { disable: ["region", "color-contrast"] });
   await user.click(within(panel).getByRole("button", { name: "r1" }));
   expect(within(panel).getByRole("heading", { level: 2 })).toHaveTextContent("r1");
@@ -93,6 +97,23 @@ it("highlights the path of a load balancer, explains it in steps and opens it", 
   expect(router.state.location.pathname + router.state.location.search).toBe(
     `/routers?open=${topoId("00a", 1)}`,
   );
+});
+
+it("highlights what is behind an outside box", async () => {
+  mockLists({});
+  topology(SIMPLE_ONLY);
+  const user = userEvent.setup();
+  renderPage(<TopologyPage />, PATH);
+  const picture = await diagram();
+  const outside = within(picture).getByRole("button", { name: "Physical network (host bridge)" });
+  await user.click(outside);
+  expect(outside).toHaveAttribute("aria-pressed", "true");
+  expect(within(picture).getByRole("button", { name: /^web/ })).toHaveClass("bg-brand/10");
+  const panel = screen.getByRole("complementary", { name: "Selected item" });
+  expect(within(panel).getByRole("heading", { level: 2 })).toHaveTextContent(
+    "Physical network (host bridge)",
+  );
+  expect(within(panel).queryByRole("button", { name: "Open details" })).toBeNull();
 });
 
 it("clears the selection with the close button or a second click", async () => {
@@ -283,7 +304,7 @@ it("never names a selected item or router the user can't see", async () => {
     screen.getByText("The chosen item isn't in the diagram. Showing everything."),
   ).toBeVisible();
   expect(screen.queryByRole("complementary", { name: "Selected item" })).toBeNull();
-  // 전체를 흐림 없이 그린다
-  expect(within(picture).getByRole("button", { name: /^db/ })).not.toHaveClass("opacity-35");
+  // 아무것도 강조하지 않는다
+  expect(within(picture).getByRole("button", { name: /^db/ })).not.toHaveClass("bg-brand/10");
   expect(screen.getByText("1 item you can't see is left out.")).toBeVisible();
 });
