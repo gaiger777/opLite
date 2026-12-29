@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use orbivisor_types::disk_key::DiskSecret;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{
-    PoolBackend, RECLAIM_MIN_BYTES, SHARED_LV_UNIT, SHARED_QCOW2_CLUSTER, SnapshotReserve,
-    SourceFormat, StoragePool, WipeMode, qcow2_fully_allocated, snapshot_reserve,
+    PoolBackend, RECLAIM_MIN_BYTES, SHARED_LV_UNIT, SnapshotReserve, SourceFormat, StoragePool,
+    WipeMode, qcow2_fully_allocated, snapshot_reserve,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -1335,9 +1335,10 @@ fn held_elsewhere(e: DriverError) -> DriverError {
     }
 }
 
-/// 스냅샷 공간 회수가 LV를 줄일 크기(순수, 계획 190 §2): 부르는 쪽이 기록에서 센 예약 `bytes`, 이미지(`qemu-img info`)의
-/// 크기·내부 스냅샷에서 센 예약(기록에 없는 태그가 남았을 수 있다), 자료 끝 가운데 가장 큰 것에 새는 클러스터를 더해 올린다.
-fn reclaim_target(info: &Value, check: ImageCheck, bytes: u64) -> Result<u64, DriverError> {
+/// 이미지(`qemu-img info`)의 크기와 내부 스냅샷에 `adding`개를 더 찍은 뒤의 예약(순수, 계획 190 §2). 기록에 없는 태그가 남았을 수
+/// 있어 이미지에서 센다. `largest`는 스냅샷이 담은 가장 큰 디스크([`largest_snapshot`]): 크기를 늘리기 전으로 되돌린 볼륨도 늘린 뒤의
+/// 스냅샷으로 다시 되돌릴 수 있어야 한다.
+fn image_reserve(info: &Value, largest: u64, adding: u32) -> Result<u64, DriverError> {
     let size = info["virtual-size"]
         .as_u64()
         .ok_or_else(|| DriverError::ToolFailed {
@@ -1345,19 +1346,55 @@ fn reclaim_target(info: &Value, check: ImageCheck, bytes: u64) -> Result<u64, Dr
             stderr: "info output has no virtual-size".into(),
         })?;
     let snapshots = info["snapshots"].as_array().map_or(&[][..], Vec::as_slice);
-    let own = snapshot_reserve(SnapshotReserve {
-        fully_allocated: qcow2_fully_allocated(size),
-        snapshots_after: snapshots.len() as u32,
+    Ok(snapshot_reserve(SnapshotReserve {
+        fully_allocated: qcow2_fully_allocated(size.max(largest)),
+        snapshots_after: snapshots.len() as u32 + adding,
         vmstate_bytes: snapshots
             .iter()
             .filter_map(|s| s["vm-state-size"].as_u64())
             .sum(),
-    });
-    let cluster = info["cluster-size"]
-        .as_u64()
-        .unwrap_or(SHARED_QCOW2_CLUSTER);
-    let need = bytes.max(own).max(check.end) + check.leaks * cluster;
-    Ok(need.div_ceil(SHARED_LV_UNIT) * SHARED_LV_UNIT)
+    }))
+}
+
+/// 스냅샷 공간 회수가 LV를 줄일 크기(순수, 계획 190 §2): 자료 끝 `end` 뒤로 게스트가 앞으로 새로 쓸 수 있는 몫(`reserve` - 지금
+/// 쓰는 `allocated`)이 모두 들어가야 한다. 앞쪽 빈틈은 세지 않는다: QEMU는 쓰기 하나에 이어진 클러스터를 잡으므로, 스냅샷을 지운
+/// 자리에 흩어진 작은 빈틈은 큰 쓰기가 건너뛴다. `end` >= `allocated`라 `reserve`보다 작지 않다.
+fn reclaim_target(reserve: u64, end: u64, allocated: u64) -> u64 {
+    (end + reserve.saturating_sub(allocated))
+        .max(reserve)
+        .div_ceil(SHARED_LV_UNIT)
+        * SHARED_LV_UNIT
+}
+
+/// qcow2 이미지의 내부 스냅샷이 담은 가장 큰 디스크 크기(없으면 0). `qemu-img`는 스냅샷마다의 크기를 알리지 않으므로 머리의 스냅샷
+/// 표를 읽는다(qcow2 규격 "Snapshots"). 암호화 이미지도 이 표는 평문이다.
+fn largest_snapshot(path: &Path) -> std::io::Result<u64> {
+    use std::io::{Error, ErrorKind, Read, Seek, SeekFrom};
+    let be = |b: &[u8]| b.iter().fold(0u64, |n, b| n << 8 | u64::from(*b));
+    let mut file = std::fs::File::open(path)?;
+    let mut head = [0u8; 72];
+    file.read_exact(&mut head)?;
+    if &head[..4] != b"QFI\xfb" {
+        return Err(Error::new(ErrorKind::InvalidData, "not a qcow2 image"));
+    }
+    let (count, mut at) = (be(&head[60..64]), be(&head[64..72]));
+    let mut largest = 0;
+    for _ in 0..count {
+        let mut entry = [0u8; 56];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut entry)?;
+        let extra = be(&entry[36..40]);
+        // 크기를 적지 않는 옛 형식(v2)은 우리가 만들지 않는다.
+        if extra < 16 {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "a snapshot does not record its disk size",
+            ));
+        }
+        largest = largest.max(be(&entry[48..56]));
+        at += (40 + extra + be(&entry[12..14]) + be(&entry[14..16])).next_multiple_of(8);
+    }
+    Ok(largest)
 }
 
 /// raw 볼륨의 스냅샷을 다루려 했다(공유 LVM은 LV 위 qcow2만 내부 스냅샷을 담는다 — 계획 91 §7.2).
@@ -1795,6 +1832,25 @@ impl LvmSharedStorage {
         }
     }
 
+    /// 켜 둔 이미지 `path`의 [`image_reserve`]. 스냅샷이 있을 때만 그 표를 읽는다.
+    async fn image_reserve(
+        &self,
+        path: &Path,
+        info: &Value,
+        adding: u32,
+    ) -> Result<u64, DriverError> {
+        let largest = match info["snapshots"].as_array() {
+            Some(s) if !s.is_empty() => {
+                let path = path.to_path_buf();
+                tokio::task::spawn_blocking(move || largest_snapshot(&path))
+                    .await
+                    .map_err(|e| DriverError::Io(std::io::Error::other(e)))??
+            }
+            _ => 0,
+        };
+        image_reserve(info, largest, adding)
+    }
+
     /// 배타로 켜 둔 LV `lv`를 검사하고 돌려줄 부분을 지운 뒤 줄이고 다시 검사한다([`reclaim_snapshot`](Storage::reclaim_snapshot)).
     /// 켜기·끄기와 [`Zeroing`]은 부르는 쪽이 한다. 줄인 뒤의 검사가 실패해도 다시 늘리지 않는다(같은 익스텐트를 돌려받는다는
     /// 보장이 없어 고쳐진 것처럼만 보인다).
@@ -1809,7 +1865,11 @@ impl LvmSharedStorage {
         let path = device_node(&self.dev, vg, &lv.name)?;
         let image = self.keyed_image(&path, id)?;
         let info = image.info().await?;
-        let target = reclaim_target(&info, image.check().await?, bytes)?;
+        let reserve = bytes.max(self.image_reserve(&path, &info, 0).await?);
+        let ImageCheck { end, clusters } = image.check().await?;
+        // 클러스터 크기를 모르면 쓴 것이 없다고 보아 더 남긴다.
+        let allocated = clusters * info["cluster-size"].as_u64().unwrap_or(0);
+        let target = reclaim_target(reserve, end, allocated);
         if lv.size_bytes < target + RECLAIM_MIN_BYTES {
             return Ok(None);
         }
@@ -2141,7 +2201,14 @@ impl Storage for LvmSharedStorage {
         tag: &str,
     ) -> Result<(), DriverError> {
         let (vg, path, was) = self.open_image(pool, id, format).await?;
-        let made = async { self.keyed_image(&path, id)?.snapshot_create(id, tag).await }.await;
+        let made = async {
+            let image = self.keyed_image(&path, id)?;
+            // 부르는 쪽이 잡은 예약을 다른 노드의 공간 회수가 그 사이 줄였을 수 있다(계획 190). LV를 쥔 지금 다시 본다.
+            let need = self.image_reserve(&path, &image.info().await?, 1).await?;
+            self.reserve_snapshot(pool, id, format, need).await?;
+            image.snapshot_create(id, tag).await
+        };
+        let made = made.await;
         self.close_image(vg, id, was).await;
         made
     }
@@ -2210,6 +2277,12 @@ impl Storage for LvmSharedStorage {
         let vg = Self::target(pool, format)?;
         let name = volume_lv(id);
         let _zeroing = Zeroing::begin(&self.zeroing, vg, &name)?;
+        // 시간을 넘겨 뒤에서 도는 `lvreduce`(공간 회수)가 있으면 지금 크기를 믿을 수 없다.
+        if self.ops.changing(vg, &name) {
+            return Err(DriverError::Timeout(
+                "an earlier lvm command still running on the volume",
+            ));
+        }
         if self.existing(vg, id).await?.size_bytes >= bytes {
             return Ok(false);
         }
@@ -2485,6 +2558,8 @@ mod tests {
         on_list: Mutex<Option<OnList>>,
         /// 이 노드의 QEMU가 연 LV(끄기를 LVM이 "in use"로 거절한다)
         open: Mutex<Vec<String>>,
+        /// 켠 LV의 장치 파일에 든 내용
+        image: Mutex<Vec<u8>>,
         dev: tempfile::TempDir,
     }
 
@@ -2504,6 +2579,7 @@ mod tests {
                 zero: Mutex::new(true),
                 on_list: Mutex::default(),
                 open: Mutex::default(),
+                image: Mutex::default(),
                 dev: tempfile::tempdir().unwrap(),
             }
         }
@@ -2521,7 +2597,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             for name in lvs.iter().filter(|(_, lv)| lv.active).map(|(name, _)| name) {
-                std::fs::write(dir.join(name), b"").unwrap();
+                std::fs::write(dir.join(name), &*self.image.lock().unwrap()).unwrap();
             }
         }
 
@@ -4832,7 +4908,7 @@ mod tests {
 
     /// 부를 때마다 인자를 한 줄로 `{dir}/calls`에 덧붙이는 가짜 qemu-img. `measure`는 `--size N`에 대해 모든 클러스터를
     /// 쓴 크기 N + N/512를, `info`는 `{dir}/info.json`(없으면 가상 크기 1000)을 알린다. `check`는 `{dir}/check.json`(없으면 끝이
-    /// 512 KiB인 깨끗한 이미지)을 알리고 `{dir}/check.exit`의 코드로 끝난 뒤, `{dir}/check.next`가 있으면 다음 답으로 삼는다.
+    /// 512 KiB이고 빈틈이 없는 깨끗한 이미지)을 알리고 `{dir}/check.exit`의 코드로 끝난 뒤, `{dir}/check.next`가 있으면 다음 답으로 삼는다.
     /// `{dir}/fail-{명령}`이 있으면 그 명령이 실패한다.
     fn logging_qemu_img(dir: &Path) -> PathBuf {
         let path = dir.join("logging-qemu-img");
@@ -4843,10 +4919,10 @@ mod tests {
                 "#!/bin/sh\necho \"$*\" >> {calls:?}\n\
                  if [ -e \"{d}/fail-$1\" ]; then echo \"$1 broken\" >&2; exit 1; fi\n\
                  case \"$1\" in\n\
-                 info) if [ -e \"{d}/info.json\" ]; then cat \"{d}/info.json\"; else echo '{{\"virtual-size\": 1000}}'; fi ;;\n\
+                 info) if [ -e \"{d}/info.json\" ]; then cat \"{d}/info.json\"; else echo '{{\"virtual-size\": 1000, \"cluster-size\": 131072}}'; fi ;;\n\
                  measure) prev=; for a in \"$@\"; do [ \"$prev\" = --size ] && n=$a; prev=$a; done\n\
                  echo \"{{\\\"required\\\": 393216, \\\"fully-allocated\\\": $((n + n / 512))}}\" ;;\n\
-                 check) if [ -e \"{d}/check.json\" ]; then cat \"{d}/check.json\"; else echo '{{\"image-end-offset\": 524288, \"check-errors\": 0}}'; fi\n\
+                 check) if [ -e \"{d}/check.json\" ]; then cat \"{d}/check.json\"; else echo '{{\"image-end-offset\": 524288, \"allocated-clusters\": 4, \"check-errors\": 0}}'; fi\n\
                  if [ -e \"{d}/check.next\" ]; then mv \"{d}/check.next\" \"{d}/check.json\"; fi\n\
                  if [ -e \"{d}/check.exit\" ]; then exit $(cat \"{d}/check.exit\"); fi ;;\n\
                  esac\n"
@@ -5171,45 +5247,171 @@ mod tests {
         ));
     }
 
-    /// 계획 190 §2: 자료 끝, 새는 클러스터, 기록에 없는 이미지 안 스냅샷의 몫보다 작게 줄이지 않는다.
+    /// 계획 190 §2: 자료 끝 뒤로, 게스트가 앞으로 새로 쓸 수 있는 몫(예약 - 지금 쓰는 클러스터)이 모두 들어간다. 스냅샷을 지운
+    /// 자리의 작은 빈틈은 큰 쓰기가 다시 쓰지 못한다.
     #[test]
-    fn reclaim_target_covers_the_data_the_leaks_and_unknown_snapshots() {
+    fn reclaim_target_leaves_room_for_every_later_write_after_the_data() {
+        const MIB: u64 = 1 << 20;
+        assert_eq!(reclaim_target(1088 * MIB, 1, 0), 1089 * MIB);
+        assert_eq!(reclaim_target(1088 * MIB, 512 * MIB, 512 * MIB), 1088 * MIB);
+        assert_eq!(reclaim_target(1088 * MIB, 769 * MIB, 512 * MIB), 1345 * MIB);
+        assert_eq!(
+            reclaim_target(1088 * MIB, 1201 * MIB, 800 * MIB),
+            1489 * MIB
+        );
+        assert_eq!(
+            reclaim_target(64 * MIB, 500 * MIB + 1, 100 * MIB),
+            501 * MIB
+        );
+    }
+
+    /// 계획 190 §2: 이미지에서 센 예약은 기록에 없는 태그와, 지금보다 큰 디스크를 담은 스냅샷(크기를 늘리기 전으로 되돌린 뒤)까지
+    /// 센다.
+    #[test]
+    fn image_reserve_counts_unknown_tags_and_larger_snapshots() {
         use orbivisor_types::storage::{SnapshotReserve, qcow2_fully_allocated, snapshot_reserve};
         const MIB: u64 = 1 << 20;
-        let clean = ImageCheck { end: 1, leaks: 0 };
-        let info = serde_json::json!({ "virtual-size": MIB, "cluster-size": 131072 });
-        let target = |info: &Value, check: ImageCheck, bytes: u64| {
-            reclaim_target(info, check, bytes).unwrap()
-        };
+        let info = serde_json::json!({ "virtual-size": MIB });
         let m = qcow2_fully_allocated(MIB);
         let own = snapshot_reserve(SnapshotReserve {
             fully_allocated: m,
             ..Default::default()
         });
-        assert_eq!(target(&info, clean, 0), own);
-        assert_eq!(target(&info, clean, own + 5), own + MIB);
-        // 자료가 예약 뒤까지 있다.
-        let far = ImageCheck {
-            end: 500 * MIB + 1,
-            leaks: 0,
-        };
-        assert_eq!(target(&info, far, own), 501 * MIB);
-        // 새는 클러스터는 다시 쓰지 못하므로 그만큼 더 남긴다.
-        let leaky = ImageCheck { end: 1, leaks: 16 };
-        assert_eq!(target(&info, leaky, own), own + 2 * MIB);
+        assert_eq!(image_reserve(&info, 0, 0).unwrap(), own);
+        assert_eq!(
+            image_reserve(&info, 900 * MIB, 1).unwrap(),
+            snapshot_reserve(SnapshotReserve {
+                fully_allocated: qcow2_fully_allocated(900 * MIB),
+                snapshots_after: 1,
+                vmstate_bytes: 0,
+            })
+        );
         // 기록에 없는 태그가 이미지에 남아 있다.
-        let tags = serde_json::json!({ "virtual-size": MIB, "cluster-size": 131072, "snapshots": [
+        let tags = serde_json::json!({ "virtual-size": MIB, "snapshots": [
             { "name": "a", "vm-state-size": 700 * MIB }, { "name": "b", "vm-state-size": 0 },
         ] });
         assert_eq!(
-            target(&tags, clean, own),
+            image_reserve(&tags, 0, 0).unwrap(),
             snapshot_reserve(SnapshotReserve {
                 fully_allocated: m,
                 snapshots_after: 2,
                 vmstate_bytes: 700 * MIB,
             })
         );
-        assert!(reclaim_target(&serde_json::json!({}), clean, own).is_err());
+        assert!(image_reserve(&serde_json::json!({}), 0, 0).is_err());
+    }
+
+    /// qcow2 머리와 스냅샷 표(이름, 메모리 상태 크기, 디스크 크기)만 있는 이미지의 바이트
+    fn qcow2_with_snapshots(size: u64, snapshots: &[(&str, u64)]) -> Vec<u8> {
+        const TABLE: usize = 4096;
+        let mut b = vec![0u8; TABLE];
+        b[..4].copy_from_slice(b"QFI\xfb");
+        b[4..8].copy_from_slice(&3u32.to_be_bytes());
+        b[24..32].copy_from_slice(&size.to_be_bytes());
+        b[60..64].copy_from_slice(&(snapshots.len() as u32).to_be_bytes());
+        b[64..72].copy_from_slice(&(TABLE as u64).to_be_bytes());
+        for (name, disk) in snapshots {
+            let mut e = vec![0u8; 40];
+            e[12..14].copy_from_slice(&1u16.to_be_bytes());
+            e[14..16].copy_from_slice(&(name.len() as u16).to_be_bytes());
+            e[36..40].copy_from_slice(&24u32.to_be_bytes());
+            e.extend([0; 8]);
+            e.extend(disk.to_be_bytes());
+            e.extend([0; 8]);
+            e.push(b'1');
+            e.extend(name.bytes());
+            e.resize(e.len().next_multiple_of(8), 0);
+            b.extend(e);
+        }
+        b
+    }
+
+    /// 스냅샷 표에서 가장 큰 디스크를 읽는다. qcow2가 아니거나 표가 잘렸으면 오류다(모르는 채 줄이지 않는다).
+    #[test]
+    fn largest_snapshot_reads_the_disk_sizes_of_the_snapshot_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v");
+        let read = |bytes: Vec<u8>| {
+            std::fs::write(&path, bytes).unwrap();
+            largest_snapshot(&path)
+        };
+        assert_eq!(read(qcow2_with_snapshots(5, &[])).unwrap(), 0);
+        let two = qcow2_with_snapshots(5, &[("before", 10 << 30), ("a-longer-name", 20 << 30)]);
+        assert_eq!(read(two.clone()).unwrap(), 20 << 30);
+        assert!(read(two[..two.len() - 40].to_vec()).is_err());
+        assert!(read(vec![0; 4096]).is_err());
+    }
+
+    /// 계획 190: 크기를 늘리기 전으로 되돌린 볼륨은 늘린 뒤의 스냅샷이 남아 있는 동안 그 크기의 몫을 남긴다. 스냅샷을 찍을 때 LV가
+    /// 모자라면(다른 노드의 회수가 그 사이 줄였다) 배타로 켜 둔 채 먼저 늘린다.
+    #[tokio::test]
+    async fn shared_snapshots_keep_and_take_the_room_they_need() {
+        const MIB: u64 = 1 << 20;
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, MIB, QCOW2).await.unwrap();
+        let made = lvm.lv(&lv).unwrap().size;
+        let reserve = |size: u64, n: u32| {
+            snapshot_reserve(SnapshotReserve {
+                fully_allocated: qcow2_fully_allocated(size),
+                snapshots_after: n,
+                vmstate_bytes: 0,
+            })
+        };
+        std::fs::write(
+            tools.path().join("info.json"),
+            format!("{{\"virtual-size\": {}}}", 100 * MIB),
+        )
+        .unwrap();
+        lvm.taken();
+        storage.snapshot_create(&p, id, QCOW2, "s1").await.unwrap();
+        assert_eq!(
+            lvm.taken(),
+            [
+                format!("activate-ex vg0/{lv}"),
+                format!("extend vg0/{lv} {}", reserve(100 * MIB, 1)),
+                format!("deactivate vg0/{lv}"),
+            ]
+        );
+        assert!(lvm.lv(&lv).unwrap().size > made);
+
+        storage
+            .reserve_snapshot(&p, id, QCOW2, 2000 * MIB)
+            .await
+            .unwrap();
+        std::fs::write(
+            tools.path().join("info.json"),
+            format!(
+                "{{\"virtual-size\": {}, \"snapshots\": [{{\"name\": \"big\"}}]}}",
+                100 * MIB
+            ),
+        )
+        .unwrap();
+        let none = Wipe::new(WipeMode::None, false);
+        // 스냅샷 표를 읽을 수 없으면 줄이지 않는다.
+        let got = storage.reclaim_snapshot(&p, id, QCOW2, made, &none).await;
+        assert!(got.is_err(), "{got:?}");
+        *lvm.image.lock().unwrap() = qcow2_with_snapshots(100 * MIB, &[("big", 500 * MIB)]);
+        let got = storage.reclaim_snapshot(&p, id, QCOW2, made, &none).await;
+        let after = got.unwrap().unwrap().after_bytes;
+        assert_eq!(after, reserve(500 * MIB, 1).next_multiple_of(4 * MIB));
+    }
+
+    /// 시간이 다 된 뒤에도 도는 앞 lvm 명령(회수의 `lvreduce`)이 끝나기 전에는 예약을 믿지 않는다.
+    #[tokio::test]
+    async fn shared_reserve_waits_for_an_earlier_lvm_command() {
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        storage.create_volume(&p, id, 1 << 20, QCOW2).await.unwrap();
+        lvm.busy.lock().unwrap().push(format!("opl-{id}"));
+        let err = storage
+            .reserve_snapshot(&p, id, QCOW2, 1)
+            .await
+            .unwrap_err();
+        assert!(err.is_transient(), "{err:?}");
     }
 
     /// 계획 190 §3: 이미지가 깨졌거나 끝을 알 수 없으면, LV를 이 노드나 다른 노드가 쓰면 줄이지 않는다.
@@ -5410,12 +5612,14 @@ mod tests {
             qemu_calls(tools.path()),
             [
                 info.clone(),
+                info.clone(),
                 format!("snapshot -q --image-opts -c t1 {opts}")
             ]
         );
         assert!(!lvm.lv(&lv).unwrap().active);
 
         // 태그 읽기·지우기(있는 태그만 — `info`가 알림)
+        *lvm.image.lock().unwrap() = qcow2_with_snapshots(1 << 30, &[("t1", 1 << 30)]);
         std::fs::write(
             tools.path().join("info.json"),
             r#"{"virtual-size": 1073741824, "snapshots": [{"name": "t1"}, {"name": "t2"}]}"#,

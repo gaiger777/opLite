@@ -2483,6 +2483,7 @@ async fn check_iso_source(source: &Path) -> Result<(), String> {
 async fn delete_volume(ctx: &Ctx, task: Uuid, id: Uuid) -> Result<(), String> {
     check_deletable(ctx, id)?;
     ft_protect::until_free(ctx, id).await?;
+    volume_reclaim::until_done(ctx, id).await?;
     // 풀의 `wipe_on_delete`(계획 127-5)대로 남은 데이터를 지운다. 지우는 동안 API는 이 볼륨을 붙이거나 찍거나 복사·옮기지
     // 않지만(끝나지 않은 지우기 Task가 막는다) 오래 걸리므로 저장소에서 지우기 바로 전에 다시 본다.
     wipe_volume_for_delete(ctx, task, id)

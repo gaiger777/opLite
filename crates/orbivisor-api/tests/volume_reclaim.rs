@@ -13,7 +13,7 @@ use orbivisor_types::storage::{
     PoolBackend, SnapshotReserve, StoragePoolSpec, Volume, VolumePhase, VolumeSpec, WipeMode,
     qcow2_fully_allocated, snapshot_reserve,
 };
-use orbivisor_types::task::{Task, TaskOp, TaskSpec};
+use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
 use orbivisor_types::vm::{DiskSpec, VmSpec};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -247,10 +247,11 @@ async fn a_running_vm_keeps_its_share_until_it_is_stopped() {
     assert_eq!(volume(&env, s0).status.allocated_bytes, Some(reserve(0)));
 }
 
-/// 회수가 실패해도 스냅샷 삭제는 성공이고, 뒤에 다시 청할 수 있다. 풀이 지우기를 켰으면 저장소에 그 방법을 넘긴다.
+/// 회수가 실패해도 스냅샷 삭제는 성공이고, 뒤에 다시 청할 수 있다. 풀이 지우기를 켰으면 저장소에 그 방법을 넘기고 돌려준 부분을
+/// 감사에 남긴다.
 #[tokio::test]
 async fn a_failed_reclaim_leaves_the_delete_done_and_can_be_retried() {
-    let (env, admin, storage, s0) = setup(WipeMode::Zero).await;
+    let (env, admin, storage, s0) = setup(WipeMode::Discard).await;
     let a = snapshot(&admin, "a").await;
     storage.fail_reclaims(true);
     ok(&admin, admin.delete(&a).await).await;
@@ -264,19 +265,59 @@ async fn a_failed_reclaim_leaves_the_delete_done_and_can_be_retried() {
     assert_eq!(
         storage.reclaims(),
         [
-            (s0, reserve(0), WipeMode::Zero),
-            (s0, reserve(0), WipeMode::Zero)
+            (s0, reserve(0), WipeMode::Discard),
+            (s0, reserve(0), WipeMode::Discard)
         ]
     );
     for _ in 0..100 {
         let (_, log) = admin.get("/audit?limit=100").await;
         let log = log.to_string();
-        if log.contains("part=reclaimed bytes=") && log.contains("volume.wipe-failed") {
+        if log.contains("part=reclaimed bytes=") {
+            // 돌려주지 않은 앞 시도는 지우기 실패로 남기지 않는다.
+            assert!(!log.contains("volume.wipe-failed"), "{log}");
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     panic!("no audit of the wiped part");
+}
+
+/// 풀이 지운 자리를 0으로 덮으면 저절로 하지 않는다(그동안 VM을 켤 수 없다). 직접 청하면 한다. 볼륨 지우기는 도는 회수가 끝나기를
+/// 기다린다.
+#[tokio::test]
+async fn zeroing_pools_reclaim_only_when_asked_and_deletes_wait() {
+    let (env, admin, storage, s0) = setup(WipeMode::Zero).await;
+    let a = snapshot(&admin, "a").await;
+    ok(&admin, admin.delete(&a).await).await;
+    assert!(reclaims(&env, s0).is_empty());
+    ok(&admin, admin.post(RECLAIM, Value::Null).await).await;
+    assert_eq!(storage.reclaims(), [(s0, reserve(0), WipeMode::Zero)]);
+
+    // 다른 노드에서 도는 회수
+    set_disks(&env, vec![]).await;
+    let mut other: Task = Resource::new(
+        "",
+        TaskSpec {
+            op: TaskOp::VolumeReclaim { auto: false },
+            target: s0,
+            node: Uuid::now_v7(),
+        },
+    );
+    other.name = other.id.to_string();
+    other.status.state = TaskState::Running;
+    env.cluster.create(&other).await.unwrap();
+    let (status, delete) = admin.delete("/volumes/s0").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{delete}");
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    assert!(env.cluster.get::<VolumeSpec>(s0).unwrap().is_some());
+    other.status.state = TaskState::Succeeded;
+    env.cluster
+        .update_status::<TaskSpec>(other.id, &other.status)
+        .await
+        .unwrap();
+    let got = admin.wait_task(&delete).await;
+    assert_eq!(got["status"]["state"], "succeeded", "{got}");
+    assert!(env.cluster.get::<VolumeSpec>(s0).unwrap().is_none());
 }
 
 /// 공유 LVM qcow2가 아니면 400, 자료가 끝까지 있어 돌려줄 것이 없으면 직접 청한 Task는 까닭과 함께 실패한다. 옛 노드가 있으면

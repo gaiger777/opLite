@@ -1905,8 +1905,8 @@ pub(super) struct Image<'a> {
 pub(super) struct ImageCheck {
     /// 쓰인 클러스터 가운데 마지막의 끝(바이트)
     pub end: u64,
-    /// 아무도 가리키지 않는데 쓰이는 것으로 남은 클러스터 수(자료는 멀쩡하고 자리만 버린다)
-    pub leaks: u64,
+    /// 지금 디스크가 쓰는 자료 클러스터 수. 스냅샷만 가리키는 것과 메타데이터는 세지 않는다.
+    pub clusters: u64,
 }
 
 impl Image<'_> {
@@ -1939,7 +1939,7 @@ impl Image<'_> {
         run_qemu_img(self.qemu_img, &keyed).await
     }
 
-    /// `qemu-img check`(고치지 않는다): 자료의 끝과 새는 클러스터. 오류나 깨진 곳이 있거나 끝을 알 수 없으면 실패한다. 쓰는
+    /// `qemu-img check`(고치지 않는다): 자료의 끝과 쓰는 양. 오류나 깨진 곳이 있거나 끝을 알 수 없으면 실패한다. 쓰는
     /// VM이 없어야 한다.
     pub async fn check(&self) -> Result<ImageCheck, DriverError> {
         let failed = |stderr: String| DriverError::ToolFailed {
@@ -1972,7 +1972,8 @@ impl Image<'_> {
         Ok(ImageCheck {
             end: number("image-end-offset")
                 .ok_or_else(|| failed("check output has no image-end-offset".into()))?,
-            leaks: number("leaks").unwrap_or(0),
+            // 쓴 클러스터가 없으면 알리지 않는다.
+            clusters: number("allocated-clusters").unwrap_or(0),
         })
     }
 

@@ -853,6 +853,113 @@ async fn reclaim_gives_back_the_share_of_deleted_snapshots() {
     }
 }
 
+/// 계획 190 §2: 스냅샷을 지운 자리에 작은 빈틈이 흩어져 있어도, 회수한 LV에 게스트가 디스크의 남은 곳을 큰 블록으로 끝까지 쓸 수 있다.
+/// 크기를 늘리기 전으로 되돌린 볼륨은 늘린 뒤의 스냅샷이 남아 있는 동안 그 몫을 돌려주지 않는다.
+#[tokio::test]
+async fn reclaim_leaves_room_for_the_rest_of_the_disk_and_larger_snapshots() {
+    use orbivisor_types::storage::{SnapshotReserve, qcow2_fully_allocated, snapshot_reserve};
+    const SIZE: u64 = 512 * MIB;
+    const FILLED: u64 = 400;
+    let reserve = |size, n| {
+        snapshot_reserve(SnapshotReserve {
+            fully_allocated: qcow2_fully_allocated(size),
+            snapshots_after: n,
+            vmstate_bytes: 0,
+        })
+    };
+    // `qemu-io` 하나에 명령 여럿. 쓰기마다 "wrote"를 알린다.
+    let write_all = |path: &Path, cmds: Vec<String>| {
+        use std::io::Write;
+        let mut io = Command::new("qemu-io")
+            .args(["-f", "qcow2"])
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = io.stdin.take().unwrap();
+        let text = cmds.join("\n") + "\nquit\n";
+        let feed = std::thread::spawn(move || stdin.write_all(text.as_bytes()));
+        let out = io.wait_with_output().unwrap();
+        feed.join().unwrap().unwrap();
+        let out = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.matches("wrote ").count(), cmds.len(), "{out}");
+    };
+    let none = Wipe {
+        mode: WipeMode::None,
+        encrypted: false,
+        progress: Arc::new(|_, _| {}),
+    };
+    let _serial = SERIAL.lock().await;
+    let pool = shared_pool();
+    let storage = storage();
+    let id = Uuid::now_v7();
+    let path = storage.create_volume(&pool, id, SIZE, QCOW2).await.unwrap();
+    storage
+        .reserve_snapshot(&pool, id, QCOW2, reserve(SIZE, 1))
+        .await
+        .unwrap();
+    storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+    write_all(&path, vec![format!("write -P 0x11 0 {FILLED}M")]);
+    storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+    storage
+        .snapshot_create(&pool, id, QCOW2, "s1")
+        .await
+        .unwrap();
+    storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+    let scattered = (0..FILLED * 4).map(|i| format!("write -P 0x22 {}k 128k", i * 256));
+    write_all(&path, scattered.collect());
+    storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+    storage
+        .snapshot_delete(&pool, id, QCOW2, "s1")
+        .await
+        .unwrap();
+    let got = storage
+        .reclaim_snapshot(&pool, id, QCOW2, reserve(SIZE, 0), &none)
+        .await
+        .unwrap()
+        .expect("there is space to reclaim");
+    storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+    println!(
+        "PROBE reclaim scattered: {got:?}, image end {}",
+        image_end(&path)
+    );
+    let rest = (FILLED..SIZE / MIB).map(|i| format!("write -P 0x33 {i}M 1M"));
+    write_all(&path, rest.collect());
+    assert!(qemu_io(&path, "qcow2", "read -P 0x11 128k 128k"));
+    storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+    storage.delete_volume(&pool, id, QCOW2).await.unwrap();
+
+    let id = Uuid::now_v7();
+    storage
+        .create_volume(&pool, id, 128 * MIB, QCOW2)
+        .await
+        .unwrap();
+    storage
+        .snapshot_create(&pool, id, QCOW2, "small")
+        .await
+        .unwrap();
+    storage.resize_volume(&pool, id, QCOW2, SIZE).await.unwrap();
+    storage
+        .snapshot_create(&pool, id, QCOW2, "large")
+        .await
+        .unwrap();
+    storage
+        .snapshot_revert(&pool, id, QCOW2, "small")
+        .await
+        .unwrap();
+    let info = storage.volume_info(&pool, id, QCOW2).await.unwrap();
+    assert_eq!(info.virtual_bytes, 128 * MIB);
+    // 스냅샷을 찍을 때 LV가 모자라면 스스로 늘렸다.
+    assert!(info.allocated_bytes >= reserve(SIZE, 2), "{info:?}");
+    let got = storage
+        .reclaim_snapshot(&pool, id, QCOW2, reserve(128 * MIB, 2), &none)
+        .await
+        .unwrap();
+    assert_eq!(got, None);
+    storage.delete_volume(&pool, id, QCOW2).await.unwrap();
+}
+
 /// `qemu-storage-daemon`. 버려지면 끝낸다.
 struct Daemon(std::process::Child);
 
