@@ -1,6 +1,6 @@
 # permission-screens
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 access · 계보 계획 62, 77, 83, 102, 151 · 안내서 `docs/guide/folders.md#권한`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 access · 계보 계획 62, 77, 83, 102, 151 · 안내서 `docs/guide/folders.md#권한`
 
 ## Purpose
 
@@ -228,6 +228,15 @@
 - **THEN** 내장 역할만 목록에 짧은 안내와 상세에 세 항목을 보인다
 - **AND** 알려진 권한은 번역한 묶음과 이름·설명, 부여 여부로 읽고 목록에 없는 권한은 받은 식별자를 유지한다
 
+### Requirement: USB 사용 권한 선택
+
+웹은 권한 목록에 `usb.use`를 제공하고 VM의 장치 추가와 제거를 구분해야 한다(SHALL).
+
+#### Scenario: 설정 권한만 가지고 장치를 뺀다
+
+- **WHEN** VM 설정을 바꿀 수 있지만 USB 사용 권한은 없다
+- **THEN** 기존 참조를 뺄 수 있고 새 참조를 넣는 버튼은 보이지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -242,6 +251,7 @@
 | 웹의 역할 작성기는 틀린 이름과 빈 권한 목록을 보내지 않는다 | `web/src/permissions/create/role.tsx::roleProblems` `web/src/permissions/create/role.tsx::roleSpec` `web/src/permissions/create/role.tsx::RESERVED` | `web/src/permissions/permissions.test.tsx` | 시험 |
 | 웹은 모르는 권한을 지키며 역할을 저장한다 | `web/src/permissions/create/role.tsx::rolePrivileges` `web/src/permissions/create/role.tsx::RoleComposer` | `web/src/permissions/permissions.test.tsx` | 시험 |
 | 역할과 권한의 설명을 선택한 언어로 읽는다 | `web/src/permissions/SettingsPermissionsPage.tsx::RolesPage` `web/src/permissions/SettingsPermissionsPage.tsx::PrivilegeTree` `web/src/permissions/i18n/ko.json` `web/src/permissions/i18n/en.json` | `web/src/permissions/permissions.test.tsx` | 시험 |
+| USB 사용 권한 선택 | `web/src/auth/permissions.ts::PRIVILEGES` `web/src/usb/VmUsbSection.tsx::VmUsbSection` | — | 코드 |
 
 ## 확인 메모
 

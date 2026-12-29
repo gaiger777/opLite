@@ -1,6 +1,6 @@
 # vm-ft
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 compute · 계보 계획 177, 181 · 안내서 `docs/guide/ft.md#무중단-이중화ft`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 compute · 계보 계획 177, 181 · 안내서 `docs/guide/ft.md#무중단-이중화ft`
 
 ## Purpose
 
@@ -549,6 +549,15 @@ VM 목록은 이중화 설정·보조 노드·사본·합칠 덧씌움 중 하�
 - **THEN** 기본 번역의 `vms.ftList`에서 각각 Primary와 일시 중지됨 또는 시작 전을 읽고 보조 행은 만들지 않는다
 - **AND** 이중화가 없는 VM의 역할 칸에는 `—`를 표시한다. 보호 중이어도 보조 ID가 없으면 주 행만 표시한다
 
+### Requirement: 이중화와 USB의 충돌
+
+VM의 이중화 호환 검사에서 USB 장치 목록이 비어 있는지 확인해야 한다(SHALL).
+
+#### Scenario: 장치가 하나 이상 있다
+
+- **WHEN** 비어 있지 않은 USB 목록으로 이중화 충돌을 조사한다
+- **THEN** 충돌 목록에 `usb`가 들어간다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -581,6 +590,7 @@ VM 목록은 이중화 설정·보조 노드·사본·합칠 덧씌움 중 하�
 | CLI는 응답 종류에 맞춰 결과와 상태를 보인다 | `crates/orbivisorctl/src/ft.rs::run` `crates/orbivisorctl/src/ft.rs::id_of` `crates/orbivisorctl/src/ft.rs::finish` `crates/orbivisorctl/src/ft.rs::print_status` | `crates/orbivisorctl/src/ft.rs::turns_it_on_and_off` `crates/orbivisorctl/src/ft.rs::pauses_resumes_and_hands_over` `crates/orbivisorctl/src/ft.rs::goes_on_with_the_second_copy` `crates/orbivisorctl/src/ft.rs::status_says_why_and_where` | 시험 |
 | 웹은 준비 상태와 권한에 따라 조작을 제한한다 | `web/src/vms/ft/model.ts::ftBlock` `web/src/vms/ft/model.ts::ftItem` `web/src/vms/ft/FtDialog.tsx::FtDialog` `web/src/vms/detail/FtCard.tsx::On` `web/src/vms/ft/FtDialog.tsx` `web/src/vms/VmMenu.tsx` | `web/src/vms/detail/FtCard.test.tsx` | 시험 |
 | 목록에서는 VM 하나에 이중화 상태를 함께 보인다 | `web/src/vms/VmListPage.tsx::VmListPage` `web/src/vms/VmListPage.tsx::VmCard` `web/src/vms/ft/FtRole.tsx::FtRole` `web/src/vms/ft/model.ts::ftCopyNode` `web/src/vms/ft/copyRow.tsx::ftCopyCells` `web/src/i18n/ko.json` `web/src/vms/ft/model.ts::holdsFt` `web/src/vms/ft/i18n/ko.json` | `web/src/vms/VmListPage.test.tsx` | 시험 |
+| 이중화와 USB의 충돌 | `crates/orbivisor-types/src/ft.rs::ft_conflicts` | — | 코드 |
 
 ## 확인 메모
 

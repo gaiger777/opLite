@@ -1,6 +1,6 @@
 # templates-clones
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 11, 58, 94, 96-8, 157, 162, 175, 176, 177 · 안내서 `docs/guide/vms.md#템플릿과-링크드-클론`, `docs/guide/ft.md`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 compute · 계보 계획 11, 58, 94, 96-8, 157, 162, 175, 176, 177 · 안내서 `docs/guide/vms.md#템플릿과-링크드-클론`, `docs/guide/ft.md`
 
 ## Purpose
 
@@ -114,6 +114,11 @@ API는 템플릿의 `PUT /vms/{key}`에서 저장된 `template` 값을 그대로
 
 API는 `DELETE /vms/{key}/template`을 받으면 대상이 템플릿이고, 끝나지 않은 되돌리기가 없고, 그 디스크를 기반으로 둔 연결 복제가 없을 때만 Task
 `vm-untemplate`을 만들어 202로 답해야 한다(SHALL).
+
+#### Scenario: 새 VM은 USB 점유를 물려받지 않는다
+
+- **WHEN** USB를 쓰던 VM을 템플릿으로 만든 뒤 새 VM을 만든다
+- **THEN** 템플릿의 기존 기록과 별개로 새 VM의 USB 목록은 비어 있다. 템플릿을 일반 VM으로 되돌릴 때도 비운다
 
 #### Scenario: 되돌리기
 
@@ -938,7 +943,7 @@ Terraform 데이터 소스 `orbivisor_template`은 이름으로 찾은 VM이 템
 |---|---|---|---|
 | 꺼지고 딸린 것이 없는 VM만 템플릿으로 바꾼다 | `crates/orbivisor-api/src/vms.rs::convert_template` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/ipam.rs::assign` `crates/orbivisor-api/src/snapshots.rs::check_no_export_task` `crates/orbivisor-api/src/vms.rs::check_template_spec` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/vms.rs::convert_with_tools` `crates/orbivisor-api/src/tasks/agent_inject.rs::template` `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_op` `crates/orbivisor-types/src/ft.rs::ft_allows` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/ft_api.rs::check_conflicts` `crates/orbivisor-types/src/ft.rs::ft_conflicts` `crates/orbivisor-api/src/vms.rs::check_convertible` `crates/orbivisor-api/src/ft_api.rs::check_edit` | `crates/orbivisor-api/tests/templates_api.rs::convert_and_unconvert_a_template` `crates/orbivisor-api/tests/templates_api.rs::busy_vms_are_not_converted_and_templates_are_not_reverted` `crates/orbivisor-api/tests/template_tools.rs::the_agent_is_added_before_the_vm_becomes_a_template` `crates/orbivisor-api/tests/template_tools.rs::a_disk_that_cannot_take_the_agent_stays_a_vm` `crates/orbivisor-api/tests/template_tools.rs::refused_before_a_task_is_made` `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so` `crates/orbivisor-types/src/ft.rs::ft_conflicts` | 시험 |
 | 템플릿의 디스크 목록과 표시는 `PUT`으로 바뀌지 않는다 | `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/vms.rs::check_template_spec` | `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` | 시험 |
-| 연결 복제가 남은 템플릿은 되돌리지 않는다 | `crates/orbivisor-api/src/vms.rs::untemplate_vm` `crates/orbivisor-api/src/snapshots.rs::check_no_untemplate_task` `crates/orbivisor-api/src/volumes.rs::linked_clones` `crates/orbivisor-api/src/volumes.rs::template_in_use_message` | `crates/orbivisor-api/tests/templates_api.rs::convert_and_unconvert_a_template` `crates/orbivisor-api/tests/templates_api.rs::an_unfinished_untemplate_blocks_start_update_and_delete` `crates/orbivisor-api/src/volumes.rs::linked_clone_messages_list_three_names` | 시험 |
+| 연결 복제가 남은 템플릿은 되돌리지 않는다 | `crates/orbivisor-api/src/tasks/clone.rs::create_vm` `crates/orbivisor-api/src/tasks/template.rs::untemplate` `crates/orbivisor-api/src/vms.rs::untemplate_vm` `crates/orbivisor-api/src/snapshots.rs::check_no_untemplate_task` `crates/orbivisor-api/src/volumes.rs::linked_clones` `crates/orbivisor-api/src/volumes.rs::template_in_use_message` | `crates/orbivisor-api/tests/templates_api.rs::convert_and_unconvert_a_template` `crates/orbivisor-api/tests/templates_api.rs::an_unfinished_untemplate_blocks_start_update_and_delete` `crates/orbivisor-api/src/volumes.rs::linked_clone_messages_list_three_names` | 시험 |
 | 되돌리기는 기반을 푼 뒤 표시를 지운다 | `crates/orbivisor-api/src/tasks/template.rs::untemplate` `crates/orbivisor-driver/src/storage/zfs.rs::release_base` `crates/orbivisor-driver/src/storage/rbd.rs::release_base` | `crates/orbivisor-api/tests/templates.rs::untemplate_releases_the_bases_once_no_clone_is_left` `crates/orbivisor-api/tests/templates.rs::untemplate_skips_disks_whose_node_or_pool_is_gone` `crates/orbivisor-api/tests/sdn.rs::untemplating_onto_a_full_subnet_warns` | 시험 |
 | 되돌리기와 배포가 엇갈리면 나중에 쓴 쪽이 물러난다 | `crates/orbivisor-api/src/tasks/template.rs::recheck_clones` `crates/orbivisor-api/src/tasks/template.rs::recheck_unfinished` `crates/orbivisor-api/src/tasks/clone.rs::clone` | `crates/orbivisor-api/tests/templates.rs::untemplate_backs_off_when_a_deploy_records_a_clone_meanwhile` `crates/orbivisor-api/tests/templates.rs::a_deploy_backs_off_when_the_template_is_converted_back_meanwhile` `crates/orbivisor-api/tests/templates.rs::untemplate_of_a_converted_vm_still_checks_the_clones` `crates/orbivisor-api/tests/templates.rs::an_interrupted_untemplate_reports_remaining_clones` | 시험 |
 | 템플릿의 Task는 디스크에 닿는 노드에서 돈다 | `crates/orbivisor-api/src/snapshots.rs::template_node` | `crates/orbivisor-api/tests/templates_api.rs::templates_whose_last_node_is_gone_or_offline_still_run_tasks` | 시험 |

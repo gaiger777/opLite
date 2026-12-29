@@ -1,6 +1,6 @@
 # placement-rules
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 50, 94, 120 · 안내서 `docs/guide/ha.md#배치-규칙과-ha-정책`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 placement · 계보 계획 50, 94, 120 · 안내서 `docs/guide/ha.md#배치-규칙과-ha-정책`
 
 ## Purpose
 
@@ -364,9 +364,9 @@ API는 요청자가 볼 수 없는 VM을 `matched`와 `violations`에서 빼고,
 - **WHEN** VM을 켤 노드를 고른다
 - **THEN** 벌점이 적은 `big`이다
 
-### Requirement: 후보는 우선순위와 벌점과 점수와 메모리 차례로 견준다
+### Requirement: 후보는 우선순위·벌점·점수·USB 위치·메모리 차례로 견준다
 
-스케줄러는 조건과 hard 규칙을 지난 노드 가운데 HA 그룹 우선순위가 높은 것, soft 벌점이 적은 것, 부하 점수가 큰 것, 남은 메모리가 많은 것,
+스케줄러는 조건과 hard 규칙을 지난 노드 가운데 HA 그룹 우선순위가 높은 것, soft 벌점이 적은 것, 부하 점수가 큰 것, VM의 USB 참조가 있는 노드, 남은 메모리가 많은 것,
 노드 id가 작은 것의 차례로 가장 앞인 하나를 골라야 한다(SHALL).
 
 #### Scenario: 앞 기준이 이긴다
@@ -379,8 +379,13 @@ API는 요청자가 볼 수 없는 VM을 `matched`와 `violations`에서 빼고,
 #### Scenario: 부하를 아는 후보가 없다
 
 - **GIVEN** 정책이 `balance`이고 부하 요약이 있는 후보 노드가 하나도 없다
-- **WHEN** 우선순위와 벌점이 같은 후보를 견준다
+- **WHEN** 우선순위와 벌점이 같고 USB 참조가 없는 VM의 후보를 견준다
 - **THEN** 점수를 모두 0으로 보아 남은 메모리가 많은 노드를 고른다
+
+#### Scenario: 점수까지 같고 한 곳에만 장치가 있다
+
+- **WHEN** 노드 A의 USB를 참조하고 A와 B는 우선순위·벌점·점수가 같다
+- **THEN** 남은 메모리가 더 적어도 A를 먼저 고른다
 
 ### Requirement: 규칙만 막으면 규칙의 이름을 알린다
 
@@ -689,7 +694,7 @@ CLI는 `placement-rule create`에서 `--kind`와, `--vm`·`--vm-tag` 가운데 �
 | 켜기로 된 VM만 자리를 차지한다 | `crates/orbivisor-api/src/placement.rs::occupied` `crates/orbivisor-api/src/placement.rs::others` | `crates/orbivisor-api/src/placement.rs::stopped_vms_do_not_count_and_migrating_vms_hold_both_nodes` | 시험 |
 | hard 규칙을 어기는 노드는 후보가 아니다 | `crates/orbivisor-api/src/placement.rs::hard_violations` `crates/orbivisor-api/src/placement.rs::candidates_with` | `crates/orbivisor-api/src/placement.rs::hard_rules_of_each_kind` `crates/orbivisor-api/src/scheduler.rs::hard_rules_steer_the_choice_and_name_the_rules_when_no_node_is_left` | 시험 |
 | soft 규칙은 벌점만 더한다 | `crates/orbivisor-api/src/placement.rs::soft` | `crates/orbivisor-api/src/placement.rs::soft_penalties_use_weight_and_member_counts` `crates/orbivisor-api/src/scheduler.rs::hard_rules_steer_the_choice_and_name_the_rules_when_no_node_is_left` | 시험 |
-| 후보는 우선순위와 벌점과 점수와 메모리 차례로 견준다 | `crates/orbivisor-api/src/placement.rs::compare` `crates/orbivisor-api/src/placement.rs::level_scores` `crates/orbivisor-api/src/scheduler.rs::schedule_with` | `crates/orbivisor-api/src/placement.rs::order_is_priority_then_penalty_then_memory_then_id` `crates/orbivisor-api/src/placement.rs::penalty_comes_before_the_load_score_and_the_score_before_memory` `crates/orbivisor-api/src/placement.rs::without_any_summary_among_the_candidates_the_most_free_memory_wins` | 시험 |
+| 후보는 우선순위·벌점·점수·USB 위치·메모리 차례로 견준다 | `crates/orbivisor-api/src/placement.rs::compare` `crates/orbivisor-api/src/placement.rs::level_scores` `crates/orbivisor-api/src/scheduler.rs::schedule_with` | `crates/orbivisor-api/src/placement.rs::order_is_priority_then_penalty_then_memory_then_id` `crates/orbivisor-api/src/placement.rs::penalty_comes_before_the_load_score_and_the_score_before_memory` `crates/orbivisor-api/src/placement.rs::without_any_summary_among_the_candidates_the_most_free_memory_wins` | 시험 |
 | 규칙만 막으면 규칙의 이름을 알린다 | `crates/orbivisor-api/src/scheduler.rs::blocked` `crates/orbivisor-api/src/vms.rs::schedule_error` `crates/orbivisor-api/src/vms.rs::placement_rule` | `crates/orbivisor-api/src/scheduler.rs::hard_rules_steer_the_choice_and_name_the_rules_when_no_node_is_left` `crates/orbivisor-api/tests/vms.rs::running_creation_follows_placement_rules` `crates/orbivisor-api/tests/vms.rs::a_node_outside_node_affinity_is_refused_or_replaced_at_start` | 시험 |
 | 규칙은 이미 놓인 VM을 옮기지 않고 위반으로 보인다 | `crates/orbivisor-api/src/ha.rs::violations` `crates/orbivisor-api/src/ha.rs::update_violations` `crates/orbivisor-api/src/vms.rs::prepare_with` | `crates/orbivisor-api/tests/ha.rs::rule_violations_appear_and_disappear` `crates/orbivisor-api/tests/vms.rs::a_node_outside_node_affinity_is_refused_or_replaced_at_start` | 시험 |
 | 어겨도 되는 규칙은 HA가 다시 켤 곳이 없을 때만 어긴다 | `crates/orbivisor-api/src/ha.rs::pick_by` `crates/orbivisor-api/src/placement.rs::hard_violations` `crates/orbivisor-api/src/placement.rs::conflicts` | `crates/orbivisor-api/tests/ha.rs::a_hard_rule_blocks_recovery_unless_it_may_be_violated` | 시험 |
@@ -750,7 +755,7 @@ CLI는 `placement-rule create`에서 `--kind`와, `--vm`·`--vm-tag` 가운데 �
   - 규칙은 이미 놓인 VM을 옮기지 않고 위반으로 보인다: 1초 간격(기본값), "배치 규칙이 아닌 이름"(리더가 쓰는 값으로는 보지 않는다). 클러스터
     복구 보류 중에는 리더가 위반도 다시 셈하지 않는다(`crates/orbivisor-api/src/ha.rs::tick`).
   - 어겨도 되는 규칙은 HA가 다시 켤 곳이 없을 때만 어긴다: "사용자가 켠다".
-  - 후보는 우선순위와 벌점과 점수와 메모리 차례로 견준다: 없음.
+  - 후보는 우선순위·벌점·점수·USB 위치·메모리 차례로 견준다: 없음.
   - NIC가 요구하는 브리지·방화벽·속도 제한을 갖춘 노드에만 놓는다: 정한 주소만 있고 보안 그룹이 없는 NIC.
   - CLI의 만들기는 한 가지 고르기를 요구하고 목록은 고르기를 한 칸에 보인다: "하나 보기와 지우기".
   - 웹은 규칙을 저장하기 전에 검사하고 관리자에게만 바꾸기를 보인다: "채워서 연다"의 `preset=spread`와 목록에서 빠지는 템플릿·위트니스.

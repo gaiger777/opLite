@@ -1,6 +1,6 @@
 # fleet-move
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 mobility · 계보 계획 90, 91, 94, 106 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#모르는-확정-풀기in_doubt`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 mobility · 계보 계획 90, 91, 94, 106 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#모르는-확정-풀기in_doubt`
 
 ## Purpose
 
@@ -155,8 +155,13 @@ API는 `vm-fleet-move` Task를 노드 로컬 풀의 디스크가 있는 노드�
 
 ### Requirement: 미리 보기는 대상의 판단에 원본의 경고를 더한다
 
-API는 `dry_run=true`인 요청에서 아무것도 쓰지 않고 대상의 `POST /fleet/incoming?dry_run=true`를 불러, 대상이 받으면 그 미리 보기의 경고 앞에 원본의 경고를 붙여 200으로 답하고
+API는 USB 참조 등 원본의 사전 검사를 통과한 `dry_run=true`인 요청에서 아무것도 쓰지 않고 대상의 `POST /fleet/incoming?dry_run=true`를 불러, 대상이 받으면 그 미리 보기의 경고 앞에 원본의 경고를 붙여 200으로 답하고
 대상이 막으면 409 `remote_rejected`로 답해야 한다(SHALL).
+
+#### Scenario: 다른 클러스터로 옮기기 전 장치 해제
+
+- **WHEN** 다른 검사를 통과한 VM이 USB 장치를 하나 참조한 채 일반 또는 라이브 이동을 요청한다
+- **THEN** 미리 보기 단계에서도 409 `usb_attached`로 장치 해제를 요구한다
 
 #### Scenario: 옮길 수 있다
 
@@ -640,7 +645,7 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
 | 꺼진 채 옮기기는 꺼진 VM을 받고 shutdown이면 먼저 끈다 | `crates/orbivisor-api/src/fleet_move.rs::check_cold_source` `crates/orbivisor-api/src/fleet_move.rs::fleet_move_vm` `crates/orbivisor-api/src/tasks/fleet_move.rs::STOP_WAIT` `crates/orbivisor-api/src/containers.rs::refuse` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` | 시험 |
 | 스냅샷이나 복제가 있는 VM은 보내지 않는다 | `crates/orbivisor-api/src/fleet_move.rs::check_movable` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_checks_refuse_snapshots_and_stopped_vms` | 시험 |
 | 꺼진 채 옮기기는 디스크가 있는 온라인 노드에서 돈다 | `crates/orbivisor-api/src/fleet_move.rs::cold_source_node` | — | 코드 |
-| 미리 보기는 대상의 판단에 원본의 경고를 더한다 | `crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm` `crates/orbivisor-api/src/fleet_move.rs::source_warnings` `crates/orbivisor-api/src/fleet_move.rs::remote_rejected` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` | 시험 |
+| 미리 보기는 대상의 판단에 원본의 경고를 더한다 | `crates/orbivisor-api/src/fleet_move.rs::fleet_move_vm` `crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm` `crates/orbivisor-api/src/usb.rs::refuse` `crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm` `crates/orbivisor-api/src/fleet_move.rs::source_warnings` `crates/orbivisor-api/src/fleet_move.rs::remote_rejected` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` | 시험 |
 | 받은 옮기기는 VM에 표시를 쓰고 원본 노드의 Task로 돈다 | `crates/orbivisor-api/src/fleet_move.rs::start_fleet_migrate` `crates/orbivisor-api/src/fleet_move.rs::write_fleet_move` `crates/orbivisor-types/src/fleet_move.rs::FleetMove` | — | 코드 |
 | 예약 요청은 같은 VM id와 요청의 맵을 싣는다 | `crates/orbivisor-api/src/fleet_move.rs::base_incoming_request` `crates/orbivisor-api/src/fleet_move.rs::gpu_mapped` `crates/orbivisor-types/src/fleet_move.rs::mapped` `crates/orbivisor-types/src/fleet_move.rs::network_l2` `crates/orbivisor-pki/src/lib.rs::cluster_identity` `crates/orbivisor-types/src/cluster.rs::shown_name` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` `crates/orbivisor-api/src/fleet_move.rs::gpu_claims_follow_the_pool_map_without_devices` | 시험 |
 | 켜진 채 옮기는 예약은 VM을 켤 때 해석한 CPU를 싣는다 | `crates/orbivisor-api/src/fleet_move.rs::incoming_request` `crates/orbivisor-api/src/fleet_move.rs::resolved_cpu` | — | 코드 |
@@ -665,6 +670,8 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
 | 보내는 쪽 감사 | `crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm` `crates/orbivisor-api/src/fleet_move.rs::fleet_move_vm` `crates/orbivisor-api/src/fleet_move.rs::resolve_fleet_migrate` `crates/orbivisor-api/src/tasks/fleet_migrate.rs::roll_back` `crates/orbivisor-api/src/tasks/fleet_move.rs::run` | — | 코드 |
 
 ## 확인 메모
+
+- **이번 검토** — 받는 쪽 `crates/orbivisor-api/src/fleet_incoming.rs::prepare_target`도 장치 슬롯을 빈 목록으로 전달한다. 같은 클러스터의 이동에서만 USB 인계 절차를 쓴다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-06-fleet-design.md` 8~12절과 계획 90(90-5 미리 보기, 90-6 통로, 90-7 켜진 채 옮기기와 `resolve`, 90-8 꺼진 채 옮기기)이 이 기능을 만들었다.
