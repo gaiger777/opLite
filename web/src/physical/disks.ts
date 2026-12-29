@@ -4,9 +4,10 @@
 // VM 디스크와 그 밖(운영체제·이미지·백업)을 나눈다. 그리기와 떨어진 순수 함수다.
 import type { TFunction } from "i18next";
 
-import type { Volume } from "@/api/types";
+import type { StoragePool, Volume } from "@/api/types";
 import { formatBytes } from "@/lib/format";
 import type { Capacity, NodeCapacity } from "@/physical/api";
+import { onSharedLvm } from "@/storage/san";
 
 export interface DiskSummary {
   /** 디스크마다 한 번 센 전체·사용(옛 서버면 풀마다의 합) */
@@ -93,10 +94,14 @@ export interface VmDisks {
   measuredAt?: number;
 }
 
-/** VM 디스크 이름들의 볼륨 사용. 볼륨을 읽을 수 없으면(권한·목록 전) 없다 */
+/**
+ * VM 디스크 이름들의 볼륨 사용. 볼륨을 읽을 수 없으면(권한·목록 전) 없다. 공유 LVM 볼륨은 실제 사용을 모른다(알리는 것은 LV의
+ * 크기다).
+ */
 export function vmDisks(
   names: readonly string[],
   volumes: readonly Volume[] | undefined,
+  pools: readonly StoragePool[] = [],
 ): VmDisks | undefined {
   if (!volumes) return undefined;
   const byName = new Map(volumes.map((v) => [v.name, v]));
@@ -114,7 +119,7 @@ export function vmDisks(
     }
     provisioned += v.spec.size_bytes;
     const a = v.status.allocated_bytes;
-    if (a === undefined || a === null) known = false;
+    if (a === undefined || a === null || onSharedLvm(v, pools)) known = false;
     else used += a;
     const at = v.status.allocated_at;
     if (at === undefined) stamps = false;

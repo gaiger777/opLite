@@ -4,7 +4,7 @@ mod common;
 
 use common::usb::{device, plug};
 use common::{Client, Env, vm_request};
-use orbivisor_types::usb::UsbBlock;
+use orbivisor_types::usb::{UsbBlock, UsbState, VmUsbStatus};
 use orbivisor_types::vm::VmSpec;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -63,6 +63,11 @@ async fn a_usb_device_goes_to_one_vm_and_only_when_it_is_free() {
     let (_, audit) = admin.get("/audit").await;
     assert!(audit.to_string().contains("/0529:0001/A"), "{audit}");
 
+    // 동시에 온 두 요청도 저장소의 독점 키로 막히게 한 장치는 한 꼴로만 가리킨다(Q-1992): 하나뿐인 일련번호가 있으면 그것.
+    let spare = device("1-3", Some("B"));
+    plug(&env.cluster, env.node, &[&list[..], &[spare]].concat()).await;
+    assert_eq!(refused(at(json!({ "port": "1-3" }))).await, "usb_by_serial");
+
     // 뽑힌 뒤에도 VM의 다른 고치기는 된다.
     plug(&env.cluster, env.node, &list[1..]).await;
     let (_, vm) = admin.get("/vms/one").await;
@@ -98,6 +103,25 @@ async fn memory_and_clones_do_not_take_the_device() {
     let admin = env.admin().await;
     plug(&env.cluster, env.node, &[device("1-1", Some("A"))]).await;
     created(&admin, "/vms", usb_vm(&env, "a", json!({ "serial": "A" }))).await;
+    let snapshot = json!({ "name": "s", "memory": true });
+    let (status, body) = admin.post("/vms/a/snapshots", snapshot).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "usb_state_not_savable");
+    // 뗐지만 아직 게스트가 쥔 장치도 같다(Q-1994). 적지 않은 요청은 디스크만 담는다.
+    let vm = env.cluster.get_by_name::<VmSpec>("a").unwrap().unwrap();
+    let mut spec = vm.spec.clone();
+    spec.usb.clear();
+    let write = (env.cluster).update_spec(vm.id, None, vm.labels.clone(), &spec);
+    write.await.unwrap();
+    let mut status = vm.status.clone();
+    status.usb = vec![VmUsbStatus {
+        state: UsbState::Waiting,
+        reason: Some("the guest has not released the device".into()),
+    }];
+    (env.cluster)
+        .update_status::<VmSpec>(vm.id, &status)
+        .await
+        .unwrap();
     let snapshot = json!({ "name": "s", "memory": true });
     let (status, body) = admin.post("/vms/a/snapshots", snapshot).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");

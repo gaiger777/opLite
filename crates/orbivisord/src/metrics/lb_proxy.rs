@@ -250,6 +250,10 @@ impl ProxyTraffic {
         rows: Vec<ProxyRow>,
         at: Instant,
     ) {
+        // HAProxy가 통계를 내지 못한 답은 잰 것이 아니다: 앞 누계를 두고, 멤버가 살아 있다고도 하지 않는다.
+        if rows.is_empty() {
+            return;
+        }
         let epoch = (status.revision.clone(), status.restarts);
         let mut proxies = self.lock();
         if let Some(p) = proxies.get_mut(&vm).filter(|p| p.lb == lb) {
@@ -395,6 +399,15 @@ mod tests {
         }
     }
 
+    impl Rig {
+        /// HAProxy가 통계를 내지 못했을 때의 답
+        fn poll_empty(&mut self) {
+            self.at += Duration::from_secs(2);
+            self.traffic
+                .observe_at(VM, LB, &self.status, Vec::new(), self.at);
+        }
+    }
+
     fn rig() -> Rig {
         // 답이 막 온 것으로 보이게 지난 때부터 센다.
         let at = Instant::now().checked_sub(Duration::from_secs(8)).unwrap();
@@ -432,6 +445,31 @@ mod tests {
         // 답이 없던 5초는 0이 아니라 모름이다.
         assert!(r.traffic.tick().is_empty());
         r.traffic.retain(|vm| vm != VM);
+        assert!(r.traffic.all().is_empty());
+    }
+
+    /// Q-1976: 통계를 못 읽은 답은 누계를 되돌리지 않는다.
+    #[test]
+    fn an_answer_without_statistics_keeps_the_base() {
+        let mut r = rig();
+        r.poll(1000, 100, "UP");
+        r.poll_empty();
+        r.poll(1020, 100, "UP");
+        // 4초에 요청 20개
+        assert_eq!(r.traffic.tick()[&LB][0], 5.0);
+    }
+
+    /// Q-1978: 통계를 내지 못하는 프록시는 답한 프록시가 아니다(멤버 경보가 "모름"이 된다).
+    #[test]
+    fn a_proxy_without_statistics_has_not_answered() {
+        let mut r = rig();
+        r.poll_empty();
+        assert!(r.traffic.all().is_empty());
+        r.at = Instant::now().checked_sub(Duration::from_secs(20)).unwrap();
+        r.poll(1000, 100, "UP");
+        for _ in 0..8 {
+            r.poll_empty();
+        }
         assert!(r.traffic.all().is_empty());
     }
 

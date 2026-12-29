@@ -300,6 +300,7 @@ export function VmListPage() {
           use={vmDisks(
             (vm.spec.disks ?? []).map((d) => d.volume),
             volumes.data,
+            pools.data,
           )}
         />
       ),

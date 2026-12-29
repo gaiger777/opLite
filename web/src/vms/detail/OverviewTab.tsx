@@ -7,7 +7,7 @@ import { Link } from "react-router";
 
 import { useApiScope } from "@/api/client";
 import { useList } from "@/api/live";
-import type { Vm } from "@/api/types";
+import type { Vm, Volume } from "@/api/types";
 import { usePermissions, useVmCan } from "@/auth/usePermissions";
 import { newestFirst as newestBackups } from "@/backups/backups";
 import { BackupNowButton } from "@/backups/BackupNowButton";
@@ -32,6 +32,7 @@ import {
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatTime, uuidTime } from "@/lib/format";
 import { formatIps } from "@/sdn/ips";
+import { onSharedLvm, reservedText } from "@/storage/san";
 import { useTaskHref } from "@/tasks/taskLink";
 import { describeTask } from "@/tasks/tasks";
 import { newestFirst, TASK_TONE } from "@/tasks/TaskTable";
@@ -324,6 +325,15 @@ function PowerLine({ watts }: { watts: number | undefined }) {
 function HardwareSummary({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
   const volumes = useList("volume");
+  const pools = useList("storage-pool");
+  const diskText = (volume: Volume) => {
+    const used = volume.status.allocated_bytes;
+    const size = formatBytes(volume.spec.size_bytes);
+    if (used == null) return size;
+    return onSharedLvm(volume, pools.data ?? [])
+      ? `${size} · ${reservedText(t, volume, used)}`
+      : t("disk.useOf", { used: formatBytes(used), size });
+  };
   const size = useSize(vm);
   const { spec } = vm;
   const disks = spec.disks ?? [];
@@ -356,15 +366,7 @@ function HardwareSummary({ vm }: { vm: Vm }) {
               <span key={disk.volume} className="block">
                 <span className="font-medium">{disk.volume}</span>
                 <span className="text-muted-foreground">
-                  {volume &&
-                    ` · ${
-                      volume.status.allocated_bytes != null
-                        ? `${t("disk.useOf", {
-                            used: formatBytes(volume.status.allocated_bytes),
-                            size: formatBytes(volume.spec.size_bytes),
-                          })}`
-                        : formatBytes(volume.spec.size_bytes)
-                    } · ${volume.spec.pool}`}
+                  {volume && ` · ${diskText(volume)} · ${volume.spec.pool}`}
                   {!spec.container && ` · ${disk.bus}`}
                 </span>
               </span>

@@ -1499,3 +1499,18 @@ it("shows the disks' actual use against their size, and only the size when a use
   expect(rowOf("two")).toHaveTextContent("2 disks · 1.5 / 32 GiB");
   expect(rowOf("odd")).toHaveTextContent("1 disk · 16 GiB");
 });
+
+it("does not call the size of a shared LVM volume its actual use", async () => {
+  const san = vm("san", "stopped", {
+    spec: { ...vm("san", "stopped").spec, disks: [{ volume: "s", bus: "virtio-blk" }] },
+  });
+  mockLists({
+    vm: [san],
+    node: [NODE],
+    "storage-pool": [pool("lab", { backend: { kind: "lvm-shared", vg: "lab" } })],
+    volume: [volume("s", "lab", { allocated_bytes: 48 * 1024 ** 3 })],
+  });
+  renderPage(<VmListPage />);
+  await screen.findByRole("link", { name: "san" });
+  await waitFor(() => expect(rowOf("san")).toHaveTextContent("1 disk · 16 GiB"));
+});

@@ -1967,14 +1967,28 @@ pub fn pick_ft_secondary(vm: &Vm, inv: &Inventory, me: Uuid) -> Result<Uuid, NoS
         if full(n) {
             return Some(format!("it already runs {MAX_FT_GUESTS} fault tolerant VMs").into());
         }
-        let left = inv.room(n, &[vm.id], &none).memory_mib;
-        (left < need.small_mib as i64).then(|| {
+        let room = inv.room(n, &[vm.id], &none);
+        let short = |why: String, left: i64| NoSecondary {
+            detail: format!("{why}, {} MiB is left", left.max(0)),
+            why,
+        };
+        if room.memory_mib < need.small_mib as i64 {
             let why = format!(
                 "the second copy needs twice the memory of the VM ({} MiB)",
                 need.small_mib
             );
-            let detail = format!("{why}, {} MiB is left", left.max(0));
-            NoSecondary { why, detail }
+            return Some(short(why, room.memory_mib));
+        }
+        // 보장의 합은 배율과 상관없이 물리 안이다([`Inventory::room_check_as`]). 보조의 보장에는 사본도 든다.
+        let a = room.allocatable.filter(|_| inv.reclaim)?;
+        let used = placement::guaranteed(n, inv, &none, &[vm.id]);
+        let left = a.vm_memory_mib() as i64 - used as i64;
+        (left < need.guaranteed_mib as i64).then(|| {
+            let why = format!(
+                "the second copy needs {} MiB of guaranteed memory",
+                need.guaranteed_mib
+            );
+            short(why, left)
         })
     };
     if let Some(wanted) = vm.spec.ft.as_ref().and_then(|ft| ft.secondary_node) {
@@ -2681,6 +2695,31 @@ mod tests {
         let mut vm: Vm = Resource::new(name, spec(1024, Some(on.id), PowerState::Running));
         vm.spec.ft = Some(Default::default());
         vm
+    }
+
+    /// Q-2000: 보조가 켠 뒤 지킬 보장(손님의 보장 + 사본)도 물리 메모리 안이어야 한다. 메모리 배율은 보장에 쓰지 않는다.
+    #[test]
+    fn the_secondary_needs_physical_memory_for_its_copy() {
+        let (a, b) = (ft_node("a", 16384, "east"), ft_node("b", 8192, "west"));
+        let mut vm = ft_vm("vm", &a);
+        vm.spec.memory_mib = 5120;
+        let mut inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            vms: vec![vm.clone()],
+            limits: limits(400, 150),
+            reclaim: true,
+            ..Default::default()
+        };
+        assert_eq!(inv.room(&b, &[vm.id], &Assign::default()).memory_mib, 12288);
+        let refused = pick_ft_secondary(&vm, &inv, a.id).unwrap_err();
+        assert!(
+            refused.detail.contains("10240 MiB") && refused.detail.contains("8192 MiB"),
+            "{refused:?}"
+        );
+        // 두 벌이 물리 메모리에 들어가면 받는다.
+        vm.spec.memory_mib = 4096;
+        inv.vms = vec![vm.clone()];
+        assert_eq!(pick_ft_secondary(&vm, &inv, a.id), Ok(b.id));
     }
 
     #[test]

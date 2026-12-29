@@ -37,6 +37,7 @@ import { fipOn, isOverlay, refreshRouting, useFloatingIps } from "@/routing/rout
 import { PortOffChip } from "@/sdn/chips";
 import { formatIps, portOff } from "@/sdn/ips";
 import { useVmMirrors } from "@/sdn/mirrors/vm";
+import { onSharedLvm, reservedText } from "@/storage/san";
 import { bootList } from "@/vms/boot";
 import { sharesKernel } from "@/vms/container";
 import { bootLine, Field, useSize } from "@/vms/detail/facts";
@@ -380,8 +381,10 @@ export function HardwareTab({ vm }: { vm: Vm }) {
  */
 function ActualUse({ volume }: { volume?: Volume }) {
   const { t } = useTranslation();
+  const pools = useList("storage-pool");
   const used = volume?.status.allocated_bytes;
   if (!volume || used == null) return "—";
+  if (onSharedLvm(volume, pools.data ?? [])) return reservedText(t, volume, used);
   const size = volume.spec.size_bytes;
   const at = volume.status.allocated_at;
   return (

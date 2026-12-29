@@ -284,6 +284,7 @@ export function TopologyPage() {
             ) : (
               <NodeView
                 graph={graph}
+                all={all}
                 nodes={nodes}
                 selection={related ? selection : null}
                 related={related}

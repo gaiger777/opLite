@@ -33,16 +33,17 @@ use orbivisor_types::node::{
     CAPACITY_FORECAST, CEPH_CRUSH_TOPOLOGY, CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE,
     CEPH_POOL_CHANGE, CEPH_POOL_POLICY, CLONE_SNAPSHOT, CLUSTER_UPGRADE, CONFIDENTIAL_VM,
     CONTAINER_VM, CONTAINERS, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, ENCRYPTED_DISK_MOVE,
-    FC_SAN, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU,
+    EVPN_ZONE, FC_SAN, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU,
     GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN,
     HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY,
     KERNEL_IPAM, LB_AUTOSCALE, LB_METRICS, LB_PROXY, LB_TLS, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN,
-    LOGIN_POLICY, METRICS_STREAM, MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES,
-    NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, OVN_PINS, PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES,
-    POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROUTER_POLICIES, RULE_BUILDER, SAN_CONNECT,
-    SDN_BUILTIN, SEALED_SECRETS, SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY,
-    STATE_BACKUP, UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY, VM_BATCH, VM_FT, VM_SERIAL_LOG,
-    VOLUME_WIPE,
+    LOGIN_POLICY, MEMORY_RECLAIM, METRICS_STREAM, MIGRATE_MACHINE_PIN, NETWORK_ZONES,
+    NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, OVN_PINS, PDU_FENCE, PDU_POWER,
+    POOL_IMPORT_FILES, PORT_MIRROR, POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROUTER_BGP,
+    ROUTER_POLICIES, RULE_BUILDER, SAN_CONNECT, SDN_BUILTIN, SDN_FAILOVER, SEALED_SECRETS,
+    SECURITY_ADVISORIES, SHARED_DISKS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, UPDATE_BUNDLES,
+    UPGRADE_ROLLBACK, USAGE_ENERGY, USB_REDIRECT, VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_WIPE,
+    WIRE_ENCRYPTION,
 };
 use serde_json::Value;
 
@@ -65,6 +66,16 @@ const MIXED_CHECKED: &[&str] = &[
     SAN_CONNECT,
     // 계획 189: 볼륨 그룹 늘리기가 섞인 판에서 409
     FC_SAN,
+    // 계획 182~185·187·188: 켜기·만들기와 그 경보 조건이 섞인 버전에서 409
+    WIRE_ENCRYPTION,
+    PORT_MIRROR,
+    ROUTER_BGP,
+    EVPN_ZONE,
+    USB_REDIRECT,
+    MEMORY_RECLAIM,
+    // 계획 186: 바깥에서 부르는 길이 없다. 섞인 버전에서 자동 관리자가 하지 않는 것은 `sdn::auto`의 시험
+    // `a_dead_sole_central_is_rebuilt`가 본다.
+    SDN_FAILOVER,
     CAPACITY_FORECAST,
     FOLDER_WORKSPACES,
     RULE_BUILDER,
@@ -862,6 +873,12 @@ async fn rolling_upgrade_from_the_previous_build() {
     let rollback_is_new = new.contains(&UPGRADE_ROLLBACK);
     let san_connect_is_new = new.contains(&SAN_CONNECT);
     let fc_san_is_new = new.contains(&FC_SAN);
+    let wire_encryption_is_new = new.contains(&WIRE_ENCRYPTION);
+    let port_mirror_is_new = new.contains(&PORT_MIRROR);
+    let router_bgp_is_new = new.contains(&ROUTER_BGP);
+    let evpn_is_new = new.contains(&EVPN_ZONE);
+    let usb_is_new = new.contains(&USB_REDIRECT);
+    let memory_reclaim_is_new = new.contains(&MEMORY_RECLAIM);
     let deploy_gpus_is_new = new.contains(&DEPLOY_GPUS);
     let gpu_default_policy_is_new = new.contains(&GPU_DEFAULT_POLICY);
     let guest_tools_is_new = new.contains(&GUEST_TOOLS);
@@ -1551,8 +1568,79 @@ async fn rolling_upgrade_from_the_previous_build() {
                 assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
             }
         }
-        // 섞인 버전: 옛 노드는 프록시 방식·인증서와 그 경보 조건을 풀지 못한다(계획 178-2·178-3).
+        let rule = |condition: Value| {
+            serde_json::json!({ "name": "new", "spec": { "condition": condition,
+                "severity": "warning", "targets": [] } })
+        };
+        // 섞인 버전: 옛 노드는 프록시 방식·인증서(계획 178-2·178-3), 노드 간 암호화·미러·BGP·EVPN·USB·메모리 회수(계획
+        // 182~188)와 그 경보 조건을 풀지 못한다.
         for (is_new, path, body) in [
+            (
+                wire_encryption_is_new,
+                "/cluster/wire-encryption",
+                serde_json::json!({ "enabled": true }),
+            ),
+            (
+                wire_encryption_is_new,
+                "/alert-rules",
+                rule(serde_json::json!({ "kind": "wire_encryption_failed" })),
+            ),
+            (
+                port_mirror_is_new,
+                "/port-mirrors",
+                serde_json::json!({ "name": "m", "spec": {
+                    "source": { "network": uuid::Uuid::nil() }, "destination": { "kind": "vm",
+                        "vm": uuid::Uuid::nil(), "mac": "52:54:00:00:00:01" }, "vni": 5 } }),
+            ),
+            (
+                port_mirror_is_new,
+                "/alert-rules",
+                rule(serde_json::json!({ "kind": "port_mirror_failed" })),
+            ),
+            (
+                router_bgp_is_new,
+                "/alert-rules",
+                rule(serde_json::json!({ "kind": "router_bgp_down" })),
+            ),
+            (
+                evpn_is_new,
+                "/network-zones",
+                serde_json::json!({ "name": "fabric", "spec": { "backing": { "kind": "evpn" },
+                    "tags": { "start": 100, "end": 199 }, "evpn": { "asn": 65010,
+                        "neighbors": [{ "address": "192.0.2.3", "asn": 65000 }],
+                        "vteps": ["192.0.2.3"] } } }),
+            ),
+            (
+                evpn_is_new,
+                "/alert-rules",
+                rule(serde_json::json!({ "kind": "evpn_down" })),
+            ),
+            (
+                usb_is_new,
+                "/vms",
+                serde_json::json!({ "name": "usb", "spec": { "cpu": { "cores": 1 },
+                    "memory_mib": 256, "usb": [{ "node": uuid::Uuid::nil(), "vendor_id": "0529",
+                        "product_id": "0001", "serial": "A" }] } }),
+            ),
+            (
+                usb_is_new,
+                "/alert-rules",
+                rule(serde_json::json!({ "kind": "usb_disconnected" })),
+            ),
+            (
+                memory_reclaim_is_new,
+                "/vms",
+                serde_json::json!({ "name": "reclaim", "spec": { "cpu": { "cores": 1 },
+                    "memory_mib": 256, "memory_guarantee_mib": 128 } }),
+            ),
+            (
+                memory_reclaim_is_new,
+                "/alert-rules",
+                rule(
+                    serde_json::json!({ "kind": "vm_metric", "metric": "mem_refault",
+                    "op": "gt", "value": 1 }),
+                ),
+            ),
             (
                 lb_proxy_is_new,
                 "/load-balancers",

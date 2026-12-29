@@ -182,6 +182,34 @@ it("shows what a node failure affects", async () => {
   expect(impact).toHaveTextContent("Gateway of 1 routerr1");
 });
 
+it("counts every target in the effect of a node failure while searching (Q-1988)", async () => {
+  const graph = sampleGraph();
+  Object.assign(graph.vms[1]!, { node: "node-a", power: "running" });
+  graph.load_balancers[0]!.members.push({
+    vm: graph.vms[1]!.id,
+    ip: "10.10.0.3",
+    health: "online",
+  });
+  mockLists({});
+  topology(graph);
+  const user = userEvent.setup();
+  renderPage(<TopologyPage />, PATH);
+  await user.click(await screen.findByRole("radio", { name: "Node placement" }));
+  await user.type(screen.getByRole("searchbox", { name: "Find" }), "10.10.0.2");
+  await user.click(await screen.findByRole("button", { name: /^node-a/ }));
+  const impact = screen.getByRole("region", { name: "If node-a fails" });
+  expect(impact).toHaveTextContent("1 load balancer stops servingweb-lb (2 → 0)");
+  expect(impact).toHaveTextContent("3 VMs affected");
+});
+
+it("names the networks without a router when the address selects them (Q-2001)", async () => {
+  mockLists({});
+  topology(sampleGraph());
+  renderPage(<TopologyPage />, { ...PATH, url: "/networks/topology?focus=outside:isolated" });
+  expect((await screen.findAllByText("Networks without a router"))[0]).toBeVisible();
+  expect(screen.queryByText("topology.path.isolated")).toBeNull();
+});
+
 it("shortens many networks to a line each, names only problems and unfolds one", async () => {
   mockLists({});
   const graph = scaleGraph(3, 5, 30);

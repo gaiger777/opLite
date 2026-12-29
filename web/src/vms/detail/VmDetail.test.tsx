@@ -512,6 +512,31 @@ describe("hardware tab", () => {
   });
 });
 
+it("says how much of the pool a shared LVM disk reserves instead of an actual use over 100 %", async () => {
+  const base = runningVm();
+  mockLists({
+    vm: [{ ...base, spec: { ...base.spec, disks: [{ volume: "san-root", bus: "virtio-blk" }] } }],
+    node: [NODE],
+    // 4 GiB 디스크에 스냅샷 둘과 메모리 512 MiB의 몫까지 늘어난 LV(실험실 san-vm)
+    volume: [
+      {
+        ...volume("san-root", "lab", { allocated_bytes: 12868 * 1024 ** 2 }),
+        spec: { pool: "lab", size_bytes: 4 * 1024 ** 3, format: "qcow2" },
+      },
+    ],
+    "storage-pool": [pool("lab", { backend: { kind: "lvm-shared", vg: "lab" } })],
+  });
+  const reserved = "12.6 GiB reserved in the pool, 8.5 GiB of it for snapshots";
+  const user = userEvent.setup();
+  at("/vms/web");
+  const hw = await screen.findByRole("region", { name: "Hardware" });
+  await waitFor(() => expect(hw).toHaveTextContent(`san-root · 4 GiB · ${reserved} · lab`));
+  await user.click(screen.getByRole("tab", { name: "Hardware" }));
+  const disks = await screen.findByRole("table", { name: "Disks" });
+  expect(await within(disks).findByText(reserved)).toBeInTheDocument();
+  expect(disks).not.toHaveTextContent("%");
+});
+
 describe("review 1", () => {
   const NODE_B = { ...NODE, id: "n2", name: "node-b" };
   function lists(...vms: ReturnType<typeof vm>[]) {

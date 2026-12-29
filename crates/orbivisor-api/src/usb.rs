@@ -105,6 +105,20 @@ pub(crate) fn check(
                 ),
             ));
         }
+        // 동시에 온 두 요청은 저장소의 독점 키만이 막는다: 한 장치는 한 꼴로만 가리키게 한다.
+        if want.serial.is_none()
+            && VmUsb::of(node.id, device, &node.status.usb)
+                .serial
+                .is_some()
+        {
+            return Err(ApiError::conflict(
+                "usb_by_serial",
+                format!(
+                    "the USB device on port {} of node {:?} has a serial number; point to it by the serial number, not by the port",
+                    device.port, node.name
+                ),
+            ));
+        }
     }
     Ok(())
 }

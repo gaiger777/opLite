@@ -1,6 +1,9 @@
 // 계획 91(SAN 개선)의 웹 쪽 순수 함수: 기능 판정, CHAP·추가 포털 검사와 보내기 꼴, 공유 VG host_id 겹침, 공유 LVM 디스크 판정.
+import type { TFunction } from "i18next";
+
 import type { components } from "@/api/schema";
 import type { Node, StoragePool, Vm, Volume } from "@/api/types";
+import { formatBytes } from "@/lib/format";
 import { iscsiPortalError, type PoolState } from "@/storage/pools";
 
 type IscsiChap = components["schemas"]["IscsiChap"];
@@ -130,6 +133,21 @@ export function lockHostClashes(nodes: readonly SanNode[]): { hostId: number; no
 /** 공유 LVM 풀의 볼륨인지 */
 export function onSharedLvm(volume: Volume, pools: readonly StoragePool[]): boolean {
   return pools.find((p) => p.name === volume.spec.pool)?.spec.backend.kind === "lvm-shared";
+}
+
+/**
+ * 공유 LVM 볼륨이 풀에서 차지한 공간. 이 풀의 `allocated_bytes`는 쓴 양이 아니라 LV의 크기다(서버 `volume_info`). 스냅샷을 만들면
+ * LV가 디스크 크기만큼씩 늘고 줄지 않으므로(서버 `snapshot_reserve`), 스냅샷이 없을 때의 크기를 뺀 나머지를 스냅샷 몫으로 적는다.
+ */
+export function reservedText(t: TFunction, volume: Volume, lv: number): string {
+  const size = volume.spec.size_bytes;
+  const snapshots = lv - size - Math.max(64 * 1024 ** 2, size / 200);
+  return snapshots > size / 2
+    ? t("disk.reservedSnapshots", {
+        size: formatBytes(lv),
+        snapshots: formatBytes(snapshots),
+      })
+    : t("disk.reserved", { size: formatBytes(lv) });
 }
 
 /** VM 디스크 가운데 공유 LVM 풀의 볼륨(목록에 있는 것만) */

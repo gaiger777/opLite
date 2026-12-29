@@ -1093,6 +1093,7 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
   const titleId = useId();
   const legacy = useLegacyRows(support === "no");
   const volumes = useList("volume");
+  const pools = useList("storage-pool");
   const names = new Map((nodes.data ?? []).map((n) => [n.id, n.name]));
   const nodeName = (id: string) => names.get(id) ?? id.slice(-8);
   const data = support === "no" ? legacy : usage.data;
@@ -1279,6 +1280,7 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
         ? vmDisks(
             (full.spec.disks ?? []).map((d) => d.volume),
             volumes.data,
+            pools.data,
           )
         : undefined,
     };

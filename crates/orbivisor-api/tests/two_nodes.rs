@@ -5796,3 +5796,112 @@ async fn a_usb_device_follows_the_vm_between_nodes() {
     let vm = a.cluster.get::<VmSpec>(id).unwrap().unwrap();
     assert!(vm.status.usb.is_empty(), "{:?}", vm.status.usb);
 }
+
+/// USB 장치 둘(`1-2`는 꽂힘, `1-3`은 만든 뒤 뽑힘)을 쓰는 node1의 켜진 VM. 두 장치의 스펙과 함께 준다.
+async fn vm_with_two_usb_devices(a: &Node) -> (common::Client, Uuid, [serde_json::Value; 2]) {
+    let (x, y) = (
+        common::usb::device("1-2", Some("X")),
+        common::usb::device("1-3", Some("Y")),
+    );
+    common::usb::plug(&a.cluster, a.id, &[x.clone(), y]).await;
+    let admin = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    let of = |serial: &str| {
+        serde_json::json!({
+            "node": a.id, "vendor_id": "0529", "product_id": "0001", "serial": serial })
+    };
+    let mut req = vm_request("web");
+    req["spec"]["node"] = serde_json::json!(a.id);
+    req["spec"]["usb"] = serde_json::json!([of("X"), of("Y")]);
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let task = admin.act("web", "start").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    common::usb::plug(&a.cluster, a.id, &[x]).await;
+    let id = a.cluster.get_by_name::<VmSpec>("web").unwrap().unwrap().id;
+    (admin, id, [of("X"), of("Y")])
+}
+
+fn usb_states(node: &Node, vm: Uuid) -> Vec<orbivisor_types::usb::UsbState> {
+    let vm = node.cluster.get::<VmSpec>(vm).unwrap().unwrap();
+    vm.status.usb.iter().map(|u| u.state).collect()
+}
+
+/// Q-1996: 첫 장치를 지워 뽑힌 둘째가 그 자리로 당겨져도, 지운 장치는 게스트에서 떨어지고 노드로 돌아간다.
+#[tokio::test]
+async fn a_removed_usb_device_leaves_the_guest_when_the_next_one_is_unplugged() {
+    use orbivisor_types::usb::UsbState;
+    let (_root, a, _b) = two_nodes().await;
+    let (admin, id, [_, y]) = vm_with_two_usb_devices(&a).await;
+    let agent = a.usb.clone().unwrap();
+    agent.tick().await;
+    assert_eq!(usb_states(&a, id), [UsbState::Connected, UsbState::Missing]);
+    let _dev = a.usb_device.opened().await;
+
+    let (_, mut vm) = admin.get("/vms/web").await;
+    vm["spec"]["usb"] = serde_json::json!([y]);
+    let body = serde_json::json!({ "spec": vm["spec"], "labels": vm["labels"] });
+    let (status, body) = admin.put("/vms/web", body, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let deadline = Instant::now() + WAIT;
+    while a.usb_device.opens() != 0 || a.hv.usb_stream(id, 0).is_some() {
+        assert!(Instant::now() < deadline, "the guest kept the device");
+        agent.tick().await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(usb_states(&a, id), [UsbState::Missing]);
+}
+
+/// 장치를 여는 사이 VM에서 첫 장치를 지우는 노드
+struct EditWhileOpening {
+    host: Arc<common::usb::FakeUsbHost>,
+    cluster: Arc<Cluster>,
+    vm: Uuid,
+}
+
+#[async_trait::async_trait]
+impl orbivisor_api::usb_agent::UsbHost for EditWhileOpening {
+    async fn start(&self, want: &orbivisor_types::usb::VmUsb) -> Result<String, String> {
+        let mut vm = self.cluster.get::<VmSpec>(self.vm).unwrap().unwrap();
+        vm.spec.usb.remove(0);
+        let write = (self.cluster).update_spec(vm.id, None, vm.labels.clone(), &vm.spec);
+        write.await.unwrap();
+        self.host.start(want).await
+    }
+    async fn stop(&self, port: &str) {
+        self.host.stop(port).await;
+    }
+    fn relays(&self) -> Vec<String> {
+        self.host.relays()
+    }
+    async fn ask(
+        &self,
+        port: &str,
+        request: orbivisor_driver::usb_relay::Request,
+        client: Option<std::os::fd::OwnedFd>,
+    ) -> Result<orbivisor_driver::usb_relay::Reply, String> {
+        self.host.ask(port, request, client).await
+    }
+}
+
+/// Q-1993: 잇는 동안 목록이 바뀌었으면 앞 목록으로 셈한 모습을 새 목록의 것으로 적지 않는다.
+#[tokio::test]
+async fn usb_states_are_not_written_for_a_list_that_changed_meanwhile() {
+    use orbivisor_types::usb::UsbState;
+    let (_root, a, _b) = two_nodes().await;
+    let (_, id, _) = vm_with_two_usb_devices(&a).await;
+    let host = EditWhileOpening {
+        host: a.usb_device.clone(),
+        cluster: a.cluster.clone(),
+        vm: id,
+    };
+    let agent = orbivisor_api::usb_agent::UsbAgent::new(
+        a.cluster.clone(),
+        a.hv.clone(),
+        a.peers.clone(),
+        Arc::new(host),
+    );
+    agent.tick().await;
+    assert_eq!(usb_states(&a, id), []);
+    agent.tick().await;
+    assert_eq!(usb_states(&a, id), [UsbState::Missing]);
+}

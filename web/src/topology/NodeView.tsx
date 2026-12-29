@@ -23,12 +23,15 @@ const NAMED = 8;
 
 export function NodeView({
   graph,
+  all,
   nodes,
   selection,
   related,
   onSelect,
 }: {
   graph: Topology;
+  /** 거르지 않은 구성도(노드 장애의 영향은 검색과 상관없이 전체로 센다) */
+  all: Topology;
   /** 열(모든 노드 이름 — 거르기와 상관없이) */
   nodes: string[];
   selection: Selection | null;
@@ -162,7 +165,7 @@ export function NodeView({
       {node === null ? (
         <p className="text-sm text-muted-foreground">{t("topology.nodes.hint")}</p>
       ) : (
-        <ImpactPanel graph={graph} node={node} />
+        <ImpactPanel graph={all} node={node} />
       )}
     </div>
   );

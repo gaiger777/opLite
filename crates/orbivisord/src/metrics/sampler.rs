@@ -824,11 +824,11 @@ impl Sampler {
                 if let Some(taken) = self.balloons.as_ref().and_then(|b| b.of(id)) {
                     sample.memory.get_or_insert_default().balloon_mib = taken >> 20;
                 }
-                // 되찾은 적이 없는 VM의 표본은 전과 같다.
-                sample.memory = sample.memory.filter(|m| {
-                    m.compressed_mib + m.swapped_mib + m.balloon_mib > 0
-                        || m.refault_bps.is_some_and(|b| b > 0.0)
-                });
+                // 되찾은 적이 없는 VM의 표본은 전과 같다. 되읽은 적이 있으면 0도 적는다: 적지 않으면 되읽기 경보가 풀리지 않는다.
+                let refaulted = now.memory.is_some_and(|m| m.refaults > 0);
+                sample.memory = sample
+                    .memory
+                    .filter(|m| refaulted || m.compressed_mib + m.swapped_mib + m.balloon_mib > 0);
                 let mem = specs.get(&id).map_or(0, |s| s.3);
                 samples.push((id, (sample, cpu_ns, mem)));
             }
@@ -1642,6 +1642,32 @@ mod tests {
                 refault_bps: Some(1_000.0),
             })
         );
+    }
+
+    /// Q-1999: 되읽던 VM이 모두 되읽고 나면 0을 적는다(적지 않으면 되읽기 경보가 "모름"이 되어 풀리지 않는다). 되찾은 적이 없는 VM의
+    /// 표본에는 적지 않는다.
+    #[tokio::test]
+    async fn refaults_end_with_a_zero() {
+        use orbivisor_types::alert::VmAlertMetric;
+        let mut f = fixture().await;
+        let id = running_vm(&f).await;
+        tokio::time::pause();
+        let mut seen = Vec::new();
+        for (swapped, refaults) in [(0, 0), (0, 0), (1 << 20, 5_000), (0, 5_000)] {
+            set_vm(&f, id, 0, disk(0, 0), (0, 0));
+            f.probe.set(|v| {
+                v.vm_memory = Some(VmMemory {
+                    swapped,
+                    refaults,
+                    ..Default::default()
+                });
+            });
+            f.sampler.tick().await;
+            let last = vm_samples(&f.store, id).pop();
+            seen.push(last.and_then(|s| VmAlertMetric::MemRefault.read(&s)));
+            tokio::time::advance(INTERVAL).await;
+        }
+        assert_eq!(seen, [None, None, Some(1_000.0), Some(0.0)]);
     }
 
     /// 틱마다 저장소의 부하 요약을 리스 갱신에 실을 값으로 둔다.

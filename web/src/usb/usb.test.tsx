@@ -1,9 +1,11 @@
 // 계획 187: VM 하드웨어 탭의 USB 장치(연결 상태·추가·삭제·권한)와 노드의 USB 장치 목록.
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { useState } from "react";
 
 import type { Node, Vm } from "@/api/types";
+import { builtinPrivileges } from "@/auth/permissions";
 import { expectNoAxeViolations } from "@/test/axe";
 import { NODE, vm } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -108,4 +110,67 @@ it("lists the devices of a node with their VM or why they cannot be used", async
   renderPage(<NodeUsbSection node={B} />, { as: ADMIN });
   expect(await screen.findByRole("link", { name: "web" })).toHaveAttribute("href", "/vms/web");
   expect(screen.getByText("Keyboard or mouse of the node")).toBeInTheDocument();
+});
+
+it("removes the chosen device even when the list changed meanwhile (Q-1997)", async () => {
+  const second = refTo(A, PLAIN);
+  const initial = web([REF, second]);
+  mockLists({ node: [A, B], vm: [initial] });
+  const sent: { spec: Vm["spec"] }[] = [];
+  server.use(
+    http.put(apiUrl("/vms/:key"), async ({ request }) => {
+      sent.push((await request.json()) as { spec: Vm["spec"] });
+      return HttpResponse.json(initial);
+    }),
+  );
+  let refresh!: (v: Vm) => void;
+  function Show() {
+    const [v, set] = useState(initial);
+    refresh = set;
+    return <VmUsbSection vm={v} />;
+  }
+  renderPage(<Show />, { as: ADMIN });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Remove HASP" }));
+  const usb = [{ ...second }, { ...REF }];
+  act(() => refresh({ ...initial, revision: 9, spec: { ...initial.spec, usb } }));
+  await user.click(await screen.findByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]!.spec.usb).toEqual([second]);
+});
+
+it("counts the USB media of Windows on Arm in the room for devices (Q-1995)", async () => {
+  const arm = (cdroms: Vm["spec"]["cdroms"]) => {
+    const v = web([]);
+    return { ...v, spec: { ...v.spec, machine: "virt", guest_os: "windows", cdroms } } as Vm;
+  };
+  open(arm([{ iso: "win11.iso" }, { iso: "virtio.iso" }]));
+  expect(await screen.findByRole("button", { name: "Add a USB device" })).toBeDisabled();
+  expect(
+    screen.getByText("The CDs of this VM use its USB ports, so it can have no USB devices."),
+  ).toBeInTheDocument();
+});
+
+it("needs usb.use on the folder of the VM to add, like the server (Q-1998)", async () => {
+  const v = web([REF]);
+  const operator = builtinPrivileges("operator");
+  const mine = (contents: readonly string[]) =>
+    http.get(apiUrl("/permissions/mine"), () =>
+      HttpResponse.json({
+        all: false,
+        root: operator,
+        root_contents: contents,
+        folders: {},
+        contents: {},
+        objects: [{ kind: "vm", id: v.id, privileges: [...operator, "usb.use"] }],
+      }),
+    );
+  server.use(mine(operator));
+  const first = open(v, { ...ADMIN, role: "viewer" });
+  expect(await screen.findByRole("button", { name: /^Remove/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add a USB device" })).not.toBeInTheDocument();
+  first.unmount();
+  server.use(mine([...operator, "usb.use"]));
+  open(v, { ...ADMIN, role: "viewer" });
+  expect(await screen.findByRole("button", { name: "Add a USB device" })).toBeInTheDocument();
 });

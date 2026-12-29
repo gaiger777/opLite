@@ -10,6 +10,25 @@ export const USB_FEATURE = "usb-redirect";
 /** 서버 `usb::MAX_PER_VM` */
 export const MAX_PER_VM = 2;
 
+/** 켤 때 USB 자리를 쓰는 매체 수(Windows on Arm의 CD·cloud-init·게스트 도구 — 서버 `VmSpec::usb_media`) */
+export function mediaOf(spec: Vm["spec"]): number {
+  if (spec.machine !== "virt" || spec.guest_os !== "windows") return 0;
+  return (
+    (spec.cdroms ?? []).length + (spec.cloud_init ? 1 : 0) + (spec.guest_agent?.install ? 1 : 0)
+  );
+}
+
+/** 같은 장치를 가리키는지. 목록을 다시 읽으면 객체가 바뀐다. */
+export function sameRef(a: VmUsb, b: VmUsb): boolean {
+  return (
+    a.node === b.node &&
+    a.vendor_id === b.vendor_id &&
+    a.product_id === b.product_id &&
+    a.serial === b.serial &&
+    a.port === b.port
+  );
+}
+
 /** `a`가 가리키는 장치. 같은 번호·일련번호가 둘이면 어느 것인지 알 수 없어 없다고 본다. */
 export function findDevice(want: VmUsb, devices: readonly UsbDevice[]): UsbDevice | undefined {
   const found = devices.filter(

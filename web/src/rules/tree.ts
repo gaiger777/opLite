@@ -606,7 +606,7 @@ export function leafSubjects(kind: LeafKind, host: boolean): Subject[] {
 }
 
 /** 트리에 넣을 수 있는 잎 종류. 리더가 한 번 보내는 이벤트는 넣지 않는다(서버 400). */
-export const TREE_KINDS: readonly LeafKind[] = [
+export const TREE_KINDS = [
   "node_metric",
   "vm_metric",
   "pool_usage",
@@ -643,18 +643,57 @@ export const TREE_KINDS: readonly LeafKind[] = [
   "dr_rpo_exceeded",
   "dr_source_returned",
   ...HW_KINDS,
-];
+] as const satisfies readonly LeafKind[];
 
-/** 모든 잎 종류(식 파서가 이름을 확인한다). 용량 조건(계획 81)도 트리에 넣지 못한다(서버 400). */
+/**
+ * 트리의 고르기 목록에 없는 잎 종류: 서버가 트리에 받지 않는 것(이벤트·용량)과 규칙 폼·기본 규칙으로만 만드는 것. 빠진 종류가 있으면
+ * 타입 검사가 실패한다.
+ */
+const OTHER_KINDS: Record<Exclude<LeafKind, (typeof TREE_KINDS)[number]>, true> = {
+  sdn_auto_failed: true,
+  ha_check_observed: true,
+  ha_capacity_insufficient: true,
+  overcommit_exceeded: true,
+  node_wake_failed: true,
+  gpu_xid: true,
+  gpu_ecc_uncorrectable: true,
+  gpu_temperature: true,
+  gpu_missing: true,
+  key_provider_unreachable: true,
+  node_lockdown_overridden: true,
+  node_untrusted: true,
+  node_trust_unapproved: true,
+  node_unknown_executable: true,
+  node_exec_log_tampered: true,
+  ca_request_waiting: true,
+  node_secrets_locked: true,
+  wire_encryption_failed: true,
+  port_mirror_failed: true,
+  router_bgp_down: true,
+  evpn_down: true,
+  dhcp_failing: true,
+  audit_chain_broken: true,
+  audit_write_failed: true,
+  audit_retention_short: true,
+  security_advisory: true,
+  gpu_pool_exhausted: true,
+  capacity_runway: true,
+  sdn_gateway_failover: true,
+  flow_denied: true,
+  ft_unprotected: true,
+  ft_failover: true,
+  ft_seed_failed: true,
+  usb_disconnected: true,
+  pool_lock_host_conflict: true,
+  pool_path_down: true,
+  backup_job_failed: true,
+  dr_run_failed: true,
+};
+
+/** 모든 잎 종류(식 파서가 이름을 확인한다) */
 export const LEAF_KINDS: readonly LeafKind[] = [
   ...TREE_KINDS,
-  "backup_job_failed",
-  "sdn_gateway_failover",
-  "dr_run_failed",
-  "ha_check_observed",
-  "ha_capacity_insufficient",
-  "capacity_runway",
-  "overcommit_exceeded",
+  ...(Object.keys(OTHER_KINDS) as LeafKind[]),
 ];
 
 /** `except` 블록을 뺀 나머지 잎들이 정한 대상과 평가 자리 */

@@ -385,6 +385,8 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
           );
         }}
       >
+        {/* 목록에 없는 조건(식으로 적은 것)도 제 이름으로 보인다. */}
+        {!groups.some((g) => g.kinds.includes(leaf.kind)) && option(leaf.kind)}
         {groups.map((g) =>
           g.label ? (
             <optgroup key={g.label} label={g.label} disabled={g.off && !isHwKind(leaf.kind)}>

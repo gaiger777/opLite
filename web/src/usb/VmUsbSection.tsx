@@ -1,5 +1,5 @@
 // VM 하드웨어 탭의 USB 장치(계획 187): 붙인 장치와 연결 상태, 추가 서랍(모든 노드의 장치를 한 목록에서), 삭제. 붙이기는 `usb.use`,
-// 떼기는 `vm.config`면 된다(서버도 같다).
+// 떼기는 `vm.config`면 된다. `usb.use`는 서버처럼 VM의 폴더에서 본다(VM 하나에 준 것은 세지 않는다).
 import { Plus, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -8,7 +8,8 @@ import { toast } from "sonner";
 import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Node, Vm } from "@/api/types";
-import { useVmCan } from "@/auth/usePermissions";
+import { objectTarget } from "@/auth/permissions";
+import { usePermissions, useVmCan } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CreateSheet } from "@/components/CreateSheet";
 import { useOpener } from "@/components/RowActions";
@@ -29,8 +30,10 @@ import {
   deviceName,
   findDevice,
   MAX_PER_VM,
+  mediaOf,
   REASONS,
   refTo,
+  sameRef,
   USB_FEATURE,
   type UsbDevice,
   userOf,
@@ -48,6 +51,7 @@ export default function VmUsbSection({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
   const api = useApi();
   const can = useVmCan(vm);
+  const perms = usePermissions();
   const nodes = useList("node");
   const known = useClusterFeature(USB_FEATURE);
   const opener = useOpener();
@@ -69,14 +73,16 @@ export default function VmUsbSection({ vm }: { vm: Vm }) {
         body: { labels: vm.labels, spec: { ...vm.spec, usb } },
       }),
     );
-  const full = list.length >= MAX_PER_VM;
+  const media = mediaOf(vm.spec);
+  const room = Math.max(MAX_PER_VM - media, 0);
+  const full = list.length >= room;
   return (
     <Section
       title={t("usb.title")}
-      description={full ? t("usb.full", { count: MAX_PER_VM }) : undefined}
+      description={full ? t(media > 0 ? "usb.fullMedia" : "usb.full", { count: room }) : undefined}
       actions={
         can("vm.config") &&
-        can("usb.use") &&
+        perms.has("usb.use", objectTarget("vm", null, vm.spec.folder)) &&
         known === "yes" && (
           <Button
             variant="outline"
@@ -180,7 +186,7 @@ export default function VmUsbSection({ vm }: { vm: Vm }) {
         confirmLabel={t("usb.remove")}
         returnFocus={opener.ref}
         onConfirm={async () => {
-          await save(list.filter((u) => u !== removing?.usb));
+          await save(list.filter((u) => !removing || !sameRef(u, removing.usb)));
           toast.success(t("usb.removed"));
         }}
       />

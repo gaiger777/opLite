@@ -50,8 +50,18 @@ it("reads units, durations and spacing like the server", () => {
   );
 });
 
-it("reads the FC port condition back", () => {
-  const term: Term = { kind: "node_fc_port_down", for_secs: 60 };
+it.each([
+  "node_fc_port_down",
+  "wire_encryption_failed",
+  "port_mirror_failed",
+  "router_bgp_down",
+  "evpn_down",
+  "pool_path_down",
+  "usb_disconnected",
+  "node_untrusted",
+  "ft_unprotected",
+] as const)("reads the condition %s back (Q-1506)", (kind) => {
+  const term: Term = { kind, for_secs: 60 };
   expect(parse(print(term))).toEqual(term);
 });
 

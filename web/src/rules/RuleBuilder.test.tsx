@@ -397,6 +397,21 @@ it("lists a tree rule as an expression and edits it as text", async () => {
   });
 });
 
+it("shows a condition that the block menu does not offer as itself (Q-1506)", async () => {
+  const rule = structuredClone(TREE_RULE);
+  rule.spec.condition = { kind: "any", of: [{ kind: "evpn_down" }, { kind: "node_offline" }] };
+  setup([rule]);
+  const user = userEvent.setup();
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  await user.click(await screen.findByRole("button", { name: "Edit node-overload" }));
+  await screen.findByRole("dialog", { name: "Edit alert rule node-overload" });
+  const dialog = await openPanel(user, "Condition");
+  await user.click(await within(dialog).findByRole("button", { name: "Expression" }));
+  await user.click(within(dialog).getByRole("button", { name: "Blocks" }));
+  const card = await within(dialog).findByRole("group", { name: /^Condition 1: / });
+  expect(within(card).getByLabelText(/ Condition type$/)).toHaveValue("evpn_down");
+});
+
 it("goes back to the simple form when one condition is left", async () => {
   setup();
   const user = userEvent.setup();

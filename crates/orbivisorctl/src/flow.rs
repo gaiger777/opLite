@@ -180,7 +180,7 @@ pub(crate) struct SuggestArgs {
 
 /// `7d`·`36h` → 초
 pub(crate) fn parse_since(s: &str) -> Result<u64, String> {
-    let (n, unit) = s.split_at(s.len().saturating_sub(1));
+    let (n, unit) = s.split_at(s.char_indices().next_back().map_or(0, |(i, _)| i));
     let n: u64 = n
         .parse()
         .ok()
@@ -1081,6 +1081,16 @@ mod tests {
                 cmd: WatchCmd::Create(a),
             } => a,
             _ => unreachable!(),
+        }
+    }
+
+    /// Q-1957: 한글 단위처럼 끝이 한 바이트가 아닌 글도 오류로 답한다.
+    #[test]
+    fn a_duration_with_another_unit_is_an_error() {
+        assert_eq!(parse_since("7d"), Ok(7 * 86_400));
+        assert_eq!(parse_since("36h"), Ok(36 * 3_600));
+        for bad in ["1일", "일", "", "d", "0d", "7", "-1d"] {
+            assert!(parse_since(bad).is_err(), "{bad:?}");
         }
     }
 

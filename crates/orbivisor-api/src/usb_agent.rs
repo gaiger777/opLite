@@ -32,6 +32,8 @@ const TICK: Duration = Duration::from_secs(3);
 const OPEN_MAX: Duration = Duration::from_secs(12);
 /// 전환 때 장치의 흐름을 넘겨주는 상한. 게스트가 멈춰 있으므로 짧게 둔다. 넘으면 장치가 게스트에서 한 번 다시 붙는다.
 const HOLD_MAX: Duration = Duration::from_secs(1);
+/// 뗀 장치를 게스트가 아직 쥐고 있는 까닭
+const HELD: &str = "the guest has not released the device";
 
 /// 이 노드에 꽂힌 장치의 중계를 다루는 손
 #[async_trait::async_trait]
@@ -215,7 +217,7 @@ impl UsbAgent {
             links.remove(&(vm.id, slot));
             let why = match self.hv.detach_usb(vm.id, slot).await {
                 Ok(true) => continue,
-                Ok(false) => "the guest has not released the device".into(),
+                Ok(false) => HELD.into(),
                 Err(e) => text(e),
             };
             status.push(VmUsbStatus {
@@ -225,15 +227,20 @@ impl UsbAgent {
         }
         drop(links);
         if status != vm.status.usb {
-            self.write(vm.id, status).await;
+            self.write(&vm, status).await;
         }
     }
 
-    async fn write(&self, id: Uuid, usb: Vec<VmUsbStatus>) {
+    /// `of`의 목록으로 셈한 모습을 쓴다. 그새 목록이 바뀌었으면 쓰지 않는다: 순번이 다른 장치를 가리킨다.
+    async fn write(&self, of: &Vm, usb: Vec<VmUsbStatus>) {
+        let id = of.id;
         let Ok(Some(vm)) = self.cluster.get::<VmSpec>(id) else {
             return;
         };
-        if vm.spec.node != Some(self.me) || vm.status.phase != VmPhase::Running {
+        if vm.spec.node != Some(self.me)
+            || vm.status.phase != VmPhase::Running
+            || vm.spec.usb != of.spec.usb
+        {
             return;
         }
         let mut status = vm.status.clone();
@@ -273,17 +280,27 @@ impl UsbAgent {
             return connected;
         }
         links.remove(&(vm, slot));
-        let Some(node) = &node else {
-            return not(UsbState::Missing, "the node was removed".into());
+        let unusable = match (&node, device) {
+            (None, _) => Some(not(UsbState::Missing, "the node was removed".into())),
+            (Some(n), _) if want.node != self.me && !n.status.online => {
+                Some(not(UsbState::Missing, "the node is offline".into()))
+            }
+            (_, None) => Some(not(
+                UsbState::Missing,
+                "the device is not plugged in".into(),
+            )),
+            (_, Some(d)) => d.blocked.map(|b| not(UsbState::Waiting, text(b))),
         };
-        if want.node != self.me && !node.status.online {
-            return not(UsbState::Missing, "the node is offline".into());
-        }
-        let Some(device) = device else {
-            return not(UsbState::Missing, "the device is not plugged in".into());
-        };
-        if let Some(b) = device.blocked {
-            return not(UsbState::Waiting, text(b));
+        if let Some(status) = unusable {
+            // 목록에서 앞 장치를 지워 이 자리로 당겨졌으면 지운 장치가 아직 게스트에 있다.
+            if !present {
+                return status;
+            }
+            return match self.hv.detach_usb(vm, slot).await {
+                Ok(true) => status,
+                Ok(false) => not(UsbState::Waiting, HELD.into()),
+                Err(e) => not(UsbState::Waiting, text(e)),
+            };
         }
         let ends = match self.hv.attach_usb(vm, slot).await {
             Ok(e) => e,

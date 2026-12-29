@@ -941,6 +941,15 @@ fn plan_create(
         return Err(e);
     }
     // `status.usb`가 남았으면 뗀 USB 장치가 아직 QEMU에 있다.
+    if memory == Some(true) && !vm.status.usb.is_empty() {
+        return Err(ApiError::conflict(
+            "usb_state_not_savable",
+            format!(
+                "the guest of VM {:?} has not released a removed USB device yet; take a snapshot without memory or try again later",
+                vm.name
+            ),
+        ));
+    }
     let memory = if state_not_savable(&vm.spec, vm, "").is_some() || !vm.status.usb.is_empty() {
         Some(false)
     } else {
