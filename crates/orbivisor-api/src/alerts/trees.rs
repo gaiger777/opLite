@@ -379,7 +379,8 @@ fn leader_leaf(
         key_provider_findings, lock_host_findings, lockdown_findings, mirror_findings,
         path_down_findings, recovery_check_findings, remote_token_findings, renew_findings,
         reuse_findings, rpo_findings, secrets_locked_findings, source_returned, store_findings,
-        suspicion_findings, token_findings, verify_findings, wake_failed_findings, wire_findings,
+        suspicion_findings, token_findings, usb_findings, verify_findings, wake_failed_findings,
+        wire_findings,
     };
     let applies = |n: &&Node| spec.applies_to_node(&n.name);
     Some(match c {
@@ -422,6 +423,7 @@ fn leader_leaf(
         AlertCondition::AuditChainBroken => from_bools(audit_chain_findings(spec, w.nodes)),
         AlertCondition::AuditWriteFailed => from_bools(audit_write_findings(spec, w.nodes)),
         AlertCondition::AuditRetentionShort => from_bools(audit_retention_findings(spec, w.nodes)),
+        AlertCondition::UsbDisconnected => from_bools(usb_findings(w.cluster, spec)?),
         AlertCondition::FtUnprotected
         | AlertCondition::FtFailover
         | AlertCondition::FtSeedFailed => from_bools(ft_findings(w.cluster, spec, c, now)?),

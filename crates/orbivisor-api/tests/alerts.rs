@@ -3288,6 +3288,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-sdn-auto-failed",
             "default-security-advisory",
             "default-token-reuse-detected",
+            "default-usb-disconnected",
             "default-wire-encryption-failed",
         ]
     );
@@ -3372,6 +3373,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-sdn-auto-failed",
             "default-security-advisory",
             "default-token-reuse-detected",
+            "default-usb-disconnected",
             "default-wire-encryption-failed",
         ]
     );
@@ -3419,7 +3421,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`·`san-connect`는 안다 — 계획
     // 86·91-4·92·93·181 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 46 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 47 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3448,10 +3450,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 50 + host_trust_defaults()
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 51 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 50 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 51 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3485,7 +3487,7 @@ async fn lockdown_default_waits_for_the_last_node() {
             .count()
     };
     until("the other defaults", || {
-        default_rules(&rig.env).len() == 49 + host_trust_defaults()
+        default_rules(&rig.env).len() == 50 + host_trust_defaults()
     })
     .await;
     assert_eq!(lockdown(&rig.env), 0);
@@ -3503,7 +3505,7 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 50 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 51 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3557,7 +3559,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
             .filter(|r| r.spec.condition.is_host_trust())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 50).await;
+    until("the other defaults", || default_rules(&rig.env).len() == 51).await;
     assert_eq!(trust(&rig.env), 0);
     let mut status = rig
         .env
@@ -3573,7 +3575,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
         .await
         .unwrap();
     until("the host trust defaults", || trust(&rig.env) == 2).await;
-    assert_eq!(default_rules(&rig.env).len(), 52);
+    assert_eq!(default_rules(&rig.env).len(), 53);
     let severity = |name: &str| {
         default_rules(&rig.env)
             .into_iter()
@@ -3993,6 +3995,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-sdn-quorum-lost",
             "default-security-advisory",
             "default-token-reuse-detected",
+            "default-usb-disconnected",
             "default-wire-encryption-failed",
         ]
     );
@@ -4018,7 +4021,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 48 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 49 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4785,8 +4788,8 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117),
-    // 무중단 이중화 셋(계획 177), 노드 간 암호화 하나(계획 182), 포트 미러링 하나(계획 183), 라우터 BGP 하나(계획 184), EVPN 하나(계획 185)
-    assert_eq!(default_rules(&rig.env).len(), 50 + host_trust_defaults());
+    // 무중단 이중화 셋(계획 177), 노드 간 암호화 하나(계획 182), 포트 미러링 하나(계획 183), 라우터 BGP 하나(계획 184), EVPN 하나(계획 185), USB 하나(계획 187)
+    assert_eq!(default_rules(&rig.env).len(), 51 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4809,7 +4812,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 49 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 50 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -6121,6 +6124,67 @@ async fn fault_tolerance_alerts() {
             (&h["state"], &h["subject"]["name"]),
             (&json!("resolved"), &json!("lost"))
         );
+    }
+    engine.shutdown().await;
+}
+
+/// 계획 187: 켜진 VM의 USB 장치가 이어지지 않으면 `usb_disconnected`가 까닭과 함께 울리고, 이어지면 풀린다. 꺼진 VM은 세지 않는다.
+#[tokio::test]
+async fn a_vm_without_its_usb_device_raises_usb_disconnected() {
+    use orbivisor_types::usb::{UsbState, VmUsbStatus};
+    use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let (cluster, me) = (&rig.env.cluster, rig.env.node);
+    let report = async |vm: &mut Vm, state, reason: Option<&str>| {
+        vm.status.usb = vec![VmUsbStatus {
+            state,
+            reason: reason.map(Into::into),
+        }];
+        cluster
+            .update_status::<VmSpec>(vm.id, &vm.status)
+            .await
+            .unwrap();
+    };
+    let make = async |name: &str, port: &str, phase| {
+        let mut body = common::vm_request(name)["spec"].clone();
+        body["usb"] =
+            json!([{ "node": me, "vendor_id": "0529", "product_id": "0001", "port": port }]);
+        let mut vm: Vm = Resource::new(name, serde_json::from_value(body).unwrap());
+        cluster.create(&vm).await.unwrap();
+        vm.status.phase = phase;
+        report(
+            &mut vm,
+            UsbState::Missing,
+            Some("the device is not plugged in"),
+        )
+        .await;
+        vm
+    };
+    make("off", "1-1", VmPhase::Stopped).await;
+    let mut web = make("web", "1-2", VmPhase::Running).await;
+    let spec = json!({"condition": {"kind": "usb_disconnected"}, "severity": "warning", "targets": ["ops"]});
+    rig.rule("usb", spec).await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let text = hits[0].json()["text"].as_str().unwrap().to_string();
+    assert!(
+        text.contains("USB device 0529:0001: the device is not plugged in."),
+        "{text}"
+    );
+    let admin = rig.env.admin().await;
+    let (_, rule) = admin.get("/alert-rules/usb").await;
+    let active = rule["status"]["active"].as_array().unwrap();
+    assert_eq!(active.len(), 1, "{rule}");
+    report(&mut web, UsbState::Connected, None).await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (_, rule) = admin.get("/alert-rules/usb").await;
+        if rule["status"]["active"][0]["clear_since"].is_i64() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{rule}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
     engine.shutdown().await;
 }

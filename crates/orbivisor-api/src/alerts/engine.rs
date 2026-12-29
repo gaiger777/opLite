@@ -1166,6 +1166,16 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // USB 장치가 이어지지 않은 켜진 VM(계획 187): VM 상태 `usb`
+                AlertCondition::UsbDisconnected => match usb_findings(self.cluster(), &rule.spec) {
+                    Some(f) => self.subject_rule(
+                        now,
+                        &rule,
+                        f,
+                        "The VM was deleted or no longer uses a USB device.",
+                    ),
+                    None => continue,
+                },
                 // 높음 이상 권고에 걸린 노드(계획 143-5b): 가져온 권고 파일과 노드 상태 `components`. 읽지 못하면 그대로 둔다.
                 AlertCondition::SecurityAdvisory => {
                     match advisory_findings(self.cluster(), &rule.spec, nodes) {
@@ -1554,7 +1564,7 @@ impl Engine {
             CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, EVPN_ZONE, EXEC_WATCH, GPU, HA_FLAP,
             HARDWARE_HEALTH, HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT,
             PORT_MIRROR, ROUTER_BGP, RULE_BUILDER, SAN_CONNECT, SDN_BUILTIN, SEALED_SECRETS,
-            SECURITY_ADVISORIES, VM_FT, WIRE_ENCRYPTION, all_have,
+            SECURITY_ADVISORIES, USB_REDIRECT, VM_FT, WIRE_ENCRYPTION, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1588,6 +1598,7 @@ impl Engine {
         let advisories = all_have(nodes, SECURITY_ADVISORIES);
         let audit_hardening = all_have(nodes, AUDIT_HARDENING);
         let vm_ft = all_have(nodes, VM_FT);
+        let usb = all_have(nodes, USB_REDIRECT);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
@@ -1613,6 +1624,7 @@ impl Engine {
                 && (audit_chain || !spec.condition.is_audit_chain())
                 && (advisories || !spec.condition.is_security_advisory())
                 && (audit_hardening || !spec.condition.is_audit_hardening())
+                && (usb || !spec.condition.is_usb())
                 && (vm_ft || !spec.condition.is_ft())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
@@ -3692,6 +3704,46 @@ pub(super) fn audit_retention_findings(
             (subject, short.is_some(), detail)
         })
         .collect()
+}
+
+/// USB 장치를 쓰는 VM마다, 켜져 있는데 이어지지 않은 장치가 있는지(계획 187). 읽지 못하면 None
+pub(super) fn usb_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::usb::UsbState;
+    let (_, vms) = cluster.list::<VmSpec>().ok()?;
+    let (_, nodes) = cluster.list::<NodeSpec>().ok()?;
+    let ours = |vm: &&Vm| !vm.spec.usb.is_empty() && spec.applies_to_vm(&vm.name);
+    let found = vms.iter().filter(ours).map(|vm| {
+        let running = vm.status.phase == VmPhase::Running;
+        let slots = vm.spec.usb.iter().enumerate().filter(|_| running);
+        let lost: Vec<String> = slots
+            .filter_map(|(i, u)| {
+                let status = vm.status.usb.get(i);
+                if status.is_some_and(|s| s.state == UsbState::Connected) {
+                    return None;
+                }
+                let why = status.and_then(|s| s.reason.as_deref());
+                let why = why.unwrap_or("it is not connected yet");
+                Some(format!("{}:{}: {why}", u.vendor_id, u.product_id))
+            })
+            .collect();
+        let detail = (!lost.is_empty()).then(|| format!("USB device {}.", lost.join("; ")));
+        let subject = AlertSubject {
+            kind: SubjectKind::Vm,
+            id: vm.id,
+            name: vm.name.clone(),
+            node: nodes
+                .iter()
+                .find(|n| Some(n.id) == vm.status.node)
+                .map(|n| n.name.clone()),
+            port: None,
+            component: None,
+        };
+        (subject, !lost.is_empty(), detail)
+    });
+    Some(found.collect())
 }
 
 /// 무중단 이중화를 켠 VM마다 조건 `c`가 참인지(계획 177). 읽지 못하면 None

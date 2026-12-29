@@ -665,6 +665,9 @@ pub enum AlertCondition {
     FtFailover,
     /// 다시 이중화하기가 [`FT_FAILED_STARTS`]번 이어 실패함(계획 177, 리더, 대상 VM). 보호되거나 사용자가 풀면 풀린다.
     FtSeedFailed,
+    /// 켜진 VM의 USB 장치가 이어지지 않음(계획 187 — 기능 `usb-redirect`, 리더가 VM 상태 `usb`로 평가, 대상 VM). 값 글은 장치와
+    /// 까닭
+    UsbDisconnected,
 }
 
 /// 자동 교체 계열 끝을 미리 알리는 기간(초, `remote_token_expiring`)
@@ -960,6 +963,7 @@ impl AlertCondition {
             Self::SecurityAdvisory => "security_advisory",
             Self::AuditWriteFailed => "audit_write_failed",
             Self::AuditRetentionShort => "audit_retention_short",
+            Self::UsbDisconnected => "usb_disconnected",
             Self::FtUnprotected => "ft_unprotected",
             Self::FtFailover => "ft_failover",
             Self::FtSeedFailed => "ft_seed_failed",
@@ -1361,6 +1365,14 @@ impl AlertCondition {
         )
     }
 
+    /// 계획 187 조건(기능 `usb-redirect`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_usb(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self).iter().any(|(_, t)| t.condition.is_usb());
+        }
+        matches!(self, Self::UsbDisconnected)
+    }
+
     /// 계획 143-5b 조건(기능 `security-advisories`)인지. 트리면 잎 가운데 하나라도
     pub fn is_security_advisory(&self) -> bool {
         if self.is_tree() {
@@ -1437,7 +1449,8 @@ impl AlertCondition {
             | Self::AuditRetentionShort
             | Self::FtUnprotected
             | Self::FtFailover
-            | Self::FtSeedFailed => Evaluator::Leader,
+            | Self::FtSeedFailed
+            | Self::UsbDisconnected => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1521,7 +1534,8 @@ impl AlertCondition {
             | Self::FlowDenied { .. }
             | Self::FtUnprotected
             | Self::FtFailover
-            | Self::FtSeedFailed => SubjectKind::Vm,
+            | Self::FtSeedFailed
+            | Self::UsbDisconnected => SubjectKind::Vm,
             Self::PoolUsage { .. } | Self::PoolLockHostConflict | Self::PoolPathDown => {
                 SubjectKind::Pool
             }
@@ -3327,6 +3341,11 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-ft-seed-failed",
             rule(AlertCondition::FtSeedFailed, Severity::Critical, 0),
         ),
+        // 계획 187: 켜진 VM의 USB 장치가 5분 내내 이어지지 않음(기능 `usb-redirect`). 노드가 다시 켜지는 사이에는 울리지 않는다.
+        (
+            "default-usb-disconnected",
+            rule(AlertCondition::UsbDisconnected, Severity::Warning, 300),
+        ),
     ]
 }
 
@@ -3373,6 +3392,22 @@ mod tests {
                 .any(|(n, s)| *n == "default-audit-write-failed"
                     && (s.condition.clone(), s.severity) == (c.clone(), Severity::Critical))
         );
+    }
+
+    /// 계획 187: USB 조건은 리더가 VM마다 보고 기능 `usb-redirect`다. 기본 규칙은 warning, 5분.
+    #[test]
+    fn usb_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "usb_disconnected" })).unwrap();
+        assert_eq!(c.kind(), "usb_disconnected");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Vm);
+        assert!(c.is_usb() && !c.is_ft() && !c.is_event());
+        let (_, spec) = default_safety_rules()
+            .into_iter()
+            .find(|(n, _)| *n == "default-usb-disconnected")
+            .unwrap();
+        assert_eq!((spec.severity, spec.for_secs), (Severity::Warning, 300));
     }
 
     /// 계획 177: 이중화 조건은 리더가 VM마다 평가하고, 노드로는 거르지 않는다.
@@ -3931,6 +3966,7 @@ mod tests {
             || s.condition.is_security_advisory()
             || s.condition.is_audit_hardening()
             || s.condition.is_ft()
+            || s.condition.is_usb()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

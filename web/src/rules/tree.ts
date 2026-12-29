@@ -545,6 +545,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "ft_unprotected":
     case "ft_failover":
     case "ft_seed_failed":
+    case "usb_disconnected":
       return "vm";
     case "pool_usage":
     case "pool_lock_host_conflict":

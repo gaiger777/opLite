@@ -559,6 +559,10 @@
       "cause": "This node cannot copy the packets of a port mirror to its destination. The destination VM or its NIC was deleted, the destination VM is not running, or the node could not create the mirror device. The original VM traffic is not affected.",
       "fix": "Check the state and the reason under Networking › Port mirroring. Start the destination VM if it is stopped. If the destination was deleted, delete the mirror and add it again with a new destination. The alert clears when copying resumes."
     },
+    "usb_disconnected": {
+      "cause": "A USB device of a running VM has not been connected for more than 5 minutes: the device was unplugged, the node it is plugged into stopped, or the network between the nodes failed. The VM keeps running but cannot use the device.",
+      "fix": "Read the state and the reason under USB devices of the VM. Plug the device back into its node or start that node; it connects again by itself and the alert clears. If you moved the device to another node, remove it from the VM and add it again."
+    },
     "evpn_down": {
       "cause": "This node has no BGP session with any EVPN neighbor. The physical switches are down, the addresses, AS numbers or passwords do not match, or the node could not run FRR. VMs on this node may not reach the physical network through networks in the EVPN zone.",
       "fix": "Open the zone under Networking › Zones and check the EVPN sessions and the reason. Compare the neighbor settings on the physical switch (node address, AS number, password). If the reason says FRR is missing, install the frr package on the node. The alert clears when a session is established."
