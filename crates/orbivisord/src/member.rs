@@ -368,6 +368,7 @@ struct Services {
     /// 노드 GPU 루프(계획 94-2, Linux만)
     gpu: Option<crate::gpu::GpuKeeper>,
     usb: Option<crate::usb::UsbKeeper>,
+    reclaim: Option<crate::reclaim::Reclaimer>,
     /// 지표를 분마다 기록 파일에 쓰고 VM 기록을 주인 노드에 밀어 넘긴다(`[metrics] history = false`면 없다).
     history: Option<HistoryWriter>,
     /// VXLAN 네트워크의 장치를 맞춘다(호스트 네트워크가 없으면 없다).
@@ -476,6 +477,9 @@ impl Services {
         }
         if let Some(gpu) = self.gpu {
             gpu.shutdown().await;
+        }
+        if let Some(reclaim) = self.reclaim {
+            reclaim.shutdown().await;
         }
         if let Some(usb) = self.usb {
             usb.shutdown().await;
@@ -1680,6 +1684,12 @@ impl Member {
                 crate::usb::UsbKeeper::spawn(cluster.clone(), "/".into(), usb_agent.clone())
             })
         });
+        // 메모리 회수(계획 188, Linux만)
+        let reclaim = cfg!(target_os = "linux").then(|| {
+            on(&rt.work, || {
+                crate::reclaim::Reclaimer::spawn(cluster.clone())
+            })
+        });
         let history = history.enabled().then(|| {
             let pusher = Arc::new(PeerPusher {
                 cluster: cluster.clone(),
@@ -2133,6 +2143,7 @@ impl Member {
                 hardware,
                 gpu,
                 usb,
+                reclaim,
                 history,
                 overlay,
                 wire,

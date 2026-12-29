@@ -75,8 +75,9 @@ OOM으로 QEMU를 죽인다. 어느 VM이 얼마나 내려갔는지도 보이지
 ## 5. 구현 자리
 
 - cgroup 값은 `systemctl set-property --runtime`으로 쓴다(직접 쓰면 systemd가 되돌릴 수 있음). `memory.reclaim`만 직접 쓴다(속성이 아니라 동작).
-- `memory.min` = 보장 메모리 + QEMU 몫. 부모 slice의 `memory.min`이 작으면 효과가 없으므로 VM을 `opl-vms.slice`에 넣고 합을 준다.
-  이미 도는 VM은 껐다 켜기 전까지 `system.slice`에 남는다 → 그 VM은 보장을 회수기만 지킨다(화면에 표시).
+- `memory.min` = 보장 메모리 + QEMU 몫. 부모 slice의 `memory.min`이 작으면 효과가 없으므로 `system.slice`에 합(+ 데몬 몫 256 MiB)을 준다.
+  VM을 다른 slice로 옮기지 않아 이미 도는 VM에도 바로 듣는다. 지금은 `system.slice`의 값이 0이라 데몬의 `MemoryMin`(계획 147)도 효력이
+  없었다(2026-12-29 svc01에서 확인) → 회수를 끈 클러스터에서도 데몬 몫은 준다.
 - 벌룬: 있는 `balloon0`에 QMP `balloon`. 새로 켜는 VM은 `deflate-on-oom=on`을 더한다. 게스트가 보는 기능 비트라 `RunningHardware`에 기록하고
   기능 `memory-reclaim`을 모든 노드가 알릴 때만 단다. 이 기록이 없는 VM은 벌룬을 쓰지 않는다.
 - 라이브 마이그레이션·스냅숏·메모리 스냅숏이 시작되면 그 VM의 회수를 멈춘다(내린 페이지를 되읽으며 서로 싸움).
@@ -87,9 +88,8 @@ OOM으로 QEMU를 죽인다. 어느 VM이 얼마나 내려갔는지도 보이지
 ## 6. 보안
 
 - **보호 VM**(디스크 암호화·vTPM)의 메모리는 디스크로 내려가지 않는다. 회수를 끈 클러스터에도 늘 적용한다(188-1).
-  - 커널 규칙: `memory.zswap.writeback=0`은 zswap이 켜져 있을 때만 스왑을 막는다. 꺼져 있으면 효과가 없다.
-  - 그래서 zswap이 켜져 있으면 `writeback=0`(압축된 채 RAM에만), 꺼져 있거나 이 속성이 없으면 `MemorySwapMax=0`.
-  - zswap이 나중에 꺼질 수 있으므로 회수기가 주기마다 다시 보고 맞춘다.
+  - 늘 `MemorySwapMax=0`으로 막는다. `memory.zswap.writeback=0`은 zswap이 켜져 있을 때만 스왑을 막으므로, 누가 zswap을 끄는 순간 평문이
+    디스크로 나갈 수 있어 쓰지 않는다. 그래서 보호 VM은 압축으로 되찾지 않고 벌룬만 쓴다(화면에 까닭을 보인다).
 - swtpm scope와 `orbivisord` 서비스(키를 메모리에 듦)도 `MemorySwapMax=0`.
 - 이미 내려간 것: 도는 보호 VM에 값을 걸어도 스왑에 있던 페이지는 남는다. 껐다 켜라고 권하고, 노드 스왑 자체를 지우는 일은 문서로만 안내한다.
 - 보통 VM은 노드 스왑에 평문으로 내려갈 수 있다. 노드 보안 점검(계획 104)에 "스왑 암호화 안 됨" 항목을 더한다.
@@ -119,7 +119,7 @@ OOM으로 QEMU를 죽인다. 어느 VM이 얼마나 내려갔는지도 보이지
 
 - 188-1 보호 VM·swtpm·데몬의 스왑 막기(기능 기본값과 무관, 먼저 배포할 수 있음).
 - 188-2 자료형·설정·보장 메모리 조건(계획 86 셈에 더함), 기능 `memory-reclaim`.
-- 188-3 노드 회수기: 상태 판단, 압축, 되읽기 조절, slice·`memory.min`.
+- 188-3 노드 회수기: 상태 판단, 압축, 되읽기 조절, `memory.min`.
 - 188-4 벌룬(`deflate-on-oom`, 에이전트 `available`), 마이그레이션·핫플러그와의 맞춤.
 - 188-5 지표·경보·노드 점검 항목·CLI.
 - 188-6 웹, 안내 문서.

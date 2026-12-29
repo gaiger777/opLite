@@ -3688,7 +3688,7 @@ impl Hypervisor for QemuHypervisor {
         }
         // 키를 넘기기 전에 막는다(계획 188 §6). 막지 못하면 붙이지 않는다.
         if self.config.systemd_scope && disk.secrets.any() {
-            set_scope_property(&format!("opl-vm-{id}.scope"), NO_SWAP).await?;
+            set_unit_property(&format!("opl-vm-{id}.scope"), NO_SWAP).await?;
         }
         self.open_disk_nodes(id, &handle, disk, &node, None).await?;
         let mut dev = match disk.bus {
@@ -4189,7 +4189,7 @@ impl Hypervisor for QemuHypervisor {
         {
             let unit = format!("opl-vm-{id}.scope");
             if scope_cpus(&unit).await.as_ref() != Some(cpus) {
-                set_scope_property(&unit, &format!("AllowedCPUs={cpus}")).await?;
+                set_unit_property(&unit, &format!("AllowedCPUs={cpus}")).await?;
                 changed += 1;
             }
         }
@@ -6428,8 +6428,8 @@ async fn scope_cpus(unit: &str) -> Option<CpuSet> {
     crate::affinity::systemd_cpus(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// 도는 스코프 `unit`의 속성(`이름=값`)을 바꾼다(`systemctl set-property --runtime`).
-async fn set_scope_property(unit: &str, property: &str) -> Result<(), DriverError> {
+/// 도는 유닛 `unit`의 속성(`이름=값`)을 바꾼다(`systemctl set-property --runtime`).
+pub async fn set_unit_property(unit: &str, property: &str) -> Result<(), DriverError> {
     let out = tokio::process::Command::new("systemctl")
         .args(["set-property", "--runtime", unit])
         .arg(property)

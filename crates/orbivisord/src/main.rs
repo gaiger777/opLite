@@ -53,6 +53,7 @@ mod notify;
 mod overlay;
 mod pools;
 mod port_mirror;
+mod reclaim;
 mod restore_state;
 mod rollback_local;
 mod router_bgp;
