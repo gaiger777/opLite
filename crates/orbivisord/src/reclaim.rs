@@ -204,10 +204,8 @@ fn balloons(need: u64, spare: u64, all: &[Balloon]) -> Vec<(Uuid, u64)> {
             step,
         };
         match b.guest {
-            Some(g) if g.available < g.keep() / 2 => {
-                if b.taken > 0 {
-                    out.insert(b.vm, b.taken.saturating_sub(g.keep()));
-                }
+            Some(g) if g.available < g.keep() / 2 && b.taken > 0 => {
+                out.insert(b.vm, b.taken.saturating_sub(g.keep()));
             }
             _ if b.taken > b.limit => gives.push(held(b.taken - b.limit, u64::MAX)),
             Some(g) if need > 0 => {
