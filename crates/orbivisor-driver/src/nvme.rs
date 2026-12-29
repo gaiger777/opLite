@@ -102,25 +102,6 @@ impl NvmeFs {
             .collect()
     }
 
-    /// 커널은 연결의 인증 키를 sysfs에 누구나 읽게 둔다. `/sys`를 읽는 컨테이너와 다른 프로세스가 보지 못하게 root만 읽게 한다.
-    fn hide_secrets(&self) {
-        use std::os::unix::fs::PermissionsExt;
-        let Ok(entries) = std::fs::read_dir(self.sys.join("class/nvme")) else {
-            return;
-        };
-        for dir in entries.flatten().map(|e| e.path()) {
-            for name in ["dhchap_secret", "dhchap_ctrl_secret"] {
-                let mode = std::fs::Permissions::from_mode(0o600);
-                match std::fs::set_permissions(dir.join(name), mode) {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                        tracing::warn!(error = %e, "cannot hide an nvme key in sysfs");
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-
     /// 포털마다의 경로 상태. 같은 포털의 컨트롤러가 여럿이면 가장 좋은 것.
     pub fn state(&self, nqn: &str, portals: &[Portal]) -> NvmeState {
         let controllers = self.controllers(nqn);
@@ -222,7 +203,7 @@ impl NvmeFs {
         })?;
         let host = self.host_identity()?;
         let have = self.controllers(&target.nqn);
-        self.hide_secrets();
+        hide_secrets(&self.sys);
         // 나란히 붙는다: 닿지 않는 포털 하나가 나머지를 늦추지 않는다.
         let errors: Vec<String> = std::thread::scope(|s| {
             let tasks: Vec<_> = portals
@@ -287,7 +268,7 @@ impl NvmeFs {
         file.write_all(connect_options(target, address, host).as_bytes())?;
         // 커널은 만든 컨트롤러(`instance=…`)를 돌려준다. 읽지 않아도 연결은 남지만 오류를 여기서 드러낸다.
         let made = file.read_to_string(&mut String::new());
-        self.hide_secrets();
+        hide_secrets(&self.sys);
         made.map(drop)
     }
 
@@ -350,6 +331,25 @@ fn connect_error(e: &std::io::Error) -> String {
             "rejected by the array (check the nvme target NQN and that the array allows this node's host NQN)".into()
         }
         _ => e.to_string(),
+    }
+}
+
+/// 커널은 연결의 인증 키를 sysfs(`sys`)에 누구나 읽게 둔다. `/sys`를 읽는 컨테이너와 다른 프로세스가 보지 못하게 root만 읽게 한다.
+pub(crate) fn hide_secrets(sys: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(entries) = std::fs::read_dir(sys.join("class/nvme")) else {
+        return;
+    };
+    for dir in entries.flatten().map(|e| e.path()) {
+        for name in ["dhchap_secret", "dhchap_ctrl_secret"] {
+            let mode = std::fs::Permissions::from_mode(0o600);
+            match std::fs::set_permissions(dir.join(name), mode) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    tracing::warn!(error = %e, "cannot hide an nvme key in sysfs");
+                }
+                _ => {}
+            }
+        }
     }
 }
 

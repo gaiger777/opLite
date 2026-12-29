@@ -253,9 +253,9 @@ pub async fn prepare(
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
-/// 노드 하나의 훑어보기를 기다리는 시간: 노드의 단계별 한도(붙기 60초, 다시 읽기 20초, LUN 목록 120초)의 합보다 길어야 붙지
-/// 못한 까닭과 본 LUN을 받는다(Q-1973).
-pub(crate) const SCAN_TIMEOUT: Duration = Duration::from_secs(210);
+/// 노드 하나의 훑어보기를 기다리는 시간: 노드의 단계별 한도(붙기 60초, 다시 읽기 iSCSI 20초·FC 30초·NVMe/FC 33초·udev 15초, LUN 목록
+/// 120초, FC 포트 10초)의 합보다 길어야 붙지 못한 까닭과 본 LUN을 받는다(Q-1973).
+pub(crate) const SCAN_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

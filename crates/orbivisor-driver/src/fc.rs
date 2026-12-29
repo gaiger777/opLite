@@ -2,7 +2,7 @@
 //!
 //! LIP(`issue_lip`)은 보내지 않는다: 도는 VM의 입출력을 끊는다.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
@@ -12,11 +12,40 @@ use orbivisor_types::node::{
     SanPathState,
 };
 use orbivisor_types::san::wwn;
+use tokio::sync::{Semaphore, watch};
 
 /// 이만큼 기다려도 끝나지 않는 다시 읽기는 두고 넘어간다.
 const SCAN_WAIT: Duration = Duration::from_secs(20);
+/// sysfs 읽기 하나를 기다리는 시간
+pub(crate) const READ_WAIT: Duration = Duration::from_secs(10);
 /// NVMe/FC 서브시스템에 붙이는 `nvme-cli`의 udev 규칙
 const NVME_RULE: &str = "70-nvmf-autoconnect.rules";
+
+/// 답하지 않는 드라이버에 막힌 작업은 멈출 수 없다. 이만큼 막히면 더 시작하지 않아, 막힌 스레드가 데몬에 쌓이지 않는다.
+static WORK: Semaphore = Semaphore::const_new(4);
+
+/// sysfs를 읽거나 쓰는 `work`를 따로 돌리고 [`READ_WAIT`]까지 기다린다. 끝나지 않으면 없다.
+pub(crate) async fn bounded<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    bounded_by(&WORK, READ_WAIT, work).await
+}
+
+async fn bounded_by<T: Send + 'static>(
+    limit: &'static Semaphore,
+    wait: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let run = async {
+        let permit = limit.acquire().await.ok()?;
+        let run = move || {
+            let _permit = permit;
+            work()
+        };
+        tokio::task::spawn_blocking(run).await.ok()
+    };
+    tokio::time::timeout(wait, run).await.ok().flatten()
+}
 
 fn read(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
@@ -68,6 +97,17 @@ fn target(dir: &Path) -> Option<FcTarget> {
 
 /// 이 노드의 FC 포트(WWPN 순)
 pub fn fc_ports(root: &Path) -> Vec<FcPort> {
+    let mut ports = all_ports(root);
+    for port in &mut ports {
+        port.truncated = port.targets.len() > MAX_FC_TARGETS;
+        port.targets.truncate(MAX_FC_TARGETS);
+    }
+    ports.truncate(MAX_FC_PORTS);
+    ports
+}
+
+/// 자르지 않은 포트와 대상
+fn all_ports(root: &Path) -> Vec<FcPort> {
     let remotes = root.join("sys/class/fc_remote_ports");
     let all = names(&remotes);
     let mut ports: Vec<FcPort> = hosts(root)
@@ -87,8 +127,6 @@ pub fn fc_ports(root: &Path) -> Vec<FcPort> {
                 .filter_map(|r| target(&remotes.join(r)))
                 .collect();
             targets.sort_by(|a, b| a.wwpn.cmp(&b.wwpn));
-            let truncated = targets.len() > MAX_FC_TARGETS;
-            targets.truncate(MAX_FC_TARGETS);
             Some(FcPort {
                 wwpn: wwn(&read(&dir.join("port_name"))?)?,
                 wwnn: wwn(&read(&dir.join("node_name"))?)?,
@@ -98,12 +136,11 @@ pub fn fc_ports(root: &Path) -> Vec<FcPort> {
                     s.len() <= 32 && s.starts_with(|c: char| c.is_ascii_digit()) && s.is_ascii()
                 }),
                 targets,
-                truncated,
+                truncated: false,
             })
         })
         .collect();
     ports.sort_by(|a, b| a.wwpn.cmp(&b.wwpn));
-    ports.truncate(MAX_FC_PORTS);
     ports
 }
 
@@ -171,26 +208,57 @@ fn disk_paths(root: &Path, disk: &str) -> Vec<(String, String, SanPathState)> {
     path().into_iter().collect()
 }
 
-/// 디스크 `disks`로 가는 FC 경로(포트·대상 순). `before`에 있다가 사라진 경로는 그 포트나 대상이 끊긴 동안 `down`으로 남긴다: 커널은
-/// 오래 끊긴 경로의 장치를 지우므로 남은 것만 세면 온전해 보인다. 떼어 낸 HBA와 LUN만 거둔 대상은 남기지 않는다.
+/// LUN(WWID)마다 FC로 붙은 SCSI 디스크들
+fn fc_luns(root: &Path) -> BTreeMap<String, Vec<String>> {
+    let block = root.join("sys/class/block");
+    let mut luns: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for disk in names(&block) {
+        if disk.starts_with("sd")
+            && scsi_ends(root, &disk).is_some()
+            && let Some(wwid) = read(&block.join(&disk).join("device/wwid"))
+        {
+            luns.entry(wwid).or_default().push(disk);
+        }
+    }
+    luns
+}
+
+/// 디스크 `disks`로 가는 FC 경로(포트·대상 순). 같은 LUN으로 가지만 `disks`에 없는 경로는 묶이지 않아 쓰지 못하므로 `down`이다.
+///
+/// `before`에 있다가 사라진 경로도 `down`으로 남긴다: 커널은 오래 끊긴 경로의 장치를, NVMe면 대상까지 지우므로 남은 것만 세면 온전해
+/// 보인다. 떼어 낸 HBA와 LUN만 거둔 대상(보이는데 LUN이 없음)은 남기지 않고, 새 경로가 생겨 앞에 본 수를 채우면(케이블을 옮김,
+/// 컨트롤러를 바꿈) 그만큼 잊는다.
 pub fn fc_paths(root: &Path, disks: &[String], before: &[FcPath]) -> Vec<FcPath> {
     let mut paths: BTreeMap<(String, String), SanPathState> = BTreeMap::new();
     for (port, target, state) in disks.iter().flat_map(|d| disk_paths(root, d)) {
         let worst = paths.entry((port, target)).or_insert(state);
         *worst = state.max(*worst);
     }
-    let ports = fc_ports(root);
-    for gone in before {
-        let lost = ports.iter().any(|p| {
-            let cut = |t: &FcTarget| t.wwpn == gone.target && t.state != FcTargetState::Online;
-            p.wwpn == gone.port && (p.state != FcPortState::Online || p.targets.iter().any(cut))
-        });
-        if lost {
-            paths
-                .entry((gone.port.clone(), gone.target.clone()))
-                .or_insert(SanPathState::Down);
-        }
+    let loose = fc_luns(root)
+        .into_values()
+        .filter(|lun| lun.iter().any(|d| disks.contains(d)))
+        .flatten()
+        .filter(|d| !disks.contains(d));
+    for (port, target, _) in loose.flat_map(|d| disk_paths(root, &d)) {
+        paths.entry((port, target)).or_insert(SanPathState::Down);
     }
+    let ports = all_ports(root);
+    let lost = |gone: &&FcPath| {
+        let there = |t: &FcTarget| t.wwpn == gone.target && t.state == FcTargetState::Online;
+        ports.iter().any(|p| {
+            p.wwpn == gone.port && (p.state != FcPortState::Online || !p.targets.iter().any(there))
+        })
+    };
+    let key = |p: &FcPath| (p.port.clone(), p.target.clone());
+    let missing = before.len().saturating_sub(paths.len());
+    let gone: Vec<_> = before
+        .iter()
+        .filter(|p| !paths.contains_key(&key(p)))
+        .filter(lost)
+        .take(missing)
+        .map(key)
+        .collect();
+    paths.extend(gone.into_iter().map(|k| (k, SanPathState::Down)));
     paths
         .into_iter()
         .map(|((port, target), state)| FcPath {
@@ -201,26 +269,20 @@ pub fn fc_paths(root: &Path, disks: &[String], before: &[FcPath]) -> Vec<FcPath>
         .collect()
 }
 
-/// 경로가 둘 이상인데 multipath 장치로 묶이지 않은 FC LUN이 있는지
-pub fn unbundled(root: &Path) -> bool {
+/// 디스크 `disks`의 LUN 가운데 FC 경로가 둘 이상인데 multipath 장치로 묶이지 않은 것이 있는지
+pub fn unbundled(root: &Path, disks: &[String]) -> bool {
     let block = root.join("sys/class/block");
-    let mut luns: BTreeMap<String, (usize, bool)> = BTreeMap::new();
-    for disk in names(&block) {
-        if !disk.starts_with("sd") || scsi_ends(root, &disk).is_none() {
-            continue;
-        }
-        let Some(wwid) = read(&block.join(&disk).join("device/wwid")) else {
-            continue;
-        };
-        let bundled = names(&block.join(&disk).join("holders")).iter().any(|h| {
+    let bundled = |disk: &String| {
+        names(&block.join(disk).join("holders")).iter().any(|h| {
             read(&block.join(h).join("dm/uuid")).is_some_and(|uuid| uuid.starts_with("mpath-"))
-        });
-        let lun = luns.entry(wwid).or_default();
-        lun.0 += 1;
-        lun.1 |= bundled;
-    }
-    luns.values().any(|(paths, bundled)| *paths > 1 && !bundled)
+        })
+    };
+    fc_luns(root).values().any(|lun| {
+        lun.len() > 1 && lun.iter().any(|d| disks.contains(d)) && !lun.iter().any(bundled)
+    })
 }
+
+pub(crate) const NO_ANSWER: &str = "the FC adapters do not answer";
 
 /// 다시 읽게 할 sysfs 파일과 쓸 값
 type Pokes = Vec<(PathBuf, &'static str)>;
@@ -264,8 +326,9 @@ fn pokes(root: &Path) -> BTreeMap<String, Pokes> {
     all
 }
 
-/// 다시 읽는 중인 호스트. 끝나지 않은 호스트에 또 쓰면 막힌 스레드가 쌓인다.
-static SCANNING: LazyLock<Mutex<BTreeSet<PathBuf>>> = LazyLock::new(Default::default);
+/// 다시 읽는 중인 호스트와 그 끝(보내는 쪽이 사라진다). 끝나지 않은 호스트에 또 쓰면 막힌 스레드가 쌓인다.
+static SCANNING: LazyLock<Mutex<BTreeMap<PathBuf, watch::Receiver<()>>>> =
+    LazyLock::new(Default::default);
 
 /// 배열에 나중에 더한 LUN과 키운 크기가 보이게 FC 포트와 SAN 디스크를 다시 읽는다. 알릴 것(답하지 않는 포트, 빠진 꾸러미)이 있으면 돌려준다.
 pub async fn rescan(root: &Path) -> Option<String> {
@@ -273,15 +336,24 @@ pub async fn rescan(root: &Path) -> Option<String> {
 }
 
 async fn rescan_within(root: &Path, wait: Duration) -> Option<String> {
+    let at = root.to_path_buf();
+    let Some(pokes) = bounded(move || pokes(&at)).await else {
+        return Some(NO_ANSWER.into());
+    };
     let mut running = Vec::new();
     let mut slow = Vec::new();
-    for (host, files) in pokes(root) {
+    for (host, files) in pokes {
         let key = root.join(&host);
-        if !SCANNING.lock().unwrap().insert(key.clone()) {
-            slow.push(host);
-            continue;
+        let (done, finished) = watch::channel(());
+        {
+            let mut scanning = SCANNING.lock().unwrap();
+            // 다른 훑어보기가 이미 시켰으면 그 끝을 함께 기다린다.
+            if let Some(finished) = scanning.get(&key) {
+                running.push((host, finished.clone()));
+                continue;
+            }
+            scanning.insert(key.clone(), finished.clone());
         }
-        let (done, finished) = tokio::sync::oneshot::channel();
         let name = host.clone();
         let busy = key.clone();
         // 답하지 않는 배열에서는 쓰기가 오래 막힌다: 데몬의 스레드 풀을 쓰지 않는다.
@@ -298,7 +370,7 @@ async fn rescan_within(root: &Path, wait: Duration) -> Option<String> {
                     }
                 }
                 SCANNING.lock().unwrap().remove(&busy);
-                let _ = done.send(());
+                drop(done);
             });
         match thread {
             Ok(_) => running.push((host, finished)),
@@ -309,8 +381,9 @@ async fn rescan_within(root: &Path, wait: Duration) -> Option<String> {
         }
     }
     let until = tokio::time::Instant::now() + wait;
-    for (host, finished) in running {
-        if tokio::time::timeout_at(until, finished).await.is_err() {
+    for (host, mut finished) in running {
+        let end = async { while finished.changed().await.is_ok() {} };
+        if tokio::time::timeout_at(until, end).await.is_err() {
             slow.push(host);
         }
     }
@@ -330,7 +403,11 @@ async fn rescan_within(root: &Path, wait: Duration) -> Option<String> {
 /// NVMe를 말하는 대상이 있으면 커널에 알려 `nvme-cli`의 udev 규칙이 붙이게 한다.
 async fn connect_nvme(root: &Path) -> Option<String> {
     let discovery = root.join("sys/class/fc/fc_udev_device/nvme_discovery");
-    let has_nvme = fc_ports(root)
+    let at = root.to_path_buf();
+    let Some(ports) = bounded(move || all_ports(&at)).await else {
+        return Some(NO_ANSWER.into());
+    };
+    let has_nvme = ports
         .iter()
         .flat_map(|p| &p.targets)
         .any(|t| t.nvme && t.state == FcTargetState::Online);
@@ -343,15 +420,16 @@ async fn connect_nvme(root: &Path) -> Option<String> {
             "the array offers NVMe over FC; install the package nvme-cli to connect to it".into(),
         );
     }
-    let written = tokio::task::spawn_blocking(move || std::fs::write(discovery, "add\n")).await;
-    match written {
-        Ok(Ok(())) => {
+    match bounded(move || std::fs::write(discovery, "add\n")).await {
+        Some(Ok(())) => {
             // 규칙은 systemd 유닛으로 붙이고 끝을 알리지 않는다.
             tokio::time::sleep(Duration::from_secs(3)).await;
+            let sys = root.join("sys");
+            bounded(move || crate::nvme::hide_secrets(&sys)).await;
             None
         }
-        Ok(Err(e)) => Some(format!("cannot look for NVMe over FC: {e}")),
-        Err(e) => Some(e.to_string()),
+        Some(Err(e)) => Some(format!("cannot look for NVMe over FC: {e}")),
+        None => Some(NO_ANSWER.into()),
     }
 }
 
@@ -540,6 +618,7 @@ mod tests {
         );
         let port = "sys/class/fc_host/host2/port_state";
         write(root, port, "Linkdown\n");
+        std::fs::remove_dir_all(root.join("sys/class/block/sdc")).unwrap();
         let left = ["sdb".to_string()];
         let cut = fc_paths(root, &left, &whole);
         assert_eq!(states(&cut), [("0a", "01", Live), ("0b", "02", Down)]);
@@ -548,12 +627,56 @@ mod tests {
         let target = "sys/class/fc_remote_ports/rport-2:0-0/port_state";
         write(root, target, "Not Present\n");
         assert_eq!(fc_paths(root, &left, &cut), cut);
+        // NVMe면 커널이 대상까지 지운다. 노드를 다시 시작해도 그렇다.
+        let remote_port = root.join("sys/class/fc_remote_ports/rport-2:0-0");
+        std::fs::remove_dir_all(&remote_port).unwrap();
+        assert_eq!(fc_paths(root, &left, &cut), cut);
+        remote(
+            root,
+            "rport-2:0-0",
+            "0x5006000000000002",
+            "Not Present",
+            "FCP Target",
+        );
+        // 다른 대상으로 가는 경로가 그 자리를 채웠다. 하나 더 있던 것은 남는다.
+        remote(
+            root,
+            "rport-2:0-1",
+            "0x5006000000000003",
+            "Online",
+            "FCP Target",
+        );
+        disk(root, "sde", 2, "rport-2:0-1", "naa.aa", "running");
+        let moved = ["sdb", "sde"].map(String::from);
+        let now = [("0a", "01", Live), ("0b", "03", Live)];
+        assert_eq!(states(&fc_paths(root, &moved, &cut)), now);
+        let mut three = cut.clone();
+        three.push(FcPath {
+            target: "50:06:00:00:00:00:00:09".into(),
+            ..cut[1].clone()
+        });
+        let kept = fc_paths(root, &moved, &three);
+        assert_eq!(states(&kept), [now[0], ("0b", "02", Down), now[1]]);
+        std::fs::remove_dir_all(root.join("sys/class/block/sde")).unwrap();
         // 대상은 보이나 LUN을 거뒀다.
         write(root, target, "Online\n");
         assert_eq!(states(&fc_paths(root, &left, &cut)), [("0a", "01", Live)]);
         // HBA를 떼어 냈다.
         std::fs::remove_dir_all(root.join("sys/class/fc_host/host2")).unwrap();
         assert_eq!(states(&fc_paths(root, &left, &cut)), [("0a", "01", Live)]);
+    }
+
+    /// 묶이지 않은 경로는 보여도 쓰지 못한다: 쓰는 경로가 끊기면 풀이 멈춘다.
+    #[test]
+    fn a_loose_path_does_not_count() {
+        use SanPathState::*;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        two_paths(root);
+        let seen = fc_paths(root, &["sdb".into()], &[]);
+        assert_eq!(states(&seen), [("0a", "01", Live), ("0b", "02", Down)]);
+        let both = fc_paths(root, &["sdb".into(), "sdc".into()], &seen);
+        assert_eq!(states(&both), [("0a", "01", Live), ("0b", "02", Live)]);
     }
 
     #[test]
@@ -595,9 +718,13 @@ mod tests {
     fn only_a_lun_with_loose_paths_is_unbundled() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
+        let mine = ["sdb".to_string()];
+        let unbundled = |root: &Path| unbundled(root, &mine);
         assert!(!unbundled(root));
         two_paths(root);
         assert!(unbundled(root));
+        // 이 풀의 것이 아닌 LUN
+        assert!(!super::unbundled(root, &["sdx".into()]));
         // LVM이 바로 쓰는 것은 묶인 것이 아니다.
         write(root, "sys/class/block/sdb/holders/dm-0", "");
         write(root, "sys/class/block/dm-0/dm/uuid", "LVM-x\n");
@@ -664,9 +791,36 @@ mod tests {
         assert!(said.contains("host1"), "{said}");
         let said = rescan_within(root, short).await.unwrap();
         assert!(said.contains("host1"), "{said}");
-        // 막힌 쓰기는 하나뿐이다.
-        let read = tokio::task::spawn_blocking(move || std::fs::read_to_string(scan).unwrap());
-        assert_eq!(read.await.unwrap(), "- - -\n");
+        // 막힌 쓰기는 하나뿐이고, 함께 기다리던 훑어보기는 그것이 끝나면 끝난다.
+        let read = async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let read = move || std::fs::read_to_string(scan).unwrap();
+            tokio::task::spawn_blocking(read).await.unwrap()
+        };
+        let (said, read) = tokio::join!(rescan_within(root, SCAN_WAIT), read);
+        assert_eq!(read, "- - -\n");
+        assert_eq!(said, None);
+    }
+
+    #[tokio::test]
+    async fn stuck_reads_do_not_pile_up() {
+        static LIMIT: Semaphore = Semaphore::const_new(2);
+        let started = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Arc::new(Mutex::new(wait));
+        let short = Duration::from_millis(50);
+        for _ in 0..5 {
+            let (started, wait) = (started.clone(), wait.clone());
+            let stuck = move || {
+                started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = wait.lock().unwrap().recv();
+            };
+            assert_eq!(bounded_by(&LIMIT, short, stuck).await, None);
+        }
+        assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 2);
+        // 풀리면 다시 읽는다.
+        drop(release);
+        assert_eq!(bounded_by(&LIMIT, READ_WAIT, || 7).await, Some(7));
     }
 
     #[tokio::test]
@@ -696,7 +850,13 @@ mod tests {
         let text = || std::fs::read_to_string(root.join(discovery)).unwrap();
         assert_eq!(text(), "");
         write(root, &format!("usr/lib/udev/rules.d/{NVME_RULE}"), "");
+        // 규칙이 붙인 연결의 키를 커널은 누구나 읽게 둔다.
+        let key = "sys/class/nvme/nvme0/dhchap_secret";
+        write(root, key, "DHHC-1:00:x:");
         assert_eq!(rescan(root).await, None);
         assert_eq!(text(), "add\n");
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(root.join(key)).unwrap().permissions();
+        assert_eq!(mode.mode() & 0o777, 0o600);
     }
 }

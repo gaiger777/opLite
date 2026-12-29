@@ -124,39 +124,49 @@ impl SanHost {
         })
     }
 
-    /// 이 노드의 FC HBA 포트. 드라이버가 제때 답하지 않으면 오류다.
+    /// 이 노드의 FC HBA 포트. 드라이버가 제때 답하지 않으면 오류다. 링크가 돌아올 때 `nvme-cli`의 규칙이 새로 붙인 연결의 키도 가린다.
     pub async fn fc_ports(&self) -> Result<Vec<FcPort>, String> {
         let root = self.root.clone();
-        let read = tokio::task::spawn_blocking(move || crate::fc::fc_ports(&root));
-        tokio::time::timeout(Duration::from_secs(10), read)
-            .await
-            .map_err(|_| "the FC adapters do not answer".to_string())?
-            .map_err(|e| e.to_string())
+        let read = move || {
+            let ports = crate::fc::fc_ports(&root);
+            if ports.iter().flat_map(|p| &p.targets).any(|t| t.nvme) {
+                crate::nvme::hide_secrets(&root.join("sys"));
+            }
+            ports
+        };
+        let ports = crate::fc::bounded(read).await;
+        ports.ok_or_else(|| crate::fc::NO_ANSWER.into())
     }
 
     /// 볼륨 그룹의 장치 `devices`로 가는 FC 경로. 제때 읽지 못하면 앞에 본 `before` 그대로다.
     pub async fn fc_paths(&self, devices: Vec<String>, before: Vec<FcPath>) -> Vec<FcPath> {
         let (root, known) = (self.root.clone(), before.clone());
-        let read = tokio::task::spawn_blocking(move || {
-            let net = crate::NetFs::under(&root);
-            let disks: Vec<String> = devices
-                .iter()
-                .flat_map(|d| crate::hostcheck::pv_disks(&net, d))
-                .collect();
-            crate::fc::fc_paths(&root, &disks, &known)
-        });
-        match tokio::time::timeout(Duration::from_secs(10), read).await {
-            Ok(Ok(paths)) => paths,
-            _ => before,
-        }
+        let read = move || crate::fc::fc_paths(&root, &disks_of(&root, &devices), &known);
+        crate::fc::bounded(read).await.unwrap_or(before)
     }
 
-    /// 경로가 둘 이상인데 묶이지 않은 FC LUN이 보이는지. 제때 읽지 못하면 아니라고 본다.
-    pub async fn fc_unbundled(&self) -> bool {
-        let root = self.root.clone();
-        let read = tokio::task::spawn_blocking(move || crate::fc::unbundled(&root));
-        let read = tokio::time::timeout(Duration::from_secs(10), read).await;
-        matches!(read, Ok(Ok(true)))
+    /// 볼륨 그룹의 장치 `devices`에 FC 경로가 둘 이상인데 묶이지 않은 LUN이 있는지. 제때 읽지 못하면 아니라고 본다.
+    async fn fc_unbundled(&self, devices: &[String]) -> bool {
+        let (root, devices) = (self.root.clone(), devices.to_vec());
+        let read = move || crate::fc::unbundled(&root, &disks_of(&root, &devices));
+        crate::fc::bounded(read).await.unwrap_or(false)
+    }
+
+    /// 볼륨 그룹의 장치 `devices`가 묶이지 않은 FC LUN이면 multipathd를 켠다. 방금 켰으면 묶일 때까지 `wait`만큼 기다린다: 그 전에
+    /// 볼륨 그룹을 시작하면 경로 하나를 쥐어 묶지 못한다. 묶이지 않았으면 까닭을 돌려준다.
+    pub async fn bundle_fc(&self, devices: &[String], wait: Duration) -> Result<(), String> {
+        if !self.fc_unbundled(devices).await {
+            return Ok(());
+        }
+        if self.ensure_multipath().await? {
+            for _ in 0..30 {
+                tokio::time::sleep(wait / 30).await;
+                if !self.fc_unbundled(devices).await {
+                    return Ok(());
+                }
+            }
+        }
+        Err("its LUN has more than one FC path but multipathd did not combine them; see `multipath -v3` on the node".into())
     }
 
     /// 잠금 데몬을 쓰도록 설정하고 부팅 때 켜지게 한다. 켜지는 않는다: 감시 장치를 orbivisord가 쥐고 있으면 wdmd가 뜨지
@@ -249,11 +259,11 @@ impl SanHost {
     }
 
     /// 경로가 둘 이상인 iSCSI·FC LUN을 위해 multipathd를 켠다. 돌고 있으면 아무것도 하지 않고, 설정 파일이 있는데 꺼져 있으면
-    /// 관리자가 끈 것으로 본다.
-    pub async fn ensure_multipath(&self) -> Result<(), String> {
+    /// 관리자가 끈 것으로 본다. 방금 켰는지를 돌려준다.
+    pub async fn ensure_multipath(&self) -> Result<bool, String> {
         const UNIT: &str = "multipathd.service";
         if self.active(UNIT).await? {
-            return Ok(());
+            return Ok(false);
         }
         if !self.run("systemctl", &["cat", UNIT]).await?.success() {
             return Err(
@@ -274,8 +284,18 @@ impl SanHost {
             Err(e) => return Err(format!("cannot read {}: {e}", conf.display())),
         }
         self.run_ok("modprobe", &["dm-multipath"]).await?;
-        self.run_ok("systemctl", &["enable", "--now", UNIT]).await
+        self.run_ok("systemctl", &["enable", "--now", UNIT]).await?;
+        Ok(true)
     }
+}
+
+/// 볼륨 그룹의 장치 `devices` 아래의 디스크
+fn disks_of(root: &Path, devices: &[String]) -> Vec<String> {
+    let net = crate::NetFs::under(root);
+    devices
+        .iter()
+        .flat_map(|d| crate::hostcheck::pv_disks(&net, d))
+        .collect()
 }
 
 #[cfg(test)]
@@ -454,7 +474,60 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&conf).unwrap(), MULTIPATH_TEXT);
         h.runner
             .reply("systemctl enable --now multipathd", CmdOutput::ok(""));
-        assert_eq!(h.san.ensure_multipath().await, Ok(()));
+        assert_eq!(h.san.ensure_multipath().await, Ok(true));
+    }
+
+    /// 파티션 `sdb1`에 볼륨 그룹이 있고 LUN의 두 경로가 묶이지 않았다.
+    #[tokio::test]
+    async fn loose_fc_paths_of_the_vg_turn_multipathd_on() {
+        let h = Host::new();
+        let root = h.dir.path();
+        let write = |path: String, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let block = root.join("sys/class/block");
+        std::fs::create_dir_all(&block).unwrap();
+        for (n, disk) in [(1, "sdb"), (2, "sdc")] {
+            let at = format!("sys/devices/host{n}/rport-{n}:0-0/{n}:0:0:0");
+            write(format!("{at}/wwid"), "naa.aa\n");
+            write(format!("{at}/state"), "running\n");
+            write(format!("{at}/block/{disk}/{disk}1/partition"), "1\n");
+            write(
+                format!("sys/class/fc_host/host{n}/port_name"),
+                "0x500143800000000a",
+            );
+            write(
+                format!("sys/class/fc_host/host{n}/node_name"),
+                "0x500143800000000b",
+            );
+            write(format!("sys/class/fc_host/host{n}/port_state"), "Online");
+            let remote = format!("sys/class/fc_remote_ports/rport-{n}:0-0/port_name");
+            write(remote, &format!("0x500600000000000{n}"));
+            let link = std::os::unix::fs::symlink::<PathBuf, PathBuf>;
+            let real = root.join(&at).join("block").join(disk);
+            link(root.join(&at), real.join("device")).unwrap();
+            link(
+                real.join(format!("{disk}1")),
+                block.join(format!("{disk}1")),
+            )
+            .unwrap();
+            link(real, block.join(disk)).unwrap();
+        }
+        let vg = ["/dev/sdb1".to_string()];
+        let wait = Duration::from_millis(30);
+        let paths = h.san.fc_paths(vg.to_vec(), Vec::new()).await;
+        assert_eq!(paths.len(), 2, "{paths:?}");
+        // 다른 LUN을 쓰는 볼륨 그룹 때문에 켜지 않는다.
+        assert_eq!(h.san.bundle_fc(&["/dev/sdx".into()], wait).await, Ok(()));
+        assert!(!h.called("systemctl enable"));
+        let error = h.san.bundle_fc(&vg, wait).await.unwrap_err();
+        assert!(error.contains("did not combine"), "{error}");
+        assert!(h.called("systemctl enable --now multipathd"));
+        write("sys/class/block/sdb/holders/dm-0".into(), "");
+        write("sys/class/block/dm-0/dm/uuid".into(), "mpath-3600\n");
+        assert_eq!(h.san.bundle_fc(&vg, wait).await, Ok(()));
     }
 
     #[tokio::test]
@@ -463,7 +536,7 @@ mod tests {
         let conf = h.dir.path().join(MULTIPATH_CONF);
         // 돌고 있으면 보지도 쓰지도 않는다.
         h.runner.reply("systemctl is-active", CmdOutput::ok(""));
-        assert_eq!(h.san.ensure_multipath().await, Ok(()));
+        assert_eq!(h.san.ensure_multipath().await, Ok(false));
         assert!(!conf.exists());
         // 설정은 있는데 꺼 두었다.
         h.runner

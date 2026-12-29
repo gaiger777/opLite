@@ -244,6 +244,8 @@
       "POST /san/scan": "Scan for SAN LUNs",
       "POST /san/prepare": "Prepare shared volume group locking on a node",
       "POST /san/volume-groups": "Create a shared volume group on a SAN LUN",
+      "POST /san/volume-groups/{pool}/grow": "Expand a shared LVM pool",
+      "POST /san/volume-groups/{pool}/luns": "Add a LUN to a shared LVM pool",
       "POST /storage-pools": "Create a storage pool",
       "DELETE /storage-pools/{key}": "Delete storage pool {{key}}",
       "PATCH /storage-pools/{key}": "Change storage pool {{key}}",

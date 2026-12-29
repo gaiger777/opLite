@@ -975,8 +975,22 @@ fn nvme_paths(net: &NetFs, name: &str) -> Option<Paths> {
     })
 }
 
-/// PV 장치 `dev` 아래의 실제 디스크(`sdb`, `nvme0n1`)
+/// PV 장치 `dev` 아래의 실제 디스크(`sdb`, `nvme0n1`). 파티션이면 그 디스크다.
 pub(crate) fn pv_disks(net: &NetFs, dev: &str) -> Vec<String> {
+    let whole = |name: String| {
+        let at = net.sys.join("class/block").join(&name);
+        if !at.join("partition").exists() {
+            return name;
+        }
+        let disk = std::fs::canonicalize(at).ok();
+        let disk = disk.as_deref().and_then(Path::parent);
+        disk.and_then(Path::file_name)
+            .map_or(name, |d| d.to_string_lossy().into_owned())
+    };
+    pv_devices(net, dev).into_iter().map(whole).collect()
+}
+
+fn pv_devices(net: &NetFs, dev: &str) -> Vec<String> {
     let dev = &resolve_dev(dev);
     let name = dev.strip_prefix("/dev/").unwrap_or(dev);
     let dm = match dev.strip_prefix("/dev/mapper/") {

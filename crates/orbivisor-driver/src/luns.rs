@@ -53,6 +53,8 @@ struct Found {
     device: String,
     /// 경로가 둘 이상인데 하나로 묶이지 않았다.
     unbundled: bool,
+    /// 담긴 것을 읽지 못했다.
+    unread: bool,
 }
 
 impl Found {
@@ -143,16 +145,7 @@ impl SanHost {
             .map_err(|e| e.to_string())
     }
 
-    /// 장치에 담긴 것. 읽지 못하면 비어 있다고 하지 않는다. 공유 볼륨 그룹이면 차지한 크기를 `space`에 적는다.
-    async fn content(&self, device: &str, space: &mut PvSpace) -> LunContent {
-        match self.read_content(device, space).await {
-            Ok(content) => content,
-            Err(e) => LunContent::Other {
-                what: clean_text(&format!("cannot read it: {e}")),
-            },
-        }
-    }
-
+    /// 장치에 담긴 것. 공유 볼륨 그룹이면 차지한 크기를 `space`에 적는다.
     async fn read_content(&self, device: &str, space: &mut PvSpace) -> Result<LunContent, String> {
         let short = Duration::from_secs(20);
         // 다른 호스트가 쓴 것이 이 노드의 페이지 캐시에 가려지지 않게 비우고 읽는다.
@@ -265,7 +258,6 @@ impl SanHost {
                 .find(|c| c.kind == "mpath")
                 .map(|c| c.name.clone());
             let first = &disks[0];
-            let device = mapped.clone().unwrap_or_else(|| first.name.clone());
             let native = first.name.strip_prefix("/dev/").unwrap_or(&first.name);
             // 커널 다중 경로 NVMe는 장치 하나에 경로가 여럿이다.
             let paths = if disks.len() > 1 {
@@ -274,8 +266,28 @@ impl SanHost {
                 let net = crate::NetFs::under(self.root());
                 crate::pv_paths(&net, &format!("/dev/{native}")).total
             };
+            // 대기 중인 컨트롤러로 가는 경로는 읽지 못한다: 묶이지 않았으면 읽히는 경로를 쓴다.
+            let devices: Vec<&str> = match &mapped {
+                Some(mapped) => vec![mapped],
+                None => disks.iter().map(|d| &*d.name).collect(),
+            };
             let mut space = PvSpace::default();
-            let content = self.content(&device, &mut space).await;
+            let (mut device, mut read) = (devices[0], Err(String::new()));
+            for candidate in devices {
+                let content = self.read_content(candidate, &mut space).await;
+                if read.is_err() && (content.is_ok() || candidate == device) {
+                    (device, read) = (candidate, content);
+                }
+                if read.is_ok() {
+                    break;
+                }
+            }
+            let device = device.to_string();
+            let unread = read.is_err();
+            // 읽지 못하면 비어 있다고 하지 않는다.
+            let content = read.unwrap_or_else(|e| LunContent::Other {
+                what: clean_text(&format!("cannot read it: {e}")),
+            });
             found.push(Found {
                 lun: SanLun {
                     wwid,
@@ -287,6 +299,7 @@ impl SanHost {
                 },
                 space,
                 unbundled: disks.len() > 1 && mapped.is_none(),
+                unread,
                 device,
             });
         }
@@ -295,10 +308,13 @@ impl SanHost {
 
     /// 이 노드에 보이는 SAN LUN(WWID 순)
     pub async fn luns(&self) -> Result<Vec<SanLun>, String> {
-        let found = tokio::time::timeout(LIST_TIMEOUT, self.find_luns(None))
+        Ok(self.all_luns().await?.into_iter().map(|f| f.lun).collect())
+    }
+
+    async fn all_luns(&self) -> Result<Vec<Found>, String> {
+        tokio::time::timeout(LIST_TIMEOUT, self.find_luns(None))
             .await
-            .map_err(|_| "reading the LUNs takes too long; some do not answer".to_string())??;
-        Ok(found.into_iter().map(|f| f.lun).collect())
+            .map_err(|_| "reading the LUNs takes too long; some do not answer".to_string())?
     }
 
     /// 배열에 나중에 더한 LUN이 보이게 iSCSI 세션과 FC 포트를 다시 읽는다. 세션이 없거나 실패해도 있는 LUN은 보이므로 넘어간다.
@@ -351,18 +367,26 @@ impl SanHost {
         }
     }
 
+    /// 경로가 하나로 묶여 읽히는 LUN `wwid`. `wait`가 지나도 아니면 마지막에 본 그대로다. 막 묶이는 동안에는 장치 이름이 아직 없어 읽지
+    /// 못할 수 있다.
+    async fn bundled(&self, wwid: &str, wait: Duration) -> Result<Found, String> {
+        let mut found = Err(String::new());
+        for _ in 0..30 {
+            tokio::time::sleep(wait / 30).await;
+            found = self.find_lun(wwid).await;
+            if matches!(&found, Ok(f) if !f.unbundled && !f.unread) {
+                break;
+            }
+        }
+        found
+    }
+
     /// 비어 있는 LUN `wwid`. 경로가 묶이지 않았으면 multipathd를 켜고 `wait`까지 기다린다.
     async fn empty_lun(&self, wwid: &str, wait: Duration) -> Result<Found, String> {
         let mut found = self.find_lun(wwid).await?;
-        if found.unbundled && found.lun.content == LunContent::Empty {
+        if found.unbundled && (found.unread || found.lun.content == LunContent::Empty) {
             self.ensure_multipath().await?;
-            for _ in 0..30 {
-                tokio::time::sleep(wait / 30).await;
-                found = self.find_lun(wwid).await?;
-                if !found.unbundled {
-                    break;
-                }
-            }
+            found = self.bundled(wwid, wait).await?;
         }
         match &found.lun.content {
             LunContent::Empty => {}
@@ -393,9 +417,7 @@ impl SanHost {
         let mut sizes = Vec::new();
         match step {
             SanVgStep::Resize { uuid } => {
-                let found = tokio::time::timeout(LIST_TIMEOUT, self.find_luns(None))
-                    .await
-                    .map_err(|_| "reading the LUNs takes too long; some do not answer")??;
+                let found = self.all_luns().await?;
                 for lun in found.iter().filter(|f| f.holds(uuid)) {
                     if let Some(map) = lun.device.strip_prefix("/dev/mapper/") {
                         // 답은 믿지 않고 아래에서 크기를 잰다.
@@ -495,23 +517,24 @@ impl SanHost {
     }
 
     /// 이름이 `vg`인 공유 볼륨 그룹의 LUN을 이 노드의 LVM 장치 파일에 넣는다. `uuid`(다른 노드가 알린 것)를 알면 그것이 맞을 때만,
-    /// 모르면 그런 볼륨 그룹이 하나뿐일 때만 한다. 넣었는지를 돌려준다.
+    /// 모르면 그런 볼륨 그룹이 하나뿐일 때만 한다. 경로가 묶이지 않은 LUN이면 먼저 multipathd를 켠다: 넣은 뒤에는 볼륨 그룹이 경로 하나를
+    /// 쥐어 묶지 못한다. 넣었는지를 돌려준다.
     pub async fn import_vg(&self, vg: &str, uuid: Option<&str>) -> Result<bool, String> {
         if !self.root().join(DEVICES_FILE).exists() {
             return Ok(false);
         }
-        let uuids: BTreeSet<String> = self
-            .luns()
-            .await?
-            .into_iter()
-            .filter_map(|l| match l.content {
-                LunContent::SharedVg { name, uuid } if name == vg => Some(uuid),
+        let mut found = self.all_luns().await?;
+        found.retain(|f| matches!(&f.lun.content, LunContent::SharedVg { name, .. } if name == vg));
+        let uuids: BTreeSet<&str> = found
+            .iter()
+            .filter_map(|f| match &f.lun.content {
+                LunContent::SharedVg { uuid, .. } => Some(uuid.as_str()),
                 _ => None,
             })
             .collect();
         match (uuids.len(), uuids.first()) {
             (0, _) | (_, None) => return Ok(false),
-            (1, Some(seen)) if uuid.is_none_or(|u| u == seen) => {}
+            (1, Some(seen)) if uuid.is_none_or(|u| u == *seen) => {}
             (1, Some(_)) => {
                 return Err(format!(
                     "the volume group {vg} on this node is not the one the other nodes use"
@@ -522,6 +545,16 @@ impl SanHost {
                     "this node sees {} different volume groups named {vg}",
                     uuids.len()
                 ));
+            }
+        }
+        let mut started = None;
+        for lun in found.iter().filter(|f| f.unbundled) {
+            // 켤 수 없어도 경로 하나로는 쓸 수 있다. 까닭은 풀 확인이 알린다.
+            if started.is_none() {
+                started = Some(self.ensure_multipath().await == Ok(true));
+            }
+            if started == Some(true) {
+                let _ = self.bundled(&lun.lun.wwid, BUNDLE_WAIT).await;
             }
         }
         let out = self
@@ -747,6 +780,70 @@ mod tests {
         let calls = h.runner.calls();
         assert!(calls.contains(&"systemctl enable --now multipathd.service".to_string()));
         assert!(calls.last().unwrap().ends_with("/dev/mapper/mpatha"));
+    }
+
+    /// `naa.aa`의 두 경로. `mapped`이면 하나로 묶였다.
+    fn paths_of_aa(mapped: bool) -> CmdOutput {
+        let child = r#","children":[{"name":"/dev/mapper/mpatha","type":"mpath","size":10}]"#;
+        let rest = if mapped { child } else { "" };
+        let disk = |n: &str| format!(r#"{{"name":"/dev/{n}","type":"disk","size":10{rest}}}"#);
+        let disks = [disk("sdb"), disk("sdc")].join(",");
+        CmdOutput::ok(format!(r#"{{"blockdevices":[{disks}]}}"#))
+    }
+
+    /// 대기 중인 컨트롤러로 가는 첫 경로(`sdb`)는 읽지 못한다.
+    #[tokio::test]
+    async fn a_lun_is_read_through_the_path_that_answers() {
+        let h = host();
+        h.runner.reply("lsblk", paths_of_aa(false));
+        let luns = h.san.luns().await.unwrap();
+        let unread =
+            matches!(&luns[0].content, LunContent::Other { what } if what.contains("cannot read"));
+        assert!(unread, "{luns:?}");
+        std::fs::write(h.dir.path().join("dev/sdc"), "\0").unwrap();
+        assert_eq!(h.san.luns().await.unwrap()[0].content, LunContent::Empty);
+    }
+
+    /// 묶인 장치는 이름이 생기기 조금 앞에 목록에 나타난다.
+    #[tokio::test]
+    async fn a_device_that_was_just_combined_is_read_again() {
+        let h = host();
+        let mapped = h.dir.path().join("dev/mapper/mpatha");
+        std::fs::remove_file(&mapped).unwrap();
+        h.runner
+            .reply_seq("lsblk", vec![paths_of_aa(false), paths_of_aa(true)]);
+        let appear = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            std::fs::write(&mapped, "\0").unwrap();
+        };
+        let wait = Duration::from_secs(3);
+        let (made, ()) = tokio::join!(h.san.create_vg_within("naa.aa", "san", wait), appear);
+        made.unwrap();
+        assert!(created(&h));
+    }
+
+    /// 등록한 뒤에는 볼륨 그룹이 경로 하나를 쥐어 묶지 못한다.
+    #[tokio::test]
+    async fn loose_paths_are_combined_before_the_vg_is_imported() {
+        let h = host();
+        h.runner
+            .reply_seq("lsblk", vec![paths_of_aa(false), paths_of_aa(true)]);
+        h.runner.reply(
+            "systemctl is-active --quiet multipathd",
+            CmdOutput::fail(3, ""),
+        );
+        std::fs::write(h.dir.path().join("dev/sdb"), "\0").unwrap();
+        for device in ["/dev/sdb", "/dev/mapper/mpatha"] {
+            holds(&h, device, "LVM2_member");
+        }
+        h.runner.reply("pvs", pvs("san", "u1", "sanlock"));
+        let _ = h.san.import_vg("san", Some("u1")).await;
+        let calls = h.runner.calls();
+        let at = |line: &str| calls.iter().position(|c| c.starts_with(line));
+        let on = at("systemctl enable --now multipathd").unwrap();
+        let read = at("wipefs --no-act --noheadings --output TYPE /dev/mapper/mpatha").unwrap();
+        let import = at("vgimportdevices san").unwrap();
+        assert!(on < read && read < import, "{calls:?}");
     }
 
     #[tokio::test]
