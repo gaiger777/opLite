@@ -108,6 +108,8 @@ import keyProvidersEn from "@/encryption/i18n/en.json";
 import keyProvidersKo from "@/encryption/i18n/ko.json";
 import ftEn from "@/vms/ft/i18n/en.json";
 import ftKo from "@/vms/ft/i18n/ko.json";
+import usbEn from "@/usb/i18n/en.json";
+import usbKo from "@/usb/i18n/ko.json";
 import lbTlsEn from "@/lb/tls/i18n/en.json";
 import lbTlsKo from "@/lb/tls/i18n/ko.json";
 import routerBgpEn from "@/routing/bgp/i18n/en.json";
@@ -178,6 +180,7 @@ for (const [en, ko] of [
   [lbTlsEn, lbTlsKo],
   [mirrorsEn, mirrorsKo],
   [routerBgpEn, routerBgpKo],
+  [usbEn, usbKo],
 ] as const) {
   i18n.addResourceBundle("en", "translation", en, false, false);
   i18n.addResourceBundle("ko", "translation", ko, false, false);

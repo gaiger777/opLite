@@ -10,14 +10,14 @@ Release:        1.el10
 Summary:        Orbivisor virtualization platform node
 License:        Proprietary
 URL:            https://github.com/gaiger777/opLite
-Requires:       qemu-kvm-core, qemu-img, iproute, iputils, nftables, systemd
+Requires:       qemu-kvm-core, qemu-kvm-device-usb-redirect, qemu-img, iproute, iputils, nftables, systemd
 %ifarch aarch64
 Requires:       edk2-aarch64
 %else
 Requires:       edk2-ovmf
 %endif
 Requires(post): shadow-utils
-Recommends:     nfs-utils, lvm2, device-mapper-persistent-data, iscsi-initiator-utils, lvm2-lockd, sanlock, device-mapper-multipath, swtpm, swtpm-tools, wireguard-tools, frr, crun, container-selinux, e2fsprogs, xz
+Recommends:     nfs-utils, lvm2, device-mapper-persistent-data, iscsi-initiator-utils, lvm2-lockd, sanlock, device-mapper-multipath, swtpm, swtpm-tools, wireguard-tools, usbredir-tools, frr, crun, container-selinux, e2fsprogs, xz
 
 %description
 Orbivisor runs QEMU/KVM virtual machines on a cluster of Linux nodes.

@@ -13,7 +13,7 @@
       "operator": {
         "short": "VMs and backups",
         "can": "Create, change and delete VMs, and start, stop, open the console, snapshot, migrate and clone them. Create, restore and delete backups. Give disks, GPUs and existing networks to VMs.",
-        "cannot": "Cannot change storage pools, networks, security groups, alert rules, nodes, accounts or cluster settings. Also excluded: the audit log, VM export, restoring files from backups and creating containers.",
+        "cannot": "Cannot change storage pools, networks, security groups, alert rules, nodes, accounts or cluster settings. Also excluded: the audit log, VM export, restoring files from backups, creating containers and giving USB devices to VMs.",
         "who": "People who run VMs and backups day to day"
       },
       "viewer": {
@@ -41,6 +41,7 @@
       "cluster": "Cluster",
       "assistant": "AI assistant",
       "gpu": "GPU",
+      "usb": "USB",
       "node_group": "Node groups",
       "node": "Nodes",
       "audit": "Audit"
@@ -206,6 +207,12 @@
         "use": {
           "name": "Use GPUs",
           "detail": "Give GPUs to VMs."
+        }
+      },
+      "usb": {
+        "use": {
+          "name": "Use USB devices",
+          "detail": "Give USB devices plugged into a node to VMs. They are physical devices of the node, so give this only to people you trust."
         }
       },
       "node_group": {

@@ -36,10 +36,10 @@ cat >"$WORK/bin/dpkg-query" <<'EOF'
 printf '%s' "$ORBIVISOR_FAKE_OPLITE_CONFIG"
 EOF
 chmod 0755 "$WORK/bin/dpkg-query"
-# getent passwd orbivisor-qemu: ORBIVISOR_FAKE_QEMU_USER(기본 yes)가 no면 사용자가 없다. useradd는 인자를 기록한다(계획 98-5).
+# getent passwd orbivisor-qemu·orbivisor-usb: ORBIVISOR_FAKE_QEMU_USER(기본 yes)가 no면 사용자가 없다. useradd는 인자를 기록한다(계획 98-5).
 cat >"$WORK/bin/getent" <<'EOF'
 #!/bin/sh
-[ "$*" = 'passwd orbivisor-qemu' ] || exit 2
+case "$*" in 'passwd orbivisor-qemu' | 'passwd orbivisor-usb') ;; *) exit 2 ;; esac
 [ "${ORBIVISOR_FAKE_QEMU_USER:-yes}" = yes ]
 EOF
 cat >"$WORK/bin/useradd" <<'EOF'
@@ -89,6 +89,7 @@ start orbivisord.service" postinst configure
 check "처음 설치(systemd 없음: 링크만)" no "enable orbivisord.service" postinst configure
 # QEMU 사용자가 없으면 만든다(계획 98-5).
 ORBIVISOR_FAKE_QEMU_USER=no check "QEMU 사용자 만들기" no "useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --comment Orbivisor VM QEMU orbivisor-qemu
+useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --comment Orbivisor USB devices orbivisor-usb
 enable orbivisord.service" postinst configure
 ORBIVISOR_FAKE_ENABLED=no check "처음 설치(빈 이전 버전)" yes "daemon-reload
 is-enabled --quiet orbivisord.service

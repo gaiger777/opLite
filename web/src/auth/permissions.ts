@@ -111,6 +111,8 @@ export const PRIVILEGES = [
   "audit.read",
   // 시스템 컨테이너 만들기(계획 175, VM 폴더). 노드의 커널을 함께 쓰므로 내장 admin에만 있다.
   "vm.container",
+  // VM에 노드의 USB 장치 붙이기(계획 187, VM 폴더). 노드의 물리 장치라 내장 admin에만 있다.
+  "usb.use",
 ] as const;
 export type Privilege = (typeof PRIVILEGES)[number];
 

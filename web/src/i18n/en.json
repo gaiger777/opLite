@@ -308,6 +308,11 @@
     "ft_active": "Not possible while the VM is fault tolerant. Turn off fault tolerance first.",
     "ft_conflict": "This VM's settings cannot be combined with fault tolerance.",
     "ft_state": "Not possible in the current fault tolerance state.",
+    "usb_not_found": "The USB device was not found. Check that it is plugged into the node.",
+    "usb_blocked": "The node uses this USB device, so it cannot be given to a VM.",
+    "usb_in_use": "Another VM uses this USB device.",
+    "usb_attached": "A VM with a USB device cannot move to another cluster. Remove the USB device first.",
+    "usb_state_not_savable": "The memory of a VM with a USB device cannot be part of a snapshot.",
     "ft_off": "Fault tolerance is off for this VM."
   },
   "nav": {

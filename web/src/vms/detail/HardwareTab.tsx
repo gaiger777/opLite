@@ -54,6 +54,15 @@ const HardwareSheet = lazy(async () => ({
   default: (await import("@/vms/detail/HardwareSheet")).HardwareSheet,
 }));
 
+// USB 장치(계획 187)는 문구와 함께 따로 받는다.
+const VmUsbSection = lazy(async () => {
+  const [section] = await Promise.all([
+    import("@/usb/VmUsbSection"),
+    import("@/usb/strings").then((x) => x.loadUsbStrings()),
+  ]);
+  return section;
+});
+
 /** 핫플러그한 vCPU·메모리를 게스트가 켰는지(계획 129). 모르면 아무것도 보이지 않는다. */
 function GuestUptake({
   uptake,
@@ -309,6 +318,9 @@ export function HardwareTab({ vm }: { vm: Vm }) {
       </Section>
       {!container && (
         <>
+          <Suspense fallback={null}>
+            <VmUsbSection vm={vm} />
+          </Suspense>
           <Section
             title={t("vms.hw.firmware")}
             description={write ? t("vms.hw.firmwareNote") : undefined}

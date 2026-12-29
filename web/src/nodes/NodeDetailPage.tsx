@@ -121,6 +121,14 @@ export function legacyTab(search: string): string | null {
 }
 
 /** 하드웨어 탭(계획 82-6 — 부품 건강·BMC)은 늦게 읽는 조각이다(문구도 그때 받는다). */
+// USB 장치(계획 187)는 문구와 함께 따로 받는다.
+const NodeUsbSection = lazy(async () => {
+  const [section] = await Promise.all([
+    import("@/usb/NodeUsbSection"),
+    import("@/usb/strings").then((x) => x.loadUsbStrings()),
+  ]);
+  return section;
+});
 const HardwareTab = lazy(async () => {
   const [m] = await Promise.all([
     import("@/hardware/HardwareTab"),
@@ -181,9 +189,10 @@ function NodeTabs({ node }: { node: Node }) {
       <TabsContent value="monitor">
         <NodeMetrics node={node} />
       </TabsContent>
-      <TabsContent value="hardware">
+      <TabsContent value="hardware" className="flex flex-col gap-6">
         <Suspense fallback={<ListPending error={null} />}>
           <HardwareTab node={node} />
+          <NodeUsbSection node={node} />
         </Suspense>
       </TabsContent>
       {tabs.includes("gpu") && (

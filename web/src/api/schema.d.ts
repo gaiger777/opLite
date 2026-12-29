@@ -11687,6 +11687,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "ft_seed_failed";
+        } | {
+            /** @enum {string} */
+            kind: "usb_disconnected";
         };
         /**
          * @description 비교
@@ -15715,6 +15718,11 @@ export interface components {
                  *     상태는 노드 로컬 파일이고 `firmware_node`를 따라다닌다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                  */
                 tpm?: boolean;
+                /**
+                 * @description 붙일 USB 장치(계획 187, 2개까지 — 순서가 자리다). 장치가 다른 노드에 꽂혀 있어도 되고, 없어도 VM은 켜진다. 비면 쓰지 않아
+                 *     옛 노드도 VM을 푼다(넣기는 기능 `usb-redirect` 뒤).
+                 */
+                usb?: components["schemas"]["VmUsb"][];
             };
         };
         CreateRequest_VolumeSpec: {
@@ -16881,7 +16889,7 @@ export interface components {
          * @description 노드를 끌 때 VM 하나에 생기는 일
          * @enum {string}
          */
-        Effect: "moves" | "stops" | "left_behind" | "unprotected";
+        Effect: "moves" | "stops" | "left_behind" | "unprotected" | "loses_usb";
         /** @description 유효 권한과 그 근거 */
         EffectivePermissions: {
             /** @description 이 대상에 닿는 그 사용자(와 그 그룹)의 grant */
@@ -23923,6 +23931,8 @@ export interface components {
                      *     빈 값)이고, 꺼진 노드(위트니스, macOS 등)와 옛 노드는 None이다.
                      */
                     updates?: components["schemas"]["NodeUpdates"];
+                    /** @description 꽂힌 USB 장치(계획 187, 허브 빼고 포트 순서). 바뀔 때만 쓴다. */
+                    usb?: components["schemas"]["UsbDevice"][];
                     /** @description 이 노드에서 도는 orbivisord의 빌드 버전. 노드가 등록할 때 쓴다(옛 버전 노드는 None). */
                     version?: string;
                     /**
@@ -24677,6 +24687,11 @@ export interface components {
                      *     상태는 노드 로컬 파일이고 `firmware_node`를 따라다닌다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                      */
                     tpm?: boolean;
+                    /**
+                     * @description 붙일 USB 장치(계획 187, 2개까지 — 순서가 자리다). 장치가 다른 노드에 꽂혀 있어도 되고, 없어도 VM은 켜진다. 비면 쓰지 않아
+                     *     옛 노드도 VM을 푼다(넣기는 기능 `usb-redirect` 뒤).
+                     */
+                    usb?: components["schemas"]["VmUsb"][];
                 };
                 /** @description VM의 실제 상태. reconciler만 기록한다. */
                 status: {
@@ -24792,6 +24807,11 @@ export interface components {
                      *     멈출 때와 실행 중 주기적으로 쓴다. 없으면(아직 TPM 상태가 없음, 초기화 뒤) 쓰지 않는다.
                      */
                     tpm_sha256?: string;
+                    /**
+                     * @description 켜진 VM의 USB 자리(계획 187, `spec.usb`의 순서). VM을 돌리는 노드가 쓰고 QEMU가 없어지면 지운다. 비면 쓰지 않는다. 옛 노드는
+                     *     이 필드를 무시한다.
+                     */
+                    usb?: components["schemas"]["VmUsbStatus"][];
                 };
             }[];
             /** Format: int64 */
@@ -28332,6 +28352,8 @@ export interface components {
              *     빈 값)이고, 꺼진 노드(위트니스, macOS 등)와 옛 노드는 None이다.
              */
             updates?: components["schemas"]["NodeUpdates"];
+            /** @description 꽂힌 USB 장치(계획 187, 허브 빼고 포트 순서). 바뀔 때만 쓴다. */
+            usb?: components["schemas"]["UsbDevice"][];
             /** @description 이 노드에서 도는 orbivisord의 빌드 버전. 노드가 등록할 때 쓴다(옛 버전 노드는 None). */
             version?: string;
             /**
@@ -33325,6 +33347,8 @@ export interface components {
                  *     빈 값)이고, 꺼진 노드(위트니스, macOS 등)와 옛 노드는 None이다.
                  */
                 updates?: components["schemas"]["NodeUpdates"];
+                /** @description 꽂힌 USB 장치(계획 187, 허브 빼고 포트 순서). 바뀔 때만 쓴다. */
+                usb?: components["schemas"]["UsbDevice"][];
                 /** @description 이 노드에서 도는 orbivisord의 빌드 버전. 노드가 등록할 때 쓴다(옛 버전 노드는 None). */
                 version?: string;
                 /**
@@ -34259,6 +34283,11 @@ export interface components {
                  *     상태는 노드 로컬 파일이고 `firmware_node`를 따라다닌다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                  */
                 tpm?: boolean;
+                /**
+                 * @description 붙일 USB 장치(계획 187, 2개까지 — 순서가 자리다). 장치가 다른 노드에 꽂혀 있어도 되고, 없어도 VM은 켜진다. 비면 쓰지 않아
+                 *     옛 노드도 VM을 푼다(넣기는 기능 `usb-redirect` 뒤).
+                 */
+                usb?: components["schemas"]["VmUsb"][];
             };
             /** @description VM의 실제 상태. reconciler만 기록한다. */
             status: {
@@ -34374,6 +34403,11 @@ export interface components {
                  *     멈출 때와 실행 중 주기적으로 쓴다. 없으면(아직 TPM 상태가 없음, 초기화 뒤) 쓰지 않는다.
                  */
                 tpm_sha256?: string;
+                /**
+                 * @description 켜진 VM의 USB 자리(계획 187, `spec.usb`의 순서). VM을 돌리는 노드가 쓰고 QEMU가 없어지면 지운다. 비면 쓰지 않는다. 옛 노드는
+                 *     이 필드를 무시한다.
+                 */
+                usb?: components["schemas"]["VmUsbStatus"][];
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
@@ -39713,6 +39747,11 @@ export interface components {
                  *     상태는 노드 로컬 파일이고 `firmware_node`를 따라다닌다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                  */
                 tpm?: boolean;
+                /**
+                 * @description 붙일 USB 장치(계획 187, 2개까지 — 순서가 자리다). 장치가 다른 노드에 꽂혀 있어도 되고, 없어도 VM은 켜진다. 비면 쓰지 않아
+                 *     옛 노드도 VM을 푼다(넣기는 기능 `usb-redirect` 뒤).
+                 */
+                usb?: components["schemas"]["VmUsb"][];
             };
         };
         /** @description 노드 업데이트 설정 */
@@ -40277,6 +40316,35 @@ export interface components {
             /** Format: int64 */
             until_ms: number;
         };
+        /**
+         * @description 붙일 수 없는 까닭: 노드가 쓰고 있다.
+         * @enum {string}
+         */
+        UsbBlock: "console" | "disk" | "network" | "unsupported";
+        /**
+         * @description 장치의 종류(화면의 아이콘·이름)
+         * @enum {string}
+         */
+        UsbClass: "storage" | "network" | "serial" | "smart_card" | "video" | "audio" | "printer" | "input" | "other";
+        /** @description 노드에 꽂힌 USB 장치 하나. 글자 칸은 장치가 준 값이라 제어 문자를 지우고 자른다([`text`]). */
+        UsbDevice: {
+            /** @description VM에 붙일 수 없는 까닭. 없으면 붙일 수 있다. */
+            blocked?: components["schemas"]["UsbBlock"];
+            class: components["schemas"]["UsbClass"];
+            manufacturer?: string;
+            /** @description 꽂힌 자리(`1-2.3` — 버스와 포트 길) */
+            port: string;
+            product?: string;
+            /** @description 제품 번호(16진 네 자리, 소문자) */
+            product_id: string;
+            serial?: string;
+            /** @description 속도(Mbit/s, 커널이 적은 그대로 — `1.5`, `480`) */
+            speed: string;
+            /** @description 제조사 번호(16진 네 자리, 소문자) */
+            vendor_id: string;
+        };
+        /** @enum {string} */
+        UsbState: "connected" | "waiting" | "missing";
         UserView: {
             /** Format: uuid */
             id: string;
@@ -41213,6 +41281,11 @@ export interface components {
              *     상태는 노드 로컬 파일이고 `firmware_node`를 따라다닌다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
              */
             tpm?: boolean;
+            /**
+             * @description 붙일 USB 장치(계획 187, 2개까지 — 순서가 자리다). 장치가 다른 노드에 꽂혀 있어도 되고, 없어도 VM은 켜진다. 비면 쓰지 않아
+             *     옛 노드도 VM을 푼다(넣기는 기능 `usb-redirect` 뒤).
+             */
+            usb?: components["schemas"]["VmUsb"][];
         };
         /** @description VM의 실제 상태. reconciler만 기록한다. */
         VmStatus: {
@@ -41328,6 +41401,11 @@ export interface components {
              *     멈출 때와 실행 중 주기적으로 쓴다. 없으면(아직 TPM 상태가 없음, 초기화 뒤) 쓰지 않는다.
              */
             tpm_sha256?: string;
+            /**
+             * @description 켜진 VM의 USB 자리(계획 187, `spec.usb`의 순서). VM을 돌리는 노드가 쓰고 QEMU가 없어지면 지운다. 비면 쓰지 않는다. 옛 노드는
+             *     이 필드를 무시한다.
+             */
+            usb?: components["schemas"]["VmUsbStatus"][];
         };
         /** @description `GET /metrics/vms`의 VM 하나(계획 80): 할당(고정 값)과 사용(최근 점들) */
         VmUsage: {
@@ -41365,6 +41443,24 @@ export interface components {
          * @enum {string}
          */
         VmUsageState: "ok" | "stopped" | "unavailable" | "unsupported";
+        /** @description VM에 붙일 장치 하나. 일련번호가 있으면 일련번호로(다른 포트에 꽂아도 따라간다), 없으면 포트로 가리킨다. */
+        VmUsb: {
+            /**
+             * Format: uuid
+             * @description 장치가 꽂힌 노드
+             */
+            node: string;
+            port?: string;
+            product_id: string;
+            serial?: string;
+            vendor_id: string;
+        };
+        /** @description 켜진 VM의 USB 자리 하나가 이어졌는지. VM을 돌리는 노드가 바뀔 때만 쓴다. */
+        VmUsbStatus: {
+            /** @description 이어지지 않은 까닭 */
+            reason?: string;
+            state: components["schemas"]["UsbState"];
+        };
         /**
          * @description 원본의 종류(`about.apiType`)
          * @enum {string}

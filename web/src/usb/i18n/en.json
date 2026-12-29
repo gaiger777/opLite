@@ -1,0 +1,48 @@
+{
+  "usb": {
+    "title": "USB devices",
+    "none": "No USB devices.",
+    "add": "USB device",
+    "addLabel": "Add a USB device",
+    "sheetTitle": "{{name}} · Add a USB device",
+    "sheetDescription": "Use a USB device plugged into a node in the VM. This applies to a running VM right away, and the device stays with the VM when it moves to another node.",
+    "submit": "Add",
+    "pick": "Device to add",
+    "noDevices": "There is no USB device to add. A device you plug into a node appears here within seconds.",
+    "device": "Device",
+    "node": "Node",
+    "id": "ID",
+    "serial": "Serial number",
+    "port": "Port",
+    "speed": "Speed",
+    "usedBy": "Used by VM",
+    "state": "State",
+    "unknown": "Unknown device",
+    "portN": "Port {{port}}",
+    "speedValue": "{{mbps}} Mbit/s",
+    "overNetwork": "Over the network",
+    "overNetworkHint": "The device is on another node than the VM. It is used over an encrypted connection between the nodes.",
+    "inUse": "Used by {{name}}",
+    "free": "Available",
+    "blocked": {
+      "console": "Keyboard or mouse of the node",
+      "disk": "Disk used by the node",
+      "network": "Network adapter used by the node",
+      "unsupported": "The node lacks the usbredirect program"
+    },
+    "states": {
+      "connected": "Connected",
+      "waiting": "Connecting",
+      "missing": "Not plugged in",
+      "off": "VM is off"
+    },
+    "full": "A VM can have up to {{count}} USB devices.",
+    "removeNamed": "Remove {{name}}",
+    "removeTitle": "Remove the USB device {{name}}?",
+    "removeDescription": "A running VM loses the device right away. Eject storage devices in the guest first.",
+    "remove": "Remove",
+    "added": "USB device added.",
+    "removed": "USB device removed.",
+    "nodeHint": "To add one to a VM, choose “USB device” on the Hardware tab of the VM."
+  }
+}
