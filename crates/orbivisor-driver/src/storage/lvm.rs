@@ -117,6 +117,8 @@ pub struct VgInfo {
     pub free_bytes: u64,
     /// VG UUID(`vg_uuid` — 계획 91-4 같은 저장소 정체). 묻지 않았으면 빈 문자열이다.
     pub uuid: String,
+    /// 이 노드에 보이지 않는 PV의 수(`vg_missing_pv_count`). 묻지 않았으면 0이다.
+    pub missing_pvs: u64,
 }
 
 /// `vgs --reportformat json --units b --nosuffix -o vg_name,vg_lock_type,vg_size,vg_free[,vg_uuid]`의 출력을
@@ -152,6 +154,9 @@ pub fn parse_vgs(out: &[u8]) -> Result<Vec<VgInfo>, DriverError> {
             size_bytes: number("vg_size", &size)?,
             free_bytes: number("vg_free", &free)?,
             uuid: field("vg_uuid").unwrap_or_default(),
+            missing_pvs: field("vg_missing_pv_count")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0),
         });
     }
     Ok(vgs)
@@ -2662,6 +2667,7 @@ mod tests {
                 size_bytes: 10 << 30,
                 free_bytes: 4 << 30,
                 uuid: String::new(),
+                missing_pvs: 0,
             })
         }
     }
@@ -5321,7 +5327,7 @@ mod tests {
       "report": [
           {
               "vg": [
-                  {"vg_name":"san", "vg_lock_type":"sanlock", "vg_size":"10737418240", "vg_free":"4294967296", "vg_uuid":"Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s"},
+                  {"vg_name":"san", "vg_lock_type":"sanlock", "vg_size":"10737418240", "vg_free":"4294967296", "vg_uuid":"Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s", "vg_missing_pv_count":"1"},
                   {"vg_name":"local", "vg_lock_type":"", "vg_size":4096, "vg_free":0}
               ]
           }
@@ -5337,6 +5343,7 @@ mod tests {
                     size_bytes: 10 << 30,
                     free_bytes: 4 << 30,
                     uuid: "Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s".into(),
+                    missing_pvs: 1,
                 },
                 VgInfo {
                     name: "local".into(),
@@ -5344,6 +5351,7 @@ mod tests {
                     size_bytes: 4096,
                     free_bytes: 0,
                     uuid: String::new(),
+                    missing_pvs: 0,
                 },
             ]
         );

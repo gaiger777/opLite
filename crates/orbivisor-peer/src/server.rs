@@ -966,6 +966,23 @@ impl Peer for PeerService {
         Ok(Response::new(scan))
     }
 
+    async fn san_vg_step(
+        &self,
+        req: Request<crate::san::SanVgStepRequest>,
+    ) -> Result<Response<crate::san::SanVgStepReply>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .san
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not use SAN storage"))?;
+        let step = req.into_inner().step;
+        let luns = self
+            .offload(async move { source.vg_step(step).await })
+            .await?
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(crate::san::SanVgStepReply { luns }))
+    }
+
     async fn ceph_status(
         &self,
         req: Request<CephStatusRequest>,

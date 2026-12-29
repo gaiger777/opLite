@@ -202,6 +202,12 @@ fn main() {
             "orbivisor_types::san::SanNodeScan",
         ))
         .method(json(
+            "san_vg_step",
+            "SanVgStep",
+            "crate::san::SanVgStepRequest",
+            "crate::san::SanVgStepReply",
+        ))
+        .method(json(
             "ceph_status",
             "CephStatus",
             "crate::ceph::CephStatusRequest",

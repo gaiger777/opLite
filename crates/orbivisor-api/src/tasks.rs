@@ -331,6 +331,9 @@ pub(crate) async fn create_task_with_id(
     if op.needs_san_connect() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::SAN_CONNECT)?;
     }
+    if op.needs_fc_san() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::FC_SAN)?;
+    }
     // 상태 백업 Task도 옛 노드가 풀지 못한다(계획 143).
     if op.needs_state_backup() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::STATE_BACKUP)?;
@@ -1223,6 +1226,9 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::NodeRollbackCheck { .. }
             // sanlock 임대 자리를 만드는 `vgcreate`에 한도가 있다(드라이버).
             | TaskOp::SanVolumeGroupCreate { .. }
+            // 노드마다의 다시 읽기와 LVM 명령에 한도가 있다.
+            | TaskOp::SanVolumeGroupGrow
+            | TaskOp::SanVolumeGroupExtend { .. }
             | TaskOp::NodeDrain
             | TaskOp::VmReplicate { .. }
             | TaskOp::VolumeDownload { .. }
@@ -1753,6 +1759,8 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::SanVolumeGroupCreate { wwid, vg } => {
             boxed(|| san::create_vg(ctx, task, wwid, vg)).await
         }
+        TaskOp::SanVolumeGroupGrow => boxed(|| san::grow_vg(ctx, task)).await,
+        TaskOp::SanVolumeGroupExtend { wwid } => boxed(|| san::extend_vg(ctx, task, wwid)).await,
         TaskOp::NodeUpgrade => match &ctx.config.updates {
             Some(updates) => {
                 boxed(|| updates.upgrade(&ctx.cluster, ctx.config.node, task.id, resume)).await

@@ -2,7 +2,7 @@
 //! 요청에는 배열에 붙는 비밀이 들 수 있으므로 기록하지 않는다.
 
 use async_trait::async_trait;
-use orbivisor_types::san::{SanAccess, SanNodeScan};
+use orbivisor_types::san::{SanAccess, SanLunSize, SanNodeScan, SanVgStep};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,9 +10,22 @@ pub struct SanScanRequest {
     pub access: SanAccess,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SanVgStepRequest {
+    pub step: SanVgStep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SanVgStepReply {
+    pub luns: Vec<SanLunSize>,
+}
+
 /// 이 노드에서 배열에 붙어 보이는 LUN을 읽는 처리
 #[async_trait]
 pub trait SanSource: Send + Sync {
     /// LUN 목록을 읽지 못하면 오류다(`failed_precondition`). 붙지 못한 것은 결과의 `error`다.
     async fn scan(&self, access: SanAccess) -> Result<SanNodeScan, String>;
+
+    /// 볼륨 그룹을 늘리기 전에 이 노드가 할 일(계획 189). 할 수 없으면 오류다(`failed_precondition`).
+    async fn vg_step(&self, step: SanVgStep) -> Result<Vec<SanLunSize>, String>;
 }

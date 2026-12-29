@@ -423,6 +423,8 @@ pub fn ft_allows(op: &TaskOp) -> FtRule {
         | TaskOp::NodeRestart { .. }
         | TaskOp::SanPrepare { .. }
         | TaskOp::SanVolumeGroupCreate { .. }
+        | TaskOp::SanVolumeGroupGrow
+        | TaskOp::SanVolumeGroupExtend { .. }
         | TaskOp::NodeCpuProbe
         | TaskOp::NodeDrain
         | TaskOp::NodePowerOff { .. }

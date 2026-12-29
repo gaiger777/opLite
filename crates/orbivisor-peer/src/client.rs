@@ -1501,6 +1501,25 @@ impl Peers {
         }
     }
 
+    /// 볼륨 그룹을 늘리기 전에 노드 `node`(첫 링크 `addr`)가 할 일을 시킨다(계획 189).
+    pub async fn san_vg_step(
+        &self,
+        node: NodeId,
+        addr: &str,
+        step: &orbivisor_types::san::SanVgStep,
+        timeout: Duration,
+    ) -> Result<Vec<orbivisor_types::san::SanLunSize>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(crate::san::SanVgStepRequest { step: step.clone() });
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.san_vg_step(req)).await }
+            })
+            .await?;
+        Ok(reply.into_inner().luns)
+    }
+
     /// 노드 `node`(첫 링크 `addr`) 토폴로지의 지금 값을 읽는다(계획 64). 그 노드가 이 RPC를 모르면(옛 노드, 토폴로지가
     /// 없는 노드) None이다. 그 노드가 읽지 못하면 `failed_precondition`이다.
     pub async fn read_topology(

@@ -59,6 +59,8 @@ async fn openapi_document_is_served_without_login() {
         "/san/prepare",
         "/san/scan",
         "/san/volume-groups",
+        "/san/volume-groups/{pool}/grow",
+        "/san/volume-groups/{pool}/luns",
         "/metrics/nodes",
         "/metrics/cluster",
         "/metrics",

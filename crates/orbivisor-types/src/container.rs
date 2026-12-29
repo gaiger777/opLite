@@ -244,6 +244,8 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::NodeRestart { .. }
         | TaskOp::SanPrepare { .. }
         | TaskOp::SanVolumeGroupCreate { .. }
+        | TaskOp::SanVolumeGroupGrow
+        | TaskOp::SanVolumeGroupExtend { .. }
         | TaskOp::NodeCpuProbe
         | TaskOp::NodeDrain
         | TaskOp::NodePowerOff { .. }

@@ -1,5 +1,5 @@
 //! SAN 연결(계획 181): 노드가 공유 볼륨 그룹을 쓰도록 잠금을 준비하는 Task(`san-prepare`), 모든 노드가 배열에 붙어 보는
-//! 훑어보기, 빈 LUN에 공유 볼륨 그룹 만들기(`san-volume-group-create`).
+//! 훑어보기, 빈 LUN에 공유 볼륨 그룹 만들기(`san-volume-group-create`), 볼륨 그룹 늘리기(계획 189: 키운 LUN과 새 LUN).
 //!
 //! 잠금 준비는 섞어 저절로 하지 않는다: 잠금 데몬(wdmd)과 orbivisord는 같은 감시 장치를 쓰므로 orbivisord를 멈춘 사이에 켜야
 //! 하고, HA VM이 도는 노드에서 그렇게 하면 노드가 재부팅될 수 있다.
@@ -8,15 +8,16 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::types::NodeId;
-use orbivisor_types::node::{Node, NodeSpec, NodeStatus, SAN_CONNECT};
+use orbivisor_types::node::{FC_SAN, Node, NodeSpec, NodeStatus, SAN_CONNECT};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::san::{SanAccess, SanNodeScan, SanScan, SanScanNode, clean_text, merge_luns};
 use orbivisor_types::storage::{
-    IscsiTarget, NvmeTarget, PoolBackend, StoragePool, StoragePoolSpec,
+    IscsiTarget, NvmeTarget, PoolBackend, StoragePool, StoragePoolSpec, pool_state_on,
+    pool_usable_on,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::upgrade::ClusterUpgradeSpec;
@@ -254,7 +255,7 @@ pub async fn prepare(
 
 /// 노드 하나의 훑어보기를 기다리는 시간: 노드의 단계별 한도(붙기 60초, 다시 읽기 20초, LUN 목록 120초)의 합보다 길어야 붙지
 /// 못한 까닭과 본 LUN을 받는다(Q-1973).
-const SCAN_TIMEOUT: Duration = Duration::from_secs(210);
+pub(crate) const SCAN_TIMEOUT: Duration = Duration::from_secs(210);
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -281,6 +282,13 @@ pub struct SanVolumeGroupRequest {
     pub wwid: String,
     /// 볼륨 그룹 이름. 이 이름으로 공유 LVM 풀을 만든다.
     pub vg: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SanAddLunRequest {
+    /// 훑어보기가 알린 LUN의 이름. 비어 있고 풀을 쓰는 온라인 노드 모두에 보여야 한다.
+    pub wwid: String,
 }
 
 /// 풀을 만들 때와 같은 검사
@@ -453,9 +461,121 @@ pub(crate) fn creating_vg(
     Ok(tasks.iter().any(|t| {
         Some(t.id) != own
             && !t.status.state.is_finished()
-            && matches!(&t.spec.op, TaskOp::SanVolumeGroupCreate { wwid, vg }
-                if wwid == lun || vg == name)
+            && match &t.spec.op {
+                TaskOp::SanVolumeGroupCreate { wwid, vg } => wwid == lun || vg == name,
+                TaskOp::SanVolumeGroupExtend { wwid } => wwid == lun,
+                _ => false,
+            }
     }))
+}
+
+/// 볼륨 그룹을 바꾸는 요청을 하나씩 받는다: 두 노드에서 같은 LUN을 함께 쓰지 않게 한다. 다른 노드로 온 요청과의 경합은 실행기가
+/// 다시 보고 막는다.
+static VG_REQUESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// 공유 LVM 풀이면 볼륨 그룹의 이름
+pub(crate) fn shared_vg(pool: &StoragePool) -> Option<&str> {
+    match &pool.spec.backend {
+        PoolBackend::LvmShared { vg, .. } => Some(vg),
+        _ => None,
+    }
+}
+
+/// 풀 `key`의 볼륨 그룹을 늘리는 Task `op`를, 풀이 준비된 노드(되도록 이 노드)에 만든다.
+async fn start_vg_change(
+    state: &AppState,
+    key: &str,
+    op: TaskOp,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    let pool = crate::resources::lookup::<StoragePoolSpec>(&state.cluster, key)?;
+    let Some(vg) = shared_vg(&pool) else {
+        return Err(ApiError::bad_request(format!(
+            "storage pool {:?} is not on a shared volume group",
+            pool.name
+        )));
+    };
+    let _guard = VG_REQUESTS.lock().await;
+    let (_, tasks) = state.cluster.list::<TaskSpec>()?;
+    let same_pool = tasks.iter().any(|t| {
+        t.spec.target == pool.id && !t.status.state.is_finished() && t.spec.op.needs_fc_san()
+    });
+    let same_lun = match &op {
+        TaskOp::SanVolumeGroupExtend { wwid } => creating_vg(&state.cluster, None, wwid, vg)?,
+        _ => false,
+    };
+    if same_pool || same_lun {
+        return Err(ApiError::conflict(
+            "san_busy",
+            "this volume group or LUN is already being changed",
+        ));
+    }
+    let (_, mut nodes) = state.cluster.list::<NodeSpec>()?;
+    nodes.retain(|n| {
+        n.status.online
+            && pool_usable_on(&pool, n)
+            && pool_state_on(&pool, n).is_some_and(|s| s.shared_vg.is_some())
+    });
+    nodes.sort_by_key(|n| (n.id != state.node, n.id));
+    let Some(node) = nodes.first() else {
+        return Err(ApiError::conflict(
+            "pool_not_ready",
+            format!(
+                "storage pool {:?} is not ready on any online node",
+                pool.name
+            ),
+        ));
+    };
+    let task = create_task(&state.cluster, op, pool.id, node.id).await?;
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// 배열에서 키운 LUN만큼 공유 LVM 풀을 늘리는 Task(`san-volume-group-grow`, 202). 온라인 노드가 LUN의 크기를 다시 읽고, 그 LUN을
+/// 보는 노드가 모두 새 크기를 본 뒤에만 늘린다. VM은 계속 돈다. 줄이지는 않는다. 루트 `cluster.admin`, 기능 `fc-san`. 공유 LVM 풀이
+/// 아니면 400, 준비된 노드가 없으면 409 `pool_not_ready`, 이미 바꾸는 중이면 409 `san_busy`.
+#[utoipa::path(post, path = "/san/volume-groups/{pool}/grow", tag = "storage-pools",
+    params(("pool" = String, Path, description = "storage pool id or name")),
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn grow_volume_group(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(pool): Path<String>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    require_feature(&state.cluster, FC_SAN)?;
+    require_host_admin(&state, &principal, "growing a shared volume group")?;
+    audit.detail(format!("san grow {pool}"));
+    start_vg_change(&state, &pool, TaskOp::SanVolumeGroupGrow).await
+}
+
+/// 빈 LUN을 공유 LVM 풀에 더하는 Task(`san-volume-group-extend`, 202). 풀을 쓰는 온라인 노드 모두에 같은 크기로 보이고 비어
+/// 있어야 한다. 비어 있지 않은 LUN은 언제나 거절하고 지우지 않는다. 더한 LUN은 빼지 못한다. 루트 `cluster.admin`, 기능 `fc-san`.
+/// 공유 LVM 풀이 아니거나 이름이 틀리면 400, 준비된 노드가 없으면 409 `pool_not_ready`, 이미 바꾸는 중이면 409 `san_busy`.
+#[utoipa::path(post, path = "/san/volume-groups/{pool}/luns", tag = "storage-pools",
+    params(("pool" = String, Path, description = "storage pool id or name")),
+    request_body = SanAddLunRequest,
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn add_lun(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(pool): Path<String>,
+    Json(req): Json<SanAddLunRequest>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    require_feature(&state.cluster, FC_SAN)?;
+    require_host_admin(&state, &principal, "adding a LUN to a shared volume group")?;
+    check_wwid(&req.wwid)?;
+    audit.detail(format!("san add lun {} to {pool}", req.wwid));
+    let op = TaskOp::SanVolumeGroupExtend { wwid: req.wwid };
+    start_vg_change(&state, &pool, op).await
+}
+
+fn check_wwid(wwid: &str) -> Result<(), ApiError> {
+    if wwid.is_empty() || clean_text(wwid) != wwid {
+        return Err(ApiError::bad_request(
+            "give the wwid that the scan reported",
+        ));
+    }
+    Ok(())
 }
 
 /// 빈 LUN에 공유 볼륨 그룹을 만드는 Task(`san-volume-group-create`, 202). 다른 노드는 풀을 만들면 저절로 그 LUN을 LVM에
@@ -478,11 +598,7 @@ pub async fn create_volume_group(
         iscsi: None,
         nvme: None,
     })?;
-    if req.wwid.is_empty() || clean_text(&req.wwid) != req.wwid {
-        return Err(ApiError::bad_request(
-            "give the wwid that the scan reported",
-        ));
-    }
+    check_wwid(&req.wwid)?;
     let node = crate::resources::lookup::<NodeSpec>(&state.cluster, &req.node)?;
     check_online(&state, node.id)?;
     if !node.status.san.as_ref().is_some_and(|s| s.locking) {
@@ -507,9 +623,7 @@ pub async fn create_volume_group(
             ),
         ));
     }
-    // 두 노드에서 같은 LUN에 함께 만들지 않게 한다. 다른 노드로 온 요청과의 경합은 실행기가 다시 보고 막는다.
-    static REQUESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _guard = REQUESTS.lock().await;
+    let _guard = VG_REQUESTS.lock().await;
     if creating_vg(&state.cluster, None, &req.wwid, &req.vg)? {
         return Err(ApiError::conflict(
             "san_busy",

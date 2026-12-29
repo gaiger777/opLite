@@ -5,9 +5,9 @@ mod common;
 use std::sync::Arc;
 
 use common::Env;
-use orbivisor_types::node::{NodeSpec, SAN_CONNECT, SanNodeState};
+use orbivisor_types::node::{NodeSpec, PoolState, SAN_CONNECT, SanNodeState, SharedVgState};
 use orbivisor_types::resource::Resource;
-use orbivisor_types::san::{LunContent, SanAccess, SanLun, SanNodeScan};
+use orbivisor_types::san::{LunContent, SanAccess, SanLun, SanLunSize, SanNodeScan, SanVgStep};
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskState, TaskStatus};
 use orbivisor_types::vm::{VmSpec, VmStatus};
 use reqwest::StatusCode;
@@ -187,10 +187,15 @@ impl orbivisor_peer::SanSource for FakeSan {
                 size_bytes: 10,
                 product: None,
                 paths: 2,
+                growable_bytes: 0,
                 content: LunContent::Empty,
             }],
             fc: Vec::new(),
         })
+    }
+
+    async fn vg_step(&self, _step: SanVgStep) -> Result<Vec<SanLunSize>, String> {
+        unreachable!()
     }
 }
 
@@ -263,5 +268,56 @@ async fn a_volume_group_needs_a_prepared_node_and_a_free_name() {
     );
     // 다른 노드가 없는 시험이라 Task는 끝나지 않는다: 같은 LUN으로 하나 더 만들지 않는다.
     let (_, body) = admin.post("/san/volume-groups", req("other", "san2")).await;
+    assert_eq!(body["code"], "san_busy", "{body}");
+}
+
+/// 계획 189: 준비된 노드에서만, 한 번에 하나씩 늘린다.
+#[tokio::test]
+async fn a_pool_grows_where_it_is_ready_and_once_at_a_time() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let other = nodes(&env).await;
+    let pool = json!({ "name": "p", "spec": { "backend": { "kind": "lvm-shared", "vg": "san" } } });
+    let (status, pool) = admin.post("/storage-pools", pool).await;
+    assert_eq!(status, StatusCode::CREATED, "{pool}");
+    let dir = json!({ "name": "d", "spec": { "backend": { "kind": "dir", "path": "/srv/d" } } });
+    let (status, body) = admin.post("/storage-pools", dir).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let grow = "/san/volume-groups/p/grow";
+    let luns = "/san/volume-groups/p/luns";
+    let (status, body) = admin.post("/san/volume-groups/d/grow", json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = admin.post(luns, json!({ "wwid": "" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (_, body) = admin.post(grow, json!({})).await;
+    assert_eq!(body["code"], "pool_not_ready", "{body}");
+    let mut node = env.cluster.get::<NodeSpec>(other).unwrap().unwrap();
+    let state = PoolState {
+        pool_id: pool["id"].as_str().unwrap().parse().unwrap(),
+        ready: true,
+        shared_vg: Some(SharedVgState {
+            uuid: "u1".into(),
+            lock_type: "sanlock".into(),
+            host_id: Some(1),
+        }),
+        ..Default::default()
+    };
+    node.status.pools.insert("p".into(), state);
+    env.cluster
+        .update_status::<NodeSpec>(other, &node.status)
+        .await
+        .unwrap();
+    let (status, task) = admin.post(luns, json!({ "wwid": "naa.1" })).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    assert_eq!(
+        task["spec"],
+        json!({ "op": { "kind": "san-volume-group-extend", "wwid": "naa.1" },
+                "target": pool["id"], "node": other })
+    );
+    // 그 노드는 돌지 않아 Task가 끝나지 않는다: 같은 풀도, 그 LUN에 새로 만들기도 막힌다.
+    let (_, body) = admin.post(grow, json!({})).await;
+    assert_eq!(body["code"], "san_busy", "{body}");
+    let req = json!({ "node": "other", "wwid": "naa.1", "vg": "new" });
+    let (_, body) = admin.post("/san/volume-groups", req).await;
     assert_eq!(body["code"], "san_busy", "{body}");
 }

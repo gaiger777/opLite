@@ -7329,6 +7329,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/san/volume-groups/{pool}/grow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 배열에서 키운 LUN만큼 공유 LVM 풀을 늘리는 Task(`san-volume-group-grow`, 202). 온라인 노드가 LUN의 크기를 다시 읽고, 그 LUN을
+         *     보는 노드가 모두 새 크기를 본 뒤에만 늘린다. VM은 계속 돈다. 줄이지는 않는다. 루트 `cluster.admin`, 기능 `fc-san`. 공유 LVM 풀이
+         *     아니면 400, 준비된 노드가 없으면 409 `pool_not_ready`, 이미 바꾸는 중이면 409 `san_busy`.
+         */
+        post: operations["grow_volume_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/san/volume-groups/{pool}/luns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 빈 LUN을 공유 LVM 풀에 더하는 Task(`san-volume-group-extend`, 202). 풀을 쓰는 온라인 노드 모두에 같은 크기로 보이고 비어
+         *     있어야 한다. 비어 있지 않은 LUN은 언제나 거절하고 지우지 않는다. 더한 LUN은 빼지 못한다. 루트 `cluster.admin`, 기능 `fc-san`.
+         *     공유 LVM 풀이 아니거나 이름이 틀리면 400, 준비된 노드가 없으면 409 `pool_not_ready`, 이미 바꾸는 중이면 409 `san_busy`.
+         */
+        post: operations["add_lun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sdn": {
         parameters: {
             query?: never;
@@ -35390,9 +35432,18 @@ export interface components {
             prefix?: string;
             region: string;
         };
+        SanAddLunRequest: {
+            /** @description 훑어보기가 알린 LUN의 이름. 비어 있고 풀을 쓰는 온라인 노드 모두에 보여야 한다. */
+            wwid: string;
+        };
         /** @description 한 노드에서 본 LUN 하나(경로가 여럿이어도 하나) */
         SanLun: {
             content: components["schemas"]["LunContent"];
+            /**
+             * Format: int64
+             * @description 배열에서 LUN을 키워 공유 볼륨 그룹이 더 쓸 수 있는 크기(계획 189 — `grow`). 없으면 쓰지 않는다.
+             */
+            growable_bytes?: number;
             /**
              * Format: int32
              * @description 이 노드에서 LUN으로 가는 경로 수
@@ -38113,6 +38164,13 @@ export interface components {
             /** @enum {string} */
             kind: "san-volume-group-create";
             vg: string;
+            wwid: string;
+        } | {
+            /** @enum {string} */
+            kind: "san-volume-group-grow";
+        } | {
+            /** @enum {string} */
+            kind: "san-volume-group-extend";
             wwid: string;
         } | {
             /** @enum {string} */
@@ -58069,6 +58127,70 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SanVolumeGroupRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    grow_volume_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description storage pool id or name */
+                pool: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_lun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description storage pool id or name */
+                pool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SanAddLunRequest"];
             };
         };
         responses: {

@@ -1,5 +1,10 @@
-//! SAN Task(계획 181): 노드의 잠금 준비(`san-prepare`)와 볼륨 그룹 만들기(`san-volume-group-create`).
+//! SAN Task(계획 181): 노드의 잠금 준비(`san-prepare`)와 볼륨 그룹 만들기(`san-volume-group-create`), 늘리기(계획 189
+//! `san-volume-group-grow`·`san-volume-group-extend`).
 
+use orbivisor_cluster::types::NodeId;
+use orbivisor_types::node::NodeSpec;
+use orbivisor_types::san::{SanLunSize, SanVgStep};
+use orbivisor_types::storage::{StoragePool, StoragePoolSpec, pool_listed_on, pool_state_on};
 use orbivisor_types::task::Task;
 
 use super::Ctx;
@@ -85,4 +90,136 @@ pub(super) async fn create_vg(ctx: &Ctx, task: &Task, wwid: &str, vg: &str) -> R
         return Err("another task makes a volume group with this LUN or name; try again".into());
     }
     ctx.config.san.create_vg(wwid, vg).await
+}
+
+/// 대상 풀과 그 볼륨 그룹의 이름·UUID(이 노드가 알린 것)
+fn target_vg(ctx: &Ctx, task: &Task) -> Result<(StoragePool, String, String), String> {
+    let pool = ctx.cluster.get::<StoragePoolSpec>(task.spec.target);
+    let pool = pool
+        .map_err(|e| e.to_string())?
+        .ok_or("the storage pool is gone")?;
+    let node = ctx.cluster.get::<NodeSpec>(ctx.config.node);
+    let node = node
+        .map_err(|e| e.to_string())?
+        .ok_or("this node is not in the cluster")?;
+    let uuid = pool_state_on(&pool, &node)
+        .filter(|s| s.ready)
+        .and_then(|s| s.shared_vg.as_ref())
+        .map(|vg| vg.uuid.clone())
+        .ok_or("the storage pool is not ready on this node")?;
+    let vg = crate::san::shared_vg(&pool).ok_or("the storage pool has no shared volume group")?;
+    let vg = vg.to_string();
+    Ok((pool, vg, uuid))
+}
+
+/// 풀을 쓰는 온라인 노드 모두가(이 노드는 따로) `step`을 하고 본 크기. 하나라도 못 하면 오류다.
+async fn ask_nodes(
+    ctx: &Ctx,
+    pool: &StoragePool,
+    step: &SanVgStep,
+) -> Result<(Vec<SanLunSize>, Vec<(String, Vec<SanLunSize>)>), String> {
+    let (_, mut nodes) = ctx.cluster.list::<NodeSpec>().map_err(|e| e.to_string())?;
+    nodes.retain(|n| {
+        n.id != ctx.config.node && n.status.online && !n.spec.witness && pool_listed_on(pool, n.id)
+    });
+    let members = ctx.cluster.members();
+    let asked = nodes.iter().map(|n| {
+        let (members, peers) = (&members, ctx.config.peers.as_ref());
+        async move {
+            let ask = async {
+                let addr = members.addr(NodeId(n.id)).ok_or("not a cluster member")?;
+                let peers = peers.ok_or("no node-to-node connection")?;
+                peers
+                    .san_vg_step(NodeId(n.id), addr, step, crate::san::SCAN_TIMEOUT)
+                    .await
+                    .map_err(|s| s.message().to_string())
+            };
+            match ask.await {
+                Ok(luns) => Ok((n.name.clone(), luns)),
+                Err::<_, String>(e) => Err(format!("node {}: {e}", n.name)),
+            }
+        }
+    });
+    let (mine, others) = tokio::join!(
+        ctx.config.san.vg_step(step),
+        futures_util::future::join_all(asked)
+    );
+    Ok((mine?, others.into_iter().collect::<Result<_, _>>()?))
+}
+
+/// 다른 노드 `others`가 보는 크기가 이 노드가 본 `mine`과 모두 같은지. 옛 크기를 보는 노드가 새 자리의 볼륨을 켜면 입출력 오류가
+/// 난다. 아예 보지 못하는 LUN은 그 노드가 쓸 수도 없으므로 넘어간다.
+fn same_sizes(mine: &[SanLunSize], others: &[(String, Vec<SanLunSize>)]) -> Result<(), String> {
+    for (node, luns) in others {
+        for lun in luns {
+            let here = mine.iter().find(|l| l.wwid == lun.wwid);
+            let here = here.ok_or_else(|| {
+                format!("LUN {} is visible on node {node} but not here", lun.wwid)
+            })?;
+            if here.size_bytes != lun.size_bytes {
+                return Err(format!(
+                    "node {node} sees LUN {} with {} bytes but this node sees {}; every node must see the new size first",
+                    lun.wwid, lun.size_bytes, here.size_bytes
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 배열에서 키운 LUN만큼 볼륨 그룹을 늘린다.
+pub(super) async fn grow_vg(ctx: &Ctx, task: &Task) -> Result<(), String> {
+    let (pool, _, uuid) = target_vg(ctx, task)?;
+    let step = SanVgStep::Resize { uuid: uuid.clone() };
+    let (mine, others) = ask_nodes(ctx, &pool, &step).await?;
+    same_sizes(&mine, &others)?;
+    match ctx.config.san.grow_vg(&uuid, &mine).await? {
+        0 => Err("no LUN of this volume group has grown; enlarge it on the array first".into()),
+        bytes => {
+            tracing::info!(pool = %pool.name, bytes, "grew the shared volume group");
+            Ok(())
+        }
+    }
+}
+
+/// 빈 LUN을 볼륨 그룹에 더한다. 다른 노드의 LVM에는 먼저 등록한다: 나중에 하면 그 사이 볼륨 그룹에 빠진 장치가 있는 것으로 보여
+/// 그 노드가 볼륨을 만들지 못한다.
+pub(super) async fn extend_vg(ctx: &Ctx, task: &Task, wwid: &str) -> Result<(), String> {
+    let (pool, vg, uuid) = target_vg(ctx, task)?;
+    if crate::san::creating_vg(&ctx.cluster, Some(task.id), wwid, &vg).map_err(|e| e.to_string())? {
+        return Err("another task uses this LUN; try again".into());
+    }
+    let san = &ctx.config.san;
+    // 더한 뒤 다시 시작했다.
+    if san.in_vg(wwid, &uuid).await.unwrap_or(false) {
+        return Ok(());
+    }
+    let step = SanVgStep::Offer { wwid: wwid.into() };
+    let (mine, others) = ask_nodes(ctx, &pool, &step).await?;
+    same_sizes(&mine, &others)?;
+    let lun = mine.first().ok_or("the LUN is not visible on this node")?;
+    san.extend_vg(&vg, &uuid, lun).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_node_with_the_old_size_stops_the_growth() {
+        let lun = |wwid: &str, size_bytes| SanLunSize {
+            wwid: wwid.into(),
+            size_bytes,
+        };
+        let mine = [lun("naa.1", 200), lun("naa.2", 100)];
+        let check = |luns: Vec<SanLunSize>| same_sizes(&mine, &[("b".into(), luns)]);
+        assert_eq!(check(mine.to_vec()), Ok(()));
+        assert_eq!(check(vec![]), Ok(()));
+        let error = check(vec![lun("naa.2", 100), lun("naa.1", 100)]).unwrap_err();
+        assert!(
+            error.starts_with("node b sees LUN naa.1 with 100"),
+            "{error}"
+        );
+        assert!(check(vec![lun("naa.3", 1)]).is_err());
+    }
 }

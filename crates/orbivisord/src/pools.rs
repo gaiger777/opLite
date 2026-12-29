@@ -28,7 +28,7 @@ use orbivisor_types::node::{
     PoolState, SanNodeState, SanPathState, SharedVgState,
 };
 use orbivisor_types::resource::Kind;
-use orbivisor_types::san::{SanAccess, SanNodeScan};
+use orbivisor_types::san::{SanAccess, SanLunSize, SanNodeScan, SanVgStep};
 use orbivisor_types::storage::{
     IscsiChap, IscsiTarget, NvmeTarget, POOL_MOUNT_IN_PROGRESS, PoolBackend, StoragePool,
     StoragePoolSpec, USAGE_MIN_CHANGE, VolumeSpec, is_shared,
@@ -746,7 +746,7 @@ impl MountOps for SystemMount {
     async fn lvm_vg(&self, vg: &str) -> Result<VgInfo, String> {
         let out = tokio::process::Command::new("vgs")
             .args(["--reportformat", "json", "--units", "b", "--nosuffix", "-o"])
-            .arg("vg_name,vg_lock_type,vg_size,vg_free,vg_uuid")
+            .arg("vg_name,vg_lock_type,vg_size,vg_free,vg_uuid,vg_missing_pv_count")
             .arg(vg)
             .env("LC_ALL", "C")
             .env("LVM_SUPPRESS_FD_WARNINGS", "1")
@@ -1026,6 +1026,10 @@ impl orbivisor_peer::SanSource for SanScanner {
             fc: san.fc_ports().await.unwrap_or_default(),
         })
     }
+
+    async fn vg_step(&self, step: SanVgStep) -> Result<Vec<SanLunSize>, String> {
+        SanHost::default().vg_step(&step).await
+    }
 }
 
 /// 풀 상태를 주기적으로 새로 고치는 작업
@@ -1149,6 +1153,8 @@ struct Pools {
     lvm_shared_checks: HashMap<Uuid, JoinHandle<PoolState>>,
     /// 경로가 빠진 공유 LVM 풀의 뒤에서 도는 SAN 연결(풀 id). 끝나기 전에는 새로 시작하지 않는다.
     san_repairs: Arc<Mutex<HashSet<Uuid>>>,
+    /// 볼륨 그룹에 더해진 LUN을 등록하는 중이거나 방금 해 본 풀([`import_new_luns`])
+    vg_imports: Arc<Mutex<HashSet<Uuid>>>,
     /// 진행 중인 마운트(풀 id)와 언마운트(마운트 지점). 풀마다 따로 돌고, 끝나기 전에는 같은 풀의
     /// 마운트·언마운트를 새로 시작하지 않는다.
     mounting: HashSet<Uuid>,
@@ -1260,6 +1266,51 @@ impl SanState {
     }
 }
 
+/// 풀 하나를 따로 고치는 동안 `set`에 든 id. 끝나거나 패닉해도 뺀다(빼지 않으면 그 풀은 다시 고치지 않는다).
+struct Release(Arc<Mutex<HashSet<Uuid>>>, Uuid);
+
+impl Release {
+    /// 이미 고치는 중이면 없다.
+    fn take(set: &Arc<Mutex<HashSet<Uuid>>>, id: Uuid) -> Option<Self> {
+        set.lock()
+            .unwrap()
+            .insert(id)
+            .then(|| Self(set.clone(), id))
+    }
+}
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        if let Ok(mut set) = self.0.lock() {
+            set.remove(&self.1);
+        }
+    }
+}
+
+/// 고장으로 빠진 PV는 등록으로 돌아오지 않는다: 이만큼 지나야 다시 해 본다(모든 LUN을 읽는 일이다).
+const IMPORT_AGAIN: Duration = Duration::from_secs(300);
+
+/// 꺼져 있던 사이 다른 노드가 볼륨 그룹에 더한 LUN(계획 189)을 이 노드의 LVM에 등록한다. 풀은 그대로 쓸 수 있으므로 기다리지 않는다.
+fn import_new_luns(
+    ops: &Arc<dyn MountOps>,
+    imports: &Arc<Mutex<HashSet<Uuid>>>,
+    id: Uuid,
+    vg: &str,
+    uuid: String,
+) {
+    let Some(release) = Release::take(imports, id) else {
+        return;
+    };
+    let (ops, vg) = (ops.clone(), vg.to_string());
+    tokio::spawn(async move {
+        let _release = release;
+        if let Err(error) = ops.import_vg(&vg, Some(&uuid)).await {
+            tracing::warn!(pool = %id, %error, "registering new LUNs of the volume group failed");
+        }
+        tokio::time::sleep(IMPORT_AGAIN).await;
+    });
+}
+
 /// 풀 `id`의 빠진 SAN 경로를 뒤에서 다시 붙인다(풀마다 하나만 — 도는 것이 있으면 아무것도 하지 않는다).
 fn repair_san(
     ops: &Arc<dyn MountOps>,
@@ -1267,19 +1318,10 @@ fn repair_san(
     id: Uuid,
     link: &SanLink,
 ) {
-    if !repairs.lock().unwrap().insert(id) {
+    let Some(release) = Release::take(repairs, id) else {
         return;
-    }
-    /// 붙기가 끝나거나 패닉해도 풀 id를 뺀다(빼지 않으면 그 풀은 다시 고치지 않는다).
-    struct Release(Arc<Mutex<HashSet<Uuid>>>, Uuid);
-    impl Drop for Release {
-        fn drop(&mut self) {
-            if let Ok(mut set) = self.0.lock() {
-                set.remove(&self.1);
-            }
-        }
-    }
-    let (ops, release, link) = (ops.clone(), Release(repairs.clone(), id), link.clone());
+    };
+    let (ops, link) = (ops.clone(), link.clone());
     tokio::spawn(async move {
         let _release = release;
         if let Err(error) = link.connect(ops.as_ref()).await {
@@ -1357,6 +1399,7 @@ impl Pools {
             data_every: DATA_EVERY,
             lvm_shared_checks: HashMap::new(),
             san_repairs: Arc::default(),
+            vg_imports: Arc::default(),
             mounting: HashSet::new(),
             unmounting: HashSet::new(),
             finished: Arc::default(),
@@ -1873,6 +1916,7 @@ impl Pools {
         }
         let (ops, timeout) = (self.ops.clone(), self.check_timeout);
         let repairs = self.san_repairs.clone();
+        let imports = self.vg_imports.clone();
         tokio::spawn(async move {
             // 포털이 둘 이상인 iSCSI는 같은 LUN이 세션마다 보인다: 로그인하기 전에 multipathd를 켠다. 켜지 못해도 경로 하나로는 쓸 수
             // 있으므로 까닭만 들고 간다.
@@ -2011,6 +2055,9 @@ impl Pools {
                 if let Some(e) = error {
                     return with_san(not_ready(id, e));
                 }
+            }
+            if info.missing_pvs > 0 {
+                import_new_luns(&ops, &imports, id, &vg, info.uuid.clone());
             }
             with_san(PoolState {
                 pool_id: id,
@@ -3375,6 +3422,7 @@ mod tests {
             size_bytes,
             free_bytes,
             uuid: String::new(),
+            missing_pvs: 0,
         }
     }
 
@@ -3799,6 +3847,27 @@ mod tests {
             s.pools.tick().await.unwrap();
             assert_eq!(status(&s).san.unwrap().fc, want);
         }
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 계획 189: 꺼져 있던 사이 볼륨 그룹에 더해진 LUN은 뒤에서 등록하고, 등록되지 않아도 풀은 쓴다. 되풀이하지 않는다.
+    #[tokio::test]
+    async fn a_lun_added_elsewhere_is_registered() {
+        let mut s = setup().await;
+        s.pool("san", lvm_shared("san", None), vec![]).await;
+        let grown = VgInfo {
+            uuid: "u1".into(),
+            missing_pvs: 1,
+            ..vg("san", "sanlock", 100 * GIB, 40 * GIB)
+        };
+        s.fake.vgs.lock().unwrap().insert("san".into(), grown);
+        for _ in 0..3 {
+            s.pools.tick().await.unwrap();
+            assert!(s.states()["san"].ready);
+        }
+        let calls = s.fake.calls.lock().unwrap().clone();
+        let imports = calls.iter().filter(|c| *c == "import san u1").count();
+        assert_eq!(imports, 1, "{calls:?}");
         s.cluster.shutdown().await.unwrap();
     }
 

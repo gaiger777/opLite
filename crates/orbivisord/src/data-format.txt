@@ -600,3 +600,5 @@
 1 2db36afe89b6f6578954ccc219ba5ced39b25a99ac43d6226418dae8eb89bf6f
 # 계획 189: PoolState.fc(모든 노드에 fc-san이 있을 때만 적고, 비면 적지 않음)
 1 45c08dd8f1797ba3e2a162657b9c1bc37857e725a29230e1aebecf0841f43f21
+# 계획 189: 볼륨 그룹 늘리기·LUN 더하기 Task(모든 노드에 fc-san이 있을 때만 만든다)
+1 4f16ae85e52e67b7b74486389ab77e5e306df70548c406224ceb762bfd963e88

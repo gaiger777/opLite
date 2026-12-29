@@ -39,6 +39,10 @@ pub struct SanAccess {
     pub nvme: Option<NvmeTarget>,
 }
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 /// 한 노드에서 본 LUN 하나(경로가 여럿이어도 하나)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -52,6 +56,10 @@ pub struct SanLun {
     pub product: Option<String>,
     /// 이 노드에서 LUN으로 가는 경로 수
     pub paths: u32,
+    /// 배열에서 LUN을 키워 공유 볼륨 그룹이 더 쓸 수 있는 크기(계획 189 — `grow`). 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub growable_bytes: u64,
     pub content: LunContent,
 }
 
@@ -81,6 +89,23 @@ pub struct SanNodeScan {
     /// 이 노드의 FC HBA 포트(계획 189)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fc: Vec<FcPort>,
+}
+
+/// 볼륨 그룹을 늘리기 전에 노드마다 하는 일(계획 189). LUN에는 아무것도 쓰지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SanVgStep {
+    /// 볼륨 그룹 `uuid`가 있는 LUN의 크기를 배열에서 다시 읽는다. 보이는 LUN이 없으면 빈 목록이다.
+    Resize { uuid: String },
+    /// LUN `wwid`가 비어 있는지 보고 이 노드의 LVM이 그 장치를 보게 한다.
+    Offer { wwid: String },
+}
+
+/// 노드가 본 LUN의 크기
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SanLunSize {
+    pub wwid: String,
+    pub size_bytes: u64,
 }
 
 /// 훑어보기 응답(`POST /san/scan`)
@@ -136,6 +161,7 @@ pub fn merge_luns(scans: &[(Uuid, Vec<SanLun>)]) -> Vec<SanScanLun> {
             });
             seen.nodes.push(*node);
             seen.lun.paths = seen.lun.paths.min(lun.paths);
+            seen.lun.growable_bytes = seen.lun.growable_bytes.max(lun.growable_bytes);
             if seen.lun.content == LunContent::Empty {
                 seen.lun.content = lun.content.clone();
             }
@@ -154,6 +180,7 @@ mod tests {
             size_bytes: 1 << 40,
             product: None,
             paths,
+            growable_bytes: 0,
             content,
         }
     }

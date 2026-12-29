@@ -230,6 +230,14 @@ pub enum TaskOp {
         wwid: String,
         vg: String,
     },
+    /// 배열에서 키운 LUN만큼 공유 LVM 풀(대상)의 볼륨 그룹을 늘린다(계획 189). LUN을 보는 온라인 노드가 모두 새 크기를 본 뒤에만
+    /// 한다. 모든 노드가 `fc-san`을 알 때만 만든다.
+    SanVolumeGroupGrow,
+    /// 빈 LUN `wwid`를 공유 LVM 풀(대상)의 볼륨 그룹에 더한다(계획 189). 풀을 쓰는 온라인 노드 모두에 보여야 한다. 비어 있지
+    /// 않은 LUN은 거절하고 지우지 않는다. 모든 노드가 `fc-san`을 알 때만 만든다.
+    SanVolumeGroupExtend {
+        wwid: String,
+    },
     /// 대상 노드(Task의 `node`와 같다)의 QEMU에 CPU 모델·플래그를 다시 묻는다(계획 63, 관리자 다시 읽기). 카탈로그를
     /// 올리고 Node `status.cpu`를 쓴다. 모든 노드가 `cpu-models`를 알릴 때만 만든다.
     NodeCpuProbe,
@@ -984,6 +992,14 @@ impl TaskOp {
         matches!(
             self,
             TaskOp::SanPrepare { .. } | TaskOp::SanVolumeGroupCreate { .. }
+        )
+    }
+
+    /// 볼륨 그룹 늘리기(계획 189, `node::FC_SAN`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_fc_san(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::SanVolumeGroupGrow | TaskOp::SanVolumeGroupExtend { .. }
         )
     }
 
@@ -2222,7 +2238,15 @@ mod tests {
             serde_json::json!({ "kind": "san-volume-group-create", "wwid": "naa.1", "vg": "san" });
         let op: TaskOp = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(serde_json::to_value(&op).unwrap(), json);
-        assert!(op.needs_san_connect());
+        assert!(op.needs_san_connect() && !op.needs_fc_san());
+        for json in [
+            serde_json::json!({ "kind": "san-volume-group-grow" }),
+            serde_json::json!({ "kind": "san-volume-group-extend", "wwid": "naa.1" }),
+        ] {
+            let op: TaskOp = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&op).unwrap(), json);
+            assert!(op.needs_fc_san());
+        }
     }
 
     #[test]

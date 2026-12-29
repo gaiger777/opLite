@@ -33,9 +33,9 @@ use orbivisor_types::node::{
     CAPACITY_FORECAST, CEPH_CRUSH_TOPOLOGY, CEPH_KEY_ROTATION, CEPH_LIFECYCLE, CEPH_MAINTENANCE,
     CEPH_POOL_CHANGE, CEPH_POOL_POLICY, CLONE_SNAPSHOT, CLUSTER_UPGRADE, CONFIDENTIAL_VM,
     CONTAINER_VM, CONTAINERS, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, ENCRYPTED_DISK_MOVE,
-    FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
-    GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN, HA_FLAP,
-    HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY,
+    FC_SAN, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU,
+    GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE, GUEST_TOOLS, GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN,
+    HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH, HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY,
     KERNEL_IPAM, LB_AUTOSCALE, LB_METRICS, LB_PROXY, LB_TLS, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN,
     LOGIN_POLICY, METRICS_STREAM, MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES,
     NIC_MULTIQUEUE, NODE_LOGS, OVN_CA, OVN_PINS, PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES,
@@ -63,6 +63,8 @@ const MIXED_CHECKED: &[&str] = &[
     UPGRADE_ROLLBACK,
     // 계획 181: NVMe 접속이 든 풀이 섞인 판에서 409
     SAN_CONNECT,
+    // 계획 189: 볼륨 그룹 늘리기가 섞인 판에서 409
+    FC_SAN,
     CAPACITY_FORECAST,
     FOLDER_WORKSPACES,
     RULE_BUILDER,
@@ -515,6 +517,24 @@ async fn create_nvme_pool(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Val
     (status, resp.json().await.unwrap_or(Value::Null))
 }
 
+/// 토큰 `secret`으로 `d`에 풀 `probe`의 볼륨 그룹을 늘려 달라고 한 응답(상태, 본문 — 계획 189)
+async fn grow_volume_group(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
+    let resp = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .post(format!(
+            "{}/api/v1/san/volume-groups/probe/grow",
+            d.server()
+        ))
+        .bearer_auth(secret)
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    (status, resp.json().await.unwrap_or(Value::Null))
+}
+
 /// 토큰 `secret`으로 `d`에 builtin 키 공급자 `probe`를 만들어 달라고 한 응답(상태, 본문)
 async fn create_key_provider(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
     let resp = reqwest::Client::builder()
@@ -841,6 +861,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let vm_ft_is_new = new.contains(&VM_FT);
     let rollback_is_new = new.contains(&UPGRADE_ROLLBACK);
     let san_connect_is_new = new.contains(&SAN_CONNECT);
+    let fc_san_is_new = new.contains(&FC_SAN);
     let deploy_gpus_is_new = new.contains(&DEPLOY_GPUS);
     let gpu_default_policy_is_new = new.contains(&GPU_DEFAULT_POLICY);
     let guest_tools_is_new = new.contains(&GUEST_TOOLS);
@@ -1141,6 +1162,12 @@ async fn rolling_upgrade_from_the_previous_build() {
         if i + 1 < nodes.len() && san_connect_is_new {
             // 섞인 판: 옛 노드는 `nvme`가 든 풀을 풀지 못하므로 새 노드가 만들기를 409 `cluster_upgrading`으로 거절한다(계획 181).
             let (status, body) = create_nvme_pool(&nodes[i], &token).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && fc_san_is_new {
+            // 섞인 판: 옛 노드는 늘리기 Task를 풀지 못하므로 새 노드가 409 `cluster_upgrading`으로 거절한다(계획 189).
+            let (status, body) = grow_volume_group(&nodes[i], &token).await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }

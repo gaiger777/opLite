@@ -222,10 +222,52 @@ pub fn unbundled(root: &Path) -> bool {
     luns.values().any(|(paths, bundled)| *paths > 1 && !bundled)
 }
 
-/// 다시 읽는 중인 호스트의 `scan` 파일. 끝나지 않은 호스트에 또 쓰면 막힌 스레드가 쌓인다.
+/// 다시 읽게 할 sysfs 파일과 쓸 값
+type Pokes = Vec<(PathBuf, &'static str)>;
+
+/// 호스트(`host1`)·NVMe 컨트롤러마다 다시 읽게 할 것: FC 포트는 새 LUN, 이미 보이는 SAN 디스크는 크기
+fn pokes(root: &Path) -> BTreeMap<String, Pokes> {
+    let mut all: BTreeMap<String, Pokes> = BTreeMap::new();
+    for host in hosts(root) {
+        let scan = root.join("sys/class/scsi_host").join(&host).join("scan");
+        all.entry(host).or_default().push((scan, "- - -\n"));
+    }
+    let block = root.join("sys/class/block");
+    for disk in names(&block) {
+        if crate::luns::san_wwid(root, &disk).is_none() {
+            continue;
+        }
+        let device = block.join(&disk).join("device");
+        if disk.starts_with("nvme") {
+            // 다중 경로면 `device`가 서브시스템이고 컨트롤러는 그 아래에 있다.
+            let mut controllers = vec![device.clone()];
+            controllers.extend(names(&device).iter().map(|n| device.join(n)));
+            for at in controllers {
+                let file = at.join("rescan_controller");
+                let real = std::fs::canonicalize(&at).unwrap_or(at);
+                if let Some(name) = real.file_name().filter(|_| file.exists()) {
+                    all.entry(name.to_string_lossy().into_owned())
+                        .or_insert_with(|| vec![(file, "1\n")]);
+                }
+            }
+        } else if let Ok(real) = std::fs::canonicalize(&device) {
+            let host = real
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .find(|c| host_number(c).is_some());
+            if let Some(host) = host {
+                let rescan = (device.join("rescan"), "1\n");
+                all.entry(host).or_default().push(rescan);
+            }
+        }
+    }
+    all
+}
+
+/// 다시 읽는 중인 호스트. 끝나지 않은 호스트에 또 쓰면 막힌 스레드가 쌓인다.
 static SCANNING: LazyLock<Mutex<BTreeSet<PathBuf>>> = LazyLock::new(Default::default);
 
-/// 배열에 나중에 더한 LUN이 보이게 FC 포트를 다시 읽는다. 알릴 것(답하지 않는 포트, 빠진 꾸러미)이 있으면 돌려준다.
+/// 배열에 나중에 더한 LUN과 키운 크기가 보이게 FC 포트와 SAN 디스크를 다시 읽는다. 알릴 것(답하지 않는 포트, 빠진 꾸러미)이 있으면 돌려준다.
 pub async fn rescan(root: &Path) -> Option<String> {
     rescan_within(root, SCAN_WAIT).await
 }
@@ -233,34 +275,36 @@ pub async fn rescan(root: &Path) -> Option<String> {
 async fn rescan_within(root: &Path, wait: Duration) -> Option<String> {
     let mut running = Vec::new();
     let mut slow = Vec::new();
-    for host in hosts(root) {
-        let scan = root.join("sys/class/scsi_host").join(&host).join("scan");
-        if !SCANNING.lock().unwrap().insert(scan.clone()) {
+    for (host, files) in pokes(root) {
+        let key = root.join(&host);
+        if !SCANNING.lock().unwrap().insert(key.clone()) {
             slow.push(host);
             continue;
         }
         let (done, finished) = tokio::sync::oneshot::channel();
         let name = host.clone();
-        let file = scan.clone();
+        let busy = key.clone();
         // 답하지 않는 배열에서는 쓰기가 오래 막힌다: 데몬의 스레드 풀을 쓰지 않는다.
         let thread = std::thread::Builder::new()
-            .name("fc-scan".into())
+            .name("san-scan".into())
             .spawn(move || {
-                let written = std::fs::OpenOptions::new()
-                    .write(true)
-                    .open(&file)
-                    .and_then(|mut f| std::io::Write::write_all(&mut f, b"- - -\n"));
-                if let Err(error) = written {
-                    tracing::warn!(host = %name, %error, "fc rescan failed");
+                for (file, text) in files {
+                    let written = std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(&file)
+                        .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
+                    if let Err(error) = written {
+                        tracing::warn!(host = %name, file = %file.display(), %error, "san rescan failed");
+                    }
                 }
-                SCANNING.lock().unwrap().remove(&file);
+                SCANNING.lock().unwrap().remove(&busy);
                 let _ = done.send(());
             });
         match thread {
             Ok(_) => running.push((host, finished)),
             Err(error) => {
-                tracing::warn!(%host, %error, "cannot start an fc rescan");
-                SCANNING.lock().unwrap().remove(&scan);
+                tracing::warn!(%host, %error, "cannot start a san rescan");
+                SCANNING.lock().unwrap().remove(&key);
             }
         }
     }
@@ -577,6 +621,32 @@ mod tests {
         };
         assert_eq!(scan(1), "- - -\n");
         assert_eq!(scan(0), "");
+    }
+
+    #[tokio::test]
+    async fn san_disks_read_their_size_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        disk(root, "sdb", 3, "session1", "naa.aa", "running");
+        disk(root, "sda", 0, "ata1", "naa.local", "running");
+        for name in ["sda", "sdb"] {
+            write(root, &format!("sys/class/block/{name}/device/rescan"), "");
+        }
+        for (name, transport) in [("nvme0", "pcie"), ("nvme1", "tcp")] {
+            let at = format!("sys/class/block/{name}n1");
+            write(root, &format!("{at}/wwid"), "uuid.cc\n");
+            write(root, &format!("{at}/device/{name}/transport"), transport);
+            let file = format!("{at}/device/{name}/rescan_controller");
+            write(root, &file, "");
+        }
+        assert_eq!(rescan(root).await, None);
+        let text =
+            |path: &str| std::fs::read_to_string(root.join("sys/class/block").join(path)).unwrap();
+        assert_eq!(text("sdb/device/rescan"), "1\n");
+        assert_eq!(text("nvme1n1/device/nvme1/rescan_controller"), "1\n");
+        // 로컬 디스크는 건드리지 않는다.
+        assert_eq!(text("sda/device/rescan"), "");
+        assert_eq!(text("nvme0n1/device/nvme0/rescan_controller"), "");
     }
 
     /// 읽는 쪽이 없는 FIFO를 열면 막힌다: 답하지 않는 배열처럼.
