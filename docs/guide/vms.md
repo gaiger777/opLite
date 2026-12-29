@@ -1231,6 +1231,40 @@ hugepages=1G`.
   virtio-mem 크기 바꾸기는 명령줄 시험만 했고 실제 KVM으로는 보지 않았다. 웹의 "들어갈 노드"는 노드마다 남은 수만 보는 어림이고
   호스트 노드 나눔은 켤 때 서버가 본다.
 
+## USB 장치
+
+노드에 꽂은 USB 장치(라이선스 동글, 보안 토큰, 시리얼 어댑터, 외장 디스크)를 VM에 준다. 장치가 **VM과 다른 노드에 꽂혀 있어도** 되고, VM을 실시간
+마이그레이션해도 장치는 계속 이어진다. VM을 켠 채로 붙이고 뗄 수 있다.
+
+웹에서는 VM 상세 › 하드웨어 › **USB 장치**에서 모든 노드의 장치를 한 목록에서 고른다. 노드에 꽂힌 장치는 노드 상세 › 하드웨어에 보인다.
+
+```bash
+orbivisorctl node usb svc02
+# PORT  ID         DEVICE        SERIAL  SPEED       VM   ATTACHABLE
+# 1-1   0529:0001  HASP          A1      12 Mbit/s   web  yes
+# 1-2   046d:c31c  USB Keyboard  -       1.5 Mbit/s  -    no: it is the keyboard or mouse of the node
+
+orbivisorctl vm usb add web --node svc02 --port 1-1
+orbivisorctl vm usb list web        # 연결 상태와 까닭
+orbivisorctl vm usb remove web 0
+```
+
+- **가리키는 법.** 일련번호가 있는 장치는 일련번호로 가리켜, 같은 노드의 다른 포트에 옮겨 꽂아도 따라간다. 일련번호가 없거나 같은 노드에 똑같은 장치가 둘이면
+  포트로 가리킨다. 다른 노드로 옮겨 꽂았으면 VM에서 지우고 다시 더한다.
+- **장치 하나는 VM 하나, VM 하나에 장치 둘까지.** 다른 VM이 쓰는 장치는 409 `usb_in_use`다.
+- **장치가 없어도 VM은 켜진다.** 꽂으면 몇 초 안에 붙는다. 켜진 VM의 장치가 5분 넘게 이어지지 않으면 경보 `usb_disconnected`가 울린다.
+- **줄 수 없는 장치**: 노드의 키보드·마우스, 노드가 쓰는 디스크(마운트·볼륨 그룹·RAID·ZFS), 노드가 쓰는 네트워크 어댑터. 목록에 까닭이 보인다(409 `usb_blocked`).
+- **권한.** 붙이기는 VM 폴더의 `usb.use`와 장치 노드를 볼 권한이 함께 든다. 내장 역할에서는 `admin`에만 있다. 떼기는 `vm.config`면 된다.
+- **노드를 끄거나 뺄 때.** [변경 예행](cluster.md)이 그 노드의 장치를 잃는 VM을 알린다. 부하가 같으면 배치는 장치가 꽂힌 노드를 고른다.
+- **되지 않는 것.** 강화 VM·기밀 VM·컨테이너·무중단 이중화 VM에는 붙일 수 없다. 메모리를 담는 스냅샷(409 `usb_state_not_savable`)과 다른 클러스터로 옮기기(409
+  `usb_attached`)도 되지 않는다. 복제·복원·배포한 VM에는 장치가 따라가지 않는다.
+- **끊길 때.** 장치와 VM이 다른 노드에 있으면, 어느 한쪽 노드의 `orbivisord`가 다시 시작할 때 게스트에서 장치가 한 번 빠졌다 다시 붙는다. 같은 노드면 끊기지 않는다.
+  저장 장치는 게스트에서 먼저 꺼낸 뒤 떼거나 업그레이드한다.
+- **준비물.** 장치를 꽂을 노드에 `usbredirect`가 있어야 한다(RPM `usbredir-tools`, DEB `usbredirect` — Orbivisor 패키지가 권장으로 함께 깐다). 없으면 목록만
+  보이고 붙일 수 없다.
+
+QEMU는 노드의 USB를 열지 않는다. 장치마다 따로 가둔 프로세스(사용자 `orbivisor-usb`, 그 장치 하나만, 네트워크 없음)가 열고, 노드 사이는 노드 인증서 mTLS로 흐른다.
+
 ## 라이브 마이그레이션
 
 실행 중인 VM을 멈추지 않고 다른 노드로 옮긴다(`qm migrate`·vMotion). 원본 노드의 작업(Task)이 지휘하고, 메모리는
