@@ -830,8 +830,26 @@ async fn seed(nodes: &mut [Daemon]) -> String {
     token
 }
 
-#[tokio::test]
-async fn rolling_upgrade_from_the_previous_build() {
+/// 섞인 버전 확인이 기능마다 늘어 디버그 빌드의 poll 틀이 2 MiB 시험 스레드 스택을 넘는다(계획 190에서 넘쳤다). 큰 스택의
+/// 스레드에서 돌린다.
+#[test]
+fn rolling_upgrade_from_the_previous_build() {
+    let run = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(rolling_upgrade())
+    };
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+async fn rolling_upgrade() {
     let Some(old) = old_binary() else {
         eprintln!("ORBIVISOR_UPGRADE_FROM is not set; skipping the rolling upgrade test");
         return;
