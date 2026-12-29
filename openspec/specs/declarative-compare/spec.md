@@ -1,6 +1,6 @@
 # declarative-compare
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 automation · 계보 계획 73, 82, 88, 177, 181, 178, 184, 185 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 automation · 계보 계획 73, 82, 88, 177, 181, 178, 184, 185 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -566,6 +566,8 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 | 비밀 참조를 복원할 때 인증서와 BGP 이웃을 구별한다 | `crates/orbivisor-api/src/declarative/kinds/router.rs::keep_server_fields` `crates/orbivisor-api/src/declarative/kinds/network_zone.rs::keep_server_fields` `crates/orbivisor-api/src/declarative/kinds/router.rs::precheck` `crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs::keep_server_fields` | `crates/orbivisor-api/tests/lb_tls.rs::manifests_name_the_certificates_and_keep_the_key` | 시험 |
 
 ## 확인 메모
+
+- **이번 검토** — `memory_reclaim`을 명시적으로 끈 값과 저장 후 생략된 값의 차이는 `Q-1689`, 이전 묶음의 객체를 통째로 생략할 때 남을 수 있는 빈 객체는 `Q-1682`와 함께 확인해야 한다. `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body`는 패치를 만들 때 사용한다. 비교 결과와는 구분한다.
 
 - **NVMe 참조 검사** `SECRET_TARGETS`는 두 키 모두 포털 목록과 NQN이 같아야 채우도록 정한다. NQN을 바꿀 때의 `immutable`은 `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::precheck`에서 `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::fixed_backend`를 비교한 결과다. 기존 시험은 변경마다 기대한 오류 문자열이 있는지 확인한다. [추가 모의 시험](../../reviews/0f8586d5/reproduction.md#nvme)에서 포털만 변경하면 오류 2개, NQN만 변경하면 3개를 확인했다.
 

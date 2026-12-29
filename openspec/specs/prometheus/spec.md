@@ -1,6 +1,6 @@
 # prometheus
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 observe · 계보 계획 60, 62, 93, 94, 96, 111, 123, 183 · 안내서 `docs/guide/cluster.md#prometheus`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 observe · 계보 계획 60, 62, 93, 94, 96, 111, 123, 183 · 안내서 `docs/guide/cluster.md#prometheus`
 
 ## Purpose
 
@@ -415,6 +415,15 @@ CLI `prometheus enable`·`prometheus disable`은 `PATCH /settings`로 `{"prometh
 - **WHEN** `node1`의 `ids`가 1500바이트를 보내고 7패킷을 버린 표본을 출력한다
 - **THEN** `orbivisor_port_mirror_sent_bytes_total`은 1500, `orbivisor_port_mirror_dropped_packets_total`은 7이다. 두 값은 같은 라벨을 가진다
 
+### Requirement: VM의 메모리 회수 지표
+
+Prometheus는 압축 전 용량과 스왑·벌룬의 양을 바이트로 바꾸고 되읽기는 초당 바이트로 내야 한다(SHALL).
+
+#### Scenario: 속도만 빠진 표본
+
+- **WHEN** VM에 압축 3 MiB, 스왑 1 MiB, 벌룬 0, 되읽기 속도 미상의 표본이 있다
+- **THEN** `vm_id`별로 3145728, 1048576, 0을 내고 속도 줄만 생략한다. `memory`가 없으면 네 줄을 생략한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -440,6 +449,7 @@ CLI `prometheus enable`·`prometheus disable`은 `PATCH /settings`로 `{"prometh
 | CLI로 끝점을 켜고 끄고 긁을 주소를 본다 | `crates/orbivisorctl/src/metrics.rs::prometheus` `crates/orbivisorctl/src/metrics.rs::PrometheusCmd` | `crates/orbivisorctl/src/metrics.rs::prometheus_switches_the_setting` `crates/orbivisord/tests/metrics_history.rs::prometheus_scrapes_parse_with_the_strict_parser` | 시험 |
 | 웹은 모니터링 카드에서 끝점을 켜고 끈다 | `web/src/settings/PrometheusSection.tsx::PrometheusSection` `web/src/settings/PrometheusSection.tsx::scrapeConfig` `web/src/settings/SettingsPage.tsx::SettingsPage` | `web/src/settings/PrometheusSection.test.tsx` | 시험 |
 | 포트 미러링 누적값을 노드와 미러 이름으로 내보낸다 | `crates/orbivisor-api/src/prometheus.rs::snapshot` `crates/orbivisor-api/src/prometheus.rs::render` | `crates/orbivisor-api/src/prometheus.rs::renders_standby_lines` | 시험 |
+| VM의 메모리 회수 지표 | `crates/orbivisor-api/src/prometheus.rs::render` | — | 코드 |
 
 ## 확인 메모
 

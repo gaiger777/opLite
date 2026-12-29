@@ -1,6 +1,6 @@
 # vm-import
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 29, 30, 80, 116, 177 · 안내서 `docs/guide/backup.md#vmware에서-가져오기`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 protection · 계보 계획 29, 30, 80, 116, 177 · 안내서 `docs/guide/backup.md#vmware에서-가져오기`
 
 ## Purpose
 
@@ -361,6 +361,7 @@ API는 `POST /vm-imports/{key}/run`에서 준 값은 그대로, 주지 않은 �
 - **GIVEN** 제안이 `virtio-blk`와 소켓 1개다
 - **WHEN** 디스크 버스만 `sata`로 주어 실행한다
 - **THEN** 새 VM은 `sata`를 쓰고 소켓은 제안대로 1개다
+- **AND** `import_spec`은 USB 참조를 빈 목록으로 두고 보장 메모리를 명시하지 않는다
 
 #### Scenario: 이을 네트워크가 없다
 

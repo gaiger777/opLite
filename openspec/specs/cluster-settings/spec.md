@@ -1,6 +1,6 @@
 # cluster-settings
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 cluster · 계보 계획 32, 182 · 안내서 `docs/guide/getting-started.md#업데이트`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 cluster · 계보 계획 32, 182 · 안내서 `docs/guide/getting-started.md#업데이트`
 
 ## Purpose
 
@@ -402,6 +402,15 @@ CLI `settings set`은 `two_factor.*` 키를 받으면 지금 설정을 먼저 �
 - **THEN** 먼저 `enabled`를 거짓으로 바꾸고 진행 중인 단계는 남긴다. 전체가 기본값으로 돌아가면 항목을 없앤다
 - **AND** 미리보기는 현재 상태만 돌려주며 켜기 기능 검사나 끄기 확인문 검사를 거치지 않는다
 
+### Requirement: 회수 설정의 저장과 생략
+
+기본 설정을 만드는 새 클러스터에서는 메모리 회수를 켜고 명시적인 변경에는 `memory-reclaim` 기능을 확인해야 한다(SHALL).
+
+#### Scenario: 회수만 끄거나 다른 설정만 바꾸는 경우
+
+- **WHEN** `memory_reclaim.enabled`를 거짓으로 바꾼다
+- **THEN** 저장값에서 그 칸을 지운다. 다른 설정만 바꾸는 요청에서 이 칸을 보내지 않으면 원래 값을 지킨다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -426,6 +435,7 @@ CLI `settings set`은 `two_factor.*` 키를 받으면 지금 설정을 먼저 �
 | CLI는 준 키만 `PATCH`로 보낸다 | `crates/orbivisorctl/src/cli.rs::settings_set_body` `crates/orbivisorctl/src/cli.rs::ha_reserve_value` `crates/orbivisorctl/src/cli.rs::SETTING_KEYS` `crates/orbivisorctl/src/client.rs::patch` | `crates/orbivisorctl/src/cli.rs::settings_set_body_maps_known_keys` `crates/orbivisorctl/src/cli.rs::settings_get_and_set` `crates/orbivisorctl/src/cli.rs::settings_set_two_factor_policy` | 시험 |
 | CLI는 통째로 바꾸는 정책의 나머지 칸을 지금 값으로 채운다 | `crates/orbivisorctl/src/cli.rs::settings` `crates/orbivisorctl/src/cli.rs::settings_set_body` | `crates/orbivisorctl/src/cli.rs::settings_set_two_factor_policy` | 시험 |
 | 노드 간 암호화는 희망 상태와 전환 단계를 함께 기록한다 | `crates/orbivisor-types/src/settings.rs::SettingsSpec` `crates/orbivisor-api/src/wire_encryption.rs::set_wire_encryption` `crates/orbivisor-api/src/wire_encryption.rs::keep` | `crates/orbivisor-api/tests/wire_encryption.rs::it_is_turned_on_and_off_one_stage_at_a_time` | 시험 |
+| 회수 설정의 저장과 생략 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/overcommit_api.rs::install_new_cluster_overcommit` | — | 코드 |
 
 ## 확인 메모
 

@@ -1,6 +1,6 @@
 # metrics
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 observe · 계보 계획 44, 60, 75, 80, 82, 111 · 안내서 `docs/guide/cluster.md#측정`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 observe · 계보 계획 44, 60, 75, 80, 82, 111 · 안내서 `docs/guide/cluster.md#측정`
 
 ## Purpose
 
@@ -185,6 +185,11 @@
 
 노드는 VM 점의 `cpu`를 QEMU 프로세스의 CPU 시간을 지금 클러스터 스펙의 vCPU 수(`sockets × cores`)로 나눈 백분율로 자르지 않고 담고, `mem_rss_mib`는 QEMU의 RSS,
 디스크는 모든 디스크의 합, 네트워크는 모든 tap NIC의 합을 게스트 쪽 방향으로 담아야 한다(SHALL).
+
+#### Scenario: VM 회수 표본을 구별한다
+
+- **WHEN** 같은 프로세스의 후속 표본에서 벌룬 관측은 있으나 되읽기 증가량을 알 수 없다
+- **THEN** `memory`에 압축 전 크기·디스크 스왑·벌룬을 MiB 단위로 기록하고 되읽기 속도는 생략한다
 
 #### Scenario: vCPU 2개 가운데 하나가 바쁘다
 
@@ -681,6 +686,15 @@ CLI `metrics`의 하위 명령 `metrics vms`는 `--sort`·`--limit`·VM 이름�
 - **THEN** `vms=b,a&limit=8&since=1`로 묻고 답의 차례와 상관없이 `b`, `a` 차례를 지킨다
 - **AND** 순위를 받은 지 60초가 되면 `sort=cpu&limit=8`로 다시 매긴다
 
+### Requirement: 웹의 VM 회수량
+
+VM 메모리 화면은 표본의 압축·스왑·벌룬 값을 구별하여 보여야 한다(SHALL).
+
+#### Scenario: 압축·스왑·벌룬을 따로 읽는다
+
+- **WHEN** VM에 회수 표본이 있다
+- **THEN** 압축·스왑·벌룬 중 양수인 값만 각 항목에 MiB로 표시한다. 되읽기 속도는 이 표시에서 제외한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -692,7 +706,7 @@ CLI `metrics`의 하위 명령 `metrics vms`는 `--sort`·`--limit`·VM 이름�
 | 늦게 답하는 하이퍼바이저가 다른 값을 흔들지 않는다 | `crates/orbivisord/src/metrics/sampler.rs::sample_vms` `crates/orbivisord/src/metrics/sampler.rs::read_vm` | `crates/orbivisord/src/metrics/sampler.rs::a_slow_list_does_not_use_up_the_vm_deadline` `crates/orbivisord/src/metrics/sampler.rs::a_slow_disk_stats_answer_does_not_skew_the_rates` `crates/orbivisord/src/metrics/sampler.rs::disk_rates_use_the_disk_answer_times` `crates/orbivisord/src/metrics/sampler.rs::vm_sample_time_is_taken_after_the_list` | 시험 |
 | 노드 점은 실제 장치의 사용만 센다 | `crates/orbivisord/src/metrics/host.rs::LinuxProbe` `crates/orbivisord/src/metrics/host.rs::MacProbe` | `crates/orbivisord/src/metrics/host.rs::proc_stat_counts_busy_without_idle_and_iowait` `crates/orbivisord/src/metrics/host.rs::meminfo_uses_available_memory` `crates/orbivisord/src/metrics/host.rs::diskstats_counts_only_real_disks` `crates/orbivisord/src/metrics/host.rs::linux_probe_reads_a_proc_and_sys_tree` | 시험 |
 | 노드 온도는 CPU·보드 센서의 최댓값이다 | `crates/orbivisord/src/hardware/sysfs.rs::read_hwmon` `crates/orbivisord/src/hardware/mod.rs::temp_max_c` `crates/orbivisord/src/metrics/sampler.rs::sample_node` | `crates/orbivisord/src/hardware/sysfs.rs::reads_hwmon_chips` `crates/orbivisord/src/hardware/mod.rs::a_bare_host_has_no_sources_and_no_errors` | 시험 (실기 미확인) |
-| VM 점은 QEMU 프로세스와 게스트 기준의 장치 사용이다 | `crates/orbivisord/src/metrics/sampler.rs::vm_sample` `crates/orbivisord/src/metrics/sampler.rs::nic_taps` `crates/orbivisord/src/metrics/sampler.rs::sample_vms` `crates/orbivisord/src/metrics/sampler.rs::measure_vm` | `crates/orbivisord/src/metrics/sampler.rs::vm_rates_start_on_the_second_tick` `crates/orbivisord/src/metrics/sampler.rs::user_mode_nics_are_left_out_of_the_network_rates` | 시험 |
+| VM 점은 QEMU 프로세스와 게스트 기준의 장치 사용이다 | `crates/orbivisord/src/metrics/sampler.rs::vm_sample` `crates/orbivisor-types/src/metrics.rs::VmReclaimSample` `crates/orbivisord/src/metrics/sampler.rs::vm_sample` `crates/orbivisord/src/metrics/sampler.rs::nic_taps` `crates/orbivisord/src/metrics/sampler.rs::sample_vms` `crates/orbivisord/src/metrics/sampler.rs::measure_vm` | `crates/orbivisord/src/metrics/sampler.rs::vm_rates_start_on_the_second_tick` `crates/orbivisord/src/metrics/sampler.rs::user_mode_nics_are_left_out_of_the_network_rates` | 시험 |
 | 인터페이스별 값은 마지막 점에만 있다 | `crates/orbivisord/src/metrics/sampler.rs::iface_samples` `crates/orbivisord/src/metrics/sampler.rs::physical_errors` `crates/orbivisord/src/metrics/store.rs::push_node` | `crates/orbivisord/src/metrics/store.rs::interface_samples_stay_only_on_the_last_point` `crates/orbivisord/src/metrics/sampler.rs::iface_targets_are_physical_bond_vlan_and_bridge` `crates/orbivisord/src/metrics/sampler.rs::iface_samples_are_deltas` `crates/orbivisord/src/metrics/sampler.rs::net_errors_count_ethernet_ports_only` | 시험 |
 | 기다림 값은 실시간 점에만 싣는다 | `crates/orbivisord/src/metrics/sampler.rs::latency` `crates/orbivisord/src/metrics/host.rs::parse_disk_io_time` `crates/orbivisord/src/metrics/host.rs::run_delay_ns` `crates/orbivisor-types/src/metrics.rs::from_values` `web/src/charts/Pressure.tsx::NodePressure` `web/src/charts/Pressure.tsx::VmPressure` | `crates/orbivisord/src/metrics/sampler.rs::node_rates_start_on_the_second_tick` `crates/orbivisord/src/metrics/sampler.rs::vm_rates_start_on_the_second_tick` `web/src/charts/Pressure.test.tsx` | 시험 |
 | 노드 목록은 위트니스를 뺀 멤버의 점을 이름 순으로 준다 | `crates/orbivisor-api/src/metrics.rs::list_node_metrics` `crates/orbivisor-api/src/metrics.rs::read_all` | `crates/orbivisor-api/tests/two_nodes.rs::node_metrics_are_sorted_by_name_and_witnesses_are_left_out` `crates/orbivisor-api/tests/metrics.rs::witness_and_non_member_nodes_are_not_read` | 시험 |
@@ -714,6 +728,7 @@ CLI `metrics`의 하위 명령 `metrics vms`는 `--sort`·`--limit`·VM 이름�
 | 웹은 접속한 노드가 `vm-metrics-list`를 알릴 때만 VM 사용을 묻는다 | `web/src/dashboard/usage.ts::useVmUsageSupport` `web/src/vms/VmListPage.tsx::VmListPage` | `web/src/dashboard/Home.test.tsx` | 시험 |
 | 웹 VM 목록은 켠 때만 보이는 VM의 사용을 묻는다 | `web/src/vms/VmListPage.tsx::VmListPage` `web/src/vms/listUsage.ts::useListUsage` `web/src/vms/listUsage.ts::useUsageRank` `web/src/vms/UsageCell.tsx::UsageCell` | `web/src/vms/VmListPage.test.tsx` | 시험 |
 | 웹은 지난번에 읽힌 대상의 끝 시각 뒤만 다시 묻는다 | `web/src/dashboard/usage.ts::fetchNodeLive` `web/src/dashboard/usage.ts::fetchVmUsage` `web/src/vms/listUsage.ts::fetchListUsage` | `web/src/dashboard/usage.test.ts` `web/src/vms/listUsage.test.ts` | 시험 |
+| 웹의 VM 회수량 | `web/src/charts/Pressure.tsx::VmPressure` `web/src/charts/Pressure.tsx::PressureLine` | `web/src/charts/Pressure.test.tsx` | 시험 |
 
 ## 확인 메모
 
