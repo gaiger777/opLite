@@ -81,6 +81,17 @@ pub struct Reclaimed {
     pub after_bytes: u64,
 }
 
+/// [`Storage::make_room`]의 결과
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Room {
+    /// 저장소에서 볼륨의 자리를 `from`에서 `to` 바이트로 늘렸다.
+    Grown { from: u64, to: u64 },
+    /// 풀에 남은 공간이 없다.
+    PoolFull,
+    /// 이 볼륨에 줄 수 있는 만큼 이미 다 줬다.
+    AtLimit,
+}
+
 /// 볼륨 파일의 생성, 가져오기, 삭제. 볼륨은 풀 안에서 id로 식별한다.
 /// 같은 볼륨 id에 대한 호출은 호출자가 직렬화한다.
 #[async_trait]
@@ -357,6 +368,17 @@ pub trait Storage: Send + Sync {
         _bytes: u64,
     ) -> Result<bool, DriverError> {
         Ok(false)
+    }
+
+    /// 이 노드에서 도는 VM의 볼륨이 쓸 자리가 없어 멈췄을 때 자리를 더 준다(계획 191 — 공유 LVM qcow2의 LV를 늘린다). 다른
+    /// 백엔드는 볼륨이 풀의 빈 곳으로 스스로 자라므로, 자리가 없다면 풀이 가득 찬 것이다(기본).
+    async fn make_room(
+        &self,
+        _pool: &StoragePool,
+        _id: Uuid,
+        _format: ImageFormat,
+    ) -> Result<Room, DriverError> {
+        Ok(Room::PoolFull)
     }
 
     /// 스냅샷을 지운 뒤 [`reserve_snapshot`](Self::reserve_snapshot)이 잡았던 자리를 저장소에 돌려준다(계획 190 — 공유 LVM

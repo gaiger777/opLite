@@ -94,12 +94,17 @@ pub enum EventKind {
     Reset,
     /// VM이 멈췄거나(QMP `STOP`) 다시 돌기 시작했다(`RESUME`). 게스트 에이전트 채널을 단 VM만 알린다.
     PauseChanged,
+    /// 디스크에 쓸 자리가 없어 QEMU가 VM을 멈췄거나 막 멈춘다([`Hypervisor::nospace_disks`], 계획 191)
+    NoSpace,
 }
 
 impl EventKind {
-    /// QEMU가 끝나지 않는 이벤트(게스트 감시만 쓴다)
+    /// QEMU가 끝나지 않는 이벤트(게스트 감시만 쓴다. `NoSpace`는 곧바로 다시 맞추게도 한다)
     pub fn is_guest(self) -> bool {
-        matches!(self, EventKind::Reset | EventKind::PauseChanged)
+        matches!(
+            self,
+            EventKind::Reset | EventKind::PauseChanged | EventKind::NoSpace
+        )
     }
 }
 
@@ -497,6 +502,12 @@ pub trait Hypervisor: Send + Sync {
     /// §7.3 안전망: 예약 셈이 틀려 공유 LVM LV가 찬 VM). 기본은 없다.
     async fn nospace_disks(&self, _id: Uuid) -> Result<Vec<usize>, DriverError> {
         Ok(Vec::new())
+    }
+
+    /// 쓸 자리가 없어 스스로 멈춘 VM을 이어서 실행한다(계획 191). 이제 그 상태가 아니거나 다른 작업이 VM이 멈춘 줄 알고 디스크를
+    /// 다루는 중(`pause`, 저장소 백업의 필터 끼우기)이면 두고 거짓이다. 기본은 할 일이 없다.
+    async fn resume_nospace(&self, _id: Uuid) -> Result<bool, DriverError> {
+        Ok(false)
     }
 
     /// 최근에 I/O 오류(`ENOSPC` 아님)가 난 디스크(계획 109): QMP `BLOCK_IO_ERROR`를 디스크마다 센 것. QEMU는 그런 오류를

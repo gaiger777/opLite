@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_driver::{ActualState, DriverError, EventKind, Hypervisor, RuntimeStatus, StopMode};
+use orbivisor_driver::{
+    ActualState, DriverError, EventKind, Hypervisor, Room, RuntimeStatus, StopMode,
+};
 use orbivisor_types::backup_store::LiveRestorePhase;
 use orbivisor_types::cpu::ResolvedCpu;
 use orbivisor_types::firmware::{
@@ -26,7 +28,7 @@ use orbivisor_types::placement::HaGroupSpec;
 use orbivisor_types::reclaim::{NoReclaim, no_reclaim};
 use orbivisor_types::runtime::{RuntimeTpm, VmRuntimeSpec};
 use orbivisor_types::snapshot::SnapshotSpec;
-use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec, is_shared};
+use orbivisor_types::storage::{StoragePool, StoragePoolSpec, Volume, VolumeSpec, is_shared};
 use orbivisor_types::vm::{
     AgentShutdown, Firmware, HaEvict, HaState, PendingChange, PendingReason, PowerState,
     RestartPolicy, RunningHardware, Vm, VmHa, VmHaStatus, VmPhase, VmSpec, VmStatus,
@@ -268,6 +270,9 @@ pub(crate) struct Worker {
     /// 상태이므로 이 작업자가 직접 켜서 시작한 것이 아니면 참으로 시작한다(opld 재시작이나 넘겨받기
     /// 뒤 이미 도는 VM에 다시 붙으면 한 번 배타로 바꾼다, 멱등).
     disks_shared: bool,
+    /// 자리를 늘렸고 VM이 이어서 실행되기를 기다리는 볼륨([`Worker::make_room`]). 다른 디스크를 늘리지 못해 다시 하는 동안 또
+    /// 늘리지 않는다.
+    roomy: Vec<String>,
     /// 보류 중에 받은 마지막 수명 이벤트(원본 QEMU의 크래시 등). 보류가 풀리면 처리한다.
     held_event: Option<EventKind>,
     /// 리스를 잃어 이 HA VM을 껐다. 다시 켜거나 원하는 상태가 stopped가 되면 지운다.
@@ -350,6 +355,7 @@ impl Worker {
             awaiting_event: None,
             disks_active: false,
             disks_shared: true,
+            roomy: Vec::new(),
             held_event: None,
             fenced: false,
             ha_running: false,
@@ -524,7 +530,7 @@ impl Worker {
     }
 
     /// 게스트 이벤트를 게스트 감시에 반영한다(게스트 이벤트였으면 true). 재부팅·종료 시작(`Reset`)이면 에이전트가
-    /// 다시 답할 때까지 감시하지 않고, 일시 정지·재개(`PauseChanged`)면 답이 없는 시간을 다음 확인부터 다시 센다.
+    /// 다시 답할 때까지 감시하지 않고, 일시 정지·재개(`PauseChanged`, `NoSpace`)면 답이 없는 시간을 다음 확인부터 다시 센다.
     fn guest_event(&mut self, kind: EventKind) -> bool {
         if !kind.is_guest() {
             return false;
@@ -552,7 +558,12 @@ impl Worker {
             self.stop_requested = None;
         }
         let requested = match kind {
-            EventKind::Started | EventKind::Reset | EventKind::PauseChanged => return,
+            EventKind::Started
+            | EventKind::Reset
+            | EventKind::PauseChanged
+            | EventKind::NoSpace => {
+                return;
+            }
             EventKind::Stopped { .. } | EventKind::Crashed => self
                 .stopped_by_us
                 .take()
@@ -602,7 +613,10 @@ impl Worker {
                     (None, RestartPolicy::OnFailure) => self.record_failure("VM crashed".into()),
                 }
             }
-            EventKind::Started | EventKind::Reset | EventKind::PauseChanged => {}
+            EventKind::Started
+            | EventKind::Reset
+            | EventKind::PauseChanged
+            | EventKind::NoSpace => {}
         }
     }
 
@@ -1234,8 +1248,16 @@ impl Worker {
                         }
                     };
                     // 이 노드로 마이그레이션을 받아 멈춰 있는 QEMU다(확정되어 이 노드에 배정됐다).
-                    // 받는 중 표시가 있을 때만 이어서 실행하고 표시를 지운다.
-                    if continued.is_ok() && state.status == RuntimeStatus::Paused {
+                    // 받는 중 표시가 있을 때만 이어서 실행하고 표시를 지운다. 보내는 동안 쓸 자리가 없어 멈췄으면 그 상태로 넘어온다.
+                    let received = match &state.status {
+                        RuntimeStatus::Paused => true,
+                        status if *status == io_error() => {
+                            let incoming = self.hv.list_incoming().await.unwrap_or_default();
+                            incoming.iter().any(|(vm, _)| *vm == self.id)
+                        }
+                        _ => false,
+                    };
+                    if continued.is_ok() && received {
                         // 복제본으로 옮겨 왔으면(계획 55) 옛 원본으로 뒤집힌 복제의 비트맵을 이어서 실행하기 전에 둔다.
                         let reversed =
                             replicas::reversed_bitmap(&self.cluster, &*self.hv, vm).await;
@@ -1287,12 +1309,9 @@ impl Worker {
                     return self.restart_hung(vm, status, reason).await;
                 }
                 self.poll_guest(vm, &state, &mut status).await;
-                // 쓸 자리가 없어 멈춘 디스크가 있으면 상태 글로 알린다(계획 91 §7.3 안전망 — 공유 LVM 예약 셈이 틀렸다).
-                // 끄거나 이어서 실행하지 않는다(자리를 늘린 뒤 운영자가 이어서 실행한다).
-                if state.status == RuntimeStatus::Other("io-error".into())
-                    && status.last_error.is_none()
-                {
-                    status.last_error = self.no_space(vm).await;
+                // 쓸 자리가 없어 멈췄으면 자리를 늘려 이어서 실행하고, 못 하면 멈춘 채 상태 글로 알린다(계획 91 §7.3, 191).
+                if state.status == io_error() && status.last_error.is_none() {
+                    status.last_error = self.make_room(vm).await;
                 }
                 // 최근 디스크 I/O 오류(계획 109). 오류가 멎으면 창이 지난 뒤의 다시 맞추기에서 글이 사라진다.
                 if status.last_error.is_none() {
@@ -2397,17 +2416,69 @@ impl Worker {
         complete
     }
 
-    /// 게스트 정보 수집(계획 59 §8): 에이전트 채널이 있는 VM의 에이전트에서 `guest_info_interval`마다 정보를 모아 캐시에
-    /// 둔다. 답하지 않으면 앞 정보를 그대로 둔다. VM이 실행 중이 아닌 동안(일시 정지 등)은 묻지 않는다.
-    /// 쓸 자리가 없어 멈춘 디스크([`Hypervisor::nospace_disks`])의 글: "disk N (volume V) ran out of space in volume group
-    /// G"(공유 LVM) 또는 "… in storage pool P". 없거나 읽지 못하면 `None`.
-    async fn no_space(&self, vm: &Vm) -> Option<String> {
-        let disk = *self.hv.nospace_disks(self.id).await.ok()?.first()?;
-        let (volume, place) = self.disk_place(vm, disk)?;
-        Some(format!(
-            "disk {disk} (volume {volume}) ran out of space in {place}; the VM is paused until the \
-             volume has room"
-        ))
+    /// 쓸 자리가 없어 멈춘 디스크([`Hypervisor::nospace_disks`])마다 저장소에서 자리를 늘리고
+    /// ([`make_room`](orbivisor_driver::Storage::make_room), 계획 191) VM을 이어서 실행한다: QEMU가 실패한 쓰기를 다시 한다.
+    /// 늘리지 못하면 멈춘 채 둔 까닭의 글이고, 다음 맞추기에서 다시 해 본다. 그런 디스크가 없거나 읽지 못하면 `None`.
+    async fn make_room(&mut self, vm: &Vm) -> Option<String> {
+        let disks = self.hv.nospace_disks(self.id).await.ok()?;
+        for &disk in &disks {
+            let (volume, place) = self.disk_place(vm, disk)?;
+            if self.roomy.contains(&volume) {
+                continue;
+            }
+            let full = format!("disk {disk} (volume {volume}) ran out of space in {place}");
+            let found = self.disk_volume(&volume);
+            let room = match found {
+                // 라이브 복원 중이면 가득 찬 것이 볼륨이 아니라 노드의 오버레이일 수 있고, 두 노드가 함께 돌리는 중이면 이 노드가 혼자
+                // 이어서 실행할 수 없다.
+                Some((volume, pool))
+                    if vm.status.live_restore.is_none()
+                        && !vm.status.ft.as_ref().is_some_and(|ft| ft.decides()) =>
+                {
+                    let storage = &self.config.storage;
+                    storage
+                        .make_room(&pool, volume.id, volume.spec.format)
+                        .await
+                }
+                _ => Ok(Room::PoolFull),
+            };
+            match room {
+                Ok(Room::Grown { from, to }) => {
+                    tracing::warn!(vm = %self.id, disk, volume, from, to, "a disk had no room left for a write; gave its volume more space");
+                    self.roomy.push(volume);
+                }
+                Ok(Room::PoolFull) => {
+                    return Some(format!(
+                        "{full}; the VM is paused until the volume has room"
+                    ));
+                }
+                Ok(Room::AtLimit) => {
+                    return Some(format!(
+                        "{full} and may not grow any further; the VM is paused; stop it and move the disk to another \
+                         storage pool"
+                    ));
+                }
+                Err(e) => {
+                    self.wake(Instant::now() + self.config.retry_interval);
+                    return Some(format!(
+                        "{full} and could not be given more: {e}; the VM is paused; will retry"
+                    ));
+                }
+            }
+        }
+        if disks.is_empty() {
+            return None;
+        }
+        match self.hv.resume_nospace(self.id).await {
+            Ok(true) => self.roomy.clear(),
+            // 백업이 멈춘 VM의 디스크를 다루는 중이면 잠시 뒤 다시 한다.
+            Ok(false) => self.wake(Instant::now() + self.config.retry_interval),
+            Err(e) => {
+                self.wake(Instant::now() + self.config.retry_interval);
+                return Some(format!("VM is unresponsive: {e}"));
+            }
+        }
+        None
     }
 
     /// 최근([`IO_ERROR_WINDOW`] 안) I/O 오류가 난 디스크의 글(계획 109): "disk N (volume V) in storage pool P failed
@@ -2440,17 +2511,8 @@ impl Worker {
             None => vm.spec.disks.get(disk)?.volume.clone(),
         };
         let place = self
-            .cluster
-            .get_by_name::<VolumeSpec>(&volume)
-            .ok()
-            .flatten()
-            .and_then(|v| {
-                self.cluster
-                    .get_by_name::<StoragePoolSpec>(&v.spec.pool)
-                    .ok()
-                    .flatten()
-            })
-            .map(|p| match &p.spec.backend {
+            .disk_volume(&volume)
+            .map(|(_, p)| match &p.spec.backend {
                 orbivisor_types::storage::PoolBackend::LvmShared { vg, .. } => {
                     format!("volume group {vg}")
                 }
@@ -2460,6 +2522,17 @@ impl Worker {
         Some((volume, place))
     }
 
+    /// 이름이 `name`인 볼륨과 그 풀
+    fn disk_volume(&self, name: &str) -> Option<(Volume, StoragePool)> {
+        let volume = self.cluster.get_by_name::<VolumeSpec>(name).ok()??;
+        let pool = self
+            .cluster
+            .get_by_name::<StoragePoolSpec>(&volume.spec.pool);
+        Some((volume, pool.ok()??))
+    }
+
+    /// 게스트 정보 수집(계획 59 §8): 에이전트 채널이 있는 VM의 에이전트에서 `guest_info_interval`마다 정보를 모아 캐시에
+    /// 둔다. 답하지 않으면 앞 정보를 그대로 둔다. VM이 실행 중이 아닌 동안(일시 정지 등)은 묻지 않는다.
     async fn poll_guest(&mut self, vm: &Vm, state: &ActualState, status: &mut VmStatus) {
         if !vm.spec.agent_channel() {
             self.forget_guest();
@@ -3197,6 +3270,11 @@ fn ha_placement_everywhere(cluster: &Cluster) -> bool {
 
 fn postmigrate() -> RuntimeStatus {
     RuntimeStatus::Other("postmigrate".into())
+}
+
+/// 디스크에 쓸 자리가 없어 QEMU가 스스로 멈춘 상태
+fn io_error() -> RuntimeStatus {
+    RuntimeStatus::Other("io-error".into())
 }
 
 /// 복구 보류 중 이 노드에서 도는 VM이 되살린 상태에서는 다른 노드에 배정돼 있으면(백업 뒤 옮긴 VM) 보류의 `running_on`에

@@ -421,6 +421,8 @@ struct VmHandle {
     colo_left: Arc<std::sync::atomic::AtomicBool>,
     /// 강한 격리 컨테이너의 글자 콘솔([`serial_console`])
     console: Option<JoinHandle<()>>,
+    /// 플리싱 필터를 끼우는 동안 쥔다([`start_fleecing`]). 스스로 멈춘 VM을 그 사이에 이어서 실행하지 않는다.
+    halting: tokio::sync::Mutex<()>,
 }
 
 /// QEMU 디스크 번호 → 마지막 I/O 오류
@@ -698,6 +700,7 @@ impl QemuHypervisor {
                 io_errors,
                 colo_left,
                 console,
+                halting: tokio::sync::Mutex::new(()),
             }),
         );
         if launched {
@@ -1508,11 +1511,12 @@ impl QemuHypervisor {
     }
 
     /// 플리싱을 붙이는 동안 게스트를 멈출 VM `id`([`start_fleecing`])
-    fn fleece_halt(&self, id: Uuid, handle: &VmHandle) -> FleeceHalt<'_> {
+    fn fleece_halt<'a>(&'a self, id: Uuid, handle: &'a VmHandle) -> FleeceHalt<'a> {
         FleeceHalt {
             id,
             mark: handle.paths.dir.join(PAUSED_MARK),
             pausing: &self.pausing,
+            halting: &handle.halting,
         }
     }
 
@@ -2586,6 +2590,22 @@ impl Hypervisor for QemuHypervisor {
             .collect())
     }
 
+    async fn resume_nospace(&self, id: Uuid) -> Result<bool, DriverError> {
+        let handle = self.running_handle(id)?;
+        let Ok(_halting) = handle.halting.try_lock() else {
+            return Ok(false);
+        };
+        let state = qmp_call(handle.qmp.query_status(), "QMP query-status").await?;
+        if state != io_error() || self.pausing.lock().unwrap().contains(&id) {
+            return Ok(false);
+        }
+        if self.config.host.ft_qemu.is_some() {
+            ft::refuse_paired(id, &handle.qmp).await?;
+        }
+        qmp_call(handle.qmp.cont(), "QMP cont").await?;
+        Ok(true)
+    }
+
     async fn io_errors(&self, id: Uuid) -> Result<Vec<DiskIoError>, DriverError> {
         let handle = self.running_handle(id)?;
         let seen: Vec<(usize, IoErrorSeen)> = handle
@@ -3058,7 +3078,9 @@ impl Hypervisor for QemuHypervisor {
         }
         let status = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.query_status()).await;
         let state = flatten(status, "QMP query-status")?;
-        if matches!(state, RunState::Paused | RunState::Running) {
+        // 보내는 동안 쓸 자리가 없어 멈춘 VM은 멈춘 채 넘어온다. 이어서 실행하면 실패한 쓰기를 여기서 다시 한다(계획 191).
+        let stopped = state == RunState::Paused || state == io_error();
+        if stopped || state == RunState::Running {
             // 디스크 내보내기를 닫는다. 내보낸 디스크가 없었으면 서버도 없어 QEMU 오류다.
             let stop = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.nbd_server_stop()).await;
             match flatten(stop, "QMP nbd-server-stop") {
@@ -3066,7 +3088,7 @@ impl Hypervisor for QemuHypervisor {
                 Err(e) => return Err(e),
             }
         }
-        if let (RunState::Paused, Some(name)) = (&state, bitmap) {
+        if let (true, Some(name)) = (stopped, bitmap) {
             // 게스트가 돌기 전에 만들어야 이어서 실행한 뒤의 쓰기를 모두 담는다.
             match query_disks(&handle.qmp).await {
                 Ok(disks) => {
@@ -3084,7 +3106,7 @@ impl Hypervisor for QemuHypervisor {
             }
         }
         match state {
-            RunState::Paused => {
+            _ if stopped => {
                 tracing::info!(%id, "continuing received VM");
                 let cont = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.cont()).await;
                 flatten(cont, "QMP cont")?;
@@ -5201,6 +5223,11 @@ struct Fleece {
     access: bool,
 }
 
+/// 디스크 오류로 QEMU가 스스로 멈춘 상태(`werror=enospc`라 쓰기는 자리가 없을 때만)
+fn io_error() -> RunState {
+    RunState::Other("io-error".into())
+}
+
 /// 플리싱을 붙이는 동안 게스트를 멈추는 VM([`QemuHypervisor::fleece_halt`]): 멈춘 동안 opld가 죽어도 다시 붙을 때
 /// 이어서 실행하게 두는 표시([`PAUSED_MARK`])와, 그동안 지금 멈춰 둔 VM으로 넣어 두는 드라이버의 `pausing`
 /// (다시 붙기·`resume_left_stopped`가 필터를 끼우는 중에 이어서 실행하지 않게)
@@ -5208,6 +5235,7 @@ struct FleeceHalt<'a> {
     id: Uuid,
     mark: PathBuf,
     pausing: &'a Mutex<HashSet<Uuid>>,
+    halting: &'a tokio::sync::Mutex<()>,
 }
 
 /// 디스크 `disk`의 플리싱 노드 (플리싱 이미지, copy-before-write 필터, snapshot-access)
@@ -5302,6 +5330,8 @@ async fn start_fleecing(
             f.tmp = true;
         }
     }
+    // 스스로 멈춘 VM은 따로 멈추지 않는다. 필터를 모두 끼울 때까지 이어서 실행되지 않아야 디스크가 같은 시점이다.
+    let _halting = halt.halting.lock().await;
     let running = qmp_call(qmp.query_status(), "QMP query-status").await? == RunState::Running;
     // 게스트를 멈추기 전에 얼린다(멈춘 게스트의 에이전트는 답하지 않는다). 이어서 실행한 뒤에 녹인다.
     if running {
@@ -6171,7 +6201,8 @@ async fn job(
 }
 
 /// QMP 연결이 끊길 때까지 이벤트를 지켜보다가, 종료 종류를 판정해 알리고 런타임 파일을 정리한다.
-/// `guest_events`면 그 사이 게스트의 재부팅·종료 시작(`Reset`)과 일시 정지·재개(`PauseChanged`)도 알린다.
+/// `guest_events`면 그 사이 게스트의 재부팅·종료 시작(`Reset`)과 일시 정지·재개(`PauseChanged`)도 알린다. 쓸 자리가 없어
+/// 멈춘 것(`NoSpace`)은 늘 알린다.
 #[allow(clippy::too_many_arguments)]
 async fn monitor(
     id: Uuid,
@@ -6187,6 +6218,12 @@ async fn monitor(
     net: Option<Arc<dyn HostNet>>,
 ) {
     let mut guest_initiated = None;
+    // 자리가 없다는 오류 뒤에 아직 `STOP`이 오지 않았다. QEMU는 오류를 먼저 알리고 멈춘다.
+    let mut full = false;
+    let no_space = || {
+        let kind = EventKind::NoSpace;
+        let _ = events.send(HypervisorEvent { id, kind });
+    };
     let guest = |kind| {
         if guest_events {
             let _ = events.send(HypervisorEvent { id, kind });
@@ -6202,8 +6239,20 @@ async fn monitor(
                 agent_rebooting(&vms, id);
                 guest(EventKind::Reset);
             }
-            Ok(ev) if ev.event == "STOP" || ev.event == "RESUME" => guest(EventKind::PauseChanged),
-            Ok(ev) if ev.event == "BLOCK_IO_ERROR" => record_io_error(&io_errors, &ev.data),
+            Ok(ev) if ev.event == "STOP" || ev.event == "RESUME" => {
+                if std::mem::take(&mut full) && ev.event == "STOP" {
+                    no_space();
+                }
+                guest(EventKind::PauseChanged)
+            }
+            Ok(ev) if ev.event == "BLOCK_IO_ERROR" => {
+                // QEMU는 이 이벤트를 1초에 하나로 줄여 늦게 보낼 수 있다. 벌써 멈췄을 수 있으므로 여기서도 알린다.
+                if ev.data["nospace"] == true && ev.data["action"] == "stop" {
+                    full = true;
+                    no_space();
+                }
+                record_io_error(&io_errors, &ev.data)
+            }
             Ok(ev) if ev.event == "COLO_EXIT" => {
                 let why = ev.data["reason"].as_str().unwrap_or("unknown");
                 tracing::warn!(%id, why, "QEMU ended the replication of a fault tolerant VM");
@@ -9384,6 +9433,22 @@ time.sleep(60)
         assert!(!commands.contains(&"nbd-server-stop".to_string()));
     }
 
+    /// 계획 191: 보내는 동안 쓸 자리가 없어 멈춘 VM은 `io-error`로 넘어온다. 받은 노드가 이어서 실행한다.
+    #[tokio::test]
+    async fn finish_incoming_continues_a_vm_that_ran_out_of_space() {
+        let tmp = short_tempdir();
+        let cfg = config(tmp.path(), PathBuf::from("/nonexistent/qemu"));
+        let vm = spec();
+        let dir = cfg.run_dir.join("vm").join(vm.id.to_string());
+        let _qemu = hold_pidfile(&dir).await;
+        std::fs::write(dir.join(INCOMING_MARK), b"").unwrap();
+        let fake = fake_qmp(&dir, "io-error").await;
+        let hv = QemuHypervisor::new(cfg).await.unwrap();
+        hv.finish_incoming(vm.id, None).await.unwrap();
+        assert!(fake.commands.lock().unwrap().contains(&"cont".to_string()));
+        assert!(!dir.join(INCOMING_MARK).exists());
+    }
+
     /// 보낸 원본(`postmigrate`)이 아니면 끄지 않는다.
     #[tokio::test]
     async fn stop_migrated_leaves_running_vm_alone() {
@@ -9630,6 +9695,34 @@ time.sleep(60)
         let _fake = fake_qmp(&dir, "running").await;
         let hv = QemuHypervisor::new(cfg).await.unwrap();
         assert_eq!(hv.nospace_disks(vm.id).await.unwrap(), [1]);
+    }
+
+    /// 계획 191: 자리가 없어 스스로 멈춘 VM만 이어서 실행한다. 플리싱 필터를 끼우는 중이거나 지금 멈춰 둔 VM이면 두고 다음에 한다.
+    #[tokio::test]
+    async fn resume_nospace_leaves_a_vm_others_hold_alone() {
+        let tmp = short_tempdir();
+        let cfg = config(tmp.path(), PathBuf::from("/nonexistent/qemu"));
+        let vm = spec();
+        let dir = cfg.run_dir.join("vm").join(vm.id.to_string());
+        let _qemu = hold_pidfile(&dir).await;
+        let fake = fake_qmp(&dir, "io-error").await;
+        let hv = QemuHypervisor::new(cfg).await.unwrap();
+        let conts = || {
+            let commands = fake.commands.lock().unwrap();
+            commands.iter().filter(|c| *c == "cont").count()
+        };
+        let handle = hv.handle(vm.id).unwrap();
+        let halting = handle.halting.lock().await;
+        assert!(!hv.resume_nospace(vm.id).await.unwrap());
+        drop(halting);
+        hv.pausing.lock().unwrap().insert(vm.id);
+        assert!(!hv.resume_nospace(vm.id).await.unwrap());
+        hv.pausing.lock().unwrap().clear();
+        fake.statuses.lock().unwrap().push_back("running");
+        assert!(!hv.resume_nospace(vm.id).await.unwrap());
+        assert_eq!(conts(), 0);
+        assert!(hv.resume_nospace(vm.id).await.unwrap());
+        assert_eq!(conts(), 1);
     }
 
     /// 마이그레이션 능력 `dirty-bitmaps`는 이미지에 저장되지 않는 `opl-` 비트맵이 있을 때만 켠다. qcow2의
@@ -10805,8 +10898,10 @@ time.sleep(60)
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(hv.pausing.lock().unwrap().contains(&id));
+        assert!(hv.handle(id).unwrap().halting.try_lock().is_err());
         run.await.unwrap().unwrap();
         assert!(!hv.pausing.lock().unwrap().contains(&id));
+        assert!(hv.handle(id).unwrap().halting.try_lock().is_ok());
         assert!(fake.commands.lock().unwrap().iter().any(|c| c == "cont"));
     }
 
@@ -11291,6 +11386,54 @@ time.sleep(60)
         // 살아 있는 VM이므로 파일을 지우거나 종료로 알리면 안 된다. 이후 start()가 다시 붙는다.
         assert!(dir.join("qemu.pid").exists());
         assert!(rx.try_recv().is_err());
+    }
+
+    /// 계획 191: 자리가 없다는 오류와 그 뒤의 `STOP`에서 `NoSpace`를 알린다(에이전트 채널이 없어도). 다른 오류나 다른 까닭의
+    /// 정지는 알리지 않는다.
+    #[tokio::test]
+    async fn no_space_is_reported_with_the_error_and_the_stop() {
+        let tmp = short_tempdir();
+        let (qmp, rx) = broadcast::channel(16);
+        let (events, mut seen) = broadcast::channel(16);
+        let error = |nospace: bool, action: &str| {
+            let data = json!({ "device": "", "node-name": "disk0", "operation": "write",
+                "action": action, "nospace": nospace, "reason": "No space left on device" });
+            ("BLOCK_IO_ERROR", data)
+        };
+        for (event, data) in [
+            ("STOP", json!({})),
+            error(false, "report"),
+            error(true, "report"),
+            ("STOP", json!({})),
+            ("RESUME", json!({})),
+            error(true, "stop"),
+            ("STOP", json!({})),
+            ("RESUME", json!({})),
+            ("STOP", json!({})),
+        ] {
+            let event = event.to_string();
+            qmp.send(QmpEvent { event, data }).unwrap();
+        }
+        let id = Uuid::now_v7();
+        let monitor = tokio::spawn(monitor(
+            id,
+            rx,
+            false,
+            IoErrors::default(),
+            Arc::default(),
+            Weak::new(),
+            events,
+            RuntimePaths::new(tmp.path(), id).unwrap(),
+            None,
+        ));
+        for _ in 0..2 {
+            let ev = tokio::time::timeout(Duration::from_secs(10), seen.recv()).await;
+            let kind = EventKind::NoSpace;
+            assert_eq!(ev.unwrap().unwrap(), HypervisorEvent { id, kind });
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(seen.try_recv().is_err());
+        monitor.abort();
     }
 
     /// 부팅 직후 5분 동안은 에이전트 포트에 10초마다, 그 뒤에는 5분마다 다시 묻는다.

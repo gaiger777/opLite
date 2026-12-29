@@ -332,6 +332,13 @@ impl Hypervisor for SplitHypervisor {
         self.qemu.nospace_disks(id).await
     }
 
+    async fn resume_nospace(&self, id: Uuid) -> Result<bool, DriverError> {
+        if self.containers.has(id) {
+            return Ok(false);
+        }
+        self.qemu.resume_nospace(id).await
+    }
+
     async fn io_errors(&self, id: Uuid) -> Result<Vec<DiskIoError>, DriverError> {
         if self.containers.has(id) {
             return Ok(Vec::new());

@@ -10,8 +10,8 @@ use async_trait::async_trait;
 use common::{Env, vm};
 use orbivisor_cluster::watch::WatchEvent;
 use orbivisor_driver::{
-    Capacity, DriverError, Hypervisor, MigrateOptions, MigrateTarget, SourceFormat, StopMode,
-    Storage, VolumeInfo, VolumeSource,
+    Capacity, DriverError, EventKind, Hypervisor, MigrateOptions, MigrateTarget, Room,
+    SourceFormat, StopMode, Storage, VolumeInfo, VolumeSource,
 };
 use orbivisor_reconciler::ReconcilerConfig;
 use orbivisor_types::node::{Node, NodeSpec, PoolState};
@@ -1418,6 +1418,8 @@ struct Activations {
     /// 켜기 때마다 이 VM의 저장된 phase를 `phases`에 적는다.
     watch: std::sync::OnceLock<(Arc<orbivisor_cluster::Cluster>, Uuid)>,
     phases: Mutex<Vec<VmPhase>>,
+    /// `make_room`의 답(차례로). 없으면 풀이 가득 찼다.
+    rooms: Mutex<std::collections::VecDeque<Result<Room, DriverError>>>,
 }
 
 impl Activations {
@@ -1472,6 +1474,16 @@ impl Storage for Activations {
     ) -> Result<(), DriverError> {
         self.calls.lock().unwrap().push(("exclusive", id));
         Ok(())
+    }
+    async fn make_room(
+        &self,
+        _: &StoragePool,
+        id: Uuid,
+        _: ImageFormat,
+    ) -> Result<Room, DriverError> {
+        self.calls.lock().unwrap().push(("room", id));
+        let next = self.rooms.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(Room::PoolFull))
     }
     async fn create_volume(
         &self,
@@ -1649,6 +1661,168 @@ async fn disk_vm_with(
         boot_order: Some(1),
     });
     (env, root, vm)
+}
+
+async fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + common::WAIT;
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "{what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// 계획 191: 쓸 자리가 없어 멈춘 VM은 이벤트를 받자마자 볼륨을 늘려 이어서 실행한다. 늘리지 못하면 멈춘 채 까닭을 알리고 다시 해
+/// 본다.
+#[tokio::test]
+async fn a_vm_paused_without_space_goes_on_once_its_volume_has_grown() {
+    let storage = Arc::new(Activations::default());
+    let (env, root, mut vm) = disk_vm(storage.clone()).await;
+    let mut data: Volume = Resource::new("data", root.spec.clone());
+    data.id = Uuid::now_v7();
+    env.cluster.create(&data).await.unwrap();
+    let mut disk = vm.spec.disks[0].clone();
+    (disk.volume, disk.boot_order) = ("data".into(), None);
+    vm.spec.disks.push(disk);
+    env.create(&vm).await;
+    let pid = env.wait(vm.id, "running", running).await.status.pid;
+    let rooms = || {
+        let calls = storage.calls.lock().unwrap();
+        let ids = calls.iter().filter(|c| c.0 == "room").map(|c| c.1);
+        ids.collect::<Vec<_>>()
+    };
+    let pause = |disks| {
+        env.hv.set_nospace(vm.id, disks);
+        let stopped = orbivisor_driver::RuntimeStatus::Other("io-error".into());
+        env.hv.set_status(vm.id, Some(stopped));
+        env.hv.guest_event(vm.id, EventKind::NoSpace);
+    };
+    let resumes = || {
+        let all = env.hv.pause_calls(vm.id);
+        all.iter().filter(|c| **c == "resume").count()
+    };
+    let grown = Room::Grown { from: 1, to: 2 };
+    storage.rooms.lock().unwrap().push_back(Ok(grown));
+    pause(vec![0]);
+    // 다시 맞추는 주기(30초)를 기다리지 않는다.
+    wait_until("이어서 실행하지 않음", || resumes() == 1).await;
+    assert_eq!(rooms(), [root.id]);
+    let got = env.get(vm.id);
+    assert_eq!((got.status.last_error, got.status.pid), (None, pid));
+
+    // 하나라도 늘리지 못하면 알리고, 잠시 뒤 늘어나면 이어서 실행하고 글을 지운다. 이미 늘린 볼륨은 또 늘리지 않는다.
+    let held = DriverError::Timeout("another node to stop using the lv");
+    let answers = [Ok(grown), Err(held), Ok(grown)];
+    storage.rooms.lock().unwrap().extend(answers);
+    pause(vec![0, 1]);
+    let got = env
+        .wait(vm.id, "error", |v| v.status.last_error.is_some())
+        .await;
+    assert_eq!(
+        got.status.last_error.as_deref(),
+        Some(
+            "disk 1 (volume data) ran out of space in storage pool local and could not be given more: timed out \
+             waiting for another node to stop using the lv; the VM is paused; will retry"
+        )
+    );
+    wait_until("다시 하지 않음", || resumes() == 2).await;
+    env.wait(vm.id, "cleared", |v| v.status.last_error.is_none())
+        .await;
+
+    assert_eq!(rooms(), [root.id, root.id, data.id, data.id]);
+
+    // 멈춘 동안에는 다시 맞출 때마다 묻는다.
+    let limits = std::iter::repeat_with(|| Ok(Room::AtLimit)).take(50);
+    storage.rooms.lock().unwrap().extend(limits);
+    pause(vec![0]);
+    let got = env
+        .wait(vm.id, "error", |v| v.status.last_error.is_some())
+        .await;
+    assert_eq!(
+        got.status.last_error.as_deref(),
+        Some(
+            "disk 0 (volume root) ran out of space in storage pool local and may not grow any further; the VM is \
+             paused; stop it and move the disk to another storage pool"
+        )
+    );
+    assert_eq!((got.status.phase, got.status.pid), (VmPhase::Running, pid));
+    assert_eq!(resumes(), 2);
+}
+
+/// 계획 191: 두 노드가 함께 돌리는 VM과 라이브 복원 중인 VM은 자리를 늘리지도 이어서 실행하지도 않는다. 백업이 멈춰 둔 VM은 백업이
+/// 끝난 뒤 이어서 실행한다.
+#[tokio::test]
+async fn a_vm_paused_without_space_waits_for_whoever_holds_it() {
+    use orbivisor_types::backup_store::{LiveRestore, LiveRestorePhase};
+    use orbivisor_types::ft::{FtState, FtStatus};
+    let storage = Arc::new(Activations::default());
+    let (env, _root, vm) = disk_vm(storage.clone()).await;
+    env.create(&vm).await;
+    env.wait(vm.id, "running", running).await;
+    let grown = Room::Grown { from: 1, to: 2 };
+    storage.rooms.lock().unwrap().push_back(Ok(grown));
+    let rooms = || {
+        let calls = storage.calls.lock().unwrap();
+        calls.iter().filter(|c| c.0 == "room").count()
+    };
+    let resumes = || {
+        let all = env.hv.pause_calls(vm.id);
+        all.iter().filter(|c| **c == "resume").count()
+    };
+    let pause = || {
+        let stopped = orbivisor_driver::RuntimeStatus::Other("io-error".into());
+        env.hv.set_status(vm.id, Some(stopped));
+        env.hv.guest_event(vm.id, EventKind::NoSpace);
+    };
+    let hold = async |ft: Option<FtStatus>, lr: Option<LiveRestore>| {
+        loop {
+            let current = env.get(vm.id);
+            let mut status = current.status;
+            (status.ft, status.live_restore) = (ft.clone(), lr.clone());
+            let write =
+                env.cluster
+                    .update_status_checked::<VmSpec>(vm.id, current.revision, &status);
+            if write.await.is_ok() {
+                return;
+            }
+        }
+    };
+    let protected = FtStatus {
+        state: FtState::Protected,
+        secondary: Some(Uuid::now_v7()),
+        ..FtStatus::new(env.node)
+    };
+    hold(Some(protected), None).await;
+    env.hv.set_nospace(vm.id, vec![0]);
+    pause();
+    let full = "disk 0 (volume root) ran out of space in storage pool local; the VM is paused \
+                until the volume has room";
+    let told = |v: &orbivisor_types::vm::Vm| v.status.last_error.as_deref() == Some(full);
+    env.wait(vm.id, "protected", told).await;
+    let restoring = LiveRestore {
+        backup: Uuid::now_v7(),
+        task: Uuid::now_v7(),
+        phase: LiveRestorePhase::Copying,
+        done_bytes: 0,
+        total_bytes: 0,
+        started_at: 1,
+        error: None,
+        cancel: false,
+    };
+    hold(None, Some(restoring)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(told(&env.get(vm.id)));
+    assert_eq!((rooms(), resumes()), (0, 0));
+
+    // 백업이 멈춰 두었으면 늘리기만 한다.
+    env.hv.pause(vm.id).await.unwrap();
+    hold(None, None).await;
+    wait_until("늘리지 않음", || rooms() == 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(resumes(), 0);
+    env.hv.resume(vm.id).await.unwrap();
+    pause();
+    wait_until("이어서 실행하지 않음", || resumes() == 2).await;
+    assert_eq!(rooms(), 1);
 }
 
 /// 기다리는 동안 `storage`가 볼륨을 `want`대로 끄기를 기다린다.

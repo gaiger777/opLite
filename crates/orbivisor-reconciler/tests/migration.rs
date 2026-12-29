@@ -127,6 +127,16 @@ async fn migration_left_by_a_restart_is_rolled_back() {
 /// 새로 띄우지 않는다.
 #[tokio::test]
 async fn received_vm_is_continued_after_the_commit() {
+    received_vm_goes_on(RuntimeStatus::Paused).await;
+}
+
+/// 계획 191: 보내는 동안 쓸 자리가 없어 멈춘 VM은 `io-error`로 넘어온다. 그것도 이어서 실행한다.
+#[tokio::test]
+async fn a_vm_that_ran_out_of_space_while_moving_is_continued() {
+    received_vm_goes_on(RuntimeStatus::Other("io-error".into())).await;
+}
+
+async fn received_vm_goes_on(received: RuntimeStatus) {
     let env = Env::start().await;
     let source = Uuid::now_v7();
     let mut vm = vm("web", source);
@@ -182,9 +192,10 @@ async fn received_vm_is_continued_after_the_commit() {
         .await
         .unwrap();
     env.hv.incoming_wait(vm.id).await.unwrap();
+    env.hv.set_status(vm.id, Some(received.clone()));
     // 확정 전에는 원본 노드의 VM이므로 손대지 않는다.
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(status_of(&env, vm.id).await, Some(RuntimeStatus::Paused));
+    assert_eq!(status_of(&env, vm.id).await, Some(received));
     assert!(env.hv.is_incoming(vm.id));
 
     // 원본이 확정한다(spec.node만 먼저 바뀌고 status는 아직 원본의 것이다).

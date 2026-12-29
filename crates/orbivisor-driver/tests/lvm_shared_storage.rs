@@ -12,7 +12,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use orbivisor_driver::{
-    DirStorage, DiskLocation, DriverError, LvmSharedStorage, SourceFormat, Storage, Storages,
+    DirStorage, DiskLocation, DriverError, LvmSharedStorage, Room, SourceFormat, Storage, Storages,
     SystemLvm, Wipe,
 };
 use orbivisor_types::resource::Resource;
@@ -193,6 +193,25 @@ fn qemu_io(path: &Path, format: &str, cmd: &str) -> bool {
         .status()
         .expect("run qemu-io")
         .success()
+}
+
+/// `qemu-io` 하나에 명령 여럿. 성공한 쓰기의 수
+fn qemu_io_writes(path: &Path, cmds: &[String]) -> usize {
+    use std::io::Write;
+    let mut io = Command::new("qemu-io")
+        .args(["-f", "qcow2", "-d", "unmap"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = io.stdin.take().unwrap();
+    let text = cmds.join("\n") + "\nquit\n";
+    let feed = std::thread::spawn(move || stdin.write_all(text.as_bytes()));
+    let out = io.wait_with_output().unwrap();
+    feed.join().unwrap().unwrap();
+    let out = String::from_utf8_lossy(&out.stdout);
+    out.matches("wrote ").count()
 }
 
 #[tokio::test]
@@ -853,6 +872,52 @@ async fn reclaim_gives_back_the_share_of_deleted_snapshots() {
     }
 }
 
+/// 계획 191: 스냅샷 없이도, 번갈아 쓴 자료의 반을 지운 디스크에는 작은 빈틈만 흩어져 큰 쓰기가 LV 끝에서 자리를 찾지 못한다. LV를
+/// 늘리면 같은 쓰기가 끝까지 들어가고, 앞의 자료는 그대로다.
+#[tokio::test]
+async fn make_room_lets_a_fragmented_image_take_large_writes() {
+    let _serial = SERIAL.lock().await;
+    let pool = shared_pool();
+    let storage = storage();
+    let id = Uuid::now_v7();
+    let path = storage
+        .create_volume(&pool, id, 256 * MIB, QCOW2)
+        .await
+        .unwrap();
+    storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+    let cluster = |n: u64| format!("write -P 0x11 {}k 4k", n * 128);
+    let fill: Vec<String> = (0..1024)
+        .flat_map(|n| [cluster(n), cluster(1024 + n)])
+        .collect();
+    assert_eq!(qemu_io_writes(&path, &fill), fill.len());
+    assert_eq!(qemu_io_writes(&path, &["discard 128M 128M".into()]), 0);
+    let large: Vec<String> = (128..256)
+        .map(|n| format!("write -P 0x22 {n}M 1M"))
+        .collect();
+    let before = qemu_io_writes(&path, &large);
+    println!(
+        "PROBE make_room: {before} of {} writes fit before",
+        large.len()
+    );
+    assert!(before < large.len());
+
+    let size = storage.volume_info(&pool, id, QCOW2).await.unwrap();
+    let room = storage.make_room(&pool, id, QCOW2).await.unwrap();
+    println!("PROBE make_room: {room:?}");
+    let Room::Grown { from, to } = room else {
+        panic!("{room:?}{}", state());
+    };
+    assert_eq!(from, size.allocated_bytes);
+    let size = storage.volume_info(&pool, id, QCOW2).await.unwrap();
+    assert!(size.allocated_bytes >= to, "{size:?}");
+    assert_eq!(qemu_io_writes(&path, &large), large.len());
+    assert!(qemu_io(&path, "qcow2", "read -P 0x22 128M 128M"));
+    assert!(qemu_io(&path, "qcow2", "read -P 0x11 0 4k"));
+    assert!(image_end(&path) > from);
+    storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+    storage.delete_volume(&pool, id, QCOW2).await.unwrap();
+}
+
 /// 계획 190 §2: 스냅샷을 지운 자리에 작은 빈틈이 흩어져 있어도, 회수한 LV에 게스트가 디스크의 남은 곳을 큰 블록으로 끝까지 쓸 수 있다.
 /// 크기를 늘리기 전으로 되돌린 볼륨은 늘린 뒤의 스냅샷이 남아 있는 동안 그 몫을 돌려주지 않는다.
 #[tokio::test]
@@ -867,23 +932,8 @@ async fn reclaim_leaves_room_for_the_rest_of_the_disk_and_larger_snapshots() {
             vmstate_bytes: 0,
         })
     };
-    // `qemu-io` 하나에 명령 여럿. 쓰기마다 "wrote"를 알린다.
     let write_all = |path: &Path, cmds: Vec<String>| {
-        use std::io::Write;
-        let mut io = Command::new("qemu-io")
-            .args(["-f", "qcow2"])
-            .arg(path)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = io.stdin.take().unwrap();
-        let text = cmds.join("\n") + "\nquit\n";
-        let feed = std::thread::spawn(move || stdin.write_all(text.as_bytes()));
-        let out = io.wait_with_output().unwrap();
-        feed.join().unwrap().unwrap();
-        let out = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(out.matches("wrote ").count(), cmds.len(), "{out}");
+        assert_eq!(qemu_io_writes(path, &cmds), cmds.len());
     };
     let none = Wipe {
         mode: WipeMode::None,

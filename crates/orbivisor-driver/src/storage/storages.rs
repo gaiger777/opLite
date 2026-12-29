@@ -9,8 +9,9 @@ use orbivisor_types::storage::{PoolBackend, SourceFormat, StoragePool, is_shared
 use uuid::Uuid;
 
 use super::{
-    Capacity, Reclaimed, Storage, VolumeInfo, VolumeSource, Wipe, convert_from, create_target,
-    export_to, export_vmdk_to, fmt_name, path_str, rbd, require_absolute, run_qemu_img,
+    Capacity, Reclaimed, Room, Storage, VolumeInfo, VolumeSource, Wipe, convert_from,
+    create_target, export_to, export_vmdk_to, fmt_name, path_str, rbd, require_absolute,
+    run_qemu_img,
 };
 use crate::error::DriverError;
 
@@ -464,6 +465,15 @@ impl Storage for Storages {
         self.backend(pool)?
             .reserve_snapshot(pool, id, format, bytes)
             .await
+    }
+
+    async fn make_room(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+    ) -> Result<Room, DriverError> {
+        self.backend(pool)?.make_room(pool, id, format).await
     }
 
     async fn reclaim_snapshot(

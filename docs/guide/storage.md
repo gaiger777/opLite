@@ -942,8 +942,17 @@ orbivisorctl pool set san --no-chap                  # CHAP 끄기(세션은 끊
   200 `{memory, reserve_bytes, disks[]}`로 더 잡을 몫을 알리고, 웹 스냅샷 카드("스냅샷 찍기" 단추)가 "이 스냅샷은 볼륨 그룹에서 N GiB를 더
   잡습니다"(모자라면 507 글)를 보인다. **raw 디스크**는 지금처럼 스냅샷이 없어 **409** `snapshot_unsupported`("raw disks in
   storage pool … have no snapshots; copy the volume to a qcow2 …")이고 예약 스냅샷도 실패한다(웹은 스냅샷 버튼 대신 "qcow2로
-  복사해 사본을 붙이세요"를 보이고 예약을 켜면 알린다). VM이 쓰는 중 VG가 차서 쓰기가 멈추면(`io-status: nospace`) VM 상태 글이
-  "disk N (volume V) ran out of space in volume group G"다.
+  복사해 사본을 붙이세요"를 보이고 예약을 켜면 알린다).
+- **쓸 자리가 모자랄 때(계획 191).** 거의 찬 qcow2 디스크에서 지운 자리가 작게 흩어져 있으면, 게스트에는 빈 곳이 있어도 큰 쓰기 하나가 LV
+  안에서 이어진 자리를 찾지 못한다. 그러면 QEMU가 VM을 멈추고, 그 노드가 곧바로 LV를 늘려 VM을 이어서 실행한다. 게스트는 오류를 보지
+  않고 잠깐 멈췄다 이어진다. 한 번에 필요한 크기의 1/8(적어도 256 MiB)씩, 필요한 크기의 두 배까지 늘린다. "필요한 크기"는 디스크와 남은
+  스냅샷을 끝까지 쓸 때의 LV 크기다. 늘린 몫에는 곧 자료가 들어가므로 스냅샷 공간 회수로는 거의 돌려받지 못한다. VM을 끄고 디스크를 다른
+  풀로 옮기면(`volume move`) 빈 곳 없이 다시 써서 돌아온다.
+  - 볼륨 그룹이 가득 찼으면 VM은 멈춘 채 상태 글이 "disk N (volume V) ran out of space in volume group G"다. 자리가 생기면 30초 안에
+    저절로 이어진다.
+  - 두 배까지 늘렸는데도 모자라면 "… may not grow any further"다. 이때도 디스크를 다른 풀로 옮긴다.
+  - 무중단 이중화로 보호 중인 VM과 라이브 복원 중인 VM은 저절로 늘리지 않고 상태 글만 남긴다. 마이그레이션 중이면 끝난 뒤 VM이 있는 노드가
+    늘리고, 백업이 디스크의 시점을 잡는 중이면 잠깐 기다렸다 이어서 실행한다.
 - **raw → qcow2.** 자리에서 바꾸지 않고 복사한다: VM을 끄고 `orbivisorctl volume create db-q --from-volume db --format qcow2`
   (같은 풀 전체 복사 — 웹은 볼륨 ⋯ 메뉴의 "qcow2로 복사"가 같은 요청을 보낸다, 켜진 VM의 디스크면 까닭과 함께 막힘) → VM
   디스크 바꿔 끼우기(`vm disk detach|attach`) → 옛 볼륨 지우기.

@@ -22,7 +22,7 @@ use super::blockcmd::BlockTool;
 use super::luks;
 use super::wipe::{self, Wipe};
 use super::{
-    Capacity, Image, ImageCheck, ImportSource, Reclaimed, Storage, VolumeInfo, VolumeSource,
+    Capacity, Image, ImageCheck, ImportSource, Reclaimed, Room, Storage, VolumeInfo, VolumeSource,
     check_image, convert_from, fmt_name, path_str, run_qemu_img, source_virtual_size,
 };
 use crate::error::DriverError;
@@ -1263,6 +1263,9 @@ impl Storage for LvmThinStorage {
     }
 }
 
+/// 쓸 자리가 모자란 LV를 한 번에 늘리는 가장 작은 몫([`room`])
+const ROOM_STEP_MIN: u64 = 256 << 20;
+
 /// 공유 LVM 볼륨의 크기 단위(1 MiB)
 const SHARED_SIZE_UNIT: u64 = 1 << 20;
 
@@ -1364,6 +1367,25 @@ fn reclaim_target(reserve: u64, end: u64, allocated: u64) -> u64 {
         .max(reserve)
         .div_ceil(SHARED_LV_UNIT)
         * SHARED_LV_UNIT
+}
+
+/// 쓸 자리가 모자란 LV(`size`)의 새 크기(순수, 계획 191 §2): 한 번에 예약(`reserve`)의 1/8(적어도 [`ROOM_STEP_MIN`])씩, 예약의 두
+/// 배까지, VG에 남은 `free`까지. 게스트가 일부러 빈틈을 흩어도 볼륨 하나가 VG를 다 가져가지 못한다.
+fn room(reserve: u64, size: u64, free: u64) -> Room {
+    let limit = reserve * 2;
+    if size >= limit {
+        return Room::AtLimit;
+    }
+    // `lvextend`는 섹터(512바이트)의 배수만 받는다.
+    let step = (reserve / 8)
+        .max(ROOM_STEP_MIN)
+        .next_multiple_of(SHARED_LV_UNIT);
+    // LV와 빈 공간은 익스텐트의 배수라, 빈 공간을 다 쓰는 크기도 그대로 늘릴 수 있다.
+    let to = (size + step).max(reserve).min(limit).min(size + free);
+    match to > size {
+        true => Room::Grown { from: size, to },
+        false => Room::PoolFull,
+    }
 }
 
 /// qcow2 이미지의 내부 스냅샷이 담은 가장 큰 디스크 크기(없으면 0). `qemu-img`는 스냅샷마다의 크기를 알리지 않으므로 머리의 스냅샷
@@ -2291,6 +2313,29 @@ impl Storage for LvmSharedStorage {
             .await
             .map_err(held_elsewhere)?;
         Ok(true)
+    }
+
+    /// 켜진 VM의 qcow2 볼륨 LV를 [`room`]만큼 늘린다. LV를 켜 둔 이 노드에서만 되고, 마이그레이션 중이라 다른 노드도 켜 두었으면 일시
+    /// 오류다. raw 볼륨은 만들 때 자리를 다 가지므로 늘릴 것이 없다.
+    async fn make_room(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+    ) -> Result<Room, DriverError> {
+        let vg = Self::target(pool, format)?;
+        if format != ImageFormat::Qcow2 {
+            return Ok(Room::AtLimit);
+        }
+        let path = device_node(&self.dev, vg, &volume_lv(id))?;
+        let info = self.image(&path).info().await?;
+        let reserve = self.image_reserve(&path, &info, 0).await?;
+        let size = self.existing(vg, id).await?.size_bytes;
+        let room = room(reserve, size, self.ops.vg_info(vg).await?.free_bytes);
+        if let Room::Grown { to, .. } = room {
+            self.reserve_snapshot(pool, id, format, to).await?;
+        }
+        Ok(room)
     }
 
     /// 꺼진 qcow2 볼륨의 LV를 줄인다(계획 190 §3). 돌려줄 것이 [`RECLAIM_MIN_BYTES`]보다 적으면 켜지도 않는다. 끝날 때까지
@@ -5188,6 +5233,66 @@ mod tests {
                 .unwrap_err(),
             DriverError::VolumeNotFound(_)
         ));
+    }
+
+    /// 계획 191: 한 번에 예약의 1/8(적어도 256 MiB), 예약의 두 배까지, VG에 남은 만큼만
+    #[test]
+    fn room_grows_in_steps_up_to_twice_the_reserve() {
+        const MIB: u64 = 1 << 20;
+        let grown = |from, to| Room::Grown {
+            from: from * MIB,
+            to: to * MIB,
+        };
+        let room = |reserve, size, free| room(reserve * MIB, size * MIB, free * MIB);
+        assert_eq!(room(1100, 1100, 9999), grown(1100, 1356));
+        assert_eq!(room(8000, 8000, 9999), grown(8000, 9000));
+        // 1/8이 1 MiB의 배수가 아니면 올린다.
+        assert_eq!(room(8001, 8004, 9999), grown(8004, 9005));
+        assert_eq!(room(8000, 15_500, 9999), grown(15_500, 16_000));
+        assert_eq!(room(8000, 16_000, 9999), Room::AtLimit);
+        assert_eq!(room(8000, 8000, 40), grown(8000, 8040));
+        assert_eq!(room(8000, 8000, 0), Room::PoolFull);
+        // 예약보다 작은 LV는 적어도 예약까지
+        assert_eq!(room(8000, 4000, 9999), grown(4000, 8000));
+    }
+
+    /// 계획 191: 켜진 VM의 qcow2 LV만 늘린다.
+    #[tokio::test]
+    async fn shared_make_room_extends_the_active_lv() {
+        const MIB: u64 = 1 << 20;
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, MIB, QCOW2).await.unwrap();
+        let err = storage.make_room(&p, id, QCOW2).await.unwrap_err();
+        assert!(matches!(err, DriverError::VolumeNotActive(_)), "{err:?}");
+        storage.activate_volume(&p, id, QCOW2).await.unwrap();
+        let from = lvm.lv(&lv).unwrap().size;
+        let reserve = |n| {
+            snapshot_reserve(SnapshotReserve {
+                fully_allocated: qcow2_fully_allocated(1000),
+                snapshots_after: n,
+                vmstate_bytes: 0,
+            })
+        };
+        lvm.taken();
+        let to = 2 * reserve(0);
+        assert!(from < to && to < from + 256 * MIB);
+        let room = storage.make_room(&p, id, QCOW2).await.unwrap();
+        assert_eq!(room, Room::Grown { from, to });
+        assert_eq!(lvm.taken(), [format!("extend vg0/{lv} {to}")]);
+        let room = storage.make_room(&p, id, QCOW2).await.unwrap();
+        assert_eq!(room, Room::AtLimit);
+        assert!(lvm.taken().is_empty());
+
+        // 마이그레이션 중이라 다른 노드도 켜 두었으면 일시 오류다.
+        lvm.lvs.lock().unwrap().get_mut(&lv).unwrap().size = from;
+        lvm.held.lock().unwrap().push(lv.clone());
+        let err = storage.make_room(&p, id, QCOW2).await.unwrap_err();
+        assert!(err.is_transient(), "{err:?}");
+        let raw = storage.make_room(&p, id, ImageFormat::Raw).await.unwrap();
+        assert_eq!(raw, Room::AtLimit);
     }
 
     /// 계획 190: 스냅샷을 지운 뒤의 공간 회수. LV를 배타로 켠 채 검사하고 남은 예약까지 줄인 뒤 다시 검사하고 끈다. 돌려줄

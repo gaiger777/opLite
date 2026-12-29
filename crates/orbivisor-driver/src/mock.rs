@@ -2745,6 +2745,13 @@ impl Hypervisor for MockHypervisor {
         Ok(st.nospace.get(&id).cloned().unwrap_or_default())
     }
 
+    async fn resume_nospace(&self, id: Uuid) -> Result<bool, DriverError> {
+        if self.state.lock().unwrap().paused.contains(&id) {
+            return Ok(false);
+        }
+        self.resume(id).await.map(|()| true)
+    }
+
     async fn io_errors(&self, id: Uuid) -> Result<Vec<DiskIoError>, DriverError> {
         let st = self.state.lock().unwrap();
         Self::controllable(&st, id)?;
@@ -3080,6 +3087,7 @@ impl Hypervisor for MockHypervisor {
         }
         st.incoming.remove(&id);
         st.migration_status.remove(&id);
+        st.statuses.remove(&id);
         st.exports.remove(&id);
         Ok(())
     }

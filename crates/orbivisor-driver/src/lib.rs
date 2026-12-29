@@ -101,9 +101,9 @@ pub use replication::{REPLICA_TLS_ID, ReceiverExport, ReplicaDiskTarget, Replica
 pub use storage::{
     Capacity, ConvertProgress, DirStorage, DiskLocation, ISO_HEADER_LEN, LvInfo, LvmOps,
     LvmSharedStorage, LvmThinStorage, NbdSource, NbdTarget, RBD_DEFAULT_USER, RbdOps, RbdSnapshot,
-    RbdSpace, RbdStorage, Reclaimed, Storage, Storages, SystemLvm, SystemRbd, SystemZfs, VgInfo,
-    VolumeInfo, VolumeKeys, VolumeSource, Wipe, WipeProgress, ZfsDataset, ZfsOps, ZfsSnapshot,
-    ZfsSpace, ZfsStorage, ZvolInfo, add_volume_keys, check_pool_root, create_overlay,
+    RbdSpace, RbdStorage, Reclaimed, Room, Storage, Storages, SystemLvm, SystemRbd, SystemZfs,
+    VgInfo, VolumeInfo, VolumeKeys, VolumeSource, Wipe, WipeProgress, ZfsDataset, ZfsOps,
+    ZfsSnapshot, ZfsSpace, ZfsStorage, ZvolInfo, add_volume_keys, check_pool_root, create_overlay,
     disk_location, is_iso_image, nbd_chain_source, nbd_source, nbd_target, parse_ceph_df,
     parse_ceph_fsid, parse_lvs, parse_vgs, parse_zfs_dataset, pool_root, set_secret_dir,
     vg_has_old_size, with_convert_progress, with_source_key, with_volume_keys,
