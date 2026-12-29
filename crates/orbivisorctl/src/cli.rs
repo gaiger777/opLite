@@ -752,6 +752,10 @@ enum NodeCmd {
         #[command(subcommand)]
         cmd: crate::gpu::NodeGpuCmd,
     },
+    /// 노드에 연결된 USB 장치(계획 187): 포트·번호·이름·일련번호·속도, 사용 중인 VM, VM에 추가할 수 없는 사유
+    Usb {
+        node: String,
+    },
     /// 호스트 신뢰(계획 105): 판정·사유·PCR 비교 표. `approve <node>`(admin — 이름 확인)는 현재 TPM 상태를 승인하고
     /// `revoke <node>`는 승인을 철회한다.
     Trust(crate::host_trust::NodeTrustArgs),
@@ -2873,6 +2877,11 @@ enum VmCmd {
         /// Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
+    },
+    /// VM의 USB 장치(계획 187): 목록과 연결 상태, 추가, 삭제. 장치는 다른 노드에 있어도 된다.
+    Usb {
+        #[command(subcommand)]
+        cmd: crate::usb::VmUsbCmd,
     },
     /// VM의 GPU: 요청, 시작한 노드가 할당한 장치(풀·프로필·노드·주소·vGPU/MIG 인스턴스), GPU 지표 기록 요약(기본 지난 1시간)
     Gpu {
@@ -8977,6 +8986,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             NodeCmd::Cpu { node, refresh } => {
                 node_cpu(&client, &node, refresh, json_out, out).await?
             }
+            NodeCmd::Usb { node } => crate::usb::node_usb(&client, &node, json_out, out).await?,
             NodeCmd::Gpu { cmd } => {
                 Box::pin(crate::gpu::node_gpu(&client, cmd, json_out, out)).await?
             }
@@ -12569,6 +12579,7 @@ async fn vm(
             .await?
         }
         VmCmd::Move { vm, node, cold: _ } => crate::gpu::vm_move(client, &vm, &node, out).await?,
+        VmCmd::Usb { cmd } => Box::pin(crate::usb::vm_usb(client, cmd, json_out, out)).await?,
         VmCmd::Gpu { vm, range } => {
             Box::pin(crate::gpu::vm_gpu(
                 client,

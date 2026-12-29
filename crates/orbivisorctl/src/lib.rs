@@ -58,6 +58,7 @@ mod template;
 mod two_factor;
 mod upgrade;
 mod usage;
+mod usb;
 mod vm_export;
 mod vmware;
 mod volume;
