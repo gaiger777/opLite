@@ -1,6 +1,6 @@
 # manifest-export
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 automation · 계보 계획 73, 77, 88, 91, 102, 181 · 안내서 `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 automation · 계보 계획 73, 77, 88, 91, 102, 181, 178, 184, 185 · 안내서 `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -121,6 +121,7 @@ API는 종류마다 정한 비밀 칸에 값이 있으면 그 값 대신 `{"secr
   `backend.bind_password`·`backend.client_secret`이다
 - **AND** `NotificationTarget`의 `target.password`·`target.token`, `NodeHardware`의 `bmc.password`, `AcmeAccount`의 `eab.hmac_key`, `AcmeDns`의
   `provider.api_token`·`provider.secret_access_key`·`provider.secret`·`provider.api_key`도 그렇다
+- **AND** `TlsCertificate.key_pem`과 `Router`의 `bgp.neighbors`, `NetworkZone`의 `evpn.neighbors`에서 인덱스 0~3 항목의 `password`도 참조로 바꾼다
 
 #### Scenario: 관리자도 값을 받지 못한다
 
@@ -412,6 +413,16 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 - **WHEN** 웹이 YAML로 바꾼 글을 `orbivisorctl apply -f`가 읽는다
 - **THEN** 웹이 그런 글을 큰따옴표로 써서 원래 문서와 같은 값이 된다
 
+### Requirement: 부하 분산기와 인증서를 내보낼 때 공개 범위를 지킨다
+
+내보내기는 올린 인증서의 개인 키를 숨기고 부하 분산기의 참조를 호출자가 읽을 수 있는 인증서에 한해 이름으로 적어야 한다(SHALL).
+
+#### Scenario: 저장한 구성을 다시 내보낸다
+
+- **WHEN** 적용한 부하 분산기와 올린 인증서를 함께 내보낸다
+- **THEN** 개인 키 원문 없이 `uploaded` 이름이 나온다. 읽을 수 없는 인증서라면 ID로 되돌린다
+- **AND** VM을 내보낼 때 `appliance`가 있는 관리 VM은 결과에서 제외한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -433,6 +444,7 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 | 설정은 지울 수 없다 | `crates/orbivisor-api/src/declarative/mod.rs::delete_manifest` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` | 시험 |
 | CLI는 YAML로 쓰거나 종류마다 파일로 나눈다 | `crates/orbivisorctl/src/declarative.rs::export` `crates/orbivisorctl/src/declarative.rs::export_file` `crates/orbivisorctl/src/declarative.rs::to_yaml` | `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` `crates/orbivisorctl/src/declarative.rs::yaml_written_for_export_reads_back_the_same` `crates/orbivisorctl/src/cli.rs::parses_vm_export_and_export_commands` | 시험 |
 | 웹은 서버의 매니페스트를 YAML로 보이고 내려받게 한다 | `web/src/declarative/ExportYamlDialog.tsx::ExportYamlDialog` `web/src/declarative/toYaml.ts::toYaml` `web/src/declarative/ConfigMenu.tsx::useConfigMenu` `web/src/declarative/configPanel.tsx::ConfigPanel` | `web/src/declarative/ConfigMenu.test.tsx` `web/src/declarative/ApplySetPage.test.tsx` `web/src/declarative/toYaml.test.ts` `crates/orbivisorctl/src/web_cross.rs::web_yaml_export_reads_back_as_the_same_documents` | 시험 |
+| 부하 분산기와 인증서를 내보낼 때 공개 범위를 지킨다 | `crates/orbivisor-api/src/declarative/export.rs::document` `crates/orbivisor-api/src/declarative/kinds/vm.rs::lives` `crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs::secret_paths` | `crates/orbivisor-api/tests/lb_tls.rs::manifests_name_the_certificates_and_keep_the_key` `crates/orbivisor-api/tests/lb_tls.rs::attaching_needs_the_right_on_each_new_certificate` `crates/orbivisor-api/tests/lb_proxy.rs::users_cannot_touch_the_proxies` | 시험 |
 
 ## 확인 메모
 
@@ -451,8 +463,8 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
     `NodeHardware` 줄에만 있다).
   - 같은 절 종류 표의 `Settings` 줄 — 매니페스트 밖은 구독 키와 이미지 카탈로그다 — 라이선스 키 목록(`licenses`)도 뺀다.
   - `docs/guide/web-ui.md` "⋯ 메뉴 두 줄" — 폴더 상세에 "YAML로 내보내기"가 있다 — 폴더 화면에는 이 메뉴가 없다. 거꾸로 유동 IP와 보안 그룹 목록의 줄에는 있는데 적혀 있지 않다.
-  - `docs/guide/declarative.md`의 `export --dir` 줄과 CLI `--dir`의 도움말 — 파일 번호는 적용 차례다 — `280-node-groups.yaml`·`290-gpu-pools.yaml`·`300-network-zones.yaml`은 뒤 번호지만
-    네트워크 영역은 네트워크보다, 노드 그룹과 GPU 풀은 볼륨보다 먼저 적용한다. 차례는 서버가 다시 정하므로 적용에는 영향이 없다.
+  - `docs/guide/declarative.md`의 `export --dir` 줄과 CLI `--dir`의 도움말 — 파일 번호는 적용 차례다 — `280-node-groups.yaml`·`290-gpu-pools.yaml`·`300-network-zones.yaml`·`310-tls-certificates.yaml`은 뒤 번호지만
+    올린 TLS 인증서는 부하 분산기보다, 네트워크 영역은 네트워크보다, 노드 그룹과 GPU 풀은 볼륨보다 먼저 적용한다. 차례는 서버가 다시 정하므로 적용에는 영향이 없다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 모든 노드가 기능을 알릴 때만 매니페스트를 읽고 지운다: "하나 읽기와 하나 지우기".
   - 내보내기는 볼 수 있는 리소스만 적용 차례로 준다: "폴더를 따르지 않는 종류", 내보낸 `documents`의 차례(시험은 계획의 차례만 단언한다).
@@ -523,3 +535,4 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
     시작한다는 글은 `D-324`이고, 안내서 종류 표의 `HaCheck` 줄과 설계 §18도 같은 말을 한다.
   - 왕복이 깨지는 경우: 위의 폴더에 든 노드 그룹(`Q-1660`)과, 이름에 대문자·한글·공백이 있는 폴더와 그 안의 리소스(`declarative-apply`의 `Q-1667`), 노드·노드 그룹·보안 그룹의 grant(`Q-756`), 지운
     사용자가 남은 그룹(`Q-725`)이다. 앞의 둘은 그 문서가 하나라도 섞이면 요청 전체가 400 `manifest_invalid`다.
+- **증분 근거** — 인증서를 읽을 수 없는 경우는 ID, 볼 수 있으면 이름으로 내보내는 것을 시험했다. CLI는 `crates/orbivisorctl/src/declarative.rs::export_file`에서 TLS를 310번 파일로 쓴다.

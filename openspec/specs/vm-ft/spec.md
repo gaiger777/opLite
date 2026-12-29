@@ -1,6 +1,6 @@
 # vm-ft
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 compute · 계보 계획 177, 181 · 안내서 `docs/guide/ft.md#무중단-이중화ft`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 compute · 계보 계획 177, 181 · 안내서 `docs/guide/ft.md#무중단-이중화ft`
 
 ## Purpose
 
@@ -533,22 +533,21 @@ CLI는 `vm ft`에서 선택한 보조 위치를 id로 보내고, Task를 받은 
 
 ### Requirement: 목록에서는 VM 하나에 이중화 상태를 함께 보인다
 
-웹의 VM 목록은 이중화 설정이나 보조 노드·사본·합칠 덧씌움이 남아 있는 VM을 한 건으로 표시하고 표와 카드의 노드 이름 옆에 보호 중인 보조 노드 또는 이중화 상태를 보여야 한다(SHALL).
+VM 목록은 이중화 설정·보조 노드·사본·합칠 덧씌움 중 하나라도 남은 VM이 원본 목록에 있으면 역할과 상태 열을 추가하고, 동기화 중이거나 보호 중인 보조 사본은 같은 VM에 딸린 별도 행으로 표시해야 한다(SHALL).
 
 #### Scenario: 보호 중인 VM의 보조 노드를 안다
 
-- **GIVEN** VM `pair`의 실행 노드는 `node-a`이고 `status.ft.state.kind=protected`이며 `secondary`가 `node-b`를 가리킨다
-- **WHEN** 이중화 문구를 불러온 뒤 VM 목록을 연다
-- **THEN** 표에는 `pair`가 한 줄이고 노드 칸에는 `node-a`와 "보조 node-b"가 보인다
-- **AND** 주 노드는 `spec.node`를 먼저 쓰고 없으면 `status.node`를 쓰며 노드 열의 정렬 값에는 보조 표시를 넣지 않는다
-- **AND** 보조의 이름을 모르면 ID의 끝 8글자를 쓰며 `protected`여도 보조 ID가 없으면 "보호됨"만 덧붙인다
+- **GIVEN** `pair`의 주 노드는 `node-a`이고 `status.ft.state.kind=protected`이며 `secondary`는 `node-b`다
+- **WHEN** 표에서 `node-b`로 걸러 본다
+- **THEN** `pair`의 주 행에는 `node-a`·Primary·보호됨, 바로 아래 보조 행에는 `node-b`·Secondary·동기화됨이 보인다
+- **AND** `seeding`도 보조 ID가 있으면 동기화 중으로 보인다. 보조 행에는 선택 상자나 별도 조작 메뉴가 없고 VM 수와 일괄 작업 대상은 하나다
+- **AND** 카드에서는 역할·상태와 보조 노드를 한 카드 안에 표시한다. 주 노드 판별은 `spec.node`를 우선하고 없으면 `status.node`를 쓴다
 
-#### Scenario: 잠시 풀었거나 아직 시작하지 않았다
+#### Scenario: 목록에 바로 들어가거나 보호가 멈췄다
 
-- **GIVEN** 이중화 문구를 이미 불러왔다
 - **WHEN** `spec.ft`가 있는 두 VM 중 하나는 `paused`이고 다른 하나는 아직 `status.ft`가 없다
-- **THEN** 노드 옆에 각각 "잠시 풀림", "시작 전"을 경고색으로 보인다
-- **AND** 이중화 설정도 없고 `status.ft`에 `secondary`·`overlay`·`replicas` 항목도 남지 않은 VM에는 표시를 붙이지 않는다
+- **THEN** 기본 번역의 `vms.ftList`에서 각각 Primary와 일시 중지됨 또는 시작 전을 읽고 보조 행은 만들지 않는다
+- **AND** 이중화가 없는 VM의 역할 칸에는 `—`를 표시한다. 보호 중이어도 보조 ID가 없으면 주 행만 표시한다
 
 ## 구현 근거 (코드 앵커)
 
@@ -581,7 +580,7 @@ CLI는 `vm ft`에서 선택한 보조 위치를 id로 보내고, Task를 받은 
 | 보호 상실과 실패 횟수와 전환 시각으로 경보를 판단한다 | `crates/orbivisor-api/src/alerts/engine.rs::ft_findings` `crates/orbivisor-types/src/alert.rs::default_safety_rules` `crates/orbivisor-api/src/ft/keep.rs::failed_starts` `crates/orbivisorctl/src/alerts.rs::parse_sdn_condition` | `crates/orbivisor-api/tests/alerts.rs::fault_tolerance_alerts` `crates/orbivisor-types/src/alert.rs::ft_conditions` `crates/orbivisorctl/src/alerts.rs::rule_arguments_become_the_spec` | 시험 |
 | CLI는 응답 종류에 맞춰 결과와 상태를 보인다 | `crates/orbivisorctl/src/ft.rs::run` `crates/orbivisorctl/src/ft.rs::id_of` `crates/orbivisorctl/src/ft.rs::finish` `crates/orbivisorctl/src/ft.rs::print_status` | `crates/orbivisorctl/src/ft.rs::turns_it_on_and_off` `crates/orbivisorctl/src/ft.rs::pauses_resumes_and_hands_over` `crates/orbivisorctl/src/ft.rs::goes_on_with_the_second_copy` `crates/orbivisorctl/src/ft.rs::status_says_why_and_where` | 시험 |
 | 웹은 준비 상태와 권한에 따라 조작을 제한한다 | `web/src/vms/ft/model.ts::ftBlock` `web/src/vms/ft/model.ts::ftItem` `web/src/vms/ft/FtDialog.tsx::FtDialog` `web/src/vms/detail/FtCard.tsx::On` `web/src/vms/ft/FtDialog.tsx` `web/src/vms/VmMenu.tsx` | `web/src/vms/detail/FtCard.test.tsx` | 시험 |
-| 목록에서는 VM 하나에 이중화 상태를 함께 보인다 | `web/src/vms/VmListPage.tsx::VmListPage` `web/src/vms/VmListPage.tsx::VmCard` `web/src/vms/ft/FtNode.tsx::FtNode` `web/src/vms/ft/model.ts::holdsFt` `web/src/vms/ft/i18n/ko.json` | `web/src/vms/VmListPage.test.tsx` | 시험 |
+| 목록에서는 VM 하나에 이중화 상태를 함께 보인다 | `web/src/vms/VmListPage.tsx::VmListPage` `web/src/vms/VmListPage.tsx::VmCard` `web/src/vms/ft/FtRole.tsx::FtRole` `web/src/vms/ft/model.ts::ftCopyNode` `web/src/vms/ft/copyRow.tsx::ftCopyCells` `web/src/i18n/ko.json` `web/src/vms/ft/model.ts::holdsFt` `web/src/vms/ft/i18n/ko.json` | `web/src/vms/VmListPage.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -599,5 +598,5 @@ CLI는 `vm ft`에서 선택한 보조 위치를 id로 보내고, Task를 받은 
 - **시험이 없는 시나리오** — SAN 작업 두 종류의 이중화 판정, 데몬을 한쪽만 다시 시작했을 때의 공지 차이, 섞인 판의 기존 VM·경보 요청, 켜기 중 `vm_busy`, 폴더 변경, 후보가 모두 동률일 때의 이름순, 노드별 로그, 복사 진행률과 대역폭 나눗셈, 덧씌움 공간 산식, 미러 전환과 진행 확인의 정확한 시간, ARP 17초와 합치기 1,800초, 넘겨 보기 10초 만료와 비우기 대상 검사 코드, 수동 인계의 `took_ms=0`, 백업 중 미보호 경보, CLI의 재시작 경고와 웹의 노드 선택 권한은 코드로 확인했다. 저장소 목록 시험은 `web/src/test/setup.ts`에서 두 언어의 이중화 문구를 미리 넣고 영어 표의 한 줄·보조 이름·일시 해제·일반 VM을 확인한다. 카드, 주 노드 선택 순서, 보조 ID 표시와 누락, 정렬 값, 경고색, 사본만 남은 경우와 시작 전 표시는 회귀 시험에 없다.
 - **다루지 않는 것** — Linux 브리지에 붙는 tap·veth의 노드 쪽 MAC은 `networks`, 일반 VM 편집과 전원은 `vm-config`·`vm-power`, 필수 배치 규칙과 공간 한도 집행은 `placement-rules`·`folder-quotas`, 노드 비우기와 HA 복구·장애 노드 강제 차단은 `node-maintenance`·`ha-recovery`·`node-fencing`, 전환 뒤 증분 백업 기준은 `incremental-backups`, Task의 공통 대기·정리는 `tasks`, 기본 경보 설치와 일반 평가 주기는 `alert-defaults`·`alerts`에서 다룬다. 로컬 디스크 경고의 웹·CLI 차이는 `local-replication`의 `Q-1972`에 적었다.
 - **남은 의문** — 결함 의심(대장 `Q-1956`, 수동 인계 상태와 경보 문구를 별도의 모의 시험으로 확인, 실기 미확인). 두 쪽이 다 꺼져 관리자가 보조 디스크로 다시 켜는 경우에도 `take_over_ft`가 `last_failover`를 기록한다. `ft_findings`는 이 시각만 보고 1시간 동안 `ft_failover`의 설명에 `without a restart`를 넣는다. 실제로 새로 부팅한 경우를 무중단 전환으로 오인할 수 있다. 근거는 `crates/orbivisor-api/src/ft_api.rs::take_over_ft`, `crates/orbivisor-api/src/ft.rs::before_start`, `crates/orbivisor-api/src/alerts/engine.rs::ft_findings`다.
-  - `Q-1971` 결함 의심 — 이중화 설정만 저장한 VM도 목록의 도움말에 보조 사본이 있다고 나온다. 이중화 문구를 불러온 별도 모의 화면에서 `spec.ft={}`이고 `status.ft`가 없는 VM에 "Not started"와 "with a copy on a second node"가 동시에 보였다. 실제 사본은 보호 시작 작업에서 준비하므로 설정만으로 존재를 단정할 수 없다. 근거는 `web/src/vms/ft/FtNode.tsx::FtNode`, `web/src/vms/ft/i18n/ko.json`의 `ft.listTitle`이다.
-  - `Q-1975` 결함 의심 — VM 목록에 먼저 들어가면 번역 대신 키가 보인다. `FtNode`는 이중화 문구를 읽지만 개요 카드와 조작 창만 `loadFtStrings`를 호출한다. 별도 모의 시험에서 미리 넣은 이중화 문구를 뺀 뒤 영어·한국어로 각각 목록을 열자 `ft.listSecondary`·`ft.state.paused`·`ft.state.none`과 도움말 `ft.listTitle`이 그대로 나왔다. 문구를 불러오고 목록을 다시 열면 두 언어 모두 번역이 보였다. 근거는 `web/src/vms/ft/FtNode.tsx::FtNode`, `web/src/vms/ft/strings.ts::loadFtStrings`, `web/src/vms/VmMenu.tsx::FtDialog`, `web/src/vms/detail/OverviewTab.tsx::FtCard`다.
+  - `Q-1971`·`Q-1975` — 예전 사본 안내와 번역 키 노출은 목록 재구성 후 같은 시작 전 조건에서 재현되지 않았다. 별도 [모의 시험](../../reviews/93aabc94/reproduction.md)에서 이중화 번역 묶음을 비우고 목록에 바로 진입해 `Primary`·`Not started`와 보조 행 부재를 확인했다.
+- **증분 근거** — 카드, 노드 필터, 동기화 중과 보조 ID가 없을 때의 표시는 코드를 대조했다.

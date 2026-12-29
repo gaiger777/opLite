@@ -1,6 +1,6 @@
 # cluster-settings
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 32 · 안내서 `docs/guide/getting-started.md#업데이트`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 cluster · 계보 계획 32, 182 · 안내서 `docs/guide/getting-started.md#업데이트`
 
 ## Purpose
 
@@ -392,6 +392,16 @@ CLI `settings set`은 `two_factor.*` 키를 받으면 지금 설정을 먼저 �
 - **WHEN** `two_factor=off`를 준다
 - **THEN** 본문은 `{"two_factor": {}}`이고, `two_factor=on`은 보내지 않고 실패한다
 
+### Requirement: 노드 간 암호화는 희망 상태와 전환 단계를 함께 기록한다
+
+클러스터 설정의 `wire_encryption`이 없으면 기본 꺼짐으로 읽고 희망 상태와 단계가 모두 초기값이 되었을 때 저장 항목을 빼야 한다(SHALL).
+
+#### Scenario: 끄기 요청과 단계 완료
+
+- **WHEN** 관리자가 `confirm=disable`로 끄기를 요청한다
+- **THEN** 먼저 `enabled`를 거짓으로 바꾸고 진행 중인 단계는 남긴다. 전체가 기본값으로 돌아가면 항목을 없앤다
+- **AND** 미리보기는 현재 상태만 돌려주며 켜기 기능 검사나 끄기 확인문 검사를 거치지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -415,6 +425,7 @@ CLI `settings set`은 `two_factor.*` 키를 받으면 지금 설정을 먼저 �
 | CLI는 저장된 절을 키와 값 줄로 보인다 | `crates/orbivisorctl/src/cli.rs::settings` `crates/orbivisorctl/src/cli.rs::setting_lines` | `crates/orbivisorctl/src/cli.rs::settings_get_and_set` | 시험 |
 | CLI는 준 키만 `PATCH`로 보낸다 | `crates/orbivisorctl/src/cli.rs::settings_set_body` `crates/orbivisorctl/src/cli.rs::ha_reserve_value` `crates/orbivisorctl/src/cli.rs::SETTING_KEYS` `crates/orbivisorctl/src/client.rs::patch` | `crates/orbivisorctl/src/cli.rs::settings_set_body_maps_known_keys` `crates/orbivisorctl/src/cli.rs::settings_get_and_set` `crates/orbivisorctl/src/cli.rs::settings_set_two_factor_policy` | 시험 |
 | CLI는 통째로 바꾸는 정책의 나머지 칸을 지금 값으로 채운다 | `crates/orbivisorctl/src/cli.rs::settings` `crates/orbivisorctl/src/cli.rs::settings_set_body` | `crates/orbivisorctl/src/cli.rs::settings_set_two_factor_policy` | 시험 |
+| 노드 간 암호화는 희망 상태와 전환 단계를 함께 기록한다 | `crates/orbivisor-types/src/settings.rs::SettingsSpec` `crates/orbivisor-api/src/wire_encryption.rs::set_wire_encryption` `crates/orbivisor-api/src/wire_encryption.rs::keep` | `crates/orbivisor-api/tests/wire_encryption.rs::it_is_turned_on_and_off_one_stage_at_a_time` | 시험 |
 
 ## 확인 메모
 
@@ -447,3 +458,4 @@ CLI `settings set`은 `two_factor.*` 키를 받으면 지금 설정을 먼저 �
   - 의문: 텔레메트리를 처음 켜면 절을 저장한 뒤 보고 id를 따로 쓴다. 이 둘째 쓰기가 실패하면 응답은 409 `busy` 같은 오류인데 절은 이미 바뀌어 있다. 앵커 — `crates/orbivisor-api/src/settings.rs::write_status`.
   - 의문: 섞인 판이면서 값도 틀린 요청이 400인지 409인지는 절마다 다르다(`dr_max_parallel`은 기능을 먼저, `ha_reserve`는 범위를 먼저 본다). 규칙으로 삼은 곳을 찾지 못했다. 앵커 — `crates/orbivisor-api/src/settings.rs::patch_settings`.
   - `overcommit`의 CLI 키 차례는 대장 `Q-8`, `migration`의 감사 설명은 `Q-493`, 매니페스트가 바꾸지 못하는 절은 `Q-286`에 있다.
+- **증분 근거** — 미리보기에서 기능 검사와 확인문 검사를 생략하는지는 코드로 확인했다.

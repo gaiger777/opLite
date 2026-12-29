@@ -1,6 +1,6 @@
 # update-bundles
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 lifecycle · 계보 계획 152, 169, 179 · 안내서 `docs/guide/patching.md#업데이트-파일로-올리기`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 lifecycle · 계보 계획 152, 169, 179 · 안내서 `docs/guide/patching.md#업데이트-파일로-올리기`
 
 ## Purpose
 
@@ -291,6 +291,17 @@ CLI는 묶음 관리 명령을 해당 API로 보내고 목록의 `ROLLBACK` 열�
 - **WHEN** `cluster upgrade bundles`로 목록을 본다
 - **THEN** `ROLLBACK`은 `1 unreadable`이며 `more`를 읽을 수 없는 기록 수에 더하지 않는다
 
+### Requirement: 되돌릴 수 있는 앞 판은 모두 롤백용으로 표시한다
+
+웹은 위트니스를 뺀 노드에서 보고한 최고 판을 기준으로 하한 이상인 앞 판에 같은 롤백 표시와 삭제 경고를 붙여야 한다(SHALL).
+
+#### Scenario: 보관된 묶음이 여러 판이다
+
+- **GIVEN** 노드 중 최고 판이 3이고 하한은 1이며 3·2·1·하한 미만의 묶음이 있다
+- **WHEN** 목록을 열고 묶음의 쓰임을 계산한다
+- **THEN** 3은 현재, 2는 `rollback`, 1은 `older`이며 2와 1 모두 롤백용으로 표시하고 쓰기 권한과 동작이 있으면 되돌리기 버튼을 제공한다
+- **AND** 둘 다 삭제할 때 경고한다. 공간 확보 후보에서 제외하는 것은 현재와 바로 앞 판이다. 보고된 판이 없으면 쓰임을 지정하지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -310,6 +321,7 @@ CLI는 묶음 관리 명령을 해당 API로 보내고 목록의 `ROLLBACK` 열�
 | 설치 직전에 다시 검사한다 | `crates/orbivisor-api/src/cluster_upgrades/manager.rs::act` `crates/orbivisor-api/src/update_bundles.rs::install` `crates/orbivisor-api/src/update_bundles.rs::install_script` `crates/orbivisor-api/src/updates.rs::run_bundle` | `crates/orbivisor-api/tests/update_bundles.rs::the_install_task_rechecks_the_files_and_runs_rpm_in_a_unit` | 시험 |
 | 사용 중인 묶음은 삭제하지 않는다 | `crates/orbivisor-api/src/update_bundles.rs::delete_bundle` `crates/orbivisor-api/src/update_bundles.rs::sweep` `crates/orbivisor-api/src/update_bundles.rs::sweep_every` | `crates/orbivisor-api/tests/update_bundles.rs::bundles_in_use_stay_and_the_cluster_keeps_three` `crates/orbivisor-api/tests/update_bundles.rs::a_signed_bundle_is_stored_prepared_and_deleted` | 시험 |
 | CLI는 묶음과 업그레이드를 구분해 요청한다 | `crates/orbivisorctl/src/upgrade.rs::upgrade` `crates/orbivisorctl/src/upgrade.rs::body` `crates/orbivisorctl/src/upgrade.rs::rollback_cell` `crates/orbivisorctl/src/upgrade.rs::count` `crates/orbivisor-api/src/update_bundles.rs::list_bundles` `crates/orbivisor-api/src/rollback_check.rs::sees_names` | — | 코드 |
+| 되돌릴 수 있는 앞 판은 모두 롤백용으로 표시한다 | `web/src/settings/UpdateBundles.tsx::useRunningVersions` `web/src/settings/UpdateBundles.tsx::bundleUse` `web/src/settings/UpdateBundles.tsx::BundleList` | `web/src/settings/ClusterUpgradeSection.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -323,3 +335,4 @@ CLI는 묶음 관리 명령을 해당 API로 보내고 목록의 `ROLLBACK` 열�
   확인 중이 아니고 오류도 없으면 `rollback_cell`은 `problems=[]`, `more=2`에도 `ok`를 표시한다. 이 값만으로 손실이나 차단 사유가 없다고 판정할 수 없다.
   근거는 `crates/orbivisor-api/src/update_bundles.rs::list_bundles`와 `crates/orbivisorctl/src/upgrade.rs::count`다.
 - **남은 의문** — 실제 배포판에서 설치·재부팅은 실행하지 않았다.
+- **검증 한계** — 묶음 분류는 [모의 입력](../../reviews/93aabc94/reproduction.md)으로 확인했다. 오래된 묶음의 삭제 경고와 우선 삭제 후보는 `ClusterUpgradeSection.test.tsx`에서도 확인한다.

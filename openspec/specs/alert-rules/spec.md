@@ -1,6 +1,6 @@
 # alert-rules
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 178, 179, 181 · 안내서 `docs/guide/cluster.md#경보-규칙`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185 · 안내서 `docs/guide/cluster.md#경보-규칙`
 
 ## Purpose
 
@@ -566,7 +566,7 @@ CLI는 `alert rule create`에서 조건 인자 하나, `--when` 식, `-f` 파일
 #### Scenario: 조건에 맞지 않는 인자
 
 - **WHEN** `alert rule create x --vm-failed --gt 5`나 `alert rule create x --node-offline --days 7`을 부른다
-- **THEN** `--gt and --lt go with --node-metric or --vm-metric`, `--days and --resource go with --condition capacity_runway` 오류로 끝나고 보내지 않는다
+- **THEN** `--gt and --lt go with --node-metric or --vm-metric`, `--days goes with --condition capacity_runway or sdn_lb_certificate_expiring` 오류로 끝나고 보내지 않는다
 
 #### Scenario: 조건 인자로 바꾸면 지속 시간이 남는다
 
@@ -635,6 +635,16 @@ Terraform 공급자의 `orbivisor_alert_rule`은 `condition`, `severity`, `targe
 - **WHEN** `condition`에 `kind = "all"`과 `of` 목록을 적는다
 - **THEN** 그 모양 그대로 `AlertRule` 매니페스트의 `condition`이 된다
 
+### Requirement: 새 네트워크 조건은 트리 안에서도 공통 기능을 요구한다
+
+API는 규칙 생성·변경에서 인증서 만료, 서버 오류, 노드 간 암호화 실패, 포트 미러링 실패, BGP·EVPN 단절 조건에 필요한 기능을 하위 조건까지 검사해야 한다(SHALL).
+
+#### Scenario: 혼합 판에서 한 조건의 기능이 빠진다
+
+- **WHEN** `sdn_lb_certificate_expiring`·`sdn_lb_server_errors`·`wire_encryption_failed`·`port_mirror_failed`·`router_bgp_down`·`evpn_down` 가운데 하나를 단독 또는 트리 안에 넣는다
+- **THEN** 각각 `lb-tls`·`lb-proxy`·`wire-encryption`·`port-mirror`·`router-bgp`·`evpn-zone`을 확인하고 빠지면 409 `cluster_upgrading`으로 막는다
+- **AND** 인증서 만료 일수는 1~365, 서버 오류 비율은 1~100 범위만 허용한다. CLI에서 `--days`는 용량 소진·부하 분산 인증서 조건에, `--percent`는 `sdn_lb_server_errors`에 쓴다. 부하 분산기 두 조건과 나머지 노드 조건은 대상 종류가 다르다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -664,6 +674,7 @@ Terraform 공급자의 `orbivisor_alert_rule`은 `condition`, `severity`, `targe
 | 웹 규칙 표는 규칙을 묶어 보이고 권한이 있을 때만 고치게 한다 | `web/src/alerts/AlertRulesTab.tsx`, `web/src/alerts/RuleForm.tsx` | `web/src/alerts/AlertsPage.test.tsx`, `web/src/alerts/create/RuleComposer.test.tsx` | 시험 |
 | 웹의 켬/끔 스위치는 읽은 리비전으로 켬만 바꾼다 | `web/src/alerts/AlertRulesTab.tsx` | `web/src/alerts/AlertsPage.test.tsx` | 시험 |
 | Terraform은 조건을 서버의 JSON 모양 그대로 싣는다 | `terraform/internal/resources/kinds.go`, `crates/orbivisor-api/src/declarative/kinds/alert_rule.rs::AlertRuleAdapter` | — | 코드 |
+| 새 네트워크 조건은 트리 안에서도 공통 기능을 요구한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-types/src/alert.rs::is_lb_proxy` `crates/orbivisor-types/src/alert.rs::is_lb_tls` `crates/orbivisor-types/src/alert.rs::is_wire_encryption` `crates/orbivisor-types/src/alert.rs::is_port_mirror` `crates/orbivisor-types/src/alert.rs::is_router_bgp` `crates/orbivisor-types/src/alert.rs::is_evpn` `crates/orbivisorctl/src/alerts.rs::single` | `crates/orbivisor-types/src/alert.rs::sdn_conditions` `crates/orbivisorctl/src/alerts.rs::rule_arguments_become_the_spec` | 시험 |
 
 ## 확인 메모
 
@@ -746,8 +757,9 @@ Terraform 공급자의 `orbivisor_alert_rule`은 `condition`, `severity`, `targe
     제대로 평가하고, 웹은 `node_unstable`을 트리 조건으로 권한다. 앵커 — `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf`,
     `crates/orbivisor-api/src/alerts/engine.rs::trust_findings`. 코드로만 확인, 재현하지 않음.
   - 결함 의심(대장 `Q-1505`): CLI가 쓰지 않는 조건 인자를 말없이 버린다. 지금 동작 — `alert rule preview <이름>`과 `create`·`preview`의 `-f`에 함께 준 `--gt`·`--lt`·
-    `--op`·`--level`·`--days`·`--resource`, `--when`과 함께 준 `--level`·`--days`·`--resource`가 오류 없이 사라진다. 의심하는 까닭 — `--when`과
+    `--op`·`--level`·`--days`·`--resource`·`--percent`, `--when`과 함께 준 `--level`·`--days`·`--resource`·`--percent`가 오류 없이 사라진다. 의심하는 까닭 — `--when`과
     `--gt`·`--lt`·`--op`, 하나짜리 조건에 맞지 않는 인자는 오류로 막는다. 앵커 — `crates/orbivisorctl/src/alerts.rs::condition`,
     `crates/orbivisorctl/src/alerts.rs::rule_create_body`, `crates/orbivisorctl/src/alerts.rs::preview_body`. 코드로만 확인, 재현하지 않음.
   - 대장에 이미 있는 것: `Q-22`(트리 안의 `token_expiring`), `Q-1066`(DR 경고가 트리를 보지 않음), `Q-186`(리더가 끝낸 Task와 `task_failed`), `Q-654`(유지보수와
     트리 규칙의 해제 알림).
+- **검증 범위** — 신규 네트워크 조건 6종에 필요한 기능을 각각 하나씩 뺀 모의 노드를 등록했다. 각 조건을 단독으로 넣거나 `any`로 묶어 규칙을 만드는 요청 12건 모두 409 `cluster_upgrading`을 반환했다. 변경 요청과 CLI 조합은 코드로 대조했다. [격리 시험](../../reviews/93aabc94/reproduction.md).

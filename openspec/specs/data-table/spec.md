@@ -1,6 +1,6 @@
 # data-table
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 web · 계보 계획 8·61·77·80·85·110 · 안내서 `docs/guide/web-ui.md#목록`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 web · 계보 계획 8·61·77·80·85·110 · 안내서 `docs/guide/web-ui.md#목록`
 
 ## Purpose
 
@@ -696,6 +696,16 @@
 - **WHEN** 경보의 링크 `/backups?q=<백업 이름>&open=<백업 id>`로 연다
 - **THEN** 그 백업의 상세가 열리고 `open`만 주소에서 빠져 목록은 그 이름으로 걸러진 채다
 
+### Requirement: 같은 항목의 보조 행은 따로 선택하지 않는다
+
+표는 일반 행의 `companion`이 칸을 돌려주면 해당 행 아래에 보이는 열 순서로 보조 행을 그려야 한다(SHALL).
+
+#### Scenario: 이중화 사본의 칸만 지정한다
+
+- **WHEN** VM 표가 보조 노드와 자원 칸을 주고 선택 열도 있다
+- **THEN** `data-companion` 행의 선택 칸과 값이 없는 칸은 비고 일반 행만 선택할 수 있다
+- **AND** 고정 행이나 사라진 행은 보조 행을 요청하지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -729,6 +739,7 @@
 | 상세 서랍은 주소로 열리고 뒤로 가기로 닫힌다 | `web/src/lib/drawerParam.ts::useDrawerParam` `web/src/lib/drawerParam.ts::useDrawerTarget` `web/src/components/data-table/state.ts::useTableState` `web/src/components/RowActions.tsx::useOpener` | `web/src/storage/PoolsPage.test.tsx` `web/src/networks/NetworksPage.test.tsx` | 시험 |
 | 없는 대상의 서랍 주소는 지운다 | `web/src/lib/drawerParam.ts::useDrawerTarget` `web/src/usage/UsagePage.tsx::UsagePage` | `web/src/storage/PoolsPage.test.tsx` `web/src/kubernetes/KubernetesPage.test.tsx` | 시험 |
 | 한 번 쓰는 주소는 읽고 지운다 | `web/src/lib/createParam.ts::useCreateParam` `web/src/lib/createParam.ts::useOpenParam` | `web/src/lib/createParam.test.tsx` `web/src/backups/guard.test.tsx` | 시험 |
+| 같은 항목의 보조 행은 따로 선택하지 않는다 | `web/src/components/data-table/DataTable.tsx::DataTable` `web/src/vms/VmListPage.tsx::VmListPage` | `web/src/vms/VmListPage.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -798,3 +809,4 @@
   - 의문: VM 목록에서 게스트가 알린 주소로 찾으면 못 찾을 수 있다. 지금 동작 — 게스트 주소는 지금 쪽의 VM 것만 새로 읽는다. 그래서 아직 보지 않은 쪽의 VM은 찾지 못하고, `?q=<주소>`로 바로 연 목록은 맞는 줄이
     없어 지금 쪽이 비고 저절로 풀리지 않는다. cloud-init 고정 주소와 SDN 주소는 찾는다. 의심하는 까닭 — 안내서는 찾기가 이름과 IP를 본다고만 적었다. 앵커 —
     `web/src/components/data-table/DataTable.tsx::DataTable`, `web/src/vms/facts.ts::useGuestInfos`.
+- **증분 근거** — 고정·사라진 행에서 보조 행을 생략하는 분기는 코드로 확인했다.

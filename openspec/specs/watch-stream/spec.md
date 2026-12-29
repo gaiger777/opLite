@@ -1,6 +1,6 @@
 # watch-stream
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 cluster · 계보 계획 62, 100, 181 · 안내서 `docs/guide/web-ui.md`, `docs/guide/folders.md#404와-403-거르는-곳`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 cluster · 계보 계획 62, 100, 181, 178, 184, 185 · 안내서 `docs/guide/web-ui.md`, `docs/guide/folders.md#404와-403-거르는-곳`
 
 ## Purpose
 
@@ -11,16 +11,16 @@
 
 ### Requirement: 정해진 종류만 구독한다
 
-API는 `GET /watch`의 `kinds`(쉼표로 나눈 종류 이름)에 구독할 수 있는 43종류가 아닌 이름이 하나라도 있거나 `since`가 없으면 400
+API는 `GET /watch`의 `kinds`(쉼표로 나눈 종류 이름)에 구독할 수 있는 44종류가 아닌 이름이 하나라도 있거나 `since`가 없으면 400
 `invalid_request`로 거절해야 한다(SHALL).
 
 #### Scenario: 구독할 수 있는 종류
 
 - **WHEN** `GET /watch?kinds=vm, snapshot&since=7`을 부른다
 - **THEN** 이름 앞뒤의 빈칸을 떼고 두 종류를 구독한다
-- **AND** 구독할 수 있는 종류는 다음 43개다: `vm`, `volume`, `storage-pool`, `node`, `task`, `network`, `snapshot`, `security-group`, `backup`,
+- **AND** 구독할 수 있는 종류는 다음 44개다: `vm`, `volume`, `storage-pool`, `node`, `task`, `network`, `snapshot`, `security-group`, `backup`,
   `backup-job`, `vm-import`, `settings`, `ha-group`, `placement-rule`, `alert-rule`, `alert-silence`, `folder`, `access-role`, `grant`, `group`,
-  `router`, `floating-ip`, `load-balancer`, `network-migration`, `backup-store`, `vmware-source`, `vmware-migration`, `vmware-vm`, `apply-set`,
+  `router`, `floating-ip`, `load-balancer`, `tls-certificate`, `network-migration`, `backup-store`, `vmware-source`, `vmware-migration`, `vmware-vm`, `apply-set`,
   `acme-account`, `acme-dns`, `certificate`, `recovery-plan`, `dr-run`, `ai-assistant`, `volume-snapshot`, `flow-watch`, `flow-suggestion`,
   `node-power`, `key-provider`, `network-zone`, `recovery-check`, `cluster-upgrade`
 
@@ -135,7 +135,7 @@ API는 변경마다 거르는 18종류 가운데 `access-role`을 뺀 종류의 
 
 #### Scenario: 자기 폴더를 보는 종류
 
-- **WHEN** `vm`, `network`, `storage-pool`, `security-group`, `router`, `floating-ip`, `load-balancer`, `network-migration`, `node`가 바뀐다
+- **WHEN** `vm`, `network`, `storage-pool`, `security-group`, `router`, `floating-ip`, `load-balancer`, `tls-certificate`, `network-migration`, `node`가 바뀐다
 - **THEN** 그 객체의 `system.read`(든 폴더와 그 조상, 루트에서 내려오거나 그 객체에 직접 받은 것)가 있을 때 보낸다
 - **AND** `folder`는 그 폴더 자체의 `system.read`가 있을 때 보낸다
 - **AND** `vm-import`는 폴더가 없어 루트에 있는 객체로 보고, 루트에서 아래로 내려오는 `system.read`가 있을 때 보낸다
@@ -175,7 +175,7 @@ API는 변경마다 거르는 18종류 가운데 `access-role`을 뺀 종류의 
 
 ### Requirement: 옮겨져 안 보이게 된 객체는 이름과 id만 담은 지우기로 알린다
 
-API는 구독자가 든 폴더의 권한으로 읽던 `vm`·`network`·`storage-pool`·`security-group`·`router`·`floating-ip`·`load-balancer`·`network-migration`·`node`가 다른 폴더로 옮겨져
+API는 구독자가 든 폴더의 권한으로 읽던 `vm`·`network`·`storage-pool`·`security-group`·`router`·`floating-ip`·`load-balancer`·`tls-certificate`·`network-migration`·`node`가 다른 폴더로 옮겨져
 읽을 수 없게 되면, 바뀐 객체 대신 이름·id·revision만 담고 `spec`과 `status`가 `null`인 `deleted`를 보내야 한다(SHALL).
 
 #### Scenario: 볼 수 없는 폴더로 옮긴다
@@ -622,6 +622,15 @@ API는 연결 하나에 보내지 못한 지표 묶음(노드 하나의 틱 하�
 - **WHEN** 원격 클러스터를 보고 있다
 - **THEN** 구독에 `heartbeat`와 `metrics`를 붙이지 않고 차트는 5초마다 묻는다
 
+### Requirement: 올린 인증서의 변경 이벤트에는 개인 키를 넣지 않는다
+
+감시 스트림은 권한 범위 안의 `TlsCertificate` 이벤트를 보낼 때 인증서 사양에서 개인 키를 가려야 한다(SHALL).
+
+#### Scenario: 네트워크 폴더에서 인증서를 바꾼다
+
+- **WHEN** 해당 인증서를 읽을 수 있는 사용자가 변경 이벤트를 받는다
+- **THEN** `redact_json`을 거친 사양이므로 개인 키 원문은 볼 수 없다. 라우터의 `bgp` 및 네트워크 영역의 `evpn` 이웃 암호는 별표로 가린다. 포트 미러링은 이 감시 대상 목록에 추가되지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -655,6 +664,7 @@ API는 연결 하나에 보내지 못한 지표 묶음(노드 하나의 틱 하�
 | 웹은 이어 받을 수 없으면 목록부터 다시 읽는다 | `web/src/api/LiveProvider.tsx::LiveProvider` `web/src/api/LiveProvider.tsx::CONNECT_TIMEOUT_MS` `web/src/api/LiveProvider.tsx::MAX_RETRY_MS` | `web/src/api/LiveProvider.test.tsx` | 시험 |
 | 웹은 소리 없이 끊긴 연결을 알아챈다 | `web/src/api/LiveProvider.tsx::SILENCE_MS` `web/src/api/LiveProvider.tsx::WATCHDOG_MS` | `web/src/api/LiveProvider.test.tsx` | 시험 |
 | 웹의 1시간 차트는 지표를 받는 동안 덜 묻는다 | `web/src/charts/metrics.ts::useHistoryStream` `web/src/charts/metrics.ts::STREAMING_REFETCH_MS` `web/src/api/metricsStream.ts::MetricsHub` `web/src/api/metricsStream.ts::appendPoint` | `web/src/api/LiveProvider.test.tsx` `web/src/api/metricsStream.test.ts` | 시험 |
+| 올린 인증서의 변경 이벤트에는 개인 키를 넣지 않는다 | `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-types/src/router/bgp.rs::redact_json` `crates/orbivisor-types/src/tls_certificate.rs::redact_json` | — | 코드 |
 
 ## 확인 메모
 
@@ -672,10 +682,10 @@ API는 연결 하나에 보내지 못한 지표 묶음(노드 하나의 틱 하�
 - **문서와 코드의 차이**:
   - `crates/orbivisor-api/src/watch.rs::watch`의 설명 — 토큰이 바뀌어도 `permissions`로 닫는다 — 토큰의 변경은 권한의 세대를 올리지 않아 곧바로 닫히지 않는다(대장 `Q-20`).
   - 같은 설명 — 변경마다 거르는 것은 VM·볼륨·풀·네트워크·스냅샷·백업·가져오기·Task·폴더와 `grant`이고 그 밖은 구독할 때 루트에서 본다 — `node`·`router`·`floating-ip`·
-    `load-balancer`·`network-migration`·`security-group`·`volume-snapshot`도 변경마다 거르고, `access-role`은 권한을 보지 않으며, 흐름 두 종류는 어디에서든 `network.flows`면 된다.
+    `load-balancer`·`tls-certificate`·`network-migration`·`security-group`·`volume-snapshot`도 변경마다 거르고, `access-role`은 권한을 보지 않으며, 흐름 두 종류는 어디에서든 `network.flows`면 된다.
   - 같은 설명과 `docs/architecture.md` §7.3 — 연 뒤의 오류 `code`는 `expired`·`lagged`·`closed`다 — 연 뒤에는 `lagged`(와 `permissions`)만 온다. `expired`는 열 때의 409뿐이고, `closed`는
     갈래만 있다. 구독이 사는 동안 구독 자신이 저장소를 쥐고 있어 방송이 닫히지 않는다.
-  - `docs/architecture.md` §7.3 — 변경을 19종에 대해 흘리고 사건마다 권한으로 거른다 — 43종류이고, 루트에서 보는 23종류는 구독할 때 한 번 본다.
+  - `docs/architecture.md` §7.3 — 변경을 19종에 대해 흘리고 사건마다 권한으로 거른다 — 44종류이고, 루트에서 보는 23종류는 구독할 때 한 번 본다.
   - 설계 §5.1 — 연결 쿼리는 `metrics=1`이고, 클러스터 전체에 `metrics-stream`이 있을 때만 브라우저가 구독을 보낸다 — 쿼리는 참·거짓이라 `metrics=true`이고, 웹은 기능을 보지
     않고 늘 붙인다(계획 100-4의 기록은 코드와 같다).
   - 설계 §5.2 — 노드 지표의 권한은 루트의 `cluster.read`이고, VM의 자리는 변경 알림으로 따라간다 — 노드는 그 노드의 읽기 권한(호스트 폴더)을 보고, VM의 자리는 5초마다 다시
@@ -687,7 +697,7 @@ API는 연결 하나에 보내지 못한 지표 묶음(노드 하나의 틱 하�
   - `docs/guide/folders.md` 한계 — 목록을 읽은 뒤 구독하기 전에 옮겨진 객체를 놓칠 수 있다 — 지워진 객체도 놓친다(남은 의문의 둘째 줄).
   - `docs/guide/web-ui.md` 화면 틀 — 소리 없이 끊긴 연결을 75초 안에 알아챈다 — 75초를 넘었는지 15초마다 보므로 75~90초다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - 정해진 종류만 구독한다: 43종류 전체의 목록, "구독할 수 없는 종류"의 `user`·`ceph`·`vm-export` 밖의 이름, "모르는 쿼리", 거절의 차례.
+  - 정해진 종류만 구독한다: 44종류 전체의 목록, "구독할 수 없는 종류"의 `user`·`ceph`·`vm-export` 밖의 이름, "모르는 쿼리", 거절의 차례.
   - 목록의 revision 뒤 변경을 차례대로 보낸다: "아직 적용하지 않은 revision부터 구독한다"와 "지운 객체"는 저장소의 구독으로만 단언한다.
   - 루트에서 보는 종류는 구독할 때 권한을 본다: 시험은 `settings`의 상태 403만 본다. 종류마다의 권한 표와 "흐름 종류"는 코드로 확인했다.
   - 폴더를 따르는 종류는 볼 수 있는 것의 변경만 보낸다: "다른 폴더의 VM"을 뺀 모두. 구독으로 받은 메시지를 보는 시험은 `vm`뿐이다.
@@ -738,7 +748,7 @@ API는 연결 하나에 보내지 못한 지표 묶음(노드 하나의 틱 하�
     제안은 변경에서도 목록처럼 뺀다. 앵커 — `crates/orbivisor-api/src/watch.rs::redact`, `crates/orbivisor-api/src/declarative/mod.rs::visible_set`,
     `crates/orbivisor-types/src/apply_set.rs::AppliedObject`.
   - 결함 의심: 구독을 열기 전에 지워진 객체의 `deleted`가 오지 않는다(확신 높음). 지금 동작 — 주인 표는 구독을 열 때의 상태로 뜨고 `since` 뒤의 변경은 그 뒤에 되짚는다. `since`와 여는 때 사이에
-    지워졌고 그 사이 앞선 `put`이 없던 `vm`·`network`·`storage-pool`·`node`·`security-group`·`router`·`floating-ip`·`load-balancer`·`network-migration`은 표에 없어 "보이던 적이 없다"고 보고
+    지워졌고 그 사이 앞선 `put`이 없던 `vm`·`network`·`storage-pool`·`node`·`security-group`·`router`·`floating-ip`·`load-balancer`·`tls-certificate`·`network-migration`은 표에 없어 "보이던 적이 없다"고 보고
     건너뛴다. 관리자도 같다. 그 사이 `put`이 있었던 객체와 볼륨·Task 같은 딸린 종류의 지우기는 온다. 의심하는 까닭 — `since`의 설명은 그 뒤의 변경부터 받는다고 하고, 안내서의 한계는 옮겨진
     객체만 말한다. 웹은 연결할 때마다 목록을 다시 읽어 목록과 구독 사이의 짧은 틈에서만 걸린다. 앵커 — `crates/orbivisor-api/src/watch.rs::judge`, `crates/orbivisor-api/src/watch.rs::watch`,
     `crates/orbivisor-api/src/authz/owners.rs::stored`.
@@ -773,3 +783,4 @@ API는 연결 하나에 보내지 못한 지표 묶음(노드 하나의 틱 하�
   - 의문: 네트워크 영역의 목록은 공간 구성원도 읽지만 `network-zone`의 구독은 루트의 `system.read`를 요구한다(확신 낮음). 루트 권한이 없는 구성원의 화면은 영역의 변경을 받지 못한다. 앵커 —
     `crates/orbivisor-api/src/watch.rs::watch`, `crates/orbivisor-types/src/authz.rs::kind_privilege`.
   - 의문: 연결 수의 한도를 `GET /watch`에서 찾지 못했다(확신 낮음). 의도인지는 정하지 못했다. 앵커 — `crates/orbivisor-api/src/watch.rs::watch`.
+- **주석 대조** — `crates/orbivisor-api/src/watch.rs`의 허용 목록에는 네트워크 영역에 비밀이 없다고 적혀 있다. 실제 응답은 `redact`에서 EVPN 이웃 암호를 가린다.

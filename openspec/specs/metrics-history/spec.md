@@ -1,6 +1,6 @@
 # metrics-history
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 observe · 계보 계획 60, 62, 81, 101, 178 · 안내서 `docs/guide/cluster.md#기록-파일`, `#기록-조회`, `#클러스터-요약`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 observe · 계보 계획 60, 62, 81, 101, 178 · 안내서 `docs/guide/cluster.md#기록-파일`, `#기록-조회`, `#클러스터-요약`
 
 ## Purpose
 
@@ -14,6 +14,12 @@
 
 노드는 노드·VM·풀마다 사용량 기록을 `raw5s`(5초 × 720), `min1`(1분 × 1440), `min30`(30분 × 336), `hour6`(6시간 × 1460) 네 층을 담은 파일 하나에
 만들 때의 크기 그대로 덮어 써야 한다(SHALL).
+
+#### Scenario: 부하 분산 프록시의 기록과 현재 관측
+
+- **WHEN** 개별 부하 분산기 이력을 읽는다
+- **THEN** `lb-proxy/{id}.rrd`(종류 12, 칸 40~47)의 `LbProxy` 시계열과 현재 프록시별 멤버 자료를 함께 읽는다
+- **AND** `HistoryScope::LbProxies`는 이력 파일을 합치지 않고 마지막 응답에서 10초가 지나지 않은 관측만 `lb_proxies`로 돌려준다. 개별 멤버 합계에는 이 시간 필터가 없다
 
 #### Scenario: 부하 분산기 기록을 다른 자원과 구분한다
 
@@ -278,11 +284,11 @@
 노드는 클러스터에 없는 VM·풀·부하 분산기의 기록 파일을 잇단 두 정리에서 모두 없었고, 리더에게 상태를 확인했으며, 그것을 대상으로 하는 끝나지 않은 Task가 없을 때만
 지워야 한다(SHALL).
 
-#### Scenario: 지운 부하 분산기에 두 종류의 파일이 있다
+#### Scenario: 지운 부하 분산기에 세 종류의 파일이 있다
 
 - **GIVEN** 두 번 연속 정리할 때 해당 id의 부하 분산기와 그 id를 대상으로 진행 중인 Task가 모두 없다
 - **WHEN** 이번 정리에서 리더의 읽기 위치를 확인하고 파일마다 삭제 직전에 다시 조회해 부하 분산기가 없음을 확인한다
-- **THEN** 통신과 자동 확장 파일을 각각 지운다. 리더 확인 실패나 자원 재조회 오류가 있으면 지우지 않는다
+- **THEN** 통신·자동 확장·프록시 파일을 각각 지운다. 리더 확인 실패나 자원 재조회 오류가 있으면 지우지 않는다
 
 #### Scenario: VM을 지웠다
 
@@ -693,7 +699,7 @@ CLI는 `node stats`에 노드 이름 없이 `--range`·`--from`·`--points` 가�
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 기록은 네 층의 고정 크기 파일에 남는다 | `crates/orbivisor-types/src/metrics.rs::Tier` `crates/orbivisord/src/metrics/rrd.rs::layout` `crates/orbivisord/src/metrics/rrd.rs::write_new` `crates/orbivisord/src/metrics/rrd.rs::lb_path` `crates/orbivisord/src/metrics/rrd.rs::lb_scale_path` `crates/orbivisord/src/metrics/rrd.rs::field_id` `crates/orbivisord/src/data-format.txt` | `crates/orbivisord/src/metrics/rrd.rs::file_sizes_match_design` `crates/orbivisord/src/metrics/rrd.rs::power_file_is_apart_and_reopens` `crates/orbivisord/src/metrics/rrd.rs::wrap_around` `crates/orbivisor-types/src/metrics.rs::tiers_hold_their_spans` `crates/orbivisord/src/metrics/rrd.rs::permissions` | 시험 |
+| 기록은 네 층의 고정 크기 파일에 남는다 | `crates/orbivisor-types/src/metrics.rs::Tier` `crates/orbivisord/src/metrics/rrd.rs::layout` `crates/orbivisord/src/metrics/rrd.rs::write_new` `crates/orbivisord/src/metrics/rrd.rs::lb_path` `crates/orbivisord/src/metrics/rrd.rs::lb_scale_path` `crates/orbivisord/src/metrics/rrd.rs::field_id` `crates/orbivisord/src/data-format.txt` `crates/orbivisord/src/metrics/history.rs::record_lb_proxy` `crates/orbivisord/src/metrics/history.rs::read` `crates/orbivisord/src/metrics/lb_proxy.rs::members` `crates/orbivisord/src/metrics/lb_proxy.rs::all` `crates/orbivisord/src/metrics/rrd.rs::SeriesKind` | `crates/orbivisord/src/metrics/rrd.rs::file_sizes_match_design` `crates/orbivisord/src/metrics/rrd.rs::power_file_is_apart_and_reopens` `crates/orbivisord/src/metrics/rrd.rs::wrap_around` `crates/orbivisor-types/src/metrics.rs::tiers_hold_their_spans` `crates/orbivisord/src/metrics/rrd.rs::permissions` | 시험 |
 | 거친 칸은 절반 이상을 알 때만 값을 가진다 | `crates/orbivisord/src/metrics/rrd.rs::close_tiers` `crates/orbivisor-types/src/metrics_math.rs::consolidate` | `crates/orbivisord/src/metrics/rrd.rs::nan_gaps_and_xff` `crates/orbivisord/src/metrics/rrd.rs::hour6_consolidates_from_min1` `crates/orbivisor-types/src/metrics_math.rs::consolidation_needs_half_the_values` | 시험 |
 | 재지 못한 구간은 0이 아니라 모름이다 | `crates/orbivisord/src/metrics/rrd.rs::append` `crates/orbivisor-types/src/metrics_math.rs::to_cf` | `crates/orbivisord/tests/metrics_history.rs::history_survives_a_kill_and_restart` `crates/orbivisord/src/metrics/rrd.rs::gap_longer_than_tier_clears_it` | 시험 |
 | 기록 주기는 노드 설정이 정한다 | `crates/orbivisord/src/config.rs::MetricsSection` `crates/orbivisord/src/metrics/history.rs::until_next_flush` `crates/orbivisord/src/metrics/history.rs::report` | `crates/orbivisord/src/config.rs::metrics_history_can_be_turned_off_and_its_flush_is_bounded` `crates/orbivisord/src/metrics/history.rs::flushes_follow_the_wall_clock_period` `crates/orbivisord/src/metrics/history.rs::file_failures_are_summarized_and_rate_limited` | 시험 |
@@ -743,7 +749,7 @@ CLI는 `node stats`에 노드 이름 없이 `--range`·`--from`·`--points` 가�
   - 같은 문서 웹 화면 절 "차트" — 1시간 범위는 5초마다 다시 읽는다 — 지표 스트림을 받는 노드·VM 차트는 60초마다 읽고, 홈 자원 카드의 1시간은 기록을 읽지 않는다.
   - `crates/orbivisor-peer/src/metrics.rs`의 `MAX_HISTORY_BYTES` 주석 — VM 파일은 420 KiB — 할당 칸은 따로 둔 파일이라 VM 파일은 336 KiB다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - 부하 분산기 두 종류의 파일 배치·기록을 끈 경우·정리 및 차트 조회 주기는 코드로 확인했다. VM의 정리 시험은 부하 분산기 파일을 만들지 않는다.
+  - 부하 분산기 세 종류의 파일 배치·기록을 끈 경우·정리 및 차트 조회 주기는 코드로 확인했다. VM의 정리 시험은 부하 분산기 파일을 만들지 않는다.
   - 다시 시작해도 기록이 이어진다: 멈출 때 "측정이 끝난 뒤"의 순서(시험은 마지막 기록과 기다리지 않는 것만 본다), "쓰는 도중에 끊겼다"의 꽉 찬 파일.
   - 기록은 네 층의 고정 크기 파일에 남는다: "위트니스 노드"(위트니스의 시작 경로에 기록을 여는 곳이 없다).
   - 기록 주기는 노드 설정이 정한다: "쓰지 못하는 파일이 있다"에서 나머지 파일을 쓰는 것과 다시 쓰지 않는 것(시험은 경고의 수와 간격만 본다).

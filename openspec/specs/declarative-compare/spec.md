@@ -1,6 +1,6 @@
 # declarative-compare
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 automation · 계보 계획 73, 82, 88, 177, 181 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 automation · 계보 계획 73, 82, 88, 177, 181, 178, 184, 185 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -131,6 +131,7 @@ API는 서버가 정하는 칸을 문서가 선언하지 않았으면 지금 값
 
 - **WHEN** 볼륨의 `base`, 유동 IP의 `address`, 부하 분산기의 `vip`, 설정의 `voters`·`metering`을 적지 않은 문서로 계획한다
 - **THEN** 모두 지금 값으로 채워 차이로 세지 않는다
+- **AND** 부하 분산기 `proxy`를 생략하면 기존 값을 유지하고 `null`이면 해제한다
 - **AND** 부하 분산기의 `external.ip`는 문서의 외부 네트워크가 지금과 같을 때만 지금 값으로 채운다
 
 ### Requirement: 바뀌는 칸은 경로와 앞뒤 값으로 보인다
@@ -355,7 +356,7 @@ API는 계획의 `diff`에서 비밀 칸이 바뀌면 앞뒤 값을 `(changed)`�
 
 - **WHEN** VM의 `cloud_init.password`·`cloud_init.user_data`, 원격의 `token`, 영역의 `backend.bind_password`·`backend.client_secret`, 알림 대상의 `target.password`·`target.token`,
   백업 저장소의 `encryption.key`·`backend.s3.secret_access_key`가 계획에 든다
-- **THEN** 모두 가린다(스토리지 풀의 CHAP 비밀과 NVMe의 양쪽 인증 키, `bmc.password`, `eab.hmac_key`, ACME DNS 공급자의 비밀도 같다)
+- **THEN** 모두 가린다(스토리지 풀의 CHAP 비밀과 NVMe의 양쪽 인증 키, `bmc.password`, `eab.hmac_key`, ACME DNS 공급자의 비밀, 올린 TLS 인증서의 개인 키와 BGP 이웃 암호도 같다)
 
 ### Requirement: 켜진 VM의 하드웨어 바꿈은 알리기만 한다
 
@@ -525,6 +526,16 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 - **WHEN** 바뀔 단계와 막힌 단계가 함께 있다
 - **THEN** 계획을 보인 뒤 `<수> step(s) are blocked`와 함께 끝 코드 2로 끝난다
 
+### Requirement: 비밀 참조를 복원할 때 인증서와 BGP 이웃을 구별한다
+
+선언 비교는 올린 인증서의 개인 키 보존 참조를 기존 값으로 채우고 라우터 BGP와 영역 EVPN의 이웃 암호는 같은 위치의 주소와 AS 번호가 모두 같은 경우에만 보존해야 한다(SHALL).
+
+#### Scenario: 내보낸 문서를 그대로 비교한다
+
+- **WHEN** 인증서와 부하 분산기를 적용하고 내보낸 두 문서를 다시 비교한다
+- **THEN** 저장한 키를 유지하여 둘 모두 변경 없음이다
+- **AND** 라우터나 EVPN 영역에서 이웃의 주소나 AS 번호가 바뀌면 그 자리에 있던 암호를 그대로 옮기지 않는다. 대상이 달라지면 `secret_target_changed`, 저장된 값이 없으면 `secret_missing`이다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -552,6 +563,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 | CLI plan은 적용하지 않고 계획을 보인다 | `crates/orbivisorctl/src/declarative.rs::plan` `crates/orbivisorctl/src/declarative.rs::print_plan` `crates/orbivisorctl/src/declarative.rs::short` `crates/orbivisorctl/src/declarative.rs::Files` | `crates/orbivisorctl/src/declarative.rs::plans_are_printed_with_marks` | 시험 |
 | CLI plan --out은 서버 주소와 계획 id만 저장한다 | `crates/orbivisorctl/src/declarative.rs::plan` `crates/orbivisorctl/src/declarative.rs::write_private` | `crates/orbivisorctl/src/declarative.rs::apply_plans_then_applies_the_shown_plan_and_diff_sets_the_exit_code` | 시험 |
 | CLI diff의 끝 코드는 같음과 다름과 오류를 가른다 | `crates/orbivisorctl/src/declarative.rs::diff` `crates/orbivisorctl/src/declarative.rs::Exit` `crates/orbivisorctl/src/main.rs::run` | `crates/orbivisorctl/src/declarative.rs::apply_plans_then_applies_the_shown_plan_and_diff_sets_the_exit_code` `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` | 시험 |
+| 비밀 참조를 복원할 때 인증서와 BGP 이웃을 구별한다 | `crates/orbivisor-api/src/declarative/kinds/router.rs::keep_server_fields` `crates/orbivisor-api/src/declarative/kinds/network_zone.rs::keep_server_fields` `crates/orbivisor-api/src/declarative/kinds/router.rs::precheck` `crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs::keep_server_fields` | `crates/orbivisor-api/tests/lb_tls.rs::manifests_name_the_certificates_and_keep_the_key` | 시험 |
 
 ## 확인 메모
 
@@ -667,3 +679,4 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
     `crates/orbivisorctl/src/declarative.rs::read_documents`.
   - 의문: `kind` 칸 없이 칸 이름으로 갈래를 나누는 백업 저장소의 `backend`(`pool`과 `s3`)는 묶음이 앞 선언의 `pool`을 기억하지 않으면 갈래를 바꿀 때 두 갈래가 합쳐져, 그 단계만 `immutable`로 막히지 않고 요청 전체가 400
     `manifest_invalid`가 된다. 묶음이 앞 선언으로 `backend.pool`을 기억하고 있으면 `s3`로 바꿀 때 그 칸이 지워져 그 단계만 막힌다. 앵커 — `crates/orbivisor-api/src/declarative/diff.rs::same_tag`, `crates/orbivisor-types/src/backup_store.rs::StoreBackend`.
+- **증분 근거** — 이웃 순서·주소·AS 변경은 코드로 확인했다.

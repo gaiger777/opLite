@@ -1,6 +1,6 @@
 # nodes
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 6, 9, 44, 50, 85 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 cluster · 계보 계획 6, 9, 44, 50, 85 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`
 
 ## Purpose
 
@@ -510,6 +510,16 @@ Terraform 공급자의 `data.orbivisor_nodes`는 `GET /nodes`로 읽은 노드�
 - **THEN** 보내지 않는다
 - **AND** 확인 상자를 누르고 저장하면 `acknowledge_memory_risk: true`를 함께 보낸다
 
+### Requirement: 노드의 VM 탭은 이중화 사본이 쓰는 자원도 보여 준다
+
+웹은 이 노드가 동기화 중이거나 보호 중인 VM의 보조 노드이면 주 VM 행을 모두 표시한 뒤에 사본의 상태와 자원량을 표시하고 옮길 VM 선택에서는 빼야 한다(SHALL).
+
+#### Scenario: 다른 노드에서 실행하는 VM의 보조 사본
+
+- **WHEN** 주 VM이 4 vCPU·2 GiB이고 이 노드가 `seeding` 상태의 보조 노드다
+- **THEN** 원래 VM으로 가는 링크와 Secondary, 동기화 중 표시, 4 vCPU와 4 GiB가 나온다. 메모리는 설정량의 두 배다
+- **AND** 이 행은 선택할 수 없다. `protected`에서는 동기화됨으로 바뀌고 `paused`에서는 사본을 표시하지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -543,6 +553,7 @@ Terraform 공급자의 `data.orbivisor_nodes`는 `GET /nodes`로 읽은 노드�
 | 웹의 노드 동작은 권한대로 보인다 | `web/src/nodes/NodeActions.tsx::useNodeActions` `web/src/nodes/NodesPage.tsx::NodesPage` `web/src/nodes/NodeHeader.tsx::NodeHeader` | `web/src/nodes/NodeHeader.test.tsx` `web/src/nodes/NodesPage.test.tsx` | 시험 |
 | 웹의 레이블 저장은 남의 변경을 덮지 않는다 | `web/src/nodes/NodeActions.tsx::LabelsDialog` | `web/src/nodes/NodesPage.test.tsx` `web/src/nodes/NodeHeader.test.tsx` | 시험 |
 | 웹의 노드 배율은 그 노드의 덮어쓰기만 바꾼다 | `web/src/settings/NodeOvercommitDialog.tsx::nodeOvercommitPatch` `web/src/settings/NodeOvercommitDialog.tsx::NodeOvercommitDialog` | `web/src/settings/NodeOvercommitDialog.test.tsx` | 시험 |
+| 노드의 VM 탭은 이중화 사본이 쓰는 자원도 보여 준다 | `web/src/nodes/NodeDetailPage.tsx::NodeVms` `web/src/vms/ft/model.ts::ftCopyNode` `web/src/vms/ft/copyRow.tsx::ftCopyCells` | `web/src/nodes/NodeDetailPage.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -604,3 +615,4 @@ Terraform 공급자의 `data.orbivisor_nodes`는 `GET /nodes`로 읽은 노드�
   - 의문: 웹의 VM 수는 볼 수 있는 VM만 세고 가려진 몫을 알리지 않는다. `GET /vms`는 권한이 없으면 403이 아니라 빈 목록이라, 노드만 맡은 사용자는 VM이 있는 노드에서도 0을 본다.
     장애 칸과 비우기 미리 보기는 가려진 수를 알린다. 앵커 — `web/src/nodes/NodeActions.tsx::vmCount`, `crates/orbivisor-api/src/resources.rs::list`.
   - 의문: 설정의 노드 이름을 바꿔 다시 시작해도 기록의 이름은 옛것 그대로이고 오류나 경고가 없다. 처음 합류할 때만 이름을 견준다. 앵커 — `crates/orbivisord/src/bootstrap.rs::ensure_node`.
+- **증분 근거** — 노드 상세 시험은 보호 중인 사본과 선택 상자 부재를 확인한다. 동기화 중·중지, 예시 자원량과 링크는 코드로 확인했다.

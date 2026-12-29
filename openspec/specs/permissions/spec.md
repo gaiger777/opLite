@@ -1,6 +1,6 @@
 # permissions
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 175 · 안내서 `docs/guide/folders.md#권한`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 175, 183, 178 · 안내서 `docs/guide/folders.md#권한`
 
 ## Purpose
 
@@ -169,6 +169,12 @@ API는 그 역할을 주는 grant가 하나라도 있으면 `DELETE /access-role
 
 API는 `POST /grants`에서 사용자나 로컬 그룹인 `principal`, 내장이나 사용자 정의인 `role`, 루트·폴더·자원인 `target`을 받고, `propagate`가 없으면 `true`로 보아야 한다(SHALL).
 
+#### Scenario: 네트워크 자원에 따른 권한 범위
+
+- **WHEN** 올린 인증서와 포트 미러링을 조회하거나 바꾼다
+- **THEN** `tls-certificate` 생성은 네트워크 폴더의 `network.config`, 개별 읽기는 객체 읽기 권한, 변경·삭제는 해당 객체의 `network.config`를 확인하고 네트워크 폴더의 권한을 반영한다
+- **AND** 미러링의 전역 조회는 루트 `cluster.read`, 작성·변경·삭제는 루트 `cluster.admin`, VM별 조회는 해당 VM 읽기 권한을 요구한다
+
 #### Scenario: 폴더에 준다
 
 - **WHEN** 관리자가 `principal: {"type": "group", "id": …}`, `role: {"type": "builtin", "role": "operator"}`, `target: {"type": "folder", "id": …}`로 `POST /grants`를 부른다
@@ -178,7 +184,7 @@ API는 `POST /grants`에서 사용자나 로컬 그룹인 `principal`, 내장이
 
 - **WHEN** 역할을 `none`으로 하거나, 대상을 `volume`이나 `backup` 종류의 자원으로 한다
 - **THEN** 400 `invalid_request`다
-- **AND** 자원 대상은 `vm`, `network`, `router`, `floating-ip`, `load-balancer`, `network-migration`, `security-group`, `storage-pool`, `node`, `node-group`만 받는다
+- **AND** 자원 대상은 `vm`, `network`, `router`, `floating-ip`, `load-balancer`, `tls-certificate`, `network-migration`, `security-group`, `storage-pool`, `node`, `node-group`만 받는다
 
 #### Scenario: 같은 grant를 다시 준다
 
@@ -328,7 +334,7 @@ API는 `GET /grants`와 `GET /grants/{id}`에서 루트의 `cluster.admin`이 �
 
 ### Requirement: grant 목록은 대상과 주체로 좁힌다
 
-API는 `GET /grants`의 `target`(`root`, `folder/<id>`, 또는 `vm`·`network`·`storage-pool`·`router`·`floating-ip`·`load-balancer`·`network-migration`의 `<종류>/<id>`)과 `principal`(`user/<id>`,
+API는 `GET /grants`의 `target`(`root`, `folder/<id>`, 또는 `vm`·`network`·`storage-pool`·`router`·`floating-ip`·`load-balancer`·`tls-certificate`·`network-migration`의 `<종류>/<id>`)과 `principal`(`user/<id>`,
 `group/<id>`)에 정확히 맞는 grant만 답하고, 꼴이 다른 값은 400으로 거절해야 한다(SHALL).
 
 #### Scenario: 폴더 하나의 grant
@@ -344,7 +350,7 @@ API는 `GET /grants`의 `target`(`root`, `folder/<id>`, 또는 `vm`·`network`·
 
 ### Requirement: 주체나 대상이 없어진 grant는 지운다
 
-API는 사용자·폴더·VM·네트워크·스토리지 풀·라우터·유동 IP·부하 분산기·네트워크 옮기기를 지우는 요청에서 그것을 지운 직후에, 리더는 60초 간격으로, 없는 주체나 없는 대상을 가리키는 grant를 한 번에
+API는 사용자·폴더·VM·네트워크·스토리지 풀·라우터·유동 IP·부하 분산기·올린 TLS 인증서·네트워크 옮기기를 지우는 요청에서 그것을 지운 직후에, 리더는 60초 간격으로, 없는 주체나 없는 대상을 가리키는 grant를 한 번에
 200개까지 지워야 한다(SHALL).
 
 #### Scenario: 노드와 그룹에 직접 건 권한이 남는다
@@ -475,7 +481,7 @@ CLI는 `grant add`와 `grant list`에서 사용자·그룹·역할의 이름과 
 
 - **WHEN** `--on`에 `<종류>/<이름>`을 준다
 - **THEN** 종류는 `vm`, `network`, `router`, `floating-ip`(`fip`), `load-balancer`(`lb`), `storage-pool`(`pool`), `node`, `node-group`이다
-- **AND** API가 받는 `security-group`과 `network-migration`은 `unknown kind`로 실패하고 grant는 생기지 않는다
+- **AND** API가 받는 `security-group`·`tls-certificate`·`network-migration`은 `unknown kind`로 실패하고 grant는 생기지 않는다
 
 #### Scenario: 사용자 목록을 읽을 수 없는 위임자
 
@@ -614,7 +620,7 @@ API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에
 | 내장 역할은 바꾸거나 지울 수 없다 | `crates/orbivisor-api/src/permissions.rs::builtin_fixed` `crates/orbivisor-api/src/permissions.rs::builtin_named` | `crates/orbivisor-api/tests/permissions.rs::delegation_cannot_escalate` | 시험 |
 | 역할을 바꾸면 그 역할의 모든 grant가 바뀐다 | `crates/orbivisor-api/src/permissions.rs::update_access_role` `crates/orbivisor-api/src/resources.rs::if_match` `crates/orbivisor-api/src/authz/mod.rs::bumps` | — | 코드 |
 | grant가 쓰는 역할은 지울 수 없다 | `crates/orbivisor-api/src/permissions.rs::delete_access_role` | `crates/orbivisor-api/tests/permissions.rs::delegation_cannot_escalate` | 시험 |
-| grant는 주체와 역할과 대상 하나씩이고 기본으로 아래로 내려간다 | `crates/orbivisor-types/src/authz.rs::GrantSpec` `crates/orbivisor-types/src/authz.rs::GrantTarget` `crates/orbivisor-types/src/folder.rs::of` `crates/orbivisor-api/src/permissions.rs::create_grant` | `crates/orbivisor-types/src/authz.rs::validates_grants` `crates/orbivisor-types/src/authz.rs::grant_storage_format` | 시험 |
+| grant는 주체와 역할과 대상 하나씩이고 기본으로 아래로 내려간다 | `crates/orbivisor-types/src/authz.rs::GrantSpec` `crates/orbivisor-types/src/authz.rs::GrantTarget` `crates/orbivisor-types/src/folder.rs::of` `crates/orbivisor-api/src/permissions.rs::create_grant` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/permissions.rs::object_target` `crates/orbivisor-api/src/authz/owners.rs` | `crates/orbivisor-types/src/authz.rs::validates_grants` `crates/orbivisor-types/src/authz.rs::grant_storage_format` `crates/orbivisor-api/tests/port_mirrors.rs` `crates/orbivisor-api/tests/lb_tls.rs` | 시험 |
 | 없는 주체와 역할은 400이고 없거나 볼 수 없는 대상은 404다 | `crates/orbivisor-api/src/permissions.rs::principal_name` `crates/orbivisor-api/src/permissions.rs::role_set` `crates/orbivisor-api/src/permissions.rs::check_delegation` | `crates/orbivisor-api/tests/permissions.rs::delegation_cannot_escalate` | 시험 |
 | 루트 grant는 `cluster.admin`이, 그 밖은 대상의 `permission.modify`가 있어야 준다 | `crates/orbivisor-api/src/permissions.rs::check_delegation` | `crates/orbivisor-api/tests/permissions.rs::delegation_cannot_escalate` `crates/orbivisor-api/tests/permissions.rs::a_non_propagating_grant_cannot_be_widened` | 시험 |
 | grant가 닿는 모든 곳에서 자기가 가진 권한만 준다 | `crates/orbivisor-api/src/permissions.rs::check_delegation` `crates/orbivisor-api/src/permissions.rs::contents_of` | `crates/orbivisor-api/tests/permissions.rs::delegation_cannot_escalate` `crates/orbivisor-api/tests/permissions.rs::a_non_propagating_grant_cannot_be_widened` | 시험 |
@@ -651,15 +657,15 @@ API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에
     `crates/orbivisor-types/src/authz.rs::Privilege`.
   - `docs/guide/folders.md#내장-역할과-전역-역할` — `operator` 줄에 `vm.disk`·`network.flows`·`gpu.use`·`node_group.assign`이 없다 — 코드의 `operator`에는 있다. 앵커 —
     `crates/orbivisor-types/src/authz.rs::builtin_privileges`.
-  - `docs/guide/folders.md#grant와-평가`, `docs/guide/folders.md#grant-주기와-보기` — 자원 대상은 VM·네트워크·스토리지 풀이다(400의 문구는 다섯 종류를 적는다) — 코드는 10종류를 받고, CLI의 `--on`도
+  - `docs/guide/folders.md#grant와-평가`, `docs/guide/folders.md#grant-주기와-보기` — 자원 대상은 VM·네트워크·스토리지 풀이다(400의 문구는 다섯 종류를 적는다) — 코드는 11종류를 받고, CLI의 `--on`도
     `router/`·`floating-ip/`·`load-balancer/`·`node/`·`node-group/`을 받는다. 앵커 — `crates/orbivisor-types/src/folder.rs::of`, `crates/orbivisorctl/src/access.rs::object_arg`.
   - `docs/guide/folders.md#위임과-상승-막기` — 위임자는 사용자 이름 대신 id로 주고, 웹은 이미 접근하는 주체를 고르기 목록으로 준다 — `GET /principals`로 이름을 찾을 수 있고 웹은 이것을 쓴다. id가
     드는 것은 CLI뿐이다. 앵커 — `crates/orbivisor-api/src/principals.rs::list_principals`, `web/src/permissions/PrincipalPicker.tsx::PrincipalPicker`.
-  - `GET /grants`의 `target` 설명(OpenAPI) — `floating-ip/<id>`까지만 적는다 — `load-balancer/<id>`와 `network-migration/<id>`도 받는다. 앵커 —
+  - `GET /grants`의 `target` 설명(OpenAPI) — `floating-ip/<id>`까지만 적는다 — `load-balancer/<id>`·`tls-certificate/<id>`·`network-migration/<id>`도 받는다. 앵커 —
     `crates/orbivisor-api/src/permissions.rs::parse_grant_target`.
   - `docs/superpowers/specs/2026-12-01-folder-workspace-design.md` §6.2·§8 — 주체 찾기는 표시 이름으로도 찾고 `display_name`을 준다 — 이름만 견주고 그런 칸이 없다. 앵커 —
     `crates/orbivisor-api/src/principals.rs::PrincipalMatch`.
-  - `docs/guide/folders.md#위임과-상승-막기` — 지우면 grant를 함께 지우는 대상은 폴더·VM·네트워크·풀이고 지운 뒤 곧바로다 — 라우터·유동 IP·부하 분산기·네트워크 옮기기도 곧바로 지우고, 다른 클러스터로 옮긴 VM처럼
+  - `docs/guide/folders.md#위임과-상승-막기` — 지우면 grant를 함께 지우는 대상은 폴더·VM·네트워크·풀이고 지운 뒤 곧바로다 — 라우터·유동 IP·부하 분산기·올린 TLS 인증서·네트워크 옮기기도 곧바로 지우고, 다른 클러스터로 옮긴 VM처럼
     지우기 요청을 거치지 않은 것은 다음 정리 때 지운다. 앵커 — `crates/orbivisor-api/src/permissions.rs::drop_orphans`.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 내장 역할은 admin·operator·viewer·auditor 네 종류다: API 답의 `revision`과 `id`, `operator`의 전체 목록(시험은 있어야 할 것과 없어야 할 것의 일부만 본다. `node_group.assign`·`node.maintain`·`node.power`는 보지 않는다).
@@ -669,12 +675,12 @@ API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에
     나머지 짝은 코드로 확인했다.
   - 역할 이름은 리소스 이름 꼴이고 내장 역할의 이름이 아니다: UUID 모양과 "이미 있는 이름". 시험은 타입의 검증만 보고 HTTP 상태는 보지 않는다. "역할은 아는 권한을 하나 이상 가진다"도 같다.
   - 내장 역할은 바꾸거나 지울 수 없다: 바꾸기. grant가 쓰는 역할은 지울 수 없다: 문구.
-  - grant는 주체와 역할과 대상 하나씩이고 기본으로 아래로 내려간다: 대상 `load-balancer`·`network-migration`·`security-group`. "같은 grant를 다시 준다"의 201은
+  - grant는 주체와 역할과 대상 하나씩이고 기본으로 아래로 내려간다: 대상 `load-balancer`·`tls-certificate`·`network-migration`·`security-group`. "같은 grant를 다시 준다"의 201은
     `a_non_propagating_grant_cannot_be_widened`가 지나가며 본다.
   - 없는 주체와 역할은 400이고 없거나 볼 수 없는 대상은 404다: "없는 사용자"와 없는 역할(요구사항의 앞 절반인 400). grant가 닿는 모든 곳에서 자기가 가진 권한만 준다: "루트에서 아래로 넓힌다", "범위 있는 토큰으로
     준다".
   - 빼기는 주기와 같은 규칙을 따른다: "대상이 이미 없다", "역할이 이미 없다", 볼 수 없는 grant의 404.
-  - 주체나 대상이 없어진 grant는 지운다: 네트워크·풀·라우터·유동 IP·부하 분산기·네트워크 옮기기의 지우기, 리더의 60초 정리, "한꺼번에 많이 남았다", "지우기 요청을 거치지 않고
+  - 주체나 대상이 없어진 grant는 지운다: 네트워크·풀·라우터·유동 IP·부하 분산기·올린 TLS 인증서·네트워크 옮기기의 지우기, 리더의 60초 정리, "한꺼번에 많이 남았다", "지우기 요청을 거치지 않고
     VM이 없어진다".
   - 역할과 grant를 바꾼 일은 감사에 남는다: 빼기의 설명, "내려가지 않는 grant와 미리 확인", "역할".
   - 주체 찾기는 두 글자부터 20개까지 이름만 준다: 이름 차례, `external`, `limit`이 0일 때.

@@ -1,6 +1,6 @@
 # version-compat
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 cluster · 계보 계획 32, 74, 79, 88, 177, 179, 178 · 안내서 `docs/guide/patching.md#스키마-판-규칙`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 cluster · 계보 계획 32, 74, 79, 88, 177, 179, 178, 182, 183, 184, 186, 185 · 안내서 `docs/guide/patching.md#스키마-판-규칙`
 
 ## Purpose
 
@@ -116,7 +116,7 @@ API는 클러스터 전체를 보는 공통 기능 검사로 막는 요청에서
 
 - **GIVEN** 일부 노드만 `lb-metrics`를 알린다
 - **WHEN** 새 노드에서 부하 분산기의 `lb`·`lb_scale`·`lb_list` 기록을 요청한다
-- **THEN** 위트니스를 건너뛰고 지원하는 노드에만 묻는다. `lb_scale`은 원본 VM을 볼 수 있을 때만 묻는다(원본이 없으면 루트 `system.read`). 상세 통신에 답한 노드와 통신 실패가 모두 없으면 409 `cluster_upgrading`이다
+- **THEN** 위트니스를 건너뛰고 지원하는 노드에만 묻는다. `lb_scale`은 자동 확장이 설정되어 원본 VM을 볼 수 있을 때만 묻는다(지정한 원본이 삭제됐으면 루트 `system.read`). 상세 통신에 답한 노드와 통신 실패가 모두 없으면 409 `cluster_upgrading`이다
 - **AND** 직접 새 경보 조건을 저장하는 공통 검사에서는 위트니스도 본다. SDN 권장 묶음은 이 기능이 빠지면 새 조건 둘을 빼고 만든다
 
 #### Scenario: 기능을 모르는 위트니스가 남아 있다
@@ -249,6 +249,11 @@ API는 `GET /cluster/features`에 로그인만 요구하고 권한은 보지 않
 노드는 클러스터를 한 노드씩 이 빌드로 바꾸는 동안 켜져 있으면 앞 판이든 이 빌드든 앞 판에서 만든 자료를 같은 `id`와 `spec`으로 답하고, 앞 판에서 만든 API 토큰과
 VM 만들기·지우기를 받아야 한다(SHALL).
 
+#### Scenario: 부하 분산 프록시와 TLS를 처음 포함하는 판으로 올린다
+
+- **WHEN** 이전 판이 남아 있고 새 노드에서 프록시 부하 분산기 생성·인증서 등록 또는 `sdn_lb_server_errors`·`sdn_lb_certificate_expiring` 조건을 쓰려고 한다
+- **THEN** 새 기능이 공통이 되기 전에는 409 `cluster_upgrading`이 우선한다. 앞 판이 이미 아는 기능은 신기능 거절 조건에서 뺀다
+
 #### Scenario: 앞 판에 부하 분산기 지표 기능이 없다
 
 - **WHEN** `lb-metrics`를 새로 알리는 노드로 순서대로 바꾸며 아직 앞 판이 남아 있는 동안 새 노드에 `sdn_lb_no_members`와 `sdn_lb_autoscale_max`를 각각 등록한다
@@ -344,7 +349,7 @@ VM 만들기·지우기를 받아야 한다(SHALL).
 | 클러스터가 쓸 수 있는 기능을 한 번에 읽는다 | `crates/orbivisor-api/src/cluster.rs::get_cluster_features` | `crates/orbivisor-api/tests/cluster.rs::cluster_features_are_read_by_any_principal` | 시험 |
 | 기능 목록은 로그인한 누구나 읽는다 | `crates/orbivisor-api/src/cluster.rs::get_cluster_features` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/cluster.rs::cluster_features_are_read_by_any_principal` | 시험 |
 | 웹 홈은 판이 섞인 동안 경고한다 | `web/src/dashboard/HealthStrip.tsx::nodeVersions` `web/src/dashboard/HealthStrip.tsx::HealthStrip` | `web/src/pages/DashboardPage.test.tsx` | 시험 |
-| 판이 섞인 동안에도 앞 판의 자료와 읽기·쓰기가 그대로 된다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-cluster/src/store.rs::init` `crates/orbivisord/src/data-format.txt` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` | `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
+| 판이 섞인 동안에도 앞 판의 자료와 읽기·쓰기가 그대로 된다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-cluster/src/store.rs::init` `crates/orbivisord/src/data-format.txt` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-types/src/node.rs::FEATURES` | `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
 | 더 새 판이 쓴 데이터 디렉터리로는 켜지 않는다 | `crates/orbivisord/src/data_format.rs::check_and_record` `crates/orbivisord/src/data_format.rs::DATA_FORMAT` `crates/orbivisord/src/main.rs::run` | `crates/orbivisord/src/data_format.rs::records_this_build_and_refuses_a_newer_one` `crates/orbivisord/tests/upgrade.rs::a_data_directory_of_a_newer_build_is_refused` | 시험 |
 | 열 수 있는 데이터 디렉터리에는 이 빌드의 번호를 적는다 | `crates/orbivisord/src/data_format.rs::check_and_record` | `crates/orbivisord/src/data_format.rs::records_this_build_and_refuses_a_newer_one` `crates/orbivisord/src/data_format.rs::an_older_directory_starts_even_with_the_legacy_feature_list` | 시험 |
 | 데몬은 스키마 판이 다른 클러스터 저장소를 쓰지 않는다 | `crates/orbivisor-cluster/src/store.rs::init` `crates/orbivisor-cluster/src/store.rs::SCHEMA_VERSION` `crates/orbivisor-cluster/src/state_machine.rs::install` | `crates/orbivisor-cluster/src/store.rs::newer_schema_is_refused` `crates/orbivisor-cluster/src/state_machine.rs::snapshot_with_newer_schema_is_refused` | 시험 |
@@ -428,3 +433,5 @@ VM 만들기·지우기를 받아야 한다(SHALL).
     `started_at`은 다음 등록까지 비어 있을 수 있다. 의심하는 까닭 — 갱신 함수의 주석은 옛 판 리더가 모르는 칸을 빼고 상태를 다시 쓰는 것을 고치려 한다고 했고, 이
     칸을 더하기 앞의 `NodeStatus`는 모르는 칸을 버린다. 비면 업그레이드 사전 점검이 형식이 섞였다고 경고한다(막지는 않는다). 앵커 —
     `crates/orbivisord/src/bootstrap.rs::refresh_features`, `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan`.
+- **이번 증분** — `lb-proxy`·`lb-tls`·`wire-encryption`·`port-mirror`·`router-bgp`·`sdn-failover`·`evpn-zone`이 새로 공지된다. `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build`의 위 사례는 이 중 첫 두 기능만 직접 다룬다.
+- **시험 중단** — `Q-1991`. `dd3d6195`에서 올리는 격리 시험은 `a4cb899c`와 `93aabc94`에서 각각 앞 판 노드 셋을 시작한 뒤 `MIXED_CHECKED`에 빠진 기능을 확인하는 단계에서 중단했다. 뒤의 프록시·TLS 조건과 노드별 교체는 이 실행으로 검증되지 않았다. [시험 기록](../../reviews/93aabc94/reproduction.md).
