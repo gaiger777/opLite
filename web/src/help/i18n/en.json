@@ -91,6 +91,32 @@
         "note": "Spreads connections to one address over several VMs.",
         "note2": "Health checks take out VMs that stop answering."
       },
+      "tlsCertificate": {
+        "alt": "TLS certificate diagram: upload a certificate and its private key and attach them to an HTTPS listener of a load balancer. Clients then connect over HTTPS and the target VMs receive HTTP.",
+        "client": "Client",
+        "lb": "Load balancer",
+        "listener": "HTTPS listener",
+        "server": "Web VM",
+        "cert": "TLS certificate",
+        "pair": "Certificate + private key",
+        "upload": "Upload",
+        "attach": "Attach to a listener",
+        "note": "The load balancer proxy handles encryption with the certificate and sends decrypted requests to the target VMs.",
+        "note2": "It is not renewed automatically, so replace it before it expires. Replacing it does not drop connections."
+      },
+      "portMirror": {
+        "alt": "Port mirroring diagram: packets that the source VM NIC sends and receives are copied to a sensor VM or an external collector. The original traffic is unchanged.",
+        "source": "Source VM",
+        "original": "Original traffic",
+        "network": "Network",
+        "copy": "Copy",
+        "sensor": "Sensor VM",
+        "sensorUse": "IDS, packet analysis",
+        "or": "or",
+        "collector": "External collector",
+        "note": "The original traffic is unchanged. Only copies over the per-node limit are dropped.",
+        "note2": "Copies sent to an external collector are not encrypted."
+      },
       "securityGroup": {
         "alt": "Security group diagram: incoming connections reach the VM only if a rule allows them; outgoing connections are allowed by default.",
         "vm": "VM",
@@ -1265,6 +1291,25 @@
         "when": "Keep it on. Without it, dead members still get connections.",
         "example": "interval 5 s, timeout 3 s, up after 2, down after 3 → a dead member is out in about 15 s",
         "caution": "Checks come from the network's health check address. If members' security groups block it, every member looks down. Members given by IP address instead of VM are not checked and always count as up."
+      }
+    },
+    "tlsCerts": {
+      "page": {
+        "what": "A certificate and private key that a load balancer uses to accept HTTPS connections. Upload certificates issued by your company CA or inside an air-gapped network.",
+        "how": "1. Upload the certificate (PEM) and its private key.\n2. Attach it to a TLS listener of a load balancer. A listener can have up to 16 certificates.\n3. When a client connects, the certificate that matches the requested domain is used. If none matches, the first one is used.\nThe load balancer proxy handles TLS and sends HTTP or TCP to the targets.",
+        "when": "To serve a website or API over HTTPS. For a public domain you can also get one automatically with ACME in Settings › Certificates. If the target VMs handle TLS themselves, use a TCP listener without a certificate.",
+        "diagram": "tlsCertificate",
+        "caution": "Uploaded certificates are not renewed automatically. An alert fires from 14 days before expiry, so replace them before then. The private key is never shown again after you save it."
+      }
+    },
+    "mirrors": {
+      "page": {
+        "what": "Port mirroring sends a copy of the packets that VM NICs send and receive to a sensor VM or an external collector. It does the same job as a mirror (SPAN) port on a physical switch.",
+        "how": "Pick a VM, folder, network, security group, or label as the source, and packets of the matching NICs are copied. VMs added later are included automatically, and copying continues when a VM migrates to another node.\nA sensor VM receives the original frames even on another node. External collectors receive them over ERSPAN or GRE.",
+        "when": "To send traffic to an intrusion detection (IDS) sensor or a packet analysis tool.",
+        "diagram": "portMirror",
+        "example": "All NICs on network web-net → NIC 2 of sensor VM ids\nNIC 1 of VM db1 → external collector 192.0.2.9 (ERSPAN, session ID 10) for 4 hours",
+        "caution": "Copies sent to an external collector are not encrypted, so use one only on a trusted network. Copies over the per-node limit are dropped (the original traffic is never limited). It is best to dedicate the sensor VM NIC to mirroring."
       }
     },
     "haChecks": {

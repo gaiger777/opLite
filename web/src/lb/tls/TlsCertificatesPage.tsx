@@ -1,7 +1,7 @@
 // 네트워크 › TLS 인증서(계획 178-3): 부하 분산기에 붙일 인증서를 올리고 바꾸고 지운다. 네트워크 폴더의 객체라 부하 분산기를
 // 다루는 사람이 여기서 다룬다(저절로 받는 ACME 인증서는 설정 › 인증서). 개인 키는 다시 보이지 않는다.
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, ShieldCheck } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -156,6 +156,7 @@ export function TlsCertificatesPage() {
       <PageHeader
         id="tls-certs-title"
         nav="/tls-certificates"
+        help="tlsCerts"
         intro={t("lbTls.intro")}
         actions={
           perms.anywhere("network.config") && (
@@ -180,7 +181,8 @@ export function TlsCertificatesPage() {
         empty={t("lbTls.empty")}
         emptyState={
           <EmptyState
-            icon={ShieldCheck}
+            diagram="tlsCertificate"
+            help="tlsCerts.page"
             title={t("lbTls.empty")}
             description={t("lbTls.emptyHint")}
           />

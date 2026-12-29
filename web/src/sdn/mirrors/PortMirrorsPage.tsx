@@ -207,6 +207,7 @@ export function PortMirrorsPage() {
       <PageHeader
         id="port-mirrors-title"
         nav="/port-mirrors"
+        help="mirrors"
         intro={t("mirrors.intro")}
         actions={
           admin &&
@@ -235,7 +236,8 @@ export function PortMirrorsPage() {
           empty={t("mirrors.empty")}
           emptyState={
             <EmptyState
-              icon={CopyPlus}
+              diagram="portMirror"
+              help="mirrors.page"
               title={t("mirrors.empty")}
               description={t("mirrors.emptyHint")}
             />

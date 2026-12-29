@@ -523,6 +523,95 @@ function LoadBalancer() {
   );
 }
 
+/** TLS 인증서: 올린 인증서를 로드 밸런서의 HTTPS 리스너에 붙인다. 바깥은 HTTPS, 대상에게는 푼 것 */
+function TlsCertificate() {
+  const d = useD("tlsCertificate");
+  return (
+    <Frame id="tlsCertificate" h={236}>
+      <Box x={6} y={24} w={66} h={36} tone="muted" label={d("client")} />
+      <Arrow x1={74} y1={42} x2={114} y2={42} tone="ok" label="HTTPS" />
+      <Box x={116} y={16} w={94} h={52} tone="warn" />
+      <L x={163} y={33} size={10.5}>
+        {d("lb")}
+      </L>
+      <L x={163} y={51} size={10}>
+        {d("listener")}
+      </L>
+      <Arrow x1={212} y1={36} x2={248} y2={25} />
+      <Arrow x1={212} y1={48} x2={248} y2={59} />
+      <L x={232} y={42.5} size={10} tone="muted">
+        HTTP
+      </L>
+      <Box x={250} y={11} w={64} h={28} tone="ok" label={`${d("server")} 1`} />
+      <Box x={250} y={45} w={64} h={28} tone="ok" label={`${d("server")} 2`} />
+      <Arrow x1={163} y1={106} x2={163} y2={71} tone="brand" />
+      <Step x={178} y={89} n={2} />
+      <L x={191} y={89} anchor="start" size={10}>
+        {d("attach")}
+      </L>
+      <Box x={95} y={108} w={136} h={42} tone="brand" />
+      <L x={163} y={121} size={10.5} bold>
+        {d("cert")}
+      </L>
+      <L x={163} y={138} size={10}>
+        {d("pair")}
+      </L>
+      <Step x={16} y={129} n={1} />
+      <L x={29} y={129} anchor="start" size={10}>
+        {d("upload")}
+      </L>
+      <Arrow x1={67} y1={129} x2={93} y2={129} tone="brand" />
+      <Note y={162} plain>
+        {d("note")}
+      </Note>
+      <Note y={198}>{d("note2")}</Note>
+    </Frame>
+  );
+}
+
+/** 포트 미러링: 원본 NIC의 패킷을 복사해 센서 VM이나 외부 수집기로. 원본 통신은 그대로 */
+function PortMirror() {
+  const d = useD("portMirror");
+  return (
+    <Frame id="portMirror" h={210}>
+      <Box x={6} y={20} w={70} h={36} tone="brand" label={d("source")} />
+      <Box x={76} y={28} w={34} h={20} label="NIC" />
+      <Arrow x1={170} y1={38} x2={113} y2={38} tone="ok" />
+      <Arrow x1={170} y1={38} x2={238} y2={38} tone="ok" />
+      <L x={175} y={27} size={10} tone="ok">
+        {d("original")}
+      </L>
+      <Box x={240} y={20} w={74} h={36} tone="muted" label={d("network")} />
+      <Arrow x1={93} y1={50} x2={78} y2={98} tone="brand" dashed />
+      <Arrow x1={93} y1={50} x2={236} y2={98} tone="brand" dashed />
+      <L x={118} y={82} size={10} tone="brand">
+        {d("copy")}
+      </L>
+      <Box x={10} y={100} w={132} h={42} tone="ok" />
+      <L x={76} y={113} size={10.5} bold>
+        {d("sensor")}
+      </L>
+      <L x={76} y={130} size={10}>
+        {d("sensorUse")}
+      </L>
+      <L x={160} y={121} size={10} tone="muted">
+        {d("or")}
+      </L>
+      <Box x={178} y={100} w={132} h={42} tone="warn" />
+      <L x={244} y={113} size={10.5} bold>
+        {d("collector")}
+      </L>
+      <L x={244} y={130} size={10}>
+        ERSPAN · GRE
+      </L>
+      <Note y={154} plain>
+        {d("note")}
+      </Note>
+      <Note y={184}>{d("note2")}</Note>
+    </Frame>
+  );
+}
+
 /** 보안 그룹: 들어오는 규칙(허용·막음), 나가는 것 */
 function SecurityGroup() {
   const d = useD("securityGroup");
@@ -906,6 +995,8 @@ const DIAGRAMS: Record<DiagramId, () => React.ReactNode> = {
   router: Router,
   floatingIp: FloatingIp,
   loadBalancer: LoadBalancer,
+  tlsCertificate: TlsCertificate,
+  portMirror: PortMirror,
   securityGroup: SecurityGroup,
   placement: Placement,
   storageSharing: StorageSharing,

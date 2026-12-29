@@ -8,6 +8,8 @@ export const DIAGRAM_IDS = [
   "router",
   "floatingIp",
   "loadBalancer",
+  "tlsCertificate",
+  "portMirror",
   "securityGroup",
   "placement",
   "storageSharing",
