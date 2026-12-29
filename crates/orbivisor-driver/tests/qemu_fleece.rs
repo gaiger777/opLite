@@ -106,6 +106,7 @@ fn spec(disks: Vec<RuntimeDisk>) -> VmRuntimeSpec {
         host_placement: None,
         pinning: None,
         free_page_reporting: false,
+        balloon: false,
         hardened: false,
         confidential: None,
         container: None,

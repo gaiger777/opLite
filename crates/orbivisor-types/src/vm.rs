@@ -1717,6 +1717,11 @@ pub struct RunningHardware {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub free_page_reporting: bool,
+    /// 켤 때 노드가 크기를 바꿀 수 있는 벌룬(`deflate-on-oom=on`, 계획 188)을 달았다. 받는 쪽도 같은 장치로 켠다. 거짓이면
+    /// 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub balloon: bool,
     /// 이 QEMU의 판(계획 143-4 — 켤 때 그 노드의 QEMU 판, 라이브로 옮긴 뒤에는 대상 노드의 판). 스케줄러가 더 옛 QEMU
     /// 노드로 옮기지 않는 데 쓴다. 없으면(옛 기록) 보지 않는다(받는 쪽이 다시 본다).
     #[serde(default, skip_serializing_if = "Option::is_none")]

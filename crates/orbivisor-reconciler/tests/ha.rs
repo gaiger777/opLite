@@ -1356,6 +1356,7 @@ async fn received_ha_vm_is_continued_only_with_the_lease() {
         host_placement: None,
         pinning: None,
         free_page_reporting: false,
+        balloon: false,
         hardened: false,
         confidential: None,
         container: None,

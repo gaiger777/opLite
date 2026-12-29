@@ -150,7 +150,7 @@ impl GuestInfoStore {
         (at.elapsed() < GUEST_GPU_MAX_AGE).then(|| list.clone())
     }
 
-    fn cached(&self, vm: Uuid) -> Option<GuestInfo> {
+    pub fn cached(&self, vm: Uuid) -> Option<GuestInfo> {
         self.infos.lock().unwrap().get(&vm).cloned()
     }
 

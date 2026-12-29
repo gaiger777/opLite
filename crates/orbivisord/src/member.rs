@@ -1687,7 +1687,7 @@ impl Member {
         // 메모리 회수(계획 188, Linux만)
         let reclaim = cfg!(target_os = "linux").then(|| {
             on(&rt.work, || {
-                crate::reclaim::Reclaimer::spawn(cluster.clone())
+                crate::reclaim::Reclaimer::spawn(cluster.clone(), hv.clone(), guest.clone())
             })
         });
         let history = history.enabled().then(|| {

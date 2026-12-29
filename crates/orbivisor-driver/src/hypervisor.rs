@@ -775,6 +775,10 @@ pub trait Hypervisor: Send + Sync {
         timeout: Duration,
     ) -> Result<u32, DriverError>;
 
+    /// 벌룬(계획 188)이 게스트에서 가져온 메모리(바이트)를 돌려준다. `take`를 주면 먼저 가져올 양을 그 값으로 바꾼다: 게스트가
+    /// 천천히 따라오므로 돌려주는 값은 아직 옛 값일 수 있다. 벌룬 장치가 없거나 오래 걸리는 작업 중이면 오류다.
+    async fn balloon(&self, id: Uuid, take: Option<u64>) -> Result<u64, DriverError>;
+
     /// 실행 중인 VM의 루트 포트 `hp{port}`에 `index`번째 디스크(`disk{index}`, virtio-blk만)를 붙인다. 볼륨은
     /// 호출자가 켜 둔다. 장치 `disk{index}-dev`가 이미 있으면 아무것도 하지 않고 `AlreadyPresent`이고, 장치 없이
     /// 남은 블록 노드(앞서 중단된 붙이기)는 먼저 닫는다. 중간에 실패하면 연 블록 노드를 닫고 오류다.

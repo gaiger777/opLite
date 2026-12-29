@@ -3615,6 +3615,26 @@ impl Hypervisor for QemuHypervisor {
         })
     }
 
+    async fn balloon(&self, id: Uuid, take: Option<u64>) -> Result<u64, DriverError> {
+        if let Some(op) = self.busy_with(id) {
+            return Err(DriverError::InvalidSpec(format!("VM {id} is busy: {op}")));
+        }
+        let handle = self.running_handle(id)?;
+        let bytes = async |command: &'static str, field: &str| {
+            let v = qmp_call(handle.qmp.execute(command, None), command).await?;
+            v[field]
+                .as_u64()
+                .ok_or_else(|| DriverError::from(QmpError::Protocol(format!("{command}: {v}"))))
+        };
+        // QEMU의 벌룬 값은 켤 때의 메모리(`-m`)에서 뺀 크기다. 꽂은 virtio-mem은 세지 않는다.
+        let base = bytes("query-memory-size-summary", "base-memory").await?;
+        if let Some(take) = take {
+            let args = json!({ "value": base.saturating_sub(take) });
+            qmp_call(handle.qmp.execute("balloon", Some(args)), "QMP balloon").await?;
+        }
+        Ok(base.saturating_sub(bytes("query-balloon", "actual").await?))
+    }
+
     async fn set_memory(
         &self,
         id: Uuid,
@@ -6950,6 +6970,7 @@ mod tests {
             host_placement: None,
             pinning: None,
             free_page_reporting: false,
+            balloon: false,
             hardened: false,
             confidential: None,
             container: None,
@@ -7439,6 +7460,7 @@ time.sleep(60)
         // `add-fd`로 받은 fd 묶음(번호, 이름표 — 계획 98-3). 번호는 0부터 차례로 준다.
         let mut fdsets: Vec<(u64, String)> = Vec::new();
         let mut next_fdset = 0u64;
+        let mut balloon = 1u64 << 30;
         // id 있는 장치: 디스크 두 개와 NIC 하나를 가진 VM. `device_add`가 더하고 `device_del`(내려 줌)이 뺀다.
         let mut devices: Vec<String> = ["disk0-dev", "disk1-dev", "nic0"]
             .map(String::from)
@@ -7591,6 +7613,14 @@ time.sleep(60)
                             cmd["arguments"]["value"].as_str().unwrap().into();
                         serde_json::json!({})
                     }
+                    "query-memory-size-summary" => {
+                        serde_json::json!({ "base-memory": 1u64 << 30, "plugged-memory": 0 })
+                    }
+                    "balloon" => {
+                        balloon = cmd["arguments"]["value"].as_u64().unwrap();
+                        serde_json::json!({})
+                    }
+                    "query-balloon" => serde_json::json!({ "actual": balloon }),
                     "qom-set" => {
                         mem.lock().unwrap().0 = cmd["arguments"]["value"].as_u64().unwrap();
                         serde_json::json!({})
@@ -11717,6 +11747,22 @@ time.sleep(60)
             "{gets:?}"
         );
         assert!(gets.len() >= 5, "{gets:?}");
+    }
+
+    /// 벌룬(계획 188): 가져올 양을 켤 때의 메모리에서 뺀 크기로 QEMU에 준다.
+    #[tokio::test]
+    async fn balloon_targets_are_below_the_boot_memory() {
+        let tmp = short_tempdir();
+        let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
+        assert_eq!(hv.balloon(id, None).await.unwrap(), 0);
+        assert_eq!(sent(&fake, &["balloon"]), []);
+        assert_eq!(hv.balloon(id, Some(256 << 20)).await.unwrap(), 256 << 20);
+        assert_eq!(hv.balloon(id, None).await.unwrap(), 256 << 20);
+        let sets = sent(&fake, &["balloon"]);
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0].1["value"], 768u64 << 20);
+        let _busy = hv.busy(id, "snapshot-save");
+        assert!(hv.balloon(id, None).await.is_err());
     }
 
     /// 실행 중 붙이는 디스크 파일(opld가 열어 넘긴다 — 계획 98-3): backing 없는 qcow2 v3 헤더

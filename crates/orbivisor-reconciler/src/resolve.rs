@@ -528,6 +528,7 @@ async fn resolve(
         host_placement: None,
         pinning: None,
         free_page_reporting: false,
+        balloon: false,
         // 강화 VM(계획 104 §5)은 노드가 KSM을 켰어도 메모리를 합치지 않는다.
         hardened: vm.spec.hardened,
         // 기밀 VM(계획 106 §4): VM을 가리키는 값(SNP host_data·TDX mrconfigid)을 VM id로 셈한다.
@@ -599,6 +600,7 @@ pub fn apply_hardware(spec: &mut VmRuntimeSpec, hw: &RunningHardware, vm: &VmSpe
     spec.agent_port = hw.agent_port;
     spec.tools_cd = hw.tools_cd;
     spec.free_page_reporting = hw.free_page_reporting;
+    spec.balloon = hw.balloon;
     if !hw.cdroms.is_empty()
         && hw.cdroms.len() == spec.cdroms.len()
         && hw.disks.len() == spec.disks.len()

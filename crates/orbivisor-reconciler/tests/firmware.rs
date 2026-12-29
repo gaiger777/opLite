@@ -191,6 +191,7 @@ async fn received_vm_is_not_fetched() {
         host_placement: None,
         pinning: None,
         free_page_reporting: false,
+        balloon: false,
         hardened: false,
         confidential: None,
         container: None,

@@ -706,6 +706,8 @@ struct MockState {
     catch_up_passes: Option<u8>,
     /// 따라잡기를 마치고 스위치오버를 기다리는 VM
     catching_up: HashMap<Uuid, CatchUpState>,
+    /// 벌룬이 가져온 메모리(바이트)
+    balloons: HashMap<Uuid, u64>,
     /// `set_guest_info`로 정한 VM별 게스트 정보. 다시 켜도 남는다.
     guest_infos: HashMap<Uuid, GuestInfo>,
     /// `set_log`로 정한 VM 로그(계획 138-2)
@@ -3441,6 +3443,15 @@ impl Hypervisor for MockHypervisor {
         })
     }
 
+    /// 게스트가 곧바로 따라온다.
+    async fn balloon(&self, id: Uuid, take: Option<u64>) -> Result<u64, DriverError> {
+        let mut st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        let taken = st.balloons.entry(id).or_default();
+        *taken = take.unwrap_or(*taken);
+        Ok(*taken)
+    }
+
     /// virtio-mem이 없는 VM은 실제 QEMU처럼 `DeviceNotFound`, 크기를 넘으면 오류다. 컨테이너는 virtio-mem 없이 바뀐다.
     async fn set_memory(
         &self,
@@ -4000,6 +4011,7 @@ mod tests {
             host_placement: None,
             pinning: None,
             free_page_reporting: false,
+            balloon: false,
             hardened: false,
             confidential: None,
             container: None,

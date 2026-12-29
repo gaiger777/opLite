@@ -627,6 +627,13 @@ impl Hypervisor for SplitHypervisor {
         self.qemu.set_memory(id, plugged_mib, timeout).await
     }
 
+    async fn balloon(&self, id: Uuid, take: Option<u64>) -> Result<u64, DriverError> {
+        if self.containers.has(id) {
+            return Err(unsupported());
+        }
+        self.qemu.balloon(id, take).await
+    }
+
     async fn add_disk(
         &self,
         id: Uuid,

@@ -245,6 +245,7 @@ fn blank(id: Uuid) -> VmRuntimeSpec {
         container: None,
         gpus: Vec::new(),
         free_page_reporting: false,
+        balloon: false,
         guest_os: None,
         scsi_controller: false,
         guest_agent: false,

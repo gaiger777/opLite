@@ -926,13 +926,17 @@ fn build(
         a.opt(flag, value);
     }
 
-    // 빈 메모리 돌려주기(계획 99 §4)도 앞 장치들의 PCI 주소가 그대로이게 맨 뒤에 단다. 풍선 크기는 바꾸지 않는다.
+    // 빈 메모리 돌려주기(계획 99 §4)와 벌룬(계획 188)도 앞 장치들의 PCI 주소가 그대로이게 맨 뒤에 장치 하나로 단다.
     // 기밀 VM은 풍선을 달지 않는다(게스트 메모리를 호스트가 돌려받지 못한다).
-    if spec.free_page_reporting && cvm.is_none() {
-        a.opt(
-            "-device",
-            "virtio-balloon-pci,id=balloon0,free-page-reporting=on".to_string(),
-        );
+    if (spec.free_page_reporting || spec.balloon) && cvm.is_none() {
+        let mut dev = "virtio-balloon-pci,id=balloon0".to_string();
+        if spec.free_page_reporting {
+            dev.push_str(",free-page-reporting=on");
+        }
+        if spec.balloon {
+            dev.push_str(",deflate-on-oom=on");
+        }
+        a.opt("-device", dev);
     }
 
     // 직렬 콘솔 기록(계획 138-2): virt 보드의 PL011(`-nodefaults`여도 있다)에 기록만 하는 백엔드를 단다 — 게스트가 보는 장치는
@@ -1939,6 +1943,7 @@ mod tests {
             host_placement: None,
             pinning: None,
             free_page_reporting: false,
+            balloon: false,
             hardened: false,
             confidential: None,
             container: None,
@@ -3843,6 +3848,19 @@ mod tests {
         let mut without = args.clone();
         without.drain(at - 2..at);
         assert_eq!(without, plain);
+        // 계획 188: 노드가 크기를 바꾸는 벌룬도 같은 장치다.
+        spec.balloon = true;
+        let args = build_cmdline(&spec, &x86_host(), &paths()).unwrap();
+        assert_eq!(
+            args[at - 1],
+            "virtio-balloon-pci,id=balloon0,free-page-reporting=on,deflate-on-oom=on"
+        );
+        spec.free_page_reporting = false;
+        let args = build_cmdline(&spec, &x86_host(), &paths()).unwrap();
+        assert_eq!(
+            args[at - 1],
+            "virtio-balloon-pci,id=balloon0,deflate-on-oom=on"
+        );
     }
 
     /// 계획 99 §3·§5: KSM 합치기를 끄면 `mem-merge=off`, TCG 번역 캐시는 `-accel tcg,tb-size=`(그때 `-machine`에 `accel=`
@@ -4167,6 +4185,7 @@ mod tests {
             memory_mib: 4096,
             guest_agent: true,
             free_page_reporting: true,
+            balloon: false,
             confidential: Some(orbivisor_types::cvm::RuntimeCvm::new(tech, Uuid::nil())),
             ..x86_spec()
         }

@@ -99,6 +99,10 @@ pub struct VmRuntimeSpec {
     /// 마이그레이션된다. 거짓이면 쓰지 않아 옛 정의·명령줄과 바이트까지 같다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub free_page_reporting: bool,
+    /// 노드가 크기를 바꾸는 벌룬(계획 188): 같은 장치에 `deflate-on-oom=on`을 더한다(게스트가 모자라면 스스로 되가져간다).
+    /// 게스트가 보는 기능이라 받는 쪽도 같은 값이어야 한다. 거짓이면 쓰지 않아 옛 정의·명령줄과 바이트까지 같다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub balloon: bool,
     /// 강화 VM(계획 104 §5): 노드가 KSM을 켰어도 `mem-merge=off`(다른 VM과 같은 페이지를 나누지 않음). 메모리 합치기는 장치가
     /// 아니라 받는 쪽과 달라도 마이그레이션된다. 거짓이면 쓰지 않아 옛 정의와 바이트까지 같다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

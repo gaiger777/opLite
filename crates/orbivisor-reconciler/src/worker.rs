@@ -18,10 +18,12 @@ use orbivisor_types::guest_tools::{
 };
 use orbivisor_types::hotplug::{self, Step};
 use orbivisor_types::node::{
-    FREE_PAGE_REPORTING, HA_PLACEMENT, HOTPLUG, NodeSpec, RESTORE_RUNNING_ON, all_have,
+    FREE_PAGE_REPORTING, HA_PLACEMENT, HOTPLUG, MEMORY_RECLAIM, NodeSpec, RESTORE_RUNNING_ON,
+    all_have,
 };
 use orbivisor_types::numa::ResolvedNuma;
 use orbivisor_types::placement::HaGroupSpec;
+use orbivisor_types::reclaim::{NoReclaim, no_reclaim};
 use orbivisor_types::runtime::{RuntimeTpm, VmRuntimeSpec};
 use orbivisor_types::snapshot::SnapshotSpec;
 use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec, is_shared};
@@ -2000,6 +2002,11 @@ impl Worker {
         hw.free_page_reporting = (self.config.free_page_reporting || own_kernel)
             && reports_free_pages(&vm.spec)
             && all_have(&nodes, FREE_PAGE_REPORTING);
+        // 회수가 꺼져 있어도 단다: 나중에 켜면 다시 켜지 않고 듣는다. 보장이 전체인 VM도 실행 중에 낮출 수 있다.
+        hw.balloon = matches!(
+            no_reclaim(&vm.spec, Some(&hw)),
+            None | Some(NoReclaim::FullGuarantee)
+        ) && all_have(&nodes, MEMORY_RECLAIM);
         hw
     }
 

@@ -202,6 +202,7 @@ fn spec(disk: PathBuf) -> VmRuntimeSpec {
         host_placement: None,
         pinning: None,
         free_page_reporting: false,
+        balloon: false,
         hardened: false,
         confidential: None,
         container: None,

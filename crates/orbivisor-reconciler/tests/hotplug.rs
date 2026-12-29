@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use common::{Env, vm};
 use orbivisor_driver::Hypervisor;
-use orbivisor_types::node::{FREE_PAGE_REPORTING, HOTPLUG, Node, NodeHotplug, NodeSpec, PLACEMENT};
+use orbivisor_types::node::{
+    FREE_PAGE_REPORTING, HOTPLUG, MEMORY_RECLAIM, Node, NodeHotplug, NodeSpec, PLACEMENT,
+};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{HOTPLUG_PORTS, VmRuntimeSpec};
 use orbivisor_types::snapshot::SnapshotSpec;
@@ -178,6 +180,32 @@ async fn free_page_reporting_needs_the_setting_and_every_node() {
     let got = old.wait(vm.id, "running", running).await;
     assert!(!last_launch(&old, vm.id).free_page_reporting);
     assert!(!got.status.hardware.unwrap().free_page_reporting);
+}
+
+/// 계획 188: 모든 노드가 `memory-reclaim`을 알리면 노드가 크기를 바꾸는 벌룬을 달고 기록한다. 한 노드라도 알리지
+/// 않으면(업그레이드 중) 달지 않는다.
+#[tokio::test]
+async fn the_balloon_needs_every_node() {
+    let env = Env::start().await;
+    add_node(&env, env.node, &[HOTPLUG, MEMORY_RECLAIM], Some(ALL)).await;
+    let vm = hot_vm(env.node);
+    env.create(&vm).await;
+    let got = env
+        .wait(vm.id, "running with hardware", |v| {
+            running(v) && v.status.hardware.is_some()
+        })
+        .await;
+    assert!(last_launch(&env, vm.id).balloon);
+    assert!(got.status.hardware.unwrap().balloon);
+
+    let old = Env::start().await;
+    add_node(&old, old.node, &[HOTPLUG, MEMORY_RECLAIM], Some(ALL)).await;
+    add_node(&old, Uuid::now_v7(), &[HOTPLUG], None).await;
+    let vm = hot_vm(old.node);
+    old.create(&vm).await;
+    let got = old.wait(vm.id, "running", running).await;
+    assert!(!last_launch(&old, vm.id).balloon);
+    assert!(!got.status.hardware.unwrap().balloon);
 }
 
 /// 이 노드가 CPU 핫플러그를 못 하면 vCPU 상한을 두지 않고, virtio-mem이 없으면 메모리 상한이 켤 때 메모리다.

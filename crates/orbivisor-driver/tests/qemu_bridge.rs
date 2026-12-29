@@ -91,6 +91,7 @@ fn spec(bridge: &str) -> VmRuntimeSpec {
         appliance: None,
         gpus: Vec::new(),
         free_page_reporting: false,
+        balloon: false,
         guest_os: None,
         scsi_controller: false,
         id,

@@ -1109,6 +1109,7 @@ async fn running_block_vm(env: &Env, admin: &Client, name: &str, disks: &[&str])
         host_placement: None,
         pinning: None,
         free_page_reporting: false,
+        balloon: false,
         hardened: false,
         confidential: None,
         container: None,
