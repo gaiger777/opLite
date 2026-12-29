@@ -1,6 +1,6 @@
 # home-usage
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 web · 계보 계획 80, 85, 86, 147, 161, 177 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 web · 계보 계획 80, 85, 86, 147, 161, 177 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
 
 ## Purpose
 
@@ -785,7 +785,7 @@
 - **실기 미확인**: 계획 86은 완료 기준의 실험실 확인(설계 §8의 차례)이 남았다고 적었다. 그 차례에 "권유 보임"과 "대시보드 분모 바뀜"이 있어 두 요구사항에만 표시했다(대장 `U-1`). "초과" 꼬리표는 그 차례에 없어
   붙이지 않았다. 뒤의 `docs/superpowers/plans/2026-12-04-remaining-work.md`는 실험실에서 CPU ×4를 켜 두었다고만 적었고 화면을 확인했다는 글은 아니다.
 - **문서와 코드의 차이**:
-  - `D-1414` — `web/src/dashboard/usage.ts::LIVE_BRIDGE_SLOTS` 주석은 빈 눈금 12개까지 잇는다고 한다. `clusterLive`는 앞뒤 표본의 눈금 번호 차이가 12 이하인지 보므로 사이의 빈 눈금은 최대 11개다.
+  - `D-1414` — `LIVE_BRIDGE_SLOTS`의 주석을 양쪽 표본의 간격 12칸, 사이의 빈 눈금 최대 11개로 고쳤다. 보간 동작은 그대로다.
   - `docs/guide/web-ui.md` 홈과 첫 걸음 "VM별 사용량" — 노드마다 상위 3대다 — 노드 하나를 고르면 최대 8대다. `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget`
   - 같은 절 "VM별 사용량" — 둘째 줄에는 노드와 IP가 있다 — 노드별 보기에서 노드 이름은 머리에만 있다. `web/src/dashboard/VmUsageWidget.tsx::SubLine`
   - 같은 절 "VM별 사용량" — 지금 가장 큰 VM을 요약한다 — 기존 순위를 유지하는 동안에는 현재 값이 역전돼도 첫 번째 `ok` VM을 쓴다. `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget`

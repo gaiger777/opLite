@@ -1,6 +1,6 @@
 # vm-create-wizard
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 compute · 계보 계획 71, 77, 103, 104, 116, 129 · 안내서 `docs/guide/web-ui.md#vm-만들기-화면`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 compute · 계보 계획 71, 77, 103, 104, 116, 129 · 안내서 `docs/guide/web-ui.md#vm-만들기-화면`
 
 ## Purpose
 
@@ -402,6 +402,15 @@
 - **WHEN** 폴더처럼 만들기 화면이 CLI 플래그로 옮기지 않는 값을 정했다
 - **THEN** CLI 탭은 그 값을 이름과 함께 주석 줄로 알린다
 
+### Requirement: 만들기 명령에 보장 메모리 반영
+
+웹의 VM 생성 명령은 보장 메모리를 입력한 경우에만 `--memory-guarantee`를 포함해야 한다(SHALL).
+
+#### Scenario: 0을 생략하지 않는다
+
+- **WHEN** 보장 입력란에 `0`을 적었다
+- **THEN** 0도 명령 인자로 남고 빈칸은 생략된다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -422,6 +431,7 @@
 | 템플릿 바탕은 볼륨과 VM 대신 배포를 요청한다 | `web/src/vmBuilder/model/requests.ts::requests` `web/src/vmBuilder/model/requests.ts::checkBody` `web/src/vmBuilder/model/accepts.ts::accepts` `web/src/vmBuilder/model/drop.ts::templateValues` | `web/src/vmBuilder/BuilderPage.test.tsx` `web/src/vmBuilder/model/requests.test.ts` `web/src/vmBuilder/model/model.test.ts` | 시험 |
 | 바로 만들기는 가장 새 리눅스 템플릿으로 곧장 만든다 | `web/src/vmBuilder/model/purposes.ts::quickOs` `web/src/vmBuilder/model/purposes.ts::quickState` | `web/src/vmBuilder/model/purposes.test.ts` `web/src/vmBuilder/BuilderPage.test.tsx` | 시험 |
 | 요청 보기는 만들기와 같은 요청을 비밀번호를 가려 보인다 | `web/src/vmBuilder/model/requests.ts::jsonText` `web/src/vmBuilder/model/requests.ts::masked` `web/src/vmBuilder/model/cli.ts::cliText` `web/src/vmBuilder/model/cli.ts::cliPlan` | `web/src/vmBuilder/model/requests.test.ts` `web/src/vmBuilder/model/cli.test.ts` `web/src/vmBuilder/BuilderPage.test.tsx` | 시험 |
+| 만들기 명령에 보장 메모리 반영 | `web/src/vmBuilder/model/cli.ts::vmCreate` `web/src/vmBuilder/model/state.ts` | — | 코드 |
 
 ## 확인 메모
 

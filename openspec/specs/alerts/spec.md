@@ -1,6 +1,6 @@
 # alerts
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 observe · 계보 계획 60, 79, 111, 177, 178, 181, 182, 183, 184, 185 · 안내서 `docs/guide/cluster.md#평가와-상태`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 observe · 계보 계획 60, 79, 111, 177, 178, 181, 182, 183, 184, 185 · 안내서 `docs/guide/cluster.md#평가와-상태`
 
 ## Purpose
 
@@ -182,6 +182,11 @@ id가 가장 작은 노드가, VM 이중화·노드 꺼짐·링크·하드웨어
 ### Requirement: 리더 경보는 사라진 대상을 해제로 알린다
 
 리더는 울리던 리더 경보의 대상이 지워지면 60초를 기다리지 않고 그 경보를 빼고, `send_resolved`가 켜진 규칙이면 해제를 알려야 한다(SHALL).
+
+#### Scenario: VM USB 연결 해제와 경보 정리
+
+- **WHEN** 기존 미연결 경보가 있고 해당 USB 참조가 제거되었다
+- **THEN** 목록을 정상적으로 읽은 평가에서 더 이상 대상이 아니다. 목록을 읽지 못한 회차는 평가를 건너뛴다
 
 #### Scenario: 지운 대상
 
@@ -678,6 +683,7 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
 - **WHEN** SDN 묶음의 `sdn-lb-no-members`와 `sdn-lb-autoscale-max`가 `front`에 울리고 화면 언어가 한국어다
 - **THEN** 제목은 각각 "로드 밸런서에 정상 대상 없음"과 "자동 확장 최대치에서 부하 높음"이고 활성 탭의 대상은 `load_balancer/front`다
 - **AND** 원인·해결 문구를 받아 펼치면 앞 조건은 대상 VM 전원과 서비스 포트를 확인하라고, 뒤 조건은 최대 수를 올리거나 원본 VM의 CPU·메모리를 늘리라고 안내한다
+- **AND** 이름만 추천 규칙과 일치하고 전달받은 조건이 다르면 원래 규칙 이름을 보인다
 
 ### Requirement: 웹에서 경보 줄이나 무음 탭으로 무음을 다룬다
 
@@ -725,7 +731,7 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
 | 거짓인 채 60초가 지나야 풀린다 | `crates/orbivisor-types/src/alert.rs::advance` `crates/orbivisor-types/src/alert.rs::RESOLVE_AFTER_MS` | `crates/orbivisor-api/tests/alerts.rs::a_metric_alert_goes_pending_firing_repeats_and_resolves` `crates/orbivisor-types/src/alert.rs::pending_firing_repeat_resolved` | 시험 |
 | 값을 모르면 경보를 그대로 둔다 | `crates/orbivisor-types/src/alert.rs::advance` `crates/orbivisor-api/src/alerts/engine.rs::tick` `crates/orbivisor-api/src/alerts/engine.rs::observe` `crates/orbivisor-api/src/alerts/engine.rs::step_node_alerts` | `crates/orbivisor-types/src/alert.rs::for_zero_fires_at_once_and_repeat_works_while_unknown` `crates/orbivisor-types/src/alert.rs::pending_firing_repeat_resolved` `crates/orbivisor-api/src/alerts/engine.rs::unseen_alerts_stay_when_the_lists_could_not_be_read` | 시험 |
 | 노드 경보는 볼 대상이 없어지면 알림 없이 빠진다 | `crates/orbivisor-api/src/alerts/engine.rs::step_node_alerts` `crates/orbivisor-api/src/alerts/engine.rs::observe` | `crates/orbivisor-api/src/alerts/engine.rs::unseen_alerts_stay_when_the_lists_could_not_be_read` `crates/orbivisor-api/tests/alerts.rs::pool_usage_and_maintenance` | 시험 |
-| 리더 경보는 사라진 대상을 해제로 알린다 | `crates/orbivisor-api/src/alerts/engine.rs::subject_rule` `crates/orbivisor-api/src/alerts/engine.rs::sdn_rule` `crates/orbivisor-api/src/alerts/engine.rs::tree_rule` `crates/orbivisor-api/src/alerts/engine.rs::node_offline` `crates/orbivisor-types/src/alert/sdn.rs::lb_autoscale_max` | `crates/orbivisor-api/tests/alerts.rs::failed_recovery_checks_fire_until_deleted` | 시험 |
+| 리더 경보는 사라진 대상을 해제로 알린다 | `crates/orbivisor-api/src/alerts/engine.rs::usb_findings` `crates/orbivisor-api/src/alerts/engine.rs::subject_rule` `crates/orbivisor-api/src/alerts/engine.rs::sdn_rule` `crates/orbivisor-api/src/alerts/engine.rs::tree_rule` `crates/orbivisor-api/src/alerts/engine.rs::node_offline` `crates/orbivisor-types/src/alert/sdn.rs::lb_autoscale_max` | `crates/orbivisor-api/tests/alerts.rs::failed_recovery_checks_fire_until_deleted` | 시험 |
 | 규칙을 바꾸거나 끄면 다음 평가부터 따른다 | `crates/orbivisor-api/src/alerts/engine.rs::rules` `crates/orbivisor-api/src/alerts/engine.rs::step_node_alerts` `crates/orbivisor-api/src/alerts/engine.rs::subject_rule` `crates/orbivisor-api/src/alerts/mod.rs::list_alerts` | `crates/orbivisor-api/tests/alerts.rs::pool_usage_and_maintenance` `crates/orbivisord/tests/alerts.rs::an_alert_fires_and_resolves_to_a_webhook` | 시험 |
 | 이벤트 조건은 일마다 한 번만 알린다 | `crates/orbivisor-api/src/alerts/engine.rs::on_task` `crates/orbivisor-api/src/alerts/engine.rs::subscribe` `crates/orbivisor-api/src/alerts/engine.rs::damp_events` `crates/orbivisor-api/src/alerts/book.rs::EVENT_KEEP_MS` | `crates/orbivisor-api/tests/alerts.rs::a_restart_does_not_resend` `crates/orbivisor-api/src/alerts/engine.rs::events_are_damped_per_subject` | 시험 |
 | 노드 경보의 상태는 다시 시작해도 남는다 | `crates/orbivisor-api/src/alerts/book.rs::open` `crates/orbivisor-api/src/alerts/book.rs::durable_eq` `crates/orbivisor-api/src/alerts/engine.rs::node_rules` `crates/orbivisor-api/src/alerts/engine.rs::save` `crates/orbivisord/src/member.rs::open_alert_book` | `crates/orbivisor-api/tests/alerts.rs::a_restart_does_not_resend` `crates/orbivisor-api/src/alerts/book.rs::state_survives_reopening_and_only_durable_changes_count` `crates/orbivisor-api/src/alerts/book.rs::a_broken_state_file_is_moved_aside` `crates/orbivisord/src/member.rs::an_unusable_alert_dir_falls_back_to_memory` | 시험 |
@@ -814,7 +820,7 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
   - 규칙과 무음의 실시간 변경 — `watch-stream`, 감사 한 줄의 꼴 — `audit-recording`, 폴더에서 내려오는 `alert.read`의 계산 — `effective-permissions`, 원격 클러스터의 경보 읽기 — `remote-proxy`
   - 노드의 유지보수 자체 — `node-maintenance`. 유지보수·꺼진 노드의 하드웨어 경보 — `hardware-health`, 링크 경보 — `physical-network`, `node_offline` — `node-liveness`. 단일 `node_offline`은 유지보수에 든 노드의 경보를 알림 없이 빼고 조건 묶음은 해제를 알리는 것은 `Q-654`다
 - **남은 의문**:
-  - 결함 의심(대장 `Q-1969`) — SDN 묶음과 이름이 같은 규칙을 만들거나 원래 조건을 고치면 활성 경보와 홈의 제목이 실제 조건과 달라질 수 있다. `web/src/dashboard/attentionItems.ts::alertRuleTitle`은 조건보다 `web/src/alerts/rules.ts::SDN_DEFAULTS`의 이름을 먼저 찾는다. `sdn-lb-no-members`에 `node_metric`을 넘겨도 "로드 밸런서에 정상 대상 없음"을 돌려주는 것을 임시 Vitest로 재현했다. 서버에 규칙을 저장하고 화면에서 확인하는 시험은 하지 않았다.
+  - `Q-1969` — `web/src/dashboard/attentionItems.ts::alertRuleTitle`의 조건 비교가 활성 경보와 홈 양쪽에 적용된다. 조건 정보가 없을 때는 추천 이름을 기준으로 한다.
   - 결함 의심: 리더 조건이던 규칙을 노드 조건으로 바꾸면 앞의 리더 경보가 목록에 남는다. 지금 동작 — 리더는 리더 조건 규칙의 `status.active`만 고치고 규칙 바꾸기는 상태를
     지우지 않아, 바꾸기 전 경보가 규칙을 지우거나 리더 조건으로 되돌릴 때까지 `GET /alerts`에 `firing`으로 보이고 규칙을 꺼도 빠지지 않는다. 까닭 — 규칙 바꾸기의 설명은 활성 경보를 새
     설정으로 다시 판단한다고 하고, 반대 방향(노드 조건에서 리더 조건)은 다음 평가에서 빠진다. 앵커 — `crates/orbivisor-api/src/alerts/engine.rs::leader_rules`,

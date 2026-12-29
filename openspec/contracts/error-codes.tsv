@@ -147,7 +147,7 @@ error:folder_not_empty	409	1	crates/orbivisor-api/src/error.rs
 error:folder_required		1	crates/orbivisor-api/src/authz/mod.rs
 error:folder_reserved		1	crates/orbivisor-api/src/scheduler.rs
 error:folder_too_deep	409	1	crates/orbivisor-api/src/error.rs
-error:forbidden	FORBIDDEN	13	crates/orbivisor-api/src/containers.rs
+error:forbidden	FORBIDDEN	14	crates/orbivisor-api/src/containers.rs
 error:ft_active	409	1	crates/orbivisor-api/src/ft_api.rs
 error:ft_conflict	409	1	crates/orbivisor-api/src/ft_api.rs
 error:ft_live_migration_unsupported		1	crates/orbivisor-api/src/tasks/drain.rs
@@ -266,6 +266,7 @@ error:mcp_disabled	NOT_FOUND	1	crates/orbivisor-api/src/ai/mcp_server.rs
 error:mcp_origin	FORBIDDEN	1	crates/orbivisor-api/src/ai/mcp_server.rs
 error:mcp_rate_limited	TOO_MANY_REQUESTS	1	crates/orbivisor-api/src/ai/mcp_server.rs
 error:mcp_token_required	UNAUTHORIZED	1	crates/orbivisor-api/src/ai/mcp_server.rs
+error:memory_guarantee		1	crates/orbivisor-api/src/scheduler.rs
 error:memory_risk_unacknowledged	409	1	crates/orbivisor-api/src/settings.rs
 error:metering_unavailable	NOT_FOUND SERVICE_UNAVAILABLE	2	crates/orbivisor-api/src/usage/source.rs
 error:migration_active	409	1	crates/orbivisor-api/src/vmware_migrations.rs
@@ -307,7 +308,7 @@ error:node_online	409	2	crates/orbivisor-api/src/cluster.rs
 error:node_power_busy	409	2	crates/orbivisor-api/src/node_power.rs
 error:node_too_old	409	2	crates/orbivisor-api/src/node_logs.rs
 error:node_unavailable	409	17	crates/orbivisor-api/src/ceph.rs
-error:node_unreachable	SERVICE_UNAVAILABLE	16	crates/orbivisor-api/src/ai/api.rs
+error:node_unreachable	SERVICE_UNAVAILABLE	17	crates/orbivisor-api/src/ai/api.rs
 error:not_cancellable	409	4	crates/orbivisor-api/src/disk_move.rs
 error:not_found	NOT_FOUND	2	crates/orbivisor-api/src/ai/service.rs
 error:not_in_restore_hold	409	1	crates/orbivisor-api/src/restore_hold.rs
@@ -505,6 +506,11 @@ error:upload_checksum_mismatch	BAD_REQUEST	1	crates/orbivisor-api/src/uploads.rs
 error:upload_incomplete	409	1	crates/orbivisor-api/src/uploads.rs
 error:upload_offset_mismatch	409	1	crates/orbivisor-api/src/uploads.rs
 error:upload_stalled	REQUEST_TIMEOUT	1	crates/orbivisor-api/src/update_bundles.rs
+error:usb_attached	409	1	crates/orbivisor-api/src/usb.rs
+error:usb_blocked	409	1	crates/orbivisor-api/src/usb.rs
+error:usb_in_use	409	1	crates/orbivisor-api/src/usb.rs
+error:usb_not_found	409	1	crates/orbivisor-api/src/usb.rs
+error:usb_state_not_savable	409	1	crates/orbivisor-api/src/snapshots.rs
 error:user_changed	409	1	crates/orbivisor-api/src/user_prefs.rs
 error:version_too_old	409	1	crates/orbivisor-api/src/cluster.rs
 error:vg_in_use	409	1	crates/orbivisor-api/src/san.rs

@@ -1,6 +1,6 @@
 # overcommit
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 86, 147, 177 · 안내서 `docs/guide/capacity.md#오버커밋할당-배율`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 placement · 계보 계획 86, 147, 177 · 안내서 `docs/guide/capacity.md#오버커밋할당-배율`
 
 ## Purpose
 
@@ -609,6 +609,15 @@ CLI는 `settings set overcommit.cpu`·`settings set overcommit.memory`, `node ov
 - **THEN** 본문은 `{"overcommit": {"memory_pct": 130}, "acknowledge_memory_risk": true}`다
 - **AND** `node overcommit`도 배수와 함께 준 `--acknowledge-memory-risk`를 같은 칸으로 보낸다
 
+### Requirement: 메모리 배율과 보장 합의 한도
+
+회수와 한도가 켜지고 용량을 계산할 수 있는 일반 입장에서는 CPU와 할당량에 이어 양수인 추가 보장을 물리 메모리의 VM 몫과 비교해야 한다(SHALL).
+
+#### Scenario: 보장 합이 1 MiB 넘는다
+
+- **WHEN** 배율 적용 후 할당 공간은 충분하지만 8192 MiB 가운데 4097 MiB를 이미 보장하고 4096 MiB가 더 필요하다
+- **THEN** `memory_guarantee`로 거부한다. 비상 복구와 한도 없는 입장은 이 비교를 건너뛴다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -640,6 +649,7 @@ CLI는 `settings set overcommit.cpu`·`settings set overcommit.memory`, `node ov
 | 용량 예측의 할당 기준은 설정 배율이다 | `crates/orbivisor-api/src/forecast.rs::effective` `crates/orbivisor-api/src/forecast.rs::with_limits` | `crates/orbivisor-api/tests/forecast.rs::the_forecast_ratio_defaults_to_the_overcommit_setting` | 시험 |
 | 경보 overcommit_exceeded | `crates/orbivisor-api/src/overcommit_api.rs::exceeded_findings` `crates/orbivisor-types/src/alert.rs::OvercommitExceeded` `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` | `crates/orbivisor-api/tests/alerts.rs::overcommit_alerts_fire_per_node_and_resolve` `crates/orbivisor-api/src/overcommit_api.rs::exceeded_findings_follow_the_resource_and_clear_without_limits` | 시험 |
 | CLI는 배율을 배수로 주고받는다 | `crates/orbivisorctl/src/cli.rs::overcommit_pct` `crates/orbivisorctl/src/cli.rs::settings_set_body` `crates/orbivisorctl/src/cli.rs::node_overcommit` `crates/orbivisorctl/src/cli.rs::overcommit_preview` | `crates/orbivisorctl/src/cli.rs::settings_set_body_maps_overcommit_ratios` `crates/orbivisorctl/src/cli.rs::settings_set_sends_the_memory_risk_acknowledgement` `crates/orbivisorctl/src/cli.rs::node_overcommit_shows_and_overrides_one_node` `crates/orbivisorctl/src/cli.rs::overcommit_preview_args_rows_and_lines` | 시험 |
+| 메모리 배율과 보장 합의 한도 | `crates/orbivisor-api/src/scheduler.rs::room_check` `crates/orbivisor-api/src/placement.rs::occupied_guaranteed` | `crates/orbivisor-api/src/scheduler.rs::guaranteed_memory_stays_within_the_physical_memory` | 시험 |
 
 ## 확인 메모
 

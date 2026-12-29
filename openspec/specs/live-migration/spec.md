@@ -1,6 +1,6 @@
 # live-migration
 
-> 기준 main `79184548` (2026-12-27) · 도메인 mobility · 계보 계획 20, 21, 79, 143, 148, 175, 176 · 안내서 `docs/guide/vms.md#라이브-마이그레이션`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 mobility · 계보 계획 20, 21, 79, 143, 148, 175, 176 · 안내서 `docs/guide/vms.md#라이브-마이그레이션`
 
 ## Purpose
 
@@ -655,6 +655,11 @@ API와 받는 노드는 VM이 도는 QEMU보다 옛 판인 노드로 옮기지 �
 원본 노드는 확정하기 전에 실패하면 옮기는 표시를 먼저 지워 확정을 막은 뒤, 보내기를 취소하고 대상의 QEMU를 버리게 하고 멈춘 원본을 이어서 실행해야
 한다(SHALL).
 
+#### Scenario: 같은 클러스터에서 USB 연결 인계
+
+- **WHEN** 대상 준비 후 이동이 취소되어 원본으로 되돌리는 데 성공한다
+- **THEN** 대상에 전달한 슬롯의 인계 준비를 해제한다. 정상 전환에서는 USB 훅으로 연결을 넘긴 뒤 이동 처리를 끝낸다
+
 #### Scenario: 보내기가 실패한다
 
 - **WHEN** 메모리를 보내다 연결이 끊긴다
@@ -835,7 +840,7 @@ VM은 옮길 수 있는 VM마다 요청을 하나씩 보내야 한다(SHALL).
 | VM 노드를 바꾸는 한 번의 쓰기가 확정이다 | `crates/orbivisor-api/src/tasks/migrate.rs::commit` `crates/orbivisor-api/src/tasks/migrate.rs::COMMIT_TIMEOUT` | `crates/orbivisor-api/tests/two_nodes.rs::running_vm_migrates_to_the_other_node` `crates/orbivisor-api/tests/two_nodes.rs::vm_stopped_during_the_migration_is_not_committed` | 시험 |
 | 확정된 뒤에만 대상에서 이어 돌고 원본을 끈다 | `crates/orbivisor-reconciler/src/worker.rs::reconcile` `crates/orbivisor-driver/src/qemu.rs::finish_incoming` `crates/orbivisor-api/src/tasks/migrate.rs::stop_source` | `crates/orbivisor-reconciler/tests/migration.rs::received_vm_is_continued_after_the_commit` `crates/orbivisor-api/tests/two_nodes.rs::running_vm_migrates_to_the_other_node` `crates/orbivisor-api/tests/two_nodes.rs::source_stopping_after_the_commit_is_finished_by_both_nodes` `crates/orbivisor-reconciler/tests/ha.rs::received_ha_vm_is_continued_only_with_the_lease` | 시험 |
 | 확정하면 VM의 기록을 대상의 것으로 고친다 | `crates/orbivisor-api/src/tasks/migrate.rs::finish` `crates/orbivisor-types/src/firmware.rs::move_firmware_node` | `crates/orbivisor-api/tests/two_nodes.rs::running_vm_migrates_to_the_other_node` `crates/orbivisord/tests/migration.rs::migrates_a_running_vm_between_two_nodes` `crates/orbivisor-driver/tests/qemu_migration.rs::a_tpm_vm_migrates_with_its_state` `crates/orbivisor-driver/tests/qemu_migration.rs::migrates_a_running_vm_over_tls` | 시험 |
-| 확정 전에 실패하면 원본이 계속 돈다 | `crates/orbivisor-api/src/tasks/migrate.rs::roll_back` `crates/orbivisor-api/src/incoming.rs::abort` `crates/orbivisor-api/src/tasks/migrate.rs::target_failure` | `crates/orbivisor-api/tests/two_nodes.rs::failed_send_keeps_the_vm_running_on_the_source` `crates/orbivisor-api/tests/two_nodes.rs::failed_receive_resumes_the_source` `crates/orbivisor-api/tests/two_nodes.rs::failed_receive_of_an_ha_vm_resumes_the_source_with_the_lease` `crates/orbivisor-api/tests/two_nodes.rs::failed_receive_of_an_ha_vm_without_the_lease_stops_the_source` `crates/orbivisor-reconciler/tests/migration.rs::source_left_paused_after_a_rollback_is_resumed` `crates/orbivisor-reconciler/tests/migration.rs::crash_while_held_follows_the_restart_policy` `crates/orbivisor-api/src/tasks/migrate.rs::target_failures` | 시험 |
+| 확정 전에 실패하면 원본이 계속 돈다 | `crates/orbivisor-api/src/tasks/migrate.rs::migrate` `crates/orbivisor-api/src/usb_agent.rs::begin_move` `crates/orbivisor-api/src/tasks/migrate.rs::roll_back` `crates/orbivisor-api/src/incoming.rs::abort` `crates/orbivisor-api/src/tasks/migrate.rs::target_failure` | `crates/orbivisor-api/tests/two_nodes.rs::failed_send_keeps_the_vm_running_on_the_source` `crates/orbivisor-api/tests/two_nodes.rs::failed_receive_resumes_the_source` `crates/orbivisor-api/tests/two_nodes.rs::failed_receive_of_an_ha_vm_resumes_the_source_with_the_lease` `crates/orbivisor-api/tests/two_nodes.rs::failed_receive_of_an_ha_vm_without_the_lease_stops_the_source` `crates/orbivisor-reconciler/tests/migration.rs::source_left_paused_after_a_rollback_is_resumed` `crates/orbivisor-reconciler/tests/migration.rs::crash_while_held_follows_the_restart_policy` `crates/orbivisor-api/src/tasks/migrate.rs::target_failures` | 시험 |
 | 중간에 끊긴 옮기기는 기록이 가리키는 쪽만 남긴다 | `crates/orbivisor-reconciler/src/worker.rs::clear_migration` `crates/orbivisor-api/src/tasks/migrate.rs::sweep_every` `crates/orbivisor-api/src/tasks/migrate.rs::sweep` `crates/orbivisor-api/src/tasks/migrate.rs::sweep_incoming` | `crates/orbivisor-reconciler/tests/migration.rs::migration_left_by_a_restart_is_rolled_back` `crates/orbivisor-reconciler/tests/migration.rs::active_migration_left_by_a_restart_is_cancelled` `crates/orbivisor-reconciler/tests/migration.rs::stale_source_of_a_committed_migration_is_restarted_fresh` `crates/orbivisor-api/tests/incoming.rs::sweep_stops_a_receiving_qemu_left_behind` `crates/orbivisor-api/tests/incoming.rs::sweep_stops_a_source_qemu_committed_elsewhere` `crates/orbivisor-api/tests/incoming.rs::sweep_stops_a_source_qemu_of_a_deleted_vm` | 시험 |
 | CLI의 옮기기는 끝까지 기다린다 | `crates/orbivisorctl/src/cli.rs::vm_migrate` `crates/orbivisorctl/src/cpu.rs::migrate_warnings` `crates/orbivisorctl/src/numa.rs::migrate_reason` `crates/orbivisorctl/src/client.rs::MIGRATE_WAIT` | `crates/orbivisorctl/src/cli.rs::vm_migrate_sends_the_pool_and_shows_progress` `crates/orbivisorctl/src/cli.rs::vm_migrate_ignores_a_broken_stderr` `crates/orbivisorctl/src/cpu.rs::commands_print_tables` | 시험 |
 | 웹의 옮기기 대화상자는 받을 수 없는 대상으로 보내지 않는다 | `web/src/vms/VmMigrateDialog.tsx::VmMigrateDialog` `web/src/vms/migrate.ts::migrationTargets` `web/src/vms/actions.ts::availability` `web/src/vms/actions.ts::moveAvailability` `web/src/vms/VmMenu.tsx` | `web/src/vms/VmMigrateDialog.test.tsx` `web/src/vms/actions.test.ts` | 시험 |

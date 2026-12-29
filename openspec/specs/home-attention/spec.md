@@ -1,6 +1,6 @@
 # home-attention
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 web · 계보 계획 80, 82, 85, 110, 115, 117, 119, 120, 178 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`, `docs/guide/web-ui.md#활동-계획-110-8`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 web · 계보 계획 80, 82, 85, 110, 115, 117, 119, 120, 178 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`, `docs/guide/web-ui.md#활동-계획-110-8`
 
 ## Purpose
 
@@ -331,7 +331,7 @@
 
 ### Requirement: 같은 규칙의 경보는 한 줄로 묶는다
 
-웹의 "지금 처리할 항목"은 같은 규칙의 활성 경보가 둘 이상이면 수를 적은 한 줄로 묶고, 이름이 `default-`로 시작하는 기본 안전 규칙과 "SDN 경보 활성화"의 추천 규칙은 화면 언어로 조건 종류를 보여야 한다(SHALL).
+웹의 "지금 처리할 항목"은 같은 규칙의 활성 경보가 둘 이상이면 수를 적은 한 줄로 묶고, 이름이 `default-`로 시작하는 기본 안전 규칙과 "SDN 경보 활성화"의 추천 규칙 중 조건 종류가 같거나 전달되지 않은 규칙은 화면 언어로 조건 종류를 보여야 한다(SHALL).
 
 #### Scenario: 두 대상에서 울린다
 
@@ -356,12 +356,14 @@
 - **WHEN** 한국어 홈에서 `sdn-lb-no-members` 규칙이 부하 분산기 `web`에 울린다
 - **THEN** "지금 처리할 항목"에는 "로드 밸런서에 정상 대상 없음 · web"이 보이고 "지난 24시간"의 알림 기록도 같은 규칙 이름을 쓴다
 - **AND** 추천 이름 12개는 `SDN_DEFAULTS`에서 찾고 `default-` 규칙의 조건을 모르면 접두사를 뗀 뒤 `-`를 `_`로 바꿔 조건을 찾는다
+- **AND** 같은 추천 이름을 쓴 다른 조건이 명시되면 번역한 추천 제목 대신 저장된 규칙 이름을 쓴다
 
 #### Scenario: 노드의 포트와 부품
 
 - **WHEN** `node-a`의 `eth0`과 `node-b`의 `eth1`이 한 규칙에 묶인다
 - **THEN** "지금 처리할 항목"은 `node-a/eth0`과 `node-b/eth1`을 보이며 포트 없이 부품만 있으면 노드 이름 뒤에 부품을 붙인다
 - **AND** 한 건일 때도 같은 방식으로 적으며 VM 등 노드 외 대상의 이름 앞에는 종류를 붙이지 않는다
+- **AND** 노드별 로컬 풀은 이름 뒤에 노드를 붙여 `local@n1`과 `local@n2`를 구분한다
 
 #### Scenario: 사용자가 만든 규칙
 
@@ -783,8 +785,8 @@
   - 처음 설정 도우미와 숨기기 — `settings-ui`. 홈의 배치·머리 줄의 나머지·첫 걸음 카드·활성 경보와 최근 작업 카드 — `home-dashboard`, 자원 카드 — `home-usage`,
     표의 찾기·정렬·쪽·옆 상세의 틀 — `data-table`
 - **남은 의문**(별도 표시가 없으면 코드로만 확인, 재현하지 않음):
-  - `Q-1969` — `alerts`의 SDN 추천 이름과 실제 조건이 다를 때의 제목 문제는 두 목록에 해당한다. 별도 시험에서 `sdn-lb-no-members`의 조건을 `node_metric`으로 줘도 부하 분산기 경보 제목이 나왔다. 근거는 `web/src/dashboard/attentionItems.ts::alertRuleTitle`이다.
-  - `Q-1970` 결함 의심 — "지금 처리할 항목"에서 노드별 로컬 풀 경보의 구분이 사라진다. 별도 함수 시험에서 같은 규칙으로 묶인 `pool/local@n1`과 `pool/local@n2`의 대상 이름이 둘 다 `local`이었다. 한 건의 제목과 묶음의 까닭 모두 이 이름을 쓴다. 서버는 로컬 풀을 노드마다 평가하고 경보 목록에는 노드가 남는다. 근거는 `crates/orbivisor-api/src/alerts/engine.rs::observe`, `web/src/dashboard/Attention.tsx::useAttentionItems`, `web/src/alerts/alerts.ts::subjectName`이다.
+  - `Q-1969` — 추천 이름이 같아도 조건이 다르면 규칙 이름을 그대로 쓴다. 조건을 주지 않으면 추천 조건을 사용한다.
+  - `Q-1970` — `web/src/alerts/alerts.ts::subjectName`은 노드가 있는 풀 이름 뒤에 `@노드`를 붙인다. 기록 병합에서 쓰는 키와는 구분한다.
   - 이미 대장에 있는 것: `Q-843` — 활동과 메뉴 모두 `readsAudit`를 사용한다. 루트 grant가 있는 계정의 실제 브라우저 동작은 별도 확인이 필요하다. `Q-1480` — 경보 응답의 답하지 않은 노드를
     권한으로 거르지 않아, 루트 권한이 없는 사용자의 경보 타일에도 그 수가 보인다(이름은 나오지 않는다).
   - 결함 의심: 활동 화면이 잘리거나 빠진 기록을 알리지 않는다. 지금 동작 — 변경은 첫 쪽 100줄만 읽고 더 읽는 길이 없다. 감사는 `limit`을 주지 않아 서버 기본 200줄이고 답의
@@ -836,5 +838,5 @@
     뜻한 것인지 알 수 없다. 앵커 — `web/src/dashboard/Attention.tsx::useAttentionItems`, `web/src/alerts/AlertList.tsx::AlertList`
   - 의문: 가상 머신 타일은 템플릿을 전체와 정지에 세고, 켜는 중·끄는 중인 VM은 전체에만 센다. 같은 홈의 자원 카드는 템플릿을 할당에서 뺀다(`home-usage`에도 같은 갈래의 의문이 있다). 앵커 —
     `web/src/dashboard/HealthStrip.tsx::useClusterHealth`, `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget`
-- **이번 증분** — `web/src/alerts/rules.ts::SDN_DEFAULTS`에 인증서 만료와 서버 오류가 보태져 추천 이름은 열두 개다. 제목은 계속 `web/src/dashboard/attentionItems.ts::alertRuleTitle`이 이름으로 찾는다.
-- **제목 재검증** — [별도 시험](../../reviews/93aabc94/reproduction.md)에서 추천 이름 12개 모두 한국어로 보이고 다른 조건이 같은 이름을 써도 이름에 따른 제목을 돌려줬다.
+- **추천 제목** — `web/src/dashboard/attentionItems.ts::alertRuleTitle`은 규칙 이름과 전달된 조건을 대조한다. `web/src/dashboard/attentionItems.test.ts`에 다른 조건과 로컬 풀을 확인하는 예가 있다.
+- 이전 기준에서 추천 이름이 항상 우선했던 [모의 시험](../../reviews/93aabc94/reproduction.md)은 당시 결과다.

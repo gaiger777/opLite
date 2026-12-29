@@ -1,6 +1,6 @@
 # placement-scoring
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 placement · 계보 계획 53, 86, 112, 147, 177 · 안내서 `docs/guide/ha.md#최적-배치`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 placement · 계보 계획 53, 86, 112, 147, 177 · 안내서 `docs/guide/ha.md#최적-배치`
 
 ## Purpose
 
@@ -250,6 +250,15 @@ CLI는 `placement status`에서 설정, 불균형, 마지막과 다음 실행, �
 - **WHEN** 노드의 상태에 `cpu1_pct`·`cpu5_pct`·`mem_used_mib`·`age_secs`가 없다
 - **THEN** 그 행의 `CPU1`·`CPU5`·`MEM_USED`·`AGE`는 `-`이고 `CPU%`와 `MEM_ALLOC`은 값을 보인다
 
+### Requirement: 같은 점수에서 USB 위치 반영
+
+배치기는 후보의 점수까지 같은 경우에만 VM이 참조하는 USB 장치가 있는 노드를 우선해야 한다(SHALL).
+
+#### Scenario: 장치가 없는 후보의 점수가 더 높다
+
+- **WHEN** 같은 우선순위와 벌점에서 장치가 없는 노드의 점수가 더 높다
+- **THEN** 점수가 높은 노드를 고른다. 장치를 참조해도 원격 노드를 배제하지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -263,6 +272,7 @@ CLI는 `placement status`에서 설정, 불균형, 마지막과 다음 실행, �
 | `balance`는 여유가 큰 노드를, `pack`은 넘치지 않는 바쁜 노드를 앞에 둔다 | `crates/orbivisor-api/src/score.rs::score` `crates/orbivisor-api/src/score.rs::PACK_CPU_LIMIT` `crates/orbivisor-api/src/score.rs::PACK_MEMORY_LIMIT` | `crates/orbivisor-api/src/score.rs::balance_prefers_free_cpu_and_memory` `crates/orbivisor-api/src/score.rs::pack_prefers_the_busiest_node_that_does_not_overflow` `crates/orbivisor-api/src/scheduler.rs::picks_the_node_with_less_cpu_load_when_memory_is_equal` | 시험 |
 | 리더가 아닌 노드는 노드를 고를 때만 리더에 부하를 묻는다 | `crates/orbivisor-api/src/score.rs::scorer` `crates/orbivisor-api/src/score.rs::SCORER_READ_TIMEOUT` `crates/orbivisor-api/src/score.rs::SCORER_READ_BACKOFF` `crates/orbivisor-api/src/vms.rs::start_picks` | `crates/orbivisor-api/tests/two_nodes.rs::a_follower_asks_the_leader_only_when_it_picks_a_node` `crates/orbivisor-api/tests/two_nodes.rs::a_follower_reads_placement_and_places_with_the_leader_loads` | 시험 |
 | CLI는 배치 상태를 줄과 표로 보인다 | `crates/orbivisorctl/src/cli.rs::placement_status_lines` `crates/orbivisorctl/src/cli.rs::placement_node_row` | `crates/orbivisorctl/src/cli.rs::placement_status_lines_and_rows` | 시험 |
+| 같은 점수에서 USB 위치 반영 | `crates/orbivisor-api/src/placement.rs::compare` `crates/orbivisor-api/src/placement.rs::best` | — | 코드 |
 
 ## 확인 메모
 

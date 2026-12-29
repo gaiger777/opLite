@@ -1,6 +1,6 @@
 # version-compat
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 cluster · 계보 계획 32, 74, 79, 88, 177, 179, 178, 182, 183, 184, 186, 185 · 안내서 `docs/guide/patching.md#스키마-판-규칙`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 cluster · 계보 계획 32, 74, 79, 88, 177, 179, 178, 182, 183, 184, 186, 185 · 안내서 `docs/guide/patching.md#스키마-판-규칙`
 
 ## Purpose
 
@@ -331,6 +331,15 @@ VM 만들기·지우기를 받아야 한다(SHALL).
 - **WHEN** 데몬이 저장소를 연다
 - **THEN** `this cluster store is in redb file format 9; this orbivisord cannot open it`로 시작하고 `docs/guide/patching.md`를 가리키는 오류다
 
+### Requirement: USB와 메모리 회수의 전환 조건
+
+혼합 버전에서 USB 할당과 메모리 회수 설정은 각각 해당 기능을 모든 노드가 알릴 때 허용해야 한다(SHALL).
+
+#### Scenario: 새 기능을 알리지 않는 노드가 있다
+
+- **WHEN** 기능 하나가 없는 노드가 섞여 있다
+- **THEN** 해당 기능을 요구하는 설정 또는 경보 쓰기를 거부한다. 회수 설정은 명시적으로 끄는 경우에도 검사한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -354,8 +363,11 @@ VM 만들기·지우기를 받아야 한다(SHALL).
 | 열 수 있는 데이터 디렉터리에는 이 빌드의 번호를 적는다 | `crates/orbivisord/src/data_format.rs::check_and_record` | `crates/orbivisord/src/data_format.rs::records_this_build_and_refuses_a_newer_one` `crates/orbivisord/src/data_format.rs::an_older_directory_starts_even_with_the_legacy_feature_list` | 시험 |
 | 데몬은 스키마 판이 다른 클러스터 저장소를 쓰지 않는다 | `crates/orbivisor-cluster/src/store.rs::init` `crates/orbivisor-cluster/src/store.rs::SCHEMA_VERSION` `crates/orbivisor-cluster/src/state_machine.rs::install` | `crates/orbivisor-cluster/src/store.rs::newer_schema_is_refused` `crates/orbivisor-cluster/src/state_machine.rs::snapshot_with_newer_schema_is_refused` | 시험 |
 | 모르는 저장소 파일 형식은 할 일과 함께 거절한다 | `crates/orbivisor-cluster/src/store.rs::open_error` `crates/orbivisor-cluster/src/store.rs::file_format` | `crates/orbivisor-cluster/src/store.rs::unknown_file_format_is_explained` | 시험 |
+| USB와 메모리 회수의 전환 조건 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/usb.rs::check` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` | — | 코드 |
 
 ## 확인 메모
+
+- **이번 검토** — `Q-1991`은 [이번 격리 시험](../../reviews/0ae8cf42/reproduction.md)에서도 재현됐다. `93aabc94`에 없던 두 기능 `usb-redirect`·`memory-reclaim`을 `MIXED_CHECKED`에서 찾지 못해 노드 교체 전에 중단했다. 기본 첫 부모 `b62ce3f4`에는 두 기능이 모두 있다(`Q-1791`).
 
 - **이번 증분** — 계획 177의 `vm-ft`와 계획 179의 `upgrade-rollback`이 새 기능에 포함된다. `upgrade-rollback`은 앞 판의 기능 목록을 정하고, 이 문서는 공통 검사와 조회를 다룬다.
 

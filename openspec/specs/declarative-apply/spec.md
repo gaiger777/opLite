@@ -1,6 +1,6 @@
 # declarative-apply
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 automation · 계보 계획 73, 77, 102, 178, 184, 185 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 automation · 계보 계획 73, 77, 102, 178, 184, 185 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -627,6 +627,15 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 - **THEN** 저장할 때 인증서를 ID로 연결한다. 올린 인증서는 네트워크 폴더에 속하고 갱신 가능한 사양은 `chain_pem`과 `key_pem`이다
 - **AND** 프록시 VM의 폴더를 같은 계획에서 만들면 적용 시점에 확인한다. 관리 VM은 일반 VM 가지치기 대상에서 빠진다
 
+### Requirement: 선언한 메모리 회수 설정을 패치로 옮긴다
+
+설정 쓰기는 선택된 `memory_reclaim` 칸에 대해 `enabled` 값을 만든 뒤 설정 API에 보내야 한다(SHALL).
+
+#### Scenario: 패치 대상에 남아 있는 빈 설정
+
+- **WHEN** 이 칸이 쓰기 대상이나 저장 형태에 유효한 설정이 없다
+- **THEN** `enabled: false`가 된다. 대상에 없는 칸은 패치하지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -660,6 +669,7 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 | CLI apply는 보인 계획을 그대로 적용한다 | `crates/orbivisorctl/src/declarative.rs::apply` `crates/orbivisorctl/src/declarative.rs::print_plan` | `crates/orbivisorctl/src/declarative.rs::apply_plans_then_applies_the_shown_plan_and_diff_sets_the_exit_code` | 시험 |
 | CLI apply --plan은 계획을 세운 서버에만 id를 보낸다 | `crates/orbivisorctl/src/declarative.rs::apply` | — | 코드 |
 | 프록시가 참조하는 폴더와 올린 인증서를 먼저 해석한다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs` `crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs::updatable` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::precheck` `crates/orbivisor-api/src/declarative/kinds/vm.rs::lives` `crates/orbivisor-api/src/declarative/plan.rs` | `crates/orbivisor-api/tests/lb_tls.rs::manifests_name_the_certificates_and_keep_the_key` `crates/orbivisor-api/tests/lb_proxy.rs::manifests_name_the_proxy_folder` | 시험 |
+| 선언한 메모리 회수 설정을 패치로 옮긴다 | `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body` `crates/orbivisor-api/src/declarative/kinds/settings.rs::write` | — | 코드 |
 
 ## 확인 메모
 

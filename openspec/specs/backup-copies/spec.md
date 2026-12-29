@@ -1,6 +1,6 @@
 # backup-copies
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 38, 41, 68, 177 · 안내서 `docs/guide/backup.md#원격-복제dr`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 protection · 계보 계획 38, 41, 68, 177 · 안내서 `docs/guide/backup.md#원격-복제dr`
 
 ## Purpose
 
@@ -155,6 +155,11 @@ API는 같은 전체 백업에서 시작한 체인의 어느 백업이든 같은
 - **GIVEN** 원격에 같은 원본 id를 적었지만 VM 메모리가 다른 백업이 있다
 - **WHEN** 보낸다
 - **THEN** Task는 `a different backup claims to be the copy of`가 든 오류로 실패하고 사본 기록은 `failed`다
+
+#### Scenario: 수신 사본에 USB 참조가 없다
+
+- **WHEN** USB를 참조하던 VM의 백업을 다시 보내며 기존 원격 사본과 스펙을 대조한다
+- **THEN** 사본의 USB 목록이 비었다면 비교할 원본에서도 그 목록을 비운다. 다른 차이가 없으면 USB 누락만으로 다른 백업으로 판정하지 않는다
 
 #### Scenario: 저장소 사본이 이미 준비됐다
 
@@ -735,7 +740,7 @@ CLI는 `backup replicate`와 `backup copy`에서 Task를 만들고 `--wait`가 �
 | 풀 백업의 복제는 파일마다 해시를 맞춰 보고 끝낸다 | `crates/orbivisor-api/src/tasks/replicate.rs::send` `crates/orbivisor-api/src/tasks/replicate.rs::send_file` `crates/orbivisor-api/src/tasks/replicate.rs::origin` `crates/orbivisor-api/src/tasks/replicate.rs::FILE_ANSWER_TIMEOUT` `crates/orbivisor-types/src/cluster.rs::shown_name` | `crates/orbivisor-api/tests/backup_replicate.rs::replication_makes_a_ready_copy_on_the_remote` `crates/orbivisor-api/tests/backup_replicate.rs::a_different_hash_from_the_remote_fails_the_copy` | 시험 |
 | 증분 백업은 체인을 앞에서부터 보낸다 | `crates/orbivisor-api/src/tasks/replicate.rs::replicate_chain` `crates/orbivisor-api/src/tasks/replicate.rs::read_chain` `crates/orbivisor-api/src/tasks/replicate.rs::check_remote_features` | `crates/orbivisor-api/tests/backup_replicate.rs::an_incremental_backup_is_replicated_with_its_chain` `crates/orbivisor-api/tests/backup_replicate.rs::incremental_backups_need_a_remote_that_knows_them` | 시험 |
 | 원격에 부모 사본이 없으면 체인을 한 번 더 확인하며 보낸다 | `crates/orbivisor-api/src/tasks/replicate.rs::replicate` `crates/orbivisor-api/src/tasks/replicate.rs::replicate_chain` `crates/orbivisor-api/src/tasks/replicate.rs::fail_missing` | `crates/orbivisor-api/tests/backup_replicate.rs::a_missing_parent_copy_is_sent_again` `crates/orbivisor-api/tests/backup_replicate.rs::a_middle_backup_that_cannot_be_sent_is_failed` `crates/orbivisor-api/tests/backup_replicate.rs::a_missing_parent_copy_at_completion_is_retried` | 시험 |
-| 다시 보내기는 원격에 있는 이 백업의 사본으로 이어 간다 | `crates/orbivisor-api/src/tasks/replicate.rs::send` `crates/orbivisor-api/src/tasks/replicate.rs::send_store` `crates/orbivisor-api/src/tasks/replicate.rs::check_copy` | `crates/orbivisor-api/tests/backup_replicate.rs::replicating_again_continues_with_the_existing_copy` `crates/orbivisor-api/tests/backup_replicate.rs::a_copy_deleted_on_the_remote_is_sent_again` `crates/orbivisor-api/tests/backup_replicate.rs::a_different_backup_claiming_the_origin_fails_the_copy` | 시험 |
+| 다시 보내기는 원격에 있는 이 백업의 사본으로 이어 간다 | `crates/orbivisor-api/src/tasks/replicate.rs::expected_spec` `crates/orbivisor-api/src/tasks/replicate.rs::send` `crates/orbivisor-api/src/tasks/replicate.rs::send_store` `crates/orbivisor-api/src/tasks/replicate.rs::check_copy` | `crates/orbivisor-api/tests/backup_replicate.rs::replicating_again_continues_with_the_existing_copy` `crates/orbivisor-api/tests/backup_replicate.rs::a_copy_deleted_on_the_remote_is_sent_again` `crates/orbivisor-api/tests/backup_replicate.rs::a_different_backup_claiming_the_origin_fails_the_copy` | 시험 |
 | 이미 준비된 풀 사본은 적힌 해시로만 확인한다 | `crates/orbivisor-api/src/tasks/replicate.rs::same_files` `crates/orbivisor-api/src/tasks/replicate.rs::record_hash` | `crates/orbivisor-api/tests/backup_replicate.rs::a_ready_copy_is_checked_by_the_recorded_hashes` `crates/orbivisor-api/tests/backup_replicate.rs::replicating_again_continues_with_the_existing_copy` | 시험 |
 | 보내기의 결과는 원본의 사본 기록에 남는다 | `crates/orbivisor-api/src/tasks/replicate.rs::discard` `crates/orbivisor-api/src/tasks/replicate.rs::discard_chain` `crates/orbivisor-api/src/tasks/replicate.rs::replicate_one` `crates/orbivisor-api/src/tasks/replicate.rs::mismatch` | `crates/orbivisor-api/tests/backup_replicate.rs::an_unreachable_remote_fails_the_copy` `crates/orbivisor-api/tests/backup_replicate.rs::checking_a_ready_copy_keeps_it_ready` `crates/orbivisor-api/tests/backup_replicate.rs::an_interrupted_task_fails_the_copying_records_of_its_chain` `crates/orbivisor-api/tests/backup_replicate.rs::replicating_again_continues_with_the_existing_copy` | 시험 |
 | 암호화된 디스크의 풀 백업은 원격으로 보내지 않는다 | `crates/orbivisor-api/src/tasks/replicate.rs::replicate` | — | 코드 |

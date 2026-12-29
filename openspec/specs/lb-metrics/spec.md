@@ -1,6 +1,6 @@
 # lb-metrics
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 60·67·156·178-1·178-4 · 안내서 `docs/guide/network.md#부하-분산-모니터링`
+> 기준 main `0ae8cf42` (2026-12-29) · 도메인 network · 계보 계획 60·67·156·178-1·178-4 · 안내서 `docs/guide/network.md#부하-분산-모니터링`
 
 ## Purpose
 
@@ -273,6 +273,11 @@ API는 이 노드 우선, 그 뒤는 노드 이름순으로 처음 성공한 통
 - **WHEN** 받아들인 통신 응답이 없고 미응답으로 분류한 노드도 없다
 - **THEN** 상세는 409 `cluster_upgrading`이다
 
+#### Scenario: 통신 기록을 보낸 노드가 없다
+
+- **WHEN** 시간 칸에 맞는 통신 응답이 없고 응답하지 않은 노드가 하나 이상이다
+- **THEN** 상세는 503 `node_unreachable`을 반환한다. 목록은 종전처럼 200과 빈 결과를 줄 수 있다
+
 ### Requirement: 노드별 통신 평균을 시간 칸마다 더한다
 
 API는 노드가 점 수에 맞춰 묶은 통신 열의 `avg`를 칸마다 더하고 아는 값이 하나도 없는 칸은 `null`로 두어야 한다(SHALL).
@@ -330,6 +335,11 @@ API는 볼 수 있는 자동 확장 기록을 합칠 때 같은 시간 칸의 �
 - **THEN** 합친 값은 `[0,1,null,1]`이다
 - **AND** `lb_cpu.avg`가 같은 칸에 60과 80이면 80이고 `min`은 내지 않는다
 - **AND** 자동 확장 응답끼리 시간 칸을 대조한다. 두 조회의 첫 응답이 서로 같은 칸인지 다시 비교하지 않고, 최종 응답은 통신의 `start`와 `step_ms`를 쓴다
+
+#### Scenario: 자동 확장 기록만 읽지 못했다
+
+- **WHEN** 통신 조회는 성공하고 볼 수 있는 자동 확장 기록은 모든 노드에서 읽기에 실패한다
+- **THEN** 빈 `autoscale`과 함께 통신·자동 확장 양쪽의 `unreachable`을 합쳐 정렬하고 중복을 뺀다. 웹은 사건이 없을 때도 일부 노드가 응답하지 않았다고 표시한다
 
 ### Requirement: 목록에는 지난 1시간의 초당 새 연결만 싣는다
 
@@ -433,10 +443,15 @@ API는 읽을 수 있는 부하 분산기가 있으면 지난 1시간을 최대 
 
 #### Scenario: 기준을 벗어난 지표가 있다
 
-- **WHEN** CPU 기준만 있고 줄임 기준은 30%이며 1분 간격으로 `[90,30,20]`을 받는다
+- **WHEN** 서비스 중인 복제가 한 대 있고 매 칸의 대상 수가 2다. 늘림은 CPU 80%, 줄임은 30%이며 1분 간격으로 `[90,30,20]`을 받는다
 - **THEN** 최근 2분을 줄임 기준 이하로 계산한다
-- **AND** 늘림 기준을 두 지표 모두에 설정한 경우 줄임 지속 시간은 각 칸에서 값이 있는 지표가 모두 줄임 기준 이하일 때만 이어진다
+- **AND** 각 칸의 대상 수가 1보다 커야 한다. 늘림에 쓰는 모든 지표가 존재하고 각각 줄임 기준 이하여야 하며, 한 대를 뺀 예상치 `값 × 대상 수 ÷ (대상 수 - 1)`가 각 늘림 기준보다 작아야 한다
 - **AND** `[90,50]`이거나 모든 칸이 `null`이면 지속 시간을 표시하지 않는다
+
+#### Scenario: 줄일 복제나 관측이 없다
+
+- **WHEN** 늘림 조건에 닿지 않고 서비스 중인 복제가 없거나 한 대를 빼면 늘림 기준에 도달한다
+- **THEN** 줄임 예고를 보이지 않는다. 뒤에서부터 세는 동안 모든 열이 빈 칸은 건너뛰고 조건이 어긋난 칸에서 멈춘다
 
 ## 구현 근거 (코드 앵커)
 
@@ -456,11 +471,11 @@ API는 읽을 수 있는 부하 분산기가 있으면 지난 1시간을 최대 
 | 두 조회 모두 부하 분산기 읽기 권한을 적용한다 | `crates/orbivisor-api/src/lib.rs::api` `crates/orbivisor-api/src/lib.rs::router` `crates/orbivisor-api/src/auth.rs::authenticate` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz_routes.rs::layer` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/authz_routes.rs::resolve` `crates/orbivisor-api/src/authz/mod.rs::require` `crates/orbivisor-api/src/authz/mod.rs::filter` `crates/orbivisor-api/src/authz/mod.rs::read_privilege` `crates/orbivisor-api/src/authz/owners.rs::object` `crates/orbivisor-api/src/resources.rs::lookup` `crates/orbivisor-api/src/error.rs::unauthorized` `crates/orbivisor-api/src/error.rs::not_found` `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics` `crates/orbivisor-api/src/load_balancers/metrics.rs::list_load_balancer_rates` | `crates/orbivisor-api/tests/lb_autoscale.rs::clones_are_hidden_from_users_who_cannot_see_the_source` | 시험 |
 | 상세는 같은 기간과 점 수로 두 기록을 요청한다 | `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics` `crates/orbivisor-api/src/metrics_history.rs::HistoryParams` `crates/orbivisor-api/src/metrics_history.rs::query` `crates/orbivisor-types/src/metrics.rs::HistoryRange` `crates/orbivisor-types/src/metrics.rs::window` `crates/orbivisor-types/src/metrics.rs::validate` `crates/orbivisor-types/src/metrics.rs::DEFAULT_HISTORY_POINTS` `crates/orbivisor-api/src/error.rs::Query` `crates/orbivisor-api/src/error.rs::bad_request` | `crates/orbivisor-api/src/metrics_history.rs::params_make_a_window_or_say_why_not` `crates/orbivisor-types/src/metrics.rs::history_query_is_tagged_and_validated` | 시험 |
 | API는 기록을 아는 작업 노드에 나누어 묻는다 | `crates/orbivisor-api/src/load_balancers/metrics.rs::ask` `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics` `crates/orbivisor-api/src/load_balancers/metrics.rs::list_load_balancer_rates` `crates/orbivisor-api/src/metrics_history.rs::read_history` `crates/orbivisor-api/src/metrics_history.rs::HISTORY_READ_TIMEOUT` `crates/orbivisor-api/src/fan_out.rs::gather` `crates/orbivisor-api/src/fan_out.rs::FAN_OUT` `crates/orbivisor-types/src/metrics.rs::HistoryScope` | — | 코드 |
-| 상세는 같은 시간 칸을 쓰는 통신 응답만 받아들인다 | `crates/orbivisor-api/src/load_balancers/metrics.rs::ask` `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics` `crates/orbivisor-api/src/load_balancers/metrics.rs::Answers` `crates/orbivisor-api/src/error.rs::conflict` | — | 코드 |
+| 상세는 같은 시간 칸을 쓰는 통신 응답만 받아들인다 | `crates/orbivisor-api/src/load_balancers/metrics.rs::ask` `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics` `crates/orbivisor-api/src/load_balancers/metrics.rs::Answers` `crates/orbivisor-api/src/error.rs::conflict` | `crates/orbivisor-api/tests/lb_autoscale.rs::missing_records_are_told_apart_from_nothing_happened` | 시험 |
 | 노드별 통신 평균을 시간 칸마다 더한다 | `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics` `crates/orbivisord/src/metrics/history.rs::series` `crates/orbivisord/src/metrics/history.rs::columns` `crates/orbivisord/src/metrics/history.rs::build_reply` `crates/orbivisor-types/src/metrics_math.rs::choose_tier` `crates/orbivisor-types/src/metrics_math.rs::bucket_window` `crates/orbivisor-types/src/metrics_math.rs::group_size` `crates/orbivisor-types/src/metrics_math.rs::downsample` `crates/orbivisor-types/src/metrics_math.rs::cluster_sum` `crates/orbivisor-types/src/metrics.rs::Cf` | `crates/orbivisor-types/src/metrics_math.rs::cluster_sum_weights_cpu_by_cores_and_sums_the_rest` `crates/orbivisor-types/src/metrics_math.rs::cluster_sum_takes_the_longest_column` `crates/orbivisor-api/tests/lb_autoscale.rs::clones_are_hidden_from_users_who_cannot_see_the_source` | 시험 |
 | 현재 멤버 표에 각 노드의 최근 수치를 붙인다 | `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics` `crates/orbivisor-api/src/load_balancers/metrics.rs::member_traffic` `crates/orbivisor-api/src/load_balancers/metrics.rs::LbMemberTraffic` `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisord/src/metrics/history.rs::read` | — | 코드 |
 | VM을 읽을 수 없으면 식별 정보와 원본의 자동 확장 기록을 가린다 | `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics` `crates/orbivisor-api/src/load_balancers/metrics.rs::member_traffic` `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/load_balancers.rs::sees_vm` `crates/orbivisor-api/src/load_balancers.rs::sees_source` | `crates/orbivisor-api/tests/lb_autoscale.rs::clones_are_hidden_from_users_who_cannot_see_the_source` | 시험 |
-| 자동 확장은 시간 칸별로 가장 큰 값을 취한다 | `crates/orbivisor-api/src/load_balancers/metrics.rs::largest` `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics` `crates/orbivisor-types/src/metrics.rs::Cf` | `crates/orbivisor-api/src/load_balancers/metrics.rs::the_leader_that_saw_an_event_wins_each_bucket` | 시험 |
+| 자동 확장은 시간 칸별로 가장 큰 값을 취한다 | `crates/orbivisor-api/src/load_balancers/metrics.rs::largest` `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics` `crates/orbivisor-types/src/metrics.rs::Cf` | `crates/orbivisor-api/src/load_balancers/metrics.rs::the_leader_that_saw_an_event_wins_each_bucket` `crates/orbivisor-api/tests/lb_autoscale.rs::missing_records_are_told_apart_from_nothing_happened` `web/src/lb/monitor/MonitorTab.test.tsx` | 시험 |
 | 목록에는 지난 1시간의 초당 새 연결만 싣는다 | `crates/orbivisor-api/src/load_balancers/metrics.rs::list_load_balancer_rates` `crates/orbivisor-api/src/load_balancers/metrics.rs::LIST_POINTS` `crates/orbivisor-api/src/load_balancers/metrics.rs::ask` `crates/orbivisord/src/metrics/history.rs::lb_list` `crates/orbivisord/src/metrics/history.rs::files` `crates/orbivisord/src/metrics/history.rs::columns` `crates/orbivisor-types/src/metrics_math.rs::cluster_sum` `crates/orbivisor-types/src/metrics_math.rs::bucket_window` `crates/orbivisor-types/src/metrics_math.rs::group_size` `crates/orbivisor-types/src/metrics_math.rs::downsample` | — | 코드 |
 | 웹은 목록과 모니터 탭에서 서로 다른 주기로 지표를 읽는다 | `web/src/lb/LoadBalancersPage.tsx::LoadBalancersPage` `web/src/lb/LoadBalancersPage.tsx::LbSheet` `web/src/lb/monitor/MonitorTab.tsx::MonitorTab` `web/src/lb/monitor/monitor.ts::useLbRates` `web/src/lb/monitor/monitor.ts::useLbMetrics` `web/src/charts/metrics.ts::refetchMs` `web/src/charts/metrics.ts::RANGES` | — | 코드 |
 | 모니터 탭은 통신 그래프와 빠진 노드를 표시한다 | `web/src/lb/monitor/MonitorTab.tsx::MonitorTab` `web/src/charts/MetricChart.tsx::MetricChart` `web/src/charts/format.ts::formatValue` | — | 코드 |
@@ -473,9 +488,9 @@ API는 읽을 수 있는 부하 분산기가 있으면 지난 1시간을 최대 
 - **계보** — `docs/superpowers/specs/2026-12-27-plan178-lb-modes-design.md` §3~§6의 178-1은 계획 67의 SDN 부하 분산과 계획 156의 자동 확장에 계획 60의 노드별 기록과 모니터 화면을 더한다. `docs/guide/network.md`의 부하 분산 모니터링 절과 대조했다. 178-4에서 프록시 앞단의 연결 집계와 규칙별 대상 구분, 프록시 기록의 결합을 더했다.
 - **실험실 기록** — 설계 §3에 2026-12-28, 0.1.35에서 90초간 보낸 새 연결 1,681개와 기록 합의 일치, 열린 연결 5개, 두 노드 API의 같은 응답과 커널 계수 활성화 결과가 있다. 이 검토에서 같은 환경을 다시 돌리지는 않았다.
 - **문서와 코드의 차이**
-  - `D-1411` — 안내서는 기록을 끈 노드의 몫이 없다고 한다. `history = false`여도 측정과 메모리 표 갱신은 계속된다. 이 노드의 저장 열은 모름이고 목록에 낼 파일은 없지만 상세의 `members`에는 최근 수치가 합산될 수 있다.
-  - `D-1412` — 설계 §3은 리더가 노드에 물어 합친다고 한다. 두 조회를 받은 API 노드가 직접 묻고 합친다. 자동 확장 기록을 쓰는 쪽은 당시 리더다.
-  - `D-1413` — 안내서의 대상별 지난 1분은 최대 12회분이다. 시작 직후에는 1분보다 짧고 실패나 지연이 끼면 더 길 수 있다.
+  - `D-1411` — 안내서는 이제 이력 기록을 꺼도 대상별 최근 통계에는 포함된다고 설명한다.
+  - `D-1412` — 설계 3절도 요청을 받은 노드가 지표를 모은다고 명시한다.
+  - `D-1413` — 안내서가 최근 12회 평균과 수집 지연에 따른 길이 차이를 명시한다.
 - **시험이 없는 시나리오** — 근거가 `시험`인 규칙 안에서 다음은 코드로 확인했다.
   - 위트니스의 측정 제외, 실제 Netlink 요청의 필터·수신 한도, 필수 속성 누락과 바이트 기본값, 상태 없는 항목과 UDP, 양방향 계수 감소 및 서로 다른 값의 중복 항목. 잘린 메시지 시험은 패닉이 없는지를 보며 잘린 길이별 반환값은 단언하지 않는다.
   - NIC의 첫 IPv4 선택과 실제 VIP 표 구성, 안팎 통신 합산, 최근 측정 간격이 서로 다른 경우와 멤버 바이트의 나눗셈. 파일 종류·경로와 모든 열의 왕복은 확인하지 못했다. `crates/orbivisord/src/metrics/rrd.rs::power_file_is_apart_and_reopens`는 새 열 번호 중 30·39·40·47과 48번의 거절을 단언한다. 같은 리스너에서 규칙별로 나눈 몫과 앞단 VIP 표 작성은 코드로 확인했다.
@@ -483,7 +498,7 @@ API는 읽을 수 있는 부하 분산기가 있으면 지난 1시간을 최대 
   - 공통 기간·합산 시험은 부하 분산기 전용 호출을 거치지 않는다. 미등록 매개변수, 한 시간 721칸의 실제 응답 길이, 여러 노드의 통신 열과 자동 확장 평균 합치기, 응답에 빠지는 열은 코드로 보았다. 자동 확장 병합 시험은 `lb_scale_out.max`만 단언한다.
   - 웹 모의 화면은 목록 그래프, 가린 VM, 75% 표시, 미응답 노드와 늘림 표시 등을 본다. 조회 주기, 빈 표와 주소 대상, 반올림, 메모리 기준선, 같은 칸의 여러 건과 줄임 기호, 대기·최대 수 문구와 복수 기준 지속 시간은 코드로 보았다.
 - **다루지 않는 것** — 프록시의 통계와 응답 시간·건강은 `lb-proxy-metrics`, 프록시 앞단 구성은 `lb-proxy`, VIP와 멤버 구성·건강 및 개요 표는 `load-balancers`, 자동 확장 결정과 회차별 두 점의 생성, `capped_since` 기록 조건은 `lb-autoscale`, 공통 저장 주기·보존·압축은 `metrics-history`, 경보의 등록·기본 묶음·평가는 `alert-rules`·`alert-defaults`·`alerts`가 다룬다.
-- **남은 의문**
-  - 결함 의심(`Q-1964`, 모의 API 재현) — 통신 응답이 없고 미응답 노드가 하나라도 있으면 400 `lb_member_unreachable`이다. 노드의 기록을 읽지 못한 상황에 멤버 연결 설정 오류를 보낸다. 공통 기록 조회는 노드 미응답에 503 `node_unreachable`을 쓴다. `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics`, `crates/orbivisor-api/src/load_balancers.rs::unreachable`, `crates/orbivisor-api/src/metrics_history.rs::history_error`.
-  - 결함 의심(`Q-1965`, 모의 API·화면 재현) — 통신은 성공하고 볼 수 있는 자동 확장 기록만 모든 노드에서 실패하면 `autoscale`은 빈 객체다. API는 통신 쪽의 미응답·미지원만 표시한다. 웹은 설정이 있으면 빈 객체에도 이 기간에 늘리거나 줄인 일이 없다고 안내해 기록 누락을 구별할 수 없다. 별도 Vitest에서 `autoscale: {}`과 `unreachable: []`을 받아 `Nothing was scaled out or in`이 보이고 실패 안내가 없음을 확인했다. 별도 API 시험에서 자동 확장 범위만 읽기 실패로 만들어 이 응답을 확인했다. 실제 노드 장애는 유도하지 않았다. `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics`, `web/src/lb/monitor/MonitorTab.tsx::ScaleCharts`, `web/src/lb/monitor/monitor.ts::scaleMarks`.
-  - 결함 의심(`Q-1966`, 웹 모의 시험 재현) — 원본 한 대에 복제가 없고 CPU 20%가 이어져도 줄임 기준이 30%이면 웹은 한 대 줄일 것이라고 안내할 수 있다. 별도 Vitest에서 늘림 CPU 80%·5분, 줄임 30%·10분, `lb_members.avg=[1,1]`, `lb_cpu.avg=[20,20]`, 메모리 열 없음으로 `Idle for 2 min. After 10 min, one VM is removed.` 문구를 확인했다. 서버는 서비스 중인 복제가 있고 실행 중인 VM이 둘 이상이어야 하며 모든 설정 지표의 측정과 한 대를 뺀 뒤의 부하도 확인한다. 웹은 값이 없는 칸을 건너뛰어 그 시간까지 지속 시간에 넣을 수도 있다. `web/src/lb/monitor/monitor.ts::pending`, `web/src/lb/monitor/monitor.ts::lasting`, `web/src/lb/monitor/MonitorTab.tsx::ScaleCharts`, `crates/orbivisor-types/src/lb_autoscale.rs::observe`.
+- **이전 지적의 반영**
+  - `Q-1964` — 상세의 통신 기록을 받지 못한 경우를 503으로 바꿨다. 목록의 빈 결과와는 구분한다.
+  - `Q-1965` — 자동 확장 기록의 실패도 노드 목록에 표시한다. 어떤 기록이 실패했는지는 구별하지 않는다.
+  - `Q-1966` — 웹 예고에서 서비스 중인 복제와 대상 수 및 축소 후의 사용률을 검사한다. 실제 확장 시점과의 일치는 보장하지 않는다.

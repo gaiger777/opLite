@@ -32,3 +32,4 @@ setting:sessions	Option<SessionPolicy>	웹 세션 정책(계획 127): 유휴 시
 setting:login_notice	Option<LoginNotice>	로그인 경고문(계획 127). 없으면 보이지 않는다.	crates/orbivisor-types/src/settings.rs::SettingsSpec::login_notice
 setting:audit	Option<AuditSettings>	감사 기록 설정(계획 151). 없으면 기본값이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `audit-hardening`이 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::audit
 setting:wire_encryption	Option<crate::wire::WireEncryption>	노드 간 암호화(계획 182): 켜기와 지금 단계. 없으면 꺼짐이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `wire-encryption`이 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::wire_encryption
+setting:memory_reclaim	Option<crate::reclaim::MemoryReclaimSettings>	메모리 회수(계획 188). 없으면 꺼짐이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `memory-reclaim`이 모두 있을 때만 받는다).	crates/orbivisor-types/src/settings.rs::SettingsSpec::memory_reclaim
