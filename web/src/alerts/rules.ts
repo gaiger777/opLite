@@ -93,6 +93,7 @@ export const VM_METRICS: readonly VmMetric[] = [
   "disk_write_iops",
   "net_rx",
   "net_tx",
+  "mem_refault",
 ];
 
 /** 기본 안전 규칙(계획 79 — 리더가 깐 `default-*`)의 라벨 */

@@ -338,6 +338,12 @@
         "when": "Turn it on to help improve the product. Everything works the same when it is off.",
         "caution": "No names, IPs, keys or VM contents are sent."
       },
+      "memoryReclaim": {
+        "what": "The node takes back memory that VMs use little before it runs out of memory.",
+        "how": "When available memory falls below 15 %, the node compresses memory that has not been used for a while. If that is not enough, it takes memory the guest reports as spare with the balloon. It stops at 20 %. The guaranteed memory of each VM (50 % by default) is never taken.",
+        "when": "Turn it on when the memory allocation ratio is close to or above ×1.0.",
+        "caution": "VMs with GPUs, huge pages, confidential computing, fault tolerance or dedicated CPUs, and containers are left alone. VMs with encrypted disks or a TPM only use the balloon, so their memory is never written to the node's disks."
+      },
       "prometheus": {
         "what": "Prometheus is a common monitoring tool that collects server metrics for graphs and alerts. Turning this on opens a metrics URL on every node.",
         "how": "Prometheus reads each node's metrics URL at a fixed interval (scrape). Each node exports only its own node, VMs and pools, so add every node as a target. It needs an API token of a viewer or higher.",
@@ -955,6 +961,12 @@
         "how": "At start the VM gets this many CPU slots with only the current count switched on. Raising vCPUs later in the editor adds them immediately.",
         "when": "For VMs that must get more CPU without downtime. Usually left empty.",
         "caution": "x86_64 nodes only. On a running VM a change applies at the next power cycle (Reboot, or Stop and Start)."
+      },
+      "memoryGuarantee": {
+        "what": "Memory the node never takes back, even when it runs short.",
+        "how": "When available memory falls below 15 %, the node compresses memory that has not been used for a while. If that is not enough, it takes memory the guest reports as spare with the balloon. It stops at 20 %. The guaranteed memory of each VM (50 % by default) is never taken.",
+        "when": "Raise it for important VMs and leave it empty for development and test VMs.",
+        "caution": "The higher it is, the less the node can take back and the fewer VMs fit on the node."
       },
       "maxMemory": {
         "what": "(Advanced) How far memory can be raised without turning the VM off.",

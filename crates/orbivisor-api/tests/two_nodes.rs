@@ -2859,6 +2859,7 @@ impl MetricsSource for FakeMetrics {
                             power_w: None,
                             gpus: Vec::new(),
                             cpu_wait: None,
+                            memory: None,
                             disk_latency_ms: None,
                         })
                         .collect(),
@@ -2890,6 +2891,7 @@ impl MetricsSource for FakeMetrics {
                                     power_w: None,
                                     gpus: Vec::new(),
                                     cpu_wait: None,
+                                    memory: None,
                                     disk_latency_ms: None,
                                 })
                                 .collect(),

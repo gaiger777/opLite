@@ -6287,7 +6287,7 @@ fn vm_scope_args(vm: &VmRuntimeSpec) -> Vec<String> {
 }
 
 /// 메모리를 노드 스왑(평문 디스크)으로 내리지 않는 유닛 속성(계획 188 §6)
-pub(crate) const NO_SWAP: &str = "MemorySwapMax=0";
+pub const NO_SWAP: &str = "MemorySwapMax=0";
 
 /// 메모리가 디스크에 평문으로 닿으면 안 되는 VM(계획 188 §6): 암호화 디스크(QEMU가 키를, 게스트가 평문을 든다)나 vTPM이 있다.
 fn keeps_secrets(vm: &VmRuntimeSpec) -> bool {

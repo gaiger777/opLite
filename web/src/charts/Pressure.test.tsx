@@ -53,3 +53,26 @@ it("shows nothing when no wait metric is known", async () => {
   await new Promise((r) => setTimeout(r, 100));
   expect(container.querySelector("[data-pressure]")).toBeNull();
 });
+
+it("shows reclaimed memory only when there is some", async () => {
+  server.use(
+    http.get(apiUrl("/vms/:key/metrics"), () =>
+      HttpResponse.json({
+        vm: "v1",
+        samples: [
+          {
+            t: 1,
+            memory: { compressed_mib: 512, swapped_mib: 0, balloon_mib: 256, refault_bps: 0 },
+          },
+        ],
+        unreachable: [],
+        unsupported: [],
+      }),
+    ),
+  );
+  renderPage(<VmPressure vm="v1" />);
+  expect(await screen.findByText("512 MiB")).toBeInTheDocument();
+  expect(screen.getByText("256 MiB")).toBeInTheDocument();
+  expect(screen.queryByText(/Swapped/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Read back/)).not.toBeInTheDocument();
+});

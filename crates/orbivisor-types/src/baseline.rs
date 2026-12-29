@@ -96,7 +96,7 @@ const fn check(id: &'static str, target: TargetKind, weight: u8, warn: bool) -> 
 }
 
 /// 점검 항목 표(설계 §4.2). 답의 항목 순서도 이것을 따른다.
-pub const CHECKS: [BaselineCheck; 37] = [
+pub const CHECKS: [BaselineCheck; 38] = [
     check("lockdown", TargetKind::Cluster, 3, false),
     check("two-factor", TargetKind::Cluster, 2, false),
     check("default-key-provider", TargetKind::Cluster, 1, false),
@@ -119,6 +119,8 @@ pub const CHECKS: [BaselineCheck; 37] = [
     check("qemu-mcs", TargetKind::Node, 2, false),
     check("core-scheduling", TargetKind::Node, 2, false),
     check("ksm-shared", TargetKind::Node, 1, true),
+    // 계획 188: 노드 스왑이 암호화되었다(회수한 VM 메모리가 디스크에 평문으로 남지 않음)
+    check("swap-encryption", TargetKind::Node, 1, true),
     check("cpu-vulnerabilities", TargetKind::Node, 2, false),
     check("host-secure-boot", TargetKind::Node, 1, true),
     check("time-sync", TargetKind::Node, 1, false),
@@ -471,6 +473,10 @@ fn node_check(
             None => unknown(NOT_REPORTED),
             Some(i) => fact(Some(!i.ksm), "KSM merges VM memory"),
         },
+        "swap-encryption" => fact(
+            get(|x| x.swap_plaintext).map(|p| !p),
+            "VM memory can be written to swap that is not encrypted",
+        ),
         "cpu-vulnerabilities" => match sec.and_then(|x| x.cpu_vulnerable.as_ref()) {
             None => unknown(NOT_REPORTED),
             Some(v) if v.is_empty() => pass(),
@@ -753,6 +759,7 @@ mod tests {
                 kernel_lockdown: Some(KernelLockdown::Integrity),
                 module_sig_enforce: Some(true),
                 attest_ready: Some(true),
+                swap_plaintext: Some(false),
             }),
             updates: Some(NodeUpdates {
                 checked_at: Some(1),
@@ -852,6 +859,7 @@ mod tests {
                 "pdu-legacy",
                 "ssh-password-auth",
                 "ksm-shared",
+                "swap-encryption",
                 "host-secure-boot",
                 "host-firewall",
                 "updates",
@@ -867,7 +875,7 @@ mod tests {
             ]
         );
         let total: u32 = CHECKS.iter().map(|c| u32::from(c.weight)).sum();
-        assert_eq!(total, 59);
+        assert_eq!(total, 60);
     }
 
     /// 컨테이너(계획 175): VM의 항목(펌웨어·TPM·암호화)은 묻지 않고, 도는 노드와 격리를 푼 컨테이너를 알린다.
@@ -947,7 +955,7 @@ mod tests {
     fn a_hardened_node_passes_every_node_check() {
         let s = with_trust(settings(LockdownMode::Normal), HostTrustMode::Enforce);
         let results = node_results(&s, good_status());
-        assert_eq!(results.len(), 23);
+        assert_eq!(results.len(), 24);
         for (id, r) in &results {
             assert_eq!(*r, Pass, "{id}");
         }
@@ -958,7 +966,7 @@ mod tests {
     fn each_node_check_fails_or_warns() {
         let s = with_trust(settings(LockdownMode::Normal), HostTrustMode::Audit);
         type Tweak = fn(&mut NodeStatus);
-        let cases: [(&str, Tweak, BaselineResult); 20] = [
+        let cases: [(&str, Tweak, BaselineResult); 21] = [
             (
                 "node-lockdown",
                 |s| s.lockdown.as_mut().unwrap().overridden = true,
@@ -1005,6 +1013,11 @@ mod tests {
             (
                 "ksm-shared",
                 |s| s.qemu_isolation.as_mut().unwrap().ksm = true,
+                Warn,
+            ),
+            (
+                "swap-encryption",
+                |s| s.security.as_mut().unwrap().swap_plaintext = Some(true),
                 Warn,
             ),
             (

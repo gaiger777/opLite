@@ -156,7 +156,7 @@ it("needs the memory risk acknowledged above ×1.0", async () => {
   const memory = within(oc).getByRole("spinbutton", { name: "Memory ratio" });
   await userEvent.clear(memory);
   await userEvent.type(memory, "1.3");
-  const risk = within(oc).getByText(/cannot reclaim memory/);
+  const risk = within(oc).getByText(/Memory reclaim takes back only/);
   expect(risk).toBeVisible();
   await saveAll();
   expect(within(oc).getByRole("alert")).toHaveTextContent(

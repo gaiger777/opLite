@@ -213,6 +213,12 @@
       "none": "None",
       "details": "Baseline by architecture and models by node"
     },
+    "reclaim": {
+      "title": "Memory reclaim",
+      "short": "When a node runs short of memory, take back memory the VMs use little, down to their guaranteed memory.",
+      "on": "On",
+      "off": "Off"
+    },
     "monitoring": {
       "title": "Monitoring",
       "prometheusShort": "Each node exports Prometheus metrics at /api/v1/metrics."
@@ -275,7 +281,7 @@
       },
       "risk": "Memory risk",
       "riskShort": "The memory ratio is above ×1.0.",
-      "riskText": "This version cannot reclaim memory from VMs: free page reporting returns only memory the guests free, and KSM is off by default. If the VMs really use all their memory, the host runs out and VMs may be killed. Recommended only for development and test VMs that use little memory.",
+      "riskText": "Memory reclaim takes back only memory the VMs use little, down to their guaranteed memory. If the VMs really use all their memory, the host runs out and VMs may be killed. Recommended only for development and test VMs that use little memory.",
       "ackLabel": "I understand the risk and apply it (up to ×{{ratio}})",
       "acked": "Acknowledged by {{by}} up to ×{{ratio}}",
       "nodes": "Per-node ratios",

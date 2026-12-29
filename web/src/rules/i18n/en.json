@@ -148,6 +148,7 @@
       "net_rx": "network receive",
       "net_tx": "network send",
       "mem_rss": "memory (RSS)",
+      "mem_refault": "reclaimed memory read back",
       "disk_read_iops": "disk read IOPS",
       "disk_write_iops": "disk write IOPS",
       "temp_max": "the hottest CPU/board temperature",

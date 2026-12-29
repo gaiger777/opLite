@@ -302,6 +302,19 @@ it("checks the hotplug maximums like the server", () => {
   expect(toSpec(fromVm(web), "running")).toEqual(web.spec);
 });
 
+it("sends the guaranteed memory only when it is set", () => {
+  const web = vm("web", "running");
+  expect(toSpec(fromVm(web), "running")).not.toHaveProperty("memory_guarantee_mib");
+  const v = { ...fromVm(web), memory: "2048" };
+  expect(validate({ ...v, memoryGuarantee: "2049" }, true)).toEqual({
+    memoryGuarantee: "vmForm.errors.memoryGuarantee",
+  });
+  expect(validate({ ...v, memoryGuarantee: "0" }, true)).toEqual({});
+  const set = toSpec({ ...v, memoryGuarantee: "0" }, "running");
+  expect(set.memory_guarantee_mib).toBe(0);
+  expect(fromVm({ ...web, spec: set }).memoryGuarantee).toBe("0");
+});
+
 it("round-trips replication targets and leaves them out when there are none", () => {
   const web = replicatedVm("running");
   const spec = {

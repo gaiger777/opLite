@@ -136,6 +136,9 @@ function vmCreate(
   if (v.maxMemory !== "") {
     a.push("--max-memory", v.maxMemory);
   }
+  if (v.memoryGuarantee !== "") {
+    a.push("--memory-guarantee", v.memoryGuarantee);
+  }
   if (v.machine !== "") {
     a.push("--machine", v.machine);
   }

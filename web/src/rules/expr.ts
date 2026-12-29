@@ -27,6 +27,8 @@ const VM_METRICS = [
   "disk_write_iops",
   "net_rx",
   "net_tx",
+  // 계획 188: 되찾은 메모리를 되읽는 양
+  "mem_refault",
 ];
 
 /** 하드웨어 조건 칸의 서버 기본값(`orbivisor-types` `alert.rs` serde default) */
@@ -519,7 +521,7 @@ class Parser {
     if (name === "vm") {
       if (!VM_METRICS.includes(sub)) {
         throw bad(
-          `unknown vm metric ${JSON.stringify(sub)}: use cpu, mem_rss, disk_read, disk_write, disk_read_iops, disk_write_iops, net_rx or net_tx`,
+          `unknown vm metric ${JSON.stringify(sub)}: use cpu, mem_rss, disk_read, disk_write, disk_read_iops, disk_write_iops, net_rx, net_tx or mem_refault`,
         );
       }
       const unit: Unit =

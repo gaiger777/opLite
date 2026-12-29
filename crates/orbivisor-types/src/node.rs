@@ -551,6 +551,11 @@ pub struct NodeSecurity {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub attest_ready: Option<bool>,
+    /// VM 메모리가 평문으로 디스크에 남을 수 있는 스왑이 있다(`/proc/swaps` — dm-crypt도 zram도 아님, 계획 188 §6). 스왑이 없으면
+    /// 거짓, 스왑 파일처럼 어느 디스크인지 모르면 None.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub swap_plaintext: Option<bool>,
 }
 
 /// 노드의 TPM(계획 105 §2)

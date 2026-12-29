@@ -140,11 +140,31 @@ pub struct VmSample {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub cpu_wait: Option<f64>,
+    /// 노드가 되찾은 메모리(계획 188). 실시간 표본에만 있다. 되찾은 것이 없거나 cgroup을 읽지 못하면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub memory: Option<VmReclaimSample>,
     /// 게스트 디스크 I/O 하나당 평균 시간 ms(QMP `query-blockstats`의 읽기·쓰기 총 시간 ÷ 수 — 그 사이 I/O가 없으면 없음,
     /// 계획 111-3). 실시간 표본에만 있다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub disk_latency_ms: Option<f64>,
+}
+
+/// VM에서 되찾은 메모리(계획 188)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct VmReclaimSample {
+    /// 노드 메모리에 압축해 둔 게스트 메모리(압축하기 전 크기, zswap)
+    pub compressed_mib: u64,
+    /// 노드 스왑(디스크)에 내려간 게스트 메모리
+    pub swapped_mib: u64,
+    /// 벌룬으로 게스트에서 가져온 메모리
+    pub balloon_mib: u64,
+    /// 내렸다가 되읽은 바이트/초: 크면 회수가 이 VM을 느리게 한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub refault_bps: Option<f64>,
 }
 
 /// 노드 GPU 하나의 표본(계획 94-6). 읽지 못한 값은 없다(쓰지 않음).
@@ -760,6 +780,7 @@ impl VmSample {
             power_w: None,
             gpus: Vec::new(),
             cpu_wait: None,
+            memory: None,
             disk_latency_ms: None,
         }
     }
@@ -1314,6 +1335,7 @@ mod tests {
                     power_w: None,
                     gpus: Vec::new(),
                     cpu_wait: None,
+                    memory: None,
                     disk_latency_ms: None,
                 })
                 .collect(),
@@ -1369,6 +1391,7 @@ mod tests {
                 power_w: None,
                 gpus: Vec::new(),
                 cpu_wait: None,
+                memory: None,
                 disk_latency_ms: None,
             }],
         };
@@ -1494,6 +1517,7 @@ mod tests {
             power_w: None,
             gpus: Vec::new(),
             cpu_wait: None,
+            memory: None,
             disk_latency_ms: None,
         };
         assert_eq!(
@@ -1565,6 +1589,7 @@ mod tests {
             power_w: None,
             gpus: Vec::new(),
             cpu_wait: None,
+            memory: None,
             disk_latency_ms: None,
         };
         assert_eq!(VmSample::from_values(10_000, &v.values()), v);

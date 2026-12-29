@@ -658,7 +658,7 @@ pub(crate) fn render(s: &Snapshot) -> String {
         "VMs placed on this node; joins vm_id to the VM name.",
     );
     type VmValue = fn(&VmSample) -> Option<f64>;
-    let vm_rows: [(&'static str, &'static str, VmValue); 11] = [
+    let vm_rows: [(&'static str, &'static str, VmValue); 15] = [
         (
             "orbivisor_vm_cpu_usage_ratio",
             "CPU usage of the VM relative to its vCPUs (1 = all busy), last 5 s sample.",
@@ -714,6 +714,27 @@ pub(crate) fn render(s: &Snapshot) -> String {
             "orbivisor_vm_disk_latency_seconds",
             "Average time per guest disk I/O as QEMU measured it, last 5 s sample (absent without I/O).",
             |v| v.disk_latency_ms.map(|ms| ms / 1000.0),
+        ),
+        // 계획 188
+        (
+            "orbivisor_vm_memory_compressed_bytes",
+            "Guest memory the node keeps compressed in its own memory (zswap, size before compression).",
+            |v| mib(v.memory.map(|m| m.compressed_mib)),
+        ),
+        (
+            "orbivisor_vm_memory_swapped_bytes",
+            "Guest memory on the node's swap devices.",
+            |v| mib(v.memory.map(|m| m.swapped_mib)),
+        ),
+        (
+            "orbivisor_vm_memory_balloon_bytes",
+            "Guest memory taken by the balloon.",
+            |v| mib(v.memory.map(|m| m.balloon_mib)),
+        ),
+        (
+            "orbivisor_vm_memory_refault_bytes_per_second",
+            "Reclaimed guest memory read back per second.",
+            |v| v.memory?.refault_bps,
         ),
     ];
     let mut vm_families: Vec<Family> = vm_rows
@@ -944,6 +965,7 @@ mod tests {
             power_w: None,
             gpus: Vec::new(),
             cpu_wait: None,
+            memory: None,
             disk_latency_ms: None,
         }
     }

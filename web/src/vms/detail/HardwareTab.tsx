@@ -8,7 +8,7 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { call, useApi } from "@/api/client";
-import { useList } from "@/api/live";
+import { useList, useSettings } from "@/api/live";
 import type { NicSpec, Vm, Volume } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
 import { usePermissions, useVmCan } from "@/auth/usePermissions";
@@ -45,6 +45,7 @@ import { changeCdrom, trackHotplug } from "@/vms/form/submit";
 import type { FormStep } from "@/vms/form/steps";
 import { haEnabled } from "@/vms/ha";
 import { agentChannel, useGuest } from "@/vms/guest";
+import { guaranteedMib } from "@/vms/guarantee";
 import { guestUptake, isHotAdded, type Uptake } from "@/vms/hotplug";
 import { liveTransition } from "@/vms/nicIp";
 import { VmSecurity } from "@/vms/VmFirmware";
@@ -144,6 +145,9 @@ export function HardwareTab({ vm }: { vm: Vm }) {
   const { cpu } = vm.spec;
   // 컨테이너(계획 175)에는 가상 하드웨어가 없다: 자원·루트 볼륨·네트워크만 보인다.
   const container = vm.spec.container != null;
+  // 메모리 회수(계획 188)를 켠 클러스터에서만 보장 메모리를 보인다.
+  const reclaim = useSettings().data?.spec.memory_reclaim?.enabled === true;
+  const guaranteed = guaranteedMib(vm);
   return (
     <div className="flex w-full max-w-[1440px] flex-col gap-6 pt-2">
       <PendingChanges vm={vm} />
@@ -182,6 +186,13 @@ export function HardwareTab({ vm }: { vm: Vm }) {
           <Field label={t("vms.memory")} help={t("help.vms.memory")} info="vmForm.maxMemory">
             {size.memory}
             <GuestUptake uptake={uptake.memory} format={formatMib} what="memory" />
+            {reclaim && (
+              <span className="block text-xs text-muted-foreground">
+                {guaranteed === null
+                  ? t("vms.neverReclaimed")
+                  : t("vms.guaranteed", { size: formatMib(guaranteed) })}
+              </span>
+            )}
           </Field>
           {hw && (
             <Field label={t("vms.hotplug")} help={t("help.vms.hotplug")} info="vms.hotplug">

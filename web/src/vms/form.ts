@@ -215,6 +215,8 @@ export interface VmFormValues {
   maxVcpus: string;
   /** 실행 중 늘릴 수 있는 메모리 상한(MiB, `max_memory_mib`). 비면 없음 */
   maxMemory: string;
+  /** 노드가 되찾지 않는 메모리(MiB, `memory_guarantee_mib`, 계획 188). 비면 기본(50 %) */
+  memoryGuarantee: string;
   /** CPU 배치와 NUMA(계획 64): 정책·스레드·에뮬레이터·vNUMA·hugepages */
   numa: NumaValues;
   firmware: Schemas["Firmware"];
@@ -316,6 +318,7 @@ export function emptyForm(machine: VmFormValues["machine"], folder = ""): VmForm
     memory: "2048",
     maxVcpus: "",
     maxMemory: "",
+    memoryGuarantee: "",
     numa: emptyNuma(),
     firmware: "uefi",
     machine,
@@ -351,6 +354,7 @@ export function fromVm(vm: Vm): VmFormValues {
     memory: String(s.memory_mib),
     maxVcpus: s.cpu.max_vcpus == null ? "" : String(s.cpu.max_vcpus),
     maxMemory: s.max_memory_mib == null ? "" : String(s.max_memory_mib),
+    memoryGuarantee: s.memory_guarantee_mib == null ? "" : String(s.memory_guarantee_mib),
     numa: numaFrom(s),
     firmware: s.firmware ?? "uefi",
     machine: s.machine,
@@ -822,6 +826,12 @@ function maxErrors(v: VmFormValues): Record<string, string> {
       errors.maxMemory = "vmForm.errors.memoryAlign";
     }
   }
+  if (
+    v.memoryGuarantee !== "" &&
+    (!/^\d+$/.test(v.memoryGuarantee) || Number(v.memoryGuarantee) > Number(v.memory))
+  ) {
+    errors.memoryGuarantee = "vmForm.errors.memoryGuarantee";
+  }
   return errors;
 }
 
@@ -861,6 +871,7 @@ export function toSpec(
     },
     memory_mib: Number(v.memory),
     ...(v.maxMemory !== "" && { max_memory_mib: Number(v.maxMemory) }),
+    ...(v.memoryGuarantee !== "" && { memory_guarantee_mib: Number(v.memoryGuarantee) }),
     ...(numa.numa && { numa: numa.numa }),
     ...(numa.hugepages && { hugepages: numa.hugepages }),
     firmware: v.firmware,
@@ -967,6 +978,7 @@ const FORM_FIELDS: ReadonlySet<string> = new Set<keyof VmSpec>([
   "cpu",
   "memory_mib",
   "max_memory_mib",
+  "memory_guarantee_mib",
   "numa",
   "hugepages",
   "firmware",

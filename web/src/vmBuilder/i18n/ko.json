@@ -222,6 +222,7 @@
       "cpuFlags": "CPU 플래그",
       "maxVcpus": "최대 vCPU",
       "maxMemory": "최대 메모리",
+      "memoryGuarantee": "보장 메모리",
       "numa": "NUMA",
       "firmware": "펌웨어",
       "restart": "재시작 정책",

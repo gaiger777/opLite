@@ -72,7 +72,64 @@ pub async fn collect(env: &SecurityEnv) -> NodeSecurity {
         kernel_lockdown: kernel_lockdown(&env.sys),
         module_sig_enforce: module_sig_enforce(&env.sys),
         attest_ready: env.attest.as_ref().map(crate::attest::available),
+        swap_plaintext: swap_plaintext(&env.sys, &env.proc),
     }
+}
+
+/// `/proc/swaps`에 평문으로 디스크에 쓰는 스왑이 하나라도 있는지. 확실한 평문이 없고 모르는 것(스왑 파일)이 있으면 모른다.
+fn swap_plaintext(sys: &Path, proc: &Path) -> Option<bool> {
+    let text = std::fs::read_to_string(proc.join("swaps")).ok()?;
+    let each: Vec<Option<bool>> = text
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            let path = Path::new(words.next()?);
+            Some(match words.next()? {
+                "partition" => {
+                    // `/dev/mapper/…`로 적힐 수도 있다.
+                    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+                    let dev = sys.join("class/block").join(real.file_name()?);
+                    dev.exists().then(|| !swap_protected(&dev))
+                }
+                _ => None,
+            })
+        })
+        .collect();
+    if each.contains(&Some(true)) {
+        Some(true)
+    } else if each.contains(&None) {
+        None
+    } else {
+        Some(false)
+    }
+}
+
+/// 블록 장치(`/sys/class/block/<이름>`)에 쓴 것이 평문으로 디스크에 남지 않는지: zram(내보내는 디스크가 있으면 그것을 본다)이거나 dm-crypt이거나, 아래 장치가 모두 그런 것
+fn swap_protected(dev: &Path) -> bool {
+    let zram = dev
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with("zram"));
+    let crypt = std::fs::read_to_string(dev.join("dm/uuid")).is_ok_and(|u| u.starts_with("CRYPT-"));
+    if zram {
+        let back = std::fs::read_to_string(dev.join("backing_dev")).unwrap_or_default();
+        let back = back.trim();
+        return back.is_empty()
+            || back == "none"
+            || Path::new(back)
+                .file_name()
+                .is_some_and(|n| swap_protected(&dev.with_file_name(n)));
+    }
+    if crypt {
+        return true;
+    }
+    let below: Vec<PathBuf> = std::fs::read_dir(dev.join("slaves"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .collect();
+    !below.is_empty() && below.iter().all(|d| swap_protected(d))
 }
 
 /// 파일 글(앞뒤 공백 없이). 없으면 `Ok(None)`, 그 밖에 읽지 못하면 Err.
@@ -440,6 +497,7 @@ mod tests {
                 kernel_lockdown: Some(KernelLockdown::Integrity),
                 module_sig_enforce: Some(true),
                 attest_ready: None,
+                swap_plaintext: None,
             }
         );
         let log = f.log();
@@ -487,6 +545,7 @@ mod tests {
                 kernel_lockdown: None,
                 module_sig_enforce: Some(false),
                 attest_ready: None,
+                swap_plaintext: None,
             }
         );
         assert!(!f.log().contains("sshd"), "{}", f.log());
@@ -528,6 +587,41 @@ mod tests {
         let got = collect(&f.env).await;
         assert_eq!(got.secure_boot, Some(false));
         assert_eq!(got.selinux, Some(SelinuxMode::Permissive));
+    }
+
+    /// 스왑(계획 188 §6): 없음·zram·dm-crypt(위에 LVM이 있어도)는 괜찮고, 보통 디스크는 평문, 스왑 파일은 모름
+    #[test]
+    fn plaintext_swap_is_found() {
+        let f = Fake::new();
+        let swaps = |lines: &str| {
+            let head = "Filename\tType\tSize\tUsed\tPriority\n";
+            std::fs::write(f.env.proc.join("swaps"), format!("{head}{lines}")).unwrap();
+            swap_plaintext(&f.env.sys, &f.env.proc)
+        };
+        f.sys("class/block/zram0/size", b"1");
+        f.sys("class/block/dm-90/dm/uuid", b"CRYPT-LUKS2-aa-x\n");
+        f.sys("class/block/dm-91/dm/uuid", b"LVM-bb\n");
+        f.sys(
+            "class/block/dm-91/slaves/dm-90/dm/uuid",
+            b"CRYPT-LUKS2-aa-x\n",
+        );
+        f.sys("class/block/dm-92/dm/uuid", b"LVM-cc\n");
+        f.sys("class/block/dm-92/slaves/sda3/size", b"1");
+        assert_eq!(swaps(""), Some(false));
+        assert_eq!(swaps("/dev/zram0 partition 9 0 100\n"), Some(false));
+        // 내보내는 디스크가 있는 zram은 그 디스크를 본다.
+        f.sys("class/block/zram1/backing_dev", b"/dev/dm-90\n");
+        assert_eq!(swaps("/dev/zram1 partition 9 0 100\n"), Some(false));
+        f.sys("class/block/zram1/backing_dev", b"/dev/dm-92\n");
+        assert_eq!(swaps("/dev/zram1 partition 9 0 100\n"), Some(true));
+        assert_eq!(swaps("/dev/dm-90 partition 9 0 -2\n"), Some(false));
+        assert_eq!(swaps("/dev/dm-91 partition 9 0 -2\n"), Some(false));
+        assert_eq!(swaps("/dev/dm-92 partition 9 0 -2\n"), Some(true));
+        assert_eq!(swaps("/swapfile file 9 0 -2\n"), None);
+        assert_eq!(
+            swaps("/swapfile file 9 0 -2\n/dev/dm-92 partition 9 0 -3\n"),
+            Some(true)
+        );
     }
 
     /// IMA 모드 표(설계 §2): `ima_appraise` 인자가 앞서고, 없으면 평가 정책이 있을 때 enforce, 없으면 측정 목록이 있을 때

@@ -1914,6 +1914,8 @@ Severity: warning
 | `default-gpu-pool-exhausted` | `gpu_pool_exhausted`(풀 프로필 자리 0이고 기다리는 VM이 있음) | warning | 0 |
 | `default-dhcp-failing` | `dhcp_failing`(노드 내장 DHCP가 VM tap에 붙지 못함 — [내장 DHCP](network.md#내장-dhcp), 서브넷이 있는 브리지·VXLAN 네트워크가 없으면 울리지 않음) | warning | 300초 |
 | `default-usb-disconnected` | `usb_disconnected`(켜진 VM의 [USB 장치](vms.md#usb-장치)가 이어지지 않음 — USB 장치를 쓰는 VM이 없으면 울리지 않음) | warning | 300초 |
+| `default-vm-memory-refault` | `vm_metric`(`mem_refault` > 10 MiB/초 — [되찾은 메모리](capacity.md#메모리-회수)를 VM이 계속 다시 읽음) | warning | 300초 |
+| `default-node-memory-low` | `node_metric`(`mem_percent` > 93 — 메모리 회수로도 여유가 모자람) | critical | 60초 |
 
 - **한 번만.** 깐 뒤 설정 표지 `status.alerts`에 적고, 적힌 규칙은 다시 깔지 않는다 — **지운 기본 규칙은 다시 생기지 않는다**. 표지는 계획 82부터
   깐 이름 목록(`defaults`)이라 뒤 판이 더한 기본 규칙만 한 번 더 깔린다(목록은 모든 노드가 `rule-builder`를 알 때 쓴다). 목록이 없으면 앞 판의

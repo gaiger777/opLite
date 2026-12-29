@@ -43,19 +43,26 @@ fn memory_mib(spec: &VmSpec, hw: Option<&RunningHardware>) -> u32 {
         .max(hw.map_or(0, RunningHardware::memory_now))
 }
 
+/// VM의 메모리가 hugepages에 있다: 보통 메모리를 쓰지 않는다.
+pub fn on_hugepages(spec: &VmSpec, hw: Option<&RunningHardware>) -> bool {
+    hw.map_or(spec.hugepages.is_some(), |hw| {
+        hw.numa.as_ref().is_some_and(|n| n.page.is_some())
+    })
+}
+
 /// VM의 메모리를 되찾지 않는 까닭(되찾으면 None). 도는 VM의 CPU 정책과 hugepages는 켤 때의 기록 `hw`를 본다.
 pub fn no_reclaim(spec: &VmSpec, hw: Option<&RunningHardware>) -> Option<NoReclaim> {
-    let hugepages = hw.map_or(spec.hugepages.is_some(), |hw| {
-        hw.numa.as_ref().is_some_and(|n| n.page.is_some())
-    });
+    // 도는 VM에서 뺀 GPU는 다시 켤 때까지 메모리를 고정한다.
+    let gpu =
+        !spec.gpus.is_empty() || hw.is_some_and(|hw| hw.pending.iter().any(|p| p.field == "gpus"));
     let policy = hw.map_or(spec.cpu.policy, |hw| hw.cpu.policy);
     let full = spec
         .memory_guarantee_mib
         .is_some_and(|g| g >= memory_mib(spec, hw));
     [
         (spec.container.is_some(), NoReclaim::Container),
-        (!spec.gpus.is_empty(), NoReclaim::Gpu),
-        (hugepages, NoReclaim::Hugepages),
+        (gpu, NoReclaim::Gpu),
+        (on_hugepages(spec, hw), NoReclaim::Hugepages),
         (spec.confidential.is_some(), NoReclaim::Confidential),
         (spec.ft.is_some(), NoReclaim::Ft),
         (policy == CpuPolicy::Dedicated, NoReclaim::DedicatedCpu),
@@ -120,6 +127,14 @@ mod tests {
         s.memory_guarantee_mib = None;
         hw.memory_mib = 3000;
         assert_eq!(guarantee_mib(&s, Some(&hw)), 1500);
+        hw.pending.push(crate::vm::PendingChange {
+            field: "gpus".into(),
+            running: "1".into(),
+            wanted: "0".into(),
+            reason: crate::vm::PendingReason::Restart,
+            detail: None,
+        });
+        assert_eq!(no_reclaim(&s, Some(&hw)), Some(NoReclaim::Gpu));
         s.hugepages = Some(crate::numa::PageSize::Size2M);
         assert_eq!(no_reclaim(&s, None), Some(NoReclaim::Hugepages));
     }

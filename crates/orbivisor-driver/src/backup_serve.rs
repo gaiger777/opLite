@@ -70,9 +70,12 @@ pub async fn start_backup_serve(
             &format!("--unit={unit}"),
             "--property=Before=orbivisord.service",
             "--property=After=network-online.target remote-fs.target",
-            "--",
-        ])
-        .arg(exe);
+        ]);
+        // 암호화 저장소의 키와 푼 청크를 노드 스왑으로 내리지 않는다(계획 188 §6).
+        if cfg.key.is_some() {
+            cmd.arg(format!("--property={}", crate::qemu::NO_SWAP));
+        }
+        cmd.arg("--").arg(exe);
         cmd
     } else {
         tokio::process::Command::new(exe)

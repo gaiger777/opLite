@@ -15675,6 +15675,12 @@ export interface components {
                  *     VM을 푼다.
                  */
                 max_memory_mib?: number;
+                /**
+                 * Format: int32
+                 * @description 보장 메모리(MiB, 계획 188): 노드의 메모리가 모자라도 이만큼은 되찾지 않는다. 없으면 메모리의 50 %이고 쓰지 않아 옛 노드도
+                 *     VM을 푼다(넣기는 기능 `memory-reclaim` 뒤).
+                 */
+                memory_guarantee_mib?: number;
                 /** Format: int32 */
                 memory_mib: number;
                 nics?: components["schemas"]["NicSpec"][];
@@ -24644,6 +24650,12 @@ export interface components {
                      *     VM을 푼다.
                      */
                     max_memory_mib?: number;
+                    /**
+                     * Format: int32
+                     * @description 보장 메모리(MiB, 계획 188): 노드의 메모리가 모자라도 이만큼은 되찾지 않는다. 없으면 메모리의 50 %이고 쓰지 않아 옛 노드도
+                     *     VM을 푼다(넣기는 기능 `memory-reclaim` 뒤).
+                     */
+                    memory_guarantee_mib?: number;
                     /** Format: int32 */
                     memory_mib: number;
                     nics?: components["schemas"]["NicSpec"][];
@@ -26041,6 +26053,11 @@ export interface components {
          * @enum {string}
          */
         MemoryPolicy: "strict" | "preferred";
+        /** @description 클러스터 설정(`SettingsSpec.memory_reclaim`) */
+        MemoryReclaimSettings: {
+            /** @description 노드의 메모리가 모자랄 때 VM의 덜 쓰는 메모리를 되찾는다. */
+            enabled: boolean;
+        };
         /** @description 메모리 ×1.0 초과의 위험 확인(설계 §4.3) */
         MemoryRiskAck: {
             /**
@@ -28032,6 +28049,12 @@ export interface components {
              * @default null
              */
             ssh_root_login: boolean;
+            /**
+             * @description VM 메모리가 평문으로 디스크에 남을 수 있는 스왑이 있다(`/proc/swaps` — dm-crypt도 zram도 아님, 계획 188 §6). 스왑이 없으면
+             *     거짓, 스왑 파일처럼 어느 디스크인지 모르면 None.
+             * @default null
+             */
+            swap_plaintext: boolean;
             /**
              * @description 시계가 NTP로 맞춰졌다(`timedatectl show -p NTPSynchronized`).
              * @default null
@@ -33796,6 +33819,11 @@ export interface components {
                 /** @description 로그인 경고문(계획 127). 없으면 보이지 않는다. */
                 login_notice?: components["schemas"]["LoginNotice"];
                 /**
+                 * @description 메모리 회수(계획 188). 없으면 꺼짐이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `memory-reclaim`이 모두 있을 때만
+                 *     받는다).
+                 */
+                memory_reclaim?: components["schemas"]["MemoryReclaimSettings"];
+                /**
                  * @description VM 사용량 계량(계획 87): 켜짐·보존. 없으면 아직 켜지 않은 것이다 — 리더가 모든 노드가 기능 `metering`을 알 때 한 번
                  *     켠다(설계 §8.2). 없으면 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
                  */
@@ -34240,6 +34268,12 @@ export interface components {
                  *     VM을 푼다.
                  */
                 max_memory_mib?: number;
+                /**
+                 * Format: int32
+                 * @description 보장 메모리(MiB, 계획 188): 노드의 메모리가 모자라도 이만큼은 되찾지 않는다. 없으면 메모리의 50 %이고 쓰지 않아 옛 노드도
+                 *     VM을 푼다(넣기는 기능 `memory-reclaim` 뒤).
+                 */
+                memory_guarantee_mib?: number;
                 /** Format: int32 */
                 memory_mib: number;
                 nics?: components["schemas"]["NicSpec"][];
@@ -35199,6 +35233,11 @@ export interface components {
             /** @description 켤 때 Orbivisor 게스트 에이전트 포트를 달았다(계획 96). 거짓이면 쓰지 않는다. */
             agent_port?: boolean;
             /**
+             * @description 켤 때 노드가 크기를 바꿀 수 있는 벌룬(`deflate-on-oom=on`, 계획 188)을 달았다. 받는 쪽도 같은 장치로 켠다. 거짓이면
+             *     쓰지 않는다.
+             */
+            balloon?: boolean;
+            /**
              * @description 지금 QEMU의 CD-ROM 드라이브와 매체(계획 57, 순번 = QEMU의 `cd{i}-dev`). 켤 때 스펙 그대로이고 매체를 바꾸면
              *     핫플러그 Task가 고친다. 옛 노드는 이 필드를 무시한다.
              */
@@ -35964,6 +36003,8 @@ export interface components {
              */
             lockdown?: components["schemas"]["LockdownPatch"];
             login_notice?: components["schemas"]["LoginNotice"] | null;
+            /** @description 메모리 회수(계획 188): 노드의 메모리가 모자랄 때 VM의 덜 쓰는 메모리를 되찾는다. 모든 노드가 `memory-reclaim`을 알아야 한다. */
+            memory_reclaim?: components["schemas"]["MemoryReclaimSettings"];
             /**
              * @description VM 사용량 계량(계획 87): 켜기·끄기와 보존(시간 칸 31~1100일, 날 합·사건 1~10년). 준 칸만 바꾼다. 끄면 그동안의
              *     사용은 장부에 없다. 모든 노드가 `metering`을 알아야 한다.
@@ -36110,6 +36151,11 @@ export interface components {
             lockdown?: components["schemas"]["LockdownSettings"];
             /** @description 로그인 경고문(계획 127). 없으면 보이지 않는다. */
             login_notice?: components["schemas"]["LoginNotice"];
+            /**
+             * @description 메모리 회수(계획 188). 없으면 꺼짐이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `memory-reclaim`이 모두 있을 때만
+             *     받는다).
+             */
+            memory_reclaim?: components["schemas"]["MemoryReclaimSettings"];
             /**
              * @description VM 사용량 계량(계획 87): 켜짐·보존. 없으면 아직 켜지 않은 것이다 — 리더가 모든 노드가 기능 `metering`을 알 때 한 번
              *     켠다(설계 §8.2). 없으면 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
@@ -39704,6 +39750,12 @@ export interface components {
                  *     VM을 푼다.
                  */
                 max_memory_mib?: number;
+                /**
+                 * Format: int32
+                 * @description 보장 메모리(MiB, 계획 188): 노드의 메모리가 모자라도 이만큼은 되찾지 않는다. 없으면 메모리의 50 %이고 쓰지 않아 옛 노드도
+                 *     VM을 푼다(넣기는 기능 `memory-reclaim` 뒤).
+                 */
+                memory_guarantee_mib?: number;
                 /** Format: int32 */
                 memory_mib: number;
                 nics?: components["schemas"]["NicSpec"][];
@@ -40539,7 +40591,7 @@ export interface components {
          * @description VM 지표 규칙의 값
          * @enum {string}
          */
-        VmAlertMetric: "cpu" | "mem_rss" | "disk_read" | "disk_write" | "disk_read_iops" | "disk_write_iops" | "net_rx" | "net_tx";
+        VmAlertMetric: "cpu" | "mem_rss" | "disk_read" | "disk_write" | "disk_read_iops" | "disk_write_iops" | "net_rx" | "net_tx" | "mem_refault";
         /** @description VM의 할당(스펙에서 읽은 고정 값) */
         VmAlloc: {
             /**
@@ -41092,6 +41144,29 @@ export interface components {
             /** @description 원본 VM 이름 */
             vm: string;
         };
+        /** @description VM에서 되찾은 메모리(계획 188) */
+        VmReclaimSample: {
+            /**
+             * Format: int64
+             * @description 벌룬으로 게스트에서 가져온 메모리
+             */
+            balloon_mib: number;
+            /**
+             * Format: int64
+             * @description 노드 메모리에 압축해 둔 게스트 메모리(압축하기 전 크기, zswap)
+             */
+            compressed_mib: number;
+            /**
+             * Format: double
+             * @description 내렸다가 되읽은 바이트/초: 크면 회수가 이 VM을 느리게 한다.
+             */
+            refault_bps?: number;
+            /**
+             * Format: int64
+             * @description 노드 스왑(디스크)에 내려간 게스트 메모리
+             */
+            swapped_mib: number;
+        };
         VmReplicateRequest: {
             /** @description 복제할 대상 노드(이름이나 id). VM의 복제 대상이 하나면 생략할 수 있다. */
             node?: string | null;
@@ -41133,6 +41208,8 @@ export interface components {
              * @description QEMU 프로세스의 RSS
              */
             mem_rss_mib?: number | null;
+            /** @description 노드가 되찾은 메모리(계획 188). 실시간 표본에만 있다. 되찾은 것이 없거나 cgroup을 읽지 못하면 쓰지 않는다. */
+            memory?: components["schemas"]["VmReclaimSample"];
             /**
              * Format: double
              * @description 게스트 기준 받기 바이트/초(tap이 없으면 `null`)
@@ -41238,6 +41315,12 @@ export interface components {
              *     VM을 푼다.
              */
             max_memory_mib?: number;
+            /**
+             * Format: int32
+             * @description 보장 메모리(MiB, 계획 188): 노드의 메모리가 모자라도 이만큼은 되찾지 않는다. 없으면 메모리의 50 %이고 쓰지 않아 옛 노드도
+             *     VM을 푼다(넣기는 기능 `memory-reclaim` 뒤).
+             */
+            memory_guarantee_mib?: number;
             /** Format: int32 */
             memory_mib: number;
             nics?: components["schemas"]["NicSpec"][];

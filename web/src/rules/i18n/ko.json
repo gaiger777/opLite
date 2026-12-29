@@ -148,6 +148,7 @@
       "net_rx": "네트워크 수신이",
       "net_tx": "네트워크 송신이",
       "mem_rss": "메모리(RSS)가",
+      "mem_refault": "회수 메모리 되읽기가",
       "disk_read_iops": "디스크 읽기 IOPS가",
       "disk_write_iops": "디스크 쓰기 IOPS가",
       "temp_max": "CPU·보드 최고 온도가",

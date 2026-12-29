@@ -1623,6 +1623,7 @@ impl Member {
                 Some(guest.clone()),
             ))
         });
+        let balloons = Arc::new(crate::reclaim::Balloons::default());
         // 지표는 메모리 1시간과 노드 로컬 기록 파일에 둔다(Raft에 쓰지 않는다).
         let metrics = on(&rt.work, || {
             MetricsSampler::spawn(
@@ -1634,6 +1635,7 @@ impl Member {
                 hardware_shared.clone(),
                 Some(meter_collector.clone()),
                 gpu_reader,
+                Some(balloons.clone()),
             )
         });
         let lb_metrics = on(&rt.work, || {
@@ -1687,7 +1689,12 @@ impl Member {
         // 메모리 회수(계획 188, Linux만)
         let reclaim = cfg!(target_os = "linux").then(|| {
             on(&rt.work, || {
-                crate::reclaim::Reclaimer::spawn(cluster.clone(), hv.clone(), guest.clone())
+                crate::reclaim::Reclaimer::spawn(
+                    cluster.clone(),
+                    hv.clone(),
+                    guest.clone(),
+                    balloons.clone(),
+                )
             })
         });
         let history = history.enabled().then(|| {

@@ -6,18 +6,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use orbivisor_cluster::Cluster;
 use orbivisor_driver::Hypervisor;
-use orbivisor_driver::qemu::set_unit_property;
+use orbivisor_driver::qemu::{NO_SWAP, set_unit_property};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::overcommit;
-use orbivisor_types::reclaim::{guarantee_mib, no_reclaim};
+use orbivisor_types::reclaim::{guarantee_mib, no_reclaim, on_hugepages};
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
+use orbivisor_types::storage::VolumeSpec;
 use orbivisor_types::task::{TaskOp, TaskSpec};
-use orbivisor_types::vm::VmSpec;
+use orbivisor_types::vm::{RunningHardware, VmSpec};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -40,6 +41,8 @@ const DAEMON_BYTES: u64 = 256 * MIB;
 const FIRST_STEP: u64 = 64 * MIB;
 const MIN_STEP: u64 = 4 * MIB;
 const MAX_STEP: u64 = 1024 * MIB;
+/// `memory.reclaim`에 한 번에 쓰는 양: 회차의 시간 한도([`EVERY`])를 이 사이마다 본다.
+const CHUNK: u64 = 64 * MIB;
 /// 한 회차에 이만큼 넘게 되읽으면 그 VM에는 아픈 것이다.
 const NOISY: u64 = 8 * MIB;
 
@@ -76,18 +79,32 @@ struct Held {
     step: u64,
 }
 
-/// 모자란 `need`를 보장을 넘어 쓰는 만큼에 비례해 나눈다. VM마다 한 회차의 양을 넘지 않는다.
+/// 모자란 `need`를 보장을 넘어 쓰는 만큼에 비례해 나눈다. VM마다 한 회차의 양을 넘지 않고, 그래서 남은 몫은 나머지 VM이 나눈다.
 fn share(need: u64, vms: &[Held]) -> Vec<(Uuid, u64)> {
-    let total: u64 = vms.iter().map(|v| v.excess).sum();
-    let mut out = Vec::new();
-    for v in vms {
-        let part = u128::from(need.min(total)) * u128::from(v.excess) / u128::from(total.max(1));
-        let part = (part as u64).min(v.step);
-        if part >= MIB {
-            out.push((v.vm, part));
+    let (mut need, mut open) = (need, vms.to_vec());
+    let mut capped = BTreeMap::new();
+    loop {
+        let total: u64 = open.iter().map(|v| v.excess).sum();
+        let part = |v: &Held| {
+            let all = u128::from(need.min(total)) * u128::from(v.excess);
+            (all / u128::from(total.max(1))) as u64
+        };
+        let (over, rest): (Vec<Held>, Vec<Held>) =
+            open.iter().copied().partition(|v| part(v) > v.step);
+        if over.is_empty() {
+            let parts: BTreeMap<_, _> = open.iter().map(|v| (v.vm, part(v))).collect();
+            return vms
+                .iter()
+                .map(|v| (v.vm, *capped.get(&v.vm).unwrap_or_else(|| &parts[&v.vm])))
+                .filter(|(_, bytes)| *bytes >= MIB)
+                .collect();
         }
+        for v in over {
+            need = need.saturating_sub(v.step);
+            capped.insert(v.vm, v.step);
+        }
+        open = rest;
     }
-    out
 }
 
 /// VM 하나에서 되찾는 속도: 되읽기가 많거나 되찾을 것이 없으면 반으로, 조용하면 1/4씩 늘린다.
@@ -137,8 +154,10 @@ struct Running {
     vm: Uuid,
     /// 보장 메모리 + QEMU 몫(바이트)
     floor: u64,
-    /// 지금 되찾아도 된다(회수하지 않는 종류가 아니고 옮기는 중이 아님).
+    /// 지금 되찾아도 된다(회수하지 않는 종류나 비밀을 든 VM이 아니고 옮기는 중이 아님).
     reclaim: bool,
+    /// 메모리가 노드 스왑에 닿으면 안 된다([`keeps_secrets`]).
+    secret: bool,
     /// 벌룬으로 가져와도 되는 가장 많은 양(바이트). 벌룬을 달지 않았거나 지금 바꾸면 안 되면 없다.
     balloon: Option<u64>,
 }
@@ -173,30 +192,30 @@ struct Balloon {
 }
 
 /// 벌룬마다 가져올 양을 정한다(바뀌는 것만). 모자란 `need`는 게스트가 남긴 것의 반까지만 나눠 가져오고, 게스트가 모자라면 돌려주며,
-/// 노드에 여유 `spare`가 있으면 그 안에서 천천히 돌려준다.
+/// 노드에 여유 `spare`가 있으면 그 안에서 천천히 돌려준다. 한도가 줄어 넘친 것도 여유 안에서 돌려준다(회수를 끈 노드에서 게스트들이
+/// 한꺼번에 메모리를 채우지 않게). 게스트가 답하지 않으면 가져오지는 않고 돌려주기만 한다.
 fn balloons(need: u64, spare: u64, all: &[Balloon]) -> Vec<(Uuid, u64)> {
     let mut out = BTreeMap::new();
     let (mut takes, mut gives) = (Vec::new(), Vec::new());
     for b in all {
-        if b.taken > b.limit {
-            out.insert(b.vm, b.limit);
-            continue;
-        }
-        let Some(g) = b.guest else { continue };
         let held = |excess, step| Held {
             vm: b.vm,
             excess,
             step,
         };
-        if g.available < g.keep() / 2 {
-            if b.taken > 0 {
-                out.insert(b.vm, b.taken.saturating_sub(g.keep()));
+        match b.guest {
+            Some(g) if g.available < g.keep() / 2 => {
+                if b.taken > 0 {
+                    out.insert(b.vm, b.taken.saturating_sub(g.keep()));
+                }
             }
-        } else if need > 0 {
-            let free = g.available.saturating_sub(g.keep()) / 2;
-            takes.push(held(free.min(b.limit - b.taken).min(b.excess), u64::MAX));
-        } else {
-            gives.push(held(b.taken, (b.taken / 4).max(256 * MIB)));
+            _ if b.taken > b.limit => gives.push(held(b.taken - b.limit, u64::MAX)),
+            Some(g) if need > 0 => {
+                let free = g.available.saturating_sub(g.keep()) / 2;
+                takes.push(held(free.min(b.limit - b.taken).min(b.excess), u64::MAX));
+            }
+            _ if need == 0 => gives.push(held(b.taken, (b.taken / 4).max(256 * MIB))),
+            _ => {}
         }
     }
     let taken: BTreeMap<_, _> = all.iter().map(|b| (b.vm, b.taken)).collect();
@@ -224,6 +243,12 @@ impl Host {
     fn meminfo(&self, name: &str) -> Option<u64> {
         let text = std::fs::read_to_string(self.root.join("proc/meminfo")).ok()?;
         field(&text, &format!("{name}:")).map(|kib| kib * 1024)
+    }
+
+    /// 유닛의 `memory.swap.max`(`max`나 바이트)
+    fn swap_max(&self, unit: &Path) -> Option<String> {
+        let text = std::fs::read_to_string(unit.join("memory.swap.max")).ok()?;
+        Some(text.trim().to_string())
     }
 
     fn slice(&self) -> PathBuf {
@@ -268,7 +293,8 @@ fn read_number(path: &Path) -> Option<u64> {
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
-/// VM들에서 모자란 만큼 되찾는다(막히는 쓰기라 따로 띄운 스레드에서). 원한 만큼 되찾은 VM과 양을 돌려준다.
+/// VM들에서 모자란 만큼 되찾는다(막히는 쓰기라 따로 띄운 스레드에서). VM마다 되찾은 양을 돌려준다. 느린 스왑이 데몬의 종료와 다음 회차를
+/// 붙잡지 않게 [`CHUNK`]씩 번갈아 쓰고 [`EVERY`]가 지나면 그친다.
 fn reclaim(
     host: &Host,
     level: Level,
@@ -282,8 +308,8 @@ fn reclaim(
         let Some((_, dir)) = host.unit(v.vm) else {
             continue;
         };
-        // 스왑을 막은 VM(암호화 디스크·vTPM, 188-1)은 이 길로 되찾지 않는다.
-        if read_number(&dir.join("memory.swap.max")) == Some(0) {
+        // 스왑을 막은 VM(암호화 디스크·vTPM, 188-1)은 이 길로 되찾지 않는다. 읽지 못하면 막은 것으로 본다.
+        if host.swap_max(&dir).is_none_or(|max| max == "0") {
             continue;
         }
         let stat = std::fs::read_to_string(dir.join("memory.stat")).unwrap_or_default();
@@ -302,22 +328,47 @@ fn reclaim(
         dirs.insert(v.vm, dir);
     }
     paces.retain(|vm, _| dirs.contains_key(vm));
-    let mut parts = share(need, &held);
-    parts.retain(|(vm, bytes)| {
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .open(dirs[vm].join("memory.reclaim"));
-        // 원한 만큼 되찾지 못하면 EAGAIN이다: 되찾을 차가운 메모리가 적은 것이라 천천히 한다.
-        let wrote = file.and_then(|mut f| f.write_all(bytes.to_string().as_bytes()));
-        if let Err(e) = &wrote {
-            tracing::debug!(%vm, bytes, error = %e, "reclaimed less memory than asked");
-            if let Some(p) = paces.get_mut(vm) {
-                p.step = (p.step / 2).max(MIN_STEP);
+    let until = Instant::now() + EVERY;
+    let mut got = BTreeMap::new();
+    let mut left = share(need, &held);
+    while !left.is_empty() && Instant::now() < until {
+        left.retain_mut(|(vm, bytes)| {
+            if Instant::now() >= until {
+                return false;
+            }
+            let now = CHUNK.min(*bytes);
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(dirs[vm].join("memory.reclaim"));
+            // 원한 만큼 되찾지 못하면 EAGAIN이다: 되찾을 차가운 메모리가 적은 것이라 천천히 한다.
+            if let Err(e) = file.and_then(|mut f| f.write_all(now.to_string().as_bytes())) {
+                tracing::debug!(%vm, bytes = now, error = %e, "reclaimed less memory than asked");
+                if let Some(p) = paces.get_mut(vm) {
+                    p.step = (p.step / 2).max(MIN_STEP);
+                }
+                return false;
+            }
+            *got.entry(*vm).or_default() += now;
+            *bytes -= now;
+            *bytes > 0
+        });
+    }
+    got.into_iter().collect()
+}
+
+/// 스왑을 막아야 하는데 막지 않은 유닛: 이 기능이 없던 데몬이 켠 비밀을 든 VM과 그 vTPM
+fn swap_open(host: &Host, vms: &[Running]) -> Vec<String> {
+    let mut out = Vec::new();
+    for v in vms.iter().filter(|v| v.secret) {
+        let tpm = format!("opl-tpm-{}.scope", v.vm);
+        let tpm = (tpm.clone(), host.slice().join(tpm));
+        for (unit, dir) in host.unit(v.vm).into_iter().chain([tpm]) {
+            if host.swap_max(&dir).is_some_and(|max| max != "0") {
+                out.push(unit);
             }
         }
-        wrote.is_ok()
-    });
-    parts
+    }
+    out
 }
 
 /// 유닛마다 걸 `memory.min`: VM의 바닥과, 부모 slice의 합(없으면 아래 값들과 데몬의 `MemoryMin`이 효력이 없다). 합은 VM에 줄 수 있는 메모리 `room`을
@@ -351,8 +402,15 @@ fn holds_memory(op: &TaskOp) -> bool {
         TaskOp::SnapshotCreate { .. }
             | TaskOp::SnapshotRevert { .. }
             | TaskOp::VmMigrate { .. }
+            | TaskOp::VmFleetMigrate { .. }
             | TaskOp::VmHotplug
     )
+}
+
+/// 메모리가 노드 스왑(평문 디스크)에 닿으면 안 되는 도는 VM(드라이버의 `keeps_secrets`와 같다): vTPM이나 암호화 볼륨(`encrypted`)이 있다.
+fn keeps_secrets(spec: &VmSpec, hw: &RunningHardware, encrypted: &BTreeSet<String>) -> bool {
+    let mut disks = hw.disks.iter().chain(&spec.disks);
+    hw.tpm || spec.encryption.is_some() || disks.any(|d| encrypted.contains(&d.volume))
 }
 
 /// 이 노드에서 볼 것
@@ -378,22 +436,33 @@ fn load(cluster: &Cluster) -> Option<Node> {
         .collect();
     let node = cluster.get::<NodeSpec>(me).ok()??;
     let (_, vms) = cluster.list::<VmSpec>().ok()?;
+    let (_, volumes) = cluster.list::<VolumeSpec>().ok()?;
+    let encrypted: BTreeSet<String> = volumes
+        .into_iter()
+        .filter(|v| v.spec.encryption.is_some())
+        .map(|v| v.name)
+        .collect();
     let vms = vms
         .iter()
         .filter(|v| v.status.node == Some(me) && v.status.hardware.is_some())
         .map(|v| {
             let hw = v.status.hardware.as_ref();
-            let still = v.status.migration.is_none() && !held.contains(&v.id);
+            let still =
+                v.status.migration.is_none() && !v.status.fleet_held() && !held.contains(&v.id);
             let reclaim = no_reclaim(&v.spec, hw).is_none();
+            let secret = hw.is_some_and(|hw| keeps_secrets(&v.spec, hw, &encrypted));
+            // hugepages는 보통 메모리가 아니라 바닥에 들지 않는다.
+            let guaranteed = if on_hugepages(&v.spec, hw) {
+                0
+            } else {
+                u64::from(guarantee_mib(&v.spec, hw)) * MIB
+            };
             Running {
                 vm: v.id,
                 // 회수가 꺼져 있으면 보장도 없다: 걸어 둔 `memory.min`을 거둔다.
-                floor: if enabled {
-                    u64::from(guarantee_mib(&v.spec, hw)) * MIB + QEMU_BYTES
-                } else {
-                    0
-                },
-                reclaim: reclaim && still,
+                floor: if enabled { guaranteed + QEMU_BYTES } else { 0 },
+                reclaim: reclaim && still && !secret,
+                secret,
                 balloon: hw.filter(|hw| hw.balloon && still).map(|hw| {
                     // 꽂은 메모리는 벌룬의 셈에 없으므로 켤 때의 메모리보다 많이 가져올 수 없다.
                     let base = hw.memory_mib.saturating_sub(BALLOON_FLOOR_MIB);
@@ -415,6 +484,16 @@ fn load(cluster: &Cluster) -> Option<Node> {
     })
 }
 
+/// 벌룬이 VM마다 가져온 메모리(바이트): 회수기가 적고 표본기가 읽는다. 가져온 것이 없는 VM은 없다.
+#[derive(Debug, Default)]
+pub struct Balloons(Mutex<BTreeMap<Uuid, u64>>);
+
+impl Balloons {
+    pub fn of(&self, vm: Uuid) -> Option<u64> {
+        self.0.lock().unwrap().get(&vm).copied()
+    }
+}
+
 /// 노드의 회수 작업
 pub struct Reclaimer {
     shutdown: oneshot::Sender<()>,
@@ -426,13 +505,17 @@ impl Reclaimer {
         cluster: Arc<Cluster>,
         hv: Arc<dyn Hypervisor>,
         guests: Arc<GuestInfoStore>,
+        shown: Arc<Balloons>,
     ) -> Self {
         let (shutdown, mut rx) = oneshot::channel();
         let host = Host { root: "/".into() };
         let task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(EVERY);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            let mut state = State::default();
+            let mut state = State {
+                shown,
+                ..Default::default()
+            };
             loop {
                 tokio::select! {
                     _ = &mut rx => return,
@@ -457,6 +540,7 @@ struct State {
     paces: BTreeMap<Uuid, Pace>,
     /// VM마다 벌룬을 정하는 데 쓴 게스트 정보의 시각(유닉스 초). 이보다 새 것만 본다.
     seen: BTreeMap<Uuid, u64>,
+    shown: Arc<Balloons>,
 }
 
 impl State {
@@ -488,6 +572,14 @@ impl State {
             tracing::info!(level = ?self.level, available_mib = available / MIB, "node memory level changed");
         }
         if protect {
+            for unit in swap_open(host, &vms) {
+                match set_unit_property(&unit, NO_SWAP).await {
+                    Ok(()) => tracing::info!(unit, "kept its memory out of the node swap"),
+                    Err(e) => {
+                        tracing::warn!(unit, error = %e, "cannot keep its memory out of the node swap");
+                    }
+                }
+            }
             for (unit, bytes) in protections(host, &vms, node.room) {
                 if let Err(e) = set_unit_property(&unit, &format!("MemoryMin={bytes}")).await {
                     tracing::warn!(unit, error = %e, "cannot protect the guaranteed memory");
@@ -580,9 +672,18 @@ impl State {
             .into_iter()
             .flatten()
             .collect();
-        for b in &now {
-            if let Some(g) = b.guest {
-                self.seen.insert(b.vm, g.at);
+        {
+            let mut shown = self.shown.0.lock().unwrap();
+            shown.retain(|id, _| vms.iter().any(|v| v.vm == *id));
+            for b in &now {
+                if b.taken > 0 {
+                    shown.insert(b.vm, b.taken);
+                } else {
+                    shown.remove(&b.vm);
+                }
+                if let Some(g) = b.guest {
+                    self.seen.insert(b.vm, g.at);
+                }
             }
         }
         let changes = balloons(need, spare, &now);
@@ -653,6 +754,11 @@ mod tests {
             of(900, &[held(A, 30, 999), held(B, 10, 999)]),
             [(A, 30), (B, 10)]
         );
+        // 한 회차의 양에 걸린 VM의 남은 몫은 나머지가 진다.
+        assert_eq!(
+            of(200, &[held(A, 300, 50), held(B, 300, 999)]),
+            [(A, 50), (B, 150)]
+        );
         assert_eq!(of(900, &[]), []);
     }
 
@@ -683,8 +789,10 @@ mod tests {
             ("게스트에 남길 것뿐", 2048, 0, Some(512), 9999, 0, None),
             ("게스트가 모자람", 2048, 1000, Some(200), 9999, 0, Some(488)),
             ("모르면 그대로", 2048, 1000, None, 9999, 0, None),
-            ("한도가 줆", 500, 1000, None, 9999, 0, Some(500)),
-            ("회수를 끔", 0, 1000, None, 0, 0, Some(0)),
+            ("몰라도 돌려줌", 2048, 1000, None, 0, 9999, Some(744)),
+            ("한도가 줆", 500, 1000, None, 0, 9999, Some(500)),
+            ("회수를 끔", 0, 1000, None, 0, 9999, Some(0)),
+            ("꺼도 여유까지", 0, 1000, None, 0, 100, Some(900)),
             ("천천히 돌려줌", 2048, 2000, Some(1000), 0, 9999, Some(1500)),
             (
                 "노드의 여유까지",
@@ -742,6 +850,7 @@ mod tests {
                 vm,
                 floor: 500 * MIB,
                 reclaim: true,
+                secret: false,
                 balloon: None,
             }
         };
@@ -753,14 +862,32 @@ mod tests {
         ];
         vms[3].reclaim = false;
         let mut paces = BTreeMap::new();
-        let parts = reclaim(&host, Level::Short, 100 * MIB, &vms, &mut paces);
-        assert_eq!(parts, [(A, 100 * MIB)]);
+        let parts = reclaim(&host, Level::Short, 50 * MIB, &vms, &mut paces);
+        assert_eq!(parts, [(A, 50 * MIB)]);
         let written = |n: u128| {
             let dir = host.unit(Uuid::from_u128(n)).unwrap().1;
             std::fs::read_to_string(dir.join("memory.reclaim")).unwrap()
         };
-        assert_eq!(written(1), (100 * MIB).to_string());
+        assert_eq!(written(1), (50 * MIB).to_string());
         assert_eq!((written(2), written(3), written(4)), Default::default());
+        // 나눠 써도 원한 만큼이다.
+        let parts = reclaim(&host, Level::Short, 200 * MIB, &vms, &mut paces);
+        assert_eq!(parts, [(A, 200 * MIB)]);
+        // 스왑 한도를 읽을 수 없으면 건드리지 않는다.
+        let swap = host.unit(A).unwrap().1.join("memory.swap.max");
+        std::fs::remove_file(&swap).unwrap();
+        assert_eq!(reclaim(&host, Level::Short, MIB, &vms, &mut paces), []);
+        std::fs::write(&swap, "max\n").unwrap();
+
+        // 옛 데몬이 켠 비밀을 든 VM과 그 vTPM: 막지 않은 것만
+        let tpm = host.slice().join(format!("opl-tpm-{A}.scope"));
+        std::fs::create_dir_all(&tpm).unwrap();
+        std::fs::write(tpm.join("memory.swap.max"), "max\n").unwrap();
+        (vms[0].secret, vms[2].secret) = (true, true);
+        assert_eq!(
+            swap_open(&host, &vms),
+            [format!("opl-vm-{A}.scope"), format!("opl-tpm-{A}.scope")]
+        );
 
         // 보호: 다른 값인 유닛만, slice는 합(VM에 줄 수 있는 만큼까지) + 데몬 몫
         std::fs::write(host.slice().join("memory.min"), "0").unwrap();
@@ -773,6 +900,24 @@ mod tests {
         assert_eq!(want.len(), 4);
         assert!(!want.iter().any(|(unit, _)| unit.contains(&A.to_string())));
         assert_eq!(want[3], ("system.slice".into(), (1200 + 256) * MIB));
+    }
+
+    /// 비밀을 든 VM: vTPM이나 암호화 볼륨(도는 디스크든 스펙의 디스크든)이 있다.
+    #[test]
+    fn vms_with_a_tpm_or_an_encrypted_volume_keep_secrets() {
+        let spec: VmSpec = serde_json::from_value(serde_json::json!({
+            "machine": "q35", "cpu": { "sockets": 1, "cores": 1 }, "memory_mib": 1024,
+            "disks": [{ "volume": "a", "bus": "virtio-blk" }], "nics": [], "power": "running"
+        }))
+        .unwrap();
+        let mut hw = RunningHardware::legacy(&spec);
+        let of = |hw: &RunningHardware, name: &str| {
+            keeps_secrets(&spec, hw, &BTreeSet::from([name.to_string()]))
+        };
+        assert!(of(&hw, "a"));
+        assert!(!of(&hw, "b"));
+        hw.tpm = true;
+        assert!(of(&hw, "b"));
     }
 
     /// zswap: 꺼져 있을 때만 켜고, 커널 명령줄로 정한 값은 바꾸지 않는다.

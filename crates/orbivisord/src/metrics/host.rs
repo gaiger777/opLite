@@ -92,6 +92,22 @@ pub trait HostProbe: Send + Sync {
         let _ = pid;
         None
     }
+    /// VM의 cgroup에서 되찾은 메모리(계획 188). systemd 스코프로 도는 Linux만.
+    fn vm_memory(&self, vm: uuid::Uuid) -> Option<VmMemory> {
+        let _ = vm;
+        None
+    }
+}
+
+/// VM cgroup의 되찾은 메모리(바이트)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VmMemory {
+    /// 압축하기 전 크기
+    pub compressed: u64,
+    /// 압축해 둔 것을 뺀 스왑
+    pub swapped: u64,
+    /// 되읽은 누적 바이트
+    pub refaults: u64,
 }
 
 /// 이 OS의 [`HostProbe`]
@@ -430,6 +446,27 @@ impl HostProbe for LinuxProbe {
         Some(parse_disk_io_time(&text, |name| {
             sys_block.join(name.replace('/', "!")).exists()
         }))
+    }
+
+    fn vm_memory(&self, vm: uuid::Uuid) -> Option<VmMemory> {
+        let dir = format!("sys/fs/cgroup/system.slice/opl-vm-{vm}.scope");
+        let stat = self.read(&format!("{dir}/memory.stat"))?;
+        let field = |name: &str| {
+            stat.lines()
+                .find_map(|l| l.strip_prefix(name)?.strip_prefix(' ')?.trim().parse().ok())
+                .unwrap_or(0u64)
+        };
+        // 스왑 자리는 압축해 둔 페이지도 센다.
+        let swap: u64 = self
+            .read(&format!("{dir}/memory.swap.current"))
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0);
+        let compressed = field("zswapped");
+        Some(VmMemory {
+            compressed,
+            swapped: swap.saturating_sub(compressed),
+            refaults: field("workingset_refault_anon") * rustix::param::page_size() as u64,
+        })
     }
 
     fn run_delay_ns(&self, pid: u32) -> Option<u64> {
@@ -870,6 +907,21 @@ intr 12345
         assert_eq!(probe.cpu_times().unwrap().total, 621);
         assert_eq!(probe.run_delay_ns(7), Some(2500));
         assert_eq!(probe.run_delay_ns(9), None);
+        // 계획 188: 스왑 자리에서 압축해 둔 것을 뺀 것이 디스크로 내려간 것이다.
+        let vm = uuid::Uuid::from_u128(1);
+        assert_eq!(probe.vm_memory(vm), None);
+        let dir = format!("sys/fs/cgroup/system.slice/opl-vm-{vm}.scope");
+        let stat = "anon 9\nzswap 100\nzswapped 300\nworkingset_refault_anon 2\n";
+        write(root, &format!("{dir}/memory.stat"), stat);
+        write(root, &format!("{dir}/memory.swap.current"), "1000\n");
+        assert_eq!(
+            probe.vm_memory(vm),
+            Some(VmMemory {
+                compressed: 300,
+                swapped: 700,
+                refaults: 2 * rustix::param::page_size() as u64,
+            })
+        );
         assert_eq!(probe.disk_io_time(), Some(DiskIoTime { ios: 2, ms: 0 }));
         assert_eq!(probe.memory(), Some((1, 2)));
         assert_eq!(probe.disk_bytes(), Some((2 * 512, 4 * 512)));

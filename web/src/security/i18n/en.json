@@ -123,6 +123,10 @@
         "title": "No memory merging (KSM)",
         "fix": "Turn KSM off on the node; merged pages leak data between VMs. Hardened VMs never merge memory."
       },
+      "swap-encryption": {
+        "title": "Encrypted swap",
+        "fix": "Encrypt the node's swap with dm-crypt or use zram. Reclaimed VM memory can stay on the swap disk in plaintext. VMs with encrypted disks or a TPM are never written to swap."
+      },
       "cpu-vulnerabilities": {
         "title": "CPU vulnerabilities mitigated",
         "fix": "Update the kernel and the CPU microcode on the node and reboot."

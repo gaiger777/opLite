@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { call, useApi } from "@/api/client";
+import { formatMib } from "@/lib/format";
 import { useNodeSample } from "@/physical/api";
 
 const REFRESH_MS = 5_000;
@@ -12,7 +13,7 @@ const REFRESH_MS = 5_000;
 interface Item {
   id: string;
   value: number | undefined;
-  unit: "percent" | "ms";
+  unit: "percent" | "ms" | "mib" | "rate";
 }
 
 function PressureLine({ items }: { items: Item[] }) {
@@ -30,7 +31,11 @@ function PressureLine({ items }: { items: Item[] }) {
           <span className="font-medium tabular-nums">
             {i.unit === "percent"
               ? `${i.value!.toFixed(1)} %`
-              : `${i.value!.toFixed(i.value! < 10 ? 2 : 0)} ms`}
+              : i.unit === "mib"
+                ? formatMib(i.value!)
+                : i.unit === "rate"
+                  ? `${formatMib(Math.round(i.value! / 1048576))}/s`
+                  : `${i.value!.toFixed(i.value! < 10 ? 2 : 0)} ms`}
           </span>
         </span>
       ))}
@@ -74,6 +79,11 @@ export function VmPressure({ vm }: { vm: string }) {
       items={[
         { id: "cpuWait", value: s?.cpu_wait ?? undefined, unit: "percent" },
         { id: "diskLatency", value: s?.disk_latency_ms ?? undefined, unit: "ms" },
+        // 되찾은 메모리(계획 188)는 있을 때만 보인다.
+        { id: "compressed", value: s?.memory?.compressed_mib || undefined, unit: "mib" },
+        { id: "swapped", value: s?.memory?.swapped_mib || undefined, unit: "mib" },
+        { id: "balloon", value: s?.memory?.balloon_mib || undefined, unit: "mib" },
+        { id: "refault", value: s?.memory?.refault_bps || undefined, unit: "rate" },
       ]}
     />
   );

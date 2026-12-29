@@ -37,6 +37,7 @@ export const ROW_CHAPTER: Record<string, string> = {
   overcommit: "/settings/resources",
   ocCpu: "/settings/resources",
   ocMemory: "/settings/resources",
+  "memory-reclaim": "/settings/resources",
   cpuMode: "/settings/resources",
   cpuMask: "/settings/resources",
 };
@@ -122,6 +123,12 @@ function useEntries(): Entry[] {
       name: t("settingsUi.overcommit.memory"),
       description: t("settingsUi.overcommit.memoryShort"),
       keywords: `${t("settingsUi.overcommit.title")} overcommit memory ratio`,
+    },
+    {
+      id: "memory-reclaim",
+      name: t("settingsUi.reclaim.title"),
+      description: t("settingsUi.reclaim.short"),
+      keywords: "memory reclaim balloon swap zswap ballooning",
     },
     {
       id: "cpuMode",

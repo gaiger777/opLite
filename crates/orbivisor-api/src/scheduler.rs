@@ -544,8 +544,9 @@ impl Inventory {
         if need.memory_mib > 0 && room.memory_mib < i64::from(need.memory_mib) {
             return Err(refusal(Resource::Memory, room.memory_mib, a.memory_mib));
         }
-        // 보장 메모리의 합은 비율과 상관없이 물리 안이다(계획 188 §4): 회수가 지킬 수 없는 약속을 하지 않는다.
-        if self.reclaim && need.guaranteed_mib > 0 {
+        // 보장 메모리의 합은 비율과 상관없이 물리 안이다(계획 188 §4): 회수가 지킬 수 없는 약속을 하지 않는다. HA 비상 복구는
+        // 보지 않는다: 남의 VM이 크게 잡은 보장 때문에 죽은 채로 두지 않는다.
+        if self.reclaim && !failover && need.guaranteed_mib > 0 {
             let total = a.vm_memory_mib();
             let left = total as i64 - placement::guaranteed(node, self, assign, skip) as i64;
             if left < i64::from(need.guaranteed_mib) {
@@ -1285,24 +1286,36 @@ fn overcommit_hint_for(
     } else {
         "it needs"
     };
+    // 막은 것이 보장 메모리면(계획 188) 메모리 숫자도 보장 메모리의 것이다.
+    let (need_mib, left_mib, total_mib, unit) = match inv.room_check(node, need, &skip, assign) {
+        Err(r) if r.resource == Resource::Guarantee => {
+            (r.need, r.left, r.allocatable, "MiB guaranteed")
+        }
+        _ => (
+            u64::from(need.memory_mib),
+            room.memory_mib,
+            a.memory_mib,
+            "MiB",
+        ),
+    };
     let message = format!(
-        "no node has room for {who} within the overcommit limits ({it} {} vCPUs and {} MiB); most room: node {:?} with {} of {} vCPUs and {} of {} MiB left",
+        "no node has room for {who} within the overcommit limits ({it} {} vCPUs and {} {unit}); most room: node {:?} with {} of {} vCPUs and {} of {} {unit} left",
         need.vcpus,
-        need.memory_mib,
+        need_mib,
         node.name,
         room.vcpus.max(0),
         a.vcpus,
-        room.memory_mib.max(0),
-        a.memory_mib
+        left_mib.max(0),
+        total_mib
     );
     let params = [
         ("need_vcpus", need.vcpus.to_string()),
-        ("need_mib", need.memory_mib.to_string()),
+        ("need_mib", need_mib.to_string()),
         ("node", node.name.clone()),
         ("left_vcpus", room.vcpus.max(0).to_string()),
         ("vcpus", a.vcpus.to_string()),
-        ("left_mib", room.memory_mib.max(0).to_string()),
-        ("total_mib", a.memory_mib.to_string()),
+        ("left_mib", left_mib.max(0).to_string()),
+        ("total_mib", total_mib.to_string()),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))
@@ -5632,13 +5645,20 @@ mod tests {
             refusal.to_string(),
             r#"node "n" has 4095 of 8192 MiB left to guarantee (4097 MiB guaranteed to other VMs; 8192 MiB normal memory − 0 MiB host reserve); the VM needs 4096 MiB guaranteed"#
         );
-        // 미리 센 표로도, HA 비상 복구도 같다.
-        for admission in [Admission::Normal, Admission::Failover] {
+        let hint = overcommit_hint(&new, &inv, None).unwrap();
+        assert!(
+            hint.contains("4096 MiB guaranteed)")
+                && hint.contains("4095 of 8192 MiB guaranteed left"),
+            "{hint}"
+        );
+        // 미리 센 표로도 같고, HA 비상 복구는 막지 않는다.
+        let assign = Assign::indexed(&inv);
+        let check = |admission| {
             let need = RoomNeed::fits_start(&new.spec);
-            let assign = Assign::indexed(&inv);
-            let refusal = inv.room_check_as(&n, need, &[new.id], &assign, admission);
-            assert_eq!(refusal.unwrap_err().left, 4095);
-        }
+            inv.room_check_as(&n, need, &[new.id], &assign, admission)
+        };
+        assert_eq!(check(Admission::Normal).unwrap_err().left, 4095);
+        check(Admission::Failover).unwrap();
         // 회수가 꺼져 있으면 보지 않는다.
         inv.reclaim = false;
         room_starts(&new, &inv, &n).unwrap();

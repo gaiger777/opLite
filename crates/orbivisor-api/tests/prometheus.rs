@@ -78,6 +78,7 @@ impl MetricsSource for NowMetrics {
                         power_w: None,
                         gpus: Vec::new(),
                         cpu_wait: None,
+                        memory: None,
                         disk_latency_ms: None,
                     }],
                 }],

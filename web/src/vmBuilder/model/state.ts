@@ -187,6 +187,7 @@ export const CARRIED_KEYS = [
   "cpuFlags",
   "maxVcpus",
   "maxMemory",
+  "memoryGuarantee",
   "numa",
   "firmware",
   "restart",

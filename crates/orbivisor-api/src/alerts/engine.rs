@@ -1599,6 +1599,7 @@ impl Engine {
         let audit_hardening = all_have(nodes, AUDIT_HARDENING);
         let vm_ft = all_have(nodes, VM_FT);
         let usb = all_have(nodes, USB_REDIRECT);
+        let reclaim = all_have(nodes, orbivisor_types::node::MEMORY_RECLAIM);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
@@ -1625,6 +1626,7 @@ impl Engine {
                 && (advisories || !spec.condition.is_security_advisory())
                 && (audit_hardening || !spec.condition.is_audit_hardening())
                 && (usb || !spec.condition.is_usb())
+                && (reclaim || !spec.condition.is_memory_reclaim())
                 && (vm_ft || !spec.condition.is_ft())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();

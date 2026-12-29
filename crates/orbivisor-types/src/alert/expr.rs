@@ -560,7 +560,7 @@ impl Parser {
             "vm" => {
                 let metric: VmAlertMetric = serde_json::from_value(Value::String(sub.clone()))
                     .map_err(|_| bad(format!(
-                        "unknown vm metric {sub:?}: use cpu, mem_rss, disk_read, disk_write, disk_read_iops, disk_write_iops, net_rx or net_tx"
+                        "unknown vm metric {sub:?}: use cpu, mem_rss, disk_read, disk_write, disk_read_iops, disk_write_iops, net_rx, net_tx or mem_refault"
                     )))?;
                 let kind = match metric {
                     VmAlertMetric::Cpu => Unit::Percent,

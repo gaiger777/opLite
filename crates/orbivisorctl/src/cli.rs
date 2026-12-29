@@ -2991,6 +2991,9 @@ struct VmCreate {
     /// 실행 중 늘릴 수 있는 메모리 상한(MiB). 지정하면 `--memory`와 함께 128의 배수여야 한다.
     #[arg(long)]
     max_memory: Option<u32>,
+    /// 보장 메모리(MiB, 기본 메모리의 50 %). 노드의 메모리가 부족해도 이만큼은 회수하지 않는다.
+    #[arg(long)]
+    memory_guarantee: Option<u32>,
     /// 기본값은 노드 아키텍처에 맞춘다(aarch64: virt, x86_64: q35).
     #[arg(long, value_enum)]
     machine: Option<Machine>,
@@ -3640,7 +3643,8 @@ fn nic_body(nic: &NicArg) -> Value {
 #[command(group(ArgGroup::new("change").required(true).multiple(true).args([
     "ha", "no_ha", "ha_state", "ha_group", "max_restart", "max_relocate", "ha_priority",
     "guest_watch", "guest_watch_mode", "no_guest_watch", "pinned", "no_pinned", "sockets", "cores", "memory",
-    "max_vcpus", "no_max_vcpus", "max_memory", "no_max_memory", "replicate", "no_replicate", "boot",
+    "max_vcpus", "no_max_vcpus", "max_memory", "no_max_memory", "memory_guarantee",
+    "no_memory_guarantee", "replicate", "no_replicate", "boot",
     "cloud_init", "ci_hostname", "ci_user", "ci_password_file", "ci_password_prompt",
     "ci_password_hash", "ci_ssh_keys", "ci_ip", "ci_ip6", "ci_dns", "ci_search", "ci_user_data",
     "ci_vendor_data", "no_cloud_init", "ci_no_password", "ci_clear_ssh_keys", "tpm", "secure_boot",
@@ -3699,6 +3703,12 @@ struct VmSet {
     /// 메모리 상한을 제거한다(현재 메모리와 같음).
     #[arg(long, conflicts_with = "max_memory")]
     no_max_memory: bool,
+    /// 보장 메모리(MiB). 노드의 메모리가 부족해도 이만큼은 회수하지 않는다. 메모리와 같으면 회수하지 않는다. 실행 중에도 바로 적용한다.
+    #[arg(long)]
+    memory_guarantee: Option<u32>,
+    /// 보장 메모리를 기본값(메모리의 50 %)으로 되돌린다.
+    #[arg(long, conflicts_with = "memory_guarantee")]
+    no_memory_guarantee: bool,
     #[command(flatten)]
     cpu: CpuArgs,
     #[command(flatten)]
@@ -3854,6 +3864,14 @@ fn vm_set_spec(current: &Value, args: &VmSet) -> Value {
         && let Some(spec) = spec.as_object_mut()
     {
         spec.remove("max_memory_mib");
+    }
+    if let Some(n) = args.memory_guarantee {
+        spec["memory_guarantee_mib"] = json!(n);
+    }
+    if args.no_memory_guarantee
+        && let Some(spec) = spec.as_object_mut()
+    {
+        spec.remove("memory_guarantee_mib");
     }
     args.cpu.apply(spec);
     body
@@ -5784,6 +5802,7 @@ enum SettingsCmd {
     /// `overcommit.cpu`(공유 CPU 스레드 하나에 할당할 vCPU 배수 1.0~16.0), `overcommit.memory`(일반 메모리 대비
     /// 배수 0.5~1.5 — 1.0을 초과하면 `--acknowledge-memory-risk` 필요), `overcommit=on`(한도를 활성화 —
     /// 처음이면 추천값 ×4.0·×1.0), `overcommit=off`(한도 없는 이전 동작),
+    /// `memory_reclaim`(on|off — 노드의 메모리가 부족하면 VM이 덜 쓰는 메모리를 보장 메모리까지 회수),
     /// `audit.on_failure`(감사 로그를 기록하지 못할 때 continue|block — 차단된 노드에서는 `audit.on_failure=continue`
     /// 하나만 지정한다),
     /// `audit.retention_days`(감사 로그 보존 90~3650일, 한 번 정하면 제거할 수 없음)
@@ -5793,7 +5812,7 @@ enum SettingsCmd {
         /// `ha_reserve=nodes:1`, `ha_start_concurrency=8`, `ha_flap.count=5`, `dr_max_parallel=8`, `overcommit.cpu=4`
         #[arg(required = true, value_name = "KEY=VALUE")]
         values: Vec<String>,
-        /// 메모리 배수 1.0 초과의 위험(메모리를 회수하는 기능이 없어 실제로 초과하면 VM이 강제 종료될 수 있음)을 이해했음을 확인한다.
+        /// 메모리 배수 1.0 초과의 위험(VM들이 할당받은 메모리를 실제로 모두 사용하면 회수로도 부족해 VM이 강제 종료될 수 있음)을 이해했음을 확인한다.
         #[arg(long)]
         acknowledge_memory_risk: bool,
     },
@@ -5866,6 +5885,7 @@ const SETTING_KEYS: &[&str] = &[
     "overcommit",
     "overcommit.cpu",
     "overcommit.memory",
+    "memory_reclaim",
     "audit.on_failure",
     "audit.retention_days",
 ];
@@ -6055,6 +6075,14 @@ fn settings_set_body(values: &[String], current_two_factor: &Value) -> anyhow::R
                     "memory_pct"
                 };
                 body["overcommit"][field] = json!(overcommit_pct(key, v)?);
+            }
+            "memory_reclaim" => {
+                let on = match v.trim() {
+                    "on" => true,
+                    "off" => false,
+                    _ => bail!("memory_reclaim must be on or off (got {v:?})"),
+                };
+                body["memory_reclaim"] = json!({ "enabled": on });
             }
             "audit.on_failure" => body["audit"]["on_failure"] = json!(v.trim()),
             "audit.retention_days" => {
@@ -12152,6 +12180,9 @@ async fn vm(
             }
             if let Some(n) = args.max_memory {
                 body["spec"]["max_memory_mib"] = json!(n);
+            }
+            if let Some(n) = args.memory_guarantee {
+                body["spec"]["memory_guarantee_mib"] = json!(n);
             }
             args.cpu.apply(&mut body["spec"]);
             args.numa.apply(&mut body["spec"])?;
@@ -21481,6 +21512,10 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             vm_set_spec(&vm, &vm_set(&["--max-memory", "32768"]))["spec"]["max_memory_mib"],
             32768
         );
+        let guaranteed = vm_set_spec(&vm, &vm_set(&["--memory-guarantee", "1024"]));
+        assert_eq!(guaranteed["spec"]["memory_guarantee_mib"], 1024);
+        let cleared = vm_set_spec(&guaranteed, &vm_set(&["--no-memory-guarantee"]));
+        assert_eq!(cleared["spec"], vm["spec"]);
         assert!(vm_set(&["--cores", "4"]).changes_hardware());
         assert!(vm_set(&["--no-max-memory"]).changes_hardware());
         assert!(!vm_set(&["--pinned"]).changes_hardware());
@@ -22324,7 +22359,7 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         let err = settings_set_body(&["updates.mirror=x".into()], &Value::Null).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "unknown setting updates.mirror; known: updates.channel, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap.count, ha_flap.window_secs, ha_flap.premigrate, dr_max_parallel, two_factor, two_factor.roles, two_factor.realms, two_factor.rp_id, cpu.baseline, cpu.pinned, cpu.auto_flags, cpu.mask, cpu.force, overcommit, overcommit.cpu, overcommit.memory, audit.on_failure, audit.retention_days"
+            "unknown setting updates.mirror; known: updates.channel, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap.count, ha_flap.window_secs, ha_flap.premigrate, dr_max_parallel, two_factor, two_factor.roles, two_factor.realms, two_factor.rp_id, cpu.baseline, cpu.pinned, cpu.auto_flags, cpu.mask, cpu.force, overcommit, overcommit.cpu, overcommit.memory, memory_reclaim, audit.on_failure, audit.retention_days"
         );
         let err = settings_set_body(&["updates.channel".into()], &Value::Null).unwrap_err();
         assert_eq!(

@@ -12,7 +12,9 @@ use futures_util::future::join_all;
 use orbivisor_cluster::Cluster;
 use orbivisor_driver::{DiskCounters, Hypervisor, RuntimeStatus};
 use orbivisor_types::energy::carbon;
-use orbivisor_types::metrics::{IfaceSample, MAX_IFACE_SAMPLES, NodeSample, VmSample};
+use orbivisor_types::metrics::{
+    IfaceSample, MAX_IFACE_SAMPLES, NodeSample, VmReclaimSample, VmSample,
+};
 use orbivisor_types::network::{USER_NETWORK, tap_name};
 use orbivisor_types::node::{InterfaceKind, NodeInterface, NodeSpec};
 use orbivisor_types::power::{PowerSource, ShareInputs, VmShareInput, vm_shares};
@@ -24,7 +26,9 @@ use tokio::time::{Instant, MissedTickBehavior};
 use uuid::Uuid;
 
 use super::gpu::{GpuRead, GpuReader};
-use super::host::{CpuTimes, DiskIoTime, HostProbe, IfaceCounters, ProcStat, TapCounters};
+use super::host::{
+    CpuTimes, DiskIoTime, HostProbe, IfaceCounters, ProcStat, TapCounters, VmMemory,
+};
 use super::store::MetricsStore;
 use crate::metering::collector::DiskCount;
 use crate::metering::{Collector, Reading, VmReader};
@@ -58,11 +62,13 @@ impl MetricsSampler {
         hardware: Option<Arc<crate::hardware::Shared>>,
         meter: Option<Arc<Collector>>,
         gpu: Option<Arc<GpuReader>>,
+        balloons: Option<Arc<crate::reclaim::Balloons>>,
     ) -> Self {
         let mut sampler = Sampler::new(hv, probe, cluster, data_dir, store);
         sampler.hardware = hardware;
         sampler.meter = meter;
         sampler.gpu = gpu;
+        sampler.balloons = balloons;
         let (shutdown, rx) = oneshot::channel();
         Self {
             shutdown,
@@ -120,6 +126,8 @@ struct VmCounters {
     tap: Option<(u64, u64)>,
     /// QEMU 스레드들이 CPU를 기다린 누적 ns(계획 111-3 — `cpu_wait`)
     run_delay_ns: Option<u64>,
+    /// 되찾은 메모리(계획 188)
+    memory: Option<VmMemory>,
 }
 
 /// VM 하나를 잰 것
@@ -428,6 +436,16 @@ fn vm_sample(
         .zip(vcpus.filter(|&n| n > 0))
         .filter(|_| secs > 0.0)
         .map(|(ns, n)| ns as f64 / 1e9 / secs * 100.0 / f64::from(n));
+    let memory = now.memory.map(|n| VmReclaimSample {
+        compressed_mib: n.compressed >> 20,
+        swapped_mib: n.swapped >> 20,
+        balloon_mib: 0,
+        refault_bps: prev
+            .memory
+            .and_then(|p| n.refaults.checked_sub(p.refaults))
+            .filter(|_| secs > 0.0)
+            .map(|bytes| bytes as f64 / secs),
+    });
     let disk_latency_ms = prev.disk.zip(now.disk).and_then(|(p, n)| {
         let ios = |d: &DiskCounters| d.rd_operations + d.wr_operations;
         latency(
@@ -450,6 +468,7 @@ fn vm_sample(
         power_w: None,
         gpus: Vec::new(),
         cpu_wait,
+        memory,
         disk_latency_ms,
     })
 }
@@ -501,6 +520,8 @@ struct Sampler {
     share_base: Option<ShareBase>,
     /// GPU 지표 읽기(계획 94-6). 없으면 표본에 GPU가 없다.
     gpu: Option<Arc<GpuReader>>,
+    /// 회수기가 본 벌룬(계획 188)
+    balloons: Option<Arc<crate::reclaim::Balloons>>,
 }
 
 /// GPU 지표를 표본에 싣는다(계획 94-6). 노드 W의 원천이 추정(RAPL·모델)이면 GPU W를 더하고(`power_gpu_w`, 탄소율도 다시
@@ -607,6 +628,7 @@ impl Sampler {
             meter: None,
             share_base: None,
             gpu: None,
+            balloons: None,
         }
     }
 
@@ -792,13 +814,21 @@ impl Sampler {
             let now = reading.counters;
             if let Some(prev) = self.vms.get(&id)
                 && prev.pid == now.pid
-                && let Ok(sample) =
+                && let Ok(mut sample) =
                     vm_sample(prev, &now, t, specs.get(&id).map(|s| s.0), reading.rss_mib)
             {
                 let cpu_ns = prev
                     .cpu_ns
                     .zip(now.cpu_ns)
                     .and_then(|(a, b)| b.checked_sub(a));
+                if let Some(taken) = self.balloons.as_ref().and_then(|b| b.of(id)) {
+                    sample.memory.get_or_insert_default().balloon_mib = taken >> 20;
+                }
+                // 되찾은 적이 없는 VM의 표본은 전과 같다.
+                sample.memory = sample.memory.filter(|m| {
+                    m.compressed_mib + m.swapped_mib + m.balloon_mib > 0
+                        || m.refault_bps.is_some_and(|b| b > 0.0)
+                });
                 let mem = specs.get(&id).map_or(0, |s| s.3);
                 samples.push((id, (sample, cpu_ns, mem)));
             }
@@ -860,6 +890,7 @@ impl Sampler {
                 disk_at: raw.disk_at,
                 tap,
                 run_delay_ns: self.probe.run_delay_ns(pid),
+                memory: self.probe.vm_memory(id),
             },
             rss_mib: raw.process.map(|p| p.rss_mib),
             disk_error,
@@ -903,6 +934,7 @@ mod tests {
         process_calls: Vec<Instant>,
         disk_io: Option<DiskIoTime>,
         run_delay: HashMap<u32, u64>,
+        vm_memory: Option<VmMemory>,
     }
 
     impl FakeProbe {
@@ -928,6 +960,9 @@ mod tests {
             let mut v = self.0.lock().unwrap();
             v.process_calls.push(Instant::now());
             v.processes.get(&pid).copied()
+        }
+        fn vm_memory(&self, _vm: Uuid) -> Option<VmMemory> {
+            self.0.lock().unwrap().vm_memory
         }
         fn tap_counters(&self, name: &str) -> Option<TapCounters> {
             let (rx_bytes, tx_bytes) = self.0.lock().unwrap().taps.get(name).copied()?;
@@ -1344,6 +1379,7 @@ mod tests {
             power_w: None,
             gpus: Vec::new(),
             cpu_wait: None,
+            memory: None,
             disk_latency_ms: None,
         };
         let mut vms = vec![
@@ -1561,6 +1597,7 @@ mod tests {
         let pid = pid_of(&f.hv, id);
         f.probe.set(|v| {
             v.run_delay.insert(pid, 1_000);
+            v.vm_memory = Some(VmMemory::default());
         });
         f.sampler.tick().await;
         assert!(vm_samples(&f.store, id).is_empty());
@@ -1570,6 +1607,11 @@ mod tests {
         set_vm(&f, id, 5_000_000_000, disk(50_000, 50), (1_000, 3_000));
         f.probe.set(|v| {
             v.run_delay.insert(pid, 2_500_001_000);
+            v.vm_memory = Some(VmMemory {
+                compressed: 3 << 20,
+                swapped: 1 << 20,
+                refaults: 5_000,
+            });
         });
         f.sampler.tick().await;
         let samples = vm_samples(&f.store, id);
@@ -1590,6 +1632,16 @@ mod tests {
         // 계획 111-3: I/O 150개에 300ms → 2ms, 기다림 2.5초/5초 ÷ vCPU 2 → 25 %
         assert_eq!(s.disk_latency_ms, Some(2.0));
         assert_eq!(s.cpu_wait, Some(25.0));
+        // 계획 188
+        assert_eq!(
+            s.memory,
+            Some(VmReclaimSample {
+                compressed_mib: 3,
+                swapped_mib: 1,
+                balloon_mib: 0,
+                refault_bps: Some(1_000.0),
+            })
+        );
     }
 
     /// 틱마다 저장소의 부하 요약을 리스 갱신에 실을 값으로 둔다.
@@ -1871,6 +1923,7 @@ mod tests {
             f.cluster.clone(),
             PathBuf::from("/"),
             f.store.clone(),
+            None,
             None,
             None,
             None,

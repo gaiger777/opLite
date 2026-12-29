@@ -314,7 +314,7 @@ impl Adapter for SettingsAdapter {
                 out.push(Problem::error(
                     "memory_risk_unacknowledged",
                     format!(
-                        "Settings: a memory overcommit ratio of {} is above the acknowledged one and needs an acknowledgement: this build cannot reclaim memory, so if VMs really use more than a node has, the kernel kills VMs. Annotate the document with {ACK_MEMORY_RISK_ANNOTATION}: \"true\" (history restore: acknowledge_memory_risk: true)",
+                        "Settings: a memory overcommit ratio of {} is above the acknowledged one and needs an acknowledgement: memory reclaim only takes back what VMs do not use, so if VMs really use more than a node has, the kernel kills VMs. Annotate the document with {ACK_MEMORY_RISK_ANNOTATION}: \"true\" (history restore: acknowledge_memory_risk: true)",
                         orbivisor_types::overcommit::ratio_text(max)
                     ),
                     Some("overcommit.memory_pct".into()),

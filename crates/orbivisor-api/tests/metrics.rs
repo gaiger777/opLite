@@ -124,6 +124,7 @@ fn vm_sample(t: i64) -> VmSample {
         power_w: None,
         gpus: Vec::new(),
         cpu_wait: None,
+        memory: None,
         disk_latency_ms: None,
     }
 }

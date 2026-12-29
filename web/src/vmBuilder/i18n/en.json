@@ -222,6 +222,7 @@
       "cpuFlags": "CPU flags",
       "maxVcpus": "max vCPUs",
       "maxMemory": "max memory",
+      "memoryGuarantee": "guaranteed memory",
       "numa": "NUMA",
       "firmware": "firmware",
       "restart": "restart policy",

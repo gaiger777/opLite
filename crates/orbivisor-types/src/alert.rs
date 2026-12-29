@@ -265,6 +265,8 @@ pub enum VmAlertMetric {
     DiskWriteIops,
     NetRx,
     NetTx,
+    /// 되찾은 메모리를 되읽는 바이트/초(계획 188 — 기능 `memory-reclaim`)
+    MemRefault,
 }
 
 impl VmAlertMetric {
@@ -278,6 +280,7 @@ impl VmAlertMetric {
             Self::DiskWriteIops => "disk_write_iops",
             Self::NetRx => "net_rx",
             Self::NetTx => "net_tx",
+            Self::MemRefault => "mem_refault",
         }
     }
 
@@ -292,6 +295,7 @@ impl VmAlertMetric {
             Self::DiskWriteIops => s.disk_write_iops,
             Self::NetRx => s.net_rx_bps,
             Self::NetTx => s.net_tx_bps,
+            Self::MemRefault => s.memory.and_then(|m| m.refault_bps),
         };
         v.filter(|v| v.is_finite())
     }
@@ -1362,6 +1366,22 @@ impl AlertCondition {
         matches!(
             self,
             Self::FtUnprotected | Self::FtFailover | Self::FtSeedFailed
+        )
+    }
+
+    /// 계획 188 조건(기능 `memory-reclaim`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_memory_reclaim(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_memory_reclaim());
+        }
+        matches!(
+            self,
+            Self::VmMetric {
+                metric: VmAlertMetric::MemRefault,
+                ..
+            }
         )
     }
 
@@ -3346,6 +3366,32 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-usb-disconnected",
             rule(AlertCondition::UsbDisconnected, Severity::Warning, 300),
         ),
+        // 계획 188: 되찾은 메모리를 5분 내내 되읽는 VM(기능 `memory-reclaim`). 보장 메모리를 올리거나 옮길 때다.
+        (
+            "default-vm-memory-refault",
+            rule(
+                AlertCondition::VmMetric {
+                    metric: VmAlertMetric::MemRefault,
+                    op: AlertOp::Gt,
+                    value: (10 << 20) as f64,
+                },
+                Severity::Warning,
+                300,
+            ),
+        ),
+        // 계획 188 §3: 회수로도 여유가 7 %에 못 미치는 노드. 곧 커널이 VM을 강제 종료할 수 있다.
+        (
+            "default-node-memory-low",
+            rule(
+                AlertCondition::NodeMetric {
+                    metric: NodeAlertMetric::MemPercent,
+                    op: AlertOp::Gt,
+                    value: 93.0,
+                },
+                Severity::Critical,
+                60,
+            ),
+        ),
     ]
 }
 
@@ -3392,6 +3438,16 @@ mod tests {
                 .any(|(n, s)| *n == "default-audit-write-failed"
                     && (s.condition.clone(), s.severity) == (c.clone(), Severity::Critical))
         );
+    }
+
+    /// 계획 188: 되읽기 지표는 기능 `memory-reclaim`이다.
+    #[test]
+    fn memory_refaults_need_the_reclaim_feature() {
+        let c: AlertCondition = serde_json::from_value(
+            json!({ "kind": "vm_metric", "metric": "mem_refault", "op": "gt", "value": 1 }),
+        )
+        .unwrap();
+        assert!(c.is_memory_reclaim() && !c.is_event());
     }
 
     /// 계획 187: USB 조건은 리더가 VM마다 보고 기능 `usb-redirect`다. 기본 규칙은 warning, 5분.
@@ -3920,7 +3976,7 @@ mod tests {
         );
     }
 
-    /// 기본 안전 규칙(계획 79): 이름은 `default-<조건>`, 대상 없음, 모두 검증을 지나고 이름이 겹치지 않는다.
+    /// 기본 안전 규칙(계획 79): 이름은 `default-<조건>`(지표 규칙 빼고), 대상 없음, 모두 검증을 지나고 이름이 겹치지 않는다.
     #[test]
     fn default_safety_rules_are_named_after_their_conditions() {
         let rules = default_safety_rules();
@@ -3928,13 +3984,16 @@ mod tests {
         for (name, spec) in &rules {
             spec.validate().unwrap();
             assert!(spec.targets.is_empty());
-            assert_eq!(
-                *name,
-                format!("default-{}", spec.condition.kind().replace('_', "-"))
-            );
+            // 지표 규칙(계획 188)은 조건이 아니라 재는 것이 이름이다.
+            if !matches!(spec.condition.kind(), "vm_metric" | "node_metric") {
+                assert_eq!(
+                    *name,
+                    format!("default-{}", spec.condition.kind().replace('_', "-"))
+                );
+            }
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 53);
+        assert_eq!(rules.len(), 55);
         assert_eq!(
             rules
                 .iter()
@@ -3967,6 +4026,8 @@ mod tests {
             || s.condition.is_audit_hardening()
             || s.condition.is_ft()
             || s.condition.is_usb()
+            || s.condition.is_memory_reclaim()
+            || *n == "default-node-memory-low"
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;
@@ -4981,6 +5042,7 @@ mod tests {
             power_w: None,
             gpus: Vec::new(),
             cpu_wait: None,
+            memory: None,
             disk_latency_ms: None,
         };
         let rss = AlertCondition::VmMetric {
@@ -4993,6 +5055,15 @@ mod tests {
             Some(Observation::new(true, Some(2048.0)))
         );
         assert_eq!(VmAlertMetric::Cpu.read(&vm), None);
+        assert_eq!(VmAlertMetric::MemRefault.read(&vm), None);
+        let vm = VmSample {
+            memory: Some(crate::metrics::VmReclaimSample {
+                refault_bps: Some(5.0),
+                ..Default::default()
+            }),
+            ..vm
+        };
+        assert_eq!(VmAlertMetric::MemRefault.read(&vm), Some(5.0));
         let pool = AlertCondition::PoolUsage { percent: 80.0 };
         assert_eq!(
             pool.observe_pool(100, 10),

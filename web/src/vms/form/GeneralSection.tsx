@@ -17,6 +17,7 @@ import { CpuModelPicker } from "@/cpu/CpuModelPicker";
 import { folderPath, folderTree } from "@/folders/folders";
 import { coresFor, type OwnUse } from "@/numa/numa";
 import { NumaSection } from "@/numa/NumaSection";
+import { clusterHas } from "@/storage/san";
 import {
   defaultMachine,
   haActive,
@@ -133,6 +134,7 @@ export function GeneralSection({
   };
   // 기밀 VM(계획 106)은 `host` 모델·q35·UEFI이고 핫플러그 상한·CPU 플래그를 쓰지 못한다 — 기밀을 끌 때까지 잠근다
   const cvm = values.confidential !== "";
+  const reclaim = clusterHas(useList("node").data, "memory-reclaim");
   const cvmTitle = cvm ? t("vmForm.confidentialLocked") : undefined;
   useEffect(() => {
     if (creating && !chose.current && clusterNow && values.model === "host" && !cvm) {
@@ -308,6 +310,26 @@ export function GeneralSection({
               />
             )}
           </Field>
+          {(reclaim || values.memoryGuarantee !== "") && (
+            <Field
+              id="vm-memory-guarantee"
+              label={t("vmForm.memoryGuarantee")}
+              error={errors.memoryGuarantee}
+              help={t("vmForm.memoryGuaranteeHint")}
+              info="vmForm.memoryGuarantee"
+            >
+              {(a11y) => (
+                <Input
+                  id="vm-memory-guarantee"
+                  {...a11y}
+                  type="number"
+                  min={0}
+                  value={values.memoryGuarantee}
+                  onChange={(e) => onChange({ memoryGuarantee: e.target.value })}
+                />
+              )}
+            </Field>
+          )}
           <CpuModelPicker
             id="vm-cpu-model"
             label={t("vmForm.cpuModel")}

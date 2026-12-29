@@ -26,6 +26,7 @@ import { PDU_FEATURE } from "@/settings/pdu";
 import { PduSection } from "@/settings/PduSection";
 import { LOCKDOWN_FEATURE, LockdownSection } from "@/settings/LockdownSection";
 import { MigrationSection } from "@/settings/MigrationSection";
+import { MemoryReclaimSection } from "@/settings/MemoryReclaimSection";
 import { OvercommitSection } from "@/settings/OvercommitSection";
 import { PrometheusSection } from "@/settings/PrometheusSection";
 import { revealSetting, SettingsSearch } from "@/settings/SettingsSearch";
@@ -163,7 +164,7 @@ export const CHAPTERS = {
   "/settings/ha": ["ha", "quorum"],
   // 클러스터 상태 백업(계획 143-2c)
   "/settings/state-backup": ["state-backup"],
-  "/settings/resources": ["overcommit", "cpu", "migration"],
+  "/settings/resources": ["overcommit", "memory-reclaim", "cpu", "migration"],
   "/settings/hardening": ["lockdown", "host-trust", "cluster-ca", "stored-secrets", "audit"],
 } as const;
 export type Chapter = keyof typeof CHAPTERS;
@@ -313,6 +314,7 @@ export function SettingsPage() {
           {has("quorum") && <VotersSection write={write} order={4} />}
           {has("state-backup") && <StateBackupSection write={write} order={12} />}
           {has("overcommit") && <OvercommitSection write={write} order={5} />}
+          {has("memory-reclaim") && <MemoryReclaimSection write={write} order={14} />}
           {has("cpu") && <CpuSettingsSection write={write} order={6} />}
           {has("migration") && <MigrationSection write={write} order={11} />}
           {has("monitoring") && <PrometheusSection write={write} order={7} />}

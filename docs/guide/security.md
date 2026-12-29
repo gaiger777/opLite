@@ -133,6 +133,7 @@ root 비밀번호를 모르면 설치 매체의 복구로 들어가 `{data_dir}/
 | `qemu-mcs` | 노드 | SELinux enforcing이면 VM마다 MCS 라벨(아니면 통과) | 2 | Orbivisor SELinux 정책 패키지 |
 | `core-scheduling` | 노드 | core scheduling `on` 또는 SMT 없음 | 2 | core scheduling 커널(5.14+) 또는 SMT 끄기 |
 | `ksm-shared` | 노드 | KSM 꺼짐 | 1 (warn) | 노드에서 KSM 끄기(강화 VM은 켜져 있어도 합치지 않음) |
+| `swap-encryption` | 노드 | 스왑 없음·zram·dm-crypt(스왑 파일은 모름) | 1 (warn) | 스왑을 dm-crypt로 암호화하거나 zram 쓰기([메모리 회수](capacity.md#메모리-회수)) |
 | `cpu-vulnerabilities` | 노드 | 커널이 `Vulnerable`로 알리는 CPU 취약점 없음 | 2 | 커널·마이크로코드 업데이트 |
 | `host-secure-boot` | 노드 | 펌웨어 Secure Boot로 부팅 | 1 (warn) | 펌웨어(UEFI) 설정 |
 | `time-sync` | 노드 | NTP로 시계 맞춤 | 1 | chronyd 켜기·NTP 서버 |

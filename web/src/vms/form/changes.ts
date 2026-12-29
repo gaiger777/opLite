@@ -24,6 +24,7 @@ const STEP_OF: Record<string, FormStep> = {
   cpu: "general",
   memory_mib: "general",
   max_memory_mib: "general",
+  memory_guarantee_mib: "general",
   numa: "general",
   hugepages: "general",
   firmware: "general",
@@ -48,7 +49,15 @@ const STEP_OF: Record<string, FormStep> = {
 };
 
 /** 켜진 채로 곧바로 적용되는 설정(하드웨어가 아닌 것) */
-const SETTINGS = ["node", "restart", "ha", "placement", "snapshot_schedule", "replication"];
+const SETTINGS = [
+  "node",
+  "restart",
+  "ha",
+  "placement",
+  "memory_guarantee_mib",
+  "snapshot_schedule",
+  "replication",
+];
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
