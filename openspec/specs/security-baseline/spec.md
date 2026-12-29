@@ -1,6 +1,6 @@
 # security-baseline
 
-> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 104·105·106·122·123, 172, 175, 176 · 안내서 `docs/guide/security.md#보안-기준-점검`, `docs/guide/security.md#점검-항목과-고치는-법`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 access · 계보 계획 104, 178·105·106·122·123, 172, 175, 176 · 안내서 `docs/guide/security.md#보안-기준-점검`, `docs/guide/security.md#점검-항목과-고치는-법`
 
 ## Purpose
 
@@ -14,6 +14,11 @@
 
 API는 `GET /security-baseline`을 받으면 저장해 둔 결과가 없이 그때의 클러스터 상태로 점검해, `score`와 `items`를 담고 `items`를 클러스터, 이름 순의
 노드, 이름 순의 VM 차례로 늘어놓아 200으로 답해야 한다(SHALL).
+
+#### Scenario: 사용자가 바꿀 수 없는 프록시 VM이 있다
+
+- **WHEN** `appliance`가 설정된 부하 분산 프록시와 일반 VM이 보안 기준 조회 범위에 있다
+- **THEN** 프록시는 VM 가시성 검사 전 대상 목록에서 빠지고 일반 VM만 읽기 권한에 따라 평가한다
 
 #### Scenario: 항목 하나의 꼴
 
@@ -42,7 +47,7 @@ API는 `GET /security-baseline`을 받으면 저장해 둔 결과가 없이 그�
 
 ### Requirement: 부른 주체가 볼 수 있는 대상만 담는다
 
-API는 루트 `cluster.read` 권한이 있는 주체에게만 클러스터와 노드 항목을 주고, VM 항목은 그 주체가 볼 수 있으며 템플릿이 아닌 VM의 것만 주어야
+API는 루트 `cluster.read` 권한이 있는 주체에게만 클러스터와 노드 항목을 주고, VM 항목은 그 주체가 볼 수 있으며 템플릿과 관리 어플라이언스를 제외한 VM의 것만 주어야
 한다(SHALL).
 
 #### Scenario: 관리자
@@ -671,7 +676,7 @@ API는 `ca_key_pem`이 비었고 `secrets.current`가 있으며 평문으로 남
 
 ### Requirement: 커널을 공유하는 컨테이너를 노드별로 센다
 
-API는 조회자에게 보이는 템플릿이 아닌 VM 중 노드 커널을 공유하는 컨테이너가 해당 노드에 배정돼 있으면 `container-node`로 경고해야 한다(SHALL).
+API는 조회자에게 보이는 템플릿과 관리 어플라이언스를 제외한 VM 중 노드 커널을 공유하는 컨테이너가 해당 노드에 배정돼 있으면 `container-node`로 경고해야 한다(SHALL).
 
 #### Scenario: 한 노드에 두 개가 배정됨
 
@@ -830,3 +835,4 @@ API는 컨테이너 대상에 일반 VM 점검 다섯 항목을 생략하고 `co
     `web/src/settings/SettingsPage.tsx::LockdownSlot`, `web/src/settings/SettingsPage.tsx::HostTrustSlot`, `web/src/security/SecurityPage.tsx::FixAction`.
   - 의문(대장 `Q-486`과 같은 뿌리): 권한 플러그인을 쓰면 클러스터·노드 항목과 VM 항목을 줄지를 플러그인이 아니라 내장 권한이 정한다. 플러그인을 쓰는 곳은 시험뿐이다. 앵커 —
     `crates/orbivisor-api/src/security_baseline.rs::get_security_baseline`.
+- **이번 증분** — `crates/orbivisor-api/src/security_baseline.rs::get_security_baseline`에서 관리 VM 제외를 코드로 확인했다.

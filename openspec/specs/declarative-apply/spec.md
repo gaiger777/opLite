@@ -1,6 +1,6 @@
 # declarative-apply
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 automation · 계보 계획 73, 77, 102 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 automation · 계보 계획 73, 77, 102, 178, 184, 185 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -111,7 +111,7 @@ API는 문서를 적은 차례와 관계없이 참조하는 문서(든 폴더 �
 #### Scenario: 서로 참조하지 않는 종류
 
 - **WHEN** 참조가 없는 문서를 여럿 적는다
-- **THEN** 폴더 → 스토리지 풀 → 네트워크 영역 → 네트워크 → 보안 그룹 → 라우터 → 노드 그룹 → GPU 풀 → HA 그룹 → 볼륨 → VM → 유동 IP → 부하 분산기 →
+- **THEN** 폴더 → 스토리지 풀 → 네트워크 영역 → 네트워크 → 보안 그룹 → 라우터 → 노드 그룹 → GPU 풀 → HA 그룹 → 볼륨 → VM → 유동 IP → 올린 TLS 인증서 → 부하 분산기 →
   배치 규칙 → HA 검사 → 백업 저장소 → 원격 → 백업 작업 → 영역(`Realm`) → 역할 → 그룹 → grant → 알림 받을 곳 → 경보 규칙 → 설정 → ACME 계정 → ACME DNS →
   인증서 → 노드 하드웨어 → 노드 전원의 차례다
 
@@ -617,6 +617,16 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 - **WHEN** `--server`를 `node2`로 주고 `apply --plan plan.json`을 부른다
 - **THEN** 계획은 세운 노드에만 있다는 오류로 끝난다
 
+### Requirement: 프록시가 참조하는 폴더와 올린 인증서를 먼저 해석한다
+
+선언 적용은 프록시가 쓸 VM 폴더와 부하 분산기의 인증서 참조를 의존 관계로 처리하고 올린 인증서를 부하 분산기보다 앞에 두어야 한다(SHALL).
+
+#### Scenario: 인증서와 부하 분산기를 같은 묶음으로 만든다
+
+- **WHEN** `TlsCertificate`와 이를 `uploaded` 이름으로 참조하는 `LoadBalancer`를 적용한다
+- **THEN** 저장할 때 인증서를 ID로 연결한다. 올린 인증서는 네트워크 폴더에 속하고 갱신 가능한 사양은 `chain_pem`과 `key_pem`이다
+- **AND** 프록시 VM의 폴더를 같은 계획에서 만들면 적용 시점에 확인한다. 관리 VM은 일반 VM 가지치기 대상에서 빠진다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -649,6 +659,7 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 | 단계마다 감사 줄을 남긴다 | `crates/orbivisor-api/src/declarative/apply.rs::record` `crates/orbivisor-api/src/declarative/apply.rs::execute` `crates/orbivisor-api/src/declarative/mod.rs::apply` | `crates/orbivisor-api/tests/overcommit.rs::declarative_apply_and_history_restore_need_an_explicit_memory_acknowledgement` | 시험 |
 | CLI apply는 보인 계획을 그대로 적용한다 | `crates/orbivisorctl/src/declarative.rs::apply` `crates/orbivisorctl/src/declarative.rs::print_plan` | `crates/orbivisorctl/src/declarative.rs::apply_plans_then_applies_the_shown_plan_and_diff_sets_the_exit_code` | 시험 |
 | CLI apply --plan은 계획을 세운 서버에만 id를 보낸다 | `crates/orbivisorctl/src/declarative.rs::apply` | — | 코드 |
+| 프록시가 참조하는 폴더와 올린 인증서를 먼저 해석한다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs` `crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs::updatable` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::precheck` `crates/orbivisor-api/src/declarative/kinds/vm.rs::lives` `crates/orbivisor-api/src/declarative/plan.rs` | `crates/orbivisor-api/tests/lb_tls.rs::manifests_name_the_certificates_and_keep_the_key` `crates/orbivisor-api/tests/lb_proxy.rs::manifests_name_the_proxy_folder` | 시험 |
 
 ## 확인 메모
 
@@ -661,9 +672,9 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 - **문서와 코드의 차이**:
   - `docs/guide/declarative.md` 매니페스트와 `POST /apply`의 API 설명 — 칸 이름이 틀리면 `manifest_invalid`에 문서 번호와 칸이 있다 — 종류의 `spec` 안이 틀리면 번호 없이
     종류와 이름으로 알린다(열쇠를 `spec`에서 정하는 `Folder`의 `kind`와 `Grant`는 번호가 있다, `crates/orbivisor-api/src/declarative/plan.rs::invalid_doc`).
-  - 같은 절의 종류 표 — 종류 `NodePower`(내보내기 파일 `270-node-power.yaml`)가 없다 — 코드의 종류는 서른이고 `NodePower`가 차례의 끝이다
+  - 같은 절의 종류 표 — 종류 `NodePower`(내보내기 파일 `270-node-power.yaml`)가 없다 — 코드의 종류는 서른하나이고 `NodePower`가 차례의 끝이다
     (`crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER`).
-  - 같은 문서 적용·비교·계획·내보내기 — 기능이 없으면 단계가 `cluster_upgrading`으로 막힌다(설계 §8.2도 같다) — 새 VM, 새 볼륨, 노드 그룹, GPU 풀, 새 훅 디렉터리를 쓰는 ACME DNS 공급자의 미리 확인은 그렇게 막을 수 있지만, 종류의
+  - 같은 문서 적용·비교·계획·내보내기 — 기능이 없으면 단계가 `cluster_upgrading`으로 막힌다(설계 §8.2도 같다) — 새 VM, 새 볼륨, 새 EVPN 네트워크, 노드 그룹, GPU 풀, 새 훅 디렉터리를 쓰는 ACME DNS 공급자의 미리 확인은 그렇게 막을 수 있지만, 종류의
     기능을 미리 보는 공통 검사는 없다. 적어도 `Q-1047`·`Q-1219`의 종류는 계획을 지나고 적용하는 도중에 실패한다(`crates/orbivisor-api/src/declarative/plan.rs::plan_doc`).
   - `docs/guide/access.md` 선언형 적용과 설정 기록의 권한 — 볼 수 없는 리소스는 계획에서도 없는 것과 같은 문구다 — 참조와 폴더만 그렇고, 볼 수 없는 리소스와 같은 이름의 문서는
     `forbidden`이다(설계 §18은 코드와 같다).
@@ -673,7 +684,7 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
   - 설계 §8.3 — 본 객체의 revision이 바뀌면 `plan_stale`이고 같은 사용자면 된다 — 설정의 지문을 견주고 같은 자격까지 본다(안내서는 코드와 같다).
   - 설계 §13의 표와 `crates/orbivisor-api/src/authz_routes.rs`의 주석 — 루트 `system.read` — 어딘가의 `system.read`다(안내서는 코드와 같다).
   - 설계 §13 감사 — 단계의 감사 줄이 요청 id로 묶인다 — 계획 id로만 묶인다(`D-711`).
-  - `crates/orbivisor-api/src/declarative/kinds/mod.rs::adapter`의 주석 — 스물다섯 종류 — 서른이다.
+  - `crates/orbivisor-api/src/declarative/kinds/mod.rs::adapter`의 주석 — 스물다섯 종류 — 서른하나다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 모든 노드가 선언형 적용을 알릴 때만 연다: 문구에 든 노드 이름.
   - 어딘가의 system.read가 있으면 계획을 세울 수 있다: "아무 권한도 없는 사용자".
@@ -741,3 +752,4 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
   - 의문: 시작한 적용의 계획이 돌기 전에 사라질 수 있다. 지금 동작 — 202로 받은 뒤에도 계획은 Task가 꺼낼 때까지 같은 저장소에 있어, 같은 묶음의 앞 적용을 기다리다 30분이 지나거나
     그 노드에 새 계획이 256개 쌓이면 `apply_plan_expired`로 실패한다. 의도인지 적은 곳을 찾지 못했다. 앵커 — `crates/orbivisor-api/src/declarative/mod.rs::Plans`.
   - 의문: 같은 묶음의 적용이 다른 노드에서는 함께 돌 수 있다. 줄은 노드 안에만 있다. 주석은 묶음 하나에 적용 하나라고 적었다. 앵커 — `crates/orbivisor-api/src/tasks.rs::queue`.
+- **증분 근거** — 폴더 참조 누락과 같은 계획에서 폴더를 만들 때는 시험으로, 관리 VM 가지치기 제외는 코드로 확인했다. `crates/orbivisor-api/src/declarative/kinds/network.rs::precheck`의 새 EVPN 네트워크 사전 검사는 같은 적용에서 영역을 만들 수 있어 `zone_not_found`만 유예한다. 다른 오류는 `vxlan` 문제로 보고하고 실제 처리 때 다시 확인한다.

@@ -1,6 +1,6 @@
 # alert-defaults
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 observe · 계보 계획 67, 75, 76, 79, 81, 82, 151, 170, 171, 172, 177, 178, 181 · 안내서 `docs/guide/cluster.md#기본-안전-규칙`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 observe · 계보 계획 67, 75, 76, 79, 81, 82, 151, 170, 171, 172, 177, 178, 181, 182, 183, 184, 185 · 안내서 `docs/guide/cluster.md#기본-안전-규칙`
 
 ## Purpose
 
@@ -18,7 +18,7 @@
 
 - **GIVEN** 이 판의 노드 하나로 막 만든 클러스터이고 경보 규칙이 하나도 없다
 - **WHEN** 노드가 기능을 모두 알린 뒤 리더가 평가한다
-- **THEN** 관리자가 아무것도 부르지 않아도 기본 안전 규칙 48개가 생긴다
+- **THEN** 관리자가 아무것도 부르지 않아도 기본 안전 규칙 52개가 생긴다
 
 #### Scenario: 옛 노드가 남아 있다
 
@@ -72,17 +72,18 @@
 
 ### Requirement: 기본 안전 규칙마다 심각도와 지속 시간이 정해져 있다
 
-리더는 기본 안전 규칙 48개를 아래 시나리오의 심각도와 지속 시간(`for_secs`)으로 만들어야 한다(SHALL).
+리더는 기본 안전 규칙 52개를 아래 시나리오의 심각도와 지속 시간(`for_secs`)으로 만들어야 한다(SHALL).
 
-#### Scenario: critical 규칙 18개
+#### Scenario: critical 규칙 21개
 
 - **WHEN** 모든 노드가 이 판인 클러스터에 기본 안전 규칙이 깔린다
 - **THEN** 다음 14개는 `critical`·0초다. `default-ft-seed-failed`, `default-dr-source-returned`, `default-backup-suspicious`, `default-sdn-quorum-lost`,
   `default-hw-memory-errors`, `default-node-wake-failed`, `default-gpu-xid`, `default-gpu-ecc-uncorrectable`, `default-gpu-missing`,
   `default-node-untrusted`, `default-token-reuse-detected`, `default-audit-chain-broken`, `default-node-exec-log-tampered`, `default-audit-write-failed`다
 - **AND** `default-node-link-down`은 `critical`·30초, `default-node-offline`, `default-key-provider-unreachable`, `default-node-secrets-locked`는 `critical`·60초다
+- **AND** `default-wire-encryption-failed`는 `critical`·180초, `default-router-bgp-down`·`default-evpn-down`은 `critical`·60초다
 
-#### Scenario: warning 규칙 30개
+#### Scenario: warning 규칙 31개
 
 - **WHEN** 같은 클러스터에 기본 안전 규칙이 깔린다
 - **THEN** 다음 18개는 `warning`·0초다. `default-ft-failover`, `default-vm-failed`, `default-dr-rpo-exceeded`, `default-dr-run-failed`, `default-backup-verify-failed`,
@@ -92,6 +93,7 @@
 - **AND** `default-bond-degraded`, `default-hw-psu-redundancy-lost`, `default-hw-raid-degraded`, `default-pool-path-down`은 `warning`·60초다
 - **AND** `default-backup-store-unavailable`, `default-ha-capacity-insufficient`, `default-overcommit-exceeded`, `default-gpu-temperature`,
   `default-dhcp-failing`, `default-ca-request-waiting`, `default-node-unknown-executable`, `default-ft-unprotected`는 `warning`·300초다
+- **AND** `default-port-mirror-failed`는 `warning`·300초다
 
 #### Scenario: 조건에 문턱이 있는 규칙
 
@@ -119,8 +121,8 @@
 
 - **GIVEN** 한 노드만 `hardware-health`를 알리지 않고 나머지 기능은 모든 노드가 알린다
 - **WHEN** 리더가 기본 안전 규칙을 깐다
-- **THEN** `default-hw-*` 넷을 뺀 44개만 생기고 `status.alerts.defaults`에도 그 넷이 없다
-- **AND** 그 노드가 `hardware-health`를 알리면 넷만 더 생겨 48개가 된다
+- **THEN** `default-hw-*` 넷을 뺀 48개만 생기고 `status.alerts.defaults`에도 그 넷이 없다
+- **AND** 그 노드가 `hardware-health`를 알리면 넷만 더 생겨 52개가 된다
 
 #### Scenario: 마지막 노드가 올라왔다
 
@@ -142,6 +144,7 @@
 - **AND** `ca-lock`은 `default-ca-request-waiting`, `sealed-secrets`는 `default-node-secrets-locked`에 필요하다
 - **AND** `vm-ft`는 `default-ft-unprotected`, `default-ft-failover`, `default-ft-seed-failed`에 필요하다
 - **AND** `default-pool-path-down`은 `san-connect`가 있어야 한다
+- **AND** `default-wire-encryption-failed`·`default-port-mirror-failed`·`default-router-bgp-down`·`default-evpn-down`은 각각 `wire-encryption`·`port-mirror`·`router-bgp`·`evpn-zone`이 필요하다
 - **AND** 나머지 13개는 `alert-safety`만 있으면 된다
 
 ### Requirement: 이름 목록을 모르는 노드가 있으면 처음 규칙들만 깐다
@@ -154,7 +157,7 @@
 - **GIVEN** 한 노드가 `alert-safety`는 알리지만 `capacity-forecast`·`rule-builder`·`hardware-health`는 알리지 않는다
 - **WHEN** 리더가 기본 안전 규칙을 깐다
 - **THEN** 13개만 생기고 `defaults_installed`는 `true`, `capacity_defaults_installed`는 쓰지 않는다
-- **AND** 그 노드가 모든 기능을 알리면 나머지가 더해져 48개가 되고 `capacity_defaults_installed`가 `true`가 된다
+- **AND** 그 노드가 모든 기능을 알리면 나머지가 더해져 52개가 되고 `capacity_defaults_installed`가 `true`가 된다
 
 ### Requirement: 한 번 깐 기본 안전 규칙은 다시 깔지 않는다
 
@@ -164,7 +167,7 @@
 
 - **GIVEN** 기본 안전 규칙이 모두 깔려 있다
 - **WHEN** 관리자가 `default-node-joined`를 지우고, 경보 엔진이 새로 떠 다시 평가한다
-- **THEN** `GET /alert-rules/default-node-joined`는 404이고 나머지 47개는 그대로다
+- **THEN** `GET /alert-rules/default-node-joined`는 404이고 나머지 51개는 그대로다
 
 #### Scenario: 고치거나 끈 기본 규칙
 
@@ -181,14 +184,14 @@
 
 - **GIVEN** 설정에 `defaults_installed: true`만 있고 기본 안전 규칙은 하나도 없다(관리자가 지웠다)
 - **WHEN** 모든 노드가 이 판이 되어 리더가 평가한다
-- **THEN** 13개는 다시 만들지 않고 나머지 35개만 만든다
-- **AND** `status.alerts.defaults`에는 48개의 이름이 모두 적힌다
+- **THEN** 13개는 다시 만들지 않고 나머지 39개만 만든다
+- **AND** `status.alerts.defaults`에는 52개의 이름이 모두 적힌다
 
 #### Scenario: 용량 규칙까지 깔던 판에서 올라왔다
 
 - **GIVEN** 설정에 `defaults_installed`와 `capacity_defaults_installed`가 모두 `true`다
 - **WHEN** 모든 노드가 이 판이 되어 리더가 평가한다
-- **THEN** 용량 규칙 둘도 만들지 않고 33개만 만들며, 두 표지는 `true`로 남는다
+- **THEN** 용량 규칙 둘도 만들지 않고 37개만 만들며, 두 표지는 `true`로 남는다
 
 ### Requirement: 같은 이름의 규칙이 있으면 건드리지 않고 깐 것으로 적는다
 
@@ -257,33 +260,34 @@ API는 `alert-safety`를 알리지 않은 노드가 하나라도 있으면 `targ
 - **THEN** 감사 로그에 사용자가 없는 항목이 남고, 동작은 `alert-rule.fold`, 대상 키는 `sdn-quorum-lost`다
 - **AND** 설명은 `removed duplicate alert rule sdn-quorum-lost; default-sdn-quorum-lost covers it (targets moved: ops)`다
 
-### Requirement: SDN 묶음은 지원하는 조건에 따라 최대 열 개의 규칙을 만든다
+### Requirement: SDN 묶음은 지원하는 조건에 따라 최대 열두 개의 규칙을 만든다
 
-API는 `POST /alert-rules/sdn-defaults`에서 `lb-metrics` 검사 결과에 따라 권하는 규칙 열 개 또는 여덟 개를 후보로 삼고, 기존 이름과 기본 안전 규칙이 맡은 것을 제외해 요청의 대상으로 만들고 200으로 `created`와 `existing`을 답해야 한다(SHALL).
+API는 `POST /alert-rules/sdn-defaults`에서 기본 여덟 개에 공통 기능에 따라 최대 네 개를 더하고, 기존 이름과 기본 안전 규칙이 맡은 것을 제외해 요청의 대상으로 만든 뒤 200으로 `created`와 `existing`을 답해야 한다(SHALL).
 
 #### Scenario: SDN 경보를 처음 켠다
 
-- **GIVEN** 모든 노드가 `lb-metrics`를 지원하고 SDN 규칙도 `default-sdn-quorum-lost`도 없다
+- **GIVEN** 모든 노드가 `lb-metrics`·`lb-tls`·`lb-proxy`를 지원하고 SDN 규칙도 `default-sdn-quorum-lost`도 없다
 - **WHEN** 관리자가 `{"targets": ["ops"]}`로 부른다
-- **THEN** 200이고 `created`에 열 개의 규칙이 있으며 모두 대상이 `["ops"]`, `repeat_secs` 14400, `send_resolved` `true`다(뒤의 둘은
+- **THEN** 200이고 `created`에 열두 개의 규칙이 있으며 모두 대상이 `["ops"]`, `repeat_secs` 14400, `send_resolved` `true`다(뒤의 둘은
   기본값이라 응답의 JSON에는 나오지 않는다)
 - **AND** `sdn-quorum-lost`는 `critical`·0초, `sdn-gateway-unavailable`은 `critical`·30초, `sdn-gateway-failover`는 `info`·0초다
 - **AND** `sdn-central-down`·`sdn-chassis-down`·`sdn-physnet-not-ready`는 `warning`·60초, `sdn-sync-failed`는 `warning`·120초,
   `sdn-lb-member-down`은 `warning`·30초다
 - **AND** `sdn-lb-no-members`는 `sdn_lb_no_members`에 `critical`·30초, `sdn-lb-autoscale-max`는 `sdn_lb_autoscale_max`에 `warning`·0초다
+- **AND** `lb-tls`의 `sdn-lb-certificate-expiring`은 14일·`warning`·0초, `lb-proxy`의 `sdn-lb-server-errors`는 5 %·`warning`·60초다
 
 #### Scenario: 부하 분산 지표를 지원하지 않는 노드가 있다
 
 - **GIVEN** `lb-metrics`만 모르는 노드가 있고 SDN 규칙과 정족수 기본 안전 규칙이 없다
 - **WHEN** 유효한 대상으로 SDN 묶음을 부른다
-- **THEN** 200이고 여덟 개를 만들며 `sdn-lb-no-members`와 `sdn-lb-autoscale-max`는 `created`와 `existing` 어디에도 없다
+- **THEN** 200이고 열 개를 만들며 `sdn-lb-no-members`와 `sdn-lb-autoscale-max`는 `created`와 `existing` 어디에도 없다
 - **AND** 모든 노드가 지원하더라도 진행 중인 롤백의 대상 판이 `lb-metrics`를 모르면 두 규칙을 똑같이 뺀다
 
 #### Scenario: 앞 판에서 만든 규칙에 두 개를 더한다
 
-- **GIVEN** 기존 여덟 개가 있고 이제 모든 노드가 `lb-metrics`를 지원한다
+- **GIVEN** `lb-tls`와 `lb-proxy`까지 지원해 기존 열 개가 있고 이제 모든 노드가 `lb-metrics`도 지원한다
 - **WHEN** 관리자가 `alert rule add-sdn-defaults --target ops`로 다시 요청한다
-- **THEN** 두 개만 새로 만들고 기존 여덟 개는 `existing`에 넣어 원래 대상을 유지한다
+- **THEN** 두 개만 새로 만들고 기존 열 개는 `existing`에 넣어 원래 대상을 유지한다
 
 ### Requirement: 정족수의 기본 안전 규칙이 있으면 SDN 묶음은 정족수 규칙을 만들지 않는다
 
@@ -366,7 +370,7 @@ API는 권하는 묶음에서 규칙을 하나도 만들기 전에 모든 노드
 
 #### Scenario: 없는 대상
 
-- **GIVEN** SDN 묶음의 규칙 열 개가 이미 모두 있다
+- **GIVEN** SDN 묶음의 규칙 열두 개가 이미 모두 있다
 - **WHEN** 관리자가 없는 알림 대상으로 `{"targets": ["nobody"]}`를 보낸다
 - **THEN** 만들 규칙이 없어도 400 `invalid_request`다
 
@@ -500,12 +504,12 @@ CLI는 `alert rule add-sdn-defaults`, `alert rule add-link-defaults`, `alert rul
 
 ### Requirement: 홈은 링크 규칙이 알리지 못하는 동안 링크 경보 카드를 보인다
 
-웹 홈은 루트의 `cluster.read`와 `alert.manage`가 있는 사용자에게 경보 위젯 아래에서, 링크 조건(`node_link_down`·`bond_degraded`)의 규칙이 없으면 "링크 경보 켜기"를,
+웹 홈은 루트의 `cluster.read`와 `alert.manage`가 있는 사용자에게 경보 위젯 아래에서, 링크 조건(`node_link_down`·`bond_degraded`)의 규칙이 없으면 "링크 경보 활성화"를,
 대상 없는 기본 안전 규칙뿐이면 기본 규칙에 대상 붙이기를 권하고, 켜진 링크 규칙에 대상이 있으면 카드를 보이지 않아야 한다(SHALL).
 
 #### Scenario: 링크 규칙이 없다
 
-- **WHEN** 관리자가 링크 규칙이 없는 클러스터의 홈에서 "링크 경보 켜기"를 누르고 대상 `ops`를 골라 만든다
+- **WHEN** 관리자가 링크 규칙이 없는 클러스터의 홈에서 "링크 경보 활성화"를 누르고 대상 `ops`를 골라 만든다
 - **THEN** 창은 규칙 둘과 심각도·지속 시간을 보이고 `{"targets": ["ops"]}`로 `POST /alert-rules/link-defaults`를 한 번 부른다
 
 #### Scenario: 기본 안전 규칙만 있다
@@ -524,7 +528,7 @@ CLI는 `alert rule add-sdn-defaults`, `alert rule add-link-defaults`, `alert rul
 
 - **GIVEN** 링크 규칙이 없고 `svc03`이 `link-alerts`를 알리지 않는다
 - **WHEN** 관리자가 홈을 연다
-- **THEN** 카드에 `svc03`이 보이고 "링크 경보 켜기" 단추는 누를 수 없다
+- **THEN** 카드에 `svc03`이 보이고 "링크 경보 활성화" 단추는 누를 수 없다
 
 #### Scenario: 경보 위젯을 껐다
 
@@ -539,19 +543,19 @@ CLI는 `alert rule add-sdn-defaults`, `alert rule add-link-defaults`, `alert rul
 
 ### Requirement: SDN 보기는 SDN 경보 규칙의 수와 켜기 단추를 보인다
 
-웹의 SDN 보기는 세워진 SDN이 있으면 루트의 `alert.read`가 있는 사용자에게 조건이 `sdn_*`인 경보 규칙의 수와 규칙 탭 링크를 보이고, "SDN 경보 켜기" 단추는 루트의 `alert.manage`도 있을 때만
+웹의 SDN 보기는 세워진 SDN이 있으면 루트의 `alert.read`가 있는 사용자에게 조건이 `sdn_*`인 경보 규칙의 수와 규칙 탭 링크를 보이고, "SDN 경보 활성화" 단추는 루트의 `alert.manage`도 있을 때만
 보여야 한다(SHALL).
 
 #### Scenario: SDN 규칙이 있다
 
 - **GIVEN** 조건이 `sdn_quorum_lost`이고 대상이 `ops`인 규칙 하나가 있다
 - **WHEN** 관리자가 SDN 보기를 연다
-- **THEN** 카드에 SDN 경보 규칙이 1개라고 보이고, 대상이 있는 규칙이 있어도 "SDN 경보 켜기" 단추가 남는다
+- **THEN** 카드에 SDN 경보 규칙이 1개라고 보이고, 대상이 있는 규칙이 있어도 "SDN 경보 활성화" 단추가 남는다
 
 #### Scenario: SDN 규칙이 없다
 
 - **WHEN** SDN 조건의 규칙이 하나도 없는 클러스터에서 관리자가 SDN 보기를 연다
-- **THEN** 카드에 SDN 경보 규칙이 없다는 글과 `/alerts?tab=rules` 링크, "SDN 경보 켜기" 단추가 보인다
+- **THEN** 카드에 SDN 경보 규칙이 없다는 글과 `/alerts?tab=rules` 링크, "SDN 경보 활성화" 단추가 보인다
 
 #### Scenario: 읽기만 하는 사용자
 
@@ -560,25 +564,25 @@ CLI는 `alert rule add-sdn-defaults`, `alert rule add-link-defaults`, `alert rul
 
 ### Requirement: 웹의 묶음·대상 붙이기 창은 대상을 고른 뒤에만 보낸다
 
-웹의 "SDN 경보 켜기"·"링크 경보 켜기"·기본 규칙에 대상 붙이기 창은 알림 대상을 하나도 고르지 않으면 요청을 보내지 않고 고르라고 알려야 한다(SHALL).
+웹의 "SDN 경보 활성화"·"링크 경보 활성화"·기본 규칙에 대상 붙이기 창은 알림 대상을 하나도 고르지 않으면 요청을 보내지 않고 고르라고 알려야 한다(SHALL).
 
-#### Scenario: SDN 경보 켜기
+#### Scenario: SDN 경보 활성화
 
 - **GIVEN** SDN 규칙 가운데 `sdn-quorum-lost`만 있다
-- **WHEN** 관리자가 SDN 보기의 "SDN 경보 켜기" 창에서 대상을 고르지 않고 규칙 9개 만들기를 누른다
+- **WHEN** 관리자가 SDN 보기의 "SDN 경보 활성화" 창에서 대상을 고르지 않고 규칙 11개 생성를 누른다
 - **THEN** 요청은 가지 않고 오류가 보이며, `ops`를 고르고 다시 누르면 `{"targets": ["ops"]}`로 `POST /alert-rules/sdn-defaults`를 한 번 부른다
 - **AND** 만든 수와 이미 있던 수를 알린다
 
 #### Scenario: 기본 안전 규칙이 맡는 규칙
 
 - **GIVEN** `default-sdn-quorum-lost`가 켜져 있고 SDN 묶음의 규칙은 없다
-- **WHEN** 관리자가 "SDN 경보 켜기" 창을 연다
-- **THEN** `sdn-quorum-lost`를 이미 있는 것으로 보이고 만들 수는 9이다
+- **WHEN** 관리자가 "SDN 경보 활성화" 창을 연다
+- **THEN** `sdn-quorum-lost`를 이미 있는 것으로 보이고 만들 수는 11이다
 
 #### Scenario: 만들 규칙이 없다
 
-- **GIVEN** SDN 묶음의 규칙 열 개가 모두 있다
-- **WHEN** 관리자가 "SDN 경보 켜기" 창을 연다
+- **GIVEN** SDN 묶음의 규칙 열두 개가 모두 있다
+- **WHEN** 관리자가 "SDN 경보 활성화" 창을 연다
 - **THEN** 만들 수는 0이고 만들기 단추를 누를 수 없다
 
 #### Scenario: 기본 규칙에 대상 붙이기
@@ -607,7 +611,7 @@ CLI는 `alert rule add-sdn-defaults`, `alert rule add-link-defaults`, `alert rul
 | 깔다가 실패하면 표지를 남기지 않고 다시 한다 | `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` `crates/orbivisor-api/src/settings.rs::write_status` | — | 코드 |
 | 대상 없는 묶음은 모든 노드가 기능을 알 때만 받는다 | `crates/orbivisor-api/src/alerts/mod.rs::create_default_rules` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety` | 시험 |
 | 기본 안전 규칙과 겹친 정족수 규칙은 리더가 걷는다 | `crates/orbivisor-api/src/alerts/engine.rs::fold_covered_rules` `crates/orbivisor-types/src/alert/sdn.rs::COVERED_BY_DEFAULT` `crates/orbivisor-api/src/audit.rs::system_entry` | `crates/orbivisor-api/tests/alerts.rs::sdn_quorum_rule_is_not_doubled_by_the_default_rule` | 시험 |
-| SDN 묶음은 지원하는 조건에 따라 최대 열 개의 규칙을 만든다 | `crates/orbivisor-api/src/alerts/mod.rs::create_sdn_default_rules` `crates/orbivisor-api/src/alerts/mod.rs::create_default_rules` `crates/orbivisor-types/src/alert/sdn.rs::default_rules` `crates/orbivisor-types/src/alert.rs::is_lb_metrics` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-types/src/alert/sdn/tests.rs::default_rules_cover_every_condition` `crates/orbivisor-api/tests/alerts.rs::sdn_alerts_fire_from_node_state_and_observations` | 시험 |
+| SDN 묶음은 지원하는 조건에 따라 최대 열두 개의 규칙을 만든다 | `crates/orbivisor-api/src/alerts/mod.rs::create_sdn_default_rules` `crates/orbivisor-api/src/alerts/mod.rs::create_default_rules` `crates/orbivisor-types/src/alert/sdn.rs::default_rules` `crates/orbivisor-types/src/alert.rs::is_lb_metrics` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-types/src/alert/sdn/tests.rs::default_rules_cover_every_condition` `crates/orbivisor-api/tests/alerts.rs::sdn_alerts_fire_from_node_state_and_observations` | 시험 |
 | 정족수의 기본 안전 규칙이 있으면 SDN 묶음은 정족수 규칙을 만들지 않는다 | `crates/orbivisor-api/src/alerts/mod.rs::create_sdn_default_rules` `crates/orbivisor-types/src/alert/sdn.rs::COVERED_BY_DEFAULT` | `crates/orbivisor-api/tests/alerts.rs::sdn_quorum_rule_is_not_doubled_by_the_default_rule` | 시험 |
 | 링크 묶음은 권하는 규칙 둘을 만든다 | `crates/orbivisor-api/src/alerts/mod.rs::create_link_default_rules` `crates/orbivisor-types/src/alert.rs::link_default_rules` | `crates/orbivisor-api/tests/alerts.rs::link_rules_wait_for_every_node_to_know_link_alerts` `crates/orbivisor-types/src/alert.rs::link_default_rules_are_the_two_link_conditions` | 시험 |
 | DR 묶음은 권하는 규칙 셋을 만든다 | `crates/orbivisor-api/src/alerts/mod.rs::create_dr_default_rules` `crates/orbivisor-types/src/alert.rs::dr_default_rules` | `crates/orbivisor-api/tests/alerts.rs::dr_default_rules_are_made_once` `crates/orbivisor-types/src/alert.rs::dr_default_rules_are_the_dr_conditions` | 시험 |
@@ -625,7 +629,7 @@ CLI는 `alert rule add-sdn-defaults`, `alert rule add-link-defaults`, `alert rul
 
 ## 확인 메모
 
-- **관련 조건** — 계획 178-1의 두 조건은 SDN 권장 묶음에 들어가며 기본 안전 규칙 48개와 별개다. 계획 177의 세 경보 조건과 전환 시각은 `vm-ft`에서 다룬다. 장애 전환의 반복 및 해소 알림 설정은 `crates/orbivisor-types/src/alert.rs::default_safety_rules`에서 확인했다. 계획 181의 공유 풀 경로 경보는 `san-connect`에서 다룬다.
+- **관련 조건** — 계획 178-1의 두 조건은 SDN 권장 묶음에 들어가며 기본 안전 규칙 52개와 별개다. 계획 177의 세 경보 조건과 전환 시각은 `vm-ft`에서 다룬다. 장애 전환의 반복 및 해소 알림 설정은 `crates/orbivisor-types/src/alert.rs::default_safety_rules`에서 확인했다. 계획 181의 공유 풀 경로 경보는 `san-connect`에서 다룬다.
 
 - **계보**:
   - 계획 67이 SDN 묶음을, 계획 75가 링크 묶음을 SDN 묶음과 따로, 계획 76이 DR 묶음을 만들었다. 계획 76의 실행 기록은 새 DR 클러스터에 경보 규칙이
@@ -633,17 +637,17 @@ CLI는 `alert rule add-sdn-defaults`, `alert rule add-link-defaults`, `alert rul
   - 설계 `docs/superpowers/specs/2026-11-30-reliability-evidence-design.md` §2와 계획 79가 대상 없는 규칙, 조건 `node_joined`, 기본 안전 규칙, 대상
     붙이기와 기능 `alert-safety`를 더했다. 설계의 목록은 12개였고 구현이 `dr_run_failed`를 더해 13개다.
   - 계획 81이 용량 규칙 둘과 따로 둔 표지를, 계획 82가 하드웨어 규칙 넷과 이름 목록 표지(`status.alerts.defaults`)를 더했다. 그 뒤 계획 86·91·92·93·94·103·104·105·107·117·122·127·143이
-    규칙을 하나씩 또는 묶어 더해 38개가 됐다. 계획 151·170·171·172에서 감사 둘, 실행 감시 둘, 인증서 서명 대기와 비밀 잠금이 더해져 44개가 됐다. 계획 177에서 이중화 경보 셋을 더해 47개가 됐다. 계획 181에서 공유 풀 경로 경보를 더해 48개가 됐다. 계획 104의 커밋 `3d47f70f`가 다 깔았다는 판정에 빠져 있던 기능 둘(`disk-encryption`, `lockdown`)을 더했다.
+    규칙을 하나씩 또는 묶어 더해 38개가 됐다. 계획 151·170·171·172에서 감사 둘, 실행 감시 둘, 인증서 서명 대기와 비밀 잠금이 더해져 44개가 됐다. 계획 177에서 이중화 경보 셋을 더해 47개가 됐다. 계획 181에서 공유 풀 경로 경보를 더해 48개가 됐다. 계획 182·183·184에서 노드 경보 셋을 더해 51개, 계획 185의 EVPN 이웃 단절로 52개가 됐다. 계획 104의 커밋 `3d47f70f`가 다 깔았다는 판정에 빠져 있던 기능 둘(`disk-encryption`, `lockdown`)을 더했다.
   - 겹친 `sdn-quorum-lost`를 만들지 않고 걷는 것은 2026-12-17의 고침 커밋(`52b2be45`)이 더했다.
 - **실기 확인**: 계획 79의 실행 기록은 실험실 배포에서 기본 안전 규칙 13개가 깔리고 화면에 울린 것을, 계획 81은 용량 규칙 둘이 깔린 것을,
   계획 104는 `default-node-lockdown-overridden`이 깔리고 울린 것을 확인했다고 적었다. 계획 92·103·105의 실험실 기록에는 `default-sdn-auto-failed`, `default-key-provider-unreachable`,
   `default-node-untrusted`와 `default-node-trust-unapproved`가 울린 것이 있다. 까는 동작을 실기로 확인하지 못했다고 밝힌 문서는 찾지 못했다.
 - **문서와 코드의 차이**:
-  - 이미 대장에 있는 것: 안내서 본문은 29개로 적고 표에는 30개가 있어 구현의 48개 중 18개가 빠진 것 `D-135`, `docs/guide/backup.md`가 의심 백업은 규칙을 만들어야 알린다고 한 것 `D-731`,
+  - 이미 대장에 있는 것: 안내서 본문은 29개로 적고 표에는 30개가 있어 구현의 52개 중 22개가 빠진 것 `D-135`, `docs/guide/backup.md`가 의심 백업은 규칙을 만들어야 알린다고 한 것 `D-731`,
     `docs/guide/web-ui.md`가 링크 경보 카드는 링크 규칙이 없을 때만 보인다고 한 것 `D-911`, `docs/guide/network.md` "자동 관리"의 경보 수는 `D-1006`(주인 `sdn-auto`).
   - `POST /alert-rules/dr-defaults`의 API 설명(`crates/orbivisor-api/src/alerts/mod.rs::create_dr_default_rules`의 주석) — 규칙 둘(`dr-rpo-exceeded`, `dr-run-failed`)을
     만든다 — `dr-source-returned`까지 셋을 만든다.
-  - `D-1041` — CLI `alert rule add-sdn-defaults` 도움말은 여덟 개, `docs/guide/web-ui.md` "SDN 경보 켜기"는 열 개로 적는다. `docs/guide/cluster.md` "SDN 경보 묶음"은 `lb-metrics` 조건을 적었다. 실제 후보는 열 개 또는 여덟 개이고 `default-sdn-quorum-lost`가 있으면 하나 더 빠진다.
+  - `D-1041` — `docs/guide/web-ui.md`는 추천 규칙 열 개로 적고 CLI 도움말은 수를 명시하지 않는다. 실제로는 기능에 따라 8~12개가 후보이고 정족수 기본 안전 규칙이 맡은 것과 이미 있는 이름은 만들지 않는다.
   - `docs/guide/network.md#sdn-경보` "자동 관리면 저절로" — 이미 있는 SDN 규칙의 대상은 `alert rule update`로 붙인다 — CLI에 그 명령이 없고 `alert rule set`이다.
   - `crates/orbivisor-api/src/alerts/mod.rs::attach_default_targets`의 주석 — 그사이 누가 바꿨으면 409다 — 412 `revision_mismatch`다. `crates/orbivisord/tests/upgrade.rs`의 주석도
     409라고 적었다.
@@ -651,14 +655,14 @@ CLI는 `alert rule add-sdn-defaults`, `alert rule add-link-defaults`, `alert rul
     규칙이다 — 대상 붙이기는 빈 목록을 400으로 거절한다. 같은 API의 설명은 1~16개로 맞다.
   - `docs/guide/cluster.md#기본-안전-규칙` "대상 붙이기"와 네 API의 설명 — admin만 쓴다 — `alert.manage`를 담은 역할을 루트에 받은 사용자도 쓴다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - 모든 노드가 기능을 알린 뒤에 리더가 기본 안전 규칙을 깐다: "새 클러스터"의 48개(노드 하나로 시작한 시험은 있지만 수를 세지 않는다), 5초 간격, "꺼진 옛 노드"(시험의 옛 노드는 온라인이다), "리더가 막 바뀌었다". `rolling_upgrade_from_the_previous_build`는 옛 노드가 남은 동안 깔지 않는 것을 앞 판이 `alert-safety`를 모를 때만 단언한다. CI의 기본 앞 판(직전 커밋)은 이미 알아 돌지 않는다(대장 `Q-1791`). 모두 올린 뒤 깔려 있는 것은 앞 판과 상관없이 단언한다. 두 쪽 모두 API 시험이 따로 본다.
+  - 모든 노드가 기능을 알린 뒤에 리더가 기본 안전 규칙을 깐다: "새 클러스터"의 52개(노드 하나로 시작한 시험은 있지만 수를 세지 않는다), 5초 간격, "꺼진 옛 노드"(시험의 옛 노드는 온라인이다), "리더가 막 바뀌었다". `rolling_upgrade_from_the_previous_build`는 옛 노드가 남은 동안 깔지 않는 것을 앞 판이 `alert-safety`를 모를 때만 단언한다. CI의 기본 앞 판(직전 커밋)은 이미 알아 돌지 않는다(대장 `Q-1791`). 모두 올린 뒤 깔려 있는 것은 앞 판과 상관없이 단언한다. 두 쪽 모두 API 시험이 따로 본다.
   - 기본 안전 규칙은 정해진 꼴로 만든다: 켜짐·`repeat_secs` 14400·`send_resolved`의 값, "용량 예측 규칙"의 86400(30일은 시험이 있다).
   - 조건의 기능을 모르는 노드가 있으면 그 기본 안전 규칙은 기다린다: "규칙마다 필요한 기능"은 용량·하드웨어·잠금·호스트 신뢰만 시험이 있다.
   - 이름 목록을 모르는 노드가 있으면 처음 규칙들만 깐다: `status.alerts.defaults`가 비어 있는 것, `rule-builder`만 모르고 `capacity-forecast`는 아는 노드가 있을 때의 15개.
   - 한 번 깐 기본 안전 규칙은 다시 깔지 않는다: "고치거나 끈 기본 규칙". 지운 규칙의 404는 시험이 4xx인 것만 본다.
   - 기본 안전 규칙과 겹친 정족수 규칙은 리더가 걷는다: "기본 규칙이 아직 없다"의 옛 노드가 있는 때, "기본 규칙이 꺼졌거나 대상이 넘친다", "감사 기록".
-  - SDN 묶음은 지원하는 조건에 따라 최대 열 개의 규칙을 만든다: `sdn-central-down`·`sdn-chassis-down`·`sdn-physnet-not-ready`의 심각도와 60초, `sdn-gateway-unavailable`·`sdn-sync-failed`·`sdn-lb-member-down`의
-    심각도, 새 두 규칙의 심각도와 시간, 열 개의 `repeat_secs`와 `send_resolved`, `lb-metrics` 미지원·롤백 중 제외와 지원 뒤 두 개 추가. 웹 시험은 9개 만들기 단추와 모의 응답(생성 6개·기존 2개)을 확인한다.
+  - SDN 묶음은 지원하는 조건에 따라 최대 열두 개의 규칙을 만든다: `sdn-central-down`·`sdn-chassis-down`·`sdn-physnet-not-ready`의 심각도와 60초, `sdn-gateway-unavailable`·`sdn-sync-failed`·`sdn-lb-member-down`의
+    심각도와 12개의 반복·해제 기본값, 지원 조합과 롤백 중 제외는 코드로 확인한다. 웹 시험은 11개 만들기 단추와 모의 응답을 확인한다.
   - 권하는 묶음은 이미 있는 규칙을 바꾸지 않는다: "다른 대상으로 다시 부른다", "그사이 누가 같은 이름을 만들었다", "몇 개를 만든 뒤 쓰기가 실패했다".
   - 권하는 묶음은 규칙을 만들기 전에 기능과 대상을 확인한다: `notifications`·`sdn-services`가 없을 때, "대상 목록의 형식". "대상 없이 만든다"는
     `crates/orbivisor-api/tests/alerts.rs::screen_only_rules_fire_on_screen_and_send_nothing`이 본다.
@@ -668,8 +672,8 @@ CLI는 `alert rule add-sdn-defaults`, `alert rule add-link-defaults`, `alert rul
   - CLI는 대상을 받아 한 번 부르고 결과를 규칙마다 알린다: "JSON 출력".
   - 홈은 링크 규칙이 알리지 못하는 동안 링크 경보 카드를 보인다: "경보 위젯을 껐다", "규칙을 바꿀 수 없는 사용자"에서 경보 규칙을 묻지 않는 것(시험은 카드가 없는 것만 본다).
   - SDN 보기는 SDN 경보 규칙의 수와 켜기 단추를 보인다: "SDN 규칙이 없다", "읽기만 하는 사용자".
-  - 웹의 묶음·대상 붙이기 창은 대상을 고른 뒤에만 보낸다: "만들 규칙이 없다", 링크 경보 켜기 창에서 대상을 고르지 않은 때, "기본 규칙이 없다". "기본 안전 규칙이 맡는 규칙"은 이름을 세는 함수만 시험이 있다.
-- **근거를 `코드`로 둔 까닭**: 기본 안전 규칙 48개의 값은 전체를 보는 시험이 없다. `crates/orbivisor-types/src/alert.rs`와 `crates/orbivisor-api/tests/alerts.rs`의 시험은 이름과
+  - 웹의 묶음·대상 붙이기 창은 대상을 고른 뒤에만 보낸다: "만들 규칙이 없다", 링크 경보 활성화 창에서 대상을 고르지 않은 때, "기본 규칙이 없다". "기본 안전 규칙이 맡는 규칙"은 이름을 세는 함수만 시험이 있다.
+- **근거를 `코드`로 둔 까닭**: 기본 안전 규칙 52개의 값은 전체를 보는 시험이 없다. `crates/orbivisor-types/src/alert.rs`와 `crates/orbivisor-api/tests/alerts.rs`의 시험은 이름과
   개수, 일부 규칙의 심각도·지속 시간·문턱만 본다(`default-node-offline`, `default-node-link-down`, `default-bond-degraded` 등은 보지 않는다).
 - **다루지 않는 것**:
   - 경보 규칙의 공통 칸과 검증, 만들기·바꾸기·지우기, 조건 트리, 조건마다 필요한 기능 검사, 규칙 목록의 "기본"·"화면에만" 표시 — `alert-rules`. `/alert-rules`로 대상
@@ -688,7 +692,7 @@ CLI는 `alert rule add-sdn-defaults`, `alert rule add-link-defaults`, `alert rul
   - 설정 리소스와 `GET /settings` — `cluster-settings`, 감사 기록의 공통 규칙 — `audit-recording`, 권한 계산 — `permissions`
 - **이전 재현** `Q-890`의 [엔진 재시작 사례](../../revision-834cb920.md#경보와-비우기)는 `834cb920`의 결과다. 현재는 각 기본 규칙의 설치 조건을 완료 판정에도 쓴다. 저장소 시험은 `audit-chain`을 확인한다. [추가 모의 시험](../../reviews/0f8586d5/reproduction.md#q-890)에서 같은 엔진에 `vm-ft`와 `san-connect`를 차례로 알리자 44개에서 47개, 48개로 늘어났다.
 - **남은 의문**:
-  - 결함 의심(대장 `Q-1968`) — 웹 `web/src/sdn/SdnAlertsCard.tsx::SdnDefaultsDialog`가 `web/src/alerts/rules.ts::SDN_DEFAULTS`에서 이미 있는 이름만 뺀다. `lb-metrics`를 모르는 노드가 있고 규칙이 하나도 없으면 열 개를 만든다고 보이지만 `crates/orbivisor-api/src/alerts/mod.rs::create_sdn_default_rules`는 여덟 개만 만든다. 임시 Vitest에서 빈 목록에 `takenDefaults`를 적용해 후보 열 개를 확인했고, 별도 임시 API 시험에서 `lb-metrics`만 뺀 노드를 추가해 생성 여덟 개와 빈 `existing`을 확인했다. 대화상자를 다시 열면 나머지 두 개를 계속 제안하는 경로는 코드로만 확인했다.
+  - 결함 의심(대장 `Q-1968`) — `web/src/sdn/SdnAlertsCard.tsx::SdnDefaultsDialog`는 `web/src/alerts/rules.ts::SDN_DEFAULTS`에서 이미 맡은 이름만 뺀다. 기존 규칙 없이 `lb-metrics`만 빠지면 웹은 12개를 제시하고 `crates/orbivisor-api/src/alerts/mod.rs::create_sdn_default_rules`는 10개를 만든다. [검증 범위](../../reviews/93aabc94/reproduction.md).
   - 결함 의심: 링크 묶음과 DR 묶음은 기본 안전 규칙과 같은 조건의 규칙을 한 벌 더 만든다. 지금 동작 — `default-node-link-down`·`default-bond-degraded`나 `default-dr-*` 셋이 있어도
     `node-link-down`·`bond-degraded`와 `dr-*` 셋을 만든다. 앞 판에서 묶음을 켠 클러스터가 올라와도 기본 규칙이 더해져 두 벌이 된다. 조건·심각도·지속 시간이 같아 한 사건에
     경보가 둘 울리고, 기본 규칙에도 대상을 붙이면 알림도 둘이다. 의심하는 까닭 — SDN 묶음은 같은 까닭(같은 사건에 경보 두 벌)으로 기본 규칙이 맡는 것을 빼고 리더가 이미 만든
@@ -711,3 +715,5 @@ CLI는 `alert rule add-sdn-defaults`, `alert rule add-link-defaults`, `alert rul
     경우는 이미 알리는데 켜라고 권한다. 앵커 — `web/src/dashboard/LinkAlertsCard.tsx::LinkAlertsCard`.
   - 의문: 리더가 기본 안전 규칙을 깐 일은 감사 로그에 남지 않고 데몬 로그에만 남는다. 겹친 규칙을 걷은 일은 `alert-rule.fold`로 남는다. 앵커 —
     `crates/orbivisor-api/src/alerts/engine.rs::install_defaults`.
+- **이번 증분** — 노드 간 암호화·미러링·라우터 BGP의 조건과 기본값은 `crates/orbivisor-types/src/alert.rs`의 단위 시험에 있다. `evpn_condition`은 대상과 분류를 확인한다. EVPN의 심각도와 60초는 `default_safety_rules`에서 대조했다. 공통 기능별 설치는 `crates/orbivisor-api/src/alerts/engine.rs::install_defaults`에서 대조했다.
+- **SDN 기본값** — 추천 규칙 시험은 개수와 대상·종류를 확인한다. 부하 분산 관련 추가 네 조건의 심각도와 문턱은 `crates/orbivisor-types/src/alert/sdn.rs::default_rules`에서 대조했다.

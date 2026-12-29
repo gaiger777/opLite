@@ -1,6 +1,6 @@
 # tasks
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181 · 안내서 `docs/guide/web-ui.md#알림-센터`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181, 186 · 안내서 `docs/guide/web-ui.md#알림-센터`
 
 ## Purpose
 
@@ -694,6 +694,15 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
 - **WHEN** Task를 만든 뒤에 읽은 목록에 그 Task가 없다
 - **THEN** 결과를 알 수 없다고 알린다
 
+### Requirement: 단일 중앙 재구성은 SDN 작업으로 실행한다
+
+Task는 `sdn-central-rebuild`를 SDN 구성 작업으로 분류하고 대상 노드에서 중앙 재구성 절차로 넘겨야 한다(SHALL).
+
+#### Scenario: 하나뿐인 중앙이 사라진다
+
+- **WHEN** 자동 관리자가 조건을 확인하고 SDN 리소스에 `SdnCentralRebuild`를 배정한다
+- **THEN** 실행기는 `rebuild_central`에서 새 NB·SB 클러스터를 세운다. 대상과 교체 조건은 `sdn-two-node`에서 다룬다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -726,6 +735,7 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
 | 종의 숫자는 읽지 않은 눈여겨볼 일의 수다 | `web/src/tasks/unread.ts::noticesOf` `web/src/tasks/unread.ts::firstRead` `web/src/tasks/unread.ts::isUnread` `web/src/tasks/unread.ts::markAllRead` `web/src/tasks/unread.ts::markRead` `web/src/tasks/unread.ts::useLongRunning` `web/src/layout/NotificationBell.tsx::NotificationBell` | `web/src/tasks/NotificationCenter.test.tsx` | 시험 |
 | 알림 센터는 진행 중·실패·최근을 나눠 보인다 | `web/src/tasks/NotificationCenter.tsx::NotificationCenter` `web/src/tasks/NotificationCenter.tsx::RECENT_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_WINDOW_MS` `web/src/tasks/NotificationCenter.tsx::NOTICE_LIMIT` | `web/src/tasks/NotificationCenter.test.tsx` | 시험 |
 | 화면 알림은 요청한 Task의 결과를 알린다 | `web/src/tasks/tasks.ts::trackTask` `web/src/tasks/tasks.ts::settleTasks` `web/src/tasks/TaskToasts.tsx::TaskToasts` | `web/src/tasks/tasks.test.tsx` | 시험 |
+| 단일 중앙 재구성은 SDN 작업으로 실행한다 | `crates/orbivisor-types/src/task.rs::is_sdn` `crates/orbivisor-api/src/tasks/sdn.rs::perform` `crates/orbivisor-api/src/tasks/sdn.rs::rebuild_central` | `crates/orbivisor-api/tests/sdn_tasks.rs::central_rebuild_replaces_the_dead_one` | 시험 |
 
 ## 확인 메모
 
@@ -821,3 +831,4 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
   - 의문(새 항목): 웹에서 Task가 끝나기를 기다리는 화면은 기다리기 시작한 때부터 10분만 기다리고 `task <id> did not finish in time`으로
     그만둔다. 서버의 600초는 Task가 시작한 뒤부터 재므로, 줄에서 기다린 Task는 아직 도는데 화면이 먼저 그만둘 수 있다. 의도인지는 확인하지
     못했다. 앵커 — `web/src/tasks/tasks.ts::waitForTask`, `crates/orbivisor-api/src/tasks.rs::execute`.
+- **증분 근거** — 직접 만든 Task 실행과 NB·SB ID 교체가 시험 범위다. 자동 배정은 `sdn-two-node`를 참조한다.
