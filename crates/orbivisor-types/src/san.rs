@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::node::FcPort;
+use crate::node::{FcPath, FcPort};
 use crate::storage::{IscsiTarget, NvmeTarget};
 
 /// 배열이 준 이름(WWID·제품 이름·볼륨 그룹 이름)의 최대 길이
@@ -56,6 +56,10 @@ pub struct SanLun {
     pub product: Option<String>,
     /// 이 노드에서 LUN으로 가는 경로 수
     pub paths: u32,
+    /// FC로 보인다(계획 189). 아니면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub fc: bool,
     /// 배열에서 LUN을 키워 공유 볼륨 그룹이 더 쓸 수 있는 크기(계획 189 — `grow`). 없으면 쓰지 않는다.
     #[serde(default, skip_serializing_if = "is_zero")]
     #[cfg_attr(feature = "openapi", schema(default))]
@@ -97,10 +101,11 @@ pub struct SanNodeScan {
 pub enum SanVgStep {
     /// 볼륨 그룹 `uuid`가 있는 LUN의 크기를 배열에서 다시 읽는다. 보이는 LUN이 없으면 빈 목록이다.
     Resize { uuid: String },
-    /// LUN `wwid`가 비어 있는지 보고 이 노드의 LVM이 그 장치를 보게 한다. 풀이 스스로 붙는 타깃(IQN이나 NQN)이 `target`이면 그
-    /// 타깃의 LUN이어야 한다.
+    /// 볼륨 그룹 `uuid`에 더할 LUN `wwid`가 비어 있는지 보고 이 노드의 LVM이 그 장치를 보게 한다. 풀이 스스로 붙는 타깃(IQN이나 NQN)이
+    /// `target`이면 그 타깃의 LUN이어야 한다.
     Offer {
         wwid: String,
+        uuid: String,
         target: Option<String>,
     },
 }
@@ -110,6 +115,22 @@ pub enum SanVgStep {
 pub struct SanLunSize {
     pub wwid: String,
     pub size_bytes: u64,
+}
+
+/// 정상으로 받아들일 끊긴 FC 경로
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SanFcPath {
+    /// 노드의 포트(WWPN)
+    pub port: String,
+    /// 배열의 포트(WWPN)
+    pub target: String,
+}
+
+impl SanFcPath {
+    pub fn is(&self, path: &FcPath) -> bool {
+        self.port == path.port && self.target == path.target
+    }
 }
 
 /// 끊긴 FC 경로를 받아들인 결과(`POST /san/volume-groups/{pool}/accept-paths`)
@@ -186,6 +207,7 @@ pub fn merge_luns(scans: &[(Uuid, Vec<SanLun>)]) -> Vec<SanScanLun> {
             });
             seen.nodes.push(*node);
             seen.lun.paths = seen.lun.paths.min(lun.paths);
+            seen.lun.fc |= lun.fc;
             seen.lun.growable_bytes = seen.lun.growable_bytes.max(lun.growable_bytes);
             if seen.lun.content == LunContent::Empty {
                 seen.lun.content = lun.content.clone();
@@ -205,6 +227,7 @@ mod tests {
             size_bytes: 1 << 40,
             product: None,
             paths,
+            fc: false,
             growable_bytes: 0,
             content,
         }

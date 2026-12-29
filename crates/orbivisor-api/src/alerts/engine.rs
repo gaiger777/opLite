@@ -3754,7 +3754,7 @@ pub(super) fn fc_port_findings(
                 kind: SubjectKind::Node,
                 id: n.id,
                 name: n.name.clone(),
-                node: None,
+                node: Some(n.name.clone()),
                 port: None,
                 component: None,
             };

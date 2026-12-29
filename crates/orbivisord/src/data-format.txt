@@ -606,3 +606,5 @@
 1 c2d43b02afa7d054b3e5c0c8ab320effa6ad69a7331913ec6ce6fc8495ceef2a
 # 계획 189: 받아들인 FC 경로(PoolState.fc[].accepted — 모든 노드에 fc-san이 있을 때만 적고, 아니면 적지 않음), 받아들이기 응답 자료형
 1 07620012c2a37f22b433e603405bda3d60cd2905ba2648f9c2711634e6c73be6
+# 계획 189: 받아들일 FC 경로를 고르는 자료형(SanFcPath, 요청에만 쓰임), 훑어본 LUN의 fc(모두 저장하지 않음)
+1 926b354133559ab7e7002a67d14e06557a922d2999bb53d472f55ee1e5ba8f3d

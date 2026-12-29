@@ -25,12 +25,22 @@ const NVME_RULE: &str = "70-nvmf-autoconnect.rules";
 
 /// 답하지 않는 드라이버에 막힌 작업은 멈출 수 없다. 이만큼 막히면 더 시작하지 않아, 막힌 스레드가 데몬에 쌓이지 않는다.
 static WORK: Semaphore = Semaphore::const_new(4);
+/// 지표는 자주 읽으므로 따로 센다: 막힌 드라이버를 되풀이해 읽어 위의 자리를 다 차지하지 않는다.
+static COUNTERS: Semaphore = Semaphore::const_new(1);
 
 /// sysfs를 읽거나 쓰는 `work`를 따로 돌리고 [`READ_WAIT`]까지 기다린다. 끝나지 않으면 없다.
 pub(crate) async fn bounded<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
     bounded_by(&WORK, READ_WAIT, work).await
+}
+
+/// [`fc_counters`]를 잠깐만 기다린다. 앞의 읽기가 막혀 있으면 없다.
+pub(crate) async fn counters(root: PathBuf) -> Option<Vec<FcCounters>> {
+    bounded_by(&COUNTERS, Duration::from_secs(3), move || {
+        fc_counters(&root)
+    })
+    .await
 }
 
 async fn bounded_by<T: Send + 'static>(
@@ -264,9 +274,9 @@ fn fc_luns(root: &Path) -> BTreeMap<String, Vec<String>> {
 
 /// 디스크 `disks`로 가는 FC 경로(포트·대상 순). 같은 LUN으로 가지만 `disks`에 없는 경로는 묶이지 않아 쓰지 못하므로 `down`이다.
 ///
-/// `before`에 있다가 사라진 경로도 `down`으로 남긴다: 커널은 오래 끊긴 경로의 장치를, NVMe면 대상까지 지우므로 남은 것만 세면 온전해
-/// 보인다. 떼어 낸 HBA와 LUN만 거둔 대상(보이는데 LUN이 없음)은 남기지 않고, 포트나 대상이 같은 새 경로가 그 자리를 채우면(컨트롤러를
-/// 바꿈, 케이블을 옮김) 잊는다. 관리자가 받아들인 경로는 커널에서 사라지면 잊고, 남아 있으면 살아날 때까지 그렇게 적는다.
+/// `before`에 있다가 사라진 경로도 `down`으로 남긴다: 커널은 오래 끊긴 경로의 장치를, NVMe면 대상까지, 고장 난 HBA면 포트까지 지우므로
+/// 남은 것만 세면 온전해 보인다. 새 경로가 생겨도 그 자리를 채운 것인지 더한 것인지 알 수 없으므로 관리자가 받아들일 때까지 둔다. LUN만 거둔
+/// 대상(보이는데 LUN이 없음)은 남기지 않는다. 받아들인 경로는 커널에서 사라지면 잊고, 남아 있으면 살아날 때까지 그렇게 적는다.
 pub fn fc_paths(root: &Path, disks: &[String], before: &[FcPath]) -> Vec<FcPath> {
     let mut paths: BTreeMap<(String, String), SanPathState> = BTreeMap::new();
     for (port, target, state) in disks.iter().flat_map(|d| disk_paths(root, d)) {
@@ -283,26 +293,16 @@ pub fn fc_paths(root: &Path, disks: &[String], before: &[FcPath]) -> Vec<FcPath>
         paths.insert((port, target), SanPathState::Down);
     }
     let ports = all_ports(root);
-    let lost = |gone: &&FcPath| {
+    let withdrawn = |gone: &FcPath| {
         let there = |t: &FcTarget| t.wwpn == gone.target && t.state == FcTargetState::Online;
         ports.iter().any(|p| {
-            p.wwpn == gone.port && (p.state != FcPortState::Online || !p.targets.iter().any(there))
+            p.wwpn == gone.port && p.state == FcPortState::Online && p.targets.iter().any(there)
         })
     };
-    let key = |p: &FcPath| (p.port.clone(), p.target.clone());
-    let mut new: Vec<_> = paths.keys().cloned().collect();
-    new.retain(|k| !before.iter().any(|b| key(b) == *k));
-    let mut gone: Vec<_> = before
-        .iter()
-        .filter(|p| !p.accepted && !paths.contains_key(&key(p)))
-        .filter(lost)
-        .map(key)
-        .collect();
-    gone.retain(|(port, target)| {
-        let taken = new.iter().position(|(p, t)| p == port || t == target);
-        taken.map(|at| new.swap_remove(at)).is_none()
-    });
-    paths.extend(gone.into_iter().map(|k| (k, SanPathState::Down)));
+    for gone in before.iter().filter(|p| !p.accepted && !withdrawn(p)) {
+        let key = (gone.port.clone(), gone.target.clone());
+        paths.entry(key).or_insert(SanPathState::Down);
+    }
     paths
         .into_iter()
         .map(|((port, target), state)| FcPath {
@@ -739,7 +739,7 @@ mod tests {
         write(root, "sys/class/block/sdd/device/state", "running\n");
         let back = fc_paths(root, &["sdb".into(), "sdd".into()], &dead);
         assert_eq!(back, whole);
-        // 다른 대상으로 가는 경로가 그 자리를 채웠다. 하나 더 있던 것은 남는다.
+        // 같은 포트에 새 경로가 생겨도 끊긴 경로를 대신하지 않는다: 받아들여야 잊는다.
         remote(
             root,
             "rport-2:0-1",
@@ -749,35 +749,16 @@ mod tests {
         );
         disk(root, "sde", 2, "rport-2:0-1", "naa.aa", "running");
         let moved = ["sdb", "sde"].map(String::from);
-        let now = [("0a", "01", Live), ("0b", "03", Live)];
+        let now = [("0a", "01", Live), ("0b", "02", Down), ("0b", "03", Live)];
         assert_eq!(states(&fc_paths(root, &moved, &cut)), now);
-        let mut three = cut.clone();
-        three.push(FcPath {
-            target: "50:06:00:00:00:00:00:09".into(),
-            ..cut[1].clone()
-        });
-        let kept = fc_paths(root, &moved, &three);
-        assert_eq!(states(&kept), [now[0], now[1], ("0b", "09", Down)]);
+        assert_eq!(states(&fc_paths(root, &moved, &accepted)), [now[0], now[2]]);
         std::fs::remove_dir_all(root.join("sys/class/block/sde")).unwrap();
-        // 온전한 포트로 다른 대상의 LUN을 더한 것은 끊긴 경로를 대신하지 않는다.
-        remote(
-            root,
-            "rport-1:0-5",
-            "0x5006000000000005",
-            "Online",
-            "FCP Target",
-        );
-        disk(root, "sdf", 1, "rport-1:0-5", "naa.cc", "running");
-        let added = ["sdb", "sdf"].map(String::from);
-        let now = [("0a", "01", Live), ("0a", "05", Live), ("0b", "02", Down)];
-        assert_eq!(states(&fc_paths(root, &added, &cut)), now);
-        std::fs::remove_dir_all(root.join("sys/class/block/sdf")).unwrap();
         // 대상은 보이나 LUN을 거뒀다.
         write(root, target, "Online\n");
         assert_eq!(states(&fc_paths(root, &left, &cut)), [("0a", "01", Live)]);
-        // HBA를 떼어 냈다.
+        // HBA가 통째로 사라졌다.
         std::fs::remove_dir_all(root.join("sys/class/fc_host/host2")).unwrap();
-        assert_eq!(states(&fc_paths(root, &left, &cut)), [("0a", "01", Live)]);
+        assert_eq!(fc_paths(root, &left, &cut), cut);
     }
 
     /// 묶이지 않은 경로는 보여도 쓰지 못한다: 쓰는 경로가 끊기면 풀이 멈춘다.

@@ -6236,8 +6236,12 @@ async fn a_lost_fc_link_raises_node_fc_port_down() {
         text.contains("FC port 50:01:43:80:00:00:00:01 has no link."),
         "{text}"
     );
-    report(FcPortState::Online).await;
     let admin = rig.env.admin().await;
+    // 노드를 고른 무음이 듣는다.
+    let (_, rule) = admin.get("/alert-rules/fc").await;
+    let subject = &rule["status"]["active"][0]["subject"];
+    assert_eq!(subject["node"], subject["name"], "{rule}");
+    report(FcPortState::Online).await;
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         let (_, rule) = admin.get("/alert-rules/fc").await;

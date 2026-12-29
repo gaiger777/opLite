@@ -61,7 +61,7 @@ const LUN = { size_bytes: 2 ** 40, paths: 2 };
 const SCAN = {
   luns: [
     { ...LUN, wwid: "naa.both", content: { kind: "empty" }, nodes: ["n1", "n2", "n3"] },
-    { ...LUN, wwid: "naa.one", content: { kind: "empty" }, nodes: ["n1"] },
+    { ...LUN, wwid: "naa.one", content: { kind: "empty" }, nodes: ["n1"], fc: true },
     {
       ...LUN,
       wwid: "naa.vg",
@@ -84,7 +84,10 @@ const SCAN = {
 
 it("shows the WWPNs to register, and tells a zoning gap from a mapping gap", async () => {
   mockLists({ node: [node("n1", "node-a")] });
-  server.use(http.post(apiUrl("/san/scan"), () => HttpResponse.json(SCAN)));
+  // iSCSI로 보이는 LUN은 FC의 매핑과 상관없다.
+  const iscsi = { ...LUN, wwid: "naa.iscsi", content: { kind: "empty" }, nodes: ["n1", "n3"] };
+  const scan = { ...SCAN, luns: [...SCAN.luns, iscsi] };
+  server.use(http.post(apiUrl("/san/scan"), () => HttpResponse.json(scan)));
   const user = userEvent.setup();
   renderPage(<PoolsPage />);
   await user.click(await screen.findByRole("button", { name: "Create a storage pool" }));
@@ -174,7 +177,8 @@ it("accepts the lost paths of one node after naming them", async () => {
   error = undefined;
   await user.click(within(dialog).getByRole("button", { name: "Accept" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Accept/ })).toBeNull());
-  expect(sent).toEqual([{ nodes: ["n1"] }, { nodes: ["n1"] }]);
+  const asked = { nodes: ["n1"], paths: [{ port: "a2", target: T2 }] };
+  expect(sent).toEqual([asked, asked]);
 });
 
 it("grows a pool by the enlarged LUN or by an empty LUN that every node sees", async () => {

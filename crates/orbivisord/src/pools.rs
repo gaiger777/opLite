@@ -28,7 +28,7 @@ use orbivisor_types::node::{
     PoolImportFile, PoolState, SanNodeState, SanPathState, SharedVgState,
 };
 use orbivisor_types::resource::Kind;
-use orbivisor_types::san::{SanAccess, SanLunSize, SanNodeScan, SanVgStep};
+use orbivisor_types::san::{SanAccess, SanFcPath, SanLunSize, SanNodeScan, SanVgStep};
 use orbivisor_types::storage::{
     IscsiChap, IscsiTarget, NvmeTarget, POOL_MOUNT_IN_PROGRESS, PoolBackend, StoragePool,
     StoragePoolSpec, USAGE_MIN_CHANGE, VolumeSpec, is_shared,
@@ -976,8 +976,8 @@ pub struct SanScanner {
     accepts: mpsc::Sender<AcceptPaths>,
 }
 
-/// 끊긴 FC 경로를 받아들이라는 요청: 풀 id와 받아들인 수의 답. 경로는 [`PoolMounter`]만 적으므로 그것이 처리한다.
-pub type AcceptPaths = (Uuid, oneshot::Sender<u32>);
+/// 끊긴 FC 경로를 받아들이라는 요청: 풀 id, 관리자가 본 경로, 받아들인 수의 답. 경로는 [`PoolMounter`]만 적으므로 그것이 처리한다.
+pub type AcceptPaths = (Uuid, Vec<SanFcPath>, oneshot::Sender<u32>);
 
 impl SanScanner {
     pub fn new(data_dir: &Path, qemu_binary: PathBuf, accepts: mpsc::Sender<AcceptPaths>) -> Self {
@@ -1059,9 +1059,9 @@ impl orbivisor_peer::SanSource for SanScanner {
         SanHost::default().vg_step(&step).await
     }
 
-    async fn accept_paths(&self, pool: Uuid) -> Result<u32, String> {
+    async fn accept_paths(&self, pool: Uuid, paths: Vec<SanFcPath>) -> Result<u32, String> {
         let (answer, done) = oneshot::channel();
-        let sent = self.accepts.send((pool, answer)).await;
+        let sent = self.accepts.send((pool, paths, answer)).await;
         sent.map_err(|_| "this node is shutting down")?;
         let done = done.await;
         done.map_err(|_| "this node cannot check the pool; see its state".into())
@@ -1352,14 +1352,11 @@ fn catch_up_luns(
     let (ops, info) = (ops.clone(), info.clone());
     tokio::spawn(async move {
         let _release = release;
-        let caught_up = async {
-            ops.reread_luns(&info.uuid).await?;
-            if info.missing_pvs > 0 {
-                ops.import_vg(&info.name, Some(&info.uuid)).await?;
-            }
-            Ok::<_, String>(())
-        };
-        if let Err(error) = caught_up.await {
+        let mut errors = Vec::from_iter(ops.reread_luns(&info.uuid).await.err());
+        if info.missing_pvs > 0 {
+            errors.extend(ops.import_vg(&info.name, Some(&info.uuid)).await.err());
+        }
+        for error in errors {
             tracing::warn!(pool = %id, %error, "reading the changed LUNs of the volume group failed");
         }
         tokio::time::sleep(IMPORT_AGAIN).await;
@@ -1572,12 +1569,14 @@ impl Pools {
             let state = match tokio::time::timeout_at(deadline, &mut task).await {
                 Ok(state) => {
                     let mut state = state.unwrap_or_else(|e| not_ready(pool.id, e.to_string()));
-                    let mine = |(id, _): &mut AcceptPaths| *id == pool.id;
-                    let asked: Vec<_> = self.accepts.extract_if(.., mine).collect();
-                    if !asked.is_empty() {
-                        let missing = state.fc.iter_mut().filter(|p| p.is_missing());
-                        let count = missing.map(|p| p.accepted = true).count() as u32;
-                        accepted.extend(asked.into_iter().map(|(_, answer)| (answer, count)));
+                    let mine = |(id, ..): &mut AcceptPaths| *id == pool.id;
+                    for (_, asked, answer) in self.accepts.extract_if(.., mine) {
+                        // 관리자가 본 뒤에 끊긴 경로는 받아들이지 않는다.
+                        let lost = state.fc.iter_mut().filter(|p| {
+                            p.state != SanPathState::Live && asked.iter().any(|a| a.is(p))
+                        });
+                        let count = lost.map(|p| p.accepted = true).count() as u32;
+                        accepted.push((answer, count));
                     }
                     state
                 }
@@ -1625,7 +1624,7 @@ impl Pools {
         }
         // 늦는 확인은 다음에 거둔다. 나머지는 이 노드가 확인하지 않는 풀이다.
         self.accepts
-            .retain(|(pool, _)| self.lvm_shared_checks.contains_key(pool));
+            .retain(|(pool, ..)| self.lvm_shared_checks.contains_key(pool));
         Ok(())
     }
 
@@ -1660,7 +1659,7 @@ impl Pools {
             .find_map(ready))
     }
 
-    /// 이 노드의 잠금 준비. LVM이 없거나 제때 읽지 못하면 없다.
+    /// 이 노드의 잠금 준비. LVM이 없으면 없고, 읽지 못하면 앞에 본 것이다(FC 포트를 잊으면 끊긴 포트를 모르게 된다).
     async fn san_state(&mut self) -> Option<SanNodeState> {
         if !self.lvm_supported {
             return None;
@@ -1670,8 +1669,10 @@ impl Pools {
         {
             return state.clone();
         }
+        let me = self.cluster.get::<NodeSpec>(self.node).ok().flatten();
+        let before = me.and_then(|n| n.status.san);
         let read = tokio::time::timeout(self.check_timeout, self.ops.san_state()).await;
-        let mut state = read.ok().and_then(Result::ok);
+        let mut state = read.ok().and_then(Result::ok).or(before.clone());
         if let Some(state) = &mut state {
             // 옛 노드는 이 칸을 버린다: 모든 노드가 알 때까지 바꾸지 않는다(노드가 막 합류하면 잠깐 그렇다).
             let read = if crate::hardware::ready(&self.cluster, self.node, FC_SAN) {
@@ -1681,8 +1682,6 @@ impl Pools {
             } else {
                 Err(())
             };
-            let me = self.cluster.get::<NodeSpec>(self.node).ok().flatten();
-            let before = me.and_then(|n| n.status.san);
             let before = before.map(|s| s.fc).unwrap_or_default();
             state.fc = match read {
                 Ok(mut ports) => {
@@ -2525,7 +2524,7 @@ mod tests {
         multipath: AtomicBool,
         /// 볼륨 그룹으로 가는 FC 경로
         fc_paths: Mutex<Vec<FcPath>>,
-        /// 잡고 있는 동안 FC 경로를 읽지 못한다.
+        /// 잡고 있는 동안 FC 경로와 잠금 준비를 읽지 못한다.
         fc_hold: Arc<tokio::sync::Mutex<()>>,
         /// 받은 앞의 FC 경로
         fc_before: Mutex<Vec<FcPath>>,
@@ -2737,6 +2736,7 @@ mod tests {
         }
 
         async fn san_state(&self) -> Result<SanNodeState, String> {
+            let _held = self.fc_hold.lock().await;
             Ok(SanNodeState {
                 fc: Vec::new(),
                 ..self.san.lock().unwrap().clone()
@@ -4000,6 +4000,13 @@ mod tests {
             .map(FcPort::is_lost)
             .collect();
         assert_eq!(lost, [true, false]);
+        // 제때 답하지 않으면 앞에 본 것을 둔다.
+        let before = status(&s).san;
+        let hold = s.fake.fc_hold.clone().lock_owned().await;
+        s.pools.san = None;
+        s.pools.tick().await.unwrap();
+        assert_eq!(status(&s).san, before);
+        drop(hold);
         s.cluster.shutdown().await.unwrap();
     }
 
@@ -4102,7 +4109,7 @@ mod tests {
         s.cluster.shutdown().await.unwrap();
     }
 
-    /// 끊긴 경로를 받아들이면 적은 뒤에 답한다. 늦는 확인은 끝날 때 받아들이고, 확인하지 않는 풀은 답하지 않는다.
+    /// 끊긴 경로를 받아들이면 적은 뒤에 답한다. 요청에 없는 끊긴 경로와 산 경로는 그대로 둔다. 늦는 확인은 끝날 때 받아들이고, 확인하지 않는 풀은 답하지 않는다.
     #[tokio::test]
     async fn lost_fc_paths_are_accepted_when_asked() {
         let mut s = setup().await;
@@ -4121,13 +4128,19 @@ mod tests {
         let paths = [
             path("50:06:00:00:00:00:00:01", SanPathState::Live),
             path("50:06:00:00:00:00:00:02", SanPathState::Down),
+            path("50:06:00:00:00:00:00:03", SanPathState::Down),
         ];
         *s.fake.fc_paths.lock().unwrap() = paths.to_vec();
         s.pools.tick().await.unwrap();
         assert_eq!(s.states()["fc"].fc, paths);
+        let seen = paths[..2].iter().map(|p| SanFcPath {
+            port: p.port.clone(),
+            target: p.target.clone(),
+        });
+        let seen: Vec<_> = seen.collect();
         let ask = |s: &mut Setup, pool| {
             let (answer, done) = oneshot::channel();
-            s.pools.accepts.push((pool, answer));
+            s.pools.accepts.push((pool, seen.clone(), answer));
             done
         };
         let done = ask(&mut s, pool);
@@ -4143,7 +4156,7 @@ mod tests {
         s.pools.tick().await.unwrap();
         assert_eq!(done.await, Ok(1));
         let flags: Vec<_> = s.states()["fc"].fc.iter().map(|p| p.accepted).collect();
-        assert_eq!(flags, [false, true]);
+        assert_eq!(flags, [false, true, false]);
         s.cluster.shutdown().await.unwrap();
     }
 

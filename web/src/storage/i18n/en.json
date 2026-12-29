@@ -197,7 +197,7 @@
       "accept": "Accept",
       "acceptNamed": "Accept the lost paths of {{node}}",
       "acceptTitle": "Accept the lost paths of {{node}}?",
-      "acceptDescription": "These paths are left out of the count and their alert is resolved. Use this only if you reduced the paths on purpose. If one of them returns and is lost again, or another path is lost, the alert fires again.",
+      "acceptDescription": "These paths are left out of the count and their alert is resolved. Use this only if you removed or replaced the paths on purpose. If one of them returns and is lost again, or another path is lost, the alert fires again.",
       "acceptDone": "Accepted {{count}} lost paths."
     },
     "grow": {

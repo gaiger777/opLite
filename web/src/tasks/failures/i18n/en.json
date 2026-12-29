@@ -285,7 +285,7 @@
     },
     "pool_path_down": {
       "cause": "Some paths from a node to the storage array are down, or the node does not see one of the pool's LUNs. The pool keeps working on the remaining paths, but disks stop if those fail too. Disks on a LUN the node does not see do not start there.",
-      "fix": "Open the overview in the pool panel to see which path of which node is down, then check the cable, the switch and the array port. If a LUN is not visible, check the host mapping on the array. Nodes reconnect on their own when it returns. If you reduced the FC paths on purpose, accept the lost paths there."
+      "fix": "Open the overview in the pool panel to see which path of which node is down, then check the cable, the switch and the array port. If a LUN is not visible, check the host mapping on the array. Nodes reconnect on their own when it returns. If you removed or replaced FC paths on purpose, accept the lost paths there."
     },
     "pool_lock_host_conflict": {
       "cause": "Two or more nodes that see the same shared LVM volume group use the same sanlock host_id. sanlock lets only one of them join the lockspace, so the other can't use the pool and failover onto it fails.",

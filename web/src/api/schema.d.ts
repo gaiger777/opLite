@@ -7329,6 +7329,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/san/volume-groups/{pool}/accept-paths": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * FC 풀의 끊긴 경로를 정상으로 받아들인다: 경로 수를 일부러 줄였을 때 `pool_path_down` 경보가 풀린다. 받아들인 경로가 다시
+         *     살아났다가 끊기거나 다른 경로가 끊기면 다시 울린다. 끊긴 경로가 있던 노드마다 받아들인 수나 못 한 까닭을 알린다(한 노드가 실패해도
+         *     200). 루트 `cluster.admin`, 기능 `fc-san`. FC로 붙는 공유 LVM 풀이 아니면 400.
+         */
+        post: operations["accept_paths"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/san/volume-groups/{pool}/grow": {
         parameters: {
             query?: never;
@@ -17388,6 +17409,8 @@ export interface components {
         FaultSeverity: "down" | "degraded";
         /** @description 이 노드의 FC 포트에서 배열의 포트로 가는 경로 하나(계획 189). LUN이 여럿이면 가장 나쁜 상태다. */
         FcPath: {
+            /** @description 끊긴 채로 두기로 한 경로(`accept-paths`): 끊긴 것으로 세지 않는다. 다시 살아나면 지워진다. */
+            accepted?: boolean;
             /** @description 이 노드의 포트(WWPN) */
             port: string;
             state: components["schemas"]["SanPathState"];
@@ -35437,13 +35460,45 @@ export interface components {
             prefix?: string;
             region: string;
         };
+        SanAcceptPathsRequest: {
+            /** @description 받아들일 노드(id나 이름). 비우면 끊긴 경로가 있는 모든 노드 */
+            nodes?: string[];
+            /** @description 받아들일 경로(풀 상태의 `fc`에 보이는 이름). 비우면 요청한 때에 끊겨 있는 모든 경로 */
+            paths?: components["schemas"]["SanFcPath"][];
+        };
+        SanAcceptedNode: {
+            /** @description 받아들이지 못한 까닭 */
+            error?: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: int32
+             * @description 받아들인 경로 수
+             */
+            paths: number;
+        };
+        /** @description 끊긴 FC 경로를 받아들인 결과(`POST /san/volume-groups/{pool}/accept-paths`) */
+        SanAcceptedPaths: {
+            /** @description 끊긴 경로가 있던 노드(이름 순) */
+            nodes: components["schemas"]["SanAcceptedNode"][];
+        };
         SanAddLunRequest: {
             /** @description 훑어보기가 알린 LUN의 이름. 비어 있고 풀을 쓰는 온라인 노드 모두에 보여야 한다. */
             wwid: string;
         };
+        /** @description 정상으로 받아들일 끊긴 FC 경로 */
+        SanFcPath: {
+            /** @description 노드의 포트(WWPN) */
+            port: string;
+            /** @description 배열의 포트(WWPN) */
+            target: string;
+        };
         /** @description 한 노드에서 본 LUN 하나(경로가 여럿이어도 하나) */
         SanLun: {
             content: components["schemas"]["LunContent"];
+            /** @description FC로 보인다(계획 189). 아니면 쓰지 않는다. */
+            fc?: boolean;
             /**
              * Format: int64
              * @description 배열에서 LUN을 키워 공유 볼륨 그룹이 더 쓸 수 있는 크기(계획 189 — `grow`). 없으면 쓰지 않는다.
@@ -58141,6 +58196,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    accept_paths: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description storage pool id or name */
+                pool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SanAcceptPathsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SanAcceptedPaths"];
                 };
             };
             "4XX": {

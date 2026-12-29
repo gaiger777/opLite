@@ -350,7 +350,8 @@ function AcceptPaths({
   const { t } = useTranslation();
   const api = useApi();
   const admin = usePermissions().has("cluster.admin");
-  const [open, setOpen] = useState(false);
+  // 확인 창을 연 때의 경로: 그 사이에 더 끊긴 경로는 받아들이지 않는다.
+  const [asked, setAsked] = useState<typeof paths>();
   if (!admin) {
     return null;
   }
@@ -360,21 +361,24 @@ function AcceptPaths({
         variant="outline"
         size="sm"
         aria-label={t("san.fc.acceptNamed", { node })}
-        onClick={() => setOpen(true)}
+        onClick={() => setAsked(paths)}
       >
         {t("san.fc.accept")}
       </Button>
-      {open && (
+      {asked && (
         <FormDialog
           title={t("san.fc.acceptTitle", { node })}
           description={t("san.fc.acceptDescription")}
           submitLabel={t("san.fc.accept")}
-          onClose={() => setOpen(false)}
+          onClose={() => setAsked(undefined)}
           onSubmit={async () => {
             const { nodes } = await call(
               api.POST("/san/volume-groups/{pool}/accept-paths", {
                 params: { path: { pool } },
-                body: { nodes: [id] },
+                body: {
+                  nodes: [id],
+                  paths: asked.map(({ port, target }) => ({ port, target })),
+                },
               }),
             );
             const error = nodes[0]?.error;
@@ -385,7 +389,7 @@ function AcceptPaths({
           }}
         >
           <ul className="flex flex-col gap-1 font-mono text-xs break-all">
-            {paths.map((p) => (
+            {asked.map((p) => (
               <li key={`${p.port} ${p.target}`}>
                 {p.port} → {p.target}
               </li>

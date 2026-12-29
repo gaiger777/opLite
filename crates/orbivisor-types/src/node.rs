@@ -1931,9 +1931,9 @@ pub struct FcPort {
 }
 
 impl FcPort {
-    /// 켜져 있던 링크가 끊겼는지
+    /// 켜져 있던 링크가 끊겼는지. 고장 난 HBA의 상태(`Error`)는 [`FcPortState::Other`]다.
     pub fn is_lost(&self) -> bool {
-        self.seen_online && matches!(self.state, FcPortState::Linkdown | FcPortState::Offline)
+        self.seen_online && self.state != FcPortState::Online
     }
 }
 

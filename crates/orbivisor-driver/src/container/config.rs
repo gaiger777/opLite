@@ -36,7 +36,7 @@ const CAPABILITIES: [&str; 18] = [
     "CAP_SETFCAP",
 ];
 /// 노드 전체의 정보가 보이는 것
-const MASKED: [&str; 11] = [
+const MASKED: [&str; 12] = [
     "/proc/acpi",
     "/proc/asound",
     "/proc/kcore",
@@ -48,6 +48,8 @@ const MASKED: [&str; 11] = [
     "/proc/scsi",
     "/sys/firmware",
     "/sys/devices/virtual/powercap",
+    // 배열의 인증 키가 누구나 읽는 파일로 있다.
+    "/sys/devices/virtual/nvme-fabrics",
 ];
 const READ_ONLY: [&str; 5] = [
     "/proc/bus",

@@ -15,8 +15,8 @@ use orbivisor_cluster::types::NodeId;
 use orbivisor_types::node::{FC_SAN, FcPath, Node, NodeSpec, NodeStatus, SAN_CONNECT};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::san::{
-    SanAcceptedNode, SanAcceptedPaths, SanAccess, SanNodeScan, SanScan, SanScanNode, clean_text,
-    merge_luns,
+    SanAcceptedNode, SanAcceptedPaths, SanAccess, SanFcPath, SanNodeScan, SanScan, SanScanNode,
+    clean_text, merge_luns,
 };
 use orbivisor_types::storage::{
     IscsiTarget, NvmeTarget, PoolBackend, StoragePool, StoragePoolSpec, pool_state_on,
@@ -586,17 +586,25 @@ pub struct SanAcceptPathsRequest {
     /// 받아들일 노드(id나 이름). 비우면 끊긴 경로가 있는 모든 노드
     #[serde(default)]
     pub nodes: Vec<String>,
+    /// 받아들일 경로(풀 상태의 `fc`에 보이는 이름). 비우면 요청한 때에 끊겨 있는 모든 경로
+    #[serde(default)]
+    pub paths: Vec<SanFcPath>,
 }
 
-/// 노드 `node`가 풀 `pool`로 가는 끊긴 경로를 받아들이게 한다. 오류는 화면에 그대로 보이는 글이다.
-async fn accept_on(state: &AppState, node: &Node, pool: Uuid) -> Result<u32, String> {
+/// 노드 `node`가 풀 `pool`로 가는 끊긴 경로 `paths`를 받아들이게 한다. 오류는 화면에 그대로 보이는 글이다.
+async fn accept_on(
+    state: &AppState,
+    node: &Node,
+    pool: Uuid,
+    paths: Vec<SanFcPath>,
+) -> Result<u32, String> {
     if !node.status.online {
         return Err("the node is offline".into());
     }
     if node.id == state.node {
         let source = state.san.clone();
         let source = source.ok_or("this node does not use SAN storage")?;
-        return tokio::time::timeout(ACCEPT_TIMEOUT, source.accept_paths(pool))
+        return tokio::time::timeout(ACCEPT_TIMEOUT, source.accept_paths(pool, paths))
             .await
             .map_err(|_| "timed out".to_string())?;
     }
@@ -606,12 +614,12 @@ async fn accept_on(state: &AppState, node: &Node, pool: Uuid) -> Result<u32, Str
         .ok_or("not a cluster member")?;
     let peers = state.peers.as_ref().ok_or("no node-to-node connection")?;
     peers
-        .san_accept_paths(NodeId(node.id), addr, pool, ACCEPT_TIMEOUT)
+        .san_accept_paths(NodeId(node.id), addr, pool, paths, ACCEPT_TIMEOUT)
         .await
         .map_err(|status| status.message().to_string())
 }
 
-/// FC 풀의 지금 끊긴 경로를 정상으로 받아들인다: 경로 수를 일부러 줄였을 때 `pool_path_down` 경보가 풀린다. 받아들인 경로가 다시
+/// FC 풀의 끊긴 경로를 정상으로 받아들인다: 경로 수를 일부러 줄였을 때 `pool_path_down` 경보가 풀린다. 받아들인 경로가 다시
 /// 살아났다가 끊기거나 다른 경로가 끊기면 다시 울린다. 끊긴 경로가 있던 노드마다 받아들인 수나 못 한 까닭을 알린다(한 노드가 실패해도
 /// 200). 루트 `cluster.admin`, 기능 `fc-san`. FC로 붙는 공유 LVM 풀이 아니면 400.
 #[utoipa::path(post, path = "/san/volume-groups/{pool}/accept-paths", tag = "storage-pools",
@@ -642,33 +650,42 @@ pub async fn accept_paths(
             pool.name
         )));
     }
-    let mut nodes = storage_nodes(&state.cluster, &req.nodes)?;
-    let missing = |n: &Node| -> Vec<String> {
-        let paths = pool_state_on(&pool, n).into_iter().flat_map(|s| &s.fc);
-        let missing = paths.filter(|p| FcPath::is_missing(p));
-        missing
-            .map(|p| format!("{}>{}", p.port, p.target))
-            .collect()
+    let wanted =
+        |p: &&FcPath| p.is_missing() && (req.paths.is_empty() || req.paths.iter().any(|w| w.is(p)));
+    let lost = |n: Node| {
+        let paths = pool_state_on(&pool, &n).into_iter().flat_map(|s| &s.fc);
+        let paths = paths.filter(wanted).map(|p| SanFcPath {
+            port: p.port.clone(),
+            target: p.target.clone(),
+        });
+        let paths: Vec<_> = paths.collect();
+        (!paths.is_empty()).then_some((n, paths))
     };
-    nodes.retain(|n| !missing(n).is_empty());
-    // 무엇을 정상으로 보기로 했는지 남긴다.
-    let paths = nodes
-        .iter()
-        .map(|n| format!("{} {}", n.name, missing(n).join(" ")));
-    let paths: Vec<String> = paths.collect();
+    let nodes = storage_nodes(&state.cluster, &req.nodes)?;
+    let nodes: Vec<(Node, Vec<SanFcPath>)> = nodes.into_iter().filter_map(lost).collect();
+    // 무엇을 정상으로 보기로 했는지 남긴다. 노드는 여기 적은 경로만 받아들인다.
+    let names = nodes.iter().map(|(n, paths)| {
+        let paths = paths.iter().map(|p| format!(" {}>{}", p.port, p.target));
+        format!("{}{}", n.name, paths.collect::<String>())
+    });
+    let names: Vec<String> = names.collect();
     audit.detail(format!(
         "san accept paths {}: {}",
         pool.name,
-        paths.join("; ")
+        names.join("; ")
     ));
-    let done = nodes.iter().map(|n| accept_on(&state, n, pool.id));
+    let done = nodes.iter();
+    let done = done.map(|(n, paths)| accept_on(&state, n, pool.id, paths.clone()));
     let done = futures_util::future::join_all(done).await;
-    let nodes = nodes.iter().zip(done).map(|(n, done)| SanAcceptedNode {
-        id: n.id,
-        name: n.name.clone(),
-        paths: *done.as_ref().unwrap_or(&0),
-        error: done.err(),
-    });
+    let nodes = nodes
+        .iter()
+        .zip(done)
+        .map(|((n, _), done)| SanAcceptedNode {
+            id: n.id,
+            name: n.name.clone(),
+            paths: *done.as_ref().unwrap_or(&0),
+            error: done.err(),
+        });
     Ok(Json(SanAcceptedPaths {
         nodes: nodes.collect(),
     }))

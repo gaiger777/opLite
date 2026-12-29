@@ -1520,17 +1520,19 @@ impl Peers {
         Ok(reply.into_inner().luns)
     }
 
-    /// 노드 `node`(첫 링크 `addr`)가 풀 `pool`로 가는 끊긴 FC 경로를 받아들이게 하고 그 수를 돌려준다(계획 189).
+    /// 노드 `node`(첫 링크 `addr`)가 풀 `pool`로 가는 끊긴 FC 경로 `paths`를 받아들이게 하고 그 수를 돌려준다(계획 189).
     pub async fn san_accept_paths(
         &self,
         node: NodeId,
         addr: &str,
         pool: uuid::Uuid,
+        paths: Vec<orbivisor_types::san::SanFcPath>,
         timeout: Duration,
     ) -> Result<u32, Status> {
         let reply = self
             .send_bulk(addr, |mut client| {
-                let mut req = Request::new(crate::san::SanAcceptPathsRequest { pool });
+                let paths = paths.clone();
+                let mut req = Request::new(crate::san::SanAcceptPathsRequest { pool, paths });
                 req.set_timeout(timeout);
                 addressed(&mut req, Some(node));
                 async move { within(timeout, client.san_accept_paths(req)).await }

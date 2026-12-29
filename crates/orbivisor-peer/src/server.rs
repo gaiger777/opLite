@@ -992,9 +992,9 @@ impl Peer for PeerService {
             .san
             .clone()
             .ok_or_else(|| Status::unimplemented("this node does not use SAN storage"))?;
-        let pool = req.into_inner().pool;
+        let req = req.into_inner();
         let paths = self
-            .offload(async move { source.accept_paths(pool).await })
+            .offload(async move { source.accept_paths(req.pool, req.paths).await })
             .await?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(crate::san::SanAcceptPathsReply { paths }))

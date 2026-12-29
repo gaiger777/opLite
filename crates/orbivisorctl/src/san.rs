@@ -64,7 +64,7 @@ pub(crate) enum SanCmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// 끊긴 FC 경로를 정상으로 처리해 경로 경보를 해제한다. 경로 수를 의도적으로 줄였을 때 사용한다. 처리한 경로가 복구된 후 다시 끊기거나
+    /// 끊긴 FC 경로를 정상으로 처리해 경로 경보를 해제한다. 경로를 의도적으로 줄이거나 교체했을 때 사용한다. 처리한 경로가 복구된 후 다시 끊기거나
     /// 다른 경로가 끊기면 경보가 다시 발생한다.
     AcceptPaths {
         /// 풀 이름
@@ -537,7 +537,8 @@ mod tests {
             { "id": "b", "name": "n2", "paths": 0, "error": "the node is offline" }
         ] }));
         let line = |k: &str| shown.lines().find(|l| l.starts_with(k)).unwrap();
-        assert!(line("n1").trim_end().ends_with('2'), "{shown}");
+        let n1: Vec<_> = line("n1").split_whitespace().collect();
+        assert_eq!(n1, ["n1", "2", "-"]);
         assert!(line("n2").ends_with("the node is offline"), "{shown}");
     }
 

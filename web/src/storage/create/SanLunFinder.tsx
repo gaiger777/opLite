@@ -263,10 +263,10 @@ function LunRow({
   const { t } = useTranslation();
   const { content } = lun;
   const blind = nodes.filter((n) => !lun.nodes.includes(n.id));
-  // 배열 포트는 다 보이는데 LUN만 없는 노드: 조닝이 아니라 배열의 호스트 매핑이다.
+  // 배열 포트는 다 보이는데 FC LUN만 없는 노드: 조닝이 아니라 배열의 호스트 매핑이다.
   const unmapped = blind.filter((n) => {
     const gap = gaps.get(n.id);
-    return gap && !gap.none && gap.missing.length === 0;
+    return lun.fc && gap && !gap.none && gap.missing.length === 0;
   });
   return (
     <TableRow>

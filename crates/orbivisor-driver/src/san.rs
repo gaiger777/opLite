@@ -118,8 +118,9 @@ impl SanHost {
     /// 이 노드가 공유 볼륨 그룹을 쓸 준비가 되었는지. 데몬이 노드마다 늘 부르므로, FC 링크가 돌아올 때 `nvme-cli`의 규칙이 새로 붙인
     /// 연결의 키도 여기서 가린다.
     pub async fn state(&self) -> Result<SanNodeState, String> {
+        // 권한만 바꾸므로 드라이버를 기다리지 않는다: 답하지 않는 HBA의 차례에 세우지 않는다.
         let sys = self.root.join("sys");
-        crate::fc::bounded(move || crate::nvme::hide_secrets(&sys)).await;
+        let _ = tokio::task::spawn_blocking(move || crate::nvme::hide_secrets(&sys)).await;
         Ok(SanNodeState {
             locking: self.uses_lvmlockd().await? && self.active("lvmlockd.service").await?,
             host_id: self.host_id().await?,
@@ -136,10 +137,8 @@ impl SanHost {
 
     /// FC 포트의 상태와 누적 오류(지표). 제때 읽지 못하면 비었다.
     pub async fn fc_counters(&self) -> Vec<crate::fc::FcCounters> {
-        let root = self.root.clone();
-        let read = crate::fc::bounded(move || crate::fc::fc_counters(&root));
-        let ports = tokio::time::timeout(Duration::from_secs(3), read).await;
-        ports.ok().flatten().unwrap_or_default()
+        let read = crate::fc::counters(self.root.clone()).await;
+        read.unwrap_or_default()
     }
 
     /// 볼륨 그룹의 장치 `devices`로 가는 FC 경로. 제때 읽지 못하면 앞에 본 `before` 그대로다.

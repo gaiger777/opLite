@@ -7,7 +7,9 @@ use std::sync::Arc;
 use common::Env;
 use orbivisor_types::node::{NodeSpec, PoolState, SAN_CONNECT, SanNodeState, SharedVgState};
 use orbivisor_types::resource::Resource;
-use orbivisor_types::san::{LunContent, SanAccess, SanLun, SanLunSize, SanNodeScan, SanVgStep};
+use orbivisor_types::san::{
+    LunContent, SanAccess, SanFcPath, SanLun, SanLunSize, SanNodeScan, SanVgStep,
+};
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskState, TaskStatus};
 use orbivisor_types::vm::{VmSpec, VmStatus};
 use reqwest::StatusCode;
@@ -187,6 +189,7 @@ impl orbivisor_peer::SanSource for FakeSan {
                 size_bytes: 10,
                 product: None,
                 paths: 2,
+                fc: false,
                 growable_bytes: 0,
                 content: LunContent::Empty,
             }],
@@ -198,8 +201,8 @@ impl orbivisor_peer::SanSource for FakeSan {
         unreachable!()
     }
 
-    async fn accept_paths(&self, _pool: Uuid) -> Result<u32, String> {
-        Ok(1)
+    async fn accept_paths(&self, _pool: Uuid, paths: Vec<SanFcPath>) -> Result<u32, String> {
+        Ok(paths.len() as u32)
     }
 }
 
@@ -357,7 +360,8 @@ async fn lost_paths_are_accepted_on_the_nodes_that_lost_them() {
     let state: PoolState = serde_json::from_value(json!({
         "pool_id": pool["id"], "ready": true,
         "fc": [{ "port": "a1", "target": "t1", "state": "live" },
-               { "port": "a2", "target": "t2", "state": "down" }]
+               { "port": "a2", "target": "t2", "state": "down" },
+               { "port": "a3", "target": "t3", "state": "down" }]
     }))
     .unwrap();
     for id in [env.node, other] {
@@ -370,9 +374,21 @@ async fn lost_paths_are_accepted_on_the_nodes_that_lost_them() {
             .unwrap();
     }
     let me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap().name;
-    let (_, body) = admin.post(&accept("fc"), json!({ "nodes": [me] })).await;
-    let mine = json!({ "id": env.node, "name": me, "paths": 1 });
-    assert_eq!(body, json!({ "nodes": [mine] }));
+    // 고른 경로 가운데 끊긴 것만 노드에 넘긴다.
+    let path = |port: &str, target: &str| json!({ "port": port, "target": target });
+    for (paths, count) in [
+        (json!([path("a2", "t2"), path("a1", "t1")]), 1),
+        (json!([]), 2),
+    ] {
+        let req = json!({ "nodes": [me], "paths": paths });
+        let (_, body) = admin.post(&accept("fc"), req).await;
+        let mine = json!({ "id": env.node, "name": me, "paths": count });
+        assert_eq!(body, json!({ "nodes": [mine] }));
+    }
+    let req = json!({ "paths": [path("a2", "t3")] });
+    let (_, body) = admin.post(&accept("fc"), req).await;
+    assert_eq!(body, json!({ "nodes": [] }));
+    let mine = json!({ "id": env.node, "name": me, "paths": 2 });
     let (status, body) = admin.post(&accept("fc"), json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let rows = body["nodes"].as_array().unwrap();

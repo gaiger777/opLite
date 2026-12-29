@@ -231,6 +231,7 @@ pub(super) async fn extend_vg(ctx: &Ctx, task: &Task, wwid: &str) -> Result<(), 
     };
     let step = SanVgStep::Offer {
         wwid: wwid.into(),
+        uuid: uuid.clone(),
         target,
     };
     let (mine, others) = ask_nodes(ctx, &pool, &step).await?;
