@@ -58,6 +58,26 @@ pub fn node(root: &Path, port: &str) -> Option<UsbNode> {
     })
 }
 
+/// `port`의 장치와 제조사·제품 번호가 같은 다른 장치들의 진짜 경로. usbredir 0.13의 `usbredirect --device 버스-번호`는
+/// 그 장치의 제조사·제품 번호로 다시 찾아 여므로, 중계에는 이것들을 숨겨야 한다(0.15는 번호로 연다).
+pub fn twins(root: &Path, port: &str) -> Vec<PathBuf> {
+    let base = root.join("sys/bus/usb/devices");
+    let id = |p: &str| {
+        Some((
+            attr(&base.join(p), "idVendor")?,
+            attr(&base.join(p), "idProduct")?,
+        ))
+    };
+    let Some(want) = id(port) else {
+        return Vec::new();
+    };
+    names(&base)
+        .iter()
+        .filter(|p| *p != port && is_port(p) && id(p).as_ref() == Some(&want))
+        .filter_map(|p| std::fs::canonicalize(base.join(p)).ok())
+        .collect()
+}
+
 /// `1-10`이 `1-2` 뒤에 오게
 fn port_key(port: &str) -> Vec<u32> {
     port.split(['-', '.'])
@@ -322,6 +342,25 @@ mod tests {
             assert_eq!(list.len(), 1);
             list.remove(0)
         }
+    }
+
+    #[test]
+    fn twins_are_the_other_devices_of_the_same_model() {
+        let t = Tree::new();
+        for port in ["1-1", "1-2", "1-3.1"] {
+            t.device(port, "00", &["ff/ff/00"]);
+        }
+        t.device("1-4", "00", &["ff/ff/00"]);
+        t.put("sys/devices/usb1/1-4/idProduct", "0002\n");
+        let root = t.0.path().canonicalize().unwrap();
+        let mut got = twins(&root, "1-2");
+        got.sort();
+        assert_eq!(
+            got,
+            ["1-1", "1-3.1"].map(|p| root.join("sys/devices/usb1").join(p))
+        );
+        assert!(twins(&root, "1-4").is_empty());
+        assert!(twins(&root, "1-9").is_empty());
     }
 
     #[test]
