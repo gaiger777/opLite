@@ -1,6 +1,6 @@
 # sdn-setup
 
-> 기준 main `79184548` (2026-12-27) · 도메인 network · 계보 계획 65, 67, 74, 92 · 안내서 `docs/guide/network.md#설정하기`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 65, 67, 74, 92, 186 · 안내서 `docs/guide/network.md#설정하기`
 
 ## Purpose
 
@@ -266,7 +266,7 @@ API는 준비된 SDN의 `POST /sdn`을 요청한 노드가 첫 세우기를 한 
 
 ### Requirement: 중앙을 바꾸는 작업은 클러스터에서 한 번에 하나다
 
-API는 중앙을 세우고 더하고 빼는 Task를 만들기 전에 `Sdn` 리소스의 자리(`pending`)를 리비전 확인 쓰기로 잡고, 잡힌 자리의 Task가 끝나지
+API는 중앙을 세우고 더하고 빼거나 다시 세우는 Task를 만들기 전에 `Sdn` 리소스의 자리(`pending`)를 리비전 확인 쓰기로 잡고, 잡힌 자리의 Task가 끝나지
 않았으면 409 `sdn_busy`로 거절해야 한다(SHALL).
 
 #### Scenario: 중앙 더하기가 도는 동안
@@ -365,7 +365,7 @@ API는 더하거나 뺀 뒤의 중앙 수가 짝수이면 202 응답에 `orbivis
 
 ### Requirement: 온라인 중앙은 Raft를 떠난 뒤에 멈추고 데이터베이스를 남긴다
 
-노드의 `sdn-central-remove` Task는 NB·SB가 클러스터를 떠난 것을 확인한 뒤에만 중앙 단위를 멈추고 끄고, 데이터베이스는 지우지 않고
+목록에 든 온라인 중앙의 `sdn-central-remove` Task는 NB·SB가 클러스터를 떠난 것을 확인한 뒤에만 중앙 단위를 멈추고 끄고, 데이터베이스는 지우지 않고
 `{nb,sb}.db.left-<유닉스 초>`로 이름만 바꾼 다음 중앙 목록에서 빼야 한다(SHALL).
 
 #### Scenario: 온라인 중앙을 뺀다
@@ -392,6 +392,11 @@ API는 더하거나 뺀 뒤의 중앙 수가 짝수이면 202 응답에 `orbivis
 - **WHEN** 그 노드의 `sdn-central-remove`가 돈다
 - **THEN** 클러스터를 떠나고 `half joined`가 든 경고와 함께 성공하며 중앙 목록은 그대로다
 - **AND** 목록에도 없고 데이터베이스 파일도 없으면 아무 일 없이 성공한다
+
+#### Scenario: 다시 세운 뒤의 옛 DB
+
+- **WHEN** 목록 밖 노드에서 `sdn-central-remove`가 다른 클러스터 id로 확인된 옛 DB를 찾는다
+- **THEN** `ovs-appctl`로 탈퇴를 청하지 않고 단위를 멈춰 DB 이름을 바꾸며 중앙 목록은 그대로다
 
 ### Requirement: 꺼진 중앙은 살아 있는 중앙이 내쫓는다
 
@@ -497,7 +502,7 @@ API는 중앙 목록에는 없지만 이 SDN의 중앙 데이터베이스를 알
 #### Scenario: 부팅과 비정상 종료
 
 - **WHEN** 중앙이 섰다
-- **THEN** 단위 셋은 부팅 때 켜지도록 등록되고, 실패로 끝나면 systemd가 2초 뒤 다시 띄운다
+- **THEN** 처음 세울 때 단위 셋은 부팅 때 켜지도록 등록되고, 실패로 끝나면 systemd가 2초 뒤 다시 띄운다
 
 #### Scenario: 남이 쓴 단위 파일
 
@@ -529,12 +534,12 @@ API는 중앙 목록에는 없지만 이 SDN의 중앙 데이터베이스를 알
 
 ### Requirement: 중앙 노드의 에이전트는 멈춘 중앙을 다시 켠다
 
-중앙 노드의 SDN 에이전트는 자기 노드에서 중앙 작업이 돌지 않을 때 northd의 중앙 목록을 지금 목록에 맞추고, 멈춘 중앙 단위를 켜고, 이 노드가
+중앙 노드의 SDN 에이전트는 자기 노드에서 중앙 작업이 돌지 않을 때 northd의 중앙 목록을 지금 목록에 맞추고, 멈춘 중앙 단위를 단독 중앙의 과반 확인 조건에 맞춰 켜고, 이 노드가
 리더인 데이터베이스의 스키마가 꾸러미보다 낡았으면 변환해야 한다(SHALL).
 
 #### Scenario: SB가 멈췄다
 
-- **GIVEN** 중앙 노드의 `orbivisor-ovn-sb.service`가 돌지 않는다
+- **GIVEN** 중앙이 여럿이고 이 중앙 노드의 `orbivisor-ovn-sb.service`가 돌지 않는다
 - **WHEN** 에이전트가 한 차례 돈다
 - **THEN** 그 단위를 켠다
 
@@ -542,7 +547,7 @@ API는 중앙 목록에는 없지만 이 SDN의 중앙 데이터베이스를 알
 
 - **WHEN** 중앙 목록이나 중앙 작업의 자리, 이 노드의 underlay 주소가 바뀐다
 - **THEN** 1초 모은 뒤 한 차례 돈다
-- **AND** 바뀐 것이 없어도 시작할 때와 `[sdn] refresh_secs`(기본 60초)마다 돌아, 멈춘 단위를 그 간격 안에 켠다
+- **AND** 바뀐 것이 없어도 시작할 때와 `[sdn] refresh_secs`(기본 60초)마다 돌아, 멈춘 단위를 다시 켤 조건을 확인한다
 
 #### Scenario: 중앙 작업이 도는 동안
 
@@ -555,6 +560,11 @@ API는 중앙 목록에는 없지만 이 SDN의 중앙 데이터베이스를 알
 - **WHEN** 이 노드가 NB의 리더이고 NB의 스키마가 꾸러미의 것보다 낡았다
 - **THEN** NB를 새 스키마로 변환한다
 - **AND** 리더가 아닌 데이터베이스는 변환하지 않는다
+
+#### Scenario: 노드가 둘이고 중앙은 하나다
+
+- **WHEN** 잠금 전환이 없는 차례에 단독 중앙의 에이전트가 꺼진 SB를 시작하려고 한다
+- **THEN** 과반에 확인해 여전히 중앙이면 시작하고 `systemctl disable`로 부팅 자동 시작을 끈다
 
 ### Requirement: 정족수를 잃은 것이 확실할 때만 정족수 경보를 낸다
 
@@ -775,13 +785,13 @@ SDN Task가 끝나지 않은 동안에는 관리자의 "중앙 더하기"를 누
 | 중앙은 준비된 SDN에 다섯까지 더한다 | `crates/orbivisor-api/src/sdn_ops.rs::add_central` `crates/orbivisor-types/src/sdn.rs::MAX_CENTRALS` | `crates/orbivisor-api/tests/sdn.rs::centrals_and_chassis` `crates/orbivisor-api/tests/sdn.rs::init_checks_the_node_and_holds_the_slot` | 시험 |
 | 중앙 수가 짝수가 되면 경고한다 | `crates/orbivisor-api/src/sdn_ops.rs::even_warning` `crates/orbivisor-api/src/sdn_ops.rs::remove_central` `crates/orbivisor-api/src/sdn.rs::warning_header` | `crates/orbivisor-api/tests/sdn.rs::centrals_and_chassis` `crates/orbivisor-api/tests/sdn.rs::dead_centrals_are_kicked_out_by_a_live_one` `crates/orbivisor-api/tests/sdn.rs::half_joined_centrals_can_be_removed` | 시험 |
 | 합류한 것을 확인한 중앙만 목록에 넣는다 | `crates/orbivisor-api/src/tasks/sdn.rs::add_central` `crates/orbivisor-api/src/tasks/sdn.rs::join` `crates/orbivisor-api/src/tasks/sdn.rs::leave_and_retire` `crates/orbivisor-driver/src/ovn/host.rs::wait_member` | `crates/orbivisor-api/tests/sdn_tasks.rs::central_add_joins_the_cluster` `crates/orbivisor-api/tests/sdn_tasks.rs::central_add_needs_the_same_cluster` `crates/orbivisor-api/tests/sdn_tasks.rs::a_failed_central_add_leaves_the_cluster_again` `crates/orbivisord/tests/sdn_multinode.rs::three_container_nodes_run_ovn` | 시험 |
-| 온라인 중앙은 Raft를 떠난 뒤에 멈추고 데이터베이스를 남긴다 | `crates/orbivisor-api/src/tasks/sdn.rs::remove_central` `crates/orbivisor-api/src/tasks/sdn.rs::leave_and_retire` `crates/orbivisor-driver/src/ovn/host.rs::leave_cluster` `crates/orbivisor-driver/src/ovn/host.rs::retire_dbs` | `crates/orbivisor-api/tests/sdn_tasks.rs::central_remove_leaves_and_keeps_the_files` `crates/orbivisor-api/tests/sdn_tasks.rs::a_joining_member_is_retired_without_leaving` `crates/orbivisor-driver/src/ovn/host/tests.rs::leaving_the_cluster` `crates/orbivisor-api/tests/sdn_tasks.rs::a_half_joined_member_can_be_removed` `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` | 시험 |
+| 온라인 중앙은 Raft를 떠난 뒤에 멈추고 데이터베이스를 남긴다 | `crates/orbivisor-api/src/tasks/sdn.rs::remove_central` `crates/orbivisor-api/src/tasks/sdn.rs::leave_and_retire` `crates/orbivisor-driver/src/ovn/host.rs::leave_cluster` `crates/orbivisor-driver/src/ovn/host.rs::retire_dbs` `crates/orbivisor-driver/src/ovn/host.rs::has_replaced_db` `crates/orbivisor-api/src/tasks/sdn.rs::retire_unlisted` | `crates/orbivisor-api/tests/sdn_tasks.rs::central_remove_leaves_and_keeps_the_files` `crates/orbivisor-api/tests/sdn_tasks.rs::a_joining_member_is_retired_without_leaving` `crates/orbivisor-driver/src/ovn/host/tests.rs::leaving_the_cluster` `crates/orbivisor-api/tests/sdn_tasks.rs::a_half_joined_member_can_be_removed` `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` `crates/orbivisor-api/tests/sdn_tasks.rs::removing_a_replaced_central_only_stops_it` | 시험 |
 | 꺼진 중앙은 살아 있는 중앙이 내쫓는다 | `crates/orbivisor-api/src/sdn_ops.rs::remove_central` `crates/orbivisor-api/src/sdn.rs::live_central` `crates/orbivisor-api/src/tasks/sdn.rs::kick` `crates/orbivisor-driver/src/ovn/host.rs::kick` | `crates/orbivisor-api/tests/sdn.rs::dead_centrals_are_kicked_out_by_a_live_one` `crates/orbivisor-api/tests/sdn_tasks.rs::a_live_central_kicks_a_dead_one_out` `crates/orbivisord/tests/sdn_multinode.rs::three_container_nodes_run_ovn` | 시험 |
 | 마지막 중앙과 중앙이 아닌 노드는 빼지 않는다 | `crates/orbivisor-api/src/sdn_ops.rs::remove_central` `crates/orbivisor-api/src/sdn_ops.rs::removal_target` `crates/orbivisor-api/src/tasks/sdn.rs::remove_central` | `crates/orbivisor-api/tests/sdn.rs::centrals_and_chassis` `crates/orbivisor-api/tests/sdn.rs::half_joined_centrals_can_be_removed` `crates/orbivisor-api/tests/sdn_tasks.rs::central_remove_leaves_and_keeps_the_files` `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` | 시험 |
 | 중앙 데이터베이스를 가진 채 지운 노드는 기록하고 내쫓는다 | `crates/orbivisor-api/src/sdn.rs::check_node_removal` `crates/orbivisor-api/src/sdn.rs::kick_departed` `crates/orbivisor-api/src/sdn_ops.rs::removal_target` | `crates/orbivisor-api/tests/sdn.rs::dead_centrals_are_kicked_out_by_a_live_one` `crates/orbivisor-api/tests/sdn.rs::half_joined_centrals_can_be_removed` | 시험 |
 | 중앙 노드에서는 Orbivisor가 만든 중앙 단위만 돈다 | `crates/orbivisor-driver/src/ovn/host.rs::disable_distro_units` `crates/orbivisor-driver/src/ovn/host.rs::write_units` `crates/orbivisor-api/src/tasks/sdn.rs::write_tls` `crates/orbivisor-driver/src/ovn/host.rs::start_central` `crates/orbivisor-driver/src/ovn/units.rs::db_unit` `crates/orbivisor-api/src/tasks/sdn.rs::wait_trusted` `crates/orbivisor-api/src/tasks/sdn.rs::PIN_WAIT` | `crates/orbivisor-driver/src/ovn/host/tests.rs::distro_units_are_disabled_and_masked` `crates/orbivisor-driver/src/ovn/host/tests.rs::units_are_written_and_started` `crates/orbivisor-api/tests/sdn_tasks.rs::init_sets_up_the_first_central_and_chassis` `crates/orbivisor-driver/src/ovn/host/tests.rs::rhel_units` `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` | 시험 |
 | 옛 이름의 중앙 단위는 서버를 멈추지 않고 이어받는다 | `crates/orbivisor-driver/src/ovn/host.rs::adopt_legacy_units` `crates/orbivisor-driver/src/ovn/host.rs::write_units` | `crates/orbivisor-driver/src/ovn/host/tests.rs::legacy_units_become_aliases` `crates/orbivisor-driver/src/ovn/host/tests.rs::units_reverted_by_a_downgrade_are_adopted_again` `crates/orbivisor-driver/src/ovn/host/tests.rs::units_that_differ_only_by_old_names_are_not_restarted` | 시험 |
-| 중앙 노드의 에이전트는 멈춘 중앙을 다시 켠다 | `crates/orbivisord/src/sdn.rs::keep_central` `crates/orbivisor-driver/src/ovn/host.rs::ensure_central_running` `crates/orbivisor-driver/src/ovn/host.rs::convert_if_needed` `crates/orbivisord/src/sdn.rs::run` | `crates/orbivisord/src/sdn.rs::keeps_a_central_chassis` `crates/orbivisor-driver/src/ovn/host/tests.rs::schema_conversion` `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` | 시험 |
+| 중앙 노드의 에이전트는 멈춘 중앙을 다시 켠다 | `crates/orbivisord/src/sdn.rs::keep_central` `crates/orbivisor-driver/src/ovn/host.rs::ensure_central_running` `crates/orbivisor-driver/src/ovn/host.rs::convert_if_needed` `crates/orbivisord/src/sdn.rs::run` `crates/orbivisord/src/sdn.rs::confirmed_sdn` `crates/orbivisor-driver/src/ovn/host.rs::set_central_autostart` | `crates/orbivisord/src/sdn.rs::keeps_a_central_chassis` `crates/orbivisor-driver/src/ovn/host/tests.rs::schema_conversion` `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` `crates/orbivisord/src/sdn.rs::a_sole_central_does_not_start_at_boot` | 시험 |
 | 정족수를 잃은 것이 확실할 때만 정족수 경보를 낸다 | `crates/orbivisor-types/src/alert/sdn.rs::quorum_lost` `crates/orbivisor-types/src/alert/sdn.rs::roles` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` | `crates/orbivisor-types/src/alert/sdn/tests.rs::quorum_of_three_centrals` `crates/orbivisor-types/src/alert/sdn/tests.rs::a_restarting_central_node_is_unknown_not_lost` `crates/orbivisor-types/src/alert/sdn/tests.rs::nothing_before_the_sdn_is_ready` | 시험 (실기 미확인) |
 | 꺼지거나 후보인 중앙마다 경보를 낸다 | `crates/orbivisor-types/src/alert/sdn.rs::central_down` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` | `crates/orbivisor-types/src/alert/sdn/tests.rs::central_down_per_node` `crates/orbivisord/tests/sdn_multinode.rs::three_container_nodes_run_ovn` | 시험 |
 | `sdn init`과 `sdn central`은 작업이 끝날 때까지 기다린다 | `crates/orbivisorctl/src/sdn.rs::sdn` `crates/orbivisorctl/src/sdn.rs::wait` `crates/orbivisorctl/src/sdn.rs::started` `crates/orbivisorctl/src/client.rs::CEPH_WAIT` | — | 코드 |
@@ -794,6 +804,7 @@ SDN Task가 끝나지 않은 동안에는 관리자의 "중앙 더하기"를 누
 
 ## 확인 메모
 
+- **이번 반영**: 계획 186의 중앙 재구성, 부팅 자동 시작과 옛 DB 처리 예외를 반영했다.
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-20-sdn-ovn-design.md`와 계획 65가 `sdn` 기능과 중앙 세우기·더하기·빼기·상태를 만들었다. 계획 65의 리뷰 2가
     꺼진 중앙을 산 중앙이 내쫓는 `sdn-central-kick`과 지운 노드 기록을 더했다(처음에는 꺼진 중앙을 뺄 수 없었다).
@@ -844,6 +855,7 @@ SDN Task가 끝나지 않은 동안에는 관리자의 "중앙 더하기"를 누
   - 근거가 `코드`인 요구사항: 권한은 `viewer`의 `GET /sdn` 200과 `POST /sdn/chassis` 403만 시험이 있다. CLI의 기다리기는 `sdn chassis install`의 경고 줄만
     시험이 있다(`crates/orbivisorctl/src/sdn.rs::chassis_install_prints_the_task_warning`).
 - **다루지 않는 것**:
+  - 유일한 중앙을 다시 세울 조건과 새 중앙을 채우는 절차 — `sdn-two-node`.
   - chassis 설치와 상태, 꾸러미를 까는 공통 규칙(저장소·시간 한도·`[sdn] host_packages`)과 `[sdn]` 값의 검사, OVN 판 맞추기·다른 OVN을 쓰는 노드의 거절, 중앙의 firewalld 경고, SDN NIC가 있는 VM의 배치, OVN에 쓰는 동기화와
     `sync` 칸, `sdn_chassis_down`·`sdn_sync_failed`, `/sdn` 화면의 chassis 구획, 노드 목록과 상세의 SDN 칸 — `sdn-chassis`
   - 자동 관리(`PUT /sdn/auto`, `sdn enable`·`sdn auto`, `DELETE /sdn`), 손으로 뺀 중앙을 다시 넣지 않는 것, 손 요청이 자동 시도 기록을 지우는 것,
@@ -854,16 +866,15 @@ SDN Task가 끝나지 않은 동안에는 관리자의 "중앙 더하기"를 누
   - SDN Task에 제한 시간이 없는 것과 Task의 공통 규칙 — `tasks`, 처음 설정 도우미의 SDN 줄 — `settings-ui`
   - 권하는 SDN 경보 묶음(`POST /alert-rules/sdn-defaults`) — `alert-defaults`, 경보 규칙의 공통 동작 — `alert-rules`
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
-  - 의문: 정족수를 잃은 중앙의 노드를 되살릴 수 없을 때의 길이 없다. 설계가 정한 복구는 "노드 되살리기"인데, 중앙 둘 가운데 하나나 셋 가운데 둘을 영영 잃으면
+  - Q-1309 일부 변경 — 단일 중앙은 자동 관리가 다시 세울 수 있지만 여러 중앙의 정족수를 잃은 경우는 남는다. 중앙 둘 가운데 하나나 셋 가운데 둘을 영영 잃으면
     떠나기와 내쫓기는 정족수를 기다리다 실패하고 `sdn_last_central`과 `sdn_exists`가 새로 세우기를 막는다. 받아들인 제한인지는 문서에 없다. 앵커 —
     `crates/orbivisor-api/src/sdn_ops.rs::remove_central`, `crates/orbivisor-driver/src/ovn/host.rs::kick`.
   - 결함 의심: 웹의 "남은 중앙 데이터베이스" 빼기가 서버 경고를 버린다. 지금 동작 — 자동 관리 중이면 서버는 뺀 노드를 `no_central`에 넣고
     `orbivisor-warning`으로 되돌리는 명령을 알리는데, 이 구획은 응답 헤더를 읽고도 보이지 않는다. 의심하는 까닭 — 같은 요청을 보내는 중앙 표의
     빼기와 CLI는 경고를 보인다. 앵커 — `web/src/sdn/SdnStatusView.tsx::StraysBand`, `crates/orbivisor-api/src/sdn.rs::exclude_central`.
-  - 결함 의심: 첫 세우기를 옮긴 뒤 되살아난 옛 첫 노드가 SDN에 들어오지 못한다. 지금 동작 — 옛 노드가 데이터베이스를 만든 뒤 꺼져 다른 노드로 옮기면 기록의
-    클러스터 id가 새것으로 바뀐다. 옛 노드의 데이터베이스는 다른 OVN의 것으로 보여 `strays`에 나오지 않고 중앙·chassis 설치가 `sdn_foreign_ovn`으로 실패하며,
-    켜 둔 옛 단위도 남는다. 의심하는 까닭 — Orbivisor가 만들고 버린 데이터베이스인데 치우는 길도 안내도 없다. 앵커 —
-    `crates/orbivisor-api/src/sdn_ops.rs::moved_init`, `crates/orbivisor-driver/src/ovn/host.rs::check_foreign`.
+  - Q-1311 일부 변경 — 첫 세우기를 다른 노드로 옮긴 뒤 `ready`가 되면 목록 밖 옛 노드도 `crates/orbivisord/src/sdn.rs::tick`에서
+    현 클러스터 DB가 없고 다른 id가 확인된 경우 `crates/orbivisord/src/sdn.rs::retire_replaced`로 단위를 멈추고 DB를 옮길 수 있다.
+    실제 첫 세우기 도중 잃은 노드의 재가입까지 확인하지 않았다. 같은 id의 서버를 내쫓고 되살리는 Q-1313과 구별한다.
   - 결함 의심: 옮긴 첫 세우기가 옛 노드의 OVN 판에 묶인다. 지금 동작 — 옮기기는 첫 노드와 주소만 바꾸고 `release`를 지우지 않아, 옛 노드가 판을 적은 뒤 꺼졌으면
     OVN 주·부 판이 다른 새 노드의 첫 세우기가 실패한다. 의심하는 까닭 — 아직 중앙이 없어 맞출 상대가 없다. 앵커 —
     `crates/orbivisor-api/src/sdn_ops.rs::init`, `crates/orbivisor-api/src/tasks/sdn.rs::install`.

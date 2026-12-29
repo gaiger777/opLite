@@ -1,6 +1,6 @@
 # alert-rule-builder
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 observe · 계보 계획 82, 120, 178, 181 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 observe · 계보 계획 82, 120, 178, 181, 182, 183, 184, 185 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
 
 ## Purpose
 
@@ -253,6 +253,15 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 - **WHEN** 알림 칸의 카드에 주소를 넣고 만들기를 누른 뒤 규칙을 만든다
 - **THEN** 이름 `webhook`인 대상을 `POST /notification-targets`로 만들고, 규칙은 `targets`가 `["webhook"]`으로 저장된다
 
+### Requirement: 부하 분산 인증서와 오류 응답의 문턱을 식으로 주고받는다
+
+웹의 경보 트리는 부하 분산기 만료 문턱을 일수로, 서버 오류 문턱을 백분율로 주고받아야 한다(SHALL).
+
+#### Scenario: 조건을 출력하고 다시 읽는다
+
+- **WHEN** `sdn_lb_certificate_expiring`에 `days=14`, `sdn_lb_server_errors`에 `percent=5`를 주고 각각 지속 시간 0으로 출력한다
+- **THEN** 두 식을 다시 읽으면 원래 조건과 수가 나온다. 두 조건 모두 `TREE_KINDS`와 `LEAF_KINDS`에 있고 간단 폼의 `CONDITION_KINDS`에는 없다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -265,6 +274,7 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 | 웹 규칙 빌더는 서버가 받을 트리만 만들게 한다 | `web/src/alerts/RuleForm.tsx::initialState`, `web/src/rules/tree.ts::kindFits`, `web/src/rules/TemplateMenu.tsx::useHardwareReady`, `web/src/alerts/create/rule.tsx`, `web/src/alerts/rules.ts`, `web/src/rules/templates.ts`, `web/src/rules/expr.ts` `web/src/rules/tree.ts::subjectOf` `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::evaluatorOf` | `web/src/rules/RuleBuilder.test.tsx`, `web/src/rules/tree.test.ts`, `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/alerts/create/rule.test.ts`, `web/src/rules/RuleHardware.test.tsx`, `web/src/alerts/rules.test.ts` | 시험 |
 | 웹 작성기는 지금 평가를 서버의 한도에 맞춰 묻는다 | `web/src/alerts/create/RulePreview.tsx`, `web/src/composer/useServerCheck.ts`, `web/src/rules/RuleTree.tsx` | `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/rules/RuleBuilder.test.tsx` | 시험 |
 | 웹 작성기는 알림 대상이 없으면 그 자리에서 webhook 대상을 만들게 한다 | `web/src/alerts/create/rule.tsx`, `web/src/alerts/create/target.tsx` | `web/src/alerts/create/RuleComposer.test.tsx` | 시험 |
+| 부하 분산 인증서와 오류 응답의 문턱을 식으로 주고받는다 | `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::LEAF_KINDS` `web/src/rules/expr.ts::printRule` `web/src/rules/expr.ts::parseRule` `web/src/rules/RuleTree.tsx` `web/src/alerts/rules.ts::CONDITION_KINDS` | — | 코드 |
 
 ## 확인 메모
 
@@ -301,11 +311,11 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
     `nodes`를 빼므로 규칙이 모든 노드로 넓어진다. 의심하는 까닭 — 서버와 안내서는 이 조건의 `nodes`를 받는다(거꾸로 `pool_lock_host_conflict`는
     웹이 노드 거르기를 내놓지만 서버는 400이다). 대장 `Q-1503`. 앵커 —
     `web/src/alerts/rules.ts::takesNodes`, `web/src/alerts/rules.ts::ruleSpecOf`. 코드로만 확인, 화면에서 재현하지 않음.
-  - 결함 의심(대장 `Q-1506`) — 새 `sdn_lb_no_members`·`sdn_lb_autoscale_max`는 두 목록에 모두 들어 있다. 웹의 식 파서가 서버의 `pool_path_down` 등 일부 조건을 모른다. `web/src/rules/tree.ts::subjectOf`는 이 조건의 대상을 알지만 웹에서 선택할 수 있는 `TREE_KINDS`와 식 파서의 `LEAF_KINDS`에는 없다. 지금 동작 — `sdn_auto_failed`, `flow_denied`, `pool_lock_host_conflict`, `pool_path_down`, `node_wake_failed`,
+  - 결함 의심(대장 `Q-1506`) — 인증서와 5xx 조건은 트리와 식에 모두 있다. 웹의 식 파서가 서버의 `pool_path_down` 등 일부 조건을 모른다. `web/src/rules/tree.ts::subjectOf`는 이 조건의 대상을 알지만 웹에서 선택할 수 있는 `TREE_KINDS`와 식 파서의 `LEAF_KINDS`에는 없다. 지금 동작 — `wire_encryption_failed`, `port_mirror_failed`, `router_bgp_down`, `evpn_down`, `sdn_auto_failed`, `flow_denied`, `pool_lock_host_conflict`, `pool_path_down`, `node_wake_failed`,
     `gpu_*` 다섯, `key_provider_unreachable`, `node_lockdown_overridden`, `node_untrusted`, `node_trust_unapproved`, `dhcp_failing`,
     `audit_chain_broken`, `security_advisory`를 `unknown condition`으로 거절해, CLI·API로 만든 그런 트리는 식 보기에서 다시 읽지 못한다. 의심하는
     까닭 — 안내서는 CLI·API·웹의 식이 같은 글이라고 한다(블록의 고르기 목록에서 뺀 것은 계획 107이 `dhcp_failing`에 의도로 적었다). 앵커 —
-    `web/src/rules/expr.ts::generic`, `web/src/rules/tree.ts::LEAF_KINDS`. `pool_path_down`은 [임시 Vitest로 재현](../../reviews/0f8586d5/reproduction.md#q-1506)했고 이번에도 별도 임시 Vitest에서 `unknown condition`으로 거절됐다. 나머지는 이번에 재시험하지 않았다.
+    `web/src/rules/expr.ts::generic`, `web/src/rules/tree.ts::LEAF_KINDS`. `pool_path_down`은 [임시 Vitest로 재현](../../reviews/0f8586d5/reproduction.md#q-1506)했고 이번에도 별도 임시 Vitest에서 `unknown condition`으로 거절됐다. 그 외 조건은 이번에 재시험하지 않았다.
   - 결함 의심: 웹의 지표 고르기에 `power_w`가 없다. 지금 동작 — 간단 폼과 조건 블록에서 노드 전력을 고를 수 없고, 식으로 적은 것만 읽는다. 의심하는
     까닭 — 안내서의 표는 `node.power_w`를 웹에서도 쓰는 지표로 적고, 식 파서는 `W`·`kW`까지 읽는다. 앵커 — `web/src/alerts/rules.ts::NODE_METRICS`,
     `web/src/rules/RuleTree.tsx`. 코드로만 확인, 재현하지 않음.
@@ -313,3 +323,4 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
     `node_untrusted`·`node_trust_unapproved`·`node_unstable`의 미리 보기는 까닭을 적은 덧말 없이 `subjects`가 비고, `flow_denied`와 노드가 보는 GPU 조건은 모든 대상이 모름이다. 안내서는 이 조건들의 미리 보기를 적지 않았다. 앵커 —
     `crates/orbivisor-api/src/alerts/trees.rs::verdicts`, `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf`.
   - 대장에 이미 있는 것: `Q-1381`(웹 폼의 기본 지속 시간과 `flow_denied`), `Q-624`(원격 화면의 조건 미리 보기가 허브를 부름).
+- **추가 시험** — [별도 Vitest](../../reviews/93aabc94/reproduction.md)에서 부하 분산 두 조건은 왕복했다. 새 노드 조건 네 개와 `pool_path_down`은 `unknown condition`으로 거절됐다. 조건 편집 화면의 전체 저장 흐름은 미확인이다.

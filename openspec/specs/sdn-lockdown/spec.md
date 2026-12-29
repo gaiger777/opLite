@@ -1,6 +1,6 @@
 # sdn-lockdown
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 network · 계보 계획 67, 79, 92, 171, 173 · 안내서 `docs/guide/network.md#ovn-접근-잠금`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 67, 79, 92, 171, 173, 186 · 안내서 `docs/guide/network.md#ovn-접근-잠금`
 
 ## Purpose
 
@@ -54,6 +54,11 @@ API는 `POST /sdn`이나 `PUT /sdn/auto`로 SDN을 처음 만들 때 모든 노�
 
 - **WHEN** 잠긴 중앙의 `sdn-central-remove`가 끝난다
 - **THEN** `applied`에 그 노드가 없다
+
+#### Scenario: 잠긴 중앙 하나를 다시 세운다
+
+- **WHEN** 잠긴 SDN에서 `sdn-central-rebuild`가 옛 중앙 `n1`을 `n2`로 교체한다
+- **THEN** 중앙을 기록하면서 `status.lockdown.applied`에서 `n1`을 빼고 `n2`를 넣는다
 
 ### Requirement: 잠금은 `cluster.admin`이 준비된 SDN에서만 바꾼다
 
@@ -730,7 +735,7 @@ CLI의 `sdn lockdown on|off`는 `--no-wait`가 없으면 Task가 끝날 때까�
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 새 SDN은 모든 노드가 `sdn-services`를 알면 잠근 채 세운다 | `crates/orbivisor-api/src/sdn.rs::create_exclusive` `crates/orbivisor-api/src/sdn.rs::set_auto` `crates/orbivisor-api/src/sdn_ops.rs::install_new_cluster_sdn` `crates/orbivisord/src/bootstrap.rs::write_new_cluster` | `crates/orbivisor-api/tests/sdn.rs::lockdown_defaults_on_for_new_clusters_and_takes_the_slot` `crates/orbivisord/src/bootstrap.rs::new_cluster_with_and_without_sdn` | 시험 |
-| 중앙은 잠금 설정을 따라 서고 빠진다 | `crates/orbivisor-api/src/tasks/sdn.rs::start` `crates/orbivisor-api/src/tasks/sdn.rs::mark_locked` `crates/orbivisor-api/src/tasks/sdn.rs::unmark_locked` | `crates/orbivisor-api/tests/sdn_tasks.rs::locked_centrals_start_with_the_sb_config_file` | 시험 |
+| 중앙은 잠금 설정을 따라 서고 빠진다 | `crates/orbivisor-api/src/tasks/sdn.rs::start` `crates/orbivisor-api/src/tasks/sdn.rs::mark_locked` `crates/orbivisor-api/src/tasks/sdn.rs::unmark_locked` `crates/orbivisor-api/src/tasks/sdn.rs::replace_central` | `crates/orbivisor-api/tests/sdn_tasks.rs::locked_centrals_start_with_the_sb_config_file` | 시험 |
 | 잠금은 `cluster.admin`이 준비된 SDN에서만 바꾼다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/sdn.rs::set_lockdown` `crates/orbivisor-api/src/sdn.rs::require_ready` | `crates/orbivisor-api/tests/sdn.rs::lockdown_defaults_on_for_new_clusters_and_takes_the_slot` | 시험 |
 | 잠금 바꾸기는 중앙 작업과 같은 자리를 잡는 Task다 | `crates/orbivisor-api/src/sdn.rs::set_lockdown` `crates/orbivisor-api/src/sdn.rs::create_exclusive` `crates/orbivisor-api/src/sdn.rs::check_busy` | `crates/orbivisor-api/tests/sdn.rs::lockdown_defaults_on_for_new_clusters_and_takes_the_slot` | 시험 |
 | 미리 보기는 바꾸지 않고 허용 집합과 밖 상대를 보인다 | `crates/orbivisor-api/src/sdn.rs::set_lockdown` `crates/orbivisor-types/src/sdn.rs::lockdown_warnings` | `crates/orbivisor-api/tests/sdn_services.rs::lockdown_dry_run_and_view` `crates/orbivisor-types/src/sdn.rs::lockdown_outside_checks_raft_peers_and_loopback` | 시험 |
@@ -762,6 +767,7 @@ CLI의 `sdn lockdown on|off`는 `--no-wait`가 없으면 Task가 끝날 때까�
 
 ## 확인 메모
 
+- **이번 반영**: 계획 186으로 중앙을 교체할 때 잠금 적용 대상도 바뀐다.
 - **증분 계보**: `docs/superpowers/specs/2026-12-26-plan173-ovn-pins-design.md`는 전용 CA를 노드별 인증서 고정으로 대체한다. 클러스터 CA 교체의 완료 조건은 `cluster-ca`가 다룬다.
 - **계보**: 설계 `docs/superpowers/specs/2026-11-21-sdn-ovn-plan67-design.md` §10이 역할 포트, 허용 목록, 켜고 끄기, 새 클러스터의 처음 값을 정했다.
   계획 67의 리뷰가 Raft 상대의 미리 확인, 중앙마다 하나씩 거는 허용 목록, 끊기면 걷기, 실패한 켜기의 되돌리기를 더했다. 계획 79의 리뷰가 노드 신원
@@ -782,6 +788,7 @@ CLI의 `sdn lockdown on|off`는 `--no-wait`가 없으면 Task가 끝날 때까�
     사본을 쓴다 — 계획 173의 전환 뒤에는 보증을 확인한 자체 서명 인증서를 서로 고정한다(`D-1016`, 같은 안내서의 "OVN 인증서는 노드끼리 서로 고정한다" 문단은 맞다). 사본이라는 말은 대장
     `D-938`과 뿌리가 같다. `crates/orbivisor-api/src/tasks/sdn.rs::ensure_ovn_tls`, `crates/orbivisor-api/src/tasks/sdn.rs::pinned_tls`.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 잠긴 중앙 하나를 다시 세운다. 재구성 시험은 새 중앙과 DB id를 보고 잠금 표시는 확인하지 않는다.
   - 노드당 `ovn_pins` 검사 한도 2건과 위트니스 제외는 `trusted_pins`에서 확인했다.
   - 새 SDN은 모든 노드가 `sdn-services`를 알면 잠근 채 세운다: 업그레이드 뒤 저절로 켜지지 않는 것.
   - 잠금 바꾸기는 중앙 작업과 같은 자리를 잡는 Task다: "감사 기록"에서 밖 상대가 없을 때의 글. 끄기의 감사 설명도 시험이 없다.
@@ -808,6 +815,7 @@ CLI의 `sdn lockdown on|off`는 `--no-wait`가 없으면 Task가 끝날 때까�
 - **받아들인 한계**(안내서의 "남는 것"과 "한계"가 적은 것): 잠근 뒤에도 NB는 모든 멤버 노드가 쓸 수 있고, SB의 `Port_Binding`·`MAC_Binding`·`FDB` 쓰기는 OVN이
   어느 chassis인지 보지 않는다. 인증서 폐기와 CA 바꾸기는 없다.
 - **다루지 않는 것**:
+  - 단일 중앙 재구성 중의 가용성 판정과 DB 교체 — `sdn-two-node`.
   - 중앙의 세우기·더하기·빼기·내쫓기, 자리(`pending`)와 `sdn_busy`의 공통 규칙, `sdn status`의 나머지 — `sdn-setup`
   - chassis 설치, 지운 노드의 SB chassis 행, NB에 쓰는 방식, `sdn_sync_failed`의 동기화 조건 — `sdn-chassis`
   - 자동 관리(`PUT /sdn/auto`)와 SDN 지우기 — `sdn-auto`

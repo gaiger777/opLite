@@ -52,6 +52,7 @@ kind:node-hardware	NodeHardware	yes	노드 하드웨어 감시 설정 — BMC �
 kind:ai-assistant	AiAssistant	no	AI 운영 도우미 설정 — 싱글턴 `default`(계획 84)	crates/orbivisor-types/src/resource.rs::Kind::AiAssistant
 kind:volume-snapshot	VolumeSnapshot	no	볼륨 하나의 스냅샷(계획 88)	crates/orbivisor-types/src/resource.rs::Kind::VolumeSnapshot
 kind:flow-watch	FlowWatch	no	흐름 관측 범위(계획 89)	crates/orbivisor-types/src/resource.rs::Kind::FlowWatch
+kind:port-mirror	PortMirror	no	포트 미러링(계획 183)	crates/orbivisor-types/src/resource.rs::Kind::PortMirror
 kind:flow-suggestion	FlowSuggestion	no	흐름 → 보안 그룹 제안(계획 89)	crates/orbivisor-types/src/resource.rs::Kind::FlowSuggestion
 kind:node-power	NodePower	yes	노드 전원 관리 — 깨우기 방법·DPM 단계(계획 93)	crates/orbivisor-types/src/resource.rs::Kind::NodePower
 kind:gpu-pool	GpuPool	yes	GPU 풀 — passthrough·vGPU·MIG(계획 94)	crates/orbivisor-types/src/resource.rs::Kind::GpuPool
@@ -68,3 +69,4 @@ kind:state-backup	StateBackup	no	클러스터 상태 백업 설정 — 싱글턴
 kind:update-bundle	UpdateBundle	no	올린 업데이트 묶음 — 서명한 목록과 노드별 준비(계획 152)	crates/orbivisor-types/src/resource.rs::Kind::UpdateBundle
 kind:user-prefs	UserPrefs	no	사용자별 화면 설정(계획 161)	crates/orbivisor-types/src/resource.rs::Kind::UserPrefs
 kind:ca-request	CaRequest	no	노드가 올린 인증서 서명 요청(계획 171)	crates/orbivisor-types/src/resource.rs::Kind::CaRequest
+kind:tls-certificate	TlsCertificate	yes	올린 TLS 인증서 — 부하 분산기의 TLS 리스너에 붙인다(계획 178-3)	crates/orbivisor-types/src/resource.rs::Kind::TlsCertificate

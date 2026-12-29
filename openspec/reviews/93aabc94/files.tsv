@@ -1,0 +1,538 @@
+변경 파일	커밋	변경 스펙의 경로 참조	그 밖의 스펙 경로 참조 수	변경 성격
+Cargo.lock	6fcd13db	—	0	구현·빌드
+crates/orbivisor-api/src/acme/api.rs	b632906c	acme-certificates	1	구현·빌드
+crates/orbivisor-api/src/acme/renewer.rs	b632906c	acme-certificates	0	구현·빌드
+crates/orbivisor-api/src/alerts/engine.rs	2bd17c56, 9e556d43, a62ad147, 5cbb5857, 0a811002, 55a6351a, b632906c	acme-certificates, alert-defaults, alert-rules, alerts, evpn-zones, home-attention, lb-proxy-metrics, port-mirroring, prometheus, router-bgp, sdn-gateway-nodes, stored-secrets, tasks, vm-ft, wire-encryption	38	구현·빌드
+crates/orbivisor-api/src/alerts/mod.rs	2bd17c56, a62ad147, 5cbb5857, 0a811002, 55a6351a, b632906c	acme-certificates, alert-defaults, alert-rules, alerts, declarative-compare, evpn-zones, router-bgp, sdn-auto, version-compat	19	구현·빌드
+crates/orbivisor-api/src/alerts/preview.rs	55a6351a	alert-rule-builder	1	구현·빌드
+crates/orbivisor-api/src/alerts/trees.rs	2bd17c56, a62ad147, 5cbb5857, 0a811002	alert-rule-builder, alert-rules, alerts, evpn-zones	2	구현·빌드
+crates/orbivisor-api/src/auth.rs	b632906c	alert-defaults, lb-metrics, prometheus	12	구현·빌드
+crates/orbivisor-api/src/authz/mod.rs	b632906c	alerts, declarative-apply, floating-ips, lb-autoscale, lb-metrics, load-balancers, network-zones, permissions, security-baseline, tasks, vm-ft, watch-stream	35	구현·빌드
+crates/orbivisor-api/src/authz/owners.rs	b632906c	declarative-apply, lb-metrics, permissions, tasks, watch-stream	7	구현·빌드
+crates/orbivisor-api/src/authz_routes.rs	5cbb5857, 0a811002, b632906c, 98d93e30	acme-certificates, alert-defaults, alerts, cluster-settings, declarative-apply, guest-agent, lb-metrics, lb-proxy, lb-tls, load-balancers, manifest-export, metrics-history, network-topology, networks, nodes, permissions, port-mirroring, prometheus, sdn-auto, sdn-chassis, sdn-lockdown, sdn-setup, security-baseline, stored-secrets, tasks, update-bundles, version-compat, wire-encryption	92	구현·빌드
+crates/orbivisor-api/src/backup_jobs.rs	6fcd13db	cluster-settings	7	구현·빌드
+crates/orbivisor-api/src/backups.rs	98d93e30	sdn-setup	21	구현·빌드
+crates/orbivisor-api/src/balance.rs	6fcd13db	—	5	구현·빌드
+crates/orbivisor-api/src/cpu_baseline.rs	6fcd13db	tasks	1	구현·빌드
+crates/orbivisor-api/src/declarative/export.rs	f69b99ee	config-history, manifest-export	1	구현·빌드
+crates/orbivisor-api/src/declarative/kinds/load_balancer.rs	755c0347, f69b99ee, b632906c, 98d93e30, fb7bcbe9	declarative-apply, declarative-compare, lb-proxy, lb-tls, load-balancers, manifest-export	0	구현·빌드
+crates/orbivisor-api/src/declarative/kinds/mod.rs	b632906c, 98d93e30	config-history, declarative-apply, declarative-compare, manifest-export, network-zones	7	구현·빌드
+crates/orbivisor-api/src/declarative/kinds/network.rs	2bd17c56	declarative-apply, evpn-zones, networks	0	구현·빌드
+crates/orbivisor-api/src/declarative/kinds/network_zone.rs	2bd17c56	declarative-compare, evpn-zones, network-zones	0	구현·빌드
+crates/orbivisor-api/src/declarative/kinds/router.rs	17be1ba3	declarative-compare, floating-ips, manifest-export, sdn-routers	0	구현·빌드
+crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs	f69b99ee, b632906c	declarative-apply, declarative-compare, lb-tls, manifest-export	0	구현·빌드
+crates/orbivisor-api/src/declarative/kinds/vm.rs	98d93e30	declarative-apply, declarative-compare, manifest-export	3	구현·빌드
+crates/orbivisor-api/src/declarative/mod.rs	b632906c	config-history, declarative-apply, declarative-compare, manifest-export	2	구현·빌드
+crates/orbivisor-api/src/declarative/plan.rs	98d93e30	config-history, declarative-apply, declarative-compare, load-balancers, manifest-export, network-zones, permissions	7	구현·빌드
+crates/orbivisor-api/src/fleet_incoming.rs	98d93e30	—	5	구현·빌드
+crates/orbivisor-api/src/folders.rs	b632906c, 98d93e30	config-history, declarative-apply	9	구현·빌드
+crates/orbivisor-api/src/forecast.rs	55a6351a	—	1	구현·빌드
+crates/orbivisor-api/src/ha.rs	6fcd13db	tasks	18	구현·빌드
+crates/orbivisor-api/src/ha_health.rs	2bd17c56, 6fcd13db	tasks	5	구현·빌드
+crates/orbivisor-api/src/history.rs	9e556d43	config-history	1	구현·빌드
+crates/orbivisor-api/src/janitor.rs	6fcd13db	alerts, permissions, sdn-lockdown, tasks	17	구현·빌드
+crates/orbivisor-api/src/lb_autoscale.rs	84f7151a, fb7bcbe9	lb-autoscale, lb-proxy	0	구현·빌드
+crates/orbivisor-api/src/lb_proxy.rs	98d93e30, 84f7151a	lb-autoscale, lb-proxy	0	구현·빌드
+crates/orbivisor-api/src/lib.rs	5cbb5857, 0a811002, b632906c, 84f7151a	lb-metrics, port-mirroring, wire-encryption	3	구현·빌드
+crates/orbivisor-api/src/load_balancers.rs	55a6351a, b632906c, 3cccb506, 98d93e30, fb7bcbe9	lb-autoscale, lb-metrics, lb-proxy, lb-proxy-metrics, lb-tls, load-balancers, network-topology, watch-stream	2	구현·빌드
+crates/orbivisor-api/src/load_balancers/metrics.rs	55a6351a	lb-metrics, lb-proxy-metrics, version-compat	0	구현·빌드
+crates/orbivisor-api/src/load_balancers/tls.rs	755c0347, b632906c	acme-certificates, lb-tls	0	구현·빌드
+crates/orbivisor-api/src/metrics_history.rs	55a6351a	lb-metrics, metrics-history	3	구현·빌드
+crates/orbivisor-api/src/migration_disks.rs	6fcd13db	—	4	구현·빌드
+crates/orbivisor-api/src/network_zones.rs	2bd17c56, 5cbb5857	evpn-zones, network-zones, networks	0	구현·빌드
+crates/orbivisor-api/src/overcommit_equivalence.rs	6fcd13db	—	1	구현·빌드
+crates/orbivisor-api/src/ovn_sync/acl.rs	a530a7a6, 00744924, 30e516f0	—	2	구현·빌드
+crates/orbivisor-api/src/ovn_sync/lb.rs	fb7bcbe9	lb-proxy, load-balancers, sdn-chassis	0	구현·빌드
+crates/orbivisor-api/src/ovn_sync/mod.rs	341e7b5b, c6f989da, 4db88299, a530a7a6	load-balancers, sdn-chassis, sdn-lockdown, sdn-two-node	3	구현·빌드
+crates/orbivisor-api/src/ovn_sync/nb.rs	1ca5fc76, 17be1ba3, 4db88299, a530a7a6, 00744924, 30e516f0	floating-ips, router-bgp, sdn-chassis, sdn-gateway-nodes, sdn-routers, sdn-two-node	6	구현·빌드
+crates/orbivisor-api/src/ovn_sync/routing_tests.rs	1ca5fc76, c6f989da, 4db88299	floating-ips, router-bgp, sdn-gateway-nodes, sdn-routers, sdn-two-node	2	구현·빌드
+crates/orbivisor-api/src/ovn_sync/services_tests.rs	a530a7a6, 00744924, 30e516f0	load-balancers	1	구현·빌드
+crates/orbivisor-api/src/ovn_sync/tests.rs	2bd17c56	sdn-chassis	2	구현·빌드
+crates/orbivisor-api/src/permissions.rs	b632906c, 00744924	manifest-export, permissions, sdn-routers, watch-stream	12	구현·빌드
+crates/orbivisor-api/src/placement.rs	6fcd13db	home-usage, vm-ft	17	구현·빌드
+crates/orbivisor-api/src/port_mirrors.rs	5cbb5857	port-mirroring	0	구현·빌드
+crates/orbivisor-api/src/power_manager.rs	55a6351a	—	3	구현·빌드
+crates/orbivisor-api/src/prometheus.rs	5cbb5857	guest-agent, port-mirroring, prometheus	7	구현·빌드
+crates/orbivisor-api/src/rehearsals.rs	fb7bcbe9	—	1	구현·빌드
+crates/orbivisor-api/src/resources.rs	2bd17c56	alert-rules, cluster-settings, evpn-zones, lb-metrics, load-balancers, network-zones, networks, nodes, permissions, port-mirroring, security-baseline, tasks	35	구현·빌드
+crates/orbivisor-api/src/routing.rs	9e556d43, a62ad147, 17be1ba3, 00744924	floating-ips, load-balancers, manifest-export, network-topology, networks, router-bgp, sdn-gateway-nodes, sdn-routers, watch-stream	5	구현·빌드
+crates/orbivisor-api/src/schedule.rs	6fcd13db	—	2	구현·빌드
+crates/orbivisor-api/src/scheduler.rs	2bd17c56, c6142277, 5cbb5857, 0a811002, 84f7151a, 6fcd13db	home-usage, lb-proxy, sdn-chassis, sdn-gateway-nodes	35	구현·빌드
+crates/orbivisor-api/src/score.rs	6fcd13db	—	4	구현·빌드
+crates/orbivisor-api/src/sdn.rs	4db88299	network-zones, networks, sdn-auto, sdn-chassis, sdn-gateway-nodes, sdn-lockdown, sdn-setup, sdn-two-node	4	구현·빌드
+crates/orbivisor-api/src/sdn_auto.rs	4db88299, 55a6351a, b632906c	sdn-auto, sdn-two-node	0	구현·빌드
+crates/orbivisor-api/src/sdn_ops.rs	4db88299	sdn-auto, sdn-chassis, sdn-lockdown, sdn-setup, sdn-two-node	0	구현·빌드
+crates/orbivisor-api/src/security_baseline.rs	98d93e30	security-baseline	0	구현·빌드
+crates/orbivisor-api/src/spaces.rs	b632906c	—	2	구현·빌드
+crates/orbivisor-api/src/state.rs	5cbb5857	—	3	구현·빌드
+crates/orbivisor-api/src/tasks.rs	4db88299, 98d93e30	acme-certificates, config-history, declarative-apply, sdn-chassis, sdn-lockdown, tasks, vm-ft	42	구현·빌드
+crates/orbivisor-api/src/tasks/sdn.rs	c6f989da, 4db88299	sdn-auto, sdn-chassis, sdn-lockdown, sdn-setup, sdn-two-node, tasks	0	구현·빌드
+crates/orbivisor-api/src/tasks/snapshot.rs	6fcd13db	—	8	구현·빌드
+crates/orbivisor-api/src/tls_certificates.rs	755c0347, f69b99ee, b632906c	lb-tls	0	구현·빌드
+crates/orbivisor-api/src/topology.rs	637688b3	network-topology	0	구현·빌드
+crates/orbivisor-api/src/vm_checks.rs	98d93e30	—	5	구현·빌드
+crates/orbivisor-api/src/vm_imports.rs	6fcd13db	—	2	구현·빌드
+crates/orbivisor-api/src/vms.rs	98d93e30, 84f7151a	config-history, declarative-compare, floating-ips, guest-agent, lb-proxy, load-balancers, manifest-export, tasks	57	구현·빌드
+crates/orbivisor-api/src/watch.rs	2bd17c56, 17be1ba3, b632906c	acme-certificates, evpn-zones, lb-tls, router-bgp, watch-stream	12	구현·빌드
+crates/orbivisor-api/src/wire_encryption.rs	0a811002	cluster-settings, wire-encryption	0	구현·빌드
+crates/orbivisor-api/src/zone_keeper.rs	2bd17c56	network-zones	1	구현·빌드
+crates/orbivisor-api/tests/alerts.rs	2bd17c56, 9e556d43, a62ad147, 5cbb5857, 0a811002, 755c0347, 55a6351a	acme-certificates, alert-defaults, alert-rule-builder, alert-rules, alerts, evpn-zones, port-mirroring, router-bgp, sdn-gateway-nodes, stored-secrets, tasks, vm-ft, wire-encryption	33	시험
+crates/orbivisor-api/tests/common/file_restore.rs	19457a46	—	0	시험
+crates/orbivisor-api/tests/common/mod.rs	2bd17c56, c6142277, 5cbb5857, 0a811002, 84f7151a	—	0	시험
+crates/orbivisor-api/tests/containers.rs	6fcd13db	permissions	14	시험
+crates/orbivisor-api/tests/cpu_models.rs	2bd17c56, c6142277, 5cbb5857, 0a811002, 6fcd13db	cluster-settings	5	시험
+crates/orbivisor-api/tests/dpm.rs	55a6351a	—	2	시험
+crates/orbivisor-api/tests/drain.rs	2bd17c56, c6142277, 5cbb5857, 0a811002	version-compat	3	시험
+crates/orbivisor-api/tests/energy.rs	55a6351a	cluster-settings	1	시험
+crates/orbivisor-api/tests/evpn_zone.rs	2bd17c56	evpn-zones, network-zones, networks	0	시험
+crates/orbivisor-api/tests/forecast.rs	55a6351a	—	2	시험
+crates/orbivisor-api/tests/ha.rs	2bd17c56, c6142277, 5cbb5857, 0a811002	tasks	11	시험
+crates/orbivisor-api/tests/incoming.rs	6fcd13db	—	8	시험
+crates/orbivisor-api/tests/lb_autoscale.rs	84f7151a	lb-autoscale, lb-metrics, load-balancers	0	시험
+crates/orbivisor-api/tests/lb_proxy.rs	755c0347, 55a6351a, 00744924, 3cccb506, 98d93e30, 84f7151a	declarative-apply, lb-proxy, lb-proxy-metrics, load-balancers, manifest-export	0	시험
+crates/orbivisor-api/tests/lb_tls.rs	755c0347, f69b99ee, b632906c	acme-certificates, declarative-apply, declarative-compare, lb-tls, manifest-export, permissions	0	시험
+crates/orbivisor-api/tests/metrics_history.rs	55a6351a	metrics-history	0	시험
+crates/orbivisor-api/tests/migrate.rs	2bd17c56, c6142277, 5cbb5857, 0a811002	—	9	시험
+crates/orbivisor-api/tests/ovn_sync.rs	c6f989da, 4db88299	sdn-chassis, sdn-two-node	0	시험
+crates/orbivisor-api/tests/placement.rs	2bd17c56, c6142277, 5cbb5857, 0a811002	—	1	시험
+crates/orbivisor-api/tests/port_mirrors.rs	5cbb5857	networks, permissions, port-mirroring	0	시험
+crates/orbivisor-api/tests/router_bgp.rs	9e556d43, a62ad147, 17be1ba3	router-bgp, sdn-routers	0	시험
+crates/orbivisor-api/tests/sdn_auto.rs	4db88299, 755c0347, 55a6351a, b632906c	sdn-auto	1	시험
+crates/orbivisor-api/tests/sdn_routing.rs	00744924	floating-ips, networks, nodes, sdn-gateway-nodes, sdn-routers	4	시험
+crates/orbivisor-api/tests/sdn_services.rs	637688b3	floating-ips, load-balancers, network-topology, sdn-lockdown, sdn-routers	4	시험
+crates/orbivisor-api/tests/sdn_tasks.rs	c6f989da, 4db88299	sdn-auto, sdn-chassis, sdn-lockdown, sdn-setup, sdn-two-node, tasks	0	시험
+crates/orbivisor-api/tests/snapshot_tasks.rs	6fcd13db	tasks	8	시험
+crates/orbivisor-api/tests/two_nodes.rs	2bd17c56, c6142277, 5cbb5857, 0a811002, 55a6351a	guest-agent, metrics-history, nodes	27	시험
+crates/orbivisor-api/tests/wire_encryption.rs	0a811002	cluster-settings, wire-encryption	0	시험
+crates/orbivisor-cluster/src/exclusive.rs	5d395142, 5cbb5857	evpn-zones, floating-ips, network-zones, networks, port-mirroring, sdn-routers	12	구현·빌드
+crates/orbivisor-cluster/src/folders.rs	5cbb5857	network-zones, networks, port-mirroring	9	구현·빌드
+crates/orbivisor-cluster/src/state_machine.rs	5cbb5857	config-history, networks, port-mirroring, version-compat	6	구현·빌드
+crates/orbivisor-driver/src/bgp/config.rs	5d395142, 2bd17c56, 9e556d43, fdf52e66	evpn-zones, router-bgp	0	구현·빌드
+crates/orbivisor-driver/src/bgp/mod.rs	5d395142, 2bd17c56, 5208d62d, 9e556d43, a62ad147, c6142277, fdf52e66	evpn-zones, router-bgp, wire-encryption	0	구현·빌드
+crates/orbivisor-driver/src/container/isolation.rs	19457a46	—	1	구현·빌드
+crates/orbivisor-driver/src/file_restore.rs	19457a46	—	2	구현·빌드
+crates/orbivisor-driver/src/file_restore/tests.rs	19457a46	—	1	구현·빌드
+crates/orbivisor-driver/src/hostcheck.rs	0a811002	—	2	구현·빌드
+crates/orbivisor-driver/src/lb_proxy.rs	55a6351a, 6fcd13db	lb-proxy	0	구현·빌드
+crates/orbivisor-driver/src/lib.rs	fdf52e66, 5cbb5857, 0a811002, 6fcd13db	lb-metrics	0	구현·빌드
+crates/orbivisor-driver/src/mock.rs	6fcd13db	—	0	구현·빌드
+crates/orbivisor-driver/src/net.rs	2bd17c56, 5cbb5857	evpn-zones, networks, port-mirroring, vxlan-devices	4	구현·빌드
+crates/orbivisor-driver/src/ovn/fake_ovsdb.rs	c6f989da, 4db88299	—	0	구현·빌드
+crates/orbivisor-driver/src/ovn/host.rs	341e7b5b, c6f989da, 4db88299	sdn-auto, sdn-chassis, sdn-lockdown, sdn-setup, sdn-two-node	0	구현·빌드
+crates/orbivisor-driver/src/ovn/mod.rs	c6f989da	—	0	구현·빌드
+crates/orbivisor-driver/src/ovn/status.rs	341e7b5b, c6f989da, 4db88299	sdn-lockdown, sdn-two-node	0	구현·빌드
+crates/orbivisor-driver/src/port_mirror.rs	5cbb5857	port-mirroring	0	구현·빌드
+crates/orbivisor-driver/src/qemu.rs	6fcd13db	guest-agent, lb-proxy	30	구현·빌드
+crates/orbivisor-driver/src/wire.rs	5d395142, 2bd17c56, 12299f70, c6142277, 5cbb5857, 0a811002	evpn-zones, port-mirroring, wire-encryption	0	구현·빌드
+crates/orbivisor-driver/tests/lb_proxy.rs	55a6351a, 2a497800, 6fcd13db	lb-proxy	0	시험
+crates/orbivisor-driver/tests/overlay.rs	2bd17c56	vxlan-devices	0	시험
+crates/orbivisor-driver/tests/port_mirror.rs	5cbb5857	port-mirroring	0	시험
+crates/orbivisor-driver/tests/qemu_bridge.rs	6fcd13db	—	0	시험
+crates/orbivisor-driver/tests/qemu_driver.rs	6fcd13db	—	6	시험
+crates/orbivisor-driver/tests/qemu_fleece.rs	6fcd13db	—	4	시험
+crates/orbivisor-driver/tests/qemu_ft.rs	9a7c627d	vm-ft	1	시험
+crates/orbivisor-driver/tests/qemu_live_restore.rs	6fcd13db	—	1	시험
+crates/orbivisor-driver/tests/qemu_migration.rs	6fcd13db	—	2	시험
+crates/orbivisor-driver/tests/qemu_replica.rs	6fcd13db	—	1	시험
+crates/orbivisor-driver/tests/wire.rs	ef37fee0, 0a811002	wire-encryption	0	시험
+crates/orbivisor-peer/build.rs	0a811002	—	0	구현·빌드
+crates/orbivisor-peer/src/client.rs	0a811002	—	12	구현·빌드
+crates/orbivisor-peer/src/lib.rs	0a811002	—	1	구현·빌드
+crates/orbivisor-peer/src/server.rs	0a811002	sdn-lockdown, stored-secrets, watch-stream, wire-encryption	14	구현·빌드
+crates/orbivisor-peer/src/wire_keys.rs	0a811002	wire-encryption	0	구현·빌드
+crates/orbivisor-peer/tests/grpc.rs	55a6351a	alerts, config-history, guest-agent, sdn-lockdown, stored-secrets, watch-stream	15	시험
+crates/orbivisor-qemu/src/cmdline.rs	6fcd13db	—	18	구현·빌드
+crates/orbivisor-qemu/src/lib.rs	6fcd13db	—	0	구현·빌드
+crates/orbivisor-qemu/src/paths.rs	6fcd13db	—	1	구현·빌드
+crates/orbivisor-qemu/tests/cdrom.rs	6fcd13db	—	0	시험
+crates/orbivisor-qemu/tests/hotplug.rs	6fcd13db	—	0	시험
+crates/orbivisor-qemu/tests/qemu_boot.rs	6fcd13db	—	0	시험
+crates/orbivisor-reconciler/src/resolve.rs	6fcd13db	networks	16	구현·빌드
+crates/orbivisor-reconciler/src/worker.rs	84f7151a	guest-agent, prometheus, vm-ft	30	구현·빌드
+crates/orbivisor-reconciler/tests/common/mod.rs	6fcd13db	—	0	시험
+crates/orbivisor-reconciler/tests/firmware.rs	6fcd13db	—	2	시험
+crates/orbivisor-reconciler/tests/ha.rs	6fcd13db	guest-agent	3	시험
+crates/orbivisor-reconciler/tests/migration.rs	6fcd13db	—	2	시험
+crates/orbivisor-reconciler/tests/reconcile.rs	84f7151a	—	8	시험
+crates/orbivisor-reconciler/tests/resolve.rs	2bd17c56	guest-agent	5	시험
+crates/orbivisor-restore/Cargo.toml	19457a46	—	0	구현·빌드
+crates/orbivisor-restore/src/agent/linux.rs	19457a46	—	1	구현·빌드
+crates/orbivisor-restore/src/agent/mod.rs	19457a46	—	1	구현·빌드
+crates/orbivisor-restore/src/agent/netlink.rs	5f0b8f75, 19457a46	lb-proxy	0	구현·빌드
+crates/orbivisor-restore/src/agent/proxy.rs	5f0b8f75, f69b99ee, 2a497800, 19457a46	lb-proxy, lb-proxy-metrics, lb-tls	0	구현·빌드
+crates/orbivisor-restore/src/lib.rs	19457a46	—	1	구현·빌드
+crates/orbivisor-restore/src/proxy.rs	55a6351a, 2a497800, 19457a46	lb-proxy-metrics, lb-tls	0	구현·빌드
+crates/orbivisor-types/src/acme.rs	2a497800	acme-certificates, config-history	0	구현·빌드
+crates/orbivisor-types/src/alert.rs	2bd17c56, a62ad147, 5cbb5857, 0a811002, 55a6351a, b632906c	acme-certificates, alert-defaults, alert-rules, alerts, evpn-zones, home-attention, manifest-export, port-mirroring, router-bgp, sdn-auto, tasks, watch-stream, wire-encryption	30	구현·빌드
+crates/orbivisor-types/src/alert/sdn.rs	55a6351a, b632906c, fb7bcbe9	alert-defaults, alert-rule-builder, alerts, lb-autoscale, lb-proxy-metrics, lb-tls, load-balancers, sdn-auto, sdn-chassis, sdn-gateway-nodes, sdn-lockdown, sdn-setup	0	구현·빌드
+crates/orbivisor-types/src/alert/sdn/tests.rs	55a6351a, b632906c	alert-defaults, lb-proxy-metrics, lb-tls, load-balancers, sdn-auto, sdn-chassis, sdn-gateway-nodes, sdn-lockdown, sdn-setup	0	구현·빌드
+crates/orbivisor-types/src/authz.rs	b632906c	alerts, cluster-settings, manifest-export, permissions, watch-stream	20	구현·빌드
+crates/orbivisor-types/src/backup_job.rs	98d93e30	manifest-export	2	구현·빌드
+crates/orbivisor-types/src/container.rs	4db88299	—	1	구현·빌드
+crates/orbivisor-types/src/evpn.rs	5d395142, 2bd17c56	evpn-zones, vxlan-devices	0	구현·빌드
+crates/orbivisor-types/src/flow_watch.rs	5cbb5857	port-mirroring	2	구현·빌드
+crates/orbivisor-types/src/folder.rs	b632906c	permissions	5	구현·빌드
+crates/orbivisor-types/src/ft.rs	4db88299	vm-ft	16	구현·빌드
+crates/orbivisor-types/src/history.rs	2bd17c56, 17be1ba3, b632906c	config-history, evpn-zones, manifest-export	7	구현·빌드
+crates/orbivisor-types/src/lb_autoscale.rs	fb7bcbe9	lb-autoscale, lb-metrics, load-balancers	0	구현·빌드
+crates/orbivisor-types/src/lb_proxy.rs	55a6351a, 2a497800, 00744924, 84f7151a, 6fcd13db, fb7bcbe9	lb-metrics, lb-proxy, lb-tls, load-balancers	0	구현·빌드
+crates/orbivisor-types/src/lib.rs	2bd17c56, 5cbb5857, 0a811002, b632906c, fb7bcbe9	—	0	구현·빌드
+crates/orbivisor-types/src/load_balancer.rs	2a497800, 00744924, 30e516f0, fb7bcbe9	lb-autoscale, lb-metrics, lb-proxy, load-balancers	0	구현·빌드
+crates/orbivisor-types/src/manifest.rs	2bd17c56, 17be1ba3, b632906c	config-history, declarative-apply, declarative-compare, evpn-zones, manifest-export	2	구현·빌드
+crates/orbivisor-types/src/metrics.rs	55a6351a	lb-autoscale, lb-metrics, lb-proxy-metrics, metrics-history	3	구현·빌드
+crates/orbivisor-types/src/net_path.rs	fb7bcbe9	—	1	구현·빌드
+crates/orbivisor-types/src/network.rs	2bd17c56	network-zones, networks, sdn-routers	4	구현·빌드
+crates/orbivisor-types/src/network_zone.rs	2bd17c56	evpn-zones, network-zones, networks	0	구현·빌드
+crates/orbivisor-types/src/node.rs	2bd17c56, a62ad147, c6142277, 17be1ba3, 4db88299, 5cbb5857, 0a811002, 755c0347, b632906c, fb7bcbe9	alert-defaults, alert-rules, alerts, evpn-zones, guest-agent, lb-metrics, network-zones, nodes, port-mirroring, sdn-setup, version-compat, watch-stream, wire-encryption	73	구현·빌드
+crates/orbivisor-types/src/overcommit.rs	6fcd13db	—	3	구현·빌드
+crates/orbivisor-types/src/physical.rs	2bd17c56, 6fcd13db	—	3	구현·빌드
+crates/orbivisor-types/src/port_mirror.rs	5cbb5857	port-mirroring	0	구현·빌드
+crates/orbivisor-types/src/port_mirror/tests.rs	5cbb5857	port-mirroring	0	구현·빌드
+crates/orbivisor-types/src/resource.rs	5cbb5857, b632906c	config-history	10	구현·빌드
+crates/orbivisor-types/src/router.rs	17be1ba3	sdn-routers	0	구현·빌드
+crates/orbivisor-types/src/router/bgp.rs	2bd17c56, 9e556d43, c6142277, 1ca5fc76, 17be1ba3	evpn-zones, load-balancers, router-bgp, watch-stream	0	구현·빌드
+crates/orbivisor-types/src/runtime.rs	6fcd13db	—	4	구현·빌드
+crates/orbivisor-types/src/sdn.rs	341e7b5b, c6f989da, 4db88299	network-zones, sdn-auto, sdn-chassis, sdn-gateway-nodes, sdn-lockdown, sdn-setup, sdn-two-node	1	구현·빌드
+crates/orbivisor-types/src/sdn/auto.rs	c6f989da, 4db88299	sdn-auto, sdn-two-node	0	구현·빌드
+crates/orbivisor-types/src/sdn/auto/tests.rs	c6f989da, 4db88299	sdn-auto, sdn-two-node	0	구현·빌드
+crates/orbivisor-types/src/sealed.rs	2bd17c56, 17be1ba3, 5cbb5857, b632906c	evpn-zones, router-bgp, stored-secrets	0	구현·빌드
+crates/orbivisor-types/src/settings.rs	0a811002	acme-certificates, alert-defaults, cluster-settings, port-mirroring, prometheus, wire-encryption	14	구현·빌드
+crates/orbivisor-types/src/task.rs	4db88299	declarative-apply, sdn-chassis, tasks	15	구현·빌드
+crates/orbivisor-types/src/template.rs	6fcd13db	—	5	구현·빌드
+crates/orbivisor-types/src/tls_certificate.rs	755c0347, b632906c	lb-tls, watch-stream	0	구현·빌드
+crates/orbivisor-types/src/vm.rs	84f7151a, 6fcd13db	declarative-compare, guest-agent, manifest-export	30	구현·빌드
+crates/orbivisor-types/src/wire.rs	0a811002	wire-encryption	0	구현·빌드
+crates/orbivisorctl/src/access.rs	82c0b90d	network-topology, permissions	9	구현·빌드
+crates/orbivisorctl/src/advisories.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/alerts.rs	2bd17c56, a62ad147, 5cbb5857, 0a811002, 82c0b90d, 55a6351a, 9b19f2ff	alert-defaults, alert-rule-builder, alert-rules, alerts, vm-ft	1	구현·빌드
+crates/orbivisorctl/src/ask.rs	82c0b90d	—	4	구현·빌드
+crates/orbivisorctl/src/backup_store.rs	82c0b90d	—	7	구현·빌드
+crates/orbivisorctl/src/ca.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/ca_rotate.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/ceph.rs	82c0b90d	—	5	구현·빌드
+crates/orbivisorctl/src/cert.rs	82c0b90d, 9b19f2ff	acme-certificates, lb-tls	0	구현·빌드
+crates/orbivisorctl/src/cli.rs	5cbb5857, 0a811002, 82c0b90d	cluster-settings, declarative-compare, guest-agent, manifest-export, metrics-history, networks, nodes, port-mirroring, sdn-auto, security-baseline, tasks, version-compat, wire-encryption	79	구현·빌드
+crates/orbivisorctl/src/cpu.rs	82c0b90d	—	3	구현·빌드
+crates/orbivisorctl/src/declarative.rs	82c0b90d, 9b19f2ff	declarative-apply, declarative-compare, manifest-export	1	구현·빌드
+crates/orbivisorctl/src/dpm.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/dr.rs	82c0b90d	—	3	구현·빌드
+crates/orbivisorctl/src/energy.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/file_restore.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/firmware.rs	82c0b90d	guest-agent	9	구현·빌드
+crates/orbivisorctl/src/fleet.rs	82c0b90d	—	3	구현·빌드
+crates/orbivisorctl/src/fleet_move.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/flow.rs	5cbb5857, 82c0b90d	—	4	구현·빌드
+crates/orbivisorctl/src/ft.rs	82c0b90d	vm-ft	0	구현·빌드
+crates/orbivisorctl/src/gpu.rs	82c0b90d	network-zones	6	구현·빌드
+crates/orbivisorctl/src/hardware.rs	82c0b90d	—	3	구현·빌드
+crates/orbivisorctl/src/history.rs	82c0b90d	config-history	1	구현·빌드
+crates/orbivisorctl/src/host_trust.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/k8s.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/key_provider.rs	82c0b90d	—	2	구현·빌드
+crates/orbivisorctl/src/lb.rs	82c0b90d, 9b19f2ff, 3cccb506	lb-autoscale, lb-proxy, lb-tls, load-balancers	0	구현·빌드
+crates/orbivisorctl/src/lib.rs	5cbb5857, 0a811002	—	0	구현·빌드
+crates/orbivisorctl/src/license.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/media.rs	82c0b90d	—	4	구현·빌드
+crates/orbivisorctl/src/metrics.rs	82c0b90d	metrics-history, prometheus	2	구현·빌드
+crates/orbivisorctl/src/migration.rs	82c0b90d	—	2	구현·빌드
+crates/orbivisorctl/src/node_group.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/numa.rs	82c0b90d	—	4	구현·빌드
+crates/orbivisorctl/src/pdu.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/port_mirror.rs	5cbb5857	port-mirroring	0	구현·빌드
+crates/orbivisorctl/src/power.rs	82c0b90d	—	2	구현·빌드
+crates/orbivisorctl/src/recovery_check.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/rehearse.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/routing.rs	2bd17c56, 9e556d43, a62ad147, 82c0b90d	evpn-zones, floating-ips, network-topology, router-bgp, sdn-gateway-nodes, sdn-routers	0	구현·빌드
+crates/orbivisorctl/src/san.rs	82c0b90d	—	2	구현·빌드
+crates/orbivisorctl/src/sdn.rs	82c0b90d	sdn-auto, sdn-chassis, sdn-lockdown, sdn-setup	1	구현·빌드
+crates/orbivisorctl/src/secrets.rs	82c0b90d	stored-secrets	0	구현·빌드
+crates/orbivisorctl/src/security.rs	82c0b90d	security-baseline	1	구현·빌드
+crates/orbivisorctl/src/simulate.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/state_backup.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/template.rs	82c0b90d	—	3	구현·빌드
+crates/orbivisorctl/src/two_factor.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/upgrade.rs	82c0b90d	update-bundles	3	구현·빌드
+crates/orbivisorctl/src/usage.rs	82c0b90d	—	2	구현·빌드
+crates/orbivisorctl/src/vm_export.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/vmware.rs	82c0b90d	—	3	구현·빌드
+crates/orbivisorctl/src/volume.rs	82c0b90d	—	1	구현·빌드
+crates/orbivisorctl/src/wire.rs	0a811002	wire-encryption	0	구현·빌드
+crates/orbivisorctl/src/zone.rs	2bd17c56, 82c0b90d	evpn-zones, network-zones, networks	0	구현·빌드
+crates/orbivisord/Cargo.toml	6fcd13db	—	0	구현·빌드
+crates/orbivisord/src/bootstrap.rs	ddd3596d, eacc3851, 2bd17c56, c6142277, 4db88299, 5cbb5857, 0a811002, 755c0347	acme-certificates, lb-metrics, nodes, sdn-auto, sdn-lockdown, security-baseline, stored-secrets, version-compat, vxlan-devices	25	구현·빌드
+crates/orbivisord/src/check_state.rs	5cbb5857, b632906c	—	1	구현·빌드
+crates/orbivisord/src/checks.rs	c6f989da, 4db88299	sdn-chassis, sdn-lockdown, sdn-two-node, security-baseline, tasks	15	구현·빌드
+crates/orbivisord/src/config.rs	55a6351a	acme-certificates, metrics-history, sdn-chassis, sdn-setup, security-baseline, tasks, vxlan-devices	35	구현·빌드
+crates/orbivisord/src/data-format.txt	5d395142, 9e556d43, a62ad147, c6142277, c6f989da, 4db88299, 5cbb5857, 0a811002, 055f1efb, 55a6351a, b632906c, 2a497800, 30e516f0, 84f7151a, 6fcd13db, fb7bcbe9	metrics-history, version-compat	0	구현·빌드
+crates/orbivisord/src/firewall.rs	6fcd13db	—	7	구현·빌드
+crates/orbivisord/src/lb_proxy.rs	755c0347, 55a6351a, f69b99ee, b632906c, 2a497800, 00744924, 30e516f0, 84f7151a, 6fcd13db	lb-proxy, lb-proxy-metrics, lb-tls	0	구현·빌드
+crates/orbivisord/src/main.rs	c6142277, 5cbb5857, 0a811002, 6fcd13db	version-compat	11	구현·빌드
+crates/orbivisord/src/member.rs	c6142277, 5cbb5857, 0a811002, 55a6351a, 6fcd13db	acme-certificates, alerts, lb-metrics, nodes, port-mirroring, stored-secrets, version-compat, vm-ft, wire-encryption	23	구현·빌드
+crates/orbivisord/src/metrics.rs	55a6351a	lb-metrics	0	구현·빌드
+crates/orbivisord/src/metrics/history.rs	55a6351a	lb-metrics, lb-proxy-metrics, metrics-history	3	구현·빌드
+crates/orbivisord/src/metrics/lb.rs	55a6351a, 30e516f0, 6fcd13db, fb7bcbe9	lb-metrics	0	구현·빌드
+crates/orbivisord/src/metrics/lb_proxy.rs	55a6351a	lb-proxy-metrics, metrics-history	0	구현·빌드
+crates/orbivisord/src/metrics/rrd.rs	55a6351a	lb-metrics, lb-proxy-metrics, metrics-history	1	구현·빌드
+crates/orbivisord/src/metrics/sampler.rs	6fcd13db	watch-stream	5	구현·빌드
+crates/orbivisord/src/overlay.rs	5d395142, 2bd17c56	evpn-zones, vxlan-devices	0	구현·빌드
+crates/orbivisord/src/port_mirror.rs	12299f70, 5cbb5857	port-mirroring	0	구현·빌드
+crates/orbivisord/src/router_bgp.rs	5d395142, 2bd17c56, 5208d62d, 9e556d43, c6142277	evpn-zones, load-balancers, router-bgp	0	구현·빌드
+crates/orbivisord/src/sdn.rs	341e7b5b, c6f989da, 4db88299	sdn-chassis, sdn-gateway-nodes, sdn-lockdown, sdn-setup, sdn-two-node	2	구현·빌드
+crates/orbivisord/src/wire.rs	12299f70, 0a811002	wire-encryption	0	구현·빌드
+crates/orbivisord/tests/upgrade.rs	755c0347	alert-defaults, alert-rules, network-zones, version-compat	24	시험
+docs/guide/access.md	82c0b90d	declarative-apply	12	계획·안내서
+docs/guide/assistant.md	82c0b90d	—	5	계획·안내서
+docs/guide/backup.md	82c0b90d	—	26	계획·안내서
+docs/guide/capacity.md	82c0b90d	—	4	계획·안내서
+docs/guide/cluster.md	82c0b90d, 55a6351a, 9b19f2ff	acme-certificates, alert-defaults, alert-rule-builder, alert-rules, alerts, metrics-history, prometheus, stored-secrets	17	계획·안내서
+docs/guide/containers.md	82c0b90d	—	1	계획·안내서
+docs/guide/development.md	82c0b90d	—	1	계획·안내서
+docs/guide/encryption.md	82c0b90d	—	2	계획·안내서
+docs/guide/energy.md	82c0b90d	—	5	계획·안내서
+docs/guide/flows.md	82c0b90d	—	8	계획·안내서
+docs/guide/folders.md	82c0b90d	permission-screens, permissions, watch-stream	12	계획·안내서
+docs/guide/ft.md	82c0b90d, 7d1cfd6f	alert-defaults, tasks, vm-ft	12	계획·안내서
+docs/guide/getting-started.md	82c0b90d	cluster-settings	5	계획·안내서
+docs/guide/glossary.md	82c0b90d	—	1	계획·안내서
+docs/guide/gpu.md	82c0b90d	—	8	계획·안내서
+docs/guide/guest-tools.md	82c0b90d	guest-agent	3	계획·안내서
+docs/guide/ha.md	82c0b90d	—	15	계획·안내서
+docs/guide/hardware.md	82c0b90d	—	2	계획·안내서
+docs/guide/kubernetes.md	82c0b90d	—	3	계획·안내서
+docs/guide/logs.md	82c0b90d	—	3	계획·안내서
+docs/guide/network.md	5d395142, 2bd17c56, 9e556d43, a62ad147, c6f989da, 4db88299, 5cbb5857, 0a811002, 637688b3, 4f035bd7, 82c0b90d, 755c0347, 55a6351a, 9b19f2ff, 00744924, 3cccb506	alert-defaults, alert-rule-builder, alert-rules, alerts, evpn-zones, floating-ips, lb-autoscale, lb-metrics, lb-proxy, lb-proxy-metrics, lb-tls, load-balancers, network-topology, network-zones, networks, port-mirroring, router-bgp, sdn-auto, sdn-chassis, sdn-gateway-nodes, sdn-lockdown, sdn-routers, sdn-setup, sdn-two-node, vxlan-devices, wire-encryption	8	계획·안내서
+docs/guide/patching.md	82c0b90d	tasks, update-bundles, version-compat	6	계획·안내서
+docs/guide/security.md	82c0b90d	security-baseline	6	계획·안내서
+docs/guide/storage.md	82c0b90d	—	14	계획·안내서
+docs/guide/subscription.md	82c0b90d	—	2	계획·안내서
+docs/guide/usage.md	82c0b90d	—	2	계획·안내서
+docs/guide/vms.md	82c0b90d	guest-agent	19	계획·안내서
+docs/guide/web-ui.md	637688b3, 52e257a0, 82c0b90d, 9b19f2ff, 3cccb506	data-table, floating-ips, home-attention, home-usage, network-topology, nodes, sdn-chassis, sdn-setup, tasks, watch-stream	23	계획·안내서
+docs/index.md	2bd17c56, a62ad147, 5ec20dbf, 0a811002, 755c0347	—	0	계획·안내서
+docs/superpowers/specs/2026-12-18-plan132-topology-scale-design.md	637688b3	network-topology	0	계획·안내서
+docs/superpowers/specs/2026-12-27-plan178-lb-modes-design.md	4f035bd7, 5f0b8f75, 755c0347, 55a6351a, 3b1a0c92, 404d5c47, 00744924, 30e516f0, 3cccb506, 98d93e30, 84f7151a, fb7bcbe9, 19457a46	lb-metrics, lb-proxy, lb-proxy-metrics, lb-tls, metrics-history, version-compat	0	계획·안내서
+docs/superpowers/specs/2026-12-29-plan182-wire-encryption-design.md	7c4666f4, 0a811002, e19e84bd, dffe7c29	wire-encryption	0	계획·안내서
+docs/superpowers/specs/2026-12-29-plan183-port-mirror-design.md	5cbb5857, 5ec20dbf	network-zones, networks, port-mirroring	0	계획·안내서
+docs/superpowers/specs/2026-12-29-plan184-bgp-design.md	9e556d43, a62ad147, 89b3c54a, 768880ae, 12b9f71f	router-bgp	0	계획·안내서
+docs/superpowers/specs/2026-12-29-plan185-evpn-design.md	5d395142, 2bd17c56, 9bad162f	evpn-zones, network-zones, networks, vxlan-devices, wire-encryption	0	계획·안내서
+docs/superpowers/specs/2026-12-29-plan186-sdn-two-node-design.md	c6f989da, 4db88299, e7991ff0	sdn-two-node	0	계획·안내서
+packaging/deb/build-deb.sh	7c4666f4, 95998afa	wire-encryption	2	배포·패키징
+packaging/deb/control.in	9e556d43, a62ad147, 0a811002	wire-encryption	0	배포·패키징
+packaging/deb/orbivisor-sysctl.conf	7c4666f4	wire-encryption	0	배포·패키징
+packaging/deb/restore-image.copyright	95998afa	—	0	배포·패키징
+packaging/restore-image/build.sh	95998afa	lb-proxy	0	배포·패키징
+packaging/restore-image/imagetool.py	95998afa	lb-proxy	0	배포·패키징
+packaging/restore-image/proxy.lock	95998afa	lb-proxy	0	배포·패키징
+packaging/rpm/build-rpm.sh	7c4666f4	wire-encryption	1	배포·패키징
+packaging/rpm/orbivisor.spec	a62ad147, 7c4666f4, 0a811002	wire-encryption	2	배포·패키징
+packaging/tests/build-deb-test.sh	7c4666f4, 95998afa	—	3	배포·패키징
+packaging/tests/deb-test.sh	95998afa	—	1	배포·패키징
+packaging/tests/name-test.sh	c69efdce, ff5e447b	—	0	배포·패키징
+packaging/tests/restore-image-test.sh	95998afa	lb-proxy	0	배포·패키징
+packaging/tests/update-bundle-test.sh	7c4666f4	—	1	배포·패키징
+web/e2e/vm.spec.ts	6f4bdf3e	network-topology	3	웹
+web/src/App.tsx	5cbb5857, 9b19f2ff	port-mirroring	2	웹
+web/src/accounts/create/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/alerts/create/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/alerts/rules.test.ts	82c0b90d, 55a6351a, 9b19f2ff	alert-defaults, alert-rule-builder	0	시험
+web/src/alerts/rules.ts	55a6351a, 9b19f2ff	alert-defaults, alert-rule-builder, alerts, home-attention	0	웹
+web/src/api/LiveProvider.test.tsx	9b19f2ff	metrics-history, watch-stream	1	시험
+web/src/api/live.ts	9b19f2ff	home-attention, network-topology, network-zones, watch-stream	7	웹
+web/src/api/schema.d.ts	7d2a7d04, 9e556d43, a62ad147, c6f989da, 4db88299, 5cbb5857, 0a811002, 637688b3, 55a6351a, 9b19f2ff, 3cccb506, 98d93e30	lb-metrics	0	웹
+web/src/assistant/ProposalCard.test.tsx	82c0b90d	—	1	시험
+web/src/assistant/i18n/ko.json	82c0b90d, 7d1cfd6f	—	0	표현·번역
+web/src/assistant/text.test.tsx	82c0b90d	—	1	시험
+web/src/audit/describe.test.ts	82c0b90d	—	1	시험
+web/src/audit/i18n/en.json	5cbb5857, 0a811002, 9b19f2ff, 3cccb506	—	1	표현·번역
+web/src/audit/i18n/ko.json	5cbb5857, 0a811002, 82c0b90d, 9b19f2ff, 7d1cfd6f, 3cccb506	—	2	표현·번역
+web/src/auth/permissions.ts	5cbb5857, 9b19f2ff	watch-stream	7	웹
+web/src/auth/usePermissions.ts	3cccb506	—	3	웹
+web/src/backups/create/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/backups/recovery/recovery.test.tsx	82c0b90d	—	1	시험
+web/src/capacity/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/capacity/model.test.ts	82c0b90d	—	1	시험
+web/src/certs/CertificatesPage.tsx	9b19f2ff	acme-certificates	0	웹
+web/src/certs/create/cert.tsx	9b19f2ff	acme-certificates	0	웹
+web/src/certs/create/i18n/en.json	9b19f2ff	—	0	표현·번역
+web/src/certs/create/i18n/ko.json	82c0b90d, 9b19f2ff	—	0	표현·번역
+web/src/certs/create/requests.test.ts	9b19f2ff	acme-certificates	0	시험
+web/src/certs/i18n/en.json	9b19f2ff	—	0	표현·번역
+web/src/certs/i18n/ko.json	82c0b90d, 9b19f2ff	—	0	표현·번역
+web/src/charts/TimeChart.tsx	55a6351a	lb-metrics, metrics-history	0	웹
+web/src/charts/format.ts	55a6351a	lb-metrics	0	웹
+web/src/clusterMap/i18n/ko.json	82c0b90d	—	1	표현·번역
+web/src/clusterMap/labels.test.ts	82c0b90d	—	3	시험
+web/src/components/data-table/DataTable.tsx	7d1cfd6f	data-table, home-usage	2	웹
+web/src/components/tables.test.ts	ddd3596d, a62ad147, 0a811002, 637688b3, 3cccb506	lb-metrics	0	시험
+web/src/composer/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/dashboard/Home.test.tsx	52e257a0	guest-agent, home-attention, home-usage	3	시험
+web/src/dashboard/VmUsageWidget.tsx	52e257a0	guest-agent, home-usage	0	웹
+web/src/dashboard/attentionItems.test.ts	82c0b90d	alerts, home-attention	0	시험
+web/src/dashboard/edit/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/dashboard/texts.test.ts	82c0b90d	home-usage	1	시험
+web/src/declarative/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/declarative/strings.test.ts	82c0b90d	—	0	시험
+web/src/diagnose/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/dnd/DndProvider.test.tsx	82c0b90d	—	1	시험
+web/src/dnd/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/dr/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/encryption/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/energy/i18n/ko.json	82c0b90d, 7d1cfd6f	—	0	표현·번역
+web/src/exports/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/fleet/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/flows/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/folders/MoveDialog.tsx	9b19f2ff	—	1	웹
+web/src/gpu/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/gpu/use/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/guide/i18n/en.json	5cbb5857, 9b19f2ff	—	0	표현·번역
+web/src/guide/i18n/ko.json	5cbb5857, 82c0b90d, 9b19f2ff	—	0	표현·번역
+web/src/ha-checks/haTree.test.ts	82c0b90d	—	0	시험
+web/src/ha-preview/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/hardware/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/help/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/history/api.ts	9b19f2ff	config-history, home-attention	1	웹
+web/src/history/describe.test.ts	82c0b90d	—	0	시험
+web/src/history/i18n/en.json	9b19f2ff	—	0	표현·번역
+web/src/history/i18n/ko.json	82c0b90d, 9b19f2ff	—	0	표현·번역
+web/src/i18n/en.json	2bd17c56, a62ad147, 4db88299, 5cbb5857, 0a811002, 637688b3, 52e257a0, 9b19f2ff, 7d1cfd6f, 3cccb506	alerts	0	표현·번역
+web/src/i18n/i18n.test.ts	2bd17c56, a62ad147, 5cbb5857, 0a811002, 82c0b90d, 55a6351a, 9b19f2ff, 3cccb506	alert-rule-builder	1	표현·번역
+web/src/i18n/ko.json	2bd17c56, a62ad147, 4db88299, 5cbb5857, 0a811002, 637688b3, 52e257a0, 82c0b90d, 9b19f2ff, 7d1cfd6f, 3cccb506	alerts, home-usage, vm-ft	3	표현·번역
+web/src/inventory/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/kubernetes/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/layout/AppLayout.test.tsx	5cbb5857, 9b19f2ff	home-attention	3	시험
+web/src/layout/naming.test.tsx	82c0b90d	—	1	시험
+web/src/layout/nav.ts	5cbb5857, 9b19f2ff	home-attention	11	웹
+web/src/lb/LoadBalancersPage.test.tsx	9b19f2ff, 3cccb506	lb-proxy, load-balancers	0	시험
+web/src/lb/LoadBalancersPage.tsx	9b19f2ff, 3cccb506	lb-metrics, load-balancers	0	웹
+web/src/lb/MemberTable.tsx	3cccb506	load-balancers	0	웹
+web/src/lb/autoscale/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/lb/create/LbCreate.tsx	9b19f2ff, 3cccb506	lb-proxy, load-balancers	0	웹
+web/src/lb/lb.ts	9b19f2ff, 00744924, 3cccb506	lb-proxy, load-balancers	0	웹
+web/src/lb/monitor/MonitorTab.test.tsx	55a6351a	lb-metrics, lb-proxy-metrics, load-balancers	0	시험
+web/src/lb/monitor/MonitorTab.tsx	55a6351a	lb-metrics, lb-proxy-metrics	0	웹
+web/src/lb/monitor/i18n/en.json	55a6351a	lb-metrics	0	표현·번역
+web/src/lb/monitor/i18n/ko.json	82c0b90d, 55a6351a	lb-metrics	0	표현·번역
+web/src/lb/monitor/monitor.ts	55a6351a	lb-metrics, lb-proxy-metrics, load-balancers, metrics-history	0	웹
+web/src/lb/proxy/ProxyFields.tsx	3cccb506	lb-proxy, load-balancers	0	웹
+web/src/lb/proxy/ProxySection.tsx	8561c326, 3cccb506	lb-proxy, load-balancers	0	웹
+web/src/lb/proxy/RuleList.tsx	3cccb506	lb-proxy, load-balancers	0	웹
+web/src/lb/proxy/TlsList.tsx	9b19f2ff	lb-tls, load-balancers	0	웹
+web/src/lb/proxy/i18n/en.json	9b19f2ff, 8561c326, 00744924, 3cccb506	—	0	표현·번역
+web/src/lb/proxy/i18n/ko.json	82c0b90d, 9b19f2ff, 8561c326, 00744924, 3cccb506	—	0	표현·번역
+web/src/lb/proxy/proxy.test.ts	8561c326	—	0	시험
+web/src/lb/proxy/proxy.ts	8561c326, 3cccb506	lb-proxy	0	웹
+web/src/lb/proxy/strings.ts	3cccb506	lb-proxy	0	웹
+web/src/lb/tls/TlsCertificatesPage.test.tsx	9b19f2ff	lb-tls	0	시험
+web/src/lb/tls/TlsCertificatesPage.tsx	9b19f2ff	lb-tls	0	웹
+web/src/lb/tls/api.ts	9b19f2ff	lb-tls	0	웹
+web/src/lb/tls/i18n/en.json	9b19f2ff	—	0	표현·번역
+web/src/lb/tls/i18n/ko.json	82c0b90d, 9b19f2ff	—	0	표현·번역
+web/src/lb/tls/strings.ts	9b19f2ff	lb-tls	0	웹
+web/src/migrate/create/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/migrate/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/migration/MigrationWizard.test.tsx	82c0b90d	—	1	시험
+web/src/networks/NetworksPage.test.tsx	2bd17c56	data-table, evpn-zones, network-zones, networks	2	시험
+web/src/networks/NetworksPage.tsx	2bd17c56	data-table, network-zones, networks	2	웹
+web/src/networks/create/NetworkCreate.tsx	2bd17c56	networks	0	웹
+web/src/networks/create/i18n/en.json	2bd17c56	—	0	표현·번역
+web/src/networks/create/i18n/ko.json	2bd17c56, 82c0b90d	—	0	표현·번역
+web/src/networks/create/network.ts	2bd17c56	network-zones, networks	0	웹
+web/src/networks/guide/diagrams.tsx	2bd17c56	—	0	웹
+web/src/networks/guide/i18n/en.json	2bd17c56	—	0	표현·번역
+web/src/networks/guide/i18n/ko.json	2bd17c56, 82c0b90d	—	0	표현·번역
+web/src/networks/guide/topics.ts	2bd17c56	—	0	웹
+web/src/networks/zones.ts	2bd17c56	network-zones, networks	0	웹
+web/src/networks/zones/EvpnSection.tsx	2bd17c56	evpn-zones	0	웹
+web/src/networks/zones/ZoneCreate.tsx	2bd17c56	evpn-zones, network-zones	0	웹
+web/src/networks/zones/ZonesTab.tsx	2bd17c56	evpn-zones, network-zones	0	웹
+web/src/nodeGroups/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/nodeLogs/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/nodes/NodeDetailPage.test.tsx	7d1cfd6f	metrics-history, nodes	3	시험
+web/src/nodes/NodeDetailPage.tsx	7d1cfd6f	nodes	3	웹
+web/src/numa/numa.test.tsx	82c0b90d	—	4	시험
+web/src/permissions/SettingsPermissionsPage.tsx	a2a1066b	permission-screens	1	웹
+web/src/permissions/i18n/en.json	a2a1066b	permission-screens	0	표현·번역
+web/src/permissions/i18n/ko.json	a2a1066b	permission-screens	0	표현·번역
+web/src/permissions/permissions.test.tsx	a2a1066b	permission-screens	1	시험
+web/src/permissions/strings.ts	a2a1066b	permission-screens	0	웹
+web/src/physical/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/placement/create/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/rehearsal/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/remotes/create/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/routing/RoutersPage.tsx	a62ad147	router-bgp, sdn-routers	0	웹
+web/src/routing/bgp/BgpSection.test.tsx	9e556d43, a62ad147	router-bgp	0	시험
+web/src/routing/bgp/BgpSection.tsx	2bd17c56, 9e556d43, a62ad147	router-bgp	0	웹
+web/src/routing/bgp/NeighborFields.tsx	2bd17c56	router-bgp	0	웹
+web/src/routing/bgp/form.ts	2bd17c56, 9e556d43, a62ad147	evpn-zones, router-bgp	0	웹
+web/src/routing/bgp/i18n/en.json	2bd17c56, 9e556d43, a62ad147	—	0	표현·번역
+web/src/routing/bgp/i18n/ko.json	2bd17c56, 9e556d43, a62ad147	—	0	표현·번역
+web/src/routing/bgp/strings.ts	a62ad147	—	0	웹
+web/src/routing/routing.ts	3cccb506	floating-ips	0	웹
+web/src/rules/RuleTree.tsx	55a6351a, 9b19f2ff	acme-certificates, alert-rule-builder	0	웹
+web/src/rules/describe.test.ts	82c0b90d	—	0	시험
+web/src/rules/i18n/en.json	55a6351a, 9b19f2ff	—	0	표현·번역
+web/src/rules/i18n/ko.json	82c0b90d, 55a6351a, 9b19f2ff	—	0	표현·번역
+web/src/rules/tree.ts	2bd17c56, a62ad147, 5cbb5857, 0a811002, 55a6351a, 9b19f2ff	alert-rule-builder	0	웹
+web/src/sdn/LockdownCard.test.tsx	55a6351a, 9b19f2ff	alert-defaults, sdn-lockdown	0	시험
+web/src/sdn/SdnPage.tsx	0a811002	sdn-setup, wire-encryption	0	웹
+web/src/sdn/WireCard.test.tsx	0a811002	wire-encryption	0	시험
+web/src/sdn/WireCard.tsx	0a811002	wire-encryption	0	웹
+web/src/sdn/auto/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/sdn/mirrors/PortMirrorsPage.test.tsx	5cbb5857	port-mirroring	0	시험
+web/src/sdn/mirrors/PortMirrorsPage.tsx	5cbb5857	port-mirroring	0	웹
+web/src/sdn/mirrors/api.ts	5cbb5857	port-mirroring	0	웹
+web/src/sdn/mirrors/i18n/en.json	5cbb5857	—	0	표현·번역
+web/src/sdn/mirrors/i18n/ko.json	5cbb5857	—	0	표현·번역
+web/src/sdn/mirrors/strings.ts	5cbb5857	—	0	웹
+web/src/sdn/mirrors/vm.ts	5cbb5857	port-mirroring	0	웹
+web/src/security/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/settings/ClusterUpgradeSection.test.tsx	6845890a	update-bundles	3	시험
+web/src/settings/UpdateBundles.tsx	6845890a	update-bundles	0	웹
+web/src/settings/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/setup/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/storage/create/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/storage/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/storage/kinds/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/tasks/failures/failures.test.ts	82c0b90d	—	0	시험
+web/src/tasks/failures/i18n/en.json	2bd17c56, a62ad147, 5cbb5857, 0a811002, 55a6351a, 9b19f2ff	alerts	0	표현·번역
+web/src/tasks/failures/i18n/ko.json	2bd17c56, a62ad147, 5cbb5857, 0a811002, 82c0b90d, 55a6351a, 9b19f2ff, 7d1cfd6f	alerts	0	표현·번역
+web/src/templates/create/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/test/setup.ts	a62ad147, 5cbb5857, 9b19f2ff	vm-ft	0	웹
+web/src/test/topology.ts	637688b3	network-topology	0	웹
+web/src/topology/NodeView.tsx	637688b3	network-topology	0	웹
+web/src/topology/PathView.tsx	637688b3	network-topology	0	웹
+web/src/topology/SelectionPanel.tsx	637688b3	network-topology	0	웹
+web/src/topology/TopologyList.tsx	637688b3	—	0	삭제
+web/src/topology/TopologyPage.test.tsx	637688b3	network-topology	0	시험
+web/src/topology/TopologyPage.tsx	637688b3	network-topology	0	웹
+web/src/topology/VerticalScene.tsx	637688b3	—	0	삭제
+web/src/topology/labels.ts	637688b3	—	0	삭제
+web/src/topology/model.test.ts	637688b3	network-topology	0	시험
+web/src/topology/model.ts	637688b3	network-topology	0	웹
+web/src/topology/parts.tsx	637688b3	network-topology	0	웹
+web/src/topology/shapes.tsx	637688b3	—	0	삭제
+web/src/topology/vertical.perf.test.tsx	637688b3	network-topology	0	삭제
+web/src/topology/vertical.test.ts	637688b3	network-topology	0	삭제
+web/src/topology/vertical.ts	637688b3	—	0	삭제
+web/src/usage/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/vmBuilder/BuilderPage.test.tsx	82c0b90d	—	1	시험
+web/src/vmBuilder/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/vmBuilder/model/cli.test.ts	82c0b90d	—	1	시험
+web/src/vms/UsageCell.test.tsx	52e257a0	guest-agent	0	시험
+web/src/vms/UsageCell.tsx	52e257a0	guest-agent	1	웹
+web/src/vms/VmListPage.test.tsx	52e257a0, 7d1cfd6f	data-table, vm-ft	4	시험
+web/src/vms/VmListPage.tsx	52e257a0, 7d1cfd6f, 3cccb506	data-table, home-usage, vm-ft	9	웹
+web/src/vms/detail/FtCard.tsx	7d1cfd6f	vm-ft	0	웹
+web/src/vms/detail/HardwareTab.tsx	5cbb5857	floating-ips, home-usage, port-mirroring	3	웹
+web/src/vms/detail/OverviewTab.tsx	52e257a0	guest-agent, vm-ft	3	웹
+web/src/vms/detail/VmDetail.test.tsx	52e257a0	guest-agent	3	시험
+web/src/vms/detail/VmHeader.tsx	3cccb506	—	5	웹
+web/src/vms/facts.ts	52e257a0	data-table, guest-agent, home-usage	0	웹
+web/src/vms/ft/FtNode.tsx	7d1cfd6f	vm-ft	0	삭제
+web/src/vms/ft/FtRole.tsx	7d1cfd6f	vm-ft	0	웹
+web/src/vms/ft/copyRow.tsx	7d1cfd6f	nodes, vm-ft	0	웹
+web/src/vms/ft/i18n/en.json	7d1cfd6f	vm-ft	0	표현·번역
+web/src/vms/ft/i18n/ko.json	82c0b90d, 7d1cfd6f	vm-ft	0	표현·번역
+web/src/vms/ft/model.ts	7d1cfd6f	nodes, vm-ft	2	웹
+web/src/vmware/i18n/ko.json	82c0b90d	—	0	표현·번역
+web/src/vmware/strings.test.ts	82c0b90d	—	0	시험

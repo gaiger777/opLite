@@ -65,6 +65,7 @@ task:sdn-init	SdnInit	이 노드에 OVN을 설치하고 첫 중앙(NB·SB ovsdb 
 task:sdn-central-add	SdnCentralAdd	이 노드를 OVN 중앙으로 더한다(NB·SB Raft에 붙고 chassis로 구성). 대상은 `Sdn` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::SdnCentralAdd
 task:sdn-central-remove	SdnCentralRemove	이 노드를 OVN 중앙에서 뺀다(Raft에서 나가고 단위를 멈춤, DB 파일은 이름만 바꿈). 대상은 `Sdn` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::SdnCentralRemove
 task:sdn-central-kick	SdnCentralKick	꺼졌거나 클러스터에서 지운 노드 `node`(Raft 주소 `address`)를 이 노드(살아 있는 중앙)가 NB·SB Raft 클러스터에서 내쫓고(`cluster/kick`) 중앙 목록에서 뺀다(리뷰 2 N-1·N-2). 대상은 `Sdn` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::SdnCentralKick
+task:sdn-central-rebuild	SdnCentralRebuild	하나뿐인 중앙이 죽었을 때 이 노드에 새 NB·SB 클러스터를 세워 그 자리를 바꾼다(계획 186). 대상은 `Sdn` 리소스다.	crates/orbivisor-types/src/task.rs::TaskOp::SdnCentralRebuild
 task:sdn-chassis-install	SdnChassisInstall	대상 노드에 OVS·ovn-controller를 설치하고 chassis로 구성한다. 대상은 그 노드다(노드마다 함께 돈다).	crates/orbivisor-types/src/task.rs::TaskOp::SdnChassisInstall
 task:sdn-lockdown	SdnLockdown	OVN 접근 잠금(계획 67 §10.4)을 켜거나 끈다: `SdnSpec.lockdown`을 `enabled`로 쓰고, 중앙마다의 SDN 에이전트가 하나씩(정족수를 지키며) SB 설정을 바꾸고 모든 노드가 주소 허용 목록을 맞출 때까지 기다린다. 대상은 `Sdn` 리소스이고, 실행 노드는 요청을 받은 노드다(OVN을 부르지 않는다).	crates/orbivisor-types/src/task.rs::TaskOp::SdnLockdown
 task:network-migrate	NetworkMigrate	단순 → SDN 옮기기(계획 67 §9)의 한 걸음: `start`(VM을 하나씩 옮김 — 멈춘 옮기기를 이어서 함), `rollback`(옮긴 VM을 원본으로 — `vms`가 비면 모두), `finish`(다리를 걷고 `router`가 있으면 대상 네트워크를 그 라우터에 붙임). 대상은 `NetworkMigration` 리소스이고 실행 노드는 요청을 받은	crates/orbivisor-types/src/task.rs::TaskOp::NetworkMigrate

@@ -442,8 +442,15 @@ uses = [
   "alert:sdn_lb_autoscale_max",
   "alert:sdn_lb_no_members",
   "feature:lb-metrics",
+  "feature:evpn-zone",
+  "feature:lb-proxy",
+  "feature:lb-tls",
+  "feature:port-mirror",
+  "feature:router-bgp",
+  "feature:sdn-failover",
+  "feature:wire-encryption",
 ]
-plans = [32, 74, 79, 88, 177, 179, 178]
+plans = [32, 74, 79, 88, 177, 178, 179, 182, 183, 184, 185, 186]
 docs = [
   "docs/guide/patching.md#스키마-판-규칙",
   "docs/support-policy.md",
@@ -822,6 +829,9 @@ code = [
   "web/src/capacity/NodePanels.tsx",
   "web/src/nodes",
   "web/src/settings/NodeOvercommitDialog.tsx",
+  "web/src/nodes/NodeDetailPage.tsx",
+  "web/src/vms/ft/copyRow.tsx",
+  "web/src/vms/ft/model.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster.rs",
@@ -898,8 +908,10 @@ uses = [
   "feature:san-connect",
   "task:san-prepare",
   "task:san-volume-group-create",
+  "feature:sdn-failover",
+  "task:sdn-central-rebuild",
 ]
-plans = [5, 12, 45, 152, 157, 175, 177, 179, 181]
+plans = [5, 12, 45, 152, 157, 175, 177, 179, 181, 186]
 docs = [
   "docs/guide/web-ui.md#알림-센터",
   "docs/superpowers/specs/2026-10-27-robustness-design.md",
@@ -947,6 +959,7 @@ code = [
   "web/src/tasks/unread.ts",
   "web/src/tasks/useRetry.ts",
   "crates/orbivisor-api/src/tasks/san.rs",
+  "crates/orbivisor-api/src/tasks/sdn.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/tasks.rs",
@@ -978,6 +991,7 @@ tests = [
   "crates/orbivisorctl/src/client.rs",
   "crates/orbivisord/src/config.rs",
   "crates/orbivisor-api/tests/ft_api.rs",
+  "crates/orbivisor-api/tests/sdn_tasks.rs",
 ]
 
 [[capability]]
@@ -1009,8 +1023,11 @@ uses = [
   "task:volume-download",
   "task:vm-clone",
   "task:container-create",
+  "feature:evpn-zone",
+  "kind:port-mirror",
+  "kind:tls-certificate",
 ]
-plans = [62, 100, 181]
+plans = [62, 100, 178, 181, 184, 185]
 docs = [
   "docs/superpowers/specs/2026-12-11-metrics-stream-design.md",
   "docs/architecture.md",
@@ -1047,6 +1064,8 @@ code = [
   "web/src/auth/permissions.ts",
   "web/src/charts/metrics.ts",
   "crates/orbivisor-api/src/pools.rs",
+  "crates/orbivisor-types/src/router/bgp.rs",
+  "crates/orbivisor-types/src/tls_certificate.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ai_settings.rs",
@@ -1119,8 +1138,10 @@ uses = [
   "feature:audit-hardening",
   "feature:exec-watch",
   "feature:tpm-identity",
+  "feature:wire-encryption",
+  "setting:wire_encryption",
 ]
-plans = [32]
+plans = [32, 182]
 docs = [
   "docs/guide/getting-started.md",
   "docs/superpowers/specs/2026-11-05-install-update-subscription-design.md",
@@ -1139,6 +1160,7 @@ code = [
   "crates/orbivisorctl/src/cli.rs",
   "crates/orbivisorctl/src/client.rs",
   "crates/orbivisor-api/src/host_trust.rs",
+  "crates/orbivisor-api/src/wire_encryption.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster_upgrades.rs",
@@ -1157,6 +1179,7 @@ tests = [
   "crates/orbivisor-types/src/settings.rs",
   "crates/orbivisorctl/src/cli.rs",
   "crates/orbivisor-api/tests/openapi.rs",
+  "crates/orbivisor-api/tests/wire_encryption.rs",
 ]
 
 [[capability]]
@@ -2986,6 +3009,9 @@ code = [
   "web/src/vms/VmGuest.tsx",
   "web/src/vms/facts.ts",
   "web/src/vms/guest.ts",
+  "web/src/dashboard/VmUsageWidget.tsx",
+  "web/src/vms/UsageCell.tsx",
+  "web/src/vms/detail/OverviewTab.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/vtpm_api.rs",
@@ -3012,6 +3038,9 @@ tests = [
   "web/src/vms/VmGuest.test.tsx",
   "web/src/vms/guest.test.ts",
   "crates/orbivisor-reconciler/tests/ha.rs",
+  "web/src/dashboard/Home.test.tsx",
+  "web/src/vms/UsageCell.test.tsx",
+  "web/src/vms/detail/VmDetail.test.tsx",
 ]
 
 [[capability]]
@@ -5986,14 +6015,20 @@ uses = [
   "feature:network-zones",
   "priv:cluster.admin",
   "priv:permission.modify",
+  "error:vni_not_allowed",
+  "feature:evpn-zone",
+  "kind:port-mirror",
 ]
-plans = [7, 25, 107, 177]
+plans = [7, 25, 107, 177, 183, 185]
 docs = [
   "docs/guide/network.md#영역에-네트워크-만들기",
   "docs/guide/network.md#vxlan-네트워크",
   "docs/superpowers/specs/2026-11-03-network-sdn-design.md",
   "docs/superpowers/specs/2026-12-15-network-zones-design.md",
   "docs/superpowers/specs/2026-12-27-plan177-ft-design.md",
+  "docs/guide/network.md#evpn-영역",
+  "docs/superpowers/specs/2026-12-29-plan183-port-mirror-design.md",
+  "docs/superpowers/specs/2026-12-29-plan185-evpn-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/authz_routes.rs",
@@ -6018,6 +6053,9 @@ code = [
   "web/src/networks/create/network.ts",
   "web/src/networks/networks.ts",
   "web/src/networks/zones.ts",
+  "crates/orbivisor-api/src/error.rs",
+  "crates/orbivisor-cluster/src/state_machine.rs",
+  "crates/orbivisor-types/src/network_zone.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/network_zones.rs",
@@ -6031,6 +6069,12 @@ tests = [
   "web/src/networks/NetworksPage.test.tsx",
   "web/src/networks/create/network.test.ts",
   "crates/orbivisor-driver/src/net.rs",
+  "crates/orbivisor-api/src/network_zones.rs",
+  "crates/orbivisor-api/tests/evpn_zone.rs",
+  "crates/orbivisor-api/tests/port_mirrors.rs",
+  "crates/orbivisor-cluster/src/folders.rs",
+  "crates/orbivisor-types/src/network.rs",
+  "crates/orbivisorctl/src/cli.rs",
 ]
 
 [[capability]]
@@ -6042,21 +6086,30 @@ owns = []
 uses = [
   "kind:network",
   "kind:node",
+  "feature:evpn-zone",
+  "kind:network-zone",
 ]
-plans = [25]
+plans = [25, 185]
 docs = [
   "docs/guide/network.md#vxlan-네트워크",
   "docs/superpowers/specs/2026-11-03-network-sdn-design.md",
+  "docs/guide/network.md#evpn-영역",
+  "docs/superpowers/specs/2026-12-29-plan185-evpn-design.md",
 ]
 code = [
   "crates/orbivisor-driver/src/net.rs",
   "crates/orbivisord/src/bootstrap.rs",
   "crates/orbivisord/src/config.rs",
   "crates/orbivisord/src/overlay.rs",
+  "crates/orbivisor-types/src/evpn.rs",
 ]
 tests = [
   "crates/orbivisor-driver/tests/overlay.rs",
   "crates/orbivisord/tests/vxlan.rs",
+  "crates/orbivisor-driver/src/net.rs",
+  "crates/orbivisord/src/bootstrap.rs",
+  "crates/orbivisord/src/config.rs",
+  "crates/orbivisord/src/overlay.rs",
 ]
 [[capability]]
 id = "network-zones"
@@ -6086,12 +6139,19 @@ uses = [
   "priv:cluster.admin",
   "priv:system.read",
   "task:apply",
+  "error:vni_in_use",
+  "error:vni_not_allowed",
+  "feature:evpn-zone",
+  "kind:port-mirror",
 ]
-plans = [107]
+plans = [107, 183, 185]
 docs = [
   "docs/guide/network.md#영역네트워크서브넷",
-  "docs/guide/network.md#영역-넷",
+  "docs/guide/network.md#영역-다섯",
   "docs/superpowers/specs/2026-12-15-network-zones-design.md",
+  "docs/guide/network.md#evpn-영역",
+  "docs/superpowers/specs/2026-12-29-plan183-port-mirror-design.md",
+  "docs/superpowers/specs/2026-12-29-plan185-evpn-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/audit.rs",
@@ -6122,6 +6182,7 @@ code = [
   "web/src/networks/zones.ts",
   "web/src/networks/zones/ZoneCreate.tsx",
   "web/src/networks/zones/ZonesTab.tsx",
+  "web/src/networks/create/network.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/network_zones.rs",
@@ -6131,6 +6192,11 @@ tests = [
   "web/e2e/create.spec.ts",
   "web/src/networks/NetworksPage.test.tsx",
   "web/src/networks/create/network.test.ts",
+  "crates/orbivisor-api/src/network_zones.rs",
+  "crates/orbivisor-api/src/zone_keeper.rs",
+  "crates/orbivisor-api/tests/evpn_zone.rs",
+  "crates/orbivisor-types/src/network_zone.rs",
+  "crates/orbivisorctl/src/zone.rs",
 ]
 
 [[capability]]
@@ -6623,8 +6689,10 @@ uses = [
   "api:DELETE /nodes/{key}",
   "api:GET /cluster",
   "task:sdn-chassis-install",
+  "feature:sdn-failover",
+  "task:sdn-central-rebuild",
 ]
-plans = [65, 67, 74, 92]
+plans = [65, 67, 74, 92, 186]
 docs = [
   "docs/guide/network.md#설정하기",
   "docs/guide/web-ui.md#sdn-화면",
@@ -6662,6 +6730,10 @@ tests = [
   "crates/orbivisor-driver/src/ovn/host/tests.rs",
   "web/src/sdn/SdnPage.test.tsx",
   "web/src/sdn/sdn.test.ts",
+  "crates/orbivisor-types/src/sdn.rs",
+  "crates/orbivisorctl/src/sdn.rs",
+  "crates/orbivisord/src/config.rs",
+  "crates/orbivisord/src/sdn.rs",
 ]
 
 [[capability]]
@@ -6698,8 +6770,10 @@ uses = [
   "web:/sdn",
   "web:/nodes",
   "web:/nodes/:name",
+  "feature:sdn-failover",
+  "task:sdn-central-rebuild",
 ]
-plans = [65, 67, 89, 92]
+plans = [65, 67, 89, 92, 186]
 docs = [
   "docs/guide/network.md#설정하기",
   "docs/guide/network.md#ovnsync-raft에서-ovn으로",
@@ -6804,8 +6878,14 @@ uses = [
   "alert:sdn_lb_autoscale_max",
   "alert:sdn_lb_no_members",
   "feature:lb-metrics",
+  "alert:sdn_lb_certificate_expiring",
+  "alert:sdn_lb_server_errors",
+  "feature:lb-proxy",
+  "feature:lb-tls",
+  "feature:sdn-failover",
+  "task:sdn-central-rebuild",
 ]
-plans = [92, 178]
+plans = [92, 178, 186]
 docs = ["docs/guide/network.md#자동-관리-계획-92", "docs/superpowers/specs/2026-12-07-sdn-builtin-design.md", "docs/guide/network.md#sdn-경보"]
 code = [
   "crates/orbivisor-api/src/sdn_auto.rs",
@@ -6838,6 +6918,8 @@ tests = [
   "crates/orbivisord/tests/sdn.rs",
   "crates/orbivisord/tests/sdn_multinode.rs",
   "web/src/sdn/SdnAuto.test.tsx",
+  "crates/orbivisorctl/src/sdn.rs",
+  "crates/orbivisord/src/bootstrap.rs",
 ]
 
 [[capability]]
@@ -6865,8 +6947,9 @@ uses = [
   "error:sdn_busy",
   "error:lockdown_peers_outside",
   "error:sdn_central_on_node",
+  "task:sdn-central-rebuild",
 ]
-plans = [67, 79, 92, 171, 173]
+plans = [67, 79, 92, 171, 173, 186]
 docs = [
   "docs/guide/network.md#ovn-접근-잠금",
   "docs/superpowers/specs/2026-11-21-sdn-ovn-plan67-design.md",
@@ -6930,7 +7013,23 @@ owns = [
   "api:* /routers*",
   "api:DELETE /networks/{key}/router",
   "cli:router",
-  "cli:router *",
+  "cli:router create",
+  "cli:router delete",
+  "cli:router detach",
+  "cli:router external",
+  "cli:router external clear",
+  "cli:router external set",
+  "cli:router get",
+  "cli:router interface",
+  "cli:router interface add",
+  "cli:router interface remove",
+  "cli:router list",
+  "cli:router policy",
+  "cli:router policy add",
+  "cli:router policy remove",
+  "cli:router route",
+  "cli:router route add",
+  "cli:router route remove",
   "kind:router",
   "feature:sdn-routing",
   "feature:router-policies",
@@ -6958,8 +7057,11 @@ uses = [
   "priv:cluster.read",
   "kind:network",
   "kind:node",
+  "feature:evpn-zone",
+  "feature:router-bgp",
+  "feature:sdn-failover",
 ]
-plans = [66, 67, 139]
+plans = [66, 67, 139, 184, 185, 186]
 docs = [
   "docs/guide/network.md#라우터와-경로",
   "docs/guide/network.md#게이트웨이-ha",
@@ -6982,6 +7084,7 @@ code = [
   "web/src/routing/attachable.ts",
   "web/src/routing/create/RouterCreate.tsx",
   "web/src/routing/policies.ts",
+  "crates/orbivisor-types/src/network.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/ovn_sync/routing_tests.rs",
@@ -6995,6 +7098,7 @@ tests = [
   "terraform/internal/provider/acc_test.go",
   "web/src/routing/RoutersPage.test.tsx",
   "web/src/routing/policies.test.ts",
+  "crates/orbivisor-api/tests/router_bgp.rs",
 ]
 
 [[capability]]
@@ -7020,8 +7124,9 @@ uses = [
   "kind:network",
   "kind:node",
   "kind:router",
+  "feature:sdn-failover",
 ]
-plans = [66, 67]
+plans = [66, 67, 186]
 docs = [
   "docs/guide/network.md#외부공급자-네트워크와-노드-physnet",
   "docs/guide/network.md#게이트웨이-ha",
@@ -7037,6 +7142,8 @@ code = [
   "crates/orbivisorctl/src/routing.rs",
   "crates/orbivisord/src/sdn.rs",
   "web/src/nodes/NodeSdnSection.tsx",
+  "crates/orbivisor-api/src/ovn_sync/nb.rs",
+  "crates/orbivisor-api/src/routing.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/alerts/engine.rs",
@@ -7089,8 +7196,9 @@ uses = [
   "kind:router",
   "web:/vms/:name",
   "api:POST /rehearsals",
+  "feature:router-bgp",
 ]
-plans = [66, 67, 180]
+plans = [66, 67, 180, 184]
 docs = [
   "docs/guide/network.md#snat와-유동-ip",
   "docs/superpowers/specs/2026-11-20-sdn-ovn-plan66-design.md",
@@ -7185,13 +7293,16 @@ uses = [
   "api:GET /load-balancers/{key}/metrics",
   "api:GET /metrics/load-balancers",
   "feature:lb-metrics",
+  "feature:lb-proxy",
+  "feature:lb-tls",
 ]
-plans = [67, 88, 89, 156, 177, 180, 178]
+plans = [67, 88, 89, 156, 177, 178, 180, 184]
 docs = [
   "docs/guide/network.md#부하-분산",
   "docs/superpowers/specs/2026-11-21-sdn-ovn-plan67-design.md",
   "docs/guide/network.md",
   "docs/guide/network.md#sdn-경보",
+  "docs/guide/network.md#프록시로-나누기",
 ]
 code = [
   "crates/orbivisor-api/src/authz/mod.rs",
@@ -7218,6 +7329,14 @@ code = [
   "crates/orbivisor-types/src/lb_autoscale.rs",
   "crates/orbivisor-api/src/ft_api.rs",
   "web/src/lb/monitor/monitor.ts",
+  "crates/orbivisor-types/src/lb_proxy.rs",
+  "crates/orbivisor-types/src/router/bgp.rs",
+  "crates/orbivisord/src/router_bgp.rs",
+  "web/src/lb/MemberTable.tsx",
+  "web/src/lb/proxy/ProxyFields.tsx",
+  "web/src/lb/proxy/ProxySection.tsx",
+  "web/src/lb/proxy/RuleList.tsx",
+  "web/src/lb/proxy/TlsList.tsx",
 ]
 tests = [
   "crates/orbivisor-api/src/ovn_sync/services_tests.rs",
@@ -7233,6 +7352,9 @@ tests = [
   "crates/orbivisor-types/src/lb_autoscale.rs",
   "crates/orbivisor-api/tests/rehearsals.rs",
   "web/src/lb/monitor/MonitorTab.test.tsx",
+  "crates/orbivisor-api/tests/lb_proxy.rs",
+  "crates/orbivisor-types/src/lb_proxy.rs",
+  "crates/orbivisor-types/src/router/bgp.rs",
 ]
 
 [[capability]]
@@ -7417,6 +7539,12 @@ code = [
   "web/src/api/live.ts",
   "web/src/components/ListPending.tsx",
   "web/src/topology",
+  "web/src/topology/NodeView.tsx",
+  "web/src/topology/PathView.tsx",
+  "web/src/topology/SelectionPanel.tsx",
+  "web/src/topology/TopologyPage.tsx",
+  "web/src/topology/model.ts",
+  "web/src/topology/parts.tsx",
 ]
 tests = [
   "crates/orbivisor-api/src/topology.rs",
@@ -7424,8 +7552,8 @@ tests = [
   "crates/orbivisorctl/src/routing.rs",
   "web/e2e/vm.spec.ts",
   "web/src/topology/TopologyPage.test.tsx",
-  "web/src/topology/vertical.perf.test.tsx",
-  "web/src/topology/vertical.test.ts",
+  "web/src/test/topology.ts",
+  "web/src/topology/model.test.ts",
 ]
 
 [[capability]]
@@ -11272,8 +11400,10 @@ uses = [
   "feature:containers",
   "priv:audit.read",
   "priv:vm.container",
+  "kind:port-mirror",
+  "kind:tls-certificate",
 ]
-plans = [62, 83, 101, 102, 151, 175]
+plans = [62, 83, 101, 102, 151, 175, 178, 183]
 docs = [
   "docs/guide/folders.md#권한",
   "docs/guide/folders.md#위임과-상승-막기",
@@ -11299,6 +11429,7 @@ code = [
   "crates/orbivisor-api/src/realms.rs",
   "crates/orbivisor-api/src/two_factor.rs",
   "crates/orbivisor-types/src/auth.rs",
+  "crates/orbivisor-api/src/authz/owners.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/declarative/kinds/grant.rs",
@@ -11315,6 +11446,8 @@ tests = [
   "terraform/internal/provider/acc_test.go",
   "terraform/internal/resources/convert_test.go",
   "crates/orbivisor-api/tests/containers.rs",
+  "crates/orbivisor-api/tests/lb_tls.rs",
+  "crates/orbivisor-api/tests/port_mirrors.rs",
 ]
 
 [[capability]]
@@ -11368,6 +11501,9 @@ code = [
   "web/src/permissions/create/role.tsx",
   "web/src/permissions/grants.ts",
   "web/src/permissions/human.ts",
+  "web/src/permissions/i18n/en.json",
+  "web/src/permissions/i18n/ko.json",
+  "web/src/permissions/strings.ts",
 ]
 tests = [
   "web/src/inventory/Permissions.test.tsx",
@@ -11800,8 +11936,9 @@ uses = [
   "web:/vms/:name",
   "web:/vms/:name/edit",
   "feature:containers",
+  "feature:lb-proxy",
 ]
-plans = [104, 105, 106, 122, 123, 172, 175, 176]
+plans = [104, 105, 106, 122, 123, 172, 175, 176, 178]
 docs = [
   "docs/guide/security.md#보안-기준-점검",
   "docs/guide/security.md#점검-항목과-고치는-법",
@@ -12248,6 +12385,7 @@ uses = [
   "error:pool_unavailable",
   "error:internal",
   "feature:lb-metrics",
+  "feature:lb-proxy",
 ]
 plans = [60, 62, 81, 101, 178]
 docs = [
@@ -12276,6 +12414,7 @@ code = [
   "web/src/dashboard/ResourcesWidget.tsx",
   "crates/orbivisord/src/data-format.txt",
   "web/src/lb/monitor/monitor.ts",
+  "crates/orbivisord/src/metrics/lb_proxy.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/metrics_history.rs",
@@ -12339,8 +12478,10 @@ uses = [
   "error:not_found",
   "error:cluster_upgrading",
   "web:/settings",
+  "metric:orbivisor_port_mirror_dropped_packets_total",
+  "metric:orbivisor_port_mirror_sent_bytes_total",
 ]
-plans = [60, 62, 93, 94, 96, 111, 123]
+plans = [60, 62, 93, 94, 96, 111, 123, 183]
 docs = [
   "docs/guide/cluster.md#prometheus",
   "docs/superpowers/specs/2026-11-18-dashboard-metrics-notifications-design.md",
@@ -12370,6 +12511,7 @@ tests = [
   "crates/orbivisor-cluster/tests/health.rs",
   "crates/orbivisord/tests/metrics_history.rs",
   "web/src/settings/PrometheusSection.test.tsx",
+  "crates/orbivisor-api/src/prometheus.rs",
 ]
 
 [[capability]]
@@ -12455,8 +12597,21 @@ uses = [
   "alert:sdn_lb_no_members",
   "feature:lb-metrics",
   "feature:sdn-services",
+  "alert:evpn_down",
+  "alert:port_mirror_failed",
+  "alert:router_bgp_down",
+  "alert:sdn_lb_certificate_expiring",
+  "alert:sdn_lb_server_errors",
+  "alert:wire_encryption_failed",
+  "feature:evpn-zone",
+  "feature:lb-proxy",
+  "feature:lb-tls",
+  "feature:port-mirror",
+  "feature:router-bgp",
+  "feature:sdn-failover",
+  "feature:wire-encryption",
 ]
-plans = [60, 79, 82, 85, 177, 179, 181, 178]
+plans = [60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185]
 docs = [
   "docs/guide/cluster.md#경보-규칙",
   "docs/guide/cluster.md#여러-조건-규칙조건-트리",
@@ -12525,8 +12680,15 @@ uses = [
   "alert:pool_path_down",
   "alert:sdn_lb_autoscale_max",
   "alert:sdn_lb_no_members",
+  "alert:evpn_down",
+  "alert:port_mirror_failed",
+  "alert:router_bgp_down",
+  "alert:sdn_lb_certificate_expiring",
+  "alert:sdn_lb_server_errors",
+  "alert:wire_encryption_failed",
+  "feature:evpn-zone",
 ]
-plans = [82, 120, 181, 178]
+plans = [82, 120, 178, 181, 182, 183, 184, 185]
 docs = [
   "docs/guide/cluster.md#여러-조건-규칙조건-트리",
   "docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md",
@@ -12549,6 +12711,7 @@ code = [
   "web/src/rules/templates.ts",
   "web/src/rules/tree.ts",
   "crates/orbivisor-types/src/alert/sdn.rs",
+  "web/src/rules/RuleTree.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/alerts.rs",
@@ -12630,8 +12793,21 @@ uses = [
   "alert:sdn_lb_autoscale_max",
   "alert:sdn_lb_no_members",
   "feature:lb-metrics",
+  "alert:evpn_down",
+  "alert:port_mirror_failed",
+  "alert:router_bgp_down",
+  "alert:sdn_lb_certificate_expiring",
+  "alert:sdn_lb_server_errors",
+  "alert:wire_encryption_failed",
+  "feature:evpn-zone",
+  "feature:lb-proxy",
+  "feature:lb-tls",
+  "feature:port-mirror",
+  "feature:router-bgp",
+  "feature:sdn-failover",
+  "feature:wire-encryption",
 ]
-plans = [67, 75, 76, 79, 81, 82, 151, 170, 171, 172, 177, 181, 178]
+plans = [67, 75, 76, 79, 81, 82, 151, 170, 171, 172, 177, 178, 181, 182, 183, 184, 185]
 docs = [
   "docs/guide/cluster.md#기본-안전-규칙",
   "docs/superpowers/specs/2026-11-30-reliability-evidence-design.md",
@@ -12709,8 +12885,15 @@ uses = [
   "feature:san-connect",
   "alert:sdn_lb_autoscale_max",
   "alert:sdn_lb_no_members",
+  "alert:evpn_down",
+  "alert:port_mirror_failed",
+  "alert:router_bgp_down",
+  "alert:sdn_lb_certificate_expiring",
+  "alert:sdn_lb_server_errors",
+  "alert:wire_encryption_failed",
+  "feature:evpn-zone",
 ]
-plans = [60, 79, 111, 177, 181, 178]
+plans = [60, 79, 111, 177, 178, 181, 182, 183, 184, 185]
 docs = [
   "docs/guide/cluster.md#평가와-상태",
   "docs/guide/cluster.md#보내기와-보낸-기록",
@@ -13784,8 +13967,12 @@ uses = [
   "failure:apply_plan_expired",
   "failure:apply_step_failed",
   "failure:task_interrupted",
+  "feature:evpn-zone",
+  "feature:lb-tls",
+  "feature:router-bgp",
+  "kind:tls-certificate",
 ]
-plans = [73, 77, 102]
+plans = [73, 77, 102, 178, 184, 185]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
@@ -13812,6 +13999,9 @@ code = [
   "crates/orbivisor-types/src/task.rs",
   "crates/orbivisorctl/src/declarative.rs",
   "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/declarative/kinds/load_balancer.rs",
+  "crates/orbivisor-api/src/declarative/kinds/network.rs",
+  "crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -13821,6 +14011,8 @@ tests = [
   "crates/orbivisor-api/tests/workspaces.rs",
   "crates/orbivisor-api/tests/audit.rs",
   "crates/orbivisord/tests/declarative.rs",
+  "crates/orbivisor-api/tests/lb_proxy.rs",
+  "crates/orbivisor-api/tests/lb_tls.rs",
 ]
 
 [[capability]]
@@ -13838,8 +14030,12 @@ uses = [
   "error:secret_missing",
   "error:secret_target_changed",
   "feature:vm-ft",
+  "feature:evpn-zone",
+  "feature:lb-tls",
+  "feature:router-bgp",
+  "kind:tls-certificate",
 ]
-plans = [73, 82, 88, 177, 181]
+plans = [73, 82, 88, 177, 178, 181, 184, 185]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
@@ -13878,6 +14074,9 @@ code = [
   "crates/orbivisorctl/src/declarative.rs",
   "crates/orbivisorctl/src/main.rs",
   "crates/orbivisor-api/src/tasks/ft_protect.rs",
+  "crates/orbivisor-api/src/declarative/kinds/network_zone.rs",
+  "crates/orbivisor-api/src/declarative/kinds/router.rs",
+  "crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -13889,6 +14088,7 @@ tests = [
   "crates/orbivisor-api/src/declarative/kinds/notification_target.rs",
   "crates/orbivisor-api/src/declarative/kinds/secret.rs",
   "crates/orbivisor-api/tests/pools_nvme.rs",
+  "crates/orbivisor-api/tests/lb_tls.rs",
 ]
 
 [[capability]]
@@ -13929,8 +14129,12 @@ uses = [
   "api:DELETE /routers/{key}",
   "cli:apply",
   "cli:diff",
+  "feature:evpn-zone",
+  "feature:lb-tls",
+  "feature:router-bgp",
+  "kind:tls-certificate",
 ]
-plans = [73, 77, 88, 91, 102, 181]
+plans = [73, 77, 88, 91, 102, 178, 181, 184, 185]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
@@ -13976,6 +14180,7 @@ code = [
   "crates/orbivisor-types/src/history.rs",
   "crates/orbivisor-types/src/replication.rs",
   "crates/orbivisor-types/src/vm.rs",
+  "crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -13993,6 +14198,8 @@ tests = [
   "crates/orbivisorctl/src/web_cross.rs",
   "crates/orbivisor-api/tests/pools_chap.rs",
   "crates/orbivisor-api/tests/pools_nvme.rs",
+  "crates/orbivisor-api/tests/lb_proxy.rs",
+  "crates/orbivisor-api/tests/lb_tls.rs",
 ]
 [[capability]]
 id = "apply-sets"
@@ -14096,8 +14303,10 @@ uses = [
   "error:plan_blocked",
   "error:secret_missing",
   "error:secret_target_changed",
+  "feature:evpn-zone",
+  "kind:port-mirror",
 ]
-plans = [73, 181]
+plans = [73, 178, 181, 183, 184, 185]
 docs = [
   "docs/guide/declarative.md#설정-기록",
   "docs/guide/declarative.md#되돌리기",
@@ -14127,6 +14336,7 @@ code = [
   "crates/orbivisor-api/src/declarative/kinds/secret.rs",
   "crates/orbivisor-api/src/folders.rs",
   "crates/orbivisor-api/src/vms.rs",
+  "web/src/history/api.ts",
 ]
 tests = [
   "crates/orbivisor-api/src/history.rs",
@@ -14162,7 +14372,22 @@ owns = [
   "api:* /acme-dns*",
   "api:* /certificates*",
   "cli:cert",
-  "cli:cert *",
+  "cli:cert account",
+  "cli:cert account add",
+  "cli:cert account check",
+  "cli:cert account delete",
+  "cli:cert account get",
+  "cli:cert account list",
+  "cli:cert add",
+  "cli:cert delete",
+  "cli:cert dns",
+  "cli:cert dns add",
+  "cli:cert dns delete",
+  "cli:cert dns get",
+  "cli:cert dns list",
+  "cli:cert get",
+  "cli:cert list",
+  "cli:cert renew",
   "kind:acme-account",
   "kind:acme-dns",
   "kind:certificate",
@@ -14190,8 +14415,11 @@ uses = [
   "error:immutable",
   "error:invalid_acme",
   "error:no_node",
+  "feature:lb-proxy",
+  "feature:lb-tls",
+  "kind:load-balancer",
 ]
-plans = [73]
+plans = [73, 178]
 docs = ["docs/guide/cluster.md#api-인증서acme", "docs/superpowers/specs/2026-11-25-declarative-design.md"]
 code = [
   "crates/orbivisor-api/src/acme/api.rs",
@@ -14237,6 +14465,7 @@ code = [
   "web/src/certs/create/cert.tsx",
   "web/src/certs/create/dns.tsx",
   "web/src/rules/RuleTree.tsx",
+  "crates/orbivisor-api/src/load_balancers/tls.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/acme.rs",
@@ -14246,6 +14475,7 @@ tests = [
   "terraform/internal/provider/acc_test.go",
   "web/src/certs/CertificatesPage.test.tsx",
   "web/src/certs/create/requests.test.ts",
+  "crates/orbivisor-api/tests/lb_tls.rs",
 ]
 
 [[capability]]
@@ -15586,6 +15816,7 @@ code = [
   "crates/orbivisor-api/src/scheduler.rs",
   "web/src/i18n/ko.json",
   "web/src/vms/detail/HardwareTab.tsx",
+  "web/src/vms/facts.ts",
 ]
 tests = [
   "web/src/dashboard/ClusterDashboard.test.tsx",
@@ -16211,8 +16442,10 @@ uses = [
   "priv:cluster.admin",
   "task:state-backup",
   "api:GET /cluster/state-backup",
+  "feature:evpn-zone",
+  "kind:tls-certificate",
 ]
-plans = [172, 181]
+plans = [172, 178, 181, 184, 185]
 docs = [
   "docs/guide/cluster.md",
   "docs/superpowers/specs/2026-12-26-plan172-stored-secrets-design.md",
@@ -16367,10 +16600,12 @@ code = [
   "crates/orbivisor-types/src/update_bundle.rs",
   "crates/orbivisorctl/src/upgrade.rs",
   "crates/orbivisor-api/src/rollback_check.rs",
+  "web/src/settings/UpdateBundles.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/update_bundles.rs",
   "crates/orbivisor-types/src/update_bundle.rs",
+  "web/src/settings/ClusterUpgradeSection.test.tsx",
 ]
 
 [[capability]]
@@ -16469,6 +16704,8 @@ uses = [
   "priv:vm.delete",
   "priv:vm.power",
   "feature:lb-metrics",
+  "error:managed_vm",
+  "feature:lb-proxy",
 ]
 plans = [156, 178]
 docs = [
@@ -16487,6 +16724,7 @@ code = [
   "crates/orbivisor-types/src/alert/sdn.rs",
   "crates/orbivisor-types/src/metrics.rs",
   "crates/orbivisord/src/metrics/store.rs",
+  "crates/orbivisor-api/src/lb_proxy.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/lb_autoscale.rs",
@@ -16639,10 +16877,12 @@ code = [
   "web/src/test/setup.ts",
   "web/src/vms/VmListPage.tsx",
   "web/src/vms/detail/OverviewTab.tsx",
-  "web/src/vms/ft/FtNode.tsx",
   "web/src/vms/ft/i18n/en.json",
   "web/src/vms/ft/i18n/ko.json",
   "web/src/vms/ft/strings.ts",
+  "web/src/i18n/ko.json",
+  "web/src/vms/ft/FtRole.tsx",
+  "web/src/vms/ft/copyRow.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/ft.rs",
@@ -16881,6 +17121,8 @@ uses = [
   "error:not_found",
   "error:unauthorized",
   "error:lb_member_unreachable",
+  "feature:lb-proxy",
+  "feature:lb-tls",
 ]
 plans = [60, 67, 156, 178]
 docs = [
@@ -16924,6 +17166,7 @@ code = [
   "web/src/lb/monitor/i18n/en.json",
   "web/src/lb/monitor/i18n/ko.json",
   "web/src/lb/monitor/strings.ts",
+  "crates/orbivisor-types/src/lb_proxy.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/load_balancers/metrics.rs",
@@ -16942,4 +17185,494 @@ tests = [
   "web/src/lb/monitor/MonitorTab.test.tsx",
   "web/src/lb/monitor/monitor.test.ts",
   "web/src/components/tables.test.ts",
+  "crates/orbivisor-types/src/lb_proxy.rs",
+]
+
+[[capability]]
+id = "lb-proxy"
+domain = "network"
+title = "부하 분산 프록시 VM과 HTTP 규칙"
+status = "verified"
+owns = [
+  "feature:lb-proxy",
+  "cli:lb proxy",
+  "cli:lb proxy set",
+  "cli:lb proxy clear",
+  "cli:lb rule",
+  "cli:lb rule add",
+  "cli:lb rule remove",
+  "cli:lb rule clear",
+]
+uses = [
+  "api:GET /load-balancers/{key}",
+  "api:PATCH /load-balancers/{key}",
+  "api:POST /load-balancers",
+  "kind:load-balancer",
+  "web:/load-balancers",
+  "error:cluster_upgrading",
+  "error:invalid_load_balancer",
+  "error:forbidden",
+  "error:not_found",
+  "feature:sdn-services",
+  "feature:lb-autoscale",
+  "priv:vm.create",
+  "error:managed_vm",
+  "error:proxy_unavailable",
+  "error:quota_exceeded",
+  "cli:lb health set",
+]
+plans = [67, 156, 178]
+docs = [
+  "docs/guide/network.md#프록시로-나누기",
+  "docs/superpowers/specs/2026-12-27-plan178-lb-modes-design.md",
+]
+code = [
+  "crates/orbivisor-restore/src/agent/netlink.rs",
+  "packaging/restore-image/proxy.lock",
+  "packaging/restore-image/imagetool.py",
+  "packaging/restore-image/build.sh",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/declarative/kinds/load_balancer.rs",
+  "crates/orbivisor-api/src/lb_autoscale.rs",
+  "crates/orbivisor-api/src/lb_proxy.rs",
+  "crates/orbivisor-api/src/load_balancers.rs",
+  "crates/orbivisor-api/src/ovn_sync/lb.rs",
+  "crates/orbivisor-api/src/scheduler.rs",
+  "crates/orbivisor-api/src/vms.rs",
+  "crates/orbivisor-driver/src/lb_proxy.rs",
+  "crates/orbivisor-driver/src/qemu.rs",
+  "crates/orbivisor-restore/src/agent/proxy.rs",
+  "crates/orbivisor-types/src/lb_proxy.rs",
+  "crates/orbivisor-types/src/load_balancer.rs",
+  "crates/orbivisorctl/src/lb.rs",
+  "crates/orbivisord/src/lb_proxy.rs",
+  "web/src/lb/create/LbCreate.tsx",
+  "web/src/lb/lb.ts",
+  "web/src/lb/proxy/proxy.ts",
+  "web/src/lb/proxy/ProxyFields.tsx",
+  "web/src/lb/proxy/ProxySection.tsx",
+  "web/src/lb/proxy/RuleList.tsx",
+  "web/src/lb/proxy/strings.ts",
+]
+tests = [
+  "crates/orbivisor-restore/src/agent/netlink.rs",
+  "packaging/tests/restore-image-test.sh",
+  "crates/orbivisor-api/tests/lb_proxy.rs",
+  "crates/orbivisor-driver/src/lb_proxy.rs",
+  "crates/orbivisor-driver/src/qemu.rs",
+  "crates/orbivisor-types/src/lb_proxy.rs",
+  "crates/orbivisorctl/src/lb.rs",
+  "crates/orbivisord/src/lb_proxy.rs",
+  "web/src/lb/LoadBalancersPage.test.tsx",
+  "crates/orbivisor-driver/tests/lb_proxy.rs",
+]
+
+[[capability]]
+id = "lb-tls"
+domain = "network"
+title = "부하 분산 TLS와 올린 인증서"
+status = "verified"
+owns = [
+  "api:* /tls-certificates",
+  "api:* /tls-certificates/{key}",
+  "kind:tls-certificate",
+  "web:/tls-certificates",
+  "feature:lb-tls",
+  "alert:sdn_lb_certificate_expiring",
+  "cli:cert uploaded",
+  "cli:cert uploaded list",
+  "cli:cert uploaded add",
+  "cli:cert uploaded replace",
+  "cli:cert uploaded delete",
+  "cli:lb tls",
+  "cli:lb tls set",
+  "cli:lb tls redirect",
+  "cli:lb tls clear",
+]
+uses = [
+  "api:GET /load-balancers/{key}",
+  "api:PATCH /load-balancers/{key}",
+  "api:POST /load-balancers",
+  "kind:load-balancer",
+  "web:/load-balancers",
+  "error:cluster_upgrading",
+  "error:invalid_load_balancer",
+  "error:forbidden",
+  "error:not_found",
+  "feature:lb-proxy",
+  "kind:certificate",
+  "priv:cluster.admin",
+  "priv:network.config",
+  "error:invalid_tls_certificate",
+  "error:too_many_tls_certificates",
+  "error:certificate_in_use",
+  "error:revision_mismatch",
+  "error:fence_violation",
+]
+plans = [73, 172, 178]
+docs = [
+  "docs/guide/network.md#https",
+  "docs/superpowers/specs/2026-12-27-plan178-lb-modes-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/declarative/kinds/load_balancer.rs",
+  "crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs",
+  "crates/orbivisor-api/src/load_balancers.rs",
+  "crates/orbivisor-api/src/load_balancers/tls.rs",
+  "crates/orbivisor-api/src/tls_certificates.rs",
+  "crates/orbivisor-api/src/watch.rs",
+  "crates/orbivisor-restore/src/agent/proxy.rs",
+  "crates/orbivisor-restore/src/proxy.rs",
+  "crates/orbivisor-types/src/alert/sdn.rs",
+  "crates/orbivisor-types/src/lb_proxy.rs",
+  "crates/orbivisor-types/src/tls_certificate.rs",
+  "crates/orbivisorctl/src/cert.rs",
+  "crates/orbivisorctl/src/lb.rs",
+  "crates/orbivisord/src/lb_proxy.rs",
+  "web/src/lb/tls/TlsCertificatesPage.tsx",
+  "web/src/lb/tls/api.ts",
+  "web/src/lb/proxy/TlsList.tsx",
+  "web/src/lb/tls/strings.ts",
+]
+tests = [
+  "crates/orbivisor-api/src/load_balancers/tls.rs",
+  "crates/orbivisor-api/src/tls_certificates.rs",
+  "crates/orbivisor-api/tests/lb_tls.rs",
+  "crates/orbivisor-types/src/alert/sdn/tests.rs",
+  "crates/orbivisor-types/src/lb_proxy.rs",
+  "crates/orbivisorctl/src/lb.rs",
+  "crates/orbivisord/src/lb_proxy.rs",
+  "web/src/lb/tls/TlsCertificatesPage.test.tsx",
+]
+
+[[capability]]
+id = "lb-proxy-metrics"
+domain = "network"
+title = "프록시의 대상별 건강과 HTTP·TLS 지표"
+status = "verified"
+owns = [
+  "alert:sdn_lb_server_errors",
+]
+uses = [
+  "feature:lb-proxy",
+  "feature:lb-tls",
+  "feature:lb-metrics",
+  "api:GET /load-balancers/{key}/metrics",
+  "api:GET /load-balancers/{key}",
+  "api:GET /load-balancers",
+  "alert:sdn_lb_member_down",
+  "alert:sdn_lb_no_members",
+  "web:/load-balancers",
+]
+plans = [67, 178]
+docs = [
+  "docs/guide/network.md#부하-분산-모니터링",
+  "docs/superpowers/specs/2026-12-27-plan178-lb-modes-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisor-api/src/load_balancers.rs",
+  "crates/orbivisor-api/src/load_balancers/metrics.rs",
+  "crates/orbivisor-restore/src/agent/proxy.rs",
+  "crates/orbivisor-restore/src/proxy.rs",
+  "crates/orbivisor-types/src/alert/sdn.rs",
+  "crates/orbivisor-types/src/metrics.rs",
+  "crates/orbivisord/src/lb_proxy.rs",
+  "crates/orbivisord/src/metrics/history.rs",
+  "crates/orbivisord/src/metrics/lb_proxy.rs",
+  "crates/orbivisord/src/metrics/rrd.rs",
+  "web/src/lb/monitor/MonitorTab.tsx",
+  "web/src/lb/monitor/monitor.ts",
+]
+tests = [
+  "crates/orbivisor-api/src/load_balancers/metrics.rs",
+  "crates/orbivisor-api/tests/lb_proxy.rs",
+  "crates/orbivisor-restore/src/proxy.rs",
+  "crates/orbivisor-types/src/alert/sdn/tests.rs",
+  "crates/orbivisord/src/metrics/lb_proxy.rs",
+  "web/src/lb/monitor/MonitorTab.test.tsx",
+]
+
+[[capability]]
+id = "router-bgp"
+domain = "network"
+title = "SDN 라우터의 BGP 이웃과 경로 교환"
+status = "verified"
+owns = ["feature:router-bgp", "cli:router bgp", "cli:router bgp *", "alert:router_bgp_down"]
+uses = ["api:GET /routers", "api:GET /routers/{key}", "api:POST /routers", "api:PATCH /routers/{key}", "priv:network.config", "priv:cluster.admin", "priv:cluster.read", "kind:router", "kind:node", "feature:sdn-routing", "error:invalid_router", "error:cluster_upgrading", "web:/routers", "feature:evpn-zone"]
+plans = [66, 184, 185]
+docs = ["docs/guide/network.md#라우터의-bgp", "docs/superpowers/specs/2026-12-29-plan184-bgp-design.md"]
+code = ["crates/orbivisor-api/src/alerts/engine.rs", "crates/orbivisor-api/src/alerts/mod.rs", "crates/orbivisor-api/src/ovn_sync/nb.rs", "crates/orbivisor-api/src/routing.rs", "crates/orbivisor-api/src/watch.rs", "crates/orbivisor-driver/src/bgp/config.rs", "crates/orbivisor-driver/src/bgp/mod.rs", "crates/orbivisor-types/src/alert.rs", "crates/orbivisor-types/src/router/bgp.rs", "crates/orbivisor-types/src/sealed.rs", "crates/orbivisorctl/src/routing.rs", "crates/orbivisord/src/router_bgp.rs", "web/src/routing/RoutersPage.tsx", "web/src/routing/bgp/BgpSection.tsx", "web/src/routing/bgp/form.ts", "web/src/routing/bgp/NeighborFields.tsx"]
+tests = ["crates/orbivisor-api/src/ovn_sync/routing_tests.rs", "crates/orbivisor-api/tests/alerts.rs", "crates/orbivisor-api/tests/router_bgp.rs", "crates/orbivisor-driver/src/bgp/config.rs", "crates/orbivisor-types/src/alert.rs", "crates/orbivisor-types/src/router/bgp.rs", "crates/orbivisor-types/src/sealed.rs", "crates/orbivisorctl/src/routing.rs", "crates/orbivisord/src/router_bgp.rs", "web/src/routing/bgp/BgpSection.test.tsx", "crates/orbivisor-driver/src/bgp/mod.rs"]
+
+[[capability]]
+id = "sdn-two-node"
+domain = "network"
+title = "SDN 게이트웨이 장애 조치와 단일 중앙 재구성"
+status = "verified"
+owns = ["feature:sdn-failover", "task:sdn-central-rebuild"]
+uses = ["api:GET /sdn", "api:PUT /sdn/auto", "task:sdn-central-remove", "task:sdn-central-add", "task:sdn-lockdown", "feature:sdn-builtin", "feature:sdn", "error:sdn_exists", "error:sdn_busy", "kind:node", "kind:sdn"]
+plans = [66, 92, 142, 186]
+docs = ["docs/guide/network.md#게이트웨이-ha", "docs/guide/network.md#자동-관리-계획-92", "docs/superpowers/specs/2026-12-29-plan186-sdn-two-node-design.md"]
+code = ["crates/orbivisor-api/src/ovn_sync/mod.rs", "crates/orbivisor-api/src/ovn_sync/nb.rs", "crates/orbivisor-api/src/sdn.rs", "crates/orbivisor-api/src/sdn_auto.rs", "crates/orbivisor-api/src/sdn_ops.rs", "crates/orbivisor-api/src/tasks/sdn.rs", "crates/orbivisor-driver/src/ovn/host.rs", "crates/orbivisor-driver/src/ovn/status.rs", "crates/orbivisor-types/src/sdn.rs", "crates/orbivisor-types/src/sdn/auto.rs", "crates/orbivisord/src/checks.rs", "crates/orbivisord/src/sdn.rs"]
+tests = ["crates/orbivisor-api/src/ovn_sync/routing_tests.rs", "crates/orbivisor-api/tests/ovn_sync.rs", "crates/orbivisor-api/tests/sdn_tasks.rs", "crates/orbivisor-driver/src/ovn/status.rs", "crates/orbivisor-types/src/sdn.rs", "crates/orbivisor-types/src/sdn/auto/tests.rs", "crates/orbivisord/src/sdn.rs"]
+
+[[capability]]
+id = "wire-encryption"
+domain = "network"
+title = "노드 간 암호화"
+status = "verified"
+owns = [
+  "alert:wire_encryption_failed",
+  "api:GET /cluster/wire-encryption",
+  "api:POST /cluster/wire-encryption",
+  "cli:network encryption",
+  "cli:network encryption disable",
+  "cli:network encryption enable",
+  "cli:network encryption show",
+  "feature:wire-encryption",
+  "setting:wire_encryption",
+]
+uses = [
+  "error:cluster_upgrading",
+  "error:confirmation_required",
+  "error:forbidden",
+  "error:invalid_request",
+  "error:wire_not_ready",
+  "kind:node",
+  "priv:cluster.admin",
+  "priv:cluster.read",
+  "web:/sdn",
+  "feature:evpn-zone",
+]
+plans = [182, 185]
+docs = [
+  "docs/guide/network.md#노드-간-암호화",
+  "docs/superpowers/specs/2026-12-29-plan182-wire-encryption-design.md",
+  "docs/guide/network.md#evpn-영역",
+  "docs/superpowers/specs/2026-12-29-plan185-evpn-design.md",
+]
+code = [
+  "packaging/rpm/build-rpm.sh",
+  "packaging/rpm/orbivisor.spec",
+  "packaging/deb/orbivisor-sysctl.conf",
+  "packaging/deb/build-deb.sh",
+  "packaging/deb/control.in",
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/lib.rs",
+  "crates/orbivisor-api/src/wire_encryption.rs",
+  "crates/orbivisor-driver/src/wire.rs",
+  "crates/orbivisor-peer/src/server.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisor-types/src/settings.rs",
+  "crates/orbivisor-types/src/wire.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisorctl/src/wire.rs",
+  "crates/orbivisord/src/member.rs",
+  "crates/orbivisord/src/wire.rs",
+  "web/src/sdn/SdnPage.tsx",
+  "web/src/sdn/WireCard.tsx",
+  "crates/orbivisor-driver/src/bgp/mod.rs",
+  "crates/orbivisor-peer/src/wire_keys.rs",
+]
+tests = [
+  "crates/orbivisor-api/tests/alerts.rs",
+  "crates/orbivisor-api/tests/wire_encryption.rs",
+  "crates/orbivisor-driver/src/wire.rs",
+  "crates/orbivisor-driver/tests/wire.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/wire.rs",
+  "crates/orbivisorctl/src/wire.rs",
+  "crates/orbivisord/src/wire.rs",
+  "web/src/sdn/WireCard.test.tsx",
+  "crates/orbivisor-driver/src/bgp/mod.rs",
+]
+
+[[capability]]
+id = "port-mirroring"
+domain = "network"
+title = "포트 미러링"
+status = "verified"
+owns = [
+  "alert:port_mirror_failed",
+  "api:DELETE /port-mirrors/{key}",
+  "api:GET /port-mirrors",
+  "api:GET /port-mirrors/{key}",
+  "api:GET /vms/{key}/port-mirrors",
+  "api:POST /port-mirrors",
+  "api:PUT /port-mirrors/{key}",
+  "cli:network mirror",
+  "cli:network mirror create",
+  "cli:network mirror delete",
+  "cli:network mirror list",
+  "cli:network mirror show",
+  "cli:network mirror update",
+  "feature:port-mirror",
+  "kind:port-mirror",
+  "metric:orbivisor_port_mirror_dropped_packets_total",
+  "metric:orbivisor_port_mirror_sent_bytes_total",
+  "web:/port-mirrors",
+]
+uses = [
+  "error:cluster_upgrading",
+  "error:forbidden",
+  "error:invalid_request",
+  "error:mirror_session_in_use",
+  "error:name_taken",
+  "error:not_found",
+  "error:port_mirror_limit",
+  "error:revision_mismatch",
+  "error:vni_in_use",
+  "kind:network",
+  "kind:node",
+  "kind:vm",
+  "priv:cluster.admin",
+  "priv:cluster.read",
+  "priv:system.read",
+  "setting:wire_encryption",
+]
+plans = [183]
+docs = [
+  "docs/guide/network.md#포트-미러링",
+  "docs/superpowers/specs/2026-12-29-plan183-port-mirror-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/error.rs",
+  "crates/orbivisor-api/src/lib.rs",
+  "crates/orbivisor-api/src/port_mirrors.rs",
+  "crates/orbivisor-api/src/prometheus.rs",
+  "crates/orbivisor-api/src/resources.rs",
+  "crates/orbivisor-cluster/src/exclusive.rs",
+  "crates/orbivisor-cluster/src/state_machine.rs",
+  "crates/orbivisor-driver/src/net.rs",
+  "crates/orbivisor-driver/src/port_mirror.rs",
+  "crates/orbivisor-driver/src/wire.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/flow_watch.rs",
+  "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisor-types/src/port_mirror.rs",
+  "crates/orbivisor-types/src/settings.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisorctl/src/client.rs",
+  "crates/orbivisorctl/src/port_mirror.rs",
+  "crates/orbivisord/src/member.rs",
+  "crates/orbivisord/src/port_mirror.rs",
+  "web/src/App.tsx",
+  "web/src/sdn/mirrors/PortMirrorsPage.tsx",
+  "web/src/sdn/mirrors/api.ts",
+  "web/src/sdn/mirrors/vm.ts",
+  "web/src/vms/detail/HardwareTab.tsx",
+]
+tests = [
+  "crates/orbivisor-api/src/prometheus.rs",
+  "crates/orbivisor-api/tests/alerts.rs",
+  "crates/orbivisor-api/tests/port_mirrors.rs",
+  "crates/orbivisor-cluster/src/folders.rs",
+  "crates/orbivisor-driver/src/port_mirror.rs",
+  "crates/orbivisor-driver/tests/port_mirror.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/port_mirror/tests.rs",
+  "crates/orbivisorctl/src/port_mirror.rs",
+  "crates/orbivisord/src/port_mirror.rs",
+  "web/src/sdn/mirrors/PortMirrorsPage.test.tsx",
+]
+
+[[capability]]
+id = "evpn-zones"
+domain = "network"
+title = "EVPN 영역"
+status = "verified"
+owns = [
+  "alert:evpn_down",
+  "feature:evpn-zone",
+]
+uses = [
+  "api:DELETE /network-zones/{key}",
+  "api:GET /network-zones",
+  "api:GET /network-zones/{key}",
+  "api:POST /network-zones",
+  "api:POST /networks",
+  "api:PUT /network-zones/{key}",
+  "cli:zone create",
+  "cli:zone update",
+  "error:cluster_upgrading",
+  "error:invalid_request",
+  "error:secret_missing",
+  "error:secret_target_changed",
+  "error:vni_in_use",
+  "error:vni_not_allowed",
+  "error:zone_backing_in_use",
+  "error:zone_in_use",
+  "error:zone_not_found",
+  "feature:network-zones",
+  "feature:wire-encryption",
+  "kind:network",
+  "kind:network-zone",
+  "kind:node",
+  "kind:port-mirror",
+  "priv:cluster.admin",
+  "priv:network.config",
+  "priv:system.read",
+  "web:/networks",
+]
+plans = [185]
+docs = [
+  "docs/guide/network.md#evpn-영역",
+  "docs/superpowers/specs/2026-12-29-plan185-evpn-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/alerts/engine.rs",
+  "crates/orbivisor-api/src/alerts/mod.rs",
+  "crates/orbivisor-api/src/alerts/trees.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/declarative/kinds/network.rs",
+  "crates/orbivisor-api/src/declarative/kinds/network_zone.rs",
+  "crates/orbivisor-api/src/declarative/kinds/secret.rs",
+  "crates/orbivisor-api/src/network_zones.rs",
+  "crates/orbivisor-api/src/resources.rs",
+  "crates/orbivisor-api/src/watch.rs",
+  "crates/orbivisor-cluster/src/exclusive.rs",
+  "crates/orbivisor-driver/src/bgp/config.rs",
+  "crates/orbivisor-driver/src/bgp/mod.rs",
+  "crates/orbivisor-driver/src/net.rs",
+  "crates/orbivisor-driver/src/wire.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/evpn.rs",
+  "crates/orbivisor-types/src/history.rs",
+  "crates/orbivisor-types/src/manifest.rs",
+  "crates/orbivisor-types/src/network_zone.rs",
+  "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisor-types/src/router/bgp.rs",
+  "crates/orbivisor-types/src/sealed.rs",
+  "crates/orbivisorctl/src/routing.rs",
+  "crates/orbivisorctl/src/zone.rs",
+  "crates/orbivisord/src/overlay.rs",
+  "crates/orbivisord/src/router_bgp.rs",
+  "web/src/networks/zones/EvpnSection.tsx",
+  "web/src/networks/zones/ZoneCreate.tsx",
+  "web/src/networks/zones/ZonesTab.tsx",
+  "web/src/routing/bgp/form.ts",
+]
+tests = [
+  "crates/orbivisor-api/src/network_zones.rs",
+  "crates/orbivisor-api/tests/alerts.rs",
+  "crates/orbivisor-api/tests/evpn_zone.rs",
+  "crates/orbivisor-cluster/src/exclusive.rs",
+  "crates/orbivisor-driver/src/bgp/config.rs",
+  "crates/orbivisor-driver/src/bgp/mod.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/evpn.rs",
+  "crates/orbivisor-types/src/router/bgp.rs",
+  "crates/orbivisor-types/src/sealed.rs",
+  "crates/orbivisorctl/src/zone.rs",
+  "crates/orbivisord/src/overlay.rs",
+  "crates/orbivisord/src/router_bgp.rs",
+  "web/src/networks/NetworksPage.test.tsx",
 ]

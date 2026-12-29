@@ -1,6 +1,6 @@
 # guest-agent
 
-> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 59, 96, 158, 160 · 안내서 `docs/guide/vms.md#게스트-에이전트`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 compute · 계보 계획 59, 96, 158, 160 · 안내서 `docs/guide/vms.md#게스트-에이전트`
 
 ## Purpose
 
@@ -659,6 +659,16 @@ CLI `vm guest password`는 비밀번호를 터미널에서 두 번 묻거나 표
 - **WHEN** 서버가 409 `guest_agent_unavailable`로 답한다
 - **THEN** 창에 서버가 준 까닭을 보인다
 
+### Requirement: VM 메모리 비율은 게스트가 알려 준 전체와 사용 가능량으로 구한다
+
+웹은 실행·이동 중인 VM의 `answered` 응답에 양수인 `info.metrics.mem_total`이 있을 때 전체에서 `mem_available`을 뺀 양을 0 이상으로 제한해 MiB로 환산해야 한다(SHALL).
+
+#### Scenario: 게스트 응답과 노드 지표를 함께 받는다
+
+- **WHEN** 노드 현재 값이 있고 게스트가 전체보다 큰 사용 가능량을 보낸다
+- **THEN** 게스트 사용량은 0이다. 홈·VM 목록·개요에서 비율과 노드가 쓴 메모리를 구분한다
+- **AND** 꺼졌거나 답이 없거나 전체가 0이면 게스트 계산 결과는 없다. 노드의 현재 사용량을 VM 할당량으로 나눠 대신 표시하지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -692,6 +702,7 @@ CLI `vm guest password`는 비밀번호를 터미널에서 두 번 묻거나 표
 | CLI는 비밀번호를 인자로 받지 않는다 | `crates/orbivisorctl/src/firmware.rs::guest_password` `crates/orbivisorctl/src/firmware.rs::read_guest_password` | `crates/orbivisorctl/src/firmware.rs::the_password_is_the_first_line_of_stdin` `crates/orbivisorctl/src/cli.rs::firmware_reset_and_guest_requests` | 시험 |
 | 웹의 게스트 탭은 알린 정보나 답하지 않은 까닭을 보인다 | `web/src/vms/VmGuest.tsx::VmGuestCard` `web/src/vms/VmGuest.tsx::VmGuestTab` `web/src/vms/AgentCapabilities.tsx::AgentCapabilities` `web/src/vms/guest.ts::useGuest` | `web/src/vms/VmGuest.test.tsx` `web/src/vms/guest.test.ts` | 시험 |
 | 웹은 새로 고침과 비밀번호 창을 서버 규칙에 맞춘다 | `web/src/vms/VmGuest.tsx::GuestPasswordDialog` `web/src/vms/VmGuest.tsx::VmGuestTab` `web/src/vms/guest.ts::guestPasswordErrors` `web/src/vms/facts.ts::useGuestInfos` | `web/src/vms/VmGuest.test.tsx` `web/src/vms/guest.test.ts` | 시험 |
+| VM 메모리 비율은 게스트가 알려 준 전체와 사용 가능량으로 구한다 | `web/src/vms/facts.ts::guestMemory` `web/src/vms/UsageCell.tsx::UsageCell` `web/src/dashboard/VmUsageWidget.tsx::UsageCell` `web/src/vms/detail/OverviewTab.tsx::UsageTiles` | `web/src/vms/UsageCell.test.tsx` `web/src/vms/detail/VmDetail.test.tsx` `web/src/dashboard/Home.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -785,3 +796,4 @@ CLI `vm guest password`는 비밀번호를 터미널에서 두 번 묻거나 표
     비밀번호 바꾸기는 `qemu-ga`가 돌고 있어도 409다(종료는 ACPI로 넘어간다).
   - 의문: 새로 묻기는 명령마다 5초까지 기다려 가장 나쁠 때 25초 한도에 닿을 수 있다. 그때 다른 노드의 VM은 모아 둔 정보가 있어도 `unreachable`이다.
   - Q-296 해소. 앱 감시 모드가 `crates/orbivisor-qemu/src/qga.rs`에서 `orbivisor-health`를 호출한다.
+- **증분 근거** — 게스트 계산 함수는 이동 중에도 값을 받을 수 있다. VM 목록과 개요는 실행 중이며 사용 지표를 읽은 경우에 값을 표시한다. 가용량 초과와 전체 0은 [별도 모의 시험](../../reviews/93aabc94/reproduction.md)으로 확인했다.

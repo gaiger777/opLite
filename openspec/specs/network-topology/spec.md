@@ -1,12 +1,11 @@
 # network-topology
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 network · 계보 계획 67, 132 · 안내서 `docs/guide/network.md#토폴로지`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 67, 132 · 안내서 `docs/guide/network.md#토폴로지`
 
 ## Purpose
 
-네트워크 구성도는 네트워크·라우터·게이트웨이·부하 분산기·유동 IP·VM이 어떻게 이어졌는지를 그림 하나로 보인다. API가 부른 사람이 볼 수 있는
-것만 담은 재료를 한 응답으로 주고, 웹이 그것을 위에서 아래로 층을 쌓은 그림이나 목록으로, CLI가 글 나무로 보인다. VM이 바깥까지 어느 길로
-나가는지, 어느 네트워크에 무엇이 붙었는지 한눈에 보려는 운영자와 테넌트가 쓴다. 읽기만 하고 아무것도 바꾸지 않는다.
+네트워크 구성도는 사용자가 볼 수 있는 네트워크와 VM, 라우터, 부하 분산기, 유동 IP를 연결한다. 운영자는 웹에서 외부부터 VM까지의 통신 경로를 따라가거나
+노드별 배치와 한 노드가 멈췄을 때의 영향을 살펴본다. CLI는 같은 API의 자료를 글 나무로 보여 준다. 구성도 자체는 연결 설정을 바꾸지 않는다.
 
 ## Requirements
 
@@ -148,14 +147,19 @@ API는 부른 사람이 루트의 `cluster.read`를 갖지 못했으면 VM의 `n
 
 ### Requirement: OVN의 지금 상태는 `live=true`일 때만 읽는다
 
-API는 `live`가 참일 때만, 담을 라우터에 외부가 있으면 게이트웨이 주인을, 담을 부하 분산기에 건강 검사가 있으면 멤버 건강을 OVN에서 읽고, 읽지 못해도 구성도를
-200으로 답해야 한다(SHALL).
+API는 `live`가 참일 때만, 담을 라우터에 외부가 있으면 게이트웨이 주인을, 건강 검사를 켠 부하 분산기가 있으면 프록시와 OVN의 관측을 함께 읽고 OVN 조회 실패만으로는 구성도 응답을 실패시키지 않아야 한다(SHALL).
 
 #### Scenario: `live`를 주지 않았다
 
 - **GIVEN** 외부가 있고 게이트웨이 후보가 있는 라우터 `r1`과 건강 검사를 켠 부하 분산기 `web`이 있다
 - **WHEN** `GET /network-topology`를 부른다
 - **THEN** `r1`의 `gateway.state`는 `unknown`이고 `web`의 닿는 멤버의 `health`는 `unchecked`다
+
+#### Scenario: 프록시가 실제로 요청을 받고 있다
+
+- **WHEN** `live=true`이고 건강 검사를 켠 부하 분산기에 프록시 설정과 `status.proxy.serving=true`가 있다
+- **THEN** 멤버 건강을 프록시 관측으로 판정한다. 직접 분산하는 경우에는 OVN 정보를 사용한다
+- **AND** OVN 조회 오류는 관측 부재로 처리하되 프록시 자료를 모으는 함수가 돌려준 API 오류는 호출자에게 전달한다
 
 #### Scenario: OVN을 읽지 못했다
 
@@ -201,6 +205,11 @@ API는 외부가 있는 라우터의 게이트웨이 주인을 OVN에서 읽었�
 
 API는 부하 분산기마다 VIP·외부 VIP와 멤버의 건강을 주되, 멤버의 `vm`은 응답의 `vms`에 든 VM일 때만 적고 부른 사람이 읽을 수 없는 VM이면 `ip`도 빼야
 한다(SHALL).
+
+#### Scenario: 같은 포트에 프로토콜만 다른 리스너가 있다
+
+- **WHEN** 443, 80, 443 포트의 리스너가 있는 부하 분산기를 구성도에 넣는다
+- **THEN** `ports`에 `[80, 443]`을 담는다. 공개할 수 있는 멤버의 수와 관계없이 설정의 포트 번호를 정렬하고 중복을 뺀다
 
 #### Scenario: 멤버 VM을 볼 수 없는 테넌트
 
@@ -317,292 +326,7 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 #### Scenario: 처음부터 읽지 못한다
 
 - **WHEN** 화면을 열어 처음 부른 `live=false`가 실패한다
-- **THEN** 그림과 목록 대신 그 오류의 글이 나온다
-
-### Requirement: 그림은 바깥에서 VM까지 위에서 아래로 층을 쌓는다
-
-웹 화면은 공급자 네트워크, 라우터와 그 인터페이스 네트워크, 라우터 없는 SDN 네트워크, 단순 네트워크 차례로 층을 쌓고 저마다 네트워크 아래에 부하 분산기와 VM 카드를 놓되,
-같은 자료이면 응답의 차례와 상관없이 같은 그림을 그려야 한다(SHALL).
-
-#### Scenario: 층의 차례
-
-- **GIVEN** 공급자 `ext`, 라우터 `r1`(인터페이스 `t1`·`t2`), 라우터 없는 `t3`, 단순 네트워크 `lan`이 있다
-- **WHEN** 그림을 그린다
-- **THEN** 위에서부터 `ext`, `r1`, `t1`, `t2`, `t3`, `lan` 차례이고 `r1`과 `ext`가 업링크 선으로 이어진다
-
-#### Scenario: 휴대폰 폭
-
-- **GIVEN** 공급자 네트워크 둘, 라우터 넷, VM 140대의 구성도다
-- **WHEN** 그림을 폭 1440px·1024px·390px로 그린다
-- **THEN** 세 폭 모두 카드끼리 겹치지 않고 그림 밖으로 나가지 않으며, 560px보다 좁은 390px에서는 카드가 한 열이다
-
-### Requirement: 카드와 버스는 그 리소스의 지금 값을 보인다
-
-웹 화면은 라우터 카드에 게이트웨이·NAT 주소·유동 IP 수·부하 분산기 수를, 네트워크 버스에 종류·CIDR·MTU와 옮기기의 진행 수를, VM 카드에 전원 색·그 네트워크의
-주소·유동 IP를, 부하 분산기 카드에 VIP·외부 VIP·멤버 수를 보여야 한다(SHALL).
-
-#### Scenario: 라우터 카드
-
-- **GIVEN** `r1`의 외부 주소가 `203.0.113.2`이고 활성 게이트웨이는 `node-a`다. `r1`의 네트워크에 유동 IP가 붙은 VM 하나와 부하 분산기 하나가 있다
-- **WHEN** 그림을 그린다
-- **THEN** `r1`의 카드에 "활성 게이트웨이 node-a", "NAT 203.0.113.2", "유동 IP 1개", "부하 분산기 1개"가 나온다
-
-#### Scenario: 게이트웨이 노드가 없는 라우터
-
-- **WHEN** `gateway.state`가 `no-candidate`인 라우터를 그린다
-- **THEN** 카드의 테두리가 경고 색이고 "게이트웨이 노드 없음"이 나온다
-
-#### Scenario: VM 카드
-
-- **GIVEN** `web`은 `t1`의 `10.10.0.2`와 `t2`의 `10.20.0.2`를 가졌고, `db`에는 유동 IP `203.0.113.120`이, `old`에는 주소가 없는 NIC 하나가 있다
-- **WHEN** 그림을 그린다
-- **THEN** `t1` 아래 `web`의 카드에는 `10.10.0.2`와 "NIC 2개"가, `db`의 카드에는 `203.0.113.120`이, `old`의 카드에는 주소 대신 전원 상태가 나온다
-- **AND** 유동 IP의 `state`가 `unrouted`이면 그 주소가 경고 색이다
-
-#### Scenario: 옮기는 중인 네트워크
-
-- **GIVEN** 응답의 `lan`에 `moved`가 1, `total`이 2인 `migration`이 있다
-- **WHEN** 그림이나 목록을 본다
-- **THEN** `lan`의 이름 옆에 "SDN으로 옮기는 중: 2개 중 1개"가 경고 색으로 나온다
-
-#### Scenario: 응답하지 않는 멤버
-
-- **GIVEN** 부하 분산기의 멤버 둘 가운데 하나의 `health`가 `online`, 하나가 `offline`이다
-- **WHEN** 그림을 그린다
-- **THEN** 그 카드에 "2개 중 1개 살아 있음"이 위험 색으로 나온다
-
-### Requirement: 여러 NIC를 가진 VM은 붙은 네트워크마다 카드가 있다
-
-웹 화면은 VM을 NIC가 붙은 네트워크마다 카드 하나로 그리고, 꺼지거나 실패한 VM의 선은 점선으로 그려야 한다(SHALL).
-
-#### Scenario: 두 네트워크에 붙은 VM
-
-- **GIVEN** 켜진 VM `web`이 `t1`과 `t2`에, 꺼진 VM `db`가 `t1`에 붙어 있다
-- **WHEN** 그림을 그린다
-- **THEN** `web`의 카드가 `t1`과 `t2` 아래에 하나씩 있고 저마다 그 네트워크의 주소를 보인다
-- **AND** `db`의 선은 점선이고 `web`의 선은 실선이다
-
-#### Scenario: 한 네트워크에 NIC가 둘
-
-- **WHEN** VM의 NIC 둘이 같은 네트워크에 붙어 있다
-- **THEN** 카드는 하나이고 두 NIC의 주소를 함께 보인다
-
-### Requirement: VM이 많은 네트워크는 접어 둔다
-
-웹 화면은 한 네트워크의 VM이 24대(카드가 한 열이면 8대)를 넘으면 그보다 하나 적게만 카드로 그리고 나머지는 "VM N대 더 보기" 카드 하나로 접어야 한다(SHALL).
-
-#### Scenario: VM 30대
-
-- **GIVEN** `t3`에 VM 30대가 있다
-- **WHEN** 넓은 화면에서 그림을 연다
-- **THEN** 카드 23장과 "VM 7대 더 보기"가 있다
-- **AND** 그것을 누르면 30대가 모두 보이고 끝에 "접기" 카드가 생기며, 키보드 초점은 새로 보인 첫 VM으로 간다
-
-### Requirement: 라우터가 여럿이고 네트워크가 많으면 라우터 묶음을 접은 채 연다
-
-웹 화면은 라우터가 둘 이상이고 라우터 아래 네트워크가 12개를 넘으면 라우터 묶음을 모두 접어 그 아래 네트워크와 VM 대신 라우터 카드에 네트워크 수와
-VM 수를 보이고, 사용자가 펼치거나 접은 묶음은 다시 읽어도 그대로 두어야 한다(SHALL).
-
-#### Scenario: 문턱
-
-- **WHEN** 라우터 셋에 네트워크가 12개일 때와 15개일 때 그림을 연다
-- **THEN** 12개면 펼친 채이고, 15개면 외부 네트워크와 라우터 카드 셋과 그 "펼치기" 단추만 있고 라우터 아래의 네트워크와 VM 카드는 없다
-- **AND** 라우터가 하나면 네트워크가 20개여도 접지 않는다
-
-#### Scenario: 펼친 뒤 VM이 늘었다
-
-- **GIVEN** 접힌 그림에서 `r01`만 펼쳤다
-- **WHEN** VM이 하나 늘어 그림을 다시 읽는다
-- **THEN** `r01`은 펼친 채, 다른 라우터는 접힌 채다
-
-### Requirement: 여러 라우터에 붙은 네트워크는 한 번만 그린다
-
-웹 화면은 그림에서 라우터 둘 이상이 인터페이스로 가진 네트워크를 이름 차례로 펼친 첫 라우터 아래에만 그리고 "라우터 N개" 꼬리표와 나머지 라우터의 이름을 붙이되, 볼 수 있는
-라우터만 세어야 한다(SHALL).
-
-#### Scenario: 라우터 둘이 함께 쓴다
-
-- **GIVEN** `net-00-00`이 `r00`과 `r01`에 붙어 있고 `r01`만 펼쳤다
-- **WHEN** 그림을 그린다
-- **THEN** `net-00-00`은 `r01` 아래에 한 번 있고 꼬리표는 "라우터 2개", 다른 라우터는 `r00`이다
-
-#### Scenario: 다른 라우터를 볼 수 없다
-
-- **GIVEN** 서버가 `r01`을 `hidden.routers`로만 알렸다
-- **WHEN** 그림을 그린다
-- **THEN** `net-00-00`에 꼬리표가 없다
-
-### Requirement: 찾기와 거르기는 맞는 것과 바깥까지의 길만 남긴다
-
-웹 화면은 찾는 말이 이름·주소·유동 IP에 든 VM과 그 네트워크, 이름·CIDR에 든 네트워크(이름이 맞은 라우터의 인터페이스와 이름·VIP·외부 VIP가 맞은 부하 분산기의 네트워크
-포함)와 그 VM, 거기서 바깥까지의 라우터와 외부 네트워크만 남기고, 노드와 VM 상태로 거르면 VM만 거르며, 그림과 목록에 똑같이 걸어야 한다(SHALL).
-
-#### Scenario: VM을 찾는다
-
-- **GIVEN** VM `db`가 `t1`에 있고 `t1`은 `r1`을 거쳐 `ext`로 나간다
-- **WHEN** 찾기에 `DB`를 넣는다
-- **THEN** VM은 `db`만, 네트워크는 `t1`과 `ext`만, 라우터는 `r1`만 남는다
-- **AND** `t1`의 부하 분산기 `web-lb`는 찾는 말에 맞지 않아도 남는다
-
-#### Scenario: 네트워크를 찾는다
-
-- **GIVEN** VM `web`이 `t1`과 `t2`에, `db`가 `t1`에 붙어 있고 두 네트워크 모두 `r1`을 거쳐 `ext`로 나간다
-- **WHEN** 찾기에 `t2`를 넣는다
-- **THEN** 네트워크는 `t2`와 `ext`만, VM은 이름이 맞지 않아도 `t2`에 붙은 `web`만 남는다
-
-#### Scenario: 공급자 네트워크로 거른다
-
-- **WHEN** 네트워크 거르기에서 `ext`를 고른다
-- **THEN** `ext`와 그것을 외부로 쓰는 라우터만 남고 그 라우터의 다른 네트워크는 남지 않는다
-
-#### Scenario: 맞는 것이 없다
-
-- **WHEN** 찾기에 `no-such-thing`을 넣는다
-- **THEN** 그림 대신 맞는 것이 없다는 한 줄이 나온다
-
-#### Scenario: 감추기
-
-- **WHEN** "단순 네트워크 감추기"와 "VM 감추기"를 켠다
-- **THEN** 그림에 단순 네트워크와 VM 카드가 없고 부하 분산기 카드는 남는다
-
-#### Scenario: 네트워크 폴더로 거른다
-
-- **GIVEN** 네트워크 폴더 `/tenant-a`가 있다
-- **WHEN** 네트워크 폴더 거르기에서 `/tenant-a`를 고른다
-- **THEN** 그 폴더의 id를 `folder`에 주어 구성도를 다시 읽는다
-
-#### Scenario: 고를 것이 없는 거르기
-
-- **GIVEN** 노드를 볼 수 없어 응답의 VM에 `node`가 하나도 없고, 볼 수 있는 네트워크 폴더와 공간도 없다
-- **WHEN** 구성도를 연다
-- **THEN** 거르기에 노드와 네트워크 폴더가 없고 네트워크와 VM 상태만 있다
-
-#### Scenario: 화면을 다시 연다
-
-- **GIVEN** 찾기에 `db`를 넣고 라우터 `r1`에 초점을 두었다
-- **WHEN** 같은 주소로 화면을 새로 연다
-- **THEN** 초점은 `r1`에 그대로이고 찾기와 거르기는 비어 있다
-
-### Requirement: 초점 보기는 고른 것과 바로 이웃만 남긴다
-
-웹 화면은 라우터·네트워크·VM에서 F 키나 과녁 표시를 누르면 주소에 `?focus=<router|network|vm>:<id>`를 적고 라우터 묶음을 접지 않은 채 그것과 바로
-이웃만 보이며, Esc나 "전체로"로 돌아가야 한다(SHALL).
-
-#### Scenario: 라우터에 초점
-
-- **GIVEN** `r00`에 네트워크 5개와 VM 10대가 있다
-- **WHEN** `r00`에서 F를 누른다
-- **THEN** 라우터는 `r00` 하나, 네트워크는 그 다섯과 외부만 보이고 위에 "네트워크 5개 · VM 10대"가 나온다
-
-#### Scenario: 주소로 바로 연다
-
-- **WHEN** `/networks/topology?focus=vm:<web의 id>`를 연다
-- **THEN** `web`과 그 네트워크·라우터·외부, 그 네트워크의 부하 분산기 가운데 `web`을 멤버로 둔 것만 보이고 목록 보기도 같은 범위다
-
-#### Scenario: VM이 많은 네트워크에 초점
-
-- **GIVEN** 네트워크 `t3`에 VM 30대가 있다
-- **WHEN** 넓은 화면에서 `t3`에 초점을 둔다
-- **THEN** 카드 23장과 "VM 7대 더 보기"가 있다
-
-#### Scenario: 초점 보기 안에서 찾고 접는다
-
-- **GIVEN** `r00`에 초점을 두었다
-- **WHEN** 찾기에 말을 넣거나 `r00`의 묶음을 접는다
-- **THEN** 찾기는 `r00`과 그 이웃 안에서만 걸리고, 전체로 돌아가면 `r00`의 묶음은 초점을 두기 전에 펼치거나 접은 대로다
-
-#### Scenario: 초점을 둘 수 없는 것과 키보드 초점
-
-- **WHEN** `r00`에서 F를 눌러 초점 보기로 들어간다
-- **THEN** 키보드 초점은 `r00`에 있고, `r00`과 부하 분산기에는 과녁 표시와 F가 없다
-- **AND** 접힌 묶음 안의 네트워크에 초점을 두었다가 Esc로 돌아가면 키보드 초점은 그림의 첫 원소로 간다
-
-#### Scenario: 볼 수 없는 대상
-
-- **GIVEN** 주소의 라우터가 받은 구성도에 없다
-- **WHEN** 화면을 연다
-- **THEN** 이름 없이 "고른 항목이 구성도에 없습니다"라고 알리고 전체를 보인다
-
-### Requirement: 구성도의 원소를 누르면 그 리소스의 화면이 열린다
-
-웹 화면은 원소를 누르거나 Enter나 스페이스를 치면 SDN 네트워크와 공급자 네트워크는 그 자리의 서랍을, 라우터와 부하 분산기는 그 목록의 `?open=<id>`를, VM은 상세를, 단순 네트워크는 네트워크 목록을
-열어야 한다(SHALL).
-
-#### Scenario: 라우터
-
-- **WHEN** 라우터 `r1`에 초점을 두고 Enter를 친다
-- **THEN** `/routers?open=<r1의 id>`로 간다
-
-#### Scenario: 단순 네트워크
-
-- **WHEN** 단순 네트워크 `lan`을 누른다
-- **THEN** `/networks`로 간다
-
-#### Scenario: 목록의 유동 IP
-
-- **WHEN** 목록 보기에서 유동 IP `203.0.113.120`을 누른다
-- **THEN** `/floating-ips`로 간다
-
-### Requirement: 그림의 탭 차례는 하나이고 화살표로 옮긴다
-
-웹 화면은 그림의 원소 가운데 하나만 탭 차례에 두고, 왼쪽·오른쪽 화살표는 같은 줄의 이웃으로, 위·아래 화살표는 이웃 줄에서 가장 가까운 원소로 초점을 옮겨야 한다(SHALL).
-
-#### Scenario: 라우터에서 아래로
-
-- **GIVEN** 초점이 `r1`에 있다
-- **WHEN** 아래 화살표를 누른다
-- **THEN** 초점은 `r1`의 네트워크로 가고 그 원소만 `tabindex`가 0이다
-
-#### Scenario: 줄의 끝
-
-- **WHEN** 줄의 첫 원소에서 왼쪽 화살표를 누른다
-- **THEN** 초점이 그대로다
-
-#### Scenario: 화면 읽기 이름
-
-- **GIVEN** `r1`에 인터페이스 둘이 있고 활성 게이트웨이가 `node-a`다
-- **WHEN** 화면 읽기 프로그램이 `r1`의 카드를 읽는다
-- **THEN** 이름은 "라우터 r1, 인터페이스 2개, 활성 게이트웨이 node-a"다
-
-### Requirement: 가리킨 원소와 이어진 길을 밝힌다
-
-웹 화면은 원소를 가리키거나 초점이 가면 그 원소에서 외부까지의 길, 바로 아래 것, 같은 VM의 다른 카드, 부하 분산기와 멤버의 짝을 밝게 하고 나머지를 옅게
-해야 한다(SHALL).
-
-#### Scenario: NIC가 둘인 멤버 VM
-
-- **GIVEN** VM `web`이 `t1`과 `t2`에 붙어 있고 `web-lb`의 멤버다
-- **WHEN** `t1` 아래의 `web` 카드를 가리킨다
-- **THEN** `t2` 아래의 `web`, `t1`, `t2`, `r1`, `ext`, `web-lb`가 밝고 `db`와 `lan`은 옅다
-
-### Requirement: 목록 보기는 그림과 같은 자료를 나무로 준다
-
-웹 화면은 "목록"을 고르면 같은 구성도를 공급자 네트워크, 라우터, 라우터 없는 SDN 네트워크, 단순 네트워크의 나무 목록으로 보이고 고른 보기를 그 브라우저에 기억해야
-한다(SHALL).
-
-#### Scenario: 단순 네트워크만 있는 클러스터
-
-- **GIVEN** SDN을 세우지 않았고 `lan`에 VM `web`이 있다
-- **WHEN** 구성도를 열고 "목록"을 고른다
-- **THEN** 단순 네트워크 묶음에 `lan`과 `web`이 있다
-
-#### Scenario: 공급자 네트워크에 바로 붙은 VM
-
-- **GIVEN** VM `edge`의 NIC가 공급자 네트워크 `ext`에만 있다
-- **WHEN** 그림과 목록을 본다
-- **THEN** 두 보기 모두 `ext` 아래에 `edge`가 있다
-
-#### Scenario: 붙지 않은 유동 IP
-
-- **GIVEN** 공급자 네트워크 `ext`에 어디에도 붙지 않은 유동 IP `203.0.113.121`이 있다
-- **WHEN** 그림과 목록을 본다
-- **THEN** 목록은 `ext` 아래에 그 주소와 상태를 적고, 그림은 `ext` 버스의 유동 IP 수에만 센다
-
-#### Scenario: 다시 열기
-
-- **GIVEN** 앞서 "목록"을 골랐다
-- **WHEN** 같은 브라우저에서 구성도를 다시 연다
-- **THEN** 목록으로 열린다
+- **THEN** 두 보기 대신 그 오류의 글이 나온다
 
 ### Requirement: 웹은 빠진 것과 빈 구성도를 알린다
 
@@ -613,13 +337,13 @@ VM 수를 보이고, 사용자가 펼치거나 접은 묶음은 다시 읽어도
 
 - **GIVEN** 응답의 `hidden.vms`가 2이고 나머지는 0이다
 - **WHEN** 구성도를 연다
-- **THEN** "볼 수 없는 것 2개는 빠져 있습니다."가 나온다
+- **THEN** 볼 수 없어 빠진 항목이 두 개라고 알린다
 
 #### Scenario: 볼 수 없는 네트워크에만 있는 VM
 
 - **GIVEN** 응답에 `nics`가 빈 VM `ghost`가 있다
 - **WHEN** 구성도를 연다
-- **THEN** 그림과 목록에 `ghost`가 없고 그런 VM이 1대라고 알린다
+- **THEN** 두 보기에 `ghost`가 없고 그런 VM이 1대라고 알린다
 
 #### Scenario: 네트워크가 없다
 
@@ -627,15 +351,139 @@ VM 수를 보이고, 사용자가 펼치거나 접은 묶음은 다시 읽어도
 - **WHEN** 구성도를 연다
 - **THEN** 네트워크가 없다는 안내가 나오고 "네트워크 만들기"가 `/networks?create=1`로 이어진다
 
-### Requirement: 큰 구성도는 좁혀 보라고 권한다
+### Requirement: 웹은 통신 경로와 노드 배치 중 고른 보기를 기억한다
 
-웹 화면은 받은 네트워크가 200개를 넘거나 볼 수 있는 네트워크에 NIC가 있는 VM이 2000대를 넘으면 초점 보기가 아닐 때 네트워크 폴더로 거르거나 VM을 감추라고 권하는 띠를 보여야 한다(SHALL).
+`/networks/topology`는 `topology.mode`가 `nodes`일 때 노드 배치로, 나머지는 통신 경로로 열고 보기를 바꾸면 그 값을 저장해야 한다(SHALL).
 
-#### Scenario: 네트워크 201개
+#### Scenario: 보기만 바꾼다
 
-- **WHEN** 네트워크 201개의 구성도를 연다
-- **THEN** 띠가 보이고, 한 라우터로 초점 보기에 들어가면 사라진다
-- **AND** 네트워크가 200개이고 VM이 2000대면 띠가 없다
+- **WHEN** VM 이름을 검색하고 노드 배치로 전환한다
+- **THEN** 두 보기에 같은 검색과 필터가 적용된다. 검색어와 필터는 주소에 쓰지 않는다
+- **AND** 폴더는 서버에 보내며 네트워크·노드·전원 상태와 검색어는 받은 자료에 적용한다
+
+### Requirement: 네트워크와 VM을 찾으면 바깥까지의 경로를 남긴다
+
+웹은 검색어의 앞뒤 공백과 대소문자를 무시해 이름과 주소의 일부를 대조하고, 맞는 항목과 그 네트워크에 이어진 라우터와 외부를 남겨야 한다(SHALL).
+
+#### Scenario: VM을 주소로 찾는다
+
+- **WHEN** VM 이름·NIC 주소나 그 VM을 가리키는 유동 IP가 맞는다
+- **THEN** VM과 그 NIC가 있는 네트워크를 남기고 연결된 라우터의 나머지 인터페이스를 덜어 낸다
+
+#### Scenario: 네트워크나 서비스로 찾는다
+
+- **WHEN** 네트워크 이름·CIDR, 라우터 이름, 부하 분산기 이름·VIP·외부 주소가 맞는다
+- **THEN** 그 네트워크나 라우터의 내부 네트워크와 거기에 붙은 VM을 남긴다. 부하 분산기와 유동 IP는 남긴 네트워크 기준으로 거른다
+
+#### Scenario: 노드나 전원 상태로 거른다
+
+- **WHEN** 실행 중인 VM이 없는 노드에서 실행 중 상태로 거른다
+- **THEN** VM만 제외되며 네트워크와 라우터는 남는다. `running`·`stopped`·`failed` 이외의 전원 값은 `busy`로 묶는다
+
+### Requirement: 통신 경로는 외부와 라우터를 거쳐 네트워크로 이어진다
+
+통신 경로는 공급자 네트워크를 이름순으로 놓고 각각에 연결된 라우터와 그 내부 네트워크를 배치해야 한다(SHALL).
+
+#### Scenario: 내부 네트워크에 이르는 길이 여럿이다
+
+- **WHEN** 서로 다른 라우터가 같은 네트워크를 가리킨다
+- **THEN** 외부 묶음을 순회하면서 처음 만난 쪽에 네트워크를 한 번만 놓는다. 같은 외부 안에서 라우터는 이름순이다
+- **AND** 공급자 네트워크에 VM이나 부하 분산기가 직접 붙으면 그 네트워크도 내부 열에 따로 나온다
+
+#### Scenario: 외부가 없거나 보이지 않는다
+
+- **WHEN** 라우터의 외부 id가 네트워크 표에 없거나 외부 자체가 없다
+- **THEN** 가려진 외부와 외부 연결 없음을 구분한다. 라우터에 붙지 않은 나머지는 격리된 망과 브리지·VLAN으로 나눈다
+
+### Requirement: 대상을 부하 분산기 조합에 따라 묶고 나머지는 직접 연결로 보인다
+
+웹은 한 네트워크 안에서 같은 부하 분산기들의 대상이 되는 멤버를 묶고, 어디에도 속하지 않는 VM을 별도로 놓아야 한다(SHALL).
+
+#### Scenario: 한 VM에 리스너와 NIC가 여럿이다
+
+- **WHEN** 같은 VM이 같은 네트워크의 두 NIC와 여러 리스너에 나온다
+- **THEN** 한 네트워크 안에서 VM을 중복 표시하지 않고, 다른 네트워크에도 붙어 있으면 거기에도 표시한다
+- **AND** 대상은 VM id, 없으면 주소로 합치며 둘 다 없으면 항목마다 남긴다. `offline`·`error`·`missing`이 있으면 그 상태를 우선한다
+
+#### Scenario: 대상마다 확인한 건강 상태가 다르다
+
+- **WHEN** 화면에 VIP와 리스너 포트, 대상 상태를 표시한다
+- **THEN** 모두 온라인인 경우와 장애 대상이 있는 경우를 구별하고, 장애 없이 확인하지 않은 대상이 섞이면 수만 보인다
+
+### Requirement: 규모가 크면 네트워크마다 한 줄로 줄인다
+
+통신 경로는 필터를 적용한 뒤 네트워크가 8개를 넘거나 VM이 24대를 넘으면 기본적으로 네트워크마다 한 줄로 줄여야 한다(SHALL).
+
+#### Scenario: 경계와 펼치기
+
+- **WHEN** 네트워크가 8개, VM이 24대일 때 VM 한 대가 추가된다
+- **THEN** 한 줄 표시로 바뀐다. 실패한 VM부터 최대 40개의 칸을 그리며 장애가 있는 대상을 구별한다
+- **AND** 직접 펼치거나 그 안의 VM 또는 부하 분산기를 선택하면 해당 네트워크를 펼친다
+
+#### Scenario: 펼친 묶음에 VM이 많다
+
+- **WHEN** 묶음 안에 VM이 일곱 대 이상 있다
+- **THEN** 처음 여섯 대와 그 밖의 선택된 VM을 보여 주고 전체 목록을 펼치거나 줄일 수 있다
+
+### Requirement: 선택은 주소에 남으며 연결된 항목을 강조한다
+
+웹은 `focus`의 종류가 `external`·`router`·`network`·`lb`·`vm` 중 하나이고 콜론 뒤에 영문자·숫자·붙임표가 1~64자일 때 선택으로 읽어야 한다(SHALL).
+
+#### Scenario: 부하 분산기를 선택하고 해제한다
+
+- **WHEN** 부하 분산기를 누른다
+- **THEN** `focus=lb:<id>`를 기록하고 네트워크와 라우터·외부, 멤버 VM을 강조하며 관련 없는 항목은 흐리게 한다
+- **AND** 같은 항목을 다시 누르거나 닫으면 다른 주소 인자는 유지하고 `focus`를 지운다
+
+#### Scenario: 주소가 가리키는 항목이 보이지 않는다
+
+- **WHEN** 고른 id가 받은 자료에 없거나 현재 필터 밖이다
+- **THEN** 전체 자료에도 없으면 이름 없이 찾을 수 없다고 알린다. 전체에는 있으나 필터 밖이면 선택 패널을 그리지 않는다
+
+### Requirement: 선택 패널에서 경로 단계와 상세 화면을 연다
+
+웹은 선택의 상태와 이어진 항목을 외부부터 단계별로 보여 주고 고른 항목의 상세 화면을 열 수 있게 해야 한다(SHALL).
+
+#### Scenario: 경로에서 다른 항목을 고른다
+
+- **WHEN** 해당 단계에 항목이 일곱 개 이상이다
+- **THEN** 여섯 개까지 이름으로 표시하고 나머지 수를 알린다. 항목을 누르면 그쪽으로 선택이 바뀐다
+
+#### Scenario: 상세 화면을 연다
+
+- **WHEN** 라우터·부하 분산기·VM 가운데 하나를 선택하고 열기를 누른다
+- **THEN** 라우터와 부하 분산기는 각각 목록의 `open` 인자로 id를 보내고 VM은 이름으로 상세 주소를 연다
+- **AND** 목록에 있는 SDN·공급자 네트워크는 서랍을 열고, 단순 네트워크나 목록에 없는 네트워크는 네트워크 목록으로 이동한다
+
+### Requirement: 문제 요약은 전체 응답에서 세 항목까지 이름을 보인다
+
+웹은 폴더 범위로 읽은 자료에 네트워크가 있으면 화면 필터를 적용하기 전의 전체 수와 문제가 있는 항목을 요약해야 한다(SHALL).
+
+#### Scenario: 문제가 네 건이다
+
+- **GIVEN** 게이트웨이 후보가 없는 라우터 하나와 장애 대상이 있는 부하 분산기 하나, 실패 VM 두 대가 있다
+- **WHEN** 요약을 표시한다
+- **THEN** 라우터·부하 분산기·VM 순서로 처음 세 이름과 남은 한 건의 수를 보인다
+
+### Requirement: 노드 배치는 네트워크별로 VM을 나눠 보인다
+
+노드 배치는 네트워크 이름을 행으로, 응답에서 확인한 VM의 노드 이름을 열로 놓아야 한다(SHALL).
+
+#### Scenario: 노드가 표시되지 않는 VM도 있다
+
+- **WHEN** 현재 필터에 노드 이름이 없는 VM이 있다
+- **THEN** 이름 있는 노드 열에 더해 별도 열을 둔다. 한 칸에는 VM 이름 네 개까지 직접 보인다
+- **AND** 같은 네트워크에 NIC가 둘인 VM은 그 칸에 한 번만 넣는다
+
+### Requirement: 노드를 고르면 그 노드가 멈출 때의 영향을 계산한다
+
+노드 배치는 고른 노드의 VM과 게이트웨이, 그 VM을 잃으면 남은 대상 수가 줄어드는 부하 분산기를 현재 화면 자료에서 계산해야 한다(SHALL).
+
+#### Scenario: 남는 대상 수에 따라 나눈다
+
+- **WHEN** 선택한 노드의 VM이 한 부하 분산기의 마지막 사용 가능 대상이고 다른 부하 분산기에는 다른 노드의 대상이 남는다
+- **THEN** 남은 수가 0인 경우와 감소만 한 경우를 나누고 해당 노드가 게이트웨이인 라우터를 함께 보인다
+- **AND** 장애로 분류한 멤버는 계산에서 제외하며 HA로 다른 노드에 다시 켜질지 예측하지 않는다. 같은 노드를 다시 누르면 선택을 푼다
 
 ## 구현 근거 (코드 앵커)
 
@@ -647,110 +495,32 @@ VM 수를 보이고, 사용자가 펼치거나 접은 묶음은 다시 읽어도
 | 볼 수 없는 폴더로 거르면 없는 폴더와 같이 답한다 | `crates/orbivisor-api/src/topology.rs::network_topology` `crates/orbivisor-api/src/topology.rs::TopologyQuery` | `crates/orbivisor-api/tests/sdn_services.rs::review1_topology_redaction_and_raft_peers` | 시험 |
 | VM은 담은 네트워크에 NIC가 있을 때만 그 NIC와 함께 담는다 | `crates/orbivisor-api/src/topology.rs::network_topology` `crates/orbivisor-api/src/topology.rs::TopoVm` | — | 코드 |
 | 노드 이름은 루트를 읽을 수 있을 때만 준다 | `crates/orbivisor-api/src/routing.rs::sees_nodes` `crates/orbivisor-api/src/topology.rs::network_topology` | — | 코드 |
-| OVN의 지금 상태는 `live=true`일 때만 읽는다 | `crates/orbivisor-api/src/topology.rs::network_topology` `crates/orbivisor-api/src/routing.rs::hosting_all` `crates/orbivisor-api/src/load_balancers.rs::live_monitors` | — | 코드 |
+| OVN의 지금 상태는 `live=true`일 때만 읽는다 | `crates/orbivisor-api/src/topology.rs::network_topology` `crates/orbivisor-api/src/routing.rs::hosting_all` `crates/orbivisor-api/src/load_balancers.rs::live_health` `crates/orbivisor-api/src/load_balancers.rs::views` `crates/orbivisor-api/src/load_balancers.rs::lb_view` | — | 코드 |
 | 라우터는 볼 수 있는 네트워크의 인터페이스와 외부만 적는다 | `crates/orbivisor-api/src/topology.rs::network_topology` `crates/orbivisor-api/src/topology.rs::TopoRouter` | — | 코드 |
 | 라우터의 게이트웨이는 세 상태로 알린다 | `crates/orbivisor-api/src/topology.rs::GatewayState` `crates/orbivisor-api/src/routing.rs::routers_without_gateway` | — | 코드 |
-| 부하 분산기의 멤버는 볼 수 없는 VM의 id와 주소를 뺀다 | `crates/orbivisor-api/src/topology.rs::network_topology` `crates/orbivisor-api/src/load_balancers.rs::lb_view` | `crates/orbivisor-api/tests/sdn_services.rs::review1_topology_redaction_and_raft_peers` | 시험 |
+| 부하 분산기의 멤버는 볼 수 없는 VM의 id와 주소를 뺀다 | `crates/orbivisor-api/src/topology.rs::network_topology` `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/topology.rs::TopoLb` | `crates/orbivisor-api/tests/sdn_services.rs::review1_topology_redaction_and_raft_peers` | 시험 |
 | 유동 IP는 공급자 네트워크와 볼 수 있는 VM을 함께 적는다 | `crates/orbivisor-api/src/topology.rs::network_topology` `crates/orbivisor-api/src/routing.rs::fip_state_names` | — | 코드 |
 | 옮기는 중인 네트워크에는 진행 수를 붙인다 | `crates/orbivisor-api/src/topology.rs::TopoMigration` `crates/orbivisor-types/src/network_migration.rs::is_done` | — | 코드 |
 | CLI는 라우터 아래에 네트워크와 VM을 나무로 적는다 | `crates/orbivisorctl/src/routing.rs::topology_lines` `crates/orbivisorctl/src/routing.rs::topology` `crates/orbivisorctl/src/access.rs::resolve_folder` | `crates/orbivisorctl/src/routing.rs::topology_groups_networks_under_routers` | 시험 |
 | 웹은 그림과 살아 있는 상태를 따로 읽는다 | `web/src/topology/topology.ts::useTopology` `web/src/topology/topology.ts::TOPOLOGY_LIVE_MS` `web/src/topology/topology.ts::withLive` `web/src/api/live.ts::REFRESH_ON` `web/src/api/LiveProvider.tsx::LiveProvider` `web/src/components/ListPending.tsx::ListPending` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
-| 그림은 바깥에서 VM까지 위에서 아래로 층을 쌓는다 | `web/src/topology/vertical.ts::layoutVertical` | `web/src/topology/vertical.test.ts` | 시험 |
-| 카드와 버스는 그 리소스의 지금 값을 보인다 | `web/src/topology/shapes.tsx::RouterCard` `web/src/topology/shapes.tsx::Bus` `web/src/topology/shapes.tsx::VmCard` `web/src/topology/shapes.tsx::LbCard` `web/src/topology/vertical.ts::layoutVertical` `web/src/topology/vertical.ts::networkDetail` | `web/src/topology/vertical.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
-| 여러 NIC를 가진 VM은 붙은 네트워크마다 카드가 있다 | `web/src/topology/vertical.ts::layoutVertical` | `web/src/topology/vertical.test.ts` | 시험 |
-| VM이 많은 네트워크는 접어 둔다 | `web/src/topology/vertical.ts::layoutVertical` `web/src/topology/VerticalScene.tsx::VerticalScene` | `web/src/topology/vertical.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
-| 라우터가 여럿이고 네트워크가 많으면 라우터 묶음을 접은 채 연다 | `web/src/topology/vertical.ts::GROUP_FOLD_AT` `web/src/topology/VerticalScene.tsx::VerticalScene` `web/src/topology/shapes.tsx::RouterCard` | `web/src/topology/vertical.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
-| 여러 라우터에 붙은 네트워크는 한 번만 그린다 | `web/src/topology/vertical.ts::layoutVertical` | `web/src/topology/vertical.test.ts` | 시험 |
-| 찾기와 거르기는 맞는 것과 바깥까지의 길만 남긴다 | `web/src/topology/vertical.ts::filterGraph` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/vertical.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
-| 초점 보기는 고른 것과 바로 이웃만 남긴다 | `web/src/topology/vertical.ts::focusGraph` `web/src/topology/vertical.ts::focusOf` `web/src/topology/vertical.ts::parseFocus` `web/src/topology/TopologyPage.tsx::FocusBar` `web/src/topology/VerticalScene.tsx::VerticalScene` `web/src/topology/shapes.tsx::Shape` | `web/src/topology/vertical.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
-| 구성도의 원소를 누르면 그 리소스의 화면이 열린다 | `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/shapes.tsx::Shape` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
-| 그림의 탭 차례는 하나이고 화살표로 옮긴다 | `web/src/topology/vertical.ts::neighbor` `web/src/topology/shapes.tsx::Shape` `web/src/topology/labels.ts::itemLabels` | `web/src/topology/vertical.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
-| 가리킨 원소와 이어진 길을 밝힌다 | `web/src/topology/vertical.ts::related` `web/src/topology/VerticalScene.tsx::glowStyle` | `web/src/topology/vertical.test.ts` `web/src/topology/vertical.perf.test.tsx` | 시험 |
-| 목록 보기는 그림과 같은 자료를 나무로 준다 | `web/src/topology/TopologyList.tsx::TopologyList` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/TopologyPage.test.tsx` `web/e2e/vm.spec.ts` | 시험 |
 | 웹은 빠진 것과 빈 구성도를 알린다 | `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/topology.ts::withoutNicless` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
-| 큰 구성도는 좁혀 보라고 권한다 | `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/topology.ts::withoutNicless` | — | 코드 |
+| 웹은 통신 경로와 노드 배치 중 고른 보기를 기억한다 | `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/model.ts::filterGraph` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 네트워크와 VM을 찾으면 바깥까지의 경로를 남긴다 | `web/src/topology/model.ts::filterGraph` `web/src/topology/model.ts::powerGroup` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 통신 경로는 외부와 라우터를 거쳐 네트워크로 이어진다 | `web/src/topology/model.ts::pathBands` `web/src/topology/PathView.tsx::PathView` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 대상을 부하 분산기 조합에 따라 묶고 나머지는 직접 연결로 보인다 | `web/src/topology/model.ts::membersOf` `web/src/topology/model.ts::isDown` `web/src/topology/model.ts::insideOf` `web/src/topology/model.ts::vmsByNetwork` `web/src/topology/parts.tsx::healthText` `web/src/topology/parts.tsx::vipText` `web/src/topology/PathView.tsx::PathView` | `web/src/topology/model.test.ts` | 시험 |
+| 규모가 크면 네트워크마다 한 줄로 줄인다 | `web/src/topology/model.ts::isMany` `web/src/topology/PathView.tsx::PathView` `web/src/topology/PathView.tsx::NetworkLine` `web/src/topology/PathView.tsx::VmList` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 선택은 주소에 남으며 연결된 항목을 강조한다 | `web/src/topology/model.ts::parseSelection` `web/src/topology/model.ts::relatedTo` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 선택 패널에서 경로 단계와 상세 화면을 연다 | `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/SelectionPanel.tsx::SelectionPanel` `web/src/topology/model.ts::relatedTo` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 문제 요약은 전체 응답에서 세 항목까지 이름을 보인다 | `web/src/topology/model.ts::problemsOf` `web/src/topology/model.ts::isDown` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/model.test.ts` | 시험 |
+| 노드 배치는 네트워크별로 VM을 나눠 보인다 | `web/src/topology/NodeView.tsx::NodeView` `web/src/topology/model.ts::vmsByNetwork` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 노드를 고르면 그 노드가 멈출 때의 영향을 계산한다 | `web/src/topology/model.ts::impactOf` `web/src/topology/model.ts::membersOf` `web/src/topology/NodeView.tsx::NodeView` `web/src/topology/NodeView.tsx::ImpactPanel` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
 
 ## 확인 메모
 
-- **계보**: 계획 67이 `GET /network-topology`, CLI, 2.5D 그림과 목록을 만들었다(`docs/superpowers/specs/2026-11-21-sdn-ovn-plan67-design.md` §12와 뒤의 리뷰 기록 — 살아 있는 상태를
-  따로 읽기 I3, 멤버 주소와 폴더 404 M6). `docs/superpowers/specs/2026-11-30-vertical-topology-design.md`가 그림을 세로 층으로 바꾸고 2.5D 그림을 지웠다(안내서는 이것을 계획 78이라
-  부르는데 `docs/superpowers/plans`의 계획 78은 백업 문서이고, 같은 가지에 함께 든 요청으로 한 줄만 적는다). 계획 132(`docs/superpowers/specs/2026-12-18-plan132-topology-scale-design.md`)가 라우터 묶음 접기, 초점 보기, "라우터 N개"
-  꼬리표를 더했다.
-- **문서와 코드의 차이**:
-  - `docs/guide/network.md` "토폴로지"와 "한계" — 여러 라우터에 붙은 네트워크는 이름 차례로 처음 라우터 밑에 놓인다 — 접히지 않은 첫 라우터 밑에 놓인다(`docs/guide/web-ui.md`는 코드와
-    같다). `web/src/topology/vertical.ts::layoutVertical`.
-  - `docs/guide/network.md` "토폴로지" — "볼 수 없는 네트워크에만 있는 VM N대는 그리지 않습니다" — 화면의 글은 "볼 수 없는 네트워크에만 있는 VM N대는 표시하지 않습니다."다.
-    `web/src/i18n/ko.json`.
-  - `docs/guide/network.md` "토폴로지"의 CLI 설명 — `network topology`는 같은 자료를 글 나무로 보인다 — 글은 붙지 않은 유동 IP와 `nics`가 빈 VM, MTU·VLAN·physnet, VM의 노드, 유동 IP의
-    상태를 적지 않고, 살아 있는 상태를 읽지 않는다(남은 의문). `crates/orbivisorctl/src/routing.rs::topology_lines`.
-  - `docs/guide/web-ui.md`의 네트워크(옮기기) 줄과 계획 67 설계 §18 — 네트워크 목록 칩의 수는 구성도의 진행 수와 같다 — 칩은 볼 수 없는 VM의 기록을 뺀 것을, 구성도는 모두를 세어 그런 VM이
-    있으면 다르다(남은 의문). `crates/orbivisor-api/src/network_migrations.rs::redact`, `crates/orbivisor-api/src/topology.rs::network_topology`.
-  - `docs/guide/network.md` "토폴로지"와 `docs/guide/web-ui.md` 구성도 줄 — 유동 IP와 라우터 이름으로 찾는다 — 응답에 `vm`이 있는 유동 IP와 볼 수 있는 인터페이스가 있는 라우터만
-    찾는다(남은 의문). `web/src/topology/vertical.ts::filterGraph`.
-  - `docs/guide/network.md` "토폴로지"와 `docs/guide/web-ui.md` 구성도 줄 — "목록"이 같은 정보를 준다 — 목록에는 MTU·physnet·VLAN, 외부 VIP, 라우터의 유동 IP·부하 분산기 수가 없고, 붙지
-    않은 유동 IP의 주소와 유동 IP의 상태 이름은 목록에만 있다(그림은 라우팅되지 않는 유동 IP를 경고색으로만 가른다). `web/src/topology/TopologyList.tsx::TopologyList`.
-  - `docs/guide/web-ui.md` "SDN 화면" — 메뉴 항목의 이름이 "토폴로지 그림"이다 — "네트워크 구성도"다. `web/src/i18n/ko.json`.
-  - `docs/superpowers/specs/2026-11-30-vertical-topology-design.md` "결정" — 물리 네트워크의 버스에 이름·physnet·VLAN·CIDR을 적는다 — CIDR이 있으면 physnet을 적지 않고 VLAN은 어느 때도
-    나오지 않는다(남은 의문). `web/src/topology/vertical.ts::networkDetail`.
-  - API 설명의 `TopoFip.vm`과 `TopoLbMember.vm` — 읽을 수 있을 때만 있다 — 읽을 수 있어도 폴더로 걸러 응답의 `vms`에 없으면 빠진다. `crates/orbivisor-api/src/topology.rs::network_topology`.
-- **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - "네트워크마다 종류와…": `vlan`의 값, VXLAN, physnet과 MTU 칸. 브리지·VLAN·SDN과 공급자 네트워크는 `kind`만 단언한다.
-  - "폴더로 거르면…": 하위 폴더는 폴더를 고르는 함수의 단위 시험만 있고, `t2`가 `networks`에 드는 것은 그 부하 분산기가 남는 것으로만 드러난다. "VM 폴더".
-  - "볼 수 없는 폴더로…": 없는 폴더의 404와 "모르는 질의 칸". 시험은 상태 404만 본다.
-  - "부하 분산기의 멤버는…": 시험의 단언은 `vm`과 `ip`가 null인지 보므로 부하 분산기가 통째로 빠져도 지난다. 시험의 사용자는 폴더 권한을 가진 공간 구성원이고 VIP 네트워크는 폴더가 없는
-    공용 자원이라 그 자료에서는 빠지지 않는다. 부하 분산기가 남고 건강이 있는 것과 폴더로 거른 범위 밖의 멤버는 코드로 확인했다.
-  - "CLI는…": "폴더와 JSON", "루트 폴더", "없는 폴더나 다른 종류의 폴더", "부하 분산기의 외부 VIP와 멤버". 시험 자료의 게이트웨이 `active`는 CLI가 실제로 받는 응답에는 나오지 않는다(남은
-    의문).
-  - "웹은 그림과…": 사건을 1초 모으는 것, 30초 주기, VM 밖의 사건, "그사이 멤버가 바뀌었다", "처음부터 읽지 못한다". 시험은 화면의 질의를 직접 버려 다시 읽게 한다.
-  - "카드와 버스는…": 시험은 카드에 넘기는 값과 화면 읽기 이름을 단언한다. 색과 카드에 찍히는 글, "옮기는 중인 네트워크", "응답하지 않는 멤버"는 코드로만 봤다.
-  - "여러 NIC를…": "한 네트워크에 NIC가 둘", 실패한 VM의 점선.
-  - "찾기와 거르기는…": 부하 분산기의 이름·VIP·외부 VIP로 찾기, 맞지 않은 부하 분산기가 남는 것, "고를 것이 없는 거르기", "화면을 다시 연다".
-  - "초점 보기는…": 과녁 표시를 누르기, 부하 분산기가 남는 것, "VM이 많은 네트워크에 초점", "초점 보기 안에서 찾고 접는다".
-  - "구성도의 원소를…": 라우터 밖의 모두와 스페이스. "가리킨 원소와…": 나머지가 옅어지는 것. "목록 보기는…": "다시 열기", "붙지 않은 유동 IP".
-  - "웹은 빠진 것과…": 만들기 단추가 `network.config`를 요구하는 것.
-- **다루지 않는 것**:
-  - 포트·본딩·VLAN·브리지에서 네트워크까지의 물리 사슬(`GET /topology/physical`)과 랜 장애 — `physical-network`. NUMA 토폴로지 — `node-topology`
-  - 네트워크·라우터·부하 분산기·유동 IP의 목록과 바꾸기 — `networks`, `sdn-routers`, `load-balancers`, `floating-ips`. 멤버 건강의 뜻과 VIP 상태, 부하 분산기 보기의 멤버 가림 —
-    `load-balancers`, 유동 IP 네 상태를 정하는 규칙 — `floating-ips`, 게이트웨이 후보와 주인을 정하는 규칙 — `sdn-gateway-nodes`
-  - 한 네트워크가 라우터 하나의 인터페이스만 되는 규칙 — `sdn-routers`. API와 상태 머신(`crates/orbivisor-cluster/src/exclusive.rs`의 `router-net`)이 모두 막으므로 "여러 라우터에 붙은
-    네트워크는…"의 두 시나리오는 시험이 꾸민 자료에서만 나온다
-  - 옮기기의 기록과 계획, 막힌 까닭, 만들기와 지우기 — `network-migration`. 단계를 바꾸는 시작·멈춤·이어 하기·되돌리기·끝내기 — `network-migration-steps`. 변경 구독과 연결 — `watch-stream`
-  - 폴더가 없는 네트워크를 공간 구성원이 볼 수 있는 규칙과 권한 셈 — `effective-permissions`, `permissions`. AI 도우미가 구성도를 읽는 도구 — `ai-tools`
-- **남은 의문**(모두 코드로만 확인, 재현하지 않음):
-  - 결함 의심: CLI의 글이 옮기는 중인 네트워크를 표시하지 않는다. 지금 동작 — `topology_lines`는 `migration`이 글일 때만 ` migrating: …`을 붙이는데 API는 객체를 준다. 의심하는 까닭 —
-    표시하려는 코드와 시험이 있고, 시험은 `migration`을 글로 꾸민 자료를 써서 지난다. 앵커 — `crates/orbivisorctl/src/routing.rs::topology_lines`,
-    `crates/orbivisor-api/src/topology.rs::TopoMigration`.
-  - 결함 의심: 볼 수 있는 부하 분산기나 유동 IP가 알리지 않고 빠질 수 있다. 지금 동작 — VIP 네트워크나 공급자 네트워크를 볼 수 없으면 그 부하 분산기·유동 IP를 담지 않고
-    `hidden.load_balancers`·`hidden.floating_ips`에도 세지 않는다. 그 네트워크가 읽을 수 없는 폴더에 있거나, 부른 사람이 폴더 권한 없이 그 객체에만 권한을 받았을 때 그렇다(폴더가 없는
-    네트워크는 공간 구성원이 모두 읽는다). 의심하는 까닭 — 응답과 안내서는 뺀 것을 `hidden`에 센다고 하고, 같은 처지의 VM은 `nics`를 비워 남긴다. 앵커 —
-    `crates/orbivisor-api/src/topology.rs::network_topology`, `crates/orbivisor-types/src/authz_eval.rs::object_target`.
-  - 결함 의심: 공급자 네트워크의 VLAN 태그가 응답에 없다. 지금 동작 — `vlan`은 브리지 네트워크의 태그만 읽는데 공급자 네트워크의 태그는 `sdn.provider.vlan`에 있어, 태그가 있어도 `vlan` 칸이
-    없고 그림에도 나오지 않는다. 의심하는 까닭 — 칸의 설명이 "VLAN 태그(VLAN·공급자)"이고 세로 층 설계와 웹 코드가 physnet과 함께 그리려 하며, 웹 시험은 공급자에 `vlan`을 넣은 꾸민 자료를 쓴다.
-    앵커 — `crates/orbivisor-api/src/topology.rs::network_topology`, `crates/orbivisor-types/src/network.rs::Provider`, `web/src/topology/vertical.ts::networkDetail`.
-  - 결함 의심: 옮기기의 진행 수가 볼 수 없는 VM의 NIC까지 센다. 지금 동작 — 옮기기는 볼 수 있고 그 안의 일부 VM은 볼 수 없는 사용자에게도 `moved`와 `total`이 모든 NIC의 수다. 이름은 나가지
-    않는다. 의심하는 까닭 — `GET /network-migrations`는 같은 사용자에게 그 VM의 기록을 빼고, 안내서와 설계는 두 수가 같다고 한다. 앵커 —
-    `crates/orbivisor-api/src/topology.rs::network_topology`, `crates/orbivisor-api/src/network_migrations.rs::redact`.
-  - 결함 의심: 찾기가 화면에 있는 유동 IP와 라우터를 찾지 못한다. 지금 동작 — 붙지 않았거나 붙은 VM이 응답에 없는 유동 IP의 주소, 볼 수 있는 인터페이스가 하나도 없는 라우터의 이름은 맞는 것으로
-    세지 않아 다른 것이 맞지 않으면 "맞는 것이 없습니다"가 나온다. 의심하는 까닭 — 거르지 않은 화면에는 있고 안내서는 유동 IP와 라우터 이름으로 찾는다고 한다. 앵커 —
-    `web/src/topology/vertical.ts::filterGraph`.
-  - 결함 의심: 건강을 모르는 멤버가 죽은 것처럼 보인다. 지금 동작 — 건강 검사가 없거나 OVN을 읽지 못해 멤버가 모두 `unchecked`이면 카드와 목록과 화면 읽기 이름이 "2개 중 0개 살아 있음"이라고
-    한다. 의심하는 까닭 — `unchecked`인 멤버는 쓰이는 멤버이고 부하 분산기 목록은 검사하지 않은 수를 따로 센다. 앵커 — `web/src/topology/shapes.tsx::LbCard`,
-    `web/src/topology/TopologyList.tsx::TopologyList`, `crates/orbivisor-api/src/load_balancers.rs::MemberHealth`.
-  - 결함 의심: 네트워크가 없다는 안내가 맞지 않는 때가 있다. 지금 동작 — 응답의 `networks`가 비기만 하면 "네트워크가 없습니다"가 나온다. 볼 수 있는 라우터가 있어도 그리지 않고, 폴더로 거른 결과가
-    비었을 때도 다른 폴더에 네트워크가 있는데 같은 글이다. 의심하는 까닭 — 찾기로 비었을 때는 맞는 것이 없다고 따로 알린다. 앵커 — `web/src/topology/TopologyPage.tsx::TopologyPage`.
-  - 결함 의심: 단순 네트워크만 있는 구성도에서 "단순 네트워크 감추기"를 켜면 까닭 없이 빈 그림이나 빈 목록이 된다. 의심하는 까닭 — 찾기·거르기로 비었을 때는 한 줄로 알린다. 앵커 —
-    `web/src/topology/TopologyPage.tsx::TopologyPage`, `web/src/topology/vertical.ts::layoutVertical`.
-  - 의문: CLI는 `live`를 보내지 않아 게이트웨이는 늘 `unknown`이나 `no-candidate`이고 멤버는 `unchecked`나 `missing`뿐이다. 글에는 활성 노드를 적는 자리가 있어 `live`를 빠뜨린 것인지 OVN을
-    읽지 않으려는 것인지 정하지 못했다. 앵커 — `crates/orbivisorctl/src/routing.rs::topology`.
-  - 의문: OVN을 읽지 못해도 구성도의 응답과 화면에는 그 까닭이 없다(라우터 보기와 부하 분산기 보기에는 `live_error`가 있다). 화면에서는 게이트웨이를 모른다는 글만 보인다. 앵커 —
-    `crates/orbivisor-api/src/topology.rs::network_topology`, `web/src/topology/topology.ts::useTopology`.
-  - 의문: 초점 보기에서는 외부 네트워크 버스의 유동 IP 수가 전체 그림보다 작다. 붙지 않은 유동 IP와 남지 않은 VM의 유동 IP를 빼기 때문이다. 공급자 네트워크에 초점을 두면 라우터 카드의 유동
-    IP·부하 분산기 수도 사라진다. 앵커 — `web/src/topology/vertical.ts::focusGraph`.
-  - 의문: 목록 보기는 같은 네트워크에 NIC가 둘인 VM에서 첫 NIC의 주소만 보인다. 그림의 카드는 두 NIC의 주소를 모두 보이고, 안내서는 목록이 같은 정보를 준다고 한다. 앵커 —
-    `web/src/topology/TopologyList.tsx::TopologyList`.
-  - 의문: 외부가 없는 라우터도 카드와 목록에 "게이트웨이 읽지 않음"으로 나온다. API의 `unknown`이 외부가 없는 것과 읽지 않은 것을 함께 뜻해 화면이 가르지 않는다. 앵커 —
-    `web/src/topology/TopologyList.tsx::gatewayText`, `crates/orbivisor-api/src/topology.rs::GatewayState`.
-  - 의문: 아무 권한이 없는 사용자도 `folder` 없이 부르면 클러스터 전체에서 감춘 것의 수를 종류마다 받는다. 폴더로 거를 때는 남의 폴더의 감춘 수를 알 수 없게 404로 막으므로 전체 수는 괜찮다고 정한
-    것인지 근거를 찾지 못했다. 앵커 — `crates/orbivisor-api/src/topology.rs::network_topology`.
-  - 의문: 공급자 네트워크가 많으면 카드가 그림의 오른쪽을 넘는다. 왼쪽 여백이 공급자 네트워크마다 14px씩 늘어, 상수로 셈하면 라우터 아래의 카드가 폭 560px에서 22개부터 넘는다. 시험은 공급자 둘까지만
-    본다. 앵커 — `web/src/topology/vertical.ts::layoutVertical`.
+- **계보** — 계획 67의 조회와 CLI를 유지한다. `637688b3`에서 계획 132의 세로 그림·목록과 접기 방식을 통신 경로·노드 배치로 교체했다.
+- **문서 대조** — `D-968`~`D-974`·`D-976`·`D-977`. 안내서의 예전 크기 경고와 새 보기의 접기 경계를 구분한다(`D-1430`).
+- **시험이 없는 시나리오** — `ports`의 정렬·중복 제거, 이름 없는 멤버의 키, 칸·단계별 최대 표시 수, 필터 밖 선택과 상세 이동의 모든 조합은 코드로 대조했다.
+  여러 라우터가 같은 내부망을 가리키는 입력은 모의 자료다. `web/src/topology/model.test.ts`와 `web/src/topology/TopologyPage.test.tsx`를 기준으로 삼았다.
+- **다루지 않는 것** — 물리 포트·네트워크 레일은 `infra-map-layers`, 네트워크 변경은 `networks`와 `sdn-routers`, 실제 접속 통계는 `lb-metrics`가 맡는다.
+- **기존 의문** — `Q-1342`~`Q-1345`·`Q-1350`·`Q-1351`·`Q-1355`의 API·CLI 범위는 유지한다. `Q-1346`~`Q-1349`·`Q-1352`~`Q-1354`·`Q-1356`은 대장에서 새 화면과 구분했다.
+- **추가 확인** — `Q-1988` 필터 밖의 VM이 노드 영향 계산에서 빠지는 경우, `Q-1989` 이전 서버 응답에 `ports`가 없을 때의 처리는 모의 입력으로 대조했다.

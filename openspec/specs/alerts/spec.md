@@ -1,6 +1,6 @@
 # alerts
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 observe · 계보 계획 60, 79, 111, 177, 178, 181 · 안내서 `docs/guide/cluster.md#평가와-상태`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 observe · 계보 계획 60, 79, 111, 177, 178, 181, 182, 183, 184, 185 · 안내서 `docs/guide/cluster.md#평가와-상태`
 
 ## Purpose
 
@@ -11,7 +11,7 @@
 
 ### Requirement: 일이 일어난 자리가 5초마다 평가한다
 
-경보 엔진은 켜진 규칙을 기본 5초 간격으로 평가하되, 노드·VM 지표와 로컬 풀·인증서 만료 조건은 해당 노드가, 공유 풀 사용률은 그 풀이 준비된 온라인 노드 가운데
+경보 엔진은 켜진 규칙을 기본 5초 간격으로 평가하되, 노드·VM 지표와 로컬 풀·`certificate_expiring` 조건은 해당 노드가, 공유 풀 사용률은 그 풀이 준비된 온라인 노드 가운데
 id가 가장 작은 노드가, VM 이중화·노드 꺼짐·링크·하드웨어·백업·SDN처럼 클러스터에 적힌 상태를 보는 조건은 리더가 맡아야 한다(SHALL).
 
 #### Scenario: 부하 분산기마다 평가하는 상태 조건
@@ -676,7 +676,7 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
 #### Scenario: SDN 묶음의 경보
 
 - **WHEN** SDN 묶음의 `sdn-lb-no-members`와 `sdn-lb-autoscale-max`가 `front`에 울리고 화면 언어가 한국어다
-- **THEN** 제목은 각각 "부하 분산기에 살아 있는 대상 없음"과 "자동 확장이 최대인데 바쁨"이고 활성 탭의 대상은 `load_balancer/front`다
+- **THEN** 제목은 각각 "로드 밸런서에 정상 대상 없음"과 "자동 확장 최대치에서 부하 높음"이고 활성 탭의 대상은 `load_balancer/front`다
 - **AND** 원인·해결 문구를 받아 펼치면 앞 조건은 대상 VM 전원과 서비스 포트를 확인하라고, 뒤 조건은 최대 수를 올리거나 원본 VM의 CPU·메모리를 늘리라고 안내한다
 
 ### Requirement: 웹에서 경보 줄이나 무음 탭으로 무음을 다룬다
@@ -704,6 +704,16 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
 - **WHEN** 무음 탭에서 "새 무음"으로 이름과 까닭만 넣어 만든다
 - **THEN** 규칙과 대상을 고르지 않은, 모든 경보에 맞는 1시간짜리 무음을 만든다
 - **AND** 길이는 1시간·4시간·1일이나 직접 적은 시간이고, 0 이하이거나 720시간을 넘으면 만들 수 없다
+
+### Requirement: 부하 분산 프록시의 관측 결과는 유효한 동안만 쓴다
+
+리더는 프록시 관측이 필요한 규칙을 평가할 때 읽기 작업을 분리하고 마지막으로 성공한 요청의 시작 시점에서 60초 미만인 답만 사용해야 한다(SHALL).
+
+#### Scenario: 응답을 기다리는 동안 평가한다
+
+- **WHEN** 프록시 건강이나 5xx 응답을 평가하는데 마지막으로 성공한 요청 시작에서 15초가 지났다
+- **THEN** 새로 물을 차례가 된다. 진행 중인 읽기가 있으면 같은 일을 겹쳐 시작하지 않는다. 첫 요청 실패로 이전 응답이 없으면 15초를 기다리지 않고 다음 평가에서 다시 물을 수 있다
+- **AND** 쓸 수 있는 마지막 응답이 없거나 60초가 경과하면 관측을 모름으로 넘긴다. 응답에 대상 행만 빠진 경우는 `lb-proxy-metrics`에서 별도로 다룬다
 
 ## 구현 근거 (코드 앵커)
 
@@ -738,6 +748,7 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
 | 웹 경보 화면은 권한에 맞는 탭과 빠진 노드를 보인다 | `web/src/alerts/AlertsPage.tsx::AlertsPage` `web/src/alerts/AlertsPage.tsx::ActiveAlerts` `web/src/alerts/AlertsPage.tsx::NotificationHistory` `web/src/alerts/alerts.ts::useAlertHistory` | `web/src/alerts/AlertsPage.test.tsx` | 시험 |
 | 웹의 활성 경보 줄은 값과 원인·해결을 보인다 | `web/src/alerts/AlertList.tsx::AlertList` `web/src/alerts/alerts.ts::alertPhase` `web/src/alerts/alerts.ts::useAlerts` `web/src/dashboard/attentionItems.ts::alertRuleTitle` `web/src/alerts/alerts.ts::subjectText` `web/src/alerts/rules.ts::SDN_DEFAULTS` `web/src/i18n/ko.json` `web/src/tasks/failures/i18n/ko.json` `web/src/tasks/failures/strings.ts::useFailureStrings` | `web/src/alerts/AlertsPage.test.tsx` `web/src/dashboard/widgets.test.tsx` `web/src/dashboard/attentionItems.test.ts` | 시험 |
 | 웹에서 경보 줄이나 무음 탭으로 무음을 다룬다 | `web/src/alerts/AlertList.tsx::AlertList` `web/src/alerts/SilencesTab.tsx::SilencesTab` `web/src/alerts/SilenceDialog.tsx::SilenceDialog` `web/src/alerts/silences.ts::draftFor` | `web/src/alerts/Silences.test.tsx` | 시험 |
+| 부하 분산 프록시의 관측 결과는 유효한 동안만 쓴다 | `crates/orbivisor-api/src/alerts/engine.rs::lb_proxies` `crates/orbivisor-api/src/alerts/engine.rs::on_proxies` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` | — | 코드 |
 
 ## 확인 메모
 
@@ -758,7 +769,7 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
     알리지 않는다(`crates/orbivisor-types/src/alert.rs::advance`, `crates/orbivisor-api/src/alerts/engine.rs::release_silenced`)
   - `PUT /alert-rules/{key}`의 API 설명 — 대상이 빠지면 알림 없이 뺀다 — 노드 경보와 하나짜리 `node_offline`만 그렇고 다른 리더 경보는 해제를 알린다
     (`crates/orbivisor-api/src/alerts/engine.rs::subject_rule`)
-  - `D-1071` — `docs/guide/cluster.md` "평가와 상태"와 `docs/guide/network.md` "SDN 경보" 첫 문단은 SDN 조건을 여덟 개로 적었다. 리더는 권하는 묶음 열 개와 `sdn_auto_failed`까지 열한 개를 맡고 링크·하드웨어·백업 저장소·DR·용량·토큰·신뢰 조건도 평가한다(`crates/orbivisor-types/src/alert.rs::is_sdn`, `crates/orbivisor-types/src/alert.rs::evaluator`).
+  - `D-1071` — `docs/guide/cluster.md` "평가와 상태"와 `docs/guide/network.md` "SDN 경보" 첫 문단은 SDN 조건을 여덟 개로 적었다. 리더는 권하는 묶음 열두 개와 `sdn_auto_failed`까지 열세 개를 맡고 링크·하드웨어·백업 저장소·DR·용량·토큰·신뢰 조건도 평가한다(`crates/orbivisor-types/src/alert.rs::is_sdn`, `crates/orbivisor-types/src/alert.rs::evaluator`).
   - `docs/guide/cluster.md` "보내기와 보낸 기록" — 노드 대상은 노드 이름으로 보인다 — CLI `alert list`는 `node/<이름>`이고(같은 절의 예도 그렇다) 안내서의 말대로 보이는 것은 웹의 활성 경보다. CLI `alert history`와 웹의 보낸 알림은 종류와 상관없이 이름만 보인다
     (`crates/orbivisorctl/src/alerts.rs::subject_text`)
   - `docs/guide/cluster.md` "한계" — 잠시 끄기(silence)는 없고 규칙을 끄거나 유지보수로 둔다 — 경보 무음이 있다(같은 안내서의 "경보 무음" 절은 맞다.
@@ -766,7 +777,7 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
   - 안내서 "상태 기계"의 "대상이 사라지면 알림 없이 끝난다"는 노드 경보에만 맞다. 대장 `D-541`이다
 - **시험이 없는 시나리오**:
   - 평가 주기 5초와 담당 노드 선택은 코드로 확인했다. `pool_path_down_condition`과 `sdn_conditions`는 조건별 평가 자리와 대상 분류를 확인한다. 복수 노드 상세와 부하 분산기 트리의 실제 평가 경로는 직접 단언하지 않는다.
-  - 자동 확장 일시정지 뒤 바로 해제를 알리는 경우, 활성 탭의 `load_balancer/front` 표시와 두 경보의 원인·해결 문구는 코드로 확인했다. 별도 임시 Vitest에서 SDN 권장 규칙 열 개의 한국어 제목을 확인했다. `attentionItems.test.ts`는 `sdn-lb-no-members`의 한국어 제목을 확인한다.
+  - 자동 확장 일시정지 뒤 바로 해제를 알리는 경우, 활성 탭의 `load_balancer/front` 표시와 두 경보의 원인·해결 문구는 코드로 확인했다. 이전 증분의 별도 임시 Vitest에서 SDN 권장 규칙 열 개의 한국어 제목을 확인했다. `attentionItems.test.ts`는 `sdn-lb-no-members`의 한국어 제목을 확인한다.
   - 값을 모르면 경보를 그대로 둔다: 준비되지 않은 로컬 풀과 옮기는 중인 VM, 규칙이나 노드 목록을 읽지 못한 주기
   - 노드 경보는 볼 대상이 없어지면 알림 없이 빠진다: 멈추거나 떠난 VM, 공유 풀을 보는 노드가 바뀐다
   - 리더 경보는 사라진 대상을 해제로 알린다: 클러스터에서 뺀 노드, 60초를 기다리지 않는 것(시험은 시계를 60초 넘게 옮긴다)
@@ -803,7 +814,7 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
   - 규칙과 무음의 실시간 변경 — `watch-stream`, 감사 한 줄의 꼴 — `audit-recording`, 폴더에서 내려오는 `alert.read`의 계산 — `effective-permissions`, 원격 클러스터의 경보 읽기 — `remote-proxy`
   - 노드의 유지보수 자체 — `node-maintenance`. 유지보수·꺼진 노드의 하드웨어 경보 — `hardware-health`, 링크 경보 — `physical-network`, `node_offline` — `node-liveness`. 단일 `node_offline`은 유지보수에 든 노드의 경보를 알림 없이 빼고 조건 묶음은 해제를 알리는 것은 `Q-654`다
 - **남은 의문**:
-  - 결함 의심(대장 `Q-1969`) — SDN 묶음과 이름이 같은 규칙을 만들거나 원래 조건을 고치면 활성 경보와 홈의 제목이 실제 조건과 달라질 수 있다. `web/src/dashboard/attentionItems.ts::alertRuleTitle`은 조건보다 `web/src/alerts/rules.ts::SDN_DEFAULTS`의 이름을 먼저 찾는다. `sdn-lb-no-members`에 `node_metric`을 넘겨도 "부하 분산기에 살아 있는 대상 없음"을 돌려주는 것을 임시 Vitest로 재현했다. 서버에 규칙을 저장하고 화면에서 확인하는 시험은 하지 않았다.
+  - 결함 의심(대장 `Q-1969`) — SDN 묶음과 이름이 같은 규칙을 만들거나 원래 조건을 고치면 활성 경보와 홈의 제목이 실제 조건과 달라질 수 있다. `web/src/dashboard/attentionItems.ts::alertRuleTitle`은 조건보다 `web/src/alerts/rules.ts::SDN_DEFAULTS`의 이름을 먼저 찾는다. `sdn-lb-no-members`에 `node_metric`을 넘겨도 "로드 밸런서에 정상 대상 없음"을 돌려주는 것을 임시 Vitest로 재현했다. 서버에 규칙을 저장하고 화면에서 확인하는 시험은 하지 않았다.
   - 결함 의심: 리더 조건이던 규칙을 노드 조건으로 바꾸면 앞의 리더 경보가 목록에 남는다. 지금 동작 — 리더는 리더 조건 규칙의 `status.active`만 고치고 규칙 바꾸기는 상태를
     지우지 않아, 바꾸기 전 경보가 규칙을 지우거나 리더 조건으로 되돌릴 때까지 `GET /alerts`에 `firing`으로 보이고 규칙을 꺼도 빠지지 않는다. 까닭 — 규칙 바꾸기의 설명은 활성 경보를 새
     설정으로 다시 판단한다고 하고, 반대 방향(노드 조건에서 리더 조건)은 다음 평가에서 빠진다. 앵커 — `crates/orbivisor-api/src/alerts/engine.rs::leader_rules`,
@@ -851,3 +862,4 @@ CLI `alert silence`는 `alert silence add`의 `--for`와 `--start-in`을 시작�
     `crates/orbivisor-api/src/alerts/mod.rs::list_alerts`, `web/src/alerts/AlertList.tsx::AlertList`
   - 의문: 리더가 알린 `hw_event`·`ha_check_observed`의 기억은 메모리에만 있다. 알린 뒤 1분 안에 리더가 바뀌면 새 리더가 이미 알린 일을 처음 보는 것으로 여겨 한 번 더 알릴 수 있다.
     주석은 지난 일을 다시 보내지 않게 1분으로 잘랐다고 한다. 앵커 — `crates/orbivisor-api/src/alerts/engine.rs::hw_event_findings`, `crates/orbivisor-api/src/alerts/engine.rs::observed_findings`, `crates/orbivisor-api/src/alerts/engine.rs::damp_events`
+- **EVPN 평가** — `crates/orbivisor-api/src/alerts/engine.rs::evpn_findings`는 영역 목록을 못 읽으면 결과를 모름으로 둔다. EVPN 영역이 없거나 노드가 오프라인이면 거짓이다. 영역이 있고 온라인이면 상태 누락, 오류 또는 연결된 이웃이 하나도 없는 경우에 참이다. `evpn-zones`에서 상세 조건을 다룬다.

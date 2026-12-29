@@ -194,6 +194,8 @@ api:GET /cluster/state-backup/files	cluster	Root		cluster.admin	200 4XX 5XX	yes	
 api:GET /cluster/state-backup/files/{name}	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/state_backup.rs::download_state_backup_file
 api:POST /cluster/state-backup/key	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/state_backup.rs::create_state_backup_key
 api:POST /cluster/state-backup/run	cluster	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/state_backup.rs::run_state_backup
+api:GET /cluster/wire-encryption	cluster	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/wire_encryption.rs::get_wire_encryption
+api:POST /cluster/wire-encryption	cluster	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/wire_encryption.rs::set_wire_encryption
 api:POST /containers	vms	Handler			202 4XX	yes	crates/orbivisor-api/src/containers.rs::create_container
 api:GET /cpu/baseline	cpu	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/cpu.rs::get_cpu_baseline
 api:GET /cpu/flags	cpu	Handler			200 4XX	yes	crates/orbivisor-api/src/cpu.rs::list_cpu_flags
@@ -439,6 +441,11 @@ api:GET /placement-rules/{key}	ha	Root		cluster.read	200 4XX	yes	crates/orbiviso
 api:PUT /placement-rules/{key}	ha	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/placement_rules.rs::update_placement_rule
 api:GET /placement/recommendations	placement	Root		cluster.read	200 4XX 503	yes	crates/orbivisor-api/src/placement_api.rs::list_recommendations
 api:POST /placement/recommendations/{id}/apply	placement	Handler			202 4XX 503	yes	crates/orbivisor-api/src/placement_api.rs::apply_recommendation
+api:GET /port-mirrors	port-mirrors	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/port_mirrors.rs::list_port_mirrors
+api:POST /port-mirrors	port-mirrors	Root		cluster.admin	201 4XX	yes	crates/orbivisor-api/src/port_mirrors.rs::create_port_mirror
+api:DELETE /port-mirrors/{key}	port-mirrors	Root		cluster.admin	204 4XX	yes	crates/orbivisor-api/src/port_mirrors.rs::delete_port_mirror
+api:GET /port-mirrors/{key}	port-mirrors	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/port_mirrors.rs::get_port_mirror
+api:PUT /port-mirrors/{key}	port-mirrors	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/port_mirrors.rs::put_port_mirror
 api:GET /principals	permissions	Handler			200 4XX	yes	crates/orbivisor-api/src/principals.rs::list_principals
 api:GET /realms	auth	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/realms.rs::list_realms
 api:POST /realms	auth	Root		cluster.admin	201 4XX	yes	crates/orbivisor-api/src/realms.rs::create_realm
@@ -508,6 +515,11 @@ api:GET /tasks/{key}	tasks	Read	Task		200 4XX	yes	crates/orbivisor-api/src/resou
 api:POST /tasks/{key}/cancel	tasks	Handler			202 4XX	yes	crates/orbivisor-api/src/disk_move.rs::cancel_task
 api:GET /telemetry/preview	settings	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/telemetry.rs::preview_telemetry
 api:POST /telemetry/reset-id	settings	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/settings.rs::reset_telemetry_id
+api:GET /tls-certificates	load-balancers	List			200 4XX	yes	crates/orbivisor-api/src/tls_certificates.rs::list_tls_certificates
+api:POST /tls-certificates	load-balancers	Handler			201 4XX	yes	crates/orbivisor-api/src/tls_certificates.rs::create_tls_certificate
+api:DELETE /tls-certificates/{key}	load-balancers	Object	TlsCertificate	network.config	204 4XX	yes	crates/orbivisor-api/src/tls_certificates.rs::delete_tls_certificate
+api:GET /tls-certificates/{key}	load-balancers	Read	TlsCertificate		200 4XX	yes	crates/orbivisor-api/src/tls_certificates.rs::get_tls_certificate
+api:PATCH /tls-certificates/{key}	load-balancers	Object	TlsCertificate	network.config	200 4XX	yes	crates/orbivisor-api/src/tls_certificates.rs::patch_tls_certificate
 api:GET /tokens	auth	Handler			200 4XX	yes	crates/orbivisor-api/src/users.rs::list_tokens
 api:POST /tokens	auth	Handler			201 4XX	yes	crates/orbivisor-api/src/users.rs::create_token
 api:DELETE /tokens/{key}	auth	Handler			204 4XX	yes	crates/orbivisor-api/src/users.rs::delete_token
@@ -594,6 +606,7 @@ api:POST /vms/{key}/migrate	vms	Object	Vm	vm.migrate	202 4XX	yes	crates/orbiviso
 api:POST /vms/{key}/move	vms	Object	Vm	vm.migrate	202 4XX	yes	crates/orbivisor-api/src/vms.rs::move_vm
 api:POST /vms/{key}/nics/{index}/guest-apply	vms	Object	Vm	vm.config	200 4XX 503	yes	crates/orbivisor-api/src/guest.rs::guest_apply
 api:GET /vms/{key}/numa	vms	Read	Vm		200 4XX	yes	crates/orbivisor-api/src/numa.rs::get_vm_numa
+api:GET /vms/{key}/port-mirrors	vms	Read	Vm		200 4XX	yes	crates/orbivisor-api/src/port_mirrors.rs::list_vm_mirrors
 api:POST /vms/{key}/replicate	vms	Object	Vm	vm.migrate	202 4XX	yes	crates/orbivisor-api/src/vms.rs::replicate_vm
 api:GET /vms/{key}/snapshots	snapshots	Read	Vm		200 4XX	yes	crates/orbivisor-api/src/snapshots.rs::list_vm_snapshots
 api:POST /vms/{key}/snapshots	snapshots	Object	Vm	vm.snapshot	202 4XX 507	yes	crates/orbivisor-api/src/snapshots.rs::create_snapshot

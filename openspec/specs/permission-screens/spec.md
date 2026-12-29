@@ -1,6 +1,6 @@
 # permission-screens
 
-> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 62, 77, 83, 102, 151 · 안내서 `docs/guide/folders.md#권한`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 access · 계보 계획 62, 77, 83, 102, 151 · 안내서 `docs/guide/folders.md#권한`
 
 ## Purpose
 
@@ -218,6 +218,16 @@
 - **THEN** 보내는 `privileges`는 `["vm.power", "net.future"]`다
 - **AND** 읽은 역할의 리비전을 `If-Match`로 보낸다
 
+### Requirement: 역할과 권한의 설명을 선택한 언어로 읽는다
+
+역할 화면은 내장 역할에 요약과 할 수 있는 일·할 수 없는 일·대상을 붙이고 권한을 묶음별 이름과 설명, 부여 여부로 보여야 한다(SHALL).
+
+#### Scenario: 내장 역할과 사용자 정의 역할을 비교한다
+
+- **WHEN** 한국어나 영어로 내장 역할을 선택한 뒤 직접 만든 역할을 본다
+- **THEN** 내장 역할만 목록에 짧은 안내와 상세에 세 항목을 보인다
+- **AND** 알려진 권한은 번역한 묶음과 이름·설명, 부여 여부로 읽고 목록에 없는 권한은 받은 식별자를 유지한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -231,6 +241,7 @@
 | 웹 "사용자로 확인"은 한 사용자가 할 수 있는 것과 근거를 보인다 | `web/src/permissions/CheckAccessDialog.tsx::CheckAccessDialog` `web/src/permissions/human.ts::HUMAN` | `web/src/inventory/Permissions.test.tsx` | 시험 (실기 미확인) |
 | 웹의 역할 작성기는 틀린 이름과 빈 권한 목록을 보내지 않는다 | `web/src/permissions/create/role.tsx::roleProblems` `web/src/permissions/create/role.tsx::roleSpec` `web/src/permissions/create/role.tsx::RESERVED` | `web/src/permissions/permissions.test.tsx` | 시험 |
 | 웹은 모르는 권한을 지키며 역할을 저장한다 | `web/src/permissions/create/role.tsx::rolePrivileges` `web/src/permissions/create/role.tsx::RoleComposer` | `web/src/permissions/permissions.test.tsx` | 시험 |
+| 역할과 권한의 설명을 선택한 언어로 읽는다 | `web/src/permissions/SettingsPermissionsPage.tsx::RolesPage` `web/src/permissions/SettingsPermissionsPage.tsx::PrivilegeTree` `web/src/permissions/i18n/ko.json` `web/src/permissions/i18n/en.json` | `web/src/permissions/permissions.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -269,3 +280,4 @@
   - 의문(중간): 클러스터 관리자가 아닌 공간 관리자는 웹의 공간 화면에서 고급 grant를 뺄 수 없다. 지금 동작 — 고급 묶음은 읽기만이고 `/settings/permissions`로 가는 링크가 있는데, 그 화면은 `cluster.admin`이 없으면
     안내만 보인다. API와 CLI로는 자기 권한 안의 것을 뺄 수 있다. 읽기만과 링크는 계획 102 설계 §5.1이 정한 것이라 결함으로 보지 않았고, 공간 관리자에게 길이 없는 것까지 의도인지는 찾지 못했다. 앵커 —
     `web/src/inventory/MembersPanel.tsx::MembersPanel`, `web/src/permissions/SettingsPermissionsPage.tsx::GrantsPage`.
+- **증분 근거** — 영어 화면과 두 언어의 번역 키는 저장소 시험, 한국어 화면 분기는 코드로 대조했다.

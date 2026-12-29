@@ -1,10 +1,10 @@
 # acme-certificates
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 automation · 계보 계획 73 · 안내서 `docs/guide/cluster.md#api-인증서acme`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 automation · 계보 계획 73, 178 · 안내서 `docs/guide/cluster.md#api-인증서acme`
 
 ## Purpose
 
-ACME 인증서는 공개 API·웹 리스너가 쓸 인증서를 Let's Encrypt 같은 공인 CA나 사내 ACME 서버에서 받고 갱신한다. 운영자가 계정·DNS 공급자·인증서를
+ACME 인증서는 공개 API·웹 리스너나 부하 분산기가 쓸 인증서를 Let's Encrypt 같은 공인 CA나 사내 ACME 서버에서 받고 갱신한다. 운영자가 계정·DNS 공급자·인증서를
 등록하면 리더가 받을 때를 정하고, 고른 노드가 소유 확인(HTTP-01·DNS-01)을 거쳐 주문하며, 노드는 받은 인증서를 다시 시작하지 않고 끼운다. 만료와 이어진
 실패는 경보 조건 둘로 알린다.
 
@@ -231,10 +231,16 @@ API는 `POST /certificates`와 `PATCH /certificates/{key}`에서 이름의 꼴�
 - **WHEN** 본문에 스펙에 없는 칸 `bogus`가 있다
 - **THEN** 400이고 메시지에 그 칸 이름이 있다
 
-### Requirement: HTTP-01 인증서는 덮는 노드가 모두 포트 80을 들을 때만 받는다
+### Requirement: HTTP-01 인증서는 설치 대상에 따라 응답할 곳을 확인한다
 
-API는 `challenge`가 `http01`인 인증서를 만들거나 바꿀 때 덮는 노드(위트니스를 빼고, `per_node`에 고른 노드가 있으면 그 노드, 아니면 모두) 가운데 기능
+API는 부하 분산기에 설치하는 경우를 빼고 `challenge`가 `http01`인 인증서를 만들거나 바꿀 때 덮는 노드(위트니스를 빼고, `per_node`에 고른 노드가 있으면 그 노드, 아니면 모두) 가운데 기능
 `http01`을 알리지 않은 노드가 있으면 400 `http01_unavailable`로 거절해야 한다(SHALL).
+
+#### Scenario: 부하 분산기가 답하는 HTTP-01의 주문과 연결 해제
+
+- **WHEN** 리더의 주문 주기에 부하 분산용 HTTP-01 인증서가 어느 부하 분산기에도 붙지 않았다
+- **THEN** 주문 후보에서 뺀다. 부하 분산용 설치는 공유 범위와 `lb-tls`를 요구하고 프록시가 응답하므로 노드의 80번 포트 검사는 생략한다. 연결 목록을 읽지 못하면 그 주기를 끝낸다. DNS-01에는 이 대기 조건이 없다
+- **AND** 이미 부하 분산기가 참조하는 인증서의 삭제는 409 `certificate_in_use`로 거절한다. 선행 검증을 통과해도 다른 설치 대상으로 바꿀 수 없으며 같은 부하 분산용을 유지할 때도 HTTP-01 조건을 다시 본다
 
 #### Scenario: 리스너가 없는 노드
 
@@ -709,8 +715,14 @@ CLI는 `orbivisorctl cert`의 명령으로 계정·DNS 공급자·인증서를 �
 
 ### Requirement: 웹은 막히는 스펙을 보내지 않고 리스너가 없는 노드를 미리 알린다
 
-웹 화면 `/settings/certificates`의 인증서 작성기는 `http01`에 와일드카드 이름이 있으면 요청을 보내지 않고, `http01`인데 포트 80 리스너가 없는 노드가 있으면 그 이름을
+웹 화면 `/settings/certificates`의 인증서 작성기는 `http01`에 와일드카드 이름이 있으면 요청을 보내지 않고, 설치 대상이 `api`이고 `http01`인데 포트 80 리스너가 없는 노드가 있으면 그 이름을
 경고로 보여야 한다(SHALL).
+
+#### Scenario: 부하 분산기에 설치한다
+
+- **WHEN** 웹에서 부하 분산기 설치를 고른다
+- **THEN** 공유 범위를 쓰고 `install=load_balancer`를 보내며 노드의 HTTP 리스너 경고를 표시하지 않는다. 기본 API 설치에서는 `install`을 생략한다
+- **AND** CLI `cert add --for-load-balancer`는 `--shared`가 필요하고 `--no-install`과 함께 쓸 수 없다
 
 #### Scenario: 와일드카드를 HTTP-01로 만든다
 
@@ -790,7 +802,7 @@ API는 `AcmeAccount`·`AcmeDns` 매니페스트를 적용할 때 `/acme-accounts
 | 쓰는 인증서가 있는 계정과 공급자는 지우지 않는다 | `crates/orbivisor-api/src/acme/api.rs::delete_account` `crates/orbivisor-api/src/acme/api.rs::delete_dns` `crates/orbivisor-api/src/acme/api.rs::delete_certificate` | `crates/orbivisor-api/tests/acme_api.rs::accounts_dns_and_certificates_are_redacted_and_checked` | 시험 |
 | DNS 공급자는 다섯 갈래이고 저장하기 전에 꼴을 검사한다 | `crates/orbivisor-types/src/acme.rs::DnsProvider` `crates/orbivisor-types/src/acme.rs::hook_rest` `crates/orbivisor-api/src/acme/api.rs::check_dns` | `crates/orbivisor-types/src/acme.rs::dns_providers_round_trip_and_redact` `crates/orbivisor-api/tests/acme_api.rs::accounts_dns_and_certificates_are_redacted_and_checked` | 시험 |
 | 인증서 스펙은 CA에 묻기 전에 검사한다 | `crates/orbivisor-types/src/acme.rs::CertificateSpec` `crates/orbivisor-api/src/acme/api.rs::check_certificate` `crates/orbivisor-api/src/acme/api.rs::CreateCertificateRequest` | `crates/orbivisor-types/src/acme.rs::certificate_validation_and_names` `crates/orbivisor-api/tests/acme_api.rs::accounts_dns_and_certificates_are_redacted_and_checked` | 시험 |
-| HTTP-01 인증서는 덮는 노드가 모두 포트 80을 들을 때만 받는다 | `crates/orbivisor-api/src/acme/api.rs::check_certificate` `crates/orbivisor-api/src/acme/mod.rs::covered_nodes` `crates/orbivisord/src/bootstrap.rs::node_features` | `crates/orbivisor-api/tests/acme_api.rs::accounts_dns_and_certificates_are_redacted_and_checked` | 시험 |
+| HTTP-01 인증서는 설치 대상에 따라 응답할 곳을 확인한다 | `crates/orbivisor-api/src/acme/api.rs::check_certificate` `crates/orbivisor-api/src/acme/mod.rs::covered_nodes` `crates/orbivisord/src/bootstrap.rs::node_features` `crates/orbivisor-api/src/acme/renewer.rs::tick` `crates/orbivisor-api/src/acme/api.rs::delete_certificate` `crates/orbivisor-api/src/load_balancers/tls.rs::refuse_used` `crates/orbivisor-api/src/load_balancers/tls.rs::check_change` `crates/orbivisor-types/src/acme.rs::validate` | `crates/orbivisor-api/tests/acme_api.rs::accounts_dns_and_certificates_are_redacted_and_checked` `crates/orbivisor-api/tests/lb_tls.rs::attaching_needs_the_right_on_each_new_certificate` | 시험 |
 | 리더가 60초마다 받을 인증서를 골라 주문 Task를 만든다 | `crates/orbivisor-api/src/acme/renewer.rs::due` `crates/orbivisor-api/src/acme/renewer.rs::plan` `crates/orbivisor-api/src/acme/renewer.rs::tick` | `crates/orbivisor-api/src/acme/renewer.rs::due_per_node_and_shared` `crates/orbivisor-api/src/acme/renewer.rs::plan_respects_open_tasks_and_the_cluster_limit` `crates/orbivisor-api/src/acme/renewer.rs::orders_sharing_a_txt_name_run_one_at_a_time` | 시험 |
 | 한 칸의 주문은 하나만 돈다 | `crates/orbivisor-api/src/acme/order.rs::claim` `crates/orbivisor-api/src/acme/order.rs::claim_live` `crates/orbivisor-api/src/acme/order.rs::run` | `crates/orbivisor-api/tests/acme_api.rs::one_order_per_certificate_and_node` | 시험 |
 | 지금 갱신은 물러서기를 지우고 곧 주문한다 | `crates/orbivisor-api/src/acme/api.rs::renew_certificate` `crates/orbivisor-types/src/acme.rs::CertificateStatus` | `crates/orbivisor-api/tests/acme_api.rs::accounts_dns_and_certificates_are_redacted_and_checked` | 시험 |
@@ -809,7 +821,7 @@ API는 `AcmeAccount`·`AcmeDns` 매니페스트를 적용할 때 `/acme-accounts
 | 만료 조건은 노드가 낼 인증서 가운데 가장 이른 만료를 본다 | `crates/orbivisor-api/src/acme/mod.rs::soonest_expiry` `crates/orbivisor-api/src/alerts/engine.rs::cert_days` `crates/orbivisor-types/src/alert.rs::AlertCondition` | — | 코드 |
 | 갱신 실패 조건은 이어진 실패 수를 본다 | `crates/orbivisor-api/src/alerts/engine.rs::renew_findings` `crates/orbivisor-types/src/alert.rs::AlertCondition` | `crates/orbivisor-api/tests/alerts.rs::certificate_alerts_follow_expiry_and_renew_failures` `crates/orbivisor-types/src/alert.rs::certificate_and_drift_conditions` | 시험 |
 | CLI는 비밀을 인자로 받지 않고 같은 API를 쓴다 | `crates/orbivisorctl/src/cert.rs::cert` `crates/orbivisorctl/src/cert.rs::secret` `crates/orbivisorctl/src/cert.rs::certificate_body` `crates/orbivisorctl/src/client.rs::wait_task` | `crates/orbivisorctl/src/cert.rs::bodies_carry_only_what_was_given` `crates/orbivisorctl/src/cert.rs::rows_per_node` `crates/orbivisorctl/src/cert.rs::renew_reports_the_tasks` | 시험 |
-| 웹은 막히는 스펙을 보내지 않고 리스너가 없는 노드를 미리 알린다 | `web/src/certs/create/cert.tsx::certProblems` `web/src/certs/create/cert.tsx::similarCert` `web/src/certs/create/account.tsx::QuickAccount` `web/src/certs/create/dns.tsx::QuickDns` `web/src/certs/api.ts::http01Missing` `web/src/certs/CertificatesPage.tsx::CertificatesPage` | `web/src/certs/CertificatesPage.test.tsx` `web/src/certs/create/requests.test.ts` | 시험 |
+| 웹은 막히는 스펙을 보내지 않고 리스너가 없는 노드를 미리 알린다 | `web/src/certs/create/cert.tsx::certProblems` `web/src/certs/create/cert.tsx::similarCert` `web/src/certs/create/account.tsx::QuickAccount` `web/src/certs/create/dns.tsx::QuickDns` `web/src/certs/api.ts::http01Missing` `web/src/certs/CertificatesPage.tsx::CertificatesPage` `web/src/certs/create/cert.tsx::certRequest` `crates/orbivisorctl/src/cert.rs::certificate_body` `web/src/certs/CertificatesPage.tsx::IssuedCells` | `web/src/certs/CertificatesPage.test.tsx` `web/src/certs/create/requests.test.ts` | 시험 |
 | Terraform과 매니페스트로도 같은 인증서를 다룬다 | `crates/orbivisor-api/src/declarative/kinds/certificate.rs::CertificateAdapter` `terraform/internal/resources/kinds.go` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` `terraform/internal/provider/acc_test.go::TestAccCertificate` | 시험 |
 | ACME 계정과 DNS 공급자도 매니페스트로 다룬다 | `crates/orbivisor-api/src/declarative/kinds/acme_account.rs::AccountAdapter` `crates/orbivisor-api/src/declarative/kinds/acme_dns.rs::DnsAdapter` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` | 시험 |
 
@@ -844,7 +856,7 @@ API는 `AcmeAccount`·`AcmeDns` 매니페스트를 적용할 때 `/acme-accounts
   - DNS 공급자는 다섯 갈래이고 저장하기 전에 꼴을 검사한다: "전파 기다림의 범위", "서버 주소와 기본값", "공급자를 바꾼다", "비밀이 base64가 아니다"의
     오류 코드(시험은 400만 본다)
   - 인증서 스펙은 CA에 묻기 전에 검사한다: "이름의 수와 갱신 날"의 이름 수, "없는 참조와 만들 수 없는 키"의 없는 DNS 공급자
-  - HTTP-01 인증서는 덮는 노드가 모두 포트 80을 들을 때만 받는다: "없는 노드를 골랐다"
+  - HTTP-01 인증서는 설치 대상에 따라 응답할 곳을 확인한다: "없는 노드를 골랐다"
   - 리더가 60초마다 받을 인증서를 골라 주문 Task를 만든다: "도전 방식만 바꾼다"
   - 한 칸의 주문은 하나만 돈다: "지금 갱신을 두 번 누른다"의 물러서기를 지우지 않는 것, "끝난 Task가 잡아 둔 칸"의 Task가 끝난 경우
   - 지금 갱신은 물러서기를 지우고 곧 주문한다: "덮는 노드가 여럿이다", "주문할 노드가 없다"
@@ -903,3 +915,5 @@ API는 `AcmeAccount`·`AcmeDns` 매니페스트를 적용할 때 `/acme-accounts
   - 의문(낮음): 지우기 셋은 `acme`를 모르는 노드가 있어도 된다. `crates/orbivisor-api/src/acme/api.rs`의 모듈 주석은 모든 쓰기가 기능을 요구한다고 하고, 안내서와 설계 §13도
     예외를 적지 않았다. 지우기는 옛 노드가 풀지 못할 새 값을 쓰지 않으므로 일부러 뺀 것인지 정하지 못했다.
   - 의문(낮음): 계정 만들기는 이름이 겹치는지 보기 전에 CA에 등록하므로, 이름이 겹쳐 실패하면 쓰지 않는 계정이 CA에 남는다(`crates/orbivisor-api/src/acme/api.rs::create_account`).
+- **증분 근거** — 연결·삭제 제한은 모의 API 시험, 주문 주기의 후보 제거와 조회 실패는 코드로 확인했다. 외부 CA 발급은 실행하지 않았다.
+- **안내 차이** — `D-1431`. CLI와 미발급 화면은 연결한 뒤 주문한다고 안내한다. 리더가 연결을 기다리는 도전은 HTTP-01뿐이다.

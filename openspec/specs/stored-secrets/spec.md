@@ -1,6 +1,6 @@
 # stored-secrets
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 cluster · 계보 계획 172, 181 · 안내서 `docs/guide/cluster.md#저장된-비밀-잠그기`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 cluster · 계보 계획 172, 181, 178, 184, 185 · 안내서 `docs/guide/cluster.md#저장된-비밀-잠그기`
 
 ## Purpose
 
@@ -20,6 +20,12 @@
 ### Requirement: 비밀은 지정한 칸에서만 잠근다
 
 클러스터 저장소는 현재 키가 있으면 종류별로 지정한 비어 있지 않은 비밀 칸을 Raft에 쓰기 전에 AES-256-GCM으로 잠가야 한다(SHALL).
+
+#### Scenario: 노드에 배포할 인증서와 이웃 암호
+
+- **WHEN** 올린 인증서와 라우터 또는 EVPN 영역의 이웃 암호를 저장한다
+- **THEN** `tls-certificate`의 `/spec/key_pem`과 `router`·`network-zone`에서 `password` 키에 담긴 비어 있지 않은 값이 대상이다
+- **AND** 인증서의 공개 체인이나 이웃 주소·AS 번호는 이 비밀 칸에 해당하지 않는다
 
 #### Scenario: 양방향 인증을 쓰는 NVMe 공유 풀
 
@@ -263,7 +269,7 @@ CLI는 `seal`이나 `rotate`에서 `--yes`를 주지 않으면 승인 후에만 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 새 클러스터는 처음부터 비밀을 잠근다 | `crates/orbivisord/src/member.rs::start_inner` `crates/orbivisord/src/bootstrap.rs::write_new_cluster` | `crates/orbivisord/tests/secrets.rs::stored_secrets_are_sealed_with_a_key_that_only_nodes_hold` | 시험 |
-| 비밀은 지정한 칸에서만 잠근다 | `crates/orbivisor-cluster/src/secrets.rs::seal` `crates/orbivisor-types/src/sealed.rs::fields` `crates/orbivisor-types/src/sealed.rs::seal_text` `crates/orbivisor-cluster/src/secrets.rs::opened` | `crates/orbivisor-cluster/tests/secrets.rs::the_store_file_has_no_plain_secret` `crates/orbivisor-types/src/sealed.rs::every_secret_is_sealed_and_opens_again` `crates/orbivisor-types/src/sealed.rs::a_kind_without_secrets_is_left_alone` `crates/orbivisor-types/src/sealed.rs::missing_and_empty_secrets_stay` | 시험 |
+| 비밀은 지정한 칸에서만 잠근다 | `crates/orbivisor-cluster/src/secrets.rs::seal` `crates/orbivisor-types/src/sealed.rs::fields` `crates/orbivisor-types/src/sealed.rs::seal_text` `crates/orbivisor-cluster/src/secrets.rs::opened` `crates/orbivisor-types/src/sealed.rs::fields` | `crates/orbivisor-cluster/tests/secrets.rs::the_store_file_has_no_plain_secret` `crates/orbivisor-types/src/sealed.rs::every_secret_is_sealed_and_opens_again` `crates/orbivisor-types/src/sealed.rs::a_kind_without_secrets_is_left_alone` `crates/orbivisor-types/src/sealed.rs::missing_and_empty_secrets_stay` `crates/orbivisor-types/src/sealed.rs::every_secret_is_sealed_and_opens_again` | 시험 |
 | 비밀의 원래 자리를 검증한다 | `crates/orbivisor-types/src/sealed.rs::aad` `crates/orbivisor-types/src/sealed.rs::open` | `crates/orbivisor-types/src/sealed.rs::a_value_moved_elsewhere_or_changed_does_not_open` | 시험 |
 | 비밀이 그대로면 이력에도 변경으로 남기지 않는다 | `crates/orbivisor-types/src/sealed.rs::seal` | `crates/orbivisor-types/src/sealed.rs::an_unchanged_secret_keeps_its_ciphertext` `crates/orbivisor-cluster/tests/secrets.rs::history_tells_a_changed_secret_from_an_unchanged_one` | 시험 |
 | 사용자가 입력한 문자열은 평문으로 해석한다 | `crates/orbivisor-types/src/sealed.rs::seal` | `crates/orbivisor-types/src/sealed.rs::what_a_user_types_is_plain_text` | 시험 |

@@ -1,6 +1,6 @@
 # sdn-auto
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 network · 계보 계획 92, 178 · 안내서 `docs/guide/network.md#자동-관리-계획-92`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 92, 178, 186 · 안내서 `docs/guide/network.md#자동-관리-계획-92`
 
 ## Purpose
 
@@ -317,9 +317,9 @@ API는 `DELETE /sdn`을 받으면 SDN이 준비되지 않았고 중앙이 없으
 - **WHEN** 리더가 본다
 - **THEN** 중앙을 빼지 않는다
 
-### Requirement: 중앙 후보는 준비된 같은 판의 chassis이고 투표 멤버가 먼저다
+### Requirement: 중앙을 더할 때는 준비된 같은 판의 chassis 중 투표 멤버가 먼저다
 
-리더는 온라인이고 유지보수 중이 아니며 `no_central`에 없는, OVN 주·부 판이 SDN과 같은 `ready` chassis만 중앙 후보로 보고, 투표 멤버, 지금 중앙과 다른
+리더는 중앙을 더할 때 온라인이고 유지보수 중이 아니며 `no_central`에 없는, OVN 주·부 판이 SDN과 같은 `ready` chassis만 추가 후보로 보고, 투표 멤버, 지금 중앙과 다른
 `zone`, 이름의 차례로 골라야 한다(SHALL).
 
 #### Scenario: 차례
@@ -333,7 +333,7 @@ API는 `DELETE /sdn`을 받으면 SDN이 준비되지 않았고 중앙이 없으
 - **WHEN** OVN 판이 SDN의 24.03과 다른 24.09인 노드, `no_central`의 노드, 아직 chassis가 아닌 노드, 유지보수 중인 노드, 앞선 실패로 물러서는 노드가 있다
 - **THEN** 모두 후보가 아니다
 
-### Requirement: 중앙 일은 정족수가 있고 다른 중앙 일이 없을 때 하나만 한다
+### Requirement: 중앙 더하기와 빼기는 정족수가 있고 다른 중앙 일이 없을 때 하나만 한다
 
 리더는 NB와 SB에서 모두 리더나 팔로워인 온라인 중앙이 과반이고 끝나지 않은 다른 중앙 작업이 없을 때만 중앙을 더하거나 빼는 작업을 하나 만들어야
 한다(SHALL).
@@ -350,9 +350,15 @@ API는 `DELETE /sdn`을 받으면 SDN이 준비되지 않았고 중앙이 없으
 - **WHEN** 리더가 본다
 - **THEN** 중앙 작업은 만들지 않고 chassis 설치는 만든다
 
+#### Scenario: 하나뿐인 중앙을 잃었다
+
+- **GIVEN** 모든 노드가 `sdn-failover`를 알리고 유일한 중앙이 유지보수 없이 오프라인이 된 지 1800초다
+- **WHEN** 터널이 살아 있다는 보고가 없고 교체 후보가 있으며 기본 설정에서 다른 중앙 작업이 없다
+- **THEN** 더하기와 빼기 대신 `sdn-central-rebuild`를 계획한다. 이때는 `down`인 chassis도 후보가 된다
+
 ### Requirement: 오래 꺼진 중앙은 새 중앙을 더한 뒤 내쫓는다
 
-리더는 유지보수 중이 아닌 중앙이 `replace_after_secs` 이상 꺼져 있으면, 온라인 중앙이 목표보다 적을 때는 후보를 먼저 중앙으로 더하고 목표 이상일
+리더는 정족수가 있는 중앙 여럿 중 유지보수 중이 아닌 중앙이 `replace_after_secs` 이상 꺼져 있으면, 온라인 중앙이 목표보다 적을 때는 후보를 먼저 중앙으로 더하고 목표 이상일
 때는 더하지 않고 꺼진 중앙을 빼야 한다(SHALL).
 
 #### Scenario: 후보가 있다
@@ -503,16 +509,16 @@ API는 자동 관리 중에 `DELETE /sdn/centrals/{node}`가 Task를 만들면 �
 
 #### Scenario: 정족수의 기본 규칙이 이미 있다
 
-- **GIVEN** 모든 노드가 `lb-metrics`를 알리고 규칙 `default-sdn-quorum-lost`만 있다
+- **GIVEN** 모든 노드가 `lb-metrics`·`lb-tls`·`lb-proxy`를 알리고 규칙 `default-sdn-quorum-lost`만 있다
 - **WHEN** 자동으로 세운 SDN이 준비된다
-- **THEN** 열 개 가운데 `sdn-quorum-lost`를 뺀 아홉 개를 만들고 `status.auto.sdn_rules_installed`가 참이 된다
+- **THEN** 열두 개 가운데 `sdn-quorum-lost`를 뺀 열한 개를 만들고 `status.auto.sdn_rules_installed`가 참이 된다
 
 #### Scenario: 앞 판 노드가 있을 때 처음 깐다
 
-- **GIVEN** 모든 노드가 `sdn-builtin`을 알리지만 하나는 `lb-metrics`를 알리지 않고 `default-sdn-quorum-lost`만 있다
+- **GIVEN** 모든 노드가 `sdn-builtin`을 알리지만 하나는 `lb-metrics`·`lb-tls`·`lb-proxy`를 모두 알리지 않고 `default-sdn-quorum-lost`만 있다
 - **WHEN** SDN이 준비되어 자동 설치를 마친다
-- **THEN** `sdn-lb-no-members`와 `sdn-lb-autoscale-max`도 빼고 일곱 개를 만든 뒤 `sdn_rules_installed`를 참으로 적는다
-- **AND** 나중에 모든 노드가 `lb-metrics`를 알려도 이 표지가 남아 있으면 두 규칙을 자동으로 추가하지 않는다
+- **THEN** `lb-metrics`가 필요한 `sdn-lb-no-members`·`sdn-lb-autoscale-max`, `lb-tls`가 필요한 `sdn-lb-certificate-expiring`, `lb-proxy`가 필요한 `sdn-lb-server-errors`도 빼고 일곱 개를 만든 뒤 `sdn_rules_installed`를 참으로 적는다
+- **AND** 나중에 모든 노드가 세 기능을 알려도 이 표지가 남아 있으면 네 규칙을 자동으로 추가하지 않는다
 
 #### Scenario: 관리자가 지운 규칙
 
@@ -773,15 +779,15 @@ CLI는 `sdn auto set`을 받으면 지금 값을 읽어 준 옵션만 바꾼 전
 | 첫 중앙은 정해진 노드에 세우고 그 노드를 오래 잃었을 때만 옮긴다 | `crates/orbivisor-types/src/sdn/auto.rs::init_node` `crates/orbivisor-types/src/sdn/auto.rs::plan` | `crates/orbivisor-types/src/sdn/auto/tests.rs::first_central` | 시험 |
 | 준비된 SDN에서는 chassis가 아닌 노드마다 한 번에 넷까지 깐다 | `crates/orbivisor-types/src/sdn/auto.rs::plan` `crates/orbivisor-types/src/sdn/auto.rs::chassis_skip` `crates/orbivisor-types/src/sdn/auto.rs::record_outcome` `crates/orbivisor-api/src/sdn_ops.rs::install_chassis` | `crates/orbivisor-types/src/sdn/auto/tests.rs::chassis_targets` `crates/orbivisor-types/src/sdn/auto/tests.rs::chassis_installs_at_most_four_at_once` `crates/orbivisor-types/src/sdn/auto/tests.rs::a_succeeded_chassis_waits_for_the_node_to_report` `crates/orbivisor-api/tests/sdn_auto.rs::bootstrap_chassis_and_centrals_without_commands` `crates/orbivisord/tests/sdn_multinode.rs::joining_nodes_get_sdn_automatically` | 시험 |
 | 중앙은 목표를 넘지 않는 가장 큰 홀수까지만 늘리고 줄이지 않는다 | `crates/orbivisor-types/src/sdn/auto.rs::target_centrals` `crates/orbivisor-types/src/sdn/auto.rs::central_action` | `crates/orbivisor-types/src/sdn/auto/tests.rs::target_centrals_is_the_largest_odd_count` `crates/orbivisor-types/src/sdn/auto/tests.rs::centrals_grow_by_odd_counts` `crates/orbivisor-api/tests/sdn_auto.rs::two_nodes_keep_one_central` `crates/orbivisord/tests/sdn_multinode.rs::joining_nodes_get_sdn_automatically` | 시험 (실기 미확인) |
-| 중앙 후보는 준비된 같은 판의 chassis이고 투표 멤버가 먼저다 | `crates/orbivisor-types/src/sdn/auto.rs::central_candidates` | `crates/orbivisor-types/src/sdn/auto/tests.rs::central_candidates_order_and_filters` | 시험 |
-| 중앙 일은 정족수가 있고 다른 중앙 일이 없을 때 하나만 한다 | `crates/orbivisor-types/src/sdn/auto.rs::quorum` `crates/orbivisor-types/src/sdn/auto.rs::central_busy` | `crates/orbivisor-types/src/sdn/auto/tests.rs::central_work_waits_for_the_running_central_task` `crates/orbivisor-api/tests/sdn_auto.rs::offline_central_is_replaced` | 시험 |
+| 중앙을 더할 때는 준비된 같은 판의 chassis 중 투표 멤버가 먼저다 | `crates/orbivisor-types/src/sdn/auto.rs::central_candidates` `crates/orbivisor-types/src/sdn/auto.rs::candidates` | `crates/orbivisor-types/src/sdn/auto/tests.rs::central_candidates_order_and_filters` | 시험 |
+| 중앙 더하기와 빼기는 정족수가 있고 다른 중앙 일이 없을 때 하나만 한다 | `crates/orbivisor-types/src/sdn/auto.rs::quorum` `crates/orbivisor-types/src/sdn/auto.rs::central_busy` `crates/orbivisor-types/src/sdn/auto.rs::plan` `crates/orbivisor-types/src/sdn/auto.rs::rebuild` `crates/orbivisor-api/src/sdn_auto.rs::tick_once` | `crates/orbivisor-types/src/sdn/auto/tests.rs::central_work_waits_for_the_running_central_task` `crates/orbivisor-api/tests/sdn_auto.rs::offline_central_is_replaced` `crates/orbivisor-types/src/sdn/auto/tests.rs::a_dead_sole_central_is_rebuilt` | 시험 |
 | 오래 꺼진 중앙은 새 중앙을 더한 뒤 내쫓는다 | `crates/orbivisor-types/src/sdn/auto.rs::central_action` `crates/orbivisor-api/src/sdn_auto.rs::tick_once` | `crates/orbivisor-types/src/sdn/auto/tests.rs::offline_centrals_are_replaced_after_a_new_one_is_added` `crates/orbivisor-types/src/sdn/auto/tests.rs::a_full_set_removes_before_adding` `crates/orbivisor-api/tests/sdn_auto.rs::offline_central_is_replaced` `crates/orbivisord/tests/sdn_multinode.rs::joining_nodes_get_sdn_automatically` | 시험 (실기 미확인) |
 | 목록 밖에서 중앙 DB를 가진 온라인 노드는 치운다 | `crates/orbivisor-types/src/sdn/auto.rs::central_action` | `crates/orbivisor-types/src/sdn/auto/tests.rs::online_strays_are_removed` `crates/orbivisor-api/tests/sdn_auto.rs::online_strays_are_removed` | 시험 |
 | 실패한 노드 일은 점점 길게 물러서며 다시 한다 | `crates/orbivisor-types/src/sdn/auto.rs::backoff` `crates/orbivisor-types/src/sdn/auto.rs::record_outcome` `crates/orbivisor-api/src/tasks/sdn.rs::finished` `crates/orbivisor-api/src/sdn_auto.rs::record_finished` `crates/orbivisor-api/src/sdn_auto.rs::started` | `crates/orbivisor-types/src/sdn/auto/tests.rs::backoff_table` `crates/orbivisor-types/src/sdn/auto/tests.rs::outcomes_back_off_or_block` `crates/orbivisor-api/tests/sdn_auto.rs::failures_back_off_block_and_retry_by_hand` `crates/orbivisord/tests/sdn.rs::cluster_init_sets_up_sdn_automatically` | 시험 (실기 미확인) |
 | 다시 해도 같은 실패는 노드가 바뀔 때까지 멈춘다 | `crates/orbivisor-types/src/sdn/auto.rs::is_permanent` `crates/orbivisor-types/src/sdn/auto.rs::node_shape` `crates/orbivisor-types/src/sdn/auto.rs::plan` | `crates/orbivisor-types/src/sdn/auto/tests.rs::outcomes_back_off_or_block` `crates/orbivisor-types/src/sdn/auto/tests.rs::records_of_gone_or_changed_nodes_are_cleared` `crates/orbivisor-api/tests/sdn_auto.rs::failures_back_off_block_and_retry_by_hand` `crates/orbivisor-api/tests/sdn_tasks.rs::auto_records_get_the_failure_codes` | 시험 |
 | 손으로 다시 하면 그 노드의 자동 기록을 지운다 | `crates/orbivisor-api/src/sdn.rs::forget_auto_records` `crates/orbivisor-api/src/sdn.rs::install_chassis` `crates/orbivisor-api/src/sdn.rs::init_sdn` `crates/orbivisor-api/src/sdn.rs::add_central` | `crates/orbivisor-api/tests/sdn_auto.rs::failures_back_off_block_and_retry_by_hand` | 시험 |
 | 손으로 뺀 중앙은 자동으로 다시 넣지 않는다 | `crates/orbivisor-api/src/sdn.rs::exclude_central` `crates/orbivisor-api/src/sdn.rs::remove_central` `crates/orbivisor-api/src/sdn_ops.rs::add_central` | `crates/orbivisor-api/tests/sdn_auto.rs::manual_central_removal_is_respected` | 시험 |
-| 자동 관리 중인 SDN이 준비되면 SDN 경보 규칙을 한 번 깐다 | `crates/orbivisor-api/src/sdn_auto.rs::install_sdn_rules` `crates/orbivisor-types/src/alert/sdn.rs::COVERED_BY_DEFAULT` `crates/orbivisor-types/src/alert/sdn.rs::default_rules` `crates/orbivisor-types/src/alert.rs::is_lb_metrics` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/sdn_auto.rs::bootstrap_chassis_and_centrals_without_commands` | 시험 |
+| 자동 관리 중인 SDN이 준비되면 SDN 경보 규칙을 한 번 깐다 | `crates/orbivisor-api/src/sdn_auto.rs::install_sdn_rules` `crates/orbivisor-types/src/alert/sdn.rs::COVERED_BY_DEFAULT` `crates/orbivisor-types/src/alert/sdn.rs::default_rules` `crates/orbivisor-types/src/alert.rs::is_lb_metrics` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/alert.rs::is_lb_tls` `crates/orbivisor-types/src/alert.rs::is_lb_proxy` | `crates/orbivisor-api/tests/sdn_auto.rs::bootstrap_chassis_and_centrals_without_commands` | 시험 |
 | 자동 관리가 한 일은 시스템의 일로 남는다 | `crates/orbivisor-api/src/sdn_auto.rs::audit` `crates/orbivisor-api/src/sdn_auto.rs::started` | `crates/orbivisor-api/tests/sdn_auto.rs::bootstrap_chassis_and_centrals_without_commands` | 시험 |
 | 자동 일이 두 번 이어 실패하거나 멈추면 `sdn_auto_failed`가 참이다 | `crates/orbivisor-types/src/alert/sdn.rs::auto_failed` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` `crates/orbivisor-types/src/sdn/auto.rs::AutoNodeState` `crates/orbivisor-api/src/alerts/mod.rs` | `crates/orbivisor-types/src/alert/sdn/tests.rs::auto_failed_per_node` `crates/orbivisord/tests/sdn.rs::cluster_init_sets_up_sdn_automatically` | 시험 |
 | 상태는 자동 관리의 값과 기다리는 까닭, 노드마다의 기록을 보인다 | `crates/orbivisor-types/src/sdn/auto.rs::SdnAutoView` `crates/orbivisor-types/src/sdn/auto.rs::plan` `crates/orbivisorctl/src/sdn.rs::print_auto` `crates/orbivisorctl/src/sdn.rs::auto_rows` | `crates/orbivisor-types/src/sdn/auto/tests.rs::view_names_the_nodes` `crates/orbivisor-types/src/sdn/auto/tests.rs::first_central` `crates/orbivisor-types/src/sdn/auto/tests.rs::records_of_gone_or_changed_nodes_are_cleared` `crates/orbivisorctl/src/sdn.rs::status_auto_section` `crates/orbivisor-api/tests/sdn_auto.rs::failures_back_off_block_and_retry_by_hand` | 시험 |
@@ -795,6 +801,7 @@ CLI는 `sdn auto set`을 받으면 지금 값을 읽어 준 옵션만 바꾼 전
 
 ## 확인 메모
 
+- **이번 반영**: 계획 178의 인증서·프록시 경보와 계획 186의 단일 중앙 재구성을 반영했다.
 - **계보**: 설계 `docs/superpowers/specs/2026-12-07-sdn-builtin-design.md`와 계획 92(`docs/superpowers/plans/2026-12-07-plan92-sdn-builtin.md`)가 자동 관리를 정했고 계획 178-1이 경보 두 개를 더했다. 실험실에서
   설치가 끝난 chassis를 2초마다 다시 깔던 것을 고쳐, 노드가 알릴 때까지 120초를 기다리는 기록이 생겼다(계획 92-6 실행 기록).
 - **실기 확인**: 노드 둘인 실험실에서 손으로 세운 SDN에 자동 관리를 켜기, 다시 합류한 노드의 자동 설치, `sdn_no_ovn_packages`로 멈춤과 경보, 손으로 다시 하기, 끄기를
@@ -807,7 +814,7 @@ CLI는 `sdn auto set`을 받으면 지금 값을 읽어 준 옵션만 바꾼 전
 - **문서와 코드의 차이**(모두 코드로만 확인):
   - `docs/guide/network.md#자동-관리-계획-92` — `sdn status`의 `--json`은 `GET /sdn` 그대로다 — CLI에는 `--json`이 없고 `--output json`(`-o json`)이다
     (`crates/orbivisorctl/src/cli.rs`). 계획 92의 실험실 기록도 `--json`이 없다고 적었다.
-  - 같은 절의 표에는 SDN 경보가 여덟 개로 남아 있다(`D-1006`). `lb-metrics`를 지원하면 최대 열 개, 지원하지 않으면 최대 여덟 개이고, `default-sdn-quorum-lost`가 있으면 각각 아홉 개와 일곱 개가 된다(`crates/orbivisor-api/src/sdn_auto.rs::install_sdn_rules`).
+  - 같은 절의 표에는 SDN 경보가 여덟 개로 남아 있다(`D-1006`). 세 기능을 모두 지원하면 최대 열두 개, 모두 지원하지 않으면 최대 여덟 개이고, `default-sdn-quorum-lost`가 있으면 각각 열한 개와 일곱 개가 된다(`crates/orbivisor-api/src/sdn_auto.rs::install_sdn_rules`).
   - `install_sdn_rules`의 주석과 설계 §6.4 — 손으로 세운 SDN에 자동 관리를 켜면 경보 규칙을 깔지 않는다(켜는 쪽이 표지를 미리 세운다) — 켜는 요청은 표지를 세우지 않아 규칙을
     깐다. 안내서와 실험실 기록은 코드와 같다(`crates/orbivisor-api/src/sdn.rs::set_auto`).
   - 같은 절의 "꺼진 중앙 바꾸기"와 설계 §7.2 — 후보가 있으면 더하고 다음 차례에 내쫓으며, 후보가 없으면 바꾸지 않는다 — 온라인 중앙이 이미 목표 이상이면 후보와 상관없이
@@ -841,6 +848,7 @@ CLI는 `sdn auto set`을 받으면 지금 값을 읽어 준 옵션만 바꾼 전
   - 웹의 자동 관리 구획에서…: "첫 세우기와 중앙 더하기를 지금 다시 한다"의 요청(시험은 단추만 본다), 미리 보기에 실패하면 "켜기"가 눌리지 않는 것.
   - 웹의 노드 목록은…: 멈춘 노드의 칩. 웹은 중앙인 노드의…: "옛 노드가 남았다".
 - **다루지 않는 것**:
+  - 게이트웨이 끊김 판정과 유일한 중앙을 다시 세우는 절차 — `sdn-two-node`.
   - SDN의 상태 보기(`GET /sdn`의 나머지 칸)와 `/sdn` 화면의 나머지, 첫 세우기·중앙 더하기·빼기·내쫓기 Task가 하는 일과 그 검사, 중앙 상태의 표, 웹의 직접 고르기와 남은 중앙
     DB, 경보 `sdn_quorum_lost`·`sdn_central_down` — `sdn-setup`
   - 설치 Task가 하는 일과 원인 코드를 정하는 검사, chassis의 상태, `sdn_chassis_down` — `sdn-chassis`
@@ -850,7 +858,7 @@ CLI는 `sdn auto set`을 받으면 지금 값을 읽어 준 옵션만 바꾼 전
   - 처음 설정 도우미의 SDN 줄 자체 — `settings-ui`. 노드 목록의 나머지 칸 — `nodes`. 유지보수의 뜻 — `node-maintenance`
   - 기본 안전 규칙 `default-sdn-auto-failed`를 까는 것과 권하는 묶음을 손으로 부르는 것 — `alert-defaults`. 새 두 경보의 판정은 `load-balancers`·`lb-autoscale`, 경보 규칙의 공통 동작은 `alert-rules`·`alerts`가 다룬다.
   - Task의 공통 규칙 — `tasks`. 감사 항목의 꼴 — `audit-recording`. 기능 표시의 틀 — `version-compat`
-- **이미 대장에 있어 번호로만 가리키는 것**: 리더가 첫 중앙을 다른 노드로 옮길 때도 옮긴 첫 세우기의 의심 `Q-1311`·`Q-1312`가 그대로 미친다. 내쫓긴 뒤 돌아온 노드를
+- **이미 대장에 있어 번호로만 가리키는 것**: 첫 세우기를 옮긴 뒤 옛 DB의 id가 달라졌으면 에이전트가 치울 수 있다(`Q-1311` 일부 변경). 옛 판에 묶이는 `Q-1312`는 남는다. 내쫓긴 뒤 돌아온 노드를
   `sdn-central-remove`가 실제로 떠나게 하는지는 `Q-1313`이다. 로컬 OVS를 읽지 못해 `missing`으로 보이는 chassis에 설치를 되풀이하는 것은 `Q-1299`다.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
   - 결함 의심: 자동으로 만든 중앙 빼기·내쫓기가 실패하면 물러서지 않는다. 지금 동작 — 이 두 일은 노드 기록을 남기지 않아 시도 수도 다음 시각도 없고, 앞 Task가 실패로

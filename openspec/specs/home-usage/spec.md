@@ -1,6 +1,6 @@
 # home-usage
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 web · 계보 계획 80, 85, 86, 147, 161, 177 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 web · 계보 계획 80, 85, 86, 147, 161, 177 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`
 
 ## Purpose
 
@@ -587,14 +587,21 @@
 
 ### Requirement: VM 줄은 할당을 고정 칸에, 사용을 저마다의 기준으로 보인다
 
-웹의 VM별 사용량은 VM마다 vCPU·메모리·디스크 크기를 할당 칸에 두고, 사용을 읽은 VM의 사용 칸에는 작은 차트와 지금 값, CPU는 그 VM의 vCPU 대비, 메모리는 할당 대비, 네트워크와 (디스크의 실제
+웹의 VM별 사용량은 VM마다 vCPU·메모리·디스크 크기를 할당 칸에 두고, 사용을 읽은 VM의 사용 칸에는 작은 차트와 지금 값, CPU는 그 VM의 vCPU 대비, 메모리는 게스트가 사용량을 알려 줄 때 게스트 전체 대비, 네트워크와 (디스크의 실제
 사용을 모르면) 디스크 I/O는 보이는 VM 가운데 가장 큰 값 대비의 막대를 그려야 한다(SHALL).
+
+#### Scenario: 노드와 게스트가 서로 다른 메모리를 보고한다
+
+- **GIVEN** 노드의 마지막 RSS는 6 GiB, 게스트 전체는 4 GiB, 사용 가능은 1 GiB다
+- **WHEN** VM의 메모리를 본다
+- **THEN** 게스트 사용은 3 GiB로 계산해 75 %를 표시하고 노드 값도 구분한다. 정렬과 추세는 계속 노드 지표를 쓴다
+- **AND** 노드의 현재 값이 없으면 게스트 비율만으로 채우지 않는다
 
 #### Scenario: 도는 VM
 
 - **GIVEN** 4 vCPU·8 GiB·20 GiB VM `db`가 `node-a`에서 돌고 마지막 점이 CPU 92 %, 메모리 6 GiB다
 - **WHEN** 전체 보기를 본다
-- **THEN** 할당은 "4 vCPU · 8 GiB"와 "디스크 20 GiB", CPU 막대는 92 %다. 표의 값 영역이 8.5rem 이상이면 메모리는 "6 GiB / 8 GiB · 75 %", 그보다 좁으면 "6 GiB"다
+- **THEN** 할당은 "4 vCPU · 8 GiB"와 "디스크 20 GiB", CPU 막대는 92 %다. 게스트 응답이 없으면 메모리는 노드가 쓴 6 GiB로 표시하고 할당 대비 백분율은 붙이지 않는다
 - **AND** 이름 아래에 노드와 주소(모르면 그 까닭)가 있고, 이름은 그 VM의 모니터 탭으로 간다
 
 #### Scenario: 켜진 시각
@@ -759,7 +766,7 @@
 | 노드별 보기는 VM이 없는 노드까지 노드마다 묶는다 | `web/src/dashboard/VmUsageWidget.tsx::groupByNode` `web/src/dashboard/VmUsageWidget.tsx::hostsOf` `web/src/dashboard/VmUsageWidget.tsx::countsText` `web/src/dashboard/VmUsageWidget.tsx::useView` `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` `web/src/dashboard/usage.ts::fetchVmUsage` | `web/src/dashboard/Home.test.tsx` `web/src/dashboard/vmUsageGroups.test.ts` `web/src/dashboard/usage.test.ts` | 시험 |
 | 노드별 보기에서 노드 하나를 골라 볼 수 있다 | `web/src/dashboard/VmUsageWidget.tsx::useFocusNode` `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget` | `web/src/dashboard/Home.test.tsx` | 시험 |
 | 노드 머리 줄은 그 노드의 용량과 사용을 말한다 | `web/src/dashboard/VmUsageWidget.tsx::NodeRow` `web/src/dashboard/VmUsageWidget.tsx::NodeName` `web/src/dashboard/VmUsageWidget.tsx::hostNow` `web/src/dashboard/VmUsageWidget.tsx::HostDisk` `web/src/dashboard/texts.ts::cpuLimitSub` `web/src/physical/disks.ts::nodeDisks` | `web/src/dashboard/Home.test.tsx` `web/src/dashboard/vmUsageGroups.test.ts` `web/src/dashboard/texts.test.ts` | 시험 |
-| VM 줄은 할당을 고정 칸에, 사용을 저마다의 기준으로 보인다 | `web/src/dashboard/VmUsageWidget.tsx::VmRow` `web/src/dashboard/VmUsageWidget.tsx::UsageCell` `web/src/dashboard/VmUsageWidget.tsx::peaksOf` `web/src/dashboard/NetText.tsx::NetText` | `web/src/dashboard/Home.test.tsx` | 시험 |
+| VM 줄은 할당을 고정 칸에, 사용을 저마다의 기준으로 보인다 | `web/src/dashboard/VmUsageWidget.tsx::VmRow` `web/src/dashboard/VmUsageWidget.tsx::UsageCell` `web/src/dashboard/VmUsageWidget.tsx::peaksOf` `web/src/dashboard/NetText.tsx::NetText` `web/src/vms/facts.ts::guestMemory` | `web/src/dashboard/Home.test.tsx` | 시험 |
 | 디스크 칸은 실제 사용을 알 때 할당과 함께 보인다 | `web/src/dashboard/VmUsageWidget.tsx::UsageCell` `web/src/physical/disks.ts::vmDisks` `web/src/components/UsageMeter.tsx::Bar` `web/src/components/UsageMeter.tsx::percentText` | `web/src/dashboard/Home.test.tsx` `web/src/physical/disks.test.ts` | 시험 |
 | 사용을 읽지 못한 VM에는 0 대신 상태와 까닭을 보인다 | `web/src/dashboard/VmUsageWidget.tsx::VmRow` `web/src/dashboard/VmUsageWidget.tsx::UsageReason` `web/src/dashboard/VmUsageWidget.tsx::StoppedOs` | `web/src/dashboard/Home.test.tsx` | 시험 |
 | 접속한 노드가 사용 목록을 모르면 지난 1시간의 상위 VM으로 대신한다 | `web/src/dashboard/VmUsageWidget.tsx::useLegacyRows` `web/src/dashboard/usage.ts::useVmUsageSupport` | `web/src/dashboard/Home.test.tsx` | 시험 |
@@ -812,7 +819,7 @@
   - 권유가 여는 설정 카드 — `settings-ui`, "모두 보기"가 여는 목록의 사용 열 — `metrics`, 볼륨의 실제 사용을 재는 것 — `volumes`, 주소와 게스트 OS를 알아내는 것 — `guest-agent`
 - **남은 의문**(별도 표시가 없으면 코드로만 확인, 재현하지 않음):
   - 결함 의심: 카드와 큰 차트의 시각이 어긋난다. 지금 동작 — 카드에는 묶음의 마지막 시각을 쓰고 큰 차트에는 시작 시각을 쓴다. 의심하는 까닭 — 같은 사용 값의 시각이 최대 10초 차이 난다. 이번 증분의 임시 Vitest에서도 0·5·10·15·20초의 점을 모았을 때 카드의 10·20초가 큰 차트에서 0·15초로 계산됐다. 브라우저 표시는 미확인이다. 앵커 — `web/src/dashboard/usage.ts::smoothLive`, `web/src/dashboard/usage.ts::liveSeries`.
-  - `Q-1960` — 스토리지 카드에서 VM 디스크의 실제 사용이 할당을 넘으면 한국어 도움말의 "할당의" 뒤에 "할당보다 많음"이 붙는다. 이번 증분의 임시 jsdom 시험에서 실제 3 GiB·할당 2 GiB로 [이전 테스트 환경](../../reviews/834cb920/README.md)의 중복 문구를 다시 확인했다. 사용량 계측의 정확성은 이 문구로 판단할 수 없다. 앵커 — `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget`, `web/src/dashboard/ResourcesWidget.tsx::fillText`, `web/src/i18n/ko.json`의 `disk.vmUsedHint`와 `home.usedOverAlloc`.
+  - `Q-1960` — 스토리지 카드에서 VM 디스크의 실제 사용이 할당을 넘으면 한국어 도움말의 "할당의" 뒤에 "할당 초과"가 붙는다. 이번 [별도 시험](../../reviews/93aabc94/reproduction.md)에서 실제 3 GiB·할당 2 GiB로 [이전 테스트 환경](../../reviews/834cb920/README.md)의 중복이 “할당의 할당 초과”로 남는 것을 확인했다. 사용량 계측의 정확성은 이 문구로 판단할 수 없다. 앵커 — `web/src/dashboard/ResourcesWidget.tsx::ResourcesWidget`, `web/src/dashboard/ResourcesWidget.tsx::fillText`, `web/src/i18n/ko.json`의 `disk.vmUsedHint`와 `home.usedOverAlloc`.
   - `Q-1961` 결함 의심 — 별도 jsdom 시험에서 할당 2 GiB·사용 3 GiB를 각각 주면 홈 VM 표는 비율을 숨기고 휴대폰 VM 카드, 노드별 보기의 VM 디스크 합계와 VM 하드웨어 탭의 개별 볼륨에는 150 %가 남는다. 앞선 `0f8586d5` 시험은 2 GiB 사용 시 표의 100 %도 확인했다. 표시 비교로 사용량 측정의 정확성은 판단할 수 없다. 앵커 — `web/src/dashboard/VmUsageWidget.tsx::UsageCell`, `web/src/dashboard/VmUsageWidget.tsx::VmCard`, `web/src/dashboard/VmUsageWidget.tsx::HostDisk`, `web/src/vms/detail/HardwareTab.tsx::ActualUse`, `web/src/components/UsageMeter.tsx::percentText`.
   - 결함 의심: 선택한 노드만 남으면 선택을 풀 수 없다. 지금 동작 — 선택이 유효하지만 노드가 하나라 고르기가 사라진다. 의심하는 까닭 — 이때 미배치 VM도 계속 가려진다. 앵커 — `web/src/dashboard/VmUsageWidget.tsx::VmUsageWidget`.
   - 결함 의심: 응답에 표본이 하나도 없으면 계속 읽는 중처럼 보인다. 지금 동작 — 지표 요청에 성공해도 점이 없으면 빈 자리를 유지한다. 의심하는 까닭 — 로딩과 빈 결과를 구별할 수 없다. 앵커 — `web/src/dashboard/ResourcesWidget.tsx::ResourceCard`, `web/src/dashboard/ResourcesWidget.tsx::BigChart`.
@@ -854,3 +861,4 @@
     앵커 — `web/src/dashboard/VmUsageWidget.tsx::groupByNode`, `web/src/vms/VmListPage.tsx::VmListPage`.
   - 대장에 이미 있는 것: 순위 밖 VM의 노드가 답하지 못한 것이 "넣지 못한 노드"에 나오지 않는 것은 `Q-1430`(`metrics`), 노드를 볼 수 없는 사용자에게도 그 줄이 노드 이름을 보이는 것은 `Q-1428`(`metrics`), 노드 머리 줄의 VM 수가 볼 수 있는 VM만 센 것이라고 적지 않는 것은
     `Q-582`(`nodes`)다. 볼 수 없는 VM만 있는 노드는 "VM 없음"이면서 옆의 할당은 서버가 센 0이 아닌 값이다.
+- **증분 근거** — 게스트 3/4 GiB 예시와 정렬 기준은 코드로 대조했다. 노드 지표와 게스트 사용량을 구분하는 표시는 홈 시험에서 확인한다.

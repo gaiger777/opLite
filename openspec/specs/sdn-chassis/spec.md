@@ -1,6 +1,6 @@
 # sdn-chassis
 
-> 기준 main `79184548` (2026-12-27) · 도메인 network · 계보 계획 65, 67, 89, 92 · 안내서 `docs/guide/network.md#설정하기`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 65, 67, 89, 92, 186 · 안내서 `docs/guide/network.md#설정하기`
 
 ## Purpose
 
@@ -295,7 +295,7 @@ underlay 주소로, `orbivisor-cluster`를 클러스터 태그로 두고 `ovn-co
 ### Requirement: 노드는 이 클러스터의 chassis인 자기 설정을 맞춘다
 
 노드의 SDN 에이전트는 로컬 OVS에 이 클러스터의 표시가 있을 때만, 중앙 목록이나 underlay 주소가 바뀌면 1초 모아서, 바뀐 것이 없어도 `[sdn] refresh_secs`(기본 60초)마다
-chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL).
+새 중앙을 채우는 동안을 제외하고 chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL).
 
 #### Scenario: 중앙이 늘었다
 
@@ -330,6 +330,11 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
 
 - **WHEN** 이전에 `status.sdn.ovn_tls`를 보고한 노드가 `external_ids`를 읽지 못한다
 - **THEN** 중앙 목록에 없더라도 TLS 상태를 계속 맞춘다. OVS 표식을 확인하지 못한 채 일반 chassis 설정을 덮어쓰지는 않는다
+
+#### Scenario: 새 SB가 비었다
+
+- **WHEN** 중앙이 바뀌었지만 `status.filling`이 참이다
+- **THEN** 에이전트는 새 중앙으로 `ovn-remote`를 바꾸지 않는다
 
 ### Requirement: 노드는 SB 연결과 등록으로 chassis 상태를 정한다
 
@@ -384,6 +389,11 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
 - **WHEN** 에이전트가 읽은 상태를 쓴다
 - **THEN** `status.sdn`에서 `physnets`를 비우고 `gateway`를 거짓으로 두고 나머지 칸은 쓴다
 - **AND** `sdn-services`를 알리지 않는 노드가 있으면 `lockdown`과 중앙의 상대 주소(`peers`, `raft_peers`)를 뺀다
+
+#### Scenario: 터널 보고 기능이 없는 노드
+
+- **WHEN** 다른 노드 하나가 `sdn`은 알리고 `sdn-failover`는 알리지 않는다
+- **THEN** `status.sdn`에 `tunnels_down`과 `tunnels_up`을 싣지 않는다
 
 ### Requirement: 장치가 없는 자기 포트만 지운다
 
@@ -494,9 +504,9 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
 - **WHEN** 리더가 Raft의 최신 상태를 확인하지 못한다
 - **THEN** 그 차례를 건너뛰고 NB에서 아무것도 지우지 않는다
 
-### Requirement: 리더는 바뀐 뒤 0.5초 모아, 아니면 60초마다 맞춘다
+### Requirement: 리더는 변경을 0.5초 모으고 평소 60초마다 맞춘다
 
-리더는 리더가 된 직후, NB의 내용에 쓰이는 리소스가 바뀌면 0.5초 기다렸다 그때까지의 변경을 함께, 바뀐 것이 없어도 60초마다 NB를 맞추고,
+리더는 리더가 된 직후, NB의 내용에 쓰이는 리소스가 바뀌면 0.5초 기다렸다 그때까지의 변경을 함께, 바뀐 것이 없어도 평소 60초마다(새 중앙을 채우는 동안은 2초마다) NB를 맞추고,
 논리 포트와 라우터 행에 쓰는 칸이 그대로인 VM·노드 쓰기로는 맞추지 않아야 한다(SHALL).
 
 #### Scenario: 네트워크를 만들고 지운다
@@ -512,7 +522,7 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
 
 #### Scenario: 라우터 행에 쓰이는 노드의 칸
 
-- **WHEN** 노드의 게이트웨이 우선순위, 유지보수, 준비된 physnet 가운데 하나가 바뀌거나 노드를 지운다
+- **WHEN** 노드의 게이트웨이 우선순위, 유지보수, 준비된 physnet, `online`, `tunnels_down` 가운데 하나가 바뀌거나 노드를 지운다
 - **THEN** 리더는 0.5초 뒤 NB를 맞춘다
 - **AND** 5초마다의 검사 결과처럼 그 밖의 칸만 바뀐 노드 쓰기로는 맞추지 않는다
 
@@ -813,15 +823,15 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
 | chassis의 OVN 판은 SDN의 판과 같아야 한다 | `crates/orbivisor-api/src/tasks/sdn.rs::check_release` `crates/orbivisor-api/src/tasks/sdn.rs::install` | `crates/orbivisor-api/src/tasks/sdn.rs::releases_must_match_by_major_and_minor` `crates/orbivisor-driver/src/ovn/host/tests.rs::rhel_packages_fresh_node` | 시험 |
 | 막힌 포트와 남의 포트는 경고로만 남긴다 | `crates/orbivisor-driver/src/ovn/host.rs::firewall_warnings` `crates/orbivisor-driver/src/ovn/host.rs::br_int_warning` `crates/orbivisor-api/src/tasks/sdn.rs::check` | `crates/orbivisor-driver/src/ovn/host/tests.rs::firewalld_blocking_ovn_ports_is_a_warning` `crates/orbivisor-driver/src/ovn/host/tests.rs::untagged_br_int_ports_warn` | 시험 |
 | chassis는 노드 id로 등록하고 모든 중앙에 Geneve로 붙는다 | `crates/orbivisor-driver/src/ovn/host.rs::configure_chassis` `crates/orbivisor-driver/src/ovn/host.rs::chassis_ids` | `crates/orbivisor-driver/src/ovn/host/tests.rs::chassis_configuration` `crates/orbivisor-driver/src/ovn/host/tests.rs::rhel_units` | 시험 |
-| 노드는 이 클러스터의 chassis인 자기 설정을 맞춘다 | `crates/orbivisord/src/sdn.rs::tick` `crates/orbivisord/src/sdn.rs::run` `crates/orbivisor-driver/src/ovn/host.rs::reconcile_chassis` | `crates/orbivisord/src/sdn.rs::keeps_a_central_chassis` `crates/orbivisord/src/sdn.rs::a_node_that_is_not_a_chassis` `crates/orbivisord/src/sdn.rs::does_nothing_before_sdn_init` `crates/orbivisor-driver/src/ovn/host/tests.rs::chassis_configuration` | 시험 |
+| 노드는 이 클러스터의 chassis인 자기 설정을 맞춘다 | `crates/orbivisord/src/sdn.rs::tick` `crates/orbivisord/src/sdn.rs::run` `crates/orbivisor-driver/src/ovn/host.rs::reconcile_chassis` | `crates/orbivisord/src/sdn.rs::keeps_a_central_chassis` `crates/orbivisord/src/sdn.rs::a_node_that_is_not_a_chassis` `crates/orbivisord/src/sdn.rs::does_nothing_before_sdn_init` `crates/orbivisor-driver/src/ovn/host/tests.rs::chassis_configuration` `crates/orbivisord/src/sdn.rs::a_sole_central_does_not_start_at_boot` | 시험 |
 | 노드는 SB 연결과 등록으로 chassis 상태를 정한다 | `crates/orbivisord/src/sdn.rs::tick` `crates/orbivisor-driver/src/ovn/host.rs::chassis_probe` | — | 코드 |
-| SDN 상태는 모든 노드가 알 때만 기록한다 | `crates/orbivisord/src/sdn.rs::sdn_ready` `crates/orbivisord/src/checks.rs` `crates/orbivisord/src/sdn.rs::routing_ready` `crates/orbivisord/src/sdn.rs::services_ready` | `crates/orbivisord/src/checks.rs::the_sdn_report_waits_for_the_feature` `crates/orbivisord/src/sdn.rs::the_report_waits_for_the_feature` `crates/orbivisord/src/checks.rs::physnets_wait_for_sdn_routing` | 시험 |
+| SDN 상태는 모든 노드가 알 때만 기록한다 | `crates/orbivisord/src/sdn.rs::sdn_ready` `crates/orbivisord/src/checks.rs` `crates/orbivisord/src/sdn.rs::routing_ready` `crates/orbivisord/src/sdn.rs::services_ready` `crates/orbivisord/src/sdn.rs::failover_ready` | `crates/orbivisord/src/checks.rs::the_sdn_report_waits_for_the_feature` `crates/orbivisord/src/sdn.rs::the_report_waits_for_the_feature` `crates/orbivisord/src/checks.rs::physnets_wait_for_sdn_routing` | 시험 |
 | 장치가 없는 자기 포트만 지운다 | `crates/orbivisor-driver/src/ovn/host.rs::remove_stale_ports` `crates/orbivisor-driver/src/ovn/host.rs::stale_ports` `crates/orbivisord/src/sdn.rs::running_taps` | `crates/orbivisor-driver/src/ovn/host/tests.rs::stale_ports_are_removed` | 시험 |
 | 지운 노드의 SB chassis 행을 지운다 | `crates/orbivisord/src/sdn.rs::tick` `crates/orbivisor-driver/src/ovn/host.rs::clean_chassis` `crates/orbivisor-api/src/ovn_sync/mod.rs::clean_chassis` | `crates/orbivisord/src/sdn.rs::the_central_agent_cleans_chassis_when_its_sb_leads` `crates/orbivisor-api/tests/ovn_sync.rs::removes_the_sb_chassis_of_nodes_that_left` `crates/orbivisor-driver/src/ovn/host/tests.rs::cleans_chassis_of_removed_nodes_over_the_local_socket` | 시험 |
 | SDN NIC가 있는 VM은 준비된 chassis에만 놓는다 | `crates/orbivisor-api/src/scheduler.rs::has_sdn` | `crates/orbivisor-api/src/scheduler.rs::sdn_vms_need_a_ready_chassis` | 시험 |
 | 온라인 chassis가 준비되지 않으면 `sdn_chassis_down`이 참이다 | `crates/orbivisor-types/src/alert/sdn.rs::chassis_down` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` | `crates/orbivisor-types/src/alert/sdn/tests.rs::chassis_down_per_node` `crates/orbivisor-types/src/alert/sdn/tests.rs::nothing_before_the_sdn_is_ready` | 시험 |
 | NB에는 준비된 SDN의 지금 리더만 쓴다 | `crates/orbivisor-api/src/ovn_sync/mod.rs::sync` `crates/orbivisor-api/src/ovn_sync/mod.rs::write_nb` `crates/orbivisor-api/src/ovn_sync/nb.rs::fence` | `crates/orbivisor-api/tests/ovn_sync.rs::idles_until_sdn_is_ready` `crates/orbivisor-api/tests/ovn_sync.rs::a_newer_term_in_the_nb_fences_this_leader` `crates/orbivisor-api/src/ovn_sync/tests.rs::fencing_refuses_a_writer_that_read_an_older_token` | 시험 |
-| 리더는 바뀐 뒤 0.5초 모아, 아니면 60초마다 맞춘다 | `crates/orbivisor-api/src/ovn_sync/mod.rs::run` `crates/orbivisor-api/src/ovn_sync/mod.rs::changed` `crates/orbivisor-api/src/ovn_sync/mod.rs::OvnSyncConfig` `crates/orbivisor-api/src/ovn_sync/nb.rs::VmInputs` `crates/orbivisor-api/src/ovn_sync/nb.rs::NodeInputs` | `crates/orbivisor-api/tests/ovn_sync.rs::the_loop_follows_network_changes` `crates/orbivisor-api/tests/ovn_sync.rs::the_loop_ignores_vm_writes_that_do_not_touch_ports` | 시험 |
+| 리더는 변경을 0.5초 모으고 평소 60초마다 맞춘다 | `crates/orbivisor-api/src/ovn_sync/mod.rs::run` `crates/orbivisor-api/src/ovn_sync/mod.rs::changed` `crates/orbivisor-api/src/ovn_sync/mod.rs::OvnSyncConfig` `crates/orbivisor-api/src/ovn_sync/nb.rs::VmInputs` `crates/orbivisor-api/src/ovn_sync/nb.rs::NodeInputs` | `crates/orbivisor-api/tests/ovn_sync.rs::the_loop_follows_network_changes` `crates/orbivisor-api/tests/ovn_sync.rs::the_loop_ignores_vm_writes_that_do_not_touch_ports` | 시험 |
 | 리더는 자기 표시가 있는 행만 Raft대로 되돌린다 | `crates/orbivisor-api/src/ovn_sync/nb.rs::read_ops` `crates/orbivisor-api/src/ovn_sync/nb.rs::plan` `crates/orbivisor-api/src/ovn_sync/nb.rs::CLUSTER_KEY` | `crates/orbivisor-api/tests/ovn_sync.rs::restores_rows_after_a_restart_or_an_emptied_nb` `crates/orbivisor-api/tests/ovn_sync.rs::syncs_switches_records_the_token_and_writes_status_only_on_change` | 시험 |
 | 한 묶음이 실패해도 나머지는 쓴다 | `crates/orbivisor-api/src/ovn_sync/mod.rs::write_nb` `crates/orbivisor-api/src/ovn_sync/nb.rs::Batch` `crates/orbivisor-api/src/ovn_sync/nb.rs::plan` `crates/orbivisor-api/src/ovn_sync/nb.rs::fence` | — | 코드 |
 | `nb_cfg`는 트랜잭션마다가 아니라 맞춰 쓸 때마다 1 오른다 | `crates/orbivisor-api/src/ovn_sync/mod.rs::write_nb` `crates/orbivisor-api/src/ovn_sync/nb.rs::fence` `crates/orbivisor-api/src/ovn_sync/mod.rs::sync` `crates/orbivisor-api/src/ovn_sync/lb.rs::deferred` | `crates/orbivisor-api/tests/ovn_sync.rs::nb_cfg_rises_once_per_round` | 시험 |
@@ -836,6 +846,7 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
 
 ## 확인 메모
 
+- **이번 반영**: 계획 186의 터널 보고와 새 중앙으로의 이동 시점을 반영했다.
 - **계보**:
   - 계획 65(`docs/superpowers/plans/2026-11-20-plan65-sdn.md`, 설계 `docs/superpowers/specs/2026-11-20-sdn-ovn-design.md`)가 chassis 설치, 노드 에이전트, 리더의 NB
     동기화를 만들었다.
@@ -862,6 +873,7 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
     `openvswitch` 그룹이 읽는 0640이다. 같은 안내서의 "설정하기" 절은 코드와 같다. 인증서의 규칙은 `sdn-lockdown`이 다룬다
     (`crates/orbivisor-api/src/tasks/sdn.rs::ensure_ovn_tls`, `crates/orbivisor-driver/src/ovn/host.rs::write_tls`).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 터널 보고 기능이 없는 노드, 라우터 행에 쓰이는 노드의 칸 중 `online`과 `tunnels_down`이 변했을 때의 주기.
   - 설치 요청은 노드마다 Task 하나를 만든다: "둘 다 적지 않았다"(시험은 둘을 함께 준 것만 본다), "설치가 끝나지 않은 노드에 다시 요청한다", "감사 기록".
   - chassis는 준비된 SDN에만 깐다: "SDN을 세우지 않았다", "SDN을 모르는 노드가 있다"(시험은 Task의 실패만 본다).
   - 다른 OVN이 쓰는 노드는 건드리지 않는다: 확인이 꾸러미보다 먼저라는 차례.
@@ -874,7 +886,7 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
   - 장치가 없는 자기 포트만 지운다: 배정된 VM의 tap을 고르는 것, physnet 연결을 빼는 것.
   - 지운 노드의 SB chassis 행을 지운다: SB가 리더가 아닌 중앙은 지우지 않는 것.
   - NB에는 준비된 SDN의 지금 리더만 쓴다: "Raft를 읽지 못했다".
-  - 리더는 바뀐 뒤 0.5초 모아, 아니면 60초마다 맞춘다: 0.5초와 60초의 값(시험은 짧은 값을 넣는다), 리더가 된 직후의 차례, "라우터 행에 쓰이는 노드의 칸".
+  - 리더는 변경을 0.5초 모으고 평소 60초마다 맞춘다: 0.5초와 60초의 값(시험은 짧은 값을 넣는다), 리더가 된 직후의 차례, "라우터 행에 쓰이는 노드의 칸".
   - 리더는 자기 표시가 있는 행만 Raft대로 되돌린다: "우리 스위치 안의 관리자 포트".
   - `nb_cfg`는 트랜잭션마다가 아니라 맞춰 쓸 때마다 1 오른다: "새 부하 분산기와 새 스위치·라우터가 함께 생겼다"의 `nb_cfg` 값(시험 `a_new_load_balancer_is_attached_in_the_same_round_and_wakes_the_loop`는
     붙는 것만 본다), "쓸 것이 없는 차례".
@@ -887,6 +899,7 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
   - 웹의 노드 목록과 상세는 SDN 상태를 보인다: SDN 상태가 없는 노드의 상세 머리에 칸이 없는 것.
 - **실기 확인**: `(실기 미확인)`을 붙일 문서 기록은 찾지 못했다(계획 65·67의 실행 기록은 검색으로만 보았다).
 - **다루지 않는 것**:
+  - 터널 상태의 기억과 단일 중앙 재구성의 `filling` 해제 조건 — `sdn-two-node`.
   - 중앙(NB·SB·northd)의 설치, 더하기, 빼기, 내쫓기와 중앙 노드의 단위, `GET /sdn`과 `sdn status`, 웹 `/sdn`의 나머지, 경보 `sdn_quorum_lost`·`sdn_central_down` — `sdn-setup`
   - 새로 합류한 노드에 저절로 깔기, 자동 시도 기록과 노드 목록의 자동 설치 칩, 손으로 설치하면 그 기록을 지우는 것 — `sdn-auto`
   - OVN 접근 잠금과 허용 목록, OVN 전용 CA와 TLS의 옮기기, 중앙에 붙을 때 내미는 인증서, `sdn_sync_failed`의 "잠금 표가 맞지 않는 노드" 조건 — `sdn-lockdown`
@@ -899,6 +912,7 @@ chassis 설정을 다시 맞추고 단위는 건드리지 않아야 한다(SHALL
   - 경보 규칙의 공통 규칙(지속 시간, 모름의 처리, 알림) — `alert-rules`·`alerts`. 권하는 SDN 규칙 묶음 — `alert-defaults`
   - Task의 줄과 재시도의 공통 규칙 — `tasks`. 기능 표시의 틀 — `version-compat`
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
+  - Q-1981 결함 의심 — `crates/orbivisor-types/src/sdn.rs::dead_gateways`는 chassis 상태와 `encap_ip`를 보지만 `crates/orbivisor-api/src/ovn_sync/nb.rs::NodeInputs`에 두 칸은 없다. 두 칸만 바뀌면 `crates/orbivisor-api/src/ovn_sync/mod.rs::changed`가 변화를 놓쳐 다음 정기 동기화까지 복귀 반영이 늦어질 수 있다. 코드로만 확인, 재현하지 않음.
   - 결함 의심: `all` 설치는 온라인 Linux 노드 하나에 underlay 주소가 없으면 전체가 400이다. 지금 동작 — 위트니스·macOS·오프라인은 건너뛰면서 underlay가 없는 노드는
     요청을 거절해 다른 노드에도 깔지 못한다. 의심하는 까닭 — 웹의 주석은 서버의 `all`도 underlay가 없는 노드를 건너뛴다고 하고, 웹은 그런 노드를 깔 수 있는 노드로 세지
     않아 단추는 눌리지만 요청이 실패한다. 앵커 — `crates/orbivisor-api/src/sdn_ops.rs::install_chassis`, `crates/orbivisor-api/src/sdn.rs::ovn_node`,

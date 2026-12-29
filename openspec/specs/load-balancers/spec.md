@@ -1,11 +1,11 @@
 # load-balancers
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 network · 계보 계획 67, 88, 89, 156, 177, 180, 178 · 안내서 `docs/guide/network.md#부하-분산`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 67, 88, 89, 156, 177, 180, 178, 184 · 안내서 `docs/guide/network.md#부하-분산`
 
 ## Purpose
 
 부하 분산기는 가상 주소(VIP) 하나로 오는 TCP·UDP 연결을 VM NIC나 주소 여럿에 나눈다. 라우터에 이은 오버레이 네트워크를 쓰는 테넌트와 관리자가
-API·CLI·웹·선언형 문서로 리스너와 멤버, 건강 검사, 물리 망에 여는 바깥 VIP를 정하고 멤버의 건강을 본다.
+API·CLI·웹·선언형 문서로 리스너와 멤버, 건강 검사, 물리 망에 여는 바깥 VIP를 정하고 멤버의 건강을 본다. TCP 리스너는 프록시를 거쳐 HTTP 규칙과 TLS 종료를 쓸 수도 있다.
 
 ## Requirements
 
@@ -89,6 +89,12 @@ API는 새 NIC 멤버의 VM마다 `vm.config`나 `network.config` 가운데 하�
 - **WHEN** 그 NIC를 다른 멤버 포트로 바꾸거나 다른 리스너에도 넣는다
 - **THEN** `web`의 권한을 다시 요구하지 않는다
 
+#### Scenario: 기본 목록의 멤버를 HTTP 규칙으로 옮긴다
+
+- **WHEN** 기존 NIC의 VM·MAC은 유지하고 포트만 8080에서 8081로 바꿔 첫 규칙에 넣는다
+- **THEN** 같은 NIC가 기존 설정 어딘가에 있어서 새 멤버로 권한을 다시 검사하지 않는다
+- **AND** 규칙에 전혀 새로운 NIC를 넣으면 그 VM의 권한을 검사한다
+
 #### Scenario: 볼 수 없는 VM을 새 멤버로 지정한다
 
 - **GIVEN** 멤버 설정은 유효하고 사용자가 부하 분산기를 설정할 수 있지만 새 멤버 VM은 볼 수 없고 이 VM의 `vm.config`·`network.config`도 없다
@@ -97,14 +103,14 @@ API는 새 NIC 멤버의 VM마다 `vm.config`나 `network.config` 가운데 하�
 
 ### Requirement: 리스너와 멤버의 수와 꼴에 한도가 있다
 
-API는 리스너가 1~16개이고 같은 프로토콜·포트가 한 번뿐이며, 리스너마다 멤버가 0~64개이고 같은 멤버가 한 번뿐인 스펙만 받고, 어기면
+API는 리스너가 1~16개이고 같은 프로토콜·포트가 한 번뿐이며, 리스너의 기본 목록과 각 HTTP 규칙마다 멤버가 0~64개이고 같은 멤버가 한 번뿐인 스펙만 받고, 어기면
 400 `invalid_load_balancer`로 거절해야 한다(SHALL).
 
 #### Scenario: 리스너의 수와 겹침
 
 - **WHEN** 리스너가 없거나 17개이거나, `tcp/80`이 두 번이다
 - **THEN** 400 `invalid_load_balancer`다
-- **AND** `tcp/80`과 `udp/80`은 함께 둘 수 있다
+- **AND** 프록시를 쓰지 않으면 `tcp/80`과 `udp/80`은 함께 둘 수 있다
 
 #### Scenario: 멤버의 꼴
 
@@ -162,6 +168,13 @@ API는 `external.network`가 VIP 네트워크를 이은 라우터의 외부 네�
 - **GIVEN** 라우터 `r1`이 `t1`과 `t2`를 잇고 외부가 `ext`다
 - **WHEN** VIP 네트워크 `t1`에 `external.network`를 `t2`로 준다
 - **THEN** 400 `lb_network_not_routed`다
+
+#### Scenario: BGP에 바깥 VIP를 알린다
+
+- **GIVEN** IPv4 이웃이 있는 라우터의 인터페이스가 `t1`, 외부가 `ext`다
+- **WHEN** `t1`에 둔 부하 분산기의 `external`이 `ext`의 `172.24.4.200`을 가리킨다
+- **THEN** 기본 BGP 광고 목록에 `172.24.4.200/32`가 들어간다
+- **AND** 부하 분산기의 안쪽 또는 바깥 네트워크가 다르거나 `advertise.load_balancers = false`이면 이 경로를 더하지 않는다
 
 ### Requirement: 멤버는 같은 라우터의 인터페이스에서 닿아야 한다
 
@@ -256,9 +269,9 @@ API는 스스로 고른 주소가 저장할 때 다른 쓰기와 겹쳐 거절�
 - **WHEN** 서버가 고른 주소가 하나도 없는 만들기가 저장할 때 겹친다
 - **THEN** 다시 시도하지 않고 409 `ip_in_use`다
 
-### Requirement: 건강 검사의 출발 주소는 서버가 멤버 네트워크마다 하나씩 잡는다
+### Requirement: 건강 검사에 필요한 네트워크마다 출발 주소를 하나씩 잡는다
 
-API는 건강 검사가 있는 리스너의 NIC 멤버가 있는 네트워크마다 출발 주소 하나를 할당 범위에서 골라 `spec.monitors`에 두고, 부하 분산기를 바꿀 때 쓰지
+API는 건강 검사를 켠 기본 목록과 규칙의 NIC 멤버 네트워크에 프록시를 쓰면 VIP 네트워크도 포함해 네트워크마다 출발 주소 하나를 할당 범위에서 골라 `spec.monitors`에 두고, 부하 분산기를 바꿀 때 쓰지
 않게 된 네트워크의 주소는 놓으며, 만들 때 `monitors`를 준 요청은 400 `invalid_load_balancer`로 거절해야 한다(SHALL).
 
 #### Scenario: 다른 네트워크의 멤버를 더한다
@@ -266,6 +279,12 @@ API는 건강 검사가 있는 리스너의 NIC 멤버가 있는 네트워크마
 - **GIVEN** `t1`의 멤버와 건강 검사가 있어 `monitors`가 `t1` 하나다
 - **WHEN** `t2`의 NIC를 멤버로 더한다
 - **THEN** `monitors`는 둘이고 VIP는 그대로다
+
+#### Scenario: 프록시가 VIP 네트워크에 있다
+
+- **WHEN** `t1`에 프록시를 켜고 리스너 자체에는 건강 검사를 두지 않는다
+- **THEN** `spec.monitors`에 프록시를 검사할 `t1` 주소가 하나 있다
+- **AND** 건강 검사를 켠 규칙의 NIC가 `t2`에만 있어도 `t1`과 `t2`의 주소를 하나씩 잡는다
 
 #### Scenario: 출발 주소를 직접 준다
 
@@ -326,6 +345,13 @@ API는 `PATCH /load-balancers/{key}`에서 준 `description`·`external`·`liste
 
 만들거나 바꾼 부하 분산기의 멤버 NIC의 보안 그룹이 클라이언트나 건강 검사를 받지 않거나 바깥 VIP의 게이트웨이 후보가 없으면, API는 거절하지
 않고 응답 헤더 `orbivisor-warning`으로 알리며, 보안 그룹의 경고는 보기의 그 멤버 줄에도 주어야 한다(SHALL).
+
+#### Scenario: HTTP 규칙의 멤버에 프록시가 닿지 않을 수 있다
+
+- **GIVEN** VIP 네트워크 `t1`은 `10.10.0.0/24`이고 규칙 2의 NIC가 8080번에 `192.0.2.0/24`만 허용한다
+- **WHEN** 프록시를 켜고 해당 멤버의 보기를 읽는다
+- **THEN** `rule = 2`이고 `warning`에 `do not admit tcp/8080 from the proxies`가 나온다
+- **AND** VIP 대역 전체를 허용하면 그 경고가 사라진다
 
 #### Scenario: 건강 검사만 막힌다
 
@@ -396,9 +422,9 @@ API는 `GET /load-balancers`와 `GET /load-balancers/{key}`에서 VIP의 `vip_st
 - **WHEN** 부하 분산기를 읽는다
 - **THEN** `external_state`는 `unrouted`이고 `reason`은 `no gateway node has physnet ext ready`다
 
-### Requirement: 보기는 멤버의 건강을 OVN에서 읽는다
+### Requirement: 직접 나누는 멤버의 건강은 OVN에서 읽는다
 
-API는 건강 검사가 있는 리스너의 NIC 멤버의 `health`를 OVN SB의 `Service_Monitor`에서 읽어 `online`·`offline`·`error`로 주고, 검사하지 않거나 결과가 없는
+API는 프록시가 VIP를 맡지 않았을 때 건강 검사가 있는 리스너의 NIC 멤버의 `health`를 OVN SB의 `Service_Monitor`에서 읽어 `online`·`offline`·`error`로 주고, 검사하지 않거나 결과가 없는
 멤버는 `unchecked`로 주어야 한다(SHALL).
 
 #### Scenario: 멤버의 서비스가 멈춘다
@@ -482,14 +508,19 @@ API는 부른 사용자가 읽을 수 없는 VM의 멤버를 보기의 `members[
 - **THEN** 모두 같은 멤버가 답한다
 - **AND** `affinity_secs`가 없으면 연결마다 해시로 나눠 여러 연결에 두 멤버가 모두 답한다
 
+#### Scenario: 프록시로 전환한다
+
+- **WHEN** HTTP 리스너 `tcp/80`이 프록시 둘로 서비스에 들어간다
+- **THEN** OVN의 목적지는 두 프록시의 80번이고 HTTP 규칙의 대상 주소는 OVN의 목적지에 넣지 않는다
+
 #### Scenario: 라우터와 맞지 않게 됐다
 
 - **WHEN** 바깥 VIP의 네트워크가 라우터의 외부가 아니거나, VIP 네트워크가 라우터의 인터페이스가 아니다
 - **THEN** 앞은 바깥 VIP의 줄만 빠지고, 뒤는 행이 없다
 
-### Requirement: 건강 검사는 NIC 멤버만 하고 죽은 멤버를 뺀다
+### Requirement: OVN은 앞단의 NIC 멤버만 검사하고 죽은 멤버를 뺀다
 
-리더는 건강 검사가 있는 리스너마다 VIP와 바깥 VIP에 검사 행을 하나씩 쓰고, NIC 멤버만 그 네트워크의 출발 주소와 짝지어 OVN이 검사하게 해야 한다(SHALL).
+리더는 OVN에 보낼 앞단 설정에서 건강 검사가 있는 리스너마다 VIP와 바깥 VIP에 검사 행을 하나씩 쓰고, NIC 멤버만 그 네트워크의 출발 주소와 짝지어 OVN이 검사하게 해야 한다(SHALL).
 
 #### Scenario: 검사 행의 값
 
@@ -499,7 +530,7 @@ API는 부른 사용자가 읽을 수 없는 VM의 멤버를 보기의 `members[
 
 #### Scenario: 주소 멤버
 
-- **WHEN** 같은 리스너에, 주소가 어느 NIC 멤버와도 다른 주소 멤버가 있다
+- **WHEN** 직접 나누는 리스너에 주소가 어느 NIC 멤버와도 다른 주소 멤버가 있다
 - **THEN** 검사 짝에 들지 않고 늘 쓰인다
 
 #### Scenario: 멤버 하나가 죽는다
@@ -530,10 +561,7 @@ API는 자동 확장 상태의 복제 목록이 비어 있고 리비전 조건�
 
 ### Requirement: 건강 검사 실패는 부하 분산기마다 조건별로 한 건으로 모은다
 
-리더는 자동 확장으로 더한 멤버까지 넣은 설정에서 건강 검사를 켜고 NIC 멤버가 있는 리스너를 본다. 부하 분산기마다 `sdn_lb_member_down`은 NIC 하나라도
-`offline`이나 `error`이면, `sdn_lb_no_members`는 적어도 한 리스너의 **모든** 멤버가 그렇게 판명되면 참으로 보아야 한다(SHALL).
-
-한 부하 분산기에서 조건별로 결과 하나를 내고 관측 자료가 없으면 미상으로 두어야 한다(SHALL).
+리더는 직접 나누는 방식에서 자동 확장 복제까지 넣은 건강 검사 리스너의 NIC가 하나라도 `offline`이나 `error`이면 `sdn_lb_member_down`을, 한 리스너의 모든 멤버가 그렇게 판명되면 `sdn_lb_no_members`를 참으로 보고 관측 자료가 없으면 미상으로 두어야 한다(SHALL).
 
 #### Scenario: 한 리스너의 마지막 멤버까지 죽었다
 
@@ -555,7 +583,7 @@ API는 자동 확장 상태의 복제 목록이 비어 있고 리비전 조건�
 
 #### Scenario: 검사하지 않는 부하 분산기
 
-- **WHEN** 부하 분산기에 건강 검사가 없거나 주소 멤버뿐이다
+- **WHEN** 직접 나누는 부하 분산기에 건강 검사가 없거나 주소 멤버뿐이다
 - **THEN** 경보의 대상이 아니다
 
 #### Scenario: 아직 관찰이 없다
@@ -568,7 +596,7 @@ API는 자동 확장 상태의 복제 목록이 비어 있고 리비전 조건�
 
 ### Requirement: 쓰기는 바뀐 것을 감사 설명에 남긴다
 
-API는 부하 분산기의 만들기·바꾸기·지우기마다 이름과 바뀐 리스너·멤버·바깥 VIP·출발지 고정을 감사 기록의 설명에 적어야 한다(SHALL).
+API는 부하 분산기의 만들기·바꾸기·지우기마다 이름과 바뀐 리스너·멤버·바깥 VIP·출발지 고정·프록시 설정을 감사 기록의 설명에 적어야 한다(SHALL).
 
 #### Scenario: 만든다
 
@@ -590,6 +618,12 @@ API는 부하 분산기의 만들기·바꾸기·지우기마다 이름과 바�
 
 - **WHEN** 기존 설정을 일시정지하거나 없앤다
 - **THEN** 감사 설명에 일시정지 시 `lb autoscale`과 이름·`paused`·원본·상한·문턱·기간을 더하고 해제 시 `lb autoscale clear`와 이름을 더한다
+
+#### Scenario: 프록시와 TLS를 켠다
+
+- **WHEN** `front`에 기본 크기로 프록시를 켜고 TLS 리스너를 둔다
+- **THEN** 설정 설명에 `lb proxy front on count 2 vcpus 1 memory 256 folder /`가 들어간다
+- **AND** 리스너에는 `tcp/443 tls`처럼 TLS 사용 여부를 붙이고 규칙의 멤버도 함께 적는다
 
 ### Requirement: orbivisorctl lb는 읽은 부하 분산기에서 준 항목만 고쳐 쓴다
 
@@ -694,7 +728,7 @@ API는 부하 분산기의 만들기·바꾸기·지우기마다 이름과 바�
 
 ### Requirement: 웹 목록은 멤버의 건강을 30초마다 따로 읽는다
 
-웹은 부하 분산기 목록을 `live=false`로 읽어 변경 알림마다 다시 읽고, 멤버의 건강은 OVN을 읽는 요청으로 30초마다 따로 읽어 얹어야 한다(SHALL).
+웹은 부하 분산기 목록을 `live=false`로 읽어 변경 알림마다 다시 읽고, 멤버의 건강은 현재 상태를 읽는 요청으로 30초마다 따로 읽어 얹어야 한다(SHALL).
 
 #### Scenario: 목록에 초당 새 연결 추이를 얹는다
 
@@ -744,25 +778,25 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
 | 리스너와 멤버의 수와 꼴에 한도가 있다 | `crates/orbivisor-types/src/load_balancer.rs::validate` `crates/orbivisor-api/src/load_balancers.rs::check_lb` | `crates/orbivisor-types/src/load_balancer.rs::validates` `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
 | 건강 검사의 값은 정한 범위 안이고 빠진 값은 기본값이다 | `crates/orbivisor-types/src/load_balancer.rs::LbHealth` `crates/orbivisor-types/src/load_balancer.rs::validate` | `crates/orbivisor-types/src/load_balancer.rs::validates` `crates/orbivisor-types/src/load_balancer.rs::storage_format_round_trips_and_validates` | 시험 |
 | VIP 네트워크는 라우터에 이은 IPv4 오버레이 네트워크다 | `crates/orbivisor-api/src/load_balancers.rs::vip_router` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
-| 바깥 VIP의 네트워크는 그 라우터의 외부다 | `crates/orbivisor-api/src/load_balancers.rs::check_lb` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
+| 바깥 VIP의 네트워크는 그 라우터의 외부다 | `crates/orbivisor-api/src/load_balancers.rs::check_lb` `crates/orbivisor-types/src/router/bgp.rs::advertised` `crates/orbivisord/src/router_bgp.rs::speakers` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` `crates/orbivisor-types/src/router/bgp.rs::advertises_only_what_goes_through_the_router` | 시험 |
 | 멤버는 같은 라우터의 인터페이스에서 닿아야 한다 | `crates/orbivisor-api/src/load_balancers.rs::member_target` `crates/orbivisor-api/src/load_balancers.rs::check_lb` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
 | VIP는 서버가 고르거나 할당 범위 안에서 받는다 | `crates/orbivisor-api/src/load_balancers.rs::fill_addresses` `crates/orbivisor-types/src/ipam.rs::in_nic_range` `crates/orbivisor-api/src/routing.rs::ipam_error` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
 | 바깥 VIP는 유동 IP 범위에서 받는다 | `crates/orbivisor-api/src/load_balancers.rs::fill_addresses` `crates/orbivisor-types/src/ipam.rs::allocate_from` `crates/orbivisor-types/src/ipam.rs::in_floating_range` `crates/orbivisor-api/src/routing.rs::ipam_error` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
 | 서버가 고른 주소가 겹치면 다시 고른다 | `crates/orbivisor-api/src/load_balancers.rs::create_load_balancer` `crates/orbivisor-api/src/load_balancers.rs::patch_load_balancer` `crates/orbivisor-api/src/ipam.rs::RETRIES` | — | 코드 |
-| 건강 검사의 출발 주소는 서버가 멤버 네트워크마다 하나씩 잡는다 | `crates/orbivisor-api/src/load_balancers.rs::monitor_networks` `crates/orbivisor-api/src/load_balancers.rs::fill_addresses` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
+| 건강 검사에 필요한 네트워크마다 출발 주소를 하나씩 잡는다 | `crates/orbivisor-api/src/load_balancers.rs::monitor_networks` `crates/orbivisor-api/src/load_balancers.rs::fill_addresses` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
 | VM을 고쳐 멤버 NIC의 네트워크가 바뀌면 출발 주소를 다시 고른다 | `crates/orbivisor-api/src/load_balancers.rs::refresh_monitors` `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-api/src/ft_api.rs::holds` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
 | 바꾸기는 준 칸만 바꾸고 다른 쓰기를 덮지 않는다 | `crates/orbivisor-api/src/load_balancers.rs::LoadBalancerPatch` `crates/orbivisor-api/src/load_balancers.rs::patch_load_balancer` `crates/orbivisor-api/src/error.rs::ApiError` | — | 코드 |
-| 트래픽이 막힐 설정은 받고 경고한다 | `crates/orbivisor-api/src/load_balancers.rs::write_warnings` `crates/orbivisor-api/src/load_balancers.rs::member_warnings` `crates/orbivisor-api/src/load_balancers.rs::external_unrouted` `crates/orbivisor-api/src/load_balancers.rs::lb_view` | `crates/orbivisor-api/tests/sdn_services.rs::lb_warnings_count_remote_group_members` | 시험 |
+| 트래픽이 막힐 설정은 받고 경고한다 | `crates/orbivisor-api/src/load_balancers.rs::write_warnings` `crates/orbivisor-api/src/load_balancers.rs::member_warnings` `crates/orbivisor-api/src/load_balancers.rs::external_unrouted` `crates/orbivisor-api/src/load_balancers.rs::lb_view` | `crates/orbivisor-api/tests/sdn_services.rs::lb_warnings_count_remote_group_members` `crates/orbivisor-api/tests/lb_proxy.rs::members_say_their_rule_and_whether_proxies_reach_them` | 시험 |
 | 목록과 조회는 볼 수 있는 부하 분산기만 준다 | `crates/orbivisor-api/src/load_balancers.rs::list_load_balancers` `crates/orbivisor-api/src/load_balancers.rs::get_load_balancer` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/resources.rs::LabelFilter` `crates/orbivisor-api/src/resources.rs::check_name` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec` `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/ovn_sync/lb.rs::desired_rows` `crates/orbivisor-types/src/alert/sdn.rs::lb_member_down` | `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec_adds_clone_members_for_each_source_listener` | 시험 |
 | 보기는 VIP마다 닿는지와 까닭을 알린다 | `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/load_balancers.rs::external_unrouted` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` | 시험 |
-| 보기는 멤버의 건강을 OVN에서 읽는다 | `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/load_balancers.rs::live_monitors` `crates/orbivisor-api/src/ovn_sync/mod.rs::read_monitors` | `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` `crates/orbivisord/tests/sdn_multinode.rs::three_container_nodes_run_ovn` | 시험 |
+| 직접 나누는 멤버의 건강은 OVN에서 읽는다 | `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/load_balancers.rs::live_health` `crates/orbivisor-api/src/ovn_sync/mod.rs::read_monitors` | `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` `crates/orbivisord/tests/sdn_multinode.rs::three_container_nodes_run_ovn` | 시험 |
 | 닿지 않게 된 멤버는 스펙에 두고 트래픽에서만 뺀다 | `crates/orbivisor-api/src/ovn_sync/lb.rs::desired_rows` `crates/orbivisor-types/src/load_balancer.rs::vips` `crates/orbivisor-api/src/load_balancers.rs::lb_view` `crates/orbivisor-api/src/routing.rs::check_lost_lbs` | `crates/orbivisor-api/src/ovn_sync/services_tests.rs::load_balancers_reach_the_nb_attach_and_go` `crates/orbivisor-types/src/load_balancer.rs::vips_cover_both_vips_per_protocol` | 시험 |
-| 보기의 멤버 줄은 읽을 수 없는 VM을 감춘다 | `crates/orbivisor-api/src/load_balancers.rs::lb_view` `web/src/lb/LoadBalancersPage.tsx::LbSheet` | `crates/orbivisor-api/tests/sdn_services.rs::review1_topology_redaction_and_raft_peers` `web/src/lb/LoadBalancersPage.test.tsx` | 시험 |
-| 부하 분산기는 프로토콜마다 OVN 행 하나가 된다 | `crates/orbivisor-api/src/ovn_sync/lb.rs::desired_rows` `crates/orbivisor-types/src/load_balancer.rs::nb_name` `crates/orbivisor-types/src/load_balancer.rs::vips` | `crates/orbivisor-api/src/ovn_sync/services_tests.rs::a_load_balancer_becomes_a_row_per_protocol_attached_to_the_router_and_its_switches` `crates/orbivisor-api/src/ovn_sync/services_tests.rs::load_balancers_reach_the_nb_attach_and_go` `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` | 시험 |
-| 건강 검사는 NIC 멤버만 하고 죽은 멤버를 뺀다 | `crates/orbivisor-types/src/load_balancer.rs::health_rows` `crates/orbivisor-types/src/load_balancer.rs::ip_port_mappings` | `crates/orbivisor-types/src/load_balancer.rs::health_rows_and_mappings` `crates/orbivisor-api/src/ovn_sync/services_tests.rs::a_load_balancer_becomes_a_row_per_protocol_attached_to_the_router_and_its_switches` `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` `crates/orbivisord/tests/sdn_multinode.rs::three_container_nodes_run_ovn` | 시험 |
+| 보기의 멤버 줄은 읽을 수 없는 VM을 감춘다 | `crates/orbivisor-api/src/load_balancers.rs::lb_view` `web/src/lb/MemberTable.tsx::MemberTable` | `crates/orbivisor-api/tests/sdn_services.rs::review1_topology_redaction_and_raft_peers` `web/src/lb/LoadBalancersPage.test.tsx` | 시험 |
+| 부하 분산기는 프로토콜마다 OVN 행 하나가 된다 | `crates/orbivisor-api/src/ovn_sync/lb.rs::desired_rows` `crates/orbivisor-types/src/load_balancer.rs::nb_name` `crates/orbivisor-types/src/load_balancer.rs::vips` `crates/orbivisor-types/src/lb_proxy.rs::front_spec` | `crates/orbivisor-api/src/ovn_sync/services_tests.rs::a_load_balancer_becomes_a_row_per_protocol_attached_to_the_router_and_its_switches` `crates/orbivisor-api/src/ovn_sync/services_tests.rs::load_balancers_reach_the_nb_attach_and_go` `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` `crates/orbivisor-types/src/lb_proxy.rs::ovn_sees_the_proxies_only_once_they_serve` | 시험 |
+| OVN은 앞단의 NIC 멤버만 검사하고 죽은 멤버를 뺀다 | `crates/orbivisor-types/src/load_balancer.rs::health_rows` `crates/orbivisor-types/src/load_balancer.rs::ip_port_mappings` | `crates/orbivisor-types/src/load_balancer.rs::health_rows_and_mappings` `crates/orbivisor-api/src/ovn_sync/services_tests.rs::a_load_balancer_becomes_a_row_per_protocol_attached_to_the_router_and_its_switches` `crates/orbivisord/tests/sdn.rs::orbivisord_sets_up_ovn` `crates/orbivisord/tests/sdn_multinode.rs::three_container_nodes_run_ovn` | 시험 |
 | 자동 확장 복제가 남지 않았을 때 지우고 주소를 푼다 | `crates/orbivisor-api/src/load_balancers.rs::delete_load_balancer` | `crates/orbivisor-api/tests/sdn_services.rs::load_balancers` `crates/orbivisor-api/tests/lb_autoscale.rs::turning_it_off_keeps_the_clones_as_members` | 시험 |
 | 건강 검사 실패는 부하 분산기마다 조건별로 한 건으로 모은다 | `crates/orbivisor-types/src/alert/sdn.rs::lb_member_down` `crates/orbivisor-types/src/alert/sdn.rs::evaluate` | `crates/orbivisor-types/src/alert/sdn/tests.rs::lb_member_down_per_load_balancer` `crates/orbivisord/tests/sdn_multinode.rs::three_container_nodes_run_ovn` `crates/orbivisor-types/src/alert/sdn/tests.rs::lb_no_members_needs_every_member_dead` | 시험 |
-| 쓰기는 바뀐 것을 감사 설명에 남긴다 | `crates/orbivisor-api/src/load_balancers.rs::listener_note` `crates/orbivisor-api/src/load_balancers.rs::lb_change` `crates/orbivisor-api/src/load_balancers.rs::delete_load_balancer` `crates/orbivisor-api/src/load_balancers.rs::autoscale_note` | — | 코드 |
+| 쓰기는 바뀐 것을 감사 설명에 남긴다 | `crates/orbivisor-api/src/load_balancers.rs::listener_note` `crates/orbivisor-api/src/load_balancers.rs::lb_change` `crates/orbivisor-api/src/load_balancers.rs::delete_load_balancer` `crates/orbivisor-api/src/load_balancers.rs::autoscale_note` `crates/orbivisor-api/src/load_balancers.rs::proxy_note` | — | 코드 |
 | orbivisorctl lb는 읽은 부하 분산기에서 준 항목만 고쳐 쓴다 | `crates/orbivisorctl/src/lb.rs::patch_lb` `crates/orbivisorctl/src/lb.rs::member_value` `crates/orbivisorctl/src/lb.rs::lb` `crates/orbivisorctl/src/lb.rs::print_lb` | `crates/orbivisorctl/src/lb.rs::create_and_member_add_send_the_spec` `crates/orbivisorctl/src/lb.rs::listeners_and_externals_parse` `crates/orbivisorctl/src/lb.rs::rows_show_health_and_reasons` | 시험 |
 | 웹은 서버가 거절할 입력을 보내기 전에 거른다 | `web/src/lb/lb.ts::checkListeners` `web/src/lb/lb.ts::memberChoices` `web/src/lb/LoadBalancersPage.tsx::LoadBalancersPage` `web/src/lb/lb.ts::memberNetworks` `web/src/lb/create/LbCreate.tsx::fromLb` `web/src/lb/create/LbCreate.tsx::autoscaleSources` `web/src/lb/create/LbCreate.tsx::checkedAutoscale` | `web/src/lb/LoadBalancersPage.test.tsx` | 시험 |
 | 웹의 고치기는 바깥 VIP를 바꿨을 때만 보낸다 | `web/src/lb/create/LbCreate.tsx::externalChanged` `web/src/lb/create/LbCreate.tsx::lbRequest` `web/src/lb/LoadBalancersPage.tsx::LoadBalancersPage` | `web/src/lb/LoadBalancersPage.test.tsx` | 시험 |
@@ -772,7 +806,7 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
 ## 확인 메모
 
 - **계보**: 계획 67(부하 분산기·바깥 VIP·건강 검사·경보 — 설계 `docs/superpowers/specs/2026-11-21-sdn-ovn-plan67-design.md` 7·11·13절과 18절의 스테이지 보고, 리뷰에서 고친 것), 88(멤버
-  권한에 VM의 `network.config`, 울타리 레이블, 레이블 거르기), 89(원격 그룹 규칙의 경고). 계획 문서 셋은 부하 분산을 말하는 줄만 검색해 읽었다.
+  권한에 VM의 `network.config`, 울타리 레이블, 레이블 거르기), 89(원격 그룹 규칙의 경고). 계획 문서 셋은 부하 분산을 말하는 줄만 검색해 읽었다. 계획 178의 프록시·TLS·관찰과 계획 184의 바깥 VIP 광고도 대조했다.
 - **실기 확인**: 안내서와 설계 18절은 노드 하나의 OVN 시험과 한 러너의 컨테이너 셋에서 잰 값을 적고, 계획 88 실행 기록은 실험실에서 쿠버네티스의 부하 분산 서비스에 닿은 것을 한 번 적는다.
   `docs/architecture.md`의 "계획 67에서 확인하지 못한 것"은 죽은 멤버를 빼는 시간을 간격 2초·`fall` 2로만 쟀고 기본값(5초·3번, 약 15초)은 재지 않았다고 적는다. 실제 하드웨어 장애의
   넘김 시간은 대장의 `U-88`이다. 둘 다 이 스펙의 요구사항이 아니어서 `(실기 미확인)`을 붙인 것은 없다.
@@ -783,12 +817,13 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
   - `docs/guide/network.md` 부하 분산의 API — 보기의 멤버에 `address`가 있다 — 칸 이름은 `ip`다. `crates/orbivisor-api/src/load_balancers.rs::LbMemberView`
   - 같은 절 — 읽을 수 없는 VM의 멤버는 VM id·MAC·주소 없이 건강만 나온다 — 그 줄에 `reason`과 `warning`도 남고, 같은 답의 `spec.listeners`에는 VM id와 MAC이 그대로다. `crates/orbivisor-api/src/load_balancers.rs::lb_view`
   - 같은 절의 `lb get` 출력 예 — `MEMBER`가 `web2:1`이나 멤버의 주소다 — `<VM 이름>/<MAC>`이나 `address`이고, 표 앞에 리스너마다 한 줄이 더 나온다. `crates/orbivisorctl/src/lb.rs::member_row`
-  - 같은 절 — 웹 고치기는 바꾼 칸만 `PATCH`한다 — 설명·리스너·출발지 고정은 늘 보내고, 바꿨을 때만 보내는 것은 바깥 VIP뿐이다. `web/src/lb/create/LbCreate.tsx::lbRequest`
+  - 같은 절 — 웹 고치기는 바꾼 칸만 `PATCH`한다 — 설명·리스너·출발지 고정은 늘 보내고, 바깥 VIP와 프록시는 바꿨을 때만 보낸다. `web/src/lb/create/LbCreate.tsx::lbRequest`
   - `docs/guide/web-ui.md`의 부하 분산 줄 — 만들기·고치기가 대화상자이고 멤버 후보는 읽을 수 있는 같은 라우터의 NIC만이다 — 옆 서랍의 작성기이고, 라우터를 읽을 수 없으면 라우터에 이어진 오버레이
     네트워크 모두의 NIC를 내놓는다. `web/src/lb/lb.ts::memberNetworks`
   - `lb member`의 도움말 — VM NIC 멤버의 포트도 뒤에 `:PORT`로 적는다 — VM 멤버는 `@PORT`이고 `:` 뒤는 NIC 순번이나 MAC으로 읽는다(`lb member add`의 도움말은 맞게 적는다). `crates/orbivisorctl/src/lb.rs::member_value`
 - **시험 범위** 여러 리스너의 결합과 빈 프로토콜의 UDP 제외, 작은 그래프의 조회 간격·빈 칸은 코드로 확인했다.
 - **시험이 없는 시나리오**: 근거가 `시험`인 요구사항 안에서 코드로만 확인한 것이다. 자동 확장 변경 감사와 비슷하게 만들기의 설정 초기화도 코드로 확인했다.
+  - HTTP 규칙으로 옮긴 멤버의 권한, 프록시 네트워크의 출발 주소, BGP의 실제 전달과 단독 광고 해제는 코드로 보았다. BGP 시험은 유동 IP와 부하 분산기 광고를 함께 끈다.
   - 기능: "읽기와 지우기". 새 멤버: "이미 있던 멤버". VIP 네트워크: "공급자 네트워크나 브리지 네트워크", "없는 네트워크". 멤버가 닿는지: "쓸 수 없는 VM이나 NIC".
   - VIP: "범위 밖의 주소를 준다", "예약 주소를 준다", "쓰는 주소이거나 남은 주소가 없다"(시험은 VM이 VIP를 달라는 쪽만 본다). 바깥 VIP: "범위 밖의 주소를 준다", "관리자도 줄 수 없는 주소",
     "외부 네트워크에 IPv4 서브넷이 없다". 출발 주소 다시 고르기: "고를 주소가 없다".
@@ -802,6 +837,7 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
   - “볼 수 없는 VM을 새 멤버로 지정한다”의 저장 요청은 코드로 확인했다. 같은 검사를 쓰는 예행의 404는 `crates/orbivisor-api/tests/rehearsals.rs::an_id_does_not_give_away_a_hidden_name`이 확인한다.
   - “이중화 중인 VM의 멤버 NIC를 옮긴다”의 편집 거절과 출발 주소 유지 여부는 코드로 확인했다.
 - **다루지 않는 것**:
+  - 프록시의 VM과 HTTP 규칙은 `lb-proxy`, 인증서는 `lb-tls`, 프록시의 멤버 건강·경보는 `lb-proxy-metrics`, 외부 VIP의 BGP 세션과 경로 교환은 `router-bgp`가 다룬다.
   - VIP 네트워크를 라우터에서 떼기와 외부 바꾸기를 막는 409 `lb_in_use` — `sdn-routers`. 부하 분산기가 쓰는 네트워크의 지우기 — `networks`. 게이트웨이 후보 — `sdn-gateway-nodes`.
   - 한 네트워크의 주소를 둘이 쓰지 못하는 규칙, 옮기는 중인 주소, 주소 목록의 `lb-vip`·`lb-monitor` — `ipam-dhcp`. 유동 IP — `floating-ips`.
   - OVN 행을 옮기는 방식(묶음, 실패, 다시 맞추기, 남의 행) — `sdn-chassis`. 여기에는 행의 내용과 붙이는 곳만 있다.
@@ -811,6 +847,7 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
   - 문서의 계획과 적용 — `declarative-apply`. 쿠버네티스 서비스가 만드는 부하 분산기 — `kubernetes`. 토큰의 울타리 레이블 — `api-tokens`. 구성도 — `network-topology`. 흐름의 상대 — `flow-collect`.
   - 내장 VIP(클러스터 API의 주소)는 다른 것이다 — `api-availability`.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
+  - 의문(`Q-1979`): 프록시 통신의 허용 여부는 각 프록시 주소 대신 VIP로 검사한다. VIP만 허용하거나 프록시 주소만 허용한 보안 그룹이면 실제 통신과 경고가 다를 수 있다. `crates/orbivisor-api/src/load_balancers.rs::member_warnings`.
   - `Q-923`에서 멤버 VM은 제외했다. `require_members`가 `require_keyed`에 멤버 id를 넘긴다. 자동 확장 원본은 `check_autoscale`이 VM을 찾은 뒤 권한을 보므로 여전히 해당한다. 별개로 `Q-1241`(`live_error`의 글 — 부하 분산기의 보기도 OVN 오류를 그대로 준다).
   - 결함 의심: 닿지 않는 멤버가 하나라도 남아 있으면 다른 칸도 바꾸지 못한다. 지금 동작 — `PATCH`는 설명만 바꾸거나 바깥 VIP만 떼도 모든 멤버를 다시 보아 400 `lb_member_unreachable`이고, 그 멤버를 뺀
     `listeners`를 함께 주어야 받는다. CLI `lb member remove`는 먼저 VM을 읽으므로 지운 VM의 멤버를 빼지 못한다. 의심하는 까닭 — 설계 7.1절은 깨진 멤버를 스펙에 남겨 두기로 했다. 앵커 —
@@ -825,14 +862,14 @@ API는 종류 `LoadBalancer`의 문서에서 멤버의 `vm`을 VM 이름으로 �
   - 결함 의심: 멤버 VM의 권한을 보기 전에 그 VM의 사정이 든 400이 나간다. 지금 동작 — 부하 분산기를 쓸 수 있는 사용자가 읽을 수 없는 VM을 멤버로 주면, 닿지 않을 때의 400 글에서 VM이 있는지, 템플릿인지, NIC의
     네트워크 이름이 드러난다(VM 이름은 가린다). 의심하는 까닭 — 볼 수 없는 객체는 없는 것과 같게 답하는 것이 권한 확인의 뜻이다. `Q-923`은 권한 확인의 404 글이고 이것은 차례가 뿌리라 `Q-1272`와 가깝다.
     앵커 — `crates/orbivisor-api/src/load_balancers.rs::create_load_balancer`, `crates/orbivisor-api/src/load_balancers.rs::patch_load_balancer`.
-  - 결함 의심: 웹이 감춘 멤버들의 건강을 하나로 합친다. 지금 동작 — 읽을 수 없는 VM의 멤버가 같은 리스너에 같은 멤버 포트로 둘 이상이면, 목록의 건강 막대와 서랍에서 모두 마지막 멤버의 건강으로 보인다.
+  - 결함 의심(`Q-1372`): 웹이 같은 목록에서 감춘 멤버들의 건강을 하나로 합친다. 지금 동작 — 구분 열쇠에 규칙 번호가 생겼지만 읽을 수 없는 VM의 멤버가 같은 리스너의 같은 규칙 또는 기본 목록에 같은 멤버 포트로 둘 이상이면, 목록의 건강 막대와 서랍에서 모두 마지막 멤버의 건강으로 보인다.
     의심하는 까닭 — 서버는 멤버마다 건강을 준다. 앵커 — `web/src/lb/lb.ts::memberKey`, `web/src/lb/lb.ts::withHealth`.
-  - 결함 의심: CLI가 읽을 수 없는 VM의 멤버를 주소 멤버로 보인다. 지금 동작 — `lb get`의 `MEMBER`가 `address`다. 의심하는 까닭 — 웹은 같은 응답을 "볼 수 없는 VM"으로 가른다. 앵커 —
+  - 결함 의심(`Q-1373`): CLI가 읽을 수 없는 VM의 멤버를 주소 멤버로 보인다. 지금 동작 — `lb get`의 `MEMBER`가 `address`다. 의심하는 까닭 — 웹은 같은 응답을 "볼 수 없는 VM"으로 가른다. 앵커 —
     `crates/orbivisorctl/src/lb.rs::member_row`.
   - 의문: 읽을 수 없는 VM의 멤버에 남는 글. 설계 18절(리뷰 2 m1)은 건강과 까닭, 스펙의 `listeners`를 일부러 남긴다고 적지만(웹의 고치기가 되돌려 보낸다), 까닭과 경고의 글에 든 MAC과 네트워크 이름까지 뜻한
     것인지는 적지 않았다. 앵커 — `crates/orbivisor-api/src/load_balancers.rs::lb_view`.
   - 의문: 웹은 `vm.config`가 없는 VM의 NIC를 멤버 후보에서 막는데 서버는 `network.config`로도 받는다. 앵커 — `web/src/lb/create/LbCreate.tsx::choicesOf`.
   - 의문: Terraform의 `vip`에 다시 만들기 표시가 없어, 바꾸면 교체 대신 서버의 `immutable` 문제로 막힌다(네트워크의 `Q-1229`와 같은 꼴). 앵커 — `terraform/internal/resources/kinds.go`.
-  - 의문: 웹 서랍은 지운 VM의 멤버도 "볼 수 없는 VM"으로 적는다. 서버는 지운 VM이면 `vm`을 남기고 까닭 글도 함께 나온다. 앵커 — `web/src/lb/LoadBalancersPage.tsx::LbSheet`.
+  - 의문: 웹 서랍은 지운 VM의 멤버도 "볼 수 없는 VM"으로 적는다. 서버는 지운 VM이면 `vm`을 남기고 까닭 글도 함께 나온다. 앵커 — `web/src/lb/MemberTable.tsx::MemberTable`.
   - 의문: 검사 짝의 열쇠가 멤버 포트 없는 IPv4 주소라, 같은 프로토콜에서 NIC 멤버와 주소가 같은 주소 멤버는 그 짝을 함께 쓴다. OVN이 그 주소 멤버도 검사하는지는 확인하지 않았다. 앵커 —
     `crates/orbivisor-types/src/load_balancer.rs::ip_port_mappings`.

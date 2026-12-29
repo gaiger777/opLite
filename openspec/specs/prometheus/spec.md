@@ -1,6 +1,6 @@
 # prometheus
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 observe · 계보 계획 60, 62, 93, 94, 96, 111, 123 · 안내서 `docs/guide/cluster.md#prometheus`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 observe · 계보 계획 60, 62, 93, 94, 96, 111, 123, 183 · 안내서 `docs/guide/cluster.md#prometheus`
 
 ## Purpose
 
@@ -99,7 +99,7 @@ API는 `GET /metrics`의 답을 `Content-Type: text/plain; version=0.0.4; charse
 
 #### Scenario: 지표의 종류
 
-- **WHEN** GPU도 스마트 PDU도 없는 클러스터의 본문을 읽는다
+- **WHEN** GPU도 스마트 PDU도 포트 미러링 표본도 없는 클러스터의 본문을 읽는다
 - **THEN** 모든 지표의 `# TYPE`은 `gauge`다(초당 값도 이미 나눈 비율이다)
 
 #### Scenario: 레이블 값의 특수 문자
@@ -159,7 +159,7 @@ API는 요청을 받은 노드의 마지막 점, `status.node`가 그 노드인 
 
 ### Requirement: VM 이름은 `orbivisor_vm_info`에만 붙인다
 
-API는 이 끝점의 지표 가운데 전력·대기·PDU·GPU·게스트 지표를 뺀 것의 레이블로 `node`(노드 이름)·`vm_id`·`vm`(VM 이름)·`pool`(풀 이름)·`state`·`phase`·`severity`만
+API는 이 끝점의 지표 가운데 전력·대기·PDU·GPU·게스트·포트 미러링 지표를 뺀 것의 레이블로 `node`(노드 이름)·`vm_id`·`vm`(VM 이름)·`pool`(풀 이름)·`state`·`phase`·`severity`만
 쓰고, `vm`은 뺀 것까지 모든 지표 가운데 `orbivisor_vm_info`에만 붙여야 한다(SHALL).
 
 #### Scenario: VM의 사용률
@@ -406,6 +406,15 @@ CLI `prometheus enable`·`prometheus disable`은 `PATCH /settings`로 `{"prometh
 - **WHEN** `viewer`가 카드를 연다
 - **THEN** 스위치가 잠겨 있다
 
+### Requirement: 포트 미러링 누적값을 노드와 미러 이름으로 내보낸다
+
+노드는 미러를 설치한 뒤 보낸 바이트와 제한으로 버린 패킷의 누적값에 `node`와 `mirror` 라벨을 붙여야 한다(SHALL).
+
+#### Scenario: 두 계수가 모두 있다
+
+- **WHEN** `node1`의 `ids`가 1500바이트를 보내고 7패킷을 버린 표본을 출력한다
+- **THEN** `orbivisor_port_mirror_sent_bytes_total`은 1500, `orbivisor_port_mirror_dropped_packets_total`은 7이다. 두 값은 같은 라벨을 가진다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -430,6 +439,7 @@ CLI `prometheus enable`·`prometheus disable`은 `PATCH /settings`로 `{"prometh
 | 노드마다 겹치면 안 되는 값은 리더만 낸다 | `crates/orbivisor-api/src/prometheus.rs::get_prometheus` `crates/orbivisor-api/src/prometheus.rs::snapshot` `crates/orbivisor-api/src/prometheus.rs::standby_nodes` | — | 코드 |
 | CLI로 끝점을 켜고 끄고 긁을 주소를 본다 | `crates/orbivisorctl/src/metrics.rs::prometheus` `crates/orbivisorctl/src/metrics.rs::PrometheusCmd` | `crates/orbivisorctl/src/metrics.rs::prometheus_switches_the_setting` `crates/orbivisord/tests/metrics_history.rs::prometheus_scrapes_parse_with_the_strict_parser` | 시험 |
 | 웹은 모니터링 카드에서 끝점을 켜고 끈다 | `web/src/settings/PrometheusSection.tsx::PrometheusSection` `web/src/settings/PrometheusSection.tsx::scrapeConfig` `web/src/settings/SettingsPage.tsx::SettingsPage` | `web/src/settings/PrometheusSection.test.tsx` | 시험 |
+| 포트 미러링 누적값을 노드와 미러 이름으로 내보낸다 | `crates/orbivisor-api/src/prometheus.rs::snapshot` `crates/orbivisor-api/src/prometheus.rs::render` | `crates/orbivisor-api/src/prometheus.rs::renders_standby_lines` | 시험 |
 
 ## 확인 메모
 
@@ -447,8 +457,8 @@ CLI `prometheus enable`·`prometheus disable`은 `PATCH /settings`로 `{"prometh
     (`crates/orbivisord/src/main.rs::check_ports`, `crates/orbivisord/src/member.rs::start_witness`). `docs/guide/ha.md`와 `docs/guide/access.md`는 코드와 같다.
   - 같은 절의 이름 표 — `orbivisor_vm_info`는 이 노드에서 도는 VM마다 1이다 — 꺼진 VM도 `status.node`가 이 노드면 낸다. 설계의 스테이지 4 보고는 코드와 같다.
   - 같은 표 — `orbivisor_cluster_leader_present`가 1이면 정족수가 있다 — 과반수의 답은 리더 자신만 본다. 리더가 아닌 투표 멤버와 learner는 리더를 알기만 하면 1이다.
-  - 같은 절의 값·카디널리티 — GPU의 오류 수 둘을 빼면 모두 gauge이고 레이블은 여섯뿐이다 — 같은 끝점의 `orbivisor_pdu_node_energy_kwh_total`도 counter이고,
-    전력 지표에는 `source`, PDU 지표에는 `pdu` 레이블이 있다. 이 절의 두 문장만 뒤처졌고 `docs/guide/energy.md`의 "경보·감사·Prometheus"에는 맞게 적혀 있다.
+  - 같은 절의 값·카디널리티 — GPU의 오류 수 둘을 빼면 모두 gauge이고 레이블은 여섯뿐이다 — 같은 끝점의 `orbivisor_pdu_node_energy_kwh_total`과 포트 미러링 누적값 두 개도 counter이고,
+    전력 지표에는 `source`, PDU 지표에는 `pdu`, 포트 미러링에는 `mirror` 레이블이 있다. 이 절의 두 문장만 뒤처졌고 `docs/guide/energy.md`의 "경보·감사·Prometheus"에는 맞게 적혀 있다.
   - 같은 절의 인증, 설계 §10, `crates/orbivisor-api/src/settings.rs::PrometheusPatch`의 설명 — 노드 읽기와 VM 읽기 권한이 있으면 된다 — 루트의 `cluster.read`와 루트에 놓인 VM의
     읽기를 본다. 폴더에서만 VM을 읽는 사용자는 루트 `cluster.read`가 있어도 403이다. `docs/guide/folders.md`의 지표 줄은 코드와 같다
     (`crates/orbivisor-api/src/prometheus.rs::get_prometheus`).

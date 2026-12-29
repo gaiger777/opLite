@@ -1,6 +1,6 @@
 # config-history
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 automation · 계보 계획 73, 181 · 안내서 `docs/guide/declarative.md#설정-기록`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 automation · 계보 계획 73, 181, 178, 184, 183, 185 · 안내서 `docs/guide/declarative.md#설정-기록`
 
 ## Purpose
 
@@ -31,18 +31,18 @@
 
 ### Requirement: 이력을 남기는 종류와 되돌릴 수 있는 종류는 정해져 있다
 
-상태 머신은 정해진 38개 종류만 이력에 남겨야 하고, 되돌리기 API는 그 가운데 매니페스트로 쓸 수 있는 30개 종류만 받아야 한다(SHALL).
+상태 머신은 정해진 40개 종류만 이력에 남겨야 하고, 되돌리기 API는 그 가운데 매니페스트로 쓸 수 있는 31개 종류만 받아야 한다(SHALL).
 
 #### Scenario: 남기고 되돌릴 수 있는 종류
 
-- **WHEN** 이 종류의 리소스를 바꾼 뒤 그 줄로 되돌리기를 요청한다: `vm` `volume` `network` `router` `floating-ip` `security-group` `load-balancer` `storage-pool` `folder`
+- **WHEN** 이 종류의 리소스를 바꾼 뒤 그 줄로 되돌리기를 요청한다: `vm` `volume` `network` `router` `floating-ip` `security-group` `load-balancer` `tls-certificate` `storage-pool` `folder`
   `placement-rule` `ha-group` `ha-check` `backup-job` `backup-store` `remote` `grant` `access-role` `group` `alert-rule` `notification-target` `realm` `settings` `certificate`
   `acme-account` `acme-dns` `node-hardware` `node-power` `gpu-pool` `node-group` `network-zone`
 - **THEN** 줄이 남고, 되돌리기 API가 그 종류를 받는다
 
 #### Scenario: 남기기만 하는 종류
 
-- **WHEN** 이 종류의 리소스를 바꾼다: `user` `node-fence` `pdu` `key-provider` `ai-assistant` `vmware-source` `apply-set` `recovery-plan`
+- **WHEN** 이 종류의 리소스를 바꾼다: `user` `node-fence` `pdu` `key-provider` `ai-assistant` `vmware-source` `apply-set` `recovery-plan` `port-mirror`
 - **THEN** 줄은 남지만 그 줄로 되돌리기를 요청하면 400 `invalid_request`이고 아무것도 바뀌지 않는다
 
 #### Scenario: 남기지 않는 종류
@@ -754,6 +754,16 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 - **THEN** 본 계획은 버려지고 다시 계획을 봐야 적용할 수 있다
 - **AND** 데이터를 잃어도 된다는 선택은 그 뒤 만든 것 지우기를 고른 뒤에만 켤 수 있다
 
+### Requirement: 설정 이력에서 네트워크 비밀을 가린다
+
+이력은 올린 TLS 인증서의 `key_pem`과 라우터와 EVPN 네트워크 영역에 중첩된 `password`의 값을 가려야 한다(SHALL).
+
+#### Scenario: 현재 목록에 없는 항목을 되살린다
+
+- **WHEN** 과거의 가려진 비밀을 현재 목록의 같은 순번에서 찾는데 항목이 이미 사라졌다
+- **THEN** 채울 값을 찾지 못한 것으로 처리한다. 비밀 칸을 빠뜨린 채 복원하지 않는다
+- **AND** 인증서의 공개 체인은 개인 키와 별도로 취급한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -786,6 +796,7 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 | CLI로 이력을 본다 | `crates/orbivisorctl/src/history.rs::history` `crates/orbivisorctl/src/history.rs::history_row` | `crates/orbivisorctl/src/history.rs::history_lists_rows_with_filters` | 시험 |
 | CLI로 되돌린다 | `crates/orbivisorctl/src/history.rs::restore` `crates/orbivisorctl/src/history.rs::restore_request` | `crates/orbivisorctl/src/history.rs::restore_bodies_for_one_and_a_point_in_time` `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` | 시험 |
 | 웹의 변경 기록에서 보고 되돌린다 | `web/src/history/HistoryPage.tsx::HistoryPage` `web/src/history/api.ts::canRestore` `web/src/history/RestoreDialog.tsx::RestoreDialog` `web/src/history/ChangeDrawer.tsx::ResourceHistoryDrawer` `web/src/history/PointInTimeDialog.tsx::PointInTimeDialog` | `web/src/history/HistoryPage.test.tsx` `web/e2e/history.spec.ts` `crates/orbivisord/tests/web.rs::browser_restores_a_vm_from_its_config_history` | 시험 |
+| 설정 이력에서 네트워크 비밀을 가린다 | `crates/orbivisor-types/src/history.rs::secret_paths` `crates/orbivisor-types/src/history.rs::history_mask` `crates/orbivisor-api/src/history.rs::fill_secrets` | `crates/orbivisor-types/src/history.rs::view_redaction_is_covered_by_history_mask` | 시험 |
 
 ## 확인 메모
 
@@ -796,11 +807,11 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 - **실기 확인**: 설계의 스테이지 7은 실제 orbivisord로 적용·되돌리기 흐름과 브라우저 되돌리기를 돌렸다고 적었다. 64 MiB 이력의 스냅샷 보내기
   시간은 재지 않았다고 같은 절이 적었다.
 - **문서와 코드의 차이**:
-  - `docs/guide/declarative.md` 설정 기록 — 기록 종류를 "매니페스트 스물여섯에 … 더한 서른하나", 되돌릴 것을 "매니페스트 스물여섯 종류"라 한다 — 코드는 38개와
-    30개다.
+  - `docs/guide/declarative.md` 설정 기록 — 기록 종류를 "매니페스트 스물여섯에 … 더한 서른하나", 되돌릴 것을 "매니페스트 스물여섯 종류"라 한다 — 코드는 40개와
+    31개다.
   - 같은 절, `orbivisorctl history --help`, `GET /history`의 API 문서(`crates/orbivisor-api/src/history.rs::HistoryQuery`)의 출처 목록에 `assistant`가 없다 — 서버는 남기고
     거르기에도 받는다.
-  - `web/src/history/api.ts`의 주석은 거르기 종류가 서버의 `history_tracked`와 같다고 한다 — 28개뿐이다(아래 남은 의문).
+  - `web/src/history/api.ts`의 주석은 거르기 종류가 서버의 `history_tracked`와 같다고 한다 — 29개뿐이다(아래 남은 의문).
   - `crates/orbivisor-api/src/history.rs::FolderPaths`의 주석은 이력에 있는 지운 폴더도 본다고 한다 — 타임라인의 폴더 조건은 지금 있는 폴더만 읽는다. 지운 폴더를
     더하는 것은 시점 되돌리기뿐이다.
   - `orbivisorctl restore --help`의 `--force-conflicts`는 "Terraform·다른 묶음이 관리하는 객체도 되돌린다"고 한다 — 되돌리기는 적용 묶음이 관리하는 객체를 처음부터 막지 않고
@@ -865,7 +876,7 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
     읽기 권한만으로 보인다(내보내기의 같은 의심은 `manifest-export`에 있다). `crates/orbivisor-types/src/history.rs::history_mask` `crates/orbivisor-api/src/vms.rs::mask_data`
   - 결함 의심: `delete_created`가 Terraform이 관리하는 리소스도 `force_conflicts` 없이 지우기 단계로 둔다. 바꾸기는 `managed_elsewhere`로 막는다. `crates/orbivisor-api/src/declarative/plan.rs::delete_step`
   - 의문: 웹이 거르기와 되돌리기에 쓰는 종류 목록이 서버보다 적다. `node-hardware`·`node-power`·`gpu-pool`·`node-group`·`network-zone`은 서버가 되돌릴 수 있지만 웹에는 단추가 없고,
-    여기에 `node-fence`·`pdu`·`key-provider`·`ai-assistant`·`recovery-plan`까지 열 종류는 종류 거르기에 없다. `web/src/history/api.ts::restorable`
+    여기에 `node-fence`·`pdu`·`key-provider`·`ai-assistant`·`recovery-plan`·`port-mirror`까지 열한 종류는 종류 거르기에 없다. `web/src/history/api.ts::restorable`
   - 의문: 지운 VM을 살릴 때 디스크 볼륨이 남았는지를 이름으로만 본다. 같은 이름으로 새로 만든 볼륨이 있으면 막지 않는다. `crates/orbivisor-api/src/history.rs::data_block`
   - 의문: 줄의 시각은 리더가 찍으므로 시계가 어긋난 노드로 리더가 바뀌면 뒤로 갈 수 있다. 전체 타임라인의 `since`는 앞선 시각의 줄을 처음 만나면 멈추므로 기간 안의 더 오래된 줄을 놓칠 수
     있다(`kind`와 `key`를 함께 주면 멈추지 않는다). `crates/orbivisor-api/src/history.rs::timeline`
@@ -874,3 +885,4 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
   - 의문: CLI와 웹의 되돌리기에는 메모리 위험을 확인했다고 줄 칸이 없어, 메모리 오버커밋을 다시 올리는 줄은 API로만 되돌릴 수 있다. `crates/orbivisorctl/src/history.rs::restore_request` `web/src/history/RestoreDialog.tsx::RestoreDialog`
   - 대장에 있는 것: `Q-468`(`node-power`의 명령 글이 가려지지 않는다. `node-fence`의 전원 명령 글도 같다), `Q-806`(옛 종류 경로로 거르면 빈 답), `Q-286`·`Q-842`(매니페스트가 바꿀 수 없는 설정
     절은 되돌리기도 막는다)
+- **증분 근거** — 시험은 인증서 마스킹을 확인한다. 라우터·EVPN과 목록 복원 분기는 코드로 확인했다.

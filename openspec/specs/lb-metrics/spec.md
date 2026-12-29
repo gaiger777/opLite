@@ -1,10 +1,10 @@
 # lb-metrics
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 network · 계보 계획 60·67·156·178-1 · 안내서 `docs/guide/network.md#부하-분산-모니터링`
+> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 60·67·156·178-1·178-4 · 안내서 `docs/guide/network.md#부하-분산-모니터링`
 
 ## Purpose
 
-운영자는 SDN 부하 분산기의 새 연결과 열린 연결, 양방향 통신량을 기간별로 보고 리스너 안에서 각 대상이 맡은 몫을 확인한다.
+운영자는 SDN 부하 분산기의 새 연결과 열린 연결, 양방향 통신량을 기간별로 보고 리스너와 규칙별로 각 대상이 맡은 몫을 확인한다.
 노드마다 측정한 통신량을 합치고, 자동 확장을 설정한 경우에는 당시 리더가 기록한 멤버 수와 사용률, 늘림·줄임·실패를 함께 보여 준다.
 
 ## Requirements
@@ -93,9 +93,15 @@
 
 #### Scenario: 안팎 VIP와 복제 VM
 
-- **WHEN** 리스너 `tcp/80`에 안팎 VIP가 있고 자동 확장으로 서비스 중인 복제 VM이 붙어 있다
+- **WHEN** 직접 나누는 리스너 `tcp/80`에 안팎 VIP가 있고 자동 확장으로 서비스 중인 복제 VM이 붙어 있다
 - **THEN** 두 VIP에 실제 적용하는 멤버 목록을 쓰며 NIC 멤버는 VM과 MAC으로 찾은 NIC의 첫 IPv4를 쓴다
 - **AND** IPv4를 찾지 못한 NIC는 멤버 주소에서 빠지고 주소 멤버는 지정한 IPv4와 포트를 쓴다
+
+#### Scenario: 프록시가 VIP를 넘겨받았다
+
+- **WHEN** `serving`이 참이고 `in-service` 프록시 둘이 `tcp/80`을 맡는다
+- **THEN** 연결 표의 VIP 소유자를 가릴 때 앞단 멤버에는 프록시 두 대의 80번을 쓴다
+- **AND** 규칙 뒤의 실제 대상은 별도 프록시 통계에서 센다
 
 #### Scenario: 두 네트워크에 같은 VIP가 있다
 
@@ -109,9 +115,9 @@
 - **THEN** 남은 연결도 그 부하 분산기 전체 수치에 넣는다
 - **AND** 같은 VIP·포트의 UDP 연결이나 TCP(6)·UDP(17) 외의 프로토콜은 이 리스너에 넣지 않는다
 
-### Requirement: 연결 표를 읽지 못하면 공개할 멤버 표를 비운다
+### Requirement: 연결 표를 읽지 못하면 그 표에서 얻은 멤버 수치를 비운다
 
-측정기는 conntrack 읽기가 실패하면 이번 기록을 건너뛰고 멤버 표를 비우되 다음에 성공하면 직전 성공 때의 기준으로 계산해야 한다(SHALL).
+측정기는 conntrack 읽기가 실패하면 앞단 기록을 건너뛰고 연결 표에서 얻은 멤버 수치만 비우되 다음에 성공하면 직전 성공 때의 기준으로 계산해야 한다(SHALL).
 
 #### Scenario: 연속해서 실패했다
 
@@ -167,20 +173,21 @@
 - **THEN** `bytes_in`은 초당 20바이트이고 `open`은 4다
 - **AND** 이 표는 최근 12회가 60초를 넘더라도 회차 수로 자른다
 
-### Requirement: 통신과 자동 확장 기록을 서로 다른 파일에 보관한다
+### Requirement: 통신과 자동 확장 및 프록시 기록을 나눠 보관한다
 
-노드는 기록을 켰을 때 부하 분산기 UUID마다 통신 네 열과 자동 확장 여섯 열을 별도의 RRD 파일에 기록해야 한다(SHALL).
+노드는 기록을 켰을 때 부하 분산기 UUID마다 통신 네 열과 자동 확장 여섯 열, 프록시 여덟 열을 별도의 RRD 파일에 기록해야 한다(SHALL).
 
 #### Scenario: 파일의 종류와 열 번호
 
 - **WHEN** 같은 부하 분산기에 통신과 자동 확장의 점이 생긴다
 - **THEN** `data_dir/metrics/lb/<id>.rrd`는 종류 10, 열 번호 30~33이 차례로 `lb_new`·`lb_open`·`lb_in`·`lb_out`이다
 - **AND** `data_dir/metrics/lb-scale/<id>.rrd`는 종류 11, 열 번호 34~39가 차례로 `lb_members`·`lb_cpu`·`lb_memory`·`lb_scale_out`·`lb_scale_in`·`lb_scale_failed`다
+- **AND** 프록시 통계가 생기면 `data_dir/metrics/lb-proxy/<id>.rrd`에 종류 12, 열 번호 40부터 47까지 `lb_requests`·`lb_2xx`·`lb_3xx`·`lb_4xx`·`lb_5xx`·`lb_tls_failed`·`lb_answered`·`lb_wait_ms` 순으로 쓴다
 
 #### Scenario: 기록할 디렉터리가 없다
 
 - **WHEN** `[metrics] history = false`이거나 시작할 때 기록 디렉터리를 만들지 못한다
-- **THEN** 두 파일 모두 쓰지 않으며 저장된 점을 읽어 오지도 않는다
+- **THEN** 세 파일 모두 쓰지 않으며 저장된 점을 읽어 오지도 않는다
 
 #### Scenario: 같은 칸에 두 번 넣으려 한다
 
@@ -188,20 +195,20 @@
 - **THEN** 같은 칸의 첫 점은 이미 적은 값을 유지하고 다음 칸의 점만 새로 쓴다
 - **AND** 회차가 비어서 건너뛴 5초 칸은 모름으로 두며 멤버별 최근 수치는 이 파일들에 쓰지 않는다
 
-### Requirement: 부하 분산기를 지운 뒤에 두 기록 파일을 정리한다
+### Requirement: 부하 분산기를 지운 뒤에 세 종류의 기록 파일을 정리한다
 
 노드는 연달아 두 번의 조사에서 부하 분산기가 없고 그 UUID를 대상으로 한 미완료 Task도 없는 파일을 최신 상태 확인과 삭제 직전 재조회까지 거쳐 정리해야 한다(SHALL).
 
 #### Scenario: 자동 확장만 해제했다
 
 - **WHEN** 부하 분산기는 남겨 두고 자동 확장을 해제한다
-- **THEN** 그 UUID의 `lb`와 `lb-scale` 파일 모두 삭제 후보에서 제외한다
+- **THEN** 그 UUID의 `lb`·`lb-scale`·`lb-proxy` 파일 모두 삭제 후보에서 제외한다
 
 #### Scenario: 부하 분산기도 지웠다
 
 - **WHEN** 두 번째 조사에서 삭제 후보인 파일에 대해 리더 확인 읽기(`read_index`)가 성공한다
 - **THEN** UUID로 다시 조회해 여전히 부하 분산기가 없을 때만 해당 파일을 지운다
-- **AND** 별도로 두 디렉터리의 UUID 파일 옆에 남은 임시 파일·옮겨 둔 파일은 수정 뒤 30일이 지나면 정리한다
+- **AND** 별도로 세 디렉터리의 UUID 파일 옆에 남은 임시 파일·옮겨 둔 파일은 수정 뒤 30일이 지나면 정리한다
 
 ### Requirement: 두 조회 모두 부하 분산기 읽기 권한을 적용한다
 
@@ -284,13 +291,13 @@ API는 노드가 점 수에 맞춰 묶은 통신 열의 `avg`를 칸마다 더�
 
 ### Requirement: 현재 멤버 표에 각 노드의 최근 수치를 붙인다
 
-API는 기간과 관계없이 현재 적용 멤버를 리스너·멤버 순으로 내고 리스너 이름과 멤버 IP·포트가 모두 맞는 노드별 최근 수치를 더해야 한다(SHALL).
+API는 기간과 관계없이 현재 적용 멤버를 리스너별로 기본 목록 다음에 규칙 순으로 내고 리스너 이름과 규칙 번호, 멤버 IP·포트가 모두 맞는 노드별 최근 수치를 더해야 한다(SHALL).
 
 #### Scenario: 한 달 기록을 열었다
 
 - **WHEN** `range=month`로 읽고 `tcp/80`의 `10.0.0.2:8080`에 두 노드의 최근 `new`가 각각 1과 2다
 - **THEN** `members`에서 그 행의 `new`는 3이고 `open`·`bytes_in`·`bytes_out`도 각각 더한다
-- **AND** 같은 IP라도 포트나 리스너가 다르면 합치지 않고 현재 멤버와 일치하는 값이 없으면 네 수치 모두 0이다
+- **AND** 같은 IP라도 포트나 리스너 또는 규칙 번호가 다르면 합치지 않고 현재 멤버와 일치하는 값이 없으면 네 수치 모두 0이다
 
 #### Scenario: 뗀 멤버가 연결 표에 남았다
 
@@ -371,15 +378,20 @@ API는 읽을 수 있는 부하 분산기가 있으면 지난 1시간을 최대 
 - **THEN** 통신 그래프마다 대기 표시를 오류 문구로 바꾼다
 - **AND** 탭에는 5초 사이 사라진 연결과 바이트 측정을 켜기 전 연결에 대한 안내가 있다
 
-### Requirement: 대상별 몫은 같은 리스너 안에서 계산한다
+### Requirement: 대상별 몫은 같은 리스너의 같은 목록 안에서 계산한다
 
-웹은 리스너마다 새 연결의 비율을 표시하고 그 합이 0이면 열린 연결의 비율을, 둘 다 0이면 0%를 표시해야 한다(SHALL).
+웹은 리스너마다 기본 목록과 각 규칙을 나누어 새 연결 또는 HTTP 요청의 비율을 표시하고 그 합이 0이면 열린 연결의 비율을, 둘 다 0이면 0%를 표시해야 한다(SHALL).
 
 #### Scenario: 리스너마다 통신 양상이 다르다
 
 - **WHEN** `tcp/80`의 두 대상이 초당 3·1개의 새 연결을 받고 `tcp/443`의 두 대상은 새 연결 없이 각각 열린 연결 2개만 있다
 - **THEN** 앞의 두 몫은 75%와 25%, 뒤의 두 몫은 50%씩이다
 - **AND** 통신이 없는 `udp/53`의 대상은 0%다
+
+#### Scenario: 같은 리스너에서 두 규칙으로 나눈다
+
+- **WHEN** `tcp/443`의 규칙 1은 대상 둘의 `new`가 3과 1이고 규칙 2는 대상 하나의 `new`가 6이다
+- **THEN** 규칙 1의 몫은 75%와 25%이고 규칙 2의 몫은 100%다
 
 #### Scenario: 대상 정보의 표시
 
@@ -434,13 +446,13 @@ API는 읽을 수 있는 부하 분산기가 있으면 지난 1시간을 최대 
 | Linux 노드는 측정할 VIP가 있을 때만 연결 표를 읽는다 | `crates/orbivisord/src/member.rs::start_inner` `crates/orbivisord/src/member.rs::shutdown` `crates/orbivisord/src/metrics/lb.rs::run` `crates/orbivisord/src/metrics/lb.rs::INTERVAL` `crates/orbivisord/src/metrics/lb.rs::vip_table` | — | 코드 |
 | 목적지 변환 표시가 있는 IPv4 연결을 읽는다 | `crates/orbivisor-driver/src/conntrack.rs::request` `crates/orbivisor-driver/src/conntrack.rs::dump_balanced` `crates/orbivisor-driver/src/conntrack.rs::parse_dump` `crates/orbivisor-driver/src/conntrack.rs::attrs` `crates/orbivisor-driver/src/conntrack.rs::entry` `crates/orbivisor-driver/src/conntrack.rs::tuple` `crates/orbivisor-driver/src/conntrack.rs::MARK_NATTED` | `crates/orbivisor-driver/src/conntrack.rs::a_balanced_connection_names_the_vip_and_the_member` `crates/orbivisor-driver/src/conntrack.rs::other_marks_are_skipped_and_done_ends_the_dump` `crates/orbivisor-driver/src/conntrack.rs::errors_and_cut_messages_do_not_panic` | 시험 |
 | 연결별로 새로 생긴 것과 늘어난 바이트만 센다 | `crates/orbivisor-driver/src/conntrack.rs::observe` `crates/orbivisor-driver/src/conntrack.rs::Connection` `crates/orbivisor-driver/src/conntrack.rs::open` | `crates/orbivisor-driver/src/conntrack.rs::the_counter_counts_what_changed_since_the_last_dump` | 시험 |
-| 프로토콜과 VIP가 겹치면 멤버로 주인을 가린다 | `crates/orbivisord/src/metrics/lb.rs::vip_table` `crates/orbivisord/src/metrics/lb.rs::protocol` `crates/orbivisord/src/metrics/lb.rs::owner` `crates/orbivisor-types/src/load_balancer.rs::vips` `crates/orbivisor-types/src/load_balancer.rs::backend` `crates/orbivisor-types/src/load_balancer.rs::vip_addrs` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec` | `crates/orbivisord/src/metrics/lb.rs::a_vip_shared_by_two_networks_is_told_apart_by_the_member_or_left_out` `crates/orbivisor-types/src/load_balancer.rs::vips_cover_both_vips_per_protocol` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec_adds_clone_members_for_each_source_listener` | 시험 |
-| 연결 표를 읽지 못하면 공개할 멤버 표를 비운다 | `crates/orbivisord/src/metrics/lb.rs::run` `crates/orbivisord/src/metrics/history.rs::set_lb_members` | — | 코드 |
+| 프로토콜과 VIP가 겹치면 멤버로 주인을 가린다 | `crates/orbivisord/src/metrics/lb.rs::vip_table` `crates/orbivisord/src/metrics/lb.rs::protocol` `crates/orbivisord/src/metrics/lb.rs::owner` `crates/orbivisor-types/src/load_balancer.rs::vips` `crates/orbivisor-types/src/load_balancer.rs::backend` `crates/orbivisor-types/src/load_balancer.rs::vip_addrs` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec` `crates/orbivisor-types/src/lb_proxy.rs::front_spec` | `crates/orbivisord/src/metrics/lb.rs::a_vip_shared_by_two_networks_is_told_apart_by_the_member_or_left_out` `crates/orbivisor-types/src/load_balancer.rs::vips_cover_both_vips_per_protocol` `crates/orbivisor-types/src/lb_autoscale.rs::effective_spec_adds_clone_members_for_each_source_listener` `crates/orbivisor-types/src/lb_proxy.rs::ovn_sees_the_proxies_only_once_they_serve` | 시험 |
+| 연결 표를 읽지 못하면 그 표에서 얻은 멤버 수치를 비운다 | `crates/orbivisord/src/metrics/lb.rs::run` `crates/orbivisord/src/metrics/history.rs::set_lb_members` | — | 코드 |
 | 바이트를 셀 수 없는 회차는 통신량 기록을 비운다 | `crates/orbivisord/src/metrics/lb.rs::accounting` `crates/orbivisord/src/metrics/lb.rs::ACCT` `crates/orbivisord/src/metrics/lb.rs::run` `crates/orbivisord/src/metrics/lb.rs::push` `crates/orbivisor-driver/src/conntrack.rs::entry` | — | 코드 |
 | 통신 기록은 안팎 VIP의 같은 리스너를 합친다 | `crates/orbivisord/src/metrics/lb.rs::push` `crates/orbivisord/src/metrics/lb.rs::MemberKey` `crates/orbivisord/src/metrics/history.rs::record_lb` | `crates/orbivisord/src/metrics/lb.rs::a_tick_becomes_rates_and_an_idle_balancer_is_zero` | 시험 |
 | 멤버별 최근 수치는 최대 열두 번의 측정으로 계산한다 | `crates/orbivisord/src/metrics/lb.rs::WINDOW` `crates/orbivisord/src/metrics/lb.rs::push` `crates/orbivisord/src/metrics/lb.rs::members` `crates/orbivisord/src/metrics/history.rs::set_lb_members` `crates/orbivisor-types/src/metrics.rs::LbMemberRate` | `crates/orbivisord/src/metrics/lb.rs::a_tick_becomes_rates_and_an_idle_balancer_is_zero` | 시험 |
-| 통신과 자동 확장 기록을 서로 다른 파일에 보관한다 | `crates/orbivisord/src/member.rs::start_inner` `crates/orbivisord/src/metrics/history.rs::DIR` `crates/orbivisord/src/metrics/history.rs::open` `crates/orbivisord/src/metrics/history.rs::handle` `crates/orbivisord/src/metrics/history.rs::record_lb` `crates/orbivisord/src/metrics/history.rs::record_lb_scale` `crates/orbivisor-types/src/metrics.rs::LB_FIELDS` `crates/orbivisor-types/src/metrics.rs::LB_SCALE_FIELDS` `crates/orbivisord/src/metrics/rrd.rs::lb_path` `crates/orbivisord/src/metrics/rrd.rs::lb_scale_path` `crates/orbivisord/src/metrics/rrd.rs::code` `crates/orbivisord/src/metrics/rrd.rs::from_code` `crates/orbivisord/src/metrics/rrd.rs::field_id` `crates/orbivisord/src/metrics/rrd.rs::field_from_id` `crates/orbivisord/src/metrics/rrd.rs::append` `crates/orbivisord/src/metrics/history.rs::write_points` `crates/orbivisord/src/metrics/store.rs::record_lb_scale` | — | 코드 |
-| 부하 분산기를 지운 뒤에 두 기록 파일을 정리한다 | `crates/orbivisord/src/metrics/history.rs::files` `crates/orbivisord/src/metrics/history.rs::scan` `crates/orbivisord/src/metrics/history.rs::remove_gone` `crates/orbivisord/src/metrics/history.rs::sweep_aside` `crates/orbivisord/src/metrics/history.rs::ASIDE_KEEP` `crates/orbivisord/src/metrics/rrd.rs::is_aside` | — | 코드 |
+| 통신과 자동 확장 및 프록시 기록을 나눠 보관한다 | `crates/orbivisord/src/member.rs::start_inner` `crates/orbivisord/src/metrics/history.rs::DIR` `crates/orbivisord/src/metrics/history.rs::open` `crates/orbivisord/src/metrics/history.rs::handle` `crates/orbivisord/src/metrics/history.rs::record_lb` `crates/orbivisord/src/metrics/history.rs::record_lb_scale` `crates/orbivisor-types/src/metrics.rs::LB_FIELDS` `crates/orbivisor-types/src/metrics.rs::LB_SCALE_FIELDS` `crates/orbivisord/src/metrics/rrd.rs::lb_path` `crates/orbivisord/src/metrics/rrd.rs::lb_scale_path` `crates/orbivisord/src/metrics/rrd.rs::code` `crates/orbivisord/src/metrics/rrd.rs::from_code` `crates/orbivisord/src/metrics/rrd.rs::field_id` `crates/orbivisord/src/metrics/rrd.rs::field_from_id` `crates/orbivisord/src/metrics/rrd.rs::append` `crates/orbivisord/src/metrics/history.rs::write_points` `crates/orbivisord/src/metrics/store.rs::record_lb_scale` `crates/orbivisord/src/metrics/history.rs::record_lb_proxy` `crates/orbivisord/src/metrics/rrd.rs::lb_proxy_path` `crates/orbivisor-types/src/metrics.rs::LB_PROXY_FIELDS` | — | 코드 |
+| 부하 분산기를 지운 뒤에 세 종류의 기록 파일을 정리한다 | `crates/orbivisord/src/metrics/history.rs::files` `crates/orbivisord/src/metrics/history.rs::scan` `crates/orbivisord/src/metrics/history.rs::remove_gone` `crates/orbivisord/src/metrics/history.rs::sweep_aside` `crates/orbivisord/src/metrics/history.rs::ASIDE_KEEP` `crates/orbivisord/src/metrics/rrd.rs::is_aside` | — | 코드 |
 | 두 조회 모두 부하 분산기 읽기 권한을 적용한다 | `crates/orbivisor-api/src/lib.rs::api` `crates/orbivisor-api/src/lib.rs::router` `crates/orbivisor-api/src/auth.rs::authenticate` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz_routes.rs::layer` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/authz_routes.rs::resolve` `crates/orbivisor-api/src/authz/mod.rs::require` `crates/orbivisor-api/src/authz/mod.rs::filter` `crates/orbivisor-api/src/authz/mod.rs::read_privilege` `crates/orbivisor-api/src/authz/owners.rs::object` `crates/orbivisor-api/src/resources.rs::lookup` `crates/orbivisor-api/src/error.rs::unauthorized` `crates/orbivisor-api/src/error.rs::not_found` `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics` `crates/orbivisor-api/src/load_balancers/metrics.rs::list_load_balancer_rates` | `crates/orbivisor-api/tests/lb_autoscale.rs::clones_are_hidden_from_users_who_cannot_see_the_source` | 시험 |
 | 상세는 같은 기간과 점 수로 두 기록을 요청한다 | `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics` `crates/orbivisor-api/src/metrics_history.rs::HistoryParams` `crates/orbivisor-api/src/metrics_history.rs::query` `crates/orbivisor-types/src/metrics.rs::HistoryRange` `crates/orbivisor-types/src/metrics.rs::window` `crates/orbivisor-types/src/metrics.rs::validate` `crates/orbivisor-types/src/metrics.rs::DEFAULT_HISTORY_POINTS` `crates/orbivisor-api/src/error.rs::Query` `crates/orbivisor-api/src/error.rs::bad_request` | `crates/orbivisor-api/src/metrics_history.rs::params_make_a_window_or_say_why_not` `crates/orbivisor-types/src/metrics.rs::history_query_is_tagged_and_validated` | 시험 |
 | API는 기록을 아는 작업 노드에 나누어 묻는다 | `crates/orbivisor-api/src/load_balancers/metrics.rs::ask` `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics` `crates/orbivisor-api/src/load_balancers/metrics.rs::list_load_balancer_rates` `crates/orbivisor-api/src/metrics_history.rs::read_history` `crates/orbivisor-api/src/metrics_history.rs::HISTORY_READ_TIMEOUT` `crates/orbivisor-api/src/fan_out.rs::gather` `crates/orbivisor-api/src/fan_out.rs::FAN_OUT` `crates/orbivisor-types/src/metrics.rs::HistoryScope` | — | 코드 |
@@ -452,13 +464,13 @@ API는 읽을 수 있는 부하 분산기가 있으면 지난 1시간을 최대 
 | 목록에는 지난 1시간의 초당 새 연결만 싣는다 | `crates/orbivisor-api/src/load_balancers/metrics.rs::list_load_balancer_rates` `crates/orbivisor-api/src/load_balancers/metrics.rs::LIST_POINTS` `crates/orbivisor-api/src/load_balancers/metrics.rs::ask` `crates/orbivisord/src/metrics/history.rs::lb_list` `crates/orbivisord/src/metrics/history.rs::files` `crates/orbivisord/src/metrics/history.rs::columns` `crates/orbivisor-types/src/metrics_math.rs::cluster_sum` `crates/orbivisor-types/src/metrics_math.rs::bucket_window` `crates/orbivisor-types/src/metrics_math.rs::group_size` `crates/orbivisor-types/src/metrics_math.rs::downsample` | — | 코드 |
 | 웹은 목록과 모니터 탭에서 서로 다른 주기로 지표를 읽는다 | `web/src/lb/LoadBalancersPage.tsx::LoadBalancersPage` `web/src/lb/LoadBalancersPage.tsx::LbSheet` `web/src/lb/monitor/MonitorTab.tsx::MonitorTab` `web/src/lb/monitor/monitor.ts::useLbRates` `web/src/lb/monitor/monitor.ts::useLbMetrics` `web/src/charts/metrics.ts::refetchMs` `web/src/charts/metrics.ts::RANGES` | — | 코드 |
 | 모니터 탭은 통신 그래프와 빠진 노드를 표시한다 | `web/src/lb/monitor/MonitorTab.tsx::MonitorTab` `web/src/charts/MetricChart.tsx::MetricChart` `web/src/charts/format.ts::formatValue` | — | 코드 |
-| 대상별 몫은 같은 리스너 안에서 계산한다 | `web/src/lb/monitor/MonitorTab.tsx::MemberTraffic` `web/src/lb/monitor/monitor.ts::shares` `web/src/charts/format.ts::formatValue` | `web/src/lb/monitor/monitor.test.ts` `web/src/lb/monitor/MonitorTab.test.tsx` | 시험 |
+| 대상별 몫은 같은 리스너의 같은 목록 안에서 계산한다 | `web/src/lb/monitor/MonitorTab.tsx::MemberTraffic` `web/src/lb/monitor/monitor.ts::shares` `web/src/charts/format.ts::formatValue` | `web/src/lb/monitor/monitor.test.ts` `web/src/lb/monitor/MonitorTab.test.tsx` | 시험 |
 | 자동 확장 차트는 일이 있었던 칸을 표시한다 | `web/src/lb/monitor/MonitorTab.tsx::MonitorTab` `web/src/lb/monitor/MonitorTab.tsx::ScaleCharts` `web/src/lb/monitor/monitor.ts::scaleMarks` `web/src/charts/TimeChart.tsx::marksPlugin` | `web/src/lb/monitor/monitor.test.ts` `web/src/lb/monitor/MonitorTab.test.tsx` | 시험 |
 | 자동 확장의 대기 시각을 기준 지속 시간보다 먼저 보인다 | `web/src/lb/monitor/MonitorTab.tsx::ScaleCharts` `web/src/lb/monitor/monitor.ts::pending` `web/src/lb/monitor/monitor.ts::lasting` | `web/src/lb/monitor/monitor.test.ts` `web/src/lb/monitor/MonitorTab.test.tsx` | 시험 |
 
 ## 확인 메모
 
-- **계보** — `docs/superpowers/specs/2026-12-27-plan178-lb-modes-design.md` §3~§6의 178-1은 계획 67의 SDN 부하 분산과 계획 156의 자동 확장에 계획 60의 노드별 기록과 모니터 화면을 더한다. `docs/guide/network.md`의 부하 분산 모니터링 절과 대조했다. 후속 단계의 프록시·HTTP·TLS 지표는 포함하지 않았다.
+- **계보** — `docs/superpowers/specs/2026-12-27-plan178-lb-modes-design.md` §3~§6의 178-1은 계획 67의 SDN 부하 분산과 계획 156의 자동 확장에 계획 60의 노드별 기록과 모니터 화면을 더한다. `docs/guide/network.md`의 부하 분산 모니터링 절과 대조했다. 178-4에서 프록시 앞단의 연결 집계와 규칙별 대상 구분, 프록시 기록의 결합을 더했다.
 - **실험실 기록** — 설계 §3에 2026-12-28, 0.1.35에서 90초간 보낸 새 연결 1,681개와 기록 합의 일치, 열린 연결 5개, 두 노드 API의 같은 응답과 커널 계수 활성화 결과가 있다. 이 검토에서 같은 환경을 다시 돌리지는 않았다.
 - **문서와 코드의 차이**
   - `D-1411` — 안내서는 기록을 끈 노드의 몫이 없다고 한다. `history = false`여도 측정과 메모리 표 갱신은 계속된다. 이 노드의 저장 열은 모름이고 목록에 낼 파일은 없지만 상세의 `members`에는 최근 수치가 합산될 수 있다.
@@ -466,11 +478,11 @@ API는 읽을 수 있는 부하 분산기가 있으면 지난 1시간을 최대 
   - `D-1413` — 안내서의 대상별 지난 1분은 최대 12회분이다. 시작 직후에는 1분보다 짧고 실패나 지연이 끼면 더 길 수 있다.
 - **시험이 없는 시나리오** — 근거가 `시험`인 규칙 안에서 다음은 코드로 확인했다.
   - 위트니스의 측정 제외, 실제 Netlink 요청의 필터·수신 한도, 필수 속성 누락과 바이트 기본값, 상태 없는 항목과 UDP, 양방향 계수 감소 및 서로 다른 값의 중복 항목. 잘린 메시지 시험은 패닉이 없는지를 보며 잘린 길이별 반환값은 단언하지 않는다.
-  - NIC의 첫 IPv4 선택과 실제 VIP 표 구성, 안팎 통신 합산, 최근 측정 간격이 서로 다른 경우와 멤버 바이트의 나눗셈. 파일 종류·경로와 모든 열의 왕복은 확인하지 못했다. `crates/orbivisord/src/metrics/rrd.rs::power_file_is_apart_and_reopens`는 새 열 번호 중 30과 39의 해석만 단언한다.
+  - NIC의 첫 IPv4 선택과 실제 VIP 표 구성, 안팎 통신 합산, 최근 측정 간격이 서로 다른 경우와 멤버 바이트의 나눗셈. 파일 종류·경로와 모든 열의 왕복은 확인하지 못했다. `crates/orbivisord/src/metrics/rrd.rs::power_file_is_apart_and_reopens`는 새 열 번호 중 30·39·40·47과 48번의 거절을 단언한다. 같은 리스너에서 규칙별로 나눈 몫과 앞단 VIP 표 작성은 코드로 확인했다.
   - `crates/orbivisor-api/tests/openapi.rs::openapi_document_is_served_without_login`은 문서의 두 경로를 본다. `crates/orbivisor-api/tests/lb_autoscale.rs::clones_are_hidden_from_users_who_cannot_see_the_source`는 모의 기록 한 칸과 이름으로 조회하며 읽기 거절은 4xx까지만 단언한다. 정확한 404·401, UUID 조회, 가린 멤버의 실제 수치 대조, 주소 대상, 지운 원본과 조회 오류는 코드로 보았다.
   - 공통 기간·합산 시험은 부하 분산기 전용 호출을 거치지 않는다. 미등록 매개변수, 한 시간 721칸의 실제 응답 길이, 여러 노드의 통신 열과 자동 확장 평균 합치기, 응답에 빠지는 열은 코드로 보았다. 자동 확장 병합 시험은 `lb_scale_out.max`만 단언한다.
   - 웹 모의 화면은 목록 그래프, 가린 VM, 75% 표시, 미응답 노드와 늘림 표시 등을 본다. 조회 주기, 빈 표와 주소 대상, 반올림, 메모리 기준선, 같은 칸의 여러 건과 줄임 기호, 대기·최대 수 문구와 복수 기준 지속 시간은 코드로 보았다.
-- **다루지 않는 것** — VIP와 멤버 구성·건강 및 개요 표는 `load-balancers`, 자동 확장 결정과 회차별 두 점의 생성, `capped_since` 기록 조건은 `lb-autoscale`, 공통 저장 주기·보존·압축은 `metrics-history`, 경보의 등록·기본 묶음·평가는 `alert-rules`·`alert-defaults`·`alerts`가 다룬다.
+- **다루지 않는 것** — 프록시의 통계와 응답 시간·건강은 `lb-proxy-metrics`, 프록시 앞단 구성은 `lb-proxy`, VIP와 멤버 구성·건강 및 개요 표는 `load-balancers`, 자동 확장 결정과 회차별 두 점의 생성, `capped_since` 기록 조건은 `lb-autoscale`, 공통 저장 주기·보존·압축은 `metrics-history`, 경보의 등록·기본 묶음·평가는 `alert-rules`·`alert-defaults`·`alerts`가 다룬다.
 - **남은 의문**
   - 결함 의심(`Q-1964`, 모의 API 재현) — 통신 응답이 없고 미응답 노드가 하나라도 있으면 400 `lb_member_unreachable`이다. 노드의 기록을 읽지 못한 상황에 멤버 연결 설정 오류를 보낸다. 공통 기록 조회는 노드 미응답에 503 `node_unreachable`을 쓴다. `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics`, `crates/orbivisor-api/src/load_balancers.rs::unreachable`, `crates/orbivisor-api/src/metrics_history.rs::history_error`.
   - 결함 의심(`Q-1965`, 모의 API·화면 재현) — 통신은 성공하고 볼 수 있는 자동 확장 기록만 모든 노드에서 실패하면 `autoscale`은 빈 객체다. API는 통신 쪽의 미응답·미지원만 표시한다. 웹은 설정이 있으면 빈 객체에도 이 기간에 늘리거나 줄인 일이 없다고 안내해 기록 누락을 구별할 수 없다. 별도 Vitest에서 `autoscale: {}`과 `unreachable: []`을 받아 `Nothing was scaled out or in`이 보이고 실패 안내가 없음을 확인했다. 별도 API 시험에서 자동 확장 범위만 읽기 실패로 만들어 이 응답을 확인했다. 실제 노드 장애는 유도하지 않았다. `crates/orbivisor-api/src/load_balancers/metrics.rs::get_load_balancer_metrics`, `web/src/lb/monitor/MonitorTab.tsx::ScaleCharts`, `web/src/lb/monitor/monitor.ts::scaleMarks`.
