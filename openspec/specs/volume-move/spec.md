@@ -1,6 +1,6 @@
 # volume-move
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 storage · 계보 계획 121, 145, 150, 177 · 안내서 `docs/guide/storage.md#디스크-옮기기`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 storage · 계보 계획 121, 145, 150, 177 · 안내서 `docs/guide/storage.md#디스크-옮기기`
 
 ## Purpose
 
@@ -502,11 +502,17 @@ API는 실행할 노드가 알린 대상 풀의 남은 공간(`available_bytes`)
 
 노드는 사본 정리 때 기록에 든 볼륨 중 하나라도 끝나지 않은 `volume-move`의 대상이면 옮기기와 마이그레이션 어느 쪽의 기록이든 통째로 남겨야 한다(SHALL).
 
-#### Scenario: 다른 노드가 옛 사본이 있던 풀로 되옮긴다
+#### Scenario: 같은 노드에서 로컬 풀로 되옮긴다
 
-- **GIVEN** `local`로 받은 예전 마이그레이션의 기록이 남았고 볼륨은 지금 `nas`를 가리킨다
-- **WHEN** 다른 노드에서 그 볼륨을 `local`로 옮기는 Task가 `running`일 때 정리한다
-- **THEN** `local`에 만든 사본과 기록을 그대로 두고, 성공 뒤 볼륨의 새 위치가 이 노드의 `local`이면 다음 정리에서 기록만 지운다
+- **GIVEN** 이 노드의 `local`로 받은 마이그레이션의 대상 기록이 남았고 볼륨은 `nas`를 가리킨다
+- **WHEN** 이 노드가 그 볼륨을 `local`로 옮기는 동안 정리가 `running`을 본다
+- **THEN** 사본과 기록을 그대로 둔다. 성공 뒤 볼륨의 위치와 풀이 이 노드의 `local`이면 다음 정리에서 기록만 지운다
+
+#### Scenario: 디스크 옮기기 기록의 공유 풀로 다른 노드가 되옮긴다
+
+- **GIVEN** 옛 `move` 기록에 공유 풀 `nas`의 사본 하나가 있다
+- **WHEN** 다른 노드의 이동이 끝나고 같은 볼륨의 풀이 다시 `nas`가 된다
+- **THEN** `decide_move`는 노드와 무관하게 풀 이름이 맞는 사본을 남기고 기록만 지운다. 마이그레이션의 `source`·`target` 기록은 노드도 대조한다
 
 #### Scenario: 같은 볼륨을 또 옮긴다
 
@@ -722,7 +728,7 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
 | 암호화 볼륨은 같은 키로 암호화한 사본으로 옮긴다 | `crates/orbivisor-api/src/tasks/volume_move.rs::run` `crates/orbivisor-api/src/tasks.rs::volume_secret` | `crates/orbivisor-api/tests/disk_move.rs::an_encrypted_volume_moves_with_its_key` | 시험 |
 | 원본 사본은 원본 풀의 지우기 정책을 따른다 | `crates/orbivisor-api/src/tasks/volume_move.rs::run` `crates/orbivisor-api/src/tasks.rs::wipe_before_delete` `crates/orbivisor-driver/src/storage/wipe.rs::needed` | — | 코드 |
 | 복사하다 실패한 옮기기는 원본을 그대로 둔다 | `crates/orbivisor-api/src/tasks/volume_move.rs::run` `crates/orbivisor-api/src/tasks/volume_move.rs::delete_copy` `crates/orbivisor-api/src/tasks/volume_move.rs::offline_copy` | — | 코드 |
-| 디스크를 옮기는 동안 같은 볼륨의 남은 사본 정리를 미룬다 | `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-api/src/migration_disks.rs::being_moved` `crates/orbivisor-api/src/migration_disks.rs::decide_move` `crates/orbivisor-types/src/task.rs::is_finished` | `crates/orbivisor-api/tests/incoming.rs::sweep_leaves_a_disk_being_moved_alone` | 시험 |
+| 디스크를 옮기는 동안 같은 볼륨의 남은 사본 정리를 미룬다 | `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-api/src/migration_disks.rs::being_moved` `crates/orbivisor-api/src/migration_disks.rs::decide_move` `crates/orbivisor-types/src/task.rs::is_finished` `crates/orbivisor-api/src/tasks/volume_move.rs::run` `crates/orbivisor-reconciler/src/resolve.rs::move_volume` `crates/orbivisor-api/src/migration_disks.rs::decide` | `crates/orbivisor-api/tests/incoming.rs::sweep_leaves_a_disk_being_moved_alone` | 시험 |
 | 재시작으로 끊긴 옮기기는 장치가 붙은 사본을 따른다 | `crates/orbivisor-api/src/tasks/volume_move.rs::settle` `crates/orbivisor-driver/src/qemu/disk_move.rs::settle_move` `crates/orbivisor-api/src/migration_disks.rs::decide_move` `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-api/src/tasks/migrate.rs::sweep_every` | — | 코드 |
 | 옮기는 중인 볼륨은 새로 열지 않는다 | `crates/orbivisor-reconciler/src/resolve.rs::VolumeMoving` `crates/orbivisor-reconciler/src/resolve.rs::runtime_disk` `crates/orbivisor-reconciler/src/config.rs::retry_interval` `crates/orbivisor-api/src/vms.rs::act_on_vm` | — | 코드 |
 | 취소한 옮기기는 원본에서 끝난다 | `crates/orbivisor-api/src/disk_move.rs::cancel_task` `crates/orbivisor-api/src/tasks/volume_move.rs::watch_cancel` `crates/orbivisor-api/src/tasks/volume_move.rs::until_cancelled` `crates/orbivisor-types/src/task.rs::CANCEL_LABEL` | `crates/orbivisor-api/tests/disk_move.rs::a_running_disk_moves_live_and_can_be_cancelled` | 시험 |
@@ -762,6 +768,7 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
   - 설계 §5.2 — CLI 옵션 `--dry-run`, `vm disk move`의 디스크 번호 — 코드는 `--preview`이고 디스크는 볼륨 이름이나 id만 받는다.
   - `crates/orbivisor-types/src/node.rs`의 `DISK_MOVE` 주석 — Task 취소도 모든 노드가 알릴 때만 받는다 — 취소는 Task를 맡은 노드 하나만 본다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 옮기기 시험은 Task를 다른 노드에 두고 볼륨 위치를 직접 바꿨다. 실제 실행 노드와 저장 위치의 관계는 코드로 확인했다.
   - 사본 정리의 "같은 볼륨을 또 옮긴다". 회귀 시험의 기록은 `target`이고 `move` 기록과 다음 Task가 겹치는 경우는 코드로 확인했다.
   - 미리보기와 옮기기는 같은 판단을 쓴다: "옮기기 요청"의 감사 설명. "막는 까닭이 여럿이다"는 옮기기의 409만
     `rolling_upgrade_from_the_previous_build`가 단언한다.

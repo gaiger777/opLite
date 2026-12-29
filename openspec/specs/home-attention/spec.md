@@ -1,6 +1,6 @@
 # home-attention
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 web · 계보 계획 80, 82, 85, 110, 115, 117, 119, 120 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`, `docs/guide/web-ui.md#활동-계획-110-8`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 web · 계보 계획 80, 82, 85, 110, 115, 117, 119, 120, 178 · 안내서 `docs/guide/web-ui.md#홈과-첫-걸음`, `docs/guide/web-ui.md#활동-계획-110-8`
 
 ## Purpose
 
@@ -331,8 +331,7 @@
 
 ### Requirement: 같은 규칙의 경보는 한 줄로 묶는다
 
-웹의 "지금 처리할 것"은 같은 규칙의 활성 경보가 둘 이상이면 수를 적은 한 줄로 묶고, 이름이 `default-`로 시작하는 기본 안전 규칙은 규칙 이름 대신 조건
-종류의 말로 불러야 한다(SHALL).
+웹의 "지금 처리할 것"은 같은 규칙의 활성 경보가 둘 이상이면 수를 적은 한 줄로 묶고, 이름이 `default-`로 시작하는 기본 안전 규칙과 "SDN 경보 켜기"의 추천 규칙은 화면 언어로 조건 종류를 보여야 한다(SHALL).
 
 #### Scenario: 두 대상에서 울린다
 
@@ -351,6 +350,18 @@
 - **WHEN** 조건이 `capacity_runway`인 경보의 `value`가 12.4다
 - **THEN** "약 12일 남음"을 붙인다
 - **AND** `value`가 없거나 다른 조건이면 붙이지 않는다
+
+#### Scenario: SDN 추천 규칙과 경보 대상의 이름
+
+- **WHEN** 한국어 홈에서 `sdn-lb-no-members` 규칙이 부하 분산기 `web`에 울린다
+- **THEN** "지금 처리할 것"에는 "부하 분산기에 살아 있는 대상 없음 · web"이 보이고 "지난 24시간"의 알림 기록도 같은 규칙 이름을 쓴다
+- **AND** 추천 이름 10개는 `SDN_DEFAULTS`에서 찾고 `default-` 규칙의 조건을 모르면 접두사를 뗀 뒤 `-`를 `_`로 바꿔 조건을 찾는다
+
+#### Scenario: 노드의 포트와 부품
+
+- **WHEN** `node-a`의 `eth0`과 `node-b`의 `eth1`이 한 규칙에 묶인다
+- **THEN** "지금 처리할 것"은 `node-a/eth0`과 `node-b/eth1`을 보이며 포트 없이 부품만 있으면 노드 이름 뒤에 부품을 붙인다
+- **AND** 한 건일 때도 같은 방식으로 적으며 VM 등 노드 외 대상의 이름 앞에는 종류를 붙이지 않는다
 
 #### Scenario: 사용자가 만든 규칙
 
@@ -699,7 +710,7 @@
 | 머리 배지는 처리할 것 목록과 같은 것을 센다 | `web/src/dashboard/HealthStrip.tsx::HealthBadge` `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/pages/DashboardPage.tsx::Dashboard` | `web/src/pages/DashboardPage.test.tsx` `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
 | 배지는 모른다고 하는 타일이 있으면 정상이라 하지 않는다 | `web/src/dashboard/HealthStrip.tsx::HealthBadge` | `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
 | 처리할 것은 급한 차례로 한 목록에 모은다 | `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/dashboard/attentionItems.ts::orderItems` `web/src/alerts/severity.ts::severityTone` | `web/src/dashboard/attentionItems.test.ts` `web/src/dashboard/ClusterDashboard.test.tsx` | 시험 |
-| 같은 규칙의 경보는 한 줄로 묶는다 | `web/src/dashboard/attentionItems.ts::groupAlerts` `web/src/dashboard/attentionItems.ts::alertRuleTitle` `web/src/dashboard/attentionItems.ts::runwayDays` `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/tasks/target.ts::alertHref` | `web/src/dashboard/attentionItems.test.ts` | 시험 |
+| 같은 규칙의 경보는 한 줄로 묶는다 | `web/src/dashboard/attentionItems.ts::groupAlerts` `web/src/dashboard/attentionItems.ts::alertRuleTitle` `web/src/alerts/rules.ts::SDN_DEFAULTS` `web/src/alerts/alerts.ts::subjectName` `web/src/alerts/alerts.ts::subjectText` `web/src/dashboard/Recent24h.tsx::Recent24h` `web/src/dashboard/attentionItems.ts::runwayDays` `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/tasks/target.ts::alertHref` | `web/src/dashboard/attentionItems.test.ts` | 시험 |
 | 실패 작업은 같은 일과 같은 원인으로 묶고 풀린 것은 뺀다 | `web/src/dashboard/attentionItems.ts::groupFailures` `web/src/dashboard/attentionItems.ts::bundleFailures` `web/src/dashboard/attentionItems.ts::shortReason` `web/src/dashboard/Recent24h.tsx::Recent24h` `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/tasks/target.ts::taskTarget` `web/src/tasks/failures/failure.ts::failureTitle` | `web/src/dashboard/attentionItems.test.ts` `web/src/pages/DashboardPage.test.tsx` | 시험 |
 | 대상이 지워진 실패는 처리할 것에서 뺀다 | `web/src/dashboard/attentionItems.ts::targetGone` `web/src/dashboard/Attention.tsx::useAttentionItems` | `web/src/dashboard/attentionItems.test.ts` | 시험 |
 | 남은 처음 설정은 할 일로 적는다 | `web/src/dashboard/Attention.tsx::useAttentionItems` `web/src/settings/SetupGuide.tsx::useSetupSteps` `web/src/dashboard/FirstSteps.tsx::useFirstStepsShown` | `web/src/dashboard/Home.test.tsx` | 시험 |
@@ -723,6 +734,7 @@
   - 상태 띠 자체는 계획 80의 홈을 클러스터 대시보드로 고친 것(설계 `docs/superpowers/specs/2026-11-30-ui-renewal-design.md` §3)이고, 하드웨어 칩은 계획 82, 실패 작업
     링크와 `/nodes` 링크는 계획 85, `node-lease-lost`는 계획 117, 라이선스 안내는 계획 119, 경보 줄의 이름과 묶기는 계획 120이다. 82·85는 코드 주석과 커밋 제목으로만
     짚었고 계획 문서를 읽지 않았다.
+  - 계획 178-1의 부하 분산 경보 두 종류를 포함해 추천 SDN 규칙의 제목을 두 목록에 적용했다. 저장소의 `attentionItems.test.ts`는 `sdn-lb-no-members` 한 건을 확인한다. 별도 함수 시험에서는 `SDN_DEFAULTS` 열 이름 모두에서 한국어가 나오고 조건을 생략해도 같은 제목인지 확인했다.
 - **실기 확인**: 계획 110은 홈과 활동을 실험실에 배포해 사진으로 확인했다고 적었다. 계획 115의 문서에는 실험실 기록이 없지만, 확인하지 못했다고 밝힌 동작도 찾지 못해
   "(실기 미확인)"을 붙이지 않았다.
 - **문서와 코드의 차이**:
@@ -748,7 +760,7 @@
   - 머리 배지는…: "폴더 사용자"(배지가 없는 것).
   - 배지는 모른다고 하는…: "할 일과 알림만 남았다"의 줄 수.
   - 처리할 것은…: 타일·경보·작업마다 어떤 영향 값을 주는지(시험은 값이 주어진 뒤의 차례만 본다), "알림 급의 경보 하나".
-  - 같은 규칙의 경보는…: 묶은 줄의 글과 급과 `/alerts` 단추, "한 대상에서만 울린다", "약 12일 남음"의 글(시험은 묶음과 날수만 본다).
+  - 같은 규칙의 경보는…: 추천 규칙 10개 전체와 두 목록의 표시, 대상에서 종류를 빼는 경우와 포트·부품 표기, 묶은 줄의 글과 급과 `/alerts` 단추, "한 대상에서만 울린다", "약 12일 남음"의 글(시험은 묶음과 날수만 본다).
   - 실패 작업은…: "여러 대상이…"의 줄 글, "실패 코드가 있다", 수량으로 시작하는 절을 두 목록 모두에서 보이는지 여부(짧은 원인 자체는 시험이 본다).
   - 대상이 지워진 실패는…: 지난 24시간에 남는 것, 폴더 사용자(시험은 VM 목록이 없는 때만 본다). `vm-clone` 등 나머지 세 종류.
   - 남은 처음 설정은…: "새 클러스터다"의 목록 쪽(시험은 첫 걸음 카드 안의 한 줄만 본다).
@@ -770,7 +782,9 @@
   - 라이선스 상태와 90일 규칙 — `license`, `previous_login_at` — `login-sessions`
   - 처음 설정 도우미와 숨기기 — `settings-ui`. 홈의 배치·머리 줄의 나머지·첫 걸음 카드·활성 경보와 최근 작업 카드 — `home-dashboard`, 자원 카드 — `home-usage`,
     표의 찾기·정렬·쪽·옆 상세의 틀 — `data-table`
-- **남은 의문**(모두 코드로만 확인, 재현하지 않음):
+- **남은 의문**(별도 표시가 없으면 코드로만 확인, 재현하지 않음):
+  - `Q-1969` — `alerts`의 SDN 추천 이름과 실제 조건이 다를 때의 제목 문제는 두 목록에 해당한다. 별도 시험에서 `sdn-lb-no-members`의 조건을 `node_metric`으로 줘도 부하 분산기 경보 제목이 나왔다. 근거는 `web/src/dashboard/attentionItems.ts::alertRuleTitle`이다.
+  - `Q-1970` 결함 의심 — "지금 처리할 것"에서 노드별 로컬 풀 경보의 구분이 사라진다. 별도 함수 시험에서 같은 규칙으로 묶인 `pool/local@n1`과 `pool/local@n2`의 대상 이름이 둘 다 `local`이었다. 한 건의 제목과 묶음의 까닭 모두 이 이름을 쓴다. 서버는 로컬 풀을 노드마다 평가하고 경보 목록에는 노드가 남는다. 근거는 `crates/orbivisor-api/src/alerts/engine.rs::observe`, `web/src/dashboard/Attention.tsx::useAttentionItems`, `web/src/alerts/alerts.ts::subjectName`이다.
   - 이미 대장에 있는 것: `Q-843` — 활동과 메뉴 모두 `readsAudit`를 사용한다. 루트 grant가 있는 계정의 실제 브라우저 동작은 별도 확인이 필요하다. `Q-1480` — 경보 응답의 답하지 않은 노드를
     권한으로 거르지 않아, 루트 권한이 없는 사용자의 경보 타일에도 그 수가 보인다(이름은 나오지 않는다).
   - 결함 의심: 활동 화면이 잘리거나 빠진 기록을 알리지 않는다. 지금 동작 — 변경은 첫 쪽 100줄만 읽고 더 읽는 길이 없다. 감사는 `limit`을 주지 않아 서버 기본 200줄이고 답의
@@ -803,9 +817,9 @@
   - 결함 의심: 며칠째 울리는 경보가 되풀이 알림 때문에 새로 울린 일로 나온다. 지금 동작 — 되풀이 알림(기본 4시간마다)도 `firing`으로 기록되고 "지난 24시간"은 처음 것과 가르지 않아, 알림
     대상이 있는 규칙이면 창 안의 첫 되풀이 시각에 울린 것처럼 한 줄이 나온다. 의심하는 까닭 — 기록이 없는 활성 경보는 창 안에 시작한 것만 넣고, 안내서도 창 안에 울리기 시작한 것이라고 한다.
     앵커 — `web/src/dashboard/recent.ts::recentRows`, `crates/orbivisor-api/src/alerts/engine.rs::notice_state`
-  - 결함 의심: "지난 24시간"이 대상의 이름만으로 경보를 이어 한 일을 나누거나 두 일을 합친다. 지금 동작 — 보낸 기록의 대상은 `노드/포트`인데 활성 경보는 노드 이름만 써서, 아직 울리는
+  - `Q-1856` 결함 의심 — "지난 24시간"이 대상의 이름만으로 경보를 이어 한 일을 나누거나 두 일을 합친다. 지금 동작 — 보낸 기록의 대상은 `노드/포트`인데 활성 경보는 노드 이름만 써서, 아직 울리는
     `node_link_down`·`bond_degraded`·하드웨어 부품 경보는 두 줄이고 기록의 줄은 `critical`이어도 주의 색이다. 거꾸로 로컬 풀 경보는 노드마다 따로 울리는데 기록의 이름이 같아 한 줄이 되고, 한쪽이
-    풀리면 그 줄에 "→ 복구"가 붙는다. 의심하는 까닭 — 시험은 이름이 같은 한 경보가 한 번만 나오는 것을 단언하고, 활성 경보의 대상에는 노드와 포트가 있다. 앵커 —
+    풀리면 그 줄에 "→ 복구"가 붙는다. 다른 쪽이 여전히 활성이고 창 안에서 시작했으면 그 경보가 별도 줄로 다시 나온다. 별도 함수 시험에서 포트 하나의 두 줄, 로컬 풀 두 건의 한 줄과 한쪽 해제 뒤의 두 줄을 확인했다. 의심하는 까닭 — 시험은 이름이 같은 한 경보가 한 번만 나오는 것을 단언하고, 활성 경보의 대상에는 노드와 포트가 있다. 앵커 —
     `web/src/dashboard/recent.ts::recentRows`, `crates/orbivisor-types/src/alert.rs::label`
   - 결함 의심: "지난 24시간"이 아직 울리지 않은 경보도 울린 일로 적는다. 지금 동작 — `for_secs`를 기다리는 `pending` 경보도 활성 경보에서 그대로 넣는다. 의심하는 까닭 — 주석과 안내서는
     아직 울리는 경보라고 하고, `Q-1705`와 같은 갈래다. "지금 처리할 것"도 `pending`을 넣지만, 그쪽 글은 "활성 경보"이고 한 건짜리 줄은 단계를 적는다. 앵커 —

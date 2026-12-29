@@ -717,7 +717,7 @@ CLI는 `node interfaces <NODE>`에서 인터페이스마다 한 줄과 본딩의
   - `GET /capacity`와 그 화면 — `capacity`. 인터페이스별 트래픽·오류 표본 — `metrics`. 하드웨어 상태와 기능 `hardware-health` — `hardware-health`
   - 네트워크·브리지의 설정 — `networks`, VXLAN의 underlay 주소와 `oplv`·`oplx` 장치 — `vxlan-devices`, 관리자 physnet과 게이트웨이 노드 — `sdn-gateway-nodes`,
     SDN chassis — `sdn-chassis`, SDN 구성도 — `network-topology`
-  - 홈의 배치, 물리 장애 배지와 목록이 장애를 접고 세는 법, 네트워크 사슬도와 포트 표, VM의 경로, 인프라 지도(포트 줄·네트워크 레일·`?focus=port:` 초점) — `web-shell`
+  - 홈의 배치 — `home-dashboard`, 물리 장애 배지와 목록·네트워크 사슬도·포트 표·VM 경로 — `home-nodes`, 인프라 맵의 포트 줄과 네트워크 레일 — `infra-map-layers`, `?focus=port:` 초점 — `infra-map-controls`
   - Task의 공통 규칙 — `tasks`, 감사 기록 — `audit-recording`
 - **남은 의문**(코드로만 확인, 재현하지 않음):
   - 결함 의심(대장 `Q-579`): 다시 등록하면 노드가 기억한 포트가 지워진다. 앵커 — `crates/orbivisord/src/bootstrap.rs::record_node`,

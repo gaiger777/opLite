@@ -1,6 +1,6 @@
 # tasks
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181 · 안내서 `docs/guide/web-ui.md#알림-센터`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181 · 안내서 `docs/guide/web-ui.md#알림-센터`
 
 ## Purpose
 
@@ -750,7 +750,7 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
   - 설계 `2026-10-20-opl-node-core-design.md` — 진행률과 로그를 WebSocket으로 보낸다 — Task에는 로그 칸이 없고 진행률(`status.progress`)만 있다.
   - `crates/orbivisor-types/src/task.rs`의 `TaskStatus::progress` 주석 — 진행률은 로컬 디스크를 복사하는 마이그레이션만 — 받기·가져오기·
     지우기 등 다른 종류도 적는다.
-  - `crates/orbivisor-api/src/tasks.rs`의 `execute` 주석 — 이어 하는 것은 업그레이드만 — `start`는 열 종류를 잇는다.
+  - `crates/orbivisor-api/src/tasks.rs`의 `execute` 주석 — 이어 하는 것은 업그레이드만 — `start`는 열한 종류를 잇는다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 두 SAN 작업의 데몬 재시작과 전체 시간 제한 차이는 코드로 확인했다.
   - 묶음 준비·설치 재개와 컨테이너 생성 작업의 VM 등록 전후 권한 및 초안 가림은 코드에서 확인했다.
@@ -787,7 +787,7 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
   - 상태 백업에서 되살린 Task를 돌리지 않고 끝내기, 복구 보류 중 리더의 정리 멈춤 — `cluster-restore`
   - Task의 실시간 변경 알림 — `watch-stream`, 노드가 오프라인인지의 판정 — `node-liveness`, 노드 빼기 — `cluster-membership`
   - 경보 규칙의 검증·조건 트리, 무음(맞는 무음이 있으면 실패 이벤트를 보내지 않는다)과 알림 보내기 — `alert-rules`, `alerts`, `notification-targets`
-  - 요청의 감사 기록 — `audit-recording`, 실패의 원인 찾기 — `diagnose`, 홈과 머리줄 — `web-shell`
+  - 요청의 감사 기록 — `audit-recording`, 실패의 원인 찾기 — `diagnose`, 홈의 최근 작업 카드 — `home-dashboard`, 실패 작업 묶음·지난 24시간·활동 화면 — `home-attention`, 메뉴의 실패 표시와 머리줄 배치 — `web-shell`
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음. 번호는 `openspec/README.md` 6절의 차이 대장):
   - 결함 의심(Q-43·Q-70·Q-80·Q-158): 크기에 비례해 오래 걸리는 종류가 600초에 끊긴다. 지금 동작 — `volume-import`, `volume-import-pool-file`,
     `volume-delete`의 데이터 지우기, `volume-resize`, `vm-encrypt`·`vm-decrypt`는 제한이 없는 목록에 없다. 의심하는 까닭 — `execute`의 주석은 디스크 크기만큼 걸리는 일에 제한을 두지 않는다고 하고, 같은 일을 하는

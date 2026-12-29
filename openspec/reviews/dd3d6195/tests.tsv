@@ -1,0 +1,26 @@
+묶음	대상	통과	제외	비고
+API 통합	alerts	64	0	—
+API 통합	dpm	14	0	—
+API 통합	energy	6	0	—
+API 통합	forecast	4	0	—
+API 통합	lb_autoscale	11	0	—
+API 통합	metrics	9	0	—
+API 통합	metrics_history	7	0	—
+API 통합	metrics_stream	4	0	—
+API 통합	openapi	1	0	—
+API 통합	sdn_auto	11	0	—
+API 통합	sdn_services	7	0	—
+API 통합	two_nodes	67	0	—
+라이브러리	orbivisor-api	1083	3	규모 시험 3건 제외
+라이브러리	orbivisor-driver	812	0	—
+라이브러리	orbivisor-peer	30	0	—
+라이브러리	orbivisor-types	1576	0	—
+라이브러리	orbivisorctl	555	0	—
+피어 통합	grpc	51	0	노드 간 RPC
+데몬	orbivisord	102	1	metrics:: 필터, tick_time_with_the_meter 성능 측정 1건 제외
+판 호환성	upgrade	2	0	0f8586d5 → dd3d6195. 로컬 노드 3대와 자료 형식 검사
+웹	Vitest 전체	4701	0	423개 파일. 타입 검사 별도 통과
+별도 모의	API 이력·경보	2	0	정상·실패·미지원과 기능 조합 비교
+별도 모의	웹 모니터·규칙	4	0	API 응답과 계산 조건을 고정
+별도 모의	웹 대시보드·이중화 등	11	0	노드 사용량·경보 대상·디스크·이중화·컨테이너
+별도 모의	FT 첫 화면	2	0	영어와 한국어 사전 로드 전후

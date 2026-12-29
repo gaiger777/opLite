@@ -1,0 +1,90 @@
+변경 파일	커밋	변경 스펙의 경로 참조	그 밖의 스펙 경로 참조 수	변경 성격
+crates/orbivisor-api/src/alerts/mod.rs	52510c42	alert-defaults, alert-rules, alerts, audit-chain, backup-suspicion, declarative-compare, ha-flap, hardware-health, host-trust, physical-network, san-connect, sdn-auto, version-compat, vm-ft	15	구현 및 연결 경로
+crates/orbivisor-api/src/authz_routes.rs	52510c42	alert-defaults, alert-rules, alerts, audit-chain, backup-suspicion, cluster-upgrade, disk-encryption, ha-recovery, host-reserve, host-trust, lb-metrics, license, load-balancers, local-replication, metrics, metrics-history, node-maintenance, node-updates, nodes, pdu, san-connect, sdn-auto, sdn-lockdown, shared-disks, tasks, user-groups, version-compat, vm-console, vm-ft, vm-power, vm-snapshots, volume-move	98	구현 및 연결 경로
+crates/orbivisor-api/src/forecast.rs	52510c42		2	기존 HistoryReply 생성 시 빈 lb_members 추가. 계산 규칙 변화 없음
+crates/orbivisor-api/src/lb_autoscale.rs	52510c42	lb-autoscale	0	구현 및 연결 경로
+crates/orbivisor-api/src/lib.rs	52510c42	lb-metrics, vm-console	3	구현 및 연결 경로
+crates/orbivisor-api/src/load_balancers.rs	52510c42	change-rehearsal, lb-autoscale, lb-metrics, load-balancers, user-groups	2	구현 및 연결 경로
+crates/orbivisor-api/src/load_balancers/metrics.rs	52510c42	lb-metrics, version-compat	0	구현 및 연결 경로
+crates/orbivisor-api/src/metrics_history.rs	52510c42	lb-metrics, metrics-history	3	구현 및 연결 경로
+crates/orbivisor-api/src/power_manager.rs	52510c42	vm-power	5	구현 및 연결 경로
+crates/orbivisor-api/src/sdn_auto.rs	52510c42	sdn-auto	0	구현 및 연결 경로
+crates/orbivisor-api/tests/alerts.rs	52510c42	alert-defaults, alert-rule-builder, alert-rules, alerts, audit-chain, backup-suspicion, ha-flap, hardware-health, host-trust, physical-network, san-connect, shared-lvm, tasks, vm-ft	29	제품 시험과 고정 입력
+crates/orbivisor-api/tests/dpm.rs	52510c42		2	기존 HistoryReply 생성 시 빈 lb_members 추가. 계산 규칙 변화 없음
+crates/orbivisor-api/tests/energy.rs	52510c42		2	기존 HistoryReply 생성 시 빈 lb_members 추가. 계산 규칙 변화 없음
+crates/orbivisor-api/tests/forecast.rs	52510c42		2	기존 HistoryReply 생성 시 빈 lb_members 추가. 계산 규칙 변화 없음
+crates/orbivisor-api/tests/lb_autoscale.rs	52510c42	lb-autoscale, lb-metrics, load-balancers	0	제품 시험과 고정 입력
+crates/orbivisor-api/tests/metrics_history.rs	52510c42	metrics-history	1	제품 시험과 고정 입력
+crates/orbivisor-api/tests/openapi.rs	52510c42	lb-metrics	1	제품 시험과 고정 입력
+crates/orbivisor-api/tests/sdn_auto.rs	52510c42	sdn-auto	1	제품 시험과 고정 입력
+crates/orbivisor-api/tests/two_nodes.rs	52510c42	local-disk-migration, metrics, metrics-history, node-maintenance, nodes, shared-lvm, vm-console, vm-snapshots	22	제품 시험과 고정 입력
+crates/orbivisor-driver/src/conntrack.rs	18e4afc2, 554fd824, 52510c42	lb-metrics	0	구현 및 연결 경로
+crates/orbivisor-driver/src/lib.rs	18e4afc2	lb-metrics	0	구현 및 연결 경로
+crates/orbivisor-peer/src/metrics.rs	52510c42	metrics, metrics-history	1	구현 및 연결 경로
+crates/orbivisor-peer/tests/grpc.rs	52510c42	alerts, audit-chain, hardware-health, sdn-lockdown, vm-console	17	제품 시험과 고정 입력
+crates/orbivisor-types/src/alert.rs	52510c42	alert-defaults, alert-rules, alerts, audit-chain, backup-suspicion, ha-flap, ha-recovery, hardware-health, home-attention, host-trust, physical-network, san-connect, sdn-auto, shared-lvm, tasks, vm-ft, vm-power	26	구현 및 연결 경로
+crates/orbivisor-types/src/alert/sdn.rs	52510c42	alert-defaults, alert-rule-builder, alerts, lb-autoscale, load-balancers, sdn-auto, sdn-lockdown	3	구현 및 연결 경로
+crates/orbivisor-types/src/alert/sdn/tests.rs	52510c42	alert-defaults, load-balancers, sdn-auto, sdn-lockdown	3	구현 및 연결 경로
+crates/orbivisor-types/src/lb_autoscale.rs	52510c42	lb-autoscale, lb-metrics, load-balancers	0	구현 및 연결 경로
+crates/orbivisor-types/src/metrics.rs	52510c42	lb-autoscale, lb-metrics, metrics, metrics-history	2	구현 및 연결 경로
+crates/orbivisor-types/src/node.rs	52510c42	alert-defaults, alert-rules, alerts, audit-chain, backup-suspicion, cluster-upgrade, disk-encryption, ha-flap, ha-recovery, host-reserve, host-trust, lb-metrics, license, local-disk-migration, local-replication, metrics, node-maintenance, node-updates, nodes, physical-network, san-connect, shared-disks, shared-lvm, user-groups, version-compat, volume-move	68	구현 및 연결 경로
+crates/orbivisorctl/src/alerts.rs	52510c42	alert-defaults, alert-rule-builder, alert-rules, alerts, vm-ft	1	구현 및 연결 경로
+crates/orbivisord/src/bootstrap.rs	52510c42	audit-chain, cluster-upgrade, ha-flap, ha-recovery, lb-metrics, license, node-updates, nodes, physical-network, sdn-auto, sdn-lockdown, version-compat	25	구현 및 연결 경로
+crates/orbivisord/src/config.rs	52510c42	ha-flap, ha-recovery, hardware-health, host-trust, local-disk-migration, local-replication, metrics-history, node-updates, pdu, shared-lvm, tasks, vm-power	30	구현 및 연결 경로
+crates/orbivisord/src/data-format.txt	52510c42	metrics-history, version-compat	0	자료 형식 1 유지
+crates/orbivisord/src/member.rs	52510c42	alerts, audit-chain, cluster-upgrade, ha-flap, hardware-health, host-reserve, lb-metrics, metrics-history, nodes, san-connect, version-compat, vm-ft	28	구현 및 연결 경로
+crates/orbivisord/src/metrics.rs	52510c42	lb-metrics	0	구현 및 연결 경로
+crates/orbivisord/src/metrics/history.rs	52510c42	lb-metrics, metrics-history	3	구현 및 연결 경로
+crates/orbivisord/src/metrics/lb.rs	52510c42	lb-metrics	0	구현 및 연결 경로
+crates/orbivisord/src/metrics/rrd.rs	52510c42	lb-metrics, metrics-history	1	구현 및 연결 경로
+crates/orbivisord/src/metrics/store.rs	52510c42	lb-autoscale, lb-metrics, metrics	3	구현 및 연결 경로
+crates/orbivisord/tests/upgrade.rs	52510c42	alert-defaults, alert-rules, audit-chain, cluster-upgrade, ha-flap, ha-recovery, host-reserve, host-trust, pdu, shared-disks, version-compat, volume-move	22	제품 시험과 고정 입력
+docs/guide/cluster.md	52510c42	alert-defaults, alert-rule-builder, alert-rules, alerts, backup-suspicion, cluster-upgrade, host-reserve, metrics, metrics-history, node-maintenance, nodes, physical-network	25	설계와 사용 안내 대조
+docs/guide/ft.md	40b5c94e	alert-defaults, cluster-upgrade, ha-recovery, node-maintenance, tasks, vm-ft, vm-power, volume-move	13	설계와 사용 안내 대조
+docs/guide/network.md	52510c42	alert-defaults, alert-rule-builder, alert-rules, alerts, lb-autoscale, lb-metrics, load-balancers, nodes, physical-network, sdn-auto, sdn-lockdown	20	설계와 사용 안내 대조
+docs/guide/web-ui.md	52510c42	alert-defaults, home-attention, home-dashboard, home-usage, host-reserve, license, load-balancers, metrics, nodes, physical-network, tasks, vm-console	37	설계와 사용 안내 대조
+docs/index.md	b638a135		1	178-1 완료와 178-2 진행 상태를 가리키는 설계 색인
+docs/superpowers/specs/2026-12-27-plan178-lb-modes-design.md	3bbadabd, 9165d821, 65ba7d84, b638a135	lb-metrics, metrics-history, version-compat	0	설계와 사용 안내 대조
+web/src/alerts/alerts.ts	b638a135	alert-defaults, alerts, home-attention, home-dashboard	1	구현 및 연결 경로
+web/src/alerts/create/rule.test.ts	52510c42	alert-rule-builder	0	제품 시험과 고정 입력
+web/src/alerts/rules.test.ts	52510c42	alert-defaults, alert-rule-builder	0	제품 시험과 고정 입력
+web/src/alerts/rules.ts	52510c42	alert-defaults, alert-rule-builder, alert-rules, alerts, home-attention	1	구현 및 연결 경로
+web/src/api/schema.d.ts	52510c42	lb-metrics	0	OpenAPI에서 생성한 화면 타입
+web/src/charts/TimeChart.tsx	52510c42	lb-metrics, metrics-history	0	구현 및 연결 경로
+web/src/charts/format.ts	52510c42	lb-metrics	0	구현 및 연결 경로
+web/src/components/tables.test.ts	52510c42	lb-metrics	0	제품 시험과 고정 입력
+web/src/dashboard/Attention.tsx	b638a135	home-attention, license	0	구현 및 연결 경로
+web/src/dashboard/attentionItems.test.ts	b638a135	alerts, home-attention	0	제품 시험과 고정 입력
+web/src/dashboard/attentionItems.ts	b638a135	alerts, home-attention	0	구현 및 연결 경로
+web/src/dashboard/usage.test.ts	dd87f228	home-usage, metrics	1	제품 시험과 고정 입력
+web/src/dashboard/usage.ts	dd87f228	home-usage, metrics	1	구현 및 연결 경로
+web/src/i18n/en.json	52510c42, 19d28e67	alerts	0	새 문구와 언어별 표시 대조
+web/src/i18n/i18n.test.ts	52510c42	alert-rule-builder	1	제품 시험과 고정 입력
+web/src/i18n/ko.json	52510c42, 19d28e67	alerts, containers, home-usage, node-maintenance	11	새 문구와 언어별 표시 대조
+web/src/lb/LoadBalancersPage.tsx	52510c42	change-rehearsal, lb-metrics, load-balancers	0	구현 및 연결 경로
+web/src/lb/monitor/MonitorTab.test.tsx	52510c42	lb-metrics, load-balancers	0	제품 시험과 고정 입력
+web/src/lb/monitor/MonitorTab.tsx	52510c42	lb-metrics	0	구현 및 연결 경로
+web/src/lb/monitor/i18n/en.json	52510c42	lb-metrics	0	새 문구와 언어별 표시 대조
+web/src/lb/monitor/i18n/ko.json	52510c42	lb-metrics	0	새 문구와 언어별 표시 대조
+web/src/lb/monitor/monitor.test.ts	52510c42	lb-metrics	0	제품 시험과 고정 입력
+web/src/lb/monitor/monitor.ts	52510c42	lb-metrics, load-balancers, metrics-history	0	구현 및 연결 경로
+web/src/lb/monitor/strings.ts	52510c42	lb-metrics	0	구현 및 연결 경로
+web/src/nodes/NodeTrustCard.test.tsx	19d28e67	host-trust	0	제품 시험과 고정 입력
+web/src/nodes/NodeTrustCard.tsx	19d28e67	host-trust	1	구현 및 연결 경로
+web/src/rules/tree.ts	52510c42	alert-rule-builder, alert-rules	0	구현 및 연결 경로
+web/src/sdn/LockdownCard.test.tsx	52510c42	alert-defaults, sdn-lockdown	0	제품 시험과 고정 입력
+web/src/tasks/failures/i18n/en.json	52510c42	alerts	0	새 문구와 언어별 표시 대조
+web/src/tasks/failures/i18n/ko.json	52510c42	alerts, ha-flap	1	새 문구와 언어별 표시 대조
+web/src/vmBuilder/ContainerCreate.test.tsx	19d28e67	containers	0	제품 시험과 고정 입력
+web/src/vmBuilder/ContainerCreate.tsx	19d28e67	containers	0	구현 및 연결 경로
+web/src/vms/HaCell.tsx	316bb1f0	ha-recovery	0	구현 및 연결 경로
+web/src/vms/VmListPage.test.tsx	40b5c94e, 316bb1f0	ha-recovery, metrics, vm-console, vm-ft	2	제품 시험과 고정 입력
+web/src/vms/VmListPage.tsx	40b5c94e	disk-encryption, ha-recovery, home-usage, metrics, vm-console, vm-ft	6	구현 및 연결 경로
+web/src/vms/container.ts	19d28e67	containers, host-trust	0	구현 및 연결 경로
+web/src/vms/form/useVmEdit.tsx	316bb1f0	ha-recovery, local-replication, shared-disks	2	구현 및 연결 경로
+web/src/vms/ft/FtNode.tsx	40b5c94e	vm-ft	0	구현 및 연결 경로
+web/src/vms/ft/i18n/en.json	40b5c94e	vm-ft	0	새 문구와 언어별 표시 대조
+web/src/vms/ft/i18n/ko.json	40b5c94e	vm-ft	0	새 문구와 언어별 표시 대조
+web/src/vms/haList.test.ts	316bb1f0	ha-recovery, local-replication	0	제품 시험과 고정 입력
+web/src/vms/haList.ts	316bb1f0	ha-recovery	0	구현 및 연결 경로
+web/src/vms/replication.ts	316bb1f0	local-replication	0	구현 및 연결 경로

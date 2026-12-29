@@ -1,6 +1,6 @@
 # sdn-lockdown
 
-> 기준 main `79184548` (2026-12-27) · 도메인 network · 계보 계획 67, 79, 92, 171, 173 · 안내서 `docs/guide/network.md#ovn-접근-잠금`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 network · 계보 계획 67, 79, 92, 171, 173 · 안내서 `docs/guide/network.md#ovn-접근-잠금`
 
 ## Purpose
 
@@ -779,8 +779,8 @@ CLI의 `sdn lockdown on|off`는 `--no-wait`가 없으면 Task가 끝날 때까�
   - 같은 절의 주소 허용 목록, 설계 §10.3 — 노드를 지우면 1초 안에 모든 에이전트가 그 주소를 뺀다 — 쉬고 있던 에이전트만 그렇고, 모으기나 맞추기가 도는
     에이전트는 그것이 끝난 뒤(SB를 바꾸는 차례면 60초를 넘길 수 있음)에 뺀다. `crates/orbivisord/src/sdn.rs::run`.
   - `docs/guide/network.md` "설정하기"의 포트 표와 "보안" 절, `docs/architecture.md` §11.4와 보안 표의 OVN 줄 — NB·SB·Raft는 클러스터 CA mTLS이고 노드 인증서의
-    사본을 쓴다 — 계획 173의 전환 뒤에는 보증을 확인한 자체 서명 인증서를 서로 고정한다(같은 안내서의 "설정하기"는 맞다). 사본이라는 말은 대장
-    `D-938`과 뿌리가 같다. `crates/orbivisor-api/src/tasks/sdn.rs::ensure_ovn_tls`, `crates/orbivisor-types/src/sdn.rs::ovn_tls_plan`.
+    사본을 쓴다 — 계획 173의 전환 뒤에는 보증을 확인한 자체 서명 인증서를 서로 고정한다(`D-1016`, 같은 안내서의 "OVN 인증서는 노드끼리 서로 고정한다" 문단은 맞다). 사본이라는 말은 대장
+    `D-938`과 뿌리가 같다. `crates/orbivisor-api/src/tasks/sdn.rs::ensure_ovn_tls`, `crates/orbivisor-api/src/tasks/sdn.rs::pinned_tls`.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 노드당 `ovn_pins` 검사 한도 2건과 위트니스 제외는 `trusted_pins`에서 확인했다.
   - 새 SDN은 모든 노드가 `sdn-services`를 알면 잠근 채 세운다: 업그레이드 뒤 저절로 켜지지 않는 것.
@@ -854,5 +854,4 @@ CLI의 `sdn lockdown on|off`는 `--no-wait`가 없으면 Task가 끝날 때까�
     `crates/orbivisor-types/src/sdn.rs::allow_sets`, `crates/orbivisor-api/src/ovn_sync/mod.rs::run`.
   - 의문: SDN이 없거나 OVN을 지운 노드에는 옛 노드 신원 키 사본이 남는다. 에이전트가 사본을 보기 전에 돌아간다. 안내서는 SDN을 뗀 노드에서도 지운다고 하는데, chassis가
     아닌 노드만 뜻하는지 SDN이나 OVN이 없는 노드도 뜻하는지 정하지 못했다. `crates/orbivisord/src/sdn.rs::tick`.
-  - 의문: OVN 전용 CA의 기한은 만든 날부터 20년이고 다시 만드는 길이 없다. 기한 전에 새로 받게 하는 것은 노드의 OVN 인증서뿐이다.
-    `crates/orbivisor-pki/src/lib.rs::generate_ovn`.
+- **전용 CA의 수명** — `Q-1408`은 고정으로 옮기기 전의 문제다. 옛 판과 함께 쓰는 20년짜리 전용 CA를 기한에 맞춰 교체하는 경로는 확인하지 못했다. 고정을 켜고 그 CA를 쓰는 OVN 노드가 없으면 클러스터에서 지운다. 근거는 `crates/orbivisor-pki/src/lib.rs::generate_ovn`, `crates/orbivisor-api/src/tasks/sdn.rs::keep_ovn_ca`, `crates/orbivisor-types/src/sdn.rs::ovn_ca_unused`다.

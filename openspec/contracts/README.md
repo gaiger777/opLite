@@ -2,16 +2,16 @@
 
 생성된 파일이다. 고치지 말고 `python3 openspec/tools/extract_contracts.py`로 다시 만든다.
 
-기준: `0f8586d5 (2026-12-28)`
+기준: `dd3d6195 (2026-12-28)`
 
 | 파일 | 내용 | 개수 | 설명 |
 |---|---|---:|---|
-| `api-routes.tsv` | API 경로 | 647 | (메서드, 경로)마다 태그·권한 규칙·핸들러. `rule`은 경로표의 규칙(Public·Handler·List·Root·Read·Object) |
+| `api-routes.tsv` | API 경로 | 649 | (메서드, 경로)마다 태그·권한 규칙·핸들러. `rule`은 경로표의 규칙(Public·Handler·List·Root·Read·Object) |
 | `privileges.tsv` | 권한 | 39 | 권한 이름과 뜻 |
 | `kinds.tsv` | 리소스 종류 | 69 | 클러스터 저장소의 종류. `manifest`는 선언형 매니페스트로 다루는지 |
-| `alert-conditions.tsv` | 경보 조건 | 77 | 경보 규칙의 조건 종류 |
+| `alert-conditions.tsv` | 경보 조건 | 79 | 경보 규칙의 조건 종류 |
 | `task-ops.tsv` | Task 종류 | 106 | 비동기 작업의 종류 |
-| `features.tsv` | 기능 플래그 | 157 | 노드가 알리는 기능(섞인 판에서 새 동작을 막는 데 쓴다) |
+| `features.tsv` | 기능 플래그 | 158 | 노드가 알리는 기능(섞인 판에서 새 동작을 막는 데 쓴다) |
 | `settings.tsv` | 클러스터 설정 칸 | 32 | `SettingsSpec`의 최상위 칸 |
 | `metrics.tsv` | Prometheus 지표 | 53 | `/metrics`가 내는 지표 이름(글자 그대로 적힌 것만) |
 | `cli-commands.tsv` | CLI 명령 | 743 | `orbivisorctl`의 명령 나무와 긴 옵션 |
@@ -23,7 +23,7 @@
 
 ## 추출 메모
 
-- 문서화된 경로 645개, 경로표 647개
+- 문서화된 경로 647개, 경로표 649개
 - 경로표에만 있음(문서화되지 않음) 2개: * /remotes/{key}/api/{*path}, GET /fleet/incoming/{vm}/tunnel/{channel}
 - CLI 명령 743개(잎 608개) — 바이너리 orbivisorctl 도움말
 - 웹 경로: 표를 펼친 것 — 옛 폴더 주소 3개, 옛 주소 넘기기 19개, 원격 들어가기 9개

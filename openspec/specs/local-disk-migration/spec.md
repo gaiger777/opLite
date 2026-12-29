@@ -1,6 +1,6 @@
 # local-disk-migration
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 mobility · 계보 계획 42, 121 · 안내서 `docs/guide/vms.md#라이브-마이그레이션`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 mobility · 계보 계획 42, 121 · 안내서 `docs/guide/vms.md#라이브-마이그레이션`
 
 ## Purpose
 
@@ -254,6 +254,11 @@ API는 복사할 디스크가 있는 VM에 VM 스냅샷이 있거나 복사할 �
 대상 노드는 요청의 디스크가 VM 기록의 복사 계획과 다르거나, 기록 잠금을 얻은 뒤 VM이 더는 이 Task로 이 노드에 오는 중이 아니거나, 같은 볼륨·풀을
 적은 다른 Task의 기록이 정리 뒤에도 남아 있으면 아무것도 만들지 않고 받기를 거절해야 한다(SHALL).
 
+#### Scenario: 리더를 따라잡지 못해 앞선 사본의 기록이 남는다
+
+- **WHEN** 정리에서 5초 안에 리더의 확인 위치를 반영하지 못하고 다른 Task의 같은 볼륨·풀 기록이 남는다
+- **THEN** `left_copy`가 그 기록을 찾아 새 디스크를 만들기 전에 이번 받기를 거절한다
+
 #### Scenario: 디스크 목록이 다르다
 
 - **WHEN** VM 기록의 계획에 있는 디스크를 빼거나 다른 볼륨을 넣어 받을 준비를 요청한다
@@ -482,12 +487,17 @@ API는 복사할 디스크가 있는 VM에 VM 스냅샷이 있거나 복사할 �
 - **THEN** 팔로워도 자기 노드에 만든 사본과 기록을 지운다
 - **AND** 리더에게 확인하지 못하거나 5초 안에 따라잡지 못하면 이번 디스크 정리에서 어느 기록도 지우지 않는다
 
-#### Scenario: 끝난 마이그레이션의 풀로 디스크를 되옮긴다
+#### Scenario: 같은 노드의 로컬 풀로 되옮긴다
 
-- **GIVEN** `local`의 대상 기록이 남아 있고 지금 볼륨의 풀은 `nas`이며 다른 노드가 같은 볼륨을 `local`로 옮긴다
-- **WHEN** 정리가 그 볼륨을 대상으로 한 `volume-move` Task를 `running`으로 읽는다
-- **THEN** 사본과 대상 기록을 남기고, Task가 `succeeded`로 끝나 볼륨이 이 노드의 `local`을 가리키면 다음 정리에서 기록만 지운다
+- **GIVEN** 이 노드의 `local`에 대상 기록이 남았고 지금 볼륨의 풀은 `nas`다
+- **WHEN** 이 노드의 `volume-move`가 그 볼륨을 `local`로 되옮기는 중이라 정리 때 `running`이 보인다
+- **THEN** 사본과 기록을 남긴다. 성공 후 다시 확인한 위치가 이 노드이고 풀이 `local`이면 기록만 지운다
 - **AND** 한 기록에 든 볼륨 중 하나라도 옮기기가 끝나지 않았거나 Task 목록을 읽지 못하면 그 기록 전체를 미룬다
+
+#### Scenario: 다른 노드에 이름이 같은 로컬 풀이 있다
+
+- **WHEN** 옮기기가 끝나 볼륨 위치가 다른 노드의 `local`로 바뀐다
+- **THEN** 이 노드의 같은 이름만으로는 현재 사본으로 보지 않는다. 여기서 만든 옛 사본은 사용 여부 등 나머지 정리 조건에 따라 삭제 대상이 될 수 있다
 
 #### Scenario: 받을 준비와 겹쳤다
 
@@ -701,7 +711,7 @@ CLI는 `vm migrate`에서 `--pool`과 여러 번 쓸 수 있는 `--disk-pool DIS
 | 확정 뒤에는 볼륨 기록을 옮긴 다음 원본을 지운다 | `crates/orbivisor-api/src/tasks/migrate.rs::finish` `crates/orbivisor-reconciler/src/resolve.rs::apply_disk_moves` `crates/orbivisor-reconciler/src/resolve.rs::move_volume` `crates/orbivisor-api/src/migration_disks.rs::clean_up` | `crates/orbivisor-api/tests/two_nodes.rs::local_disks_are_copied_to_the_other_node` `crates/orbivisor-reconciler/tests/resolve.rs::apply_disk_moves_rewrites_the_volumes_once_committed` `crates/orbivisor-reconciler/tests/resolve.rs::apply_disk_moves_drops_the_base_of_a_linked_clone` `crates/orbivisord/tests/migration.rs::a_linked_clone_migrates_to_a_local_pool_of_another_node` | 시험 |
 | 확정 전에 실패하면 원본은 그대로 두고 대상의 사본을 지운다 | `crates/orbivisor-api/src/tasks/migrate.rs::roll_back` `crates/orbivisor-api/src/incoming.rs::abort_receiving` | `crates/orbivisor-api/tests/two_nodes.rs::failed_disk_copies_are_deleted_on_the_target` `crates/orbivisord/tests/migration.rs::migrates_a_vm_with_local_disks` | 시험 |
 | 노드는 기록 파일에 적힌 남은 사본만 지운다 | `crates/orbivisor-api/src/migration_disks.rs::decide` `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-api/src/migration_disks.rs::still_recorded` `crates/orbivisor-api/src/migration_disks.rs::write` `crates/orbivisor-api/src/incoming.rs::create_recorded` `crates/orbivisor-api/src/tasks/migrate.rs::prepare_copy` `crates/orbivisor-api/src/migration_disks.rs::delete_volumes` `crates/orbivisor-types/src/storage.rs::is_shared` | `crates/orbivisor-api/src/migration_disks.rs::target_copies_are_deleted_unless_the_vm_came_here` `crates/orbivisor-api/src/migration_disks.rs::source_copies_are_deleted_once_the_vm_left` `crates/orbivisor-api/src/migration_disks.rs::target_entries_not_created_here_are_never_deleted` `crates/orbivisor-api/src/migration_disks.rs::records_round_trip_through_the_directory` `crates/orbivisor-api/tests/incoming.rs::disks_not_created_here_are_never_deleted` `crates/orbivisor-api/tests/incoming.rs::sweep_keeps_the_disks_of_shared_pools` | 시험 |
-| 위치가 확정되지 않았거나 사본을 쓸 수 있으면 정리를 미룬다 | `crates/orbivisor-api/src/migration_disks.rs::lock` `crates/orbivisor-api/src/migration_disks.rs::decide` `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-api/src/tasks/migrate.rs::sweep` `crates/orbivisor-api/src/tasks/migrate.rs::sweep_every` `crates/orbivisor-api/src/migration_disks.rs::being_moved` `crates/orbivisor-cluster/src/cluster.rs::read_index` `crates/orbivisor-types/src/task.rs::is_finished` | `crates/orbivisor-api/tests/incoming.rs::sweep_waits_while_disks_are_being_received` `crates/orbivisor-api/src/migration_disks.rs::unfinished_migrations_are_kept` `crates/orbivisor-api/src/migration_disks.rs::copies_left_in_another_pool_are_deleted_when_the_vm_is_here` `crates/orbivisor-api/tests/incoming.rs::sweep_leaves_a_disk_being_moved_alone` `crates/orbivisor-api/tests/two_nodes.rs::failed_disk_copies_are_deleted_on_the_target` | 시험 |
+| 위치가 확정되지 않았거나 사본을 쓸 수 있으면 정리를 미룬다 | `crates/orbivisor-api/src/migration_disks.rs::lock` `crates/orbivisor-api/src/migration_disks.rs::decide` `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-api/src/tasks/migrate.rs::sweep` `crates/orbivisor-api/src/tasks/migrate.rs::sweep_every` `crates/orbivisor-api/src/migration_disks.rs::being_moved` `crates/orbivisor-cluster/src/cluster.rs::read_index` `crates/orbivisor-types/src/task.rs::is_finished` `crates/orbivisor-api/src/tasks/volume_move.rs::run` `crates/orbivisor-reconciler/src/resolve.rs::move_volume` | `crates/orbivisor-api/tests/incoming.rs::sweep_waits_while_disks_are_being_received` `crates/orbivisor-api/src/migration_disks.rs::unfinished_migrations_are_kept` `crates/orbivisor-api/src/migration_disks.rs::copies_left_in_another_pool_are_deleted_when_the_vm_is_here` `crates/orbivisor-api/tests/incoming.rs::sweep_leaves_a_disk_being_moved_alone` `crates/orbivisor-api/tests/two_nodes.rs::failed_disk_copies_are_deleted_on_the_target` | 시험 |
 | 복사 중에 원본 노드가 다시 시작하면 되돌린다 | `crates/orbivisor-reconciler/src/worker.rs::clear_migration` `crates/orbivisor-reconciler/src/worker.rs::CANCEL_ATTEMPTS` `crates/orbivisor-api/src/tasks/migrate.rs::sweep_every` `crates/orbivisor-api/src/tasks/migrate.rs::sweep` | `crates/orbivisor-api/tests/two_nodes.rs::restarting_the_source_while_copying_rolls_the_migration_back` `crates/orbivisor-reconciler/tests/migration.rs::leftover_disk_mirrors_are_cleared_before_the_mark` `crates/orbivisor-reconciler/tests/migration.rs::the_mark_is_cleared_when_mirrors_cannot_be_cleared` `crates/orbivisor-api/tests/incoming.rs::sweep_deletes_copied_disks_left_behind` | 시험 |
 | 확정 뒤 원본 노드가 멈추면 두 노드가 나눠 끝낸다 | `crates/orbivisor-reconciler/src/worker.rs::clear_migration` `crates/orbivisor-reconciler/src/resolve.rs::apply_disk_moves` `crates/orbivisor-api/src/tasks/migrate.rs::sweep` | `crates/orbivisor-api/tests/two_nodes.rs::source_stopping_after_the_commit_is_finished_by_both_nodes` `crates/orbivisor-reconciler/tests/migration.rs::taking_over_a_copied_disk_moves_the_volume_record_first` | 시험 |
 | 바뀐 것만 받을 수 없는 복제본은 전체부터 보낸다 | `crates/orbivisor-api/src/tasks/migrate.rs::replica_base` `crates/orbivisor-api/src/tasks/migrate.rs::catch_up` `crates/orbivisor-api/src/scheduler.rs::migration_moves` | `crates/orbivisor-api/tests/replication.rs::a_replica_that_cannot_take_the_changes_is_caught_up_in_full` `crates/orbivisor-api/tests/replication.rs::only_replication_targets_are_caught_up` | 시험 |
@@ -725,6 +735,8 @@ CLI는 `vm migrate`에서 `--pool`과 여러 번 쓸 수 있는 `--disk-pool DIS
     앵커 `crates/orbivisor-api/src/scheduler.rs::override_pools`
   - `docs/superpowers/specs/2026-11-17-templates-linked-clones-design.md` §9 — "공간 검사는 이미 원본의 가상 크기를 본다" — 할당된 크기를 본다(안내서는 맞게 적었다).
     앵커 `crates/orbivisor-api/src/tasks/migrate.rs::prepare_copy`
+- **시험 범위** 옮기기 시험은 Task를 다른 노드에 두고 볼륨 위치를 직접 바꿨다. 실제 실행 노드와 저장 위치의 관계는 코드로 확인했다.
+- **시험 범위** 리더 확인 실패와 같은 디스크의 후속 받기 거절이 이어지는 경우는 코드로 확인했다.
 - **시험이 없는 시나리오**: `pools`의 다섯 시나리오 모두, 고른 풀의 403과 풀을 고르지 않은 때, 미러 중 취소, 복제 대상일 때의 `node-replication` 검사, 실행 전에 풀이 지워짐,
   대상이 풀 상태를 알리지 않음, 암호화 볼륨 만들기, 대역폭 나누기, 진행률을 쓰는 간격, 원본 QEMU가 꺼지지 않음, 원본 노드가 기록을 쓰지 못함, 풀의 기록이 없는 사본, 공유 풀 중 NFS·RBD·공유 LVM과 `status.node`의 저장값 유지,
   팔로워 역할을 고정한 정리와 5초 만료, 여러 볼륨 중 하나의 이동과 Task 목록 읽기 실패, 복구 보류 중의 정리, 따라잡아 옮긴 뒤의 다른 복제와 백업, 따라잡을 대상의 준비 네 시나리오 모두, 원본 풀이 여럿이거나 이름이 모두 같을 때의 뒤집은 풀, 웹의 디스크마다 다른 풀. 모두

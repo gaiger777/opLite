@@ -1,6 +1,6 @@
 # audit-chain
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 access · 계보 계획 127, 151, 171 · 안내서 `docs/guide/access.md#감사-로그`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 access · 계보 계획 127, 151, 171 · 안내서 `docs/guide/access.md#감사-로그`
 
 ## Purpose
 
@@ -913,16 +913,15 @@ CLI는 `audit verify --path`를 받으면 서버에 묻지 않고 준 파일 하
   - 결함 의심(확신 중간): 디스크에 내린 사슬 줄이 하나도 없으면 찾은 깨짐을 노드 상태에 적지 않는다. 지금 동작 — 닻은 있는데 로그가 비었고 새 첫 줄도 쓰지 못하면(디스크가 찬 때 등) 확인은 `truncated`를 찾지만, 마지막 줄이
     없어 노드 상태를 쓰기 전에 돌아간다. 줄을 하나라도 디스크에 내릴 때까지 `broken`도 경보도 없다. 로그가 정상으로 써지는 노드는 다음 회차(1분 뒤)에 적힌다. 의심하는 까닭 — 파일 머리 주석은 깨졌으면 `broken`에 까닭을
     적는다고 하고, 지키던 기준은 마지막 줄 없이도 쓸 수 있다. 앵커 — `crates/orbivisor-api/src/audit_anchor.rs::sync`.
-  - 결함 의심(확신 높음): `max_files`를 줄이고 다시 켜면 온전한 로그가 깨진 것으로 보인다. 지금 동작 — 파일 수 정책이 확인된 뒤 넘는 옛 파일을 지우지만 닻의 줄은 아직 가장 새 파일에 있어, 회전하지 않았는데 앞이
-    없는 것으로 보고 `missing`을 알린다. `audit.chain-broken`과 critical 경보가 나고, 닻의 줄이 가장 새 파일에서 밀려난 뒤의 확인까지 남는다(지울 파일이 있었을 때만). 의심하는 까닭 — 안내서는
-    `max_files`를 줄이면 옛 파일을 지운다고만 하고, 보관 한도로 지워진 앞은 정상이라고 한다. 앵커 — `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::finish`,
-    `crates/orbivisor-api/src/audit.rs::Writer::trim_files`.
+  - 결함 의심(`Q-891`): 기간 보존 없이 `max_files`를 줄이면 파일 수 정책이 확인된 뒤 넘는 파일을 지운다. 회전 없이 앞부분만 지운 뒤 갱신 전의 닻으로 확인하면 `missing`이 나올 수 있다.
+    닻의 줄이 가장 새 파일에 남고 새 첫 순번이 `oldest_seq`보다 크며 `audit.expired`가 빠진 범위를 덮지 않는 경우다. 자기 확인에서 이를 발견하면 `broken`이 남아 경보 대상이 된다.
+    `crates/orbivisor-api/src/audit.rs::files_beyond_max_files_go_once_the_policy_is_known`은 삭제 시점만 확인한다. `crates/orbivisor-api/src/audit.rs::Writer::trim_files`, `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::finish` 및 `crates/orbivisor-api/src/audit_anchor.rs::sync`를 대조했다. 재시작 후 삭제·확인·닻 갱신 순서와 경보는 재현하지 않았다.
   - 결함 의심(확신 높음): `audit verify --path`에 없는 파일을 주면 `ok`다. 지금 동작 — 없는 파일은 회전으로 지워진 것으로 보고 건너뛰어 줄 0개의 `ok` 한 줄과 끝 코드 0으로 끝난다. 의심하는 까닭 — 로그가 없는
     디렉터리는 `no audit.log files in …`으로 실패한다. 앵커 — `crates/orbivisorctl/src/audit_verify.rs::verify_path`, `crates/orbivisor-types/src/audit_chain.rs::verify_files`.
   - 의문: 사슬 줄이 하나도 없는 사본도 `ok`이고 끝 코드 0이다. 줄 앞에 다른 글이 붙은 syslog 사본을 그대로 주어도 같다. 표의 `ENTRIES`가 0, `SEQ`가 `-`이고 `NOTE`에 `N entries before the chain`이 나오는 것으로만
     알 수 있다. 닻이 아직 없는 노드의 `GET /audit/verify`도 같다. 안내서는 바깥 사본도 확인할 수 있다고만 하고 줄을 다듬어야 한다는 말은 없다. 앵커 — `crates/orbivisor-types/src/audit_chain.rs::ChainVerifier::add`,
     `crates/orbivisorctl/src/audit_verify.rs::show`.
-  - 의문: 깨진 표시가 있는 노드의 감사 로그를 끄면 기존 닻에 `failing`만 더하고 깨짐 표시와 경보는 유지한다. 같은 노드의 `GET /audit/verify`는 `disabled`다. API 문서의 `status.audit` 설명은 감사 로그를 끈 노드에는 닻이 없다고 하지만,
+  - 의문(`Q-894`): 깨진 표시가 있는 노드의 감사 로그를 끄면 기존 닻의 깨짐 표시와 경보가 남는다. 모든 노드가 `audit-chain`과 `audit-hardening`을 지원하면 꺼짐을 알릴 때 기존 닻에 `failing`이 없으면 더하고, 닻 자체가 없으면 순번 0으로 만든다. 같은 노드의 `GET /audit/verify`는 `disabled`다. API 문서의 `status.audit` 설명은 감사 로그를 끈 노드에는 닻이 없다고 하지만,
     켜져 있을 때 쓴 닻은 남는다. 꺼진 노드도 마지막 결과대로 본다는 판정과 같은 뜻인지 적은 곳을 찾지 못했다. 앵커 — `crates/orbivisor-api/src/audit_anchor.rs::sync`, `crates/orbivisor-types/src/node.rs::NodeStatus`.
   - 의문: 감사 디렉터리를 잃은 노드의 critical 경보를 끝낼 길이 없다. 새 사슬이 옛 닻의 순번을 넘고 그 줄까지 회전으로 지워지기를 기다리거나 노드를 클러스터에서 뺐다가 다시 넣어야 한다. 같은 기준으로 통과해야 풀린다는 설계의
     결과지만, 디스크를 바꾼 때처럼 까닭을 아는 경우를 안내서가 다루지 않는다. 앵커 — `crates/orbivisor-api/src/audit_anchor.rs::sync`.

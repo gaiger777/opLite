@@ -1,6 +1,6 @@
 # user-groups
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 access · 계보 계획 62 · 안내서 `docs/guide/folders.md#그룹과-외부-그룹`
+> 기준 main `dd3d6195` (2026-12-28) · 도메인 access · 계보 계획 62 · 안내서 `docs/guide/folders.md#그룹과-외부-그룹`
 
 ## Purpose
 
@@ -445,7 +445,7 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
 | 선언형은 그룹을 grant보다 먼저 만들고 나중에 지운다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` `crates/orbivisor-api/src/declarative/plan.rs::delete_step` `crates/orbivisor-api/src/declarative/apply.rs::execute` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::ha_and_access_kinds_apply_in_order_and_round_trip` | 시험 |
 | 웹 그룹 화면은 관리자에게만 목록과 동작을 보인다 | `web/src/permissions/SettingsPermissionsPage.tsx::GroupsPage` `web/src/permissions/SettingsPermissionsPage.tsx::AdminOnly` `web/src/permissions/grants.ts::useGroups` | — | 코드 |
 | 웹은 이름·구성원으로 빠르게 만들고 디렉터리 그룹은 대화상자에서 잇는다 | `web/src/permissions/create/group.tsx::QuickGroup` `web/src/permissions/SettingsPermissionsPage.tsx::GroupDialog` `web/src/permissions/groupForm.ts::groupSpec` | `web/src/permissions/permissions.test.tsx` `web/src/accounts/UsersPage.test.tsx` | 시험 |
-| 웹은 읽은 리비전으로 그룹을 통째로 고친다 | `web/src/permissions/SettingsPermissionsPage.tsx::GroupDialog` `web/src/permissions/groupForm.ts::groupSpec` `web/src/components/FormDialog.tsx::useFormSubmit` | `web/src/permissions/permissions.test.tsx` | 시험 |
+| 웹은 읽은 리비전으로 그룹을 통째로 고친다 | `web/src/permissions/SettingsPermissionsPage.tsx::GroupDialog` `web/src/permissions/groupForm.ts::groupSpec` `web/src/components/FormDialog.tsx::useFormSubmit` | — | 코드 |
 | 웹은 틀린 이름과 연결을 보내지 않는다 | `web/src/permissions/groupForm.ts::checkGroup` `web/src/lib/validName.ts::validName` `web/src/permissions/SettingsPermissionsPage.tsx::GroupDialog` `web/src/permissions/create/group.tsx::QuickGroup` | `web/src/permissions/permissions.test.tsx` | 시험 |
 
 ## 확인 메모
@@ -461,8 +461,8 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
   - `orbivisorctl group create`의 도움말과 웹 그룹 화면의 소개 글 — 외부 그룹의 사용자는 로그인할 때 이 그룹에 든다 — 앞선 로그인에서 그 그룹 값이 저장된 사용자는 잇자마자 든다.
   - 외부 그룹 길이의 오류 문구와 웹의 안내 — 1024자까지 — 서버는 바이트로 센다. 한글이 든 그룹 값은 웹의 확인을 지나고도 서버에서 400이 될 수 있다
     (`crates/orbivisor-types/src/authz.rs::GroupSpec::validate`, `web/src/permissions/groupForm.ts::checkGroup`).
+- **시험 범위** `web/src/permissions/permissions.test.tsx`의 그룹 수정 시험은 `If-Match`와 충돌 응답을 확인하지 않는다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - 그룹 수정 시험은 설명과 기존 레이블을 함께 보내는 경우를 확인한다. 수정 중 리비전 충돌과 적용 묶음의 가지치기는 이 시험 범위 밖이다.
   - 그룹은 클러스터 관리자만 보고 바꾼다: 시험은 목록의 403만 본다. 조회·만들기·바꾸기·지우기의 403과 404 `not_found`는 코드로 확인했다.
   - 모든 노드가 `folders`를 알릴 때만 만들고 바꾼다: "섞인 판에서 바꾸고 지운다".
   - 외부 그룹 연결은 영역 이름과 1~1024바이트의 그룹 값이다: 시험은 검증 함수의 결과만 보고 API의 400은 보지 않는다.
