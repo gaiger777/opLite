@@ -152,10 +152,14 @@ function ScaleCharts({
   }, [autoscale, data, cfg, cpu, memory, t]);
   const [out, into, failed] = counts;
   const events =
-    marks.length > 0 ? t("lbMonitor.events", { out, in: into, failed }) : t("lbMonitor.noEvents");
+    marks.length > 0
+      ? t("lbMonitor.events", { out, in: into, failed })
+      : t(data.unreachable.length > 0 ? "lbMonitor.eventsUnknown" : "lbMonitor.noEvents");
   const until = (lb.status.autoscale?.cooldown_until ?? 0) * 1000;
   // 이어진 시간은 지금까지의 칸이 있는 1시간 보기에서만 셈한다.
-  const next = cfg.enabled && range === "hour" ? pending(cfg, { ...data, autoscale }) : undefined;
+  const clones = (lb.status.autoscale?.clones ?? []).filter((c) => c.phase === "in-service").length;
+  const next =
+    cfg.enabled && range === "hour" ? pending(cfg, { ...data, autoscale }, clones) : undefined;
   const title = t("lbMonitor.chart.scale");
   return (
     <div className="grid gap-6 lg:grid-cols-2">

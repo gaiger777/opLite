@@ -11823,13 +11823,15 @@ async fn vm_replication(
     Ok(())
 }
 
-/// HA를 켰는데 복제 대상이 없는지(잠시 끈 `ignored`는 켜지 않은 것으로 본다)
+/// HA를 켰는데 복제 대상이 없는지(잠시 끈 `ignored`는 켜지 않은 것으로 본다). 이중화(FT) VM은 복제와 함께 쓰지 못하므로 권하지
+/// 않는다.
 fn ha_without_replication(spec: &Value) -> bool {
     let ha = &spec["ha"];
     let on = *ha == true || (ha.is_object() && ha["state"] != "ignored");
-    on && spec["replication"]
-        .as_array()
-        .is_none_or(|targets| targets.is_empty())
+    on && !spec["ft"].is_object()
+        && spec["replication"]
+            .as_array()
+            .is_none_or(|targets| targets.is_empty())
 }
 
 /// 노드 로컬 풀인지(서버 `is_shared`의 반대): LVM-thin·ZFS 풀은 늘, 디렉터리 풀은 `shared`가 아니면 로컬이다.
@@ -15279,6 +15281,10 @@ mod tests {
                 "{quiet}"
             );
         }
+        // 이중화 VM에는 서버가 거절할 복제를 권하지 않는다(Q-1972).
+        let mut ft = spec(json!(true), &["web-disk"]);
+        ft["ft"] = json!({});
+        assert_eq!(ha_replica_warning("web", &ft, &volumes, &pools), None);
         let mut replicated = spec(json!(true), &["web-disk"]);
         replicated["replication"] = json!([{ "node": "id-2", "schedule": "*/15" }]);
         assert_eq!(

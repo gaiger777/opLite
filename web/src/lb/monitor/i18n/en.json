@@ -32,6 +32,7 @@
     "inLine": "Scale-in at {{n}}%",
     "events": "In this range: scaled out {{out}} times (▲), in {{in}} times (▼), failed {{failed}} times (✕)",
     "noEvents": "Nothing was scaled out or in during this range.",
+    "eventsUnknown": "No scaling events in the records received. Some nodes did not answer.",
     "cooldown": "Waiting until {{time}} before scaling out or in again.",
     "above": "Above the threshold for {{n}} min. After {{minutes}} min, one VM is added.",
     "below": "Idle for {{n}} min. After {{minutes}} min, one VM is removed.",

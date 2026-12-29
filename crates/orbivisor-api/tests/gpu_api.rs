@@ -433,3 +433,44 @@ async fn vm_gpus_need_gpu_use_allowed_folders_and_quota() {
         "{body}"
     );
 }
+
+/// 되돌리기가 GPU를 되살릴 때 풀의 허락한 폴더는 스냅샷 때가 아니라 지금 폴더로 본다(Q-1974).
+#[tokio::test]
+async fn revert_checks_gpus_against_the_current_folder() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    add_node(&env, "gpu1", 1, "vfio-pci").await;
+    let team = created(&admin, "/folders", json!({ "name": "team", "kind": "vm" })).await;
+    let other = created(&admin, "/folders", json!({ "name": "other", "kind": "vm" })).await;
+    let mut pool = a100();
+    pool["allowed_folders"] = json!([team["id"]]);
+    created(&admin, "/gpu-pools", pool_request("a100", pool)).await;
+    let mut req = gpu_vm("web", "a100");
+    req["spec"]["folder"] = team["id"].clone();
+    req["spec"]["power"] = json!("stopped");
+    let mut spec = created(&admin, "/vms", req).await["spec"].clone();
+    let (status, task) = admin
+        .post("/vms/web/snapshots", json!({ "name": "with-gpu" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let task = admin.wait_task(&task).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    spec["gpus"] = json!([]);
+    let (status, body) = admin.put("/vms/web", json!({ "spec": spec }), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = admin
+        .post(
+            &format!("/folders/{}/members", other["id"].as_str().unwrap()),
+            json!({ "items": [{ "kind": "vm", "key": "web" }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = admin
+        .post("/vms/web/snapshots/with-gpu/revert", Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        body["message"],
+        "gpu pool \"a100\" is not allowed for VMs in this folder"
+    );
+}

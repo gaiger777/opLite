@@ -1,3 +1,4 @@
+import { subjectName } from "@/alerts/alerts";
 import i18n from "@/i18n";
 import type { Task } from "@/api/types";
 import {
@@ -234,9 +235,16 @@ describe("경보 줄(계획 120)", () => {
     expect(alertRuleTitle(t, "cpu-high", "node_metric")).toBe("cpu-high");
     // "SDN 경보 켜기"가 만든 규칙
     expect(alertRuleTitle(t, "sdn-lb-no-members")).toBe("로드 밸런서에 정상 대상 없음");
+    expect(alertRuleTitle(t, "sdn-lb-no-members", "node_metric")).toBe("sdn-lb-no-members");
     expect(alertRuleTitle(i18n.getFixedT("en"), "default-sdn-quorum-lost")).not.toContain(
       "default-",
     );
+  });
+
+  it("노드마다 따로인 대상은 노드까지 보인다", () => {
+    const pool = { kind: "pool", id: "p", name: "local" } as const;
+    expect(subjectName({ ...pool, node: "n1" })).toBe("local@n1");
+    expect(subjectName(pool)).toBe("local");
   });
 
   it("같은 규칙은 한 묶음, 처음 나온 순서", () => {

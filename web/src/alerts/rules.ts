@@ -204,6 +204,8 @@ export const SDN_DEFAULTS: readonly {
   forSecs: number;
   /** 같은 조건을 맡는 기본 안전 규칙 — 있으면 서버가 만들지 않는다(`COVERED_BY_DEFAULT`) */
   coveredBy?: string;
+  /** 이 기능을 모르는 노드가 있으면 서버가 만들지 않는다 */
+  feature?: string;
 }[] = [
   {
     name: "sdn-quorum-lost",
@@ -229,15 +231,34 @@ export const SDN_DEFAULTS: readonly {
     forSecs: 60,
   },
   { name: "sdn-lb-member-down", kind: "sdn_lb_member_down", severity: "warning", forSecs: 30 },
-  { name: "sdn-lb-no-members", kind: "sdn_lb_no_members", severity: "critical", forSecs: 30 },
-  { name: "sdn-lb-autoscale-max", kind: "sdn_lb_autoscale_max", severity: "warning", forSecs: 0 },
+  {
+    name: "sdn-lb-no-members",
+    kind: "sdn_lb_no_members",
+    severity: "critical",
+    forSecs: 30,
+    feature: "lb-metrics",
+  },
+  {
+    name: "sdn-lb-autoscale-max",
+    kind: "sdn_lb_autoscale_max",
+    severity: "warning",
+    forSecs: 0,
+    feature: "lb-metrics",
+  },
   {
     name: "sdn-lb-certificate-expiring",
     kind: "sdn_lb_certificate_expiring",
     severity: "warning",
     forSecs: 0,
+    feature: "lb-tls",
   },
-  { name: "sdn-lb-server-errors", kind: "sdn_lb_server_errors", severity: "warning", forSecs: 60 },
+  {
+    name: "sdn-lb-server-errors",
+    kind: "sdn_lb_server_errors",
+    severity: "warning",
+    forSecs: 60,
+    feature: "lb-proxy",
+  },
 ];
 
 /** 이미 있는 규칙 이름에 기본 안전 규칙이 맡아 만들지 않을 권하는 규칙 이름을 더한다(묶음 대화상자의 "이미 있음") */

@@ -218,7 +218,8 @@ export function isDefaultRule(alert: Pick<AlertLike, "rule_name">): boolean {
  */
 export function alertRuleTitle(t: Tf, ruleName: string, condition?: string): string {
   const sdn = SDN_DEFAULTS.find((r) => r.name === ruleName);
-  if (sdn) return kindName(t, sdn.kind as LeafKind);
+  // 이름이 같아도 조건을 바꾼 규칙이면 제 이름으로
+  if (sdn && (condition ?? sdn.kind) === sdn.kind) return kindName(t, sdn.kind as LeafKind);
   if (!isDefaultRule({ rule_name: ruleName })) return ruleName;
   const kind = condition ?? ruleName.slice("default-".length).replaceAll("-", "_");
   return kindName(t, kind as LeafKind);
