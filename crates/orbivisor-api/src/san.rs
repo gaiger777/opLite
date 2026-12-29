@@ -619,23 +619,24 @@ async fn accept_on(
         .map_err(|status| status.message().to_string())
 }
 
-/// 감사에 남길, 정상으로 보기로 한 경로. 감사 줄은 512바이트에서 잘리므로 노드마다의 수를 먼저 적고 경로는 들어가는 만큼만 적는다:
-/// 넘치면 뒤에 붙는 중계 사용자가 사라진다. 노드는 받아들인 경로를 모두 로그에 남긴다.
+/// 감사에 남길, 정상으로 보기로 한 경로. 감사 줄은 512바이트에서 잘리므로 모두 몇 개인지 먼저 적고, 노드마다의 수와 경로는 들어가는
+/// 만큼만 적는다: 넘치면 뒤에 붙는 중계 사용자가 사라진다. 노드는 받아들인 경로를 모두 로그에 남긴다.
 fn accept_detail(pool: &str, nodes: &[(&str, &[SanFcPath])]) -> String {
     const MAX: usize = 280;
-    let counts = nodes.iter().map(|(node, paths)| (node, paths.len()));
-    let counts = counts.map(|(node, count)| format!(" {node}={count}"));
-    let mut detail = format!("san accept paths {pool}:{}", counts.collect::<String>());
+    let all: usize = nodes.iter().map(|(_, paths)| paths.len()).sum();
+    let mut detail = format!("san accept paths {pool} ({all} on {} nodes):", nodes.len());
+    let counts = nodes.iter();
+    let counts = counts.map(|(node, paths)| format!(" {node}={}", paths.len()));
     let each = |(node, paths): &(&str, &[SanFcPath])| -> Vec<String> {
         let path = |p: &SanFcPath| format!(" {node}/{}>{}", p.port, p.target);
         paths.iter().map(path).collect()
     };
-    for path in nodes.iter().flat_map(each) {
-        if detail.len() + path.len() > MAX {
+    for part in counts.chain(nodes.iter().flat_map(each)) {
+        if detail.len() + part.len() > MAX {
             detail.push_str(" …");
             break;
         }
-        detail.push_str(&path);
+        detail.push_str(&part);
     }
     detail
 }
@@ -689,8 +690,14 @@ pub async fn accept_paths(
     let done = nodes.iter();
     let done = done.map(|(n, paths)| accept_on(&state, n, pool.id, paths.clone()));
     let done = futures_util::future::join_all(done).await;
-    let nodes = nodes.iter().zip(done).map(|((n, _), done)| {
+    let nodes = nodes.iter().zip(done).map(|((n, asked), done)| {
         let (paths, error) = match done {
+            // 풀의 다른 LUN이 쓰거나 그사이 되살아난 경로
+            Ok(paths) if paths.len() < asked.len() => {
+                let (left, all) = (asked.len() - paths.len(), asked.len());
+                let error = format!("{left} of {all} lost paths are still in use by the pool");
+                (paths, Some(error))
+            }
             Ok(paths) => (paths, None),
             Err(e) => (Vec::new(), Some(e)),
         };
@@ -793,11 +800,20 @@ mod tests {
         let some = [path(1), path(2)];
         let line = accept_detail("fc", &[("a", &some[..1]), ("b", &some[1..])]);
         let both = "a/50:01:43:80:00:00:00:0a>50:06:01:60:00:00:00:01 b/50:01:43:80:00:00:00:0a>50:06:01:60:00:00:00:02";
-        assert_eq!(line, format!("san accept paths fc: a=1 b=1 {both}"));
+        let head = "san accept paths fc (2 on 2 nodes): a=1 b=1";
+        assert_eq!(line, format!("{head} {both}"));
         let many: Vec<_> = (0..40).map(path).collect();
         let line = accept_detail("fc", &[("a", &many), ("b", &some)]);
-        assert!(line.starts_with("san accept paths fc: a=40 b=2 a/50:01"));
-        assert!(line.ends_with(":04 …") && line.len() < 290, "{line}");
+        assert!(line.starts_with("san accept paths fc (42 on 2 nodes): a=40 b=2 a/50:01"));
+        assert!(line.ends_with(" …") && line.len() < 290, "{line}");
+        // 이름이 긴 노드가 많으면 노드마다의 수도 잘린다.
+        let names: Vec<_> = (0..16)
+            .map(|i| format!("{}{i:02}", "n".repeat(26)))
+            .collect();
+        let nodes: Vec<_> = names.iter().map(|n| (&**n, &some[..])).collect();
+        let line = accept_detail("fc", &nodes);
+        assert!(line.starts_with("san accept paths fc (32 on 16 nodes): nnn"));
+        assert!(line.ends_with("=2 …") && line.len() < 290, "{line}");
     }
 
     #[test]

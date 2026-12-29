@@ -35472,11 +35472,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
-            /**
-             * Format: int32
-             * @description 받아들인 경로 수
-             */
-            paths: number;
+            /** @description 받아들인 경로 */
+            paths: components["schemas"]["SanFcPath"][];
         };
         /** @description 끊긴 FC 경로를 받아들인 결과(`POST /san/volume-groups/{pool}/accept-paths`) */
         SanAcceptedPaths: {

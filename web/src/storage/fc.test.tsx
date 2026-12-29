@@ -274,10 +274,10 @@ it("shows the host NQN next to the WWPNs when the array speaks NVMe", async () =
   renderPage(<SanLunFinder vg="" request={() => ({})} onChoose={() => {}} />, { as: ADMIN });
   await user.click(await screen.findByRole("button", { name: "Find LUNs" }));
   const rows = within(await screen.findByRole("table", { name: "Nodes" })).getAllByRole("row");
-  expect(within(rows[1]).getByText("nqn.a")).toBeInTheDocument();
-  expect(within(rows[1]).getByText("a1")).toBeInTheDocument();
-  expect(within(rows[2]).getByText("b1")).toBeInTheDocument();
-  expect(within(rows[2]).queryByText("—")).toBeNull();
+  expect(within(rows[1]!).getByText("nqn.a")).toBeInTheDocument();
+  expect(within(rows[1]!).getByText("a1")).toBeInTheDocument();
+  expect(within(rows[2]!).getByText("b1")).toBeInTheDocument();
+  expect(within(rows[2]!).queryByText("—")).toBeNull();
 });
 
 it("lists the FC ports of a node", async () => {

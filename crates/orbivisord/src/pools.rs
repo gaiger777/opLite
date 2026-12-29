@@ -1180,6 +1180,21 @@ async fn pool_changed(watch: &mut Option<Watch>) {
     }
 }
 
+/// 물은 쪽이 떠난 뒤에 받아들인 경로 `paths`를 다시 끊긴 것으로 적는다(커널에도 없으면 확인이 이미 잊었다).
+fn lose_again(fc: &mut Vec<FcPath>, paths: Vec<SanFcPath>) {
+    for path in paths {
+        match fc.iter_mut().find(|p| path.is(p)) {
+            Some(p) => p.accepted = false,
+            None => fc.push(FcPath {
+                port: path.port,
+                target: path.target,
+                state: SanPathState::Down,
+                accepted: false,
+            }),
+        }
+    }
+}
+
 /// 한 번의 새로 고침에 필요한 것
 struct Pools {
     cluster: Arc<Cluster>,
@@ -1586,12 +1601,20 @@ impl Pools {
         // 공유 LVM 확인은 죽이지 않는다. 시간 안에 끝나지 않으면 두고 다음에 결과를 거둔다.
         // 준비돼 있던 풀은 처음 늦은 것까지 봐준다(다른 볼륨 그룹을 만드는 동안 LVM 명령이 전역 잠금을 기다린다).
         let mut accepted = Vec::new();
+        let mut reaped = Vec::new();
         for (pool, mut task, late) in lvm_shared_checks {
             let state = match tokio::time::timeout_at(deadline, &mut task).await {
                 Ok(state) => {
-                    let state = state.unwrap_or_else(|e| not_ready(pool.id, e.to_string()));
+                    if late {
+                        reaped.push(pool.id);
+                    }
+                    let mut state = state.unwrap_or_else(|e| not_ready(pool.id, e.to_string()));
                     let mine = |(id, ..): &mut AcceptPaths| *id == pool.id;
                     for (_, mut paths, answer) in self.accepting.extract_if(.., mine) {
+                        if answer.is_closed() {
+                            lose_again(&mut state.fc, paths);
+                            continue;
+                        }
                         // 받아들인 것은 그렇게 적혔거나, 커널에도 없어 잊었다.
                         paths.retain(|a| !state.fc.iter().any(|p| a.is(p) && !p.accepted));
                         for SanFcPath { port, target } in &paths {
@@ -1643,9 +1666,15 @@ impl Pools {
         for (answer, paths) in accepted {
             let _ = answer.send(paths);
         }
-        // 늦는 확인은 다음에 거둔다. 나머지는 이 노드가 확인하지 않는 풀이다.
+        // 늦는 확인은 다음에 거둔다. 그 확인이 도는 동안 온 요청은 거둔 뒤 곧바로 새 확인에 넘긴다. 나머지는 이 노드가 확인하지 않는
+        // 풀이다.
         for asked in [&mut self.accepts, &mut self.accepting] {
-            asked.retain(|(pool, ..)| self.lvm_shared_checks.contains_key(pool));
+            asked.retain(|(pool, ..)| {
+                self.lvm_shared_checks.contains_key(pool) || reaped.contains(pool)
+            });
+        }
+        if self.accepts.iter().any(|(pool, ..)| reaped.contains(pool)) {
+            self.done.notify_one();
         }
         Ok(())
     }
@@ -4212,13 +4241,46 @@ mod tests {
         assert_eq!(done.await, Ok(vec![seen[1].clone()]));
         let flags: Vec<_> = s.states()["fc"].fc.iter().map(|p| p.accepted).collect();
         assert_eq!(flags, [false, true, false]);
-        // 물은 쪽이 떠난 요청은 하지 않는다. 확인이 받아들이지 않은 경로는 받아들였다고 답하지 않는다.
-        *s.fake.fc_paths.lock().unwrap() = paths.to_vec();
+        // 표시를 지우고 다시 끊긴 것으로 둔다.
         s.fake.fc_refuses.store(true, Ordering::SeqCst);
         s.pools.tick().await.unwrap();
+        assert_eq!(s.states()["fc"].fc, paths);
+        s.fake.fc_refuses.store(false, Ordering::SeqCst);
+        // 물은 쪽이 떠난 요청은 하지 않는다.
         drop(ask(&mut s, pool));
         s.pools.tick().await.unwrap();
-        assert!(!s.states()["fc"].fc[1].accepted);
+        assert_eq!(s.states()["fc"].fc, paths);
+        // 확인에 넘긴 뒤에 떠나도 그렇다. 커널에도 없어 확인이 잊은 경로도 되살린다.
+        for gone in [false, true] {
+            let left = ask(&mut s, pool);
+            let hold = s.fake.fc_hold.clone().lock_owned().await;
+            s.pools.tick().await.unwrap();
+            assert_eq!(s.pools.accepting.len(), 1);
+            drop(left);
+            if gone {
+                s.fake.fc_paths.lock().unwrap().remove(1);
+            }
+            drop(hold);
+            s.pools.tick().await.unwrap();
+            let mut now = s.states()["fc"].fc.clone();
+            now.sort_by(|a, b| a.target.cmp(&b.target));
+            assert_eq!(now, paths, "gone {gone}");
+        }
+        *s.fake.fc_paths.lock().unwrap() = paths.to_vec();
+        // 늦는 확인이 도는 동안 온 요청은 그것을 거둔 뒤 새 확인이 처리한다.
+        let hold = s.fake.fc_hold.clone().lock_owned().await;
+        s.pools.tick().await.unwrap();
+        let done = ask(&mut s, pool);
+        drop(hold);
+        s.pools.tick().await.unwrap();
+        assert_eq!(s.pools.accepts.len(), 1);
+        let again = tokio::time::timeout(Duration::from_secs(5), s.pools.done.notified());
+        again.await.expect("the next check starts at once");
+        s.pools.tick().await.unwrap();
+        assert_eq!(done.await, Ok(vec![seen[1].clone()]));
+        // 확인이 받아들이지 않은 경로는 받아들였다고 답하지 않는다.
+        s.fake.fc_refuses.store(true, Ordering::SeqCst);
+        s.pools.tick().await.unwrap();
         let done = ask(&mut s, pool);
         s.pools.tick().await.unwrap();
         assert_eq!(done.await, Ok(vec![]));

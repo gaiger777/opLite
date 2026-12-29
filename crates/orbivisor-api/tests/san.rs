@@ -204,8 +204,9 @@ impl orbivisor_peer::SanSource for FakeSan {
     async fn accept_paths(
         &self,
         _pool: Uuid,
-        paths: Vec<SanFcPath>,
+        mut paths: Vec<SanFcPath>,
     ) -> Result<Vec<SanFcPath>, String> {
+        paths.retain(|p| p.target != "used");
         Ok(paths)
     }
 }
@@ -333,7 +334,7 @@ async fn a_pool_grows_where_it_is_ready_and_once_at_a_time() {
     assert_eq!(body["code"], "san_busy", "{body}");
 }
 
-/// 끊긴 FC 경로는 고른 노드에서만 받아들이고, 닿지 못한 노드는 까닭을 알린다.
+/// 끊긴 FC 경로는 고른 노드에서만 받아들이고, 닿지 못한 노드와 다 받아들이지 않은 노드는 까닭을 알린다.
 #[tokio::test]
 async fn lost_paths_are_accepted_on_the_nodes_that_lost_them() {
     let san = Arc::new(FakeSan(Default::default()));
@@ -365,7 +366,8 @@ async fn lost_paths_are_accepted_on_the_nodes_that_lost_them() {
         "pool_id": pool["id"], "ready": true,
         "fc": [{ "port": "a1", "target": "t1", "state": "live" },
                { "port": "a2", "target": "t2", "state": "down" },
-               { "port": "a3", "target": "t3", "state": "down" }]
+               { "port": "a3", "target": "t3", "state": "down" },
+               { "port": "a3", "target": "used", "state": "down" }]
     }))
     .unwrap();
     for id in [env.node, other] {
@@ -381,22 +383,17 @@ async fn lost_paths_are_accepted_on_the_nodes_that_lost_them() {
     // 고른 경로 가운데 끊긴 것만 노드에 넘긴다.
     let path = |port: &str, target: &str| json!({ "port": port, "target": target });
     let both = json!([path("a2", "t2"), path("a3", "t3")]);
-    for (paths, accepted) in [
-        (
-            json!([path("a2", "t2"), path("a1", "t1")]),
-            json!([path("a2", "t2")]),
-        ),
-        (json!([]), both.clone()),
-    ] {
-        let req = json!({ "nodes": [me], "paths": paths });
-        let (_, body) = admin.post(&accept("fc"), req).await;
-        let mine = json!({ "id": env.node, "name": me, "paths": accepted });
-        assert_eq!(body, json!({ "nodes": [mine] }));
-    }
+    let req = json!({ "nodes": [me], "paths": [path("a2", "t2"), path("a1", "t1")] });
+    let (_, body) = admin.post(&accept("fc"), req).await;
+    let mine = json!({ "id": env.node, "name": me, "paths": [path("a2", "t2")] });
+    assert_eq!(body, json!({ "nodes": [mine] }));
+    let error = "1 of 3 lost paths are still in use by the pool";
+    let mine = json!({ "id": env.node, "name": me, "paths": both, "error": error });
+    let (_, body) = admin.post(&accept("fc"), json!({ "nodes": [me] })).await;
+    assert_eq!(body, json!({ "nodes": [mine] }));
     let req = json!({ "paths": [path("a2", "t3")] });
     let (_, body) = admin.post(&accept("fc"), req).await;
     assert_eq!(body, json!({ "nodes": [] }));
-    let mine = json!({ "id": env.node, "name": me, "paths": both });
     let (status, body) = admin.post(&accept("fc"), json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let rows = body["nodes"].as_array().unwrap();
