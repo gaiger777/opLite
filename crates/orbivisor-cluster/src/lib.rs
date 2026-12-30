@@ -1,5 +1,6 @@
 //! Raft로 복제되는 Orbivisor 리소스 저장소.
 
+mod bridge;
 pub mod change;
 mod cluster;
 mod exclusive;
@@ -30,6 +31,7 @@ mod voters;
 pub mod watch;
 mod writer;
 
+pub use bridge::LeaderBridge;
 pub use change::ChangeContext;
 pub use cluster::{Cluster, ClusterConfig, ClusterError, DB_FILE, Members, Typed};
 pub use follow::{FollowClient, FollowFrame, FollowGate, NodeRole, PROGRESS_INTERVAL};

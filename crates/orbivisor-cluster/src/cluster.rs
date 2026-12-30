@@ -7,6 +7,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 use openraft::error::{CheckIsLeaderError, ClientWriteError, RaftError};
+use openraft::raft::{VoteRequest, VoteResponse};
 use openraft::{Raft, RaftMetrics, RaftNetworkFactory};
 use orbivisor_types::cluster::ClusterStatus;
 use orbivisor_types::disk_key::KekLookup;
@@ -57,6 +58,8 @@ pub struct ClusterConfig {
     pub node_id: NodeId,
     pub data_dir: PathBuf,
     pub raft: openraft::Config,
+    /// 위트니스인지. 빠진 기록을 넘길 때만 리더가 되고(`bridge`) 그동안 쓰기를 받지 않는다.
+    pub witness: bool,
     /// 쓰기가 커밋되기를 기다리는 최대 시간. 과반수가 없으면 이 시간 뒤 `Timeout`이 된다.
     pub write_timeout: Duration,
     /// 저장소를 파일 대신 메모리에 둔다(`data_dir`을 쓰지 않음, 다시 열면 비어 있음). 시험용(규모 시험)이다:
@@ -80,6 +83,7 @@ impl ClusterConfig {
             node_id,
             data_dir: data_dir.into(),
             raft: openraft::Config::default(),
+            witness: false,
             write_timeout: Duration::from_secs(5),
             in_memory: false,
             follow_seed: BTreeMap::new(),
@@ -170,8 +174,6 @@ pub struct Cluster {
     lease_checks: std::sync::Mutex<Vec<CheckReport>>,
     /// 리스 갱신에 실어 보내는 이 노드의 최신 부하 요약(`set_lease_load`). 새 요약일 때만 싣는다.
     lease_load: std::sync::Mutex<LeaseLoad>,
-    /// 선거를 꺼 두었다(계획 142 켜질 때 지킴, [`Cluster::set_elect`])
-    elect_held: std::sync::atomic::AtomicBool,
     /// 저장소 디렉터리(메모리 저장소면 None). 돌아오는 중 표시를 본다([`Cluster::failover_view`]).
     data_dir: Option<PathBuf>,
     /// 저장된 비밀을 잠그고 푸는 키(계획 172)
@@ -217,6 +219,14 @@ pub(crate) struct NodeHandle {
     vips: Arc<VipTable>,
     /// 모든 노드가 기능 `metering`을 알리는지(잠깐 기억 — VM·볼륨 status 쓰기마다 노드 목록을 풀지 않게)
     metering: Arc<FeatureGate>,
+    /// 위트니스인지([`ClusterConfig::witness`])
+    pub(crate) witness: bool,
+    /// 자리를 넘기려고 조용히 있는 위트니스 리더인지(`bridge`가 적는다). 아무 요청도 받지 않는다.
+    pub(crate) quiet: Arc<AtomicBool>,
+    /// 위트니스가 기록이 짧은 후보를 거절했다는 알림(`bridge`가 받는다)
+    pub(crate) behind: Arc<tokio::sync::Notify>,
+    /// 선거를 꺼 두었다(계획 142 켜질 때 지킴, [`Cluster::set_elect`])
+    pub(crate) elect_held: Arc<AtomicBool>,
 }
 
 impl NodeHandle {
@@ -258,9 +268,28 @@ impl NodeHandle {
                 leases: self.leases.clone(),
                 vips: self.vips.clone(),
                 metering: self.metering.clone(),
+                witness: self.witness,
+                quiet: self.quiet.load(Ordering::Relaxed),
             }),
             Backend::Observer(_) => None,
         }
+    }
+
+    /// 다른 노드의 투표 요청에 답한다. 위트니스가 기록이 짧은 투표 멤버를 거절했으면 `bridge`에 알린다.
+    pub(crate) async fn vote(
+        &self,
+        raft: &Raft<TypeConfig>,
+        req: VoteRequest<NodeId>,
+    ) -> Result<VoteResponse<NodeId>, RaftError<NodeId>> {
+        let (candidate, last) = (req.vote.leader_id().voted_for(), req.last_log_id);
+        let reply = raft.vote(req).await?;
+        if self.witness && !reply.vote_granted && last < reply.last_log_id {
+            let m = raft.metrics().borrow().membership_config.clone();
+            if m.membership().voter_ids().any(|id| Some(id) == candidate) {
+                self.behind.notify_one();
+            }
+        }
+        Ok(reply)
     }
 
     /// 이 노드가 아는 리더로 만든 `NotLeader`
@@ -406,6 +435,10 @@ impl Cluster {
                 leases: Arc::default(),
                 vips: Arc::default(),
                 metering: Arc::new(FeatureGate::new(orbivisor_types::node::METERING)),
+                witness: config.witness,
+                quiet: Arc::default(),
+                behind: Arc::default(),
+                elect_held: Arc::new(AtomicBool::new(!config.raft.enable_elect)),
             },
             store,
             write_timeout: config.write_timeout,
@@ -420,7 +453,6 @@ impl Cluster {
             link_retry: config.link_retry,
             lease_checks: Default::default(),
             lease_load: Default::default(),
-            elect_held: std::sync::atomic::AtomicBool::new(!config.raft.enable_elect),
             data_dir: (!config.in_memory).then(|| config.data_dir.clone()),
             secret_keys: Arc::new(crate::secrets::NoKeys),
         }
@@ -1273,6 +1305,15 @@ impl Cluster {
         self.execute_local(req, self.write_timeout).await
     }
 
+    /// 다른 노드가 이 노드의 `raft`에 보낸 투표 요청에 답한다.
+    pub async fn vote(
+        &self,
+        raft: &Raft<TypeConfig>,
+        req: VoteRequest<NodeId>,
+    ) -> Result<VoteResponse<NodeId>, RaftError<NodeId>> {
+        self.node.vote(raft, req).await
+    }
+
     /// 이 노드에서 리더로서 처리한다. 관찰 노드는 리더가 될 수 없어 아는 리더를 담은 `NotLeader`다(전달할 곳).
     async fn execute_local(
         &self,
@@ -1446,8 +1487,7 @@ impl Cluster {
         if let Some(raft) = self.node.raft() {
             raft.runtime_config().elect(on);
         }
-        self.elect_held
-            .store(!on, std::sync::atomic::Ordering::Relaxed);
+        self.node.elect_held.store(!on, Ordering::Relaxed);
     }
 
     /// 넘겨받기 판단(계획 142)에 쓰는 이 노드의 Raft 자리. 상대가 피어 gRPC `failover_view`로 묻는다.
@@ -1469,7 +1509,7 @@ impl Cluster {
             voters: members.voters.keys().copied().collect(),
             learners: members.learners.keys().copied().collect(),
             term,
-            held: self.elect_held.load(std::sync::atomic::Ordering::Relaxed),
+            held: self.node.elect_held.load(Ordering::Relaxed),
             membership,
             rejoining: self
                 .data_dir

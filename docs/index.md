@@ -266,6 +266,7 @@
 - [계획 191: 공유 LVM 디스크에 쓸 자리가 모자라면 LV를 늘려 이어 가기](superpowers/specs/2026-12-30-plan191-nospace-grow-design.md) — [스토리지](guide/storage.md#공유-lvmiscsinvmetcp-풀)
 - [계획 192: 자동 스토리지 균형](superpowers/specs/2026-12-30-plan192-storage-balance-design.md) — [스토리지](guide/storage.md#스토리지-균형계획-192-기능-storage-balance)
 - [계획 193: SAML 로그인과 SCIM 프로비저닝](superpowers/specs/2026-12-30-plan193-saml-scim-design.md) — [접근과 보안](guide/access.md#ssosaml과-프로비저닝scim-계획-193-기능-saml-scim)
+- [계획 197: 위트니스만 가진 기록이 있을 때 리더 자리 잇기](superpowers/specs/2026-12-30-plan197-witness-handover-design.md) — [고가용성](guide/ha.md)
 - 계획 177: 무중단 이중화(FT, QEMU COLO) — [설계](superpowers/specs/2026-12-27-plan177-ft-design.md), [1부](superpowers/plans/2026-12-27-plan177-ft-1.md), [2부](superpowers/plans/2026-12-27-plan177-ft-2.md), [무중단 이중화](guide/ft.md)
 - [계획 171 검토: 구성원이 넘기는 쓰기를 종류별로 제한하기(구현하지 않음)](superpowers/specs/2026-12-26-plan171-member-writes-review.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)
