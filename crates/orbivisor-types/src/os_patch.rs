@@ -1,0 +1,466 @@
+//! OS 보안 패치(계획 199): 노드와 게스트의 패키지 관리자가 알려 주는 보안 공지를 한 꼴([`OsPatchReport`])로 만든다.
+//!
+//! 판정은 배포판이 낸 공지만 쓴다(CVE를 버전으로 스스로 견주지 않는다). dnf는 `updateinfo`가 공지 id·심각도·CVE를 주고,
+//! apt는 보안 저장소에서 오는 패키지만 알 수 있다(심각도 없음). 글은 바깥에서 온 것이므로 길이·개수·제어 문자를 자른다.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::advisory::AdvisorySeverity;
+
+/// 한 보고에 담는 공지 수. 넘으면 심각한 것부터 담고 `truncated`가 true다.
+pub const MAX_ADVISORIES: usize = 100;
+/// 공지 하나에 담는 CVE·패키지 수(넘친 수는 `*_total`로 안다)
+pub const MAX_ITEMS: usize = 12;
+const MAX_TEXT: usize = 160;
+
+/// 패키지 관리자
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum PackageManager {
+    Dnf,
+    Apt,
+}
+
+/// 설치할 범위
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OsPatchScope {
+    /// 보안 공지가 있는 패키지만
+    #[default]
+    Security,
+    /// 올릴 수 있는 모든 패키지
+    All,
+}
+
+/// 확인하지 못한 까닭
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OsPatchProblem {
+    /// 저장소에 닿지 못했다(폐쇄망 — 패치 파일이나 사내 미러가 필요하다).
+    Unreachable,
+    /// 그 밖의 명령 실패
+    Failed,
+}
+
+/// 고칠 패키지 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FixedPackage {
+    pub name: String,
+    /// 이 공지를 고친 버전
+    pub fixed: String,
+}
+
+/// 아직 설치하지 않은 보안 공지
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OsAdvisory {
+    /// 배포판의 공지 id(`RLSA-2026:105695`). apt는 패키지 이름이다.
+    pub id: String,
+    /// 심각도. apt는 알려 주지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub severity: Option<AdvisorySeverity>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub title: String,
+    /// 공지가 나온 날(`2026-12-17`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub issued: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub cves: Vec<String>,
+    /// CVE 수(자르기 전)
+    #[serde(default)]
+    pub cves_total: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub packages: Vec<FixedPackage>,
+    /// 패키지 수(자르기 전)
+    #[serde(default)]
+    pub packages_total: u32,
+}
+
+/// 심각도마다의 공지 수
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct SeverityCounts {
+    pub critical: u32,
+    pub high: u32,
+    pub medium: u32,
+    pub low: u32,
+    /// 심각도를 모르는 것(apt)
+    pub unrated: u32,
+}
+
+impl SeverityCounts {
+    pub fn of(list: &[OsAdvisory]) -> Self {
+        let mut c = Self::default();
+        for a in list {
+            *match a.severity {
+                Some(AdvisorySeverity::Critical) => &mut c.critical,
+                Some(AdvisorySeverity::High) => &mut c.high,
+                Some(AdvisorySeverity::Medium) => &mut c.medium,
+                Some(AdvisorySeverity::Low) => &mut c.low,
+                None => &mut c.unrated,
+            } += 1;
+        }
+        c
+    }
+
+    pub fn total(&self) -> u32 {
+        self.critical + self.high + self.medium + self.low + self.unrated
+    }
+
+    /// 심각·중요. 경보와 화면의 빨간 수
+    pub fn urgent(&self) -> u32 {
+        self.critical + self.high
+    }
+}
+
+/// 한 OS(노드 또는 게스트)의 보안 패치 상태
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct OsPatchReport {
+    /// 확인한 시각(유닉스 초). 아직 확인하지 않았으면 None
+    pub checked_at: Option<u64>,
+    /// 패키지 관리자. dnf도 apt도 없으면 None(지원하지 않는 OS)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub manager: Option<PackageManager>,
+    pub counts: SeverityCounts,
+    /// 보안 공지. 심각한 것부터 [`MAX_ADVISORIES`]개
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub advisories: Vec<OsAdvisory>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub truncated: bool,
+    /// 보안이 아닌 것까지 올릴 수 있는 패키지 수
+    pub updates: u32,
+    /// 보안 공지가 있는 패키지 수(이름마다 하나)
+    pub security_packages: u32,
+    /// 이 범위를 설치하면 재부팅이 필요할 것이다(커널·glibc 등이 있다). 예상일 뿐이고, 설치한 뒤에는 `reboot_required`를 본다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub expect_reboot: Option<OsPatchScope>,
+    /// 설치한 패치가 재부팅해야 적용된다.
+    pub reboot_required: bool,
+    /// 확인할 때 쓴 패치 파일(볼륨 이름). 없으면 그 OS의 저장소다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub problem: Option<OsPatchProblem>,
+    /// 확인하지 못한 까닭(명령의 오류 끝). 있으면 공지는 지난 확인의 것이다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub error: Option<String>,
+}
+
+impl OsPatchReport {
+    /// 찾은 공지로 만든 보고. 수를 센 뒤 자른다.
+    pub fn found(manager: PackageManager, mut list: Vec<OsAdvisory>, now: u64) -> Self {
+        let counts = SeverityCounts::of(&list);
+        list.sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| b.id.cmp(&a.id)));
+        let truncated = list.len() > MAX_ADVISORIES;
+        let reboot = (list.iter().flat_map(|a| &a.packages)).any(|p| needs_reboot(&p.name));
+        list.truncate(MAX_ADVISORIES);
+        Self {
+            checked_at: Some(now),
+            manager: Some(manager),
+            counts,
+            advisories: list,
+            truncated,
+            expect_reboot: reboot.then_some(OsPatchScope::Security),
+            ..Self::default()
+        }
+    }
+
+    /// `scope`로 설치할 것이 있거나, 이미 설치한 것을 적용하려면 재부팅해야 한다.
+    pub fn has_work(&self, scope: OsPatchScope) -> bool {
+        self.reboot_required || self.packages(scope) > 0
+    }
+
+    /// `scope`로 올릴 패키지 수
+    pub fn packages(&self, scope: OsPatchScope) -> u32 {
+        match scope {
+            OsPatchScope::Security => self.security_packages,
+            OsPatchScope::All => self.updates,
+        }
+    }
+
+    /// `scope`로 설치하면 재부팅할 것으로 본다.
+    pub fn expects_reboot(&self, scope: OsPatchScope) -> bool {
+        self.reboot_required
+            || match self.expect_reboot {
+                None => false,
+                Some(OsPatchScope::Security) => true,
+                Some(OsPatchScope::All) => scope == OsPatchScope::All,
+            }
+    }
+}
+
+/// 바꾸면 재부팅해야 하는 패키지. `dnf needs-restarting -r`이 보는 이름과 Debian·Ubuntu의 커널·C 라이브러리·systemd
+pub fn needs_reboot(name: &str) -> bool {
+    let name = name.split(':').next().unwrap_or(name);
+    name.starts_with("linux-image")
+        || matches!(
+            name,
+            "kernel"
+                | "kernel-core"
+                | "kernel-rt"
+                | "kernel-64k"
+                | "linux-firmware"
+                | "microcode_ctl"
+                | "glibc"
+                | "libc6"
+                | "systemd"
+                | "dbus"
+                | "dbus-broker"
+                | "dbus-daemon"
+        )
+}
+
+/// 한 줄로 만든 글(제어 문자를 빼고 [`MAX_TEXT`]자까지)
+fn clean(s: &str) -> String {
+    s.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_TEXT)
+        .collect()
+}
+
+/// `name-[epoch:]version-release.arch` → (이름, 버전-릴리스). 꼴이 다르면 None
+fn nevra(s: &str) -> Option<(&str, &str)> {
+    let (rest, _arch) = s.rsplit_once('.')?;
+    let (nv, _release) = rest.rsplit_once('-')?;
+    let (name, _version) = nv.rsplit_once('-')?;
+    let evr = &rest[name.len() + 1..];
+    (!name.is_empty() && !evr.is_empty()).then_some((name, evr))
+}
+
+fn severity(word: &str) -> Option<AdvisorySeverity> {
+    Some(match word {
+        "Critical" => AdvisorySeverity::Critical,
+        "Important" => AdvisorySeverity::High,
+        "Moderate" => AdvisorySeverity::Medium,
+        "Low" => AdvisorySeverity::Low,
+        _ => return None,
+    })
+}
+
+/// `LANG=C dnf -q updateinfo info --security`와 `… list --security`의 출력. 공지는 `list`가 정한다(`info`는 제목·날짜·CVE를 더한다).
+/// (보안 공지, 그 공지들의 패키지 수 — 이름마다 하나)
+pub fn parse_dnf(info: &str, list: &str) -> (Vec<OsAdvisory>, u32) {
+    let mut names = BTreeSet::new();
+    let mut found: BTreeMap<&str, OsAdvisory> = BTreeMap::new();
+    for line in list.lines() {
+        let mut words = line.split_whitespace();
+        let (Some(id), Some(kind), Some(pkg)) = (words.next(), words.next(), words.next()) else {
+            continue;
+        };
+        let (Some(sev), Some((name, fixed))) = (kind.strip_suffix("/Sec."), nevra(pkg)) else {
+            continue;
+        };
+        let a = found.entry(id).or_insert_with(|| OsAdvisory {
+            id: clean(id),
+            severity: severity(sev),
+            title: String::new(),
+            issued: None,
+            cves: Vec::new(),
+            cves_total: 0,
+            packages: Vec::new(),
+            packages_total: 0,
+        });
+        names.insert(name);
+        a.packages_total += 1;
+        if a.packages.len() < MAX_ITEMS {
+            a.packages.push(FixedPackage {
+                name: clean(name),
+                fixed: clean(fixed),
+            });
+        }
+    }
+    let mut title = "";
+    let mut now: Option<&mut OsAdvisory> = None;
+    let mut key = "";
+    let mut bars = 0;
+    for line in info.lines() {
+        if line.len() > 20 && line.bytes().all(|b| b == b'=') {
+            bars += 1;
+            continue;
+        }
+        // 막대 사이가 제목이다.
+        if bars % 2 == 1 {
+            title = line;
+            now = None;
+            continue;
+        }
+        let Some((k, v)) = line.split_once(": ") else {
+            continue;
+        };
+        if !k.trim().is_empty() {
+            key = k.trim();
+        }
+        match key {
+            "Update ID" => {
+                now = found.get_mut(v.trim());
+                if let Some(a) = now.as_deref_mut() {
+                    // "Critical: kernel security update" — 심각도는 따로 보인다.
+                    let t = title.trim();
+                    a.title = clean(
+                        t.split_once(": ")
+                            .filter(|(s, _)| severity(s).is_some())
+                            .map_or(t, |(_, t)| t),
+                    );
+                }
+            }
+            "Updated" => {
+                if let Some(a) = now.as_deref_mut() {
+                    a.issued = v.split_whitespace().next().map(clean);
+                }
+            }
+            "CVEs" => {
+                if let Some(a) = now.as_deref_mut()
+                    && v.trim().starts_with("CVE-")
+                {
+                    a.cves_total += 1;
+                    if a.cves.len() < MAX_ITEMS {
+                        a.cves.push(clean(v));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (found.into_values().collect(), names.len() as u32)
+}
+
+/// `LANG=C apt-get -s dist-upgrade`의 `Inst` 줄 가운데 보안 저장소의 것: `Inst libssl3 [3.0.1] (3.0.2 Debian-Security:13/stable-security [amd64])`,
+/// `(… Ubuntu:24.04/noble-security [amd64])`. (보안 공지, 올릴 패키지 수 전체)
+pub fn parse_apt(simulate: &str) -> (Vec<OsAdvisory>, u32) {
+    let mut all = 0;
+    let mut found = Vec::new();
+    for line in simulate.lines() {
+        let Some((name, rest)) = line.strip_prefix("Inst ").and_then(|l| l.split_once(' ')) else {
+            continue;
+        };
+        let Some((_, from)) = rest.split_once('(') else {
+            continue;
+        };
+        all += 1;
+        let mut words = from.split_whitespace();
+        let Some(fixed) = words.next() else { continue };
+        let secure = words.any(|w| {
+            let w = w.to_ascii_lowercase();
+            w.contains("-security") || w.starts_with("debian-security:")
+        });
+        if secure {
+            found.push(OsAdvisory {
+                id: clean(name),
+                severity: None,
+                title: String::new(),
+                issued: None,
+                cves: Vec::new(),
+                cves_total: 0,
+                packages: vec![FixedPackage {
+                    name: clean(name),
+                    fixed: clean(fixed.trim_end_matches(')')),
+                }],
+                packages_total: 1,
+            });
+        }
+    }
+    (found, all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Rocky Linux 10.3(aarch64) svc01에서 2026-12-30에 받은 출력(공지 셋만 남기고 설명을 줄임)
+    const INFO: &str = include_str!("../tests/fixtures/os-patch/dnf-info.txt");
+    const LIST: &str = include_str!("../tests/fixtures/os-patch/dnf-list.txt");
+
+    #[test]
+    fn dnf_advisories_carry_severity_cves_and_fixed_packages() {
+        let (list, packages) = parse_dnf(INFO, LIST);
+        assert_eq!(list.len(), 3);
+        assert!(packages > 3 && packages <= list.iter().map(|a| a.packages_total).sum());
+        let r = OsPatchReport::found(PackageManager::Dnf, list, 7);
+        assert_eq!(
+            r.counts,
+            SeverityCounts {
+                critical: 1,
+                high: 1,
+                medium: 1,
+                ..Default::default()
+            }
+        );
+        // 커널 공지가 있으니 보안 패치만 설치해도 재부팅한다.
+        assert!(r.expects_reboot(OsPatchScope::Security));
+        let k = &r.advisories[0];
+        assert_eq!(k.id, "RLSA-2026:105695");
+        assert_eq!(k.severity, Some(AdvisorySeverity::Critical));
+        assert_eq!(k.title, "kernel security, bug fix, and enhancement update");
+        assert_eq!(k.issued.as_deref(), Some("2026-12-17"));
+        assert_eq!(k.cves[0], "CVE-2026-46280");
+        assert!(k.cves.len() == MAX_ITEMS && k.cves_total as usize > MAX_ITEMS);
+        let core = k.packages.iter().find(|p| p.name == "kernel-core").unwrap();
+        assert_eq!(core.fixed, "6.12.0-264.22.1.el10_3");
+        // 설명 안의 "Security Fix(es): … (CVE-…)"는 CVE로 세지 않는다.
+        assert!(r.advisories.iter().all(|a| a.cves_total < 200));
+    }
+
+    #[test]
+    fn names_with_dashes_and_epochs_are_split() {
+        assert_eq!(
+            nevra("dbus-common-1:1.14.10-6.el10_3.1.noarch"),
+            Some(("dbus-common", "1:1.14.10-6.el10_3.1"))
+        );
+        assert_eq!(nevra("bluez"), None);
+        assert_eq!(nevra("-1-2.x"), None);
+        assert_eq!(nevra(""), None);
+    }
+
+    #[test]
+    fn a_hostile_list_is_cut_and_cleaned() {
+        let mut list = String::new();
+        for i in 0..500 {
+            list.push_str(&format!("X-{i} Low/Sec. a\u{1b}[31mb-1-2.x86_64\n"));
+        }
+        list.push_str("no\nX Important/Sec.\nY bugfix z-1-2.noarch\n");
+        let r = OsPatchReport::found(PackageManager::Dnf, parse_dnf("", &list).0, 1);
+        assert_eq!(r.counts.low, 500);
+        assert_eq!(r.advisories.len(), MAX_ADVISORIES);
+        assert!(r.truncated);
+        assert_eq!(r.advisories[0].packages[0].name, "a[31mb");
+        assert_eq!(clean(&"가".repeat(1000)).chars().count(), MAX_TEXT);
+    }
+
+    #[test]
+    fn apt_counts_only_the_security_archive() {
+        let (list, all) = parse_apt(
+            "Reading package lists...\n\
+             Inst openssl [3.5.1-1] (3.5.1-1+deb13u1 Debian-Security:13/stable-security [amd64])\n\
+             Inst libssl3t64 [3.0.13] (3.0.14 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])\n\
+             Inst vim [2:9.1] (2:9.2 Debian:13.2/stable [amd64])\n\
+             Conf openssl (3.5.1-1+deb13u1 Debian-Security:13/stable-security [amd64])\n",
+        );
+        assert_eq!(all, 3);
+        let names: Vec<_> = list.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(names, ["openssl", "libssl3t64"]);
+        assert_eq!(list[0].packages[0].fixed, "3.5.1-1+deb13u1");
+        assert_eq!(SeverityCounts::of(&list).unrated, 2);
+    }
+}

@@ -141,6 +141,10 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub updates: Option<NodeUpdates>,
+    /// 이 노드 OS의 보안 패치 상태(계획 199). dnf나 apt가 있는 노드만 알린다(옛 노드·위트니스는 None).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub os_patches: Option<crate::os_patch::OsPatchReport>,
     /// 이 노드의 orbivisord가 아는 기능(예: `node-drain`). 노드가 등록할 때 쓴다(옛 노드는 비어 있다). 새 기능을
     /// 쓰는 API는 모든 노드가 그 기능을 적었는지 본다(버전이 섞여도 된다).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1112,6 +1116,7 @@ pub const FEATURES: &[&str] = &[
     CONTAINER_VM,
     VM_FT,
     UPGRADE_ROLLBACK,
+    OS_PATCHING,
     SAN_CONNECT,
     LB_METRICS,
     LB_PROXY,
@@ -1588,6 +1593,10 @@ pub const CONTAINER_VM: &str = "container-vm";
 /// 무중단 이중화(계획 177): `VmSpec.ft`·`VmStatus.ft`. 옛 노드는 `ft`가 든 VM을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409
 /// `cluster_upgrading`).
 pub const VM_FT: &str = "vm-ft";
+
+/// OS 보안 패치(계획 199): Task `node-os-patch-check`·`node-os-patch`, 업그레이드의 `packages: os`와 `start_at`. 옛 노드는 풀지
+/// 못하므로 모든 노드가 알릴 때만 만든다.
+pub const OS_PATCHING: &str = "os-patching";
 
 /// 업그레이드 롤백(계획 179): Task `node-rollback-check`, 묶음 `status.nodes[].rollback`, 업그레이드의 `rollback`. 옛 노드는 그
 /// Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 만든다.
@@ -2643,6 +2652,7 @@ mod tests {
                 "container-vm",
                 "vm-ft",
                 "upgrade-rollback",
+                "os-patching",
                 "san-connect",
                 "lb-metrics",
                 "lb-proxy",

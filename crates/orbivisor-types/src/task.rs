@@ -217,6 +217,14 @@ pub enum TaskOp {
     NodeRollbackCheck {
         bundle: Uuid,
     },
+    /// 대상 노드(Task의 `node`와 같다)의 OS 보안 공지를 확인해 Node `status.os_patches`에 쓴다(계획 199). 모든 노드가
+    /// `os-patching`을 알 때만 만든다.
+    NodeOsPatchCheck,
+    /// 대상 노드의 OS 패키지를 패치한다(계획 199, 클러스터 업그레이드의 패키지 단계 `os`). `NodeUpgrade`처럼 일시 유닛에서
+    /// 돌고 이어 본다. 모든 노드가 `os-patching`을 알 때만 만든다.
+    NodeOsPatch {
+        scope: crate::os_patch::OsPatchScope,
+    },
     /// 대상 노드(Task의 `node`와 같다)의 orbivisord를 다시 켠다 — `reboot`이면 호스트를 재부팅한다(계획 118 클러스터 업그레이드).
     /// Task를 `succeeded`로 쓰고 Raft에 닿은 것을 본 뒤 `systemd-run`으로 잠시 뒤에 한다. 다시 켜진 것은 노드 상태
     /// `started_at`으로 안다. 모든 노드가 `cluster-upgrade`를 알 때만 만든다.
@@ -756,12 +764,17 @@ impl TaskOp {
         }
     }
 
-    /// 이 노드의 꾸러미를 올리는 Task(apt 또는 묶음)
+    /// 이 노드의 꾸러미를 올리는 Task(apt, 묶음, OS 패치)
     pub fn is_node_upgrade(&self) -> bool {
         matches!(
             self,
-            TaskOp::NodeUpgrade | TaskOp::NodePackageInstall { .. }
+            TaskOp::NodeUpgrade | TaskOp::NodePackageInstall { .. } | TaskOp::NodeOsPatch { .. }
         )
+    }
+
+    /// OS 패치 Task(계획 199 — 옛 노드는 풀지 못한다)
+    pub fn needs_os_patching(&self) -> bool {
+        matches!(self, TaskOp::NodeOsPatchCheck | TaskOp::NodeOsPatch { .. })
     }
 
     /// Ceph 자동 구성 Task(대상이 `Ceph` 리소스)

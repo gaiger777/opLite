@@ -243,6 +243,8 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::NodeUpdatePrepare { .. }
         | TaskOp::NodePackageInstall { .. }
         | TaskOp::NodeRollbackCheck { .. }
+        | TaskOp::NodeOsPatchCheck
+        | TaskOp::NodeOsPatch { .. }
         | TaskOp::NodeRestart { .. }
         | TaskOp::SanPrepare { .. }
         | TaskOp::SanVolumeGroupCreate { .. }

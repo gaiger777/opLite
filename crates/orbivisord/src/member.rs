@@ -16,11 +16,11 @@ use orbivisor_api::ft::{FtManager, PeerLink};
 use orbivisor_api::{
     ALERTS_DIR, AlertBook, AlertEngine, ApiCertAgent, AppState, AuditLog, BackupJobScheduler,
     Balancer, CephAgent, CephPeerSource, ClusterJanitor, FenceStatusSource, HaManager,
-    HaManagerConfig, IncomingConfig, IncomingMigrations, IncomingReplicas, OvnSync, OvnSyncConfig,
-    OvnTransport, PlacementBoard, PlacementStatusSource, PowerFence, RemotePoller, ReplicaConfig,
-    ReplicationScheduler, RuntimeProbe, SnapshotScheduler, StorageBalancer, StorageBalancerConfig,
-    TaskRunner, TaskRunnerConfig, TelemetryReporter, UefiVarsFetcher, UpdateAgent, Updates,
-    VipAgent, VipManager, VipManagerConfig, VmwareScheduler,
+    HaManagerConfig, IncomingConfig, IncomingMigrations, IncomingReplicas, OsPatchAgent, OsPatches,
+    OvnSync, OvnSyncConfig, OvnTransport, PlacementBoard, PlacementStatusSource, PowerFence,
+    RemotePoller, ReplicaConfig, ReplicationScheduler, RuntimeProbe, SnapshotScheduler,
+    StorageBalancer, StorageBalancerConfig, TaskRunner, TaskRunnerConfig, TelemetryReporter,
+    UefiVarsFetcher, UpdateAgent, Updates, VipAgent, VipManager, VipManagerConfig, VmwareScheduler,
 };
 use orbivisor_cluster::types::{LeaderRequest, NodeId, OrbNode};
 use orbivisor_cluster::{
@@ -390,6 +390,8 @@ struct Services {
     ha: Option<Arc<HaGuard>>,
     /// APT 소스 파일과 주기 업데이트 확인(업데이트가 꺼졌으면 없다)
     updates: Option<UpdateAgent>,
+    /// OS 보안 공지의 주기 확인(계획 199 — dnf나 apt가 있는 노드)
+    os_patches: Option<OsPatchAgent>,
     /// 관리 Ceph의 클라이언트 설정과 데몬 노드의 `mon_host`를 맞춘다.
     ceph: CephAgent,
     /// SDN(OVN) chassis·중앙 단위를 맞추고 상태를 읽는다(Linux가 아니면 없다, 계획 65).
@@ -495,6 +497,9 @@ impl Services {
         }
         if let Some(updates) = self.updates {
             updates.shutdown().await;
+        }
+        if let Some(os_patches) = self.os_patches {
+            os_patches.shutdown().await;
         }
         self.ceph.shutdown().await;
         if let Some(bgp) = self.router_bgp {
@@ -1826,9 +1831,16 @@ impl Member {
         runner_config.updates = updates.clone();
         // 업데이트 묶음(계획 152): 업데이트를 확인하지 않는 RPM 노드도 같은 일시 유닛으로 깐다.
         let bundle_sweep = rt.work.spawn(update_bundles.clone().sweep_every());
+        let mut os_patches = None;
         if cfg!(target_os = "linux") {
+            let tools = bundle_tools(config, update_bundles.root(), updates.clone())?;
+            // OS 보안 패치(계획 199)도 같은 일시 유닛을 쓴다: 두 설치가 겹치지 않는다.
+            os_patches = (config.updates.os_patch_config())
+                .map(|c| Arc::new(OsPatches::new(c, tools.units.clone())))
+                .filter(|p| p.manager().is_some());
+            runner_config.os_patches = os_patches.clone();
             runner_config.bundles = Some(Arc::new(orbivisor_api::BundleInstaller {
-                tools: bundle_tools(config, update_bundles.root(), updates.clone())?,
+                tools,
                 files: update_bundles,
                 peers: Some(peers.clone()),
             }));
@@ -1914,6 +1926,9 @@ impl Member {
         });
         let updates = on(&rt.work, || {
             updates.map(|u| UpdateAgent::spawn(cluster.clone(), node, u))
+        });
+        let os_patches = on(&rt.work, || {
+            os_patches.map(|p| OsPatchAgent::spawn(cluster.clone(), node, p))
         });
         let ceph = on(&rt.work, || CephAgent::spawn(cluster.clone(), node, ceph));
         let sdn = on(&rt.work, || {
@@ -2192,6 +2207,7 @@ impl Member {
                 flows,
                 ha,
                 updates,
+                os_patches,
                 ceph,
                 sdn,
                 state: services_state,

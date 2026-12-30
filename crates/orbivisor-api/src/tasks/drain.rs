@@ -366,7 +366,7 @@ fn upgrade_vm_actions(ctx: &Ctx, node: Uuid) -> BTreeMap<Uuid, VmAction> {
     };
     upgrades
         .into_iter()
-        .filter(|u| !u.status.state.is_finished())
+        .filter(|u| u.status.state.is_active())
         .filter(|u| u.spec.nodes.iter().any(|n| n.node == node))
         .flat_map(|u| u.spec.vm_actions)
         .collect()

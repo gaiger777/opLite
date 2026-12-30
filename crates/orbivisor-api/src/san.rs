@@ -109,7 +109,7 @@ pub(crate) fn restart_blocker(
     own: Option<Uuid>,
 ) -> Result<Option<(&'static str, String)>, orbivisor_cluster::ClusterError> {
     let (_, upgrades) = cluster.list::<ClusterUpgradeSpec>()?;
-    if let Some(u) = upgrades.iter().find(|u| !u.status.state.is_finished()) {
+    if let Some(u) = upgrades.iter().find(|u| u.status.state.is_active()) {
         let text = format!("cluster upgrade {:?} has not finished", u.name);
         return Ok(Some(("upgrade_running", text)));
     }

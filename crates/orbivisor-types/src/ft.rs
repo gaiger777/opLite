@@ -425,6 +425,8 @@ pub fn ft_allows(op: &TaskOp) -> FtRule {
         | TaskOp::NodeUpdatePrepare { .. }
         | TaskOp::NodePackageInstall { .. }
         | TaskOp::NodeRollbackCheck { .. }
+        | TaskOp::NodeOsPatchCheck
+        | TaskOp::NodeOsPatch { .. }
         | TaskOp::NodeRestart { .. }
         | TaskOp::SanPrepare { .. }
         | TaskOp::SanVolumeGroupCreate { .. }

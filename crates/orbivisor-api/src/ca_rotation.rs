@@ -194,7 +194,7 @@ fn blockers(
         }
     }
     for u in cluster.list::<ClusterUpgradeSpec>()?.1 {
-        if !u.status.state.is_finished() {
+        if u.status.state.is_active() {
             out.push(format!("cluster upgrade {} has not finished", u.name));
         }
     }

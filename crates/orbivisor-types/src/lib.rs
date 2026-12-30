@@ -86,6 +86,7 @@ pub mod network_zone;
 pub mod node;
 pub mod node_hardware;
 pub mod numa;
+pub mod os_patch;
 pub mod overcommit;
 pub mod pdu;
 pub mod physical;

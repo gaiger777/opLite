@@ -24,7 +24,10 @@ use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_types::admission;
 use orbivisor_types::backup::default_backup_name;
-use orbivisor_types::node::{CLUSTER_UPGRADE, Node, NodeSpec, UPDATE_BUNDLES, UPGRADE_ROLLBACK};
+use orbivisor_types::node::{
+    CLUSTER_UPGRADE, Node, NodeSpec, OS_PATCHING, UPDATE_BUNDLES, UPGRADE_ROLLBACK,
+};
+use orbivisor_types::os_patch::{OsPatchProblem, OsPatchReport, OsPatchScope};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use orbivisor_types::state_check::{StateProblemLevel, StateReport};
@@ -36,6 +39,7 @@ use orbivisor_types::upgrade::{
 };
 use orbivisor_types::version;
 use orbivisor_types::vm::{PowerState, Vm};
+use uuid::Uuid;
 
 pub use manager::{UpgradeManager, UpgradeManagerConfig};
 
@@ -331,10 +335,115 @@ fn bundle_checks(b: &Chosen, nodes: &[Node]) -> Vec<UpgradeCheck> {
     out
 }
 
-/// 사전 점검과 계획, 그리고 그대로 만들 업그레이드
+/// 앞으로 예약할 수 있는 날
+const MAX_SCHEDULE_DAYS: u64 = 90;
+
+/// OS 패치와 예약(계획 199)의 칸이 서로 맞는지. 어긋나면 400
+fn check_os_options(opts: &UpgradeOptions, now_ms: u64) -> Result<(), ApiError> {
+    if opts.os_scope.is_some() && opts.packages != PackageStep::Os {
+        return Err(ApiError::bad_request(
+            "os_scope is only used with packages \"os\"",
+        ));
+    }
+    let Some(at) = opts.start_at else {
+        return Ok(());
+    };
+    if opts.rollback {
+        // 앞 버전이 지금 기록을 읽을 수 있는지는 한 시간만 믿는다(계획 179).
+        return Err(ApiError::bad_request("a rollback cannot be scheduled"));
+    }
+    if at <= now_ms || at > now_ms + MAX_SCHEDULE_DAYS * 86_400_000 {
+        return Err(ApiError::bad_request(format!(
+            "start_at must be in the future, at most {MAX_SCHEDULE_DAYS} days ahead"
+        )));
+    }
+    Ok(())
+}
+
+/// 예약한 것을 만들 때 고른 것(시작할 때 계획을 다시 세운다)
+fn options_of(spec: &ClusterUpgradeSpec) -> UpgradeOptions {
+    UpgradeOptions {
+        packages: spec.packages,
+        restart: spec.restart,
+        move_back: spec.move_back,
+        vm_actions: spec.vm_actions.clone(),
+        allow_no_quorum_margin: spec.allow_no_quorum_margin,
+        bundle: spec.bundle.map(|b| b.to_string()),
+        os_scope: spec.os_scope,
+        ..Default::default()
+    }
+}
+
+/// 시작을 막는 점검들의 글
+fn blocked_by(plan: &UpgradePlan) -> String {
+    let blocking = (plan.checks.iter()).filter(|k| k.level == CheckLevel::Blocking);
+    let texts: Vec<&str> = blocking.map(|k| k.message.as_str()).collect();
+    texts.join("; ")
+}
+
+/// OS 패치를 할 수 있는지(계획 199): 노드마다 확인한 결과가 있고, 저장소에 닿고, 할 일이 있는지
+fn os_checks(nodes: &[Node], scope: OsPatchScope) -> Vec<UpgradeCheck> {
+    let mut out = Vec::new();
+    let nodes: Vec<&Node> = nodes.iter().filter(|n| !n.spec.witness).collect();
+    let mut add = |code: &str, message: &str, nodes: Vec<String>| {
+        if !nodes.is_empty() {
+            let mut k = check(code, CheckLevel::Blocking, message);
+            k.nodes = nodes;
+            out.push(k);
+        }
+    };
+    let named = |pick: &dyn Fn(&OsPatchReport) -> bool| -> Vec<String> {
+        let picked = nodes.iter().filter(|n| {
+            let r = n.status.os_patches.as_ref();
+            r.is_some_and(|r| r.manager.is_some() && pick(r))
+        });
+        picked.map(|n| n.name.clone()).collect()
+    };
+    let unsupported = nodes.iter().filter(|n| {
+        let r = n.status.os_patches.as_ref();
+        r.is_none_or(|r| r.manager.is_none())
+    });
+    add(
+        "os_patches_unsupported",
+        "some nodes have neither dnf nor apt, so their OS cannot be patched here",
+        unsupported.map(|n| n.name.clone()).collect(),
+    );
+    add(
+        "os_patches_unchecked",
+        "some nodes have not checked for security updates yet; check them now",
+        named(&|r| r.checked_at.is_none() && r.error.is_none()),
+    );
+    add(
+        "os_patches_unreachable",
+        "some nodes cannot reach their package repositories; connect them to a repository first",
+        named(&|r| r.problem == Some(OsPatchProblem::Unreachable)),
+    );
+    add(
+        "os_patches_failed",
+        "the last security update check failed on some nodes",
+        named(&|r| r.error.is_some() && r.problem != Some(OsPatchProblem::Unreachable)),
+    );
+    if out.is_empty() && !nodes.iter().any(|n| os_work(n, scope)) {
+        out.push(check(
+            "os_patches_none",
+            CheckLevel::Blocking,
+            "every node already has the security updates installed",
+        ));
+    }
+    out
+}
+
+/// 이 노드에 설치할 패치나 재부팅이 남았는지
+fn os_work(node: &Node, scope: OsPatchScope) -> bool {
+    let r = node.status.os_patches.as_ref();
+    r.is_some_and(|r| r.has_work(scope))
+}
+
+/// 사전 점검과 계획, 그리고 그대로 만들 업그레이드. `own`은 시작하려는 예약한 업그레이드다(자신은 "도는 업그레이드"가 아니다).
 pub(crate) fn build_plan(
     state: &AppState,
     opts: &UpgradeOptions,
+    own: Option<Uuid>,
 ) -> Result<(UpgradePlan, ClusterUpgradeSpec), ApiError> {
     let c = &state.cluster;
     let settings = c
@@ -352,13 +461,15 @@ pub(crate) fn build_plan(
     let gpu_default = crate::scheduler::cluster_gpu_policy(c);
     let mut checks = Vec::new();
     let bundle = chosen_bundle(c, opts)?;
+    check_os_options(opts, orbivisor_types::task::now_ms())?;
+    let os = (opts.packages == PackageStep::Os).then(|| opts.os_scope.unwrap_or_default());
 
     // 도는 업그레이드
     if let Some(u) = c
         .list::<ClusterUpgradeSpec>()?
         .1
         .iter()
-        .find(|u| !u.status.state.is_finished())
+        .find(|u| Some(u.id) != own && !u.status.state.is_finished())
     {
         let mut k = check(
             "upgrade_running",
@@ -444,6 +555,9 @@ pub(crate) fn build_plan(
             checks.push(k);
         }
     }
+    if let Some(scope) = os {
+        checks.extend(os_checks(&nodes, scope));
+    }
     let mut rollback = None;
     if let Some(b) = &bundle {
         if opts.rollback {
@@ -470,6 +584,7 @@ pub(crate) fn build_plan(
                     | TaskOp::NodeDrain
                     | TaskOp::NodeUpgrade
                     | TaskOp::NodePackageInstall { .. }
+                    | TaskOp::NodeOsPatch { .. }
                     | TaskOp::NodeRestart { .. }
                     | TaskOp::SanPrepare { .. }
                     | TaskOp::VmMoveCold { .. }
@@ -544,8 +659,11 @@ pub(crate) fn build_plan(
     } else {
         from_version
     };
+    // OS 패치는 Orbivisor의 버전을 바꾸지 않는다.
+    let from_version = from_version.filter(|_| os.is_none());
     let to_version = match &bundle {
         Some(b) => Some(b.version.clone()),
+        None if os.is_some() => None,
         None => nodes.iter().filter_map(candidate).max(),
     };
     if let (Some(from), Some(to)) = (&from_version, &to_version)
@@ -610,7 +728,12 @@ pub(crate) fn build_plan(
         }
         let reboot = match opts.restart {
             // 묶음에는 커널이 없다.
-            RestartMode::Auto => bundle.is_none() && kernel_update(n),
+            RestartMode::Auto => match os {
+                Some(scope) => {
+                    (n.status.os_patches.as_ref()).is_some_and(|r| r.expects_reboot(scope))
+                }
+                None => bundle.is_none() && kernel_update(n),
+            },
             RestartMode::Daemon => false,
             RestartMode::Reboot => true,
         };
@@ -628,14 +751,18 @@ pub(crate) fn build_plan(
             version: n.status.version.clone(),
             candidate: match &bundle {
                 Some(b) => Some(b.version.clone()),
+                None if os.is_some() => None,
                 None => candidate(n),
             },
             data_format: n.status.data_format,
-            packages: n
-                .status
-                .updates
-                .as_ref()
-                .map_or(0, |u| u32::try_from(u.packages.len()).unwrap_or(u32::MAX)),
+            packages: match os {
+                Some(scope) => (n.status.os_patches.as_ref()).map_or(0, |r| r.packages(scope)),
+                None => n
+                    .status
+                    .updates
+                    .as_ref()
+                    .map_or(0, |u| u32::try_from(u.packages.len()).unwrap_or(u32::MAX)),
+            },
             reboot,
             skip: None,
             vms: Vec::new(),
@@ -656,6 +783,20 @@ pub(crate) fn build_plan(
             && n.status.version.as_deref() == Some(&b.version)
         {
             pn.skip = Some(format!("already runs {}", b.version));
+            spec_nodes.push(UpgradeNode {
+                node: n.id,
+                name: n.name.clone(),
+                skip: pn.skip.clone(),
+            });
+            plan_nodes.push(pn);
+            continue;
+        }
+        // 설치할 것도 재부팅할 것도 없는 노드는 비우지 않는다.
+        if let Some(scope) = os
+            && !os_work(n, scope)
+        {
+            pn.skip = Some("no security updates to install".into());
+            pn.reboot = false;
             spec_nodes.push(UpgradeNode {
                 node: n.id,
                 name: n.name.clone(),
@@ -813,6 +954,9 @@ pub(crate) fn build_plan(
         to_version: to_version.clone(),
         bundle: bundle.map(|b| b.id),
         rollback,
+        os_scope: os,
+        start_at: opts.start_at,
+        allow_no_quorum_margin: opts.start_at.is_some() && opts.allow_no_quorum_margin,
     };
     Ok((
         UpgradePlan {
@@ -835,7 +979,9 @@ pub(crate) fn build_plan(
 pub async fn check_upgrade(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<UpgradePlan>, ApiError> {
-    Ok(Json(build_plan(&state, &UpgradeOptions::default())?.0))
+    Ok(Json(
+        build_plan(&state, &UpgradeOptions::default(), None)?.0,
+    ))
 }
 
 /// 고른 것(꾸러미 단계, 다시 켜기, 되돌리기, VM별 처리)으로 사전 점검과 계획을 낸다. 앞 판이 읽지 못하는 기록의 이름은 관리자만 본다.
@@ -847,7 +993,7 @@ pub async fn preview_upgrade(
     principal: Principal,
     Json(opts): Json<UpgradeOptions>,
 ) -> Result<Json<UpgradePlan>, ApiError> {
-    let mut plan = build_plan(&state, &opts)?.0;
+    let mut plan = build_plan(&state, &opts, None)?.0;
     if !crate::rollback_check::sees_names(&state, &principal) {
         let names = ["rollback_unreadable", "rollback_lossy"];
         let checks = plan.checks.iter_mut();
@@ -879,24 +1025,21 @@ pub async fn create_upgrade(
     if opts.rollback {
         require_feature(c, UPGRADE_ROLLBACK)?;
     }
+    if opts.packages == PackageStep::Os || opts.start_at.is_some() {
+        require_feature(c, OS_PATCHING)?;
+    }
     crate::ca_rotation::refuse_during_rotation(&crate::cluster::cluster_info(&state)?.spec)?;
-    let (plan, spec) = build_plan(&state, &opts)?;
+    let (plan, spec) = build_plan(&state, &opts, None)?;
     if !plan.can_start {
         let blocking: Vec<&UpgradeCheck> = plan
             .checks
             .iter()
             .filter(|k| k.level == CheckLevel::Blocking)
             .collect();
+        let why = blocked_by(&plan);
         let mut e = ApiError::conflict(
             "upgrade_precheck_failed",
-            format!(
-                "the upgrade cannot start: {}",
-                blocking
-                    .iter()
-                    .map(|k| k.message.as_str())
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            ),
+            format!("the upgrade cannot start: {why}"),
         );
         e.details = Some(serde_json::json!({ "checks": blocking }));
         return Err(e);
@@ -919,7 +1062,11 @@ pub async fn create_upgrade(
         Err(e) => return Err(e.into()),
     }
     audit.detail(format!(
-        "cluster-upgrade start {} (nodes {}; packages {:?}{}, restart {:?}{})",
+        "cluster-upgrade {} {} (nodes {}; packages {:?}{}, restart {:?}{})",
+        match upgrade.spec.start_at {
+            Some(at) => format!("schedule at {}", at / 1000),
+            None => "start".into(),
+        },
         upgrade.name,
         upgrade
             .spec

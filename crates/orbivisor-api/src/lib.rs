@@ -127,6 +127,7 @@ pub mod node_power;
 mod numa;
 pub mod oidc;
 mod oidc_login;
+mod os_patches;
 mod overcommit_api;
 #[cfg(test)]
 mod overcommit_equivalence;
@@ -276,6 +277,7 @@ pub use key_ring::{KeyRing, KeyRingKeeper, KeyRingKeeperConfig};
 pub use lb_autoscale::{AUTOSCALE_INTERVAL, AutoscaleKeeper, AutoscaleTicker};
 pub use lb_proxy::ProxyTicker;
 pub use migration_disks::recheck_disk_record;
+pub use os_patches::{OsPatchAgent, OsPatchConfig, OsPatches};
 pub use overcommit_api::install_new_cluster_overcommit;
 pub use ovn_pins::{
     problems as ovn_pin_problems, publish as publish_ovn_pins, trusted_pins as trusted_ovn_pins,
@@ -441,6 +443,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(forecast::get_forecast))
         .routes(routes!(dashboard::forget_ports))
         .routes(routes!(updates::upgrade_node))
+        .routes(routes!(os_patches::check_os_patches))
         .routes(routes!(drain::drain_node))
         .routes(routes!(drain::unfreeze_node))
         .routes(routes!(drain::set_node_maintenance))

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use orbivisor_api::{
     AlertEngineConfig, AuditConfig, BackupJobSchedulerConfig, BalancerConfig, ClusterJanitorConfig,
-    Fencer, RemotePollerConfig, ReplicationSchedulerConfig, SnapshotSchedulerConfig,
+    Fencer, OsPatchConfig, RemotePollerConfig, ReplicationSchedulerConfig, SnapshotSchedulerConfig,
     TelemetryConfig, UpdatesConfig, VipAgentConfig,
 };
 use orbivisor_driver::ceph::{
@@ -960,6 +960,8 @@ pub struct UpdatesSection {
     pub systemctl: PathBuf,
     #[serde(default = "default_dpkg")]
     pub dpkg: PathBuf,
+    #[serde(default = "default_dnf")]
+    pub dnf: PathBuf,
     #[serde(default = "default_rpm")]
     pub rpm: PathBuf,
     /// 업그레이드 로그를 두는 디렉터리
@@ -985,6 +987,7 @@ impl Default for UpdatesSection {
             systemd_run: default_systemd_run(),
             systemctl: default_systemctl(),
             dpkg: default_dpkg(),
+            dnf: default_dnf(),
             rpm: default_rpm(),
             log_dir: default_log_dir(),
             poll: default_upgrade_poll(),
@@ -1020,6 +1023,20 @@ impl UpdatesSection {
     /// API의 업데이트 설정. 꺼졌으면 None이다.
     pub fn updates_config(&self) -> Option<UpdatesConfig> {
         self.enabled().then(|| self.units_config())
+    }
+
+    /// OS 보안 패치(계획 199)의 도구와 확인 간격. `enabled = false`거나 Linux가 아니면 없다.
+    pub fn os_patch_config(&self) -> Option<OsPatchConfig> {
+        (cfg!(target_os = "linux") && self.enabled != Some(false)).then(|| OsPatchConfig {
+            dnf: self.dnf.clone(),
+            apt_get: self.apt_get.clone(),
+            rpm: self.rpm.clone(),
+            running_kernel: "/proc/sys/kernel/osrelease".into(),
+            reboot_flag: "/run/reboot-required".into(),
+            kernel_links: vec!["/vmlinuz".into(), "/boot/vmlinuz".into()],
+            first_check: self.first_check,
+            check_interval: self.check_interval,
+        })
     }
 
     /// 꾸러미를 까는 일시 유닛의 설정(계획 152 — 업데이트를 확인하지 않는 RPM 노드에도 있다)
@@ -2120,6 +2137,9 @@ fn default_rpm() -> PathBuf {
 
 fn default_dpkg() -> PathBuf {
     "/usr/bin/dpkg".into()
+}
+fn default_dnf() -> PathBuf {
+    "/usr/bin/dnf".into()
 }
 fn default_log_dir() -> PathBuf {
     crate::layout::existing(Path::new("/var/log/orbivisor"))

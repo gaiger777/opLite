@@ -286,7 +286,7 @@ fn settling(app: &AppState, tasks: &[Task], settle: Duration, unix: u64) -> Resu
 
 fn upgrading(app: &AppState) -> Result<bool, ApiError> {
     let (_, upgrades) = app.cluster.list::<ClusterUpgradeSpec>()?;
-    Ok(upgrades.iter().any(|u| !u.status.state.is_finished()))
+    Ok(upgrades.iter().any(|u| u.status.state.is_active()))
 }
 
 /// 스스로 옮기지 않을 까닭: 클러스터 업그레이드, 비우는 중이거나 꺼지는 노드. 디스크 이동이 비우기와 같은 VM의 줄에서 겨루지

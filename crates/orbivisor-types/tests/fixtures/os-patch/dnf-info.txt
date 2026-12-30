@@ -1,0 +1,128 @@
+===============================================================================
+  Critical: kernel security, bug fix, and enhancement update
+===============================================================================
+  Update ID: RLSA-2026:105695
+       Type: security
+    Updated: 2026-12-17 15:12:32
+       Bugs: 2486449 - 
+           : 2502217 - 
+           : 2502444 - 
+           : 2507746 - 
+           : 2516354 - 
+           : 2516694 - 
+           : 2516911 - 
+           : 2517051 - 
+           : 2521409 - 
+           : 2525430 - 
+           : 2532028 - 
+           : 2532035 - 
+           : 2532094 - 
+           : 2532238 - 
+           : 2532439 - 
+           : 2532517 - 
+           : 2535164 - 
+           : 2535212 - 
+           : 2535348 - 
+           : 2535366 - 
+           : 2536179 - 
+           : 2536186 - 
+           : 2536524 - 
+           : 2536813 - 
+           : 2541074 - 
+           : 2541186 - 
+           : 2541328 - 
+           : 2541364 - 
+           : 2546368 - 
+           : 2546537 - 
+           : 2554974 - 
+           : 2565258 - 
+           : 2573766 - 
+           : 2576719 - 
+           : 2577577 - 
+           : 2577583 - 
+           : 2577611 - 
+           : RHEL-306385 - 
+       CVEs: CVE-2026-46280
+           : CVE-2026-53384
+           : CVE-2026-63994
+           : CVE-2026-64551
+           : CVE-2026-72383
+           : CVE-2026-72405
+           : CVE-2026-74302
+           : CVE-2026-74473
+           : CVE-2026-74597
+           : CVE-2026-80681
+           : CVE-2026-89476
+           : CVE-2026-89477
+           : CVE-2026-89478
+           : CVE-2026-89487
+           : CVE-2026-89560
+           : CVE-2026-89620
+           : CVE-2026-89843
+           : CVE-2026-89861
+           : CVE-2026-89932
+           : CVE-2026-90001
+           : CVE-2026-90172
+           : CVE-2026-90206
+           : CVE-2026-92508
+           : CVE-2026-92511
+           : CVE-2026-97524
+           : CVE-2026-97533
+           : CVE-2026-98108
+           : CVE-2026-98122
+           : CVE-2026-98171
+           : CVE-2026-98214
+           : CVE-2026-98614
+           : CVE-2026-99236
+           : CVE-2026-99302
+           : CVE-2026-99362
+           : CVE-2026-99659
+           : CVE-2026-99662
+           : CVE-2026-99707
+Description: The kernel packages contain the Linux kernel, the core of any Linux operating system.
+           : 
+           : Security Fix(es):
+           : 
+           : * kernel: lib: test_hmm: evict device pages on file close to avoid use-after-free (CVE-2026-46280)
+           : 
+   Severity: Critical
+
+===============================================================================
+  Important: bluez security, bug fix, and enhancement update
+===============================================================================
+  Update ID: RLSA-2026:113988
+       Type: security
+    Updated: 2026-12-23 09:15:57
+       Bugs: 2524132 - 
+           : 2524139 - 
+           : 2528163 - 
+           : 2534102 - 
+           : RHEL-258439 - 
+       CVEs: CVE-2026-19774
+           : CVE-2026-80185
+           : CVE-2026-80186
+           : CVE-2026-85218
+Description: The bluez packages contain the following utilities for use in Bluetooth applications: hcitool, hciattach, hciconfig, bluetoothd, l2ping, start scripts (Rocky Enterprise Software Foundation), and pcmcia configuration files. 
+           : 
+           : Security Fix(es):
+           : 
+           : * bluez: Stack Overflow in name2utf8 causes DoS and potential code execution (CVE-2026-80186)
+           : 
+   Severity: Important
+
+===============================================================================
+  Moderate: glib2 security update
+===============================================================================
+  Update ID: RLSA-2026:109207
+       Type: security
+    Updated: 2026-12-22 09:16:25
+       Bugs: 2473839 - 
+       CVEs: CVE-2026-86469
+Description: GLib provides the core application building blocks for libraries and applications written in C. It provides the core object system used in GNOME, the main loop implementation, and a large set of utility functions for strings and common data structures.
+           : 
+           : Security Fix(es):
+           : 
+           : * glib2: TOCTOU Symlink Race in `G_FILE_CREATE_REPLACE_DESTINATION` Fallback Path (CVE-2026-86469)
+           : 
+   Severity: Moderate
+

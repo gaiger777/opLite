@@ -264,6 +264,9 @@ pub(crate) async fn create_task_with_id(
     if op.needs_upgrade_rollback() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::UPGRADE_ROLLBACK)?;
     }
+    if op.needs_os_patching() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::OS_PATCHING)?;
+    }
     // 볼륨 스냅샷·복사 Task도 옛 노드가 풀지 못한다(계획 88).
     if op.needs_volume_snapshots() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::VOLUME_SNAPSHOTS)?;
@@ -484,6 +487,8 @@ pub struct TaskRunnerConfig {
     pub san: Arc<orbivisor_driver::san::SanHost>,
     /// 업데이트 묶음 준비·설치(계획 152). 없으면 그 Task는 실패한다.
     pub bundles: Option<Arc<crate::update_bundles::BundleInstaller>>,
+    /// OS 보안 패치(계획 199). dnf도 apt도 없는 노드에는 없다.
+    pub os_patches: Option<Arc<crate::os_patches::OsPatches>>,
     /// 시험 빌드(계획 118 `rolling-it`): 꾸러미 Task(`node-upgrade`)를 apt 대신 흉내 낸다 — 이 파일이 있으면 실패한다.
     pub fake_upgrade: Option<PathBuf>,
     /// 이동 입장 제어(계획 118)가 줄을 다시 보는 간격(기본 1초)
@@ -550,6 +555,7 @@ impl TaskRunnerConfig {
             restart: None,
             san: Arc::default(),
             bundles: None,
+            os_patches: None,
             fake_upgrade: None,
             admission_poll: Duration::from_secs(1),
             migration_progress_interval: Duration::from_secs(5),
@@ -1187,6 +1193,7 @@ fn start(
             task.spec.op,
             TaskOp::NodeUpgrade
                 | TaskOp::NodePackageInstall { .. }
+                | TaskOp::NodeOsPatch { .. }
                 // 다시 해도 같다(받은 파일은 해시로 보고 건너뛴다).
                 | TaskOp::NodeUpdatePrepare { .. }
                 | TaskOp::NodeRollbackCheck { .. }
@@ -1235,6 +1242,9 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::VmImport { .. }
             | TaskOp::NodeUpgrade
             | TaskOp::NodePackageInstall { .. }
+            | TaskOp::NodeOsPatch { .. }
+            // 명령마다 한도가 있다.
+            | TaskOp::NodeOsPatchCheck
             // 패키지 크기만큼 걸린다(전송이 멈추면·설치 시험이 길면 스스로 끝낸다).
             | TaskOp::NodeUpdatePrepare { .. }
             // 단계마다 한도가 있다.
@@ -1771,7 +1781,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             Some(updates) => boxed(|| updates.refresh_waiting(&ctx.cluster, ctx.config.node)).await,
             None => Err("updates are not enabled on this node".into()),
         },
-        TaskOp::NodeUpgrade | TaskOp::NodePackageInstall { .. }
+        TaskOp::NodeUpgrade | TaskOp::NodePackageInstall { .. } | TaskOp::NodeOsPatch { .. }
             if ctx.config.fake_upgrade.is_some() =>
         {
             boxed(|| restart::fake_upgrade(ctx)).await
@@ -1790,6 +1800,20 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
                 boxed(|| updates.upgrade(&ctx.cluster, ctx.config.node, task.id, resume)).await
             }
             None => Err("updates are not enabled on this node".into()),
+        },
+        TaskOp::NodeOsPatchCheck => match &ctx.config.os_patches {
+            Some(p) => {
+                let checked = boxed(|| p.refresh(&ctx.cluster, ctx.config.node)).await;
+                checked.and_then(|e| e.map_or(Ok(()), Err))
+            }
+            None => Err("this node has neither dnf nor apt".into()),
+        },
+        TaskOp::NodeOsPatch { scope } => match &ctx.config.os_patches {
+            Some(p) => {
+                return boxed(|| p.install(&ctx.cluster, ctx.config.node, task.id, *scope, resume))
+                    .await;
+            }
+            None => Err("this node has neither dnf nor apt".into()),
         },
         TaskOp::NodeUpdatePrepare { bundle } => match &ctx.config.bundles {
             Some(b) => boxed(|| b.prepare(ctx.config.node, *bundle)).await,
