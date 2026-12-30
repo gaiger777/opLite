@@ -414,7 +414,8 @@ struct ConditionArgs {
     /// ft_seed_failed(재이중화가 반복해서 실패하는 VM), usb_disconnected(USB 장치가 연결되지 않은 VM, 계획 187),
     /// node_fc_port_down(FC 포트의 링크가 끊긴 노드, 계획 189), ceph_fs_down(active MDS가 없어 응답하지 않는 CephFS 풀, 계획 194)·
     /// ceph_fs_no_standby(standby MDS가 없는 CephFS 풀), share_nearly_full(크기 제한의 90 %를 넘은 공유 폴더, 계획 194)·
-    /// share_failed(공유 폴더 서비스가 중단된 VM)
+    /// share_failed(공유 폴더 서비스가 중단된 VM), s3_down(응답하는 S3 게이트웨이 없음, 계획 195)·
+    /// s3_gateway_down(응답하지 않는 S3 게이트웨이)
     #[arg(long = "condition", value_name = "KIND", value_parser = parse_sdn_condition)]
     sdn: Option<String>,
     /// `--condition ha_capacity_insufficient`의 임계값: insufficient(시작할 수 없는 HA VM, 기본) 또는 degraded(용량 초과·규칙 위반도)
@@ -502,6 +503,8 @@ const SDN_CONDITIONS: &[&str] = &[
     "ceph_fs_no_standby",
     "share_nearly_full",
     "share_failed",
+    "s3_down",
+    "s3_gateway_down",
 ];
 
 fn parse_sdn_condition(s: &str) -> Result<String, String> {
@@ -1994,6 +1997,8 @@ mod tests {
             "ceph_fs_no_standby",
             "share_nearly_full",
             "share_failed",
+            "s3_down",
+            "s3_gateway_down",
         ] {
             assert_eq!(
                 rule_create(&["r", "--condition", kind]).unwrap()["spec"]["condition"],

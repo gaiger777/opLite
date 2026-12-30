@@ -1419,6 +1419,18 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // S3 게이트웨이가 답하지 않음(계획 195): Ceph 상태 `rgw`·`rgw_down`과 노드의 온라인
+                AlertCondition::S3Down | AlertCondition::S3GatewayDown => {
+                    match s3_findings(self.cluster(), &rule.spec, &rule.spec.condition, nodes) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "S3 was disabled or the gateway was removed.",
+                        ),
+                        None => continue,
+                    }
+                }
                 // 공유 폴더(계획 194 2부): 폴더의 상태와 VM 상태 `failed_shares`
                 AlertCondition::ShareNearlyFull => match share_full_findings(self.cluster()) {
                     Some(f) => self.subject_rule(now, &rule, f, "The shared folder was deleted."),
@@ -1641,6 +1653,7 @@ impl Engine {
         let usb = all_have(nodes, USB_REDIRECT);
         let fc = all_have(nodes, FC_SAN);
         let ceph_fs = all_have(nodes, orbivisor_types::node::CEPH_FS);
+        let ceph_s3 = all_have(nodes, orbivisor_types::node::CEPH_S3);
         let shares = all_have(nodes, orbivisor_types::node::SHARED_FOLDERS);
         let reclaim = all_have(nodes, orbivisor_types::node::MEMORY_RECLAIM);
         let eligible = |spec: &AlertRuleSpec| {
@@ -1672,6 +1685,7 @@ impl Engine {
                 && (usb || !spec.condition.is_usb())
                 && (fc || !spec.condition.is_fc())
                 && (ceph_fs || !spec.condition.is_ceph_fs())
+                && (ceph_s3 || !spec.condition.is_ceph_s3())
                 && (shares || !spec.condition.is_share())
                 && (reclaim || !spec.condition.is_memory_reclaim())
                 && (vm_ft || !spec.condition.is_ft())
@@ -3148,6 +3162,87 @@ pub(super) fn ceph_fs_findings(
     Some(findings.collect())
 }
 
+/// S3를 켠 클러스터에서 `condition`이 맞는지(계획 195): `s3_down`은 클러스터 하나(답하는 게이트웨이가 없음), `s3_gateway_down`은 유지보수
+/// 중이 아닌 게이트웨이 노드마다. 꺼진 노드의 게이트웨이도 답하지 않는 것이다. 읽지 못하면 None
+pub(super) fn s3_findings(
+    c: &Cluster,
+    spec: &AlertRuleSpec,
+    condition: &AlertCondition,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::ceph::{CEPH_NAME, CephSpec};
+    let ceph = c.get_by_name::<CephSpec>(CEPH_NAME).ok()?;
+    let Some((s3, status)) = ceph.and_then(|c| Some((c.spec.s3?, c.status))) else {
+        return Some(Vec::new());
+    };
+    let why = |n: &Node| {
+        if !n.status.online {
+            Some(format!("Node {} is offline.", n.name))
+        } else if status.rgw_down.contains(&n.id) {
+            Some(format!(
+                "The S3 gateway on node {} does not answer on port {}. Check `systemctl status \
+                 ceph-radosgw@{}` on that node.",
+                n.name,
+                s3.port,
+                orbivisor_types::s3::rgw_name(&n.name)
+            ))
+        } else {
+            None
+        }
+    };
+    let gateways = || nodes.iter().filter(|n| status.rgw.contains(&n.id));
+    if matches!(condition, AlertCondition::S3GatewayDown) {
+        let watched = gateways().filter(|n| !n.spec.maintenance && spec.applies_to_node(&n.name));
+        let found = watched.map(|n| {
+            let detail = why(n);
+            (super::trees::node_subject(n), detail.is_some(), detail)
+        });
+        return Some(found.collect());
+    }
+    // S3 주소가 있으면 유지보수 중인 노드의 게이트웨이는 답해도 닿을 수 없다.
+    let away = |n: &Node| {
+        (n.spec.maintenance && !s3.addresses.is_empty())
+            .then(|| format!("Node {} is in maintenance and holds no S3 address.", n.name))
+    };
+    let mut lines: Vec<String> = gateways()
+        .filter_map(|n| why(n).or_else(|| away(n)))
+        .collect();
+    let answers = lines.len() < gateways().count();
+    // S3를 켜는 Task가 첫 게이트웨이를 만드는 동안은 멈춘 것이 아니다.
+    let starting = || {
+        let tasks = c.list::<orbivisor_types::task::TaskSpec>().ok()?.1;
+        Some(tasks.iter().any(|t| {
+            matches!(
+                t.spec.op,
+                TaskOp::CephS3Enable { .. } | TaskOp::CephS3Disable
+            ) && !t.status.state.is_finished()
+        }))
+    };
+    let down = !answers && !starting()?;
+    if status.rgw.is_empty() {
+        lines.push(
+            "S3 is enabled but no node runs a gateway. Add one with `orbivisorctl ceph rgw add NODE`."
+                .into(),
+        );
+    }
+    let detail = down.then(|| {
+        format!(
+            "No S3 gateway answers, so no bucket can be used.\n{}",
+            lines.join("\n")
+        )
+    });
+    let cluster = c.list::<ClusterSpec>().ok()?.1.into_iter().next()?;
+    let subject = AlertSubject {
+        kind: SubjectKind::Cluster,
+        id: cluster.id,
+        name: cluster.name,
+        node: None,
+        port: None,
+        component: None,
+    };
+    Some(vec![(subject, down, detail)])
+}
+
 /// 공유 LVM 풀마다 경로가 일부 끊긴 노드(계획 181)
 pub(super) fn path_down_findings(
     c: &Cluster,
@@ -3445,10 +3540,13 @@ fn installed_defaults(mark: &orbivisor_types::settings::AlertsStatus) -> Vec<Str
     names
 }
 
-/// 이 노드 공개 리스너가 낼 수 있는 인증서와 내부 노드 인증서 가운데 가장 먼저 끝나는 것까지 남은 날(계획 73 §11.6).
+/// 이 노드의 공개 리스너가 낼 수 있는 인증서, 내부 노드 인증서, 이 노드의 S3 게이트웨이가 쓰는 인증서(계획 195) 가운데 가장 먼저 끝나는 것까지
+/// 남은 날(계획 73 §11.6).
 /// 읽을 인증서가 없으면(시험·위트니스) None이다.
 pub(super) fn cert_days(state: &AppState) -> Option<f64> {
-    crate::acme::soonest_expiry(&state.acme)
+    let s3 = crate::s3_agent::certificate_expiry(&state.cluster, state.node);
+    let own = crate::acme::soonest_expiry(&state.acme);
+    (own.into_iter().chain(s3).min())
         .map(|not_after| (not_after - crate::backups::now() as i64) as f64 / 86_400.0)
 }
 

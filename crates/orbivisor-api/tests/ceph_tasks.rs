@@ -1848,7 +1848,15 @@ fn fs_pool() -> orbivisor_types::storage::StoragePool {
     Resource::new("files", spec)
 }
 
-/// 차례 재시작(계획 194): MDS는 맨 뒤이고, 한 노드가 다시 standby가 되어야 끝난다. 꾸러미에 `ceph-mds`가 든다.
+async fn update_spec(c: &Ceph, id: Uuid, change: impl FnOnce(&mut CephSpec)) {
+    let ceph = c.env.cluster.get::<CephSpec>(id).unwrap().unwrap();
+    let mut spec = ceph.spec;
+    change(&mut spec);
+    let write = c.env.cluster.update_spec(id, None, ceph.labels, &spec);
+    write.await.unwrap();
+}
+
+/// 차례 재시작(계획 194): MDS는 뒤쪽이고, 한 노드가 다시 standby가 되어야 끝난다. 꾸러미에 `ceph-mds`가 든다.
 #[tokio::test]
 async fn rolling_restart_ends_with_the_metadata_servers() {
     let c = Ceph::start().await;
@@ -1873,8 +1881,15 @@ async fn rolling_restart_ends_with_the_metadata_servers() {
     ready.mons = vec![mon(me, "node1", "127.0.0.1")];
     ready.mgrs = vec![me];
     ready.mds = vec![me];
+    ready.rgw = vec![me];
     ready.fs = Some("files".into());
     let id = with_fs_key(&c, ready).await;
+    // 게이트웨이(계획 195)는 MDS보다도 뒤다.
+    let on = update_spec(&c, id, |spec| spec.s3 = Some(s3()));
+    on.await;
+    let rgw = h.path("var/lib/ceph/radosgw/ceph-rgw.node1");
+    std::fs::create_dir_all(&rgw).unwrap();
+    std::fs::write(rgw.join("keyring"), "k").unwrap();
     let task = c
         .run(TaskOp::CephRollingRestart { upgrade: true }, id)
         .await;
@@ -1891,6 +1906,7 @@ async fn rolling_restart_ends_with_the_metadata_servers() {
             "systemctl restart ceph-mon@node1",
             "systemctl restart ceph-mgr@node1",
             "systemctl restart ceph-mds@node1",
+            "systemctl restart ceph-radosgw@rgw.node1",
         ]
     );
     let upgrades: Vec<String> = h
@@ -1900,7 +1916,7 @@ async fn rolling_restart_ends_with_the_metadata_servers() {
         .filter(|l| l.contains("--only-upgrade"))
         .collect();
     assert_eq!(upgrades.len(), 1, "{upgrades:?}");
-    assert!(upgrades[0].ends_with(" ceph-mds"), "{upgrades:?}");
+    assert!(upgrades[0].ends_with(" ceph-mds radosgw"), "{upgrades:?}");
 }
 
 /// 키 교체(계획 194): 마운트 키도 새 이름으로 만들어 노드의 비밀 파일에 쓰고 풀의 사용자를 바꾼다. 옛 마운트 이름의 세션이 있으면

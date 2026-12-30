@@ -1123,6 +1123,8 @@ async fn removing_a_ceph_node_forgets_its_daemons() {
     status.mgrs.push(dead);
     status.osd_nodes = vec![dead, c.env.node];
     status.mds = vec![dead, c.env.node];
+    status.rgw = vec![dead, c.env.node];
+    status.rgw_down = vec![dead];
     c.create(status).await;
 
     let (code, body) = c.admin.delete("/nodes/dead").await;
@@ -1142,6 +1144,7 @@ async fn removing_a_ceph_node_forgets_its_daemons() {
              (ceph osd purge ID --yes-i-really-mean-it)",
             "node \"dead\" ran a Ceph manager; remove its key by hand with: ceph auth del mgr.dead",
             "node \"dead\" ran a Ceph metadata server; remove its key by hand with: ceph auth del mds.dead",
+            "node \"dead\" ran an S3 gateway; remove its key by hand with: ceph auth del client.rgw.dead",
         ]
     );
     let status = c.ceph().unwrap().status;
@@ -1149,6 +1152,7 @@ async fn removing_a_ceph_node_forgets_its_daemons() {
         let mut want = c.ready();
         want.osd_nodes = vec![c.env.node];
         want.mds = vec![c.env.node];
+        want.rgw = vec![c.env.node];
         want
     });
 
@@ -1991,6 +1995,54 @@ async fn maintenance_of_a_metadata_server_node() {
         "{body}"
     );
     assert_eq!(c.count(&format!("{ask} node3")), 0);
+}
+
+/// 계획 195: 게이트웨이 노드가 유지보수로 들어가면 그 S3 주소를 맡을 게이트웨이가 남아야 한다(답하지 않거나 유지보수 중이거나 꺼진 것은
+/// 세지 않는다). Ceph에는 묻지 않는다.
+#[tokio::test]
+async fn the_last_gateway_node_warns_before_maintenance() {
+    let c = Ceph::start().await;
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, true).await;
+    let node3 = add_node(&c.env, "node3", "127.0.0.3:1", false, true).await;
+    let node4 = add_node(&c.env, "node4", "127.0.0.4:1", false, false).await;
+    let mut status = c.ready();
+    status.rgw = vec![node2, node3, node4];
+    status.rgw_down = vec![node3];
+    c.create(status.clone()).await;
+    let maintain = async |node: Uuid, force: bool| {
+        let path = format!("/nodes/{node}/maintenance");
+        let body = json!({ "enabled": true, "force": force });
+        c.admin.post(&path, body).await
+    };
+    let refused = |(code, body): (StatusCode, Value)| {
+        assert_eq!(code, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "ceph_not_ok_to_stop");
+        let why = message(&body);
+        assert!(why.contains("no other S3 gateway"), "{why}");
+    };
+    refused(maintain(node2, false).await);
+    status.rgw_down.clear();
+    c.set_status(status).await;
+    let (code, body) = maintain(node2, false).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    refused(maintain(node3, false).await);
+    let (code, body) = maintain(node3, true).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert!(c.fake.calls().is_empty(), "{:?}", c.fake.calls());
+}
+
+/// 계획 195: 차례 재시작은 게이트웨이도 다시 켜므로 그 노드도 켜져 있어야 한다.
+#[tokio::test]
+async fn a_rolling_restart_needs_the_gateway_nodes_online() {
+    let c = Ceph::start().await;
+    c.report();
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, false).await;
+    let mut status = c.ready();
+    status.rgw = vec![node2];
+    c.create(status).await;
+    let (code, body) = c.admin.post("/ceph/restart", json!({})).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "node_offline");
 }
 
 /// 계획 194: 상태에 파일 시스템의 MDS와 사용량이 있다. 파일 시스템이 없으면 `ceph fs status`를 부르지 않는다.

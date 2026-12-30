@@ -132,6 +132,7 @@ impl Run<'_> {
         update_ceph(&self.ctx.cluster, |s| {
             let before = s.rgw.len();
             s.rgw.retain(|n| *n != node);
+            s.rgw_down.retain(|n| *n != node);
             s.rgw.len() != before
         })
         .await?;
@@ -293,7 +294,7 @@ impl Run<'_> {
             if wide {
                 s.wide.clear();
             }
-            s.s3_trouble.take().is_some() || wide
+            wide
         })
         .await?;
         let old = self.spec().s3.as_ref().map(ips).unwrap_or_default();

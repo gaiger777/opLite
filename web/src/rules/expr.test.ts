@@ -61,6 +61,8 @@ it.each([
   "ceph_fs_no_standby",
   "usb_disconnected",
   "share_nearly_full",
+  "s3_down",
+  "s3_gateway_down",
   "share_failed",
   "node_untrusted",
   "ft_unprotected",

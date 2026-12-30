@@ -1671,7 +1671,7 @@ pub(crate) type StopGuard = tokio::sync::MutexGuard<'static, ()>;
 
 /// 노드 `node`가 Ceph 데몬 노드면 지금 멈춰도 되는지 Ceph에 묻는다(계획 130-3 — 유지보수 들어가기·비우기 전). 그 노드와 이미
 /// 유지보수 중인 노드의 OSD를 함께 멈추면 PG가 멈추거나(`ceph osd ok-to-stop`) 그 mon을 멈추면 정족수를 잃으면(`ceph mon
-/// ok-to-stop`) 409 `ceph_not_ok_to_stop`(Ceph의 까닭 그대로). 묻지 못해도 같은 409다(`force`로 넘긴다). Ceph가 없거나 준비되지
+/// ok-to-stop`) 409 `ceph_not_ok_to_stop`(Ceph의 까닭 그대로). S3 주소를 맡을 다른 게이트웨이(계획 195)가 없어도 같다. 묻지 못해도 같은 409다(`force`로 넘긴다). Ceph가 없거나 준비되지
 /// 않았거나 그 노드에 데몬이 없거나 아직 `ceph-maintenance`를 모르는 노드가 있으면 묻지 않는다. 돌려주는 잠금은 유지보수 표시를
 /// 쓸 때까지 쥔다.
 pub(crate) async fn check_ok_to_stop(state: &AppState, node: &Node) -> Result<StopGuard, ApiError> {
@@ -1687,9 +1687,9 @@ pub(crate) async fn check_ok_to_stop(state: &AppState, node: &Node) -> Result<St
     let mon = ceph.status.mons.iter().find(|m| m.node == node.id).cloned();
     let fs = crate::ceph_fs::made(&ceph);
     let fs = fs.filter(|_| ceph.status.mds.contains(&node.id));
-    if mon.is_none() && fs.is_none() && !ceph.status.osd_nodes.contains(&node.id) {
-        return Ok(guard);
-    }
+    let (_, nodes) = state.cluster.list::<NodeSpec>()?;
+    // 유지보수 중인(곧 멈출) 노드의 데몬은 이어받지 못한다. Ceph는 그 MDS도 이어받을 것으로 센다.
+    let stays = |n: &Node| n.id != node.id && n.status.online && !n.spec.maintenance;
     let refuse = |why: String| {
         ApiError::conflict(
             "ceph_not_ok_to_stop",
@@ -1700,6 +1700,16 @@ pub(crate) async fn check_ok_to_stop(state: &AppState, node: &Node) -> Result<St
             ),
         )
     };
+    let rgw = &ceph.status.rgw;
+    let serves = |n: &Node| rgw.contains(&n.id) && !ceph.status.rgw_down.contains(&n.id);
+    if rgw.contains(&node.id) && !nodes.iter().any(|n| stays(n) && serves(n)) {
+        return Err(refuse(
+            "no other S3 gateway would take over, so S3 would stop".into(),
+        ));
+    }
+    if mon.is_none() && fs.is_none() && !ceph.status.osd_nodes.contains(&node.id) {
+        return Ok(guard);
+    }
     // 노드 사이 오류의 자세한 글은 로그에만 남긴다(위임받은 사람에게 내부 주소를 보이지 않게).
     let unreadable = |e: &str| {
         tracing::warn!(node = %node.name, error = %e, "cannot ask Ceph whether the node may stop");
@@ -1713,13 +1723,8 @@ pub(crate) async fn check_ok_to_stop(state: &AppState, node: &Node) -> Result<St
         return Err(unreadable(&view.error.unwrap_or_default()));
     }
     // 이미 유지보수 중인 노드의 OSD도 함께 묻는다(둘이 따로따로 괜찮아도 함께는 안 될 수 있다).
-    let (_, nodes) = state.cluster.list::<NodeSpec>()?;
-    // Ceph는 유지보수 중인(곧 멈출) 노드의 MDS도 이어받을 것으로 센다.
-    let takes_over = |n: &Node| {
-        n.id != node.id && n.status.online && !n.spec.maintenance && ceph.status.mds.contains(&n.id)
-    };
     if let Some(fs) = fs
-        && !nodes.iter().any(takes_over)
+        && !(nodes.iter()).any(|n| stays(n) && ceph.status.mds.contains(&n.id))
     {
         return Err(refuse(format!(
             "no other metadata server would take over the file system {fs}"
@@ -1805,7 +1810,8 @@ pub async fn restart_ceph(
         .map(|m| m.node)
         .chain(ceph.status.mgrs.iter().copied())
         .chain(ceph.status.osd_nodes.iter().copied())
-        .chain(ceph.status.mds.iter().copied());
+        .chain(ceph.status.mds.iter().copied())
+        .chain(ceph.status.rgw.iter().copied());
     for id in daemons {
         check_online(&state, id)?;
     }
@@ -1834,7 +1840,7 @@ pub async fn restart_ceph(
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
-/// 클러스터에서 뺀 노드 `node`를 Orbivisor의 Ceph 기록(`mons`·`mgrs`·`osd_nodes`·`mds`)에서 뺀다. Ceph 쪽(monmap·OSD)은
+/// 클러스터에서 뺀 노드 `node`를 Orbivisor의 Ceph 기록(`mons`·`mgrs`·`osd_nodes`·`mds`·`rgw`)에서 뺀다. Ceph 쪽(monmap·OSD)은
 /// 바꾸지 않으므로 손으로 치울 명령을 경고로 돌려준다(Ceph 데몬 노드가 아니었으면 없음).
 pub(crate) async fn forget_node(state: &AppState, node: &Node) -> Result<Vec<String>, ApiError> {
     loop {
@@ -1846,6 +1852,8 @@ pub(crate) async fn forget_node(state: &AppState, node: &Node) -> Result<Vec<Str
         status.mgrs.retain(|n| *n != node.id);
         status.osd_nodes.retain(|n| *n != node.id);
         status.mds.retain(|n| *n != node.id);
+        status.rgw.retain(|n| *n != node.id);
+        status.rgw_down.retain(|n| *n != node.id);
         if status == ceph.status {
             return Ok(Vec::new());
         }
@@ -1885,6 +1893,13 @@ pub(crate) async fn forget_node(state: &AppState, node: &Node) -> Result<Vec<Str
                  mds.{}",
                 node.name,
                 orbivisor_types::ceph::mds_name(&node.name)
+            ));
+        }
+        if ceph.status.rgw.contains(&node.id) {
+            warnings.push(format!(
+                "node {:?} ran an S3 gateway; remove its key by hand with: ceph auth del client.{}",
+                node.name,
+                orbivisor_types::s3::rgw_name(&node.name)
             ));
         }
         tracing::info!(node = %node.name, "removed a deleted node from the Ceph cluster record");

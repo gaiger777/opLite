@@ -12082,6 +12082,12 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "share_failed";
+        } | {
+            /** @enum {string} */
+            kind: "s3_down";
+        } | {
+            /** @enum {string} */
+            kind: "s3_gateway_down";
         };
         /**
          * @description 비교
@@ -13592,6 +13598,8 @@ export interface components {
             /** @description 교체하는 동안의 옛 CA. 노드가 요청에 서명한 키의 인증서는 이것이 냈을 수 있다. */
             old_ca_pem?: string;
             requests: components["schemas"]["CaRequestView"][];
+            /** @description S3 게이트웨이의 인증서에 넣는 이름(클러스터 CA가 내는 S3가 없으면 비어 있다) */
+            s3_names: string[];
         };
         /** @description 교체에서 본 노드 하나 */
         CaRotationNode: {
@@ -13908,7 +13916,7 @@ export interface components {
          * @description 차례 재시작에서 노드가 다시 켤 데몬(계획 130-3)
          * @enum {string}
          */
-        CephDaemon: "mon" | "mgr" | "osd" | "mds";
+        CephDaemon: "mon" | "mgr" | "osd" | "mds" | "rgw";
         /** @description 이레이저 코딩 `k`(데이터 조각)+`m`(패리티 조각) */
         CephEc: {
             /** Format: int32 */
@@ -14288,6 +14296,20 @@ export interface components {
             /** @description 노드마다 Ceph 꾸러미를 저장소의 새 판으로 올린 뒤 다시 켠다. */
             upgrade?: boolean;
         };
+        /** @description S3 게이트웨이의 설정. 옛 노드는 이 칸을 풀지 못하므로 기능 `ceph-s3`가 모든 노드에 있을 때만 적는다. */
+        CephS3: {
+            /** @description 게이트웨이가 답하는 노드에만 붙는 주소(`10.0.0.50/24`). 비면 노드의 주소를 쓴다(앞에 부하 분산기를 둔 곳). */
+            addresses?: string[];
+            /** @description 쓸 인증서. 없으면 클러스터 CA가 낸다. */
+            certificate?: components["schemas"]["LbCertRef"];
+            /** @description 클라이언트가 쓰는 이름(`s3.example.com`). 버킷은 `버킷.host`로도 불린다. */
+            host: string;
+            /**
+             * Format: int32
+             * @default 443
+             */
+            port: number;
+        };
         /** @description `GET /ceph/status`의 응답: 보고서와, 지금 읽지 못해 마지막으로 읽은 보고서를 돌려줄 때의 표시 */
         CephStatusView: components["schemas"]["CephReport"] & {
             /** @description 지금 읽지 못한 이유(`stale`일 때) */
@@ -14330,9 +14352,9 @@ export interface components {
          * @description 서명받을 인증서의 쓰임
          * @enum {string}
          */
-        CertPurpose: "node" | "api";
+        CertPurpose: "node" | "api" | "s3";
         /** @enum {string} */
-        CertificateInstall: "api" | "none" | "load_balancer";
+        CertificateInstall: "api" | "none" | "load_balancer" | "s3";
         /** @enum {string} */
         CertificateKey: "ecdsa-p256" | "ecdsa-p384" | "rsa2048";
         /** @description 인증서에서 바꿀 값(주어진 것만). 이름·범위·도전·키가 바뀌면 리더가 다음 틱에 다시 받는다. */
@@ -39355,6 +39377,27 @@ export interface components {
             policy?: components["schemas"]["CephPoolPolicy"];
             /** Format: int32 */
             size: number;
+        } | {
+            /** @enum {string} */
+            kind: "ceph-rgw-add";
+        } | {
+            /** @enum {string} */
+            kind: "ceph-rgw-remove";
+        } | {
+            /** @enum {string} */
+            kind: "ceph-s3-enable";
+            nodes: string[];
+            policy?: components["schemas"]["CephPoolPolicy"];
+            s3: components["schemas"]["CephS3"];
+            /** Format: int32 */
+            size: number;
+        } | {
+            /** @enum {string} */
+            kind: "ceph-s3-set";
+            s3: components["schemas"]["CephS3"];
+        } | {
+            /** @enum {string} */
+            kind: "ceph-s3-disable";
         } | {
             /** @enum {string} */
             kind: "share-create";

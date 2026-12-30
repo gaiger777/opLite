@@ -553,6 +553,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "node_joined":
     case "node_unstable":
     case "node_fc_port_down":
+    case "s3_gateway_down":
     case "hw_psu_redundancy_lost":
     case "hw_psu_failed":
     case "hw_fan_failed":
@@ -592,6 +593,7 @@ export function subjectOf(kind: LeafKind): Subject {
       return "node";
     case "gpu_pool_exhausted":
       return "gpu_pool";
+    case "s3_down":
     case "capacity_runway":
       return "cluster";
     case "sdn_quorum_lost":
@@ -760,6 +762,8 @@ const OTHER_KINDS: Record<Exclude<LeafKind, (typeof TREE_KINDS)[number]>, true> 
   ft_seed_failed: true,
   usb_disconnected: true,
   share_nearly_full: true,
+  s3_down: true,
+  s3_gateway_down: true,
   share_failed: true,
   pool_lock_host_conflict: true,
   pool_path_down: true,

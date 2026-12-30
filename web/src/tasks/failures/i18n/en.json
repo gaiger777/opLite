@@ -583,6 +583,14 @@
       "cause": "The service on the node that serves a shared folder of a running VM stopped. The VM keeps running, but access to files in that folder hangs or fails in the guest.",
       "fix": "Find the stopped shared folder on the Hardware tab of the VM, then power the VM off and on. A restart inside the guest does not help. If it happens again, check the opl-fs service errors in the node logs."
     },
+    "s3_down": {
+      "cause": "No S3 gateway answers, so reads and writes of every bucket have stopped. The data is still in Ceph.",
+      "fix": "Check the power and network of the nodes in the alert. If a node is on, check the ceph-radosgw service errors in the node logs. If Ceph itself is down, recover Ceph first. If there is no gateway, add one under Storage › Ceph."
+    },
+    "s3_gateway_down": {
+      "cause": "The S3 gateway on the node does not answer. Its S3 addresses move to another gateway, but S3 stops if the remaining gateways fail too.",
+      "fix": "Check that the node is on. If it is, check the ceph-radosgw service errors in the node logs. If the gateway is no longer needed, remove it."
+    },
     "usb_disconnected": {
       "cause": "A USB device of a running VM has not been connected for more than 5 minutes: the device was unplugged, the node it is plugged into stopped, or the network between the nodes failed. The VM keeps running but cannot use the device.",
       "fix": "Read the state and the reason under USB devices of the VM. Plug the device back into its node or start that node; it connects again by itself and the alert clears. If you moved the device to another node, remove it from the VM and add it again."

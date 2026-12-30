@@ -292,6 +292,8 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   evpn_down: true,
   usb_disconnected: true,
   share_nearly_full: true,
+  s3_down: true,
+  s3_gateway_down: true,
   share_failed: true,
   node_fc_port_down: true,
   node_link_down: true,

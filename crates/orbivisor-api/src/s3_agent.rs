@@ -141,6 +141,22 @@ pub(crate) fn ca_names(cluster: &Cluster) -> Result<Vec<String>, ClusterError> {
     Ok(s3.map(|s3| s3.cert_names()).unwrap_or_default())
 }
 
+/// 게이트웨이 노드 `node`가 쓰는 올린 인증서나 ACME 인증서가 끝나는 때(유닉스 초). 클러스터 CA가 낸 것은 저절로 바뀌므로 없다.
+pub(crate) fn certificate_expiry(cluster: &Cluster, node: Uuid) -> Option<i64> {
+    let ceph = cluster.get_by_name::<CephSpec>(CEPH_NAME).ok()??;
+    let s3 = ceph.spec.s3.filter(|_| ceph.status.rgw.contains(&node))?;
+    match s3.certificate? {
+        LbCertRef::Uploaded(id) => {
+            let cert = cluster.get::<TlsCertificateSpec>(id).ok()??;
+            Some(crate::acme::ari::leaf(&cert.spec.chain_pem).ok()?.not_after)
+        }
+        LbCertRef::Acme(id) => {
+            let cert = cluster.get::<CertificateSpec>(id).ok()??;
+            Some(cert.status.shared?.not_after)
+        }
+    }
+}
+
 /// 게이트웨이 노드 `node`가 맡을 수 있는 S3 주소. 게이트웨이 노드가 아니면 비어 있다.
 pub(crate) fn addresses(cluster: &Cluster, node: Uuid) -> Vec<VipAddress> {
     let Ok(Some(ceph)) = cluster.get_by_name::<CephSpec>(CEPH_NAME) else {
@@ -318,6 +334,25 @@ impl S3Gateway {
         ceph.spec.s3.filter(|_| mine)
     }
 
+    /// 이 노드의 게이트웨이가 답하지 않는지를 상태 `rgw_down`에 적는다(경보가 본다).
+    async fn record(&self, down: bool) -> Result<(), String> {
+        let ceph = self.cluster.get_by_name::<CephSpec>(CEPH_NAME);
+        let ceph = ceph.map_err(|e| e.to_string())?;
+        if ceph.is_none_or(|c| c.status.rgw_down.contains(&self.node) == down) {
+            return Ok(());
+        }
+        let node = self.node;
+        let write = crate::tasks::update_ceph_status(&self.cluster, move |s| {
+            let known = s.rgw_down.contains(&node);
+            s.rgw_down.retain(|n| *n != node);
+            if down && s.rgw.contains(&node) {
+                s.rgw_down.push(node);
+            }
+            s.rgw_down.contains(&node) != known
+        });
+        write.await
+    }
+
     /// 도는 게이트웨이의 인증서를 맞춘다. 아직 만들지 않은 게이트웨이는 Task가 한다.
     async fn renew(&self, s3: &CephS3) -> Result<(), String> {
         let _files = self.files.lock().await;
@@ -355,6 +390,7 @@ async fn run(gateway: Arc<S3Gateway>, mut shutdown: oneshot::Receiver<()>) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut failures = 0;
     let mut certs = tokio::time::Instant::now();
+    let mut record_at = certs;
     let mut last_error = None;
     loop {
         tokio::select! {
@@ -375,6 +411,14 @@ async fn run(gateway: Arc<S3Gateway>, mut shutdown: oneshot::Receiver<()>) {
             failures += 1;
             if failures >= PROBE_FAILURES && answers.swap(false, Ordering::SeqCst) {
                 tracing::warn!("the S3 gateway does not answer");
+            }
+        }
+        // 한 번 답하지 않은 것은 아직 모르는 것이다.
+        let known = failures == 0 || failures >= PROBE_FAILURES;
+        if known && tokio::time::Instant::now() >= record_at {
+            if let Err(e) = gateway.record(failures > 0).await {
+                tracing::warn!(error = %e, "cannot record the state of the S3 gateway");
+                record_at = tokio::time::Instant::now() + CERT_EVERY;
             }
         }
         if tokio::time::Instant::now() < certs {

@@ -515,6 +515,8 @@ async fn an_s3_address_follows_the_answering_gateway() {
 
     gw.up.store(false, Ordering::SeqCst);
     wait_for("the released address", || !net.held()).await;
+    // 경보가 보도록 답하지 않는 것을 상태에 적는다.
+    wait_for("the recorded gateway", || rgw_down(&env) == [env.node]).await;
     let released = Instant::now();
     wait_for("the other gateway", || owners(&env.cluster)[S3] == n2).await;
     let took = released.elapsed();
@@ -522,6 +524,7 @@ async fn an_s3_address_follows_the_answering_gateway() {
     // 다시 답해도 살아 있는 주인에게서 가져오지 않는다.
     gw.up.store(true, Ordering::SeqCst);
     wait_for("healthy", || gw.health.answers()).await;
+    wait_for("the cleared record", || rgw_down(&env).is_empty()).await;
     tokio::time::sleep(LEASE).await;
     assert!(!net.held());
     other.stop().await;
@@ -529,6 +532,55 @@ async fn an_s3_address_follows_the_answering_gateway() {
 
     agent.shutdown().await;
     assert!(!net.held());
+    gw.agent.shutdown().await;
+    m.shutdown().await;
+}
+
+fn rgw_down(env: &Env) -> Vec<Uuid> {
+    let ceph = env.cluster.get_by_name::<CephSpec>(CEPH_NAME);
+    ceph.unwrap().unwrap().status.rgw_down
+}
+
+/// 유지보수로 들어가면 S3 주소를 떼고, 리스를 기다리지 않고 다른 게이트웨이로 간다. API를 맡지 않는 노드도 S3 주소는 맡는다.
+#[tokio::test]
+async fn maintenance_moves_the_s3_address_first() {
+    let env = Env::start().await;
+    let node = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    let spec = NodeSpec {
+        roles: Some(Vec::new()),
+        ..node.spec
+    };
+    let write = env.cluster.update_spec(env.node, None, node.labels, &spec);
+    write.await.unwrap();
+    enable_s3(&env).await;
+    let gw = gateway(&env);
+    let net = Arc::new(FakeNet::default());
+    let m = manager(&env);
+    let mut config = VipAgentConfig::new("eth0", vec!["10.0.0.1/24".parse().unwrap()]);
+    config.interval = Duration::from_millis(100);
+    config.lease = LEASE;
+    config.s3 = Some(gw.health.clone());
+    let agent = VipAgent::spawn(env.state.clone(), net.clone(), config);
+    let on = |ip: &str| {
+        let present = net.present.lock().unwrap();
+        present.iter().any(|v| v.starts_with(ip))
+    };
+    wait_for("the S3 address", || on(S3)).await;
+    assert!(!on(A), "the management VIP needs the API role");
+
+    let n2 = Uuid::from_u128(2);
+    let other = Renewer::start(env.cluster.clone(), n2, &[S3]);
+    tokio::time::sleep(LEASE).await;
+    assert_eq!(owners(&env.cluster)[S3], env.node);
+    set_maintenance(&env, true).await;
+    wait_for("the released address", || !on(S3)).await;
+    let released = Instant::now();
+    wait_for("the other gateway", || owners(&env.cluster)[S3] == n2).await;
+    let took = released.elapsed();
+    assert!(took < LEASE / 2, "{took:?}");
+
+    other.stop().await;
+    agent.shutdown().await;
     gw.agent.shutdown().await;
     m.shutdown().await;
 }

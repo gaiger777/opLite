@@ -3290,6 +3290,8 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-realm-credential-expiring",
             "default-remote-token-expiring",
             "default-router-bgp-down",
+            "default-s3-down",
+            "default-s3-gateway-down",
             "default-sdn-auto-failed",
             "default-security-advisory",
             "default-share-failed",
@@ -3307,7 +3309,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 47);
+    assert_eq!(names(&rig.env).len(), 49);
     engine.shutdown().await;
 }
 
@@ -3383,6 +3385,8 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-realm-credential-expiring",
             "default-remote-token-expiring",
             "default-router-bgp-down",
+            "default-s3-down",
+            "default-s3-gateway-down",
             "default-sdn-auto-failed",
             "default-security-advisory",
             "default-share-failed",
@@ -3437,7 +3441,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`·`san-connect`는 안다 — 계획
     // 86·91-4·92·93·181 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 55 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 57 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3466,10 +3470,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 59 + host_trust_defaults()
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 61 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 59 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 61 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3503,7 +3507,7 @@ async fn lockdown_default_waits_for_the_last_node() {
             .count()
     };
     until("the other defaults", || {
-        default_rules(&rig.env).len() == 58 + host_trust_defaults()
+        default_rules(&rig.env).len() == 60 + host_trust_defaults()
     })
     .await;
     assert_eq!(lockdown(&rig.env), 0);
@@ -3521,7 +3525,7 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 59 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 61 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3575,7 +3579,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
             .filter(|r| r.spec.condition.is_host_trust())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 59).await;
+    until("the other defaults", || default_rules(&rig.env).len() == 61).await;
     assert_eq!(trust(&rig.env), 0);
     let mut status = rig
         .env
@@ -3591,7 +3595,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
         .await
         .unwrap();
     until("the host trust defaults", || trust(&rig.env) == 2).await;
-    assert_eq!(default_rules(&rig.env).len(), 61);
+    assert_eq!(default_rules(&rig.env).len(), 63);
     let severity = |name: &str| {
         default_rules(&rig.env)
             .into_iter()
@@ -4012,6 +4016,8 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-realm-credential-expiring",
             "default-remote-token-expiring",
             "default-router-bgp-down",
+            "default-s3-down",
+            "default-s3-gateway-down",
             "default-sdn-auto-failed",
             "default-sdn-quorum-lost",
             "default-security-advisory",
@@ -4045,7 +4051,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 57 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 59 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4813,7 +4819,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117),
     // 무중단 이중화 셋(계획 177), 노드 간 암호화 하나(계획 182), 포트 미러링 하나(계획 183), 라우터 BGP 하나(계획 184), EVPN 하나(계획 185), USB 하나(계획 187), FC 포트 하나(계획 189), CephFS 둘과 공유 폴더 둘(계획 194)
-    assert_eq!(default_rules(&rig.env).len(), 59 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 61 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4836,7 +4842,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 58 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 60 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -6490,6 +6496,129 @@ async fn a_file_system_without_metadata_servers_raises_alerts() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     };
     assert!(text.contains("does not respond"), "{text}");
+    engine.shutdown().await;
+}
+
+/// 계획 195: 게이트웨이 하나가 답하지 않으면 그 노드에 `s3_gateway_down`, 답하는 것이 없으면 클러스터에 `s3_down`이 울린다. 유지보수 중인
+/// 노드는 앞의 것에서 빼고, 꺼진 노드의 게이트웨이는 스스로 적지 못해도 답하지 않는 것으로 본다.
+#[tokio::test]
+async fn silent_s3_gateways_raise_alerts() {
+    use orbivisor_types::ceph::{CEPH_NAME, CephCluster, CephSpec, CephStatus};
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let (cluster, me) = (&rig.env.cluster, rig.env.node);
+    let mut other = cluster.get::<NodeSpec>(me).unwrap().unwrap();
+    (other.id, other.name) = (Uuid::now_v7(), "node2".into());
+    cluster.create(&other).await.unwrap();
+    let spec: CephSpec = serde_json::from_value(json!({
+        "fsid": Uuid::nil(), "public_network": "10.0.0.0/24",
+        "keys": {"mon": "a", "admin": "a", "bootstrap_osd": "a", "client": "a"},
+        "s3": {"host": "s3.example.com"},
+    }))
+    .unwrap();
+    let mut ceph: CephCluster = Resource::new(CEPH_NAME, spec);
+    ceph.status.rgw = vec![me, other.id];
+    cluster.create(&ceph).await.unwrap();
+    let silent = async |rgw_down: Vec<Uuid>| {
+        let status = CephStatus {
+            rgw_down,
+            ..ceph.status.clone()
+        };
+        let write = cluster.update_status::<CephSpec>(ceph.id, &status);
+        write.await.unwrap();
+    };
+    for kind in ["s3_down", "s3_gateway_down"] {
+        let spec = json!({"condition": {"kind": kind}, "severity": "warning", "targets": ["ops"]});
+        rig.rule(&kind.replace('_', "-"), spec).await;
+    }
+    let engine = rig.engine();
+    let firing = async |want: &[(&str, &str)]| {
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            let alerts = rig.alerts().await["alerts"].as_array().unwrap().clone();
+            let mut seen: Vec<(String, String)> = alerts
+                .iter()
+                .filter(|a| a["state"] == "firing")
+                .map(|a| (text(&a["rule_name"]), text(&a["subject"]["name"])))
+                .collect();
+            seen.sort();
+            let want: Vec<_> = want.iter().map(|w| (w.0.into(), w.1.into())).collect();
+            if seen == want {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "{want:?} {alerts:#?}");
+            rig.clock.advance(RESOLVE_AFTER_MS);
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    };
+    fn text(v: &Value) -> String {
+        v.as_str().unwrap().into()
+    }
+    silent(vec![other.id]).await;
+    firing(&[("s3-gateway-down", "node2")]).await;
+    let hits = rig.hook.wait(1).await;
+    let said = hits[0].json()["text"].as_str().unwrap().to_string();
+    assert!(said.contains("ceph-radosgw@rgw.node2"), "{said}");
+
+    // 꺼진 노드는 적지 못한다.
+    silent(vec![]).await;
+    firing(&[]).await;
+    let off = NodeStatus {
+        online: false,
+        ..other.status.clone()
+    };
+    let write = cluster.update_status::<NodeSpec>(other.id, &off);
+    write.await.unwrap();
+    firing(&[("s3-gateway-down", "node2")]).await;
+
+    // 유지보수 중인 노드의 게이트웨이는 멈춰도 된다. 남은 하나도 답하지 않으면 S3가 멈춘 것이다.
+    let spec = NodeSpec {
+        maintenance: true,
+        ..other.spec.clone()
+    };
+    let write = cluster.update_spec(other.id, None, other.labels.clone(), &spec);
+    write.await.unwrap();
+    firing(&[]).await;
+    silent(vec![me]).await;
+    let cluster_name = lab_name(cluster);
+    firing(&[("s3-down", &cluster_name), ("s3-gateway-down", "node1")]).await;
+    engine.shutdown().await;
+}
+
+fn lab_name(cluster: &orbivisor_cluster::Cluster) -> String {
+    use orbivisor_types::cluster::ClusterSpec;
+    cluster.list::<ClusterSpec>().unwrap().1.remove(0).name
+}
+
+/// 계획 195: S3에 올린 인증서는 저절로 갱신되지 않는다. 게이트웨이 노드마다 `certificate_expiring`이 알린다.
+#[tokio::test]
+async fn an_uploaded_s3_certificate_is_watched_on_the_gateway_node() {
+    use orbivisor_types::ceph::{CEPH_NAME, CephCluster, CephSpec};
+    use orbivisor_types::tls_certificate::TlsCertificateSpec;
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let cluster = &rig.env.cluster;
+    let (chain, key) = common::acme::TestCa::new("corp").issue(&["s3.example.com"]);
+    let cert: TlsCertificateSpec =
+        serde_json::from_value(json!({ "chain_pem": chain, "key_pem": key })).unwrap();
+    let cert = Resource::new("s3", cert);
+    cluster.create(&cert).await.unwrap();
+    let spec: CephSpec = serde_json::from_value(json!({
+        "fsid": Uuid::nil(), "public_network": "10.0.0.0/24",
+        "keys": {"mon": "a", "admin": "a", "bootstrap_osd": "a", "client": "a"},
+        "s3": {"host": "s3.example.com", "certificate": {"uploaded": cert.id}},
+    }))
+    .unwrap();
+    let mut ceph: CephCluster = Resource::new(CEPH_NAME, spec);
+    ceph.status.rgw = vec![rig.env.node];
+    cluster.create(&ceph).await.unwrap();
+    // 시험 인증서는 30일 남았다.
+    let spec = json!({"condition": {"kind": "certificate_expiring", "days": 45}, "severity": "warning", "targets": ["ops"]});
+    rig.rule("expiring", spec).await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let said = hits[0].json()["text"].as_str().unwrap().to_string();
+    assert!(said.contains("node1"), "{said}");
     engine.shutdown().await;
 }
 

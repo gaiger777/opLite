@@ -45,16 +45,6 @@ fn is_default_port(port: &u16) -> bool {
     *port == DEFAULT_PORT
 }
 
-/// 게이트웨이가 모자란 까닭(대표 게이트웨이 노드의 에이전트가 적고 경보가 본다)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CephS3Trouble {
-    /// 답하는 게이트웨이가 없다. S3가 멈췄다.
-    NoneAnswers,
-    /// 답하지 않는 게이트웨이가 있다.
-    SomeDown,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum S3Error {
     #[error(
@@ -170,10 +160,6 @@ mod tests {
         });
         assert_eq!(serde_json::to_value(&full).unwrap(), json);
         assert_eq!(serde_json::from_value::<CephS3>(json).unwrap(), full);
-        assert_eq!(
-            serde_json::to_value(CephS3Trouble::NoneAnswers).unwrap(),
-            "none-answers"
-        );
     }
 
     #[test]

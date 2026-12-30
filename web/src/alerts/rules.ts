@@ -192,6 +192,7 @@ export function takesNodes(kind: ConditionKind): boolean {
     kind === "ceph_fs_down" ||
     kind === "ceph_fs_no_standby" ||
     kind === "share_nearly_full" ||
+    kind === "s3_down" ||
     kind === "certificate_renew_failed" ||
     kind === "apply_set_drift" ||
     kind === "remote_token_expiring" ||

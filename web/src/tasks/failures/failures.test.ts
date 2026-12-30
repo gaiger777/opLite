@@ -30,7 +30,7 @@ function alertConditions(): string[] {
   const text = readFileSync(join(crates, "orbivisor-types/src/alert.rs"), "utf8");
   const start = text.indexOf("pub enum AlertCondition {");
   const block = text.slice(start, text.indexOf("\n}\n", start));
-  return [...block.matchAll(/^ {4}([A-Z][A-Za-z]*)\b/gm)].map((m) =>
+  return [...block.matchAll(/^ {4}([A-Z][A-Za-z0-9]*)\b/gm)].map((m) =>
     m[1]!.replace(/[A-Z]/g, (c, i: number) => (i ? "_" : "") + c.toLowerCase()),
   );
 }

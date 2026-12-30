@@ -200,6 +200,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_ceph_fs() {
         require_feature(&state.cluster, orbivisor_types::node::CEPH_FS)?;
     }
+    // S3 조건(계획 195)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_ceph_s3() {
+        require_feature(&state.cluster, orbivisor_types::node::CEPH_S3)?;
+    }
     // 공유 폴더 조건(계획 194 2부)도 옛 노드가 풀지 못한다.
     if spec.condition.is_share() {
         require_feature(&state.cluster, orbivisor_types::node::SHARED_FOLDERS)?;

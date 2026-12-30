@@ -694,6 +694,11 @@ pub enum AlertCondition {
     /// 켜진 VM의 공유 폴더 서비스가 끝나 그 폴더를 쓸 수 없음(계획 194 2부, 리더가 VM 상태 `failed_shares`로 평가, 대상 VM). 껐다 켜면
     /// 풀린다. 값 글은 폴더들
     ShareFailed,
+    /// 답하는 S3 게이트웨이가 하나도 없음(계획 195 — 기능 `ceph-s3`, 리더가 Ceph 상태 `rgw`·`rgw_down`과 노드의 온라인으로 평가,
+    /// 대상 클러스터): 모든 버킷을 쓸 수 없다. 값 글은 까닭
+    S3Down,
+    /// S3 게이트웨이 하나가 답하지 않음(계획 195, 리더, 대상 그 게이트웨이의 노드). 유지보수 중인 노드는 세지 않는다. 값 글은 까닭
+    S3GatewayDown,
 }
 
 /// 자동 교체 계열 끝을 미리 알리는 기간(초, `remote_token_expiring`)
@@ -999,6 +1004,8 @@ impl AlertCondition {
             Self::CephFsDown => "ceph_fs_down",
             Self::CephFsNoStandby => "ceph_fs_no_standby",
             Self::ShareNearlyFull => "share_nearly_full",
+            Self::S3Down => "s3_down",
+            Self::S3GatewayDown => "s3_gateway_down",
             Self::ShareFailed => "share_failed",
             Self::FtUnprotected => "ft_unprotected",
             Self::FtFailover => "ft_failover",
@@ -1453,6 +1460,16 @@ impl AlertCondition {
         matches!(self, Self::ShareNearlyFull | Self::ShareFailed)
     }
 
+    /// 계획 195 조건(기능 `ceph-s3`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_ceph_s3(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_ceph_s3());
+        }
+        matches!(self, Self::S3Down | Self::S3GatewayDown)
+    }
+
     /// 계획 194 조건(기능 `ceph-fs`)인지. 트리면 잎 가운데 하나라도
     pub fn is_ceph_fs(&self) -> bool {
         if self.is_tree() {
@@ -1546,7 +1563,9 @@ impl AlertCondition {
             | Self::CephFsDown
             | Self::CephFsNoStandby
             | Self::ShareNearlyFull
-            | Self::ShareFailed => Evaluator::Leader,
+            | Self::ShareFailed
+            | Self::S3Down
+            | Self::S3GatewayDown => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1614,11 +1633,12 @@ impl AlertCondition {
             | Self::SecurityAdvisory
             | Self::AuditWriteFailed
             | Self::AuditRetentionShort
-            | Self::NodeFcPortDown => SubjectKind::Node,
+            | Self::NodeFcPortDown
+            | Self::S3GatewayDown => SubjectKind::Node,
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
             Self::RecoveryCheckFailed => SubjectKind::RecoveryCheck,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
-            Self::CapacityRunway { .. } => SubjectKind::Cluster,
+            Self::CapacityRunway { .. } | Self::S3Down => SubjectKind::Cluster,
             Self::SdnQuorumLost | Self::SdnSyncFailed => SubjectKind::Sdn,
             Self::SdnGatewayUnavailable | Self::SdnGatewayFailover => SubjectKind::Router,
             Self::SdnLbMemberDown
@@ -1721,6 +1741,7 @@ impl AlertCondition {
                     | AlertCondition::CephFsDown
                     | AlertCondition::CephFsNoStandby
                     | AlertCondition::ShareNearlyFull
+                    | AlertCondition::S3Down
             )
             || (self.is_sdn() && self.subject_kind() != SubjectKind::Node)
     }
@@ -3481,6 +3502,15 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-ceph-fs-no-standby",
             rule(AlertCondition::CephFsNoStandby, Severity::Warning, 300),
         ),
+        // 계획 195: 답하는 S3 게이트웨이가 1분 내내 없음, 하나가 5분 내내 답하지 않음(기능 `ceph-s3`). 다시 켜는 사이에는 울리지 않는다.
+        (
+            "default-s3-down",
+            rule(AlertCondition::S3Down, Severity::Critical, 60),
+        ),
+        (
+            "default-s3-gateway-down",
+            rule(AlertCondition::S3GatewayDown, Severity::Warning, 300),
+        ),
         // 계획 194 2부: 공유 폴더가 크기 제한의 90 %를 넘음, 켜진 VM의 공유 폴더 서비스가 끝남(기능 `shared-folders`)
         (
             "default-share-nearly-full",
@@ -3602,6 +3632,39 @@ mod tests {
             assert_eq!(c.evaluator(), Evaluator::Leader);
             assert_eq!(c.subject_kind(), SubjectKind::Pool);
             assert!(c.is_ceph_fs() && c.forbids_nodes() && !c.is_fc() && !c.is_event());
+            let (_, spec) = default_safety_rules()
+                .into_iter()
+                .find(|(n, _)| *n == name)
+                .unwrap();
+            assert_eq!((spec.severity, spec.for_secs), (severity, secs));
+        }
+    }
+
+    /// 계획 195: S3 조건은 리더가 보고 기능 `ceph-s3`다. 하나가 답하지 않는 것은 그 노드의 일이라 노드 거르기를 받는다.
+    #[test]
+    fn s3_conditions() {
+        for (kind, name, subject, severity, secs) in [
+            (
+                "s3_down",
+                "default-s3-down",
+                SubjectKind::Cluster,
+                Severity::Critical,
+                60,
+            ),
+            (
+                "s3_gateway_down",
+                "default-s3-gateway-down",
+                SubjectKind::Node,
+                Severity::Warning,
+                300,
+            ),
+        ] {
+            let c: AlertCondition = serde_json::from_value(json!({ "kind": kind })).unwrap();
+            assert_eq!(c.kind(), kind);
+            assert_eq!(c.evaluator(), Evaluator::Leader);
+            assert_eq!(c.subject_kind(), subject);
+            assert!(c.is_ceph_s3() && !c.is_ceph_fs() && !c.is_event());
+            assert_eq!(c.forbids_nodes(), subject == SubjectKind::Cluster);
             let (_, spec) = default_safety_rules()
                 .into_iter()
                 .find(|(n, _)| *n == name)
@@ -4212,7 +4275,7 @@ mod tests {
             }
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 61);
+        assert_eq!(rules.len(), 63);
         assert_eq!(
             rules
                 .iter()
@@ -4248,6 +4311,7 @@ mod tests {
             || s.condition.is_usb()
             || s.condition.is_fc()
             || s.condition.is_ceph_fs()
+            || s.condition.is_ceph_s3()
             || s.condition.is_share()
             || s.condition.is_memory_reclaim()
             || *n == "default-node-memory-low"

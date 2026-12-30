@@ -297,6 +297,43 @@ async fn manual_standby_is_judged_like_dpm() {
     assert_eq!(body["code"], "node_not_standby");
 }
 
+/// Ceph 데몬을 돌리는 노드는 재우지 않는다. MDS(계획 194)나 S3 게이트웨이(계획 195)만 있어도 그렇다.
+#[tokio::test]
+async fn power_management_keeps_gateway_and_mds_nodes_on() {
+    use orbivisor_types::ceph::{CEPH_NAME, CephCluster, CephSpec, CephStatus};
+    let env = env().await;
+    let (n2, _) = two_more(&env).await;
+    let admin = env.admin().await;
+    let wake = json!({ "wake": [{ "kind": "wol", "mac": "52:54:00:00:00:02" }] });
+    let (status, body) = admin.put("/nodes/node2/power-settings", wake, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let spec: CephSpec = serde_json::from_value(json!({
+        "fsid": Uuid::nil(), "public_network": "10.0.0.0/24",
+        "keys": { "mon": "a", "admin": "a", "bootstrap_osd": "a", "client": "a" },
+    }))
+    .unwrap();
+    let ceph: CephCluster = Resource::new(CEPH_NAME, spec);
+    env.cluster.create(&ceph).await.unwrap();
+    let ask = "/nodes/node2/standby?dry_run=true&ignore_limits=true";
+    let (status, body) = admin.post(ask, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mds = CephStatus {
+        mds: vec![n2],
+        ..Default::default()
+    };
+    let rgw = CephStatus {
+        rgw: vec![n2],
+        ..Default::default()
+    };
+    for ran in [mds, rgw] {
+        let write = env.cluster.update_status::<CephSpec>(ceph.id, &ran);
+        write.await.unwrap();
+        let (status, body) = admin.post(ask, json!({})).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["details"]["code"], "ceph", "{body}");
+    }
+}
+
 /// FT 보조(계획 177)를 둔 노드는 재우지 않는다.
 #[tokio::test]
 async fn a_node_with_a_secondary_does_not_sleep() {

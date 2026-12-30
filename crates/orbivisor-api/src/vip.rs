@@ -27,7 +27,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::health::{self, HealthStatus};
+use crate::health::{self, HealthCheck};
 use crate::s3_agent::S3Health;
 use crate::state::AppState;
 
@@ -385,9 +385,13 @@ impl VipAgent {
     }
 }
 
-/// 이 노드가 지금 VIP를 가져도 되는지: 헬스 체크(`?ready`)가 200이다.
-fn healthy(state: &AppState) -> bool {
-    health::check(state, false).is_ok_and(|h| h.status == HealthStatus::Ok)
+/// 이 노드가 지금 관리 VIP를, S3 주소를 가져도 되는지. 헬스 체크(`?ready`)가 200이어야 한다. S3 주소에는 API 역할이 필요 없다.
+fn ready(state: &AppState) -> (bool, bool) {
+    let Ok(health) = health::check(state, false) else {
+        return (false, false);
+    };
+    let role = |c: &HealthCheck| *c == HealthCheck::Role;
+    (health.failed.is_empty(), health.failed.iter().all(role))
 }
 
 async fn agent(
@@ -430,9 +434,14 @@ async fn agent(
             next = now + config.interval;
             renewals = renewals.wrapping_add(1);
             reassert = renewals.is_multiple_of(REASSERT_EVERY);
-            places.clone_from(&fixed);
+            let (api_ready, s3_ready) = ready(&state);
+            places.clear();
+            if api_ready {
+                places.clone_from(&fixed);
+            }
             if let Some(s3) = &mut s3 {
-                places.extend(s3.find(&state, &net, &fixed, reassert).await);
+                let found = s3.find(&state, &net, &fixed, reassert).await;
+                places.extend(found.into_iter().filter(|_| s3_ready));
             }
             // 더는 맡지 않는 VIP는 먼저 뗀다: 그것을 뺀 갱신을 받으면 리더가 바로 다른 노드에 준다. 떼지 못한 것은 빼지 않는다.
             let stay = |(vip, at): &(VipAddress, String)| places.get(vip) == Some(at);
@@ -455,8 +464,8 @@ async fn agent(
             }
             // 리스가 끝나기 전에 답이 없으면 그만 기다리고 뗀다.
             let limit = renew_limit(Instant::now(), deadline, config.interval);
-            if !healthy(&state) {
-                // 준비되지 않은 노드는 VIP를 갖지 않는다(리더는 리스가 끝나면 옮긴다).
+            if !s3_ready && !ips.is_empty() {
+                // 준비되지 않은 노드가 VIP를 떼지 못했다. 리더는 리스가 끝나면 옮긴다.
                 deadline = None;
             } else if ips.is_empty() && !had {
                 // 맡을 것이 없다. 있다가 없어졌으면 빈 목록을 한 번 보내 리더가 리스를 기다리지 않게 한다.

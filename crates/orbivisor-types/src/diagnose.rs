@@ -256,6 +256,8 @@ fn alert_symptom(condition: &str) -> Option<Symptom> {
         | "node_fc_port_down"
         | "ceph_fs_down"
         | "ceph_fs_no_standby"
+        | "s3_down"
+        | "s3_gateway_down"
         | "share_nearly_full"
         | "share_failed"
         | "hw_disk_failing"

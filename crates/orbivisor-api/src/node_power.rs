@@ -329,6 +329,8 @@ pub(crate) fn collect(state: &AppState) -> Result<Collected, ApiError> {
                 .map(|m| m.node)
                 .chain(s.mgrs.iter().copied())
                 .chain(s.osd_nodes.iter().copied())
+                .chain(s.mds.iter().copied())
+                .chain(s.rgw.iter().copied())
                 .collect()
         })
         .unwrap_or_default();

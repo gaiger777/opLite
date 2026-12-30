@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::node::Node;
 use crate::resource::{Kind, Resource, ResourceSpec};
-use crate::s3::{CephS3, CephS3Trouble};
+use crate::s3::CephS3;
 use crate::security_group::Cidr;
 use crate::vm::{Vm, VmPhase};
 
@@ -307,9 +307,9 @@ pub struct CephStatus {
     /// S3 게이트웨이를 돌리는 노드(계획 195)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rgw: Vec<Uuid>,
-    /// S3 게이트웨이가 모자람(계획 195). 없으면 모자라지 않거나 아직 보지 않았다.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub s3_trouble: Option<CephS3Trouble>,
+    /// 그 가운데 게이트웨이가 답하지 않는다고 스스로 적은 노드(경보가 본다). 꺼진 노드는 적지 못하므로 `online`도 함께 봐야 한다.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rgw_down: Vec<Uuid>,
 }
 
 /// 켜져 있는 VM의 QEMU 프로세스 하나(계획 194). VM을 옮기거나 껐다 켜면 노드나 켠 때가 달라진다.
@@ -1548,7 +1548,7 @@ mod tests {
         names.sort();
         assert_eq!(names, ["fsid", "keys", "public_network"]);
         let status = serde_json::to_value(CephStatus::default()).unwrap();
-        assert!(status.get("rgw").is_none() && status.get("s3_trouble").is_none());
+        assert!(status.get("rgw").is_none() && status.get("rgw_down").is_none());
 
         let on = CephSpec {
             s3: Some(CephS3 {
@@ -1612,7 +1612,7 @@ mod tests {
             }],
             mds: vec![n],
             rgw: vec![n],
-            s3_trouble: Some(CephS3Trouble::SomeDown),
+            rgw_down: vec![n],
             fs: Some("files".into()),
             fs_trouble: Some(CephFsTrouble::NoStandby),
             wide: vec![CephWideVm {
