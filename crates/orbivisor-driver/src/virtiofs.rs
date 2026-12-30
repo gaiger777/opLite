@@ -221,6 +221,9 @@ fn unit_args(unit: &str, share: &RuntimeShare, cpus: Option<&CpuSet>) -> Vec<Str
             "LockPersonality=yes",
             "MemoryDenyWriteExecute=yes",
             "SystemCallFilter=@system-service @mount @setuid",
+            // 죽이지 않고 거절한다: 파일 핸들이 있는 파일 시스템(CephFS 등)에서 virtiofsd가 시작할 때 `open_by_handle_at`이 되는지
+            // 불러 본다. 필터가 없어도 커널이 같은 `EPERM`을 준다.
+            "SystemCallErrorNumber=EPERM",
             "MemoryMax=512M",
             "TasksMax=64",
             "LimitNOFILE=1000000",
@@ -334,6 +337,7 @@ mod tests {
             "--property=BindPaths=/var/lib/orbivisor/pools/p/shares/s:/mnt",
             "--property=PrivateNetwork=yes",
             "--property=DevicePolicy=closed",
+            "--property=SystemCallErrorNumber=EPERM",
             "--property=MemoryMax=512M",
             "--property=Before=orbivisord.service",
             "--property=CPUAffinity=0-1",
