@@ -263,6 +263,12 @@ pub struct HotplugLayout {
 }
 
 impl HotplugLayout {
+    /// 쓰지 않는 루트 포트 하나(잠깐 붙이는 장치 — 가장 큰 번호라 핫플러그가 고르는 것과 겹치지 않는다)
+    pub fn spare_port(&self) -> Option<u8> {
+        let used = |p: &u8| self.disk_ports.contains(p) || self.nic_ports.contains(p);
+        (0..self.ports).rev().find(|p| !used(p))
+    }
+
     /// 기록의 `i`번째 디스크의 QEMU 번호
     pub fn disk_slot(&self, i: usize) -> usize {
         self.disk_slots.get(i).map_or(i, |&n| usize::from(n))

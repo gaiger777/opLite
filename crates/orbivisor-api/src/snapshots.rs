@@ -391,6 +391,10 @@ pub(crate) fn check_settled(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
 /// Task는 그 노드가 돌아올 때까지 남는다(설계 §11).
 pub(crate) fn check_no_snapshot_task(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
     check_no_export_task(state, vm)?;
+    // 게스트 OS를 패치하는 동안(계획 199) 끄거나 옮기면 패키지가 깨질 수 있다.
+    check_no_task(state, vm, "having its guest OS patched", |op| {
+        op.is_guest_patch()
+    })?;
     check_no_task(
         state,
         vm,
@@ -865,6 +869,11 @@ pub async fn create_snapshot(
 
 /// [`create_snapshot`]의 본문: `pending` 스냅샷과 그것을 채울 Task를 만든다. 예약 작업도 쓴다
 /// (`scheduled`). 이름과 설명은 부르는 쪽이 확인한다.
+/// 메모리 없는 스냅샷을 만들 수 있는 VM인지(패치 전의 스냅샷, 계획 199)
+pub(crate) fn check_can_snapshot(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
+    plan_create(state, vm, Some(false), false).map(drop)
+}
+
 pub(crate) async fn start_create(
     state: &AppState,
     vm: &Vm,

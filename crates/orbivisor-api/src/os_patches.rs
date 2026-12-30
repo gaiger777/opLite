@@ -13,14 +13,15 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::types::NodeId;
+use orbivisor_peer::OsPackagesReply;
 use orbivisor_types::node::{Node, NodeSpec, OS_PATCHING};
 use orbivisor_types::os_patch::{
-    OsAdvisory, OsPatchProblem, OsPatchReport, OsPatchScope, PackageManager, needs_reboot,
-    parse_apt, parse_dnf, plain_names,
+    OsPatchProblem, OsPatchReport, OsPatchScope, PackageManager, parse_apt, plain_names,
 };
-use orbivisor_types::os_patch_cmd::{DNF_VERIFY, OsName};
+use orbivisor_types::os_patch_cmd::{self as cmd, OsName};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
+use orbivisor_types::vm::VmSpec;
 use serde::Deserialize;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -35,7 +36,7 @@ use crate::os_patch_files::{PatchFiles, Source, chosen};
 use crate::resources::lookup;
 use crate::state::AppState;
 use crate::tasks::create_task;
-use crate::updates::{LOCK_TIMEOUT, Updates, change_status, other_upgrade, sh_quote, tail};
+use crate::updates::{Updates, change_status, other_upgrade, sh_quote, tail};
 
 /// 확인 명령 하나의 한도. 저장소 목록을 새로 받을 때 가장 오래 걸린다.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(600);
@@ -64,6 +65,12 @@ pub struct OsPatchConfig {
 }
 
 impl OsPatchConfig {
+    /// 이 노드의 OS
+    pub(crate) fn os(&self) -> Option<OsName> {
+        let text = std::fs::read_to_string(&self.os_release).ok()?;
+        OsName::parse(&text, std::env::consts::ARCH)
+    }
+
     /// 이 노드의 패키지 관리자. 둘 다 없으면 None(macOS 등)
     pub fn manager(&self) -> Option<PackageManager> {
         if self.dnf.exists() {
@@ -107,14 +114,8 @@ impl OsPatchConfig {
     /// 설치된 패키지의 이름(폐쇄망의 패치 파일에 담을 것을 정한다). Orbivisor 자신은 뺀다.
     pub async fn package_names(&self) -> Result<Vec<String>, String> {
         let text = match self.manager() {
-            Some(PackageManager::Dnf) => {
-                let args = ["-qa", "--qf", "%{NAME}\n"];
-                self.text(&self.rpm, &args).await?
-            }
-            Some(PackageManager::Apt) => {
-                let args = ["-W", "-f", "${Package}\n"];
-                self.text(&self.dpkg_query, &args).await?
-            }
+            Some(PackageManager::Dnf) => self.text(&self.rpm, cmd::RPM_NAMES).await?,
+            Some(PackageManager::Apt) => self.text(&self.dpkg_query, cmd::DPKG_NAMES).await?,
             None => return Err("this node has neither dnf nor apt".into()),
         };
         Ok(plain_names(text.lines()))
@@ -153,8 +154,7 @@ impl OsPatches {
 
     /// 이 노드의 OS 이름표
     fn os(&self) -> Option<OsName> {
-        let text = std::fs::read_to_string(&self.config.os_release).ok()?;
-        OsName::parse(&text, std::env::consts::ARCH)
+        self.config.os()
     }
 
     /// 클러스터가 고른 패치 파일
@@ -213,7 +213,7 @@ impl OsPatches {
                     r.advisories_missing = source.is_some_and(|s| !s.advisories);
                     r
                 }))
-                .map_err(|e| (problem_of(&e), e))
+                .map_err(|e| (OsPatchProblem::of(&e), e))
             }
         };
         self.close().await;
@@ -232,116 +232,37 @@ impl OsPatches {
 
     async fn check_dnf(&self, source: &[String]) -> Result<OsPatchReport, String> {
         let dnf = &self.config.dnf;
-        let list = self
-            .from(
-                dnf,
-                source,
-                &["-q", "--refresh", "updateinfo", "list", "--security"],
-            )
-            .await?;
-        // 방금 받은 목록을 다시 쓴다.
-        let info = self
-            .from(
-                dnf,
-                source,
-                &["-q", "-C", "updateinfo", "info", "--security"],
-            )
-            .await?;
-        let all = self
-            .from(
-                dnf,
-                source,
-                &[
-                    "-q",
-                    "-C",
-                    "repoquery",
-                    "--upgrades",
-                    "--latest-limit=1",
-                    "--qf",
-                    "%{name}\n",
-                ],
-            )
-            .await?;
-        let (list, packages) = parse_dnf(&info, &list);
-        let all = all.lines().map(str::trim).filter(|l| !l.is_empty());
-        Ok(self.report(PackageManager::Dnf, list, packages, all))
+        let list = self.from(dnf, source, cmd::DNF_LIST).await?;
+        let info = self.from(dnf, source, cmd::DNF_INFO).await?;
+        let all = self.from(dnf, source, cmd::DNF_UPGRADES).await?;
+        Ok(OsPatchReport::from_dnf(&info, &list, &all, now()))
     }
 
     async fn check_apt(&self, source: &[String]) -> Result<OsPatchReport, String> {
         let simulated = self.apt_simulate(source).await?;
-        let list = parse_apt(&simulated).0;
-        let packages = list.len() as u32;
-        let all = crate::updates::parse_simulate(&simulated);
-        let all = all.iter().map(|p| p.name.as_str());
-        Ok(self.report(PackageManager::Apt, list, packages, all))
-    }
-
-    /// 찾은 공지와 올릴 수 있는 모든 패키지의 이름으로 만든 보고
-    fn report<'a>(
-        &self,
-        manager: PackageManager,
-        list: Vec<OsAdvisory>,
-        security_packages: u32,
-        all: impl Iterator<Item = &'a str>,
-    ) -> OsPatchReport {
-        let mut report = OsPatchReport::found(manager, list, now());
-        report.security_packages = security_packages;
-        // Orbivisor 자신은 업데이트 파일의 몫이다.
-        for name in all.filter(|n| !n.starts_with("orbivisor")) {
-            report.updates += 1;
-            if needs_reboot(name) && report.expect_reboot.is_none() {
-                report.expect_reboot = Some(OsPatchScope::All);
-            }
-        }
-        report
+        Ok(OsPatchReport::from_apt(&simulated, now()))
     }
 
     /// 목록을 새로 받고 올릴 것을 본다.
     async fn apt_simulate(&self, source: &[String]) -> Result<String, String> {
         let apt = &self.config.apt_get;
-        let lock = format!("DPkg::Lock::Timeout={LOCK_TIMEOUT}");
-        self.from(apt, source, &["update", "-q", "-o", &lock])
-            .await?;
-        self.from(apt, source, &["-s", "-q", "-o", &lock, "dist-upgrade"])
-            .await
+        self.from(apt, source, cmd::APT_UPDATE).await?;
+        self.from(apt, source, cmd::APT_SIMULATE).await
     }
 
     /// 설치한 패치가 재부팅해야 적용되는지. 저장소에 닿지 않고 노드 안에서만 본다.
     pub async fn reboot_required(&self) -> bool {
         let c = &self.config;
         let running = std::fs::read_to_string(&c.running_kernel).unwrap_or_default();
-        let running = running.trim();
-        let other_kernel = |next: &str| !next.is_empty() && !running.is_empty() && next != running;
         match self.manager() {
             Some(PackageManager::Dnf) => {
-                // 종료 코드 1은 "필요함"과 "명령이 없음"이 같다: 글로 본다.
-                let says = self
-                    .config
-                    .run(&c.dnf, &["-q", "-C", "needs-restarting", "-r"])
-                    .await
-                    .is_ok_and(|o| {
-                        String::from_utf8_lossy(&o.stdout).contains("Reboot is required")
-                    });
-                // 새 커널로 켜지 못하고 옛 커널로 돌아온 것도 안다: 가장 나중에 설치한 커널과 견준다.
-                let newest = self
-                    .config
-                    .text(&c.rpm, &["-q", "--last", "kernel-core"])
-                    .await
-                    .ok()
-                    .and_then(|t| {
-                        let first = t.split_whitespace().next()?;
-                        first.strip_prefix("kernel-core-").map(str::to_string)
-                    })
-                    .unwrap_or_default();
-                says || other_kernel(&newest)
+                let says = c.run(&c.dnf, cmd::DNF_NEEDS_RESTARTING).await;
+                let last = c.text(&c.rpm, cmd::RPM_KERNELS).await.unwrap_or_default();
+                says.is_ok_and(|o| cmd::says_reboot(&String::from_utf8_lossy(&o.stdout)))
+                    || cmd::rpm_kernel_waits(&running, &last)
             }
             Some(PackageManager::Apt) => {
-                let next = c.kernel_links.iter().find_map(|l| {
-                    let to = std::fs::read_link(l).ok()?;
-                    let name = to.file_name()?.to_str()?;
-                    name.strip_prefix("vmlinuz-").map(str::to_string)
-                });
-                c.reboot_flag.exists() || next.is_some_and(|n| other_kernel(&n))
+                c.reboot_flag.exists() || cmd::linked_kernel_waits(&running, &c.kernel_links)
             }
             None => false,
         }
@@ -356,18 +277,8 @@ impl OsPatches {
         let report = self.check().await;
         let error = report.error.clone();
         change_status(cluster, node, |status| {
-            status.os_patches = Some(match (&report.error, status.os_patches.take()) {
-                (Some(_), Some(old)) => OsPatchReport {
-                    problem: report.problem,
-                    error: report.error.clone(),
-                    reboot_required: report.reboot_required,
-                    manager: report.manager,
-                    os: report.os.clone(),
-                    source: report.source,
-                    ..old
-                },
-                _ => report.clone(),
-            });
+            let old = status.os_patches.take().unwrap_or_default();
+            status.os_patches = Some(old.followed_by(report.clone()));
             true
         })
         .await
@@ -469,58 +380,26 @@ fn quoted(args: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     quoted.collect()
 }
 
-/// 어느 저장소든 서명을 확인하고(`*.gpgcheck=1`), Orbivisor 패키지는 뺀다.
 fn dnf_script(dnf: &Path, source: &[String], scope: OsPatchScope) -> String {
-    let security = match scope {
-        OsPatchScope::Security => " --security",
-        OsPatchScope::All => "",
-    };
     format!(
-        "{} -y{}{} --exclude='orbivisor*' upgrade{security}",
+        "{}{}{}",
         sh_quote(&dnf.display().to_string()),
         quoted(source),
-        quoted(DNF_VERIFY),
+        quoted(cmd::dnf_upgrade_args(scope == OsPatchScope::Security)),
     )
 }
 
-/// 이름 난 패키지만 올린다(새 패키지는 의존성으로만 들어온다). 올릴 것이 없으면 아무것도 하지 않는다.
+/// 올릴 것이 없으면 아무것도 하지 않는다.
 fn apt_script(apt_get: &Path, source: &[String], names: &[String]) -> String {
-    let ok = |n: &&String| {
-        n.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && n.chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+-.:".contains(c))
-            && !n.starts_with("orbivisor")
-    };
-    let names: Vec<&str> = names.iter().filter(ok).map(String::as_str).collect();
-    if names.is_empty() {
+    let Some(args) = cmd::apt_upgrade_args(names.iter().map(String::as_str)) else {
         return "true".into();
-    }
+    };
     format!(
-        "{}{} -y -q -o DPkg::Lock::Timeout={LOCK_TIMEOUT} -o Dpkg::Options::=--force-confdef \
-         -o Dpkg::Options::=--force-confold install --only-upgrade {}",
+        "{}{}{}",
         sh_quote(&apt_get.display().to_string()),
         quoted(source),
-        names.join(" ")
+        quoted(args)
     )
-}
-
-/// 저장소에 닿지 못한 것인지(폐쇄망 안내를 보인다)
-fn problem_of(error: &str) -> OsPatchProblem {
-    const UNREACHABLE: &[&str] = &[
-        "Failed to download metadata",
-        "Cannot download",
-        "Curl error",
-        "Could not resolve",
-        "Could not connect",
-        "Failed to fetch",
-        "no enabled repositories",
-        "Cannot prepare internal mirrorlist",
-    ];
-    if UNREACHABLE.iter().any(|m| error.contains(m)) {
-        OsPatchProblem::Unreachable
-    } else {
-        OsPatchProblem::Failed
-    }
 }
 
 /// 켠 직후 재부팅 필요를 보고, `first_check` 뒤와 `check_interval`마다 공지를 확인한다. 패키지 관리자가 있는 노드에서 돈다.
@@ -624,13 +503,6 @@ pub async fn check_os_patches(
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
-#[async_trait::async_trait]
-impl orbivisor_peer::OsPackagesSource for OsPatchConfig {
-    async fn names(&self) -> Result<Vec<String>, String> {
-        self.package_names().await
-    }
-}
-
 /// `GET /os-patches/script`의 값
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -645,7 +517,7 @@ const SCRIPT: &str = include_str!("../assets/patch-iso.sh");
 
 /// 폐쇄망에 가져갈 패치 파일(ISO)을 만드는 셸 스크립트. 인터넷이 되는, 같은 OS의 PC에서 실행하면 그 OS를 쓰는 노드들에 설치된
 /// 패키지의 최신 버전과 보안 공지를 배포판의 저장소에서 받아 ISO 하나로 묶는다. 그 ISO를 ISO 저장소에 올리고 설정 `os_patches.source`로
-/// 고른다. 답하지 못한 노드는 스크립트의 `SKIPPED`에 적는다. 이 OS를 쓰는 노드가 없으면 404, 아무 노드도 답하지 않으면 503.
+/// 고른다. 이 OS의 게스트에 설치된 패키지도 담는다(지난 확인 때의 이름). 답하지 못한 노드는 스크립트의 `SKIPPED`에 적는다. 이 OS를 쓰는 노드도 게스트도 없으면 404, 아무 노드도 답하지 않으면 503.
 #[utoipa::path(get, path = "/os-patches/script", tag = "nodes", params(PatchScriptQuery),
     responses((status = 200, content_type = "text/x-shellscript", description = "a POSIX shell script", body = String),
         (status = "4XX", body = crate::error::ErrorBody), (status = 503, body = crate::error::ErrorBody)))]
@@ -660,26 +532,40 @@ pub async fn get_patch_script(
         .ok_or_else(|| ApiError::bad_request("os must look like rocky-10-x86_64"))?;
     let mut nodes = state.cluster.list::<NodeSpec>()?.1;
     nodes.sort_by(|a, b| a.name.cmp(&b.name));
-    let same = nodes.into_iter().filter_map(|n| {
-        let report = n.status.os_patches.clone()?;
-        let manager = report.manager?;
-        (report.os.as_deref() == Some(&query.os)).then_some((n, manager))
-    });
-    let same: Vec<(Node, PackageManager)> = same.collect();
-    let Some((_, manager)) = same.first() else {
-        return Err(ApiError::not_found(format!("no node runs {}", query.os)));
+    let manager_of = |r: &Option<OsPatchReport>| {
+        let r = r.as_ref().filter(|r| r.os.as_deref() == Some(&query.os));
+        r.and_then(|r| r.manager)
     };
-    let manager = *manager;
+    // 이 OS를 쓰는 노드와, 이 OS의 게스트가 도는 노드
+    let mut managers: std::collections::HashMap<Uuid, PackageManager> = (nodes.iter())
+        .filter_map(|n| Some((n.id, manager_of(&n.status.os_patches)?)))
+        .collect();
+    for vm in state.cluster.list::<VmSpec>()?.1 {
+        if let (Some(node), Some(m)) = (vm.status.node, manager_of(&vm.status.os_patches)) {
+            managers.insert(node, m);
+        }
+    }
+    nodes.retain(|n| managers.contains_key(&n.id));
+    let Some(manager) = managers.values().next().copied() else {
+        return Err(ApiError::not_found(format!(
+            "no node and no guest is known to run {}",
+            query.os
+        )));
+    };
     let (mut names, mut asked, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
-    let asks = same.into_iter().map(|(node, _)| {
-        let state = state.clone();
-        async move { (node.name.clone(), node_names(&state, &node).await) }
+    let mut guests = 0;
+    let asks = nodes.into_iter().map(|node| {
+        let (state, os) = (state.clone(), query.os.clone());
+        async move { (node.name.clone(), node_names(&state, &node, &os).await) }
     });
     for (node, got) in futures_util::future::join_all(asks).await {
         match got {
-            Ok(list) => {
-                names.extend(list);
-                asked.push(node);
+            Ok(reply) => {
+                names.extend(reply.names);
+                guests += reply.guests;
+                if reply.host {
+                    asked.push(node);
+                }
             }
             Err(e) => {
                 tracing::warn!(node, error = %e, "cannot list the packages of a node");
@@ -694,7 +580,7 @@ pub async fn get_patch_script(
             format!("no node that runs {} answered", query.os),
         ));
     }
-    let text = script(&os, manager, &names, &asked, &skipped);
+    let text = script(&os, manager, &names, &asked, guests, &skipped);
     let name = format!("attachment; filename=\"orbivisor-patch-{}.sh\"", os.slug());
     let headers = [
         (
@@ -706,21 +592,21 @@ pub async fn get_patch_script(
     Ok((headers, text).into_response())
 }
 
-/// 노드 하나에 설치된 패키지의 이름
-async fn node_names(state: &AppState, node: &Node) -> Result<Vec<String>, String> {
+/// 노드 하나와 그 게스트들 가운데 OS가 `os`인 것에 설치된 패키지의 이름
+async fn node_names(state: &AppState, node: &Node, os: &str) -> Result<OsPackagesReply, String> {
     if node.id == state.node {
         let own = state
             .os_packages
             .as_ref()
             .ok_or("this node does not patch its OS")?;
-        return own.names().await;
+        return own.names(os).await;
     }
     if !node.status.online {
         return Err("offline".into());
     }
     let (peers, addr) = crate::node_logs::peer_of(state, node).map_err(|e| e.message)?;
     let names = peers
-        .os_packages(NodeId(node.id), &addr, NAMES_TIMEOUT)
+        .os_packages(NodeId(node.id), &addr, os, NAMES_TIMEOUT)
         .await;
     names.map_err(|s| s.message().to_string())
 }
@@ -731,6 +617,7 @@ fn script(
     manager: PackageManager,
     names: &[String],
     asked: &[String],
+    guests: u32,
     skipped: &[String],
 ) -> String {
     let list = |names: &[String]| plain_names(names.iter().map(String::as_str));
@@ -741,7 +628,7 @@ fn script(
     let mut out = format!(
         "#!/bin/sh\n# Orbivisor: makes the OS patch file for {} {} ({}).\n\
          # Run it as root on a PC that has internet access and runs the same OS.\n\
-         OS_ID='{}'\nOS_MAJOR='{}'\nARCH='{}'\nMANAGER='{manager}'\nSERVERS='{}'\nSKIPPED='{}'\n\
+         OS_ID='{}'\nOS_MAJOR='{}'\nARCH='{}'\nMANAGER='{manager}'\nSERVERS='{}'\nGUESTS='{guests}'\nSKIPPED='{}'\n\
          names() {{ cat <<'NAMES'\n",
         os.id,
         os.major,
@@ -769,10 +656,10 @@ mod tests {
     #[test]
     fn the_dnf_command_always_checks_signatures_and_leaves_orbivisor_alone() {
         let s = dnf_script(Path::new("/usr/bin/dnf"), &[], OsPatchScope::Security);
-        assert!(s.starts_with("'/usr/bin/dnf' -y "), "{s}");
-        assert!(s.contains("'--setopt=*.gpgcheck=1'") && s.contains("--exclude='orbivisor*'"));
-        assert!(s.ends_with("upgrade --security"), "{s}");
-        assert!(dnf_script(Path::new("dnf"), &[], OsPatchScope::All).ends_with("upgrade"));
+        assert!(s.starts_with("'/usr/bin/dnf' '-y' "), "{s}");
+        assert!(s.contains("'--setopt=*.gpgcheck=1'") && s.contains("'--exclude=orbivisor*'"));
+        assert!(s.ends_with("'upgrade' '--security'"), "{s}");
+        assert!(dnf_script(Path::new("dnf"), &[], OsPatchScope::All).ends_with("'upgrade'"));
     }
 
     #[test]
@@ -788,7 +675,7 @@ mod tests {
         ];
         let s = apt_script(Path::new("/usr/bin/apt-get"), &[], &names.map(String::from));
         assert!(
-            s.ends_with("install --only-upgrade openssl libssl3t64:amd64 g++"),
+            s.ends_with("'install' '--only-upgrade' 'openssl' 'libssl3t64:amd64' 'g++'"),
             "{s}"
         );
         assert_eq!(apt_script(Path::new("apt-get"), &[], &[]), "true");
@@ -797,8 +684,11 @@ mod tests {
     #[test]
     fn a_closed_network_is_told_apart_from_other_failures() {
         let e = "dnf … failed: Error: Failed to download metadata for repo 'baseos'";
-        assert_eq!(problem_of(e), OsPatchProblem::Unreachable);
-        assert_eq!(problem_of("rpmdb open failed"), OsPatchProblem::Failed);
+        assert_eq!(OsPatchProblem::of(e), OsPatchProblem::Unreachable);
+        assert_eq!(
+            OsPatchProblem::of("rpmdb open failed"),
+            OsPatchProblem::Failed
+        );
     }
 
     #[test]
@@ -806,13 +696,13 @@ mod tests {
         let os = OsName::from_slug("rocky-10-x86_64").unwrap();
         let names = ["openssl", "NAMES", "$(reboot)", "bash"].map(String::from);
         let asked = ["node1".into(), "n'2".into()];
-        let s = script(&os, PackageManager::Dnf, &names, &asked, &[]);
+        let s = script(&os, PackageManager::Dnf, &names, &asked, 3, &[]);
         assert!(s.starts_with("#!/bin/sh\n"));
         assert!(
             s.contains("<<'NAMES'\n- NAMES\n- bash\n- openssl\nNAMES\n}\n"),
             "{s}"
         );
-        assert!(s.contains("SERVERS='node1'\nSKIPPED=''\n") && !s.contains("reboot)"));
+        assert!(s.contains("SERVERS='node1'\nGUESTS='3'\nSKIPPED=''\n") && !s.contains("reboot)"));
         let mut sh = std::process::Command::new("sh");
         assert!(sh.args(["-n", "-c", &s]).status().unwrap().success());
     }

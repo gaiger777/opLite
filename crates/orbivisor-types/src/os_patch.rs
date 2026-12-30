@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::advisory::AdvisorySeverity;
+use crate::os_patch_cmd::{AptUpdate, apt_updates};
 
 /// 한 보고에 담는 공지 수. 넘으면 심각한 것부터 담고 `truncated`가 true다.
 pub const MAX_ADVISORIES: usize = 100;
@@ -75,8 +76,37 @@ pub enum OsPatchProblem {
     Unreachable,
     /// 고른 패치 파일을 쓸 수 없다(다른 OS의 것, 패치 파일이 아님, 가진 노드에 닿지 못함).
     Source,
+    /// 게스트 에이전트가 답하지 않는다.
+    AgentMissing,
+    /// 게스트 에이전트가 패치 명령을 모른다(옛 버전이나 qemu-guest-agent).
+    AgentOld,
+    /// 게스트의 에이전트 정책이 패치 명령을 막는다.
+    AgentDenied,
+    /// dnf도 apt도 없는 게스트(Windows 등)
+    Unsupported,
     /// 그 밖의 명령 실패
     Failed,
+}
+
+impl OsPatchProblem {
+    /// 패키지 관리자의 오류 글로 저장소에 닿지 못한 것인지 가른다(폐쇄망 안내를 보인다).
+    pub fn of(error: &str) -> Self {
+        const UNREACHABLE: &[&str] = &[
+            "Failed to download metadata",
+            "Cannot download",
+            "Curl error",
+            "Could not resolve",
+            "Could not connect",
+            "Failed to fetch",
+            "no enabled repositories",
+            "Cannot prepare internal mirrorlist",
+        ];
+        if UNREACHABLE.iter().any(|m| error.contains(m)) {
+            Self::Unreachable
+        } else {
+            Self::Failed
+        }
+    }
 }
 
 /// 고칠 패키지 하나
@@ -223,6 +253,66 @@ impl OsPatchReport {
             truncated,
             expect_reboot: reboot.then_some(OsPatchScope::Security),
             ..Self::default()
+        }
+    }
+
+    /// 찾은 공지와 올릴 수 있는 모든 패키지의 이름으로 만든 보고
+    fn assembled<'a>(
+        manager: PackageManager,
+        (list, security_packages): (Vec<OsAdvisory>, u32),
+        all: impl Iterator<Item = &'a str>,
+        now: u64,
+    ) -> Self {
+        let mut report = Self::found(manager, list, now);
+        report.security_packages = security_packages;
+        // Orbivisor 자신은 업데이트 파일의 몫이다.
+        for name in all.filter(|n| !n.starts_with("orbivisor")) {
+            report.updates += 1;
+            if needs_reboot(name) && report.expect_reboot.is_none() {
+                report.expect_reboot = Some(OsPatchScope::All);
+            }
+        }
+        report
+    }
+
+    /// `updateinfo info`·`updateinfo list`·`repoquery --upgrades`의 출력으로
+    pub fn from_dnf(info: &str, list: &str, upgrades: &str, now: u64) -> Self {
+        let all = upgrades.lines().map(str::trim).filter(|l| !l.is_empty());
+        Self::assembled(PackageManager::Dnf, parse_dnf(info, list), all, now)
+    }
+
+    /// `apt-get -s dist-upgrade`의 출력으로
+    pub fn from_apt(simulated: &str, now: u64) -> Self {
+        let list = parse_apt(simulated).0;
+        let packages = list.len() as u32;
+        let updates = apt_updates(simulated);
+        let all = updates.iter().map(|u| u.name);
+        Self::assembled(PackageManager::Apt, (list, packages), all, now)
+    }
+
+    /// 공지를 뺀 것. VM의 상태에는 이것만 둔다(목록은 VM이 도는 노드에 있다).
+    pub fn summary(&self) -> Self {
+        Self {
+            advisories: Vec::new(),
+            truncated: self.truncated || !self.advisories.is_empty(),
+            ..self.clone()
+        }
+    }
+
+    /// 새 확인 `new`를 이것 위에 적는다. 확인하지 못했으면 지난 공지를 남기고 까닭만 바꾼다.
+    pub fn followed_by(self, new: Self) -> Self {
+        if new.error.is_none() {
+            return new;
+        }
+        Self {
+            checked_at: self.checked_at.or(new.checked_at),
+            problem: new.problem,
+            error: new.error,
+            reboot_required: new.reboot_required,
+            manager: new.manager.or(self.manager),
+            os: new.os.or(self.os),
+            source: new.source,
+            ..self
         }
     }
 
@@ -386,42 +476,24 @@ pub fn parse_dnf(info: &str, list: &str) -> (Vec<OsAdvisory>, u32) {
     (found.into_values().collect(), names.len() as u32)
 }
 
-/// `LANG=C apt-get -s dist-upgrade`의 `Inst` 줄 가운데 보안 저장소의 것: `Inst libssl3 [3.0.1] (3.0.2 Debian-Security:13/stable-security [amd64])`,
-/// `(… Ubuntu:24.04/noble-security [amd64])`. (보안 공지, 올릴 패키지 수 전체)
+/// `LANG=C apt-get -s dist-upgrade`가 올리겠다는 것 가운데 보안 저장소의 것. (보안 공지, 올릴 패키지 수 전체)
 pub fn parse_apt(simulate: &str) -> (Vec<OsAdvisory>, u32) {
-    let mut all = 0;
-    let mut found = Vec::new();
-    for line in simulate.lines() {
-        let Some((name, rest)) = line.strip_prefix("Inst ").and_then(|l| l.split_once(' ')) else {
-            continue;
-        };
-        let Some((_, from)) = rest.split_once('(') else {
-            continue;
-        };
-        all += 1;
-        let mut words = from.split_whitespace();
-        let Some(fixed) = words.next() else { continue };
-        let secure = words.any(|w| {
-            let w = w.to_ascii_lowercase();
-            w.contains("-security") || w.starts_with("debian-security:")
-        });
-        if secure {
-            found.push(OsAdvisory {
-                id: clean(name),
-                severity: None,
-                title: String::new(),
-                issued: None,
-                cves: Vec::new(),
-                cves_total: 0,
-                packages: vec![FixedPackage {
-                    name: clean(name),
-                    fixed: clean(fixed.trim_end_matches(')')),
-                }],
-                packages_total: 1,
-            });
-        }
-    }
-    (found, all)
+    let all = apt_updates(simulate);
+    let advisory = |u: &AptUpdate| OsAdvisory {
+        id: clean(u.name),
+        severity: None,
+        title: String::new(),
+        issued: None,
+        cves: Vec::new(),
+        cves_total: 0,
+        packages: vec![FixedPackage {
+            name: clean(u.name),
+            fixed: clean(u.version),
+        }],
+        packages_total: 1,
+    };
+    let found = all.iter().filter(|u| u.security).map(advisory).collect();
+    (found, all.len() as u32)
 }
 
 #[cfg(test)]

@@ -302,8 +302,8 @@ async fn the_patch_task_runs_dnf_in_a_unit_and_reports_a_new_kernel() {
     let dnf = f.path("dnf").display().to_string();
     assert!(
         script.contains(&format!(
-            "'{dnf}' -y '--setopt=gpgcheck=1' '--setopt=*.gpgcheck=1' '--setopt=localpkg_gpgcheck=1' \
-             --exclude='orbivisor*' upgrade --security"
+            "'{dnf}' '-y' '--setopt=gpgcheck=1' '--setopt=*.gpgcheck=1' '--setopt=localpkg_gpgcheck=1' \
+             '--exclude=orbivisor*' 'upgrade' '--security'"
         )),
         "{script}"
     );
@@ -426,7 +426,10 @@ async fn a_chosen_patch_file_replaces_the_repositories() {
 #[tokio::test]
 async fn the_script_lists_the_installed_packages() {
     let f = fake_dnf();
-    let packages = Arc::new(config(&f));
+    let packages = Arc::new(orbivisor_api::OsPackageNames {
+        host: Some(config(&f)),
+        guests: None,
+    });
     let env = Env::start_with_state(|s| s.os_packages = Some(packages)).await;
     let admin = env.admin().await;
     let path = format!("/os-patches/script?os={}", os_name());

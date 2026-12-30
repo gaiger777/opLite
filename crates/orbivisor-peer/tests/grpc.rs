@@ -4034,6 +4034,7 @@ async fn guest_agent_requests_reach_the_node_running_the_vm() {
             error: None,
             file: None,
             update: None,
+            os_patches: None,
         }
     );
     let reply = peers

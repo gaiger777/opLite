@@ -1130,11 +1130,12 @@ impl Peer for PeerService {
             .os_packages
             .clone()
             .ok_or_else(|| Status::unimplemented("this node does not patch its OS"))?;
-        let names = self
-            .offload(async move { source.names().await })
+        let os = req.into_inner().os;
+        let reply = self
+            .offload(async move { source.names(&os).await })
             .await?
             .map_err(Status::internal)?;
-        Ok(Response::new(crate::os_packages::OsPackagesReply { names }))
+        Ok(Response::new(reply))
     }
 
     async fn kek_fetch(
@@ -1557,6 +1558,7 @@ impl Peer for PeerService {
                         error: None,
                         file: None,
                         update: None,
+                        os_patches: None,
                     },
                     GuestAgentOp::SetPassword { user, password } => {
                         let error =
@@ -1570,6 +1572,7 @@ impl Peer for PeerService {
                             error,
                             file: None,
                             update: None,
+                            os_patches: None,
                         }
                     }
                     GuestAgentOp::File { file } => match source.file(vm, file).await {
@@ -1578,12 +1581,14 @@ impl Peer for PeerService {
                             error: None,
                             file: Some(answer),
                             update: None,
+                            os_patches: None,
                         },
                         Err(e) => GuestAgentReply {
                             info: None,
                             error: Some(e),
                             file: None,
                             update: None,
+                            os_patches: None,
                         },
                     },
                     GuestAgentOp::UpdateAgent { dry_run } => {
@@ -1596,8 +1601,13 @@ impl Peer for PeerService {
                             error,
                             file: None,
                             update,
+                            os_patches: None,
                         }
                     }
+                    GuestAgentOp::OsPatches => GuestAgentReply {
+                        os_patches: source.os_patches(vm).await,
+                        ..Default::default()
+                    },
                 }
             })
             .await?;

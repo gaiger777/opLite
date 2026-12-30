@@ -54,6 +54,7 @@ pub mod ft;
 pub mod gpu;
 pub mod guest;
 pub mod guest_net;
+pub mod guest_patch;
 pub mod guest_tools;
 pub mod ha_check;
 pub mod ha_sim;

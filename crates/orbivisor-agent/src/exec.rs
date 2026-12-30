@@ -258,7 +258,7 @@ pub fn run_script(path: &Path, args: &[&str], timeout: Duration) -> ScriptResult
 }
 
 #[cfg(unix)]
-fn kill_group(child: &Child) {
+pub(crate) fn kill_group(child: &Child) {
     if let Ok(pid) = i32::try_from(child.id()) {
         // SAFETY: kill은 메모리를 건드리지 않는다. 음수 pid = 그 프로세스 그룹(process_group(0)으로 스크립트가 만든 그룹).
         unsafe {

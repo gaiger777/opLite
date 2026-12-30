@@ -262,6 +262,70 @@ pub struct MockGuestFs {
     open: HashMap<i64, String>,
     next_handle: i64,
     writes: usize,
+    /// `orbivisor-patch-*`(계획 199). None이면 명령을 모르는 에이전트다.
+    pub patch: Option<MockGuestPatch>,
+}
+
+/// 가짜 게스트의 패치 명령: 시작하면 다음 상태 물음에 끝나 있다.
+#[derive(Debug, Clone, Default)]
+pub struct MockGuestPatch {
+    /// 끝난 일이 알리는 상태(`op`·`error`·`boot_id`·`kernel_waits`는 덮어쓴다)
+    pub status: orbivisor_types::guest_patch::GuestPatchStatus,
+    /// 확인한 글
+    pub texts: BTreeMap<String, String>,
+    /// 설치한 뒤의 글(비었으면 그대로)
+    pub after: BTreeMap<String, String>,
+    /// 설치한 뒤 다시 켜야 커널이 바뀐다.
+    pub new_kernel: bool,
+    /// 이 말로 끝나는 일(`check`·`apply`)
+    pub fail: BTreeMap<String, String>,
+    /// 도는 채로 끝나지 않는다.
+    pub stuck: bool,
+    op: Option<String>,
+    boot: u32,
+    installed_on: Option<u32>,
+}
+
+impl MockGuestPatch {
+    fn run(&mut self, op: &orbivisor_types::guest_patch::GuestPatchOp) -> GuestFileAnswer {
+        use base64::Engine;
+        use orbivisor_types::guest_patch::GuestPatchOp;
+        match op {
+            GuestPatchOp::Check { .. } => self.op = Some("check".into()),
+            GuestPatchOp::Apply { .. } => {
+                self.op = Some("apply".into());
+                if !self.fail.contains_key("apply") && !self.stuck {
+                    if !self.after.is_empty() {
+                        self.texts = std::mem::take(&mut self.after);
+                    }
+                    self.installed_on = Some(self.boot).filter(|_| self.new_kernel);
+                }
+            }
+            GuestPatchOp::Status => {
+                let mut status = Box::new(self.status.clone());
+                status.error = (self.op.as_ref()).and_then(|op| self.fail.get(op).cloned());
+                status.op.clone_from(&self.op);
+                status.running = self.stuck && self.op.is_some();
+                status.boot_id = format!("boot-{}", self.boot);
+                status.kernel_waits = self.installed_on == Some(self.boot);
+                status.reboot_required = status.kernel_waits;
+                return GuestFileAnswer::PatchStatus { status };
+            }
+            GuestPatchOp::Read { section, offset } => {
+                let text = self.texts.get(section).cloned().unwrap_or_default();
+                let rest = &text.as_bytes()[(*offset).min(text.len())..];
+                // 조각이 여럿이 되게 조금씩 준다.
+                let piece = &rest[..rest.len().min(64)];
+                return GuestFileAnswer::PatchText {
+                    data: base64::engine::general_purpose::STANDARD.encode(piece),
+                    size: text.len(),
+                };
+            }
+        }
+        GuestFileAnswer::PatchStatus {
+            status: Box::default(),
+        }
+    }
 }
 
 impl MockGuestFs {
@@ -283,6 +347,7 @@ impl MockGuestFs {
             open: HashMap::new(),
             next_handle: 1000,
             writes: 0,
+            patch: None,
         }
     }
 
@@ -409,6 +474,18 @@ impl MockGuestFs {
                         .map(|l| l.trim().to_string())
                 });
                 GuestFileAnswer::AgentUpdated { version }
+            }
+            GuestFileOp::Patch { patch } => {
+                let (command, args) = patch.command();
+                self.ops.push(format!("{command} {args}"));
+                match &mut self.patch {
+                    Some(p) => p.run(patch),
+                    None => GuestFileAnswer::Refused {
+                        message: format!(
+                            "guest agent error (CommandNotFound): The command {command} has not been found"
+                        ),
+                    },
+                }
             }
             GuestFileOp::Exec { path, args } => {
                 self.ops.push(format!("exec {path} {}", args.join(" ")));
@@ -2948,11 +3025,15 @@ impl Hypervisor for MockHypervisor {
         let mut st = self.state.lock().unwrap();
         Self::controllable(&st, id)?;
         Self::agent_session(&st, id)?;
+        let boot = st.vms.get(&id).copied().unwrap_or_default();
         let fs = st.guest_fs.entry(id).or_insert_with(|| MockGuestFs {
             file_write: false,
             exec: false,
             ..MockGuestFs::linux(&[])
         });
+        if let Some(p) = &mut fs.patch {
+            p.boot = boot;
+        }
         let answer = fs.run(op);
         // 바뀐 에이전트는 다시 떠서 새 판을 알린다(계획 140).
         if let GuestFileAnswer::AgentUpdated {

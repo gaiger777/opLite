@@ -16,7 +16,7 @@ use orbivisor_peer::{Peers, UpdateBundleFileRequest};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::os_patch_cmd::{
     OsName, Repos, apt_keyring, apt_source_args, apt_sources, dnf_source_args, find_repos,
-    has_advisories, mount_args,
+    has_advisories, mount_args, rpm_keys,
 };
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use orbivisor_types::storage::{
@@ -59,10 +59,10 @@ fn local_path(
     path.is_file().then_some(path)
 }
 
-/// 고른 패치 파일의 볼륨. `id`가 고른 것이 아니면 까닭
+/// 패치 파일의 볼륨. `id`가 클러스터가 고른 것도, 끝나지 않은 게스트 패치 Task가 쓰는 것도 아니면 까닭
 fn volume_of(cluster: &Cluster, id: Uuid) -> Result<Volume, String> {
-    if chosen(cluster) != Some(id) {
-        return Err("this is not the patch file that the cluster uses".into());
+    if chosen(cluster) != Some(id) && !crate::guest_patches::in_use(cluster).contains(&id) {
+        return Err("this is not a patch file that is in use".into());
     }
     let volume = cluster.get::<VolumeSpec>(id).ok().flatten();
     volume
@@ -70,7 +70,7 @@ fn volume_of(cluster: &Cluster, id: Uuid) -> Result<Volume, String> {
         .ok_or_else(|| "the chosen patch file no longer exists".into())
 }
 
-/// 다른 노드에 고른 패치 파일을 준다. 고른 것만 준다: 다른 볼륨의 id를 넘겨도 읽지 못한다.
+/// 다른 노드에 쓰는 패치 파일을 준다. 쓰는 것만 준다: 다른 볼륨의 id를 넘겨도 읽지 못한다.
 pub(crate) async fn serve(
     cluster: &Cluster,
     node: Uuid,
@@ -184,7 +184,10 @@ impl PatchFiles {
                 self.keep_only(None).await;
                 path
             }
-            None => self.copy(&volume).await?,
+            None => {
+                self.keep_only(Some(id)).await;
+                self.copy(&volume).await?
+            }
         };
         self.close().await;
         let at = self.mount_point();
@@ -208,7 +211,7 @@ impl PatchFiles {
         match find_repos(at, os)? {
             Repos::Dnf(dirs) => Ok(Source {
                 advisories: has_advisories(&dirs),
-                args: dnf_source_args(&dirs, &self.key_files()),
+                args: dnf_source_args(&dirs, &rpm_keys(&self.keys)),
             }),
             Repos::Apt(repos) => {
                 let apt = self.dir.join("apt");
@@ -232,28 +235,20 @@ impl PatchFiles {
         }
     }
 
-    /// 배포판이 노드에 둔 저장소 키. 시험판의 키는 쓰지 않는다.
-    fn key_files(&self) -> Vec<PathBuf> {
-        let mut keys: Vec<PathBuf> = std::fs::read_dir(&self.keys)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                let name = p.file_name().unwrap_or_default().to_string_lossy();
-                let name = name.to_ascii_lowercase();
-                p.is_file()
-                    && !["test", "beta", "debug"].iter().any(|w| name.contains(w))
-                    && !name.contains(char::is_whitespace)
-            })
-            .collect();
-        keys.sort();
-        keys
+    /// 패치 파일 `id`의 이 노드 경로. 풀이 보이지 않으면 받아 둔다(마운트하지 않는다 — 게스트에 디스크로 붙인다).
+    pub(crate) async fn path(&self, id: Uuid) -> Result<PathBuf, String> {
+        let volume = volume_of(&self.cluster, id)?;
+        if let Some(path) = local_path(&self.cluster, self.node, &self.mount_root, &volume) {
+            return Ok(path);
+        }
+        crate::update_bundles::private_dir(&self.dir)
+            .await
+            .map_err(|e| format!("cannot use {}: {e}", self.dir.display()))?;
+        self.copy(&volume).await
     }
 
     /// 가진 노드에서 받은 사본의 경로. 이미 받았으면 그대로 쓴다.
     async fn copy(&self, volume: &Volume) -> Result<PathBuf, String> {
-        self.keep_only(Some(volume.id)).await;
         let path = self.dir.join(format!("{}.iso", volume.id));
         if path.is_file() {
             return Ok(path);

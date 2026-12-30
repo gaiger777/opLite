@@ -82,6 +82,7 @@ pub mod exec_log;
 mod flap;
 pub mod gpu_status;
 mod guest;
+mod guest_patches;
 mod h2;
 mod ha;
 mod ha_checks;
@@ -264,6 +265,7 @@ pub use fleet_collector::{FleetCache, FleetCacheSource, RemotePollerConfig};
 pub use fleet_tunnel::{FleetTunnels, Tunnel, TunnelTarget};
 pub use flow_suggestions::{RecordedFlows, SuggestSource};
 pub use gpu_status::{GpuStatusKeeper, GpuStatusKeeperConfig, GpuStatusTicker};
+pub use guest_patches::{GuestPatchAgent, GuestPatchConfig, GuestPatches, OsPackageNames};
 pub use h2::h2_compatible;
 pub use ha::{HaManager, HaManagerConfig, LEASE_EXPIRED, RecoveryWriter};
 pub use health::RuntimeProbe;
@@ -447,6 +449,9 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(updates::upgrade_node))
         .routes(routes!(os_patches::check_os_patches))
         .routes(routes!(os_patches::get_patch_script))
+        .routes(routes!(guest_patches::patch_vms))
+        .routes(routes!(guest_patches::get_vm_os_patches))
+        .routes(routes!(guest_patches::check_vm_os_patches))
         .routes(routes!(drain::drain_node))
         .routes(routes!(drain::unfreeze_node))
         .routes(routes!(drain::set_node_maintenance))

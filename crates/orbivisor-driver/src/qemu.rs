@@ -4505,6 +4505,13 @@ async fn guest_file_once(
                     )
                 }),
             }),
+        GuestFileOp::Patch { patch } => {
+            let (command, args) = patch.command();
+            session
+                .execute(command, Some(args), qga::AGENT_TIMEOUT)
+                .await
+                .map(|v| patch_answer(patch, &v))
+        }
         GuestFileOp::Exec { .. } => unreachable!("exec is handled by guest_file"),
     };
     match answer {
@@ -4513,6 +4520,26 @@ async fn guest_file_once(
             message: e.to_string(),
         }),
         Err(e) => Err(DriverError::GuestAgent(e.to_string())),
+    }
+}
+
+/// 에이전트의 패치 명령(계획 199)의 답
+fn patch_answer(
+    op: &orbivisor_types::guest_patch::GuestPatchOp,
+    v: &serde_json::Value,
+) -> GuestFileAnswer {
+    use orbivisor_types::guest_patch::{GuestPatchOp, GuestPatchStatus};
+    match op {
+        GuestPatchOp::Read { .. } => GuestFileAnswer::PatchText {
+            data: v["data"].as_str().unwrap_or_default().to_string(),
+            size: (v["size"].as_u64()).map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX)),
+        },
+        GuestPatchOp::Status => GuestFileAnswer::PatchStatus {
+            status: Box::new(GuestPatchStatus::from_agent(v)),
+        },
+        GuestPatchOp::Check { .. } | GuestPatchOp::Apply { .. } => GuestFileAnswer::PatchStatus {
+            status: Box::default(),
+        },
     }
 }
 

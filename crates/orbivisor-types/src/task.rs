@@ -711,6 +711,24 @@ pub enum TaskOp {
     /// 노드에서 돌고 VM의 노드에 노드 사이 `GuestAgentOp::UpdateAgent`를 보낸다. 이어 가지 않는다. 기능 `guest-agent-update`가
     /// 모든 노드에 있을 때만 만든다.
     VmGuestAgentUpdate,
+    /// 대상 VM의 게스트 OS에 설치하지 않은 보안 패치가 있는지 확인한다(계획 199). `source`면 그 패치 파일을 읽기 전용 디스크로 잠깐
+    /// 붙인다. VM이 도는 노드에서 돈다. 이어 가지 않는다. 기능 `os-patching`이 모든 노드에 있을 때만 만든다.
+    VmOsPatchCheck {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<Uuid>,
+    },
+    /// 대상 VM의 게스트 OS에 패치를 설치한다: 스냅샷 → 패치 → 다시 확인 → (고르면) 재부팅. 실패하면 스냅샷을 남긴다. VM이 도는 노드에서
+    /// 돌고 이어 가지 않는다.
+    VmOsPatch {
+        install: crate::guest_patch::GuestPatchInstall,
+    },
+    /// 여러 VM을 `parallel`대씩 차례로 [`Self::VmOsPatch`]한다. 하나가 실패하면 남은 VM은 시작하지 않는다. 받은 노드에서 돌고 이어 가지
+    /// 않는다.
+    VmOsPatchMany {
+        vms: Vec<Uuid>,
+        parallel: u8,
+        install: crate::guest_patch::GuestPatchInstall,
+    },
     /// 대상 VM의 무중단 이중화(계획 177)를 시작한다: 보조 노드에 디스크를 만들고 보조를 띄워 디스크와 메모리를 옮긴 뒤 보호됨으로 적는다. VM이
     /// 도는 노드에서 돈다. 이어 가지 않는다(끊기면 VM은 보호되지 않은 채 그대로 돈다). 기능 `vm-ft`가 모든 노드에 있을 때만 만든다.
     VmFtProtect,
@@ -774,7 +792,22 @@ impl TaskOp {
 
     /// OS 패치 Task(계획 199 — 옛 노드는 풀지 못한다)
     pub fn needs_os_patching(&self) -> bool {
-        matches!(self, TaskOp::NodeOsPatchCheck | TaskOp::NodeOsPatch { .. })
+        matches!(
+            self,
+            TaskOp::NodeOsPatchCheck
+                | TaskOp::NodeOsPatch { .. }
+                | TaskOp::VmOsPatchCheck { .. }
+                | TaskOp::VmOsPatch { .. }
+                | TaskOp::VmOsPatchMany { .. }
+        )
+    }
+
+    /// 게스트 OS를 패치하거나 확인하는 동안(계획 199) VM의 디스크와 전원을 다루면 안 된다.
+    pub fn is_guest_patch(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::VmOsPatchCheck { .. } | TaskOp::VmOsPatch { .. }
+        )
     }
 
     /// Ceph 자동 구성 Task(대상이 `Ceph` 리소스)

@@ -207,6 +207,138 @@ pub fn dnf_source_args(dirs: &[PathBuf], keys: &[PathBuf]) -> Vec<String> {
     args
 }
 
+/// 보안 공지 목록. 저장소의 목록을 새로 받는다.
+pub const DNF_LIST: &[&str] = &["-q", "--refresh", "updateinfo", "list", "--security"];
+/// 보안 공지의 자세한 글. 방금 받은 목록을 다시 쓴다.
+pub const DNF_INFO: &[&str] = &["-q", "-C", "updateinfo", "info", "--security"];
+/// 올릴 수 있는 모든 패키지의 이름
+pub const DNF_UPGRADES: &[&str] = &[
+    "-q",
+    "-C",
+    "repoquery",
+    "--upgrades",
+    "--latest-limit=1",
+    "--qf",
+    "%{name}\n",
+];
+pub const DNF_NEEDS_RESTARTING: &[&str] = &["-q", "-C", "needs-restarting", "-r"];
+/// 가장 나중에 설치한 커널
+pub const RPM_KERNELS: &[&str] = &["-q", "--last", "kernel-core"];
+pub const RPM_NAMES: &[&str] = &["-qa", "--qf", "%{NAME}\n"];
+pub const DPKG_NAMES: &[&str] = &["-W", "-f", "${Package}\n"];
+/// 다른 패키지 작업(자동 업데이트)이 끝나기를 기다리는 시간(초)
+const APT_LOCK: &str = "DPkg::Lock::Timeout=600";
+pub const APT_UPDATE: &[&str] = &["update", "-q", "-o", APT_LOCK];
+/// 올릴 것을 보기만 한다. [`apt_updates`]가 읽는다.
+pub const APT_SIMULATE: &[&str] = &["-s", "-q", "-o", APT_LOCK, "dist-upgrade"];
+
+/// 패치를 설치하는 dnf 인자. 어느 저장소든 서명을 확인하고 Orbivisor 자신은 뺀다(업데이트 파일의 몫).
+pub fn dnf_upgrade_args(security: bool) -> Vec<&'static str> {
+    let mut args = vec!["-y"];
+    args.extend(DNF_VERIFY);
+    args.extend(["--exclude=orbivisor*", "upgrade"]);
+    if security {
+        args.push("--security");
+    }
+    args
+}
+
+/// `apt-get -s dist-upgrade`가 올리겠다고 한 패키지
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AptUpdate<'a> {
+    pub name: &'a str,
+    pub version: &'a str,
+    /// 보안 저장소에서 온다.
+    pub security: bool,
+}
+
+/// `Inst libssl3 [3.0.1] (3.0.2 Debian-Security:13/stable-security [amd64])`, `(… Ubuntu:24.04/noble-security [amd64])`
+pub fn apt_updates(simulated: &str) -> Vec<AptUpdate<'_>> {
+    let update = |line| {
+        let (name, rest) = str::strip_prefix(line, "Inst ")?.split_once(' ')?;
+        let mut words = rest.split_once('(')?.1.split_whitespace();
+        let version = words.next()?.trim_end_matches(')');
+        let security = words.any(|w| {
+            let w = w.to_ascii_lowercase();
+            w.contains("-security") || w.starts_with("debian-security:")
+        });
+        Some(AptUpdate {
+            name,
+            version,
+            security,
+        })
+    };
+    simulated.lines().filter_map(update).collect()
+}
+
+/// `names`만 올리는 apt 인자(새 패키지는 의존성으로만 들어온다). 이름 꼴이 아닌 것과 Orbivisor 자신은 버리고, 남는 것이 없으면 None
+pub fn apt_upgrade_args<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Vec<&'a str>> {
+    let ok = |n: &&str| {
+        n.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && n.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"+-.:".contains(&b))
+            && !n.starts_with("orbivisor")
+    };
+    let names: Vec<&str> = names.into_iter().filter(ok).collect();
+    if names.is_empty() {
+        return None;
+    }
+    let mut args = vec!["-y", "-q", "-o", APT_LOCK];
+    args.extend(["-o", "Dpkg::Options::=--force-confdef"]);
+    args.extend(["-o", "Dpkg::Options::=--force-confold"]);
+    args.extend(["install", "--only-upgrade"]);
+    args.extend(names);
+    Some(args)
+}
+
+/// [`DNF_NEEDS_RESTARTING`]이 재부팅하라고 했는지. 종료 코드 1은 "필요함"과 "명령이 없음"이 같다: 글로 본다.
+pub fn says_reboot(needs_restarting: &str) -> bool {
+    needs_restarting.contains("Reboot is required")
+}
+
+/// [`RPM_KERNELS`]의 첫 줄(가장 나중에 설치한 커널)이 지금 도는 커널과 다른지. 새 커널로 켜지 못하고 옛 커널로 돌아온 것도 안다.
+pub fn rpm_kernel_waits(running: &str, last: &str) -> bool {
+    let first = last.split_whitespace().next().unwrap_or_default();
+    other_kernel(running, first.strip_prefix("kernel-core-"))
+}
+
+/// 다음에 켤 커널을 가리키는 링크(Debian·Ubuntu의 `/boot/vmlinuz`·`/vmlinuz`)가 지금 도는 커널과 다른지. 있는 첫 번째를 본다.
+pub fn linked_kernel_waits(running: &str, links: &[PathBuf]) -> bool {
+    let next = links.iter().find_map(|l| {
+        let to = std::fs::read_link(l).ok()?;
+        let name = to.file_name()?.to_str()?;
+        name.strip_prefix("vmlinuz-").map(str::to_string)
+    });
+    other_kernel(running, next.as_deref())
+}
+
+fn other_kernel(running: &str, next: Option<&str>) -> bool {
+    let running = running.trim();
+    !running.is_empty() && next.is_some_and(|n| !n.is_empty() && n != running)
+}
+
+/// 배포판이 `dir`에 둔 저장소 키(`/etc/pki/rpm-gpg`). 시험판의 키는 쓰지 않는다.
+pub fn rpm_keys(dir: &Path) -> Vec<PathBuf> {
+    let mut keys: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            let name = name.to_ascii_lowercase();
+            p.is_file()
+                && !["test", "beta", "debug"].iter().any(|w| name.contains(w))
+                && !name.contains(char::is_whitespace)
+        })
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// 켜진 VM에 붙이는 패치 디스크의 serial. 게스트 에이전트가 이것으로 장치를 찾는다.
+pub const PATCH_DISK_SERIAL: &str = "orbivisor-patch";
+
 /// 배포판의 저장소 키 파일(apt). 새 배포판은 저장소마다 키를 적으므로 이름으로 준다. 모르는 배포판이면 None(시스템이 믿는 키를 쓴다)
 pub fn apt_keyring(os: &OsName) -> Option<&'static str> {
     match os.id.as_str() {
@@ -387,6 +519,48 @@ mod tests {
         write(dir.path(), ".treeinfo", "arch = x86_64\nversion = 9.8\n");
         assert!(find_repos(dir.path(), &os("rocky", "9")).is_err());
         assert!(!has_advisories(&[dir.path().join("BaseOS")]));
+    }
+
+    #[test]
+    fn apt_updates_know_the_security_archive() {
+        let text = "Reading package lists...\n\
+            Inst libssl3 [3.0.1] (3.0.2 Debian-Security:13/stable-security [amd64])\n\
+            Inst tzdata [1] (2 Ubuntu:24.04/noble-updates [all])\n\
+            Inst linux-image-6.12 (6.12.48-1 Debian:13.2/stable [amd64])\nInst\nInst x [1\n";
+        let got = apt_updates(text);
+        let short: Vec<_> = (got.iter())
+            .map(|u| (u.name, u.version, u.security))
+            .collect();
+        assert_eq!(
+            short,
+            [
+                ("libssl3", "3.0.2", true),
+                ("tzdata", "2", false),
+                ("linux-image-6.12", "6.12.48-1", false),
+            ]
+        );
+        let args = apt_upgrade_args(["libssl3", "-o", "a b", "$(x)", "orbivisor-agent"]).unwrap();
+        assert_eq!(args.last(), Some(&"libssl3"));
+        assert_eq!(args.iter().filter(|a| **a == "-o").count(), 3);
+        assert_eq!(apt_upgrade_args(["--help"]), None);
+    }
+
+    #[test]
+    fn a_kernel_that_is_not_running_waits_for_a_reboot() {
+        let last =
+            "kernel-core-6.12.0-2.el10.x86_64  Tue 30 Dec\nkernel-core-6.12.0-1.el10.x86_64  Mon\n";
+        assert!(rpm_kernel_waits("6.12.0-1.el10.x86_64\n", last));
+        assert!(!rpm_kernel_waits("6.12.0-2.el10.x86_64\n", last));
+        assert!(!rpm_kernel_waits("", last) && !rpm_kernel_waits("6.1", ""));
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("vmlinuz");
+        std::os::unix::fs::symlink("boot/vmlinuz-6.12.48-amd64", &link).unwrap();
+        assert!(linked_kernel_waits(
+            "6.12.41-amd64",
+            std::slice::from_ref(&link)
+        ));
+        assert!(!linked_kernel_waits("6.12.48-amd64", &[link]));
+        assert!(!linked_kernel_waits("6.12.48-amd64", &["/none".into()]));
     }
 
     #[test]

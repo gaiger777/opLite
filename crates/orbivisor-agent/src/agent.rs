@@ -43,6 +43,9 @@ pub const COMMANDS: &[&str] = &[
     "orbivisor-health",
     "orbivisor-update",
     "orbivisor-net-apply",
+    "orbivisor-patch-check",
+    "orbivisor-patch-apply",
+    "orbivisor-patch-status",
 ];
 
 /// 얼어 있는 동안 받는 명령(qemu-ga의 얼림 허용 목록과 같은 생각 — 파일 시스템을 건드리지 않는 것)
@@ -133,6 +136,8 @@ pub struct Agent {
     frozen: bool,
     metrics: sys::MetricsState,
     last_hooks: Vec<(String, ScriptResult)>,
+    #[cfg(unix)]
+    patcher: crate::patch::Patcher,
 }
 
 impl Agent {
@@ -145,6 +150,8 @@ impl Agent {
             frozen: false,
             metrics: sys::MetricsState::new(),
             last_hooks: Vec::new(),
+            #[cfg(unix)]
+            patcher: Default::default(),
         }
     }
 
@@ -267,6 +274,17 @@ impl Agent {
             "orbivisor-update" => self.update(a, after),
             // 계획 128: 이 VM NIC에 Orbivisor IPAM 주소를 다시 올린다(MAC으로 찾고 정해진 argv만 — `netapply`)
             "orbivisor-net-apply" => crate::netapply::apply(a),
+            // 계획 199: OS 보안 패치
+            #[cfg(unix)]
+            "orbivisor-patch-check" => self.patcher.check(a),
+            #[cfg(unix)]
+            "orbivisor-patch-apply" => self.patcher.apply(a),
+            #[cfg(unix)]
+            "orbivisor-patch-status" => self.patcher.status(a),
+            #[cfg(windows)]
+            "orbivisor-patch-check" | "orbivisor-patch-apply" | "orbivisor-patch-status" => {
+                Err(CmdError::unsupported(cmd))
+            }
             _ => Err(CmdError::not_found(cmd)),
         }
     }

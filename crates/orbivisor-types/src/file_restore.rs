@@ -819,6 +819,10 @@ pub enum GuestFileOp {
     /// 게스트 디렉터리 `path`의 도구 CD 배치로 에이전트를 바꾼다(Orbivisor 에이전트 `orbivisor-update`, 계획 140). 노드 안에서만
     /// 쓴다(`GuestAgentOp::UpdateAgent`) — 경로는 [`crate::guest_tools::AGENT_UPDATE_DIR`] 같은 고정 값이다.
     AgentUpdate { path: String },
+    /// OS 보안 패치(Orbivisor 에이전트 `orbivisor-patch-*`, 계획 199). 노드 안에서만 쓴다.
+    Patch {
+        patch: crate::guest_patch::GuestPatchOp,
+    },
 }
 
 /// 쓰는 데이터는 길이만 적는다.
@@ -846,6 +850,7 @@ impl fmt::Debug for GuestFileOp {
             Self::AgentUpdate { path } => {
                 f.debug_struct("AgentUpdate").field("path", path).finish()
             }
+            Self::Patch { patch } => f.debug_struct("Patch").field("patch", patch).finish(),
         }
     }
 }
@@ -881,6 +886,15 @@ pub enum GuestFileAnswer {
     AgentUpdated {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         version: Option<String>,
+    },
+    /// 패치 일을 시작했거나(빈 상태) 그 상태
+    PatchStatus {
+        status: Box<crate::guest_patch::GuestPatchStatus>,
+    },
+    /// 확인한 글의 조각(표준 base64)과 글 전체의 크기
+    PatchText {
+        data: String,
+        size: usize,
     },
     Refused {
         message: String,

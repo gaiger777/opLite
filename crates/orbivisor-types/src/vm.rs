@@ -1609,6 +1609,10 @@ pub struct VmStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub guest_tools: Option<crate::guest_tools::GuestToolsStatus>,
+    /// 게스트 OS의 보안 패치 상태(계획 199). 수만 있다: 공지의 목록은 `GET /vms/{key}/os-patches`로 본다. 확인한 적이 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub os_patches: Option<crate::os_patch::OsPatchReport>,
     /// 켠 기밀 VM의 증명 재료(계획 106 §5.2 — 예상 measurement·host_data·펌웨어 해시·확인). VM을 켠 노드가 셈해 `running`과
     /// 함께 바뀔 때만 쓰고 QEMU가 없어지면 지운다(웹은 꺼진 VM에 "켜면 계산됨"). 없으면 쓰지 않는다. 옛 노드는 이 필드를 무시한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]

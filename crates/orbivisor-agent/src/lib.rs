@@ -11,6 +11,8 @@ pub mod netapply;
 #[cfg(any(target_os = "linux", test))]
 pub mod online;
 pub mod parse;
+#[cfg(unix)]
+pub mod patch;
 pub mod policy;
 pub mod proto;
 pub mod sign;

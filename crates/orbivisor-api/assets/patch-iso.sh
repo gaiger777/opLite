@@ -28,7 +28,7 @@ trap 'exit 1' HUP INT TERM
 iso=$work/iso
 mkdir -p "$iso/repos"
 names | sed -n 's/^- //p' | sort -u > "$work/names"
-say "Servers: $SERVERS ($(grep -c . "$work/names") installed packages)"
+say "Servers: ${SERVERS:-none}, guest VMs: $GUESTS ($(grep -c . "$work/names") installed packages)"
 [ -z "$SKIPPED" ] || say "warning: these servers did not answer and are not included: $SKIPPED"
 
 make_dnf() {

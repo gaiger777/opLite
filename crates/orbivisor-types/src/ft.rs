@@ -390,6 +390,9 @@ pub fn ft_allows(op: &TaskOp) -> FtRule {
         | TaskOp::SnapshotCreate { .. }
         | TaskOp::SnapshotRevert { .. }
         | TaskOp::SnapshotDelete { .. }
+        // 스냅샷과 패치 디스크를 붙이는 것이 이중화와 함께 되지 않는다.
+        | TaskOp::VmOsPatchCheck { .. }
+        | TaskOp::VmOsPatch { .. }
         | TaskOp::NetworkMigrate { .. }
         | TaskOp::VolumeResize { .. }
         | TaskOp::VolumeReclaim { .. }
@@ -427,6 +430,7 @@ pub fn ft_allows(op: &TaskOp) -> FtRule {
         | TaskOp::NodeRollbackCheck { .. }
         | TaskOp::NodeOsPatchCheck
         | TaskOp::NodeOsPatch { .. }
+        | TaskOp::VmOsPatchMany { .. }
         | TaskOp::NodeRestart { .. }
         | TaskOp::SanPrepare { .. }
         | TaskOp::SanVolumeGroupCreate { .. }
