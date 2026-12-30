@@ -25386,6 +25386,26 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         );
     }
 
+    /// 하위 명령의 인자가 전역 인자(`-o` 등)와 이름이 같으면 clap이 실행 중에 멈춘다. `debug_assert`는 이것을 잡지 않는다.
+    #[test]
+    fn no_command_reuses_the_name_of_a_global_option() {
+        use clap::CommandFactory;
+        fn walk(c: &clap::Command, path: &str, bad: &mut Vec<String>) {
+            for s in c.get_subcommands() {
+                let path = format!("{path} {}", s.get_name());
+                for a in s.get_arguments() {
+                    if ["config", "server", "output"].contains(&a.get_id().as_str()) {
+                        bad.push(format!("{path} --{}", a.get_id()));
+                    }
+                }
+                walk(s, &path, bad);
+            }
+        }
+        let mut bad = Vec::new();
+        walk(&Cli::command(), "orbivisorctl", &mut bad);
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
     #[test]
     fn cli_definition_is_valid() {
         use clap::CommandFactory;

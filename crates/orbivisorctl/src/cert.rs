@@ -158,9 +158,9 @@ pub(crate) struct DnsAddArgs {
     hosted_zone_id: Option<String>,
     #[arg(long)]
     region: Option<String>,
-    /// RFC 2136 서버(`ip:53`)
+    /// RFC 2136 서버(`ip:53`). `--server`는 전역 인자(API 주소)다.
     #[arg(long)]
-    server: Option<String>,
+    dns_server: Option<String>,
     /// RFC 2136 TSIG 키 이름
     #[arg(long)]
     key_name: Option<String>,
@@ -298,7 +298,7 @@ pub(crate) fn provider_body(
         }
         ProviderKind::Rfc2136 => {
             p.insert("kind".into(), json!("rfc2136"));
-            p.insert("server".into(), json!(need(&a.server, "server")?));
+            p.insert("server".into(), json!(need(&a.dns_server, "dns-server")?));
             p.insert("key_name".into(), json!(need(&a.key_name, "key-name")?));
             if let Some(alg) = a.algorithm {
                 p.insert(
@@ -843,7 +843,7 @@ mod tests {
             "bind",
             "--provider",
             "rfc2136",
-            "--server",
+            "--dns-server",
             "10.0.0.53:53",
             "--key-name",
             "acme",

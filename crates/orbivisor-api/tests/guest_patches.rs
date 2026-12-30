@@ -119,6 +119,12 @@ fn rocky() -> MockGuestPatch {
     patch
 }
 
+async fn script_of(admin: &Client, os: &str) -> String {
+    let url = format!("{}/api/v1/os-patches/script?os={os}", admin.base);
+    let get = (admin.http.get(url)).bearer_auth(admin.token.as_ref().unwrap());
+    get.send().await.unwrap().text().await.unwrap()
+}
+
 fn give(env: &Env, vm: Uuid, patch: Option<MockGuestPatch>) {
     let mut fs = MockGuestFs::linux(&[]);
     fs.patch = patch;
@@ -205,12 +211,7 @@ async fn a_check_records_the_counts_and_keeps_the_list_on_the_node() {
     assert!(disk_calls(&env).is_empty());
 
     // 폐쇄망에 가져갈 스크립트에 게스트의 패키지도 든다(이상한 이름은 뺀다).
-    let url = format!("{}/api/v1/os-patches/script?os=rocky-10-x86_64", admin.base);
-    let get = admin
-        .http
-        .get(url)
-        .bearer_auth(admin.token.as_ref().unwrap());
-    let text = get.send().await.unwrap().text().await.unwrap();
+    let text = script_of(&admin, "rocky-10-x86_64").await;
     assert!(
         text.contains("<<'NAMES'\n- bash\n- kernel-core\nNAMES\n"),
         "{text}"
@@ -324,6 +325,27 @@ async fn a_failed_install_keeps_the_snapshot_and_names_it() {
     );
     assert!(!s.labels.contains_key("orbivisor.io/delete-after"));
     assert_eq!(disk_calls(&env).last(), Some(&"remove"));
+}
+
+/// 폐쇄망의 첫 확인은 늘 실패한다. 그래도 OS가 남아 스크립트를 고를 수 있고, 스크립트에 이 게스트의 패키지가 든다.
+#[tokio::test]
+async fn a_guest_without_a_repository_still_counts_for_the_script() {
+    let (env, admin, _) = env().await;
+    let id = running_vm(&env, &admin, "web").await;
+    let mut cut = rocky();
+    cut.fail = BTreeMap::from([(
+        "check".into(),
+        "dnf failed (exit status: 1): Error: Failed to download metadata for repo 'baseos'".into(),
+    )]);
+    give(&env, id, Some(cut));
+    let done = run(&admin, "/vms/web/os-patches/check", json!({})).await;
+    assert_eq!(done["status"]["state"], "failed", "{done}");
+    let r = brief(&env, id);
+    assert_eq!(r.problem, Some(OsPatchProblem::Unreachable));
+    assert_eq!(r.os.as_deref(), Some("rocky-10-x86_64"));
+    let text = script_of(&admin, "rocky-10-x86_64").await;
+    assert!(text.contains("GUESTS='1'"), "{text}");
+    assert!(text.contains("- bash\n- kernel-core\n") && text.contains("MANAGER='dnf'"));
 }
 
 /// 설치는 됐는데 다시 확인하지 못한 것은 실패가 아니다.

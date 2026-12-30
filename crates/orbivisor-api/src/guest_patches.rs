@@ -29,7 +29,7 @@ use orbivisor_types::guest_patch::{
 };
 use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::node::OS_PATCHING;
-use orbivisor_types::os_patch::{OsPatchProblem, OsPatchReport, plain_names};
+use orbivisor_types::os_patch::{OsPatchProblem, OsPatchReport, PackageManager, plain_names};
 use orbivisor_types::os_patch_cmd::PATCH_DISK_SERIAL;
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::runtime::{DiskKind, ImageFormat, NO_PORT, RuntimeDisk};
@@ -320,10 +320,41 @@ impl GuestPatches {
                 Ok(report)
             }
             Err(f) => {
-                self.record_failure(vm, source, &f).await;
+                let known = self.keep_names(vm, deadline).await;
+                self.record_failure(vm, source, &f, known).await;
                 Err(f)
             }
         }
+    }
+
+    /// 확인하지 못한 게스트가 그래도 알리는 것(OS, 설치된 패키지)을 적는다. 폐쇄망의 첫 확인은 늘 실패하는데, 패치 파일을 만드는
+    /// 스크립트에는 이 게스트의 패키지가 들어야 한다.
+    async fn keep_names(&self, vm: Uuid, deadline: Instant) -> OsPatchReport {
+        let known = async {
+            let status = self.status(vm).await.ok()?;
+            let os = status.os.filter(|_| status.error.is_some())?;
+            let names = self.text(vm, "names", deadline).await.ok()?;
+            let known = OsPatchReport {
+                os: Some(os),
+                manager: match status.manager.as_deref() {
+                    Some("dnf") => Some(PackageManager::Dnf),
+                    Some("apt") => Some(PackageManager::Apt),
+                    _ => None,
+                },
+                ..OsPatchReport::default()
+            };
+            let detail = Detail {
+                report: OsPatchReport {
+                    os: known.os.clone(),
+                    manager: known.manager,
+                    ..self.detail(vm).unwrap_or_default().report
+                },
+                names: plain_names(names.lines()),
+            };
+            self.keep(vm, &detail).await;
+            Some(known)
+        };
+        known.await.unwrap_or_default()
     }
 
     async fn keep(&self, vm: Uuid, detail: &Detail) {
@@ -339,13 +370,20 @@ impl GuestPatches {
         }
     }
 
-    async fn record_failure(&self, vm: Uuid, source: Option<Uuid>, f: &Failure) {
+    /// `known`은 확인하지 못했어도 아는 것(OS)
+    async fn record_failure(
+        &self,
+        vm: Uuid,
+        source: Option<Uuid>,
+        f: &Failure,
+        known: OsPatchReport,
+    ) {
         let report = OsPatchReport {
             checked_at: Some(now()),
             problem: Some(f.problem),
             error: Some(f.message.clone()),
             source,
-            ..OsPatchReport::default()
+            ..known
         };
         self.record(vm, report).await;
     }
@@ -483,7 +521,8 @@ impl GuestPatches {
         if let Some(id) = source
             && let Err(f) = self.attach(vm, id).await
         {
-            self.record_failure(vm.id, source, &f).await;
+            self.record_failure(vm.id, source, &f, OsPatchReport::default())
+                .await;
             return Err(f);
         }
         let found = self.look(vm.id, source, source.is_some()).await;
@@ -708,7 +747,8 @@ impl GuestPatches {
             Ok(s) => s,
             // 명령을 모르는 에이전트에는 확인을 시작하지 않고 까닭만 적는다.
             Err(f) => {
-                self.record_failure(vm.id, None, &f).await;
+                self.record_failure(vm.id, None, &f, OsPatchReport::default())
+                    .await;
                 return self.config.retry;
             }
         };

@@ -117,7 +117,7 @@ orbivisorctl patch install db-1 --source orbivisor-patch-debian-13-x86_64-202612
 전용 디스크로 잠깐 연결한다 — 게스트에 네트워크가 없어도 된다. 사내 미러(Satellite·Nexus 등)가 있으면 노드와 게스트의 저장소 설정을 미러로 바꾸면 되고
 패치 파일은 필요 없다.
 
-1. **스크립트 다운로드**: 보안 패치 › 패치 파일에서 OS마다 받는다(`orbivisorctl patch script --os rocky-10-x86_64 -o patch.sh`). 설치된 패키지의 이름만
+1. **스크립트 다운로드**: 보안 패치 › 패치 파일에서 OS마다 받는다(`orbivisorctl patch script --os rocky-10-x86_64 -O patch.sh`). 설치된 패키지의 이름만
    들어 있다.
 2. **인터넷이 되는, 같은 OS의 PC·VM·컨테이너에서 실행**: `sudo sh orbivisor-patch-rocky-10-x86_64.sh` →
    `orbivisor-patch-rocky-10-x86_64-<날짜>.iso`.

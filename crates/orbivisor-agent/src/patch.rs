@@ -186,11 +186,14 @@ impl Patcher {
         let (tools, state) = (self.tools.clone(), self.state.clone());
         std::thread::spawn(move || {
             let ended = End(state.clone());
-            let done = tools.run(op, disk);
+            let done = tools.run(op, disk).map_err(|e| (e, tools.known()));
             let mut s = state.lock().unwrap();
             match done {
                 Ok(found) => s.done = found,
-                Err(e) => s.error = Some(e),
+                Err((e, known)) => {
+                    s.error = Some(e);
+                    s.done = known;
+                }
             }
             drop(s);
             drop(ended);
@@ -264,6 +267,21 @@ impl Drop for Mounted<'_> {
 }
 
 impl Tools {
+    /// 저장소에 닿지 못해도 아는 것: OS와 설치된 패키지의 이름
+    fn known(&self) -> Found {
+        let manager = self.manager();
+        let names = match manager {
+            Some("dnf") => self.text(&self.rpm, cmd::RPM_NAMES),
+            _ => self.text(&self.dpkg_query, cmd::DPKG_NAMES),
+        };
+        Found {
+            manager,
+            os: self.os().map(|o| o.slug()),
+            sections: names.into_iter().map(|n| ("names", n)).collect(),
+            ..Found::default()
+        }
+    }
+
     fn manager(&self) -> Option<&'static str> {
         if self.dnf.exists() {
             Some("dnf")
@@ -737,6 +755,25 @@ esac"#,
         assert!(calls.contains("systemd-run --scope "), "{calls}");
         assert!(calls.contains(" --unit=orbivisor-patch -- "), "{calls}");
         assert!(calls.contains("--setopt=*.gpgcheck=1") && calls.contains("--exclude=orbivisor*"));
+    }
+
+    /// 폐쇄망의 첫 확인은 늘 실패한다. 그래도 OS와 설치된 패키지는 알린다(패치 파일을 만드는 스크립트에 든다).
+    #[test]
+    fn a_failed_check_still_tells_the_os_and_the_packages() {
+        let g = Guest::new(ROCKY);
+        g.program(
+            &g.tools.dnf,
+            "echo 'Error: Failed to download metadata for repo' >&2; exit 1",
+        );
+        g.program(&g.tools.rpm, "echo bash");
+        let p = Patcher::new(g.tools.clone());
+        p.check(&json!({ "disk": false })).unwrap();
+        let s = wait(&p);
+        assert!(s["error"].as_str().unwrap().contains("metadata"), "{s}");
+        assert!(s["os"].as_str().unwrap().starts_with("rocky-10-"), "{s}");
+        assert_eq!(s["manager"], "dnf");
+        assert_eq!(section(&p, "names"), "bash\n");
+        assert!(p.status(&json!({ "section": "list" })).is_err());
     }
 
     #[test]

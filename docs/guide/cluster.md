@@ -498,7 +498,7 @@ http_listen = "0.0.0.0:80"     # listen·cluster_listen과 다른 포트
 orbivisorctl cert dns add cf --provider cloudflare --secret-file cf-token.txt --zones example.com   # API 토큰(Zone.DNS 편집)
 orbivisorctl cert dns add r53 --provider route53 --access-key-id AKIA… --secret-file aws-secret.txt \
   --hosted-zone-id Z123 --region us-east-1
-orbivisorctl cert dns add ns1 --provider rfc2136 --server 192.0.2.53:53 --key-name acme-key \
+orbivisorctl cert dns add ns1 --provider rfc2136 --dns-server 192.0.2.53:53 --key-name acme-key \
   --algorithm hmac-sha256 --secret-file tsig.b64 --zone example.com                 # DNS UPDATE + TSIG(TCP 53)
 orbivisorctl cert dns add pdns --provider pdns --url https://pdns.example.com:8081 --secret-file pdns-key.txt
 orbivisorctl cert dns add lego --provider hook --path /etc/orbivisor/acme-hooks/nsupdate.sh

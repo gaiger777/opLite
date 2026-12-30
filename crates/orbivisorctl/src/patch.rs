@@ -63,9 +63,9 @@ pub(crate) enum PatchCmd {
         /// OS 이름(`patch nodes`와 `patch vms`의 OS 열, 예: rocky-10-x86_64)
         #[arg(long)]
         os: String,
-        /// 저장할 파일(없으면 표준 출력)
-        #[arg(long, short)]
-        output: Option<PathBuf>,
+        /// 저장할 파일(없으면 표준 출력, `-o`는 전역 출력 형식이라 `-O` 사용)
+        #[arg(short = 'O', long, value_name = "FILE")]
+        out_file: Option<PathBuf>,
     },
 }
 
@@ -425,11 +425,11 @@ pub(crate) async fn patch(
             }
             writeln!(out, "{}", source_line(client).await?)?;
         }
-        PatchCmd::Script { os, output } => {
+        PatchCmd::Script { os, out_file } => {
             let path = format!("/os-patches/script?os={}", seg(&os));
             let script = client.get(&path).await?;
             let script = script.as_str().context("the server sent no script")?;
-            let Some(file) = output else {
+            let Some(file) = out_file else {
                 out.write_all(script.as_bytes())?;
                 return Ok(());
             };
@@ -557,6 +557,21 @@ mod tests {
         assert!(sent.is_empty());
         let (out, _) = ran(&["script", "--os", "rocky-10-x86_64"]).await;
         assert_eq!(out, "#!/bin/sh\necho hi\n");
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("p.sh");
+        let args = [
+            "script",
+            "--os",
+            "rocky-10-x86_64",
+            "-O",
+            file.to_str().unwrap(),
+        ];
+        let (out, _) = ran(&args).await;
+        assert!(out.starts_with("saved "), "{out}");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "#!/bin/sh\necho hi\n"
+        );
         assert!(T::try_parse_from(["patch", "check"]).is_err());
         assert!(T::try_parse_from(["patch", "check", "--node", "a", "--vm", "b"]).is_err());
         assert!(T::try_parse_from(["patch", "check", "--node", "a", "--source", "b"]).is_err());
