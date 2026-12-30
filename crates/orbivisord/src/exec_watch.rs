@@ -16,7 +16,8 @@ use std::time::{Duration, SystemTime};
 use orbivisor_cluster::Cluster;
 use orbivisor_types::attest::hex;
 use orbivisor_types::host_trust::{
-    ExecWatchState, MAX_UNKNOWN_FILES, NodeExecWatch, NodeTrustSpec, RpmKey, UnknownFile,
+    ExecWatchState, MAX_UNKNOWN_FILES, MAX_UNKNOWN_FOLDERS, NodeExecWatch, NodeTrustSpec, RpmKey,
+    UnknownFile, UnknownFolder,
 };
 use orbivisor_types::ima::{self, printable};
 use orbivisor_types::rpm_header::{self, Package, PgpKey, sha256_hex};
@@ -181,8 +182,19 @@ pub async fn pass(env: &ExecEnv, want: &Wanted, mem: &mut Memory, now: i64) -> N
                 .collect();
             unknown.sort_by(|(_, a), (_, b)| (a.first_seen, &a.path).cmp(&(b.first_seen, &b.path)));
             out.unknown_total = unknown.len() as u64;
-            out.unknown = unknown
-                .into_iter()
+            let folders = by_folder(unknown, |(_, s)| &s.path);
+            out.folders = folders
+                .iter()
+                .map(|(path, files)| UnknownFolder {
+                    path: path.clone(),
+                    count: files.len() as u64,
+                })
+                .collect();
+            // 폴더마다 하나씩 돌아가며 싣는다: 임시 폴더의 수천 개가 다른 폴더의 몇 개를 밀어내지 않게.
+            let longest = folders.iter().map(|(_, f)| f.len()).max().unwrap_or(0);
+            out.unknown = (0..longest)
+                .flat_map(|i| folders.iter().filter_map(move |(_, files)| files.get(i)))
+                .copied()
                 .take(MAX_UNKNOWN_FILES)
                 .map(|(h, s)| UnknownFile {
                     path: s.path.clone(),
@@ -197,6 +209,40 @@ pub async fn pass(env: &ExecEnv, want: &Wanted, mem: &mut Memory, now: i64) -> N
         }
     }
     out
+}
+
+/// 폴더로 묶는다(많은 것부터, 파일의 차례는 그대로). 파일이 많은 폴더부터 하위 폴더로 나누되, 나누면 [`MAX_UNKNOWN_FOLDERS`]개를 넘는
+/// 폴더(`/tmp`처럼 하위 폴더가 많은 것)는 그대로 둔다.
+fn by_folder<T>(files: Vec<T>, path: impl Fn(&T) -> &str) -> Vec<(String, Vec<T>)> {
+    let mut whole: Vec<(String, Vec<T>)> = Vec::new();
+    let mut open = vec![("/".to_string(), files)];
+    while let Some(i) = (0..open.len()).max_by_key(|i| open[*i].1.len()) {
+        let (folder, files) = open.swap_remove(i);
+        let base = format!("{}/", folder.trim_end_matches('/'));
+        let child = |f: &T| {
+            let (name, _) = path(f).strip_prefix(&base)?.split_once('/')?;
+            Some(format!("{base}{name}"))
+        };
+        let children: HashSet<Option<String>> = files.iter().map(child).collect();
+        let fits = whole.len() + open.len() + children.len() <= MAX_UNKNOWN_FOLDERS;
+        if !fits || children.iter().all(Option::is_none) {
+            whole.push((folder, files));
+            continue;
+        }
+        let mut parts: BTreeMap<Option<String>, Vec<T>> = BTreeMap::new();
+        for f in files {
+            parts.entry(child(&f)).or_default().push(f);
+        }
+        for (name, files) in parts {
+            match name {
+                Some(name) => open.push((name, files)),
+                None => whole.push((folder.clone(), files)),
+            }
+        }
+    }
+    whole.retain(|(_, files)| !files.is_empty());
+    whole.sort_by(|(a, x), (b, y)| y.len().cmp(&x.len()).then_with(|| a.cmp(b)));
+    whole
 }
 
 fn passes(mem: &Memory, want: &Wanted, hash: &Hash) -> bool {
@@ -886,6 +932,54 @@ mod tests {
         let tool: Hash = Sha256::digest(b"tool").into();
         n.want.approved.insert(tool);
         assert_eq!(n.unknown().await, ["/usr/lib64/old.so (deleted)"]);
+    }
+
+    /// 임시 폴더의 수천 개가 다른 폴더의 몇 개를 가리지 않는다: 폴더마다 수를 알리고, 목록에는 폴더마다 고르게 싣는다.
+    #[tokio::test]
+    async fn unknown_files_are_grouped_by_folder() {
+        let mut n = Node::new();
+        let mut ran = 0u32;
+        let mut run = |n: &mut Node, path: String| {
+            let mut hash = [4; 32];
+            hash[..4].copy_from_slice(&ran.to_be_bytes());
+            ran += 1;
+            n.ran(hash, &path);
+        };
+        // 하위 폴더가 많은 폴더는 나누지 않는다.
+        for i in 0..300 {
+            run(&mut n, format!("/tmp/.tmp{i:03}/tool"));
+        }
+        for i in 0..150 {
+            run(&mut n, format!("/home/admin/app/bin/{i:03}"));
+        }
+        for path in ["/home/admin/one", "/opt/qemu/bin/qemu", "relative"] {
+            run(&mut n, path.into());
+        }
+        let out = n.pass().await;
+        let folders: Vec<(&str, u64)> = (out.folders.iter())
+            .map(|f| (f.path.as_str(), f.count))
+            .collect();
+        assert_eq!(
+            folders,
+            [
+                ("/tmp", 300),
+                ("/home/admin/app/bin", 150),
+                ("/", 1),
+                ("/home/admin", 1),
+                ("/opt/qemu/bin", 1),
+            ]
+        );
+        assert_eq!((out.unknown_total, out.unknown.len()), (453, 100));
+        for path in ["/opt/qemu/bin/qemu", "relative", "/home/admin/one"] {
+            assert!(out.unknown.iter().any(|f| f.path == path), "{path}");
+        }
+        let of = |folder: &str| {
+            out.unknown
+                .iter()
+                .filter(|f| f.path.starts_with(folder))
+                .count()
+        };
+        assert_eq!((of("/tmp/"), of("/home/admin/app/")), (49, 48));
     }
 
     /// 많으면 먼저 본 100개와 수만 알리고, 처음 본 때는 다시 시작해도 잇는다.

@@ -4,6 +4,7 @@ import { Server } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { Button } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -14,10 +15,11 @@ import {
 } from "@/components/ui/table";
 import { impactOf, keyOf, type Selection, type SelKind, vmsByNetwork } from "@/topology/model";
 import { KIND_ICON, networkText, VmCard } from "@/topology/parts";
-import type { Topology } from "@/topology/topology";
+import type { Topology, TopoVm } from "@/topology/topology";
 
-/** 한 칸에 이름으로 보이는 VM 수. 나머지는 수로 */
+/** 한 칸에 먼저 보이는 VM 수와 누를 때마다 더 보이는 수 */
 const SHOWN = 4;
+const MORE = 20;
 /** 영향 글에 이름으로 적는 수 */
 const NAMED = 8;
 
@@ -123,35 +125,24 @@ export function NodeView({
                             {t("topology.path.noVms")}
                           </span>
                         ) : (
-                          <ul className="flex flex-col gap-2">
-                            {here.slice(0, SHOWN).map((vm) => (
-                              <li key={vm.id}>
-                                <VmCard
-                                  vm={vm}
-                                  network={net.id}
-                                  showNode={false}
-                                  selected={selection?.kind === "vm" && selection.id === vm.id}
-                                  lit={
-                                    node !== null
-                                      ? vm.node === node
-                                      : !!related?.has(keyOf("vm", vm.id))
-                                  }
-                                  onSelect={() => onSelect("vm", vm.id)}
-                                />
-                              </li>
-                            ))}
-                            {here.length > SHOWN && (
-                              <li
-                                className="px-1 text-xs text-muted-foreground"
-                                title={here
-                                  .slice(SHOWN)
-                                  .map((v) => v.name)
-                                  .join(", ")}
-                              >
-                                {t("topology.nodes.rest", { count: here.length - SHOWN })}
-                              </li>
+                          <CellVms
+                            vms={here}
+                            pinned={selection?.kind === "vm" ? selection.id : undefined}
+                            card={(vm) => (
+                              <VmCard
+                                vm={vm}
+                                network={net.id}
+                                showNode={false}
+                                selected={selection?.kind === "vm" && selection.id === vm.id}
+                                lit={
+                                  node !== null
+                                    ? vm.node === node
+                                    : !!related?.has(keyOf("vm", vm.id))
+                                }
+                                onSelect={() => onSelect("vm", vm.id)}
+                              />
                             )}
-                          </ul>
+                          />
                         )}
                       </TableCell>
                     );
@@ -166,6 +157,54 @@ export function NodeView({
         <p className="text-sm text-muted-foreground">{t("topology.nodes.hint")}</p>
       ) : (
         <ImpactPanel graph={all} node={node} />
+      )}
+    </div>
+  );
+}
+
+/** 한 칸의 VM: 고른 것과 실패한 것이 먼저, 나머지는 누를 때마다 조금씩 */
+function CellVms({
+  vms,
+  pinned,
+  card,
+}: {
+  vms: TopoVm[];
+  pinned?: string;
+  card(vm: TopoVm): React.ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [count, setCount] = useState(SHOWN);
+  const rank = (v: TopoVm) => (v.id === pinned ? 0 : v.power === "failed" ? 1 : 2);
+  const sorted = [...vms].sort((a, b) => rank(a) - rank(b));
+  const failed = vms.filter((v) => v.power === "failed").length;
+  return (
+    <div className="flex flex-col gap-2">
+      {vms.length > SHOWN && (
+        <p className="px-1 text-xs text-muted-foreground tabular-nums">
+          {t("topology.v.vms", { count: vms.length })}
+          {failed > 0 && (
+            <span className="ml-2 font-medium text-danger-fg">
+              {t("topology.state.failed")} {failed}
+            </span>
+          )}
+        </p>
+      )}
+      <ul className="flex flex-col gap-2">
+        {sorted.slice(0, count).map((vm) => (
+          <li key={vm.id}>{card(vm)}</li>
+        ))}
+      </ul>
+      {vms.length > SHOWN && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="self-start"
+          onClick={() => setCount(count < vms.length ? count + MORE : SHOWN)}
+        >
+          {count < vms.length
+            ? t("topology.v.more", { count: Math.min(MORE, vms.length - count) })
+            : t("topology.v.fold")}
+        </Button>
       )}
     </div>
   );

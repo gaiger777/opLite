@@ -565,7 +565,7 @@
     },
     "node_unknown_executable": {
       "cause": "On a watched node, a file ran that is neither in a package signed by a trusted key nor approved. It can be a program you built yourself or a sign of an intrusion. The alert also fires when a node cannot watch.",
-      "fix": "Check each path and when it was first seen under Executable watch on the node page.\nApprove the files you installed yourself or whose source you know.\nIf they are development tools or build output, stop running them on this node and delete what you don't need.\nIf you don't know where a file came from, isolate the node and investigate.\nThe alert clears when the list is empty."
+      "fix": "Check each path and when it was first seen under Security › Executable watch on the node page.\nApprove the files you installed yourself or whose source you know.\nIf they are development tools or temporary files of a build or an installer, stop running them on this node. The record stays after a file is deleted, so restart the node at a maintenance time to clear it.\nIf you don't know where a file came from, isolate the node and investigate.\nThe alert clears when the list is empty."
     },
     "port_mirror_failed": {
       "cause": "This node cannot copy the packets of a port mirror to its destination. The destination VM or its NIC was deleted, the destination VM is not running, or the node could not create the mirror device. The original VM traffic is not affected.",

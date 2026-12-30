@@ -250,6 +250,13 @@ fn write_files(out: &mut (dyn Write + Send), view: &Value) -> anyhow::Result<()>
             })
             .collect()
     };
+    let folders: Vec<Vec<String>> = (watch["folders"].as_array().into_iter().flatten())
+        .map(|f| vec![cell(&f["count"]), cell(&f["path"])])
+        .collect();
+    if !folders.is_empty() {
+        writeln!(out)?;
+        table(out, &["UNKNOWN FILES", "FOLDER"], &folders)?;
+    }
     let unknown = rows(&watch["unknown"], "first_seen", None);
     if !unknown.is_empty() {
         writeln!(out)?;

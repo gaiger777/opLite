@@ -16544,6 +16544,13 @@ export interface components {
         };
         /** @description 점검 하나의 결과 */
         DiagnoseCheck: {
+            /** @description 사건 시각 앞뒤(`window`)의 기록을 봤다. 거짓이면 점검한 때(`checked_at`)의 상태를 봤다. */
+            around_incident?: boolean;
+            /**
+             * Format: int64
+             * @description 찾은 문제가 생긴 때(유닉스 ms). 여럿이면 가장 이른 것, 기록이 없으면 없다.
+             */
+            at?: number;
             /** @description 한 줄 까닭 문구 코드(`node_offline`·`memory_short` …) */
             detail_code: string;
             /** @description "보기" 링크(웹 주소) */
@@ -16588,9 +16595,14 @@ export interface components {
             alerts?: components["schemas"]["AlertView"][];
             /**
              * Format: int64
-             * @description 사건 시각(유닉스 ms)
+             * @description 사건 시각(유닉스 ms). 대상에 사건이 없으면 `checked_at`과 같다.
              */
             at: number;
+            /**
+             * Format: int64
+             * @description 점검한 때(유닉스 ms). 진단은 물을 때마다 한 번 돌고, 결과를 저장하지 않는다.
+             */
+            checked_at: number;
             /** @description 점검 순서대로 */
             checks: components["schemas"]["DiagnoseCheck"][];
             /** @description 대상이 경보면 그 규칙의 조건 종류(`node_metric`, `node_offline` …). 경보가 풀렸어도 원인·조치 글을 고를 수 있다. */
@@ -27751,12 +27763,17 @@ export interface components {
              * @description 커널 측정 기록의 줄 수(1,000 단위로 내림). 노드를 다시 켤 때까지 커널 메모리에 쌓인다.
              */
             entries: number;
+            /**
+             * @description 모르는 파일 모두를 폴더로 묶은 수(많은 것부터, [`MAX_UNKNOWN_FOLDERS`]개까지). 파일은 경로가 가장 길게 맞는 폴더에 든다. 옛
+             *     노드는 알리지 않는다.
+             */
+            folders?: components["schemas"]["UnknownFolder"][];
             /** @description 이 노드에 있는 RPM 서명 키(감시를 켤 때 고른다). 감시가 꺼져 있어도 알린다. */
             keys?: components["schemas"]["RpmKey"][];
             /** @description `blocked`·`unsupported`·`error`의 까닭(영어) */
             reason?: string;
             state: components["schemas"]["ExecWatchState"];
-            /** @description 모르는 파일(먼저 본 것부터 [`MAX_UNKNOWN_FILES`]개까지) */
+            /** @description 모르는 파일([`MAX_UNKNOWN_FILES`]개까지 — 폴더마다 고르게, 먼저 본 것부터) */
             unknown?: components["schemas"]["UnknownFile"][];
             /**
              * Format: int64
@@ -40330,6 +40347,13 @@ export interface components {
             path: string;
             /** @description sha256(hex) */
             sha256: string;
+        };
+        /** @description 모르는 파일이 있는 폴더 */
+        UnknownFolder: {
+            /** Format: int64 */
+            count: number;
+            /** @description 절대 경로(끝에 `/` 없음, 맨 위는 `/`) */
+            path: string;
         };
         /** @description 알 수 없는 것 */
         Unknowns: {

@@ -24,8 +24,8 @@ use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::attest;
 use orbivisor_types::host_trust::{
     ApprovedFile, Challenge, Credential, ExecLogCheck, HostTrustMode, HostTrustSettings, KeyProof,
-    MAX_APPROVED_FILES, MAX_UNKNOWN_FILES, NodeExecWatch, NodeTrust, NodeTrustSpec,
-    NodeTrustStatus, TrustApproval, TrustVerdict, UnknownFile,
+    MAX_APPROVED_FILES, MAX_UNKNOWN_FILES, MAX_UNKNOWN_FOLDERS, NodeExecWatch, NodeTrust,
+    NodeTrustSpec, NodeTrustStatus, TrustApproval, TrustVerdict, UnknownFile,
 };
 use orbivisor_types::node::{EXEC_WATCH, HOST_TRUST, Node, NodeSpec, TPM_IDENTITY};
 use orbivisor_types::resource::Resource;
@@ -615,6 +615,10 @@ pub(crate) fn exec_watch(node: &Node, log: Option<&ExecLogCheck>) -> Option<Node
         .max(log.map_or(0, |l| l.unknown_total))
         .max(unknown.len() as u64);
     watch.unknown = unknown;
+    watch.folders.truncate(MAX_UNKNOWN_FOLDERS);
+    for folder in &mut watch.folders {
+        folder.path = ima::printable(&folder.path);
+    }
     watch.reason = watch.reason.map(|r| ima::printable(&r));
     watch.keys.truncate(64);
     for key in &mut watch.keys {

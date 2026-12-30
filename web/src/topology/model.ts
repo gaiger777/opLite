@@ -79,22 +79,23 @@ export function filterGraph(graph: Topology, f: GraphFilter): Topology {
         fipAddr.set(fip.vm, [...(fipAddr.get(fip.vm) ?? []), fip.address]);
       }
     }
+    const lbHit = graph.load_balancers.filter(
+      (lb) => hit(lb.name) || hit(lb.vip) || hit(lb.external_ip),
+    );
+    const targets = new Set(lbHit.flatMap((lb) => lb.members.map((m) => m.vm)));
     const netHit = new Set(nets.filter((n) => hit(n.name) || n.cidrs.some(hit)).map((n) => n.id));
     for (const r of routers) {
       if (hit(r.name)) {
         r.interfaces.forEach((id) => netHit.add(id));
       }
     }
-    for (const lb of graph.load_balancers) {
-      if (hit(lb.name) || hit(lb.vip) || hit(lb.external_ip)) {
-        netHit.add(lb.network);
-      }
-    }
+    lbHit.forEach((lb) => netHit.add(lb.network));
     const vmHit = new Set(
       vms
         .filter(
           (v) =>
             hit(v.name) ||
+            targets.has(v.id) ||
             v.nics.some((nic) => nic.ips.some(hit)) ||
             (fipAddr.get(v.id) ?? []).some(hit),
         )
@@ -104,6 +105,12 @@ export function filterGraph(graph: Topology, f: GraphFilter): Topology {
     for (const v of vms) {
       if (vmHit.has(v.id)) {
         v.nics.forEach((nic) => keep.add(nic.network));
+      }
+    }
+    // 찾은 VM으로 보내는 다른 네트워크의 로드 밸런서도 함께
+    for (const lb of graph.load_balancers) {
+      if (lb.members.some((m) => m.vm && vmHit.has(m.vm))) {
+        keep.add(lb.network);
       }
     }
     vms = vms.filter((v) => vmHit.has(v.id) || v.nics.some((nic) => netHit.has(nic.network)));
@@ -123,10 +130,9 @@ export function filterGraph(graph: Topology, f: GraphFilter): Topology {
 
 /** 초점 보기의 대상(계획 132): 주소 `?focus=router:<id>`처럼 */
 
-/** 이보다 많으면 네트워크마다 한 줄로 줄인다 */
+/** 네트워크가 이보다 많으면 한 줄로 줄인다. VM이 많은 것은 그 묶음만 요약한다(`PathView`의 `VmSummary`). */
 const MANY_NETWORKS = 8;
-const MANY_VMS = 24;
-export const isMany = (g: Topology) => g.networks.length > MANY_NETWORKS || g.vms.length > MANY_VMS;
+export const isMany = (g: Topology) => g.networks.length > MANY_NETWORKS;
 
 export type SelKind = "outside" | "external" | "router" | "network" | "lb" | "vm";
 export interface Selection {
@@ -245,39 +251,122 @@ export interface TargetGroup {
   others: Member[];
 }
 
+/** 이 네트워크의 로드 밸런서가 라우터를 거쳐 보내는 다른 네트워크 */
+export interface Away {
+  net: TopoNetwork;
+  lbs: TopoLb[];
+  members: Member[];
+}
+
+/** 네트워크 하나의 안 */
+export interface Inside {
+  /** 이 네트워크에 VIP가 있는 로드 밸런서 */
+  lbs: TopoLb[];
+  /** 다른 네트워크에 있으면서 이 네트워크의 VM으로 보내는 로드 밸런서 */
+  incoming: TopoLb[];
+  /** 같은 로드 밸런서들의 대상이 되는 것끼리 한 묶음 */
+  groups: TargetGroup[];
+  away: Away[];
+  /** 어느 로드 밸런서의 대상도 아닌 VM */
+  direct: TopoVm[];
+}
+
+/** 두 네트워크를 잇는 라우터 */
+export const routerBetween = (g: Topology, a: string, b: string): TopoRouter | undefined =>
+  g.routers.find((r) => r.interfaces.includes(a) && r.interfaces.includes(b));
+
 /**
- * 네트워크 안: 같은 로드 밸런서들의 대상이 되는 것끼리 한 묶음, 나머지는 네트워크에 바로 붙은 VM. VM은 한 번만 나온다.
+ * 대상 VM이 있는 네트워크: 대상 주소를 가진 NIC의 것, 주소를 모르면 로드 밸런서의 네트워크, 그것과 라우터로 이어진 네트워크. 서버는 같은
+ * 라우터에 붙은 네트워크의 VM을 대상으로 받는다.
  */
-export function insideOf(
-  lbs: readonly TopoLb[],
-  vms: readonly TopoVm[],
-): { groups: TargetGroup[]; direct: TopoVm[] } {
-  const here = new Map(vms.map((v) => [v.id, v]));
-  const targeting = new Map<string, { lbs: TopoLb[]; vm?: TopoVm; member: Member }>();
-  for (const lb of lbs) {
+function targetNetwork(g: Topology, lb: TopoLb, m: Member, vm: TopoVm): string {
+  const nets = vm.nics.map((nic) => nic.network);
+  return (
+    vm.nics.find((nic) => m.ip !== undefined && nic.ips.includes(m.ip))?.network ??
+    nets.find((id) => id === lb.network) ??
+    nets.find((id) => routerBetween(g, lb.network, id)) ??
+    lb.network
+  );
+}
+
+/** 네트워크마다의 안. 대상 VM은 로드 밸런서가 아니라 자기가 있는 네트워크에 놓이고, 한 네트워크에 한 번만 나온다. */
+export function insides(g: Topology): Map<string, Inside> {
+  const nets = new Map(g.networks.map((n) => [n.id, n]));
+  const vms = new Map(g.vms.map((v) => [v.id, v]));
+  const out = new Map<string, Inside>(
+    g.networks.map((n) => [n.id, { lbs: [], incoming: [], groups: [], away: [], direct: [] }]),
+  );
+  const targets = new Map<string, Map<string, { lbs: TopoLb[]; vm?: TopoVm; member: Member }>>();
+  for (const lb of g.load_balancers) {
+    const home = out.get(lb.network);
+    if (!home) continue;
+    home.lbs.push(lb);
     membersOf(lb).forEach((m, i) => {
+      const vm = m.vm ? vms.get(m.vm) : undefined;
+      const at = vm ? targetNetwork(g, lb, m, vm) : lb.network;
+      const net = nets.get(at);
+      // 거르기로 빠진 네트워크의 VM은 주소로만
+      const seen = net && vm;
+      const id = seen ? at : lb.network;
+      const here = targets.get(id) ?? new Map();
+      targets.set(id, here);
       const key = m.vm ?? m.ip ?? `${lb.id}#${i}`;
-      const had = targeting.get(key);
+      const had = here.get(key);
       if (had) {
         had.lbs.push(lb);
         if (isDown(m)) had.member = m;
-      } else targeting.set(key, { lbs: [lb], vm: m.vm ? here.get(m.vm) : undefined, member: m });
+      } else here.set(key, { lbs: [lb], vm: seen ? vm : undefined, member: m });
+      if (!seen || at === lb.network) return;
+      const there = out.get(at)!;
+      if (!there.incoming.includes(lb)) there.incoming.push(lb);
+      let away = home.away.find((x) => x.net === net);
+      if (!away) home.away.push((away = { net, lbs: [], members: [] }));
+      if (!away.lbs.includes(lb)) away.lbs.push(lb);
+      const same = away.members.findIndex((x) => x.vm === m.vm);
+      if (same < 0) away.members.push(m);
+      else if (isDown(m)) away.members[same] = m;
     });
   }
-  const groups = new Map<string, TargetGroup>();
-  for (const { lbs: by, vm, member } of targeting.values()) {
-    const key = by.map((l) => l.id).join("+");
-    const group = groups.get(key) ?? { key, lbs: by, vms: [], members: [], others: [] };
-    group.members.push(member);
-    if (vm) group.vms.push(vm);
-    else group.others.push(member);
-    groups.set(key, group);
+  const on = vmsByNetwork(g);
+  for (const [id, inside] of out) {
+    const here = targets.get(id);
+    inside.direct = (on.get(id) ?? []).filter((v) => !here?.has(v.id));
+    const groups = new Map<string, TargetGroup>();
+    for (const { lbs, vm, member } of here?.values() ?? []) {
+      const key = lbs.map((l) => l.id).join("+");
+      const group = groups.get(key) ?? { key, lbs, vms: [], members: [], others: [] };
+      group.members.push(member);
+      if (vm) group.vms.push(vm);
+      else group.others.push(member);
+      groups.set(key, group);
+    }
+    for (const group of groups.values()) group.vms.sort(byName);
+    inside.groups = [...groups.values()];
   }
-  for (const group of groups.values()) group.vms.sort(byName);
-  return {
-    groups: [...groups.values()],
-    direct: vms.filter((v) => !targeting.has(v.id)),
-  };
+  return out;
+}
+
+/** VM들을 노드로 묶는다(노드 이름 순, 노드가 없는 것은 끝). 상태마다의 수도. */
+export interface NodeGroup {
+  /** 없으면 "" */
+  node: string;
+  vms: TopoVm[];
+  counts: Record<PowerGroup, number>;
+}
+export const countPower = (vms: readonly TopoVm[]): Record<PowerGroup, number> => {
+  const counts = { running: 0, stopped: 0, failed: 0, busy: 0 };
+  for (const v of vms) counts[powerGroup(v.power)] += 1;
+  return counts;
+};
+export function byNode(vms: readonly TopoVm[]): NodeGroup[] {
+  const nodes = new Map<string, TopoVm[]>();
+  for (const v of vms) {
+    const node = v.node ?? "";
+    nodes.set(node, [...(nodes.get(node) ?? []), v]);
+  }
+  return [...nodes]
+    .sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a < b ? -1 : 1))
+    .map(([node, of]) => ({ node, vms: of, counts: countPower(of) }));
 }
 
 /** 고른 항목과 통신 경로로 이어진 것의 열쇠. 그림에 없는 것을 골랐으면 null */
@@ -288,7 +377,12 @@ export function relatedTo(g: Topology, sel: Selection): Set<string> | null {
   let routers: TopoRouter[] | undefined;
   const everythingOn = () => {
     g.vms.forEach((v) => v.nics.some((nic) => nets.has(nic.network)) && vms.add(v.id));
-    g.load_balancers.forEach((l) => nets.has(l.network) && lbs.add(l.id));
+    // 다른 네트워크에서 이 네트워크의 VM으로 보내는 로드 밸런서도
+    const inside = insides(g);
+    nets.forEach((id) => {
+      const x = inside.get(id);
+      [...(x?.lbs ?? []), ...(x?.incoming ?? [])].forEach((l) => lbs.add(l.id));
+    });
   };
   switch (sel.kind) {
     case "external":
@@ -322,6 +416,9 @@ export function relatedTo(g: Topology, sel: Selection): Set<string> | null {
       if (!lb) return null;
       lbs.add(lb.id);
       nets.add(lb.network);
+      insides(g)
+        .get(lb.network)
+        ?.away.forEach((x) => x.lbs.includes(lb) && nets.add(x.net.id));
       lb.members.forEach((m) => m.vm && vms.add(m.vm));
       break;
     }
@@ -331,7 +428,9 @@ export function relatedTo(g: Topology, sel: Selection): Set<string> | null {
       vms.add(vm.id);
       vm.nics.forEach((nic) => nets.add(nic.network));
       for (const l of g.load_balancers) {
-        if (l.members.some((m) => m.vm === vm.id)) lbs.add(l.id);
+        if (!l.members.some((m) => m.vm === vm.id)) continue;
+        lbs.add(l.id);
+        nets.add(l.network);
       }
       break;
     }

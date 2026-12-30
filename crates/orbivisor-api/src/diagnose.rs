@@ -105,7 +105,8 @@ pub async fn get_diagnose(
     // 한 번에 모든 노드에 경보·알림 기록을 묻고 로그를 읽으므로 로그 읽기와 같은 사용자별 제한(초당 5번)에 센다.
     state.log_reads.check(principal.user)?;
     let subject = resolve(&state, &principal, params.kind, &params.id).await?;
-    let at = at.or(subject.at).unwrap_or_else(now_ms);
+    let checked_at = now_ms();
+    let at = at.or(subject.at).unwrap_or(checked_at);
     let window = DiagnoseWindow::around(at);
     let root = |p| state.authz.allows(&principal, p, AuthzTarget::Root);
     let (admin, reads_audit) = (root(Privilege::ClusterAdmin), root(Privilege::AuditRead));
@@ -149,6 +150,7 @@ pub async fn get_diagnose(
         target: facts.target.clone(),
         symptom,
         at,
+        checked_at,
         window,
         timeline,
         checks,
@@ -744,6 +746,12 @@ fn on_node(a: &AlertView, node: &Node) -> bool {
         || a.subject.node.as_deref() == Some(node.name.as_str())
 }
 
+/// 경보들이 시작한 가장 이른 때
+fn earliest<'a>(alerts: impl IntoIterator<Item = &'a AlertView>) -> Option<u64> {
+    let since = |a: &AlertView| u64::try_from(a.since).ok();
+    alerts.into_iter().filter_map(since).min()
+}
+
 const LINK_CONDITIONS: [&str; 2] = ["node_link_down", "bond_degraded"];
 const NODE_STATE_CONDITIONS: [&str; 3] = ["node_offline", "node_power_off", "node_joined"];
 
@@ -869,6 +877,12 @@ impl Facts {
         firing
     }
 
+    /// 노드가 오프라인이 된 때(오프라인 경보가 안다)
+    fn offline_since(&self, node: &Node) -> Option<u64> {
+        let offline = |a: &&AlertView| on_node(a, node) && a.condition == "node_offline";
+        earliest(self.alerts.iter().filter(offline))
+    }
+
     fn failure_code(&self) -> Option<&str> {
         self.task
             .as_ref()
@@ -972,7 +986,7 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
                     if let Some(e) = &t.status.error {
                         c = c.text(first_line(e));
                     }
-                    c
+                    c.at(task_time(t))
                 }
             }
         }
@@ -1100,7 +1114,7 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
                 return node_unknown();
             };
             let c = if !node.status.online {
-                new(Problem, "node_offline")
+                new(Problem, "node_offline").at(f.offline_since(node))
             } else if node.spec.maintenance {
                 new(Problem, "node_maintenance")
             } else {
@@ -1134,7 +1148,7 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
             let c = if node.status.online {
                 new(Ok, "node_online")
             } else {
-                new(Problem, "node_offline")
+                new(Problem, "node_offline").at(f.offline_since(node))
             };
             c.param("node", &node.name)
                 .param("fenced", fenced)
@@ -1160,7 +1174,7 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
             let Some(node) = &f.node else {
                 return node_unknown();
             };
-            let others: BTreeSet<&str> = f
+            let alerts: Vec<&AlertView> = f
                 .alerts
                 .iter()
                 .filter(|a| {
@@ -1168,12 +1182,13 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
                         && a.subject.id != node.id
                         && u64::try_from(a.since).is_ok_and(|s| f.window.contains(s))
                 })
-                .map(|a| a.subject.name.as_str())
                 .collect();
+            let others: BTreeSet<&str> = alerts.iter().map(|a| a.subject.name.as_str()).collect();
             if others.is_empty() {
                 new(Ok, "no_other_alerts")
             } else {
                 new(Problem, "other_nodes_alerting")
+                    .at(earliest(alerts))
                     .param("count", others.len())
                     .param(
                         "names",
@@ -1188,6 +1203,7 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
             };
             if let Some(s) = &node.status.shutdown {
                 return new(Problem, "node_shutdown")
+                    .at(Some(s.at * 1000))
                     .param("action", format!("{:?}", s.action).to_lowercase());
             }
             if let Some(t) = f.tasks.iter().rev().find(|t| {
@@ -1200,14 +1216,15 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
                     )
             }) {
                 return new(Problem, "power_task")
+                    .at(task_time(t))
                     .param("op", op_kind(&t.spec.op))
                     .href(task_href(t.id));
             }
-            if f.alerts
-                .iter()
-                .any(|a| on_node(a, node) && a.condition == "node_power_off")
-            {
-                return new(Problem, "power_off_alert").href("/alerts");
+            let off = |a: &&AlertView| on_node(a, node) && a.condition == "node_power_off";
+            if let Some(a) = f.alerts.iter().find(off) {
+                return new(Problem, "power_off_alert")
+                    .at(earliest([a]))
+                    .href("/alerts");
             }
             new(Ok, "power_ok")
         }
@@ -1283,14 +1300,12 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
             }
         }
         CheckId::BackupTarget => {
-            let stores: BTreeSet<&str> = f
-                .alerts
-                .iter()
-                .filter(|a| a.condition == "backup_store_unavailable")
-                .map(|a| a.subject.name.as_str())
-                .collect();
+            let down = |a: &&AlertView| a.condition == "backup_store_unavailable";
+            let alerts: Vec<&AlertView> = f.alerts.iter().filter(down).collect();
+            let stores: BTreeSet<&str> = alerts.iter().map(|a| a.subject.name.as_str()).collect();
             if !stores.is_empty() {
                 return new(Problem, "store_unavailable")
+                    .at(earliest(alerts))
                     .param(
                         "names",
                         stores.into_iter().take(5).collect::<Vec<_>>().join(", "),
@@ -1348,16 +1363,14 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
             }
         }
         CheckId::RecentFailures => {
-            let failed = f
-                .tasks
-                .iter()
-                .filter(|t| t.status.state == TaskState::Failed)
-                .count();
-            if failed == 0 {
+            let failed = |t: &&Task| t.status.state == TaskState::Failed;
+            let failed: Vec<&Task> = f.tasks.iter().filter(failed).collect();
+            if failed.is_empty() {
                 new(Ok, "no_failed_task")
             } else {
                 new(Problem, "failed_tasks")
-                    .param("count", failed)
+                    .at(failed.iter().filter_map(|t| task_time(t)).min())
+                    .param("count", failed.len())
                     .href("/tasks")
             }
         }
@@ -1380,6 +1393,7 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
                 new(Ok, "no_firing_alerts")
             } else {
                 new(Problem, "firing")
+                    .at(earliest(f.firing()))
                     .param("count", firing.len())
                     .param(
                         "names",
@@ -1476,18 +1490,19 @@ fn link_check(
     f: &Facts,
     nodes: &[&Node],
 ) -> DiagnoseCheck {
-    let ports: BTreeSet<String> = f
+    let alerts: Vec<&AlertView> = f
         .alerts
         .iter()
         .filter(|a| {
             LINK_CONDITIONS.contains(&a.condition.as_str()) && nodes.iter().any(|n| on_node(a, n))
         })
-        .map(|a| a.subject.label())
         .collect();
+    let ports: BTreeSet<String> = alerts.iter().map(|a| a.subject.label()).collect();
     if ports.is_empty() {
         new(DiagnoseCheckState::Ok, "links_ok")
     } else {
         new(DiagnoseCheckState::Problem, "link_down")
+            .at(earliest(alerts))
             .param("count", ports.len())
             .param(
                 "ports",
@@ -2322,6 +2337,16 @@ mod tests {
         };
         let names: Vec<&str> = f.firing().iter().map(|a| a.rule_name.as_str()).collect();
         assert_eq!(names, ["asked", "same-node"]);
+        // 문제가 생긴 때는 그 경보들 가운데 가장 이른 것(다른 노드의 더 이른 경보는 아니다)
+        for (a, since) in f.alerts.iter_mut().zip([7000, 1, 2, 9000]) {
+            a.since = since;
+        }
+        let firing = check(CheckId::FiringAlerts, &f);
+        assert_eq!((firing.at, firing.around_incident), (Some(7000), false));
+        f.node.as_mut().unwrap().status.online = false;
+        assert_eq!(check(CheckId::NodeState, &f).at, None);
+        f.alerts[0].condition = "node_offline".into();
+        assert_eq!(check(CheckId::NodeState, &f).at, Some(7000));
     }
 
     /// 계획 138-4: 경보 키는 `AlertSubject::key`의 꼴만 받는다(꼬리에 붙인 글·줄바꿈은 400).

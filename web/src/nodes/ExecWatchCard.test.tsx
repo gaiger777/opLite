@@ -59,7 +59,7 @@ it("approves the picked files by hash, on every node when asked", async () => {
   const user = userEvent.setup();
   const card = await screen.findByRole("region", { name: "Executable watch" });
   expect(within(card).getByText("2 unknown files")).toBeInTheDocument();
-  expect(within(card).getByRole("button", { name: "Approve 0…" })).toBeDisabled();
+  expect(within(card).getByRole("button", { name: "Select files to approve" })).toBeDisabled();
   await user.click(within(card).getByRole("checkbox", { name: "Select /opt/qemu/bin/qemu" }));
   await user.click(within(card).getByRole("button", { name: "Approve 1…" }));
   const dialog = await screen.findByRole("alertdialog");
@@ -71,6 +71,51 @@ it("approves the picked files by hash, on every node when asked", async () => {
   );
   // 노드가 다시 보기 전에도 승인한 것은 목록에서 빠진다.
   expect(await within(card).findByText("1 unknown file")).toBeInTheDocument();
+});
+
+it("groups a long list by folder, picks a whole folder and searches", async () => {
+  const at = 1_800_000_000_000;
+  const sha = (i: number) => i.toString(16).padStart(64, "0");
+  const tmp = Array.from({ length: 12 }, (_, i) => ({
+    path: `/tmp/build-${i}/tool`,
+    sha256: sha(i + 1),
+    first_seen: at,
+  }));
+  open({
+    ...WATCH,
+    unknown_total: 8001,
+    folders: [
+      { path: "/tmp", count: 8000 },
+      { path: "/opt/qemu/bin", count: 1 },
+    ],
+    unknown: [...tmp, WATCH.unknown![0]!],
+  });
+  const user = userEvent.setup();
+  const card = await screen.findByRole("region", { name: "Executable watch" });
+  const folder = (name: RegExp) => within(card).getByRole("button", { name });
+  // 접힌 채 폴더와 수만 보여 파일이 적은 폴더도 바로 보인다
+  expect(folder(/^\/tmp 8,000 files/)).toHaveAttribute("aria-expanded", "false");
+  expect(folder(/^\/opt\/qemu\/bin 1 file$/)).toBeInTheDocument();
+  expect(within(card).queryByText("build-0/tool")).not.toBeInTheDocument();
+  // 지워도 기록이 남는다는 것을 늘 보이는 글로
+  expect(within(card).getByText(/stays after the file is deleted/)).toBeInTheDocument();
+  await user.click(folder(/^\/tmp/));
+  expect(within(card).getByText("build-0/tool")).toBeInTheDocument();
+  expect(within(card).getByText(/^and 7,988 more/)).toBeInTheDocument();
+  await user.click(folder(/^\/tmp/));
+  await user.click(
+    within(card).getByRole("checkbox", { name: "Select every listed file in /opt/qemu/bin" }),
+  );
+  expect(within(card).getByRole("button", { name: "Approve 1…" })).toBeEnabled();
+  // 찾으면 맞는 폴더만 펼친다
+  const search = within(card).getByRole("searchbox", { name: "Search path or SHA-256" });
+  await user.type(search, "build-11");
+  expect(within(card).getByText("build-11/tool")).toBeInTheDocument();
+  expect(within(card).queryByText("build-0/tool")).not.toBeInTheDocument();
+  expect(within(card).queryByRole("button", { name: /qemu/ })).not.toBeInTheDocument();
+  await user.clear(search);
+  await user.type(search, "zzz");
+  expect(within(card).getByText("Nothing matches.")).toBeInTheDocument();
 });
 
 it("revokes an approval", async () => {
@@ -108,10 +153,10 @@ it("shows why a node is not watching, the rest of a long list, and no actions to
   unmount();
   open({ ...WATCH, unknown_total: 502, entries: 120_000 }, [], { ...ADMIN, role: "viewer" });
   const long = await screen.findByRole("region", { name: "Executable watch" });
-  expect(within(long).getByText("and 500 more")).toBeInTheDocument();
+  expect(within(long).getByText(/^and 500 more/)).toBeInTheDocument();
   expect(within(long).getByRole("note")).toHaveTextContent(/120,?000/);
   expect(within(long).queryByRole("checkbox")).not.toBeInTheDocument();
-  expect(within(long).queryByRole("button")).not.toBeInTheDocument();
+  expect(within(long).queryByRole("button", { name: /approve/i })).not.toBeInTheDocument();
 });
 
 it("shows whether the log matches the TPM", async () => {

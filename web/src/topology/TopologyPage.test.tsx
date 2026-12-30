@@ -268,6 +268,71 @@ it("shortens many networks to a line each, names only problems and unfolds one",
   );
 });
 
+it("summarizes a network with many VMs by node and pages through one node", async () => {
+  const user = userEvent.setup();
+  const graph = scaleGraph(1, 1, 150);
+  graph.vms[1]!.power = "failed";
+  topology(graph);
+  renderPage(<TopologyPage />);
+  const net = await screen.findByRole("region", { name: "net-00-00" });
+  expect(within(net).getByText("150 VMs")).toBeInTheDocument();
+  // 확인할 VM만 카드로 보인다
+  expect(within(net).getByText("vm-0001")).toBeInTheDocument();
+  expect(within(net).queryByText("vm-0002")).not.toBeInTheDocument();
+  const nodes = within(net).getByRole("list", { name: "VMs by node" });
+  const third = within(nodes).getByRole("button", { name: /n3.*50 VMs/ });
+  await user.click(third);
+  expect(within(nodes).getByText("vm-0002")).toBeInTheDocument();
+  expect(within(nodes).getByText("1–24 / 50")).toBeInTheDocument();
+  await user.click(within(nodes).getByRole("button", { name: "Next" }));
+  await user.click(within(nodes).getByRole("button", { name: "Next" }));
+  expect(within(nodes).getByText("49–50 / 50")).toBeInTheDocument();
+  expect(within(nodes).getByRole("button", { name: "Next" })).toBeDisabled();
+  expect(within(nodes).queryByText("vm-0002")).not.toBeInTheDocument();
+});
+
+it("shows failed VMs first in a crowded cell of the node placement and the rest on demand", async () => {
+  const user = userEvent.setup();
+  const graph = scaleGraph(1, 1, 90);
+  graph.vms[88]!.power = "failed";
+  topology(graph);
+  renderPage(<TopologyPage />);
+  await user.click(await screen.findByRole("radio", { name: "Node placement" }));
+  const table = screen.getByRole("table");
+  expect(within(table).getByText("vm-0088")).toBeInTheDocument();
+  expect(within(table).queryByText("vm-0032")).not.toBeInTheDocument();
+  await user.click(within(table).getAllByRole("button", { name: "20 more VMs" })[2]!);
+  expect(within(table).getByText("vm-0032")).toBeInTheDocument();
+});
+
+it("shows targets of a load balancer in another network, there and here", async () => {
+  const user = userEvent.setup();
+  const graph = sampleGraph();
+  const api = topoId("003", 1);
+  graph.vms.push({
+    id: api,
+    name: "api",
+    power: "running",
+    node: "node-b",
+    nics: [{ network: topoId("001", 3), ips: ["10.20.0.11"] }],
+  });
+  graph.load_balancers[0]!.members.push({ vm: api, ip: "10.20.0.11", health: "offline" });
+  topology(graph);
+  renderPage(<TopologyPage />);
+  const home = await screen.findByRole("region", { name: "t1" });
+  const there = screen.getByRole("region", { name: "t2" });
+  expect(within(home).getByRole("button", { name: /Targets in t2.*via r1/ })).toBeInTheDocument();
+  expect(within(home).queryByText("10.20.0.11")).not.toBeInTheDocument();
+  expect(within(there).getByRole("button", { name: /^api\s*Not responding/ })).toBeInTheDocument();
+  await user.click(
+    within(there).getByRole("button", { name: /web-lb.*Load balancer in t1 · via r1/ }),
+  );
+  const panel = await screen.findByRole("complementary", { name: "Selected item" });
+  for (const name of ["r1", "t1", "t2", "web", "api"]) {
+    expect(within(panel).getByText(name)).toBeInTheDocument();
+  }
+});
+
 it("re-reads the picture without live state on watch events and overlays the live state (review 1 I3)", async () => {
   mockLists({});
   const seen: URL[] = [];

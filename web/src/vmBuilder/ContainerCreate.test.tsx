@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
@@ -54,6 +54,15 @@ it("creates a container from an image", async () => {
   );
   renderPage(<BuilderPage />, page());
   expect(await screen.findByText(/shares the kernel of its node/)).toBeInTheDocument();
+  // 컨테이너가 무엇이고 언제 쓰는지 먼저 알린다
+  const about = screen.getByRole("region", { name: "A container is a lightweight Linux server" });
+  expect(about).toHaveTextContent(/not a Kubernetes pod or a Docker container/);
+  expect(
+    within(about)
+      .getAllByRole("term")
+      .map((x) => x.textContent),
+  ).toEqual(["Choose a container", "Choose a VM", "To run Docker or Kubernetes apps"]);
+  expect(screen.getByRole("button", { name: "Help: VM or container" })).toBeInTheDocument();
   await screen.findByRole("option", { name: "Ubuntu 24.04 container" });
   // VM 디스크 이미지와, 노드가 마운트할 수 없는 RBD 풀은 고를 수 없다.
   expect(screen.getAllByRole("option", { name: /Ubuntu/ })).toHaveLength(1);

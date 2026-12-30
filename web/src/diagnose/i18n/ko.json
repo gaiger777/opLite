@@ -29,6 +29,15 @@
       "general": "일반 점검"
     },
     "checks": "점검 결과",
+    "schedule": "이 화면을 열거나 새로고침할 때 한 번 점검합니다. 자동으로 반복하지 않고 결과도 저장하지 않습니다. 이상 감지는 경보가 계속 수행합니다.",
+    "occurred": "발생",
+    "checkedAt": "점검",
+    "noTime": "발생 시각 기록 없음",
+    "basisLabel": "점검 기준",
+    "basis": {
+      "now": "점검 시점의 상태",
+      "around": "발생 전후 15분의 기록"
+    },
     "allOk": "자동 점검에서 문제를 발견하지 못했습니다. 아래 관련 기록에서 그 시각의 작업·변경·로그를 확인하고, 문제가 계속되면 지원 번들을 생성해 문의하세요.",
     "view": "보기",
     "state": {
@@ -170,9 +179,10 @@
     "goTo": "{{name}} 화면에서 조치",
     "since": "발생",
     "ended": "이 경보는 이미 해제되었습니다. 다시 발생할 때를 위한 원인과 조치 방법입니다.",
-    "unknownFiles_one": "{{node}}에서 승인되지 않은 파일 {{count}}개가 실행되었습니다.",
-    "unknownFiles_other": "{{node}}에서 승인되지 않은 파일 {{count}}개가 실행되었습니다.",
+    "unknownFiles_one": "{{node}}에서 승인되지 않은 파일 {{count, number}}개가 실행되었습니다.",
+    "unknownFiles_other": "{{node}}에서 승인되지 않은 파일 {{count, number}}개가 실행되었습니다.",
     "unknownFilesList": "승인되지 않은 파일 일부",
+    "unknownFilesMore": "외 {{count, number}}개",
     "records_one": "관련 기록 {{count}}건 (발생 전후 15분)",
     "records_other": "관련 기록 {{count}}건 (발생 전후 15분)",
     "recordsHint": "문제가 발생한 시각 전후의 작업, 설정 변경, 로그입니다. 위 조치로 해결되지 않을 때 무엇이 바뀌었는지 확인하는 데 사용하세요.",

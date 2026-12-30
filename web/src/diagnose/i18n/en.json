@@ -29,6 +29,15 @@
       "general": "General check"
     },
     "checks": "Checks",
+    "schedule": "The checks run once when you open or refresh this page. They do not repeat on their own and the result is not saved. Alerts keep watching for problems all the time.",
+    "occurred": "Occurred",
+    "checkedAt": "Checked",
+    "noTime": "No record of when it started",
+    "basisLabel": "Based on",
+    "basis": {
+      "now": "The state when checked",
+      "around": "Records 15 minutes before and after"
+    },
     "allOk": "The automatic checks found no problem. Look at the tasks, changes and logs of that time in the related records below. If the problem continues, create a support bundle and contact support.",
     "view": "View",
     "state": {
@@ -170,9 +179,10 @@
     "goTo": "Fix it on {{name}}",
     "since": "Since",
     "ended": "This alert has already cleared. Here is the cause and fix in case it comes back.",
-    "unknownFiles_one": "{{count}} unapproved file ran on {{node}}.",
-    "unknownFiles_other": "{{count}} unapproved files ran on {{node}}.",
+    "unknownFiles_one": "{{count, number}} unapproved file ran on {{node}}.",
+    "unknownFiles_other": "{{count, number}} unapproved files ran on {{node}}.",
     "unknownFilesList": "Some of the unapproved files",
+    "unknownFilesMore": "and {{count, number}} more",
     "records_one": "{{count}} related record (15 minutes around)",
     "records_other": "{{count}} related records (15 minutes around)",
     "recordsHint": "Tasks, configuration changes and logs around the time of the problem. Use them to see what changed if the steps above don't solve it.",

@@ -253,10 +253,15 @@ pub struct NodeExecWatch {
     pub entries: u64,
     /// 모르는 파일의 수
     pub unknown_total: u64,
-    /// 모르는 파일(먼저 본 것부터 [`MAX_UNKNOWN_FILES`]개까지)
+    /// 모르는 파일([`MAX_UNKNOWN_FILES`]개까지 — 폴더마다 고르게, 먼저 본 것부터)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub unknown: Vec<UnknownFile>,
+    /// 모르는 파일 모두를 폴더로 묶은 수(많은 것부터, [`MAX_UNKNOWN_FOLDERS`]개까지). 파일은 경로가 가장 길게 맞는 폴더에 든다. 옛
+    /// 노드는 알리지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub folders: Vec<UnknownFolder>,
     /// 이 노드에 있는 RPM 서명 키(감시를 켤 때 고른다). 감시가 꺼져 있어도 알린다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
@@ -265,6 +270,9 @@ pub struct NodeExecWatch {
 
 /// 노드가 알리는 모르는 파일의 상한
 pub const MAX_UNKNOWN_FILES: usize = 100;
+
+/// 노드가 알리는 폴더의 상한
+pub const MAX_UNKNOWN_FOLDERS: usize = 20;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -292,6 +300,15 @@ pub struct UnknownFile {
     pub sha256: String,
     /// 노드가 처음 본 때(유닉스 ms)
     pub first_seen: i64,
+}
+
+/// 모르는 파일이 있는 폴더
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct UnknownFolder {
+    /// 절대 경로(끝에 `/` 없음, 맨 위는 `/`)
+    pub path: String,
+    pub count: u64,
 }
 
 /// 노드의 RPM 서명 키

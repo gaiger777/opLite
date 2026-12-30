@@ -1,8 +1,9 @@
 import { sampleGraph, scaleGraph, topoId } from "@/test/topology";
 import {
   filterGraph,
+  byNode,
   impactOf,
-  insideOf,
+  insides,
   isMany,
   parseSelection,
   pathBands,
@@ -13,6 +14,7 @@ import type { Topology } from "@/topology/topology";
 
 const EXT = topoId("001", 1);
 const T1 = topoId("001", 2);
+const T2 = topoId("001", 3);
 const LAN = topoId("001", 5);
 const R1 = topoId("00a", 1);
 const LB = topoId("00c", 1);
@@ -64,12 +66,72 @@ it("groups the targets of a load balancer apart from the other VMs", () => {
   const lb = g.load_balancers[0]!;
   // 리스너마다 되풀이된 대상은 하나, 주소로 적은 대상은 따로
   lb.members.push({ ...lb.members[0]! }, { ip: "10.10.0.99", health: "online" });
-  const on = g.vms.filter((v) => v.nics.some((n) => n.network === T1));
-  const { groups, direct } = insideOf([lb], on);
+  const { groups, direct } = insides(g).get(T1)!;
   expect(groups.map((x) => [x.vms.map((v) => v.name), x.others.map((m) => m.ip)])).toEqual([
     [["web"], ["10.10.0.99"]],
   ]);
   expect(direct.map((v) => v.name)).toEqual(["db"]);
+});
+
+/** t1의 web-lb가 r1을 거쳐 t2의 VM 둘(api-1은 응답 없음)에도 보낸다 */
+function crossGraph(): Topology {
+  const g = sampleGraph();
+  const api = [1, 2].map((n) => ({
+    id: topoId("003", n),
+    name: `api-${n}`,
+    power: "running" as const,
+    node: "node-b",
+    nics: [{ network: T2, ips: [`10.20.0.1${n}`] }],
+  }));
+  g.vms.push(...api);
+  g.load_balancers[0]!.members.push(
+    { vm: api[0]!.id, ip: "10.20.0.11", health: "offline" },
+    // 꺼진 VM의 대상은 주소가 없을 수 있다
+    { vm: api[1]!.id, health: "unchecked" },
+  );
+  return g;
+}
+
+it("places targets in their own network when a load balancer reaches them through a router", () => {
+  const g = crossGraph();
+  const all = insides(g);
+  const home = all.get(T1)!;
+  expect(home.groups.map((x) => [x.vms.map((v) => v.name), x.others])).toEqual([[["web"], []]]);
+  expect(home.away.map((a) => [a.net.name, a.lbs.map((l) => l.name), a.members.length])).toEqual([
+    ["t2", ["web-lb"], 2],
+  ]);
+  const there = all.get(T2)!;
+  expect(there.lbs).toEqual([]);
+  expect(there.incoming.map((l) => l.name)).toEqual(["web-lb"]);
+  expect(there.groups.map((x) => x.vms.map((v) => v.name))).toEqual([["api-1", "api-2"]]);
+  // web은 t2에도 NIC가 있지만 대상 주소는 t1의 것이다
+  expect(there.direct.map((v) => v.name)).toEqual(["web"]);
+  // 고르면 라우터와 대상 네트워크까지 강조한다
+  const lit = relatedTo(g, { kind: "lb", id: LB })!;
+  for (const key of [`network:${T1}`, `router:${R1}`, `network:${T2}`, `vm:${topoId("003", 1)}`]) {
+    expect(lit.has(key), key).toBe(true);
+  }
+  expect(relatedTo(g, { kind: "vm", id: topoId("003", 1) })!.has(`network:${T1}`)).toBe(true);
+  expect(relatedTo(g, { kind: "network", id: T2 })!.has(`lb:${LB}`)).toBe(true);
+  // 찾기도 양쪽을 함께 남긴다
+  const names = (q: string) =>
+    filterGraph(g, { query: q })
+      .networks.map((n) => n.name)
+      .sort();
+  expect(names("api-1")).toEqual(["ext", "t1", "t2"]);
+  expect(names("web-lb")).toEqual(["ext", "t1", "t2"]);
+});
+
+it("groups VMs by node with the count of each state", () => {
+  const g = scaleGraph(1, 1, 120);
+  g.vms[1]!.power = "failed";
+  delete g.vms[0]!.node;
+  expect(byNode(g.vms).map((n) => [n.node, n.vms.length, n.counts])).toEqual([
+    ["n1", 39, { running: 26, stopped: 13, failed: 0, busy: 0 }],
+    ["n2", 40, { running: 39, stopped: 0, failed: 1, busy: 0 }],
+    ["n3", 40, { running: 40, stopped: 0, failed: 0, busy: 0 }],
+    ["", 1, { running: 0, stopped: 1, failed: 0, busy: 0 }],
+  ]);
 });
 
 it("lights what a selection connects to and knows when it isn't in the diagram", () => {
@@ -116,7 +178,8 @@ it("lists failed VMs, load balancers with dead targets and routers without a gat
 it("shortens networks to one line each only when there are many", () => {
   expect(isMany(sampleGraph())).toBe(false);
   expect(isMany(scaleGraph(3, 5, 0))).toBe(true);
-  expect(isMany(scaleGraph(1, 2, 30))).toBe(true);
+  // VM이 많은 것은 그 묶음만 요약한다
+  expect(isMany(scaleGraph(1, 2, 300))).toBe(false);
 });
 
 it("finds and filters VMs, networks and routers with their paths", () => {
