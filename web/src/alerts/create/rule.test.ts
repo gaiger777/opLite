@@ -158,7 +158,7 @@ it("sends the filters only where the condition takes them", () => {
 });
 
 it("builds a tree from the simple condition and folds it back when one is left", () => {
-  const tree = startBuilder({ ...emptyRuleForm(), name: "busy" });
+  const tree = startBuilder({ ...emptyRuleForm(), name: "busy" }, "all");
   expect(JSON.stringify(specOf(tree))).toBe(
     '{"enabled":true,"condition":{"kind":"all","of":[{"kind":"node_metric","metric":"cpu","op":"gt","value":90},{"kind":"node_metric","metric":"mem_percent","op":"gt","value":90}]},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   );

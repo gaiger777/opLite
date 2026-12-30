@@ -367,6 +367,66 @@ export function wrap<L extends AnyLeaf>(
   return update(root, id, (b) => groupBlock(kind, [b, extra]));
 }
 
+/**
+ * 새 조건 `extra`를 블록 `id`에 `kind`로 잇는다: 담은 묶음이 같은 연결이면 바로 뒤에, 아니면 그 블록과 새 조건만 새 묶음으로.
+ * `id`가 맨 위면 트리 전체에 잇는다(다른 연결이면 지금까지가 한 묶음이 된다). 묶을 것이 없는 하나짜리는 연결만 바꾼다.
+ */
+export function joinTo<L extends AnyLeaf>(
+  root: Block<L>,
+  id: string,
+  kind: GroupKind,
+  extra: Block<L>,
+): Block<L> {
+  const f = find(root, id);
+  const top = root.cond as Group<L>;
+  if (!f?.parent || (f.parent.id === root.id && top.of.length < 2)) {
+    const of = top.kind === kind || top.of.length < 2 ? top.of : [groupBlock<L>(top.kind, top.of)];
+    return tidy({ ...root, cond: { kind, of: [...of, extra] } });
+  }
+  return (f.parent.cond as Group<L>).kind === kind
+    ? insert(root, f.parent.id, f.index + 1, extra)
+    : wrap(root, id, kind, extra);
+}
+
+/** 이웃한 두 블록 사이의 연결을 바꾸는 길 하나: 바꾼 트리와, 그 안에서 바뀐 묶음만(식으로 보이기) */
+export interface LinkChoice<L extends AnyLeaf = Leaf> {
+  /** 둘만 묶기 · 앞뒤로 나누기 · 묶음 전체 */
+  how: "pair" | "split" | "all";
+  root: Block<L>;
+  group: Block<L>;
+}
+
+/**
+ * 묶음 `groupId`에서 `index`번째와 그 앞 블록 사이의 연결을 다른 것으로 바꾸는 길들. 항이 셋 이상이면 "그리고"와 "또는"이 섞이므로
+ * 무엇을 먼저 묶는지에 따라 뜻이 다르다 — 모두 돌려주고 사용자가 결과 식을 보고 고른다.
+ */
+export function linkChoices<L extends AnyLeaf>(
+  root: Block<L>,
+  groupId: string,
+  index: number,
+): LinkChoice<L>[] {
+  const block = find(root, groupId)!.block;
+  const { kind, of } = block.cond as Group<L>;
+  const other: GroupKind = kind === "all" ? "any" : "all";
+  const choice = (how: LinkChoice["how"], cond: Group<L>): LinkChoice<L> => {
+    const next = { ...block, cond };
+    return { how, root: tidy(mapBlock(root, groupId, () => next)), group: tidy(next) };
+  };
+  const all = choice("all", { kind: other, of });
+  if (of.length < 3) {
+    return [all];
+  }
+  const pair = groupBlock<L>(other, [of[index - 1]!, of[index]!]);
+  return [
+    choice("pair", { kind, of: [...of.slice(0, index - 1), pair, ...of.slice(index + 1)] }),
+    choice("split", {
+      kind: other,
+      of: [groupBlock<L>(kind, of.slice(0, index)), groupBlock<L>(kind, of.slice(index))],
+    }),
+    all,
+  ];
+}
+
 /** 새 id로 복제(안의 블록까지) */
 export function clone<L extends AnyLeaf>(b: Block<L>): Block<L> {
   return {
@@ -394,7 +454,8 @@ export function unwrap<L extends AnyLeaf>(root: Block<L>, id: string): Block<L> 
 
 /**
  * 서버가 받는 모양으로 다듬는다: 같은 종류 묶음 안의 묶음(지속 시간·아님 없음)은 펴고, 항이 하나뿐인 묶음은 그 항으로
- * 바꾼다(지속 시간·아님을 옮길 수 있을 때). 맨 위는 그대로 둔다 — 하나만 남으면 대화상자가 간단 모드로 돌아간다.
+ * 바꾼다(지속 시간·아님을 옮길 수 있을 때). 맨 위에 묶음(지속 시간·아님 없음) 하나만 남으면 그 묶음이 맨 위가 된다. 잎 하나만
+ * 남은 맨 위는 그대로 둔다 — 대화상자가 간단 모드로 돌아간다.
  */
 export function tidy<L extends AnyLeaf>(root: Block<L>): Block<L> {
   const walk = (b: Block<L>): Block<L> => {
@@ -413,7 +474,11 @@ export function tidy<L extends AnyLeaf>(root: Block<L>): Block<L> {
     }
     return { ...b, cond: { kind, of } };
   };
-  return walk(root);
+  const top = walk(root);
+  const only = isGroup(top.cond) && top.cond.of.length === 1 ? top.cond.of[0]! : null;
+  return only && isGroup(only.cond) && !only.not && only.forSecs === 0
+    ? { ...top, cond: only.cond }
+    : top;
 }
 
 /** 항이 하나뿐인 묶음을 그 항으로(옮길 수 없으면 그대로 — 검사가 알린다) */

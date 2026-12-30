@@ -12,7 +12,10 @@ import {
   HW_KINDS,
   insert,
   isEventKind,
+  isGroup,
+  joinTo,
   kindFits,
+  linkChoices,
   leafBlock,
   leafOfKind,
   leaves,
@@ -142,6 +145,69 @@ it("moves, wraps and unwraps blocks", () => {
   // 아님 켜고 끄기
   root = update(root, a.id, (x) => ({ ...x, not: true }));
   expect((cond(root) as { of: Term[] }).of[1]).toEqual({ kind: "not", of: [toTerm(a)] });
+});
+
+/** 트리를 짧은 글로: `1 & (2 | 3)` — 잎은 문턱 값 */
+function shape(b: Block, top = true): string {
+  if (!isGroup(b.cond)) {
+    return `${b.not ? "!" : ""}${(b.cond as { value: number }).value}`;
+  }
+  const text = b.cond.of.map((c) => shape(c, false)).join(b.cond.kind === "all" ? " & " : " | ");
+  return `${b.not ? "!" : ""}${top && !b.not ? text : `(${text})`}`;
+}
+
+it("joins a new condition to a block with and/or", () => {
+  const [a, b] = [cpu(1), cpu(2)];
+  const root = groupBlock("all", [a, b]);
+  // 같은 연결이면 그 뒤에, 다른 연결이면 그 조건과 새 조건만 묶는다.
+  expect(shape(joinTo(root, a.id, "all", cpu(9)))).toBe("1 & 9 & 2");
+  expect(shape(joinTo(root, b.id, "any", cpu(9)))).toBe("1 & (2 | 9)");
+  // 맨 위에 다른 연결을 더하면 지금까지가 한 묶음이 된다.
+  expect(shape(joinTo(root, root.id, "all", cpu(9)))).toBe("1 & 2 & 9");
+  expect(shape(joinTo(root, root.id, "any", cpu(9)))).toBe("(1 & 2) | 9");
+  // 조건이 하나뿐이면 묶을 것이 없다.
+  const one = groupBlock("all", [cpu(1)]);
+  expect(shape(joinTo(one, one.id, "any", cpu(9)))).toBe("1 | 9");
+  expect(shape(joinTo(one, leaves(one)[0]!.id, "any", cpu(9)))).toBe("1 | 9");
+  // 맨 위에 지속 시간이 붙은 묶음 하나만 있을 때 안쪽 조건에 잇기
+  const timed = { ...groupBlock("any", [cpu(1), cpu(2)]), forSecs: 60 };
+  const lone = groupBlock("all", [timed]);
+  expect(shape(joinTo(lone, leaves(lone)[1]!.id, "all", cpu(9)))).toBe("(1 | (2 & 9))");
+});
+
+it("offers every way to change the link between two blocks", () => {
+  const texts = (root: Block, group: string, index: number) =>
+    linkChoices(root, group, index).map((c) => [c.how, shape(c.root), shape(c.group)]);
+  const two = groupBlock("all", [cpu(1), cpu(2)]);
+  expect(texts(two, two.id, 1)).toEqual([["all", "1 | 2", "1 | 2"]]);
+  const three = groupBlock("all", [cpu(1), cpu(2), cpu(3)]);
+  expect(texts(three, three.id, 2)).toEqual([
+    ["pair", "1 & (2 | 3)", "1 & (2 | 3)"],
+    ["split", "(1 & 2) | 3", "(1 & 2) | 3"],
+    ["all", "1 | 2 | 3", "1 | 2 | 3"],
+  ]);
+  expect(texts(three, three.id, 1).map((c) => c[1])).toEqual([
+    "(1 | 2) & 3",
+    "1 | (2 & 3)",
+    "1 | 2 | 3",
+  ]);
+  // 안쪽 묶음: 바꾼 묶음만 `group`으로, 바깥과 같은 연결이 되면 바깥에 펴진다.
+  const inner = groupBlock("any", [cpu(2), cpu(3)]);
+  const nested = groupBlock("all", [cpu(1), inner]);
+  expect(texts(nested, inner.id, 1)).toEqual([["all", "1 & 2 & 3", "2 & 3"]]);
+  // 이웃이 이미 "또는" 묶음이면 그 묶음에 든다.
+  const beside = groupBlock("all", [cpu(1), groupBlock("any", [cpu(2), cpu(3)]), cpu(4)]);
+  expect(texts(beside, beside.id, 2)[0]).toEqual(["pair", "1 & (2 | 3 | 4)", "1 & (2 | 3 | 4)"]);
+});
+
+it("lifts the only group left to the top", () => {
+  const a = cpu(1);
+  const root = remove(groupBlock("all", [a, groupBlock("any", [cpu(2), cpu(3)])]), a.id);
+  expect(shape(root)).toBe("2 | 3");
+  // 아님·지속 시간이 붙은 묶음은 그대로 둔다(규칙의 지속 시간과 뜻이 다르다).
+  const b = cpu(1);
+  const timed = { ...groupBlock("any", [cpu(2), cpu(3)]), forSecs: 60 };
+  expect(shape(remove(groupBlock("all", [b, timed]), b.id))).toBe("(2 | 3)");
 });
 
 it("counts depth and leaves like the server limits", () => {

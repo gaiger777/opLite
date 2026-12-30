@@ -16,6 +16,7 @@ import {
 } from "@/alerts/rules";
 import { ExprError, parseRule } from "@/rules/expr";
 import {
+  type GroupKind,
   type Block,
   builderOf,
   type BuilderState,
@@ -172,10 +173,10 @@ export function previewSpecOf(v: RuleValue): AlertRuleSpec | null {
   }
 }
 
-/** 간단 모드의 조건 하나를 첫 블록으로 두고 새 조건을 더해 빌더를 편다. */
-export function startBuilder(form: RuleForm): RuleValue {
+/** 간단 모드의 조건 하나를 첫 블록으로 두고 새 조건을 `kind`로 이어 빌더를 편다. */
+export function startBuilder(form: RuleForm, kind: GroupKind): RuleValue {
   const first = fromTerm(conditionOf(form));
-  const root = groupBlock("all", [first, defaultLeaf(groupBlock("all", [first]))]);
+  const root = groupBlock(kind, [first, defaultLeaf(groupBlock("all", [first]))]);
   // 트리는 상태 규칙이다(이벤트 잎은 "지난 N분 안에"로) — 이벤트 규칙의 숨은 지속 시간은 0으로.
   return {
     form: { ...form, kind: "all", ...(isEvent(form.kind) && { forSecs: "0" }) },

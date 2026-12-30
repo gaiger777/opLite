@@ -370,7 +370,7 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
     <>
       <NativeSelect
         size="sm"
-        className="max-w-full min-w-0"
+        className="w-44 max-w-full min-w-0"
         aria-label={`${name} ${t("rules.kind")}`}
         value={leaf.kind}
         onChange={(e) => {

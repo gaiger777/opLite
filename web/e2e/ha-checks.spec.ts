@@ -35,12 +35,12 @@ test("builds an HA check from several conditions in observe mode", async ({ page
   ).toBeVisible();
   await page.getByLabel("Name", { exact: true }).fill("rack");
   await page.getByLabel("Condition 1: Link down Interface").fill("bond0");
-  // 맨 위를 "또는"으로, 전원 꺼짐을 더하고, 링크를 "그리고" 묶음으로 감싸 풀 조건과 함께
-  await page.getByRole("button", { name: "Any of these" }).click();
-  await page.getByRole("button", { name: "Add a condition to the Or group" }).click();
+  // 전원 꺼짐을 "또는"으로 잇고, 링크에 풀 조건을 "그리고"로 잇는다
+  await page.getByRole("button", { name: "Add an or condition to everything" }).click();
   await page.getByLabel("Condition 2: Link down Condition type").selectOption("power_off");
-  await page.getByRole("button", { name: "More for Condition 1: Link down" }).click();
-  await page.getByRole("menuitem", { name: "Wrap in a group" }).click();
+  await page
+    .getByRole("button", { name: "Add an and condition to Condition 1: Link down" })
+    .click();
   await page.getByLabel("Condition 2: Link down Condition type").selectOption("pool");
   await page.getByLabel("Condition 2: Storage pool unreachable Storage pool").selectOption("nas");
   await page.getByLabel("On failure").selectOption("fence");

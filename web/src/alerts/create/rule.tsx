@@ -77,6 +77,7 @@ import { RuleBuilder } from "@/rules/RuleTree";
 import { TemplateMenu, templateTree, useHardwareReady } from "@/rules/TemplateMenu";
 import { TEMPLATES } from "@/rules/templates";
 import {
+  type GroupKind,
   type Block,
   blocksInMessage,
   builderOf,
@@ -665,7 +666,7 @@ function ConditionPicker({ v, ctx, set, choose, tried }: Picker) {
             ? t("flows.alert.builder")
             : t("alertCreate.rule.addConditionHint");
 
-  function addCondition() {
+  function addCondition(kind: GroupKind) {
     const found = checkRuleForm(f, null);
     const wrong = Object.fromEntries(
       Object.entries(found).filter(([k]) => ["value", "percent", "ports", "plans"].includes(k)),
@@ -674,7 +675,7 @@ function ConditionPicker({ v, ctx, set, choose, tried }: Picker) {
       setErrors(wrong);
       return;
     }
-    set(named({ ...v, ...startBuilder(f) }, w));
+    set(named({ ...v, ...startBuilder(f, kind) }, w));
   }
 
   return (
@@ -686,16 +687,19 @@ function ConditionPicker({ v, ctx, set, choose, tried }: Picker) {
         </PickerForm>
       )}
       <div className="flex flex-wrap items-center gap-2 border-t pt-3">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={!ready || leaderEvent || capacity || flow}
-          onClick={addCondition}
-        >
-          <Plus />
-          {t("alertCreate.rule.addCondition")}
-        </Button>
+        {(["all", "any"] as const).map((kind) => (
+          <Button
+            key={kind}
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!ready || leaderEvent || capacity || flow}
+            onClick={() => addCondition(kind)}
+          >
+            <Plus />
+            {t(`rules.joinAdd.${kind}`)}
+          </Button>
+        ))}
         <TemplateMenu
           hwReady={w.hwReady}
           disabled={!ready}
