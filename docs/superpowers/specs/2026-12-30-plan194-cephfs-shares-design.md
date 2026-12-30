@@ -102,11 +102,16 @@ Ceph 19.2.9(2026-12-29에 CentOS Storage SIG에 나옴)의 새 클러스터는 `
 
 상태: 사용량(`ceph.dir.rbytes`. NFS는 없음), 스냅샷 목록, 오류.
 
-`VmSpec.shares[]`(최대 4): `{share, tag, read_only}`. `tag`는 게스트가 마운트할 때 쓰는 이름(`[a-z0-9-]` 1~36자, VM 안에서 겹치지 않음).
+`VmSpec.shares[]`(최대 4): `{share, tag, read_only, owner}`. `tag`는 게스트가 마운트할 때 쓰는 이름(`[a-z0-9-]` 1~36자, VM 안에서 겹치지 않음).
+
+`owner`(`{uid, gid}`, 비울 수 있음)는 **주인 하나로 보이기**다. 폴더의 모든 파일이 게스트에서 그 번호의 것으로 보이고, 누가 만들어도 주인이 같다(virtiofsd의 `squash-guest`·`squash-host`).
+- CephFS: 비우면 게스트의 주인 번호가 그대로 남는다. 여러 사용자가 쓰는 폴더에 맞다.
+- NFS: 늘 주인 하나이고 비우면 `0:0`이다. NFS는 권한을 서버가 판단해서, 번호를 그대로 두면 게스트의 일반 사용자가 자기 파일의 권한도 못 바꾼다(§7).
 
 자리
 - 관리형 CephFS: 폴더마다 subvolume 하나(`ceph fs subvolume create {fs} {id} --group_name orbivisor --size …`). mon 노드의 Task가 만든다. 제한과 스냅샷은 Ceph의 것을 그대로 쓴다.
-- 바깥 CephFS와 NFS: `{풀}/shares/{id}/`. 관리자 키가 없으므로 제한과 스냅샷은 없다.
+- 바깥 CephFS와 NFS: `{풀}/shares/{id}/`. 관리자 키가 없으므로 제한과 스냅샷은 없다. root로 만들고 주인을 100000으로 바꾼다. 서버가 막으면(`root_squash`·`all_squash`)
+  `shares`를 `1777`로 두고 100000 사용자로 만든다. 그 사용자로 쓸 수 있으면 된 것이다(`all_squash`에서는 주인이 서버의 익명 번호로 보인다). 지울 때도 100000 사용자로 비운다.
 
 지우면 붙인 VM이 없을 때만 지운다(409 `share_in_use`). 내용이 있으면 이름을 다시 쳐서 확인한다.
 
@@ -119,7 +124,7 @@ Ceph 19.2.9(2026-12-29에 CentOS Storage SIG에 나옴)의 새 클러스터는 `
 - 공유 폴더마다 `virtiofsd` 유닛 하나(`opl-fs-<vm>-<n>`). QEMU보다 먼저 뜨고 QEMU가 끝나면 끝난다. 데몬이 다시 시작해도 그대로다.
 - 게스트 메모리를 나눠 봐야 하므로 그 VM은 `memory-backend-memfd,share=on`으로 켠다. 공유 폴더가 없는 VM의 명령 줄은 바뀌지 않는다. 그래서 켜진 VM에 더한
   공유 폴더는 **다음에 껐다 켤 때** 붙고, 화면이 그렇게 알린다. 빼기도 같다.
-- 꾸러미 `virtiofsd`(RPM `Recommends`). 없거나 1.11보다 낮은 노드는 기능 상태에 까닭을 알리고, 배치가 그 노드를 뺀다.
+- 꾸러미 `virtiofsd`(RPM `Recommends`). 없거나 1.13보다 낮은 노드는 기능 상태에 까닭을 알리고, 배치가 그 노드를 뺀다.
 - 배치: 디스크의 풀과 똑같이 그 풀이 준비된 노드에만 놓는다.
 - 게스트에서: Linux는 `mount -t virtiofs <tag> /mnt/…`. cloud-init을 쓰는 VM은 만들 때 마운트 자리를 주면 `mounts`에 넣는다. Windows는 virtio-win의 드라이버와
   WinFsp가 필요하다. 화면이 게스트 OS에 맞는 명령을 보인다.
@@ -213,8 +218,21 @@ systemd 257(Rocky 10 컨테이너)에서 virtiofsd 1.13.3을 `User=orbivisor-sha
 | 나머지 21개(`CapabilityBoundingSet=CAP_SETUID CAP_SETGID`, `PrivateNetwork`, `ProtectSystem=strict`, `DevicePolicy=closed`, `RestrictNamespaces=user mnt pid net`, `SystemCallFilter=@system-service @mount @setuid`, `MemoryDenyWriteExecute` 등)를 함께 | 뜸. 호스트에서 본 사용자는 100000이고 seccomp 켜짐 |
 | root가 이은 연결된 fd를 다른 사용자의 QEMU에 `-chardev socket,fd=`로 | vhost-user 협상까지 됨. QEMU가 끝나면 virtiofsd도 끝남 |
 
+커널 NFS 서버(4.2)의 내보내기 셋을 `nosharecache`로 두 번씩 마운트해 같은 시험을 했다. `opLite-wt/deploy/p194/share/{nfs,own,one-mig}.sh`.
+
+| 물은 것 | CephFS | NFS `no_root_squash` | NFS `root_squash` | NFS `all_squash` |
+|---|---|---|---|---|
+| root가 폴더 주인을 100000으로 | 됨 | 됨 | `EPERM`. `1777` 아래에 100000 사용자로 만들면 됨 | `EPERM`. 주인은 65534이지만 쓰기는 됨 |
+| 게스트 root의 `chown` | 됨 | `EPERM` | `EPERM` | `EPERM` |
+| 게스트 일반 사용자가 자기 폴더를 `0700`으로 | 됨 | **`EPERM`** | **`EPERM`** | **`EPERM`** |
+| 주인 하나로 보이기: 일반 사용자의 만들기·`chmod`·읽기, root의 읽기·지우기 | 됨 | 됨 | 됨 | 됨 |
+| 실시간 마이그레이션(두 방식 모두) | 됨 | 됨. 멈춤 4~12 ms | 됨. 3~8 ms | 됨. 4~6 ms |
+
+마이그레이션에서 빠지거나 겹친 줄은 없었다. 주인 하나로 보이면 게스트 안의 사용자끼리는 서로의 `0600` 파일을 막지 못한다(주인이 같음).
+
 ## 8. 한계
 
+- NFS의 공유 폴더는 주인이 하나다. 게스트 안의 사용자마다 주인을 나누려면 CephFS를 쓴다. 붙이기 화면과 안내서가 그렇게 알린다.
 - 공유 폴더는 VM 백업에 들어가지 않는다. VM을 되돌려도 폴더는 그대로다. 화면의 VM 백업 칸이 그렇게 알린다. CephFS면 스냅샷 일정을 권한다. 스냅샷은 같은 Ceph에 있으므로 Ceph를
   잃으면 함께 잃는다.
 - 실험실에는 Ceph가 없다. 관리형 Ceph는 systemd 컨테이너 셋(각각 진짜 `orbivisord`)에서 시험한다. 진짜 디스크와 네트워크의 속도는 재지 않는다.
