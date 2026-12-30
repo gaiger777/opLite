@@ -1,6 +1,6 @@
 # auth-realms
 
-> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 35·36·62, 151, 172 · 안내서 `docs/guide/access.md#외부-인증ldap` `docs/guide/access.md#ssooidc`
+> 기준 main `369fe894` (2026-12-30) · 도메인 access · 계보 계획 35·36·62, 151, 172, 193 · 안내서 `docs/guide/access.md#외부-인증ldap` `docs/guide/access.md#ssooidc`
 
 ## Purpose
 
@@ -54,6 +54,12 @@ API·CLI·웹은 영역의 비밀(LDAP의 `bind_password`, OIDC의 `client_secre
 - **WHEN** OIDC 영역 `okta`에 `orbivisorctl realm show okta`를 부른다
 - **THEN** `issuer`, `client id`, `client secret: set`(없으면 `none`)과 IdP에 등록할 주소의 경로 `callback path: /api/v1/auth/oidc/callback`이 나온다
 - **AND** `orbivisorctl realm list`의 `URL` 칸은 `issuer`다
+
+#### Scenario: CLI로 SAML 영역을 본다
+
+- **WHEN** SCIM을 켠 SAML 영역 `corp`에 `orbivisorctl realm show corp`를 부른다
+- **THEN** `sp entity id`, `acs path`, `metadata path`, `certificates expire`, `scim: enabled`가 보이고 토큰은 없다
+- **AND** `orbivisorctl realm list`의 `URL` 칸은 `sso_url`이다
 
 #### Scenario: 웹의 요청 보기
 
@@ -176,15 +182,27 @@ API는 `url`과 `bind_dn`의 앞뒤 공백을 떼고 `ca_pem`은 CRLF를 LF로 �
 - **WHEN** 다듬은 같은 CA로, 비밀번호를 빼고 `PUT`을 부른다
 - **THEN** 200이고 저장된 비밀번호가 남는다
 
-### Requirement: 바꾸기는 영역을 통째로 바꾸고 쓰기는 revision을 지킨다
+### Requirement: 영역 변경은 SCIM 설정을 유지하고 revision을 확인한다
 
-API는 `PUT /realms/{key}`의 본문으로 영역을 통째로 바꾸되, `PUT`과 `DELETE`의 `If-Match`가 지금 revision과 다르면 412 `revision_mismatch`로
+API는 `PUT /realms/{key}`의 본문으로 표시 이름·인증 설정·역할 매핑을 바꾸되 기존 SCIM 설정은 유지하고, `PUT`과 `DELETE`의 `If-Match`가 지금 revision과 다르면 412 `revision_mismatch`로
 거절해야 한다(SHALL).
 
 #### Scenario: 읽은 revision으로 바꾼다
 
 - **WHEN** 읽은 revision을 `If-Match`로 주고 `roles`를 `{"groups": []}`로 바꾼다
 - **THEN** 200이고 revision이 커지며 옛 그룹 매핑과 기본 역할은 남지 않는다
+
+#### Scenario: SCIM을 켠 영역의 역할 매핑을 바꾼다
+
+- **GIVEN** SAML 영역 `corp`의 SCIM 그룹 `platform`에 두 사용자가 있다
+- **WHEN** 관리자가 `Platform`을 `operator`에 연결하는 매핑을 저장한다
+- **THEN** 200이고 `scim_enabled`는 `true`로 남으며 영역 조회에 토큰 값이나 해시가 없다
+- **AND** 저장 직후 두 사용자의 역할을 다시 계산해 다음 로그인 전에 `operator`로 바꾼다. 재계산이 실패하면 경고를 남기고 저장한 영역은 그대로 둔다
+
+#### Scenario: SCIM을 켠 채 LDAP로 바꾼다
+
+- **WHEN** SCIM을 켠 `corp`에 유효한 LDAP 설정을 담아 `PUT /realms/corp`를 부른다
+- **THEN** LDAP 영역은 SCIM을 쓸 수 없어 400 `invalid_request`이고 영역은 그대로다
 
 #### Scenario: 옛 revision
 
@@ -264,9 +282,15 @@ API는 인증 없는 `GET /auth/realms`에 이름·표시 이름·종류만 담�
 - **WHEN** 로그인하지 않고 부른다
 - **THEN** `local`, `ad`, `corp`, `zeta` 차례이고 `corp`의 `display`는 `null`이며 종류는 `ldap`이다
 
+#### Scenario: SAML 영역의 공개 목록과 관리자 조회
+
+- **WHEN** 로그인 전에 SAML 영역 `corp`를 `GET /auth/realms`에서 찾는다
+- **THEN** `kind`는 `saml`이고 `backend`와 `scim_enabled`는 보이지 않는다
+- **AND** 관리자의 `GET /realms/corp`에는 `backend.kind`가 `saml`이고 SCIM을 켜지 않았으면 `scim_enabled`가 `false`다
+
 ### Requirement: 비밀번호 로그인은 있는 LDAP 영역에만 된다
 
-API는 `POST /auth/login`의 `realm`이 `local`이 아니면 그 이름의 LDAP 영역으로 확인하고, OIDC 영역이거나 사용자와 영역의 이름 형식은 맞는데 그런
+API는 `POST /auth/login`의 `realm`이 `local`이 아니면 그 이름의 LDAP 영역으로 확인하고, OIDC·SAML 영역이거나 사용자와 영역의 이름 형식은 맞는데 그런
 영역이 없으면 시도로 세지 않고 400 `invalid_request`로 거절해야 한다(SHALL).
 
 #### Scenario: 없는 영역
@@ -279,6 +303,11 @@ API는 `POST /auth/login`의 `realm`이 `local`이 아니면 그 이름의 LDAP 
 - **WHEN** OIDC 영역 `okta`에 비밀번호로 21번 로그인한다
 - **THEN** 모두 400이고 메시지는 `realm okta signs in through its identity provider`다
 - **AND** 같은 주소에서 하는 로컬 로그인은 막히지 않는다
+
+#### Scenario: SAML 영역
+
+- **WHEN** `realm`을 `corp`로 지정해 SAML 영역에 비밀번호 로그인을 요청한다
+- **THEN** 400 `invalid_request`이고 메시지는 `realm corp signs in through its identity provider`다
 
 #### Scenario: 로컬 로그인으로 외부 사용자 이름을 쓴다
 
@@ -637,7 +666,7 @@ API는 LDAP 영역의 `POST /realms/{key}/actions/test`에서 디렉터리 확�
 
 - **WHEN** 관리자가 웹에서 LDAP 영역의 시험에 이름과 비밀번호를 넣는다
 - **THEN** 단계 표와 찾은 DN, 그룹, 정해질 역할을 보이고, 역할이 없으면 로그인이 거절된다고 알린다
-- **AND** OIDC 영역이면 입력 칸 없이 본문 없는 요청을 보내고 단계 표만 보인다
+- **AND** OIDC·SAML 영역이면 입력 칸 없이 시험하고 단계 표만 보인다. SAML은 `certificates` 한 단계다
 
 ### Requirement: CLI의 `set-ldap`은 준 것만 바꾼다
 
@@ -697,6 +726,11 @@ CLI는 `orbivisorctl realm test`의 단계 표를 보인 뒤 실패한 단계가
 - **THEN** 비밀번호를 묻지 않고 빈 본문으로 시험을 불러 단계 표만 보이며, `dn`·`groups`·`role` 줄은 없다
 - **AND** 표준 오류에 `warning: --user is ignored for an OIDC realm`을 남긴다
 
+#### Scenario: SAML 영역을 시험한다
+
+- **WHEN** `orbivisorctl realm test corp --user alice`를 부른다
+- **THEN** `warning: --user is ignored for an SAML realm`을 표준 오류에 남기고 `{}`로 시험을 요청해 `certificates` 단계를 보인다
+
 #### Scenario: 비밀번호를 주지 않는다
 
 - **WHEN** LDAP 영역에 `--user alice`만 준다
@@ -753,17 +787,17 @@ CLI는 `orbivisorctl realm test`의 단계 표를 보인 뒤 실패한 단계가
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 영역은 클러스터 관리자만 읽고 바꾸고 시험한다 | `crates/orbivisor-api/src/realms.rs::list_realms` `crates/orbivisor-api/src/realms.rs::test_realm` `crates/orbivisor-types/src/authz.rs::is_account_kind` | `crates/orbivisor-api/tests/realms.rs::only_admins_read_or_change_realms` `crates/orbivisor-api/tests/ldap.rs::only_admins_can_test_a_realm` | 시험 |
-| 영역의 비밀은 있는지만 보인다 | `crates/orbivisor-api/src/realms.rs::LdapRealmView` `crates/orbivisorctl/src/cli.rs::realm_lines` `crates/orbivisor-api/src/realms.rs::OidcRealmView` `web/src/realms/create/realm.tsx::maskRealm` | `crates/orbivisor-api/tests/realms.rs::realms_are_created_read_updated_and_deleted` `crates/orbivisor-api/tests/realms.rs::realm_changes_are_audited` `crates/orbivisorctl/src/cli.rs::realm_show_lines` `crates/orbivisorctl/src/cli.rs::realm_commands_call_the_api` `crates/orbivisorctl/src/cli.rs::realm_show_lines_for_oidc` `crates/orbivisorctl/src/cli.rs::realm_oidc_commands_call_the_api` `web/src/realms/RealmsPage.test.tsx` | 시험 |
+| 영역의 비밀은 있는지만 보인다 | `crates/orbivisor-api/src/realms.rs::LdapRealmView` `crates/orbivisorctl/src/cli.rs::realm_lines` `crates/orbivisor-api/src/realms.rs::OidcRealmView` `web/src/realms/create/realm.tsx::maskRealm` | `crates/orbivisor-api/tests/realms.rs::realms_are_created_read_updated_and_deleted` `crates/orbivisor-api/tests/realms.rs::realm_changes_are_audited` `crates/orbivisorctl/src/cli.rs::realm_show_lines` `crates/orbivisorctl/src/cli.rs::realm_commands_call_the_api` `crates/orbivisorctl/src/cli.rs::realm_show_lines_for_oidc` `crates/orbivisorctl/src/cli.rs::saml_realm_bodies` `crates/orbivisorctl/src/cli.rs::realm_oidc_commands_call_the_api` `web/src/realms/RealmsPage.test.tsx` | 시험 |
 | 영역 이름은 리소스 이름이고 바꿀 수 없다 | `crates/orbivisor-api/src/realms.rs::create_realm` `crates/orbivisor-api/src/realms.rs::update_realm` `crates/orbivisor-types/src/realm.rs::validate_realm_name` | `crates/orbivisor-api/tests/realms.rs::bad_realms_are_rejected` `crates/orbivisor-types/src/realm.rs::validates_realm_names` `crates/orbivisor-api/tests/realms.rs::realms_are_created_read_updated_and_deleted` | 시험 |
 | LDAP 칸과 그룹 매핑은 저장하기 전에 검사한다 | `crates/orbivisor-types/src/realm.rs::RealmSpec` `crates/orbivisor-types/src/realm.rs::ldap_url_has_host` `crates/orbivisor-api/src/realms.rs::spec_of` | `crates/orbivisor-types/src/realm.rs::validates_ldap_realms` `crates/orbivisor-api/tests/realms.rs::bad_realms_are_rejected` | 시험 |
 | 주지 않은 LDAP 설정은 기본값으로 채운다 | `crates/orbivisor-types/src/realm.rs::DEFAULT_USER_FILTER` `crates/orbivisor-types/src/realm.rs::DEFAULT_GROUP_ATTR` `crates/orbivisor-types/src/realm.rs::DEFAULT_TIMEOUT_SECS` | `crates/orbivisor-types/src/realm.rs::ldap_fields_have_defaults` `crates/orbivisor-api/tests/realms.rs::realms_are_created_read_updated_and_deleted` | 시험 |
 | 저장된 비밀번호는 연결 대상이 그대로일 때만 이어 쓴다 | `crates/orbivisor-api/src/realms.rs::ldap_of` `crates/orbivisor-api/src/realms.rs::oidc_of` | `crates/orbivisor-api/tests/realms.rs::the_bind_password_is_kept_replaced_or_cleared` | 시험 |
 | 연결 대상은 다듬은 값으로 저장하고 비교한다 | `crates/orbivisor-api/src/realms.rs::ldap_of` `crates/orbivisor-api/src/realms.rs::trim_pem` | `crates/orbivisor-api/tests/realms.rs::urls_dns_and_cas_are_trimmed_before_they_are_kept_or_compared` | 시험 |
-| 바꾸기는 영역을 통째로 바꾸고 쓰기는 revision을 지킨다 | `crates/orbivisor-api/src/realms.rs::update_realm` `crates/orbivisor-api/src/realms.rs::delete_realm` `crates/orbivisor-api/src/realms.rs::spec_of` | `crates/orbivisor-api/tests/realms.rs::realms_are_created_read_updated_and_deleted` `crates/orbivisor-api/tests/realms.rs::bad_realms_are_rejected` | 시험 |
+| 영역 변경은 SCIM 설정을 유지하고 revision을 확인한다 | `crates/orbivisor-api/src/realms.rs::update_realm` `crates/orbivisor-api/src/realms.rs::delete_realm` `crates/orbivisor-api/src/realms.rs::spec_of` `crates/orbivisor-api/src/scim_sync.rs::settle_all` | `crates/orbivisor-api/tests/realms.rs::realms_are_created_read_updated_and_deleted` `crates/orbivisor-api/tests/realms.rs::bad_realms_are_rejected` `crates/orbivisor-types/src/realm.rs::scim_needs_a_single_sign_on_realm` `crates/orbivisor-api/tests/scim.rs::groups_give_roles_and_keep_unique_names` `crates/orbivisor-api/tests/scim.rs::tokens_open_only_the_scim_paths_of_their_realm` | 시험 |
 | 영역 쓰기는 모든 노드가 이 빌드의 판일 때만 한다 | `crates/orbivisor-api/src/realms.rs::create_realm` `crates/orbivisor-api/src/realms.rs::delete_realm` `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/realms.rs::update_realm` | `crates/orbivisor-api/tests/realms.rs::realms_wait_until_every_node_runs_this_build` | 시험 |
 | 영역의 역할 매핑은 모든 노드가 지원해야 한다 | `crates/orbivisor-api/src/realms.rs::require_role_features` `crates/orbivisor-api/src/permissions.rs::check_auditor` | `crates/orbivisor-api/tests/realms.rs::mapping_to_none_waits_for_folders` `crates/orbivisor-api/tests/permissions.rs::auditor_needs_every_node_to_know_the_feature` `crates/orbivisor-api/tests/permissions.rs::a_custom_role_named_auditor_blocks_the_builtin` | 시험 |
-| 로그인하기 전에 영역 목록을 읽을 수 있다 | `crates/orbivisor-api/src/realms.rs::list_login_realms` | `crates/orbivisor-api/tests/realms.rs::the_login_screen_lists_realms_without_login` | 시험 |
-| 비밀번호 로그인은 있는 LDAP 영역에만 된다 | `crates/orbivisor-api/src/users.rs::login` `crates/orbivisor-api/src/users.rs::login_realm` | `crates/orbivisor-api/tests/ldap_login.rs::failed_realm_logins_give_distinct_errors` `crates/orbivisor-api/tests/realms.rs::oidc_realms_are_listed_for_the_login_screen_but_reject_password_logins` | 시험 |
+| 로그인하기 전에 영역 목록을 읽을 수 있다 | `crates/orbivisor-api/src/realms.rs::list_login_realms` `crates/orbivisor-api/src/realms.rs::RealmView` | `crates/orbivisor-api/tests/realms.rs::the_login_screen_lists_realms_without_login` `crates/orbivisor-api/tests/saml_login.rs::realms_are_checked_and_show_what_to_register` | 시험 |
+| 비밀번호 로그인은 있는 LDAP 영역에만 된다 | `crates/orbivisor-api/src/users.rs::login` `crates/orbivisor-api/src/users.rs::login_realm` | `crates/orbivisor-api/tests/ldap_login.rs::failed_realm_logins_give_distinct_errors` `crates/orbivisor-api/tests/realms.rs::oidc_realms_are_listed_for_the_login_screen_but_reject_password_logins` `crates/orbivisor-api/tests/saml_login.rs::realms_are_checked_and_show_what_to_register` | 시험 |
 | 외부 사용자의 이름은 `<사용자>@<영역>`이다 | `crates/orbivisor-types/src/auth.rs::external_name` `crates/orbivisor-api/src/users.rs::login_realm` | `crates/orbivisor-api/tests/ldap_login.rs::the_first_login_creates_the_external_user_and_later_logins_do_not_write` `crates/orbivisor-api/tests/ldap_login.rs::failed_realm_logins_give_distinct_errors` | 시험 |
 | 디렉터리와는 TLS로만 말한다 | `crates/orbivisor-api/src/ldap.rs::connect` `crates/orbivisor-api/src/ldap.rs::client_config` | `crates/orbivisor-api/tests/ldap.rs::a_user_is_found_and_bound_over_ldaps_and_starttls` `crates/orbivisor-api/tests/ldap.rs::the_host_name_and_starttls_are_required` `crates/orbivisor-api/tests/ldap.rs::an_unreachable_directory_is_unavailable` | 시험 |
 | 필터에 맞는 항목이 하나일 때만 그 항목으로 바인드한다 | `crates/orbivisor-api/src/ldap.rs::steps` | `crates/orbivisor-api/tests/ldap.rs::an_empty_service_password_is_never_sent` `crates/orbivisor-api/tests/ldap.rs::special_characters_in_the_user_name_are_escaped` `crates/orbivisor-api/tests/ldap.rs::the_search_stops_at_two_entries` `crates/orbivisor-api/tests/ldap.rs::wrong_credentials_are_invalid` `crates/orbivisor-api/tests/ldap.rs::without_a_service_account_the_search_is_anonymous` `crates/orbivisor-api/tests/ldap.rs::a_user_is_found_and_bound_over_ldaps_and_starttls` | 시험 |
@@ -777,7 +811,7 @@ CLI는 `orbivisorctl realm test`의 단계 표를 보인 뒤 실패한 단계가
 | 끝까지 성공하지 못한 영역 로그인은 실패로 센다 | `crates/orbivisor-api/src/users.rs::login_realm` `crates/orbivisor-api/src/limit.rs::AttemptLimiter` | `crates/orbivisor-api/tests/ldap_login.rs::realm_logins_are_throttled_by_the_external_name` `crates/orbivisor-api/tests/ldap_login.rs::logins_without_a_role_are_throttled` | 시험 |
 | 영역 로그인의 감사 기록에 이름과 영역을 적는다 | `crates/orbivisor-api/src/users.rs::login_realm` | `crates/orbivisor-api/tests/ldap_login.rs::realm_logins_are_audited_with_the_realm` | 시험 |
 | 영역을 지우면 그 사용자의 세션이 멈추고 사용자는 남는다 | `crates/orbivisor-api/src/realms.rs::delete_realm` `crates/orbivisor-api/src/auth.rs::realm_exists` `web/src/realms/RealmsPage.tsx::RealmsPage` | `crates/orbivisor-api/tests/ldap_login.rs::external_users_use_api_tokens_until_their_realm_is_deleted` `web/src/realms/RealmsPage.test.tsx` | 시험 |
-| 영역 시험은 디렉터리 확인을 단계로 보인다 | `crates/orbivisor-api/src/realms.rs::test_realm` `crates/orbivisor-api/src/ldap.rs::test` `crates/orbivisor-api/src/ldap.rs::steps` `web/src/realms/RealmsPage.tsx::TestDialog` | `crates/orbivisor-api/tests/ldap.rs::the_test_action_reports_each_step` `crates/orbivisor-api/tests/ldap.rs::the_whole_check_has_a_deadline` `web/src/realms/RealmsPage.test.tsx` | 시험 |
+| 영역 시험은 디렉터리 확인을 단계로 보인다 | `crates/orbivisor-api/src/realms.rs::test_realm` `crates/orbivisor-api/src/ldap.rs::test` `crates/orbivisor-api/src/ldap.rs::steps` `web/src/realms/RealmsPage.tsx::TestDialog` `crates/orbivisor-api/src/saml.rs::test` | `crates/orbivisor-api/tests/ldap.rs::the_test_action_reports_each_step` `crates/orbivisor-api/tests/ldap.rs::the_whole_check_has_a_deadline` `web/src/realms/RealmsPage.test.tsx` `crates/orbivisor-api/tests/saml_login.rs::realms_are_checked_and_show_what_to_register` | 시험 |
 | CLI의 `set-ldap`은 준 것만 바꾼다 | `crates/orbivisorctl/src/cli.rs::realm_set_body` `crates/orbivisorctl/src/cli.rs::realm_add_body` `crates/orbivisorctl/src/cli.rs::parse_group_role` `crates/orbivisorctl/src/cli.rs::ensure_kind` `crates/orbivisorctl/src/cli.rs::read_secret_file` | `crates/orbivisorctl/src/cli.rs::realm_set_body_changes_only_what_is_given` `crates/orbivisorctl/src/cli.rs::realm_add_body_sends_only_what_is_given` `crates/orbivisorctl/src/cli.rs::parses_realm_commands` `crates/orbivisorctl/src/cli.rs::realm_commands_call_the_api` `crates/orbivisorctl/src/cli.rs::realm_set_oidc_body_changes_only_what_is_given` | 시험 |
 | CLI의 `realm test`는 실패한 단계가 있으면 오류로 끝난다 | `crates/orbivisorctl/src/cli.rs::RealmCmd` `crates/orbivisorctl/src/cli.rs::realm` | `crates/orbivisorctl/src/cli.rs::realm_commands_call_the_api` `crates/orbivisorctl/src/cli.rs::realm_oidc_commands_call_the_api` `crates/orbivisorctl/src/cli.rs::parses_realm_commands` | 시험 |
 | 웹의 영역 화면은 서버와 같은 규칙으로 먼저 막는다 | `web/src/realms/RealmsPage.tsx::RealmsPage` `web/src/realms/realms.ts::checkForm` `web/src/realms/realms.ts::similarForm` `web/src/realms/realms.ts::checkOidc` `web/src/realms/realms.ts::requestOf` `web/src/realms/create/realm.tsx::realmSpec` | `web/src/realms/RealmsPage.test.tsx` | 시험 |
@@ -787,6 +821,7 @@ CLI는 `orbivisorctl realm test`의 단계 표를 보인 뒤 실패한 단계가
 
 - **증분 계보**: 계획 151의 감사자 역할과 172의 빈 비밀번호 차단을 대조했다. LDAP·OIDC 비밀 칸의 저장은 `stored-secrets`가 다룬다.
 - **계보**:
+  - 계획 193의 설계 `docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md` 3·6절이 SAML 영역과 영역별 SCIM 설정을 더했다.
   - 설계 `docs/superpowers/specs/2026-11-06-enterprise-design.md` 3장과 계획 35가 영역 리소스, LDAP 확인, 외부 사용자, 시험 동작, CLI·웹을 만들었다.
   - 같은 설계 4장과 계획 36이 영역 화면과 `realm show`·`list`·`test`에 OIDC 영역을 더했다.
   - 역할 `none` 매핑과 로그인 때 본 그룹의 기록은 계획 62(폴더와 권한)에서 더해졌다.
@@ -809,12 +844,13 @@ CLI는 `orbivisorctl realm test`의 단계 표를 보인 뒤 실패한 단계가
   - `web/src/realms/realms.ts`의 `checkForm` 주석 — 서버의 검사와 같다 — `ldaps://[]:636`처럼 대괄호 안이 빈 URL은 웹을 지나고 서버가 400으로 거절한다.
     `web/src/realms/realms.ts::checkLdap`
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - SAML 목록 주소와 메타데이터 경로, SCIM 재계산 실패와 LDAP 전환의 HTTP 응답, SAML 비밀번호 거절의 정확한 코드·문구, 웹과 CLI의 SAML 시험 요청·경고는 코드로 확인했다.
   - 로그인할 때 새 사용자 및 역할 변경에만 적용하는 감사자 재검사는 코드로 확인했다.
   - 영역의 비밀은 있는지만 보인다: "웹의 요청 보기"의 `client_secret`(시험은 `bind_password`만 본다).
   - 영역 이름은 리소스 이름이고 바꿀 수 없다: "이미 있는 이름"은 상태 409만 단언하고 코드 `name_taken`은 보지 않는다.
   - LDAP 칸과 그룹 매핑은 저장하기 전에 검사한다: "OIDC 영역의 그룹 매핑"(시험은 LDAP 영역으로 한다).
   - 저장된 비밀번호는 연결 대상이 그대로일 때만 이어 쓴다: "영역의 종류를 바꾼다".
-  - 바꾸기는 영역을 통째로 바꾸고 쓰기는 revision을 지킨다: "옛 revision으로 지운다", "빈 표시 이름", "바뀐 것이 없다", "If-Match 없이 겹친다".
+  - 영역 변경은 SCIM 설정을 유지하고 revision을 확인한다: "옛 revision으로 지운다", "빈 표시 이름", "바뀐 것이 없다", "If-Match 없이 겹친다".
   - 영역 쓰기는 모든 노드가 이 빌드의 판일 때만 한다: 판을 적지 않은 노드, 저장된 값과 같은 본문의 200.
   - 비밀번호 로그인은 있는 LDAP 영역에만 된다: "없는 영역"의 메시지와 그 시도를 세지 않는 것(되풀이 시험은 OIDC 영역만 한다).
   - 외부 사용자의 이름은 `<사용자>@<영역>`이다: "이름이 될 수 없는 글"에서 디렉터리에 묻지 않는 것과 주소로만 세는 것.
@@ -832,9 +868,10 @@ CLI는 `orbivisorctl realm test`의 단계 표를 보인 뒤 실패한 단계가
   - CLI의 `set-ldap`은 준 것만 바꾼다: "비밀번호는 파일에서 읽는다"의 표준 입력.
   - CLI의 `realm test`는 실패한 단계가 있으면 오류로 끝난다: "역할만 없다", "OIDC 영역을 시험한다"의 경고 글, "비밀번호를 주지 않는다"의 터미널에서 묻는 것.
 - **다루지 않는 것**:
+  - SAML 설정·로그인과 전용 명령 — `saml-sso`, SCIM 상태·토큰과 영역 행 메뉴 — `scim-tokens`, 사용자와 그룹 동기화 — `scim-provisioning`
   - OIDC 영역의 칸과 클라이언트 비밀의 규칙, IdP 로그인과 그 로그인에 역할이 없을 때, OIDC 영역 시험의 `discovery`·`jwks` 단계, `realm add-oidc`·`set-oidc`, 서버가
     리디렉트 URI를 요청의 주소로 만드는 규칙 — `oidc-sso`
-  - `POST /auth/login`의 공통 응답과 세션 쿠키, 로컬 로그인, 로그인 화면의 영역 고르기와 오류 문구, CLI `login --realm`과 CLI `login`이 OIDC 영역을 거절하는 것 —
+  - `POST /auth/login`의 공통 응답과 세션 쿠키, 로컬 로그인, 로그인 화면의 영역 고르기와 오류 문구, CLI `login --realm`과 CLI `login`이 OIDC·SAML 영역을 거절하는 것 —
     `login-sessions`
   - 시도 제한을 세는 단위와 한도·잠금 시간, 로그인 경고문의 동의, 계정 잠금과 비밀번호 정책(외부 사용자에게는 걸지 않는다) — `login-policy`, 영역에 요구하는 2단계 인증 —
     `two-factor`

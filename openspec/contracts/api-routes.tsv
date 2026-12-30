@@ -77,6 +77,9 @@ api:GET /auth/password-policy	auth	Handler			200 4XX	yes	crates/orbivisor-api/sr
 api:GET /auth/preferences	auth	Handler			200 4XX	yes	crates/orbivisor-api/src/user_prefs.rs::get_preferences
 api:PATCH /auth/preferences	auth	Handler			200 4XX	yes	crates/orbivisor-api/src/user_prefs.rs::update_preferences
 api:GET /auth/realms	auth	Public			200 4XX	yes	crates/orbivisor-api/src/realms.rs::list_login_realms
+api:POST /auth/saml/{realm}/acs	auth	Public			303	yes	crates/orbivisor-api/src/saml_login.rs::saml_acs
+api:GET /auth/saml/{realm}/metadata	auth	Public			200 4XX	yes	crates/orbivisor-api/src/saml_login.rs::saml_metadata
+api:GET /auth/saml/{realm}/start	auth	Public			302 400	yes	crates/orbivisor-api/src/saml_login.rs::saml_start
 api:POST /auth/tokens/self/rotate	auth	Handler			201 4XX	yes	crates/orbivisor-api/src/token_rotation.rs::rotate_token
 api:GET /auth/whoami	auth	Handler			200 4XX	yes	crates/orbivisor-api/src/users.rs::whoami
 api:GET /backup-data/{id}	backup-api	Public			200 4XX	yes	crates/orbivisor-api/src/backup_api.rs::data_info
@@ -453,6 +456,9 @@ api:DELETE /realms/{key}	auth	Root		cluster.admin	204 4XX	yes	crates/orbivisor-a
 api:GET /realms/{key}	auth	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/realms.rs::get_realm
 api:PUT /realms/{key}	auth	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/realms.rs::update_realm
 api:POST /realms/{key}/actions/test	auth	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/realms.rs::test_realm
+api:GET /realms/{key}/scim	auth	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/scim_tokens.rs::get_scim
+api:POST /realms/{key}/scim-tokens	auth	Root		cluster.admin	201 4XX	yes	crates/orbivisor-api/src/scim_tokens.rs::create_scim_token
+api:DELETE /realms/{key}/scim-tokens/{id}	auth	Root		cluster.admin	204 4XX	yes	crates/orbivisor-api/src/scim_tokens.rs::delete_scim_token
 api:GET /recovery-checks	backups	Root		system.read	200 4XX	yes	crates/orbivisor-api/src/recovery_checks/mod.rs::list_checks
 api:POST /recovery-checks	backups	Root		backup.restore	202 4XX	yes	crates/orbivisor-api/src/recovery_checks/mod.rs::create_check
 api:DELETE /recovery-checks/{key}	backups	Root		backup.restore	204 4XX	yes	crates/orbivisor-api/src/recovery_checks/mod.rs::delete_check
@@ -481,6 +487,14 @@ api:POST /san/volume-groups	storage-pools	Root		cluster.admin	202 4XX	yes	crates
 api:POST /san/volume-groups/{pool}/accept-paths	storage-pools	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/san.rs::accept_paths
 api:POST /san/volume-groups/{pool}/grow	storage-pools	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/san.rs::grow_volume_group
 api:POST /san/volume-groups/{pool}/luns	storage-pools	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/san.rs::add_lun
+api:* /scim/v2/{realm}/Groups		Scim				no	crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/Groups/{id}		Scim				no	crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/ResourceTypes		Scim				no	crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/Schemas		Scim				no	crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/ServiceProviderConfig		Scim				no	crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/Users		Scim				no	crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/Users/{id}		Scim				no	crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/{*path}		Scim				no	crates/orbivisor-api/src/authz_routes.rs
 api:DELETE /sdn	sdn	Root		cluster.admin	204 4XX	yes	crates/orbivisor-api/src/sdn.rs::delete_sdn
 api:GET /sdn	sdn	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/sdn.rs::get_sdn
 api:POST /sdn	sdn	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/sdn.rs::init_sdn

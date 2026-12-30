@@ -1,6 +1,6 @@
 # login-sessions
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 access · 계보 계획 5, 9, 13, 46, 74, 115, 127, 161, 171, 179 · 안내서 `docs/guide/access.md#로그인과-세션`, `docs/guide/cluster.md#세션-공유`
+> 기준 main `369fe894` (2026-12-30) · 도메인 access · 계보 계획 5, 9, 13, 46, 74, 115, 127, 161, 171, 179, 193 · 안내서 `docs/guide/access.md#로그인과-세션`, `docs/guide/cluster.md#세션-공유`
 
 ## Purpose
 
@@ -27,6 +27,11 @@ API는 `POST /auth/login`이 받은 이름의 로컬 사용자가 있고 비밀�
 - **THEN** 둘 다 401 `invalid_credentials`이고 메시지는 `wrong username or password`로 같다
 - **AND** 없는 사용자도 가짜 해시와 비교해 비밀번호 확인에 드는 시간을 같게 한다
 
+#### Scenario: SAML 영역을 비밀번호로 요청한다
+
+- **WHEN** SAML 영역을 `realm`에 넣어 `POST /auth/login`을 호출한다
+- **THEN** 400 `invalid_request`다
+
 #### Scenario: 영역을 적지 않거나 local로 적는다
 
 - **WHEN** `realm`을 빼거나 `"realm": "local"`로 로그인한다
@@ -35,7 +40,7 @@ API는 `POST /auth/login`이 받은 이름의 로컬 사용자가 있고 비밀�
 ### Requirement: 세션 쿠키는 두 이름에 같은 값으로 준다
 
 API는 허용 출처의 요청이 아닌 로그인에 성공하면 `orbivisor_session`과 옛 이름 `opl_session` 두 쿠키를 같은 값과 같은 속성(`Path=/`, `HttpOnly`, `SameSite=Strict`,
-`Max-Age=43200`)으로 줘야 한다(SHALL).
+정식 세션의 수명과 같은 `Max-Age`, 기본 43,200초)으로 줘야 한다(SHALL).
 
 #### Scenario: 로그인 응답의 쿠키
 
@@ -86,13 +91,19 @@ SHA-256만 이름으로 남겨야 한다(SHALL).
 - **WHEN** 로그인한 뒤 클러스터의 `session` 리소스를 본다
 - **THEN** 이름은 쿠키 값의 SHA-256(16진수)이고 리소스 어디에도 쿠키 값이 없다
 
-### Requirement: 세션은 로그인한 지 12시간이 지나면 끝난다
+### Requirement: 정식 세션 수명은 최대 12시간이다
 
-API는 로그인이 끝난 때부터 12시간이 지난 세션을 그동안 쓰고 있었는지와 상관없이 모든 노드에서 401 `unauthorized`로 거절해야 한다(SHALL).
+API는 정식 세션에 기본 12시간을 적용하되 SAML에서 받은 남은 세션 시간이 더 짧으면 그만큼으로 줄여 쿠키와 세션 기한을 함께 정하고 만료 뒤에는 401 `unauthorized`로 거절해야 한다(SHALL).
+
+#### Scenario: SAML 세션의 남은 시간
+
+- **WHEN** SAML 응답에 IdP 세션 종료까지 약 600초가 남았다
+- **THEN** 새 쿠키의 `Max-Age`는 600초 이하이고 클러스터 세션과 메모리 세션에도 같은 수명을 쓴다
+- **AND** 종료 시각이 없거나 남은 시간이 48시간이면 43,200초다
 
 #### Scenario: 만료 시각
 
-- **WHEN** 로그인한다
+- **WHEN** 로컬 비밀번호로 정식 세션을 만든다
 - **THEN** 세션의 `expires_at`은 지금부터 12시간 뒤이고 요청을 보내도 늘어나지 않는다
 
 #### Scenario: 만료된 세션
@@ -103,14 +114,20 @@ API는 로그인이 끝난 때부터 12시간이 지난 세션을 그동안 쓰�
 
 ### Requirement: 세션은 요청마다 주인의 지금 기록과 맞춘다
 
-API는 쿠키 요청마다 세션 주인의 사용자 기록을 다시 읽어, 주인이 없거나 세션을 만들 때의 세션 세대(`session_epoch`)가 지금과 다르면 어느 노드에서든 401
+API는 쿠키 요청마다 해당 노드에 반영된 사용자 기록을 다시 읽어, 주인이 없거나 비활성 상태이거나 세션을 만들 때의 세션 세대(`session_epoch`)가 지금과 다르면 401
 `unauthorized`로 거절해야 한다(SHALL).
 
 #### Scenario: 세션 세대가 올랐다
 
-- **GIVEN** `alice`가 노드 B에서 로그인한 뒤 노드 A에서 비밀번호가 바뀌어 세션 세대가 1 올랐다(세대를 올리는 계기는 `users`·`auth-realms`·`two-factor`가 다룬다)
-- **WHEN** 옛 쿠키로 노드 B에 요청한다
+- **GIVEN** `alice`가 노드 B에서 로그인한 뒤 노드 A에서 비밀번호가 바뀌어 세션 세대가 1 올랐다(세대를 올리는 계기는 `users`·`auth-realms`·`two-factor`·`scim-provisioning`이 다룬다)
+- **WHEN** 노드 B에 변경이 반영된 뒤 옛 쿠키로 요청한다
 - **THEN** 401 `unauthorized`다
+
+#### Scenario: IdP에서 계정을 끈 뒤 다시 켰다
+
+- **WHEN** 세션이 있는 계정을 SCIM으로 비활성화했다가 다시 활성화한다
+- **THEN** 이전 쿠키의 `GET /auth/whoami`는 두 상태 모두 401이다
+- **AND** 노드 A에서 상태를 바꾸고 노드 B에 각 변경이 반영된 뒤 기존 관리자 쿠키로 노드 B의 `GET /users`를 호출해도 두 번 모두 401이다
 
 #### Scenario: 옛 세션을 지우지 못했다
 
@@ -242,6 +259,11 @@ API는 모든 노드가 `shared-sessions`를 알리고 과반수가 있을 때 �
 API는 인증 없이 부르는 로그아웃으로 로그아웃 표시가 쌓이지 않게, 표시를 남기는 로그아웃을 클라이언트 주소의 로그인 실패로 세고, 그 주소가 막혔거나
 표시가 2,000개이거나 쿠키가 16진수 64자가 아니면 표시를 남기지 않고 204로 답해야 한다(SHALL).
 
+#### Scenario: SAML 요청의 일회성 표시와 구분한다
+
+- **WHEN** 주인 없는 세션에 로그아웃 표시 1,999개와 SAML 사용 표시 1개가 있다
+- **THEN** `epoch=0`인 1,999개만 상한에 포함하고 `epoch=1`인 SAML 표시는 제외한다
+
 #### Scenario: 한 주소에서 되풀이한다
 
 - **WHEN** 한 주소에서 서로 다른 모르는 쿠키로 30번 로그아웃한다
@@ -249,7 +271,7 @@ API는 인증 없이 부르는 로그아웃으로 로그아웃 표시가 쌓이�
 
 ### Requirement: 리더가 쓸 수 없는 세션을 지운다
 
-리더는 정리 주기(`tick_secs`, 기본 10초)마다 `expires_at`이 지났거나, 주인이 없거나, 만든 뒤 주인의 세션 세대가 바뀐 `session`을 한 번에 200개까지 지우고, 로그아웃 표시는 남긴 지
+리더는 정리 주기(`tick_secs`, 기본 10초)마다 사용자의 세션 중 `expires_at`이 지났거나, 주인이 없거나, 만든 뒤 주인의 세션 세대가 바뀐 `session`을 한 번에 200개까지 지우고, 로그아웃 표시는 남긴 지
 12시간이 지난 뒤에 지워야 한다(SHALL).
 
 #### Scenario: 만료된 세션
@@ -383,6 +405,11 @@ CLI는 `login`을 받으면 `--user`(기본 `admin`)와 `--realm`(기본 `local`
 
 - **WHEN** 로그인해 토큰을 만든다
 - **THEN** 요청에 기한을 넣지 않으므로 서버의 기본 기한(90일, 정책 `max_days`가 더 짧으면 그것 — `api-tokens`)이 지나면 다시 로그인해야 한다
+
+#### Scenario: SAML 영역
+
+- **WHEN** `--realm adfs`를 주고 서버가 `adfs`의 종류를 `saml`로 알린다
+- **THEN** 비밀번호 로그인을 보내지 않고 웹에서 API 토큰을 만들어 `orbivisorctl login --token-file`로 쓰도록 안내한다
 
 #### Scenario: OIDC 영역
 
@@ -548,7 +575,7 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
 
 ### Requirement: 로그인 화면은 비밀번호로 로그인할 영역이 둘 이상일 때만 고르게 한다
 
-웹 로그인 화면은 `GET /auth/realms`에 OIDC가 아닌 영역이 둘 이상일 때만 영역 고르기를 보여 고른 영역으로 로그인하고, 로그인이 거절되면 화면에 남아 오류
+웹 로그인 화면은 `GET /auth/realms`에 로컬·LDAP 영역이 둘 이상일 때만 영역 고르기를 보여 고른 영역으로 로그인하고, 로그인이 거절되면 화면에 남아 오류
 코드에 맞는 문구를 보여야 한다(SHALL).
 
 #### Scenario: LDAP 영역이 있다
@@ -557,6 +584,11 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
 - **WHEN** 로그인 화면을 연다
 - **THEN** 고르기의 처음 값은 `local`이고 보기는 "로컬 사용자", `Corp directory`, `lab`이다
 - **AND** `corp`를 고르면 로그인 본문에 `"realm": "corp"`를 넣고, `local`이면 `realm` 칸을 넣지 않는다
+
+#### Scenario: SSO와 비밀번호 영역이 함께 있다
+
+- **WHEN** 서버가 `local`, LDAP `corp`, OIDC `okta`와 SAML `adfs`를 알린다
+- **THEN** 고르기에 `local`과 `corp`만 나오고 SAML 링크는 `/api/v1/auth/saml/adfs/start`를 가리킨다
 
 #### Scenario: 나머지 영역이 OIDC뿐이다
 
@@ -632,19 +664,19 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 맞는 이름과 비밀번호에만 세션을 준다 | `crates/orbivisor-api/src/users.rs::login` `crates/orbivisor-api/src/users.rs::login_local` `crates/orbivisor-api/src/users.rs::wrong_credentials` `crates/orbivisor-api/src/auth.rs::dummy_hash` | `crates/orbivisor-api/tests/auth.rs::login_checks_password_and_session_cookie_works` | 시험 |
+| 맞는 이름과 비밀번호에만 세션을 준다 | `crates/orbivisor-api/src/users.rs::login` `crates/orbivisor-api/src/users.rs::login_local` `crates/orbivisor-api/src/users.rs::wrong_credentials` `crates/orbivisor-api/src/auth.rs::dummy_hash` `crates/orbivisor-api/src/users.rs::login_realm` | `crates/orbivisor-api/tests/auth.rs::login_checks_password_and_session_cookie_works` | 시험 |
 | 세션 쿠키는 두 이름에 같은 값으로 준다 | `crates/orbivisor-api/src/users.rs::session_set_cookie` `crates/orbivisor-api/src/auth.rs::SESSION_COOKIE` `crates/orbivisor-api/src/auth.rs::LEGACY_SESSION_COOKIE` `crates/orbivisor-api/src/auth.rs::SESSION_TTL` | `crates/orbivisor-api/tests/auth.rs::login_checks_password_and_session_cookie_works` `crates/orbivisor-api/tests/auth.rs::a_different_old_name_session_rewrites_the_new_name_cookie` | 시험 |
 | 두 쿠키의 값이 다르면 옛 이름을 먼저 보고 새 이름을 거기에 맞춘다 | `crates/orbivisor-api/src/auth.rs::session_cookies` `crates/orbivisor-api/src/auth.rs::session_login` `crates/orbivisor-api/src/auth.rs::resync_session_cookie` | `crates/orbivisor-api/tests/auth.rs::legacy_session_cookie_name_is_accepted` `crates/orbivisor-api/tests/auth.rs::a_different_old_name_session_rewrites_the_new_name_cookie` `crates/orbivisor-api/src/auth.rs::session_cookies_put_a_different_old_name_first` | 시험 |
-| 세션은 클러스터에 두어 모든 노드가 함께 본다 | `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::find_session_any` `crates/orbivisor-types/src/auth.rs::SessionSpec` `crates/orbivisor-types/src/node.rs::FEATURES` | `crates/orbivisor-api/tests/auth.rs::sessions_live_in_the_cluster_and_work_on_every_node` | 시험 |
-| 세션은 로그인한 지 12시간이 지나면 끝난다 | `crates/orbivisor-api/src/auth.rs::SESSION_TTL` `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::find_session_any` | `crates/orbivisor-api/tests/auth.rs::sessions_live_in_the_cluster_and_work_on_every_node` `crates/orbivisor-api/tests/auth.rs::expired_sessions_are_rejected_everywhere` | 시험 |
-| 세션은 요청마다 주인의 지금 기록과 맞춘다 | `crates/orbivisor-api/src/auth.rs::session_login` `crates/orbivisor-types/src/auth.rs::SessionSpec` | `crates/orbivisor-api/tests/auth.rs::password_change_ends_sessions_on_other_nodes` | 시험 |
-| 세션 공유를 모르는 노드가 있으면 로그인한 노드에서만 쓴다 | `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::Sessions` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::rollback_features` | `crates/orbivisor-api/tests/auth.rs::sessions_stay_on_the_node_while_a_node_is_not_upgraded` | 시험 |
-| 과반수가 없으면 로그인한 노드에서만 쓰는 세션을 준다 | `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::find_session_any` `crates/orbivisor-api/src/two_factor.rs::count_attempt` | `crates/orbivisor-api/tests/two_nodes.rs::login_works_without_quorum_on_the_node_left` | 시험 |
+| 세션은 클러스터에 두어 모든 노드가 함께 본다 | `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::create_session_for` `crates/orbivisor-api/src/auth.rs::find_session_any` `crates/orbivisor-types/src/auth.rs::SessionSpec` `crates/orbivisor-types/src/node.rs::FEATURES` | `crates/orbivisor-api/tests/auth.rs::sessions_live_in_the_cluster_and_work_on_every_node` | 시험 |
+| 정식 세션 수명은 최대 12시간이다 | `crates/orbivisor-api/src/auth.rs::SESSION_TTL` `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::create_session_for` `crates/orbivisor-api/src/auth.rs::find_session_any` `crates/orbivisor-api/src/saml_login.rs::complete` `crates/orbivisor-api/src/users.rs::new_session` | `crates/orbivisor-api/tests/auth.rs::sessions_live_in_the_cluster_and_work_on_every_node` `crates/orbivisor-api/tests/auth.rs::expired_sessions_are_rejected_everywhere` `crates/orbivisor-api/tests/saml_login.rs::a_session_ends_with_the_one_at_the_identity_provider` | 시험 |
+| 세션은 요청마다 주인의 지금 기록과 맞춘다 | `crates/orbivisor-api/src/auth.rs::session_login` `crates/orbivisor-types/src/auth.rs::SessionSpec` `crates/orbivisor-api/src/scim.rs::turn` | `crates/orbivisor-api/tests/auth.rs::password_change_ends_sessions_on_other_nodes` `crates/orbivisor-api/tests/scim.rs::turning_a_user_off_reaches_sessions_tokens_and_permissions` `crates/orbivisor-api/tests/two_nodes.rs::turning_a_scim_user_off_on_one_node_ends_access_on_the_other` | 시험 |
+| 세션 공유를 모르는 노드가 있으면 로그인한 노드에서만 쓴다 | `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::create_session_for` `crates/orbivisor-api/src/auth.rs::Sessions` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::rollback_features` | `crates/orbivisor-api/tests/auth.rs::sessions_stay_on_the_node_while_a_node_is_not_upgraded` | 시험 |
+| 과반수가 없으면 로그인한 노드에서만 쓰는 세션을 준다 | `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::create_session_for` `crates/orbivisor-api/src/auth.rs::find_session_any` `crates/orbivisor-api/src/two_factor.rs::count_attempt` | `crates/orbivisor-api/tests/two_nodes.rs::login_works_without_quorum_on_the_node_left` | 시험 |
 | 한 사용자의 클러스터 세션은 32개까지다 | `crates/orbivisor-api/src/auth.rs::limit_user_sessions` `crates/orbivisor-api/src/auth.rs::MAX_USER_SESSIONS` | `crates/orbivisor-api/tests/auth.rs::a_user_keeps_at_most_32_sessions` | 시험 |
 | 로그아웃은 세션을 모든 노드에서 끝내고 쿠키를 지운다 | `crates/orbivisor-api/src/users.rs::logout` `crates/orbivisor-api/src/auth.rs::end_session` | `crates/orbivisor-api/tests/auth.rs::sessions_live_in_the_cluster_and_work_on_every_node` `crates/orbivisor-api/tests/auth.rs::login_checks_password_and_session_cookie_works` `crates/orbivisor-api/tests/auth.rs::legacy_session_cookie_name_is_accepted` | 시험 |
 | 세션을 지우지 못한 로그아웃은 실패로 답한다 | `crates/orbivisor-api/src/users.rs::logout` `crates/orbivisor-api/src/auth.rs::end_session` `crates/orbivisor-api/src/auth.rs::deleted` `crates/orbivisor-cluster/src/cluster.rs::request_within` `crates/orbivisord/src/member.rs::WRITE_TIMEOUT` | — | 코드 |
 | 다른 노드의 메모리에만 있는 세션도 로그아웃으로 끝난다 | `crates/orbivisor-api/src/auth.rs::mark_logged_out` `crates/orbivisor-api/src/auth.rs::find_session_any` | `crates/orbivisor-api/tests/auth.rs::logging_out_on_another_node_ends_a_node_local_session` | 시험 |
-| 로그아웃 표시는 수를 제한한다 | `crates/orbivisor-api/src/auth.rs::mark_logged_out` `crates/orbivisor-api/src/auth.rs::MAX_LOGOUT_MARKS` `crates/orbivisor-api/src/limit.rs::begin_ip` | `crates/orbivisor-api/tests/auth.rs::logout_marks_from_one_address_are_limited` | 시험 |
+| 로그아웃 표시는 수를 제한한다 | `crates/orbivisor-api/src/auth.rs::mark_logged_out` `crates/orbivisor-api/src/auth.rs::MAX_LOGOUT_MARKS` `crates/orbivisor-api/src/limit.rs::begin_ip` `crates/orbivisor-api/src/auth.rs::use_once` | `crates/orbivisor-api/tests/auth.rs::logout_marks_from_one_address_are_limited` | 시험 |
 | 리더가 쓸 수 없는 세션을 지운다 | `crates/orbivisor-api/src/janitor.rs::stale_sessions` `crates/orbivisor-api/src/janitor.rs::tick` `crates/orbivisor-api/src/janitor.rs::TASK_DELETES_PER_TICK` | `crates/orbivisor-api/src/janitor.rs::expired_orphaned_and_old_epoch_sessions_go` `crates/orbivisor-api/src/janitor.rs::logout_marks_stay_for_a_session_lifetime` `crates/orbivisor-api/tests/janitor.rs::expired_sessions_are_deleted` | 시험 |
 | 마지막 사용 시각은 60초에 한 번까지만 적는다 | `crates/orbivisor-api/src/auth.rs::authenticate` `crates/orbivisor-api/src/auth.rs::touch_session` `crates/orbivisor-api/src/auth.rs::touch_due` `crates/orbivisor-api/src/auth.rs::SESSION_TOUCH_INTERVAL` | `crates/orbivisor-api/tests/auth.rs::last_use_is_recorded_in_the_cluster` `crates/orbivisor-api/src/auth.rs::session_use_is_recorded_at_most_once_per_interval` `crates/orbivisor-api/tests/login_policy.rs::idle_sessions_end` | 시험 |
 | 로그인한 때를 본인에게만 알린다 | `crates/orbivisor-api/src/login_policy.rs::record_login` `crates/orbivisor-api/src/users.rs::whoami` | `crates/orbivisor-api/tests/login_policy.rs::logins_are_recorded_for_the_user_alone` | 시험 |
@@ -665,6 +697,7 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
 ## 확인 메모
 
 - **계보**:
+  - 계획 193 설계 `docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md`는 SAML 세션 기한과 SCIM 비활성화를 다룬다.
   - 계획 161이 사용자별 화면 설정을 로그인과 로그아웃에 연결했고 계획 171은 CA 교체 뒤에도 식별할 수 있도록 `whoami`에 `cluster_id`를 더했다.
   - 계획 5가 로컬 사용자 로그인과 `orbivisorctl login`을, 계획 9가 웹의 로그인 화면을 만들었다(제목으로만 확인했고 두 계획을 통독하지 않았다).
   - 설계 `docs/superpowers/specs/2026-10-28-api-security-design.md` 3절과 계획 13이 세션 세대를 더해 비밀번호 변경이 다른 노드의 세션도 끝내게 했다.
@@ -676,14 +709,14 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
   같은 줄이 아직이라고 적은 것은 HAProxy·콘솔·감사 주소라 이 스펙의 요구사항에는 "실기 미확인"을 붙이지 않았다. 노드 하나를 끈 뒤에도 세션이 이어지는지는 그 줄의 확인
   항목에 있지만 결과를 적지 않았다. 계획 74는 옛 판과 새 판이 섞인 동안 두 이름의 쿠키가 양쪽에서 200인 것을 확인했다고 적었다.
 - **문서와 코드의 차이**:
-  - `docs/guide/cluster.md` 세션 공유 — 사용자 비활성화가 모든 노드에 곧바로 반영된다, 사용자를 비활성화해도 옛 비밀번호로 로그인된다 — 사용자를 비활성화하는 칸이나 API를
-    찾지 못했다(`crates/orbivisor-types/src/auth.rs::UserSpec`, `crates/orbivisor-api/src/users.rs::UpdateUserRequest`). 세션을 끝내는 것은 비밀번호 변경, 삭제, 2단계 인증 초기화,
-    외부 사용자의 역할 변경이다.
-  - 같은 절 — 32개를 넘으면 가장 오래된 세션이 끝난다 — 만든 때가 아니라 `expires_at`이 이른 것부터 지운다. 정식 세션끼리는 같은 뜻이지만, 5분짜리 대기 세션은 나중에 만들었어도
-    먼저 지워진다(`crates/orbivisor-api/src/auth.rs::limit_user_sessions`).
+  - `docs/guide/cluster.md` 세션 공유에서는 비활성화가 모든 노드에 곧바로 반영되고 옛 비밀번호로도 로그인된다고 적었다. 로컬 사용자의 `PUT /users/{key}`에는 비활성화 칸이 없다.
+    SCIM에 등록한 외부 사용자는 `active=false`로 비활성화할 수 있고, 각 노드에 변경이 반영된 뒤부터 이전 세션을 거절한다(`crates/orbivisor-api/src/users.rs::UpdateUserRequest`,
+    `crates/orbivisor-api/src/scim.rs::turn`, `crates/orbivisor-api/src/auth.rs::session_login`).
+  - 같은 절에서는 32개를 넘으면 가장 오래된 세션이 끝난다고 적었다. 구현은 `expires_at`이 이른 것부터 지운다. 나중에 만든 5분짜리 대기 세션이나 IdP 기한이 짧은 SAML 정식 세션이
+    먼저 지워질 수 있다(`crates/orbivisor-api/src/auth.rs::limit_user_sessions`).
   - 같은 절 — 정족수가 없을 때는 로컬 사용자 로그인이 그 노드에서만 쓰는 세션으로 된다 — 역할과 그룹 값이 그대로인 LDAP 사용자도 사용자 기록을 쓰지 않으므로 같은 길로
-    로그인된다(`crates/orbivisor-api/src/users.rs::upsert_external`, `crates/orbivisor-api/src/auth.rs::create_session`). 2단계 인증이 남은 사용자가 끝내지 못하는 것은 `two-factor`에 있다.
-  - `docs/guide/access.md` 외부 인증(LDAP) "웹" — 로그인 화면은 `local` 말고도 영역이 있으면 영역 고르기를 보인다 — 나머지 영역이 OIDC뿐이면 고르기가 없다. OIDC가 아닌 영역이
+    로그인된다(`crates/orbivisor-api/src/users.rs::upsert_external`, `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-api/src/auth.rs::create_session_for`). 2단계 인증이 남은 사용자가 끝내지 못하는 것은 `two-factor`에 있다.
+  - `docs/guide/access.md` 외부 인증(LDAP) "웹" — 로그인 화면은 `local` 말고도 영역이 있으면 영역 고르기를 보인다 — 나머지 영역이 OIDC·SAML뿐이면 고르기가 없다. 로컬·LDAP 영역이
     둘 이상일 때만 보인다(`web/src/pages/LoginPage.tsx::LoginPage`). 같은 문서의 SSO(OIDC) "웹"은 고르기에 로컬과 LDAP 영역만 있다고 맞게 적었다.
   - `POST /auth/login`의 API 명세(OpenAPI) — 응답은 200과 4XX다 — LDAP 영역의 디렉터리에 닿지 못하면 503 `realm_unavailable`이다. 같은 명세의 설명 글에는 503이 있고 응답 목록에만
     없다(`crates/orbivisor-api/src/users.rs::login`, `crates/orbivisor-api/src/users.rs::login_realm`).
@@ -693,13 +726,14 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 클러스터 id를 읽지 못했을 때 생략하는 것, 웹이 설정 저장을 기다리는 1초의 상한.
   - 맞는 이름과 비밀번호에만 세션을 준다: 가짜 해시와의 비교, 메시지가 같은 것, `"realm": "local"`.
-  - 세션 쿠키는 두 이름에 같은 값으로 준다: "orbivisord가 여는 API"(`crates/orbivisord/src/member.rs`가 `secure_cookies`를 켠다). `Max-Age=43200`은 다시 쓴 쿠키에서만 단언한다.
-  - 세션은 로그인한 지 12시간이 지나면 끝난다: 요청해도 `expires_at`이 늘지 않는 것.
+  - SAML 비밀번호 요청과 CLI 거절, 서버 저장 기한의 단축, SAML 일회성 표시의 상한 제외는 코드로 확인했다. SAML 시험은 쿠키 수명을 직접 본다.
+  - 세션 쿠키는 두 이름에 같은 값으로 준다: "orbivisord가 여는 API"(`crates/orbivisord/src/member.rs`가 `secure_cookies`를 켠다). `Max-Age=43200`은 다시 쓴 쿠키와 SAML 로그인 응답의 기본 기한·상한 시험에서 확인했다.
+  - 정식 세션 수명은 최대 12시간이다: 요청해도 `expires_at`이 늘지 않는 것.
   - 세션은 요청마다 주인의 지금 기록과 맞춘다: "옛 세션을 지우지 못했다", "주인을 지웠다"(시험은 세션 리소스가 지워진 것만 본다).
   - 세션 공유를 모르는 노드가 있으면 로그인한 노드에서만 쓴다: "노드가 다시 시작한다".
   - 과반수가 없으면 로그인한 노드에서만 쓰는 세션을 준다: 과반수는 있지만 쓰기가 시간 초과 등으로 리더에 닿지 못한 때, 다른 노드에서 쓸 수 없는 것, "둘째 단계가 남은
     사용자", "과반수가 돌아온 뒤".
-  - 한 사용자의 클러스터 세션은 32개까지다: "오래된 세션을 지우지 못했다".
+  - 한 사용자의 클러스터 세션은 32개까지다: "오래된 세션을 지우지 못했다", 나중에 만든 수명이 짧은 SAML 세션이 먼저 지워지는 경우.
   - 다른 노드의 메모리에만 있는 세션도 로그아웃으로 끝난다: "과반수가 없거나 세션 공유를 모르는 노드가 있다".
   - 로그아웃 표시는 수를 제한한다: 2,000개 한도, 쿠키의 꼴.
   - 리더가 쓸 수 없는 세션을 지운다: 정리 주기의 기본값 10초.
@@ -722,7 +756,7 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
     `notice_not_acknowledged`, `whoami`의 `password_change_required`·`password_expires_at`·`session_idle_minutes` — `login-policy`
   - 5분짜리 대기 세션과 둘째 단계, 대기 세션이 정식 세션이 되는 것, CLI의 코드 묻기와 강제 등록, 2단계 인증 초기화가 세션을 끝내는 것 — `two-factor`
   - LDAP 영역의 로그인, `GET /auth/realms`의 답, 외부 사용자 만들기와 로그인 때의 역할 변경이 세션을 끝내는 것, 지운 영역의 세션 — `auth-realms`, OIDC 로그인, 로그인 화면의 SSO 링크와
-    IdP에서 돌아온 실패 코드 — `oidc-sso`
+    IdP에서 돌아온 실패 코드 — `oidc-sso`·`saml-sso`. SCIM 계정 상태는 `scim-provisioning`에서 다룬다.
   - 토큰의 비밀·기한·범위와 `whoami`의 `token`·`token_policy`, 토큰으로 하는 인증 — `api-tokens`
   - 비밀번호를 바꾸면 세션 세대를 올리고 저장된 세션을 지우며 API 토큰은 남기는 것, 역할만 바꾸면 세션이 남고 다음 요청부터 새 역할인 것, 사용자를 지울 때 딸린 것을
     지우는 것, `PUT /users/{key}`와 `DELETE /users/{key}`의 권한 — `users`, 유효 권한의 셈 — `effective-permissions`
@@ -731,7 +765,7 @@ CLI는 API를 부르는 명령에서 `--server`(없으면 환경 변수 `ORBIVIS
   - 감사 로그의 저장과 조회 — `audit-log`, 기록하는 요청과 항목의 공통 규칙, 인증 없는 요청의 상한 — `audit-recording`, 옛 환경 변수 `OPL_*` — `node-layout`, 정리의 나머지 일(끝난 Task 등) — `tasks`
   - 백업 세션과 파일 복원 세션은 로그인 세션이 아니다 — `backup-api`, `file-restore`
   - 로그인 세션을 나열하거나 하나만 골라 끊는 API·CLI·화면은 계약 목록에서 찾지 못했다. 사용자의 세션을 한꺼번에 끝내는 길은 비밀번호 변경과 사용자 삭제(`users`), 2단계 인증
-    초기화(`two-factor`), 외부 사용자의 로그인 때 역할 변경과 영역 삭제(`auth-realms`)다.
+    초기화(`two-factor`), 외부 사용자의 로그인 때 역할 변경과 영역 삭제(`auth-realms`), SCIM 비활성화와 역할 변경(`scim-provisioning`)이다.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
   - 결함 의심(중간): 웹의 로그아웃이 실패해도 로그아웃한 것으로 보인다. 지금 동작 — `POST /auth/logout`이 5XX이거나 서버에 닿지 못해도 웹은 오류를 버리고 로그인 화면으로 간다. 세션과
     쿠키는 남아 있어 화면을 새로 고치면 같은 사용자로 돌아간다. 유휴 자동 로그아웃도 같은 함수를 쓴다. 의심하는 까닭 — 서버는 세션을 지우지 못한 것을 알리려고 5XX로 답하고 쿠키를

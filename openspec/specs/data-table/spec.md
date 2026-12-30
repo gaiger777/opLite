@@ -1,6 +1,6 @@
 # data-table
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 web · 계보 계획 8·61·77·80·85·110 · 안내서 `docs/guide/web-ui.md#목록`
+> 기준 main `369fe894` (2026-12-30) · 도메인 web · 계보 계획 8·61·77·80·85·110 · 안내서 `docs/guide/web-ui.md#목록`
 
 ## Purpose
 
@@ -534,6 +534,13 @@
 
 칸의 값만 바뀌면, 표는 내용이 지금 폭을 넘을 때만 열의 폭을 다시 재고 그 밖에는 폭을 그대로 두어야 한다(SHALL).
 
+#### Scenario: 한 픽셀 미만의 넘침
+
+- **GIVEN** 테두리를 뺀 폭이 1,000px이고 고정한 세 열의 폭이 차례로 400, 300, 300px이다
+- **WHEN** 둘째 열의 내용이 300.3px로 늘어 표의 실측 폭이 직전에 재어 둔 표의 폭보다 0.01px 넘게 커진다
+- **THEN** 열의 최소 폭을 풀고 다시 재서 세 열의 합이 1,000px 안에 들어온다
+- **AND** 열마다 현재 자연 폭과 지금까지 필요한 폭 중 큰 값을 올림해 최소 폭으로 적용한다. 그때 표가 상자보다 0.01px 넘게 넓으면 최소 폭을 지운다. 측정 키(열·쪽·밀도·언어·로딩 상태 등)나 상자 폭이 달라지거나 글꼴 로딩이 끝날 때까지 재시도를 보류한다
+
 #### Scenario: 짧아진 값
 
 - **GIVEN** 폭이 400, 300, 300인 세 열
@@ -732,7 +739,7 @@
 | 실시간 값의 정렬은 천천히 따른다 | `web/src/components/data-table/calm.ts::calmOrder` | `web/src/components/data-table/calm.test.ts` `web/src/components/data-table/DataTable.test.tsx` | 시험 |
 | 밀린 바뀜은 30초를 넘기지 않는다 | `web/src/components/data-table/calm.ts::CALM_BUSY_CAP_MS` | `web/src/components/data-table/calm.test.ts` | 시험 |
 | 사용자가 부른 바뀜은 곧바로 보인다 | `web/src/components/data-table/calm.ts::useCalmRows` `web/src/api/client.ts::lastOwnWrite` | `web/src/components/data-table/calm.test.ts` `web/src/components/data-table/DataTable.test.tsx` | 시험 |
-| 열 폭은 값이 바뀌어도 그대로다 | `web/src/components/data-table/calm.ts::pinColumns` `web/src/components/data-table/calm.ts::useStableColumns` | `web/src/components/data-table/calm.test.ts` | 시험 |
+| 열 폭은 값이 바뀌어도 그대로다 | `web/src/components/data-table/calm.ts::pinColumns` `web/src/components/data-table/calm.ts::useStableColumns` `web/src/components/data-table/calm.ts::innerWidth` | `web/src/components/data-table/calm.test.ts` | 시험 |
 | 줄이 없는 까닭을 가려 말한다 | `web/src/components/TableMessage.tsx::tableMessage` `web/src/components/data-table/DataTable.tsx::DataTable` | `web/src/components/data-table/DataTable.test.tsx` `web/src/vms/VmListPage.test.tsx` | 시험 |
 | 고정 줄은 늘 맨 위에 있다 | `web/src/components/data-table/DataTable.tsx::DataTable` | `web/src/components/data-table/DataTable.test.tsx` | 시험 |
 | 줄 묶음은 접고 펼 수 있다 | `web/src/components/data-table/DataTable.tsx::RowGroups` | `web/src/alerts/AlertsPage.test.tsx` | 시험 |
@@ -742,6 +749,8 @@
 | 같은 항목의 보조 행은 따로 선택하지 않는다 | `web/src/components/data-table/DataTable.tsx::DataTable` `web/src/vms/VmListPage.tsx::VmListPage` | `web/src/vms/VmListPage.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **369fe894 대조** — `getBoundingClientRect`와 양쪽 테두리의 실수 폭으로 비교한다. 폭이 0이면 직전 측정을 유지한다. `calm.test.ts`에서 0.3px 사례를 확인했고 실제 고배율 화면의 스크롤바 표시는 확인하지 않았다.
 
 - **계보**: 표의 꼴은 `docs/superpowers/specs/2026-11-18-ui-ux-redesign-design.md` §5.3과 "S4 공통 표 모양"·"S4 주소 상태"·"사용자별 저장"(계획 61)이 정했다.
   계획 77이 줄 펼침·쪽·빈 상태를, 계획 80이 보기 탭과 거르기 칩을 더했다. 계획 85(`docs/superpowers/specs/2026-12-02-screen-audit.md` §4.1)가 찾기 칸의 기준, 창 높이 쪽,

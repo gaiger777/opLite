@@ -1,6 +1,6 @@
 # diagnose
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 observe · 계보 계획 138, 147, 181, 189 · 안내서 `docs/guide/logs.md#원인-찾기`
+> 기준 main `369fe894` (2026-12-30) · 도메인 observe · 계보 계획 138, 147, 181, 189 · 안내서 `docs/guide/logs.md#원인-찾기`
 
 ## Purpose
 
@@ -185,7 +185,7 @@ API는 고른 증상의 점검 목록을 빠짐없이 정해진 차례로 `check
 - **AND** `storage_problem`은 `pool_state`, `task_failure`, `firing_alerts`, `node_state` 차례다
 - **AND** `network_problem`은 `networks`, `link_alerts`, `firing_alerts`, `node_state` 차례다
 - **AND** `capacity_runway`는 `capacity_forecast`, `pool_state`, `firing_alerts` 차례다
-- **AND** `general`은 `node_state`, `firing_alerts`, `recent_failures`, `pool_state` 차례다
+- **AND** `general`은 `task_failure`, `node_state`, `firing_alerts`, `recent_failures`, `pool_state` 차례다
 
 ### Requirement: 점검은 네 상태 가운데 하나와 까닭 코드로 답한다
 
@@ -477,7 +477,7 @@ API는 대상과 그 노드에 관한 활성 경보·알림 기록·Task·VM 설
 #### Scenario: 출처마다의 상한
 
 - **WHEN** 한 출처의 기록이 많다
-- **THEN** Task·알림 기록·설정 이력·감사는 저마다 100줄, 노드 로그는 세 출처를 합쳐 50줄까지 담는다
+- **THEN** Task·알림 기록·설정 이력·감사는 저마다 100줄, 노드 로그는 모든 노드와 출처를 합쳐 50줄까지 담는다
 
 ### Requirement: 대상 노드를 볼 수 없으면 점검에서 노드 값과 노드 링크를 뺀다
 
@@ -493,13 +493,13 @@ API는 부르는 사람이 대상 노드를 읽을 수 없으면 점검의 `para
 
 ### Requirement: 감사 줄과 노드 로그 줄은 각 권한에 따라 싣는다
 
-API는 루트의 `audit.read` 또는 `cluster.admin`이 있을 때만 대상과 그 노드의 쓰기 요청을 시간표의 감사 줄에 싣고, 루트 `cluster.admin`이 있을 때만 노드 로그를 읽어 오류 줄을 실어야 한다(SHALL).
+API는 루트의 `audit.read` 또는 `cluster.admin`이 있을 때만 대상과 그 노드의 쓰기 요청을 시간표의 감사 줄에 싣고, 루트 `cluster.admin`이 있을 때만 노드 로그를 읽어 오류와 대상 VM의 경고를 실어야 한다(SHALL).
 
 #### Scenario: 관리자
 
 - **WHEN** 관리자가 부르고 창 안의 `orbivisord` 로그에 `password=`가 든 오류 줄이 있다
 - **THEN** `source`가 `log`인 줄이 있고 값은 `••••`다
-- **AND** 노드 로그는 `orbivisord`·`storage`·`network` 출처의 오류 수준에서 읽은 줄 가운데 사건 시각에 가까운 것부터 합쳐 50줄까지다
+- **AND** 이 줄의 `level`은 `error`, `title_code`는 `log_error`다
 
 #### Scenario: 감사 줄
 
@@ -511,11 +511,51 @@ API는 루트의 `audit.read` 또는 `cluster.admin`이 있을 때만 대상과 
 
 - **WHEN** viewer가 볼 수 있는 VM을 대상으로 부른다
 - **THEN** 시간표에 `log`와 `audit`가 없고 `journalctl`도 돌지 않는다
+- **AND** `notes`에 `node_logs_admin_only`가 있다
 
 #### Scenario: 감사자
 
 - **WHEN** 루트 `audit.read`만 있고 `cluster.admin`이 없는 감사자가 읽을 수 있는 VM의 쓰기 기록을 진단한다
 - **THEN** 대상과 관련 있는 `audit` 줄은 보이지만 `log` 줄은 없고 노드 로그를 읽지 않는다
+
+### Requirement: 노드 로그는 대상 노드부터 관련 노드 세 대까지 읽는다
+
+API는 노드 로그를 읽을 때 대상 노드를 먼저 고르고 VM이 있으면 작업·이중화에 관련된 노드와 작은 클러스터의 일반 노드를 차례로 더해 중복과 없는 노드를 뺀 앞 세 대까지만 읽어야 한다(SHALL).
+
+#### Scenario: 일반 노드가 세 대 이하인 클러스터
+
+- **GIVEN** 일반 노드 `n0`과 `n1`, 위트니스 `w`가 있다
+- **WHEN** 관리자가 `n1`의 VM을 진단한다
+- **THEN** `n1`과 `n0`을 고르고 일반 노드를 더할 때 `w`는 뺀다
+- **AND** VM이 없는 노드 `n1`의 진단에서는 `n1`만 고른다
+
+#### Scenario: 일반 노드가 네 대 이상인 클러스터
+
+- **WHEN** VM의 대상 노드가 `n1`, 작업 실행 노드가 `n2`, 작업 상대 노드가 `n3`, 이중화 주·보조 노드가 `n1`·`n4`다
+- **THEN** `n1`·`n2`·`n3`까지 고른다
+- **AND** 같은 VM에서 작업이 없으면 `n1`·`n4`만 고른다
+- **AND** 세 대를 고른 뒤 `node-logs` 지원 여부를 본다. 지원하지 않는 노드가 있어도 네 번째 후보로 바꾸지 않는다
+
+### Requirement: 노드 오류와 대상 VM의 경고를 중복 없이 모은다
+
+API는 관련 노드의 오류와 대상 VM의 id가 적힌 데몬 경고를 모아 같은 노드의 같은 커서를 한 번만 세어야 한다(SHALL).
+
+#### Scenario: 대상 VM의 경고가 다른 VM의 경고와 섞였다
+
+- **WHEN** VM `web`의 진단 창에 `orbivisord` 경고 두 줄이 있고 한 줄에만 그 VM의 UUID가 있다
+- **THEN** 그 줄만 `source=log`, `level=warning`, `title_code=log_warning`으로 싣고 `params`에는 `node`·`source`·`unit`을 담는다
+- **AND** `orbivisord`·`storage`·`network` 오류는 UUID가 없어도 후보이고, 오류와 경고 이상 읽기에 모두 나온 같은 줄은 한 번만 담는다
+
+### Requirement: 대상 VM이 적힌 로그 줄을 먼저 고른다
+
+API는 중복을 걷어 낸 로그 가운데 대상 VM의 id가 있는 줄을 우선하고 같은 우선순위 안에서는 시간 창의 가운데에 가까운 순으로 총 50줄까지 골라야 한다(SHALL).
+
+#### Scenario: 여러 노드에서 합쳐 51줄을 읽었다
+
+- **GIVEN** 중복을 뺀 뒤 VM의 UUID가 있는 경고 1줄과 UUID 없는 오류 50줄이 있고 경고가 사건 시각에서 가장 멀다
+- **WHEN** 관리자가 이 VM을 진단한다
+- **THEN** 경고 1줄을 먼저 고르고 나머지는 시간 창의 가운데에 가까운 오류 49줄을 고른다
+- **AND** 시간표에는 고른 줄들을 다른 기록과 함께 이른 시각부터 싣는다
 
 ### Requirement: 읽지 못한 기록은 `notes`로 알린다
 
@@ -551,6 +591,26 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
 - **WHEN** 관리자가 원인 찾기를 부른다
 - **THEN** 200이지만 노드 로그 줄이 없고 `notes`에 `node_logs_rate_limited`가 있다
 
+#### Scenario: 노드 세 대에서 읽는다
+
+- **WHEN** 관리자가 `node-logs`를 알리는 세 노드에 걸친 VM을 한 번 진단한다
+- **THEN** 요청 한 번과 노드 로그 읽기 한 번으로 초당 5번 가운데 2번을 쓰고 세 노드의 로그는 병렬로 읽는다
+- **AND** 노드마다 `node.logs.read` 한 줄씩 남기며 VM이 있으면 설명에 `level=warning`, 없으면 `level=error`를 적는다
+
+### Requirement: 진단 머리의 대상 이름은 그 대상의 화면을 연다
+
+웹은 진단 결과의 대상 이름을 VM·노드의 상세 화면, 경보 목록 또는 현재 화면의 작업 서랍으로 이어야 한다(SHALL).
+
+#### Scenario: VM과 노드와 경보
+
+- **WHEN** VM `web`, 노드 `svc01`, 경보 `cpu-high`의 진단 결과에서 각각 대상 이름을 누른다
+- **THEN** 차례로 `/vms/web`, `/nodes/svc01`, `/alerts`를 연다
+
+#### Scenario: 작업 서랍
+
+- **WHEN** `/diagnose?kind=task&id=t1`에서 `vm-start`를 누른다
+- **THEN** `/diagnose?kind=task&id=t1&task=t1`로 진단 화면 위에 그 작업을 연다
+
 ### Requirement: 원인 찾기 화면은 첫 문제를 펼쳐 보인다
 
 웹 `/diagnose` 화면은 서버가 푼 대상·증상·사건 시각을 머리에 보이고, 점검을 받은 차례로 번호·상태 글자와 함께 보이면서 처음 받은 답에서 `state`가
@@ -576,6 +636,12 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
 - **WHEN** 갈래에서 "변경"을 고른다
 - **THEN** 출처가 `audit`와 `config`인 줄만 남는다
 - **AND** 갈래는 전부·경보·작업·변경·노드·로그이고, `notes`의 까닭은 시간표 아래에 글로 보인다
+
+#### Scenario: 노드 로그를 걸러 본다
+
+- **WHEN** `svc01`의 오류와 `svc02`의 경고가 있는 시간표에서 로그를 고른다
+- **THEN** 오류와 경고 각각에 노드 이름과 유닛 `orbivisord.service`가 보인다
+- **AND** `notes`에 `node_logs_admin_only`가 오면 노드 로그는 클러스터 관리자만 볼 수 있어 제외했다는 안내가 보인다
 
 ### Requirement: 화면은 주소에 대상이 있을 때만 한 번 묻는다
 
@@ -662,8 +728,12 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
 | 시간표는 창 안의 기록을 이른 것부터 모은다 | `crates/orbivisor-api/src/diagnose.rs::get_diagnose` `crates/orbivisor-api/src/diagnose.rs::timeline` `crates/orbivisor-api/src/diagnose.rs::alert_history_entries` `crates/orbivisor-api/src/diagnose.rs::config_entries` `crates/orbivisor-types/src/diagnose.rs::MAX_PER_SOURCE` | `crates/orbivisor-api/tests/diagnose.rs::a_failed_start_is_diagnosed_as_wont_start` | 시험 |
 | 대상 노드를 볼 수 없으면 점검에서 노드 값과 노드 링크를 뺀다 | `crates/orbivisor-api/src/diagnose.rs::redact` `crates/orbivisor-api/src/diagnose.rs::gather` | `crates/orbivisor-api/tests/diagnose.rs::hidden_targets_and_objects_stay_hidden` `crates/orbivisor-api/src/diagnose.rs::hidden_nodes_are_redacted` | 시험 |
 | 감사 줄과 노드 로그 줄은 각 권한에 따라 싣는다 | `crates/orbivisor-api/src/diagnose.rs::get_diagnose` `crates/orbivisor-api/src/diagnose.rs::audit_entries` `crates/orbivisor-api/src/diagnose.rs::log_entries` `crates/orbivisor-api/src/authz/mod.rs::holds` | `crates/orbivisor-api/tests/diagnose.rs::hidden_targets_and_objects_stay_hidden` `crates/orbivisor-api/tests/diagnose.rs::a_failed_start_is_diagnosed_as_wont_start` `crates/orbivisor-api/tests/diagnose.rs::an_auditor_sees_audit_lines_but_no_node_logs` | 시험 |
+| 노드 로그는 대상 노드부터 관련 노드 세 대까지 읽는다 | `crates/orbivisor-api/src/diagnose.rs::gather` `crates/orbivisor-api/src/diagnose.rs::log_nodes` | `crates/orbivisor-api/src/diagnose.rs::logs_are_read_from_every_node_the_failure_may_come_from` | 시험 |
+| 노드 오류와 대상 VM의 경고를 중복 없이 모은다 | `crates/orbivisor-api/src/diagnose.rs::read_node_logs` `crates/orbivisor-api/src/diagnose.rs::log_entries` `crates/orbivisor-api/src/diagnose.rs::get_diagnose` | `crates/orbivisor-api/tests/diagnose.rs::warnings_that_name_the_target_are_in_the_timeline` | 시험 |
+| 대상 VM이 적힌 로그 줄을 먼저 고른다 | `crates/orbivisor-api/src/diagnose.rs::log_entries` `crates/orbivisor-api/src/diagnose.rs::get_diagnose` | — | 코드 |
 | 읽지 못한 기록은 `notes`로 알린다 | `crates/orbivisor-api/src/diagnose.rs::log_entries` `crates/orbivisor-api/src/diagnose.rs::audit_entries` `crates/orbivisor-api/src/diagnose.rs::config_entries` | — | 코드 |
 | 원인 찾기도 로그 읽기의 한도에 든다 | `crates/orbivisor-api/src/diagnose.rs::get_diagnose` `crates/orbivisor-api/src/diagnose.rs::log_entries` `crates/orbivisor-api/src/log_reads.rs::check` | — | 코드 |
+| 진단 머리의 대상 이름은 그 대상의 화면을 연다 | `web/src/diagnose/DiagnosePage.tsx::DiagnosePage` `web/src/tasks/taskLink.ts::useTaskHref` | `web/src/diagnose/DiagnosePage.test.tsx` | 시험 |
 | 원인 찾기 화면은 첫 문제를 펼쳐 보인다 | `web/src/diagnose/DiagnosePage.tsx::DiagnosePage` `web/src/diagnose/DiagnosePage.tsx::CheckRow` `web/src/diagnose/DiagnosePage.tsx::Timeline` | `web/src/diagnose/DiagnosePage.test.tsx` | 시험 |
 | 화면은 주소에 대상이 있을 때만 한 번 묻는다 | `web/src/diagnose/DiagnosePage.tsx::DiagnosePage` | `web/src/diagnose/DiagnosePage.test.tsx` | 시험 |
 | 경보·작업·노드·VM 화면에서 원인 찾기를 연다 | `web/src/diagnose/link.ts::diagnoseHref` `web/src/diagnose/link.ts::alertKey` `web/src/alerts/AlertList.tsx` `web/src/tasks/TaskDrawer.tsx` `web/src/nodes/NodeHeader.tsx` `web/src/vms/detail/VmHeader.tsx` | `web/src/alerts/AlertsPage.test.tsx` `web/src/tasks/TaskDrawer.test.tsx` `web/src/nodes/NodeDetailPage.test.tsx` `web/src/vms/VmDetailPage.test.tsx` `web/src/diagnose/DiagnosePage.test.tsx` | 시험 |
@@ -676,6 +746,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
   경보 키의 꼴을 좁혔다. 그 뒤의 고침이 VM의 마지막 실패 시각과 `capacity_runway` 증상·`capacity_forecast` 점검을 더했고, 계획 147이 메모리 여유에서
   호스트 예약을 빼게 했다.
 - **문서와 코드의 차이**:
+  - `docs/guide/logs.md#원인-찾기`는 노드 로그를 볼 수 없다는 안내를 시간표 위에 둔다고 한다. 웹은 시간표 아래에 `node_logs_admin_only` 안내를 둔다(`web/src/diagnose/DiagnosePage.tsx::DiagnosePage`).
   - `docs/guide/logs.md#원인-찾기` — 점검마다 "보기" 링크가 있다 — `quorum`, `networks`, `ha_status`, `cpu_compat`, `migration_blockers`와 `disk_pools`의 대부분에는 링크가
     없다(`crates/orbivisor-api/src/diagnose.rs::check`).
   - `docs/guide/logs.md#원인-찾기` — 전부 정상이면 "문제를 찾지 못했습니다"를 보인다 — `problem`이 없으면 보이므로 모두 `unknown`이나 `skipped`여도 보인다
@@ -692,7 +763,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
     `qemu_log`의 링크가 연다(`crates/orbivisor-api/src/diagnose.rs::check`).
   - `docs/guide/logs.md#비밀-가리기감사속도-제한` — 로그 읽기와 원인 찾기를 합쳐 초당 5번 — 관리자의 원인 찾기는 노드 로그를 읽을 때 한 번을 더 센다
     (`crates/orbivisor-api/src/diagnose.rs::log_entries`).
-  - `GET /diagnose`의 API 설명 — 쓰는 것은 노드 로그를 읽을 때의 감사 `node.logs.read` 한 줄뿐이다 — QEMU 로그를 읽으면 `vm.logs.read`도 적는다
+  - `GET /diagnose`의 API 설명 — 쓰는 것은 노드 로그를 읽은 노드마다 감사 `node.logs.read` 한 줄뿐이다 — QEMU 로그를 읽으면 `vm.logs.read`도 적는다
     (`crates/orbivisor-api/src/diagnose.rs::read_qemu_log`).
   - 계획 138-3의 시간표 — 노드의 `maintenance`가 바뀐 설정 이력을 `node_state`로 싣는다 — 노드는 설정 이력이 없는 종류라 묻지 않고, 유지보수 바꾸기는 감사 읽기 권한을 가진 사용자의 감사 줄로만
     든다(`crates/orbivisor-api/src/diagnose.rs::config_entries`).
@@ -707,7 +778,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
   - 작업과 경보의 증상은 종류로 정한다: `backup-copy`·`backup-replicate`, `node_unstable`, `ha_capacity_insufficient`, `backup_verify_failed`, `backup_store_unavailable`,
     `pool_lock_host_conflict`, `pool_path_down`, `hw_disk_failing`, `hw_raid_degraded`, `bond_degraded`, `dhcp_failing`.
   - 노드와 VM의 증상은 앞의 조건이 먼저다: 기다리는 중인 링크 경보.
-  - 증상마다 정해진 점검을 정해진 차례로 답한다: `vm_wont_start` 밖의 차례(시험은 비지 않고 겹치지 않는 것만 본다).
+  - 증상마다 정해진 점검을 정해진 차례로 답한다: `vm_wont_start` 밖의 전체 차례(시험은 `general`의 첫 점검과 모든 목록이 비지 않고 겹치지 않는 것을 본다).
   - 점검은 네 상태 가운데 하나와 까닭 코드로 답한다: "HA 상태"의 `ha_error`·`ha_ok`, "라이선스"의 `problem` 셋, "창 안의 실패한 Task", "실패 코드가 없는 마이그레이션", `networks`·`disk_pools`·
     `migration_blockers`의 `not_vm`.
   - 작업 실패 점검은 코드와 오류 첫 줄을 답한다: 창 안의 마지막 실패한 Task를 고르는 것.
@@ -717,11 +788,14 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
   - 용량 예측 점검은 규칙이 보는 자원의 가장 급한 것을 답한다: 예측 폭의 이른 쪽이 가득 찰 날과 규칙의 날을 사이에 둔 때, "규칙의 날 안에 가득 찰 자원이 없다", 루트의 `cluster.read`와 풀의 권한을 보는 것(시험은 권한이 없다는 값을 넣는다).
   - QEMU 로그 점검은 콘솔 권한이 있을 때만 로그를 읽는다: "도는 VM", "읽지 못했다"의 `vm_never_placed`, "읽은 것을 감사에 적는다".
   - 시간표는 창 안의 기록을 이른 것부터 모은다: "경보와 알림", "여러 곳에 보낸 알림", "VM의 설정 이력", "줄이 여는 곳", "출처마다의 상한", "Task의 범위"의 VM이 없는 대상.
-  - 감사 줄과 노드 로그 줄은 각 권한에 따라 싣는다: "감사 줄", 사건 시각에 가까운 것부터 고르는 것.
-  - 원인 찾기 화면은 첫 문제를 펼쳐 보인다: `unknown`만 있을 때의 글, `notes`를 보이는 것, 머리의 사건 시각(시험은 대상과 증상만 본다).
+  - 감사 줄과 노드 로그 줄은 각 권한에 따라 싣는다: "감사 줄".
+  - 관련 노드 선택은 작업 상대 노드와 이중화 보조를 각각 시험한다. 후보가 세 대를 넘거나 없는 id가 섞인 때는 코드로 확인했다.
+  - 노드 오류와 대상 VM의 경고를 중복 없이 모은다. 시험은 경고의 UUID와 중복 제거를 본다. 노드가 다르고 커서가 같은 경우는 코드로 확인했다.
+  - 원인 찾기 화면은 첫 문제를 펼쳐 보인다: `unknown`만 있을 때의 글, `notes`의 위치와 권한 안내 외의 글, 머리의 사건 시각(시험은 대상과 증상만 본다).
   - 화면은 주소에 대상이 있을 때만 한 번 묻는다: "다시 읽기", "읽지 못했다".
   - 경보·작업·노드·VM 화면에서 원인 찾기를 연다: 짧은 경보 목록과 실패하지 않은 Task에 링크가 없는 것, 노드와 VM의 메뉴가 여는 주소(시험은 항목이 있는 것만 본다).
 - **다루지 않는 것**:
+  - 대상 종류에 맞춘 메뉴와 이동 경로 — `web-shell`
   - 노드 로그와 VM 로그의 출처·읽기·가리는 규칙, 로그 읽기의 한도(수·세는 자리·답), 링크로 연 로그 탭 — `system-logs`, 로그 읽기의 감사 줄(노드 로그 줄의 `path`와 `via=diagnose` 포함) — `audit-recording`,
     감사 로그의 읽기와 화면 — `audit-log`
   - 활성 경보와 보낸 기록을 모으고 거르는 것 — `alerts`, 규칙의 조건 — `alert-rules`, 예측의 계산과 `capacity_runway` 경보 — `capacity`
@@ -753,8 +827,8 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
   - 결함 의심: 포트·부품 경보의 알림과 풀림이 시간표에 들지 않는다. 지금 동작 — 이런 알림 기록의 대상은 `노드/포트`나 `노드/부품`인데 시간표는 VM이나 노드의 이름과 똑같은 기록만 고른다. 풀린 링크·본딩·
     하드웨어 경보는 활성 목록에도 없어 흔적이 남지 않고, 풀 같은 다른 대상의 경보를 물으면 그 경보 자신의 알림도 빠진다. 의심하는 까닭 — 설계 §3은 대상과 그 노드의 경보를 시간표에 싣는다고 하고 활성 경보는
     포트까지 맞춘다. 앵커 — `crates/orbivisor-api/src/diagnose.rs::alert_history_entries`, `crates/orbivisor-api/src/alerts/send.rs::record_of`, `crates/orbivisor-types/src/alert.rs::label`.
-  - 결함 의심: 오류가 많은 노드에서 사건 무렵의 로그 줄이 빠질 수 있다. 지금 동작 — 출처마다 창의 끝에서부터 새 50줄만 읽은 뒤 사건 시각에 가까운 것을 고른다. 한 출처의 오류가 사건 뒤에 50줄을 넘으면 사건
-    무렵의 줄은 읽히지 않고 `notes`에도 없다. 의심하는 까닭 — 함수의 주석은 사건 시각에 가까운 50줄이라고 한다. 앵커 — `crates/orbivisor-api/src/diagnose.rs::log_entries`,
+  - 결함 의심: 오류가 많은 노드에서 사건 무렵의 로그 줄이 빠질 수 있다. 지금 동작 — 노드별·조회 조건별로 창 끝에서부터 새 50줄까지만 읽은 뒤 대상 VM의 id가 있는 줄과 창의 가운데에 가까운 줄을 우선한다. 한 출처의 오류가 사건 뒤에 50줄을 넘으면 사건
+    무렵의 줄은 읽히지 않고 `notes`에도 없다. 의심하는 까닭 — 안내서의 우선순위를 적용하기 전에 후보가 잘린다. 앵커 — `crates/orbivisor-api/src/diagnose.rs::read_node_logs`, `crates/orbivisor-api/src/diagnose.rs::log_entries`,
     `crates/orbivisor-driver/src/journal.rs::journal_args`.
   - 결함 의심(낮음): 보지 못한 것을 정상으로 답하는 점검이 있다. 지금 동작 — 노드를 모르면 `networks`가 브리지를 보지 않고 `ok`이고, 대상에 VM이 없으면 `node_capacity`가 필요한 메모리를 0으로 보아 `ok`다.
     의심하는 까닭 — 계획 138-3의 표는 앞을 `unknown`으로 적었고, 대상에 맞지 않는 점검은 `skipped`라고 한다. 앵커 — `crates/orbivisor-api/src/diagnose.rs::check`,
@@ -774,5 +848,5 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
   - 의문(낮음): 같은 QEMU 오류를 한쪽만 가린다. VM 상태에서 온 켜기 오류는 비밀을 가리지만, Task의 오류로 온 것(`task_failure`와 시간표)과 `ha_error`·`schedule_error`·`pool_not_ready`의 글은 가리지 않는다. 같은
     원문은 Task와 VM의 읽기에서도 보인다. 앵커 — `crates/orbivisor-api/src/diagnose.rs::check`, `crates/orbivisor-api/src/diagnose.rs::timeline`.
   - 의문(낮음): `task_failed`·`ha_recovery` 같은 한 번 알리는 경보는 활성 목록에 남지 않아 `at` 없이 부르면 Task가 끝난 때가 아니라 지금을 본다. 앵커 — `crates/orbivisor-api/src/diagnose.rs::resolve_alert`.
-  - 노드 로그의 오류 줄만 읽으므로, 데몬이 우선순위 없이 남긴 오류는 시간표에서 빠질 수 있다(대장 `Q-1549`, 주인은 `system-logs`).
+  - 데몬은 이제 저널 출력에 등급을 붙인다. 이미 정보 수준으로 기록한 오류·경고는 진단의 수준 조건에 들지 않는다(대장 `Q-1549`, `system-logs`).
   - 대장에 이미 있는 것: 시간표의 감사 링크(`/audit?id=`)를 화면이 읽지 않는 것 `Q-844`, 노드 로그를 읽지 못해도 감사의 상태가 200인 것 `Q-913`, 대기 노드를 오프라인으로만 보는 것 `Q-484`.
