@@ -21502,6 +21502,8 @@ export interface components {
             /** Format: int64 */
             security_group?: number;
             /** Format: int64 */
+            shared_folder?: number;
+            /** Format: int64 */
             storage_pool?: number;
             /** Format: int64 */
             template?: number;
