@@ -16,11 +16,12 @@ use orbivisor_api::ft::{FtManager, PeerLink};
 use orbivisor_api::{
     ALERTS_DIR, AlertBook, AlertEngine, ApiCertAgent, AppState, AuditLog, BackupJobScheduler,
     Balancer, CephAgent, CephPeerSource, ClusterJanitor, FenceStatusSource, HaManager,
-    HaManagerConfig, IncomingConfig, IncomingMigrations, IncomingReplicas, OvnSync, OvnSyncConfig,
-    OvnTransport, PlacementBoard, PlacementStatusSource, PowerFence, RemotePoller, ReplicaConfig,
-    ReplicationScheduler, RuntimeProbe, SnapshotScheduler, StorageBalancer, StorageBalancerConfig,
-    TaskRunner, TaskRunnerConfig, TelemetryReporter, UefiVarsFetcher, UpdateAgent, Updates,
-    VipAgent, VipManager, VipManagerConfig, VmwareScheduler,
+    HaManagerConfig, IncomingConfig, IncomingMigrations, IncomingReplicas, LocalProbe, OvnSync,
+    OvnSyncConfig, OvnTransport, PlacementBoard, PlacementStatusSource, PowerFence, RemotePoller,
+    ReplicaConfig, ReplicationScheduler, RuntimeProbe, S3Agent, S3Gateway, SnapshotScheduler,
+    StorageBalancer, StorageBalancerConfig, TaskRunner, TaskRunnerConfig, TelemetryReporter,
+    UefiVarsFetcher, UpdateAgent, Updates, VipAgent, VipAgentConfig, VipManager, VipManagerConfig,
+    VmwareScheduler,
 };
 use orbivisor_cluster::types::{LeaderRequest, NodeId, OrbNode};
 use orbivisor_cluster::{
@@ -352,7 +353,7 @@ struct Services {
     /// 리더가 내장 VIP의 주인을 정한다(이 노드의 `[vip]`과 상관없다).
     vip_manager: VipManager,
     /// 이 노드의 VIP 리스를 갱신하고 VIP를 붙인다(`[vip]`이 없으면 없다).
-    vip: Option<VipAgent>,
+    vip: VipAgent,
     pools: PoolMounter,
     /// 이 노드가 백업 저장소에 닿는지 노드 상태에 쓴다(계획 68).
     stores: StoreWatch,
@@ -392,6 +393,7 @@ struct Services {
     updates: Option<UpdateAgent>,
     /// 관리 Ceph의 클라이언트 설정과 데몬 노드의 `mon_host`를 맞춘다.
     ceph: CephAgent,
+    s3: S3Agent,
     /// SDN(OVN) chassis·중앙 단위를 맞추고 상태를 읽는다(Linux가 아니면 없다, 계획 65).
     sdn: Option<SdnAgent>,
     /// 리더가 텔레메트리 보고를 보낸다(설정에서 켰을 때).
@@ -412,9 +414,7 @@ impl Services {
     /// `left`면 클러스터에서 빠진 것이다(VXLAN 장치와 방화벽 테이블을 지운다).
     async fn shutdown(mut self, left: bool) {
         // VIP를 먼저 떼어 앞단이 다른 노드로 옮겨 가게 한다.
-        if let Some(vip) = self.vip {
-            vip.shutdown().await;
-        }
+        self.vip.shutdown().await;
         let _ = self.api.stop.send(());
         if tokio::time::timeout(DRAIN_TIMEOUT, &mut self.api.task)
             .await
@@ -497,6 +497,7 @@ impl Services {
             updates.shutdown().await;
         }
         self.ceph.shutdown().await;
+        self.s3.shutdown().await;
         if let Some(bgp) = self.router_bgp {
             bgp.shutdown(left).await;
         }
@@ -1087,6 +1088,14 @@ impl Member {
         ));
         // Ceph Task·에이전트와 API(디스크 목록, Ceph 상태), 다른 노드(노드 간 서버)가 같은 단계들을 쓴다.
         let ceph = Arc::new(config.ceph.host());
+        // S3 게이트웨이(계획 195)의 Task와 에이전트가 인증서와 건강을 함께 쓴다.
+        let s3 = Arc::new(S3Gateway::new(
+            cluster.clone(),
+            node,
+            ceph.clone(),
+            pki_dir(config),
+            Arc::new(LocalProbe::new().context("cannot prepare the S3 gateway check")?),
+        ));
         // SDN Task와 에이전트가 같은 단계들을 쓴다(계획 65). OVS 포트·chassis의 표시는 클러스터 태그다.
         let ovn = Arc::new(config.sdn.host(&config.data_dir, &tag));
         // 리더 OvnSync는 붙을 때마다 노드 TLS와 OVN CA 옮기기 단계로 만든 TLS로 NB·SB에 붙는다(계획 79 리뷰 2).
@@ -1790,6 +1799,7 @@ impl Member {
         // ESXi 가져오기의 자격 증명은 API가 받아 두고 가져오기 Task가 쓴다.
         runner_config.import_credentials = state.import_credentials.clone();
         runner_config.ceph = Some(ceph.clone());
+        runner_config.s3 = Some(s3.clone());
         runner_config.sdn = Some(ovn.clone());
         state.ceph = Some(ceph.clone());
         state.san = san_source.clone();
@@ -1916,6 +1926,8 @@ impl Member {
             updates.map(|u| UpdateAgent::spawn(cluster.clone(), node, u))
         });
         let ceph = on(&rt.work, || CephAgent::spawn(cluster.clone(), node, ceph));
+        let s3_health = s3.health().clone();
+        let s3 = on(&rt.core, || S3Agent::spawn(s3));
         let sdn = on(&rt.work, || {
             SdnAgent::spawn(cluster.clone(), ovn, sdn_report, config.sdn.refresh())
         });
@@ -2084,12 +2096,14 @@ impl Member {
         let vip_manager = on(&rt.core, || {
             VipManager::spawn(cluster.clone(), VipManagerConfig::default())
         });
-        let vip = config.vip.agent_config().map(|mut c| {
-            // 붙인 VIP를 적어 두면 이 프로세스가 죽어도 다음 시작과 `--release-vips`가 뗀다.
-            c.record = Some(VipRecord::in_dir(&config.data_dir));
-            on(&rt.core, || {
-                VipAgent::spawn(state.clone(), Arc::new(IpVip::default()), c)
-            })
+        // `[vip]`이 없는 노드도 게이트웨이를 돌리면 S3 주소를 맡는다(계획 195).
+        let none = || VipAgentConfig::new("", Vec::new());
+        let mut vip = config.vip.agent_config().unwrap_or_else(none);
+        // 붙인 VIP를 적어 두면 이 프로세스가 죽어도 다음 시작과 `--release-vips`가 뗀다.
+        vip.record = Some(VipRecord::in_dir(&config.data_dir));
+        vip.s3 = Some(s3_health);
+        let vip = on(&rt.core, || {
+            VipAgent::spawn(state.clone(), Arc::new(IpVip::default()), vip)
         });
         let audit = state.audit.clone();
         let services_state = state.clone();
@@ -2193,6 +2207,7 @@ impl Member {
                 ha,
                 updates,
                 ceph,
+                s3,
                 sdn,
                 state: services_state,
                 stop_ha_vms: None,

@@ -22,6 +22,8 @@ pub enum RequestError {
     Malformed,
     #[error("{name} is an address of node {owner}")]
     TakenName { name: String, owner: String },
+    #[error("{0} is not the S3 host name or an S3 address of the cluster")]
+    NotS3(String),
     #[error(transparent)]
     Pki(#[from] PkiError),
 }
@@ -67,8 +69,12 @@ pub fn check(req: &SignRequest, ca_pem: &str) -> Result<(), RequestError> {
     if !ours {
         return Err(RequestError::NotFromTheNode);
     }
-    let names_ok =
-        (1..=MAX_NAMES).contains(&req.names.len()) && req.names.iter().all(|n| valid_host(n));
+    // S3는 버킷 이름이 앞에 붙은 이름(`버킷.host`)으로도 불리므로 와일드카드가 하나 든다(계획 195).
+    let plain = |n: &str| match n.strip_prefix("*.") {
+        Some(rest) if req.purpose == CertPurpose::S3 => valid_host(rest),
+        _ => valid_host(n),
+    };
+    let names_ok = (1..=MAX_NAMES).contains(&req.names.len()) && req.names.iter().all(|n| plain(n));
     let reason_ok =
         req.reason.chars().count() <= MAX_REASON && !req.reason.chars().any(char::is_control);
     if !names_ok || !reason_ok || CertificateSigningRequestParams::from_pem(&req.csr_pem).is_err() {
@@ -106,12 +112,29 @@ fn is_api_name(req: &SignRequest, api_names: &[String], name: &str) -> bool {
 }
 
 /// 다른 노드의 주소를 달라는 요청인지. 자기 설정에 남의 주소를 적은 노드도 거절한다. 모든 노드가 함께 쓰는 API 이름은 노드의
-/// 주소여도 된다([`new_names`]가 알린다).
+/// 주소여도 된다([`new_names`]가 알린다). S3 게이트웨이(계획 195)의 요청은 `s3_names`의 이름만 된다. 거기 있어도 노드(제 노드도)의
+/// 주소와 API 이름은 거절한다: 게이트웨이가 쥔 키로 관리 API를 흉내 낼 수 있게 된다.
 pub fn check_names(
     req: &SignRequest,
     nodes: &[NodeHosts],
     api_names: &[String],
+    s3_names: &[String],
 ) -> Result<(), RequestError> {
+    if req.purpose == CertPurpose::S3 {
+        let has = |list: &[String], name: &str| list.iter().any(|n| same_host(n, name));
+        for name in &req.names {
+            if let Some(owner) = nodes.iter().find(|n| has(&n.hosts, name)) {
+                return Err(RequestError::TakenName {
+                    name: name.clone(),
+                    owner: owner.name.clone(),
+                });
+            }
+            if loopback(name) || has(api_names, name) || !has(s3_names, name) {
+                return Err(RequestError::NotS3(name.clone()));
+            }
+        }
+        return Ok(());
+    }
     for name in req.names.iter().filter(|n| !loopback(n)) {
         if let Some(owner) = owner(req, nodes, name)
             && !is_api_name(req, api_names, name)
@@ -126,12 +149,15 @@ pub fn check_names(
 }
 
 /// 지금 노드 인증서에 없는 이름. 노드가 스스로 적은 것이라 관리자가 봐야 한다. 클러스터 설정의 API 이름은 다른 노드의 주소일 때만
-/// 든다.
+/// 든다. S3 게이트웨이의 이름은 모두 클러스터 설정의 것이라([`check_names`]가 다른 것을 거절한다) 들지 않는다.
 pub fn new_names(
     req: &SignRequest,
     nodes: &[NodeHosts],
     api_names: &[String],
 ) -> Result<Vec<String>, PkiError> {
+    if req.purpose == CertPurpose::S3 {
+        return Ok(Vec::new());
+    }
     let have = cert_names(&req.cert_pem)?;
     Ok(req
         .names
@@ -312,8 +338,10 @@ mod tests {
             hosts(id, "a", "10.0.0.1"),
             hosts(Uuid::now_v7(), "b", "fd00::2"),
         ];
-        let ask =
-            |names: &[&str]| check_names(&request(id, &tls, CertPurpose::Node, names), &nodes, &[]);
+        let ask = |names: &[&str]| {
+            let req = request(id, &tls, CertPurpose::Node, names);
+            check_names(&req, &nodes, &[], &[])
+        };
         ask(&["10.0.0.1", "10.0.0.9", "localhost", "127.0.0.1", "::1"]).unwrap();
         let err = ask(&["10.0.0.1", "fd00:0::2"]).unwrap_err();
         assert!(matches!(err, RequestError::TakenName { owner, .. } if owner == "b"));
@@ -321,7 +349,7 @@ mod tests {
         let mut moved = nodes.clone();
         moved[0].hosts.push("fd00::2".into());
         let req = request(id, &tls, CertPurpose::Node, &["fd00::2"]);
-        assert!(check_names(&req, &moved, &[]).is_err());
+        assert!(check_names(&req, &moved, &[], &[]).is_err());
     }
 
     #[test]
@@ -337,7 +365,7 @@ mod tests {
         let api_names = ["vm.example.com".to_string(), "10.0.0.2".into()];
         let ask = |purpose, names: &[&str]| {
             let req = request(id, &tls, purpose, names);
-            check_names(&req, &nodes, &api_names)
+            check_names(&req, &nodes, &api_names, &[])
                 .map(|()| new_names(&req, &nodes, &api_names).unwrap())
         };
         let same = ["10.0.0.1", "::ffff:10.0.0.1", "localhost", "::1"];
@@ -354,5 +382,62 @@ mod tests {
         );
         assert_eq!(ask(CertPurpose::Api, &["10.0.0.2"]).unwrap(), ["10.0.0.2"]);
         assert!(ask(CertPurpose::Node, &["10.0.0.2"]).is_err());
+    }
+
+    #[test]
+    fn an_s3_request_may_only_name_the_s3_host_and_addresses() {
+        let ca = ClusterCa::generate("c").unwrap();
+        let (id, tls) = node(&ca, "10.0.0.1");
+        let nodes = [NodeHosts {
+            id,
+            name: "a".into(),
+            hosts: vec!["10.0.0.1".into()],
+        }];
+        let api = ["vm.example.com".to_string()];
+        let s3 = ["s3.example.com", "*.s3.example.com", "10.0.0.50"].map(String::from);
+        let ask = |names: &[&str], s3: &[String]| {
+            let req = request(id, &tls, CertPurpose::S3, names);
+            check(&req, &ca.cert_pem)?;
+            check_names(&req, &nodes, &api, s3)?;
+            Ok::<_, RequestError>(new_names(&req, &nodes, &api).unwrap())
+        };
+        let wanted: Vec<&str> = s3.iter().map(String::as_str).collect();
+        assert!(ask(&wanted, &s3).unwrap().is_empty());
+        let not_s3 = |e: RequestError| matches!(e, RequestError::NotS3(_));
+        for name in [
+            "other.example.com",
+            "*.example.com",
+            "10.0.0.9",
+            "localhost",
+        ] {
+            assert!(
+                not_s3(ask(&["s3.example.com", name], &s3).unwrap_err()),
+                "{name}"
+            );
+        }
+        // S3를 켜지 않은 클러스터에서는 아무 이름도 안 된다.
+        assert!(not_s3(ask(&["s3.example.com"], &[]).unwrap_err()));
+        // 설정에 들어 있어도 노드(제 노드도)의 주소와 API 이름은 안 된다.
+        let bad = ["10.0.0.1".to_string(), "vm.example.com".into()];
+        assert!(matches!(
+            ask(&["10.0.0.1"], &bad),
+            Err(RequestError::TakenName { .. })
+        ));
+        assert!(not_s3(ask(&["vm.example.com"], &bad).unwrap_err()));
+        // 와일드카드는 S3의 요청에만 든다.
+        for purpose in [CertPurpose::Node, CertPurpose::Api] {
+            let req = request(id, &tls, purpose, &["*.s3.example.com"]);
+            assert!(matches!(
+                check(&req, &ca.cert_pem),
+                Err(RequestError::Malformed)
+            ));
+        }
+        let req = request(id, &tls, CertPurpose::S3, &["*.*.example.com"]);
+        assert!(check(&req, &ca.cert_pem).is_err());
+        // 서명한 인증서는 노드 간 mTLS에 쓸 수 없다.
+        let req = request(id, &tls, CertPurpose::S3, &wanted);
+        let cert = issue(&ca, &req).unwrap();
+        assert!(answers(&cert, &req, &ca.cert_pem));
+        assert!(!crate::signed_node_cert(&ca.cert_pem, &cert, id));
     }
 }

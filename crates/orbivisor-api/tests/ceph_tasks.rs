@@ -5,23 +5,31 @@ mod common;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use async_trait::async_trait;
 use common::{Client, Env, MOUNT_ROOT, WAIT};
-use orbivisor_api::CephAgent;
+use orbivisor_api::{CephAgent, S3Agent, S3Gateway, S3Probe};
 use orbivisor_cluster::watch::WatchEvent;
 use orbivisor_driver::DirStorage;
 use orbivisor_driver::ceph::{
     CONF_MARK, CephHost, CephOptions, CephPaths, CmdOutput, DAEMON_PACKAGES, FakeRunner,
 };
+use orbivisor_peer::pki::{ClusterCa, s3_cert};
 use orbivisor_types::ceph::{
-    CEPH_NAME, CephKeys, CephMon, CephNoout, CephPending, CephPhase, CephSpec, CephStatus,
-    CephWideVm, is_key256,
+    CEPH_NAME, CephDaemon, CephKeys, CephMon, CephNoout, CephPending, CephPhase, CephSpec,
+    CephStatus, CephWideVm, is_key256,
 };
+use orbivisor_types::cluster::ClusterSpec;
+use orbivisor_types::lb_proxy::LbCertRef;
 use orbivisor_types::node::{NodeSpec, NodeStatus};
 use orbivisor_types::resource::{Kind, Resource};
+use orbivisor_types::s3::CephS3;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, VolumeSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
+use orbivisor_types::tls_certificate::TlsCertificateSpec;
+use orbivisor_types::vip::VipHolderSpec;
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -127,11 +135,23 @@ impl Host {
     }
 }
 
+/// 게이트웨이가 답하는지 시험이 정한다.
+struct FakeProbe(AtomicBool);
+
+#[async_trait]
+impl S3Probe for FakeProbe {
+    async fn answers(&self, _port: u16) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
 /// 가짜 Ceph 단계를 쓰는 Task 실행기와 API
 struct Ceph {
     env: Env,
     host: Host,
     admin: Client,
+    probe: Arc<FakeProbe>,
+    gateway: Arc<S3Gateway>,
 }
 
 impl Ceph {
@@ -140,12 +160,29 @@ impl Ceph {
         let host = Host::new();
         env.stop_runner().await;
         let ceph = host.host.clone();
+        let probe = Arc::new(FakeProbe(AtomicBool::new(true)));
+        std::fs::create_dir(host.path("pki")).unwrap();
+        let gateway = Arc::new(S3Gateway::new(
+            env.cluster.clone(),
+            env.node,
+            ceph.clone(),
+            host.path("pki"),
+            probe.clone(),
+        ));
+        let s3 = gateway.clone();
         env.start_runner_config(Arc::new(DirStorage::new("qemu-img", MOUNT_ROOT)), |c| {
-            c.ceph = Some(ceph)
+            c.ceph = Some(ceph);
+            c.s3 = Some(s3);
         })
         .await;
         let admin = env.admin().await;
-        Self { env, host, admin }
+        Self {
+            env,
+            host,
+            admin,
+            probe,
+            gateway,
+        }
     }
 
     /// `Ceph` 리소스를 만든다.
@@ -2156,4 +2193,480 @@ async fn a_scheduled_snapshot_replaces_the_oldest_one_it_took() {
         .map(|s| s["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["by-hand", "auto-2"]);
+}
+
+/// S3(계획 195)의 풀이 모두 있는 Ceph의 풀 목록
+fn s3_pools() -> String {
+    let rgw = orbivisor_driver::ceph::rgw::POOLS
+        .map(|p| json!({ "pool_name": p, "size": 2, "application_metadata": { "rgw": {} } }));
+    let mut all = vec![json!({ "pool_name": "vms", "size": 2,
+                               "application_metadata": { "rbd": {} } })];
+    all.extend(rgw);
+    Value::from(all).to_string()
+}
+
+const DETAIL: &str = "ceph --connect-timeout 10 osd pool ls detail";
+const TLS: &str = "var/lib/ceph/radosgw/ceph-rgw.node1/tls.pem";
+
+/// 게이트웨이가 없는 Ceph. 풀은 만든 뒤부터 보인다(처음 세 번은 확인, 권한 좁히기, 만들기 전 목록).
+fn fresh_s3(h: &Host) {
+    fresh_fs(h);
+    let none = r#"[{"pool_name":"vms","size":2,"application_metadata":{"rbd":{}}}]"#;
+    let mut seen = vec![CmdOutput::ok(none); 3];
+    seen.push(CmdOutput::ok(s3_pools()));
+    h.fake.reply_seq(DETAIL, seen);
+    for (cmd, out) in [
+        ("realm list", r#"{"realms":[]}"#),
+        ("zonegroup list", r#"{"zonegroups":[]}"#),
+        ("zone list", r#"{"zones":[]}"#),
+        ("bucket list", "[]"),
+    ] {
+        let cmd = format!("radosgw-admin {cmd}");
+        h.fake.reply(&cmd, CmdOutput::ok(out));
+    }
+    h.fake.reply(
+        "ip -o -4 addr show",
+        CmdOutput::ok("2: eth0    inet 10.0.0.1/24 brd 10.0.0.255 scope global eth0\n"),
+    );
+}
+
+fn s3() -> CephS3 {
+    CephS3 {
+        host: "s3.example.com".into(),
+        addresses: vec!["10.0.0.50/24".into()],
+        port: 443,
+        certificate: None,
+    }
+}
+
+fn s3_enable(nodes: Vec<Uuid>) -> TaskOp {
+    TaskOp::CephS3Enable {
+        s3: s3(),
+        size: 2,
+        policy: Default::default(),
+        nodes,
+    }
+}
+
+/// S3를 켠 클러스터의 `Ceph` 리소스를 만든다. `rgw`면 이 노드에 이미 만든 게이트웨이가 돈다.
+async fn with_s3(c: &Ceph, s3: CephS3, rgw: bool) -> Uuid {
+    let mut spec = spec();
+    spec.s3 = Some(s3);
+    let mut ceph = Resource::new(CEPH_NAME, spec);
+    ceph.status = c.ready();
+    if rgw {
+        ceph.status.rgw = vec![c.env.node];
+        let dir = c.host.path("var/lib/ceph/radosgw/ceph-rgw.node1");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("keyring"), "k").unwrap();
+    }
+    c.env.cluster.create(&ceph).await.unwrap();
+    ceph.id
+}
+
+fn ceph_spec(c: &Ceph) -> CephSpec {
+    let ceph = c.env.cluster.get_by_name::<CephSpec>(CEPH_NAME);
+    ceph.unwrap().unwrap().spec
+}
+
+/// `calls`에서 `want`로 시작하는 단 하나의 명령의 자리
+fn only(calls: &[String], want: &str) -> usize {
+    let found: Vec<usize> = (0..calls.len())
+        .filter(|i| calls[*i].starts_with(want))
+        .collect();
+    assert_eq!(found.len(), 1, "{want}: {calls:#?}");
+    found[0]
+}
+
+/// S3 켜기: 객체 풀을 만들기 전에 RBD 키의 권한을 좁힌다. 클러스터 CA가 낸 인증서로 게이트웨이를 켜고, 개인 키는 명령 줄에 없다.
+#[tokio::test]
+async fn enabling_s3_narrows_the_rbd_key_first() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_s3(h);
+    let id = c.create(c.ready()).await;
+    let running = rbd_vm(&c, "web", VmPhase::Running).await;
+    let task = c.run(s3_enable(vec![c.env.node]), id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(ceph_spec(&c).s3, Some(s3()));
+    let status = c.ceph();
+    assert_eq!(status.rgw, [c.env.node]);
+    assert_eq!(status.wide, CephWideVm::of(&running));
+    let calls = h.fake.calls();
+    let order = [
+        only(
+            &calls,
+            "ceph --connect-timeout 10 auth caps client.orbivisor mon profile rbd osd profile \
+             rbd pool=vms mgr profile rbd pool=vms",
+        ),
+        only(&calls, &format!("{C}osd pool create .rgw.root")),
+        only(&calls, &format!("{C}osd pool create s3.rgw.buckets.data")),
+        only(&calls, "radosgw-admin zone create"),
+        only(&calls, &format!("{C}auth get-or-create client.rgw.node1")),
+        only(&calls, "systemctl enable --now ceph-radosgw@rgw.node1"),
+    ];
+    assert!(order.is_sorted(), "{order:?} {calls:#?}");
+    let served = h.read(TLS);
+    let names = orbivisor_peer::pki::cert_names(&served).unwrap();
+    assert_eq!(names, ["s3.example.com", "*.s3.example.com", "10.0.0.50"]);
+    let key = served.lines().rev().nth(1).unwrap().to_string();
+    assert!(!calls.iter().any(|l| l.contains(&key)));
+    assert!(!task.to_string().contains(&key));
+}
+
+/// S3만 켠 클러스터에서도 새 RBD 풀은 좁은 권한에 더해진다.
+#[tokio::test]
+async fn a_new_rbd_pool_gets_caps_when_only_s3_is_on() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_s3(h);
+    h.fake.reply(DETAIL, CmdOutput::ok(s3_pools()));
+    h.fake.reply(
+        &format!("{C}osd pool ls --format json"),
+        CmdOutput::ok(r#"[".mgr"]"#),
+    );
+    let id = with_s3(&c, s3(), true).await;
+    let op = TaskOp::CephPoolCreate {
+        name: "db".into(),
+        pool: "vms".into(),
+        size: 2,
+        policy: None,
+    };
+    let task = c.run(op, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let caps = format!("{C}auth caps client.orbivisor mon profile rbd osd profile rbd pool=vms");
+    assert_eq!(h.count(&caps), 1, "{:#?}", h.fake.calls());
+}
+
+/// 풀을 만들다 멈춘 켜기를 다시 하면 이어서 한다. 앞에서 센 뒤에 게이트웨이를 만든 적이 없으므로 다시 세도 된다.
+#[tokio::test]
+async fn enable_again_goes_on_where_it_stopped() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_s3(h);
+    let log = format!("{C}osd pool create s3.rgw.log");
+    h.fake
+        .reply(&log, CmdOutput::fail(34, "Error ERANGE: too many PGs"));
+    let id = c.create(c.ready()).await;
+    let task = c.run(s3_enable(vec![c.env.node]), id).await;
+    assert_eq!(state(&task), "failed", "{task}");
+    assert!(error(&task).contains("too many PGs"), "{task}");
+    assert_eq!(ceph_spec(&c).s3, Some(s3()));
+    assert!(c.ceph().rgw.is_empty());
+    assert_eq!(h.count("systemctl enable --now ceph-radosgw"), 0);
+
+    // 앞 셋은 이미 있다.
+    let mut some: Value = serde_json::from_str(&s3_pools()).unwrap();
+    some.as_array_mut().unwrap().truncate(4);
+    let mut seen = vec![CmdOutput::ok(some.to_string()); 3];
+    seen.push(CmdOutput::ok(s3_pools()));
+    h.fake.reply_seq(DETAIL, seen);
+    h.fake.reply(&log, CmdOutput::default());
+    let task = c.run(s3_enable(vec![c.env.node]), id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    for (pool, times) in [
+        (".rgw.root", 1),
+        ("s3.rgw.log", 2),
+        ("s3.rgw.buckets.index", 1),
+    ] {
+        let made = h.count(&format!("{C}osd pool create {pool}"));
+        assert_eq!(made, times, "{pool}");
+    }
+    assert_eq!(c.ceph().rgw, [c.env.node]);
+}
+
+/// Orbivisor가 만들지 않은 게이트웨이가 있으면 아무것도 바꾸지 않는다.
+#[tokio::test]
+async fn a_foreign_gateway_is_left_alone() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_s3(h);
+    h.fake.reply(DETAIL, CmdOutput::ok(s3_pools()));
+    h.fake.reply(
+        "radosgw-admin realm list",
+        CmdOutput::ok(r#"{"realms":["prod"]}"#),
+    );
+    let id = c.create(c.ready()).await;
+    let task = c.run(s3_enable(vec![c.env.node]), id).await;
+    assert!(
+        error(&task).contains("prod was not made by Orbivisor"),
+        "{task}"
+    );
+    assert_eq!(ceph_spec(&c).s3, None);
+    assert_eq!(h.count(&format!("{C}auth caps")), 0);
+    assert_eq!(h.count(&format!("{C}osd pool create")), 0);
+}
+
+/// mon·mgr이 아닌 노드에는 게이트웨이 Task의 admin 키링이 남지 않는다(실패해도).
+#[tokio::test]
+async fn the_admin_keyring_is_dropped_after_a_gateway_task() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_s3(h);
+    h.fake.reply(DETAIL, CmdOutput::ok(s3_pools()));
+    let id = with_s3(&c, s3(), false).await;
+    let admin = h.path("etc/ceph/ceph.client.admin.keyring");
+    c.probe.0.store(false, Ordering::SeqCst);
+    let task = c.run(TaskOp::CephRgwAdd, id).await;
+    assert!(
+        error(&task).contains("does not answer on port 443"),
+        "{task}"
+    );
+    assert!(!admin.exists());
+    c.probe.0.store(true, Ordering::SeqCst);
+    let task = c.run(TaskOp::CephRgwAdd, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(c.ceph().rgw, [c.env.node]);
+    assert!(!admin.exists());
+    let task = c.run(TaskOp::CephRgwRemove, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert!(!admin.exists());
+    assert!(c.ceph().rgw.is_empty());
+    // 인증서와 키도 남기지 않는다.
+    assert!(!h.path(TLS).exists());
+    assert_eq!(std::fs::read_dir(h.path("pki")).unwrap().count(), 0);
+}
+
+/// S3 주소의 서브넷에 인터페이스가 없는 노드는 게이트웨이를 만들지 않는다.
+#[tokio::test]
+async fn a_node_outside_the_s3_subnet_gets_no_gateway() {
+    let c = Ceph::start().await;
+    fresh_s3(&c.host);
+    let mut other = s3();
+    other.addresses = vec!["172.16.0.50/24".into()];
+    let id = with_s3(&c, other, false).await;
+    let task = c.run(TaskOp::CephRgwAdd, id).await;
+    assert!(
+        error(&task).contains("has no address in the subnet"),
+        "{task}"
+    );
+    assert!(c.ceph().rgw.is_empty());
+}
+
+/// 버킷이 있으면 끄지도, 마지막 게이트웨이를 빼지도 않는다. 비었으면 모두 지우고 RBD 키의 권한을 되돌린다.
+#[tokio::test]
+async fn disable_refuses_while_buckets_exist() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_s3(h);
+    h.fake.reply(DETAIL, CmdOutput::ok(s3_pools()));
+    h.fake
+        .reply("radosgw-admin bucket list", CmdOutput::ok(r#"["photos"]"#));
+    let id = with_s3(&c, s3(), true).await;
+    let holder = |ip: &str| Resource::new(ip, VipHolderSpec { node: c.env.node });
+    for ip in ["10.0.0.50", "10.0.0.60"] {
+        c.env.cluster.create(&holder(ip)).await.unwrap();
+    }
+    for op in [TaskOp::CephS3Disable, TaskOp::CephRgwRemove] {
+        let task = c.run(op, id).await;
+        assert!(error(&task).contains("still 1 S3 buckets"), "{task}");
+        assert_eq!(c.ceph().rgw, [c.env.node]);
+        assert_eq!(h.count("systemctl disable --now ceph-radosgw"), 0);
+    }
+    h.fake
+        .reply("radosgw-admin bucket list", CmdOutput::ok("[]"));
+    let task = c.run(TaskOp::CephS3Disable, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(ceph_spec(&c).s3, None);
+    assert!(c.ceph().rgw.is_empty());
+    let calls = h.fake.calls();
+    let order = [
+        only(&calls, "systemctl disable --now ceph-radosgw@rgw.node1"),
+        only(&calls, &format!("{C}osd pool delete .rgw.root")),
+        only(
+            &calls,
+            &format!(
+                "{C}auth caps client.orbivisor mon profile rbd osd profile rbd mgr profile rbd"
+            ),
+        ),
+    ];
+    assert!(order.is_sorted(), "{order:?} {calls:#?}");
+    // S3 주소의 주인만 지운다.
+    let left = c.env.cluster.list::<VipHolderSpec>().unwrap().1;
+    let left: Vec<&str> = left.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(left, ["10.0.0.60"]);
+}
+
+/// 포트가 바뀌면 이 노드가 S3 주소를 뗀 뒤에 멈추고, 멈춘 뒤에 설정을 적는다.
+#[tokio::test]
+async fn a_new_port_waits_until_the_addresses_have_left() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_s3(h);
+    let id = with_s3(&c, s3(), true).await;
+    for (key, value) in [
+        ("dns_name", "s3.example.com"),
+        ("frontends", "beast ssl_port=443"),
+    ] {
+        let get = format!("{C}config get client.rgw.node1 rgw_{key}");
+        h.fake.reply(&get, CmdOutput::ok(value));
+    }
+    let health = c.gateway.health().clone();
+    // 주소를 떼지 않으면 게이트웨이를 멈추지 않는다.
+    health.round(false, 1);
+    let mut new = s3();
+    new.port = 8443;
+    let set = || TaskOp::CephS3Set { s3: new.clone() };
+    let task = c.run(set(), id).await;
+    assert!(
+        error(&task).contains("did not give up its S3 addresses"),
+        "{task}"
+    );
+    assert_eq!(h.count("systemctl stop ceph-radosgw"), 0);
+    assert!(!health.draining());
+
+    let agent = tokio::spawn({
+        let health = health.clone();
+        async move {
+            loop {
+                let draining = health.draining();
+                health.round(draining, usize::from(!draining));
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+    });
+    let task = c.run(set(), id).await;
+    agent.abort();
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let calls = h.fake.calls();
+    let order = [
+        only(&calls, "systemctl stop ceph-radosgw@rgw.node1"),
+        only(
+            &calls,
+            &format!("{C}config set client.rgw.node1 rgw_frontends beast ssl_port=8443"),
+        ),
+        only(&calls, "systemctl enable --now ceph-radosgw@rgw.node1"),
+    ];
+    assert!(order.is_sorted(), "{order:?} {calls:#?}");
+    assert_eq!(ceph_spec(&c).s3.unwrap().port, 8443);
+}
+
+/// 차례 재시작은 게이트웨이를 맨 뒤에 다시 켜고 답할 때까지 기다린다. 꾸러미를 올리면 게이트웨이의 것도 올린다.
+#[tokio::test]
+async fn restarting_a_gateway_waits_for_its_answer() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_s3(h);
+    let id = with_s3(&c, s3(), true).await;
+    let op = |upgrade| TaskOp::CephNodeRestart {
+        daemons: vec![CephDaemon::Rgw],
+        upgrade,
+    };
+    let task = c.run(op(true), id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let calls = h.fake.calls();
+    let upgrade = calls.iter().find(|l| l.contains("--only-upgrade")).unwrap();
+    assert!(upgrade.ends_with(" radosgw"), "{upgrade}");
+    only(&calls, "systemctl restart ceph-radosgw@rgw.node1");
+    c.probe.0.store(false, Ordering::SeqCst);
+    let task = c.run(op(false), id).await;
+    assert!(error(&task).contains("does not answer"), "{task}");
+}
+
+/// CA 키가 잠겼으면 서명을 기다리라고 알린다(`rgw`에는 이미 있어 `CertKeeper`가 요청한다). 두었던 것이 있으면 그것으로 돈다. 이름이
+/// 바뀌면 그것도 쓰지 않는다.
+#[tokio::test]
+async fn a_locked_ca_needs_a_signed_certificate() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_s3(h);
+    let id = with_s3(&c, s3(), false).await;
+    let info = c.env.cluster.list::<ClusterSpec>().unwrap().1.remove(0);
+    let ca = ClusterCa {
+        cert_pem: info.spec.ca_cert_pem.clone(),
+        key_pem: info.spec.ca_key_pem.clone(),
+    };
+    let locked = ClusterSpec {
+        ca_key_pem: String::new(),
+        ..info.spec
+    };
+    let cluster = &c.env.cluster;
+    let written = cluster.update_spec(info.id, None, info.labels, &locked);
+    written.await.unwrap();
+    let task = c.run(TaskOp::CephRgwAdd, id).await;
+    assert!(
+        error(&task).contains("orbivisorctl cluster ca sign"),
+        "{task}"
+    );
+    assert_eq!(c.ceph().rgw, [c.env.node]);
+    assert!(!h.path(TLS).exists());
+
+    let signed = s3_cert(&ca, &s3().cert_names()).unwrap();
+    signed.save_s3(&h.path("pki")).unwrap();
+    let task = c.run(TaskOp::CephRgwAdd, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert!(h.read(TLS).starts_with(signed.cert_pem.trim()));
+
+    let mut renamed = s3();
+    renamed.host = "s4.example.com".into();
+    let task = c.run(TaskOp::CephS3Set { s3: renamed }, id).await;
+    assert!(
+        error(&task).contains("orbivisorctl cluster ca sign"),
+        "{task}"
+    );
+    assert!(h.read(TLS).starts_with(signed.cert_pem.trim()));
+}
+
+/// 에이전트는 도는 게이트웨이의 인증서 파일만 바꾼다(유닛은 그대로). 새 인증서를 얻지 못하면 쓰던 것을 둔다.
+#[tokio::test]
+async fn the_gateway_gets_a_renewed_certificate_without_a_restart() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    let cluster = &c.env.cluster;
+    let other = ClusterCa::generate("other").unwrap();
+    let own = s3_cert(&other, &["s3.example.com".into()]).unwrap();
+    let cert = Resource::new(
+        "s3",
+        TlsCertificateSpec {
+            folder: None,
+            chain_pem: own.cert_pem.clone(),
+            key_pem: own.key_pem.clone().into(),
+        },
+    );
+    cluster.create(&cert).await.unwrap();
+    let mut with_own = s3();
+    with_own.certificate = Some(LbCertRef::Uploaded(cert.id));
+    let id = with_s3(&c, with_own, true).await;
+    let agent = S3Agent::spawn(c.gateway.clone());
+    let wait = async |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + 2 * WAIT;
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let serves =
+        |pem: &str| std::fs::read_to_string(h.path(TLS)).is_ok_and(|t| t.starts_with(pem.trim()));
+    wait("the uploaded certificate", &|| serves(&own.cert_pem)).await;
+    wait("healthy", &|| c.gateway.health().answers()).await;
+    let next = s3_cert(&other, &["s3.example.com".into()]).unwrap();
+    let mut spec = cert.spec.clone();
+    spec.chain_pem = next.cert_pem.clone();
+    // 짝이 맞지 않는 동안에는 쓰던 것을 둔다.
+    let put = async |spec: &TlsCertificateSpec| {
+        let labels = cert.labels.clone();
+        cluster
+            .update_spec(cert.id, None, labels, spec)
+            .await
+            .unwrap();
+    };
+    put(&spec).await;
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    assert!(serves(&own.cert_pem));
+    spec.key_pem = next.key_pem.clone().into();
+    put(&spec).await;
+    wait("the new certificate", &|| serves(&next.cert_pem)).await;
+    assert_eq!(h.count("systemctl"), 0, "{:?}", h.fake.calls());
+    // 두 번 잇달아 답하지 않으면 건강하지 않다.
+    c.probe.0.store(false, Ordering::SeqCst);
+    wait("unhealthy", &|| !c.gateway.health().answers()).await;
+    c.probe.0.store(true, Ordering::SeqCst);
+    wait("healthy again", &|| c.gateway.health().answers()).await;
+    // 게이트웨이 노드가 아니게 되면 쥐지 않는다.
+    cluster
+        .update_status::<CephSpec>(id, &c.ready())
+        .await
+        .unwrap();
+    wait("not a gateway", &|| !c.gateway.health().answers()).await;
+    agent.shutdown().await;
 }

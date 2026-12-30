@@ -13,6 +13,7 @@ use orbivisor_types::acme::{
     CertificateStatus, ChallengeKind, DnsProvider, ExternalAccountBinding, Propagation,
     RenewPolicy, Secret, redact_account_json, redact_certificate_status_json, redact_dns_json,
 };
+use orbivisor_types::ceph::{CEPH_NAME, CephSpec};
 use orbivisor_types::lb_proxy::LbCertRef;
 use orbivisor_types::node::{ACME, HTTP01, LB_TLS, NodeSpec, ORBIVISOR_LAYOUT};
 use orbivisor_types::resource::{Kind, Resource};
@@ -620,7 +621,18 @@ pub(crate) fn check_certificate(state: &AppState, spec: &CertificateSpec) -> Res
         // 부하 분산기에 붙일 인증서의 이름은 VIP를 가리킨다: 노드가 아니라 프록시가 답한다(계획 178-3).
         ChallengeKind::Http01 if spec.install == CertificateInstall::LoadBalancer => {}
         ChallengeKind::Http01 => {
-            let (_, nodes) = state.cluster.list::<NodeSpec>()?;
+            let (_, mut nodes) = state.cluster.list::<NodeSpec>()?;
+            // S3의 이름은 S3 주소를 가리키므로 그것을 쥘 수 있는 게이트웨이 노드가 답한다(계획 195).
+            if spec.install == CertificateInstall::S3 {
+                let ceph = state.cluster.get_by_name::<CephSpec>(CEPH_NAME)?;
+                let rgw = ceph.map(|c| c.status.rgw).unwrap_or_default();
+                if rgw.is_empty() {
+                    return Err(invalid(
+                        "the S3 gateway nodes answer the HTTP-01 challenge; enable S3 first, or use DNS-01",
+                    ));
+                }
+                nodes.retain(|n| rgw.contains(&n.id));
+            }
             let mut missing: Vec<String> = super::covered_nodes(spec, &nodes)
                 .into_iter()
                 .filter(|n| !n.status.features.iter().any(|f| f == HTTP01))

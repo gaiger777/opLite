@@ -213,6 +213,7 @@ pub(crate) struct Requests {
     list: Vec<Pending>,
     nodes: Vec<NodeHosts>,
     api_names: Vec<String>,
+    s3_names: Vec<String>,
     view: Value,
 }
 
@@ -269,6 +270,8 @@ impl Requests {
                 })
                 .collect::<anyhow::Result<_>>()?,
             api_names: field(&view, "api_names")?,
+            // S3를 모르는 버전의 노드에는 없다.
+            s3_names: field::<Option<_>>(&view, "s3_names")?.unwrap_or_default(),
             view,
         })
     }
@@ -280,7 +283,7 @@ impl Requests {
                 Some(old) => check(request, old),
                 None => Err(e),
             })
-            .and_then(|()| check_names(request, &self.nodes, &self.api_names))
+            .and_then(|()| check_names(request, &self.nodes, &self.api_names, &self.s3_names))
             .err()
             .map(|e| e.to_string())
     }

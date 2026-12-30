@@ -115,6 +115,15 @@ impl CephHost {
         Ok(())
     }
 
+    /// RBD 클라이언트들의 권한을 모든 풀의 `profile rbd`로 되돌린다(파일 시스템도 S3도 없는 클러스터).
+    pub async fn widen_rbd_clients(&self, entities: &[String]) -> Result<(), CephError> {
+        let caps: Vec<_> = super::host::CLIENT_CAPS
+            .iter()
+            .map(|(k, v)| (*k, v.to_string()))
+            .collect();
+        self.narrow_rbd_clients(entities, &caps).await
+    }
+
     fn mds_dir(&self, name: &str) -> PathBuf {
         self.paths.var_lib_ceph.join(format!("mds/ceph-{name}"))
     }

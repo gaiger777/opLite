@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use orbivisor_types::acme::{Certificate, CertificateInstall, CertificateSpec, ChallengeKind};
 use orbivisor_types::alert::sdn::LbCertExpiry;
+use orbivisor_types::ceph::{CEPH_NAME, CephSpec};
 use orbivisor_types::lb_proxy::LbCertRef;
 use orbivisor_types::node::LB_TLS;
 use orbivisor_types::tls_certificate::TlsCertificateSpec;
@@ -97,12 +98,28 @@ fn users(cluster: &Cluster, cert: LbCertRef) -> Result<Vec<LoadBalancer>, ApiErr
     Ok(lbs)
 }
 
-/// 부하 분산기가 쓰는 인증서면 409 `certificate_in_use`. 볼 수 없는 부하 분산기의 이름은 말하지 않는다.
+fn in_use(who: &str) -> ApiError {
+    ApiError::conflict(
+        "certificate_in_use",
+        format!("the certificate is used by {who}; remove it there first"),
+    )
+}
+
+/// S3 게이트웨이(계획 195)가 쓰는 인증서인지
+fn s3_uses(cluster: &Cluster, cert: LbCertRef) -> Result<bool, ApiError> {
+    let ceph = cluster.get_by_name::<CephSpec>(CEPH_NAME)?;
+    Ok(ceph.is_some_and(|c| c.spec.s3.is_some_and(|s3| s3.certificate == Some(cert))))
+}
+
+/// 부하 분산기나 S3 게이트웨이가 쓰는 인증서면 409 `certificate_in_use`. 볼 수 없는 부하 분산기의 이름은 말하지 않는다.
 pub(crate) fn refuse_used(
     state: &AppState,
     principal: &Principal,
     cert: LbCertRef,
 ) -> Result<(), ApiError> {
+    if s3_uses(&state.cluster, cert)? {
+        return Err(in_use("the S3 gateway"));
+    }
     let lbs = users(&state.cluster, cert)?;
     if lbs.is_empty() {
         return Ok(());
@@ -111,21 +128,20 @@ pub(crate) fn refuse_used(
     let who = seen.map_or("a load balancer".into(), |l| {
         format!("load balancer {:?}", l.name)
     });
-    Err(ApiError::conflict(
-        "certificate_in_use",
-        format!("the certificate is used by {who}; remove it there first"),
-    ))
+    Err(in_use(&who))
 }
 
-/// 부하 분산기에 붙은 ACME 인증서를 `new`로 바꿔도 되는지
+/// 부하 분산기나 S3 게이트웨이에 붙은 ACME 인증서를 `new`로 바꿔도 되는지
 pub(crate) fn check_change(
     state: &AppState,
     principal: &Principal,
     new: &Certificate,
 ) -> Result<(), ApiError> {
     let cert = LbCertRef::Acme(new.id);
-    if new.spec.install != CertificateInstall::LoadBalancer {
-        return refuse_used(state, principal, cert);
+    match new.spec.install {
+        CertificateInstall::S3 if s3_uses(&state.cluster, cert)? => return Ok(()),
+        CertificateInstall::LoadBalancer if !s3_uses(&state.cluster, cert)? => {}
+        _ => return refuse_used(state, principal, cert),
     }
     let lbs = users(&state.cluster, cert)?;
     if lbs.is_empty() {

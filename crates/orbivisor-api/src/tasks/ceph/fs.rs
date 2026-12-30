@@ -3,8 +3,8 @@
 
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
+use orbivisor_driver::ceph::FIREWALL_DAEMONS;
 use orbivisor_driver::ceph::fs::{FsPlan, MDS_PACKAGE};
-use orbivisor_driver::ceph::{FIREWALL_DAEMONS, parse_osd_tree};
 use orbivisor_types::ceph::{
     CEPH_NAME, CephDaemon, CephFsKeys, CephPoolPolicy, CephSpec, CephWideVm, mds_name,
 };
@@ -140,35 +140,15 @@ impl Run<'_> {
         })
         .await?;
         self.narrow_rbd_keys(None).await?;
-        // 다 만든 파일 시스템을 다시 등록할 때는 이미 센 뒤다.
-        if self.spec().keys.fs.is_none() {
-            let wide = self.wide_qemus().await?;
-            update_ceph(cluster, move |s| {
-                let changed = s.wide != wide;
-                s.wide.clone_from(&wide);
-                changed
-            })
-            .await?;
-        }
+        self.count_wide().await?;
 
         self.stage("creating-file-system").await;
-        let tree = self
-            .host
-            .ceph(&["osd", "tree", "--format", "json"])
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut hosts: Vec<String> = parse_osd_tree(&tree)?
-            .into_iter()
-            .filter(|o| o.up)
-            .map(|o| o.host)
-            .collect();
-        hosts.sort();
-        hosts.dedup();
+        let osd_hosts = self.osd_hosts().await?;
         self.host
             .create_fs(&FsPlan {
                 name: name.to_string(),
                 size,
-                osd_hosts: hosts.len() as u32,
+                osd_hosts,
                 policy: policy.clone(),
             })
             .await
@@ -204,6 +184,21 @@ impl Run<'_> {
         }
     }
 
+    /// RBD 키의 권한을 좁힌 뒤에 부른다: 좁히기 전의 권한을 쥔 QEMU들을 적는다. 파일 시스템을 다 만들었거나 게이트웨이가 있으면 이미 센
+    /// 뒤다. 그 뒤에 켠 VM은 좁은 권한이라 다시 세면 안 된다.
+    pub(super) async fn count_wide(&self) -> Result<(), String> {
+        if self.spec().keys.fs.is_some() || !self.status().rgw.is_empty() {
+            return Ok(());
+        }
+        let wide = self.wide_qemus().await?;
+        update_ceph(&self.ctx.cluster, move |s| {
+            let changed = s.wide != wide;
+            s.wide.clone_from(&wide);
+            changed
+        })
+        .await
+    }
+
     /// RBD 키의 권한을 좁힌 뒤에 부른다: 관리 RBD 풀에 붙어 있어 좁히기 전의 권한을 쥐었을 수 있는 QEMU들. 그 사이에 켜진 VM이
     /// 섞여도 옮기라고 알릴 뿐이고, 앞에 세면 빠뜨린다. 처음 볼 때 켜는 중이거나 옮기는 중이던 것은 노드와 켠 때를 적을 때까지
     /// 기다린다(기다림 한도). 넘으면 옮기기는 실패로 하고, 켜기는 되풀이해 실패하는 VM으로 보고 넘어간다.
@@ -230,9 +225,9 @@ impl Run<'_> {
             }
             if tokio::time::Instant::now() >= deadline {
                 return match moving {
-                    Some((_, what)) => Err(format!(
-                        "{what} is still moving; create the file system again when it is done"
-                    )),
+                    Some((_, what)) => {
+                        Err(format!("{what} is still moving; try again when it is done"))
+                    }
                     None => Ok(now.on),
                 };
             }
@@ -250,7 +245,7 @@ impl Run<'_> {
             .map_err(|e| e.to_string())?
             .ok_or("no Ceph cluster is set up")?;
         let fs = ceph.status.fs.as_deref();
-        if fs.is_none() && ceph.spec.s3.is_none() {
+        if !ceph.narrows_rbd() {
             return Ok(());
         }
         self.stage("narrowing-keys").await;

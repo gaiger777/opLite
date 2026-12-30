@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use orbivisor_cluster::types::NodeId;
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_driver::{VipAddress, VipNet, VipRecord};
+use orbivisor_driver::{VipAddress, VipNet, VipRecord, on_link};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::vip::{VipHolder, VipHolderSpec};
 use tokio::sync::oneshot;
@@ -28,6 +28,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::health::{self, HealthStatus};
+use crate::s3_agent::S3Health;
 use crate::state::AppState;
 
 /// VIP 리스 길이(리더 시계)
@@ -331,6 +332,8 @@ pub struct VipAgentConfig {
     pub margin: Duration,
     /// 있으면 붙인 VIP를 여기 적는다(프로세스가 죽어 남은 VIP를 다음 시작과 `--release-vips`가 뗀다).
     pub record: Option<VipRecord>,
+    /// 있으면 이 노드의 S3 게이트웨이가 답하는 동안 S3 주소(계획 195)도 맡는다.
+    pub s3: Option<Arc<S3Health>>,
 }
 
 impl VipAgentConfig {
@@ -342,6 +345,7 @@ impl VipAgentConfig {
             lease: VIP_LEASE,
             margin: VIP_RELEASE_MARGIN,
             record: None,
+            s3: None,
         }
     }
 }
@@ -359,7 +363,7 @@ pub fn renew_limit(
     }
 }
 
-/// 이 노드의 VIP 리스를 갱신하고 자기가 주인인 VIP를 붙이고 뗀다(`[vip]`이 있는 노드만).
+/// 이 노드의 VIP 리스를 갱신하고 자기가 주인인 VIP를 붙이고 뗀다. 맡는 것은 설정 `[vip]`의 주소와 S3 주소다.
 pub struct VipAgent {
     shutdown: oneshot::Sender<()>,
     task: JoinHandle<()>,
@@ -401,9 +405,14 @@ async fn agent(
             tracing::warn!(vip = %vip, interface = iface, error = %e, "cannot remove a leftover VIP");
         }
     }
-    let ips: Vec<String> = config.addresses.iter().map(|v| v.ip.to_string()).collect();
-    // 쥔 VIP와 그 gratuitous ARP 작업(떼면 멈춘다)
-    let mut held: BTreeMap<VipAddress, JoinHandle<()>> = BTreeMap::new();
+    let fixed = config.addresses.iter().map(|v| (*v, iface.to_string()));
+    let fixed: Places = fixed.collect();
+    // 지금 맡을 수 있는 VIP
+    let mut places = fixed.clone();
+    let mut s3 = config.s3.as_ref().map(|h| S3Places::new(h.clone()));
+    // 리더가 마지막으로 받아 준 갱신에 든 VIP. 여기 없는 것은 리더가 다른 노드에 주었을 수 있다.
+    let mut leased: BTreeSet<VipAddress> = BTreeSet::new();
+    let mut held = Held::new();
     let mut renewals: u32 = 0;
     let mut deadline: Option<Instant> = None;
     let mut next = Instant::now();
@@ -415,12 +424,26 @@ async fn agent(
         // 늦게 깼으면(리스가 이미 끝남) 갱신을 기다리기 전에 먼저 뗀다.
         if deadline.is_some_and(|d| d <= now) {
             deadline = None;
-            sync(&net, iface, record, &mut held, &BTreeSet::new()).await;
+            sync(&net, record, &mut held, &Places::new()).await;
         }
         if now >= next {
             next = now + config.interval;
             renewals = renewals.wrapping_add(1);
             reassert = renewals.is_multiple_of(REASSERT_EVERY);
+            places.clone_from(&fixed);
+            if let Some(s3) = &mut s3 {
+                places.extend(s3.find(&state, &net, &fixed, reassert).await);
+            }
+            // 더는 맡지 않는 VIP는 먼저 뗀다: 그것을 뺀 갱신을 받으면 리더가 바로 다른 노드에 준다. 떼지 못한 것은 빼지 않는다.
+            let stay = |(vip, at): &(VipAddress, String)| places.get(vip) == Some(at);
+            let keep: Places = held.keys().filter(|h| stay(h)).cloned().collect();
+            sync(&net, record, &mut held, &keep).await;
+            let offered = places.keys().chain(held.keys().map(|(vip, _)| vip));
+            let offered: BTreeSet<VipAddress> = offered.copied().collect();
+            let ips: Vec<String> = offered.iter().map(|v| v.ip.to_string()).collect();
+            // 뺀 것은 다시 받아 줄 때까지 붙이지 않는다(뺀 갱신의 답을 받지 못해도 리더는 이미 옮겼을 수 있다).
+            let had = !leased.is_empty();
+            leased.retain(|v| offered.contains(v));
             let knows = every_node_knows_vips(&state.cluster);
             if knows == upgrading {
                 upgrading = !knows;
@@ -435,11 +458,15 @@ async fn agent(
             if !healthy(&state) {
                 // 준비되지 않은 노드는 VIP를 갖지 않는다(리더는 리스가 끝나면 옮긴다).
                 deadline = None;
+            } else if ips.is_empty() && !had {
+                // 맡을 것이 없다. 있다가 없어졌으면 빈 목록을 한 번 보내 리더가 리스를 기다리지 않게 한다.
+                deadline = None;
             } else if let (true, Some(limit)) = (knows, limit) {
                 let sent = Instant::now();
-                match state.cluster.renew_vip(ips.clone(), limit).await {
+                match state.cluster.renew_vip(ips, limit).await {
                     Ok(()) => {
                         deadline = Some(sent + config.lease - config.margin);
+                        leased = offered;
                         if last_error.take().is_some() {
                             tracing::info!("VIP lease renewed again");
                         }
@@ -461,16 +488,19 @@ async fn agent(
                 BTreeMap::new()
             }
         };
-        let want = wanted(
-            Instant::now(),
-            deadline,
-            state.node,
-            &config.addresses,
-            &owners,
-        );
-        sync(&net, iface, record, &mut held, &want).await;
+        let mine: Vec<VipAddress> = places
+            .keys()
+            .filter(|v| leased.contains(v))
+            .copied()
+            .collect();
+        let want = wanted(Instant::now(), deadline, state.node, &mine, &owners);
+        let want: Places = want.into_iter().map(|v| (v, places[&v].clone())).collect();
+        sync(&net, record, &mut held, &want).await;
         if reassert {
-            restore(&net, iface, &mut held).await;
+            restore(&net, &mut held).await;
+        }
+        if let Some(s3) = &s3 {
+            s3.report(&held, &fixed);
         }
         let wake = match deadline {
             Some(d) if d > Instant::now() => d.min(next),
@@ -481,23 +511,85 @@ async fn agent(
             _ = tokio::time::sleep_until(wake) => {}
         }
     }
-    sync(&net, iface, record, &mut held, &BTreeSet::new()).await;
+    sync(&net, record, &mut held, &Places::new()).await;
+}
+
+/// VIP와 그것을 붙일 인터페이스
+type Places = BTreeMap<VipAddress, String>;
+/// 쥔 VIP(와 붙인 인터페이스)와 그 gratuitous ARP 작업(떼면 멈춘다)
+type Held = BTreeMap<(VipAddress, String), JoinHandle<()>>;
+
+/// 이 노드가 맡을 수 있는 S3 주소(계획 195). 관리 VIP처럼 설정에 인터페이스가 없으므로 제 서브넷에 그 주소가 드는 것을 찾는다.
+struct S3Places {
+    health: Arc<S3Health>,
+    /// 마지막으로 본 때 게이트웨이를 멈추려던 참이었는지
+    draining: bool,
+    /// 인터페이스를 찾은 주소들과 그 결과
+    asked: Vec<VipAddress>,
+    found: Places,
+}
+
+impl S3Places {
+    fn new(health: Arc<S3Health>) -> Self {
+        Self {
+            health,
+            draining: false,
+            asked: Vec::new(),
+            found: Places::new(),
+        }
+    }
+
+    /// 지금 맡을 수 있는 것. 이 노드의 게이트웨이가 답하지 않거나 곧 멈추면 없다. 주소가 바뀌었거나 `again`이면 인터페이스를 다시
+    /// 찾는다.
+    async fn find(
+        &mut self,
+        state: &AppState,
+        net: &Arc<dyn VipNet>,
+        fixed: &Places,
+        again: bool,
+    ) -> Places {
+        self.draining = self.health.draining();
+        if !self.health.answers() {
+            return Places::new();
+        }
+        let addresses = crate::s3_agent::addresses(&state.cluster, state.node);
+        if !again && addresses == self.asked {
+            return self.found.clone();
+        }
+        let own = match net.addresses().await {
+            Ok(own) => own,
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot read this node's addresses for S3");
+                return Places::new();
+            }
+        };
+        let floating = fixed.keys().chain(&addresses).map(|v| v.ip);
+        let floating: Vec<_> = floating.collect();
+        self.found = addresses
+            .iter()
+            .filter_map(|v| Some((*v, on_link(&own, v.ip, &floating)?.0)))
+            .collect();
+        self.asked = addresses;
+        self.found.clone()
+    }
+
+    /// 한 바퀴가 끝났다: 아직 붙어 있는 S3 주소의 수를 알린다.
+    fn report(&self, held: &Held, fixed: &Places) {
+        let s3 = held.keys().filter(|(vip, _)| !fixed.contains_key(vip));
+        self.health.round(self.draining, s3.count());
+    }
 }
 
 /// 붙인 VIP(`held`)를 `want`에 맞춘다. 떼지 못한 것은 `held`에 남겨 다음에 다시 뗀다. `record`가 있으면
 /// 붙이기 전에 적고(적지 못하면 붙이지 않는다) 뗀 뒤 지운다. 떼면 아직 도는 알림도 멈춘다.
-async fn sync(
-    net: &Arc<dyn VipNet>,
-    iface: &str,
-    record: Option<&VipRecord>,
-    held: &mut BTreeMap<VipAddress, JoinHandle<()>>,
-    want: &BTreeSet<VipAddress>,
-) {
-    let release: Vec<VipAddress> = held.keys().filter(|v| !want.contains(v)).copied().collect();
-    for vip in release {
+async fn sync(net: &Arc<dyn VipNet>, record: Option<&VipRecord>, held: &mut Held, want: &Places) {
+    let release = held.keys().filter(|(vip, at)| want.get(vip) != Some(at));
+    let release: Vec<(VipAddress, String)> = release.cloned().collect();
+    for place in release {
+        let (vip, iface) = (place.0, place.1.as_str());
         match net.remove(iface, vip).await {
             Ok(()) => {
-                if let Some(announce) = held.remove(&vip) {
+                if let Some(announce) = held.remove(&place) {
                     announce.abort();
                 }
                 tracing::info!(vip = %vip, interface = iface, "VIP released");
@@ -510,44 +602,39 @@ async fn sync(
             }
         }
     }
-    let take: Vec<VipAddress> = want
-        .iter()
-        .filter(|v| !held.contains_key(v))
-        .copied()
-        .collect();
-    for vip in take {
+    for (vip, iface) in want {
+        let (vip, place) = (*vip, (*vip, iface.clone()));
+        if held.contains_key(&place) {
+            continue;
+        }
         if let Some(Err(e)) = record.map(|r| r.add(iface, vip)) {
             tracing::error!(vip = %vip, error = %e, "cannot record the VIP; not adding it");
             continue;
         }
         match net.add(iface, vip).await {
             Ok(_) => {
-                held.insert(vip, announce(net, iface, vip));
-                tracing::info!(vip = %vip, interface = iface, "VIP taken");
+                held.insert(place, announce(net, iface, vip));
+                tracing::info!(vip = %vip, interface = %iface, "VIP taken");
             }
             Err(e) => {
-                tracing::warn!(vip = %vip, interface = iface, error = %e, "cannot add the VIP")
+                tracing::warn!(vip = %vip, interface = %iface, error = %e, "cannot add the VIP")
             }
         }
     }
 }
 
 /// 쥔 VIP를 다시 붙인다(멱등). 밖에서 지워져 다시 붙였으면 다시 알린다.
-async fn restore(
-    net: &Arc<dyn VipNet>,
-    iface: &str,
-    held: &mut BTreeMap<VipAddress, JoinHandle<()>>,
-) {
-    for (vip, task) in held.iter_mut() {
+async fn restore(net: &Arc<dyn VipNet>, held: &mut Held) {
+    for ((vip, iface), task) in held.iter_mut() {
         match net.add(iface, *vip).await {
             Ok(true) => {
-                tracing::warn!(vip = %vip, interface = iface, "the VIP was removed from the interface; added it again");
+                tracing::warn!(vip = %vip, interface = %iface, "the VIP was removed from the interface; added it again");
                 task.abort();
                 *task = announce(net, iface, *vip);
             }
             Ok(false) => {}
             Err(e) => {
-                tracing::warn!(vip = %vip, interface = iface, error = %e, "cannot add the VIP again")
+                tracing::warn!(vip = %vip, interface = %iface, error = %e, "cannot add the VIP again")
             }
         }
     }

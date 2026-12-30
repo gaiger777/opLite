@@ -16,6 +16,7 @@ use orbivisor_peer::pki::{
 use orbivisor_peer::{CertDesk, IssuedCert, Peers};
 use orbivisor_types::audit_sign::KeyCert;
 use orbivisor_types::ca::{CaRequestSpec, CaStep, CertPurpose, NodeCa, SignRequest};
+use orbivisor_types::ceph::{CEPH_NAME, CephSpec};
 use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::host::same_host;
 use orbivisor_types::node::{Node, NodeSpec};
@@ -77,6 +78,18 @@ impl CertKeeper {
         Ok(settings.spec.api_names)
     }
 
+    /// 이 노드의 S3 게이트웨이(계획 195)가 클러스터 CA에게 받을 인증서의 이름. 게이트웨이가 없으면 비어 있다.
+    fn s3_names(&self) -> Result<Vec<String>, String> {
+        let ceph = self.cluster.get_by_name::<CephSpec>(CEPH_NAME);
+        let me = self.cluster.id().0;
+        match ceph.map_err(|e| e.to_string())? {
+            Some(c) if c.status.rgw.contains(&me) => {
+                crate::s3_agent::ca_names(&self.cluster).map_err(|e| e.to_string())
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
     fn request(
         &self,
         purpose: CertPurpose,
@@ -126,6 +139,26 @@ impl CertKeeper {
                 if let Some(why) = why {
                     wants.push(self.request(CertPurpose::Api, names, why)?);
                 }
+            }
+        }
+        let names = self.s3_names()?;
+        if !names.is_empty() {
+            let kept = if reissuing(spec) {
+                rotation::next_s3(&self.pki)
+            } else {
+                ApiTls::load_s3(&self.pki)
+            }
+            .map_err(text)?;
+            let why = match &kept {
+                Some(k) if !signed_api_cert(issuer, &k.cert_pem) => new_ca(),
+                Some(k) if !crate::s3_agent::names_match(&k.cert_pem, &names) => {
+                    Some("the S3 name or addresses changed".into())
+                }
+                Some(k) => reason(&k.cert_pem, &names).map_err(text)?,
+                None => Some("the S3 gateway needs a certificate".into()),
+            };
+            if let Some(why) = why {
+                wants.push(self.request(CertPurpose::S3, names, why)?);
             }
         }
         Ok(wants)
@@ -199,7 +232,14 @@ impl CertKeeper {
             match cert.purpose {
                 CertPurpose::Api => {
                     let key = pending_key(&self.pki, CertPurpose::Api).map_err(text)?;
-                    save_api(&self.pki, &cert.cert_pem, &key, reissuing(spec)).map_err(text)?;
+                    save(
+                        &self.pki,
+                        cert.purpose,
+                        &cert.cert_pem,
+                        &key,
+                        reissuing(spec),
+                    )
+                    .map_err(text)?;
                     tracing::info!("installed the API certificate an administrator signed");
                     if let Some(api) = &self.api {
                         api.notify_one();
@@ -213,7 +253,20 @@ impl CertKeeper {
                     NodeTls::install(&self.pki, &cert.cert_pem).map_err(text)?;
                     restart = true;
                 }
-                CertPurpose::Node | CertPurpose::S3 => {}
+                CertPurpose::S3 => {
+                    // 게이트웨이의 파일은 `S3Agent`가 맞춘다.
+                    let key = pending_key(&self.pki, CertPurpose::S3).map_err(text)?;
+                    save(
+                        &self.pki,
+                        cert.purpose,
+                        &cert.cert_pem,
+                        &key,
+                        reissuing(spec),
+                    )
+                    .map_err(text)?;
+                    tracing::info!("received the S3 certificate an administrator signed");
+                }
+                CertPurpose::Node => {}
             }
         }
         Ok(restart)
@@ -396,19 +449,26 @@ fn reissuing(spec: &ClusterSpec) -> bool {
     matches!(&spec.ca_rotation, Some(r) if r.step == CaStep::Reissue)
 }
 
-/// 받은 API 인증서를 둔다. 교체하는 동안(`next`)의 것은 끝날 때까지 쓰지 않는다.
-fn save_api(dir: &Path, cert_pem: &str, key: &str, next: bool) -> Result<(), PkiError> {
+/// 받은 API나 S3의 인증서를 둔다. 교체하는 동안(`next`)의 것은 끝날 때까지 쓰지 않는다.
+fn save(
+    dir: &Path,
+    purpose: CertPurpose,
+    cert_pem: &str,
+    key: &str,
+    next: bool,
+) -> Result<(), PkiError> {
     let api = ApiTls {
         cert_pem: cert_pem.to_string(),
         key_pem: key.to_string(),
     };
     orbivisor_peer::tls::check_pair(&api.cert_pem, &api.key_pem)?;
-    if next {
-        rotation::save_next_api(dir, &api)?;
-    } else {
-        api.save(dir)?;
+    match (purpose, next) {
+        (CertPurpose::S3, true) => rotation::save_next_s3(dir, &api)?,
+        (CertPurpose::S3, false) => api.save_s3(dir)?,
+        (_, true) => rotation::save_next_api(dir, &api)?,
+        (_, false) => api.save(dir)?,
     }
-    drop_pending_key(dir, CertPurpose::Api)
+    drop_pending_key(dir, purpose)
 }
 
 #[cfg(test)]

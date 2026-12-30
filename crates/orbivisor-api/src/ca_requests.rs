@@ -174,6 +174,8 @@ pub struct CaRequests {
     pub nodes: Vec<NodeHostsView>,
     /// 모든 노드의 API 인증서에 넣는 이름(설정 `api_names`)
     pub api_names: Vec<String>,
+    /// S3 게이트웨이의 인증서에 넣는 이름(클러스터 CA가 내는 S3가 없으면 비어 있다)
+    pub s3_names: Vec<String>,
 }
 
 /// 기다리는 인증서 서명 요청(admin)
@@ -233,6 +235,7 @@ pub async fn list_requests(
         requests,
         nodes,
         api_names: crate::settings::current(&state.cluster)?.spec.api_names,
+        s3_names: crate::s3_agent::ca_names(&state.cluster)?,
     }))
 }
 

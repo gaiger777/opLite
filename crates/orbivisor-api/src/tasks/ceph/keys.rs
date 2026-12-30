@@ -12,19 +12,28 @@ use orbivisor_types::storage::{PoolBackend, StoragePoolSpec};
 use super::Run;
 use crate::ceph_fs::our_mount_user;
 
-/// `Ceph` 리소스의 키를 `change`로 바꾼다(읽은 revision 확인 — 부딪치면 다시 읽어 바꾼다). `change`가 거짓이면 쓰지 않는다.
+/// `Ceph` 리소스의 키를 `change`로 바꾼다([`update_spec`]).
 pub(super) async fn update_keys(
     cluster: &Cluster,
     mut change: impl FnMut(&mut CephKeys) -> Result<bool, String>,
 ) -> Result<CephKeys, String> {
+    let spec = update_spec(cluster, |spec| change(&mut spec.keys)).await?;
+    Ok(spec.keys)
+}
+
+/// `Ceph` 리소스의 스펙을 `change`로 바꾼다(읽은 revision 확인 — 부딪치면 다시 읽어 바꾼다). `change`가 거짓이면 쓰지 않는다.
+pub(super) async fn update_spec(
+    cluster: &Cluster,
+    mut change: impl FnMut(&mut CephSpec) -> Result<bool, String>,
+) -> Result<CephSpec, String> {
     loop {
         let current = cluster
             .get_by_name::<CephSpec>(CEPH_NAME)
             .map_err(|e| e.to_string())?
             .ok_or("no Ceph cluster is set up")?;
         let mut spec = current.spec.clone();
-        if !change(&mut spec.keys)? {
-            return Ok(spec.keys);
+        if !change(&mut spec)? {
+            return Ok(spec);
         }
         match cluster
             .update_spec(
@@ -35,7 +44,7 @@ pub(super) async fn update_keys(
             )
             .await
         {
-            Ok(_) => return Ok(spec.keys),
+            Ok(_) => return Ok(spec),
             Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => continue,
             Err(e) => return Err(e.to_string()),
         }
@@ -104,14 +113,14 @@ impl Run<'_> {
                 .client_next
                 .as_deref()
                 .ok_or("the next key is missing")?;
-            // 파일 시스템이 있으면 새 키도 풀마다의 권한으로 넣는다(계획 194).
-            let narrow = match &self.status().fs {
-                Some(fs) => {
-                    let pools = self.registered_rbd()?;
-                    let caps = self.host.rbd_client_caps(&pools, fs).await;
-                    Some(caps.map_err(|e| e.to_string())?)
-                }
-                None => None,
+            // 파일 시스템이나 S3가 있으면 새 키도 풀마다의 권한으로 넣는다(계획 194·195).
+            let narrow = if self.ceph.narrows_rbd() {
+                let pools = self.registered_rbd()?;
+                let fs = self.status().fs.as_deref();
+                let caps = self.host.rbd_client_caps(&pools, fs).await;
+                Some(caps.map_err(|e| e.to_string())?)
+            } else {
+                None
             };
             self.host
                 .import_client_key(generation, next, narrow.as_deref())

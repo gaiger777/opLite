@@ -12,6 +12,8 @@ use crate::{
 
 /// 새 CA가 낸 API 인증서. 끝낼 때까지 바깥 API는 옛 것을 쓴다.
 const NEXT_API_FILE: &str = "api-next.pem";
+/// 새 CA가 낸 S3 게이트웨이의 인증서(계획 195)
+const NEXT_S3_FILE: &str = "s3-next.pem";
 /// 새 CA로 바꾸기 전의 노드 인증서와 키. 되돌릴 때 다시 쓴다.
 const OLD_NODE_FILE: &str = "node-old.pem";
 /// root가 `orbivisord trust-ca`로 확인한 새 CA의 지문
@@ -143,6 +145,7 @@ pub fn keep_old(dir: &Path, tls: &NodeTls, serve_old: bool) -> Result<(), PkiErr
 /// 옛 노드 인증서로 되돌린다. 바꾼 적이 있어 다시 시작해야 하면 true.
 pub fn restore_old(dir: &Path) -> Result<bool, PkiError> {
     remove(dir, NEXT_API_FILE)?;
+    remove(dir, NEXT_S3_FILE)?;
     for purpose in [
         orbivisor_types::ca::CertPurpose::Node,
         orbivisor_types::ca::CertPurpose::Api,
@@ -169,6 +172,20 @@ pub fn next_api(dir: &Path) -> Result<Option<ApiTls>, PkiError> {
     ApiTls::load_from(dir, NEXT_API_FILE)
 }
 
+/// 새 CA가 낸 S3 게이트웨이의 인증서를 끝낼 때까지 둔다(계획 195). API처럼 그때까지는 옛 CA의 것을 쓴다.
+pub fn save_next_s3(dir: &Path, s3: &ApiTls) -> Result<(), PkiError> {
+    s3.save_as(dir, NEXT_S3_FILE)
+}
+
+pub fn next_s3(dir: &Path) -> Result<Option<ApiTls>, PkiError> {
+    ApiTls::load_from(dir, NEXT_S3_FILE)
+}
+
+pub(crate) fn remove_s3(dir: &Path) -> Result<(), PkiError> {
+    remove(dir, crate::S3_FILE)?;
+    remove(dir, NEXT_S3_FILE)
+}
+
 /// 교체가 끝났거나 되돌렸다. 새 노드 인증서를 쓰고 있으면(옛 것이 남아 있다) 바깥 API도 새 인증서로 바꾼다(없으면 남긴 옛 것을
 /// 지운다). 옛 노드 인증서는 끝에 지우므로 도중에 죽어도 다시 부르면 된다.
 pub fn settle(dir: &Path) -> Result<(), PkiError> {
@@ -181,8 +198,11 @@ pub fn settle(dir: &Path) -> Result<(), PkiError> {
             // 바깥 API가 옛 노드 인증서를 쓰고 있었다.
             remove(dir, API_FILE)?;
         }
+        if next_s3(dir)?.is_some() {
+            std::fs::rename(dir.join(NEXT_S3_FILE), dir.join(crate::S3_FILE))?;
+        }
     }
-    for name in [NEXT_API_FILE, CONFIRMED_FILE, OLD_NODE_FILE] {
+    for name in [NEXT_API_FILE, NEXT_S3_FILE, CONFIRMED_FILE, OLD_NODE_FILE] {
         remove(dir, name)?;
     }
     std::fs::File::open(dir)?.sync_all()?;
@@ -319,6 +339,45 @@ mod tests {
                 settle(&dir).unwrap();
                 assert!(next_api(&dir).unwrap().is_none());
             }
+        }
+    }
+
+    /// S3의 새 인증서는 교체가 끝날 때 바뀌고, 되돌리면 버린다.
+    #[test]
+    fn the_s3_certificate_changes_only_when_the_rotation_ends() {
+        let (old, new) = two();
+        let id = Uuid::now_v7();
+        let names = ["s3.example.com".to_string()];
+        for finish in [false, true] {
+            let (_root, dir, tls) = saved(&old, id);
+            let first = crate::s3_cert(&old, &names).unwrap();
+            first.save_s3(&dir).unwrap();
+            let next = crate::s3_cert(&new, &names).unwrap();
+            save_next_s3(&dir, &next).unwrap();
+            let key = pending_key(&dir, CertPurpose::Node).unwrap();
+            let csr = csr_for_key(&key).unwrap();
+            let cert = new.sign_node(&csr, id, &["127.0.0.1".into()]).unwrap();
+            keep_old(&dir, &tls, true).unwrap();
+            NodeTls::install(&dir, &cert).unwrap();
+            let served = || ApiTls::load_s3(&dir).unwrap().unwrap().cert_pem;
+            assert_eq!(served().trim(), first.cert_pem.trim());
+            if finish {
+                settle(&dir).unwrap();
+                assert_eq!(served().trim(), next.cert_pem.trim());
+            } else {
+                restore_old(&dir).unwrap();
+                settle(&dir).unwrap();
+                assert_eq!(served().trim(), first.cert_pem.trim());
+            }
+            assert!(next_s3(&dir).unwrap().is_none());
+            pending_key(&dir, CertPurpose::S3).unwrap();
+            ApiTls::remove_s3(&dir).unwrap();
+            let left: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|f| f.unwrap().file_name().into_string().unwrap())
+                .filter(|f| f.contains("s3"))
+                .collect();
+            assert!(left.is_empty(), "{left:?}");
         }
     }
 

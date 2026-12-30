@@ -61,6 +61,37 @@ impl fmt::Display for VipAddress {
     }
 }
 
+/// IPv4 주소를 한 줄에 하나씩 보이는 `ip`의 인자
+pub(crate) const LIST_ADDRESSES: &[&str] = &["-o", "-4", "addr", "show"];
+
+/// `ip -o -4 addr show`의 (인터페이스, 주소)들. 루프백은 뺀다.
+pub fn parse_addresses(lines: &str) -> Vec<(String, VipAddress)> {
+    let one = |line: &str| {
+        let mut fields = line.split_whitespace().skip(1);
+        let (iface, family, cidr) = (fields.next()?, fields.next()?, fields.next()?);
+        let iface = iface.split('@').next()?.to_string();
+        (family == "inet").then_some((iface, cidr.parse().ok()?))
+    };
+    lines.lines().filter_map(one).collect()
+}
+
+/// 제 서브넷에 `ip`가 드는 주소(서브넷이 가장 좁은 것). `skip`은 노드의 주소가 아니라 옮겨 다니는 VIP들이다.
+pub fn on_link(
+    addresses: &[(String, VipAddress)],
+    ip: Ipv4Addr,
+    skip: &[Ipv4Addr],
+) -> Option<(String, Ipv4Addr)> {
+    let same = |a: &VipAddress| {
+        let mask = u32::MAX << (32 - u32::from(a.prefix));
+        (u32::from(a.ip) ^ u32::from(ip)) & mask == 0
+    };
+    addresses
+        .iter()
+        .filter(|(_, a)| a.ip != ip && !skip.contains(&a.ip) && same(a))
+        .max_by_key(|(_, a)| a.prefix)
+        .map(|(iface, a)| (iface.clone(), a.ip))
+}
+
 /// VIP를 붙이고 떼는 호스트 조작. 시험에서 바꿔 끼울 수 있게 트레이트로 둔다.
 #[async_trait]
 pub trait VipNet: Send + Sync {
@@ -70,6 +101,8 @@ pub trait VipNet: Send + Sync {
     async fn remove(&self, interface: &str, vip: VipAddress) -> Result<(), DriverError>;
     /// 이웃의 ARP 캐시가 이 노드를 가리키도록 gratuitous ARP를 보낸다.
     async fn announce(&self, interface: &str, vip: VipAddress) -> Result<(), DriverError>;
+    /// 이 노드의 인터페이스마다의 IPv4 주소(붙인 VIP도 든다)
+    async fn addresses(&self) -> Result<Vec<(String, VipAddress)>, DriverError>;
 }
 
 /// iproute2와 `arping`으로 VIP를 다룬다.
@@ -253,6 +286,12 @@ impl VipNet for IpVip {
         }
         .map(|_| ())
     }
+
+    async fn addresses(&self) -> Result<Vec<(String, VipAddress)>, DriverError> {
+        let args: Vec<String> = LIST_ADDRESSES.iter().map(|a| a.to_string()).collect();
+        let out = run("ip", &netns_args(self.netns.as_deref(), &args)).await?;
+        Ok(parse_addresses(&out))
+    }
 }
 
 #[cfg(test)]
@@ -293,6 +332,41 @@ mod tests {
         let toml: VipAddress = serde_json::from_value(serde_json::json!("10.0.0.5/24")).unwrap();
         assert_eq!(toml, vip("10.0.0.5/24"));
         assert!(serde_json::from_value::<VipAddress>(serde_json::json!("x")).is_err());
+    }
+
+    #[test]
+    fn an_address_belongs_to_the_interface_whose_subnet_has_it() {
+        let lines = "\
+1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever preferred_lft forever
+2: eth0    inet 192.168.0.181/24 brd 192.168.0.255 scope global eth0\\       valid_lft forever
+2: eth0    inet 192.168.0.200/32 scope global eth0\\       valid_lft forever
+3: eth1@if7    inet 10.10.0.1/16 brd 10.10.255.255 scope global eth1\\       valid_lft forever
+4: br0    inet 10.10.5.1/24 scope global br0\\       valid_lft forever
+";
+        let all = parse_addresses(lines);
+        let at = |iface: &str, a: &str| (iface.to_string(), vip(a));
+        assert_eq!(
+            all,
+            [
+                at("eth0", "192.168.0.181/24"),
+                at("eth0", "192.168.0.200/32"),
+                at("eth1", "10.10.0.1/16"),
+                at("br0", "10.10.5.1/24"),
+            ]
+        );
+        let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        let on = |a: &str, skip: &[Ipv4Addr]| on_link(&all, ip(a), skip);
+        assert_eq!(
+            on("192.168.0.210", &[]),
+            Some(("eth0".into(), ip("192.168.0.181")))
+        );
+        // 가장 좁은 서브넷이 이긴다.
+        assert_eq!(on("10.10.5.9", &[]).unwrap().0, "br0");
+        assert_eq!(on("10.10.6.9", &[]).unwrap().0, "eth1");
+        // 이미 붙은 주소 자신과 다른 VIP로는 고르지 않는다.
+        assert_eq!(on("192.168.0.200", &[]).unwrap().1, ip("192.168.0.181"));
+        assert_eq!(on("192.168.0.210", &[ip("192.168.0.181")]), None);
+        assert_eq!(on("172.16.0.1", &[]), None);
     }
 
     #[test]
@@ -368,6 +442,10 @@ mod tests {
         }
 
         async fn announce(&self, _: &str, _: VipAddress) -> Result<(), DriverError> {
+            unreachable!()
+        }
+
+        async fn addresses(&self) -> Result<Vec<(String, VipAddress)>, DriverError> {
             unreachable!()
         }
     }

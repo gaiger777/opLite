@@ -622,3 +622,5 @@
 1 542c8a1ea0d49a226683e1da2b9e54cf21d561ba7b6007f4c7e1f20eff847bff
 # 계획 195 1부: S3 게이트웨이(CephSpec.s3, CephStatus의 rgw·s3_trouble, 그 Task, 인증서의 쓰임 s3와 설치 자리 s3 — 모든 노드에 ceph-s3가 있을 때만 저장한다) → 같은 번호
 1 9ed57c2f7718f320e96896842820d7c0a3bea2cfb15511c7c2c3f21d3d901ae8
+# 계획 195: S3 게이트웨이(CephSpec.s3, CephStatus.rgw, 인증서의 용도 s3, 그 Task — 모든 노드에 ceph-s3가 있을 때만 저장한다) → 같은 번호
+1 05e44c25dfe98282476f157812be9472d7ff7bdf8bb0a4ed2dd186ff68d67cdb

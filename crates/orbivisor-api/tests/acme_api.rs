@@ -15,7 +15,9 @@ use orbivisor_api::ApiCertAgent;
 use orbivisor_api::acme::AcmeNodeConfig;
 use orbivisor_api::acme::dns::{DnsEndpoints, Provider};
 use orbivisor_types::acme::{AcmeDnsSpec, CertificateSpec, Http01Answer, IssuedCert, Secret};
-use orbivisor_types::node::{ACME, HTTP01};
+use orbivisor_types::ceph::{CEPH_NAME, CephCluster, CephKeys, CephSpec};
+use orbivisor_types::node::{ACME, HTTP01, NodeSpec};
+use orbivisor_types::resource::Resource;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -219,6 +221,46 @@ async fn accounts_dns_and_certificates_are_redacted_and_checked() {
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
+}
+
+/// S3(계획 195)의 이름은 S3 주소를 가리키므로 게이트웨이 노드만 HTTP-01에 답하면 된다. 게이트웨이가 없으면 받을 수 없다.
+#[tokio::test]
+async fn an_s3_certificate_is_answered_by_the_gateway_nodes() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    seed_account(&env.cluster, "le", "https://127.0.0.1:1/dir").await;
+    // 게이트웨이가 아닌 노드는 포트 80을 듣지 않아도 된다.
+    let mut other = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    other.id = uuid::Uuid::now_v7();
+    other.name = "node2".into();
+    env.cluster.create(&other).await.unwrap();
+    let post = || {
+        let body = json!({ "name": "s3", "account": "le", "names": ["s3.example.com"], "install": "s3",
+            "scope": { "kind": "shared" }, "challenge": { "kind": "http01" } });
+        admin.post("/certificates", body)
+    };
+    let refused = |(status, body): (StatusCode, Value), why: &str| {
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let said = body["message"].as_str().unwrap();
+        assert!(said.contains(why), "{said}");
+        said.to_string()
+    };
+    refused(post().await, "enable S3 first, or use DNS-01");
+    let spec = CephSpec {
+        fsid: uuid::Uuid::now_v7(),
+        public_network: "10.0.0.0/24".parse().unwrap(),
+        cluster_network: None,
+        keys: CephKeys::default(),
+        s3: None,
+    };
+    let mut ceph: CephCluster = Resource::new(CEPH_NAME, spec);
+    ceph.status.rgw = vec![env.node];
+    env.cluster.create(&ceph).await.unwrap();
+    let said = refused(post().await, "node1");
+    assert!(!said.contains("node2"), "{said}");
+    add_feature(&env.cluster, env.node, HTTP01).await;
+    let (status, body) = post().await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
 /// 리뷰 2: 인증서·노드(칸)마다 주문은 하나 — 함께 잡으면 하나만 되고, 진 Task는 주문하지 않고 맡긴다. 지금 갱신은 살아

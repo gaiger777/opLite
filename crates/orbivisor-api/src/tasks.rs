@@ -430,6 +430,8 @@ pub struct TaskRunnerConfig {
     pub replica_dir: Option<PathBuf>,
     /// 이 노드에서 Ceph를 세우는 단계들(opld `[ceph]`). 없으면 Ceph Task는 실패한다.
     pub ceph: Option<Arc<CephHost>>,
+    /// 이 노드의 S3 게이트웨이(계획 195). 없으면 게이트웨이 Task는 실패한다.
+    pub s3: Option<Arc<crate::s3_agent::S3Gateway>>,
     /// 이 노드에서 OVN을 세우는 단계들(opld `[sdn]`, 계획 65). 없으면 SDN Task는 실패한다.
     pub sdn: Option<Arc<OvnHost>>,
     /// URL에서 받기(`volume-download`)가 루프백·링크 로컬·사설망 주소에서도 받는지(opld `[download] allow_private`,
@@ -526,6 +528,7 @@ impl TaskRunnerConfig {
             replication_stall: migrate::DISK_STALL,
             replica_dir: None,
             ceph: None,
+            s3: None,
             sdn: None,
             download_allow_private: false,
             state_dir_min_age: firmware::STATE_DIR_MIN_AGE,

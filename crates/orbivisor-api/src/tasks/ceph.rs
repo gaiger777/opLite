@@ -29,6 +29,7 @@ use crate::resources::{check_name, check_pool_spec};
 
 mod fs;
 mod keys;
+mod s3;
 
 /// Ceph Task를 돌린다.
 pub(super) async fn perform(ctx: &Ctx, task: &Task) -> Result<(), String> {
@@ -87,6 +88,16 @@ pub(super) async fn perform(ctx: &Ctx, task: &Task) -> Result<(), String> {
             policy,
             mds,
         } => run.create_fs(name, *size, policy, mds).await,
+        TaskOp::CephRgwAdd => run.add_rgw().await,
+        TaskOp::CephRgwRemove => run.remove_rgw().await,
+        TaskOp::CephS3Enable {
+            s3,
+            size,
+            policy,
+            nodes,
+        } => run.enable_s3(s3, *size, policy, nodes).await,
+        TaskOp::CephS3Set { s3 } => run.set_s3(s3).await,
+        TaskOp::CephS3Disable => run.disable_s3().await,
         op => Err(format!("{op:?} is not a Ceph task")),
     }
 }
@@ -115,8 +126,12 @@ pub(super) async fn finished(ctx: &Ctx, task: &Task, error: Option<&str>) {
     if let Err(e) = result {
         tracing::warn!(error = %e, "cannot record the end of a Ceph task");
     }
-    // MDS Task가 둔 admin 키링은 어떻게 끝났든(도는 중에 데몬이 다시 시작했어도) 남기지 않는다.
-    if matches!(task.spec.op, TaskOp::CephMdsAdd | TaskOp::CephMdsRemove)
+    // MDS와 게이트웨이의 Task가 둔 admin 키링은 어떻게 끝났든(도는 중에 데몬이 다시 시작했어도) 남기지 않는다.
+    let borrows = matches!(
+        task.spec.op,
+        TaskOp::CephMdsAdd | TaskOp::CephMdsRemove | TaskOp::CephRgwAdd | TaskOp::CephRgwRemove
+    );
+    if borrows
         && let Some(host) = &ctx.config.ceph
         && let Err(e) = drop_admin_keyring(&ctx.cluster, host, task.spec.node)
     {
@@ -631,24 +646,13 @@ impl Run<'_> {
         }
 
         self.stage("creating-pool").await;
-        let tree = self
-            .host
-            .ceph(&["osd", "tree", "--format", "json"])
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut hosts: Vec<String> = parse_osd_tree(&tree)?
-            .into_iter()
-            .filter(|o| o.up)
-            .map(|o| o.host)
-            .collect();
-        hosts.sort();
-        hosts.dedup();
+        let osd_hosts = self.osd_hosts().await?;
         self.host
             .create_pool(&PoolPlan {
                 pool: pool.to_string(),
                 name: name.to_string(),
                 size,
-                osd_hosts: hosts.len() as u32,
+                osd_hosts,
                 policy,
             })
             .await
@@ -673,6 +677,23 @@ impl Run<'_> {
             )),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    /// OSD가 up인 호스트의 수
+    async fn osd_hosts(&self) -> Result<u32, String> {
+        let tree = self
+            .host
+            .ceph(&["osd", "tree", "--format", "json"])
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut hosts: Vec<String> = parse_osd_tree(&tree)?
+            .into_iter()
+            .filter(|o| o.up)
+            .map(|o| o.host)
+            .collect();
+        hosts.sort();
+        hosts.dedup();
+        Ok(hosts.len() as u32)
     }
 
     /// `ceph-pool-change`(계획 131-1): 이미 있는 Ceph 풀의 자리·size·min_size를 바꾼다(API가 확인한 값). 재조정은 기다리지 않는다.
@@ -987,6 +1008,9 @@ impl Run<'_> {
             if self.status().mds.contains(&self.me.id) {
                 packages.push(orbivisor_driver::ceph::fs::MDS_PACKAGE.into());
             }
+            if self.status().rgw.contains(&self.me.id) {
+                packages.push(orbivisor_driver::ceph::rgw::RGW_PACKAGE.into());
+            }
             let version = self
                 .host
                 .upgrade_packages(&packages)
@@ -1011,9 +1035,8 @@ impl Run<'_> {
                     self.host.restart_daemon(*daemon, &name).await
                 }
                 CephDaemon::Rgw => {
-                    self.stage("restarting-gateway").await;
-                    let name = orbivisor_types::s3::rgw_name(&name);
-                    self.host.restart_daemon(*daemon, &name).await
+                    self.restart_rgw().await?;
+                    Ok(())
                 }
                 CephDaemon::Osd => {
                     self.stage("restarting-osds").await;
@@ -1122,6 +1145,8 @@ impl Run<'_> {
             self.wait_clean().await?;
         }
         self.restart_mds(&nodes, upgrade, &mut upgraded).await?;
+        self.restart_gateways(&nodes, upgrade, &mut upgraded)
+            .await?;
         if upgrade {
             let version = self.host.ceph_version().await.map_err(|e| e.to_string())?;
             let release = version.release();

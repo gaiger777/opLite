@@ -179,7 +179,8 @@ fn sync(cluster: &Cluster, node: Uuid, host: &CephHost) -> Option<u32> {
     let daemon = status.mons.iter().any(|m| m.node == node)
         || status.mgrs.contains(&node)
         || status.osd_nodes.contains(&node)
-        || status.mds.contains(&node);
+        || status.mds.contains(&node)
+        || status.rgw.contains(&node);
     if !daemon {
         return written;
     }
@@ -213,6 +214,12 @@ fn represents(ceph: &CephCluster, nodes: &[Node], me: Uuid) -> bool {
     mons.filter(|id| online(*id)).min() == Some(me)
 }
 
+/// 지금도 RBD 클라이언트 키의 권한을 좁히는 클러스터인지. 읽지 못하면 그렇다고 본다.
+async fn still_narrow(cluster: &Cluster) -> bool {
+    let _ = cluster.read_index(RESUBSCRIBE).await;
+    !matches!(cluster.get_by_name::<CephSpec>(CEPH_NAME), Ok(Some(c)) if !c.narrows_rbd())
+}
+
 /// 대표 노드가 CephFS가 있는 Ceph를 맞춘다(계획 194): RBD 클라이언트 키의 권한(클라이언트 이름들, 셈한 권한 — `applied`와 다를 때만)과
 /// 상태 `fs_trouble`. 실패는 로그만 남긴다(다음에 다시 한다).
 async fn sync_fs(cluster: &Cluster, me: Uuid, host: &CephHost, applied: &mut Option<RbdCaps>) {
@@ -225,14 +232,13 @@ async fn sync_fs(cluster: &Cluster, me: Uuid, host: &CephHost, applied: &mut Opt
     ) else {
         return;
     };
-    let fs = match &ceph.status.fs {
-        Some(fs) if ceph.status.phase == CephPhase::Ready && represents(&ceph, &nodes, me) => fs,
-        _ => {
-            // 대표가 바뀌는 사이에 다른 노드가 바꿨을 수 있다.
-            *applied = None;
-            return;
-        }
-    };
+    let ready = ceph.status.phase == CephPhase::Ready && represents(&ceph, &nodes, me);
+    if !ready || !ceph.narrows_rbd() {
+        // 대표가 바뀌는 사이에 다른 노드가 바꿨을 수 있다.
+        *applied = None;
+        return;
+    }
+    let fs = ceph.status.fs.as_deref();
     match crate::ceph::managed_rbd_pools(cluster, host) {
         Ok(pools) => {
             let pools: Vec<String> = pools.into_iter().map(|(_, ceph)| ceph).collect();
@@ -241,7 +247,12 @@ async fn sync_fs(cluster: &Cluster, me: Uuid, host: &CephHost, applied: &mut Opt
                 let wanted = (entities, host.rbd_client_caps(&pools, fs).await?);
                 if applied.as_ref() != Some(&wanted) {
                     host.narrow_rbd_clients(&wanted.0, &wanted.1).await?;
-                    *applied = Some(wanted);
+                    // 그사이 S3를 껐으면 Task가 되돌린 권한을 다시 좁혔을 수 있다.
+                    if still_narrow(cluster).await {
+                        *applied = Some(wanted);
+                    } else {
+                        host.widen_rbd_clients(&wanted.0).await?;
+                    }
                 }
                 Ok::<_, CephError>(())
             };
@@ -251,7 +262,7 @@ async fn sync_fs(cluster: &Cluster, me: Uuid, host: &CephHost, applied: &mut Opt
         }
         Err(e) => tracing::warn!(error = %e, "cannot read the storage pools"),
     }
-    if ceph.spec.keys.fs.is_none() {
+    if ceph.spec.keys.fs.is_none() && ceph.status.rgw.is_empty() {
         return;
     }
     match crate::ceph_fs::still_wide(cluster, ceph.status.wide.clone()) {
@@ -269,6 +280,9 @@ async fn sync_fs(cluster: &Cluster, me: Uuid, host: &CephHost, applied: &mut Opt
         Ok(_) => {}
         Err(e) => tracing::warn!(error = %e, "cannot read the VMs"),
     }
+    let Some(fs) = fs.filter(|_| ceph.spec.keys.fs.is_some()) else {
+        return;
+    };
     match host.fs_trouble(fs).await {
         Ok(trouble) if trouble != ceph.status.fs_trouble => {
             let written = crate::tasks::update_ceph_status(cluster, move |s| {

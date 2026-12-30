@@ -5,9 +5,13 @@ mod common;
 use common::acme::{TestCa, seed_account};
 use common::{Client, Env, sdn};
 use orbivisor_types::acme::{CertificateSpec, IssuedCert, Secret};
+use orbivisor_types::ceph::{CEPH_NAME, CephKeys, CephSpec};
 use orbivisor_types::container::{NodeContainers, NodeIsolation};
+use orbivisor_types::lb_proxy::LbCertRef;
 use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::node::{LB_TLS, NodeSpec};
+use orbivisor_types::resource::Resource;
+use orbivisor_types::s3::CephS3;
 use orbivisor_types::tls_certificate::TlsCertificateSpec;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -362,4 +366,60 @@ async fn manifests_name_the_certificates_and_keep_the_key() {
     assert_eq!(named, &json!({ "uploaded": "web" }));
     let same = plan(docs).await;
     assert_eq!(same["summary"]["unchanged"], 2, "{same}");
+}
+
+/// S3 게이트웨이(계획 195)가 쓰는 인증서는 지우거나 다른 용도로 돌리지 못한다. 쓰지 않게 되면 지울 수 있다.
+#[tokio::test]
+async fn a_certificate_in_use_by_s3_cannot_be_deleted() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    seed_account(&env.cluster, "le", "https://127.0.0.1:1/dir").await;
+    let (chain, key) = TestCa::new("corp").issue(&["s3.example.com"]);
+    let body = json!({ "name": "web", "spec": { "chain_pem": chain, "key_pem": key } });
+    let uploaded = ok(admin.post("/tls-certificates", body).await)["id"].clone();
+    let dns = json!({ "name": "cf", "provider": { "kind": "cloudflare", "api_token": "t" }, "zones": ["example.com"] });
+    ok(admin.post("/acme-dns", dns).await);
+    let body = json!({ "name": "s3", "account": "le", "names": ["s3.example.com"], "install": "s3",
+        "scope": { "kind": "shared" }, "challenge": { "kind": "dns01", "dns": "cf" } });
+    let acme = ok(admin.post("/certificates", body).await)["id"].clone();
+    let id = |v: &Value| v.as_str().unwrap().parse().unwrap();
+
+    let s3 = |certificate| CephSpec {
+        fsid: uuid::Uuid::now_v7(),
+        public_network: "10.0.0.0/24".parse().unwrap(),
+        cluster_network: None,
+        keys: CephKeys::default(),
+        s3: Some(CephS3 {
+            host: "s3.example.com".into(),
+            addresses: vec!["10.0.0.50/24".into()],
+            port: 443,
+            certificate: Some(certificate),
+        }),
+    };
+    let ceph = Resource::new(CEPH_NAME, s3(LbCertRef::Uploaded(id(&uploaded))));
+    env.cluster.create(&ceph).await.unwrap();
+    let used = "certificate_in_use";
+    let gone = admin.delete("/tls-certificates/web").await;
+    let why = refused(gone, StatusCode::CONFLICT, used);
+    assert!(why.contains("the S3 gateway"), "{why}");
+
+    let next = s3(LbCertRef::Acme(id(&acme)));
+    let write = (env.cluster).update_spec(ceph.id, None, Default::default(), &next);
+    write.await.unwrap();
+    ok(admin.delete("/tls-certificates/web").await);
+    refused(
+        admin.delete("/certificates/s3").await,
+        StatusCode::CONFLICT,
+        used,
+    );
+    let patch = |body: Value| admin.patch("/certificates/s3", body, None);
+    for install in ["none", "load_balancer"] {
+        let turned = patch(json!({ "install": install })).await;
+        refused(turned, StatusCode::CONFLICT, used);
+    }
+    ok(patch(json!({ "profile": "shortlived" })).await);
+
+    env.cluster.delete::<CephSpec>(ceph.id, None).await.unwrap();
+    ok(patch(json!({ "install": "none" })).await);
+    ok(admin.delete("/certificates/s3").await);
 }

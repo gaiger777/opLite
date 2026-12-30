@@ -18,6 +18,14 @@ use crate::vm::{Vm, VmPhase};
 
 pub type CephCluster = Resource<CephSpec, CephStatus>;
 
+impl CephCluster {
+    /// RBD 클라이언트 키의 권한을 풀마다로 좁히는 클러스터인지. 풀을 정하지 않은 `profile rbd`는 파일 시스템(계획 194)과 S3(계획
+    /// 195)의 풀도 읽고 쓴다.
+    pub fn narrows_rbd(&self) -> bool {
+        self.status.fs.is_some() || self.spec.s3.is_some()
+    }
+}
+
 /// `CephCluster` 리소스의 이름(클러스터에 하나뿐)
 pub const CEPH_NAME: &str = "ceph";
 /// 노드가 RBD 풀에 붙는 Ceph 사용자(`client.orbivisor`)의 id(0세대 — 키를 바꾸면 [`client_id`])

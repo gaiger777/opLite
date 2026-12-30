@@ -113,7 +113,7 @@ pub use tpm::{
     KeepFirmware, SwtpmConfig, adopt_firmware_epoch, firmware_epoch_differs, read_firmware_epoch,
     tpm_state_path, vm_tpm_dir, write_firmware_epoch,
 };
-pub use vip::{IpVip, VipAddress, VipNet, VipRecord, release_recorded};
+pub use vip::{IpVip, VipAddress, VipNet, VipRecord, on_link, parse_addresses, release_recorded};
 pub use wake::{
     CommandHostPower, HostPower, MemoryHostPower, MemoryWakeSender, UdpWakeSender, WakeSender,
 };

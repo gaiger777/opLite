@@ -206,6 +206,16 @@ impl CephHost {
         Ok(opened)
     }
 
+    /// 이 노드의 인터페이스마다의 IPv4 주소
+    pub async fn addresses(&self) -> Result<Vec<(String, crate::vip::VipAddress)>, CephError> {
+        let out = self
+            .run_ok(&Cmd::new("ip", crate::vip::LIST_ADDRESSES))
+            .await?;
+        Ok(crate::vip::parse_addresses(&String::from_utf8_lossy(
+            &out.stdout,
+        )))
+    }
+
     /// `addr`가 있는 인터페이스의 firewalld 영역(영역이 없는 인터페이스는 기본 영역). 그런 인터페이스가 없으면 None
     async fn firewall_zone(&self, addr: IpAddr) -> Result<Option<String>, CephError> {
         let addrs = self.exec(&Cmd::new("ip", &["-o", "addr", "show"])).await?;

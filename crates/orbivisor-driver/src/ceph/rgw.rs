@@ -8,7 +8,9 @@ use orbivisor_types::ceph::CephPoolPolicy;
 use orbivisor_types::s3::CephS3;
 use serde_json::Value;
 
-use super::host::{CephError, CephHost, make_dir, path_str, write_file};
+use super::host::{
+    CephError, CephHost, io_at, make_dir, path_str, read_optional, remove_dir, write_file,
+};
 use super::json::{PoolLs, parse_pool_ls};
 use super::maintenance::valid_ceph_name;
 use super::runner::Cmd;
@@ -35,7 +37,20 @@ pub const POOLS: [&str; 7] = [
 /// 작은 풀의 PG 수. 기본(32)으로 일곱을 만들면 OSD가 셋인 클러스터에서 OSD마다의 PG 상한에 걸린다. 나중에는 Ceph가 맞춘다.
 const SMALL_PGS: &str = "8";
 /// 멈추는 데 25초쯤 걸리므로(정상 종료) 유닛을 다루는 명령은 넉넉히 기다린다.
-const UNIT_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const UNIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// 게이트웨이의 인증서와 개인 키
+const CERT_FILE: &str = "tls.pem";
+/// Orbivisor가 게이트웨이마다 적는 설정
+const SETTINGS: [&str; 7] = [
+    "rgw_dns_name",
+    "rgw_frontends",
+    "rgw_realm",
+    "rgw_zonegroup",
+    "rgw_zone",
+    "rgw_enable_apis",
+    "rgw_run_sync_thread",
+];
 
 /// 만들 객체 풀
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,7 +234,8 @@ impl CephHost {
         self.paths.var_lib_ceph.join(format!("radosgw/ceph-{name}"))
     }
 
-    /// 게이트웨이의 인증서와 개인 키를 한 파일로 쓴다(바뀌었으면 참). 게이트웨이가 알아서 다시 읽는다.
+    /// 게이트웨이의 인증서와 개인 키를 한 파일로 쓴다(바뀌었으면 참). 게이트웨이가 알아서 다시 읽는다. 아무 때나 읽으므로 주인까지
+    /// 맞춘 새 파일을 만들어 한 번에 바꾼다.
     pub async fn write_rgw_cert(
         &self,
         name: &str,
@@ -229,51 +245,84 @@ impl CephHost {
         check_name(name)?;
         let dir = self.rgw_dir(name);
         make_dir(&dir, 0o700)?;
+        let (file, next) = (dir.join(CERT_FILE), dir.join("tls.pem.next"));
         let text = format!("{}\n{}\n", chain_pem.trim_end(), key_pem.trim_end());
-        let changed = write_file(&dir.join("tls.pem"), text.as_bytes(), 0o600)?;
-        if changed {
-            self.chown(&dir, true).await?;
+        if read_optional(&file)?.as_deref() == Some(text.as_str()) {
+            return Ok(false);
         }
-        Ok(changed)
+        write_file(&next, text.as_bytes(), 0o600)?;
+        self.chown(&next, false).await?;
+        std::fs::rename(&next, &file).map_err(|e| io_at(&file, e))?;
+        Ok(true)
     }
 
-    /// 게이트웨이 `name`의 설정을 Ceph에 적는다. 이름과 포트는 다시 켜야 듣는다.
-    pub async fn configure_rgw(&self, name: &str, s3: &CephS3) -> Result<(), CephError> {
-        check_name(name)?;
-        let who = entity(name);
-        let cert = path_str(&self.rgw_dir(name).join("tls.pem"));
-        for (key, value) in [
-            ("rgw_realm", REALM.to_string()),
+    /// 게이트웨이 `name`의 설정. 이름과 포트는 다시 켜야 듣는다.
+    fn rgw_settings(&self, name: &str, s3: &CephS3) -> [(&'static str, String); 7] {
+        let cert = path_str(&self.rgw_dir(name).join(CERT_FILE));
+        [
+            ("rgw_dns_name", s3.host.clone()),
+            ("rgw_frontends", frontends(&cert, s3.port)),
+            ("rgw_realm", REALM.into()),
             ("rgw_zonegroup", REALM.into()),
             ("rgw_zone", ZONE.into()),
             // 외부로는 S3만. 관리 API(`/admin`)와 Swift를 끈다.
             ("rgw_enable_apis", "s3".into()),
-            ("rgw_dns_name", s3.host.clone()),
             // 다른 사이트로 복제하지 않는다.
             ("rgw_run_sync_thread", "false".into()),
-            ("rgw_frontends", frontends(&cert, s3.port)),
-        ] {
-            self.ceph(&["config", "set", &who, key, &value]).await?;
+        ]
+    }
+
+    /// 이 노드에 게이트웨이 `name`을 만든 적이 있는지
+    pub fn has_rgw(&self, name: &str) -> bool {
+        self.rgw_dir(name).join("keyring").exists()
+    }
+
+    /// 도는 게이트웨이 `name`이 `s3`과 다른 이름이나 포트로 떴는지. 그러면 [`stop_rgw`](Self::stop_rgw) 뒤에
+    /// [`create_rgw`](Self::create_rgw)를 부른다: 멈춘 뒤에 설정을 적으므로 도중에 끊겨도 다시 하면 이어진다.
+    pub async fn rgw_changed(&self, name: &str, s3: &CephS3) -> Result<bool, CephError> {
+        check_name(name)?;
+        let unit = format!("ceph-radosgw@{name}");
+        let active = Cmd::new("systemctl", &["is-active", &unit]);
+        if !self.has_rgw(name) || !self.exec(&active).await?.success() {
+            return Ok(false);
         }
-        Ok(())
+        for (key, value) in &self.rgw_settings(name, s3)[..2] {
+            let now = self.ceph(&["config", "get", &entity(name), key]).await?;
+            if String::from_utf8_lossy(&now).trim() != value {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 이 노드의 게이트웨이 `name`을 멈춘다. 받은 요청을 마치느라 25초쯤 걸린다.
+    pub async fn stop_rgw(&self, name: &str) -> Result<(), CephError> {
+        check_name(name)?;
+        let unit = format!("ceph-radosgw@{name}");
+        self.run_ok(&Cmd::new("systemctl", &["stop", &unit]).timeout(UNIT_TIMEOUT))
+            .await
+            .map(drop)
     }
 
     /// 이 노드에 게이트웨이 `name`을 만들고 켠다. 인증서([`write_rgw_cert`](Self::write_rgw_cert))가 먼저 있어야 한다.
     pub async fn create_rgw(&self, name: &str, s3: &CephS3) -> Result<(), CephError> {
         check_name(name)?;
         let dir = self.rgw_dir(name);
-        if !dir.join("tls.pem").exists() {
+        if !dir.join(CERT_FILE).exists() {
             return Err(CephError::Command(format!(
                 "the gateway {name} has no certificate yet"
             )));
         }
-        self.configure_rgw(name, s3).await?;
+        let who = entity(name);
+        for (key, value) in self.rgw_settings(name, s3) {
+            self.ceph(&["config", "set", &who, key, &value]).await?;
+        }
         let keyring = dir.join("keyring");
         if !keyring.exists() {
             self.ceph(&[
                 "auth",
                 "get-or-create",
-                &entity(name),
+                &who,
                 "mon",
                 "allow r",
                 "osd",
@@ -304,18 +353,10 @@ impl CephHost {
         let unit = format!("ceph-radosgw@{name}");
         self.run_ok(&Cmd::new("systemctl", &["disable", "--now", &unit]).timeout(UNIT_TIMEOUT))
             .await?;
-        super::host::remove_dir(&self.rgw_dir(name))?;
+        remove_dir(&self.rgw_dir(name))?;
         // 없는 키와 없는 설정을 지우는 것은 Ceph가 성공으로 답한다.
         self.ceph(&["auth", "del", &entity(name)]).await?;
-        for key in [
-            "rgw_realm",
-            "rgw_zonegroup",
-            "rgw_zone",
-            "rgw_enable_apis",
-            "rgw_dns_name",
-            "rgw_run_sync_thread",
-            "rgw_frontends",
-        ] {
+        for key in SETTINGS {
             self.ceph(&["config", "rm", &entity(name), key]).await?;
         }
         Ok(())
@@ -642,6 +683,11 @@ mod tests {
         }
         assert_eq!(e.calls().len(), calls.len());
 
+        let set = |key: &str| format!("config set client.rgw.node1 {key} ");
+        for key in SETTINGS {
+            assert_eq!(calls.iter().filter(|c| c.starts_with(&set(key))).count(), 1);
+        }
+
         e.host.remove_rgw(name).await.unwrap();
         assert!(!dir.exists(), "the private key stays on disk");
         let calls = e.calls();
@@ -666,6 +712,45 @@ mod tests {
         assert_eq!(e.calls().len(), calls);
         assert!(write("NEW").await.unwrap());
         assert!(!e.calls().iter().any(|c| c.contains("KEY")));
+        // 주인을 맞추지 못하면 쓰던 것을 그대로 둔다: root의 파일로 바뀌면 게이트웨이가 읽지 못한다.
+        e.fake.reply("chown", CmdOutput::fail(1, "chown: no"));
+        assert!(write("LATER").await.is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "NEW\nKEY\n");
+    }
+
+    #[tokio::test]
+    async fn only_a_running_gateway_with_old_settings_is_stopped() {
+        let e = env();
+        let name = "rgw.node1";
+        // 만든 적이 없으면 묻지도 않는다.
+        assert!(!e.host.rgw_changed(name, &s3()).await.unwrap());
+        assert!(e.calls().is_empty());
+        e.host.write_rgw_cert(name, "CERT", "KEY").await.unwrap();
+        let dir = e.dir.path().join("radosgw/ceph-rgw.node1");
+        std::fs::write(dir.join("keyring"), "x").unwrap();
+        let cert = path_str(&dir.join("tls.pem"));
+        e.ceph(
+            "config get client.rgw.node1 rgw_dns_name",
+            "s3.example.com\n",
+        );
+        let front = frontends(&cert, 443) + "\n";
+        e.ceph("config get client.rgw.node1 rgw_frontends", &front);
+        assert!(!e.host.rgw_changed(name, &s3()).await.unwrap());
+        let mut moved = s3();
+        moved.port = 8443;
+        assert!(e.host.rgw_changed(name, &moved).await.unwrap());
+        let mut renamed = s3();
+        renamed.host = "s4.example.com".into();
+        assert!(e.host.rgw_changed(name, &renamed).await.unwrap());
+        // 이미 멈춰 있으면 그대로 켜면 된다.
+        e.fake
+            .reply("systemctl is-active", CmdOutput::fail(3, "inactive"));
+        assert!(!e.host.rgw_changed(name, &moved).await.unwrap());
+        e.host.stop_rgw(name).await.unwrap();
+        assert_eq!(
+            e.calls().pop().unwrap(),
+            "systemctl stop ceph-radosgw@rgw.node1"
+        );
     }
 
     #[tokio::test]

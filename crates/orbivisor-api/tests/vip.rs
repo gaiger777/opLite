@@ -14,11 +14,14 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use common::{Env, WAIT};
+use orbivisor_api::{S3Agent, S3Gateway, S3Health, S3Probe};
 use orbivisor_api::{VipAgent, VipAgentConfig, VipManager, VipManagerConfig};
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::types::{LeaderRequest, NodeId};
 use orbivisor_driver::VipRecord;
+use orbivisor_driver::ceph::{CephHost, FakeRunner};
 use orbivisor_driver::{DriverError, VipAddress, VipNet};
+use orbivisor_types::ceph::{CEPH_NAME, CephSpec, CephStatus};
 use orbivisor_types::node::{FEATURES, NodeSpec, NodeStatus};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::vip::VipHolderSpec;
@@ -213,6 +216,10 @@ impl VipNet for FakeNet {
             .unwrap()
             .push(("announce", vip.to_string()));
         Ok(())
+    }
+
+    async fn addresses(&self) -> Result<Vec<(String, VipAddress)>, DriverError> {
+        Ok(vec![("eth0".into(), "10.0.0.7/24".parse().unwrap())])
     }
 }
 
@@ -429,5 +436,131 @@ async fn the_agent_does_not_take_a_vip_owned_by_another_node() {
     wait_for("the VIP taken over", || net.held()).await;
     assert_eq!(owners(&env.cluster)[A], env.node);
     a.shutdown().await;
+    m.shutdown().await;
+}
+
+const S3: &str = "10.0.0.50";
+
+/// S3(계획 195)를 켜고 이 노드를 게이트웨이 노드로 적는다.
+async fn enable_s3(env: &Env) {
+    let spec = serde_json::json!({
+        "fsid": Uuid::nil(), "public_network": "10.0.0.0/24",
+        "keys": {"mon": "m", "admin": "a", "bootstrap_osd": "o", "client": "c"},
+        "s3": {"host": "s3.example.com", "addresses": ["10.0.0.50/24", "172.16.0.50/24"]},
+    });
+    let spec: CephSpec = serde_json::from_value(spec).unwrap();
+    let mut ceph: Resource<CephSpec, CephStatus> = Resource::new(CEPH_NAME, spec);
+    ceph.status.rgw = vec![env.node];
+    env.cluster.create(&ceph).await.unwrap();
+}
+
+/// 이 노드의 게이트웨이가 답하는지 시험이 정하는 건강과 그것을 보는 에이전트
+struct Gateway {
+    up: Arc<AtomicBool>,
+    agent: S3Agent,
+    health: Arc<S3Health>,
+}
+
+#[async_trait]
+impl S3Probe for Flag {
+    async fn answers(&self, _port: u16) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+struct Flag(Arc<AtomicBool>);
+
+fn gateway(env: &Env) -> Gateway {
+    let up = Arc::new(AtomicBool::new(true));
+    let host = Arc::new(CephHost::new(
+        Arc::new(FakeRunner::new()),
+        Default::default(),
+        Default::default(),
+    ));
+    let probe = Arc::new(Flag(up.clone()));
+    let dir = env.dir.path().to_path_buf();
+    let gateway = S3Gateway::new(env.cluster.clone(), env.node, host, dir, probe);
+    let gateway = Arc::new(gateway);
+    Gateway {
+        up,
+        health: gateway.health().clone(),
+        agent: S3Agent::spawn(gateway),
+    }
+}
+
+/// `[vip]`이 없는 노드도 게이트웨이가 답하는 동안 S3 주소를 쥔다. 답하지 않으면 떼고, 리스를 기다리지 않고 답하는 다른 노드로 간다.
+/// 제 서브넷에 들지 않는 S3 주소는 맡지 않는다.
+#[tokio::test]
+async fn an_s3_address_follows_the_answering_gateway() {
+    let env = Env::start().await;
+    enable_s3(&env).await;
+    let gw = gateway(&env);
+    let net = Arc::new(FakeNet::default());
+    let m = manager(&env);
+    let mut config = VipAgentConfig::new("", Vec::new());
+    config.interval = Duration::from_millis(100);
+    config.lease = LEASE;
+    config.s3 = Some(gw.health.clone());
+    let agent = VipAgent::spawn(env.state.clone(), net.clone(), config);
+    wait_for("the S3 address", || net.held()).await;
+    assert_eq!(
+        owners(&env.cluster),
+        BTreeMap::from([(S3.into(), env.node)])
+    );
+
+    let n2 = Uuid::from_u128(2);
+    let other = Renewer::start(env.cluster.clone(), n2, &[S3]);
+    tokio::time::sleep(LEASE).await;
+    assert_eq!(owners(&env.cluster)[S3], env.node);
+
+    gw.up.store(false, Ordering::SeqCst);
+    wait_for("the released address", || !net.held()).await;
+    let released = Instant::now();
+    wait_for("the other gateway", || owners(&env.cluster)[S3] == n2).await;
+    let took = released.elapsed();
+    assert!(took < LEASE / 2, "{took:?}");
+    // 다시 답해도 살아 있는 주인에게서 가져오지 않는다.
+    gw.up.store(true, Ordering::SeqCst);
+    wait_for("healthy", || gw.health.answers()).await;
+    tokio::time::sleep(LEASE).await;
+    assert!(!net.held());
+    other.stop().await;
+    wait_for("the address back", || net.held()).await;
+
+    agent.shutdown().await;
+    assert!(!net.held());
+    gw.agent.shutdown().await;
+    m.shutdown().await;
+}
+
+/// 관리 VIP는 게이트웨이가 답하지 않아도 그대로다.
+#[tokio::test]
+async fn the_management_vip_does_not_depend_on_the_gateway() {
+    let env = Env::start().await;
+    enable_s3(&env).await;
+    let gw = gateway(&env);
+    let net = Arc::new(FakeNet::default());
+    let m = manager(&env);
+    let mut config = VipAgentConfig::new("eth0", vec!["10.0.0.1/24".parse().unwrap()]);
+    config.interval = Duration::from_millis(100);
+    config.lease = LEASE;
+    config.s3 = Some(gw.health.clone());
+    let agent = VipAgent::spawn(env.state.clone(), net.clone(), config);
+    let on = |ip: &str| {
+        net.present
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|v| v.starts_with(ip))
+    };
+    wait_for("both", || on(A) && on(S3)).await;
+    gw.up.store(false, Ordering::SeqCst);
+    wait_for("the released S3 address", || !on(S3)).await;
+    let gone = ("remove", "10.0.0.1/24".to_string());
+    // 시작할 때 남은 것을 떼는 한 번뿐이다.
+    assert_eq!(net.calls().iter().filter(|c| **c == gone).count(), 1);
+    assert!(on(A));
+    agent.shutdown().await;
+    gw.agent.shutdown().await;
     m.shutdown().await;
 }

@@ -82,8 +82,12 @@ impl CephHost {
             CephDaemon::Mds => format!("ceph-mds@{name}"),
             CephDaemon::Rgw => format!("ceph-radosgw@{name}"),
         };
-        self.run_ok(&Cmd::new("systemctl", &["restart", &unit]))
-            .await?;
+        let mut restart = Cmd::new("systemctl", &["restart", &unit]);
+        if daemon == CephDaemon::Rgw {
+            // 받은 요청을 마치느라 늦게 멈춘다.
+            restart = restart.timeout(super::rgw::UNIT_TIMEOUT);
+        }
+        self.run_ok(&restart).await?;
         match daemon {
             CephDaemon::Osd => {
                 let id: u32 = name

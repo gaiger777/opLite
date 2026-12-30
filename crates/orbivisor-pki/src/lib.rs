@@ -48,6 +48,8 @@ const CERT_FILE: &str = "node.crt";
 const KEY_FILE: &str = "node.key";
 /// API 인증서와 키를 함께 두는 파일(짝이 어긋나지 않게 하나로)
 const API_FILE: &str = "api.pem";
+/// S3 게이트웨이(계획 195)의 인증서와 키. 클러스터 CA가 낸 것만 여기 둔다.
+const S3_FILE: &str = "s3.pem";
 /// 합류 묶음이 알려 준 클러스터 태그
 const TAG_FILE: &str = "cluster-tag";
 /// 새 인증서를 기다리는 키(`pending-<쓰임>.key`)
@@ -333,6 +335,15 @@ pub fn api_cert(
     Ok((ca.sign_api(&csr, &names)?, key_pem))
 }
 
+/// S3 게이트웨이(계획 195)의 인증서와 키를 새로 만든다. API 인증서와 같은 꼴이지만 이름은 `names`뿐이다: 노드의 이름을 넣지 않는다.
+pub fn s3_cert(ca: &ClusterCa, names: &[String]) -> Result<ApiTls, PkiError> {
+    let (key_pem, csr) = node_key_and_csr()?;
+    Ok(ApiTls {
+        cert_pem: ca.sign_api(&csr, names)?,
+        key_pem,
+    })
+}
+
 /// 노드 인증서(DER)의 CN에 담긴 노드 id. OVN 전용 인증서(OU [`OVN_CERT_OU`])는 CN이 노드 id여도 None이다.
 pub fn node_id_of(cert_der: &[u8]) -> Option<Uuid> {
     let (_, cert) = x509_parser::parse_x509_certificate(cert_der).ok()?;
@@ -567,6 +578,21 @@ impl ApiTls {
 
     pub fn save(&self, dir: &Path) -> Result<(), PkiError> {
         self.save_as(dir, API_FILE)
+    }
+
+    /// 클러스터 CA가 낸 S3 게이트웨이의 인증서(계획 195). 없으면 `None`이다.
+    pub fn load_s3(dir: &Path) -> Result<Option<Self>, PkiError> {
+        Self::load_from(dir, S3_FILE)
+    }
+
+    pub fn save_s3(&self, dir: &Path) -> Result<(), PkiError> {
+        self.save_as(dir, S3_FILE)
+    }
+
+    /// 게이트웨이를 뺀 노드에서 S3의 인증서와 키를 모두 지운다.
+    pub fn remove_s3(dir: &Path) -> Result<(), PkiError> {
+        rotation::remove_s3(dir)?;
+        drop_pending_key(dir, orbivisor_types::ca::CertPurpose::S3)
     }
 
     pub(crate) fn save_as(&self, dir: &Path, name: &str) -> Result<(), PkiError> {
