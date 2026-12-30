@@ -148,7 +148,6 @@ export function PlacementRulesPage() {
       <PageHeader
         id="placement-rules-title"
         nav="/placement-rules"
-        help="placementRules"
         intro={t("help.placementRules.intro")}
         actions={
           write && (

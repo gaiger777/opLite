@@ -179,7 +179,6 @@ export function TokensPage() {
       <PageHeader
         id="tokens-title"
         nav="/settings/tokens"
-        help="tokens"
         intro={t("help.tokens.intro")}
         actions={
           <Button ref={opener} aria-expanded={creating} onClick={create}>

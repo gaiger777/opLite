@@ -204,6 +204,512 @@
         "guard3": "Detection + clean-backup lock",
         "note": "With a lock policy on the DR receiving side,",
         "note2": "copies survive even if the source is lost."
+      },
+      "migrateIn": {
+        "alt": "Migration diagram: VMs from VMware, an OVA file, a disk file or another Orbivisor cluster are copied, converted and become VMs in this cluster.",
+        "vmware": "VMware",
+        "vmwareSub": "vCenter, ESXi",
+        "ova": "OVA file",
+        "disk": "Disk file",
+        "diskSub": "qcow2, vmdk, raw",
+        "cluster": "Another cluster",
+        "clusterSub": "Orbivisor",
+        "convert": "Copy and convert",
+        "convertSub": "pick pool, network",
+        "vm": "VM in this cluster",
+        "note": "The original VM is never deleted. Check the new VM first, then clean up the original."
+      },
+      "migrationSource": {
+        "alt": "Source diagram: save the address and account of a vCenter or ESXi, and the migration wizard lists its VMs.",
+        "vcenter": "vCenter, ESXi",
+        "source": "Source",
+        "sourceSub": "address, account, fingerprint",
+        "wizard": "Migration wizard",
+        "wizardSub": "pick the VMs",
+        "note": "Save a source once and you never type its address and password again."
+      },
+      "vmExport": {
+        "alt": "Export diagram: the disks of a stopped VM are converted into one OVA file, which opens in VMware or VirtualBox.",
+        "vm": "Stopped VM",
+        "convert": "Convert",
+        "ova": "OVA file",
+        "ovaSub": "kept in a pool",
+        "download": "Download",
+        "vmware": "VMware",
+        "vbox": "VirtualBox",
+        "note": "An OVA is a standard file with the settings and the disks. For regular copies, use backups instead."
+      },
+      "alertFlow": {
+        "alt": "Alert diagram: when the condition of a rule holds for a while an alert fires and is sent by mail, Slack or webhook.",
+        "rule": "Alert rule",
+        "ruleSub": "e.g. CPU > 90 %, 5 min",
+        "holds": "Holds",
+        "alert": "Alert fires",
+        "send": "Notify",
+        "mail": "Mail",
+        "chat": "Slack, webhook",
+        "note": "When the condition clears the alert resolves and says so. Nobody has to watch the screen."
+      },
+      "notifyTarget": {
+        "alt": "Notification target diagram: an alert rule sends to the targets it names: mail, Slack or a webhook.",
+        "alert": "Alert",
+        "alertSub": "fired, resolved",
+        "target": "Notification target",
+        "targetSub": "address, token",
+        "mail": "Mail",
+        "slack": "Slack",
+        "hook": "Webhook",
+        "note": "Press Test after saving to see a message arrive. Without one, you learn about a failure late."
+      },
+      "imageLibrary": {
+        "alt": "Image diagram: an image downloaded from a distribution or uploaded by you is kept in a pool and becomes VMs or templates.",
+        "distro": "Distribution image",
+        "distroSub": "Ubuntu, Debian, Rocky",
+        "upload": "Your own upload",
+        "uploadSub": "disk image, ISO",
+        "image": "Image",
+        "imageSub": "kept in a storage pool",
+        "vm": "New VM",
+        "template": "Template",
+        "note": "A disk image is an installed OS that boots right away; an ISO is an install CD you install from."
+      },
+      "templateClone": {
+        "alt": "Template diagram: one template is deployed into several VMs with the same OS and settings.",
+        "template": "Template",
+        "templateSub": "master OS and settings",
+        "deploy": "Deploy",
+        "vm1": "web-1",
+        "vm2": "web-2",
+        "vm3": "web-3",
+        "note": "A linked clone keeps only what differs from the template, so it takes seconds and little space."
+      },
+      "folderTree": {
+        "alt": "Space diagram: a permission given to the dev team on one space is inherited by the VMs, networks and pools in it.",
+        "team": "Dev team",
+        "grant": "One grant",
+        "space": "Space · dev",
+        "spaceSub": "permission, quota",
+        "inherit": "Inherited",
+        "vm": "VMs",
+        "net": "Networks",
+        "pool": "Storage pools",
+        "note": "A quota keeps one team from using up the CPU, memory and disk of the whole cluster."
+      },
+      "vmBasics": {
+        "alt": "VM diagram: a VM is made from an image, a storage pool and a network, and run with the console, snapshots and backups.",
+        "image": "Image, ISO",
+        "imageSub": "the OS",
+        "pool": "Storage pool",
+        "poolSub": "its disk",
+        "net": "Network",
+        "netSub": "its IP address",
+        "vm": "VM",
+        "vmSub": "vCPU, memory",
+        "console": "Console",
+        "consoleSub": "its screen",
+        "snapshot": "Snapshot",
+        "snapshotSub": "before a change",
+        "backup": "Backup",
+        "backupSub": "kept elsewhere",
+        "note": "A VM is a computer that uses a share of a node's CPU and memory. One node runs many."
+      },
+      "sharedFolder": {
+        "alt": "Shared folder diagram: a folder on a CephFS or NFS pool is attached to several VMs that use the same files.",
+        "pool": "CephFS, NFS pool",
+        "folder": "Shared folder",
+        "attach": "Attach",
+        "vm1": "web-1",
+        "vm2": "web-2",
+        "note": "A file one VM saves is there for the others. A volume, by contrast, normally belongs to one VM."
+      },
+      "auditTrail": {
+        "alt": "Audit diagram: the cluster handles change requests from users and API tokens and records who did what and when.",
+        "user": "User",
+        "token": "API token",
+        "request": "Request",
+        "cluster": "Cluster",
+        "record": "Record",
+        "log": "Audit log",
+        "logSub": "who, when, what, result",
+        "note": "Give each person their own account, or the log cannot tell who made a change."
+      },
+      "taskLife": {
+        "alt": "Task diagram: a request runs as a task on a node and ends as done, or as failed with the reason.",
+        "request": "Request",
+        "requestSub": "e.g. migrate",
+        "run": "Runs on a node",
+        "runSub": "shows progress",
+        "done": "Done",
+        "failed": "Failed",
+        "failedSub": "with the reason",
+        "note": "A task keeps running on the node even after you close the page."
+      },
+      "historyRestore": {
+        "alt": "History diagram: every change stores the values before and after, to compare them or go back.",
+        "change": "A change",
+        "changeSub": "VM, network, rule",
+        "record": "Before and after",
+        "recordSub": "who, when, from where",
+        "compare": "Compare",
+        "restore": "Restore",
+        "note": "History brings back settings only. Use a snapshot or backup for the data inside a VM."
+      },
+      "capacityForecast": {
+        "alt": "Capacity diagram: past usage tells when resources run out, whether a node failure fits, and what a change would do.",
+        "usage": "Past usage",
+        "usageSub": "CPU, memory, disk",
+        "forecast": "Forecast",
+        "when": "When it fills",
+        "ha": "Room for a failure",
+        "sim": "What-if",
+        "note": "Hardware takes time to arrive. This page tells you when to order it, before you run out."
+      },
+      "failurePreview": {
+        "alt": "Failure preview diagram: a node failure is assumed, run through the real decision rules, and shown as a timeline of the outage.",
+        "fault": "Assume a failure",
+        "faultSub": "power, network, …",
+        "rules": "The real rules",
+        "rulesSub": "on a copy of the state",
+        "timeline": "Timeline",
+        "timelineSub": "how long VMs are down",
+        "note": "It only calculates: real nodes and VMs are not touched."
+      },
+      "usageMeter": {
+        "alt": "Usage diagram: what VMs use is written to a ledger, summed per folder and exported as CSV.",
+        "vm": "VM",
+        "vmSub": "run time, vCPU, disk",
+        "hourly": "Hourly",
+        "ledger": "Usage ledger",
+        "ledgerSub": "keeps deleted VMs",
+        "folder": "Total per folder",
+        "csv": "CSV download",
+        "note": "Use it to split the cost between teams, or to find VMs that are hardly used."
+      },
+      "k8sMap": {
+        "alt": "Kubernetes diagram: Kubernetes nodes, persistent volumes and services run as VMs, volumes and load balancers of this cluster.",
+        "node": "Kubernetes node",
+        "pv": "Persistent volume",
+        "svc": "Service",
+        "runs": "Backed by",
+        "vm": "VM",
+        "volume": "Volume",
+        "lb": "Load balancer",
+        "note": "Kubernetes runs the apps (Pods); Orbivisor gives it the servers, disks and addresses below."
+      },
+      "twoFactor": {
+        "alt": "Two-factor diagram: after the password, an authenticator code or a passkey is needed to sign in.",
+        "password": "Password",
+        "passwordSub": "something you know",
+        "app": "Authenticator code",
+        "appSub": "something you have",
+        "passkey": "Passkey",
+        "passkeySub": "fingerprint, security key",
+        "login": "Signed in",
+        "note": "A leaked password is not enough to sign in. Keep the recovery codes somewhere else."
+      },
+      "twoFactorPolicy": {
+        "alt": "Two-factor policy diagram: users in the roles and realms the policy names must set up two-factor at their next sign-in.",
+        "policy": "Policy",
+        "policySub": "two-factor required",
+        "applies": "Applies to",
+        "role": "Admin role",
+        "realm": "Chosen realms",
+        "setup": "Set up at next sign-in",
+        "note": "One admin account can change the whole cluster, so start with admins."
+      },
+      "realmLogin": {
+        "alt": "Realm diagram: a user signs in with a company account, the directory checks it and the groups decide the role.",
+        "user": "kim@corp",
+        "userSub": "company account",
+        "login": "Sign in",
+        "realm": "Realm",
+        "realmSub": "LDAP, OIDC, SAML",
+        "groups": "Groups",
+        "role": "Role",
+        "roleSub": "e.g. operator",
+        "note": "Block someone in the company directory and they can no longer sign in here either."
+      },
+      "userRole": {
+        "alt": "User diagram: each user has one global role, admin, operator or viewer, that applies to the whole cluster.",
+        "user": "User",
+        "userSub": "one per person",
+        "role": "Global role",
+        "admin": "Admin",
+        "adminSub": "everything",
+        "operator": "Operator",
+        "operatorSub": "VMs, volumes, backups",
+        "viewer": "Viewer",
+        "viewerSub": "read only",
+        "note": "Give only what is needed. To hand over one team's VMs, use a permission on a space instead."
+      },
+      "permissionGrant": {
+        "alt": "Permission diagram: one permission says who gets which role and where.",
+        "who": "Who",
+        "whoSub": "e.g. group dev-team",
+        "role": "Which role",
+        "roleSub": "e.g. operator",
+        "where": "Where",
+        "whereSub": "e.g. folder dev",
+        "note": "Permissions only add up; there is no deny. To narrow access, give a smaller role."
+      },
+      "groupMembers": {
+        "alt": "Group diagram: local users and a company directory group form one group, and the group gets the permission.",
+        "local": "Local users",
+        "directory": "Directory group",
+        "group": "Group",
+        "groupSub": "e.g. dev-team",
+        "grant": "Permission",
+        "grantSub": "for every member",
+        "note": "When people change, change the members. No need to give permissions again one by one."
+      },
+      "roleSet": {
+        "alt": "Role diagram: pick the allowed actions, bundle them in a role, and give it to a user or group.",
+        "power": "Start, stop VMs",
+        "snapshot": "Snapshots",
+        "console": "Console",
+        "role": "Custom role",
+        "roleSub": "e.g. night shift",
+        "who": "Users, groups",
+        "whoSub": "per folder or VM",
+        "note": "If admin, operator and viewer are enough, you need no custom role."
+      },
+      "tokenUse": {
+        "alt": "API token diagram: scripts, Terraform and Prometheus use a token to call the API within its scope.",
+        "script": "Script",
+        "terraform": "Terraform",
+        "prometheus": "Prometheus",
+        "token": "API token",
+        "tokenSub": "only its scope",
+        "api": "Cluster API",
+        "note": "A token is like a password. Make one per program, with the scope and expiry it needs."
+      },
+      "certIssue": {
+        "alt": "Certificate diagram: a certificate authority checks the domain and issues a certificate; every node uses it and it is renewed before it expires.",
+        "ca": "Certificate authority",
+        "caSub": "e.g. Let's Encrypt",
+        "issue": "Check, issue",
+        "cert": "Certificate",
+        "certSub": "renewed on time",
+        "nodes": "Every node",
+        "nodesSub": "no restart",
+        "note": "A certificate proves the server is the real one and encrypts the traffic. The browser warning goes away."
+      },
+      "licenseKey": {
+        "alt": "License diagram: register a key and the whole cluster gets enterprise updates and support.",
+        "key": "License key",
+        "keySub": "nodes, expiry",
+        "register": "Register",
+        "cluster": "Cluster",
+        "updates": "Enterprise updates",
+        "support": "Support",
+        "note": "Without a key, or after it expires, your VMs and features keep working."
+      },
+      "settingsApply": {
+        "alt": "Settings diagram: save a setting once and every node of the cluster uses it.",
+        "change": "Change a setting",
+        "save": "Save",
+        "cluster": "Cluster state",
+        "clusterSub": "kept in one place",
+        "n1": "Node 1",
+        "n2": "Node 2",
+        "n3": "Node 3",
+        "note": "There are no files to edit node by node. A node you add later gets the same settings."
+      },
+      "flowWatch": {
+        "alt": "Flow diagram: new connections of VMs are recorded, shown as a table or map, and used to suggest firewall rules.",
+        "vm": "VM",
+        "connect": "Connects",
+        "record": "Flow record",
+        "recordSub": "peer, port, verdict",
+        "view": "Table, map",
+        "suggest": "Suggested rules",
+        "note": "Blocking without knowing what is used breaks services. Watch first, then write rules."
+      },
+      "flowSuggest": {
+        "alt": "Suggestion diagram: recorded flows become suggested security groups, run in log-only mode first, then enforced.",
+        "flows": "Flows",
+        "flowsSub": "7 days or more",
+        "suggest": "Suggestion",
+        "suggestSub": "allow what was seen",
+        "log": "Log only",
+        "logSub": "blocks nothing",
+        "enforce": "Enforce",
+        "enforceSub": "block the rest",
+        "note": "Switch to enforce when log-only shows no connection that would be blocked."
+      },
+      "activityFlow": {
+        "alt": "Activity diagram: tasks, setting changes and requests come together in one list ordered by time.",
+        "task": "Tasks",
+        "taskSub": "start, back up, move",
+        "change": "Changes",
+        "changeSub": "before and after",
+        "request": "Requests",
+        "requestSub": "audit log",
+        "timeline": "Activity",
+        "timelineSub": "one list by time",
+        "detail": "Details",
+        "detailSub": "reason, what changed",
+        "note": "When something breaks, look first at what changed just before. Most causes are there."
+      },
+      "fleetHub": {
+        "alt": "Fleet diagram: summaries of several clusters are collected regularly and shown on one page.",
+        "a": "Seoul",
+        "b": "Busan",
+        "c": "Test",
+        "collect": "Every 15 s",
+        "hub": "Fleet",
+        "hubSub": "state, capacity, alerts",
+        "open": "Cluster page",
+        "openSub": "open to manage",
+        "note": "If one remote cluster stops answering, the others are still shown."
+      },
+      "fleetSearch": {
+        "alt": "Fleet search diagram: type a word and it looks through the VMs, nodes, networks and pools of every cluster.",
+        "word": "Search words",
+        "wordSub": "e.g. web 10.0.0.5",
+        "inventory": "Lists of every cluster",
+        "vm": "VMs",
+        "node": "Nodes",
+        "net": "Networks, pools",
+        "note": "Handy when you do not know which cluster a VM lives in."
+      },
+      "fleetMove": {
+        "alt": "Cross-cluster move diagram: a VM is checked first, then copied and run as the same VM in another cluster.",
+        "from": "VM",
+        "fromSub": "Seoul cluster",
+        "check": "Checks",
+        "checkSub": "CPU, network, room",
+        "copy": "Disk, memory",
+        "to": "Same VM",
+        "toSub": "Busan cluster",
+        "note": "The same VM never runs in two clusters. If the outcome is unknown, both copies stay paused."
+      },
+      "gpuShare": {
+        "alt": "GPU diagram: a GPU is given whole to one VM or split between several VMs.",
+        "gpu": "GPU in a node",
+        "pool": "GPU pool",
+        "whole": "Whole",
+        "wholeSub": "best performance",
+        "split": "Split (vGPU, MIG)",
+        "splitSub": "shared",
+        "vm": "VMs",
+        "vmSub": "AI, graphics",
+        "note": "A GPU VM cannot migrate live. Use a cold migration when you empty its node."
+      },
+      "nodeGroup": {
+        "alt": "Node group diagram: similar nodes get one name that placement rules, HA groups and GPU pools use.",
+        "n1": "Node 1",
+        "n2": "Node 2",
+        "group": "Node group",
+        "groupSub": "e.g. gpu",
+        "rule": "Placement rule",
+        "ha": "HA group",
+        "pool": "GPU pool",
+        "note": "Replace a node by changing the group. The rules that use it stay as they are."
+      },
+      "baselineCheck": {
+        "alt": "Baseline diagram: cluster settings, nodes and VMs are compared with the baseline and shown as passed or to fix.",
+        "setting": "Cluster settings",
+        "node": "Nodes",
+        "vm": "VMs",
+        "compare": "Compare",
+        "baseline": "Baseline",
+        "baselineSub": "points per item",
+        "met": "Pass",
+        "fix": "Fail, warning",
+        "fixSub": "shows the fix",
+        "note": "The check only reads. Follow the steps on each item and the score goes up."
+      },
+      "aiFlow": {
+        "alt": "Assistant diagram: ask a question, the AI model looks at the cluster and answers with evidence; a change runs only after you approve it.",
+        "question": "Question",
+        "questionSub": "e.g. why is this VM slow?",
+        "model": "AI model",
+        "modelSub": "external or local",
+        "answer": "Answer with evidence",
+        "change": "Proposed change",
+        "changeSub": "runs once approved",
+        "note": "If data must not leave your site, connect a local model instead."
+      },
+      "diskKey": {
+        "alt": "Key provider diagram: the provider protects the disk keys, and those keys encrypt VM disks.",
+        "provider": "Key provider",
+        "providerSub": "built in or KMS",
+        "wrap": "Protects",
+        "key": "Disk key",
+        "keySub": "one per disk",
+        "encrypt": "Encrypts",
+        "disk": "VM disk",
+        "note": "A stolen or discarded disk is unreadable without the key. Lose the recovery key and the data is lost too."
+      },
+      "dashboard": {
+        "alt": "Dashboard diagram: the state of nodes, VMs and alerts is shown live, and each item opens its page.",
+        "node": "Nodes",
+        "vm": "VMs",
+        "alert": "Alerts",
+        "live": "Live",
+        "board": "Dashboard",
+        "boardSub": "the whole picture",
+        "open": "Its page",
+        "openSub": "click to open",
+        "note": "Start here every day. Only the red and orange items need you."
+      },
+      "rollingUpgrade": {
+        "alt": "Upgrade diagram: nodes are emptied, upgraded and checked one at a time before moving on.",
+        "drain": "Empty a node",
+        "drainSub": "VMs move away",
+        "upgrade": "Upgrade",
+        "upgradeSub": "install, restart",
+        "check": "Check",
+        "next": "Next node",
+        "note": "One node at a time, so VMs that can migrate live keep running."
+      },
+      "stateBackup": {
+        "alt": "State backup diagram: all cluster settings are encrypted into a backup store and restored on a new node with the recovery key.",
+        "state": "All cluster settings",
+        "stateSub": "VM definitions, networks, users",
+        "encrypt": "Encrypt",
+        "store": "Backup store",
+        "storeSub": "best off-site",
+        "key": "Recovery key",
+        "restore": "Restore on an empty node",
+        "note": "VM disk data is not included: use VM backups as well. Keep the recovery key outside the cluster."
+      },
+      "overcommit": {
+        "alt": "Overcommit diagram: physical CPU times a ratio is what can be given to VMs.",
+        "physical": "Physical CPU",
+        "physicalSub": "e.g. 8 cores",
+        "ratio": "× 4",
+        "limit": "Limit",
+        "limitSub": "32 vCPUs",
+        "vm1": "VM",
+        "vm1Sub": "16 vCPUs",
+        "vm2": "VM",
+        "vm2Sub": "16 vCPUs",
+        "note": "CPUs idle most of the time, so giving out more is fine. Memory is not: running out can stop VMs, so keep it at 1."
+      },
+      "hardening": {
+        "alt": "Hardening diagram: lockdown, host trust and sealed secrets stop node logins, tampering and leaked secrets.",
+        "login": "Node logins",
+        "loginSub": "SSH, Cockpit",
+        "tamper": "Tampered node",
+        "tamperSub": "boot, programs",
+        "leak": "Leaked secrets",
+        "leakSub": "stored keys",
+        "stop": "Stopped by",
+        "lockdown": "Lockdown",
+        "trust": "Host trust",
+        "secrets": "Sealed secrets",
+        "note": "Lockdown turns SSH off. Make sure you can manage the nodes here or at the console first."
+      },
+      "learnPath": {
+        "alt": "Learning path diagram: read the picture and explanation, try it on the page, and move on to the next unit.",
+        "read": "Read",
+        "try": "Try it",
+        "trySub": "on your cluster",
+        "done": "Checked off",
+        "doneSub": "automatically",
+        "note": "A unit takes a few minutes to read, and you can take them in any order."
       }
     },
     "pools": {
@@ -348,9 +854,10 @@
     },
     "settings": {
       "page": {
-        "what": "Settings that apply to the whole cluster. Change a section and press its Save; it reaches every node at once.",
-        "how": "Updates: the channel nodes get packages from.\nHost shutdown and HA: what happens to VMs when a node is shut down or dies.\nCPU baseline: makes VMs see the same CPU on every node (so moving them never breaks them).\nUsage reports: a daily report with versions, counts and totals only (no names or addresses).\nPrometheus: the address an external metrics server reads.",
-        "when": "Look through it once after installing, and when you change the update policy or monitoring."
+        "what": "Basic settings for the whole cluster. Change them here once instead of editing files on each node.",
+        "how": "Cluster name: shown on pages and in notifications.\nUsage reports: a daily report with versions, counts and totals only (no names or addresses).\nPrometheus: the address an outside monitoring server reads metrics from.\nEnergy: power and carbon figures, and powering off idle nodes.\nChanged values are saved together from the bar at the bottom.",
+        "when": "Once after installing, and when monitoring or power policy changes.",
+        "diagram": "settingsApply"
       },
       "channel": {
         "what": "The repository nodes get Orbivisor packages from.",
@@ -402,7 +909,8 @@
       "page": {
         "what": "A subscription gives access to the enterprise update channel and support. The key holds the customer name, level, node count and expiry date.",
         "how": "The key applies to the whole cluster. When there are more nodes than the key allows, or it expires, its state changes and the enterprise channel stops giving updates.",
-        "when": "Paste the key you received after buying a subscription. Every feature works without one."
+        "when": "Paste the key you received after buying a subscription. Every feature works without one.",
+        "diagram": "licenseKey"
       }
     },
     "sdn": {
@@ -493,7 +1001,8 @@
         "what": "Gets public HTTPS certificates automatically, so the browser shows a padlock without warnings. ACME is the standard for ordering and renewing certificates automatically; Let's Encrypt is the most common certificate authority that gives free certificates with it.",
         "how": "1. ACME account: registers this cluster with the certificate authority (the server makes the key).\n2. Certificate: list the domains; the leader orders within a minute, proves domain ownership and gets the certificate.\n3. Every node swaps in the new certificate without restarting. It renews automatically before expiry.",
         "when": "Use it when users reach this UI by a domain name (such as vm.example.com). If they only use IP addresses, importing the cluster CA into the browser is simpler.",
-        "caution": "The domain must point at these nodes, and for HTTP-01 each node's port 80 must be reachable from the internet. Use Let's Encrypt staging while testing (production has weekly rate limits)."
+        "caution": "The domain must point at these nodes, and for HTTP-01 each node's port 80 must be reachable from the internet. Use Let's Encrypt staging while testing (production has weekly rate limits).",
+        "diagram": "certIssue"
       },
       "directory": {
         "what": "The ACME address of the certificate authority (CA) that issues certificates.",
@@ -557,7 +1066,8 @@
         "what": "The official cloud images of distributions such as Ubuntu, Debian and Rocky — disks that boot straight away with no installer.",
         "how": "Download makes a node that can use the pool fetch the image from the publisher, check it against the publisher's checksum and keep it as a disk (volume). With 'Create a template after downloading' on, a stopped template VM is also made from that disk.",
         "when": "Use it to create many Linux VMs quickly: make one template, then clone it when creating VMs.",
-        "caution": "The downloading node must reach the internet (the publisher). Removing an entry from the list keeps disks and templates already downloaded."
+        "caution": "The downloading node must reach the internet (the publisher). Removing an entry from the list keeps disks and templates already downloaded.",
+        "diagram": "imageLibrary"
       },
       "makeTemplate": {
         "what": "Makes a 'template VM' from the downloaded disk — a VM you never start and only clone from.",
@@ -592,7 +1102,8 @@
         "what": "Moves VMs you ran on VMware (ESXi, vCenter, Workstation) into Orbivisor VMs.",
         "how": "Upload an OVA file or connect to ESXi and pick a VM: its CPU, memory, disks and networks are read and settings are proposed. Review them and press Import to convert the disks and create a stopped VM.",
         "when": "For a few VMs at a time. To move dozens while they keep running, use VMware migration (warm migration).",
-        "caution": "The source VM must be powered off. Power off the VMware original before you start the imported VM, so the same address never comes up twice."
+        "caution": "The source VM must be powered off. Power off the VMware original before you start the imported VM, so the same address never comes up twice.",
+        "diagram": "migrateIn"
       },
       "devices": {
         "what": "Which virtual devices the imported VM's disks and network cards use.",
@@ -629,7 +1140,8 @@
         "what": "The vCenter and ESXi connections Orbivisor reads VMs from.",
         "how": "Save the address, user and password once, and VMware migration can browse its inventory (the VM list) and let you pick VMs. On the first connection the server's certificate fingerprint is shown, and the password is sent only after you trust it.",
         "when": "Add a connection here before you move several VMs from VMware.",
-        "caution": "Passwords stay in the cluster and are never shown again. A connection used by a migration cannot be deleted. Free ESXi is read only, so only cold migration works."
+        "caution": "Passwords stay in the cluster and are never shown again. A connection used by a migration cannot be deleted. Free ESXi is read only, so only cold migration works.",
+        "diagram": "migrationSource"
       },
       "vddk": {
         "what": "Whether disks are read with VMware's disk tool (VDDK).",
@@ -643,7 +1155,8 @@
         "what": "Moves many VMware VMs to Orbivisor as one plan.",
         "how": "In the wizard pick a connection (vCenter or ESXi) and VMs, map their networks and datastores to Orbivisor networks and pools once, then start. A warm migration copies VMs while they run and keeps syncing changes, so they are off only briefly at cutover.",
         "when": "For many VMs, or VMs that cannot be off for long. For a few at a time, Imports (OVA, ESXi) is simpler.",
-        "caution": "Source VMs are never deleted. A cut-over VM can be reverted until you finalize it."
+        "caution": "Source VMs are never deleted. A cut-over VM can be reverted until you finalize it.",
+        "diagram": "migrateIn"
       },
       "mode": {
         "what": "Whether VMs move while running or powered off.",
@@ -673,7 +1186,8 @@
         "what": "Orbivisor VMs turned into OVA files that VMware (vSphere, Workstation) or VirtualBox can open.",
         "how": "Choose 'Export as OVA' in a stopped VM's menu; its disks are converted to VMware's format and written to a pool. When done, download it here as one OVA.",
         "when": "To move a VM to another virtualization product, keep it as a file or hand it to someone. For safekeeping, backups fit better.",
-        "caution": "The VM must stay off while it is written. Deleting an export keeps the VM."
+        "caution": "The VM must stay off while it is written. Deleting an export keeps the VM.",
+        "diagram": "vmExport"
       },
       "hwVersion": {
         "what": "The virtual hardware version the receiving VMware product understands.",
@@ -812,7 +1326,8 @@
         "what": "Alerts watch the cluster for you and tell you when something goes wrong.",
         "how": "1. Rule: what to watch (for example node CPU > 90% for 5 minutes).\n2. While the rule's condition lasts, the alert goes from pending to firing.\n3. When it fires, it is sent to the rule's notification targets (email, Slack…); when it clears, that is sent too.\nNotifications sent shows what was actually sent and why sending failed.",
         "when": "After installing, create one notification target and a few basic rules (node offline, pool usage, backup failed).",
-        "caution": "Without a notification target, alerts only show on this page and go nowhere."
+        "caution": "Without a notification target, alerts only show on this page and go nowhere.",
+        "diagram": "alertFlow"
       }
     },
     "alertRules": {
@@ -846,7 +1361,8 @@
       "page": {
         "what": "A notification target is one place that receives alert notifications, such as a set of email addresses or one Slack channel.",
         "how": "When an alert rule chooses a target by name, notifications go there when the alert fires and clears. Test sends one test notification right away. Passwords, tokens, header values and the path of a webhook URL are not shown again after saving.",
-        "when": "Create one first when you set up alerts. Make several if teams receive in different places."
+        "when": "Create one first when you set up alerts. Make several if teams receive in different places.",
+        "diagram": "notifyTarget"
       },
       "kind": {
         "what": "How the notification is sent.",
@@ -879,7 +1395,8 @@
       "page": {
         "what": "A virtual machine (VM) is a computer running on a node. This screen lists every VM in the cluster with its state (running, stopped, moving).",
         "how": "Click a row for the detail screen (summary, console, snapshots, backups). Select several VMs to start, stop or move them to a folder together. The views at the top (running, failed, this node) filter quickly.",
-        "when": "Use Create for a one-off server; deploy from a template when you need several with the same setup."
+        "when": "Use Create for a one-off server; deploy from a template when you need several with the same setup.",
+        "diagram": "vmBasics"
       },
       "hotplug": {
         "what": "Adding disks or network devices without turning the VM off.",
@@ -967,7 +1484,8 @@
         "what": "A template is a VM frozen as a master copy. Use it to create many VMs with the same OS and settings quickly.",
         "how": "Deploying makes linked clones that store only their changes on top of the template disk, so it takes seconds. On pools without linked clones the disk is copied in full.",
         "when": "When downloading an OS image from the image library, turn on 'Make a template after download' to get a template. You can also stop a VM you installed and choose Convert to template.",
-        "caution": "A template with linked clones left can't be deleted or turned back into a VM."
+        "caution": "A template with linked clones left can't be deleted or turned back into a VM.",
+        "diagram": "templateClone"
       },
       "mode": {
         "what": "How the new VM's disks are made.",
@@ -982,6 +1500,13 @@
       }
     },
     "vmForm": {
+      "kind": {
+        "what": "A VM is a whole computer: virtual hardware with its own kernel. A container is a lightweight Linux server without that hardware.",
+        "how": "Both are servers you log in to over SSH, install packages on and keep running, and both are managed in the VM list.\nStandard container: shares the kernel of its node. It is the lightest, but cannot move to another node while running.\nContainer with strong isolation: runs in a small VM with its own kernel. It uses about 60 MB more memory and can move while running.",
+        "when": "Container: small Linux services such as web servers, DNS, proxies and monitoring, and development or test servers.\nVM: servers that need Windows, their own kernel modules, a GPU, a TPM, disk encryption or several disks, and servers for people you do not trust.",
+        "example": "Ten small web servers: as VMs they need ten kernels and sets of virtual hardware; as standard containers they share the one kernel of the node.",
+        "caution": "It is not a Kubernetes pod or a Docker container. For apps shipped as Docker images, install Docker or Kubernetes in a VM."
+      },
       "maxVcpus": {
         "what": "(Advanced) How far vCPUs can be raised without turning the VM off.",
         "how": "At start the VM gets this many CPU slots with only the current count switched on. Raising vCPUs later in the editor adds them immediately.",
@@ -1307,7 +1832,8 @@
         "what": "A shared folder lets several VMs read and write the same files. The guest sees it as a device of the VM, not as a network share, so it needs no storage address or account.",
         "how": "1. Create a shared folder on a CephFS or NFS pool.\n2. Add it on the Hardware tab of a VM and power the VM off and on.\n3. Mount it in the guest with the command that the screen shows.",
         "when": "When several web servers serve the same files, or several VMs store their results in one place.",
-        "caution": "VM backups do not include shared folders. VMs attached to the same folder can change each other's files. Size limits and snapshots need a CephFS pool that Orbivisor created."
+        "caution": "VM backups do not include shared folders. VMs attached to the same folder can change each other's files. Size limits and snapshots need a CephFS pool that Orbivisor created.",
+        "diagram": "sharedFolder"
       }
     },
     "mirrors": {
@@ -1366,7 +1892,8 @@
         "what": "A user is one person who signs in to this cluster. Local users (whose passwords the cluster keeps) and every directory (LDAP/OIDC/SAML) user who has signed in at least once are listed. Directory users' passwords cannot be changed here; deleting one here also cuts off their sessions and API tokens at once.",
         "how": "The global role is the default right across the cluster.\nAdministrator: everything, including users and settings.\nOperator: creates and changes VMs, volumes and backups. Can attach VMs to networks but cannot create or change networks.\nViewer: only looks.\nExtra rights per folder or VM are set with roles and groups on the Permissions page.",
         "when": "Make a separate user for each person. When people share an account, the audit log cannot tell who did what.",
-        "caution": "Change your own password from the account menu; another administrator changes your role or deletes you."
+        "caution": "Change your own password from the account menu; another administrator changes your role or deletes you.",
+        "diagram": "userRole"
       }
     },
     "tokens": {
@@ -1374,7 +1901,8 @@
         "what": "An API token is a long secret that programs (scripts, Terraform, Prometheus, orbivisorctl) sign in with instead of a person.",
         "how": "Send it in the request header Authorization: Bearer <token>. A token without a scope has its creator's rights (the global role plus folder and VM permissions given to them and their groups). With a scope it only has the rights inside that scope (never more than its creator has). It is shown once, when created; the server never shows it again.",
         "when": "Make a separate token for each automation. If one leaks, delete just that one.",
-        "caution": "A token is as good as a password. Never commit it to a code repository."
+        "caution": "A token is as good as a password. Never commit it to a code repository.",
+        "diagram": "tokenUse"
       }
     },
     "account": {
@@ -1382,7 +1910,8 @@
         "what": "Two-factor sign-in adds one more check, so nobody else can sign in even if your password leaks.",
         "how": "Authenticator app: an app such as Google Authenticator shows a 6-digit code that changes every 30 seconds.\nPasskey: confirm with a laptop fingerprint, a phone or a security key (YubiKey) — only when you open the UI by domain name.\nRecovery codes: emergency codes, each usable once, for when you lose both the app and passkeys.",
         "when": "Always turn it on for administrator accounts. When the policy requires it, sign-in shows the setup page.",
-        "caution": "Recovery codes are shown only once. Save them somewhere safe, such as a password manager."
+        "caution": "Recovery codes are shown only once. Save them somewhere safe, such as a password manager.",
+        "diagram": "twoFactor"
       }
     },
     "security": {
@@ -1390,7 +1919,8 @@
         "what": "The cluster policy for who must use two-factor sign-in.",
         "how": "Users with a chosen global role, or in a chosen sign-in realm (local, LDAP), must set up two-factor sign-in at their next sign-in before they get in. OIDC and SAML realms are not listed because their sign-in server (IdP) handles it.",
         "when": "Require it at least for the administrator role.",
-        "caution": "It cannot be turned on until every node runs a version that knows two-factor sign-in."
+        "caution": "It cannot be turned on until every node runs a version that knows two-factor sign-in.",
+        "diagram": "twoFactorPolicy"
       }
     },
     "placementRules": {
@@ -1444,7 +1974,8 @@
         "what": "A sign-in realm is where passwords are checked. The local realm is checked by this cluster; LDAP, OIDC and SAML realms are checked by your company directory or sign-in service.",
         "how": "When a user signs in as kim@corp, the corp realm's directory (or IdP) checks them and the groups they belong to set their role. When the company changes their groups, the role changes at the next sign-in. There is no need to create the users first.",
         "when": "Use it when there are many people, or when sign-in and roles should follow the company directory's accounts and groups. After creating one, press Test to check each step.",
-        "caution": "Deleting or disabling an account in the company directory only blocks new sign-ins. Open sessions (up to 12 hours) and the person's API tokens (they never expire) keep working — to cut them off at once, delete the user on the Users page here (their tokens go with it). With provisioning (SCIM) on an OIDC or SAML realm, turning the account off at the IdP does this at once. Deleting the realm itself stops sign-in, sessions and API tokens of all its users."
+        "caution": "Deleting or disabling an account in the company directory only blocks new sign-ins. Open sessions (up to 12 hours) and the person's API tokens (they never expire) keep working — to cut them off at once, delete the user on the Users page here (their tokens go with it). With provisioning (SCIM) on an OIDC or SAML realm, turning the account off at the IdP does this at once. Deleting the realm itself stops sign-in, sessions and API tokens of all its users.",
+        "diagram": "realmLogin"
       },
       "kind": {
         "what": "How company accounts are checked.",
@@ -1472,7 +2003,8 @@
         "what": "A permission is \"to whom · where · which role\". For example: the dev-team group · in the dev folder · operator.",
         "how": "A user's real rights are their global role plus every permission on them (and their groups). A folder permission reaches the VMs, networks, storage and subfolders inside only with 'Apply inside the folder and its subfolders' on — off, it applies to the folder itself only. There are no deny permissions, so to narrow access give a smaller role.",
         "when": "When global roles are too broad — for example, when each team should handle only the VMs in its own folder.",
-        "caution": "If you remove a permission that gives you access, you cannot add it back yourself."
+        "caution": "If you remove a permission that gives you access, you cannot add it back yourself.",
+        "diagram": "permissionGrant"
       }
     },
     "permissionsPropagate": {
@@ -1485,7 +2017,8 @@
         "what": "A role is a named list of things someone can do.",
         "how": "Built-in roles: administrator (everything), operator (manages VMs and volumes), viewer (only looks) — they cannot change.\nCustom roles: pick privileges (such as vm.power, vm.snapshot) to make one. Give it to users or groups per folder or VM on the Permissions page.",
         "when": "When you want to hand out less than a built-in role, such as \"only start and stop VMs\" or \"backups only\".",
-        "caution": "A role used by a permission cannot be deleted."
+        "caution": "A role used by a permission cannot be deleted.",
+        "diagram": "roleSet"
       }
     },
     "groups": {
@@ -1493,21 +2026,24 @@
         "what": "A group is a set of people you give permissions to.",
         "how": "Members: pick local users of this cluster.\nDirectory groups: link a group of an LDAP, OIDC or SAML realm; people in it become members automatically when they sign in.\nA permission given to a group goes to every member.",
         "when": "When two or more people do the same work, make a group and manage their permissions in one place.",
-        "caution": "A group used by a permission cannot be deleted. Remove that permission first."
+        "caution": "A group used by a permission cannot be deleted. Remove that permission first.",
+        "diagram": "groupMembers"
       }
     },
     "audit": {
       "page": {
         "what": "The audit log records the requests that change something in this cluster (create, change, delete, sign-in) plus console opens and file-restore downloads. Read-only requests (GET) are not kept. It is where you find who did what when something goes wrong.",
         "how": "Every node records the requests it receives; this page gathers all nodes' records newest first and names each action in plain words (\"Start VM web-01\"). Filter by user or part of the address (e.g. /vms/web-01 — everything done to that VM); open a row for the result, IP, time taken and the raw request. Nodes that do not answer are missing.",
-        "when": "To find out why a VM suddenly stopped or a setting changed. For before-and-after values, the change history page is easier."
+        "when": "To find out why a VM suddenly stopped or a setting changed. For before-and-after values, the change history page is easier.",
+        "diagram": "auditTrail"
       }
     },
     "tasks": {
       "page": {
         "what": "A task is one piece of work that takes time to finish, such as starting, moving, backing up or restoring a VM.",
         "how": "A request creates a task; the node doing it reports progress; at the end it is done, done with a warning, or failed. A failed task shows why in its error line. Tasks that start on their own (HA recovery, scheduled backups) have \"automatic\" as requester.",
-        "when": "To see what happened after you pressed a button, or why it failed. The Failed filter shows only the problems."
+        "when": "To see what happened after you pressed a button, or why it failed. The Failed filter shows only the problems.",
+        "diagram": "taskLife"
       }
     },
     "folders": {
@@ -1515,7 +2051,8 @@
         "what": "A folder is a box for VMs (or networks, storage pools). Besides keeping things tidy, it is the unit for permissions and quotas. A workspace holds VMs, networks and storage pools together, so one permission covers a whole team.",
         "how": "Permissions: a permission given on a folder with 'Apply inside' passes down to the folders and items below it.\nQuotas (VM folders only): caps on vCPUs, memory, disk and VM count for the folder and everything below it. Parent folders' caps apply too. Network and storage folders pass on permissions only.\nMoving: drag rows onto a folder on the left, or use Move to folder.",
         "when": "Make a folder per team or purpose (production/development), give that team permissions on it, and set a quota.",
-        "caution": "Only empty folders can be deleted."
+        "caution": "Only empty folders can be deleted.",
+        "diagram": "folderTree"
       }
     },
     "history": {
@@ -1523,7 +2060,8 @@
         "what": "Change history keeps the before and after of each change to settings such as VMs, networks and rules. By default it keeps up to 100 versions per resource, 365 days and 64 MiB in all; older entries are removed.",
         "how": "Each row shows who changed it, when and from where (UI, CLI, YAML apply, Terraform, automatic task). Open a row to compare the changed fields side by side and Restore to go back to that value. You can also restore everything to one point in time. Secrets (passwords, tokens) are not recorded, so a restore keeps their current value.",
         "when": "\"It worked yesterday but not today\" — find what changed and undo it.",
-        "caution": "History starts when the cluster was upgraded to this version."
+        "caution": "History starts when the cluster was upgraded to this version.",
+        "diagram": "historyRestore"
       }
     },
     "applySets": {
@@ -1559,6 +2097,12 @@
         "how": "Every 10 seconds the leader pretends each node in turn has failed and places its HA VMs on the others with the same rules a real recovery uses. \"Memory to spare\" is what is left even in the worst case (the biggest node failing).",
         "when": "\"Survives\" needs no action. \"Tight\" means everything can restart but a receiving node overcommits memory or a placement rule is broken; \"can't restart\" means adding a node or shrinking VM memory. Click through for the per-node result.",
         "caution": "The technical term is N+1 (one node of spare capacity). Only HA-enabled VMs count — a VM without HA has to be started by hand after its node fails."
+      },
+      "page": {
+        "what": "The dashboard sums up the whole cluster on one page: nodes, VMs, storage and alerts, live.",
+        "how": "Status chips: whether nodes, quorum and HA are healthy.\nNeeds attention: problems to look at now, most important first; each opens its page.\nResource bars: used and allocated CPU, memory and storage.\nWidgets can be moved or hidden.",
+        "when": "First thing every day, and first thing when someone says it is slow.",
+        "diagram": "dashboard"
       }
     },
     "capacityPlan": {
@@ -1566,7 +2110,8 @@
         "what": "Capacity planning shows ahead of time when the cluster fills up (forecast), where HA VMs go if a node dies (HA readiness), and what adding or removing nodes and VMs would do (simulation).",
         "how": "The forecast projects the usage history to the day it reaches warning (80 %) and full (100 %). HA readiness is what the leader has already worked out, and the simulation runs its steps in order with the scheduler's own rules.",
         "when": "Before buying or retiring a node, before taking on large VMs, and before draining a node.",
-        "caution": "Everything here is read-only — nothing in the cluster changes."
+        "caution": "Everything here is read-only — nothing in the cluster changes.",
+        "diagram": "capacityForecast"
       }
     },
     "usage": {
@@ -1574,7 +2119,8 @@
         "what": "Usage shows, for any period, how long each VM ran, what it was given (vCPU, memory, disks) and what it used (CPU seconds, disk bytes, packets and bytes received and sent). Deleted VMs stay in the ledger.",
         "how": "Every change to a VM's shape is recorded once in the cluster log, and each node adds up its VMs' counters per hour. Running counts vCPU and memory only while a VM ran; allocated counts them while it existed.",
         "when": "For billing or showback by folder, to export a month as CSV, or to check what a VM had at a given time.",
-        "caution": "Counters are kept per whole hour, so rolling periods line up to the hour. The current hour is not final until it closes, and a period is final 7 days after it ends."
+        "caution": "Counters are kept per whole hour, so rolling periods line up to the hour. The current hour is not final until it closes, and a period is final 7 days after it ends.",
+        "diagram": "usageMeter"
       }
     },
     "kubernetes": {
@@ -1582,7 +2128,8 @@
         "what": "See the Kubernetes workload clusters running on Orbivisor, one per row: node VMs (control plane and workers), persistent volumes (PVs) and service load balancers.",
         "how": "The Cluster API provider labels node VMs, the CSI driver PV volumes and the CCM service load balancers with k8s.orbivisor.io/cluster; this page groups by that label. It asks the server nothing extra.",
         "when": "To see which VMs, volumes and load balancers belong to which k8s cluster, or whether PVs and load balancers were left after a cluster was deleted.",
-        "caution": "Read-only. Changing or deleting a Kubernetes-managed VM, volume or load balancer here may be undone by Kubernetes or lose data — manage them from the management cluster."
+        "caution": "Read-only. Changing or deleting a Kubernetes-managed VM, volume or load balancer here may be undone by Kubernetes or lose data — manage them from the management cluster.",
+        "diagram": "k8sMap"
       }
     },
     "flows": {
@@ -1590,7 +2137,8 @@
         "what": "See whom the watched VMs actually open new connections to and on which ports: peer (VM, load balancer, router, outside), direction, service, verdict (allowed, denied, would deny), rule and count.",
         "how": "A watch (scope + period) logs the first packet of each new connection at every firewall rule of its NICs — node nftables for simple NICs, OVN ACL logs for SDN NICs. Nodes keep minute and hour buckets for 30 days; this page asks every node and merges. The graph groups VMs by folder, security group or label and draws lines between boxes.",
         "when": "Before writing security groups, to see what is actually needed; to find why a connection is blocked; to choose a scope for a suggestion.",
-        "caution": "Counts new connections only (no bytes or duration). Above the per-second limit some are not recorded and rows are marked (≈). VMs you cannot see show only their address. A watch turns on connection tracking even for NICs without a group, so give it a scope and an end."
+        "caution": "Counts new connections only (no bytes or duration). Above the per-second limit some are not recorded and rows are marked (≈). VMs you cannot see show only their address. A watch turns on connection tracking even for NICs without a group, so give it a scope and an end.",
+        "diagram": "flowWatch"
       }
     },
     "flowSuggestions": {
@@ -1598,7 +2146,8 @@
         "what": "Splits VMs into groups (tiers) from the recorded flows and suggests a security group per group that opens only what was seen, plus narrowing and unused-rule fixes for existing groups. Each rule has a confidence and evidence (top flows).",
         "how": "Grouping is automatic (label tier, role, app → folder → VMs serving alike), a label, folder, behavior or one per VM. Rules between groups use a remote group (SDN NICs) or observed addresses (simple NICs). Simulate replays the window's flows against the new rules. Apply starts in audit mode (log, do not block); a person promotes it to enforce once nothing would be blocked.",
         "when": "After watching for 7 days or more, to start micro-segmentation or to narrow wide-open existing groups.",
-        "caution": "Rare connections not seen in the window (month-end jobs, failover) are not in the rules — catch them in audit mode, the 14-day watch and the 'denied connections' alert. A window shorter than 7 days rates no rule high."
+        "caution": "Rare connections not seen in the window (month-end jobs, failover) are not in the rules — catch them in audit mode, the 14-day watch and the 'denied connections' alert. A window shorter than 7 days rates no rule high.",
+        "diagram": "flowSuggest"
       }
     },
     "energy": {
@@ -1630,7 +2179,148 @@
         "what": "The failure preview injects one failure (power, management network, one link, flapping, shutdown, daemon, storage or VM network) into a node and shows, as a timeline, what this cluster would do and when.",
         "how": "The server runs the leader's real decision functions (lease age, fencing times, quorum, power fencing, target selection, HA reserve, start concurrency) on a copy of the current cluster state with a simulated one-second clock. It uses the fencing times each node reports (fence_after, recover_after); measured values such as leader election and VM start are listed as assumptions.",
         "when": "Before changing HA settings (profile, power fencing, witness), or to check how long a VM would be down if one node fails.",
-        "caution": "The preview changes nothing. Guest OS boot time, HA checks on target nodes and disk lock waits are not included."
+        "caution": "The preview changes nothing. Guest OS boot time, HA checks on target nodes and disk lock waits are not included.",
+        "diagram": "failurePreview"
+      }
+    },
+    "activity": {
+      "page": {
+        "what": "Activity is one list, ordered by time, of what happened in the cluster: tasks, setting changes and requests.",
+        "how": "Tasks: work that takes a while, such as starting, backing up or moving a VM.\nHistory: the values of a setting before and after a change.\nAudit log: who sent which request.\nClick a row for its details; the tabs above hold the full record of each kind.",
+        "when": "To find what changed just before a problem started.",
+        "diagram": "activityFlow"
+      }
+    },
+    "migrations": {
+      "page": {
+        "what": "Migrate and import brings VMs that run somewhere else into this cluster. The OS, programs and data come along; nothing is reinstalled.",
+        "how": "1. In New migration pick the source: VMware (vCenter, ESXi), an OVA file, a disk file (qcow2, vmdk, raw) or another Orbivisor cluster.\n2. Choose the storage pool to keep it in and the network to connect.\n3. The disks are copied and converted; this list shows the progress.\n4. Start the new VM and check that it answers and its services run.",
+        "when": "When you leave VMware, install a vendor appliance (OVA) or bring a VM from another cluster. For a short outage choose VMware warm migration: it copies while the VM runs and stops it only for the switch.",
+        "diagram": "migrateIn",
+        "caution": "Running the original and the new VM together makes their IP address clash. Stop the original first."
+      }
+    },
+    "gpu": {
+      "page": {
+        "what": "A GPU speeds up AI training, inference and graphics. This page shows the GPUs in your nodes and the VMs that use them.",
+        "how": "1. Run the readiness check on the node's GPU.\n2. Put GPUs of the same kind in a GPU pool: whole (one VM uses all of it) or split (several VMs share it).\n3. Name the pool on a VM and it starts on a node with a free GPU.",
+        "when": "For work that is slow on CPUs alone: AI models, video processing, 3D.",
+        "diagram": "gpuShare",
+        "caution": "A GPU VM cannot migrate live. Set its move policy before you service the node."
+      }
+    },
+    "nodeGroups": {
+      "page": {
+        "what": "A node group gives several similar nodes one name, such as gpu, ssd or rack-1.",
+        "how": "Members are picked by hand, or automatically by node label or by having a GPU.\nPlacement rules, HA groups, GPU pools and VMs name the group instead of single nodes.\nChange the members and everything that uses the group follows.",
+        "when": "When some VMs must run only on certain nodes: databases licensed per CPU, GPU work, nodes reserved for a team.",
+        "diagram": "nodeGroup"
+      }
+    },
+    "securityBaseline": {
+      "page": {
+        "what": "The security check compares cluster settings, nodes and VMs with a security baseline.",
+        "how": "Each item shows pass, warning, fail or unknown, and adds up to a score.\nOpen an item to see why it matters and how to fix it.\nProblems only leaves just the items to fix.",
+        "when": "After installing, before an audit, and after large changes.",
+        "diagram": "baselineCheck",
+        "caution": "A high score says nothing about holes inside a guest OS. Update the OS of each VM separately."
+      }
+    },
+    "aiSettings": {
+      "page": {
+        "what": "The assistant answers questions about the cluster in plain language, with evidence. Here you choose the model and what it may do.",
+        "how": "1. Pick a provider: an outside service or a local model (Ollama, vLLM).\n2. Save the API key and test the connection.\n3. Set what the assistant may read and how much it may be used.\n4. It only proposes changes; they run once you approve.",
+        "when": "To find the cause of an alert faster, or to ask how an unfamiliar feature is set up.",
+        "diagram": "aiFlow",
+        "caution": "With an outside provider the data needed for an answer leaves the cluster. Use a local model where that is not allowed."
+      }
+    },
+    "keyProviders": {
+      "page": {
+        "what": "A key provider protects the keys used for disk encryption. You need at least one to make encrypted VMs.",
+        "how": "Built in: keeps the key on the cluster nodes and shows a recovery key once, to write down. Works right away.\nKMIP: gets the key from your company's key server (KMS), so the key and the data live in different places.\nAfter adding one, choose encryption when you create a VM or volume.",
+        "when": "Against stolen or discarded disks, or when rules require encryption at rest.",
+        "diagram": "diskKey",
+        "caution": "Lose the provider and the recovery key and encrypted disks can never be read again. Keep the recovery key outside the cluster."
+      }
+    },
+    "fleet": {
+      "page": {
+        "what": "Fleet shows and manages several Orbivisor clusters on one page, for example one per data center or one each for production and test.",
+        "how": "Register another cluster's address and API token under Connections and this cluster collects a summary every 15 seconds.\nOpen a card to work in that cluster without signing in again.\nEach cluster runs on its own, so trouble in one does not affect the others.",
+        "when": "When you have two or more clusters. With one, you do not need it.",
+        "diagram": "fleetHub",
+        "caution": "What you can do there depends on the token you registered. Give it only what it needs."
+      }
+    },
+    "fleetSearch": {
+      "page": {
+        "what": "Search the VMs, nodes, networks and storage pools of every cluster at once.",
+        "how": "Type part of a name, IP address or label.\nWith several words, only items that match all of them are shown.\nClick a result to open it in its cluster.",
+        "when": "When you do not know which cluster a VM is in, or where an IP address is used.",
+        "diagram": "fleetSearch"
+      }
+    },
+    "fleetMoves": {
+      "page": {
+        "what": "A cross-cluster move takes a VM to another Orbivisor cluster. This page shows moves in progress and the last 30 days.",
+        "how": "1. Choose the move to another cluster in the VM's menu.\n2. CPU, network and room are checked first; nothing starts if there is a problem.\n3. Live copies the disk and memory while the VM runs; cold stops it first.\n4. It runs as the same VM in the other cluster.",
+        "when": "To move to another data center, or to send a VM you tried in a test cluster to production.",
+        "diagram": "fleetMove",
+        "caution": "If the connection drops and the outcome is unknown, the move is marked in doubt and the VM stays paused on both sides. Resolve it on this page."
+      }
+    },
+    "settingsUpdates": {
+      "page": {
+        "what": "Updates installs new versions, with security fixes and features, on every node of the cluster.",
+        "how": "1. Choose an update channel or upload a package.\n2. A pre-check looks at quorum, HA and the latest state backup.\n3. Nodes are emptied, updated, restarted and checked one by one.\n4. If something goes wrong it stops at that node, and the others keep running the old version.",
+        "when": "When a security update is out, or in a regular maintenance window.",
+        "diagram": "rollingUpgrade",
+        "caution": "VMs on local disks and GPU VMs may not move without an outage. Check the impact in the plan before you start."
+      }
+    },
+    "settingsHa": {
+      "page": {
+        "what": "High availability settings decide how the cluster judges a node failure and brings its VMs back.",
+        "how": "Voting members: nodes that agree on the cluster state by vote. More than half must be up, so use 3 or 5.\nFailover reserve: keeps memory free so every VM can restart when one node is lost.\nHost shutdown: whether HA VMs move or start elsewhere when a node is shut down or rebooted.",
+        "when": "When you reach three nodes, or before you first use HA.",
+        "diagram": "quorum",
+        "caution": "Two nodes alone cannot keep a majority. Adding a witness, a node that only votes, is safer."
+      }
+    },
+    "settingsStateBackup": {
+      "page": {
+        "what": "The cluster state backup stores all cluster settings, encrypted: VM definitions, networks, users and permissions.",
+        "how": "1. Choose a backup store, a time and how many to keep. A store outside the cluster (S3, NFS) is best.\n2. Create the recovery key and keep it outside the cluster. It is shown once.\n3. If all voting members are lost, restore the cluster on an empty node with this file and the key.",
+        "when": "Set it up before the cluster goes into production.",
+        "diagram": "stateBackup",
+        "caution": "The data on VM disks is not included. Set up VM backup schedules as well."
+      }
+    },
+    "settingsResources": {
+      "page": {
+        "what": "Resource settings decide how much of a node's CPU and memory can be given to VMs.",
+        "how": "Overcommit: how many times the physical capacity may be given out. VMs beyond it are not placed.\nMemory reclaim: takes back memory VMs do not use when a node runs short.\nCPU model: makes VMs see the same CPU on every node, so moving does not break them.\nMigration: limits how many VMs move at once and their bandwidth.",
+        "when": "When you need to fit more VMs, or mix servers of different generations.",
+        "diagram": "overcommit",
+        "caution": "A higher memory ratio can leave a node short of memory and stop VMs."
+      }
+    },
+    "settingsHardening": {
+      "page": {
+        "what": "Lockdown, trust and audit protect the nodes themselves. Unlike the VM firewall, they guard the servers that run the VMs.",
+        "how": "Lockdown: turns off SSH and Cockpit on every node; you can name exceptions.\nHost trust: uses the TPM to check that a node's boot was not tampered with.\nStored secrets: encrypts the passwords and keys kept in the cluster.\nAudit: how long audit logs are kept, and what happens when they cannot be written.",
+        "when": "Before going into production, or when security rules require it.",
+        "diagram": "hardening",
+        "caution": "Before turning lockdown on, make sure you can manage the nodes from this page and at the server console."
+      }
+    },
+    "learn": {
+      "page": {
+        "what": "The learning path puts the pictures and explanations of the menus in the order to learn them. Follow it and you can run a cloud even if it is your first.",
+        "how": "1. Read the picture and the explanation of a unit.\n2. Go to the page and try it.\n3. Things you really make, such as pools, networks and VMs, are checked off automatically; mark the rest as read.",
+        "when": "When you are new to clouds or virtualization, or hand the work over to someone new.",
+        "diagram": "learnPath"
       }
     }
   }

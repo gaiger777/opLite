@@ -80,7 +80,7 @@ export function UsersPage() {
   if (!admin) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader nav="/settings/users" help="users" intro={t("help.users.intro")} />
+        <PageHeader nav="/settings/users" intro={t("help.users.intro")} />
         <p className="text-sm text-muted-foreground">{t("users.adminOnly")}</p>
       </div>
     );
@@ -229,7 +229,6 @@ export function UsersPage() {
       <PageHeader
         id="users-title"
         nav="/settings/users"
-        help="users"
         intro={t("help.users.intro")}
         actions={
           <Button ref={opener} aria-expanded={creating} onClick={create}>

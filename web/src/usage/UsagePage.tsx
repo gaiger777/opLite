@@ -174,7 +174,6 @@ export function UsagePage() {
   const header = (
     <PageHeader
       nav="/usage"
-      help="usage"
       intro={t("usage.intro")}
       actions={
         <ExportMenu
@@ -188,7 +187,7 @@ export function UsagePage() {
   if (isUnavailable(active.error)) {
     return (
       <div className="flex flex-col gap-5">
-        <PageHeader nav="/usage" help="usage" intro={t("usage.intro")} />
+        <PageHeader nav="/usage" intro={t("usage.intro")} />
         <EmptyState
           icon={Gauge}
           title={t("usage.empty.unavailableTitle")}
@@ -201,7 +200,7 @@ export function UsagePage() {
   if (head && head.started_ms === undefined) {
     return (
       <div className="flex flex-col gap-5">
-        <PageHeader nav="/usage" help="usage" intro={t("usage.intro")} />
+        <PageHeader nav="/usage" intro={t("usage.intro")} />
         <EmptyState
           icon={Gauge}
           title={t("usage.empty.notStartedTitle")}

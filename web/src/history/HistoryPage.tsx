@@ -272,7 +272,6 @@ export function HistoryPage() {
       <PageHeader
         id="history-title"
         nav="/history"
-        help="history"
         intro={t("history.intro")}
         actions={
           <>

@@ -121,7 +121,6 @@ export function HaGroupsPage() {
       <PageHeader
         id="ha-groups-title"
         nav="/ha-groups"
-        help="haGroups"
         intro={t("haGroups.pageHint")}
         actions={
           write && (

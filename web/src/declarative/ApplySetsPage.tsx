@@ -181,7 +181,7 @@ export function ApplySetsPage() {
   ];
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader id="apply-sets-title" nav="/apply-sets" help="applySets" />
+      <PageHeader id="apply-sets-title" nav="/apply-sets" />
       <AboutManagedAsCode />
       {!readable ? (
         <p className="text-sm text-muted-foreground">{t("nav.noAccess")}</p>

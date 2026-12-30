@@ -445,7 +445,8 @@
       "folders": "Workspaces",
       "usage": "Usage",
       "kubernetes": "Kubernetes",
-      "activity": "Activity"
+      "activity": "Activity",
+      "learn": "Learn the cloud"
     },
     "pageTabs": "{{item}} pages",
     "pageViews": "Views of this page",
@@ -510,7 +511,8 @@
     "settingsStateBackup": "State backup",
     "settingsResources": "Resources & CPU",
     "settingsHardening": "Lockdown, trust & audit",
-    "imagesKeywords": "OS image, qcow2, cloud image, ISO, installer, catalog, image library"
+    "imagesKeywords": "OS image, qcow2, cloud image, ISO, installer, catalog, image library",
+    "learnKeywords": "learn, tutorial, beginner, guide, help, getting started"
   },
   "header": {
     "language": "Language",
@@ -2871,6 +2873,7 @@
       "comparePcrs": "Compare PCRs",
       "loadFailed": "Could not read the host trust state.",
       "off": "Host trust is off: the leader does not check this node's TPM.",
+      "disabled": "Off",
       "toSettings": "Open settings",
       "verdict": {
         "trusted": "Trusted",
@@ -2940,14 +2943,22 @@
         "error": "Not watching"
       },
       "clean": "Only known files",
-      "unknown_one": "{{count}} unknown file",
-      "unknown_other": "{{count}} unknown files",
+      "unknown_one": "{{count, number}} unknown file",
+      "unknown_other": "{{count, number}} unknown files",
       "unknownTitle": "Unknown files",
-      "file": "File",
+      "todo": {
+        "own": "Files you installed or know the origin of: select and approve them, and they leave the list.",
+        "build": "Temporary files made by a build or an installer (/tmp, /var/tmp): no need to approve them. The record is in the kernel, so it stays after the file is deleted; restarting the node clears the list.",
+        "strange": "Files you do not recognize: isolate the node and investigate."
+      },
+      "search": "Search path or SHA-256",
+      "noMatch": "Nothing matches.",
+      "files_one": "{{count, number}} file",
+      "files_other": "{{count, number}} files",
       "firstSeen": "First seen",
       "pick": "Select {{path}}",
-      "pickAll": "Select all",
-      "more": "and {{count}} more",
+      "pickFolder": "Select every listed file in {{folder}}",
+      "more": "and {{count, number}} more — each folder lists only some of its files. Approve the listed ones to see the next.",
       "log": {
         "verified": "Checked with the TPM",
         "mismatch": "Execution log does not match the TPM",
@@ -2959,6 +2970,7 @@
       "logNone": "Approve this node's TPM under Host trust to check that the execution log was not changed.",
       "manyEntries": "The kernel holds more than {{count}} execution records. Restarting the node clears them.",
       "approve": "Approve {{count}}…",
+      "approveNone": "Select files to approve",
       "approveTitle": "Approve these files ({{count}})?",
       "approveDescription": "These files are not in a package signed by a trusted key. Approve only files you installed or know the origin of. You are told again when their content changes.",
       "approveConfirm": "Approve",
@@ -3224,6 +3236,7 @@
       "cpu": "CPU",
       "numa": "NUMA",
       "network": "Network",
+      "security": "Security",
       "logs": "Logs",
       "vms": "VMs",
       "history": "History"
@@ -6654,6 +6667,20 @@
       "missing": "The chosen item isn't in the diagram. Showing everything."
     },
     "path": {
+      "noAnswer": "Not responding",
+      "via": "via {{router}}",
+      "lbIn": "Load balancer in {{network}}",
+      "away": "Targets in {{network}}",
+      "targetOf": "Targets of {{name}}",
+      "filteredTarget": "Target hidden by a filter",
+      "byNode": "VMs by node",
+      "noNode": "No node",
+      "moreNodes_one": "{{count}} more node",
+      "moreNodes_other": "{{count}} more nodes",
+      "troubledRest_one": "{{count}} more VM to check",
+      "troubledRest_other": "{{count}} more VMs to check",
+      "previous": "Previous",
+      "next": "Next",
       "title": "Traffic path",
       "outside": "Outside",
       "none": "No outside connection",

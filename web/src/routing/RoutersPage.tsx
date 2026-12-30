@@ -211,7 +211,6 @@ export function RoutersPage() {
       <PageHeader
         id="routers-title"
         nav="/routers"
-        help="routers"
         intro={t("help.routers.intro")}
         actions={
           write && (

@@ -56,7 +56,7 @@ export function FleetSearchPage() {
   const data = query !== "" ? result.data : undefined;
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader nav="/fleet/search" description={t("fleet.search.intro")} />
+      <PageHeader nav="/fleet/search" intro={t("fleet.search.intro")} />
       <div className="flex flex-col gap-3 md:flex-row md:items-end">
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <Label htmlFor="fleet-q">{t("fleet.search.label")}</Label>

@@ -217,7 +217,6 @@ export function SourcesPage() {
       <PageHeader
         id="vmware-sources-title"
         nav="/migrations/sources"
-        help="vmwareSources"
         intro={t("vmware.help.sourcesIntro")}
         actions={addButton}
       />

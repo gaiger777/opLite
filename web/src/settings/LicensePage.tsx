@@ -69,11 +69,7 @@ export function LicensePage() {
   return (
     <SettingsDraftProvider>
       <div className="flex flex-col gap-3.5">
-        <PageHeader
-          nav="/settings/license"
-          help="subscription"
-          intro={t("help.subscription.intro")}
-        />
+        <PageHeader nav="/settings/license" intro={t("help.subscription.intro")} />
         {!info ? (
           <ListPending error={license.error} />
         ) : (

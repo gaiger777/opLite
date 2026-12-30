@@ -139,7 +139,6 @@ export function SecurityGroupsPage() {
     <div className="flex flex-col gap-4">
       <FirewallHeader
         id="security-groups-title"
-        help="securityGroups"
         intro={t("help.securityGroups.intro")}
         actions={
           write && (

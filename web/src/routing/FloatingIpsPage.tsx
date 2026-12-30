@@ -187,7 +187,6 @@ export function FloatingIpsPage() {
       <PageHeader
         id="fips-title"
         nav="/floating-ips"
-        help="fip"
         intro={t("help.fip.intro")}
         actions={createButton}
       />

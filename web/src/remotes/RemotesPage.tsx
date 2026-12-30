@@ -47,7 +47,6 @@ export function RemotesPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         nav="/remotes"
-        help="remotes"
         intro={t("help.remotes.intro")}
         actions={
           admin && (

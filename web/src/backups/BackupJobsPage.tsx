@@ -403,7 +403,6 @@ export function BackupJobsPage() {
       <PageHeader
         id="backup-jobs-title"
         nav="/backup-jobs"
-        help="backupJobs"
         intro={t("help.backupJobs.intro")}
         actions={
           write && (

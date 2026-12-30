@@ -187,7 +187,6 @@ export function SharesPage() {
       <PageHeader
         id="shares-title"
         nav="/shares"
-        help="shares"
         intro={t("shares.intro")}
         actions={
           perms.anywhere("storage.allocate") &&

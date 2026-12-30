@@ -59,12 +59,7 @@ export function HaPreviewPage() {
 
   return (
     <div className="flex flex-col gap-4 break-keep">
-      <PageHeader
-        id="ha-preview-title"
-        nav="/ha-preview"
-        help="haPreview"
-        intro={t("haPreview.intro")}
-      />
+      <PageHeader id="ha-preview-title" nav="/ha-preview" intro={t("haPreview.intro")} />
       {!nodes.isSuccess && <ListPending error={nodes.error} />}
       {nodes.isSuccess && (
         <Section

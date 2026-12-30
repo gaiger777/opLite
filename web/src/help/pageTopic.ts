@@ -1,5 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
+import type { DiagramId } from "@/help/diagramIds";
+
 /**
  * 지금 화면 머리(ⓘ · "이 화면" 안내의 "자세한 안내")가 여는 도움말 주제. 빈 상태의 "자세히"가 같은 주제를 또 열지 않게 본다.
  */
@@ -41,5 +43,30 @@ export function useCurrentPageTopic(): string | undefined {
       return () => listeners.delete(l);
     },
     () => [...topics.keys()].at(-1),
+  );
+}
+
+let guideDiagram: DiagramId | undefined;
+
+/** 화면 안내가 보이는 그림을 알린다(빈 상태가 같은 그림을 또 그리지 않게 — 계획 198) */
+export function useRegisterGuideDiagram(id: DiagramId | undefined) {
+  useEffect(() => {
+    guideDiagram = id;
+    notify();
+    return () => {
+      guideDiagram = undefined;
+      notify();
+    };
+  }, [id]);
+}
+
+/** 이 그림을 화면 안내가 이미 보이고 있나 */
+export function useInGuide(id: DiagramId | undefined): boolean {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => id !== undefined && guideDiagram === id,
   );
 }

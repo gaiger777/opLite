@@ -152,7 +152,6 @@ export function AccountPage() {
       <PageHeader
         id={titleId}
         nav="/settings/account"
-        help="account"
         intro={t("help.account.intro")}
         actions={s.required && <Badge variant="secondary">{t("twoFactor.required")}</Badge>}
       />
@@ -311,7 +310,7 @@ export function SecurityPage() {
   if (!admin) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader nav="/settings/security" help="security" intro={t("help.security.intro")} />
+        <PageHeader nav="/settings/security" intro={t("help.security.intro")} />
         <p className="text-sm text-muted-foreground">{t("users.adminOnly")}</p>
       </div>
     );
@@ -319,7 +318,7 @@ export function SecurityPage() {
   return (
     <SettingsDraftProvider>
       <div className="flex flex-col gap-3.5">
-        <PageHeader nav="/settings/security" help="security" intro={t("help.security.intro")} />
+        <PageHeader nav="/settings/security" intro={t("help.security.intro")} />
         {!settings.data ? (
           <ListPending error={settings.error} />
         ) : (

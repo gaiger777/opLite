@@ -72,7 +72,7 @@ export function AlertsPage() {
   );
   // 규칙·무음 탭은 제 동작 단추를 화면 머리 오른쪽에 둔다
   const header = (actions?: React.ReactNode) => (
-    <PageHeader nav="/alerts" help="alerts" intro={t("help.alerts.intro")} actions={actions} />
+    <PageHeader nav="/alerts" intro={t("help.alerts.intro")} actions={actions} />
   );
   return (
     <div className="flex flex-col gap-4">

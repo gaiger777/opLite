@@ -135,12 +135,7 @@ export function KubernetesPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
-        id="kubernetes-title"
-        nav="/kubernetes"
-        help="kubernetes"
-        intro={t("kubernetes.intro")}
-      />
+      <PageHeader id="kubernetes-title" nav="/kubernetes" intro={t("kubernetes.intro")} />
       {old && clusters.length > 0 && (
         <p role="status" className="text-sm text-warning-fg">
           {t("kubernetes.oldServer")}

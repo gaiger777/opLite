@@ -339,7 +339,7 @@ export function TasksPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader id="tasks-title" nav="/tasks" help="tasks" intro={t("help.tasks.intro")} />
+      <PageHeader id="tasks-title" nav="/tasks" intro={t("help.tasks.intro")} />
       {tasks.isSuccess && tasks.data.length === 0 ? (
         <EmptyState
           icon={ListChecks}

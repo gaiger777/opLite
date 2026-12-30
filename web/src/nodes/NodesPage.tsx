@@ -796,7 +796,6 @@ export function NodesPage() {
         id="nodes-title"
         nav="/nodes"
         badge={quorum}
-        help="nodes"
         intro={t("help.nodes.intro")}
         actions={addNode.button}
       />

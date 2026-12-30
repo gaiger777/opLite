@@ -448,6 +448,7 @@ function Dashboard() {
       <PageHeader
         // 폴더 사용자는 `/cluster`를 읽지 못한다 — 이름·전체 상태 없이 "대시보드"
         title={cluster ? t("home.clusterName", { name: cluster.name }) : t("nav.item.dashboard")}
+        guide="/"
         // 클러스터를 아직 못 읽었어도 알약은 있다("확인 중"·"일부 알 수 없음" — 사라지지 않는다)
         badge={clusterRead && <HealthBadge tiles={health.tiles} items={items} />}
         description={summary || undefined}

@@ -239,7 +239,7 @@ it("counts the simple and SDN interfaces that use a group", async () => {
 
 it("explains an empty group list with a create button and more help", async () => {
   mockLists({ "security-group": [] });
-  renderPage(<SecurityGroupsPage />);
+  renderPage(<SecurityGroupsPage />, { path: "/security-groups" });
   expect(await screen.findByText("No security groups.")).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();

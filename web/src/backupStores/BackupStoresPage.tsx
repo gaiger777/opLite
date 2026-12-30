@@ -234,7 +234,6 @@ export function BackupStoresPage() {
       <PageHeader
         id="backup-stores-title"
         nav="/backup-stores"
-        help="backupStores"
         intro={t("help.backupStores.intro")}
         actions={
           <>
