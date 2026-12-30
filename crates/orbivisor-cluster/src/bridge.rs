@@ -130,6 +130,7 @@ async fn leader_is_gone(raft: &Raft<TypeConfig>) -> bool {
 }
 
 /// 리더의 소식이나 다른 후보의 투표 요청을 마지막으로 받아들인 때
+#[allow(clippy::result_large_err)] // openraft의 오류 그대로
 async fn last_heard(raft: &Raft<TypeConfig>) -> Result<Option<Instant>, Fatal<NodeId>> {
     raft.with_raft_state(|s| s.vote_last_modified()).await
 }

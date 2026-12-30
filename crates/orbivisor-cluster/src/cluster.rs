@@ -276,6 +276,7 @@ impl NodeHandle {
     }
 
     /// 다른 노드의 투표 요청에 답한다. 위트니스가 기록이 짧은 투표 멤버를 거절했으면 `bridge`에 알린다.
+    #[allow(clippy::result_large_err)] // openraft의 오류 그대로
     pub(crate) async fn vote(
         &self,
         raft: &Raft<TypeConfig>,
@@ -1306,6 +1307,7 @@ impl Cluster {
     }
 
     /// 다른 노드가 이 노드의 `raft`에 보낸 투표 요청에 답한다.
+    #[allow(clippy::result_large_err)] // openraft의 오류 그대로
     pub async fn vote(
         &self,
         raft: &Raft<TypeConfig>,
