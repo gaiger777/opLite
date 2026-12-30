@@ -392,7 +392,7 @@ async fn a_fenced_token_attaches_only_folders_inside_its_fence() {
         .as_secs()
         + 86_400;
     let scope = json!({
-        "privileges": ["vm.read", "vm.create", "vm.config", "share.use"],
+        "privileges": ["system.read", "vm.create", "vm.config", "share.use"],
         "targets": [{ "type": "root" }], "fence": fence,
     });
     let token = json!({ "name": "fenced", "expires_at": expires, "scope": scope });

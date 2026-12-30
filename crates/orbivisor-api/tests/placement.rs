@@ -114,7 +114,6 @@ async fn node(env: &Env, name: &str) -> Uuid {
         flows: None,
         power: None,
         gpus: None,
-        failed_shares: vec![],
         guest_tools: None,
         qemu_isolation: None,
         started_at: None,

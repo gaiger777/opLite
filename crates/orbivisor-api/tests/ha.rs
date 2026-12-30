@@ -176,7 +176,6 @@ async fn node_with(
         flows: None,
         power: None,
         gpus: None,
-        failed_shares: vec![],
         guest_tools: None,
         qemu_isolation: None,
         started_at: None,

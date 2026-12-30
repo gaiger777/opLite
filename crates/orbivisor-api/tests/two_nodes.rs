@@ -1722,6 +1722,15 @@ async fn shared_folders_move_with_the_vm() {
     let (status, body) = admin.put("/vms/web", body, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
+    // 그 변경의 핫플러그 Task가 도는 동안에는 옮기지 못한다(409 `vm_busy`).
+    let deadline = Instant::now() + WAIT;
+    while a.cluster.list::<TaskSpec>().unwrap().1.iter().any(|t| {
+        t.spec.target == id && t.spec.op == TaskOp::VmHotplug && !t.status.state.is_finished()
+    }) {
+        assert!(Instant::now() < deadline, "the hardware change never ended");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
     a.hv.fail_next_migrate(DriverError::Migration("Connection refused".into()));
     let task = migrate(&admin, "node2").await;
     assert_eq!(task["status"]["state"], "failed", "{task}");
