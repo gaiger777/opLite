@@ -2280,7 +2280,6 @@ mod tests {
         assert_eq!(entries[0].text.as_deref(), Some("not enough memory"));
     }
 
-    /// 계획 138-4: 경보 키는 `AlertSubject::key`의 꼴만 받는다(꼬리에 붙인 글·줄바꿈은 400).
     /// 화면이 원인·조치를 풀 경보: 대상에 울리는 것만, 진단하는 경보가 맨 앞(대기 중인 것과 다른 노드의 것은 아니다).
     #[test]
     fn firing_alerts_put_the_diagnosed_one_first() {
@@ -2325,6 +2324,7 @@ mod tests {
         assert_eq!(names, ["asked", "same-node"]);
     }
 
+    /// 계획 138-4: 경보 키는 `AlertSubject::key`의 꼴만 받는다(꼬리에 붙인 글·줄바꿈은 400).
     #[test]
     fn alert_keys_must_have_a_real_shape() {
         use orbivisor_types::alert::AlertSubject;
