@@ -98,7 +98,8 @@ it("shows checks with the first problem open and filters the timeline", async ()
   const checks = await screen.findByRole("region", { name: "Checks" });
   expect(asked[0]!.get("kind")).toBe("vm");
   expect(asked[0]!.get("id")).toBe("vm-1");
-  expect(screen.getByText(/VM web · Won't start/)).toBeInTheDocument();
+  expect(screen.getByText(/· Won't start ·/)).toHaveTextContent(/^VM web · Won't start/);
+  expect(screen.getByRole("link", { name: "web" })).toHaveAttribute("href", "/vms/web");
   const rows = within(checks).getAllByRole("listitem");
   expect(rows[0]).toHaveTextContent("Problem");
   expect(rows[0]).toHaveTextContent("Task failure reason");
@@ -317,4 +318,16 @@ describe("summarize with the AI assistant", () => {
       }),
     ).toBe(false);
   });
+});
+
+// 머리의 대상 이름은 그 대상을 연다(작업은 이 화면 위의 서랍)
+it.each([
+  ["node", "n-1", "svc01", "/nodes/svc01"],
+  ["alert", "k", "cpu-high", "/alerts"],
+  ["task", "t1", "vm-start", "/diagnose?kind=task&id=t1&task=t1"],
+] as const)("links the diagnosed %s", async (kind, id, name, href) => {
+  mockLists({});
+  mockDiagnose({ ...diagnosis([]), target: { kind, id, name }, timeline: [] });
+  renderPage(<DiagnosePage />, { path: "/diagnose", url: diagnoseHref(kind, id) });
+  expect(await screen.findByRole("link", { name })).toHaveAttribute("href", href);
 });

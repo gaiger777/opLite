@@ -17,9 +17,11 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { formatStamp } from "@/lib/format";
 import { AiSummary } from "@/diagnose/AiSummary";
 import type { DiagnoseKind } from "@/diagnose/link";
+import { useTaskHref } from "@/tasks/taskLink";
 
 type Check = components["schemas"]["DiagnoseCheck"];
 type Entry = components["schemas"]["TimelineEntry"];
+type Target = components["schemas"]["DiagnoseTarget"];
 type CheckState = components["schemas"]["DiagnoseCheckState"];
 type Source = components["schemas"]["TimelineSource"];
 
@@ -188,13 +190,28 @@ export function DiagnosePage() {
   });
   const data = query.data;
   const firstProblem = data?.checks.findIndex((c) => c.state === "problem") ?? -1;
-  const description = data
-    ? [
-        `${t(`diagnoseUi.kind.${data.target.kind}`)} ${data.target.name}`,
-        t(`diagnoseUi.symptom.${data.symptom}`),
-        new Date(data.at).toLocaleString(i18n.language),
-      ].join(" · ")
-    : undefined;
+  const taskHref = useTaskHref();
+  const targetHref = (target: Target) => {
+    switch (target.kind) {
+      case "vm":
+        return `/vms/${encodeURIComponent(target.name)}`;
+      case "node":
+        return `/nodes/${encodeURIComponent(target.name)}`;
+      case "task":
+        return taskHref(target.id);
+      case "alert":
+        return "/alerts";
+    }
+  };
+  const description = data && (
+    <>
+      {t(`diagnoseUi.kind.${data.target.kind}`)}{" "}
+      <Link to={targetHref(data.target)} className="underline underline-offset-4">
+        {data.target.name}
+      </Link>
+      {` · ${t(`diagnoseUi.symptom.${data.symptom}`)} · ${new Date(data.at).toLocaleString(i18n.language)}`}
+    </>
+  );
   return (
     <div className="flex flex-col gap-4">
       <PageHeader

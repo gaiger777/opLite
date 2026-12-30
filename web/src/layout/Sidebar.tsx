@@ -27,6 +27,7 @@ import {
   type NavHit,
   type NavItem,
   navOf,
+  placeOf,
   visibleGroups,
   visibleItems,
 } from "@/layout/nav";
@@ -277,8 +278,9 @@ export function NavTree({ onNavigate }: { onNavigate?(): void }) {
   const { user } = useNavUser();
   const gate = useMenuGate();
   useEffect(() => dropLastTabs(user), [user]);
-  const { pathname } = useLocation();
-  const hit = navOf(pathname);
+  const location = useLocation();
+  const { pathname } = location;
+  const hit = navOf(placeOf(location));
   const badges = useNavBadges();
   const groups = visibleGroups(gate);
   const scroller = useRef<HTMLDivElement>(null);
@@ -464,8 +466,7 @@ function RailItem({ item, gate, current }: { item: NavItem; gate: Gate; current:
 function RailNav() {
   const { t } = useTranslation();
   const gate = useMenuGate();
-  const { pathname } = useLocation();
-  const hit = navOf(pathname);
+  const hit = navOf(placeOf(useLocation()));
   const badges = useNavBadges();
   const groups = visibleGroups(gate);
   const admin = groups.find((group) => group.id === ADMIN_GROUP);

@@ -589,6 +589,23 @@ export function navOf(pathname: string): NavHit | null {
   return best;
 }
 
+/** 진단(`/diagnose?kind=`)을 연 대상의 목록 화면 */
+const DIAGNOSED_LIST: Record<string, string> = {
+  vm: "/vms",
+  node: "/nodes",
+  task: "/activity",
+  alert: "/alerts",
+};
+
+/**
+ * 메뉴와 이동 경로에서 지금 화면이 있는 자리. 진단은 대상 없이 열 수 없어 메뉴에 없으므로, 들어온 대상의 목록 화면 아래에 있는 것으로
+ * 본다. 나머지는 그 경로 그대로다.
+ */
+export function placeOf({ pathname, search }: { pathname: string; search: string }) {
+  const kind = pathname === "/diagnose" ? new URLSearchParams(search).get("kind") : null;
+  return (kind && DIAGNOSED_LIST[kind]) ?? pathname;
+}
+
 /** 이 경로를 지금 권한으로 볼 수 있는지(맞은 화면, 없으면 항목의 첫 화면으로 본다) */
 export function hitVisible(hit: NavHit, gate: Gate) {
   return pageVisible(hit.page ?? hit.item.pages[0]!, gate);
