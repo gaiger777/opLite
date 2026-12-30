@@ -179,14 +179,13 @@ describe("pinColumns", () => {
       return base.map((w) => w + slack / base.length);
     };
     const table: PinTable = {
-      get scrollWidth() {
-        return Math.max(
+      width: () =>
+        Math.max(
           box,
           widths().reduce((a, b) => a + b, 0),
-        );
-      },
+        ),
       style,
-      box: { clientWidth: box },
+      box: { width: () => box },
       heads: mins.map((m, i) => ({ style: m, width: () => widths()[i]! })),
     };
     return { table, content, widths };
@@ -223,6 +222,16 @@ describe("pinColumns", () => {
     expect(widths()).toEqual(grown);
   });
 
+  it("re-fits when content outgrows its column by less than half a pixel", () => {
+    const { table, content, widths } = fakeTable(1000, [200, 100, 100]);
+    const pins = pinColumns(table, null, "k");
+    expect(widths()).toEqual([400, 300, 300]);
+    // 2배율 화면은 0.3px만 넘쳐도 가로 스크롤바를 그린다
+    content[1] = 300.3;
+    pinColumns(table, pins, "k");
+    expect(widths().reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(1000);
+  });
+
   it("measures afresh when the columns or the box change, and does nothing without layout", () => {
     const { table, content, widths } = fakeTable(1000, [200, 100, 100]);
     const pins = pinColumns(table, null, "k");
@@ -254,9 +263,6 @@ describe("pinColumns", () => {
     pinColumns(
       {
         ...table,
-        get scrollWidth() {
-          return table.scrollWidth;
-        },
         hideDetails: (h) => calls.push(h),
       },
       null,
