@@ -99,6 +99,30 @@ pub fn plan(
     moves
 }
 
+/// 한 노드에 몰린 S3 주소 하나를 옮길 곳(계획 195). [`plan`]은 살아 있는 주인을 그대로 두므로, 게이트웨이가 하나씩 뜨거나 죽었다
+/// 돌아오면 먼저 뜬 노드가 주소를 다 갖고 나머지는 놀게 된다. 주인보다 둘 이상 적게 가진 노드가 [`STEADY`] 동안 그 주소를 계속
+/// 가질 수 있었으면(`steady`) 하나를 준다. 게이트웨이는 어느 노드에서나 같은 자료를 주므로 옛 주인이 떼기 전 잠깐 겹쳐도 된다 —
+/// 관리 VIP는 옮기지 않는다(열린 연결이 끊긴다).
+pub fn spread(
+    s3: &BTreeMap<String, Uuid>,
+    fresh: &BTreeMap<Uuid, BTreeSet<String>>,
+    steady: &BTreeSet<Uuid>,
+) -> Option<(String, Uuid)> {
+    let load = |node: &Uuid| s3.values().filter(|h| *h == node).count();
+    s3.iter()
+        .filter(|(vip, from)| keeps(vip, **from, fresh, false))
+        .filter_map(|(vip, from)| {
+            let to = fresh
+                .iter()
+                .filter(|(n, vips)| steady.contains(n) && vips.contains(vip))
+                .map(|(n, _)| (load(n), *n))
+                .min()?;
+            (to.0 + 2 <= load(from)).then(|| (to.0, vip.clone(), to.1))
+        })
+        .min()
+        .map(|(_, vip, to)| (vip, to))
+}
+
 /// 노드가 지금 붙여야 할 VIP: 리스(`deadline`, 노드 시계)가 살아 있는 동안 자기가 주인인 것
 pub fn wanted(
     now: Instant,
@@ -173,6 +197,9 @@ struct Pending {
     to: Uuid,
 }
 
+/// 이만큼 이어서 S3 주소를 가질 수 있어야 몰린 주소를 넘겨받는다(뜨다 죽는 게이트웨이에 주지 않게).
+const STEADY: Duration = Duration::from_secs(20);
+
 /// 리더로 본 임기와 그 임기에서 리더인 것을 처음 본 시각
 type Base = Option<(u64, Instant)>;
 
@@ -183,6 +210,7 @@ async fn manage(
 ) {
     let mut base: Base = None;
     let mut pending: Vec<Pending> = Vec::new();
+    let mut able: BTreeMap<Uuid, Instant> = BTreeMap::new();
     let mut interval = tokio::time::interval(config.tick);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -192,7 +220,7 @@ async fn manage(
         }
         tokio::select! {
             _ = &mut shutdown => break,
-            _ = tick(&cluster, &config, &mut base, &mut pending) => {}
+            _ = tick(&cluster, &config, &mut base, &mut pending, &mut able) => {}
         }
     }
     // 결과를 모르는 쓰기의 펜싱은 남긴다(그 쓰기가 나중에 커밋될 수 있다). 이 노드는 멈추므로 더 받지 않는다.
@@ -218,6 +246,7 @@ async fn tick(
     config: &VipManagerConfig,
     base: &mut Base,
     pending: &mut Vec<Pending>,
+    able: &mut BTreeMap<Uuid, Instant>,
 ) {
     let term = cluster.vip_leases().term;
     // 임기가 바뀌었으면 새 리더가 커밋한 인덱스가 살아남은 옛 쓰기를 포함하므로 펜싱을 푼다.
@@ -228,6 +257,7 @@ async fn tick(
     }
     if cluster.members().leader != Some(cluster.id()) {
         *base = None;
+        able.clear();
         return;
     }
     // VIP를 쓰는 노드가 없으면(갱신이 없으면) 장벽(과반수 확인)도 하지 않는다. 기준점은 첫 갱신을 본 때로
@@ -278,7 +308,12 @@ async fn tick(
         .iter()
         .map(|(vip, h)| (vip.clone(), h.spec.node))
         .collect();
-    for (vip, to) in plan(&owners, &fresh(&leases, now), settling) {
+    let alive = fresh(&leases, now);
+    let moves = plan(&owners, &alive, settling);
+    if moves.is_empty() && pending.is_empty() && !settling {
+        spread_s3(cluster, &current, &alive, able, now).await;
+    }
+    for (vip, to) in moves {
         if pending.iter().any(|p| p.vip == vip) {
             continue;
         }
@@ -327,6 +362,53 @@ async fn tick(
                 to,
             });
         }
+    }
+}
+
+/// 몰린 S3 주소를 한 번에 하나씩 옮긴다([`spread`]). `able`은 노드마다 S3 주소를 가질 수 있게 된 때다.
+async fn spread_s3(
+    cluster: &Cluster,
+    current: &BTreeMap<String, VipHolder>,
+    alive: &BTreeMap<Uuid, BTreeSet<String>>,
+    able: &mut BTreeMap<Uuid, Instant>,
+    now: Instant,
+) {
+    let s3: BTreeMap<String, Uuid> = current
+        .iter()
+        .filter(|(_, h)| h.labels.contains_key(S3_HOLDER_LABEL))
+        .map(|(vip, h)| (vip.clone(), h.spec.node))
+        .collect();
+    let can = |n: &Uuid| {
+        alive
+            .get(n)
+            .is_some_and(|v| s3.keys().any(|vip| v.contains(vip)))
+    };
+    able.retain(|n, _| can(n));
+    for n in alive.keys().filter(|n| can(n)) {
+        able.entry(*n).or_insert(now);
+    }
+    let steady = able
+        .iter()
+        .filter(|(_, since)| now.saturating_duration_since(**since) >= STEADY)
+        .map(|(n, _)| *n)
+        .collect();
+    let Some((vip, to)) = spread(&s3, alive, &steady) else {
+        return;
+    };
+    let h = &current[&vip];
+    match cluster
+        .update_spec(
+            h.id,
+            Some(h.revision),
+            h.labels.clone(),
+            &VipHolderSpec { node: to },
+        )
+        .await
+    {
+        Ok(_) => {
+            tracing::info!(vip = %vip, node = %to, from = %h.spec.node, "S3 address moved to spread the load")
+        }
+        Err(e) => tracing::warn!(vip = %vip, node = %to, error = %e, "cannot move the S3 address"),
     }
 }
 
@@ -737,6 +819,35 @@ mod tests {
                 .iter()
                 .all(|(vip, _)| vip != A)
         );
+    }
+
+    #[test]
+    fn spreads_s3_addresses_over_steady_gateways() {
+        let both = fresh(&[(1, &[A, B]), (2, &[A, B])]);
+        let crowded = holders(&[(A, 1), (B, 1)]);
+        let ok = |ids: &[u128]| ids.iter().map(|i| n(*i)).collect::<BTreeSet<_>>();
+        // 먼저 뜬 노드가 둘 다 가졌다: 나중에 뜬 노드가 이어서 답하면 하나를 준다.
+        assert_eq!(
+            spread(&crowded, &both, &ok(&[1, 2])),
+            Some((A.to_string(), n(2)))
+        );
+        // 막 뜬 노드에는 아직 주지 않는다.
+        assert_eq!(spread(&crowded, &both, &ok(&[1])), None);
+        // 하나씩이면 그대로다(왔다 갔다 하지 않는다).
+        assert_eq!(
+            spread(&holders(&[(A, 2), (B, 1)]), &both, &ok(&[1, 2])),
+            None
+        );
+        // 하나 차이도 그대로다.
+        assert_eq!(spread(&holders(&[(A, 1)]), &both, &ok(&[1, 2])), None);
+        // 그 주소를 가질 수 없는 노드에는 주지 않는다.
+        let only_b = fresh(&[(1, &[A, B]), (2, &[B])]);
+        assert_eq!(
+            spread(&crowded, &only_b, &ok(&[1, 2])),
+            Some((B.to_string(), n(2)))
+        );
+        // 리스가 끝난 주인의 주소는 [`plan`]의 일이다.
+        assert_eq!(spread(&crowded, &fresh(&[(2, &[A, B])]), &ok(&[2])), None);
     }
 
     #[test]
