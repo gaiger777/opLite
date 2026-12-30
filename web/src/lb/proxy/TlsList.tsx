@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { StatusChip } from "@/components/StatusChip";
 import { type LbListener, listenerName, type LoadBalancer } from "@/lb/lb";
 import { formatDate } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 
 const TONE = { ready: "success", waiting: "warning", missing: "danger" } as const;
 
@@ -22,7 +23,12 @@ export function TlsList({ lb, listener }: { lb: LoadBalancer; listener: LbListen
             {certs.map((c, i) => (
               <li key={i} className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{c.name ?? t("lbProxy.hiddenCertificate")}</span>
-                <StatusChip tone={TONE[c.state]}>{t(`lbProxy.certState.${c.state}`)}</StatusChip>
+                <StatusChip
+                  tone={TONE[c.state]}
+                  hint={c.state === "missing" && stateHint("lb.certMissing")}
+                >
+                  {t(`lbProxy.certState.${c.state}`)}
+                </StatusChip>
                 {c.not_after !== undefined && (
                   <span className="text-xs text-muted-foreground">
                     {t("lbProxy.certUntil", {

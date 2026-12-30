@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import { StatusChip } from "@/components/StatusChip";
+import { stateHint } from "@/stateHints/stateHint";
 import type { MigrationItem } from "@/vmware/api";
 import { stateBusy, stateTone, syncStopped } from "@/vmware/inventory";
 
@@ -17,7 +18,17 @@ export function ItemStateChip({ item }: { item: MigrationItem }) {
           ? t("vmware.syncStopped")
           : t(`vmware.state.${state}`);
   return (
-    <StatusChip tone={syncStopped(item) ? "warning" : stateTone(state)} busy={stateBusy(state)}>
+    <StatusChip
+      tone={syncStopped(item) ? "warning" : stateTone(state)}
+      busy={stateBusy(state)}
+      hint={
+        syncStopped(item)
+          ? stateHint("vmware.syncStopped")
+          : state === "failed"
+            ? stateHint("vmware.itemFailed")
+            : state === "pending" && stateHint("vmware.itemPending")
+      }
+    >
       {text}
     </StatusChip>
   );

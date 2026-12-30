@@ -26,6 +26,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { errorMessage } from "@/i18n/errors";
 import { useCreateParam } from "@/lib/createParam";
+import { stateHint } from "@/stateHints/stateHint";
 
 // 만들기 빠른 카드(만들기 개편 CX-5) — 작성기 조각과 문구는 처음 펼칠 때 받는다.
 const QuickUser = lazy(() => import("@/accounts/create/load").then((m) => m.quickUser()));
@@ -101,18 +102,18 @@ export function UsersPage() {
           )}
           {/* 계획 127: 연속 실패로 잠김, 다음 로그인에 비밀번호 바꾸기 */}
           {user.locked && (
-            <StatusChip tone="danger" className="ml-2">
+            <StatusChip tone="danger" className="ml-2" hint={stateHint("users.locked")}>
               {t("users.locked")}
             </StatusChip>
           )}
           {/* 계획 193: IdP가 SCIM으로 끔 */}
           {user.disabled && (
-            <StatusChip tone="neutral" className="ml-2">
+            <StatusChip tone="neutral" className="ml-2" hint={stateHint("users.disabled")}>
               {t("users.disabled")}
             </StatusChip>
           )}
           {user.password_change_required && (
-            <StatusChip tone="warning" className="ml-2">
+            <StatusChip tone="warning" className="ml-2" hint={stateHint("users.mustChange")}>
               {t("users.mustChange")}
             </StatusChip>
           )}
@@ -139,7 +140,9 @@ export function UsersPage() {
         user.two_factor ? (
           <StatusChip tone="success">{t("users.twoFactorOn")}</StatusChip>
         ) : (
-          <StatusChip tone="neutral">{t("users.twoFactorOff")}</StatusChip>
+          <StatusChip tone="neutral" hint={stateHint("users.twoFactorOff")}>
+            {t("users.twoFactorOff")}
+          </StatusChip>
         ),
     },
     {

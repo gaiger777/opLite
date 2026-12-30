@@ -19,6 +19,7 @@ import { type Chain, CHAIN_COLUMNS, type ChainItem } from "@/physical/chain";
 import { ForgetPort } from "@/physical/ForgetPort";
 import { portRates, shortSpeed, speedDrop } from "@/physical/portHealth";
 import { HEALTH_TOKEN, tokenColor } from "@/physical/colors";
+import { stateHint } from "@/stateHints/stateHint";
 
 type IfaceSample = components["schemas"]["IfaceSample"];
 
@@ -211,7 +212,7 @@ export function ChainDiagram({
                     {drop && (
                       <>
                         {" "}
-                        <StatusChip tone="warning" title={t("hardware.speedDropTitle")}>
+                        <StatusChip tone="warning" hint={stateHint("hardware.speedDrop")}>
                           {t("hardware.speedDrop", {
                             from: shortSpeed(drop.from),
                             to: shortSpeed(drop.to),

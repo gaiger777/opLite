@@ -49,6 +49,7 @@ import { errorMessage } from "@/i18n/errors";
 import { validName } from "@/lib/validName";
 import { SettingsDraftProvider } from "@/settings/draft";
 import { ChoiceCards, Pill, SettingRow, SettingsCard } from "@/settings/parts";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 한 번 보여 줄 복구 키(만들기·키 바꾸기의 답) */
 interface Shown {
@@ -253,7 +254,19 @@ function ProviderRow({
       value={
         <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
           {p.spec.default && <Pill tone="neutral">{t("keyProviders.default")}</Pill>}
-          <StatusChip tone={total === 0 ? "neutral" : missing.length === 0 ? "success" : "warning"}>
+          <StatusChip
+            tone={total === 0 ? "neutral" : missing.length === 0 ? "success" : "warning"}
+            hint={
+              total === 0
+                ? stateHint("keys.noNodes")
+                : missing.length > 0 &&
+                  stateHint("keys.missing", {
+                    nodes: missing
+                      .map(({ node, error }) => (error ? `${node.name} (${error})` : node.name))
+                      .join(", "),
+                  })
+            }
+          >
             {total === 0
               ? t("keyProviders.noNodes")
               : t("keyProviders.ready", { ready: ready.length, total })}

@@ -23,6 +23,7 @@ import {
   UploadBundleButton,
   useUpdateBundles,
 } from "@/settings/UpdateBundles";
+import { stateHint } from "@/stateHints/stateHint";
 
 type Schemas = components["schemas"];
 export type ClusterUpgrade = Schemas["Resource_ClusterUpgradeSpec_ClusterUpgradeStatus"];
@@ -54,6 +55,14 @@ export const STATE_TONE: Record<UpgradeState, StatusTone> = {
   succeeded: "success",
   aborted: "neutral",
 };
+
+/** 멈춘 상태의 까닭과 할 일 */
+const upgradeHint = (state: UpgradeState) =>
+  state === "paused"
+    ? stateHint("settings.upgradePaused")
+    : state === "blocked"
+      ? stateHint("settings.upgradeBlocked")
+      : state === "aborted" && stateHint("settings.upgradeAborted");
 
 /** 아직 끝나지 않은 업그레이드(서버 `is_finished`의 반대) */
 export function unfinished(state: UpgradeState): boolean {
@@ -329,7 +338,7 @@ function History({ upgrades }: { upgrades: ClusterUpgrade[] }) {
                   {spec.from_version ?? "?"} → {spec.to_version ?? "?"}
                 </td>
                 <td className="py-1.5 pr-4">
-                  <StatusChip tone={STATE_TONE[s.state]}>
+                  <StatusChip tone={STATE_TONE[s.state]} hint={upgradeHint(s.state)}>
                     {t(`settingsUi.upgrade.state.${s.state}`)}
                   </StatusChip>
                 </td>
@@ -522,7 +531,11 @@ function Progress({
     <div className="flex flex-col gap-3 px-4 py-3.5 sm:px-[18px]" data-testid="upgrade-progress">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{upgrade.name}</span>
-        <StatusChip tone={STATE_TONE[s.state]} busy={s.state === "running"}>
+        <StatusChip
+          tone={STATE_TONE[s.state]}
+          busy={s.state === "running"}
+          hint={upgradeHint(s.state)}
+        >
           {t(`settingsUi.upgrade.state.${s.state}`)}
         </StatusChip>
         {s.pause_requested && s.state === "running" && (

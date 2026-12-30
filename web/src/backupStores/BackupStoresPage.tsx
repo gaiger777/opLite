@@ -25,6 +25,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
+import { HintText } from "@/components/Hint";
 import { PageHeader } from "@/components/PageHeader";
 import { RowActions, useOpener } from "@/components/RowActions";
 import { ChipSlot, StatusChip } from "@/components/StatusChip";
@@ -32,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { useCreateParam } from "@/lib/createParam";
 import { useDrawerParam, useDrawerTarget } from "@/lib/drawerParam";
 import { formatBytes } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 저장소 만들기 작성기(늦게 받는 조각 — 문구와 함께) */
 const StoreCreate = lazy(() => import("@/storage/create/load").then((m) => m.loadStoreCreate()));
@@ -113,7 +115,9 @@ export function BackupStoresPage() {
             {store.name}
           </button>
           {store.spec.read_only && (
-            <StatusChip tone="neutral">{t("backupStores.readOnlyBadge")}</StatusChip>
+            <StatusChip tone="neutral" hint={stateHint("store.readOnly")}>
+              {t("backupStores.readOnlyBadge")}
+            </StatusChip>
           )}
         </span>
       ),
@@ -161,7 +165,7 @@ export function BackupStoresPage() {
             </span>
           </span>
         ) : (
-          <span className="text-muted-foreground">{t("backupStores.plain")}</span>
+          <HintText hint={stateHint("store.plain")}>{t("backupStores.plain")}</HintText>
         );
       },
     },

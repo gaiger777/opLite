@@ -22,6 +22,7 @@ import {
 import { CPU_KEY, useNodeCpu } from "@/cpu/cpu";
 import { errorMessage } from "@/i18n/errors";
 import { formatTime } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 import { trackTask, waitForTask } from "@/tasks/tasks";
 
 /**
@@ -167,7 +168,10 @@ export function NodeCpuSection({ node }: { node: Node }) {
                         </TableCell>
                         <TableCell>{m.vendor ?? "—"}</TableCell>
                         <TableCell>
-                          <StatusChip tone={m.usable ? "success" : "neutral"}>
+                          <StatusChip
+                            tone={m.usable ? "success" : "neutral"}
+                            hint={!m.usable && stateHint("cpu.unusable")}
+                          >
                             {t(m.usable ? "cpu.node.usable" : "cpu.node.unusable")}
                           </StatusChip>
                         </TableCell>

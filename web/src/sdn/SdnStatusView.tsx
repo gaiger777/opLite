@@ -42,6 +42,7 @@ import {
 import { ChassisChip, PHONE_HIDDEN, PHONE_NAME, RoleChip } from "@/sdn/chips";
 import { LockdownCard } from "@/sdn/LockdownCard";
 import { SdnAlertsCard } from "@/sdn/SdnAlertsCard";
+import { stateHint } from "@/stateHints/stateHint";
 import { trackTask } from "@/tasks/tasks";
 
 /**
@@ -110,6 +111,7 @@ export function SdnStatusView({ sdn, admin }: { sdn: SdnView; admin: boolean }) 
           <StatusChip
             tone={sdn.phase === "ready" ? "success" : "info"}
             busy={sdn.phase !== "ready"}
+            hint={sdn.phase !== "ready" && stateHint("sdn.bootstrapping")}
           >
             {t(`sdn.phases.${sdn.phase ?? "bootstrapping"}`)}
           </StatusChip>
@@ -143,7 +145,10 @@ export function SdnStatusView({ sdn, admin }: { sdn: SdnView; admin: boolean }) 
           )}
         </StateTile>
         <StateTile title={t("sdn.lockdown.title")}>
-          <StatusChip tone={sdn.lockdown?.enabled ? "success" : "neutral"}>
+          <StatusChip
+            tone={sdn.lockdown?.enabled ? "success" : "neutral"}
+            hint={!sdn.lockdown?.enabled && stateHint("sdn.lockdownOff")}
+          >
             {t(sdn.lockdown?.enabled ? "sdn.lockdown.on" : "sdn.lockdown.off")}
           </StatusChip>
         </StateTile>

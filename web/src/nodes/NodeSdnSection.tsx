@@ -27,6 +27,7 @@ import {
 import { managedName, validBridge } from "@/networks/NetworksPage";
 import { MAX_PHYSNETS, type NodeSdnConfig, validPhysnet } from "@/routing/routing";
 import { callWarned } from "@/sdn/sdn";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** macOS 노드의 하이퍼바이저(OVN chassis가 될 수 없다) */
 const HVF = "qemu-hvf";
@@ -158,13 +159,18 @@ export function NodeSdnSection({ node }: { node: Node }) {
                   <TableCell>
                     <span className="flex flex-col items-start gap-0.5">
                       {state === undefined ? (
-                        <StatusChip tone="neutral">
+                        <StatusChip
+                          tone="neutral"
+                          hint={stateHint(wanted ? "physnet.pending" : "physnet.removing")}
+                        >
                           {t(wanted ? "sdn.physnet.pending" : "sdn.physnet.removing")}
                         </StatusChip>
                       ) : state.ready ? (
                         <StatusChip tone="success">{t("sdn.physnet.ready")}</StatusChip>
                       ) : (
-                        <StatusChip tone="danger">{t("sdn.physnet.notReady")}</StatusChip>
+                        <StatusChip tone="danger" hint={stateHint("physnet.notReady")}>
+                          {t("sdn.physnet.notReady")}
+                        </StatusChip>
                       )}
                       {state?.error && (
                         <span className="text-xs text-muted-foreground">{state.error}</span>

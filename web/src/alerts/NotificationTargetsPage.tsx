@@ -19,6 +19,7 @@ import { errorMessage } from "@/i18n/errors";
 import { useCreateParam } from "@/lib/createParam";
 import { SettingsDraftProvider } from "@/settings/draft";
 import { SettingRow, SettingsCard } from "@/settings/parts";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 대상 작성기(만들기 개편 CX-7) — 처음 열 때 조각과 문구를 받는다 */
 const TargetComposer = lazy(() => import("@/alerts/create/load").then((m) => m.targetComposer()));
@@ -136,7 +137,10 @@ export function NotificationTargetsPage() {
                       : t(`alerts.targets.formats.${target.target.format}`)
                   } · ${destinationText(target)}`}
                   value={
-                    <StatusChip tone={target.enabled ? "success" : "neutral"}>
+                    <StatusChip
+                      tone={target.enabled ? "success" : "neutral"}
+                      hint={!target.enabled && stateHint("alerts.targetOff")}
+                    >
                       {t(target.enabled ? "alerts.targets.on" : "alerts.targets.off")}
                     </StatusChip>
                   }

@@ -1,0 +1,329 @@
+{
+  "stateHints": {
+    "tokens": {
+      "revoked": "An old token that had already been replaced was used again, so every token in this family was revoked as a possible leak. Check the audit log for where it was used, then create a new token.",
+      "rotated": "Replaced by a new token and no longer in use. If a program still uses this one, give it the new token."
+    },
+    "users": {
+      "locked": "Locked after too many wrong passwords in a row. It unlocks by itself after the lockout time. To unlock it now, choose Unlock in the row’s ⋯ menu.",
+      "disabled": "The identity provider (IdP) turned this user off. To use it again, turn it on in the IdP.",
+      "mustChange": "The password is temporary or past its allowed age. The user must set a new one at the next sign-in.",
+      "twoFactorOff": "No second factor is registered, so a password alone signs in. It turns on when the user registers an authenticator app or passkey on their account page."
+    },
+    "alerts": {
+      "ruleOff": "This rule is turned off, so it never fires even when its condition holds. Edit the rule to turn it on.",
+      "targetOff": "This target is turned off, so no notifications go to it. Turn it on in Edit if you need it.",
+      "sendFailed": "This notification was not delivered. Check the reason below, fix the target’s address or credentials, then send a test.",
+      "silencePending": "Its start time has not come, so it does not hold back notifications yet. It takes effect by itself at the start time.",
+      "silenceEnded": "Its end time has passed, so it no longer holds back notifications. Create a new silence if you still need one."
+    },
+    "audit": {
+      "broken": "The log’s hash chain does not match, so records may have been changed or deleted. Compare the places listed below with the copy in syslog or your SIEM.",
+      "unsupported": "This node runs an older version without integrity checks. Upgrade it, then check again.",
+      "unreachable": "The node did not answer, so it was not checked. Check its power and management network, then try again.",
+      "disabled": "Audit logging is turned off in the node’s configuration, so there is nothing to check. Turn it on there to keep records.",
+      "short": "There is not enough disk space, so old records are deleted before the retention period ends. Add disk space or shorten the retention, and forward to a SIEM if needed.",
+      "failing": "This node cannot write audit records. Fix the reason shown (disk space, permissions and so on) and it starts writing again."
+    },
+    "store": {
+      "readOnly": "This store is connected read-only: you can restore from it but not save new backups. Edit the store to write to it.",
+      "initializing": "Writing the store’s first records. Backups can be saved when it finishes.",
+      "failed": "The store could not be set up. Fix the reason below (address, credentials, permissions and so on), then try again.",
+      "protectionUnknown": "The bucket’s protection settings have not been read, so it is not known whether deletion is blocked. Select Check connection to read them.",
+      "protectionNo": "The store does not block deletion, so leaked credentials could delete backups. Set object lock and a default retention period on the bucket.",
+      "unreachable": "This node cannot reach the store, so its VMs cannot be backed up or restored. Check the reason below and the node’s network, DNS and credentials.",
+      "plain": "Backups are stored without encryption, so anyone who can reach the store can read them. Encryption can only be chosen when a store is created; create a new encrypted store if you need it.",
+      "gcNever": "Cleanup of unused data has not run yet. It runs by itself on the store’s schedule.",
+      "verifyUnscheduled": "There is no verification schedule, so nothing is verified automatically. Open the store and select Verify now, or set a schedule in Edit.",
+      "verifyScheduled": "A schedule is set, but the first verification has not run yet. To check now, open the store and select Verify now.",
+      "verifyFailed": "The last verification found damaged or unreadable data. Open the store to see the affected backups, and take new full backups of those VMs."
+    },
+    "backup": {
+      "verifyUnscheduled": "Backup store {{store}} has no verification schedule, so this backup was never verified. Choose Verify in the row’s ⋯ menu to check it now, or set a schedule when editing the store.",
+      "verifyScheduled": "It will be checked at the next scheduled verification of backup store {{store}}. To check it sooner, choose Verify in the row’s ⋯ menu.",
+      "verifyNotReady": "The backup is not ready, so it cannot be verified. Only finished backups are verified.",
+      "verifyNever": "It has not been checked whether this backup’s data is intact. Choose Verify in the row’s ⋯ menu to check it.",
+      "verifyPool": "Backups kept in a storage pool cannot be verified. Back up to a backup store, or move this backup to one, to verify it.",
+      "verifyFailed": "Some of its data is damaged, so a restore may fail. Take a new full backup of this VM and check the store’s disk or bucket.",
+      "bootNever": "It has not been tested whether a VM really boots from this backup. Run a recovery test to boot it in isolation.",
+      "bootFailed": "The VM did not boot from this backup. Use an earlier backup to restore, and look at the boot screen in the recovery test’s details.",
+      "failed": "The backup did not finish, so it cannot be restored. Fix the reason below and back up again.",
+      "jobOff": "This job is turned off, so it does not back up on schedule. Turn it on if you need it."
+    },
+    "recovery": {
+      "pending": "Waiting to start; it starts by itself shortly. If it stays like this, check that the target node is online.",
+      "failed": "Every chosen backup failed to boot or pass its checks. Select the name to see why for each one, then test again with earlier backups.",
+      "cancelled": "It was cancelled, so there is no result. Run it again if you need one.",
+      "kept": "The VM passed and is still running in an isolated network. Promote it to production or clean it up in the details; until then it keeps using resources."
+    },
+    "capacity": {
+      "ok": "Usage is growing and will fill up at some point. Check the expected date and plan to add or free capacity.",
+      "soon": "At this rate it fills up within 30 days. Add capacity now, or remove unused VMs and disks.",
+      "already_full": "It is already full. New VMs may not start and disks may not grow. Add capacity or move VMs elsewhere.",
+      "low_confidence": "Usage is uneven, so the expected date may be far off. Treat it as a rough guide and keep watching the trend.",
+      "insufficient_data": "There is not enough history to predict yet. The forecast appears by itself once enough days are recorded.",
+      "no_baseline": "The total capacity is not known, so nothing can be predicted. Check that the nodes or storage pools are online and report their size.",
+      "haDegraded": "If this node fails, every HA VM restarts, but other nodes run short of memory or a placement rule is broken. Add memory or spread the VMs.",
+      "haInsufficient": "If this node fails, some HA VMs have nowhere to restart. See which ones, then add node memory or reduce the VMs."
+    },
+    "energy": {
+      "evacuating": "Moving this node’s VMs to other nodes before powering it off.",
+      "powering_off": "All VMs have moved; the operating system is shutting down.",
+      "standby": "Powered off to save energy while load is low. It powers on by itself when more capacity is needed. To turn it on now, select Wake on the node.",
+      "waking": "Powering the node on and waiting for it to rejoin the cluster.",
+      "wake_failed": "The node did not come up within 15 minutes of the wake request and is not retried automatically. Check its power and wake settings (BMC, Wake-on-LAN), then wake it by hand.",
+      "notVerified": "It has not been tested whether this node can be powered on remotely. Run a wake test in the node’s power settings.",
+      "estimatedNode": "This node’s power cannot be measured, so it is estimated from CPU usage. Connect a BMC or smart PDU for measured values.",
+      "estimated": "Some nodes cannot measure power, so part of this is estimated from CPU usage. Connect a BMC or smart PDU to those nodes for measured values."
+    },
+    "cert": {
+      "expired": "It is past its validity, so browsers and programs show an error. Fix why automatic renewal failed, then renew it now.",
+      "expiring": "It expires soon and renews automatically on the date shown. If that date has passed, check the renewal error.",
+      "renewFailed": "Issuing or renewing failed. Fix the reason shown (domain, DNS or connection to the CA) and the next attempt will issue it.",
+      "accountError": "The account could not be confirmed with the CA, so no certificate can be issued: {{error}}. Check the address and network, then select Check.",
+      "accountPending": "This account is not registered with the CA yet. It registers when the first certificate is issued; select Check to do it now.",
+      "uploadExpired": "It is past its validity. Uploaded certificates do not renew automatically; get a new one and upload it with Replace certificate.",
+      "uploadExpiring": "It expires soon, and uploaded certificates do not renew automatically. Get a new one before then and upload it with Replace certificate."
+    },
+    "cpu": {
+      "unusable": "This node’s CPU lacks the features in the Missing column, so VMs with this model cannot start on or move to this node. Choose a lower model."
+    },
+    "apply": {
+      "failed": "The last apply failed, so the files are not fully in effect: {{error}}. Fix the files and apply again.",
+      "drifted": "Settings were changed in the console or CLI after the last apply, so they differ from the files. Select the name to see the differences, then update the files or apply again.",
+      "unchecked": "It has not been compared with the files since the last apply. The next regular check compares it.",
+      "modified": "The current settings differ from the file. Apply again to go back to the file, or update the file to keep the current settings.",
+      "missing": "It is in the file but not in the cluster; someone may have deleted it. Applying again creates it.",
+      "unmanaged": "This item is not managed by the set, so applying does not change it."
+    },
+    "dr": {
+      "partial": "Only some of the VMs finished. Check which ones failed and why in the run’s details, then run those again.",
+      "failed": "It did not finish. Check the step and reason in the run’s details, fix it, then run again.",
+      "cancelled": "It was cancelled. Some VMs may already be restored; check the run’s details.",
+      "vmPending": "Waiting for the VMs earlier in the order.",
+      "vmWaiting": "The VM is on; waiting for the ready condition set in the recovery plan.",
+      "vmFailed": "This VM was not recovered. Check the error beside it and, if needed, run again with another recovery point.",
+      "vmTimedOut": "The VM is on but did not meet its ready condition in time. Check the boot in the console, and raise the wait time for slow VMs.",
+      "vmSkipped": "Not started because an earlier step failed or the run was cancelled. Fix that, then run again.",
+      "notReady": "Some VMs could not be recovered if you failed over now. See the reason for each VM in the table below (no recovery point, not enough capacity and so on)."
+    },
+    "keys": {
+      "missing": "Some nodes could not get the key, so they cannot open encrypted disks. {{nodes}}. Check the key server’s address and certificates and the nodes’ network.",
+      "noNodes": "There is no node to use the key. It is checked by itself once a node is added."
+    },
+    "export": {
+      "pending": "Waiting for earlier work to finish; it starts by itself.",
+      "failed": "The export did not finish. Fix the reason below (usually no space in the pool), then delete it and export again."
+    },
+    "fleet": {
+      "stale": "No new information for a while, so the values shown may be out of date. If this continues, check the network to the remote cluster.",
+      "unreachable": "The remote cluster cannot be reached, so the last values received are shown. Check the remote nodes’ power and address, and the network and firewall.",
+      "limited": "The remote cluster runs an older version and sends only part of the information. Upgrade it to see everything.",
+      "unauthorized": "The remote cluster refused the saved API token; it expired or lost its permissions. Sign in again with Repair connection in the remote connection.",
+      "other": "This console does not know the state. If the two clusters run different versions, upgrade the older one.",
+      "l2Unknown": "It could not be confirmed that both networks share the same L2 (broadcast domain). If they do not, the VM’s IP stops working after the move, so check first.",
+      "l2Different": "The networks are on different L2 segments, so the VM’s current IP stops working after the move. Change the IP afterwards or pick a network on the same L2."
+    },
+    "flows": {
+      "failed": "The suggestion could not be calculated. Open it to see why, then recalculate with a smaller scope or period.",
+      "stale": "The VMs, NICs or security groups changed after it was calculated, so it cannot be applied as is. Open it and recalculate.",
+      "applied": "The rules only log for now; connections that do not match are not blocked yet. Watch the log for a few days, then switch to enforce.",
+      "dismissed": "This suggestion was dismissed. Create a new one if you need it again."
+    },
+    "gpu": {
+      "poolOff": "This pool is turned off. VMs that already have a GPU keep it, but no GPU is given to new VMs. Turn it on in Edit if you need it."
+    },
+    "ha": {
+      "simStopped": "This VM uses HA but is not restarted in this case, usually because there is no quorum to elect a leader. See the timeline for the reason, and add a node or a witness.",
+      "simStoppedPlain": "This VM does not use HA, so it is not restarted automatically. Turn on HA for the VM to recover it by itself after a failure.",
+      "simWaiting": "No node can start it, so it waits until one can. Add memory to the other nodes or relax the placement rules. The timeline shows the reason.",
+      "simDegraded": "The VM keeps running but does not work properly because of this failure. To detect it and move the VM, create an HA check whose response is more than a warning.",
+      "checkOff": "This check is turned off, so it neither detects nor reacts to failures. Turn it on if you need it."
+    },
+    "hardware": {
+      "unknown": "There is not enough information to judge. The BMC is not connected, or the device does not report its health. Check the BMC connection.",
+      "warning": "A part may fail soon or redundancy is reduced: {{parts}}. Check the node’s Hardware tab and plan a replacement.",
+      "critical": "A part has failed or passed its limit: {{parts}}. Move the VMs off this node (maintenance) and replace the part.",
+      "speedDrop": "This port is linked at a lower speed than its previous best. Check the cable, the transceiver and the switch port’s speed setting.",
+      "partUnknown": "The device does not report this part’s health, so it cannot be judged. If you suspect a problem, check it in the node’s BMC.",
+      "partWarning": "This part may fail soon or is outside its normal range. Check the reason below and plan a replacement.",
+      "partCritical": "This part has failed or passed its limit. Move the VMs off this node (maintenance), then inspect or replace the part.",
+      "ignored": "This part is left out of alerts and of the node’s health. Remove it from the ignored parts in the BMC connection settings to watch it again."
+    },
+    "lb": {
+      "unrouted": "This address cannot be reached from outside. Fix the reason below; usually the router has no external network or gateway node.",
+      "offline": "It does not answer the health check, so no traffic is sent to it. Check that the VM is on, the service listens on the port, and the security group allows it.",
+      "error": "The health check could not run. Check the load balancer’s health check settings and the SDN status.",
+      "unchecked": "No health check is set, or there is no result yet. Traffic keeps going to the member even if it stops, so turn on health checks when editing the load balancer.",
+      "missing": "The VM, NIC or address is missing, so no traffic is sent to this member. Remove it or check the VM’s network.",
+      "proxy": "Proxy VMs check the members of this load balancer themselves, so no result is shown here.",
+      "autoscalePaused": "Autoscaling is paused, so the number of VMs does not follow the load. Turn it on in Edit to use it again.",
+      "proxyStopping": "The proxy is being turned off. Its VMs are deleted once open connections end.",
+      "certMissing": "The certificate was deleted or cannot be read. Edit the listener and choose another one."
+    },
+    "migrate": {
+      "planned": "Only the plan is saved; nothing has moved yet. Select the name to open the plan and run it.",
+      "partial": "Some VMs did not move. Select the name to see which ones and why, then run it again.",
+      "failed": "Nothing moved. Select the name to see why, fix it, then run it again. The source VMs are untouched.",
+      "cancelled": "It was cancelled. Run it again if you need it.",
+      "networkPaused": "The migration is paused. VMs already moved use the new network and the rest use the old one. Select Resume to continue.",
+      "networkFailed": "The migration stopped. Fix the reason below, then retry or roll back.",
+      "networkMoved": "All VMs moved, but the link between the two networks is still in place. Check that traffic works, then select Finish."
+    },
+    "zone": {
+      "sdn_not_ready": "This zone needs SDN. Set it up in Network › SDN and check that the nodes are ready.",
+      "bridge_missing": "No node has the bridge this zone uses. Create a bridge with that name in the nodes’ network settings, or edit the zone.",
+      "physnet_missing": "No node has this zone’s physical network ready. Connect a bridge to it in the node’s SDN physical networks."
+    },
+    "bgp": {
+      "down": "No BGP session with the peer, so no routes are exchanged. Check the peer’s address, AS number and password, and that the firewall allows TCP 179.",
+      "waiting": "The node has not reported the session yet. If this lasts more than a minute, check that the gateway node is online."
+    },
+    "watch": {
+      "off": "Program monitoring is off. Turn it on under host trust in Settings to detect unsigned programs.",
+      "blocked": "The monitoring policy (IMA) could not be loaded into this node’s kernel. Usually another IMA policy is already loaded; remove it and restart the node.",
+      "unsupported": "This node cannot be monitored: it was not installed from the RPM, or its kernel has no IMA.",
+      "error": "The records could not be read. Check the reason shown, and the node’s orbivisord log if it continues.",
+      "unknown": "Programs that are neither in a signed package nor approved ran on this node. In the list below, approve the ones you installed; isolate the node and investigate the ones you do not know."
+    },
+    "cvm": {
+      "disabled": "The CPU supports it, but it is not set up. Change the BIOS or kernel settings as the reason below says, then restart the node.",
+      "unsupported": "This node’s CPU does not support it. Run confidential VMs on a node that does.",
+      "verifiedNo": "QEMU could not confirm that hardware protects the VM’s memory. Hold sensitive work, then stop and start the VM."
+    },
+    "dhcp": {
+      "failing": "DHCP did not start for some networks, so VMs there may not get an IP. It restarts by itself once the errors below are fixed."
+    },
+    "node": {
+      "offline": "The node does not answer the cluster. Its VMs’ state is unknown and HA VMs restart on other nodes. Check its power, management network and the orbivisord service.",
+      "maintenance": "The node is in maintenance, so no new VMs are placed on it. Leave maintenance from the node menu when you are done.",
+      "frozen": "The node is in a planned restart, so HA waits instead of moving its VMs. This ends when the node is back.",
+      "linkUnknown": "No network link information from this node. Check that it is online and on the current version.",
+      "lockdownError": "The lockdown setting could not be applied: {{error}}. It is applied again by itself once fixed.",
+      "overcommit": "More CPU or memory is allocated to VMs than the limit allows, so they may slow down when busy. Move VMs to other nodes or reduce their allocation.",
+      "hot": "CPU, memory or disk usage is above 90%. Select the node’s name to see which, then move VMs or add capacity.",
+      "pool": "This node cannot use some storage pools. See why on the storage pools page.",
+      "link": "A network port is down or its redundancy is reduced. Find the port in the node’s details and check the cable and switch.",
+      "unreachable": "Some networks are not connected on this node, so VMs on them cannot communicate here. Check the node’s bridges."
+    },
+    "trust": {
+      "untrusted": "The node’s TPM proof is wrong or differs from the approved boot state. If you updated firmware or the kernel, check and approve it again; otherwise suspect tampering and isolate the node.",
+      "unapproved": "The proof is valid, but no administrator has approved this boot state. Review and approve it under host trust in the node’s details.",
+      "unavailable": "The node has no TPM or cannot produce a proof. Turn on TPM 2.0 in the BIOS; nodes without a TPM cannot be checked.",
+      "unknown": "The node did not answer or its version lacks this check. Check that it is online and upgrade it."
+    },
+    "physnet": {
+      "pending": "The node is applying the setting. If this lasts more than a minute, check that the node is online.",
+      "removing": "The node is removing the connection.",
+      "notReady": "The physical network is not connected, so VMs on this node cannot use it. Check that the chosen bridge exists on the node."
+    },
+    "rule": {
+      "placementOff": "This rule is turned off and is not used when placing or moving VMs. Turn it on if you need it.",
+      "scimOff": "No SCIM token is issued, so the identity provider cannot sync users. Create a token below to turn it on."
+    },
+    "remote": {
+      "unreachable": "The remote cluster cannot be reached: {{error}}. Check the remote nodes’ power and address, and the network and firewall. It reconnects by itself.",
+      "waiting": "The remote cluster has not been contacted yet. Its state appears shortly."
+    },
+    "net": {
+      "fipUnattached": "The address is reserved but not attached to a VM, so nothing uses it. Attach it from the row’s menu, or delete it if you do not need it.",
+      "fipUnrouted": "This address cannot be reached from outside. Fix the reason below; usually it is the router’s external network or gateway node.",
+      "noGateway": "No node can act as the gateway, so VMs behind this router cannot reach outside: {{error}}. Make a node a gateway candidate in its SDN physical networks.",
+      "gatewayDown": "This gateway node is offline, so the next one in order has taken over. It takes the role back by priority once it recovers.",
+      "portDown": "The VM is off or its port is not connected on a node yet. If the VM is on and this continues, check the SDN status of its node.",
+      "portOff": "This NIC has no IP, so its port cannot communicate. Set an IP when editing the VM’s network.",
+      "mirrorIdle": "No VM with a matching NIC is running now. Copying starts by itself when the VM starts.",
+      "mirrorFailed": "Some nodes cannot copy the traffic. It restarts by itself once the reason below is fixed.",
+      "mirrorExpired": "Copying ended at the set time. Change the end time in Edit to continue."
+    },
+    "sdn": {
+      "bootstrapping": "SDN is being set up, so SDN networks cannot be used yet. See the progress below.",
+      "missing": "This node has no SDN agent, so VMs on SDN networks cannot run here. Install it in Network › SDN.",
+      "configuring": "Installed and connecting to the central nodes. If it takes more than a few minutes, check the network from this node to them.",
+      "down": "The SDN agent (ovn-controller) is not running, so network changes are not applied on this node. Restart the ovn-controller service on it.",
+      "unknown": "This console does not know the state. If node versions differ, upgrade them to the same version.",
+      "candidate": "Electing a database leader. If this continues, check that a majority of central nodes are online.",
+      "joining": "Joining the database and catching up. It becomes a follower when done.",
+      "dbDown": "This node’s SDN database does not answer. If a majority stop, networks cannot be changed; check the ovn-ovsdb-server services on the node.",
+      "autoStopped": "Automatic installation stopped after repeated failures. See the reason under automatic management in Network › SDN, fix it, then start it again.",
+      "autoFailed": "Automatic installation failed and will be retried shortly. If it keeps failing, see the reason under automatic management in Network › SDN.",
+      "stray": "It was removed from the central nodes, but its database is still there. Clean it up in Network › SDN.",
+      "lockdownOff": "Access to the SDN database is not limited by address or privilege. Turn it on so only cluster nodes can reach it.",
+      "lockdownStalled": "The change stopped partway. See which nodes are left and why below, then run it again.",
+      "firewallOff": "The allow list is not applied on this node. If access lockdown is on and this continues, check the node’s firewall (nftables) and the error.",
+      "wireOff": "VM traffic between nodes is not encrypted. Turn it on if you do not trust the network between nodes.",
+      "wireBlocked": "Some nodes could not turn on encryption. See the reason for each node below."
+    },
+    "license": {
+      "none": "No license is registered. If you have a subscription key, register it here.",
+      "expired": "The subscription has ended. Get a renewed key and register it here.",
+      "invalid": "The registered key’s format or signature is wrong. Make sure you paste the whole key as received, then register it again.",
+      "over_limit": "Usage is above the licensed quantity. Check how many are missing below and add a key.",
+      "keyPending": "Its start date has not come. It takes effect by itself on that date.",
+      "keyExpired": "Its term has ended and it no longer counts. Register a renewed key.",
+      "keyReplaced": "A newer key replaced it, so it does not count. You can delete it.",
+      "keyWrongCluster": "This key was issued for another cluster. Request one for this cluster’s ID.",
+      "keyWrongMetric": "This key counts a different unit (node, core and so on) from the cluster, so it does not add up. Get a key with the same unit."
+    },
+    "settings": {
+      "lockdownUnknown": "This node has not reported its lockdown state. It is offline or runs an older version.",
+      "lockdownOverridden": "Lockdown was released on the node for an emergency, so SSH and Cockpit work. Run orbivisord lockdown resume on the node when done.",
+      "lockdownMissing": "An exception user does not exist in this node’s operating system and could not sign in during an emergency. Create the account on the node or remove it from the exceptions.",
+      "pduWaiting": "The PDU was added but not read yet. Values appear after the next reading.",
+      "pduFailed": "The PDU could not be read, so it cannot measure power or cut it. Check the reason below, the address and the credentials.",
+      "pduLegacy": "It uses an unencrypted or weak protocol that can expose credentials. Switch to SNMPv3 or HTTPS (Redfish) if the PDU supports it.",
+      "bundlePending": "This node has not received the update file yet. It downloads by itself while the node is online.",
+      "bundleFailed": "This node could not prepare the update file, so the upgrade cannot start. Fix the reason shown (usually disk space).",
+      "upgradePaused": "An administrator paused it. Nodes are on different versions, so do not leave it for long; select Resume.",
+      "upgradeBlocked": "A step failed on one node. Check that node’s error, then retry, skip or abort.",
+      "upgradeAborted": "It was aborted partway, so only some nodes may be on the new version. Check versions in the node list and upgrade again."
+    },
+    "share": {
+      "failed": "The shared folder could not be prepared, so it cannot be attached to VMs. Check the reason below and the storage pool."
+    },
+    "pool": {
+      "partial": "Some nodes cannot use this pool, so VMs on it cannot run there: {{nodes}}. Check that they are online and that the path, mount and storage connection work.",
+      "notReady": "No node can use this pool: {{nodes}}. Check the path, the mount and the connection to the storage server.",
+      "offline": "Every node with this pool is offline: {{nodes}}. It works again when the nodes are back.",
+      "unknown": "The nodes have not reported this pool yet. If this lasts more than a minute, check that its nodes are online.",
+      "nodeNotReady": "This node cannot use the pool, so VMs on it cannot run here. Check the path, the mount and the connection to the storage server.",
+      "high": "Usage is above the threshold. Run the suggested moves below or grow the pool.",
+      "filling": "At this rate it fills up soon and VMs may pause. Move disks to another pool or grow this one.",
+      "balanceNotReady": "The pool is not available, so it is left out of balancing. Check it on the storage pools page."
+    },
+    "task": {
+      "pending": "Waiting for earlier work or for its node to start it. If it stays like this, check that the node is online."
+    },
+    "usb": {
+      "waiting": "The device is plugged in but not connected to the VM yet; it is retried automatically. Check whether another program or VM is using it.",
+      "missing": "The device is not plugged in, or its node is off. Plug it into the node shown and it connects by itself.",
+      "off": "The VM is off, so the device is not connected. It connects when the VM starts."
+    },
+    "vm": {
+      "failed": "The VM crashed or could not start. See the cause and fix under Diagnose in the VM’s details, then start it again.",
+      "failedWhy": "The VM crashed or could not start: {{error}}. See the fix under Diagnose in the VM’s details, then start it again."
+    },
+    "ft": {
+      "unprotected": "It runs on one node only, so it stops if that node fails. See the reason under Fault tolerance in the VM’s details.",
+      "seeding": "Copying disks and memory to the secondary node. It is not protected until this finishes.",
+      "solo": "It lost its other node and runs on one node. It becomes redundant again when that node recovers.",
+      "paused": "Fault tolerance is paused, so the VM is not protected now. Resume it in the VM’s details.",
+      "none": "Fault tolerance is on but has not started. It starts by itself soon after the VM is running.",
+      "off": "The VM runs on one node. If that node fails, it is down until HA restarts it."
+    },
+    "vmware": {
+      "sourceError": "The source could not be reached. Check the reason below, the address, the account and the certificate fingerprint, then check again.",
+      "sourceRestricted": "Free ESXi does not allow changes through its API, so VMs can only be imported while powered off. Moving running VMs needs a paid license or vCenter.",
+      "sourceUnknown": "The connection has not been checked since it was saved. Check it from the row’s menu.",
+      "syncStopped": "The first copy is done, but changes are no longer followed, so switching over now takes longer. Open the item to see why, then resume syncing.",
+      "itemFailed": "It did not migrate; the source VM is untouched. Open the item to see why, then try again.",
+      "itemPending": "Only a set number migrate at once; this one is waiting its turn.",
+      "phaseDraft": "Only the plan is saved; it has not started. Select the name to review and start it.",
+      "phasePaused": "It is paused, so no more VMs migrate. Select the name to open the plan and resume.",
+      "phaseCancelled": "It was cancelled. VMs that did not finish are still at the source."
+    },
+    "usage": {
+      "open": "It includes the hour in progress, so the number can change. It becomes final when that hour ends."
+    }
+  }
+}

@@ -37,6 +37,7 @@ import { PermissionsSheet } from "@/permissions/PermissionsSheet";
 import { serverText } from "@/routing/routing";
 import { sdnReady, useSdn } from "@/sdn/sdn";
 import { Rehearse } from "@/rehearsal/lazy";
+import { stateHint } from "@/stateHints/stateHint";
 
 // 만들기·고치기 작성기는 늦게 받는다(작성기 조각·문구 — 만들기 개편 CX-4)
 const LbCreate = lazy(async () => {
@@ -97,7 +98,9 @@ function StateChip({ state }: { state: LbState }) {
     <StatusChip tone="success">{t("lb.state.ready")}</StatusChip>
   ) : (
     <span className="flex flex-col items-start gap-0.5">
-      <StatusChip tone="warning">{t("lb.state.unrouted")}</StatusChip>
+      <StatusChip tone="warning" hint={stateHint("lb.unrouted")}>
+        {t("lb.state.unrouted")}
+      </StatusChip>
       <span className="text-xs text-muted-foreground">{serverText(t, state.reason)}</span>
     </span>
   );

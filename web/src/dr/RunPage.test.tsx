@@ -142,7 +142,9 @@ function taskAt(secs: number, n: number, op: Task["spec"]["op"], state: Task["st
 }
 
 const dotStates = (item: HTMLElement) =>
-  [...item.querySelectorAll("[data-state]")].map((d) => d.getAttribute("data-state"));
+  [...item.querySelectorAll("[data-state]:not([data-slot=status-chip])")].map((d) =>
+    d.getAttribute("data-state"),
+  );
 
 it("marks the phase a VM failed in and hides a new VM the run never made", async () => {
   setup(

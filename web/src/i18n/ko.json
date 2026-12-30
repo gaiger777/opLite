@@ -1917,8 +1917,7 @@
       "failed_one": "손상된 청크 {{count}}개",
       "failed_other": "손상된 청크 {{count}}개",
       "never": "검증 안 함",
-      "at": "{{at}}에 검증",
-      "neverHint": "아직 검증하지 않음"
+      "at": "{{at}}에 검증"
     },
     "newData": "신규 {{size}}",
     "logical": "디스크 {{size}}",
@@ -8025,7 +8024,6 @@
       "critical": "위험"
     },
     "chip": "하드웨어 {{health}}",
-    "chipTitle": "하드웨어 이상: {{parts}}",
     "kpi_one": "하드웨어 이상 {{count}}",
     "kpi_other": "하드웨어 이상 {{count}}",
     "kpiNodes": "하드웨어 이상 노드: {{nodes}}",
@@ -8034,8 +8032,7 @@
       "allOk": "이상 부품 없음",
       "more": "외 {{count}}개"
     },
-    "speedDrop": "속도 저하 {{from}}→{{to}}",
-    "speedDropTitle": "이 포트가 이전 최고 속도보다 낮은 속도로 연결되었습니다."
+    "speedDrop": "속도 저하 {{from}}→{{to}}"
   },
   "tabs": {
     "more": "더 보기"

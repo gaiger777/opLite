@@ -22,6 +22,7 @@ import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/i18n/errors";
+import { stateHint } from "@/stateHints/stateHint";
 
 const TONE = { active: "warning", pending: "info", ended: "neutral" } as const;
 
@@ -100,7 +101,16 @@ export function SilencesTab({
                 id={`silence-${s.name}`}
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2"
               >
-                <StatusChip tone={TONE[state]}>{t(`alerts.silences.state.${state}`)}</StatusChip>
+                <StatusChip
+                  tone={TONE[state]}
+                  hint={
+                    state === "pending"
+                      ? stateHint("alerts.silencePending")
+                      : state === "ended" && stateHint("alerts.silenceEnded")
+                  }
+                >
+                  {t(`alerts.silences.state.${state}`)}
+                </StatusChip>
                 <span className="font-medium">{s.name}</span>
                 <span className="font-mono text-xs break-all">
                   {parts.length > 0 ? parts.join(" ") : t("alerts.silences.all")}

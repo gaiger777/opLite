@@ -27,6 +27,7 @@ import { energyError } from "@/energy/errors";
 import { formatKwh, moving, PHASE_TONE } from "@/energy/model";
 import { OffLine, PlanView } from "@/energy/PlanView";
 import { formatTime } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 
 export function PowerTab() {
   const { t, i18n } = useTranslation();
@@ -170,7 +171,11 @@ export function PowerTab() {
                       )}
                     </TableCell>
                     <TableCell>
-                      <StatusChip tone={PHASE_TONE[n.phase]} busy={moving(n.phase)}>
+                      <StatusChip
+                        tone={PHASE_TONE[n.phase]}
+                        busy={moving(n.phase)}
+                        hint={n.phase !== "active" && stateHint(`energy.${n.phase}`)}
+                      >
                         {t(`energy.phase.${n.phase}`)}
                       </StatusChip>
                     </TableCell>

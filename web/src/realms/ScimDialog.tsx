@@ -31,6 +31,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 서버의 `MAX_SCIM_TOKENS` */
 const MAX_TOKENS = 2;
@@ -95,7 +96,10 @@ export function ScimDialog({
           <div className="flex min-w-0 flex-col gap-4">
             <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 text-sm">
               <Row label={t("common.state")}>
-                <StatusChip tone={view.enabled ? "success" : "neutral"}>
+                <StatusChip
+                  tone={view.enabled ? "success" : "neutral"}
+                  hint={!view.enabled && stateHint("rule.scimOff")}
+                >
                   {t(view.enabled ? "create.scim.on" : "create.scim.off")}
                 </StatusChip>
               </Row>

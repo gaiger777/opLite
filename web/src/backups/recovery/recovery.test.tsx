@@ -489,8 +489,8 @@ it("shows the boot result of each backup with its time and reason", async () => 
   expect(
     within(await cell("web-bad"))
       .getByText("Boot failed")
-      .closest("[title]"),
-  ).toHaveAttribute("title", "Boot check 2026-11-04 03:00 UTC: VM stopped after 12s");
+      .closest("[data-slot=status-chip]"),
+  ).toHaveAccessibleDescription(/^Boot check 2026-11-04 03:00 UTC: VM stopped after 12s/);
   expect(await cell("web-1")).toHaveTextContent("—");
   // 서랍의 "부팅 검증" 칸: 마지막 결과·그 시험·단추
   await userEvent.click(within(table).getByRole("button", { name: "Details of web-ok" }));

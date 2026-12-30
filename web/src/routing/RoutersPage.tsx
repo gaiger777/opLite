@@ -53,6 +53,7 @@ import { callWarned, sdnReady, useSdn } from "@/sdn/sdn";
 import { useAttachable } from "@/routing/attachable";
 import { PoliciesSection } from "@/routing/PoliciesSection";
 import { Rehearse } from "@/rehearsal/lazy";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 외부 칸(네트워크 + 주소)·게이트웨이 칸(이름 + 안내)이 두 줄이다 */
 const FIT = { rowHeight: 52 };
@@ -315,7 +316,14 @@ export function GatewayCell({ router }: { router: Router }) {
     return <span className="text-muted-foreground">{t("router.noExternal")}</span>;
   }
   if (router.gateway_error) {
-    return <StatusChip tone="warning">{t("router.noGateway")}</StatusChip>;
+    return (
+      <StatusChip
+        tone="warning"
+        hint={stateHint("net.noGateway", { error: serverText(t, router.gateway_error) })}
+      >
+        {t("router.noGateway")}
+      </StatusChip>
+    );
   }
   const first = router.gateways?.[0];
   if (first) {
@@ -324,7 +332,11 @@ export function GatewayCell({ router }: { router: Router }) {
         <span className="flex flex-wrap items-center gap-1.5">
           {/* 루트 `cluster.read`가 없으면 서버가 노드 이름을 비운다(리뷰 1 M-4). */}
           {first.node || t("router.nodeHidden")}
-          {!first.online && <StatusChip tone="warning">{t("router.gatewayDown")}</StatusChip>}
+          {!first.online && (
+            <StatusChip tone="warning" hint={stateHint("net.gatewayDown")}>
+              {t("router.gatewayDown")}
+            </StatusChip>
+          )}
         </span>
         <span className="text-xs text-muted-foreground">{t("router.firstGatewayHint")}</span>
       </span>
@@ -913,7 +925,11 @@ function GatewaysSection({ router, live }: { router: Router; live: LiveState }) 
               <TableCell>
                 <span className="flex flex-wrap items-center gap-1.5">
                   {g.node || t("router.nodeHidden")}
-                  {!g.online && <StatusChip tone="warning">{t("router.gatewayDown")}</StatusChip>}
+                  {!g.online && (
+                    <StatusChip tone="warning" hint={stateHint("net.gatewayDown")}>
+                      {t("router.gatewayDown")}
+                    </StatusChip>
+                  )}
                 </span>
               </TableCell>
               <TableCell>{g.node_priority}</TableCell>

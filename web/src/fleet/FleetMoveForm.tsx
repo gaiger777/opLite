@@ -34,6 +34,7 @@ import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
 import { useDebounced } from "@/lib/useDebounced";
 import { proxy } from "@/remotes/remotes";
+import { stateHint } from "@/stateHints/stateHint";
 import { trackTask } from "@/tasks/tasks";
 import { isConfidential } from "@/vms/confidential";
 
@@ -442,7 +443,18 @@ function networkChip(t: T, vm: Vm, source: string, preview: FleetMigratePreview 
     : nics.some((n) => n.l2 === "unknown")
       ? "unknown"
       : "same";
-  return <StatusChip tone={L2_TONE[l2]}>{t(`fleet.move.l2.${l2}`)}</StatusChip>;
+  return (
+    <StatusChip
+      tone={L2_TONE[l2]}
+      hint={
+        l2 === "unknown"
+          ? stateHint("fleet.l2Unknown")
+          : l2 === "different" && stateHint("fleet.l2Different")
+      }
+    >
+      {t(`fleet.move.l2.${l2}`)}
+    </StatusChip>
+  );
 }
 
 /** 맵 한 묶음: 원본 이름 → 대상 고르기 (+ 칩) */

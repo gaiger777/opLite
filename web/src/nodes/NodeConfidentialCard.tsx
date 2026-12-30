@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { Node } from "@/api/types";
 import { Section } from "@/components/Section";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
+import { stateHint } from "@/stateHints/stateHint";
 import { CVM_TECHS, shortHex, techLabel, techSupport } from "@/vms/confidential";
 
 const TONE: Record<string, StatusTone> = {
@@ -27,7 +28,10 @@ export function NodeConfidentialCard({ node }: { node: Node }) {
             <li key={tech} className="flex min-w-0 flex-col gap-0.5">
               <span className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{techLabel(tech)}</span>
-                <StatusChip tone={TONE[s.state] ?? "neutral"}>
+                <StatusChip
+                  tone={TONE[s.state] ?? "neutral"}
+                  hint={s.state !== "ready" && stateHint(`cvm.${s.state}`)}
+                >
                   {t(`nodes.cvm.state.${s.state}`)}
                 </StatusChip>
                 {s.slots != null && (

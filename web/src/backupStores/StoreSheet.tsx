@@ -56,6 +56,7 @@ import {
 } from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatZoned } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 import { trackTask } from "@/tasks/tasks";
 
 /** 이름과 값 한 줄(`dl` 안) */
@@ -342,7 +343,10 @@ export function StoreSheet({ store, onClose }: { store: BackupStore; onClose(): 
                     <TableRow key={r.node}>
                       <TableCell>{r.name}</TableCell>
                       <TableCell>
-                        <StatusChip tone={r.ok ? "success" : "danger"}>
+                        <StatusChip
+                          tone={r.ok ? "success" : "danger"}
+                          hint={!r.ok && stateHint("store.unreachable")}
+                        >
                           {t(r.ok ? "backupStores.reachable" : "backupStores.unreachable")}
                         </StatusChip>
                         {r.error && (

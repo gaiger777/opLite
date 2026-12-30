@@ -19,6 +19,7 @@ import { useCreateParam } from "@/lib/createParam";
 import { uuidTime } from "@/lib/format";
 import { type RecoveryPlan, usePlanRuns, usePlans } from "@/dr/api";
 import { MIGRATED_FROM_LABEL, type SourceId, sourceOf } from "@/migrate/sources";
+import { stateHint } from "@/stateHints/stateHint";
 import { type Migration, useMigrations, useSources } from "@/vmware/api";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 import { CountsText, MigrationPhaseChip } from "@/vmware/phase";
@@ -69,7 +70,11 @@ function PlanMoveState({ plan }: { plan: RecoveryPlan }) {
     );
   }
   if (!last) {
-    return <StatusChip tone="neutral">{t("migrations.list.remote.planned")}</StatusChip>;
+    return (
+      <StatusChip tone="neutral" hint={stateHint("migrate.planned")}>
+        {t("migrations.list.remote.planned")}
+      </StatusChip>
+    );
   }
   const tone = {
     running: "info",
@@ -79,7 +84,11 @@ function PlanMoveState({ plan }: { plan: RecoveryPlan }) {
     cancelled: "neutral",
   } as const;
   return (
-    <StatusChip tone={tone[last]} busy={last === "running"}>
+    <StatusChip
+      tone={tone[last]}
+      busy={last === "running"}
+      hint={last !== "running" && last !== "succeeded" && stateHint(`migrate.${last}`)}
+    >
       {t(`migrations.list.remote.${last}`)}
     </StatusChip>
   );

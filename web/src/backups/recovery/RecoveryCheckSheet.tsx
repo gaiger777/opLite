@@ -9,6 +9,7 @@ import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
 import { nowSecs, useZoned } from "@/backups/BackupGuard";
+import { checkHint } from "@/backups/recovery/checkHint";
 import {
   CHECK_TONE,
   type CheckAttempt,
@@ -82,7 +83,11 @@ export function RecoveryCheckSheet({ check, onClose }: { check: RecoveryCheck; o
         <div className="flex flex-col gap-6 px-4 pb-4">
           <dl className="flex flex-col gap-2">
             <Row label={t("common.state")}>
-              <StatusChip tone={CHECK_TONE[s.state]} busy={isActive(s.state)}>
+              <StatusChip
+                tone={CHECK_TONE[s.state]}
+                busy={isActive(s.state)}
+                hint={checkHint(s.state)}
+              >
                 {t(`recoveryChecks.state.${s.state}`)}
               </StatusChip>
             </Row>

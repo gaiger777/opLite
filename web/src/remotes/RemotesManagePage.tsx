@@ -32,6 +32,7 @@ import {
 } from "@/remotes/SignIn";
 import { type RemoteView, useRemotes } from "@/remotes/remotes";
 import { TokenChip, TokenWarning } from "@/remotes/tokenState";
+import { unreachableHint } from "@/remotes/unreachableHint";
 
 // 더하기 빠른 카드(만들기 개편 CX-8) — 조각과 문구는 처음 펼칠 때 받는다.
 const QuickRemote = lazy(() => import("@/remotes/create/load").then((m) => m.loadQuickRemote()));
@@ -84,7 +85,10 @@ export function RemotesManagePage() {
       cell: (remote) => (
         <span className="inline-flex flex-wrap items-center gap-1.5">
           <ChipSlot labels={reach}>
-            <StatusChip tone={remote.status.reachable ? "success" : "danger"}>
+            <StatusChip
+              tone={remote.status.reachable ? "success" : "danger"}
+              hint={unreachableHint(remote.status)}
+            >
               {t(remote.status.reachable ? "remotes.reachable" : "remotes.unreachable")}
             </StatusChip>
           </ChipSlot>

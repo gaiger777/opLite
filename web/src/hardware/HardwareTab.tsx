@@ -39,6 +39,13 @@ import {
   TONE,
 } from "@/hardware/model";
 import { formatRelative, formatTime } from "@/lib/format";
+import { type HintKey, stateHint } from "@/stateHints/stateHint";
+
+const PART_HINT: Record<Exclude<HwHealth, "ok">, HintKey> = {
+  unknown: "hardware.partUnknown",
+  warning: "hardware.partWarning",
+  critical: "hardware.partCritical",
+};
 
 // 전력 원천·전원 관리 대화상자(계획 93-7)는 열 때 받는다(문구와 함께)
 const PowerMeterDialog = lazy(() =>
@@ -194,7 +201,11 @@ function HardwareBody({ node, info }: { node: Node; info: HwInfo }) {
       <div className="flex flex-col gap-2 rounded-xl border bg-card px-4 py-3">
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-muted-foreground">{t("hardwareUi.overall")}</span>
-          <StatusChip tone={TONE[overall]} className="h-6 px-2.5 text-sm">
+          <StatusChip
+            tone={TONE[overall]}
+            className="h-6 px-2.5 text-sm"
+            hint={overall === "unknown" && stateHint("hardware.unknown")}
+          >
             {t(`hardware.health.${overall}`)}
           </StatusChip>
         </p>
@@ -406,9 +417,16 @@ function PartRow({ row, node, alertable }: { row: HwRow; node: string; alertable
         {row.id}
       </span>
       {ignored ? (
-        <StatusChip tone="neutral">{t("hardwareUi.ignored")}</StatusChip>
+        <StatusChip tone="neutral" hint={stateHint("hardware.ignored")}>
+          {t("hardwareUi.ignored")}
+        </StatusChip>
       ) : (
-        <StatusChip tone={TONE[row.health]}>{t(`hardware.health.${row.health}`)}</StatusChip>
+        <StatusChip
+          tone={TONE[row.health]}
+          hint={row.health !== "ok" && stateHint(PART_HINT[row.health])}
+        >
+          {t(`hardware.health.${row.health}`)}
+        </StatusChip>
       )}
       <span className="min-w-[4.5rem] text-right text-sm tabular-nums">{value || "—"}</span>
       {alertable && (

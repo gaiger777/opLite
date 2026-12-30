@@ -25,6 +25,7 @@ import { formatBytes, formatFromNow } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
 import { pairText } from "@/physical/disks";
 import { pct } from "@/placement/balance";
+import { stateHint } from "@/stateHints/stateHint";
 import {
   BALANCE_KEY,
   balanceForm,
@@ -162,14 +163,14 @@ export function BalanceView({
         <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
           {names(m)}
           {m.splits_vm && (
-            <span title={t("storageBalance.splitsHint")}>
-              <StatusChip tone="warning">{t("storageBalance.splits")}</StatusChip>
-            </span>
+            <StatusChip tone="warning" hint={t("storageBalance.splitsHint")}>
+              {t("storageBalance.splits")}
+            </StatusChip>
           )}
           {m.declared && (
-            <span title={t("storageBalance.declaredHint")}>
-              <StatusChip tone="warning">{t("storageBalance.declared")}</StatusChip>
-            </span>
+            <StatusChip tone="warning" hint={t("storageBalance.declaredHint")}>
+              {t("storageBalance.declared")}
+            </StatusChip>
           )}
         </span>
       ),
@@ -364,7 +365,15 @@ function PlaceState({ place }: { place: StoragePlace }) {
       ];
   return (
     <span className="flex flex-col items-start gap-1">
-      <StatusChip tone={TONES[state]}>{t(`storageBalance.states.${state}`)}</StatusChip>
+      <StatusChip
+        tone={TONES[state]}
+        hint={
+          state !== "ok" &&
+          stateHint(state === "notReady" ? "pool.balanceNotReady" : `pool.${state}`)
+        }
+      >
+        {t(`storageBalance.states.${state}`)}
+      </StatusChip>
       {lines.map((line) => (
         <span key={line} className="text-xs text-muted-foreground">
           {line}

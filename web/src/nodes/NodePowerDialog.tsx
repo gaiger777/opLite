@@ -28,6 +28,7 @@ import {
   type WakeMethod,
   type WolPort,
 } from "@/energy/model";
+import { stateHint } from "@/stateHints/stateHint";
 
 type Kind = WakeMethod["kind"];
 const MAX_METHODS = 3;
@@ -461,7 +462,11 @@ function TestArea({
     <div className="flex flex-col gap-2 border-t pt-4">
       <p className="flex flex-wrap items-center gap-2 text-sm">
         <span className="text-muted-foreground">{t("energy.dialog.phase")}</span>
-        <StatusChip tone={PHASE_TONE[s.phase]} busy={moving(s.phase)}>
+        <StatusChip
+          tone={PHASE_TONE[s.phase]}
+          busy={moving(s.phase)}
+          hint={s.phase !== "active" && stateHint(`energy.${s.phase}`)}
+        >
           {t(`energy.phase.${s.phase}`)}
         </StatusChip>
         <span className="text-muted-foreground">

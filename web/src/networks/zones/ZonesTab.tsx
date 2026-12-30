@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { useDrawerParam, useDrawerTarget } from "@/lib/drawerParam";
 import { backingLabel, useZones, ZONES_KEY, zoneNetworks } from "@/networks/zones";
+import { stateHint } from "@/stateHints/stateHint";
 
 // EVPN 구획(계획 185)은 evpn 영역을 열 때 받는다(문구도 함께).
 const EvpnSection = lazy(async () => {
@@ -36,10 +37,13 @@ export const ZONE_PARAM = "zone";
 /** 쓸 수 있음 칩(못 쓰면 까닭) */
 export function ZoneUsable({ zone }: { zone: NetworkZone }) {
   const { t } = useTranslation();
+  const reason = zone.reason ?? "sdn_not_ready";
   return zone.usable ? (
     <StatusChip tone="success">{t("zones.usable")}</StatusChip>
   ) : (
-    <StatusChip tone="danger">{t(`zones.reason.${zone.reason ?? "sdn_not_ready"}`)}</StatusChip>
+    <StatusChip tone="danger" hint={stateHint(`zone.${reason}`)}>
+      {t(`zones.reason.${reason}`)}
+    </StatusChip>
   );
 }
 

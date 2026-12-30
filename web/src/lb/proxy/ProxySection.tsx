@@ -16,6 +16,7 @@ import {
 import type { LoadBalancer } from "@/lb/lb";
 import { proxyProblem } from "@/lb/proxy/proxy";
 import { formatStamp } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 프록시의 상태와 프록시 VM들(서랍). 바꾸기는 작성기의 "나누는 방식" 칸에서 한다. */
 export function ProxySection({ lb }: { lb: LoadBalancer }) {
@@ -32,7 +33,10 @@ export function ProxySection({ lb }: { lb: LoadBalancer }) {
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
           <dt className="text-muted-foreground">{t("lbProxy.state")}</dt>
           <dd className="flex flex-col items-start gap-1">
-            <StatusChip tone={mode === "serving" ? "success" : "neutral"}>
+            <StatusChip
+              tone={mode === "serving" ? "success" : "neutral"}
+              hint={mode === "stopping" && stateHint("lb.proxyStopping")}
+            >
               {t(`lbProxy.${mode}`)}
             </StatusChip>
             {mode === "starting" && (

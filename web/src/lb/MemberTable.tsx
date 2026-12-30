@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/table";
 import type { LbMemberView } from "@/lb/lb";
 import { serverText } from "@/routing/routing";
+import { stateHint } from "@/stateHints/stateHint";
 
 const HEALTH_TONE: Record<string, StatusTone> = {
   online: "success",
@@ -84,7 +85,13 @@ export function MemberTable({
             <TableCell>{m.port}</TableCell>
             <TableCell>
               <span className="flex flex-col items-start gap-0.5">
-                <StatusChip tone={HEALTH_TONE[m.health] ?? "neutral"}>
+                <StatusChip
+                  tone={HEALTH_TONE[m.health] ?? "neutral"}
+                  hint={
+                    m.health !== "online" &&
+                    stateHint(`lb.${byProxy && m.health === "unchecked" ? "proxy" : m.health}`)
+                  }
+                >
                   {t(`lb.healthState.${byProxy && m.health === "unchecked" ? "proxy" : m.health}`)}
                 </StatusChip>
                 {m.reason && (

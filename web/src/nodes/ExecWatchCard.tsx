@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { EXEC_WATCH_ID, shortHex, trustKey, useNodeTrust } from "@/nodes/trust";
+import { stateHint } from "@/stateHints/stateHint";
 
 type Watch = components["schemas"]["NodeExecWatch"];
 
@@ -89,6 +90,11 @@ export function ExecWatchCard({ node, watch }: { node: Node; watch: Watch }) {
                   : total > 0
                     ? "warning"
                     : "success"
+              }
+              hint={
+                watch.state !== "active"
+                  ? stateHint(`watch.${watch.state}`)
+                  : total > 0 && stateHint("watch.unknown")
               }
             >
               {watch.state !== "active"

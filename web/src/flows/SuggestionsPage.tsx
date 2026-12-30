@@ -21,6 +21,15 @@ import { FirewallHeader } from "@/flows/FirewallHeader";
 import { type FlowSuggestion, type FlowWatchScope, stateTone, watchScopeKind } from "@/flows/model";
 import { useScopeTargets } from "@/flows/scope";
 import { useFolderPaths } from "@/folders/useFolderPaths";
+import { stateHint } from "@/stateHints/stateHint";
+
+/** 그대로 쓸 수 없거나 할 일이 남은 제안의 까닭 */
+function suggestionHint(state: FlowSuggestion["status"]["state"]) {
+  return (
+    (state === "failed" || state === "stale" || state === "applied" || state === "dismissed") &&
+    stateHint(`flows.${state}`)
+  );
+}
 
 // 새 제안 빠른 카드는 처음 펼칠 때 받는다(옛 두 단계 서랍을 한 카드로 — 만들기 개편 CX-7)
 const SuggestionCard = lazy(() =>
@@ -92,7 +101,11 @@ export function SuggestionsPage() {
       header: t("common.state"),
       value: (s) => s.status.state,
       cell: (s) => (
-        <StatusChip tone={stateTone(s.status.state)} busy={s.status.state === "computing"}>
+        <StatusChip
+          tone={stateTone(s.status.state)}
+          busy={s.status.state === "computing"}
+          hint={suggestionHint(s.status.state)}
+        >
           {t(`flows.state.${s.status.state}`)}
         </StatusChip>
       ),

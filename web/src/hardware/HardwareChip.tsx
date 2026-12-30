@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { StatusChip } from "@/components/StatusChip";
 import { badComponents, type HwStatus, isHardwareBad, TONE } from "@/hardware/model";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 이상 부품 이름 몇 개("PSU2, Fan3 외 2개") */
 function partsText(
@@ -30,7 +31,9 @@ export function HardwareChip({ hw }: { hw: HwStatus | undefined }) {
     <StatusChip
       tone={TONE[hw.overall]}
       icon={Cpu}
-      title={parts ? t("hardware.chipTitle", { parts }) : undefined}
+      hint={stateHint(hw.overall === "critical" ? "hardware.critical" : "hardware.warning", {
+        parts,
+      })}
     >
       {text}
     </StatusChip>

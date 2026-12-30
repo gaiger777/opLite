@@ -10,6 +10,7 @@ import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { uuidTime } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 import { failureTitle } from "@/tasks/failures/failure";
 import { useFailureStrings } from "@/tasks/failures/strings";
 import { TaskErrorText } from "@/tasks/TaskErrorText";
@@ -32,7 +33,11 @@ export function TaskStateBadge({ task }: { task: Task }) {
   const { t } = useTranslation();
   const state = task.status.state;
   return (
-    <StatusChip tone={TASK_TONE[state]} busy={state === "running"}>
+    <StatusChip
+      tone={TASK_TONE[state]}
+      busy={state === "running"}
+      hint={state === "pending" && stateHint("task.pending")}
+    >
       {t(`tasks.state.${state}`)}
     </StatusChip>
   );

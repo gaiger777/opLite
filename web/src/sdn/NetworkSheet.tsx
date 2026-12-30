@@ -36,6 +36,7 @@ import { formatIps } from "@/sdn/ips";
 import type { NetworkIps } from "@/sdn/sdn";
 import { SubnetsEditor } from "@/sdn/SubnetsEditor";
 import { subnetErrors, subnetRow, type SubnetRow, toSubnet } from "@/sdn/subnets";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** `GET /networks/{key}/ips`의 캐시 키 */
 export function ipsKey(id: string) {
@@ -471,7 +472,10 @@ export function IpsSection({ network }: { network: Network }) {
                     ) : a.live == null ? (
                       "—"
                     ) : (
-                      <StatusChip tone={a.live.up ? "success" : "neutral"}>
+                      <StatusChip
+                        tone={a.live.up ? "success" : "neutral"}
+                        hint={!a.live.up && stateHint("net.portDown")}
+                      >
                         {t(a.live.up ? "sdn.ips.up" : "sdn.ips.down")}
                       </StatusChip>
                     )}

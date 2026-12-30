@@ -124,6 +124,8 @@ import rehearsalEn from "@/rehearsal/i18n/en.json";
 import rehearsalKo from "@/rehearsal/i18n/ko.json";
 import securityEn from "@/security/i18n/en.json";
 import securityKo from "@/security/i18n/ko.json";
+import stateHintsEn from "@/stateHints/i18n/en.json";
+import stateHintsKo from "@/stateHints/i18n/ko.json";
 
 // 늦게 받는 문구(첫 화면 묶음도 언어마다 늦게 받는다 — `i18n/index.ts`, 클러스터 지도 — `clusterMap/strings.ts`, 끌기 틀 — `dnd/strings.ts`, VM 빌더 —
 // `vmBuilder/strings.ts`, VMware 이전 — `vmware/strings.ts`, 이전·가져오기 — `migrate/strings.ts`, VM 내보내기 — `exports/strings.ts`, 설정 기록·선언 묶음·인증서 —
@@ -180,6 +182,7 @@ for (const [en, ko] of [
   [gpuUseEn, gpuUseKo],
   [keyProvidersEn, keyProvidersKo],
   [securityEn, securityKo],
+  [stateHintsEn, stateHintsKo],
   [ftEn, ftKo],
   [rehearsalEn, rehearsalKo],
   [lbTlsEn, lbTlsKo],

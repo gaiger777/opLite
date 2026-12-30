@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/table";
 import { formatTime } from "@/lib/format";
 import { knownSpeeds, shortSpeed, speedDrop } from "@/physical/portHealth";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 링크 속도: 10000 → "10 Gb/s", 1000 → "1 Gb/s", 100 → "100 Mb/s" */
 export function speedText(mbps: number | undefined): string {
@@ -45,7 +46,7 @@ function SpeedDrop({ drop }: { drop: { from: number; to: number } | null }) {
   const { t } = useTranslation();
   if (!drop) return null;
   return (
-    <StatusChip tone="warning" className="ml-2" title={t("hardware.speedDropTitle")}>
+    <StatusChip tone="warning" className="ml-2" hint={stateHint("hardware.speedDrop")}>
       {t("hardware.speedDrop", { from: shortSpeed(drop.from), to: shortSpeed(drop.to) })}
     </StatusChip>
   );

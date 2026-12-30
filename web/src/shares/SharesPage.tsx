@@ -49,6 +49,7 @@ import {
   usersOf,
   useShares,
 } from "@/shares/shares";
+import { stateHint } from "@/stateHints/stateHint";
 import { trackTask } from "@/tasks/tasks";
 
 const TONE = { ready: "success", creating: "info", deleting: "info", failed: "danger" } as const;
@@ -88,7 +89,12 @@ export function SharesPage() {
       value: shareState,
       cell: (s) => (
         <div className="flex max-w-72 flex-col items-start gap-1 whitespace-normal">
-          <StatusChip tone={TONE[shareState(s)]}>{t(`shares.state.${shareState(s)}`)}</StatusChip>
+          <StatusChip
+            tone={TONE[shareState(s)]}
+            hint={shareState(s) === "failed" && stateHint("share.failed")}
+          >
+            {t(`shares.state.${shareState(s)}`)}
+          </StatusChip>
           {s.status.error && (
             <span className="text-xs text-muted-foreground">{s.status.error}</span>
           )}

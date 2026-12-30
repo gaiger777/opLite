@@ -17,6 +17,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatCapacity } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 
 /**
  * 펼친 노드: 그 노드의 장애를 한 단계 시뮬레이션해 VM → 대상 표와 받는 노드의 전·후 막대를 보인다. 판정이 새로 나오면
@@ -123,7 +124,14 @@ export function HaTab() {
                     </TableCell>
                     <TableCell className="font-medium">{n.name}</TableCell>
                     <TableCell>
-                      <StatusChip tone={LEVEL_TONE[n.level]}>
+                      <StatusChip
+                        tone={LEVEL_TONE[n.level]}
+                        hint={
+                          n.level === "degraded"
+                            ? stateHint("capacity.haDegraded")
+                            : n.level === "insufficient" && stateHint("capacity.haInsufficient")
+                        }
+                      >
                         {t(`capacityPlan.ha.level.${n.level}`)}
                       </StatusChip>
                     </TableCell>

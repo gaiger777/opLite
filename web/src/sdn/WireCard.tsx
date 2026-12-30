@@ -17,6 +17,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { PHONE_NAME } from "@/sdn/chips";
+import { stateHint } from "@/stateHints/stateHint";
 
 type Blocked = components["schemas"]["WireBlocked"];
 
@@ -75,6 +76,9 @@ export function WireCard({ admin }: { admin: boolean }) {
         <StatusChip
           tone={off ? "neutral" : view.blocked.length > 0 ? "warning" : "success"}
           busy={!on && !off}
+          hint={
+            off ? stateHint("sdn.wireOff") : view.blocked.length > 0 && stateHint("sdn.wireBlocked")
+          }
         >
           {w(`state.${state}`)}
         </StatusChip>

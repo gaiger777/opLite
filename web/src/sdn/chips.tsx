@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { components } from "@/api/schema";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import type { AutoNodeState, NodeSdn } from "@/sdn/sdn";
+import { stateHint } from "@/stateHints/stateHint";
 
 type Schemas = components["schemas"];
 
@@ -27,7 +28,11 @@ const ROLE_TONE: Record<Schemas["RaftRole"], StatusTone> = {
 export function ChassisChip({ sdn }: { sdn: NodeSdn | undefined }) {
   const { t } = useTranslation();
   const state = sdn?.chassis ?? "missing";
-  return <StatusChip tone={CHASSIS_TONE[state]}>{t(`sdn.chassis.${state}`)}</StatusChip>;
+  return (
+    <StatusChip tone={CHASSIS_TONE[state]} hint={state !== "ready" && stateHint(`sdn.${state}`)}>
+      {t(`sdn.chassis.${state}`)}
+    </StatusChip>
+  );
 }
 
 export function RoleChip({ role }: { role: Schemas["RaftRole"] | undefined }) {
@@ -35,7 +40,18 @@ export function RoleChip({ role }: { role: Schemas["RaftRole"] | undefined }) {
   if (!role) {
     return <span className="text-muted-foreground">—</span>;
   }
-  return <StatusChip tone={ROLE_TONE[role]}>{t(`sdn.role.${role}`)}</StatusChip>;
+  return (
+    <StatusChip
+      tone={ROLE_TONE[role]}
+      hint={
+        role !== "leader" &&
+        role !== "follower" &&
+        stateHint(`sdn.${role === "down" ? "dbDown" : role}`)
+      }
+    >
+      {t(`sdn.role.${role}`)}
+    </StatusChip>
+  );
 }
 
 /** 자동 관리자의 chassis 기록 칩(계획 92-4): 설치하는 중·실패(시도 수)·멈춤. 기록이 없거나 아무 일도 없으면 없다. */
@@ -52,11 +68,17 @@ function AutoChip({ auto }: { auto: AutoNodeState | undefined }) {
     );
   }
   if (auto.blocked) {
-    return <StatusChip tone="warning">{t("sdn.autoChip.stopped")}</StatusChip>;
+    return (
+      <StatusChip tone="warning" hint={stateHint("sdn.autoStopped")}>
+        {t("sdn.autoChip.stopped")}
+      </StatusChip>
+    );
   }
   if ((auto.attempts ?? 0) > 0) {
     return (
-      <StatusChip tone="warning">{t("sdn.autoChip.failed", { count: auto.attempts })}</StatusChip>
+      <StatusChip tone="warning" hint={stateHint("sdn.autoFailed")}>
+        {t("sdn.autoChip.failed", { count: auto.attempts })}
+      </StatusChip>
     );
   }
   return null;
@@ -86,7 +108,9 @@ export function NodeSdnCell({
       {sdn.chassis !== "ready" && <AutoChip auto={auto} />}
       {sdn.central &&
         (stray ? (
-          <StatusChip tone="warning">{t("sdn.strays.chip")}</StatusChip>
+          <StatusChip tone="warning" hint={stateHint("sdn.stray")}>
+            {t("sdn.strays.chip")}
+          </StatusChip>
         ) : (
           <span className="text-xs text-muted-foreground">
             {t("sdn.centralRole", { role: t(`sdn.role.${sdn.central.nb}`) })}
@@ -104,7 +128,9 @@ export function PortOffChip({ hint = true }: { hint?: boolean }) {
   const { t } = useTranslation();
   return (
     <span className="flex flex-col items-start gap-0.5">
-      <StatusChip tone="warning">{t("sdn.ips.off")}</StatusChip>
+      <StatusChip tone="warning" hint={!hint && stateHint("net.portOff")}>
+        {t("sdn.ips.off")}
+      </StatusChip>
       {hint && <span className="text-xs text-muted-foreground">{t("sdn.ips.offHint")}</span>}
     </span>
   );

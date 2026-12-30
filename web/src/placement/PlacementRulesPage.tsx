@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { type CreateParams, useCreateParam } from "@/lib/createParam";
 import { DEFAULT_WEIGHT, isHard } from "@/placement/rules";
+import { stateHint } from "@/stateHints/stateHint";
 
 // 만들기·고치기 작성기는 늦게 받는다(작성기 조각·문구 — 만들기 개편 CX-7)
 const PlacementCreate = lazy(() =>
@@ -90,7 +91,10 @@ export function PlacementRulesPage() {
       value: (rule) => (rule.spec.enabled ? 1 : 0),
       cell: (rule) => (
         <div className="flex flex-wrap gap-1">
-          <StatusChip tone={rule.spec.enabled ? "success" : "neutral"}>
+          <StatusChip
+            tone={rule.spec.enabled ? "success" : "neutral"}
+            hint={!rule.spec.enabled && stateHint("rule.placementOff")}
+          >
             {t(
               rule.spec.enabled ? "placementRules.state.enabled" : "placementRules.state.disabled",
             )}

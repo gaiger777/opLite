@@ -92,7 +92,7 @@ it("shows DPM recommendations, the last decision, node phases and recent actions
   );
   const nodes = screen.getByRole("table", { name: "Nodes with power settings" });
   expect(within(nodes).getByRole("row", { name: /node-c/ })).toHaveTextContent(
-    "node-cStandbyWake-on-LAN → BMC power onWake-on-LAN, 94 s412.5 kWh",
+    /^node-cStandby.*Wake-on-LAN → BMC power onWake-on-LAN, 94 s412\.5 kWh$/,
   );
   expect(screen.getByRole("list", { name: "Recent actions" })).toHaveTextContent(
     "Power off node-cload 18 %",

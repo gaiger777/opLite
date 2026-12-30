@@ -18,6 +18,7 @@ import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { useCreateParam } from "@/lib/createParam";
 import { shortFingerprint } from "@/backupStores/stores";
+import { stateHint } from "@/stateHints/stateHint";
 import {
   localized,
   refreshVmware,
@@ -39,7 +40,9 @@ function SourceState({ source }: { source: VmwareSource }) {
   if (status.error) {
     return (
       <span className="flex flex-col items-start gap-0.5">
-        <StatusChip tone="danger">{t("vmware.source.state.error")}</StatusChip>
+        <StatusChip tone="danger" hint={stateHint("vmware.sourceError")}>
+          {t("vmware.source.state.error")}
+        </StatusChip>
         <span className="max-w-xs text-xs whitespace-normal break-words text-destructive">
           {status.error}
         </span>
@@ -47,12 +50,18 @@ function SourceState({ source }: { source: VmwareSource }) {
     );
   }
   if (status.restricted) {
-    return <StatusChip tone="warning">{t("vmware.source.state.restricted")}</StatusChip>;
+    return (
+      <StatusChip tone="warning" hint={stateHint("vmware.sourceRestricted")}>
+        {t("vmware.source.state.restricted")}
+      </StatusChip>
+    );
   }
   return status.checked_at ? (
     <StatusChip tone="success">{t("vmware.source.state.ok")}</StatusChip>
   ) : (
-    <StatusChip tone="neutral">{t("vmware.source.state.unknown")}</StatusChip>
+    <StatusChip tone="neutral" hint={stateHint("vmware.sourceUnknown")}>
+      {t("vmware.source.state.unknown")}
+    </StatusChip>
   );
 }
 

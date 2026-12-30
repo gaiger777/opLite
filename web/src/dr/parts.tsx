@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { StatusChip } from "@/components/StatusChip";
 import type { DrPhase, DrRunKind, DrRunState, VmProtection, VmReadiness } from "@/dr/api";
 import { type DotState, isFailover, PHASE_TONE, phaseDots, rpoCounts, RUN_TONE } from "@/dr/model";
+import { type HintKey, stateHint } from "@/stateHints/stateHint";
 
 /**
  * 저장 응답의 `warnings`(계획 79 — 이 계획을 지켜보는 켠 DR 경보 규칙이 없는 조건, 서버 문구에 조건 이름이 있다)를 알림 한 번으로
@@ -45,18 +46,31 @@ export function cancelText(t: TFunction, kind: DrRunKind | undefined): string {
 export function RunStateChip({ state }: { state: DrRunState }) {
   const { t } = useTranslation();
   return (
-    <StatusChip tone={RUN_TONE[state]} busy={state === "running"}>
+    <StatusChip
+      tone={RUN_TONE[state]}
+      busy={state === "running"}
+      hint={state !== "running" && state !== "succeeded" && stateHint(`dr.${state}`)}
+    >
       {t(`dr.runState.${state}`)}
     </StatusChip>
   );
 }
 
+const PHASE_HINT: Partial<Record<DrPhase, HintKey>> = {
+  pending: "dr.vmPending",
+  waiting: "dr.vmWaiting",
+  failed: "dr.vmFailed",
+  timed_out: "dr.vmTimedOut",
+  skipped: "dr.vmSkipped",
+};
+
 /** VM 단계 칩 */
 export function PhaseChip({ phase }: { phase: DrPhase }) {
   const { t } = useTranslation();
   const busy = PHASE_TONE[phase] === "info";
+  const hint = PHASE_HINT[phase];
   return (
-    <StatusChip tone={PHASE_TONE[phase]} busy={busy}>
+    <StatusChip tone={PHASE_TONE[phase]} busy={busy} hint={hint && stateHint(hint)}>
       {t(`dr.phase.${phase}`)}
     </StatusChip>
   );

@@ -1,9 +1,20 @@
-import { type ReactElement, type ReactNode, useId } from "react";
+import { type FocusEvent, type ReactElement, type ReactNode, useId } from "react";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /** 설명이 있는 상태 글의 표시: 점선 밑줄과 도움말 커서 */
 export const HINT_TEXT = "underline decoration-dotted underline-offset-4";
+
+/**
+ * 서랍·대화상자가 열리며 저절로 준 첫 초점에는 툴팁을 열지 않는다. 열면 Esc가 서랍이 아니라 툴팁을 닫는다. 그 초점만 상자 밖에서
+ * 온다(상자는 초점을 가둔다).
+ */
+function skipOpeningFocus(e: FocusEvent<HTMLElement>) {
+  const box = e.currentTarget.closest('[role="dialog"],[role="alertdialog"]');
+  if (box && !box.contains(e.relatedTarget)) {
+    e.preventDefault();
+  }
+}
 
 /**
  * 상태의 까닭을 보이는 툴팁. `children`은 받은 속성(초점·설명 id)을 붙인 요소 하나를 그린다. 올리거나 초점을 두면 보이고, 화면
@@ -20,7 +31,9 @@ export function Hint({
   return (
     <>
       <Tooltip>
-        <TooltipTrigger asChild>{children({ tabIndex: 0, "aria-describedby": id })}</TooltipTrigger>
+        <TooltipTrigger asChild onFocus={skipOpeningFocus}>
+          {children({ tabIndex: 0, "aria-describedby": id })}
+        </TooltipTrigger>
         <TooltipContent className="max-w-80 whitespace-normal">{hint}</TooltipContent>
       </Tooltip>
       <span id={id} hidden>

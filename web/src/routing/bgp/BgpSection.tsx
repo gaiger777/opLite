@@ -24,6 +24,7 @@ import { formatTime } from "@/lib/format";
 import { type BgpForm, bgpErrors, bgpForm, peerExample, toBgp } from "@/routing/bgp/form";
 import { NeighborFields } from "@/routing/bgp/NeighborFields";
 import type { Router, RouterPatch } from "@/routing/routing";
+import { stateHint } from "@/stateHints/stateHint";
 
 interface Props {
   router: Router;
@@ -149,11 +150,16 @@ function BgpState({ router, bgp }: { router: Router; bgp: NonNullable<Router["sp
                 <TableCell>{n.asn}</TableCell>
                 <TableCell>
                   {s ? (
-                    <StatusChip tone={s.established ? "success" : "danger"}>
+                    <StatusChip
+                      tone={s.established ? "success" : "danger"}
+                      hint={!s.established && stateHint("bgp.down")}
+                    >
                       {t(s.established ? "routerBgp.established" : "routerBgp.down")}
                     </StatusChip>
                   ) : (
-                    <StatusChip tone="neutral">{t("routerBgp.waiting")}</StatusChip>
+                    <StatusChip tone="neutral" hint={stateHint("bgp.waiting")}>
+                      {t("routerBgp.waiting")}
+                    </StatusChip>
                   )}
                 </TableCell>
                 <TableCell className="text-xs">

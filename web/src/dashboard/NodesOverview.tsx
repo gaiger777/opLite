@@ -68,6 +68,7 @@ import { BackupsShared } from "@/physical/BackupsShared";
 import { type CapacityRow, capacityRows } from "@/physical/capacity";
 import { diskTotalText, otherUsed } from "@/physical/disks";
 import { faultList } from "@/physical/chain";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 이만큼 노드가 있으면 기본 보기가 표다(설계 §3). */
 export const TABLE_FROM = 13;
@@ -499,8 +500,18 @@ function NodeCard({
 /** 노드 상태 칩(카드·표가 같이 쓴다): 오프라인 · 유지보수 · 주의 */
 function NodeStateChip({ row, maintenance }: { row: CapacityRow; maintenance: boolean }) {
   const { t } = useTranslation();
-  if (!row.online) return <StatusChip tone="danger">{t("physical.table.offline")}</StatusChip>;
-  if (maintenance) return <StatusChip tone="warning">{t("dashboard.maintenance")}</StatusChip>;
+  if (!row.online)
+    return (
+      <StatusChip tone="danger" hint={stateHint("node.offline")}>
+        {t("physical.table.offline")}
+      </StatusChip>
+    );
+  if (maintenance)
+    return (
+      <StatusChip tone="warning" hint={stateHint("node.maintenance")}>
+        {t("dashboard.maintenance")}
+      </StatusChip>
+    );
   if (row.problems.length > 0) {
     // 무엇이 문제인지 말한다(점검 §3.10 — "주의"만으로는 무엇인지 모른다): 첫 문제 + 나머지 수, 모두는 풍선 글
     const label = (p: CapacityRow["problems"][number]) => {
@@ -509,7 +520,14 @@ function NodeStateChip({ row, maintenance }: { row: CapacityRow; maintenance: bo
     };
     const rest = row.problems.length - 1;
     return (
-      <StatusChip tone="warning" title={row.problems.map(label).join(", ")}>
+      <StatusChip
+        tone="warning"
+        hint={row.problems.map((p) => (
+          <span key={p} className="block">
+            {label(p)}: {stateHint(`node.${p}`)}
+          </span>
+        ))}
+      >
         {label(row.problems[0]!)}
         {rest > 0 && ` +${rest}`}
       </StatusChip>
@@ -528,7 +546,7 @@ const COUNT: Partial<Record<CapacityRow["problems"][number], keyof CapacityRow>>
 function Problems({ row, pending }: { row: CapacityRow; pending: boolean }) {
   const { t } = useTranslation();
   const unknown = row.linkUnknown && (
-    <StatusChip tone="neutral">
+    <StatusChip tone="neutral" hint={!pending && stateHint("node.linkUnknown")}>
       <span aria-hidden>? </span>
       {t(pending ? "physical.problem.linkChecking" : "physical.problem.linkUnknown")}
     </StatusChip>
@@ -546,6 +564,7 @@ function Problems({ row, pending }: { row: CapacityRow; pending: boolean }) {
           <StatusChip
             key={p}
             tone={p === "link" || p === "offline" || p === "unreachable" ? "danger" : "warning"}
+            hint={stateHint(`node.${p}`)}
           >
             {t(`physical.problem.${p}`, { count: key ? (row[key] as number) : 0 })}
           </StatusChip>
@@ -658,7 +677,11 @@ function NodeRow({
             {row.node}
           </button>
           {leader && <StatusChip tone="info">{t("dashboard.leader")}</StatusChip>}
-          {maintenance && <StatusChip tone="warning">{t("dashboard.maintenance")}</StatusChip>}
+          {maintenance && (
+            <StatusChip tone="warning" hint={stateHint("node.maintenance")}>
+              {t("dashboard.maintenance")}
+            </StatusChip>
+          )}
           <HardwareChip hw={node && hardwareOf(node)} />
         </span>
         <span className="mt-1 block pl-4">
