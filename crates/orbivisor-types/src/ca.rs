@@ -142,6 +142,8 @@ pub enum CertPurpose {
     Node,
     /// 바깥 API(HTTPS)
     Api,
+    /// S3 게이트웨이(계획 195)
+    S3,
 }
 
 impl CertPurpose {
@@ -149,6 +151,7 @@ impl CertPurpose {
         match self {
             Self::Node => "node",
             Self::Api => "api",
+            Self::S3 => "s3",
         }
     }
 }

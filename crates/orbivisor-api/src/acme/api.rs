@@ -592,6 +592,9 @@ pub(crate) fn check_certificate(state: &AppState, spec: &CertificateSpec) -> Res
     if spec.install == CertificateInstall::LoadBalancer {
         require_feature(&state.cluster, LB_TLS)?;
     }
+    if spec.install == CertificateInstall::S3 {
+        require_feature(&state.cluster, orbivisor_types::node::CEPH_S3)?;
+    }
     spec.validate().map_err(invalid)?;
     if spec.key == CertificateKey::Rsa2048 {
         return Err(invalid(

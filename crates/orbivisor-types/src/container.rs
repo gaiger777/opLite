@@ -276,6 +276,11 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::CephMdsAdd
         | TaskOp::CephMdsRemove
         | TaskOp::CephFsCreate { .. }
+        | TaskOp::CephRgwAdd
+        | TaskOp::CephRgwRemove
+        | TaskOp::CephS3Enable { .. }
+        | TaskOp::CephS3Set { .. }
+        | TaskOp::CephS3Disable
         | TaskOp::ShareCreate
         | TaskOp::ShareUpdate
         | TaskOp::ShareDelete

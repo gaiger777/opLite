@@ -4016,6 +4016,7 @@ async fn ceph_status_and_disks_are_read_from_the_other_node() {
                 client: "AQclient".into(),
                 ..Default::default()
             },
+            s3: None,
         },
     );
     ceph.status = orbivisor_types::ceph::CephStatus {
@@ -4097,6 +4098,7 @@ async fn ceph_daemon_tasks_take_turns_across_nodes() {
                 client: "AQclient".into(),
                 ..Default::default()
             },
+            s3: None,
         },
     );
     ceph.status = orbivisor_types::ceph::CephStatus {

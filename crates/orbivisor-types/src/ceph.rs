@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::node::Node;
 use crate::resource::{Kind, Resource, ResourceSpec};
+use crate::s3::{CephS3, CephS3Trouble};
 use crate::security_group::Cidr;
 use crate::vm::{Vm, VmPhase};
 
@@ -60,6 +61,9 @@ pub struct CephSpec {
     pub cluster_network: Option<Cidr>,
     /// API 응답·watch에 내보내지 않는다.
     pub keys: CephKeys,
+    /// S3 게이트웨이의 설정(계획 195). 옛 노드는 이 칸을 풀지 못하므로 기능 `ceph-s3`가 모든 노드에 있을 때만 적는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub s3: Option<CephS3>,
 }
 
 impl ResourceSpec for CephSpec {
@@ -292,6 +296,12 @@ pub struct CephStatus {
     /// 객체에 닿을 수 있다. 그 QEMU가 끝나면(옮기거나 껐다 켬) mon 노드의 에이전트가 뺀다.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub wide: Vec<CephWideVm>,
+    /// S3 게이트웨이를 돌리는 노드(계획 195)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rgw: Vec<Uuid>,
+    /// S3 게이트웨이가 모자람(계획 195). 없으면 모자라지 않거나 아직 보지 않았다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub s3_trouble: Option<CephS3Trouble>,
 }
 
 /// 켜져 있는 VM의 QEMU 프로세스 하나(계획 194). VM을 옮기거나 껐다 켜면 노드나 켠 때가 달라진다.
@@ -1250,6 +1260,8 @@ pub enum CephDaemon {
     Osd,
     /// 계획 194(기능 `ceph-fs`)
     Mds,
+    /// 계획 195(기능 `ceph-s3`)
+    Rgw,
 }
 
 /// [`CephAdminOp`]의 답. `ok`가 거짓이면 `detail`이 까닭이다(명령 실패는 RPC 오류다).
@@ -1486,6 +1498,7 @@ mod tests {
             public_network: cidr("10.0.0.0/24"),
             cluster_network: None,
             keys: keys(),
+            s3: None,
         };
         let json = serde_json::to_value(&spec).unwrap();
         assert!(json.get("cluster_network").is_none(), "{json}");
@@ -1512,6 +1525,38 @@ mod tests {
         assert_eq!(serde_json::to_value(Kind::Ceph).unwrap(), "ceph");
     }
 
+    /// S3를 켜지 않은 클러스터의 저장 바이트는 그대로다(계획 195).
+    #[test]
+    fn a_ceph_without_s3_is_unchanged() {
+        let spec = CephSpec {
+            fsid: Uuid::nil(),
+            public_network: cidr("10.0.0.0/24"),
+            cluster_network: None,
+            keys: keys(),
+            s3: None,
+        };
+        let json = serde_json::to_value(&spec).unwrap();
+        let mut names: Vec<&String> = json.as_object().unwrap().keys().collect();
+        names.sort();
+        assert_eq!(names, ["fsid", "keys", "public_network"]);
+        let status = serde_json::to_value(CephStatus::default()).unwrap();
+        assert!(status.get("rgw").is_none() && status.get("s3_trouble").is_none());
+
+        let on = CephSpec {
+            s3: Some(CephS3 {
+                host: "s3.example.com".into(),
+                addresses: Vec::new(),
+                port: 443,
+                certificate: None,
+            }),
+            ..spec
+        };
+        let json = serde_json::to_value(&on).unwrap();
+        assert_eq!(json["s3"], serde_json::json!({ "host": "s3.example.com" }));
+        assert_eq!(serde_json::from_value::<CephSpec>(json).unwrap(), on);
+        assert_eq!(serde_json::to_value(CephDaemon::Rgw).unwrap(), "rgw");
+    }
+
     #[test]
     fn spec_rejects_unknown_fields() {
         let mut json = serde_json::to_value(CephSpec {
@@ -1519,6 +1564,7 @@ mod tests {
             public_network: cidr("10.0.0.0/24"),
             cluster_network: None,
             keys: keys(),
+            s3: None,
         })
         .unwrap();
         json["extra"] = serde_json::json!(1);
@@ -1557,6 +1603,8 @@ mod tests {
                 host: "node1".into(),
             }],
             mds: vec![n],
+            rgw: vec![n],
+            s3_trouble: Some(CephS3Trouble::SomeDown),
             fs: Some("files".into()),
             fs_trouble: Some(CephFsTrouble::NoStandby),
             wide: vec![CephWideVm {
@@ -1761,6 +1809,7 @@ mod tests {
                 public_network: cidr("10.0.0.0/24"),
                 cluster_network: None,
                 keys: keys(),
+                s3: None,
             },
         );
         ceph.status.init_node = Some(n);

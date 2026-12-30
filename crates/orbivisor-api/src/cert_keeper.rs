@@ -191,7 +191,7 @@ impl CertKeeper {
         for cert in certs {
             let ours = match cert.purpose {
                 CertPurpose::Node => signed_node_cert(issuer, &cert.cert_pem, self.cluster.id().0),
-                CertPurpose::Api => signed_api_cert(issuer, &cert.cert_pem),
+                CertPurpose::Api | CertPurpose::S3 => signed_api_cert(issuer, &cert.cert_pem),
             };
             if !ours {
                 return Err("a received certificate is not from the cluster CA".into());
@@ -213,7 +213,7 @@ impl CertKeeper {
                     NodeTls::install(&self.pki, &cert.cert_pem).map_err(text)?;
                     restart = true;
                 }
-                CertPurpose::Node => {}
+                CertPurpose::Node | CertPurpose::S3 => {}
             }
         }
         Ok(restart)

@@ -1010,6 +1010,11 @@ impl Run<'_> {
                     let name = orbivisor_types::ceph::mds_name(&name);
                     self.host.restart_daemon(*daemon, &name).await
                 }
+                CephDaemon::Rgw => {
+                    self.stage("restarting-gateway").await;
+                    let name = orbivisor_types::s3::rgw_name(&name);
+                    self.host.restart_daemon(*daemon, &name).await
+                }
                 CephDaemon::Osd => {
                     self.stage("restarting-osds").await;
                     let ids = self

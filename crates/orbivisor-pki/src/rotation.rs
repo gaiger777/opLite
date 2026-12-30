@@ -146,6 +146,7 @@ pub fn restore_old(dir: &Path) -> Result<bool, PkiError> {
     for purpose in [
         orbivisor_types::ca::CertPurpose::Node,
         orbivisor_types::ca::CertPurpose::Api,
+        orbivisor_types::ca::CertPurpose::S3,
     ] {
         drop_pending_key(dir, purpose)?;
     }

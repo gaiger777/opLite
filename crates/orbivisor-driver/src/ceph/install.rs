@@ -17,10 +17,11 @@ pub const FIREWALL_MON: &str = "ceph-mon";
 pub const FIREWALL_DAEMONS: &str = "ceph";
 
 /// Debian 꾸러미 이름(`[ceph] packages`)을 RHEL 계열 이름으로: QEMU의 rbd 블록 드라이버는 `qemu-block-extra` 대신
-/// `qemu-kvm-block-rbd`다. 나머지(ceph-mon·ceph-volume·ceph-common·lvm2 …)는 이름이 같다.
+/// `qemu-kvm-block-rbd`, S3 게이트웨이는 `ceph-radosgw`다. 나머지(ceph-mon·ceph-volume·ceph-common·lvm2 …)는 이름이 같다.
 pub fn rpm_name(package: &str) -> &str {
     match package {
         "qemu-block-extra" => "qemu-kvm-block-rbd",
+        super::rgw::RGW_PACKAGE => "ceph-radosgw",
         p => p,
     }
 }
@@ -132,7 +133,7 @@ impl CephHost {
 
     /// firewalld가 돌면 `addr`(이 노드의 Ceph public 망 주소)가 있는 인터페이스의 영역(인터페이스에 영역이 없으면 그것이 쓰는 기본
     /// 영역)에 서비스
-    /// `services`(`ceph-mon`·`ceph`)를 영구로, 그리고 지금 연다. 이미 열려 있거나 firewalld가 없거나 돌지 않거나 영역이
+    /// `services`(`ceph-mon`·`ceph`, 포트는 `443/tcp` 꼴)를 영구로, 그리고 지금 연다. 이미 열려 있거나 firewalld가 없거나 돌지 않거나 영역이
     /// 모두 받으면(`trusted`·`ACCEPT`) 아무것도 하지 않는다. 그 주소의 인터페이스가 없으면 엉뚱한(바깥) 영역을 열지 않도록
     /// 아무것도 하지 않는다. 연 서비스를 돌려준다. 다른 규칙은 건드리지 않는다.
     pub async fn open_firewall(
@@ -163,8 +164,13 @@ impl CephHost {
         }
         let mut opened = Vec::new();
         for service in services {
-            let query = format!("--query-service={service}");
-            let add = format!("--add-service={service}");
+            let kind = if service.contains('/') {
+                "port"
+            } else {
+                "service"
+            };
+            let query = format!("--query-{kind}={service}");
+            let add = format!("--add-{kind}={service}");
             let permanent = self
                 .exec(&Cmd::new(
                     "firewall-cmd",
@@ -533,6 +539,29 @@ mod tests {
                 "firewall-cmd --zone=public --add-service=ceph-mon",
                 "firewall-cmd --permanent --zone=public --add-service=ceph",
                 "firewall-cmd --zone=public --add-service=ceph",
+            ]
+        );
+
+        // 포트도 연다(S3 게이트웨이, 계획 195).
+        e.fake.reply(
+            "firewall-cmd --permanent --zone=public --query-port",
+            CmdOutput::fail(1, ""),
+        );
+        e.fake.reply(
+            "firewall-cmd --zone=public --query-port",
+            CmdOutput::fail(1, ""),
+        );
+        let addr = "192.168.0.181".parse().unwrap();
+        assert_eq!(
+            e.host.open_firewall(&["443/tcp"], addr).await.unwrap(),
+            ["443/tcp"]
+        );
+        let calls = e.fake.calls();
+        assert_eq!(
+            calls[calls.len() - 2..],
+            [
+                "firewall-cmd --permanent --zone=public --add-port=443/tcp",
+                "firewall-cmd --zone=public --add-port=443/tcp",
             ]
         );
 

@@ -95,7 +95,7 @@ impl CertDesk for RequestDesk {
                 .or_else(|_| check(want, issuer))
                 .map_err(|e| e.to_string())?;
         }
-        for purpose in [CertPurpose::Node, CertPurpose::Api] {
+        for purpose in [CertPurpose::Node, CertPurpose::Api, CertPurpose::S3] {
             if wants.iter().any(|w| w.purpose == purpose) {
                 continue;
             }

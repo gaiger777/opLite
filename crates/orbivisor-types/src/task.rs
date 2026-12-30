@@ -422,6 +422,30 @@ pub enum TaskOp {
         #[cfg_attr(feature = "openapi", schema(default))]
         mds: Vec<Uuid>,
     },
+    /// 이 노드에 S3 게이트웨이(RGW)를 더한다(계획 195). 대상은 `Ceph` 리소스다. 기능 `ceph-s3`.
+    CephRgwAdd,
+    /// 이 노드의 S3 게이트웨이를 뺀다(계획 195). 대상은 `Ceph` 리소스다.
+    CephRgwRemove,
+    /// S3를 켠다(계획 195, mon 노드에서 돈다): 설정 `s3`를 적고 RBD 키를 좁힌 뒤 풀과 zone을 만들고 노드 `nodes`에 게이트웨이를
+    /// 더한다(노드마다 `ceph-rgw-add`). `size`와 `policy`는 객체를 두는 풀의 것이다. 대상은 `Ceph` 리소스다.
+    CephS3Enable {
+        s3: crate::s3::CephS3,
+        size: u8,
+        #[serde(
+            default,
+            skip_serializing_if = "crate::ceph::CephPoolPolicy::is_default"
+        )]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        policy: crate::ceph::CephPoolPolicy,
+        nodes: Vec<Uuid>,
+    },
+    /// S3의 설정을 바꾼다(계획 195, mon 노드에서 돈다). 대상은 `Ceph` 리소스다.
+    CephS3Set {
+        s3: crate::s3::CephS3,
+    },
+    /// S3를 끈다(계획 195, mon 노드에서 돈다): 게이트웨이를 모두 빼고 zone과 풀을 지운다. 버킷이 있으면 실패한다. 대상은 `Ceph`
+    /// 리소스다.
+    CephS3Disable,
     /// 공유 폴더를 만든다(계획 194 2부, 기능 `shared-folders`). 대상은 `SharedFolder`다. Orbivisor가 만든 CephFS면 mon 노드에서, 그 밖에는
     /// 풀을 마운트한 노드에서 돈다. 도중에 끊겼으면 다시 해서 잇는다.
     ShareCreate,
@@ -787,7 +811,29 @@ impl TaskOp {
                 | TaskOp::CephMdsAdd
                 | TaskOp::CephMdsRemove
                 | TaskOp::CephFsCreate { .. }
+        ) || self.is_ceph_s3()
+    }
+
+    /// S3 게이트웨이(계획 195)의 Task인지
+    pub fn is_ceph_s3(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::CephRgwAdd
+                | TaskOp::CephRgwRemove
+                | TaskOp::CephS3Enable { .. }
+                | TaskOp::CephS3Set { .. }
+                | TaskOp::CephS3Disable
         )
+    }
+
+    /// S3 게이트웨이(계획 195, `node::CEPH_S3`)를 모르는 노드가 풀지 못하는 Ceph Task인지
+    pub fn needs_ceph_s3(&self) -> bool {
+        match self {
+            TaskOp::CephNodeRestart { daemons, .. } => {
+                daemons.contains(&crate::ceph::CephDaemon::Rgw)
+            }
+            op => op.is_ceph_s3(),
+        }
     }
 
     /// CephFS(계획 194, `node::CEPH_FS`)를 모르는 노드가 풀지 못하는 Ceph Task인지
@@ -2026,6 +2072,12 @@ mod tests {
     /// Ceph Task 여섯 가지. OSD 더하기의 `wipe`는 false면 쓰지 않는다.
     #[test]
     fn ceph_ops_are_tagged_by_kind() {
+        let s3 = crate::s3::CephS3 {
+            host: "s3.example.com".into(),
+            addresses: Vec::new(),
+            port: 443,
+            certificate: None,
+        };
         for (op, json) in [
             (TaskOp::CephInit, serde_json::json!({ "kind": "ceph-init" })),
             (
@@ -2185,6 +2237,32 @@ mod tests {
                 serde_json::json!({ "kind": "ceph-fs-create", "name": "files", "size": 2,
                                     "policy": { "device_class": "ssd" }, "mds": [Uuid::nil()] }),
             ),
+            (
+                TaskOp::CephRgwAdd,
+                serde_json::json!({ "kind": "ceph-rgw-add" }),
+            ),
+            (
+                TaskOp::CephRgwRemove,
+                serde_json::json!({ "kind": "ceph-rgw-remove" }),
+            ),
+            (
+                TaskOp::CephS3Enable {
+                    s3: s3.clone(),
+                    size: 3,
+                    policy: Default::default(),
+                    nodes: vec![Uuid::nil()],
+                },
+                serde_json::json!({ "kind": "ceph-s3-enable", "s3": { "host": "s3.example.com" },
+                                    "size": 3, "nodes": [Uuid::nil()] }),
+            ),
+            (
+                TaskOp::CephS3Set { s3 },
+                serde_json::json!({ "kind": "ceph-s3-set", "s3": { "host": "s3.example.com" } }),
+            ),
+            (
+                TaskOp::CephS3Disable,
+                serde_json::json!({ "kind": "ceph-s3-disable" }),
+            ),
         ] {
             assert_eq!(serde_json::to_value(&op).unwrap(), json);
             assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), op);
@@ -2199,6 +2277,10 @@ mod tests {
         assert!(restart(crate::ceph::CephDaemon::Mds).needs_ceph_fs());
         assert!(!restart(crate::ceph::CephDaemon::Osd).needs_ceph_fs());
         assert!(TaskOp::CephMdsAdd.needs_ceph_fs() && !TaskOp::CephMgrAdd.needs_ceph_fs());
+        // 계획 195: 게이트웨이의 Task와 게이트웨이를 다시 켜는 걸음도 그렇다.
+        assert!(restart(crate::ceph::CephDaemon::Rgw).needs_ceph_s3());
+        assert!(!restart(crate::ceph::CephDaemon::Mds).needs_ceph_s3());
+        assert!(TaskOp::CephRgwAdd.needs_ceph_s3() && !TaskOp::CephMdsAdd.needs_ceph_s3());
         assert!(!TaskOp::NodeUpgrade.is_ceph());
         // 계획 131-2: 랙·줄·방 장애 영역은 옛 노드가 풀지 못한다.
         let change = |domain| TaskOp::CephPoolChange {

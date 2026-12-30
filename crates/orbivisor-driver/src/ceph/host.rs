@@ -1843,6 +1843,7 @@ mod tests {
             public_network: "10.0.0.0/24".parse().unwrap(),
             cluster_network: None,
             keys: keys(),
+            s3: None,
         };
         let mons = [CephMon {
             node: Uuid::nil(),

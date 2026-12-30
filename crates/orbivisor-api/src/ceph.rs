@@ -193,6 +193,11 @@ pub(crate) fn check_busy(
                 | TaskOp::CephMdsAdd
                 | TaskOp::CephMdsRemove
                 | TaskOp::CephFsCreate { .. }
+                | TaskOp::CephRgwAdd
+                | TaskOp::CephRgwRemove
+                | TaskOp::CephS3Enable { .. }
+                | TaskOp::CephS3Set { .. }
+                | TaskOp::CephS3Disable
                 | TaskOp::CephRollingRestart { .. }
         ) && Some(t.spec.node) != abandoned
     });
@@ -727,6 +732,7 @@ pub async fn init_ceph(
                 client: new_key(),
                 ..Default::default()
             },
+            s3: None,
         },
     );
     // 부트스트랩 Task의 자리도 함께 잡는다(리소스 만들기는 한 요청만 성공한다).

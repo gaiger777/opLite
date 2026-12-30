@@ -12,6 +12,7 @@ pub mod keys;
 pub mod lifecycle;
 pub mod maintenance;
 pub mod policy;
+pub mod rgw;
 pub mod runner;
 pub mod subvolume;
 

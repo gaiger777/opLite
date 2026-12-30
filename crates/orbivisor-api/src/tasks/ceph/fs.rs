@@ -240,8 +240,8 @@ impl Run<'_> {
         }
     }
 
-    /// 파일 시스템이 있거나 만드는 중이면 RBD 클라이언트 키(지금·옛 세대)의 권한을 풀마다로 좁힌다. `extra`는 아직 등록하지 않은
-    /// 새 풀이다. 파일 시스템이 없으면 아무것도 하지 않는다.
+    /// 파일 시스템이나 S3가 있거나 만드는 중이면 RBD 클라이언트 키(지금·옛 세대)의 권한을 풀마다로 좁힌다. `extra`는 아직 등록하지
+    /// 않은 새 풀이다. 둘 다 없으면 아무것도 하지 않는다.
     pub(super) async fn narrow_rbd_keys(&self, extra: Option<&str>) -> Result<(), String> {
         let ceph = self
             .ctx
@@ -249,9 +249,10 @@ impl Run<'_> {
             .get_by_name::<CephSpec>(CEPH_NAME)
             .map_err(|e| e.to_string())?
             .ok_or("no Ceph cluster is set up")?;
-        let Some(fs) = &ceph.status.fs else {
+        let fs = ceph.status.fs.as_deref();
+        if fs.is_none() && ceph.spec.s3.is_none() {
             return Ok(());
-        };
+        }
         self.stage("narrowing-keys").await;
         let mut registered = self.registered_rbd()?;
         registered.extend(extra.map(str::to_string));

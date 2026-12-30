@@ -53,6 +53,7 @@ const TAG_FILE: &str = "cluster-tag";
 /// 새 인증서를 기다리는 키(`pending-<쓰임>.key`)
 const PENDING_NODE_KEY: &str = "pending-node.key";
 const PENDING_API_KEY: &str = "pending-api.key";
+const PENDING_S3_KEY: &str = "pending-s3.key";
 /// 노드·API 인증서를 만료 며칠 전부터 다시 받는지
 const RENEW_DAYS: i64 = 60;
 const KEY_BEGIN: &str = "-----BEGIN PRIVATE KEY-----";
@@ -507,6 +508,7 @@ fn pending_file(purpose: orbivisor_types::ca::CertPurpose) -> &'static str {
     match purpose {
         orbivisor_types::ca::CertPurpose::Node => PENDING_NODE_KEY,
         orbivisor_types::ca::CertPurpose::Api => PENDING_API_KEY,
+        orbivisor_types::ca::CertPurpose::S3 => PENDING_S3_KEY,
     }
 }
 

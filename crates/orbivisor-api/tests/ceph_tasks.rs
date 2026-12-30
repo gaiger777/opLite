@@ -52,6 +52,7 @@ fn spec() -> CephSpec {
         public_network: "127.0.0.0/8".parse().unwrap(),
         cluster_network: None,
         keys: keys(),
+        s3: None,
     }
 }
 

@@ -1625,6 +1625,7 @@ pub(crate) mod tests {
                 "saml-scim",
                 "ceph-fs",
                 "shared-folders",
+                "ceph-s3",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1810,6 +1811,7 @@ pub(crate) mod tests {
                 "saml-scim",
                 "ceph-fs",
                 "shared-folders",
+                "ceph-s3",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2014,6 +2016,7 @@ pub(crate) mod tests {
                 "saml-scim",
                 "ceph-fs",
                 "shared-folders",
+                "ceph-s3",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2438,6 +2441,7 @@ pub(crate) mod tests {
                     "saml-scim",
                     "ceph-fs",
                     "shared-folders",
+                    "ceph-s3",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

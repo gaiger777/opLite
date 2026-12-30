@@ -142,6 +142,7 @@ impl Ceph {
                     client: "AQclient".into(),
                     ..Default::default()
                 },
+                s3: None,
             },
         );
         ceph.status = status;

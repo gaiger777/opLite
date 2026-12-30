@@ -148,7 +148,7 @@ pub fn new_names(
 pub fn issue(ca: &ClusterCa, req: &SignRequest) -> Result<String, PkiError> {
     match req.purpose {
         CertPurpose::Node => ca.sign_node(&req.csr_pem, req.node, &req.names),
-        CertPurpose::Api => ca.sign_api(&req.csr_pem, &req.names),
+        CertPurpose::Api | CertPurpose::S3 => ca.sign_api(&req.csr_pem, &req.names),
     }
 }
 
@@ -166,7 +166,7 @@ pub fn answers(cert_pem: &str, req: &SignRequest, ca_pem: &str) -> bool {
     };
     let issued = match req.purpose {
         CertPurpose::Node => signed_node_cert(ca_pem, cert_pem, req.node),
-        CertPurpose::Api => crate::signed_api_cert(ca_pem, cert_pem),
+        CertPurpose::Api | CertPurpose::S3 => crate::signed_api_cert(ca_pem, cert_pem),
     };
     issued
         && same_key() == Some(true)
@@ -225,7 +225,7 @@ mod tests {
             let swapped = SignRequest {
                 purpose: match purpose {
                     CertPurpose::Node => CertPurpose::Api,
-                    CertPurpose::Api => CertPurpose::Node,
+                    CertPurpose::Api | CertPurpose::S3 => CertPurpose::Node,
                 },
                 ..req.clone()
             };

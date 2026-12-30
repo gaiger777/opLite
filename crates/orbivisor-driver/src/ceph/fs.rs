@@ -33,12 +33,22 @@ pub fn fs_pools(name: &str) -> (String, String) {
 }
 
 /// RBD 클라이언트 키의 권한: 파일 시스템·객체 저장소·mgr의 풀을 뺀 풀마다 `profile rbd pool=…`. 풀을 정하지 않은 `profile rbd`는
-/// CephFS의 풀도 읽고 쓰므로 파일 시스템이 있는 클러스터에서는 쓰지 않는다. 용도 표시가 없는 풀과 Orbivisor에 등록된 풀
+/// CephFS와 S3의 풀도 읽고 쓰므로 그것이 있는 클러스터에서는 쓰지 않는다. 용도 표시가 없는 풀과 Orbivisor에 등록된 풀
 /// (`registered`)은 넣는다(지금 쓰던 VM이 끊기지 않게). 파일 시스템 `fs`의 두 풀은
-/// 용도 표시와 상관없이 뺀다(`fs new` 전에는 표시가 없다). 넣을 풀이 없으면 `osd`·`mgr` 권한도 없다. 권한 글을 깨는 이름의 풀은
+/// 용도 표시와 상관없이 뺀다(`fs new` 전에는 표시가 없다). S3의 풀([`rgw::POOLS`](super::rgw::POOLS))도 그렇다. 넣을 풀이 없으면 `osd`·`mgr` 권한도 없다. 권한 글을 깨는 이름의 풀은
 /// Orbivisor가 등록하지 않으므로 뺀다.
-pub fn rbd_caps(pools: &[PoolLs], registered: &[String], fs: &str) -> Vec<(&'static str, String)> {
-    let (meta, data) = fs_pools(fs);
+pub fn rbd_caps(
+    pools: &[PoolLs],
+    registered: &[String],
+    fs: Option<&str>,
+) -> Vec<(&'static str, String)> {
+    let of_fs = fs.map(fs_pools);
+    let kept_out = |name: &str| {
+        super::rgw::POOLS.contains(&name)
+            || of_fs
+                .as_ref()
+                .is_some_and(|(meta, data)| name == meta || name == data)
+    };
     let mut names: Vec<&str> = pools
         .iter()
         .filter(|p| {
@@ -53,7 +63,7 @@ pub fn rbd_caps(pools: &[PoolLs], registered: &[String], fs: &str) -> Vec<(&'sta
                 .map(String::as_str)
                 .filter(|r| !pools.iter().any(|p| p.name == *r)),
         )
-        .filter(|n| valid_ceph_name(n) && *n != meta && *n != data)
+        .filter(|n| valid_ceph_name(n) && !kept_out(n))
         .collect();
     names.sort_unstable();
     names.dedup();
@@ -84,7 +94,7 @@ impl CephHost {
     pub async fn rbd_client_caps(
         &self,
         registered: &[String],
-        fs: &str,
+        fs: Option<&str>,
     ) -> Result<Vec<(&'static str, String)>, CephError> {
         let pools = parse_pool_ls(&self.ceph_json(&["osd", "pool", "ls", "detail"]).await?)
             .map_err(CephError::Command)?;
@@ -360,7 +370,7 @@ mod tests {
     #[test]
     fn rbd_caps_name_every_pool_but_the_file_system_ones() {
         let pools = parse_pool_ls(POOLS).unwrap();
-        let caps = rbd_caps(&pools, &["byhand".into(), "vms".into()], "files");
+        let caps = rbd_caps(&pools, &["byhand".into(), "vms".into()], Some("files"));
         let osd = "profile rbd pool=byhand, profile rbd pool=vms, profile rbd pool=vms2";
         assert_eq!(
             caps,
@@ -379,21 +389,46 @@ mod tests {
             // `fs new` 전에는 새 파일 시스템의 풀에 표시가 없다.
             ("files-meta", None),
             ("files-data", None),
+            // S3를 켜는 도중에는 그 풀에도 표시가 없다.
+            (".rgw.root", None),
+            ("s3.rgw.buckets.data", None),
         ] {
             let mut p = pools[0].clone();
             p.name = name.into();
             p.applications = app.map(str::to_string).into_iter().collect();
             pools.push(p);
         }
-        let caps = rbd_caps(&pools, &["fs-data".into(), "files-data".into()], "files");
+        let registered = ["fs-data".into(), "files-data".into(), "s3.rgw.meta".into()];
+        let caps = rbd_caps(&pools, &registered, Some("files"));
         assert_eq!(
             caps[1].1,
             "profile rbd pool=bare, profile rbd pool=vms, profile rbd pool=vms2"
         );
         // 넣을 풀이 없으면 넓은 권한으로 되돌아가지 않는다.
         assert_eq!(
-            rbd_caps(&[], &[], "files"),
+            rbd_caps(&[], &[], Some("files")),
             [("mon", "profile rbd".to_string())]
+        );
+    }
+
+    /// 파일 시스템 없이 S3만 있어도 게이트웨이의 풀은 넣지 않는다(계획 195).
+    #[test]
+    fn rbd_caps_without_a_file_system_leave_s3_out() {
+        let pool = |name: &str, app: &str| {
+            let mut p = parse_pool_ls(POOLS).unwrap().swap_remove(0);
+            p.name = name.into();
+            p.applications = vec![app.into()];
+            p
+        };
+        let pools = [
+            pool("vms", "rbd"),
+            pool("files-data", "rbd"),
+            pool("s3.rgw.log", "rgw"),
+        ];
+        let caps = rbd_caps(&pools, &[], None);
+        assert_eq!(
+            caps[1].1,
+            "profile rbd pool=files-data, profile rbd pool=vms"
         );
     }
 
@@ -402,7 +437,7 @@ mod tests {
         let e = env();
         e.reply("osd pool ls detail", std::str::from_utf8(POOLS).unwrap());
         let clients = ["client.orbivisor-1".to_string(), "client.orbivisor".into()];
-        let narrow = e.host.rbd_client_caps(&[], "files").await.unwrap();
+        let narrow = e.host.rbd_client_caps(&[], Some("files")).await.unwrap();
         e.host.narrow_rbd_clients(&clients, &narrow).await.unwrap();
         let caps = "mon profile rbd osd profile rbd pool=vms, profile rbd pool=vms2 \
                     mgr profile rbd pool=vms, profile rbd pool=vms2";

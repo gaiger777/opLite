@@ -1129,6 +1129,7 @@ pub const FEATURES: &[&str] = &[
     SAML_SCIM,
     CEPH_FS,
     SHARED_FOLDERS,
+    CEPH_S3,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1557,6 +1558,9 @@ pub const CEPH_FS: &str = "ceph-fs";
 /// VM 공유 폴더(계획 194): 종류 `SharedFolder`, `VmSpec.shares`, Task `share-*`. 옛 노드는 새 종류와 칸을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`). `virtiofsd`가 없는 노드도 알린다(배치가 뺀다).
 pub const SHARED_FOLDERS: &str = "shared-folders";
+/// S3 게이트웨이(계획 195): `CephSpec.s3`, `CephStatus`의 `rgw`·`s3_trouble`, Task `ceph-rgw-*`·`ceph-s3-*`, 인증서의 쓰임 `s3`.
+/// 옛 노드는 새 칸과 Task를 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const CEPH_S3: &str = "ceph-s3";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2660,6 +2664,7 @@ mod tests {
                 "saml-scim",
                 "ceph-fs",
                 "shared-folders",
+                "ceph-s3",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

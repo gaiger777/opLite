@@ -107,6 +107,7 @@ mod tests {
                 client: "c".into(),
                 ..Default::default()
             },
+            s3: None,
         }
     }
 

@@ -125,6 +125,8 @@ pub enum AcmeSpecError {
     HookPath,
     #[error("a certificate for load balancers must be shared (scope shared)")]
     LoadBalancerScope,
+    #[error("a certificate for the S3 gateway must be shared (scope shared)")]
+    S3Scope,
     #[error("{0}")]
     Range(&'static str),
 }
@@ -493,6 +495,8 @@ pub enum CertificateInstall {
     /// 부하 분산기의 TLS 리스너에 붙일 수 있다(공유 인증서만). 다른 값이면 붙일 수 없다: 관리 화면의 개인 키가 프록시 VM에
     /// 들어가지 않는다.
     LoadBalancer,
+    /// S3 게이트웨이에 쓸 수 있다(공유 인증서만, 계획 195)
+    S3,
 }
 
 impl CertificateInstall {
@@ -517,6 +521,9 @@ impl CertificateSpec {
         let per_node = matches!(self.scope, CertificateScope::PerNode { .. });
         if per_node && self.install == CertificateInstall::LoadBalancer {
             return Err(AcmeSpecError::LoadBalancerScope);
+        }
+        if per_node && self.install == CertificateInstall::S3 {
+            return Err(AcmeSpecError::S3Scope);
         }
         let dns01 = matches!(self.challenge, ChallengeKind::Dns01 { .. });
         for name in &self.names {

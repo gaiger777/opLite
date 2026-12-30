@@ -80,6 +80,7 @@ impl CephHost {
             CephDaemon::Mgr => format!("ceph-mgr@{name}"),
             CephDaemon::Osd => format!("ceph-osd@{name}"),
             CephDaemon::Mds => format!("ceph-mds@{name}"),
+            CephDaemon::Rgw => format!("ceph-radosgw@{name}"),
         };
         self.run_ok(&Cmd::new("systemctl", &["restart", &unit]))
             .await?;
@@ -101,13 +102,13 @@ impl CephHost {
         }
     }
 
-    /// 깔린 Ceph 꾸러미(`packages` 가운데 `ceph`로 시작하는 것)를 저장소의 새 판으로 올린다(Debian·Ubuntu는 `apt-get install --only-upgrade`,
+    /// 깔린 Ceph 꾸러미(`packages` 가운데 `ceph`로 시작하는 것과 S3 게이트웨이)를 저장소의 새 판으로 올린다(Debian·Ubuntu는 `apt-get install --only-upgrade`,
     /// RHEL 계열은 `dnf upgrade`). 올린 뒤의 판(`ceph --version`)을 돌려준다. 데몬은 다시 켜지 않는다.
     pub async fn upgrade_packages(&self, packages: &[String]) -> Result<CephVersion, CephError> {
         // Ceph 꾸러미만 올린다(librados·librbd는 의존성으로 따라온다). QEMU·LVM은 이 일로 올리지 않는다.
         let packages: Vec<String> = packages
             .iter()
-            .filter(|p| p.starts_with("ceph"))
+            .filter(|p| p.starts_with("ceph") || *p == super::rgw::RGW_PACKAGE)
             .cloned()
             .collect();
         // 이름이 없으면 `dnf upgrade`가 호스트 전체를 올린다 — 하지 않는다.
@@ -244,10 +245,12 @@ mod tests {
             "ceph --version",
             CmdOutput::ok("ceph version 19.2.7 (0000) squid (stable)\n"),
         );
+        // Debian의 S3 게이트웨이 꾸러미는 이름이 `ceph`로 시작하지 않는다(계획 195).
+        let packages = [packages, vec!["radosgw".into()]].concat();
         host.upgrade_packages(&packages).await.unwrap();
         assert_eq!(
             fake.calls()[1],
-            "apt-get install -y -q --only-upgrade ceph-mon"
+            "apt-get install -y -q --only-upgrade ceph-mon radosgw"
         );
     }
 }

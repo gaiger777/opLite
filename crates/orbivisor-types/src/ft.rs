@@ -458,6 +458,11 @@ pub fn ft_allows(op: &TaskOp) -> FtRule {
         | TaskOp::CephMdsAdd
         | TaskOp::CephMdsRemove
         | TaskOp::CephFsCreate { .. }
+        | TaskOp::CephRgwAdd
+        | TaskOp::CephRgwRemove
+        | TaskOp::CephS3Enable { .. }
+        | TaskOp::CephS3Set { .. }
+        | TaskOp::CephS3Disable
         | TaskOp::ShareCreate
         | TaskOp::ShareUpdate
         | TaskOp::ShareDelete

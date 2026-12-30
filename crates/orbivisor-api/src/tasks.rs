@@ -314,6 +314,9 @@ pub(crate) async fn create_task_with_id(
     if op.needs_ceph_fs() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::CEPH_FS)?;
     }
+    if op.needs_ceph_s3() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::CEPH_S3)?;
+    }
     if op.needs_ceph_maintenance() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::CEPH_MAINTENANCE)?;
     }
@@ -1837,7 +1840,12 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         | TaskOp::CephKeyRevoke { .. }
         | TaskOp::CephMdsAdd
         | TaskOp::CephMdsRemove
-        | TaskOp::CephFsCreate { .. } => boxed(|| ceph::perform(ctx, task)).await,
+        | TaskOp::CephFsCreate { .. }
+        | TaskOp::CephRgwAdd
+        | TaskOp::CephRgwRemove
+        | TaskOp::CephS3Enable { .. }
+        | TaskOp::CephS3Set { .. }
+        | TaskOp::CephS3Disable => boxed(|| ceph::perform(ctx, task)).await,
         TaskOp::ShareCreate
         | TaskOp::ShareUpdate
         | TaskOp::ShareDelete

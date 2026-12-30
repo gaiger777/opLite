@@ -177,19 +177,14 @@ impl CephHost {
         Ok(())
     }
 
-    /// 이레이저 코딩 데이터 풀 `data`(k+m, 장치 종류·장애 영역)를 만들어 Orbivisor RBD 풀 `name`의 표시를 달고 RBD가 덮어쓸 수
-    /// 있게 한 뒤 메타 풀 `pool`의 RBD 이미지가 데이터를 그 풀에 두게 한다(`rbd config pool set POOL rbd_default_data_pool DATA`
-    /// — 이미지를 만드는 쪽은 바꿀 것이 없다). 메타 풀은 이미 있어야 한다(`rbd pool init` 뒤). 이미 있는 `data`는 이 풀의 표시가
-    /// 있거나(다시 하기) application이 없고(앞 Task가 표시 전에 멈춤) 같은 프로필일 때만 이어서 쓴다 — 남의 풀은 건드리지 않는다.
-    pub async fn apply_ec_data_pool(
+    /// 이레이저 코딩 프로필(k+m, 장치 종류·장애 영역)을 두고 그 이름을 돌려준다.
+    pub(super) async fn set_ec_profile(
         &self,
-        name: &str,
-        pool: &str,
-        data: &str,
-        (k, m): (u8, u8),
+        k: u8,
+        m: u8,
         class: Option<&str>,
         domain: CephFailureDomain,
-    ) -> Result<(), CephError> {
+    ) -> Result<String, CephError> {
         let profile = ec_profile(k, m, class, domain);
         let (k_arg, m_arg) = (format!("k={k}"), format!("m={m}"));
         let domain_arg = format!("crush-failure-domain={}", domain_name(domain));
@@ -208,6 +203,23 @@ impl CephHost {
         }
         // 이름에 설정이 다 들어 있어 같은 이름이면 같은 프로필이다.
         self.ceph(&args).await?;
+        Ok(profile)
+    }
+
+    /// 이레이저 코딩 데이터 풀 `data`(k+m, 장치 종류·장애 영역)를 만들어 Orbivisor RBD 풀 `name`의 표시를 달고 RBD가 덮어쓸 수
+    /// 있게 한 뒤 메타 풀 `pool`의 RBD 이미지가 데이터를 그 풀에 두게 한다(`rbd config pool set POOL rbd_default_data_pool DATA`
+    /// — 이미지를 만드는 쪽은 바꿀 것이 없다). 메타 풀은 이미 있어야 한다(`rbd pool init` 뒤). 이미 있는 `data`는 이 풀의 표시가
+    /// 있거나(다시 하기) application이 없고(앞 Task가 표시 전에 멈춤) 같은 프로필일 때만 이어서 쓴다 — 남의 풀은 건드리지 않는다.
+    pub async fn apply_ec_data_pool(
+        &self,
+        name: &str,
+        pool: &str,
+        data: &str,
+        (k, m): (u8, u8),
+        class: Option<&str>,
+        domain: CephFailureDomain,
+    ) -> Result<(), CephError> {
+        let profile = self.set_ec_profile(k, m, class, domain).await?;
         let existing = parse_pool_ls(&self.ceph_json(&["osd", "pool", "ls", "detail"]).await?)
             .map_err(CephError::Command)?
             .into_iter()
