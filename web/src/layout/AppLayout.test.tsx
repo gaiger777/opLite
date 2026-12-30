@@ -123,7 +123,7 @@ it("lists every group's items for admins", async () => {
     "Firewall",
     "Availability & placement",
   ]);
-  expect(names("Protection")).toEqual(["Backups", "Replication & DR"]);
+  expect(names("Protection")).toEqual(["Backups", "Replication & DR", "Security patches"]);
   // 기록은 개요의 "활동"(탭: 시간줄 · 작업 · 변경 기록 · 코드로 관리 · 감사 로그 — 계획 110-8)
   expect(names("Overview")).toEqual(["Dashboard", "Alerts", "Activity", "Learn the cloud"]);
   expect(names("Administration")).toEqual(["Fleet", "Settings", "Users & permissions"]);

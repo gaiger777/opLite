@@ -445,6 +445,16 @@ export const FLOWS = {
     [["check", CircleCheck, "ok"]],
     [["next", Server]],
   ],
+  osPatch: [
+    [
+      ["repo", Globe],
+      ["file", Disc],
+    ],
+    [["check", ListChecks]],
+    [["prepare", Move, "brand"]],
+    [["install", Package, "brand"]],
+    [["reboot", RefreshCw, "ok"]],
+  ],
   stateBackup: [
     [["state", Settings]],
     "encrypt",

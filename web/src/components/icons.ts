@@ -51,6 +51,7 @@ import {
   ChartColumnBig,
   ShipWheel,
   Earth,
+  Bandage,
 } from "lucide-react";
 
 /** 사이드바의 묶음(계획 80 §1 — 할 일 이름). `account`는 사이드바에 없고 사용자 메뉴에서 연다. */
@@ -85,6 +86,7 @@ export const ITEM_ICONS: Record<string, LucideIcon> = {
   availability: ShieldCheck,
   backups: Archive,
   replication: RefreshCcw,
+  patches: Bandage,
   migrate: ArrowRightLeft,
   fleet: Earth,
   settings: Settings,

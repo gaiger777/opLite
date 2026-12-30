@@ -31,9 +31,10 @@ use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::node::OS_PATCHING;
 use orbivisor_types::os_patch::{OsPatchProblem, OsPatchReport, plain_names};
 use orbivisor_types::os_patch_cmd::PATCH_DISK_SERIAL;
+use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{DiskKind, ImageFormat, NO_PORT, RuntimeDisk};
 use orbivisor_types::storage::{VolumeContent, VolumeSpec};
-use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
+use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
 use orbivisor_types::vm::{DiskBus, PowerState, Vm, VmPhase, VmSpec};
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
@@ -830,7 +831,7 @@ pub async fn get_vm_os_patches(
 #[utoipa::path(post, path = "/vms/{key}/os-patches/check", tag = "vms",
     params(("key" = String, Path, description = "id or name")),
     request_body = GuestPatchCheckRequest,
-    responses((status = 202, body = Task), (status = "4XX", body = crate::error::ErrorBody)))]
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn check_vm_os_patches(
     State(state): State<Arc<AppState>>,
     principal: Principal,
@@ -856,7 +857,7 @@ pub async fn check_vm_os_patches(
 /// (409 `vm_not_running`·`guest_agent_unavailable`·`vm_busy`·`snapshot_unsupported`).
 #[utoipa::path(post, path = "/os-patches/vms", tag = "vms",
     request_body = GuestPatchRequest,
-    responses((status = 202, body = Task), (status = "4XX", body = crate::error::ErrorBody)))]
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn patch_vms(
     State(state): State<Arc<AppState>>,
     principal: Principal,

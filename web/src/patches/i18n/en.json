@@ -1,0 +1,235 @@
+{
+  "patches": {
+    "tab": {
+      "hosts": "Host OS",
+      "guests": "Guest OS",
+      "files": "Patch files"
+    },
+    "old": "Available after every node is upgraded",
+    "oldHint": "Some nodes run an older version without this feature. Finish the cluster upgrade in Settings › Updates.",
+    "upload": "Upload patch file",
+    "patchVms": "Patch VMs",
+    "patchNodes": "Patch nodes",
+    "critical": "Critical {{count, number}}",
+    "important": "Important {{count, number}}",
+    "other": "Other {{count, number}}",
+    "unrated": "Security updates {{count, number}}",
+    "none": "None",
+    "state": {
+      "patches": "Patches available",
+      "reboot": "Reboot needed",
+      "current": "Up to date",
+      "noAdvisories": "No advisory data",
+      "failed": "Check failed",
+      "never": "Not checked yet",
+      "off": "Not running",
+      "noAgent": "No agent"
+    },
+    "hint": {
+      "patches": "Security updates are waiting to be installed. Use the patch buttons on the right of the title row.",
+      "reboot": "The patches are installed but take effect only after a reboot. They include packages that cannot be replaced while running, such as the kernel.",
+      "current": "The last check found no security updates to install."
+    },
+    "why": {
+      "noAdvisories": "The patch file has no security advisories, so the number of vulnerabilities is unknown (an installation DVD). Choose the scope \"All updates\" to install from it.",
+      "never": "Not checked yet. It is checked automatically about 10 minutes after boot; use \"Check now\" in the menu to check right away.",
+      "off": "A VM can be checked only while it is running. Start the VM.",
+      "noAgent": "This VM does not use a guest agent. Turn on the guest agent in the VM settings and install the guest tools.",
+      "unreachable": "The package repositories cannot be reached. If this site has no internet access, follow the steps in the \"Patch files\" tab.",
+      "source": "The chosen patch file cannot be used (it is for another OS, or is not a patch file). Choose the file for this OS.",
+      "agent_missing": "The guest agent does not answer. Start its service in the guest or install the guest tools.",
+      "agent_old": "The installed agent does not support patching. Update to the Orbivisor agent in the VM's Guest tab.",
+      "agent_denied": "The agent policy in the guest denies the patch commands. The guest's administrator has to allow orbivisor-patch-check and orbivisor-patch-apply in policy.toml.",
+      "unsupported": "Only Linux with dnf or apt is supported. Patch Windows with Windows Update or WSUS.",
+      "failed": "The package manager returned an error. Fix it, then check again."
+    },
+    "block": {
+      "off": "Only a running VM can be patched",
+      "noAgent": "No guest agent is used",
+      "ft": "Turn off fault tolerance first",
+      "agent_missing": "The guest agent does not answer",
+      "agent_old": "Update the guest agent",
+      "agent_denied": "The agent policy in the guest denies it",
+      "unsupported": "This OS is not supported"
+    },
+    "next": {
+      "title": "What to do now",
+      "offline": {
+        "title": "Nodes cannot reach their package repositories",
+        "text": "If this site has no internet access, prepare a patch file with the steps in the \"Patch files\" tab. If you have an internal mirror, point the nodes' repository settings to it."
+      },
+      "source": {
+        "title": "The chosen patch file does not fit the OS of some nodes",
+        "text": "Choose a file for the nodes' OS as the source in the \"Patch files\" tab."
+      },
+      "nodes": {
+        "title_one": "{{count, number}} node has security patches to install",
+        "title_other": "{{count, number}} nodes have security patches to install",
+        "text": "\"Patch nodes\" in the title row first shows whether any VM stops. Nodes are then drained and patched one at a time, so VMs that can live migrate keep running."
+      },
+      "rebootNodes": {
+        "title_one": "{{count, number}} node needs a reboot to apply its patches",
+        "title_other": "{{count, number}} nodes need a reboot to apply their patches",
+        "text": "\"Patch nodes\" in the title row moves the VMs away and reboots the nodes one at a time."
+      },
+      "vms": {
+        "title_one": "{{count, number}} VM has security patches to install in its guest OS",
+        "title_other": "{{count, number}} VMs have security patches to install in their guest OS",
+        "text": "\"Patch VMs\" in the title row takes a snapshot before installing. If something goes wrong, you can revert to the snapshot."
+      },
+      "failed": {
+        "title": "Some nodes could not check for security updates",
+        "text": "See the error in the table below."
+      },
+      "waiting": {
+        "title": "Nodes are checking for security updates",
+        "text": "The first check can take a few minutes. The result appears here when it is done."
+      },
+      "done": {
+        "title": "Every node has its security patches installed",
+        "text": "Nodes check again once a day. To be notified about new advisories, add an alert rule for \"Security patches to install on a node\"."
+      }
+    },
+    "tile": {
+      "hosts": "Host OS",
+      "guests": "Guest OS",
+      "source": "Patch source",
+      "need_one": "{{count, number}} of {{total, number}} needs patches",
+      "need_other": "{{count, number}} of {{total, number}} need patches",
+      "failed_one": "{{count, number}} check failed",
+      "failed_other": "{{count, number}} checks failed",
+      "reboot_one": "{{count, number}} needs a reboot",
+      "reboot_other": "{{count, number}} need a reboot",
+      "unknown_one": "{{count, number}} cannot be checked",
+      "unknown_other": "{{count, number}} cannot be checked",
+      "repositories": "Each node's repositories",
+      "online": "Downloads from the internet or an internal mirror",
+      "unreachable": "Some nodes cannot reach them",
+      "file": "Patches from this file, without a network",
+      "missing": "The chosen file was deleted. Choose another source"
+    },
+    "col": {
+      "os": "OS",
+      "advisories": "Security advisories",
+      "reboot": "Reboot",
+      "checked": "Last checked"
+    },
+    "rebootNeeded": "Needed",
+    "rebootExpected": "After installing",
+    "show": "Show advisories",
+    "check": "Check now",
+    "checkWithFile": "Check with a patch file",
+    "install": "Install patches",
+    "hostsEmpty": "There are no nodes",
+    "guestsEmpty": "There are no VMs",
+    "guestsEmptyHint": "Create a VM and install the guest tools to manage the security patches of its guest OS here.",
+    "selected": "Patch selected VMs",
+    "drawer": {
+      "title": "Security advisories of {{name}}",
+      "text": "Security updates announced by the distribution that are not installed yet.",
+      "advisory": "Advisory",
+      "severity": "Severity",
+      "cves": "Vulnerabilities (CVE)",
+      "packages": "Package → fixed version",
+      "issued": "Issued",
+      "none": "There are no security updates to install.",
+      "truncated": "Only part of the list is shown, most severe first.",
+      "more": "and {{count, number}} more"
+    },
+    "severity": {
+      "critical": "Critical",
+      "high": "Important",
+      "medium": "Moderate",
+      "low": "Low",
+      "unknown": "Unrated"
+    },
+    "scope": {
+      "label": "Scope",
+      "security": "Security updates only",
+      "securityHelp": "Installs only packages with a security advisory. The smallest change (recommended).",
+      "all": "All updates",
+      "allHelp": "Also installs bug fixes and improvements. Orbivisor's own packages are left out."
+    },
+    "node": {
+      "title": "Patch node OS",
+      "text": "Each node is drained, patched, rebooted if needed, and checked, one at a time. If the check fails, it stops there and does not go on to the next node.",
+      "when": "Start",
+      "now": "Now",
+      "later": "Schedule",
+      "at": "Scheduled time",
+      "atHelp": "The prechecks run again at that time; if they are blocked, it does not start (up to 90 days ahead).",
+      "moveBack": "Move the VMs back to their original nodes when done",
+      "planning": "Calculating the plan…",
+      "live_one": "{{count, number}} VM moves without stopping",
+      "live_other": "{{count, number}} VMs move without stopping",
+      "noStops": "No VM stops",
+      "stops_one": "{{count, number}} VM stops: {{names}}",
+      "stops_other": "{{count, number}} VMs stop: {{names}}",
+      "stopsHelp": "See the reason in the plan below, where you can also change how each VM is handled.",
+      "start": "Start patching",
+      "schedule": "Schedule",
+      "started": "Node OS patching started",
+      "scheduled": "Node OS patching scheduled",
+      "badTime": "Enter a time in the future, at most 90 days ahead."
+    },
+    "busy": "A cluster upgrade is running",
+    "unchecked": "The nodes have not been checked for security updates",
+    "noVms": "No VM can be patched",
+    "otherUpgrade": "A cluster upgrade is running, so nodes cannot be patched now. See its progress in Settings › Updates.",
+    "vm": {
+      "title": "Patch guest OS",
+      "text": "Each VM gets a snapshot, then the patches, then another check. If one fails, the remaining VMs are not started.",
+      "vms": "VMs to patch",
+      "noVms": "Choose at least one VM.",
+      "excluded_one": "{{count, number}} VM that cannot be patched is left out. See the reason in the table.",
+      "excluded_other": "{{count, number}} VMs that cannot be patched are left out. See the reasons in the table.",
+      "source": "Patch source",
+      "sourceHelp": "A patch file is attached to the VM as a read-only disk for a moment. The guest needs no network.",
+      "repositories": "The guest's repositories (internet or internal mirror)",
+      "reboot": "Reboot if needed",
+      "rebootHelp": "Restarts the VM if a patch, such as the kernel, needs a reboot to take effect. The VM's service stops meanwhile. If not selected, the patch takes effect at the next reboot.",
+      "snapshot": "Snapshot before installing",
+      "snapshotHelp": "If patching fails, the snapshot is kept so you can go back. If it succeeds, the snapshot is deleted after the chosen time.",
+      "snapshotNoneHelp": "You cannot go back if something goes wrong. Choose this only for VMs that do not support snapshots, such as those with raw disks.",
+      "days_one": "Keep for {{count, number}} day",
+      "days_other": "Keep for {{count, number}} days",
+      "noSnapshot": "Do not take one",
+      "parallel": "VMs patched at the same time",
+      "parallelHelp": "VMs of the same load balancer are always patched one at a time, so the service stays up.",
+      "start": "Start patching"
+    },
+    "checkFile": {
+      "title": "Check {{name}} with a patch file",
+      "text": "Checks the security updates of a guest without a network. The file is attached to the VM as a read-only disk for a moment.",
+      "file": "Patch file",
+      "none": "No patch file is uploaded. Prepare one with the steps in the \"Patch files\" tab."
+    },
+    "files": {
+      "how": "Patching without internet access",
+      "howText": "Not needed when the nodes or guests can reach the internet or an internal mirror.",
+      "step1": "Download the script",
+      "step1Text": "Choose the OS. The script contains only the names of installed packages, not the names or addresses of nodes and VMs.",
+      "step1None": "The OS appears here after the nodes' first check.",
+      "step2": "Run it on a PC with internet access",
+      "step2Text": "Run it on a PC, VM or container with the same OS. It downloads the needed packages and security advisories from the distribution and saves them as one ISO file.",
+      "step2Copy": "Copy command",
+      "step3": "Upload the ISO file",
+      "step3Text": "Take the file to the closed network and upload it with \"Upload patch file\" on the right of the title row. It is stored in the ISO library.",
+      "step4": "Choose it as the source",
+      "step4Text": "Press \"Use as source\" in the table below; the nodes check the file and show the advisories again. For guests, choose the file when patching.",
+      "source": "Patch source for nodes",
+      "sourceText": "Whatever the source, packages are installed only after the distribution's signature is verified. Altered packages are not installed.",
+      "name": "Source",
+      "repositories": "Each node's repositories",
+      "repositoriesText": "Internet or internal mirror",
+      "size": "Size",
+      "added": "Uploaded",
+      "using": "In use",
+      "use": "Use as source",
+      "useNamed": "Use {{name}} as source",
+      "changed": "The patch source was changed. The nodes are checking again.",
+      "showAll": "Show other ISOs too (installation DVDs)",
+      "none": "No patch file is uploaded."
+    }
+  }
+}

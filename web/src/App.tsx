@@ -231,6 +231,17 @@ export const appRoutes: RouteObject[] = [
                 },
               },
               {
+                path: "patches",
+                lazy: async () => {
+                  const [m] = await Promise.all([
+                    import("@/patches/PatchesPage"),
+                    import("@/patches/strings").then((s) => s.loadPatchStrings()),
+                    import("@/settings/strings").then((s) => s.loadSettingsStrings()),
+                  ]);
+                  return { Component: m.PatchesPage };
+                },
+              },
+              {
                 path: "shares",
                 lazy: async () => {
                   const [m] = await Promise.all([

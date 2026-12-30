@@ -290,6 +290,7 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   port_mirror_failed: true,
   router_bgp_down: true,
   evpn_down: true,
+  os_security_updates: true,
   usb_disconnected: true,
   share_nearly_full: true,
   share_failed: true,

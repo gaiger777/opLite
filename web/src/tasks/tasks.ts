@@ -147,6 +147,8 @@ export function describeTask(
     op.kind === "ceph-pool-create" || op.kind === "ceph-pool-change" || op.kind === "volume-move"
       ? op.pool
       : undefined;
+  // 여러 VM 패치(계획 199)의 VM 수
+  const count = op.kind === "vm-os-patch-many" ? op.vms.length : undefined;
   const name =
     op.kind === "ceph-pool-create" ||
     op.kind === "ceph-fs-create" ||
@@ -185,6 +187,7 @@ export function describeTask(
     previous,
     current,
     secs,
+    count,
     defaultValue: `${op.kind} ${target}`,
   });
 }
@@ -320,6 +323,15 @@ export function describeProgress(task: Task, t: TFunction): string | null {
   // 여러 대 복제(계획 162): "2/5 web-3"
   if (progress && task.spec.op.kind === "vm-clone") {
     return progress.stage;
+  }
+  // OS 패치(계획 199): 단계 이름, 여러 VM이면 마친 수
+  if (progress && task.spec.op.kind.includes("-os-patch")) {
+    const { stage, done_bytes: done, total_bytes: total } = progress;
+    return t(`tasks.osPatchStage.${stage.replaceAll(" ", "-")}`, {
+      done,
+      total,
+      defaultValue: stage,
+    });
   }
   // SDN(OVN) Task도 단계 이름만 알린다.
   if (progress && task.spec.op.kind.startsWith("sdn-")) {

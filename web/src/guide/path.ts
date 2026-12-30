@@ -46,6 +46,7 @@ export const CHAPTERS: readonly Chapter[] = [
       "/settings/state-backup",
       "/remotes",
       "/dr-plans",
+      "/patches",
     ],
   },
   {

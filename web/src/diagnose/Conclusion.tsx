@@ -154,6 +154,7 @@ function AlertEvidence({ alert }: { alert: AlertView }) {
 
 /** 경보를 조치할 화면. 대상 화면 안에 그 일을 하는 구획이 있으면 거기로 */
 function actionHref(alert: AlertView): string {
+  if (alert.condition === "os_security_updates") return "/patches";
   const href = alertHref(alert.subject);
   return alert.condition === "node_unknown_executable" ? `${href}${EXEC_WATCH_LINK}` : href;
 }

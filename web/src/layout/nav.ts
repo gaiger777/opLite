@@ -390,6 +390,12 @@ export const GROUPS: NavGroup[] = [
         ],
         match: ["/dr-runs"],
       },
+      // 노드와 게스트 OS의 보안 업데이트(계획 199). VM은 볼 수 있는 것만 보이므로 누구나 연다.
+      one("patches", "nav.patches", {
+        to: "/patches",
+        help: "patches",
+        keywords: "nav.patchesKeywords",
+      }),
     ],
   },
   {

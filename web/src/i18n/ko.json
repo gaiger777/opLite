@@ -505,6 +505,8 @@
     "keyProvidersKeywords": "암호화, encryption, KMS, KMIP, 디스크 키, 복구 키, LUKS",
     "securityBaseline": "보안 점검",
     "securityBaselineKeywords": "보안 기준, security baseline, 강화, 점수, 잠금, 준수",
+    "patches": "보안 패치",
+    "patchesKeywords": "보안 취약점, CVE, 패치, 업데이트, 폐쇄망, 재부팅, dnf, apt, 커널, patch, vulnerability",
     "activityAll": "전체 활동",
     "settingsUpdates": "업데이트",
     "settingsHa": "고가용성",
@@ -634,6 +636,8 @@
       "node-upgrade": "{{target}} 업그레이드",
       "node-update-prepare": "{{target}} 업데이트 파일 준비",
       "node-package-install": "{{target}} 패키지 설치",
+      "node-os-patch-check": "{{target}} OS 보안 업데이트 확인",
+      "node-os-patch": "{{target}} OS 패치 설치",
       "node-drain": "{{target}} 비우기",
       "node-power-off": "{{target}} 전원 끄기(강제 차단)",
       "node-lease-lost": "{{target}} 클러스터 리스 {{secs}}초 끊김",
@@ -713,6 +717,9 @@
       "vm-ft-disable": "{{target}} 무중단 이중화 비활성화",
       "vm-ft-test-failover": "{{target}} Secondary 장애 조치 테스트",
       "vm-guest-agent-update": "{{target}} 에이전트 업데이트",
+      "vm-os-patch-check": "{{target}} 게스트 OS 보안 업데이트 확인",
+      "vm-os-patch": "{{target}} 게스트 OS 패치 설치",
+      "vm-os-patch-many": "VM {{count}}대 게스트 OS 패치 설치",
       "ceph-rolling-restart": "Ceph 순차 재시작",
       "ceph-node-restart": "{{node}}의 Ceph 재시작",
       "ceph-pool-change": "Ceph 풀 {{pool}} 정책 변경",
@@ -900,6 +907,8 @@
       "node-upgrade": "노드 업그레이드",
       "node-update-prepare": "업데이트 파일 준비",
       "node-package-install": "패키지 설치",
+      "node-os-patch-check": "노드 OS 보안 업데이트 확인",
+      "node-os-patch": "노드 OS 패치 설치",
       "node-drain": "노드 비우기",
       "node-power-off": "노드 전원 끄기(강제 차단)",
       "node-lease-lost": "노드 리스 끊김",
@@ -974,7 +983,10 @@
       "volume-move": "볼륨 이동",
       "ceph-rolling-restart": "Ceph 순차 재시작",
       "ceph-node-restart": "노드 Ceph 재시작",
-      "state-backup": "클러스터 상태 백업"
+      "state-backup": "클러스터 상태 백업",
+      "vm-os-patch-check": "게스트 OS 보안 업데이트 확인",
+      "vm-os-patch": "게스트 OS 패치 설치",
+      "vm-os-patch-many": "여러 VM 게스트 OS 패치 설치"
     },
     "took": "소요 시간",
     "filter": {
@@ -1009,7 +1021,15 @@
       "member": "{{label}} 그룹의 개별 작업:"
     },
     "cancel": "취소",
-    "cancelled": "취소를 요청했습니다 — 복사를 중지하고 원본은 그대로 유지합니다."
+    "cancelled": "취소를 요청했습니다 — 복사를 중지하고 원본은 그대로 유지합니다.",
+    "osPatchStage": {
+      "checking-for-updates": "보안 업데이트 확인 중",
+      "snapshot": "스냅샷 생성 중",
+      "installing-patches": "패치 설치 중",
+      "restarting-the-VM": "VM 다시 시작 중",
+      "waiting-for-the-guest": "게스트 응답 대기 중",
+      "patching-VMs": "VM 패치 중 ({{done}}/{{total}})"
+    }
   },
   "pager": {
     "label": "페이지",
@@ -5012,6 +5032,7 @@
       "port_mirror_failed": "포트 미러링 실패",
       "router_bgp_down": "BGP 세션 끊김",
       "evpn_down": "EVPN 세션 끊김",
+      "os_security_updates": "노드에 설치할 보안 패치 있음",
       "usb_disconnected": "USB 장치 연결 끊김",
       "node_fc_port_down": "FC 포트 링크 끊김(노드)",
       "ceph_fs_down": "CephFS 중단(active MDS 없음)",
@@ -5111,6 +5132,7 @@
       "port_mirror_failed": "포트 미러링 실패",
       "router_bgp_down": "BGP 세션 끊김",
       "evpn_down": "EVPN 세션 끊김",
+      "os_security_updates": "노드에 설치할 보안 패치 있음",
       "usb_disconnected": "USB 장치 연결 끊김",
       "node_fc_port_down": "FC 포트 링크 끊김(노드)",
       "ceph_fs_down": "CephFS 중단(active MDS 없음)",

@@ -15,6 +15,8 @@ const ALLOWED: Record<string, number> = {
   "/src/usb/NodeUsbSection.tsx": 1, // 노드 하드웨어: USB 장치(계획 187)
   "/src/shares/VmSharesSection.tsx": 1, // VM 하드웨어: 공유 폴더(계획 194)
   "/src/shares/SharesPage.tsx": 1, // 공유 폴더 목록(DataTable)의 스냅샷 서랍(계획 194)
+  "/src/patches/parts.tsx": 1, // 보안 공지 서랍(계획 199)
+  "/src/patches/FilesTab.tsx": 1, // 보안 패치 화면의 탭 안: 패치 원본(계획 199)
   "/src/storage/NodeFcSection.tsx": 1, // 노드 하드웨어: FC 포트(계획 189)
   "/src/vms/VmSnapshots.tsx": 1, // VM 스냅샷 탭
   "/src/vms/VmGuest.tsx": 3, // VM 게스트 탭: NIC·파일 시스템·게스트 안 상위 프로세스(계획 96)

@@ -22,6 +22,8 @@ const POLL_EVERY: Duration = Duration::from_secs(3);
 pub(crate) enum Packages {
     /// `apt-get dist-upgrade`
     Apt,
+    /// 노드 OS의 보안 패치(계획 199). `patch source`의 원본을 사용한다.
+    Os,
     /// 패키지는 이미 업그레이드했다(재시작·상태 확인만)
     Skip,
 }
@@ -64,6 +66,12 @@ pub(crate) struct UpgradeArgs {
     /// 저장소 대신 업로드한 업데이트 번들(버전 또는 id — `cluster upgrade upload`)의 패키지를 설치한다.
     #[arg(long, value_name = "VERSION", conflicts_with = "packages")]
     bundle: Option<String>,
+    /// `--packages os`일 때 설치할 범위: security(보안 공지가 있는 패키지만, 기본), all(업데이트가 있는 모든 패키지)
+    #[arg(long, value_enum)]
+    scope: Option<crate::patch::Scope>,
+    /// 이 시각에 시작한다(RFC 3339, 예: 2026-12-31T02:00:00+09:00). 그때 사전 점검을 다시 하고, 차단되면 시작하지 않는다.
+    #[arg(long, value_name = "TIME", value_parser = crate::vmware::parse_time)]
+    at: Option<u64>,
     /// 재시작 방식
     #[arg(long, value_enum, default_value = "auto")]
     restart: Restart,
@@ -97,7 +105,11 @@ impl UpgradeArgs {
     /// 본문. VM 이름은 id로 바꾼다.
     async fn body(&self, client: &Client) -> anyhow::Result<Value> {
         let mut body = json!({
-            "packages": match self.packages { Packages::Apt => "apt", Packages::Skip => "skip" },
+            "packages": match self.packages {
+                Packages::Apt => "apt",
+                Packages::Os => "os",
+                Packages::Skip => "skip",
+            },
             "restart": match self.restart {
                 Restart::Auto => "auto",
                 Restart::Daemon => "daemon",
@@ -107,6 +119,12 @@ impl UpgradeArgs {
         if let Some(bundle) = &self.bundle {
             body["packages"] = json!("file");
             body["bundle"] = json!(bundle);
+        }
+        if let Some(scope) = self.scope {
+            body["os_scope"] = json!(scope.api());
+        }
+        if let Some(at) = self.at {
+            body["start_at"] = json!(at * 1000);
         }
         if self.move_back {
             body["move_back"] = json!(true);
@@ -246,6 +264,14 @@ pub(crate) async fn upgrade(
                 .post("/cluster-upgrades", &args.body(client).await?)
                 .await?;
             let name = cell(&u["name"]);
+            if let Some(at) = u["spec"]["start_at"].as_i64().filter(|_| !wait) {
+                let at = crate::cli::unix_time(at / 1000);
+                writeln!(
+                    out,
+                    "cluster upgrade {name} starts at {at}; cancel it with `orbivisorctl cluster upgrade abort {name}`"
+                )?;
+                return Ok(());
+            }
             if !wait {
                 writeln!(
                     out,
@@ -935,5 +961,19 @@ mod tests {
         );
         assert!(parse_vm_choice("web").is_err());
         assert!(parse_vm_choice("web=fly").is_err());
+    }
+
+    /// 계획 199: OS 패치의 범위와 시작 시각을 보낸다.
+    #[tokio::test]
+    async fn os_patching_sends_the_scope_and_the_start_time() {
+        let at = "2026-12-31T02:00:00+09:00";
+        let args = ["start", "--packages", "os", "--scope", "all", "--at", at];
+        let (result, _, seen) = ran(&args).await;
+        result.unwrap();
+        assert_eq!(
+            seen[0],
+            json!({ "packages": "os", "restart": "auto", "os_scope": "all",
+                "start_at": 1_798_650_000_000u64 })
+        );
     }
 }

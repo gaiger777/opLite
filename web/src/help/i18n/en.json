@@ -664,6 +664,22 @@
         "next": "Next node",
         "note": "One node at a time, so VMs that can migrate live keep running."
       },
+      "osPatch": {
+        "alt": "OS patching diagram: security updates are found in the repositories or a patch file, VMs are moved away or a snapshot is taken, patches are installed, and the machine reboots if needed.",
+        "repo": "Repositories",
+        "repoSub": "internet, mirror",
+        "file": "Patch file",
+        "fileSub": "offline sites",
+        "check": "Check",
+        "checkSub": "advisories",
+        "prepare": "Prepare",
+        "prepareSub": "move VMs, snapshot",
+        "install": "Install",
+        "installSub": "signed only",
+        "reboot": "Reboot",
+        "rebootSub": "only if needed",
+        "note": "Nodes go one at a time and VMs get a snapshot first. It stops at the first failure."
+      },
       "stateBackup": {
         "alt": "State backup diagram: all cluster settings are encrypted into a backup store and restored on a new node with the recovery key.",
         "state": "All cluster settings",
@@ -1834,6 +1850,16 @@
         "when": "When several web servers serve the same files, or several VMs store their results in one place.",
         "caution": "VM backups do not include shared folders. VMs attached to the same folder can change each other's files. Size limits and snapshots need a CephFS pool that Orbivisor created.",
         "diagram": "sharedFolder"
+      }
+    },
+    "patches": {
+      "page": {
+        "what": "This page finds and installs security updates that are missing on nodes (host OS) and VMs (guest OS). When a vulnerability becomes public, the distribution (Rocky, Debian, Ubuntu and others) releases fixed packages with a security advisory that names the vulnerabilities (CVE) and how severe they are. Orbivisor compares these advisories with the installed packages once a day.",
+        "how": "1. Look at \"What to do now\" at the top for the most urgent task. Without internet access, first prepare a patch file with the steps in the \"Patch files\" tab.\n2. \"Patch nodes\" first shows whether any VM stops. It then drains one node at a time (maintenance mode), patches it, reboots it if needed, and moves the VMs back.\n3. \"Patch VMs\" takes a snapshot of each VM and installs the patches in its guest OS. If something goes wrong, revert to the snapshot.\n4. To hear about new advisories right away, add the alert rule \"Security patches to install on a node\".",
+        "when": "On your monthly maintenance day, and whenever a severe vulnerability becomes public. Regular maintenance can be scheduled for the night.",
+        "example": "A kernel vulnerability is announced → 3 nodes show \"Critical 1\" → schedule \"Patch nodes\" for Saturday 02:00 → VMs keep running through live migration while the nodes reboot one after another",
+        "caution": "VMs that use local disks or devices of the node cannot move, so they stop while the node reboots. Kernel patches take effect only after a reboot. Patching a guest OS needs the guest agent and Linux with dnf or apt. Even from a patch file, only packages with the distribution's signature are installed.",
+        "diagram": "osPatch"
       }
     },
     "mirrors": {

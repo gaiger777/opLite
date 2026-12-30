@@ -61,6 +61,7 @@ export const DIAGRAM_IDS = [
   "diskKey",
   "dashboard",
   "rollingUpgrade",
+  "osPatch",
   "stateBackup",
   "overcommit",
   "hardening",

@@ -6426,6 +6426,66 @@ async fn a_node_without_an_evpn_session_raises_evpn_down() {
     engine.shutdown().await;
 }
 
+/// 계획 199: 노드가 심각·중요 보안 공지나 심각도를 모르는 보안 업데이트(apt)를 알리면 `os_security_updates`가 수와 할 일을 적어 울리고,
+/// 보통 공지만 남으면 풀린다.
+#[tokio::test]
+async fn security_updates_to_install_raise_an_alert() {
+    use orbivisor_types::os_patch::{OsPatchReport, SeverityCounts};
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let (cluster, me) = (&rig.env.cluster, rig.env.node);
+    let report = async |counts| {
+        let mut node = cluster.get::<NodeSpec>(me).unwrap().unwrap();
+        node.status.os_patches = Some(OsPatchReport {
+            checked_at: Some(1),
+            counts,
+            ..Default::default()
+        });
+        cluster
+            .update_status::<NodeSpec>(me, &node.status)
+            .await
+            .unwrap();
+    };
+    let counts = |critical, high, medium, unrated| SeverityCounts {
+        critical,
+        high,
+        medium,
+        low: 0,
+        unrated,
+    };
+    report(counts(2, 27, 5, 0)).await;
+    rig.rule(
+        "patches",
+        json!({"condition": {"kind": "os_security_updates"}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let text = hits[0].json()["text"].as_str().unwrap().to_string();
+    assert!(
+        text.contains("Node node1 has 2 critical and 27 important security updates to install"),
+        "{text}"
+    );
+    let admin = rig.env.admin().await;
+    let wait = async |cleared: bool| {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            let (_, rule) = admin.get("/alert-rules/patches").await;
+            let active = rule["status"]["active"].as_array().unwrap();
+            if active.iter().all(|a| a["clear_since"].is_i64()) == cleared {
+                return;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "{rule}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    report(counts(0, 0, 5, 0)).await;
+    wait(true).await;
+    report(counts(0, 0, 0, 3)).await;
+    wait(false).await;
+    engine.shutdown().await;
+}
+
 /// 계획 194: CephFS의 active MDS가 없으면 `ceph_fs_down`, standby만 없으면 `ceph_fs_no_standby`가 그 풀에 까닭과 함께 울린다. 다른
 /// 파일 시스템의 풀에는 울리지 않는다.
 #[tokio::test]

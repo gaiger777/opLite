@@ -6737,11 +6737,34 @@ export interface paths {
         /**
          * 폐쇄망에 가져갈 패치 파일(ISO)을 만드는 셸 스크립트. 인터넷이 되는, 같은 OS의 PC에서 실행하면 그 OS를 쓰는 노드들에 설치된
          *     패키지의 최신 버전과 보안 공지를 배포판의 저장소에서 받아 ISO 하나로 묶는다. 그 ISO를 ISO 저장소에 올리고 설정 `os_patches.source`로
-         *     고른다. 답하지 못한 노드는 스크립트의 `SKIPPED`에 적는다. 이 OS를 쓰는 노드가 없으면 404, 아무 노드도 답하지 않으면 503.
+         *     고른다. 이 OS의 게스트에 설치된 패키지도 담는다(지난 확인 때의 이름). 답하지 못한 노드는 스크립트의 `SKIPPED`에 적는다. 이 OS를 쓰는 노드도 게스트도 없으면 404, 아무 노드도 답하지 않으면 503.
          */
         get: operations["get_patch_script"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/os-patches/vms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 켜진 VM들의 게스트 OS에 패치를 설치한다(계획 199). 하나면 Task `vm-os-patch`, 여럿이면 차례로 하는 Task `vm-os-patch-many`다. VM마다
+         *     스냅샷 → 패치 → 다시 확인 → 재부팅(고르고 필요할 때)을 한다. 하나가 실패하면 남은 VM은 시작하지 않고, 같은 로드 밸런서의 VM은 동시에
+         *     하지 않는다. 실패한 VM의 스냅샷은 남긴다(되돌리기는 사람이 고른다). 패키지는 게스트에 이미 있는 배포판의 키로 확인한다. VM마다
+         *     `vm.config`와 `vm.power`(스냅샷을 만들면 `vm.snapshot`도) 권한이 있어야 한다. VM 하나가 패치할 수 없는 상태면 아무것도 시작하지 않는다
+         *     (409 `vm_not_running`·`guest_agent_unavailable`·`vm_busy`·`snapshot_unsupported`).
+         */
+        post: operations["patch_vms"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9891,6 +9914,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/os-patches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * VM의 게스트 OS에 설치하지 않은 보안 공지의 목록(계획 199). VM이 도는 노드가 지난 확인에서 본 것이다. 수는 VM의 `status.os_patches`에도
+         *     있다. 그 노드에 목록이 없으면(VM이 막 옮겨 왔음) 공지 없이 수만 주고 `truncated`가 true다. 확인한 적이 없으면 `checked_at`이 없다.
+         */
+        get: operations["get_vm_os_patches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/os-patches/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 켜진 VM의 게스트 OS에 설치하지 않은 보안 패치가 있는지 지금 확인한다(계획 199, Task `vm-os-patch-check`). `source`를 주면 그 패치 파일을
+         *     읽기 전용 디스크로 잠깐 붙여 확인한다(네트워크가 없는 게스트). 확인하지 못하면 Task가 실패하고 까닭이 VM의 `status.os_patches`에도
+         *     남는다. 꺼진 VM은 409 `vm_not_running`, 에이전트 채널이 없으면 409 `guest_agent_unavailable`, 다른 일이 도는 VM은 409 `vm_busy`.
+         */
+        post: operations["check_vm_os_patches"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vms/{key}/port-mirrors": {
         parameters: {
             query?: never;
@@ -12057,6 +12121,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "evpn_down";
+        } | {
+            /** @enum {string} */
+            kind: "os_security_updates";
         } | {
             /** @enum {string} */
             kind: "dhcp_failing";
@@ -20094,6 +20161,49 @@ export interface components {
         GuestPasswordResponse: {
             user: string;
         };
+        /** @description `POST /vms/{key}/os-patches/check` 본문 */
+        GuestPatchCheckRequest: {
+            /** @description 패치 파일로 쓸 ISO 볼륨의 이름이나 id. 없으면 게스트의 저장소로 확인한다. */
+            source?: string;
+        };
+        /** @description 게스트에 패치를 설치하는 방법 */
+        GuestPatchInstall: {
+            /** @description 패치가 재부팅해야 적용되면 VM을 다시 시작한다. */
+            reboot?: boolean;
+            scope?: components["schemas"]["OsPatchScope"];
+            /**
+             * Format: int32
+             * @description 먼저 스냅샷을 만들고, 성공하면 이만큼의 날 뒤에 지운다. 없으면 스냅샷을 만들지 않는다.
+             */
+            snapshot_days?: number;
+            /**
+             * Format: uuid
+             * @description 패치 파일(ISO 볼륨 id). VM에 읽기 전용 디스크로 잠깐 붙인다. 없으면 게스트의 저장소를 쓴다.
+             */
+            source?: string;
+        };
+        /** @description `POST /os-patches/vms` 본문 */
+        GuestPatchRequest: {
+            /**
+             * Format: int32
+             * @description 한 번에 패치하는 VM 수
+             * @default 1
+             */
+            parallel: number;
+            /** @description 패치가 재부팅해야 적용되면 VM을 다시 시작한다. */
+            reboot?: boolean;
+            scope?: components["schemas"]["OsPatchScope"];
+            /**
+             * Format: int32
+             * @description 먼저 스냅샷을 만들고, 성공하면 이만큼의 날 뒤에 지운다. 0이면 만들지 않는다.
+             * @default 7
+             */
+            snapshot_days: number;
+            /** @description 패치 파일로 쓸 ISO 볼륨의 이름이나 id. 없으면 게스트의 저장소를 쓴다. */
+            source?: string;
+            /** @description VM의 이름이나 id. 적은 차례로 한다. */
+            vms: string[];
+        };
         /** @description [`GuestMetrics::top`]의 프로세스 */
         GuestProcess: {
             /**
@@ -25461,6 +25571,8 @@ export interface components {
                      * @default null
                      */
                     node: string | null;
+                    /** @description 게스트 OS의 보안 패치 상태(계획 199). 수만 있다: 공지의 목록은 `GET /vms/{key}/os-patches`로 본다. 확인한 적이 없으면 쓰지 않는다. */
+                    os_patches?: components["schemas"]["OsPatchReport"];
                     /** @default stopped */
                     phase: components["schemas"]["VmPhase"];
                     /**
@@ -29647,7 +29759,7 @@ export interface components {
          * @description 확인하지 못한 까닭
          * @enum {string}
          */
-        OsPatchProblem: "unreachable" | "source" | "failed";
+        OsPatchProblem: "unreachable" | "source" | "agent_missing" | "agent_old" | "agent_denied" | "unsupported" | "failed";
         /** @description 한 OS(노드 또는 게스트)의 보안 패치 상태 */
         OsPatchReport: {
             /** @description 보안 공지. 심각한 것부터 [`MAX_ADVISORIES`]개 */
@@ -35325,6 +35437,8 @@ export interface components {
                  * @default null
                  */
                 node: string | null;
+                /** @description 게스트 OS의 보안 패치 상태(계획 199). 수만 있다: 공지의 목록은 `GET /vms/{key}/os-patches`로 본다. 확인한 적이 없으면 쓰지 않는다. */
+                os_patches?: components["schemas"]["OsPatchReport"];
                 /** @default stopped */
                 phase: components["schemas"]["VmPhase"];
                 /**
@@ -39862,6 +39976,22 @@ export interface components {
             kind: "vm-guest-agent-update";
         } | {
             /** @enum {string} */
+            kind: "vm-os-patch-check";
+            /** Format: uuid */
+            source?: string | null;
+        } | {
+            install: components["schemas"]["GuestPatchInstall"];
+            /** @enum {string} */
+            kind: "vm-os-patch";
+        } | {
+            install: components["schemas"]["GuestPatchInstall"];
+            /** @enum {string} */
+            kind: "vm-os-patch-many";
+            /** Format: int32 */
+            parallel: number;
+            vms: string[];
+        } | {
+            /** @enum {string} */
             kind: "vm-ft-protect";
         } | {
             /** @enum {string} */
@@ -42928,6 +43058,8 @@ export interface components {
              * @default null
              */
             node: string | null;
+            /** @description 게스트 OS의 보안 패치 상태(계획 199). 수만 있다: 공지의 목록은 `GET /vms/{key}/os-patches`로 본다. 확인한 적이 없으면 쓰지 않는다. */
+            os_patches?: components["schemas"]["OsPatchReport"];
             /** @default stopped */
             phase: components["schemas"]["VmPhase"];
             /**
@@ -57966,6 +58098,37 @@ export interface operations {
             };
         };
     };
+    patch_vms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuestPatchRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     preview: {
         parameters: {
             query?: never;
@@ -64583,6 +64746,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VmNumaInfo"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_vm_os_patches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OsPatchReport"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    check_vm_os_patches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuestPatchCheckRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
                 };
             };
             "4XX": {

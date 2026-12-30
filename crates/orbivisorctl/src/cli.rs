@@ -216,6 +216,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::storage_balance::StorageBalanceCmd,
     },
+    /// 보안 패치(계획 199): 노드와 게스트 OS의 보안 공지, 게스트 패치 설치, 폐쇄망의 패치 파일
+    Patch {
+        #[command(subcommand)]
+        cmd: crate::patch::PatchCmd,
+    },
     /// HA의 N+1 판정(계획 81): 노드마다 장애가 발생했을 때 시작할 수 없는 HA VM·용량을 초과하는 노드
     Ha {
         #[command(subcommand)]
@@ -10152,6 +10157,16 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::Placement { cmd } => placement(&client, cmd, json_out, out).await?,
         Cmd::StorageBalance { cmd } => {
             crate::storage_balance::storage_balance(&client, cmd, json_out, out).await?
+        }
+        Cmd::Patch { cmd } => {
+            Box::pin(crate::patch::patch(
+                &client,
+                cmd,
+                json_out,
+                out,
+                &mut std::io::stderr(),
+            ))
+            .await?
         }
         Cmd::Ha { cmd } => crate::simulate::ha(&client, cmd, json_out, out).await?,
         Cmd::Dpm { cmd } => crate::dpm::dpm(&client, cmd, json_out, out).await?,
