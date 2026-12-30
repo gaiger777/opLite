@@ -1410,6 +1410,15 @@ impl Engine {
                     Some(f) => self.subject_rule(now, &rule, f, "The storage pool was deleted."),
                     None => continue,
                 },
+                // CephFS의 MDS가 모자람(계획 194): Ceph 상태 `fs_trouble`
+                AlertCondition::CephFsDown | AlertCondition::CephFsNoStandby => {
+                    match ceph_fs_findings(self.cluster(), &rule.spec.condition, nodes) {
+                        Some(f) => {
+                            self.subject_rule(now, &rule, f, "The storage pool was deleted.")
+                        }
+                        None => continue,
+                    }
+                }
                 // 오버커밋 한도 넘침(계획 86): 노드·VM·설정으로 스케줄러와 같은 셈. 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::OvercommitExceeded { resource } => {
                     match crate::overcommit_api::limits_inventory(self.cluster()) {
@@ -1615,6 +1624,7 @@ impl Engine {
         let vm_ft = all_have(nodes, VM_FT);
         let usb = all_have(nodes, USB_REDIRECT);
         let fc = all_have(nodes, FC_SAN);
+        let ceph_fs = all_have(nodes, orbivisor_types::node::CEPH_FS);
         let reclaim = all_have(nodes, orbivisor_types::node::MEMORY_RECLAIM);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
@@ -1644,6 +1654,7 @@ impl Engine {
                 && (audit_hardening || !spec.condition.is_audit_hardening())
                 && (usb || !spec.condition.is_usb())
                 && (fc || !spec.condition.is_fc())
+                && (ceph_fs || !spec.condition.is_ceph_fs())
                 && (reclaim || !spec.condition.is_memory_reclaim())
                 && (vm_ft || !spec.condition.is_ft())
         };
@@ -3051,6 +3062,72 @@ pub(super) fn lock_host_findings(
             })
             .collect(),
     )
+}
+
+/// Orbivisor가 만든 CephFS의 풀마다 `condition`(`ceph_fs_down`·`ceph_fs_no_standby`)이 맞는지(계획 194). 목록을 읽지 못하면 None
+pub(super) fn ceph_fs_findings(
+    c: &Cluster,
+    condition: &AlertCondition,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::ceph::{CEPH_NAME, CephFsTrouble, CephSpec};
+    use orbivisor_types::storage::{PoolBackend, StoragePoolSpec};
+    let Some(ceph) = c.get_by_name::<CephSpec>(CEPH_NAME).ok()? else {
+        return Some(Vec::new());
+    };
+    let status = &ceph.status;
+    let down = matches!(condition, AlertCondition::CephFsDown);
+    let wanted = if down {
+        CephFsTrouble::NoActive
+    } else {
+        CephFsTrouble::NoStandby
+    };
+    let (_, pools) = c.list::<StoragePoolSpec>().ok()?;
+    let findings = pools.iter().filter_map(|p| {
+        let PoolBackend::Cephfs {
+            fs, user: Some(u), ..
+        } = &p.spec.backend
+        else {
+            return None;
+        };
+        if Some(fs) != status.fs.as_ref() || !crate::ceph_fs::our_mount_user(u) {
+            return None;
+        }
+        let bad = status.fs_trouble == Some(wanted);
+        let mds: Vec<&str> = nodes
+            .iter()
+            .filter(|n| status.mds.contains(&n.id))
+            .map(|n| n.name.as_str())
+            .collect();
+        let detail = bad.then(|| {
+            if down {
+                format!(
+                    "The file system {fs} has no active metadata server, so storage pool {} does \
+                     not respond. Check the ceph-mds service on {}.",
+                    p.name,
+                    mds.join(", ")
+                )
+            } else {
+                format!(
+                    "The file system {fs} has no standby metadata server. If the active one stops, \
+                     storage pool {} stops too. Check the ceph-mds service on {}, or add a \
+                     metadata server on another node.",
+                    p.name,
+                    mds.join(", ")
+                )
+            }
+        });
+        let subject = AlertSubject {
+            kind: SubjectKind::Pool,
+            id: p.id,
+            name: p.name.clone(),
+            node: None,
+            port: None,
+            component: None,
+        };
+        Some((subject, bad, detail))
+    });
+    Some(findings.collect())
 }
 
 /// 공유 LVM 풀마다 경로가 일부 끊긴 노드(계획 181)

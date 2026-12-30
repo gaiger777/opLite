@@ -284,6 +284,19 @@ pub struct CephStatus {
     /// Orbivisor가 만든 CephFS 파일 시스템의 이름(계획 194)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fs: Option<String>,
+    /// 그 파일 시스템의 MDS가 모자람(mon 노드의 에이전트가 적고 경보가 본다). 없으면 모자라지 않거나 아직 읽지 못했다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fs_trouble: Option<CephFsTrouble>,
+}
+
+/// 파일 시스템의 MDS가 모자란 까닭(계획 194)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CephFsTrouble {
+    /// active MDS가 없다 — 파일 시스템이 멈춰 있다.
+    NoActive,
+    /// standby MDS가 없다 — active가 죽으면 멈춘다.
+    NoStandby,
 }
 
 /// 유지보수 중인 노드의 CRUSH 호스트에 건 `noout`(계획 130-3)
@@ -1501,6 +1514,7 @@ mod tests {
             }],
             mds: vec![n],
             fs: Some("files".into()),
+            fs_trouble: Some(CephFsTrouble::NoStandby),
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["phase"], "ready");

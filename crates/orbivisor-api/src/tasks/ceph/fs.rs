@@ -5,8 +5,10 @@ use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_driver::ceph::fs::{FsPlan, MDS_PACKAGE};
 use orbivisor_driver::ceph::{FIREWALL_DAEMONS, parse_osd_tree};
-use orbivisor_types::ceph::{CEPH_NAME, CephFsKeys, CephPoolPolicy, CephSpec, client_id, mds_name};
-use orbivisor_types::node::NodeSpec;
+use orbivisor_types::ceph::{
+    CEPH_NAME, CephDaemon, CephFsKeys, CephPoolPolicy, CephSpec, mds_name,
+};
+use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::storage::StoragePoolSpec;
 use orbivisor_types::task::TaskOp;
@@ -195,11 +197,7 @@ impl Run<'_> {
         self.stage("narrowing-keys").await;
         let mut registered = self.registered_rbd()?;
         registered.extend(extra.map(str::to_string));
-        let keys = &ceph.spec.keys;
-        let entities: Vec<String> = std::iter::once(keys.client_gen)
-            .chain(keys.client_old.iter().map(|o| o.generation))
-            .map(|g| format!("client.{}", client_id(g)))
-            .collect();
+        let entities = crate::ceph_fs::rbd_entities(&ceph.spec.keys);
         self.host
             .narrow_rbd_clients(&entities, &registered)
             .await
@@ -210,5 +208,51 @@ impl Run<'_> {
     pub(super) fn registered_rbd(&self) -> Result<Vec<String>, String> {
         let pools = crate::ceph::managed_rbd_pools(&self.ctx.cluster, self.host)?;
         Ok(pools.into_iter().map(|(_, ceph)| ceph).collect())
+    }
+
+    /// 차례 재시작의 끝: MDS 노드를 standby부터 한 노드씩 다시 켜고, 켤 때마다 MDS 수가 돌아오기를 기다린다. active는 맨 뒤라 파일
+    /// 시스템은 한 번만 넘어간다. 파일 시스템이 없으면 기다리지 않는다.
+    pub(super) async fn restart_mds(
+        &self,
+        nodes: &[Node],
+        upgrade: bool,
+        upgraded: &mut Vec<Uuid>,
+    ) -> Result<(), String> {
+        let status = self.status();
+        let fs = status
+            .fs
+            .as_deref()
+            .filter(|_| self.spec().keys.fs.is_some());
+        let mut mds: Vec<(String, Uuid)> = status
+            .mds
+            .iter()
+            .filter_map(|id| nodes.iter().find(|n| n.id == *id))
+            .map(|n| (n.name.clone(), n.id))
+            .collect();
+        mds.sort();
+        let mut running = 1;
+        if let Some(fs) = fs.filter(|_| !mds.is_empty()) {
+            let report = self.host.fs_status(fs).await.map_err(|e| e.to_string())?;
+            let report = report.unwrap_or_default();
+            running += report.standby.len();
+            mds.sort_by_key(|(name, _)| report.active.as_deref() == Some(&mds_name(name)));
+        }
+        for (name, node) in mds {
+            let first = !upgraded.contains(&node);
+            if first {
+                upgraded.push(node);
+            }
+            tracing::info!(node = %name, "rolling restart of a metadata server");
+            self.restart_on(node, &name, CephDaemon::Mds, upgrade && first)
+                .await?;
+            if let Some(fs) = fs {
+                self.stage("waiting-for-metadata-servers").await;
+                self.host
+                    .wait_mds(fs, running)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
     }
 }

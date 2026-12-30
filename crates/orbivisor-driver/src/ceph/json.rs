@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbivisor_types::ceph::{
-    CephCrushPlace, CephFsReport, CephHealth, CephHealthCheck, CephRecovery, CephReport, MgrReport,
-    MonReport, OsdReport, PgReport, PoolReport, Usage,
+    CephCrushPlace, CephFsReport, CephFsTrouble, CephHealth, CephHealthCheck, CephRecovery,
+    CephReport, MgrReport, MonReport, OsdReport, PgReport, PoolReport, Usage,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -714,6 +714,49 @@ pub fn parse_fs_status(out: &[u8]) -> Result<Option<CephFsReport>, String> {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
+struct FsDumpJson {
+    standbys: Vec<FsDumpMds>,
+    filesystems: Vec<FsDumpFs>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct FsDumpFs {
+    mdsmap: FsDumpMap,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct FsDumpMap {
+    fs_name: String,
+    info: BTreeMap<String, FsDumpMds>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct FsDumpMds {
+    state: String,
+}
+
+/// `ceph fs dump --format json`에서 파일 시스템 `fs`의 MDS가 모자란 까닭(계획 194). mon이 답하므로 mgr이 없어도 된다.
+pub fn parse_fs_trouble(out: &[u8], fs: &str) -> Result<Option<CephFsTrouble>, String> {
+    let dump: FsDumpJson = parse(out, "ceph fs dump")?;
+    let active = dump
+        .filesystems
+        .iter()
+        .filter(|f| f.mdsmap.fs_name == fs)
+        .any(|f| f.mdsmap.info.values().any(|m| m.state == "up:active"));
+    Ok(if !active {
+        Some(CephFsTrouble::NoActive)
+    } else if dump.standbys.is_empty() {
+        Some(CephFsTrouble::NoStandby)
+    } else {
+        None
+    })
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 struct PgStatJson {
     pg_summary: PgSummaryJson,
 }
@@ -1021,6 +1064,28 @@ mod tests {
     const VOLUME_LIST: &[u8] = include_bytes!("fixtures/ceph-volume-list.json");
 
     /// 파일 시스템 상태(진짜 19.2.9 출력): active·standby·붙은 수와 데이터 풀의 사용량. 없는 이름과 rank를 맡은 MDS가 없는 때
+    /// 진짜 출력(active `b`, standby `a`)과, standby·active·파일 시스템이 없는 것
+    #[test]
+    fn fs_dump_tells_missing_metadata_servers() {
+        use orbivisor_types::ceph::CephFsTrouble::{NoActive, NoStandby};
+        let real = include_bytes!("fixtures/fs-dump.json");
+        assert_eq!(parse_fs_trouble(real, "files").unwrap(), None);
+        assert_eq!(parse_fs_trouble(real, "other").unwrap(), Some(NoActive));
+        let mut dump: serde_json::Value = serde_json::from_slice(real).unwrap();
+        dump["standbys"] = serde_json::json!([]);
+        let out = dump.to_string();
+        assert_eq!(
+            parse_fs_trouble(out.as_bytes(), "files").unwrap(),
+            Some(NoStandby)
+        );
+        dump["filesystems"][0]["mdsmap"]["info"]["gid_4564"]["state"] = "up:replay".into();
+        let out = dump.to_string();
+        assert_eq!(
+            parse_fs_trouble(out.as_bytes(), "files").unwrap(),
+            Some(NoActive)
+        );
+    }
+
     #[test]
     fn reads_a_file_system_status() {
         let fs = parse_fs_status(include_bytes!("fixtures/fs-status.json")).unwrap();

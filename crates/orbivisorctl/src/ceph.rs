@@ -6,7 +6,9 @@ use std::io::{BufRead, Write};
 
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
-use orbivisor_types::ceph::{CephRecovery, CephReport, CephStatusView, DiskState, NodeDisk};
+use orbivisor_types::ceph::{
+    CephFsReport, CephRecovery, CephReport, CephStatusView, DiskState, NodeDisk,
+};
 use serde_json::{Value, json};
 
 use crate::client::{CEPH_WAIT, Client, seg};
@@ -49,6 +51,16 @@ pub(crate) enum CephCmd {
     Pool {
         #[command(subcommand)]
         cmd: CephPoolCmd,
+    },
+    /// CephFS 파일 시스템(계획 194 — ISO·백업·VM 디스크를 두는 공유 스토리지 풀)
+    Fs {
+        #[command(subcommand)]
+        cmd: CephFsCmd,
+    },
+    /// CephFS의 메타데이터 서버(하나가 active, 나머지는 standby)
+    Mds {
+        #[command(subcommand)]
+        cmd: MdsCmd,
     },
     /// RBD 풀만 사용하는 노드(데몬이 없는 노드)의 Ceph 클라이언트 패키지
     Client {
@@ -189,7 +201,7 @@ pub(crate) enum MonCmd {
 #[derive(Args)]
 pub(crate) struct DaemonRemove {
     pub(crate) node: String,
-    /// 모니터: 3개 미만으로 줄어도 제거한다. 매니저: 마지막이어도 제거한다.
+    /// 모니터: 3개 미만으로 줄어도 제거한다. 매니저: 마지막이어도 제거한다. MDS: standby가 남지 않아도 제거한다.
     #[arg(long)]
     pub(crate) force: bool,
     /// 확인 없이 실행한다(터미널이 아니면 필요하다).
@@ -211,6 +223,44 @@ pub(crate) enum MgrCmd {
     },
     /// 노드의 매니저를 제거한다(마지막 매니저는 `--force`).
     Remove(DaemonRemove),
+}
+
+#[derive(Subcommand)]
+pub(crate) enum MdsCmd {
+    /// 노드에 (standby) MDS를 추가한다.
+    Add {
+        node: String,
+        /// Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// 노드의 MDS를 제거한다(standby가 남지 않으면 `--force`, 파일 시스템이 있으면 마지막 MDS는 제거할 수 없음).
+    Remove(DaemonRemove),
+}
+
+#[derive(Subcommand)]
+pub(crate) enum CephFsCmd {
+    /// CephFS 파일 시스템을 생성해 Orbivisor 스토리지 풀 NAME으로 등록한다. MDS가 없으면 먼저 노드 둘에 추가한다.
+    Create {
+        /// 파일 시스템과 스토리지 풀의 이름(Ceph 풀은 `NAME-meta`·`NAME-data`)
+        #[arg(default_value = "files")]
+        name: String,
+        /// 복제 수 1~3(기본: min(3, OSD가 있는 호스트 수))
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=3))]
+        size: Option<u8>,
+        /// 이 장치 종류(hdd, ssd, nvme)의 OSD에만 저장한다.
+        #[arg(long)]
+        device_class: Option<String>,
+        /// 사본을 분산하는 단위: host(기본), osd(테스트용), rack·row·room
+        #[arg(long, value_parser = ["host", "osd", "rack", "row", "room"])]
+        failure_domain: Option<String>,
+        /// MDS를 추가할 노드(여러 번 지정). 없으면 MDS가 하나도 없을 때 여유 메모리가 많은 노드 둘
+        #[arg(long = "mds", value_name = "NODE")]
+        mds: Vec<String>,
+        /// Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -434,6 +484,34 @@ pub(crate) enum CephClientCmd {
 
 /// mon이 짝수 개일 때의 경고
 const EVEN_MONS: &str = "an odd number of monitors (3 or 5) keeps quorum best";
+
+/// `ceph fs create`의 본문
+fn fs_body(
+    name: &str,
+    size: Option<u8>,
+    device_class: Option<&str>,
+    failure_domain: Option<&str>,
+    mds: &[String],
+) -> Value {
+    let mut body = json!({ "name": name });
+    if let Some(size) = size {
+        body["size"] = json!(size);
+    }
+    let mut policy = serde_json::Map::new();
+    if let Some(class) = device_class {
+        policy.insert("device_class".into(), json!(class));
+    }
+    if let Some(domain) = failure_domain {
+        policy.insert("failure_domain".into(), json!(domain));
+    }
+    if !policy.is_empty() {
+        body["policy"] = Value::Object(policy);
+    }
+    if !mds.is_empty() {
+        body["mds"] = json!(mds);
+    }
+    body
+}
 
 /// size 2의 경고
 const SIZE_TWO: &str = "size 2 can lose data when one copy is down; 3 is recommended";
@@ -717,6 +795,52 @@ pub(crate) async fn ceph(
             wait(client, &task, &node, err).await?;
             writeln!(out, "ceph: manager on {node} is running")?;
         }
+        CephCmd::Mds {
+            cmd: MdsCmd::Add { node, no_wait },
+        } => {
+            let task = client.post("/ceph/mds", &json!({ "node": node })).await?;
+            if no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &node, err).await?;
+            writeln!(out, "ceph: metadata server on {node} is running")?;
+        }
+        CephCmd::Mds {
+            cmd: MdsCmd::Remove(args),
+        } => daemon_remove(client, "mds", &args, out, err).await?,
+        CephCmd::Fs {
+            cmd:
+                CephFsCmd::Create {
+                    name,
+                    size,
+                    device_class,
+                    failure_domain,
+                    mds,
+                    no_wait,
+                },
+        } => {
+            let body = fs_body(
+                &name,
+                size,
+                device_class.as_deref(),
+                failure_domain.as_deref(),
+                &mds,
+            );
+            let task = client.post("/ceph/fs", &body).await?;
+            let size = &task["spec"]["op"]["size"];
+            if *size == 2 {
+                writeln!(err, "warning: {SIZE_TWO}")?;
+            }
+            if no_wait {
+                return started(out, &task);
+            }
+            wait(client, &task, &task_node(client, &task).await, err).await?;
+            writeln!(
+                out,
+                "ceph: file system {name} (size {}) is ready as the storage pool {name}",
+                cell(size)
+            )?;
+        }
         CephCmd::Osd {
             cmd: OsdCmd::Add(args),
         } => osd_add(client, &args, out, err).await?,
@@ -939,7 +1063,7 @@ pub(crate) async fn node_disks(
     Ok(())
 }
 
-/// mon·mgr 빼기(계획 130-2): 이름을 다시 쳐서 확인하고 `DELETE /ceph/{mons,mgrs}/{node}`
+/// mon·mgr·MDS 빼기(계획 130-2, 194): 이름을 다시 쳐서 확인하고 `DELETE /ceph/{mons,mgrs,mds}/{node}`
 async fn daemon_remove(
     client: &Client,
     kind: &str,
@@ -948,14 +1072,18 @@ async fn daemon_remove(
     err: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
     let node = args.node.as_str();
-    let what = if kind == "mon" { "monitor" } else { "manager" };
+    let (what, kinds) = match kind {
+        "mon" => ("monitor", "mons"),
+        "mgr" => ("manager", "mgrs"),
+        _ => ("metadata server", "mds"),
+    };
     confirm(
         &format!("remove the Ceph {what} on {node}"),
         node,
         args.yes,
         err,
     )?;
-    let mut path = format!("/ceph/{kind}s/{}", seg(node));
+    let mut path = format!("/ceph/{kinds}/{}", seg(node));
     if args.force {
         path.push_str("?force=true");
     }
@@ -1105,6 +1233,7 @@ fn status_lines(r: &CephReport) -> Vec<String> {
         mgr.push_str(&format!(", standbys: {}", r.mgr.standbys.join(",")));
     }
     lines.push(mgr);
+    lines.extend(r.fs.as_ref().map(fs_line));
     let hosts: BTreeSet<&str> = r.osds.iter().map(|o| o.host.as_str()).collect();
     lines.push(format!(
         "osd: {} up, {} in, {} host{}",
@@ -1134,6 +1263,26 @@ fn status_lines(r: &CephReport) -> Vec<String> {
         bytes(&r.usage.total_bytes.into())
     ));
     lines
+}
+
+/// CephFS 줄(계획 194): active·standby MDS와 붙은 클라이언트 수
+fn fs_line(fs: &CephFsReport) -> String {
+    let active = match &fs.active {
+        Some(name) if fs.state == "active" => format!("{name} (active)"),
+        Some(name) => format!("{name} ({})", fs.state),
+        None => "no active metadata server".to_string(),
+    };
+    let standby = if fs.standby.is_empty() {
+        "no standby".to_string()
+    } else {
+        format!("standbys: {}", fs.standby.join(","))
+    };
+    format!(
+        "fs: {}, {active}, {standby}, {} client{}",
+        fs.name,
+        fs.clients,
+        if fs.clients == 1 { "" } else { "s" }
+    )
 }
 
 /// 복구 진행 줄(계획 130-5 — 사본이 모자라거나 옮길 것이 있을 때만): 비율, 속도, 남은 시간(지금 속도로 센 어림)
@@ -1587,6 +1736,55 @@ mod tests {
                 "pgs: 0",
                 "usage: 0B used, 0B / 0B available",
             ]
+        );
+    }
+
+    /// 계획 194: MDS가 없거나 standby가 없으면 상태 줄에 그대로 보인다.
+    #[test]
+    fn file_system_line_shows_missing_metadata_servers() {
+        let mut fs = CephFsReport {
+            name: "files".into(),
+            active: Some("node1".into()),
+            standby: vec!["node2".into()],
+            state: "active".into(),
+            clients: 3,
+            ..CephFsReport::default()
+        };
+        assert_eq!(
+            fs_line(&fs),
+            "fs: files, node1 (active), standbys: node2, 3 clients"
+        );
+        fs.state = "replay".into();
+        fs.standby.clear();
+        fs.clients = 1;
+        assert_eq!(
+            fs_line(&fs),
+            "fs: files, node1 (replay), no standby, 1 client"
+        );
+        fs.active = None;
+        assert_eq!(
+            fs_line(&fs),
+            "fs: files, no active metadata server, no standby, 1 client"
+        );
+        let lines = status_lines(&CephReport {
+            fs: Some(fs),
+            ..report()
+        });
+        assert!(lines[5].starts_with("fs: files"), "{lines:?}");
+    }
+
+    #[test]
+    fn file_system_body_has_only_what_was_given() {
+        assert_eq!(
+            fs_body("files", None, None, None, &[]),
+            json!({ "name": "files" })
+        );
+        assert_eq!(
+            fs_body("nas", Some(2), Some("ssd"), Some("rack"), &["n1".into()]),
+            json!({
+                "name": "nas", "size": 2, "mds": ["n1"],
+                "policy": { "device_class": "ssd", "failure_domain": "rack" },
+            })
         );
     }
 

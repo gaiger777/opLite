@@ -7,7 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use orbivisor_driver::ceph::fs::fs_pools;
 use orbivisor_types::ceph::{
-    CephCluster, CephFsRequest, CephNodeRequest, CephRemoveQuery, fs_client_id,
+    CephCluster, CephFsRequest, CephKeys, CephNodeRequest, CephRemoveQuery, client_id, fs_client_id,
 };
 use orbivisor_types::node::{CEPH_CRUSH_TOPOLOGY, CEPH_FS, NodeSpec};
 use orbivisor_types::resource::{Kind, Resource};
@@ -246,6 +246,22 @@ pub(crate) fn pool_spec(name: &str, generation: u32, conf: String) -> StoragePoo
         backup_lock_days: None,
         wipe_on_delete: Default::default(),
     }
+}
+
+/// Orbivisor가 만든 마운트 사용자의 이름(`orbivisor-fs`, `orbivisor-fs-N`)인지
+pub(crate) fn our_mount_user(user: &str) -> bool {
+    user == fs_client_id(0)
+        || user
+            .strip_prefix(&format!("{}-", fs_client_id(0)))
+            .is_some_and(|n| n.parse::<u32>().is_ok())
+}
+
+/// RBD 클라이언트들의 Ceph 이름(지금 세대와 아직 지우지 않은 옛 세대)
+pub(crate) fn rbd_entities(keys: &CephKeys) -> Vec<String> {
+    std::iter::once(keys.client_gen)
+        .chain(keys.client_old.iter().map(|o| o.generation))
+        .map(|g| format!("client.{}", client_id(g)))
+        .collect()
 }
 
 /// MDS를 더할 노드(id, 이름): 고른 노드 가운데 아직 MDS가 없는 것. 고르지 않았으면 MDS가 하나도 없을 때 유지보수가 아닌 온라인 노드

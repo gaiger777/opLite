@@ -3,12 +3,12 @@
 
 use std::path::PathBuf;
 
-use orbivisor_types::ceph::{CephFsReport, CephPoolPolicy, fs_client_id};
+use orbivisor_types::ceph::{CephFsReport, CephFsTrouble, CephPoolPolicy, fs_client_id};
 use orbivisor_types::storage::valid_ceph_name;
 use uuid::Uuid;
 
 use super::host::{CephError, CephHost, FSID_FILE, make_dir, path_str, write_file};
-use super::json::{PoolLs, parse_fs_ls, parse_fs_status, parse_pool_ls};
+use super::json::{PoolLs, parse_fs_ls, parse_fs_status, parse_fs_trouble, parse_pool_ls};
 use super::runner::Cmd;
 
 /// MDS 꾸러미(Debian과 RHEL 계열에서 이름이 같다)
@@ -226,21 +226,32 @@ impl CephHost {
         if !made {
             self.ceph(&["fs", "new", name, &meta, &data]).await?;
         }
+        self.wait_mds(name, 1).await
+    }
+
+    /// 파일 시스템 `fs`에 active MDS가 있고 그것과 standby를 더해 `count` 이상이 될 때까지 기다린다.
+    pub async fn wait_mds(&self, fs: &str, count: usize) -> Result<(), CephError> {
         self.wait_for(
             "a metadata server to become active",
             self.options.wait_limit,
             move || async move {
-                self.fs_status(name)
-                    .await
-                    .is_ok_and(|s| s.is_some_and(|s| s.active.is_some()))
+                self.fs_status(fs).await.is_ok_and(|s| {
+                    s.is_some_and(|s| s.active.is_some() && s.standby.len() + 1 >= count)
+                })
             },
         )
         .await
     }
 
+    /// 파일 시스템 `fs`의 MDS가 모자란 까닭(`ceph fs dump`)
+    pub async fn fs_trouble(&self, fs: &str) -> Result<Option<CephFsTrouble>, CephError> {
+        let out = self.ceph_read(&["fs", "dump"]).await?;
+        parse_fs_trouble(&out, fs).map_err(CephError::Command)
+    }
+
     /// 파일 시스템 `fs`의 상태(`ceph fs status`). 그런 파일 시스템이 없으면 None
     pub async fn fs_status(&self, fs: &str) -> Result<Option<CephFsReport>, CephError> {
-        let out = self.ceph_json(&["fs", "status", fs]).await?;
+        let out = self.ceph_read(&["fs", "status", fs]).await?;
         parse_fs_status(&out).map_err(CephError::Command)
     }
 

@@ -1,0 +1,73 @@
+{
+ "epoch": 30,
+ "btime": "2026-12-30T02:17:00:265078+0000",
+ "default_fscid": 1,
+ "standbys": [
+  {
+   "gid": 4689,
+   "name": "a",
+   "rank": -1,
+   "incarnation": 0,
+   "state": "up:standby",
+   "state_seq": 1,
+   "join_fscid": -1,
+   "epoch": 30
+  }
+ ],
+ "filesystems": [
+  {
+   "mdsmap": {
+    "epoch": 29,
+    "flags": 18,
+    "ever_allowed_features": 32,
+    "explicitly_allowed_features": 32,
+    "created": "2026-12-30T02:02:37.417905+0000",
+    "modified": "2026-12-30T02:07:11.079395+0000",
+    "tableserver": 0,
+    "root": 0,
+    "session_timeout": 60,
+    "session_autoclose": 300,
+    "required_client_features": {},
+    "max_file_size": 1099511627776,
+    "max_xattr_size": 65536,
+    "last_failure": 0,
+    "last_failure_osd_epoch": 38,
+    "max_mds": 1,
+    "in": [
+     0
+    ],
+    "up": {
+     "mds_0": 4564
+    },
+    "failed": [],
+    "damaged": [],
+    "stopped": [],
+    "info": {
+     "gid_4564": {
+      "gid": 4564,
+      "name": "b",
+      "rank": 0,
+      "incarnation": 26,
+      "state": "up:active",
+      "state_seq": 8,
+      "join_fscid": -1
+     }
+    },
+    "data_pools": [
+     3
+    ],
+    "metadata_pool": 2,
+    "enabled": true,
+    "fs_name": "files",
+    "balancer": "",
+    "bal_rank_mask": "-1",
+    "standby_count_wanted": 1,
+    "qdb_leader": 4564,
+    "qdb_cluster": [
+     4564
+    ]
+   },
+   "id": 1
+  }
+ ]
+}

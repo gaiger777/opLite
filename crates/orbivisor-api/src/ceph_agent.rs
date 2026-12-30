@@ -9,6 +9,9 @@
 //!
 //! 계획 131-3: 클라이언트 키링에는 지금·다음·옛 세대의 키를 모두 쓰고, 쓴 가장 새 세대를 노드 상태 `ceph_key_gen`에 알린다(키
 //! 교체 Task가 모든 온라인 노드의 키링을 기다린다). 다른 쓰기가 상태를 덮어도 다음 맞추기에서 다시 알린다.
+//!
+//! 계획 194: CephFS가 있으면 같은 대표 노드가 RBD 클라이언트 키의 권한을 등록된 RBD 풀에 맞추고(손으로 만들어 등록한 풀도 되고, 뺀
+//! 풀은 닫힌다) MDS가 모자란 것을 상태 `fs_trouble`에 적는다.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,8 +19,8 @@ use std::time::Duration;
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_driver::ceph::{CephHost, is_managed, render_client_conf, render_conf};
-use orbivisor_types::ceph::{CEPH_NAME, CephNoout, CephPhase, CephSpec};
-use orbivisor_types::node::NodeSpec;
+use orbivisor_types::ceph::{CEPH_NAME, CephCluster, CephNoout, CephPhase, CephSpec};
+use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Kind;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -57,6 +60,7 @@ async fn run(
     mut shutdown: oneshot::Receiver<()>,
 ) {
     let mut watch: Option<Watch> = None;
+    let mut caps = None;
     loop {
         // 이번에 읽을 리소스 뒤의 변경을 놓치지 않게 먼저 구독한다.
         if watch.is_none() {
@@ -73,6 +77,7 @@ async fn run(
             Err(e) => tracing::warn!(error = %e, "the Ceph config sync panicked"),
         }
         sync_noout(&cluster, node, &host).await;
+        sync_fs(&cluster, node, &host, &mut caps).await;
         tokio::select! {
             _ = &mut shutdown => return,
             () = ceph_changed(&mut watch) => {}
@@ -81,7 +86,7 @@ async fn run(
     }
 }
 
-/// `Ceph` 리소스가 바뀔 때까지 기다린다. 구독이 끊기면 버리고 돌아가 다시 맞추게 한다. 구독이 없으면 잠시 뒤
+/// `Ceph` 리소스나 스토리지 풀이 바뀔 때까지 기다린다. 구독이 끊기면 버리고 돌아가 다시 맞추게 한다. 구독이 없으면 잠시 뒤
 /// 돌아가 다시 구독하게 한다.
 async fn ceph_changed(watch: &mut Option<Watch>) {
     let Some(w) = watch else {
@@ -91,10 +96,12 @@ async fn ceph_changed(watch: &mut Option<Watch>) {
         match w.next().await {
             Ok(
                 WatchEvent::Put {
-                    kind: Kind::Ceph, ..
+                    kind: Kind::Ceph | Kind::StoragePool,
+                    ..
                 }
                 | WatchEvent::Deleted {
-                    kind: Kind::Ceph, ..
+                    kind: Kind::Ceph | Kind::StoragePool,
+                    ..
                 },
             ) => return,
             Ok(WatchEvent::Reset { .. }) | Err(_) => {
@@ -168,7 +175,8 @@ fn sync(cluster: &Cluster, node: Uuid, host: &CephHost) -> Option<u32> {
     };
     let daemon = status.mons.iter().any(|m| m.node == node)
         || status.mgrs.contains(&node)
-        || status.osd_nodes.contains(&node);
+        || status.osd_nodes.contains(&node)
+        || status.mds.contains(&node);
     if !daemon {
         return written;
     }
@@ -195,6 +203,72 @@ fn sync(cluster: &Cluster, node: Uuid, host: &CephHost) -> Option<u32> {
     written
 }
 
+/// 이 노드가 Ceph 일을 대표로 하는 mon 노드(온라인 mon 노드 가운데 id가 가장 작은 노드)인지
+fn represents(ceph: &CephCluster, nodes: &[Node], me: Uuid) -> bool {
+    let online = |id: Uuid| nodes.iter().any(|n| n.id == id && n.status.online);
+    let mons = ceph.status.mons.iter().map(|m| m.node);
+    mons.filter(|id| online(*id)).min() == Some(me)
+}
+
+/// 대표 노드가 CephFS가 있는 Ceph를 맞춘다(계획 194): RBD 클라이언트 키의 권한(클라이언트 이름들, 등록된 풀들 — `applied`와 다를 때만)과
+/// 상태 `fs_trouble`. 실패는 로그만 남긴다(다음에 다시 한다).
+async fn sync_fs(
+    cluster: &Cluster,
+    me: Uuid,
+    host: &CephHost,
+    applied: &mut Option<(Vec<String>, Vec<String>)>,
+) {
+    if host.check_platform().is_err() {
+        return;
+    }
+    let (Ok(Some(ceph)), Ok((_, nodes))) = (
+        cluster.get_by_name::<CephSpec>(CEPH_NAME),
+        cluster.list::<NodeSpec>(),
+    ) else {
+        return;
+    };
+    let fs = match &ceph.status.fs {
+        Some(fs) if ceph.status.phase == CephPhase::Ready && represents(&ceph, &nodes, me) => fs,
+        _ => {
+            // 대표가 바뀌는 사이에 다른 노드가 바꿨을 수 있다.
+            *applied = None;
+            return;
+        }
+    };
+    match crate::ceph::managed_rbd_pools(cluster, host) {
+        Ok(pools) => {
+            let mut pools: Vec<String> = pools.into_iter().map(|(_, ceph)| ceph).collect();
+            pools.sort();
+            let wanted = (crate::ceph_fs::rbd_entities(&ceph.spec.keys), pools);
+            if applied.as_ref() != Some(&wanted) {
+                match host.narrow_rbd_clients(&wanted.0, &wanted.1).await {
+                    Ok(()) => *applied = Some(wanted),
+                    Err(e) => tracing::warn!(error = %e, "cannot limit the RBD client key"),
+                }
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "cannot read the storage pools"),
+    }
+    if ceph.spec.keys.fs.is_none() {
+        return;
+    }
+    match host.fs_trouble(fs).await {
+        Ok(trouble) if trouble != ceph.status.fs_trouble => {
+            let written = crate::tasks::update_ceph_status(cluster, move |s| {
+                let changed = s.fs_trouble != trouble;
+                s.fs_trouble = trouble;
+                changed
+            })
+            .await;
+            if let Err(e) = written {
+                tracing::warn!(error = %e, "cannot record the Ceph file system state");
+            }
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "cannot read the Ceph file system state"),
+    }
+}
+
 /// 이 노드가 noout을 맞추는 mon 노드(온라인 mon 노드 가운데 id가 가장 작은 노드)면 유지보수 중인 OSD 노드의 CRUSH 호스트에
 /// noout을 걸고, 유지보수가 끝난(또는 빠진) 노드의 것은 푼다. 걸기 전에 상태에 적고(멈춰도 풀 것을 잊지 않게) 푼 뒤에
 /// 지운다. 실패는 로그만 남긴다(다음에 다시 한다). 모든 노드가 `ceph-maintenance`를 알아야 한다(옛 노드는 이 칸을 지운다).
@@ -211,14 +285,7 @@ async fn sync_noout(cluster: &Cluster, me: Uuid, host: &CephHost) {
     let Ok((_, nodes)) = cluster.list::<NodeSpec>() else {
         return;
     };
-    let leader = ceph
-        .status
-        .mons
-        .iter()
-        .filter(|m| nodes.iter().any(|n| n.id == m.node && n.status.online))
-        .map(|m| m.node)
-        .min();
-    if leader != Some(me) {
+    if !represents(&ceph, &nodes, me) {
         return;
     }
     if !crate::cluster::missing_feature(cluster, orbivisor_types::node::CEPH_MAINTENANCE)

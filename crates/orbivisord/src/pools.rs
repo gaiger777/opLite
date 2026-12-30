@@ -1658,7 +1658,24 @@ impl Pools {
         }
         self.measure_data(&usable, &mut states).await;
         if self.mount_supported {
-            self.unmount_unused(&pools, &usable, &mounted)?;
+            let old_user = |p: &StoragePool| {
+                let PoolBackend::Cephfs { user, .. } = &p.spec.backend else {
+                    return false;
+                };
+                let dir = self.mount_root.join(p.id.to_string());
+                let mounted = orbivisor_driver::mounts::cephfs_user(&mountinfo, &dir);
+                let user = user
+                    .as_deref()
+                    .unwrap_or(orbivisor_driver::RBD_DEFAULT_USER);
+                mounted.is_some_and(|m| m != user)
+            };
+            // 계획 194 키 교체: 사용자가 바뀐 CephFS는 유지보수 중에 떼고(쓰는 VM이 없을 때) 다음 tick이 새 사용자로 마운트한다.
+            let keep: Vec<&StoragePool> = usable
+                .iter()
+                .copied()
+                .filter(|p| !(me.spec.maintenance && old_user(p)))
+                .collect();
+            self.unmount_unused(&pools, &keep, &mounted)?;
         }
         for (name, state) in &states {
             if me.status.pools.get(name).map(|s| (s.ready, &s.error))
@@ -2297,7 +2314,7 @@ impl Pools {
                     self.unmounting.remove(&dir);
                     match result {
                         Ok(()) => {
-                            tracing::info!(dir = %dir.display(), "unmounted a pool no longer used on this node");
+                            tracing::info!(dir = %dir.display(), "unmounted a pool");
                             self.umount_errors.remove(&dir);
                         }
                         Err(e) => {
@@ -2599,8 +2616,8 @@ mod tests {
     #[derive(Default)]
     struct FakeMount {
         mounted: Mutex<BTreeSet<PathBuf>>,
-        /// `mounted` 가운데 CephFS
-        ceph_mounts: Mutex<BTreeSet<PathBuf>>,
+        /// `mounted` 가운데 CephFS와 그 사용자
+        ceph_mounts: Mutex<BTreeMap<PathBuf, String>>,
         calls: Mutex<Vec<String>>,
         mount_error: Mutex<Option<String>>,
         /// 참이면 확인이 풀릴 때까지 멈춘다(멈춘 NFS 서버).
@@ -2679,9 +2696,9 @@ mod tests {
         fn mountinfo(&self) -> std::io::Result<String> {
             let ceph = self.ceph_mounts.lock().unwrap();
             let line = |p: &PathBuf| {
-                let what = match ceph.contains(p) {
-                    true => format!("ceph orbivisor-fs@{CEPH_FSID}.files=/ rw,secret=<hidden>"),
-                    false => "nfs4 nas:/srv rw".into(),
+                let what = match ceph.get(p) {
+                    Some(user) => format!("ceph {user}@{CEPH_FSID}.files=/ rw,secret=<hidden>"),
+                    None => "nfs4 nas:/srv rw".into(),
                 };
                 format!("40 22 0:45 / {} rw - {what}\n", p.display())
             };
@@ -2704,7 +2721,8 @@ mod tests {
             }
             let dir = PathBuf::from(args.last().unwrap().as_ref());
             if args[1] == "ceph" {
-                self.ceph_mounts.lock().unwrap().insert(dir.clone());
+                let user = args[4].split('@').next().unwrap().to_string();
+                self.ceph_mounts.lock().unwrap().insert(dir.clone(), user);
             }
             self.mounted.lock().unwrap().insert(dir);
             Ok(())
@@ -5368,6 +5386,46 @@ mod tests {
             .unwrap();
         s.pools.settle().await;
         assert_eq!(s.fake.calls(), [format!("umount {target}")]);
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 계획 194 키 교체: 풀의 사용자가 바뀌어도 쓰던 마운트는 그대로 두고, 노드가 유지보수 중이면 새 사용자로 다시 마운트한다.
+    #[tokio::test]
+    async fn cephfs_is_mounted_again_with_the_new_key_in_maintenance() {
+        let mut s = setup().await;
+        let files = s.pool("files", cephfs("/c/ceph.conf"), vec![]).await;
+        s.pools.settle().await;
+        s.fake.calls();
+        let pool = s.cluster.get::<StoragePoolSpec>(files.id).unwrap().unwrap();
+        let mut spec = pool.spec.clone();
+        let PoolBackend::Cephfs { user, .. } = &mut spec.backend else {
+            panic!("not cephfs");
+        };
+        *user = Some("orbivisor-fs-1".into());
+        s.cluster
+            .update_spec(pool.id, Some(pool.revision), pool.labels.clone(), &spec)
+            .await
+            .unwrap();
+        s.pools.settle().await;
+        assert_eq!(s.fake.calls(), Vec::<String>::new());
+
+        let node = s.cluster.get::<NodeSpec>(s.node).unwrap().unwrap();
+        let mut spec = node.spec.clone();
+        spec.maintenance = true;
+        s.cluster
+            .update_spec(node.id, Some(node.revision), node.labels.clone(), &spec)
+            .await
+            .unwrap();
+        // 떼기, 그다음 마운트
+        s.pools.settle().await;
+        s.pools.settle().await;
+        let calls = s.fake.calls();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(calls[0].starts_with("umount "), "{calls:?}");
+        assert!(calls[1].contains(" orbivisor-fs-1@.files=/ "), "{calls:?}");
+        assert!(s.states()["files"].ready);
+        s.pools.settle().await;
+        assert_eq!(s.fake.calls(), Vec::<String>::new());
         s.cluster.shutdown().await.unwrap();
     }
 

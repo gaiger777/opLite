@@ -196,6 +196,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_fc() {
         require_feature(&state.cluster, orbivisor_types::node::FC_SAN)?;
     }
+    // CephFS 조건(계획 194)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_ceph_fs() {
+        require_feature(&state.cluster, orbivisor_types::node::CEPH_FS)?;
+    }
     // 메모리 회수 지표(계획 188)도 옛 노드가 풀지 못한다.
     if spec.condition.is_memory_reclaim() {
         require_feature(&state.cluster, orbivisor_types::node::MEMORY_RECLAIM)?;

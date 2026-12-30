@@ -975,9 +975,13 @@ impl Run<'_> {
         self.check().await?;
         if upgrade {
             self.stage("upgrading-packages").await;
+            let mut packages = self.host.options().packages.clone();
+            if self.status().mds.contains(&self.me.id) {
+                packages.push(orbivisor_driver::ceph::fs::MDS_PACKAGE.into());
+            }
             let version = self
                 .host
-                .upgrade_packages(&self.host.options().packages)
+                .upgrade_packages(&packages)
                 .await
                 .map_err(|e| self.install_failed(e))?;
             tracing::info!(release = %version.release(), "Ceph packages upgraded");
@@ -995,6 +999,7 @@ impl Run<'_> {
                 }
                 CephDaemon::Mds => {
                     self.stage("restarting-mds").await;
+                    let name = orbivisor_types::ceph::mds_name(&name);
                     self.host.restart_daemon(*daemon, &name).await
                 }
                 CephDaemon::Osd => {
@@ -1019,7 +1024,7 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// `ceph-rolling-restart`(mon 노드에서 돈다): mon 노드마다 → mgr 노드마다 → OSD 노드마다 한 노드씩 다시 켠다. mon 뒤에는
+    /// `ceph-rolling-restart`(mon 노드에서 돈다): mon 노드마다 → mgr 노드마다 → OSD 노드마다 → MDS 노드마다 한 노드씩 다시 켠다. mon 뒤에는
     /// 정족수가 다 설 때까지, OSD 노드 뒤에는 PG가 모두 active+clean이 될 때까지 기다린다. OSD 노드는 그동안 그 CRUSH
     /// 호스트에 `noout`을 건다(유지보수로 Orbivisor가 건 것은 그대로 둔다). 실패하면 그 자리에서 멈춘다 — 다시 하면
     /// 처음부터(이미 켠 노드도 다시) 한다.
@@ -1103,6 +1108,7 @@ impl Run<'_> {
             self.stage("waiting-for-clean").await;
             self.wait_clean().await?;
         }
+        self.restart_mds(&nodes, upgrade, &mut upgraded).await?;
         if upgrade {
             let version = self.host.ceph_version().await.map_err(|e| e.to_string())?;
             let release = version.release();

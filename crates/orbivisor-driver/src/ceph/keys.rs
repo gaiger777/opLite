@@ -86,10 +86,11 @@ impl CephHost {
         parse_sessions(&out, entity).map_err(CephError::Command)
     }
 
-    /// 세대 `generation`의 클라이언트 이름을 지운다(없으면 Ceph가 그대로 성공한다).
-    pub async fn delete_client(&self, generation: u32) -> Result<(), CephError> {
-        let entity = format!("client.{}", client_id(generation));
-        self.ceph(&["auth", "del", &entity]).await.map(|_| ())
+    /// 클라이언트 `client`(`client.` 없는 이름)를 지운다(없으면 Ceph가 그대로 성공한다).
+    pub async fn delete_client(&self, client: &str) -> Result<(), CephError> {
+        self.ceph(&["auth", "del", &format!("client.{client}")])
+            .await
+            .map(|_| ())
     }
 }
 
@@ -157,7 +158,7 @@ mod tests {
         let host = CephHost::new(peek.clone(), paths, CephOptions::default());
         host.import_client_key(2, "SECRET", None).await.unwrap();
         assert!(!file.exists());
-        host.delete_client(0).await.unwrap();
+        host.delete_client("orbivisor").await.unwrap();
         let seen = peek.seen.lock().unwrap().clone();
         let (line, mode, text) = &seen[0];
         assert_eq!(

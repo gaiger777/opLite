@@ -1667,3 +1667,214 @@ async fn new_rbd_pools_are_added_to_the_narrow_key() {
         h.fake.calls()
     );
 }
+
+/// 파일 시스템 키가 있는 Ceph(지금 세대 0)
+async fn with_fs_key(c: &Ceph, status: CephStatus) -> Uuid {
+    let id = c.create(status).await;
+    let ceph = c.env.cluster.get_by_name::<CephSpec>(CEPH_NAME);
+    let ceph = ceph.unwrap().unwrap();
+    let mut spec = ceph.spec.clone();
+    spec.keys.fs = Some(orbivisor_types::ceph::CephFsKeys {
+        key: "AQfs".into(),
+        ..Default::default()
+    });
+    let labels = ceph.labels.clone();
+    c.env
+        .cluster
+        .update_spec(ceph.id, Some(ceph.revision), labels, &spec)
+        .await
+        .unwrap();
+    id
+}
+
+fn fs_pool() -> orbivisor_types::storage::StoragePool {
+    let spec = serde_json::from_value(serde_json::json!({
+        "backend": {"kind": "cephfs", "fs": "files", "user": "orbivisor-fs"}, "shared": true,
+    }))
+    .unwrap();
+    Resource::new("files", spec)
+}
+
+/// 차례 재시작(계획 194): MDS는 맨 뒤이고, 한 노드가 다시 standby가 되어야 끝난다. 꾸러미에 `ceph-mds`가 든다.
+#[tokio::test]
+async fn rolling_restart_ends_with_the_metadata_servers() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_fs(h);
+    h.fake.reply(
+        &format!("{C}quorum_status"),
+        CmdOutput::ok(r#"{"quorum_names":["node1"],"monmap":{"mons":[{"name":"node1","public_addrs":{"addrvec":[{"type":"v2","addr":"127.0.0.1:3300"}]}}]}}"#),
+    );
+    for (cmd, file) in [
+        ("status", "status-ok.json"),
+        ("mgr dump", "mgr-dump.json"),
+        ("osd df", "osd-df.json"),
+        ("df", "df.json"),
+        ("osd metadata", "osd-metadata.json"),
+    ] {
+        let out = std::fs::read(format!("../orbivisor-driver/src/ceph/fixtures/{file}")).unwrap();
+        h.fake.reply(&format!("{C}{cmd}"), CmdOutput::ok(out));
+    }
+    let me = c.env.node;
+    let mut ready = c.ready();
+    ready.mons = vec![mon(me, "node1", "127.0.0.1")];
+    ready.mgrs = vec![me];
+    ready.mds = vec![me];
+    ready.fs = Some("files".into());
+    let id = with_fs_key(&c, ready).await;
+    let task = c
+        .run(TaskOp::CephRollingRestart { upgrade: true }, id)
+        .await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let restarts: Vec<String> = h
+        .fake
+        .calls()
+        .into_iter()
+        .filter(|l| l.starts_with("systemctl restart"))
+        .collect();
+    assert_eq!(
+        restarts,
+        [
+            "systemctl restart ceph-mon@node1",
+            "systemctl restart ceph-mgr@node1",
+            "systemctl restart ceph-mds@node1",
+        ]
+    );
+    let upgrades: Vec<String> = h
+        .fake
+        .calls()
+        .into_iter()
+        .filter(|l| l.contains("--only-upgrade"))
+        .collect();
+    assert_eq!(upgrades.len(), 1, "{upgrades:?}");
+    assert!(upgrades[0].ends_with(" ceph-mds"), "{upgrades:?}");
+}
+
+/// 키 교체(계획 194): 마운트 키도 새 이름으로 만들어 노드의 비밀 파일에 쓰고 풀의 사용자를 바꾼다. 옛 마운트 이름의 세션이 있으면
+/// 옛 키를 지우지 않는다.
+#[tokio::test]
+async fn rotating_the_client_key_also_rotates_the_mount_key() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_fs(h);
+    let mut ready = c.ready();
+    ready.fs = Some("files".into());
+    let id = with_fs_key(&c, ready).await;
+    c.env.cluster.create(&fs_pool()).await.unwrap();
+    // 풀의 conf는 관리 conf다.
+    let pool = c.env.cluster.get_by_name::<StoragePoolSpec>("files");
+    let pool = pool.unwrap().unwrap();
+    let mut spec = pool.spec.clone();
+    let PoolBackend::Cephfs { conf, .. } = &mut spec.backend else {
+        panic!("{:?}", spec.backend);
+    };
+    *conf = Some(h.path("etc/orbivisor/ceph/ceph.conf").display().to_string());
+    let labels = pool.labels.clone();
+    c.env
+        .cluster
+        .update_spec(pool.id, Some(pool.revision), labels, &spec)
+        .await
+        .unwrap();
+    let agent = CephAgent::spawn(c.env.cluster.clone(), c.env.node, h.host.clone());
+    let secret = |id: &str| h.path(&format!("etc/orbivisor/ceph/ceph.client.{id}.secret"));
+    assert_eq!(
+        wait_file(&secret("orbivisor-fs"), "AQfs").await.trim(),
+        "AQfs"
+    );
+
+    let task = c.run(TaskOp::CephKeyRotate { generation: 1 }, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let ceph = c.env.cluster.get_by_name::<CephSpec>(CEPH_NAME);
+    let fs = ceph.unwrap().unwrap().spec.keys.fs.unwrap();
+    assert!(fs.next.is_none() && fs.key != "AQfs", "{fs:?}");
+    assert_eq!((fs.old[0].generation, fs.old[0].key.as_str()), (0, "AQfs"));
+    wait_file(&secret("orbivisor-fs-1"), &fs.key).await;
+    assert_eq!(h.count(&format!("{C}auth import")), 2);
+    let pool = c.env.cluster.get_by_name::<StoragePoolSpec>("files");
+    let PoolBackend::Cephfs { user, .. } = pool.unwrap().unwrap().spec.backend else {
+        panic!("not cephfs");
+    };
+    assert_eq!(user.as_deref(), Some("orbivisor-fs-1"));
+
+    h.fake.reply(
+        &format!("{C}tell mon.node0 sessions"),
+        CmdOutput::ok(
+            r#"[{"entity_name":"client.orbivisor-fs","addrs":{"addrvec":[{"addr":"10.0.0.5:0"}]}}]"#,
+        ),
+    );
+    let task = c.run(TaskOp::CephKeyRevoke { force: false }, id).await;
+    assert!(
+        error(&task).contains("client.orbivisor-fs (10.0.0.5:0)")
+            && error(&task).contains("maintenance"),
+        "{task}"
+    );
+    assert_eq!(h.count(&format!("{C}auth del")), 0);
+    h.fake
+        .reply(&format!("{C}tell mon.node0 sessions"), CmdOutput::ok("[]"));
+    let task = c.run(TaskOp::CephKeyRevoke { force: false }, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(h.count(&format!("{C}auth del client.orbivisor-fs")), 1);
+    let ceph = c.env.cluster.get_by_name::<CephSpec>(CEPH_NAME);
+    let keys = ceph.unwrap().unwrap().spec.keys;
+    assert!(keys.client_old.is_empty() && keys.fs.unwrap().old.is_empty());
+    // 지운 세대의 비밀 파일은 노드에서도 지워진다.
+    let deadline = Instant::now() + WAIT;
+    while secret("orbivisor-fs").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the old secret file is still there"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    agent.shutdown().await;
+}
+
+/// 에이전트(계획 194): 등록된 RBD 풀이 바뀌면 RBD 키의 권한을 다시 맞추고, MDS가 모자라면 상태에 적었다가 돌아오면 지운다.
+#[tokio::test]
+async fn the_agent_keeps_caps_and_the_file_system_state() {
+    use orbivisor_types::ceph::CephFsTrouble;
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_fs(h);
+    let dump = include_str!("../../orbivisor-driver/src/ceph/fixtures/fs-dump.json");
+    let alone = {
+        let mut dump: serde_json::Value = serde_json::from_str(dump).unwrap();
+        dump["standbys"] = serde_json::json!([]);
+        dump.to_string()
+    };
+    h.fake.reply(&format!("{C}fs dump"), CmdOutput::ok(alone));
+    let me = c.env.node;
+    let mut ready = c.ready();
+    ready.mons = vec![mon(me, "node1", "127.0.0.1")];
+    ready.fs = Some("files".into());
+    with_fs_key(&c, ready).await;
+    let agent = CephAgent::spawn(c.env.cluster.clone(), me, h.host.clone());
+    let until = async |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + WAIT;
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}: {:?}", h.fake.calls());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let caps = |tail: &str| h.count(&format!("{C}auth caps client.orbivisor {tail}"));
+    until("no pool", &|| caps("mon profile rbd") == 1).await;
+    until("trouble", &|| {
+        c.ceph().fs_trouble == Some(CephFsTrouble::NoStandby)
+    })
+    .await;
+
+    h.fake.reply(&format!("{C}fs dump"), CmdOutput::ok(dump));
+    let spec = serde_json::from_value(serde_json::json!({
+        "backend": {"kind": "rbd", "pool": "vms", "user": "orbivisor",
+                    "conf": h.path("etc/orbivisor/ceph/ceph.conf")}, "shared": true,
+    }))
+    .unwrap();
+    let pool: orbivisor_types::storage::StoragePool = Resource::new("vms", spec);
+    c.env.cluster.create(&pool).await.unwrap();
+    until("the new pool", &|| {
+        caps("mon profile rbd osd profile rbd pool=vms mgr profile rbd pool=vms") == 1
+    })
+    .await;
+    until("healthy", &|| c.ceph().fs_trouble.is_none()).await;
+    agent.shutdown().await;
+}

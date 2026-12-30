@@ -617,4 +617,4 @@
 # 계획 193: SAML 영역과 SCIM(영역 종류 saml, RealmSpec.scim, UserSpec.scim, ScimGroup — 모든 노드에 saml-scim이 있을 때만 저장한다) → 같은 번호
 1 0f8bfc63c5443c1a4811089fadd4100f5e35afef84a5329c62a074d92a1ff2ac
 # 계획 194: CephFS 풀과 메타데이터 서버(풀 종류 cephfs, Ceph의 fs 키·mds·fs 상태, 그 Task — 모든 노드에 ceph-fs가 있을 때만 저장한다) → 같은 번호
-1 66a9601e3d72bc9b13fb23173f830daa093d1bbab6f2acaa91ca6b6cdc43b324
+1 5694ee582b423007333a3f33d9ed1c0027b987698d420a4b86a907761ae1476b

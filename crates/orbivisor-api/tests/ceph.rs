@@ -1121,6 +1121,7 @@ async fn removing_a_ceph_node_forgets_its_daemons() {
     status.mons.push(mon(dead, "dead", "127.0.0.4"));
     status.mgrs.push(dead);
     status.osd_nodes = vec![dead, c.env.node];
+    status.mds = vec![dead, c.env.node];
     c.create(status).await;
 
     let (code, body) = c.admin.delete("/nodes/dead").await;
@@ -1139,12 +1140,14 @@ async fn removing_a_ceph_node_forgets_its_daemons() {
             "node \"dead\" had Ceph OSDs; they stay in Ceph as down until you remove them by hand \
              (ceph osd purge ID --yes-i-really-mean-it)",
             "node \"dead\" ran a Ceph manager; remove its key by hand with: ceph auth del mgr.dead",
+            "node \"dead\" ran a Ceph metadata server; remove its key by hand with: ceph auth del mds.dead",
         ]
     );
     let status = c.ceph().unwrap().status;
     assert_eq!(status, {
         let mut want = c.ready();
         want.osd_nodes = vec![c.env.node];
+        want.mds = vec![c.env.node];
         want
     });
 
@@ -1911,4 +1914,79 @@ async fn the_last_mds_cannot_be_removed_while_the_file_system_exists() {
         c.audit_detail("DELETE /ceph/mds/{node}").await.as_deref(),
         Some("ceph mds remove node2 (force)")
     );
+}
+
+/// 계획 194: MDS만 있는 노드도 유지보수 전에 묻는다. 이어받을 MDS가 없으면(다른 MDS 노드가 유지보수 중이어도) 묻기 전에 거절한다.
+#[tokio::test]
+async fn maintenance_of_a_metadata_server_node() {
+    let c = Ceph::start().await;
+    c.report();
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, true).await;
+    let node3 = add_node(&c.env, "node3", "127.0.0.3:1", false, true).await;
+    let mut status = c.ready();
+    status.mds = vec![node2, node3];
+    status.fs = Some("files".into());
+    c.create(status).await;
+    let maintain = async |node: Uuid| {
+        let path = format!("/nodes/{node}/maintenance");
+        c.admin.post(&path, json!({ "enabled": true })).await
+    };
+    let ask = "ceph --connect-timeout 10 mds ok-to-stop";
+    c.fake.reply(
+        ask,
+        CmdOutput::fail(
+            16,
+            "Error EBUSY: one or more filesystems is currently degraded\n",
+        ),
+    );
+    let (code, body) = maintain(node2).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_not_ok_to_stop");
+    assert!(message(&body).contains("degraded"), "{body}");
+    c.fake.reply(ask, CmdOutput::ok(""));
+    let (code, body) = maintain(node2).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(c.count(&format!("{ask} node2")), 2);
+    // node2가 유지보수 중이면 node3은 남은 하나다.
+    let (code, body) = maintain(node3).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert!(
+        message(&body).contains("no other metadata server"),
+        "{body}"
+    );
+    assert_eq!(c.count(&format!("{ask} node3")), 0);
+}
+
+/// 계획 194: 상태에 파일 시스템의 MDS와 사용량이 있다. 파일 시스템이 없으면 `ceph fs status`를 부르지 않는다.
+#[tokio::test]
+async fn the_status_includes_the_file_system() {
+    let c = Ceph::start().await;
+    c.report();
+    let fs_status = "ceph --connect-timeout 10 fs status files";
+    c.fake.reply(
+        fs_status,
+        CmdOutput::ok(include_bytes!(
+            "../../orbivisor-driver/src/ceph/fixtures/fs-status.json"
+        )),
+    );
+    let mut status = c.ready();
+    c.create(status.clone()).await;
+    let (code, body) = c.admin.get("/ceph/status?refresh=true").await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body.get("fs"), None, "{body}");
+    assert_eq!(c.count(fs_status), 0);
+    status.fs = Some("files".into());
+    c.set_status(status).await;
+    let mut ceph = c.ceph().unwrap();
+    ceph.spec.keys.fs = Some(orbivisor_types::ceph::CephFsKeys::default());
+    let labels = ceph.labels.clone();
+    c.env
+        .cluster
+        .update_spec(ceph.id, Some(ceph.revision), labels, &ceph.spec)
+        .await
+        .unwrap();
+    let (code, body) = c.admin.get("/ceph/status?refresh=true").await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["fs"]["active"], "b", "{body}");
+    assert_eq!(body["fs"]["standby"], json!(["a"]), "{body}");
 }

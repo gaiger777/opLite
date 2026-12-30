@@ -681,6 +681,11 @@ pub enum AlertCondition {
     UsbDisconnected,
     /// 링크가 있던 FC HBA 포트가 끊김(계획 189 — 기능 `fc-san`, 리더가 노드 상태 `san.fc`로 평가, 대상 노드). 값 글은 끊긴 포트들
     NodeFcPortDown,
+    /// Orbivisor가 만든 CephFS에 active MDS가 없음(계획 194 — 기능 `ceph-fs`, 리더가 Ceph 상태 `fs_trouble`로 평가, 대상 풀): 그 풀의
+    /// 읽기·쓰기가 모두 멈춘다. 값 글은 MDS 노드들
+    CephFsDown,
+    /// 그 CephFS에 standby MDS가 없음(계획 194, 리더, 대상 풀): active MDS의 노드가 죽으면 풀이 멈춘다. 값 글은 까닭
+    CephFsNoStandby,
 }
 
 /// 자동 교체 계열 끝을 미리 알리는 기간(초, `remote_token_expiring`)
@@ -983,6 +988,8 @@ impl AlertCondition {
             Self::AuditRetentionShort => "audit_retention_short",
             Self::UsbDisconnected => "usb_disconnected",
             Self::NodeFcPortDown => "node_fc_port_down",
+            Self::CephFsDown => "ceph_fs_down",
+            Self::CephFsNoStandby => "ceph_fs_no_standby",
             Self::FtUnprotected => "ft_unprotected",
             Self::FtFailover => "ft_failover",
             Self::FtSeedFailed => "ft_seed_failed",
@@ -1426,6 +1433,16 @@ impl AlertCondition {
         matches!(self, Self::NodeFcPortDown)
     }
 
+    /// 계획 194 조건(기능 `ceph-fs`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_ceph_fs(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_ceph_fs());
+        }
+        matches!(self, Self::CephFsDown | Self::CephFsNoStandby)
+    }
+
     /// 계획 143-5b 조건(기능 `security-advisories`)인지. 트리면 잎 가운데 하나라도
     pub fn is_security_advisory(&self) -> bool {
         if self.is_tree() {
@@ -1505,7 +1522,9 @@ impl AlertCondition {
             | Self::FtFailover
             | Self::FtSeedFailed
             | Self::UsbDisconnected
-            | Self::NodeFcPortDown => Evaluator::Leader,
+            | Self::NodeFcPortDown
+            | Self::CephFsDown
+            | Self::CephFsNoStandby => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1592,9 +1611,11 @@ impl AlertCondition {
             | Self::FtFailover
             | Self::FtSeedFailed
             | Self::UsbDisconnected => SubjectKind::Vm,
-            Self::PoolUsage { .. } | Self::PoolLockHostConflict | Self::PoolPathDown => {
-                SubjectKind::Pool
-            }
+            Self::PoolUsage { .. }
+            | Self::PoolLockHostConflict
+            | Self::PoolPathDown
+            | Self::CephFsDown
+            | Self::CephFsNoStandby => SubjectKind::Pool,
             Self::TaskFailed { .. } | Self::HaRecovery => SubjectKind::Task,
             Self::BackupJobFailed => SubjectKind::BackupJob,
             Self::BackupVerifyFailed | Self::BackupSuspicious => SubjectKind::Backup,
@@ -1673,6 +1694,8 @@ impl AlertCondition {
                 AlertCondition::CertificateRenewFailed { .. }
                     | AlertCondition::PoolLockHostConflict
                     | AlertCondition::PoolPathDown
+                    | AlertCondition::CephFsDown
+                    | AlertCondition::CephFsNoStandby
             )
             || (self.is_sdn() && self.subject_kind() != SubjectKind::Node)
     }
@@ -3421,6 +3444,15 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-node-fc-port-down",
             rule(AlertCondition::NodeFcPortDown, Severity::Warning, 60),
         ),
+        // 계획 194: CephFS의 active MDS가 1분, standby MDS가 5분 내내 없음(기능 `ceph-fs`). 데몬을 다시 켜는 사이에는 울리지 않는다.
+        (
+            "default-ceph-fs-down",
+            rule(AlertCondition::CephFsDown, Severity::Critical, 60),
+        ),
+        (
+            "default-ceph-fs-no-standby",
+            rule(AlertCondition::CephFsNoStandby, Severity::Warning, 300),
+        ),
         // 계획 188: 되찾은 메모리를 5분 내내 되읽는 VM(기능 `memory-reclaim`). 보장 메모리를 올리거나 옮길 때다.
         (
             "default-vm-memory-refault",
@@ -3509,6 +3541,36 @@ mod tests {
             .find(|(n, _)| *n == "default-node-fc-port-down")
             .unwrap();
         assert_eq!((spec.severity, spec.for_secs), (Severity::Warning, 60));
+    }
+
+    /// 계획 194: CephFS 조건은 리더가 풀마다 보고 기능 `ceph-fs`이며 노드 거르기를 받지 않는다.
+    #[test]
+    fn ceph_fs_conditions() {
+        for (kind, name, severity, secs) in [
+            (
+                "ceph_fs_down",
+                "default-ceph-fs-down",
+                Severity::Critical,
+                60,
+            ),
+            (
+                "ceph_fs_no_standby",
+                "default-ceph-fs-no-standby",
+                Severity::Warning,
+                300,
+            ),
+        ] {
+            let c: AlertCondition = serde_json::from_value(json!({ "kind": kind })).unwrap();
+            assert_eq!(c.kind(), kind);
+            assert_eq!(c.evaluator(), Evaluator::Leader);
+            assert_eq!(c.subject_kind(), SubjectKind::Pool);
+            assert!(c.is_ceph_fs() && c.forbids_nodes() && !c.is_fc() && !c.is_event());
+            let (_, spec) = default_safety_rules()
+                .into_iter()
+                .find(|(n, _)| *n == name)
+                .unwrap();
+            assert_eq!((spec.severity, spec.for_secs), (severity, secs));
+        }
     }
 
     /// 계획 188: 되읽기 지표는 기능 `memory-reclaim`이다.
@@ -4082,7 +4144,7 @@ mod tests {
             }
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 57);
+        assert_eq!(rules.len(), 59);
         assert_eq!(
             rules
                 .iter()
@@ -4117,6 +4179,7 @@ mod tests {
             || s.condition.is_ft()
             || s.condition.is_usb()
             || s.condition.is_fc()
+            || s.condition.is_ceph_fs()
             || s.condition.is_memory_reclaim()
             || *n == "default-node-memory-low"
             || PLAN79_DEFAULT_RULES.contains(n)

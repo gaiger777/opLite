@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use orbivisor_types::ceph::{
-    CLIENT_ID, CephKeys, CephReport, DiskState, MIN_MAJOR, NodeDisk, client_id,
+    CLIENT_ID, CephKeys, CephReport, DiskState, MIN_MAJOR, NodeDisk, client_id, fs_client_id,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -513,10 +513,12 @@ impl CephHost {
     }
 
     /// 클라이언트 설정(`conf`는 [`render_client_conf`](super::render_client_conf)의 결과)과 클라이언트
-    /// 키링(0600 — 지금·다음·옛 세대의 키를 모두, 계획 131-3)을 쓴다. 둘 다 같으면 `false`다.
+    /// 키링(0600 — 지금·다음·옛 세대의 키를 모두, 계획 131-3)을 쓴다. CephFS 마운트 키(계획 194)는 세대마다 따로
+    /// `ceph.client.{id}.secret`(0600, 키만)에 쓴다 — RBD 키링은 QEMU도 읽는다. 모두 같으면 `false`다.
     pub fn write_client(&self, conf: &str, keys: &CephKeys) -> Result<bool, CephError> {
         let keyed = keys.client_keys();
-        for (_, key) in &keyed {
+        let mounts = keys.fs_keys();
+        for (_, key) in keyed.iter().chain(&mounts) {
             opened(key)?;
         }
         let entries: Vec<(String, &str)> = keyed
@@ -528,10 +530,32 @@ impl CephHost {
             .map(|(entity, key)| (entity.as_str(), *key, &[] as &[(&str, &str)]))
             .collect();
         let keyring = render_keyring(&entries);
-        let a = write_file(&self.client_keyring(), keyring.as_bytes(), 0o600)?;
-        let b = write_file(&self.client_conf(), conf.as_bytes(), 0o644)?;
+        let mut changed = write_file(&self.client_keyring(), keyring.as_bytes(), 0o600)?;
+        changed |= write_file(&self.client_conf(), conf.as_bytes(), 0o644)?;
+        changed |= self.write_mount_secrets(&mounts)?;
         *self.client_id.lock().unwrap_or_else(|e| e.into_inner()) = client_id(keys.client_gen);
-        Ok(a || b)
+        Ok(changed)
+    }
+
+    /// CephFS 마운트 키(세대, 키)의 비밀 파일을 쓰고, 여기 없는 세대의 파일(`ceph.client.orbivisor-fs….secret`)은 지운다.
+    fn write_mount_secrets(&self, mounts: &[(u32, &str)]) -> Result<bool, CephError> {
+        let dir = &self.paths.client_dir;
+        let mut changed = false;
+        let mut names = Vec::new();
+        for (generation, key) in mounts {
+            let name = format!("ceph.client.{}.secret", fs_client_id(*generation));
+            changed |= write_file(&dir.join(&name), format!("{key}\n").as_bytes(), 0o600)?;
+            names.push(name);
+        }
+        let ours = format!("ceph.client.{}", fs_client_id(0));
+        for entry in std::fs::read_dir(dir)?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&ours) && name.ends_with(".secret") && !names.contains(&name) {
+                std::fs::remove_file(entry.path())?;
+                changed = true;
+            }
+        }
+        Ok(changed)
     }
 
     /// mon·mgr 노드의 admin 키링(`/etc/ceph/ceph.client.admin.keyring`, 0600)
@@ -1156,7 +1180,7 @@ impl CephHost {
         self.ceph(&all).await
     }
 
-    async fn ceph_read(&self, args: &[&str]) -> Result<Vec<u8>, CephError> {
+    pub(super) async fn ceph_read(&self, args: &[&str]) -> Result<Vec<u8>, CephError> {
         let mut all = args.to_vec();
         all.extend(["--format", "json"]);
         self.ceph_with(&all, REPORT_TIMEOUT).await
@@ -1863,6 +1887,29 @@ mod tests {
              [client.orbivisor]\n\tkey = AQclient\n"
         );
         assert_eq!(*env.host.client_id.lock().unwrap(), "orbivisor-1");
+        // 계획 194: 마운트 키는 세대마다 비밀 파일(0600, 키만)이고, 빠진 세대의 파일은 지운다. RBD 키링에는 없다.
+        let secret = |id: &str| env.path(&format!("etc/orbivisor/ceph/ceph.client.{id}.secret"));
+        let mut with_fs = rotating.clone();
+        with_fs.fs = Some(orbivisor_types::ceph::CephFsKeys {
+            key: "AQmount".into(),
+            next: Some("AQmount2".into()),
+            old: Vec::new(),
+        });
+        std::fs::write(secret("orbivisor-fs"), "AQstale").unwrap();
+        std::fs::write(secret("someone"), "AQhand").unwrap();
+        assert!(env.host.write_client(&client, &with_fs).unwrap());
+        assert!(!env.host.write_client(&client, &with_fs).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(secret("orbivisor-fs-1")).unwrap(),
+            "AQmount\n"
+        );
+        assert_eq!(mode(&secret("orbivisor-fs-1")), 0o600);
+        assert!(secret("orbivisor-fs-2").exists() && !secret("orbivisor-fs").exists());
+        assert!(secret("someone").exists());
+        let keyring = std::fs::read_to_string(env.host.client_keyring()).unwrap();
+        assert!(!keyring.contains("AQmount"), "{keyring}");
+        with_fs.fs.as_mut().unwrap().key = String::new();
+        assert!(env.host.write_client(&client, &with_fs).is_err());
         // 저장된 비밀을 풀지 못한 노드(계획 172)는 빈 키로 덮지 않는다.
         let before = std::fs::read_to_string(env.host.client_keyring()).unwrap();
         let blank = CephKeys {

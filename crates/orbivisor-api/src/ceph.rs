@@ -418,7 +418,20 @@ async fn local_report(
     host: &CephHost,
 ) -> Result<CephReport, String> {
     let pools = managed_rbd_pools(cluster, host)?;
-    let mut report = host.report(&pools).await.map_err(|e| e.to_string())?;
+    // 다 만든 파일 시스템만 묻는다. 그것만 읽지 못하면 나머지 상태는 돌려준다.
+    let ceph = cluster
+        .get_by_name::<CephSpec>(CEPH_NAME)
+        .map_err(|e| e.to_string())?;
+    let fs = async {
+        let fs = ceph.and_then(|c| c.spec.keys.fs.and(c.status.fs))?;
+        host.fs_status(&fs).await.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "cannot read the Ceph file system status");
+            None
+        })
+    };
+    let (report, fs) = tokio::join!(host.report(&pools), fs);
+    let mut report = report.map_err(|e| e.to_string())?;
+    report.fs = fs;
     report.read_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -1665,7 +1678,9 @@ pub(crate) async fn check_ok_to_stop(state: &AppState, node: &Node) -> Result<St
         return Ok(guard);
     }
     let mon = ceph.status.mons.iter().find(|m| m.node == node.id).cloned();
-    if mon.is_none() && !ceph.status.osd_nodes.contains(&node.id) {
+    let fs = ceph.status.fs.as_ref();
+    let fs = fs.filter(|_| ceph.status.mds.contains(&node.id));
+    if mon.is_none() && fs.is_none() && !ceph.status.osd_nodes.contains(&node.id) {
         return Ok(guard);
     }
     let refuse = |why: String| {
@@ -1692,6 +1707,17 @@ pub(crate) async fn check_ok_to_stop(state: &AppState, node: &Node) -> Result<St
     }
     // 이미 유지보수 중인 노드의 OSD도 함께 묻는다(둘이 따로따로 괜찮아도 함께는 안 될 수 있다).
     let (_, nodes) = state.cluster.list::<NodeSpec>()?;
+    // Ceph는 유지보수 중인(곧 멈출) 노드의 MDS도 이어받을 것으로 센다.
+    let takes_over = |n: &Node| {
+        n.id != node.id && n.status.online && !n.spec.maintenance && ceph.status.mds.contains(&n.id)
+    };
+    if let Some(fs) = fs
+        && !nodes.iter().any(takes_over)
+    {
+        return Err(refuse(format!(
+            "no other metadata server would take over the file system {fs}"
+        )));
+    }
     let stopping: Vec<&str> = nodes
         .iter()
         .filter(|n| n.id == node.id || n.spec.maintenance)
@@ -1710,6 +1736,11 @@ pub(crate) async fn check_ok_to_stop(state: &AppState, node: &Node) -> Result<St
     }
     if let Some(mon) = mon {
         ops.push(CephAdminOp::MonOkToStop { name: mon.name });
+    }
+    if fs.is_some() {
+        ops.push(CephAdminOp::MdsOkToStop {
+            name: orbivisor_types::ceph::mds_name(&node.name),
+        });
     }
     for op in ops {
         let reply = run_admin(
@@ -1766,7 +1797,8 @@ pub async fn restart_ceph(
         .iter()
         .map(|m| m.node)
         .chain(ceph.status.mgrs.iter().copied())
-        .chain(ceph.status.osd_nodes.iter().copied());
+        .chain(ceph.status.osd_nodes.iter().copied())
+        .chain(ceph.status.mds.iter().copied());
     for id in daemons {
         check_online(&state, id)?;
     }
@@ -1795,7 +1827,7 @@ pub async fn restart_ceph(
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
-/// 클러스터에서 뺀 노드 `node`를 Orbivisor의 Ceph 기록(`mons`·`mgrs`·`osd_nodes`)에서 뺀다. Ceph 쪽(monmap·OSD)은
+/// 클러스터에서 뺀 노드 `node`를 Orbivisor의 Ceph 기록(`mons`·`mgrs`·`osd_nodes`·`mds`)에서 뺀다. Ceph 쪽(monmap·OSD)은
 /// 바꾸지 않으므로 손으로 치울 명령을 경고로 돌려준다(Ceph 데몬 노드가 아니었으면 없음).
 pub(crate) async fn forget_node(state: &AppState, node: &Node) -> Result<Vec<String>, ApiError> {
     loop {
@@ -1806,6 +1838,7 @@ pub(crate) async fn forget_node(state: &AppState, node: &Node) -> Result<Vec<Str
         status.mons.retain(|m| m.node != node.id);
         status.mgrs.retain(|n| *n != node.id);
         status.osd_nodes.retain(|n| *n != node.id);
+        status.mds.retain(|n| *n != node.id);
         if status == ceph.status {
             return Ok(Vec::new());
         }
@@ -1837,6 +1870,14 @@ pub(crate) async fn forget_node(state: &AppState, node: &Node) -> Result<Vec<Str
             warnings.push(format!(
                 "node {:?} ran a Ceph manager; remove its key by hand with: ceph auth del mgr.{}",
                 node.name, node.name
+            ));
+        }
+        if ceph.status.mds.contains(&node.id) {
+            warnings.push(format!(
+                "node {:?} ran a Ceph metadata server; remove its key by hand with: ceph auth del \
+                 mds.{}",
+                node.name,
+                orbivisor_types::ceph::mds_name(&node.name)
             ));
         }
         tracing::info!(node = %node.name, "removed a deleted node from the Ceph cluster record");

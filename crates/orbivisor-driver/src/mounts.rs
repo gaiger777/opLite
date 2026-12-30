@@ -50,6 +50,12 @@ pub fn cephfs_fsid(mountinfo: &str, dir: &Path) -> Option<String> {
     uuid::Uuid::try_parse(fsid).ok().map(|id| id.to_string())
 }
 
+/// `dir`에 마운트한 CephFS의 Ceph 사용자(커널이 적은 원본 `사용자@fsid.파일시스템=/경로`에서). 옛 꼴이면 없다.
+pub fn cephfs_user(mountinfo: &str, dir: &Path) -> Option<String> {
+    let (_, _, source) = mounts(mountinfo).find(|(p, kind, _)| *kind == "ceph" && p == dir)?;
+    source.split_once('@').map(|(user, _)| user.to_string())
+}
+
 /// ceph.conf의 기본 자리
 const CEPH_CONF: &str = "/etc/ceph/ceph.conf";
 

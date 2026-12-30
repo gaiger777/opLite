@@ -5,11 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_types::ceph::{CEPH_NAME, CephKeys, CephOldKey, CephSpec, client_id};
+use orbivisor_types::ceph::{CEPH_NAME, CephKeys, CephOldKey, CephSpec, client_id, fs_client_id};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec};
 
 use super::Run;
+use crate::ceph_fs::our_mount_user;
 
 /// `Ceph` 리소스의 키를 `change`로 바꾼다(읽은 revision 확인 — 부딪치면 다시 읽어 바꾼다). `change`가 거짓이면 쓰지 않는다.
 pub(super) async fn update_keys(
@@ -91,6 +92,10 @@ impl Run<'_> {
                 return Ok(false);
             }
             k.client_next = Some(crate::ceph::new_key_like(&k.client));
+            let mount_key = crate::ceph::new_key_like(&k.client);
+            if let Some(fs) = &mut k.fs {
+                fs.next = Some(mount_key);
+            }
             Ok(true)
         })
         .await?;
@@ -108,6 +113,15 @@ impl Run<'_> {
                 .import_client_key(generation, next, registered.as_deref())
                 .await
                 .map_err(|e| e.to_string())?;
+            if let (Some(fs), Some(next)) = (
+                &self.status().fs,
+                keys.fs.as_ref().and_then(|f| f.next.as_deref()),
+            ) {
+                self.host
+                    .import_fs_key(generation, fs, next)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
 
             self.stage("waiting-for-nodes").await;
             self.wait_key_gen(generation).await?;
@@ -121,11 +135,21 @@ impl Run<'_> {
                     return Err("the next key is missing".into());
                 };
                 let old = std::mem::replace(&mut k.client, next);
+                let retired_at = now();
                 k.client_old.push(CephOldKey {
                     generation: k.client_gen,
                     key: old,
-                    retired_at: now(),
+                    retired_at,
                 });
+                if let Some(fs) = &mut k.fs
+                    && let Some(next) = fs.next.take()
+                {
+                    fs.old.push(CephOldKey {
+                        generation: k.client_gen,
+                        key: std::mem::replace(&mut fs.key, next),
+                        retired_at,
+                    });
+                }
                 k.client_gen = generation;
                 Ok(true)
             })
@@ -133,25 +157,30 @@ impl Run<'_> {
         }
 
         self.stage("updating-pools").await;
-        let user = client_id(generation);
+        let (user, mount_user) = (client_id(generation), fs_client_id(generation));
         let (_, pools) = cluster
             .list::<StoragePoolSpec>()
             .map_err(|e| e.to_string())?;
         let conf = crate::ceph::stored_conf(cluster, &self.host.client_conf());
         for pool in pools {
             let mut spec = pool.spec.clone();
-            let PoolBackend::Rbd {
-                user: Some(u),
-                conf: Some(c),
-                ..
-            } = &mut spec.backend
-            else {
-                continue;
+            let (u, c, user) = match &mut spec.backend {
+                PoolBackend::Rbd {
+                    user: Some(u),
+                    conf: Some(c),
+                    ..
+                } if ours(u) => (u, c, &user),
+                PoolBackend::Cephfs {
+                    user: Some(u),
+                    conf: Some(c),
+                    ..
+                } if our_mount_user(u) => (u, c, &mount_user),
+                _ => continue,
             };
-            if *c != conf || !ours(u) || *u == user {
+            if *c != conf || u == user {
                 continue;
             }
-            *u = user.clone();
+            u.clone_from(user);
             // 그사이 바뀐 풀은 다음 다시 하기에서 바꾼다.
             if let Err(e) = cluster
                 .update_spec(pool.id, Some(pool.revision), pool.labels.clone(), &spec)
@@ -199,27 +228,35 @@ impl Run<'_> {
         self.require_ready()?;
         self.stage("checking").await;
         self.host.check_platform().map_err(|e| e.to_string())?;
-        let old: Vec<u32> = self
+        let keys = self
             .ctx
             .cluster
             .get_by_name::<CephSpec>(CEPH_NAME)
             .map_err(|e| e.to_string())?
             .ok_or("no Ceph cluster is set up")?
             .spec
-            .keys
-            .client_old
+            .keys;
+        let generations =
+            |old: &[CephOldKey]| old.iter().map(|o| o.generation).collect::<Vec<u32>>();
+        let old = generations(&keys.client_old);
+        let old_mounts = keys
+            .fs
+            .as_ref()
+            .map_or_else(Vec::new, |f| generations(&f.old));
+        let clients: Vec<String> = old
             .iter()
-            .map(|o| o.generation)
+            .map(|g| client_id(*g))
+            .chain(old_mounts.iter().map(|g| fs_client_id(*g)))
             .collect();
-        if old.is_empty() {
+        if clients.is_empty() {
             return Ok(());
         }
         if !force {
             self.stage("checking-sessions").await;
             let mut used = Vec::new();
             for mon in &self.status().mons {
-                for &g in &old {
-                    let entity = format!("client.{}", client_id(g));
+                for client in &clients {
+                    let entity = format!("client.{client}");
                     let addrs = self
                         .host
                         .client_sessions(&mon.name, &entity)
@@ -233,28 +270,41 @@ impl Run<'_> {
                 }
             }
             if !used.is_empty() {
+                let mounted = used.iter().any(|u| u.contains(&fs_client_id(0)));
                 return Err(format!(
                     "old Ceph client keys are still in use: {}; restart or migrate those VMs, then \
-                     revoke again (or revoke with force)",
-                    used.join(", ")
+                     revoke again (or revoke with force){}",
+                    used.join(", "),
+                    if mounted {
+                        "; a node mounts the file system with the new key when it enters \
+                         maintenance"
+                    } else {
+                        ""
+                    }
                 ));
             }
         }
 
         self.stage("deleting-keys").await;
-        for &g in &old {
+        for client in &clients {
             self.host
-                .delete_client(g)
+                .delete_client(client)
                 .await
                 .map_err(|e| e.to_string())?;
         }
         update_keys(&self.ctx.cluster, |k| {
-            let before = k.client_old.len();
             k.client_old.retain(|o| !old.contains(&o.generation));
-            Ok(k.client_old.len() != before)
+            if let Some(fs) = &mut k.fs {
+                fs.old.retain(|o| !old_mounts.contains(&o.generation));
+            }
+            Ok(true)
         })
         .await?;
-        tracing::info!(revoked = old.len(), force, "revoked old Ceph client keys");
+        tracing::info!(
+            revoked = clients.len(),
+            force,
+            "revoked old Ceph client keys"
+        );
         Ok(())
     }
 }
@@ -281,5 +331,9 @@ mod tests {
         assert!(!ours("orbivisor-x"));
         assert!(!ours("admin"));
         assert!(!ours("orbivisorx"));
+        // 마운트 이름은 따로다(계획 194).
+        assert!(!ours("orbivisor-fs") && !ours("orbivisor-fs-1"));
+        assert!(our_mount_user("orbivisor-fs") && our_mount_user("orbivisor-fs-1"));
+        assert!(!our_mount_user("orbivisor") && !our_mount_user("orbivisor-fs-x"));
     }
 }
