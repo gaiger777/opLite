@@ -56,6 +56,8 @@ orbivisorctl pool get nas                            # 노드별 준비·용량�
 - **NFS는 Linux 노드에서 root인 orbivisord만** 마운트한다. 내보내기는 orbivisord(root)가 쓸 수 있어야 한다(예: `no_root_squash`).
   macOS 노드는 NFS 풀을 마운트하지 않고 "nfs pools are not supported on macOS"로 알린다. 옵션을 주지 않으면 커널
   기본값으로 마운트한다.
+- **SELinux를 켠 노드(Rocky·RHEL)는 NFS 풀을 쓰기 전에 노드마다 `setsebool -P virt_use_nfs on`을 한 번 한다.** 켜지 않으면 VM은 켜지지만 디스크에
+  쓰지 못하고 "failed to write: Permission denied"가 VM의 오류로 보인다.
 - **마운트 옵션.** orbivisord는 늘 `nosuid,nodev,noexec,retry=0`을 붙이고 `--nfs-options`를 그 뒤에 붙인다(`retry=0`은
   시간 제한으로 `mount`를 끝낸 뒤 mount.nfs가 계속 다시 시도하지 않게 한다. 다시 시도는 orbivisord가 한다). 마운트의 성격을 바꾸는
   옵션(`bind`, `rbind`, `remount`, `move`, `suid`, `dev`, `exec`, `helper`, `bg`, `x-*`·`X-mount.*`)은 **400**으로 받지 않는다.

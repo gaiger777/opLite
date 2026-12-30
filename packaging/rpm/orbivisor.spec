@@ -19,6 +19,10 @@ Requires:       edk2-ovmf
 %endif
 Requires(post): shadow-utils
 Recommends:     nfs-utils, lvm2, device-mapper-persistent-data, iscsi-initiator-utils, lvm2-lockd, sanlock, device-mapper-multipath, nvme-cli, swtpm, swtpm-tools, wireguard-tools, qemu-kvm-device-usb-redirect, usbredir-tools, frr, crun, container-selinux, e2fsprogs, xz, virtiofsd, dnf-plugins-core
+%ifarch aarch64
+# 배포판의 QEMU는 VM의 화면 장치를 따로 담는다(x86_64의 VGA는 qemu-kvm-core에 있다). 없으면 VM이 켜지지 않는다.
+Recommends:     qemu-kvm-device-display-virtio-gpu-pci
+%endif
 
 %description
 Orbivisor runs QEMU/KVM virtual machines on a cluster of Linux nodes.

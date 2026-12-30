@@ -765,7 +765,7 @@ fn overlay_alias(tag: &str) -> String {
 /// (`opl:<tag>`)이 아닌 브리지. 다른 클러스터의 것이나 만들다 멈춘 것이라 VM tap을 붙이지 않는다.
 /// 태그가 없으면 관리 이름 브리지가 모두다.
 fn foreign_bridges(json: &str, tag: Option<&str>) -> Result<BTreeSet<String>, DriverError> {
-    let links: Vec<RawLink> = serde_json::from_str(json).map_err(bad_output)?;
+    let links: Vec<RawLink> = links_of_type(json.as_bytes()).map_err(bad_output)?;
     let mine = tag.map(overlay_alias);
     Ok(links
         .into_iter()
@@ -830,7 +830,7 @@ fn parse_overlay_links(links: &str, bridges: &str) -> Result<Vec<OverlayLink>, D
     let bridges: BTreeSet<String> = if bridges.trim().is_empty() {
         BTreeSet::new()
     } else {
-        let names: Vec<LinkName> = serde_json::from_str(bridges).map_err(bad_output)?;
+        let names: Vec<LinkName> = links_of_type(bridges.as_bytes()).map_err(bad_output)?;
         names.into_iter().map(|l| l.ifname).collect()
     };
     let mut out = Vec::new();
@@ -1439,7 +1439,7 @@ struct Bridge {
 
 /// `ip -j -d link show type bridge`의 출력
 fn parse_bridges(json: &str) -> Result<Vec<Bridge>, DriverError> {
-    let links: Vec<Link> = serde_json::from_str(json).map_err(bad_output)?;
+    let links: Vec<Link> = links_of_type(json.as_bytes()).map_err(bad_output)?;
     Ok(links
         .into_iter()
         .map(|l| {
@@ -1454,6 +1454,17 @@ fn parse_bridges(json: &str) -> Result<Vec<Bridge>, DriverError> {
             }
         })
         .collect())
+}
+
+/// `ip -j … link show type T`의 장치들. 커널 모듈 T가 아직 없는 노드(브리지를 만든 적 없음)에서는 커널이 종류를 가리지 않고, `ip`가
+/// 맞지 않는 장치마다 `{}`를 낸다.
+pub(crate) fn links_of_type<T: serde::de::DeserializeOwned>(
+    json: &[u8],
+) -> serde_json::Result<Vec<T>> {
+    let all: Vec<serde_json::Map<String, serde_json::Value>> = serde_json::from_slice(json)?;
+    let real = all.into_iter().filter(|link| !link.is_empty());
+    real.map(|link| serde_json::from_value(link.into()))
+        .collect()
 }
 
 fn bad_output(e: serde_json::Error) -> DriverError {
@@ -1869,6 +1880,10 @@ filter protocol all pref 49152 matchall chain 0 handle 0x1 \n\
             ]
         );
         assert!(parse_bridges("[]").unwrap().is_empty());
+        // 브리지를 만든 적 없는 노드(커널 모듈 `bridge`가 아직 없다)
+        assert!(parse_bridges("[{},{},{}]").unwrap().is_empty());
+        assert!(foreign_bridges("[{},{}]", None).unwrap().is_empty());
+        assert!(parse_overlay_links("[]", "[{},{}]").unwrap().is_empty());
         assert!(parse_bridges("not json").is_err());
     }
 
