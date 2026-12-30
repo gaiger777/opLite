@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::Ctx;
 use super::failure::CANCELLED;
 use super::migrate::{DISK_STALL, report_copy};
-use crate::disk_move::move_format;
+use crate::disk_move::{move_format, same_volume_group};
 use crate::migration_disks::{self, DiskRecord, RecordedVolume, Role};
 
 /// 취소 레이블을 볼 간격
@@ -113,6 +113,10 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, to_name: &str) -> Result<(), Str
     }
     let from = pool(ctx, &volume.spec.pool)?;
     let to = pool(ctx, to_name)?;
+    // 옛 노드의 API가 받은 Task일 수 있다. 정리 기록을 쓰기 전에 막는다(정리가 원본을 지운다).
+    if let Some(why) = same_volume_group(&from, &to) {
+        return Err(why);
+    }
     let qcow2_ok = ctx
         .cluster
         .list::<orbivisor_types::node::NodeSpec>()

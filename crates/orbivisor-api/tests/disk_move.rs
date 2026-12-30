@@ -9,6 +9,7 @@ use common::{Client, Env, FakeStorage, vm_request};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, Volume, VolumePhase, VolumeSpec};
+use orbivisor_types::task::{TaskOp, TaskSpec};
 use orbivisor_types::vm::VmSpec;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -157,6 +158,75 @@ async fn a_stopped_disk_is_copied_to_the_new_pool() {
     assert_eq!(status, StatusCode::ACCEPTED, "{task}");
     succeeded(&admin.wait_task(&task).await);
     assert_eq!(volume(&env, "data").spec.pool, "other");
+}
+
+/// 같은 VG의 두 풀은 볼륨 LV의 이름(`opl-{id}`)이 같다 — 사본을 만들 수 없고, 남은 사본을 지우는 정리가 원본을 지운다. 미리보기와
+/// 옮기기가 막고, 옛 노드가 받은 Task도 실행기가 저장소를 건드리지 않고 거절한다. 다른 VG로는 옮긴다.
+#[tokio::test]
+async fn a_disk_does_not_move_inside_one_volume_group() {
+    let (env, storage) = setup().await;
+    let admin = env.admin().await;
+    for (pool, vg, thinpool) in [
+        ("thin-a", "vg0", "t1"),
+        ("thin-b", "vg0", "t2"),
+        ("thin-c", "vg1", "t1"),
+    ] {
+        let p = Resource::new(
+            pool,
+            StoragePoolSpec {
+                backend: PoolBackend::LvmThin {
+                    vg: vg.into(),
+                    thinpool: thinpool.into(),
+                },
+                nodes: vec![],
+                shared: false,
+                backups: false,
+                folder: None,
+                backup_lock_days: None,
+                wipe_on_delete: Default::default(),
+            },
+        );
+        env.cluster.create(&p).await.unwrap();
+        env.pool_ready(pool).await;
+    }
+    let mut data = volume(&env, "data");
+    data.spec.pool = "thin-a".into();
+    data.spec.format = ImageFormat::Raw;
+    env.cluster
+        .update_spec(data.id, None, data.labels.clone(), &data.spec)
+        .await
+        .unwrap();
+    let to = json!({ "pool": "thin-b" });
+    let (status, plan) = admin.post("/volumes/data/move/-preview", to.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["problems"].as_array().unwrap().len(), 1, "{plan}");
+    let (status, body) = admin.post("/volumes/data/move", to).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "same_volume_group");
+
+    let task = Resource::new(
+        Uuid::now_v7().to_string(),
+        TaskSpec {
+            op: TaskOp::VolumeMove {
+                pool: "thin-b".into(),
+            },
+            target: data.id,
+            node: env.node,
+        },
+    );
+    env.cluster.create(&task).await.unwrap();
+    let done = admin.wait_task(&serde_json::to_value(&task).unwrap()).await;
+    assert_eq!(done["status"]["state"], "failed", "{done}");
+    assert!(!storage.calls().contains(&("copy", data.id)));
+    assert!(!storage.deleted().contains(&data.id));
+    assert_eq!(volume(&env, "data").spec.pool, "thin-a");
+
+    let (status, task) = admin
+        .post("/volumes/data/move", json!({ "pool": "thin-c" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    assert_eq!(volume(&env, "data").spec.pool, "thin-c");
 }
 
 /// 계획 150: 블록 풀은 사본을 extent·LUKS 머리만큼 크게 만든다 — 옮긴 뒤 볼륨 기록은 게스트가 다음 켜기에 보는 실제 크기를

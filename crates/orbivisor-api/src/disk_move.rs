@@ -190,6 +190,21 @@ fn pick_node<'a>(
         })
 }
 
+/// 두 LVM 풀이 같은 VG에 있으면 막는 까닭. 볼륨 LV는 풀과 상관없이 `opl-{id}`라 그 안에서는 사본을 만들 수 없고, 새 풀의 "남은
+/// 사본"을 지우면 원본이 지워진다.
+pub(crate) fn same_volume_group(from: &StoragePool, to: &StoragePool) -> Option<String> {
+    let vg = |pool: &StoragePool| match &pool.spec.backend {
+        PoolBackend::LvmThin { vg, .. } | PoolBackend::LvmShared { vg, .. } => Some(vg.clone()),
+        _ => None,
+    };
+    (vg(from).is_some() && vg(from) == vg(to)).then(|| {
+        format!(
+            "storage pools {:?} and {:?} are in the same volume group; a disk cannot be moved between them",
+            from.name, to.name
+        )
+    })
+}
+
 /// 볼륨 `volume`을 풀 `pool`로 옮기는 계획과 막는 까닭(설계 §5.2). 없는 풀은 404 오류다(계획을 만들 수 없다).
 pub(crate) fn plan_move(
     state: &AppState,
@@ -261,6 +276,8 @@ pub(crate) fn plan_move(
             "volume {:?} is already in storage pool {:?}",
             volume.name, to.name
         )));
+    } else if let Some(why) = from.as_ref().and_then(|from| same_volume_group(from, &to)) {
+        problems.push(ApiError::conflict("same_volume_group", why));
     }
     if volume.spec.content == VolumeContent::Iso {
         problems.push(ApiError::bad_request("ISO volumes cannot be moved"));
