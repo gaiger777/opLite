@@ -220,6 +220,8 @@ systemd 257(Rocky 10 컨테이너)에서 virtiofsd 1.13.3을 `User=orbivisor-sha
 | `NoNewPrivileges=yes` | 뜨지 않음(`newuidmap`의 파일 권한이 듣지 않음) |
 | `ProtectKernelLogs`·`ProtectKernelTunables` | 뜨지 않음(이름공간 안에서 `/proc`을 새로 마운트하지 못함). `ProtectHostname`은 혼자서는 되고 `ProtectSystem=strict` 등과 함께면 같은 까닭으로 뜨지 않음 |
 | 나머지 21개(`CapabilityBoundingSet=CAP_SETUID CAP_SETGID`, `PrivateNetwork`, `ProtectSystem=strict`, `DevicePolicy=closed`, `RestrictNamespaces=user mnt pid net`, `SystemCallFilter=@system-service @mount @setuid`, `MemoryDenyWriteExecute` 등)를 함께 | 뜸. 호스트에서 본 사용자는 100000이고 seccomp 켜짐 |
+| 위의 속성으로 **CephFS** 폴더 위에 띄우기 | 뜨지 않음. 파일 핸들이 있는 파일 시스템에서는 virtiofsd가 시작할 때 `open_by_handle_at`을 불러 보고, 필터가 프로세스를 죽인다(SIGSYS). `SystemCallErrorNumber=EPERM`을 더하면 뜸(앞의 실험은 overlay 위라 놓침) |
+| 게스트에서 본 `.snap` | 이름은 `_<이름>_<번호>`. 읽기는 되고 지우기·덮어쓰기·만들기·이름 바꾸기·`chmod`는 모두 거절. `chmod g+s`도 `EPERM`(`RestrictSUIDSGID`) |
 | root가 이은 연결된 fd를 다른 사용자의 QEMU에 `-chardev socket,fd=`로 | vhost-user 협상까지 됨. QEMU가 끝나면 virtiofsd도 끝남 |
 
 커널 NFS 서버(4.2)의 내보내기 셋을 `nosharecache`로 두 번씩 마운트해 같은 시험을 했다. `opLite-wt/deploy/p194/share/{nfs,own,one-mig}.sh`.
