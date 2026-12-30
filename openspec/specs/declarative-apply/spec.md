@@ -1,6 +1,6 @@
 # declarative-apply
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 automation · 계보 계획 73, 77, 102, 178, 184, 185 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 automation · 계보 계획 73, 77, 102, 178, 184, 185, 192 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -242,6 +242,11 @@ API는 만들거나 바꿀 것이 있는 단계에서 경로표나 그 종류의
 
 API는 문서가 바꿀 수 없는 칸을 지금과 다르게 적거나, 문서의 `metadata.folder`가 가리키는 이미 있는 폴더(적지 않으면 뿌리)가 리소스가 든 폴더와 다르면
 그 단계를 `immutable`로 막고 지웠다가 다시 만들지 않아야 한다(SHALL).
+
+#### Scenario: 이동을 마친 볼륨의 이전 풀을 선언한다
+
+- **WHEN** `Volume`의 `pool`이 지금 풀과 다르다
+- **THEN** `immutable`로 막고 현재 풀 이름과 함께 현재 값으로 맞추거나 `orbivisorctl volume move`를 먼저 실행하라고 안내한다
 
 #### Scenario: 풀의 경로를 바꾼다
 
@@ -652,7 +657,7 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 | 막힌 단계가 하나라도 있으면 아무것도 적용하지 않는다 | `crates/orbivisor-api/src/declarative/mod.rs::start` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/quota.rs::precheck_vm` | `crates/orbivisor-api/tests/declarative.rs::pruning_keeps_data_and_annotated_objects_unless_asked` | 시험 |
 | 볼 수 없는 참조는 없는 참조와 같게 막는다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/kinds/mod.rs::readable` | `crates/orbivisor-api/tests/declarative.rs::hidden_folders_and_networks_read_as_missing` | 시험 |
 | 바꿀 것이 있는 단계만 쓰기 권한을 본다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/kinds/mod.rs::check_route` `crates/orbivisor-api/src/declarative/kinds/mod.rs::nearest_folder` | — | 코드 |
-| 바꿀 수 없는 칸과 폴더는 막는다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/kinds/mod.rs::Update` `crates/orbivisor-api/src/declarative/kinds/settings.rs::PATCHABLE` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` | `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` | 시험 |
+| 바꿀 수 없는 칸과 폴더는 막는다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/kinds/mod.rs::Update` `crates/orbivisor-api/src/declarative/kinds/settings.rs::PATCHABLE` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` | `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` `crates/orbivisor-api/tests/declarative.rs::a_moved_volume_tells_its_pool` | 시험 |
 | 폴더 경로가 둘을 가리키면 막는다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ambiguous` | `crates/orbivisor-api/tests/workspaces.rs::top_level_workspaces_and_folders_do_not_share_names` | 시험 |
 | 공간만 쓰는 클러스터는 옛 폴더 종류를 공간으로 읽는다 | `crates/orbivisor-api/src/declarative/mod.rs::apply` `crates/orbivisor-api/src/folders.rs::spaces_only` | `crates/orbivisor-api/tests/spaces_only.rs::old_folder_keys_in_manifests_find_the_workspace` | 시험 |
 | 저장한 계획은 세운 노드에서 세운 자격만 쓴다 | `crates/orbivisor-api/src/declarative/mod.rs::Plans` `crates/orbivisor-api/src/declarative/mod.rs::apply` | `crates/orbivisor-api/tests/declarative.rs::saved_plans_go_stale_and_belong_to_their_user` | 시험 |
