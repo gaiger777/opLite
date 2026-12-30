@@ -270,6 +270,14 @@ fn count(rows: &[(Value, Value)], what: &str) -> usize {
     rows.iter().filter(|(_, r)| state(r) == what).count()
 }
 
+/// 패치가 필요한지 모르는 것
+fn unknown(rows: &[(Value, Value)]) -> usize {
+    let known = ["patches available", "reboot needed", "up to date"];
+    rows.iter()
+        .filter(|(_, r)| !known.contains(&state(r)))
+        .count()
+}
+
 async fn status(
     client: &Client,
     json_out: bool,
@@ -290,11 +298,11 @@ async fn status(
     for (what, rows) in [("nodes", &nodes), ("VMs", &vms)] {
         writeln!(
             out,
-            "{what}: {} of {} have patches available, {} need a reboot, {} could not be checked",
+            "{what}: {} of {} have patches available, {} need a reboot, {} unknown",
             count(rows, "patches available"),
             rows.len(),
             count(rows, "reboot needed"),
-            count(rows, "not checked"),
+            unknown(rows),
         )?;
     }
     writeln!(out, "{source}")?;
@@ -517,13 +525,24 @@ mod tests {
     async fn status_counts_what_needs_patches_and_says_what_to_do() {
         let (out, _) = ran(&["status"]).await;
         assert!(
-            out.contains("nodes: 1 of 1 have patches available, 0 need a reboot, 0 could"),
+            out.contains("nodes: 1 of 1 have patches available, 0 need a reboot, 0 unknown"),
             "{out}"
         );
-        assert!(out.contains("VMs: 0 of 1 have") && out.contains("1 could not"));
+        assert!(out.contains("VMs: 0 of 1 have") && out.contains("1 unknown"));
         assert!(out.contains("source: patch file patch-1231"), "{out}");
         assert!(out.contains("cluster upgrade start --packages os"), "{out}");
         assert!(!out.contains("patch install"), "{out}");
+    }
+
+    /// 확인하지 않았거나 공지 정보가 없는 것도 모르는 것으로 센다: 빼면 모두 최신인 것처럼 보인다.
+    #[test]
+    fn what_was_not_checked_is_counted_as_unknown() {
+        let never = json!({});
+        let blind = json!({ "checked_at": 1, "counts": {}, "advisories_missing": true });
+        let failed = json!({ "checked_at": 1, "error": "x" });
+        let fine = json!({ "checked_at": 1, "counts": {} });
+        let rows = [never, blind, failed, fine].map(|r| (json!("n"), r));
+        assert_eq!(unknown(&rows), 3);
     }
 
     #[tokio::test]

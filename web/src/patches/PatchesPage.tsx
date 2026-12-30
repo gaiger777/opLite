@@ -77,11 +77,15 @@ function Summary({ states }: { states: readonly PatchState[] }) {
   const reboot = count((s) => s === "reboot");
   const failed = count((s) => s === "failed");
   const unknown = count((s) => s === "off" || s === "noAgent");
+  const never = count((s) => s === "never");
+  const blind = count((s) => s === "noAdvisories");
   return [
     t("patches.tile.need", { count: count(need), total: states.length }),
     reboot > 0 && t("patches.tile.reboot", { count: reboot }),
     failed > 0 && t("patches.tile.failed", { count: failed }),
     unknown > 0 && t("patches.tile.unknown", { count: unknown }),
+    never > 0 && t("patches.tile.never", { count: never }),
+    blind > 0 && t("patches.tile.noAdvisories", { count: blind }),
   ]
     .filter(Boolean)
     .join(" · ");

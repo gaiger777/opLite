@@ -175,6 +175,17 @@ it("says how old the patch file is", async () => {
   expect(await screen.findByText("Based on a patch file made on 2026-12-01")).toBeInTheDocument();
 });
 
+// 모르는 것을 빼고 세면 모두 최신인 것처럼 보인다.
+it("counts what was not checked and what has no advisory data", async () => {
+  serve({
+    nodes: [node("a"), node("b", report({ advisories_missing: true })), node("c", report())],
+  });
+  renderPage(<PatchesPage />, { path: "/patches" });
+  expect(
+    await screen.findByText("0 of 3 need patches · 1 not checked yet · 1 without advisory data"),
+  ).toBeInTheDocument();
+});
+
 it("counts a VM that stops on any node as stopping", () => {
   const nodes = [
     {
