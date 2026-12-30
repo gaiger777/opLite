@@ -34,6 +34,7 @@ use orbivisor_types::storage::{
     IscsiChap, IscsiTarget, NvmeTarget, POOL_MOUNT_IN_PROGRESS, PoolBackend, StoragePool,
     StoragePoolSpec, USAGE_MIN_CHANGE, VolumeSpec, is_shared,
 };
+use orbivisor_types::task::{Task, TaskSpec};
 use orbivisor_types::vm::{VmPhase, VmSpec};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -1670,11 +1671,15 @@ impl Pools {
                 mounted.is_some_and(|m| m != user)
             };
             // 계획 194 키 교체: 사용자가 바뀐 CephFS는 유지보수 중에 떼고(쓰는 VM이 없을 때) 다음 tick이 새 사용자로 마운트한다.
-            let keep: Vec<&StoragePool> = usable
-                .iter()
-                .copied()
-                .filter(|p| !(me.spec.maintenance && old_user(p)))
-                .collect();
+            // 이 노드의 Task가 도는 동안은 떼지 않는다: 백업은 조각 사이에 열린 파일이 없어 떼어지고, 다음 조각이 로컬 디스크에 쓰인다.
+            let mut keep = usable.clone();
+            if me.spec.maintenance && keep.iter().any(|p| old_user(p)) {
+                let (_, tasks) = self.cluster.list::<TaskSpec>()?;
+                let mine = |t: &Task| t.spec.node == self.node && !t.status.state.is_finished();
+                if !tasks.iter().any(mine) {
+                    keep.retain(|p| !old_user(p));
+                }
+            }
             self.unmount_unused(&pools, &keep, &mounted)?;
         }
         for (name, state) in &states {
@@ -5414,6 +5419,24 @@ mod tests {
         spec.maintenance = true;
         s.cluster
             .update_spec(node.id, Some(node.revision), node.labels.clone(), &spec)
+            .await
+            .unwrap();
+        // 이 노드의 Task가 도는 동안은 떼지 않는다(백업의 다음 조각이 로컬 디스크에 쓰이지 않게).
+        let op = orbivisor_types::task::TaskOp::BackupStoreInit;
+        let mut task: Task = Resource::new(
+            "backup",
+            TaskSpec {
+                op,
+                target: files.id,
+                node: s.node,
+            },
+        );
+        s.cluster.create(&task).await.unwrap();
+        s.pools.settle().await;
+        assert_eq!(s.fake.calls(), Vec::<String>::new());
+        task.status.state = orbivisor_types::task::TaskState::Succeeded;
+        s.cluster
+            .update_status::<TaskSpec>(task.id, &task.status)
             .await
             .unwrap();
         // 떼기, 그다음 마운트

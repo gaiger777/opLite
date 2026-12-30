@@ -46,7 +46,7 @@ fn check(state: &AppState, name: &str, spec: &HaCheckSpec, creating: bool) -> Re
             .ok_or_else(|| ApiError::bad_request(format!("storage pool {name:?} not found")))?;
         if !is_shared(&pool) {
             return Err(ApiError::bad_request(
-                "pool checks need a shared pool (nfs, lvm-shared, rbd or shared dir)",
+                "pool checks need a shared pool (nfs, cephfs, lvm-shared, rbd or shared dir)",
             ));
         }
     }

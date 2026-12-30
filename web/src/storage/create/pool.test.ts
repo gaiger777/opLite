@@ -71,6 +71,23 @@ it.each<[string, Partial<PoolForm>, string]>([
     '{"name":"ceph","spec":{"backend":{"kind":"rbd","pool":"rbd","namespace":"opl","user":"client.opl","conf":"/etc/ceph/other.conf"},"nodes":[]}}',
   ],
   [
+    "cephfs plain, with backups",
+    { name: "files", kind: "cephfs", cephFs: "files", backups: true },
+    '{"name":"files","spec":{"backend":{"kind":"cephfs","fs":"files"},"nodes":[],"backups":true}}',
+  ],
+  [
+    "cephfs with folder, user and conf",
+    {
+      name: "files",
+      kind: "cephfs",
+      cephFs: "files",
+      cephfsPath: "/vm",
+      cephUser: "opl",
+      cephConf: "/etc/ceph/other.conf",
+    },
+    '{"name":"files","spec":{"backend":{"kind":"cephfs","fs":"files","path":"/vm","user":"opl","conf":"/etc/ceph/other.conf"},"nodes":[]}}',
+  ],
+  [
     "lvm-shared with iSCSI",
     {
       name: "san",
@@ -105,6 +122,13 @@ it("checks like the old form", () => {
   expect(
     Object.keys(poolErrors(base({ kind: "lvm-shared", vg: "san", iscsi: true }), NODES)),
   ).toEqual(["portal", "target"]);
+  expect(
+    poolErrors(base({ kind: "cephfs", cephfsPath: "vm", cephUser: "client.x" }), NODES),
+  ).toEqual({
+    cephFs: "pools.errors.rbdName",
+    cephfsPath: "pools.errors.cephfsPath",
+    cephUser: "pools.errors.cephUser",
+  });
   expect(poolErrors(base({ path: "/p", nodes: ["gone"] }), NODES)).toEqual({
     nodes: "storageCreate.pools.errors.nodesGone",
   });

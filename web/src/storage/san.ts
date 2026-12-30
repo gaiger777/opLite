@@ -12,6 +12,9 @@ type IscsiChap = components["schemas"]["IscsiChap"];
 export const ISCSI_CHAP = "iscsi-chap";
 export const LVM_SHARED_QCOW2 = "lvm-shared-qcow2";
 
+/** 계획 194의 기능 상수: CephFS 파일 시스템과 풀 */
+export const CEPH_FS = "ceph-fs";
+
 /** 계획 181의 기능 상수: NVMe/TCP 접속, 잠금 준비, LUN 훑어보기 */
 export const SAN_CONNECT = "san-connect";
 

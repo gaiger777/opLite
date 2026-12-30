@@ -113,13 +113,14 @@ export function cloneOwners(clones: readonly Volume[], vms: readonly Vm[]): stri
 }
 
 /**
- * 서버의 `pool_supports_linked_clones`: 디렉터리·NFS 풀은 qcow2 겹층으로, LVM-thin·ZFS·RBD는 raw 볼륨의 네이티브 복제로
+ * 서버의 `pool_supports_linked_clones`: 디렉터리·NFS·CephFS 풀은 qcow2 겹층으로, LVM-thin·ZFS·RBD는 raw 볼륨의 네이티브 복제로
  * 연결 복제를 둔다. 공유 LVM은 못 한다.
  */
 export function poolSupportsLinkedClones(pool: StoragePool, format: ImageFormat): boolean {
   switch (pool.spec.backend.kind) {
     case "dir":
     case "nfs":
+    case "cephfs":
       return true;
     case "lvm-thin":
     case "zfs":

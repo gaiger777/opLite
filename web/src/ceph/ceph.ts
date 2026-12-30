@@ -265,7 +265,10 @@ export function publicNetworkFor(node: Node): string {
   return "";
 }
 
-/** Ceph 역할이 있는 노드인지와 그 역할들(`mon`·`mgr`·`osd`) */
+/** 노드의 MDS 이름(서버의 `mds_name` — Ceph는 숫자로 시작하는 MDS 이름을 받지 않는다) */
+export const mdsName = (node: string) => (/^[0-9]/.test(node) ? `mds-${node}` : node);
+
+/** Ceph 역할이 있는 노드인지와 그 역할들(`mon`·`mgr`·`osd`·`mds`) */
 export function cephRoles(ceph: CephView | null | undefined, node: string): string[] {
   if (!ceph) {
     return [];
@@ -274,6 +277,7 @@ export function cephRoles(ceph: CephView | null | undefined, node: string): stri
     ceph.mons.some((m) => m.node === node) && "mon",
     ceph.mgrs.includes(node) && "mgr",
     ceph.osd_nodes.includes(node) && "osd",
+    (ceph.mds ?? []).includes(node) && "mds",
   ].filter((r): r is string => r !== false);
 }
 
@@ -297,10 +301,15 @@ export function sameNodePath(a: string, b: string): boolean {
   return currentNodePath(a) === currentNodePath(b);
 }
 
-/** Orbivisor가 관리하는 Ceph의 RBD 풀인지(관리 클라이언트 conf를 쓰는 풀) */
+/** Orbivisor가 관리하는 Ceph의 RBD·CephFS 풀인지(관리 클라이언트 conf를 쓰는 풀) */
 export function isManagedPool(pool: StoragePool, ceph: CephView | null | undefined): boolean {
   const b = pool.spec.backend;
-  return !!ceph && b.kind === "rbd" && !!b.conf && sameNodePath(b.conf, ceph.managed_conf);
+  return (
+    !!ceph &&
+    (b.kind === "rbd" || b.kind === "cephfs") &&
+    !!b.conf &&
+    sameNodePath(b.conf, ceph.managed_conf)
+  );
 }
 
 /** 풀 작성기의 저장 정책(계획 130-4): 이레이저 코딩(없으면 복제), 장치 종류(빈 값이면 모두), 장애 영역 */

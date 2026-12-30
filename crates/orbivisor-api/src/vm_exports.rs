@@ -226,7 +226,7 @@ pub async fn export_vm(
             StatusCode::BAD_REQUEST,
             "pool_not_file",
             format!(
-                "storage pool {:?} cannot hold files; export to a dir or NFS pool",
+                "storage pool {:?} cannot hold files; export to a dir, NFS or CephFS pool",
                 pool.name
             ),
         ));

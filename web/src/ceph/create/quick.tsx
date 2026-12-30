@@ -3,6 +3,7 @@
 // 대화상자 그대로(`POST /ceph/mons|mgrs {node}`, `/ceph/osds {node, device, wipe}` 디스크마다, `/ceph/pools {name, size, pool?}`,
 // `/ceph/clients {node}` 노드마다).
 import { useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -30,7 +31,7 @@ import { DiskPicks, type OsdPick } from "@/ceph/create/setup";
 import { Field } from "@/components/Field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { QuickCreate } from "@/composer/QuickCreate";
+import { QuickCreate, type QuickChip } from "@/composer/QuickCreate";
 import { formatBytes } from "@/lib/format";
 import { uniqueName } from "@/composer/suggest";
 import type { NodeDisk } from "@/api/types";
@@ -78,21 +79,20 @@ function NodeSelect({
   );
 }
 
-/** 모니터·매니저 더하기: 그 역할이 없는 노드 하나(첫 켜진 노드 자동) */
+/** 모니터·매니저·MDS 더하기: 그 역할이 없는 노드 하나(첫 켜진 노드 자동) */
 export function MonCard({
   ceph,
   role,
   onClose,
 }: {
   ceph: CephView;
-  role: "mon" | "mgr";
+  role: "mon" | "mgr" | "mds";
   onClose(): void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const nodes = useList("node");
-  const has = (id: string) =>
-    role === "mon" ? ceph.mons.some((m) => m.node === id) : ceph.mgrs.includes(id);
+  const has = (id: string) => cephRoles(ceph, id).includes(role);
   const choices = (nodes.data ?? []).filter((n) => !n.spec.witness && !has(n.id));
   const full = role === "mon" && ceph.mons.length >= MAX_MONS;
   const warning = role === "mon" ? monWarning(ceph.mons.length + 1) : null;
@@ -136,7 +136,9 @@ export function MonCard({
       onCreate={async (v) => {
         const target = choices.find((n) => n.id === v.node)!;
         const task = await call(
-          api.POST(role === "mon" ? "/ceph/mons" : "/ceph/mgrs", { body: { node: target.id } }),
+          api.POST(({ mon: "/ceph/mons", mgr: "/ceph/mgrs", mds: "/ceph/mds" } as const)[role], {
+            body: { node: target.id },
+          }),
         );
         trackTask(task, t(`tasks.op.ceph-${role}-add`, { node: target.name }));
         await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
@@ -219,15 +221,194 @@ export function OsdCard({ onClose }: { onClose(): void }) {
   );
 }
 
-interface PoolForm {
-  name: string;
-  pool: string;
+/** 사본을 두는 법: 복제 수(null이면 자동)와 저장 정책. Ceph 풀과 파일 시스템 카드가 함께 쓴다. */
+interface CopiesForm {
   size: number | null;
+  /** 사본 하나뿐임을 알고 고름 */
   single: boolean;
   /** 저장 정책(계획 130-4) */
   policy: PoolPolicyForm;
   /** 장애 영역 OSD(한 노드에 다 둘 수 있음)를 알고 고름 */
   osdOk: boolean;
+}
+
+const COPIES: CopiesForm = { size: null, single: false, policy: DEFAULT_POLICY, osdOk: false };
+
+/** 지금 읽은 OSD(쓸 수 있는 용량·견디는 장애 셈, 계획 130-4)와 OSD가 up인 호스트 수. 모르면 셈을 보이지 않는다. */
+interface Places {
+  hosts: number | undefined;
+  osds?: OsdReport[];
+}
+
+/** 고른 복제 수. 자동이면 고른 정책의 자리 수(모르면 OSD가 up인 호스트 수)로 정한다. */
+function copies(v: CopiesForm, { hosts, osds }: Places): number {
+  return v.size ?? defaultSize(osds ? poolEstimate(osds, 1, v.policy).places : (hosts ?? 3));
+}
+
+/** 복제 수·장애 영역의 경고와 확인 칸, 쓸 수 있는 용량 셈 */
+function CopiesNotes({
+  v,
+  set,
+  places,
+}: {
+  v: CopiesForm;
+  set(patch: Partial<CopiesForm>): void;
+  places: Places;
+}) {
+  const { t } = useTranslation();
+  const size = copies(v, places);
+  const warning = v.policy.ec ? null : sizeWarning(size);
+  const estimate = places.osds ? poolEstimate(places.osds, size, v.policy) : null;
+  return (
+    <>
+      {warning && <p className="text-xs text-warning-fg">{t(warning)}</p>}
+      {estimate && <PoolEstimateText estimate={estimate} domain={v.policy.domain} />}
+      {v.policy.domain === "osd" && (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={v.osdOk}
+            onChange={(e) => set({ osdOk: e.target.checked })}
+          />
+          {t("ceph.policy.osdConfirm")}
+        </label>
+      )}
+      {!v.policy.ec && size === 1 && (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            id="ceph-pool-single"
+            type="checkbox"
+            checked={v.single}
+            onChange={(e) => set({ single: e.target.checked })}
+          />
+          {t("setupCreate.ceph.singleConfirm")}
+        </label>
+      )}
+    </>
+  );
+}
+
+/** 장치 종류·장애 영역·복제 수 칩(칸 id는 `<id>-class` 꼴) */
+function copiesChips(
+  t: TFunction,
+  id: string,
+  v: CopiesForm,
+  set: (patch: Partial<CopiesForm>) => void,
+  places: Places,
+): QuickChip[] {
+  const { hosts, osds = [] } = places;
+  return [
+    {
+      id: "class",
+      label: t("ceph.policy.deviceClass"),
+      value: v.policy.deviceClass || t("ceph.policy.anyClass"),
+      field: (
+        <Field id={`${id}-class`} label={t("ceph.policy.deviceClass")}>
+          {(a11y) => (
+            <NativeSelect
+              id={`${id}-class`}
+              value={v.policy.deviceClass}
+              onChange={(e) =>
+                set({ policy: { ...v.policy, deviceClass: e.target.value }, size: null })
+              }
+              {...a11y}
+            >
+              <NativeSelectOption value="">{t("ceph.policy.anyClass")}</NativeSelectOption>
+              {deviceClasses(osds).map((c) => (
+                <NativeSelectOption key={c} value={c}>
+                  {c}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          )}
+        </Field>
+      ),
+    },
+    {
+      id: "domain",
+      label: t("ceph.policy.domain"),
+      value: t(`ceph.policy.domains.${v.policy.domain}`),
+      field: (
+        <Field id={`${id}-domain`} label={t("ceph.policy.domain")}>
+          {(a11y) => (
+            <NativeSelect
+              id={`${id}-domain`}
+              value={v.policy.domain}
+              onChange={(e) =>
+                set({
+                  policy: { ...v.policy, domain: e.target.value as PoolDomain },
+                  size: null,
+                })
+              }
+              {...a11y}
+            >
+              {(["host", "osd", ...topologyDomains(osds)] as PoolDomain[]).map((d) => (
+                <NativeSelectOption key={d} value={d}>
+                  {t(`ceph.policy.domains.${d}`)}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          )}
+        </Field>
+      ),
+    },
+    {
+      id: "size",
+      label: t("setupCreate.ceph.size"),
+      value: String(copies(v, places)),
+      why:
+        v.size === null
+          ? hosts === undefined
+            ? t("setupCreate.ceph.sizeWhyUnknown")
+            : t("setupCreate.ceph.sizeHint", { hosts })
+          : undefined,
+      field: (
+        <Field id={`${id}-size`} label={t("setupCreate.ceph.size")} info="ceph.poolSize">
+          {(a11y) => (
+            <NativeSelect
+              id={`${id}-size`}
+              value={copies(v, places)}
+              onChange={(e) => set({ size: Number(e.target.value), single: false })}
+              {...a11y}
+            >
+              {[1, 2, 3].map((n) => (
+                <NativeSelectOption key={n} value={n}>
+                  {n}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          )}
+        </Field>
+      ),
+    },
+  ];
+}
+
+/** 복제 수·장애 영역 때문에 만들 수 없는 까닭 */
+function copiesProblem(t: TFunction, v: CopiesForm, places: Places): string | null {
+  const size = copies(v, places);
+  if (places.osds) {
+    const e = poolEstimate(places.osds, size, v.policy);
+    if (e.places < e.needed) {
+      return t("ceph.policy.notEnough", { needed: e.needed, places: e.places });
+    }
+  }
+  if (v.policy.domain === "osd" && !v.osdOk) {
+    return t("ceph.policy.osdConfirmNeeded");
+  }
+  return !v.policy.ec && size === 1 && !v.single ? t("setupCreate.ceph.singleNeeded") : null;
+}
+
+/** 요청의 `policy`(기본값은 보내지 않음) */
+const policyBody = ({ ec, deviceClass, domain }: PoolPolicyForm) => ({
+  ...(ec && { ec }),
+  ...(deviceClass !== "" && { device_class: deviceClass }),
+  ...(domain !== "host" && { failure_domain: domain }),
+});
+
+interface PoolForm extends CopiesForm {
+  name: string;
+  pool: string;
 }
 
 /** Ceph 풀: 이름 `ceph`(겹치지 않게), 복제 수는 min(3, OSD가 up인 호스트) "자동" 칩, 1은 확인해야 */
@@ -246,10 +427,7 @@ export function PoolCard({
   const pools = useList("storage-pool");
   const taken = (pools.data ?? []).map((p) => p.name);
   const title = t("setupCreate.ceph.poolCard.title");
-  const classes = deviceClasses(osds ?? []);
-  // 기본 복제 수는 고른 정책의 자리 수(모르면 OSD가 up인 호스트 수)
-  const placesOf = (v: PoolForm) => (osds ? poolEstimate(osds, 1, v.policy).places : (hosts ?? 3));
-  const sizeOf = (v: PoolForm) => v.size ?? defaultSize(placesOf(v));
+  const places = { hosts, osds };
   // 있는 풀 이름을 안 뒤에 이름을 정한다.
   if (!pools.data) {
     return null;
@@ -262,16 +440,11 @@ export function PoolCard({
       onOpenChange={(o) => !o && onClose()}
       className={CARD}
       initial={() => ({
+        ...COPIES,
         name: uniqueName("ceph", taken),
         pool: "",
-        size: null,
-        single: false,
-        policy: DEFAULT_POLICY,
-        osdOk: false,
       })}
       fields={(v, set) => {
-        const warning = v.policy.ec ? null : sizeWarning(sizeOf(v));
-        const estimate = osds ? poolEstimate(osds, sizeOf(v), v.policy) : null;
         return (
           <div className="flex flex-col gap-3">
             <p className="text-xs text-muted-foreground">
@@ -292,29 +465,7 @@ export function PoolCard({
                 />
               )}
             </Field>
-            {warning && <p className="text-xs text-warning-fg">{t(warning)}</p>}
-            {estimate && <PoolEstimateText estimate={estimate} domain={v.policy.domain} />}
-            {v.policy.domain === "osd" && (
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={v.osdOk}
-                  onChange={(e) => set({ osdOk: e.target.checked })}
-                />
-                {t("ceph.policy.osdConfirm")}
-              </label>
-            )}
-            {!v.policy.ec && sizeOf(v) === 1 && (
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  id="ceph-pool-single"
-                  type="checkbox"
-                  checked={v.single}
-                  onChange={(e) => set({ single: e.target.checked })}
-                />
-                {t("setupCreate.ceph.singleConfirm")}
-              </label>
-            )}
+            <CopiesNotes v={v} set={set} places={places} />
           </div>
         );
       }}
@@ -354,89 +505,7 @@ export function PoolCard({
               </Field>
             ),
           },
-          {
-            id: "class",
-            label: t("ceph.policy.deviceClass"),
-            value: v.policy.deviceClass || t("ceph.policy.anyClass"),
-            field: (
-              <Field id="ceph-pool-class" label={t("ceph.policy.deviceClass")}>
-                {(a11y) => (
-                  <NativeSelect
-                    id="ceph-pool-class"
-                    value={v.policy.deviceClass}
-                    onChange={(e) =>
-                      set({ policy: { ...v.policy, deviceClass: e.target.value }, size: null })
-                    }
-                    {...a11y}
-                  >
-                    <NativeSelectOption value="">{t("ceph.policy.anyClass")}</NativeSelectOption>
-                    {classes.map((c) => (
-                      <NativeSelectOption key={c} value={c}>
-                        {c}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
-                )}
-              </Field>
-            ),
-          },
-          {
-            id: "domain",
-            label: t("ceph.policy.domain"),
-            value: t(`ceph.policy.domains.${v.policy.domain}`),
-            field: (
-              <Field id="ceph-pool-domain" label={t("ceph.policy.domain")}>
-                {(a11y) => (
-                  <NativeSelect
-                    id="ceph-pool-domain"
-                    value={v.policy.domain}
-                    onChange={(e) =>
-                      set({
-                        policy: { ...v.policy, domain: e.target.value as PoolDomain },
-                        size: null,
-                      })
-                    }
-                    {...a11y}
-                  >
-                    {(["host", "osd", ...topologyDomains(osds ?? [])] as PoolDomain[]).map((d) => (
-                      <NativeSelectOption key={d} value={d}>
-                        {t(`ceph.policy.domains.${d}`)}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
-                )}
-              </Field>
-            ),
-          },
-          {
-            id: "size",
-            label: t("setupCreate.ceph.size"),
-            value: String(sizeOf(v)),
-            why:
-              v.size === null
-                ? hosts === undefined
-                  ? t("setupCreate.ceph.sizeWhyUnknown")
-                  : t("setupCreate.ceph.sizeHint", { hosts })
-                : undefined,
-            field: (
-              <Field id="ceph-pool-size" label={t("setupCreate.ceph.size")} info="ceph.poolSize">
-                {(a11y) => (
-                  <NativeSelect
-                    id="ceph-pool-size"
-                    value={sizeOf(v)}
-                    onChange={(e) => set({ size: Number(e.target.value), single: false })}
-                    {...a11y}
-                  >
-                    {[1, 2, 3].map((n) => (
-                      <NativeSelectOption key={n} value={n}>
-                        {n}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
-                )}
-              </Field>
-            ),
-          },
+          ...copiesChips(t, "ceph-pool", v, set, places),
           {
             id: "pool",
             label: t("setupCreate.ceph.cephPool"),
@@ -466,27 +535,12 @@ export function PoolCard({
         if (bad) {
           return t(bad);
         }
-        if (osds) {
-          const e = poolEstimate(osds, sizeOf(v), v.policy);
-          if (e.places < e.needed) {
-            return t("ceph.policy.notEnough", { needed: e.needed, places: e.places });
-          }
-        }
-        if (v.policy.domain === "osd" && !v.osdOk) {
-          return t("ceph.policy.osdConfirmNeeded");
-        }
-        return !v.policy.ec && sizeOf(v) === 1 && !v.single
-          ? t("setupCreate.ceph.singleNeeded")
-          : null;
+        return copiesProblem(t, v, places);
       }}
       onCreate={async (v) => {
-        const size = sizeOf(v);
-        const { ec, deviceClass, domain } = v.policy;
-        const policy = {
-          ...(ec && { ec }),
-          ...(deviceClass !== "" && { device_class: deviceClass }),
-          ...(domain !== "host" && { failure_domain: domain }),
-        };
+        const size = copies(v, places);
+        const { ec } = v.policy;
+        const policy = policyBody(v.policy);
         const task = await call(
           api.POST("/ceph/pools", {
             body: {
@@ -502,6 +556,144 @@ export function PoolCard({
           task,
           t("tasks.op.ceph-pool-create", { name: v.name, pool: v.pool || v.name, size }),
         );
+        await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
+        onClose();
+      }}
+    />
+  );
+}
+
+interface FsForm extends CopiesForm {
+  name: string;
+  /** MDS를 더할 노드. 비면 서버가 여유 메모리가 많은 노드 둘을 고른다. */
+  mds: string[];
+}
+
+/** CephFS 파일 시스템(계획 194): MDS를 더하고, 파일 시스템을 만들고, 스토리지 풀로 등록하는 Task 하나 */
+export function FsCard({
+  ceph,
+  hosts,
+  osds,
+  onClose,
+}: {
+  ceph: CephView;
+  hosts: number | undefined;
+  osds?: OsdReport[];
+  onClose(): void;
+}) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const pools = useList("storage-pool");
+  const nodes = useList("node");
+  const title = t("setupCreate.ceph.fsCard.title");
+  const places = { hosts, osds };
+  const running = ceph.mds ?? [];
+  const choices = (nodes.data ?? []).filter(
+    (n) => !n.spec.witness && n.status.online && !n.spec.maintenance,
+  );
+  const nodeName = (id: string) => nodes.data?.find((n) => n.id === id)?.name ?? id;
+  if (!pools.data || !nodes.data) {
+    return null;
+  }
+  const taken = pools.data.map((p) => p.name);
+  return (
+    <QuickCreate<FsForm>
+      title={title}
+      openLabel={title}
+      open
+      onOpenChange={(o) => !o && onClose()}
+      className={CARD}
+      // 만들다 멈춘 이름이 있으면 그 이름으로 이어서 한다.
+      initial={() => ({ ...COPIES, name: ceph.fs ?? uniqueName("files", taken), mds: [] })}
+      fields={(v, set) => {
+        const servers = running.length || Math.min(2, v.mds.length || choices.length);
+        return (
+          <div className="flex flex-col gap-3">
+            <p className="text-xs text-muted-foreground">
+              {t("setupCreate.ceph.fsCard.description")}
+            </p>
+            <Field
+              id="ceph-fs-name"
+              label={t("common.name")}
+              help={t("setupCreate.ceph.fsCard.nameHint")}
+            >
+              {(a11y) => (
+                <Input
+                  id="ceph-fs-name"
+                  autoComplete="off"
+                  value={v.name}
+                  onChange={(e) => set({ name: e.target.value })}
+                  {...a11y}
+                />
+              )}
+            </Field>
+            {servers === 1 && (
+              <p className="text-xs text-warning-fg">{t("setupCreate.ceph.fsCard.oneMds")}</p>
+            )}
+            <CopiesNotes v={v} set={set} places={places} />
+          </div>
+        );
+      }}
+      chips={(v, set) => [
+        ...(running.length > 0
+          ? []
+          : [
+              {
+                id: "mds",
+                label: t("ceph.mds.title"),
+                value:
+                  v.mds.length > 0
+                    ? v.mds.map(nodeName).join(", ")
+                    : t("setupCreate.ceph.fsCard.mdsAuto"),
+                why: v.mds.length === 0 ? t("setupCreate.ceph.fsCard.mdsWhy") : undefined,
+                field: (
+                  <fieldset className="flex flex-col gap-1.5">
+                    <legend className="mb-1 text-sm font-medium">{t("ceph.mds.title")}</legend>
+                    {choices.map((n) => (
+                      <label key={n.id} className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={v.mds.includes(n.id)}
+                          onChange={(e) =>
+                            set({
+                              mds: e.target.checked
+                                ? [...v.mds, n.id]
+                                : v.mds.filter((id) => id !== n.id),
+                            })
+                          }
+                        />
+                        {n.name}
+                      </label>
+                    ))}
+                  </fieldset>
+                ),
+              },
+            ]),
+        ...copiesChips(t, "ceph-fs", v, set, places),
+      ]}
+      problem={(v) => {
+        if (!validName(v.name)) {
+          return t("forms.name");
+        }
+        if (running.length === 0 && choices.length === 0) {
+          return t("ceph.noNodes");
+        }
+        return copiesProblem(t, v, places);
+      }}
+      onCreate={async (v) => {
+        const size = copies(v, places);
+        const policy = policyBody(v.policy);
+        const task = await call(
+          api.POST("/ceph/fs", {
+            body: {
+              name: v.name,
+              size,
+              ...(v.mds.length > 0 && { mds: v.mds }),
+              ...(Object.keys(policy).length > 0 && { policy }),
+            },
+          }),
+        );
+        trackTask(task, t("tasks.op.ceph-fs-create", { name: v.name, size }));
         await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
         onClose();
       }}

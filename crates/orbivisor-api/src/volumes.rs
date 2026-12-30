@@ -265,7 +265,7 @@ fn check_iso(
 ) -> Result<ImageFormat, ApiError> {
     if !pool_holds_isos(&pool.spec.backend) {
         return Err(ApiError::bad_request(
-            "ISO images can be kept only in dir or nfs pools",
+            "ISO images can be kept only in dir, nfs or cephfs pools",
         ));
     }
     if format.is_some_and(|f| f != ImageFormat::Raw) {

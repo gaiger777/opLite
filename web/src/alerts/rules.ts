@@ -189,6 +189,8 @@ export function takesNodes(kind: ConditionKind): boolean {
     isFt(kind) ||
     kind === "pool_lock_host_conflict" ||
     kind === "pool_path_down" ||
+    kind === "ceph_fs_down" ||
+    kind === "ceph_fs_no_standby" ||
     kind === "certificate_renew_failed" ||
     kind === "apply_set_drift" ||
     kind === "remote_token_expiring" ||

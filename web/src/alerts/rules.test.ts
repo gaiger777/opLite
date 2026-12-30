@@ -183,6 +183,7 @@ it("keeps the VM filter of the fault tolerance conditions", () => {
     expect(takesNodes(kind)).toBe(false);
   }
   expect(takesNodes("pool_lock_host_conflict") || takesNodes("pool_path_down")).toBe(false);
+  expect(takesNodes("ceph_fs_down") || takesNodes("ceph_fs_no_standby")).toBe(false);
 });
 
 it("does not filter the backup store conditions by node or VM", () => {

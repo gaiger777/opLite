@@ -70,6 +70,11 @@
         "description": "The node installs the Ceph packages and runs a standby manager that takes over when the active one stops.",
         "nodeHint": "Nodes without a manager."
       },
+      "mds": {
+        "title": "Add a Ceph MDS",
+        "description": "The node installs the Ceph packages and runs a metadata server (MDS) for the file system. One is active; the others stand by and take over when it stops.",
+        "nodeHint": "A node without an MDS."
+      },
       "osd": {
         "title": "Add Ceph disks (OSDs)",
         "description": "Each chosen disk becomes Ceph storage (an OSD) as a whole. The node installs the Ceph packages; what is on the disks is erased.",
@@ -81,6 +86,14 @@
       "poolCard": {
         "title": "Create a Ceph pool",
         "description": "Creates an RBD pool in Ceph and registers it as a shared storage pool that every node uses through the managed client configuration."
+      },
+      "fsCard": {
+        "title": "Create a Ceph file system",
+        "description": "Creates a CephFS file system and registers it as a shared storage pool for VM disks, ISO images and backups. Metadata servers (MDS) are set up along with it.",
+        "nameHint": "The name of the file system and of the storage pool. The Ceph pools add -meta and -data to it.",
+        "mdsAuto": "Automatic",
+        "mdsWhy": "Runs on the two nodes with the most free memory.",
+        "oneMds": "With only one MDS the file system stops when that node goes down. Two or more nodes are recommended."
       },
       "clients": {
         "title": "Install Ceph client packages",

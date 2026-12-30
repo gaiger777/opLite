@@ -36,7 +36,14 @@ import { pairText } from "@/physical/disks";
 import { KindDiagram } from "@/storage/kinds/KindDiagram";
 import { usePoolKindStrings } from "@/storage/kinds/strings";
 import { hasImportFolder, importFiles, POOL_IMPORT_FILES } from "@/storage/importFolder";
-import { isShared, poolCapacity, poolHealth, poolLocation, poolNodes } from "@/storage/pools";
+import {
+  holdsFiles,
+  isShared,
+  poolCapacity,
+  poolHealth,
+  poolLocation,
+  poolNodes,
+} from "@/storage/pools";
 import { clusterHas } from "@/storage/san";
 import { PoolStatus } from "@/storage/PoolStatus";
 import { PoolHealthChip } from "@/storage/PoolHealthChip";
@@ -49,9 +56,9 @@ export const POOL_PARAM = "pool";
 export const POOL_TABS = ["overview", "disks", "settings", "permissions"] as const;
 export type PoolTab = (typeof POOL_TABS)[number];
 
-/** 백업을 담을 수 있는 종류(디렉터리·NFS) */
+/** 백업을 담을 수 있는 종류(디렉터리·NFS·CephFS) */
 export function holdsBackups(pool: StoragePool): boolean {
-  return pool.spec.backend.kind === "dir" || pool.spec.backend.kind === "nfs";
+  return holdsFiles(pool.spec.backend.kind);
 }
 
 /** "로컬 · 노드 2개" / "공유 · 노드 3개" */

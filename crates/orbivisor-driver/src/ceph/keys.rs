@@ -43,18 +43,17 @@ pub fn parse_sessions(out: &[u8], entity: &str) -> Result<Vec<String>, String> {
 
 impl CephHost {
     /// 세대 `generation`의 클라이언트 이름과 `key`를 Ceph auth DB에 넣는다. 다시 넣어도 같다. 권한은 모든 풀의 `profile rbd`이고,
-    /// 파일 시스템이 있는 클러스터면(`registered` — 등록된 RBD 풀) 풀마다 준다([`rbd_caps`](super::fs::rbd_caps)).
+    /// 파일 시스템이 있는 클러스터면 풀마다의 권한 `narrow`([`rbd_caps`](super::fs::rbd_caps))를 준다.
     pub async fn import_client_key(
         &self,
         generation: u32,
         key: &str,
-        registered: Option<&[String]>,
+        narrow: Option<&[(&'static str, String)]>,
     ) -> Result<(), CephError> {
         let entity = format!("client.{}", client_id(generation));
-        let Some(registered) = registered else {
+        let Some(caps) = narrow else {
             return self.import_key(&entity, key, CLIENT_CAPS).await;
         };
-        let caps = self.rbd_client_caps(registered).await?;
         let caps: Vec<(&str, &str)> = caps.iter().map(|(k, v)| (*k, v.as_str())).collect();
         self.import_key(&entity, key, &caps).await
     }

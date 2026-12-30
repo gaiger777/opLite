@@ -115,6 +115,25 @@ pub(super) async fn finished(ctx: &Ctx, task: &Task, error: Option<&str>) {
     if let Err(e) = result {
         tracing::warn!(error = %e, "cannot record the end of a Ceph task");
     }
+    // MDS Task가 둔 admin 키링은 어떻게 끝났든(도는 중에 데몬이 다시 시작했어도) 남기지 않는다.
+    if matches!(task.spec.op, TaskOp::CephMdsAdd | TaskOp::CephMdsRemove)
+        && let Some(host) = &ctx.config.ceph
+        && let Err(e) = drop_admin_keyring(&ctx.cluster, host, task.spec.node)
+    {
+        tracing::warn!(error = %e, "cannot remove the Ceph admin keyring");
+    }
+}
+
+/// 노드 `me`(이 노드)에 mon도 mgr도 없으면 admin 키링을 지운다(admin 키는 mon·mgr 노드에만 둔다).
+fn drop_admin_keyring(cluster: &Cluster, host: &CephHost, me: Uuid) -> Result<(), String> {
+    let ceph = cluster
+        .get_by_name::<CephSpec>(CEPH_NAME)
+        .map_err(|e| e.to_string())?
+        .ok_or("no Ceph cluster is set up")?;
+    if ceph.status.mons.iter().any(|m| m.node == me) || ceph.status.mgrs.contains(&me) {
+        return Ok(());
+    }
+    host.remove_admin_keyring().map_err(|e| e.to_string())
 }
 
 /// `Ceph` 리소스의 상태를 `change`로 바꾼다(읽은 revision 확인 — 다른 쓰기와 부딪치면 다시 읽어 바꾼다).
@@ -937,19 +956,8 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// mon도 mgr도 남지 않은 노드면 admin 키링을 지운다(admin 키는 mon·mgr 노드에만 둔다).
     fn drop_admin_keyring(&self) -> Result<(), String> {
-        let ceph = self
-            .ctx
-            .cluster
-            .get_by_name::<CephSpec>(CEPH_NAME)
-            .map_err(|e| e.to_string())?
-            .ok_or("no Ceph cluster is set up")?;
-        let me = self.me.id;
-        if ceph.status.mons.iter().any(|m| m.node == me) || ceph.status.mgrs.contains(&me) {
-            return Ok(());
-        }
-        self.host.remove_admin_keyring().map_err(|e| e.to_string())
+        drop_admin_keyring(&self.ctx.cluster, self.host, self.me.id)
     }
 
     /// `ceph-client-install`: 클라이언트 꾸러미만 깐다(클라이언트 설정은 에이전트가 쓴다).

@@ -254,7 +254,7 @@ pub(crate) enum CephFsCmd {
         /// 사본을 분산하는 단위: host(기본), osd(테스트용), rack·row·room
         #[arg(long, value_parser = ["host", "osd", "rack", "row", "room"])]
         failure_domain: Option<String>,
-        /// MDS를 추가할 노드(여러 번 지정). 없으면 MDS가 하나도 없을 때 여유 메모리가 많은 노드 둘
+        /// MDS를 추가할 노드(여러 번 지정). 없으면 MDS가 둘이 되게 여유 메모리가 많은 노드
         #[arg(long = "mds", value_name = "NODE")]
         mds: Vec<String>,
         /// Task를 기다리지 않는다.
@@ -576,6 +576,19 @@ pub(crate) async fn ceph(
             if !view.report.pools.is_empty() {
                 writeln!(out)?;
                 table(out, POOL_HEADERS, &pool_rows(&view.report))?;
+            }
+            if view.report.fs.is_some() {
+                let wide = client.get("/ceph").await?["wide_vms"].take();
+                let ids: Vec<&str> = wide
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str())
+                    .collect();
+                if !ids.is_empty() {
+                    let vms = client.get("/vms").await?;
+                    writeln!(err, "{}", wide_warning(&ids, &vms["items"]))?;
+                }
             }
         }
         CephCmd::Mon {
@@ -1265,7 +1278,23 @@ fn status_lines(r: &CephReport) -> Vec<String> {
     lines
 }
 
-/// CephFS 줄(계획 194): active·standby MDS와 붙은 클라이언트 수
+/// 파일 시스템을 만들기 전부터 켜져 있어 넓은 권한을 쥔 VM(`ids`)의 경고. 이름을 모르면(볼 권한이 없음) id를 보인다.
+fn wide_warning(ids: &[&str], vms: &Value) -> String {
+    let name = |id: &str| {
+        let vms = vms.as_array().into_iter().flatten();
+        let mut found = vms.filter(|vm| vm["id"] == id);
+        cell(found.next().map_or(&json!(id), |vm| &vm["name"]))
+    };
+    let mut names: Vec<String> = ids.iter().map(|id| name(id)).collect();
+    names.sort();
+    format!(
+        "warning: VMs that still use the storage permissions from before the file system was created: {}; \
+         live-migrate them or turn them off and on",
+        names.join(", ")
+    )
+}
+
+/// CephFS 줄(계획 194): active·standby MDS, 붙은 클라이언트 수, 사용량
 fn fs_line(fs: &CephFsReport) -> String {
     let active = match &fs.active {
         Some(name) if fs.state == "active" => format!("{name} (active)"),
@@ -1278,10 +1307,12 @@ fn fs_line(fs: &CephFsReport) -> String {
         format!("standbys: {}", fs.standby.join(","))
     };
     format!(
-        "fs: {}, {active}, {standby}, {} client{}",
+        "fs: {}, {active}, {standby}, {} client{}, {} used, {} available",
         fs.name,
         fs.clients,
-        if fs.clients == 1 { "" } else { "s" }
+        if fs.clients == 1 { "" } else { "s" },
+        bytes(&fs.used_bytes.into()),
+        bytes(&fs.available_bytes.into())
     )
 }
 
@@ -1704,6 +1735,16 @@ mod tests {
     }
 
     #[test]
+    fn names_the_vms_with_the_old_permissions() {
+        let vms = json!([{ "id": "b", "name": "web" }, { "id": "c", "name": "db" }]);
+        assert_eq!(
+            wide_warning(&["b", "a"], &vms),
+            "warning: VMs that still use the storage permissions from before the file system was \
+             created: a, web; live-migrate them or turn them off and on"
+        );
+    }
+
+    #[test]
     fn status_lines_show_checks_daemons_pgs_and_usage() {
         assert_eq!(
             status_lines(&report()),
@@ -1752,19 +1793,19 @@ mod tests {
         };
         assert_eq!(
             fs_line(&fs),
-            "fs: files, node1 (active), standbys: node2, 3 clients"
+            "fs: files, node1 (active), standbys: node2, 3 clients, 0B used, 0B available"
         );
         fs.state = "replay".into();
         fs.standby.clear();
         fs.clients = 1;
         assert_eq!(
             fs_line(&fs),
-            "fs: files, node1 (replay), no standby, 1 client"
+            "fs: files, node1 (replay), no standby, 1 client, 0B used, 0B available"
         );
         fs.active = None;
         assert_eq!(
             fs_line(&fs),
-            "fs: files, no active metadata server, no standby, 1 client"
+            "fs: files, no active metadata server, no standby, 1 client, 0B used, 0B available"
         );
         let lines = status_lines(&CephReport {
             fs: Some(fs),

@@ -22,7 +22,6 @@ import { useNewFolder } from "@/folders/FolderSelect";
 import { KindDiagram } from "@/storage/kinds/KindDiagram";
 import {
   emptyPoolForm,
-  holdsFiles,
   maskChap,
   POOL_KINDS,
   POOL_PRESETS,
@@ -38,9 +37,10 @@ import {
 } from "@/storage/create/pool";
 import { LocalForm, only } from "@/storage/create/parts";
 import { SanLunFinder } from "@/storage/create/SanLunFinder";
-import { clusterHas, ISCSI_CHAP, SAN_CONNECT } from "@/storage/san";
+import { CEPH_FS, clusterHas, ISCSI_CHAP, SAN_CONNECT } from "@/storage/san";
 import { ChapFields, NvmeKeyFields, PortalList } from "@/storage/SanParts";
 import { VOLUME_WIPE, WIPE_MODES } from "@/storage/wipe";
+import { holdsFiles } from "@/storage/pools";
 
 interface World {
   nodes: Node[] | undefined;
@@ -49,6 +49,8 @@ interface World {
   folders: ReturnType<typeof useNewFolder>["options"];
   /** 모든 노드가 `iscsi-chap`을 앎(계획 91 — 추가 포털·CHAP 칸) */
   san: boolean;
+  /** 모든 노드가 `ceph-fs`를 앎(계획 194 — CephFS 종류) */
+  cephfs: boolean;
   /** 모든 노드가 `san-connect`를 앎(계획 181 — NVMe/TCP, LUN 찾기) */
   connect: boolean;
   /** 모든 노드가 `volume-wipe`를 앎(계획 127-5 — 지울 때 데이터 지우기 칸) */
@@ -77,6 +79,8 @@ const FIELDS: Record<string, [panel: string, id: string]> = {
   dataset: ["connection", "pool-dataset"],
   cephPool: ["connection", "pool-ceph-pool"],
   namespace: ["connection", "pool-namespace"],
+  cephFs: ["connection", "pool-ceph-fs"],
+  cephfsPath: ["connection", "pool-cephfs-path"],
   cephUser: ["connection", "pool-ceph-user"],
   cephConf: ["connection", "pool-ceph-conf"],
   nodes: ["nodes", "pool-nodes"],
@@ -98,6 +102,8 @@ function where(v: PoolForm): string {
       return v.dataset;
     case "rbd":
       return v.cephPool && (v.namespace ? `${v.cephPool}/${v.namespace}` : v.cephPool);
+    case "cephfs":
+      return v.cephFs && (v.cephfsPath ? `${v.cephFs}:${v.cephfsPath}` : v.cephFs);
     case "lvm-shared":
       return v.vg && [v.vg, v.iscsi ? v.target : v.nvme ? v.nqn : ""].filter(Boolean).join(" · ");
   }
@@ -128,6 +134,7 @@ export function PoolCreate({
     taken: (pools.data ?? []).map((p) => p.name),
     folders: folder.options,
     san: clusterHas(nodes.data, ISCSI_CHAP),
+    cephfs: clusterHas(nodes.data, CEPH_FS),
     connect: clusterHas(nodes.data, SAN_CONNECT),
     wipe: clusterHas(nodes.data, VOLUME_WIPE),
   };
@@ -164,7 +171,9 @@ function poolSpec(
       picker: ({ v, ctx, choose }) => (
         <ChoiceCards
           label={t("pools.kind")}
-          choices={POOL_KINDS.map((kind) => ({
+          choices={POOL_KINDS.filter(
+            (kind) => kind !== "cephfs" || ctx.world.cephfs || v.kind === kind,
+          ).map((kind) => ({
             id: kind,
             picture: <KindDiagram kind={kind} className="mx-auto h-auto w-full max-w-[300px]" />,
             label: t(`pools.kinds.${kind}`),
@@ -453,6 +462,22 @@ function Connection({
     t("storageCreate.help.pools.sharedVg"),
     "san",
   );
+  const cephClient = [
+    text(
+      "pool-ceph-user",
+      "cephUser",
+      t("storageCreate.pools.cephUser"),
+      errors.cephUser,
+      t("storageCreate.pools.cephUserHint"),
+    ),
+    text(
+      "pool-ceph-conf",
+      "cephConf",
+      t("storageCreate.pools.cephConf"),
+      errors.cephConf,
+      t("storageCreate.pools.cephConfHint"),
+    ),
+  ];
   const fields = {
     dir: [
       text(
@@ -536,20 +561,26 @@ function Connection({
         errors.namespace,
         t("storageCreate.help.pools.namespace"),
       ),
+      ...cephClient,
+    ],
+    cephfs: [
       text(
-        "pool-ceph-user",
-        "cephUser",
-        t("storageCreate.pools.cephUser"),
-        errors.cephUser,
-        t("storageCreate.pools.cephUserHint"),
+        "pool-ceph-fs",
+        "cephFs",
+        t("storageCreate.pools.cephFs"),
+        errors.cephFs,
+        t("storageCreate.help.pools.cephFs"),
+        "files",
       ),
       text(
-        "pool-ceph-conf",
-        "cephConf",
-        t("storageCreate.pools.cephConf"),
-        errors.cephConf,
-        t("storageCreate.pools.cephConfHint"),
+        "pool-cephfs-path",
+        "cephfsPath",
+        t("storageCreate.pools.cephfsPath"),
+        errors.cephfsPath,
+        t("storageCreate.help.pools.cephfsPath"),
+        "/orbivisor",
       ),
+      ...cephClient,
     ],
     "lvm-shared": [
       ...(connect ? [] : [sharedVg]),

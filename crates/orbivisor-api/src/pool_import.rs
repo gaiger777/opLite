@@ -150,7 +150,7 @@ pub async fn import_pool_file(
     let source = find_pool(&state, &req.source_pool)?;
     if !is_file_pool(&source) {
         return Err(ApiError::bad_request(format!(
-            "storage pool {:?} has no import folder: only directory and NFS pools do",
+            "storage pool {:?} has no import folder: only directory, NFS and CephFS pools do",
             source.name
         )));
     }

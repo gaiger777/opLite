@@ -1,12 +1,13 @@
 import type { components } from "@/api/schema";
 import type { Node, StoragePool } from "@/api/types";
 
+export type PoolKind = StoragePool["spec"]["backend"]["kind"];
 export type PoolState = components["schemas"]["PoolState"];
 type ImageFormat = components["schemas"]["ImageFormat"];
 
 /**
  * 디렉터리 풀은 경로, NFS 풀은 `server:/export`(IPv6는 `[addr]:/export`), LVM-thin 풀은 `VG/THINPOOL`,
- * ZFS 풀은 데이터셋, RBD 풀은 `POOL[/NAMESPACE]`, 공유 LVM 풀은 `VG`(iSCSI면 `VG @ PORTAL TARGET`)
+ * ZFS 풀은 데이터셋, RBD 풀은 `POOL[/NAMESPACE]`, CephFS 풀은 `FS[:/경로]`, 공유 LVM 풀은 `VG`(iSCSI면 `VG @ PORTAL TARGET`)
  */
 export function poolLocation(pool: StoragePool): string {
   const b = pool.spec.backend;
@@ -22,17 +23,26 @@ export function poolLocation(pool: StoragePool): string {
   if (b.kind === "rbd") {
     return b.namespace ? `${b.pool}/${b.namespace}` : b.pool;
   }
+  if (b.kind === "cephfs") {
+    return b.path ? `${b.fs}:${b.path}` : b.fs;
+  }
   if (b.kind === "lvm-shared") {
     return b.iscsi ? `${b.vg} @ ${b.iscsi.portal} ${b.iscsi.target}` : b.vg;
   }
   return b.server.includes(":") ? `[${b.server}]:${b.export}` : `${b.server}:${b.export}`;
 }
 
-/** 모든 노드가 같은 데이터를 보는 풀인지. NFS·RBD·공유 LVM 풀은 늘 공유다(서버의 `is_shared`). */
+/** 모든 노드가 같은 데이터를 보는 풀인지. NFS·RBD·CephFS·공유 LVM 풀은 늘 공유다(서버의 `is_shared`). */
 export function isShared(pool: StoragePool): boolean {
   const kind = pool.spec.backend.kind;
-  return pool.spec.shared === true || kind === "nfs" || kind === "rbd" || kind === "lvm-shared";
+  return pool.spec.shared === true || SHARED_KINDS.includes(kind);
 }
+
+/** 늘 공유인 종류 */
+export const SHARED_KINDS: readonly PoolKind[] = ["nfs", "rbd", "cephfs", "lvm-shared"];
+
+/** 파일을 두는 종류(디렉터리·NFS·CephFS — 서버의 `file_root`가 있는 풀): ISO·백업·내보내기와 가져오기 폴더를 담는다. */
+export const holdsFiles = (kind: PoolKind) => kind === "dir" || kind === "nfs" || kind === "cephfs";
 
 /**
  * NFS 서버 입력 오류(번역 키). 서버처럼 공백·`,`·`/`·`[`·`]`가 없고 `-`로 시작하지 않아야 한다.
@@ -116,6 +126,16 @@ export function cephUserError(user: string): string | undefined {
 export function rbdConfError(conf: string): string | undefined {
   return !conf.startsWith("/") || hasControl(conf) || /[,:=]/.test(conf)
     ? "pools.errors.rbdConf"
+    : undefined;
+}
+
+/** CephFS 안 폴더 입력 오류(번역 키). 서버처럼 절대 경로이고 `..`·쉼표·제어 문자가 없어야 한다. */
+export function cephfsPathError(path: string): string | undefined {
+  return !path.startsWith("/") ||
+    path.split("/").includes("..") ||
+    path.includes(",") ||
+    hasControl(path)
+    ? "pools.errors.cephfsPath"
     : undefined;
 }
 

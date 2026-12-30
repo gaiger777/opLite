@@ -637,6 +637,9 @@
       "ceph-osd-replace": "{{node}}의 Ceph OSD osd.{{osd}} 디스크를 {{device}}(으)로 교체",
       "ceph-mon-remove": "{{node}}의 Ceph 모니터 제거",
       "ceph-mgr-remove": "{{node}}의 Ceph 매니저 제거",
+      "ceph-mds-add": "{{node}}에 Ceph MDS 추가",
+      "ceph-mds-remove": "{{node}}의 Ceph MDS 제거",
+      "ceph-fs-create": "Ceph 파일 시스템 {{name}} 생성(size {{size}})",
       "volume-download": "볼륨 {{target}} 다운로드",
       "vm-untemplate": "{{target}}을(를) VM으로 변환",
       "vm-template-tools": "{{target}}에 게스트 에이전트를 추가하고 템플릿으로 변환",
@@ -751,7 +754,15 @@
       "restarting-mgr": "매니저 재시작",
       "restarting-osds": "OSD 재시작",
       "waiting-for-clean": "PG 정리 대기",
-      "setting-noout": "noout 설정"
+      "setting-noout": "noout 설정",
+      "creating-metadata-server": "MDS 생성",
+      "removing-metadata-server": "MDS 제거",
+      "adding-metadata-servers": "MDS 추가",
+      "narrowing-keys": "RBD 키 권한 제한",
+      "creating-file-system": "파일 시스템 생성",
+      "adding-key": "마운트 키 생성",
+      "restarting-mds": "MDS 재시작",
+      "waiting-for-metadata-servers": "MDS 대기"
     },
     "sdnStage": {
       "checking": "노드 확인",
@@ -887,6 +898,9 @@
       "ceph-osd-replace": "Ceph OSD 디스크 교체",
       "ceph-mon-remove": "Ceph 모니터 제거",
       "ceph-mgr-remove": "Ceph 매니저 제거",
+      "ceph-mds-add": "Ceph MDS 추가",
+      "ceph-mds-remove": "Ceph MDS 제거",
+      "ceph-fs-create": "Ceph 파일 시스템 생성",
       "volume-download": "볼륨 다운로드",
       "vm-untemplate": "VM으로 변환",
       "vm-template-tools": "게스트 에이전트 추가 후 템플릿으로 변환",
@@ -1844,7 +1858,7 @@
     "pageHint": "삭제된 VM을 포함한 모든 VM의 백업입니다. 백업은 VM 화면의 백업 탭에서 생성합니다.",
     "create": "지금 백업",
     "createTitle": "{{name}} 백업",
-    "noPools": "백업을 저장하는 스토리지 풀이 없습니다. 스토리지 풀에서 디렉터리나 NFS 풀의 \"백업 저장\"을 활성화하세요.",
+    "noPools": "백업을 저장하는 스토리지 풀이 없습니다. 스토리지 풀에서 디렉터리·NFS·CephFS 풀의 \"백업 저장\"을 활성화하세요.",
     "busy": "VM이 시작·정지·마이그레이션 중입니다. 완료된 후 백업할 수 있습니다.",
     "restore": "복원",
     "restoreNamed": "{{name}} 복원",
@@ -2484,8 +2498,8 @@
       "file": "파일을 선택하세요."
     },
     "isoTitle": "ISO 이미지 업로드",
-    "isoDescription": "파일은 접속한 노드({{node}})로 업로드되므로 해당 노드의 디렉터리·NFS 풀만 선택할 수 있습니다. 이미지는 원본 그대로(raw) 저장됩니다.",
-    "noIsoPool": "사용할 수 있는 디렉터리·NFS 풀이 없습니다. ISO 이미지는 디렉터리·NFS 풀에만 저장할 수 있습니다.",
+    "isoDescription": "파일은 접속한 노드({{node}})로 업로드되므로 해당 노드의 디렉터리·NFS·CephFS 풀만 선택할 수 있습니다. 이미지는 원본 그대로(raw) 저장됩니다.",
+    "noIsoPool": "사용할 수 있는 디렉터리·NFS·CephFS 풀이 없습니다. ISO 이미지는 디렉터리·NFS·CephFS 풀에만 저장할 수 있습니다.",
     "item": {
       "disk": "이미지 {{name}}",
       "iso": "ISO {{name}}"
@@ -2571,6 +2585,7 @@
       "lvm-thin": "LVM-thin",
       "zfs": "ZFS",
       "rbd": "Ceph RBD",
+      "cephfs": "CephFS",
       "lvm-shared": "공유 LVM"
     },
     "location": "위치",
@@ -2580,6 +2595,7 @@
       "lvm-thin": "먼저 각 노드에 볼륨 그룹과 thin pool을 생성하세요. 볼륨은 생성한 노드에 저장되는 raw thin 볼륨이며, 스냅샷에는 디스크만 포함됩니다. root로 실행되는 Linux 노드가 필요합니다.",
       "zfs": "먼저 각 노드에 데이터셋을 생성하세요. 볼륨은 생성한 노드에 저장되는 raw zvol이며, 스냅샷에는 디스크만 포함됩니다. 디스크는 최신 스냅샷으로만 복원할 수 있습니다. root로 실행되는 Linux 노드가 필요합니다.",
       "rbd": "먼저 Ceph 풀을 생성하고 각 노드에 ceph.conf와 키링을 배치하세요. 볼륨은 풀의 모든 노드가 사용하는 raw RBD 이미지이며, 스냅샷에는 디스크만 포함됩니다. QEMU rbd 드라이버(qemu-block-extra)와 rbd 명령(ceph-common)이 있는 Linux 노드가 필요합니다.",
+      "cephfs": "각 노드가 파일 시스템을 데이터 디렉터리 아래에 마운트합니다. VM 디스크, ISO 이미지, 백업을 함께 저장하는 공유 풀입니다. Orbivisor가 관리하는 Ceph라면 Ceph 화면에서 파일 시스템을 생성하세요. 풀도 함께 등록됩니다. 외부 Ceph라면 먼저 각 노드에 ceph.conf와 키를 배치하세요.",
       "lvm-shared": "먼저 모든 노드가 인식하는 LUN에 공유 볼륨 그룹(vgcreate --shared)을 생성하고, 각 노드에서 sanlock이나 dlm과 함께 lvmlockd를 실행하세요. 볼륨은 풀의 모든 노드가 사용하는 논리 볼륨입니다 — qcow2(스냅샷 지원) 또는 raw. root로 실행되는 Linux 노드가 필요합니다."
     },
     "state": {
@@ -2597,6 +2613,7 @@
       "rbdName": "-로 시작하지 않는 1–63자의 영문자, 숫자, _, ., -를 입력하세요.",
       "cephUser": "Ceph 사용자는 \"client.\" 없이 입력하세요(client.opl이 아니라 opl).",
       "rbdConf": "제어 문자·쉼표·콜론·등호 없는 절대 경로(/로 시작)를 입력하세요.",
+      "cephfsPath": "쉼표·제어 문자·.. 없는 절대 경로(/로 시작)를 입력하세요.",
       "portal": "공백·쉼표·빗금 없이 호스트 이름이나 IP 주소를 입력하고, 필요하면 :포트(1–65535)를 추가하세요. IPv6 주소는 [fd00::5]:3260처럼 대괄호로 묶으세요.",
       "target": "iqn.·eui.·naa.로 시작하고 소문자, 숫자, ., :, -로만 구성된 223자 이하의 타깃 이름을 입력하세요."
     },
@@ -2676,7 +2693,7 @@
       "alwaysShared": "이 종류의 풀은 항상 모든 노드가 공유합니다.",
       "alwaysLocal": "이 종류의 풀은 항상 노드별로 분리됩니다.",
       "sharedAdminOnly": "공유 여부는 클러스터 관리자만 변경할 수 있습니다.",
-      "noBackupKind": "디렉터리·NFS 풀만 백업을 저장할 수 있습니다.",
+      "noBackupKind": "디렉터리·NFS·CephFS 풀만 백업을 저장할 수 있습니다.",
       "backupsKeep": "백업이 남아 있으면 비활성화할 수 없습니다."
     },
     "notFound": "스토리지 풀 {{name}}을(를) 찾을 수 없습니다.",
@@ -4496,6 +4513,37 @@
       "removeText": "이 노드의 매니저를 중지하고 제거합니다. 다른 매니저가 있으면 역할을 이어받습니다.",
       "forceWarning": "마지막 매니저입니다. 제거하면 Ceph 상태와 지표 수집이 중단됩니다."
     },
+    "mds": {
+      "title": "메타데이터 서버(MDS)",
+      "add": "MDS 추가",
+      "remove": "제거",
+      "removeTitle": "{{node}}의 MDS 제거",
+      "removeText": "이 노드의 메타데이터 서버를 중지하고 제거합니다. 활성 MDS면 대기 MDS가 역할을 이어받습니다.",
+      "forceWarning": "대기 MDS가 없어집니다. 남은 MDS의 노드가 꺼지면 파일 시스템이 멈춥니다.",
+      "lastOne": "파일 시스템에 필요한 마지막 MDS는 제거할 수 없습니다.",
+      "state": {
+        "active": "활성",
+        "standby": "대기",
+        "noReply": "응답 없음",
+        "unknown": "알 수 없음"
+      }
+    },
+    "fs": {
+      "title": "파일 시스템",
+      "named": "파일 시스템 {{name}}",
+      "create": "파일 시스템 생성",
+      "active": "정상",
+      "down": "중단됨",
+      "recovering": "복구 중({{state}})",
+      "usage": "사용 {{used}}(사본 포함), 여유 {{available}}",
+      "clients_one": "연결된 클라이언트 {{count}}개",
+      "clients_other": "연결된 클라이언트 {{count}}개",
+      "unread": "파일 시스템 상태를 읽지 못했습니다.",
+      "unfinished": "파일 시스템 생성이 완료되지 않았습니다. 실패했다면 파일 시스템 생성을 다시 실행하세요. 중단된 단계부터 이어서 진행합니다.",
+      "noStandby": "대기 MDS가 없습니다. 활성 MDS의 노드가 꺼지면 파일 시스템이 멈춥니다. 다른 노드에 MDS를 추가하세요.",
+      "wideVms_one": "VM {{count}}대가 파일 시스템 생성 전의 스토리지 권한을 계속 사용합니다: {{names}}. 실시간 마이그레이션하거나 껐다 켜면 새 권한이 적용됩니다.",
+      "wideVms_other": "VM {{count}}대가 파일 시스템 생성 전의 스토리지 권한을 계속 사용합니다: {{names}}. 실시간 마이그레이션하거나 껐다 켜면 새 권한이 적용됩니다."
+    },
     "osd": {
       "add": "Ceph 디스크(OSD) 추가",
       "remove": "제거",
@@ -4932,6 +4980,8 @@
       "evpn_down": "EVPN 세션 끊김",
       "usb_disconnected": "USB 장치 연결 끊김",
       "node_fc_port_down": "FC 포트 링크 끊김(노드)",
+      "ceph_fs_down": "CephFS 중단(active MDS 없음)",
+      "ceph_fs_no_standby": "CephFS standby MDS 없음",
       "dhcp_failing": "내장 DHCP 실패(노드)",
       "audit_chain_broken": "감사 로그 변조 의심(노드)",
       "audit_write_failed": "감사 로그 저장 실패(노드)",
@@ -5027,6 +5077,8 @@
       "evpn_down": "EVPN 세션 끊김",
       "usb_disconnected": "USB 장치 연결 끊김",
       "node_fc_port_down": "FC 포트 링크 끊김(노드)",
+      "ceph_fs_down": "CephFS 중단(active MDS 없음)",
+      "ceph_fs_no_standby": "CephFS standby MDS 없음",
       "node_untrusted": "노드 신뢰 안 됨(TPM 증명)",
       "node_wake_failed": "노드 깨우기 실패",
       "pool_lock_host_conflict": "공유 LVM host_id 충돌",
@@ -7374,7 +7426,7 @@
     "volumes": {
       "intro": "VM 디스크(볼륨) 목록입니다. 빈 디스크를 생성하거나 이미지를 업로드·다운로드해 디스크로 사용하고, 크기를 확장하거나 삭제합니다.",
       "empty": "아직 디스크가 없습니다. VM을 생성하면 디스크가 함께 생성되며, 여기서 빈 디스크를 따로 생성할 수도 있습니다.",
-      "format": "qcow2: 기록한 만큼만 차지하고 스냅샷 지원(권장). raw: 단일 파일이라 조금 빠르지만, 디렉터리·NFS 풀에서는 스냅샷을 지원하지 않습니다.",
+      "format": "qcow2: 기록한 만큼만 차지하고 스냅샷 지원(권장). raw: 단일 파일이라 조금 빠르지만, 디렉터리·NFS·CephFS 풀에서는 스냅샷을 지원하지 않습니다.",
       "newSize": "현재보다 큰 값만 입력할 수 있습니다. 확장한 뒤 게스트 내부의 파티션도 확장하세요."
     },
     "ceph": {

@@ -7,7 +7,7 @@
       "someNodes_one": "{{count}} node",
       "someNodes_other": "{{count}} nodes",
       "useIso": "ISO images",
-      "onlyDisks": "This kind holds VM disks only. Directory and NFS pools also hold ISO images and backups.",
+      "onlyDisks": "This kind holds VM disks only. Directory, NFS and CephFS pools also hold ISO images and backups.",
       "why": {
         "name": "Named after the kind, not used yet",
         "allNodes": "Every node (the default)",
@@ -19,6 +19,7 @@
         "lvm-thin": "Thin volumes in a volume group on each node",
         "zfs": "zvols in a ZFS dataset on each node",
         "rbd": "Block images in a Ceph pool",
+        "cephfs": "A Ceph file system every node mounts",
         "lvm-shared": "One volume group on a SAN LUN all nodes see"
       },
       "preset": {
@@ -31,7 +32,7 @@
     "store": {
       "sentence": "Create backup store {{name}} in {{where}} ({{encryption}}).",
       "backend": {
-        "pool": "A directory or NFS pool that stores backups",
+        "pool": "A directory, NFS or CephFS pool that stores backups",
         "s3": "A bucket on an S3-compatible service, off this cluster"
       },
       "access": "New or existing",
@@ -79,8 +80,8 @@
         "detected": "from the file header"
       },
       "folder": "Or from a pool import folder",
-      "folderHint": "Files put in the import/ folder of a directory or NFS pool. Kept in the same pool, the file is moved without a copy; another pool converts it and removes it from the folder.",
-      "folderEmpty": "Put files in the import/ folder of a directory or NFS pool and they show here within 15 seconds (copy under a name ending in .part first).",
+      "folderHint": "Files put in the import/ folder of a directory, NFS or CephFS pool. Kept in the same pool, the file is moved without a copy; another pool converts it and removes it from the folder.",
+      "folderEmpty": "Put files in the import/ folder of a directory, NFS or CephFS pool and they show here within 15 seconds (copy under a name ending in .part first).",
       "folderFormat": "The format of this file is unknown. Choose its source format.",
       "importing": "Importing {{name}}.",
       "osHint": "This looks like an OS image — if every new VM should get a copy of it, upload it in Images.",
@@ -99,7 +100,7 @@
         "confirmFirst": "Confirm that you have stored the recovery key before closing. It is shown only now."
       },
       "pathStyle": "Path-style addresses (MinIO, Ceph RGW)",
-      "poolHint": "A directory or NFS pool that stores backups. The store lives in store/<id> inside the pool.",
+      "poolHint": "A directory, NFS or CephFS pool that stores backups. The store lives in store/<id> inside the pool.",
       "prefix": "Prefix (optional)",
       "prefixHint": "A folder inside the bucket, such as orbivisor/. Leave empty to use the whole bucket.",
       "readOnlyHint": "Opens a store another cluster owns, to restore from it (disaster recovery). Backups, deletes and cleanup are blocked; Scan adds its backups here.",
@@ -136,7 +137,9 @@
         "namespace": "Separates names when several clusters share one Ceph pool. Usually left empty.",
         "sharedVg": "The shared volume group on a LUN every node sees (check with `vgs`).",
         "thinpool": "The LVM area that only takes the space VMs actually write. In `lvs`, its attributes start with 'twi'.",
-        "vg": "An LVM volume group that already exists on the nodes (check with `vgs`)."
+        "vg": "An LVM volume group that already exists on the nodes (check with `vgs`).",
+        "cephFs": "The name of a CephFS file system that already exists in Ceph (see `ceph fs ls`).",
+        "cephfsPath": "The folder in the file system this pool uses. It must exist. Leave it empty to use the whole file system."
       },
       "volumes": {
         "name": "The name of the disk. VM settings attach it by this name.",
@@ -147,6 +150,8 @@
     "pools": {
       "cephConf": "ceph.conf path (optional)",
       "cephConfHint": "An absolute path on the nodes, /etc/ceph/ceph.conf if empty.",
+      "cephFs": "File system",
+      "cephfsPath": "Folder (optional)",
       "cephPool": "Ceph pool",
       "cephUser": "Ceph user (optional)",
       "cephUserHint": "The Ceph client ID without the \"client.\" prefix. Uses admin if empty.",

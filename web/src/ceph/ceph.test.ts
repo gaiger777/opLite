@@ -108,6 +108,7 @@ it("fills the public network from the interface holding the node's address", () 
 it("lists the Ceph daemons of a node", () => {
   expect(cephRoles(CEPH, "n1")).toEqual(["mon", "mgr", "osd"]);
   expect(cephRoles(CEPH, "n3")).toEqual(["mon"]);
+  expect(cephRoles({ ...CEPH, mds: ["n3"] }, "n3")).toEqual(["mon", "mds"]);
   expect(cephRoles(CEPH, "n9")).toEqual([]);
   expect(cephRoles(null, "n1")).toEqual([]);
 });
@@ -130,6 +131,10 @@ it("knows the storage pools of the managed Ceph by their configuration", () => {
   expect(isManagedPool(renamed, CEPH)).toBe(true);
   expect(sameNodePath("/etc/opl-ceph/x", "/etc/orbivisor-ceph/x")).toBe(false);
   expect(isManagedPool(outside, CEPH)).toBe(false);
+  const files = pool("files", {
+    backend: { kind: "cephfs", fs: "files", conf: "/etc/orbivisor/ceph/ceph.conf" },
+  });
+  expect(isManagedPool(files, CEPH)).toBe(true);
   expect(isManagedPool(managed, null)).toBe(false);
   expect(isManagedPool(pool("local"), CEPH)).toBe(false);
 });

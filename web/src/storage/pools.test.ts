@@ -1,10 +1,13 @@
 import {
   choosablePools,
   choosablePoolsOn,
+  cephfsPathError,
   cephNameError,
   cephUserError,
+  holdsFiles,
   iscsiPortalError,
   iscsiTargetError,
+  isShared,
   lvmNameError,
   nfsServerError,
   nfsExportError,
@@ -45,6 +48,28 @@ const withPool = (
   },
 });
 
+const cephfs = (path?: string) =>
+  pool("files", { backend: { kind: "cephfs", fs: "files", ...(path && { path }) } });
+
+// 계획 194: CephFS는 NFS처럼 늘 공유인 파일 풀이다.
+it("treats a CephFS pool as a shared file pool", () => {
+  expect(isShared(cephfs())).toBe(true);
+  expect(isShared(pool("local"))).toBe(false);
+  expect(poolFormats(cephfs())).toEqual(["qcow2", "raw"]);
+  expect((["dir", "nfs", "cephfs", "rbd", "zfs"] as const).filter(holdsFiles)).toEqual([
+    "dir",
+    "nfs",
+    "cephfs",
+  ]);
+});
+
+it("checks CephFS folders like the server", () => {
+  for (const ok of ["/", "/vm", "/a/b c"]) expect(cephfsPathError(ok)).toBeUndefined();
+  for (const bad of ["vm", "/a/../b", "/a,b", "/a\n"]) {
+    expect(cephfsPathError(bad)).toBe("pools.errors.cephfsPath");
+  }
+});
+
 it("shows where a pool keeps its files", () => {
   expect(poolLocation(pool("local"))).toBe("/srv/local");
   expect(poolLocation(nfs("nas.lan"))).toBe("nas.lan:/srv/vm");
@@ -54,6 +79,8 @@ it("shows where a pool keeps its files", () => {
   expect(poolLocation(zfs)).toBe("tank/opl");
   expect(poolLocation(rbd())).toBe("rbd");
   expect(poolLocation(rbd("opl"))).toBe("rbd/opl");
+  expect(poolLocation(cephfs())).toBe("files");
+  expect(poolLocation(cephfs("/vm"))).toBe("files:/vm");
   expect(poolLocation(lvmShared())).toBe("san");
   expect(poolLocation(lvmShared({ portal: "10.0.0.5:3260", target: "iqn.2003-01.org:opl" }))).toBe(
     "san @ 10.0.0.5:3260 iqn.2003-01.org:opl",

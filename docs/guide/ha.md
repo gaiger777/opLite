@@ -696,7 +696,7 @@ orbivisorctl task list                 # 리더의 대응 "ha-check", 본딩 알
   대응과 영향받는 VM을 정한다.
 - **대상.** `link { iface }`: 인터페이스(본딩이면 본딩)의 링크. `ping { addresses, via?, need = 1 }`: 주소(1~8개)마다 ICMP 하나,
   `need`개 이상 답하면 통과. `pool { name }`: 공유 스토리지 풀(NFS·공유 LVM·RBD·`shared` 디렉터리)의 경로 — `storage`만 쓰고,
-  로컬 풀은 **400** "pool checks need a shared pool (nfs, lvm-shared, rbd or shared dir)".
+  로컬 풀은 **400** "pool checks need a shared pool (nfs, cephfs, lvm-shared, rbd or shared dir)".
 - **노드별 대상.** 노드마다 인터페이스 이름이 다르면 `nodes`로 덮는다(CLI `--node NAME=link:IFACE|ping:ADDR[,ADDR][@IFACE]|pool:NAME`).
   없는 노드 이름은 **400**. 위트니스는 검사하지 않는다. API는 인터페이스가 노드에 있는지 보지 않는다: 그 노드에 없는
   인터페이스의 검사는 `unknown`이므로 이름이 다른 노드는 덮어 써야 검사된다.

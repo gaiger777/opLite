@@ -637,6 +637,9 @@
       "ceph-osd-replace": "Replace the disk of Ceph OSD osd.{{osd}} on {{node}} with {{device}}",
       "ceph-mon-remove": "Remove the Ceph monitor on {{node}}",
       "ceph-mgr-remove": "Remove the Ceph manager on {{node}}",
+      "ceph-mds-add": "Add a Ceph metadata server on {{node}}",
+      "ceph-mds-remove": "Remove the Ceph metadata server on {{node}}",
+      "ceph-fs-create": "Create Ceph file system {{name}} (size {{size}})",
       "volume-download": "Download volume {{target}}",
       "vm-untemplate": "Convert {{target}} back to a VM",
       "vm-template-tools": "Add the guest agent to {{target}} and convert it to a template",
@@ -751,7 +754,15 @@
       "restarting-mgr": "Restarting the manager",
       "restarting-osds": "Restarting OSDs",
       "waiting-for-clean": "Waiting for clean PGs",
-      "setting-noout": "Setting noout"
+      "setting-noout": "Setting noout",
+      "creating-metadata-server": "Creating the metadata server",
+      "removing-metadata-server": "Removing the metadata server",
+      "adding-metadata-servers": "Adding metadata servers",
+      "narrowing-keys": "Limiting the RBD key to its pools",
+      "creating-file-system": "Creating the file system",
+      "adding-key": "Creating the mount key",
+      "restarting-mds": "Restarting the metadata server",
+      "waiting-for-metadata-servers": "Waiting for the metadata servers"
     },
     "sdnStage": {
       "checking": "Checking the node",
@@ -887,6 +898,9 @@
       "ceph-osd-replace": "Replace Ceph OSD disk",
       "ceph-mon-remove": "Remove Ceph monitor",
       "ceph-mgr-remove": "Remove Ceph manager",
+      "ceph-mds-add": "Add Ceph MDS",
+      "ceph-mds-remove": "Remove Ceph MDS",
+      "ceph-fs-create": "Create Ceph file system",
       "volume-download": "Download volume",
       "vm-untemplate": "Convert back to VM",
       "vm-template-tools": "Add guest agent and convert to template",
@@ -1844,7 +1858,7 @@
     "pageHint": "Backups of every VM, including VMs that were deleted. Take a backup from the Backups tab of a VM.",
     "create": "Back up now",
     "createTitle": "Back up {{name}}",
-    "noPools": "No storage pool stores backups. Turn on \"Store backups\" for a directory or NFS pool in Storage pools.",
+    "noPools": "No storage pool stores backups. Turn on \"Store backups\" for a directory, NFS or CephFS pool in Storage pools.",
     "busy": "The VM is starting, stopping or migrating. Back it up when it has settled.",
     "restore": "Restore",
     "restoreNamed": "Restore {{name}}",
@@ -2484,8 +2498,8 @@
       "file": "Choose a file."
     },
     "isoTitle": "Upload an ISO image",
-    "isoDescription": "The file goes to the node you are connected to ({{node}}), so only directory and NFS pools on that node can be chosen. The image is kept as it is (raw).",
-    "noIsoPool": "No directory or NFS pool is available. ISO images can be kept only in directory and NFS pools.",
+    "isoDescription": "The file goes to the node you are connected to ({{node}}), so only directory, NFS and CephFS pools on that node can be chosen. The image is kept as it is (raw).",
+    "noIsoPool": "No directory, NFS or CephFS pool is available. ISO images can be kept only in directory, NFS and CephFS pools.",
     "item": {
       "disk": "Image {{name}}",
       "iso": "ISO {{name}}"
@@ -2571,6 +2585,7 @@
       "lvm-thin": "LVM-thin",
       "zfs": "ZFS",
       "rbd": "Ceph RBD",
+      "cephfs": "CephFS",
       "lvm-shared": "Shared LVM"
     },
     "location": "Location",
@@ -2580,6 +2595,7 @@
       "lvm-thin": "Create the volume group and thin pool on each node first. Volumes are raw thin volumes kept on the node that creates them, and their snapshots hold disks only. Needs Linux nodes running as root.",
       "zfs": "Create the dataset on each node first. Volumes are raw zvols kept on the node that creates them, and their snapshots hold disks only. Disks can only revert to their latest snapshot. Needs Linux nodes running as root.",
       "rbd": "Create the Ceph pool first and put ceph.conf and the keyring on each node. Volumes are raw RBD images that every node of the pool can use, and their snapshots hold disks only. Needs Linux nodes with QEMU's rbd driver (qemu-block-extra) and the rbd command (ceph-common).",
+      "cephfs": "Each node mounts the file system under its data directory. It is a shared pool for VM disks, ISO images and backups. For the Ceph cluster Orbivisor manages, create the file system on the Ceph page instead: that also registers the pool. For an external Ceph cluster, put ceph.conf and the key on each node first.",
       "lvm-shared": "Create the shared volume group (vgcreate --shared) on a LUN every node sees first, and run lvmlockd with sanlock or dlm on each node. Volumes are logical volumes that every node of the pool can use — qcow2 with snapshots, or raw. Needs Linux nodes running as root."
     },
     "state": {
@@ -2597,6 +2613,7 @@
       "rbdName": "Use 1 to 63 letters, digits, _, . or -, not starting with -.",
       "cephUser": "Write the Ceph user without the \"client.\" prefix, for example opl instead of client.opl.",
       "rbdConf": "Enter an absolute path (starting with /) without control characters, commas, colons or equals signs.",
+      "cephfsPath": "Enter an absolute path (starting with /) without commas, control characters or \"..\".",
       "portal": "Enter a host name or IP address with an optional :port (1–65535), without spaces, commas or slashes. Put IPv6 addresses in brackets, such as [fd00::5]:3260.",
       "target": "Use a target name starting with iqn., eui. or naa., at most 223 characters of lowercase letters, digits, ., : or -."
     },
@@ -2676,7 +2693,7 @@
       "alwaysShared": "Pools of this kind are always used by all their nodes.",
       "alwaysLocal": "Pools of this kind are always separate on each node.",
       "sharedAdminOnly": "Only cluster administrators change sharing.",
-      "noBackupKind": "Only directory and NFS pools hold backups.",
+      "noBackupKind": "Only directory, NFS and CephFS pools hold backups.",
       "backupsKeep": "It can't be turned off while backups remain."
     },
     "notFound": "Storage pool {{name}} was not found.",
@@ -4496,6 +4513,37 @@
       "removeText": "Stops and removes the manager on this node. Another manager takes over if there is one.",
       "forceWarning": "This is the last manager; without it the Ceph status and metrics stop."
     },
+    "mds": {
+      "title": "Metadata servers (MDS)",
+      "add": "Add MDS",
+      "remove": "Remove",
+      "removeTitle": "Remove the MDS on {{node}}",
+      "removeText": "Stops and removes the metadata server on this node. If it is the active one, a standby takes over.",
+      "forceWarning": "No standby is left. The file system stops when the node of the remaining MDS goes down.",
+      "lastOne": "The file system needs its last MDS, so it cannot be removed.",
+      "state": {
+        "active": "Active",
+        "standby": "Standby",
+        "noReply": "No reply",
+        "unknown": "Unknown"
+      }
+    },
+    "fs": {
+      "title": "File system",
+      "named": "File system {{name}}",
+      "create": "Create file system",
+      "active": "Active",
+      "down": "Stopped",
+      "recovering": "Recovering ({{state}})",
+      "usage": "{{used}} used (including copies), {{available}} available",
+      "clients_one": "{{count}} client connected",
+      "clients_other": "{{count}} clients connected",
+      "unread": "The state of the file system could not be read.",
+      "unfinished": "The file system is not finished yet. If creating it failed, run Create file system again: it goes on from where it stopped.",
+      "noStandby": "There is no standby MDS. The file system stops when the node of the active MDS goes down. Add an MDS on another node.",
+      "wideVms_one": "{{count}} VM still uses the storage permissions from before the file system was created: {{names}}. Live-migrate it or turn it off and on to apply the new ones.",
+      "wideVms_other": "{{count}} VMs still use the storage permissions from before the file system was created: {{names}}. Live-migrate them or turn them off and on to apply the new ones."
+    },
     "osd": {
       "add": "Add Ceph disk (OSD)",
       "remove": "Remove",
@@ -4932,6 +4980,8 @@
       "evpn_down": "EVPN session down",
       "usb_disconnected": "USB device disconnected",
       "node_fc_port_down": "FC port link down (node)",
+      "ceph_fs_down": "CephFS down (no active MDS)",
+      "ceph_fs_no_standby": "CephFS has no standby MDS",
       "dhcp_failing": "Built-in DHCP failing (node)",
       "audit_chain_broken": "Audit log tampering suspected (node)",
       "audit_write_failed": "Audit log not being written (node)",
@@ -5027,6 +5077,8 @@
       "evpn_down": "EVPN session down",
       "usb_disconnected": "USB device disconnected",
       "node_fc_port_down": "FC port link down (node)",
+      "ceph_fs_down": "CephFS down (no active MDS)",
+      "ceph_fs_no_standby": "CephFS has no standby MDS",
       "node_untrusted": "Node not trusted (TPM attestation)",
       "node_wake_failed": "Node wake failed",
       "pool_lock_host_conflict": "Shared LVM host_id conflict",
@@ -7374,7 +7426,7 @@
     "volumes": {
       "intro": "The VM disks (volumes). Create an empty disk, upload or download an image as a disk, grow disks or delete them.",
       "empty": "There are no disks yet. Creating a VM creates its disk, and you can also create an empty disk here.",
-      "format": "qcow2: takes only what is written, supports snapshots (recommended). raw: one plain file, a little faster, but no snapshots on directory and NFS pools.",
+      "format": "qcow2: takes only what is written, supports snapshots (recommended). raw: one plain file, a little faster, but no snapshots on directory, NFS and CephFS pools.",
       "newSize": "Only a larger size works. Grow the partition inside the guest afterwards."
     },
     "ceph": {

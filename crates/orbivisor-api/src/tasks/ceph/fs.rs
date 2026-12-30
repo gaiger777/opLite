@@ -6,7 +6,7 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_driver::ceph::fs::{FsPlan, MDS_PACKAGE};
 use orbivisor_driver::ceph::{FIREWALL_DAEMONS, parse_osd_tree};
 use orbivisor_types::ceph::{
-    CEPH_NAME, CephDaemon, CephFsKeys, CephPoolPolicy, CephSpec, mds_name,
+    CEPH_NAME, CephDaemon, CephFsKeys, CephPoolPolicy, CephSpec, CephWideVm, mds_name,
 };
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Resource;
@@ -19,7 +19,8 @@ use super::{Run, add_node, update_ceph};
 use crate::resources::check_name;
 
 impl Run<'_> {
-    /// `ceph-mds-add`: 이 노드에 MDS를 더한다. 파일 시스템이 없으면 standby로 기다린다.
+    /// `ceph-mds-add`: 이 노드에 MDS를 더한다. 파일 시스템이 없으면 standby로 기다린다. mon·mgr이 아닌 노드의 admin 키링은 Task가
+    /// 끝난 뒤 [`finished`](super::finished)가 지운다.
     pub(super) async fn add_mds(&self) -> Result<(), String> {
         self.require_ready()?;
         self.check().await?;
@@ -30,30 +31,39 @@ impl Run<'_> {
         self.stage("writing-config").await;
         self.write_daemon_conf(None)?;
         self.stage("creating-metadata-server").await;
-        self.with_admin_keyring(async {
-            self.host
-                .create_mds(&mds_name(self.name()), self.spec().fsid)
-                .await
-                .map_err(|e| e.to_string())
-        })
-        .await?;
+        self.write_admin_keyring()?;
+        self.host
+            .create_mds(&mds_name(self.name()), self.spec().fsid)
+            .await
+            .map_err(|e| e.to_string())?;
         let node = self.me.id;
         update_ceph(&self.ctx.cluster, |s| add_node(&mut s.mds, node)).await
     }
 
     /// `ceph-mds-remove`: 이 노드의 MDS 유닛을 멈추고 디렉터리를 옮기고 키를 지운 뒤 Raft `mds`에서 뺀다. active였으면 standby가
-    /// 이어받는다.
+    /// 이어받는다. 이어받을 것이 없다고 Ceph가 답하면 멈추지 않는다.
     pub(super) async fn remove_mds(&self) -> Result<(), String> {
         self.require_ready()?;
         self.check().await?;
         self.stage("removing-metadata-server").await;
-        self.with_admin_keyring(async {
-            self.host
-                .remove_mds(&mds_name(self.name()))
-                .await
-                .map_err(|e| e.to_string())
-        })
-        .await?;
+        let name = mds_name(self.name());
+        self.write_admin_keyring()?;
+        // 등록된 다른 MDS가 살아 있지 않을 수 있다.
+        let check = self
+            .host
+            .check(&["mds", "ok-to-stop", &name])
+            .await
+            .map_err(|e| e.to_string())?;
+        if !check.ok {
+            return Err(format!(
+                "Ceph refuses to stop the metadata server {name}: {}; start or add another one first",
+                check.detail.trim()
+            ));
+        }
+        self.host
+            .remove_mds(&name)
+            .await
+            .map_err(|e| e.to_string())?;
         let node = self.me.id;
         update_ceph(&self.ctx.cluster, |s| {
             let before = s.mds.len();
@@ -61,17 +71,6 @@ impl Run<'_> {
             s.mds.len() != before
         })
         .await
-    }
-
-    /// admin 키링을 두고 `work`를 한다. mon·mgr 노드가 아니면 끝나거나 실패한 뒤 지운다(admin 키는 mon·mgr 노드에만 둔다).
-    async fn with_admin_keyring(
-        &self,
-        work: impl Future<Output = Result<(), String>>,
-    ) -> Result<(), String> {
-        self.write_admin_keyring()?;
-        let done = work.await;
-        let dropped = self.drop_admin_keyring();
-        done.and(dropped)
     }
 
     /// `ceph-fs-create`: MDS를 더하고(노드 `mds`), RBD 키의 권한을 좁히고, 파일 시스템과 마운트 키를 만들어 스토리지 풀 `name`으로
@@ -101,6 +100,19 @@ impl Run<'_> {
         if self.spec().keys.fs.is_some() && self.status().fs.as_deref() != Some(name) {
             return Err("the Ceph cluster already has another file system".into());
         }
+        // 앞 Task가 파일 시스템까지 만들고 멈췄으면 그 이름으로 이어서 해야 한다(둘째 파일 시스템은 MDS를 나눠 쓴다).
+        if let Some(before) = self.status().fs.as_deref().filter(|fs| *fs != name)
+            && self
+                .host
+                .check_fs(before)
+                .await
+                .map_err(|e| e.to_string())?
+                .0
+        {
+            return Err(format!(
+                "the file system {before:?} was made but not finished; create it again with that name"
+            ));
+        }
         // 남의 풀이나 파일 시스템과 이름이 겹치면 아무것도 바꾸기 전에 멈춘다.
         self.host.check_fs(name).await.map_err(|e| e.to_string())?;
 
@@ -128,6 +140,16 @@ impl Run<'_> {
         })
         .await?;
         self.narrow_rbd_keys(None).await?;
+        // 다 만든 파일 시스템을 다시 등록할 때는 이미 센 뒤다.
+        if self.spec().keys.fs.is_none() {
+            let wide = self.wide_qemus().await?;
+            update_ceph(cluster, move |s| {
+                let changed = s.wide != wide;
+                s.wide.clone_from(&wide);
+                changed
+            })
+            .await?;
+        }
 
         self.stage("creating-file-system").await;
         let tree = self
@@ -182,6 +204,42 @@ impl Run<'_> {
         }
     }
 
+    /// RBD 키의 권한을 좁힌 뒤에 부른다: 관리 RBD 풀에 붙어 있어 좁히기 전의 권한을 쥐었을 수 있는 QEMU들. 그 사이에 켜진 VM이
+    /// 섞여도 옮기라고 알릴 뿐이고, 앞에 세면 빠뜨린다. 처음 볼 때 켜는 중이거나 옮기는 중이던 것은 노드와 켠 때를 적을 때까지
+    /// 기다린다(기다림 한도). 넘으면 옮기기는 실패로 하고, 켜기는 되풀이해 실패하는 VM으로 보고 넘어간다.
+    async fn wide_qemus(&self) -> Result<Vec<CephWideVm>, String> {
+        let cluster = &self.ctx.cluster;
+        let options = self.host.options();
+        let deadline = tokio::time::Instant::now() + options.wait_limit;
+        cluster
+            .read_index(options.wait_limit)
+            .await
+            .map_err(|e| e.to_string())?;
+        let pools = crate::ceph::managed_rbd_pools(cluster, self.host)?;
+        let pools: Vec<String> = pools.into_iter().map(|(name, _)| name).collect();
+        let read = || crate::ceph_fs::rbd_qemus(cluster, &pools).map_err(|e| e.to_string());
+        let first = read()?;
+        loop {
+            let now = read()?;
+            let moving = first
+                .moving
+                .iter()
+                .find(|(id, _)| now.moving.contains_key(id));
+            if moving.is_none() && first.starting.is_disjoint(&now.starting) {
+                return Ok(now.on);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return match moving {
+                    Some((_, what)) => Err(format!(
+                        "{what} is still moving; create the file system again when it is done"
+                    )),
+                    None => Ok(now.on),
+                };
+            }
+            tokio::time::sleep(options.wait_step).await;
+        }
+    }
+
     /// 파일 시스템이 있거나 만드는 중이면 RBD 클라이언트 키(지금·옛 세대)의 권한을 풀마다로 좁힌다. `extra`는 아직 등록하지 않은
     /// 새 풀이다. 파일 시스템이 없으면 아무것도 하지 않는다.
     pub(super) async fn narrow_rbd_keys(&self, extra: Option<&str>) -> Result<(), String> {
@@ -191,15 +249,18 @@ impl Run<'_> {
             .get_by_name::<CephSpec>(CEPH_NAME)
             .map_err(|e| e.to_string())?
             .ok_or("no Ceph cluster is set up")?;
-        if ceph.status.fs.is_none() {
+        let Some(fs) = &ceph.status.fs else {
             return Ok(());
-        }
+        };
         self.stage("narrowing-keys").await;
         let mut registered = self.registered_rbd()?;
         registered.extend(extra.map(str::to_string));
         let entities = crate::ceph_fs::rbd_entities(&ceph.spec.keys);
-        self.host
-            .narrow_rbd_clients(&entities, &registered)
+        let narrow = async {
+            let caps = self.host.rbd_client_caps(&registered, fs).await?;
+            self.host.narrow_rbd_clients(&entities, &caps).await
+        };
+        narrow
             .await
             .map_err(|e| format!("cannot narrow the RBD client key to its pools: {e}"))
     }

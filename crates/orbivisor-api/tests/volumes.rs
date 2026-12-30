@@ -301,7 +301,7 @@ async fn iso_volumes_follow_the_iso_rules() {
     for (query, message) in [
         (
             "pool=thin&source_format=raw",
-            "ISO images can be kept only in dir or nfs pools",
+            "ISO images can be kept only in dir, nfs or cephfs pools",
         ),
         (
             "pool=local&source_format=raw&format=qcow2",

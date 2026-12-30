@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::node::Node;
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::security_group::Cidr;
+use crate::vm::{Vm, VmPhase};
 
 pub type CephCluster = Resource<CephSpec, CephStatus>;
 
@@ -287,6 +288,41 @@ pub struct CephStatus {
     /// 그 파일 시스템의 MDS가 모자람(mon 노드의 에이전트가 적고 경보가 본다). 없으면 모자라지 않거나 아직 읽지 못했다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fs_trouble: Option<CephFsTrouble>,
+    /// RBD 클라이언트 키의 권한을 좁힐 때 이미 켜져 있던 QEMU(계획 194). Ceph는 붙은 연결에 붙을 때의 권한을 계속 주므로 파일 시스템의
+    /// 객체에 닿을 수 있다. 그 QEMU가 끝나면(옮기거나 껐다 켬) mon 노드의 에이전트가 뺀다.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub wide: Vec<CephWideVm>,
+}
+
+/// 켜져 있는 VM의 QEMU 프로세스 하나(계획 194). VM을 옮기거나 껐다 켜면 노드나 켠 때가 달라진다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CephWideVm {
+    pub vm: Uuid,
+    pub node: Uuid,
+    /// VM 상태의 `started_at`(모르는 옛 VM은 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
+}
+
+impl CephWideVm {
+    /// `vm`의 지금 QEMU들: 도는 노드의 것과 무중단 이중화의 보조. 켜져 있지 않으면 없다.
+    pub fn of(vm: &Vm) -> Vec<Self> {
+        if !matches!(
+            vm.status.phase,
+            VmPhase::Starting | VmPhase::Running | VmPhase::Stopping | VmPhase::Migrating
+        ) {
+            return Vec::new();
+        }
+        let secondary = vm.status.ft.as_ref().and_then(|ft| ft.secondary);
+        let nodes = vm.status.node.into_iter().chain(secondary);
+        nodes
+            .map(|node| Self {
+                vm: vm.id,
+                node,
+                started_at: vm.status.started_at,
+            })
+            .collect()
+    }
 }
 
 /// 파일 시스템의 MDS가 모자란 까닭(계획 194)
@@ -729,11 +765,18 @@ pub struct CephView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub fs: Option<String>,
+    /// 파일 시스템을 만들기 전부터 켜져 있어 스토리지 연결이 옛(넓은) 권한을 쥔 VM(계획 194). 실시간 마이그레이션하거나 껐다 켜면 빠진다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub wide_vms: Vec<Uuid>,
 }
 
 impl CephView {
     pub fn new(ceph: &CephCluster, managed_conf: String, tasks: Vec<Uuid>) -> Self {
         let (spec, status) = (&ceph.spec, &ceph.status);
+        // 이중화된 VM은 QEMU가 둘이다.
+        let mut wide_vms: Vec<Uuid> = status.wide.iter().map(|w| w.vm).collect();
+        wide_vms.dedup();
         Self {
             fsid: spec.fsid,
             public_network: spec.public_network,
@@ -751,6 +794,7 @@ impl CephView {
             client: CephClientView::new(&spec.keys),
             mds: status.mds.clone(),
             fs: status.fs.clone(),
+            wide_vms,
         }
     }
 }
@@ -849,7 +893,7 @@ pub struct CephFsRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub policy: Option<CephPoolPolicy>,
-    /// MDS를 더할 노드(이름이나 id). 없으면 MDS가 하나도 없을 때 여유 메모리가 많은 노드 둘에 더한다.
+    /// MDS를 더할 노드(이름이나 id). 없으면 MDS가 둘이 되게 여유 메모리가 많은 노드에 더한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub mds: Option<Vec<String>>,
@@ -1515,6 +1559,11 @@ mod tests {
             mds: vec![n],
             fs: Some("files".into()),
             fs_trouble: Some(CephFsTrouble::NoStandby),
+            wide: vec![CephWideVm {
+                vm: n,
+                node: n,
+                started_at: Some(1),
+            }],
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["phase"], "ready");
@@ -1664,6 +1713,42 @@ mod tests {
         assert_eq!(serde_json::from_value::<CephReport>(json).unwrap(), report);
         let empty: CephReport = serde_json::from_value(serde_json::json!({})).unwrap();
         assert_eq!(empty, CephReport::default());
+    }
+
+    /// 좁히기 전부터 켜져 있던 QEMU인지는 노드와 켠 때로 안다(실시간 마이그레이션은 켠 때를 그대로 둔다).
+    #[test]
+    fn a_moved_or_restarted_vm_is_another_qemu() {
+        let mut vm = Vm::new(
+            "web",
+            serde_json::from_value(
+                serde_json::json!({ "cpu": { "cores": 1 }, "memory_mib": 512, "machine": "q35" }),
+            )
+            .unwrap(),
+        );
+        assert_eq!(CephWideVm::of(&vm), []);
+        vm.status.phase = VmPhase::Running;
+        vm.status.node = Some(Uuid::now_v7());
+        vm.status.started_at = Some(1);
+        let wide = CephWideVm::of(&vm);
+        assert_eq!(wide.len(), 1);
+        vm.status.phase = VmPhase::Migrating;
+        assert_eq!(CephWideVm::of(&vm), wide);
+        let mut moved = vm.clone();
+        moved.status.node = Some(Uuid::now_v7());
+        assert_ne!(CephWideVm::of(&moved), wide);
+        // 무중단 이중화의 보조는 넘어간 뒤에도 같은 QEMU다.
+        let other = moved.status.node.unwrap();
+        vm.status.ft = Some(
+            serde_json::from_value(serde_json::json!({
+                "epoch": 1, "state": {"kind": "protected"}, "primary": wide[0].node, "secondary": other,
+            }))
+            .unwrap(),
+        );
+        let pair = CephWideVm::of(&vm);
+        assert_eq!((pair.len(), &pair[0]), (2, &wide[0]));
+        assert_eq!(CephWideVm::of(&moved), pair[1..]);
+        vm.status.started_at = Some(2);
+        assert!(!CephWideVm::of(&vm).contains(&wide[0]));
     }
 
     #[test]

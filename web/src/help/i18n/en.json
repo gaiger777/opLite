@@ -209,14 +209,14 @@
     "pools": {
       "page": {
         "what": "A storage pool tells Orbivisor about one place to keep VM disks. Creating a pool does not wipe or format anything — it uses a folder, volume group, dataset, NFS export or Ceph pool that already exists.",
-        "how": "Local pools (directory, LVM-thin, ZFS) are separate on each node, so moving a VM to another node copies its whole disk. Shared pools (NFS, Ceph RBD, shared LVM, directories marked shared) are seen by every node, so only memory moves.",
+        "how": "Local pools (directory, LVM-thin, ZFS) are separate on each node, so moving a VM to another node copies its whole disk. Shared pools (NFS, Ceph RBD, CephFS, shared LVM, directories marked shared) are seen by every node, so only memory moves.",
         "when": "With one node or for a test, start with a directory pool. With several nodes that need HA or fast migration, add one shared pool.",
         "diagram": "storageSharing",
         "caution": "Deleting a pool keeps its files and images. A pool that still holds volumes, backups, a backup store or OVA exports cannot be deleted."
       },
       "kind": {
         "what": "Chooses where and how disks are stored.",
-        "how": "Directory: simplest, a folder on the node's disk (qcow2 files — snapshots).\nLVM-thin: fast, takes only what is written, snapshots (per node).\nZFS: compression and snapshots (per node).\nNFS: a NAS share used by all nodes.\nCeph RBD: distributed storage across several nodes' disks, used by all nodes.\nShared LVM: a SAN (iSCSI/FC) LUN used by all nodes; qcow2 volumes take snapshots, raw ones don't.",
+        "how": "Directory: simplest, a folder on the node's disk (qcow2 files — snapshots).\nLVM-thin: fast, takes only what is written, snapshots (per node).\nZFS: compression and snapshots (per node).\nNFS: a NAS share used by all nodes.\nCeph RBD: distributed storage across several nodes' disks, used by all nodes.\nCephFS: a file system on the same Ceph — holds ISOs and backups too.\nShared LVM: a SAN (iSCSI/FC) LUN used by all nodes; qcow2 volumes take snapshots, raw ones don't.",
         "when": "Start with Directory. With several nodes and a NAS use NFS; with 3+ nodes that each have spare disks use Ceph.",
         "diagram": "storageSharing",
         "caution": "The kind cannot be changed later. VMs on a per-node pool are restarted by HA only on a node that has a replica of their disks."
@@ -526,7 +526,7 @@
       },
       "backend": {
         "what": "Where the pieces are actually kept.",
-        "how": "Backup pool: a store/<id> folder inside a directory or NFS pool of the nodes.\nS3-compatible: a bucket on AWS S3, MinIO, Ceph RGW and similar — good for keeping backups off site.",
+        "how": "Backup pool: a store/<id> folder inside a directory, NFS or CephFS pool of the nodes.\nS3-compatible: a bucket on AWS S3, MinIO, Ceph RGW and similar — good for keeping backups off site.",
         "when": "A NAS in the same building: backup pool. Somewhere else: S3.",
         "diagram": "dedupStore",
         "caution": "It cannot be changed later."
@@ -584,7 +584,7 @@
         "how": "An upload goes to the node you are connected to; a URL download is fetched by a node that uses the pool. Put the ISO in a VM's CD-ROM and boot to start the installer. Many VMs can have the same ISO at once.",
         "when": "For Windows or an OS without a cloud image. For Linux, OS images (cloud images) are faster.",
         "diagram": "storageSharing",
-        "caution": "ISOs live only in directory and NFS pools. A VM with an ISO from a node-local pool starts only on that node. An ISO in a VM's drive cannot be deleted."
+        "caution": "ISOs live only in directory, NFS and CephFS pools. A VM with an ISO from a node-local pool starts only on that node. An ISO in a VM's drive cannot be deleted."
       }
     },
     "imports": {

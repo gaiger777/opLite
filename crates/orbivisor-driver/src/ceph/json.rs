@@ -736,6 +736,8 @@ struct FsDumpMap {
 #[serde(default)]
 struct FsDumpMds {
     state: String,
+    /// 응답이 끊긴 때. 이어받을 standby가 없으면 mon은 `state`를 `up:active`로 둔 채 이것만 적는다.
+    laggy_since: Option<String>,
 }
 
 /// `ceph fs dump --format json`에서 파일 시스템 `fs`의 MDS가 모자란 까닭(계획 194). mon이 답하므로 mgr이 없어도 된다.
@@ -745,7 +747,8 @@ pub fn parse_fs_trouble(out: &[u8], fs: &str) -> Result<Option<CephFsTrouble>, S
         .filesystems
         .iter()
         .filter(|f| f.mdsmap.fs_name == fs)
-        .any(|f| f.mdsmap.info.values().any(|m| m.state == "up:active"));
+        .flat_map(|f| f.mdsmap.info.values())
+        .any(|m| m.state == "up:active" && m.laggy_since.is_none());
     Ok(if !active {
         Some(CephFsTrouble::NoActive)
     } else if dump.standbys.is_empty() {
@@ -1071,6 +1074,15 @@ mod tests {
         let real = include_bytes!("fixtures/fs-dump.json");
         assert_eq!(parse_fs_trouble(real, "files").unwrap(), None);
         assert_eq!(parse_fs_trouble(real, "other").unwrap(), Some(NoActive));
+        // MDS가 모두 죽으면(Ceph 19.2.9에서 확인) `up:active`로 남고 `laggy_since`가 생긴다.
+        let mut dead: serde_json::Value = serde_json::from_slice(real).unwrap();
+        dead["standbys"] = serde_json::json!([]);
+        let info = dead["filesystems"][0]["mdsmap"]["info"].as_object_mut();
+        for mds in info.unwrap().values_mut() {
+            mds["laggy_since"] = "2026-12-30T05:19:20.184027+0000".into();
+        }
+        let dead = parse_fs_trouble(dead.to_string().as_bytes(), "files");
+        assert_eq!(dead.unwrap(), Some(NoActive));
         let mut dump: serde_json::Value = serde_json::from_slice(real).unwrap();
         dump["standbys"] = serde_json::json!([]);
         let out = dump.to_string();

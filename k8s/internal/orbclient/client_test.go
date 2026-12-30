@@ -402,7 +402,7 @@ func TestPage(t *testing.T) {
 func TestPoolKinds(t *testing.T) {
 	var p Pool
 	for kind, want := range map[string][2]bool{
-		"dir": {false, false}, "nfs": {true, false}, "rbd": {true, true}, "lvm-thin": {false, true}, "zfs": {false, true}, "lvm-shared": {true, true},
+		"dir": {false, false}, "nfs": {true, false}, "cephfs": {true, false}, "rbd": {true, true}, "lvm-thin": {false, true}, "zfs": {false, true}, "lvm-shared": {true, true},
 	} {
 		p.Spec.Backend.Kind = kind
 		p.Spec.Shared = false

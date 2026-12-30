@@ -670,7 +670,8 @@ pub async fn get_ceph(
     principal: Principal,
 ) -> Result<Json<CephView>, ApiError> {
     state.authorize(&principal, Action::Read, Kind::Ceph)?;
-    let ceph = require_ceph(&state.cluster)?;
+    let mut ceph = require_ceph(&state.cluster)?;
+    ceph.status.wide = crate::ceph_fs::still_wide(&state.cluster, ceph.status.wide)?;
     let tasks = unfinished(&state.cluster, ceph.id)?
         .into_iter()
         .map(|t| t.id)
@@ -1678,7 +1679,7 @@ pub(crate) async fn check_ok_to_stop(state: &AppState, node: &Node) -> Result<St
         return Ok(guard);
     }
     let mon = ceph.status.mons.iter().find(|m| m.node == node.id).cloned();
-    let fs = ceph.status.fs.as_ref();
+    let fs = crate::ceph_fs::made(&ceph);
     let fs = fs.filter(|_| ceph.status.mds.contains(&node.id));
     if mon.is_none() && fs.is_none() && !ceph.status.osd_nodes.contains(&node.id) {
         return Ok(guard);

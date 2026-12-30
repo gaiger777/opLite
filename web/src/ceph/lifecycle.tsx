@@ -184,7 +184,7 @@ export function DaemonActions({
   node,
   count,
 }: {
-  kind: "mon" | "mgr";
+  kind: "mon" | "mgr" | "mds";
   /** 노드 이름 */
   node: string;
   /** 지금 데몬 수 */
@@ -194,9 +194,10 @@ export function DaemonActions({
   const opener = useOpener();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  // 마지막 모니터는 서버도 빼지 않는다. 셋에서 둘로(모니터)·마지막 매니저는 대화상자에서 한 번 더 알리고 force로 보낸다.
-  const reason = kind === "mon" && count <= 1 ? t("ceph.mon.lastOne") : null;
-  const force = kind === "mon" ? count === 3 : count === 1;
+  // 마지막 모니터와 파일 시스템의 마지막 MDS는 서버도 빼지 않는다. 셋에서 둘로(모니터)·마지막 매니저·마지막 standby(MDS)는 대화상자에서
+  // 한 번 더 알리고 force로 보낸다.
+  const reason = kind !== "mgr" && count <= 1 ? t(`ceph.${kind}.lastOne`) : null;
+  const force = count === { mon: 3, mgr: 1, mds: 2 }[kind];
   return (
     <>
       <RowActions
@@ -225,7 +226,9 @@ export function DaemonActions({
           const task = await call(
             kind === "mon"
               ? api.DELETE("/ceph/mons/{node}", { params })
-              : api.DELETE("/ceph/mgrs/{node}", { params }),
+              : kind === "mgr"
+                ? api.DELETE("/ceph/mgrs/{node}", { params })
+                : api.DELETE("/ceph/mds/{node}", { params }),
           );
           trackTask(task, t(`tasks.op.ceph-${kind}-remove`, { node }));
           await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
@@ -236,7 +239,7 @@ export function DaemonActions({
 }
 
 /**
- * 화면 머리의 "차례로 다시 시작"(계획 130-3): Ceph 데몬을 한 노드씩 다시 켠다(모니터 → 매니저 → OSD, OSD 노드는 noout을 걸고
+ * 화면 머리의 "차례로 다시 시작"(계획 130-3): Ceph 데몬을 한 노드씩 다시 켠다(모니터 → 매니저 → OSD → MDS, OSD 노드는 noout을 걸고
  * PG가 모두 active+clean이 될 때까지). 꾸러미도 새 판으로 올릴 수 있다.
  */
 export function CephRestartButton() {

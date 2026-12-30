@@ -1026,7 +1026,7 @@ it("shows the sharing of other pools without a switch", async () => {
   sheet = await openPool("fast", "Settings");
   expect(sheet).toHaveTextContent("Node-local");
   expect(within(sheet).queryByRole("switch", sharing)).not.toBeInTheDocument();
-  expect(sheet).toHaveTextContent("Only directory and NFS pools hold backups.");
+  expect(sheet).toHaveTextContent("Only directory, NFS and CephFS pools hold backups.");
 });
 
 it("turns backups on for directory and NFS pools in the drawer", async () => {

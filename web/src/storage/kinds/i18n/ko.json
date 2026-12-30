@@ -8,6 +8,7 @@
       "lvm-thin": "VG · thin pool",
       "zfs": "zpool",
       "rbd": "Ceph 클러스터",
+      "cephfs": "Ceph 파일 시스템",
       "lvm-shared": "SAN LUN (VG)"
     },
     "caption": {
@@ -85,6 +86,10 @@
       "rbd": {
         "format": "raw(블록)",
         "needs": "Ceph 클러스터 — 노드 3대부터 자동 구성"
+      },
+      "cephfs": {
+        "format": "qcow2",
+        "needs": "Ceph 클러스터와 메타데이터 서버(MDS)"
       },
       "lvm-shared": {
         "snapshot": "qcow2 디스크만(raw 미지원)",

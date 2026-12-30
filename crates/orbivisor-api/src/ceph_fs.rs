@@ -1,18 +1,22 @@
 //! CephFS(계획 194)의 API: MDS 더하기·빼기(`/ceph/mds`)와 파일 시스템 만들기(`POST /ceph/fs`). 모두 Ceph 쓰기 권한(클러스터 관리자)이고
 //! Task를 돌려준다. mon·mgr Task와 한 번에 하나다(409 `ceph_busy`). 마운트 키는 Raft에만 있고 응답·감사·로그에 나가지 않는다.
 
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::ceph::fs::fs_pools;
 use orbivisor_types::ceph::{
-    CephCluster, CephFsRequest, CephKeys, CephNodeRequest, CephRemoveQuery, client_id, fs_client_id,
+    CephCluster, CephFsRequest, CephKeys, CephNodeRequest, CephRemoveQuery, CephWideVm, client_id,
+    fs_client_id,
 };
 use orbivisor_types::node::{CEPH_CRUSH_TOPOLOGY, CEPH_FS, NodeSpec};
 use orbivisor_types::resource::{Kind, Resource};
-use orbivisor_types::storage::{PoolBackend, StoragePoolSpec};
+use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, VolumeSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
+use orbivisor_types::vm::{PowerState, VmPhase, VmSpec};
 use uuid::Uuid;
 
 use crate::audit::AuditNote;
@@ -27,6 +31,7 @@ use crate::error::{ApiError, Json, Query};
 use crate::resources::{check_name, check_pool_spec, lookup};
 use crate::scheduler::Inventory;
 use crate::state::AppState;
+use crate::vms::vm_uses_volume;
 
 /// 파일 시스템의 기본 이름
 const DEFAULT_NAME: &str = "files";
@@ -89,7 +94,7 @@ pub async fn remove_mds(
                 node.name
             )));
         }
-        if let Some(fs) = &ceph.status.fs {
+        if let Some(fs) = made(ceph) {
             if mds.len() == 1 {
                 return Err(ApiError::conflict(
                     "ceph_mds_needed",
@@ -121,12 +126,12 @@ pub async fn remove_mds(
 }
 
 /// 파일 시스템이 다 만들어졌는지(마운트 키는 만든 뒤에만 적는다)
-fn made(ceph: &CephCluster) -> Option<&str> {
+pub(crate) fn made(ceph: &CephCluster) -> Option<&str> {
     ceph.spec.keys.fs.as_ref().and(ceph.status.fs.as_deref())
 }
 
 /// CephFS 파일 시스템을 만들어 Orbivisor CephFS 풀 `name`(기본 `files`)으로 등록하는 `ceph-fs-create` Task(202, mon 노드에서 돈다).
-/// 먼저 `mds`의 노드에 MDS를 더하고(없으면 MDS가 하나도 없을 때 여유 메모리가 많은 노드 둘), RBD 클라이언트 키의 권한을 풀마다로
+/// 먼저 `mds`의 노드에 MDS를 더하고(없으면 MDS가 둘이 되게 여유 메모리가 많은 노드), RBD 클라이언트 키의 권한을 풀마다로
 /// 좁힌다 — 좁히지 못하면 파일 시스템을 만들지 않는다. 클러스터에 하나만 만든다(409 `ceph_fs_exists`). 이레이저 코딩 정책은 400
 /// `ceph_fs_policy`, 복제 수 규칙은 풀 만들기와 같다. 실패한 뒤 다시 부르면 이어서 한다.
 #[utoipa::path(post, path = "/ceph/fs", tag = "ceph",
@@ -264,8 +269,77 @@ pub(crate) fn rbd_entities(keys: &CephKeys) -> Vec<String> {
         .collect()
 }
 
-/// MDS를 더할 노드(id, 이름): 고른 노드 가운데 아직 MDS가 없는 것. 고르지 않았으면 MDS가 하나도 없을 때 유지보수가 아닌 온라인 노드
-/// 가운데 여유 메모리가 많은 [`DEFAULT_MDS`]개다. MDS가 하나도 없게 되면 400이다.
+/// 관리 RBD 풀에 붙은 QEMU들([`rbd_qemus`])
+pub(crate) struct RbdQemus {
+    /// 켜져 있는 것
+    pub(crate) on: Vec<CephWideVm>,
+    /// 켜는 중인 VM: 이미 붙은 QEMU의 켠 때를 아직 적지 않았을 수 있다.
+    pub(crate) starting: HashSet<Uuid>,
+    /// 옮기는 중인 VM과 디스크(VM이나 Task의 id → 보일 이름): 받는 QEMU가 이미 붙었을 수 있다.
+    pub(crate) moving: BTreeMap<Uuid, String>,
+}
+
+/// 관리 RBD 풀(`pools` — 스토리지 풀 이름)에 붙은 QEMU들. 떼는 중인 디스크와 옮겨 갈 풀도 본다.
+pub(crate) fn rbd_qemus(cluster: &Cluster, pools: &[String]) -> Result<RbdQemus, ClusterError> {
+    let (_, volumes) = cluster.list::<VolumeSpec>()?;
+    let (_, vms) = cluster.list::<VmSpec>()?;
+    let (_, tasks) = cluster.list::<TaskSpec>()?;
+    let on_rbd: Vec<&str> = volumes
+        .iter()
+        .filter(|v| pools.contains(&v.spec.pool))
+        .map(|v| v.name.as_str())
+        .collect();
+    let mut out = RbdQemus {
+        on: Vec::new(),
+        starting: HashSet::new(),
+        moving: BTreeMap::new(),
+    };
+    for vm in &vms {
+        let to_rbd = vm.status.migration.as_ref();
+        let to_rbd = to_rbd.is_some_and(|m| m.disks.iter().any(|d| pools.contains(&d.pool)));
+        if !to_rbd && !on_rbd.iter().any(|v| vm_uses_volume(vm, v)) {
+            continue;
+        }
+        out.on.extend(CephWideVm::of(vm));
+        match vm.status.phase {
+            VmPhase::Migrating | VmPhase::Incoming => {
+                out.moving.insert(vm.id, format!("VM {:?}", vm.name));
+            }
+            VmPhase::Running | VmPhase::Stopping => {}
+            // 멈춘 VM은 켜고 나서야 `Running`을 적는다.
+            phase if phase == VmPhase::Starting || vm.spec.power == PowerState::Running => {
+                out.starting.insert(vm.id);
+            }
+            _ => {}
+        }
+    }
+    for t in tasks.iter().filter(|t| !t.status.state.is_finished()) {
+        if let TaskOp::VolumeMove { pool } = &t.spec.op
+            && pools.contains(pool)
+        {
+            let volume = volumes.iter().find(|v| v.id == t.spec.target);
+            let name = volume.map_or("", |v| v.name.as_str());
+            out.moving.insert(t.id, format!("volume {name:?}"));
+        }
+    }
+    Ok(out)
+}
+
+/// `wide` 가운데 아직 같은 QEMU로 켜져 있는 것
+pub(crate) fn still_wide(
+    cluster: &Cluster,
+    mut wide: Vec<CephWideVm>,
+) -> Result<Vec<CephWideVm>, ClusterError> {
+    if !wide.is_empty() {
+        let (_, vms) = cluster.list::<VmSpec>()?;
+        let now: Vec<CephWideVm> = vms.iter().flat_map(CephWideVm::of).collect();
+        wide.retain(|w| now.contains(w));
+    }
+    Ok(wide)
+}
+
+/// MDS를 더할 노드(id, 이름): 고른 노드 가운데 아직 MDS가 없는 것. 고르지 않았으면 파일 시스템을 다 만들기 전에만 MDS가
+/// [`DEFAULT_MDS`]개가 되게 유지보수가 아닌 온라인 노드 가운데 여유 메모리가 많은 것을 고른다. MDS가 하나도 없게 되면 400이다.
 fn mds_nodes(
     state: &AppState,
     ceph: &CephCluster,
@@ -282,19 +356,20 @@ fn mds_nodes(
                 }
             }
         }
-        None if have.is_empty() => {
+        None if ceph.spec.keys.fs.is_none() => {
             let inv = Inventory::load(&state.cluster)?;
             let mut nodes: Vec<_> = inv
                 .nodes
                 .iter()
                 .filter(|n| n.status.online && !n.spec.witness && !n.spec.maintenance)
+                .filter(|n| !have.contains(&n.id))
                 .map(|n| (inv.free_memory_mib(n, Uuid::nil()), n))
                 .collect();
             nodes.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.name.cmp(&y.name)));
             out.extend(
                 nodes
                     .into_iter()
-                    .take(DEFAULT_MDS)
+                    .take(DEFAULT_MDS.saturating_sub(have.len()))
                     .map(|(_, n)| (n.id, n.name.clone())),
             );
         }

@@ -129,7 +129,8 @@ async fn invalid_checks_are_rejected() {
         let (status, body) = admin.post("/storage-pools", body).await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
     }
-    let shared_pool_message = "pool checks need a shared pool (nfs, lvm-shared, rbd or shared dir)";
+    let shared_pool_message =
+        "pool checks need a shared pool (nfs, cephfs, lvm-shared, rbd or shared dir)";
     for (name, spec, message) in [
         (
             "c",

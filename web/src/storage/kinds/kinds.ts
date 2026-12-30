@@ -15,11 +15,9 @@ export const TABLE: Record<PoolKind, Record<Capability, Cell>> = {
   "lvm-thin": { shared: "no", ha: "no", snapshot: "yes", format: "text", needs: "text" },
   zfs: { shared: "no", ha: "no", snapshot: "yes", format: "text", needs: "text" },
   rbd: { shared: "yes", ha: "yes", snapshot: "yes", format: "text", needs: "text" },
+  cephfs: { shared: "yes", ha: "yes", snapshot: "yes", format: "text", needs: "text" },
   "lvm-shared": { shared: "yes", ha: "yes", snapshot: "some", format: "text", needs: "text" },
 };
-
-/** 모든 노드가 함께 보는 종류인지(그림 — 디렉터리는 공유 마운트일 때만) */
-export const SHARED_KINDS: readonly PoolKind[] = ["nfs", "rbd", "lvm-shared"];
 
 export interface Answers {
   /** 노드 수: 하나 / 둘 / 셋 이상 */

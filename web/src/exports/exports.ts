@@ -6,6 +6,7 @@ import { api, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { StoragePool, Vm } from "@/api/types";
 import { startDownload } from "@/fileRestore/download";
+import { holdsFiles } from "@/storage/pools";
 
 export type VmExport = components["schemas"]["Resource_VmExportSpec_VmExportStatus"];
 export type ExportVmRequest = components["schemas"]["ExportVmRequest"];
@@ -26,10 +27,10 @@ export async function refreshExports(queryClient: QueryClient) {
   await queryClient.invalidateQueries({ queryKey: EXPORTS_KEY });
 }
 
-/** 파일을 둘 수 있는 풀(dir·NFS — 아니면 서버가 400 `pool_not_file`) */
+/** 파일을 둘 수 있는 풀(dir·NFS·CephFS — 아니면 서버가 400 `pool_not_file`) */
 export function filePools(pools: readonly StoragePool[]): StoragePool[] {
   return pools
-    .filter((p) => p.spec.backend.kind === "dir" || p.spec.backend.kind === "nfs")
+    .filter((p) => holdsFiles(p.spec.backend.kind))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 

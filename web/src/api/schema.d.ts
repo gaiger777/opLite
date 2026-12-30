@@ -2140,6 +2140,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ceph/fs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * CephFS 파일 시스템을 만들어 Orbivisor CephFS 풀 `name`(기본 `files`)으로 등록하는 `ceph-fs-create` Task(202, mon 노드에서 돈다).
+         *     먼저 `mds`의 노드에 MDS를 더하고(없으면 MDS가 둘이 되게 여유 메모리가 많은 노드), RBD 클라이언트 키의 권한을 풀마다로
+         *     좁힌다 — 좁히지 못하면 파일 시스템을 만들지 않는다. 클러스터에 하나만 만든다(409 `ceph_fs_exists`). 이레이저 코딩 정책은 400
+         *     `ceph_fs_policy`, 복제 수 규칙은 풀 만들기와 같다. 실패한 뒤 다시 부르면 이어서 한다.
+         */
+        post: operations["create_fs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ceph/keys/revoke": {
         parameters: {
             query?: never;
@@ -2175,6 +2197,46 @@ export interface paths {
          */
         post: operations["rotate_key"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/mds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 노드 `node`에 MDS(파일 시스템의 메타데이터 서버)를 더하는 `ceph-mds-add` Task(202). 하나가 active, 나머지는 standby다. 그 노드에
+         *     이미 있으면 409 `ceph_exists`, 노드가 없거나 위트니스면 400.
+         */
+        post: operations["add_mds"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/mds/{node}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 노드 `key`의 MDS를 빼는 `ceph-mds-remove` Task(202). 파일 시스템이 있으면 마지막 MDS는 빼지 못하고(409 `ceph_mds_needed`),
+         *     standby가 남지 않게 되면 `force`가 있어야 한다(409 `ceph_limit`). 노드에 MDS가 없으면 404.
+         */
+        delete: operations["remove_mds"];
         options?: never;
         head?: never;
         patch?: never;
@@ -11934,6 +11996,12 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "node_fc_port_down";
+        } | {
+            /** @enum {string} */
+            kind: "ceph_fs_down";
+        } | {
+            /** @enum {string} */
+            kind: "ceph_fs_no_standby";
         };
         /**
          * @description 비교
@@ -13760,7 +13828,7 @@ export interface components {
          * @description 차례 재시작에서 노드가 다시 켤 데몬(계획 130-3)
          * @enum {string}
          */
-        CephDaemon: "mon" | "mgr" | "osd";
+        CephDaemon: "mon" | "mgr" | "osd" | "mds";
         /** @description 이레이저 코딩 `k`(데이터 조각)+`m`(패리티 조각) */
         CephEc: {
             /** Format: int32 */
@@ -13773,6 +13841,51 @@ export interface components {
          * @enum {string}
          */
         CephFailureDomain: "host" | "osd" | "rack" | "row" | "room";
+        /** @description `ceph fs status`에서 읽은 파일 시스템(계획 194) */
+        CephFsReport: {
+            /** @description active MDS(없으면 파일 시스템이 멈춰 있다) */
+            active?: string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            available_bytes: number;
+            /**
+             * Format: int32
+             * @description 붙은 클라이언트(마운트) 수
+             * @default 0
+             */
+            clients: number;
+            /** @default  */
+            name: string;
+            /** @default [] */
+            standby: string[];
+            /**
+             * @description rank 0을 맡은 MDS의 상태(`active`, `replay` 등). 맡은 MDS가 없으면 빈 글자
+             * @default
+             */
+            state: string;
+            /**
+             * Format: int64
+             * @description 데이터 풀이 쓴 바이트(사본 포함)와 더 쓸 수 있는 바이트(사본을 뺀 것)
+             * @default 0
+             */
+            used_bytes: number;
+        };
+        /** @description `POST /ceph/fs`(계획 194): 파일 시스템을 만들어 Orbivisor CephFS 풀 `name`으로 등록한다. */
+        CephFsRequest: {
+            /** @description MDS를 더할 노드(이름이나 id). 없으면 MDS가 둘이 되게 여유 메모리가 많은 노드에 더한다. */
+            mds?: string[];
+            /** @description 파일 시스템이자 스토리지 풀의 이름. 없으면 `files`. Ceph 풀은 `{name}-meta`와 `{name}-data`다. */
+            name?: string;
+            /** @description 저장 정책: 장치 종류·장애 영역(이레이저 코딩은 되지 않는다). 없으면 모든 장치·호스트. */
+            policy?: components["schemas"]["CephPoolPolicy"];
+            /**
+             * Format: int32
+             * @description 두 풀의 복제 수(1~3). 없으면 min(3, OSD가 있는 호스트 수)
+             */
+            size?: number;
+        };
         CephHealth: {
             /** @default [] */
             checks: components["schemas"]["CephHealthCheck"][];
@@ -14016,6 +14129,8 @@ export interface components {
         };
         /** @description Ceph에서 읽은 클러스터 상태 */
         CephReport: {
+            /** @description Orbivisor가 만든 파일 시스템(계획 194 — 없으면 쓰지 않음) */
+            fs?: components["schemas"]["CephFsReport"];
             /**
              * @default {
              *       "checks": [],
@@ -14106,6 +14221,8 @@ export interface components {
             client: components["schemas"]["CephClientView"];
             /** @example 10.1.0.0/24 */
             cluster_network?: string;
+            /** @description 파일 시스템 이름(계획 194) */
+            fs?: string;
             /** Format: uuid */
             fsid: string;
             /** Format: uuid */
@@ -14113,6 +14230,8 @@ export interface components {
             last_error?: string;
             /** @description 노드가 관리 Ceph에 붙는 클라이언트 설정(`/etc/orbivisor/ceph/ceph.conf`) */
             managed_conf: string;
+            /** @description MDS를 돌리는 노드(계획 194) */
+            mds?: string[];
             mgrs: string[];
             mons: components["schemas"]["CephMon"][];
             /** @description 유지보수라 Orbivisor가 `noout`을 건 노드와 CRUSH 호스트(계획 130-3) */
@@ -14124,6 +14243,8 @@ export interface components {
             release?: string;
             /** @description 끝나지 않은 Ceph Task */
             tasks: string[];
+            /** @description 파일 시스템을 만들기 전부터 켜져 있어 스토리지 연결이 옛(넓은) 권한을 쥔 VM(계획 194). 실시간 마이그레이션하거나 껐다 켜면 빠진다. */
+            wide_vms?: string[];
         };
         /**
          * @description 서명받을 인증서의 쓰임
@@ -30194,6 +30315,20 @@ export interface components {
             nvme?: components["schemas"]["NvmeTarget"];
             /** @description 공유 볼륨 그룹 이름 */
             vg: string;
+        } | {
+            /** @description ceph.conf 절대 경로. 없으면 Ceph 기본(`/etc/ceph/ceph.conf`). */
+            conf?: string | null;
+            /** @description 파일 시스템 이름 */
+            fs: string;
+            /** @enum {string} */
+            kind: "cephfs";
+            /** @description 파일 시스템 안에서 풀로 쓸 폴더(절대 경로). 없으면 맨 위 */
+            path?: string | null;
+            /**
+             * @description Ceph 클라이언트 id(`client.` 없이). 없으면 `admin`. 비밀 키는 conf와 같은 폴더의 `ceph.client.{user}.secret`(키만 든
+             *     파일)이 있으면 거기서, 없으면 conf의 키링에서 읽는다.
+             */
+            user?: string | null;
         };
         /** @description 노드 로컬 풀 하나 */
         PoolCapacity: {
@@ -30391,8 +30526,8 @@ export interface components {
              */
             available_bytes: number;
             /**
-             * @description RBD 풀이 놓인 Ceph 클러스터의 fsid(`ceph fsid`, 계획 90 §8.4 — 같은 저장소 판정의 정체). 노드가 풀을 확인할 때
-             *     읽는다. RBD가 아니거나 읽지 못했으면 없고 쓰지 않는다(옛 노드는 이 칸을 버린다).
+             * @description RBD·CephFS 풀이 놓인 Ceph 클러스터의 fsid(`ceph fsid`, 계획 90 §8.4 — 같은 저장소 판정의 정체). 노드가 풀을 확인할 때
+             *     읽는다. 둘 다 아니거나 읽지 못했으면 없고 쓰지 않는다(옛 노드는 이 칸을 버린다).
              */
             ceph_fsid?: string;
             /**
@@ -38850,6 +38985,20 @@ export interface components {
             force?: boolean;
             /** @enum {string} */
             kind: "ceph-key-revoke";
+        } | {
+            /** @enum {string} */
+            kind: "ceph-mds-add";
+        } | {
+            /** @enum {string} */
+            kind: "ceph-mds-remove";
+        } | {
+            /** @enum {string} */
+            kind: "ceph-fs-create";
+            mds?: string[];
+            name: string;
+            policy?: components["schemas"]["CephPoolPolicy"];
+            /** Format: int32 */
+            size: number;
         } | {
             /** @enum {string} */
             kind: "vm-untemplate";
@@ -47561,6 +47710,45 @@ export interface operations {
             };
         };
     };
+    create_fs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephFsRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     revoke_key: {
         parameters: {
             query?: never;
@@ -47619,6 +47807,70 @@ export interface operations {
             };
         };
     };
+    add_mds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephNodeRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_mds: {
+        parameters: {
+            query?: {
+                /** @description mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다. MDS: standby가 남지 않아도 뺀다. */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description node id or name */
+                node: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     add_mgr: {
         parameters: {
             query?: never;
@@ -47653,7 +47905,7 @@ export interface operations {
     remove_mgr: {
         parameters: {
             query?: {
-                /** @description mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다. */
+                /** @description mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다. MDS: standby가 남지 않아도 뺀다. */
                 force?: boolean;
             };
             header?: never;
@@ -47717,7 +47969,7 @@ export interface operations {
     remove_mon: {
         parameters: {
             query?: {
-                /** @description mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다. */
+                /** @description mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다. MDS: standby가 남지 않아도 뺀다. */
                 force?: boolean;
             };
             header?: never;

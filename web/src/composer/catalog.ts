@@ -62,7 +62,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     group: "storage",
     to: "/storage-pools?create=1",
     gate: { privilege: "cluster.admin", root: true },
-    terms: "storage pool nfs lvm zfs ceph rbd iscsi",
+    terms: "storage pool nfs lvm zfs ceph rbd cephfs iscsi",
     similar: true,
   },
   // Ceph·SDN은 하나뿐인 설정이다: 세우기 작성기·서랍(`?create=1`)을 연다. 이미 세웠으면 그 화면이 상태를 보인다.
@@ -71,7 +71,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     group: "storage",
     to: "/ceph?create=1",
     gate: { write: "ceph" },
-    terms: "ceph rbd cluster osd monitor setup",
+    terms: "ceph rbd cephfs cluster osd monitor setup",
   },
   {
     id: "volume",

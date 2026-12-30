@@ -34,9 +34,11 @@ pub fn fs_pools(name: &str) -> (String, String) {
 
 /// RBD 클라이언트 키의 권한: 파일 시스템·객체 저장소·mgr의 풀을 뺀 풀마다 `profile rbd pool=…`. 풀을 정하지 않은 `profile rbd`는
 /// CephFS의 풀도 읽고 쓰므로 파일 시스템이 있는 클러스터에서는 쓰지 않는다. 용도 표시가 없는 풀과 Orbivisor에 등록된 풀
-/// (`registered`)은 넣는다(지금 쓰던 VM이 끊기지 않게). 넣을 풀이 없으면 `osd`·`mgr` 권한도 없다. 권한 글을 깨는 이름의 풀은
+/// (`registered`)은 넣는다(지금 쓰던 VM이 끊기지 않게). 파일 시스템 `fs`의 두 풀은
+/// 용도 표시와 상관없이 뺀다(`fs new` 전에는 표시가 없다). 넣을 풀이 없으면 `osd`·`mgr` 권한도 없다. 권한 글을 깨는 이름의 풀은
 /// Orbivisor가 등록하지 않으므로 뺀다.
-pub fn rbd_caps(pools: &[PoolLs], registered: &[String]) -> Vec<(&'static str, String)> {
+pub fn rbd_caps(pools: &[PoolLs], registered: &[String], fs: &str) -> Vec<(&'static str, String)> {
+    let (meta, data) = fs_pools(fs);
     let mut names: Vec<&str> = pools
         .iter()
         .filter(|p| {
@@ -51,7 +53,7 @@ pub fn rbd_caps(pools: &[PoolLs], registered: &[String]) -> Vec<(&'static str, S
                 .map(String::as_str)
                 .filter(|r| !pools.iter().any(|p| p.name == *r)),
         )
-        .filter(|n| valid_ceph_name(n))
+        .filter(|n| valid_ceph_name(n) && *n != meta && *n != data)
         .collect();
     names.sort_unstable();
     names.dedup();
@@ -82,19 +84,19 @@ impl CephHost {
     pub async fn rbd_client_caps(
         &self,
         registered: &[String],
+        fs: &str,
     ) -> Result<Vec<(&'static str, String)>, CephError> {
         let pools = parse_pool_ls(&self.ceph_json(&["osd", "pool", "ls", "detail"]).await?)
             .map_err(CephError::Command)?;
-        Ok(rbd_caps(&pools, registered))
+        Ok(rbd_caps(&pools, registered, fs))
     }
 
-    /// RBD 클라이언트들(`client.orbivisor`…)의 권한을 [`rbd_caps`]로 바꾼다. 이미 붙은 연결은 붙을 때의 권한을 계속 쥔다.
+    /// RBD 클라이언트들(`client.orbivisor`…)의 권한을 `caps`([`rbd_caps`])로 바꾼다. 이미 붙은 연결은 붙을 때의 권한을 계속 쥔다.
     pub async fn narrow_rbd_clients(
         &self,
         entities: &[String],
-        registered: &[String],
+        caps: &[(&'static str, String)],
     ) -> Result<(), CephError> {
-        let caps = self.rbd_client_caps(registered).await?;
         for entity in entities {
             let mut args = vec!["auth", "caps", entity.as_str()];
             args.extend(caps.iter().flat_map(|(k, v)| [*k, v.as_str()]));
@@ -204,6 +206,10 @@ impl CephHost {
     pub async fn create_fs(&self, plan: &FsPlan) -> Result<(), CephError> {
         let (name, (meta, data)) = (plan.name.as_str(), fs_pools(&plan.name));
         let (made, pools) = self.check_fs(name).await?;
+        // 이미 만든 파일 시스템을 다시 등록할 때는 쓰던 풀의 복제 수와 규칙을 바꾸지 않는다.
+        if made {
+            return self.wait_mds(name, 1).await;
+        }
         if plan.size == 1 {
             self.ceph(&["config", "set", "global", "mon_allow_pool_size_one", "true"])
                 .await?;
@@ -223,9 +229,7 @@ impl CephHost {
         for pool in [&meta, &data] {
             self.wait_pool_active(pool).await?;
         }
-        if !made {
-            self.ceph(&["fs", "new", name, &meta, &data]).await?;
-        }
+        self.ceph(&["fs", "new", name, &meta, &data]).await?;
         self.wait_mds(name, 1).await
     }
 
@@ -356,7 +360,7 @@ mod tests {
     #[test]
     fn rbd_caps_name_every_pool_but_the_file_system_ones() {
         let pools = parse_pool_ls(POOLS).unwrap();
-        let caps = rbd_caps(&pools, &["byhand".into(), "vms".into()]);
+        let caps = rbd_caps(&pools, &["byhand".into(), "vms".into()], "files");
         let osd = "profile rbd pool=byhand, profile rbd pool=vms, profile rbd pool=vms2";
         assert_eq!(
             caps,
@@ -368,19 +372,29 @@ mod tests {
         );
         // 등록했어도 파일 시스템의 풀은 넣지 않는다. 용도 표시가 없는 풀은 넣고, 권한 글을 깨는 이름은 뺀다.
         let mut pools = pools;
-        for (name, app) in [("bare", None), ("o", Some("rgw")), ("a, allow *", None)] {
+        for (name, app) in [
+            ("bare", None),
+            ("o", Some("rgw")),
+            ("a, allow *", None),
+            // `fs new` 전에는 새 파일 시스템의 풀에 표시가 없다.
+            ("files-meta", None),
+            ("files-data", None),
+        ] {
             let mut p = pools[0].clone();
             p.name = name.into();
             p.applications = app.map(str::to_string).into_iter().collect();
             pools.push(p);
         }
-        let caps = rbd_caps(&pools, &["fs-data".into()]);
+        let caps = rbd_caps(&pools, &["fs-data".into(), "files-data".into()], "files");
         assert_eq!(
             caps[1].1,
             "profile rbd pool=bare, profile rbd pool=vms, profile rbd pool=vms2"
         );
         // 넣을 풀이 없으면 넓은 권한으로 되돌아가지 않는다.
-        assert_eq!(rbd_caps(&[], &[]), [("mon", "profile rbd".to_string())]);
+        assert_eq!(
+            rbd_caps(&[], &[], "files"),
+            [("mon", "profile rbd".to_string())]
+        );
     }
 
     #[tokio::test]
@@ -388,7 +402,8 @@ mod tests {
         let e = env();
         e.reply("osd pool ls detail", std::str::from_utf8(POOLS).unwrap());
         let clients = ["client.orbivisor-1".to_string(), "client.orbivisor".into()];
-        e.host.narrow_rbd_clients(&clients, &[]).await.unwrap();
+        let narrow = e.host.rbd_client_caps(&[], "files").await.unwrap();
+        e.host.narrow_rbd_clients(&clients, &narrow).await.unwrap();
         let caps = "mon profile rbd osd profile rbd pool=vms, profile rbd pool=vms2 \
                     mgr profile rbd pool=vms, profile rbd pool=vms2";
         assert_eq!(
@@ -403,7 +418,8 @@ mod tests {
             &format!("{C}auth caps"),
             CmdOutput::fail(13, "Error EACCES: access denied"),
         );
-        let err = e.host.narrow_rbd_clients(&clients, &[]).await.unwrap_err();
+        let err = e.host.narrow_rbd_clients(&clients, &narrow).await;
+        let err = err.unwrap_err();
         assert!(err.to_string().contains("EACCES"), "{err}");
     }
 
@@ -494,6 +510,8 @@ mod tests {
         e.host.create_fs(&plan()).await.unwrap();
         assert_eq!(count(&e, "osd pool create"), 0);
         assert_eq!(count(&e, "fs new"), 0);
+        // 쓰던 풀의 복제 수와 규칙은 바꾸지 않는다.
+        assert_eq!(count(&e, "osd pool set"), 0);
     }
 
     /// 남의 풀과 다르게 만든 같은 이름의 파일 시스템은 건드리지 않는다. active MDS가 없으면 실패한다.

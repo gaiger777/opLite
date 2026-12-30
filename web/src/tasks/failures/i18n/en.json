@@ -287,6 +287,14 @@
       "cause": "Some paths from a node to the storage array are down, or the node does not see one of the pool's LUNs. The pool keeps working on the remaining paths, but disks stop if those fail too. Disks on a LUN the node does not see do not start there.",
       "fix": "Open the overview in the pool panel to see which path of which node is down, then check the cable, the switch and the array port. If a LUN is not visible, check the host mapping on the array. Nodes reconnect on their own when it returns. If you removed or replaced FC paths on purpose, accept the lost paths there."
     },
+    "ceph_fs_down": {
+      "cause": "The CephFS pool has no active MDS, so all its reads and writes have stopped. The MDS daemon stopped, or every MDS node is offline. Disks of VMs on the pool wait until an MDS returns.",
+      "fix": "Check the MDS nodes under File system on the Ceph page. Start the node that stopped, or add an MDS on another node. Reads and writes continue and the alert clears when an MDS becomes active."
+    },
+    "ceph_fs_no_standby": {
+      "cause": "CephFS has no standby MDS. It works now, but all reads and writes of the pool stop if the node of the active MDS fails.",
+      "fix": "Start the stopped MDS node under File system on the Ceph page, or add an MDS on another node. The alert clears when there is a standby."
+    },
     "pool_lock_host_conflict": {
       "cause": "Two or more nodes that see the same shared LVM volume group use the same sanlock host_id. sanlock lets only one of them join the lockspace, so the other can't use the pool and failover onto it fails.",
       "fix": "Give every host that sees the volume group its own host_id (local/host_id in /etc/lvm/lvmlocal.conf, 1–2000), then restart lvmlockd on the changed node. The pool drawer's overview shows each node's host_id."

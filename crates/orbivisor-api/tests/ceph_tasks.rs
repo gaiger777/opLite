@@ -16,12 +16,13 @@ use orbivisor_driver::ceph::{
 };
 use orbivisor_types::ceph::{
     CEPH_NAME, CephKeys, CephMon, CephNoout, CephPending, CephPhase, CephSpec, CephStatus,
-    is_key256,
+    CephWideVm, is_key256,
 };
 use orbivisor_types::node::{NodeSpec, NodeStatus};
 use orbivisor_types::resource::{Kind, Resource};
-use orbivisor_types::storage::{PoolBackend, StoragePoolSpec};
+use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, VolumeSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
+use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -1480,6 +1481,41 @@ fn fs_create(mds: Vec<Uuid>) -> TaskOp {
     }
 }
 
+/// 관리 RBD 풀 `vms`의 디스크 하나를 쓰는, 이 노드에서 `phase`인 VM(풀이 없으면 만든다)
+async fn rbd_vm(c: &Ceph, name: &str, phase: VmPhase) -> Vm {
+    let cluster = &c.env.cluster;
+    if cluster
+        .get_by_name::<StoragePoolSpec>("vms")
+        .unwrap()
+        .is_none()
+    {
+        let spec: StoragePoolSpec = serde_json::from_value(serde_json::json!({
+            "backend": {"kind": "rbd", "pool": "vms", "user": "orbivisor",
+                        "conf": c.host.path("etc/orbivisor/ceph/ceph.conf")}, "shared": true,
+        }))
+        .unwrap();
+        cluster.create(&Resource::new("vms", spec)).await.unwrap();
+    }
+    let disk = format!("{name}-disk");
+    let volume: VolumeSpec = serde_json::from_value(serde_json::json!({
+        "pool": "vms", "format": "raw", "size_bytes": 1 << 20,
+    }))
+    .unwrap();
+    cluster.create(&Resource::new(&disk, volume)).await.unwrap();
+    let mut vm = Vm::new(
+        name,
+        serde_json::from_value(serde_json::json!({
+            "cpu": {"cores": 1}, "memory_mib": 512, "machine": "q35", "disks": [{"volume": disk, "bus": "virtio-blk"}],
+        }))
+        .unwrap(),
+    );
+    vm.status.phase = phase;
+    vm.status.node = Some(c.env.node);
+    vm.status.started_at = Some(1);
+    cluster.create(&vm).await.unwrap();
+    vm
+}
+
 /// MDS 더하기·빼기(계획 194): 꾸러미를 확인하고 키링과 유닛을 만들어 `mds`에 더한다. mon·mgr이 아닌 노드에는 admin 키링이 남지
 /// 않는다(실패해도).
 #[tokio::test]
@@ -1511,6 +1547,18 @@ async fn adding_and_removing_an_mds() {
     assert!(queried, "{:?}", h.fake.calls());
     assert!(!h.path("etc/ceph/ceph.client.admin.keyring").exists());
 
+    // 이어받을 MDS가 살아 있지 않으면 빼지 않는다.
+    let ask = format!("{C}mds ok-to-stop node1");
+    h.fake.reply(
+        &ask,
+        CmdOutput::fail(16, "Error EBUSY: insufficent standby MDS daemons"),
+    );
+    let task = c.run(TaskOp::CephMdsRemove, id).await;
+    assert!(error(&task).contains("insufficent standby"), "{task}");
+    assert_eq!(h.count("systemctl disable --now ceph-mds@node1"), 0);
+    assert_eq!(c.ceph().mds, [c.env.node]);
+    assert!(!h.path("etc/ceph/ceph.client.admin.keyring").exists());
+    h.fake.reply(&ask, CmdOutput::default());
     let task = c.run(TaskOp::CephMdsRemove, id).await;
     assert_eq!(state(&task), "succeeded", "{task}");
     assert!(c.ceph().mds.is_empty());
@@ -1526,6 +1574,8 @@ async fn creating_a_file_system_registers_a_cephfs_pool() {
     let h = &c.host;
     fresh_fs(h);
     let id = c.create(c.ready()).await;
+    let running = rbd_vm(&c, "web", VmPhase::Running).await;
+    rbd_vm(&c, "off", VmPhase::Stopped).await;
     let task = c.run(fs_create(vec![c.env.node]), id).await;
     assert_eq!(state(&task), "succeeded", "{task}");
     let status = c.ceph();
@@ -1540,6 +1590,8 @@ async fn creating_a_file_system_registers_a_cephfs_pool() {
         assert_eq!(found.len(), 1, "{args}: {calls:?}");
         found[0]
     };
+    // 좁히기 전부터 관리 RBD 풀의 디스크로 켜져 있던 VM만 적는다.
+    assert_eq!(status.wide, CephWideVm::of(&running));
     let order = [
         at("auth get-or-create mds.node1"),
         at(
@@ -1620,6 +1672,14 @@ async fn a_file_system_is_not_made_when_the_rbd_key_cannot_be_narrowed() {
     let task = c.run(fs_create(vec![]), id).await;
     assert_eq!(state(&task), "succeeded", "{task}");
     assert_eq!(h.count(&format!("{C}osd pool create")), 2);
+    // 아직 용도 표시가 없는 새 풀에 RBD 키의 권한을 주지 않는다.
+    let given = h
+        .fake
+        .calls()
+        .into_iter()
+        .filter(|l| l.contains("auth caps"));
+    assert!(given.clone().count() > 1);
+    assert!(!given.clone().any(|l| l.contains("files-")));
 
     // 남의 풀과 이름이 겹친다: 권한도 상태도 바꾸지 않는다.
     let c = Ceph::start().await;
@@ -1634,6 +1694,61 @@ async fn a_file_system_is_not_made_when_the_rbd_key_cannot_be_narrowed() {
     assert!(error(&task).contains("already exists for rbd"), "{task}");
     assert_eq!(h.count(&format!("{C}auth caps")), 0);
     assert_eq!(c.ceph().fs, None);
+}
+
+/// 파일 시스템까지 만들고 멈췄으면 다른 이름으로 하나 더 만들지 않는다. 만들기 전에 멈췄으면 이름을 바꿀 수 있다.
+#[tokio::test]
+async fn an_unfinished_file_system_keeps_its_name() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_fs(h);
+    let mut ready = c.ready();
+    ready.fs = Some("old".into());
+    let id = c.create(ready).await;
+    h.fake.reply(
+        &format!("{C}fs ls"),
+        CmdOutput::ok(r#"[{"name":"old","metadata_pool":"old-meta","data_pools":["old-data"]}]"#),
+    );
+    let task = c.run(fs_create(vec![]), id).await;
+    assert!(
+        error(&task).contains("\"old\" was made but not finished"),
+        "{task}"
+    );
+    assert_eq!(h.count(&format!("{C}auth caps")), 0);
+    assert_eq!(c.ceph().fs.as_deref(), Some("old"));
+    h.fake.reply(&format!("{C}fs ls"), CmdOutput::ok("[]"));
+    let task = c.run(fs_create(vec![]), id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(c.ceph().fs.as_deref(), Some("files"));
+}
+
+/// 권한을 좁힐 때 옮기는 중이던 VM은 받는 QEMU가 이미 붙었을 수 있어, 끝나기 전에는 파일 시스템을 만들지 않는다. 켜는 중인 VM은
+/// 기다림 한도까지만 기다린다.
+#[tokio::test]
+async fn vms_that_move_while_the_key_is_narrowed_are_counted() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_fs(h);
+    let id = c.create(c.ready()).await;
+    let mut web = rbd_vm(&c, "web", VmPhase::Migrating).await;
+    rbd_vm(&c, "loop", VmPhase::Starting).await;
+    let task = c.run(fs_create(vec![]), id).await;
+    assert!(
+        error(&task).contains("VM \"web\" is still moving"),
+        "{task}"
+    );
+    assert_eq!(h.count(&format!("{C}osd pool create")), 0);
+
+    web.status.phase = VmPhase::Running;
+    web.status.node = Some(Uuid::now_v7());
+    c.env
+        .cluster
+        .update_status::<VmSpec>(web.id, &web.status)
+        .await
+        .unwrap();
+    let task = c.run(fs_create(vec![]), id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert!(c.ceph().wide.contains(&CephWideVm::of(&web)[0]));
 }
 
 /// 파일 시스템이 있는 클러스터에서 만든 RBD 풀은 키 권한에 더해진 뒤에 등록되고, 바꾼 키도 풀마다의 권한으로 들어간다.
@@ -1876,5 +1991,40 @@ async fn the_agent_keeps_caps_and_the_file_system_state() {
     })
     .await;
     until("healthy", &|| c.ceph().fs_trouble.is_none()).await;
+
+    // 좁히기 전의 권한을 쥔 VM은 껐다 켜면(켠 때가 달라짐) 빠진다.
+    let web = rbd_vm(&c, "web", VmPhase::Running).await;
+    let db = rbd_vm(&c, "db", VmPhase::Running).await;
+    let wide = [&web, &db].map(CephWideVm::of).concat();
+    let mut again = web.status.clone();
+    again.started_at = Some(2);
+    c.env
+        .cluster
+        .update_status::<VmSpec>(web.id, &again)
+        .await
+        .unwrap();
+    let mut status = c.ceph();
+    status.wide = wide.clone();
+    // 등록된 풀이 그대로여도 Ceph의 풀이 달라지면 권한을 다시 맞춘다.
+    h.fake.reply(
+        &format!("{C}osd pool ls detail"),
+        CmdOutput::ok(
+            r#"[{"pool_name":"byhand","size":2,"application_metadata":{}},
+                {"pool_name":"vms","size":2,"application_metadata":{"rbd":{}}}]"#,
+        ),
+    );
+    let ceph = c.env.cluster.get_by_name::<CephSpec>(CEPH_NAME);
+    let id = ceph.unwrap().unwrap().id;
+    c.env
+        .cluster
+        .update_status::<CephSpec>(id, &status)
+        .await
+        .unwrap();
+    until("the restarted VM", &|| c.ceph().wide == wide[1..]).await;
+    let pools = "profile rbd pool=byhand, profile rbd pool=vms";
+    until("the changed pools", &|| {
+        caps(&format!("mon profile rbd osd {pools} mgr {pools}")) == 1
+    })
+    .await;
     agent.shutdown().await;
 }

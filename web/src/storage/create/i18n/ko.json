@@ -7,7 +7,7 @@
       "someNodes_one": "노드 {{count}}대",
       "someNodes_other": "노드 {{count}}대",
       "useIso": "ISO 이미지",
-      "onlyDisks": "이 종류는 VM 디스크만 저장합니다. 디렉터리·NFS 풀은 ISO 이미지와 백업도 저장합니다.",
+      "onlyDisks": "이 종류는 VM 디스크만 저장합니다. 디렉터리·NFS·CephFS 풀은 ISO 이미지와 백업도 저장합니다.",
       "why": {
         "name": "종류 이름 기준, 아직 사용하지 않는 이름",
         "allNodes": "모든 노드(기본)",
@@ -19,6 +19,7 @@
         "lvm-thin": "노드별 볼륨 그룹의 thin 볼륨",
         "zfs": "노드별 ZFS 데이터셋의 zvol",
         "rbd": "Ceph 풀의 블록 이미지",
+        "cephfs": "모든 노드가 마운트하는 Ceph 파일 시스템",
         "lvm-shared": "모든 노드가 접근하는 SAN LUN의 볼륨 그룹 하나"
       },
       "preset": {
@@ -31,7 +32,7 @@
     "store": {
       "sentence": "백업 저장소 {{name}}을(를) {{where}}에 생성합니다({{encryption}}).",
       "backend": {
-        "pool": "백업을 저장하는 디렉터리·NFS 풀",
+        "pool": "백업을 저장하는 디렉터리·NFS·CephFS 풀",
         "s3": "이 클러스터 외부의 S3 호환 서비스 버킷"
       },
       "access": "신규·기존",
@@ -79,8 +80,8 @@
         "detected": "파일 헤더에서 감지"
       },
       "folder": "또는 풀 가져오기 폴더에서",
-      "folderHint": "디렉터리·NFS 풀의 import/ 폴더에 있는 파일입니다. 같은 풀에 저장하면 복사하지 않고 이동하고, 다른 풀이면 변환한 뒤 폴더에서 삭제합니다.",
-      "folderEmpty": "디렉터리·NFS 풀의 import/ 폴더에 파일을 추가하면 15초 안에 여기에 표시됩니다(복사 중에는 .part로 끝나는 이름을 사용하세요).",
+      "folderHint": "디렉터리·NFS·CephFS 풀의 import/ 폴더에 있는 파일입니다. 같은 풀에 저장하면 복사하지 않고 이동하고, 다른 풀이면 변환한 뒤 폴더에서 삭제합니다.",
+      "folderEmpty": "디렉터리·NFS·CephFS 풀의 import/ 폴더에 파일을 추가하면 15초 안에 여기에 표시됩니다(복사 중에는 .part로 끝나는 이름을 사용하세요).",
       "folderFormat": "이 파일의 형식을 인식하지 못했습니다. 원본 형식을 선택하세요.",
       "importing": "{{name}}을(를) 가져오는 중입니다.",
       "osHint": "OS 이미지로 보입니다 — 새 VM마다 복사해 사용할 이미지라면 이미지 화면에서 업로드하세요.",
@@ -99,7 +100,7 @@
         "confirmFirst": "닫기 전에 복구 키를 보관했는지 확인하세요. 키는 지금만 표시됩니다."
       },
       "pathStyle": "경로 방식 주소(MinIO, Ceph RGW)",
-      "poolHint": "백업을 저장하는 디렉터리·NFS 풀입니다. 저장소는 풀의 store/<id>에 생성됩니다.",
+      "poolHint": "백업을 저장하는 디렉터리·NFS·CephFS 풀입니다. 저장소는 풀의 store/<id>에 생성됩니다.",
       "prefix": "접두사(선택)",
       "prefixHint": "버킷 내 폴더입니다. 예: orbivisor/. 비우면 버킷 전체를 사용합니다.",
       "readOnlyHint": "다른 클러스터가 소유한 저장소를 복원용으로 엽니다(재해 복구). 백업·삭제·공간 정리는 차단되고, 스캔이 해당 백업을 여기에 추가합니다.",
@@ -136,7 +137,9 @@
         "namespace": "한 Ceph 풀을 여러 클러스터가 공유할 때 이름을 구분하는 필드입니다. 보통 비워 둡니다.",
         "sharedVg": "모든 노드가 접근하는 LUN에 생성된 공유 볼륨 그룹 이름입니다(`vgs`로 확인).",
         "thinpool": "VM이 실제로 기록한 만큼만 공간을 사용하는 LVM 영역 이름입니다. `lvs`에서 속성이 'twi'로 시작합니다.",
-        "vg": "노드에 이미 있는 LVM 볼륨 그룹 이름입니다(`vgs`로 확인)."
+        "vg": "노드에 이미 있는 LVM 볼륨 그룹 이름입니다(`vgs`로 확인).",
+        "cephFs": "Ceph에 이미 생성된 CephFS 파일 시스템 이름입니다(`ceph fs ls`로 확인).",
+        "cephfsPath": "파일 시스템 안에서 이 풀이 사용할 폴더입니다. 이미 있는 폴더여야 합니다. 비우면 파일 시스템 전체를 사용합니다."
       },
       "volumes": {
         "name": "디스크 이름입니다. VM 설정에서 이 이름으로 연결합니다.",
@@ -147,6 +150,8 @@
     "pools": {
       "cephConf": "ceph.conf 경로(선택)",
       "cephConfHint": "노드의 절대 경로입니다. 비우면 /etc/ceph/ceph.conf입니다.",
+      "cephFs": "파일 시스템",
+      "cephfsPath": "폴더(선택)",
       "cephPool": "Ceph 풀",
       "cephUser": "Ceph 사용자(선택)",
       "cephUserHint": "client. 없는 Ceph 클라이언트 ID입니다. 비우면 admin입니다.",

@@ -10,15 +10,15 @@
 //! 계획 131-3: 클라이언트 키링에는 지금·다음·옛 세대의 키를 모두 쓰고, 쓴 가장 새 세대를 노드 상태 `ceph_key_gen`에 알린다(키
 //! 교체 Task가 모든 온라인 노드의 키링을 기다린다). 다른 쓰기가 상태를 덮어도 다음 맞추기에서 다시 알린다.
 //!
-//! 계획 194: CephFS가 있으면 같은 대표 노드가 RBD 클라이언트 키의 권한을 등록된 RBD 풀에 맞추고(손으로 만들어 등록한 풀도 되고, 뺀
-//! 풀은 닫힌다) MDS가 모자란 것을 상태 `fs_trouble`에 적는다.
+//! 계획 194: CephFS가 있으면 같은 대표 노드가 RBD 클라이언트 키의 권한을 등록된 RBD 풀에 맞추고(손으로 만들어 등록한 풀도 되고,
+//! 나중에 다른 용도가 된 풀은 닫힌다) MDS가 모자란 것을 상태 `fs_trouble`에 적는다.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
-use orbivisor_driver::ceph::{CephHost, is_managed, render_client_conf, render_conf};
+use orbivisor_driver::ceph::{CephError, CephHost, is_managed, render_client_conf, render_conf};
 use orbivisor_types::ceph::{CEPH_NAME, CephCluster, CephNoout, CephPhase, CephSpec};
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Kind;
@@ -31,6 +31,9 @@ const RESUBSCRIBE: Duration = Duration::from_secs(10);
 
 /// 유지보수 표시(노드 리소스)를 보고 `noout`을 맞추는 주기(계획 130-3)
 const NOOUT_EVERY: Duration = Duration::from_secs(20);
+
+/// RBD 클라이언트들의 이름과 권한
+type RbdCaps = (Vec<String>, Vec<(&'static str, String)>);
 
 /// 이 노드의 Ceph 설정 파일을 `Ceph` 리소스에 맞추는 에이전트. 위트니스가 아닌 노드에서 돈다.
 pub struct CephAgent {
@@ -210,14 +213,9 @@ fn represents(ceph: &CephCluster, nodes: &[Node], me: Uuid) -> bool {
     mons.filter(|id| online(*id)).min() == Some(me)
 }
 
-/// 대표 노드가 CephFS가 있는 Ceph를 맞춘다(계획 194): RBD 클라이언트 키의 권한(클라이언트 이름들, 등록된 풀들 — `applied`와 다를 때만)과
+/// 대표 노드가 CephFS가 있는 Ceph를 맞춘다(계획 194): RBD 클라이언트 키의 권한(클라이언트 이름들, 셈한 권한 — `applied`와 다를 때만)과
 /// 상태 `fs_trouble`. 실패는 로그만 남긴다(다음에 다시 한다).
-async fn sync_fs(
-    cluster: &Cluster,
-    me: Uuid,
-    host: &CephHost,
-    applied: &mut Option<(Vec<String>, Vec<String>)>,
-) {
+async fn sync_fs(cluster: &Cluster, me: Uuid, host: &CephHost, applied: &mut Option<RbdCaps>) {
     if host.check_platform().is_err() {
         return;
     }
@@ -237,20 +235,39 @@ async fn sync_fs(
     };
     match crate::ceph::managed_rbd_pools(cluster, host) {
         Ok(pools) => {
-            let mut pools: Vec<String> = pools.into_iter().map(|(_, ceph)| ceph).collect();
-            pools.sort();
-            let wanted = (crate::ceph_fs::rbd_entities(&ceph.spec.keys), pools);
-            if applied.as_ref() != Some(&wanted) {
-                match host.narrow_rbd_clients(&wanted.0, &wanted.1).await {
-                    Ok(()) => *applied = Some(wanted),
-                    Err(e) => tracing::warn!(error = %e, "cannot limit the RBD client key"),
+            let pools: Vec<String> = pools.into_iter().map(|(_, ceph)| ceph).collect();
+            let entities = crate::ceph_fs::rbd_entities(&ceph.spec.keys);
+            let narrow = async {
+                let wanted = (entities, host.rbd_client_caps(&pools, fs).await?);
+                if applied.as_ref() != Some(&wanted) {
+                    host.narrow_rbd_clients(&wanted.0, &wanted.1).await?;
+                    *applied = Some(wanted);
                 }
+                Ok::<_, CephError>(())
+            };
+            if let Err(e) = narrow.await {
+                tracing::warn!(error = %e, "cannot limit the RBD client key");
             }
         }
         Err(e) => tracing::warn!(error = %e, "cannot read the storage pools"),
     }
     if ceph.spec.keys.fs.is_none() {
         return;
+    }
+    match crate::ceph_fs::still_wide(cluster, ceph.status.wide.clone()) {
+        Ok(still) if still != ceph.status.wide => {
+            let written = crate::tasks::update_ceph_status(cluster, move |s| {
+                let before = s.wide.len();
+                s.wide.retain(|w| still.contains(w));
+                s.wide.len() != before
+            })
+            .await;
+            if let Err(e) = written {
+                tracing::warn!(error = %e, "cannot record the VMs with the old Ceph permissions");
+            }
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "cannot read the VMs"),
     }
     match host.fs_trouble(fs).await {
         Ok(trouble) if trouble != ceph.status.fs_trouble => {

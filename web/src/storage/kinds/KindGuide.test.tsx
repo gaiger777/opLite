@@ -29,7 +29,7 @@ it("recommends a storage type from three questions and compares the types", asyn
     "/storage-pools?create=1&preset=kind:rbd",
   );
   const table = screen.getByRole("table", { name: "Compare types" });
-  expect(within(table).getAllByRole("img")).toHaveLength(6);
+  expect(within(table).getAllByRole("img")).toHaveLength(7);
   expect(within(table).getByRole("row", { name: /Snapshots/ })).toHaveTextContent(
     "qcow2 disks only",
   );

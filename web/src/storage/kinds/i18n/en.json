@@ -8,6 +8,7 @@
       "lvm-thin": "VG · thin pool",
       "zfs": "zpool",
       "rbd": "Ceph cluster",
+      "cephfs": "Ceph file system",
       "lvm-shared": "SAN LUN (VG)"
     },
     "caption": {
@@ -73,6 +74,10 @@
       "rbd": {
         "format": "raw (block)",
         "needs": "A Ceph cluster — set up automatically from 3 nodes"
+      },
+      "cephfs": {
+        "format": "qcow2",
+        "needs": "A Ceph cluster with a metadata server (MDS)"
       },
       "lvm-shared": {
         "snapshot": "qcow2 disks only (not raw)",

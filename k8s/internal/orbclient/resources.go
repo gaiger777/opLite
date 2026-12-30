@@ -148,11 +148,11 @@ type Pool struct {
 	} `json:"status"`
 }
 
-// IsShared reports whether every node reaches the pool's volumes (RBD, NFS, shared LVM, or a dir pool
+// IsShared reports whether every node reaches the pool's volumes (RBD, NFS, CephFS, shared LVM, or a dir pool
 // marked shared). Other pools hold a volume on one node.
 func (p *Pool) IsShared() bool {
 	switch p.Spec.Backend.Kind {
-	case "rbd", "nfs", "lvm-shared":
+	case "rbd", "nfs", "cephfs", "lvm-shared":
 		return true
 	}
 	return p.Spec.Shared
@@ -161,7 +161,7 @@ func (p *Pool) IsShared() bool {
 // IsBlock reports whether the pool stores raw block volumes (LVM, ZFS, RBD); file pools use qcow2.
 func (p *Pool) IsBlock() bool {
 	switch p.Spec.Backend.Kind {
-	case "dir", "nfs":
+	case "dir", "nfs", "cephfs":
 		return false
 	}
 	return true

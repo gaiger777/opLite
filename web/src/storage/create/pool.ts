@@ -4,6 +4,7 @@ import type { components } from "@/api/schema";
 import type { StoragePool } from "@/api/types";
 import { uniqueName } from "@/composer/suggest";
 import {
+  cephfsPathError,
   cephNameError,
   cephUserError,
   iscsiPortalError,
@@ -14,6 +15,8 @@ import {
   nfsServerError,
   rbdConfError,
   zfsDatasetError,
+  holdsFiles,
+  type PoolKind,
 } from "@/storage/pools";
 import {
   type ChapInput,
@@ -27,13 +30,15 @@ import {
 import { poolWipe, type WipeMode } from "@/storage/wipe";
 import { validName } from "@/vms/form";
 
-export type PoolKind = StoragePool["spec"]["backend"]["kind"];
+export type { PoolKind };
+
 export const POOL_KINDS: readonly PoolKind[] = [
   "dir",
   "nfs",
   "lvm-thin",
   "zfs",
   "rbd",
+  "cephfs",
   "lvm-shared",
 ];
 
@@ -53,6 +58,9 @@ export interface PoolForm {
   dataset: string;
   cephPool: string;
   namespace: string;
+  /** CephFS 파일 시스템 이름과 그 안의 폴더(비면 맨 위) */
+  cephFs: string;
+  cephfsPath: string;
   cephUser: string;
   cephConf: string;
   iscsi: boolean;
@@ -88,6 +96,7 @@ const KIND_NAME: Record<PoolKind, string> = {
   "lvm-thin": "thin",
   zfs: "zfs",
   rbd: "ceph",
+  cephfs: "cephfs",
   "lvm-shared": "san",
 };
 
@@ -110,6 +119,8 @@ export function emptyPoolForm(taken: Iterable<string> = [], folder = ""): PoolFo
     dataset: "",
     cephPool: "",
     namespace: "",
+    cephFs: "",
+    cephfsPath: "",
     cephUser: "",
     cephConf: "",
     iscsi: false,
@@ -142,9 +153,6 @@ export function withKind(form: PoolForm, kind: PoolKind, taken: Iterable<string>
     ...(form.nameAuto && { name: autoPoolName(kind, taken) }),
   };
 }
-
-/** 디렉터리·NFS 풀만 백업·ISO를 담는다 */
-export const holdsFiles = (kind: PoolKind) => kind === "dir" || kind === "nfs";
 
 /** CHAP 칸 → 오류 칸 이름(`chap.user` 꼴) */
 const CHAP_FIELDS: readonly (keyof ChapInput)[] = ["user", "secret", "mutualUser", "mutualSecret"];
@@ -245,8 +253,14 @@ export function poolErrors(
   }
   if (kind === "rbd") {
     add("cephPool", cephNameError(form.cephPool));
-    // 네임스페이스·사용자·conf는 비우면 보내지 않는다(Ceph 기본값).
+    // 네임스페이스·폴더·사용자·conf는 비우면 보내지 않는다(Ceph 기본값).
     add("namespace", form.namespace === "" ? undefined : cephNameError(form.namespace));
+  }
+  if (kind === "cephfs") {
+    add("cephFs", cephNameError(form.cephFs));
+    add("cephfsPath", form.cephfsPath === "" ? undefined : cephfsPathError(form.cephfsPath));
+  }
+  if (kind === "rbd" || kind === "cephfs") {
     add("cephUser", form.cephUser === "" ? undefined : cephUserError(form.cephUser));
     add("cephConf", form.cephConf === "" ? undefined : rbdConfError(form.cephConf));
   }
@@ -269,9 +283,13 @@ export function poolRequest(
   san = false,
 ): CreatePoolRequest {
   const { kind } = form;
-  // NFS·RBD·공유 LVM 풀의 `shared`는 보내지 않는다(서버가 늘 공유로 둔다). 빈 옵션은 커널 기본값이다.
+  // NFS·RBD·CephFS·공유 LVM 풀의 `shared`는 보내지 않는다(서버가 늘 공유로 둔다). 빈 옵션은 커널 기본값이다.
   // LVM-thin·ZFS 풀은 노드 로컬이라 `shared`를 보내지 않는다.
   const sharedDir = kind === "dir" && form.shared;
+  const cephClient = {
+    ...(form.cephUser !== "" && { user: form.cephUser }),
+    ...(form.cephConf !== "" && { conf: form.cephConf }),
+  };
   const backend =
     kind === "dir"
       ? { kind, path: form.path }
@@ -286,16 +304,22 @@ export function poolRequest(
                   kind,
                   pool: form.cephPool,
                   ...(form.namespace !== "" && { namespace: form.namespace }),
-                  ...(form.cephUser !== "" && { user: form.cephUser }),
-                  ...(form.cephConf !== "" && { conf: form.cephConf }),
+                  ...cephClient,
                 }
-              : {
-                  kind,
-                  server: form.nfsServer,
-                  export: form.nfsExport,
-                  ...(form.nfsOptions !== "" && { options: form.nfsOptions }),
-                };
-  // 디렉터리·NFS 풀만 백업을 담는다. 끈 풀은 보내지 않는다.
+              : kind === "cephfs"
+                ? {
+                    kind,
+                    fs: form.cephFs,
+                    ...(form.cephfsPath !== "" && { path: form.cephfsPath }),
+                    ...cephClient,
+                  }
+                : {
+                    kind,
+                    server: form.nfsServer,
+                    export: form.nfsExport,
+                    ...(form.nfsOptions !== "" && { options: form.nfsOptions }),
+                  };
+  // 파일을 두는 풀만 백업을 담는다. 끈 풀은 보내지 않는다.
   const backupPool = holdsFiles(kind) && form.backups;
   const spec = {
     backend,
@@ -339,7 +363,7 @@ export function maskChap(req: CreatePoolRequest): CreatePoolRequest {
 
 /**
  * 비슷하게 만들기(설계 §7): 종류·연결·노드·쓰임·폴더를 베끼고 이름은 겹치지 않게. 같은 자리를 두 풀이 나눠 쓰지 않게 그 자리의
- * 마지막 칸(디렉터리 경로·NFS 내보내기·thin pool·데이터셋·RBD 네임스페이스·공유 VG)은 비운다 — 사람이 새 자리를 넣는다.
+ * 마지막 칸(디렉터리 경로·NFS 내보내기·thin pool·데이터셋·RBD 네임스페이스·CephFS 폴더·공유 VG)은 비운다 — 사람이 새 자리를 넣는다.
  * CHAP은 켜짐·사용자만 베끼고 비밀은 비운다(보기에 없고, 베끼지도 않는다 — 다시 넣는다).
  */
 export function poolFormFrom(pool: StoragePool, taken: Iterable<string>): PoolForm {
@@ -362,6 +386,8 @@ export function poolFormFrom(pool: StoragePool, taken: Iterable<string>): PoolFo
       return { ...form, vg: b.vg };
     case "rbd":
       return { ...form, cephPool: b.pool, cephUser: b.user ?? "", cephConf: b.conf ?? "" };
+    case "cephfs":
+      return { ...form, cephFs: b.fs, cephUser: b.user ?? "", cephConf: b.conf ?? "" };
     case "lvm-shared":
       return {
         ...form,

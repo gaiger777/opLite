@@ -3,6 +3,7 @@
 // 따로 묻지 않는다.
 import type { components } from "@/api/schema";
 import type { Node, StoragePool } from "@/api/types";
+import { holdsFiles } from "@/storage/pools";
 
 type Schemas = components["schemas"];
 
@@ -20,9 +21,9 @@ export interface ImportFile {
   nodes: string[];
 }
 
-/** 가져오기 폴더가 있는 풀(디렉터리·NFS) */
+/** 가져오기 폴더가 있는 풀(디렉터리·NFS·CephFS) */
 export function hasImportFolder(pool: StoragePool): boolean {
-  return pool.spec.backend.kind === "dir" || pool.spec.backend.kind === "nfs";
+  return holdsFiles(pool.spec.backend.kind);
 }
 
 /** 풀마다(이름 순) 가져오기 폴더 파일(이름 순). `iso`면 ISO만, 아니면 ISO가 아닌 것만. */

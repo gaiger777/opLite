@@ -6,7 +6,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import type { Node } from "@/api/types";
-import { ClientsCard, OsdCard, PoolCard } from "@/ceph/create/quick";
+import { ClientsCard, FsCard, OsdCard, PoolCard } from "@/ceph/create/quick";
 import { resetTasks } from "@/tasks/tasks";
 import { CEPH, CEPH_STATUS, DISKS, NODE, pool, task } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
@@ -224,4 +224,35 @@ it("creates an erasure-coded pool and shows what it costs and survives", async (
   ).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /^Create/ }));
   await waitFor(() => expect(sent).toEqual([{ name: "ceph-2", policy: { ec: { k: 2, m: 1 } } }]));
+});
+
+// 계획 194: 파일 시스템 — MDS 노드를 고르지 않으면 서버가 고른다. 노드 하나만 고르면 알린다.
+it("creates a file system, with the metadata server nodes chosen or left to the server", async () => {
+  mockLists({ node: [NODE, NODE_E, NODE_F], "storage-pool": [] });
+  const sent = accept("/ceph/fs");
+  renderPage(<FsCard ceph={CEPH} hosts={3} onClose={() => {}} />);
+  const user = userEvent.setup();
+  const mds = await screen.findByRole("button", { name: /^Metadata servers/ });
+  expect(mds).toHaveTextContent("Automatic");
+  await user.click(screen.getByRole("button", { name: /^Create/ }));
+  await waitFor(() => expect(sent).toEqual([{ name: "files", size: 3 }]));
+  await user.click(mds);
+  await user.click(screen.getByRole("checkbox", { name: "node-e" }));
+  expect(screen.getByText(/With only one MDS/)).toBeInTheDocument();
+  await user.click(screen.getByRole("checkbox", { name: "node-f" }));
+  expect(screen.queryByText(/With only one MDS/)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /^Create/ }));
+  await waitFor(() => expect(sent[1]).toEqual({ name: "files", size: 3, mds: ["n5", "n6"] }));
+});
+
+it("goes on with a file system that was not finished, on the running metadata servers", async () => {
+  mockLists({ node: [NODE, NODE_E], "storage-pool": [pool("files")] });
+  const sent = accept("/ceph/fs");
+  renderPage(<FsCard ceph={{ ...CEPH, fs: "docs", mds: ["n1"] }} hosts={2} onClose={() => {}} />);
+  const user = userEvent.setup();
+  expect(await screen.findByLabelText("Name")).toHaveValue("docs");
+  expect(screen.queryByRole("button", { name: /^Metadata servers/ })).not.toBeInTheDocument();
+  expect(screen.getByText(/With only one MDS/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /^Create/ }));
+  await waitFor(() => expect(sent).toEqual([{ name: "docs", size: 2 }]));
 });

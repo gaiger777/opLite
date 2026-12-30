@@ -1,7 +1,7 @@
 // 이미지 라이브러리(계획 116 — 설계 §2): 이미지는 풀의 디스크 볼륨에 레이블 `orbivisor.io/role=image`를 붙인 것이다. VM은 이미지를
 // 붙이지 않고 같은 풀에 복사해 쓰고, 복사본에 `orbivisor.io/image=<이미지>`를 남겨 "이 이미지로 만든 VM"을 센다.
 import type { Node, StoragePool, Vm, Volume } from "@/api/types";
-import { isShared, usableOn } from "@/storage/pools";
+import { holdsFiles, isShared, usableOn } from "@/storage/pools";
 
 /** 서버 `orbivisor_types::storage::ROLE_LABEL` */
 export const ROLE_LABEL = "orbivisor.io/role";
@@ -18,12 +18,12 @@ export function imageVolumes(volumes: readonly Volume[]): Volume[] {
   return volumes.filter(isImage).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** 이미지 저장소 추천 차례: 공유 파일(NFS·공유 디렉터리) → 공유 블록(Ceph RBD·공유 LVM) → 로컬 */
+/** 이미지 저장소 추천 차례: 공유 파일(NFS·CephFS·공유 디렉터리) → 공유 블록(Ceph RBD·공유 LVM) → 로컬 */
 export type StoreRank = "sharedFile" | "sharedBlock" | "local";
 
 export function storeRank(pool: StoragePool): StoreRank {
   const kind = pool.spec.backend.kind;
-  if (kind === "nfs" || (kind === "dir" && pool.spec.shared === true)) {
+  if (holdsFiles(kind) && isShared(pool)) {
     return "sharedFile";
   }
   return isShared(pool) ? "sharedBlock" : "local";

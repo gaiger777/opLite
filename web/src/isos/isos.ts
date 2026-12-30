@@ -1,5 +1,5 @@
 import type { StoragePool, Vm, Volume } from "@/api/types";
-import { isShared } from "@/storage/pools";
+import { holdsFiles, isShared } from "@/storage/pools";
 import { nameFromFile } from "@/storage/upload";
 
 /** ISO 이미지 볼륨(`content: iso`) */
@@ -24,9 +24,9 @@ export function usedBy(vms: readonly Vm[], iso: string): string[] {
     .map((vm) => vm.name);
 }
 
-/** ISO를 둘 수 있는 풀(서버의 `pool_holds_isos` — 디렉터리·NFS 풀) */
+/** ISO를 둘 수 있는 풀(서버의 `pool_holds_isos` — 디렉터리·NFS·CephFS 풀) */
 export function isoPools(pools: readonly StoragePool[]): StoragePool[] {
-  return pools.filter((p) => p.spec.backend.kind === "dir" || p.spec.backend.kind === "nfs");
+  return pools.filter((p) => holdsFiles(p.spec.backend.kind));
 }
 
 /**

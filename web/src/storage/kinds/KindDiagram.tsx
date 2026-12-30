@@ -1,10 +1,10 @@
-// 스토리지 종류 그림(계획 116 — 설계 §3): 노드 둘과 디스크가 놓이는 곳. 공유 종류(NFS·Ceph·공유 LVM)는 아래 한 상자에 두 노드가
+// 스토리지 종류 그림(계획 116 — 설계 §3): 노드 둘과 디스크가 놓이는 곳. 공유 종류(NFS·Ceph RBD·CephFS·공유 LVM)는 아래 한 상자에 두 노드가
 // 이어지고, 노드 로컬 종류(LVM-thin·ZFS·디렉터리)는 노드마다 제 상자가 있다. 네트워크 쉽게 보기와 같은 조각(`components/diagram`).
 import { useTranslation } from "react-i18next";
 
 import { Box, Line, Text } from "@/components/diagram";
 import type { PoolKind } from "@/storage/create/pool";
-import { SHARED_KINDS } from "@/storage/kinds/kinds";
+import { SHARED_KINDS } from "@/storage/pools";
 
 export function KindDiagram({
   kind,

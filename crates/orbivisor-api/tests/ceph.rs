@@ -1856,6 +1856,33 @@ async fn file_system_routes() {
     }
 }
 
+/// 만들다 멈춘 파일 시스템: 다시 부르면 모자란 MDS를 채우고, 그만두면 마지막 MDS도 뺄 수 있다.
+#[tokio::test]
+async fn an_unfinished_file_system_is_filled_or_given_up() {
+    let c = Ceph::start().await;
+    c.report();
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, true).await;
+    let mut status = c.ready();
+    status.mds = vec![c.env.node];
+    status.fs = Some("files".into());
+    c.create(status).await;
+    let (code, body) = c.admin.post("/ceph/fs", json!({})).await;
+    assert_eq!(code, StatusCode::ACCEPTED, "{body}");
+    let mut t = task(&c.env.cluster, &body);
+    let TaskOp::CephFsCreate { mds, .. } = &t.spec.op else {
+        panic!("{:?}", t.spec.op);
+    };
+    assert_eq!(*mds, [node2]);
+    t.status.state = orbivisor_types::task::TaskState::Failed;
+    c.env
+        .cluster
+        .update_status::<orbivisor_types::task::TaskSpec>(t.id, &t.status)
+        .await
+        .unwrap();
+    let (code, body) = c.admin.delete("/ceph/mds/node1").await;
+    assert_eq!(code, StatusCode::ACCEPTED, "{body}");
+}
+
 /// 파일 시스템이 있으면 마지막 MDS는 빼지 못하고, standby가 남지 않게 되면 `force`가 있어야 한다. 파일 시스템은 하나만 만든다.
 #[tokio::test]
 async fn the_last_mds_cannot_be_removed_while_the_file_system_exists() {
@@ -1927,6 +1954,14 @@ async fn maintenance_of_a_metadata_server_node() {
     status.mds = vec![node2, node3];
     status.fs = Some("files".into());
     c.create(status).await;
+    let mut ceph = c.ceph().unwrap();
+    ceph.spec.keys.fs = Some(orbivisor_types::ceph::CephFsKeys::default());
+    let labels = ceph.labels.clone();
+    c.env
+        .cluster
+        .update_spec(ceph.id, Some(ceph.revision), labels, &ceph.spec)
+        .await
+        .unwrap();
     let maintain = async |node: Uuid| {
         let path = format!("/nodes/{node}/maintenance");
         c.admin.post(&path, json!({ "enabled": true })).await

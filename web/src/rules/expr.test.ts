@@ -57,6 +57,8 @@ it.each([
   "router_bgp_down",
   "evpn_down",
   "pool_path_down",
+  "ceph_fs_down",
+  "ceph_fs_no_standby",
   "usb_disconnected",
   "node_untrusted",
   "ft_unprotected",

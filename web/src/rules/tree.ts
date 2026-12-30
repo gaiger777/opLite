@@ -552,6 +552,8 @@ export function subjectOf(kind: LeafKind): Subject {
     case "pool_usage":
     case "pool_lock_host_conflict":
     case "pool_path_down":
+    case "ceph_fs_down":
+    case "ceph_fs_no_standby":
       return "pool";
     case "task_failed":
     case "ha_recovery":
@@ -691,6 +693,8 @@ const OTHER_KINDS: Record<Exclude<LeafKind, (typeof TREE_KINDS)[number]>, true> 
   usb_disconnected: true,
   pool_lock_host_conflict: true,
   pool_path_down: true,
+  ceph_fs_down: true,
+  ceph_fs_no_standby: true,
   backup_job_failed: true,
   dr_run_failed: true,
 };

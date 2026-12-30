@@ -244,6 +244,8 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   backup_verify_failed: true,
   bond_degraded: true,
   capacity_runway: true,
+  ceph_fs_down: true,
+  ceph_fs_no_standby: true,
   certificate_expiring: true,
   certificate_renew_failed: true,
   dhcp_failing: true,

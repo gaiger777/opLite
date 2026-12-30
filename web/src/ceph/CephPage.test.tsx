@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import type { CephStatusView, CephView, Node, Principal, Task } from "@/api/types";
 import { CephPage } from "@/ceph/CephPage";
 import { resetTasks } from "@/tasks/tasks";
-import { CEPH, CEPH_STATUS, DISKS, NET_NODE, NODE, task } from "@/test/fixtures";
+import { CEPH, CEPH_STATUS, DISKS, NET_NODE, NODE, pool, task, vm } from "@/test/fixtures";
 import { expectNoAxeViolations } from "@/test/axe";
 import { fillIn, openPanel } from "@/test/composer";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -751,4 +751,104 @@ it("shows the client key name and rotates or revokes it after a confirm", async 
   await user.click(within(dialog).getByRole("checkbox"));
   await user.click(within(dialog).getByRole("button", { name: "Revoke old keys" }));
   await waitFor(() => expect(sent).toEqual(["rotate", { force: true }]));
+});
+
+// 계획 194: 파일 시스템 칸 — MDS마다 상태, standby 없음, 만들기 전부터 켜진 VM. 옛 노드가 있으면 단추가 없다.
+const FS_NODES = [NODE, { ...NODE_B, status: NODE.status }, NODE_C].map((n) => ({
+  ...n,
+  status: { ...n.status, online: true, features: ["ceph-fs"] },
+}));
+const FS = {
+  name: "files",
+  active: "node-a",
+  standby: ["node-b"],
+  state: "active",
+  clients: 3,
+  used_bytes: 3 * 2 ** 30,
+  available_bytes: 2 ** 40,
+};
+const FILES = pool("files", {
+  backend: { kind: "cephfs", fs: "files", conf: CEPH.managed_conf },
+});
+
+it("shows the file system with each metadata server and removes one after its name is typed", async () => {
+  mockLists({ node: FS_NODES, "storage-pool": [FILES] });
+  ceph({ ...CEPH, fs: "files", mds: ["n1", "n2", "n3"] }, { ...CEPH_STATUS, fs: FS });
+  const sent: string[] = [];
+  server.use(
+    http.delete(apiUrl("/ceph/mds/:node"), ({ request, params }) => {
+      sent.push(`${String(params.node)} ${new URL(request.url).search}`);
+      return HttpResponse.json(task("t-mds", "ceph-mds-remove", "c1"), { status: 202 });
+    }),
+  );
+  const { container } = renderPage(<CephPage />);
+  const user = userEvent.setup();
+  expect(await screen.findByRole("heading", { name: /^File system files/ })).toHaveTextContent(
+    "Active",
+  );
+  expect(screen.getByText(/3 GiB used \(including copies\), 1 TiB available/)).toHaveTextContent(
+    "3 clients connected",
+  );
+  const table = screen.getByRole("table", { name: "Metadata servers (MDS)" });
+  const row = (name: string) => within(table).getByText(name).closest("tr")!;
+  expect(row("node-a")).toHaveTextContent("Active");
+  expect(row("node-b")).toHaveTextContent("Standby");
+  expect(row("node-c")).toHaveTextContent("No reply");
+  expect(screen.queryByText(/There is no standby MDS/)).not.toBeInTheDocument();
+  // 파일 시스템은 하나만 만든다.
+  expect(screen.queryByRole("button", { name: "Create file system" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add MDS" })).toBeEnabled();
+  await expectNoAxeViolations(container);
+  await user.click(within(table).getByRole("button", { name: "Actions for node-c" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Remove the MDS on node-c" });
+  await user.type(within(dialog).getByRole("textbox"), "node-c");
+  await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(sent).toEqual(["node-c ?force=false"]));
+});
+
+it("warns when no standby is left and names the VMs that keep the old permissions", async () => {
+  mockLists({ node: FS_NODES, "storage-pool": [FILES], vm: [vm("web", "running")] });
+  ceph(
+    { ...CEPH, fs: "files", mds: ["n1"], wide_vms: [vm("web", "running").id, "gone"] },
+    { ...CEPH_STATUS, fs: { ...FS, standby: [] } },
+  );
+  renderPage(<CephPage />);
+  const user = userEvent.setup();
+  expect(await screen.findByText(/There is no standby MDS/)).toBeInTheDocument();
+  expect(
+    await screen.findByText(/^2 VMs still use the storage permissions .*: gone, web\./),
+  ).toBeInTheDocument();
+  // 마지막 MDS는 뺄 수 없다.
+  const table = screen.getByRole("table", { name: "Metadata servers (MDS)" });
+  await user.click(within(table).getByRole("button", { name: "Actions for node-a" }));
+  expect(await screen.findByRole("menuitem", { name: /^Remove/ })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+});
+
+it("shows the file system as stopped when every MDS died", async () => {
+  mockLists({ node: FS_NODES, "storage-pool": [FILES] });
+  const dead = { ...FS, active: undefined, standby: [], state: "active(laggy)" };
+  ceph({ ...CEPH, fs: "files", mds: ["n1"] }, { ...CEPH_STATUS, fs: dead });
+  renderPage(<CephPage />);
+  expect(await screen.findByRole("heading", { name: /^File system files/ })).toHaveTextContent(
+    "Stopped",
+  );
+});
+
+it("offers to create the file system again when it was not finished, and hides it on old nodes", async () => {
+  mockLists({ node: FS_NODES, "storage-pool": [] });
+  ceph({ ...CEPH, fs: "files", mds: ["n1"] });
+  const { unmount } = renderPage(<CephPage />);
+  expect(await screen.findByText(/The file system is not finished yet/)).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Create file system" })).toBeEnabled();
+  unmount();
+  mockLists({ node: [...FS_NODES, NODE_D], "storage-pool": [] });
+  ceph(CEPH);
+  renderPage(<CephPage />);
+  expect(await screen.findByRole("button", { name: "Create pool" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Create file system" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add MDS" })).not.toBeInTheDocument();
 });

@@ -11,6 +11,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import {
   CEPH_KEY,
   healthTone,
+  isManagedPool,
   NEARFULL,
   nodeLoss,
   osdHosts,
@@ -23,6 +24,7 @@ import {
 import { DaemonActions, OsdActions } from "@/ceph/lifecycle";
 import { ClientKey } from "@/ceph/clientKey";
 import { CrushSection } from "@/ceph/crush";
+import { FsSection } from "@/ceph/fs";
 import { PoolActions } from "@/ceph/poolPolicy";
 import { ListPending } from "@/components/ListPending";
 import { UsageMeter } from "@/components/UsageMeter";
@@ -41,6 +43,7 @@ import {
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { CEPH_FS, clusterHas } from "@/storage/san";
 import { trackTask } from "@/tasks/tasks";
 
 /** 휴대폰 폭에서 가로로 넘치는 표의 스크롤 상자를 키보드로 닿게(axe `scrollable-region-focusable`) — 이름은 표 제목 */
@@ -58,6 +61,7 @@ const cards = () => import("@/ceph/create/load").then((m) => m.loadCephCards());
 const MonCard = lazy(() => cards().then((m) => ({ default: m.MonCard })));
 const OsdCard = lazy(() => cards().then((m) => ({ default: m.OsdCard })));
 const PoolCard = lazy(() => cards().then((m) => ({ default: m.PoolCard })));
+const FsCard = lazy(() => cards().then((m) => ({ default: m.FsCard })));
 const ClientsCard = lazy(() => cards().then((m) => ({ default: m.ClientsCard })));
 
 /** 동작 단추에 붙은 빠른 카드(만들기 개편 CX-11 — 카드 조각과 문구는 처음 열 때 받는다) */
@@ -106,6 +110,12 @@ export function CephStatusView({ ceph }: { ceph: CephView }) {
   const nodeName = (id: string) => nodes.data?.find((n) => n.id === id)?.name ?? id;
   const report = status.data;
   const tasks = useList("task");
+  const pools = useList("storage-pool");
+  // 파일 시스템을 다 만들었으면 그 풀이 등록되어 있다(하나만 만들 수 있다).
+  const fsPool = pools.data?.find(
+    (p) => p.spec.backend.kind === "cephfs" && isManagedPool(p, ceph),
+  );
+  const cephfs = clusterHas(nodes.data, CEPH_FS);
   // mon이 서기 전에 부트스트랩 노드가 꺼졌거나 빠졌으면 다른 노드로 옮겨 다시 할 수 있다(그 노드의 Task는 버려진다).
   const initNode = nodes.data?.find((n) => n.id === ceph.init_node);
   const initOffline =
@@ -216,6 +226,23 @@ export function CephStatusView({ ceph }: { ceph: CephView }) {
               />
             )}
           </CardButton>
+          {cephfs && (
+            <CardButton label={t("ceph.mds.add")} disabled={!ready}>
+              {(close) => <MonCard ceph={ceph} role="mds" onClose={close} />}
+            </CardButton>
+          )}
+          {cephfs && pools.data && !fsPool && (
+            <CardButton label={t("ceph.fs.create")} disabled={!ready}>
+              {(close) => (
+                <FsCard
+                  ceph={ceph}
+                  hosts={report && !report.stale ? report.osd_hosts_up : undefined}
+                  osds={report && !report.stale ? report.osds : undefined}
+                  onClose={close}
+                />
+              )}
+            </CardButton>
+          )}
           <CardButton label={t("ceph.clients.install")} disabled={false}>
             {(close) => <ClientsCard ceph={ceph} onClose={close} />}
           </CardButton>
@@ -232,7 +259,16 @@ export function CephStatusView({ ceph }: { ceph: CephView }) {
       {!report ? (
         ceph.mons.length > 0 && <ListPending error={status.error} />
       ) : (
-        <Report report={report} admin={admin && ready} />
+        <>
+          <FsSection
+            ceph={ceph}
+            fs={report.fs}
+            pool={fsPool?.name}
+            admin={admin && ready}
+            nodeName={nodeName}
+          />
+          <Report report={report} admin={admin && ready} />
+        </>
       )}
     </div>
   );

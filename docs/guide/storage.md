@@ -11,6 +11,7 @@ NFS, LVM-thin, ZFS, Ceph 자동 구성과 RBD, 공유 LVM(iSCSI). 처음 보는 
 - [ZFS 풀](#zfs-풀)
 - [Ceph 자동 구성](#ceph-자동-구성)
 - [Ceph RBD 풀](#ceph-rbd-풀)
+- [CephFS](#cephfs계획-194-기능-ceph-fs)
 - [공유 LVM(iSCSI·NVMe/TCP) 풀](#공유-lvmiscsinvmetcp-풀)
 
 ## 스토리지 풀과 NFS
@@ -27,13 +28,14 @@ HA면 노드 3대부터 Ceph RBD, 2대면 공유 장치가 필요), 종류마다
 | LVM-thin | 아니오 | 아니오 | 예 | raw | 노드마다 VG·thin pool |
 | ZFS | 아니오 | 아니오 | 예 | raw(zvol) | 노드마다 zpool |
 | Ceph RBD | 예 | 예 | 예 | raw | Ceph(노드 3대부터 자동 구성) |
+| CephFS | 예 | 예 | 예 | qcow2 | Ceph와 메타데이터 서버(MDS) |
 | 공유 LVM | 예 | 예 | qcow2 디스크만 | qcow2·raw | iSCSI SAN LUN |
 
 **OS 이미지.** VM마다 복사해 쓰는 OS 이미지는 볼륨 화면이 아니라 이미지 화면에서 올린다([이미지 라이브러리](vms.md#이미지-라이브러리)) —
 이미지는 레이블 `orbivisor.io/role=image`를 단 보통 볼륨이고, 볼륨 화면의 올리기는 "데이터 디스크 업로드"다.
 
-파일 풀은 두 종류다. **디렉터리 풀**(`--path`)은 노드의 디렉터리이고, **NFS 풀**(`--nfs`)은 NFS 서버의 내보내기를
-orbivisord가 노드마다 마운트한 것이다. 어느 쪽이든 볼륨은 그 안의 qcow2·raw 파일이다. 볼륨이 블록 장치인
+파일 풀은 세 종류다. **디렉터리 풀**(`--path`)은 노드의 디렉터리이고, **NFS 풀**(`--nfs`)은 NFS 서버의 내보내기를, **CephFS 풀**(`--cephfs`)은
+Ceph의 파일 시스템을 orbivisord가 노드마다 마운트한 것이다(CephFS의 다른 점은 [아래](#cephfs계획-194-기능-ceph-fs)). 어느 쪽이든 볼륨은 그 안의 qcow2·raw 파일이다. 볼륨이 블록 장치인
 **LVM-thin 풀**(`--lvm-thin`)과 **ZFS 풀**(`--zfs`)은 [아래](#lvm-thin-풀)에, 볼륨이 Ceph RBD 이미지인
 **Ceph RBD 풀**(`--rbd`)은 [그 뒤](#ceph-rbd-풀)에, 볼륨이 공유 LUN 위의 LV인 **공유 LVM 풀**(`--lvm-shared`)은
 [마지막](#공유-lvmiscsinvmetcp-풀)에 있다.
@@ -634,8 +636,8 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
   - mgr: 키(`mgr.NAME`)를 지우고 디렉터리를 `.removed-초`로 옮긴다. mon도 mgr도 남지 않은 노드는 admin 키링을 지운다.
   - 웹: Ceph 상태의 OSD·모니터 표와 매니저 목록 행의 ⋯ 메뉴(디스크 바꾸기·빼기). 이름을 다시 쳐서 확인한다.
 - **유지보수와 Ceph(계획 130-3).** 노드가 알리는 기능 `ceph-maintenance`가 모든 노드에 있을 때 켜진다.
-  - Ceph 데몬(mon·OSD)이 있는 노드를 유지보수로 바꾸거나 비우기 전에 Ceph에 묻는다(`ceph osd ok-to-stop 그 노드의 OSD`,
-    `ceph mon ok-to-stop 그 mon`). 지금 멈추면 PG가 멈추거나 정족수를 잃는다고 하면 **409** `ceph_not_ok_to_stop`(Ceph의 까닭 그대로)이다.
+  - Ceph 데몬(mon·OSD·MDS)이 있는 노드를 유지보수로 바꾸거나 비우기 전에 Ceph에 묻는다(`ceph osd ok-to-stop 그 노드의 OSD`,
+    `ceph mon ok-to-stop 그 mon`, `ceph mds ok-to-stop 그 MDS`). 지금 멈추면 PG나 파일 시스템이 멈추거나 정족수를 잃는다고 하면 **409** `ceph_not_ok_to_stop`(Ceph의 까닭 그대로)이다.
     Ceph 상태를 읽지 못해도 같은 409다. 복구가 끝나기를 기다리거나 그래도 하려면 `--force`(웹은 대화상자의 "그래도 하기" 상자, 감사
     기록에 `(force)`). 이미 유지보수 중인 노드의 OSD도 함께 묻는다(둘이 따로는 괜찮아도 함께는 안 될 수 있다). DPM도 묻는다(안 된다고
     하면 그 노드를 재우지 않는다). 호스트 종료 정책(노드가 어차피 꺼질 때)은 묻지 않는다. `PUT /nodes/{key}?force=true`의 `force`는 호스트
@@ -653,7 +655,7 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
     적고 그것만 푼다 — 사람이 건 noout은 건드리지 않는다. 유지보수가 길어지면 그동안 그 노드의 데이터는 사본이 모자란 채다.
   - **차례로 다시 시작·올리기.** `orbivisorctl ceph restart [--upgrade]`(웹: Ceph 화면 머리의 "차례로 다시 시작"). mon 노드의 Task 하나가
     모니터 노드마다(정족수가 다 설 때까지) → 매니저 노드마다 → OSD 노드마다(PG가 모두 active+clean일 때 `noout`을 걸고 그 노드의 OSD를
-    하나씩 다시 켜 up을 기다리고 풀고, 다시 active+clean을 기다림) 한 노드씩 한다. 다른 노드의 일은 그 노드의 하위 Task
+    하나씩 다시 켜 up을 기다리고 풀고, 다시 active+clean을 기다림) → CephFS가 있으면 MDS 노드마다(standby부터, active는 맨 뒤) 한 노드씩 한다. 다른 노드의 일은 그 노드의 하위 Task
     `ceph-node-restart`가 한다. `--upgrade`면 노드마다 처음 다시 켜기 전에 Ceph 꾸러미(이름이 `ceph`로 시작하는 것 — QEMU·LVM은 올리지
     않음)를 저장소의 새 판으로 올리고(`apt-get install --only-upgrade`, RHEL은 `dnf upgrade`) 끝나면 `Ceph`의 판을 적는다. 시작할 때
     HEALTH_ERR이면 **409** `ceph_not_healthy`, 데몬 노드가 꺼져 있으면 **409**, mon·mgr Task와 한 번에 하나(**409** `ceph_busy`). 실패하면
@@ -717,7 +719,7 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
   - 옛 키는 지우기 전까지 유효하다(노드 키링에도 있다) — 키가 샜다면 VM을 옮기거나 다시 켠 뒤 바로 지운다. `GET /ceph`는 키 없이 지금 이름·세대와
     옛 이름·바꾼 시각만 보인다. 웹: Ceph 화면 "클라이언트 키" 줄(키 바꾸기, 옛 키 지우기).
   - admin·mon·bootstrap-osd 키는 바꾸지 않는다.
-- **넣지 않은 것.** CephFS·RGW, RBD 미러링 DR, 바깥 Ceph 넘겨받기, admin·mon 키 교체, 빈 CRUSH 버킷 지우기, 이레이저 코딩 풀의 k+m·자리 바꾸기, Orbivisor 풀을 지울 때
+- **넣지 않은 것.** RGW, RBD 미러링 DR, 바깥 Ceph 넘겨받기, admin·mon 키 교체, 빈 CRUSH 버킷 지우기, 이레이저 코딩 풀의 k+m·자리 바꾸기, Orbivisor 풀을 지울 때
   Ceph 풀 지우기, Ceph 클러스터 지우기. 지금은 `ceph` 명령으로 손으로 한다(mon 노드의 `/etc/ceph`에 admin 키링이 있다).
 
 ## Ceph RBD 풀
@@ -791,6 +793,56 @@ orbivisorctl pool get ceph                           # 노드별 준비·Ceph �
   그 크기 이상이면 건너뛴다).
 - **Ceph 풀이 가득 차면** 게스트의 쓰기가 실패한다(이미지는 thin이다). `orbivisorctl pool get`의 남은 공간을 보고
   관리자가 Ceph 클러스터를 늘린다.
+
+## CephFS(계획 194, 기능 `ceph-fs`)
+
+**CephFS 풀**(`--cephfs FS[:/폴더]`)은 Ceph의 파일 시스템을 노드마다 커널 클라이언트로 마운트한 **공유 파일 풀**이다. NFS 풀처럼 qcow2·raw
+디스크, ISO 이미지, 백업, 내보내기, 가져오기 폴더를 둔다. NFS 장비가 따로 없어도 된다. VM 디스크만 둘 거라면 같은 Ceph의
+[RBD 풀](#ceph-rbd-풀)이 낫다(파일 시스템 한 겹이 없어 빠르다).
+
+**Orbivisor가 관리하는 Ceph**라면 한 번에 만든다. 메타데이터 서버(MDS), 파일 시스템, 마운트 키, 스토리지 풀까지 Task 하나다.
+
+```bash
+orbivisorctl ceph fs create                         # 이름 files, MDS는 여유 메모리가 많은 노드 둘(하나 active, 하나 standby)
+orbivisorctl ceph fs create docs --mds node1 --mds node2 --size 3 --device-class ssd
+orbivisorctl ceph mds add node3                     # standby를 하나 더
+orbivisorctl ceph mds remove node3                  # 마지막 standby면 --force, 이어받을 MDS가 없으면 Ceph가 거절한다
+orbivisorctl ceph status                            # fs: 줄에 active·standby·붙은 클라이언트·사용량
+```
+
+웹은 Ceph 화면의 **파일 시스템 생성**과 **MDS 추가**다. 같은 화면의 파일 시스템 칸이 상태, 사용량, MDS마다의 상태(활성·대기·응답 없음)를
+보인다.
+
+- **MDS가 둘 이상이어야 한다.** 하나뿐이면 그 노드가 꺼질 때 파일 시스템이 멈춘다. 대기 MDS가 없으면 화면과 경보
+  `default-ceph-fs-no-standby`가, 활성 MDS가 없으면 `default-ceph-fs-down`이 알린다([기본 규칙](cluster.md)). MDS 노드의 유지보수·비우기는
+  이어받을 MDS가 없으면 거절하고, 차례로 다시 시작은 대기 MDS부터 한다.
+- **사본.** 메타데이터 풀 `{이름}-meta`와 데이터 풀 `{이름}-data`를 복제로 만든다(복제 수·장치 종류·장애 영역은 RBD 풀 만들기와 같다). 이레이저
+  코딩은 되지 않는다(**400** `ceph_fs_policy`). 파일 시스템은 Ceph 클러스터에 하나다(**409** `ceph_fs_exists`). 도중에 실패하면 같은 이름으로 다시
+  부른다 — 멈춘 단계부터 이어서 한다.
+- **키.** 마운트에는 따로 만든 `client.orbivisor-fs`를 쓴다. 노드의 root만 읽고 QEMU에는 주지 않는다. 스냅샷과 할당량을 바꿀 권한은 없다.
+  키는 명령 줄·로그·API 응답에 나오지 않는다.
+- **RBD 키의 권한이 좁아진다.** 파일 시스템을 만들기 전에 `client.orbivisor`의 권한을 "모든 풀"에서 "RBD 풀마다"로 바꾼다. 그러지 않으면 QEMU가
+  쥔 키로 파일 시스템의 객체를 바로 읽을 수 있다. 좁히지 못하면 파일 시스템을 만들지 않는다. Ceph는 이미 붙은 연결에는 붙을 때의 권한을 계속
+  주므로, **그 전부터 켜져 있던 VM은 실시간 마이그레이션하거나 껐다 켤 때까지 옛 권한을 쥔다.** Ceph 화면과 `ceph status`가 그런 VM을
+  알린다.
+- **키 교체.** [클라이언트 키 교체](#ceph-자동-구성)는 마운트 키도 함께 바꾼다. 커널은 마운트한 채로 사용자를 바꾸지 못하므로 노드가 유지보수에
+  들어갈 때 새 키로 다시 마운트한다. 옛 이름으로 붙은 노드가 남아 있으면 옛 키 지우기를 거절한다.
+- **마운트.** 늘 `nosuid,nodev,noexec,recover_session=clean`이 붙는다. 네트워크가 오래 끊겨 MDS가 노드를 쫓아내면 다시 이어질 때 저절로
+  되살아난다. 그 노드에서 아직 못 보낸 쓰기는 버려지고, 그 풀의 디스크를 쓰던 VM은 디스크 오류로 멈추므로 다시 켠다.
+- **커널.** Ceph 19.2.9부터 새 클러스터는 키 형식 `aes256k`만 받는다. 커널이 모르면 그 노드의 풀 상태가 "this node's kernel does not know the Ceph
+  key type aes256k; update the kernel"로 알리고, 배치가 그 노드를 뺀다(Rocky 10의 6.12는 안다).
+
+**바깥 Ceph**의 파일 시스템은 스토리지 풀로 바로 등록한다. 파일 시스템과 사용자는 관리자가 미리 만든다.
+
+```bash
+ceph fs authorize files client.opl / rw                     # Ceph에서: 사용자와 권한
+sudo dnf install ceph-common                                # 노드마다: mount.ceph
+sudo cp ceph.conf ceph.client.opl.keyring /etc/ceph/        # 노드마다
+orbivisorctl pool create files --cephfs files:/orbivisor --cephfs-user opl    # 폴더는 미리 만들어 둔다
+```
+
+사용자를 생략하면 `admin`, `--cephfs-conf`를 생략하면 `/etc/ceph/ceph.conf`다. conf와 같은 폴더에 키만 든 `ceph.client.{사용자}.secret`(0600)이 있으면 그것을
+쓰고, 없으면 키링에서 읽는다. 바깥 Ceph의 MDS와 권한은 Orbivisor가 보지 않는다.
 
 ## 공유 LVM(iSCSI·NVMe/TCP) 풀
 
