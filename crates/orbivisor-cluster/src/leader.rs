@@ -110,6 +110,10 @@ pub(crate) struct LeaderCtx {
     pub(crate) vips: Arc<VipTable>,
     /// 모든 노드가 기능 `metering`을 알리는지(계획 87-2)
     pub(crate) metering: Arc<crate::store::FeatureGate>,
+    /// 이 노드가 위트니스인지
+    pub(crate) witness: bool,
+    /// 자리를 넘기려고 조용히 있는 위트니스 리더인지
+    pub(crate) quiet: bool,
 }
 
 /// 이 노드가 리더라고 보고 요청을 처리한다. 리더가 아니면 `NotLeader`다. 성공하면 커밋된 로그 인덱스
@@ -120,6 +124,22 @@ pub(crate) async fn execute(
     timeout: Duration,
 ) -> Result<u64, ClusterError> {
     let raft = &ctx.raft;
+    // 위트니스는 빠진 기록만 넘기고 물러난다(`bridge`). 그사이 새 기록을 받으면 이어받을 노드가 다시 뒤처진다. 리스 갱신은 받는다:
+    // 이어받을 때까지 노드가 리스를 잃지 않게. 조용히 있을 때는 그것도 받지 않는다: 갱신을 확인하는 것도 하트비트라 이어받을 노드가
+    // 선거에 나서지 못한다.
+    let keeps_log = matches!(
+        req,
+        LeaderRequest::RenewLease { .. }
+            | LeaderRequest::RenewVip { .. }
+            | LeaderRequest::ReadIndex
+    );
+    let leads = || raft.metrics().borrow().state == openraft::ServerState::Leader;
+    if ctx.witness && (ctx.quiet || !keeps_log) && leads() {
+        return Err(ClusterError::NotLeader {
+            leader_id: None,
+            leader_addr: None,
+        });
+    }
     match req {
         LeaderRequest::RenewLease { node, checks, load } => {
             ctx.leases

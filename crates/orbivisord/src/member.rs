@@ -24,8 +24,8 @@ use orbivisor_api::{
 };
 use orbivisor_cluster::types::{LeaderRequest, NodeId, OrbNode};
 use orbivisor_cluster::{
-    CATCH_UP_TIMEOUT, Cluster, ClusterConfig, ClusterError, Members, RoleKeeper, RoleKeeperConfig,
-    Typed, VoterKeeper, VoterKeeperConfig, leader_manages_voters,
+    CATCH_UP_TIMEOUT, Cluster, ClusterConfig, ClusterError, LeaderBridge, Members, RoleKeeper,
+    RoleKeeperConfig, Typed, VoterKeeper, VoterKeeperConfig, leader_manages_voters,
 };
 use orbivisor_driver::container::{ContainerConfig, ContainerHypervisor};
 use orbivisor_driver::split::SplitHypervisor;
@@ -259,7 +259,8 @@ pub const WITNESS_CANNOT_INIT: &str =
 fn raft_config(witness: bool) -> openraft::Config {
     openraft::Config {
         cluster_name: "opl".into(),
-        // 위트니스는 투표는 하지만 후보가 되지 않는다. 리더 일은 늘 일반 노드가 한다.
+        // 위트니스는 투표는 하지만 스스로 후보가 되지 않는다(빠진 기록을 넘길 때만 `LeaderBridge`가 나서게 한다). 리더 일은
+        // 늘 일반 노드가 한다.
         enable_elect: !witness,
         heartbeat_interval: 200,
         election_timeout_min: 1000,
@@ -564,6 +565,8 @@ pub struct Member {
     promotion: JoinHandle<()>,
     /// 이 노드의 역할(관찰 노드 ↔ 멤버)을 클러스터 정보의 관찰 노드 목록에 맞춘다.
     roles: RoleKeeper,
+    /// 위트니스만 가진 기록이 있을 때 위트니스가 잠깐 리더가 되어 넘기고 일반 노드가 이어받는다(계획 197).
+    bridge: LeaderBridge,
     /// 생존 표시로만 리스를 갱신한다(HA 펜싱을 쓰는 노드는 `HaGuard`가 갱신하므로 없다).
     liveness: Option<JoinHandle<()>>,
     /// Raft가 멈추면 `exited`로 알린다. 정상 종료는 저장소를 닫기 전에 이것부터 멈춘다.
@@ -631,6 +634,7 @@ impl Member {
         let peers = Arc::new(Peers::new(&tls).with_runtimes(rt.core.clone(), rt.work.clone()));
         let mut cluster_config = ClusterConfig::new(id, cluster_dir(config));
         cluster_config.raft = raft_config(config.witness);
+        cluster_config.witness = config.witness;
         // 판이 바뀌었으면 저장소를 건드리기 전에(넘겨받기 지킴도 저장소를 고친다) 사본을 남긴다(계획 143-1).
         crate::upgrade_copy::before_open(
             &cluster_config.data_dir,
@@ -1423,6 +1427,7 @@ impl Member {
         let roles = on(&rt.core, || {
             RoleKeeper::spawn(cluster.clone(), RoleKeeperConfig::default())
         });
+        let bridge = on(&rt.core, || LeaderBridge::spawn(&cluster));
         let raft_watch = on(&rt.core, || watch_raft(&cluster, exited_tx.clone()));
         // 풀 마운터가 QEMU의 rbd 블록 드라이버를 확인한다.
         let qemu_binary = host.profile.qemu_binary.clone();
@@ -2180,6 +2185,7 @@ impl Member {
             register,
             promotion,
             roles,
+            bridge,
             liveness,
             raft_watch,
             certs,
@@ -2244,6 +2250,7 @@ impl Member {
         let roles = on(&rt.core, || {
             RoleKeeper::spawn(cluster.clone(), RoleKeeperConfig::default())
         });
+        let bridge = on(&rt.core, || LeaderBridge::spawn(&cluster));
         let certs = {
             let restart_tx = exited_tx.clone();
             let keeper = CertKeeper {
@@ -2299,6 +2306,7 @@ impl Member {
             register,
             promotion,
             roles,
+            bridge,
             liveness: Some(liveness),
             raft_watch,
             certs,
@@ -2446,6 +2454,7 @@ impl Member {
         }
         // 역할 전환을 먼저 멈춘다(진행 중인 전환은 끝까지 간다).
         self.roles.shutdown().await;
+        self.bridge.shutdown().await;
         if let Some(services) = self.services.take() {
             services.shutdown(left).await;
         }

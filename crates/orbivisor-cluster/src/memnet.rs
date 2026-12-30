@@ -282,13 +282,13 @@ impl MemRouter {
             .ok_or_else(|| unreachable("not registered"))
     }
 
-    /// 받는 노드의 Raft와, 답을 버려야 하는지
+    /// 받는 노드와 그 Raft, 답을 버려야 하는지
     fn raft_route(
         &self,
         from: NodeId,
         to: NodeId,
         link: &LinkUse,
-    ) -> Result<(Raft<TypeConfig>, bool), Unreachable> {
+    ) -> Result<(NodeHandle, Raft<TypeConfig>, bool), Unreachable> {
         let node = self.route_via(from, to, link)?;
         let lost = {
             let routes = self.routes.lock().unwrap();
@@ -300,7 +300,7 @@ impl MemRouter {
         let raft = node
             .raft()
             .ok_or_else(|| unreachable("not a Raft member"))?;
-        Ok((raft, lost))
+        Ok((node, raft, lost))
     }
 }
 
@@ -408,7 +408,7 @@ pub struct MemConnection {
 }
 
 impl MemConnection {
-    fn route(&self) -> Result<(Raft<TypeConfig>, bool), Unreachable> {
+    fn route(&self) -> Result<(NodeHandle, Raft<TypeConfig>, bool), Unreachable> {
         let link = self
             .router
             .pick(self.from, self.node.addr(), Some(&self.node.addrs));
@@ -425,7 +425,7 @@ impl RaftNetwork<TypeConfig> for MemConnection {
         rpc: AppendEntriesRequest<TypeConfig>,
         _option: RPCOption,
     ) -> RpcResult<AppendEntriesResponse<NodeId>> {
-        let (raft, lost) = self.route()?;
+        let (_, raft, lost) = self.route()?;
         let result = raft
             .append_entries(rpc)
             .await
@@ -442,7 +442,7 @@ impl RaftNetwork<TypeConfig> for MemConnection {
         rpc: InstallSnapshotRequest<TypeConfig>,
         _option: RPCOption,
     ) -> RpcResult<InstallSnapshotResponse<NodeId>, InstallSnapshotError> {
-        let (raft, lost) = self.route()?;
+        let (_, raft, lost) = self.route()?;
         let result = raft
             .install_snapshot(rpc)
             .await
@@ -459,9 +459,9 @@ impl RaftNetwork<TypeConfig> for MemConnection {
         rpc: VoteRequest<NodeId>,
         _option: RPCOption,
     ) -> RpcResult<VoteResponse<NodeId>> {
-        let (raft, lost) = self.route()?;
-        let result = raft
-            .vote(rpc)
+        let (node, raft, lost) = self.route()?;
+        let result = node
+            .vote(&raft, rpc)
             .await
             .map_err(|e| RPCError::RemoteError(RemoteError::new(self.target, e)));
         // 받은 쪽은 처리했지만 보낸 쪽은 답을 받지 못한다.

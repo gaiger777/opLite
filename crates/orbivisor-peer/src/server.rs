@@ -554,7 +554,8 @@ impl Peer for PeerService {
 
     async fn vote(&self, req: Request<VoteRequest>) -> Result<Response<VoteReply>, Status> {
         self.authorize_raft(&req)?;
-        let reply = self.raft()?.vote(req.into_inner()).await;
+        let raft = self.raft()?;
+        let reply = self.cluster.vote(&raft, req.into_inner()).await;
         Ok(Response::new(reply))
     }
 
