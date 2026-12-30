@@ -298,7 +298,7 @@ impl MockGuestPatch {
                     if !self.after.is_empty() {
                         self.texts = std::mem::take(&mut self.after);
                     }
-                    self.installed_on = Some(self.boot).filter(|_| self.new_kernel);
+                    self.installed_on = self.new_kernel.then_some(self.boot);
                 }
             }
             GuestPatchOp::Status => {
