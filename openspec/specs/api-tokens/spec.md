@@ -1,6 +1,6 @@
 # api-tokens
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 62·88·122 · 안내서 `docs/guide/folders.md#api-토큰의-범위`, `docs/guide/folders.md#만료-정책과-자동-교체`
+> 기준 main `369fe894` (2026-12-30) · 도메인 access · 계보 계획 62·88·122, 193 · 안내서 `docs/guide/folders.md#api-토큰의-범위`, `docs/guide/folders.md#만료-정책과-자동-교체`
 
 ## Purpose
 
@@ -98,13 +98,20 @@ API는 토큰 주인이 이미 100개를 갖고 있으면 만들기와 교체를
 
 ### Requirement: 토큰은 주인의 지금 상태를 따른다
 
-API는 토큰 요청마다 요청을 받은 노드에 적용된 상태에서 토큰과 주인을 다시 읽어 주인의 지금 역할로 권한을 정하고, 토큰이나 주인이나 주인의 인증 영역이 없으면 401로 거절해야 한다(SHALL).
+API는 토큰 요청마다 요청을 받은 노드에 적용된 상태에서 토큰과 주인을 다시 읽어 주인의 지금 역할로 권한을 정하고, 토큰이나 주인이나 주인의 인증 영역이 없거나 주인이 비활성화됐으면 401로 거절해야 한다(SHALL).
 
 #### Scenario: 역할이 바뀐 주인
 
 - **GIVEN** LDAP 사용자 bob의 토큰과 역할 `viewer`
 - **WHEN** 디렉터리 그룹이 바뀐 뒤 다시 로그인해 bob의 역할이 `admin`이 된다
 - **THEN** 같은 토큰이 끊기지 않고 `admin` 권한으로 동작한다
+
+#### Scenario: IdP가 계정을 비활성화했다가 다시 활성화한다
+
+- **GIVEN** `admin` 역할의 외부 사용자에게 유효한 API 토큰이 있다
+- **WHEN** SCIM으로 `active=false`를 적용한 뒤 같은 토큰으로 `GET /users`를 호출한다
+- **THEN** 401이며 `active=true`로 되돌리면 그 토큰으로 다시 200이다
+- **AND** 이후 관리자 그룹에서 빠져 역할이 `none`이고 다른 권한도 없으면 같은 요청은 403이다
 
 #### Scenario: 지운 사용자
 
@@ -686,7 +693,7 @@ CLI는 `token create`에서 `--scope`의 대상 이름을 id로 풀고 `--rotata
 | 토큰은 주인과 관리자만 다룬다 | `crates/orbivisor-api/src/users.rs::may_manage`, `crates/orbivisor-api/src/users.rs::list_tokens`, `crates/orbivisor-api/src/users.rs::delete_token`, `crates/orbivisor-api/src/users.rs::create_token` | `crates/orbivisor-api/tests/auth.rs::users_manage_their_own_tokens_and_deleted_users_lose_access` | 시험 |
 | 토큰 이름은 클러스터에서 하나뿐이다 | `crates/orbivisor-api/src/resources.rs::check_name`, `crates/orbivisor-cluster/src/state_machine.rs::apply_command_keeping` | — | 코드 |
 | 사용자마다 토큰은 100개까지다 | `crates/orbivisor-types/src/authz.rs::MAX_USER_TOKENS`, `crates/orbivisor-api/src/users.rs::create_token`, `crates/orbivisor-api/src/token_rotation.rs::rotate_token` | `crates/orbivisor-api/tests/permissions.rs::token_cap_task_requester_and_console_revocation` | 시험 |
-| 토큰은 주인의 지금 상태를 따른다 | `crates/orbivisor-api/src/auth.rs::principal_for`, `crates/orbivisor-api/src/auth.rs::realm_exists`, `crates/orbivisor-api/src/users.rs::delete_user`, `crates/orbivisor-api/src/users.rs::update_user` | `crates/orbivisor-api/tests/ldap_login.rs::a_changed_role_ends_other_sessions_and_tokens_follow_it`, `crates/orbivisor-api/tests/ldap_login.rs::external_users_use_api_tokens_until_their_realm_is_deleted`, `crates/orbivisor-api/tests/auth.rs::users_manage_their_own_tokens_and_deleted_users_lose_access`, `crates/orbivisor-api/tests/health.rs::min_revision_covers_credentials_made_on_another_node` | 시험 |
+| 토큰은 주인의 지금 상태를 따른다 | `crates/orbivisor-api/src/auth.rs::principal_for`, `crates/orbivisor-api/src/auth.rs::realm_exists`, `crates/orbivisor-api/src/users.rs::delete_user`, `crates/orbivisor-api/src/users.rs::update_user` `crates/orbivisor-types/src/auth.rs::active` `crates/orbivisor-api/src/users.rs::remove_user` | `crates/orbivisor-api/tests/ldap_login.rs::a_changed_role_ends_other_sessions_and_tokens_follow_it`, `crates/orbivisor-api/tests/ldap_login.rs::external_users_use_api_tokens_until_their_realm_is_deleted`, `crates/orbivisor-api/tests/auth.rs::users_manage_their_own_tokens_and_deleted_users_lose_access`, `crates/orbivisor-api/tests/health.rs::min_revision_covers_credentials_made_on_another_node` `crates/orbivisor-api/tests/scim.rs::turning_a_user_off_reaches_sessions_tokens_and_permissions` | 시험 |
 | 범위 토큰의 권한은 주인 권한과 범위의 교집합이다 | `crates/orbivisor-api/src/authz/index.rs::build`, `crates/orbivisor-api/src/authz/index.rs::get`, `crates/orbivisor-api/src/authz/mod.rs::index` | `crates/orbivisor-api/tests/permissions.rs::my_permissions_and_scoped_tokens`, `crates/orbivisor-api/src/authz/tests.rs::scoped_index_matches_reference` | 시험 |
 | 범위와 울타리는 만들 때 검증한다 | `crates/orbivisor-types/src/authz.rs::TokenScope::validate`, `crates/orbivisor-types/src/authz.rs::GrantTarget::validate`, `crates/orbivisor-types/src/authz.rs::MAX_FENCE_LABELS`, `crates/orbivisor-types/src/folder.rs::FolderKind::of` | `crates/orbivisor-types/src/authz.rs::token_scope_validation`, `crates/orbivisor-api/tests/permissions.rs::my_permissions_and_scoped_tokens` | 시험 |
 | 범위 토큰은 토큰을 만들지 못한다 | `crates/orbivisor-api/src/users.rs::create_token` | `crates/orbivisor-api/tests/permissions.rs::my_permissions_and_scoped_tokens` | 시험 |
@@ -715,6 +722,7 @@ CLI는 `token create`에서 `--scope`의 대상 이름을 id로 풀고 `--rotata
 ## 확인 메모
 
 - **계보**:
+  - 계획 193 설계 `docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md`에서 비활성화와 재활성화 뒤 토큰의 사용 여부를 다룬다.
   - 계획 62(`docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md` §6.6): 범위 토큰, 범위 토큰의 토큰 만들기 금지, 사용자마다 100개 상한.
   - 계획 88(`docs/superpowers/specs/2026-12-05-kubernetes-design.md` §7.5, 계획 문서의 88-4 기록): `expires_at`, `last_used_at`, 울타리, `user`로 남의 토큰 만들기, `token_expiring`, 기능 `k8s-integration`.
   - 계획 122(`docs/superpowers/specs/2026-12-17-plan122-remote-token-design.md`, `docs/superpowers/plans/2026-12-17-plan122-remote-token.md`): 정책과 기본 90일, 자동 교체, 재사용 감지, `token_reuse_detected`, 기능 `api-token-policy`. 계획의 보안 검토(M1~M4)가 설계를 고쳤다: 교체도 토큰 수 상한을 보고, `whoami`가 `rotated`를 알린다.
@@ -742,6 +750,7 @@ CLI는 `token create`에서 `--scope`의 대상 이름을 id로 풀고 `--rotata
   - 섞인 판: `scope`의 기능 `folders`, 나중에 생긴 권한을 담은 범위, 교체 경로의 409, 경보 조건 둘의 409.
   - 경보와 웹: 토큰을 지우면 재사용 경보가 풀림, 자동 교체 토큰의 칩.
 - **다루지 않는 것**(맡은 capability):
+  - IdP 전용 SCIM 토큰 관리는 `scim-tokens`, 계정 동기화는 `scim-provisioning`에서 다룬다.
   - 원격 클러스터 쪽(`POST /remotes/token`, 리더의 원격 토큰 자동 교체, 경보 `remote_token_expiring`) — `remotes`.
   - 보안 점검 `api-token-expiry` — `security-baseline`.
   - `orbivisorctl login`이 만드는 `oplctl-` 토큰, `login --token-file` — `login-sessions`, 비밀번호를 바꿀 때 끝나는 세션 — `users`.

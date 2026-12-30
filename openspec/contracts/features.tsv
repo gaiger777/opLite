@@ -167,5 +167,6 @@ feature:memory-reclaim	MEMORY_RECLAIM	메모리 회수(계획 188): 설정 `memo
 feature:fc-san	FC_SAN	FC SAN(계획 189): `SanNodeState.fc`, 볼륨 그룹 늘리기와 LUN 더하기. 옛 노드는 새 칸을 버리고 새 Task를 풀지 못하므로 모든 노드가 알릴 때만 쓰고 받는다(409 `cluster_upgrading`).	crates/orbivisor-types/src/node.rs::FEATURES
 feature:volume-reclaim	VOLUME_RECLAIM	스냅샷 공간 회수(계획 190): Task `volume-reclaim`. 옛 노드는 새 Task를 풀지 못하고 도는 동안 VM을 켤 수 있으므로 모든 노드가 알릴 때만 만든다(409 `cluster_upgrading`).	crates/orbivisor-types/src/node.rs::FEATURES
 feature:storage-balance	STORAGE_BALANCE	스토리지 균형(계획 192): 설정 `storage_balance`, 최적 배치 상태의 `storage`. 옛 노드는 새 칸이 든 설정을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).	crates/orbivisor-types/src/node.rs::FEATURES
+feature:saml-scim	SAML_SCIM	SAML 로그인과 SCIM 프로비저닝(계획 193): 영역 종류 `saml`, `RealmSpec.scim`, `UserSpec.scim`, 종류 `ScimGroup`. 옛 노드는 새 칸과 종류를 풀지 못하고 IdP가 끈 사용자를 막지 못하므로 모든 노드가 알릴 때만 쓴다(409 `cluster_upgrading`).	crates/orbivisor-types/src/node.rs::FEATURES
 feature:http01	HTTP01	노드가 포트 80 HTTP-01 리스너(`[api] http_listen`)를 연다(계획 73 §11.3). 빌드 기능이 아니라 노드 설정이라 `FEATURES`에 없고, 리스너를 켠 노드만 `features`에 더해 알린다.	crates/orbivisor-types/src/node.rs::HTTP01
 feature:kernel-dhcp	KERNEL_DHCP	내장 DHCP(계획 107 §5): 노드가 VM tap 위에서 커널 네트워크의 DHCP 서브넷 주소를 준다. `AF_PACKET`이 있는 Linux 노드만 덧붙여 알리므로 [`FEATURES`]에 없다 — 스케줄러가 내장 DHCP NIC가 있는 VM을 이 기능의 노드에만 놓는다.	crates/orbivisor-types/src/node.rs::KERNEL_DHCP

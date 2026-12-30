@@ -651,7 +651,7 @@ def openapi_check(path: Path, api: list[dict]) -> list[str]:
 
 
 TITLES = {
-    "api-routes": ("API 경로", "(메서드, 경로)마다 태그·권한 규칙·핸들러. `rule`은 경로표의 규칙(Public·Handler·List·Root·Read·Object)"),
+    "api-routes": ("API 경로", "(메서드, 경로)마다 태그·권한 규칙·핸들러. `rule`은 경로표의 규칙(Public·Handler·List·Root·Read·Object·Scim)"),
     "privileges": ("권한", "권한 이름과 뜻"),
     "kinds": ("리소스 종류", "클러스터 저장소의 종류. `manifest`는 선언형 매니페스트로 다루는지"),
     "alert-conditions": ("경보 조건", "경보 규칙의 조건 종류"),

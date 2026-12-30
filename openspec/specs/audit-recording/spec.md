@@ -1,6 +1,6 @@
 # audit-recording
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 access · 계보 계획 34, 73, 77, 83, 84, 90, 151, 161 · 안내서 `docs/guide/access.md#감사-로그`
+> 기준 main `369fe894` (2026-12-30) · 도메인 access · 계보 계획 34, 73, 77, 83, 84, 90, 151, 161, 193 · 안내서 `docs/guide/access.md#감사-로그`
 
 ## Purpose
 
@@ -105,7 +105,8 @@ API는 VM 로그 읽기를 `vm.logs.read`, 노드 로그 읽기를 `node.logs.re
 #### Scenario: 원인 찾기가 로그를 읽는다
 
 - **WHEN** 관리자가 `GET /diagnose`를 불러 그 안에서 노드 로그를 읽는다
-- **THEN** `node.logs.read` 줄의 `path`는 `/diagnose`이고 `detail`은 `via=diagnose`로 끝난다
+- **THEN** 읽은 노드마다 `node.logs.read`가 남는다. `path`는 `/diagnose`이고 `detail`은 `via=diagnose`로 끝난다
+- **AND** 진단 대상에서 VM을 확인하면 `level=warning`, 그 밖에는 `level=error`다. QEMU 로그를 읽으면 `vm.logs.read`도 따로 남는다
 
 #### Scenario: 내려받기가 끝나거나 끊긴다
 
@@ -215,8 +216,14 @@ API는 요청의 감사 줄에 `action`을 `<메서드> <경로 템플릿>`으�
 
 ### Requirement: 주체는 인증된 사용자이고 인증 방식은 시도한 대로 적는다
 
-API는 인증된 요청의 줄에 `user`·`user_id`·`role`을 그 사용자로 적고 인증되지 않았으면 셋을 `null`로 적으며, `auth`를 세션이면 `session`, `Bearer` 토큰이면
+API는 SCIM 전용 주체를 포함해 인증된 요청의 줄에 `user`·`user_id`·`role`을 그 사용자로 적고 인증되지 않았으면 셋을 `null`로 적으며, `auth`를 세션이면 `session`, `Bearer` 토큰이면
 인증에 실패해도 `token`, 그 밖에는 `none`으로 적어야 한다(SHALL).
+
+#### Scenario: SCIM 쓰기와 SAML 로그인
+
+- **WHEN** 영역 `corp`의 유효한 SCIM 토큰으로 감사 대상 요청을 보낸다
+- **THEN** `user`는 `scim:corp`, `user_id`는 모두 0인 UUID, 역할은 `none`, 인증 방식은 `token`이다
+- **AND** SAML 응답을 받아 로그인이 완료되면 사용자와 세션 인증을 기록하고 `detail`에는 영역과 사용자 이름을 적는다
 
 #### Scenario: 토큰
 
@@ -371,7 +378,13 @@ API는 `detail`을 도우미의 표시, 처리기의 글, `on-behalf-of=<값>`�
 
 ### Requirement: 상태만으로 알 수 없는 결과는 따로 적는다
 
-API는 처리기가 미리 보기였다고 알린 요청의 줄에 `outcome`을 `dry_run`으로, 302로 끝난 OIDC 콜백의 실패에 `failed`로 적고, 그 밖의 줄에는 `outcome` 칸을 두지 않아야 한다(SHALL).
+API는 처리기가 미리 보기였다고 알린 요청의 줄에 `outcome`을 `dry_run`으로, 302로 끝난 OIDC 콜백과 303으로 끝난 SAML 응답 처리의 실패에 `failed`로 적고, 그 밖의 줄에는 `outcome` 칸을 두지 않아야 한다(SHALL).
+
+#### Scenario: SAML의 두 가지 303 응답
+
+- **WHEN** 허용된 역할이 없어 SAML 로그인 완료 단계가 `no_role`로 실패한다
+- **THEN** 303 응답이더라도 감사 결과는 `failed`다
+- **AND** IdP에서 시작해 다시 로그인을 시작하도록 보내는 303에는 실패 표시가 없다
 
 #### Scenario: 적용의 미리 보기
 
@@ -595,16 +608,16 @@ API는 감사 줄의 `id`를 그 요청이 남긴 설정 이력 줄의 `request`
 | 바꾸는 요청은 결과와 상관없이 한 줄로 남는다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/lib.rs::router` `crates/orbivisor-api/src/authz_routes.rs::refuse_unaudited` | `crates/orbivisor-api/tests/audit.rs::a_changing_request_is_recorded_with_who_and_what` `crates/orbivisor-api/tests/audit.rs::denied_and_unauthenticated_requests_are_recorded` `crates/orbivisor-api/tests/audit.rs::a_subscription_key_is_recorded_by_its_id` `crates/orbivisor-api/tests/audit.rs::block_refuses_audited_requests_until_the_log_is_written_again` | 시험 |
 | 맞는 라우트가 없는 요청은 남지 않는다 | `crates/orbivisor-api/src/lib.rs::router` `crates/orbivisor-api/src/authz_routes.rs::layer` | — | 코드 |
 | 읽기는 정한 넷만 남는다 | `crates/orbivisor-api/src/audit.rs::layer` | `crates/orbivisor-api/tests/audit.rs::reads_are_not_recorded_but_opening_a_console_is` `crates/orbivisor-api/tests/oidc_login.rs::callbacks_are_audited` `crates/orbivisor-api/tests/inventory.rs::delegates_find_principals_by_name` `crates/orbivisor-api/tests/state_backup.rs::audit_on_set_run_download` | 시험 |
-| 로그와 내려받기의 읽기는 처리기가 따로 남긴다 | `crates/orbivisor-api/src/audit.rs::record_action` `crates/orbivisor-api/src/audit.rs::record_stream` `crates/orbivisor-api/src/vm_logs.rs::get_vm_logs` `crates/orbivisor-api/src/vm_logs.rs::first_read` `crates/orbivisor-api/src/node_logs.rs::get_node_logs` `crates/orbivisor-api/src/vm_exports.rs::DownloadAudit` `crates/orbivisor-api/src/audit.rs::via_assistant` | `crates/orbivisor-api/tests/vm_logs.rs::needs_vm_console_and_is_audited_without_the_text` `crates/orbivisor-api/tests/node_logs.rs::admins_read_masked_node_logs` `crates/orbivisor-api/tests/diagnose.rs::a_failed_start_is_diagnosed_as_wont_start` `crates/orbivisor-api/tests/vm_exports.rs::exports_a_stopped_vm_and_streams_an_ova_that_imports_back` `crates/orbivisor-api/tests/usage.rs::export_is_deterministic_and_audited` `crates/orbivisor-api/tests/remotes.rs::the_proxy_relays_the_console` `crates/orbivisor-api/tests/ai_diagnose_tools.rs::admins_read_masked_logs_and_diagnoses_through_the_tools` | 시험 |
+| 로그와 내려받기의 읽기는 처리기가 따로 남긴다 | `crates/orbivisor-api/src/audit.rs::record_action` `crates/orbivisor-api/src/audit.rs::record_stream` `crates/orbivisor-api/src/vm_logs.rs::get_vm_logs` `crates/orbivisor-api/src/vm_logs.rs::first_read` `crates/orbivisor-api/src/node_logs.rs::get_node_logs` `crates/orbivisor-api/src/vm_exports.rs::DownloadAudit` `crates/orbivisor-api/src/audit.rs::via_assistant` `crates/orbivisor-api/src/diagnose.rs::log_entries` | `crates/orbivisor-api/tests/vm_logs.rs::needs_vm_console_and_is_audited_without_the_text` `crates/orbivisor-api/tests/node_logs.rs::admins_read_masked_node_logs` `crates/orbivisor-api/tests/diagnose.rs::a_failed_start_is_diagnosed_as_wont_start` `crates/orbivisor-api/tests/vm_exports.rs::exports_a_stopped_vm_and_streams_an_ova_that_imports_back` `crates/orbivisor-api/tests/usage.rs::export_is_deterministic_and_audited` `crates/orbivisor-api/tests/remotes.rs::the_proxy_relays_the_console` `crates/orbivisor-api/tests/ai_diagnose_tools.rs::admins_read_masked_logs_and_diagnoses_through_the_tools` | 시험 |
 | 잦은 확인과 업로드 조각과 화면 설정은 감사에서 뺀다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/audit.rs::QUIET_CHECK` `crates/orbivisor-api/src/audit.rs::QUIET_BATCH_CHECK` `crates/orbivisor-api/src/audit.rs::QUIET_CHUNK` `crates/orbivisor-api/src/audit.rs::quiet_route` | `crates/orbivisor-api/tests/vm_checks.rs::checks_are_not_audited` `crates/orbivisor-api/tests/vm_batches.rs::a_batch_creates_volumes_and_vms_without_plain_passwords` `crates/orbivisor-api/tests/uploads.rs::uploads_keep_the_fingerprint_and_audit_only_open_complete_discard` `crates/orbivisor-api/tests/user_prefs.rs::preferences_are_not_audited` | 시험 |
 | 처리기가 조용히 넘기는 요청은 처리기에 닿은 뒤에만 빠진다 | `crates/orbivisor-api/src/audit.rs::AuditNote` `crates/orbivisor-api/src/vms.rs::vm_action` `crates/orbivisor-api/src/vms.rs::migrate_vm` `crates/orbivisor-api/src/backup_api.rs::data_write` `crates/orbivisor-api/src/fleet_incoming.rs::renew_incoming` `crates/orbivisor-api/src/backup_api.rs::data_keepalive` `crates/orbivisor-api/src/fleet_incoming.rs::abort_incoming` | `crates/orbivisor-api/tests/ai_proposals.rs::the_two_dry_runs_check_without_writing` | 시험 |
 | 동작과 대상은 경로에서 정한다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/audit.rs::target` `crates/orbivisor-api/src/audit.rs::api_path` | `crates/orbivisor-api/tests/audit.rs::a_changing_request_is_recorded_with_who_and_what` `crates/orbivisor-api/src/audit.rs::target_is_the_first_segment_and_the_first_parameter` | 시험 |
-| 주체는 인증된 사용자이고 인증 방식은 시도한 대로 적는다 | `crates/orbivisor-api/src/audit.rs::note_auth` `crates/orbivisor-api/src/audit.rs::AuditSlot` `crates/orbivisor-api/src/auth.rs::Principal` `crates/orbivisor-api/src/users.rs::login` `crates/orbivisor-api/src/auth.rs::PendingPrincipal` | `crates/orbivisor-api/tests/audit.rs::denied_and_unauthenticated_requests_are_recorded` `crates/orbivisor-api/tests/audit.rs::session_requests_and_logout_name_the_user` | 시험 |
+| 주체는 인증된 사용자이고 인증 방식은 시도한 대로 적는다 | `crates/orbivisor-api/src/audit.rs::note_auth` `crates/orbivisor-api/src/audit.rs::AuditSlot` `crates/orbivisor-api/src/auth.rs::Principal` `crates/orbivisor-api/src/users.rs::login` `crates/orbivisor-api/src/auth.rs::PendingPrincipal` `crates/orbivisor-api/src/scim.rs::authenticate` `crates/orbivisor-api/src/saml_login.rs::saml_acs` | `crates/orbivisor-api/tests/audit.rs::denied_and_unauthenticated_requests_are_recorded` `crates/orbivisor-api/tests/audit.rs::session_requests_and_logout_name_the_user` `crates/orbivisor-api/tests/scim.rs::turning_a_user_off_reaches_sessions_tokens_and_permissions` `crates/orbivisor-api/tests/saml_login.rs::a_login_goes_through_the_identity_provider` | 시험 |
 | 줄은 요청을 받은 노드가 이름·주소·때를 붙여 남긴다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/limit.rs::ClientIp` | `crates/orbivisor-api/tests/audit.rs::a_changing_request_is_recorded_with_who_and_what` `crates/orbivisor-api/tests/proxy.rs::forwarded_for_is_the_client_only_behind_a_trusted_proxy` `crates/orbivisor-api/src/audit.rs::writes_and_reads_back_with_private_permissions` | 시험 |
 | 설명은 처리기가 남긴 짧은 글이고 요청 본문은 적지 않는다 | `crates/orbivisor-api/src/audit.rs::AuditNote` `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/principals.rs::list_principals` | `crates/orbivisor-api/tests/audit.rs::a_subscription_key_is_recorded_by_its_id` `crates/orbivisor-api/tests/audit.rs::logins_are_recorded_without_the_password` `crates/orbivisor-api/tests/inventory.rs::delegates_find_principals_by_name` | 시험 |
 | 비밀을 받는 칸은 설명에 넣지 않고 정한 값은 가려 적는다 | `crates/orbivisor-api/src/users.rs::login_local` `crates/orbivisor-api/src/volumes.rs::download_volume` `crates/orbivisor-types/src/image_catalog.rs::redact_source_url` `crates/orbivisor-api/src/remote_login.rs` `crates/orbivisor-api/src/guest.rs` `crates/orbivisor-api/src/vm_exports.rs::download_export` | `crates/orbivisor-api/tests/audit.rs::logins_are_recorded_without_the_password` `crates/orbivisor-api/tests/audit.rs::a_subscription_key_is_recorded_by_its_id` `crates/orbivisor-api/src/volumes.rs::redact_url_hides_user_info_only` | 시험 |
 | 대신 부른 쪽은 설명의 앞뒤에 붙는다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/audit.rs::on_behalf_of` `crates/orbivisor-api/src/ai/tools/dispatch.rs::AiCallTag` | `crates/orbivisor-api/src/audit.rs::on_behalf_of_keeps_visible_ascii_only` `crates/orbivisor-api/tests/remotes.rs::proxied_changes_are_audited_here` `crates/orbivisor-api/tests/ai_tools.rs::preview_posts_are_audited_with_the_conversation` `crates/orbivisor-api/tests/ai_proposals.rs::a_proposal_is_previewed_by_the_server_and_applied_as_the_approver` | 시험 |
-| 상태만으로 알 수 없는 결과는 따로 적는다 | `crates/orbivisor-api/src/audit.rs::AuditNote` `crates/orbivisor-types/src/audit.rs::AuditOutcome` `crates/orbivisor-api/src/oidc_login.rs::failure` | `crates/orbivisor-api/tests/audit.rs::a_dry_run_and_a_started_task_are_told_apart` `crates/orbivisor-api/tests/oidc_login.rs::callbacks_are_audited` | 시험 |
+| 상태만으로 알 수 없는 결과는 따로 적는다 | `crates/orbivisor-api/src/audit.rs::AuditNote` `crates/orbivisor-types/src/audit.rs::AuditOutcome` `crates/orbivisor-api/src/oidc_login.rs::failure` `crates/orbivisor-api/src/saml_login.rs::saml_acs` | `crates/orbivisor-api/tests/audit.rs::a_dry_run_and_a_started_task_are_told_apart` `crates/orbivisor-api/tests/oidc_login.rs::callbacks_are_audited` `crates/orbivisor-api/tests/saml_login.rs::a_login_goes_through_the_identity_provider` | 시험 |
 | 요청이 만든 첫 Task의 id를 적는다 | `crates/orbivisor-api/src/audit.rs::note_task` `crates/orbivisor-api/src/audit.rs::layer` | `crates/orbivisor-api/tests/audit.rs::a_dry_run_and_a_started_task_are_told_apart` | 시험 |
 | 다룬 폴더의 id를 적는다 | `crates/orbivisor-api/src/audit.rs::AuditNote` `crates/orbivisor-api/src/folders.rs::move_members` `crates/orbivisor-api/src/permissions.rs::target_folder` `crates/orbivisor-types/src/audit.rs::AuditEntry` | `crates/orbivisor-api/tests/previews.rs::audit_filters_by_folder` | 시험 |
 | 메서드는 32바이트에서 나머지 긴 값은 512바이트에서 자른다 | `crates/orbivisor-api/src/audit.rs::truncate_fields` `crates/orbivisor-api/src/audit.rs::MAX_FIELD_BYTES` `crates/orbivisor-api/src/audit.rs::MAX_METHOD_BYTES` | `crates/orbivisor-api/src/audit.rs::long_fields_are_cut_at_512_bytes` | 시험 |
@@ -617,6 +630,8 @@ API는 감사 줄의 `id`를 그 요청이 남긴 설정 이력 줄의 `request`
 | 감사 줄은 같은 요청의 설정 이력과 id로 이어진다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/audit.rs::change_meta` | `crates/orbivisor-api/tests/config_history.rs::api_writes_carry_actor_client_reason_and_audit_id` | 시험 |
 
 ## 확인 메모
+
+- **369fe894 대조** — 시험은 SCIM 주체 이름과 SAML 성공·역할 거절의 상세를 확인한다. 결과 표시의 분기, 노드별 로그 감사 수준과 추가 QEMU 감사는 코드로 대조했다.
 
 - **계보**: 설계 `docs/superpowers/specs/2026-11-06-enterprise-design.md` 2장과 계획 34가 미들웨어 하나로 모든 바꾸는 요청을 적는 방식, 한 줄의 칸, 콘솔 열기, 대기열과
   `audit.dropped`, 사용자를 모르는 줄의 상한을 정했다. 계획 73이 감사 줄의 id를 설정 이력과 이었고, 계획 77이 `outcome`과 `task`를 더하고 업로드 조각을 뺐다. 계획 83이

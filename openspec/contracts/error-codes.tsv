@@ -37,7 +37,7 @@ error:backup_not_suspicious	409	1	crates/orbivisor-api/src/backup_suspicion.rs
 error:backup_on_other_node	409	2	crates/orbivisor-api/src/backup_receive.rs
 error:bmc_test_failed	BAD_GATEWAY	1	crates/orbivisor-api/src/node_hardware.rs
 error:bundle_in_use	409	1	crates/orbivisor-api/src/update_bundles.rs
-error:busy	409 TOO_MANY_REQUESTS	44	crates/orbivisor-api/src/alerts/mod.rs
+error:busy	409 TOO_MANY_REQUESTS	45	crates/orbivisor-api/src/alerts/mod.rs
 error:ca_key_not_locked	409	1	crates/orbivisor-api/src/stored_secrets.rs
 error:ca_locked	409	2	crates/orbivisor-api/src/cluster.rs
 error:ca_not_locked	409	1	crates/orbivisor-api/src/cluster.rs
@@ -248,6 +248,7 @@ error:license_exists	409	1	crates/orbivisor-api/src/subscription.rs
 error:license_metric_mismatch	409	1	crates/orbivisor-api/src/subscription.rs
 error:license_required	409	1	crates/orbivisor-api/src/updates.rs
 error:link_expired	GONE	2	crates/orbivisor-api/src/file_restore.rs
+error:local_admin_required	409	1	crates/orbivisor-api/src/scim_tokens.rs
 error:local_disks		1	crates/orbivisor-api/src/tasks/drain.rs
 error:lock_policy_decrease	409	1	crates/orbivisor-api/src/backup_locks.rs
 error:lockdown_peers_outside	409	1	crates/orbivisor-api/src/sdn.rs
@@ -294,7 +295,7 @@ error:no_fence_checker	409	1	crates/orbivisor-api/src/node_fence.rs
 error:no_fresh_quote	409	1	crates/orbivisor-api/src/host_trust.rs
 error:no_node	409	15	crates/orbivisor-api/src/acme/api.rs
 error:no_release_key	409	1	crates/orbivisor-api/src/update_bundles.rs
-error:no_role	FORBIDDEN	1	crates/orbivisor-api/src/users.rs
+error:no_role	FORBIDDEN	2	crates/orbivisor-api/src/users.rs
 error:no_second_factor	409	2	crates/orbivisor-api/src/two_factor.rs
 error:no_totp_enrollment	409	2	crates/orbivisor-api/src/two_factor.rs
 error:node_busy	409	1	crates/orbivisor-api/src/drain.rs
@@ -314,6 +315,7 @@ error:not_found	NOT_FOUND	2	crates/orbivisor-api/src/ai/service.rs
 error:not_in_restore_hold	409	1	crates/orbivisor-api/src/restore_hold.rs
 error:not_incremental	409	1	crates/orbivisor-api/src/backup_api.rs
 error:not_leader	SERVICE_UNAVAILABLE	1	crates/orbivisor-api/src/error.rs
+error:not_provisioned	FORBIDDEN	1	crates/orbivisor-api/src/scim_sync.rs
 error:not_ready	409	1	crates/orbivisor-api/src/vmware_migrations.rs
 error:nothing_to_reclaim	409	1	crates/orbivisor-api/src/volumes.rs
 error:notice_not_acknowledged		1	crates/orbivisor-api/src/login_policy.rs
@@ -397,6 +399,7 @@ error:restore_hold	409	1	crates/orbivisor-api/src/restore_hold.rs
 error:restore_tasks_busy	409	1	crates/orbivisor-api/src/restore_hold.rs
 error:retry	SERVICE_UNAVAILABLE	1	crates/orbivisor-api/src/lb_proxy.rs
 error:revision_mismatch	PRECONDITION_FAILED	1	crates/orbivisor-api/src/error.rs
+error:role_from_scim	409	1	crates/orbivisor-api/src/users.rs
 error:role_in_use	409	1	crates/orbivisor-api/src/permissions.rs
 error:role_name_taken	409	1	crates/orbivisor-api/src/permissions.rs
 error:rollback_not_older	409	1	crates/orbivisor-api/src/update_bundles.rs
@@ -471,7 +474,7 @@ error:ticket_invalid	FORBIDDEN	1	crates/orbivisor-api/src/fleet_tunnel.rs
 error:token_cluster_mismatch	FORBIDDEN	1	crates/orbivisor-api/src/token_rotation.rs
 error:token_expired	UNAUTHORIZED	1	crates/orbivisor-api/src/auth.rs
 error:token_expiry_required		1	crates/orbivisor-api/src/users.rs
-error:token_expiry_too_long		1	crates/orbivisor-api/src/users.rs
+error:token_expiry_too_long		2	crates/orbivisor-api/src/scim_tokens.rs
 error:token_not_rotatable	FORBIDDEN	1	crates/orbivisor-api/src/token_rotation.rs
 error:token_required		1	crates/orbivisor-api/src/token_rotation.rs
 error:token_revoked	UNAUTHORIZED	1	crates/orbivisor-api/src/token_rotation.rs
@@ -485,6 +488,7 @@ error:too_many_files		1	crates/orbivisor-api/src/host_trust.rs
 error:too_many_folders	409	1	crates/orbivisor-api/src/folders.rs
 error:too_many_grants	409	1	crates/orbivisor-api/src/permissions.rs
 error:too_many_passkeys	409	2	crates/orbivisor-api/src/two_factor.rs
+error:too_many_scim_tokens	409	1	crates/orbivisor-api/src/scim_tokens.rs
 error:too_many_tls_certificates	409	1	crates/orbivisor-api/src/tls_certificates.rs
 error:too_many_tokens	409	2	crates/orbivisor-api/src/token_rotation.rs
 error:totp_enabled	409	1	crates/orbivisor-api/src/two_factor.rs

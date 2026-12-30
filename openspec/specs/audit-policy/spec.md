@@ -1,6 +1,6 @@
 # audit-policy
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 access · 계보 계획 151 · 안내서 `docs/guide/access.md#감사-로그`
+> 기준 main `369fe894` (2026-12-30) · 도메인 access · 계보 계획 151, 193 · 안내서 `docs/guide/access.md#감사-로그`
 
 ## Purpose
 
@@ -78,6 +78,13 @@ API는 요청을 받은 노드에서 감사 쓰기가 실패해도 `continue`이
 ### Requirement: 차단 모드는 요청을 받은 노드의 실패를 본다
 
 API는 공개 경로를 제외하고 인증·경로 권한·토큰 울타리 검사를 지난 감사 대상 요청에 대해 해당 노드가 쓰기 실패 중이고 설정이 `block`이면 차단 해제 예외만 남기고 503으로 거절해야 한다(SHALL).
+
+#### Scenario: SCIM 전용 오류 형식
+
+- **GIVEN** 감사 쓰기에 실패한 노드에서 차단 모드를 쓰고 있다
+- **WHEN** 유효한 영역 토큰으로 감사 대상 SCIM 쓰기를 요청한다
+- **THEN** 인증 뒤에 감사 차단을 검사하고 503 `application/scim+json`으로 답한다. 오류 본문은 `schemas`·문자열 `status` 값 `"503"`·`detail`을 담는다
+- **AND** 이 변환에서 일반 오류의 `audit_unavailable` 코드와 `Retry-After` 헤더는 전달하지 않는다. 공개 SAML 경로는 이 차단 검사 대상에서 제외한다
 
 #### Scenario: 관리자의 변경과 감사에 남기는 읽기
 
@@ -339,7 +346,7 @@ CLI는 `settings set`에서 주어진 감사 설정을 `audit` 아래에 넣고 
 | 감사 설정은 지원하는 노드가 모여야 바꾼다 | `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/audit.rs::block_is_refused_while_a_node_is_failing` `crates/orbivisor-api/tests/audit.rs::block_refuses_audited_requests_until_the_log_is_written_again` | 시험 |
 | 차단을 켜려면 모든 일반 노드의 감사 상태가 필요하다 | `crates/orbivisor-api/src/settings.rs::check_audit_ready` | `crates/orbivisor-api/tests/audit.rs::block_is_refused_while_a_node_is_failing` | 시험 |
 | 계속 모드는 쓰기 실패만으로 요청을 거절하지 않는다 | `crates/orbivisor-api/src/authz_routes.rs::refuse_unaudited` | `crates/orbivisor-api/tests/audit.rs::block_is_refused_while_a_node_is_failing` | 시험 |
-| 차단 모드는 요청을 받은 노드의 실패를 본다 | `crates/orbivisor-api/src/authz_routes.rs::layer` `crates/orbivisor-api/src/authz_routes.rs::refuse_unaudited` `crates/orbivisor-api/src/authz_routes.rs::audited` `crates/orbivisor-api/src/audit.rs::quiet_route` | `crates/orbivisor-api/tests/audit.rs::block_refuses_audited_requests_until_the_log_is_written_again` | 시험 |
+| 차단 모드는 요청을 받은 노드의 실패를 본다 | `crates/orbivisor-api/src/authz_routes.rs::layer` `crates/orbivisor-api/src/authz_routes.rs::refuse_unaudited` `crates/orbivisor-api/src/authz_routes.rs::audited` `crates/orbivisor-api/src/audit.rs::quiet_route` `crates/orbivisor-api/src/authz_routes.rs::scim_caller` `crates/orbivisor-api/src/scim.rs::ScimError` | `crates/orbivisor-api/tests/audit.rs::block_refuses_audited_requests_until_the_log_is_written_again` | 시험 |
 | 막힌 노드에서는 차단 해제만 단독으로 받는다 | `crates/orbivisor-api/src/authz_routes.rs::refuse_unaudited` `crates/orbivisor-api/src/settings.rs::is_audit_unblock` | `crates/orbivisor-api/tests/audit.rs::block_refuses_audited_requests_until_the_log_is_written_again` | 시험 |
 | 동기화되지 않은 줄은 같은 바이트로 다시 쓴다 | `crates/orbivisor-api/src/audit.rs::write_sealed` `crates/orbivisor-api/src/audit.rs::sync` `crates/orbivisor-api/src/audit.rs::recover` `crates/orbivisor-api/src/audit.rs::run` | `crates/orbivisor-api/src/audit.rs::lines_since_the_last_sync_are_rewritten_byte_for_byte` | 시험 |
 | 쓰기 실패 중 밀린 항목과 거절 횟수를 따로 남긴다 | `crates/orbivisor-api/src/audit.rs::run` `crates/orbivisor-api/src/audit.rs::settle` `crates/orbivisor-api/src/audit.rs::write_dropped` | `crates/orbivisor-api/src/audit.rs::recovery_is_recorded_with_reason_and_counts` | 시험 |
@@ -359,6 +366,8 @@ CLI는 `settings set`에서 주어진 감사 설정을 `audit` 아래에 넣고 
 | 웹은 노드별 상태를 보이고 바꾼 칸만 저장한다 | `web/src/settings/AuditSection.tsx::AuditSection` `web/src/settings/AuditSection.tsx::parseDays` `web/src/settings/SettingsPage.tsx::AuditSlot` | `web/src/settings/AuditSection.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **369fe894 대조** — SCIM 오류 변환과 공개 경로 예외는 코드로 대조했다. 실제 감사 디스크의 쓰기 장애를 일으키는 시험은 수행하지 않았다.
 
 - **계보**: `docs/superpowers/plans/2026-12-24-plan151-audit-hardening.md`의 151-2는 쓰기 재시도와 실패 시 차단, 151-3은 기간 보존과 공간 부족, 151-4·5는 감사자 권한과 웹·CLI 설정을 다룬다.
 - **문서와 코드의 차이**: `D-1339` `docs/guide/access.md`는 설정한 기간과 디스크 기준이 최대 1분 뒤에 적용된다고 설명한다. `crates/orbivisor-api/src/audit_anchor.rs::sync`가 기본 60초마다 설정을 읽고 `crates/orbivisor-api/src/audit.rs::run`이 1초마다 반영하므로 설정을 읽지 못하거나 쓰기 스레드가 지연되면 더 늦을 수 있다. 요청 거절 여부는 그때의 클러스터 설정으로 판단한다.

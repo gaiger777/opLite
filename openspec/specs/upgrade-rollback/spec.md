@@ -1,6 +1,6 @@
 # upgrade-rollback
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 cluster · 계보 계획 179 · 안내서 `docs/guide/patching.md#되돌리기`
+> 기준 main `369fe894` (2026-12-30) · 도메인 cluster · 계보 계획 179, 193 · 안내서 `docs/guide/patching.md#되돌리기`
 
 ## Purpose
 
@@ -159,6 +159,11 @@ API는 묶음의 id나 판으로 확인을 요청받으면 위트니스를 뺀 �
 
 확인 데몬은 지원하는 판보다 높은 입력 형식과 자기 자료형으로 풀 수 없는 기록을 `unreadable`로 분류하고 오류 원문 대신
 형식 차이나 허용된 이름만 담은 까닭을 보고해야 한다(SHALL).
+
+#### Scenario: SCIM 그룹이 있는 상태를 검사한다
+
+- **WHEN** 검사 대상에 `scim-group` 객체가 있다
+- **THEN** 신판은 `ScimGroupSpec`으로 읽는다. 이 종류를 모르는 앞 판은 상태 형식 번호가 같아도 해당 객체를 해석할 수 없다
 
 #### Scenario: 형식이나 설정이 너무 새롭다
 
@@ -503,6 +508,8 @@ CLI는 `cluster upgrade preview`와 `cluster upgrade start`에 `--rollback`을 �
 | 로컬 롤백은 이 노드에서 확인한 뒤 명시적으로 설치한다 | `crates/orbivisord/src/rollback_local.rs::run` `crates/orbivisor-cluster/src/recover.rs::stopped_state` `crates/orbivisor-api/src/rollback_check.rs::go_back` `crates/orbivisor-api/src/rollback_check.rs::check_state` `crates/orbivisor-api/src/rollback_check.rs::may_go_back` | `crates/orbivisor-api/tests/update_bundles.rs::a_stopped_node_goes_back_with_the_highest_intact_bundle` | 시험 |
 
 ## 확인 메모
+
+- **369fe894 대조** — `07e2fcaf`와 `369fe894`의 객체 종류와 상태 검사 분기를 대조했다. 실제 SCIM 그룹을 저장한 뒤 앞 판에서 읽는 시험은 하지 않았다.
 
 - **계보**
   - `docs/superpowers/specs/2026-12-28-plan179-upgrade-rollback-design.md` §§2–4·8–10과 `docs/superpowers/plans/2026-12-28-plan179-upgrade-rollback.md`의 초안 변경·제약·검토 항목을 확인했다. 앞 판의 실행 파일로 상태를 대조하고, 로그 정리와 완료 Task 처리, 설치 직전 재확인, 멈춘 노드의 수동 설치를 더했다.

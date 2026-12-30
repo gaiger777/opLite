@@ -1,6 +1,6 @@
 # declarative-compare
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 automation · 계보 계획 73, 82, 88, 177, 181, 178, 184, 185, 192 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `369fe894` (2026-12-30) · 도메인 automation · 계보 계획 73, 82, 88, 177, 181, 178, 184, 185, 192, 193 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -541,6 +541,22 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 - **THEN** 저장한 키를 유지하여 둘 모두 변경 없음이다
 - **AND** 라우터나 EVPN 영역에서 이웃의 주소나 AS 번호가 바뀌면 그 자리에 있던 암호를 그대로 옮기지 않는다. 대상이 달라지면 `secret_target_changed`, 저장된 값이 없으면 `secret_missing`이다
 
+### Requirement: 영역 선언은 서버의 SCIM 상태를 보존하고 SAML 인증서를 정규화한다
+
+서버는 `Realm`의 선언에 SCIM 상태나 메타데이터 XML을 허용하지 않고, 저장된 SCIM 상태를 보존하면서 인증서의 줄바꿈과 바깥 공백을 정리해 비교해야 한다(SHALL).
+
+#### Scenario: 기존 토큰과 YAML 블록
+
+- **GIVEN** 토큰이 있는 영역에서 `scim`을 빼고 같은 인증서를 여러 줄로 선언한다
+- **WHEN** `backend.certificates`의 각 문자열에서 CRLF를 LF로 바꾸고 양 끝 공백을 제거해 비교한다
+- **THEN** 그 차이만 있으면 `summary.unchanged`가 1이다. 저장된 `scim`을 선언 누락에 따른 삭제로 보지 않는다
+
+#### Scenario: 선언할 수 없는 입력
+
+- **WHEN** `spec.scim` 또는 `spec.backend.metadata_xml`을 문서에 직접 적어 계획을 요청한다
+- **THEN** `POST /apply?dry_run=true`는 200이다. 해당 문서는 `blocked`이고 `problems[].code`는 `missing_reference`다. 전자에는 `scim is not declarative`, 후자에는 `backend.metadata_xml is not declarative`를 담는다
+- **AND** SAML은 `idp_entity_id`, `sso_url`, `certificates`를 사용한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -569,8 +585,11 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 | CLI plan --out은 서버 주소와 계획 id만 저장한다 | `crates/orbivisorctl/src/declarative.rs::plan` `crates/orbivisorctl/src/declarative.rs::write_private` | `crates/orbivisorctl/src/declarative.rs::apply_plans_then_applies_the_shown_plan_and_diff_sets_the_exit_code` | 시험 |
 | CLI diff의 끝 코드는 같음과 다름과 오류를 가른다 | `crates/orbivisorctl/src/declarative.rs::diff` `crates/orbivisorctl/src/declarative.rs::Exit` `crates/orbivisorctl/src/main.rs::run` | `crates/orbivisorctl/src/declarative.rs::apply_plans_then_applies_the_shown_plan_and_diff_sets_the_exit_code` `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` | 시험 |
 | 비밀 참조를 복원할 때 인증서와 BGP 이웃을 구별한다 | `crates/orbivisor-api/src/declarative/kinds/router.rs::keep_server_fields` `crates/orbivisor-api/src/declarative/kinds/network_zone.rs::keep_server_fields` `crates/orbivisor-api/src/declarative/kinds/router.rs::precheck` `crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs::keep_server_fields` | `crates/orbivisor-api/tests/lb_tls.rs::manifests_name_the_certificates_and_keep_the_key` | 시험 |
+| 영역 선언은 서버의 SCIM 상태를 보존하고 SAML 인증서를 정규화한다 | `crates/orbivisor-api/src/declarative/kinds/realm.rs::to_store` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/plan.rs::summarize` `crates/orbivisor-api/src/declarative/kinds/realm.rs::keep_server_fields` `crates/orbivisor-api/src/declarative/kinds/realm.rs::normalize` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::saml_realms_keep_their_scim_tokens` | 시험 |
 
 ## 확인 메모
+
+- **369fe894 대조** — 인증서 배열의 끝 줄바꿈·금지된 두 칸은 시험에 있다. CRLF 변환과 `missing_reference` 코드는 구현에서 확인했고 기존 LDAP `ca_pem` 등 다른 PEM 필드로 일반화하지 않는다.
 
 - **이번 검토** — `memory_reclaim`을 명시적으로 끈 값과 저장 후 생략된 값의 차이는 `Q-1689`, 이전 묶음의 객체를 통째로 생략할 때 남을 수 있는 빈 객체는 `Q-1682`와 함께 확인해야 한다. `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body`는 패치를 만들 때 사용한다. 비교 결과와는 구분한다.
 
