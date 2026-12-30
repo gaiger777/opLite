@@ -102,6 +102,24 @@ async fn rejects_bad_backend_values() {
             ),
             "target without iqn.",
         ),
+        (
+            pool("c", json!({ "kind": "cephfs", "fs": "a/b" })),
+            "file system with '/'",
+        ),
+        (
+            pool(
+                "c",
+                json!({ "kind": "cephfs", "fs": "files", "path": "/a/../b" }),
+            ),
+            "cephfs path with '..'",
+        ),
+        (
+            pool(
+                "c",
+                json!({ "kind": "cephfs", "fs": "files", "user": "client.admin" }),
+            ),
+            "cephfs user with client.",
+        ),
     ] {
         let (status, body) = admin.post("/storage-pools", bad).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{why}: {body}");
@@ -164,6 +182,46 @@ async fn nfs_pools_are_always_shared() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["code"], "invalid_request");
+}
+
+/// CephFS 풀(계획 194)은 늘 공유이고 qcow2 볼륨과 백업을 담는다. 모든 노드가 알아야 만든다.
+#[tokio::test]
+async fn cephfs_pools_are_always_shared() {
+    let mut env = Env::start().await;
+    env.stop_runner().await;
+    let admin = env.admin().await;
+    let cephfs = json!({ "kind": "cephfs", "fs": "files", "path": "/vms", "user": "opl" });
+    env.without_feature("ceph-fs").await;
+    let (status, body) = admin
+        .post("/storage-pools", pool("files", cephfs.clone()))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "cluster_upgrading", "{body}");
+    env.with_feature("ceph-fs").await;
+    let (status, body) = admin
+        .post(
+            "/storage-pools",
+            json!({ "name": "files", "spec": { "backend": cephfs, "shared": false } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_request");
+    let (status, body) = admin
+        .post(
+            "/storage-pools",
+            json!({ "name": "files", "spec": { "backend": cephfs, "backups": true } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["spec"]["shared"], true, "{body}");
+    env.pool_ready("files").await;
+    let (status, body) = admin
+        .post(
+            "/volumes",
+            json!({ "name": "root", "spec": { "pool": "files", "size_bytes": 1 << 20, "format": "qcow2" } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
 }
 
 /// LVM-thin 풀은 노드 로컬이고 raw 볼륨만 담는다.
@@ -952,7 +1010,7 @@ async fn only_dir_and_nfs_pools_can_store_backups() {
     let not_supported = |body: &Value| {
         assert_eq!(body["code"], "invalid_request", "{body}");
         assert_eq!(
-            body["message"], "only dir and nfs pools can store backups",
+            body["message"], "only dir, nfs and cephfs pools can store backups",
             "{body}"
         );
     };

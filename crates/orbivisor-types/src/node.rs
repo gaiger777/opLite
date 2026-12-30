@@ -1123,6 +1123,7 @@ pub const FEATURES: &[&str] = &[
     VOLUME_RECLAIM,
     STORAGE_BALANCE,
     SAML_SCIM,
+    CEPH_FS,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1545,6 +1546,9 @@ pub const STORAGE_BALANCE: &str = "storage-balance";
 /// SAML 로그인과 SCIM 프로비저닝(계획 193): 영역 종류 `saml`, `RealmSpec.scim`, `UserSpec.scim`, 종류 `ScimGroup`. 옛 노드는 새
 /// 칸과 종류를 풀지 못하고 IdP가 끈 사용자를 막지 못하므로 모든 노드가 알릴 때만 쓴다(409 `cluster_upgrading`).
 pub const SAML_SCIM: &str = "saml-scim";
+/// CephFS(계획 194): 풀 백엔드 `cephfs`, Task `ceph-mds-add`·`ceph-mds-remove`·`ceph-fs-create`, `CephKeys.fs`, `CephStatus`의
+/// `mds`·`fs`. 옛 노드는 새 백엔드·Task·키 칸을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const CEPH_FS: &str = "ceph-fs";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -1818,8 +1822,8 @@ pub struct PoolState {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub data_bytes: Option<u64>,
-    /// RBD 풀이 놓인 Ceph 클러스터의 fsid(`ceph fsid`, 계획 90 §8.4 — 같은 저장소 판정의 정체). 노드가 풀을 확인할 때
-    /// 읽는다. RBD가 아니거나 읽지 못했으면 없고 쓰지 않는다(옛 노드는 이 칸을 버린다).
+    /// RBD·CephFS 풀이 놓인 Ceph 클러스터의 fsid(`ceph fsid`, 계획 90 §8.4 — 같은 저장소 판정의 정체). 노드가 풀을 확인할 때
+    /// 읽는다. 둘 다 아니거나 읽지 못했으면 없고 쓰지 않는다(옛 노드는 이 칸을 버린다).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub ceph_fsid: Option<String>,
@@ -2646,6 +2650,7 @@ mod tests {
                 "volume-reclaim",
                 "storage-balance",
                 "saml-scim",
+                "ceph-fs",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

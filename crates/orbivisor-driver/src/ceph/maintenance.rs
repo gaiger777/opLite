@@ -79,6 +79,7 @@ impl CephHost {
             CephDaemon::Mon => format!("ceph-mon@{name}"),
             CephDaemon::Mgr => format!("ceph-mgr@{name}"),
             CephDaemon::Osd => format!("ceph-osd@{name}"),
+            CephDaemon::Mds => format!("ceph-mds@{name}"),
         };
         self.run_ok(&Cmd::new("systemctl", &["restart", &unit]))
             .await?;

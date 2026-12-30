@@ -455,6 +455,9 @@ pub fn ft_allows(op: &TaskOp) -> FtRule {
         | TaskOp::CephCrushSync { .. }
         | TaskOp::CephKeyRotate { .. }
         | TaskOp::CephKeyRevoke { .. }
+        | TaskOp::CephMdsAdd
+        | TaskOp::CephMdsRemove
+        | TaskOp::CephFsCreate { .. }
         | TaskOp::CpuBaseline { .. }
         | TaskOp::SdnInit { .. }
         | TaskOp::SdnCentralAdd

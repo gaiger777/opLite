@@ -119,7 +119,7 @@ pub struct ExportDownloadQuery {
 pub(crate) fn is_file_pool(pool: &StoragePool) -> bool {
     matches!(
         pool.spec.backend,
-        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. }
+        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } | PoolBackend::Cephfs { .. }
     )
 }
 

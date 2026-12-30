@@ -978,6 +978,10 @@ impl Run<'_> {
                     self.stage("restarting-mgr").await;
                     self.host.restart_daemon(*daemon, &name).await
                 }
+                CephDaemon::Mds => {
+                    self.stage("restarting-mds").await;
+                    self.host.restart_daemon(*daemon, &name).await
+                }
                 CephDaemon::Osd => {
                     self.stage("restarting-osds").await;
                     let ids = self

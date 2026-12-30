@@ -11,7 +11,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::error::DriverError;
-use crate::mounts::{MOUNTINFO, nfs_mount_points};
+use crate::mounts::{MOUNTINFO, pool_mount_points};
 
 mod blockcmd;
 pub mod luks;
@@ -618,14 +618,16 @@ pub trait Storage: Send + Sync {
     }
 }
 
-/// 풀의 볼륨 파일이 놓이는 디렉터리. `dir` 풀은 그 경로, `nfs` 풀은 이 노드의 마운트 지점
+/// 풀의 볼륨 파일이 놓이는 디렉터리. `dir` 풀은 그 경로, `nfs`·`cephfs` 풀은 이 노드의 마운트 지점
 /// `{mount_root}/{풀 id}`, `lvm-thin` 풀은 VG의 장치 디렉터리 `/dev/{vg}`, `zfs` 풀은 데이터셋의 zvol
 /// 장치 디렉터리 `/dev/zvol/{dataset}`, `lvm-shared` 풀은 공유 VG의 장치 디렉터리 `/dev/{vg}`이다(블록
 /// 풀에는 볼륨 파일이 없다). `rbd` 풀은 노드에 놓이는 곳이 없으므로 빈 경로다.
 pub fn pool_root(pool: &StoragePool, mount_root: &Path) -> PathBuf {
     match &pool.spec.backend {
         PoolBackend::Dir { path } => path.clone(),
-        PoolBackend::Nfs { .. } => mount_root.join(pool.id.to_string()),
+        PoolBackend::Nfs { .. } | PoolBackend::Cephfs { .. } => {
+            mount_root.join(pool.id.to_string())
+        }
         PoolBackend::LvmThin { vg, .. } | PoolBackend::LvmShared { vg, .. } => {
             Path::new("/dev").join(vg)
         }
@@ -641,7 +643,7 @@ fn read_mountinfo() -> std::io::Result<String> {
     std::fs::read_to_string(MOUNTINFO)
 }
 
-/// 풀 루트를 확인해 돌려준다. NFS 풀은 루트가 `/proc/self/mountinfo`의 NFS 마운트 지점이어야 한다.
+/// 풀 루트를 확인해 돌려준다. NFS·CephFS 풀은 루트가 `/proc/self/mountinfo`의 그 마운트 지점이어야 한다.
 /// 마운트되지 않았으면(mountinfo를 읽을 수 없거나 Linux가 아니어도) `PoolNotMounted` — 그 자리에
 /// 볼륨을 만들거나 디스크로 쓰면 로컬 디스크의 빈 디렉터리를 쓰게 된다.
 pub fn check_pool_root(pool: &StoragePool, mount_root: &Path) -> Result<PathBuf, DriverError> {
@@ -677,16 +679,16 @@ fn check_pool_root_with(
                 "lvm-shared pools hold no volume files".into(),
             ));
         }
-        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } => {}
+        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } | PoolBackend::Cephfs { .. } => {}
     }
-    if let PoolBackend::Nfs { .. } = &pool.spec.backend {
-        // mountinfo는 실제 경로를 적는다. 마운트 지점은 stat하지 않고(NFS 서버가 멈추면 끝나지 않는다)
+    if !matches!(pool.spec.backend, PoolBackend::Dir { .. }) {
+        // mountinfo는 실제 경로를 적는다. 마운트 지점은 stat하지 않고(NFS 서버나 MDS가 멈추면 끝나지 않는다)
         // 로컬 디렉터리인 마운트 루트만 실제 경로로 바꾼다.
         let mounted = std::fs::canonicalize(mount_root)
             .ok()
             .zip(mountinfo().ok())
             .is_some_and(|(real, info)| {
-                nfs_mount_points(&info).contains(&real.join(pool.id.to_string()))
+                pool_mount_points(&info).contains(&real.join(pool.id.to_string()))
             });
         if !mounted {
             return Err(DriverError::PoolNotMounted(root));

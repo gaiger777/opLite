@@ -30,6 +30,16 @@ pub fn client_id(generation: u32) -> String {
         format!("{CLIENT_ID}-{generation}")
     }
 }
+
+/// 노드가 CephFS를 마운트하는 Ceph 사용자의 id(계획 194). 세대는 [`client_id`]와 함께 간다.
+pub fn fs_client_id(generation: u32) -> String {
+    if generation == 0 {
+        format!("{CLIENT_ID}-fs")
+    } else {
+        format!("{CLIENT_ID}-fs-{generation}")
+    }
+}
+
 /// mon 수의 상한
 pub const MAX_MONS: usize = 5;
 /// OSD를 둘 수 있는 디스크의 최소 크기(5 GiB)
@@ -78,6 +88,33 @@ pub struct CephKeys {
     /// 바꾼 뒤 아직 지우지 않은 옛 키(켜진 VM이 쓸 수 있다)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub client_old: Vec<CephOldKey>,
+    /// CephFS를 마운트하는 키(계획 194 — 파일 시스템을 만들 때 생긴다). QEMU가 쥐는 `client`와 따로다. 옛 노드는 이 칸을 풀지
+    /// 못하므로 기능 `ceph-fs`가 모든 노드에 있을 때만 채운다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fs: Option<CephFsKeys>,
+}
+
+/// CephFS 마운트 키(`client.{fs_client_id(client_gen)}`). 세대는 [`CephKeys::client_gen`]을 따른다.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct CephFsKeys {
+    pub key: String,
+    /// 바꾸는 중인 다음 세대의 키
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    /// 바꾼 뒤 아직 지우지 않은 옛 키
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub old: Vec<CephOldKey>,
+}
+
+impl fmt::Debug for CephFsKeys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CephFsKeys")
+            .field("key", &"***")
+            .field("next", &self.next.as_ref().map(|_| "***"))
+            .field("old", &self.old)
+            .finish()
+    }
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -99,6 +136,19 @@ impl CephKeys {
         keys
     }
 
+    /// 노드가 비밀 파일로 쓸 CephFS 키들(세대, 키): 지금, 다음, 옛 키. 파일 시스템이 없으면 비었다.
+    pub fn fs_keys(&self) -> Vec<(u32, &str)> {
+        let Some(fs) = &self.fs else {
+            return Vec::new();
+        };
+        let mut keys = vec![(self.client_gen, fs.key.as_str())];
+        if let Some(next) = &fs.next {
+            keys.push((self.client_gen + 1, next.as_str()));
+        }
+        keys.extend(fs.old.iter().map(|o| (o.generation, o.key.as_str())));
+        keys
+    }
+
     /// 키링에 든 가장 새 세대(교체 중이면 다음 세대)
     pub fn newest_gen(&self) -> u32 {
         self.client_gen + u32::from(self.client_next.is_some())
@@ -116,6 +166,7 @@ impl fmt::Debug for CephKeys {
             .field("client_gen", &self.client_gen)
             .field("client_next", &self.client_next.as_ref().map(|_| "***"))
             .field("client_old", &self.client_old)
+            .field("fs", &self.fs)
             .finish()
     }
 }
@@ -218,6 +269,12 @@ pub struct CephStatus {
     /// Orbivisor가 유지보수 중인 노드에 건 `noout`(CRUSH 호스트 단위, 계획 130-3). 유지보수가 끝나면 이것만 푼다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub noout: Vec<CephNoout>,
+    /// MDS를 돌리는 노드(계획 194)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mds: Vec<Uuid>,
+    /// Orbivisor가 만든 CephFS 파일 시스템의 이름(계획 194)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fs: Option<String>,
 }
 
 /// 유지보수 중인 노드의 CRUSH 호스트에 건 `noout`(계획 130-3)
@@ -415,10 +472,34 @@ pub struct CephReport {
     pub recovery: CephRecovery,
     pub usage: Usage,
     pub pools: Vec<PoolReport>,
+    /// Orbivisor가 만든 파일 시스템(계획 194 — 없으면 쓰지 않음)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub fs: Option<CephFsReport>,
     /// 읽은 시각(유닉스 초)
     pub read_at: u64,
     /// 읽은 노드
     pub via: Uuid,
+}
+
+/// `ceph fs status`에서 읽은 파일 시스템(계획 194)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct CephFsReport {
+    pub name: String,
+    /// active MDS(없으면 파일 시스템이 멈춰 있다)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub active: Option<String>,
+    pub standby: Vec<String>,
+    /// rank 0을 맡은 MDS의 상태(`active`, `replay` 등). 맡은 MDS가 없으면 빈 글자
+    pub state: String,
+    /// 붙은 클라이언트(마운트) 수
+    pub clients: u32,
+    /// 데이터 풀이 쓴 바이트(사본 포함)와 더 쓸 수 있는 바이트(사본을 뺀 것)
+    pub used_bytes: u64,
+    pub available_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -618,6 +699,14 @@ pub struct CephView {
     pub noout: Vec<CephNoout>,
     /// 노드가 RBD 풀에 붙는 클라이언트 이름(계획 131-3 — 키 없이)
     pub client: CephClientView,
+    /// MDS를 돌리는 노드(계획 194)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub mds: Vec<Uuid>,
+    /// 파일 시스템 이름(계획 194)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub fs: Option<String>,
 }
 
 impl CephView {
@@ -638,6 +727,8 @@ impl CephView {
             tasks,
             noout: status.noout.clone(),
             client: CephClientView::new(&spec.keys),
+            mds: status.mds.clone(),
+            fs: status.fs.clone(),
         }
     }
 }
@@ -1046,6 +1137,8 @@ pub enum CephAdminOp {
     OsdOkToStop { ids: Vec<u32> },
     /// `ceph mon ok-to-stop NAME` — 정족수를 잃으면 `ok: false`와 까닭(계획 130-3)
     MonOkToStop { name: String },
+    /// `ceph mds ok-to-stop NAME` — 파일 시스템이 멈추면 `ok: false`와 까닭(계획 194, 기능 `ceph-fs`)
+    MdsOkToStop { name: String },
 }
 
 /// `POST /ceph/restart`의 본문(계획 130-3)
@@ -1066,6 +1159,8 @@ pub enum CephDaemon {
     Mon,
     Mgr,
     Osd,
+    /// 계획 194(기능 `ceph-fs`)
+    Mds,
 }
 
 /// [`CephAdminOp`]의 답. `ok`가 거짓이면 `detail`이 까닭이다(명령 실패는 RPC 오류다).
@@ -1182,6 +1277,66 @@ mod tests {
             view,
             r#"{"id":"orbivisor-1","generation":1,"rotating":true,"old":[{"id":"orbivisor","retired_at":7}]}"#
         );
+    }
+
+    /// 계획 194: CephFS 키는 RBD 키와 세대를 함께 쓴다. 비면 쓰지 않고, Debug와 보기에 키가 없다.
+    #[test]
+    fn file_system_keys_follow_the_client_generation() {
+        assert_eq!(fs_client_id(0), "orbivisor-fs");
+        assert_eq!(fs_client_id(2), "orbivisor-fs-2");
+        assert!(keys().fs_keys().is_empty());
+        let keys = CephKeys {
+            client_gen: 1,
+            fs: Some(CephFsKeys {
+                key: "FSKEY".into(),
+                next: Some("FSNEXT".into()),
+                old: vec![CephOldKey {
+                    generation: 0,
+                    key: "FSOLD".into(),
+                    retired_at: 7,
+                }],
+            }),
+            ..keys()
+        };
+        assert_eq!(keys.fs_keys(), [(1, "FSKEY"), (2, "FSNEXT"), (0, "FSOLD")]);
+        let json = serde_json::to_value(&keys).unwrap();
+        assert_eq!(serde_json::from_value::<CephKeys>(json).unwrap(), keys);
+        let bare = serde_json::to_value(CephFsKeys {
+            key: "K".into(),
+            ..Default::default()
+        });
+        assert_eq!(bare.unwrap(), serde_json::json!({ "key": "K" }));
+        let shown = format!(
+            "{keys:?}{}",
+            serde_json::to_string(&CephClientView::new(&keys)).unwrap()
+        );
+        assert!(!shown.contains("FSKEY") && !shown.contains("FSNEXT") && !shown.contains("FSOLD"));
+    }
+
+    /// 계획 194: 파일 시스템이 없는 클러스터의 상태·보고서는 옛 바이트 그대로다.
+    #[test]
+    fn ceph_status_without_fs_is_unchanged() {
+        let status = CephStatus {
+            phase: CephPhase::Ready,
+            mgrs: vec![Uuid::nil()],
+            ..CephStatus::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&status).unwrap(),
+            r#"{"phase":"ready","mgrs":["00000000-0000-0000-0000-000000000000"]}"#
+        );
+        let report = serde_json::to_value(CephReport::default()).unwrap();
+        assert!(report.get("fs").is_none());
+
+        let with = CephStatus {
+            mds: vec![Uuid::nil()],
+            fs: Some("files".into()),
+            ..status
+        };
+        let json = serde_json::to_value(&with).unwrap();
+        assert_eq!(json["fs"], "files");
+        assert_eq!(json["mds"], serde_json::json!([Uuid::nil()]));
+        assert_eq!(serde_json::from_value::<CephStatus>(json).unwrap(), with);
     }
 
     /// 알려진 키를 풀어 그 값으로 다시 만들면 같다.
@@ -1310,6 +1465,8 @@ mod tests {
                 node: n,
                 host: "node1".into(),
             }],
+            mds: vec![n],
+            fs: Some("files".into()),
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["phase"], "ready");

@@ -1,5 +1,5 @@
 //! 노드별 풀 상태. 이 노드가 쓸 수 있는 풀마다 준비 여부와 용량을 `NodeStatus.pools`에 적는다.
-//! NFS 풀은 `{data_dir}/pools/{풀 id}`에 마운트하고, 이 노드가 쓸 수 없게 된 NFS 풀은 언마운트한다.
+//! NFS·CephFS 풀은 `{data_dir}/pools/{풀 id}`에 마운트하고, 이 노드가 쓸 수 없게 된 그 풀은 언마운트한다.
 //! LVM-thin 풀은 `lvs`로 thin pool을, ZFS 풀은 `zfs get`으로 데이터셋을, RBD 풀은 `rbd ls`와
 //! `ceph df`로 Ceph 풀을(그 전에 QEMU의 rbd 블록 드라이버를) 확인한다. 공유 LVM 풀은 iSCSI나 NVMe/TCP에
 //! 붙고(있으면) VG 잠금을 시작한 뒤 `vgs`로 공유 VG를 확인한다.
@@ -20,6 +20,7 @@ use async_trait::async_trait;
 use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_cluster::{Cluster, ClusterError};
+use orbivisor_driver::mounts::{cephfs_mount_args, cephfs_mount_error, cephfs_secret_file};
 use orbivisor_driver::nvme::NvmeFs;
 use orbivisor_driver::san::SanHost;
 use orbivisor_driver::{Capacity, LvInfo, RbdSpace, VgInfo, ZfsDataset};
@@ -46,6 +47,7 @@ pub const MOUNT_TIMEOUT: Duration = Duration::from_secs(30);
 /// 쓰기 확인과 용량 읽기(LVM-thin은 `lvs`, ZFS는 `zfs get`, RBD는 `rbd ls`와 `ceph df`)를 기다리는 시간. NFS 서버가 멈추면 이 작업이 멈춘다.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 const NFS_UNSUPPORTED: &str = "nfs pools are not supported on macOS";
+const CEPHFS_UNSUPPORTED: &str = "cephfs pools are not supported on macOS";
 const LVM_UNSUPPORTED: &str = "lvm-thin pools are not supported on macOS";
 const ZFS_UNSUPPORTED: &str = "zfs pools are not supported on macOS";
 const RBD_UNSUPPORTED: &str = "rbd pools are not supported on macOS";
@@ -81,6 +83,7 @@ const ISCSI_AUTH_FAILED: i32 = 24;
 /// 이 노드의 iSCSI 이니시에이터 이름 파일
 const INITIATOR_NAME_FILE: &str = "/etc/iscsi/initiatorname.iscsi";
 const NFS_NOT_RESPONDING: &str = "nfs server not responding";
+const CEPHFS_NOT_RESPONDING: &str = "the ceph file system is not responding";
 const DIR_NOT_RESPONDING: &str = "pool directory not responding";
 /// 마운트에 실패한 뒤 다시 시도하기까지 처음 기다리는 시간. 실패할 때마다 두 배로 늘린다.
 const MOUNT_BACKOFF_INITIAL: Duration = Duration::from_secs(15);
@@ -1199,13 +1202,13 @@ fn lose_again(fc: &mut Vec<FcPath>, paths: Vec<SanFcPath>) {
 struct Pools {
     cluster: Arc<Cluster>,
     node: Uuid,
-    /// NFS 풀을 마운트하는 디렉터리(`{data_dir}/pools`)
+    /// NFS·CephFS 풀을 마운트하는 디렉터리(`{data_dir}/pools`)
     mount_root: PathBuf,
     /// 공유 LVM 풀마다 노드 기록에 쓴 iSCSI 자격의 지문(`{data_dir}/iscsi/{풀 id}.applied` — 계획 91)
     iscsi_dir: PathBuf,
     ops: Arc<dyn MountOps>,
-    /// 이 OS가 NFS 마운트를 지원하는지(Linux)
-    nfs_supported: bool,
+    /// 이 OS가 NFS·CephFS 마운트를 지원하는지(Linux)
+    mount_supported: bool,
     /// 이 OS가 LVM을 지원하는지(Linux)
     lvm_supported: bool,
     /// 이 OS가 ZFS를 지원하는지(Linux)
@@ -1471,7 +1474,7 @@ impl Pools {
             mount_root,
             iscsi_dir,
             ops,
-            nfs_supported: cfg!(target_os = "linux"),
+            mount_supported: cfg!(target_os = "linux"),
             lvm_supported: cfg!(target_os = "linux"),
             zfs_supported: cfg!(target_os = "linux"),
             rbd_supported: cfg!(target_os = "linux"),
@@ -1514,11 +1517,12 @@ impl Pools {
         self.mount_root = std::fs::canonicalize(&self.mount_root)?;
         // 끝난 마운트를 먼저 거둔다. 그 뒤에 읽는 mountinfo에 성공한 마운트가 보인다.
         let mut mount_results = self.collect_finished();
-        let mounted = if self.nfs_supported {
-            orbivisor_driver::mounts::nfs_mount_points(&self.ops.mountinfo()?)
+        let mountinfo = if self.mount_supported {
+            self.ops.mountinfo()?
         } else {
-            BTreeSet::new()
+            String::new()
         };
+        let mounted = orbivisor_driver::mounts::pool_mount_points(&mountinfo);
         self.backoff
             .retain(|id, _| usable.iter().any(|p| p.id == *id));
         // 쓸 수 없게 된 풀의 확인도 끝날 때까지 둔다(다시 쓸 수 있게 되면 그것을 기다린다).
@@ -1580,7 +1584,14 @@ impl Pools {
         }
         for (pool, state) in self.check_all(checks).await {
             let state = match state {
-                Some(state) => state,
+                Some(mut state) => {
+                    // 계획 194: 같은 저장소 판정의 정체(RBD 풀과 같다)
+                    if state.ready && matches!(pool.spec.backend, PoolBackend::Cephfs { .. }) {
+                        let dir = self.mount_root.join(pool.id.to_string());
+                        state.ceph_fsid = orbivisor_driver::mounts::cephfs_fsid(&mountinfo, &dir);
+                    }
+                    state
+                }
                 // 앞 확인이 아직 멈춰 있다. 같은 풀(id)의 지난 상태를 그대로 둔다.
                 None => me
                     .status
@@ -1588,7 +1599,13 @@ impl Pools {
                     .get(&pool.name)
                     .filter(|s| s.pool_id == pool.id)
                     .cloned()
-                    .unwrap_or_else(|| not_ready(pool.id, NFS_NOT_RESPONDING.into())),
+                    .unwrap_or_else(|| {
+                        let why = match pool.spec.backend {
+                            PoolBackend::Cephfs { .. } => CEPHFS_NOT_RESPONDING,
+                            _ => NFS_NOT_RESPONDING,
+                        };
+                        not_ready(pool.id, why.into())
+                    }),
             };
             states.insert(pool.name.clone(), state);
         }
@@ -1640,7 +1657,7 @@ impl Pools {
             states.insert(pool.name.clone(), state);
         }
         self.measure_data(&usable, &mut states).await;
-        if self.nfs_supported {
+        if self.mount_supported {
             self.unmount_unused(&pools, &usable, &mounted)?;
         }
         for (name, state) in &states {
@@ -1769,7 +1786,7 @@ impl Pools {
         state
     }
 
-    /// 풀 하나를 이번에 어떻게 할지 정한다. 마운트되지 않은 NFS 풀은 마운트를 시작한다.
+    /// 풀 하나를 이번에 어떻게 할지 정한다. 마운트되지 않은 NFS·CephFS 풀은 마운트를 시작한다.
     /// `mount_result`는 이번에 거둔 이 풀의 마운트 결과다.
     fn step(
         &mut self,
@@ -1777,7 +1794,8 @@ impl Pools {
         mounted: &BTreeSet<PathBuf>,
         mount_result: Option<Result<(), String>>,
     ) -> Step {
-        let (server, export, options) = match &pool.spec.backend {
+        let dir = self.mount_root.join(pool.id.to_string());
+        let (kind, args, unsupported, not_responding) = match &pool.spec.backend {
             PoolBackend::Dir { path } => return Step::Check(path.clone(), DIR_NOT_RESPONDING),
             PoolBackend::LvmThin { vg, thinpool } => {
                 if !self.lvm_supported {
@@ -1827,19 +1845,38 @@ impl Pools {
                 server,
                 export,
                 options,
-            } => (server, export, options),
+            } => (
+                "nfs",
+                mount_args(server, export, options.as_deref(), &dir),
+                NFS_UNSUPPORTED,
+                NFS_NOT_RESPONDING,
+            ),
+            PoolBackend::Cephfs {
+                fs,
+                path,
+                user,
+                conf,
+            } => {
+                let user = user
+                    .as_deref()
+                    .unwrap_or(orbivisor_driver::RBD_DEFAULT_USER);
+                let secret = cephfs_secret_file(conf.as_deref(), user);
+                let secret = secret.exists().then_some(secret.as_path());
+                let args =
+                    cephfs_mount_args(fs, path.as_deref(), user, conf.as_deref(), secret, &dir);
+                ("cephfs", args, CEPHFS_UNSUPPORTED, CEPHFS_NOT_RESPONDING)
+            }
         };
-        if !self.nfs_supported {
-            return Step::State(not_ready(pool.id, NFS_UNSUPPORTED.into()));
+        if !self.mount_supported {
+            return Step::State(not_ready(pool.id, unsupported.into()));
         }
-        let dir = self.mount_root.join(pool.id.to_string());
         // 언마운트 중이면 mountinfo에 아직 보여도 곧 풀린다. 끝난 뒤에 다시 마운트한다.
         if self.unmounting.contains(&dir) {
             return Step::State(not_ready(pool.id, POOL_MOUNT_IN_PROGRESS.into()));
         }
         if mounted.contains(&dir) {
             self.backoff.remove(&pool.id);
-            return Step::Check(dir, NFS_NOT_RESPONDING);
+            return Step::Check(dir, not_responding);
         }
         if let Some(result) = mount_result {
             // 마운트가 실패했다(성공했다면 mountinfo에 보였다). 다음 시도를 미룬다.
@@ -1847,7 +1884,7 @@ impl Pools {
                 .err()
                 .unwrap_or_else(|| format!("{} is not mounted after mount", dir.display()));
             let delay = next_backoff(self.backoff.get(&pool.id).map(|b| b.delay));
-            tracing::debug!(pool = %pool.name, %error, ?delay, "nfs mount failed; retrying later");
+            tracing::debug!(pool = %pool.name, %error, ?delay, "cannot mount the {kind} pool; retrying later");
             let backoff = Backoff {
                 until: Instant::now() + delay,
                 delay,
@@ -1864,23 +1901,26 @@ impl Pools {
         {
             return Step::State(not_ready(pool.id, backoff.error.clone()));
         }
-        // 마운트되지 않은 지점만 건드린다(멈춘 NFS 마운트 지점은 stat도 멈춘다).
+        // 마운트되지 않은 지점만 건드린다(멈춘 마운트 지점은 stat도 멈춘다).
         if let Err(e) = std::fs::create_dir_all(&dir) {
             return Step::State(not_ready(
                 pool.id,
                 format!("cannot create {}: {e}", dir.display()),
             ));
         }
-        let args = mount_args(server, export, options.as_deref(), &dir);
         self.mounting.insert(pool.id);
         let (ops, finished, done) = (self.ops.clone(), self.finished.clone(), self.done.clone());
         let (id, name, timeout) = (pool.id, pool.name.clone(), self.mount_timeout);
         tokio::spawn(async move {
             let result = tokio::time::timeout(timeout, ops.mount(&args))
                 .await
-                .unwrap_or_else(|_| Err(format!("mount timed out after {}s", timeout.as_secs())));
+                .unwrap_or_else(|_| Err(format!("mount timed out after {}s", timeout.as_secs())))
+                .map_err(|e| match kind {
+                    "cephfs" => cephfs_mount_error(e),
+                    _ => e,
+                });
             if result.is_ok() {
-                tracing::info!(pool = %name, dir = %dir.display(), "mounted nfs pool");
+                tracing::info!(pool = %name, dir = %dir.display(), "mounted {kind} pool");
             }
             finished.lock().unwrap().push(Finished::Mount(id, result));
             done.notify_one();
@@ -2257,12 +2297,12 @@ impl Pools {
                     self.unmounting.remove(&dir);
                     match result {
                         Ok(()) => {
-                            tracing::info!(dir = %dir.display(), "unmounted nfs pool no longer used on this node");
+                            tracing::info!(dir = %dir.display(), "unmounted a pool no longer used on this node");
                             self.umount_errors.remove(&dir);
                         }
                         Err(e) => {
                             if self.umount_errors.get(&dir) != Some(&e) {
-                                tracing::warn!(dir = %dir.display(), error = %e, "cannot unmount nfs pool");
+                                tracing::warn!(dir = %dir.display(), error = %e, "cannot unmount a pool");
                             }
                             self.umount_errors.insert(dir, e);
                         }
@@ -2330,7 +2370,7 @@ impl Pools {
         out
     }
 
-    /// 이 노드가 쓸 수 없게 된 NFS 풀(지워졌거나 `nodes`에서 빠짐)의 언마운트를 시작한다. 끝나면
+    /// 이 노드가 쓸 수 없게 된 NFS·CephFS 풀(지워졌거나 `nodes`에서 빠짐)의 언마운트를 시작한다. 끝나면
     /// 마운트 지점을 지운다. 그 풀의 디스크를 쓰는 VM이 이 노드에서 돌고 있거나 앞 언마운트가 아직
     /// 끝나지 않았으면 다음 tick으로 미룬다. `umount -f`는 쓰지 않는다(쓰던 데이터를 잃을 수 있다).
     fn unmount_unused(
@@ -2341,7 +2381,12 @@ impl Pools {
     ) -> anyhow::Result<()> {
         let keep: BTreeSet<PathBuf> = usable
             .iter()
-            .filter(|p| matches!(p.spec.backend, PoolBackend::Nfs { .. }))
+            .filter(|p| {
+                matches!(
+                    p.spec.backend,
+                    PoolBackend::Nfs { .. } | PoolBackend::Cephfs { .. }
+                )
+            })
             .map(|p| self.mount_root.join(p.id.to_string()))
             .collect();
         let pool_dir = |path: &Path| {
@@ -2360,7 +2405,7 @@ impl Pools {
             let busy = self.busy_pool_dirs(pools)?;
             for dir in unused {
                 if busy.contains(&dir) {
-                    tracing::debug!(dir = %dir.display(), "a running VM uses this nfs pool; not unmounting yet");
+                    tracing::debug!(dir = %dir.display(), "a running VM uses this pool; not unmounting yet");
                     continue;
                 }
                 self.unmounting.insert(dir.clone());
@@ -2548,10 +2593,14 @@ mod tests {
         );
     }
 
+    const CEPH_FSID: &str = "7520fa29-b99f-4352-9ff2-954c06eb4e20";
+
     /// 마운트를 메모리에만 기록하는 가짜
     #[derive(Default)]
     struct FakeMount {
         mounted: Mutex<BTreeSet<PathBuf>>,
+        /// `mounted` 가운데 CephFS
+        ceph_mounts: Mutex<BTreeSet<PathBuf>>,
         calls: Mutex<Vec<String>>,
         mount_error: Mutex<Option<String>>,
         /// 참이면 확인이 풀릴 때까지 멈춘다(멈춘 NFS 서버).
@@ -2628,11 +2677,15 @@ mod tests {
     #[async_trait]
     impl MountOps for FakeMount {
         fn mountinfo(&self) -> std::io::Result<String> {
-            let mounted = self.mounted.lock().unwrap();
-            Ok(mounted
-                .iter()
-                .map(|p| format!("40 22 0:45 / {} rw - nfs4 nas:/srv rw\n", p.display()))
-                .collect())
+            let ceph = self.ceph_mounts.lock().unwrap();
+            let line = |p: &PathBuf| {
+                let what = match ceph.contains(p) {
+                    true => format!("ceph orbivisor-fs@{CEPH_FSID}.files=/ rw,secret=<hidden>"),
+                    false => "nfs4 nas:/srv rw".into(),
+                };
+                format!("40 22 0:45 / {} rw - {what}\n", p.display())
+            };
+            Ok(self.mounted.lock().unwrap().iter().map(line).collect())
         }
 
         async fn mount(&self, args: &[OsString]) -> Result<(), String> {
@@ -2649,10 +2702,11 @@ mod tests {
             if let Some(e) = self.mount_error.lock().unwrap().clone() {
                 return Err(e);
             }
-            self.mounted
-                .lock()
-                .unwrap()
-                .insert(PathBuf::from(args.last().unwrap().as_ref()));
+            let dir = PathBuf::from(args.last().unwrap().as_ref());
+            if args[1] == "ceph" {
+                self.ceph_mounts.lock().unwrap().insert(dir.clone());
+            }
+            self.mounted.lock().unwrap().insert(dir);
             Ok(())
         }
 
@@ -2955,7 +3009,7 @@ mod tests {
         let fake = Arc::new(FakeMount::default());
         fake.san.lock().unwrap().locking = true;
         let mut pools = Pools::new(cluster.clone(), root.clone(), fake.clone());
-        pools.nfs_supported = true;
+        pools.mount_supported = true;
         pools.lvm_supported = true;
         pools.zfs_supported = true;
         pools.rbd_supported = true;
@@ -3010,6 +3064,15 @@ mod tests {
                 .unwrap()
                 .status
                 .pools
+        }
+    }
+
+    fn cephfs(conf: &str) -> PoolBackend {
+        PoolBackend::Cephfs {
+            fs: "files".into(),
+            path: None,
+            user: Some("orbivisor-fs".into()),
+            conf: Some(conf.into()),
         }
     }
 
@@ -5247,16 +5310,82 @@ mod tests {
         s.cluster.shutdown().await.unwrap();
     }
 
+    /// 계획 194: CephFS 풀은 NFS와 같은 길로 마운트하고, 비밀 파일이 있으면 그것을 쓰고, 그 Ceph의 fsid를 적는다.
+    #[tokio::test]
+    async fn cephfs_pools_are_mounted_checked_and_unmounted() {
+        let mut s = setup().await;
+        let dir = tempfile::tempdir().unwrap();
+        let conf = dir.path().join("ceph.conf").display().to_string();
+        let secret = dir.path().join("ceph.client.orbivisor-fs.secret");
+        *s.fake.mount_error.lock().unwrap() = Some("mount error 524 = Unknown error 524".into());
+        let files = s.pool("files", cephfs(&conf), vec![]).await;
+        s.pools.settle().await;
+        let options = format!("nosuid,nodev,noexec,recover_session=clean,conf={conf}");
+        let target = s.root.join(files.id.to_string());
+        let target = target.display();
+        assert_eq!(
+            s.fake.calls(),
+            [format!(
+                "mount -t ceph -o {options} orbivisor-fs@.files=/ {target}"
+            )]
+        );
+        let error = s.states()["files"].error.clone().unwrap();
+        assert!(
+            error.contains("does not know the Ceph key type aes256k"),
+            "{error}"
+        );
+
+        // 다음 시도: 이제 비밀 파일이 있다.
+        *s.fake.mount_error.lock().unwrap() = None;
+        std::fs::write(&secret, "KEY").unwrap();
+        s.pools.backoff.clear();
+        s.pools.settle().await;
+        assert_eq!(
+            s.fake.calls(),
+            [format!(
+                "mount -t ceph -o {options},secretfile={} orbivisor-fs@.files=/ {target}",
+                secret.display()
+            )]
+        );
+        let up = PoolState {
+            ceph_fsid: Some(CEPH_FSID.into()),
+            ..ready(&files)
+        };
+        assert_eq!(s.states()["files"], up);
+
+        // MDS가 멈춰 확인이 매달리면 준비되지 않았다.
+        s.fake.hang.store(true, Ordering::SeqCst);
+        s.pools.tick().await.unwrap();
+        assert_eq!(
+            s.states()["files"],
+            not_ready(files.id, "the ceph file system is not responding".into())
+        );
+        s.fake.hang.store(false, Ordering::SeqCst);
+
+        s.cluster
+            .delete::<StoragePoolSpec>(files.id, None)
+            .await
+            .unwrap();
+        s.pools.settle().await;
+        assert_eq!(s.fake.calls(), [format!("umount {target}")]);
+        s.cluster.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn nfs_is_not_mounted_where_unsupported() {
         let mut s = setup().await;
-        s.pools.nfs_supported = false;
+        s.pools.mount_supported = false;
         let nas = s.pool("nas", nfs(), vec![]).await;
+        let files = s.pool("files", cephfs("/etc/ceph/ceph.conf"), vec![]).await;
         s.pools.tick().await.unwrap();
         assert_eq!(s.fake.calls(), Vec::<String>::new());
         assert_eq!(
             s.states()["nas"],
             not_ready(nas.id, "nfs pools are not supported on macOS".into())
+        );
+        assert_eq!(
+            s.states()["files"],
+            not_ready(files.id, "cephfs pools are not supported on macOS".into())
         );
         s.cluster.shutdown().await.unwrap();
     }

@@ -18,7 +18,7 @@ use crate::error::DriverError;
 /// 볼륨을 다루는 방식이 같은 풀 백엔드의 묶음.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// 볼륨 파일(`dir`, `nfs`)
+    /// 볼륨 파일(`dir`, `nfs`, `cephfs`)
     File,
     LvmThin,
     Zfs,
@@ -29,7 +29,9 @@ enum Kind {
 impl Kind {
     fn of(pool: &StoragePool) -> Self {
         match &pool.spec.backend {
-            PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } => Kind::File,
+            PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } | PoolBackend::Cephfs { .. } => {
+                Kind::File
+            }
             PoolBackend::LvmThin { .. } => Kind::LvmThin,
             PoolBackend::Zfs { .. } => Kind::Zfs,
             PoolBackend::Rbd { .. } => Kind::Rbd,
@@ -42,7 +44,7 @@ impl Kind {
 /// 한다(대상 백엔드에 빈 볼륨을 만들고 `qemu-img convert -n`으로 원본을 쓴다).
 pub struct Storages {
     qemu_img: PathBuf,
-    /// 파일 풀(`dir`, `nfs`)
+    /// 파일 풀(`dir`, `nfs`, `cephfs`)
     file: Arc<dyn Storage>,
     /// `lvm-thin` 풀. 없으면 그 풀은 쓸 수 없다.
     lvm_thin: Option<Arc<dyn Storage>>,

@@ -77,7 +77,8 @@ fn fields(kind: Kind) -> &'static [Field] {
             At("/spec/keys/bootstrap_osd"),
             At("/spec/keys/client"),
             At("/spec/keys/client_next"),
-            // `client_old`의 칸마다
+            At("/spec/keys/fs/next"),
+            // `fs`와 `client_old`·`fs.old`의 칸마다
             Key("key"),
         ],
         // 잠글 비밀이 없는 종류. 새 종류를 더하면 여기서 컴파일이 멈춘다: 비밀 칸이 있는지 보고 고른다.
@@ -461,7 +462,9 @@ mod tests {
                 Kind::Ceph,
                 json!({ "fsid": "f", "keys": { "mon": "MARK1", "admin": "MARK2", "bootstrap_osd": "MARK3",
                 "client": "MARK4", "client_next": "MARK5",
-                "client_old": [{ "generation": 0, "key": "MARK6", "retired_at": 1 }] } }),
+                "client_old": [{ "generation": 0, "key": "MARK6", "retired_at": 1 }],
+                "fs": { "key": "MARK7", "next": "MARK8",
+                "old": [{ "generation": 0, "key": "MARK9", "retired_at": 1 }] } } }),
             ),
             spec(
                 Kind::Cluster,

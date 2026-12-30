@@ -272,6 +272,9 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::CephCrushSync { .. }
         | TaskOp::CephKeyRotate { .. }
         | TaskOp::CephKeyRevoke { .. }
+        | TaskOp::CephMdsAdd
+        | TaskOp::CephMdsRemove
+        | TaskOp::CephFsCreate { .. }
         | TaskOp::CpuBaseline { .. }
         | TaskOp::SdnInit { .. }
         | TaskOp::SdnCentralAdd

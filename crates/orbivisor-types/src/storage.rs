@@ -146,6 +146,22 @@ pub enum PoolBackend {
         #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
         nvme: Option<NvmeTarget>,
     },
+    /// CephFS 파일 시스템(계획 194, 기능 `ceph-fs`)을 노드마다 마운트하고 그 안에 이미지 파일을 둔다. 늘 공유 풀이다. 커널
+    /// 클라이언트를 쓰고, 마운트에는 늘 `nosuid,nodev,noexec`가 붙는다.
+    Cephfs {
+        /// 파일 시스템 이름
+        fs: String,
+        /// 파일 시스템 안에서 풀로 쓸 폴더(절대 경로). 없으면 맨 위
+        #[serde(default)]
+        path: Option<String>,
+        /// Ceph 클라이언트 id(`client.` 없이). 없으면 `admin`. 비밀 키는 conf와 같은 폴더의 `ceph.client.{user}.secret`(키만 든
+        /// 파일)이 있으면 거기서, 없으면 conf의 키링에서 읽는다.
+        #[serde(default)]
+        user: Option<String>,
+        /// ceph.conf 절대 경로. 없으면 Ceph 기본(`/etc/ceph/ceph.conf`).
+        #[serde(default)]
+        conf: Option<String>,
+    },
 }
 
 /// 노드가 붙을 NVMe/TCP 서브시스템(계획 181)
@@ -372,6 +388,25 @@ impl IscsiChap {
     }
 }
 
+/// Ceph 클라이언트 id와 conf 경로 검사(RBD·CephFS 풀이 함께 쓴다)
+fn check_ceph_client(user: Option<&str>, conf: Option<&str>) -> Result<(), PoolError> {
+    if let Some(user) = user {
+        if !valid_ceph_name(user) {
+            return Err(PoolError::BadRbdName(user.into()));
+        }
+        // `rbd --id`, QEMU `user`, `mount.ceph`는 `client.` 없는 id를 받는다.
+        if user.starts_with("client.") {
+            return Err(PoolError::RbdUserPrefix(user.into()));
+        }
+    }
+    if let Some(conf) = conf
+        && (!conf.starts_with('/') || conf.chars().any(|c| c.is_control() || ",:=".contains(c)))
+    {
+        return Err(PoolError::BadRbdConf(conf.into()));
+    }
+    Ok(())
+}
+
 /// CHAP 사용자·비밀 꼴: `min`~255바이트의 보이는 ASCII
 fn chap_text(s: &str, min: usize) -> bool {
     (min..=255).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_graphic())
@@ -384,7 +419,7 @@ impl StoragePoolSpec {
         if self.backups
             && !matches!(
                 self.backend,
-                PoolBackend::Dir { .. } | PoolBackend::Nfs { .. }
+                PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } | PoolBackend::Cephfs { .. }
             )
         {
             return Err(PoolError::BackupsNotSupported);
@@ -440,23 +475,30 @@ impl StoragePoolSpec {
                 user,
                 conf,
             } => {
-                for name in std::iter::once(pool).chain(namespace).chain(user) {
+                for name in std::iter::once(pool).chain(namespace) {
                     if !valid_ceph_name(name) {
                         return Err(PoolError::BadRbdName(name.clone()));
                     }
                 }
-                // `rbd --id`와 QEMU `user`는 `client.` 없는 id를 받는다.
-                if let Some(user) = user
-                    && user.starts_with("client.")
-                {
-                    return Err(PoolError::RbdUserPrefix(user.clone()));
+                check_ceph_client(user.as_deref(), conf.as_deref())?;
+            }
+            PoolBackend::Cephfs {
+                fs,
+                path,
+                user,
+                conf,
+            } => {
+                if !valid_ceph_name(fs) {
+                    return Err(PoolError::BadRbdName(fs.clone()));
                 }
-                if let Some(conf) = conf
-                    && (!conf.starts_with('/')
-                        || conf.chars().any(|c| c.is_control() || ",:=".contains(c)))
+                if let Some(path) = path
+                    && (!path.starts_with('/')
+                        || path.split('/').any(|p| p == "..")
+                        || path.chars().any(|c| c.is_control() || c == ','))
                 {
-                    return Err(PoolError::BadRbdConf(conf.clone()));
+                    return Err(PoolError::BadCephfsPath(path.clone()));
                 }
+                check_ceph_client(user.as_deref(), conf.as_deref())?;
             }
             PoolBackend::LvmShared { vg, iscsi, nvme } => {
                 if !valid_lvm_name(vg) {
@@ -606,12 +648,15 @@ fn denied_option(option: &str) -> bool {
     ) || name.starts_with("x-")
 }
 
-/// 모든 노드가 같은 데이터를 보는 풀인지. NFS·RBD·공유 LVM 풀은 `shared` 값과 상관없이 공유이고,
+/// 모든 노드가 같은 데이터를 보는 풀인지. NFS·CephFS·RBD·공유 LVM 풀은 `shared` 값과 상관없이 공유이고,
 /// LVM-thin·ZFS 풀은 늘 노드 로컬이다.
 pub fn is_shared(pool: &StoragePool) -> bool {
     match pool.spec.backend {
         PoolBackend::Dir { .. } => pool.spec.shared,
-        PoolBackend::Nfs { .. } | PoolBackend::Rbd { .. } | PoolBackend::LvmShared { .. } => true,
+        PoolBackend::Nfs { .. }
+        | PoolBackend::Cephfs { .. }
+        | PoolBackend::Rbd { .. }
+        | PoolBackend::LvmShared { .. } => true,
         PoolBackend::LvmThin { .. } | PoolBackend::Zfs { .. } => false,
     }
 }
@@ -619,7 +664,7 @@ pub fn is_shared(pool: &StoragePool) -> bool {
 /// [`pool_identity`]가 보는 노드 쪽 사실(그 풀을 확인한 노드의 `PoolState`에서)
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PoolIdentityInput<'a> {
-    /// RBD 풀이 놓인 Ceph 클러스터의 fsid(`PoolState.ceph_fsid`)
+    /// RBD·CephFS 풀이 놓인 Ceph 클러스터의 fsid(`PoolState.ceph_fsid`)
     pub ceph_fsid: Option<&'a str>,
     /// 공유 LVM 풀의 VG(`PoolState.shared_vg`, 계획 91-4)
     pub shared_vg: Option<&'a crate::node::SharedVgState>,
@@ -669,6 +714,17 @@ pub fn pool_identity(backend: &PoolBackend, input: PoolIdentityInput<'_>) -> Opt
                 None => format!("rbd://{fsid}/{pool}"),
             })
         }
+        PoolBackend::Cephfs { fs, path, .. } => {
+            let fsid = ceph_fsid?.trim().to_ascii_lowercase();
+            if fsid.is_empty() {
+                return None;
+            }
+            let path = path.as_deref().unwrap_or_default();
+            let parts = path.split('/').filter(|p| !p.is_empty() && *p != ".");
+            Some(parts.fold(format!("cephfs://{fsid}/{fs}"), |id, part| {
+                format!("{id}/{part}")
+            }))
+        }
         PoolBackend::LvmShared { .. } => {
             let vg = input.shared_vg?;
             let uuid = vg.uuid.trim();
@@ -678,14 +734,15 @@ pub fn pool_identity(backend: &PoolBackend, input: PoolIdentityInput<'_>) -> Opt
     }
 }
 
-/// 이 백엔드의 `format` 볼륨이 스냅샷을 담을 수 있는지. 파일 풀(dir, nfs)은 qcow2 내부 스냅샷,
+/// 이 백엔드의 `format` 볼륨이 스냅샷을 담을 수 있는지. 파일 풀(dir, nfs, cephfs)은 qcow2 내부 스냅샷,
 /// LVM-thin 풀은 raw 볼륨의 thin 스냅샷, ZFS 풀은 raw zvol의 ZFS 스냅샷, RBD 풀은 raw 이미지의 RBD
 /// 스냅샷이다. 공유 LVM 풀은 LV 위 qcow2의 내부 스냅샷(계획 91 §7.2 — 파일 풀과 같은 방식)이고 raw LV는 담지 못한다.
 pub fn pool_kind_supports_snapshots(backend: &PoolBackend, format: ImageFormat) -> bool {
     match backend {
-        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } | PoolBackend::LvmShared { .. } => {
-            format == ImageFormat::Qcow2
-        }
+        PoolBackend::Dir { .. }
+        | PoolBackend::Nfs { .. }
+        | PoolBackend::Cephfs { .. }
+        | PoolBackend::LvmShared { .. } => format == ImageFormat::Qcow2,
         PoolBackend::LvmThin { .. } | PoolBackend::Zfs { .. } | PoolBackend::Rbd { .. } => {
             format == ImageFormat::Raw
         }
@@ -775,13 +832,13 @@ pub enum RunningReserve {
 pub const RUNNING_SNAPSHOT_RESERVE: RunningReserve = RunningReserve::Extend;
 
 /// 이 백엔드의 볼륨이 담을 수 있는 형식(계획 91 §6.2 — "이 풀은 어떤 형식을 담나"의 한 곳). 첫 값이 형식을 적지 않았을
-/// 때의 기본이다([`default_pool_format`]). 파일 풀(dir, nfs)은 qcow2·raw, LVM-thin·ZFS·RBD는 raw만, 공유 LVM은
+/// 때의 기본이다([`default_pool_format`]). 파일 풀(dir, nfs, cephfs)은 qcow2·raw, LVM-thin·ZFS·RBD는 raw만, 공유 LVM은
 /// `lvm_shared_qcow2`(모든 노드가 [`crate::node::LVM_SHARED_QCOW2`]를 앎)면 LV 위 qcow2·raw, 아니면 raw만이다.
 pub fn pool_formats(backend: &PoolBackend, lvm_shared_qcow2: bool) -> &'static [ImageFormat] {
     const FILE: &[ImageFormat] = &[ImageFormat::Qcow2, ImageFormat::Raw];
     const RAW: &[ImageFormat] = &[ImageFormat::Raw];
     match backend {
-        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } => FILE,
+        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } | PoolBackend::Cephfs { .. } => FILE,
         PoolBackend::LvmThin { .. } | PoolBackend::Zfs { .. } | PoolBackend::Rbd { .. } => RAW,
         PoolBackend::LvmShared { .. } if lvm_shared_qcow2 => FILE,
         PoolBackend::LvmShared { .. } => RAW,
@@ -796,7 +853,15 @@ pub fn default_pool_format(backend: &PoolBackend, lvm_shared_qcow2: bool) -> Ima
 /// 볼륨이 파일이 아니라 저장소가 만든 블록 장치·이미지인 풀(LVM-thin, ZFS, RBD, 공유 LVM)인지. 형식과는 따로다(공유 LVM은
 /// 블록 장치 위 qcow2도 담는다). QEMU가 블록 장치를 스스로 늘리지 못하므로 실행 중 크기 늘리기는 저장소로 먼저 늘린다.
 pub fn pool_is_block(backend: &PoolBackend) -> bool {
-    !matches!(backend, PoolBackend::Dir { .. } | PoolBackend::Nfs { .. })
+    !pool_is_file(backend)
+}
+
+/// 볼륨이 노드가 마운트한 폴더의 파일인 풀(dir, nfs, cephfs)인지
+pub fn pool_is_file(backend: &PoolBackend) -> bool {
+    matches!(
+        backend,
+        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } | PoolBackend::Cephfs { .. }
+    )
 }
 
 /// 노드 `node`가 이 풀의 `format` 볼륨을 열 수 있는지(빌드가 앎): 공유 LVM qcow2 볼륨은
@@ -1028,6 +1093,10 @@ pub enum PoolError {
     )]
     BadRbdConf(String),
     #[error(
+        "invalid cephfs path {0:?}: use an absolute path without '..', ',' or control characters"
+    )]
+    BadCephfsPath(String),
+    #[error(
         "invalid iscsi portal {0:?}: use host[:port] or [ipv6][:port] with a port from 1 to 65535"
     )]
     BadIscsiPortal(String),
@@ -1066,7 +1135,7 @@ pub enum PoolError {
     BadDhchapKey,
     #[error("the mutual nvme key must differ from the nvme key")]
     SameMutualKey,
-    #[error("only dir and nfs pools can store backups")]
+    #[error("only dir, nfs and cephfs pools can store backups")]
     BackupsNotSupported,
     #[error("backup_lock_days needs a backup pool (backups: true)")]
     BackupLockWithoutBackups,
@@ -1137,12 +1206,12 @@ pub fn shared_volume_problem(spec: &VolumeSpec, pool: &StoragePool) -> Option<St
 /// 스냅샷 정리와 VM 스냅샷 목록이 건드리지 않는다.
 pub const BASE_TAG: &str = "opl-base";
 
-/// 이 백엔드의 `format` 볼륨을 기반으로 같은 풀에 연결 복제를 만들 수 있는지. 파일 풀(dir, nfs)은 qcow2·raw
+/// 이 백엔드의 `format` 볼륨을 기반으로 같은 풀에 연결 복제를 만들 수 있는지. 파일 풀(dir, nfs, cephfs)은 qcow2·raw
 /// 기반 모두 qcow2 겹층으로, LVM-thin·ZFS·RBD 풀은 raw 볼륨의 네이티브 복제(thin 스냅샷, ZFS clone, RBD clone)로
 /// 된다. 공유 LVM 풀은 두꺼운 LV라 되지 않는다.
 pub fn pool_supports_linked_clones(backend: &PoolBackend, format: ImageFormat) -> bool {
     match backend {
-        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } => true,
+        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } | PoolBackend::Cephfs { .. } => true,
         PoolBackend::LvmThin { .. } | PoolBackend::Zfs { .. } | PoolBackend::Rbd { .. } => {
             format == ImageFormat::Raw
         }
@@ -1228,9 +1297,9 @@ impl VolumeContent {
     }
 }
 
-/// 이 백엔드의 풀이 ISO 볼륨을 둘 수 있는지. 파일 풀(dir, nfs)만 된다.
+/// 이 백엔드의 풀이 ISO 볼륨을 둘 수 있는지. 파일 풀(dir, nfs, cephfs)만 된다.
 pub fn pool_holds_isos(backend: &PoolBackend) -> bool {
-    matches!(backend, PoolBackend::Dir { .. } | PoolBackend::Nfs { .. })
+    pool_is_file(backend)
 }
 
 impl ResourceSpec for VolumeSpec {
@@ -1369,10 +1438,30 @@ mod pool_identity_tests {
         }
     }
 
+    fn cephfs(path: Option<&str>) -> PoolBackend {
+        PoolBackend::Cephfs {
+            fs: "files".into(),
+            path: path.map(Into::into),
+            user: Some("opl".into()),
+            conf: None,
+        }
+    }
+
     #[test]
     fn identity_table() {
         let fsid = Some("0851EFA7-C274-4D7D-A734-B3A881914253");
         let cases: Vec<(PoolBackend, Option<&str>, Option<&str>)> = vec![
+            (
+                cephfs(None),
+                fsid,
+                Some("cephfs://0851efa7-c274-4d7d-a734-b3a881914253/files"),
+            ),
+            (
+                cephfs(Some("//vm/./a/")),
+                fsid,
+                Some("cephfs://0851efa7-c274-4d7d-a734-b3a881914253/files/vm/a"),
+            ),
+            (cephfs(None), None, None),
             (
                 nfs("NAS.example.", "/srv/vms/"),
                 None,
@@ -1843,6 +1932,63 @@ mod tests {
             backup_lock_days: None,
             wipe_on_delete: Default::default(),
         }
+    }
+
+    fn cephfs(fs: &str, path: Option<&str>, user: Option<&str>) -> StoragePoolSpec {
+        StoragePoolSpec {
+            backend: PoolBackend::Cephfs {
+                fs: fs.into(),
+                path: path.map(Into::into),
+                user: user.map(Into::into),
+                conf: None,
+            },
+            ..nfs("nas", "/x", None)
+        }
+    }
+
+    /// 계획 194: CephFS 풀은 NFS와 같은 공유 파일 풀이다(백업·ISO·연결 복제를 둔다).
+    #[test]
+    fn cephfs_is_a_shared_file_pool() {
+        let spec: StoragePoolSpec = serde_json::from_value(serde_json::json!({
+            "backend": { "kind": "cephfs", "fs": "files" }
+        }))
+        .unwrap();
+        assert_eq!(spec, cephfs("files", None, None));
+        assert!(is_shared(&StoragePool::new("files", spec.clone())));
+        let backend = &spec.backend;
+        assert!(pool_is_file(backend) && !pool_is_block(backend) && pool_holds_isos(backend));
+        assert!(pool_supports_linked_clones(backend, ImageFormat::Raw));
+        assert!(pool_kind_supports_snapshots(backend, ImageFormat::Qcow2));
+        assert_eq!(default_pool_format(backend, false), ImageFormat::Qcow2);
+        let backups = StoragePoolSpec {
+            backups: true,
+            ..spec
+        };
+        assert_eq!(backups.validate(), Ok(()));
+
+        for path in ["/", "/iso", "/a/b c", "/a/..b"] {
+            assert_eq!(
+                cephfs("files", Some(path), None).validate(),
+                Ok(()),
+                "{path}"
+            );
+        }
+        for bad in ["", "iso", "/a/../b", "/..", "/a,b", "/a\nb"] {
+            assert_eq!(
+                cephfs("files", Some(bad), None).validate(),
+                Err(PoolError::BadCephfsPath(bad.into())),
+                "{bad}"
+            );
+        }
+        for bad in ["", "a=b", "a/b", "-x", "a,b", "a@b"] {
+            let err = Err(PoolError::BadRbdName(bad.into()));
+            assert_eq!(cephfs(bad, None, None).validate(), err, "{bad}");
+            assert_eq!(cephfs("files", None, Some(bad)).validate(), err, "{bad}");
+        }
+        assert_eq!(
+            cephfs("files", None, Some("client.x")).validate(),
+            Err(PoolError::RbdUserPrefix("client.x".into()))
+        );
     }
 
     #[test]

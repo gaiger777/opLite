@@ -45,7 +45,10 @@ S3 오브젝트 스토리지(RGW)는 계획 195, RBD 미러링 DR은 계획 196�
 `PoolBackend::Cephfs { fs, path?, user?, conf? }`(기능 `ceph-fs`). NFS 풀과 같은 **파일 풀**이다: 노드마다 `{mount_root}/{풀 id}`에 커널 클라이언트로
 마운트하고, 볼륨 파일·ISO·백업을 둔다. 늘 공유 풀이다. 바깥 Ceph의 CephFS도 `conf`·`user`로 쓴다.
 
-- 마운트: `mount -t ceph {user}@.{fs}={path} DIR -o nosuid,nodev,noexec,conf={conf}`. 키는 `mount.ceph`가 conf의 키링에서 읽는다. 명령 줄에 키가 없다.
+- 마운트: `mount -t ceph -o nosuid,nodev,noexec,recover_session=clean,conf={conf}[,secretfile={비밀 파일}] {user}@.{fs}={path} DIR`. 키는 conf와 같은 폴더의
+  `ceph.client.{user}.secret`(키만 든 `0600 root` 파일)이 있으면 거기서, 없으면 `mount.ceph`가 conf의 키링에서 읽는다. 명령 줄에 키가 없다.
+- `recover_session=clean`은 늘 붙인다. 네트워크가 끊겨 MDS가 노드를 쫓아내면, 기본 마운트는 다시 이어져도 끝까지 `EACCES`다(§7). 붙이면 곧바로 다시 읽고 쓴다. 쫓겨날 때
+  열려 있던 파일은 `EBADF`이고 아직 못 보낸 쓰기는 버려진다: 그 VM은 디스크 오류를 보고 멈추며, 다시 켜면 된다.
 - 마운트 확인·뒤로 미루기·멈춘 마운트 다루기는 NFS의 것을 함께 쓴다(mountinfo의 종류에 `ceph`를 더함).
 - 사용량은 `statfs`. 풀의 정체(`pool_identity`)는 `cephfs://<fsid>/<fs>/<경로>`.
 - VM 디스크도 둘 수 있다(qcow2). 화면은 같은 Ceph의 RBD 풀이 있으면 그것을 먼저 권한다: 파일 시스템 한 겹이 더 있어 느리다.
@@ -181,6 +184,8 @@ Docker(커널 6.1.30)의 Rocky 10 컨테이너에 진짜 Ceph 19.2.9: mon·mgr �
 | 100 MiB 제한에 200 MiB 쓰기(상위 폴더를 마운트) | 101 MiB에서 멈춤 |
 | `df`(상위 폴더를 마운트) | 폴더의 제한이 아니라 파일 시스템 전체 크기가 보임 |
 | `.snap` | 만들기·읽기 전용·지우기 됨 |
+| `conf=`과 `secretfile=`로 마운트 | 됨. 키가 틀리거나 없을 때와 파일 시스템 이름이 틀릴 때 모두 `no mds (Metadata Server) is up`(rc 32), 없는 경로는 `mount error 2` |
+| MDS가 클라이언트를 쫓아냄 | 기본 마운트는 계속 `EACCES`. `recover_session=clean`은 새로 연 파일을 곧바로 읽고 씀. 쫓겨나기 전에 연 파일은 `EBADF`. `umount`는 둘 다 됨 |
 | active MDS 정상 종료 | 쓰기가 3.1초 멈춤 |
 | active MDS 강제 종료 | 쓰기가 14~15초 멈춤(`mds_beacon_grace` 15초). `allow_standby_replay`를 켜도 비슷함 → 켜지 않음. 한 번은 45초(재현 안 됨, 까닭 모름) |
 

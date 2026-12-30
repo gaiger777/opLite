@@ -94,7 +94,7 @@ impl Adapter for VolumeAdapter {
                     .and_then(|d| d.spec.pointer("/backend/kind"))
                     .and_then(Value::as_str);
                 match backend {
-                    Some("dir" | "nfs") | None => json!("qcow2"),
+                    Some("dir" | "nfs" | "cephfs") | None => json!("qcow2"),
                     Some("lvm-shared") if lvm_shared_qcow2(&state.cluster)? => json!("qcow2"),
                     Some(_) => json!("raw"),
                 }

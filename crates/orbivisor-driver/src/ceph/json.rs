@@ -922,6 +922,7 @@ pub fn report(input: &ReportInput<'_>, pools: &[(String, String)]) -> Result<Cep
         recovery: status.recovery,
         usage: df.usage,
         pools,
+        fs: None,
         read_at: 0,
         via: uuid::Uuid::nil(),
     })

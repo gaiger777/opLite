@@ -551,7 +551,10 @@ pub(crate) fn block_snapshot_kind(pool: &StoragePool) -> Option<&'static str> {
         PoolBackend::LvmThin { .. } => Some("lvm-thin"),
         PoolBackend::Zfs { .. } => Some("zfs"),
         PoolBackend::Rbd { .. } => Some("rbd"),
-        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } | PoolBackend::LvmShared { .. } => None,
+        PoolBackend::Dir { .. }
+        | PoolBackend::Nfs { .. }
+        | PoolBackend::Cephfs { .. }
+        | PoolBackend::LvmShared { .. } => None,
     }
 }
 

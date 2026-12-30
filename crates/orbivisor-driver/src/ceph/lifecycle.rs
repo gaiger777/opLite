@@ -56,6 +56,14 @@ impl CephHost {
                 }
                 self.check(&["mon", "ok-to-stop", name]).await
             }
+            CephAdminOp::MdsOkToStop { name } => {
+                if !super::maintenance::valid_ceph_name(name) {
+                    return Err(CephError::Command(format!(
+                        "invalid metadata server name {name:?}"
+                    )));
+                }
+                self.check(&["mds", "ok-to-stop", name]).await
+            }
         }
     }
 

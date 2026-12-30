@@ -871,19 +871,27 @@ impl State {
         match &pool.spec.backend {
             PoolBackend::Dir { path } => self.dir_pending(path.clone()),
             PoolBackend::Nfs { .. } if !self.linux => unsupported("nfs"),
-            PoolBackend::Nfs { .. } => {
+            PoolBackend::Cephfs { .. } if !self.linux => unsupported("cephfs"),
+            PoolBackend::Nfs { .. } | PoolBackend::Cephfs { .. } => {
                 // mountinfo는 실제 경로를 적는다.
                 let root = std::fs::canonicalize(&self.config.mount_root)
                     .unwrap_or_else(|_| self.config.mount_root.clone());
                 let dir = root.join(pool.id.to_string());
                 match std::fs::read_to_string(self.config.net.proc.join("self/mountinfo")) {
                     Ok(text)
-                        if orbivisor_driver::mounts::nfs_mount_points(&text).contains(&dir) =>
+                        if orbivisor_driver::mounts::pool_mount_points(&text).contains(&dir) =>
                     {
                         self.dir_pending(dir)
                     }
                     Ok(_) => {
-                        Pending::Done(CheckState::Failing, Some("nfs pool is not mounted".into()))
+                        let kind = match pool.spec.backend {
+                            PoolBackend::Cephfs { .. } => "cephfs",
+                            _ => "nfs",
+                        };
+                        Pending::Done(
+                            CheckState::Failing,
+                            Some(format!("{kind} pool is not mounted")),
+                        )
                     }
                     Err(e) => Pending::Done(
                         CheckState::Failing,

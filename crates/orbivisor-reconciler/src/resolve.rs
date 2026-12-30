@@ -824,7 +824,7 @@ impl<'a> DiskLookup<'a> {
         let image = volume_secret(self.keys, volume)?;
         let file_pool = matches!(
             pool.spec.backend,
-            PoolBackend::Dir { .. } | PoolBackend::Nfs { .. }
+            PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } | PoolBackend::Cephfs { .. }
         );
         let backing = match volume.spec.base.filter(|_| file_pool) {
             Some(base) => match self.cluster.get::<VolumeSpec>(base)? {
@@ -962,6 +962,12 @@ impl<'a> DiskLookup<'a> {
             match pool.spec.backend {
                 PoolBackend::Nfs { .. } => {
                     return Err(ResolveError::NfsUnsupported(pool_name.to_string()));
+                }
+                PoolBackend::Cephfs { .. } => {
+                    return Err(ResolveError::PoolUnsupported(
+                        pool_name.to_string(),
+                        "cephfs pools are not supported on macOS",
+                    ));
                 }
                 PoolBackend::LvmThin { .. } => {
                     return Err(ResolveError::PoolUnsupported(

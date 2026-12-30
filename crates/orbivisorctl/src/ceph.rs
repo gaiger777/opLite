@@ -1394,6 +1394,7 @@ mod tests {
                     ..Default::default()
                 },
             ],
+            fs: None,
             read_at: 1_000,
             via: uuid::Uuid::nil(),
         }

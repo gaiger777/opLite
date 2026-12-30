@@ -537,6 +537,7 @@ impl LvmThinStorage {
             PoolBackend::LvmThin { vg, thinpool } => Ok((vg, thinpool)),
             PoolBackend::Dir { .. }
             | PoolBackend::Nfs { .. }
+            | PoolBackend::Cephfs { .. }
             | PoolBackend::Zfs { .. }
             | PoolBackend::Rbd { .. }
             | PoolBackend::LvmShared { .. } => {
@@ -1565,6 +1566,7 @@ impl LvmSharedStorage {
             PoolBackend::LvmShared { vg, .. } => Ok(vg),
             PoolBackend::Dir { .. }
             | PoolBackend::Nfs { .. }
+            | PoolBackend::Cephfs { .. }
             | PoolBackend::LvmThin { .. }
             | PoolBackend::Zfs { .. }
             | PoolBackend::Rbd { .. } => {

@@ -402,6 +402,22 @@ pub enum TaskOp {
         #[cfg_attr(feature = "openapi", schema(default))]
         force: bool,
     },
+    /// 이 노드에 Ceph MDS(파일 시스템의 메타데이터 서버)를 더한다(계획 194). 대상은 `Ceph` 리소스다. 기능 `ceph-fs`.
+    CephMdsAdd,
+    /// 이 노드의 Ceph MDS를 뺀다(계획 194). 대상은 `Ceph` 리소스다.
+    CephMdsRemove,
+    /// CephFS 파일 시스템 `name`과 그 풀(`{name}-meta`, `{name}-data`)을 복제 수 `size`로 만들어 스토리지 풀 `name`으로
+    /// 등록한다(계획 194, mon 노드에서 돈다). `policy`는 복제 정책만(이레이저 코딩 없음). 대상은 `Ceph` 리소스다.
+    CephFsCreate {
+        name: String,
+        size: u8,
+        #[serde(
+            default,
+            skip_serializing_if = "crate::ceph::CephPoolPolicy::is_default"
+        )]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        policy: crate::ceph::CephPoolPolicy,
+    },
     /// 템플릿(대상 VM)을 보통 VM으로 되돌린다(계획 58): 디스크마다 기반 스냅샷을 풀고 마지막에 `template: false`를
     /// 쓴다. VM의 노드에서 돈다.
     VmUntemplate,
@@ -746,7 +762,21 @@ impl TaskOp {
                 | TaskOp::CephCrushSync { .. }
                 | TaskOp::CephKeyRotate { .. }
                 | TaskOp::CephKeyRevoke { .. }
+                | TaskOp::CephMdsAdd
+                | TaskOp::CephMdsRemove
+                | TaskOp::CephFsCreate { .. }
         )
+    }
+
+    /// CephFS(계획 194, `node::CEPH_FS`)를 모르는 노드가 풀지 못하는 Ceph Task인지
+    pub fn needs_ceph_fs(&self) -> bool {
+        match self {
+            TaskOp::CephMdsAdd | TaskOp::CephMdsRemove | TaskOp::CephFsCreate { .. } => true,
+            TaskOp::CephNodeRestart { daemons, .. } => {
+                daemons.contains(&crate::ceph::CephDaemon::Mds)
+            }
+            _ => false,
+        }
     }
 
     /// 클라이언트 키 교체(계획 131-3, `node::CEPH_KEY_ROTATION`)를 모르는 노드가 풀지 못하는 Task인지
@@ -2091,12 +2121,48 @@ mod tests {
                 TaskOp::CephKeyRevoke { force: false },
                 serde_json::json!({ "kind": "ceph-key-revoke" }),
             ),
+            (
+                TaskOp::CephMdsAdd,
+                serde_json::json!({ "kind": "ceph-mds-add" }),
+            ),
+            (
+                TaskOp::CephMdsRemove,
+                serde_json::json!({ "kind": "ceph-mds-remove" }),
+            ),
+            (
+                TaskOp::CephFsCreate {
+                    name: "files".into(),
+                    size: 3,
+                    policy: Default::default(),
+                },
+                serde_json::json!({ "kind": "ceph-fs-create", "name": "files", "size": 3 }),
+            ),
+            (
+                TaskOp::CephFsCreate {
+                    name: "files".into(),
+                    size: 2,
+                    policy: crate::ceph::CephPoolPolicy {
+                        device_class: Some("ssd".into()),
+                        ..Default::default()
+                    },
+                },
+                serde_json::json!({ "kind": "ceph-fs-create", "name": "files", "size": 2,
+                                    "policy": { "device_class": "ssd" } }),
+            ),
         ] {
             assert_eq!(serde_json::to_value(&op).unwrap(), json);
             assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), op);
             assert!(op.is_ceph(), "{op:?}");
         }
         assert!(!TaskOp::VmHotplug.is_ceph());
+        // 계획 194: MDS를 다시 켜는 걸음은 옛 노드가 풀지 못한다.
+        let restart = |daemon| TaskOp::CephNodeRestart {
+            daemons: vec![daemon],
+            upgrade: false,
+        };
+        assert!(restart(crate::ceph::CephDaemon::Mds).needs_ceph_fs());
+        assert!(!restart(crate::ceph::CephDaemon::Osd).needs_ceph_fs());
+        assert!(TaskOp::CephMdsAdd.needs_ceph_fs() && !TaskOp::CephMgrAdd.needs_ceph_fs());
         assert!(!TaskOp::NodeUpgrade.is_ceph());
         // 계획 131-2: 랙·줄·방 장애 영역은 옛 노드가 풀지 못한다.
         let change = |domain| TaskOp::CephPoolChange {

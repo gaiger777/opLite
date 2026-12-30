@@ -580,7 +580,9 @@ fn backend_kind(backend: &PoolBackend) -> String {
 /// 연결 복제 볼륨의 형식: 파일 풀(dir, NFS)은 qcow2 겹층, 블록 풀은 raw 네이티브 복제다.
 fn linked_format(pool: &StoragePool) -> ImageFormat {
     match pool.spec.backend {
-        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } => ImageFormat::Qcow2,
+        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } | PoolBackend::Cephfs { .. } => {
+            ImageFormat::Qcow2
+        }
         _ => ImageFormat::Raw,
     }
 }

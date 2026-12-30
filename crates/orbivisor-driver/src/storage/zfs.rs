@@ -574,6 +574,7 @@ impl ZfsStorage {
             PoolBackend::Zfs { dataset } => Ok(dataset),
             PoolBackend::Dir { .. }
             | PoolBackend::Nfs { .. }
+            | PoolBackend::Cephfs { .. }
             | PoolBackend::LvmThin { .. }
             | PoolBackend::Rbd { .. }
             | PoolBackend::LvmShared { .. } => {

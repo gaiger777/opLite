@@ -1895,7 +1895,7 @@ fn pool_set_summary(set: &PoolSet) -> String {
 }
 
 #[derive(Args)]
-#[command(group(ArgGroup::new("kind").required(true).args(["path", "nfs", "lvm_thin", "zfs", "rbd", "lvm_shared"])))]
+#[command(group(ArgGroup::new("kind").required(true).args(["path", "nfs", "lvm_thin", "zfs", "rbd", "lvm_shared", "cephfs"])))]
 struct PoolCreate {
     name: String,
     /// 풀 디렉터리(절대 경로)
@@ -1918,11 +1918,21 @@ struct PoolCreate {
     #[arg(long, value_parser = parse_rbd, conflicts_with_all = ["path", "nfs", "nfs_options", "lvm_thin", "zfs", "shared"])]
     rbd: Option<RbdSource>,
     /// RBD 풀에 사용할 Ceph 클라이언트 id(`client.` 없이). 생략하면 admin.
-    #[arg(long, requires = "rbd", conflicts_with_all = ["path", "nfs", "lvm_thin", "zfs"])]
+    #[arg(long, requires = "rbd", conflicts_with_all = ["path", "nfs", "lvm_thin", "zfs", "cephfs"])]
     rbd_user: Option<String>,
     /// RBD 풀에 사용할 ceph.conf 절대 경로. 생략하면 Ceph 기본(/etc/ceph/ceph.conf).
-    #[arg(long, requires = "rbd", conflicts_with_all = ["path", "nfs", "lvm_thin", "zfs"])]
+    #[arg(long, requires = "rbd", conflicts_with_all = ["path", "nfs", "lvm_thin", "zfs", "cephfs"])]
     rbd_conf: Option<String>,
+    /// CephFS 파일 시스템과 풀로 사용할 디렉터리 `FS[:/PATH]`. 노드마다 마운트하는 공유 풀이다.
+    #[arg(long, value_parser = parse_cephfs, value_name = "FS[:/PATH]", conflicts_with_all = ["path", "nfs", "nfs_options", "lvm_thin", "zfs", "rbd", "lvm_shared", "shared"])]
+    cephfs: Option<CephfsSource>,
+    /// CephFS 풀에 사용할 Ceph 클라이언트 id(`client.` 없이). 생략하면 admin.
+    #[arg(long, requires = "cephfs", conflicts_with_all = ["path", "nfs", "lvm_thin", "zfs", "rbd", "lvm_shared"])]
+    cephfs_user: Option<String>,
+    /// CephFS 풀에 사용할 ceph.conf 절대 경로. 생략하면 Ceph 기본(/etc/ceph/ceph.conf). 키는 같은 디렉터리의
+    /// `ceph.client.USER.secret`이 있으면 거기서, 없으면 키링에서 읽는다.
+    #[arg(long, requires = "cephfs", conflicts_with_all = ["path", "nfs", "lvm_thin", "zfs", "rbd", "lvm_shared"])]
+    cephfs_conf: Option<String>,
     /// 관리자가 준비한 공유 VG(lvmlockd). 항상 공유 풀이고 볼륨은 raw thick LV만 저장한다.
     #[arg(long, conflicts_with_all = ["path", "nfs", "nfs_options", "lvm_thin", "zfs", "rbd", "rbd_user", "rbd_conf", "shared"])]
     lvm_shared: Option<String>,
@@ -1943,13 +1953,13 @@ struct PoolCreate {
     #[command(flatten)]
     nvme: crate::san::NvmeArgs,
     /// `--path`가 모든 노드가 같은 데이터를 보는 공유 스토리지(외부에서 마운트한 공유 디렉터리)다.
-    /// NFS·RBD·공유 LVM 풀은 항상 공유다.
+    /// NFS·CephFS·RBD·공유 LVM 풀은 항상 공유다.
     #[arg(long, requires = "path", conflicts_with = "nfs")]
     shared: bool,
     /// 이 풀을 사용할 수 있는 노드 id. 생략하면 모든 노드.
     #[arg(long = "node")]
     nodes: Vec<String>,
-    /// VM 백업을 저장하는 풀로 표시한다. 디렉터리·NFS 풀만 된다.
+    /// VM 백업을 저장하는 풀로 표시한다. 디렉터리·NFS·CephFS 풀만 된다.
     #[arg(long, conflicts_with_all = ["lvm_thin", "zfs", "rbd", "lvm_shared"])]
     backups: bool,
     /// 백업 잠금 정책(계획 78): 이 풀의 백업은 생성 후 이 일수(1~3650) 동안 누구도 삭제할 수 없다. 이후에는 늘리기만 된다.
@@ -1963,7 +1973,7 @@ struct PoolCreate {
     wipe_on_delete: Option<WipeOnDelete>,
 }
 
-/// `pool create`의 요청 본문. NFS·RBD·공유 LVM 풀의 `shared`는 적지 않는다(서버가 늘 공유로 둔다). CHAP 자격(비밀을 읽어야
+/// `pool create`의 요청 본문. NFS·CephFS·RBD·공유 LVM 풀의 `shared`는 적지 않는다(서버가 늘 공유로 둔다). CHAP 자격(비밀을 읽어야
 /// 함)은 [`chap_body`]가 따로 넣는다.
 fn pool_create_body(args: PoolCreate) -> Value {
     let PoolCreate {
@@ -1976,6 +1986,9 @@ fn pool_create_body(args: PoolCreate) -> Value {
         rbd,
         rbd_user,
         rbd_conf,
+        cephfs,
+        cephfs_user,
+        cephfs_conf,
         lvm_shared,
         iscsi_portal,
         iscsi_target,
@@ -2012,7 +2025,13 @@ fn pool_create_body(args: PoolCreate) -> Value {
             });
             json!({ "kind": "lvm-shared", "vg": vg, "iscsi": iscsi })
         }
-        (None, None, None, None, None) => json!({ "kind": "dir", "path": path }),
+        (None, None, None, None, None) => match cephfs {
+            Some(c) => json!({
+                "kind": "cephfs", "fs": c.fs, "path": c.path,
+                "user": cephfs_user, "conf": cephfs_conf
+            }),
+            None => json!({ "kind": "dir", "path": path }),
+        },
     };
     let mut spec = json!({ "backend": backend, "nodes": nodes });
     if shared {
@@ -2098,6 +2117,28 @@ fn parse_rbd(s: &str) -> Result<RbdSource, String> {
     Ok(RbdSource {
         pool: pool.into(),
         namespace: namespace.map(Into::into),
+    })
+}
+
+/// `--cephfs`로 받은 파일 시스템 이름과 그 안의 디렉터리
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CephfsSource {
+    fs: String,
+    path: Option<String>,
+}
+
+/// `files`, `files:/vms`처럼 쓴다. 이름 규칙의 나머지 검사는 API가 한다.
+fn parse_cephfs(s: &str) -> Result<CephfsSource, String> {
+    let (fs, path) = match s.split_once(':') {
+        Some((fs, path)) => (fs, Some(path)),
+        None => (s, None),
+    };
+    if fs.is_empty() || path.is_some_and(|p| !p.starts_with('/')) {
+        return Err(format!("invalid cephfs source {s:?}: use FS or FS:/PATH"));
+    }
+    Ok(CephfsSource {
+        fs: fs.into(),
+        path: path.map(Into::into),
     })
 }
 
@@ -13871,6 +13912,9 @@ fn pool_location(pool: &Value) -> String {
             None => cell(&b["pool"]),
         };
     }
+    if b["kind"] == "cephfs" {
+        return format!("{}:{}", cell(&b["fs"]), b["path"].as_str().unwrap_or("/"));
+    }
     if let Some(vg) = b["vg"].as_str() {
         return format!("{vg}/{}", cell(&b["thinpool"]));
     }
@@ -17700,6 +17744,71 @@ mod tests {
     }
 
     #[test]
+    fn creates_a_cephfs_pool() {
+        let create = |args: &[&str]| {
+            let mut argv = vec!["oplctl", "pool", "create", "files"];
+            argv.extend_from_slice(args);
+            Cli::try_parse_from(argv).map(|cli| match cli.cmd {
+                Cmd::Pool {
+                    cmd: PoolCmd::Create(c),
+                } => pool_create_body(*c),
+                _ => unreachable!(),
+            })
+        };
+        assert_eq!(
+            create(&["--cephfs", "files"]).unwrap()["spec"],
+            json!({
+                "backend": {
+                    "kind": "cephfs", "fs": "files", "path": null, "user": null, "conf": null
+                },
+                "nodes": []
+            })
+        );
+        assert_eq!(
+            create(&[
+                "--cephfs",
+                "files:/vms",
+                "--cephfs-user",
+                "opl",
+                "--cephfs-conf",
+                "/etc/ceph/x.conf",
+                "--backups"
+            ])
+            .unwrap()["spec"],
+            json!({
+                "backend": {
+                    "kind": "cephfs", "fs": "files", "path": "/vms",
+                    "user": "opl", "conf": "/etc/ceph/x.conf"
+                },
+                "nodes": [],
+                "backups": true
+            })
+        );
+        // 다른 종류·--shared(항상 공유)와 함께 사용할 수 없고, 사용자·conf는 --cephfs와 함께만 사용한다.
+        for args in [
+            &["--cephfs", "files", "--path", "/srv/pool"][..],
+            &["--cephfs", "files", "--nfs", "nas:/srv/vm"],
+            &["--cephfs", "files", "--rbd", "rbd"],
+            &["--cephfs", "files", "--rbd-user", "opl"],
+            &["--cephfs", "files", "--lvm-shared", "san"],
+            &["--cephfs", "files", "--shared"],
+            &["--path", "/srv/pool", "--cephfs-user", "opl"],
+            &[
+                "--path",
+                "/srv/pool",
+                "--cephfs-conf",
+                "/etc/ceph/ceph.conf",
+            ],
+            &["--cephfs"],
+            &["--cephfs", ""],
+            &["--cephfs", ":/vms"],
+            &["--cephfs", "files:vms"],
+        ] {
+            assert!(create(args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
     fn parses_lvm_shared_pool_create() {
         let create = |args: &[&str]| {
             let mut argv = vec!["oplctl", "pool", "create", "san"];
@@ -18253,6 +18362,7 @@ mod tests {
             assert_eq!(pool_volume_format(&pool("rbd"), qcow2_ok), Format::Raw);
             assert_eq!(pool_volume_format(&pool("dir"), qcow2_ok), Format::Qcow2);
             assert_eq!(pool_volume_format(&pool("nfs"), qcow2_ok), Format::Qcow2);
+            assert_eq!(pool_volume_format(&pool("cephfs"), qcow2_ok), Format::Qcow2);
         }
         // 계획 91-2: 공유 LVM은 모든 노드가 LV 위 qcow2를 알 때만 qcow2다.
         assert_eq!(pool_volume_format(&pool("lvm-shared"), false), Format::Raw);
@@ -18564,6 +18674,28 @@ mod tests {
         assert_eq!(
             describe_pool(&opl),
             "pool: opl\nkind: rbd\nlocation: rbd/opl\nuser: opl\nconf: /etc/ceph/opl.conf\n\
+             shared: true\n"
+        );
+        // CephFS 풀의 위치는 `FS:/PATH`
+        let files = json!({
+            "id": "id-files",
+            "name": "files",
+            "spec": {
+                "backend": {
+                    "kind": "cephfs", "fs": "files", "path": null, "user": "opl",
+                    "conf": "/etc/ceph/opl.conf"
+                },
+                "nodes": [],
+                "shared": true,
+            },
+        });
+        assert_eq!(
+            pool_row(&files, &nodes),
+            ["files", "cephfs", "files:/", "all", "0/5"]
+        );
+        assert_eq!(
+            describe_pool(&files),
+            "pool: files\nkind: cephfs\nlocation: files:/\nuser: opl\nconf: /etc/ceph/opl.conf\n\
              shared: true\n"
         );
         // 공유 LVM 풀의 위치는 `VG`, iSCSI면 `VG @ PORTAL TARGET`
