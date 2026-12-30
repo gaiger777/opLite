@@ -140,15 +140,72 @@
       "sentence_other": "{{kind}} 영역 {{name}} — 그룹 {{count}}개를 역할에 매핑합니다.",
       "kindLine": {
         "ldap": "Active Directory·OpenLDAP 같은 사내 디렉터리.",
-        "oidc": "Keycloak·Azure AD·Google 같은 로그인 서비스."
+        "oidc": "Keycloak·Azure AD·Google 같은 로그인 서비스.",
+        "saml": "ADFS·Entra ID·Okta 같은 SAML 2.0 로그인 서비스."
       },
       "kindWhen": {
         "ldap": "사용자가 여기서 디렉터리 비밀번호로 로그인할 때.",
-        "oidc": "브라우저를 회사 로그인 화면으로 이동시켜야 할 때."
-      }
+        "oidc": "브라우저를 회사 로그인 화면으로 이동시켜야 할 때.",
+        "saml": "회사 로그인 서비스가 SAML만 지원하거나 SAML을 표준으로 사용할 때."
+      },
+      "createSamlTitle": "SAML 영역 생성",
+      "metadata": "IdP 메타데이터(XML)",
+      "metadataHint": "IdP에서 다운로드한 메타데이터 XML을 붙여넣으세요. entity ID·로그인 주소·서명 인증서를 자동으로 읽습니다. 없으면 아래에 직접 입력합니다.",
+      "metadataEdit": "새 메타데이터를 붙여넣으면 IdP의 entity ID·로그인 주소·서명 인증서가 모두 변경됩니다. 비워 두면 유지됩니다.",
+      "metadataEntered": "메타데이터 입력됨",
+      "idpEntityId": "IdP entity ID",
+      "idpEntityIdHelp": "IdP 설정에 표시된 entity ID(Issuer)를 그대로 입력하세요.",
+      "ssoUrl": "로그인 URL",
+      "ssoUrlHelp": "IdP의 SAML 로그인 주소입니다(HTTP-Redirect, https://로 시작).",
+      "certificates": "서명 인증서(PEM)",
+      "certificatesHelp": "IdP가 응답에 서명하는 인증서입니다. 4개까지 이어서 붙여넣을 수 있습니다. IdP가 인증서를 교체하기 전에 새 인증서를 함께 등록해 두면 로그인이 중단되지 않습니다.",
+      "sp": "서비스 공급자(SP)",
+      "spDefault": "기본 entity ID",
+      "spEntityId": "서비스 공급자 entity ID",
+      "spEntityIdHelp": "비워 두면 영역마다 다른 기본값을 사용합니다. 기본값은 영역을 생성한 후 이 화면과 메타데이터에 표시됩니다.",
+      "spEntityIdSaved": "비워 두면 {{id}}을(를) 사용합니다. IdP에 등록한 값과 같아야 합니다.",
+      "acsUrl": "ACS URL",
+      "acsUrlHelp": "IdP가 로그인 응답을 보내는 주소입니다. 로그인에 사용하는 노드 주소마다 따로 등록하세요.",
+      "copyAcsUrl": "ACS URL 복사",
+      "spMetadataUrl": "메타데이터 URL",
+      "spMetadataUrlHelp": "영역을 생성한 후 이 주소를 IdP에 입력하면 entity ID와 ACS URL이 자동으로 등록됩니다.",
+      "copySpMetadataUrl": "메타데이터 URL 복사",
+      "usernameAttribute": "사용자 이름 속성",
+      "usernameAttributeHelp": "로그인 이름으로 사용할 속성입니다. 비워 두면 NameID를 사용합니다. SCIM을 사용하면 SCIM의 userName과 같은 값이어야 합니다.",
+      "groupsAttribute": "그룹 속성",
+      "groupsAttributeHelp": "사용자의 그룹 목록이 들어 있는 속성입니다(보통 groups). SCIM을 사용하면 그룹은 SCIM에서 가져옵니다."
     },
     "group": {
       "title": "새 그룹"
+    },
+    "scim": {
+      "title": "영역 {{name}} 프로비저닝(SCIM)",
+      "description": "IdP가 이 영역의 사용자와 그룹을 자동으로 등록·변경·비활성화합니다. IdP에서 사용자를 비활성화하면 그 사용자의 세션과 API 토큰이 즉시 중지됩니다.",
+      "on": "활성",
+      "off": "비활성",
+      "url": "SCIM URL",
+      "copyUrl": "SCIM URL 복사",
+      "lastRequest": "마지막 요청",
+      "noRequest": "요청 없음",
+      "users": "사용자",
+      "userCount_one": "{{count}}명(비활성 {{disabled}}명)",
+      "userCount_other": "{{count}}명(비활성 {{disabled}}명)",
+      "blocked_one": "IdP가 등록하지 않아 로그인할 수 없는 사용자 {{count}}명:",
+      "blocked_other": "IdP가 등록하지 않아 로그인할 수 없는 사용자 {{count}}명:",
+      "willBlock_one": "SCIM을 활성화하면 IdP가 등록할 때까지 로그인할 수 없는 사용자 {{count}}명:",
+      "willBlock_other": "SCIM을 활성화하면 IdP가 등록할 때까지 로그인할 수 없는 사용자 {{count}}명:",
+      "tokens": "SCIM 토큰",
+      "createToken": "토큰 생성",
+      "enableHint": "첫 토큰을 생성하면 SCIM이 활성화됩니다. 그때부터 IdP가 등록한 사용자만 로그인할 수 있고, 역할은 SCIM 그룹에 따라 지정됩니다.",
+      "rotateHint": "토큰은 2개까지 둘 수 있습니다. 새 토큰을 IdP에 등록한 후 이전 토큰을 삭제하면 중단 없이 교체됩니다.",
+      "deleteTitle": "SCIM 토큰을 삭제할까요?",
+      "deleteDescription": "이 토큰을 사용하는 IdP는 더 이상 사용자와 그룹을 변경할 수 없습니다.",
+      "deleteLastDescription": "마지막 토큰이므로 SCIM이 비활성화됩니다. 사용자와 역할은 유지되고, 다음 로그인부터는 로그인할 때 받은 그룹으로 역할을 지정합니다. IdP가 비활성화한 사용자는 계속 로그인할 수 없습니다.",
+      "deleted": "SCIM 토큰을 삭제했습니다.",
+      "groups": "SCIM 그룹",
+      "group": "그룹",
+      "members": "구성원",
+      "unmapped": "매핑 없음"
     }
   }
 }

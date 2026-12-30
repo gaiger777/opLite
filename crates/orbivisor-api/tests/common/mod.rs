@@ -18,6 +18,7 @@ pub mod ldap;
 pub mod mcp;
 pub mod openai;
 pub mod promtext;
+pub mod saml;
 pub mod tunnel;
 pub mod usb;
 pub mod ustar;
@@ -288,6 +289,7 @@ impl Env {
                 subject: None,
                 external_groups: vec![],
                 password: Default::default(),
+                scim: None,
             },
         );
         cluster.create(&admin).await.unwrap();

@@ -332,17 +332,20 @@ fn all_nodes_know(cluster: &Cluster) -> bool {
     crate::cluster::missing_feature(cluster, TWO_FACTOR).is_ok_and(|m| m.is_empty())
 }
 
-/// OIDC 영역의 사용자(IdP가 MFA를 맡는다)
-fn oidc_user(cluster: &Cluster, user: &User) -> Result<bool, ApiError> {
+/// OIDC·SAML 영역의 사용자(IdP가 MFA를 맡는다)
+fn sso_user(cluster: &Cluster, user: &User) -> Result<bool, ApiError> {
     let Some(realm) = &user.spec.realm else {
         return Ok(false);
     };
-    Ok(cluster
-        .get_by_name::<RealmSpec>(realm)?
-        .is_some_and(|r| matches!(r.spec.backend, RealmBackend::Oidc(_))))
+    Ok(cluster.get_by_name::<RealmSpec>(realm)?.is_some_and(|r| {
+        matches!(
+            r.spec.backend,
+            RealmBackend::Oidc(_) | RealmBackend::Saml(_)
+        )
+    }))
 }
 
-/// 정책이 이 사용자에게 2단계 인증을 요구한다(OIDC 사용자는 아니다). 정책이 `admin`을 요구하면 grant로 관리 권한
+/// 정책이 이 사용자에게 2단계 인증을 요구한다(OIDC·SAML 사용자는 아니다). 정책이 `admin`을 요구하면 grant로 관리 권한
 /// (`cluster.admin` 또는 어디서든 `permission.modify` — 남에게 권한을 줄 수 있다)을 받은 사용자도 요구한다(리뷰 1).
 fn required(state: &AppState, user: &User) -> Result<bool, ApiError> {
     let cluster = &state.cluster;
@@ -360,7 +363,7 @@ fn required(state: &AppState, user: &User) -> Result<bool, ApiError> {
         })?;
         Ok(index.anywhere(Privilege::ClusterAdmin) || index.anywhere(Privilege::PermissionModify))
     };
-    Ok((by_role || by_grant()?) && !oidc_user(cluster, user)?)
+    Ok((by_role || by_grant()?) && !sso_user(cluster, user)?)
 }
 
 /// 둘째 단계 시도 하나를 Raft에 센다(확인 전에, 모든 노드를 합쳐). 막혀 있으면 429 `too_many_attempts`.
@@ -966,14 +969,14 @@ fn user_of(state: &AppState, principal: &Principal) -> Result<User, ApiError> {
         .ok_or_else(ApiError::unauthorized)
 }
 
-/// 쓰기 앞: 모든 노드가 `two-factor`를 알고, 범위 토큰이 아니고, OIDC 사용자가 아니다.
+/// 쓰기 앞: 모든 노드가 `two-factor`를 알고, 범위 토큰이 아니고, OIDC·SAML 사용자가 아니다.
 fn may_change(state: &AppState, principal: &Principal) -> Result<User, ApiError> {
     crate::cluster::require_feature(&state.cluster, TWO_FACTOR)?;
     not_scoped(state, principal)?;
     let user = user_of(state, principal)?;
-    if oidc_user(&state.cluster, &user)? {
+    if sso_user(&state.cluster, &user)? {
         return Err(ApiError::bad_request(
-            "users of an OIDC realm use the multi-factor authentication of their identity provider",
+            "users of a single sign-on realm use the multi-factor authentication of their identity provider",
         ));
     }
     Ok(user)
@@ -1618,7 +1621,7 @@ pub(crate) fn enabled_users(
         .collect())
 }
 
-/// 정책 검사(설정 PATCH): 스펙 검증과 영역(`local` 말고는 있는 LDAP 영역이어야 한다. OIDC는 IdP가 MFA를 맡는다).
+/// 정책 검사(설정 PATCH): 스펙 검증과 영역(`local` 말고는 있는 LDAP 영역이어야 한다. OIDC·SAML은 IdP가 MFA를 맡는다).
 pub(crate) fn check_policy(cluster: &Cluster, policy: &TwoFactorPolicy) -> Result<(), ApiError> {
     policy
         .validate()
@@ -1632,9 +1635,9 @@ pub(crate) fn check_policy(cluster: &Cluster, policy: &TwoFactorPolicy) -> Resul
             None => {
                 return Err(ApiError::bad_request(format!("unknown realm {realm:?}")));
             }
-            Some(r) if matches!(r.spec.backend, RealmBackend::Oidc(_)) => {
+            Some(r) if !matches!(r.spec.backend, RealmBackend::Ldap(_)) => {
                 return Err(ApiError::bad_request(format!(
-                    "realm {realm} is an OIDC realm; its identity provider handles multi-factor authentication"
+                    "realm {realm} is a single sign-on realm; its identity provider handles multi-factor authentication"
                 )));
             }
             Some(_) => {}

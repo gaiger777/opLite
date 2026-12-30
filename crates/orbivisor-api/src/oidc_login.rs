@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use orbivisor_types::audit::AuditAuth;
 use orbivisor_types::auth::{User, external_name_oidc};
-use orbivisor_types::realm::{OidcRealm, RealmBackend, RealmSpec, RoleMapping};
+use orbivisor_types::realm::{OidcRealm, Realm, RealmBackend, RealmSpec};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use utoipa::IntoParams;
@@ -35,30 +35,45 @@ const STATE_COOKIE_PATH: &str = "/api/v1/auth/oidc";
 
 /// 로그인 화면에 알리는 실패 코드
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Code {
+pub(crate) enum Code {
     SsoFailed,
     NoRole,
     RealmUnavailable,
+    /// SCIM을 켠 영역인데 IdP가 이 사용자를 넣지 않았거나 껐다(계획 193).
+    NotProvisioned,
 }
 
 impl Code {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Code::SsoFailed => "sso_failed",
             Code::NoRole => "no_role",
             Code::RealmUnavailable => "realm_unavailable",
+            Code::NotProvisioned => "not_provisioned",
         }
     }
 }
 
 /// 실패 코드와 로그에 남길 원인
 #[derive(Debug)]
-struct Failed {
-    code: Code,
-    reason: String,
+pub(crate) struct Failed {
+    pub(crate) code: Code,
+    pub(crate) reason: String,
 }
 
-fn failed(code: Code, reason: impl Into<String>) -> Failed {
+impl Failed {
+    /// 감사 줄에 남길 글. 프로비저닝되지 않은 사용자면 어느 이름을 받았는지도 적는다: IdP의 두 설정(로그인과 SCIM)이 다른 이름을
+    /// 보내는 일이 가장 흔한 까닭이다.
+    pub(crate) fn audit_detail(&self, realm: &str) -> String {
+        let code = self.code.as_str();
+        match self.code {
+            Code::NotProvisioned => format!("realm={realm} error={code}: {}", self.reason),
+            _ => format!("realm={realm} error={code}"),
+        }
+    }
+}
+
+pub(crate) fn failed(code: Code, reason: impl Into<String>) -> Failed {
     Failed {
         code,
         reason: reason.into(),
@@ -77,12 +92,17 @@ impl From<OidcError> for Failed {
 
 impl From<ApiError> for Failed {
     fn from(e: ApiError) -> Self {
-        failed(Code::SsoFailed, e.message)
+        let code = match e.code {
+            "no_role" => Code::NoRole,
+            "not_provisioned" => Code::NotProvisioned,
+            _ => Code::SsoFailed,
+        };
+        failed(code, e.message)
     }
 }
 
 /// 302 응답과 Set-Cookie들
-fn redirect(location: &str, cookies: impl IntoIterator<Item = HeaderValue>) -> Response {
+pub(crate) fn redirect(location: &str, cookies: impl IntoIterator<Item = HeaderValue>) -> Response {
     let mut response = StatusCode::FOUND.into_response();
     let headers = response.headers_mut();
     match HeaderValue::from_str(location) {
@@ -113,10 +133,15 @@ fn state_cookie(state: &AppState, value: &str, max_age: u64) -> [HeaderValue; 2]
     })
 }
 
-/// 이 요청이 온 주소의 콜백 URI. Host는 믿는 프록시가 알린 `X-Forwarded-Host`일 수 있다. scheme은 믿는
+/// 이 요청이 온 주소에 `path`를 붙인 URI(IdP에 등록하는 것). Host는 믿는 프록시가 알린 `X-Forwarded-Host`일 수 있다. scheme은 믿는
 /// 프록시가 알린 것(`proto`), 없으면 `secure_cookies`면 https, 아니면 http(시험)다.
 /// Host 헤더가 없거나 호스트·포트 글자가 아닌 것이 있으면 None.
-fn redirect_uri(state: &AppState, headers: &HeaderMap, proto: Option<&str>) -> Option<String> {
+pub(crate) fn own_uri(
+    state: &AppState,
+    headers: &HeaderMap,
+    proto: Option<&str>,
+    path: &str,
+) -> Option<String> {
     let host = headers.get(HOST)?.to_str().ok()?;
     if !crate::proxy::valid_host(host) {
         return None;
@@ -126,23 +151,28 @@ fn redirect_uri(state: &AppState, headers: &HeaderMap, proto: Option<&str>) -> O
     } else {
         "http"
     });
-    Some(format!("{scheme}://{host}{CALLBACK_PATH}"))
+    Some(format!("{scheme}://{host}{path}"))
 }
 
-fn no_host() -> ApiError {
+pub(crate) fn no_host() -> ApiError {
     ApiError::bad_request("the request has no valid Host header")
 }
 
-/// 이름의 OIDC 영역: 캐시 키, 설정, 역할 매핑
-fn oidc_realm(state: &AppState, name: &str) -> Result<(RealmKey, OidcRealm, RoleMapping), Failed> {
-    let realm = state
+/// 이름으로 영역을 찾는다.
+pub(crate) fn realm_named(state: &AppState, name: &str) -> Result<Realm, Failed> {
+    state
         .cluster
         .get_by_name::<RealmSpec>(name)
         .map_err(|e| failed(Code::SsoFailed, e.to_string()))?
-        .ok_or_else(|| failed(Code::SsoFailed, format!("there is no realm {name:?}")))?;
-    match realm.spec.backend {
-        RealmBackend::Oidc(oidc) => Ok(((realm.id, realm.revision), oidc, realm.spec.roles)),
-        RealmBackend::Ldap(_) => Err(failed(
+        .ok_or_else(|| failed(Code::SsoFailed, format!("there is no realm {name:?}")))
+}
+
+/// 이름의 OIDC 영역: 캐시 키, 설정, 영역
+fn oidc_realm(state: &AppState, name: &str) -> Result<(RealmKey, OidcRealm, Realm), Failed> {
+    let realm = realm_named(state, name)?;
+    match &realm.spec.backend {
+        RealmBackend::Oidc(oidc) => Ok(((realm.id, realm.revision), oidc.clone(), realm)),
+        RealmBackend::Ldap(_) | RealmBackend::Saml(_) => Err(failed(
             Code::SsoFailed,
             format!("realm {name} is not an OIDC realm"),
         )),
@@ -172,11 +202,11 @@ pub async fn oidc_start(
     proto: Option<Extension<ForwardedProto>>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    if crate::login_policy::check_acknowledged(&state, q.ack == Some(1)).is_err() {
+    if crate::login_policy::check_acknowledged(&state, q.acknowledged()).is_err() {
         return Ok(redirect("/login?error=notice_not_acknowledged", []));
     }
     let proto = proto.map(|Extension(p)| p.0);
-    let redirect_uri = redirect_uri(&state, &headers, proto).ok_or_else(no_host)?;
+    let redirect_uri = own_uri(&state, &headers, proto, CALLBACK_PATH).ok_or_else(no_host)?;
     match begin(&state, &realm, &redirect_uri).await {
         Ok((location, cookie)) => Ok(redirect(
             &location,
@@ -195,6 +225,12 @@ pub async fn oidc_start(
 pub struct StartQuery {
     /// 로그인 경고문에 동의했다(1). 동의를 요구하는 경고문이 있으면 있어야 한다(계획 127).
     ack: Option<u8>,
+}
+
+impl StartQuery {
+    pub(crate) fn acknowledged(&self) -> bool {
+        self.ack == Some(1)
+    }
 }
 
 /// authorization endpoint 주소와 상태 쿠키 값
@@ -276,8 +312,8 @@ pub async fn oidc_callback(
                 AuditAuth::Session,
             );
             audit.detail(format!("realm={} username={username}", login.realm));
-            // IdP에서 돌아온 탐색이라 출처가 없다.
-            let session = crate::users::new_session(&state, &user, false).await?;
+            let session =
+                crate::users::new_session(&state, &user, crate::auth::SESSION_TTL).await?;
             Ok(redirect(
                 "/",
                 session.into_iter().chain(state_cookie(&state, "", 0)),
@@ -320,7 +356,7 @@ fn open_state(
 fn failure(state: &AppState, audit: &AuditNote, realm: Option<&str>, f: Failed) -> Response {
     let realm = realm.unwrap_or("<unknown>");
     tracing::warn!(realm, code = f.code.as_str(), reason = %f.reason, "an OIDC login failed");
-    audit.detail(format!("realm={realm} error={}", f.code.as_str()));
+    audit.detail(f.audit_detail(realm));
     audit.failed();
     redirect(
         &format!("/login?error={}", f.code.as_str()),
@@ -349,7 +385,7 @@ async fn complete(
         .filter(|c| !c.is_empty())
         .ok_or_else(|| failed(Code::SsoFailed, "the callback has no code"))?;
     let realm = login.realm.as_str();
-    let (key, oidc, roles) = oidc_realm(state, realm)?;
+    let (key, oidc, stored) = oidc_realm(state, realm)?;
     // start처럼 discovery 실패(문서가 맞지 않음 포함)는 realm_unavailable
     let discovery = state
         .oidc
@@ -440,22 +476,13 @@ async fn complete(
             format!("the username {username:?} cannot be used: {e}"),
         )
     })?;
-    let role = roles.role_for(&groups).ok_or_else(|| {
-        failed(
-            Code::NoRole,
-            format!("no role is mapped for {name} (groups {groups:?})"),
-        )
-    })?;
     // IdP의 사용자. 이름을 다시 쓴 다른 사람이 이 사용자로 로그인하지 못하게 묶는다.
     let sub = claims
         .get("sub")
         .and_then(Value::as_str)
         .unwrap_or_default();
     let subject = format!("{} {sub}", oidc.issuer);
-    // 외부 사용자는 옛 노드가 모르는 필드(`realm`·`subject`)를 쓴다.
-    crate::cluster::require_current(&state.cluster)?;
-    let user =
-        crate::users::upsert_external(state, &name, realm, role, Some(&subject), &groups).await?;
+    let user = crate::users::external_login(state, &stored, &name, &subject, &groups).await?;
     let username = name[..name.len() - realm.len() - 1].to_string();
     Ok((user, username))
 }

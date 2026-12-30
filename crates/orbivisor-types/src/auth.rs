@@ -77,6 +77,62 @@ pub struct UserSpec {
     /// 채우는 쓰기는 모든 노드가 `login-policy`를 알 때만).
     #[serde(default, skip_serializing_if = "PasswordState::is_empty")]
     pub password: PasswordState,
+    /// SCIM으로 프로비저닝한 외부 사용자(계획 193). 그 밖의 사용자는 None이고 쓰지 않는다(옛 노드가 읽을 수 있게 — 기능
+    /// `saml-scim`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scim: Option<ScimUser>,
+}
+
+impl UserSpec {
+    /// 쓸 수 있는 계정인가. IdP가 끈 SCIM 사용자는 거짓이다: 로그인·세션·API 토큰·권한이 모두 멈춘다.
+    pub fn active(&self) -> bool {
+        self.scim.as_ref().is_none_or(|s| s.active)
+    }
+}
+
+/// IdP가 SCIM으로 넣은 사용자(계획 193). `external_groups`와 `role`은 여기의 그룹과 영역의 역할 매핑에서 끌어낸 값이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScimUser {
+    pub active: bool,
+    /// IdP가 붙인 id
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// 든 SCIM 그룹(`ScimGroup` id, 순서대로 겹침 없이). 멤버십은 여기에만 있다 — 사용자 기록 하나를 쓰면 멤버십과 권한이 함께
+    /// 바뀐다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Uuid>,
+}
+
+/// IdP가 SCIM으로 넣은 그룹(계획 193). 리소스 이름은 그 id다(IdP의 이름은 이름 규칙에 맞지 않고 바뀐다).
+pub type ScimGroup = Resource<ScimGroupSpec, ScimGroupStatus>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScimGroupSpec {
+    /// 영역(Realm id)
+    pub realm: Uuid,
+    pub display_name: String,
+    /// IdP가 붙인 id(Entra ID면 개체 ID)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScimGroupStatus {}
+
+impl ResourceSpec for ScimGroupSpec {
+    const KIND: Kind = Kind::ScimGroup;
+    type Status = ScimGroupStatus;
 }
 
 /// 로컬 사용자의 비밀번호 정책 상태(계획 127)
@@ -473,6 +529,7 @@ mod tests {
             subject: None,
             external_groups: vec![],
             password: Default::default(),
+            scim: None,
         };
         let json = serde_json::to_value(&user).unwrap();
         assert_eq!(
@@ -500,6 +557,7 @@ mod tests {
             subject: None,
             external_groups: vec![],
             password: Default::default(),
+            scim: None,
         };
         let json = serde_json::to_value(&user).unwrap();
         assert_eq!(
@@ -519,6 +577,7 @@ mod tests {
             subject: Some("https://idp.example.com u-1".into()),
             external_groups: vec![],
             password: Default::default(),
+            scim: None,
         };
         let json = serde_json::to_value(&user).unwrap();
         assert_eq!(

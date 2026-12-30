@@ -1,6 +1,6 @@
-// 영역 작성기 서랍(만들기 개편 CX-5, 설계 §10 줄 18·§4.8): 만들기와 고치기가 같은 작성기다. 패널은 종류 카드(LDAP·OIDC, 만들 때만)·
+// 영역 작성기 서랍(만들기 개편 CX-5, 설계 §10 줄 18·§4.8): 만들기와 고치기가 같은 작성기다. 패널은 종류 카드(LDAP·OIDC·SAML, 만들 때만)·
 // 이름·연결(OIDC 되돌림 주소 복사 그대로)·바인드(클라이언트 비밀)·사용자 찾기(고급 — 기본값이면 "자동")·TLS·시간·그룹 → 역할 행·
-// 기본 역할. 값 꼴·검사·요청은 지금 폼 그대로(`realms.ts`의 `RealmForm`·`checkForm`·`requestOf` — 바이트 같음).
+// 기본 역할. SAML은 바인드·TLS 대신 IdP에 등록할 값 패널이 있다. 값 꼴·검사·요청은 지금 폼 그대로(`realms.ts`의 `RealmForm`·`checkForm`·`requestOf` — 바이트 같음).
 import { Plus, X } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import type { TFunction } from "i18next";
@@ -37,6 +37,7 @@ import {
   type RealmView,
   redirectUri,
   requestOf,
+  samlUrl,
 } from "@/realms/realms";
 
 const ROLES: readonly Role[] = ["admin", "operator", "auditor", "viewer"];
@@ -57,6 +58,9 @@ const PLACE: Record<string, [panel: string, field: string]> = {
   baseDn: ["connection", "realm-base-dn"],
   issuer: ["connection", "realm-issuer"],
   clientId: ["connection", "realm-client-id"],
+  idpEntityId: ["connection", "realm-idp-entity-id"],
+  ssoUrl: ["connection", "realm-sso-url"],
+  certificates: ["connection", "realm-certificates"],
   bindDn: ["bind", "realm-bind-dn"],
   bindPassword: ["bind", "realm-bind-password"],
   clientSecret: ["bind", "realm-client-secret"],
@@ -65,6 +69,7 @@ const PLACE: Record<string, [panel: string, field: string]> = {
   scopes: ["search", "realm-scopes"],
   usernameClaim: ["search", "realm-username-claim"],
   groupsClaim: ["search", "realm-groups-claim"],
+  groupsAttribute: ["search", "realm-groups-attribute"],
   timeout: ["tls", "realm-timeout"],
 };
 
@@ -170,6 +175,74 @@ function TextField({
   );
 }
 
+function AreaField({
+  id,
+  label,
+  value,
+  error,
+  help,
+  rows,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  error?: string;
+  help: string;
+  rows: number;
+  onChange(value: string): void;
+}) {
+  return (
+    <Field id={id} label={label} error={error} help={help}>
+      {(a11y) => (
+        <textarea
+          id={id}
+          rows={rows}
+          spellCheck={false}
+          autoComplete="off"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 font-mono text-xs break-all outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30"
+          {...a11y}
+        />
+      )}
+    </Field>
+  );
+}
+
+/** IdP에 옮겨 적을 값(읽기 전용 + 복사) */
+function CopyField({
+  id,
+  label,
+  value,
+  help,
+  copy,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  help: string;
+  copy: string;
+}) {
+  return (
+    <Field id={id} label={label} help={help}>
+      {(a11y) => (
+        <div className="flex items-center gap-2">
+          <Input
+            id={id}
+            readOnly
+            className="font-mono text-xs"
+            value={value}
+            onFocus={(e) => e.target.select()}
+            {...a11y}
+          />
+          <CopyButton text={value} label={copy} />
+        </div>
+      )}
+    </Field>
+  );
+}
+
 function SecretField({
   id,
   label,
@@ -208,13 +281,13 @@ function SecretField({
 function GroupRows({ v, ctx, choose, tried }: Picker) {
   const { t } = useTranslation();
   const [rows, setRows] = useState<GroupRow[]>(() => v.groups.map((g) => ({ ...g })));
-  const oidc = v.kind === "oidc";
+  const sso = v.kind !== "ldap";
   // 지금 값의 행 오류(행을 더하거나 빼기 전까지 — 번호가 다른 행을 가리키지 않게)
   const errors = rows.length === v.groups.length ? fieldErrors(v, ctx.world, tried) : {};
   return (
     <PickerForm onApply={() => choose({ ...v, groups: rows })}>
       <p className="text-xs text-muted-foreground">
-        {t(oidc ? "create.realm.oidcGroupsHint" : "create.realm.groupsHint")}
+        {t(sso ? "create.realm.oidcGroupsHint" : "create.realm.groupsHint")}
       </p>
       {rows.map((row, i) => {
         const n = i + 1;
@@ -230,7 +303,7 @@ function GroupRows({ v, ctx, choose, tried }: Picker) {
                 aria-invalid={error ? true : undefined}
                 aria-describedby={error ? errorId : undefined}
                 spellCheck={false}
-                placeholder={oidc ? "opl-operators" : "cn=ops,ou=groups,dc=example,dc=com"}
+                placeholder={sso ? "opl-operators" : "cn=ops,ou=groups,dc=example,dc=com"}
                 value={row.group}
                 onChange={(e) =>
                   setRows(rows.map((g, j) => (j === i ? { ...g, group: e.target.value } : g)))
@@ -290,6 +363,8 @@ const oidcClaimsDefault = (v: RealmForm) =>
   v.scopes === DEFAULT_SCOPES &&
   v.usernameClaim === DEFAULT_USERNAME_CLAIM &&
   v.groupsClaim === DEFAULT_GROUPS_CLAIM;
+const samlAttributesDefault = (v: RealmForm) =>
+  v.usernameAttribute.trim() === "" && v.groupsAttribute === DEFAULT_GROUPS_CLAIM;
 const tlsDefault = (v: RealmForm) =>
   v.caPem.trim() === "" && v.timeout === String(DEFAULT_TIMEOUT_SECS);
 
@@ -300,6 +375,9 @@ function realmSpec(
   onDone: () => Promise<unknown>,
 ): ComposerSpec<RealmForm, RealmRequest, RealmWorld> {
   const editing = realm !== null;
+  const saml = (v: RealmForm) => v.kind === "saml";
+  // 정하지 않은 우리 쪽 entityID의 기본값(영역 id가 들어가 만든 뒤에 안다)
+  const spDefault = realm ? `urn:orbivisor:${realm.id}` : "";
   const saved = (realm?.backend.kind === "ldap" && realm.backend.has_bind_password) || false;
   const savedSecret = (realm?.backend.kind === "oidc" && realm.backend.has_client_secret) || false;
   return {
@@ -307,7 +385,13 @@ function realmSpec(
     title: (v) =>
       editing
         ? t("create.realm.editTitle", { name: realm.name })
-        : t(v.kind === "oidc" ? "create.realm.createOidcTitle" : "realms.createTitle"),
+        : t(
+            {
+              ldap: "realms.createTitle",
+              oidc: "create.realm.createOidcTitle",
+              saml: "create.realm.createSamlTitle",
+            }[v.kind],
+          ),
     initial: () => seed ?? (realm ? formOf(realm) : emptyForm()),
     cols: 2,
     panels: [
@@ -322,7 +406,7 @@ function realmSpec(
         picker: ({ v, choose }) => (
           <ChoiceCards
             label={t("realms.kind")}
-            choices={(["ldap", "oidc"] as const).map((kind) => ({
+            choices={(["ldap", "oidc", "saml"] as const).map((kind) => ({
               id: kind,
               label: t(`realms.kinds.${kind}`),
               description: t(`create.realm.kindLine.${kind}`),
@@ -371,11 +455,58 @@ function realmSpec(
         required: true,
         wide: true,
         at: { col: 1, row: 2 },
-        summary: (v) => (v.kind === "oidc" ? v.issuer.trim() : v.url.trim()),
+        summary: (v) =>
+          v.kind === "oidc"
+            ? v.issuer.trim()
+            : saml(v)
+              ? v.metadataXml.trim()
+                ? t("create.realm.metadataEntered")
+                : v.idpEntityId.trim()
+              : v.url.trim(),
         picker: (p) => (
           <FormPicker {...p}>
             {(f, change, errors) =>
-              f.kind === "oidc" ? (
+              f.kind === "saml" ? (
+                <>
+                  <AreaField
+                    id="realm-metadata"
+                    label={t("create.realm.metadata")}
+                    value={f.metadataXml}
+                    help={t(editing ? "create.realm.metadataEdit" : "create.realm.metadataHint")}
+                    rows={4}
+                    onChange={(metadataXml) => change({ metadataXml })}
+                  />
+                  {!f.metadataXml.trim() && (
+                    <>
+                      <TextField
+                        id="realm-idp-entity-id"
+                        label={t("create.realm.idpEntityId")}
+                        value={f.idpEntityId}
+                        error={errors.idpEntityId}
+                        help={t("create.realm.idpEntityIdHelp")}
+                        onChange={(idpEntityId) => change({ idpEntityId })}
+                      />
+                      <TextField
+                        id="realm-sso-url"
+                        label={t("create.realm.ssoUrl")}
+                        value={f.ssoUrl}
+                        error={errors.ssoUrl}
+                        help={t("create.realm.ssoUrlHelp")}
+                        onChange={(ssoUrl) => change({ ssoUrl })}
+                      />
+                      <AreaField
+                        id="realm-certificates"
+                        label={t("create.realm.certificates")}
+                        value={f.certificates}
+                        error={errors.certificates}
+                        help={t("create.realm.certificatesHelp")}
+                        rows={4}
+                        onChange={(certificates) => change({ certificates })}
+                      />
+                    </>
+                  )}
+                </>
+              ) : f.kind === "oidc" ? (
                 <>
                   <TextField
                     id="realm-issuer"
@@ -441,10 +572,56 @@ function realmSpec(
         ),
       },
       {
+        id: "sp",
+        title: t("create.realm.sp"),
+        at: { col: 2, row: 2 },
+        wide: true,
+        visible: saml,
+        summary: (v) => v.spEntityId.trim() || spDefault || t("create.realm.spDefault"),
+        picker: (p) => (
+          <FormPicker {...p}>
+            {(f, change) => (
+              <>
+                <TextField
+                  id="realm-sp-entity-id"
+                  label={t("create.realm.spEntityId")}
+                  value={f.spEntityId}
+                  help={
+                    spDefault
+                      ? t("create.realm.spEntityIdSaved", { id: spDefault })
+                      : t("create.realm.spEntityIdHelp")
+                  }
+                  onChange={(spEntityId) => change({ spEntityId })}
+                />
+                {f.name && (
+                  <>
+                    <CopyField
+                      id="realm-acs-url"
+                      label={t("create.realm.acsUrl")}
+                      value={samlUrl(f.name, "acs")}
+                      help={t("create.realm.acsUrlHelp")}
+                      copy={t("create.realm.copyAcsUrl")}
+                    />
+                    <CopyField
+                      id="realm-metadata-url"
+                      label={t("create.realm.spMetadataUrl")}
+                      value={samlUrl(f.name, "metadata")}
+                      help={t("create.realm.spMetadataUrlHelp")}
+                      copy={t("create.realm.copySpMetadataUrl")}
+                    />
+                  </>
+                )}
+              </>
+            )}
+          </FormPicker>
+        ),
+      },
+      {
         id: "bind",
         title: t("create.realm.bind"),
         at: { col: 2, row: 2 },
         wide: true,
+        visible: (v) => !saml(v),
         summary: (v) =>
           v.kind === "oidc"
             ? v.clearClientSecret
@@ -535,15 +712,41 @@ function realmSpec(
         summary: (v) =>
           v.kind === "oidc"
             ? `${v.usernameClaim.trim()} · ${v.groupsClaim.trim()}`
-            : `${v.userFilter.trim()} · ${v.groupAttr.trim()}`,
+            : saml(v)
+              ? `${v.usernameAttribute.trim() || "NameID"} · ${v.groupsAttribute.trim()}`
+              : `${v.userFilter.trim()} · ${v.groupAttr.trim()}`,
         auto: (v) =>
-          (v.kind === "oidc" ? oidcClaimsDefault(v) : ldapSearchDefault(v))
+          (
+            v.kind === "oidc"
+              ? oidcClaimsDefault(v)
+              : saml(v)
+                ? samlAttributesDefault(v)
+                : ldapSearchDefault(v)
+          )
             ? t("create.realm.defaults")
             : null,
         picker: (p) => (
           <FormPicker {...p}>
             {(f, change, errors) =>
-              f.kind === "oidc" ? (
+              f.kind === "saml" ? (
+                <>
+                  <TextField
+                    id="realm-username-attribute"
+                    label={t("create.realm.usernameAttribute")}
+                    value={f.usernameAttribute}
+                    help={t("create.realm.usernameAttributeHelp")}
+                    onChange={(usernameAttribute) => change({ usernameAttribute })}
+                  />
+                  <TextField
+                    id="realm-groups-attribute"
+                    label={t("create.realm.groupsAttribute")}
+                    value={f.groupsAttribute}
+                    error={errors.groupsAttribute}
+                    help={t("create.realm.groupsAttributeHelp")}
+                    onChange={(groupsAttribute) => change({ groupsAttribute })}
+                  />
+                </>
+              ) : f.kind === "oidc" ? (
                 <>
                   <TextField
                     id="realm-scopes"
@@ -598,6 +801,7 @@ function realmSpec(
       {
         id: "tls",
         title: t("create.realm.tls"),
+        visible: (v) => !saml(v),
         at: { col: 2, row: 3 },
         wide: true,
         summary: (v) =>
@@ -681,6 +885,7 @@ function realmSpec(
     ],
     links: [
       { from: "connection", to: "bind" },
+      { from: "connection", to: "sp" },
       { from: "groups", to: "defaultRole" },
     ],
     problems: (v, ctx) => realmProblems(v, ctx.world),

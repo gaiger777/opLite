@@ -10,7 +10,8 @@ use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_types::auth::Role;
 use orbivisor_types::realm::{
-    LdapRealm, OidcRealm, Realm, RealmBackend, RealmSpec, RoleMapping, validate_realm_name,
+    LdapRealm, OidcRealm, Realm, RealmBackend, RealmSpec, RoleMapping, SamlRealm,
+    validate_realm_name,
 };
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ use crate::state::AppState;
 /// OIDC 영역의 `backend.client_secret`도 같다: 빼면 `issuer`·`client_id`·`ca_pem`이 모두 그대로일 때만
 /// 저장된 값을 두고(저장된 비밀이 없으면 공개 클라이언트로 남는다), 빈 글이면 지운다. `issuer`·`client_id`는
 /// 앞뒤 공백을 떼고 `ca_pem`은 LDAP처럼 다듬는다.
+/// SAML 영역은 `backend.metadata_xml`(IdP 메타데이터)로 `idp_entity_id`·`sso_url`·`certificates` 가운데 빈 것을 채울 수 있다.
+/// SCIM 토큰은 이 본문에 없고 바꾸지 않는다.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RealmRequest {
@@ -56,6 +59,9 @@ pub struct RealmView {
     pub display: Option<String>,
     pub backend: RealmBackendView,
     pub roles: RoleMapping,
+    /// SCIM 프로비저닝을 켰다(계획 193). 토큰과 상태는 `GET /realms/{key}/scim`
+    #[serde(default)]
+    pub scim_enabled: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -63,6 +69,7 @@ pub struct RealmView {
 pub enum RealmBackendView {
     Ldap(LdapRealmView),
     Oidc(OidcRealmView),
+    Saml(SamlRealmView),
 }
 
 /// [`LdapRealm`]에서 `bind_password`를 뺀 것
@@ -99,6 +106,26 @@ pub struct OidcRealmView {
     pub has_client_secret: bool,
 }
 
+/// [`SamlRealm`]과 거기서 셈한 값(비밀이 없다)
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct SamlRealmView {
+    pub idp_entity_id: String,
+    pub sso_url: String,
+    pub certificates: Vec<String>,
+    /// `certificates`마다의 만료 시각(유닉스 초, 같은 순서)
+    pub certificates_expire_at: Vec<i64>,
+    /// 관리자가 정한 우리 쪽 entityID
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, default)]
+    pub sp_entity_id: Option<String>,
+    /// 지금 쓰는 우리 쪽 entityID(정하지 않았으면 기본값). IdP에 이 값을 등록한다.
+    pub effective_sp_entity_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, default)]
+    pub username_attribute: Option<String>,
+    pub groups_attribute: String,
+}
+
 impl From<Realm> for RealmView {
     fn from(r: Realm) -> Self {
         let backend = match r.spec.backend {
@@ -122,6 +149,20 @@ impl From<Realm> for RealmView {
                 timeout_secs: o.timeout_secs,
                 has_client_secret: o.client_secret.is_some(),
             }),
+            RealmBackend::Saml(s) => RealmBackendView::Saml(SamlRealmView {
+                effective_sp_entity_id: s.sp_entity_id(r.id),
+                certificates_expire_at: s
+                    .certificates
+                    .iter()
+                    .map(|c| crate::saml::certificate_expiry(c).unwrap_or_default())
+                    .collect(),
+                idp_entity_id: s.idp_entity_id,
+                sso_url: s.sso_url,
+                certificates: s.certificates,
+                sp_entity_id: s.sp_entity_id,
+                username_attribute: s.username_attribute,
+                groups_attribute: s.groups_attribute,
+            }),
         };
         Self {
             id: r.id,
@@ -130,6 +171,7 @@ impl From<Realm> for RealmView {
             display: r.spec.display,
             backend,
             roles: r.spec.roles,
+            scim_enabled: r.spec.scim.is_some(),
         }
     }
 }
@@ -137,7 +179,11 @@ impl From<Realm> for RealmView {
 /// 요청을 저장할 spec으로. `stored`는 바꿀 때의 지금 값이다(빠진 비밀번호를 채운다).
 /// 역할 `none`으로 매핑하면 모든 노드가 `folders`를 알아야 한다(옛 노드는 그 영역도, 그렇게 만든 사용자도 풀지
 /// 못한다, 리뷰 1). `auditor`도 같다(계획 151).
+/// SAML 영역도 같다(계획 193).
 fn require_role_features(state: &AppState, spec: &RealmSpec) -> Result<(), ApiError> {
+    if matches!(spec.backend, RealmBackend::Saml(_)) {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::SAML_SCIM)?;
+    }
     let roles = &spec.roles;
     if roles.default == Some(Role::None) || roles.groups.iter().any(|g| g.role == Role::None) {
         crate::cluster::require_feature(&state.cluster, orbivisor_types::node::FOLDERS)?;
@@ -150,11 +196,14 @@ fn spec_of(req: &RealmRequest, stored: Option<&RealmSpec>) -> Result<RealmSpec, 
     let backend = match req.backend.clone() {
         RealmBackend::Ldap(ldap) => RealmBackend::Ldap(ldap_of(ldap, stored)?),
         RealmBackend::Oidc(oidc) => RealmBackend::Oidc(oidc_of(oidc, stored)?),
+        RealmBackend::Saml(saml) => RealmBackend::Saml(saml_of(saml)?),
     };
     let spec = RealmSpec {
         display: req.display.clone().filter(|d| !d.trim().is_empty()),
         backend,
         roles: req.roles.clone(),
+        // SCIM 토큰은 여기서 바꾸지 않는다([`crate::scim_tokens`]).
+        scim: stored.and_then(|s| s.scim.clone()),
     };
     spec.validate()
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
@@ -214,6 +263,39 @@ fn oidc_of(mut oidc: OidcRealm, stored: Option<&RealmSpec>) -> Result<OidcRealm,
         },
     };
     Ok(oidc)
+}
+
+/// 메타데이터로 빈 칸을 채우고(메타데이터는 저장하지 않는다) 인증서를 쓸 수 있는지 본다.
+fn saml_of(mut saml: SamlRealm) -> Result<SamlRealm, ApiError> {
+    if let Some(xml) = saml.metadata_xml.take() {
+        let idp = crate::saml::idp_metadata(&xml)
+            .map_err(|e| ApiError::bad_request(format!("metadata_xml: {e}")))?;
+        if saml.idp_entity_id.trim().is_empty() {
+            saml.idp_entity_id = idp.entity_id;
+        }
+        if saml.sso_url.trim().is_empty() {
+            saml.sso_url = idp.sso_url;
+        }
+        if saml.certificates.is_empty() {
+            saml.certificates = idp.certificates;
+        }
+    }
+    saml.idp_entity_id = saml.idp_entity_id.trim().to_string();
+    saml.sso_url = saml.sso_url.trim().to_string();
+    let trimmed = |v: Option<String>| v.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    saml.sp_entity_id = trimmed(saml.sp_entity_id);
+    saml.username_attribute = trimmed(saml.username_attribute);
+    saml.groups_attribute = saml.groups_attribute.trim().to_string();
+    saml.certificates = saml
+        .certificates
+        .into_iter()
+        .filter_map(|c| trim_pem(Some(c)))
+        .collect();
+    for (i, pem) in saml.certificates.iter().enumerate() {
+        crate::saml_xml::VerifyKey::from_pem(pem)
+            .map_err(|e| ApiError::bad_request(format!("certificate {}: {e}", i + 1)))?;
+    }
+    Ok(saml)
 }
 
 #[utoipa::path(get, path = "/realms", tag = "auth",
@@ -319,6 +401,10 @@ pub async fn update_realm(
             }
             Err(e) => return Err(e.into()),
         }
+        // 역할 매핑이 바뀌었을 수 있다(SCIM 사용자의 역할은 로그인을 기다리지 않는다).
+        if let Err(e) = crate::scim_sync::settle_all(&state.cluster, realm.id).await {
+            tracing::warn!(realm = realm.name, error = %e, "roles of provisioned users not updated yet");
+        }
         return Ok(Json(
             lookup::<RealmSpec>(&state.cluster, &realm.id.to_string())?.into(),
         ));
@@ -372,7 +458,7 @@ impl std::fmt::Debug for RealmTestRequest {
 }
 
 /// 영역 시험의 결과. 단계는 LDAP이면 `connect`, `service_bind`, `search`, `user_bind`, `groups`,
-/// OIDC면 `discovery`, `jwks` 순이고 실패한 단계에서 멈춘다.
+/// OIDC면 `discovery`, `jwks` 순이고 실패한 단계에서 멈춘다. SAML은 `certificates` 하나다(노드는 IdP에 연결하지 않는다).
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct RealmTestResult {
     pub steps: Vec<RealmTestStep>,
@@ -394,7 +480,7 @@ pub struct RealmTestStep {
 }
 
 /// 영역을 시험한다. LDAP 영역은 사용자 이름과 비밀번호로 디렉터리를 확인하고, OIDC 영역은 IdP의
-/// discovery 문서와 서명 키를 받아 본다. 사용자도 세션도 만들지 않는다.
+/// discovery 문서와 서명 키를 받아 보고, SAML 영역은 등록한 인증서와 그 기한을 본다. 사용자도 세션도 만들지 않는다.
 #[utoipa::path(post, path = "/realms/{key}/actions/test", tag = "auth",
     params(("key" = String, Path, description = "id or name")),
     request_body = Option<RealmTestRequest>,
@@ -421,6 +507,7 @@ pub async fn test_realm(
             ))
         }
         RealmBackend::Oidc(oidc) => Ok(Json(crate::oidc::test(oidc).await)),
+        RealmBackend::Saml(saml) => Ok(Json(crate::saml::test(saml))),
     }
 }
 
@@ -432,6 +519,7 @@ pub enum RealmKind {
     Local,
     Ldap,
     Oidc,
+    Saml,
 }
 
 /// 로그인 화면에 보일 영역
@@ -463,6 +551,7 @@ pub async fn list_login_realms(
         kind: match r.spec.backend {
             RealmBackend::Ldap(_) => RealmKind::Ldap,
             RealmBackend::Oidc(_) => RealmKind::Oidc,
+            RealmBackend::Saml(_) => RealmKind::Saml,
         },
     });
     Ok(Json(std::iter::once(local).chain(others).collect()))

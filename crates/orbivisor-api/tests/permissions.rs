@@ -1048,6 +1048,7 @@ async fn external_groups_join_local_groups() {
             subject: None,
             external_groups: vec!["CN=Team-A,DC=x".into()],
             password: Default::default(),
+            scim: None,
         },
     );
     c.create(&dave).await.unwrap();

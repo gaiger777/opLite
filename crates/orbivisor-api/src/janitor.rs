@@ -537,6 +537,7 @@ async fn tick(state: &AppState, config: &ClusterJanitorConfig, seen: &mut Seen) 
     {
         seen.grants_swept = Some(now);
         let dropped = crate::permissions::drop_orphans(cluster).await;
+        crate::scim_sync::upkeep(cluster).await;
         if dropped > 0 {
             tracing::info!(
                 dropped,
@@ -1381,6 +1382,7 @@ mod tests {
                 subject: None,
                 external_groups: vec![],
                 password: Default::default(),
+                scim: None,
             },
         )
     }

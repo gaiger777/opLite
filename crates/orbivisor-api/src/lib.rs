@@ -163,9 +163,15 @@ pub mod restore_hold;
 pub mod revision;
 mod rollback_check;
 mod routing;
+mod saml;
+mod saml_login;
+mod saml_xml;
 mod san;
 mod schedule;
 pub mod scheduler;
+mod scim;
+mod scim_sync;
+mod scim_tokens;
 pub mod score;
 mod sdn;
 mod sdn_auto;
@@ -371,6 +377,9 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(login_policy::unlock_user))
         .routes(routes!(oidc_login::oidc_start))
         .routes(routes!(oidc_login::oidc_callback))
+        .routes(routes!(saml_login::saml_start))
+        .routes(routes!(saml_login::saml_metadata))
+        .routes(routes!(saml_login::saml_acs))
         .routes(routes!(users::list_users, users::create_user))
         .routes(routes!(users::update_user, users::delete_user))
         .routes(routes!(users::list_tokens, users::create_token))
@@ -382,6 +391,11 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             realms::delete_realm
         ))
         .routes(routes!(realms::test_realm))
+        .routes(routes!(scim_tokens::get_scim))
+        .routes(routes!(scim_tokens::create_scim_token))
+        .routes(routes!(scim_tokens::delete_scim_token))
+        // 표준 규약(RFC 7644)이라 API 문서에 넣지 않는다.
+        .merge(scim::routes().into())
         .routes(routes!(remotes::list_remotes, remotes::create_remote))
         .routes(routes!(remotes::probe_remote))
         .routes(routes!(remote_login::remote_token))

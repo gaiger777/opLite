@@ -26,6 +26,7 @@
       "sdn_lb_certificate_expiring": "Load balancer certificate expiring",
       "sdn_lb_server_errors": "Load balancer answering with 5xx errors",
       "remote_token_expiring": "Remote token expiring",
+      "realm_credential_expiring": "Realm certificate or SCIM token expiring",
       "token_reuse_detected": "API token reuse detected",
       "hw_psu_redundancy_lost": "PSU redundancy lost",
       "hw_psu_failed": "Power supply failed",

@@ -42,13 +42,15 @@ import {
   similarForm,
 } from "@/realms/realms";
 
-type Dialogs = { kind: "create"; seed?: RealmForm } | { kind: "edit" | "test"; realm: RealmView };
+type Dialogs =
+  { kind: "create"; seed?: RealmForm } | { kind: "edit" | "test" | "scim"; realm: RealmView };
 
 // 만들기·고치기 작성기(만들기 개편 CX-5) — 작성기 조각과 문구는 처음 열 때 받는다.
 const RealmComposer = lazy(() => import("@/accounts/create/load").then((m) => m.realmComposer()));
+const ScimDialog = lazy(() => import("@/accounts/create/load").then((m) => m.scimDialog()));
 
 /**
- * 인증 영역: 목록과 LDAP·OIDC 영역 만들기·고치기·지우기·시험. admin만 다룬다. 서비스 계정 비밀번호가 있어
+ * 인증 영역: 목록과 LDAP·OIDC·SAML 영역 만들기·고치기·지우기·시험. admin만 다룬다. 서비스 계정 비밀번호가 있어
  * watch로 받지 않으므로 화면을 열 때와 바꾼 뒤에 다시 읽는다.
  */
 export function RealmsPage() {
@@ -122,7 +124,8 @@ export function RealmsPage() {
       priority: 2,
       className: "max-w-80 truncate font-mono text-xs",
       cell: (realm) => {
-        const url = realm.backend.kind === "ldap" ? realm.backend.url : realm.backend.issuer;
+        const b = realm.backend;
+        const url = b.kind === "ldap" ? b.url : b.kind === "oidc" ? b.issuer : b.sso_url;
         return <span title={url}>{url}</span>;
       },
     },
@@ -146,6 +149,15 @@ export function RealmsPage() {
             setDialog({ kind: "create", seed: similar(realm) });
           }}
           items={[
+            // SCIM(계획 193)은 IdP가 로그인을 맡는 영역에만 있다.
+            realm.backend.kind !== "ldap" && {
+              id: "scim",
+              label: t("realms.scim"),
+              onSelect: (el) => {
+                opener.current = el;
+                setDialog({ kind: "scim", realm });
+              },
+            },
             {
               id: "edit",
               label: t("table.edit"),
@@ -232,6 +244,16 @@ export function RealmsPage() {
       {dialog?.kind === "test" && (
         <TestDialog realm={dialog.realm} returnFocus={opener} onClose={close} />
       )}
+      {dialog?.kind === "scim" && (
+        <Suspense fallback={null}>
+          <ScimDialog
+            realm={dialog.realm.name}
+            returnFocus={opener}
+            onClose={close}
+            onChanged={changed}
+          />
+        </Suspense>
+      )}
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
@@ -251,7 +273,7 @@ export function RealmsPage() {
 }
 
 /**
- * 영역 시험: LDAP은 디렉터리 사용자로 단계마다, OIDC는 입력 없이 IdP의 discovery와 키를 확인한다. 사용자·세션을
+ * 영역 시험: LDAP은 디렉터리 사용자로 단계마다, OIDC는 입력 없이 IdP의 discovery와 키를, SAML은 IdP 인증서를 확인한다. 사용자·세션을
  * 만들지 않는다. 결과를 보이도록 시험한 뒤에도 열어 둔다.
  */
 function TestDialog({
@@ -269,7 +291,8 @@ function TestDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RealmTestResult | null>(null);
-  const oidc = realm.backend.kind === "oidc";
+  const { kind } = realm.backend;
+  const sso = kind !== "ldap";
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -280,7 +303,7 @@ function TestDialog({
         await call(
           api.POST("/realms/{key}/actions/test", {
             params: { path: { key: realm.name } },
-            ...(!oidc && { body: { username, password } }),
+            ...(!sso && { body: { username, password } }),
           }),
         ),
       );
@@ -299,7 +322,13 @@ function TestDialog({
           <DialogHeader>
             <DialogTitle>{t("realms.testTitle", { name: realm.name })}</DialogTitle>
             <DialogDescription>
-              {t(oidc ? "realms.oidcTestDescription" : "realms.testDescription")}
+              {t(
+                {
+                  ldap: "realms.testDescription",
+                  oidc: "realms.oidcTestDescription",
+                  saml: "realms.samlTestDescription",
+                }[kind],
+              )}
             </DialogDescription>
           </DialogHeader>
           {error && (
@@ -307,7 +336,7 @@ function TestDialog({
               {error}
             </p>
           )}
-          {!oidc && (
+          {!sso && (
             <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">
               <Field
                 id="realm-test-username"
@@ -343,12 +372,12 @@ function TestDialog({
               </Field>
             </fieldset>
           )}
-          {result && <TestResult result={result} oidc={oidc} />}
+          {result && <TestResult result={result} sso={sso} />}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
               {t("common.done")}
             </Button>
-            <Button type="submit" disabled={busy || (!oidc && !username)}>
+            <Button type="submit" disabled={busy || (!sso && !username)}>
               {t("realms.test")}
             </Button>
           </DialogFooter>
@@ -358,8 +387,8 @@ function TestDialog({
   );
 }
 
-/** 단계 표. LDAP이면 찾은 DN·그룹·정해질 역할도 보인다(OIDC는 사용자가 없다). */
-function TestResult({ result, oidc }: { result: RealmTestResult; oidc: boolean }) {
+/** 단계 표. LDAP이면 찾은 DN·그룹·정해질 역할도 보인다(OIDC·SAML은 사용자가 없다). */
+function TestResult({ result, sso }: { result: RealmTestResult; sso: boolean }) {
   const { t } = useTranslation();
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -385,7 +414,7 @@ function TestResult({ result, oidc }: { result: RealmTestResult; oidc: boolean }
           ))}
         </TableBody>
       </Table>
-      {!oidc && (
+      {!sso && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">{t("realms.dn")}</dt>
           <dd className={result.dn ? "font-mono text-xs break-all" : undefined}>

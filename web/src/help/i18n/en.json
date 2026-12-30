@@ -1355,7 +1355,7 @@
     },
     "users": {
       "page": {
-        "what": "A user is one person who signs in to this cluster. Local users (whose passwords the cluster keeps) and every directory (LDAP/OIDC) user who has signed in at least once are listed. Directory users' passwords cannot be changed here; deleting one here also cuts off their sessions and API tokens at once.",
+        "what": "A user is one person who signs in to this cluster. Local users (whose passwords the cluster keeps) and every directory (LDAP/OIDC/SAML) user who has signed in at least once are listed. Directory users' passwords cannot be changed here; deleting one here also cuts off their sessions and API tokens at once.",
         "how": "The global role is the default right across the cluster.\nAdministrator: everything, including users and settings.\nOperator: creates and changes VMs, volumes and backups. Can attach VMs to networks but cannot create or change networks.\nViewer: only looks.\nExtra rights per folder or VM are set with roles and groups on the Permissions page.",
         "when": "Make a separate user for each person. When people share an account, the audit log cannot tell who did what.",
         "caution": "Change your own password from the account menu; another administrator changes your role or deletes you."
@@ -1380,7 +1380,7 @@
     "security": {
       "page": {
         "what": "The cluster policy for who must use two-factor sign-in.",
-        "how": "Users with a chosen global role, or in a chosen sign-in realm (local, LDAP), must set up two-factor sign-in at their next sign-in before they get in. OIDC realms are not listed because their sign-in server (IdP) handles it.",
+        "how": "Users with a chosen global role, or in a chosen sign-in realm (local, LDAP), must set up two-factor sign-in at their next sign-in before they get in. OIDC and SAML realms are not listed because their sign-in server (IdP) handles it.",
         "when": "Require it at least for the administrator role.",
         "caution": "It cannot be turned on until every node runs a version that knows two-factor sign-in."
       }
@@ -1433,15 +1433,15 @@
     },
     "realms": {
       "page": {
-        "what": "A sign-in realm is where passwords are checked. The local realm is checked by this cluster; LDAP and OIDC realms are checked by your company directory or sign-in service.",
+        "what": "A sign-in realm is where passwords are checked. The local realm is checked by this cluster; LDAP, OIDC and SAML realms are checked by your company directory or sign-in service.",
         "how": "When a user signs in as kim@corp, the corp realm's directory (or IdP) checks them and the groups they belong to set their role. When the company changes their groups, the role changes at the next sign-in. There is no need to create the users first.",
         "when": "Use it when there are many people, or when sign-in and roles should follow the company directory's accounts and groups. After creating one, press Test to check each step.",
-        "caution": "Deleting or disabling an account in the company directory only blocks new sign-ins. Open sessions (up to 12 hours) and the person's API tokens (they never expire) keep working — to cut them off at once, delete the user on the Users page here (their tokens go with it). Deleting the realm itself stops sign-in, sessions and API tokens of all its users."
+        "caution": "Deleting or disabling an account in the company directory only blocks new sign-ins. Open sessions (up to 12 hours) and the person's API tokens (they never expire) keep working — to cut them off at once, delete the user on the Users page here (their tokens go with it). With provisioning (SCIM) on an OIDC or SAML realm, turning the account off at the IdP does this at once. Deleting the realm itself stops sign-in, sessions and API tokens of all its users."
       },
       "kind": {
         "what": "How company accounts are checked.",
-        "how": "LDAP: this cluster connects to the directory server (Active Directory, OpenLDAP) and checks the name and password. Users type their password on the sign-in page.\nOIDC: the sign-in button sends the browser to the IdP (Keycloak, Azure AD, Google…), where they sign in and come back. The password never passes through this cluster.",
-        "when": "LDAP if you only have Active Directory; OIDC if you already use single sign-on."
+        "how": "LDAP: this cluster connects to the directory server (Active Directory, OpenLDAP) and checks the name and password. Users type their password on the sign-in page.\nOIDC: the sign-in button sends the browser to the IdP (Keycloak, Azure AD, Google…), where they sign in and come back. The password never passes through this cluster.\nSAML: like OIDC, the browser goes to the IdP (ADFS, Entra ID, Okta…) to sign in. Paste the IdP's metadata XML to connect it.",
+        "when": "LDAP if you only have Active Directory; OIDC if you already use single sign-on; SAML if your sign-in service supports only SAML."
       },
       "userFilter": {
         "what": "The search (LDAP filter) that finds a person in the directory by sign-in name.",
@@ -1483,7 +1483,7 @@
     "groups": {
       "page": {
         "what": "A group is a set of people you give permissions to.",
-        "how": "Members: pick local users of this cluster.\nDirectory groups: link a group of an LDAP or OIDC realm; people in it become members automatically when they sign in.\nA permission given to a group goes to every member.",
+        "how": "Members: pick local users of this cluster.\nDirectory groups: link a group of an LDAP, OIDC or SAML realm; people in it become members automatically when they sign in.\nA permission given to a group goes to every member.",
         "when": "When two or more people do the same work, make a group and manage their permissions in one place.",
         "caution": "A group used by a permission cannot be deleted. Remove that permission first."
       }

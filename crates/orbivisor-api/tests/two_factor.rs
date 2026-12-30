@@ -350,6 +350,10 @@ async fn a_pending_session_is_rejected_on_every_route() {
         "POST /auth/logout",
         "GET /auth/oidc/callback",
         "GET /auth/oidc/{realm}/start",
+        // 계획 193: IdP와 오가는 로그인과 우리 쪽 메타데이터
+        "GET /auth/saml/{realm}/start",
+        "POST /auth/saml/{realm}/acs",
+        "GET /auth/saml/{realm}/metadata",
         "GET /auth/realms",
         "GET /cluster/ca",
         // 계획 171: 교체하는 동안의 새 CA. CA 인증서와 같은 공개 값이다

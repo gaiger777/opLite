@@ -1,8 +1,9 @@
-//! 인증 영역. 로컬 사용자 말고 바깥 디렉터리(LDAP)나 OIDC 제공자로 로그인하게 한다. 리소스 이름이 영역 이름이고,
+//! 인증 영역. 로컬 사용자 말고 바깥 디렉터리(LDAP)나 OIDC·SAML 제공자로 로그인하게 한다. 리소스 이름이 영역 이름이고,
 //! 그 영역으로 로그인한 사용자는 `<사용자>@<영역>` 이름의 외부 사용자가 된다.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use uuid::Uuid;
 
 use crate::auth::Role;
 use crate::resource::{Kind, NameError, Resource, ResourceSpec, validate_name};
@@ -22,6 +23,9 @@ pub struct RealmSpec {
     /// 그룹에서 역할 정하기
     #[serde(default)]
     pub roles: RoleMapping,
+    /// SCIM 프로비저닝(계획 193). 있으면 켜져 있다. 없으면 쓰지 않는다(옛 노드가 읽을 수 있게 — 기능 `saml-scim`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scim: Option<ScimAccess>,
 }
 
 impl ResourceSpec for RealmSpec {
@@ -31,7 +35,11 @@ impl ResourceSpec for RealmSpec {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
-pub struct RealmStatus {}
+pub struct RealmStatus {
+    /// SCIM 요청을 마지막으로 받은 때(유닉스 초, 60초에 한 번까지 적는다)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scim_last_request_at: Option<u64>,
+}
 
 /// 영역이 사용자를 확인하는 방법
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +48,7 @@ pub struct RealmStatus {}
 pub enum RealmBackend {
     Ldap(LdapRealm),
     Oidc(OidcRealm),
+    Saml(SamlRealm),
 }
 
 /// LDAP 디렉터리. `ldap://`는 StartTLS를 반드시 쓰고, `ldaps://`는 처음부터 TLS다.
@@ -174,6 +183,78 @@ fn default_timeout_secs() -> u64 {
     DEFAULT_TIMEOUT_SECS
 }
 
+/// SAML 2.0 제공자(IdP, 계획 193). 브라우저가 IdP에서 로그인하고 서명한 응답을 가지고 돌아온다. 비밀이 없다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SamlRealm {
+    /// IdP의 entityID. 응답의 `Issuer`와 글자 그대로 같아야 한다.
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub idp_entity_id: String,
+    /// 로그인 요청을 보낼 IdP 주소(HTTP-Redirect 바인딩, `https://`)
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub sso_url: String,
+    /// IdP의 서명 인증서(PEM) 1~[`MAX_SAML_CERTIFICATES`]개. 이 키로 한 서명만 받는다. 새 인증서로 바꾸기 전에 함께 넣어 둘 수 있다.
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub certificates: Vec<String>,
+    /// 우리 쪽 entityID(IdP에 등록하는 이름). 없으면 [`SamlRealm::sp_entity_id`]의 기본값
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub sp_entity_id: Option<String>,
+    /// 사용자 이름을 담은 속성(`Name`이나 `FriendlyName`). 없으면 NameID
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub username_attribute: Option<String>,
+    /// 그룹을 담은 속성(`Name`이나 `FriendlyName`)
+    #[serde(default = "default_groups_claim")]
+    pub groups_attribute: String,
+    /// IdP 메타데이터(XML). 요청에만 있고 저장하지 않는다: 서버가 `idp_entity_id`·`sso_url`·`certificates` 가운데 빈 것을 채운다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub metadata_xml: Option<String>,
+}
+
+/// 영역 하나에 등록할 IdP 서명 인증서의 최대 수
+pub const MAX_SAML_CERTIFICATES: usize = 4;
+/// SAML entityID의 최대 길이(SAML 2.0 core §8.3.6)
+pub const MAX_ENTITY_ID: usize = 1024;
+
+impl SamlRealm {
+    /// 영역 `id`의 우리 쪽 entityID. 기본값은 영역마다 달라서 다른 영역·클러스터에 준 응답이 통하지 않는다.
+    pub fn sp_entity_id(&self, id: Uuid) -> String {
+        self.sp_entity_id
+            .clone()
+            .unwrap_or_else(|| format!("urn:orbivisor:{id}"))
+    }
+}
+
+/// SCIM 프로비저닝(계획 193): IdP가 이 영역의 사용자와 그룹을 넣고 빼는 데 쓰는 토큰들
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScimAccess {
+    /// 1~[`MAX_SCIM_TOKENS`]개. 둘이면 하나를 바꾸는 중이다.
+    pub tokens: Vec<ScimToken>,
+}
+
+/// 영역의 SCIM 토큰. 비밀 값은 해시만 저장한다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScimToken {
+    pub id: Uuid,
+    /// 비밀 값의 SHA-256 (16진수)
+    pub secret_hash: String,
+    /// 만든 때(유닉스 초)
+    pub created_at: u64,
+    /// 만료 시각(유닉스 초)
+    pub expires_at: u64,
+}
+
+/// 영역 하나의 SCIM 토큰 최대 수
+pub const MAX_SCIM_TOKENS: usize = 2;
+
 /// 그룹에서 역할 정하기
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -231,6 +312,11 @@ impl RealmSpec {
         match &self.backend {
             RealmBackend::Ldap(ldap) => ldap.validate()?,
             RealmBackend::Oidc(oidc) => oidc.validate()?,
+            RealmBackend::Saml(saml) => saml.validate()?,
+        }
+        // LDAP은 로그인할 때 디렉터리를 바로 본다.
+        if self.scim.is_some() && matches!(self.backend, RealmBackend::Ldap(_)) {
+            return Err(RealmError::ScimNeedsSso);
         }
         if self.roles.groups.iter().any(|m| m.group.trim().is_empty()) {
             return Err(RealmError::EmptyGroup);
@@ -290,6 +376,47 @@ impl OidcRealm {
         }
         if !(1..=30).contains(&self.timeout_secs) {
             return Err(RealmError::OidcTimeout);
+        }
+        Ok(())
+    }
+}
+
+impl SamlRealm {
+    fn validate(&self) -> Result<(), RealmError> {
+        let entity_ok = |id: &str| {
+            !id.trim().is_empty()
+                && id.chars().count() <= MAX_ENTITY_ID
+                && !id.chars().any(char::is_control)
+        };
+        if !entity_ok(&self.idp_entity_id) {
+            return Err(RealmError::IdpEntityId);
+        }
+        if self
+            .sp_entity_id
+            .as_deref()
+            .is_some_and(|id| !entity_ok(id))
+        {
+            return Err(RealmError::SpEntityId);
+        }
+        // 구글 같은 IdP의 주소에는 쿼리가 있다.
+        if self.sso_url.contains('#')
+            || !https_url_has_host(self.sso_url.split('?').next().unwrap_or_default())
+            || self.sso_url.chars().any(char::is_whitespace)
+        {
+            return Err(RealmError::SsoUrl);
+        }
+        if !(1..=MAX_SAML_CERTIFICATES).contains(&self.certificates.len()) {
+            return Err(RealmError::Certificates);
+        }
+        if self
+            .username_attribute
+            .as_deref()
+            .is_some_and(|a| a.trim().is_empty())
+        {
+            return Err(RealmError::UsernameAttribute);
+        }
+        if self.groups_attribute.trim().is_empty() {
+            return Err(RealmError::GroupsAttribute);
         }
         Ok(())
     }
@@ -381,6 +508,22 @@ pub enum RealmError {
     OidcTimeout,
     #[error("roles.groups[].group must not be empty")]
     EmptyGroup,
+    #[error(
+        "idp_entity_id must be 1-{MAX_ENTITY_ID} characters (the entityID of the identity provider)"
+    )]
+    IdpEntityId,
+    #[error("sp_entity_id must be 1-{MAX_ENTITY_ID} characters")]
+    SpEntityId,
+    #[error("sso_url must be an https:// URL with a host and no fragment")]
+    SsoUrl,
+    #[error("certificates must have 1-{MAX_SAML_CERTIFICATES} PEM certificates")]
+    Certificates,
+    #[error("username_attribute must not be empty; remove it to use the NameID")]
+    UsernameAttribute,
+    #[error("groups_attribute must not be empty")]
+    GroupsAttribute,
+    #[error("SCIM provisioning needs an OIDC or SAML realm")]
+    ScimNeedsSso,
 }
 
 #[cfg(test)]
@@ -402,6 +545,7 @@ mod tests {
             display: None,
             backend: RealmBackend::Ldap(ldap),
             roles: RoleMapping::default(),
+            scim: None,
         }
     }
 
@@ -637,6 +781,7 @@ mod tests {
             display: None,
             backend: RealmBackend::Oidc(oidc),
             roles: RoleMapping::default(),
+            scim: None,
         }
     }
 
@@ -843,6 +988,116 @@ mod tests {
             role: Role::Admin,
         });
         assert_eq!(s.validate(), Err(RealmError::EmptyGroup));
+    }
+
+    fn saml() -> SamlRealm {
+        serde_json::from_value(json!({
+            "idp_entity_id": "https://idp.example.com/saml",
+            "sso_url": "https://idp.example.com/sso?idpid=C01",
+            "certificates": ["pem"]
+        }))
+        .unwrap()
+    }
+
+    /// 계획 193. SCIM 칸이 없으면 쓰지 않아 옛 노드도 읽는다.
+    #[test]
+    fn saml_realm_round_trips_as_tagged_json() {
+        let min = json!({
+            "backend": {
+                "kind": "saml",
+                "idp_entity_id": "https://idp.example.com/saml",
+                "sso_url": "https://idp.example.com/sso?idpid=C01",
+                "certificates": ["pem"],
+                "groups_attribute": "groups"
+            },
+            "roles": { "groups": [] }
+        });
+        let s: RealmSpec = serde_json::from_value(min.clone()).unwrap();
+        assert_eq!(s.backend, RealmBackend::Saml(saml()));
+        assert_eq!(serde_json::to_value(&s).unwrap(), min);
+        // 우리 쪽 이름은 영역마다 다르고, 정하면 그것을 쓴다.
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        assert_eq!(saml().sp_entity_id(a), format!("urn:orbivisor:{a}"));
+        assert_ne!(saml().sp_entity_id(a), saml().sp_entity_id(b));
+        let own = SamlRealm {
+            sp_entity_id: Some("https://sp".into()),
+            ..saml()
+        };
+        assert_eq!(own.sp_entity_id(a), "https://sp");
+    }
+
+    #[test]
+    fn validates_saml_realms() {
+        let check = |change: &dyn Fn(&mut SamlRealm)| {
+            let mut s = saml();
+            change(&mut s);
+            s.validate()
+        };
+        assert_eq!(check(&|_| {}), Ok(()));
+        assert_eq!(
+            check(&|s| s.certificates = vec!["pem".into(); MAX_SAML_CERTIFICATES]),
+            Ok(())
+        );
+        for id in ["", " ", "a\nb", &"a".repeat(MAX_ENTITY_ID + 1)] {
+            assert_eq!(
+                check(&|s| s.idp_entity_id = id.into()),
+                Err(RealmError::IdpEntityId),
+                "{id:?}"
+            );
+            assert_eq!(
+                check(&|s| s.sp_entity_id = Some(id.into())),
+                Err(RealmError::SpEntityId),
+                "{id:?}"
+            );
+        }
+        for url in [
+            "",
+            "http://idp.example.com/sso",
+            "https://",
+            "https:///sso",
+            "https://?x=1",
+            "https://idp.example.com/sso#top",
+            "https://idp.example.com/s so",
+            "javascript:alert(1)",
+        ] {
+            assert_eq!(
+                check(&|s| s.sso_url = url.into()),
+                Err(RealmError::SsoUrl),
+                "{url:?}"
+            );
+        }
+        for n in [0, MAX_SAML_CERTIFICATES + 1] {
+            assert_eq!(
+                check(&|s| s.certificates = vec!["pem".into(); n]),
+                Err(RealmError::Certificates),
+                "{n}"
+            );
+        }
+        assert_eq!(
+            check(&|s| s.username_attribute = Some(" ".into())),
+            Err(RealmError::UsernameAttribute)
+        );
+        assert_eq!(
+            check(&|s| s.groups_attribute = String::new()),
+            Err(RealmError::GroupsAttribute)
+        );
+    }
+
+    /// LDAP은 로그인할 때 디렉터리를 바로 보므로 SCIM을 켤 수 없다.
+    #[test]
+    fn scim_needs_a_single_sign_on_realm() {
+        let with_scim = |backend: RealmBackend| RealmSpec {
+            display: None,
+            backend,
+            roles: RoleMapping::default(),
+            scim: Some(ScimAccess { tokens: Vec::new() }),
+        };
+        assert_eq!(with_scim(RealmBackend::Saml(saml())).validate(), Ok(()));
+        assert_eq!(with_scim(RealmBackend::Oidc(oidc())).validate(), Ok(()));
+        assert_eq!(
+            with_scim(RealmBackend::Ldap(ldap())).validate(),
+            Err(RealmError::ScimNeedsSso)
+        );
     }
 
     #[test]

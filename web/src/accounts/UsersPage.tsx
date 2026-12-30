@@ -105,6 +105,12 @@ export function UsersPage() {
               {t("users.locked")}
             </StatusChip>
           )}
+          {/* 계획 193: IdP가 SCIM으로 끔 */}
+          {user.disabled && (
+            <StatusChip tone="neutral" className="ml-2">
+              {t("users.disabled")}
+            </StatusChip>
+          )}
           {user.password_change_required && (
             <StatusChip tone="warning" className="ml-2">
               {t("users.mustChange")}

@@ -169,7 +169,7 @@ it("explains realm sign-in errors", async () => {
   );
 });
 
-it("offers single sign-on for OIDC realms", async () => {
+it("offers single sign-on for OIDC and SAML realms", async () => {
   signedOut();
   server.use(
     http.get(apiUrl("/auth/realms"), () =>
@@ -178,6 +178,7 @@ it("offers single sign-on for OIDC realms", async () => {
         { name: "corp", display: "Corp directory", kind: "ldap" },
         { name: "okta", display: "Okta", kind: "oidc" },
         { name: "keycloak", display: null, kind: "oidc" },
+        { name: "adfs", display: "AD FS", kind: "saml" },
       ]),
     ),
   );
@@ -198,6 +199,10 @@ it("offers single sign-on for OIDC realms", async () => {
   expect(screen.getByRole("link", { name: "Sign in with keycloak" })).toHaveAttribute(
     "href",
     "/api/v1/auth/oidc/keycloak/start",
+  );
+  expect(screen.getByRole("link", { name: "Sign in with AD FS" })).toHaveAttribute(
+    "href",
+    "/api/v1/auth/saml/adfs/start",
   );
 });
 
@@ -228,6 +233,10 @@ it("explains why single sign-on failed and clears the code from the address", as
     [
       "realm_unavailable",
       "Cannot reach the identity provider of this realm. Try again later or ask an administrator.",
+    ],
+    [
+      "not_provisioned",
+      "The identity provider has not added this account to Orbivisor, or has turned it off. Ask an administrator.",
     ],
     ["too_many_attempts", "Too many attempts. Try again later."],
     ["sso_failed", "Single sign-on failed. Try again, or ask an administrator to check the realm."],

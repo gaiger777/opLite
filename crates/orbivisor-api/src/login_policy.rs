@@ -409,6 +409,7 @@ mod tests {
                 subject: None,
                 external_groups: vec![],
                 password: PasswordState::default(),
+                scim: None,
             },
         )
     }

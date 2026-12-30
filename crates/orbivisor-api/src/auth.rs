@@ -96,6 +96,7 @@ impl Authorizer for RoleAuthorizer {
                 | Kind::Group
                 | Kind::TwoFactor
                 | Kind::UserPrefs
+                | Kind::ScimGroup
                 | Kind::Pdu
                 | Kind::StateBackup
         );
@@ -203,6 +204,8 @@ pub struct Sessions {
     inner: Mutex<HashMap<String, MemorySession>>,
     /// 이 노드가 마지막 사용 시각을 적으러 보낸 Raft 세션과 보낸 때
     touched: Mutex<HashMap<Uuid, Instant>>,
+    /// 이 노드가 본 한 번만 쓰는 값의 해시와 잊을 때([`AppState::use_once`])
+    used: Mutex<HashMap<String, Instant>>,
 }
 
 struct MemorySession {
@@ -216,8 +219,8 @@ struct MemorySession {
 }
 
 impl Sessions {
-    pub fn create(&self, user: Uuid, epoch: u64) -> String {
-        self.insert(user, epoch, SESSION_TTL, None)
+    pub fn create(&self, user: Uuid, epoch: u64, ttl: Duration) -> String {
+        self.insert(user, epoch, ttl, None)
     }
 
     /// 둘째 단계를 기다리는 세션. [`PENDING_LOGIN_SECS`] 뒤에 끝난다.
@@ -296,6 +299,14 @@ impl Sessions {
     /// 사용자의 세션을 모두 끝낸다(비밀번호를 바꿨을 때).
     pub fn remove_user(&self, user: Uuid) {
         self.inner.lock().unwrap().retain(|_, s| s.user != user);
+    }
+
+    /// 처음 보는 값이면 참이고 `keep` 동안 기억한다.
+    fn use_once(&self, value: &str, keep: Duration) -> bool {
+        let now = Instant::now();
+        let mut map = self.used.lock().unwrap();
+        map.retain(|_, until| *until > now);
+        map.insert(value.to_string(), now + keep).is_none()
     }
 
     /// Raft 세션 `id`의 마지막 사용 시각을 지금 적을 차례면 참이고 보낸 것으로 적는다. 이 노드에서
@@ -449,11 +460,21 @@ impl AppState {
         user: &User,
         pending: Option<PendingLogin>,
     ) -> Result<String, ApiError> {
+        self.create_session_for(user, pending, SESSION_TTL).await
+    }
+
+    /// [`AppState::create_session`]과 같되 정식 세션의 수명이 `ttl`이다.
+    pub(crate) async fn create_session_for(
+        &self,
+        user: &User,
+        pending: Option<PendingLogin>,
+        ttl: Duration,
+    ) -> Result<String, ApiError> {
         let memory = || match &pending {
             Some(p) => self
                 .sessions
                 .create_pending(user.id, user.spec.session_epoch, p.clone()),
-            None => self.sessions.create(user.id, user.spec.session_epoch),
+            None => self.sessions.create(user.id, user.spec.session_epoch, ttl),
         };
         if !crate::cluster::missing_feature(&self.cluster, SHARED_SESSIONS)?.is_empty() {
             return Ok(memory());
@@ -481,7 +502,7 @@ impl AppState {
                 // 대기 세션은 둘째 단계를 마치면 늘린다. 버려진 것은 정리 작업이 곧 지운다.
                 expires_at: pending
                     .as_ref()
-                    .map_or(now + SESSION_TTL.as_secs(), |p| p.expires_at),
+                    .map_or(now + ttl.as_secs(), |p| p.expires_at),
                 pending: pending.clone(),
             },
         );
@@ -698,7 +719,7 @@ impl AppState {
         let marks = self.cluster.list::<SessionSpec>().map(|(_, sessions)| {
             sessions
                 .iter()
-                .filter(|s| s.spec.user == Uuid::nil())
+                .filter(|s| s.spec.user == Uuid::nil() && s.spec.epoch == 0)
                 .count()
         });
         if marks.as_ref().is_ok_and(|n| *n >= MAX_LOGOUT_MARKS) {
@@ -723,6 +744,46 @@ impl AppState {
             Err(e) => {
                 tracing::warn!(error = %e, "cannot mark the session logged out; a session on another node is not ended");
             }
+        }
+    }
+
+    /// 한 번만 쓰는 값(SAML 로그인 요청 id, 계획 193)을 쓴 것으로 적는다. 이미 썼으면 거짓이다. 로그아웃 표시처럼 주인 없는
+    /// 만료된 `Session`을 그 해시 이름으로 만들어 클러스터에서 한 번만 되게 한다(이름은 하나뿐이다). 표시는 `keep` 동안
+    /// 남는다. 정족수가 없거나 쓰지 못하면 이 노드의 메모리로만 본다(장애 때도 관리자가 들어온다).
+    pub(crate) async fn use_once(&self, value: &str, keep: Duration) -> Result<bool, ApiError> {
+        let name = sha256_hex(value);
+        if !self.sessions.use_once(&name, keep) {
+            return Ok(false);
+        }
+        if !self.cluster.health().quorum {
+            tracing::warn!(
+                "the cluster has no quorum; a sign-in response is checked for reuse only on this node"
+            );
+            return Ok(true);
+        }
+        let mark = Session::new(
+            name,
+            SessionSpec {
+                user: Uuid::nil(),
+                // 로그아웃 표시(0)와 가린다: 그 상한([`MAX_LOGOUT_MARKS`])을 먹지 않는다.
+                epoch: 1,
+                // 정리 작업은 주인 없는 표시를 만료 뒤 [`SESSION_TTL`]에 지운다. 그만큼 앞당겨 `keep` 뒤에 지워지게 한다.
+                expires_at: (unix_now() + keep.as_secs()).saturating_sub(SESSION_TTL.as_secs()),
+                pending: None,
+            },
+        );
+        match self.cluster.create(&mark).await {
+            Ok(_) => Ok(true),
+            Err(ClusterError::Rejected(Rejection::NameTaken { .. })) => Ok(false),
+            Err(
+                e @ (ClusterError::Timeout
+                | ClusterError::Unreachable(_)
+                | ClusterError::NotLeader { .. }),
+            ) => {
+                tracing::warn!(error = %e, "a sign-in response is checked for reuse only on this node");
+                Ok(true)
+            }
+            Err(e) => Err(e.into()),
         }
     }
 
@@ -760,7 +821,8 @@ impl AppState {
 
     pub(crate) fn principal_for(&self, user: Uuid) -> Result<Option<Principal>, ApiError> {
         match self.cluster.get::<UserSpec>(user)? {
-            Some(u) if self.realm_exists(&u)? => Ok(Some(principal_of(u))),
+            // IdP가 끈 사용자(계획 193)는 세션도 토큰도 쓰지 못한다.
+            Some(u) if u.spec.active() && self.realm_exists(&u)? => Ok(Some(principal_of(u))),
             _ => Ok(None),
         }
     }
@@ -864,7 +926,7 @@ impl AppState {
                 self.sessions.remove(cookie);
                 continue;
             }
-            if !self.realm_exists(&user)? {
+            if !user.spec.active() || !self.realm_exists(&user)? {
                 continue;
             }
             chosen = Some((cookie, user, found));
@@ -1228,14 +1290,17 @@ mod tests {
     fn sessions_can_be_removed() {
         let s = Sessions::default();
         let user = Uuid::now_v7();
-        let id = s.create(user, 7);
+        let id = s.create(user, 7, SESSION_TTL);
         assert_eq!(s.get(&id), Some((user, 7)));
         s.remove(&id);
         assert_eq!(s.get(&id), None);
         assert_eq!(s.get("unknown"), None);
 
-        let (a, b) = (s.create(user, 0), s.create(user, 0));
-        let other = s.create(Uuid::now_v7(), 0);
+        let (a, b) = (
+            s.create(user, 0, SESSION_TTL),
+            s.create(user, 0, SESSION_TTL),
+        );
+        let other = s.create(Uuid::now_v7(), 0, SESSION_TTL);
         s.remove_user(user);
         assert_eq!((s.get(&a), s.get(&b)), (None, None));
         assert!(s.get(&other).is_some());

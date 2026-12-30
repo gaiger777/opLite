@@ -347,7 +347,11 @@ fn secret_paths(kind: Kind) -> &'static [SecretPath] {
         ],
         Kind::KeyProvider => &[Pointer(&["kind", "kmip", "client_key"])],
         Kind::User => &[Key("password_hash"), Pointer(&["password", "history"])],
-        Kind::Realm => &[Key("bind_password"), Key("client_secret")],
+        Kind::Realm => &[
+            Key("bind_password"),
+            Key("client_secret"),
+            Key("secret_hash"),
+        ],
         Kind::NodeFence | Kind::NodeHardware => &[Key("password")],
         // 계획 123: PDU 읽기·쓰기 자격 증명(SNMPv3 인증·암호 비밀번호, Redfish 비밀번호, v2c 커뮤니티)
         Kind::Pdu => &[Key("password"), Key("priv_password")],

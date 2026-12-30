@@ -312,6 +312,9 @@ export function alertHref(subject: AlertSubject): string {
     // 원격 연결(계획 122): 관리 › 전체 클러스터 › 연결
     case "remote":
       return "/fleet/connections";
+    // 영역의 SAML 인증서·SCIM 토큰(계획 193): 관리 › 인증 영역
+    case "realm":
+      return "/settings/realms";
     // 복구 계획(계획 76): 백업·복구 › DR(재해 복구)의 그 계획(개요 탭이 보호 상태·보고)
     case "recovery_plan":
       return `/dr-plans/${enc(subject.name)}`;

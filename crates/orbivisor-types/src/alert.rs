@@ -645,6 +645,13 @@ pub enum AlertCondition {
         #[cfg_attr(feature = "openapi", schema(default = 14, minimum = 1, maximum = 365))]
         days: u16,
     },
+    /// 영역의 IdP 연결이 곧 끊길 수 있음(계획 193 — 기능 `saml-scim`, 리더, 대상 영역): SAML 서명 인증서나 SCIM 토큰이 모두
+    /// `days`일 안에 만료된다. 새것을 함께 등록해 두면 울리지 않는다. 값 글은 무엇이 언제 끝나는지.
+    RealmCredentialExpiring {
+        #[serde(default = "default_realm_credential_days")]
+        #[cfg_attr(feature = "openapi", schema(default = 30, minimum = 1, maximum = 365))]
+        days: u16,
+    },
     /// 교체된 API 토큰이 유예 뒤에 다시 쓰여 그 계열을 폐기함(계획 122 §3.4 — 기능 `api-token-policy`, 리더, 대상 토큰): 토큰이
     /// 새어 나갔을 수 있다. 표시는 30일 남고, 사람이 토큰 목록에서 지우면 풀린다.
     TokenReuseDetected,
@@ -814,6 +821,10 @@ fn default_remote_token_days() -> u16 {
     14
 }
 
+fn default_realm_credential_days() -> u16 {
+    30
+}
+
 fn default_flow_min() -> u32 {
     1
 }
@@ -964,6 +975,7 @@ impl AlertCondition {
             Self::RecoveryCheckFailed => "recovery_check_failed",
             Self::NodeUnstable => "node_unstable",
             Self::RemoteTokenExpiring { .. } => "remote_token_expiring",
+            Self::RealmCredentialExpiring { .. } => "realm_credential_expiring",
             Self::TokenReuseDetected => "token_reuse_detected",
             Self::AuditChainBroken => "audit_chain_broken",
             Self::SecurityAdvisory => "security_advisory",
@@ -1341,6 +1353,16 @@ impl AlertCondition {
         )
     }
 
+    /// 계획 193 조건(기능 `saml-scim`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_realm_credential(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_realm_credential());
+        }
+        matches!(self, Self::RealmCredentialExpiring { .. })
+    }
+
     /// 계획 127-1 조건(기능 `audit-chain`)인지. 트리면 잎 가운데 하나라도
     pub fn is_audit_chain(&self) -> bool {
         if self.is_tree() {
@@ -1473,6 +1495,7 @@ impl AlertCondition {
             | Self::RecoveryCheckFailed
             | Self::NodeUnstable
             | Self::RemoteTokenExpiring { .. }
+            | Self::RealmCredentialExpiring { .. }
             | Self::TokenReuseDetected
             | Self::AuditChainBroken
             | Self::SecurityAdvisory
@@ -1578,6 +1601,7 @@ impl AlertCondition {
             Self::BackupStoreUnavailable => SubjectKind::BackupStore,
             Self::TokenExpiring { .. } | Self::TokenReuseDetected => SubjectKind::ApiToken,
             Self::RemoteTokenExpiring { .. } => SubjectKind::Remote,
+            Self::RealmCredentialExpiring { .. } => SubjectKind::Realm,
             Self::CertificateRenewFailed { .. } => SubjectKind::Certificate,
             Self::ApplySetDrift => SubjectKind::ApplySet,
             Self::DrRpoExceeded { .. }
@@ -1675,6 +1699,7 @@ impl AlertCondition {
             AlertCondition::CertificateExpiring { days }
             | AlertCondition::TokenExpiring { days }
             | AlertCondition::RemoteTokenExpiring { days }
+            | AlertCondition::RealmCredentialExpiring { days }
             | AlertCondition::SdnLbCertificateExpiring { days }
             | AlertCondition::CapacityRunway { days, .. }
                 if !(1..=365).contains(days) =>
@@ -2010,6 +2035,8 @@ pub enum SubjectKind {
     RecoveryCheck,
     /// 원격 클러스터(계획 122 `remote_token_expiring`)
     Remote,
+    /// 인증 영역(계획 193 `realm_credential_expiring`)
+    Realm,
 }
 
 impl SubjectKind {
@@ -2033,6 +2060,7 @@ impl SubjectKind {
             Self::GpuPool => "gpu_pool",
             Self::RecoveryCheck => "recovery_check",
             Self::Remote => "remote",
+            Self::Realm => "realm",
         }
     }
 }
@@ -3331,6 +3359,15 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
                 0,
             ),
         ),
+        // 계획 193: SAML 인증서나 SCIM 토큰이 곧 만료됨 — 기능 `saml-scim`. 그런 영역이 없으면 늘 거짓이다.
+        (
+            "default-realm-credential-expiring",
+            rule(
+                AlertCondition::RealmCredentialExpiring { days: 30 },
+                Severity::Warning,
+                0,
+            ),
+        ),
         (
             "default-token-reuse-detected",
             rule(AlertCondition::TokenReuseDetected, Severity::Critical, 0),
@@ -3543,6 +3580,24 @@ mod tests {
                 .iter()
                 .any(|(n, s)| *n == "default-security-advisory" && s.condition == c)
         );
+    }
+
+    /// 계획 193: 영역의 자격 만료 조건은 리더가 평가하고 기능 `saml-scim`이며, 기본 규칙은 30일 앞의 warning이다.
+    #[test]
+    fn realm_credential_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "realm_credential_expiring" })).unwrap();
+        assert_eq!(c, AlertCondition::RealmCredentialExpiring { days: 30 });
+        assert_eq!(c.kind(), "realm_credential_expiring");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Realm);
+        assert!(c.is_realm_credential() && !c.is_event() && !c.is_token_policy());
+        let rules = default_safety_rules();
+        let (_, rule) = rules
+            .iter()
+            .find(|(n, _)| *n == "default-realm-credential-expiring")
+            .unwrap();
+        assert_eq!((&rule.condition, rule.severity), (&c, Severity::Warning));
     }
 
     /// 계획 122: 원격 토큰·재사용 조건은 리더가 평가하고 기능 `api-token-policy`이며, 기본 규칙은 warning·critical이다.
@@ -4027,7 +4082,7 @@ mod tests {
             }
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 56);
+        assert_eq!(rules.len(), 57);
         assert_eq!(
             rules
                 .iter()
@@ -4055,6 +4110,7 @@ mod tests {
             || s.condition.is_kernel_dhcp()
             || s.condition.is_ha_flap()
             || s.condition.is_token_policy()
+            || s.condition.is_realm_credential()
             || s.condition.is_audit_chain()
             || s.condition.is_security_advisory()
             || s.condition.is_audit_hardening()

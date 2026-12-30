@@ -314,6 +314,7 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   task_failed: true,
   token_expiring: true,
   remote_token_expiring: true,
+  realm_credential_expiring: true,
   token_reuse_detected: true,
   vm_failed: true,
   vm_metric: true,

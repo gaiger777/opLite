@@ -384,6 +384,7 @@ async fn setup_full(schedule: &str, a_hotplug: bool, ha: bool) -> Setup {
             subject: None,
             external_groups: vec![],
             password: Default::default(),
+            scim: None,
         },
     );
     a.cluster.create(&admin_user).await.unwrap();

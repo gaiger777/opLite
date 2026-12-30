@@ -26,6 +26,7 @@
       "sdn_lb_certificate_expiring": "로드 밸런서 인증서 만료 임박",
       "sdn_lb_server_errors": "로드 밸런서 5xx 오류 다수",
       "remote_token_expiring": "원격 토큰 만료 임박",
+      "realm_credential_expiring": "영역 인증서·SCIM 토큰 만료 임박",
       "token_reuse_detected": "API 토큰 재사용 감지",
       "hw_psu_redundancy_lost": "전원 이중화 상실",
       "hw_psu_failed": "전원 공급 장치 고장",

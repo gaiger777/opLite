@@ -15,7 +15,7 @@ use orbivisor_types::auth::{
 };
 use orbivisor_types::authz::{MAX_USER_TOKENS, TokenScope};
 use orbivisor_types::node::{API_TOKEN_POLICY, FOLDERS, K8S_INTEGRATION, NodeSpec};
-use orbivisor_types::realm::{LOCAL_REALM, RealmBackend, RealmSpec};
+use orbivisor_types::realm::{LOCAL_REALM, Realm, RealmBackend, RealmSpec};
 use orbivisor_types::resource::{Resource, ResourceSpec, validate_name};
 use orbivisor_types::two_factor::TwoFactorSpec;
 use serde::{Deserialize, Serialize};
@@ -60,6 +60,10 @@ pub struct UserView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub password_changed_at: Option<u64>,
+    /// IdP가 SCIM으로 껐다(계획 193). 로그인도 API 토큰도 되지 않는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[schema(default)]
+    pub disabled: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -69,6 +73,7 @@ fn is_false(b: &bool) -> bool {
 impl From<User> for UserView {
     fn from(u: User) -> Self {
         Self {
+            disabled: !u.spec.active(),
             id: u.id,
             name: u.name,
             revision: u.revision,
@@ -230,16 +235,17 @@ pub async fn login(
     Ok(response)
 }
 
-/// 사용자의 세션을 만들고(로그인 때를 적는다) 그 세션 쿠키(Set-Cookie 값 둘)를 돌려준다. `web_origin`은 요청이 허용
-/// 출처에서 왔다는 뜻이다([`session_set_cookie`]).
+/// IdP에서 돌아온 로그인의 세션을 만들고(로그인 때를 적는다) 그 세션 쿠키(Set-Cookie 값 둘)를 돌려준다. `ttl`은 세션의
+/// 수명이다([`SESSION_TTL`]보다 길 수 없다 — SAML은 IdP의 세션보다 오래 두지 않는다). 탐색이라 출처가 없다.
 pub(crate) async fn new_session(
     state: &AppState,
     user: &User,
-    web_origin: bool,
+    ttl: std::time::Duration,
 ) -> Result<[HeaderValue; 2], ApiError> {
-    let session = state.create_session(user, None).await?;
+    let ttl = ttl.min(SESSION_TTL);
+    let session = state.create_session_for(user, None, ttl).await?;
     crate::login_policy::record_login(state, user).await;
-    session_set_cookie(state, &session, SESSION_TTL.as_secs(), web_origin)
+    session_set_cookie(state, &session, ttl.as_secs(), false)
 }
 
 /// 세션 쿠키(Set-Cookie 값). 허용 출처(다른 사이트일 수 있는 웹 포털)의 요청이면 그 출처가 보내는 요청에도
@@ -348,7 +354,7 @@ async fn login_realm(
     let stored = state.cluster.get_by_name::<RealmSpec>(realm)?;
     let ldap = match stored.as_ref().map(|r| &r.spec.backend) {
         Some(RealmBackend::Ldap(ldap)) => Some(ldap),
-        Some(RealmBackend::Oidc(_)) => {
+        Some(RealmBackend::Oidc(_) | RealmBackend::Saml(_)) => {
             return Err(ApiError::bad_request(format!(
                 "realm {realm} signs in through its identity provider"
             )));
@@ -391,11 +397,45 @@ async fn login_realm(
     Ok(user)
 }
 
+/// IdP(OIDC·SAML)가 확인한 사용자의 로그인을 끝낸다. SCIM을 켠 영역(계획 193)이면 IdP가 넣은 사용자만 들어오고 역할과 그룹은
+/// SCIM이 정한다. 아니면 이번에 받은 그룹으로 역할을 정하고(맞는 것이 없으면 403 `no_role`) 사용자를 만들거나 고친다.
+pub(crate) async fn external_login(
+    state: &AppState,
+    realm: &Realm,
+    name: &str,
+    subject: &str,
+    groups: &[String],
+) -> Result<User, ApiError> {
+    if realm.spec.scim.is_some() {
+        return crate::scim_sync::login(state, realm, name, subject).await;
+    }
+    let role = realm.spec.roles.role_for(groups).ok_or_else(|| {
+        tracing::warn!(user = name, ?groups, "no role is mapped for this user");
+        ApiError::new(
+            StatusCode::FORBIDDEN,
+            "no_role",
+            "no role is mapped for this user",
+        )
+    })?;
+    // 외부 사용자는 옛 노드가 모르는 필드(`realm`·`subject`)를 쓴다.
+    crate::cluster::require_current(&state.cluster)?;
+    upsert_external(state, name, &realm.name, role, Some(subject), groups).await
+}
+
+/// 같은 이름을 다시 쓴 다른 사람(403 `subject_mismatch`)
+pub(crate) fn subject_mismatch(name: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        "subject_mismatch",
+        format!("subject mismatch: {name} belongs to another identity provider user"),
+    )
+}
+
 /// 외부 사용자를 만들거나 역할을 고친다(역할이 바뀌면 옛 세션을 끊는다). 같으면 쓰지 않는다.
 /// 같은 사용자의 로그인이 겹쳐 진 쪽은 다시 읽어 한 번 더 한다. LDAP·OIDC 로그인이 함께 쓴다.
 /// OIDC는 `subject`(`"<iss> <sub>"`)를 준다: 만들 때 적고, 이미 다른 subject가 있으면 거절하고(같은 이름을
 /// 다시 쓴 다른 사람), 없으면(옛 데이터) 적는다.
-pub(crate) async fn upsert_external(
+async fn upsert_external(
     state: &AppState,
     name: &str,
     realm: &str,
@@ -424,11 +464,11 @@ pub(crate) async fn upsert_external(
                     && user.spec.subject.is_some()
                     && user.spec.subject.as_deref() != subject =>
             {
-                return Err(ApiError::new(
-                    StatusCode::FORBIDDEN,
-                    "subject_mismatch",
-                    format!("subject mismatch: {name} belongs to another identity provider user"),
-                ));
+                return Err(subject_mismatch(name));
+            }
+            // SCIM을 켰던 영역에서 IdP가 끈 사용자(계획 193)는 SCIM을 꺼도 되살아나지 않는다.
+            Some(user) if !user.spec.active() => {
+                return Err(crate::scim_sync::not_provisioned(name, "is turned off"));
             }
             Some(user)
                 if user.spec.role == role
@@ -471,6 +511,7 @@ pub(crate) async fn upsert_external(
                         subject: subject.map(str::to_string),
                         external_groups: groups.clone(),
                         password: Default::default(),
+                        scim: None,
                     },
                 );
                 state
@@ -741,6 +782,7 @@ pub async fn create_user(
         subject: None,
         external_groups: vec![],
         password: Default::default(),
+        scim: None,
     };
     crate::login_policy::record_change(&state, &mut spec, "", req.must_change_password);
     let mut user: User = Resource::new(req.name, spec);
@@ -836,15 +878,25 @@ pub async fn update_user(
             require_feature(&state.cluster, FOLDERS)?;
         }
         crate::permissions::check_auditor(&state.cluster, [role])?;
+        // SCIM이 정한 역할은 바꾸어도 다음 동기화가 되돌린다. 된 것처럼 답하지 않는다.
+        if role != user.spec.role && crate::scim_sync::manages(&state.cluster, &user.spec)? {
+            return Err(ApiError::conflict(
+                "role_from_scim",
+                "the groups from the identity provider decide this role: change the user's groups there or the role mapping of the realm",
+            ));
+        }
         if user.spec.role == Role::Admin && role != Role::Admin {
             let (_, users) = state.cluster.list::<UserSpec>()?;
-            let admins = users.iter().filter(|u| u.spec.role == Role::Admin).count();
-            if admins <= 1 {
+            let others = users
+                .iter()
+                .any(|u| u.id != user.id && u.spec.role == Role::Admin && u.spec.active());
+            if !others {
                 return Err(ApiError::conflict(
                     "last_admin",
                     "the last admin cannot give up the admin role",
                 ));
             }
+            crate::scim_tokens::keep_local_admin(&state.cluster, &user)?;
         }
         spec.role = role;
     }
@@ -879,6 +931,13 @@ pub async fn delete_user(
             "you cannot delete your own account",
         ));
     }
+    crate::scim_tokens::keep_local_admin(&state.cluster, &user)?;
+    remove_user(&state, &user).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// 사용자와 그 사용자에게 딸린 것(토큰·2단계 인증·화면 설정·grant·세션)을 지운다.
+pub(crate) async fn remove_user(state: &AppState, user: &User) -> Result<(), ApiError> {
     // 토큰은 요청마다 주인을 다시 읽으므로, 사용자를 먼저 지우면 남은 토큰도 바로 쓸 수 없다.
     state.cluster.delete::<UserSpec>(user.id, None).await?;
     let (_, tokens) = state.cluster.list::<ApiTokenSpec>()?;
@@ -905,7 +964,7 @@ pub async fn delete_user(
     if let Err(e) = state.end_user_sessions(user.id).await {
         tracing::warn!(user = %user.name, error = %e.message, "sessions not deleted");
     }
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

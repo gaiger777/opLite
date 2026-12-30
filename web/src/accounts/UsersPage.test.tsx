@@ -65,6 +65,20 @@ it("lists users and keeps admins from changing themselves", async () => {
   ).toBeInTheDocument();
 });
 
+it("marks the users their identity provider turned off", async () => {
+  users([
+    ME,
+    KIM,
+    { ...KIM, id: "00000000-0000-0000-0000-0000000000k2", name: "lee@okta", disabled: true },
+  ]);
+  renderPage(<UsersPage />);
+  const table = await screen.findByRole("table", { name: "Users" });
+  expect((await within(table).findByText("lee@okta")).closest("tr")).toHaveTextContent(
+    "Turned off (IdP)",
+  );
+  expect(within(table).getByText("kim").closest("tr")).not.toHaveTextContent("Turned off");
+});
+
 it("creates a user from the quick card and reads the list again", async () => {
   const change = users([ME]);
   let body: unknown;

@@ -1325,6 +1325,13 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // 영역의 SAML 인증서·SCIM 토큰(계획 193): 목록을 읽지 못하면 그대로 둔다.
+                AlertCondition::RealmCredentialExpiring { days } => {
+                    match realm_findings(self.cluster(), days, crate::auth::unix_now()) {
+                        Some(f) => self.subject_rule(now, &rule, f, "The realm was deleted."),
+                        None => continue,
+                    }
+                }
                 // 토큰 재사용(계획 122 §3.4): 재사용 표시가 있는 토큰마다.
                 AlertCondition::TokenReuseDetected => match reuse_findings(self.cluster()) {
                     Some(f) => self.subject_rule(now, &rule, f, "The token was deleted."),
@@ -1601,6 +1608,7 @@ impl Engine {
         let kernel_ipam = all_have(nodes, KERNEL_IPAM);
         let ha_flap = all_have(nodes, HA_FLAP);
         let token_policy = all_have(nodes, API_TOKEN_POLICY);
+        let saml_scim = all_have(nodes, orbivisor_types::node::SAML_SCIM);
         let audit_chain = all_have(nodes, AUDIT_CHAIN);
         let advisories = all_have(nodes, SECURITY_ADVISORIES);
         let audit_hardening = all_have(nodes, AUDIT_HARDENING);
@@ -1630,6 +1638,7 @@ impl Engine {
                 && (kernel_ipam || !spec.condition.is_kernel_dhcp())
                 && (ha_flap || !spec.condition.is_ha_flap())
                 && (token_policy || !spec.condition.is_token_policy())
+                && (saml_scim || !spec.condition.is_realm_credential())
                 && (audit_chain || !spec.condition.is_audit_chain())
                 && (advisories || !spec.condition.is_security_advisory())
                 && (audit_hardening || !spec.condition.is_audit_hardening())
@@ -2902,6 +2911,75 @@ pub(super) fn remote_token_findings(
                     }
                 });
                 (subject, detail.is_some(), detail)
+            })
+            .collect(),
+    )
+}
+
+/// SAML 인증서나 SCIM 토큰이 있는 영역마다(계획 193): 둘 가운데 하나라도 마지막 것이 `days`일 안에 만료되면 참. SAML은 등록한 키로 한
+/// 서명이면 만료된 인증서여도 받지만, IdP는 만료 앞에 새 인증서로 바꾸므로 그때 로그인이 끊긴다.
+pub(super) fn realm_findings(
+    c: &Cluster,
+    days: u16,
+    now: u64,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::realm::{RealmBackend, RealmSpec};
+    let (_, realms) = c.list::<RealmSpec>().ok()?;
+    let until = now.saturating_add(u64::from(days) * 86_400);
+    let note = |last: Option<u64>, what: &str, fix: &str| {
+        let at = last.filter(|at| *at <= until)?;
+        Some(if at <= now {
+            format!("the {what} has expired; {fix}")
+        } else {
+            let left = (at - now) / 86_400;
+            format!("the {what} expires in {left} day(s); {fix}")
+        })
+    };
+    Some(
+        realms
+            .into_iter()
+            .filter_map(|r| {
+                let certificate = match &r.spec.backend {
+                    RealmBackend::Saml(saml) => saml
+                        .certificates
+                        .iter()
+                        .filter_map(|pem| crate::saml::certificate_expiry(pem))
+                        .filter_map(|at| u64::try_from(at).ok())
+                        .max(),
+                    RealmBackend::Ldap(_) | RealmBackend::Oidc(_) => None,
+                };
+                let token = r
+                    .spec
+                    .scim
+                    .as_ref()
+                    .and_then(|s| s.tokens.iter().map(|t| t.expires_at).max());
+                certificate.or(token)?;
+                let notes: Vec<String> = [
+                    note(
+                        certificate,
+                        "SAML signing certificate",
+                        "add the next certificate of the identity provider to the realm",
+                    ),
+                    note(
+                        token,
+                        "SCIM token",
+                        "create a new one and enter it at the identity provider",
+                    ),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                let detail =
+                    (!notes.is_empty()).then(|| format!("realm {}: {}", r.name, notes.join("; ")));
+                let subject = AlertSubject {
+                    kind: SubjectKind::Realm,
+                    id: r.id,
+                    name: r.name,
+                    node: None,
+                    port: None,
+                    component: None,
+                };
+                Some((subject, detail.is_some(), detail))
             })
             .collect(),
     )

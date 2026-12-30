@@ -740,6 +740,7 @@ async fn users_without_a_subject_get_one() {
             subject: None,
             external_groups: vec![],
             password: Default::default(),
+            scim: None,
         },
     );
     env.cluster.create(&old).await.unwrap();

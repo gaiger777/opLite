@@ -537,3 +537,54 @@ async fn remotes_apply_and_keep_their_token() {
             .is_none()
     );
 }
+
+/// 계획 193: SAML 영역을 선언으로 만들고 바꿔도 SCIM 토큰은 그대로이고, 내보내기에는 토큰의 흔적이 없다. 선언에 `scim`이나 메타데이터를
+/// 쓰면 까닭과 함께 막힌다.
+#[tokio::test]
+async fn saml_realms_keep_their_scim_tokens() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    // YAML 블록 글처럼 끝에 줄바꿈이 있다.
+    let pem = include_str!("fixtures/saml/p256.pem");
+    assert!(pem.ends_with('\n'));
+    let realm = |display: &str| {
+        json!({ "display": display, "roles": { "default": "viewer" }, "backend": {
+            "kind": "saml", "idp_entity_id": "https://idp.example/saml",
+            "sso_url": "https://idp.example/sso", "certificates": [pem] } })
+    };
+    let body =
+        |spec: Value| json!({ "documents": [doc("Realm", "corp", spec)], "apply_set": "sso" });
+    apply(&admin, body(realm("Corp"))).await;
+    let (status, made) = admin.post("/realms/corp/scim-tokens", json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let stored = || {
+        env.cluster
+            .get_by_name::<RealmSpec>("corp")
+            .unwrap()
+            .unwrap()
+            .spec
+    };
+    let scim = stored().scim;
+    assert!(scim.is_some());
+
+    let plan = dry_run(&admin, body(realm("Corp"))).await;
+    assert_eq!(summary(&plan), [0, 0, 0, 1, 0], "{plan}");
+    apply(&admin, body(realm("Corp 2"))).await;
+    assert_eq!(stored().display.as_deref(), Some("Corp 2"));
+    assert_eq!(stored().scim, scim);
+    let docs = export_round_trip(&admin, "sso", 1).await;
+    assert!(docs[0]["spec"].get("scim").is_none(), "{docs:?}");
+
+    let mut with_scim = realm("Corp 2");
+    with_scim["scim"] = json!({ "tokens": [] });
+    let mut with_metadata = realm("Corp 2");
+    with_metadata["backend"]["metadata_xml"] = json!("<x/>");
+    for (spec, text) in [
+        (with_scim, "scim is not declarative"),
+        (with_metadata, "backend.metadata_xml is not declarative"),
+    ] {
+        let plan = dry_run(&admin, body(spec)).await;
+        assert_eq!(summary(&plan)[4], 1, "{plan}");
+        assert!(plan.to_string().contains(text), "{plan}");
+    }
+}

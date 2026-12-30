@@ -419,6 +419,7 @@ async fn seed(
                 subject: None,
                 external_groups: vec![],
                 password: Default::default(),
+                scim: None,
             },
         ))
         .await?;
@@ -573,12 +574,10 @@ async fn main() -> anyhow::Result<()> {
     let hv: Arc<dyn Hypervisor> = Arc::new(MockHypervisor::default());
     let reconciler = Reconciler::spawn(cluster.clone(), hv.clone(), reconciler_config(node));
     let storage: Arc<dyn Storage> = Arc::new(MemStorage::default());
-    let state = Arc::new(AppState::new(
-        cluster.clone(),
-        node,
-        hv.clone(),
-        dir.join("uploads"),
-    ));
+    let mut state = AppState::new(cluster.clone(), node, hv.clone(), dir.join("uploads"));
+    // 늘 HTTPS로 받는다(orbivisord와 같다). IdP에 알리는 주소가 https로 나간다.
+    state.secure_cookies = true;
+    let state = Arc::new(state);
     let mut rc = TaskRunnerConfig::new(node);
     rc.poll_interval = Duration::from_millis(50);
     rc.upload_dir = Some(dir.join("uploads"));

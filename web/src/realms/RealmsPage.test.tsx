@@ -849,3 +849,123 @@ it("explains an empty realm list and offers to create one", async () => {
   await user.click(screen.getByRole("button", { name: "Create a sign-in realm" }));
   expect(await screen.findByRole("dialog", { name: "Create an LDAP realm" })).toBeInTheDocument();
 });
+
+const SSO = {
+  ...CORP,
+  id: "00000000-0000-0000-0000-0000000000c3",
+  name: "sso",
+  revision: 4,
+  display: "Company",
+  scim_enabled: false,
+  backend: {
+    kind: "saml",
+    idp_entity_id: "https://idp.example/saml",
+    sso_url: "https://idp.example/sso",
+    certificates: ["-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"],
+    certificates_expire_at: [1_900_000_000],
+    effective_sp_entity_id: "urn:orbivisor:00000000-0000-0000-0000-0000000000c3",
+    groups_attribute: "groups",
+  },
+};
+
+it("creates a SAML realm from pasted metadata", async () => {
+  realms([]);
+  let sent: unknown;
+  server.use(
+    http.post(apiUrl("/realms"), async ({ request }) => {
+      sent = await request.json();
+      return HttpResponse.json({ ...SSO }, { status: 201 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<RealmsPage />);
+  await user.click(await screen.findByRole("button", { name: "Create a sign-in realm" }));
+  await screen.findByRole("dialog", { name: "Create an LDAP realm" });
+  await choose(user, await openPanel(user, "Kind"), "SAML");
+  const sheet = await screen.findByRole("dialog", { name: "Create a SAML realm" });
+  // 바인드·TLS는 없고 IdP에 등록할 값이 있다.
+  expect(within(sheet).queryByRole("button", { name: /^TLS and timeout/ })).toBeNull();
+  await fill(user, [["Name", "sso"]]);
+  const sp = await openPanel(user, "Service provider (SP)");
+  expect(within(sp).getByLabelText("ACS URL")).toHaveValue(
+    `${window.location.origin}/api/v1/auth/saml/sso/acs`,
+  );
+  await user.click(within(sp).getByRole("button", { name: "Apply" }));
+  const connection = await openPanel(user, "Connection");
+  await user.click(within(connection).getByLabelText("IdP metadata (XML)"));
+  await user.paste("<EntityDescriptor/>");
+  // 메타데이터가 있으면 나머지 칸은 묻지 않는다.
+  expect(within(connection).queryByLabelText("Sign-in URL")).toBeNull();
+  await user.click(within(connection).getByRole("button", { name: "Apply" }));
+  await create(user);
+  await waitFor(() =>
+    expect(sent).toEqual({
+      name: "sso",
+      backend: {
+        kind: "saml",
+        metadata_xml: "<EntityDescriptor/>",
+        groups_attribute: "groups",
+      },
+      roles: { groups: [] },
+    }),
+  );
+}, 30_000);
+
+it("turns SCIM on, shows the token once and turns it off", async () => {
+  realms([SSO, CORP]);
+  const TOKEN = { id: "00000000-0000-0000-0000-0000000000d1", created_at: 1, expires_at: 2 };
+  let tokens: (typeof TOKEN)[] = [];
+  server.use(
+    http.get(apiUrl("/realms/sso/scim"), () =>
+      HttpResponse.json({
+        enabled: tokens.length > 0,
+        path: "/api/v1/scim/v2/sso",
+        tokens,
+        last_request_at: null,
+        users: 2,
+        disabled_users: 1,
+        unprovisioned_users: 1,
+        unprovisioned: ["bob@sso"],
+        groups: [
+          { id: "g1", display_name: "Admins", external_id: null, members: 1, role: "admin" },
+          { id: "g2", display_name: "Staff", external_id: null, members: 2, role: null },
+        ],
+      }),
+    ),
+    http.post(apiUrl("/realms/sso/scim-tokens"), () => {
+      tokens = [TOKEN];
+      return HttpResponse.json({ token: TOKEN, secret: "opl_scim_secret" }, { status: 201 });
+    }),
+    http.delete(apiUrl(`/realms/sso/scim-tokens/${TOKEN.id}`), () => {
+      tokens = [];
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<RealmsPage />);
+  await screen.findByText("sso");
+  expect(await rowMenuItem("corp", "Provisioning (SCIM)")).toBeNull();
+  await user.click((await rowMenuItem("sso", "Provisioning (SCIM)"))!);
+  const dialog = await screen.findByRole("dialog", {
+    name: "Provisioning (SCIM) for realm sso",
+  });
+  expect(await within(dialog).findByLabelText("SCIM URL")).toHaveValue(
+    `${window.location.origin}/api/v1/scim/v2/sso`,
+  );
+  expect(within(dialog).getByText("Off")).toBeVisible();
+  expect(within(dialog).getByText(/^Once SCIM is on, 1 user cannot sign in/)).toBeVisible();
+  const rows = within(within(dialog).getByRole("table", { name: "SCIM groups" }));
+  expect(rows.getByRole("row", { name: "Admins 1 Administrator" })).toBeVisible();
+  expect(rows.getByRole("row", { name: "Staff 2 Not mapped" })).toBeVisible();
+
+  await user.click(within(dialog).getByRole("button", { name: "Create token" }));
+  expect(await within(dialog).findByLabelText("Token")).toHaveValue("opl_scim_secret");
+  expect(await within(dialog).findByText("On")).toBeVisible();
+  await expectNoAxeViolations(dialog);
+
+  await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+  const confirm = await screen.findByRole("alertdialog", { name: "Delete this SCIM token?" });
+  expect(within(confirm).getByText(/^This is the last token, so SCIM turns off/)).toBeVisible();
+  await user.click(within(confirm).getByRole("button", { name: "Delete" }));
+  expect(await within(dialog).findByText("Off")).toBeVisible();
+}, 30_000);

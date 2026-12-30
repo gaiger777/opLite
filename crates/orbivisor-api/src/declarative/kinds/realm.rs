@@ -1,5 +1,6 @@
-//! 인증 영역(`Realm` — 루트, LDAP·OIDC): 서비스 계정 비밀번호·클라이언트 비밀은 비밀 칸이다. 바꾸기는
-//! `PUT /realms/{key}` 통째(본문 `RealmRequest`는 저장 spec과 같은 칸 — 레이블은 따로 쓴다).
+//! 인증 영역(`Realm` — 루트, LDAP·OIDC·SAML): 서비스 계정 비밀번호·클라이언트 비밀은 비밀 칸이다. 바꾸기는
+//! `PUT /realms/{key}` 통째(본문 `RealmRequest`는 저장 spec과 같은 칸 — 레이블은 따로 쓴다). SCIM 토큰(`scim`)은 서버 칸이다:
+//! 내보내지 않고, 선언으로 바꾸지 않고, 지금 값을 둔다.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -38,11 +39,19 @@ pub(crate) struct RealmAdapter;
 fn request(desired: &Value, name: Option<&str>) -> Result<RealmRequest, ApiError> {
     secret::ensure_resolved(desired, SECRETS)?;
     typed(&with(
-        desired,
+        &without_scim(desired),
         "name",
         name.map(|n| Value::String(n.into())),
     ))
     .map_err(bad)
+}
+
+fn without_scim(spec: &Value) -> Value {
+    let mut out = spec.clone();
+    if let Some(o) = out.as_object_mut() {
+        o.remove("scim");
+    }
+    out
 }
 
 impl Adapter for RealmAdapter {
@@ -51,7 +60,7 @@ impl Adapter for RealmAdapter {
     }
 
     fn to_manifest(&self, spec: &Value, _world: &World) -> Value {
-        spec.clone()
+        without_scim(spec)
     }
 
     fn to_store(
@@ -62,7 +71,25 @@ impl Adapter for RealmAdapter {
         _state: Option<ManifestState>,
         _world: &World,
     ) -> Result<Value, String> {
+        if spec.get("scim").is_some() {
+            return Err("scim is not declarative: create SCIM tokens on the realm".into());
+        }
+        // 메타데이터는 저장하지 않아서, 선언에 두면 바뀐 것을 알 수 없다.
+        if spec.pointer("/backend/metadata_xml").is_some() {
+            return Err("backend.metadata_xml is not declarative: use idp_entity_id, sso_url and certificates".into());
+        }
         let mut out = spec.clone();
+        // 저장할 때처럼 다듬는다: YAML 블록 글의 끝 줄바꿈이 드리프트로 보이지 않게
+        if let Some(certificates) = out
+            .pointer_mut("/backend/certificates")
+            .and_then(Value::as_array_mut)
+        {
+            for c in certificates {
+                if let Value::String(pem) = c {
+                    *pem = pem.replace("\r\n", "\n").trim().to_string();
+                }
+            }
+        }
         secret::refs_to_keep(&mut out, SECRETS);
         Ok(out)
     }
@@ -82,6 +109,9 @@ impl Adapter for RealmAdapter {
         let norm = |v: &Value| self.normalize(v).unwrap_or_else(|_| v.clone());
         let same = secret::same_at(&norm(desired), &norm(live), TARGET);
         secret::restore_kept_if(desired, live, SECRETS, same);
+        if let (Some(o), Some(scim)) = (desired.as_object_mut(), live.get("scim")) {
+            o.insert("scim".into(), scim.clone());
+        }
     }
 
     fn updatable(&self) -> Update {

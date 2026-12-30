@@ -1,12 +1,13 @@
 # 접근과 보안
 
-웹 UI, 로그인과 세션, LDAP, SSO(OIDC), 감사 로그, 선언형 적용과 설정 기록의 권한. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터.
+웹 UI, 로그인과 세션, LDAP, SSO(OIDC·SAML), 프로비저닝(SCIM), 감사 로그, 선언형 적용과 설정 기록의 권한. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터.
 폴더·객체 권한, 사용자 정의 역할, 그룹, 토큰 범위, 할당량, 2단계 인증은 [공간과 권한](folders.md)에 있다.
 
 - [웹 UI](#웹-ui)
 - [로그인과 세션](#로그인과-세션)
 - [외부 인증(LDAP)](#외부-인증ldap)
 - [SSO(OIDC)](#ssooidc)
+- [SSO(SAML)과 프로비저닝(SCIM)](#ssosaml과-프로비저닝scim-계획-193-기능-saml-scim)
 - [감사 로그](#감사-로그)
 - [선언형 적용과 설정 기록의 권한](#선언형-적용과-설정-기록의-권한)
 
@@ -463,7 +464,7 @@ orbivisorctl realm set-oidc kc --clear-ca --clear-default-role --clear-groups
 - 로그아웃은 Orbivisor 세션만 끝낸다(IdP 로그아웃·RP-initiated·back-channel 로그아웃 없음). IdP에 아직 로그인되어 있으면 다시
   누르면 바로 들어온다.
 - IdP는 로그인할 때만 본다. IdP에서 계정을 막거나 그룹을 빼도 이미 있는 세션(최대 12시간)과 API 토큰은 남고 역할은 다음
-  로그인에 바뀐다. 바로 막으려면 Orbivisor에서 그 사용자를 지운다.
+  로그인에 바뀐다. 바로 막으려면 Orbivisor에서 그 사용자를 지우거나, [SCIM 프로비저닝](#scim-프로비저닝)을 켠다(IdP가 끄는 즉시 끊긴다).
 - 노드마다 주소가 다르면 IdP에 리디렉트 URI를 주소 수만큼 등록해야 한다. 리버스 프록시 뒤면 프록시가 넘기는 `Host`의 주소가
   리디렉트 URI가 되고 scheme은 늘 `https`다.
 - 외부 사용자는 처음 로그인한 IdP 사용자(`sub`)에 묶인다: IdP에서 계정을 지우고 같은 이름으로 다시 만들면(새 `sub`) 로그인이
@@ -478,6 +479,71 @@ orbivisorctl realm set-oidc kc --clear-ca --clear-default-role --clear-groups
   `response_mode=form_post`, 요청 객체·PAR, 서명 알고리즘 RS256·ES256 밖(PS256·EdDSA 등)과 암호화한 ID 토큰은 없다.
 - 클라이언트 비밀은 Raft에 평문으로 있다(서비스 계정 비밀번호와 같음). orbivisorctl은 브라우저 SSO를 하지 않는다(웹에서 만든 토큰을
   `orbivisorctl login --token-file`로).
+
+## SSO(SAML)과 프로비저닝(SCIM) (계획 193, 기능 `saml-scim`)
+
+SAML 2.0만 되는 회사 로그인 서비스(ADFS, 사내 SSO, Entra ID·Okta의 SAML 앱)로 로그인하고, OIDC·SAML 영역의 사용자와 그룹을 IdP가 SCIM 2.0으로 직접
+관리하게 한다. 노드에 들어 있어 따로 배포할 것이 없고, 어느 노드나 받는다. 옛 버전 노드가 섞여 있으면 SAML 영역과 SCIM 토큰 만들기는 409
+`cluster_upgrading`이다.
+
+### SAML 영역
+
+웹은 관리 › 인증 영역 › 만들기에서 SAML을 고르고 IdP의 메타데이터 XML을 붙여 넣는다. 영역을 만든 뒤 IdP에는 메타데이터 URL
+(`https://<노드 주소>/api/v1/auth/saml/<영역>/metadata`)을 넣거나 entity ID와 ACS URL을 옮겨 적는다.
+
+```bash
+orbivisorctl realm add-saml corp --display "회사 계정" --metadata-file idp-metadata.xml \
+  --group opl-admins=admin --group opl-operators=operator
+orbivisorctl realm show corp    # sp entity id, acs path, metadata path, certificates expire
+orbivisorctl realm test corp    # 등록한 인증서와 만료일(IdP에 연결하지 않는다)
+# IdP가 서명 인증서를 바꾸기 전에: 옛것과 새것을 함께 등록한다(4개까지)
+orbivisorctl realm set-saml corp --certificate-file old.pem --certificate-file new.pem
+```
+
+- **주소.** ACS는 `https://<노드 주소>/api/v1/auth/saml/<영역>/acs`이고 사용자가 들어오는 노드 주소마다 IdP에 등록한다. 노드는 IdP에 연결하지 않는다
+  (브라우저만 오간다).
+- **entity ID.** 정하지 않으면 `urn:orbivisor:<영역 id>`다. 영역마다 달라서 다른 서비스나 영역에 준 응답이 통하지 않는다.
+- **이름과 그룹.** 이름은 `--username-attribute`(없으면 NameID), 그룹은 `--groups-attribute`(기본 `groups`)에서 읽는다. 이름 규칙과 IdP 사용자에
+  묶기는 OIDC와 같다. `transient` NameID는 로그인마다 바뀌므로 거절한다.
+- **받는 응답.** 서명은 등록한 인증서의 키로 한 RSA(2048비트 이상)·ECDSA(P-256·P-384)와 SHA-256·384·512만 받는다. SHA-1 서명과 암호화된 Assertion은
+  거절하고 까닭을 적는다(IdP의 앱 설정에서 SHA-256 서명을 켜고 Assertion 암호화를 끈다). 응답은 한 번만 쓸 수 있고 시계 차는 3분까지 봐 준다.
+- **IdP에서 시작한 로그인.** IdP의 앱 타일을 눌러도 된다. 요청하지 않은 응답은 쓰지 않고 우리 쪽에서 로그인을 다시 시작하므로, 이미 IdP에 로그인되어 있으면
+  한 번에 들어간다. 어느 요청의 답인지(`InResponseTo`) 끝내 적지 않는 IdP면 되돌지 않고 `sso_failed`로 끝난다.
+- **로그아웃.** Orbivisor에서 로그아웃해도 IdP의 세션은 남는다(SAML 로그아웃은 지원하지 않는다). IdP가 `SessionNotOnOrAfter`를 주면 세션은 그때 끝난다.
+- **로그인이 안 되면** 화면과 감사 로그에는 코드만 남고, 자세한 까닭은 응답을 받은 노드의 로그("a SAML login failed", `journalctl -u orbivisord`)에 있다.
+  `sso_failed`는 응답을 받아들이지 못한 것, `no_role`은 맞는 역할 매핑이 없는 것, `not_provisioned`는 아래 SCIM이 켜졌는데 IdP가 넣지 않은 사용자다.
+
+### SCIM 프로비저닝
+
+영역의 행 메뉴 › 프로비저닝(SCIM)에서 토큰을 만들고, SCIM URL(`https://<노드 주소>/api/v1/scim/v2/<영역>`)과 토큰을 IdP에 넣는다. Entra ID는 "테넌트 URL"과
+"비밀 토큰", Okta는 SCIM 커넥터의 Base URL과 HTTP Header 인증이다. LDAP 영역에는 없다(디렉터리를 로그인 때 직접 본다).
+
+```bash
+orbivisorctl realm scim create-token corp                 # 값은 한 번만 보인다(기본 365일)
+orbivisorctl realm scim status corp                       # 마지막 요청, 사용자, 그룹마다의 역할, 프로비저닝되지 않은 사용자
+orbivisorctl realm scim delete-token corp <토큰 id>
+```
+
+- **켜기.** 첫 토큰을 만들면 켜진다. 그때부터 IdP가 넣은 사용자만 로그인하고(아니면 `not_provisioned`), 역할과 그룹은 로그인 때 받은 값이 아니라 SCIM이 정한다.
+  이미 로그인해 있던 사용자의 세션과 토큰은 그대로이고, 아직 프로비저닝되지 않은 사용자의 이름이 화면에 보인다. IdP가 모두를 꺼도 들어올 수 있게 로컬
+  관리자가 하나는 있어야 한다. 없으면 켜지지 않고, 켜진 동안에는 마지막 로컬 관리자를 지우거나 역할을 내릴 수 없다(409 `local_admin_required`).
+- **이름.** SCIM의 `userName`이 로그인 때의 이름과 같아야 한다(대소문자는 무시). 다르면 로그인이 `not_provisioned`이고 감사 로그에 받은 이름이 남는다.
+  이미 로그인한 적이 있는 사용자는 이어받아 권한과 API 토큰이 남는다. `userName`은 바꿀 수 없다(409 `mutability` — 뺐다가 다시 넣는다).
+  꺼진 사용자의 `externalId`를 다른 값으로 바꾸는 요청은 퇴사한 사람의 이름을 새 사람이 다시 쓰는 것으로 보고 거절한다(409 `uniqueness`). 앞사람의 API 토큰과 권한이
+  이어지지 않게 관리자가 그 사용자를 지우면 IdP가 새로 넣는다.
+- **끄기.** IdP가 사용자를 끄면(`active: false`) 그 요청이 끝날 때 모든 노드에서 세션과 API 토큰이 끊기고 권한도 없어진다. 열린 콘솔은 5초 안에 닫힌다. 다시 켜면
+  API 토큰과 권한은 그대로 돌아오고 세션은 새로 로그인한다. 지우면 토큰과 권한까지 지운다. 사용자 화면에는 "비활성(IdP)"로 보인다.
+- **그룹과 역할.** 영역의 역할 매핑과 로컬 그룹의 외부 그룹 칸은 SCIM 그룹의 이름이나 `externalId`를 가리킨다. 맞는 매핑이 없는 사용자의 역할은 영역의 기본 역할, 그것도
+  없으면 `none`이다(폴더 권한만으로 일할 수 있다). 이 역할은 사용자 화면에서 바꿀 수 없다(409 `role_from_scim` — IdP의 그룹이나 역할 매핑을 바꾼다). 그룹 이름은 영역 안에서 하나뿐이다(409 `uniqueness`).
+- **토큰.** 둘까지 둘 수 있다. 새 토큰을 IdP에 넣은 뒤 옛것을 지우면 끊기지 않는다. 그 영역의 SCIM 경로에만 통하고 로컬 사용자·다른 영역·역할 매핑은 바꾸지 못하지만,
+  **매핑된 역할까지는 줄 수 있으므로** 관리자 비밀번호처럼 다룬다.
+- **끄면(마지막 토큰 삭제)** 사용자와 역할은 그대로이고 다음 로그인부터 그때 받은 그룹으로 역할을 정한다. IdP가 끈 사용자는 꺼진 채로 남는다. 다시 쓰게 하려면 관리자가
+  그 사용자를 지운다(다음 로그인이 새로 만든다).
+- **받는 것.** `Users`·`Groups`의 만들기·읽기·바꾸기(PUT·PATCH)·지우기, `eq`와 `and`만 있는 필터, 쪽 나누기(200개까지). `/Bulk`·정렬·비밀번호는 없다. 영역마다
+  사용자 10,000명과 그룹 1,000개, 사용자마다 그룹 200개까지다. 화면의 "마지막 요청"은 10분쯤 늦을 수 있다.
+
+경보 `realm_credential_expiring`(기본 규칙, 30일 앞)은 영역의 SAML 인증서나 SCIM 토큰 가운데 마지막 것이 곧 만료될 때 울린다. 선언형(`Realm`)에서 SAML 칸은 그대로 쓰고,
+SCIM 토큰은 내보내지도 바꾸지도 않는다.
 
 ## 감사 로그
 

@@ -288,7 +288,13 @@ impl Authz {
                 },
             );
         }
-        for u in c.list::<UserSpec>()?.1 {
+        // IdP가 끈 사용자(계획 193)는 없는 사용자와 같다: 열린 콘솔도 다음 확인에 닫힌다.
+        for u in c
+            .list::<UserSpec>()?
+            .1
+            .into_iter()
+            .filter(|u| u.spec.active())
+        {
             snap.users.insert(
                 u.id,
                 UserEntry {
@@ -344,7 +350,10 @@ impl Authz {
         // 이 노드에 막 적용된 사용자를 구독이 아직 알리지 않았을 수 있다(인증은 저장소를 바로 읽는다). 스냅샷에
         // 없는데 저장소에 있으면 세대를 올려 다시 뜬다.
         let stale = !shared.snap.users.contains_key(&subject.user)
-            && self.cluster.get::<UserSpec>(subject.user)?.is_some();
+            && self
+                .cluster
+                .get::<UserSpec>(subject.user)?
+                .is_some_and(|u| u.spec.active());
         if stale {
             let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
             shared = self.shared(generation)?;

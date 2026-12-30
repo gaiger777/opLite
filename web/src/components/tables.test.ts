@@ -64,6 +64,7 @@ const ALLOWED: Record<string, number> = {
   "/src/nodes/NodeFenceDialog.tsx": 1,
   "/src/ceph/disks.tsx": 1, // 노드 디스크(노드 화면 대화상자)
   "/src/realms/RealmsPage.tsx": 1, // 로그인 방식 시험 단계
+  "/src/realms/ScimDialog.tsx": 1, // SCIM 프로비저닝: 받은 그룹과 역할(계획 193)
   "/src/vms/VmBulkDialog.tsx": 1,
   "/src/migration/MigrationWizard.tsx": 2,
   "/src/storage/create/SanLunFinder.tsx": 2, // 풀 만들기 마법사: 찾은 LUN·훑어본 노드(계획 181)

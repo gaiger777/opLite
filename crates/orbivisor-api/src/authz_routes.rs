@@ -77,6 +77,8 @@ pub(crate) enum Rule {
     Read(Obj),
     /// 경로 객체의 권한
     Object(Obj, Privilege),
+    /// 경로의 영역에 등록된 SCIM 토큰(계획 193). 사용자도 API 토큰도 받지 않는다.
+    Scim,
 }
 
 use Obj::*;
@@ -90,6 +92,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/auth/logout", Public),
     ("GET", "/auth/oidc/callback", Public),
     ("GET", "/auth/oidc/{realm}/start", Public),
+    ("GET", "/auth/saml/{realm}/start", Public),
+    ("GET", "/auth/saml/{realm}/metadata", Public),
+    ("POST", "/auth/saml/{realm}/acs", Public),
     ("GET", "/auth/realms", Public),
     // 로그인 경고문(계획 127)은 로그인 전에 읽는다. 정책은 로그인한 누구나(비밀번호 바꾸기 화면).
     ("GET", "/auth/login-notice", Public),
@@ -127,6 +132,22 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("PUT", "/realms/{key}", Root(ClusterAdmin)),
     ("DELETE", "/realms/{key}", Root(ClusterAdmin)),
     ("POST", "/realms/{key}/actions/test", Root(ClusterAdmin)),
+    // SCIM 프로비저닝(계획 193)
+    ("GET", "/realms/{key}/scim", Root(ClusterAdmin)),
+    ("POST", "/realms/{key}/scim-tokens", Root(ClusterAdmin)),
+    (
+        "DELETE",
+        "/realms/{key}/scim-tokens/{id}",
+        Root(ClusterAdmin),
+    ),
+    ("*", "/scim/v2/{realm}/Users", Scim),
+    ("*", "/scim/v2/{realm}/Users/{id}", Scim),
+    ("*", "/scim/v2/{realm}/Groups", Scim),
+    ("*", "/scim/v2/{realm}/Groups/{id}", Scim),
+    ("*", "/scim/v2/{realm}/ServiceProviderConfig", Scim),
+    ("*", "/scim/v2/{realm}/ResourceTypes", Scim),
+    ("*", "/scim/v2/{realm}/Schemas", Scim),
+    ("*", "/scim/v2/{realm}/{*path}", Scim),
     // 원격
     ("GET", "/remotes", Root(ClusterRead)),
     ("POST", "/remotes", Root(ClusterAdmin)),
@@ -1413,6 +1434,8 @@ pub(crate) fn check(
 ) -> Result<(), ApiError> {
     let (obj, privilege) = match rule {
         Public | Handler | List => return Ok(()),
+        // SCIM 토큰은 사용자가 아니다. 미들웨어가 따로 본다.
+        Scim => return Err(ApiError::forbidden()),
         // 플러그인 권한 검사(`Authorizer`)를 쓰면 루트 확인은 핸들러의 `AppState::authorize`가 플러그인으로 한다.
         Root(p) if state.authorizer.builtin() => return state.authz.require_root(principal, p),
         Root(_) => return Ok(()),
@@ -1453,6 +1476,15 @@ pub(crate) async fn layer(
         return next.run(req).await;
     }
     let (mut parts, body) = req.into_parts();
+    if rule == Scim {
+        return match scim_caller(&state, &mut parts, &template, body).await {
+            Ok((caller, body)) => {
+                parts.extensions.insert(caller);
+                next.run(Request::from_parts(parts, body)).await
+            }
+            Err(e) => e.into_response(),
+        };
+    }
     let principal = match Principal::from_request_parts(&mut parts, &state).await {
         Ok(p) => p,
         Err(e) => return e.into_response(),
@@ -1490,6 +1522,23 @@ pub(crate) async fn layer(
     };
     parts.extensions.insert(principal);
     next.run(Request::from_parts(parts, body)).await
+}
+
+/// SCIM 요청의 토큰을 확인하고, 다른 쓰기처럼 감사할 수 없으면 거절한다.
+async fn scim_caller(
+    state: &Arc<AppState>,
+    parts: &mut axum::http::request::Parts,
+    template: &str,
+    body: axum::body::Body,
+) -> Result<(crate::scim::ScimCaller, axum::body::Body), crate::scim::ScimError> {
+    let realm = RawPathParams::from_request_parts(parts, state)
+        .await
+        .ok()
+        .and_then(|params| params.iter().next().map(|(_, v)| v.to_string()))
+        .unwrap_or_default();
+    let caller = crate::scim::authenticate(state, parts, &realm)?;
+    let body = refuse_unaudited(state, parts, template, body).await?;
+    Ok((caller, body))
 }
 
 /// 감사에 남는 `GET`: 미들웨어([`crate::audit::layer`])가 적는 것과 핸들러가 따로 적는 것
@@ -1607,7 +1656,7 @@ mod tests {
         for (m, p, _) in ROUTES {
             assert!(seen.insert((*m, *p)), "duplicate rule {m} {p}");
             if *m == "*" {
-                assert_eq!(*p, "/remotes/{key}/api/{*path}");
+                assert!(*p == "/remotes/{key}/api/{*path}" || p.starts_with("/scim/v2/{realm}/"));
                 continue;
             }
             if *p == "/fleet/incoming/{vm}/tunnel/{channel}" {

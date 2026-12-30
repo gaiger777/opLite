@@ -27,6 +27,11 @@ export async function realmComposer() {
   return { default: m.RealmComposer };
 }
 
+export async function scimDialog() {
+  const [m] = await Promise.all([import("@/realms/ScimDialog"), loadAccessStrings()]);
+  return { default: m.ScimDialog };
+}
+
 export async function quickFolder() {
   const [m] = await Promise.all([import("@/folders/create/folder"), loadAccessStrings()]);
   return { default: m.QuickFolder };

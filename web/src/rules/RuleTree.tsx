@@ -331,6 +331,7 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
           k !== "apply_set_drift" &&
           k !== "token_expiring" &&
           k !== "remote_token_expiring" &&
+          k !== "realm_credential_expiring" &&
           k !== "token_reuse_detected" &&
           !isHwKind(k),
       ),
@@ -352,6 +353,7 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
         "apply_set_drift",
         "token_expiring",
         "remote_token_expiring",
+        "realm_credential_expiring",
         "token_reuse_detected",
       ],
     },
@@ -469,6 +471,7 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
       {(leaf.kind === "certificate_expiring" ||
         leaf.kind === "token_expiring" ||
         leaf.kind === "remote_token_expiring" ||
+        leaf.kind === "realm_credential_expiring" ||
         leaf.kind === "sdn_lb_certificate_expiring") && (
         <NumField
           key={key("days")}

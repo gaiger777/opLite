@@ -515,6 +515,7 @@ async fn two_nodes_with(
             subject: None,
             external_groups: vec![],
             password: Default::default(),
+            scim: None,
         },
     );
     a.cluster.create(&admin).await.unwrap();
@@ -589,6 +590,7 @@ async fn three_nodes() -> (TempDir, Node, Node, Node) {
             subject: None,
             external_groups: vec![],
             password: Default::default(),
+            scim: None,
         },
     );
     nodes[0].cluster.create(&admin).await.unwrap();
@@ -3238,14 +3240,10 @@ async fn until(what: &str, found: impl Fn() -> bool) {
     }
 }
 
-/// 한 노드에서 시작한 OIDC 로그인의 콜백이 다른 노드로 와도(같은 주소 뒤의 다른 노드) 끝난다.
-#[tokio::test]
-async fn an_oidc_login_started_on_one_node_finishes_on_the_other() {
-    use orbivisor_types::realm::RealmSpec;
-    let (_root, a, b) = two_nodes().await;
-    // opld가 클러스터를 만들 때처럼 클러스터 정보(CA 키)를 두고, 외부 사용자를 쓰도록 두 노드가 이 빌드를 돈다.
+/// opld가 클러스터를 만들 때처럼 클러스터 정보(CA 키)를 두고, 외부 사용자를 쓰도록 두 노드가 이 빌드를 돈다.
+async fn allow_external_users(a: &Node, b: &Node) {
     common::seed_cluster_info(&a.cluster).await;
-    for node in [&a, &b] {
+    for node in [a, b] {
         let mut status = a.cluster.get::<NodeSpec>(node.id).unwrap().unwrap().status;
         status.version = Some(orbivisor_types::version::BUILD.into());
         a.cluster
@@ -3253,6 +3251,14 @@ async fn an_oidc_login_started_on_one_node_finishes_on_the_other() {
             .await
             .unwrap();
     }
+}
+
+/// 한 노드에서 시작한 OIDC 로그인의 콜백이 다른 노드로 와도(같은 주소 뒤의 다른 노드) 끝난다.
+#[tokio::test]
+async fn an_oidc_login_started_on_one_node_finishes_on_the_other() {
+    use orbivisor_types::realm::RealmSpec;
+    let (_root, a, b) = two_nodes().await;
+    allow_external_users(&a, &b).await;
     let idp = common::idp::Idp::start().await;
     let admin = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
     let (status, body) = admin
@@ -5251,6 +5257,7 @@ async fn usage_reads_a_complete_ledger_and_gathers_open_hours() {
             subject: None,
             external_groups: vec![],
             password: Default::default(),
+            scim: None,
         },
     );
     a.cluster.create(&admin).await.unwrap();
@@ -5944,4 +5951,95 @@ async fn a_twin_usb_device_does_not_pull_the_one_in_use() {
         agent.tick().await;
         assert!(a.hv.usb_stream(id, 0).is_some(), "the device was pulled");
     }
+}
+
+/// 계획 193: 한 노드에서 SAML로 로그인한 사용자를 IdP가 다른 노드의 SCIM으로 끄면, 로그인한 노드에서도 세션과 API 토큰이 끊긴다. 켜면
+/// API 토큰만 다시 통한다.
+#[tokio::test]
+async fn turning_a_scim_user_off_on_one_node_ends_access_on_the_other() {
+    use common::saml::{SamlIdp, who};
+    let (_root, a, b) = two_nodes().await;
+    allow_external_users(&a, &b).await;
+    let admin = common::login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    let idp = SamlIdp::new();
+    let (status, realm) = admin.post("/realms", idp.realm("corp")).await;
+    assert_eq!(status, StatusCode::CREATED, "{realm}");
+    let (status, made) = admin
+        .post("/realms/corp/scim-tokens", serde_json::json!({}))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let http = reqwest::Client::new();
+    let scim = async |method: reqwest::Method, path: &str, body: serde_json::Value| {
+        let resp = http
+            .request(method, format!("{}/api/v1/scim/v2/corp{path}", a.base))
+            .bearer_auth(made["secret"].as_str().unwrap())
+            .header("content-type", "application/scim+json")
+            .body(body.to_string())
+            .send()
+            .await
+            .unwrap();
+        assert!(resp.status().is_success(), "{path}: {}", resp.status());
+        resp.json::<serde_json::Value>().await.unwrap_or_default()
+    };
+    let user = scim(
+        reqwest::Method::POST,
+        "/Users",
+        serde_json::json!({ "userName": "alice" }),
+    )
+    .await;
+    let id = user["id"].as_str().unwrap().to_string();
+    scim(
+        reqwest::Method::POST,
+        "/Groups",
+        serde_json::json!({ "displayName": "opl-admins", "members": [{ "value": id }] }),
+    )
+    .await;
+    // B가 따라올 때까지
+    until("alice on node2", || {
+        b.cluster
+            .get_by_name::<UserSpec>("alice@corp")
+            .unwrap()
+            .is_some_and(|u| u.spec.role == Role::Admin)
+    })
+    .await;
+    let audience = format!("urn:orbivisor:{}", realm["id"].as_str().unwrap());
+    let hop = idp
+        .sign_in_at(&b.base, &audience, "corp", &who("alice", &[]))
+        .await;
+    assert_eq!(hop.location, "/", "{hop:?}");
+    let session = hop.pair("orbivisor_session").unwrap();
+    let on_b = |r: reqwest::RequestBuilder| async { r.send().await.unwrap() };
+    let created: serde_json::Value = on_b(
+        http.post(format!("{}/api/v1/tokens", b.base))
+            .header("cookie", &session)
+            .json(&serde_json::json!({ "name": "alice" })),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let secret = created["secret"].as_str().unwrap().to_string();
+    let seen = async || {
+        let url = format!("{}/api/v1/users", b.base);
+        let cookie = on_b(http.get(&url).header("cookie", &session)).await;
+        let token = on_b(http.get(&url).bearer_auth(&secret)).await;
+        (cookie.status(), token.status())
+    };
+    assert_eq!(seen().await, (StatusCode::OK, StatusCode::OK));
+
+    let turn = async |on: bool| {
+        let ops = serde_json::json!([{ "op": "replace", "value": { "active": on } }]);
+        let body = serde_json::json!({ "Operations": ops });
+        scim(reqwest::Method::PATCH, &format!("/Users/{id}"), body).await;
+        let active = || {
+            let user = b.cluster.get_by_name::<UserSpec>("alice@corp").unwrap();
+            user.unwrap().spec.active() == on
+        };
+        until("the change on node2", active).await;
+    };
+    turn(false).await;
+    let off = StatusCode::UNAUTHORIZED;
+    assert_eq!(seen().await, (off, off));
+    turn(true).await;
+    assert_eq!(seen().await, (off, StatusCode::OK));
 }

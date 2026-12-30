@@ -315,7 +315,10 @@
     "usb_by_serial": "Point to this USB device by its serial number, not by its port.",
     "usb_attached": "A VM with a USB device cannot move to another cluster. Remove the USB device first.",
     "usb_state_not_savable": "The memory of a VM that uses a USB device, or whose guest still holds a removed one, cannot be part of a snapshot. Leave the memory out, or try again shortly if you just removed the device.",
-    "ft_off": "Fault tolerance is off for this VM."
+    "ft_off": "Fault tolerance is off for this VM.",
+    "too_many_scim_tokens": "A realm can have at most 2 SCIM tokens. Delete one first.",
+    "local_admin_required": "Create another local administrator first: the identity provider can turn off every other account.",
+    "role_from_scim": "The groups from the identity provider decide this role. Change the user's groups there or the role mapping of the realm."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -531,7 +534,8 @@
       "signIn": "Sign in with {{name}}",
       "no_role": "Your account at the identity provider has no role in Orbivisor. Ask an administrator to map one of your groups.",
       "realm_unavailable": "Cannot reach the identity provider of this realm. Try again later or ask an administrator.",
-      "notice_not_acknowledged": "Agree to the login notice to sign in."
+      "notice_not_acknowledged": "Agree to the login notice to sign in.",
+      "not_provisioned": "The identity provider has not added this account to Orbivisor, or has turned it off. Ask an administrator."
     },
     "secondFactor": {
       "hint": "Enter the 6-digit code from your authenticator app.",
@@ -3315,7 +3319,8 @@
     "mustChange": "Must change password",
     "unlock": "Unlock",
     "unlocked": "Unlocked {{name}}.",
-    "mustChangeCheck": "Require a password change at next login"
+    "mustChangeCheck": "Require a password change at next login",
+    "disabled": "Turned off (IdP)"
   },
   "realms": {
     "adminOnly": "Only administrators can manage realms.",
@@ -3324,7 +3329,8 @@
     "kind": "Kind",
     "kinds": {
       "ldap": "LDAP",
-      "oidc": "OIDC"
+      "oidc": "OIDC",
+      "saml": "SAML"
     },
     "url": "URL",
     "createTitle": "Create an LDAP realm",
@@ -3349,7 +3355,8 @@
       "user_bind": "User bind",
       "groups": "Groups",
       "discovery": "Discovery",
-      "jwks": "Signing keys"
+      "jwks": "Signing keys",
+      "certificates": "Signing certificates"
     },
     "dn": "DN",
     "groupsFound": "Groups",
@@ -3369,9 +3376,14 @@
       "group": "Enter a group DN or remove the row.",
       "issuer": "Use https://host[:port][/path] without a query or fragment.",
       "scopes": "Include openid.",
-      "clientSecretAgain": "Enter the client secret again: the issuer, client ID or CA certificate changed."
+      "clientSecretAgain": "Enter the client secret again: the issuer, client ID or CA certificate changed.",
+      "samlRequired": "Paste the metadata or enter a value.",
+      "ssoUrl": "Enter an address starting with https://, or paste the metadata.",
+      "certificates": "Paste a PEM certificate (-----BEGIN CERTIFICATE-----), or use the metadata."
     },
-    "oidcTestDescription": "Checks the identity provider's discovery document and signing keys. No one signs in."
+    "oidcTestDescription": "Checks the identity provider's discovery document and signing keys. No one signs in.",
+    "scim": "Provisioning (SCIM)",
+    "samlTestDescription": "Checks the registered signing certificates and their expiry. Does not contact the identity provider, and no one signs in."
   },
   "tokenPolicy": {
     "title": "API tokens",
@@ -7544,7 +7556,7 @@
       "intro": "A VM's start node is picked by HA group priority, then 'if possible' rule penalties, then load (the least loaded node with the 'balance' policy, the fullest with 'pack'). Every 5 minutes optimal placement looks at the load difference between nodes and, above the move threshold, suggests or makes VM moves."
     },
     "realms": {
-      "intro": "Lets people sign in with company accounts (Active Directory, LDAP) or a sign-in service (OIDC — Keycloak, Azure AD, Google and others). Users become <name>@<realm>, and their role is set from their groups at every sign-in.",
+      "intro": "Lets people sign in with company accounts (Active Directory, LDAP) or a sign-in service (OIDC or SAML — Keycloak, Entra ID, Okta, Google and others). Users become <name>@<realm>, and their role is set from their groups. OIDC and SAML realms also support provisioning (SCIM), where the identity provider manages the users and groups itself.",
       "empty": "Without a realm, only the local users made here can sign in. Create one to let people sign in with company accounts.",
       "testUser": "The sign-in name of a directory user to test with (without the realm).",
       "testPassword": "That user's password. Used only for the test, never saved.",
@@ -7564,7 +7576,7 @@
       "empty": "Create a role to hand out just the work needed, such as \"takes snapshots only\"."
     },
     "groups": {
-      "intro": "A group is a set of people you give permissions to at once. Add local users directly, or link a company directory group (LDAP, OIDC) so its members join when they sign in.",
+      "intro": "A group is a set of people you give permissions to at once. Add local users directly, or link a company directory group (LDAP, OIDC, SAML) so its members join when they sign in.",
       "empty": "Create a group to give permissions once to the group instead of to each person.",
       "name": "The name you pick on the Permissions page (for example dev-team). It cannot change later.",
       "description": "A short note on who is in the group. It shows in the list."

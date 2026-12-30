@@ -55,6 +55,7 @@ export function needsBuilder(leaf: Leaf): boolean {
     leaf.kind === "apply_set_drift" ||
     leaf.kind === "token_expiring" ||
     leaf.kind === "remote_token_expiring" ||
+    leaf.kind === "realm_credential_expiring" ||
     leaf.kind === "sdn_lb_certificate_expiring" ||
     leaf.kind === "sdn_lb_server_errors" ||
     leaf.kind === "token_reuse_detected"
@@ -574,6 +575,9 @@ export function subjectOf(kind: LeafKind): Subject {
     // 원격 연결 토큰(계획 122): 관리 › 전체 클러스터 › 연결
     case "remote_token_expiring":
       return "remote";
+    // SAML 인증서·SCIM 토큰(계획 193): 관리 › 인증 영역
+    case "realm_credential_expiring":
+      return "realm";
     case "dr_rpo_exceeded":
     case "dr_run_failed":
     case "dr_source_returned":
@@ -624,6 +628,7 @@ export const TREE_KINDS = [
   "apply_set_drift",
   "token_expiring",
   "remote_token_expiring",
+  "realm_credential_expiring",
   "token_reuse_detected",
   "sdn_quorum_lost",
   "sdn_central_down",
@@ -784,6 +789,7 @@ export function leafOfKind(kind: LeafKind): Leaf {
     case "certificate_renew_failed":
       return { kind, failures: 3 };
     case "token_expiring":
+    case "realm_credential_expiring":
       return { kind, days: 30 };
     case "remote_token_expiring":
     case "sdn_lb_certificate_expiring":

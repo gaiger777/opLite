@@ -3244,7 +3244,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     let all = installable_defaults();
     assert_eq!(defaults_listed(&rig.env).len(), all.len());
     // 계획 79의 13개는 이미 깐 것으로 읽으므로 만들지 않고(사용자가 지운 것으로 본다), 계획 81의 용량 둘(표지 없음)과 계획
-    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯, 계획 103-4의 키 공급자 하나, 계획 105의 호스트 신뢰 둘, 계획 107의 내장 DHCP 하나, 계획 127-1의 감사 사슬 하나, 계획 143-5b의 권고 하나, 계획 151의 감사 저장 실패·보존 둘, 계획 177의 무중단 이중화 셋, 계획 187의 USB 끊김 하나, 계획 188의 되읽기와 노드 메모리 부족 둘, 계획 189의 FC 포트 하나만 한 번 더한다.
+    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯, 계획 103-4의 키 공급자 하나, 계획 105의 호스트 신뢰 둘, 계획 107의 내장 DHCP 하나, 계획 127-1의 감사 사슬 하나, 계획 143-5b의 권고 하나, 계획 151의 감사 저장 실패·보존 둘, 계획 177의 무중단 이중화 셋, 계획 187의 USB 끊김 하나, 계획 188의 되읽기와 노드 메모리 부족 둘, 계획 189의 FC 포트 하나, 계획 193의 영역 자격 하나만 한 번 더한다.
     let names =
         |env: &Env| -> Vec<String> { default_rules(env).into_iter().map(|r| r.name).collect() };
     assert_eq!(
@@ -3285,6 +3285,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-pool-lock-host-conflict",
             "default-pool-path-down",
             "default-port-mirror-failed",
+            "default-realm-credential-expiring",
             "default-remote-token-expiring",
             "default-router-bgp-down",
             "default-sdn-auto-failed",
@@ -3302,7 +3303,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 42);
+    assert_eq!(names(&rig.env).len(), 43);
     engine.shutdown().await;
 }
 
@@ -3373,6 +3374,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-pool-lock-host-conflict",
             "default-pool-path-down",
             "default-port-mirror-failed",
+            "default-realm-credential-expiring",
             "default-remote-token-expiring",
             "default-router-bgp-down",
             "default-sdn-auto-failed",
@@ -3427,7 +3429,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`·`san-connect`는 안다 — 계획
     // 86·91-4·92·93·181 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 50 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 51 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3456,10 +3458,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 54 + host_trust_defaults()
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 55 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 54 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 55 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3493,7 +3495,7 @@ async fn lockdown_default_waits_for_the_last_node() {
             .count()
     };
     until("the other defaults", || {
-        default_rules(&rig.env).len() == 53 + host_trust_defaults()
+        default_rules(&rig.env).len() == 54 + host_trust_defaults()
     })
     .await;
     assert_eq!(lockdown(&rig.env), 0);
@@ -3511,7 +3513,7 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 54 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 55 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3565,7 +3567,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
             .filter(|r| r.spec.condition.is_host_trust())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 54).await;
+    until("the other defaults", || default_rules(&rig.env).len() == 55).await;
     assert_eq!(trust(&rig.env), 0);
     let mut status = rig
         .env
@@ -3581,7 +3583,7 @@ async fn host_trust_defaults_wait_for_the_last_node() {
         .await
         .unwrap();
     until("the host trust defaults", || trust(&rig.env) == 2).await;
-    assert_eq!(default_rules(&rig.env).len(), 56);
+    assert_eq!(default_rules(&rig.env).len(), 57);
     let severity = |name: &str| {
         default_rules(&rig.env)
             .into_iter()
@@ -3997,6 +3999,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-pool-lock-host-conflict",
             "default-pool-path-down",
             "default-port-mirror-failed",
+            "default-realm-credential-expiring",
             "default-remote-token-expiring",
             "default-router-bgp-down",
             "default-sdn-auto-failed",
@@ -4030,7 +4033,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 52 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 53 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4798,7 +4801,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4), 내장 DHCP 하나(계획 107), 노드 불안정 하나(계획 117),
     // 무중단 이중화 셋(계획 177), 노드 간 암호화 하나(계획 182), 포트 미러링 하나(계획 183), 라우터 BGP 하나(계획 184), EVPN 하나(계획 185), USB 하나(계획 187), FC 포트 하나(계획 189)
-    assert_eq!(default_rules(&rig.env).len(), 54 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 55 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4821,7 +4824,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 53 + host_trust_defaults());
+    assert_eq!(default_rules(&rig.env).len(), 54 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -6019,6 +6022,57 @@ async fn remote_tokens_and_reuse_raise_alerts() {
         "{texts:?}"
     );
     assert!(!texts.iter().any(|t| t.contains("fine")), "{texts:?}");
+    engine.shutdown().await;
+}
+
+/// 계획 193: SCIM 토큰이 모두 곧 만료되는 영역에만 울린다. 새 토큰을 함께 등록한 영역과 SCIM이 없는 영역은 조용하다.
+#[tokio::test]
+async fn expiring_realm_credentials_raise_alerts() {
+    use orbivisor_types::realm::{RealmSpec, ScimAccess, ScimToken};
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    for (name, days) in [("ending", &[5][..]), ("renewed", &[5, 300]), ("plain", &[])] {
+        let mut spec: RealmSpec = serde_json::from_value(json!({
+            "backend": { "kind": "oidc", "issuer": "https://idp.example", "client_id": "opl" }
+        }))
+        .unwrap();
+        spec.scim = (!days.is_empty()).then(|| ScimAccess {
+            tokens: days
+                .iter()
+                .map(|d| ScimToken {
+                    id: Uuid::now_v7(),
+                    secret_hash: "00".repeat(32),
+                    created_at: now,
+                    expires_at: now + d * 86_400 + 3600,
+                })
+                .collect(),
+        });
+        rig.env
+            .cluster
+            .create(&Resource::new(name, spec))
+            .await
+            .unwrap();
+    }
+    rig.rule(
+        "credentials",
+        json!({"condition": {"kind": "realm_credential_expiring"}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let text = rig.hook.wait(1).await[0].json()["text"].to_string();
+    assert!(text.contains("credentials on ending"), "{text}");
+    assert!(
+        text.contains("the SCIM token expires in 5 day(s)"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("renewed") && !text.contains("plain"),
+        "{text}"
+    );
     engine.shutdown().await;
 }
 

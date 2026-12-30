@@ -212,6 +212,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_token_policy() {
         require_feature(&state.cluster, orbivisor_types::node::API_TOKEN_POLICY)?;
     }
+    // 영역 자격 만료 조건(계획 193)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_realm_credential() {
+        require_feature(&state.cluster, orbivisor_types::node::SAML_SCIM)?;
+    }
     // 감사 사슬 조건(계획 127-1)도 옛 노드가 풀지 못한다.
     if spec.condition.is_audit_chain() {
         require_feature(&state.cluster, orbivisor_types::node::AUDIT_CHAIN)?;
@@ -1139,7 +1143,8 @@ pub(crate) fn subject_owner(
         | SubjectKind::ApiToken
         | SubjectKind::GpuPool
         | SubjectKind::RecoveryCheck
-        | SubjectKind::Remote => None,
+        | SubjectKind::Remote
+        | SubjectKind::Realm => None,
     };
     crate::authz::Owned {
         target: target.unwrap_or(AuthzTarget::Root),

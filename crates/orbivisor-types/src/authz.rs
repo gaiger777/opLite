@@ -350,6 +350,7 @@ pub fn is_account_kind(kind: Kind) -> bool {
             | Kind::Group
             | Kind::TwoFactor
             | Kind::UserPrefs
+            | Kind::ScimGroup
     )
 }
 
@@ -934,6 +935,7 @@ mod tests {
                 | Kind::Group
                 | Kind::TwoFactor
                 | Kind::UserPrefs
+                | Kind::ScimGroup
         );
         match role {
             Role::Admin => true,

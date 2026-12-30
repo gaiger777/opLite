@@ -130,7 +130,8 @@ fn fields(kind: Kind) -> &'static [Field] {
         | Kind::Advisories
         | Kind::UpdateBundle
         | Kind::UserPrefs
-        | Kind::CaRequest => &[],
+        | Kind::CaRequest
+        | Kind::ScimGroup => &[],
     }
 }
 

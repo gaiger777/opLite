@@ -1155,6 +1155,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/saml/{realm}/acs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * IdP가 돌려보내는 곳(assertion consumer service). 응답이 답한 요청이 상태 쿠키의 것인지, 영역에 등록한 인증서로 서명했는지, 보낸
+         *     곳·받는 곳·기한이 맞는지 보고, 한 번만 받아 외부 사용자 `<이름>@<영역>`의 세션 쿠키를 놓고 `/`로 보낸다. 요청 없이 온 응답(IdP에서
+         *     시작한 로그인)은 쓰지 않고 `start`로 보내 한 번만 다시 시작한다. 실패하면
+         *     `/login?error=<sso_failed|no_role|not_provisioned>`로 보낸다.
+         */
+        post: operations["saml_acs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/saml/{realm}/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 우리 쪽(SP) SAML 메타데이터. IdP에 넣으면 entityID와 ACS 주소가 채워진다. 비밀이 없어 로그인 없이 읽는다. SAML 영역이 아니면
+         *     없는 영역과 같은 404다.
+         */
+        get: operations["saml_metadata"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/saml/{realm}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 영역의 IdP로 SAML 로그인을 시작한다. 요청 id를 서명한 쿠키 `orbivisor_saml`(10분)에 넣고 IdP의 로그인 주소로 보낸다(HTTP-Redirect
+         *     바인딩). SAML 영역이 아니면 `/login?error=sso_failed`. 로그인 경고문에 동의해야 하는데(계획 127) `ack=1`이 없으면
+         *     `/login?error=notice_not_acknowledged`로 보낸다.
+         */
+        get: operations["saml_start"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/tokens/self/rotate": {
         parameters: {
             query?: never;
@@ -6980,10 +7043,68 @@ export interface paths {
         put?: never;
         /**
          * 영역을 시험한다. LDAP 영역은 사용자 이름과 비밀번호로 디렉터리를 확인하고, OIDC 영역은 IdP의
-         *     discovery 문서와 서명 키를 받아 본다. 사용자도 세션도 만들지 않는다.
+         *     discovery 문서와 서명 키를 받아 보고, SAML 영역은 등록한 인증서와 그 기한을 본다. 사용자도 세션도 만들지 않는다.
          */
         post: operations["test_realm"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/realms/{key}/scim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 영역의 SCIM 토큰, 마지막 요청, 프로비저닝한 사용자와 그룹 */
+        get: operations["get_scim"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/realms/{key}/scim-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SCIM 토큰을 만든다. 처음이면 SCIM이 켜진다: 그때부터 IdP가 넣은 사용자만 로그인하고 그룹과 역할은 SCIM이 정한다. 토큰은 둘까지라
+         *     새것을 IdP에 넣은 뒤 옛것을 지워 끊지 않고 바꾼다(더 만들면 409 `too_many_scim_tokens`). IdP가 모두를 꺼도 들어올 수 있게 로컬
+         *     관리자가 있어야 한다(409 `local_admin_required`).
+         */
+        post: operations["create_scim_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/realms/{key}/scim-tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * SCIM 토큰을 지운다. 마지막이면 SCIM이 꺼진다: 사용자와 역할은 그대로 두고, 다음 로그인부터 그때 받은 그룹으로 역할을 정한다. IdP가
+         *     끈 사용자는 꺼진 채로 남는다.
+         */
+        delete: operations["delete_scim_token"];
         options?: never;
         head?: never;
         patch?: never;
@@ -10619,6 +10740,11 @@ export interface components {
             http_redirect?: boolean;
             renew_jitter?: boolean;
         };
+        /** @description IdP가 브라우저로 보내는 폼(HTTP-POST 바인딩). `RelayState`는 쓰지 않는다(로그인하면 늘 `/`로 간다). */
+        AcsForm: {
+            /** @description base64로 적은 SAML 응답 */
+            SAMLResponse: string;
+        };
         /** @enum {string} */
         Action: "accept" | "drop";
         /** @description 활성 경보 하나 */
@@ -11770,6 +11896,14 @@ export interface components {
             days: number;
             /** @enum {string} */
             kind: "remote_token_expiring";
+        } | {
+            /**
+             * Format: int32
+             * @default 30
+             */
+            days: number;
+            /** @enum {string} */
+            kind: "realm_credential_expiring";
         } | {
             /** @enum {string} */
             kind: "token_reuse_detected";
@@ -15877,6 +16011,14 @@ export interface components {
             name: string;
             spec: components["schemas"]["RouterSpec"];
         };
+        CreateScimTokenRequest: {
+            /**
+             * Format: int64
+             * @description 만료 시각(유닉스 초). 없으면 365일(API 토큰 정책의 최대가 더 짧으면 그것). 정책의 최대보다 길면 400
+             *     `token_expiry_too_long`
+             */
+            expires_at?: number;
+        };
         CreateSnapshotRequest: {
             /** @description 최대 1024자 */
             description?: string;
@@ -15997,6 +16139,11 @@ export interface components {
             expires_at: number;
             /** @description 새 노드에서 `orbivisorctl cluster join`에 넘길 URL. 다시 볼 수 없다. */
             url: string;
+        };
+        CreatedScimToken: {
+            /** @description IdP에 넣을 토큰. 다시 볼 수 없다. */
+            secret: string;
+            token: components["schemas"]["ScimTokenView"];
         };
         /** @description 만든 저장소 */
         CreatedStore: {
@@ -21606,7 +21753,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate" | "scim-group";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -22566,6 +22713,8 @@ export interface components {
                 /** Format: int64 */
                 revision: number;
                 roles: components["schemas"]["RoleMapping"];
+                /** @description SCIM 프로비저닝을 켰다(계획 193). 토큰과 상태는 `GET /realms/{key}/scim` */
+                scim_enabled?: boolean;
             }[];
             /** Format: int64 */
             revision: number;
@@ -25349,6 +25498,8 @@ export interface components {
         /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
         List_UserView: {
             items: {
+                /** @description IdP가 SCIM으로 껐다(계획 193). 로그인도 API 토큰도 되지 않는다. */
+                disabled?: boolean;
                 /** Format: uuid */
                 id: string;
                 /** @description 연속 로그인 실패로 잠겼다(계획 127 — `POST /users/{key}/unlock`으로 푼다) */
@@ -30882,6 +31033,9 @@ export interface components {
         }) | (components["schemas"]["OidcRealm"] & {
             /** @enum {string} */
             kind: "oidc";
+        }) | (components["schemas"]["SamlRealm"] & {
+            /** @enum {string} */
+            kind: "saml";
         });
         RealmBackendView: (components["schemas"]["LdapRealmView"] & {
             /** @enum {string} */
@@ -30889,12 +31043,15 @@ export interface components {
         }) | (components["schemas"]["OidcRealmView"] & {
             /** @enum {string} */
             kind: "oidc";
+        }) | (components["schemas"]["SamlRealmView"] & {
+            /** @enum {string} */
+            kind: "saml";
         });
         /**
          * @description 로그인 화면에 보일 영역의 종류
          * @enum {string}
          */
-        RealmKind: "local" | "ldap" | "oidc";
+        RealmKind: "local" | "ldap" | "oidc" | "saml";
         /**
          * @description 영역 만들기·바꾸기 본문. 바꾸기는 통째로 바꾸되, `backend.bind_password`를 빼면 저장된 값을
          *     그대로 두고(`url`·`bind_dn`·`ca_pem`이 모두 그대로일 때만 — 하나라도 바뀌면 400), 빈 글이면
@@ -30903,6 +31060,8 @@ export interface components {
          *     OIDC 영역의 `backend.client_secret`도 같다: 빼면 `issuer`·`client_id`·`ca_pem`이 모두 그대로일 때만
          *     저장된 값을 두고(저장된 비밀이 없으면 공개 클라이언트로 남는다), 빈 글이면 지운다. `issuer`·`client_id`는
          *     앞뒤 공백을 떼고 `ca_pem`은 LDAP처럼 다듬는다.
+         *     SAML 영역은 `backend.metadata_xml`(IdP 메타데이터)로 `idp_entity_id`·`sso_url`·`certificates` 가운데 빈 것을 채울 수 있다.
+         *     SCIM 토큰은 이 본문에 없고 바꾸지 않는다.
          */
         RealmRequest: {
             backend: components["schemas"]["RealmBackend"];
@@ -30929,7 +31088,7 @@ export interface components {
         };
         /**
          * @description 영역 시험의 결과. 단계는 LDAP이면 `connect`, `service_bind`, `search`, `user_bind`, `groups`,
-         *     OIDC면 `discovery`, `jwks` 순이고 실패한 단계에서 멈춘다.
+         *     OIDC면 `discovery`, `jwks` 순이고 실패한 단계에서 멈춘다. SAML은 `certificates` 하나다(노드는 IdP에 연결하지 않는다).
          */
         RealmTestResult: {
             /** @description 찾은 사용자 항목. 찾기 전에 멈췄거나 OIDC 영역이면 null */
@@ -30954,6 +31113,8 @@ export interface components {
             /** Format: int64 */
             revision: number;
             roles: components["schemas"]["RoleMapping"];
+            /** @description SCIM 프로비저닝을 켰다(계획 193). 토큰과 상태는 `GET /realms/{key}/scim` */
+            scim_enabled?: boolean;
         };
         ReceiveRequest: {
             /** @description 저장소 사본의 VM 칸(매니페스트 v3에는 없고 암호화된 `config` 블롭에 있다). 저장소면 있어야 한다. */
@@ -35511,6 +35672,37 @@ export interface components {
             prefix?: string;
             region: string;
         };
+        /** @description SAML 2.0 제공자(IdP, 계획 193). 브라우저가 IdP에서 로그인하고 서명한 응답을 가지고 돌아온다. 비밀이 없다. */
+        SamlRealm: {
+            /** @description IdP의 서명 인증서(PEM) 1~[`MAX_SAML_CERTIFICATES`]개. 이 키로 한 서명만 받는다. 새 인증서로 바꾸기 전에 함께 넣어 둘 수 있다. */
+            certificates?: string[];
+            /** @description 그룹을 담은 속성(`Name`이나 `FriendlyName`) */
+            groups_attribute?: string;
+            /** @description IdP의 entityID. 응답의 `Issuer`와 글자 그대로 같아야 한다. */
+            idp_entity_id?: string;
+            /** @description IdP 메타데이터(XML). 요청에만 있고 저장하지 않는다: 서버가 `idp_entity_id`·`sso_url`·`certificates` 가운데 빈 것을 채운다. */
+            metadata_xml?: string;
+            /** @description 우리 쪽 entityID(IdP에 등록하는 이름). 없으면 [`SamlRealm::sp_entity_id`]의 기본값 */
+            sp_entity_id?: string;
+            /** @description 로그인 요청을 보낼 IdP 주소(HTTP-Redirect 바인딩, `https://`) */
+            sso_url?: string;
+            /** @description 사용자 이름을 담은 속성(`Name`이나 `FriendlyName`). 없으면 NameID */
+            username_attribute?: string;
+        };
+        /** @description [`SamlRealm`]과 거기서 셈한 값(비밀이 없다) */
+        SamlRealmView: {
+            certificates: string[];
+            /** @description `certificates`마다의 만료 시각(유닉스 초, 같은 순서) */
+            certificates_expire_at: number[];
+            /** @description 지금 쓰는 우리 쪽 entityID(정하지 않았으면 기본값). IdP에 이 값을 등록한다. */
+            effective_sp_entity_id: string;
+            groups_attribute: string;
+            idp_entity_id: string;
+            /** @description 관리자가 정한 우리 쪽 entityID */
+            sp_entity_id?: string;
+            sso_url: string;
+            username_attribute?: string;
+        };
         SanAcceptPathsRequest: {
             /** @description 받아들일 노드(id나 이름). 비우면 끊긴 경로가 있는 모든 노드 */
             nodes?: string[];
@@ -35686,6 +35878,51 @@ export interface components {
         };
         /** @enum {string} */
         ScheduleEvery: "hourly" | "daily" | "weekly";
+        ScimGroupView: {
+            display_name: string;
+            /** @description IdP가 붙인 id. 역할 매핑과 로컬 그룹은 이름 대신 이것으로도 이 그룹을 가리킬 수 있다. */
+            external_id: string | null;
+            /** Format: uuid */
+            id: string;
+            members: number;
+            role: components["schemas"]["Role"] | null;
+        };
+        ScimTokenView: {
+            /**
+             * Format: int64
+             * @description 만든 때(유닉스 초)
+             */
+            created_at: number;
+            /**
+             * Format: int64
+             * @description 만료 시각(유닉스 초)
+             */
+            expires_at: number;
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description 영역의 프로비저닝 상태 */
+        ScimView: {
+            /** @description 그 가운데 IdP가 끈 사용자 수 */
+            disabled_users: number;
+            /** @description 토큰이 하나는 있다. 꺼져 있으면 로그인할 때 받은 그룹으로 역할을 정한다. */
+            enabled: boolean;
+            groups: components["schemas"]["ScimGroupView"][];
+            /**
+             * Format: int64
+             * @description 마지막 요청의 때(유닉스 초, 10분쯤 늦을 수 있다). 아직 없으면 null
+             */
+            last_request_at: number | null;
+            /** @description IdP에 넣을 SCIM 주소의 경로(노드 주소 뒤에 붙인다) */
+            path: string;
+            tokens: components["schemas"]["ScimTokenView"][];
+            /** @description 그 이름들(100개까지) */
+            unprovisioned: string[];
+            /** @description 전에 로그인했지만 IdP가 넣지 않은 사용자 수. SCIM이 켜져 있으면 새로 로그인하지 못한다. */
+            unprovisioned_users: number;
+            /** @description IdP가 넣은 사용자 수(끈 사용자 포함) */
+            users: number;
+        };
         /** @description 자동 관리의 뜻(`SdnSpec.auto`, 계획 92 §4.1) */
         SdnAuto: {
             /**
@@ -37937,7 +38174,7 @@ export interface components {
          * @description 경보 대상의 종류
          * @enum {string}
          */
-        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool" | "recovery_check" | "remote";
+        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool" | "recovery_check" | "remote" | "realm";
         /** @description SDN 네트워크의 서브넷: 주소를 Orbivisor IPAM(`NicSpec.ips`)이 정하고 OVN 내장 DHCP가 준다. */
         Subnet: {
             /**
@@ -40821,6 +41058,8 @@ export interface components {
         /** @enum {string} */
         UsbState: "connected" | "waiting" | "missing";
         UserView: {
+            /** @description IdP가 SCIM으로 껐다(계획 193). 로그인도 API 토큰도 되지 않는다. */
+            disabled?: boolean;
             /** Format: uuid */
             id: string;
             /** @description 연속 로그인 실패로 잠겼다(계획 127 — `POST /users/{key}/unlock`으로 푼다) */
@@ -45389,6 +45628,99 @@ export interface operations {
                 };
             };
             "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    saml_acs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description SAML realm name */
+                realm: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["AcsForm"];
+            };
+        };
+        responses: {
+            /** @description To / with the session cookie, or to /login?error=<code> */
+            303: {
+                headers: {
+                    location?: string;
+                    "set-cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    saml_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description SAML realm name */
+                realm: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Service provider metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/samlmetadata+xml": string;
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    saml_start: {
+        parameters: {
+            query?: {
+                /** @description 로그인 경고문에 동의했다(1). 동의를 요구하는 경고문이 있으면 있어야 한다(계획 127). */
+                ack?: number;
+            };
+            header?: never;
+            path: {
+                /** @description SAML realm name */
+                realm: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the identity provider with the login state cookie, or to /login?error=<code> */
+            302: {
+                headers: {
+                    location?: string;
+                    "set-cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request has no valid Host header */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -57669,6 +58001,101 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RealmTestResult"];
                 };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_scim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_scim_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateScimTokenRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedScimToken"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_scim_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+                /** @description token id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             "4XX": {
                 headers: {

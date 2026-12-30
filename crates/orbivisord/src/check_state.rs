@@ -267,6 +267,7 @@ fn object(kind: Kind, v: &Value) -> Result<Value> {
         Kind::UpdateBundle => one::<types::update_bundle::UpdateBundleSpec>(v),
         Kind::UserPrefs => one::<types::user_prefs::UserPrefsSpec>(v),
         Kind::CaRequest => one::<types::ca::CaRequestSpec>(v),
+        Kind::ScimGroup => one::<types::auth::ScimGroupSpec>(v),
     }
 }
 

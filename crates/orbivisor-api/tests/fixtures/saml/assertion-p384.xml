@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" ID="r3" Version="2.0"><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="a3" Version="2.0"><Issuer>https://idp.example.com</Issuer><ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384"/><ds:Reference URI="#a3"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#sha384"/><ds:DigestValue>f0MJgel7QhmnIIUHWwutPiMrUI/DLxZIgfLlCy9sRwvYH8SYr9w+lKAf9fBNK3pW</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>gM0JCy/bXfkM185p7z1SVRNK7HUFwRb9IZMOKSGFnWaYPoWeNTPtcPFluduFxpWn
+ocf768DufD3SELK9caNfK9tq46bXZPJwJ+quVoRNHQdCq5ZYT4Ahx66MpNq3YiG1</ds:SignatureValue><ds:KeyInfo><ds:X509Data>
+<ds:X509Certificate>MIIBujCCAUCgAwIBAgIUYZQWRpExprwIG+zx2IvCQshtMOIwCgYIKoZIzj0EAwIw
+EzERMA8GA1UEAwwIaWRwIHAzODQwIBcNMjYxMjMwMDAxNzI2WhgPMjEyNjEyMDYw
+MDE3MjZaMBMxETAPBgNVBAMMCGlkcCBwMzg0MHYwEAYHKoZIzj0CAQYFK4EEACID
+YgAEez0vkKN73LWLf8z4ErNtumYP5K+TO7GffIn0EaShxOokWPL8SMUe2jvhbCT6
+27nnlLwRIDtLyQJ8Uqx9ZcA6k9atD1ExjXZVYu5+24C0wfyfDeXpdT35oiGEnUd+
+/Ht7o1MwUTAdBgNVHQ4EFgQUup9aGV1Bfez2pjQnG1dDLv6/CWQwHwYDVR0jBBgw
+FoAUup9aGV1Bfez2pjQnG1dDLv6/CWQwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjO
+PQQDAgNoADBlAjEA0ZKCur5SMn4bM3nm7m3djNbp74otvhMrLau5TAyoCaLkeJhe
+uHiKeuDqJUCi9FSWAjBTR4VNwLUfBvNZnRz1sEZ9fkkZEo8+dVlpwMiIXrAjT3q0
+SJapZn8MDsvl2jrk46k=
+</ds:X509Certificate>
+</ds:X509Data></ds:KeyInfo></ds:Signature><Subject><NameID>bob</NameID></Subject></Assertion></samlp:Response>

@@ -7,6 +7,7 @@ type Schemas = components["schemas"];
 export type RealmView = Schemas["RealmView"];
 export type RealmRequest = Schemas["RealmRequest"];
 export type RealmTestResult = Schemas["RealmTestResult"];
+export type RealmKind = RealmView["backend"]["kind"];
 
 /** 서버의 기본값과 같다(`orbivisor_types::realm`). */
 export const DEFAULT_USER_FILTER = "(&(objectClass=person)(uid={username}))";
@@ -21,6 +22,11 @@ export function redirectUri(): string {
   return `${window.location.origin}/api/v1/auth/oidc/callback`;
 }
 
+/** 만들 영역(`name`)의 SAML 주소: IdP에 등록할 ACS와 메타데이터(`saml_login`) */
+export function samlUrl(name: string, end: "acs" | "metadata"): string {
+  return `${window.location.origin}/api/v1/auth/saml/${encodeURIComponent(name)}/${end}`;
+}
+
 export interface GroupRow {
   group: string;
   role: Role;
@@ -28,7 +34,7 @@ export interface GroupRow {
 
 /** 영역 만들기·고치기 폼. 입력 그대로의 글이다. 종류에 맞지 않는 칸은 쓰지 않는다. */
 export interface RealmForm {
-  kind: "ldap" | "oidc";
+  kind: RealmKind;
   name: string;
   display: string;
   url: string;
@@ -50,6 +56,17 @@ export interface RealmForm {
   scopes: string;
   usernameClaim: string;
   groupsClaim: string;
+  /** SAML: 붙여 넣은 IdP 메타데이터. 있으면 아래 셋은 비워도 된다(서버가 채운다). */
+  metadataXml: string;
+  idpEntityId: string;
+  ssoUrl: string;
+  /** IdP의 서명 인증서들(PEM을 이어 붙인 글) */
+  certificates: string;
+  /** 비우면 서버 기본값(`urn:orbivisor:<영역 id>`) */
+  spEntityId: string;
+  /** 비우면 NameID */
+  usernameAttribute: string;
+  groupsAttribute: string;
   caPem: string;
   timeout: string;
   groups: GroupRow[];
@@ -76,6 +93,13 @@ export function emptyForm(kind: RealmForm["kind"] = "ldap"): RealmForm {
     scopes: DEFAULT_SCOPES,
     usernameClaim: DEFAULT_USERNAME_CLAIM,
     groupsClaim: DEFAULT_GROUPS_CLAIM,
+    metadataXml: "",
+    idpEntityId: "",
+    ssoUrl: "",
+    certificates: "",
+    spEntityId: "",
+    usernameAttribute: "",
+    groupsAttribute: DEFAULT_GROUPS_CLAIM,
     caPem: "",
     timeout: String(DEFAULT_TIMEOUT_SECS),
     groups: [],
@@ -87,6 +111,7 @@ export function formOf(realm: RealmView): RealmForm {
   // 다른 종류의 칸은 기본값으로 둔다.
   const ldap = realm.backend.kind === "ldap" ? realm.backend : null;
   const oidc = realm.backend.kind === "oidc" ? realm.backend : null;
+  const saml = realm.backend.kind === "saml" ? realm.backend : null;
   return {
     kind: realm.backend.kind,
     name: realm.name,
@@ -105,6 +130,13 @@ export function formOf(realm: RealmView): RealmForm {
     scopes: oidc?.scopes.join(" ") ?? DEFAULT_SCOPES,
     usernameClaim: oidc?.username_claim ?? DEFAULT_USERNAME_CLAIM,
     groupsClaim: oidc?.groups_claim ?? DEFAULT_GROUPS_CLAIM,
+    metadataXml: "",
+    idpEntityId: saml?.idp_entity_id ?? "",
+    ssoUrl: saml?.sso_url ?? "",
+    certificates: saml?.certificates.join("\n") ?? "",
+    spEntityId: saml?.sp_entity_id ?? "",
+    usernameAttribute: saml?.username_attribute ?? "",
+    groupsAttribute: saml?.groups_attribute ?? DEFAULT_GROUPS_CLAIM,
     caPem: (ldap ?? oidc)?.ca_pem ?? "",
     timeout: String((ldap ?? oidc)?.timeout_secs ?? DEFAULT_TIMEOUT_SECS),
     groups: (realm.roles.groups ?? []).map((g) => ({ ...g })),
@@ -134,11 +166,13 @@ export function checkForm(
   }
   if (form.kind === "oidc") {
     checkOidc(form, realm, errors);
+  } else if (form.kind === "saml") {
+    checkSaml(form, errors);
   } else {
     checkLdap(form, realm, errors);
   }
   const timeout = Number(form.timeout);
-  if (!/^\d+$/.test(form.timeout.trim()) || timeout < 1 || timeout > 30) {
+  if (form.kind !== "saml" && (!/^\d+$/.test(form.timeout.trim()) || timeout < 1 || timeout > 30)) {
     errors.timeout = "realms.errors.timeout";
   }
   form.groups.forEach((g, i) => {
@@ -240,6 +274,26 @@ function checkOidc(form: RealmForm, realm: RealmView | null, errors: Record<stri
   }
 }
 
+const PEM = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g;
+
+function checkSaml(form: RealmForm, errors: Record<string, string>) {
+  // 메타데이터가 있으면 서버가 읽어 빈 칸을 채운다(고칠 때는 그 값으로 바꾼다).
+  if (!form.metadataXml.trim()) {
+    if (!form.idpEntityId.trim()) {
+      errors.idpEntityId = "realms.errors.samlRequired";
+    }
+    if (!form.ssoUrl.trim().startsWith("https://")) {
+      errors.ssoUrl = "realms.errors.ssoUrl";
+    }
+    if (!form.certificates.match(PEM)) {
+      errors.certificates = "realms.errors.certificates";
+    }
+  }
+  if (!form.groupsAttribute.trim()) {
+    errors.groupsAttribute = "realms.errors.required";
+  }
+}
+
 /**
  * 폼을 요청 본문으로. 고칠 때(`editing`) 비밀번호·클라이언트 비밀을 비워 두면 그 필드를 빼서 서버가 저장된 값을
  * 두고, 지우기를 골랐으면 빈 글을 보낸다.
@@ -249,7 +303,12 @@ export function requestOf(form: RealmForm, editing: boolean): RealmRequest {
   return {
     ...(!editing && { name: form.name }),
     ...(display && { display }),
-    backend: form.kind === "oidc" ? oidcBackend(form, editing) : ldapBackend(form, editing),
+    backend:
+      form.kind === "oidc"
+        ? oidcBackend(form, editing)
+        : form.kind === "saml"
+          ? samlBackend(form)
+          : ldapBackend(form, editing),
     roles: {
       groups: form.groups.map((g) => ({ group: g.group.trim(), role: g.role })),
       ...(form.defaultRole && { default: form.defaultRole }),
@@ -285,6 +344,26 @@ function oidcBackend(form: RealmForm, editing: boolean): RealmRequest["backend"]
     groups_claim: form.groupsClaim.trim(),
     ...(form.caPem.trim() && { ca_pem: form.caPem.trim() }),
     timeout_secs: Number(form.timeout),
+  };
+}
+
+/** 메타데이터를 붙여 넣었으면 IdP 값은 모두 거기서 읽는다(폼의 옛 값과 섞지 않는다). */
+function samlBackend(form: RealmForm): RealmRequest["backend"] {
+  const metadata = form.metadataXml.trim();
+  const spEntityId = form.spEntityId.trim();
+  const usernameAttribute = form.usernameAttribute.trim();
+  return {
+    kind: "saml",
+    ...(metadata
+      ? { metadata_xml: metadata }
+      : {
+          idp_entity_id: form.idpEntityId.trim(),
+          sso_url: form.ssoUrl.trim(),
+          certificates: form.certificates.match(PEM) ?? [],
+        }),
+    ...(spEntityId && { sp_entity_id: spEntityId }),
+    ...(usernameAttribute && { username_attribute: usernameAttribute }),
+    groups_attribute: form.groupsAttribute.trim(),
   };
 }
 

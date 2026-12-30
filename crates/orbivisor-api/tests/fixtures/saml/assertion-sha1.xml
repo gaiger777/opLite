@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" ID="r4" Version="2.0"><Assertion xmlns="urn:oasis:names:tc:SAML:2.0:assertion" ID="a4" Version="2.0"><Issuer>https://idp.example.com</Issuer><ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1"/><ds:Reference URI="#a4"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"/><ds:DigestValue>UtcN8vmTFTSXRS/+eyukhW1+X7A=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>Benb5wbrZrseyDoyUFvcspeOiLT7ri2QUsPQ6JD6rg6VlFLHVeVoeEq16IWLx7i6
+L0oqyj3RGl0/YjAOWmjW4Ll92k1i9UKcHQSo0bfPmaN6qLUEdf42XS2SmfHKC+en
+Jfemqwpb0UyPIKc+fDsySj9Pje0OwdN4h6+yLAv1sxw+cqFhsO9xBfD4iQ6uhElr
+LISnSmTsKnZ3CQtOBi0DQYCrYZarsW8/n4FGq8bjFiL00EOiF840Qgn3s3OarBv1
+o8WPAkzcf/c/kWYsBqBFxdNK/tFFlQT6rOKEENuVa9SkDFAlrlmqOnhT+BTZihQf
+6cYCV6hy7+NJYbB+dTUMrw==</ds:SignatureValue><ds:KeyInfo><ds:X509Data>
+<ds:X509Certificate>MIIDBzCCAe+gAwIBAgIUI0+iZ1ne6Q95LOSrRonb4pUqZjEwDQYJKoZIhvcNAQEL
+BQAwEjEQMA4GA1UEAwwHaWRwIHJzYTAgFw0yNjEyMzAwMDE3MjZaGA8yMTI2MTIw
+NjAwMTcyNlowEjEQMA4GA1UEAwwHaWRwIHJzYTCCASIwDQYJKoZIhvcNAQEBBQAD
+ggEPADCCAQoCggEBAKZAC4SRCu+eYEjEEJMOsy2RjAKCHZWH8y8c3epNt6B7pzdB
+Io+B+DF7bb7XRlUvEkR6A+gJjMvIk8BRZPFjkdx9T5RyvruZXPrxdInfXlr+urvw
+ww9xQmlMUebpesxdXlheXvyX1aLXqEzmCCTnAw2E0pa5fQpsqiI944nKf6yNthpV
+MVX3xoM+Mmxh7hb6WZ7tZtRT3d0MNO6S7dXIi25sR/gleLZ9rbtfyKJg3wNpQywA
+WxQbQYXzdWvXuTSZc1eQFRzDFjqeKFr5lVkP2kKlRCG8B1+Ma49XPDaqecZ4qlyE
+cqU94Rx+hY3dw1f6SopEVXU3Nk3Z9Fc3xmlkSYkCAwEAAaNTMFEwHQYDVR0OBBYE
+FPb8BPpV94cC7nPi2ez4ffy8umPZMB8GA1UdIwQYMBaAFPb8BPpV94cC7nPi2ez4
+ffy8umPZMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAC+TPc+u
+sKd4nxmzxfHxRs9+RHmnuXS/VrcixfWjtUoPh9lVp3cg+xgui0FDGhh8gMu4Xn7r
+Xs4Da5soz5NbsHqyJ+itkVpXLAJ0pHC1nMB1XhfQ0wKiFTKlmtD/cLv4t/3WjZ+A
+PWVCxu1991V4MLF8uCvfnEeO6VlFH+4LOKh2xVd6nD91XlXMywHYv0W4pW8lLlfD
+GAykogy69P6F3BqNhuqkcJRRFdqDiyznZwdwmvn2KhTDbshlauzBRBAUz94f9e9E
+qb2Pl4sWFUvALYWTJexOcVDfwlcdY85le5Ui7DAx7OWiGadGt9/0aynqWflSY4Rd
+WVb0rIoqKzCxJjA=
+</ds:X509Certificate>
+</ds:X509Data></ds:KeyInfo></ds:Signature><Subject><NameID>bob</NameID></Subject></Assertion></samlp:Response>

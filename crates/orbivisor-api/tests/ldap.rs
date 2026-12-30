@@ -256,6 +256,7 @@ async fn the_whole_check_has_a_deadline() {
         display: None,
         backend: orbivisor_types::realm::RealmBackend::Ldap(realm),
         roles: Default::default(),
+        scim: None,
     };
     let result = orbivisor_api::ldap::test(&spec, "alice", "alice-pw").await;
     let last = result.steps.last().unwrap();

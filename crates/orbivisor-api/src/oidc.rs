@@ -39,6 +39,8 @@ pub const FAILURE_TTL: Duration = Duration::from_secs(15);
 const MAX_BODY: usize = 1 << 20;
 /// 상태 쿠키 HMAC 키를 만드는 HKDF 정보
 const STATE_KEY_INFO: &[u8] = b"opl-oidc-state";
+/// SAML 상태 쿠키 키의 HKDF 정보. OIDC와 달라 한쪽의 쿠키가 다른 쪽에서 통하지 않는다(계획 193).
+const SAML_STATE_KEY_INFO: &[u8] = b"orbivisor-saml-state";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum OidcError {
@@ -721,9 +723,19 @@ pub fn code_challenge(verifier: &str) -> String {
 /// 상태 쿠키의 HMAC 키. 클러스터 공용 비밀(`ClusterSpec::shared_secret`)에서 HKDF-SHA256(salt 없음, 정보 `opl-oidc-state`)으로
 /// 만든 32바이트라 모든 노드가 같은 키를 얻는다.
 pub fn state_key(secret: &[u8]) -> hmac::Key {
+    derived_key(secret, STATE_KEY_INFO)
+}
+
+/// SAML 상태 쿠키의 HMAC 키([`state_key`]와 같은 셈, 다른 정보)
+pub(crate) fn saml_state_key(secret: &[u8]) -> hmac::Key {
+    derived_key(secret, SAML_STATE_KEY_INFO)
+}
+
+fn derived_key(secret: &[u8], info: &[u8]) -> hmac::Key {
     let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(secret);
+    let info = [info];
     let okm = prk
-        .expand(&[STATE_KEY_INFO], hmac::HMAC_SHA256)
+        .expand(&info, hmac::HMAC_SHA256)
         .expect("32 bytes is a valid HKDF length");
     hmac::Key::from(okm)
 }
@@ -753,7 +765,7 @@ impl std::fmt::Debug for LoginState {
 }
 
 /// 상수 시간 비교
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 

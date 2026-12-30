@@ -142,11 +142,13 @@ pub enum Kind {
     CaRequest,
     /// 올린 TLS 인증서 — 부하 분산기의 TLS 리스너에 붙인다(계획 178-3)
     TlsCertificate,
+    /// IdP가 SCIM으로 넣은 그룹(계획 193)
+    ScimGroup,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 71] = [
+    pub const ALL: [Kind; 72] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -218,6 +220,7 @@ impl Kind {
         Kind::UserPrefs,
         Kind::CaRequest,
         Kind::TlsCertificate,
+        Kind::ScimGroup,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -292,6 +295,7 @@ impl Kind {
             Kind::UserPrefs => "user-prefs",
             Kind::CaRequest => "ca-request",
             Kind::TlsCertificate => "tls-certificate",
+            Kind::ScimGroup => "scim-group",
             Kind::StateBackup => "state-backup",
         }
     }
@@ -381,7 +385,9 @@ impl Kind {
             // 계획 161: 화면 설정은 클러스터의 설정이 아니다.
             | Kind::UserPrefs
             // 계획 171: 기다리는 요청은 설정이 아니다.
-            | Kind::CaRequest => false,
+            | Kind::CaRequest
+            // 계획 193: IdP가 밀어 넣는 것이다(바뀐 것은 감사 기록에 남는다).
+            | Kind::ScimGroup => false,
         }
     }
 
@@ -531,7 +537,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("tls-certificate"),
+            Some("scim-group"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));

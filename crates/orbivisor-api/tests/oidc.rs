@@ -17,7 +17,7 @@ use uuid::Uuid;
 fn realm(idp: &Idp) -> OidcRealm {
     match serde_json::from_value(idp.backend()).unwrap() {
         RealmBackend::Oidc(o) => o,
-        RealmBackend::Ldap(_) => unreachable!(),
+        RealmBackend::Ldap(_) | RealmBackend::Saml(_) => unreachable!(),
     }
 }
 

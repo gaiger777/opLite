@@ -1035,6 +1035,11 @@ impl AuditNote {
         AuditNote(None)
     }
 
+    /// 미들웨어가 가진 요청의 것(핸들러는 추출기로 받는다)
+    pub(crate) fn of(parts: &Parts) -> Self {
+        AuditNote(parts.extensions.get::<AuditSlot>().cloned())
+    }
+
     /// 짧은 설명(비밀은 넣지 않는다)
     pub(crate) fn detail(&self, detail: impl Into<String>) {
         if let Some(slot) = &self.0 {
@@ -1106,7 +1111,7 @@ impl<S: Send + Sync> FromRequestParts<S> for AuditNote {
     type Rejection = Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
-        Ok(Self(parts.extensions.get::<AuditSlot>().cloned()))
+        Ok(Self::of(parts))
     }
 }
 

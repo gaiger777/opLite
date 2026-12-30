@@ -140,15 +140,72 @@
       "sentence_other": "{{kind}} realm {{name}}, {{count}} groups mapped to roles.",
       "kindLine": {
         "ldap": "An in-house directory such as Active Directory or OpenLDAP.",
-        "oidc": "A sign-in service such as Keycloak, Azure AD or Google."
+        "oidc": "A sign-in service such as Keycloak, Azure AD or Google.",
+        "saml": "A SAML 2.0 sign-in service such as ADFS, Entra ID or Okta."
       },
       "kindWhen": {
         "ldap": "When users sign in with their directory password here.",
-        "oidc": "When the browser should go to the company sign-in page."
-      }
+        "oidc": "When the browser should go to the company sign-in page.",
+        "saml": "When the company sign-in service only supports SAML, or SAML is the standard."
+      },
+      "createSamlTitle": "Create a SAML realm",
+      "metadata": "IdP metadata (XML)",
+      "metadataHint": "Paste the metadata XML downloaded from the identity provider. The entity ID, sign-in URL and signing certificates are read from it. Without it, enter them below.",
+      "metadataEdit": "Pasting new metadata replaces the entity ID, sign-in URL and signing certificates of the identity provider. Leave empty to keep them.",
+      "metadataEntered": "Metadata entered",
+      "idpEntityId": "IdP entity ID",
+      "idpEntityIdHelp": "The entity ID (issuer) exactly as the identity provider shows it.",
+      "ssoUrl": "Sign-in URL",
+      "ssoUrlHelp": "The SAML sign-in address of the identity provider (HTTP-Redirect, starting with https://).",
+      "certificates": "Signing certificates (PEM)",
+      "certificatesHelp": "The certificates the identity provider signs responses with, up to 4, one after another. Add the next certificate before the identity provider switches to it, and sign-in is not interrupted.",
+      "sp": "Service provider (SP)",
+      "spDefault": "Default entity ID",
+      "spEntityId": "Service provider entity ID",
+      "spEntityIdHelp": "Leave empty for a default that differs per realm. It appears here and in the metadata once the realm is created.",
+      "spEntityIdSaved": "Leave empty to use {{id}}. It must match what is registered at the identity provider.",
+      "acsUrl": "ACS URL",
+      "acsUrlHelp": "Where the identity provider sends the sign-in response. Register one for each node address you sign in through.",
+      "copyAcsUrl": "Copy the ACS URL",
+      "spMetadataUrl": "Metadata URL",
+      "spMetadataUrlHelp": "After creating the realm, give this address to the identity provider to register the entity ID and ACS URL in one step.",
+      "copySpMetadataUrl": "Copy the metadata URL",
+      "usernameAttribute": "Username attribute",
+      "usernameAttributeHelp": "The attribute used as the sign-in name. Leave empty for the NameID. With SCIM it must have the same value as the SCIM userName.",
+      "groupsAttribute": "Groups attribute",
+      "groupsAttributeHelp": "The attribute with the user's groups (usually groups). With SCIM, groups come from SCIM instead."
     },
     "group": {
       "title": "New group"
+    },
+    "scim": {
+      "title": "Provisioning (SCIM) for realm {{name}}",
+      "description": "The identity provider adds, changes and turns off the users and groups of this realm. Turning a user off there ends that user's sessions and API tokens at once.",
+      "on": "On",
+      "off": "Off",
+      "url": "SCIM URL",
+      "copyUrl": "Copy the SCIM URL",
+      "lastRequest": "Last request",
+      "noRequest": "No requests yet",
+      "users": "Users",
+      "userCount_one": "{{count}} ({{disabled}} turned off)",
+      "userCount_other": "{{count}} ({{disabled}} turned off)",
+      "blocked_one": "{{count}} user cannot sign in because the identity provider has not added them:",
+      "blocked_other": "{{count}} users cannot sign in because the identity provider has not added them:",
+      "willBlock_one": "Once SCIM is on, {{count}} user cannot sign in until the identity provider adds them:",
+      "willBlock_other": "Once SCIM is on, {{count}} users cannot sign in until the identity provider adds them:",
+      "tokens": "SCIM tokens",
+      "createToken": "Create token",
+      "enableHint": "Creating the first token turns SCIM on. From then on only users the identity provider has added can sign in, and roles come from SCIM groups.",
+      "rotateHint": "There can be 2 tokens: enter the new one at the identity provider, then delete the old one, and nothing is interrupted.",
+      "deleteTitle": "Delete this SCIM token?",
+      "deleteDescription": "An identity provider using this token can no longer change users and groups.",
+      "deleteLastDescription": "This is the last token, so SCIM turns off. Users and roles stay, and from the next sign-in roles come from the groups received at sign-in. Users the identity provider turned off still cannot sign in.",
+      "deleted": "Deleted the SCIM token.",
+      "groups": "SCIM groups",
+      "group": "Group",
+      "members": "Members",
+      "unmapped": "Not mapped"
     }
   }
 }

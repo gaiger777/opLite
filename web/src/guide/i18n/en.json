@@ -213,7 +213,7 @@
         "how": "Roles given to a group apply to all its members."
       },
       "settings-realms": {
-        "how": "Connect LDAP or OIDC realms to sign in with those accounts."
+        "how": "Connect LDAP, OIDC or SAML realms to sign in with those accounts."
       },
       "settings-permissions": {
         "how": "Shows who can do what, where, in one table."

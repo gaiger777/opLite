@@ -213,7 +213,7 @@
         "how": "그룹에 할당한 역할은 모든 구성원에게 적용됩니다."
       },
       "settings-realms": {
-        "how": "LDAP·OIDC 영역을 연결하면 해당 계정으로 로그인할 수 있습니다."
+        "how": "LDAP·OIDC·SAML 영역을 연결하면 해당 계정으로 로그인할 수 있습니다."
       },
       "settings-permissions": {
         "how": "사용자가 어디에서 무엇을 할 수 있는지 한 표로 표시합니다."

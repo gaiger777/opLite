@@ -1122,6 +1122,7 @@ pub const FEATURES: &[&str] = &[
     FC_SAN,
     VOLUME_RECLAIM,
     STORAGE_BALANCE,
+    SAML_SCIM,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1541,6 +1542,9 @@ pub const VOLUME_RECLAIM: &str = "volume-reclaim";
 /// 스토리지 균형(계획 192): 설정 `storage_balance`, 최적 배치 상태의 `storage`. 옛 노드는 새 칸이 든 설정을 풀지 못하므로 모든
 /// 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const STORAGE_BALANCE: &str = "storage-balance";
+/// SAML 로그인과 SCIM 프로비저닝(계획 193): 영역 종류 `saml`, `RealmSpec.scim`, `UserSpec.scim`, 종류 `ScimGroup`. 옛 노드는 새
+/// 칸과 종류를 풀지 못하고 IdP가 끈 사용자를 막지 못하므로 모든 노드가 알릴 때만 쓴다(409 `cluster_upgrading`).
+pub const SAML_SCIM: &str = "saml-scim";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2641,6 +2645,7 @@ mod tests {
                 "fc-san",
                 "volume-reclaim",
                 "storage-balance",
+                "saml-scim",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

@@ -288,6 +288,7 @@ fn leaf_subjects(t: &TermRef<'_>) -> &'static [SubjectKind] {
             SubjectKind::GpuPool => &[SubjectKind::GpuPool],
             SubjectKind::RecoveryCheck => &[SubjectKind::RecoveryCheck],
             SubjectKind::Remote => &[SubjectKind::Remote],
+            SubjectKind::Realm => &[SubjectKind::Realm],
         },
     }
 }

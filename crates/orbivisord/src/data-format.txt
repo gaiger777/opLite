@@ -614,3 +614,5 @@
 1 8040c36f293084b47b14db03e462c1bee6b199ef4f14900f3eb5dc528267bfca
 # 계획 192: 스토리지 균형 설정·응답(storage_balance — 모든 노드에 storage-balance가 있을 때만 저장한다) → 같은 번호
 1 3ee3d85cebe2ae5c00af9ce9b4631ce5c5b3046599f5fd9fabd24a21bb9988d8
+# 계획 193: SAML 영역과 SCIM(영역 종류 saml, RealmSpec.scim, UserSpec.scim, ScimGroup — 모든 노드에 saml-scim이 있을 때만 저장한다) → 같은 번호
+1 0f8bfc63c5443c1a4811089fadd4100f5e35afef84a5329c62a074d92a1ff2ac

@@ -7980,15 +7980,24 @@ enum RealmCmd {
     AddOidc(RealmAddOidc),
     /// OIDC 영역을 변경한다. 지정한 값만 변경한다.
     SetOidc(RealmSetOidc),
+    /// SAML 영역을 생성한다. IdP에는 `realm show`의 서비스 공급자 값(또는 메타데이터 주소)을 등록한다.
+    AddSaml(RealmAddSaml),
+    /// SAML 영역을 변경한다. 지정한 값만 변경한다.
+    SetSaml(RealmSetSaml),
+    /// SCIM 프로비저닝: IdP가 이 영역의 사용자와 그룹을 관리한다(OIDC·SAML 영역).
+    Scim {
+        #[command(subcommand)]
+        cmd: RealmScimCmd,
+    },
     /// 영역을 삭제한다. 그 영역 사용자들의 세션과 토큰은 중지된다.
     Remove {
         name: String,
     },
     /// 영역을 테스트한다(사용자를 생성하지 않는다). LDAP은 사용자 이름과 비밀번호로 디렉터리를,
-    /// OIDC는 입력 없이 IdP의 discovery 문서와 키를 확인한다.
+    /// OIDC는 입력 없이 IdP의 discovery 문서와 키를, SAML은 입력 없이 IdP 인증서와 만료일을 확인한다.
     Test {
         name: String,
-        /// 영역 내 사용자 이름(`@영역` 없이). LDAP 영역에는 필수이고, OIDC 영역이면 무시한다(경고).
+        /// 영역 내 사용자 이름(`@영역` 없이). LDAP 영역에는 필수이고, OIDC·SAML 영역이면 무시한다(경고).
         #[arg(long)]
         user: Option<String>,
         /// 비밀번호가 저장된 파일(`-`면 표준 입력). 없으면 터미널에서 입력받는다.
@@ -8070,6 +8079,83 @@ struct RealmSetOidc {
     /// 그룹 → 역할 표를 비운다.
     #[arg(long, conflicts_with = "groups")]
     clear_groups: bool,
+}
+
+#[derive(Args)]
+struct RealmAddSaml {
+    name: String,
+    #[command(flatten)]
+    saml: SamlArgs,
+}
+
+#[derive(Args)]
+struct RealmSetSaml {
+    name: String,
+    #[command(flatten)]
+    saml: SamlArgs,
+    /// 직접 지정한 서비스 공급자 entity ID를 삭제한다(기본값 사용).
+    #[arg(long, conflicts_with = "sp_entity_id")]
+    clear_sp_entity_id: bool,
+    /// 사용자 이름 속성을 삭제한다(NameID 사용).
+    #[arg(long, conflicts_with = "username_attribute")]
+    clear_username_attribute: bool,
+    /// 기본 역할을 삭제한다(일치하는 그룹이 없으면 로그인 거부).
+    #[arg(long, conflicts_with = "default_role")]
+    clear_default_role: bool,
+    /// 그룹 → 역할 표를 비운다.
+    #[arg(long, conflicts_with = "groups")]
+    clear_groups: bool,
+}
+
+/// `realm add-saml`과 `set-saml`의 공통 옵션
+#[derive(Args)]
+struct SamlArgs {
+    /// IdP 메타데이터(XML) 파일. entity ID·로그인 주소·서명 인증서를 여기서 읽는다.
+    #[arg(long)]
+    metadata_file: Option<PathBuf>,
+    /// IdP의 entity ID(메타데이터 대신 직접 지정할 때)
+    #[arg(long)]
+    idp_entity_id: Option<String>,
+    /// IdP의 로그인 주소(`https://...`, HTTP-Redirect)
+    #[arg(long)]
+    sso_url: Option<String>,
+    /// IdP의 서명 인증서(PEM) 파일(여러 번 지정 가능). set-saml에서 지정하면 목록 전체를 변경한다.
+    #[arg(long = "certificate-file", value_name = "FILE")]
+    certificate_files: Vec<PathBuf>,
+    /// IdP에 등록할 서비스 공급자 entity ID. 없으면 영역마다 다른 기본값
+    #[arg(long)]
+    sp_entity_id: Option<String>,
+    /// 사용자 이름을 담은 속성. 없으면 NameID
+    #[arg(long)]
+    username_attribute: Option<String>,
+    /// 그룹을 담은 속성(기본 groups)
+    #[arg(long)]
+    groups_attribute: Option<String>,
+    /// 로그인 화면에 표시할 이름
+    #[arg(long)]
+    display: Option<String>,
+    /// 그룹 속성 값을 가진 사용자의 역할(`<그룹>=<role>`, 여러 번 지정 가능). set-saml에서 지정하면 표 전체를 변경한다.
+    #[arg(long = "group", value_name = "GROUP=ROLE", value_parser = parse_group_role)]
+    groups: Vec<(String, Role)>,
+    /// 일치하는 그룹이 없을 때의 역할. 없으면 해당 사용자의 로그인을 거부한다.
+    #[arg(long, value_enum)]
+    default_role: Option<Role>,
+}
+
+#[derive(Subcommand)]
+enum RealmScimCmd {
+    /// SCIM 주소, 토큰, 마지막 요청, 프로비저닝된 사용자와 그룹을 표시한다.
+    Status { name: String },
+    /// SCIM 토큰을 생성하고 값을 한 번 출력한다. 첫 토큰이면 SCIM이 활성화되고, 그때부터 IdP가 등록한 사용자만 로그인할 수 있다.
+    /// 토큰은 2개까지 둘 수 있어, 새 토큰을 IdP에 등록한 후 이전 토큰을 삭제하면 중단 없이 교체된다.
+    CreateToken {
+        name: String,
+        /// 만료(`365d`, `1y`, RFC 3339 시각). 기본 365일(클러스터의 API 토큰 정책이 더 짧으면 그 기간)
+        #[arg(long)]
+        expires: Option<String>,
+    },
+    /// SCIM 토큰을 삭제한다. 마지막 토큰이면 SCIM이 비활성화된다(사용자와 역할은 유지, IdP가 비활성화한 사용자는 계속 비활성).
+    DeleteToken { name: String, token: String },
 }
 
 /// `realm add-oidc`와 `set-oidc`의 공통 옵션
@@ -8380,6 +8466,96 @@ fn realm_set_oidc_body(
     Ok(body)
 }
 
+/// `realm add-saml`·`set-saml`의 파일을 읽은 `backend` 칸들. 메타데이터를 주면 서버가 빈 칸을 거기서 채운다.
+fn saml_options(s: &SamlArgs) -> anyhow::Result<Vec<(&'static str, Value)>> {
+    let read = |f: &PathBuf| {
+        std::fs::read_to_string(f).with_context(|| format!("cannot read {}", f.display()))
+    };
+    let mut out = Vec::new();
+    if let Some(f) = &s.metadata_file {
+        out.push(("metadata_xml", json!(read(f)?)));
+        // 바꿀 때도 메타데이터의 값이 지금 값을 대신하게 비운다. 직접 준 값은 아래에서 다시 넣는다.
+        out.push(("idp_entity_id", json!("")));
+        out.push(("sso_url", json!("")));
+        out.push(("certificates", json!([])));
+    }
+    if !s.certificate_files.is_empty() {
+        let pems = s
+            .certificate_files
+            .iter()
+            .map(read)
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        out.push(("certificates", json!(pems)));
+    }
+    for (key, value) in [
+        ("idp_entity_id", &s.idp_entity_id),
+        ("sso_url", &s.sso_url),
+        ("sp_entity_id", &s.sp_entity_id),
+        ("username_attribute", &s.username_attribute),
+        ("groups_attribute", &s.groups_attribute),
+    ] {
+        if let Some(v) = value {
+            out.push((key, json!(v)));
+        }
+    }
+    Ok(out)
+}
+
+/// `realm add-saml`의 `POST /realms` 본문
+fn realm_add_saml_body(args: &RealmAddSaml) -> anyhow::Result<Value> {
+    let s = &args.saml;
+    let mut backend = json!({ "kind": "saml" });
+    for (key, value) in saml_options(s)? {
+        backend[key] = value;
+    }
+    let mut body = json!({
+        "name": args.name,
+        "backend": backend,
+        "roles": new_roles(&s.groups, s.default_role)
+    });
+    if let Some(display) = &s.display {
+        body["display"] = json!(display);
+    }
+    Ok(body)
+}
+
+/// `realm set-saml`의 `PUT /realms/{name}` 본문: 지금 영역(`RealmView`)에 준 것만 바꾼다.
+fn realm_set_saml_body(current: &Value, args: &RealmSetSaml) -> anyhow::Result<Value> {
+    ensure_kind(current, &args.name, "saml")?;
+    let s = &args.saml;
+    let mut backend = current["backend"].clone();
+    for (key, value) in saml_options(s)? {
+        backend[key] = value;
+    }
+    if let Some(b) = backend.as_object_mut() {
+        // 보기에만 있는 칸
+        b.remove("certificates_expire_at");
+        b.remove("effective_sp_entity_id");
+        if args.clear_sp_entity_id {
+            b.remove("sp_entity_id");
+        }
+        if args.clear_username_attribute {
+            b.remove("username_attribute");
+        }
+    }
+    let roles = changed_roles(
+        &current["roles"],
+        &s.groups,
+        s.default_role,
+        args.clear_groups,
+        args.clear_default_role,
+    );
+    let mut body = json!({ "backend": backend, "roles": roles });
+    if let Some(display) = s
+        .display
+        .clone()
+        .or_else(|| current["display"].as_str().map(str::to_string))
+    {
+        body["display"] = json!(display);
+    }
+    Ok(body)
+}
+
 /// `realm set-ldap`의 `PUT /realms/{name}` 본문: 지금 영역(`RealmView`)에 준 것만 바꾼다.
 /// 서비스 계정 비밀번호는 주지 않으면 빼서(서버가 저장된 값을 둔다 — url·bind_dn·CA를 바꾸면
 /// 서버가 400으로 다시 달라고 한다) 보내고, 지울 때는 빈 글이다.
@@ -8478,6 +8654,26 @@ fn realm_lines(realm: &Value) -> Vec<String> {
             // IdP에는 노드 주소 뒤에 이 경로를 붙여 리디렉트 URI로 등록한다.
             format!("callback path: {OIDC_CALLBACK_PATH}"),
         ]);
+    } else if b["kind"] == "saml" {
+        // IdP에는 노드 주소 뒤에 이 경로들을 붙여 등록한다.
+        let path = format!("/api/v1/auth/saml/{}", cell(&realm["name"]));
+        let expiries: Vec<String> = b["certificates_expire_at"]
+            .as_array()
+            .map(|a| a.iter().map(crate::cert::when).collect())
+            .unwrap_or_default();
+        lines.extend([
+            format!("idp entity id: {}", cell(&b["idp_entity_id"])),
+            format!("sso url: {}", cell(&b["sso_url"])),
+            format!("certificates expire: {}", expiries.join(", ")),
+            format!(
+                "username attribute: {}",
+                b["username_attribute"].as_str().unwrap_or("NameID")
+            ),
+            format!("groups attribute: {}", cell(&b["groups_attribute"])),
+            format!("sp entity id: {}", cell(&b["effective_sp_entity_id"])),
+            format!("acs path: {path}/acs"),
+            format!("metadata path: {path}/metadata"),
+        ]);
     } else {
         lines.extend([
             format!("url: {}", cell(&b["url"])),
@@ -8506,7 +8702,115 @@ fn realm_lines(realm: &Value) -> Vec<String> {
         "default role: {}",
         realm["roles"]["default"].as_str().unwrap_or("none")
     ));
+    if realm["scim_enabled"] == true {
+        lines.push("scim: enabled".into());
+    }
     lines
+}
+
+/// `realm scim status`의 `키: 값` 줄
+fn scim_lines(scim: &Value) -> Vec<String> {
+    let mut lines = vec![
+        format!(
+            "scim: {}",
+            if scim["enabled"] == true {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        ),
+        format!("path: {}", cell(&scim["path"])),
+        format!(
+            "last request: {}",
+            if scim["last_request_at"].is_null() {
+                "never".into()
+            } else {
+                crate::cert::when(&scim["last_request_at"])
+            }
+        ),
+        format!(
+            "users: {} ({} disabled)",
+            cell(&scim["users"]),
+            cell(&scim["disabled_users"])
+        ),
+    ];
+    if scim["unprovisioned_users"].as_u64().unwrap_or(0) > 0 {
+        let names: Vec<String> = scim["unprovisioned"]
+            .as_array()
+            .map(|a| a.iter().map(cell).collect())
+            .unwrap_or_default();
+        lines.push(format!(
+            "not provisioned: {} ({})",
+            cell(&scim["unprovisioned_users"]),
+            names.join(", ")
+        ));
+    }
+    let list = |key: &str| scim[key].as_array().cloned().unwrap_or_default();
+    lines.push("tokens:".into());
+    for t in list("tokens") {
+        lines.push(format!(
+            "  {} expires {}",
+            cell(&t["id"]),
+            crate::cert::when(&t["expires_at"])
+        ));
+    }
+    lines.push("groups:".into());
+    for g in list("groups") {
+        lines.push(format!(
+            "  {}: {} members, role {}",
+            cell(&g["display_name"]),
+            cell(&g["members"]),
+            g["role"].as_str().unwrap_or("none")
+        ));
+    }
+    lines
+}
+
+async fn realm_scim(
+    client: &Client,
+    cmd: RealmScimCmd,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    match cmd {
+        RealmScimCmd::Status { name } => {
+            let scim = client.get(&format!("/realms/{}/scim", seg(&name))).await?;
+            if json_out {
+                print_json(out, &scim)?;
+            } else {
+                for line in scim_lines(&scim) {
+                    writeln!(out, "{line}")?;
+                }
+            }
+        }
+        RealmScimCmd::CreateToken { name, expires } => {
+            let mut body = json!({});
+            if let Some(e) = &expires {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                match token_expiry(e, now).map_err(anyhow::Error::msg)? {
+                    ("expires_at", at) => body["expires_at"] = at,
+                    _ => bail!("a SCIM token must have an expiry"),
+                }
+            }
+            let created = client
+                .post(&format!("/realms/{}/scim-tokens", seg(&name)), &body)
+                .await?;
+            writeln!(out, "{}", cell(&created["secret"]))?;
+        }
+        RealmScimCmd::DeleteToken { name, token } => {
+            client
+                .delete(&format!(
+                    "/realms/{}/scim-tokens/{}",
+                    seg(&name),
+                    seg(&token)
+                ))
+                .await?;
+            writeln!(out, "SCIM token {token} deleted")?;
+        }
+    }
+    Ok(())
 }
 
 async fn realm(
@@ -8528,11 +8832,11 @@ async fn realm(
                         cell(&r["name"]),
                         cell(&r["display"]),
                         cell(&r["backend"]["kind"]),
-                        // OIDC 영역은 issuer
-                        cell(if r["backend"]["kind"] == "oidc" {
-                            &r["backend"]["issuer"]
-                        } else {
-                            &r["backend"]["url"]
+                        // OIDC 영역은 issuer, SAML 영역은 로그인 주소
+                        cell(match r["backend"]["kind"].as_str() {
+                            Some("oidc") => &r["backend"]["issuer"],
+                            Some("saml") => &r["backend"]["sso_url"],
+                            _ => &r["backend"]["url"],
                         }),
                     ]
                 },
@@ -8586,6 +8890,22 @@ async fn realm(
             client.send(r).await?;
             writeln!(out, "realm {} updated", args.name)?;
         }
+        RealmCmd::AddSaml(args) => {
+            client.post("/realms", &realm_add_saml_body(&args)?).await?;
+            writeln!(out, "realm {} created", args.name)?;
+        }
+        RealmCmd::SetSaml(args) => {
+            let path = format!("/realms/{}", seg(&args.name));
+            let current = client.get(&path).await?;
+            // 읽은 뒤 다른 곳에서 바뀌었으면 412로 멈춘다.
+            let r = client
+                .request(Method::PUT, &path)
+                .header(reqwest::header::IF_MATCH, cell(&current["revision"]))
+                .json(&realm_set_saml_body(&current, &args)?);
+            client.send(r).await?;
+            writeln!(out, "realm {} updated", args.name)?;
+        }
+        RealmCmd::Scim { cmd } => realm_scim(client, cmd, json_out, out).await?,
         RealmCmd::Remove { name } => {
             client.delete(&format!("/realms/{}", seg(&name))).await?;
             writeln!(out, "realm {name} removed")?;
@@ -8595,14 +8915,18 @@ async fn realm(
             user,
             password_file,
         } => {
-            // OIDC 영역은 입력 없이 시험한다(LDAP 영역이면 서버가 사용자를 달라고 한다).
+            // OIDC·SAML 영역은 입력 없이 시험한다(LDAP 영역이면 서버가 사용자를 달라고 한다).
             let realm = client.get(&format!("/realms/{}", seg(&name))).await?;
             let kind = realm["backend"]["kind"].as_str().unwrap_or_default();
-            if kind == "oidc" && user.is_some() {
-                eprintln!("warning: --user is ignored for an OIDC realm");
+            let sso = kind == "oidc" || kind == "saml";
+            if sso && user.is_some() {
+                eprintln!(
+                    "warning: --user is ignored for an {} realm",
+                    kind.to_uppercase()
+                );
             }
             let body = match &user {
-                Some(user) if kind != "oidc" => {
+                Some(user) if !sso => {
                     let password = match &password_file {
                         Some(f) => read_secret_file(f)?,
                         None => read_password(None, "Password: ")?,
@@ -13904,7 +14228,7 @@ async fn oidc_login_refused(anon: &Client, server: &str, realm: &str) -> anyhow:
         .as_array()
         .into_iter()
         .flatten()
-        .any(|r| r["name"] == realm && r["kind"] == "oidc");
+        .any(|r| r["name"] == realm && (r["kind"] == "oidc" || r["kind"] == "saml"));
     if oidc {
         bail!(
             "sign in to {realm} in the web UI, create an API token there and run `orbivisorctl login --token-file`"
@@ -23842,6 +24166,117 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         ] {
             assert!(lines.contains(&line.to_string()), "{line}: {lines:?}");
         }
+    }
+
+    /// 계획 193: `set-saml`은 준 것만 바꾸고 보기에만 있는 칸을 빼며, 메타데이터를 주면 IdP 값을 비워 서버가 새로 채우게 한다(직접 준
+    /// 값은 그대로 이긴다).
+    #[test]
+    fn saml_realm_bodies() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path.to_str().unwrap().to_string()
+        };
+        let (metadata, pem) = (file("idp.xml", "<x/>"), file("idp.pem", "PEM\n"));
+        let RealmCmd::AddSaml(add) = realm_cmd(&[
+            "add-saml",
+            "corp",
+            "--metadata-file",
+            &metadata,
+            "--group",
+            "admins=admin",
+        ])
+        .unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(
+            realm_add_saml_body(&add).unwrap(),
+            json!({ "name": "corp",
+                "backend": { "kind": "saml", "metadata_xml": "<x/>", "idp_entity_id": "", "sso_url": "", "certificates": [] },
+                "roles": { "groups": [{ "group": "admins", "role": "admin" }] } })
+        );
+
+        let current = json!({ "name": "corp", "revision": 4, "display": "Corp", "scim_enabled": true,
+            "backend": { "kind": "saml", "idp_entity_id": "https://idp", "sso_url": "https://idp/sso",
+                "certificates": ["OLD"], "certificates_expire_at": [1_700_000_000], "sp_entity_id": "opl",
+                "effective_sp_entity_id": "opl", "groups_attribute": "groups" },
+            "roles": { "groups": [], "default": "viewer" } });
+        let set = |args: &[&str]| {
+            let args = [&["set-saml", "corp"], args].concat();
+            let RealmCmd::SetSaml(set) = realm_cmd(&args).unwrap() else {
+                unreachable!()
+            };
+            realm_set_saml_body(&current, &set).unwrap()
+        };
+        assert_eq!(
+            set(&["--certificate-file", &pem, "--clear-sp-entity-id"]),
+            json!({ "display": "Corp", "roles": { "groups": [], "default": "viewer" },
+                "backend": { "kind": "saml", "idp_entity_id": "https://idp", "sso_url": "https://idp/sso",
+                    "certificates": ["PEM\n"], "groups_attribute": "groups" } })
+        );
+        let backend = &set(&["--metadata-file", &metadata, "--sso-url", "https://new"])["backend"];
+        assert_eq!(
+            (
+                &backend["idp_entity_id"],
+                &backend["sso_url"],
+                &backend["certificates"]
+            ),
+            (&json!(""), &json!("https://new"), &json!([]))
+        );
+        let lines = realm_lines(&current);
+        for line in [
+            "certificates expire: 2023-11-14 22:13",
+            "username attribute: NameID",
+            "sp entity id: opl",
+            "acs path: /api/v1/auth/saml/corp/acs",
+            "scim: enabled",
+        ] {
+            assert!(lines.contains(&line.to_string()), "{line}: {lines:?}");
+        }
+    }
+
+    /// 계획 193: SCIM 상태와 토큰 명령이 부르는 API. 만료 없는 토큰은 보내지 않고 거절한다.
+    #[tokio::test]
+    async fn scim_commands_call_the_api() {
+        const ID: &str = "019a0000-0000-7000-8000-000000000009";
+        let (base, seen) = fake_api_bodies(|path| match path {
+            "/api/v1/realms/corp/scim" => json!({
+                "enabled": true, "path": "/scim/v2/corp", "last_request_at": null,
+                "tokens": [{ "id": ID, "created_at": 1, "expires_at": 1_700_000_000 }],
+                "users": 3, "disabled_users": 1, "unprovisioned_users": 1, "unprovisioned": ["bob@corp"],
+                "groups": [{ "id": ID, "display_name": "Admins", "external_id": null, "members": 2, "role": "admin" }]
+            }),
+            _ => json!({ "secret": "opl_scim_x" }),
+        })
+        .await;
+        let client = Client::new(&base, None, None).unwrap();
+        let run = async |args: &[&str]| {
+            let mut out = Vec::new();
+            let args = [&["scim"], args].concat();
+            realm(&client, realm_cmd(&args).unwrap(), false, &mut out)
+                .await
+                .map(|()| String::from_utf8(out).unwrap())
+        };
+        assert_eq!(
+            run(&["status", "corp"]).await.unwrap(),
+            format!(
+                "scim: enabled\npath: /scim/v2/corp\nlast request: never\nusers: 3 (1 disabled)\n\
+                 not provisioned: 1 (bob@corp)\ntokens:\n  {ID} expires 2023-11-14 22:13\n\
+                 groups:\n  Admins: 2 members, role admin\n"
+            )
+        );
+        let made = run(&["create-token", "corp", "--expires", "2027-06-01T00:00:00Z"]).await;
+        assert_eq!(made.unwrap(), "opl_scim_x\n");
+        run(&["delete-token", "corp", ID]).await.unwrap();
+        assert!(
+            run(&["create-token", "corp", "--expires", "never"])
+                .await
+                .is_err()
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[1].body, json!({ "expires_at": 1_811_808_000u64 }));
     }
 
     /// 영역 명령이 부르는 API: 파일의 비밀번호·CA는 본문에, `set-ldap`은 읽은 revision을

@@ -192,6 +192,7 @@ export function takesNodes(kind: ConditionKind): boolean {
     kind === "certificate_renew_failed" ||
     kind === "apply_set_drift" ||
     kind === "remote_token_expiring" ||
+    kind === "realm_credential_expiring" ||
     kind === "token_reuse_detected"
   ) {
     return false;

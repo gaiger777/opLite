@@ -22,14 +22,17 @@ const EnrollStep = lazy(async () => ({
   default: (await import("@/accounts/TwoFactorSetup")).EnrollStep,
 }));
 
-/** SSO 콜백이 `/login?error=<code>`로 돌려보내는 코드(`oidc_login`). 모르는 코드는 `sso_failed`로 보인다. */
+/** SSO 콜백이 `/login?error=<code>`로 돌려보내는 코드(`oidc_login`·`saml_login`). 모르는 코드는 `sso_failed`로 보인다. */
 const SSO_ERRORS = [
   "sso_failed",
   "no_role",
+  "not_provisioned",
   "realm_unavailable",
   "too_many_attempts",
   "notice_not_acknowledged",
 ];
+
+const isSso = (kind: string) => kind === "oidc" || kind === "saml";
 
 export function LoginPage() {
   const { t } = useTranslation();
@@ -77,9 +80,9 @@ export function LoginPage() {
     sessionStorage.removeItem(IDLE_LOGOUT_KEY);
     return was;
   });
-  // 비밀번호로 로그인하는 영역은 고르고, OIDC 영역은 IdP로 가는 버튼이다.
-  const choices = (realms.data ?? []).filter((r) => r.kind !== "oidc");
-  const sso = (realms.data ?? []).filter((r) => r.kind === "oidc");
+  // 비밀번호로 로그인하는 영역은 고르고, OIDC·SAML 영역은 IdP로 가는 버튼이다.
+  const choices = (realms.data ?? []).filter((r) => !isSso(r.kind));
+  const sso = (realms.data ?? []).filter((r) => isSso(r.kind));
 
   // 읽은 오류 코드는 주소에서 지운다(새로 고쳐도 다시 보이지 않게). `next` 같은 다른 값은 둔다.
   useEffect(() => {
@@ -240,7 +243,7 @@ export function LoginPage() {
                 ) : (
                   <Button key={r.name} variant="outline" asChild>
                     <a
-                      href={`/api/v1/auth/oidc/${encodeURIComponent(r.name)}/start${needAck ? "?ack=1" : ""}`}
+                      href={`/api/v1/auth/${r.kind}/${encodeURIComponent(r.name)}/start${needAck ? "?ack=1" : ""}`}
                     >
                       {t("login.sso.signIn", { name: r.display ?? r.name })}
                     </a>
