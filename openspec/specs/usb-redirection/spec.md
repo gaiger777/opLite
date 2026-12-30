@@ -1,6 +1,6 @@
 # usb-redirection
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 compute · 계보 계획 187 · 안내서 `docs/guide/vms.md#usb-장치`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 compute · 계보 계획 187 · 안내서 `docs/guide/vms.md#usb-장치`
 
 ## Purpose
 
@@ -158,7 +158,18 @@ API는 새로 붙이는 장치마다 노드의 보고에서 한 장치만 일치
 
 ### Requirement: 장치 중복 사용의 판정
 
-API는 같은 물리 장치를 가리키는 중복을 거절하고 저장소는 템플릿을 제외한 VM에 대해 같은 USB 참조의 독점을 보장해야 한다(SHALL).
+API는 현재 장치 목록에서 기존 참조와 새 참조가 같은 장치 하나로 해석될 때 중복 사용을 거절하고 저장소는 템플릿을 제외한 VM에 대해 같은 USB 참조의 독점을 보장해야 한다(SHALL).
+
+#### Scenario: 연결 뒤 같은 일련번호의 장치가 한 개 더 생긴다
+
+- **WHEN** `1-2`에서 일련번호 `X`로 연결한 뒤 같은 모델의 `1-5`에도 `X`가 보고된다
+- **THEN** 새 요청을 검사할 때 기존 일련번호 참조로는 한 장치를 고를 수 없다. 새 포트 참조의 독점 키는 기존 일련번호 키와 다르다
+
+#### Scenario: 유일한 일련번호가 있는 빈 장치를 포트로 요청한다
+
+- **WHEN** 장치는 차단되지 않았고 기존 점유와 요청 내 중복이 없지만 새 참조에 포트만 지정했다
+- **THEN** `VmUsb::of`가 현재 목록에서 일련번호를 고를 수 있으면 409 `usb_by_serial`로 거절한다. 요청을 자동 변환하지 않는다
+- **AND** 현재 목록에서 기존 참조가 그 장치 하나와 일치하면 이 검사보다 `usb_in_use`가 먼저다. 일련번호가 없거나 중복인 장치는 포트로 지정할 수 있다
 
 #### Scenario: 일련번호와 포트로 같은 장치를 가리킨다
 
@@ -209,6 +220,17 @@ API는 VM 생성·수정에 성공해 USB 목록이 변하면 감사 설명에 �
 
 VM 노드의 에이전트는 자신에게 배정되어 실행 중이며 마이그레이션 중이 아닌 일반 VM의 USB 자리를 스펙 순서대로 맞추고 바뀐 상태를 기록해야 한다(SHALL).
 
+#### Scenario: 연결 중 참조가 줄거나 순서가 달라진다
+
+- **WHEN** 장치를 여는 사이 첫 참조가 빠져 다른 장치가 앞자리로 이동했다
+- **THEN** 이전 목록으로 계산한 상태를 새 목록에 쓰지 않는다. 참조와 상태가 모두 비어도 중계 링크가 남은 실행 VM은 다음 조정 대상이다
+
+#### Scenario: 앞자리 삭제 뒤 당겨진 장치를 연결할 수 없다
+
+- **WHEN** 기존 연결이 새 참조와 맞지 않고 새 장치가 없거나 원격 노드가 끊겼거나 장치가 차단됐다
+- **THEN** 남은 게스트 장치의 분리를 시도한다. 성공하면 새 참조의 `missing` 또는 `waiting`을 쓰고 게스트가 놓지 않았으면 `the guest has not released the device`와 `waiting`을 쓴다. 분리 호출 자체가 실패하면 해당 오류와 `waiting`을 남긴다
+- **AND** 이미 연결된 로컬 장치는 같은 일련번호가 둘이 되더라도 일치하는 포트 중 해당 VM과 자리의 소유자가 확인되면 유지한다
+
 #### Scenario: 장치가 없는 채로 켜졌다
 
 - **WHEN** 기존 참조의 연결이 없고 장치 노드가 삭제됐거나 원격 노드가 오프라인이거나 일치하는 장치가 없다
@@ -219,7 +241,7 @@ VM 노드의 에이전트는 자신에게 배정되어 실행 중이며 마이�
 
 - **WHEN** QEMU에 자리가 있고 같은 노드 중계의 `owner`가 VM UUID와 자리 번호에 맞거나 원격 연결이 같은 참조로 살아 있다
 - **THEN** 기존 연결을 유지하고 이유 없는 `connected`로 본다. 로컬 연결은 데몬을 다시 시작해도 중계에 물어 확인한다
-- **AND** QEMU 자리 조회에 실패하면 그 VM의 상태를 바꾸지 않는다. 쓸 때는 VM을 다시 읽어 실행 노드와 단계를 확인하고 revision으로 검사한다
+- **AND** QEMU 자리 조회에 실패하면 그 VM의 상태를 바꾸지 않는다. 상태를 쓸 때는 VM을 다시 읽어 실행 노드와 단계, 순서까지 포함한 참조 목록을 비교하고 그때 읽은 revision을 사용한다
 
 #### Scenario: 마지막 장치를 떼거나 VM을 끈다
 
@@ -373,7 +395,12 @@ VM 노드의 에이전트는 자신에게 배정되어 실행 중이며 마이�
 
 ### Requirement: 스냅샷에 담지 않는 USB 상태
 
-API는 USB 참조가 있는 VM의 스냅샷에 메모리를 담지 않고 되돌릴 때는 현재 USB 참조를 유지해야 한다(SHALL).
+API는 USB 참조나 연결 상태가 남은 VM의 스냅샷에 메모리를 담지 않고 되돌릴 때는 현재 USB 참조를 유지해야 한다(SHALL).
+
+#### Scenario: 마지막 참조를 삭제했지만 상태가 남아 있다
+
+- **WHEN** `spec.usb`가 비어도 `status.usb`에 한 건 이상 남아 있고 다른 거절 사유가 없다
+- **THEN** `memory=true`를 명시한 생성은 409 `usb_state_not_savable`이다. 예약에서는 참조나 상태 중 하나만 남아도 메모리를 제외한다
 
 #### Scenario: 메모리 포함을 명시한다
 
@@ -488,6 +515,11 @@ CLI는 `vm usb add`와 `vm usb remove`에서 읽은 VM의 나머지 스펙과 �
 
 웹은 노드 상세에서 USB 사용 현황을 보여 주고 컨테이너를 제외한 VM 상세에서 기능과 권한에 따라 추가·삭제를 제공해야 한다(SHALL).
 
+#### Scenario: 삭제 확인창을 열고 목록을 새로 읽었다
+
+- **WHEN** 장치 객체와 순서가 바뀐 뒤 삭제를 확정한다
+- **THEN** 최신 목록에서 노드, 제조사, 제품, 일련번호와 포트가 모두 같은 참조만 제외해 전송한다
+
 #### Scenario: 노드와 VM 상세
 
 - **WHEN** 노드가 기능을 알리고 장치를 보고한다
@@ -496,8 +528,8 @@ CLI는 `vm usb add`와 `vm usb remove`에서 읽은 VM의 나머지 스펙과 �
 
 #### Scenario: 장치를 고른다
 
-- **WHEN** 클러스터 기능 확인이 `yes`이고 VM 권한 검사에서 `vm.config`와 `usb.use`가 모두 있다
-- **THEN** 추가 버튼을 보인다. 장치가 이미 둘이면 비활성화한다. 보이는 노드들의 장치를 한 목록에 놓고 조회한 VM 목록에서 템플릿이 아닌 VM이 사용 중이거나 차단된 장치는 사유를 표시해 선택을 막는다
+- **WHEN** 클러스터 기능 확인이 `yes`이고 VM의 `vm.config`와 VM 폴더의 `usb.use`가 모두 있다. VM에만 준 `usb.use`는 세지 않는다
+- **THEN** 추가 버튼을 보인다. 장치 수가 남은 자리 수 이상이면 비활성화한다. Windows의 `virt` 기종은 두 자리에서 CD 수, cloud-init과 게스트 도구 설치 매체 수를 빼되 0 아래로 내리지 않는다. 보이는 노드들의 장치를 한 목록에 놓고 조회한 VM 목록에서 템플릿이 아닌 VM이 사용 중이거나 차단된 장치는 사유를 표시해 선택을 막는다
 - **AND** 기능을 확인하지 못해도 기존 장치는 보이며 `vm.config`가 있으면 삭제를 확인할 수 있다. 추가·삭제는 VM UUID로 레이블과 전체 스펙을 보내고 `If-Match`에 VM revision을 넣는다
 
 #### Scenario: 노드나 장치 정보를 아직 못 읽었다
@@ -517,11 +549,11 @@ CLI는 `vm usb add`와 `vm usb remove`에서 읽은 VM의 나머지 스펙과 �
 | VM의 USB 자리 수 | `crates/orbivisor-types/src/vm.rs::VmSpec::validate` `crates/orbivisor-types/src/vm.rs::VmSpec::usb_media` `crates/orbivisor-types/src/usb.rs::validate` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/cpu.rs::validation_error` | `crates/orbivisor-types/src/usb.rs::a_vm_takes_as_many_as_there_are_ports` | 시험 |
 | 새 장치를 붙일 권한 | `crates/orbivisor-api/src/usb.rs::check` `crates/orbivisor-api/src/vms.rs::create_vm` `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/vms.rs::check_attachments` `crates/orbivisor-types/src/authz.rs::builtin_privileges` | `crates/orbivisor-api/tests/usb.rs::attaching_needs_usb_use_but_removing_does_not` | 시험 |
 | 새 장치의 확인과 미리 보기 | `crates/orbivisor-api/src/usb.rs::check` `crates/orbivisor-api/src/vms.rs::attachment_problems` `crates/orbivisor-api/src/vms.rs::check_attachments` `crates/orbivisor-api/src/vm_checks.rs::check_planned_in` `crates/orbivisor-api/src/vm_checks.rs::Problems::error` | `crates/orbivisor-api/tests/usb.rs::a_usb_device_goes_to_one_vm_and_only_when_it_is_free` | 시험 |
-| 장치 중복 사용의 판정 | `crates/orbivisor-api/src/usb.rs::check` `crates/orbivisor-cluster/src/exclusive.rs::exclusive_values` `crates/orbivisor-api/src/error.rs::from` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::first_claim` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::wanted_here` | `crates/orbivisor-cluster/src/exclusive.rs::a_usb_device_belongs_to_one_vm` `crates/orbivisor-api/tests/usb.rs::a_usb_device_goes_to_one_vm_and_only_when_it_is_free` | 시험 |
+| 장치 중복 사용의 판정 | `crates/orbivisor-api/src/usb.rs::check` `crates/orbivisor-cluster/src/exclusive.rs::exclusive_values` `crates/orbivisor-api/src/error.rs::from` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::first_claim` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::wanted_here` `crates/orbivisor-types/src/usb.rs::VmUsb::find` `crates/orbivisor-api/src/usb_agent.rs::linked` | `crates/orbivisor-cluster/src/exclusive.rs::a_usb_device_belongs_to_one_vm` `crates/orbivisor-api/tests/usb.rs::a_usb_device_goes_to_one_vm_and_only_when_it_is_free` | 시험 |
 | USB와 함께 쓸 수 없는 VM 설정 | `crates/orbivisor-types/src/vm.rs::VmSpec::hardened_missing` `crates/orbivisor-types/src/vm.rs::VmSpec::confidential_conflicts` `crates/orbivisor-types/src/container.rs::container_conflicts` `crates/orbivisor-types/src/ft.rs::ft_conflicts` `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::check_confidential` `crates/orbivisor-api/src/vms.rs::check_hardened` `crates/orbivisor-api/src/containers.rs::check_spec` `crates/orbivisor-api/src/ft_api.rs::check_conflicts` | — | 코드 |
 | USB 변경의 감사 기록 | `crates/orbivisor-api/src/usb.rs::note` `crates/orbivisor-api/src/vms.rs::create_vm` `crates/orbivisor-api/src/vms.rs::update_vm` | `crates/orbivisor-api/tests/usb.rs::a_usb_device_goes_to_one_vm_and_only_when_it_is_free` | 시험 |
 | 배치 동점의 우선순위 | `crates/orbivisor-api/src/placement.rs::score_with` `crates/orbivisor-api/src/placement.rs::compare` | `crates/orbivisor-api/src/placement.rs::order_is_priority_then_penalty_then_memory_then_id` | 시험 |
-| 실행 중 자리별 연결 상태 | `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::run` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::tick` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::runs_here` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::sync` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::write` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::connect` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::linked` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::stop_unused` `crates/orbivisor-reconciler/src/worker.rs::Worker::release_gpus` | `crates/orbivisor-api/tests/two_nodes.rs::a_usb_device_follows_the_vm_between_nodes` | 시험 (실기 미확인) |
+| 실행 중 자리별 연결 상태 | `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::run` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::tick` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::runs_here` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::sync` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::write` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::connect` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::linked` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::stop_unused` `crates/orbivisor-reconciler/src/worker.rs::Worker::release_gpus` | `crates/orbivisor-api/tests/two_nodes.rs::a_usb_device_follows_the_vm_between_nodes` `crates/orbivisor-api/tests/two_nodes.rs::a_removed_usb_device_leaves_the_guest_when_the_next_one_is_unplugged` `crates/orbivisor-api/tests/two_nodes.rs::usb_states_are_not_written_for_a_list_that_changed_meanwhile` `crates/orbivisor-api/tests/two_nodes.rs::a_usb_device_removed_while_it_connects_leaves_the_guest` `crates/orbivisor-api/tests/two_nodes.rs::a_twin_usb_device_does_not_pull_the_one_in_use` | 시험 (실기 미확인) |
 | QEMU의 실행 중 연결과 해제 | `crates/orbivisor-driver/src/qemu/usb.rs::QemuHypervisor::usb_attach` `crates/orbivisor-driver/src/qemu/usb.rs::QemuHypervisor::usb_detach` `crates/orbivisor-driver/src/qemu/usb.rs::QemuHypervisor::usb_present` `crates/orbivisor-driver/src/qemu/usb.rs::remove` `crates/orbivisor-driver/src/qemu.rs::unplug` | — | 코드 (실기 미확인) |
 | 포트별 중계 유닛 | `crates/orbivisor-driver/src/usb_unit.rs::start` `crates/orbivisor-driver/src/usb_unit.rs::service_args` `crates/orbivisor-driver/src/usb_unit.rs::control` `crates/orbivisor-driver/src/usb_unit.rs::relay` `crates/orbivisor-driver/src/usb.rs::twins` `crates/orbivisord/src/main.rs::main` | `crates/orbivisor-driver/src/usb_unit.rs::the_unit_reaches_one_device_only` `crates/orbivisor-driver/src/usb.rs::twins_are_the_other_devices_of_the_same_model` | 시험 (실기 미확인) |
 | 중계 세션의 수명 | `crates/orbivisor-driver/src/usb_relay.rs::Relay::run` `crates/orbivisor-driver/src/usb_relay.rs::Relay::open` `crates/orbivisor-driver/src/usb_relay.rs::wait_client` `crates/orbivisor-driver/src/usb_relay.rs::serve` `crates/orbivisor-driver/src/usb_relay.rs::Session::ask` `crates/orbivisor-driver/src/usb_relay.rs::Client::reply` `crates/orbivisor-driver/src/usb_relay.rs::stop` `crates/orbivisor-driver/src/usb_relay.rs::ask` | `crates/orbivisor-driver/src/usb_relay.rs::carries_bytes_and_opens_the_device_again_for_a_new_client` `crates/orbivisor-driver/src/usb_relay.rs::a_device_that_does_not_open_is_an_error` | 시험 (실기 미확인) |
@@ -530,20 +562,20 @@ CLI는 `vm usb add`와 `vm usb remove`에서 읽은 VM의 나머지 스펙과 �
 | 라이브 마이그레이션의 자리 준비 | `crates/orbivisor-api/src/tasks/migrate.rs::migrate` `crates/orbivisor-api/src/tasks/migrate.rs::send` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::begin_move` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::receive` `crates/orbivisor-api/src/usb_agent.rs::UsbMove::hook` `crates/orbivisor-api/src/incoming.rs::receive` `crates/orbivisor-api/src/incoming.rs::attach_usb` `crates/orbivisor-driver/src/qemu.rs::migrate` `crates/orbivisor-peer/src/migration.rs::MigrateIncomingRequest` | — | 코드 (실기 미확인) |
 | 전환 직전의 미수신 데이터 | `crates/orbivisor-api/src/usb_agent.rs::UsbMove::hook` `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::hand_over` `crates/orbivisor-driver/src/usb_relay.rs::QemuEnd::take_back` `crates/orbivisor-driver/src/usb_relay.rs::QemuEnd::drop` `crates/orbivisor-driver/src/usb_relay.rs::Session::run` `crates/orbivisor-driver/src/usb_relay.rs::read_tail` `crates/orbivisor-driver/src/qemu.rs::migrate` | `crates/orbivisor-driver/src/usb_relay.rs::switches_to_the_migration_target_without_losing_a_byte` `crates/orbivisor-driver/src/usb_relay.rs::a_source_that_leaves_without_a_handover_ends_the_session` `crates/orbivisor-api/tests/two_nodes.rs::a_usb_device_follows_the_vm_between_nodes` | 시험 (실기 미확인) |
 | 마이그레이션의 확정과 취소 | `crates/orbivisor-api/src/tasks/migrate.rs::migrate` `crates/orbivisor-api/src/usb_agent.rs::UsbMove::finish` `crates/orbivisor-api/src/usb_agent.rs::UsbMove::release` `crates/orbivisor-driver/src/usb_relay.rs::Session::release` `crates/orbivisor-driver/src/usb_relay.rs::Session::ask` `crates/orbivisor-driver/src/usb_relay.rs::expired` `crates/orbivisor-driver/src/usb_relay.rs::HOLD_MAX` | `crates/orbivisor-driver/src/usb_relay.rs::a_failed_migration_leaves_the_source_attached` `crates/orbivisor-api/tests/two_nodes.rs::a_usb_device_follows_the_vm_between_nodes` | 시험 (실기 미확인) |
-| 스냅샷에 담지 않는 USB 상태 | `crates/orbivisor-api/src/snapshots.rs::plan_create` `crates/orbivisor-api/src/snapshots.rs::start_create` `crates/orbivisor-api/src/snapshots.rs::state_not_savable` `crates/orbivisor-api/src/snapshots.rs::revert_snapshot` `crates/orbivisor-api/src/tasks/snapshot.rs::write_reverted_spec` | `crates/orbivisor-api/tests/usb.rs::memory_and_clones_do_not_take_the_device` | 시험 |
+| 스냅샷에 담지 않는 USB 상태 | `crates/orbivisor-api/src/snapshots.rs::plan_create` `crates/orbivisor-api/src/snapshots.rs::start_create` `crates/orbivisor-api/src/snapshots.rs::state_not_savable` `crates/orbivisor-api/src/snapshots.rs::revert_snapshot` `crates/orbivisor-api/src/tasks/snapshot.rs::write_reverted_spec` `crates/orbivisor-api/src/schedule.rs::plan` | `crates/orbivisor-api/tests/usb.rs::memory_and_clones_do_not_take_the_device` `crates/orbivisor-api/src/schedule.rs::tests::a_vm_with_usb_devices_is_saved_without_memory` | 시험 |
 | 복제·복원과 템플릿의 USB 목록 | `crates/orbivisor-api/src/tasks/clone.rs::clone_all` `crates/orbivisor-api/src/tasks/clone.rs::create_vm` `crates/orbivisor-api/src/tasks/backup.rs::restore` `crates/orbivisor-api/src/tasks/backup_store.rs::restore` `crates/orbivisor-api/src/tasks/template.rs::untemplate` | `crates/orbivisor-api/tests/usb.rs::memory_and_clones_do_not_take_the_device` `crates/orbivisor-api/tests/usb.rs::a_template_turned_back_into_a_vm_has_no_device` | 시험 |
 | 다른 클러스터로 이동할 때의 제한 | `crates/orbivisor-api/src/usb.rs::refuse` `crates/orbivisor-api/src/fleet_move.rs::check_source_vm` `crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm` `crates/orbivisor-api/src/fleet_move.rs::fleet_move_vm` | — | 코드 |
 | 장치 노드의 정지와 제거 영향 | `crates/orbivisor-api/src/rehearsals.rs::node_off` `crates/orbivisor-api/src/cluster.rs::delete_node` `crates/orbivisor-api/src/usb.rs::left_with_node` | `crates/orbivisor-api/tests/rehearsals.rs::node_off_lists_vms_that_lose_a_usb_device` | 시험 |
 | 연결되지 않은 USB 장치 경보 | `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` `crates/orbivisor-api/src/alerts/engine.rs::usb_findings` `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf` `crates/orbivisor-types/src/alert.rs::default_safety_rules` `crates/orbivisor-types/src/alert.rs::subject_kind` `crates/orbivisor-types/src/alert.rs::evaluator` `crates/orbivisorctl/src/alerts.rs::SDN_CONDITIONS` `web/src/rules/tree.ts::subjectOf` | `crates/orbivisor-types/src/alert.rs::usb_condition` `crates/orbivisor-api/tests/alerts.rs::a_vm_without_its_usb_device_raises_usb_disconnected` `crates/orbivisorctl/src/alerts.rs::rule_arguments_become_the_spec` | 시험 |
 | CLI의 노드 목록과 VM 목록 | `crates/orbivisorctl/src/usb.rs::node_usb` `crates/orbivisorctl/src/usb.rs::vm_usb` `crates/orbivisorctl/src/usb.rs::list` `crates/orbivisorctl/src/usb.rs::shown` `crates/orbivisorctl/src/cli.rs::NodeCmd` `crates/orbivisorctl/src/cli.rs::VmCmd` | `crates/orbivisorctl/src/usb.rs::lists_devices_with_their_vm_and_state` | 시험 |
 | CLI의 USB 목록 수정 | `crates/orbivisorctl/src/usb.rs::vm_usb` `crates/orbivisorctl/src/usb.rs::edit` `crates/orbivisorctl/src/cli.rs::put_spec` `crates/orbivisorctl/src/cli.rs::spec_update` `crates/orbivisorctl/src/cli.rs::SpecRetries::next` | `crates/orbivisorctl/src/usb.rs::adds_by_serial_or_port_and_removes_the_one_it_read` `crates/orbivisorctl/src/cli.rs::spec_update_retries_mismatch_and_busy` `crates/orbivisorctl/src/cli.rs::spec_update_keeps_the_rest_of_the_vm` | 시험 |
-| 웹 하드웨어 탭의 USB 조작 | `web/src/usb/NodeUsbSection.tsx::NodeUsbSection` `web/src/usb/VmUsbSection.tsx::VmUsbSection` `web/src/usb/VmUsbSection.tsx::AddUsb` `web/src/usb/usb.ts::userOf` `web/src/usb/usb.ts::REASONS` `web/src/vms/detail/HardwareTab.tsx::HardwareTab` `web/src/nodes/NodeDetailPage.tsx::NodeUsbSection` `web/src/flows/feature.ts::useClusterFeature` `web/src/auth/usePermissions.ts::useVmCan` | `web/src/usb/usb.test.tsx` | 시험 |
+| 웹 하드웨어 탭의 USB 조작 | `web/src/usb/NodeUsbSection.tsx::NodeUsbSection` `web/src/usb/VmUsbSection.tsx::VmUsbSection` `web/src/usb/VmUsbSection.tsx::AddUsb` `web/src/usb/usb.ts::userOf` `web/src/usb/usb.ts::REASONS` `web/src/vms/detail/HardwareTab.tsx::HardwareTab` `web/src/nodes/NodeDetailPage.tsx::NodeUsbSection` `web/src/flows/feature.ts::useClusterFeature` `web/src/auth/usePermissions.ts::useVmCan` `web/src/usb/usb.ts::sameRef` `web/src/usb/usb.ts::mediaOf` | `web/src/usb/usb.test.tsx` | 시험 |
 
 ## 확인 메모
 
 - **계보**: `docs/superpowers/specs/2026-12-29-plan187-usb-design.md` §2~7과 `docs/guide/vms.md#usb-장치`, `docs/guide/folders.md`의 권한 표, `docs/guide/cluster.md`의 기본 경보 표를 대조했다. 계획 187은 기존 VM·노드 기록과 라이브 마이그레이션의 전환 직전 처리를 확장한다. 전용 HTTP 경로나 USB 작업 종류는 없다.
 - **문서와 코드의 차이**
-  - `D-1435` 설계 §3은 서버가 일련번호와 포트 중에서 고른다고 한다. 실제로는 CLI와 웹이 고른다. API는 유일한 일련번호가 있는 장치라도 포트 참조를 받으며 저장 전에 일련번호로 바꾸지 않는다.
+  - `D-1435` CLI와 웹에서 일련번호 또는 포트를 선택한다. 서버는 포트를 일련번호로 바꾸지 않고 유일한 일련번호로 지정할 수 있는 새 포트 참조를 거절한다.
   - `D-1436` 설계 §4는 노드 제거 전에 알린다고 한다. 예행은 별도로 부를 수 있지만 제거 API의 USB 경고는 노드를 뺀 뒤 응답에 들어간다.
   - `D-1437` 설계 §4는 경보 조건을 `missing`으로 적었다. 리더는 `waiting`과 상태가 없는 자리도 센다.
   - `D-1438` 설계 §6은 패키지가 없으면 사용 불가를 노드 상태에 알린다고 한다. 기능 이름은 프로그램 유무와 별개다. 여는 프로그램은 장치별 차단 사유로, QEMU 모듈은 실제 연결 실패 때 VM 상태로 드러난다.
@@ -553,15 +585,11 @@ CLI는 `vm usb add`와 `vm usb remove`에서 읽은 VM의 나머지 스펙과 �
 - **시험이 없는 시나리오**: 시험 등급 안에서도 다음 세부 동작은 코드로 확인했다.
   - 노드 보고 주기·기능 판정·목록 한도·이전 종류 유지·빈 배열 생략, 일부 저장소 구성원 유형, 패키지 권장 항목과 `unsupported`, Windows on Arm 매체별 차감, VM 스펙의 형식 오류 변환과 검사 순서.
   - 볼 수 없는 장치 노드, 순서만 바꾸기, 미리 보기의 오류 위치, 같은 VM 안의 서로 다른 참조 방식, 저장 충돌의 오류 변환, 다시 꽂은 장치의 우선권, 삭제·변경 없는 감사 설명.
-  - 조정 간격·상태 쓰기 경쟁과 조회 실패·자리 해제 대기·로컬 데몬 재시작, 장치 재탐색·번호 변경과 유닛 시작 실패, 유닛 자원 상한과 종료 뒤 소유자 변경, 자식 강제 종료와 제어 상대·시간 제한, 첫 연결의 대기 요청 거절, 원격 채널 창과 열기 제한·위트니스 거절, 디스크 마무리 뒤 인계 순서·로컬 사본 없는 인계·인계 상한·인계 도중 시간 초과와 자동 해제·확정 재판정.
-  - 스냅샷의 메모리 생략과 되돌리기, 배포·백업 복원, 노드 제거 응답과 예행의 다른 영향 우선순위, 기본 경보 설치 조건·트리·상태 누락과 대기, CLI JSON·노드 조회 실패와 삭제 중 재정렬, 웹의 기능 확인·자리 수·상태 기본값·헤더와 사용 중인 장치 선택 제한.
+  - 조정 간격·조회 실패·자리 해제 대기·로컬 데몬 재시작의 다른 경로, 장치 재탐색·번호 변경과 유닛 시작 실패, 유닛 자원 상한과 종료 뒤 소유자 변경, 자식 강제 종료와 제어 상대·시간 제한, 첫 연결의 대기 요청 거절, 원격 채널 창과 열기 제한·위트니스 거절, 디스크 마무리 뒤 인계 순서·로컬 사본 없는 인계·인계 상한·인계 도중 시간 초과와 자동 해제·확정 재판정.
+  - 스냅샷의 메모리 생략과 되돌리기, 배포·백업 복원, 노드 제거 응답과 예행의 다른 영향 우선순위, 기본 경보 설치 조건·트리·상태 누락과 대기, CLI JSON·노드 조회 실패와 삭제 중 재정렬, 웹의 기능 확인·상태 기본값·헤더와 사용 중인 장치 선택 제한.
 - **실기 범위**: `U-168` 설계 §2.1은 가상 키보드를 쓴 초기 실험에서 실제 하드웨어, 두 노드 사이, USB 저장 장치의 벌크 전송·USB 3 스트림·등시성 장치를 확인하지 않았다고 적었다. 두 노드 통합 시험은 모의 하이퍼바이저·가짜 장치와 실제 중계를 쓴다. 유닛 시험은 실행 인자를 본다. 이 검토에서 장비를 구동하거나 성능을 재지 않았다.
 - **다루지 않는 것**: VM 공통 쓰기와 미리 보기는 `vm-config`·`vm-create-check`, 권한 상속은 `permissions`, 배치 후보 계산은 `placement-scoring`, 마이그레이션·다른 클러스터로 이동은 `live-migration`·`fleet-move`, 스냅샷·복제·복원은 `vm-snapshots`·`templates-clones`·`backup-restore`, 노드 제거와 예행은 `cluster-membership`·`change-rehearsal`, 경보 공통 처리는 `alert-defaults`·`alerts`에서 다룬다.
-- **남은 의문**: Q-1997은 웹의 전송 요청을 재현했다. 나머지 여섯 건은 코드로 확인했다.
-  - `Q-1992` 결함 의심. 서로 다른 VM이 같은 장치를 일련번호와 포트로 나눠 동시에 요청하면 두 요청 모두 저장 전 목록에서 사용자를 찾지 못할 수 있다. 저장소 키가 달라 중복 등록을 막지 못할 가능성이 있다. 중계 열기 때의 우선권은 별개다. `crates/orbivisor-api/src/usb.rs::check`와 `crates/orbivisor-cluster/src/exclusive.rs::exclusive_values`를 대조했다.
-  - `Q-1993` 결함 의심. 조정 도중 사용자가 목록을 바꾸면 앞 목록으로 계산한 상태가 새 목록의 순번에 기록될 수 있다. `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::sync`가 읽은 revision과 달리 `crates/orbivisor-api/src/usb_agent.rs::UsbAgent::write`는 결과를 쓸 때 다시 읽은 revision만 검사한다. 다음 차례까지 표시와 경보 판단이 달라질 수 있다.
-  - `Q-1994` 의문. 마지막 참조를 지운 직후 `status.usb`만 남아 있으면 `memory=true`를 명시해도 USB 오류 없이 디스크만 담도록 바꾼다. 사용자가 메모리 저장을 기대하는 경우에도 이 동작이 의도인지 불분명하다. `crates/orbivisor-api/src/snapshots.rs::plan_create`와 `crates/orbivisor-api/src/snapshots.rs::state_not_savable`을 대조했다.
-  - `Q-1995` 결함 의심. `web/src/usb/VmUsbSection.tsx::VmUsbSection`은 두 자리만 기준으로 추가 버튼을 끈다. `crates/orbivisor-types/src/vm.rs::VmSpec::usb_media`가 차감하는 Windows on Arm 매체 때문에 자리가 없어도 추가할 수 있는 것처럼 보인다.
-  - `Q-1996` 결함 의심 · 장치 삭제 후 이전 슬롯 유지 — 같은 노드의 두 장치 중 둘째가 이미 빠졌을 때 첫 참조를 지우면 새 0번을 찾지 못해 분리 전에 반환할 수 있다. 같은 VM과 순번으로 점유한 중계가 남을 수 있다. 실제 연결 확인이 필요하다. `crates/orbivisor-api/src/usb_agent.rs::connect` `crates/orbivisor-api/src/usb_agent.rs::sync` `crates/orbivisor-api/src/usb_agent.rs::stop_unused`
-  - `Q-1997` 웹 모의 재현 · 삭제 확인 중 목록 변경 — 확인 직전 참조와 현재 원소를 객체 동일성으로 비교한다. 두 장치의 순서를 바꾸고 새 객체로 화면을 갱신한 뒤 삭제를 확정하면 두 참조가 모두 PUT 본문에 남았다. [웹 모의 시험](../../reviews/0ae8cf42/reproduction.md)에서 요청까지만 확인했다. `web/src/usb/VmUsbSection.tsx::VmUsbSection`
-  - `Q-1998` 결함 의심 · 할당 권한의 범위 — VM에만 `usb.use`가 있고 폴더에는 없으면 웹에서 추가가 보여도 API가 거부할 수 있다. VM 직접 권한과 폴더 권한의 조합별 시험이 필요하다. `web/src/usb/VmUsbSection.tsx::VmUsbSection` `web/src/auth/usePermissions.ts::useVmCan` `crates/orbivisor-api/src/usb.rs::check`
+
+- **이전 지적의 재검증** — `Q-1992`는 새 참조 형식, `Q-1993`과 `Q-1996`은 상태 경쟁과 남은 장치 분리, `Q-1994`는 메모리 요청과 예약, `Q-1995`와 `Q-1997`, `Q-1998`은 웹의 자리 수와 삭제, 권한 검사에서 변경을 확인했다. 같은 시점의 노드 목록을 전제로 했다. 실제 장치와 중계 장애는 `U-168`에 남긴다.
+
+- **추가 대조** — `Q-1992`의 형식 검사는 같은 목록에서 새로 요청하는 경우에 적용한다. 연결 후 같은 일련번호가 추가되면 기존 링크를 유지하는 검사와 점유자를 찾는 검사가 달라질 수 있다(`Q-2023`). [격리 시험](../../reviews/a4202cbb/reproduction.md)에서 기존 연결을 유지한 채 두 번째 VM의 포트 참조가 저장됐다. 두 VM의 동시 입출력은 시험하지 않았다.

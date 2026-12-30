@@ -1,6 +1,6 @@
 # change-rehearsal
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 network · 계보 계획 180 · 안내서 `docs/guide/flows.md#저장하기-전에-미리-보기`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 network · 계보 계획 180 · 안내서 `docs/guide/flows.md#저장하기-전에-미리-보기`
 
 ## Purpose
 
@@ -414,6 +414,11 @@ API는 저장 거절·끊김·재연결·목록 초과나 멈춤·남겨짐·이
 
 CLI는 `rehearse`에서 하위 명령 하나와 YAML·JSON 파일 `-f` 중 하나만 받아 `changes`를 만들고 `--window`가 주어지면 파일의 기간보다 우선해 현재까지의 기간으로 바꿔야 한다(SHALL).
 
+#### Scenario: 조회 기간에 여러 바이트 단위를 넣는다
+
+- **WHEN** `rehearse node-off demo --window 1일 --help`를 호출한다
+- **THEN** 잘못된 기간 입력으로 종료 코드 2를 돌려준다. `1d`는 유효하며 `90d`와 `2160h`까지 허용한다
+
 #### Scenario: 노드를 빼는 명령
 
 - **WHEN** 현재가 1,000,000초일 때 `rehearse node-off svc01 --remove --window 1d`를 실행한다
@@ -503,7 +508,7 @@ CLI는 예행에 성공하면 표 또는 JSON으로 결과를 출력하고 `clea
 | 보안 그룹 변경을 합쳐 지난 흐름에 돌려 본다 | `crates/orbivisor-api/src/rehearsals.rs::run`, `crates/orbivisor-api/src/rehearsals.rs::merge`, `crates/orbivisor-api/src/security_groups.rs::require_change`, `crates/orbivisor-types/src/flow_simulate.rs::apply_change`, `crates/orbivisor-api/src/flow_suggestions.rs::simulate_change`, `crates/orbivisor-types/src/flow_simulate.rs::simulate` | `crates/orbivisor-api/tests/rehearsals.rs::security_groups_are_rehearsed_too`, `crates/orbivisor-types/src/flow_simulate/tests.rs::audit_groups_and_newly_allowed` | 시험 (실기 미확인) |
 | 양쪽 기록을 한 줄로 모아 목록마다 200줄까지 보인다 | `crates/orbivisor-types/src/rehearsal.rs::Lines::add`, `crates/orbivisor-types/src/rehearsal.rs::Lines::finish`, `crates/orbivisor-api/src/rehearsals.rs::run`, `crates/orbivisor-types/src/flow_simulate.rs::simulate` `crates/orbivisor-api/src/rehearsals.rs::own_end` | `crates/orbivisor-types/src/rehearsal.rs::lines_merge_both_sides` | 시험 |
 | 확인한 영향을 모름보다 먼저 판정한다 | `crates/orbivisor-types/src/rehearsal.rs::Rehearsal::judge`, `crates/orbivisor-types/src/rehearsal.rs::Effect::harms`, `crates/orbivisor-types/src/rehearsal.rs::Unknowns::any` | `crates/orbivisor-types/src/rehearsal.rs::verdict_needs_everything_known`, `crates/orbivisor-api/tests/rehearsals.rs::nothing_observed_is_partial` | 시험 |
-| CLI는 하위 명령 하나 또는 변경 파일 하나를 요청으로 만든다 | `crates/orbivisorctl/src/rehearse.rs::RehearseArgs`, `crates/orbivisorctl/src/rehearse.rs::RehearseCmd`, `crates/orbivisorctl/src/rehearse.rs::Gone`, `crates/orbivisorctl/src/rehearse.rs::request`, `crates/orbivisorctl/src/flow.rs::parse_since` | `crates/orbivisorctl/src/rehearse.rs::rehearse_args_build_the_body` | 시험 |
+| CLI는 하위 명령 하나 또는 변경 파일 하나를 요청으로 만든다 | `crates/orbivisorctl/src/rehearse.rs::RehearseArgs`, `crates/orbivisorctl/src/rehearse.rs::RehearseCmd`, `crates/orbivisorctl/src/rehearse.rs::Gone`, `crates/orbivisorctl/src/rehearse.rs::request`, `crates/orbivisorctl/src/flow.rs::parse_since` | `crates/orbivisorctl/src/rehearse.rs::rehearse_args_build_the_body` `crates/orbivisorctl/src/flow.rs::tests::a_duration_with_another_unit_is_an_error` | 시험 |
 | CLI는 결과를 출력하고 결론에 맞는 종료 코드를 돌려준다 | `crates/orbivisorctl/src/rehearse.rs::rehearse`, `crates/orbivisorctl/src/rehearse.rs::exit`, `crates/orbivisorctl/src/rehearse.rs::print`, `crates/orbivisorctl/src/rehearse.rs::unknown` | `crates/orbivisorctl/src/rehearse.rs::verdict_exit_codes`, `crates/orbivisorctl/src/rehearse.rs::output_lists_unknowns_last` | 시험 |
 | 웹은 현재 입력에 맞는 예행 결과와 확인하지 못한 항목을 보인다 | `web/src/rehearsal/RehearseButton.tsx::RehearseButton`, `web/src/rehearsal/api.ts::rehearse`, `web/src/rehearsal/RehearsalResult.tsx::RehearsalResult`, `web/src/rehearsal/RehearsalResult.tsx::Lines`, `web/src/routing/RoutersPage.tsx::RoutersPage`, `web/src/routing/RoutersPage.tsx::InterfacesSection`, `web/src/routing/RoutersPage.tsx::ExternalSection`, `web/src/routing/PoliciesSection.tsx::PoliciesSection`, `web/src/routing/FloatingIpsPage.tsx::FloatingIpsPage`, `web/src/routing/FloatingIpsPage.tsx::AttachDialog`, `web/src/lb/LoadBalancersPage.tsx::LoadBalancersPage`, `web/src/nodes/NodeActions.tsx::useNodeActions` | `web/src/rehearsal/RehearseButton.test.tsx`, `web/src/rehearsal/pages.test.tsx` | 시험 |
 | 장치가 꽂힌 노드를 잃는 VM | `crates/orbivisor-api/src/rehearsals.rs::node_off` | — | 코드 |
@@ -543,6 +548,6 @@ CLI는 예행에 성공하면 표 또는 JSON으로 결과를 출력하고 `clea
   - 기존 `Q-1324`·`Q-1337` — `crates/orbivisor-types/src/flow_suggest.rs::observed_spans`가 관측 사이의 빈 기간과 나중에 범위에 들어온 VM의 이전 기간을 포함할 수 있어
     `crates/orbivisor-api/src/rehearsals.rs::covers`도 일부 관측을 놓칠 수 있다. 기존 `Q-1386`과 같이 `crates/orbivisor-api/src/flow_suggestions.rs::hide_peer`는 VM만 가려
     `crates/orbivisor-api/src/rehearsals.rs::Names::fill`이 이름을 빼도 다른 종류의 상대 id가 남을 수 있다. 의도한 범위인지는 확인하지 못했다. 코드로만 확인, 재현하지 않음.
-  - 결함 의심 `Q-1957` — `rehearse node-off demo --window 1일 --help`에서 인수 해석 중 프로그램이 종료 코드 101로 끝난다.
+  - `Q-1957` CLI는 마지막 유니코드 문자의 시작에서 단위를 나눈다. `1일`은 사용법 오류로 끝난다. 이전 종료 코드 101은 과거 기록이다.
     `1x`는 사용법 오류(2), `1d`는 도움말(0)이다. `crates/orbivisorctl/src/rehearse.rs::RehearseArgs`가 공유하는
-    `crates/orbivisorctl/src/flow.rs::parse_since`는 끝 문자가 여러 바이트여도 마지막 한 바이트 앞에서 문자열을 나눈다.
+    `crates/orbivisorctl/src/flow.rs::parse_since`는 `char_indices`로 마지막 문자의 시작을 찾는다.

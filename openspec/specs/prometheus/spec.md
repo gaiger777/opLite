@@ -1,6 +1,6 @@
 # prometheus
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 observe · 계보 계획 60, 62, 93, 94, 96, 111, 123, 183 · 안내서 `docs/guide/cluster.md#prometheus`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 observe · 계보 계획 60, 62, 93, 94, 96, 111, 123, 183, 189 · 안내서 `docs/guide/cluster.md#prometheus`
 
 ## Purpose
 
@@ -99,7 +99,7 @@ API는 `GET /metrics`의 답을 `Content-Type: text/plain; version=0.0.4; charse
 
 #### Scenario: 지표의 종류
 
-- **WHEN** GPU도 스마트 PDU도 포트 미러링 표본도 없는 클러스터의 본문을 읽는다
+- **WHEN** GPU도 스마트 PDU도 포트 미러링 표본도 FC 누계도 없는 클러스터의 본문을 읽는다
 - **THEN** 모든 지표의 `# TYPE`은 `gauge`다(초당 값도 이미 나눈 비율이다)
 
 #### Scenario: 레이블 값의 특수 문자
@@ -159,7 +159,7 @@ API는 요청을 받은 노드의 마지막 점, `status.node`가 그 노드인 
 
 ### Requirement: VM 이름은 `orbivisor_vm_info`에만 붙인다
 
-API는 이 끝점의 지표 가운데 전력·대기·PDU·GPU·게스트·포트 미러링 지표를 뺀 것의 레이블로 `node`(노드 이름)·`vm_id`·`vm`(VM 이름)·`pool`(풀 이름)·`state`·`phase`·`severity`만
+API는 이 끝점의 지표 가운데 전력·대기·PDU·GPU·게스트·포트 미러링·FC 지표를 뺀 것의 레이블로 `node`(노드 이름)·`vm_id`·`vm`(VM 이름)·`pool`(풀 이름)·`state`·`phase`·`severity`만
 쓰고, `vm`은 뺀 것까지 모든 지표 가운데 `orbivisor_vm_info`에만 붙여야 한다(SHALL).
 
 #### Scenario: VM의 사용률
@@ -424,6 +424,20 @@ Prometheus는 압축 전 용량과 스왑·벌룬의 양을 바이트로 바꾸�
 - **WHEN** VM에 압축 3 MiB, 스왑 1 MiB, 벌룬 0, 되읽기 속도 미상의 표본이 있다
 - **THEN** `vm_id`별로 3145728, 1048576, 0을 내고 속도 줄만 생략한다. `memory`가 없으면 네 줄을 생략한다
 
+### Requirement: FC 포트 연결 상태와 누계
+
+노드는 제한 시간 안에 WWPN과 상태를 읽은 FC 포트마다 `node`와 `wwpn`을 붙여 링크 상태와 읽은 오류 누계를 내보내야 한다(SHALL).
+
+#### Scenario: 수집 한도에 이른다
+
+- **WHEN** FC 수집이 3초를 넘긴다
+- **THEN** 이 응답에 FC 표본을 넣지 않는다. 정상 수집 때도 포트 수는 최대 16개다
+
+#### Scenario: 포트에서 일부 누계만 제공한다
+
+- **WHEN** 포트의 온라인 여부와 일부 카운터만 읽었다
+- **THEN** `orbivisor_node_fc_port_up`은 온라인이면 1, 아니면 0이다. `orbivisor_node_fc_link_failures_total`, `orbivisor_node_fc_crc_errors_total`, `orbivisor_node_fc_signal_losses_total`은 값이 있는 표본만 낸다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -450,6 +464,7 @@ Prometheus는 압축 전 용량과 스왑·벌룬의 양을 바이트로 바꾸�
 | 웹은 모니터링 카드에서 끝점을 켜고 끈다 | `web/src/settings/PrometheusSection.tsx::PrometheusSection` `web/src/settings/PrometheusSection.tsx::scrapeConfig` `web/src/settings/SettingsPage.tsx::SettingsPage` | `web/src/settings/PrometheusSection.test.tsx` | 시험 |
 | 포트 미러링 누적값을 노드와 미러 이름으로 내보낸다 | `crates/orbivisor-api/src/prometheus.rs::snapshot` `crates/orbivisor-api/src/prometheus.rs::render` | `crates/orbivisor-api/src/prometheus.rs::renders_standby_lines` | 시험 |
 | VM의 메모리 회수 지표 | `crates/orbivisor-api/src/prometheus.rs::render` | — | 코드 |
+| FC 포트 연결 상태와 누계 | `crates/orbivisor-api/src/prometheus.rs::fc_families` `crates/orbivisor-driver/src/fc.rs::counters` `crates/orbivisor-driver/src/fc.rs::fc_counters` | `crates/orbivisor-api/src/prometheus.rs::renders_fc_port_lines` `crates/orbivisor-driver/src/fc.rs::counters_the_driver_does_not_keep_are_absent` | 시험 |
 
 ## 확인 메모
 
@@ -512,3 +527,5 @@ Prometheus는 압축 전 용량과 스왑·벌룬의 양을 바이트로 바꾸�
   - 결함 의심: macOS 노드의 `orbivisor_node_cpu_steal_ratio`와 `orbivisor_node_cpu_iowait_ratio`가 빠지지 않고 0으로 나온다. 지금 동작 — macOS의 측정이 두 누적값을 채우지 않아 점에 0이 실리고
     이 끝점은 그 값을 그대로 낸다. 의심하는 까닭 — 다른 모르는 값은 줄을 뺀다. 뿌리는 `metrics`의 같은 의문(대장 `Q-1429`)이다. 앵커 — `crates/orbivisor-api/src/prometheus.rs::render`,
     `crates/orbivisord/src/metrics/host.rs::MacProbe`. 코드로만 확인, 재현하지 않음.
+
+- **추가 대조** — 한도 초과는 코드 분기로만 대조했다. FC 포트의 `wwpn` 레이블과 누적 카운터도 일반 지표의 예외다.
