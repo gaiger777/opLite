@@ -9,6 +9,7 @@ use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::{DriverError, Hypervisor, Storage};
@@ -17,7 +18,12 @@ use orbivisor_types::storage::{StoragePoolSpec, Volume, VolumeSpec, is_shared};
 use orbivisor_types::task::{TaskOp, TaskSpec};
 use orbivisor_types::vm::{Vm, VmSpec};
 use serde::{Deserialize, Serialize};
+use tokio::time::Instant;
 use uuid::Uuid;
+
+/// 정리 전에 이 노드의 상태가 리더를 따라잡기를 기다리는 시간과 그 안에서 다시 확인하는 간격
+const CATCH_UP: Duration = Duration::from_secs(5);
+const CATCH_UP_RETRY: Duration = Duration::from_millis(200);
 
 /// 기록 파일 하나: 마이그레이션 Task 하나에서 이 노드가 맡은 볼륨들
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,15 +295,22 @@ pub(crate) async fn clean_up(
 ) {
     let dir = records.dir();
     let found = list(dir);
-    // 막 켜진 노드의 옛 상태로는 그 사이 이 풀로 돌아온 볼륨을 지울 수 있다. 따라잡지 못하면 다음 정리가 한다. 리더가 아닌
-    // 노드에서도 도는 일이라 `read_barrier`(리더만 됨)는 쓰지 못한다.
-    if found.is_empty()
-        || cluster
-            .read_index(std::time::Duration::from_secs(5))
-            .await
-            .is_err()
-    {
+    if found.is_empty() {
         return;
+    }
+    // 막 켜진 노드의 옛 상태로는 그 사이 이 풀로 돌아온 볼륨을 지울 수 있다. 따라잡지 못하면 다음 정리가 한다. 리더가 아닌
+    // 노드에서도 도는 일이라 `read_barrier`(리더만 됨)는 쓰지 못한다. 리더 확인은 부하·짧은 망 끊김에 한 번씩 바로
+    // 실패하므로 시간 안에서 다시 한다: 넘기면 남은 사본이 다음 정리(30분)까지 그 VM이 이 노드로 돌아오는 것을 막는다.
+    let deadline = Instant::now() + CATCH_UP;
+    while let Err(e) = cluster
+        .read_index(deadline.saturating_duration_since(Instant::now()))
+        .await
+    {
+        if Instant::now() + CATCH_UP_RETRY >= deadline {
+            tracing::info!(error = %e, "cannot confirm the cluster state with the leader; leaving the migration disk records to the next sweep");
+            return;
+        }
+        tokio::time::sleep(CATCH_UP_RETRY).await;
     }
     for record in found {
         if vm.is_some_and(|vm| vm != record.vm) {
