@@ -20,6 +20,10 @@ metric:orbivisor_node_cpu_usage_ratio	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_node_disk_latency_seconds	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_node_disk_read_bytes_per_second	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_node_disk_write_bytes_per_second	crates/orbivisor-api/src/prometheus.rs
+metric:orbivisor_node_fc_crc_errors_total	crates/orbivisor-api/src/prometheus.rs
+metric:orbivisor_node_fc_link_failures_total	crates/orbivisor-api/src/prometheus.rs
+metric:orbivisor_node_fc_port_up	crates/orbivisor-api/src/prometheus.rs
+metric:orbivisor_node_fc_signal_losses_total	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_node_fs_total_bytes	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_node_fs_used_bytes	crates/orbivisor-api/src/prometheus.rs
 metric:orbivisor_node_is_raft_leader	crates/orbivisor-api/src/prometheus.rs

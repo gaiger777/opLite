@@ -82,6 +82,7 @@ alert:security_advisory	SecurityAdvisory	노드의 구성 요소 판이 높음 �
 alert:audit_write_failed	AuditWriteFailed	노드가 감사 로그를 쓰지 못함(계획 151-2 — 기능 `audit-hardening`, 리더가 노드 상태 `audit.failing`으로 평가, 대상 노드). 값 글은 까닭. 다시 쓰이면 풀린다.	crates/orbivisor-types/src/alert.rs::AlertCondition::AuditWriteFailed
 alert:audit_retention_short	AuditRetentionShort	노드의 디스크가 감사 기록을 정한 기간만큼 담지 못함(계획 151-3 — 기능 `audit-hardening`, 리더가 노드 상태 `audit.retention.short`로 평가, 대상 노드).	crates/orbivisor-types/src/alert.rs::AlertCondition::AuditRetentionShort
 alert:ft_unprotected	FtUnprotected	켜져 있는 무중단 이중화 VM이 보호되지 않음(계획 177 — 기능 `vm-ft`, 리더가 VM 상태 `ft`로 평가, 대상 VM). 사용자가 푼 것은 뺀다. 값 글은 까닭	crates/orbivisor-types/src/alert.rs::AlertCondition::FtUnprotected
-alert:ft_failover	FtFailover	무중단 이중화 VM이 다른 노드로 넘어감(계획 177, 리더, 대상 VM). 넘어간 뒤 [`FT_FAILOVER_WINDOW_MS`] 동안 참이라 한 번 울리고 풀린다.	crates/orbivisor-types/src/alert.rs::AlertCondition::FtFailover
+alert:ft_failover	FtFailover	무중단 이중화 VM이 다른 노드로 넘어감(계획 177, 리더, 대상 VM). 넘어간 뒤 [`FT_FAILOVER_WINDOW_MS`] 동안 참이라 한 번 울리고 풀린다. 유지보수 중인 노드에서 넘어온 것은 세지 않는다.	crates/orbivisor-types/src/alert.rs::AlertCondition::FtFailover
 alert:ft_seed_failed	FtSeedFailed	다시 이중화하기가 [`FT_FAILED_STARTS`]번 이어 실패함(계획 177, 리더, 대상 VM). 보호되거나 사용자가 풀면 풀린다.	crates/orbivisor-types/src/alert.rs::AlertCondition::FtSeedFailed
 alert:usb_disconnected	UsbDisconnected	켜진 VM의 USB 장치가 이어지지 않음(계획 187 — 기능 `usb-redirect`, 리더가 VM 상태 `usb`로 평가, 대상 VM). 값 글은 장치와 까닭	crates/orbivisor-types/src/alert.rs::AlertCondition::UsbDisconnected
+alert:node_fc_port_down	NodeFcPortDown	링크가 있던 FC HBA 포트가 끊김(계획 189 — 기능 `fc-san`, 리더가 노드 상태 `san.fc`로 평가, 대상 노드). 값 글은 끊긴 포트들	crates/orbivisor-types/src/alert.rs::AlertCondition::NodeFcPortDown
