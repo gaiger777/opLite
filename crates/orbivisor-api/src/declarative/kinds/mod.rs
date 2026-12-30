@@ -521,6 +521,7 @@ fn obj(kind: ManifestKind) -> Option<Obj> {
         ManifestKind::Volume => Obj::Volume,
         ManifestKind::Network => Obj::Network,
         ManifestKind::StoragePool => Obj::StoragePool,
+        ManifestKind::SharedFolder => Obj::SharedFolder,
         ManifestKind::Folder => Obj::Folder,
         ManifestKind::Router => Obj::Router,
         ManifestKind::FloatingIp => Obj::FloatingIp,
@@ -1040,6 +1041,15 @@ pub(crate) fn lock_policy_problem(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 폴더를 따르는 종류는 객체로 권한을 본다. 빠지면 폴더에만 권한이 있는 사용자에게 자기 것이 없는 것으로 보인다.
+    #[test]
+    fn kinds_in_folders_are_checked_as_objects() {
+        for kind in ManifestKind::ALL {
+            let follows = crate::auth::folder_kind(kind.kind());
+            assert_eq!(obj(kind).is_some(), follows, "{kind:?}");
+        }
+    }
 
     /// CLI가 `secretFrom`을 받는 칸(orbivisor-types 표)과 어댑터의 비밀 칸이 같다(계획 73 리뷰 1).
     #[test]

@@ -3,8 +3,10 @@
 //! 그 번호의 사용자로 만들고 지운다. 모두 멱등이다.
 
 use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
+
+use rustix::fs::{self, AtFlags, Mode, OFlags};
 
 use crate::ceph::subvolume::SHARE_UID;
 use crate::error::DriverError;
@@ -61,15 +63,24 @@ async fn done(cmd: &mut tokio::process::Command, tool: &'static str) -> Result<(
     })
 }
 
-fn mode(path: &Path, mode: u32) -> std::io::Result<()> {
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+/// `at` 안의 디렉터리 `name`을 없으면 만들고 연다. 저장소 서버의 다른 사용자가 그 자리에 심어 둔 심볼릭 링크는 따라가지 않는다:
+/// 따라가면 root가 노드의 디렉터리의 주인과 권한을 바꾼다.
+fn make(at: &OwnedFd, name: &str) -> std::io::Result<OwnedFd> {
+    match fs::mkdirat(at, name, Mode::from_raw_mode(0o700)) {
+        Err(rustix::io::Errno::EXIST) => {}
+        r => r?,
+    }
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    match fs::openat(at, name, flags, Mode::empty()) {
+        Err(rustix::io::Errno::LOOP | rustix::io::Errno::NOTDIR) => Err(std::io::Error::other(
+            format!("{name:?} in the storage pool is not a directory"),
+        )),
+        r => Ok(r?),
+    }
 }
 
-fn make(dir: &Path) -> std::io::Result<()> {
-    match std::fs::create_dir(dir) {
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
-        r => r,
-    }
+fn mode(dir: &OwnedFd, mode: u16) -> std::io::Result<()> {
+    Ok(fs::fchmod(dir, Mode::from_raw_mode(mode.into()))?)
 }
 
 /// root로 만든 결과
@@ -80,22 +91,24 @@ enum Made {
     Squashed,
 }
 
-fn make_as_root(shares: &Path, dir: &Path, uid: u32, gid: u32) -> std::io::Result<Made> {
-    if !shares.exists() {
-        make(shares)?;
+fn make_as_root(root: &Path, name: &str, uid: u32, gid: u32) -> std::io::Result<Made> {
+    let new = root.join(DIR).symlink_metadata().is_err();
+    let root = std::fs::File::open(root)?.into();
+    let shares = make(&root, DIR)?;
+    if new {
         // 이름(id)을 다른 사용자가 훑어보지 못한다.
-        mode(shares, 0o711)?;
+        mode(&shares, 0o711)?;
     }
-    let made = make(dir).and_then(|()| {
-        std::os::unix::fs::chown(dir, Some(uid), Some(gid))?;
-        mode(dir, 0o755)
+    let made = make(&shares, name).and_then(|dir| {
+        std::os::unix::fs::fchown(&dir, Some(uid), Some(gid))?;
+        mode(&dir, 0o755)
     });
     match made {
         Err(e) if e.kind() == ErrorKind::PermissionDenied => {
             // 앞 시도가 그 사용자로 만들어 둔 폴더면 비어 있지 않을 수 있다. 빈 것만 지운다.
-            let _ = std::fs::remove_dir(dir);
+            let _ = fs::unlinkat(&shares, name, AtFlags::REMOVEDIR);
             // 그 사용자가 여기에 만들 수 있게 한다. 끈적한 비트가 있어 남의 폴더는 지우지 못한다.
-            mode(shares, 0o1777)?;
+            mode(&shares, 0o1777)?;
             Ok(Made::Squashed)
         }
         r => r.map(|()| Made::Owned),
@@ -106,9 +119,9 @@ fn make_as_root(shares: &Path, dir: &Path, uid: u32, gid: u32) -> std::io::Resul
 pub(super) async fn create(root: &Path, name: &str, owner: &Owner) -> Result<(), DriverError> {
     let shares = root.join(DIR);
     let dir = shares.join(name);
-    let (s, d) = (shares.clone(), dir.clone());
+    let (top, new) = (root.to_path_buf(), name.to_string());
     let (uid, gid) = (owner.uid, owner.gid);
-    let made = tokio::task::spawn_blocking(move || make_as_root(&s, &d, uid, gid))
+    let made = tokio::task::spawn_blocking(move || make_as_root(&top, &new, uid, gid))
         .await
         .map_err(std::io::Error::other)??;
     let usable = async {
@@ -154,7 +167,7 @@ pub(super) async fn remove(root: &Path, name: &str, owner: &Owner) -> Result<(),
 #[cfg(target_os = "linux")]
 pub(super) fn used(dir: &Path) -> std::io::Result<Option<u64>> {
     let mut buf = [0u8; 32];
-    let n = rustix::fs::lgetxattr(dir, "ceph.dir.rbytes", &mut buf)?;
+    let n = fs::lgetxattr(dir, "ceph.dir.rbytes", &mut buf)?;
     let text = std::str::from_utf8(&buf[..n]).unwrap_or_default();
     Ok(text.trim_end_matches('\0').parse().ok())
 }
@@ -166,6 +179,8 @@ pub(super) fn used(_dir: &Path) -> std::io::Result<Option<u64>> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     /// 사용자를 바꾸지 않고 명령만 부르는 `setpriv`. 부른 명령을 `log`에 적는다.
@@ -180,7 +195,7 @@ mod tests {
             ),
         )
         .unwrap();
-        mode(&setpriv, 0o755).unwrap();
+        std::fs::set_permissions(&setpriv, std::fs::Permissions::from_mode(0o755)).unwrap();
         Owner {
             uid,
             gid: my_group(),
@@ -230,6 +245,27 @@ mod tests {
             std::fs::read_to_string(t.path().join("log")).unwrap(),
             "mkdir -p -- a\nmkdir -p -- a/.orbivisor-probe\nrmdir -- a/.orbivisor-probe\n"
         );
+    }
+
+    /// 서버에 쓸 수 있는 다른 사용자가 폴더 자리에 링크를 먼저 만들어 두어도, 가리키는 디렉터리의 주인과 권한은 그대로다.
+    #[tokio::test]
+    async fn a_link_planted_in_the_pool_is_refused() {
+        let t = tempfile::tempdir().unwrap();
+        let owner = owner(t.path(), me(), "exec \"$@\"");
+        create(t.path(), "a", &owner).await.unwrap();
+        let victim = t.path().join("victim");
+        std::fs::create_dir(&victim).unwrap();
+        std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(&victim, t.path().join("shares/b")).unwrap();
+        let e = create(t.path(), "b", &owner).await.unwrap_err();
+        assert!(e.to_string().contains("not a directory"), "{e}");
+        assert_eq!(mode_of(&victim), 0o700);
+
+        let other = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(&victim, other.path().join("shares")).unwrap();
+        assert!(create(other.path(), "a", &owner).await.is_err());
+        assert_eq!(mode_of(&victim), 0o700);
+        assert_eq!(std::fs::read_dir(&victim).unwrap().count(), 0);
     }
 
     #[tokio::test]

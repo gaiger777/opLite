@@ -618,3 +618,5 @@
 1 0f8bfc63c5443c1a4811089fadd4100f5e35afef84a5329c62a074d92a1ff2ac
 # 계획 194: CephFS 풀과 메타데이터 서버(풀 종류 cephfs, Ceph의 fs 키·mds·fs 상태, 그 Task — 모든 노드에 ceph-fs가 있을 때만 저장한다) → 같은 번호
 1 121ac3f73067b166c8612caa3734866186c912494b39b31b5a5b61dd3203433b
+# 계획 194 2부: VM 공유 폴더(종류 SharedFolder, VmSpec.shares, RunningHardware.shares, VmStatus.failed_shares, NodeStatus.shares, 그 Task와 경보 — 모든 노드에 shared-folders가 있을 때만 저장한다) → 같은 번호
+1 542c8a1ea0d49a226683e1da2b9e54cf21d561ba7b6007f4c7e1f20eff847bff

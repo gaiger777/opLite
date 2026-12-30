@@ -1680,6 +1680,7 @@ async fn running_vm_with_disk(a: &Node, admin: &common::Client) -> (orbivisor_ty
 }
 
 /// 공유 폴더(계획 194 2부): 대상은 원본 QEMU가 쓰는 폴더 그대로(스펙에서 떼었어도) 켜서 받는다. 받기가 실패하면 원본이 이어서 쓴다.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn shared_folders_move_with_the_vm() {
     use orbivisor_types::share::{ShareSpec, SharedFolder};
@@ -1691,6 +1692,12 @@ async fn shared_folders_move_with_the_vm() {
     a.cluster.create(&pool).await.unwrap();
     for node in [a.id, b.id] {
         common::mark_pool_ready(&a.cluster, node, "nas").await;
+        let mut n = a.cluster.get::<NodeSpec>(node).unwrap().unwrap();
+        n.status.shares = Some(Ok(()).into());
+        a.cluster
+            .update_status::<NodeSpec>(node, &n.status)
+            .await
+            .unwrap();
     }
     let spec: ShareSpec = serde_json::from_value(serde_json::json!({ "pool": "nas" })).unwrap();
     let mut share: SharedFolder = Resource::new("data", spec);

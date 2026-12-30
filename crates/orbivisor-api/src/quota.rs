@@ -83,6 +83,15 @@ pub(crate) fn limits_disk(cluster: &Cluster, folder: Option<Uuid>) -> Result<boo
     Ok(ancestors(&tree, folder).iter().any(limited))
 }
 
+/// 폴더 `inner`가 `outer` 자신이거나 그 아래인지
+pub(crate) fn is_inside(
+    cluster: &Cluster,
+    inner: Option<Uuid>,
+    outer: Uuid,
+) -> Result<bool, ApiError> {
+    Ok(inner.is_some() && ancestors(&tree(cluster)?, inner).contains(&outer))
+}
+
 /// 볼륨 이름 → 크기
 fn volume_sizes(cluster: &Cluster) -> Result<HashMap<String, u64>, ApiError> {
     let (_, volumes) = cluster.list::<VolumeSpec>()?;

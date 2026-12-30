@@ -2098,7 +2098,7 @@ async fn a_managed_shared_folder_is_a_subvolume() {
     assert_eq!(state(&c.admin.wait_task(&task).await), "succeeded");
     let (status, body) = c.admin.post(snapshots, json!({ "name": "before" })).await;
     assert_eq!(status, 409);
-    assert_eq!(body["error"]["code"], "share_snapshot_exists", "{body}");
+    assert_eq!(body["code"], "share_snapshot_exists", "{body}");
     let (status, _) = c.admin.post(snapshots, json!({ "name": "../x" })).await;
     assert_eq!(status, 400);
     let (_, share) = c.admin.get("/shares/docs").await;

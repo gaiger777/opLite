@@ -79,7 +79,7 @@ impl Shares {
 }
 
 fn code(body: &Value) -> &str {
-    body["error"]["code"].as_str().unwrap_or_default()
+    body["code"].as_str().unwrap_or_default()
 }
 
 #[tokio::test]
@@ -239,6 +239,24 @@ async fn a_folder_with_a_disk_quota_needs_limited_shares() {
         moved.to_string().contains("share_limit_required"),
         "{moved}"
     );
+
+    // 제한 없는 공유 폴더가 든 폴더에 나중에 할당량을 걸거나, 할당량이 있는 폴더 아래로 옮길 수도 없다.
+    let team = s.folder("team", "storage", Value::Null).await;
+    let mut body = share("raw");
+    body["spec"]["folder"] = team.clone();
+    s.make(body).await;
+    let team = format!("/folders/{}", team.as_str().unwrap());
+    for change in [
+        json!({ "quota": { "disk_bytes": 1u64 << 30 } }),
+        json!({ "parent": folder }),
+    ] {
+        let (status, body) = s.admin.patch(&team, change.clone(), None).await;
+        assert_eq!(
+            (status.as_u16(), code(&body)),
+            (409, "share_limit_required"),
+            "{change}: {body}"
+        );
+    }
 }
 
 /// 파일 시스템 안의 경로는 watch에도 나오지 않는다.
@@ -333,10 +351,10 @@ async fn copies_need_share_use_and_the_vm_stays_in_its_cluster() {
 async fn shared_folders_are_declared() {
     let s = start().await;
     let doc = |pool: &str| {
-        json!({
+        json!({ "documents": [{
             "apiVersion": "orbivisor.io/v1", "kind": "SharedFolder",
             "metadata": { "name": "docs" }, "spec": { "pool": pool },
-        })
+        }]})
     };
     let (status, started) = s.admin.post("/apply", doc("nas")).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{started}");
@@ -354,10 +372,43 @@ async fn shared_folders_are_declared() {
     );
     let other = plan(doc("other")).await;
     assert_eq!(other["blocked"], 1, "{other}");
-    let (status, list) = s
-        .admin
-        .get("/manifests?kinds=SharedFolder&format=json")
-        .await;
+    let (status, list) = s.admin.get("/manifests?kinds=SharedFolder").await;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert!(list.to_string().contains("\"pool\":\"nas\""), "{list}");
+}
+
+/// 울타리 토큰(Kubernetes)은 자기 레이블이 있는 공유 폴더만 붙인다.
+#[tokio::test]
+async fn a_fenced_token_attaches_only_folders_inside_its_fence() {
+    let s = start().await;
+    let fence = json!({ "k8s.orbivisor.io/cluster": "x" });
+    s.make(share("docs")).await;
+    let mut inside = share("mine");
+    inside["labels"] = fence.clone();
+    s.make(inside).await;
+    let expires = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 86_400;
+    let scope = json!({
+        "privileges": ["vm.read", "vm.create", "vm.config", "share.use"],
+        "targets": [{ "type": "root" }], "fence": fence,
+    });
+    let token = json!({ "name": "fenced", "expires_at": expires, "scope": scope });
+    let (status, token) = s.admin.post("/tokens", token).await;
+    assert_eq!(status, StatusCode::CREATED, "{token}");
+    let fenced = Client {
+        base: s.env.base.clone(),
+        http: reqwest::Client::new(),
+        token: Some(token["secret"].as_str().unwrap().into()),
+    };
+    let (status, body) = fenced.post("/vms", vm_with("web", "docs")).await;
+    assert_eq!(
+        (status.as_u16(), code(&body)),
+        (403, "fence_violation"),
+        "{body}"
+    );
+    let (status, body) = fenced.post("/vms", vm_with("web", "mine")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 }

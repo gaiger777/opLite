@@ -157,6 +157,10 @@ virtiofsd 1.11부터 상태를 옮길 수 있고 두 방식이 있다. `find-pat
   게스트의 모든 uid·gid를 그 이름공간 안으로 옮긴다. 호스트의 root 파일을 만들 수 없다. 네트워크 없음(`PrivateNetwork`), 마운트는 그 폴더만(`--sandbox`), seccomp 켬,
   메모리·작업 수 상한. 유닛 속성 넷(`NoNewPrivileges`·`ProtectKernelLogs`·`ProtectKernelTunables`·`ProtectHostname`)은 virtiofsd가 뜨지 않아 쓸 수 없다(§7). 대신
   `CapabilityBoundingSet=CAP_SETUID CAP_SETGID`로 `newuidmap`이 쓰는 둘만 남긴다.
+- **유닛에는 폴더만 `/mnt`로 붙인다**(`BindPaths`, 읽기 전용이면 `BindReadOnlyPaths`). 데이터 디렉터리는 root만 들어갈 수 있어(0700) `orbivisor-share`는 풀의 경로를
+  지나지 못한다. 경로를 열어 주는 대신 systemd가 그 폴더만 보여 준다.
+- **저장소 서버에 심은 링크를 따라가지 않는다.** NFS 내보내기에 쓸 수 있는 다른 사용자가 폴더 자리에 심볼릭 링크를 먼저 만들어 두어도, 만들 때는 `O_NOFOLLOW`로 열어 주인과
+  권한을 바꾸고, 켤 때는 디렉터리가 아니면 거절한다.
 - **QEMU는 virtiofsd의 소켓 파일에 닿지 않는다.** 소켓은 유닛의 `0700` 실행 디렉터리에 있고, 데몬이 이은 뒤 연결된 fd를 QEMU에 넘긴다(USB와 같다). VM마다 다른 QEMU 사용자에게 폴더 쪽 권한을 줄 일이 없다.
 - 마운트는 `nosuid,nodev,noexec`다. 게스트가 만든 setuid 파일이나 장치 파일이 노드에서 힘을 갖지 않는다.
 - 게스트의 root는 호스트의 2000000000번부터로 옮겨진다(실험은 100000으로 했다. 그 근처는 `useradd`가 다른 사용자에게 주는 번호라 겹치지 않는 자리로 옮겼다). 게스트가 만든 파일의 주인은 노드의 root가 아니고, 장치 파일은 만들 수 없다(§7).

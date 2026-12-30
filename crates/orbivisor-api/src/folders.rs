@@ -492,6 +492,7 @@ pub async fn patch_folder(
             },
         )?;
     }
+    crate::shares::check_folder(&state.cluster, folder.id, &spec)?;
     spec.validate(folder.id)
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     state

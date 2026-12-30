@@ -74,11 +74,6 @@ impl CephHost {
             .map_err(|e| CephError::Command(format!("cannot read ceph fs subvolume info: {e}")))
     }
 
-    /// 공유 폴더 `id`가 쓰는 크기
-    pub async fn subvolume_used(&self, fs: &str, id: Uuid) -> Result<u64, CephError> {
-        Ok(self.subvolume_info(fs, &id.to_string()).await?.bytes_used)
-    }
-
     /// 크기 제한을 바꾼다. 없으면 제한을 푼다. 쓰는 크기보다 작게도 된다(새 쓰기만 막힌다).
     pub async fn resize_subvolume(
         &self,

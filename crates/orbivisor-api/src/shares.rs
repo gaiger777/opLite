@@ -118,6 +118,30 @@ pub(crate) fn check_limit(cluster: &Cluster, spec: &ShareSpec) -> Result<(), Api
     Ok(())
 }
 
+/// 폴더 `id`를 `spec`으로 바꾸면 디스크 할당량 안에 들게 되는 공유 폴더에 크기 제한이 모두 있는지([`check_limit`])
+pub(crate) fn check_folder(
+    cluster: &Cluster,
+    id: Uuid,
+    spec: &orbivisor_types::folder::FolderSpec,
+) -> Result<(), ApiError> {
+    let own = spec.quota.as_ref().is_some_and(|q| q.disk_bytes.is_some());
+    if !own && !crate::quota::limits_disk(cluster, spec.parent)? {
+        return Ok(());
+    }
+    for share in cluster.list::<ShareSpec>()?.1 {
+        if share.spec.quota_bytes.is_none()
+            && crate::quota::is_inside(cluster, share.spec.folder, id)?
+        {
+            return Err(ApiError::conflict(
+                "share_limit_required",
+                "a folder with a disk quota can only contain shared folders with a size limit \
+                 (quota_bytes)",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// 손으로 만든 스냅샷과 일정이 남길 스냅샷이 Ceph의 상한 안에 드는지. 일정은 새것을 만든 뒤 옛것을 지우므로 하나를 더 센다.
 fn check_room(by_hand: usize, plan: Option<ShareSnapshots>) -> Result<(), ApiError> {
     if by_hand + plan.map_or(0, |p| usize::from(p.keep) + 1) > MAX_SNAPSHOTS {
@@ -454,6 +478,7 @@ pub(crate) fn check_vm(
         return Ok(());
     }
     require_feature(&state.cluster, SHARED_FOLDERS)?;
+    let fence = crate::fence::of(state, principal)?;
     let had = current.map_or(&[][..], |c| &c.shares);
     let changed: Vec<&VmShare> = spec.shares.iter().filter(|s| !had.contains(s)).collect();
     for want in changed {
@@ -477,9 +502,25 @@ pub(crate) fn check_vm(
                 ),
             ));
         }
+        // 울타리 토큰(계획 88)은 울타리 안의 공유 폴더만 붙인다.
+        let what = format!("shared folder {:?}", share.name);
+        crate::fence::require_inside(fence.as_ref(), &what, &share.labels)?;
         check_ready(&share)?;
     }
     Ok(())
+}
+
+/// 감사 기록에 적을 VM의 공유 폴더. 바뀌지 않았으면 없다.
+pub(crate) fn note(spec: &VmSpec, before: Option<&VmSpec>) -> Option<String> {
+    if before.map_or(&[][..], |b| &b.shares) == &spec.shares[..] {
+        return None;
+    }
+    let one = |s: &VmShare| format!("{}{}", s.share, if s.read_only { ":ro" } else { "" });
+    let list: Vec<String> = spec.shares.iter().map(one).collect();
+    Some(match list.is_empty() {
+        true => "vm.shares none".into(),
+        false => format!("vm.shares {}", list.join(",")),
+    })
 }
 
 #[cfg(test)]

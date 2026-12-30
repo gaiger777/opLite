@@ -34,6 +34,9 @@ pub const SHARES_DIR: &str = "shares";
 const MOUNT_TIMEOUT: Duration = Duration::from_secs(30);
 /// 소켓이 생기기를 기다리는 시간
 const START_TIMEOUT: Duration = Duration::from_secs(5);
+/// 유닛 안에서 공유 폴더가 보이는 자리. 데이터 디렉터리는 root만 들어갈 수 있으므로(0700) [`USER`]는 풀의 경로를 지나지 못한다.
+/// systemd가 유닛을 띄우며 폴더 하나만 여기에 붙인다.
+const INSIDE: &str = "/mnt";
 /// 번호 옮기기에서 "모든 번호"
 const EVERY_ID: u32 = u32::MAX;
 
@@ -65,6 +68,7 @@ pub(crate) async fn start(
     if let Some(m) = &share.mount {
         mount(m, &share.dir).await.map_err(failed)?;
     }
+    check_dir(&share.dir).await.map_err(failed)?;
     let out = Command::new("systemd-run")
         .args(unit_args(&unit, share, cpus))
         .arg(VIRTIOFSD)
@@ -99,6 +103,18 @@ pub(crate) async fn start(
             Err(failed(format!("virtiofsd did not start: {why}")))
         }
     }
+}
+
+/// 폴더 자리가 심볼릭 링크가 아닌 디렉터리인지. 저장소 서버의 다른 사용자가 링크로 바꿔 두면 노드의 디렉터리를 게스트에 보이게 된다.
+async fn check_dir(dir: &Path) -> Result<(), String> {
+    let meta = tokio::time::timeout(MOUNT_TIMEOUT, tokio::fs::symlink_metadata(dir))
+        .await
+        .map_err(|_| "the storage does not respond".to_string())?
+        .map_err(|e| format!("cannot open the folder in its storage pool: {e}"))?;
+    if !meta.is_dir() {
+        return Err("its place in the storage pool is not a directory".into());
+    }
+    Ok(())
 }
 
 /// `m`을 `dir`에 마운트한다. 이미 마운트했으면(다른 VM이 쓰는 중) 그대로 쓴다.
@@ -171,10 +187,10 @@ async fn last_words(unit: &str) -> String {
 /// 대신 가질 수 있는 권한을 `newuidmap`이 쓰는 둘로 줄인다.
 fn unit_args(unit: &str, share: &RuntimeShare, cpus: Option<&CpuSet>) -> Vec<String> {
     let dir = share.dir.display();
-    let access = if share.read_only {
-        format!("ReadOnlyPaths={dir}")
+    let bind = if share.read_only {
+        format!("BindReadOnlyPaths={dir}:{INSIDE}")
     } else {
-        format!("ReadWritePaths={dir}")
+        format!("BindPaths={dir}:{INSIDE}")
     };
     let mut args = vec![
         "--quiet".into(),
@@ -188,7 +204,7 @@ fn unit_args(unit: &str, share: &RuntimeShare, cpus: Option<&CpuSet>) -> Vec<Str
             "RuntimeDirectoryMode=0700",
             "CapabilityBoundingSet=CAP_SETUID CAP_SETGID",
             "ProtectSystem=strict",
-            &access,
+            &bind,
             "ProtectHome=yes",
             "ProtectProc=invisible",
             "ProtectControlGroups=yes",
@@ -223,7 +239,7 @@ fn daemon_args(unit: &str, share: &RuntimeShare) -> Vec<String> {
     let map = format!(":0:{}:65536:", crate::ceph::subvolume::SHARE_UID);
     let mut args = vec![
         format!("--socket-path={}", socket(unit).display()),
-        format!("--shared-dir={}", share.dir.display()),
+        format!("--shared-dir={INSIDE}"),
         "--sandbox=namespace".into(),
         format!("--uid-map={map}"),
         format!("--gid-map={map}"),
@@ -315,7 +331,7 @@ mod tests {
             "--property=RuntimeDirectoryMode=0700",
             "--property=CapabilityBoundingSet=CAP_SETUID CAP_SETGID",
             "--property=ProtectSystem=strict",
-            "--property=ReadWritePaths=/var/lib/orbivisor/pools/p/shares/s",
+            "--property=BindPaths=/var/lib/orbivisor/pools/p/shares/s:/mnt",
             "--property=PrivateNetwork=yes",
             "--property=DevicePolicy=closed",
             "--property=MemoryMax=512M",
@@ -341,7 +357,7 @@ mod tests {
             daemon_args("opl-fs-x-0", &share()),
             [
                 "--socket-path=/run/opl-fs-x-0/s",
-                "--shared-dir=/var/lib/orbivisor/pools/p/shares/s",
+                "--shared-dir=/mnt",
                 "--sandbox=namespace",
                 "--uid-map=:0:2000000000:65536:",
                 "--gid-map=:0:2000000000:65536:",
@@ -371,7 +387,19 @@ mod tests {
             ]
         );
         let unit = unit_args("u", &s, None);
-        assert!(!unit.iter().any(|a| a.contains("ReadWritePaths")));
+        assert!(!unit.iter().any(|a| a.contains("=BindPaths")));
+        assert!(unit.iter().any(|a| a.contains("=BindReadOnlyPaths")));
+    }
+
+    #[tokio::test]
+    async fn a_link_in_the_place_of_the_folder_is_refused() {
+        let t = tempfile::tempdir().unwrap();
+        assert!(check_dir(t.path()).await.is_ok());
+        let link = t.path().join("link");
+        std::os::unix::fs::symlink("/etc", &link).unwrap();
+        let e = check_dir(&link).await.unwrap_err();
+        assert!(e.contains("not a directory"), "{e}");
+        assert!(check_dir(&t.path().join("none")).await.is_err());
     }
 
     #[test]

@@ -119,6 +119,12 @@ pub(crate) fn check_conflicts(
     let used = |v: &&Volume| spec.disks.iter().any(|d| d.volume == v.name);
     let disks: Vec<&Volume> = inv.volumes.iter().filter(used).collect();
     let mut conflicts = spec.ft_conflicts();
+    // 스펙에서 떼었어도 도는 QEMU는 꺼질 때까지 쓴다.
+    let running = inv.vms.iter().find(|v| v.id == vm);
+    let running = running.and_then(|v| v.status.hardware.as_ref());
+    if running.is_some_and(|hw| !hw.shares.is_empty()) && !conflicts.contains(&"shares") {
+        conflicts.push("shares");
+    }
     if disks.iter().any(|v| v.spec.encryption.is_some()) && !conflicts.contains(&"encryption") {
         conflicts.push("encryption");
     }

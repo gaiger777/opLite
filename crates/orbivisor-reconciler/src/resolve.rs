@@ -473,7 +473,11 @@ async fn resolve(
     }
     let mut shares = Vec::new();
     for share in hardware.map_or(&vm.spec.shares, |hw| &hw.shares) {
-        shares.push(lookup.share(share)?);
+        match lookup.share(share) {
+            // 켜는 동안 떼고 지운 폴더. 도는 VM을 그 때문에 놓지 않는다.
+            Err(ResolveError::ShareNotFound(_)) if how == Activate::Running => {}
+            found => shares.push(found?),
+        }
     }
     let mut nics = Vec::with_capacity(vm.spec.nics.len());
     for i in 0..vm.spec.nics.len() {

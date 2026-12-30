@@ -83,6 +83,10 @@ async fn run(ctx: &Ctx, task: &Task) -> Result<(), String> {
             fs,
             id: share.id,
         }),
+        // Ceph의 경로가 있으면 Orbivisor가 만든 파일 시스템의 것이다. 풀 안의 폴더로 보고 지우면 파일이 남는다.
+        None if share.status.path.is_some() => {
+            return Err("the file system of this shared folder is not available".into());
+        }
         None => None,
     };
     match (&task.spec.op, managed) {
