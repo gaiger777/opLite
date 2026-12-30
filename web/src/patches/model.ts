@@ -97,7 +97,15 @@ export function osSlugs(reports: readonly (Report | null | undefined)[]): string
 
 /** 화면 위의 "지금 할 일" 하나. 급한 것부터 */
 export type Step =
-  "offline" | "source" | "nodes" | "rebootNodes" | "vms" | "failed" | "waiting" | "done";
+  | "offline"
+  | "source"
+  | "nodes"
+  | "rebootNodes"
+  | "vms"
+  | "failed"
+  | "noAdvisories"
+  | "waiting"
+  | "done";
 
 export function nextStep(nodes: readonly Node[], vms: readonly Vm[]): Step {
   const ours = nodes.map((n) => n.status.os_patches);
@@ -109,6 +117,8 @@ export function nextStep(nodes: readonly Node[], vms: readonly Vm[]): Step {
   if (states.includes("reboot")) return "rebootNodes";
   if (vms.some((vm) => ["patches", "reboot"].includes(vmState(vm)) && !vmBlock(vm))) return "vms";
   if (states.includes("failed")) return "failed";
+  // 공지 정보가 없으면 "모두 설치됨"이라고 말할 수 없다.
+  if (states.includes("noAdvisories")) return "noAdvisories";
   return states.includes("never") ? "waiting" : "done";
 }
 

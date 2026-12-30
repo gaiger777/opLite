@@ -12,9 +12,10 @@ pub struct OsPackagesRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OsPackagesReply {
+    /// 노드 자신의 것. OS가 다르면 비어 있다.
     pub names: Vec<String>,
-    /// 노드 자신의 이름이 들었다.
-    pub host: bool,
+    /// 게스트들의 것. 게스트가 준 것이라 노드의 것과 섞지 않는다.
+    pub guest_names: Vec<String>,
     /// 이름이 든 게스트의 수
     pub guests: u32,
 }

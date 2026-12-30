@@ -8,7 +8,7 @@
 //! 수(심각도마다)와 상태는 VM의 `status.os_patches`에, 공지의 목록과 패키지 이름은 노드의 `{dir}/{vm}.json`에 둔다(Raft에 큰 목록을 두지
 //! 않는다). 게스트가 준 글은 믿지 않고 자른다.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -31,7 +31,7 @@ use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::node::OS_PATCHING;
 use orbivisor_types::os_patch::{OsPatchProblem, OsPatchReport, plain_names};
 use orbivisor_types::os_patch_cmd::PATCH_DISK_SERIAL;
-use orbivisor_types::resource::Resource;
+use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::runtime::{DiskKind, ImageFormat, NO_PORT, RuntimeDisk};
 use orbivisor_types::storage::{VolumeContent, VolumeSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
@@ -62,7 +62,9 @@ pub struct GuestPatchConfig {
     pub poll: Duration,
     /// 에이전트가 답하지 않는 것을 참는 시간(설치하는 동안 다시 시작할 수 있다)
     pub silence: Duration,
-    /// 확인·설치 하나의 한도
+    /// 확인 하나의 한도(결과를 받는 것까지). 답을 끄는 게스트가 노드의 다른 확인을 막지 못하게 짧다.
+    pub check: Duration,
+    /// 설치 하나의 한도
     pub limit: Duration,
     /// 재부팅한 뒤 에이전트의 답을 기다리는 시간
     pub boot: Duration,
@@ -80,7 +82,8 @@ impl Default for GuestPatchConfig {
         Self {
             poll: Duration::from_secs(3),
             silence: Duration::from_secs(300),
-            limit: Duration::from_secs(2 * 3600),
+            check: Duration::from_secs(1200),
+            limit: Duration::from_secs(4 * 3600),
             boot: Duration::from_secs(900),
             unplug: Duration::from_secs(30),
             tick: Duration::from_secs(60),
@@ -111,6 +114,14 @@ impl Failure {
     }
 }
 
+/// 끝난 설치
+#[derive(Debug, Default)]
+pub(crate) struct Installed {
+    pub reboot_required: bool,
+    /// 설치한 뒤에 할 말
+    pub notes: Vec<String>,
+}
+
 /// 노드에 두는 확인 결과
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Detail {
@@ -128,7 +139,12 @@ pub struct GuestPatches {
     locks: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
     /// 패치 파일을 한 번에 하나씩 받는다.
     copying: tokio::sync::Mutex<()>,
+    /// 남은 패치 디스크가 없다고 본 VM. 여기 없는 VM은 저절로 도는 반복이 본다.
+    clean: Mutex<HashSet<Uuid>>,
 }
+
+/// 조각으로 받는 글 하나의 조각 수. 에이전트는 512 KiB씩 준다.
+const MAX_PIECES: usize = 64;
 
 impl GuestPatches {
     pub fn new(hv: Arc<dyn Hypervisor>, files: PatchFiles, config: GuestPatchConfig) -> Self {
@@ -138,6 +154,7 @@ impl GuestPatches {
             config,
             locks: Mutex::default(),
             copying: tokio::sync::Mutex::new(()),
+            clean: Mutex::default(),
         }
     }
 
@@ -212,8 +229,12 @@ impl GuestPatches {
     }
 
     /// 시작한 일 `op`이 끝날 때까지 기다린다. 에이전트가 잠깐 답하지 않는 것은 참는다.
-    async fn finish(&self, vm: Uuid, op: &str) -> Result<GuestPatchStatus, Failure> {
-        let deadline = Instant::now() + self.config.limit;
+    async fn finish(
+        &self,
+        vm: Uuid,
+        op: &str,
+        deadline: Instant,
+    ) -> Result<GuestPatchStatus, Failure> {
         let mut heard = Instant::now();
         loop {
             tokio::time::sleep(self.config.poll).await;
@@ -235,15 +256,18 @@ impl GuestPatches {
                 Err(_) => {}
             }
             if Instant::now() > deadline {
-                return Err(Failure::failed("the guest did not finish in time"));
+                return Err(too_slow());
             }
         }
     }
 
     /// 확인한 글 하나를 조각마다 받는다.
-    async fn text(&self, vm: Uuid, section: &str) -> Result<String, Failure> {
+    async fn text(&self, vm: Uuid, section: &str, deadline: Instant) -> Result<String, Failure> {
         let mut out = Vec::new();
-        loop {
+        for _ in 0..MAX_PIECES {
+            if Instant::now() > deadline {
+                return Err(too_slow());
+            }
             let read = GuestPatchOp::Read {
                 section: section.into(),
                 offset: out.len(),
@@ -259,6 +283,9 @@ impl GuestPatches {
                 return Ok(String::from_utf8_lossy(&out).into_owned());
             }
         }
+        Err(Failure::failed(
+            "the guest agent sent the result in too small pieces",
+        ))
     }
 
     /// 확인하고 결과를 적는다. `disk`면 붙어 있는 패치 디스크로 한다. 실패도 VM의 상태에 까닭으로 적는다.
@@ -268,14 +295,15 @@ impl GuestPatches {
         source: Option<Uuid>,
         disk: bool,
     ) -> Result<OsPatchReport, Failure> {
+        let deadline = Instant::now() + self.config.check;
         let found = async {
             self.ask(vm, GuestPatchOp::Check { disk }).await?;
-            let status = self.finish(vm, "check").await?;
+            let status = self.finish(vm, "check", deadline).await?;
             let mut texts = BTreeMap::new();
             for name in status.sections() {
-                texts.insert(*name, self.text(vm, name).await?);
+                texts.insert(*name, self.text(vm, name, deadline).await?);
             }
-            Ok(status.report(&texts, source, now()))
+            (status.report(&texts, source, now())).map_err(Failure::failed)
         }
         .await;
         match found {
@@ -391,7 +419,8 @@ impl GuestPatches {
             secrets: Default::default(),
         };
         // 앞서 끊긴 일이 남긴 것은 다른 파일일 수 있다.
-        self.detach(vm.id).await.map_err(cannot)?;
+        self.release(vm.id).await.map_err(cannot)?;
+        self.clean.lock().unwrap().remove(&vm.id);
         self.hv
             .add_disk(vm.id, DISK_SLOT, &disk, port)
             .await
@@ -399,11 +428,21 @@ impl GuestPatches {
             .map_err(|e| cannot(format!("cannot attach the patch disk: {e}")))
     }
 
-    /// 패치 디스크를 뗀다. 붙어 있지 않으면 아무 일도 없다.
-    pub(crate) async fn detach(&self, vm: Uuid) -> Result<(), String> {
+    /// 패치 디스크를 뗀다. 붙어 있지 않으면 아무 일도 없다. 게스트가 아직 설치하는 중이면 떼지 않는다: 패키지를 읽던 디스크가 사라지면 반만
+    /// 설치된 채로 남는다. 그것은 설치가 끝난 뒤 저절로 도는 반복이 뗀다.
+    async fn release(&self, vm: Uuid) -> Result<(), String> {
+        if self.status(vm).await.is_ok_and(|s| s.running) {
+            return Err(
+                "the guest is still working on its packages; the patch disk stays attached until that ends"
+                    .into(),
+            );
+        }
         for _ in 0..3 {
             match self.hv.remove_disk(vm, DISK_SLOT, self.config.unplug).await {
-                Ok(true) | Err(DriverError::NotRunning(_)) => return Ok(()),
+                Ok(true) | Err(DriverError::NotRunning(_)) => {
+                    self.clean.lock().unwrap().insert(vm);
+                    return Ok(());
+                }
                 Ok(false) => {}
                 Err(e) => return Err(format!("cannot detach the patch disk: {e}")),
             }
@@ -412,6 +451,25 @@ impl GuestPatches {
             "the guest did not release the patch disk; it stays attached until the VM restarts"
                 .into(),
         )
+    }
+
+    /// 끊긴 Task의 뒤처리: 게스트가 하던 일이 끝나기를 기다린 뒤(그동안 Task가 끝나지 않아 VM을 끄거나 옮길 수 없다) 패치 디스크를 뗀다.
+    pub(crate) async fn settle(&self, vm: Uuid) -> Result<(), String> {
+        let lock = self.lock(vm);
+        let _one = lock.lock().await;
+        let deadline = Instant::now() + self.config.limit;
+        let mut heard = Instant::now();
+        while Instant::now() < deadline {
+            match self.status(vm).await {
+                Ok(s) if s.running => heard = Instant::now(),
+                Err(e)
+                    if e.problem == OsPatchProblem::AgentMissing
+                        && heard.elapsed() < self.config.silence => {}
+                _ => break,
+            }
+            tokio::time::sleep(self.config.poll).await;
+        }
+        self.release(vm).await
     }
 
     /// 확인 하나: 고른 패치 파일이 있으면 붙이고, 끝나면 뗀다.
@@ -433,12 +491,12 @@ impl GuestPatches {
         found
     }
 
-    async fn done_with_disk(&self, vm: Uuid, source: Option<Uuid>) {
-        if source.is_some()
-            && let Err(e) = self.detach(vm).await
-        {
-            tracing::warn!(%vm, error = %e, "a patch disk stays attached");
-        }
+    /// 떼지 못했으면 까닭을 돌려준다.
+    async fn done_with_disk(&self, vm: Uuid, source: Option<Uuid>) -> Option<String> {
+        source?;
+        let e = self.release(vm).await.err()?;
+        tracing::warn!(%vm, error = %e, "a patch disk stays attached");
+        Some(e)
     }
 
     /// 에이전트가 패치 명령을 아는지. 스냅샷을 만들기 전에 본다.
@@ -451,7 +509,7 @@ impl GuestPatches {
         &self,
         vm: &Vm,
         install: &GuestPatchInstall,
-    ) -> Result<OsPatchReport, Failure> {
+    ) -> Result<Installed, Failure> {
         let lock = self.lock(vm.id);
         let _one = lock.lock().await;
         if let Some(id) = install.source {
@@ -462,13 +520,38 @@ impl GuestPatches {
             scope: install.scope,
             disk,
         };
-        let done = async {
+        let mut done = async {
             self.ask(vm.id, apply).await?;
-            self.finish(vm.id, "apply").await?;
-            self.look(vm.id, install.source, disk).await
+            let deadline = Instant::now() + self.config.limit;
+            let ended = self.finish(vm.id, "apply", deadline).await?;
+            let mut done = Installed {
+                reboot_required: ended.reboot_required,
+                notes: Vec::new(),
+            };
+            // 이미 설치했다: 다시 확인하지 못했다고 실패로 끝내지 않는다.
+            match self.look(vm.id, install.source, disk).await {
+                Ok(r) => {
+                    done.reboot_required = r.reboot_required;
+                    let left = r.counts.urgent();
+                    if left > 0 {
+                        done.notes.push(format!(
+                            "{left} critical or important security advisories are still not installed"
+                        ));
+                    }
+                }
+                Err(f) => done.notes.push(format!(
+                    "the patches were installed, but the guest could not be checked again: {}",
+                    f.message
+                )),
+            }
+            Ok(done)
         }
         .await;
-        self.done_with_disk(vm.id, install.source).await;
+        if let Some(e) = self.done_with_disk(vm.id, install.source).await
+            && let Ok(done) = &mut done
+        {
+            done.notes.push(e);
+        }
         done
     }
 
@@ -497,6 +580,10 @@ impl GuestPatches {
             }
         }
     }
+}
+
+fn too_slow() -> Failure {
+    Failure::failed("the guest did not finish in time")
 }
 
 /// 에이전트가 거절한 말. 까닭을 알면 할 일을 말한다.
@@ -555,7 +642,6 @@ impl GuestPatchAgent {
         let (shutdown, mut rx) = oneshot::channel();
         let task = tokio::spawn(async move {
             let mut next = HashMap::new();
-            let mut first = true;
             loop {
                 tokio::select! {
                     _ = &mut rx => return,
@@ -563,9 +649,8 @@ impl GuestPatchAgent {
                 }
                 tokio::select! {
                     _ = &mut rx => return,
-                    () = patches.tick(&mut next, first) => {}
+                    () = patches.tick(&mut next) => {}
                 }
-                first = false;
             }
         });
         Self { shutdown, task }
@@ -579,17 +664,20 @@ impl GuestPatchAgent {
 
 impl GuestPatches {
     /// 확인할 때가 된 VM을 하나씩 본다. `next`는 VM마다 켠 시각과 다음에 볼 때다.
-    async fn tick(&self, next: &mut HashMap<Uuid, (Option<u64>, Instant)>, first: bool) {
+    async fn tick(&self, next: &mut HashMap<Uuid, (Option<u64>, Instant)>) {
         if !missing_feature(self.cluster(), OS_PATCHING).is_ok_and(|old| old.is_empty()) {
             return;
         }
         let vms = self.running();
         next.retain(|id, _| vms.iter().any(|v| v.id == *id));
+        (self.clean.lock().unwrap()).retain(|id| vms.iter().any(|v| v.id == *id));
         self.forget_others(&vms).await;
         let busy = busy_vms(self.cluster());
         for vm in vms.iter().filter(|v| !busy.contains(&v.id)) {
-            // orbivisord가 멈춘 사이 끊긴 Task가 남긴 디스크
-            if first && let Err(e) = self.detach(vm.id).await {
+            // orbivisord가 멈춘 사이 끊긴 Task나 제때 끝나지 않은 설치가 남긴 디스크
+            if !self.clean.lock().unwrap().contains(&vm.id)
+                && let Err(e) = self.release(vm.id).await
+            {
                 tracing::debug!(vm = %vm.id, error = %e, "cannot check for a patch disk left attached");
             }
             if !vm.spec.agent_channel() {
@@ -733,6 +821,10 @@ fn one() -> u8 {
 }
 
 const MAX_VMS: usize = 500;
+/// 노드 하나의 게스트들에서 모으는 패키지 이름의 수
+const MAX_NODE_NAMES: usize = 50_000;
+/// 패치한 VM이 로드 밸런서의 건강 검사에 다시 붙기를 기다리는 한도
+const HEALTH_WAIT: Duration = Duration::from_secs(600);
 /// 여러 VM을 패치하다가 백업·이동 중인 VM을 기다리는 한도
 const BUSY_WAIT: Duration = Duration::from_secs(3600);
 
@@ -744,9 +836,13 @@ fn iso(
 ) -> Result<Option<Uuid>, ApiError> {
     let Some(key) = key else { return Ok(None) };
     let volume = lookup::<VolumeSpec>(&state.cluster, key)?;
-    state
-        .authz
-        .require_isos(principal, [volume.name.as_str()])?;
+    // id로 물은 사람에게 볼 수 없는 볼륨의 이름을 알려 주지 않는다.
+    (state.authz)
+        .require_isos(principal, [volume.name.as_str()])
+        .map_err(|e| match e.status {
+            StatusCode::NOT_FOUND => ApiError::not_found(format!("volume {key:?} not found")),
+            _ => e,
+        })?;
     if volume.spec.content != VolumeContent::Iso {
         return Err(ApiError::bad_request(format!(
             "volume {:?} is not an ISO image",
@@ -776,7 +872,50 @@ fn check_vm(state: &AppState, vm: &Vm) -> Result<Uuid, ApiError> {
     crate::snapshots::check_not_busy(state, vm)?;
     crate::snapshots::check_no_snapshot_task(state, vm)?;
     crate::snapshots::check_no_hotplug_task(state, vm)?;
+    // 에이전트를 바꾸는 동안에는 설치의 결과를 받을 수 없다.
+    crate::snapshots::check_no_task(state, vm, "having its guest agent updated", |op| {
+        *op == TaskOp::VmGuestAgentUpdate
+    })?;
     Ok(node)
+}
+
+/// 설치를 시작할 수 있는지. 노드를 돌려준다.
+fn check_install(state: &AppState, vm: &Vm, install: &GuestPatchInstall) -> Result<Uuid, ApiError> {
+    let node = check_vm(state, vm)?;
+    let op = TaskOp::VmOsPatch {
+        install: install.clone(),
+    };
+    crate::ft_api::check_op(&state.cluster, &op, vm.id)?;
+    if install.snapshot_days.is_some() {
+        crate::shared_disks::refuse_shared(vm, "taking a snapshot before patching")?;
+        crate::snapshots::check_can_snapshot(state, vm)?;
+    }
+    Ok(node)
+}
+
+/// 같은 로드 밸런서의 다른 VM을 패치하는 중이면 409 `vm_busy`: 둘이 함께 재부팅하면 서비스가 끊긴다.
+fn check_balancer(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
+    let groups = balancers(&state.cluster);
+    let Some(mine) = groups.get(&vm.id) else {
+        return Ok(());
+    };
+    let (_, tasks) = state.cluster.list::<TaskSpec>()?;
+    let other = tasks.iter().find(|t| {
+        matches!(t.spec.op, TaskOp::VmOsPatch { .. })
+            && !t.status.state.is_finished()
+            && t.spec.target != vm.id
+            && (groups.get(&t.spec.target)).is_some_and(|g| !g.is_disjoint(mine))
+    });
+    if other.is_some() {
+        return Err(ApiError::conflict(
+            "vm_busy",
+            format!(
+                "another VM behind the same load balancer as {:?} is being patched; try again when that finishes",
+                vm.name
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// 설치 Task를 만든다. 여러 VM의 Task도 VM마다 이것을 부른다.
@@ -785,11 +924,8 @@ pub(crate) async fn start_install(
     vm: &Vm,
     install: GuestPatchInstall,
 ) -> Result<Task, ApiError> {
-    let node = check_vm(state, vm)?;
-    if install.snapshot_days.is_some() {
-        crate::shared_disks::refuse_shared(vm, "taking a snapshot before patching")?;
-        crate::snapshots::check_can_snapshot(state, vm)?;
-    }
+    let node = check_install(state, vm, &install)?;
+    check_balancer(state, vm)?;
     create_task(&state.cluster, TaskOp::VmOsPatch { install }, vm.id, node).await
 }
 
@@ -883,7 +1019,7 @@ pub async fn patch_vms(
             .into_iter()
             .chain(snapshot)
         {
-            state.authz.require(&principal, privilege, &vm)?;
+            (state.authz).require_keyed(&principal, privilege, &vm, Kind::Vm, key)?;
         }
         if !vms.iter().any(|v| v.id == vm.id) {
             vms.push(vm);
@@ -902,11 +1038,7 @@ pub async fn patch_vms(
         start_install(&state, vm, install).await?
     } else {
         for vm in &vms {
-            check_vm(&state, vm)?;
-            if install.snapshot_days.is_some() {
-                crate::shared_disks::refuse_shared(vm, "taking a snapshot before patching")?;
-                crate::snapshots::check_can_snapshot(&state, vm)?;
-            }
+            check_install(&state, vm, &install)?;
         }
         let op = TaskOp::VmOsPatchMany {
             vms: vms.iter().map(|v| v.id).collect(),
@@ -935,8 +1067,7 @@ fn balancers(cluster: &Cluster) -> HashMap<Uuid, BTreeSet<Uuid>> {
     let mut out: HashMap<Uuid, BTreeSet<Uuid>> = HashMap::new();
     let lbs = cluster.list::<LoadBalancerSpec>().map(|l| l.1);
     for lb in lbs.unwrap_or_default() {
-        let members = lb.spec.listeners.iter().flat_map(|l| &l.members);
-        for vm in members.filter_map(|m| m.vm) {
+        for vm in lb.effective_spec().vms() {
             out.entry(vm).or_default().insert(lb.id);
         }
     }
@@ -963,6 +1094,9 @@ pub(crate) async fn run_many(
     let mut busy: HashMap<Uuid, Instant> = HashMap::new();
     let mut running: Vec<(Uuid, Uuid)> = Vec::new();
     let (mut failed, mut notes) = (Vec::new(), Vec::new());
+    let mut told = None;
+    // 다시 켜져 로드 밸런서에 돌아오기를 기다리는 VM과 기다리기 시작한 때
+    let mut returning: Vec<(Uuid, Instant)> = Vec::new();
     loop {
         let mut still = Vec::new();
         for (vm, id) in std::mem::take(&mut running) {
@@ -970,6 +1104,9 @@ pub(crate) async fn run_many(
             match status {
                 Ok(Some(s)) if s.state == TaskState::Succeeded => {
                     notes.extend(s.error.map(|w| format!("{}: {w}", name(vm))));
+                    if groups.contains_key(&vm) {
+                        returning.push((vm, Instant::now()));
+                    }
                 }
                 Ok(Some(s)) if s.state.is_finished() => {
                     let why = s.error.unwrap_or_default();
@@ -980,8 +1117,30 @@ pub(crate) async fn run_many(
             }
         }
         running = still;
+        // 남은 VM이 없으면 돌아오기를 기다릴 까닭이 없다.
+        for (vm, since) in std::mem::take(&mut returning) {
+            let shares = |w: &Uuid| groups.get(w).is_some_and(|g| !g.is_disjoint(&groups[&vm]));
+            if !waiting.iter().any(shares) {
+                continue;
+            }
+            let down = crate::load_balancers::down_in(state, vm).await;
+            let down = down.unwrap_or_default().join(", ");
+            if down.is_empty() {
+                continue;
+            }
+            if since.elapsed() > HEALTH_WAIT {
+                failed.push(format!(
+                    "{}: patched, but the health check of load balancer {down} still fails",
+                    name(vm)
+                ));
+            } else {
+                returning.push((vm, since));
+            }
+        }
         while failed.is_empty() && running.len() < usize::from(parallel) {
-            let now: Vec<Uuid> = running.iter().map(|r| r.0).collect();
+            let now: Vec<Uuid> = (running.iter().map(|r| r.0))
+                .chain(returning.iter().map(|r| r.0))
+                .collect();
             let Some(vm) = next_vm(&waiting, &now, &groups).and_then(|i| waiting.remove(i)) else {
                 break;
             };
@@ -1004,7 +1163,10 @@ pub(crate) async fn run_many(
             }
         }
         let done = (total - waiting.len() - running.len()) as u64;
-        crate::declarative::task_progress(cluster, task, "patching VMs", done, total as u64).await;
+        if told.replace(done) != Some(done) {
+            crate::declarative::task_progress(cluster, task, "patching VMs", done, total as u64)
+                .await;
+        }
         if running.is_empty() && (waiting.is_empty() || !failed.is_empty()) {
             break;
         }
@@ -1030,23 +1192,14 @@ pub struct OsPackageNames {
 #[async_trait::async_trait]
 impl orbivisor_peer::OsPackagesSource for OsPackageNames {
     async fn names(&self, os: &str) -> Result<OsPackagesReply, String> {
-        let mut names = BTreeSet::new();
-        let mut host = false;
-        if let Some(c) = &self.host
-            && c.os().is_some_and(|o| o.slug() == os)
-        {
-            names.extend(c.package_names().await?);
-            host = true;
-        }
-        let mut guests = 0;
-        if let Some(g) = &self.guests {
-            let (more, n) = g.names(os);
-            names.extend(more);
-            guests = n;
-        }
+        let names = match &self.host {
+            Some(c) if c.os().is_some_and(|o| o.slug() == os) => c.package_names().await?,
+            _ => Vec::new(),
+        };
+        let (more, guests) = (self.guests.as_ref()).map_or_else(Default::default, |g| g.names(os));
         Ok(OsPackagesReply {
-            names: names.into_iter().collect(),
-            host,
+            names,
+            guest_names: more.into_iter().take(MAX_NODE_NAMES).collect(),
             guests,
         })
     }

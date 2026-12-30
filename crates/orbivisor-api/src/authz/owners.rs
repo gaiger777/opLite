@@ -367,6 +367,8 @@ impl Owners {
             | TaskOp::VmFtDisable
             | TaskOp::VmFtTestFailover
             | TaskOp::VmFirmwareReset { .. }
+            | TaskOp::VmOsPatchCheck { .. }
+            | TaskOp::VmOsPatch { .. }
             | TaskOp::VmExport { .. } => Some(self.vm(t)),
             TaskOp::VolumeCreate
             | TaskOp::VolumeImport { .. }

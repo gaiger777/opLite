@@ -6737,7 +6737,7 @@ export interface paths {
         /**
          * 폐쇄망에 가져갈 패치 파일(ISO)을 만드는 셸 스크립트. 인터넷이 되는, 같은 OS의 PC에서 실행하면 그 OS를 쓰는 노드들에 설치된
          *     패키지의 최신 버전과 보안 공지를 배포판의 저장소에서 받아 ISO 하나로 묶는다. 그 ISO를 ISO 저장소에 올리고 설정 `os_patches.source`로
-         *     고른다. 이 OS의 게스트에 설치된 패키지도 담는다(지난 확인 때의 이름). 답하지 못한 노드는 스크립트의 `SKIPPED`에 적는다. 이 OS를 쓰는 노드도 게스트도 없으면 404, 아무 노드도 답하지 않으면 503.
+         *     고른다. 이 OS의 게스트에 설치된 패키지도 담는다(지난 확인 때의 이름). 답하지 못한 노드의 수는 스크립트의 `SKIPPED`에 적는다(이름은 적지 않는다 — 밖으로 가져가는 파일이다). 이 OS를 쓰는 노드도 게스트도 없으면 404, 아무 노드도 답하지 않으면 503.
          */
         get: operations["get_patch_script"];
         put?: never;
@@ -29764,7 +29764,7 @@ export interface components {
         OsPatchReport: {
             /** @description 보안 공지. 심각한 것부터 [`MAX_ADVISORIES`]개 */
             advisories?: components["schemas"]["OsAdvisory"][];
-            /** @description 쓴 원본에 보안 공지가 없다(배포판의 설치 DVD). 취약점 수를 모르고, 모든 패키지를 올리는 것만 된다. */
+            /** @description 쓴 원본에 보안 공지가 없다(배포판의 설치 DVD, 공지 정보가 없는 사내 미러). 취약점 수를 모르고, 모든 패키지를 올리는 것만 된다. */
             advisories_missing?: boolean;
             /**
              * Format: int64
@@ -29807,6 +29807,8 @@ export interface components {
              * @description 확인할 때 쓴 패치 파일(ISO 볼륨 id). 없으면 그 OS의 저장소다.
              */
             source?: string;
+            /** @description 그 패치 파일을 만든 시각(`2026-12-31T04:00:00Z`). 그 뒤에 나온 공지는 알 수 없다. */
+            source_made?: string;
             truncated?: boolean;
             /**
              * Format: int32

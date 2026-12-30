@@ -4,8 +4,8 @@
 //! 셸 없이 정해진 프로그램만 argv로 돌린다. 호스트가 고르는 것은 범위(`security`·`all`)와 붙은 패치 디스크를 쓸지뿐이다. 패키지는 게스트에
 //! 이미 있는 배포판의 키로 확인한다. 정책 파일의 `deny = ["orbivisor-patch-apply"]`로 막는다.
 
-use std::collections::BTreeMap;
-use std::io::Read;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -34,6 +34,10 @@ const MAX_LOG: usize = 2 << 10;
 const CHUNK: usize = 512 << 10;
 /// 붙인 디스크가 보일 때까지 기다리는 시간
 const DISK_WAIT: Duration = Duration::from_secs(20);
+/// 설치가 도는 systemd scope. 다시 시작한 에이전트가 이것으로 아직 도는지 안다.
+const SCOPE: &str = "orbivisor-patch";
+/// 다시 시작한 에이전트가 앞의 설치가 끝났는지 보는 간격
+const LEFT_POLL: Duration = Duration::from_secs(2);
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 /// 프로그램과 파일의 자리(시험은 바꾼다)
@@ -47,6 +51,7 @@ pub struct Tools {
     pub umount: PathBuf,
     /// 설치를 에이전트의 서비스 밖에서 돌린다: 설치하는 동안 에이전트가 다시 시작해도 끊기지 않는다. 없으면 바로 돌린다.
     pub systemd_run: PathBuf,
+    pub systemctl: PathBuf,
     pub os_release: PathBuf,
     pub keys: PathBuf,
     pub disks: PathBuf,
@@ -68,6 +73,7 @@ impl Default for Tools {
             mount: "/usr/bin/mount".into(),
             umount: "/usr/bin/umount".into(),
             systemd_run: "/usr/bin/systemd-run".into(),
+            systemctl: "/usr/bin/systemctl".into(),
             os_release: "/etc/os-release".into(),
             keys: "/etc/pki/rpm-gpg".into(),
             disks: "/dev/disk/by-id".into(),
@@ -92,8 +98,6 @@ struct State {
     op: Option<&'static str>,
     running: bool,
     error: Option<String>,
-    /// 설치하는 동안의 마지막 출력
-    log: Vec<u8>,
     done: Found,
 }
 
@@ -104,6 +108,8 @@ struct Found {
     os: Option<String>,
     /// 패치 디스크에 보안 공지가 없다(배포판의 설치 DVD).
     advisories_missing: bool,
+    /// 패치 디스크를 만든 시각
+    source_made: Option<String>,
     reboot_required: bool,
     sections: BTreeMap<&'static str, String>,
 }
@@ -120,6 +126,28 @@ impl Patcher {
             tools: Arc::new(tools),
             state: Arc::default(),
         }
+    }
+
+    /// 에이전트가 켤 때: 앞의 에이전트가 시작한 설치가 아직 돌면 그것이 끝날 때까지 "도는 중"이라고 답한다. 그동안 호스트가 패치 디스크를
+    /// 떼거나 VM을 멈추지 않는다. 결과는 앞의 에이전트만 받을 수 있었으므로 모른다고 답한다.
+    pub fn resume(&self) {
+        if !self.tools.install_runs() {
+            return;
+        }
+        *self.state.lock().unwrap() = State {
+            op: Some("apply"),
+            running: true,
+            ..State::default()
+        };
+        let (tools, state) = (self.tools.clone(), self.state.clone());
+        std::thread::spawn(move || {
+            let _ended = End(state.clone());
+            while tools.install_runs() {
+                std::thread::sleep(LEFT_POLL);
+            }
+            tools.forget_mount();
+            state.lock().unwrap().error = Some(RESTARTED.into());
+        });
     }
 
     /// `orbivisor-patch-check {disk}`
@@ -158,7 +186,7 @@ impl Patcher {
         let (tools, state) = (self.tools.clone(), self.state.clone());
         std::thread::spawn(move || {
             let ended = End(state.clone());
-            let done = tools.run(op, disk, &state);
+            let done = tools.run(op, disk);
             let mut s = state.lock().unwrap();
             match done {
                 Ok(found) => s.done = found,
@@ -172,28 +200,31 @@ impl Patcher {
 
     /// `orbivisor-patch-status {section?, offset?}`: 상태, 또는 확인한 글 하나의 조각
     pub fn status(&self, a: &Value) -> Result<Value, CmdError> {
-        // 명령을 돌리는 동안 잠그지 않는다.
-        let idle = !self.state.lock().unwrap().running;
-        let kernel_waits = idle && self.tools.kernel_waits();
-        let s = self.state.lock().unwrap();
         if let Some(name) = a["section"].as_str() {
+            let s = self.state.lock().unwrap();
             let text = (s.done.sections.get(name)).ok_or_else(|| CmdError::param("section"))?;
             let from = usize::try_from(a["offset"].as_u64().unwrap_or(0)).unwrap_or(usize::MAX);
             let rest = (text.as_bytes().get(from..)).ok_or_else(|| CmdError::param("offset"))?;
             let piece = &rest[..rest.len().min(CHUNK)];
             return Ok(json!({ "data": B64.encode(piece), "size": text.len() }));
         }
+        // 명령을 돌리는 동안 잠그지 않는다.
+        let idle = !self.state.lock().unwrap().running;
+        let kernel_waits = idle && self.tools.kernel_waits();
         let boot = std::fs::read_to_string(&self.tools.boot_id).unwrap_or_default();
+        let s = self.state.lock().unwrap();
+        let log = (s.op == Some("apply")).then(|| self.tools.log_end());
         Ok(json!({
             "op": s.op,
             "running": s.running,
             "error": s.error,
-            "log": String::from_utf8_lossy(&s.log),
+            "log": log.unwrap_or_default(),
             "boot_id": boot.trim(),
             "kernel_waits": kernel_waits,
             "manager": s.done.manager,
             "os": s.done.os,
             "advisories_missing": s.done.advisories_missing,
+            "source_made": s.done.source_made,
             "reboot_required": s.done.reboot_required,
             "sections": s.done.sections.keys().collect::<Vec<_>>(),
         }))
@@ -201,6 +232,7 @@ impl Patcher {
 }
 
 const NO_MANAGER: &str = "this OS has neither dnf nor apt";
+const RESTARTED: &str = "the guest agent restarted during the installation, so its result is not known; check this guest again";
 
 /// 스레드가 어떻게 끝나든 "도는 중"을 푼다.
 struct End(Arc<Mutex<State>>);
@@ -247,29 +279,60 @@ impl Tools {
         OsName::parse(&text, std::env::consts::ARCH)
     }
 
-    fn run(&self, op: Op, disk: bool, state: &Arc<Mutex<State>>) -> Result<Found, String> {
+    /// 앞에서 시작한 설치가 도는지
+    fn install_runs(&self) -> bool {
+        self.systemctl.exists()
+            && self
+                .command(&self.systemctl)
+                .args(["is-active", "--quiet", &format!("{SCOPE}.scope")])
+                .status()
+                .is_ok_and(|s| s.success())
+    }
+
+    fn log_path(&self) -> PathBuf {
+        self.work.join("log")
+    }
+
+    /// 설치 명령이 낸 글의 끝
+    fn log_end(&self) -> String {
+        let read = || -> std::io::Result<Vec<u8>> {
+            let mut f = std::fs::File::open(self.log_path())?;
+            let len = f.metadata()?.len();
+            f.seek(SeekFrom::Start(len.saturating_sub(MAX_LOG as u64)))?;
+            let mut out = Vec::new();
+            f.take(MAX_LOG as u64).read_to_end(&mut out)?;
+            Ok(out)
+        };
+        String::from_utf8_lossy(&read().unwrap_or_default()).into_owned()
+    }
+
+    fn run(&self, op: Op, disk: bool) -> Result<Found, String> {
         let manager = self.manager().ok_or(NO_MANAGER)?;
         let os = self.os();
         let mut source = Vec::new();
         let mut advisories_missing = false;
+        let mut source_made = None;
         let mut _mounted = None;
         if disk {
             let os = os.as_ref().ok_or("cannot tell which OS this is")?;
             let mounted = self.mount_disk()?;
             (source, advisories_missing) = self.repositories(&mounted.at, os)?;
+            source_made = cmd::made_at(&mounted.at);
             _mounted = Some(mounted);
         }
         let mut sections = BTreeMap::new();
         match op {
             Op::Check => {
                 sections = self.check(manager, &source)?;
+                advisories_missing |= manager == "dnf" && self.no_advisories(&source, &sections)?;
             }
-            Op::Apply { security } => self.install(manager, &source, security, state)?,
+            Op::Apply { security } => self.install(manager, &source, security)?,
         }
         Ok(Found {
             manager: Some(manager),
             os: os.map(|o| o.slug()),
             advisories_missing,
+            source_made,
             reboot_required: self.reboot_required(manager),
             sections,
         })
@@ -279,16 +342,24 @@ impl Tools {
     fn mount_disk(&self) -> Result<Mounted<'_>, String> {
         let deadline = Instant::now() + DISK_WAIT;
         let disk = loop {
-            let found = std::fs::read_dir(&self.disks)
+            // 한 장치에 이름이 여럿일 수 있다: 가리키는 장치로 센다.
+            let mut found: BTreeSet<PathBuf> = std::fs::read_dir(&self.disks)
                 .into_iter()
                 .flatten()
                 .flatten()
-                .find(|e| {
+                .filter(|e| {
                     let name = e.file_name();
                     name.to_string_lossy().ends_with(PATCH_DISK_SERIAL)
-                });
-            match found {
-                Some(e) => break e.path(),
+                })
+                .filter_map(|e| e.path().canonicalize().ok())
+                .collect();
+            if found.len() > 1 {
+                return Err(format!(
+                    "more than one disk has the serial {PATCH_DISK_SERIAL:?}; the patch disk cannot be told apart"
+                ));
+            }
+            match found.pop_first() {
+                Some(disk) => break disk,
                 None if Instant::now() >= deadline => {
                     return Err("the guest did not find the attached patch disk".into());
                 }
@@ -297,11 +368,7 @@ impl Tools {
         };
         private_dir(&self.work)?;
         let at = self.work.join("mnt");
-        // 앞서 끊긴 일이 남긴 마운트
-        if at.exists() && std::fs::remove_dir(&at).is_err() {
-            let _ = self.text(&self.umount, [&at]);
-            let _ = std::fs::remove_dir(&at);
-        }
+        self.forget_mount();
         std::fs::create_dir(&at).map_err(|e| format!("the patch disk is still in use: {e}"))?;
         let mounted = Mounted {
             tools: self,
@@ -310,6 +377,29 @@ impl Tools {
         self.text(&self.mount, cmd::mount_args(&disk, &at, false))
             .map_err(|e| format!("cannot open the patch disk: {e}"))?;
         Ok(mounted)
+    }
+
+    /// 앞서 끊긴 일이 남긴 마운트를 푼다.
+    fn forget_mount(&self) {
+        let at = self.work.join("mnt");
+        if at.exists() && std::fs::remove_dir(&at).is_err() {
+            let _ = self.text(&self.umount, [&at]);
+            let _ = std::fs::remove_dir(&at);
+        }
+    }
+
+    /// 올릴 패키지는 있는데 저장소에 보안 공지 정보가 없는지(사내 미러)
+    fn no_advisories(
+        &self,
+        source: &[String],
+        sections: &BTreeMap<&'static str, String>,
+    ) -> Result<bool, String> {
+        let text = |name: &str| sections.get(name).map_or("", String::as_str);
+        if !cmd::dnf_without_advisories(text("list"), text("upgrades")) {
+            return Ok(false);
+        }
+        let any = self.text(&self.dnf, with(source, cmd::DNF_ANY))?;
+        Ok(any.trim().is_empty())
     }
 
     /// 패치 디스크만 쓰게 하는 인자와, 보안 공지가 없는지
@@ -356,16 +446,10 @@ impl Tools {
         })
     }
 
-    fn install(
-        &self,
-        manager: &str,
-        source: &[String],
-        security: bool,
-        state: &Arc<Mutex<State>>,
-    ) -> Result<(), String> {
+    fn install(&self, manager: &str, source: &[String], security: bool) -> Result<(), String> {
         if manager == "dnf" {
             let args = with(source, &cmd::dnf_upgrade_args(security));
-            return self.change(&self.dnf, args, state);
+            return self.change(&self.dnf, args);
         }
         let from = |args: &[&str]| self.text(&self.apt_get, with(source, args));
         from(cmd::APT_UPDATE)?;
@@ -373,7 +457,7 @@ impl Tools {
         let updates = cmd::apt_updates(&simulated);
         let names = updates.iter().filter(|u| u.security || !security);
         match cmd::apt_upgrade_args(names.map(|u| u.name)) {
-            Some(args) => self.change(&self.apt_get, with(source, &args), state),
+            Some(args) => self.change(&self.apt_get, with(source, &args)),
             None => Ok(()),
         }
     }
@@ -431,54 +515,32 @@ impl Tools {
         }
     }
 
-    /// 패키지를 바꾸는 명령. 끝날 때까지 기다리고 출력의 끝을 상태에 보인다.
-    fn change(
-        &self,
-        program: &Path,
-        args: Vec<String>,
-        state: &Arc<Mutex<State>>,
-    ) -> Result<(), String> {
+    /// 패키지를 바꾸는 명령. 끝날 때까지 기다린다. 출력은 파일로 받는다: 에이전트가 다시 시작해도 명령이 쓸 곳을 잃지 않는다.
+    fn change(&self, program: &Path, args: Vec<String>) -> Result<(), String> {
         let name = program.file_name().unwrap_or_default().to_string_lossy();
+        let cannot = |e: std::io::Error| format!("cannot run {name}: {e}");
+        private_dir(&self.work)?;
+        let log = std::fs::File::create(self.log_path()).map_err(cannot)?;
         let mut c = if self.systemd_run.exists() {
             let mut c = self.command(&self.systemd_run);
-            c.args(["--scope", "--quiet", "--collect", "--"])
+            c.args(["--scope", "--quiet", "--collect"])
+                .arg(format!("--unit={SCOPE}"))
+                .arg("--")
                 .arg(program);
             c
         } else {
             self.command(program)
         };
-        let (mut read, write) = std::io::pipe().map_err(|e| format!("cannot run {name}: {e}"))?;
-        let both = write
-            .try_clone()
-            .map_err(|e| format!("cannot run {name}: {e}"))?;
-        let mut child = c
+        let status = c
             .args(args)
-            .stdout(write)
-            .stderr(both)
-            .spawn()
-            .map_err(|e| format!("cannot run {name}: {e}"))?;
-        // 이쪽의 쓰는 끝을 닫아야 읽기가 끝난다.
-        drop(c);
-        let sink = state.clone();
-        let reading = std::thread::spawn(move || {
-            let mut buf = [0u8; 4096];
-            while let Ok(n @ 1..) = read.read(&mut buf) {
-                let mut s = sink.lock().unwrap();
-                s.log.extend_from_slice(&buf[..n]);
-                let extra = s.log.len().saturating_sub(MAX_LOG);
-                s.log.drain(..extra);
-            }
-        });
-        let status = child.wait().map_err(|e| format!("{name}: {e}"))?;
-        // 패키지가 다시 띄운 서비스가 출력을 물고 있으면 끝나지 않는다: 잠깐만 기다린다.
-        let grace = Instant::now() + Duration::from_secs(1);
-        while !reading.is_finished() && Instant::now() < grace {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+            .stdout(log.try_clone().map_err(cannot)?)
+            .stderr(log)
+            .status()
+            .map_err(cannot)?;
         if status.success() {
             return Ok(());
         }
-        let log = String::from_utf8_lossy(&state.lock().unwrap().log).into_owned();
+        let log = self.log_end();
         Err(format!("{name} failed ({status}): {}", last_lines(&log)))
     }
 
@@ -569,6 +631,7 @@ mod tests {
                 mount: at("mount"),
                 umount: at("umount"),
                 systemd_run: at("systemd-run"),
+                systemctl: at("systemctl"),
                 os_release: at("os-release"),
                 keys: at("keys"),
                 disks: at("by-id"),
@@ -672,6 +735,7 @@ esac"#,
         );
         let calls = g.calls();
         assert!(calls.contains("systemd-run --scope "), "{calls}");
+        assert!(calls.contains(" --unit=orbivisor-patch -- "), "{calls}");
         assert!(calls.contains("--setopt=*.gpgcheck=1") && calls.contains("--exclude=orbivisor*"));
     }
 
@@ -692,6 +756,74 @@ esac"#,
                 "{e}"
             );
         }
+    }
+
+    #[test]
+    fn a_restarted_agent_waits_for_the_installation_it_lost() {
+        let g = Guest::new(ROCKY);
+        g.program(&g.tools.dnf, "true");
+        g.program(&g.tools.rpm, "true");
+        std::fs::create_dir_all(g.tools.work.join("mnt/repos")).unwrap();
+        g.program(&g.tools.umount, "rm -r \"$1\"/*");
+        let flag = g.dir.path().join("active");
+        std::fs::write(&flag, "").unwrap();
+        g.program(&g.tools.systemctl, &format!("test -e '{}'", flag.display()));
+        let p = Patcher::new(g.tools.clone());
+        p.resume();
+        let s = p.status(&json!({})).unwrap();
+        assert_eq!((&s["op"], &s["running"]), (&json!("apply"), &json!(true)));
+        assert!(p.check(&json!({ "disk": false })).is_err());
+        std::fs::remove_file(&flag).unwrap();
+        let s = wait(&p);
+        assert!(s["error"].as_str().unwrap().contains("restarted"), "{s}");
+        assert!(!g.tools.work.join("mnt").exists());
+        // 도는 설치가 없으면 아무 일도 없다.
+        let p = Patcher::new(g.tools.clone());
+        p.resume();
+        assert_eq!(p.status(&json!({})).unwrap()["op"], Value::Null);
+    }
+
+    #[test]
+    fn a_mirror_without_advisories_is_not_called_up_to_date() {
+        let g = Guest::new(ROCKY);
+        g.program(&g.tools.rpm, "true");
+        g.program(
+            &g.tools.dnf,
+            r#"case "$*" in *repoquery*) echo bash;; esac"#,
+        );
+        let p = Patcher::new(g.tools.clone());
+        p.check(&json!({ "disk": false })).unwrap();
+        assert_eq!(wait(&p)["advisories_missing"], json!(true));
+        g.program(
+            &g.tools.dnf,
+            r#"case "$*" in *repoquery*) echo bash;; *--all*) echo "i RLSA-1 Low/Sec. a-1-2.x";; esac"#,
+        );
+        p.check(&json!({ "disk": false })).unwrap();
+        assert_eq!(wait(&p)["advisories_missing"], json!(false));
+    }
+
+    #[test]
+    fn two_disks_with_the_serial_are_refused() {
+        let g = Guest::new(ROCKY);
+        g.program(&g.tools.dnf, "true");
+        std::fs::create_dir(&g.tools.disks).unwrap();
+        for (disk, names) in [
+            (
+                "sda",
+                &["scsi-0_orbivisor-patch", "scsi-S_orbivisor-patch"][..],
+            ),
+            ("sdb", &["virtio-orbivisor-patch"][..]),
+        ] {
+            let disk = g.dir.path().join(disk);
+            std::fs::write(&disk, "").unwrap();
+            for n in names {
+                std::os::unix::fs::symlink(&disk, g.tools.disks.join(n)).unwrap();
+            }
+        }
+        let p = Patcher::new(g.tools.clone());
+        p.check(&json!({ "disk": true })).unwrap();
+        let e = wait(&p)["error"].as_str().unwrap().to_string();
+        assert!(e.starts_with("more than one disk"), "{e}");
     }
 
     #[test]

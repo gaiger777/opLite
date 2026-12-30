@@ -1109,6 +1109,15 @@ pub async fn delete_volume(
             ),
         ));
     }
+    if crate::guest_patches::in_use(&state.cluster).contains(&volume.id) {
+        return Err(ApiError::conflict(
+            "volume_in_use",
+            format!(
+                "volume {:?} is the patch file of a running guest patch task; try again when it finishes",
+                volume.name
+            ),
+        ));
+    }
     let (_, snapshots) = state.cluster.list::<SnapshotSpec>()?;
     if let Some(s) = snapshots
         .iter()

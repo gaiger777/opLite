@@ -315,7 +315,7 @@ impl MockGuestPatch {
                 let text = self.texts.get(section).cloned().unwrap_or_default();
                 let rest = &text.as_bytes()[(*offset).min(text.len())..];
                 // 조각이 여럿이 되게 조금씩 준다.
-                let piece = &rest[..rest.len().min(64)];
+                let piece = &rest[..rest.len().min(1024)];
                 return GuestFileAnswer::PatchText {
                     data: base64::engine::general_purpose::STANDARD.encode(piece),
                     size: text.len(),

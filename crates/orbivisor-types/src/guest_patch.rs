@@ -8,12 +8,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::os_patch::{OsPatchProblem, OsPatchReport, OsPatchScope, plain_names};
-use crate::os_patch_cmd::OsName;
+use crate::os_patch_cmd::{OsName, shown_error};
 
 /// 확인한 글 하나를 받는 한도
 pub const MAX_SECTION: usize = 8 << 20;
-/// 게스트 하나에서 받는 패키지 이름의 수
-pub const MAX_GUEST_NAMES: usize = 5_000;
 const MAX_LOG: usize = 600;
 /// 스냅샷을 두는 날의 한도
 pub const MAX_KEEP_DAYS: u8 = 30;
@@ -92,17 +90,14 @@ pub struct GuestPatchStatus {
     pub manager: Option<String>,
     pub os: Option<String>,
     pub advisories_missing: bool,
+    /// 붙인 패치 파일을 만든 시각
+    pub source_made: Option<String>,
     pub reboot_required: bool,
 }
 
-/// 게스트가 준 글: 끝에서 [`MAX_LOG`]자, 줄 바꿈 말고는 제어 문자 없이
+/// 게스트가 준 글: 끝에서 [`MAX_LOG`]자, 저장소의 계정과 제어 문자 없이
 fn guest_text(s: &str) -> String {
-    let clean: Vec<char> = (s.trim().chars())
-        .filter(|c| *c == '\n' || !c.is_control())
-        .collect();
-    clean[clean.len().saturating_sub(MAX_LOG)..]
-        .iter()
-        .collect()
+    shown_error(s, MAX_LOG)
 }
 
 impl GuestPatchStatus {
@@ -121,6 +116,7 @@ impl GuestPatchStatus {
             manager: one_of("manager", &["dnf", "apt"]),
             os: text("os").filter(|s| OsName::from_slug(s).is_some()),
             advisories_missing: on("advisories_missing"),
+            source_made: text("source_made").filter(|s| s.len() <= 32),
             reboot_required: on("reboot_required"),
         }
     }
@@ -140,19 +136,19 @@ impl GuestPatchStatus {
         texts: &BTreeMap<&str, String>,
         source: Option<Uuid>,
         now: u64,
-    ) -> (OsPatchReport, Vec<String>) {
+    ) -> Result<(OsPatchReport, Vec<String>), String> {
         let text = |name: &str| texts.get(name).map_or("", String::as_str);
         let mut report = if self.manager.as_deref() == Some("dnf") {
-            OsPatchReport::from_dnf(text("info"), text("list"), text("upgrades"), now)
+            OsPatchReport::from_dnf(text("info"), text("list"), text("upgrades"), now)?
         } else {
             OsPatchReport::from_apt(text("simulated"), now)
         };
         report.reboot_required = self.reboot_required;
         report.os = self.os.clone();
         report.source = source;
+        report.source_made = self.source_made.clone().filter(|_| source.is_some());
         report.advisories_missing = self.advisories_missing;
-        let names = plain_names(text("names").lines().take(MAX_GUEST_NAMES));
-        (report, names)
+        Ok((report, plain_names(text("names").lines())))
     }
 }
 
@@ -204,7 +200,7 @@ mod tests {
             ("upgrades", "kernel-core\nbash\norbivisor-agent\n".into()),
             ("names", "bash\n$(reboot)\nkernel-core\n".into()),
         ]);
-        let (r, names) = s.report(&texts, None, 9);
+        let (r, names) = s.report(&texts, None, 9).unwrap();
         assert_eq!(
             (r.counts.critical, r.updates, r.checked_at),
             (1, 2, Some(9))

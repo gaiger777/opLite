@@ -13,6 +13,8 @@ use crate::os_patch_cmd::{AptUpdate, apt_updates};
 
 /// 한 보고에 담는 공지 수. 넘으면 심각한 것부터 담고 `truncated`가 true다.
 pub const MAX_ADVISORIES: usize = 100;
+/// 읽는 공지 수. 게스트가 준 목록이 끝없이 길 수 있다.
+const MAX_PARSED: usize = 5_000;
 /// 공지 하나에 담는 CVE·패키지 수(넘친 수는 `*_total`로 안다)
 pub const MAX_ITEMS: usize = 12;
 const MAX_TEXT: usize = 160;
@@ -49,11 +51,11 @@ pub struct OsPatchSettings {
     pub source: Option<Uuid>,
 }
 
-/// 한 서버에서 받는 패키지 이름의 수
-pub const MAX_NAMES: usize = 20_000;
+/// 한 서버에서 받는 패키지 이름의 수. 겹침을 없앤 뒤에 센다.
+pub const MAX_NAMES: usize = 10_000;
 
-/// 패키지 이름만 고른다(정렬·겹침 없음). 이름은 셸 스크립트에 실리고 게스트가 준 것일 수도 있으므로 이름 꼴이 아니면 버린다. Orbivisor
-/// 자신과 rpm의 키 항목은 뺀다.
+/// 패키지 이름만 고른다(정렬·겹침 없음, 서버 하나의 것). 이름은 셸 스크립트에 실리고 게스트가 준 것일 수도 있으므로 이름 꼴이 아니면 버린다.
+/// Orbivisor 자신과 rpm의 키 항목은 뺀다.
 pub fn plain_names<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
     let ok = |n: &&str| {
         n.len() <= 128
@@ -63,8 +65,10 @@ pub fn plain_names<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
             && !n.starts_with("orbivisor")
             && *n != "gpg-pubkey"
     };
-    let names: BTreeSet<&str> = names.map(str::trim).filter(ok).take(MAX_NAMES).collect();
-    names.into_iter().map(str::to_string).collect()
+    let names: BTreeSet<&str> = names.map(str::trim).filter(ok).collect();
+    (names.into_iter().take(MAX_NAMES))
+        .map(str::to_string)
+        .collect()
 }
 
 /// 확인하지 못한 까닭
@@ -224,7 +228,11 @@ pub struct OsPatchReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub source: Option<Uuid>,
-    /// 쓴 원본에 보안 공지가 없다(배포판의 설치 DVD). 취약점 수를 모르고, 모든 패키지를 올리는 것만 된다.
+    /// 그 패치 파일을 만든 시각(`2026-12-31T04:00:00Z`). 그 뒤에 나온 공지는 알 수 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub source_made: Option<String>,
+    /// 쓴 원본에 보안 공지가 없다(배포판의 설치 DVD, 공지 정보가 없는 사내 미러). 취약점 수를 모르고, 모든 패키지를 올리는 것만 된다.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub advisories_missing: bool,
@@ -276,9 +284,21 @@ impl OsPatchReport {
     }
 
     /// `updateinfo info`·`updateinfo list`·`repoquery --upgrades`의 출력으로
-    pub fn from_dnf(info: &str, list: &str, upgrades: &str, now: u64) -> Self {
+    ///
+    /// 목록이 있는데 하나도 읽지 못하면 오류다: 공지가 없는 것으로 보이면 안 된다.
+    pub fn from_dnf(info: &str, list: &str, upgrades: &str, now: u64) -> Result<Self, String> {
+        let found = parse_dnf(info, list);
+        if found.0.is_empty()
+            && let Some(line) =
+                (list.lines()).find(|l| l.split_whitespace().any(|w| nevra(w).is_some()))
+        {
+            return Err(format!(
+                "cannot read the advisory list of dnf: {}",
+                clean(line)
+            ));
+        }
         let all = upgrades.lines().map(str::trim).filter(|l| !l.is_empty());
-        Self::assembled(PackageManager::Dnf, parse_dnf(info, list), all, now)
+        Ok(Self::assembled(PackageManager::Dnf, found, all, now))
     }
 
     /// `apt-get -s dist-upgrade`의 출력으로
@@ -402,6 +422,9 @@ pub fn parse_dnf(info: &str, list: &str) -> (Vec<OsAdvisory>, u32) {
         let (Some(sev), Some((name, fixed))) = (kind.strip_suffix("/Sec."), nevra(pkg)) else {
             continue;
         };
+        if found.len() >= MAX_PARSED && !found.contains_key(id) {
+            continue;
+        }
         let a = found.entry(id).or_insert_with(|| OsAdvisory {
             id: clean(id),
             severity: severity(sev),
@@ -558,6 +581,36 @@ mod tests {
         assert!(r.truncated);
         assert_eq!(r.advisories[0].packages[0].name, "a[31mb");
         assert_eq!(clean(&"가".repeat(1000)).chars().count(), MAX_TEXT);
+    }
+
+    #[test]
+    fn a_list_in_an_unknown_format_is_an_error_and_a_long_one_is_cut() {
+        let e = OsPatchReport::from_dnf(
+            "",
+            "FEDORA-1 security Important a-1-2.fc99.x86_64 x\n",
+            "a\n",
+            1,
+        );
+        assert!(e.unwrap_err().starts_with("cannot read the advisory list"));
+        for empty in ["", "Updating Subscription Management repositories.\n"] {
+            let r = OsPatchReport::from_dnf("", empty, "a\n", 1).unwrap();
+            assert_eq!((r.counts.total(), r.updates), (0, 1));
+        }
+        let long: String = (0..MAX_PARSED + 50)
+            .map(|i| format!("X-{i} Low/Sec. a-1-2.noarch\n"))
+            .collect();
+        assert_eq!(parse_dnf("", &long).0.len(), MAX_PARSED);
+    }
+
+    #[test]
+    fn repeated_names_do_not_push_out_others() {
+        let many = std::iter::repeat_n("aaa", MAX_NAMES + 5).chain(["openssl"]);
+        assert_eq!(plain_names(many), ["aaa", "openssl"]);
+        let junk: Vec<String> = (0..MAX_NAMES + 5).map(|i| format!("a{i}")).collect();
+        assert_eq!(
+            plain_names(junk.iter().map(String::as_str)).len(),
+            MAX_NAMES
+        );
     }
 
     #[test]

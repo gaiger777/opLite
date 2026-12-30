@@ -493,6 +493,8 @@ pub async fn update_guest_tools(
     if !has_channel(&vm) {
         return Err(no_channel(&vm));
     }
+    // 에이전트를 다시 시작하면 하던 패치의 결과를 잃는다.
+    crate::snapshots::check_no_snapshot_task(&state, &vm)?;
     let plan = agent_update(&state, vm.id, node, true)
         .await
         .map_err(|e| agent_error(&vm, e))?;

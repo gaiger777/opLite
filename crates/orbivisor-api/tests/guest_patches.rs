@@ -58,6 +58,7 @@ fn quick() -> GuestPatchConfig {
     GuestPatchConfig {
         poll: Duration::from_millis(10),
         silence: Duration::from_millis(300),
+        check: Duration::from_secs(20),
         limit: Duration::from_secs(20),
         boot: Duration::from_secs(10),
         unplug: Duration::from_millis(50),
@@ -214,7 +215,7 @@ async fn a_check_records_the_counts_and_keeps_the_list_on_the_node() {
         text.contains("<<'NAMES'\n- bash\n- kernel-core\nNAMES\n"),
         "{text}"
     );
-    assert!(text.contains("GUESTS='1'") && text.contains("SERVERS=''"));
+    assert!(text.contains("GUESTS='1'") && text.contains("SERVERS='0'"));
 
     // 읽기만 하는 사용자는 목록은 보지만 확인을 시키지 못한다.
     let viewer = env.user("v", "viewer").await;
@@ -323,6 +324,91 @@ async fn a_failed_install_keeps_the_snapshot_and_names_it() {
     );
     assert!(!s.labels.contains_key("orbivisor.io/delete-after"));
     assert_eq!(disk_calls(&env).last(), Some(&"remove"));
+}
+
+/// 설치는 됐는데 다시 확인하지 못한 것은 실패가 아니다.
+#[tokio::test]
+async fn an_install_that_cannot_be_checked_again_still_succeeded() {
+    let (env, admin, _) = env().await;
+    let id = running_vm(&env, &admin, "web").await;
+    let mut patch = rocky();
+    patch.fail = BTreeMap::from([("check".into(), "Error: Curl error".into())]);
+    give(&env, id, Some(patch));
+    let body = json!({ "vms": ["web"], "snapshot_days": 0 });
+    let done = run(&admin, PATCH, body).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    let note = done["status"]["error"].as_str().unwrap();
+    assert!(note.contains("could not be checked again"), "{note}");
+    assert!(note.contains("restart the VM"), "{note}");
+}
+
+/// 설치하는 동안 orbivisord가 다시 시작하면: 게스트가 끝낼 때까지 패치 디스크를 떼지 않고 VM도 놓지 않는다.
+#[tokio::test]
+async fn an_interrupted_install_keeps_the_disk_until_the_guest_ends() {
+    let (mut env, admin, patches) = env().await;
+    let id = running_vm(&env, &admin, "web").await;
+    let mut stuck = rocky();
+    stuck.stuck = true;
+    give(&env, id, Some(stuck));
+    iso(&env).await;
+    let body = json!({ "vms": ["web"], "source": "patch.iso", "snapshot_days": 0 });
+    let (_, task) = admin.post(PATCH, body).await;
+    let applying = |env: &Env| {
+        let ops = env.hv.guest_fs(id).unwrap().ops;
+        ops.iter().any(|o| o.starts_with("orbivisor-patch-apply"))
+    };
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !applying(&env) {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // 쓰는 동안에는 파일도 지우지 못한다.
+    let (status, body) = admin.delete("/volumes/patch.iso").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "volume_in_use");
+
+    env.stop_runner().await;
+    env.start_runner_config(Arc::new(FakeStorage::default()), |c| {
+        c.guest_patches = Some(patches);
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(disk_calls(&env).last(), Some(&"add"));
+    let (status, body) = admin.post("/vms/web/actions/stop", Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    give(&env, id, Some(rocky()));
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "failed", "{done}");
+    assert_eq!(disk_calls(&env).last(), Some(&"remove"));
+}
+
+/// 같은 로드 밸런서의 VM은 요청을 나누어 보내도 함께 패치하지 않는다.
+#[tokio::test]
+async fn vms_of_one_balancer_wait_for_each_other() {
+    let (env, admin, _) = env().await;
+    let mut members = Vec::new();
+    for name in ["a", "b"] {
+        let id = running_vm(&env, &admin, name).await;
+        let mut stuck = rocky();
+        stuck.stuck = true;
+        give(&env, id, Some(stuck));
+        members.push(json!({ "vm": id, "mac": "52:54:00:00:00:01", "port": 80 }));
+    }
+    let spec: orbivisor_types::load_balancer::LoadBalancerSpec = serde_json::from_value(json!({
+        "network": "net", "listeners": [{ "protocol": "tcp", "port": 80, "members": members }]
+    }))
+    .unwrap();
+    env.cluster
+        .create(&Resource::new("front", spec))
+        .await
+        .unwrap();
+    let body = |vm: &str| json!({ "vms": [vm], "snapshot_days": 0 });
+    let (status, task) = admin.post(PATCH, body("a")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let (status, refused) = admin.post(PATCH, body("b")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["code"], "vm_busy");
+    assert!(refused.to_string().contains("load balancer"), "{refused}");
 }
 
 /// 까닭마다 상태에 남고, 에이전트가 못 하면 스냅샷도 만들지 않는다.

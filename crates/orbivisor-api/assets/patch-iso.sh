@@ -28,8 +28,9 @@ trap 'exit 1' HUP INT TERM
 iso=$work/iso
 mkdir -p "$iso/repos"
 names | sed -n 's/^- //p' | sort -u > "$work/names"
-say "Servers: ${SERVERS:-none}, guest VMs: $GUESTS ($(grep -c . "$work/names") installed packages)"
-[ -z "$SKIPPED" ] || say "warning: these servers did not answer and are not included: $SKIPPED"
+say "Servers: $SERVERS, guest VMs: $GUESTS ($(grep -c . "$work/names") installed packages)"
+[ "$SKIPPED" = 0 ] || say "warning: $SKIPPED servers did not answer and are not included. Download this file again when they are online."
+[ "$CUT" = 0 ] || say "warning: the guest VMs reported too many package names; some are not included"
 
 make_dnf() {
     dnf -q -y install dnf-plugins-core createrepo_c xorriso || die "cannot install the tools"

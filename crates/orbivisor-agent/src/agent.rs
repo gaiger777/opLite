@@ -155,6 +155,12 @@ impl Agent {
         }
     }
 
+    /// 앞의 에이전트가 시작한 패치 설치가 아직 돌면 이어서 지켜본다.
+    #[cfg(unix)]
+    pub fn resume_patch(&self) {
+        self.patcher.resume();
+    }
+
     /// 연결 하나를 끝(EOF)까지 돈다. 한 번에 명령 하나. 쓰기 실패면 오류.
     pub fn serve<S: Read + Write>(&mut self, mut port: S) -> std::io::Result<()> {
         let mut reader = LineReader::default();

@@ -16,7 +16,7 @@ use orbivisor_peer::{Peers, UpdateBundleFileRequest};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::os_patch_cmd::{
     OsName, Repos, apt_keyring, apt_source_args, apt_sources, dnf_source_args, find_repos,
-    has_advisories, mount_args, rpm_keys,
+    has_advisories, made_at, mount_args, rpm_keys,
 };
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use orbivisor_types::storage::{
@@ -115,6 +115,8 @@ pub(crate) struct Source {
     /// 저장소 대신 이것만 쓰게 하는 패키지 관리자의 인자
     pub args: Vec<String>,
     pub advisories: bool,
+    /// 파일을 만든 시각
+    pub made: Option<String>,
 }
 
 impl PatchFiles {
@@ -208,8 +210,10 @@ impl PatchFiles {
     }
 
     async fn repositories(&self, at: &Path, os: &OsName) -> Result<Source, String> {
+        let made = made_at(at);
         match find_repos(at, os)? {
             Repos::Dnf(dirs) => Ok(Source {
+                made,
                 advisories: has_advisories(&dirs),
                 args: dnf_source_args(&dirs, &rpm_keys(&self.keys)),
             }),
@@ -227,6 +231,7 @@ impl PatchFiles {
                     .await
                     .map_err(|e| format!("cannot prepare the patch file: {e}"))?;
                 Ok(Source {
+                    made,
                     args: apt_source_args(&sources, &lists),
                     // 보안 저장소의 이름으로 안다.
                     advisories: repos.iter().any(|r| r.release.ends_with("-security")),

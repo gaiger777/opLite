@@ -16,6 +16,8 @@ use super::{Ctx, reboot};
 use crate::guest_patches::GuestPatches;
 
 const STAGES: u64 = 4;
+/// VM을 끄고 켜는 한도. 게스트가 끄라는 말을 듣지 않으면 드라이버가 먼저 끊으므로 이보다 오래 걸리지 않는다.
+const RESTART: std::time::Duration = std::time::Duration::from_secs(1800);
 
 fn patches(ctx: &Ctx) -> Result<Arc<GuestPatches>, String> {
     let patches = ctx.config.guest_patches.clone();
@@ -50,17 +52,14 @@ pub(super) async fn install(
     }
     let done = async {
         stage("installing patches", 1).await;
-        let report = patches.install(&vm, install).await;
-        let report = report.map_err(|f| f.message)?;
-        let left = report.counts.urgent();
-        if left > 0 {
-            notes.push(format!(
-                "{left} critical or important security advisories are still not installed"
-            ));
-        }
-        if report.reboot_required && install.reboot {
+        let installed = patches.install(&vm, install).await;
+        let installed = installed.map_err(|f| f.message)?;
+        notes.extend(installed.notes);
+        if installed.reboot_required && install.reboot {
             stage("restarting the VM", 2).await;
-            reboot(ctx, task).await?;
+            tokio::time::timeout(RESTART, reboot(ctx, task))
+                .await
+                .map_err(|_| "the patches were installed, but the VM did not restart in time")??;
             stage("waiting for the guest", 3).await;
             let booted = patches.booted(vm.id, &before.boot_id).await;
             if !booted.map_err(|f| f.message)? {
@@ -68,7 +67,7 @@ pub(super) async fn install(
                     "the VM did not start with the new kernel; check its boot settings".into(),
                 );
             }
-        } else if report.reboot_required {
+        } else if installed.reboot_required {
             notes.push("restart the VM to finish applying the patches".into());
         }
         Ok::<_, String>(())
@@ -126,10 +125,10 @@ async fn snapshot(ctx: &Ctx, vm: &Vm) -> Result<(Uuid, String, Option<String>), 
     }
 }
 
-/// 끊긴 Task가 남긴 패치 디스크를 뗀다.
+/// 끊긴 Task가 시킨 일이 게스트에서 끝나기를 기다리고 패치 디스크를 뗀다.
 pub(super) async fn settle(ctx: &Ctx, vm: Uuid) {
     if let Ok(p) = patches(ctx)
-        && let Err(e) = p.detach(vm).await
+        && let Err(e) = p.settle(vm).await
     {
         tracing::warn!(%vm, error = %e, "a patch disk stays attached");
     }

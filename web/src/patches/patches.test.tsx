@@ -165,7 +165,14 @@ it("names the OS and picks the most urgent step", () => {
   expect(nextStep([node("a", report({ reboot_required: true }))], [])).toBe("rebootNodes");
   expect(nextStep([node("a", report())], [vm("x", report({}, { low: 1 }))])).toBe("vms");
   expect(nextStep([node("a")], [])).toBe("waiting");
+  expect(nextStep([node("a", report({ advisories_missing: true }))], [])).toBe("noAdvisories");
   expect(nextStep([node("a", report())], [vm("x", report())])).toBe("done");
+});
+
+it("says how old the patch file is", async () => {
+  serve({ nodes: [node("node-a", report({ source: "i1", source_made: "2026-12-01T00:00:00Z" }))] });
+  renderPage(<PatchesPage />, { path: "/patches" });
+  expect(await screen.findByText("Based on a patch file made on 2026-12-01")).toBeInTheDocument();
 });
 
 it("counts a VM that stops on any node as stopping", () => {
@@ -353,7 +360,7 @@ it("follows a scheduled run and says so when an older node is in the cluster", a
   const { unmount } = renderPage(<PatchesPage />, { path: "/patches" });
   expect(await screen.findByText("Scheduled")).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "Patch nodes" })).toHaveAccessibleDescription(
-    "A cluster upgrade is running",
+    "An upgrade is scheduled. Cancel the schedule first",
   );
   unmount();
   serve({

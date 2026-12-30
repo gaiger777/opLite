@@ -1,10 +1,12 @@
 //! 노드 OS의 보안 패치(계획 199): 하루 한 번과 요청 때 배포판의 보안 공지를 확인해 노드 `status.os_patches`에 쓰고, 클러스터
 //! 업그레이드(`packages: os`)의 Task `node-os-patch`가 패치를 설치한다.
 //!
-//! 믿는 것은 배포판의 패키지 서명뿐이다. dnf는 어느 저장소든 `gpgcheck=1`로 돌리고(저장소 설정이 꺼 두었어도), 키는 노드에 이미
-//! 설치된 것만 쓴다. Orbivisor 자신의 패키지는 업데이트 파일의 몫이라 뺀다.
+//! 믿는 것은 배포판의 패키지 서명뿐이다. dnf는 어느 저장소든 `gpgcheck=1`로 돌린다(저장소 설정이 꺼 두었어도). 키는 노드의 저장소 설정이
+//! 정한 것(패치 파일이면 노드에 이미 있는 배포판의 키)이다. Orbivisor 자신의 패키지는 업데이트 파일의 몫이라 뺀다.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,13 +18,14 @@ use orbivisor_cluster::types::NodeId;
 use orbivisor_peer::OsPackagesReply;
 use orbivisor_types::node::{Node, NodeSpec, OS_PATCHING};
 use orbivisor_types::os_patch::{
-    OsPatchProblem, OsPatchReport, OsPatchScope, PackageManager, parse_apt, plain_names,
+    MAX_NAMES, OsPatchProblem, OsPatchReport, OsPatchScope, PackageManager, parse_apt, plain_names,
 };
 use orbivisor_types::os_patch_cmd::{self as cmd, OsName};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::vm::VmSpec;
 use serde::Deserialize;
+use tokio::io::AsyncReadExt;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -41,6 +44,12 @@ use crate::updates::{Updates, change_status, other_upgrade, sh_quote, tail};
 /// 확인 명령 하나의 한도. 저장소 목록을 새로 받을 때 가장 오래 걸린다.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(600);
 const ERROR_LINES: usize = 5;
+/// 상태와 Task에 남기는 오류의 길이
+const MAX_ERROR: usize = 1_000;
+/// 확인 명령 하나의 출력에서 담는 양
+const MAX_OUTPUT: u64 = 32 << 20;
+/// 스크립트에 싣는 게스트 패키지 이름의 수
+const MAX_GUEST_NAMES: usize = 50_000;
 /// 고른 패치 파일이 바뀌었는지 보는 간격
 const SOURCE_POLL: Duration = Duration::from_secs(5);
 /// 결과를 쓰지 못했을 때 쉬는 시간
@@ -83,17 +92,34 @@ impl OsPatchConfig {
     }
 
     async fn run(&self, program: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-        let run = tokio::process::Command::new(program)
+        let cannot = |e: std::io::Error| format!("cannot run {}: {e}", program.display());
+        let mut child = tokio::process::Command::new(program)
             .args(args)
             .env("LANG", "C")
             .env("LC_ALL", "C")
-            .stdin(std::process::Stdio::null())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .kill_on_drop(true)
-            .output();
-        tokio::time::timeout(CHECK_TIMEOUT, run)
+            .spawn()
+            .map_err(cannot)?;
+        // orbivisord는 OOM killer가 고르지 않게 되어 있고 자식은 그것을 물려받는다. 메모리가 모자라면 VM보다 먼저 끝나게 한다.
+        if let Some(pid) = child.id() {
+            let _ = std::fs::write(format!("/proc/{pid}/oom_score_adj"), "500");
+        }
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        let ended = async { tokio::join!(child.wait(), gather(stdout), gather(stderr)) };
+        let (status, stdout, stderr) = tokio::time::timeout(CHECK_TIMEOUT, ended)
             .await
-            .map_err(|_| format!("{} did not finish in time", program.display()))?
-            .map_err(|e| format!("cannot run {}: {e}", program.display()))
+            .map_err(|_| format!("{} did not finish in time", program.display()))?;
+        if stdout.len() as u64 >= MAX_OUTPUT {
+            return Err(format!("{} printed too much", program.display()));
+        }
+        Ok(std::process::Output {
+            status: status.map_err(cannot)?,
+            stdout,
+            stderr,
+        })
     }
 
     /// 성공한 명령의 표준 출력
@@ -120,6 +146,21 @@ impl OsPatchConfig {
         };
         Ok(plain_names(text.lines()))
     }
+}
+
+/// 끝까지 읽되 [`MAX_OUTPUT`]까지만 담는다.
+async fn gather(from: Option<impl tokio::io::AsyncRead + Unpin>) -> Vec<u8> {
+    let mut out = Vec::new();
+    if let Some(mut from) = from {
+        let _ = (&mut from).take(MAX_OUTPUT).read_to_end(&mut out).await;
+        let _ = tokio::io::copy(&mut from, &mut tokio::io::sink()).await;
+    }
+    out
+}
+
+/// 상태와 Task에 적을 오류. 저장소 주소의 계정은 가린다: 노드를 볼 수 있는 누구나 읽는다.
+fn shown(e: &str) -> String {
+    cmd::shown_error(e, MAX_ERROR)
 }
 
 /// 이 노드의 OS 패치. 확인은 한 번에 하나만 돈다.
@@ -210,7 +251,10 @@ impl OsPatches {
                     PackageManager::Apt => self.check_apt(args).await,
                 };
                 (found.map(|mut r| {
-                    r.advisories_missing = source.is_some_and(|s| !s.advisories);
+                    if let Some(s) = source {
+                        r.advisories_missing |= !s.advisories;
+                        r.source_made = s.made;
+                    }
                     r
                 }))
                 .map_err(|e| (OsPatchProblem::of(&e), e))
@@ -221,7 +265,7 @@ impl OsPatches {
             checked_at: Some(now()),
             manager: Some(manager),
             problem: Some(problem),
-            error: Some(e),
+            error: Some(shown(&e)),
             ..OsPatchReport::default()
         });
         report.source = chosen;
@@ -235,7 +279,13 @@ impl OsPatches {
         let list = self.from(dnf, source, cmd::DNF_LIST).await?;
         let info = self.from(dnf, source, cmd::DNF_INFO).await?;
         let all = self.from(dnf, source, cmd::DNF_UPGRADES).await?;
-        Ok(OsPatchReport::from_dnf(&info, &list, &all, now()))
+        let mut report = OsPatchReport::from_dnf(&info, &list, &all, now())?;
+        // 공지 정보가 없는 저장소(사내 미러)를 "공지 없음"으로 보이지 않는다.
+        if cmd::dnf_without_advisories(&list, &all) {
+            let any = self.from(dnf, source, cmd::DNF_ANY).await?;
+            report.advisories_missing = any.trim().is_empty();
+        }
+        Ok(report)
     }
 
     async fn check_apt(&self, source: &[String]) -> Result<OsPatchReport, String> {
@@ -286,11 +336,10 @@ impl OsPatches {
         Ok(error)
     }
 
-    /// 지난 확인이 지금 고른 것과 다른 원본으로 한 것인지
+    /// 지난 확인이 지금 고른 것과 다른 원본으로 한 것인지. 결과가 없어진 것(섞인 버전에서 옛 노드가 상태를 다시 썼다)도 새로 확인한다.
     fn source_changed(&self, cluster: &Cluster, node: Uuid) -> bool {
         let node = cluster.get::<NodeSpec>(node).ok().flatten();
-        let report = node.and_then(|n| n.status.os_patches);
-        report.is_some_and(|r| r.source != self.chosen())
+        node.is_some_and(|n| (n.status.os_patches).is_none_or(|r| r.source != self.chosen()))
     }
 
     /// 켠 직후: 재부팅이 필요한지만 다시 보고 쓴다(업그레이드의 건강 확인이 새 커널로 켜졌는지 본다).
@@ -330,7 +379,7 @@ impl OsPatches {
                 .run_bundle(task, resume, self.install_script(scope))
                 .await;
             self.close().await;
-            ran?;
+            ran.map_err(|e| shown(&e))?;
         }
         // 재부팅이 필요한지를 쓰지 못하면 업그레이드가 재부팅하지 않고 지나간다: 실패로 알린다.
         if let Some(e) = self.refresh(cluster, node).await? {
@@ -517,7 +566,7 @@ const SCRIPT: &str = include_str!("../assets/patch-iso.sh");
 
 /// 폐쇄망에 가져갈 패치 파일(ISO)을 만드는 셸 스크립트. 인터넷이 되는, 같은 OS의 PC에서 실행하면 그 OS를 쓰는 노드들에 설치된
 /// 패키지의 최신 버전과 보안 공지를 배포판의 저장소에서 받아 ISO 하나로 묶는다. 그 ISO를 ISO 저장소에 올리고 설정 `os_patches.source`로
-/// 고른다. 이 OS의 게스트에 설치된 패키지도 담는다(지난 확인 때의 이름). 답하지 못한 노드는 스크립트의 `SKIPPED`에 적는다. 이 OS를 쓰는 노드도 게스트도 없으면 404, 아무 노드도 답하지 않으면 503.
+/// 고른다. 이 OS의 게스트에 설치된 패키지도 담는다(지난 확인 때의 이름). 답하지 못한 노드의 수는 스크립트의 `SKIPPED`에 적는다(이름은 적지 않는다 — 밖으로 가져가는 파일이다). 이 OS를 쓰는 노드도 게스트도 없으면 404, 아무 노드도 답하지 않으면 503.
 #[utoipa::path(get, path = "/os-patches/script", tag = "nodes", params(PatchScriptQuery),
     responses((status = 200, content_type = "text/x-shellscript", description = "a POSIX shell script", body = String),
         (status = "4XX", body = crate::error::ErrorBody), (status = 503, body = crate::error::ErrorBody)))]
@@ -537,50 +586,50 @@ pub async fn get_patch_script(
         r.and_then(|r| r.manager)
     };
     // 이 OS를 쓰는 노드와, 이 OS의 게스트가 도는 노드
-    let mut managers: std::collections::HashMap<Uuid, PackageManager> = (nodes.iter())
+    let hosts: Vec<(Uuid, PackageManager)> = (nodes.iter())
         .filter_map(|n| Some((n.id, manager_of(&n.status.os_patches)?)))
         .collect();
-    for vm in state.cluster.list::<VmSpec>()?.1 {
-        if let (Some(node), Some(m)) = (vm.status.node, manager_of(&vm.status.os_patches)) {
-            managers.insert(node, m);
-        }
-    }
-    nodes.retain(|n| managers.contains_key(&n.id));
-    let Some(manager) = managers.values().next().copied() else {
+    let vms = state.cluster.list::<VmSpec>()?.1;
+    let guests: Vec<(Uuid, PackageManager)> = (vms.iter())
+        .filter_map(|vm| Some((vm.status.node?, manager_of(&vm.status.os_patches)?)))
+        .collect();
+    let both = || hosts.iter().chain(&guests);
+    nodes.retain(|n| both().any(|(id, _)| *id == n.id));
+    // 노드가 아는 것이 먼저다. 게스트는 거짓을 말할 수 있으므로 가장 많은 것을 쓴다.
+    let votes = |m: PackageManager| guests.iter().filter(|(_, g)| *g == m).count();
+    let most = if votes(PackageManager::Apt) > votes(PackageManager::Dnf) {
+        PackageManager::Apt
+    } else {
+        PackageManager::Dnf
+    };
+    let Some(manager) = both().next().map(|_| hosts.first().map_or(most, |h| h.1)) else {
         return Err(ApiError::not_found(format!(
             "no node and no guest is known to run {}",
             query.os
         )));
     };
-    let (mut names, mut asked, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
-    let mut guests = 0;
+    let mut got = Collected::default();
     let asks = nodes.into_iter().map(|node| {
         let (state, os) = (state.clone(), query.os.clone());
         async move { (node.name.clone(), node_names(&state, &node, &os).await) }
     });
-    for (node, got) in futures_util::future::join_all(asks).await {
-        match got {
-            Ok(reply) => {
-                names.extend(reply.names);
-                guests += reply.guests;
-                if reply.host {
-                    asked.push(node);
-                }
-            }
+    for (node, reply) in futures_util::future::join_all(asks).await {
+        match reply {
+            Ok(r) => got.add(&r),
             Err(e) => {
                 tracing::warn!(node, error = %e, "cannot list the packages of a node");
-                skipped.push(node);
+                got.skipped += 1;
             }
         }
     }
-    if names.is_empty() {
+    if got.names.is_empty() && got.guest_names.is_empty() {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "node_unreachable",
             format!("no node that runs {} answered", query.os),
         ));
     }
-    let text = script(&os, manager, &names, &asked, guests, &skipped);
+    let text = script(&os, manager, &got);
     let name = format!("attachment; filename=\"orbivisor-patch-{}.sh\"", os.slug());
     let headers = [
         (
@@ -611,37 +660,58 @@ async fn node_names(state: &AppState, node: &Node, os: &str) -> Result<OsPackage
     names.map_err(|s| s.message().to_string())
 }
 
-/// 값과 이름을 앞에 붙인 스크립트. 이름은 여기서 다시 거른다(다른 노드가 준 것이다).
-fn script(
-    os: &OsName,
-    manager: PackageManager,
-    names: &[String],
-    asked: &[String],
+/// 노드들이 답한 패키지 이름
+#[derive(Debug, Default)]
+struct Collected {
+    names: BTreeSet<String>,
+    guest_names: BTreeSet<String>,
+    /// 이름이 든 노드와 게스트의 수, 답하지 못한 노드의 수
+    servers: u32,
     guests: u32,
-    skipped: &[String],
-) -> String {
-    let list = |names: &[String]| plain_names(names.iter().map(String::as_str));
+    skipped: u32,
+}
+
+impl Collected {
+    /// 이름은 여기서 다시 거른다(다른 노드가 준 것이다).
+    fn add(&mut self, r: &OsPackagesReply) {
+        self.names
+            .extend(plain_names(r.names.iter().map(String::as_str)));
+        for part in r.guest_names.chunks(MAX_NAMES) {
+            self.guest_names
+                .extend(plain_names(part.iter().map(String::as_str)));
+        }
+        self.servers += u32::from(!r.names.is_empty());
+        self.guests += r.guests;
+    }
+}
+
+/// 값과 이름을 앞에 붙인 스크립트. 노드의 것은 다 담고, 게스트의 것은 [`MAX_GUEST_NAMES`]개까지 담는다. 넘치면 스크립트가 알린다.
+fn script(os: &OsName, manager: PackageManager, got: &Collected) -> String {
     let manager = match manager {
         PackageManager::Dnf => "dnf",
         PackageManager::Apt => "apt",
     };
+    let more: Vec<&String> = got.guest_names.difference(&got.names).collect();
+    let cut = u8::from(more.len() > MAX_GUEST_NAMES);
     let mut out = format!(
-        "#!/bin/sh\n# Orbivisor: makes the OS patch file for {} {} ({}).\n\
+        "#!/bin/sh\n# Orbivisor: makes the OS patch file for {id} {major} ({arch}).\n\
          # Run it as root on a PC that has internet access and runs the same OS.\n\
-         OS_ID='{}'\nOS_MAJOR='{}'\nARCH='{}'\nMANAGER='{manager}'\nSERVERS='{}'\nGUESTS='{guests}'\nSKIPPED='{}'\n\
+         OS_ID='{id}'\nOS_MAJOR='{major}'\nARCH='{arch}'\nMANAGER='{manager}'\nSERVERS='{}'\nGUESTS='{}'\nSKIPPED='{}'\nCUT='{cut}'\n\
          names() {{ cat <<'NAMES'\n",
-        os.id,
-        os.major,
-        os.arch,
-        os.id,
-        os.major,
-        os.arch,
-        list(asked).join(" "),
-        list(skipped).join(" "),
+        got.servers,
+        got.guests,
+        got.skipped,
+        id = os.id,
+        major = os.major,
+        arch = os.arch,
     );
-    for name in list(names) {
+    for name in got
+        .names
+        .iter()
+        .chain(more.into_iter().take(MAX_GUEST_NAMES))
+    {
         out.push_str("- ");
-        out.push_str(&name);
+        out.push_str(name);
         out.push('\n');
     }
     out.push_str("NAMES\n}\n\n");
@@ -694,15 +764,30 @@ mod tests {
     #[test]
     fn the_script_carries_only_plain_names() {
         let os = OsName::from_slug("rocky-10-x86_64").unwrap();
-        let names = ["openssl", "NAMES", "$(reboot)", "bash"].map(String::from);
-        let asked = ["node1".into(), "n'2".into()];
-        let s = script(&os, PackageManager::Dnf, &names, &asked, 3, &[]);
+        let reply = |names: &[&str], guest_names: &[&str]| OsPackagesReply {
+            names: names.iter().map(|n| n.to_string()).collect(),
+            guest_names: guest_names.iter().map(|n| n.to_string()).collect(),
+            guests: 3,
+        };
+        let mut got = Collected::default();
+        got.add(&reply(
+            &["openssl", "NAMES", "$(reboot)", "bash"],
+            &["bash", "a b", "vim"],
+        ));
+        let s = script(&os, PackageManager::Dnf, &got);
         assert!(s.starts_with("#!/bin/sh\n"));
         assert!(
-            s.contains("<<'NAMES'\n- NAMES\n- bash\n- openssl\nNAMES\n}\n"),
+            s.contains("<<'NAMES'\n- NAMES\n- bash\n- openssl\n- vim\nNAMES\n}\n"),
             "{s}"
         );
-        assert!(s.contains("SERVERS='node1'\nGUESTS='3'\nSKIPPED=''\n") && !s.contains("reboot)"));
+        assert!(
+            s.contains("SERVERS='1'\nGUESTS='3'\nSKIPPED='0'\nCUT='0'\n") && !s.contains("reboot)")
+        );
+        // 게스트가 쓰레기 이름을 아무리 보내도 노드의 패키지는 빠지지 않는다.
+        let junk: Vec<String> = (0..MAX_GUEST_NAMES + 9).map(|i| format!("0{i}")).collect();
+        got.guest_names.extend(junk);
+        let cut = script(&os, PackageManager::Dnf, &got);
+        assert!(cut.contains("CUT='1'") && cut.contains("\n- openssl\n"));
         let mut sh = std::process::Command::new("sh");
         assert!(sh.args(["-n", "-c", &s]).status().unwrap().success());
     }

@@ -182,6 +182,8 @@ fn run(opts: Opts) -> ! {
         });
     }
     let mut agent = Agent::new(Config::new(policy, sha, opts.config_dir.clone()));
+    #[cfg(unix)]
+    agent.resume_patch();
     let mut last_error = String::new();
     loop {
         let result = match &opts.port {

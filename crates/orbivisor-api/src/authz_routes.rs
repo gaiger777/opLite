@@ -1591,6 +1591,7 @@ const AUDITED_READS: &[&str] = &[
     "/vms/{key}/logs",
     "/nodes/{key}/logs",
     "/diagnose",
+    "/os-patches/script",
     "/usage/export",
     "/vm-exports/{key}/download/{token}",
     "/file-restore/sessions/{id}/download/{token}",

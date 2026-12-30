@@ -91,8 +91,11 @@ pub fn find_repos(root: &Path, os: &OsName) -> Result<Repos, String> {
         let line = (marker.lines().find_map(|l| l.strip_prefix("os "))).unwrap_or("?");
         if line != format!("{} {} {}", os.id, os.major, os.arch) {
             return Err(format!(
-                "this patch file is for {line}, not {} {} {}",
-                os.id, os.major, os.arch
+                "this patch file is for {}, not {} {} {}",
+                shown(line),
+                os.id,
+                os.major,
+                os.arch
             ));
         }
         let repos = root.join("repos");
@@ -132,13 +135,30 @@ pub fn find_repos(root: &Path, os: &OsName) -> Result<Repos, String> {
         );
         if version.split('.').next() != Some(&os.major) || arch != os.arch {
             return Err(format!(
-                "this installation image is for version {version} ({arch}), not {} {} ({})",
-                os.id, os.major, os.arch
+                "this installation image is for version {} ({}), not {} {} ({})",
+                shown(&version),
+                shown(&arch),
+                os.id,
+                os.major,
+                os.arch
             ));
         }
         return dnf_dirs(root);
     }
     Err("this image is neither a patch file nor an installation DVD with packages".into())
+}
+
+/// 오류 글에 넣는 ISO의 값: 짧게, 제어 문자 없이
+fn shown(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).take(80).collect()
+}
+
+/// 패치 파일을 만든 시각(`2026-12-31T04:00:00Z`). 설치 DVD면 None
+pub fn made_at(root: &Path) -> Option<String> {
+    let marker = read_inside(root, "orbivisor-patch")?;
+    let made = marker.lines().find_map(|l| l.strip_prefix("made "))?;
+    let plain = |b: u8| b.is_ascii_digit() || b"-:TZ".contains(&b);
+    (made.len() == 20 && made.bytes().all(plain)).then(|| made.to_string())
 }
 
 /// 패치 파일 안의 작은 글 파일. ISO 안의 심볼릭 링크가 밖(호스트의 파일)을 가리키면 읽지 않는다.
@@ -153,10 +173,14 @@ fn read_inside(root: &Path, name: &str) -> Option<String> {
     Some(text)
 }
 
+/// 패치 파일의 폴더에서 보는 항목 수. 진짜 파일에는 저장소가 몇 개뿐이다.
+const MAX_ENTRIES: usize = 256;
+
 /// `repodata/repomd.xml`이 있는 바로 아래 폴더들(이름 순)
 fn dnf_dirs(root: &Path) -> Result<Repos, String> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
         .map_err(|e| format!("cannot read the patch file: {e}"))?
+        .take(MAX_ENTRIES)
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
@@ -207,8 +231,19 @@ pub fn dnf_source_args(dirs: &[PathBuf], keys: &[PathBuf]) -> Vec<String> {
     args
 }
 
-/// 보안 공지 목록. 저장소의 목록을 새로 받는다.
-pub const DNF_LIST: &[&str] = &["-q", "--refresh", "updateinfo", "list", "--security"];
+/// 보안 공지 목록. 저장소의 목록을 새로 받는다. 닿지 못한 저장소를 말없이 건너뛰면(`skip_if_unavailable`) 공지가 없는 것처럼 보이므로 켜지
+/// 못하게 한다.
+pub const DNF_LIST: &[&str] = &[
+    "-q",
+    "--setopt=skip_if_unavailable=0",
+    "--setopt=*.skip_if_unavailable=0",
+    "--refresh",
+    "updateinfo",
+    "list",
+    "--security",
+];
+/// 설치한 것까지 모든 공지. 비어 있으면 저장소에 공지 정보가 없는 것이다([`dnf_without_advisories`]).
+pub const DNF_ANY: &[&str] = &["-q", "-C", "updateinfo", "list", "--all"];
 /// 보안 공지의 자세한 글. 방금 받은 목록을 다시 쓴다.
 pub const DNF_INFO: &[&str] = &["-q", "-C", "updateinfo", "info", "--security"];
 /// 올릴 수 있는 모든 패키지의 이름
@@ -222,15 +257,28 @@ pub const DNF_UPGRADES: &[&str] = &[
     "%{name}\n",
 ];
 pub const DNF_NEEDS_RESTARTING: &[&str] = &["-q", "-C", "needs-restarting", "-r"];
-/// 가장 나중에 설치한 커널
-pub const RPM_KERNELS: &[&str] = &["-q", "--last", "kernel-core"];
+/// 설치한 커널들. 나중에 설치한 것부터(`kernel-core`·`kernel-64k-core`·`kernel-uek-core`)
+pub const RPM_KERNELS: &[&str] = &["-qa", "--last", "kernel*-core"];
 pub const RPM_NAMES: &[&str] = &["-qa", "--qf", "%{NAME}\n"];
 pub const DPKG_NAMES: &[&str] = &["-W", "-f", "${Package}\n"];
 /// 다른 패키지 작업(자동 업데이트)이 끝나기를 기다리는 시간(초)
 const APT_LOCK: &str = "DPkg::Lock::Timeout=600";
-pub const APT_UPDATE: &[&str] = &["update", "-q", "-o", APT_LOCK];
+/// 목록을 새로 받는다. apt는 저장소에 닿지 못해도 옛 목록으로 성공한다: 하나라도 못 받으면 실패로 끝내게 한다.
+pub const APT_UPDATE: &[&str] = &[
+    "update",
+    "-q",
+    "-o",
+    APT_LOCK,
+    "-o",
+    "APT::Update::Error-Mode=any",
+];
 /// 올릴 것을 보기만 한다. [`apt_updates`]가 읽는다.
 pub const APT_SIMULATE: &[&str] = &["-s", "-q", "-o", APT_LOCK, "dist-upgrade"];
+
+/// 올릴 패키지는 있는데 보안 공지가 없으면 [`DNF_ANY`]를 물어볼 때다.
+pub fn dnf_without_advisories(list: &str, upgrades: &str) -> bool {
+    list.trim().is_empty() && !upgrades.trim().is_empty()
+}
 
 /// 패치를 설치하는 dnf 인자. 어느 저장소든 서명을 확인하고 Orbivisor 자신은 뺀다(업데이트 파일의 몫).
 pub fn dnf_upgrade_args(security: bool) -> Vec<&'static str> {
@@ -296,10 +344,25 @@ pub fn says_reboot(needs_restarting: &str) -> bool {
     needs_restarting.contains("Reboot is required")
 }
 
-/// [`RPM_KERNELS`]의 첫 줄(가장 나중에 설치한 커널)이 지금 도는 커널과 다른지. 새 커널로 켜지 못하고 옛 커널로 돌아온 것도 안다.
+/// 지금 도는 커널과 같은 갈래(보통·64k·실시간·UEK) 가운데 가장 나중에 설치한 것이 도는 것과 다른지([`RPM_KERNELS`]의 출력). 새 커널로
+/// 켜지 못하고 옛 커널로 돌아온 것도 안다. 도는 커널이 패키지가 아니면(직접 만든 커널) 모르므로 false다.
 pub fn rpm_kernel_waits(running: &str, last: &str) -> bool {
-    let first = last.split_whitespace().next().unwrap_or_default();
-    other_kernel(running, first.strip_prefix("kernel-core-"))
+    let running = running.trim();
+    // (패키지 이름, 버전-릴리스.아키텍처)
+    let kernels: Vec<(&str, &str)> = (last.lines())
+        .filter_map(|l| {
+            let full = l.split_whitespace().next()?;
+            let (name, _) = full.rsplit_once('-')?.0.rsplit_once('-')?;
+            (!name.contains("modules")).then(|| (name, &full[name.len() + 1..]))
+        })
+        .collect();
+    // `uname -r`은 갈래를 뒤에 붙인다(`…aarch64+64k`).
+    let runs = |vra: &str| running.split('+').next() == Some(vra);
+    let Some((flavor, _)) = kernels.iter().find(|(_, vra)| runs(vra)) else {
+        return false;
+    };
+    let newest = kernels.iter().find(|(name, _)| name == flavor);
+    newest.is_some_and(|(_, vra)| !runs(vra))
 }
 
 /// 다음에 켤 커널을 가리키는 링크(Debian·Ubuntu의 `/boot/vmlinuz`·`/vmlinuz`)가 지금 도는 커널과 다른지. 있는 첫 번째를 본다.
@@ -309,12 +372,36 @@ pub fn linked_kernel_waits(running: &str, links: &[PathBuf]) -> bool {
         let name = to.file_name()?.to_str()?;
         name.strip_prefix("vmlinuz-").map(str::to_string)
     });
-    other_kernel(running, next.as_deref())
-}
-
-fn other_kernel(running: &str, next: Option<&str>) -> bool {
     let running = running.trim();
     !running.is_empty() && next.is_some_and(|n| !n.is_empty() && n != running)
+}
+
+/// 오류로 보일 글: 주소 안의 계정(`https://user:token@…`)을 가리고, 줄 바꿈 말고는 제어 문자와 글의 방향을 바꾸는 문자를 빼고, 끝에서
+/// `max`자만 남긴다.
+pub fn shown_error(text: &str, max: usize) -> String {
+    let odd = |c: char| {
+        (c.is_control() && c != '\n')
+            || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    let mut out = String::new();
+    let mut rest = text.trim();
+    while let Some(at) = rest.find("://") {
+        let (before, after) = rest.split_at(at + 3);
+        out.push_str(before);
+        let host = after
+            .find(|c: char| c.is_whitespace() || "/?#'\"<>".contains(c))
+            .unwrap_or(after.len());
+        rest = match after[..host].rfind('@') {
+            Some(i) => {
+                out.push_str("***");
+                &after[i..]
+            }
+            None => after,
+        };
+    }
+    out.push_str(rest);
+    let clean: Vec<char> = out.chars().filter(|c| !odd(*c)).collect();
+    clean[clean.len().saturating_sub(max)..].iter().collect()
 }
 
 /// 배포판이 `dir`에 둔 저장소 키(`/etc/pki/rpm-gpg`). 시험판의 키는 쓰지 않는다.
@@ -552,6 +639,14 @@ mod tests {
         assert!(rpm_kernel_waits("6.12.0-1.el10.x86_64\n", last));
         assert!(!rpm_kernel_waits("6.12.0-2.el10.x86_64\n", last));
         assert!(!rpm_kernel_waits("", last) && !rpm_kernel_waits("6.1", ""));
+        // 다른 갈래의 커널을 쓰는 서버: 그 갈래끼리만 견준다.
+        let mixed = "kernel-modules-core-6.12.0-9.el10.aarch64 Tue\nkernel-core-6.12.0-9.el10.aarch64 Tue\n\
+            kernel-64k-core-6.12.0-3.el10.aarch64 Tue\nkernel-64k-core-6.12.0-2.el10.aarch64 Mon\n\
+            kernel-uek-core-6.12.0-7.el10uek.aarch64 Mon\n";
+        assert!(!rpm_kernel_waits("6.12.0-3.el10.aarch64+64k", mixed));
+        assert!(rpm_kernel_waits("6.12.0-2.el10.aarch64+64k", mixed));
+        assert!(!rpm_kernel_waits("6.12.0-7.el10uek.aarch64", mixed));
+        assert!(!rpm_kernel_waits("6.18.1-custom", mixed));
         let dir = tempfile::tempdir().unwrap();
         let link = dir.path().join("vmlinuz");
         std::os::unix::fs::symlink("boot/vmlinuz-6.12.48-amd64", &link).unwrap();
@@ -561,6 +656,41 @@ mod tests {
         ));
         assert!(!linked_kernel_waits("6.12.48-amd64", &[link]));
         assert!(!linked_kernel_waits("6.12.48-amd64", &["/none".into()]));
+    }
+
+    #[test]
+    fn a_repository_that_cannot_be_reached_is_never_skipped_silently() {
+        assert!(DNF_LIST.contains(&"--setopt=*.skip_if_unavailable=0"));
+        assert!(APT_UPDATE.contains(&"APT::Update::Error-Mode=any"));
+        assert!(dnf_without_advisories("\n", "bash\n"));
+        assert!(!dnf_without_advisories("", "") && !dnf_without_advisories("X Low/Sec. a", "a"));
+    }
+
+    #[test]
+    fn errors_hide_accounts_and_control_characters() {
+        let e = "Cannot fetch https://user:pw@x.lan/a?b=1 and http://t@k@y.lan 'https://ok.lan/a@b' \u{1b}[31m\u{202e}end\n";
+        assert_eq!(
+            shown_error(e, 600),
+            "Cannot fetch https://***@x.lan/a?b=1 and http://***@y.lan 'https://ok.lan/a@b' [31mend"
+        );
+        assert_eq!(shown_error(&"가".repeat(900), 600).chars().count(), 600);
+        assert_eq!(shown_error("a://", 9), "a://");
+    }
+
+    #[test]
+    fn values_of_the_image_are_short_in_errors_and_its_date_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = format!("os {}\u{1b}[31m\n", "x".repeat(5000));
+        write(dir.path(), "orbivisor-patch", &long);
+        let e = find_repos(dir.path(), &os("rocky", "10")).unwrap_err();
+        assert!(e.len() < 200 && !e.contains('\u{1b}'), "{e}");
+        assert_eq!(made_at(dir.path()), None);
+        write(
+            dir.path(),
+            "orbivisor-patch",
+            "orbivisor-patch 1\nos rocky 10 x86_64\nmade 2026-12-31T04:00:00Z\n",
+        );
+        assert_eq!(made_at(dir.path()).as_deref(), Some("2026-12-31T04:00:00Z"));
     }
 
     #[test]

@@ -34,16 +34,17 @@ case "$*" in
 esac
 if [ -f "$d/dnf.fail" ]; then cat "$d/dnf.fail" >&2; exit 1; fi
 case "$*" in
+*"updateinfo list --all"*) cat "$d/any.txt" ;;
 *"updateinfo list"*) cat "$d/list.txt" ;;
 *"updateinfo info"*) cat "$d/info.txt" ;;
 *repoquery*) cat "$d/all.txt" ;;
 esac
 "#;
 
-/// `rpm -q --last kernel-core`: 가장 나중에 설치한 커널이 첫 줄이다.
+/// `rpm -qa --last kernel*-core`: 가장 나중에 설치한 커널이 첫 줄이다.
 const RPM: &str = r#"#!/bin/sh
 d=$(dirname "$0")
-case "$1" in -qa) cat "$d/names.txt" ;; *) cat "$d/kernels.txt" ;; esac
+case "$*" in *--last*) cat "$d/kernels.txt" ;; *) cat "$d/names.txt" ;; esac
 "#;
 
 /// `mount -t iso9660 -o … FROM AT`: `iso/`의 파일을 마운트 지점에 놓는다. `umount AT`는 치운다.
@@ -62,6 +63,7 @@ fn fake_dnf() -> FakeApt {
     write_script(&f.path("dnf"), DNF);
     write_script(&f.path("rpm"), RPM);
     f.set("list.txt", LIST);
+    f.set("any.txt", LIST);
     f.set("info.txt", INFO);
     f.set("all.txt", "kernel\nkernel-core\nvim\norbivisor\n");
     f.set("reboot.txt", "Reboot should not be necessary.\n");
@@ -241,6 +243,41 @@ async fn the_check_task_records_the_advisories() {
     assert_eq!(plan["nodes"][0]["reboot"], false, "{plan}");
 }
 
+/// 공지 정보가 없는 사내 미러와, 읽을 수 없는 꼴의 목록은 "공지 없음"이 아니다. 오류에는 저장소의 계정이 남지 않는다.
+#[tokio::test]
+async fn what_cannot_be_known_is_never_shown_as_up_to_date() {
+    let f = fake_dnf();
+    let env = env_with(&f).await;
+    let admin = env.admin().await;
+    let check = async || {
+        let (_, task) = admin.post("/nodes/node1/os-patches/check", json!({})).await;
+        admin.wait_task(&task).await
+    };
+    f.set("list.txt", "");
+    f.set("any.txt", "");
+    check().await;
+    assert!(report(&env).advisories_missing);
+    let (_, plan) = admin.post(OS, os_options()).await;
+    assert_eq!(blocking(&plan), ["os_patches_no_advisories"], "{plan}");
+
+    f.set(
+        "list.txt",
+        "FEDORA-2026-1 security Important vim-9.1-2.fc43.x86_64 2026-12-01\n",
+    );
+    check().await;
+    let error = report(&env).error.unwrap();
+    assert!(error.contains("cannot read the advisory list"), "{error}");
+
+    f.set(
+        "dnf.fail",
+        "Error: Cannot download https://mirror:s3cret@repo.lan/repomd.xml\n",
+    );
+    let done = check().await;
+    let error = report(&env).error.unwrap();
+    assert!(error.contains("https://***@repo.lan"), "{error}");
+    assert!(!done.to_string().contains("s3cret"), "{done}");
+}
+
 /// 폐쇄망: 저장소에 닿지 못하면 지난 공지를 남기고 까닭의 갈래를 알린다.
 #[tokio::test]
 async fn an_unreachable_repository_keeps_the_last_advisories() {
@@ -310,7 +347,7 @@ async fn the_patch_task_runs_dnf_in_a_unit_and_reports_a_new_kernel() {
     // 새 커널을 설치했고, 심각·중요 공지 둘은 남았다.
     f.set(
         "kernels.txt",
-        "kernel-core-6.12.0-264.22.1.el10_3.aarch64  Wed Dec\n",
+        "kernel-core-6.12.0-264.22.1.el10_3.aarch64  Wed Dec\nkernel-core-6.12.0-1.el10.aarch64  Tue Dec\n",
     );
     f.set("unit.state", "success");
     let done = admin.wait_task(&json!({ "id": task.id.to_string() })).await;
@@ -463,7 +500,7 @@ async fn the_script_lists_the_installed_packages() {
         text.contains("<<'NAMES'\n- bash\n- openssl-libs\nNAMES\n"),
         "{text}"
     );
-    assert!(text.contains("SERVERS='node1'") && text.contains("MANAGER='dnf'"));
+    assert!(text.contains("SERVERS='1'") && text.contains("MANAGER='dnf'"));
     let (status, _) = admin.get("/os-patches/script?os=x").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let user = env.user("operator", "operator").await;

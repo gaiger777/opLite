@@ -128,8 +128,21 @@ function NextStep({ nodes, vms }: { nodes: readonly Node[]; vms: readonly Vm[] }
   );
 }
 
-const checkedAt = (r: Report | null | undefined) =>
-  r?.checked_at == null ? "—" : <Stamp time={new Date(r.checked_at * 1000)} />;
+/** 마지막 확인. 패치 파일로 확인했으면 그 파일을 만든 날도 보인다(그 뒤에 나온 공지는 모른다). */
+function CheckedCell({ report: r }: { report: Report | null | undefined }) {
+  const { t } = useTranslation();
+  if (r?.checked_at == null) return "—";
+  return (
+    <span className="flex flex-col">
+      <Stamp time={new Date(r.checked_at * 1000)} />
+      {r.source_made && (
+        <span className="text-xs text-muted-foreground">
+          {t("patches.sourceMade", { date: r.source_made.slice(0, 10) })}
+        </span>
+      )}
+    </span>
+  );
+}
 
 /** 노드 표와 VM 표가 함께 쓰는 칸 */
 function reportColumns<T>(
@@ -175,7 +188,7 @@ function reportColumns<T>(
       header: t("patches.col.checked"),
       priority: 2,
       value: (r) => of(r)?.checked_at ?? 0,
-      cell: (r) => checkedAt(of(r)),
+      cell: (r) => <CheckedCell report={of(r)} />,
     },
   ];
 }
@@ -267,8 +280,11 @@ export function PatchesPage() {
   const mine = vms.filter(canPatch);
   const upgrade = upgrades.data?.find((u) => unfinished(u.status.state));
   const nodeStates = nodes.map((n) => reportState(n.status.os_patches));
+  // 예약은 아직 아무것도 하지 않는다. 막는 것은 같지만 "진행 중"이라고 하지 않는다.
+  const scheduled = upgrade?.status.state === "scheduled";
+  const busy = scheduled ? "patches.booked" : "patches.busy";
   const nodeReason = upgrade
-    ? "patches.busy"
+    ? busy
     : nodeStates.every((s) => s === "failed" || s === "never")
       ? "patches.unchecked"
       : null;
@@ -318,7 +334,8 @@ export function PatchesPage() {
             admin && {
               id: "check",
               label: t("patches.check"),
-              reason: upgrade && t("patches.busy"),
+              // 예약해 둔 동안에는 다시 확인할 수 있다(서버도 받는다).
+              reason: upgrade && !scheduled ? t(busy) : null,
               onSelect: () => void check("node", n.id, n.name),
             },
           ]}
@@ -459,7 +476,7 @@ export function PatchesPage() {
             </section>
           ) : upgrade ? (
             <p role="status" className="rounded-lg border bg-muted/50 px-4 py-3 text-sm">
-              {t("patches.otherUpgrade")}
+              {t(scheduled ? "patches.otherBooked" : "patches.otherUpgrade")}
             </p>
           ) : (
             nodeList.isSuccess && nodes.length > 0 && <NextStep nodes={nodes} vms={mine} />

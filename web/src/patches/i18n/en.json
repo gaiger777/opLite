@@ -31,7 +31,7 @@
       "current": "The last check found no security updates to install."
     },
     "why": {
-      "noAdvisories": "The patch file has no security advisories, so the number of vulnerabilities is unknown (an installation DVD). Choose the scope \"All updates\" to install from it.",
+      "noAdvisories": "The repository or patch file has no security advisories, so the number of vulnerabilities is unknown (an installation DVD, or a mirror that does not sync advisories). Choose the scope \"All updates\" to install from it.",
       "never": "Not checked yet. It is checked automatically about 10 minutes after boot; use \"Check now\" in the menu to check right away.",
       "off": "A VM can be checked only while it is running. Start the VM.",
       "noAgent": "This VM does not use a guest agent. Turn on the guest agent in the VM settings and install the guest tools.",
@@ -80,6 +80,10 @@
       "failed": {
         "title": "Some nodes could not check for security updates",
         "text": "See the error in the table below."
+      },
+      "noAdvisories": {
+        "title": "The number of vulnerabilities is unknown on some nodes",
+        "text": "The repository or patch file they use has no security advisories. Use a mirror that also syncs advisories or a file made by the script on the \"Patch files\" tab, or choose the scope \"All updates\" in \"Patch nodes\"."
       },
       "waiting": {
         "title": "Nodes are checking for security updates",
@@ -173,9 +177,12 @@
       "badTime": "Enter a time in the future, at most 90 days ahead."
     },
     "busy": "A cluster upgrade is running",
+    "booked": "An upgrade is scheduled. Cancel the schedule first",
+    "sourceMade": "Based on a patch file made on {{date}}",
     "unchecked": "The nodes have not been checked for security updates",
     "noVms": "No VM can be patched",
     "otherUpgrade": "A cluster upgrade is running, so nodes cannot be patched now. See its progress in Settings › Updates.",
+    "otherBooked": "A cluster upgrade is scheduled, so nodes cannot be patched now. See or cancel the schedule in Settings › Updates.",
     "vm": {
       "title": "Patch guest OS",
       "text": "Each VM gets a snapshot, then the patches, then another check. If one fails, the remaining VMs are not started.",
@@ -189,7 +196,7 @@
       "reboot": "Reboot if needed",
       "rebootHelp": "Restarts the VM if a patch, such as the kernel, needs a reboot to take effect. The VM's service stops meanwhile. If not selected, the patch takes effect at the next reboot.",
       "snapshot": "Snapshot before installing",
-      "snapshotHelp": "If patching fails, the snapshot is kept so you can go back. If it succeeds, the snapshot is deleted after the chosen time.",
+      "snapshotHelp": "If patching fails, the snapshot is kept so you can go back. If it succeeds, the snapshot is deleted after the chosen time. While the snapshot exists, a VM with local disks cannot be live-migrated.",
       "snapshotNoneHelp": "You cannot go back if something goes wrong. Choose this only for VMs that do not support snapshots, such as those with raw disks.",
       "days_one": "Keep for {{count, number}} day",
       "days_other": "Keep for {{count, number}} days",
@@ -218,7 +225,7 @@
       "step4": "Choose it as the source",
       "step4Text": "Press \"Use as source\" in the table below; the nodes check the file and show the advisories again. For guests, choose the file when patching.",
       "source": "Patch source for nodes",
-      "sourceText": "Whatever the source, packages are installed only after the distribution's signature is verified. Altered packages are not installed.",
+      "sourceText": "Packages are installed only after the distribution's signature is verified. Altered packages are not installed.",
       "name": "Source",
       "repositories": "Each node's repositories",
       "repositoriesText": "Internet or internal mirror",

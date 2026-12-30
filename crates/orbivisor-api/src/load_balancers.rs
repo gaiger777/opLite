@@ -937,6 +937,21 @@ pub(crate) async fn views(
         .collect())
 }
 
+/// VM `vm`이 건강 검사에 떨어진 부하 분산기의 이름(계획 199: 재부팅한 VM이 돌아온 뒤에 다음 VM을 패치한다). 검사가 없거나 결과를
+/// 모르는 곳은 넣지 않는다.
+pub(crate) async fn down_in(state: &AppState, vm: Uuid) -> Result<Vec<String>, ApiError> {
+    let mut lbs = state.cluster.list::<LoadBalancerSpec>()?.1;
+    lbs.retain(|l| l.effective_spec().vms().contains(&vm));
+    let (proxies, monitors, _) = live_health(state, true, &lbs).await?;
+    let world = World::load(state)?;
+    let down = lbs.into_iter().filter_map(|l| {
+        let view = lb_view(&world, &|_| true, &|_| {}, monitors.as_ref(), &proxies, l);
+        let down = |m: &LbMemberView| m.vm == Some(vm) && m.health == MemberHealth::Offline;
+        view.members.iter().any(down).then_some(view.lb.name)
+    });
+    Ok(down.collect())
+}
+
 /// 볼 수 있는 부하 분산기와 VIP·멤버의 지금 모양. `live=false`면 OVN을 읽지 않는다.
 #[utoipa::path(get, path = "/load-balancers", tag = "load-balancers", params(LbLiveQuery, crate::resources::LabelQuery),
     responses((status = 200, body = LoadBalancerList), (status = "4XX", body = crate::error::ErrorBody)))]
