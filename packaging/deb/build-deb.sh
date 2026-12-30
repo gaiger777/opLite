@@ -163,6 +163,10 @@ install -m 0644 "$DEB_DIR/orbivisord.toml.example" "$STAGE/usr/share/orbivisor/o
 # SELinux 정책 모듈(계획 98-6): postinst가 SELinux가 켜진 노드에서 넣는다.
 mkdir -p "$STAGE/usr/share/orbivisor/selinux"
 install -m 0644 "$DEB_DIR/selinux/orbivisor.cil" "$STAGE/usr/share/orbivisor/selinux/orbivisor.cil"
+# ceph-volume의 Python 3.12 보정(EL10)과 부팅 때 OSD를 켜는 유닛의 덧붙임
+mkdir -p "$STAGE/usr/share/orbivisor/ceph-volume" "$STAGE/usr/lib/systemd/system/ceph-volume@.service.d"
+install -m 0644 "$ROOT/packaging/ceph-volume/sitecustomize.py" "$STAGE/usr/share/orbivisor/ceph-volume/sitecustomize.py"
+install -m 0644 "$ROOT/packaging/ceph-volume/orbivisor.conf" "$STAGE/usr/lib/systemd/system/ceph-volume@.service.d/orbivisor.conf"
 install -m 0644 "$DEB_DIR/copyright" "$STAGE/usr/share/doc/orbivisor/copyright"
 ORBIVISOR_LICENSE_KEYS=$ORBIVISOR_LICENSE_KEYS sh "$ROOT/packaging/stage-sbom.sh" "$VERSION" "$STAGE"
 # swtpm AppArmor 덧붙임(계획 59): Ubuntu·Debian swtpm 프로필의 local 파일이 이것을 include한다(postinst).

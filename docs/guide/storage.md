@@ -508,7 +508,10 @@ Orbivisor 풀 링크, admin의 동작 단추 — 모니터·매니저·OSD·풀�
   EPEL에 있다) 가운데 빠진 것을 깔고, 빈 목록이면 저장소를 건드리지 않는다. 다른 저장소(사내 미러, el9의 download.ceph.com)는
   `repo_url`(https만, `user:pass@` 없이)과 `repo_gpgkey`(https·`file:///`)를 함께 적으면 `/etc/yum.repos.d/orbivisor-ceph.repo`를
   `gpgcheck=1`·`sslverify=1`로 쓴다(키 없는 주소는 orbivisord가 시작하지 않는다). 깐 EPEL·Storage SIG 저장소는 그 뒤로도 켜져 있다. EPEL이 CRB를 요구하면 노드에서 `dnf config-manager --set-enabled crb`를 한다. 실험실(Rocky 10.3
-  aarch64)에서 19.2.7 squid가 깔린다.
+  aarch64)에서 19.2.7 squid가 깔린다. Storage SIG의 `ceph-volume` 19.2.8·19.2.9(EL10)는 Python 3.12에서 `'EntryPoints' object has no
+  attribute 'get'`으로 시작하자마자 죽는다. Orbivisor 꾸러미(0.1.55부터)가 없는 그 함수만 채우는 `/usr/share/orbivisor/ceph-volume/`과,
+  부팅할 때 OSD를 켜는 `ceph-volume@.service`에 같은 환경을 주는 덧붙임을 깐다. 노드에서 `ceph-volume`을 손으로 부를 때는
+  `PYTHONPATH=/usr/share/orbivisor/ceph-volume ceph-volume lvm list`로 부른다. Ceph 꾸러미의 파일은 고치지 않는다.
 - **방화벽.** firewalld가 돌면 데몬 Task(`ceph init`·mon·mgr·OSD 더하기)가 그 노드의 public 망 주소가 있는 인터페이스의 영역(없으면 기본
   영역)에 firewalld 서비스 `ceph-mon`(mon 노드, 3300·6789/tcp)·`ceph`(mgr·OSD, 6800-7300/tcp)를 영구로, 그리고 지금 연다(단계
   `opening-firewall` — cephadm과 같다). 영역이 `trusted`이거나 모두 받으면 건드리지 않고, 다른 규칙은 바꾸지 않는다. 노드에 public 망
