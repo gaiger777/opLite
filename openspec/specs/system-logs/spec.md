@@ -1,6 +1,6 @@
 # system-logs
 
-> 기준 main `79184548` (2026-12-27) · 도메인 observe · 계보 계획 138 · 안내서 `docs/guide/logs.md#노드-로그`
+> 기준 main `369fe894` (2026-12-30) · 도메인 observe · 계보 계획 138 · 안내서 `docs/guide/logs.md#노드-로그`
 
 ## Purpose
 
@@ -23,6 +23,21 @@ API는 `GET /nodes/{key}/logs`와 `GET /nodes/{key}/logs/sources`에 루트의 `
 
 - **WHEN** 인증 없이 `GET /nodes/node1/logs?source=kernel`을 부른다
 - **THEN** 401이다
+
+### Requirement: 데몬은 표준 출력이 저널에 연결된 때만 로그 등급을 붙인다
+
+`orbivisord`는 시작할 때 `JOURNAL_STREAM`과 표준 출력의 장치 번호·inode가 일치하면 로그 이벤트 맨 앞에 등급을 붙이고 그 밖에는 원래 형식으로 써야 한다(SHALL).
+
+#### Scenario: 저널에 오류와 경고를 쓴다
+
+- **WHEN** 표준 출력과 `JOURNAL_STREAM`의 `장치:inode`가 같고 오류·경고·정보·디버그 이벤트를 출력한다
+- **THEN** 각 이벤트 앞에 차례로 `<3>`, `<4>`, `<6>`, `<7>`이 붙고 뒤의 등급 이름과 본문은 그대로다
+- **AND** 추적 수준(`TRACE`)도 `<7>`이다
+
+#### Scenario: 표준 출력을 다른 파일로 돌린다
+
+- **WHEN** `JOURNAL_STREAM`이 없거나 값이 `1:23`인데 표준 출력이 `1:42`이거나 표준 출력의 파일 정보를 얻을 수 없다
+- **THEN** 오류 이벤트에도 `<3>`을 붙이지 않는다
 
 ### Requirement: 노드 로그는 정해 둔 출처만 읽는다
 
@@ -595,6 +610,7 @@ API는 VM이 `virt` 보드가 아니거나 VM 암호화를 켰거나 기밀 VM�
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 노드 로그는 루트의 `cluster.admin`이 있어야 읽는다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/node_logs.rs::get_node_logs` `crates/orbivisor-api/src/node_logs.rs::get_node_log_sources` | `crates/orbivisor-api/tests/node_logs.rs::viewers_and_operators_cannot_read_node_logs` | 시험 |
+| 데몬은 표준 출력이 저널에 연결된 때만 로그 등급을 붙인다 | `crates/orbivisord/src/main.rs::main` `crates/orbivisord/src/log_format.rs::stdout_is_journal` `crates/orbivisord/src/log_format.rs::priority` `crates/orbivisord/src/log_format.rs::format_event` | `crates/orbivisord/src/log_format.rs::journal_lines_start_with_their_priority` `crates/orbivisord/src/log_format.rs::other_outputs_have_no_priority` | 시험 |
 | 노드 로그는 정해 둔 출처만 읽는다 | `crates/orbivisor-types/src/logs.rs::NodeLogSource` `crates/orbivisor-driver/src/journal.rs::journal_args` `crates/orbivisor-driver/src/journal.rs::loaded_units` | `crates/orbivisor-driver/src/journal.rs::arguments_follow_source_level_time_and_cursor` `crates/orbivisor-driver/src/journal.rs::ceph_units_are_found_on_the_node` `crates/orbivisor-api/tests/node_logs.rs::bad_requests_are_refused_before_journalctl` | 시험 (실기 미확인) |
 | 출처 목록은 그 노드에 유닛이 있는지 알린다 | `crates/orbivisor-api/src/node_logs.rs::get_node_log_sources` `crates/orbivisor-driver/src/journal.rs::sources` `crates/orbivisor-driver/src/journal.rs::parse_units` | `crates/orbivisor-driver/src/journal.rs::sources_say_which_units_the_node_has` `crates/orbivisor-api/tests/node_logs.rs::admins_read_masked_node_logs` | 시험 |
 | 잘못된 조건은 로그를 읽기 전에 거절한다 | `crates/orbivisor-types/src/logs.rs::validate` `crates/orbivisor-types/src/logs.rs::valid_cursor` `crates/orbivisor-api/src/audit.rs::parse_time` `crates/orbivisor-api/src/resources.rs::lookup` | `crates/orbivisor-api/tests/node_logs.rs::bad_requests_are_refused_before_journalctl` `crates/orbivisor-types/src/logs.rs::queries_are_checked` | 시험 |
@@ -647,6 +663,7 @@ API는 VM이 `virt` 보드가 아니거나 VM 암호화를 켰거나 기밀 VM�
   - 설계의 `-u systemd`, `logappend=off`, 시간을 직접 고르는 칸은 계획이 `init.scope`, 덧붙여 쓰기, 네 구간으로 바꿨다. 계획 138-2의 보안 절은 암호화 디스크 VM의 직렬 기록도 쓴다고 하지만 코드와
     안내서는 쓰지 않는다. 계획 138-1의 결과는 줄이 없으면 2초마다 다시 읽는다고 하지만 지금은 30초다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 데몬의 저널 출력 시험은 저널 여부를 직접 정해 오류부터 디버그까지 출력한다. 장치·inode 대조와 조회 실패, `TRACE` 등급은 코드로 확인했다.
   - 노드 로그는 정해 둔 출처만 읽는다: "유닛이 정해진 출처"의 `system`, "네트워크와 스토리지".
   - 잘못된 조건은 로그를 읽기 전에 거절한다: 512자를 넘는 커서. 시험은 상태 400만 보고 코드 `invalid_request`는 보지 않는다("목록에 없는 출처", "받지 않는 인자"도 같다).
   - 커서로 앞 줄과 뒤 줄을 이어 읽는다: "더 있을 수 있다"의 훑은 줄이 상한에 닿은 때, "처음으로 따라 보기를 시작한다"의 답의 `cursor`를 준 때.
@@ -691,11 +708,7 @@ API는 VM이 `virt` 보드가 아니거나 VM 암호화를 켰거나 기밀 VM�
   - 결함 의심: 암호화하거나 기밀로 바꾼 VM의 옛 직렬 기록이 다른 노드에 남는다. 지금 동작 — 켜는 노드만 자기 기록을 지운다. 전에 평문으로 돌던 다른 노드의 기록은 VM을 지울 때까지 남는다(주기 정리는 VM이
     있으면 TPM 상태만 본다). 의심하는 까닭 — 켤 때의 주석은 콘솔 글이 노드 디스크에 평문으로 남지 않게 전에 남은 기록도 지운다고 한다. 앵커 — `crates/orbivisor-driver/src/qemu.rs::launch`,
     `crates/orbivisor-api/src/tasks/firmware.rs::sweep_state_dirs`.
-  - 결함 의심(확신 낮음, 실제 노드에서 확인해야 한다): 데몬이 남긴 경고와 오류가 `level=warning`이나 `level=error`인 읽기에서 빠질 수 있다. 지금 동작 — 데몬은 로그를 표준 출력에 글로만 쓰고 journald
-    우선순위를 붙이지 않으며, 유닛 파일도 수준을 정하지 않는다. 노드 로그의 수준은 journald의 우선순위로만 고른다. systemd가 그런 줄을 모두 `info`로 적는다면 `orbivisord` 출처를 주의 이상으로 여는
-    웹의 첫 화면과 오류 줄만 읽는 원인 찾기에 데몬의 경고와 오류가 나오지 않는다. systemd가 어느 우선순위로 적는지는 저장소에서 확인할 수 없다. 의심하는 까닭 — 설계는 노드에 들어가지 않고 데몬의
-    로그를 보려는 것이고, 시험의 가짜 줄은 우선순위 3을 넣어 이 차이를 보지 못한다. 앵커 — `crates/orbivisord/src/main.rs::main`, `packaging/deb/orbivisord.service`,
-    `crates/orbivisor-driver/src/journal.rs::journal_args`, `web/src/nodeLogs/NodeLogsTab.tsx::NodeLogsTab`, `crates/orbivisor-api/src/diagnose.rs::log_entries`.
+  - `Q-1549`의 우선순위 누락은 저널 출력에 등급을 붙여 고쳤다. `docs/guide/logs.md`가 설명한 0.1.53까지의 기존 기록은 바꾸지 않는다. 이미 정보로 남은 줄은 `level=warning`이나 `level=error`에서 빠진다. 실제 journald가 등급을 받는 과정은 확인하지 않았다.
   - 결함 의심(확신 낮음, 실제 노드에서 확인해야 한다): 시스템 출처의 시계 맞춤 줄이 배포판에 따라 빠질 수 있다. 지금 동작 — 유닛 이름은 `chronyd.service` 하나로 고정이다. 배포판의 실제 유닛 이름이 다르고
     이것이 별칭이면 그 줄이 나오지 않는다. 배포판의 유닛 이름은 저장소에서 확인할 수 없다. 의심하는 까닭 — `docs/guide/getting-started.md`는 별칭으로 `journalctl -u`를 부르면 빈 결과라고 적었다. 앵커 —
     `crates/orbivisor-types/src/logs.rs::units`.

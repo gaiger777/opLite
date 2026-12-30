@@ -70,3 +70,4 @@ kind:update-bundle	UpdateBundle	no	올린 업데이트 묶음 — 서명한 목�
 kind:user-prefs	UserPrefs	no	사용자별 화면 설정(계획 161)	crates/orbivisor-types/src/resource.rs::Kind::UserPrefs
 kind:ca-request	CaRequest	no	노드가 올린 인증서 서명 요청(계획 171)	crates/orbivisor-types/src/resource.rs::Kind::CaRequest
 kind:tls-certificate	TlsCertificate	yes	올린 TLS 인증서 — 부하 분산기의 TLS 리스너에 붙인다(계획 178-3)	crates/orbivisor-types/src/resource.rs::Kind::TlsCertificate
+kind:scim-group	ScimGroup	no	IdP가 SCIM으로 넣은 그룹(계획 193)	crates/orbivisor-types/src/resource.rs::Kind::ScimGroup

@@ -1,6 +1,6 @@
 # ai-tools
 
-> 기준 main `79184548` (2026-12-27) · 도메인 automation · 계보 계획 84, 138, 146 · 안내서 `docs/guide/assistant.md#가리기`
+> 기준 main `369fe894` (2026-12-30) · 도메인 automation · 계보 계획 84, 138, 146 · 안내서 `docs/guide/assistant.md#가리기`
 
 ## Purpose
 
@@ -222,6 +222,18 @@ AI 도우미의 모델은 노드가 준 내장 도구로 클러스터를 읽는�
 노드는 도구 `diagnose`와 `read_logs`를 원인 찾기·노드 로그·VM 로그 API로만 돌려 그 권한과 가림과 사용자마다 초당 5번의 한도를 그대로 따르고, 로그 줄은 200줄까지 `untrusted_text`로 보내야
 한다(SHALL).
 
+#### Scenario: VM 진단으로 로그를 읽는다
+
+- **WHEN** 관리자의 `diagnose` 도구가 VM `web`의 진단을 요청한다
+- **THEN** 모델에 주는 도구 설명은 사건 앞뒤 15분의 오류와 대상 VM을 가리키는 경고가 포함된다고 알린다
+- **AND** 시간표의 `title_code`는 `kind`로 옮기므로 경고는 `log_warning`이고, `href`는 빼고 로그 본문은 신뢰하지 않는 글로 다룬다
+- **AND** 시간표를 앞에서 80줄까지 주고, 넘친 수를 `more`에 담는다. `read_logs`의 한도는 200줄이다
+
+#### Scenario: 비관리자가 진단한다
+
+- **WHEN** 진단할 권한은 있지만 노드 로그는 읽을 수 없다
+- **THEN** API가 생략한 로그를 다시 읽지 않고 `notes`의 `node_logs_admin_only`를 진단 결과에 남긴다
+
 #### Scenario: 관리자가 노드 로그를 읽는다
 
 - **WHEN** `read_logs`를 노드 이름만 주고 돌린다
@@ -255,7 +267,7 @@ AI 도우미의 모델은 노드가 준 내장 도구로 클러스터를 읽는�
 | 남이 쓴 글은 자료와 따로 보낸다 | `crates/orbivisor-api/src/ai/redact.rs::split_free_text` `crates/orbivisor-api/src/ai/redact.rs::SAFE_KEYS` `crates/orbivisor-api/src/ai/redact.rs::FREE_TEXT_MAX` | `crates/orbivisor-api/tests/ai_tools.rs::request_paths_and_boot_scripts_do_not_reach_the_model_as_data` `crates/orbivisor-api/src/ai/redact.rs::strings_outside_known_safe_keys_are_untrusted` `crates/orbivisor-api/src/ai/redact.rs::free_text_is_moved_out_and_shortened` | 시험 |
 | 비밀 칸의 값은 보내지도 남기지도 않는다 | `crates/orbivisor-api/src/ai/tools/project.rs::project_history_detail` `crates/orbivisor-api/src/ai/tools/project.rs::hidden_path` `crates/orbivisor-api/src/ai/redact.rs::mask_secrets` `crates/orbivisor-api/src/ai/turn.rs::scrubbed` `crates/orbivisor-api/src/ai/turn.rs::excerpt` | `crates/orbivisor-api/tests/ai_tools.rs::request_paths_and_boot_scripts_do_not_reach_the_model_as_data` `crates/orbivisor-api/src/ai/redact.rs::secrets_are_masked_for_audit_excerpts` `crates/orbivisor-api/src/ai/turn.rs::stored_tool_inputs_lose_their_secrets_only` | 시험 |
 | 목록을 읽은 근거에는 표가 붙는다 | `crates/orbivisor-api/src/ai/tools/table.rs::search_table` `crates/orbivisor-api/src/ai/tools/table.rs::MAX_ROWS` `crates/orbivisor-api/src/ai/tools/table.rs::MAX_CELL` `crates/orbivisor-api/src/ai/tools/exec.rs::find_objects` `crates/orbivisor-api/src/ai/tools/exec.rs::tasks` | `crates/orbivisor-api/tests/ai_tools.rs::list_tools_show_tables_to_the_user_only` `crates/orbivisor-api/src/ai/tools/table.rs::rows_are_capped_and_counted` `crates/orbivisor-api/src/ai/tools/table.rs::long_cells_are_cut` `crates/orbivisor-api/src/ai/tools/table.rs::search_mixed_rows_split_state_columns` `crates/orbivisor-api/src/ai/tools/table.rs::empty_columns_and_lists_are_dropped` | 시험 |
-| 로그 도구는 로그 API의 권한과 한도를 따른다 | `crates/orbivisor-api/src/ai/tools/exec.rs::diagnose` `crates/orbivisor-api/src/ai/tools/exec.rs::read_logs` `crates/orbivisor-api/src/ai/tools/project.rs::project_node_logs` `crates/orbivisor-api/src/ai/tools/project.rs::MAX_LOG_LINES` | `crates/orbivisor-api/tests/ai_diagnose_tools.rs::admins_read_masked_logs_and_diagnoses_through_the_tools` `crates/orbivisor-api/tests/ai_diagnose_tools.rs::log_tools_follow_the_api_permissions` `crates/orbivisor-api/tests/ai_diagnose_tools.rs::log_tools_share_the_per_user_read_limit` | 시험 |
+| 로그 도구는 로그 API의 권한과 한도를 따른다 | `crates/orbivisor-api/src/ai/tools/mod.rs::all` `crates/orbivisor-api/src/ai/tools/project.rs::project_diagnosis` `crates/orbivisor-api/src/ai/tools/exec.rs::diagnose` `crates/orbivisor-api/src/ai/tools/exec.rs::read_logs` `crates/orbivisor-api/src/ai/tools/project.rs::project_node_logs` `crates/orbivisor-api/src/ai/tools/project.rs::MAX_LOG_LINES` | `crates/orbivisor-api/src/ai/tools/project.rs::diagnosis_keeps_codes_and_drops_links` `crates/orbivisor-api/tests/ai_diagnose_tools.rs::admins_read_masked_logs_and_diagnoses_through_the_tools` `crates/orbivisor-api/tests/ai_diagnose_tools.rs::log_tools_follow_the_api_permissions` `crates/orbivisor-api/tests/ai_diagnose_tools.rs::log_tools_share_the_per_user_read_limit` | 시험 |
 
 ## 확인 메모
 
@@ -272,6 +284,7 @@ AI 도우미의 모델은 노드가 준 내장 도구로 클러스터를 읽는�
   - `docs/guide/assistant.md` 가리기 — `users`가 사용자 이름과 이메일을 가린다 — 이메일이 아닌 이름은 그 대화에서 배운 것만 가려서, 첫 질문에 적은 다른 사용자의 이름은 그대로 나간다.
   - 묶음 `topology`로 흐름 기록이 나가는 것을 안내서와 공개 글이 알리지 않는 것은 `ai-settings`의 `D-1139`와 `Q-1571`이다.
 - **시험이 없는 시나리오**:
+  - VM 진단의 도구 설명과 `log_warning`·`node_logs_admin_only` 전달은 코드로 확인했다. 시험은 `log_error`와 `node_logs_rate_limited`를 넣어 변환을 확인한다.
   - 도구: `logs`를 켠 뒤 모델이 두 도구를 받는 것, 대화의 크기로 마무리하는 것, 10초 시한과 넷까지 함께 도는 것, 작업 목록의 기본 20줄, 가리기의 10초와 앞 200개, 로그 도구의 200줄 상한, `until`만 준 `metrics`의 24시간과 `read_logs`의 1시간(단위 시험은 창을 셈하는 함수만 본다).
 - **다루지 않는 것**:
   - 대화의 규칙 — `ai-chat`: `/ai/conversations` 아래의 권한 `assistant.use`와 기능 `ai-assistant`, CLI `ask`·`ai`와 웹 서랍, 세션·토큰·사용자가 없어졌을 때 도구를 거절하고 질문을 끝내는
@@ -290,5 +303,5 @@ AI 도우미의 모델은 노드가 준 내장 도구로 클러스터를 읽는�
     그대로 남는다. `crates/orbivisor-api/src/ai/redact.rs::mask_secrets` `crates/orbivisor-api/src/ai/turn.rs::scrubbed`.
   - 의문: 자료와 나눠 보낸 남의 글을 모델이 지시로 따를 수 있다. 코드는 시스템 프롬프트로만 말린다. 그때도 내장 도구는 읽기와 미리 보기뿐이라 결과는 틀린 답이나 사람이 승인해야 하는 제안에 그친다.
     관리자가 바깥 MCP 도구를 허용했으면 승인 없이 그 도구를 부르는 데까지 갈 수 있다(`ai-mcp`).
-  - `Q-1549`(데몬의 경고와 오류가 주의 이상으로 읽을 때 빠질 수 있다)가 맞다면 `read_logs`의 기본(`orbivisord`·`error`)도 그 오류를 놓친다.
+  - `Q-1549`의 등급 누락은 `system-logs`에서 고쳤다. 이미 정보 수준으로 저장한 오류는 `read_logs`의 기본값(`orbivisord`·`error`)에서 빠진다.
   - `Q-913`(원인 찾기가 노드 로그를 읽지 못해도 감사는 200)은 대장에 있다.

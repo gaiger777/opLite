@@ -1,6 +1,6 @@
 # alert-rules
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185, 189 · 안내서 `docs/guide/cluster.md#경보-규칙`
+> 기준 main `369fe894` (2026-12-30) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185, 189, 193 · 안내서 `docs/guide/cluster.md#경보-규칙`
 
 ## Purpose
 
@@ -673,6 +673,28 @@ API는 FC 포트 조건을 쓸 때 구성원의 `fc-san` 지원을 확인하고,
 - **WHEN** `ft_unprotected`, `ft_failover`, `ft_seed_failed` 각각에 저장된 `vms: ["db*"]`를 폼으로 바꿔 다시 저장할 사양을 만든다
 - **THEN** 세 사양의 VM 목록은 모두 `["db*"]`이고 노드 필터는 쓰지 않는다
 
+### Requirement: 영역별로 인증서와 토큰의 마지막 만료를 따로 본다
+
+리더는 `realm_credential_expiring` 조건을 각 영역(`realm`)의 SAML 서명 인증서와 SCIM 토큰에 따로 적용하고 적어도 한 종류의 마지막 자격이 기준 시각 안에 만료되면 그 영역을 경보 대상으로 판정해야 한다(SHALL).
+
+#### Scenario: 조건 저장
+
+- **WHEN** 단일 조건이나 조건 트리의 잎에 영역 만료를 쓴다
+- **THEN** `days`는 1~365일이다. 0과 366은 거절하고 모든 노드가 `saml-scim`을 알리기 전에는 유효한 조건도 409 `cluster_upgrading`으로 거절한다
+
+#### Scenario: 인증서와 토큰이 함께 있는 영역
+
+- **WHEN** 각 종류에서 읽을 수 있는 마지막 만료 시각을 현재 시각에 `days × 86400`초를 더한 값과 비교한다
+- **THEN** 경계와 같은 시각도 포함한다. 현재 시각 이하면 이미 만료됐다고 표시하고 두 종류가 모두 걸리면 설명을 한데 모은다
+- **AND** 둘 다 만료 시각을 얻을 수 없는 영역은 건너뛴다. 정상 평가 결과에서 빠진 영역의 기존 활성 경보는 정리한다. 영역 목록을 읽지 못하면 이번 평가 결과를 만들지 않는다
+
+#### Scenario: 교체 중인 토큰
+
+- **GIVEN** 한 영역의 토큰 두 개가 각각 5일과 300일 뒤에 만료되고 임박한 인증서 만료가 없다
+- **WHEN** `days`를 생략해 30일로 평가한다
+- **THEN** 가장 늦은 만료가 300일 뒤이므로 울리지 않는다. 토큰 하나만 남고 5일 1시간 뒤 만료하면 남은 일수는 5일로 표시한다
+- **AND** 웹에서 `realm` 대상 경보의 링크는 `/settings/realms`로 간다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -706,8 +728,11 @@ API는 FC 포트 조건을 쓸 때 구성원의 `fc-san` 지원을 확인하고,
 | USB와 되읽기 조건의 공통 지원 확인 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-types/src/alert.rs::is_memory_reclaim` | — | 코드 |
 | FC 포트 조건을 노드 단위로 판정한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-types/src/alert.rs::AlertCondition::is_fc` `crates/orbivisor-types/src/node.rs::is_lost` `crates/orbivisor-api/src/alerts/engine.rs::fc_port_findings` `crates/orbivisor-api/src/alerts/trees.rs::from_bools` | `crates/orbivisor-api/tests/alerts.rs::a_lost_fc_link_raises_node_fc_port_down` | 시험 |
 | 웹에서 이중화 경보의 VM 선택을 유지한다 | `web/src/alerts/rules.ts::isFt` `web/src/alerts/rules.ts::takesNodes` `web/src/alerts/rules.ts::filtersOf` `web/src/alerts/rules.ts::ruleSpecOf` | `web/src/alerts/rules.test.ts` | 시험 |
+| 영역별로 인증서와 토큰의 마지막 만료를 따로 본다 | `crates/orbivisor-types/src/alert.rs::validate_leaf` `crates/orbivisor-types/src/alert.rs::is_realm_credential` `web/src/tasks/target.ts::alertHref` `crates/orbivisor-api/src/alerts/engine.rs::realm_findings` `crates/orbivisor-api/src/alerts/engine.rs::subject_rule` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf` | `crates/orbivisor-api/tests/alerts.rs::expiring_realm_credentials_raise_alerts` `crates/orbivisor-types/src/alert.rs::realm_credential_condition` | 시험 |
 
 ## 확인 메모
+
+- **369fe894 대조** — 시험에서 토큰이 없을 때, 단독일 때와 교체할 때를 구분한다. 인증서와 토큰을 함께 평가하는 경우, 초 단위 경계와 목록 조회 실패, 웹 링크는 코드로 대조했다. [추가 API 시험](../../reviews/369fe894/reproduction.md#q-2025)에서 단일 조건과 OR 조건 모두 1·365일은 201, 0·366일은 400이었다.
 
 - **계보**: `docs/superpowers/specs/2026-11-18-dashboard-metrics-notifications-design.md`(계획 60)가 규칙의 칸·조건·권한과 리더·노드 평가를
   정했다. `docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md` 3~5절(계획 82)이 조건 트리, 3값 논리와 기능 `rule-builder`를
@@ -779,10 +804,9 @@ API는 FC 포트 조건을 쓸 때 구성원의 `fc-san` 지원을 확인하고,
   - 결함 의심(대장 `Q-1501`): 꺼진 VM의 트리 경보가 풀리지 않는다. 지금 동작 — 트리에서는 꺼진 VM도 대상으로 남고 `vm_metric` 잎이 모름이라, 다른 잎이 결과를
     정하지 않으면 울리던 경보가 VM이 켜질 때까지 그대로다. 의심하는 까닭 — 하나짜리 `vm_metric` 규칙은 멈춘 VM의 경보를 알림 없이 뺀다. 앵커 —
     `crates/orbivisor-api/src/alerts/trees.rs::verdicts`, `crates/orbivisor-api/src/alerts/trees.rs::vm_leaf`, `crates/orbivisor-api/src/alerts/engine.rs::observe`. 코드로만 확인, 재현하지 않음.
-  - 결함 의심(대장 `Q-1502`): `token_expiring`, `remote_token_expiring`, `token_reuse_detected`, `gpu_pool_exhausted` 규칙의 `nodes`를 받지만 평가에 쓰지 않는다. 지금
-    동작 — 200이나 201로 저장되고 모든 대상에 울린다. 의심하는 까닭 — 대상이 노드가 아닌 다른 조건은 400이고 웹은 이 가운데 둘의 노드 거르기를
-    막는다. 앵커 — `crates/orbivisor-types/src/alert.rs::forbids_nodes`, `crates/orbivisor-api/src/alerts/engine.rs::token_findings`,
-    `web/src/alerts/rules.ts::takesNodes`. 코드로만 확인, 재현하지 않음.
+  - 결함 의심(대장 `Q-1502`): `token_expiring`, `remote_token_expiring`, `token_reuse_detected`, `gpu_pool_exhausted`, `realm_credential_expiring` 단일 규칙의 `nodes`를 받지만 평가에 쓰지 않는다. 지금
+    동작 — 200이나 201로 저장되고 모든 대상에 울린다. 의심하는 까닭 — 대상이 노드가 아닌 일부 다른 조건은 400이고 웹은 영역 조건의 노드 거르기를 숨긴다. 앵커 — `crates/orbivisor-types/src/alert.rs::forbids_nodes`, `crates/orbivisor-api/src/alerts/engine.rs::token_findings`,
+    `web/src/alerts/rules.ts::takesNodes`. [영역 조건 모의 시험](../../reviews/369fe894/reproduction.md#q-1502)은 `absent-node`로 제한해도 201로 저장되고 해당 영역의 알림이 왔다. 다른 네 조건은 이번에 재현하지 않았다.
   - 결함 의심(대장 `Q-1504`): 트리 안의 `node_untrusted`, `node_trust_unapproved`, `node_unstable` 잎이 늘 모름이다. 지금 동작 — 저장은 되지만 리더의 잎 평가에 이
     셋의 갈래가 없어, `all`은 참이 되지 못하고 `any`로 울린 경보는 풀리지 않으며 이 잎만 있는 트리는 대상이 없다. 의심하는 까닭 — 하나짜리 규칙은
     제대로 평가하고, 웹은 `node_unstable`을 트리 조건으로 권한다. 앵커 — `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf`,

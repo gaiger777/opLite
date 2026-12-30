@@ -1,6 +1,6 @@
 # effective-permissions
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 161, 171, 175, 177 · 안내서 `docs/guide/folders.md#grant와-평가`
+> 기준 main `369fe894` (2026-12-30) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 161, 171, 175, 177, 193 · 안내서 `docs/guide/folders.md#grant와-평가`
 
 ## Purpose
 
@@ -168,7 +168,7 @@ API는 종류 단위로 루트를 확인할 때 계정·비밀을 담은 종류�
 #### Scenario: 계정과 비밀의 종류
 
 - **GIVEN** 전역 역할이 `operator`나 `viewer`인 사용자
-- **WHEN** 사용자, API 토큰, 합류 토큰, CA 요청, 사용자 화면 설정, 인증 영역, 세션, 노드 펜싱, 노드 하드웨어, PDU, 상태 백업, AI 도우미 설정, 알림 대상, grant, 그룹, 2단계 인증
+- **WHEN** 사용자, API 토큰, 합류 토큰, CA 요청, 사용자 화면 설정, 인증 영역, 세션, 노드 펜싱, 노드 하드웨어, PDU, 상태 백업, AI 도우미 설정, 알림 대상, grant, 그룹, SCIM 그룹(`scim-group`), 2단계 인증
   종류의 읽기를 루트에서 확인한다
 - **THEN** 모두 거절한다. `admin`은 통과한다
 - **AND** 자기 토큰을 읽는 `GET /tokens`와 볼 수 있는 grant만 주는 `GET /grants`는 이 확인을 쓰지 않아 200이다
@@ -268,6 +268,12 @@ API는 폴더를 따르는 종류와 그 딸린 객체의 리소스 목록을 �
 ### Requirement: 규칙이 없는 경로는 막는다
 
 API는 권한 규칙표에 (메서드, 경로)가 없는 요청을 인증을 보기 전에 403 `forbidden`으로 거절하고, `HEAD`는 같은 경로의 `GET` 규칙으로 보아야 한다(SHALL).
+
+#### Scenario: SCIM 전용 경로의 권한 규칙
+
+- **WHEN** `/scim/v2/{realm}/` 아래 사용자·그룹·서비스 정보와 나머지 경로를 합친 여덟 경로 패턴을 호출한다
+- **THEN** `Scim` 규칙에서 대상 영역의 토큰을 따로 확인한다. 일반 사용자 세션이나 API 토큰으로는 통과할 수 없다
+- **AND** `/realms/{key}/scim`과 토큰 발급·삭제는 `cluster.admin`을 검사하는 관리 경로다
 
 #### Scenario: 표에 없는 경로
 
@@ -393,6 +399,12 @@ API는 공용 스토리지 풀에 새 디스크를 둘 때 VM에 붙는 디스�
 
 노드는 폴더·grant·사용자 정의 역할·그룹·사용자의 변경이 자기에게 적용되면, 사용자를 다시 로그인시키지 않고 바로 다음 권한 확인부터 바뀐 상태로 셈해야
 한다(SHALL).
+
+#### Scenario: SCIM 사용자를 끈 뒤
+
+- **WHEN** 비활성화 변경을 해당 노드가 적용하고 권한 인덱스를 다시 만든다
+- **THEN** 활성 사용자만 불러오고 빠진 주체를 다시 조회할 때도 비활성 사용자의 권한을 복구하지 않는다
+- **AND** 다른 노드에도 변경이 적용되면 세션과 API 토큰으로 다시 접근할 수 없다
 
 #### Scenario: grant를 주고 뺀다
 
@@ -692,13 +704,13 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
 | 볼 수 없는 객체는 없는 객체와 같이 404다 | `crates/orbivisor-api/src/authz/mod.rs::require` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/authz_routes.rs::resolve` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/src/authz/tests.rs::the_evaluator_follows_commits` | 시험 |
 | 본문이 가리키는 객체도 그 객체의 권한으로 본다 | `crates/orbivisor-api/src/authz/mod.rs::require_networks_with` `crates/orbivisor-api/src/authz/mod.rs::require_security_groups` `crates/orbivisor-api/src/authz/mod.rs::require_volumes` `crates/orbivisor-api/src/authz/mod.rs::require_isos` `crates/orbivisor-api/src/authz/mod.rs::require_pool` `crates/orbivisor-api/src/vms.rs::check_attachments` `crates/orbivisor-api/src/ft_api.rs::check_use_of` `crates/orbivisor-api/src/ft_api.rs::enable_ft` `crates/orbivisor-api/src/authz/mod.rs::require_vm_disk_pool` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/permissions.rs::migrate_pools_isos_and_clone_folders_are_checked` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` `crates/orbivisor-api/tests/sdn_routing.rs::review1_router_interfaces_and_chosen_addresses` `crates/orbivisor-api/tests/ft_api.rs::ft_needs_the_right_to_the_other_node` | 시험 |
 | 목록은 볼 수 있는 것만 준다 | `crates/orbivisor-api/src/authz/mod.rs::filter` `crates/orbivisor-api/src/authz/mod.rs::filter_by` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` | 시험 |
-| 규칙이 없는 경로는 막는다 | `crates/orbivisor-api/src/authz_routes.rs::layer` `crates/orbivisor-api/src/authz_routes.rs::rule` | — | 코드 |
+| 규칙이 없는 경로는 막는다 | `crates/orbivisor-api/src/authz_routes.rs::layer` `crates/orbivisor-api/src/authz_routes.rs::rule` `crates/orbivisor-api/src/authz_routes.rs::scim_caller` | — | 코드 |
 | 폴더에만 권한이 있으면 만들 때 폴더를 주어야 한다 | `crates/orbivisor-api/src/authz/mod.rs::require_new` `crates/orbivisor-api/src/authz/index.rs::anywhere` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/vms.rs::operators_manage_vms_and_viewers_only_read` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` | 시험 |
 | 만들 폴더의 권한은 그 안에 내려가는 것으로 본다 | `crates/orbivisor-api/src/authz/mod.rs::require_in_folder` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` | 시험 |
 | 공간 구성원은 공용 자원을 grant 없이 쓴다 | `crates/orbivisor-types/src/authz_eval.rs::shared_privileges` `crates/orbivisor-types/src/authz_eval.rs::object_target` `crates/orbivisor-api/src/authz/index.rs::get` | `crates/orbivisor-types/src/authz_eval.rs::space_members_use_shared_resources` `crates/orbivisor-types/src/authz_eval.rs::object_target_picks_shared_only_at_the_root` `crates/orbivisor-api/tests/shared_resources.rs::space_members_use_shared_networks_pools_and_templates` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` | 시험 |
 | 구성원은 아래로 내려가는 폴더 grant로 정한다 | `crates/orbivisor-types/src/authz_eval.rs::is_member` | `crates/orbivisor-types/src/authz_eval.rs::space_members_use_shared_resources` | 시험 |
 | 구성원은 공용 풀에 VM 디스크를 두되 볼륨을 따로 만들지 못한다 | `crates/orbivisor-api/src/authz/mod.rs::require_vm_disk_pool` `crates/orbivisor-api/src/authz/mod.rs::require_pool` | `crates/orbivisor-api/tests/shared_resources.rs::space_members_use_shared_networks_pools_and_templates` | 시험 |
-| 권한의 변경은 다음 요청부터 반영된다 | `crates/orbivisor-api/src/authz/mod.rs::bumps` `crates/orbivisor-api/src/authz/mod.rs::generation` `crates/orbivisor-api/src/authz/mod.rs::index` | `crates/orbivisor-api/src/authz/tests.rs::the_evaluator_follows_commits` | 시험 |
+| 권한의 변경은 다음 요청부터 반영된다 | `crates/orbivisor-api/src/authz/mod.rs::bumps` `crates/orbivisor-api/src/authz/mod.rs::generation` `crates/orbivisor-api/src/authz/mod.rs::index` `crates/orbivisor-api/src/authz/mod.rs::load` | `crates/orbivisor-api/src/authz/tests.rs::the_evaluator_follows_commits` `crates/orbivisor-api/tests/scim.rs::turning_a_user_off_reaches_sessions_tokens_and_permissions` `crates/orbivisor-api/tests/two_nodes.rs::turning_a_scim_user_off_on_one_node_ends_access_on_the_other` | 시험 |
 | 객체의 폴더는 확인할 때 읽는다 | `crates/orbivisor-api/src/authz_routes.rs::resolve` `crates/orbivisor-api/src/authz/mod.rs::authz_target` | `crates/orbivisor-api/src/authz/tests.rs::the_evaluator_follows_commits` `crates/orbivisor-api/tests/permissions.rs::moving_members_needs_both_sides_and_changes_the_view` | 시험 |
 | 권한 플러그인은 루트 확인만 정한다 | `crates/orbivisor-api/src/auth.rs::Authorizer` `crates/orbivisor-api/src/auth.rs::authorize` `crates/orbivisor-api/src/authz_routes.rs::check` | — | 코드 |
 | 내 권한을 대상별로 나눠 준다 | `crates/orbivisor-api/src/permissions.rs::my_permissions` `crates/orbivisor-api/src/authz/index.rs::layers` | `crates/orbivisor-api/tests/permissions.rs::my_permissions_and_scoped_tokens` `crates/orbivisor-api/tests/shared_resources.rs::space_members_use_shared_networks_pools_and_templates` | 시험 |
@@ -713,6 +725,8 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
 | 웹은 내 권한 응답으로 객체마다 할 수 있는 것을 셈한다 | `web/src/auth/permissions.ts::Permissions` `web/src/auth/usePermissions.ts::usePermissions` `web/src/auth/permissions.ts::builtinPrivileges` | `web/src/auth/permissions62.test.ts` | 시험 |
 
 ## 확인 메모
+
+- **369fe894 대조** — `crates/orbivisor-api/tests/scim.rs::tokens_open_only_the_scim_paths_of_their_realm`은 새 SCIM 사례에 한정된 시험이다. 전용 토큰의 영역 범위와 두 노드의 사용자 비활성화 전파를 구분한다. 요청 종료와 모든 노드의 변경 적용이 같은 순간이라고 가정하지 않는다.
 
 - **계보**:
   - 계획 151이 루트 `audit.read` 검사와 `cluster.admin` 호환을 더했다. 계획 161·171은 화면 설정과 CA 요청을 계정 종류로 분류했고 계획 175는 `vm.container`를 추가했다.

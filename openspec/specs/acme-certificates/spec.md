@@ -1,6 +1,6 @@
 # acme-certificates
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 automation · 계보 계획 73, 178 · 안내서 `docs/guide/cluster.md#api-인증서acme`
+> 기준 main `369fe894` (2026-12-30) · 도메인 automation · 계보 계획 73, 178, 197 · 안내서 `docs/guide/cluster.md#api-인증서acme`
 
 ## Purpose
 
@@ -350,8 +350,8 @@ API는 `POST /certificates/{key}/actions/renew`를 받으면 받을 때와 물�
 
 #### Scenario: 공유 인증서를 받을 노드
 
-- **WHEN** 리더가 `shared` 인증서의 Task를 만든다
-- **THEN** 리더에서 돌고, 리더가 위트니스이거나 쓸 수 없으면 `acme`를 아는 온라인 노드 가운데 id가 가장 작은 노드에서 돈다
+- **WHEN** `shared` 인증서 주문을 실행할 후보를 고른다
+- **THEN** `acme`를 알리는 온라인 일반 노드 중 리더를 우선한다. 리더가 후보에 없으면 후보 중 id가 가장 작은 노드를 고른다. 후보가 없으면 주문을 건너뛴다
 
 #### Scenario: 받은 결과를 남긴다
 
@@ -827,6 +827,8 @@ API는 `AcmeAccount`·`AcmeDns` 매니페스트를 적용할 때 `/acme-accounts
 
 ## 확인 메모
 
+- **369fe894 대조** — `crates/orbivisor-api/src/acme/renewer.rs::shared_runner`는 위트니스를 계속 제외한다. 후보를 고르는 규칙만 확인했으며 실제 임시 리더에서 인증서 주문을 실행하지 않았다. 인계는 `raft-voters`에 있다.
+
 - **계보**: 설계 `docs/superpowers/specs/2026-11-25-declarative-design.md`(계획 73) §11과 스테이지 4 보고가 계정·주문·도전·갱신·끼우기·만료 경보를 정했고, 뒤이은 리뷰
   둘이 노드마다의 실패 수, 일련번호를 담은 키 파일, 칸 잡기, 같은 TXT 이름의 주문 나누기, 다시 묻기 표시를 더했다. 계획 74가 훅 디렉터리의 이름을 바꿨다.
 - **실기 미확인의 근거**: `docs/guide/cluster.md` "API 인증서(ACME)"의 "한계"와 `docs/architecture.md`의 "계획 73(선언형 운영)에서 확인하지 못한 것"이 실제 Let's Encrypt·ZeroSSL·
@@ -861,7 +863,7 @@ API는 `AcmeAccount`·`AcmeDns` 매니페스트를 적용할 때 `/acme-accounts
   - 한 칸의 주문은 하나만 돈다: "지금 갱신을 두 번 누른다"의 물러서기를 지우지 않는 것, "끝난 Task가 잡아 둔 칸"의 Task가 끝난 경우
   - 지금 갱신은 물러서기를 지우고 곧 주문한다: "덮는 노드가 여럿이다", "주문할 노드가 없다"
   - 노드마다 인증서의 키는 그 노드에만, 공유 인증서의 키는 클러스터에 둔다: "받은 결과를 남긴다", "공유 인증서를 받을 노드"의 리더가 위트니스인
-    경우(위트니스는 리더 선출에 나서지 않는다 — `crates/orbivisord/src/member.rs::raft_config`)
+    경우(자동 선거는 꺼져 있지만 기록 인계 중에 위트니스가 잠시 리더가 될 수 있다 — `crates/orbivisor-cluster/src/bridge.rs::run_witness`)
   - 포트 80 리스너는 도전 답과 https 넘기기만 한다: "한도"의 431·503 응답과 답 없이 끊기, "그 밖의 경로"의 `Host`가 없을 때, "포트가 겹친다"
   - DNS-01은 TXT가 권한 서버에 보인 뒤 CA에 알린다: "묻는 서버"의 NS 찾기, "퍼지지 않는다", "맡은 영역 밖으로 이어지는 CNAME", 검증 뒤 TXT를 지우는 것과 CNAME을 따라가는 것
   - DNS 공급자에서 우리 값만 더하고 뺀다: "그 사이 Route 53의 값이 바뀌었다", "영역을 정해 준 공급자"의 영역 id와 SOA로 찾기

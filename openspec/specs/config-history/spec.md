@@ -1,6 +1,6 @@
 # config-history
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 automation · 계보 계획 73, 181, 178, 184, 183, 185 · 안내서 `docs/guide/declarative.md#설정-기록`
+> 기준 main `369fe894` (2026-12-30) · 도메인 automation · 계보 계획 73, 181, 178, 184, 183, 185, 193 · 안내서 `docs/guide/declarative.md#설정-기록`
 
 ## Purpose
 
@@ -32,6 +32,11 @@
 ### Requirement: 이력을 남기는 종류와 되돌릴 수 있는 종류는 정해져 있다
 
 상태 머신은 정해진 40개 종류만 이력에 남겨야 하고, 되돌리기 API는 그 가운데 매니페스트로 쓸 수 있는 31개 종류만 받아야 한다(SHALL).
+
+#### Scenario: 프로비저닝한 그룹
+
+- **WHEN** IdP가 `scim-group`을 만들거나 바꾼다
+- **THEN** 일반 그룹(`group`)과 달리 구성 이력을 남기지 않는다. 영역(`realm`)은 계속 기록한다
 
 #### Scenario: 남기고 되돌릴 수 있는 종류
 
@@ -156,7 +161,7 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 - **WHEN** 비밀이 있는 리소스를 만들거나 바꾸거나 지운다
 - **THEN** 다음 칸이 표시로 바뀌어 남는다
   - `vm`의 cloud-init `password`·`user_data`와 감싼 암호화 키, `volume`의 감싼 데이터 키, `key-provider`의 KMIP 클라이언트 키
-  - `user`의 비밀번호 해시와 지난 비밀번호 목록, `realm`의 `bind_password`·`client_secret`, `remote`의 토큰
+  - `user`의 비밀번호 해시와 지난 비밀번호 목록, `realm`의 `bind_password`·`client_secret`과 `scim.tokens[]` 안의 `secret_hash`, `remote`의 토큰
   - `node-fence`·`node-hardware`·`pdu`·`vmware-source`의 비밀번호(`pdu`는 `priv_password`도), `storage-pool`의 iSCSI CHAP 비밀과 NVMe의 `auth.key`·`auth.mutual.key`
   - `notification-target`의 `password`·`token`과 webhook 헤더의 값, `backup-store`의 암호화 키와 S3 비밀 키
   - `ai-assistant`의 API 키와 MCP 비밀, `settings`의 구독과 라이선스
@@ -774,7 +779,7 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 | 모든 노드가 기능을 알 때만 이력이 남고 열린다 | `crates/orbivisor-cluster/src/cluster.rs::attribute` `crates/orbivisor-api/src/history.rs::timeline` `crates/orbivisor-api/src/history.rs::restore_one` | `crates/orbivisor-cluster/tests/history.rs::writes_are_not_attributed_until_every_node_has_the_feature` | 시험 |
 | 줄은 누가 어디서 왜 바꿨는지 담는다 | `crates/orbivisor-api/src/audit.rs::change_meta` `crates/orbivisor-api/src/audit.rs::set_principal` `crates/orbivisor-api/src/audit.rs::note_token_name` `crates/orbivisor-types/src/history.rs::from_client` `crates/orbivisor-types/src/history.rs::clean_reason` | `crates/orbivisor-api/tests/config_history.rs::api_writes_carry_actor_client_reason_and_audit_id` `crates/orbivisor-api/tests/config_history.rs::session_writes_come_from_the_web` `crates/orbivisor-types/src/history.rs::sources_from_client_header` `crates/orbivisor-types/src/history.rs::reasons_are_cleaned` | 시험 |
 | 요청 뒤에서 일어난 바뀜의 출처를 구별한다 | `crates/orbivisor-api/src/tasks.rs::task_change` `crates/orbivisor-api/src/declarative/apply.rs::run` `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/declarative/kinds/volume.rs` | `crates/orbivisor-api/tests/config_history.rs::task_writes_carry_the_requester_and_the_task` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` `crates/orbivisor-api/tests/ai_proposals.rs::a_proposal_is_previewed_by_the_server_and_applied_as_the_approver` `crates/orbivisor-cluster/tests/history.rs::followers_forward_attributed_writes_and_every_node_keeps_the_same_history` | 시험 |
-| 비밀은 값 없이 바뀜 표시만 남는다 | `crates/orbivisor-types/src/history.rs::history_mask` `crates/orbivisor-types/src/history.rs::secret_paths` `crates/orbivisor-types/src/acme.rs::CertificateStatus` `crates/orbivisor-types/src/history.rs::is_sealed_at` | `crates/orbivisor-cluster/src/state_machine.rs::labels_count_and_secrets_never_reach_history` `crates/orbivisor-types/src/history.rs::masks_webhook_urls_headers_and_catalog_urls` `crates/orbivisor-types/src/history.rs::view_redaction_is_covered_by_history_mask` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/ai_settings.rs::deleting_the_settings_removes_the_key_from_the_cluster` `crates/orbivisor-api/tests/pools_nvme.rs::nvme_keys_are_write_only_and_can_be_replaced` | 시험 |
+| 비밀은 값 없이 바뀜 표시만 남는다 | `crates/orbivisor-types/src/history.rs::history_mask` `crates/orbivisor-types/src/history.rs::secret_paths` `crates/orbivisor-types/src/acme.rs::CertificateStatus` `crates/orbivisor-types/src/history.rs::is_sealed_at` `crates/orbivisor-types/src/history.rs::mask_key` | `crates/orbivisor-cluster/src/state_machine.rs::labels_count_and_secrets_never_reach_history` `crates/orbivisor-types/src/history.rs::masks_webhook_urls_headers_and_catalog_urls` `crates/orbivisor-types/src/history.rs::view_redaction_is_covered_by_history_mask` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/ai_settings.rs::deleting_the_settings_removes_the_key_from_the_cluster` `crates/orbivisor-api/tests/pools_nvme.rs::nvme_keys_are_write_only_and_can_be_replaced` | 시험 |
 | 보존 한도를 넘은 줄은 오래된 것부터 지운다 | `crates/orbivisor-cluster/src/history.rs::record` `crates/orbivisor-cluster/src/history.rs::read_limits` | `crates/orbivisor-cluster/src/state_machine.rs::retention_per_resource_keeps_the_newest_rows` `crates/orbivisor-cluster/src/state_machine.rs::retention_by_age_uses_the_command_time` `crates/orbivisor-cluster/src/state_machine.rs::retention_by_total_bytes_drops_the_oldest` | 시험 |
 | 보존 한도는 설정으로 바꾼다 | `crates/orbivisor-api/src/settings.rs::HistorySettingsPatch` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::settings_history_is_patched_in_range_behind_its_feature` | 시험 |
 | 타임라인을 조건으로 거른다 | `crates/orbivisor-api/src/history.rs::timeline` `crates/orbivisor-api/src/history.rs::matches` `crates/orbivisor-api/src/history.rs::parse_folder` `crates/orbivisor-api/src/history.rs::within` | `crates/orbivisor-api/tests/history_api.rs::timeline_shows_changed_paths_sources_and_comparisons` `crates/orbivisor-api/src/history.rs::folders_filter_by_path_and_tree` | 시험 |
@@ -799,6 +804,8 @@ API로 온 바뀜이면, 이력 줄은 사용자와 인증 방식(세션, 또는
 | 설정 이력에서 네트워크 비밀을 가린다 | `crates/orbivisor-types/src/history.rs::secret_paths` `crates/orbivisor-types/src/history.rs::history_mask` `crates/orbivisor-api/src/history.rs::fill_secrets` | `crates/orbivisor-types/src/history.rs::view_redaction_is_covered_by_history_mask` | 시험 |
 
 ## 확인 메모
+
+- **369fe894 대조** — 전체 리소스 종류는 72개다. `history_tracked`의 기록 대상과 `secret_paths`의 재귀 가리기를 대조했다. SCIM 토큰 해시의 이력 출력은 코드 근거다. 저장 시 잠그는 필드는 별도이며 `crates/orbivisor-types/src/sealed.rs::fields`에서 `scim-group`에는 해당 필드가 없다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-25-declarative-design.md` §7·§12·§13과 계획 73이 이력, 되돌리기, 기능 `config-history`를 만들었다.

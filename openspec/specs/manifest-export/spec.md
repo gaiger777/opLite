@@ -1,6 +1,6 @@
 # manifest-export
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 automation · 계보 계획 73, 77, 88, 91, 102, 181, 178, 184, 185 · 안내서 `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `369fe894` (2026-12-30) · 도메인 automation · 계보 계획 73, 77, 88, 91, 102, 181, 178, 184, 185, 193 · 안내서 `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -106,6 +106,12 @@ API는 종류마다 정해 둔 서버의 칸(`AcmeAccount`의 `key`, `Vm`의 `no
 ### Requirement: 비밀 칸은 참조로 내보낸다
 
 API는 종류마다 정한 비밀 칸에 값이 있으면 그 값 대신 `{"secretRef": "<종류>/<이름>/<칸>"}`을 내보내고, 값이 없으면 참조도 적지 않아야 한다(SHALL).
+
+#### Scenario: 영역의 프로비저닝 상태는 내보내지 않는다
+
+- **GIVEN** 영역에 SCIM 토큰이 있다
+- **WHEN** `Realm` 매니페스트를 내보낸다
+- **THEN** `spec.scim` 전체가 빠지므로 토큰 목록과 그 비밀 참조도 없다
 
 #### Scenario: VM의 cloud-init 비밀번호
 
@@ -431,7 +437,7 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 | 내보내기는 볼 수 있는 리소스만 적용 차례로 준다 | `crates/orbivisor-api/src/declarative/export.rs::list` `crates/orbivisor-api/src/declarative/kinds/mod.rs::readable` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` `crates/orbivisor-types/src/authz.rs::kind_privilege` | `crates/orbivisor-api/tests/declarative.rs::hidden_folders_and_networks_read_as_missing` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` | 시험 |
 | 내보낸 문서는 id 대신 이름과 폴더 경로를 쓴다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::PoolAdapter` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::LbAdapter` `crates/orbivisor-api/src/declarative/kinds/group.rs::GroupAdapter` `crates/orbivisor-api/src/declarative/kinds/gpu_pool.rs::GpuPoolAdapter` `crates/orbivisor-api/src/declarative/kinds/grant.rs::export_name` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` `crates/orbivisor-api/tests/declarative_kinds_b.rs::load_balancers_name_their_member_vms_and_keep_server_addresses` `crates/orbivisor-api/tests/declarative_kinds_b.rs::ha_and_access_kinds_apply_in_order_and_round_trip` `crates/orbivisor-api/tests/declarative_kinds_b.rs::gpu_kinds_apply_in_order_and_round_trip` | 시험 |
 | 서버가 정하는 칸은 내보내지 않는다 | `crates/orbivisor-api/src/declarative/kinds/acme_account.rs::AccountAdapter` `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` `crates/orbivisor-api/src/declarative/kinds/volume.rs::VolumeAdapter` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::LbAdapter` `crates/orbivisor-api/src/declarative/kinds/remote.rs::RemoteAdapter` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SERVER` `crates/orbivisor-api/src/declarative/kinds/ha_check.rs::HaCheckAdapter` `crates/orbivisor-types/src/ha_check.rs::AUTO_PREFIX` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` `crates/orbivisor-api/tests/declarative_kinds_a.rs::remotes_apply_and_keep_their_token` `crates/orbivisor-api/tests/declarative_kinds_b.rs::load_balancers_name_their_member_vms_and_keep_server_addresses` | 시험 |
-| 비밀 칸은 참조로 내보낸다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` `crates/orbivisor-types/src/manifest.rs::secret_fields` | `crates/orbivisor-api/tests/declarative.rs::secrets_are_compared_without_being_shown_or_exported` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` `crates/orbivisor-api/tests/pools_nvme.rs::nvme_keys_are_write_only_and_can_be_replaced` `crates/orbivisor-api/tests/pools_nvme.rs::declarative_keeps_nvme_keys_by_reference` | 시험 |
+| 비밀 칸은 참조로 내보낸다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` `crates/orbivisor-types/src/manifest.rs::secret_fields` `crates/orbivisor-api/src/declarative/kinds/realm.rs::to_manifest` `crates/orbivisor-api/src/declarative/kinds/realm.rs::without_scim` | `crates/orbivisor-api/tests/declarative.rs::secrets_are_compared_without_being_shown_or_exported` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` `crates/orbivisor-api/tests/pools_nvme.rs::nvme_keys_are_write_only_and_can_be_replaced` `crates/orbivisor-api/tests/pools_nvme.rs::declarative_keeps_nvme_keys_by_reference` `crates/orbivisor-api/tests/declarative_kinds_a.rs::saml_realms_keep_their_scim_tokens` | 시험 |
 | webhook의 URL과 헤더 값은 줄여서 내보낸다 | `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::export` `crates/orbivisor-types/src/alert.rs::redact_url` | `crates/orbivisor-api/src/declarative/kinds/notification_target.rs::exported_webhooks_keep_the_stored_url_headers_and_token` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` | 시험 |
 | 내보낸 문서를 같은 클러스터에 적용하면 바뀌는 것이 없다 | `crates/orbivisor-api/src/declarative/export.rs::document` `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` `crates/orbivisor-api/tests/declarative_kinds_b.rs::acme_kinds_keep_secrets_out_and_round_trip` | 시험 |
 | minimal은 빈 칸과 서버가 만든 주소를 뺀다 | `crates/orbivisor-api/src/declarative/export.rs::document` `crates/orbivisor-api/src/declarative/diff.rs::strip_empty` | `crates/orbivisor-api/src/declarative/diff.rs::minimal_drops_empty_values` `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` | 시험 |
@@ -447,6 +453,8 @@ CLI는 하위 명령 없는 `export`에서 받은 문서를 `---`로 이은 YAML
 | 부하 분산기와 인증서를 내보낼 때 공개 범위를 지킨다 | `crates/orbivisor-api/src/declarative/export.rs::document` `crates/orbivisor-api/src/declarative/kinds/vm.rs::lives` `crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs::secret_paths` | `crates/orbivisor-api/tests/lb_tls.rs::manifests_name_the_certificates_and_keep_the_key` `crates/orbivisor-api/tests/lb_tls.rs::attaching_needs_the_right_on_each_new_certificate` `crates/orbivisor-api/tests/lb_proxy.rs::users_cannot_touch_the_proxies` | 시험 |
 
 ## 확인 메모
+
+- **369fe894 대조** — `Realm` 어댑터에서 SCIM 필드를 제거한다. 매니페스트를 다른 클러스터에 적용하면 별도 토큰 발급이 필요하다.
 
 - **계보**: 설계 `docs/superpowers/specs/2026-11-25-declarative-design.md` §8.4(내보내기)와 뒤쪽의 구현 결정 절(§18). 계획 73이 만들었고, 코드 주석에 따르면
   계획 77이 `ids`를, 88이 `user_data`의 참조를, 91이 iSCSI CHAP 비밀의 참조를, 102가 옛 폴더 열쇠를, 181이 NVMe 인증 키의 참조를 더했다. 계획 문서는 읽지 않았다.

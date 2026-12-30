@@ -1,6 +1,6 @@
 # login-policy
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 access · 계보 계획 13, 127 · 안내서 `docs/guide/access.md#로그인과-세션`
+> 기준 main `369fe894` (2026-12-30) · 도메인 access · 계보 계획 13, 127, 193 · 안내서 `docs/guide/access.md#로그인과-세션`
 
 ## Purpose
 
@@ -167,7 +167,7 @@ API는 로컬 사용자의 비밀번호를 바꾼 지 `max_age_days`일이 지�
 
 #### Scenario: 걸지 않는 경우
 
-- **WHEN** `max_age_days`가 0이거나 사용자가 LDAP·OIDC 영역의 외부 사용자다
+- **WHEN** `max_age_days`가 0이거나 사용자가 LDAP·OIDC·SAML 영역의 외부 사용자다
 - **THEN** 바꾼 때와 상관없이 바꾸기를 요구하지 않는다
 
 #### Scenario: 이미 연 세션
@@ -596,7 +596,7 @@ API는 `login_notice.text`가 비었거나 공백뿐이거나, 2000자를 넘거
 ### Requirement: 동의를 요구하는 경고문이 있으면 동의 없이 로그인하지 못한다
 
 API는 경고문의 `require_ack`가 `true`이면 `acknowledge_notice`가 `true`가 아닌 `POST /auth/login`을 비밀번호를 보기 전에 400
-`notice_not_acknowledged`로 거절하고, `ack=1`이 없는 SSO 시작은 `/login?error=notice_not_acknowledged`로 돌려보내야 한다(SHALL).
+`notice_not_acknowledged`로 거절하고, `ack=1`이 없는 OIDC·SAML 시작은 `/login?error=notice_not_acknowledged`로 돌려보내야 한다(SHALL).
 
 #### Scenario: 동의 없는 비밀번호 로그인
 
@@ -608,6 +608,13 @@ API는 경고문의 `require_ack`가 `true`이면 `acknowledge_notice`가 `true`
 
 - **WHEN** 같은 클러스터에서 `GET /auth/oidc/okta/start`를 `ack` 없이 부른다
 - **THEN** 302이고 `Location`은 `/login?error=notice_not_acknowledged`다
+
+#### Scenario: SAML 로그인과 경고문
+
+- **GIVEN** `require_ack`가 `true`이고 SAML 영역 `corp`가 있다
+- **WHEN** `GET /auth/saml/{realm}/start`를 `corp`에 대해 동의 없이 부른다
+- **THEN** 302로 `/login?error=notice_not_acknowledged`에 보낸다. IdP에서 먼저 시작해 ACS가 동의 표시 없는 시작 주소로 돌려보내도 같다
+- **AND** 웹에서 동의하면 `/api/v1/auth/saml/corp/start?ack=1` 링크가 열리고 시작 요청은 IdP 주소로 302한다
 
 #### Scenario: 웹 로그인 화면
 
@@ -683,13 +690,14 @@ orbivisord는 경고문을 처음 쓰기 전의 `/etc/issue`와 `/etc/issue.net`
 | 웹은 유휴로 끝나기 1분 전에 묻는다 | `web/src/auth/IdleGuard.tsx::IdleGuard` `web/src/auth/IdleGuard.tsx::KEEPALIVE_MS` `web/src/auth/activity.ts::lastActivity` `web/src/pages/LoginPage.tsx::LoginPage` | `web/src/auth/LoginPolicy.test.tsx` | 시험 |
 | 경고문은 로그인하지 않고 읽는다 | `crates/orbivisor-api/src/login_policy.rs::login_notice` `crates/orbivisor-api/src/login_policy.rs::LoginNoticeView` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/login_policy.rs::the_login_notice_is_shown_and_acknowledged` | 시험 |
 | 경고문은 2000자까지의 제어 문자 없는 글이다 | `crates/orbivisor-types/src/settings.rs::LoginNotice` `crates/orbivisor-types/src/settings.rs::MAX_LOGIN_NOTICE` | `crates/orbivisor-api/tests/login_policy.rs::the_login_notice_is_shown_and_acknowledged` | 시험 |
-| 동의를 요구하는 경고문이 있으면 동의 없이 로그인하지 못한다 | `crates/orbivisor-api/src/login_policy.rs::check_acknowledged` `crates/orbivisor-api/src/users.rs::login` `crates/orbivisor-api/src/oidc_login.rs::oidc_start` `web/src/pages/LoginPage.tsx::LoginPage` | `crates/orbivisor-api/tests/login_policy.rs::the_login_notice_is_shown_and_acknowledged` `web/src/auth/LoginPolicy.test.tsx` | 시험 |
+| 동의를 요구하는 경고문이 있으면 동의 없이 로그인하지 못한다 | `crates/orbivisor-api/src/login_policy.rs::check_acknowledged` `crates/orbivisor-api/src/users.rs::login` `crates/orbivisor-api/src/oidc_login.rs::oidc_start` `web/src/pages/LoginPage.tsx::LoginPage` `crates/orbivisor-api/src/saml_login.rs::saml_start` `crates/orbivisor-api/src/saml_login.rs::saml_acs` `crates/orbivisor-api/src/oidc_login.rs::acknowledged` | `crates/orbivisor-api/tests/login_policy.rs::the_login_notice_is_shown_and_acknowledged` `web/src/auth/LoginPolicy.test.tsx` `crates/orbivisor-api/tests/saml_login.rs::the_login_notice_must_be_acknowledged` | 시험 |
 | 노드에도 보이기를 켜면 콘솔과 SSH 로그인 앞에 경고문을 둔다 | `crates/orbivisord/src/lockdown.rs::reconcile_banner` `crates/orbivisord/src/lockdown.rs::banner_wanted` `crates/orbivisord/src/lockdown.rs::witness_pass` `crates/orbivisord/src/checks.rs::LockdownWatch` `crates/orbivisord/src/checks.rs::LOCKDOWN_EVERY` | `crates/orbivisord/src/lockdown.rs::banner_is_written_and_restored` | 시험 |
 | 노드의 경고문을 끄면 처음 파일로 되돌린다 | `crates/orbivisord/src/lockdown.rs::reconcile_banner` `crates/orbivisord/src/lockdown.rs::BANNER_ORIGINALS` | `crates/orbivisord/src/lockdown.rs::banner_is_written_and_restored` | 시험 |
 
 ## 확인 메모
 
 - **계보**:
+  - 계획 193의 설계 `docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md` 4절이 SAML 시작과 IdP에서 시작한 로그인의 재시작을 더했다.
   - 계획 13(설계 `docs/superpowers/specs/2026-10-28-api-security-design.md` 2절)이 노드마다 따로 세는 로그인 시도 제한을 만들었다.
   - 계획 127(`docs/superpowers/plans/2026-12-18-plan127-compliance-gaps.md`의 127-2, 127-3, 127-4)이 비밀번호 정책, 계정 잠금, 유휴 끊기, 로그인 경고문과
     기능 `login-policy`를 만들었다. 같은 계획의 보안 검토(M1~M4, L1~L9)가 실패 수를 revision을 보고 쓰는 것, 잠긴 계정의 같은 401, `--local`, 탭끼리
@@ -731,13 +739,13 @@ orbivisord는 경고문을 처음 쓰기 전의 `/etc/issue`와 `/etc/issue.net`
   - 웹은 유휴로…: "다른 탭에서 일한다", "요청이 없는 화면에서 일한다".
   - 경고문은 2000자까지의…: CRLF.
   - 경고문은 로그인하지 않고…: `nodes`가 답에 없는 것.
-  - 동의를 요구하는…: "동의 없는 SSO 로그인", 웹의 SSO 단추. 글을 HTML로 그리지 않는 것.
+  - 동의를 요구하는…: "동의 없는 SSO 로그인", 웹의 SSO 단추, IdP에서 재시작한 뒤 동의를 요구하는 연속 요청. 글을 HTML로 그리지 않는 것.
   - 노드에도 보이기…: "맞추는 때"와 위트니스, 끝에 줄바꿈을 더하는 것.
 - **다루지 않는 것**:
-  - 로그인·로그아웃·`GET /auth/whoami`의 나머지, 세션 쿠키와 12시간 수명, 마지막 로그인 때의 기록 — `login-sessions`
+  - 로그인·로그아웃·`GET /auth/whoami`의 나머지, 세션 쿠키와 최대 12시간 수명, 마지막 로그인 때의 기록 — `login-sessions`
   - 사용자 만들기·고치기·지우기와 `user create`·`user passwd`, `must_change_password`의 기본값과 바꾸기 표시를 적고 지우는 규칙, 현재 비밀번호 확인, 비밀번호를 바꾸면
     세션이 끝나는 것, 사용자 화면의 나머지 — `users`
-  - 둘째 단계의 시도 제한과 대기 세션 — `two-factor`, 영역 로그인과 그 실패 가운데 무엇을 시도로 세는지 — `auth-realms`, SSO의 나머지 — `oidc-sso`
+  - 둘째 단계의 시도 제한과 대기 세션 — `two-factor`, 영역 로그인과 그 실패 가운데 무엇을 시도로 세는지 — `auth-realms`, SSO의 나머지 — `oidc-sso`·`saml-sso`
   - `PATCH /settings`의 공통 규칙, 섞인 판에서 `passwords`·`sessions`·`login_notice`가 409 `cluster_upgrading`인 것, 설정 바꾸기의 감사 설명 —
     `cluster-settings`, 설정 화면의 저장 막대 — `settings-ui`
   - `/settings/security`의 2단계 인증 카드와 관리자가 아닐 때의 화면 — `two-factor`, 토큰 정책 카드 — `api-tokens`

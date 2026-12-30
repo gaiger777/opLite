@@ -1,6 +1,6 @@
 # two-factor
 
-> 기준 main `79184548` (2026-12-27) · 도메인 access · 계보 계획 62 · 안내서 `docs/guide/folders.md#2단계-인증`
+> 기준 main `369fe894` (2026-12-30) · 도메인 access · 계보 계획 62, 193 · 안내서 `docs/guide/folders.md#2단계-인증`
 
 ## Purpose
 
@@ -414,7 +414,7 @@ API는 패스키 이름이 1~64자가 아니거나 제어 문자·앞뒤 공백�
 
 ### Requirement: 정책은 전역 역할과 로그인 영역으로 대상을 정한다
 
-API는 OIDC 영역의 사용자가 아니면, 설정 `two_factor`의 `roles`에 그 전역 역할이 있거나 `realms`에 그 영역(로컬 사용자는 `local`)이 있을 때 2단계 인증을
+API는 OIDC·SAML 영역의 사용자가 아니면, 설정 `two_factor`의 `roles`에 그 전역 역할이 있거나 `realms`에 그 영역(로컬 사용자는 `local`)이 있을 때 2단계 인증을
 요구하고, `roles`에 `admin`이 있으면 grant로 관리 권한을 받은 사용자에게도 요구해야 한다(SHALL).
 
 #### Scenario: 역할이나 영역
@@ -437,12 +437,12 @@ API는 OIDC 영역의 사용자가 아니면, 설정 `two_factor`의 `roles`에 
 
 ### Requirement: 정책은 통째로 바꾸고 틀린 값을 받지 않는다
 
-API는 `PATCH /settings`의 `two_factor`를 정책 전체로 받아 저장하고, 없는 영역이나 OIDC 영역, 도메인 이름이 아닌 `rp_id`가 있으면 400
+API는 `PATCH /settings`의 `two_factor`를 정책 전체로 받아 저장하고, 없는 영역이나 OIDC·SAML 영역, 도메인 이름이 아닌 `rp_id`가 있으면 400
 `invalid_request`로 거절해야 한다(SHALL).
 
 #### Scenario: 틀린 값
 
-- **WHEN** `realms`에 없는 영역이나 OIDC 영역을, 또는 `rp_id`에 `10.0.0.1`, `https://opl.example.com`, `opl.example.com:8006`, 대문자가 든 이름을 넣는다
+- **WHEN** `realms`에 없는 영역이나 OIDC·SAML 영역을, 또는 `rp_id`에 `10.0.0.1`, `https://opl.example.com`, `opl.example.com:8006`, 대문자가 든 이름을 넣는다
 - **THEN** 400 `invalid_request`다
 
 #### Scenario: 정책을 지운다
@@ -477,9 +477,9 @@ API는 정책이 요구하는데 요소가 없는 사용자가 로그인하면 `
 - **WHEN** 같은 세션으로 `POST /auth/2fa/recovery`나 `POST /tokens`를 부른다
 - **THEN** 401 `second_factor_required`다
 
-### Requirement: OIDC 사용자에게는 로컬 2단계 인증을 쓰지 않는다
+### Requirement: OIDC·SAML 사용자에게는 로컬 2단계 인증을 쓰지 않는다
 
-API는 OIDC 영역의 사용자에게 정책의 역할이 맞아도 2단계 인증을 요구하지 않고, 그 사용자의 요소 바꾸기를 400 `invalid_request`로 거절해야
+API는 OIDC·SAML 영역의 사용자에게 정책의 역할이 맞아도 2단계 인증을 요구하지 않고, 그 사용자의 요소 바꾸기를 400 `invalid_request`로 거절해야
 한다(SHALL).
 
 #### Scenario: OIDC 관리자
@@ -488,6 +488,13 @@ API는 OIDC 영역의 사용자에게 정책의 역할이 맞아도 2단계 인�
 - **WHEN** IdP로 로그인한다
 - **THEN** 둘째 단계 없이 정식 세션을 받는다
 - **AND** `POST /auth/2fa/totp`는 400 `invalid_request`다
+
+#### Scenario: SAML 관리자의 등록과 정책
+
+- **GIVEN** 모든 노드가 `two-factor`를 알리고 관리자는 SAML 영역 `corp`로 로그인했다
+- **WHEN** `roles`에 `admin`을 넣은 정책에서 `GET /auth/2fa`를 부른다
+- **THEN** `required`는 `false`이고 `POST /auth/2fa/totp`로 등록을 시작하면 400 `invalid_request`다
+- **AND** 관리자가 `PATCH /settings`의 `two_factor.realms`에 `corp`를 넣어도 400 `invalid_request`다
 
 ### Requirement: API 토큰은 둘째 단계를 거치지 않고 범위 토큰은 요소를 바꾸지 못한다
 
@@ -705,9 +712,9 @@ CLI `2fa`는 상태 보기(`2fa status`), TOTP(`2fa totp`)의 켜기 `2fa totp e
 
 #### Scenario: OIDC 영역
 
-- **GIVEN** LDAP 영역 `corp`와 OIDC 영역 `sso`가 있다
+- **GIVEN** LDAP 영역 `corp`와 OIDC 영역 `sso`, SAML 영역 `adfs`가 있고 정책의 `realms`는 비어 있다
 - **WHEN** 영역 줄을 연다
-- **THEN** `corp`는 고를 수 있고 `sso`는 없다
+- **THEN** `corp`는 고를 수 있고 `sso`와 `adfs`는 없다
 - **AND** `Administrator`와 `corp`를 골라 저장하면 `{"two_factor": {"roles": ["admin"], "realms": ["corp"]}}`를 보낸다
 
 #### Scenario: 지운 영역이 정책에 남았다
@@ -751,7 +758,7 @@ CLI `2fa`는 상태 보기(`2fa status`), TOTP(`2fa totp`)의 켜기 `2fa totp e
 | 정책은 전역 역할과 로그인 영역으로 대상을 정한다 | `crates/orbivisor-api/src/two_factor.rs::required` `crates/orbivisor-types/src/two_factor.rs::requires` | `crates/orbivisor-types/src/two_factor.rs::policy_requires_by_role_or_realm` `crates/orbivisor-api/tests/two_factor.rs::the_admin_policy_covers_admins_by_grant` | 시험 |
 | 정책은 통째로 바꾸고 틀린 값을 받지 않는다 | `crates/orbivisor-api/src/two_factor.rs::check_policy` `crates/orbivisor-types/src/two_factor.rs::validate` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/permissions.rs::check_auditor` | `crates/orbivisor-api/tests/two_factor.rs::the_policy_forces_enrollment_and_keeps_the_last_factor` `crates/orbivisor-types/src/two_factor.rs::policy_validation` | 시험 |
 | 요구받는데 요소가 없으면 등록해야 로그인이 끝난다 | `crates/orbivisor-api/src/two_factor.rs::login_prompt` `crates/orbivisor-api/src/two_factor.rs::Enroller` `crates/orbivisor-api/src/two_factor.rs::finish_enrollment` `crates/orbivisor-api/src/two_factor.rs::second_factor` | `crates/orbivisor-api/tests/two_factor.rs::the_policy_forces_enrollment_and_keeps_the_last_factor` | 시험 |
-| OIDC 사용자에게는 로컬 2단계 인증을 쓰지 않는다 | `crates/orbivisor-api/src/two_factor.rs::oidc_user` `crates/orbivisor-api/src/two_factor.rs::required` `crates/orbivisor-api/src/two_factor.rs::may_change` `crates/orbivisor-api/src/oidc_login.rs::oidc_callback` `crates/orbivisor-api/src/users.rs::new_session` | — | 코드 |
+| OIDC·SAML 사용자에게는 로컬 2단계 인증을 쓰지 않는다 | `crates/orbivisor-api/src/two_factor.rs::sso_user` `crates/orbivisor-api/src/two_factor.rs::required` `crates/orbivisor-api/src/two_factor.rs::may_change` `crates/orbivisor-api/src/oidc_login.rs::oidc_callback` `crates/orbivisor-api/src/users.rs::new_session` `crates/orbivisor-api/src/saml_login.rs::saml_acs` `crates/orbivisor-api/src/two_factor.rs::check_policy` `crates/orbivisor-api/src/two_factor.rs::get_two_factor` | — | 코드 |
 | API 토큰은 둘째 단계를 거치지 않고 범위 토큰은 요소를 바꾸지 못한다 | `crates/orbivisor-api/src/auth.rs::authenticate` `crates/orbivisor-api/src/two_factor.rs::not_scoped` | `crates/orbivisor-api/tests/two_factor.rs::an_admin_reset_ends_sessions_and_tokens_bypass_two_factor` | 시험 |
 | 섞인 판에서도 요소가 있는 사용자의 둘째 단계는 지킨다 | `crates/orbivisor-api/src/two_factor.rs::may_change` `crates/orbivisor-api/src/two_factor.rs::login_prompt` `crates/orbivisor-api/src/auth.rs::create_session` `crates/orbivisor-types/src/node.rs::TWO_FACTOR` | `crates/orbivisor-api/tests/two_factor.rs::two_factor_fails_closed_while_a_node_lacks_the_feature` | 시험 |
 | 관리자 초기화는 요소를 지우고 세션을 끊는다 | `crates/orbivisor-api/src/two_factor.rs::reset_two_factor` `crates/orbivisor-api/src/auth.rs::end_user_sessions` | `crates/orbivisor-api/tests/two_factor.rs::an_admin_reset_ends_sessions_and_tokens_bypass_two_factor` | 시험 |
@@ -765,6 +772,7 @@ CLI `2fa`는 상태 보기(`2fa status`), TOTP(`2fa totp`)의 켜기 `2fa totp e
 ## 확인 메모
 
 - **계보**:
+  - 계획 193의 설계 `docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md`에서 더한 SAML 로그인도 IdP가 다중 인증을 맡는다.
   - 설계 `docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md` 10절과 계획 62가 요소·대기 세션·정책·초기화와 기능 `two-factor`를 만들었다.
   - 같은 설계 18절의 리뷰가 본문을 고쳤다: 섞인 판의 닫힌 실패, 클러스터 전체의 시도 세기와 15분 뒤 잊기, 요소 더하기의 본인 확인(`proof`), 정책의
     `admin`이 grant로 받은 관리 권한도 덮는 것(10.3절을 고침), 서명 횟수가 어느 쪽이든 0이 아니면 늘어야 하는 것(10.1절을 고침), 새 앱 코드를 본인 확인보다
@@ -772,6 +780,7 @@ CLI `2fa`는 상태 보기(`2fa status`), TOTP(`2fa totp`)의 켜기 `2fa totp e
 - **실기 확인**: 계획 62는 실험실 두 노드에 배포해 기능 `two-factor`를 알리는 것까지 적었다. 2단계 인증의 어느 흐름을 실제 장비로 확인하지 못했다고 밝힌 곳은
   찾지 못했다. 패스키 시험은 소프트웨어 인증기를 쓴다.
 - **문서와 코드의 차이**:
+  - `docs/guide/folders.md`의 2단계 인증 절은 OIDC 사용자와 영역만 예외로 설명한다. 같은 제한이 SAML에도 적용된다.
   - `docs/guide/folders.md` 2단계 인증 "패스키" — 웹을 IP 주소로 열면 화면이 패스키를 숨기고 API는 400 `webauthn_unavailable`이다 — 정책에 `rp_id`가 있으면 IP
     주소로 접속해도 `rp_id`를 알리고 등록을 시작하며 로그인 안내에도 `webauthn`을 담는다(남은 의문의 `rp_id` 줄과 뿌리가 같다).
     `crates/orbivisor-api/src/two_factor.rs::rp_id`
@@ -797,7 +806,7 @@ CLI `2fa`는 상태 보기(`2fa status`), TOTP(`2fa totp`)의 켜기 `2fa totp e
   - 패스키 등록은 서명한 토큰으로 5분 안에 끝낸다: `excludeCredentials`, 다른 사용자의 토큰, 지난 토큰, 다른 자격 id, "다른 노드에서 끝낸다".
   - 패스키는 도메인 이름과 그에 맞는 출처에서만 쓴다: "허용 출처의 웹", "RP ID를 바꿨다", 정책의 `rp_id`를 호스트보다 먼저 쓰는 것, 하위 도메인의 출처.
   - 정책은 전역 역할과 로그인 영역으로 대상을 정한다: "이미 로그인한 사용자".
-  - 정책은 통째로 바꾸고 틀린 값을 받지 않는다: OIDC 영역.
+  - 정책은 통째로 바꾸고 틀린 값을 받지 않는다: OIDC·SAML 영역.
   - 섞인 판에서도 요소가 있는 사용자의 둘째 단계는 지킨다: "관리자 초기화".
   - 관리자 초기화는 요소를 지우고 세션을 끊는다: "요소가 없는 사용자와 없는 사용자", "세션 세대를 올리지 못했다".
   - 비밀은 만들 때의 응답 밖으로 나가지 않는다: `/watch`의 400, "감사 로그".
@@ -805,13 +814,13 @@ CLI `2fa`는 상태 보기(`2fa status`), TOTP(`2fa totp`)의 켜기 `2fa totp e
   - CLI는 자기 TOTP와 복구 코드를 다룬다: `--password-file`, 상태의 `totp: on`과 `totp: off`.
   - 웹 계정 화면은 요소를 더하고 뺄 때 본인 확인을 묻는다: "외부 사용자와 섞인 판", 요소를 빼는 창.
   - 웹 로그인은 남은 단계를 이어 보인다: "대기 세션이 끝났거나 등록이 먼저다", 패스키 더하기를 보이는 강제 등록.
-  - 웹 정책 카드는 고를 수 있는 영역만 보인다: "관리자가 아니다", 저장된 정책이 바뀌어 카드를 다시 여는 것.
+  - 웹 정책 카드는 고를 수 있는 영역만 보인다: SAML 영역 제외, "관리자가 아니다", 저장된 정책이 바뀌어 카드를 다시 여는 것.
 - **다루지 않는 것**:
   - 로그인의 첫 단계, 세션의 보관과 끝내기, 로그인 때의 기록(`last_login_at`), `login`이 만드는 토큰 — `login-sessions`
   - 노드·주소마다의 시도 제한 자체, 계정 잠금, 비밀번호 바꾸기 강제와 그 세션이 쓸 수 있는 요청, 유휴 끊기 — `login-policy`
   - 사용자 목록의 `two_factor` 칸, 웹 `/settings/users`의 2단계 인증 열과 초기화 메뉴, 사용자를 지울 때 그 요소도 지우는 것 — `users`(초기화 API와 CLI
     `user 2fa-reset`의 규칙은 여기 있다)
-  - LDAP 바인드 — `auth-realms`, IdP 로그인 — `oidc-sso`, 토큰의 발급·범위 — `api-tokens`, 정책의 `admin`이 보는 유효 권한의 계산 —
+  - LDAP 바인드 — `auth-realms`, IdP 로그인 — `oidc-sso`·`saml-sso`, 토큰의 발급·범위 — `api-tokens`, 정책의 `admin`이 보는 유효 권한의 계산 —
     `effective-permissions`
   - `PATCH /settings`의 공통 규칙과 CLI `settings set`의 `two_factor.*`(대장 `D-463`, `Q-568`, `Q-570`) — `cluster-settings`, 설정 화면의 틀 — `settings-ui`
   - `/settings/security`의 토큰 정책 카드 — `api-tokens`, 비밀번호·세션·경고문 카드 — `login-policy`
@@ -836,7 +845,7 @@ CLI `2fa`는 상태 보기(`2fa status`), TOTP(`2fa totp`)의 켜기 `2fa totp e
   - 결함 의심: 웹이 다섯째로 틀려 대기 세션이 끝난 것을 알리지 않는다. 지금 동작 — 서버 문구의 `sign in again` 대신 코드가 맞지 않는다는 고정 문구만 보이고 코드 칸이
     남아, 다음에 맞는 코드를 넣으면 까닭 없이 비밀번호 화면으로 돌아간다. 의심하는 까닭 — 서버는 이 경우의 문구를 따로 만들었다. 앵커 —
     `web/src/pages/LoginPage.tsx::SecondFactorStep`, `web/src/i18n/errors.ts::FIXED_MESSAGE`.
-  - 결함 의심: OIDC 사용자의 웹 계정 화면에 등록 단추가 보인다. 지금 동작 — `GET /auth/2fa`의 `available`은 모든 노드가 기능을 아는지만 뜻해 단추가 나오고, 누르면
+  - 결함 의심: OIDC·SAML 사용자의 웹 계정 화면에 등록 단추가 보인다. 지금 동작 — `GET /auth/2fa`의 `available`은 모든 노드가 기능을 아는지만 뜻해 단추가 나오고, 누르면
     400 `invalid_request`다. 의심하는 까닭 — 이 사용자는 어떤 요소도 등록할 수 없다. 앵커 — `crates/orbivisor-api/src/two_factor.rs::get_two_factor`,
     `web/src/accounts/TwoFactorPages.tsx::AccountPage`.
   - 의문: 과반수를 잃은 동안에는 요소가 있는 관리자가 새로 로그인하지 못한다("과반수가 없다" 시나리오). 503으로 끝난 시도도 노드 메모리의 한도에서는 실패로 남아,

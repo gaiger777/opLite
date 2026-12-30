@@ -1,6 +1,6 @@
 # web-shell
 
-> 기준 main `79184548` (2026-12-27) · 도메인 web · 계보 계획 61, 77, 80, 85, 110, 116, 151, 161 · 안내서 `docs/guide/web-ui.md#메뉴사이드바`
+> 기준 main `369fe894` (2026-12-30) · 도메인 web · 계보 계획 61, 77, 80, 85, 110, 116, 151, 161 · 안내서 `docs/guide/web-ui.md#메뉴사이드바`
 
 ## Purpose
 
@@ -89,7 +89,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 
 ### Requirement: 지금 항목은 주소에 맞는 가장 긴 앞부분으로 정한다
 
-웹은 지금 주소와 경로 조각 단위로 맞는 가장 긴 앞부분의 항목을 지금 항목으로 표시하고, VM 만들기 화면이면 가상 머신을 표시해야 한다(SHALL).
+웹은 진단에서는 대상 종류의 목록 주소를, 그 밖에는 지금 주소를 기준으로 경로 조각이 맞는 가장 긴 앞부분의 항목을 표시하고 VM 만들기 화면이면 가상 머신을 표시해야 한다(SHALL).
 
 #### Scenario: 상세 화면
 
@@ -113,9 +113,15 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 
 #### Scenario: 메뉴의 항목이 아닌 화면
 
-- **WHEN** `/settings/tokens`나 원인 찾기 `/diagnose`를 연다
+- **WHEN** `/settings/tokens`나 대상 종류가 빠진 `/diagnose`를 연다
 - **THEN** 메뉴의 어느 항목도 지금 항목이 아니다. 앞의 것은 설정으로도 표시하지 않는다
-- **AND** 메뉴 표에 없는 `/diagnose`는 이동 경로가 없고 틀이 권한 안내로 바꾸지도 않는다
+- **AND** 종류가 빠진 `/diagnose`는 이동 경로가 없고 틀이 권한 안내로 바꾸지도 않는다
+
+#### Scenario: 진단 대상의 목록을 표시한다
+
+- **WHEN** `/diagnose?kind=task&id=t1`을 연다
+- **THEN** 왼쪽 메뉴의 지금 항목은 활동(`/activity`)이다
+- **AND** `kind=vm`은 가상 머신(`/vms`), `kind=node`는 노드·클러스터(`/nodes`), `kind=alert`는 경보(`/alerts`)다
 
 ### Requirement: 메뉴는 보지 않은 경보와 실패를 점으로 알린다
 
@@ -211,6 +217,11 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 - **WHEN** 메뉴 서랍을 열고 템플릿이나 맨 위의 제품 이름을 누른다
 - **THEN** 그 화면이나 홈으로 가고 서랍이 닫힌다
 
+#### Scenario: 휴대폰에서 작업 진단을 연다
+
+- **WHEN** 폭 390px에서 `/diagnose?kind=task&id=t1`을 연다
+- **THEN** 아래 막대의 활동 탭이 `aria-current="page"`다
+
 ### Requirement: 화면 탭은 한 항목의 어느 화면에서나 같다
 
 웹은 항목에 볼 수 있는 화면이 둘 이상이면 그 항목의 목록 화면마다 같은 탭을 같은 차례로 보이되 클러스터에 없는 기능의 탭은 주소로 연 그 화면에만
@@ -268,6 +279,12 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 - **THEN** 끝 칸은 새로 만들기다
 - **AND** `/vmware-migrations/wave1`의 끝 칸은 `wave1`이고 그 앞 칸은 옛 주소 `/vmware-migrations`를 거쳐 VMware만 거른 이전 목록으로 간다
 - **AND** `/backups/<id>/files`의 끝 칸은 id 대신 백업 이름이고, 백업 목록에서 찾지 못하면 id다
+
+#### Scenario: 진단에서 목록으로 돌아간다
+
+- **WHEN** 넓은 화면에서 `/diagnose?kind=task&id=t1`을 연다
+- **THEN** 이동 경로 끝에 활동 › 진단이 보이고 활동은 `/activity`로 이어지며 진단은 `aria-current="page"`다
+- **AND** VM·노드·경보를 진단하면 진단 바로 앞 링크는 각각 `/vms`·`/nodes`·`/alerts`다
 
 ### Requirement: 탭과 제목과 이동 경로의 끝은 같은 이름이다
 
@@ -719,7 +736,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 | 메뉴는 할 일 네 묶음과 아래에 고정된 관리로 나뉜다 | `web/src/layout/nav.ts::GROUPS` `web/src/layout/nav.ts::ADMIN_GROUP` `web/src/layout/Sidebar.tsx::NavTree` `web/src/layout/UserMenu.tsx::UserMenu` | `web/src/layout/AppLayout.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
 | 메뉴는 볼 수 있는 화면만 잇는다 | `web/src/layout/nav.ts::pageVisible` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::visibleGroups` `web/src/layout/nav.ts::itemHome` `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::readsAudit` `web/src/activity/ActivityPage.tsx::ActivityPage` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 클러스터에 없는 기능은 메뉴에서만 빠진다 | `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::visibleItems` `web/src/layout/PageTabs.tsx::areaTabs` | `web/src/usage/UsagePage.test.tsx` `web/src/kubernetes/chip.test.tsx` `web/src/routes.test.tsx` | 시험 |
-| 지금 항목은 주소에 맞는 가장 긴 앞부분으로 정한다 | `web/src/layout/nav.ts::navOf` `web/src/layout/nav.ts::isCurrentItem` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
+| 지금 항목은 주소에 맞는 가장 긴 앞부분으로 정한다 | `web/src/layout/nav.ts::placeOf` `web/src/layout/Sidebar.tsx::NavTree` `web/src/layout/Sidebar.tsx::RailNav` `web/src/layout/nav.ts::navOf` `web/src/layout/nav.ts::isCurrentItem` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 메뉴는 보지 않은 경보와 실패를 점으로 알린다 | `web/src/layout/badges.ts::useNavBadges` `web/src/layout/badges.ts::recentFailures` `web/src/layout/badges.ts::unseenAlerts` `web/src/layout/badges.ts::markFailuresSeen` `web/src/layout/badges.ts::markAlertsSeen` `web/src/layout/Sidebar.tsx::BadgeCount` `web/src/layout/Sidebar.tsx::ItemLink` | `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 메뉴를 접은 상태는 사용자마다 기억한다 | `web/src/layout/Sidebar.tsx::readRail` `web/src/layout/Sidebar.tsx::useRail` | `web/src/layout/AppLayout.test.tsx` `web/src/layout/HeaderTools.test.tsx` | 시험 |
 | 접은 메뉴는 묶음마다 항목 창을 연다 | `web/src/layout/Sidebar.tsx::RailGroup` `web/src/layout/Sidebar.tsx::RailItem` `web/src/layout/Sidebar.tsx::RailNav` | `web/src/layout/AppLayout.test.tsx` | 시험 |
@@ -727,7 +744,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 | 휴대폰 폭에서는 아래 탭 막대와 메뉴 서랍을 쓴다 | `web/src/layout/AppLayout.tsx::PhoneTabBar` `web/src/layout/AppLayout.tsx::MobileNav` | `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 화면 탭은 한 항목의 어느 화면에서나 같다 | `web/src/layout/PageTabs.tsx::areaTabs` `web/src/layout/PageTabs.tsx::PageTabs` `web/src/layout/nav.ts::onListPage` | `web/src/layout/pageTabs.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 한 화면의 보기는 주소의 `tab`으로 바뀐다 | `web/src/layout/pageViews.ts::viewHref` `web/src/layout/pageViews.ts::usePageViews` `web/src/layout/PageTabs.tsx::PageViewsBar` | `web/src/layout/pageViews.test.ts` `web/src/images/DiskImagesView.test.tsx` `web/src/storage/kinds/KindGuide.test.tsx` | 시험 |
-| 이동 경로는 묶음부터 지금 자원까지 보인다 | `web/src/layout/nav.ts::crumbsOf` `web/src/layout/Breadcrumbs.tsx::Breadcrumbs` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
+| 이동 경로는 묶음부터 지금 자원까지 보인다 | `web/src/layout/nav.ts::placeOf` `web/src/layout/nav.ts::crumbsOf` `web/src/layout/Breadcrumbs.tsx::Breadcrumbs` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 탭과 제목과 이동 경로의 끝은 같은 이름이다 | `web/src/layout/nav.ts::pageTitleKey` | `web/src/layout/naming.test.tsx` | 시험 |
 | 볼 수 없는 화면은 권한이 없다고 알린다 | `web/src/layout/AppLayout.tsx::AppLayout` `web/src/layout/nav.ts::hitVisible` `web/src/layout/nav.ts::isLegacyPath` | `web/src/layout/AppLayout.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
 | 화면이 바뀌면 초점을 새 제목으로 옮긴다 | `web/src/layout/AppLayout.tsx::AppLayout` | `web/src/routes.test.tsx` `web/src/layout/AppLayout.test.tsx` | 시험 |
@@ -792,6 +809,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 클러스터에 없는 기능은 메뉴에서만 빠진다: "노드를 읽을 수 없다", "VM 목록을 아직 모른다". "계량을 모르는 노드"는 메뉴 표의 갈래만 단언하고 노드의 `features`를 세는
     `useMenuGate`는 단언하지 않는다.
+  - 진단을 열었을 때 접은 메뉴와 휴대폰 아래 막대의 표시. 시험은 넓은 화면에서 대상 네 종류의 메뉴와 이동 경로를 본다.
   - 지금 항목은 주소에 맞는 가장 긴 앞부분으로 정한다: "메뉴의 항목이 아닌 화면"(`/settings/tokens`가 내 계정에 드는 것은 시험이 본다).
   - 메뉴를 접은 상태는 사용자마다 기억한다: 저장된 값으로 다시 여는 것(시험은 저장된 값만 본다).
   - 탭과 제목과 이동 경로의 끝은 같은 이름이다: "설정의 첫 화면"의 목차 이름(제목과 이동 경로는 시험이 본다).

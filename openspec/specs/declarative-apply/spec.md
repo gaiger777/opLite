@@ -1,6 +1,6 @@
 # declarative-apply
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 automation · 계보 계획 73, 77, 102, 178, 184, 185, 192 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `369fe894` (2026-12-30) · 도메인 automation · 계보 계획 73, 77, 102, 178, 184, 185, 192, 193 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -429,6 +429,12 @@ Task 실행기는 `apply`를 요청을 받은 노드에서 전체 시간 제한 
 적용 Task는 단계를 할 때마다 계획을 세운 자격의 지금 권한과 대상의 지금 설정을 다시 보고, 권한이 빠졌거나 계획이 본 설정이 바뀌었거나 만들 이름이 이미
 쓰이면 그 리소스를 쓰지 않고 단계를 실패로 끝내야 한다(SHALL).
 
+#### Scenario: 토큰이 있는 SAML 영역의 표시 이름 변경
+
+- **GIVEN** SCIM 토큰을 발급한 SAML 영역이 있다
+- **WHEN** `Realm` 문서의 표시 이름을 바꾸어 적용한다
+- **THEN** 영역 쓰기 요청에서 `scim`을 제외한다. 이름 표시는 바뀌고 서버가 관리하는 기존 토큰은 그대로 남는다
+
 #### Scenario: 도는 중에 설정이 바뀌었다
 
 - **GIVEN** 적용이 도는 동안 아직 하지 않은 단계의 VM을 누가 바꾸었다
@@ -664,7 +670,7 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 | 본 설정이 바뀐 계획은 낡은 계획이다 | `crates/orbivisor-api/src/declarative/mod.rs::apply` `crates/orbivisor-api/src/declarative/plan.rs::hash` `crates/orbivisor-api/src/declarative/plan.rs::still_valid` `crates/orbivisor-api/src/declarative/kinds/mod.rs::config_fingerprint` | `crates/orbivisor-api/tests/declarative.rs::saved_plans_go_stale_and_belong_to_their_user` `crates/orbivisor-api/tests/declarative.rs::a_vm_moved_after_the_plan_stays_on_its_new_node` `crates/orbivisor-api/src/declarative/kinds/mod.rs::the_fingerprint_skips_server_written_fields` | 시험 |
 | 적용은 Task apply로 돌고 202로 답한다 | `crates/orbivisor-api/src/declarative/mod.rs::start` `crates/orbivisor-api/src/declarative/apply.rs::execute` `crates/orbivisor-api/src/declarative/apply.rs::progress` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::the_apply_set_is_recorded_in_batches` `crates/orbivisor-api/tests/audit.rs::a_dry_run_and_a_started_task_are_told_apart` `crates/orbivisor-types/src/task.rs::declarative_and_acme_ops_are_tagged` | 시험 |
 | 적용은 받은 노드에서 대상마다 하나씩 돈다 | `crates/orbivisor-api/src/declarative/mod.rs::start` `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/tasks.rs::execute` | — | 코드 |
-| 단계마다 권한과 설정을 다시 보고 쓴다 | `crates/orbivisor-api/src/declarative/apply.rs::run_step` `crates/orbivisor-api/src/declarative/apply.rs::seen_live` `crates/orbivisor-api/src/declarative/apply.rs::execute` | — | 코드 |
+| 단계마다 권한과 설정을 다시 보고 쓴다 | `crates/orbivisor-api/src/declarative/apply.rs::run_step` `crates/orbivisor-api/src/declarative/apply.rs::seen_live` `crates/orbivisor-api/src/declarative/apply.rs::execute` `crates/orbivisor-api/src/declarative/kinds/realm.rs::request` `crates/orbivisor-api/src/declarative/kinds/realm.rs::update` `crates/orbivisor-api/src/declarative/kinds/realm.rs::without_scim` | — | 코드 |
 | 쓰기가 만든 Task가 끝난 뒤 다음 단계로 간다 | `crates/orbivisor-api/src/declarative/apply.rs::run_step` `crates/orbivisor-api/src/declarative/apply.rs::wait_task` | — | 코드 |
 | 첫 실패에서 멈추고 끝난 단계는 되돌리지 않는다 | `crates/orbivisor-api/src/declarative/apply.rs::execute` | `crates/orbivisor-api/tests/declarative.rs::a_failed_step_stops_and_reapplying_does_the_rest` | 시험 |
 | 계획은 한 번만 적용하고 끊긴 적용은 잇지 않는다 | `crates/orbivisor-api/src/declarative/mod.rs::Plans` `crates/orbivisor-api/src/declarative/apply.rs::run` `crates/orbivisor-api/src/tasks.rs::start` | — | 코드 |
@@ -677,6 +683,8 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 | 선언한 메모리 회수 설정을 패치로 옮긴다 | `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body` `crates/orbivisor-api/src/declarative/kinds/settings.rs::write` | — | 코드 |
 
 ## 확인 메모
+
+- **369fe894 대조** — `crates/orbivisor-api/tests/declarative_kinds_a.rs::saml_realms_keep_their_scim_tokens`은 새 SCIM 사례에 한정된 시험이다. 표시 이름 변경 전후의 저장된 SCIM 필드 전체를 비교한 시험이다. 토큰 발급과 삭제는 `scim-tokens`가 다룬다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-25-declarative-design.md` §8·§13과 계획 73이 계획·적용 Task·저장한 계획을 만들었다. §18의 스테이지 2 보고가 어딘가의
