@@ -1914,7 +1914,7 @@ struct PoolCreate {
     /// NFS export `SERVER:/EXPORT`(IPv6는 `[ADDR]:/EXPORT`). 노드마다 마운트하는 공유 풀이다.
     #[arg(long, value_parser = parse_nfs)]
     nfs: Option<NfsSource>,
-    /// `mount -o`에 전달할 쉼표 목록(예: vers=4.2,hard)
+    /// `mount -o`에 전달할 쉼표 목록(예: hard,timeo=600)
     #[arg(long, requires = "nfs", conflicts_with = "path")]
     nfs_options: Option<String>,
     /// 관리자가 준비한 VG와 thin pool `VG/THINPOOL`. 노드 로컬 풀이고 볼륨은 raw만 저장한다.

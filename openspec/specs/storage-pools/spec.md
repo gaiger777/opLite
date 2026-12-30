@@ -337,7 +337,12 @@ API는 `DELETE /storage-pools/{key}`에서 풀에 볼륨, 백업, 백업 저장�
 
 - **WHEN** `options`가 `vers=4.2`인 풀을 마운트한다
 - **THEN** 옵션은 `nosuid,nodev,noexec,retry=0,vers=4.2`다
-- **AND** `retry`는 막지 않으므로 `options`가 `retry=5`면 `nosuid,nodev,noexec,retry=0,retry=5`로 넘긴다
+- **AND** `retry`는 막지 않으므로 `options`가 `retry=5`면 `nosuid,nodev,noexec,retry=0,vers=4.1,retry=5`로 넘긴다
+
+#### Scenario: 버전을 정하지 않은 풀
+
+- **WHEN** `options`에 NFS 버전이 없는 풀을 마운트한다
+- **THEN** `vers=4.1`로 마운트하고, 서버가 "Protocol not supported"로 답하면 버전 없이 다시 마운트한다
 
 #### Scenario: 막힌 옵션
 

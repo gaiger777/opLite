@@ -97,9 +97,9 @@ pub enum PoolBackend {
         server: String,
         /// 서버의 내보내기 경로(절대 경로)
         export: String,
-        /// `mount -o`에 넘길 쉼표 목록(예: `vers=4.2,hard`). 늘 붙는 `nosuid,nodev,noexec,retry=0` 뒤에
-        /// 붙고, 마운트의 성격을 바꾸는 옵션(`bind`, `remount`, `exec` 등)은 받지 않는다. 없으면 커널
-        /// 기본값.
+        /// `mount -o`에 넘길 쉼표 목록(예: `hard,timeo=600`). 늘 붙는 `nosuid,nodev,noexec,retry=0` 뒤에
+        /// 붙고, 마운트의 성격을 바꾸는 옵션(`bind`, `remount`, `exec` 등)은 받지 않는다. 버전이 없으면
+        /// 4.1(서버가 모르면 서버와 정한 버전).
         #[serde(default)]
         options: Option<String>,
     },
