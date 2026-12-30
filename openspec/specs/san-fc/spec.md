@@ -373,7 +373,8 @@ CLI는 `san accept-paths`에서 선택한 노드만 요청 본문에 담고 응�
 - **실기 확인** — `U-170`. 안내서의 커널 루프 실험은 Rocky 10.3 `nvme-fcloop`의 자동 연결과 두 경로의 단절·복귀에 한정된다. 실제 FC HBA·스위치·배열은 미확인이다.
 - **다루지 않는 것** — 검색 API와 `pool_path_down`은 `san-connect`, VG 확장은 `san-grow`, 풀 준비는 `shared-lvm`, 경보 수명은 `alerts`, HA 경로 검사는 `ha-checks`다.
 - **남은 의문**
-  - `Q-2004` 결함 의심 — 수락 후보에 먼저 `accepted=true`를 붙인다. `pvs` 실패나 sysfs 읽기 시간 초과로 이전 경로를 그대로 돌려주면 다른 LUN이 쓰는지 새로 확인하지 못해도 수락으로 보고할 수 있다. `crates/orbivisord/src/pools.rs::accept_lost`, `crates/orbivisord/src/pools.rs::fc_paths`, `crates/orbivisor-driver/src/san.rs::fc_paths`, `crates/orbivisord/src/pools.rs::tick`. 코드로만 확인, 재현하지 않음.
-  - `Q-2005` 결함 의심 — 응답 통로 닫힘 검사는 풀 결과 수집 시점에 하고 이후 SAN 상태 수집·저장을 기다린다. 그 사이 50초 한도가 지나면 호출자에게는 시간 초과가 보여도 수락은 저장될 수 있다. `crates/orbivisord/src/pools.rs::tick`, `crates/orbivisord/src/pools.rs::accept_paths`. 코드로만 확인, 재현하지 않음.
+  - `Q-2004` 결함 의심 — 수락 후보에 먼저 `accepted=true`를 붙인다. `pvs` 실패나 sysfs 읽기 시간 초과로 이전 경로를 그대로 돌려주면 다른 LUN이 쓰는지 새로 확인하지 못해도 수락으로 보고할 수 있다. `crates/orbivisord/src/pools.rs::accept_lost`, `crates/orbivisord/src/pools.rs::fc_paths`, `crates/orbivisor-driver/src/san.rs::fc_paths`, `crates/orbivisord/src/pools.rs::tick`. 모의 재조회가 이전 값을 반환할 때만 수락 한 건이 저장됐다. 실제 장치 조회 오류는 미검증이다.
+  - `Q-2005` 결함 의심 — 응답 통로 닫힘 검사는 풀 결과 수집 시점에 하고 이후 SAN 상태 수집·저장을 기다린다. 그 사이 50초 한도가 지나면 호출자에게는 시간 초과가 보여도 수락은 저장될 수 있다. `crates/orbivisord/src/pools.rs::tick`, `crates/orbivisord/src/pools.rs::accept_paths`. SAN 상태 조회 중 모의 대기 시간 만료 뒤에도 수락 상태가 저장됐다. 실시간 50초 지연은 미검증이다.
 
-- **추가 대조** — 빈 CLI 표는 출력 시험, 조회 실패·노드 중복·조합 조건·수락 취소·대상 잘림은 코드로 확인했다. 클래스 전체 소실(`D-1461`, `Q-2006`), 수락 취소 때의 개수(`Q-2007`), 잘린 대상 안내(`Q-2008`)는 실기에서 재현하지 않았다.
+- **추가 대조** — 빈 CLI 표는 출력 시험, 조회 실패·노드 중복·조합 조건·수락 취소·대상 잘림은 코드로 확인했다. FC 클래스가 없는 환경에서 빈 목록 반환(`Q-2006`), 모의 노드에서 수락 취소 후 257개 저장(`Q-2007`), 잘린 대상 목록의 웹 안내(`Q-2008`)를 확인했다. 실제 HBA 제거와 경보 영향(`D-1461`)은 미확인이다.
+- **후속 시험** — [`Q-2004~Q-2008` 검증 결과](../../reviews/73ce2e6f/README.md#q-2004) · `73ce2e6f`.

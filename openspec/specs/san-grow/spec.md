@@ -292,8 +292,9 @@ CLI는 `san grow`와 `san add-lun`에서 `--no-wait`가 없으면 반환된 Task
 - **실기 확인** — 실제 FC HBA·스위치·배열은 미확인(`U-170`). 장치 시험은 모의 명령과 임시 파일을 쓴다.
 - **다루지 않는 것** — 검색과 빈 LUN 판정은 `san-connect`, FC 검색과 경로는 `san-fc`, 빠진 PV와 이전 크기의 복구는 `shared-lvm`, Task 공통 처리와 재시작은 `tasks`다.
 - **남은 의문**
-  - `Q-2002` 결함 의심 — 같은 풀의 변경 여부를 조회하고 Task를 만드는 동안 `VG_REQUESTS`는 요청 처리 노드 안에서만 배타적이다. 다른 노드에서 서로 다른 WWID 추가나 늘리기가 동시에 접수되면 실행 시 같은 풀의 다른 변경을 재검사하지 않는다. 안내서의 `san_busy` 보장이 노드를 넘어서는지 의문이다. `crates/orbivisor-api/src/san.rs::start_vg_change`, `crates/orbivisor-api/src/tasks/san.rs::grow_vg`, `crates/orbivisor-api/src/tasks/san.rs::extend_vg`. 코드로만 확인, 재현하지 않음.
-  - `Q-2003` 의문 — 여러 장치에 `pvresize`를 순서대로 실행하다 나중 명령이 실패하면 앞의 증가분을 되돌리지 않는다. 이 경우 Task 실패 뒤 각 노드의 용량이 언제 일치하는지 확인하지 못했다. `crates/orbivisor-driver/src/luns.rs::grow_vg`. 코드로만 확인, 재현하지 않음.
+  - `Q-2002` 결함 의심 — 같은 풀의 변경 여부를 조회하고 Task를 만드는 동안 `VG_REQUESTS`는 요청 처리 노드 안에서만 배타적이다. 다른 노드에서 서로 다른 WWID 추가나 늘리기가 동시에 접수되면 실행 시 같은 풀의 다른 변경을 재검사하지 않는다. 안내서의 `san_busy` 보장이 노드를 넘어서는지 의문이다. `crates/orbivisor-api/src/san.rs::start_vg_change`, `crates/orbivisor-api/src/tasks/san.rs::grow_vg`, `crates/orbivisor-api/src/tasks/san.rs::extend_vg`. 같은 프로세스에서는 202와 409가 한 건씩 나왔다. 프로세스 간 동시 접수는 미확인이다.
+  - `Q-2003` 의문 — 여러 장치에 `pvresize`를 순서대로 실행하다 나중 명령이 실패하면 앞의 증가분을 되돌리지 않는다. 이 경우 Task 실패 뒤 각 노드의 용량이 언제 일치하는지 확인하지 못했다. `crates/orbivisor-driver/src/luns.rs::grow_vg`. 모의 명령 실행기에서 두 번째부터 오류를 반환하자 후속 명령은 없었다.
   - `Q-1962` — 서명이 없는 큰 LUN에서 검사 구간 밖의 데이터는 놓칠 수 있다. VG 생성의 추가 검사는 `vgextend`에 적용되지 않는다. `crates/orbivisor-driver/src/luns.rs::empty_lun`, `crates/orbivisor-driver/src/luns.rs::extend_vg`.
 
 - **추가 대조** — VG 이름이 같은 동시 생성과 재시작 뒤 조회 오류는 코드의 분기를 확인했다.
+- **후속 시험** — [`Q-2002~Q-2003` 검증 결과](../../reviews/73ce2e6f/README.md#q-2002) · `73ce2e6f`.

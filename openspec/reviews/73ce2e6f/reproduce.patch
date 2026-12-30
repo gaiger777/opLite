@@ -1,0 +1,1428 @@
+diff --git a/crates/orbivisor-api/src/storage_balance.rs b/crates/orbivisor-api/src/storage_balance.rs
+--- a/crates/orbivisor-api/src/storage_balance.rs
++++ b/crates/orbivisor-api/src/storage_balance.rs
+@@ -1380,4 +1380,145 @@
+         // 이미 목표의 반보다 적게 쓴다.
+         assert_eq!(m.plan(MAX_MOVES, true).short[0], 0);
+     }
+-}
++
++    #[test]
++    fn q2018_running_inbound_from_unlisted_pool_leaves_target_startable() {
++        use orbivisor_types::resource::Resource;
++        use orbivisor_types::task::TaskState;
++
++        // Model::load omits disks whose source pool has no configured place.
++        let mut partial = model(
++            vec![place("hot", 100, 90), place("target", 100, 30)],
++            vec![disk("automatic", 0, 15)],
++        );
++        let incoming = disk("manual", 2, 20);
++        let mut task: Task = Resource::new(
++            Uuid::now_v7().to_string(),
++            TaskSpec {
++                op: TaskOp::VolumeMove {
++                    pool: "target".into(),
++                },
++                target: incoming.id,
++                node: Uuid::nil(),
++            },
++        );
++        task.status.state = TaskState::Running;
++        let tasks = [task];
++        let mut complete = partial.clone();
++        let mut outside = place("outside", 100, 40);
++        outside.group = 1;
++        complete.places.push(outside);
++        complete.disks.push(incoming);
++
++        // With the source represented the target still has room (50 + 15 <= 75),
++        // so only its busy flag prevents the second move.
++        complete.count_running(&tasks);
++        let control = complete.plan(MAX_MOVES, true);
++        assert_eq!(complete.running.len(), 1);
++        assert_eq!(complete.places[1].used, 50 * GIB);
++        assert!(complete.busy.contains(&1));
++        assert_eq!(picks(&complete, &control), [to("automatic", "target")]);
++        assert!(complete.startable(&control, 2).is_empty());
++
++        partial.count_running(&tasks);
++        let plan = partial.plan(MAX_MOVES, true);
++        assert_eq!(partial.running, complete.running);
++        assert_eq!(partial.places[1].used, 30 * GIB);
++        assert!(!partial.busy.contains(&1));
++        assert_eq!(picks(&partial, &plan), picks(&complete, &control));
++        assert!(partial.startable(&plan, 1).is_empty());
++        assert_eq!(partial.startable(&plan, 2), [0]);
++        eprintln!(
++            "Q-2018 target used GiB, busy, startable at limit 2: represented=({}, {}, {:?}), omitted=({}, {}, {:?})",
++            complete.places[1].used / GIB,
++            complete.busy.contains(&1),
++            complete.startable(&control, 2),
++            partial.places[1].used / GIB,
++            partial.busy.contains(&1),
++            partial.startable(&plan, 2)
++        );
++    }
++
++    #[test]
++    fn q2019_later_move_relieves_shared_space_but_leaves_earlier_short() {
++        let mut m = model(
++            vec![
++                place("a", 100, 90),
++                place("b", 100, 90),
++                place("c", 100, 10),
++            ],
++            vec![disk("first", 0, 5), disk("second", 1, 10)],
++        );
++        let independent = m.plan(MAX_MOVES, true);
++        assert_eq!(independent.after, [85 * GIB, 80 * GIB, 25 * GIB]);
++        assert_eq!(independent.short, [10 * GIB, 5 * GIB, 0]);
++
++        m.places[1].space = m.places[0].space.clone();
++        let one = m.plan(1, true);
++        assert_eq!(one.after, [85 * GIB, 85 * GIB, 15 * GIB]);
++        assert_eq!(one.short, [10 * GIB, 10 * GIB, 0]);
++
++        let both = m.plan(MAX_MOVES, true);
++        assert_eq!(picks(&m, &both), [to("first", "c"), to("second", "c")]);
++        assert_eq!(both.after, [75 * GIB, 75 * GIB, 25 * GIB]);
++        assert_eq!(m.need(&m.places[0], both.after[0]), 0);
++        assert_eq!(m.need(&m.places[1], both.after[1]), 0);
++        assert_eq!(both.short, [10 * GIB, 0, 0]);
++        eprintln!(
++            "Q-2019 after={:?} short={:?} recomputed first={}",
++            both.after,
++            both.short,
++            m.need(&m.places[0], both.after[0])
++        );
++    }
++
++    #[test]
++    fn q2020_auto_accepts_shared_qcow2_at_ceiling_without_lv_slack() {
++        use orbivisor_types::storage::{SnapshotReserve, qcow2_fully_allocated, snapshot_reserve};
++
++        let mut target = place("san", 100, 67);
++        target.node = None;
++        target.backend = PoolBackend::LvmShared {
++            vg: "vg0".into(),
++            iscsi: None,
++            nvme: None,
++        };
++        let mut m = model(
++            vec![place("hot", 20, 17), target],
++            vec![disk("sparse", 0, 2)],
++        );
++        attach(&mut m, &[0]);
++        m.disks[0].size = 8 * GIB;
++        m.disks[0].live = true;
++        let target = &m.places[1];
++        // No snapshots. The driver's qcow2_lv_bytes uses this reserve on the
++        // fully allocated size, even when the source image is sparse.
++        let lv = snapshot_reserve(SnapshotReserve {
++            fully_allocated: qcow2_fully_allocated(m.disks[0].size),
++            ..Default::default()
++        });
++        let plan = m.plan(MAX_MOVES, true);
++        assert_eq!(picks(&m, &plan), [to("sparse", "san")]);
++        assert_eq!(plan.moves[0].bytes, 8 * GIB);
++        assert_eq!(plan.after[1], m.ceiling(target));
++        assert_eq!(m.startable(&plan, 1), [0]);
++        let used = [m.places[0].used, target.used];
++        assert!(!m.has_room(1, &used, lv));
++        assert!(target.used + lv > m.ceiling(target));
++        assert!(target.used + lv < target.total);
++        eprintln!(
++            "Q-2020 auto={} lv={} after={} ceiling={} excess={}",
++            plan.moves[0].bytes,
++            lv,
++            target.used + lv,
++            m.ceiling(target),
++            lv - plan.moves[0].bytes
++        );
++
++        // One more byte charged to the target is enough to reject this move.
++        let mut tighter = m.clone();
++        tighter.places[1].used += 1;
++        assert!(tighter.plan(MAX_MOVES, true).moves.is_empty());
++        assert!(m.plan(MAX_MOVES, false).moves.is_empty());
++    }
++}
+diff --git a/crates/orbivisor-api/src/storage_balancer.rs b/crates/orbivisor-api/src/storage_balancer.rs
+--- a/crates/orbivisor-api/src/storage_balancer.rs
++++ b/crates/orbivisor-api/src/storage_balancer.rs
+@@ -623,3 +623,27 @@
+ ) -> Box<StorageBalanceStatus> {
+     Box::new(StorageBalanceStatus { settings, ..board })
+ }
++
++// 격리 시험 어댑터. 기존 계산과 시작 사이에 상태 변경을 넣는다.
++impl StorageBalancer {
++    pub fn q20_ready(app: &AppState) -> Vec<StorageMove> {
++        let settings = crate::settings::current(&app.cluster)
++            .unwrap()
++            .spec
++            .storage_balance();
++        assert_eq!(settings.mode, PlacementMode::Auto);
++        let r = compute(app, &settings, &[], &BTreeSet::new(), unix_now()).unwrap();
++        let moves = r.moves();
++        r.model
++            .startable(&r.plan, MAX_RUNNING)
++            .into_iter()
++            .map(|i| moves[i].clone())
++            .collect()
++    }
++
++    pub async fn q20_start(app: &AppState, mv: &mut StorageMove) -> (usize, usize) {
++        let mut m = Memory::default();
++        start(app, &mut m, mv, unix_now()).await;
++        (m.started.len(), m.refused.len())
++    }
++}
+diff --git a/crates/orbivisor-api/tests/disk_move.rs b/crates/orbivisor-api/tests/disk_move.rs
+--- a/crates/orbivisor-api/tests/disk_move.rs
++++ b/crates/orbivisor-api/tests/disk_move.rs
+@@ -613,3 +613,94 @@
+     }
+     assert_eq!(volume(&env, "quorum").spec.encryption, v.spec.encryption);
+ }
++
++#[tokio::test]
++async fn q2013_live_sparse_qcow2_passes_shared_lvm_preview_and_admission() {
++    use common::set_pool_state;
++    use orbivisor_types::node::PoolState;
++    use orbivisor_types::storage::{SnapshotReserve, qcow2_fully_allocated, snapshot_reserve};
++
++    const GIB: u64 = 1 << 30;
++    let (mut env, storage) = setup().await;
++    let admin = env.admin().await;
++    let target = Resource::new(
++        "san",
++        StoragePoolSpec {
++            backend: PoolBackend::LvmShared {
++                vg: "vg0".into(),
++                iscsi: None,
++                nvme: None,
++            },
++            nodes: vec![],
++            shared: true,
++            backups: false,
++            folder: None,
++            backup_lock_days: None,
++            wipe_on_delete: Default::default(),
++        },
++    );
++    env.cluster.create(&target).await.unwrap();
++
++    let mut v = volume(&env, "data");
++    v.spec.size_bytes = 8 * GIB;
++    v.status.allocated_bytes = Some(2 * GIB);
++    storage.set_size(v.id, v.spec.size_bytes);
++    storage.set_allocated(v.id, 2 * GIB);
++    env.cluster
++        .update_spec::<VolumeSpec>(v.id, None, v.labels.clone(), &v.spec)
++        .await
++        .unwrap();
++    env.cluster
++        .update_status::<VolumeSpec>(v.id, &v.status)
++        .await
++        .unwrap();
++    vm(&admin, "web", &["boot", "data"]).await;
++    succeeded(&admin.act("web", "start").await);
++    // Exercise admission only. FakeStorage does not enforce a VG capacity.
++    env.stop_runner().await;
++    let lv = snapshot_reserve(SnapshotReserve {
++        fully_allocated: qcow2_fully_allocated(v.spec.size_bytes),
++        ..Default::default()
++    });
++    assert!(lv > v.spec.size_bytes);
++
++    for free in [2 * GIB - 1, 4 * GIB] {
++        set_pool_state(
++            &env.cluster,
++            env.node,
++            "san",
++            PoolState {
++                ready: true,
++                total_bytes: 100 * GIB,
++                available_bytes: free,
++                ..Default::default()
++            },
++        )
++        .await;
++        let req = json!({"pool":"san"});
++        let (status, plan) = admin.post("/volumes/data/move/-preview", req.clone()).await;
++        assert_eq!(status, StatusCode::OK, "{plan}");
++        assert_eq!(plan["mode"], "live", "{plan}");
++        assert_eq!(plan["to_format"], "qcow2", "{plan}");
++        assert_eq!(plan["flattens"], false, "{plan}");
++        assert_eq!(plan["size_bytes"], 8 * GIB);
++        assert_eq!(plan["need_bytes"], 2 * GIB);
++        assert_eq!(plan["available_bytes"], free);
++        assert!(free < lv);
++        let (status, response) = admin.post("/volumes/data/move", req).await;
++        eprintln!(
++            "Q-2013 free={free} preview_need={} virtual={} lv={lv} problems={} POST={status}",
++            plan["need_bytes"], plan["size_bytes"], plan["problems"]
++        );
++        if free < 2 * GIB {
++            assert_eq!(plan["problems"][0]["code"], "no_capacity", "{plan}");
++            assert_eq!(status, StatusCode::CONFLICT, "{response}");
++            assert_eq!(code(&response), "no_capacity");
++        } else {
++            assert_eq!(plan["problems"], json!([]), "{plan}");
++            assert_eq!(status, StatusCode::ACCEPTED, "{response}");
++            assert_eq!(response["spec"]["op"]["kind"], "volume-move");
++            assert_eq!(response["spec"]["op"]["pool"], "san");
++        }
++    }
++}
+diff --git a/crates/orbivisor-api/tests/san.rs b/crates/orbivisor-api/tests/san.rs
+--- a/crates/orbivisor-api/tests/san.rs
++++ b/crates/orbivisor-api/tests/san.rs
+@@ -404,3 +404,43 @@
+         "{body}"
+     );
+ }
++
++#[tokio::test]
++async fn q2002_single_process_parallel_luns() {
++    let env = Env::start().await;
++    let admin = env.admin().await;
++    let other = nodes(&env).await;
++    let pool = json!({ "name": "p", "spec": { "backend": { "kind": "lvm-shared", "vg": "san" } } });
++    let (status, pool) = admin.post("/storage-pools", pool).await;
++    assert_eq!(status, StatusCode::CREATED, "{pool}");
++    let luns = "/san/volume-groups/p/luns";
++    let mut node = env.cluster.get::<NodeSpec>(other).unwrap().unwrap();
++    let state = PoolState {
++        pool_id: pool["id"].as_str().unwrap().parse().unwrap(),
++        ready: true,
++        shared_vg: Some(SharedVgState {
++            uuid: "u1".into(),
++            lock_type: "sanlock".into(),
++            host_id: Some(1),
++        }),
++        ..Default::default()
++    };
++    node.status.pools.insert("p".into(), state);
++    env.cluster
++        .update_status::<NodeSpec>(other, &node.status)
++        .await
++        .unwrap();
++
++    let (r1, r2) = tokio::join!(
++        admin.post(luns, json!({"wwid":"naa.1"})),
++        admin.post(luns, json!({"wwid":"naa.2"}))
++    );
++    let (yes, no) = if r1.0 == StatusCode::ACCEPTED {
++        (r1, r2)
++    } else {
++        (r2, r1)
++    };
++    assert_eq!(yes.0, StatusCode::ACCEPTED);
++    assert_eq!(no.0, StatusCode::CONFLICT);
++    assert_eq!(no.1["code"], "san_busy");
++}
+diff --git a/crates/orbivisor-api/tests/storage_balance.rs b/crates/orbivisor-api/tests/storage_balance.rs
+--- a/crates/orbivisor-api/tests/storage_balance.rs
++++ b/crates/orbivisor-api/tests/storage_balance.rs
+@@ -470,3 +470,384 @@
+     assert_eq!(got["groups"][0]["places"][0]["no_room"], true, "{got}");
+     balancer.shutdown().await;
+ }
++
++#[tokio::test]
++async fn q2022_different_target_during_recommendation() {
++    let (mut env, _) = setup().await;
++    let admin = env.admin().await;
++    let balancer = balancer(&env);
++    let empty = status(&admin).await;
++    assert_eq!(empty["groups"], json!([]));
++    assert!(empty.get("last_run").is_none(), "{empty}");
++    set(&admin, json!({ "groups": group() })).await;
++    // 75 %까지 15 GiB: 혼자 채우는 것은 spare(30)뿐
++    let got = until(&admin, "a move", |s| s["moves"][0].is_object()).await;
++    let m = &got["moves"][0];
++    assert_eq!(names(m), ["spare"], "{got}");
++    assert_eq!((&m["from_pool"], &m["to_pool"]), (&json!("a"), &json!("b")));
++    assert_eq!(
++        (&m["from_before"], &m["from_after"], &m["to_after"]),
++        (&json!(900), &json!(600), &json!(400))
++    );
++    let places = got["groups"][0]["places"].as_array().unwrap();
++    assert_eq!(places.len(), 2, "{got}");
++    assert_eq!(places[0]["reason"], "high");
++    assert_eq!(places[0]["after_bytes"], 60 * GIB);
++    assert!(places[1].get("reason").is_none(), "{got}");
++    assert_eq!(pool_of(&env, "spare"), "a");
++    // `GET /placement`에는 싣지 않는다.
++    let (_, placement) = admin.get("/placement").await;
++    assert!(placement.get("storage").is_none(), "{placement}");
++
++    balancer.shutdown().await;
++    env.stop_runner().await;
++    let (code, task) = admin.post("/volumes/spare/move", json!({"pool":"c"})).await;
++    assert_eq!(code, StatusCode::ACCEPTED, "{task}");
++    let actual = status(&admin).await;
++    let x = &actual["moves"][0];
++    println!(
++        "intent={} shown={} same_task={}",
++        task["spec"]["op"],
++        x["to_pool"],
++        x["disks"][0]["task"] == task["id"]
++    );
++    assert_eq!(x["to_pool"], "b", "{actual}");
++    assert_eq!(task["spec"]["op"]["pool"], "c", "{task}");
++    assert!(task["id"].is_string());
++    assert_eq!(x["disks"][0]["task"], task["id"], "{actual}");
++    assert_eq!(pool_of(&env, "spare"), "a");
++}
++
++#[tokio::test]
++async fn q2014_partial_auto_start_after_second_disk_acquires_a_task() {
++    let (mut env, _) = setup().await;
++    let admin = env.admin().await;
++    vm(&admin, "web", &["boot", "data"]).await;
++    env.stop_runner().await;
++    set(&admin, json!({"mode":"auto", "groups":group()})).await;
++    let mut mv = StorageBalancer::q20_ready(&env.state).remove(0);
++    assert_eq!(names(&json!(mv)), ["boot", "data"]);
++    let (code, other) = admin.post("/volumes/data/move", json!({"pool":"c"})).await;
++    assert_eq!(code, StatusCode::ACCEPTED, "{other}");
++    let counts = StorageBalancer::q20_start(&env.state, &mut mv).await;
++    println!("Q2014 started/refused={counts:?}");
++    assert_eq!(counts, (1, 1));
++    assert!(mv.disks[1].task.is_none());
++    let first = env
++        .cluster
++        .get::<TaskSpec>(mv.disks[0].task.unwrap())
++        .unwrap()
++        .unwrap();
++    assert_eq!(first.spec.target, mv.disks[0].volume);
++    assert!(!first.status.state.is_finished());
++    assert!(matches!(first.spec.op,TaskOp::VolumeMove{pool} if pool=="b"));
++    assert_eq!(pool_of(&env, "boot"), "a");
++}
++
++#[tokio::test]
++async fn q2017_label_after_calculation() {
++    let (mut env, _) = setup().await;
++    let admin = env.admin().await;
++    env.stop_runner().await;
++    set(&admin, json!({"mode":"auto", "groups":group()})).await;
++    let mut mv = StorageBalancer::q20_ready(&env.state).remove(0);
++    assert_eq!(names(&json!(mv)), ["spare"]);
++    let v = env
++        .cluster
++        .get_by_name::<VolumeSpec>("spare")
++        .unwrap()
++        .unwrap();
++    let labels = [(APPLY_SET_LABEL.to_string(), "web".to_string())].into();
++    env.cluster
++        .update_spec::<VolumeSpec>(v.id, None, labels, &v.spec)
++        .await
++        .unwrap();
++    let fresh = StorageBalancer::q20_ready(&env.state);
++    assert!(
++        !fresh
++            .iter()
++            .any(|m| m.disks.iter().any(|d| d.volume == v.id))
++    );
++    let counts = StorageBalancer::q20_start(&env.state, &mut mv).await;
++    println!("Q2017 recomputed spare excluded, old started/refused={counts:?}");
++    assert_eq!(counts, (1, 0));
++    let t = env
++        .cluster
++        .get::<TaskSpec>(mv.disks[0].task.unwrap())
++        .unwrap()
++        .unwrap();
++    assert_eq!(t.spec.target, v.id);
++    assert_eq!(pool_of(&env, "spare"), "a");
++}
++
++#[tokio::test]
++async fn q2021_revision_on_refreshed_edit() {
++    let (env, _) = setup().await;
++    let admin = env.admin().await;
++    set(&admin, json!({"groups":group()})).await;
++    let before = admin.get("/settings").await.1["revision"].as_u64().unwrap();
++    set(&admin, json!({"threshold":90})).await;
++    let updated = admin.get("/settings").await.1;
++    let after = updated["revision"].as_u64().unwrap();
++    assert!(after > before);
++    assert_eq!(updated["spec"]["storage_balance"]["threshold"], 90);
++    let edit = json!({"storage_balance":{"mode":"auto","threshold":80}});
++    let (stale, _) = admin.patch("/settings", edit.clone(), Some(before)).await;
++    assert!(stale.is_client_error());
++    let (code, body) = admin.patch("/settings", edit, Some(after)).await;
++    println!("Q2021 old={stale} refreshed={code}");
++    assert_eq!(code, StatusCode::OK, "{body}");
++    let saved = admin.get("/settings").await.1;
++    let b = &saved["spec"]["storage_balance"];
++    assert_eq!(b["mode"], "auto");
++    assert_eq!(b["threshold"].as_u64().unwrap_or(80), 80, "{b}");
++}
++
++// 같은 모의 사용자에게 읽기와 할당 대상을 별도로 부여한다.
++async fn q20_grant(
++    env: &Env,
++    admin: &Client,
++    who: &str,
++    name: &str,
++    rights: &[&str],
++    targets: &[Value],
++) {
++    let (code, role) = admin
++        .post("/access-roles", json!({"name":name,"privileges":rights}))
++        .await;
++    assert_eq!(code, StatusCode::CREATED, "{role}");
++    let id = env
++        .cluster
++        .get_by_name::<UserSpec>(who)
++        .unwrap()
++        .unwrap()
++        .id;
++    for target in targets {
++        let (code, body) = admin
++            .post(
++                "/grants",
++                json!({
++                    "principal":{"type":"user","id":id},
++                    "role":{"type":"custom","id":role["id"]},
++                    "target":target, "propagate":false
++                }),
++            )
++            .await;
++        assert_eq!(code, StatusCode::CREATED, "{body}");
++    }
++}
++
++async fn q20_targets(admin: &Client) -> [Value; 3] {
++    let mut objects = [Value::Null, Value::Null, Value::Null];
++    for (i, (kind, path)) in [
++        ("storage-pool", "/storage-pools/a"),
++        ("storage-pool", "/storage-pools/b"),
++        ("vm", "/vms/web"),
++    ]
++    .into_iter()
++    .enumerate()
++    {
++        let (code, obj) = admin.get(path).await;
++        assert_eq!(code, StatusCode::OK);
++        objects[i] = json!({"type":"object","kind":kind,"id":obj["id"]});
++    }
++    objects
++}
++
++#[tokio::test]
++async fn q2015_recommendation_after_data_changes_owner() {
++    let (env, _) = setup().await;
++    let admin = env.admin().await;
++    vm(&admin, "web", &["boot", "data"]).await;
++    let reader = env.user("reader", "none").await;
++    q20_grant(
++        &env,
++        &admin,
++        "reader",
++        "rootread",
++        &["cluster.read"],
++        &[json!({"type":"root"})],
++    )
++    .await;
++    q20_grant(
++        &env,
++        &admin,
++        "reader",
++        "objects",
++        &["system.read"],
++        &q20_targets(&admin).await,
++    )
++    .await;
++    set(&admin, json!({"groups":group()})).await;
++    let b = balancer(&env);
++    let seen = until(&admin, "both disks", |s| s["moves"][0].is_object()).await;
++    b.shutdown().await;
++    assert_eq!(names(&seen["moves"][0]), ["boot", "data"]);
++    assert_eq!(names(&status(&reader).await["moves"][0]), ["boot", "data"]);
++    let (code, body) = admin.delete("/vms/web/disks/data").await;
++    assert_eq!(code, StatusCode::OK, "{body}");
++    vm(&admin, "other", &["data"]).await;
++    let (code, vs) = reader.get("/volumes").await;
++    assert_eq!(code, StatusCode::OK);
++    let listed = vs["items"].as_array().unwrap();
++    assert!(listed.iter().any(|v| v["name"] == "boot"));
++    assert!(!listed.iter().any(|v| v["name"] == "data"), "{vs}");
++    let after = status(&reader).await;
++    println!(
++        "Q2015 data in ordinary list=false, recommendation={:?}",
++        names(&after["moves"][0])
++    );
++    assert_eq!(names(&after["moves"][0]), ["boot", "data"]);
++    assert_eq!(after["moves"][0]["vm_name"], "web");
++}
++
++#[tokio::test]
++async fn q2016_move_allocation_matrix() {
++    let (mut env, _) = setup().await;
++    let admin = env.admin().await;
++    vm(&admin, "web", &["boot", "data"]).await;
++    env.stop_runner().await;
++    let [a, b, v] = q20_targets(&admin).await;
++    for (who, targets, expected) in [
++        ("pools", vec![a.clone(), b.clone()], StatusCode::FORBIDDEN),
++        ("holder", vec![v.clone(), b.clone()], StatusCode::ACCEPTED),
++    ] {
++        let member = env.user(who, "none").await;
++        q20_grant(
++            &env,
++            &admin,
++            who,
++            &format!("read{who}"),
++            &["system.read"],
++            &[a.clone(), b.clone(), v.clone()],
++        )
++        .await;
++        q20_grant(&env, &admin, who, who, &["storage.allocate"], &targets).await;
++        let (code, body) = member.post("/volumes/boot/move", json!({"pool":"b"})).await;
++        println!("Q2016 {who}={code}");
++        assert_eq!(code, expected, "{body}");
++    }
++}
++#[tokio::test]
++async fn q2018_auto_task_is_created_while_outside_manual_mirror_is_held() {
++    let (env, storage) = setup().await;
++    let admin = env.admin().await;
++    usage(&env, "c", 65).await;
++    disk(&env, &storage, "inbound", "c", 20).await;
++    vm(&admin, "sender", &["inbound"]).await;
++    let started = admin.act("sender", "start").await;
++    assert_eq!(started["status"]["state"], "succeeded", "{started}");
++    env.hv.hold_next_mirror();
++    let (code, manual) = admin
++        .post("/volumes/inbound/move", json!({"pool":"b"}))
++        .await;
++    assert_eq!(code, StatusCode::ACCEPTED, "{manual}");
++    tokio::time::timeout(WAIT, env.hv.mirror_held())
++        .await
++        .unwrap();
++    let manual_id = manual["id"].as_str().unwrap().parse().unwrap();
++    let spare_id = env
++        .cluster
++        .get_by_name::<VolumeSpec>("spare")
++        .unwrap()
++        .unwrap()
++        .id;
++    let automatic = || {
++        env.cluster
++            .list::<TaskSpec>()
++            .unwrap()
++            .1
++            .into_iter()
++            .find(|t| {
++                t.spec.target == spare_id
++                    && matches!(&t.spec.op, TaskOp::VolumeMove { pool } if pool == "b")
++            })
++    };
++
++    // With c represented, group b reports the incoming 20 GiB and suppresses the auto start.
++    set(
++        &admin,
++        json!({"mode":"auto","days":0,"groups":[{"name":"ssd","pools":["a","b","c"]}]}),
++    )
++    .await;
++    let balancer = balancer(&env);
++    let control = until(&admin, "incoming counted", |s| {
++        s["moves"][0]["to_pool"] == "b"
++    })
++    .await;
++    assert_eq!(names(&control["moves"][0]), ["spare"]);
++    assert_eq!(control["groups"][0]["places"][1]["used_bytes"], 30 * GIB);
++    assert!(control["paused"].is_null());
++    assert!(automatic().is_none());
++    // The manual mirror stays held. Only the configured pool list changes.
++    set(&admin, json!({"groups":group()})).await;
++    until(&admin, "auto task targeting the same pool", |_| {
++        automatic().is_some()
++    })
++    .await;
++    let auto = automatic().unwrap();
++    let held = env.cluster.get::<TaskSpec>(manual_id).unwrap().unwrap();
++    assert_eq!(held.status.state, TaskState::Running);
++    assert!(matches!(&held.spec.op, TaskOp::VolumeMove { pool } if pool == "b"));
++    assert_eq!(pool_of(&env, "inbound"), "c");
++    assert_ne!(held.id, auto.id);
++    assert_ne!(held.spec.target, auto.spec.target);
++    eprintln!(
++        "Q-2018 manual c->b={:?}, auto a->b={:?} before mirror release",
++        held.status.state, auto.status.state
++    );
++    balancer.shutdown().await;
++    env.hv.release_mirror();
++    let done = admin.wait_task(&manual).await;
++    assert_eq!(done["status"]["state"], "succeeded", "{done}");
++    let done = admin.wait_task(&json!({"id":auto.id})).await;
++    assert_eq!(done["status"]["state"], "succeeded", "{done}");
++}
++
++#[tokio::test]
++async fn q2019_api_reports_short_bytes_after_shared_device_is_relieved() {
++    let (env, _) = setup().await;
++    let admin = env.admin().await;
++    // b and a report the same filesystem. At equal pressure b is visited first.
++    set_pool_state(
++        &env.cluster,
++        env.node,
++        "b",
++        PoolState {
++            ready: true,
++            total_bytes: 100 * GIB,
++            available_bytes: 10 * GIB,
++            device: Some("dev:a".into()),
++            ..Default::default()
++        },
++    )
++    .await;
++    set(
++        &admin,
++        json!({"mode":"recommend","days":0,"groups":[{"name":"ssd","pools":["b","a","c"]}]}),
++    )
++    .await;
++    let balancer = balancer(&env);
++    let got = until(&admin, "shared-space recommendation", |s| {
++        s["moves"][0]["to_pool"] == "c"
++    })
++    .await;
++    balancer.shutdown().await;
++    assert_eq!(names(&got["moves"][0]), ["spare"]);
++    assert_eq!(got["moves"][0]["from_pool"], "a");
++    // The API sorts by name, regardless of the order of source evaluation.
++    let places = &got["groups"][0]["places"];
++    assert_eq!(places[0]["pool_name"], "a");
++    assert_eq!(places[1]["pool_name"], "b");
++    for i in [0usize, 1] {
++        assert_eq!(places[i]["used_bytes"], 90 * GIB);
++        assert_eq!(places[i]["after_bytes"], 60 * GIB);
++        assert_eq!(places[i]["reason"], "high");
++    }
++    assert!(places[0].get("short_bytes").is_none());
++    assert_eq!(places[1]["short_bytes"], 15 * GIB);
++    eprintln!(
++        "Q-2019 GET /storage-balance shared sources a={}, b={}",
++        places[0], places[1]
++    );
++}
+diff --git a/crates/orbivisor-api/tests/two_nodes.rs b/crates/orbivisor-api/tests/two_nodes.rs
+--- a/crates/orbivisor-api/tests/two_nodes.rs
++++ b/crates/orbivisor-api/tests/two_nodes.rs
+@@ -5929,6 +5929,44 @@
+     assert_eq!(usb_states(&a, id), []);
+ }
+
++#[tokio::test]
++async fn q2023_reservation_after_a_second_serial_appears() {
++    let (_root, a, _b) = two_nodes().await;
++    let (admin, id, _) = vm_with_two_usb_devices(&a).await;
++    let agent = a.usb.clone().unwrap();
++    agent.tick().await;
++    let _dev = a.usb_device.opened().await;
++    let twins = ["1-2", "1-5"].map(|port| common::usb::device(port, Some("X")));
++    common::usb::plug(&a.cluster, a.id, &twins).await;
++    let restarted = agent_with_edits(&a, id, 0);
++    for agent in [&agent, &agent, &restarted] {
++        agent.tick().await;
++        assert!(a.hv.usb_stream(id, 0).is_some(), "the device was pulled");
++    }
++    let mut req = vm_request("second");
++    req["spec"]["node"] = serde_json::json!(a.id);
++    req["spec"]["usb"] =
++        serde_json::json!([{"node":a.id,"vendor_id":"0529","product_id":"0001","port":"1-2"}]);
++    let (status, body) = admin.post("/vms", req).await;
++    let first = a.hv.usb_stream(id, 0).is_some();
++    println!(
++        "second_status={} code={} first_stream={}",
++        status, body["code"], first
++    );
++    assert!(first);
++    assert_eq!(status, StatusCode::CREATED);
++    assert_eq!(
++        a.cluster
++            .get_by_name::<VmSpec>("second")
++            .unwrap()
++            .unwrap()
++            .spec
++            .usb
++            .len(),
++        1
++    );
++}
++
+ /// 같은 일련번호의 장치를 하나 더 꽂아도 게스트가 쓰던 장치는 떼지 않는다(데몬이 다시 뜬 뒤에도).
+ #[tokio::test]
+ async fn a_twin_usb_device_does_not_pull_the_one_in_use() {
+diff --git a/crates/orbivisor-api/tests/volume_reclaim.rs b/crates/orbivisor-api/tests/volume_reclaim.rs
+--- a/crates/orbivisor-api/tests/volume_reclaim.rs
++++ b/crates/orbivisor-api/tests/volume_reclaim.rs
+@@ -360,3 +360,183 @@
+         "cluster_upgrading",
+     );
+ }
++
++// Zero-on-delete suppresses automatic reclamation so the same surplus can be
++// used to exercise manual admission and task execution independently.
++async fn manual_surplus() -> (Env, Client, Arc<FakeStorage>, Uuid) {
++    let (env, admin, storage, s0) = setup(WipeMode::Zero).await;
++    let a = snapshot(&admin, "a").await;
++    ok(&admin, admin.delete(&a).await).await;
++    assert!(reclaims(&env, s0).is_empty());
++    assert_eq!(storage.reserved(s0), Some(reserve(1)));
++    (env, admin, storage, s0)
++}
++
++#[tokio::test]
++async fn q2009_vm_grant_and_pool_grant_have_different_effects_on_resize_and_reclaim() {
++    let (env, admin, storage, s0) = manual_surplus().await;
++    let actor = env.user("fixture", "viewer").await;
++    let user = env
++        .cluster
++        .get_by_name::<orbivisor_types::auth::UserSpec>("fixture")
++        .unwrap()
++        .unwrap();
++    let vm = env.cluster.get_by_name::<VmSpec>("web").unwrap().unwrap();
++    let pool = env
++        .cluster
++        .get_by_name::<StoragePoolSpec>("san")
++        .unwrap()
++        .unwrap();
++    let (status, role) = admin
++        .post(
++            "/access-roles",
++            json!({"name": "allocator", "privileges": ["storage.allocate"]}),
++        )
++        .await;
++    assert_eq!(status, StatusCode::CREATED, "{role}");
++    let grant = |kind: &str, id: Uuid| {
++        json!({
++            "principal": {"type": "user", "id": user.id},
++            "role": {"type": "custom", "id": role["id"]},
++            "target": {"type": "object", "kind": kind, "id": id},
++            "propagate": true,
++        })
++    };
++    let size = json!({"size_bytes": 2 * SIZE});
++    let resize = "/volumes/s0/resize";
++    assert_eq!(
++        actor.post(RECLAIM, Value::Null).await.0,
++        StatusCode::FORBIDDEN
++    );
++    assert_eq!(
++        actor.post(resize, size.clone()).await.0,
++        StatusCode::FORBIDDEN
++    );
++    let (status, body) = admin.post("/grants", grant("vm", vm.id)).await;
++    assert_eq!(status, StatusCode::CREATED, "{body}");
++    let (status, body) = actor.post(resize, size.clone()).await;
++    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
++    assert!(reclaims(&env, s0).is_empty());
++    ok(&admin, actor.post(RECLAIM, Value::Null).await).await;
++    assert_eq!(storage.reserved(s0), Some(reserve(0)));
++    assert_eq!(storage.reclaims(), [(s0, reserve(0), WipeMode::Zero)]);
++    let (status, body) = admin.post("/grants", grant("storage-pool", pool.id)).await;
++    assert_eq!(status, StatusCode::CREATED, "{body}");
++    let (status, body) = actor.post(resize, size).await;
++    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
++}
++
++#[tokio::test]
++async fn q2011_running_disk_only_in_hardware_blocks_reclaim_until_detached() {
++    use orbivisor_types::vm::{RunningHardware, VmPhase};
++    let (env, admin, storage, s0) = manual_surplus().await;
++    let before = env.cluster.get_by_name::<VmSpec>("web").unwrap().unwrap();
++    let hardware = RunningHardware::legacy(&before.spec);
++    assert_eq!(hardware.disks[0].volume, "s0");
++    set_disks(&env, vec![]).await;
++    let started = admin.act("web", "start").await;
++    assert_eq!(started["status"]["state"], "succeeded", "{started}");
++
++    // Keep the reconciler from replacing a synthetic in-flight hardware record.
++    let handle = env.reconciler();
++    handle.begin_migration(before.id).await;
++    let vm = env.cluster.get::<VmSpec>(before.id).unwrap().unwrap();
++    assert_eq!(vm.status.phase, VmPhase::Running);
++    assert!(vm.spec.disks.is_empty());
++    let mut status = vm.status;
++    let original = status.hardware.replace(hardware);
++    env.cluster
++        .update_status::<VmSpec>(vm.id, &status)
++        .await
++        .unwrap();
++    refused(
++        &admin.post(RECLAIM, Value::Null).await,
++        StatusCode::CONFLICT,
++        "vm_running",
++    );
++    assert!(reclaims(&env, s0).is_empty());
++    status.hardware = original;
++    env.cluster
++        .update_status::<VmSpec>(vm.id, &status)
++        .await
++        .unwrap();
++    handle.end_migration(vm.id);
++    ok(&admin, admin.post(RECLAIM, Value::Null).await).await;
++    assert_eq!(storage.reserved(s0), Some(reserve(0)));
++}
++
++#[tokio::test]
++async fn q2012_two_manual_requests_queue_before_the_first_finishes() {
++    let (mut env, admin, storage, s0) = manual_surplus().await;
++    env.stop_runner().await;
++    let first = admin.post(RECLAIM, Value::Null).await;
++    assert_eq!(first.0, StatusCode::ACCEPTED, "{}", first.1);
++    let second = admin.post(RECLAIM, Value::Null).await;
++    assert_eq!(second.0, StatusCode::ACCEPTED, "{}", second.1);
++    assert_ne!(first.1["id"], second.1["id"]);
++    let tasks = reclaims(&env, s0);
++    assert_eq!(tasks.len(), 2);
++    for task in tasks {
++        assert_eq!(task.status.state, TaskState::Pending);
++        assert_eq!(task.spec.op, TaskOp::VolumeReclaim { auto: false });
++    }
++    assert!(storage.reclaims().is_empty());
++    env.start_runner_with(storage.clone()).await;
++    let a = admin.wait_task(&first.1).await;
++    let b = admin.wait_task(&second.1).await;
++    eprintln!(
++        "q2012 first={} second={}",
++        a["status"]["state"], b["status"]["state"]
++    );
++    let tasks = [a, b];
++    assert_eq!(
++        tasks
++            .iter()
++            .filter(|t| t["status"]["state"] == "succeeded")
++            .count(),
++        1
++    );
++    let failed = tasks
++        .iter()
++        .find(|t| t["status"]["state"] == "failed")
++        .unwrap();
++    assert!(
++        failed["status"]["error"]
++            .as_str()
++            .unwrap()
++            .contains("nothing to reclaim"),
++        "{failed}"
++    );
++    assert_eq!(storage.reclaims().len(), 2);
++    assert_eq!(storage.reserved(s0), Some(reserve(0)));
++    refused(
++        &admin.post(RECLAIM, Value::Null).await,
++        StatusCode::CONFLICT,
++        "nothing_to_reclaim",
++    );
++}
++
++#[tokio::test]
++async fn q2012_auto_offer_skips_a_pending_reclaim_but_manual_admission_does_not() {
++    let (env, admin, storage, s0) = setup(WipeMode::None).await;
++    let a = snapshot(&admin, "a").await;
++    let mut other: Task = Resource::new(
++        "",
++        TaskSpec {
++            op: TaskOp::VolumeReclaim { auto: false },
++            target: s0,
++            node: Uuid::now_v7(),
++        },
++    );
++    other.name = other.id.to_string();
++    env.cluster.create(&other).await.unwrap();
++    ok(&admin, admin.delete(&a).await).await;
++    let tasks = reclaims(&env, s0);
++    assert_eq!(tasks.len(), 1);
++    assert_eq!(tasks[0].id, other.id);
++    assert_eq!(tasks[0].status.state, TaskState::Pending);
++    assert_eq!(storage.reserved(s0), Some(reserve(1)));
++    ok(&admin, admin.post(RECLAIM, Value::Null).await).await;
++    assert_eq!(reclaims(&env, s0).len(), 2);
++    assert_eq!(storage.reserved(s0), Some(reserve(0)));
++}
+diff --git a/crates/orbivisor-driver/src/luns.rs b/crates/orbivisor-driver/src/luns.rs
+--- a/crates/orbivisor-driver/src/luns.rs
++++ b/crates/orbivisor-driver/src/luns.rs
+@@ -1496,4 +1496,34 @@
+         assert!(ran(&h, "pvresize").is_empty());
+         assert!(h.san.grow_vg("u1", &sizes[..1]).await.is_ok());
+     }
+-}
++
++    #[tokio::test]
++    async fn q2003_second_resize_fails() {
++        let h = host();
++        grown(&h, 200 * MIB);
++        holds(&h, "/dev/sdd", "LVM2_member");
++        let sizes = ["naa.aa", "naa.bb"].map(|wwid| SanLunSize {
++            wwid: wwid.into(),
++            size_bytes: 200 * MIB,
++        });
++        h.runner
++            .reply("pvresize /dev/mapper/mpatha", CmdOutput::ok(""));
++        h.runner.reply(
++            "pvresize /dev/sdd",
++            CmdOutput::fail(5, "mock second resize failed"),
++        );
++        let error = h.san.grow_vg("u1", &sizes).await.unwrap_err();
++        assert!(error.contains("mock second resize failed"), "{error}");
++        assert_eq!(
++            ran(&h, "pvresize"),
++            ["pvresize /dev/mapper/mpatha", "pvresize /dev/sdd"]
++        );
++        assert!(
++            h.runner
++                .calls()
++                .last()
++                .unwrap()
++                .starts_with("pvresize /dev/sdd")
++        );
++    }
++}
+diff --git a/crates/orbivisor-driver/src/storage/lvm.rs b/crates/orbivisor-driver/src/storage/lvm.rs
+--- a/crates/orbivisor-driver/src/storage/lvm.rs
++++ b/crates/orbivisor-driver/src/storage/lvm.rs
+@@ -6093,4 +6093,42 @@
+             assert!(matches!(err, DriverError::Lvm(_)), "{err:?}");
+         }
+     }
++
++    #[tokio::test]
++    async fn q2013_q2020_shared_linear_lv_request_exceeds_virtual_for_qcow2_only() {
++        const GIB: u64 = 1 << 30;
++        let virtual_bytes = 8 * GIB;
++        let full = qcow2_fully_allocated(virtual_bytes);
++        let tools = tempfile::tempdir().unwrap();
++        let qemu = tools.path().join("fake-qemu-img");
++        // Return the project's fully allocated size only for the expected measurement.
++        crate::storage::tests::write_script(
++            &qemu,
++            &format!(
++                "#!/bin/sh\ncase \"$*\" in\n  '{}') echo '{{\"fully-allocated\":{full}}}' ;;\n  create\\ *) exit 0 ;;\n  *) exit 1 ;;\nesac\n",
++                measure(virtual_bytes)
++            ),
++        );
++        let (lvm, storage) = setup_shared(qemu);
++        let pool = shared_pool();
++        for format in [RAW, QCOW2] {
++            let id = Uuid::now_v7();
++            storage
++                .create_volume(&pool, id, virtual_bytes, format)
++                .await
++                .unwrap();
++            let name = volume_lv(id);
++            let bytes = lvm.lv(&name).unwrap().size;
++            assert_eq!(lvm.taken()[0], format!("create-linear vg0 {name} {bytes}"));
++            eprintln!(
++                "Q-2013/Q-2020 format={format:?} virtual={virtual_bytes} create-linear={bytes}"
++            );
++            if format == QCOW2 {
++                assert_eq!(bytes, qcow2_lv_bytes(full));
++                assert!(bytes > full && full > virtual_bytes);
++            } else {
++                assert_eq!(bytes, virtual_bytes);
++            }
++        }
++    }
+ }
+diff --git a/crates/orbivisor-reconciler/tests/reconcile.rs b/crates/orbivisor-reconciler/tests/reconcile.rs
+--- a/crates/orbivisor-reconciler/tests/reconcile.rs
++++ b/crates/orbivisor-reconciler/tests/reconcile.rs
+@@ -2160,3 +2160,92 @@
+         tokio::time::sleep(Duration::from_millis(10)).await;
+     }
+ }
++
++// Hold resume after a successful growth. Change only the synthetic VM protection
++// status between worker steps. The mock has no paired-QEMU driver interlock.
++async fn retry_with_new_protection(ft: bool) {
++    use orbivisor_types::backup_store::{LiveRestore, LiveRestorePhase};
++    use orbivisor_types::ft::{FtState, FtStatus};
++
++    let storage = Arc::new(Activations::default());
++    let (env, root, vm) = disk_vm(storage.clone()).await;
++    env.create(&vm).await;
++    env.wait(vm.id, "running", running).await;
++    let growths = || {
++        let calls = storage.calls.lock().unwrap();
++        calls.iter().filter(|c| **c == ("room", root.id)).count()
++    };
++    let io_error = || {
++        env.hv.set_nospace(vm.id, vec![0]);
++        env.hv.set_status(
++            vm.id,
++            Some(orbivisor_driver::RuntimeStatus::Other("io-error".into())),
++        );
++    };
++    storage.rooms.lock().unwrap().push_back(Ok(Room::Grown { from: 1, to: 2 }));
++    env.hv.pause(vm.id).await.unwrap();
++    io_error();
++    env.hv.guest_event(vm.id, EventKind::NoSpace);
++    wait_until("first growth", || growths() == 1).await;
++
++    // Use the existing worker barrier only to serialize fixture changes.
++    let handle = env.handle();
++    handle.begin_migration(vm.id).await;
++    assert_eq!(env.hv.pause_calls(vm.id), ["pause"]);
++    let current = env.get(vm.id);
++    let mut status = current.status;
++    if ft {
++        status.ft = Some(FtStatus {
++            state: FtState::Protected,
++            secondary: Some(Uuid::now_v7()),
++            ..FtStatus::new(env.node)
++        });
++    } else {
++        status.live_restore = Some(LiveRestore {
++            backup: Uuid::now_v7(),
++            task: Uuid::now_v7(),
++            phase: LiveRestorePhase::Copying,
++            done_bytes: 0,
++            total_bytes: 0,
++            started_at: 1,
++            error: None,
++            cancel: false,
++        });
++    }
++    env.cluster.update_status_checked::<VmSpec>(vm.id, current.revision, &status)
++        .await.unwrap();
++
++    // Release the mock's backup hold. Mock::resume clears io-error, so restore
++    // the same no-space condition before allowing another reconciliation.
++    env.hv.resume(vm.id).await.unwrap();
++    io_error();
++    assert_eq!(env.hv.pause_calls(vm.id), ["pause", "resume"]);
++    handle.end_migration(vm.id);
++    wait_until("worker resumes after protection changed", || {
++        env.hv.pause_calls(vm.id).len() == 3
++    }).await;
++    assert_eq!(env.hv.pause_calls(vm.id), ["pause", "resume", "resume"]);
++    assert_eq!(growths(), 1);
++    let after = env.get(vm.id).status;
++    assert_eq!((after.ft, after.live_restore), (status.ft, status.live_restore));
++
++    // A successful resume clears the growth cache. With the same protection
++    // still present a fresh no-space event now reports that the VM must wait.
++    io_error();
++    env.hv.guest_event(vm.id, EventKind::NoSpace);
++    env.wait(vm.id, "fresh event held", |v| {
++        v.status.last_error.as_deref().is_some_and(|s| s.contains("paused until the volume has room"))
++    }).await;
++    assert_eq!(growths(), 1);
++    assert_eq!(env.hv.pause_calls(vm.id), ["pause", "resume", "resume"]);
++}
++
++#[tokio::test]
++async fn q2010_live_restore_after_growth_allows_mock_resume_on_retry() {
++    retry_with_new_protection(false).await;
++}
++
++#[tokio::test]
++async fn q2010_ft_after_growth_allows_mock_resume_on_retry() {
++    retry_with_new_protection(true).await;
++}
+diff --git a/crates/orbivisord/src/pools.rs b/crates/orbivisord/src/pools.rs
+--- a/crates/orbivisord/src/pools.rs
++++ b/crates/orbivisord/src/pools.rs
+@@ -2599,6 +2599,9 @@
+         fc_hold: Arc<tokio::sync::Mutex<()>>,
+         /// 받은 앞의 FC 경로
+         fc_before: Mutex<Vec<FcPath>>,
++        q2004_read_failed: AtomicBool,
++        q2005_waiter: Mutex<Option<oneshot::Receiver<Vec<SanFcPath>>>>,
++        q2005_expired: AtomicBool,
+         /// 받아들인 표시를 지운다(다른 LUN이 쓰는 경로).
+         fc_refuses: AtomicBool,
+         /// multipathd를 켤 수 없는 까닭
+@@ -2810,6 +2813,11 @@
+
+         async fn san_state(&self) -> Result<SanNodeState, String> {
+             let _held = self.fc_hold.lock().await;
++            let waiter = self.q2005_waiter.lock().unwrap().take();
++            if let Some(done) = waiter {
++                let elapsed = tokio::time::timeout(Duration::ZERO, done).await.is_err();
++                self.q2005_expired.store(elapsed, Ordering::SeqCst);
++            }
+             Ok(SanNodeState {
+                 fc: Vec::new(),
+                 ..self.san.lock().unwrap().clone()
+@@ -2818,6 +2826,10 @@
+
+         async fn fc_paths(&self, _vg: &str, before: Vec<FcPath>) -> Vec<FcPath> {
+             let _held = self.fc_hold.lock().await;
++            if self.q2004_read_failed.load(Ordering::SeqCst) {
++                // SystemMount::fc_paths의 pvs 오류 반환값을 주입
++                return before;
++            }
+             let mut now = self.fc_paths.lock().unwrap().clone();
+             for p in now.iter_mut().filter(|p| p.state != SanPathState::Live) {
+                 let mut before = before.iter();
+@@ -4288,6 +4300,100 @@
+         s.cluster.shutdown().await.unwrap();
+     }
+
++    fn q20_path(i: u16) -> FcPath {
++        FcPath {
++            port: "50:01:43:80:00:00:00:0a".into(),
++            target: format!("50:06:00:00:00:00:{:02x}:{:02x}", i >> 8, i & 255),
++            state: SanPathState::Down,
++            accepted: false,
++        }
++    }
++
++    async fn q20_ask() -> (Setup, oneshot::Receiver<Vec<SanFcPath>>) {
++        let mut s = setup().await;
++        let pool = s.pool("fc", lvm_shared("fc", None), vec![]).await.id;
++        s.fake
++            .vgs
++            .lock()
++            .unwrap()
++            .insert("fc".into(), vg("fc", "sanlock", 100 * GIB, 40 * GIB));
++        let p = q20_path(0);
++        *s.fake.fc_paths.lock().unwrap() = vec![p.clone()];
++        s.pools.tick().await.unwrap();
++        assert_eq!(s.states()["fc"].fc, vec![p.clone()]);
++        let (answer, done) = oneshot::channel();
++        s.pools.accepts.push((
++            pool,
++            vec![SanFcPath {
++                port: p.port,
++                target: p.target,
++            }],
++            answer,
++        ));
++        (s, done)
++    }
++
++    #[tokio::test]
++    async fn q2004_on_read_error_returning_previous_paths() {
++        for failed in [false, true] {
++            let (mut s, done) = q20_ask().await;
++            s.fake.fc_refuses.store(true, Ordering::SeqCst);
++            s.fake.q2004_read_failed.store(failed, Ordering::SeqCst);
++            s.pools.tick().await.unwrap();
++            let paths = done.await.unwrap();
++            assert_eq!(paths.len(), usize::from(failed));
++            assert_eq!(s.states()["fc"].fc[0].accepted, failed);
++            s.cluster.shutdown().await.unwrap();
++        }
++    }
++
++    #[tokio::test]
++    async fn q2005_reply_expires_during_san_read() {
++        for late in [false, true] {
++            let (mut s, done) = q20_ask().await;
++            s.pools.san = None;
++            if late {
++                *s.fake.q2005_waiter.lock().unwrap() = Some(done);
++            } else {
++                drop(done);
++            }
++            s.pools.tick().await.unwrap();
++            assert_eq!(s.fake.q2005_expired.load(Ordering::SeqCst), late);
++            assert_eq!(s.states()["fc"].fc[0].accepted, late);
++            s.cluster.shutdown().await.unwrap();
++        }
++    }
++
++    #[tokio::test]
++    async fn q2006_absent_fc_host_discards_before() {
++        assert!(
++            !std::path::Path::new("/sys/class/fc_host").exists(),
++            "requires a host with no FC class"
++        );
++        let ops = SystemMount {
++            qemu_binary: Default::default(),
++        };
++        let mut previous = q20_path(0);
++        previous.state = SanPathState::Live;
++        assert!(ops.fc_paths("mock", vec![previous]).await.is_empty());
++    }
++
++    #[tokio::test]
++    async fn q2007_restoring_a_path_at_capacity() {
++        let (mut s, done) = q20_ask().await;
++        let hold = s.fake.fc_hold.clone().lock_owned().await;
++        s.pools.tick().await.unwrap();
++        assert_eq!(s.pools.accepting.len(), 1);
++        drop(done);
++        *s.fake.fc_paths.lock().unwrap() = (1..=256).map(q20_path).collect();
++        drop(hold);
++        s.pools.tick().await.unwrap();
++        let fc = &s.states()["fc"].fc;
++        assert_eq!(fc.len(), 257);
++        assert_eq!(fc.iter().filter(|p| **p == q20_path(0)).count(), 1);
++        s.cluster.shutdown().await.unwrap();
++    }
++
+     /// 계획 91: CHAP·추가 포털이 든 풀은 그 재료와 `{data_dir}/iscsi/{풀 id}.applied`를 넘긴다. 세션이 둘 이상인데 VG가 다중
+     /// 경로 장치 위에 있지 않으면 준비되지 않았다.
+     #[tokio::test]
+diff --git a/web/src/storage/VolumesPage.test.tsx b/web/src/storage/VolumesPage.test.tsx
+--- a/web/src/storage/VolumesPage.test.tsx
++++ b/web/src/storage/VolumesPage.test.tsx
+@@ -9,7 +9,17 @@
+ import { resetUploads } from "@/storage/upload";
+ import { resetTasks } from "@/tasks/tasks";
+ import { FakeXhr } from "@/test/fakeXhr";
+-import { installVm, isoVolume, NODE, pool, poolState, task, vm, volume } from "@/test/fixtures";
++import {
++  hardware,
++  installVm,
++  isoVolume,
++  NODE,
++  pool,
++  poolState,
++  task,
++  vm,
++  volume,
++} from "@/test/fixtures";
+ import { expectNoAxeViolations } from "@/test/axe";
+ import { ADMIN, mockLists, renderPage } from "@/test/render";
+ import { rowMenuItem } from "@/test/rowMenu";
+@@ -895,3 +905,43 @@
+   dialog = await screen.findByRole("alertdialog");
+   expect(dialog.querySelector("[data-delete-wipe]")).toBeNull();
+ });
++
++it("q2011_running_disk_only_in_hardware_still_offers_reclaim", async () => {
++  const runtime = volume("s0", "san", { allocated_bytes: 32 * 1024 ** 3 });
++  const configured = volume("s1", "san", { allocated_bytes: 32 * 1024 ** 3 });
++  const web = vm("web", "running");
++  const disk = (volume: string) => ({ volume, bus: "virtio-blk" as const });
++  web.spec.disks = [disk("s1")];
++  web.status.hardware = hardware({ disks: [disk("s0"), disk("s1")] });
++  mockLists({
++    volume: [runtime, configured],
++    "storage-pool": [pool("san", { backend: { kind: "lvm-shared", vg: "san" }, shared: true })],
++    vm: [web],
++    node: [{ ...NODE, status: { ...NODE.status, features: ["volume-reclaim"] } }],
++  });
++  let requests = 0;
++  server.use(
++    http.post(apiUrl(`/volumes/${runtime.id}/reclaim`), () => {
++      requests++;
++      return HttpResponse.json({ code: "vm_running", message: "VM is running" }, { status: 409 });
++    }),
++  );
++  const user = userEvent.setup();
++  renderPage(<VolumesPage />);
++  const link = await screen.findByRole("link", { name: "web" });
++  expect(link.closest("tr")).toHaveTextContent("s1");
++  expect(screen.getByText("s0").closest("tr")).not.toHaveTextContent("web");
++  const label = "Reclaim snapshot space";
++  const blocked = await rowMenuItem("s1", label);
++  expect(blocked).toHaveAttribute("aria-disabled", "true");
++  expect(blocked).toHaveAccessibleDescription("Stop the VM using it first.");
++  const offered = await rowMenuItem("s0", label);
++  expect(offered).not.toHaveAttribute("aria-disabled", "true");
++  await user.click(offered!);
++  const dialog = await screen.findByRole("alertdialog", {
++    name: "Reclaim snapshot space of volume s0?",
++  });
++  await user.click(within(dialog).getByRole("button", { name: "Reclaim" }));
++  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Stop the VM first.");
++  expect(requests).toBe(1);
++});
+diff --git a/web/src/storage/balance/BalanceView.test.tsx b/web/src/storage/balance/BalanceView.test.tsx
+--- a/web/src/storage/balance/BalanceView.test.tsx
++++ b/web/src/storage/balance/BalanceView.test.tsx
+@@ -1,3 +1,4 @@
++import { SETTINGS_KEY } from "@/api/live";
+ import { screen, waitFor, within } from "@testing-library/react";
+ import userEvent from "@testing-library/user-event";
+ import { http, HttpResponse } from "msw";
+@@ -211,3 +212,56 @@
+   ).toBe("groupName");
+   expect(balancePatch({ ...form, days: "0" }, form)).toEqual({ days: 0 });
+ });
++
++it.each([true, false])("q2016_두 풀 할당 여부와 이동 단추 (원본 할당 %s)", async (source) => {
++  const objects = [
++    { kind: "storage-pool", id: pool("b").id, privileges: ["storage.allocate"] },
++    source
++      ? { kind: "storage-pool", id: pool("a").id, privileges: ["storage.allocate"] }
++      : { kind: "vm", id: "vm-web", privileges: ["storage.allocate"] },
++  ];
++  server.use(
++    http.get(apiUrl("/permissions/mine"), () =>
++      HttpResponse.json({
++        all: false,
++        root: ["cluster.read"],
++        root_contents: ["system.read"],
++        folders: {},
++        contents: {},
++        objects,
++      }),
++    ),
++  );
++  const { queryClient } = open(STATUS, { ...ADMIN, role: "none" });
++  const table = await screen.findByRole("table", { name: "Recommended moves" });
++  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
++  expect(table).toHaveTextContent("web-os, web-data");
++  const move = within(table).queryByRole("button", { name: /^Move web/ });
++  expect(Boolean(move)).toBe(source);
++});
++
++it("q2021_모드만 편집하는 동안 갱신된 임계값도 이전 값으로 보낸다", async () => {
++  const patches: unknown[] = [];
++  const { queryClient } = open(STATUS);
++  server.use(
++    http.patch(apiUrl("/settings"), async ({ request }) => {
++      patches.push([request.headers.get("If-Match"), await request.json()]);
++      return HttpResponse.json({ ...SETTINGS(), revision: 5 });
++    }),
++  );
++  await screen.findByRole("table", { name: "Group ssd" });
++  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
++  const sheet = await screen.findByRole("dialog", { name: "Storage balancing settings" });
++  await waitFor(() =>
++    expect(queryClient.getQueryData(SETTINGS_KEY)).toMatchObject({ revision: 3 }),
++  );
++  await userEvent.selectOptions(within(sheet).getByLabelText("Mode"), "auto");
++  queryClient.setQueryData(SETTINGS_KEY, {
++    ...SETTINGS({ groups: GROUPS, threshold: 90 }),
++    revision: 4,
++  });
++  await userEvent.click(within(sheet).getByRole("button", { name: "Save" }));
++  await waitFor(() =>
++    expect(patches).toEqual([["4", { storage_balance: { mode: "auto", threshold: 80 } }]]),
++  );
++});
+diff --git a/web/src/storage/fc.test.tsx b/web/src/storage/fc.test.tsx
+--- a/web/src/storage/fc.test.tsx
++++ b/web/src/storage/fc.test.tsx
+@@ -298,3 +298,26 @@
+   expect(within(table).getByText("link down")).toHaveClass("text-warning-fg");
+   expect(within(table).getByRole("button", { name: "Copy WWPN a1 of node-a" })).toBeVisible();
+ });
++
++it("q2008_대상 일부만 보고해도 모든 배열 포트가 보인다고 표시한다", async () => {
++  mockLists({ node: [node("n1", "node-a")] });
++  const scan = {
++    ...SCAN,
++    nodes: SCAN.nodes.map((n) =>
++      n.id === "n2" ? { ...n, fc: [port("b1", [T1], { truncated: true })] } : n,
++    ),
++  };
++  expect(fcGaps(scan.nodes).get("n2")).toEqual({ none: false, missing: [] });
++  expect(fcGaps(scan.nodes).get("n3")?.missing).toEqual([T2]);
++  server.use(http.post(apiUrl("/san/scan"), () => HttpResponse.json(scan)));
++  const user = userEvent.setup();
++  renderPage(<PoolsPage />);
++  await user.click(await screen.findByRole("button", { name: "Create a storage pool" }));
++  await screen.findByRole("dialog", { name: "Create a storage pool" });
++  await choose(user, await openPanel(user, "Kind"), "Shared LVM");
++  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Kind" })).toBeNull());
++  const dialog = await openPanel(user, "Connection details");
++  await user.click(within(dialog).getByRole("button", { name: "Find LUNs" }));
++  const luns = await within(dialog).findByRole("table", { name: "Visible LUNs" });
++  expect(within(luns).getByText(/^node-b sees every array port/)).toBeVisible();
++});
