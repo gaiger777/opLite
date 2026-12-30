@@ -603,7 +603,7 @@ CLI는 `storage-balance group` 변경 시 읽은 설정 판을 `If-Match`로 보
   - 종료 중인 노드 이름 순서, 계산 중 모드 변경, `managed-by`만 있는 경우, 사전 검사 거절과 3600초, 감사 설명, 다른 노드에서 읽기 오류, 진행 중 추천 유지와 Task id.
   - CLI의 JSON 출력과 재시도 상한, 웹에서 전부 이동 중이거나 요청이 실패한 경우와 Task 추적.
 - **다루지 않는 것** — 설정 일반 규칙은 `cluster-settings`, 선언형 설정 비교는 `declarative-compare`, 예측 자료는 `capacity`, 일반 배치 응답은 `optimal-placement`, 균형 보기 진입은 `storage-pools`, 이동 실행과 취소는 `volume-move`, 종료 작업 정리는 `tasks`에서 다룬다.
-- **남은 의문** — 모두 코드로만 확인, 재현하지 않음.
+- **남은 의문** — 모의 환경에서 추천 조회·권한·진행 작업·부족량 표시·설정 저장을 재현했다. `Q-2014`·`Q-2017`은 계산과 시작을 분리하고 `Q-2020`은 모델과 드라이버의 요청량을 대조해 부분 재현했다.
   - `Q-2014` 결함 의심 — 자동 이동 일부만 접수. 모든 디스크의 사전 검사 후 `begin_move`를 순서대로 실행하며 도중 실패 시 이미 만든 Task를 취소하지 않는다. 첫 디스크만 이동하면 VM의 디스크를 여러 풀로 나누지 않으려는 자동 시작 조건을 지키지 못할 수 있다. `crates/orbivisor-api/src/storage_balancer.rs::start` `crates/orbivisor-api/src/storage_balancer.rs::movable` `crates/orbivisor-api/src/disk_move.rs::begin_move`.
   - `Q-2015` 결함 의심 — 복수 디스크 추천의 조회 권한. 두 풀과 남은 첫 디스크 소유자만 검사한 뒤 추천 전체와 회차 당시 `vm_name`을 돌려준다. 게시 후 디스크 일부를 다른 VM에 연결하면 나머지 디스크나 이전 VM을 볼 권한과 달라질 수 있다. `crates/orbivisor-api/src/storage_balancer.rs::get_storage_balance` `crates/orbivisor-api/src/authz/owners.rs::volume`.
   - `Q-2016` 결함 의심 — 균형 보기 이동 권한 불일치. 웹은 원본·대상 두 풀의 `storage.allocate`로 단추를 결정한다. 일반 이동 API는 VM에 붙은 비공유 볼륨에 대해 해당 VM과 대상 풀을 본다. 가능한 이동 단추가 숨거나 실패할 단추가 보일 수 있다. `web/src/storage/balance/BalanceView.tsx::BalanceView` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz/owners.rs::volume` `crates/orbivisor-api/src/disk_move.rs::require_target`.
@@ -614,3 +614,4 @@ CLI는 `storage-balance group` 변경 시 읽은 설정 판을 `If-Match`로 보
   - `Q-2021` 결함 의심 — 그룹 편집 중 다른 변경 덮어쓰기. 웹은 편집본을 고정하지만 변경분과 저장 판은 현재 설정에서 다시 읽는다. 편집 도중 다른 관리자의 변경이 화면에 갱신되면 새 판으로 예전 값을 덮어쓸 수 있다. `web/src/storage/balance/BalanceSettings.tsx::BalanceSettings` `web/src/storage/balance/balance.ts::balancePatch`.
 
 - **추가 대조** — 그룹 이동·계산 실패·예측 결측·동점·비동기 갱신·웹 조회 주기는 코드로 확인했다. 안내서의 95%와 루트 제한은 `D-1459`·`D-1460`, 이동 대상과 추천이 엇갈리는 경우는 `Q-2022`에 구분했다.
+- **후속 시험** — [`Q-2014~Q-2022` 검증 결과](../../reviews/73ce2e6f/README.md#q-2014) · `73ce2e6f`.
