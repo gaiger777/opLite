@@ -13,7 +13,10 @@ cat >"$dir/make.sh" <<'IN'
 set -eu
 . /etc/os-release
 case $(uname -m) in aarch64 | arm64) arch=aarch64 ;; *) arch=x86_64 ;; esac
-if command -v dnf >/dev/null; then m=dnf; names=$(rpm -qa --qf '%{NAME}\n'); else m=apt; names=$(dpkg-query -W -f '${Package}\n'); fi
+if command -v dnf >/dev/null; then m=dnf; names=$(rpm -qa --qf '%{NAME}\n'); else
+    # 컨테이너에는 커널이 없다. 진짜 시스템의 패치는 대부분 커널이고, 커널은 새 패키지로 들어오며 추천 패키지가 딸려 있다.
+    m=apt; names=$(dpkg-query -W -f '${Package}\n'; case $ID in ubuntu) echo linux-virtual ;; *) echo "linux-image-cloud-$(dpkg --print-architecture)" ;; esac)
+fi
 {
     echo "OS_ID='$ID' OS_MAJOR='${VERSION_ID%%.*}' ARCH='$arch' MANAGER='$m' SERVERS='1' GUESTS='0' SKIPPED='0' CUT='0'"
     echo "names() { cat <<'NAMES'"
@@ -54,7 +57,7 @@ else
     apt() { # <폴더> <인자…>
         at=$1; shift; mkdir -p "/tmp/l$at/partial"; sources "$at" >"/tmp/l$at.list"
         apt-get -q -o "Dir::Etc::sourcelist=/tmp/l$at.list" -o Dir::Etc::sourceparts=- -o "Dir::State::lists=/tmp/l$at" \
-            -o Acquire::Check-Valid-Until=false -o APT::Update::Error-Mode=any "$@"
+            -o Acquire::Check-Valid-Until=false -o APT::Install-Recommends=false -o APT::Update::Error-Mode=any "$@"
     }
     apt /m update >/tmp/o 2>&1 || { tail -12 /tmp/o; fail update; }
     names=$(apt /m -s dist-upgrade | sed -n 's/^Inst \([^ ]*\) .*/\1/p'); before=$(echo "$names" | grep -c . || true)
@@ -65,6 +68,8 @@ else
     # shellcheck disable=SC2086
     apt /m -y install --only-upgrade $names >/tmp/o 2>&1 || { tail -5 /tmp/o; fail upgrade; }
     after=$(apt /m -s dist-upgrade | grep -c '^Inst ' || true)
+    if [ -e /usr/share/keyrings/ubuntu-archive-keyring.gpg ]; then kernel=linux-virtual; else kernel=linux-image-cloud-$(dpkg --print-architecture); fi
+    apt /m -y install "$kernel" >/tmp/o 2>&1 || { tail -5 /tmp/o; fail "install $kernel"; }
 fi
 [ "$after" = 0 ] || fail "$after updates are left"
 echo "ok: $before updates installed without a network"

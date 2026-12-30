@@ -279,7 +279,8 @@ impl OsPatches {
         let list = self.from(dnf, source, cmd::DNF_LIST).await?;
         let info = self.from(dnf, source, cmd::DNF_INFO).await?;
         let all = self.from(dnf, source, cmd::DNF_UPGRADES).await?;
-        let mut report = OsPatchReport::from_dnf(&info, &list, &all, now())?;
+        let reboot = self.reboot_required().await;
+        let mut report = OsPatchReport::from_dnf(&info, &list, &all, reboot, now())?;
         // 공지 정보가 없는 저장소(사내 미러)를 "공지 없음"으로 보이지 않는다.
         if cmd::dnf_without_advisories(&list, &all) {
             let any = self.from(dnf, source, cmd::DNF_ANY).await?;

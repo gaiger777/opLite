@@ -453,16 +453,17 @@ async fn set_position(
     vm: Uuid,
     to: impl Fn(Option<Uuid>) -> Option<Uuid>,
 ) -> Result<(), String> {
+    change_status(ctx, vm, |s| s.snapshot = to(s.snapshot)).await
+}
+
+async fn change_status(ctx: &Ctx, vm: Uuid, change: impl Fn(&mut VmStatus)) -> Result<(), String> {
     loop {
         let current = get_vm(ctx, vm)?;
-        let snapshot = to(current.status.snapshot);
-        if snapshot == current.status.snapshot {
+        let mut status = current.status.clone();
+        change(&mut status);
+        if status == current.status {
             return Ok(());
         }
-        let status = VmStatus {
-            snapshot,
-            ..current.status.clone()
-        };
         match ctx
             .cluster
             .update_status_checked::<VmSpec>(vm, current.revision, &status)
@@ -1030,7 +1031,12 @@ pub(super) async fn revert(ctx: &Ctx, task: &Task, id: Uuid) -> Result<(), Strin
         record_size(ctx, volume, pool).await;
     }
     // 디스크가 스냅샷 때로 돌아갔으므로 메모리를 불러오지 못하더라도 현재 위치는 이 스냅샷이다.
-    set_position(ctx, vm_id, |_| Some(id)).await?;
+    // 지난 패치 확인은 되돌리기 전의 디스크를 본 것이다.
+    change_status(ctx, vm_id, |s| {
+        s.snapshot = Some(id);
+        s.os_patches = None;
+    })
+    .await?;
 
     if snapshot.spec.memory {
         // 뒤에 온 전원 요청(정지 등)이 있으면 그것을 따르고 켜지 않는다. 메모리를 불러오며 켜면

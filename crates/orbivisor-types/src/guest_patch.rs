@@ -139,7 +139,13 @@ impl GuestPatchStatus {
     ) -> Result<(OsPatchReport, Vec<String>), String> {
         let text = |name: &str| texts.get(name).map_or("", String::as_str);
         let mut report = if self.manager.as_deref() == Some("dnf") {
-            OsPatchReport::from_dnf(text("info"), text("list"), text("upgrades"), now)?
+            OsPatchReport::from_dnf(
+                text("info"),
+                text("list"),
+                text("upgrades"),
+                self.reboot_required,
+                now,
+            )?
         } else {
             OsPatchReport::from_apt(text("simulated"), now)
         };

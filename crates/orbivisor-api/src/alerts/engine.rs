@@ -3656,15 +3656,21 @@ pub(super) fn bgp_findings(
     )
 }
 
-/// 설치하지 않은 보안 공지가 있는 노드(계획 199). 확인하지 못한 노드는 울리지 않는다(화면이 까닭을 보인다).
+/// 설치하지 않은 보안 공지가 있거나, 설치하고 재부팅하지 않아 옛 커널이 도는 노드(계획 199). 확인하지 못한 노드는 울리지 않는다(화면이 까닭을 보인다).
 pub(super) fn os_patch_findings(
     spec: &AlertRuleSpec,
     nodes: &[Node],
 ) -> Vec<(AlertSubject, bool, Option<String>)> {
     let row = |n: &Node| {
-        let counts = n.status.os_patches.as_ref().map(|r| r.counts);
+        let report = n.status.os_patches.as_ref();
         // 심각도를 모르는 것(apt)도 배포판의 보안 저장소에서 온 것이다.
-        let found = counts.filter(|c| c.urgent() + c.unrated > 0);
+        let found = (report.map(|r| r.counts)).filter(|c| c.urgent() + c.unrated > 0);
+        let waits = report.filter(|r| r.reboot_required).map(|_| {
+            format!(
+                "Node {} has to be restarted to finish its updates (Protection > Security patches).",
+                n.name
+            )
+        });
         let detail = found.map(|c| {
             let what = match c.unrated {
                 0 => format!("{} critical and {} important", c.critical, c.high),
@@ -3684,6 +3690,7 @@ pub(super) fn os_patch_findings(
             port: None,
             component: None,
         };
+        let detail = detail.or(waits);
         (subject, detail.is_some(), detail)
     };
     let ours = nodes.iter().filter(|n| !n.spec.witness);

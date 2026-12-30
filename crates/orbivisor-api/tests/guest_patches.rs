@@ -327,6 +327,24 @@ async fn a_failed_install_keeps_the_snapshot_and_names_it() {
     assert_eq!(disk_calls(&env).last(), Some(&"remove"));
 }
 
+/// 되돌린 디스크에는 패치가 없다: 지난 "최신"을 남기지 않는다. 패치 파일로 확인한 게스트는 스스로 다시 확인하지 못한다.
+#[tokio::test]
+async fn reverting_a_snapshot_forgets_the_last_check() {
+    let (env, admin, _) = env().await;
+    let id = running_vm(&env, &admin, "web").await;
+    iso(&env).await;
+    let body = json!({ "vms": ["web"], "source": "patch.iso", "reboot": true });
+    let done = run(&admin, PATCH, body).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert_eq!(brief(&env, id).counts.urgent(), 0);
+    let name = snapshots(&env)[0].spec.name.clone();
+    let path = format!("/vms/web/snapshots/{name}/revert");
+    let done = run(&admin, &path, json!({})).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    let (_, r) = admin.get("/vms/web/os-patches").await;
+    assert_eq!(r["checked_at"], Value::Null, "{r}");
+}
+
 /// 폐쇄망의 첫 확인은 늘 실패한다. 그래도 OS가 남아 스크립트를 고를 수 있고, 스크립트에 이 게스트의 패키지가 든다.
 #[tokio::test]
 async fn a_guest_without_a_repository_still_counts_for_the_script() {

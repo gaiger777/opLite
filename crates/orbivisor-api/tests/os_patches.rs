@@ -344,7 +344,8 @@ async fn the_patch_task_runs_dnf_in_a_unit_and_reports_a_new_kernel() {
         )),
         "{script}"
     );
-    // 새 커널을 설치했고, 심각·중요 공지 둘은 남았다.
+    // 새 커널을 설치했고 bluez만 남았다. dnf는 재부팅하기 전까지 그 커널의 공지도 준다(심각 하나): 그것은 세지 않는다.
+    f.set("all.txt", "bluez\nvim\n");
     f.set(
         "kernels.txt",
         "kernel-core-6.12.0-264.22.1.el10_3.aarch64  Wed Dec\nkernel-core-6.12.0-1.el10.aarch64  Tue Dec\n",
@@ -353,8 +354,10 @@ async fn the_patch_task_runs_dnf_in_a_unit_and_reports_a_new_kernel() {
     let done = admin.wait_task(&json!({ "id": task.id.to_string() })).await;
     assert_eq!(done["status"]["state"], "succeeded", "{done}");
     let text = done["status"].to_string();
-    assert!(text.contains("2 critical or important"), "{text}");
-    assert!(report(&env).reboot_required);
+    assert!(text.contains("1 critical or important"), "{text}");
+    let r = report(&env);
+    assert!(r.reboot_required);
+    assert_eq!((r.counts.critical, r.counts.high), (0, 1));
 }
 
 /// 폐쇄망: 고른 패치 파일만 쓴다. 공지가 없거나 다른 OS의 것이면 시작하지 못하게 하고 까닭을 알린다.

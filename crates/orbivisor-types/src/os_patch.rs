@@ -286,7 +286,27 @@ impl OsPatchReport {
     /// `updateinfo info`·`updateinfo list`·`repoquery --upgrades`의 출력으로
     ///
     /// 목록이 있는데 하나도 읽지 못하면 오류다: 공지가 없는 것으로 보이면 안 된다.
-    pub fn from_dnf(info: &str, list: &str, upgrades: &str, now: u64) -> Result<Self, String> {
+    ///
+    /// 재부팅을 기다리면(`reboot_required`) 더 올릴 것이 없는 패키지의 공지는 뺀다: dnf는 새 커널로 켜기 전까지 설치한 커널의 공지도 준다.
+    pub fn from_dnf(
+        info: &str,
+        list: &str,
+        upgrades: &str,
+        reboot_required: bool,
+        now: u64,
+    ) -> Result<Self, String> {
+        let all: BTreeSet<&str> = (upgrades.lines().map(str::trim))
+            .filter(|l| !l.is_empty())
+            .collect();
+        let waits = |line: &str| {
+            let mut names = line.split_whitespace().filter_map(nevra);
+            names.next().is_some_and(|(name, _)| !all.contains(name))
+        };
+        let list: String = (list.lines())
+            .filter(|l| !(reboot_required && waits(l)))
+            .flat_map(|l| [l, "\n"])
+            .collect();
+        let list = list.as_str();
         let found = parse_dnf(info, list);
         if found.0.is_empty()
             && let Some(line) =
@@ -297,8 +317,10 @@ impl OsPatchReport {
                 clean(line)
             ));
         }
-        let all = upgrades.lines().map(str::trim).filter(|l| !l.is_empty());
-        Ok(Self::assembled(PackageManager::Dnf, found, all, now))
+        Ok(Self {
+            reboot_required,
+            ..Self::assembled(PackageManager::Dnf, found, all.into_iter(), now)
+        })
     }
 
     /// `apt-get -s dist-upgrade`의 출력으로
@@ -589,17 +611,37 @@ mod tests {
             "",
             "FEDORA-1 security Important a-1-2.fc99.x86_64 x\n",
             "a\n",
+            false,
             1,
         );
         assert!(e.unwrap_err().starts_with("cannot read the advisory list"));
         for empty in ["", "Updating Subscription Management repositories.\n"] {
-            let r = OsPatchReport::from_dnf("", empty, "a\n", 1).unwrap();
+            let r = OsPatchReport::from_dnf("", empty, "a\n", false, 1).unwrap();
             assert_eq!((r.counts.total(), r.updates), (0, 1));
         }
         let long: String = (0..MAX_PARSED + 50)
             .map(|i| format!("X-{i} Low/Sec. a-1-2.noarch\n"))
             .collect();
         assert_eq!(parse_dnf("", &long).0.len(), MAX_PARSED);
+    }
+
+    /// dnf는 새 커널로 켜기 전까지 설치한 커널의 공지도 남은 것으로 준다. 더 올릴 것이 없고 재부팅을 기다리는 것은 세지 않는다.
+    #[test]
+    fn an_installed_kernel_that_waits_for_the_restart_is_not_counted() {
+        let list = "A Critical/Sec. kernel-core-6.12-2.x86_64\n\
+                    A Critical/Sec. kernel-tools-6.12-2.x86_64\n\
+                    B Important/Sec. vim-minimal-9-2.x86_64\n";
+        let counted = |upgrades, reboot| {
+            let r = OsPatchReport::from_dnf("", list, upgrades, reboot, 1).unwrap();
+            assert_eq!(r.reboot_required, reboot);
+            (r.counts.critical, r.counts.high, r.security_packages)
+        };
+        assert_eq!(counted("vim-minimal\n", true), (0, 1, 1));
+        assert_eq!(counted("", true), (0, 0, 0));
+        // 커널보다 새 것이 또 나왔으면 센다.
+        assert_eq!(counted("vim-minimal\nkernel-core\n", true), (1, 1, 2));
+        // 재부팅을 기다리지 않는데 올릴 수 없는 것(막아 둔 패키지)은 숨기지 않는다.
+        assert_eq!(counted("", false), (1, 1, 3));
     }
 
     #[test]

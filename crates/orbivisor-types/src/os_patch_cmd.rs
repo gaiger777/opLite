@@ -460,6 +460,8 @@ pub fn apt_source_args(sources: &Path, lists: &Path) -> Vec<String> {
         "Acquire::Check-Valid-Until=false".into(),
         "Acquire::AllowInsecureRepositories=false".into(),
         "APT::Get::AllowUnauthenticated=false".into(),
+        // 패치 파일에는 꼭 필요한 의존성만 있다. 새 커널이 추천하는 패키지까지 찾으면 설치가 통째로 실패한다.
+        "APT::Install-Recommends=false".into(),
         // 패치 파일은 root만 드나드는 폴더에 마운트한다: 따로 만든 `_apt` 사용자는 읽지 못한다.
         "APT::Sandbox::User=root".into(),
     ];
@@ -719,6 +721,7 @@ mod tests {
         assert!(apt_sources(&repos, None).starts_with("deb [target=Packages] file:/"));
         let args = apt_source_args(Path::new("/s"), Path::new("/l"));
         assert!(args.contains(&"APT::Get::AllowUnauthenticated=false".to_string()));
+        assert!(args.contains(&"APT::Install-Recommends=false".to_string()));
         assert_eq!(args.iter().filter(|a| *a == "-o").count() * 2, args.len());
     }
 }

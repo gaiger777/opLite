@@ -6427,7 +6427,7 @@ async fn a_node_without_an_evpn_session_raises_evpn_down() {
 }
 
 /// 계획 199: 노드가 심각·중요 보안 공지나 심각도를 모르는 보안 업데이트(apt)를 알리면 `os_security_updates`가 수와 할 일을 적어 울리고,
-/// 보통 공지만 남으면 풀린다.
+/// 보통 공지만 남으면 풀린다. 설치하고 재부팅을 기다리는 노드도 울린다.
 #[tokio::test]
 async fn security_updates_to_install_raise_an_alert() {
     use orbivisor_types::os_patch::{OsPatchReport, SeverityCounts};
@@ -6482,6 +6482,13 @@ async fn security_updates_to_install_raise_an_alert() {
     report(counts(0, 0, 5, 0)).await;
     wait(true).await;
     report(counts(0, 0, 0, 3)).await;
+    wait(false).await;
+    report(counts(0, 0, 0, 0)).await;
+    wait(true).await;
+    // 설치했어도 재부팅하기 전에는 옛 커널이 돈다.
+    let mut node = cluster.get::<NodeSpec>(me).unwrap().unwrap();
+    node.status.os_patches.as_mut().unwrap().reboot_required = true;
+    (cluster.update_status::<NodeSpec>(me, &node.status).await).unwrap();
     wait(false).await;
     engine.shutdown().await;
 }
