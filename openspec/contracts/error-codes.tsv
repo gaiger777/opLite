@@ -404,6 +404,7 @@ error:rootfs_image		2	crates/orbivisor-api/src/containers.rs
 error:rootfs_volume		1	crates/orbivisor-api/src/containers.rs
 error:router_in_use	409	1	crates/orbivisor-api/src/routing.rs
 error:rule_conflict	UNPROCESSABLE_ENTITY	1	crates/orbivisor-api/src/placement_rules.rs
+error:same_volume_group	409	1	crates/orbivisor-api/src/disk_move.rs
 error:san_busy	409	3	crates/orbivisor-api/src/san.rs
 error:san_not_prepared	409	1	crates/orbivisor-api/src/san.rs
 error:sdn_busy	409	2	crates/orbivisor-api/src/sdn.rs

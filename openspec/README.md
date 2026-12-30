@@ -3,7 +3,9 @@
 이미 있는 코드의 **현재 동작**을 capability마다 적은 스펙이다. 설계·계획 문서(`docs/superpowers/`)는 시간순 변경 기록이고,
 이 폴더는 기능별 현재 상태다.
 
-증분 기준 main `a4202cbb` (2026-12-30) · 이전 제품 기준 `0ae8cf42` · 직전 문서 병합 `b4fe8a2e`
+병합 시점 main `07e2fcaf` (2026-12-30) · 증분 검토 기준 `a4202cbb` · 이전 제품 기준 `0ae8cf42` · 직전 문서 병합 `b4fe8a2e`
+
+`07e2fcaf`에서 추가된 [같은 VG 안의 디스크 이동 제한](specs/volume-move/spec.md)과 [스토리지 균형 실험 기록](specs/storage-balance/spec.md)을 반영했다. 보조 오류 코드 `same_volume_group`과 시나리오 2개를 추가했다. 아래 검토표와 시험 결과는 `a4202cbb` 시점의 기록이다.
 
 [이번 증분 검토](revision-a4202cbb.md) · [스펙 대조표](reviews/a4202cbb/independent.tsv) · [계약 변화](reviews/a4202cbb/contracts.tsv) · [결함과 검증 상태](reviews/a4202cbb/issues.tsv) · [시험 재현 조건](reviews/a4202cbb/reproduction.md)
 
@@ -12,7 +14,7 @@
 
 [이전 기준의 705개 후보 재검증과 테스트 환경 결과](reviews/834cb920/README.md) · [증분 검토와 시험 결과](revision-834cb920.md) · [19개 스펙 대조표](reviews/834cb920/independent.tsv) · [추가 계약 31개](reviews/834cb920/contracts.tsv) · [이전 증분](revision-79184548.md)
 
-스펙 233개에 요구사항 5,734개와 시나리오 17,980개가 있다. 주 계약 2,191개는 각각 한 capability가 소유한다.
+스펙 233개에 요구사항 5,734개와 시나리오 17,982개가 있다. 주 계약 2,191개는 각각 한 capability가 소유한다.
 지도는 `verified` 233개와 `excluded` 1개(시험 전용 `test-hooks`)다. `draft`와 `planned`는 없다.
 
 `834cb920`의 첫 증분에서 [VM 무중단 이중화](specs/vm-ft/spec.md), [업그레이드 롤백](specs/upgrade-rollback/spec.md), [변경 예행](specs/change-rehearsal/spec.md)을 작성하고 기존 16개 스펙을 보완했다.

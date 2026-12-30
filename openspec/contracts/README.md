@@ -2,7 +2,7 @@
 
 생성된 파일이다. 고치지 말고 `python3 openspec/tools/extract_contracts.py`로 다시 만든다.
 
-기준: `a4202cbb (2026-12-30)`
+기준: `07e2fcaf (2026-12-30)`
 
 | 파일 | 내용 | 개수 | 설명 |
 |---|---|---:|---|
@@ -18,7 +18,7 @@
 | `web-routes.tsv` | 웹 화면 경로 | 118 | `App.tsx` 경로표의 전체 경로와 화면 컴포넌트. 옛 주소 넘기기와 원격 들어가기는 표를 펼쳐 넣는다 |
 | `terraform.tsv` | Terraform | 27 | 공급자의 리소스·데이터 소스 |
 | `socket-paths.tsv` | 로컬 소켓 경로 | 14 | `orbivisord` 유닉스 소켓의 경로(`test`는 시험 고리) |
-| `error-codes.tsv` | 오류 코드(보조) | 568 | 정적 추정 — 빠진 것이 있을 수 있어 전수 지표의 분모로 쓰지 않는다 |
+| `error-codes.tsv` | 오류 코드(보조) | 569 | 정적 추정 — 빠진 것이 있을 수 있어 전수 지표의 분모로 쓰지 않는다 |
 | `task-failures.tsv` | Task 실패 코드(보조) | 52 | `TaskStatus.failure.code`의 값. 여러 capability가 함께 쓰므로 `uses`로만 적고 분모에 넣지 않는다 |
 
 ## 추출 메모

@@ -1,6 +1,6 @@
 # storage-balance
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 storage · 계보 계획 192 · 안내서 `docs/guide/storage.md#스토리지-균형계획-192-기능-storage-balance`
+> 기준 main `07e2fcaf` (2026-12-30) · 도메인 storage · 계보 계획 192 · 안내서 `docs/guide/storage.md#스토리지-균형계획-192-기능-storage-balance`
 
 ## Purpose
 
@@ -591,7 +591,7 @@ CLI는 `storage-balance group` 변경 시 읽은 설정 판을 `If-Match`로 보
 
 ## 확인 메모
 
-- **계보** — `docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md`의 계획 192가 계획 53의 게시판, 계획 81의 예측, 계획 121·145·150의 디스크 이동을 연결했다. 제7절에는 실험실 확인 항목만 있어 이 증분에서 실기 검증을 마쳤다고 보지 않았다.
+- **계보** — `docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md`의 계획 192가 계획 53의 게시판, 계획 81의 예측, 계획 121·145·150의 디스크 이동을 연결했다. `07e2fcaf`에서 제7절에 0.1.51 실험실 결과가 추가됐다. 두 디스크를 옮긴 뒤 게스트 파일과 전체 디스크의 해시가 유지됐다고 기록한다. 이 검토에서 실장비 시험을 반복하지 않았다. 같은 VG로의 수동 이동 제한은 [디스크 옮기기](../volume-move/spec.md)에 적었다.
 - **문서와 코드의 차이**
   - `D-1455` 계획 192 설계 제3절은 가득 차기까지 기간이 `days` 이하면 `filling`으로 분류한다고 설명한다. 정수 일수가 `days` 미만이어야 한다. 정확히 14일이고 기준이 14면 이 사유가 없다. `crates/orbivisor-api/src/storage_balance.rs::Model::pressure`.
   - `D-1456` 안내서 스토리지 균형 및 계획 192 설계 제3절은 목표 사용률 절반 아래로 비우지 않는다고 설명한다. 하한은 목표량 계산에만 적용한다. 시험은 37.5%를 목표로 5 GiB씩 옮겨 35%가 되는 결과를 단언한다. `crates/orbivisor-api/src/storage_balance.rs::Model::need` `crates/orbivisor-api/src/storage_balance.rs::Model::plan` `crates/orbivisor-api/src/storage_balance.rs::a_pool_that_grows_too_fast_is_not_emptied`.

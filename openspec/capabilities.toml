@@ -4776,6 +4776,7 @@ owns = [
   "cli:task cancel",
 ]
 uses = [
+  "error:same_volume_group",
   "error:volume_busy",
   "error:volume_is_base",
   "error:volume_has_snapshots",

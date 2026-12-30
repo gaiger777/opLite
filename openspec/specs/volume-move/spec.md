@@ -1,6 +1,6 @@
 # volume-move
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 storage · 계보 계획 121, 145, 150, 177, 192 · 안내서 `docs/guide/storage.md#디스크-옮기기`
+> 기준 main `07e2fcaf` (2026-12-30) · 도메인 storage · 계보 계획 121, 145, 150, 177, 192 · 안내서 `docs/guide/storage.md#디스크-옮기기`
 
 ## Purpose
 
@@ -44,7 +44,7 @@ API는 `POST /volumes/{key}/move/-preview`와 `POST /volumes/{key}/move`를 받�
 
 ### Requirement: 대상은 지금과 다른, 있는 풀이다
 
-API는 권한 확인을 지난 요청의 대상 풀이 없으면 404 `not_found`로, 볼륨이 이미 있는 풀이면 400 `invalid_request`로 거절해야 한다(SHALL).
+API는 권한 확인을 지난 요청의 대상 풀이 없으면 404 `not_found`로, 볼륨이 이미 있는 풀이면 400 `invalid_request`로 거절하고, 서로 다른 두 LVM 풀의 VG 이름이 같으면 409 `same_volume_group`으로 거절해야 한다(SHALL).
 
 #### Scenario: 없는 풀
 
@@ -56,6 +56,18 @@ API는 권한 확인을 지난 요청의 대상 풀이 없으면 404 `not_found`
 - **GIVEN** 볼륨 `boot`가 풀 `local`에 있다
 - **WHEN** `{"pool": "local"}`로 옮기기를 부른다
 - **THEN** 400 `invalid_request`다
+
+#### Scenario: 풀 이름은 다르지만 같은 VG를 쓴다
+
+- **GIVEN** `thin-a`와 `thin-b`는 `vg0`의 다른 씬 풀이고 `thin-c`는 `vg1`을 쓰며 다른 이동 제약은 없다
+- **WHEN** `thin-a`의 디스크를 `thin-b`로 옮길 때 미리보기와 실행을 차례대로 요청한다
+- **THEN** 미리보기는 200으로 답하며 `problems`에 사유 하나를 담는다. 실행 요청은 409 `same_volume_group`으로 거절한다
+- **AND** `thin-c`로 옮기면 202로 접수하고 작업이 성공한 뒤 디스크의 소속 풀은 `thin-c`다
+
+#### Scenario: 이전 노드가 같은 VG로 이동하는 작업을 이미 접수했다
+
+- **WHEN** 실행기가 서로 다른 두 풀을 읽고 같은 VG 이름을 확인한다
+- **THEN** 정리 기록을 쓰기 전에 작업을 실패로 끝낸다. 복사나 삭제를 호출하지 않으며 원본 볼륨의 소속 풀을 유지한다
 
 ### Requirement: 볼륨과 대상 풀 양쪽의 할당 권한이 있어야 한다
 
@@ -725,7 +737,7 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 미리보기와 옮기기는 같은 판단을 쓴다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/disk_move.rs::preview_move` `crates/orbivisor-api/src/disk_move.rs::move_volume` `crates/orbivisor-api/src/disk_move.rs::begin_move` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/ft_api.rs::check_op` `crates/orbivisor-types/src/ft.rs::ft_allows` | `crates/orbivisor-api/tests/disk_move.rs::preview_shows_the_plan_and_its_problems` `crates/orbivisor-api/tests/disk_move.rs::a_stopped_disk_is_copied_to_the_new_pool` | 시험 |
-| 대상은 지금과 다른, 있는 풀이다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` | `crates/orbivisor-api/tests/disk_move.rs::preview_shows_the_plan_and_its_problems` | 시험 |
+| 대상은 지금과 다른, 있는 풀이다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/disk_move.rs::same_volume_group` `crates/orbivisor-api/src/tasks/volume_move.rs::run` | `crates/orbivisor-api/tests/disk_move.rs::preview_shows_the_plan_and_its_problems` `crates/orbivisor-api/tests/disk_move.rs::a_disk_does_not_move_inside_one_volume_group` | 시험 |
 | 볼륨과 대상 풀 양쪽의 할당 권한이 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/disk_move.rs::require_target` `crates/orbivisor-api/src/authz/owners.rs::pool_target` `crates/orbivisor-api/src/authz/owners.rs::around_volume` `crates/orbivisor-api/src/authz/mod.rs::require` | — | 코드 |
 | 공유 볼륨은 쓰는 VM마다 디스크 권한도 있어야 한다 | `crates/orbivisor-api/src/authz/mod.rs::require_shared_users` `crates/orbivisor-api/src/authz/mod.rs::require_volumes` | `crates/orbivisor-api/tests/disk_move.rs::a_shared_volume_needs_rights_on_the_vms_using_it` | 시험 |
 | 모든 노드가 기능을 알릴 때만 옮긴다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::DISK_MOVE` `crates/orbivisor-types/src/node.rs::ENCRYPTED_DISK_MOVE` | `crates/orbivisor-api/tests/disk_move.rs::encrypted_moves_wait_for_every_node_to_know_them` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
@@ -760,6 +772,7 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
 - **이번 증분** — 계획 177에서 작업 취소 경로가 `vm-ft-protect`도 받는다. 요청 권한과 202 응답은 `crates/orbivisor-api/src/disk_move.rs::cancel_task`에서 확인했다. 보조 정리 절차는 `vm-ft`에 있다.
 - **미리보기와 실행 차이** — `D-15`·`Q-18`. `plan_move`가 통과한 안정 상태의 이중화 VM 디스크에서도 Task 생성 시 `check_op`가 `volume-move`를 거절한다. `problems`가 비어도 실행은 409 `ft_active`가 될 수 있다. 코드로만 확인했다.
 
+- **병합 시 추가 대조** — `07e2fcaf`의 `same_volume_group`은 `LvmThin`과 `LvmShared` 양쪽의 `vg` 이름을 비교한다. 서로 다른 씬 풀을 쓴 사례는 회귀 시험의 단언을 읽어 확인했다. 공유 LVM을 포함하는 조합과 정리 기록보다 검사가 앞서는 순서는 코드로 확인했다. 이미 대상 풀에 있는 작업은 이전처럼 성공으로 끝난다.
 - **계보**:
   - 계획 192(`docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md` 제3절)에서 raw 복사의 필요 공간을 조정하고 수동·자동 이동이 `begin_move`를 공유하게 했다.
   - 설계 `docs/superpowers/specs/2026-12-17-disk-move-shared-disk-design.md`와 계획 121이 옮기기·미리보기·취소와 기능 `disk-move`를 만들었다.
