@@ -25,6 +25,21 @@ import { expectNoAxeViolations } from "@/test/axe";
 import { PHASE_TONE, VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
 describe("StatusChip", () => {
+  it("explains itself: a hint opens on hover and is always there for assistive tech", async () => {
+    render(
+      <TooltipProvider>
+        <StatusChip tone="neutral" hint="No check has run yet.">
+          Not verified
+        </StatusChip>
+      </TooltipProvider>,
+    );
+    const chip = screen.getByText("Not verified").closest("[data-slot=status-chip]") as HTMLElement;
+    expect(chip).toHaveAttribute("tabindex", "0");
+    expect(chip).toHaveAccessibleDescription("No check has run yet.");
+    await userEvent.hover(chip);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("No check has run yet.");
+  });
+
   it("flashes data-changed for a moment when its state changes, not when first drawn", () => {
     vi.useFakeTimers();
     try {

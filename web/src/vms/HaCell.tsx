@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { call, useApi } from "@/api/client";
 import type { Vm } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { HintText } from "@/components/Hint";
 import { StatusChip } from "@/components/StatusChip";
 import { Switch } from "@/components/ui/switch";
 import { errorMessage } from "@/i18n/errors";
@@ -57,14 +58,11 @@ export function HaCell({
         {t("vms.haList.protected")}
       </StatusChip>
     ) : state === "pending" ? (
-      <StatusChip tone="warning" busy title={t("vms.haList.pendingTitle")}>
+      <StatusChip tone="warning" busy hint={t("vms.haList.pendingTitle")}>
         {t("vms.haList.pending")}
       </StatusChip>
     ) : block ? (
-      // 켤 수 없음: 까닭은 title과 sr-only(아래)
-      <span className="text-xs whitespace-nowrap text-muted-foreground" title={block}>
-        {t("vms.haList.unavailable")}
-      </span>
+      <HintText hint={block}>{t("vms.haList.unavailable")}</HintText>
     ) : (
       <span className="text-muted-foreground">
         <span aria-hidden>—</span>
@@ -84,16 +82,15 @@ export function HaCell({
       <span className="inline-flex items-center gap-2">
         {label}
         {warn}
-        {!on && block && <span className="sr-only">{block}</span>}
       </span>
     );
   }
-  // 켤 수 없으면 스위치를 막고 까닭을 title·sr-only로 보인다(끄기는 언제든 된다).
+  // 켤 수 없으면 스위치를 막고 까닭은 옆의 "사용 불가"가 보인다(끄기는 언제든 된다).
   const blocked = !on && block !== null;
   return (
     <span
       className="inline-flex items-center gap-2"
-      title={(blocked ? block : !on && caution) || undefined}
+      title={(!blocked && !on && caution) || undefined}
     >
       <Switch
         checked={on}
