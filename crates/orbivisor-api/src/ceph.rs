@@ -87,7 +87,7 @@ pub(crate) fn not_ready(message: impl Into<String>) -> ApiError {
     ApiError::conflict("ceph_not_ready", message)
 }
 
-fn unreachable(message: impl Into<String>) -> ApiError {
+pub(crate) fn unreachable(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "ceph_unreachable", message)
 }
 
@@ -1175,10 +1175,10 @@ pub async fn create_ceph_pool(
         wipe_on_delete: Default::default(),
     };
     check_pool_spec(&state.cluster, &mut spec, true)?;
-    // 파일 시스템을 만드는 동안은 RBD 키의 권한을 좁히고 있다(계획 194 — 새 풀이 빠지지 않게).
+    // 파일 시스템을 만들거나 S3를 켜고 끄는 동안은 RBD 키의 권한을 바꾸고 있다(계획 194·195 — 새 풀이 빠지지 않게).
     if let Some(t) = unfinished(&state.cluster, ceph.id)?
         .iter()
-        .find(|t| matches!(t.spec.op, TaskOp::CephFsCreate { .. }))
+        .find(|t| t.spec.op.changes_rbd_caps())
     {
         return Err(busy(&state.cluster, t.id, t.spec.node)?);
     }

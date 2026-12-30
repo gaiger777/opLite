@@ -33,6 +33,7 @@ mod ceph_crush;
 mod ceph_fs;
 mod ceph_keys;
 mod ceph_pools;
+mod ceph_s3;
 pub mod cert_keeper;
 pub mod cluster;
 pub mod cluster_upgrades;
@@ -622,6 +623,14 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(ceph_fs::add_mds))
         .routes(routes!(ceph_fs::remove_mds))
         .routes(routes!(ceph_fs::create_fs))
+        .routes(routes!(
+            ceph_s3::get_s3,
+            ceph_s3::enable_s3,
+            ceph_s3::set_s3,
+            ceph_s3::disable_s3
+        ))
+        .routes(routes!(ceph_s3::add_rgw))
+        .routes(routes!(ceph_s3::remove_rgw))
         .routes(routes!(ceph_pools::preview_pool_change))
         .routes(routes!(ceph_pools::change_pool))
         .routes(routes!(ceph_crush::get_crush, ceph_crush::sync_crush))

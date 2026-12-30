@@ -428,6 +428,8 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
+    use orbivisor_types::ceph::CephAdminOp;
+
     use super::super::host::{CephOptions, CephPaths};
     use super::super::runner::{CmdOutput, FakeRunner};
     use super::*;
@@ -751,6 +753,25 @@ mod tests {
             e.calls().pop().unwrap(),
             "systemctl stop ceph-radosgw@rgw.node1"
         );
+    }
+
+    /// 끄기 전의 확인: 버킷이 있으면 수와 할 일을 말하고 아무것도 바꾸지 않는다. 이름은 싣지 않는다.
+    #[tokio::test]
+    async fn the_empty_check_counts_buckets_and_changes_nothing() {
+        let e = env();
+        e.made();
+        e.admin("bucket list", r#"["backup","logs"]"#);
+        let r = e.host.admin(&CephAdminOp::S3Empty).await.unwrap();
+        assert!(!r.ok);
+        assert_eq!(r.detail, "there are still 2 S3 buckets; delete them first");
+        e.admin("bucket list", "[]");
+        assert!(e.host.admin(&CephAdminOp::S3Empty).await.unwrap().ok);
+        assert!(e.changes().is_empty());
+
+        // 목록을 읽지 못하면 비었다고 하지 않는다.
+        e.fake
+            .reply("radosgw-admin bucket list", CmdOutput::fail(1, "timed out"));
+        assert!(e.host.admin(&CephAdminOp::S3Empty).await.is_err());
     }
 
     #[tokio::test]

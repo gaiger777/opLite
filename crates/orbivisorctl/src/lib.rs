@@ -9,6 +9,7 @@ mod backup_store;
 mod ca;
 mod ca_rotate;
 mod ceph;
+mod ceph_s3;
 mod cert;
 mod cli;
 mod client;

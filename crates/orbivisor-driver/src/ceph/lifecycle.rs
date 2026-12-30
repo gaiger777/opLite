@@ -64,6 +64,13 @@ impl CephHost {
                 }
                 self.check(&["mds", "ok-to-stop", name]).await
             }
+            CephAdminOp::S3Empty => Ok(match self.s3_buckets().await?.len() {
+                0 => ok(String::new()),
+                n => CephAdminReply {
+                    ok: false,
+                    detail: format!("there are still {n} S3 buckets; delete them first"),
+                },
+            }),
         }
     }
 

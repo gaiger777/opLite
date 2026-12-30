@@ -446,13 +446,18 @@ impl<S: Send + Sync> FromRequestParts<S> for RequestHost {
 }
 
 /// `host[:port]`의 호스트 부분(IPv6는 대괄호째)
-fn host_name(host: &str) -> &str {
+pub(crate) fn host_name(host: &str) -> &str {
     if host.starts_with('[') {
         return host
             .split_once(']')
             .map_or(host, |(h, _)| &host[..h.len() + 1]);
     }
     host.rsplit_once(':').map_or(host, |(h, _)| h)
+}
+
+/// 출처(`https://host[:port]`)의 호스트 부분
+pub(crate) fn origin_host(origin: &str) -> Option<&str> {
+    Some(host_name(origin.split_once("://")?.1))
 }
 
 /// 패스키의 RP ID: 정책의 `rp_id`, 없으면 요청 호스트. IP 주소면 None(브라우저가 WebAuthn을 막는다).
@@ -485,10 +490,10 @@ fn origins(cluster: &Cluster, host: &RequestHost, rp_id: &str) -> Result<Vec<Str
     }
     out.extend(crate::settings::current(cluster)?.spec.web_origins);
     out.retain(|o| {
-        let Some((_, rest)) = o.split_once("://") else {
+        let Some(name) = origin_host(o) else {
             return false;
         };
-        let name = host_name(rest).to_ascii_lowercase();
+        let name = name.to_ascii_lowercase();
         name == rp_id || name.ends_with(&format!(".{rp_id}"))
     });
     Ok(out)

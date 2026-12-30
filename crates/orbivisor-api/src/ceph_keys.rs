@@ -18,15 +18,13 @@ use crate::error::{ApiError, Json};
 use crate::state::AppState;
 use crate::tasks::create_task;
 
-/// 다른 키 Task나 파일 시스템 만들기(키 권한을 좁힌다)가 돌고 있으면 409 `ceph_busy`
+/// 다른 키 Task나 키의 권한을 바꾸는 Task(파일 시스템 만들기, S3 켜기·끄기)가 돌고 있으면 409 `ceph_busy`
 fn key_task_running(state: &AppState, ceph: uuid::Uuid) -> Result<(), ApiError> {
     if let Some(t) = unfinished(&state.cluster, ceph)?.into_iter().find(|t| {
         matches!(
             t.spec.op,
-            TaskOp::CephKeyRotate { .. }
-                | TaskOp::CephKeyRevoke { .. }
-                | TaskOp::CephFsCreate { .. }
-        )
+            TaskOp::CephKeyRotate { .. } | TaskOp::CephKeyRevoke { .. }
+        ) || t.spec.op.changes_rbd_caps()
     }) {
         return Err(busy(&state.cluster, t.id, t.spec.node)?);
     }

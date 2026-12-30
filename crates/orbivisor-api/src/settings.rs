@@ -1327,6 +1327,9 @@ pub async fn patch_settings(
     }
     let origins = req.web_origins.as_deref().map(web_origins).transpose()?;
     let names = req.api_names.as_deref().map(api_names).transpose()?;
+    let hosts = (origins.iter().flatten()).filter_map(|o| crate::two_factor::origin_host(o));
+    let hosts = hosts.chain(names.iter().flatten().map(String::as_str));
+    crate::ceph_s3::check_api_names(&state.cluster, hosts)?;
     if let Some(endpoint) = req.telemetry.as_ref().and_then(|t| t.endpoint.as_deref())
         && !endpoint.is_empty()
     {

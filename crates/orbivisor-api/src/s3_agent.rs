@@ -415,11 +415,12 @@ async fn run(gateway: Arc<S3Gateway>, mut shutdown: oneshot::Receiver<()>) {
         }
         // 한 번 답하지 않은 것은 아직 모르는 것이다.
         let known = failures == 0 || failures >= PROBE_FAILURES;
-        if known && tokio::time::Instant::now() >= record_at {
-            if let Err(e) = gateway.record(failures > 0).await {
-                tracing::warn!(error = %e, "cannot record the state of the S3 gateway");
-                record_at = tokio::time::Instant::now() + CERT_EVERY;
-            }
+        if known
+            && tokio::time::Instant::now() >= record_at
+            && let Err(e) = gateway.record(failures > 0).await
+        {
+            tracing::warn!(error = %e, "cannot record the state of the S3 gateway");
+            record_at = tokio::time::Instant::now() + CERT_EVERY;
         }
         if tokio::time::Instant::now() < certs {
             continue;

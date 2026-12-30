@@ -153,7 +153,9 @@ export function describeTask(
     op.kind === "share-snapshot-create" ||
     op.kind === "share-snapshot-delete"
       ? op.name
-      : undefined;
+      : op.kind === "ceph-s3-enable" || op.kind === "ceph-s3-set"
+        ? op.s3.host
+        : undefined;
   const size = op.kind === "ceph-pool-create" || op.kind === "ceph-fs-create" ? op.size : undefined;
   // 클러스터 CPU 기준 기록(계획 63): 아키텍처와 앞·새 모델(없으면 "없음")
   const arch = op.kind === "cpu-baseline" ? op.arch : undefined;

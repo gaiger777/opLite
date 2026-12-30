@@ -11,6 +11,7 @@ use orbivisor_types::ceph::{
 };
 use serde_json::{Value, json};
 
+use crate::ceph_s3::{RgwCmd, S3Cmd};
 use crate::client::{CEPH_WAIT, Client, seg};
 use crate::output::{bytes, cell, json as print_json, table};
 
@@ -62,13 +63,23 @@ pub(crate) enum CephCmd {
         #[command(subcommand)]
         cmd: MdsCmd,
     },
+    /// S3 오브젝트 스토리지(계획 195)
+    S3 {
+        #[command(subcommand)]
+        cmd: S3Cmd,
+    },
+    /// S3 게이트웨이를 실행하는 노드(계획 195)
+    Rgw {
+        #[command(subcommand)]
+        cmd: RgwCmd,
+    },
     /// RBD 풀만 사용하는 노드(데몬이 없는 노드)의 Ceph 클라이언트 패키지
     Client {
         #[command(subcommand)]
         cmd: CephClientCmd,
     },
     /// Ceph 데몬을 한 노드씩 재시작한다: 모니터 노드마다(정족수가 모두 복구될 때까지) → 매니저 노드마다 → OSD 노드마다(noout을 설정하고
-    /// PG가 모두 active+clean이 될 때까지). `--upgrade`면 노드마다 먼저 Ceph 패키지를 저장소의 새 버전으로 업그레이드한다.
+    /// PG가 모두 active+clean이 될 때까지) → MDS와 S3 게이트웨이. `--upgrade`면 노드마다 먼저 Ceph 패키지를 저장소의 새 버전으로 업그레이드한다.
     Restart {
         #[arg(long)]
         upgrade: bool,
@@ -202,6 +213,7 @@ pub(crate) enum MonCmd {
 pub(crate) struct DaemonRemove {
     pub(crate) node: String,
     /// 모니터: 3개 미만으로 줄어도 제거한다. 매니저: 마지막이어도 제거한다. MDS: standby가 남지 않아도 제거한다.
+    /// S3 게이트웨이: 하나만 남거나 S3를 사용할 수 없게 되어도 제거한다.
     #[arg(long)]
     pub(crate) force: bool,
     /// 확인 없이 실행한다(터미널이 아니면 필요하다).
@@ -455,7 +467,7 @@ fn preview_lines(p: &Value) -> Vec<String> {
 }
 
 /// `K+M`(예: `4+2`)
-fn parse_ec(s: &str) -> Result<(u8, u8), String> {
+pub(crate) fn parse_ec(s: &str) -> Result<(u8, u8), String> {
     let (k, m) = s
         .split_once('+')
         .ok_or_else(|| format!("{s:?} is not K+M (for example 4+2)"))?;
@@ -514,7 +526,7 @@ fn fs_body(
 }
 
 /// size 2의 경고
-const SIZE_TWO: &str = "size 2 can lose data when one copy is down; 3 is recommended";
+pub(crate) const SIZE_TWO: &str = "size 2 can lose data when one copy is down; 3 is recommended";
 
 /// `ceph status`의 풀 표 열
 const POOL_HEADERS: &[&str] = &["POOL", "CEPH-POOL", "SIZE", "STORED", "AVAIL"];
@@ -578,17 +590,7 @@ pub(crate) async fn ceph(
                 table(out, POOL_HEADERS, &pool_rows(&view.report))?;
             }
             if view.report.fs.is_some() {
-                let wide = client.get("/ceph").await?["wide_vms"].take();
-                let ids: Vec<&str> = wide
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|v| v.as_str())
-                    .collect();
-                if !ids.is_empty() {
-                    let vms = client.get("/vms").await?;
-                    writeln!(err, "{}", wide_warning(&ids, &vms["items"]))?;
-                }
+                warn_wide(client, err).await?;
             }
         }
         CephCmd::Mon {
@@ -808,6 +810,8 @@ pub(crate) async fn ceph(
             wait(client, &task, &node, err).await?;
             writeln!(out, "ceph: manager on {node} is running")?;
         }
+        CephCmd::S3 { cmd } => crate::ceph_s3::s3(client, cmd, json_out, out, err).await?,
+        CephCmd::Rgw { cmd } => crate::ceph_s3::rgw(client, cmd, out, err).await?,
         CephCmd::Mds {
             cmd: MdsCmd::Add { node, no_wait },
         } => {
@@ -1077,7 +1081,7 @@ pub(crate) async fn node_disks(
 }
 
 /// mon·mgr·MDS 빼기(계획 130-2, 194): 이름을 다시 쳐서 확인하고 `DELETE /ceph/{mons,mgrs,mds}/{node}`
-async fn daemon_remove(
+pub(crate) async fn daemon_remove(
     client: &Client,
     kind: &str,
     args: &DaemonRemove,
@@ -1088,6 +1092,7 @@ async fn daemon_remove(
     let (what, kinds) = match kind {
         "mon" => ("monitor", "mons"),
         "mgr" => ("manager", "mgrs"),
+        "rgw" => ("S3 gateway", "rgw"),
         _ => ("metadata server", "mds"),
     };
     confirm(
@@ -1110,7 +1115,7 @@ async fn daemon_remove(
 }
 
 /// 지우는 일의 확인: `--yes`가 아니면 터미널에서 `name`을 다시 치게 한다(터미널이 아니면 `--yes`가 있어야 한다).
-fn confirm(
+pub(crate) fn confirm(
     question: &str,
     name: &str,
     yes: bool,
@@ -1139,7 +1144,7 @@ fn confirmed(name: &str, answer: &str) -> bool {
 }
 
 /// Task를 돌리는 노드의 이름(읽지 못하면 id)
-async fn task_node(client: &Client, task: &Value) -> String {
+pub(crate) async fn task_node(client: &Client, task: &Value) -> String {
     match client.get("/nodes").await {
         Ok(list) => crate::cli::name_of(&crate::cli::items(&list), &task["spec"]["node"]),
         Err(_) => cell(&task["spec"]["node"]),
@@ -1278,7 +1283,19 @@ fn status_lines(r: &CephReport) -> Vec<String> {
     lines
 }
 
-/// 파일 시스템을 만들기 전부터 켜져 있어 넓은 권한을 쥔 VM(`ids`)의 경고. 이름을 모르면(볼 권한이 없음) id를 보인다.
+/// 넓은 권한을 아직 쥔 VM이 있으면 알린다.
+pub(crate) async fn warn_wide(client: &Client, err: &mut (dyn Write + Send)) -> anyhow::Result<()> {
+    let wide = client.get("/ceph").await?["wide_vms"].take();
+    let ids = wide.as_array().into_iter().flatten();
+    let ids: Vec<&str> = ids.filter_map(|v| v.as_str()).collect();
+    if !ids.is_empty() {
+        let vms = client.get("/vms").await?;
+        writeln!(err, "{}", wide_warning(&ids, &vms["items"]))?;
+    }
+    Ok(())
+}
+
+/// 파일 시스템이나 S3를 만들기 전부터 켜져 있어 넓은 권한을 쥔 VM(`ids`)의 경고. 이름을 모르면(볼 권한이 없음) id를 보인다.
 fn wide_warning(ids: &[&str], vms: &Value) -> String {
     let name = |id: &str| {
         let vms = vms.as_array().into_iter().flatten();
@@ -1288,7 +1305,7 @@ fn wide_warning(ids: &[&str], vms: &Value) -> String {
     let mut names: Vec<String> = ids.iter().map(|id| name(id)).collect();
     names.sort();
     format!(
-        "warning: VMs that still use the storage permissions from before the file system was created: {}; \
+        "warning: VMs that still use the storage permissions from before the file system or S3 was created: {}; \
          live-migrate them or turn them off and on",
         names.join(", ")
     )
@@ -1739,8 +1756,8 @@ mod tests {
         let vms = json!([{ "id": "b", "name": "web" }, { "id": "c", "name": "db" }]);
         assert_eq!(
             wide_warning(&["b", "a"], &vms),
-            "warning: VMs that still use the storage permissions from before the file system was \
-             created: a, web; live-migrate them or turn them off and on"
+            "warning: VMs that still use the storage permissions from before the file system or \
+             S3 was created: a, web; live-migrate them or turn them off and on"
         );
     }
 

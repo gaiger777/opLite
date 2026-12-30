@@ -2474,6 +2474,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ceph/rgw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 노드 `node`에 S3 게이트웨이를 더하는 `ceph-rgw-add` Task(202). S3를 켜지 않았으면 404, 이미 있으면 409 `ceph_exists`, S3 주소의
+         *     서브넷에 이 노드의 주소가 없으면 400 `invalid_s3`.
+         */
+        post: operations["add_rgw"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/rgw/{node}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 노드 `node`의 S3 게이트웨이를 빼는 `ceph-rgw-remove` Task(202). 버킷이 있으면 마지막 게이트웨이는 빼지 못하고(409
+         *     `ceph_s3_buckets`), 하나만 남거나 S3 주소를 쥘 노드가 없어지면 `force`가 있어야 한다(409 `ceph_limit`). 노드에 게이트웨이가 없으면 404.
+         */
+        delete: operations["remove_rgw"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ceph/s3": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** S3의 설정과 게이트웨이·주소의 상태. 켜지 않았으면 404 */
+        get: operations["get_s3"];
+        put?: never;
+        /**
+         * S3를 켠다: `ceph-s3-enable` Task(202, mon 노드에서 돈다). RBD 클라이언트 키의 권한을 좁히고 객체 풀과 zone, 노드마다 게이트웨이를
+         *     만든다. 이미 켰으면 같은 설정으로만 다시 부를 수 있다(실패한 데서 잇거나 게이트웨이를 더한다. 다르면 409 `ceph_s3_exists`). 설정이
+         *     맞지 않거나 주소를 쥘 노드가 없으면 400 `invalid_s3`.
+         */
+        post: operations["enable_s3"];
+        /**
+         * S3를 끈다: `ceph-s3-disable` Task(202, mon 노드에서 돈다). 게이트웨이를 모두 빼고 객체 풀을 지운다. 켜지 않았으면 404, 버킷이 있으면
+         *     409 `ceph_s3_buckets`, 꺼진 게이트웨이 노드가 있으면 409 `node_offline`.
+         */
+        delete: operations["disable_s3"];
+        options?: never;
+        head?: never;
+        /**
+         * S3의 설정을 바꾼다: `ceph-s3-set` Task(202, mon 노드에서 돈다). 게이트웨이를 한 노드씩 맞춘다. 켜지 않았으면 404, 꺼진 게이트웨이
+         *     노드가 있으면 409 `node_offline`.
+         */
+        patch: operations["set_s3"];
+        trace?: never;
+    };
     "/ceph/status": {
         parameters: {
             query?: never;
@@ -14309,6 +14379,34 @@ export interface components {
              * @default 443
              */
             port: number;
+        };
+        /** @description `PATCH /ceph/s3`의 본문(준 것만 바뀐다) */
+        CephS3Patch: {
+            addresses?: string[];
+            certificate?: components["schemas"]["LbCertRef"] | null;
+            host?: string;
+            /** Format: int32 */
+            port?: number;
+        };
+        /** @description `POST /ceph/s3`의 본문 */
+        CephS3Request: {
+            /** @description 게이트웨이를 둘 노드(이름이나 id). 없으면 게이트웨이가 둘이 되게 여유 메모리가 많은 노드 */
+            nodes?: string[];
+            /** @description 객체를 두는 풀의 저장 정책 */
+            policy?: components["schemas"]["CephPoolPolicy"];
+            s3: components["schemas"]["CephS3"];
+            /**
+             * Format: int32
+             * @description 복제 수 1~3(기본: min(3, OSD가 있는 호스트 수)). 이레이저 코딩이면 객체가 아닌 풀의 것이다.
+             */
+            size?: number;
+        };
+        /** @description `GET /ceph/s3`의 답 */
+        CephS3View: {
+            addresses: components["schemas"]["S3AddressView"][];
+            certificate: components["schemas"]["S3CertificateView"];
+            gateways: components["schemas"]["S3GatewayView"][];
+            settings: components["schemas"]["CephS3"];
         };
         /** @description `GET /ceph/status`의 응답: 보고서와, 지금 읽지 못해 마지막으로 읽은 보고서를 돌려줄 때의 표시 */
         CephStatusView: components["schemas"]["CephReport"] & {
@@ -36061,10 +36159,35 @@ export interface components {
          * @enum {string}
          */
         RunwayResource: "cpu" | "memory" | "vcpus_alloc" | "memory_alloc" | "pool_used" | "pool_provisioned";
+        S3AddressView: {
+            address: string;
+            /** @description 지금 이 주소로 답하는 노드의 이름. 없으면 이 주소에 닿지 않는다. */
+            node?: string;
+        };
+        /** @description 게이트웨이의 인증서. 클러스터 CA가 내는 것은 노드마다 다르고 저절로 갱신되므로 이름만 있다. */
+        S3CertificateView: {
+            /** @description 올린 인증서나 ACME 인증서의 이름 */
+            name?: string;
+            /** @description 인증서에 적힌 이름들(SAN) */
+            names: string[];
+            /**
+             * Format: int64
+             * @description 끝나는 때(유닉스 초)
+             */
+            not_after?: number;
+        };
         /** @description S3 자격 증명 바꾸기(둘 다) */
         S3Credentials: {
             access_key_id: string;
             secret_access_key: string;
+        };
+        /** @enum {string} */
+        S3GatewayState: "ok" | "silent" | "offline";
+        S3GatewayView: {
+            name: string;
+            /** Format: uuid */
+            node: string;
+            state: components["schemas"]["S3GatewayState"];
         };
         /** @description S3 호환 객체 저장소의 버킷과 접두사(§7.7) */
         S3Target: {
@@ -48722,6 +48845,210 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_rgw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephNodeRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_rgw: {
+        parameters: {
+            query?: {
+                /** @description mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다. MDS: standby가 남지 않아도 뺀다. */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description node id or name */
+                node: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_s3: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephS3View"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    enable_s3: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephS3Request"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    disable_s3: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_s3: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CephS3Patch"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
                 };
             };
             "4XX": {

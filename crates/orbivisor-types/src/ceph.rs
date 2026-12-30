@@ -1246,6 +1246,8 @@ pub enum CephAdminOp {
     MonOkToStop { name: String },
     /// `ceph mds ok-to-stop NAME` — 파일 시스템이 멈추면 `ok: false`와 까닭(계획 194, 기능 `ceph-fs`)
     MdsOkToStop { name: String },
+    /// S3 버킷이 없는지 — 있으면 `ok: false`와 까닭(계획 195, 기능 `ceph-s3`)
+    S3Empty,
 }
 
 /// `POST /ceph/restart`의 본문(계획 130-3)

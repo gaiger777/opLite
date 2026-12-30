@@ -826,6 +826,14 @@ impl TaskOp {
         )
     }
 
+    /// RBD 클라이언트 키의 권한을 좁히거나 되돌리는 Task인지(계획 194·195). 그동안은 키 교체와 새 RBD 풀을 받지 않는다.
+    pub fn changes_rbd_caps(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::CephFsCreate { .. } | TaskOp::CephS3Enable { .. } | TaskOp::CephS3Disable
+        )
+    }
+
     /// S3 게이트웨이(계획 195, `node::CEPH_S3`)를 모르는 노드가 풀지 못하는 Ceph Task인지
     pub fn needs_ceph_s3(&self) -> bool {
         match self {

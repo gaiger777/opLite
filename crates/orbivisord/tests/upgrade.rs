@@ -31,7 +31,7 @@ use orbivisor_types::node::{
     AI_ASSISTANT, AI_LOG_TOOLS, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY,
     ALERT_SILENCE, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, BACKUP_API, CA_LOCK,
     CAPACITY_FORECAST, CEPH_CRUSH_TOPOLOGY, CEPH_FS, CEPH_KEY_ROTATION, CEPH_LIFECYCLE,
-    CEPH_MAINTENANCE, CEPH_POOL_CHANGE, CEPH_POOL_POLICY, CLONE_SNAPSHOT, CLUSTER_UPGRADE,
+    CEPH_MAINTENANCE, CEPH_POOL_CHANGE, CEPH_POOL_POLICY, CEPH_S3, CLONE_SNAPSHOT, CLUSTER_UPGRADE,
     CONFIDENTIAL_VM, CONTAINER_VM, CONTAINERS, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM,
     ENCRYPTED_DISK_MOVE, EVPN_ZONE, FC_SAN, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES,
     FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_AGENT_UPDATE, GUEST_TOOLS,
@@ -75,6 +75,8 @@ const MIXED_CHECKED: &[&str] = &[
     SAML_SCIM,
     // 계획 194: CephFS 풀 만들기와 공유 폴더 만들기가 섞인 버전에서 409
     CEPH_FS,
+    // 계획 195: S3 켜기도 섞인 버전에서 409
+    CEPH_S3,
     SHARED_FOLDERS,
     // 계획 182~185·187·188: 켜기·만들기와 그 경보 조건이 섞인 버전에서 409. 라우터의 BGP 켜기와 설정 `memory_reclaim`은 보지
     // 않는다(BGP는 경보 조건, 메모리 회수는 VM의 보장과 경보 조건만).
@@ -921,6 +923,7 @@ async fn rolling_upgrade() {
     let storage_balance_is_new = new.contains(&STORAGE_BALANCE);
     let saml_scim_is_new = new.contains(&SAML_SCIM);
     let ceph_fs_is_new = new.contains(&CEPH_FS);
+    let ceph_s3_is_new = new.contains(&CEPH_S3);
     let shares_is_new = new.contains(&SHARED_FOLDERS);
     let wire_encryption_is_new = new.contains(&WIRE_ENCRYPTION);
     let port_mirror_is_new = new.contains(&PORT_MIRROR);
@@ -1293,6 +1296,17 @@ async fn rolling_upgrade() {
             // 섞인 버전: 옛 노드는 CephFS 풀을 풀지 못하므로 새 노드가 409 `cluster_upgrading`으로 거절한다(계획 194).
             let err = nodes[i]
                 .ctl(&["pool", "create", "files", "--cephfs", "files"])
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
+        }
+        if i + 1 < nodes.len() && ceph_s3_is_new {
+            // 섞인 버전: 옛 노드는 Ceph의 S3 설정과 그 Task를 풀지 못하므로 새 노드가 Ceph를 찾기 전에 409로 거절한다(계획 195).
+            let err = nodes[i]
+                .ctl(&["ceph", "s3", "enable", "--host", "s3.example.com"])
                 .await
                 .unwrap_err();
             assert!(

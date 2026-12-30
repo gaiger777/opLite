@@ -12,7 +12,7 @@ use orbivisor_types::ceph::{
     CEPH_NAME, CephCluster, CephFsRequest, CephKeys, CephNodeRequest, CephRemoveQuery, CephSpec,
     CephWideVm, client_id, fs_client_id,
 };
-use orbivisor_types::node::{CEPH_CRUSH_TOPOLOGY, CEPH_FS, NodeSpec};
+use orbivisor_types::node::{CEPH_CRUSH_TOPOLOGY, CEPH_FS, Node, NodeSpec};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::storage::{PoolBackend, StoragePool, StoragePoolSpec, VolumeSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
@@ -186,24 +186,7 @@ pub async fn create_fs(
             ));
         }
         check_busy(&state.cluster, ceph, None)?;
-        // 풀 만들기와 키 교체도 RBD 클라이언트 키의 권한을 바꾼다.
-        if let Some(t) = unfinished(&state.cluster, ceph.id)?.iter().find(|t| {
-            matches!(
-                t.spec.op,
-                TaskOp::CephPoolCreate { .. }
-                    | TaskOp::CephKeyRotate { .. }
-                    | TaskOp::CephKeyRevoke { .. }
-            )
-        }) {
-            return Err(busy(&state.cluster, t.id, t.spec.node)?);
-        }
-        if ceph.spec.keys.client_next.is_some() {
-            return Err(ApiError::conflict(
-                "ceph_busy",
-                "a Ceph client key rotation has not finished; run the rotation again first",
-            ));
-        }
-        Ok(())
+        check_keys_free(&state.cluster, ceph)
     };
     check(&ceph)?;
     let mds = mds_nodes(&state, &ceph, req.mds.as_deref())?;
@@ -233,6 +216,27 @@ pub async fn create_fs(
     };
     let task = create_exclusive(&state, op, node, check, |_| {}).await?;
     Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// RBD 클라이언트 키의 권한을 바꾸는 다른 Task(풀 만들기, 키 교체)가 없어야 한다(409 `ceph_busy`).
+pub(crate) fn check_keys_free(cluster: &Cluster, ceph: &CephCluster) -> Result<(), ApiError> {
+    if let Some(t) = unfinished(cluster, ceph.id)?.iter().find(|t| {
+        matches!(
+            t.spec.op,
+            TaskOp::CephPoolCreate { .. }
+                | TaskOp::CephKeyRotate { .. }
+                | TaskOp::CephKeyRevoke { .. }
+        )
+    }) {
+        return Err(busy(cluster, t.id, t.spec.node)?);
+    }
+    if ceph.spec.keys.client_next.is_some() {
+        return Err(ApiError::conflict(
+            "ceph_busy",
+            "a Ceph client key rotation has not finished; run the rotation again first",
+        ));
+    }
+    Ok(())
 }
 
 /// 파일 시스템 `name`의 스토리지 풀(마운트 키의 세대 `generation`, 관리 conf `conf`)
@@ -362,6 +366,29 @@ pub(crate) fn still_wide(
     Ok(wide)
 }
 
+/// `have`에 없고 유지보수가 아닌 온라인 노드 가운데 `ok`이고 여유 메모리가 많은 것 `count`개
+pub(crate) fn roomiest(
+    state: &AppState,
+    have: &[Uuid],
+    count: usize,
+    ok: impl Fn(&Node) -> bool,
+) -> Result<Vec<Node>, ApiError> {
+    let inv = Inventory::load(&state.cluster)?;
+    let mut nodes: Vec<_> = inv
+        .nodes
+        .iter()
+        .filter(|n| n.status.online && !n.spec.witness && !n.spec.maintenance)
+        .filter(|n| !have.contains(&n.id) && ok(n))
+        .map(|n| (inv.free_memory_mib(n, Uuid::nil()), n))
+        .collect();
+    nodes.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.name.cmp(&y.name)));
+    Ok(nodes
+        .into_iter()
+        .take(count)
+        .map(|(_, n)| n.clone())
+        .collect())
+}
+
 /// MDS를 더할 노드(id, 이름): 고른 노드 가운데 아직 MDS가 없는 것. 고르지 않았으면 파일 시스템을 다 만들기 전에만 MDS가
 /// [`DEFAULT_MDS`]개가 되게 유지보수가 아닌 온라인 노드 가운데 여유 메모리가 많은 것을 고른다. MDS가 하나도 없게 되면 400이다.
 fn mds_nodes(
@@ -381,21 +408,9 @@ fn mds_nodes(
             }
         }
         None if ceph.spec.keys.fs.is_none() => {
-            let inv = Inventory::load(&state.cluster)?;
-            let mut nodes: Vec<_> = inv
-                .nodes
-                .iter()
-                .filter(|n| n.status.online && !n.spec.witness && !n.spec.maintenance)
-                .filter(|n| !have.contains(&n.id))
-                .map(|n| (inv.free_memory_mib(n, Uuid::nil()), n))
-                .collect();
-            nodes.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.name.cmp(&y.name)));
-            out.extend(
-                nodes
-                    .into_iter()
-                    .take(DEFAULT_MDS.saturating_sub(have.len()))
-                    .map(|(_, n)| (n.id, n.name.clone())),
-            );
+            let count = DEFAULT_MDS.saturating_sub(have.len());
+            let picked = roomiest(state, have, count, |_| true)?;
+            out.extend(picked.into_iter().map(|n| (n.id, n.name)));
         }
         None => {}
     }

@@ -623,4 +623,4 @@
 # 진단 화면의 원인·조치: GET /diagnose 답의 condition·alerts(저장하지 않는다) → 같은 번호
 1 92622b273a7a6b47e68b14e40bce072f40b8516a45d33fe582e623a85b577f1b
 # 계획 195 1부: S3 게이트웨이(CephSpec.s3, CephStatus의 rgw·rgw_down, 그 Task와 경보, 인증서의 쓰임 s3와 설치 자리 s3 — 모든 노드에 ceph-s3가 있을 때만 저장한다) → 같은 번호
-1 f5026fb4e2c45d2893a64d9112119e9f34b5946001c84b0fed154135274a0870
+1 765f1d1ef7d3e619e058b415bb070f76ed332a6517ff0352e91a0f588fbd8680
