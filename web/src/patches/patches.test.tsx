@@ -57,8 +57,8 @@ const KERNEL = {
   packages: [{ name: "kernel-core", fixed: "6.12.0-200" }],
   packages_total: 3,
 };
-const PATCH_ISO = isoVolume("orbivisor-patch-rocky-10-x86_64-20261230.iso", "isos");
-const DVD = isoVolume("rocky-10-dvd.iso", "isos");
+const PATCH_ISO = isoVolume("orbivisor-patch-rocky-10-x86-64-20261230", "isos");
+const DVD = isoVolume("rocky-10-dvd", "isos");
 
 const PLAN = {
   can_start: true,

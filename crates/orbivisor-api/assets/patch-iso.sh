@@ -78,34 +78,45 @@ make_apt() {
     # shellcheck disable=SC2046
     apt-get -q --print-uris download $(cat "$work/all") | sed -n "s/^'\([^']*\)' .*/\1/p" > "$work/uris"
     # Keep the signed list (InRelease) and Packages as they are: the servers check the list with the key and the packages with the list.
-    apt-get indextargets --format '$(REPO_URI)|$(RELEASE)|$(COMPONENT)|$(METAKEY)|$(FILENAME)' 'Created-By: Packages' \
+    apt-get indextargets --format '$(REPO_URI)|$(RELEASE)|$(COMPONENT)|$(METAKEY)' 'Created-By: Packages' \
         | sort -u > "$work/targets"
     n=0
     : > "$iso/repos/apt-sources"
     for uri in $(cut -d'|' -f1 "$work/targets" | sort -u); do
-        case "$uri" in http://* | https://*) ;; *) continue ;; esac
+        case "$uri" in http://* | https://* | mirror://* | mirror+*) ;; *) continue ;; esac
         dir=$iso/repos/$n
         got=0
         for file in $(awk -v u="$uri" 'index($0, u) == 1 { print substr($0, length(u) + 1) }' "$work/uris"); do
             # In the address `+ ~ :` are written as `%xx`, but a file repository looks for the plain name.
             to=$dir/$(printf '%s' "$file" | sed 's/%2[bB]/+/g; s/%7[eE]/~/g; s/%3[aA]/:/g')
             mkdir -p "${to%/*}"
-            /usr/lib/apt/apt-helper -q download-file "$uri$file" "$to" > /dev/null 2>&1 || die "cannot download $uri$file"
+            fetch "$uri$file" "$to" || die "cannot download $uri$file"
             got=$((got + 1))
         done
         [ $got -gt 0 ] || continue
         say "Downloaded $got packages from $uri"
         grep -F "$uri|" "$work/targets" > "$work/here"
-        while IFS='|' read -r _ release component key list; do
-            mkdir -p "$dir/dists/$release/$(dirname "$key")"
-            /usr/lib/apt/apt-helper cat-file "$list" > "$dir/dists/$release/$key"
-            [ -e "$dir/dists/$release/InRelease" ] || /usr/lib/apt/apt-helper -q download-file \
-                "${uri}dists/$release/InRelease" "$dir/dists/$release/InRelease" > /dev/null 2>&1 || die "cannot download the signed list of $uri"
+        while IFS='|' read -r _ release component key; do
+            at=dists/$release
+            mkdir -p "$dir/$at/$(dirname "$key")"
+            [ -e "$dir/$at/InRelease" ] || fetch "$uri$at/InRelease" "$dir/$at/InRelease" || die "cannot download the signed list of $uri"
+            # Keep it compressed: apt before 3.0 refuses an uncompressed list in a file repository.
+            for z in .xz .gz ''; do
+                list=$at/$key$z
+                ! fetch "$uri$list" "$dir/$list" || break
+            done
+            [ -s "$dir/$list" ] || die "cannot download the package list of $uri"
+            grep -qF "$(sha256sum < "$dir/$list" | cut -d' ' -f1)" "$dir/$at/InRelease" \
+                || die "the repository $uri changed during the download; run this again"
             printf '%s %s %s\n' "$n" "$release" "$component" >> "$iso/repos/apt-sources"
         done < "$work/here"
         n=$((n + 1))
     done
+    [ $n -gt 0 ] || die "this machine has no package repository on the network"
 }
+
+# fetch <address> <file>
+fetch() { /usr/lib/apt/apt-helper -q download-file "$1" "$2" > /dev/null 2>&1; }
 
 "make_$MANAGER"
 {

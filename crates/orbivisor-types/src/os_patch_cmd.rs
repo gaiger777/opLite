@@ -435,13 +435,13 @@ pub fn apt_keyring(os: &OsName) -> Option<&'static str> {
     }
 }
 
-/// 패치 파일만 가리키는 `sources.list`의 글
+/// 패치 파일만 가리키는 `sources.list`의 글. 패치 파일에는 패키지 목록만 있다: 번역이나 command-not-found의 목록은 찾지 않게 한다.
 pub fn apt_sources(repos: &[AptRepo], keyring: Option<&str>) -> String {
-    let signed = keyring.map_or(String::new(), |k| format!("[signed-by={k}] "));
+    let signed = keyring.map_or(String::new(), |k| format!(" signed-by={k}"));
     (repos.iter())
         .map(|r| {
             format!(
-                "deb {signed}file:{} {} {}\n",
+                "deb [target=Packages{signed}] file:{} {} {}\n",
                 r.dir.display(),
                 r.release,
                 r.component
@@ -713,11 +713,10 @@ mod tests {
         let text = apt_sources(&repos, apt_keyring(&os("debian", "13")));
         assert_eq!(text.lines().count(), 2, "{text}");
         assert!(!text.contains("trusted"));
-        assert!(
-            text.starts_with(
-                "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] file:/"
-            )
-        );
+        assert!(text.starts_with(
+            "deb [target=Packages signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] file:/"
+        ));
+        assert!(apt_sources(&repos, None).starts_with("deb [target=Packages] file:/"));
         let args = apt_source_args(Path::new("/s"), Path::new("/l"));
         assert!(args.contains(&"APT::Get::AllowUnauthenticated=false".to_string()));
         assert_eq!(args.iter().filter(|a| *a == "-o").count() * 2, args.len());

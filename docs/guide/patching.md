@@ -108,7 +108,7 @@ VM마다 스냅샷 → 설치 → 다시 확인 → 재부팅(고르고 필요�
 
 ```bash
 orbivisorctl patch install web-1 web-2 --reboot                # 하나씩
-orbivisorctl patch install db-1 --source orbivisor-patch-debian-13-x86_64-20261230.iso
+orbivisorctl patch install db-1 --source orbivisor-patch-debian-13-x86-64-20261230
 ```
 
 ### 폐쇄망: 패치 파일
@@ -118,10 +118,10 @@ orbivisorctl patch install db-1 --source orbivisor-patch-debian-13-x86_64-202612
 패치 파일은 필요 없다.
 
 1. **스크립트 다운로드**: 보안 패치 › 패치 파일에서 OS마다 받는다(`orbivisorctl patch script --os rocky-10-x86_64 -O patch.sh`). 설치된 패키지의 이름만
-   들어 있다.
+   들어 있다. 목록에는 한 번이라도 확인한 OS가 나온다(인터넷이 없어 확인에 실패한 것도 된다).
 2. **인터넷이 되는, 같은 OS의 PC·VM·컨테이너에서 실행**: `sudo sh orbivisor-patch-rocky-10-x86_64.sh` →
    `orbivisor-patch-rocky-10-x86_64-<날짜>.iso`.
-3. **업로드**: 제목 줄의 **패치 파일 업로드**.
+3. **업로드**: 제목 줄의 **패치 파일 업로드**(`orbivisorctl iso upload orbivisor-patch-rocky-10-x86-64-20261230 --pool <저장소> --file <파일>`).
 4. **원본으로 사용**: 노드가 그 파일로 다시 확인한다(`orbivisorctl patch source <ISO>`, 되돌리기 `--repositories`). 게스트는 패치할 때 파일을 고른다.
 
 배포판의 설치 DVD(예: Rocky 10.x)도 원본으로 쓸 수 있지만 보안 공지가 없어 "모든 업데이트"만 된다.

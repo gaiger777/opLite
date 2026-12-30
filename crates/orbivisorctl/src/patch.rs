@@ -437,7 +437,7 @@ pub(crate) async fn patch(
                 .with_context(|| format!("cannot write {}", file.display()))?;
             writeln!(
                 out,
-                "saved {}; run `sh {}` on a PC with internet access that runs the same OS, upload the ISO it makes, then `patch source <iso>`",
+                "saved {}; run `sh {}` on a PC with internet access that runs the same OS, upload the ISO it makes (`iso upload`), then `patch source <iso>`",
                 file.display(),
                 file.display()
             )?;
