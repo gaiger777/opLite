@@ -5,9 +5,9 @@
 //!
 //! 건강은 게이트웨이가 이 노드에서 답하는지다. S3 주소를 붙이는 VIP 에이전트가 [`S3Health`]로 본다.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -21,8 +21,9 @@ use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::host::same_host;
 use orbivisor_types::lb_proxy::LbCertRef;
 use orbivisor_types::node::NodeSpec;
-use orbivisor_types::s3::{CephS3, rgw_name};
+use orbivisor_types::s3::{CephS3, parse_address, rgw_name};
 use orbivisor_types::tls_certificate::TlsCertificateSpec;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -157,20 +158,75 @@ pub(crate) fn certificate_expiry(cluster: &Cluster, node: Uuid) -> Option<i64> {
     }
 }
 
-/// 게이트웨이 노드 `node`가 맡을 수 있는 S3 주소. 게이트웨이 노드가 아니면 비어 있다.
+/// `ip`가 S3 주소인지
+pub(crate) fn is_address(cluster: &Cluster, ip: &str) -> bool {
+    let ceph = cluster.get_by_name::<CephSpec>(CEPH_NAME).ok().flatten();
+    let s3 = ceph.and_then(|c| c.spec.s3);
+    let is = |a: &String| parse_address(a).is_ok_and(|(a, _)| a.to_string() == ip);
+    s3.is_some_and(|s3| s3.addresses.iter().any(is))
+}
+
+/// 게이트웨이 노드 `node`가 맡을 수 있는 S3 주소. 게이트웨이 노드가 아니면 비어 있다. 늘 `/32`로 붙인다: 노드의 것보다 넓은 접두사로
+/// 붙이면 그 대역의 경로가 이 인터페이스로 생겨 라우터 너머와 끊긴다.
 pub(crate) fn addresses(cluster: &Cluster, node: Uuid) -> Vec<VipAddress> {
     let Ok(Some(ceph)) = cluster.get_by_name::<CephSpec>(CEPH_NAME) else {
         return Vec::new();
     };
     let s3 = ceph.spec.s3.filter(|_| ceph.status.rgw.contains(&node));
     let texts = s3.map(|s3| s3.addresses).unwrap_or_default();
-    texts.iter().filter_map(|a| a.parse().ok()).collect()
+    let alone = |(ip, _)| VipAddress { ip, prefix: 32 };
+    let parsed = texts.iter().filter_map(|a| parse_address(a).ok());
+    parsed.map(alone).collect()
 }
 
 /// 인증서의 이름이 `names`와 꼭 같은지. 남는 이름이 있어도 다르다: 뺀 주소의 인증서를 계속 쥐지 않는다.
 pub(crate) fn names_match(cert_pem: &str, names: &[String]) -> bool {
     let within = |a: &[String], b: &[String]| a.iter().all(|x| b.iter().any(|y| same_host(x, y)));
     cert_names(cert_pem).is_ok_and(|have| within(&have, names) && within(names, &have))
+}
+
+/// firewalld에 S3가 연 포트(`443/tcp`)와 그 영역
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct OpenPort {
+    pub zone: String,
+    pub port: String,
+}
+
+/// 이 노드에 실제로 해 둔 것의 기록의 파일(노드 TLS 자료의 디렉터리에 둔다)
+const APPLIED_FILE: &str = "s3-gateway.json";
+
+/// 이 노드에 실제로 해 둔 것. Raft의 설정은 노드를 하나씩 맞추기 전에 바뀌므로, 아직 옛 포트로 답하는 게이트웨이를 새 포트로 보면 모든
+/// 노드가 한꺼번에 S3 주소를 뗀다.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Applied {
+    port: Option<u16>,
+    open: Vec<OpenPort>,
+}
+
+impl Applied {
+    fn load(dir: &Path) -> Self {
+        let text = match std::fs::read(dir.join(APPLIED_FILE)) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot read the record of the S3 gateway");
+                return Self::default();
+            }
+        };
+        serde_json::from_slice(&text).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "ignoring a broken record of the S3 gateway");
+            Self::default()
+        })
+    }
+
+    fn save(&self, dir: &Path) -> std::io::Result<()> {
+        let next = dir.join("s3-gateway.json.next");
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(&next, serde_json::to_vec(self)?)?;
+        std::fs::File::open(&next)?.sync_all()?;
+        std::fs::rename(&next, dir.join(APPLIED_FILE))
+    }
 }
 
 /// 이 노드의 게이트웨이
@@ -184,6 +240,7 @@ pub struct S3Gateway {
     health: Arc<S3Health>,
     /// Task와 에이전트가 인증서를 함께 바꾸지 않게 한다.
     files: tokio::sync::Mutex<()>,
+    applied: Mutex<Applied>,
 }
 
 impl S3Gateway {
@@ -195,6 +252,7 @@ impl S3Gateway {
         probe: Arc<dyn S3Probe>,
     ) -> Self {
         Self {
+            applied: Mutex::new(Applied::load(&pki)),
             cluster,
             node,
             host,
@@ -203,6 +261,43 @@ impl S3Gateway {
             health: Arc::default(),
             files: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// 이 노드의 게이트웨이를 마지막으로 맞춘 포트. 맞춘 적이 없으면 None
+    pub(crate) fn applied_port(&self) -> Option<u16> {
+        self.applied.lock().unwrap().port
+    }
+
+    /// 이 노드의 게이트웨이가 듣는 포트. 설정 `s3`의 것과 다르면 아직 맞추지 않은 것이다.
+    pub(crate) fn port(&self, s3: &CephS3) -> u16 {
+        self.applied_port().unwrap_or(s3.port)
+    }
+
+    fn apply(&self, change: impl FnOnce(&mut Applied)) -> Result<(), String> {
+        let mut applied = self.applied.lock().unwrap();
+        let mut new = applied.clone();
+        change(&mut new);
+        new.save(&self.pki)
+            .map_err(|e| format!("cannot write the record of the S3 gateway: {e}"))?;
+        *applied = new;
+        Ok(())
+    }
+
+    pub(crate) fn apply_port(&self, port: u16) -> Result<(), String> {
+        self.apply(|a| a.port = Some(port))
+    }
+
+    /// 이 노드에 S3가 연 포트
+    pub(crate) fn open_ports(&self) -> Vec<OpenPort> {
+        self.applied.lock().unwrap().open.clone()
+    }
+
+    pub(crate) fn opened(&self, port: &OpenPort) -> Result<(), String> {
+        self.apply(|a| a.open.push(port.clone()))
+    }
+
+    pub(crate) fn closed(&self, port: &OpenPort) -> Result<(), String> {
+        self.apply(|a| a.open.retain(|p| p != port))
     }
 
     pub fn health(&self) -> &Arc<S3Health> {
@@ -322,9 +417,16 @@ impl S3Gateway {
         removed.map_err(|e| e.to_string())
     }
 
-    /// 클러스터 CA가 낸 인증서와 키를 지운다. 이 노드를 `rgw`에서 뺀 뒤에 부른다: 남아 있으면 `CertKeeper`가 다시 요청한다.
+    /// 클러스터 CA가 낸 인증서와 키, 이 노드에 해 둔 것의 기록을 지운다. 이 노드를 `rgw`에서 뺀 뒤에 부른다: 남아 있으면 `CertKeeper`가 다시 요청한다.
     pub(crate) fn forget(&self) -> Result<(), String> {
-        ApiTls::remove_s3(&self.pki).map_err(|e| e.to_string())
+        ApiTls::remove_s3(&self.pki).map_err(|e| e.to_string())?;
+        *self.applied.lock().unwrap() = Applied::default();
+        match std::fs::remove_file(self.pki.join(APPLIED_FILE)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(format!("cannot delete the record of the S3 gateway: {e}"))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// 이 노드가 게이트웨이를 돌리면 S3의 설정
@@ -402,7 +504,7 @@ async fn run(gateway: Arc<S3Gateway>, mut shutdown: oneshot::Receiver<()>) {
             answers.store(false, Ordering::SeqCst);
             continue;
         };
-        if gateway.probe.answers(s3.port).await {
+        if gateway.probe.answers(gateway.port(&s3)).await {
             failures = 0;
             if !answers.swap(true, Ordering::SeqCst) {
                 tracing::info!("the S3 gateway answers");

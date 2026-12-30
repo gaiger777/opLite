@@ -2459,6 +2459,140 @@ async fn a_node_outside_the_s3_subnet_gets_no_gateway() {
     assert!(c.ceph().rgw.is_empty());
 }
 
+/// RBD 키의 권한을 S3를 켜기 전으로 되돌리는 명령
+fn wide_caps() -> String {
+    format!("{C}auth caps client.orbivisor mon profile rbd osd profile rbd mgr profile rbd")
+}
+
+/// 주소 `ip`의 주인을 적는다. `s3`면 리더가 S3 주소에 다는 표시도 단다.
+async fn hold(c: &Ceph, ip: &str, s3: bool) {
+    let mut holder = Resource::new(ip, VipHolderSpec { node: c.env.node });
+    if s3 {
+        let label = "orbivisor.io/s3-address".to_string();
+        holder.labels.insert(label, String::new());
+    }
+    c.env.cluster.create(&holder).await.unwrap();
+}
+
+fn holders(c: &Ceph) -> Vec<String> {
+    let all = c.env.cluster.list::<VipHolderSpec>().unwrap().1;
+    all.into_iter().map(|h| h.name).collect()
+}
+
+/// 첫 켜기가 게이트웨이에서 실패하면 다시 켜기는 새로 더할 노드가 없다고 본다. 그래도 적어 둔 노드의 게이트웨이를 끝까지 만든다.
+#[tokio::test]
+async fn enabling_again_makes_the_gateway_that_failed() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_s3(h);
+    h.fake.reply(DETAIL, CmdOutput::ok(s3_pools()));
+    let id = c.create(c.ready()).await;
+    let (install, unit) = ("apt-get", "systemctl enable --now ceph-radosgw@rgw.node1");
+    h.fake
+        .reply(install, CmdOutput::fail(100, "Unable to locate package"));
+    let task = c.run(s3_enable(vec![c.env.node]), id).await;
+    assert_eq!(state(&task), "failed", "{task}");
+    assert_eq!(c.ceph().rgw, [c.env.node]);
+    assert_eq!(h.count(unit), 0);
+    h.fake.reply(install, CmdOutput::ok(""));
+    h.installed();
+    let task = c.run(s3_enable(vec![]), id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(h.count(unit), 1);
+}
+
+/// 끄기가 끝부분에서 실패하면 S3는 아직 켜진 것으로 남아 다시 끌 수 있다.
+#[tokio::test]
+async fn a_disable_that_stopped_near_the_end_can_be_repeated() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_s3(h);
+    h.fake.reply(DETAIL, CmdOutput::ok(s3_pools()));
+    let id = with_s3(&c, s3(), true).await;
+    hold(&c, "10.0.0.50", true).await;
+    h.fake
+        .reply(&wide_caps(), CmdOutput::fail(1, "Error ETIMEDOUT"));
+    let task = c.run(TaskOp::CephS3Disable, id).await;
+    assert!(error(&task).contains("ETIMEDOUT"), "{task}");
+    assert!(ceph_spec(&c).s3.is_some());
+    h.fake.reply(&wide_caps(), CmdOutput::ok(""));
+    let task = c.run(TaskOp::CephS3Disable, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(ceph_spec(&c).s3, None);
+    assert!(holders(&c).is_empty());
+}
+
+/// 새 포트를 다른 프로그램이 쓰면 게이트웨이를 멈추지 않는다. 설정은 이미 새 포트지만 이 노드는 옛 포트로 답한다고 본다.
+#[tokio::test]
+async fn a_taken_port_leaves_the_gateway_running() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_s3(h);
+    h.fake
+        .reply("firewall-cmd --state", CmdOutput::ok("running\n"));
+    let addr = "2: eth0    inet 10.0.0.1/24 brd 10.0.0.255 scope global eth0\n";
+    h.fake.reply("ip -o addr show", CmdOutput::ok(addr));
+    let zone = "firewall-cmd --get-zone-of-interface=eth0";
+    h.fake.reply(zone, CmdOutput::ok("public\n"));
+    let closed = CmdOutput::fail(1, "");
+    for query in [
+        "firewall-cmd --permanent --zone=public --query-port",
+        "firewall-cmd --zone=public --query-port",
+    ] {
+        h.fake.reply(query, closed.clone());
+    }
+    let id = with_s3(&c, s3(), false).await;
+    let task = c.run(TaskOp::CephRgwAdd, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let closing = "firewall-cmd --permanent --zone=public --remove-port=";
+    assert_eq!(h.count(closing), 0);
+
+    let set = |port| TaskOp::CephS3Set {
+        s3: CephS3 { port, ..s3() },
+    };
+    // 가짜 `ceph`는 키링을 쓰지 않는다.
+    let keyring = "var/lib/ceph/radosgw/ceph-rgw.node1/keyring";
+    std::fs::write(h.path(keyring), "k").unwrap();
+    let listener = CmdOutput::ok("LISTEN 0 128 *:9443 *:*\n");
+    h.fake.reply("ss -Hltn sport = :9443", listener);
+    let task = c.run(set(9443), id).await;
+    assert!(
+        error(&task).contains("port 9443 is already in use"),
+        "{task}"
+    );
+    assert_eq!(h.count("systemctl stop ceph-radosgw"), 0);
+    let record = || h.read("pki/s3-gateway.json");
+    assert!(record().contains(r#""port":443,"#), "{}", record());
+
+    // 빈 포트로 옮기면 옛 포트를 닫는다.
+    let task = c.run(set(8443), id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(h.count(&format!("{closing}443/tcp")), 1);
+    assert_eq!(h.count(&format!("{closing}8443/tcp")), 0);
+    assert!(record().contains(r#""port":8443,"#), "{}", record());
+    // 빼면 연 것을 모두 닫고 기록도 지운다.
+    let task = c.run(TaskOp::CephRgwRemove, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(h.count(&format!("{closing}8443/tcp")), 1);
+    assert!(!h.path("pki/s3-gateway.json").exists());
+}
+
+/// 바꾸기가 도중에 끊겨 남은 옛 S3 주소의 주인도 다음 바꾸기가 지운다. 관리 VIP의 주인은 그대로 둔다.
+#[tokio::test]
+async fn a_left_over_s3_address_is_released_later() {
+    let c = Ceph::start().await;
+    fresh_s3(&c.host);
+    let id = with_s3(&c, s3(), true).await;
+    hold(&c, "10.0.0.50", true).await;
+    hold(&c, "10.0.0.51", true).await;
+    hold(&c, "10.0.0.60", false).await;
+    let task = c.run(TaskOp::CephS3Set { s3: s3() }, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let mut left = holders(&c);
+    left.sort();
+    assert_eq!(left, ["10.0.0.50", "10.0.0.60"]);
+}
+
 /// 버킷이 있으면 끄지도, 마지막 게이트웨이를 빼지도 않는다. 비었으면 모두 지우고 RBD 키의 권한을 되돌린다.
 #[tokio::test]
 async fn disable_refuses_while_buckets_exist() {
@@ -2469,10 +2603,8 @@ async fn disable_refuses_while_buckets_exist() {
     h.fake
         .reply("radosgw-admin bucket list", CmdOutput::ok(r#"["photos"]"#));
     let id = with_s3(&c, s3(), true).await;
-    let holder = |ip: &str| Resource::new(ip, VipHolderSpec { node: c.env.node });
-    for ip in ["10.0.0.50", "10.0.0.60"] {
-        c.env.cluster.create(&holder(ip)).await.unwrap();
-    }
+    hold(&c, "10.0.0.50", true).await;
+    hold(&c, "10.0.0.60", false).await;
     for op in [TaskOp::CephS3Disable, TaskOp::CephRgwRemove] {
         let task = c.run(op, id).await;
         assert!(error(&task).contains("still 1 S3 buckets"), "{task}");
@@ -2486,21 +2618,15 @@ async fn disable_refuses_while_buckets_exist() {
     assert_eq!(ceph_spec(&c).s3, None);
     assert!(c.ceph().rgw.is_empty());
     let calls = h.fake.calls();
+    let caps = calls.iter().position(|l| l.starts_with(&wide_caps()));
     let order = [
         only(&calls, "systemctl disable --now ceph-radosgw@rgw.node1"),
         only(&calls, &format!("{C}osd pool delete .rgw.root")),
-        only(
-            &calls,
-            &format!(
-                "{C}auth caps client.orbivisor mon profile rbd osd profile rbd mgr profile rbd"
-            ),
-        ),
+        caps.unwrap(),
     ];
     assert!(order.is_sorted(), "{order:?} {calls:#?}");
     // S3 주소의 주인만 지운다.
-    let left = c.env.cluster.list::<VipHolderSpec>().unwrap().1;
-    let left: Vec<&str> = left.iter().map(|h| h.name.as_str()).collect();
-    assert_eq!(left, ["10.0.0.60"]);
+    assert_eq!(holders(&c), ["10.0.0.60"]);
 }
 
 /// 포트가 바뀌면 이 노드가 S3 주소를 뗀 뒤에 멈추고, 멈춘 뒤에 설정을 적는다.

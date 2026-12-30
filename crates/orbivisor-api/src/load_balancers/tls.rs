@@ -139,7 +139,9 @@ pub(crate) fn check_change(
 ) -> Result<(), ApiError> {
     let cert = LbCertRef::Acme(new.id);
     match new.spec.install {
-        CertificateInstall::S3 if s3_uses(&state.cluster, cert)? => return Ok(()),
+        CertificateInstall::S3 if s3_uses(&state.cluster, cert)? => {
+            return crate::ceph_s3::check_replaced(&state.cluster, cert, &new.spec.names);
+        }
         CertificateInstall::LoadBalancer if !s3_uses(&state.cluster, cert)? => {}
         _ => return refuse_used(state, principal, cert),
     }

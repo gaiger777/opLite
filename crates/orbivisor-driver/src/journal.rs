@@ -19,7 +19,13 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 /// 찾기가 있을 때 훑는 줄 수(journalctl `-n`)
 pub const SCAN_WITH_SEARCH: u32 = 5000;
 /// Ceph 데몬 유닛(노드에 있는 것을 systemd에서 찾는다)
-const CEPH_PATTERNS: [&str; 3] = ["ceph-mon@*", "ceph-osd@*", "ceph-mgr@*"];
+const CEPH_PATTERNS: [&str; 5] = [
+    "ceph-mon@*",
+    "ceph-osd@*",
+    "ceph-mgr@*",
+    "ceph-mds@*",
+    "ceph-radosgw@*",
+];
 /// journalctl이 줄마다 싣는 칸(`__CURSOR`·`__REALTIME_TIMESTAMP`는 늘 실린다)
 const FIELDS: &str = "--output-fields=MESSAGE,PRIORITY,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER,_PID";
 
@@ -143,9 +149,9 @@ fn unit_name_ok(name: &str) -> bool {
 }
 
 fn is_ceph_unit(name: &str) -> bool {
-    ["ceph-mon@", "ceph-osd@", "ceph-mgr@"]
+    CEPH_PATTERNS
         .iter()
-        .any(|p| name.starts_with(p))
+        .any(|p| name.starts_with(p.trim_end_matches('*')))
         && name.ends_with(".service")
 }
 
@@ -513,16 +519,20 @@ mod tests {
         assert_eq!(
             fake.calls(),
             [
-                "systemctl list-units --all --plain --no-legend --no-pager --full ceph-mon@* ceph-osd@* ceph-mgr@*"
+                "systemctl list-units --all --plain --no-legend --no-pager --full ceph-mon@* ceph-osd@* ceph-mgr@* ceph-mds@* ceph-radosgw@*"
             ]
         );
         fake.reply(
             "systemctl",
-            CmdOutput::ok("ceph-osd@0.service loaded active running osd\n"),
+            CmdOutput::ok(
+                "ceph-osd@0.service loaded active running osd\n\
+                 ceph-radosgw@rgw.node1.service loaded active running rgw\n",
+            ),
         );
         journal.read(&query(NodeLogSource::Ceph)).await.unwrap();
         assert!(
-            fake.calls()[2].contains("-u ceph-osd@0.service -r -n 200"),
+            fake.calls()[2]
+                .contains("-u ceph-osd@0.service -u ceph-radosgw@rgw.node1.service -r -n 200"),
             "{:?}",
             fake.calls()
         );

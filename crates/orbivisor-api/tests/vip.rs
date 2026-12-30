@@ -463,8 +463,8 @@ struct Gateway {
 
 #[async_trait]
 impl S3Probe for Flag {
-    async fn answers(&self, _port: u16) -> bool {
-        self.0.load(Ordering::SeqCst)
+    async fn answers(&self, port: u16) -> bool {
+        port == 443 && self.0.load(Ordering::SeqCst)
     }
 }
 
@@ -507,6 +507,12 @@ async fn an_s3_address_follows_the_answering_gateway() {
         owners(&env.cluster),
         BTreeMap::from([(S3.into(), env.node)])
     );
+    // 설정의 접두사로 붙이지 않는다: 넓게 적으면 그 대역의 경로가 이 인터페이스로 생긴다.
+    let present = net.present.lock().unwrap().clone();
+    assert_eq!(present, BTreeSet::from(["10.0.0.50/32".to_string()]));
+    let holder = env.cluster.get_by_name::<VipHolderSpec>(S3);
+    let labels = holder.unwrap().unwrap().labels;
+    assert!(labels.contains_key("orbivisor.io/s3-address"), "{labels:?}");
 
     let n2 = Uuid::from_u128(2);
     let other = Renewer::start(env.cluster.clone(), n2, &[S3]);
@@ -532,6 +538,36 @@ async fn an_s3_address_follows_the_answering_gateway() {
 
     agent.shutdown().await;
     assert!(!net.held());
+    gw.agent.shutdown().await;
+    m.shutdown().await;
+}
+
+/// 설정의 포트가 바뀌어도 이 노드의 게이트웨이를 아직 옮기지 않았으면 옛 포트로 보고 주소를 그대로 쥔다. 관리 VIP에는 S3의 표시가 없다.
+#[tokio::test]
+async fn a_gateway_still_on_the_old_port_keeps_its_address() {
+    let env = Env::start().await;
+    enable_s3(&env).await;
+    let ceph = env.cluster.get_by_name::<CephSpec>(CEPH_NAME);
+    let ceph = ceph.unwrap().unwrap();
+    let mut spec = ceph.spec;
+    spec.s3.as_mut().unwrap().port = 8443;
+    let write = env.cluster.update_spec(ceph.id, None, ceph.labels, &spec);
+    write.await.unwrap();
+    let record = env.dir.path().join("s3-gateway.json");
+    std::fs::write(&record, r#"{"port":443}"#).unwrap();
+    let gw = gateway(&env);
+    let net = Arc::new(FakeNet::default());
+    let m = manager(&env);
+    let mut config = VipAgentConfig::new("eth0", vec!["10.0.0.1/24".parse().unwrap()]);
+    config.interval = Duration::from_millis(100);
+    config.lease = LEASE;
+    config.s3 = Some(gw.health.clone());
+    let agent = VipAgent::spawn(env.state.clone(), net.clone(), config);
+    wait_for("both", || owners(&env.cluster).len() == 2).await;
+    assert_eq!(owners(&env.cluster)[S3], env.node);
+    let holder = env.cluster.get_by_name::<VipHolderSpec>(A);
+    assert!(holder.unwrap().unwrap().labels.is_empty());
+    agent.shutdown().await;
     gw.agent.shutdown().await;
     m.shutdown().await;
 }

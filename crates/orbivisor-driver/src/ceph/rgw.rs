@@ -1,6 +1,7 @@
 //! S3 게이트웨이(RGW, 계획 195)의 노드 쪽 단계: 객체 풀, zone, 게이트웨이 데몬과 그 인증서. 게이트웨이의 키는 용도가 `rgw`인
 //! 풀에만 닿는다. VM 디스크와 공유 폴더의 풀은 읽지 못한다.
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -256,7 +257,7 @@ impl CephHost {
         Ok(true)
     }
 
-    /// 게이트웨이 `name`의 설정. 이름과 포트는 다시 켜야 듣는다.
+    /// 게이트웨이 `name`의 설정. 다시 켜야 듣는다.
     fn rgw_settings(&self, name: &str, s3: &CephS3) -> [(&'static str, String); 7] {
         let cert = path_str(&self.rgw_dir(name).join(CERT_FILE));
         [
@@ -272,12 +273,20 @@ impl CephHost {
         ]
     }
 
-    /// 이 노드에 게이트웨이 `name`을 만든 적이 있는지
+    /// 이 노드에 게이트웨이 `name`을 만든 적이 있는지. 만들다 끊기면 빈 키링이 남을 수 있다.
     pub fn has_rgw(&self, name: &str) -> bool {
-        self.rgw_dir(name).join("keyring").exists()
+        let keyring = std::fs::metadata(self.rgw_dir(name).join("keyring"));
+        keyring.is_ok_and(|m| m.len() > 0)
     }
 
-    /// 도는 게이트웨이 `name`이 `s3`과 다른 이름이나 포트로 떴는지. 그러면 [`stop_rgw`](Self::stop_rgw) 뒤에
+    /// 이 노드의 무엇이든 TCP `port`를 듣고 있는지
+    pub async fn port_taken(&self, port: u16) -> Result<bool, CephError> {
+        let filter = format!("sport = :{port}");
+        let out = self.run_ok(&Cmd::new("ss", &["-Hltn", &filter])).await?;
+        Ok(!out.stdout.trim_ascii().is_empty())
+    }
+
+    /// 도는 게이트웨이 `name`의 설정이 `s3`과 다른지(손으로 바꾼 것 포함). 그러면 [`stop_rgw`](Self::stop_rgw) 뒤에
     /// [`create_rgw`](Self::create_rgw)를 부른다: 멈춘 뒤에 설정을 적으므로 도중에 끊겨도 다시 하면 이어진다.
     pub async fn rgw_changed(&self, name: &str, s3: &CephS3) -> Result<bool, CephError> {
         check_name(name)?;
@@ -286,7 +295,7 @@ impl CephHost {
         if !self.has_rgw(name) || !self.exec(&active).await?.success() {
             return Ok(false);
         }
-        for (key, value) in &self.rgw_settings(name, s3)[..2] {
+        for (key, value) in &self.rgw_settings(name, s3) {
             let now = self.ceph(&["config", "get", &entity(name), key]).await?;
             if String::from_utf8_lossy(&now).trim() != value {
                 return Ok(true);
@@ -318,7 +327,7 @@ impl CephHost {
             self.ceph(&["config", "set", &who, key, &value]).await?;
         }
         let keyring = dir.join("keyring");
-        if !keyring.exists() {
+        if !self.has_rgw(name) {
             self.ceph(&[
                 "auth",
                 "get-or-create",
@@ -331,6 +340,10 @@ impl CephHost {
                 &path_str(&keyring),
             ])
             .await?;
+        }
+        if keyring.exists() {
+            let private = std::fs::Permissions::from_mode(0o600);
+            std::fs::set_permissions(&keyring, private).map_err(|e| io_at(&keyring, e))?;
         }
         // 키링을 만든 뒤 chown 전에 멈췄으면 게이트웨이가 키링을 읽지 못하므로 늘 맞춘다.
         self.chown(&dir, true).await?;
@@ -351,8 +364,14 @@ impl CephHost {
     pub async fn remove_rgw(&self, name: &str) -> Result<(), CephError> {
         check_name(name)?;
         let unit = format!("ceph-radosgw@{name}");
-        self.run_ok(&Cmd::new("systemctl", &["disable", "--now", &unit]).timeout(UNIT_TIMEOUT))
-            .await?;
+        let known = Cmd::new("systemctl", &["cat", "ceph-radosgw@.service"]);
+        if self.exec(&known).await?.success() {
+            self.run_ok(&Cmd::new("systemctl", &["disable", "--now", &unit]).timeout(UNIT_TIMEOUT))
+                .await?;
+        } else if !self.has_rgw(name) {
+            // 꾸러미를 받지 못해 만든 적이 없다. 멈출 유닛도 지울 키도 없고, `ceph` 명령이 없을 수도 있다.
+            return remove_dir(&self.rgw_dir(name));
+        }
         remove_dir(&self.rgw_dir(name))?;
         // 없는 키와 없는 설정을 지우는 것은 Ceph가 성공으로 답한다.
         self.ceph(&["auth", "del", &entity(name)]).await?;
@@ -362,10 +381,16 @@ impl CephHost {
         Ok(())
     }
 
-    /// 버킷의 이름들. zone이 없으면 비어 있다.
+    /// 버킷의 이름들. zone이 없으면 비어 있다. 남의 realm이나 zone이 끼었으면 목록이 우리 것인지 알 수 없으므로 실패한다.
     pub async fn s3_buckets(&self) -> Result<Vec<String>, CephError> {
-        if self.check_s3().await? != S3Found::Ours {
-            return Ok(Vec::new());
+        match self.check_s3().await? {
+            S3Found::Ours => {}
+            S3Found::Nothing => return Ok(Vec::new()),
+            S3Found::Foreign(what) => {
+                return Err(CephError::Command(format!(
+                    "cannot tell which S3 buckets exist: {what} was not made by Orbivisor; remove it first"
+                )));
+            }
         }
         let out = self.radosgw_admin(&["bucket", "list"]).await?;
         serde_json::from_slice(&out)
@@ -425,7 +450,6 @@ impl CephHost {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
     use orbivisor_types::ceph::CephAdminOp;
@@ -737,7 +761,15 @@ mod tests {
         );
         let front = frontends(&cert, 443) + "\n";
         e.ceph("config get client.rgw.node1 rgw_frontends", &front);
+        for (key, value) in e.host.rgw_settings(name, &s3()).iter().skip(2) {
+            e.ceph(&format!("config get client.rgw.node1 {key}"), value);
+        }
         assert!(!e.host.rgw_changed(name, &s3()).await.unwrap());
+        // 손으로 관리 API를 켜 두었으면 설정만 고쳐서는 도는 게이트웨이가 계속 연다.
+        let apis = "config get client.rgw.node1 rgw_enable_apis";
+        e.ceph(apis, "s3, admin\n");
+        assert!(e.host.rgw_changed(name, &s3()).await.unwrap());
+        e.ceph(apis, "s3\n");
         let mut moved = s3();
         moved.port = 8443;
         assert!(e.host.rgw_changed(name, &moved).await.unwrap());
@@ -753,6 +785,40 @@ mod tests {
             e.calls().pop().unwrap(),
             "systemctl stop ceph-radosgw@rgw.node1"
         );
+    }
+
+    /// 꾸러미를 받지 못한 노드에는 유닛도 `ceph` 명령도 없다. 그래도 뺄 수 있어야 한다.
+    #[tokio::test]
+    async fn a_gateway_that_was_never_made_is_removed_without_ceph() {
+        let e = env();
+        let name = "rgw.node1";
+        let none = CmdOutput::fail(1, "No files found for ceph-radosgw@.service.");
+        e.fake.reply("systemctl cat ceph-radosgw@.service", none);
+        e.fake
+            .reply("ceph", CmdOutput::fail(127, "command not found"));
+        e.host.write_rgw_cert(name, "CERT", "KEY").await.unwrap();
+        let dir = e.dir.path().join("radosgw/ceph-rgw.node1");
+        // 만들다 끊겨 남은 빈 키링은 만든 것이 아니다.
+        std::fs::write(dir.join("keyring"), "").unwrap();
+        assert!(!e.host.has_rgw(name));
+        e.host.remove_rgw(name).await.unwrap();
+        assert!(!dir.exists(), "the private key stays on disk");
+        // 만든 것이면 꾸러미가 없어졌어도 Ceph의 키를 지워야 끝난다.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("keyring"), "k").unwrap();
+        assert!(e.host.remove_rgw(name).await.is_err());
+        assert!(!e.calls().iter().any(|c| c.contains("disable")));
+    }
+
+    #[tokio::test]
+    async fn a_port_with_a_listener_is_taken() {
+        let e = env();
+        assert!(!e.host.port_taken(443).await.unwrap());
+        assert_eq!(e.calls(), ["ss -Hltn sport = :443"]);
+        let line = "LISTEN 0 511 *:443 *:*\n";
+        e.fake.reply("ss -Hltn sport = :443", CmdOutput::ok(line));
+        assert!(e.host.port_taken(443).await.unwrap());
+        assert!(!e.host.port_taken(8443).await.unwrap());
     }
 
     /// 끄기 전의 확인: 버킷이 있으면 수와 할 일을 말하고 아무것도 바꾸지 않는다. 이름은 싣지 않는다.
@@ -772,6 +838,11 @@ mod tests {
         e.fake
             .reply("radosgw-admin bucket list", CmdOutput::fail(1, "timed out"));
         assert!(e.host.admin(&CephAdminOp::S3Empty).await.is_err());
+        // 남의 zone이 끼었을 때도 그렇다: 게이트웨이를 모두 뺀 뒤에야 지우기가 거절된다.
+        e.admin("bucket list", "[]");
+        e.admin("zone list", r#"{"zones":["s3","default"]}"#);
+        let err = e.host.admin(&CephAdminOp::S3Empty).await.unwrap_err();
+        assert!(err.to_string().contains("not made by Orbivisor"), "{err}");
     }
 
     #[tokio::test]

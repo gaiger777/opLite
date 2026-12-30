@@ -2322,6 +2322,13 @@ async fn s3_settings_are_shown_and_changed() {
         assert_eq!(body["code"], "invalid_s3", "{want} {body}");
         assert!(message(&body).contains(want), "{want} {body}");
     }
+    // 관리 API의 이름까지 증명하는 인증서는 받지 않는다: 게이트웨이가 그 키를 쥔다.
+    let names = json!({ "api_names": ["opl.example.com"] });
+    let (code, body) = c.admin.patch("/settings", names, None).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    let (code, body) = change(acme("wild", "*.example.com", "s3", true).await).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+    assert!(message(&body).contains("opl.example.com"), "{body}");
     let good = acme("good", "s3.example.com", "s3", true).await;
     let s3 = set(good.clone()).await;
     assert_eq!(
@@ -2339,6 +2346,23 @@ async fn s3_settings_are_shown_and_changed() {
         view["certificate"],
         json!({ "name": "good", "names": ["s3.example.com"], "not_after": 4_000_000_000_i64 })
     );
+    // S3가 쓰는 인증서는 S3의 이름이 없거나 관리 API의 이름이 든 것으로 바꾸지 못한다.
+    common::acme::seed_account(&env.cluster, "le", "https://127.0.0.1:1/dir").await;
+    for node in [me, node2] {
+        common::acme::add_feature(&env.cluster, node, orbivisor_types::node::HTTP01).await;
+    }
+    for (names, want) in [
+        (json!(["other.example.com"]), "not for s3.example.com"),
+        (
+            json!(["s3.example.com", "opl.example.com"]),
+            "opl.example.com",
+        ),
+    ] {
+        let patch = json!({ "names": names });
+        let (code, body) = c.admin.patch("/certificates/good", patch, None).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+        assert!(message(&body).contains(want), "{body}");
+    }
     // `null`이면 클러스터 CA로 돌아가고, 주지 않으면 그대로다.
     let back = set(json!({ "certificate": null })).await;
     assert_eq!(back.certificate, None);
@@ -2368,6 +2392,15 @@ async fn s3_with_buckets_keeps_its_last_gateway() {
     assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["code"], "invalid_s3");
     refused(add("node1").await, "ceph_exists");
+    // 답하지 않는 게이트웨이(만들다 만 것)는 다시 맞춘다.
+    let mut status = c.ceph().unwrap().status;
+    status.rgw_down = vec![me];
+    c.set_status(status.clone()).await;
+    let (code, body) = add("node1").await;
+    assert_eq!(code, StatusCode::ACCEPTED, "{body}");
+    finish(env, &body).await;
+    status.rgw_down.clear();
+    c.set_status(status).await;
     let (code, body) = add("node2").await;
     assert_eq!(code, StatusCode::ACCEPTED, "{body}");
     let t = task(&env.cluster, &body);
@@ -2430,6 +2463,19 @@ async fn an_api_name_under_the_s3_host_is_refused() {
     let names = json!({ "api_names": ["opl.example.com"] });
     let (code, body) = c.admin.patch("/settings", names, None).await;
     assert_eq!(code, StatusCode::OK, "{body}");
+    // 관리 API에 붙일 인증서의 이름도 그렇다.
+    let cert = |host: &str| {
+        json!({ "name": "api", "account": "le", "names": [host], "install": "api",
+            "scope": { "kind": "shared" }, "challenge": { "kind": "http01" } })
+    };
+    let (code, body) = c
+        .admin
+        .post("/certificates", cert("opl.s3.example.com"))
+        .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+    assert!(message(&body).contains("S3"), "{body}");
+    let (_, body) = c.admin.post("/certificates", cert("opl.example.com")).await;
+    assert!(message(&body).contains("acme-account"), "{body}");
 }
 
 /// 계획 194: 상태에 파일 시스템의 MDS와 사용량이 있다. 파일 시스템이 없으면 `ceph fs status`를 부르지 않는다.

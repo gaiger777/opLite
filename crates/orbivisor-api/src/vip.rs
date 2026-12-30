@@ -44,6 +44,8 @@ const ANNOUNCE_TIMEOUT: Duration = Duration::from_secs(5);
 const REASSERT_EVERY: u32 = 5;
 /// 모든 노드가 이 기능을 알면 VIP를 쓴다(옛 노드는 `vip-holder` 종류를 풀지 못한다).
 pub const VIP_FEATURE: &str = "vip";
+/// S3 주소(계획 195)의 주인에 다는 표시. S3에서 뺀 주소의 주인을 관리 VIP의 것과 구별해 지운다.
+pub(crate) const S3_HOLDER_LABEL: &str = "orbivisor.io/s3-address";
 
 /// 모든 노드가 [`VIP_FEATURE`]를 안다. 읽지 못하면 모르는 것으로 본다.
 fn every_node_knows_vips(cluster: &Cluster) -> bool {
@@ -300,7 +302,13 @@ async fn tick(
                     .update_spec(h.id, Some(h.revision), h.labels.clone(), &spec)
                     .await
             }
-            None => cluster.create(&Resource::new(vip.as_str(), spec)).await,
+            None => {
+                let mut holder = Resource::new(vip.as_str(), spec);
+                if crate::s3_agent::is_address(cluster, &vip) {
+                    holder.labels.insert(S3_HOLDER_LABEL.into(), String::new());
+                }
+                cluster.create(&holder).await
+            }
         };
         match &result {
             Ok(_) => tracing::info!(vip = %vip, node = %to, from = ?from, "VIP assigned"),

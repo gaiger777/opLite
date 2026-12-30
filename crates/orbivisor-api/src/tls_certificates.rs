@@ -208,6 +208,9 @@ pub async fn patch_tls_certificate(
     cert.spec.chain_pem = req.chain_pem;
     cert.spec.key_pem = Secret::new(req.key_pem);
     check(&mut cert.spec)?;
+    let names = view(cert.clone()).names;
+    let used = LbCertRef::Uploaded(cert.id);
+    crate::ceph_s3::check_replaced(&state.cluster, used, &names)?;
     let expected = if_match(&headers)?.unwrap_or(cert.revision);
     cert.revision = state
         .cluster

@@ -41,6 +41,7 @@ use crate::cluster::require_feature;
 use crate::error::{ApiError, Json, Query};
 use crate::resources::lookup;
 use crate::state::AppState;
+use crate::vip::S3_HOLDER_LABEL;
 
 /// 노드를 고르지 않았을 때 게이트웨이를 두는 노드 수
 const DEFAULT_GATEWAYS: usize = 2;
@@ -154,7 +155,17 @@ fn under(name: &str, host: &str) -> bool {
     name == host || name.ends_with(&format!(".{host}"))
 }
 
-/// S3를 켰으면 관리 API가 쓰려는 이름 `names`가 S3의 이름과 겹치지 않아야 한다(400).
+/// 인증서의 이름 `cert`가 `name`을 증명하는지(`*.`은 한 마디)
+fn proves(cert: &str, name: &str) -> bool {
+    let (cert, name) = (cert.to_ascii_lowercase(), name.to_ascii_lowercase());
+    cert == name
+        || cert.strip_prefix("*.").is_some_and(|parent| {
+            name.split_once('.')
+                .is_some_and(|(first, rest)| !first.is_empty() && rest == parent)
+        })
+}
+
+/// S3를 켰으면 관리 API가 쓰려는 이름 `names`가 S3의 이름과 겹치지 않고, S3의 인증서가 그것을 증명하지 않아야 한다(400).
 pub(crate) fn check_api_names<'a>(
     cluster: &Cluster,
     mut names: impl Iterator<Item = &'a str>,
@@ -163,7 +174,9 @@ pub(crate) fn check_api_names<'a>(
     let Some(s3) = ceph.and_then(|c| c.spec.s3) else {
         return Ok(());
     };
-    match names.find(|n| under(n, &s3.host)) {
+    let held = certificate_view(cluster, &s3)?.names;
+    let theirs = |n: &str| under(n, &s3.host) || held.iter().any(|c| proves(c, n));
+    match names.find(|n| theirs(n)) {
         Some(n) => Err(ApiError::bad_request(format!(
             "{n:?} is a name of S3 ({}); the S3 gateway holds the certificate for it",
             s3.host
@@ -172,8 +185,8 @@ pub(crate) fn check_api_names<'a>(
     }
 }
 
-/// `host`와 그 아래에 관리 API나 노드의 이름이 없어야 한다.
-fn check_host(cluster: &Cluster, host: &str, nodes: &[Node]) -> Result<(), ApiError> {
+/// 관리 API와 노드의 이름과 주소
+fn api_names(cluster: &Cluster, nodes: &[Node]) -> Result<Vec<String>, ApiError> {
     let settings = crate::settings::current(cluster)?.spec;
     let mut names = settings.api_names;
     let origins = settings.web_origins.iter();
@@ -187,6 +200,12 @@ fn check_host(cluster: &Cluster, host: &str, nodes: &[Node]) -> Result<(), ApiEr
         .into_iter()
         .filter(|c| c.spec.install == CertificateInstall::Api);
     names.extend(api.flat_map(|c| c.spec.names));
+    Ok(names)
+}
+
+/// `host`와 그 아래에 관리 API나 노드의 이름이 없어야 한다.
+fn check_host(cluster: &Cluster, host: &str, nodes: &[Node]) -> Result<(), ApiError> {
+    let names = api_names(cluster, nodes)?;
     match names.iter().find(|n| under(n, host)) {
         Some(n) => Err(invalid(format!(
             "host {host:?} covers {n:?}, a name of the management API or of a node; the S3 gateway would hold a \
@@ -207,8 +226,9 @@ fn check_addresses(
         if let Some(n) = nodes.iter().find(|n| node_has_ip(n, IpAddr::V4(ip))) {
             return Err(invalid(format!("{ip} is an address of node {:?}", n.name)));
         }
+        // S3에서 뺀 주소의 주인이 남아 있을 수 있다(바꾸기 Task가 도중에 끊김).
         let vip = cluster.get_by_name::<VipHolderSpec>(&ip.to_string())?;
-        if vip.is_some() {
+        if vip.is_some_and(|h| !h.labels.contains_key(S3_HOLDER_LABEL)) {
             return Err(invalid(format!(
                 "{ip} is a virtual IP of the management API"
             )));
@@ -264,6 +284,7 @@ fn check_certificate(
     cluster: &Cluster,
     s3: &CephS3,
     old: Option<LbCertRef>,
+    nodes: &[Node],
 ) -> Result<(), ApiError> {
     let Some(cert) = s3.certificate else {
         return Ok(());
@@ -300,17 +321,46 @@ fn check_certificate(
             }
         }
     };
-    let parent = s3.host.split_once('.').map(|(_, p)| format!("*.{p}"));
-    let proves =
-        |n: &String| n.eq_ignore_ascii_case(&s3.host) || Some(n.to_ascii_lowercase()) == parent;
-    if !names.iter().any(proves) {
+    check_cert_names(cluster, &s3.host, &names, nodes)
+}
+
+/// 이름이 `names`인 인증서를 S3 `host`에 써도 되는지. `host`를 증명해야 하고, 관리 API나 노드의 것까지 증명하면 안 된다: 게이트웨이가
+/// 쥔 키로 그것을 흉내 낼 수 있다.
+fn check_cert_names(
+    cluster: &Cluster,
+    host: &str,
+    names: &[String],
+    nodes: &[Node],
+) -> Result<(), ApiError> {
+    if !names.iter().any(|n| proves(n, host)) {
         return Err(invalid(format!(
-            "the certificate is for {}, not for {}",
-            names.join(", "),
-            s3.host
+            "the certificate is for {}, not for {host}",
+            names.join(", ")
         )));
     }
-    Ok(())
+    let api = api_names(cluster, nodes)?;
+    match api.iter().find(|n| names.iter().any(|c| proves(c, n))) {
+        Some(n) => Err(invalid(format!(
+            "the certificate is also for {n:?}, a name of the management API or of a node; the S3 gateway would hold \
+             the key for it. Use a certificate for {host} only"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// S3가 인증서 `cert`를 쓰면, 그것을 이름이 `names`인 것으로 바꿔도 되는지 본다.
+pub(crate) fn check_replaced(
+    cluster: &Cluster,
+    cert: LbCertRef,
+    names: &[String],
+) -> Result<(), ApiError> {
+    let ceph = cluster.get_by_name::<CephSpec>(CEPH_NAME)?;
+    let s3 = ceph.and_then(|c| c.spec.s3);
+    let Some(s3) = s3.filter(|s3| s3.certificate == Some(cert)) else {
+        return Ok(());
+    };
+    let (_, nodes) = cluster.list::<NodeSpec>()?;
+    check_cert_names(cluster, &s3.host, names, &nodes)
 }
 
 /// 설정 `s3`를 써도 되는지. `old`는 지금의 설정이다.
@@ -323,7 +373,7 @@ fn check_settings(
     s3.validate().map_err(|e| invalid(e.to_string()))?;
     check_host(cluster, &s3.host, nodes)?;
     check_addresses(cluster, s3, &old.map(ips).unwrap_or_default(), nodes)?;
-    check_certificate(cluster, s3, old.and_then(|o| o.certificate))
+    check_certificate(cluster, s3, old.and_then(|o| o.certificate), nodes)
 }
 
 /// 게이트웨이를 더할 노드. 고르지 않았으면 S3 주소를 쥘 수 있는 노드 가운데서 고른다.
@@ -397,6 +447,10 @@ pub async fn enable_s3(
                 "ceph_s3_exists",
                 "S3 is already enabled with other settings; change them instead",
             ));
+        }
+        // 켜기는 있는 게이트웨이도 모두 맞춘다.
+        for node in &ceph.status.rgw {
+            check_online(&state, *node)?;
         }
         check_busy(&state.cluster, ceph, None)?;
         check_keys_free(&state.cluster, ceph)
@@ -628,8 +682,8 @@ pub async fn disable_s3(
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
-/// 노드 `node`에 S3 게이트웨이를 더하는 `ceph-rgw-add` Task(202). S3를 켜지 않았으면 404, 이미 있으면 409 `ceph_exists`, S3 주소의
-/// 서브넷에 이 노드의 주소가 없으면 400 `invalid_s3`.
+/// 노드 `node`에 S3 게이트웨이를 더하는 `ceph-rgw-add` Task(202). S3를 켜지 않았으면 404, 이미 있고 답하면 409 `ceph_exists`(답하지
+/// 않으면 다시 맞춘다), S3 주소의 서브넷에 이 노드의 주소가 없으면 400 `invalid_s3`.
 #[utoipa::path(post, path = "/ceph/rgw", tag = "ceph",
     request_body = CephNodeRequest,
     responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -646,7 +700,9 @@ pub async fn add_rgw(
     let check = |ceph: &CephCluster| -> Result<(), ApiError> {
         require_ready(ceph)?;
         let s3 = enabled(ceph)?;
-        if ceph.status.rgw.contains(&node.id) {
+        // 만들다 만 게이트웨이는 답하지 않는다. 다시 하면 이어서 한다.
+        let made = |n: &Uuid| ceph.status.rgw.contains(n) && !ceph.status.rgw_down.contains(n);
+        if made(&node.id) {
             return Err(ApiError::conflict(
                 "ceph_exists",
                 format!("node {:?} already runs an S3 gateway", node.name),

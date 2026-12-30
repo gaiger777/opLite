@@ -1,13 +1,15 @@
 //! S3 게이트웨이(계획 195)의 Task: 게이트웨이 더하기·빼기, S3 켜기·바꾸기·끄기. 게이트웨이의 키와 인증서의 개인 키는 그 노드에만
 //! 있고 로그·Task 오류에 싣지 않는다.
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_driver::ceph::rgw::{RGW_PACKAGE, S3Found, S3Plan};
 use orbivisor_driver::on_link;
-use orbivisor_types::ceph::{CEPH_NAME, CephCluster, CephDaemon, CephPoolPolicy, CephSpec};
+use orbivisor_types::ceph::{
+    CEPH_NAME, CephCluster, CephDaemon, CephPoolPolicy, CephSpec, mon_addr,
+};
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::s3::{CephS3, parse_address, rgw_name};
 use orbivisor_types::task::TaskOp;
@@ -16,7 +18,8 @@ use uuid::Uuid;
 
 use super::keys::update_spec;
 use super::{Run, add_node, update_ceph};
-use crate::s3_agent::S3Gateway;
+use crate::s3_agent::{OpenPort, S3Gateway};
+use crate::vip::S3_HOLDER_LABEL;
 
 fn ips(s3: &CephS3) -> Vec<Ipv4Addr> {
     let parsed = s3.addresses.iter().map(|a| parse_address(a));
@@ -50,10 +53,21 @@ impl Run<'_> {
         self.check().await?;
         let s3 = self.enabled()?;
         let gateway = self.gateway()?;
+        // 쓰던 게이트웨이를 멈추기 전에 본다. 옮기지 못한 노드는 옛 포트로 계속 답한다.
+        if gateway.applied_port() != Some(s3.port) {
+            let taken = self.host.port_taken(s3.port).await;
+            if taken.map_err(|e| e.to_string())? {
+                return Err(format!(
+                    "port {} is already in use on node {:?}; choose another port for S3 or stop what uses it",
+                    s3.port,
+                    self.name()
+                ));
+            }
+        }
         let mut packages = self.host.options().packages.clone();
         packages.push(RGW_PACKAGE.into());
         self.install(&packages).await?;
-        self.open_s3_port(&s3).await?;
+        let open = self.open_s3_port(&s3, gateway).await?;
         self.stage("writing-config").await;
         self.write_daemon_conf(None)?;
         self.write_admin_keyring()?;
@@ -73,10 +87,13 @@ impl Run<'_> {
         } else {
             None
         };
+        // 켜기 전에 적는다: 켠 뒤에 끊기면 다시 할 때 우리 게이트웨이가 듣는 포트를 남의 것으로 본다.
+        gateway.apply_port(s3.port)?;
         let created = self.host.create_rgw(&name, &s3).await;
         created.map_err(|e| e.to_string())?;
         self.stage("waiting-for-gateway").await;
-        gateway.wait_answers(s3.port).await
+        gateway.wait_answers(s3.port).await?;
+        self.close_ports(gateway, &open).await
     }
 
     async fn drain<'g>(
@@ -88,30 +105,69 @@ impl Run<'_> {
         gateway.health().drain(limit).await
     }
 
-    /// S3 주소가 붙을 인터페이스의 영역에 포트를 연다. S3 주소가 없으면 public 망의 주소다.
-    async fn open_s3_port(&self, s3: &CephS3) -> Result<(), String> {
+    /// S3 주소가 붙을 인터페이스의 영역에 포트를 열고, 이 설정에 필요한 (영역, 포트)를 돌려준다. S3 주소가 없으면 public 망의
+    /// 주소다. 새로 연 것은 적어 두어 [`close_ports`](Self::close_ports)가 닫는다.
+    async fn open_s3_port(
+        &self,
+        s3: &CephS3,
+        gateway: &S3Gateway,
+    ) -> Result<Vec<OpenPort>, String> {
+        self.stage("opening-firewall").await;
         let port = format!("{}/tcp", s3.port);
         let addresses = ips(s3);
+        let mut own: Vec<IpAddr> = Vec::new();
         if addresses.is_empty() {
-            return self.open_firewall(&[&port]).await;
+            own.extend(mon_addr(&self.me, &self.spec().public_network));
+            if own.is_empty() {
+                tracing::warn!(
+                    "this node has no address in the Ceph public network; not opening the firewall"
+                );
+            }
+        } else {
+            let mine = self.host.addresses().await.map_err(|e| e.to_string())?;
+            for ip in &addresses {
+                match on_link(&mine, *ip, &addresses) {
+                    Some((_, ip)) => own.push(ip.into()),
+                    None => {
+                        tracing::warn!(address = %ip, "this node has no interface in the subnet of an S3 address")
+                    }
+                }
+            }
+            if own.is_empty() {
+                return Err(format!(
+                    "node {:?} has no address in the subnet of any S3 address, so it cannot serve them",
+                    self.name()
+                ));
+            }
         }
-        self.stage("opening-firewall").await;
-        let mine = self.host.addresses().await.map_err(|e| e.to_string())?;
-        let mut found = false;
-        for ip in &addresses {
-            let Some((_, own)) = on_link(&mine, *ip, &addresses) else {
-                tracing::warn!(address = %ip, "this node has no interface in the subnet of an S3 address");
+        let mut open = Vec::new();
+        for ip in own {
+            let zone = self.host.open_zone(&[&port], ip).await;
+            let Some((zone, new)) = zone.map_err(|e| e.to_string())? else {
                 continue;
             };
-            found = true;
-            let opened = self.host.open_firewall(&[&port], own.into()).await;
-            opened.map_err(|e| e.to_string())?;
+            let this = OpenPort {
+                zone,
+                port: port.clone(),
+            };
+            if !new.is_empty() {
+                gateway.opened(&this)?;
+            }
+            open.push(this);
         }
-        if !found {
-            return Err(format!(
-                "node {:?} has no address in the subnet of any S3 address, so it cannot serve them",
-                self.name()
-            ));
+        Ok(open)
+    }
+
+    /// 이 노드에 S3가 연 포트 가운데 `keep`에 없는 것을 닫는다. 게이트웨이는 모든 인터페이스에서 들으므로, 열어 두면 S3 주소를 옮긴 뒤에도
+    /// 옛 망에서 닿는다. 관리자가 연 것은 적혀 있지 않아 그대로 둔다.
+    async fn close_ports(&self, gateway: &S3Gateway, keep: &[OpenPort]) -> Result<(), String> {
+        for old in gateway.open_ports() {
+            if keep.contains(&old) {
+                continue;
+            }
+            let closed = self.host.close_port(&old.zone, &old.port).await;
+            closed.map_err(|e| e.to_string())?;
+            gateway.closed(&old)?;
         }
         Ok(())
     }
@@ -123,12 +179,14 @@ impl Run<'_> {
         let gateway = self.gateway()?;
         self.write_admin_keyring()?;
         let node = self.me.id;
-        if self.now()?.status.rgw == [node] {
+        // 만든 적이 없는 게이트웨이로는 버킷이 생기지 않는다(꾸러미를 받지 못한 노드에는 `ceph` 명령도 없을 수 있다).
+        if self.now()?.status.rgw == [node] && self.host.has_rgw(&rgw_name(self.name())) {
             self.refuse_buckets().await?;
         }
         let _drain = self.drain(gateway).await?;
         self.stage("removing-gateway").await;
         gateway.remove().await?;
+        self.close_ports(gateway, &[]).await?;
         update_ceph(&self.ctx.cluster, |s| {
             let before = s.rgw.len();
             s.rgw.retain(|n| *n != node);
@@ -217,8 +275,9 @@ impl Run<'_> {
                 .fold(false, |changed, n| add_node(&mut s.rgw, *n) | changed)
         })
         .await?;
-        for node in nodes {
-            self.on_gateway(*node, TaskOp::CephRgwAdd).await?;
+        // 앞의 켜기가 적기만 하고 만들지 못한 노드도 있다. 이미 답하는 게이트웨이는 그대로다.
+        for node in self.now()?.status.rgw {
+            self.on_gateway(node, TaskOp::CephRgwAdd).await?;
         }
         Ok(())
     }
@@ -242,24 +301,19 @@ impl Run<'_> {
         for node in self.now()?.status.rgw {
             self.on_gateway(node, TaskOp::CephRgwAdd).await?;
         }
-        self.drop_holders(s3).await
+        self.drop_holders(&ips(s3)).await
     }
 
-    /// `s3`에 없는 옛 S3 주소의 주인을 지운다. 노드는 설정에서 빠진 주소를 이미 뗐다.
-    async fn drop_holders(&self, s3: &CephS3) -> Result<(), String> {
-        let old = self.spec().s3.as_ref().map(ips).unwrap_or_default();
-        let kept = ips(s3);
-        self.delete_holders(old.into_iter().filter(|ip| !kept.contains(ip)))
-            .await
-    }
-
-    async fn delete_holders(&self, ips: impl Iterator<Item = Ipv4Addr>) -> Result<(), String> {
+    /// S3 주소의 주인 가운데 `kept`에 없는 것을 지운다. 노드는 설정에서 빠진 주소를 이미 뗐다. 표시로 찾으므로 앞의 Task가 도중에
+    /// 끊겨 남긴 것도 지운다.
+    async fn drop_holders(&self, kept: &[Ipv4Addr]) -> Result<(), String> {
         let cluster = &self.ctx.cluster;
-        for ip in ips {
-            let holder = cluster.get_by_name::<VipHolderSpec>(&ip.to_string());
-            let Some(holder) = holder.map_err(|e| e.to_string())? else {
-                continue;
-            };
+        let kept: Vec<String> = kept.iter().map(|ip| ip.to_string()).collect();
+        let (_, holders) = cluster.list::<VipHolderSpec>().map_err(|e| e.to_string())?;
+        let s3 = holders
+            .into_iter()
+            .filter(|h| h.labels.contains_key(S3_HOLDER_LABEL) && !kept.contains(&h.name));
+        for holder in s3 {
             match cluster.delete::<VipHolderSpec>(holder.id, None).await {
                 Ok(_) | Err(ClusterError::Rejected(Rejection::NotFound { .. })) => {}
                 Err(e) => return Err(e.to_string()),
@@ -280,15 +334,12 @@ impl Run<'_> {
         // 게이트웨이가 모두 멈춘 뒤 버킷을 다시 본다.
         self.stage("deleting-pools").await;
         self.host.delete_s3().await.map_err(|e| e.to_string())?;
+        // `s3`를 지우면 다시 끌 수 없다(404). 끊기면 남는 일을 먼저 한다: 좁은 키로는 새 RBD 풀에 닿지 못한다.
+        self.drop_holders(&[]).await?;
+        self.restore_rbd_keys().await?;
         self.write_s3(None).await?;
-        let ceph = self.now()?;
-        if !ceph.narrows_rbd() {
-            // 이제 새 RBD 풀은 권한에 더해지지 않는다.
-            self.stage("restoring-keys").await;
-            let entities = crate::ceph_fs::rbd_entities(&ceph.spec.keys);
-            let widened = self.host.widen_rbd_clients(&entities).await;
-            widened.map_err(|e| e.to_string())?;
-        }
+        // 그사이 에이전트가 다시 좁혔을 수 있다. 이제는 좁히지 않는다.
+        self.restore_rbd_keys().await?;
         update_ceph(&self.ctx.cluster, move |s| {
             let wide = s.fs.is_none() && !s.wide.is_empty();
             if wide {
@@ -296,9 +347,19 @@ impl Run<'_> {
             }
             wide
         })
-        .await?;
-        let old = self.spec().s3.as_ref().map(ips).unwrap_or_default();
-        self.delete_holders(old.into_iter()).await
+        .await
+    }
+
+    /// CephFS가 없으면 RBD 키의 권한을 S3를 켜기 전으로 되돌린다.
+    async fn restore_rbd_keys(&self) -> Result<(), String> {
+        let ceph = self.now()?;
+        if ceph.status.fs.is_some() {
+            return Ok(());
+        }
+        self.stage("restoring-keys").await;
+        let entities = crate::ceph_fs::rbd_entities(&ceph.spec.keys);
+        let widened = self.host.widen_rbd_clients(&entities).await;
+        widened.map_err(|e| e.to_string())
     }
 
     /// 이 노드의 게이트웨이를 다시 켠다. S3 주소는 답할 때까지 다른 노드가 쥔다.
@@ -308,8 +369,8 @@ impl Run<'_> {
         if !self.host.has_rgw(&name) {
             return Ok(());
         }
-        let port = self.enabled()?.port;
         let gateway = self.gateway()?;
+        let port = gateway.port(&self.enabled()?);
         let _drain = self.drain(gateway).await?;
         self.stage("restarting-gateway").await;
         let restarted = self.host.restart_daemon(CephDaemon::Rgw, &name).await;

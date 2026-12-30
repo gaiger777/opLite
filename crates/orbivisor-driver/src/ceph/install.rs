@@ -141,16 +141,28 @@ impl CephHost {
         services: &[&str],
         addr: IpAddr,
     ) -> Result<Vec<String>, CephError> {
-        let running = self
-            .runner
+        let zone = self.open_zone(services, addr).await?;
+        Ok(zone.map(|(_, opened)| opened).unwrap_or_default())
+    }
+
+    async fn firewall_running(&self) -> bool {
+        self.runner
             .run(&Cmd::new("firewall-cmd", &["--state"]))
             .await
-            .is_ok_and(|o| o.success() && String::from_utf8_lossy(&o.stdout).trim() == "running");
-        if !running {
-            return Ok(Vec::new());
+            .is_ok_and(|o| o.success() && String::from_utf8_lossy(&o.stdout).trim() == "running")
+    }
+
+    /// [`open_firewall`](Self::open_firewall)과 같고, 영역의 이름과 새로 연 것을 돌려준다. 열 것이 없는 영역이면 None
+    pub async fn open_zone(
+        &self,
+        services: &[&str],
+        addr: IpAddr,
+    ) -> Result<Option<(String, Vec<String>)>, CephError> {
+        if !self.firewall_running().await {
+            return Ok(None);
         }
         let Some(zone) = self.firewall_zone(addr).await? else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let zone_arg = format!("--zone={zone}");
         let target = self
@@ -160,7 +172,7 @@ impl CephHost {
             ))
             .await?;
         if zone == "trusted" || String::from_utf8_lossy(&target.stdout).trim() == "ACCEPT" {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let mut opened = Vec::new();
         for service in services {
@@ -203,7 +215,29 @@ impl CephHost {
                 opened.push(service.to_string());
             }
         }
-        Ok(opened)
+        Ok(Some((zone, opened)))
+    }
+
+    /// [`open_zone`](Self::open_zone)이 영역 `zone`에 연 포트(`443/tcp`)를 닫는다. 이미 닫혔거나 없어진 영역이면 그대로 둔다.
+    pub async fn close_port(&self, zone: &str, port: &str) -> Result<(), CephError> {
+        if !self.firewall_running().await {
+            return Ok(());
+        }
+        let (zone, remove) = (format!("--zone={zone}"), format!("--remove-port={port}"));
+        for args in [
+            &["--permanent", zone.as_str(), remove.as_str()][..],
+            &[zone.as_str(), remove.as_str()],
+        ] {
+            let out = self.exec(&Cmd::new("firewall-cmd", args)).await?;
+            let why = String::from_utf8_lossy(&out.stderr);
+            if !out.success() && !why.contains("INVALID_ZONE") {
+                return Err(CephError::Command(format!(
+                    "cannot close {port} in firewalld: {}",
+                    why.trim()
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// 이 노드의 인터페이스마다의 IPv4 주소
@@ -574,6 +608,27 @@ mod tests {
                 "firewall-cmd --zone=public --add-port=443/tcp",
             ]
         );
+        // 연 것을 닫는다. 그사이 없어진 영역은 닫을 것이 없다.
+        let zone = e.host.open_zone(&["443/tcp"], addr).await.unwrap();
+        assert_eq!(zone, Some(("public".into(), vec!["443/tcp".into()])));
+        e.host.close_port("public", "443/tcp").await.unwrap();
+        let calls = e.fake.calls();
+        assert_eq!(
+            calls[calls.len() - 2..],
+            [
+                "firewall-cmd --permanent --zone=public --remove-port=443/tcp",
+                "firewall-cmd --zone=public --remove-port=443/tcp",
+            ]
+        );
+        let gone = CmdOutput::fail(112, "Error: INVALID_ZONE: old");
+        e.fake
+            .reply("firewall-cmd --permanent --zone=old", gone.clone());
+        e.fake.reply("firewall-cmd --zone=old", gone);
+        e.host.close_port("old", "443/tcp").await.unwrap();
+        let busy = CmdOutput::fail(1, "Error: ALREADY_LOCKED");
+        e.fake.reply("firewall-cmd --zone=busy", busy);
+        let err = e.host.close_port("busy", "443/tcp").await.unwrap_err();
+        assert!(err.to_string().contains("ALREADY_LOCKED"), "{err}");
 
         // 꺼진 firewalld·trusted 영역
         let e = env(|_| {});
