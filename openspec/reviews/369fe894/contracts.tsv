@@ -1,0 +1,32 @@
+계약	변경	소유	내용
+alert:realm_credential_expiring	추가	alert-rules	영역의 IdP 연결이 곧 끊길 수 있음(계획 193 — 기능 `saml-scim`, 리더, 대상 영역): SAML 서명 인증서나 SCIM 토큰이 모두 `days`일 안에 만료된다. 새것을 함께 등록해 두면 울리지 않는다. 값 글은 무엇이 언제 끝나는지.
+api:POST /auth/saml/{realm}/acs	추가	saml-sso	Public · 303 · crates/orbivisor-api/src/saml_login.rs::saml_acs
+api:GET /auth/saml/{realm}/metadata	추가	saml-sso	Public · 200 4XX · crates/orbivisor-api/src/saml_login.rs::saml_metadata
+api:GET /auth/saml/{realm}/start	추가	saml-sso	Public · 302 400 · crates/orbivisor-api/src/saml_login.rs::saml_start
+api:GET /realms/{key}/scim	추가	scim-tokens	Root · cluster.admin · 200 4XX · crates/orbivisor-api/src/scim_tokens.rs::get_scim
+api:POST /realms/{key}/scim-tokens	추가	scim-tokens	Root · cluster.admin · 201 4XX · crates/orbivisor-api/src/scim_tokens.rs::create_scim_token
+api:DELETE /realms/{key}/scim-tokens/{id}	추가	scim-tokens	Root · cluster.admin · 204 4XX · crates/orbivisor-api/src/scim_tokens.rs::delete_scim_token
+api:* /scim/v2/{realm}/Groups	추가	scim-provisioning	Scim · crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/Groups/{id}	추가	scim-provisioning	Scim · crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/ResourceTypes	추가	scim-provisioning	Scim · crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/Schemas	추가	scim-provisioning	Scim · crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/ServiceProviderConfig	추가	scim-provisioning	Scim · crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/Users	추가	scim-provisioning	Scim · crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/Users/{id}	추가	scim-provisioning	Scim · crates/orbivisor-api/src/authz_routes.rs
+api:* /scim/v2/{realm}/{*path}	추가	scim-provisioning	Scim · crates/orbivisor-api/src/authz_routes.rs
+cli:realm add-saml	추가	saml-sso	SAML 영역을 생성한다. IdP에는 `realm show`의 서비스 공급자 값(또는 메타데이터 주소)을 등록한다
+cli:realm set-saml	추가	saml-sso	SAML 영역을 변경한다. 지정한 값만 변경한다
+cli:realm scim	추가	scim-tokens	SCIM 프로비저닝: IdP가 이 영역의 사용자와 그룹을 관리한다(OIDC·SAML 영역)
+cli:realm scim status	추가	scim-tokens	SCIM 주소, 토큰, 마지막 요청, 프로비저닝된 사용자와 그룹을 표시한다
+cli:realm scim create-token	추가	scim-tokens	SCIM 토큰을 생성하고 값을 한 번 출력한다. 첫 토큰이면 SCIM이 활성화되고, 그때부터 IdP가 등록한 사용자만 로그인할 수 있다. 토큰은 2개까지 둘 수 있어, 새 토큰을 IdP에 등록한 후 이전 토큰을 삭제하면 중단 없이 교체된다
+cli:realm scim delete-token	추가	scim-tokens	SCIM 토큰을 삭제한다. 마지막 토큰이면 SCIM이 비활성화된다(사용자와 역할은 유지, IdP가 비활성화한 사용자는 계속 비활성)
+cli:realm test	변경	auth-realms	summary 영역을 테스트한다(사용자를 생성하지 않는다). LDAP은 사용자 이름과 비밀번호로 디렉터리를, OIDC는 입력 없이 IdP의 discovery 문서와 키를 확인한다 → 영역을 테스트한다(사용자를 생성하지 않는다). LDAP은 사용자 이름과 비밀번호로 디렉터리를, OIDC는 입력 없이 IdP의 discovery 문서와 키를, SAML은 입력 없이 IdP 인증서와 만료일을 확인한다
+error:busy	보조 변경	api-tokens, auth-realms, cluster-upgrade, scim-tokens, two-factor	uses 44 → 45
+error:local_admin_required	보조 추가	scim-tokens, users	409 · crates/orbivisor-api/src/scim_tokens.rs
+error:no_role	보조 변경	auth-realms, login-policy, login-sessions, oidc-sso, saml-sso	uses 1 → 2
+error:not_provisioned	보조 추가	oidc-sso, saml-sso, scim-provisioning	FORBIDDEN · crates/orbivisor-api/src/scim_sync.rs
+error:role_from_scim	보조 추가	users	409 · crates/orbivisor-api/src/users.rs
+error:token_expiry_too_long	보조 변경	api-tokens, scim-tokens	uses 1 → 2 · source crates/orbivisor-api/src/users.rs → crates/orbivisor-api/src/scim_tokens.rs
+error:too_many_scim_tokens	보조 추가	scim-tokens	409 · crates/orbivisor-api/src/scim_tokens.rs
+feature:saml-scim	추가	saml-sso	SAML 로그인과 SCIM 프로비저닝(계획 193): 영역 종류 `saml`, `RealmSpec.scim`, `UserSpec.scim`, 종류 `ScimGroup`. 옛 노드는 새 칸과 종류를 풀지 못하고 IdP가 끈 사용자를 막지 못하므로 모든 노드가 알릴 때만 쓴다(409 `cluster_upgrading`).
+kind:scim-group	추가	scim-provisioning	IdP가 SCIM으로 넣은 그룹(계획 193)

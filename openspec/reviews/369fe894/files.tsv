@@ -1,0 +1,129 @@
+변경 파일	커밋	변경 스펙의 경로 참조	그 밖의 스펙 경로 참조 수	변경 성격
+crates/orbivisor-api/src/ai/tools/mod.rs	abd96fe1	ai-tools	2	구현
+crates/orbivisor-api/src/alerts/engine.rs	45878b3a	acme-certificates, alert-defaults, alert-rules, api-tokens, audit-policy	52	구현
+crates/orbivisor-api/src/alerts/mod.rs	45878b3a	acme-certificates, alert-defaults, alert-rules, api-tokens, audit-policy, declarative-compare, diagnose, version-compat	26	구현
+crates/orbivisor-api/src/alerts/trees.rs	45878b3a	alert-rule-builder, alert-rules	8	구현
+crates/orbivisor-api/src/audit.rs	45878b3a	alert-defaults, api-tokens, audit-policy, audit-recording, config-history, diagnose, oidc-sso, system-logs	25	구현
+crates/orbivisor-api/src/auth.rs	45878b3a	alert-defaults, api-tokens, audit-recording, auth-realms, effective-permissions, login-policy, login-sessions, oidc-sso, saml-sso, scim-provisioning, two-factor, user-groups, users	5	구현
+crates/orbivisor-api/src/authz/mod.rs	45878b3a	ai-tools, api-tokens, declarative-apply, diagnose, effective-permissions, scim-provisioning, user-groups	48	구현
+crates/orbivisor-api/src/authz_routes.rs	45878b3a	acme-certificates, ai-tools, alert-defaults, alert-rules, api-tokens, audit-policy, audit-recording, cluster-upgrade, declarative-apply, effective-permissions, login-policy, manifest-export, saml-sso, scim-provisioning, scim-tokens, system-logs, two-factor, upgrade-rollback, user-groups, users, version-compat	121	구현
+crates/orbivisor-api/src/declarative/kinds/realm.rs	45878b3a	declarative-apply, declarative-compare, manifest-export	0	구현
+crates/orbivisor-api/src/diagnose.rs	abd96fe1	audit-recording, diagnose	2	구현
+crates/orbivisor-api/src/janitor.rs	45878b3a	api-tokens, audit-recording, login-sessions, scim-provisioning, user-groups, users	28	구현
+crates/orbivisor-api/src/lib.rs	45878b3a	audit-recording, login-sessions	3	구현
+crates/orbivisor-api/src/login_policy.rs	45878b3a	audit-recording, login-policy, login-sessions, users	1	구현
+crates/orbivisor-api/src/oidc.rs	45878b3a	auth-realms, oidc-sso, saml-sso	0	구현
+crates/orbivisor-api/src/oidc_login.rs	45878b3a	audit-recording, login-policy, oidc-sso, saml-sso, two-factor, user-groups	1	구현
+crates/orbivisor-api/src/realms.rs	45878b3a	auth-realms, cluster-upgrade, declarative-compare, oidc-sso, saml-sso, scim-provisioning, scim-tokens, user-groups, version-compat	1	구현
+crates/orbivisor-api/src/saml.rs	45878b3a	auth-realms, saml-sso	0	구현
+crates/orbivisor-api/src/saml_login.rs	45878b3a	audit-recording, login-policy, login-sessions, saml-sso, two-factor	0	구현
+crates/orbivisor-api/src/saml_tests.rs	45878b3a	saml-sso	0	시험·자료
+crates/orbivisor-api/src/saml_xml.rs	45878b3a	saml-sso	0	구현
+crates/orbivisor-api/src/saml_xml_tests.rs	45878b3a	saml-sso	0	시험·자료
+crates/orbivisor-api/src/scim.rs	45878b3a	audit-policy, audit-recording, login-sessions, scim-provisioning, scim-tokens	0	구현
+crates/orbivisor-api/src/scim_sync.rs	45878b3a	auth-realms, oidc-sso, saml-sso, scim-provisioning, user-groups, users	0	구현
+crates/orbivisor-api/src/scim_tests.rs	45878b3a	scim-provisioning	0	시험·자료
+crates/orbivisor-api/src/scim_tokens.rs	45878b3a	scim-tokens, users, version-compat	0	구현
+crates/orbivisor-api/src/two_factor.rs	45878b3a	login-sessions, two-factor, users	1	구현
+crates/orbivisor-api/src/users.rs	45878b3a	api-tokens, audit-recording, auth-realms, login-policy, login-sessions, oidc-sso, saml-sso, scim-provisioning, scim-tokens, two-factor, user-groups, users, version-compat	3	구현
+crates/orbivisor-api/tests/alerts.rs	45878b3a	acme-certificates, alert-defaults, alert-rule-builder, alert-rules, api-tokens	45	시험·자료
+crates/orbivisor-api/tests/common/mod.rs	45878b3a	—	0	시험·자료
+crates/orbivisor-api/tests/common/saml.rs	45878b3a	—	0	시험·자료
+crates/orbivisor-api/tests/declarative_kinds_a.rs	45878b3a	config-history, declarative-apply, declarative-compare, manifest-export	5	시험·자료
+crates/orbivisor-api/tests/diagnose.rs	abd96fe1	audit-recording, diagnose	0	시험·자료
+crates/orbivisor-api/tests/fixtures/saml/assertion-p256.xml	45878b3a	—	0	시험·자료
+crates/orbivisor-api/tests/fixtures/saml/assertion-p384.xml	45878b3a	—	0	시험·자료
+crates/orbivisor-api/tests/fixtures/saml/assertion-rsa.xml	45878b3a	—	0	시험·자료
+crates/orbivisor-api/tests/fixtures/saml/assertion-sha1.xml	45878b3a	—	0	시험·자료
+crates/orbivisor-api/tests/fixtures/saml/make.sh	45878b3a	—	0	시험·자료
+crates/orbivisor-api/tests/fixtures/saml/p256.pem	45878b3a	—	0	시험·자료
+crates/orbivisor-api/tests/fixtures/saml/p384.pem	45878b3a	—	0	시험·자료
+crates/orbivisor-api/tests/fixtures/saml/response-rsa512.xml	45878b3a	—	0	시험·자료
+crates/orbivisor-api/tests/fixtures/saml/rsa.pem	45878b3a	—	0	시험·자료
+crates/orbivisor-api/tests/fixtures/saml/weak.pem	45878b3a	—	0	시험·자료
+crates/orbivisor-api/tests/ldap.rs	45878b3a	auth-realms	0	시험·자료
+crates/orbivisor-api/tests/oidc.rs	45878b3a	oidc-sso	0	시험·자료
+crates/orbivisor-api/tests/oidc_login.rs	45878b3a	audit-recording, oidc-sso	1	시험·자료
+crates/orbivisor-api/tests/permissions.rs	45878b3a	alert-rules, api-tokens, auth-realms, effective-permissions, login-sessions, user-groups, users	29	시험·자료
+crates/orbivisor-api/tests/replication.rs	45878b3a	—	2	시험·자료
+crates/orbivisor-api/tests/saml_login.rs	45878b3a	audit-recording, auth-realms, login-policy, login-sessions, saml-sso, version-compat	0	시험·자료
+crates/orbivisor-api/tests/scim.rs	45878b3a	api-tokens, audit-recording, auth-realms, effective-permissions, login-sessions, oidc-sso, saml-sso, scim-provisioning, scim-tokens, users, version-compat	0	시험·자료
+crates/orbivisor-api/tests/two_factor.rs	45878b3a	two-factor	1	시험·자료
+crates/orbivisor-api/tests/two_nodes.rs	45878b3a	effective-permissions, login-sessions, oidc-sso, scim-provisioning, two-factor	27	시험·자료
+crates/orbivisor-cluster/src/bridge.rs	a0b1bf8d, 7fd46d12	acme-certificates, raft-voters	0	구현
+crates/orbivisor-cluster/src/cluster.rs	a0b1bf8d, 7fd46d12	alert-defaults, config-history, login-sessions, raft-voters, upgrade-rollback, users	13	구현
+crates/orbivisor-cluster/src/leader.rs	7fd46d12	config-history, raft-voters	1	구현
+crates/orbivisor-cluster/src/lib.rs	7fd46d12	—	0	구현
+crates/orbivisor-cluster/src/memnet.rs	7fd46d12	raft-voters	0	구현
+crates/orbivisor-cluster/tests/common/mod.rs	7fd46d12	—	0	시험·자료
+crates/orbivisor-cluster/tests/witness.rs	7fd46d12	raft-voters	0	시험·자료
+crates/orbivisor-peer/src/server.rs	7fd46d12	raft-voters, system-logs	17	구현
+crates/orbivisor-types/src/alert.rs	45878b3a	acme-certificates, alert-defaults, alert-rule-builder, alert-rules, api-tokens, audit-policy, audit-recording, diagnose, manifest-export	42	구현
+crates/orbivisor-types/src/alert/tree.rs	45878b3a	alert-rules	2	구현
+crates/orbivisor-types/src/auth.rs	45878b3a	api-tokens, auth-realms, login-policy, login-sessions, oidc-sso, saml-sso, scim-provisioning, users	1	구현
+crates/orbivisor-types/src/authz.rs	45878b3a	alert-rules, api-tokens, auth-realms, effective-permissions, manifest-export, user-groups, users	22	구현
+crates/orbivisor-types/src/diagnose.rs	abd96fe1	diagnose	0	구현
+crates/orbivisor-types/src/history.rs	45878b3a	config-history, manifest-export	10	구현
+crates/orbivisor-types/src/node.rs	45878b3a	ai-tools, alert-defaults, alert-rules, api-tokens, cluster-upgrade, diagnose, login-policy, login-sessions, raft-voters, system-logs, two-factor, upgrade-rollback, user-groups, users, version-compat	84	구현
+crates/orbivisor-types/src/realm.rs	45878b3a	auth-realms, oidc-sso, saml-sso, scim-provisioning, user-groups	0	구현
+crates/orbivisor-types/src/resource.rs	45878b3a	api-tokens, config-history, user-groups, users	9	구현
+crates/orbivisor-types/src/sealed.rs	45878b3a	config-history	3	구현
+crates/orbivisorctl/src/cli.rs	45878b3a	api-tokens, audit-policy, auth-realms, declarative-compare, login-policy, login-sessions, manifest-export, oidc-sso, saml-sso, scim-tokens, two-factor, users, version-compat	86	구현
+crates/orbivisord/src/bin/orbivisor-devserver.rs	45878b3a	—	0	구현
+crates/orbivisord/src/bootstrap.rs	45878b3a	acme-certificates, cluster-upgrade, raft-voters, version-compat	34	구현
+crates/orbivisord/src/check_state.rs	45878b3a	upgrade-rollback	0	구현
+crates/orbivisord/src/data-format.txt	45878b3a	version-compat	1	구현
+crates/orbivisord/src/log_format.rs	abd96fe1	system-logs	0	구현
+crates/orbivisord/src/main.rs	abd96fe1	cluster-upgrade, login-policy, raft-voters, system-logs, version-compat	12	구현
+crates/orbivisord/src/member.rs	7fd46d12	acme-certificates, cluster-upgrade, login-policy, login-sessions, raft-voters, upgrade-rollback, version-compat	35	구현
+crates/orbivisord/tests/upgrade.rs	45878b3a	alert-defaults, alert-rules, cluster-upgrade, system-logs, upgrade-rollback, version-compat	29	시험·자료
+docs/guide/access.md	45878b3a	api-tokens, audit-policy, audit-recording, auth-realms, config-history, declarative-apply, login-policy, login-sessions, oidc-sso, saml-sso, scim-provisioning, scim-tokens, users	10	문서
+docs/guide/cluster.md	45878b3a	acme-certificates, alert-defaults, alert-rule-builder, alert-rules, audit-recording, cluster-upgrade, login-sessions, oidc-sso, raft-voters, two-factor	28	문서
+docs/guide/ha.md	7fd46d12	raft-voters	17	문서
+docs/guide/logs.md	abd96fe1	diagnose, system-logs	0	문서
+docs/index.md	7fd46d12, 45878b3a	api-tokens	0	문서
+docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md	8a7e2f5b, 45878b3a	api-tokens, auth-realms, login-policy, login-sessions, oidc-sso, saml-sso, scim-provisioning, scim-tokens, two-factor, user-groups, users	0	문서
+docs/superpowers/specs/2026-12-30-plan197-witness-handover-design.md	7fd46d12	raft-voters	0	문서
+web/src/App.test.tsx	45878b3a	login-sessions, oidc-sso, saml-sso, version-compat, web-shell	0	시험·자료
+web/src/accounts/UsersPage.test.tsx	45878b3a	user-groups, users	0	시험·자료
+web/src/accounts/UsersPage.tsx	45878b3a	login-policy, users	0	웹
+web/src/accounts/create/i18n/en.json	45878b3a	—	0	웹
+web/src/accounts/create/i18n/ko.json	45878b3a	—	0	웹
+web/src/accounts/create/load.ts	45878b3a	scim-tokens	0	웹
+web/src/alerts/rules.ts	45878b3a	alert-defaults, alert-rule-builder, alert-rules	3	웹
+web/src/api/schema.d.ts	abd96fe1, 45878b3a	—	0	웹
+web/src/audit/i18n/en.json	45878b3a	—	1	웹
+web/src/audit/i18n/ko.json	45878b3a	—	2	웹
+web/src/components/data-table/calm.test.ts	73ce2e6f	data-table	1	시험·자료
+web/src/components/data-table/calm.ts	73ce2e6f	data-table	1	웹
+web/src/components/tables.test.ts	45878b3a	—	0	시험·자료
+web/src/diagnose/DiagnosePage.test.tsx	abd96fe1, e11c9a40	diagnose	0	시험·자료
+web/src/diagnose/DiagnosePage.tsx	e11c9a40	diagnose	0	웹
+web/src/diagnose/i18n/en.json	abd96fe1	—	0	웹
+web/src/diagnose/i18n/ko.json	abd96fe1	—	0	웹
+web/src/guide/i18n/en.json	45878b3a	—	0	웹
+web/src/guide/i18n/ko.json	45878b3a	—	0	웹
+web/src/help/i18n/en.json	45878b3a	—	0	웹
+web/src/help/i18n/ko.json	45878b3a	—	1	웹
+web/src/i18n/en.json	45878b3a	—	1	웹
+web/src/i18n/errors.ts	45878b3a	two-factor	3	웹
+web/src/i18n/i18n.test.ts	45878b3a	—	1	시험·자료
+web/src/i18n/ko.json	45878b3a	login-policy, users	14	웹
+web/src/layout/AppLayout.test.tsx	e11c9a40	web-shell	3	시험·자료
+web/src/layout/AppLayout.tsx	e11c9a40	web-shell	5	웹
+web/src/layout/Breadcrumbs.tsx	e11c9a40	web-shell	0	웹
+web/src/layout/Sidebar.tsx	e11c9a40	web-shell	0	웹
+web/src/layout/nav.ts	e11c9a40	auth-realms, web-shell	13	웹
+web/src/pages/LoginPage.tsx	45878b3a	login-policy, login-sessions, oidc-sso, saml-sso, two-factor, version-compat	0	웹
+web/src/realms/RealmsPage.test.tsx	45878b3a	auth-realms, saml-sso, scim-tokens	0	시험·자료
+web/src/realms/RealmsPage.tsx	45878b3a	auth-realms, scim-tokens	0	웹
+web/src/realms/ScimDialog.tsx	45878b3a	scim-tokens	0	웹
+web/src/realms/create/realm.tsx	45878b3a	auth-realms, saml-sso	0	웹
+web/src/realms/realms.ts	45878b3a	auth-realms, saml-sso	0	웹
+web/src/rules/RuleTree.tsx	45878b3a	acme-certificates, alert-rule-builder	1	웹
+web/src/rules/i18n/en.json	45878b3a	—	0	웹
+web/src/rules/i18n/ko.json	45878b3a	—	0	웹
+web/src/rules/tree.ts	45878b3a	alert-rule-builder, alert-rules	1	웹
+web/src/tasks/failures/i18n/en.json	45878b3a	—	0	웹
+web/src/tasks/failures/i18n/ko.json	45878b3a	—	3	웹
+web/src/tasks/target.ts	45878b3a	alert-rules	3	웹

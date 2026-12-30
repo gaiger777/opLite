@@ -1,0 +1,38 @@
+기준	종류	실행 대상	통과	실패	제외	범위·제한
+369fe894	Rust 단위	orbivisor-api src/lib.rs	1140	1	3	첫 실행에서 모의 TPM 시험 1개 실패. 규모·시뮬레이션 3개 제외. 같은 대상의 재실행은 아래에 별도 기록
+369fe894	Rust 통합	orbivisor-api tests/ai_diagnose_tools.rs	3	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-api tests/alerts.rs	72	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-api tests/declarative_kinds_a.rs	5	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-api tests/diagnose.rs	6	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-api tests/ldap.rs	12	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-api tests/oidc.rs	10	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-api tests/oidc_login.rs	24	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-api tests/permissions.rs	27	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-api tests/replication.rs	22	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-api tests/saml_login.rs	5	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-api tests/scim.rs	8	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-api tests/two_factor.rs	9	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-api tests/two_nodes.rs	73	0	0	기존 시험
+369fe894	Rust 단위	orbivisor-cluster src/lib.rs	192	0	3	기존 시험
+369fe894	Rust 통합	orbivisor-cluster tests/three_nodes.rs	19	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-cluster tests/two_node.rs	5	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-cluster tests/voters.rs	7	0	0	기존 시험
+369fe894	Rust 통합	orbivisor-cluster tests/witness.rs	8	0	0	기존 시험
+369fe894	Rust 단위	orbivisor-peer src/lib.rs	30	0	0	기존 시험
+369fe894	Rust 단위	orbivisor-types src/lib.rs	1638	0	0	기존 시험
+369fe894	Rust 단위	orbivisorctl src/lib.rs	572	0	0	기존 시험
+369fe894	Rust 단위	orbivisorctl src/main.rs	0	0	0	기본 기능 구성에서 실행된 시험 없음. 통과 건수에서 제외
+369fe894	Rust 단위	orbivisord src/main.rs	650	0	1	기존 시험
+369fe894	Rust 통합	orbivisord tests/alerts.rs	0	0	0	기본 기능 구성에서 실행된 시험 없음. 통과 건수에서 제외
+369fe894	Rust 통합	orbivisord tests/permissions.rs	2	0	0	기존 시험
+369fe894	Rust 혼합 판	orbivisord upgrade-it · 07e2fcaf → 369fe894	2	0	0	구판 바이너리로 시작한 순차 교체와 새 자료 디렉터리 거절
+369fe894	Rust 경보	orbivisord metrics-it · tests/alerts.rs	1	0	0	기능을 켠 별도 실행. 로컬 웹훅 발송과 해제 확인
+369fe894	웹	Vitest 관련 파일 32개	352	0	0	선택 실행. 모의 DOM 포함
+369fe894	추가 모의 시험	영역 만료 일수, 노드 필터, SCIM 기한, 기본 규칙 수	4	0	0	격리본 Rust 시험. 제품 시험 집계와 분리
+369fe894	추가 모의 시험	영역 만료 366일 편집 요청	1	0	0	모의 PUT 본문 확인. 별도 파일의 기존 시험 11개는 여기서 실행하지 않음
+369fe894	단독 반복	모의 TPM 파일 변환	2	1	0	첫 실행 뒤 같은 시험을 세 번 실행. 통과·실패·통과 순. 합계 제외
+369fe894	Rust 재실행	orbivisor-api src/lib.rs	1141	0	3	같은 실행 파일을 --test-threads=2로 다시 실행. 중복 합산 제외
+369fe894	형식	웹 TypeScript	1	0	0	pnpm typecheck
+369fe894	형식	extract_contracts.py --check	1	0	0	별도 일반 추출에서 빌드한 OpenAPI 경로·메서드 671개 일치
+369fe894	형식	check.py	1	0	0	2,214개 배정. 오류 0 및 경고 0
+369fe894	형식	OpenSpec strict	236	0	0	236개 스펙

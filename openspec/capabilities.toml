@@ -133,13 +133,14 @@ uses = [
   "error:cluster_upgrading",
   "error:invalid_request",
 ]
-plans = [22, 47, 48, 111, 142]
+plans = [22, 47, 48, 111, 142, 197]
 docs = [
   "docs/guide/cluster.md#대규모-클러스터",
   "docs/guide/cluster.md#정족수를-잃었을-때-되살리기",
   "docs/guide/ha.md#위트니스-노드",
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
   "docs/superpowers/specs/2026-11-02-ha-fencing-witness-design.md",
+  "docs/superpowers/specs/2026-12-30-plan197-witness-handover-design.md",
 ]
 code = [
   "crates/orbivisor-cluster/src/voters.rs",
@@ -159,6 +160,7 @@ code = [
   "web/src/settings/VotersSection.tsx",
   "web/src/settings/quorumModel.ts",
   "web/src/settings/QuorumPreview.tsx",
+  "crates/orbivisor-cluster/src/bridge.rs",
 ]
 tests = [
   "crates/orbivisor-cluster/tests/voters.rs",
@@ -172,6 +174,14 @@ tests = [
   "crates/orbivisord/tests/upgrade.rs",
   "web/src/settings/VotersSection.test.tsx",
   "web/src/settings/quorumModel.test.ts",
+  "crates/orbivisor-cluster/src/cluster.rs",
+  "crates/orbivisor-cluster/src/follow.rs",
+  "crates/orbivisor-cluster/src/recover.rs",
+  "crates/orbivisor-cluster/src/replica.rs",
+  "crates/orbivisor-cluster/src/voters.rs",
+  "crates/orbivisor-types/src/settings.rs",
+  "crates/orbivisord/src/bootstrap.rs",
+  "crates/orbivisord/src/member.rs",
 ]
 
 [[capability]]
@@ -456,8 +466,9 @@ uses = [
   "feature:fc-san",
   "feature:volume-reclaim",
   "feature:storage-balance",
+  "feature:saml-scim",
 ]
-plans = [32, 74, 79, 88, 177, 178, 179, 182, 183, 184, 185, 186, 187, 188, 189, 190, 192]
+plans = [32, 74, 79, 88, 177, 178, 179, 182, 183, 184, 185, 186, 187, 188, 189, 190, 192, 193]
 docs = [
   "docs/guide/patching.md#스키마-판-규칙",
   "docs/support-policy.md",
@@ -466,6 +477,7 @@ docs = [
   "docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md",
   "docs/superpowers/specs/2026-12-29-plan190-snapshot-space-reclaim-design.md",
   "docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-types/src/version.rs",
@@ -491,6 +503,8 @@ code = [
   "crates/orbivisor-api/src/usb.rs",
   "crates/orbivisor-api/src/san.rs",
   "crates/orbivisor-api/src/volumes.rs",
+  "crates/orbivisor-api/src/realms.rs",
+  "crates/orbivisor-api/src/scim_tokens.rs",
 ]
 tests = [
   "crates/orbivisord/tests/version.rs",
@@ -511,6 +525,8 @@ tests = [
   "crates/orbivisord/src/data_format.rs",
   "crates/orbivisor-cluster/src/store.rs",
   "crates/orbivisor-cluster/src/state_machine.rs",
+  "crates/orbivisor-api/tests/saml_login.rs",
+  "crates/orbivisor-api/tests/scim.rs",
 ]
 
 [[capability]]
@@ -595,8 +611,10 @@ uses = [
   "cli:cluster upgrade check-rollback",
   "task:vm-ft-protect",
   "task:san-prepare",
+  "feature:saml-scim",
+  "cli:realm add-saml",
 ]
-plans = [118, 143, 152, 169, 171, 177, 179, 181]
+plans = [118, 143, 152, 169, 171, 177, 179, 181, 193]
 docs = [
   "docs/guide/cluster.md#클러스터-업그레이드",
   "docs/guide/patching.md#롤링-업그레이드-순서",
@@ -605,6 +623,7 @@ docs = [
   "docs/guide/cluster.md",
   "docs/guide/ft.md",
   "docs/guide/patching.md#되돌리기",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/cluster_upgrades/mod.rs",
@@ -634,6 +653,8 @@ code = [
   "web/src/api/live.ts",
   "crates/orbivisor-types/src/version.rs",
   "crates/orbivisor-api/src/tasks/ft_protect.rs",
+  "crates/orbivisor-api/src/realms.rs",
+  "crates/orbivisord/tests/upgrade.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/cluster_upgrades.rs",
@@ -10565,13 +10586,16 @@ uses = [
   "api:PATCH /settings",
   "api:GET /auth/whoami",
   "web:/settings/security",
+  "api:GET /users",
+  "feature:saml-scim",
 ]
-plans = [62, 88, 122]
+plans = [62, 88, 122, 193]
 docs = [
   "docs/guide/folders.md#api-토큰의-범위",
   "docs/guide/folders.md#만료-정책과-자동-교체",
   "docs/superpowers/specs/2026-12-17-plan122-remote-token-design.md",
   "docs/superpowers/plans/2026-12-17-plan122-remote-token.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/users.rs",
@@ -10594,6 +10618,19 @@ code = [
   "web/src/accounts/expiry.tsx",
   "web/src/accounts/create/token.tsx",
   "web/src/accounts/TokenPolicyCard.tsx",
+  "crates/orbivisor-api/src/alerts/mod.rs",
+  "crates/orbivisor-api/src/authz/mod.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/resources.rs",
+  "crates/orbivisor-api/src/snapshots.rs",
+  "crates/orbivisor-api/src/volume_snapshots.rs",
+  "crates/orbivisor-api/src/volumes.rs",
+  "crates/orbivisor-api/src/watch.rs",
+  "crates/orbivisor-cluster/src/state_machine.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/folder.rs",
+  "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisor-types/src/resource.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/token_policy.rs",
@@ -10606,6 +10643,14 @@ tests = [
   "crates/orbivisor-api/src/authz/tests.rs",
   "web/src/accounts/TokensPage.test.tsx",
   "web/src/accounts/expiry.test.ts",
+  "crates/orbivisor-api/src/fence.rs",
+  "crates/orbivisor-api/src/janitor.rs",
+  "crates/orbivisor-api/src/token_rotation.rs",
+  "crates/orbivisor-api/tests/scim.rs",
+  "crates/orbivisor-types/src/alert.rs",
+  "crates/orbivisor-types/src/auth.rs",
+  "crates/orbivisor-types/src/authz.rs",
+  "crates/orbivisorctl/src/cli.rs",
 ]
 
 [[capability]]
@@ -10643,8 +10688,11 @@ uses = [
   "error:too_many_attempts",
   "error:unauthorized",
   "feature:upgrade-rollback",
+  "api:GET /auth/saml/{realm}/start",
+  "error:invalid_request",
+  "feature:saml-scim",
 ]
-plans = [5, 9, 13, 46, 74, 115, 127, 161, 171, 179]
+plans = [5, 9, 13, 46, 74, 115, 127, 161, 171, 179, 193]
 docs = [
   "docs/guide/access.md#로그인과-세션",
   "docs/guide/cluster.md#세션-공유",
@@ -10652,6 +10700,7 @@ docs = [
   "docs/superpowers/specs/2026-11-11-availability-scale-design.md",
   "docs/guide/access.md",
   "docs/guide/cluster.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/auth.rs",
@@ -10674,6 +10723,8 @@ code = [
   "web/src/pages/LoginPage.tsx",
   "crates/orbivisor-api/src/remote_tokens.rs",
   "web/src/lib/prefsSync.ts",
+  "crates/orbivisor-api/src/saml_login.rs",
+  "crates/orbivisor-api/src/scim.rs",
 ]
 tests = [
   "crates/orbivisor-api/src/auth.rs",
@@ -10690,6 +10741,8 @@ tests = [
   "crates/orbivisord/tests/smoke.rs",
   "web/src/App.test.tsx",
   "web/src/auth/AuthProvider.test.tsx",
+  "crates/orbivisor-api/tests/saml_login.rs",
+  "crates/orbivisor-api/tests/scim.rs",
 ]
 
 [[capability]]
@@ -10737,9 +10790,14 @@ uses = [
   "cli:login",
   "web:/login",
   "web:/settings/security",
+  "api:GET /auth/saml/{realm}/start",
 ]
-plans = [13, 127]
-docs = ["docs/guide/access.md#로그인과-세션", "docs/guide/security.md#노드의-로그인-경고문"]
+plans = [13, 127, 193]
+docs = [
+  "docs/guide/access.md#로그인과-세션",
+  "docs/guide/security.md#노드의-로그인-경고문",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+]
 code = [
   "crates/orbivisor-api/src/login_policy.rs",
   "crates/orbivisor-api/src/limit.rs",
@@ -10762,12 +10820,22 @@ code = [
   "web/src/accounts/LoginPolicyCards.tsx",
   "web/src/accounts/password.ts",
   "web/src/accounts/UsersPage.tsx",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/saml_login.rs",
+  "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisorctl/src/client.rs",
+  "web/src/accounts/TwoFactorPages.tsx",
+  "web/src/settings/draft.tsx",
 ]
 tests = [
   "crates/orbivisor-api/tests/login_policy.rs",
   "crates/orbivisor-api/tests/auth.rs",
   "crates/orbivisor-api/tests/ldap_login.rs",
   "web/src/auth/LoginPolicy.test.tsx",
+  "crates/orbivisor-api/src/limit.rs",
+  "crates/orbivisor-api/src/login_policy.rs",
+  "crates/orbivisor-api/tests/saml_login.rs",
+  "crates/orbivisord/src/lockdown.rs",
 ]
 
 [[capability]]
@@ -10822,14 +10890,18 @@ uses = [
   "error:weak_password",
   "error:role_name_taken",
   "feature:audit-hardening",
+  "error:local_admin_required",
+  "error:role_from_scim",
+  "feature:saml-scim",
 ]
-plans = [5, 9, 13, 62, 102, 127, 151, 161]
+plans = [5, 9, 13, 62, 102, 127, 151, 161, 193]
 docs = [
   "docs/guide/access.md#로그인과-세션",
   "docs/guide/folders.md#내장-역할과-전역-역할",
   "docs/superpowers/specs/2026-10-28-api-security-design.md",
   "docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md",
   "docs/guide/access.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/users.rs",
@@ -10859,6 +10931,8 @@ code = [
   "web/src/components/FormDialog.tsx",
   "web/src/layout/UserMenu.tsx",
   "crates/orbivisor-api/src/user_prefs.rs",
+  "crates/orbivisor-api/src/scim_sync.rs",
+  "crates/orbivisor-api/src/scim_tokens.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/auth.rs",
@@ -10869,6 +10943,7 @@ tests = [
   "crates/orbivisorctl/src/cli.rs",
   "web/src/accounts/ChangePasswordDialog.test.tsx",
   "web/src/accounts/UsersPage.test.tsx",
+  "crates/orbivisor-api/tests/scim.rs",
 ]
 
 [[capability]]
@@ -10924,11 +10999,13 @@ uses = [
   "web:/login",
   "error:role_name_taken",
   "feature:audit-hardening",
+  "api:POST /auth/saml/{realm}/acs",
 ]
-plans = [62]
+plans = [62, 193]
 docs = [
   "docs/guide/folders.md#2단계-인증",
   "docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/two_factor.rs",
@@ -10952,6 +11029,7 @@ code = [
   "crates/orbivisor-api/src/cluster.rs",
   "crates/orbivisor-api/src/permissions.rs",
   "crates/orbivisor-types/src/cluster.rs",
+  "crates/orbivisor-api/src/saml_login.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/two_factor.rs",
@@ -10960,6 +11038,10 @@ tests = [
   "crates/orbivisord/tests/permissions.rs",
   "web/src/accounts/TwoFactorPages.test.tsx",
   "web/src/pages/LoginSecondFactor.test.tsx",
+  "crates/orbivisor-api/src/two_factor.rs",
+  "crates/orbivisor-types/src/two_factor.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "crates/orbivisorctl/src/two_factor.rs",
 ]
 
 [[capability]]
@@ -10969,7 +11051,12 @@ title = "인증 영역과 LDAP 로그인"
 status = "verified"
 owns = [
   "api:GET /auth/realms",
-  "api:* /realms*",
+  "api:GET /realms",
+  "api:POST /realms",
+  "api:DELETE /realms/{key}",
+  "api:GET /realms/{key}",
+  "api:PUT /realms/{key}",
+  "api:POST /realms/{key}/actions/test",
   "cli:realm",
   "cli:realm list",
   "cli:realm show",
@@ -10998,13 +11085,15 @@ uses = [
   "error:unauthorized",
   "error:role_name_taken",
   "feature:audit-hardening",
+  "feature:saml-scim",
 ]
-plans = [35, 36, 62, 151, 172]
+plans = [35, 36, 62, 151, 172, 193]
 docs = [
   "docs/guide/access.md#외부-인증ldap",
   "docs/guide/access.md#ssooidc",
   "docs/superpowers/specs/2026-11-06-enterprise-design.md",
   "docs/guide/access.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/realms.rs",
@@ -11022,6 +11111,8 @@ code = [
   "web/src/realms/RealmsPage.tsx",
   "web/src/realms/create/realm.tsx",
   "web/src/realms/realms.ts",
+  "crates/orbivisor-api/src/saml.rs",
+  "crates/orbivisor-api/src/scim_sync.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/realms.rs",
@@ -11032,6 +11123,8 @@ tests = [
   "crates/orbivisorctl/src/cli.rs",
   "web/src/realms/RealmsPage.test.tsx",
   "crates/orbivisor-api/tests/permissions.rs",
+  "crates/orbivisor-api/tests/saml_login.rs",
+  "crates/orbivisor-api/tests/scim.rs",
 ]
 
 [[capability]]
@@ -11054,9 +11147,15 @@ uses = [
   "error:cluster_upgrading",
   "error:role_name_taken",
   "feature:audit-hardening",
+  "error:not_provisioned",
+  "error:subject_mismatch",
 ]
-plans = [36, 62, 74, 77, 127]
-docs = ["docs/guide/access.md#ssooidc", "docs/superpowers/specs/2026-11-06-enterprise-design.md"]
+plans = [36, 62, 74, 77, 127, 193]
+docs = [
+  "docs/guide/access.md#ssooidc",
+  "docs/superpowers/specs/2026-11-06-enterprise-design.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+]
 code = [
   "crates/orbivisor-api/src/oidc.rs",
   "crates/orbivisor-api/src/oidc_login.rs",
@@ -11072,6 +11171,7 @@ code = [
   "web/src/pages/LoginPage.tsx",
   "crates/orbivisor-api/src/permissions.rs",
   "crates/orbivisor-types/src/cluster.rs",
+  "crates/orbivisor-api/src/scim_sync.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/oidc.rs",
@@ -11083,6 +11183,179 @@ tests = [
   "crates/orbivisor-types/src/auth.rs",
   "crates/orbivisorctl/src/cli.rs",
   "web/src/App.test.tsx",
+]
+
+[[capability]]
+id = "saml-sso"
+domain = "access"
+title = "SAML 영역 로그인"
+status = "verified"
+owns = [
+  "api:GET /auth/saml/{realm}/start",
+  "api:GET /auth/saml/{realm}/metadata",
+  "api:POST /auth/saml/{realm}/acs",
+  "cli:realm add-saml",
+  "cli:realm set-saml",
+  "feature:saml-scim",
+]
+uses = [
+  "api:GET /realms/{key}",
+  "api:POST /realms",
+  "api:PUT /realms/{key}",
+  "api:POST /realms/{key}/actions/test",
+  "api:GET /auth/realms",
+  "priv:cluster.admin",
+  "web:/settings/realms",
+  "web:/login",
+  "alert:realm_credential_expiring",
+  "error:cluster_upgrading",
+  "error:invalid_request",
+  "error:not_found",
+  "error:notice_not_acknowledged",
+  "error:no_role",
+  "error:not_provisioned",
+  "error:subject_mismatch",
+]
+plans = [193]
+docs = [
+  "docs/guide/access.md#saml-영역",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/auth.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/oidc.rs",
+  "crates/orbivisor-api/src/oidc_login.rs",
+  "crates/orbivisor-api/src/realms.rs",
+  "crates/orbivisor-api/src/saml.rs",
+  "crates/orbivisor-api/src/saml_login.rs",
+  "crates/orbivisor-api/src/saml_xml.rs",
+  "crates/orbivisor-api/src/scim_sync.rs",
+  "crates/orbivisor-api/src/users.rs",
+  "crates/orbivisor-types/src/auth.rs",
+  "crates/orbivisor-types/src/realm.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "web/src/pages/LoginPage.tsx",
+  "web/src/realms/create/realm.tsx",
+  "web/src/realms/realms.ts",
+]
+tests = [
+  "crates/orbivisor-api/src/oidc.rs",
+  "crates/orbivisor-api/src/saml_tests.rs",
+  "crates/orbivisor-api/src/saml_xml_tests.rs",
+  "crates/orbivisor-api/tests/saml_login.rs",
+  "crates/orbivisor-api/tests/scim.rs",
+  "crates/orbivisor-types/src/auth.rs",
+  "crates/orbivisor-types/src/realm.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "web/src/App.test.tsx",
+  "web/src/realms/RealmsPage.test.tsx",
+]
+
+[[capability]]
+id = "scim-tokens"
+domain = "access"
+title = "영역별 SCIM 토큰과 상태"
+status = "verified"
+owns = [
+  "api:DELETE /realms/{key}/scim-tokens/{id}",
+  "api:GET /realms/{key}/scim",
+  "api:POST /realms/{key}/scim-tokens",
+  "cli:realm scim",
+  "cli:realm scim create-token",
+  "cli:realm scim delete-token",
+  "cli:realm scim status",
+]
+uses = [
+  "alert:realm_credential_expiring",
+  "error:busy",
+  "error:cluster_upgrading",
+  "error:forbidden",
+  "error:invalid_request",
+  "error:local_admin_required",
+  "error:not_found",
+  "error:token_expiry_too_long",
+  "error:too_many_scim_tokens",
+  "feature:saml-scim",
+  "kind:realm",
+  "priv:cluster.admin",
+  "setting:api_tokens",
+  "web:/settings/realms",
+]
+plans = [193]
+docs = [
+  "docs/guide/access.md#scim-프로비저닝",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/cluster.rs",
+  "crates/orbivisor-api/src/realms.rs",
+  "crates/orbivisor-api/src/scim.rs",
+  "crates/orbivisor-api/src/scim_tokens.rs",
+  "crates/orbivisor-api/src/users.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "web/src/accounts/create/load.ts",
+  "web/src/realms/RealmsPage.tsx",
+  "web/src/realms/ScimDialog.tsx",
+]
+tests = [
+  "crates/orbivisor-api/tests/scim.rs",
+  "crates/orbivisorctl/src/cli.rs",
+  "web/src/realms/RealmsPage.test.tsx",
+]
+
+[[capability]]
+id = "scim-provisioning"
+domain = "access"
+title = "SCIM 사용자와 그룹 프로비저닝"
+status = "verified"
+owns = [
+  "api:* /scim/v2/{realm}/Groups",
+  "api:* /scim/v2/{realm}/Groups/{id}",
+  "api:* /scim/v2/{realm}/ResourceTypes",
+  "api:* /scim/v2/{realm}/Schemas",
+  "api:* /scim/v2/{realm}/ServiceProviderConfig",
+  "api:* /scim/v2/{realm}/Users",
+  "api:* /scim/v2/{realm}/Users/{id}",
+  "api:* /scim/v2/{realm}/{*path}",
+  "kind:scim-group",
+]
+uses = [
+  "api:GET /auth/whoami",
+  "api:PUT /realms/{key}",
+  "error:not_provisioned",
+  "error:subject_mismatch",
+  "feature:saml-scim",
+  "kind:api-token",
+  "kind:realm",
+  "kind:session",
+  "kind:user",
+  "setting:audit",
+]
+plans = [193]
+docs = [
+  "docs/guide/access.md#scim-프로비저닝",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
+]
+code = [
+  "crates/orbivisor-api/src/auth.rs",
+  "crates/orbivisor-api/src/authz/mod.rs",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-api/src/janitor.rs",
+  "crates/orbivisor-api/src/realms.rs",
+  "crates/orbivisor-api/src/scim.rs",
+  "crates/orbivisor-api/src/scim_sync.rs",
+  "crates/orbivisor-api/src/users.rs",
+  "crates/orbivisor-types/src/auth.rs",
+  "crates/orbivisor-types/src/realm.rs",
+]
+tests = [
+  "crates/orbivisor-api/src/scim_sync.rs",
+  "crates/orbivisor-api/src/scim_tests.rs",
+  "crates/orbivisor-api/tests/scim.rs",
+  "crates/orbivisor-api/tests/two_nodes.rs",
 ]
 
 [[capability]]
@@ -11682,8 +11955,10 @@ uses = [
   "api:PUT /vms/{key}/ft",
   "feature:vm-ft",
   "priv:vm.migrate",
+  "kind:scim-group",
+  "api:* /scim/v2/*",
 ]
-plans = [62, 83, 101, 102, 151, 161, 171, 175, 177]
+plans = [62, 83, 101, 102, 151, 161, 171, 175, 177, 193]
 docs = [
   "docs/guide/folders.md#grant와-평가",
   "docs/guide/folders.md#404와-403-거르는-곳",
@@ -11691,6 +11966,7 @@ docs = [
   "docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md",
   "docs/superpowers/specs/2026-12-01-folder-workspace-design.md",
   "docs/guide/folders.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-types/src/authz_eval.rs",
@@ -11721,6 +11997,8 @@ tests = [
   "web/src/auth/permissions62.test.ts",
   "crates/orbivisor-api/src/authz_routes.rs",
   "crates/orbivisor-api/tests/ft_api.rs",
+  "crates/orbivisor-api/tests/scim.rs",
+  "crates/orbivisor-api/tests/two_nodes.rs",
 ]
 [[capability]]
 id = "user-groups"
@@ -11743,11 +12021,14 @@ uses = [
   "api:GET /principals",
   "api:GET /realms",
   "api:GET /users",
+  "feature:saml-scim",
+  "kind:scim-group",
 ]
-plans = [62]
+plans = [62, 193]
 docs = [
   "docs/guide/folders.md#그룹과-외부-그룹",
   "docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/auth.rs",
@@ -11779,6 +12060,10 @@ code = [
   "web/src/permissions",
   "web/src/permissions/SettingsPermissionsPage.tsx",
   "web/src/permissions/groupForm.ts",
+  "crates/orbivisor-api/src/scim_sync.rs",
+  "crates/orbivisor-api/src/users.rs",
+  "web/src/permissions/create/group.tsx",
+  "web/src/permissions/grants.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative_kinds_b.rs",
@@ -11786,6 +12071,10 @@ tests = [
   "crates/orbivisord/tests/permissions.rs",
   "web/src/accounts/UsersPage.test.tsx",
   "web/src/permissions/permissions.test.tsx",
+  "crates/orbivisor-api/src/scim_sync.rs",
+  "crates/orbivisor-types/src/authz.rs",
+  "crates/orbivisor-types/src/authz_eval.rs",
+  "crates/orbivisorctl/src/access.rs",
 ]
 
 [[capability]]
@@ -11859,10 +12148,11 @@ domain = "access"
 title = "감사 기록에 남는 것과 한 줄의 꼴"
 status = "verified"
 owns = []
-plans = [34, 73, 77, 83, 84, 90, 151, 161]
+plans = [34, 73, 77, 83, 84, 90, 151, 161, 193]
 docs = [
   "docs/guide/access.md#감사-로그",
   "docs/guide/access.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/ai/service.rs",
@@ -11901,6 +12191,9 @@ code = [
   "crates/orbivisor-api/src/ha.rs",
   "crates/orbivisor-api/src/janitor.rs",
   "crates/orbivisor-api/src/node_fence.rs",
+  "crates/orbivisor-api/src/diagnose.rs",
+  "crates/orbivisor-api/src/saml_login.rs",
+  "crates/orbivisor-api/src/scim.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/ai_chat.rs",
@@ -11931,7 +12224,10 @@ tests = [
   "crates/orbivisor-api/src/audit.rs",
   "crates/orbivisor-api/src/volumes.rs",
   "crates/orbivisor-api/tests/user_prefs.rs",
+  "crates/orbivisor-api/tests/saml_login.rs",
+  "crates/orbivisor-api/tests/scim.rs",
 ]
+uses = ["api:* /scim/v2/*", "api:POST /auth/saml/{realm}/acs"]
 
 [[capability]]
 id = "audit-chain"
@@ -12685,6 +12981,7 @@ owns = [
   "alert:not",
   "feature:rule-builder",
   "tf:orbivisor_alert_rule",
+  "alert:realm_credential_expiring",
 ]
 uses = [
   "alert:backup_job_failed",
@@ -12759,8 +13056,10 @@ uses = [
   "feature:memory-reclaim",
   "feature:usb-redirect",
   "alert:node_fc_port_down",
+  "feature:saml-scim",
+  "kind:realm",
 ]
-plans = [60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185, 187, 188, 189]
+plans = [60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185, 187, 188, 189, 193]
 docs = [
   "docs/guide/cluster.md#경보-규칙",
   "docs/guide/cluster.md#여러-조건-규칙조건-트리",
@@ -12768,6 +13067,7 @@ docs = [
   "docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md",
   "docs/guide/network.md#sdn-경보",
   "docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/mod.rs",
@@ -12788,6 +13088,7 @@ code = [
   "crates/orbivisor-cluster/src/types.rs",
   "crates/orbivisor-api/src/error.rs",
   "web/src/alerts/rules.ts",
+  "web/src/tasks/target.ts",
 ]
 tests = [
   "crates/orbivisor-api/tests/alerts.rs",
@@ -12850,13 +13151,15 @@ uses = [
   "feature:memory-reclaim",
   "feature:usb-redirect",
   "alert:node_fc_port_down",
+  "alert:realm_credential_expiring",
 ]
-plans = [82, 120, 178, 181, 182, 183, 184, 185, 187, 188, 189]
+plans = [82, 120, 178, 181, 182, 183, 184, 185, 187, 188, 189, 193]
 docs = [
   "docs/guide/cluster.md#여러-조건-규칙조건-트리",
   "docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md",
   "docs/guide/network.md#sdn-경보",
   "docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/preview.rs",
@@ -12877,6 +13180,7 @@ code = [
   "crates/orbivisor-types/src/alert/sdn.rs",
   "web/src/rules/RuleTree.tsx",
   "web/src/composer/useServerCheck.ts",
+  "crates/orbivisor-types/src/alert.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/alerts.rs",
@@ -12978,8 +13282,32 @@ uses = [
   "feature:usb-redirect",
   "alert:node_fc_port_down",
   "feature:fc-san",
+  "alert:realm_credential_expiring",
+  "feature:saml-scim",
 ]
-plans = [67, 75, 76, 79, 81, 82, 151, 170, 171, 172, 177, 178, 181, 182, 183, 184, 185, 187, 188, 189]
+plans = [
+  67,
+  75,
+  76,
+  79,
+  81,
+  82,
+  151,
+  170,
+  171,
+  172,
+  177,
+  178,
+  181,
+  182,
+  183,
+  184,
+  185,
+  187,
+  188,
+  189,
+  193,
+]
 docs = [
   "docs/guide/cluster.md#기본-안전-규칙",
   "docs/superpowers/specs/2026-11-30-reliability-evidence-design.md",
@@ -12987,6 +13315,7 @@ docs = [
   "docs/guide/cluster.md",
   "docs/guide/ft.md",
   "docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/engine.rs",
@@ -13598,6 +13927,8 @@ code = [
   "web/src/nodes/NodeDetailPage.tsx",
   "web/src/vms/VmDetailPage.tsx",
   "web/src/vms/VmLogs.tsx",
+  "crates/orbivisord/src/log_format.rs",
+  "crates/orbivisord/src/main.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/node_logs.rs",
@@ -13606,6 +13937,14 @@ tests = [
   "crates/orbivisord/tests/upgrade.rs",
   "web/src/nodeLogs/NodeLogsTab.test.tsx",
   "web/src/vms/VmLogs.test.tsx",
+  "crates/orbivisor-api/src/log_reads.rs",
+  "crates/orbivisor-api/src/vm_logs.rs",
+  "crates/orbivisor-driver/src/journal.rs",
+  "crates/orbivisor-driver/src/qemu/vm_log.rs",
+  "crates/orbivisor-qemu/src/cmdline.rs",
+  "crates/orbivisor-types/src/log_mask.rs",
+  "crates/orbivisor-types/src/logs.rs",
+  "crates/orbivisord/src/log_format.rs",
 ]
 
 [[capability]]
@@ -13699,6 +14038,7 @@ code = [
   "web/src/nodes/NodeHeader.tsx",
   "web/src/tasks/TaskDrawer.tsx",
   "web/src/vms/detail/VmHeader.tsx",
+  "web/src/tasks/taskLink.ts",
 ]
 tests = [
   "crates/orbivisor-api/src/diagnose.rs",
@@ -14149,14 +14489,16 @@ uses = [
   "kind:tls-certificate",
   "feature:memory-reclaim",
   "setting:memory_reclaim",
+  "kind:realm",
 ]
-plans = [73, 77, 102, 178, 184, 185, 188, 192]
+plans = [73, 77, 102, 178, 184, 185, 188, 192, 193]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
   "docs/superpowers/specs/2026-11-25-declarative-design.md",
   "docs/guide/access.md#선언형-적용과-설정-기록의-권한",
   "docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/declarative/mod.rs",
@@ -14181,6 +14523,7 @@ code = [
   "crates/orbivisor-api/src/declarative/kinds/load_balancer.rs",
   "crates/orbivisor-api/src/declarative/kinds/network.rs",
   "crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs",
+  "crates/orbivisor-api/src/declarative/kinds/realm.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -14222,13 +14565,15 @@ uses = [
   "feature:memory-reclaim",
   "setting:memory_reclaim",
   "setting:storage_balance",
+  "kind:realm",
 ]
-plans = [73, 82, 88, 177, 178, 181, 184, 185, 188, 192]
+plans = [73, 82, 88, 177, 178, 181, 184, 185, 188, 192, 193]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
   "docs/superpowers/specs/2026-11-25-declarative-design.md",
   "docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/alerts/mod.rs",
@@ -14326,12 +14671,14 @@ uses = [
   "feature:lb-tls",
   "feature:router-bgp",
   "kind:tls-certificate",
+  "kind:realm",
 ]
-plans = [73, 77, 88, 91, 102, 178, 181, 184, 185]
+plans = [73, 77, 88, 91, 102, 178, 181, 184, 185, 193]
 docs = [
   "docs/guide/declarative.md#매니페스트",
   "docs/guide/declarative.md#적용비교계획내보내기",
   "docs/superpowers/specs/2026-11-25-declarative-design.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/declarative/mod.rs",
@@ -14374,6 +14721,7 @@ code = [
   "crates/orbivisor-types/src/replication.rs",
   "crates/orbivisor-types/src/vm.rs",
   "crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs",
+  "crates/orbivisor-api/src/declarative/kinds/realm.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/declarative.rs",
@@ -14498,12 +14846,14 @@ uses = [
   "error:secret_target_changed",
   "feature:evpn-zone",
   "kind:port-mirror",
+  "kind:scim-group",
 ]
-plans = [73, 178, 181, 183, 184, 185]
+plans = [73, 178, 181, 183, 184, 185, 193]
 docs = [
   "docs/guide/declarative.md#설정-기록",
   "docs/guide/declarative.md#되돌리기",
   "docs/superpowers/specs/2026-11-25-declarative-design.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/history.rs",
@@ -14612,8 +14962,12 @@ uses = [
   "feature:lb-tls",
   "kind:load-balancer",
 ]
-plans = [73, 178]
-docs = ["docs/guide/cluster.md#api-인증서acme", "docs/superpowers/specs/2026-11-25-declarative-design.md"]
+plans = [73, 178, 197]
+docs = [
+  "docs/guide/cluster.md#api-인증서acme",
+  "docs/superpowers/specs/2026-11-25-declarative-design.md",
+  "docs/superpowers/specs/2026-12-30-plan197-witness-handover-design.md",
+]
 code = [
   "crates/orbivisor-api/src/acme/api.rs",
   "crates/orbivisor-api/src/acme/ari.rs",
@@ -14669,6 +15023,7 @@ tests = [
   "web/src/certs/CertificatesPage.test.tsx",
   "web/src/certs/create/requests.test.ts",
   "crates/orbivisor-api/tests/lb_tls.rs",
+  "crates/orbivisor-types/src/alert.rs",
 ]
 
 [[capability]]
@@ -15009,6 +15364,7 @@ tests = [
   "crates/orbivisor-api/tests/ai_diagnose_tools.rs",
   "crates/orbivisor-api/tests/ai_settings.rs",
   "crates/orbivisor-api/tests/ai_tools.rs",
+  "crates/orbivisor-api/src/ai/tools/project.rs",
 ]
 
 
@@ -16847,11 +17203,13 @@ uses = [
   "error:audit_not_ready",
   "error:cluster_upgrading",
   "feature:audit-chain",
+  "api:* /scim/v2/*",
 ]
-plans = [151]
+plans = [151, 193]
 docs = [
   "docs/guide/access.md",
   "docs/superpowers/plans/2026-12-24-plan151-audit-hardening.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/audit.rs",
@@ -16866,6 +17224,7 @@ code = [
   "crates/orbivisorctl/src/cli.rs",
   "web/src/settings/AuditSection.tsx",
   "web/src/settings/SettingsPage.tsx",
+  "crates/orbivisor-api/src/scim.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/audit.rs",
@@ -17137,11 +17496,13 @@ uses = [
   "cli:cluster upgrade preview",
   "cli:cluster upgrade start",
   "error:rollback_not_older",
+  "kind:scim-group",
 ]
-plans = [179]
+plans = [179, 193]
 docs = [
   "docs/guide/patching.md#되돌리기",
   "docs/superpowers/specs/2026-12-28-plan179-upgrade-rollback-design.md",
+  "docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md",
 ]
 code = [
   "crates/orbivisor-api/src/cluster_upgrades/mod.rs",
@@ -17157,11 +17518,16 @@ code = [
   "crates/orbivisord/src/rollback_local.rs",
   "crates/orbivisorctl/src/upgrade.rs",
   "web/src/settings/RollbackDialog.tsx",
+  "crates/orbivisor-api/src/authz_routes.rs",
+  "crates/orbivisor-cluster/src/cluster.rs",
+  "crates/orbivisor-types/src/node.rs",
+  "crates/orbivisord/src/member.rs",
 ]
 tests = [
   "crates/orbivisor-api/tests/update_bundles.rs",
   "crates/orbivisord/tests/upgrade.rs",
   "web/src/settings/ClusterUpgradeSection.test.tsx",
+  "crates/orbivisord/src/check_state.rs",
 ]
 
 [[capability]]

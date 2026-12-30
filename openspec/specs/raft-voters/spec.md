@@ -1,11 +1,11 @@
 # raft-voters
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 cluster · 계보 계획 22, 47, 48, 111, 142 · 안내서 `docs/guide/cluster.md#대규모-클러스터`
+> 기준 main `369fe894` (2026-12-30) · 도메인 cluster · 계보 계획 22, 47, 48, 111, 142, 197 · 안내서 `docs/guide/cluster.md#대규모-클러스터`, `docs/guide/ha.md#위트니스-노드`
 
 ## Purpose
 
 클러스터의 쓰기 확정과 리더 선거는 투표 멤버의 과반만 기다린다. 이 capability는 투표 멤버를 몇으로 둘지 정하는 설정 `voters`, 그 수에 맞춰
-노드를 올리고 내리는 리더의 일, 투표만 하는 위트니스, Raft 밖에서 투표 멤버를 따르는 관찰 노드, 과반을 영영 잃었을 때 남은 노드 하나로
+노드를 올리고 내리는 리더의 일, 위트니스가 빠진 기록을 넘기는 절차, Raft 밖에서 투표 멤버를 따르는 관찰 노드, 과반을 영영 잃었을 때 남은 노드 하나로
 되살리는 명령을 다룬다. 장애를 견디는 수와 쓰기 속도를 고르는 운영자와, 노드 수가 많은 클러스터를 운영하는 사람이 쓴다.
 
 ## Requirements
@@ -175,9 +175,9 @@ API는 요청을 받은 노드의 빌드보다 낮은 판이거나 판을 적지
 - **WHEN** 위트니스가 learner로 들어와 따라잡는다
 - **THEN** 위트니스를 올린 뒤 리더가 아닌 일반 노드 하나를 learner로 내린다
 
-### Requirement: 위트니스는 투표하지만 리더가 되지 않는다
+### Requirement: 위트니스는 뒤처진 투표 멤버의 요청을 거절하고 리더 소식이 끊겼을 때만 선거에 나선다
 
-위트니스는 투표에는 답하되 스스로 후보로 나서지 않아야 한다(SHALL).
+위트니스는 자동 선거를 끄고, 자기보다 마지막 로그 번호(`last_log_id`)가 뒤진 투표 멤버의 투표 요청을 거절한 뒤 리더나 표를 준 후보의 새 소식이 없을 때만 빠진 기록을 넘기려고 선거에 나서야 한다(SHALL).
 
 #### Scenario: 위트니스만 남았다
 
@@ -188,9 +188,75 @@ API는 요청을 받은 노드의 빌드보다 낮은 판이거나 판을 적지
 
 #### Scenario: 일반 노드 둘과 위트니스
 
-- **GIVEN** 투표 멤버가 일반 노드 둘과 위트니스 하나다
+- **GIVEN** 투표 멤버가 일반 노드 둘과 위트니스 하나이고 일반 노드 둘의 기록이 같다
 - **WHEN** 리더인 일반 노드가 꺼진다
 - **THEN** 남은 일반 노드가 위트니스의 표를 받아 리더가 되고 쓰기가 이어진다
+
+#### Scenario: 리더와 뒤처진 노드 사이만 끊겼다
+
+- **GIVEN** 리더 1이 기록을 위트니스 3에만 복제했다
+- **WHEN** 2가 표를 거듭 청해도 3이 1의 하트비트를 계속 받는다
+- **THEN** 3은 마지막 소식을 받은 때부터 선거 제한 시간의 최댓값인 2초가 지난 뒤 새 소식을 확인하고 선거에 나서지 않는다
+- **AND** 1의 임기가 그대로다
+
+#### Scenario: 기록을 가진 리더가 멈췄다
+
+- **GIVEN** 리더 1과 위트니스 3만 새 볼륨을 기록했고 1이 멈췄다
+- **WHEN** 3이 기록이 짧은 투표 멤버 2의 요청을 거절하고 마지막 소식부터 2초 동안 새 소식이 없다
+- **THEN** 3은 선거를 한 번에 최대 300ms씩 기다리며 최대 5회 시도하고 새 임기의 리더가 정해지면 멈춘다
+- **AND** 3이 이기면 Raft 복제로 2에 빠진 볼륨 기록을 넘긴다
+- **AND** 마지막 소식의 시각이 없으면 2초를 기다리지 않는다. 그 시각을 조회하다 오류가 나면 선거에 나서지 않는다
+
+#### Scenario: 투표 요청을 보낸 노드가 투표 멤버가 아니다
+
+- **WHEN** 위트니스 3이 뒤처진 learner 4의 투표 요청을 거절한다
+- **THEN** 이 요청 때문에 3이 선거에 나서지 않는다
+
+### Requirement: 위트니스 리더는 기록을 더 쓰지 않고 인계를 기다린다
+
+위트니스 리더는 리스 갱신과 읽기 확인만 처리하되 일반 투표 멤버가 따라잡은 뒤에도 리더로 남으면 그 처리와 하트비트를 잠시 멈춰 일반 선거로 이어받을 수 있게 해야 한다(SHALL).
+
+#### Scenario: 기록을 넘기는 중에 멤버 변경을 청한다
+
+- **WHEN** 위트니스 리더 3에 `AddVoter`나 `Write`가 온다
+- **THEN** `leader_id`와 `leader_addr`가 모두 없는 `NotLeader`로 돌려보낸다
+- **AND** 하트비트를 보내는 동안 `RenewLease`, `RenewVip`, `ReadIndex`는 각각의 확인 절차를 거친다
+
+#### Scenario: 먼저 이어받지 못하는 옛 판의 노드
+
+- **GIVEN** 2의 복제 위치가 위트니스 리더 3의 마지막 로그 인덱스까지 왔고 2는 스스로 인계를 시작할 줄 모른다
+- **WHEN** 일반 투표 멤버가 따라잡은 상태로 1.5초 이상 3이 리더로 남는다
+- **THEN** 3은 하트비트를 끄고 리스 갱신과 읽기 확인도 `NotLeader`로 거절해 2가 보통 선거로 이어받을 수 있게 한다
+- **AND** 3이 리더에서 물러나거나 12초가 지나면 중단을 풀고, 여전히 리더이면 다시 하트비트를 보낸다
+
+#### Scenario: 위트니스 리더가 다시 시작한다
+
+- **WHEN** 3이 리더인 채로 다시 시작하고 옛 판처럼 동작하는 2가 남아 있다
+- **THEN** 2가 리더가 되고 1과 3만 받았던 볼륨을 2에서 읽을 수 있다
+
+### Requirement: 일반 투표 멤버는 위트니스의 현 임기 기록을 적용한 뒤 차례로 이어받는다
+
+일반 노드는 선거가 허용된 팔로워이고 위트니스가 리더인 현 임기의 기록을 적용했으면 자기 차례가 된 뒤 새 소식을 확인하고 선거에 나서야 한다(SHALL).
+
+#### Scenario: 일반 노드 한 대가 따라잡았다
+
+- **GIVEN** 2가 `spec.witness = true`인 리더 3의 현 임기 기록을 적용했다
+- **WHEN** 200ms 간격으로 확인하다가 3의 새 소식을 받는다
+- **THEN** 2가 선거에 나서고 한 번에 최대 300ms씩 최대 10회 안에서 새 임기 리더가 정해지면 시도를 멈춘다
+- **AND** 2가 리더가 되면 먼저 확정한 볼륨이 있고 새 볼륨 쓰기가 3까지 복제된다
+
+#### Scenario: 투표 멤버가 다섯이다
+
+- **GIVEN** 투표 멤버 1·2·3·4·5 중 리더 1과 3이 멈췄고 위트니스 5가 2와 4에 기록을 넘긴다
+- **WHEN** 2와 4가 이어받을 준비를 한다
+- **THEN** 마지막으로 본 일반 리더 1과 위트니스를 빼고 자기보다 id가 작은 투표 멤버마다 500ms씩 늦춘다
+- **AND** 2는 추가 대기 없이, 4는 2와 3을 세어 1초 뒤부터 새 소식이 오면 나설 수 있고 일반 노드가 리더가 된다
+
+#### Scenario: 다시 켜진 노드에 예전 리더가 남았다
+
+- **WHEN** 2에 위트니스 3이 리더로 남아 있지만 준비 뒤 새 소식이 없다
+- **THEN** 2는 인계 선거를 시작하지 않는다
+- **AND** learner이거나 `elect_held`로 선거를 보류한 노드도 인계 선거에 나서지 않는다
 
 ### Requirement: 위트니스는 QEMU와 API 없이 돈다
 
@@ -575,7 +641,9 @@ Raft 구성원으로 도는 투표하지 않는 노드는 적용이 30초 동안
 | 새 리더는 처음 10초 동안 줄이지 않는다 | `crates/orbivisor-cluster/src/voters.rs::tick` `crates/orbivisor-cluster/src/voters.rs::pick` | `crates/orbivisor-cluster/src/voters.rs::a_new_leader_does_not_demote_a_live_voter_on_stale_health` `crates/orbivisor-cluster/tests/voters.rs::a_new_leader_does_not_demote_live_voters_while_dead_ones_look_healthy` | 시험 |
 | 오프라인 투표 멤버는 대신할 learner가 있을 때만 바꾼다 | `crates/orbivisor-cluster/src/voters.rs::pick` | `crates/orbivisor-cluster/src/voters.rs::six_nodes_replace_a_dead_voter_in_one_change` `crates/orbivisor-cluster/src/voters.rs::an_offline_voter_is_replaced_by_a_learner_in_one_change` `crates/orbivisor-cluster/tests/voters.rs::an_offline_voter_without_a_replacement_stays_a_voter` | 시험 |
 | 위트니스는 늘 투표 멤버이고 상한에 센다 | `crates/orbivisor-cluster/src/voters.rs::pick` | `crates/orbivisor-cluster/src/voters.rs::witnesses_are_always_voters_and_count_toward_the_limit` | 시험 |
-| 위트니스는 투표하지만 리더가 되지 않는다 | `crates/orbivisord/src/member.rs::raft_config` | `crates/orbivisor-cluster/tests/witness.rs::witnesses_never_become_leader` `crates/orbivisor-cluster/tests/witness.rs::the_other_node_takes_over_when_the_leader_stops` `crates/orbivisord/src/member.rs::a_witness_does_not_stand_for_election` | 시험 |
+| 위트니스는 뒤처진 투표 멤버의 요청을 거절하고 리더 소식이 끊겼을 때만 선거에 나선다 | `crates/orbivisord/src/member.rs::raft_config` `crates/orbivisor-peer/src/server.rs::vote` `crates/orbivisor-cluster/src/cluster.rs::vote` `crates/orbivisor-cluster/src/bridge.rs::run_witness` `crates/orbivisor-cluster/src/bridge.rs::leader_is_gone` `crates/orbivisor-cluster/src/bridge.rs::stand` | `crates/orbivisor-cluster/tests/witness.rs::a_witness_stays_down_while_the_leader_is_alive` `crates/orbivisor-cluster/tests/witness.rs::a_witness_hands_over_records_only_it_has` `crates/orbivisor-cluster/tests/witness.rs::witnesses_never_become_leader` `crates/orbivisor-cluster/tests/witness.rs::the_other_node_takes_over_when_the_leader_stops` `crates/orbivisord/src/member.rs::a_witness_does_not_stand_for_election` | 시험 |
+| 위트니스 리더는 기록을 더 쓰지 않고 인계를 기다린다 | `crates/orbivisor-cluster/src/leader.rs::execute` `crates/orbivisor-cluster/src/bridge.rs::run_witness` | `crates/orbivisor-cluster/tests/witness.rs::a_witness_makes_an_older_node_take_over` `crates/orbivisor-cluster/tests/witness.rs::a_witness_restarted_while_leading_hands_over` | 시험 |
+| 일반 투표 멤버는 위트니스의 현 임기 기록을 적용한 뒤 차례로 이어받는다 | `crates/orbivisor-cluster/src/bridge.rs::run_member` `crates/orbivisor-cluster/src/bridge.rs::stand` `crates/orbivisor-cluster/src/cluster.rs::set_elect` | `crates/orbivisor-cluster/tests/witness.rs::a_witness_hands_over_records_only_it_has` `crates/orbivisor-cluster/tests/witness.rs::a_witness_hands_over_to_one_of_several_nodes` | 시험 |
 | 위트니스는 QEMU와 API 없이 돈다 | `crates/orbivisord/src/member.rs::start_witness` `crates/orbivisord/src/bootstrap.rs::register_witness` | `crates/orbivisord/tests/cluster.rs::a_witness_votes_but_never_leads_or_runs_vms` `crates/orbivisord/src/bootstrap.rs::witness_registration_records_only_the_role_and_architecture` | 시험 |
 | 모든 멤버가 `voter-limit`를 알릴 때만 리더가 투표 멤버를 고른다 | `crates/orbivisor-cluster/src/voters.rs::blocking_members` `crates/orbivisor-cluster/src/voters.rs::tick` | `crates/orbivisor-cluster/tests/voters.rs::seven_nodes_keep_five_voters_spread_over_zones` `crates/orbivisor-cluster/tests/voters.rs::a_learner_that_never_registered_does_not_stop_the_keeper` | 시험 |
 | 노드는 리더가 고르지 않을 때만 스스로 승격을 요청한다 | `crates/orbivisord/src/member.rs::picks_voters` `crates/orbivisord/src/member.rs::promote_until_voter` `crates/orbivisord/src/member.rs::leader_picks_voters_after_join` `crates/orbivisor-cluster/src/voters.rs::leader_manages_voters` | `crates/orbivisord/src/member.rs::a_joining_node_follows_the_keepers_rule` | 시험 |
@@ -596,8 +664,11 @@ Raft 구성원으로 도는 투표하지 않는 노드는 적용이 30초 동안
 
 ## 확인 메모
 
+- **투표 경로** — `crates/orbivisor-peer/src/server.rs`와 시험용 `crates/orbivisor-cluster/src/memnet.rs` 모두 수신 노드의 투표 처리를 거친다.
+
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-02-ha-fencing-witness-design.md` 2절과 계획 22가 위트니스를 만들었다.
+  - 계획 197의 설계 `docs/superpowers/specs/2026-12-30-plan197-witness-handover-design.md`가 위트니스에만 남은 기록을 넘길 때의 예외를 더했다. `docs/guide/ha.md`의 소요 시간은 예시이며, 옛 판 시험은 일반 노드에서 `LeaderBridge`를 멈춰 대신했다.
   - 설계 `docs/superpowers/specs/2026-11-11-availability-scale-design.md` 5절과 계획 47이 상한 `voters`와 리더의 승격·강등을, 6절과 계획 48이 관찰
     노드를 만들었다. 구현하며 달라진 것은 같은 문서 14절(계획 47)과 15절(계획 48)에 있다. 두 계획의 본문은 통독하지 않았다.
   - 계획 111-4가 `orbivisord recover-quorum`을, 2026-12-21의 변경이 홀수 규칙과 기능 `single-voter`를, 계획 142가 상한 1을 빼고 정족수 미리보기를
@@ -639,6 +710,8 @@ Raft 구성원으로 도는 투표하지 않는 노드는 적용이 30초 동안
   - 한 번에 하나씩…: 실제 간격 1초와 3초(통합 시험은 더 짧은 설정값을 쓴다). 10초·30초·2초 문턱도 다른 요구사항에서 같다.
   - 모자라면…: 로그 64개 문턱.
   - 새 리더는…: 관찰 노드 쪽을 옮기지 않는 것은 순수 셈의 시험만 있다.
+  - 위트니스 인계 시험은 당선 결과와 기록 보존을 확인한다. 투표 멤버가 아닌 요청, 2초·200ms·300ms와 시도 횟수, 500ms씩 순서를 늦추는 셈, 새 소식과 선거 보류 조건은 코드로만 확인했다.
+  - 위트니스 리더가 거절하는 요청은 `AddVoter`만 직접 시험한다. `Write`, 리더 주소·id 생략, 리스·VIP·읽기 확인을 받거나 거절하는 시점, 1.5초·12초 경계는 직접 단언하지 않는다.
   - 위트니스는 QEMU와 API 없이 돈다: Task·스토리지 서비스를 띄우지 않는 것.
   - 모든 멤버가…: 임기마다 한 번인 경고 로그.
   - 노드는 리더가 고르지 않을 때만…: 다시 시도하는 간격, "처음 합류한 노드"의 10초 기다림, "위트니스"(시험은 판단 함수만 본다).

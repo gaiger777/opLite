@@ -1,11 +1,11 @@
 # user-groups
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 access · 계보 계획 62 · 안내서 `docs/guide/folders.md#그룹과-외부-그룹`
+> 기준 main `369fe894` (2026-12-30) · 도메인 access · 계보 계획 62, 193 · 안내서 `docs/guide/folders.md#그룹과-외부-그룹`
 
 ## Purpose
 
 로컬 그룹은 권한을 한 번에 줄 사용자의 묶음이다. 클러스터 관리자가 로컬·외부 사용자를 구성원으로 넣거나 인증 영역의 디렉터리
-그룹(LDAP 그룹 DN, OIDC 그룹 값)을 이어 두면, grant는 외부 그룹 이름 대신 늘 이 그룹을 가리킨다. 디렉터리의 그룹 이름이 바뀌어도 고칠 곳은
+그룹(LDAP 그룹 DN, OIDC·SAML 그룹 값, SCIM 그룹 이름이나 외부 id)을 이어 두면, grant는 외부 그룹 이름 대신 늘 이 그룹을 가리킨다. 디렉터리의 그룹 이름이 바뀌어도 고칠 곳은
 그룹 하나다.
 
 ## Requirements
@@ -186,7 +186,7 @@ API는 사용자·폴더·VM·네트워크·스토리지 풀·라우터·유동 
 
 ### Requirement: 외부 사용자는 같은 영역에 이은 디렉터리 그룹으로 든다
 
-API는 사용자의 id가 그룹의 `members`에 있거나, 사용자의 영역과 `realm`이 같은 `external` 항목 가운데 `group`이 사용자의 `external_groups` 값 하나와 앞뒤 공백과 ASCII
+API는 활성 사용자의 id가 그룹의 `members`에 있거나, 사용자의 영역과 `realm`이 같은 `external` 항목 가운데 `group`이 사용자의 `external_groups` 값 하나와 앞뒤 공백과 ASCII
 대소문자를 무시하고 같으면 그 사용자를 그룹의 구성원으로 보아야 한다(SHALL).
 
 #### Scenario: 대소문자와 공백만 다르다
@@ -212,9 +212,16 @@ API는 사용자의 id가 그룹의 `members`에 있거나, 사용자의 영역�
 - **WHEN** 영역이 없는 로컬 사용자의 권한을 본다
 - **THEN** `external`은 보지 않고 `members`에 있을 때만 구성원이다
 
+#### Scenario: SCIM 그룹 외부 id를 연결한다
+
+- **GIVEN** 로컬 그룹의 `external`이 영역 `corp`와 그룹 값 `id-ops`를 가리킨다
+- **WHEN** 이 영역의 활성 사용자를 `displayName=Ops`, `externalId=ID-OPS`인 SCIM 그룹에 넣고 변경을 적용한다
+- **THEN** `external_groups`에 두 값이 함께 들어가 다시 로그인하지 않아도 로컬 그룹의 grant가 적용된다
+- **AND** IdP에서 사용자를 비활성화하면 권한 색인에서 빠져 이 grant를 쓸 수 없다
+
 #### Scenario: 디렉터리에서만 바뀌었다
 
-- **GIVEN** `dave@corp`가 이은 디렉터리 그룹으로 `team-a`에 들어 있다
+- **GIVEN** LDAP 사용자 `dave@corp`가 이은 디렉터리 그룹으로 `team-a`에 들어 있다
 - **WHEN** 디렉터리에서 dave를 그 그룹에서 뺐지만 dave가 다시 로그인하지 않았다
 - **THEN** 저장된 `external_groups`로 판단하므로 여전히 `team-a`의 구성원이다
 
@@ -437,7 +444,7 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
 | 바꾸기는 레이블과 스펙을 통째로 바꾸고 준 리비전을 지킨다 | `crates/orbivisor-api/src/permissions.rs::update_group` `crates/orbivisor-api/src/permissions.rs::delete_group` `crates/orbivisor-api/src/resources.rs::CreateRequest` `crates/orbivisor-api/src/resources.rs::UpdateRequest` `crates/orbivisor-api/src/resources.rs::null_as_empty` `crates/orbivisor-api/src/resources.rs::if_match` | — | 코드 |
 | grant가 가리키는 그룹은 지울 수 없다 | `crates/orbivisor-api/src/permissions.rs::delete_group` | — | 코드 |
 | 그룹에 남은 지운 사용자는 자원을 지운 직후와 60초마다 뺀다 | `crates/orbivisor-api/src/permissions.rs::drop_orphans` `crates/orbivisor-api/src/janitor.rs::GRANT_SWEEP_EVERY` `crates/orbivisor-api/src/users.rs::delete_user` `crates/orbivisor-api/src/vms.rs::delete_vm` `crates/orbivisor-api/src/folders.rs::delete_folder` `crates/orbivisor-api/src/resources.rs::delete_network` `crates/orbivisor-api/src/resources.rs::delete_pool` `crates/orbivisor-api/src/routing.rs::delete_router` `crates/orbivisor-api/src/routing.rs::delete_floating_ip` `crates/orbivisor-api/src/load_balancers.rs::delete_load_balancer` `crates/orbivisor-api/src/network_migrations.rs::delete_network_migration` | — | 코드 |
-| 외부 사용자는 같은 영역에 이은 디렉터리 그룹으로 든다 | `crates/orbivisor-types/src/authz_eval.rs::groups_of` `crates/orbivisor-types/src/realm.rs::same_group` `crates/orbivisor-api/src/realms.rs::delete_realm` `crates/orbivisor-api/src/auth.rs::realm_exists` | `crates/orbivisor-types/src/authz_eval.rs::group_grants_reach_members_and_external_users` `crates/orbivisor-api/tests/permissions.rs::external_groups_join_local_groups` | 시험 |
+| 외부 사용자는 같은 영역에 이은 디렉터리 그룹으로 든다 | `crates/orbivisor-types/src/authz_eval.rs::groups_of` `crates/orbivisor-types/src/realm.rs::same_group` `crates/orbivisor-api/src/realms.rs::delete_realm` `crates/orbivisor-api/src/auth.rs::realm_exists` `crates/orbivisor-api/src/scim_sync.rs::settle` `crates/orbivisor-api/src/scim_sync.rs::derive` `crates/orbivisor-api/src/authz/mod.rs::load` | `crates/orbivisor-types/src/authz_eval.rs::group_grants_reach_members_and_external_users` `crates/orbivisor-api/tests/permissions.rs::external_groups_join_local_groups` `crates/orbivisor-api/src/scim_sync.rs::role_and_groups_follow_the_membership` | 시험 |
 | 구성원이 바뀌면 다시 로그인하지 않아도 반영된다 | `crates/orbivisor-api/src/authz/mod.rs::bumps` `crates/orbivisor-api/src/authz/mod.rs::generation` `crates/orbivisor-api/src/authz/mod.rs::load` | `crates/orbivisor-api/tests/permissions.rs::external_groups_join_local_groups` | 시험 |
 | CLI는 준 것만 바꿔 보낸다 | `crates/orbivisorctl/src/access.rs::group` `crates/orbivisorctl/src/access.rs::GroupCmd` `crates/orbivisorctl/src/access.rs::parse_external` `crates/orbivisorctl/src/access.rs::same_external` `crates/orbivisorctl/src/access.rs::user_id` | `crates/orbivisord/tests/permissions.rs::folder_grants_quotas_scoped_tokens_and_two_factor_on_one_node` `crates/orbivisorctl/src/access.rs::parses_items_targets_and_externals` | 시험 |
 | CLI 목록은 구성원의 이름과 이은 외부 그룹을 보인다 | `crates/orbivisorctl/src/access.rs::group` `crates/orbivisorctl/src/access.rs::find` | — | 코드 |
@@ -451,6 +458,7 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
 ## 확인 메모
 
 - **계보**:
+  - 계획 193 설계 `docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md`에서 SCIM 그룹의 표시 이름과 외부 id를 로컬 그룹에 연결하는 방법을 다룬다.
   - 설계 `docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md` §6.4와 계획 62(`docs/superpowers/plans/2026-11-18-plan62-folders.md`)가 로컬
     그룹, 외부 그룹 연결, 사용자의 `external_groups`를 만들었다. 설계에 없던 409 `group_in_use`와 `description`은 구현하며 더했다.
   - 같은 계획의 리뷰 2가 지운 사용자의 구성원 자리 정리, 이미 들어 있던 지운 사용자를 오류 없이 빼는 것, 웹이 지운 영역의 연결과 1024자를 막는 것을 더했다.
@@ -463,6 +471,7 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
     (`crates/orbivisor-types/src/authz.rs::GroupSpec::validate`, `web/src/permissions/groupForm.ts::checkGroup`).
 - **시험 범위** `web/src/permissions/permissions.test.tsx`의 그룹 수정 시험은 `If-Match`와 충돌 응답을 확인하지 않는다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - SCIM 그룹의 외부 id를 통한 로컬 그룹 권한까지 한 번에 단언하는 시험은 찾지 못했다.
   - 그룹은 클러스터 관리자만 보고 바꾼다: 시험은 목록의 403만 본다. 조회·만들기·바꾸기·지우기의 403과 404 `not_found`는 코드로 확인했다.
   - 모든 노드가 `folders`를 알릴 때만 만들고 바꾼다: "섞인 판에서 바꾸고 지운다".
   - 외부 그룹 연결은 영역 이름과 1~1024바이트의 그룹 값이다: 시험은 검증 함수의 결과만 보고 API의 400은 보지 않는다.
@@ -478,6 +487,7 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
   - 웹은 틀린 이름과 연결을 보내지 않는다: "틀린 이름", "영역 목록을 읽지 못했다".
 - **Terraform**: 공급자에 그룹 자원이 없다(grant와 역할 자원은 있다). 그룹은 API·CLI·웹·선언형으로만 만든다.
 - **다루지 않는 것**:
+  - SAML 로그인은 `saml-sso`, SCIM 그룹과 사용자별 소속은 `scim-provisioning`에서 다룬다.
   - 그룹에 grant를 주고 빼기, 그룹 찾기 `GET /principals`, 주체나 대상이 없어진 grant의 정리(구성원 정리와 같은 때에 돈다) — `permissions`
   - 유효 권한의 계산과 근거, 권한을 바꾼 뒤 다음 요청부터 반영되는 공통 규칙 — `effective-permissions`
   - 영역, LDAP 로그인, 로그인 때 본 그룹 값을 다듬어 사용자의 `external_groups`에 적는 것, 그룹 값에서 전역 역할을 정하는 매핑 — `auth-realms`
