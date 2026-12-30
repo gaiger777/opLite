@@ -687,6 +687,7 @@ async fn sweep_stops_a_source_qemu_committed_elsewhere() {
     let spec = VmRuntimeSpec {
         tpm_key: None,
         gpus: Vec::new(),
+        shares: vec![],
         guest_os: None,
         scsi_controller: false,
         id: vm.id,
@@ -762,6 +763,7 @@ async fn sweep_stops_a_source_qemu_of_a_deleted_vm() {
     let spec = VmRuntimeSpec {
         tpm_key: None,
         gpus: Vec::new(),
+        shares: vec![],
         guest_os: None,
         scsi_controller: false,
         id: Uuid::now_v7(),

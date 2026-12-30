@@ -575,6 +575,14 @@
       "cause": "An FC port of this node that had a link has been down for more than 1 minute: the cable or SFP module was removed, the switch port is down, or the HBA failed. Disks keep working if another path is left.",
       "fix": "Check the cable, the SFP module and the switch port of the WWPN in the alert. The alert clears when the link returns. If the port is no longer used, mute the alert for this node."
     },
+    "share_nearly_full": {
+      "cause": "A shared folder uses more than 90% of its size limit. When it reaches the limit, the attached VMs can no longer write files.",
+      "fix": "Raise the size limit under Storage › Shared folders, or delete files you do not need in a guest. Files kept by snapshots use space too, so deleting old snapshots can free some."
+    },
+    "share_failed": {
+      "cause": "The service on the node that serves a shared folder of a running VM stopped. The VM keeps running, but access to files in that folder hangs or fails in the guest.",
+      "fix": "Find the stopped shared folder on the Hardware tab of the VM, then power the VM off and on. A restart inside the guest does not help. If it happens again, check the opl-fs service errors in the node logs."
+    },
     "usb_disconnected": {
       "cause": "A USB device of a running VM has not been connected for more than 5 minutes: the device was unplugged, the node it is plugged into stopped, or the network between the nodes failed. The VM keeps running but cannot use the device.",
       "fix": "Read the state and the reason under USB devices of the VM. Plug the device back into its node or start that node; it connects again by itself and the alert clears. If you moved the device to another node, remove it from the VM and add it again."

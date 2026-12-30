@@ -52,6 +52,7 @@ mod san;
 mod sdn;
 mod secrets;
 mod security;
+mod share;
 mod simulate;
 mod state_backup;
 mod storage_balance;

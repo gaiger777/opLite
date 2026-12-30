@@ -634,6 +634,9 @@ fn expected_spec(local: &VmSpec, got: &VmSpec) -> VmSpec {
     if got.usb.is_empty() {
         spec.usb.clear();
     }
+    if got.shares.is_empty() {
+        spec.shares.clear();
+    }
     if got.cpu.max_vcpus.is_none() && got.max_memory_mib.is_none() {
         spec.cpu.max_vcpus = None;
         spec.max_memory_mib = None;

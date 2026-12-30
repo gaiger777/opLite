@@ -33,6 +33,7 @@ use orbivisor_types::node::{
 };
 use orbivisor_types::numa::HostResources;
 use orbivisor_types::resource::Resource;
+use orbivisor_types::share::NodeShares;
 use orbivisor_types::storage::{IscsiTarget, PoolBackend, StoragePool, StoragePoolSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
 use tokio::sync::oneshot;
@@ -73,6 +74,8 @@ const LOCKDOWN_EVERY: u32 = 12;
 const SECURITY_EVERY: u32 = 60;
 /// 컨테이너를 켤 수 있는지 다시 보는 회차
 const CONTAINERS_EVERY: u32 = 12;
+/// 공유 폴더를 쓸 수 있는지 다시 보는 회차(virtiofsd를 설치하면 다시 시작하지 않아도 보이게)
+const SHARES_EVERY: u32 = 12;
 /// TPM quote 하나(AK 읽기·만들기, 신원 읽기·비밀 풀기 포함)의 시간 한도(계획 105 §3.2 — 리더는 2분을 기다린다)
 const ATTEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// quote가 실패한 뒤 다시 하기까지의 회차 수(60초 — 리더는 challenge에 2분을 기다린다)
@@ -102,6 +105,8 @@ pub struct CheckerConfig {
     pub confidential: Option<orbivisor_types::cvm::NodeConfidential>,
     /// 컨테이너를 켤 수 있는지 살피기(계획 175, Linux). None이면 하지 않고 `NodeStatus.containers`를 건드리지 않는다.
     pub containers: Option<ProbeEnv>,
+    /// 공유 폴더가 있는 VM을 켤 수 있는지 살핀다(계획 194, Linux). 거짓이면 `NodeStatus.shares`를 건드리지 않는다.
+    pub shares: bool,
     /// tap에 tc 속도 제한을 걸 수 있는지(계획 67 §8.2). 모든 노드가 `sdn-services`를 알 때만 `NodeStatus.qos`에 쓴다
     /// (다르면 다시 쓴다). None이면 건드리지 않는다.
     pub qos: Option<bool>,
@@ -249,6 +254,8 @@ pub struct State {
     security: Option<SecurityWatch>,
     /// 컨테이너를 켤 수 있는지 살피기(계획 175). 없으면 하지 않는다.
     containers: Option<ContainerWatch>,
+    /// 공유 폴더 살피기(계획 194). 없으면 하지 않는다.
+    shares: Option<ShareWatch>,
     /// 리더의 challenge에 TPM quote로 답하기(계획 105). 없으면 하지 않는다.
     attest: Option<AttestWatch>,
     /// 실행 파일 감시(계획 170). 없으면 하지 않는다.
@@ -388,6 +395,24 @@ impl ContainerWatch {
         self.task = Some(tokio::spawn(async move {
             orbivisor_driver::container::probe(&env).await
         }));
+    }
+}
+
+/// 공유 폴더가 있는 VM을 켤 수 있는지를 [`SHARES_EVERY`] 회차마다 본다.
+#[derive(Default)]
+pub struct ShareWatch {
+    wait: u32,
+    report: Option<NodeShares>,
+}
+
+impl ShareWatch {
+    async fn poll(&mut self) {
+        if self.wait > 0 {
+            self.wait -= 1;
+            return;
+        }
+        self.wait = SHARES_EVERY - 1;
+        self.report = Some(orbivisor_driver::virtiofs::supported().await.into());
     }
 }
 
@@ -604,6 +629,7 @@ impl State {
         let lockdown = config.lockdown.clone().map(LockdownWatch::new);
         let security = config.security.clone().map(SecurityWatch::new);
         let containers = config.containers.clone().map(ContainerWatch::new);
+        let shares = config.shares.then(ShareWatch::default);
         // 다시 시작한 뒤 이미 답한 nonce에 다시 답하지 않게 저장된 attestation의 nonce를 둔다.
         let attest = config.attest.clone().map(|env| {
             let answered = match cluster.get::<NodeSpec>(node) {
@@ -648,6 +674,7 @@ impl State {
             lockdown,
             security,
             containers,
+            shares,
             attest,
             exec_watch,
         }
@@ -1208,6 +1235,12 @@ impl State {
                 status.containers = Some(report.clone());
                 changed = true;
             }
+            if let Some(report) = self.shares.as_ref().and_then(|w| w.report.as_ref())
+                && status.shares.as_ref() != Some(report)
+            {
+                status.shares = Some(report.clone());
+                changed = true;
+            }
             if let Some(att) = self.attest.as_ref().and_then(|w| w.report.as_ref())
                 && status.attestation.as_ref() != Some(att)
             {
@@ -1302,6 +1335,9 @@ pub async fn run_once(state: &mut State) -> Vec<CheckReport> {
         }
     }
     if let Some(watch) = &mut state.containers {
+        watch.poll().await;
+    }
+    if let Some(watch) = &mut state.shares {
         watch.poll().await;
     }
     if let Some(watch) = &mut state.security {
@@ -1813,6 +1849,7 @@ mod tests {
                     lockdown: None,
                     security: None,
                     containers: None,
+                    shares: false,
                     attest: None,
                     exec_watch: None,
                     sdn: None,

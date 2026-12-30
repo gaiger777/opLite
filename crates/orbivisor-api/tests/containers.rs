@@ -710,6 +710,7 @@ fn runtime(vm: &Vm) -> VmRuntimeSpec {
         appliance: None,
         tpm_key: None,
         gpus: Vec::new(),
+        shares: vec![],
         guest_os: None,
         scsi_controller: false,
         disks: vec![],

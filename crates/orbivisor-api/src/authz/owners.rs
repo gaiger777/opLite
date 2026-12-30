@@ -117,6 +117,9 @@ impl Owners {
             o.routing
                 .insert(c.id, (Kind::TlsCertificate, c.spec.folder));
         }
+        for s in cluster.list::<orbivisor_types::share::ShareSpec>()?.1 {
+            o.routing.insert(s.id, (Kind::SharedFolder, s.spec.folder));
+        }
         for n in cluster.list::<orbivisor_types::node::NodeSpec>()?.1 {
             o.hosts.insert(n.id, (Kind::Node, n.spec.folder));
         }
@@ -408,6 +411,13 @@ impl Owners {
                 Self::import(*import)
             }),
             TaskOp::VmImportDelete => Some(Self::import(t)),
+            op if op.is_share() => Some(self.stored(Kind::SharedFolder, t).unwrap_or(
+                AuthzTarget::Object {
+                    kind: Kind::SharedFolder,
+                    id: t,
+                    folder: None,
+                },
+            )),
             // 세션 Task의 대상은 세션 id라 백업이, 되돌려 쓰기는 쓰는 VM이 주인이다(폴더 권한으로 따라갈 수 있게).
             TaskOp::FileRestoreSession { backup } => self.backup_id(*backup),
             TaskOp::FileRestoreToGuest { .. } => Some(self.vm(t)),
@@ -430,6 +440,7 @@ impl Owners {
             | Kind::LoadBalancer
             | Kind::NetworkMigration
             | Kind::TlsCertificate
+            | Kind::SharedFolder
             | Kind::SecurityGroup => self.routing.get(&id).filter(|(k, _)| *k == kind)?.1,
             Kind::Node | Kind::NodeGroup => self.hosts.get(&id).filter(|(k, _)| *k == kind)?.1,
             _ => return None,
@@ -463,6 +474,7 @@ impl Owners {
                     | Kind::LoadBalancer
                     | Kind::NetworkMigration
                     | Kind::TlsCertificate
+                    | Kind::SharedFolder
                     | Kind::SecurityGroup => {
                         self.routing.insert(id, (*kind, folder_of(&resource.spec)));
                     }
@@ -519,6 +531,7 @@ impl Owners {
                     | Kind::LoadBalancer
                     | Kind::NetworkMigration
                     | Kind::TlsCertificate
+                    | Kind::SharedFolder
                     | Kind::SecurityGroup => {
                         self.routing.remove(&id);
                     }
@@ -568,6 +581,7 @@ impl Owners {
             | Kind::LoadBalancer
             | Kind::NetworkMigration
             | Kind::TlsCertificate
+            | Kind::SharedFolder
             | Kind::Node
             | Kind::NodeGroup => AuthzTarget::Object {
                 kind,

@@ -630,6 +630,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         ca: None,
         confidential: None,
         containers: None,
+        shares: None,
         ft: None,
         dhcp: None,
         sdn: None,
@@ -1676,6 +1677,60 @@ async fn running_vm_with_disk(a: &Node, admin: &common::Client) -> (orbivisor_ty
     assert_eq!(task["status"]["state"], "succeeded", "{task}");
     let vm = a.cluster.get_by_name::<VmSpec>("web").unwrap().unwrap();
     (vm, volume.id)
+}
+
+/// 공유 폴더(계획 194 2부): 대상은 원본 QEMU가 쓰는 폴더 그대로(스펙에서 떼었어도) 켜서 받는다. 받기가 실패하면 원본이 이어서 쓴다.
+#[tokio::test]
+async fn shared_folders_move_with_the_vm() {
+    use orbivisor_types::share::{ShareSpec, SharedFolder};
+    let (_root, a, b) = two_nodes().await;
+    let admin = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    let backend = serde_json::json!({ "kind": "nfs", "server": "nas.lan", "export": "/srv" });
+    let pool = serde_json::from_value(serde_json::json!({ "backend": backend })).unwrap();
+    let pool: StoragePool = Resource::new("nas", pool);
+    a.cluster.create(&pool).await.unwrap();
+    for node in [a.id, b.id] {
+        common::mark_pool_ready(&a.cluster, node, "nas").await;
+    }
+    let spec: ShareSpec = serde_json::from_value(serde_json::json!({ "pool": "nas" })).unwrap();
+    let mut share: SharedFolder = Resource::new("data", spec);
+    share.status.ready = true;
+    a.cluster.create(&share).await.unwrap();
+    let mut req = vm_request("web");
+    req["spec"]["node"] = serde_json::json!(a.id);
+    req["spec"]["shares"] = serde_json::json!([{ "share": "data", "tag": "files" }]);
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let task = admin.act("web", "start").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let id = a.cluster.get_by_name::<VmSpec>("web").unwrap().unwrap().id;
+    wait_vm(&a, id, "running hardware on A", |v| {
+        v.status.hardware.is_some()
+    })
+    .await;
+    // 켜진 채 떼면 다음에 켤 때까지 그대로 쓴다.
+    let (_, mut vm) = admin.get("/vms/web").await;
+    vm["spec"]["shares"] = serde_json::json!([]);
+    let body = serde_json::json!({ "labels": {}, "spec": vm["spec"] });
+    let (status, body) = admin.put("/vms/web", body, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    a.hv.fail_next_migrate(DriverError::Migration("Connection refused".into()));
+    let task = migrate(&admin, "node2").await;
+    assert_eq!(task["status"]["state"], "failed", "{task}");
+    assert_still_on_a(&a, &b, id).await;
+    let task = migrate(&admin, "node2").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let received = b.hv.incoming_specs();
+    assert_eq!(received.len(), 2);
+    for spec in received {
+        assert_eq!(spec.shares.len(), 1, "{:?}", spec.shares);
+        assert_eq!(spec.shares[0].tag, "files");
+        let end = format!("shares/{}", share.id);
+        assert!(spec.shares[0].dir.ends_with(end), "{:?}", spec.shares);
+    }
+    let vm = b.cluster.get::<VmSpec>(id).unwrap().unwrap();
+    assert_eq!(orbivisor_types::share::in_use(&vm).count(), 1);
 }
 
 /// 노드의 볼륨 `id`에 대한 공유·배타·끄기 호출(차례대로)

@@ -151,6 +151,11 @@ pub struct VmSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub usb: Vec<crate::usb::VmUsb>,
+    /// 붙인 공유 폴더(계획 194, 4개까지). 켜진 VM에서 바꾸면 껐다 켤 때 적용된다. 비면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능
+    /// `shared-folders` 뒤).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub shares: Vec<crate::share::VmShare>,
     /// 암호화 VM(계획 103): 있으면 vTPM 상태 DEK를 감싼 것이고 이 VM의 디스크는 모두 암호화 볼륨이다. 없으면 쓰지 않아 옛
     /// 노드도 VM을 푼다(넣기는 기능 `disk-encryption` 뒤).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -604,6 +609,7 @@ impl VmSpec {
             }
         }
         crate::usb::validate(&self.usb, self.usb_media())?;
+        crate::share::validate(&self.shares)?;
         validate_disk_ids(&self.disks)?;
         let (disks, cdroms) = boot_slots(&self.disk_boot_orders(), &self.cdrom_boot_orders());
         if disks
@@ -748,6 +754,7 @@ impl VmSpec {
             ("encryption", self.encryption.is_some()),
             ("gpus", self.gpus.is_empty()),
             ("usb", self.usb.is_empty()),
+            ("shares", self.shares.is_empty()),
         ]
         .into_iter()
         .filter(|(_, ok)| !ok)
@@ -767,6 +774,7 @@ impl VmSpec {
             ("tpm", !self.tpm),
             ("gpus", self.gpus.is_empty()),
             ("usb", self.usb.is_empty()),
+            ("shares", self.shares.is_empty()),
             ("hugepages", self.hugepages.is_none()),
             (
                 "max_memory_mib",
@@ -1036,6 +1044,8 @@ pub enum ValidationError {
     Numa(#[from] NumaError),
     #[error(transparent)]
     Usb(#[from] crate::usb::UsbError),
+    #[error(transparent)]
+    Share(#[from] crate::share::ShareError),
     /// 디스크 serial 꼴(계획 88)
     #[error(
         "disk serial {0:?} must be 1 to {MAX_DISK_SERIAL} characters from A-Z, a-z, 0-9, '.', '_' and '-'"
@@ -1591,6 +1601,10 @@ pub struct VmStatus {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub usb: Vec<crate::usb::VmUsbStatus>,
+    /// 켜진 VM에서 서비스가 끝나 쓸 수 없는 공유 폴더의 태그(계획 194). 껐다 켜면 돌아온다. 비면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub failed_shares: Vec<String>,
     /// 게스트 에이전트 자동 설치 상태(계획 96 §3.2). `guest_agent.install`인 VM만, 없으면 쓰지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
@@ -1712,6 +1726,10 @@ pub struct RunningHardware {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub gpus: Vec<crate::gpu::GpuAssignment>,
+    /// 켤 때 단 공유 폴더(계획 194 2부). 받는 쪽도 이대로 켜고, 스펙에서 떼어도 꺼질 때까지 쓴다. 비면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub shares: Vec<crate::share::VmShare>,
     /// 켤 때 빈 메모리 돌려주기 장치(`virtio-balloon-pci,free-page-reporting=on`, 계획 99 §4)를 달았다. 받는 쪽도 같은
     /// 장치로 켠다. 거짓이면 쓰지 않는다.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1734,7 +1752,7 @@ pub struct RunningHardware {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PendingChange {
     /// `vcpus`, `cpu`, `cpu.max_vcpus`, `memory_mib`, `max_memory_mib`, `firmware`, `machine`, `tpm`,
-    /// `secure_boot`, `guest_agent`, `numa`, `gpus`
+    /// `secure_boot`, `guest_agent`, `numa`, `gpus`, `shares`
     pub field: String,
     /// 도는 값
     pub running: String,
@@ -1977,6 +1995,36 @@ mod tests {
 
     fn sample() -> VmSpec {
         serde_json::from_value(sample_json()).unwrap()
+    }
+
+    /// 계획 194: 공유 폴더가 없으면 쓰지 않고(옛 노드가 푼다), 호스트와 메모리를 나누지 못하거나 두 노드에서 갈라지는 VM에는 붙이지 못한다.
+    #[test]
+    fn a_vm_without_shares_is_unchanged() {
+        let mut spec = sample();
+        assert!(serde_json::to_value(&spec).unwrap().get("shares").is_none());
+        assert!(!spec.hardened_missing().contains(&"shares"));
+        let mut json = sample_json();
+        json["shares"] = serde_json::json!([{ "share": "docs", "tag": "docs", "read_only": true,
+            "owner": { "uid": 1000, "gid": 1000 } }]);
+        spec = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&spec).unwrap()["shares"],
+            json["shares"]
+        );
+        assert_eq!(spec.validate(), Ok(()));
+        for list in [
+            spec.hardened_missing(),
+            spec.confidential_conflicts(),
+            spec.ft_conflicts(),
+            spec.container_conflicts(),
+        ] {
+            assert!(list.contains(&"shares"), "{list:?}");
+        }
+        spec.shares[0].tag = "Docs".into();
+        assert!(matches!(
+            spec.validate(),
+            Err(ValidationError::Share(crate::share::ShareError::Tag(_)))
+        ));
     }
 
     /// 계획 106 §2: `confidential`은 없으면 쓰지 않고(옛 노드가 푼다), `sev-snp`·`tdx`는 오가며, 모르는 값은 거절한다.

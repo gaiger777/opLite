@@ -42,6 +42,7 @@
       "assistant": "AI assistant",
       "gpu": "GPU",
       "usb": "USB",
+      "share": "Shared folders",
       "node_group": "Node groups",
       "node": "Nodes",
       "audit": "Audit"
@@ -213,6 +214,12 @@
         "use": {
           "name": "Use USB devices",
           "detail": "Give USB devices plugged into a node to VMs. They are physical devices of the node, so give this only to people you trust."
+        }
+      },
+      "share": {
+        "use": {
+          "name": "Attach shared folders",
+          "detail": "Attach shared folders to VMs. An attached VM can read every file in the folder, and change them unless it is attached read-only."
         }
       },
       "node_group": {

@@ -302,6 +302,22 @@ impl Storage for Storages {
         self.backend(pool)?.delete_volume(pool, id, format).await
     }
 
+    async fn create_share(&self, pool: &StoragePool, id: Uuid) -> Result<(), DriverError> {
+        self.backend(pool)?.create_share(pool, id).await
+    }
+
+    async fn share_used(
+        &self,
+        pool: &StoragePool,
+        place: &std::path::Path,
+    ) -> Result<Option<u64>, DriverError> {
+        self.backend(pool)?.share_used(pool, place).await
+    }
+
+    async fn delete_share(&self, pool: &StoragePool, id: Uuid) -> Result<(), DriverError> {
+        self.backend(pool)?.delete_share(pool, id).await
+    }
+
     async fn wipe_volume(
         &self,
         pool: &StoragePool,

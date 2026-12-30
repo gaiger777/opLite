@@ -563,6 +563,7 @@ impl QemuHypervisor {
                     tracing::warn!(%id, "cleaning up stale runtime dir");
                     // 런타임 디렉터리가 정리할 것이 남았다는 유일한 기록이므로 tap과 QEMU 없이 남은 swtpm부터
                     // 지운다. 지우지 못하면 디렉터리를 남겨 다음 new()가 다시 시도한다.
+                    crate::virtiofs::terminate(id).await;
                     if tpm::terminate(&paths).await
                         && delete_taps(hv.config.net.as_deref(), id).await
                         && let Err(e) = std::fs::remove_dir_all(&paths.dir)
@@ -1032,6 +1033,18 @@ impl QemuHypervisor {
         // COLO의 필터는 QEMU를 지나는 패킷만 보므로 FT VM도 쓰지 않는다.
         let vhost = self.config.host.accel == orbivisor_qemu::Accel::Kvm && vm.ft.is_none();
         opened.open_taps(self.config.net.as_deref(), &vm.nics, vhost)?;
+        // 계획 64: QEMU·swtpm의 모든 스레드(나중 일꾼·vhost 포함)가 물려받을 친화. 고정이 있으면 에뮬레이터 집합이고, 없어도
+        // opld가 예약 CPU에 묶여 있으면 온라인 CPU 전체로 다시 건다(설정을 지운 직후 등 — 리뷰 1).
+        let child_cpus = vm
+            .pinning
+            .as_ref()
+            .map(|p| p.emulator.clone())
+            .or_else(crate::affinity::unpinned_child);
+        // 공유 폴더(계획 194 2부): virtiofsd를 먼저 띄워 이은 연결을 넘긴다. QEMU를 띄우지 못하면 kill_and_cleanup이 끝낸다.
+        for (i, share) in vm.shares.iter().enumerate() {
+            let socket = crate::virtiofs::start(vm.id, i, share, child_cpus.as_ref()).await?;
+            opened.keep_share(socket);
+        }
         // 직렬 콘솔 기록(계획 138-2): 보드에 PL011이 늘 있는 virt VM만. 지난 실행은 `serial.log.1`로 남긴다. 암호화 VM·기밀
         // VM은 콘솔 글이 노드 디스크에 평문으로 남지 않게 기록하지 않고, 전에 남은 기록도 지운다.
         let state = self.state_dir(vm.id);
@@ -1098,13 +1111,6 @@ impl QemuHypervisor {
             Launch::Secondary => std::fs::write(secondary, b"")?,
             _ => remove_if_exists(&secondary)?,
         }
-        // 계획 64: QEMU·swtpm의 모든 스레드(나중 일꾼·vhost 포함)가 물려받을 친화. 고정이 있으면 에뮬레이터 집합이고, 없어도
-        // opld가 예약 CPU에 묶여 있으면 온라인 CPU 전체로 다시 건다(설정을 지운 직후 등 — 리뷰 1).
-        let child_cpus = vm
-            .pinning
-            .as_ref()
-            .map(|p| p.emulator.clone())
-            .or_else(crate::affinity::unpinned_child);
         if vm.tpm.is_some() {
             // QEMU가 띄울 때 제어 채널에 연결하므로 먼저 띄운다. QEMU를 띄우지 못하면 kill_and_cleanup이 끝낸다.
             let dir = vm_tpm_dir(&self.config.state_dir, vm.id);
@@ -1309,6 +1315,7 @@ impl QemuHypervisor {
         if !tpm::terminate(paths).await {
             return false;
         }
+        crate::virtiofs::terminate(id).await;
         // tap부터 지운다. 지우지 못하면 런타임 디렉터리를 남겨 다음 new()가 다시 시도한다.
         if delete_taps(self.config.net.as_deref(), id).await
             && let Err(e) = std::fs::remove_dir_all(&paths.dir)
@@ -4194,6 +4201,10 @@ impl Hypervisor for QemuHypervisor {
         Some(caps.node)
     }
 
+    fn stopped_shares(&self, id: Uuid, count: usize) -> Vec<usize> {
+        crate::virtiofs::stopped(id, count)
+    }
+
     fn confidential_launch(&self, id: Uuid) -> Option<VmConfidentialStatus> {
         let file = self.paths(id).ok()?.dir.join(CVM_FILE);
         let bytes = std::fs::read(&file).ok()?;
@@ -6983,6 +6994,7 @@ mod tests {
         VmRuntimeSpec {
             tpm_key: None,
             gpus: Vec::new(),
+            shares: vec![],
             guest_os: None,
             scsi_controller: false,
             id: Uuid::now_v7(),

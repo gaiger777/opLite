@@ -1077,6 +1077,7 @@ pub(crate) fn folder_kind(kind: Kind) -> bool {
             | Kind::TlsCertificate
             | Kind::SecurityGroup
             | Kind::StoragePool
+            | Kind::SharedFolder
             | Kind::Task
             | Kind::Folder
             | Kind::VmExport

@@ -418,6 +418,7 @@ async fn restore(
         cloud_init_dns: None,
         gpu_pools: BTreeMap::new(),
         no_gpu: false,
+        no_shares: true,
         // VM이 생기는 때부터 시험 라벨(라벨 없는 틈이 없다)
         labels: [(RECOVERY_CHECK_LABEL.to_string(), id)].into(),
     };

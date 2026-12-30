@@ -166,6 +166,7 @@ object_in_folder!(
     orbivisor_types::load_balancer::LoadBalancer,
     orbivisor_types::network_migration::NetworkMigration,
     orbivisor_types::tls_certificate::TlsCertificate,
+    orbivisor_types::share::SharedFolder,
     orbivisor_types::security_group::SecurityGroup,
     orbivisor_types::node::Node,
     orbivisor_types::gpu::NodeGroup

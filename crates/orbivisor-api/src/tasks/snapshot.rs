@@ -1114,6 +1114,7 @@ async fn write_reverted_spec(ctx: &Ctx, vm_id: Uuid, snapshot: &Snapshot) -> Res
         spec.container = vm.spec.container;
         // USB 장치는 노드에 꽂힌 물건이라 스냅샷에 담기지 않는다: 지금 것을 지킨다(계획 187).
         spec.usb = vm.spec.usb.clone();
+        spec.shares = vm.spec.shares.clone();
         if snapshot.spec.memory && spec.node.is_none() {
             // 이 노드의 arch가 머신과 다르면 여기서 시작할 수 없다. 다른 노드로 보내면 메모리 상태를
             // 이어 쓸 수 없으므로 고정하지 않고 Task를 실패로 끝낸다(디스크를 건드리기 전이다).
@@ -1245,6 +1246,7 @@ mod tests {
         let vm = VmRuntimeSpec {
             tpm_key: None,
             gpus: Vec::new(),
+            shares: vec![],
             guest_os: None,
             scsi_controller: false,
             id,

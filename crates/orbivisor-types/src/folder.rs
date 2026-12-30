@@ -56,7 +56,7 @@ pub enum FolderKind {
     /// VM과 템플릿
     Vm,
     Network,
-    /// 스토리지 풀
+    /// 스토리지 풀과 공유 폴더
     Storage,
     /// 공간(계획 83): 세 트리의 리소스를 함께 담는다. 옛 노드는 이 값을 풀지 못하므로 모든 노드가
     /// `folder-workspaces`를 알 때만 쓴다.
@@ -116,7 +116,7 @@ impl FolderKind {
             | Kind::NetworkMigration
             | Kind::TlsCertificate
             | Kind::SecurityGroup => Some(FolderKind::Network),
-            Kind::StoragePool => Some(FolderKind::Storage),
+            Kind::StoragePool | Kind::SharedFolder => Some(FolderKind::Storage),
             Kind::Node | Kind::NodeGroup => Some(FolderKind::Host),
             _ => None,
         }
@@ -136,7 +136,7 @@ impl FolderKind {
                 Kind::TlsCertificate,
                 Kind::SecurityGroup,
             ],
-            FolderKind::Storage => &[Kind::StoragePool],
+            FolderKind::Storage => &[Kind::StoragePool, Kind::SharedFolder],
             FolderKind::Host => &[Kind::Node, Kind::NodeGroup],
             FolderKind::Workspace => &[
                 Kind::Vm,
@@ -148,6 +148,7 @@ impl FolderKind {
                 Kind::TlsCertificate,
                 Kind::SecurityGroup,
                 Kind::StoragePool,
+                Kind::SharedFolder,
                 Kind::Node,
                 Kind::NodeGroup,
             ],

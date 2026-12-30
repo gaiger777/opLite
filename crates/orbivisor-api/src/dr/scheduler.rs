@@ -750,6 +750,9 @@ async fn restore(
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
         no_gpu: false,
+        // 시험으로 켠 VM은 원본의 파일을 바꾸지 않게 떼고, 실제 전환이라도 이 클러스터에 없는 폴더 때문에 멈추지 않는다.
+        no_shares: run.spec.kind == DrRunKind::Test
+            || crate::shares::missing(cluster, vm).map_err(|e| e.to_string())?,
         // VM이 생기는 때부터 계획·실행 라벨(리뷰 2 — 라벨 없는 틈이 없다)
         labels: [
             (label.0.clone(), label.1.clone()),

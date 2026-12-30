@@ -148,6 +148,7 @@ impl VmSpec {
             ("secure_boot", !self.secure_boot),
             ("gpus", self.gpus.is_empty()),
             ("usb", self.usb.is_empty()),
+            ("shares", self.shares.is_empty()),
             ("hugepages", self.hugepages.is_none()),
             ("numa", self.numa.is_none()),
             (
@@ -275,6 +276,11 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::CephMdsAdd
         | TaskOp::CephMdsRemove
         | TaskOp::CephFsCreate { .. }
+        | TaskOp::ShareCreate
+        | TaskOp::ShareUpdate
+        | TaskOp::ShareDelete
+        | TaskOp::ShareSnapshotCreate { .. }
+        | TaskOp::ShareSnapshotDelete { .. }
         | TaskOp::CpuBaseline { .. }
         | TaskOp::SdnInit { .. }
         | TaskOp::SdnCentralAdd

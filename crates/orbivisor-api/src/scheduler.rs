@@ -31,6 +31,7 @@ use orbivisor_types::reclaim;
 use orbivisor_types::replication::{ReplicaVolume, replica_ready};
 use orbivisor_types::sdn::ChassisState;
 use orbivisor_types::settings::{HaReserve, SETTINGS_NAME, SettingsSpec};
+use orbivisor_types::share::{ShareSpec, SharedFolder};
 use orbivisor_types::simulate::ReserveCheck;
 use orbivisor_types::storage::{
     StoragePool, StoragePoolSpec, Volume, VolumeSpec, is_shared, pool_format_known_on,
@@ -91,6 +92,8 @@ pub struct Inventory {
     /// 호스트 신뢰 `enforce`(계획 105 §3.5)에서 VM을 새로 받지 못하는 노드(판정이 `trusted`가 아님) → 까닭. 모드가
     /// enforce가 아니면 비었다.
     pub untrusted: BTreeMap<Uuid, String>,
+    /// 공유 폴더(계획 194). VM에 붙인 것의 풀을 찾는 데 쓴다.
+    pub shares: Vec<SharedFolder>,
     /// 아직 만들지 않은 볼륨(계획 175 컨테이너 루트): 풀을 쓸 수 있으면 어느 노드에든 만들 수 있다.
     pub unplaced: BTreeSet<Uuid>,
 }
@@ -216,6 +219,7 @@ impl Inventory {
             groups: cluster.list::<HaGroupSpec>()?.1,
             gpu_pools: cluster.list::<GpuPoolSpec>()?.1,
             node_groups: cluster.list::<NodeGroupSpec>()?.1,
+            shares: cluster.list::<ShareSpec>()?.1,
             ..Self::default()
         };
         inv.rules.extend(proxy_rules(&inv.vms));
@@ -2285,6 +2289,30 @@ pub(crate) fn not_hardened(spec: &VmSpec, node: &Node) -> Option<String> {
     })
 }
 
+/// 노드가 VM의 공유 폴더(계획 194 2부)를 쓰지 못하는 까닭: virtiofsd가 없거나 폴더의 풀이 그 노드에서 준비되지 않았다.
+fn no_shares(spec: &VmSpec, inv: &Inventory, node: &Node) -> Option<String> {
+    let name = &node.name;
+    if spec.shares.is_empty() {
+        return None;
+    }
+    let status = node.status.shares.as_ref();
+    if !status.is_some_and(|s| s.ready) {
+        let why = status.and_then(|s| s.reason.as_deref());
+        let why = why.unwrap_or("not reported by the node");
+        return Some(format!("node {name:?} cannot use shared folders: {why}"));
+    }
+    let pool = |share: &str| {
+        let share = inv.shares.iter().find(|s| s.name == share)?;
+        inv.pools.iter().find(|p| p.name == share.spec.pool)
+    };
+    let missing =
+        (spec.shares.iter()).find(|s| pool(&s.share).is_some_and(|p| !pool_usable_on(p, node)))?;
+    Some(format!(
+        "node {name:?} cannot use the storage pool of shared folder {:?}",
+        missing.share
+    ))
+}
+
 /// 컨테이너(계획 175)나 강한 격리로 도는 부하 분산 프록시(계획 178)인데 노드가 켤 수 없거나, 컨테이너와 강화 VM이 한 노드에 있게 되면 그 까닭. 컨테이너는 노드의 커널을 함께 쓰므로
 /// 강화 VM이 막으려는 이웃이다.
 pub(crate) fn no_container(
@@ -2422,6 +2450,9 @@ fn base_fits(
         return Err(format!(
             "node {name:?} cannot use the storage pools of the VM's disks"
         ));
+    }
+    if let Some(why) = no_shares(spec, inv, node) {
+        return Err(why);
     }
     if let Some(why) = not_hardened(spec, node) {
         return Err(why);
@@ -2863,6 +2894,7 @@ mod tests {
             ca: None,
             confidential: None,
             containers: None,
+            shares: None,
             ft: None,
             dhcp: None,
             sdn: None,
@@ -2999,6 +3031,7 @@ mod tests {
             folder: None,
             gpu_guest_metrics: false,
             usb: vec![],
+            shares: vec![],
             memory_guarantee_mib: None,
             gpu_policy: None,
             gpus: vec![],

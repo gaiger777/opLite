@@ -13,6 +13,7 @@ pub mod lifecycle;
 pub mod maintenance;
 pub mod policy;
 pub mod runner;
+pub mod subvolume;
 
 pub use conf::{
     CONF_MARK, KeyringEntry, is_managed, mon_addrv, render_client_conf, render_conf, render_keyring,

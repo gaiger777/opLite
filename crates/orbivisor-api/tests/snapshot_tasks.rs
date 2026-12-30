@@ -1082,6 +1082,7 @@ async fn running_block_vm(env: &Env, admin: &Client, name: &str, disks: &[&str])
     let runtime = VmRuntimeSpec {
         tpm_key: None,
         gpus: Vec::new(),
+        shares: vec![],
         guest_os: None,
         scsi_controller: false,
         id,

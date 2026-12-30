@@ -153,6 +153,7 @@ async fn received_vm_goes_on(received: RuntimeStatus) {
     let spec = VmRuntimeSpec {
         tpm_key: None,
         gpus: Vec::new(),
+        shares: vec![],
         guest_os: None,
         scsi_controller: false,
         id: vm.id,

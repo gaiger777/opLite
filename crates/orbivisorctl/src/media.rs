@@ -580,6 +580,9 @@ pub(crate) struct RestoreMapArgs {
     /// 새 VM에서 GPU 요청을 제거한다(GPU 풀이 없는 클러스터로 복원할 때).
     #[arg(long, conflicts_with = "gpu_pools")]
     pub no_gpu: bool,
+    /// 새 VM에서 공유 폴더를 분리한다.
+    #[arg(long)]
+    pub no_shares: bool,
 }
 
 impl RestoreMapArgs {
@@ -605,6 +608,9 @@ impl RestoreMapArgs {
         }
         if self.no_gpu {
             body["no_gpu"] = json!(true);
+        }
+        if self.no_shares {
+            body["no_shares"] = json!(true);
         }
         if self.ips.is_empty() {
             return Ok(());
@@ -1537,6 +1543,7 @@ mod tests {
             ips: vec![parse_restore_ip("0=10.0.0.5/24,gw=10.0.0.1,dns=1.1.1.1").unwrap()],
             gpu_pools: vec![("a100".into(), "dr-a100".into())],
             no_gpu: false,
+            no_shares: false,
         };
         args.fill(&client, "b1", &mut body).await.unwrap();
         assert_eq!(
@@ -1557,11 +1564,15 @@ mod tests {
         let mut body = json!({ "name": "web-3" });
         RestoreMapArgs {
             no_gpu: true,
+            no_shares: true,
             ..Default::default()
         }
         .fill(&client, "b1", &mut body)
         .await
         .unwrap();
-        assert_eq!(body, json!({ "name": "web-3", "no_gpu": true }));
+        assert_eq!(
+            body,
+            json!({ "name": "web-3", "no_gpu": true, "no_shares": true })
+        );
     }
 }

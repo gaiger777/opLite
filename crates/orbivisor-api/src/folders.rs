@@ -756,6 +756,12 @@ async fn move_one(
                 |_: &_, _: &_| Ok::<_, ApiError>(())
             )
         }
+        // 디스크 할당량이 있는 폴더로 옮기려면 크기 제한이 있어야 한다(계획 194 2부).
+        Kind::SharedFolder => {
+            move_resource!(orbivisor_types::share::ShareSpec, |_: &_, spec: &_| {
+                crate::shares::check_limit(&state.cluster, spec)
+            })
+        }
         // 계획 102-3: 보안 그룹. 옛 노드는 그 `folder` 칸을 풀지 못한다.
         Kind::SecurityGroup => {
             require_feature(&state.cluster, orbivisor_types::node::SPACES_ONLY)?;

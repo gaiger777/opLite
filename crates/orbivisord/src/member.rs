@@ -323,6 +323,7 @@ struct Services {
     sdn_auto: orbivisor_api::SdnAutoKeeper,
     /// 리더가 이미 있는 네트워크의 영역을 만든다(계획 107).
     zones: orbivisor_api::ZoneKeeper,
+    shares: orbivisor_api::ShareKeeper,
     wire_keeper: orbivisor_api::WireKeeper,
     ip_transitions: orbivisor_api::IpTransitionKeeper,
     /// 리더가 노드 그룹 멤버·GPU 풀 상태를 셈한다(계획 94).
@@ -446,6 +447,7 @@ impl Services {
         self.drift.shutdown().await;
         self.sdn_auto.shutdown().await;
         self.zones.shutdown().await;
+        self.shares.shutdown().await;
         self.wire_keeper.shutdown().await;
         self.ip_transitions.shutdown().await;
         self.gpu_status.shutdown().await;
@@ -847,6 +849,10 @@ impl Member {
         });
         if let Some(env) = &containers {
             host.containers = Some(orbivisor_driver::container::probe(env).await);
+        }
+        // 공유 폴더(계획 194)도 같다: 등록 전에 한 번, 그 뒤로는 검사 루프.
+        if cfg!(target_os = "linux") {
+            host.shares = Some(orbivisor_driver::virtiofs::supported().await.into());
         }
         // FT VM을 돌릴 수 있는지(계획 177). 꾸러미를 깔면 데몬을 다시 켜야 알린다. 켤 때 드라이버가 다시 본다.
         if cfg!(target_os = "linux") {
@@ -1837,7 +1843,7 @@ impl Member {
             &rt.work,
             TaskRunner::spawn(
                 cluster.clone(),
-                storage,
+                storage.clone(),
                 hv.clone(),
                 reconciler.handle(),
                 runner_config,
@@ -1879,6 +1885,7 @@ impl Member {
                     firmware_caps: Some(firmware_caps),
                     confidential,
                     containers,
+                    shares: cfg!(target_os = "linux"),
                     qos: Some(host_qos),
                     qemu_isolation: host_isolation,
                     sdn: Some(sdn_report.clone()),
@@ -1956,6 +1963,14 @@ impl Member {
         // 네트워크 영역: 리더가 이미 있는 네트워크의 영역을 만든다(계획 107 §2.3).
         let zones = on(&rt.work, || {
             orbivisor_api::ZoneKeeper::spawn(state.clone(), orbivisor_api::ZONE_KEEPER_INTERVAL)
+        });
+        // 공유 폴더: 리더가 일정대로 스냅샷을 만들고, 풀마다 한 노드가 쓰는 크기를 읽는다(계획 194 2부).
+        let shares = on(&rt.work, || {
+            orbivisor_api::ShareKeeper::spawn(
+                state.clone(),
+                storage.clone(),
+                orbivisor_api::SHARE_KEEPER_INTERVAL,
+            )
         });
         // 노드 간 암호화: 모든 노드가 단계를 마치면 리더가 다음 단계로 옮긴다(계획 182 §4).
         let wire_keeper = on(&rt.work, || {
@@ -2133,6 +2148,7 @@ impl Member {
                 drift,
                 sdn_auto,
                 zones,
+                shares,
                 wire_keeper,
                 ip_transitions,
                 gpu_status,

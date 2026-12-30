@@ -150,6 +150,9 @@ privileges! {
     /// VM에 노드의 USB 장치 붙이기(계획 187 — VM 폴더에 걸림, 폴더 상속. 장치 노드를 볼 권한도 든다). USB는 노드의 물리 장치라
     /// operator에 넣지 않는다. 떼기는 `vm.config`다.
     UsbUse = "usb.use",
+    /// VM에 공유 폴더 붙이기(계획 194 — 공유 폴더의 스토리지 폴더에 걸림, 폴더 상속). 만들기·바꾸기·지우기는 볼륨처럼 `storage.allocate`다.
+    /// operator에 있다. 떼기는 `vm.config`다.
+    ShareUse = "share.use",
 }
 
 impl Privilege {
@@ -317,6 +320,7 @@ pub fn builtin_privileges(role: Role) -> PrivSet {
                     VmDisk,
                     NetworkFlows,
                     GpuUse,
+                    ShareUse,
                 ]
                 .into_iter()
                 .collect()
@@ -384,6 +388,7 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
             // 계획 102-3: 보안 그룹도 폴더를 따른다(목록은 볼 수 있는 것만).
             | Kind::SecurityGroup
             | Kind::StoragePool
+            | Kind::SharedFolder
             | Kind::BackupStore
             | Kind::Task
             | Kind::Folder
@@ -397,7 +402,7 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
         Action::Write => match kind {
             Kind::Vm => VmConfig,
             Kind::VmImport => VmCreate,
-            Kind::Volume | Kind::VolumeSnapshot => StorageAllocate,
+            Kind::Volume | Kind::VolumeSnapshot | Kind::SharedFolder => StorageAllocate,
             Kind::Backup => BackupCreate,
             // 계획 108: 복구 시험 만들기·지우기는 백업 복원과 같다.
             Kind::RecoveryCheck => BackupRestore,
@@ -419,7 +424,7 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
         Action::Operate => match kind {
             Kind::Vm => VmPower,
             Kind::VmImport => VmCreate,
-            Kind::Volume | Kind::VolumeSnapshot => StorageAllocate,
+            Kind::Volume | Kind::VolumeSnapshot | Kind::SharedFolder => StorageAllocate,
             Kind::Backup | Kind::RecoveryCheck => BackupRestore,
             Kind::BackupJob => BackupJob,
             Kind::BackupStore => StorageConfig,
@@ -730,7 +735,7 @@ mod tests {
 
     #[test]
     fn privilege_names_round_trip() {
-        assert_eq!(Privilege::ALL.len(), 40);
+        assert_eq!(Privilege::ALL.len(), 41);
         // 계획 69·72·78: 새 권한은 목록 끝(비트 순서 유지)
         assert_eq!(Privilege::ALL[26], Privilege::BackupFileRestore);
         assert_eq!(Privilege::BackupFileRestore.as_str(), "backup.file_restore");
@@ -758,6 +763,9 @@ mod tests {
         assert_eq!(Privilege::NodeGroupAssign.as_str(), "node_group.assign");
         assert_eq!(Privilege::ALL[36], Privilege::NodePower);
         assert_eq!(Privilege::NodeMaintain.as_str(), "node.maintain");
+        // 계획 194
+        assert_eq!(Privilege::ALL[40], Privilege::ShareUse);
+        assert_eq!(Privilege::ShareUse.as_str(), "share.use");
         assert!(Privilege::ALL.len() <= 64);
         for (i, p) in Privilege::ALL.iter().enumerate() {
             assert_eq!(*p as usize, i);
@@ -943,11 +951,13 @@ mod tests {
                 Action::Read => !account,
                 // 계획 88: 볼륨 스냅샷은 볼륨처럼 `storage.allocate`(새 종류 — 옛 규칙에 없던 것)
                 // 계획 108: 복구 시험은 백업 복원처럼 `backup.restore`(새 종류)
+                // 계획 194: 공유 폴더는 볼륨처럼 `storage.allocate`(새 종류)
                 Action::Write | Action::Operate => matches!(
                     kind,
                     Kind::Vm
                         | Kind::Volume
                         | Kind::VolumeSnapshot
+                        | Kind::SharedFolder
                         | Kind::Backup
                         | Kind::RecoveryCheck
                         | Kind::BackupJob

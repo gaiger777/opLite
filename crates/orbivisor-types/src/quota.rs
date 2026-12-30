@@ -170,8 +170,15 @@ impl FolderUsage {
         }
     }
 
-    /// [`FolderUsage::of_network_member`]의 JSON 판(상태 머신): 부하 분산기의 바깥 VIP는 스펙의 `external`이 있는지로 본다.
-    pub fn of_network_member_value(kind: crate::resource::Kind, spec: &Value) -> FolderUsage {
+    /// VM이 아닌 리소스 하나의 몫(상태 머신이 보는 JSON): 네트워크 쪽은 [`FolderUsage::of_network_member`](부하 분산기의 바깥 VIP는
+    /// 스펙의 `external`이 있는지로 본다), 공유 폴더(계획 194)는 크기 제한이 디스크 몫이다.
+    pub fn of_member_value(kind: crate::resource::Kind, spec: &Value) -> FolderUsage {
+        if kind == crate::resource::Kind::SharedFolder {
+            return FolderUsage {
+                disk_bytes: spec["quota_bytes"].as_u64().unwrap_or(0),
+                ..FolderUsage::default()
+            };
+        }
         FolderUsage::of_network_member(kind, spec.get("external").is_some_and(|e| !e.is_null()))
     }
 
@@ -587,7 +594,7 @@ mod tests {
         );
         // 바깥 VIP는 유동 IP 하나를 쓴다(부하 분산기에만 뜻이 있다).
         assert_eq!(
-            FolderUsage::of_network_member_value(
+            FolderUsage::of_member_value(
                 Kind::LoadBalancer,
                 &json!({ "network": "t1", "external": { "network": "ext" } })
             ),
@@ -598,7 +605,7 @@ mod tests {
             }
         );
         assert_eq!(
-            FolderUsage::of_network_member_value(Kind::LoadBalancer, &json!({ "network": "t1" })),
+            FolderUsage::of_member_value(Kind::LoadBalancer, &json!({ "network": "t1" })),
             FolderUsage::of_network_member(Kind::LoadBalancer, false)
         );
         assert_eq!(

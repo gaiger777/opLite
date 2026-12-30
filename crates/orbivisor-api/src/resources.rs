@@ -800,7 +800,7 @@ pub(crate) fn check_pool_spec(
     Ok(())
 }
 
-/// 볼륨이나 백업이 남아 있으면 409 `pool_in_use`
+/// 볼륨이나 공유 폴더, 백업이 남아 있으면 409 `pool_in_use`
 #[utoipa::path(delete, path = "/storage-pools/{key}", tag = "storage",
     params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
     responses((status = 204, description = "Deleted"), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -816,6 +816,13 @@ pub async fn delete_pool(
         return Err(ApiError::conflict(
             "pool_in_use",
             format!("pool {:?} still has volume {:?}", pool.name, v.name),
+        ));
+    }
+    let (_, shares) = state.cluster.list::<orbivisor_types::share::ShareSpec>()?;
+    if let Some(s) = shares.iter().find(|s| s.spec.pool == pool.name) {
+        return Err(ApiError::conflict(
+            "pool_in_use",
+            format!("pool {:?} still has shared folder {:?}", pool.name, s.name),
         ));
     }
     check_no_backups(&state, &pool)?;

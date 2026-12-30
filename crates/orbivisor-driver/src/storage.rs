@@ -17,6 +17,7 @@ mod blockcmd;
 pub mod luks;
 mod lvm;
 mod rbd;
+mod share_dir;
 mod storages;
 mod wipe;
 mod zfs;
@@ -396,6 +397,29 @@ pub trait Storage: Send + Sync {
         Ok(None)
     }
 
+    /// 공유 폴더 `id`의 자리를 풀 안에 만든다(계획 194 2부 — NFS와 Orbivisor가 만들지 않은 CephFS). 있으면 그대로 둔다.
+    async fn create_share(&self, _pool: &StoragePool, _id: Uuid) -> Result<(), DriverError> {
+        Err(DriverError::InvalidSpec(
+            "this pool cannot hold shared folders".into(),
+        ))
+    }
+
+    /// 공유 폴더 `id`를 안의 파일과 함께 지운다. 없으면 할 일이 없다.
+    async fn delete_share(&self, _pool: &StoragePool, _id: Uuid) -> Result<(), DriverError> {
+        Err(DriverError::InvalidSpec(
+            "this pool cannot hold shared folders".into(),
+        ))
+    }
+
+    /// 풀 안의 `place`에 있는 공유 폴더가 쓰는 크기. CephFS가 아니면 알 수 없어 None이다.
+    async fn share_used(
+        &self,
+        _pool: &StoragePool,
+        _place: &Path,
+    ) -> Result<Option<u64>, DriverError> {
+        Ok(None)
+    }
+
     /// 정지한 볼륨의 크기를 `size_bytes`로 늘린다. 줄이지는 않는다(실패한다).
     /// 실제 크기는 `volume_info`로 확인한다.
     async fn resize_volume(
@@ -634,6 +658,11 @@ pub fn pool_root(pool: &StoragePool, mount_root: &Path) -> PathBuf {
         PoolBackend::Zfs { dataset } => Path::new("/dev/zvol").join(dataset),
         PoolBackend::Rbd { .. } => PathBuf::new(),
     }
+}
+
+/// Orbivisor가 만들지 않은 CephFS와 NFS 풀에서 공유 폴더 `id`의 자리(풀 루트에서 본 상대 경로)
+pub fn share_place(id: Uuid) -> PathBuf {
+    Path::new(share_dir::DIR).join(id.to_string())
 }
 
 /// mountinfo를 읽는 함수. 테스트는 내용을 주입한다.
@@ -2380,6 +2409,28 @@ impl Storage for DirStorage {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(self.not_found(pool, id)),
             other => Ok(other?),
         }
+    }
+
+    async fn create_share(&self, pool: &StoragePool, id: Uuid) -> Result<(), DriverError> {
+        let root = self.pool_dir(pool)?;
+        share_dir::create(&root, &id.to_string(), &share_dir::Owner::default()).await
+    }
+
+    async fn delete_share(&self, pool: &StoragePool, id: Uuid) -> Result<(), DriverError> {
+        let root = self.pool_dir(pool)?;
+        share_dir::remove(&root, &id.to_string(), &share_dir::Owner::default()).await
+    }
+
+    async fn share_used(
+        &self,
+        pool: &StoragePool,
+        place: &Path,
+    ) -> Result<Option<u64>, DriverError> {
+        if !matches!(pool.spec.backend, PoolBackend::Cephfs { .. }) {
+            return Ok(None);
+        }
+        let dir = self.pool_dir(pool)?.join(place);
+        Ok(self.on_pool(pool, move || share_dir::used(&dir)).await??)
     }
 
     /// 파일에서 쓰인 부분을 0으로 덮거나 구멍을 뚫는다([`wipe::wipe_file`]). 파일 시스템이 제자리에 쓰지 않으면(CoW·스냅샷)

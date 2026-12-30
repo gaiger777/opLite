@@ -23,7 +23,7 @@ use crate::store::{
 use crate::types::{Command, NodeId, OrbNode, RawResource, Rejection, Response, TypeConfig};
 use crate::watch::{FeedBatch, WatchEvent, WatchHub};
 use crate::writer::StoreWriter;
-use crate::{folders, hosts};
+use crate::{folders, hosts, shares};
 
 type Membership = StoredMembership<NodeId, OrbNode>;
 type Meta = SnapshotMeta<NodeId, OrbNode>;
@@ -563,6 +563,11 @@ fn apply_command_keeping(
             {
                 return Ok(Err(r));
             }
+            if kind == Kind::Vm
+                && let Err(r) = shares::check_attach(objects, names, &resource.spec, None)?
+            {
+                return Ok(Err(r));
+            }
             if let Some(quota) = quota
                 && let Err(r) = quota.finish(objects, names)?
             {
@@ -619,6 +624,11 @@ fn apply_command_keeping(
             if let Err(r) = folders::check_write(objects, kind, id, &spec, Some(&resource.spec))? {
                 return Ok(Err(r));
             }
+            if kind == Kind::Vm
+                && let Err(r) = shares::check_attach(objects, names, &spec, Some(&resource.spec))?
+            {
+                return Ok(Err(r));
+            }
             if let Some(quota) = quota
                 && let Err(r) = quota.finish(objects, names)?
             {
@@ -644,6 +654,11 @@ fn apply_command_keeping(
             let Some(mut resource) = load(objects, kind, id)? else {
                 return Ok(Err(Rejection::NotFound { kind, id }));
             };
+            if kind == Kind::SharedFolder
+                && let Err(r) = shares::check_status(objects, &resource, &status)?
+            {
+                return Ok(Err(r));
+            }
             resource.status = status;
             resource.revision = index;
             (kind, resource)
@@ -658,6 +673,11 @@ fn apply_command_keeping(
                 return Ok(Err(Rejection::NotFound { kind, id }));
             };
             if let Err(r) = check(Some(expected_revision), resource.revision) {
+                return Ok(Err(r));
+            }
+            if kind == Kind::SharedFolder
+                && let Err(r) = shares::check_status(objects, &resource, &status)?
+            {
                 return Ok(Err(r));
             }
             resource.status = status;

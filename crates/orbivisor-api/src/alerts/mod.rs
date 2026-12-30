@@ -200,6 +200,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_ceph_fs() {
         require_feature(&state.cluster, orbivisor_types::node::CEPH_FS)?;
     }
+    // 공유 폴더 조건(계획 194 2부)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_share() {
+        require_feature(&state.cluster, orbivisor_types::node::SHARED_FOLDERS)?;
+    }
     // 메모리 회수 지표(계획 188)도 옛 노드가 풀지 못한다.
     if spec.condition.is_memory_reclaim() {
         require_feature(&state.cluster, orbivisor_types::node::MEMORY_RECLAIM)?;
@@ -1096,6 +1100,19 @@ pub(crate) fn subject_owner(
                 folder: p.spec.folder,
             })
         }
+        SubjectKind::SharedFolder => id
+            .and_then(|id| {
+                state
+                    .cluster
+                    .get::<orbivisor_types::share::ShareSpec>(id)
+                    .ok()
+                    .flatten()
+            })
+            .map(|s| AuthzTarget::Object {
+                kind: orbivisor_types::resource::Kind::SharedFolder,
+                id: s.id,
+                folder: s.spec.folder,
+            }),
         SubjectKind::Task => id
             .and_then(|id| state.cluster.get::<TaskSpec>(id).ok().flatten())
             .map(|t| owners.task(&t.spec).target),

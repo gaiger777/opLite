@@ -23,6 +23,7 @@ use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::mounts::{cephfs_mount_args, cephfs_mount_error, cephfs_secret_file};
 use orbivisor_driver::nvme::NvmeFs;
 use orbivisor_driver::san::SanHost;
+use orbivisor_driver::virtiofs;
 use orbivisor_driver::{Capacity, LvInfo, RbdSpace, VgInfo, ZfsDataset};
 use orbivisor_types::node::{
     FC_SAN, FcPath, FcPort, FcPortState, IscsiState, Node, NodeSpec, NodeStatus, NvmeState,
@@ -30,12 +31,13 @@ use orbivisor_types::node::{
 };
 use orbivisor_types::resource::Kind;
 use orbivisor_types::san::{SanAccess, SanFcPath, SanLunSize, SanNodeScan, SanVgStep};
+use orbivisor_types::share::ShareSpec;
 use orbivisor_types::storage::{
     IscsiChap, IscsiTarget, NvmeTarget, POOL_MOUNT_IN_PROGRESS, PoolBackend, StoragePool,
     StoragePoolSpec, USAGE_MIN_CHANGE, VolumeSpec, is_shared,
 };
 use orbivisor_types::task::{Task, TaskSpec};
-use orbivisor_types::vm::{VmPhase, VmSpec};
+use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -2418,9 +2420,13 @@ impl Pools {
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| Uuid::try_parse(n).is_ok())
         };
+        // 공유 폴더(계획 194 2부)는 풀을 쓸 수 있어도 쓰는 VM이 없으면 뗀다. 마운트는 드라이버가 VM을 켤 때 한다.
+        let shares = self.mount_root.join(virtiofs::SHARES_DIR);
+        let share_dir = |path: &Path| path.parent() == Some(shares.as_path());
         let unused: Vec<PathBuf> = mounted
             .iter()
-            .filter(|p| pool_dir(p) && !keep.contains(*p) && !self.unmounting.contains(*p))
+            .filter(|p| pool_dir(p) || share_dir(p))
+            .filter(|p| !keep.contains(*p) && !self.unmounting.contains(*p))
             .cloned()
             .collect();
         if !unused.is_empty() {
@@ -2434,7 +2440,12 @@ impl Pools {
                 let (ops, finished, done) =
                     (self.ops.clone(), self.finished.clone(), self.done.clone());
                 let timeout = self.mount_timeout;
+                let share = share_dir(&dir);
                 tokio::spawn(async move {
+                    let _held = match share {
+                        true => Some(virtiofs::hold_mounts().await),
+                        false => None,
+                    };
                     let result = tokio::time::timeout(timeout, ops.umount(&dir))
                         .await
                         .unwrap_or_else(|_| Err("umount timed out".into()));
@@ -2462,18 +2473,32 @@ impl Pools {
         Ok(())
     }
 
-    /// 이 노드에서 도는 VM의 디스크가 있는 풀의 마운트 지점
+    /// 이 노드에서 돌거나 이 노드가 받는 중인 VM의 디스크와 공유 폴더가 있는 마운트 지점
     fn busy_pool_dirs(&self, pools: &[StoragePool]) -> anyhow::Result<BTreeSet<PathBuf>> {
         let (_, vms) = self.cluster.list::<VmSpec>()?;
         let (_, volumes) = self.cluster.list::<VolumeSpec>()?;
+        let (_, shares) = self.cluster.list::<ShareSpec>()?;
         let mut dirs = BTreeSet::new();
+        let incoming =
+            |vm: &Vm| (vm.status.migration.as_ref()).is_some_and(|m| m.node == self.node);
         let running = vms.iter().filter(|vm| {
             vm.status.node == Some(self.node)
                 && matches!(
                     vm.status.phase,
                     VmPhase::Starting | VmPhase::Running | VmPhase::Stopping
                 )
+                || incoming(vm)
         });
+        for used in running.clone().flat_map(orbivisor_types::share::in_use) {
+            let Some(share) = shares.iter().find(|s| s.name == used.share) else {
+                continue;
+            };
+            let id = share.id.to_string();
+            dirs.insert(self.mount_root.join(virtiofs::SHARES_DIR).join(id));
+            if let Some(pool) = pools.iter().find(|p| p.name == share.spec.pool) {
+                dirs.insert(self.mount_root.join(pool.id.to_string()));
+            }
+        }
         for disk in running.flat_map(|vm| &vm.spec.disks) {
             let pool = volumes
                 .iter()
@@ -2578,7 +2603,7 @@ mod tests {
 
     use orbivisor_driver::ZfsSpace;
     use orbivisor_types::resource::Resource;
-    use orbivisor_types::vm::VmStatus;
+    use orbivisor_types::vm::{MigrationStatus, RunningHardware, VmStatus};
 
     use super::*;
     use crate::bootstrap::tests::single_node;
@@ -5516,6 +5541,88 @@ mod tests {
         s.pools.tick().await.unwrap();
         assert_eq!(*s.fake.checks.lock().unwrap(), 2);
         assert_eq!(s.states()["nas"], ready(&nas));
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 관리형 CephFS의 공유 폴더(계획 194 2부): 두 VM이 쓰는 마운트는 마지막 VM이 끝나야 떼고, 이 노드가 받는 중인 VM도 쓰는
+    /// 것으로 센다. 스펙에서 떼어도 도는 QEMU가 쓰는 동안은 그대로다.
+    #[tokio::test]
+    async fn a_shared_folder_stays_mounted_until_its_last_vm_ends() {
+        let mut s = setup().await;
+        let share = Resource::new(
+            "docs",
+            ShareSpec {
+                pool: "files".into(),
+                quota_bytes: None,
+                snapshots: None,
+                folder: None,
+            },
+        );
+        s.cluster.create(&share).await.unwrap();
+        let dir = s.root.join("shares").join(share.id.to_string());
+        let mount = |s: &Setup| {
+            s.fake.mounted.lock().unwrap().insert(dir.clone());
+            (s.fake.ceph_mounts.lock().unwrap()).insert(dir.clone(), "orbivisor-files-1".into());
+        };
+        mount(&s);
+        let attached = serde_json::json!([{ "share": "docs", "tag": "docs" }]);
+        let spec = |shares: &serde_json::Value| -> VmSpec {
+            serde_json::from_value(serde_json::json!({
+                "cpu": { "sockets": 1, "cores": 1 },
+                "memory_mib": 512,
+                "machine": "q35",
+                "shares": shares,
+            }))
+            .unwrap()
+        };
+        let mut vms = Vec::new();
+        for name in ["vm1", "vm2"] {
+            let vm = Resource::new(name, spec(&attached));
+            s.cluster.create(&vm).await.unwrap();
+            vms.push(vm.id);
+        }
+        let (a, b) = (vms[0], vms[1]);
+        let running = |shares: bool| VmStatus {
+            phase: VmPhase::Running,
+            node: Some(s.node),
+            hardware: shares.then(|| RunningHardware::legacy(&spec(&attached))),
+            ..Default::default()
+        };
+        let (on, off) = (running(true), VmStatus::default());
+        for id in [a, b] {
+            s.cluster.update_status::<VmSpec>(id, &on).await.unwrap();
+        }
+        // 하나가 꺼져도, 남은 하나의 스펙에서 떼어도 그대로다.
+        s.cluster.update_status::<VmSpec>(a, &off).await.unwrap();
+        let none = spec(&serde_json::json!([]));
+        for id in [a, b] {
+            s.cluster
+                .update_spec(id, None, Default::default(), &none)
+                .await
+                .unwrap();
+        }
+        s.pools.settle().await;
+        assert_eq!(s.fake.calls(), Vec::<String>::new());
+        s.cluster.update_status::<VmSpec>(b, &off).await.unwrap();
+        s.pools.settle().await;
+        assert_eq!(s.fake.calls(), [format!("umount {}", dir.display())]);
+
+        // 다른 노드에서 도는 VM을 이 노드가 받는 중이다.
+        mount(&s);
+        s.cluster
+            .update_spec(a, None, Default::default(), &spec(&attached))
+            .await
+            .unwrap();
+        let mut moving = running(true);
+        moving.node = Some(Uuid::now_v7());
+        moving.migration = Some(MigrationStatus {
+            node: s.node,
+            task: Uuid::now_v7(),
+            disks: Vec::new(),
+        });
+        s.cluster.update_status::<VmSpec>(a, &moving).await.unwrap();
+        s.pools.settle().await;
+        assert_eq!(s.fake.calls(), Vec::<String>::new());
         s.cluster.shutdown().await.unwrap();
     }
 

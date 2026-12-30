@@ -463,6 +463,10 @@ pub struct RestoreRemap {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub no_gpu: bool,
+    /// 새 VM에서 공유 폴더를 뗀다(계획 194). 시험으로 되살린 VM이 원본의 파일을 바꾸지 않게 한다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub no_shares: bool,
 }
 
 impl RestoreRemap {
@@ -526,6 +530,9 @@ impl RestoreRemap {
         // GPU 청구(계획 94-5): 빼거나 풀 이름을 바꾼다.
         if self.no_gpu {
             spec.gpus.clear();
+        }
+        if self.no_shares {
+            spec.shares.clear();
         }
         for g in &mut spec.gpus {
             if let Some(to) = self.gpu_pools.get(&g.pool) {

@@ -1302,6 +1302,14 @@
         "caution": "Uploaded certificates are not renewed automatically, so replace them before they expire. For certificates attached to a load balancer, an alert fires from 14 days before expiry. The private key is never shown again after you save it."
       }
     },
+    "shares": {
+      "page": {
+        "what": "A shared folder lets several VMs read and write the same files. The guest sees it as a device of the VM, not as a network share, so it needs no storage address or account.",
+        "how": "1. Create a shared folder on a CephFS or NFS pool.\n2. Add it on the Hardware tab of a VM and power the VM off and on.\n3. Mount it in the guest with the command that the screen shows.",
+        "when": "When several web servers serve the same files, or several VMs store their results in one place.",
+        "caution": "VM backups do not include shared folders. VMs attached to the same folder can change each other's files. Size limits and snapshots need a CephFS pool that Orbivisor created."
+      }
+    },
     "mirrors": {
       "page": {
         "what": "Port mirroring sends a copy of the packets that VM NICs send and receive to a sensor VM or an external collector. It does the same job as a mirror (SPAN) port on a physical switch.",

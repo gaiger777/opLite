@@ -65,6 +65,15 @@ const VmUsbSection = lazy(async () => {
   return section;
 });
 
+// 공유 폴더(계획 194)도 문구와 함께 따로 받는다.
+const VmSharesSection = lazy(async () => {
+  const [section] = await Promise.all([
+    import("@/shares/VmSharesSection"),
+    import("@/shares/strings").then((x) => x.loadShareStrings()),
+  ]);
+  return section;
+});
+
 /** 핫플러그한 vCPU·메모리를 게스트가 켰는지(계획 129). 모르면 아무것도 보이지 않는다. */
 function GuestUptake({
   uptake,
@@ -332,6 +341,7 @@ export function HardwareTab({ vm }: { vm: Vm }) {
         <>
           <Suspense fallback={null}>
             <VmUsbSection vm={vm} />
+            <VmSharesSection vm={vm} />
           </Suspense>
           <Section
             title={t("vms.hw.firmware")}

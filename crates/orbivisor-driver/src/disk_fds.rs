@@ -31,10 +31,12 @@ pub(crate) struct OpenedDisks {
     pub taps: Vec<Option<PassedTap>>,
     /// 직렬 콘솔 기록 파일의 fd(계획 138-2, virt VM만)
     pub serial_log: Option<RawFd>,
+    /// 공유 폴더마다 virtiofsd에 이은 연결(계획 194 2부)
+    pub shares: Vec<RawFd>,
     fds: Vec<OwnedFd>,
     /// 이 VM만 쓰는 fd(읽고 쓰는 디스크 — 계획 98-6 라벨). 나머지(backing·매체·읽기 전용 디스크)는 여러 VM이 읽는다.
     private: Vec<RawFd>,
-    /// 파일이 아니라 장치인 fd(tap 큐·vhost-net — 라벨을 붙이지 않는다)
+    /// 파일이 아니라 장치·소켓인 fd(tap 큐·vhost-net·공유 폴더 — 라벨을 붙이지 않는다)
     devices: Vec<RawFd>,
 }
 
@@ -48,7 +50,15 @@ impl OpenedDisks {
             taps: &self.taps,
             secrets: None,
             serial_log: self.serial_log,
+            shares: &self.shares,
         }
+    }
+
+    /// 공유 폴더의 virtiofsd에 이은 연결(계획 194 2부)을 자식을 띄울 때까지 쥐고 넘긴다. 명령줄의 차례대로 부른다.
+    pub fn keep_share(&mut self, socket: OwnedFd) {
+        let fd = keep(&mut self.fds, socket);
+        self.devices.push(fd);
+        self.shares.push(fd);
     }
 
     /// 직렬 콘솔 기록 파일(계획 138-2)을 자식을 띄울 때까지 쥐고 넘긴다. 이 VM만 쓰는 파일이다(범주 라벨).

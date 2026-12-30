@@ -230,6 +230,16 @@ export const appRoutes: RouteObject[] = [
                   return { Component: m.ExportsPage };
                 },
               },
+              {
+                path: "shares",
+                lazy: async () => {
+                  const [m] = await Promise.all([
+                    import("@/shares/SharesPage"),
+                    import("@/shares/strings").then((s) => s.loadShareStrings()),
+                  ]);
+                  return { Component: m.SharesPage };
+                },
+              },
               { path: "volumes", lazy: page(() => import("@/storage/VolumesPage"), "VolumesPage") },
               {
                 path: "storage-pools",

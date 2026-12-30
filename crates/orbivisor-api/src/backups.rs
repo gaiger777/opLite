@@ -95,6 +95,9 @@ pub struct RestoreRequest {
     /// 새 VM에서 GPU 청구를 뺀다(계획 94-5)
     #[serde(default)]
     pub no_gpu: bool,
+    /// 새 VM에서 공유 폴더를 뗀다(계획 194). 아니면 백업의 공유 폴더를 붙이고, 붙일 수 없는 것이 있으면 거절한다.
+    #[serde(default)]
+    pub no_shares: bool,
     /// 새 VM에 처음부터 달 라벨(DR 엔진만 — 요청 본문에는 없다, 계획 76 리뷰 2)
     #[serde(skip)]
     pub labels: BTreeMap<String, String>,
@@ -110,6 +113,7 @@ impl RestoreRequest {
             || self.cloud_init_dns.is_some()
             || !self.gpu_pools.is_empty()
             || self.no_gpu
+            || self.no_shares
     }
 }
 
@@ -911,6 +915,7 @@ pub(crate) async fn start_restore(
         labels: std::mem::take(&mut req.labels),
         gpu_pools: std::mem::take(&mut req.gpu_pools),
         no_gpu: req.no_gpu,
+        no_shares: req.no_shares && !backup.spec.vm_spec.shares.is_empty(),
     };
     remap
         .check(&backup.spec.vm_spec)
@@ -974,6 +979,7 @@ pub(crate) async fn start_restore(
             .require_networks(principal, remapped.nics.iter().map(|n| n.network.as_str()))?;
         // 되살릴 VM의 허용 주소(계획 139-2): 새 VM이라 백업에 있던 것도 그 네트워크의 `network.config`
         crate::vms::check_allowed_addresses(&state, principal, &remapped, None)?;
+        crate::shares::check_vm(&state, principal, &remapped, None)?;
     }
     // 폴더 할당량: 되살릴 VM과 디스크(백업한 가상 크기)
     let bytes = backup

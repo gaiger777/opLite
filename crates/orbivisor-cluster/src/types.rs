@@ -161,6 +161,9 @@ pub enum Rejection {
         limit: u64,
         used: u64,
     },
+    /// VM이 붙이려는 공유 폴더가 없거나 지우는 중이다(계획 194). 공유 폴더를 붙이는 쓰기에서만 나온다.
+    #[error("shared folder {name:?} does not exist or is being deleted")]
+    ShareGone { name: String },
     /// 노드 `node`의 전용 CPU·hugepages가 모자란다(계획 64 설계 §9): 쓰기 뒤 그 노드에 켜기로 된 VM들의 합 `used`가
     /// 상한 `limit`을 넘고 쓰기 전보다 늘었다. 전용 CPU·hugepages를 쓰는 VM을 쓸 때만 나온다.
     #[error("node {node} would use {used} of {limit} {}", resource.unit())]

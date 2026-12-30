@@ -215,6 +215,8 @@ mod vm_encrypt;
 pub mod vm_exports;
 mod vm_firmware;
 // VM 로그 읽기(계획 138-2)
+mod share_keeper;
+mod shares;
 pub mod vm_imports;
 mod vm_logs;
 mod vms;
@@ -290,6 +292,7 @@ pub use rollback_check::{LocalState, Snapshot};
 pub use schedule::{SnapshotScheduler, SnapshotSchedulerConfig};
 pub use sdn_auto::{SdnAutoKeeper, SdnAutoKeeperConfig, SdnAutoTicker};
 pub use sdn_ops::install_new_cluster_sdn;
+pub use share_keeper::{SHARE_KEEPER_INTERVAL, ShareKeeper};
 pub use state::AppState;
 pub use state_backup::StateBackupFiles;
 pub use storage_balancer::{StorageBalancer, StorageBalancerConfig};
@@ -706,6 +709,14 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         ))
         .routes(routes!(load_balancers::metrics::get_load_balancer_metrics))
         .routes(routes!(load_balancers::metrics::list_load_balancer_rates))
+        .routes(routes!(shares::list_shares, shares::create_share))
+        .routes(routes!(
+            shares::get_share,
+            shares::patch_share,
+            shares::delete_share
+        ))
+        .routes(routes!(shares::create_share_snapshot))
+        .routes(routes!(shares::delete_share_snapshot))
         .routes(routes!(
             tls_certificates::list_tls_certificates,
             tls_certificates::create_tls_certificate

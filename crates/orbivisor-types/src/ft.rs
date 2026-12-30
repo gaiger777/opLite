@@ -458,6 +458,11 @@ pub fn ft_allows(op: &TaskOp) -> FtRule {
         | TaskOp::CephMdsAdd
         | TaskOp::CephMdsRemove
         | TaskOp::CephFsCreate { .. }
+        | TaskOp::ShareCreate
+        | TaskOp::ShareUpdate
+        | TaskOp::ShareDelete
+        | TaskOp::ShareSnapshotCreate { .. }
+        | TaskOp::ShareSnapshotDelete { .. }
         | TaskOp::CpuBaseline { .. }
         | TaskOp::SdnInit { .. }
         | TaskOp::SdnCentralAdd
@@ -534,6 +539,7 @@ impl VmSpec {
             ("cdroms", self.cdroms.is_empty()),
             ("gpus", self.gpus.is_empty()),
             ("usb", self.usb.is_empty()),
+            ("shares", self.shares.is_empty()),
             ("container", self.container.is_none()),
             // vTPM의 상태는 QEMU 밖에 있어 두 노드에서 갈라진다.
             ("tpm", !self.tpm),

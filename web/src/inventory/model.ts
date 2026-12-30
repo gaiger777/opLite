@@ -52,6 +52,8 @@ export const ITEM_KINDS = [
   "node-group",
   // 계획 102-3
   "security-group",
+  // 계획 194
+  "shared-folder",
 ] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
@@ -62,6 +64,7 @@ export const CHIPS = {
   network: ["network"],
   routing: ["router", "floating-ip", "load-balancer"],
   "storage-pool": ["storage-pool"],
+  "shared-folder": ["shared-folder"],
   node: ["node"],
   "node-group": ["node-group"],
   "security-group": ["security-group"],
@@ -76,7 +79,7 @@ export function chipsOf(kind: FolderKind | null): Chip[] {
     case "network":
       return ["network", "routing", "security-group"];
     case "storage":
-      return ["storage-pool"];
+      return ["storage-pool", "shared-folder"];
     case "host":
       return ["node", "node-group"];
     default:
@@ -87,6 +90,7 @@ export function chipsOf(kind: FolderKind | null): Chip[] {
         "routing",
         "security-group",
         "storage-pool",
+        "shared-folder",
         "node",
         "node-group",
       ];
@@ -105,6 +109,7 @@ const COUNT_KEY: Record<ItemKind, string> = {
   node: "node",
   "node-group": "node_group",
   "security-group": "security_group",
+  "shared-folder": "shared_folder",
 };
 
 /** 개수 안의 이 종류들의 합 */
@@ -133,6 +138,7 @@ export function treeOf(kind: string): FolderKind {
     case "template":
       return "vm";
     case "storage-pool":
+    case "shared-folder":
       return "storage";
     case "node":
     case "node-group":

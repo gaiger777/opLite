@@ -548,7 +548,10 @@ export function subjectOf(kind: LeafKind): Subject {
     case "ft_failover":
     case "ft_seed_failed":
     case "usb_disconnected":
+    case "share_failed":
       return "vm";
+    case "share_nearly_full":
+      return "shared_folder";
     case "pool_usage":
     case "pool_lock_host_conflict":
     case "pool_path_down":
@@ -691,6 +694,8 @@ const OTHER_KINDS: Record<Exclude<LeafKind, (typeof TREE_KINDS)[number]>, true> 
   ft_failover: true,
   ft_seed_failed: true,
   usb_disconnected: true,
+  share_nearly_full: true,
+  share_failed: true,
   pool_lock_host_conflict: true,
   pool_path_down: true,
   ceph_fs_down: true,

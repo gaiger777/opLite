@@ -87,6 +87,8 @@ import migrateCreateEn from "@/migrate/create/i18n/en.json";
 import migrateCreateKo from "@/migrate/create/i18n/ko.json";
 import gpuEn from "@/gpu/i18n/en.json";
 import gpuKo from "@/gpu/i18n/ko.json";
+import sharesEn from "@/shares/i18n/en.json";
+import sharesKo from "@/shares/i18n/ko.json";
 import nodeGroupsEn from "@/nodeGroups/i18n/en.json";
 import nodeGroupsKo from "@/nodeGroups/i18n/ko.json";
 import keyProvidersEn from "@/encryption/i18n/en.json";
@@ -190,6 +192,8 @@ it("has the same keys in every language", () => {
     // GPU 화면·탭과 노드 그룹(계획 94-8a — `gpu/strings.ts`·`nodeGroups/strings.ts`)
     [gpuEn, gpuKo, "gpu"],
     [nodeGroupsEn, nodeGroupsKo, "nodeGroups"],
+    // 공유 폴더(계획 194 — `shares/strings.ts`)
+    [sharesEn, sharesKo, "shares"],
     // 키 공급자 화면(계획 103 — `encryption/strings.ts`)
     [keyProvidersEn, keyProvidersKo, "keyProviders"],
     // 보안 기준 점검 화면(계획 104 — `security/strings.ts`)
@@ -284,6 +288,8 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   router_bgp_down: true,
   evpn_down: true,
   usb_disconnected: true,
+  share_nearly_full: true,
+  share_failed: true,
   node_fc_port_down: true,
   node_link_down: true,
   node_lockdown_overridden: true,

@@ -36,6 +36,7 @@ mod replicate;
 pub mod restart;
 mod san;
 pub(crate) mod sdn;
+mod share;
 mod snapshot;
 mod store_recover;
 mod store_tasks;
@@ -99,10 +100,11 @@ pub const TARGET_NAME: &str = "target-name";
 pub const TARGET_KIND: &str = "target-kind";
 
 /// Task 대상이 될 수 있는 종류(id가 종류를 넘어 고유하므로 처음 찾은 것이 대상이다)
-const TARGET_KINDS: [Kind; 26] = [
+const TARGET_KINDS: [Kind; 27] = [
     Kind::Vm,
     Kind::Volume,
     Kind::VolumeSnapshot,
+    Kind::SharedFolder,
     Kind::Backup,
     Kind::VmImport,
     Kind::Node,
@@ -291,6 +293,10 @@ pub(crate) async fn create_task_with_id(
     }
     if op.needs_gpu() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::GPU)?;
+    }
+    // 공유 폴더 Task도 옛 노드가 풀지 못한다(계획 194 2부).
+    if op.is_share() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::SHARED_FOLDERS)?;
     }
     // Ceph 수명 관리 Task도 옛 노드가 풀지 못한다(계획 130-2).
     if op.needs_ceph_pool_policy() {
@@ -1134,7 +1140,8 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
             || vm_queue
             || backup_queue
             || node_queue
-            || task.spec.op.is_ceph())
+            || task.spec.op.is_ceph()
+            || task.spec.op.is_share())
         .then_some(target);
     }
     let Ok(Some(volume)) = ctx.cluster.get::<VolumeSpec>(volume_id) else {
@@ -1237,6 +1244,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             // 노드마다의 다시 읽기와 LVM 명령에 한도가 있다.
             | TaskOp::SanVolumeGroupGrow
             | TaskOp::SanVolumeGroupExtend { .. }
+            // 파일 수만큼 걸린다.
+            | TaskOp::ShareDelete
             | TaskOp::NodeDrain
             | TaskOp::VmReplicate { .. }
             | TaskOp::VolumeDownload { .. }
@@ -1829,6 +1838,11 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         | TaskOp::CephMdsAdd
         | TaskOp::CephMdsRemove
         | TaskOp::CephFsCreate { .. } => boxed(|| ceph::perform(ctx, task)).await,
+        TaskOp::ShareCreate
+        | TaskOp::ShareUpdate
+        | TaskOp::ShareDelete
+        | TaskOp::ShareSnapshotCreate { .. }
+        | TaskOp::ShareSnapshotDelete { .. } => boxed(|| share::perform(ctx, task)).await,
         // SDN 설치·구성(계획 65). `br-int`의 남의 포트·짝수 중앙은 경고로 남긴다.
         TaskOp::SdnInit { .. }
         | TaskOp::SdnCentralAdd

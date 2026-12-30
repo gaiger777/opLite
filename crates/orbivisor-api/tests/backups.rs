@@ -1465,3 +1465,28 @@ async fn restore_maps_are_checked() {
     .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{task}");
 }
+
+/// 백업에는 공유 폴더의 파일이 없다. 그 공유 폴더가 없는 클러스터에서는 `no_shares`로 빼고 되돌린다(계획 194 2부).
+#[tokio::test]
+async fn restoring_without_the_shared_folders() {
+    use orbivisor_types::backup::BackupSpec;
+    let env = env().await;
+    let admin = env.admin().await;
+    let id = ready_backup(&env, &admin).await;
+    let mut backup = env.cluster.get::<BackupSpec>(id).unwrap().unwrap();
+    backup.spec.vm_spec.shares =
+        serde_json::from_value(json!([{ "share": "docs", "tag": "docs" }])).unwrap();
+    env.cluster
+        .update_spec(id, None, backup.labels.clone(), &backup.spec)
+        .await
+        .unwrap();
+    let mut body = json!({ "name": "web-2", "pool": "local" });
+    let (status, answer) = restore(&admin, "b1", body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert!(answer.to_string().contains("docs"), "{answer}");
+    body["no_shares"] = json!(true);
+    let (status, task) = restore(&admin, "b1", body).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let op = task["spec"]["op"].to_string();
+    assert!(op.contains("\"no_shares\":true"), "{op}");
+}

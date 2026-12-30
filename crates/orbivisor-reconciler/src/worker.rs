@@ -303,6 +303,7 @@ impl Worker {
     /// 이어진 USB 장치의 기록(계획 187)도 QEMU와 함께 지운다.
     async fn release_gpus(&self, vm: &Vm, status: &mut VmStatus) {
         status.usb.clear();
+        status.failed_shares.clear();
         if !status.gpus.is_empty() || !vm.spec.gpus.is_empty() {
             self.config.gpu_alloc.release(self.id, &status.gpus).await;
             status.gpus.clear();
@@ -1185,6 +1186,9 @@ impl Worker {
                         c
                     });
                 }
+                let shares = status.hardware.as_ref().map_or(&[][..], |hw| &hw.shares);
+                let stopped = self.hv.stopped_shares(self.id, shares.len());
+                status.failed_shares = stopped.iter().map(|i| shares[*i].tag.clone()).collect();
                 // 켤 때 붙인 GPU(계획 94-4)를 기록에서 옮긴다(다시 붙은 VM).
                 if status.gpus.is_empty()
                     && let Some(hw) = &status.hardware
@@ -3140,6 +3144,7 @@ impl Worker {
             incoming: vm.status.incoming.clone(),
             gpus: vec![],
             usb: vec![],
+            failed_shares: vec![],
             guest_tools: vm.status.guest_tools.clone(),
             // 기밀 VM 증명 재료(계획 106)는 QEMU와 함께 지운다.
             confidential: None,

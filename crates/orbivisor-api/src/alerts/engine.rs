@@ -1419,6 +1419,22 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // 공유 폴더(계획 194 2부): 폴더의 상태와 VM 상태 `failed_shares`
+                AlertCondition::ShareNearlyFull => match share_full_findings(self.cluster()) {
+                    Some(f) => self.subject_rule(now, &rule, f, "The shared folder was deleted."),
+                    None => continue,
+                },
+                AlertCondition::ShareFailed => {
+                    match share_failed_findings(self.cluster(), &rule.spec) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The VM was deleted or no longer uses a shared folder.",
+                        ),
+                        None => continue,
+                    }
+                }
                 // 오버커밋 한도 넘침(계획 86): 노드·VM·설정으로 스케줄러와 같은 셈. 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::OvercommitExceeded { resource } => {
                     match crate::overcommit_api::limits_inventory(self.cluster()) {
@@ -1625,6 +1641,7 @@ impl Engine {
         let usb = all_have(nodes, USB_REDIRECT);
         let fc = all_have(nodes, FC_SAN);
         let ceph_fs = all_have(nodes, orbivisor_types::node::CEPH_FS);
+        let shares = all_have(nodes, orbivisor_types::node::SHARED_FOLDERS);
         let reclaim = all_have(nodes, orbivisor_types::node::MEMORY_RECLAIM);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
@@ -1655,6 +1672,7 @@ impl Engine {
                 && (usb || !spec.condition.is_usb())
                 && (fc || !spec.condition.is_fc())
                 && (ceph_fs || !spec.condition.is_ceph_fs())
+                && (shares || !spec.condition.is_share())
                 && (reclaim || !spec.condition.is_memory_reclaim())
                 && (vm_ft || !spec.condition.is_ft())
         };
@@ -3954,6 +3972,68 @@ pub(super) fn usb_findings(
             component: None,
         };
         (subject, !lost.is_empty(), detail)
+    });
+    Some(found.collect())
+}
+
+/// 크기 제한이 있는 공유 폴더마다 거의 찼는지(계획 194 2부). 읽지 못하면 None
+pub(super) fn share_full_findings(
+    cluster: &Cluster,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::alert::SHARE_FULL_PERCENT;
+    let (_, shares) = cluster.list::<orbivisor_types::share::ShareSpec>().ok()?;
+    let found = shares.iter().filter_map(|s| {
+        let quota = s.spec.quota_bytes?;
+        let percent = s.status.used_bytes? as f64 * 100.0 / quota as f64;
+        let full = percent > SHARE_FULL_PERCENT;
+        let detail = full.then(|| {
+            format!(
+                "Shared folder {} uses {percent:.0} % of its size limit; guests cannot write once it is full.",
+                s.name
+            )
+        });
+        let subject = AlertSubject {
+            kind: SubjectKind::SharedFolder,
+            id: s.id,
+            name: s.name.clone(),
+            node: None,
+            port: None,
+            component: None,
+        };
+        Some((subject, full, detail))
+    });
+    Some(found.collect())
+}
+
+/// 공유 폴더를 쓰는 VM마다 끝난 서비스가 있는지(계획 194 2부). 읽지 못하면 None
+pub(super) fn share_failed_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let (_, vms) = cluster.list::<VmSpec>().ok()?;
+    let (_, nodes) = cluster.list::<NodeSpec>().ok()?;
+    let uses = |vm: &&Vm| orbivisor_types::share::in_use(vm).next().is_some();
+    let ours = vms.iter().filter(uses);
+    let found = ours.filter(|vm| spec.applies_to_vm(&vm.name)).map(|vm| {
+        let failed = &vm.status.failed_shares;
+        let bad = vm.status.phase == VmPhase::Running && !failed.is_empty();
+        let detail = bad.then(|| {
+            format!(
+                "The service behind shared folder {} of VM {} ended, so the guest cannot use it. Shut the VM down and start it again.",
+                failed.join(", "),
+                vm.name
+            )
+        });
+        let node = nodes.iter().find(|n| Some(n.id) == vm.status.node);
+        let subject = AlertSubject {
+            kind: SubjectKind::Vm,
+            id: vm.id,
+            name: vm.name.clone(),
+            node: node.map(|n| n.name.clone()),
+            port: None,
+            component: None,
+        };
+        (subject, bad, detail)
     });
     Some(found.collect())
 }

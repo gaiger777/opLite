@@ -215,11 +215,12 @@ fn plan(
             && running
             && !vm.spec.disks.is_empty()
             && !block_disks
-            // GPU VM·기밀 VM(계획 94-4·106)과 컨테이너, USB 장치가 있는 VM은 메모리를 담지 못한다(요청하면 거절된다).
+            // GPU VM·기밀 VM(계획 94-4·106)과 컨테이너, USB 장치나 공유 폴더가 있는 VM은 메모리를 담지 못한다(요청하면 거절된다).
             && crate::scheduler::cold_only(vm).is_none()
             && vm.spec.container.is_none()
             && vm.spec.usb.is_empty()
             && vm.status.usb.is_empty()
+            && orbivisor_types::share::in_use(vm).next().is_none()
             && memory_as_booted(vm, tasks),
     })
 }
@@ -460,6 +461,7 @@ mod tests {
                 folder: None,
                 gpu_guest_metrics: false,
                 usb: vec![],
+                shares: vec![],
                 memory_guarantee_mib: None,
                 gpu_policy: None,
                 gpus: vec![],
@@ -719,6 +721,22 @@ mod tests {
             reason: None,
         }];
         assert_eq!(planned(&leaving), create("auto-20261027-0507", false));
+    }
+
+    #[test]
+    fn a_vm_with_shared_folders_is_saved_without_memory() {
+        use orbivisor_types::share::VmShare;
+        let mut v = vm(ScheduleEvery::Hourly, 3, true);
+        v.spec.shares = vec![VmShare {
+            share: "data".into(),
+            tag: "data".into(),
+            read_only: false,
+            owner: None,
+        }];
+        assert_eq!(
+            plan(NOW, HOUR, &v, &[], &[]),
+            create("auto-20261027-0507", false)
+        );
     }
 
     #[test]

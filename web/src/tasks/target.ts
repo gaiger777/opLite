@@ -45,6 +45,8 @@ export function kindHref(kind: string, id: string, name: string): string | undef
       return `/nodes/${enc(name)}`;
     case "volume":
       return `/volumes?q=${enc(name)}`;
+    case "shared-folder":
+      return `/shares?q=${enc(name)}`;
     case "backup":
       return `/backups?q=${enc(name)}&open=${enc(id)}`;
     case "vm-import":
@@ -287,6 +289,8 @@ export function alertHref(subject: AlertSubject): string {
       return `/vms/${enc(subject.name)}`;
     case "pool":
       return `/storage-pools?pool=${enc(subject.name)}`;
+    case "shared_folder":
+      return `/shares?q=${enc(subject.name)}`;
     case "backup_job":
       return "/backup-jobs";
     case "task":

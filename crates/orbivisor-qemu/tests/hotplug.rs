@@ -42,6 +42,7 @@ fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> V
     VmRuntimeSpec {
         tpm_key: None,
         gpus: Vec::new(),
+        shares: vec![],
         guest_os: None,
         scsi_controller: false,
         id,

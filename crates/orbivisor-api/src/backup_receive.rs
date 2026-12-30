@@ -254,7 +254,7 @@ pub(crate) fn drop_templates(spec: &mut VmSpec) {
 }
 
 /// 받은 VM 스펙을 이 클러스터의 노드가 풀 수 있게 고친다(옛 노드가 모르는 칸은 버리고, 버리면 안 되는 TPM 상태·Secure
-/// Boot·게스트 에이전트는 모든 노드가 알 때만 받는다 — 409 `cluster_upgrading`). 폴더·복제 대상은 늘 버린다.
+/// Boot·게스트 에이전트는 모든 노드가 알 때만 받는다 — 409 `cluster_upgrading`). 폴더·복제 대상·공유 폴더는 늘 버린다(보낸 클러스터의 것이다).
 fn adapt_spec(
     state: &AppState,
     spec: &mut VmSpec,
@@ -337,6 +337,7 @@ fn adapt_spec(
     }
     // 복제 대상은 원본 클러스터의 노드다: 늘 버린다.
     spec.replication.clear();
+    spec.shares.clear();
     spec.ft = None;
     Ok(())
 }

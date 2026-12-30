@@ -232,6 +232,13 @@ export const GROUPS: NavGroup[] = [
         pages: [
           { to: "/storage-pools", key: "nav.pools" },
           { to: "/volumes", key: "nav.item.volumes" },
+          // 여러 VM이 함께 쓰는 폴더(계획 194)
+          {
+            to: "/shares",
+            key: "nav.sharedFolders",
+            kind: "shared-folder",
+            keywords: "nav.sharedFoldersKeywords",
+          },
           { to: "/ceph", key: "nav.ceph", kind: "ceph" },
         ],
         folder: { to: "/inventory?kind=storage", key: "nav.storageFolders" },

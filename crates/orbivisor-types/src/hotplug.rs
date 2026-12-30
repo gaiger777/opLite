@@ -135,6 +135,7 @@ impl RunningHardware {
             tools_cd: false,
             cpu_resolved: None,
             gpus: Vec::new(),
+            shares: spec.shares.clone(),
             free_page_reporting: false,
             balloon: false,
             qemu_version: None,
@@ -589,7 +590,7 @@ pub fn qemu_devices(spec: &VmSpec, hw: Option<&RunningHardware>) -> Vec<String> 
 }
 
 /// 스펙의 하드웨어가 바뀌었는지(CPU·메모리·상한·펌웨어·머신·디스크·보안 그룹을 뺀 NIC(QoS 포함 — 계획 67)·CD-ROM 드라이브와 매체·
-/// cloud-init·TPM·Secure Boot·게스트 에이전트 채널·vNUMA·hugepages·GPU 청구). 실행 중이면 핫플러그 Task를 만든다. 에이전트의 `freeze_fs`·
+/// cloud-init·TPM·Secure Boot·게스트 에이전트 채널·vNUMA·hugepages·GPU 청구·공유 폴더). 실행 중이면 핫플러그 Task를 만든다. 에이전트의 `freeze_fs`·
 /// `shutdown`은 장치가 아니라서 견주지 않는다.
 pub fn hardware_changed(old: &VmSpec, new: &VmSpec) -> bool {
     old.cpu != new.cpu
@@ -614,6 +615,7 @@ pub fn hardware_changed(old: &VmSpec, new: &VmSpec) -> bool {
         || old.hugepages != new.hugepages
         || old.scsi_controller != new.scsi_controller
         || old.gpus != new.gpus
+        || old.shares != new.shares
 }
 
 /// 같은 NIC 장치인지(보안 그룹은 방화벽 규칙이라 견주지 않는다). 큐 수(계획 139-1)는 장치 모양이라 본다(없음 = 1).
@@ -856,6 +858,34 @@ fn changes(
             Some(GPU_HOTPLUG_UNSUPPORTED.into()),
         ));
     }
+    // 공유 폴더(계획 194)는 메모리를 나눠 보는 QEMU에만 달 수 있어 켤 때만 붙인다.
+    if spec.shares != hw.shares {
+        pending.push(change(
+            "shares",
+            share_summary(&hw.shares),
+            share_summary(&spec.shares),
+            PendingReason::Restart,
+            None,
+        ));
+    }
+}
+
+/// 공유 폴더의 요약(`이름 as 태그`, 읽기 전용이면 ` (read-only)`, 없으면 `none`)
+fn share_summary(shares: &[crate::share::VmShare]) -> String {
+    let one = |s: &crate::share::VmShare| {
+        let mode = if s.read_only { " (read-only)" } else { "" };
+        let owner = s.owner.map(|o| format!(" owner {}:{}", o.uid, o.gid));
+        format!(
+            "{} as {}{mode}{}",
+            s.share,
+            s.tag,
+            owner.unwrap_or_default()
+        )
+    };
+    if shares.is_empty() {
+        return "none".into();
+    }
+    shares.iter().map(one).collect::<Vec<_>>().join(", ")
 }
 
 /// 실행 중 VM의 GPU 청구를 바꿨을 때 보류의 자세한 설명(계획 94-4)

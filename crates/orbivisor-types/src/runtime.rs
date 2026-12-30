@@ -95,6 +95,10 @@ pub struct VmRuntimeSpec {
     /// 붙일 GPU(계획 94-4, 노드 할당기가 고르고 만든 것). 비면 쓰지 않아 옛 정의·명령줄과 바이트까지 같다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gpus: Vec<RuntimeGpu>,
+    /// 공유 폴더(계획 194). 있으면 드라이버가 QEMU보다 먼저 `virtiofsd`를 띄우고 게스트 메모리를 나눠 볼 수 있게 켠다. 받는 쪽도 같은
+    /// 값이어야 마이그레이션된다. 비면 쓰지 않아 옛 정의·명령줄과 바이트까지 같다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shares: Vec<crate::share::RuntimeShare>,
     /// 빈 메모리 돌려주기 장치(`virtio-balloon-pci,free-page-reporting=on`, 계획 99 §4)를 단다. 받는 쪽도 같은 값이어야
     /// 마이그레이션된다. 거짓이면 쓰지 않아 옛 정의·명령줄과 바이트까지 같다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

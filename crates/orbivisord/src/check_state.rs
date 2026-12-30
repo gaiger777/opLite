@@ -268,6 +268,7 @@ fn object(kind: Kind, v: &Value) -> Result<Value> {
         Kind::UserPrefs => one::<types::user_prefs::UserPrefsSpec>(v),
         Kind::CaRequest => one::<types::ca::CaRequestSpec>(v),
         Kind::ScimGroup => one::<types::auth::ScimGroupSpec>(v),
+        Kind::SharedFolder => one::<types::share::ShareSpec>(v),
     }
 }
 

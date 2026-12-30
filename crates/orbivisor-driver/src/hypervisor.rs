@@ -734,6 +734,13 @@ pub trait Hypervisor: Send + Sync {
         None
     }
 
+    /// 켤 때 공유 폴더 `count`개를 단 VM에서 서비스(virtiofsd)가 끝난 것들의 순번(계획 194 2부). 게스트에서 그 폴더만 멈추고, VM을
+    /// 껐다 켜야 돌아온다.
+    fn stopped_shares(&self, id: Uuid, count: usize) -> Vec<usize> {
+        let _ = (id, count);
+        Vec::new()
+    }
+
     /// 꺼진 VM의 vTPM 상태 파일을 키 `from`에서 `to`로 바꿔 쓰고(계획 103-5 — 암호화 None→Some, 풀기 Some→None) 새 파일의
     /// SHA-256을 돌려준다. 실패하면 옛 파일 그대로다. VM이 돌면(swtpm이 살아 있으면) 거절한다.
     async fn convert_tpm_state(

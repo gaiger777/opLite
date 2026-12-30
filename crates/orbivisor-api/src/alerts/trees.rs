@@ -379,8 +379,9 @@ fn leader_leaf(
         fc_port_findings, ft_findings, joined_findings, key_provider_findings, lock_host_findings,
         lockdown_findings, mirror_findings, path_down_findings, realm_findings,
         recovery_check_findings, remote_token_findings, renew_findings, reuse_findings,
-        rpo_findings, secrets_locked_findings, source_returned, store_findings, suspicion_findings,
-        token_findings, usb_findings, verify_findings, wake_failed_findings, wire_findings,
+        rpo_findings, secrets_locked_findings, share_failed_findings, share_full_findings,
+        source_returned, store_findings, suspicion_findings, token_findings, usb_findings,
+        verify_findings, wake_failed_findings, wire_findings,
     };
     let applies = |n: &&Node| spec.applies_to_node(&n.name);
     Some(match c {
@@ -428,6 +429,8 @@ fn leader_leaf(
         AlertCondition::CephFsDown | AlertCondition::CephFsNoStandby => {
             from_bools(ceph_fs_findings(w.cluster, c, w.nodes)?)
         }
+        AlertCondition::ShareNearlyFull => from_bools(share_full_findings(w.cluster)?),
+        AlertCondition::ShareFailed => from_bools(share_failed_findings(w.cluster, spec)?),
         AlertCondition::FtUnprotected
         | AlertCondition::FtFailover
         | AlertCondition::FtSeedFailed => from_bools(ft_findings(w.cluster, spec, c, now)?),

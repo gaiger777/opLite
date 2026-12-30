@@ -69,6 +69,7 @@ async fn starts_assigned_vm_and_records_status() {
             incoming: None,
             gpus: vec![],
             usb: vec![],
+            failed_shares: vec![],
             guest_tools: None,
             confidential: None,
             ft: None,

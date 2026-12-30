@@ -70,6 +70,19 @@ fn tree(cluster: &Cluster) -> Result<QuotaTree, ApiError> {
         .collect())
 }
 
+/// 폴더 `folder`나 그 조상에 디스크 할당량이 있는지
+pub(crate) fn limits_disk(cluster: &Cluster, folder: Option<Uuid>) -> Result<bool, ApiError> {
+    if folder.is_none() {
+        return Ok(false);
+    }
+    let tree = tree(cluster)?;
+    let limited = |id: &Uuid| {
+        let quota = tree.get(id).and_then(|n| n.quota.as_ref());
+        quota.is_some_and(|q| q.disk_bytes.is_some())
+    };
+    Ok(ancestors(&tree, folder).iter().any(limited))
+}
+
 /// 볼륨 이름 → 크기
 fn volume_sizes(cluster: &Cluster) -> Result<HashMap<String, u64>, ApiError> {
     let (_, volumes) = cluster.list::<VolumeSpec>()?;

@@ -31,6 +31,7 @@ use orbivisor_types::node::{NodeSpec, NodeStatus};
 use orbivisor_types::resource::{Kind, Resource, ResourceSpec};
 use orbivisor_types::router::RouterSpec;
 use orbivisor_types::security_group::SecurityGroupSpec;
+use orbivisor_types::share::{ShareSpec, ShareStatus};
 use orbivisor_types::storage::{StoragePoolSpec, StoragePoolStatus};
 use orbivisor_types::vm::{MacAddr, VmPhase, VmSpec, VmStatus};
 use serde::{Deserialize, Serialize};
@@ -43,7 +44,7 @@ use crate::error::{ApiError, Json, Query};
 use crate::state::AppState;
 
 /// 인벤토리에 드는 종류(폴더에 들고 화면이 옮기는 것)
-pub(crate) const MEMBER_KINDS: [Kind; 9] = [
+pub(crate) const MEMBER_KINDS: [Kind; 10] = [
     Kind::Vm,
     Kind::Network,
     Kind::Router,
@@ -54,6 +55,8 @@ pub(crate) const MEMBER_KINDS: [Kind; 9] = [
     Kind::NodeGroup,
     // 계획 102-4: 공간의 자원 탭
     Kind::SecurityGroup,
+    // 계획 194 2부
+    Kind::SharedFolder,
 ];
 
 /// 공용 자리(계획 102-4): 어느 폴더에도 들지 않은(보는 사람에게 — 볼 수 없는 폴더에 든 것 포함) 모든 종류의 자원
@@ -315,6 +318,17 @@ fn entry_of(kind: Kind, raw: &RawResource) -> Option<Entry> {
                     .zip(status.available_bytes)
                     .map(|(t, a)| t.saturating_sub(a)),
                 capacity_bytes: status.total_bytes,
+                ..InventorySummary::default()
+            };
+            (spec.folder, summary)
+        }
+        // 종류 칸에는 풀 이름을 적는다.
+        Kind::SharedFolder => {
+            let (spec, status): (ShareSpec, ShareStatus) = typed(raw)?;
+            let summary = InventorySummary {
+                kind: Some(spec.pool),
+                used_bytes: status.used_bytes,
+                capacity_bytes: spec.quota_bytes,
                 ..InventorySummary::default()
             };
             (spec.folder, summary)
@@ -695,6 +709,9 @@ pub struct InventoryCounts {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[schema(default)]
     pub security_group: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schema(default)]
+    pub shared_folder: u64,
     /// 하위 폴더(`direct`는 자식, `subtree`는 자손 전부)
     #[serde(default, skip_serializing_if = "is_zero")]
     #[schema(default)]
@@ -717,6 +734,7 @@ impl InventoryCounts {
             Kind::Node => &mut self.node,
             Kind::NodeGroup => &mut self.node_group,
             Kind::SecurityGroup => &mut self.security_group,
+            Kind::SharedFolder => &mut self.shared_folder,
             _ => &mut self.storage_pool,
         };
         *slot += 1;
@@ -733,6 +751,7 @@ impl InventoryCounts {
         self.node += o.node;
         self.node_group += o.node_group;
         self.security_group += o.security_group;
+        self.shared_folder += o.shared_folder;
         self.folder += o.folder;
     }
 

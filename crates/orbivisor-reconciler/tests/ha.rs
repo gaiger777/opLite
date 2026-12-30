@@ -1329,6 +1329,7 @@ async fn received_ha_vm_is_continued_only_with_the_lease() {
     let spec = VmRuntimeSpec {
         tpm_key: None,
         gpus: Vec::new(),
+        shares: vec![],
         guest_os: None,
         scsi_controller: false,
         id: vm.id,

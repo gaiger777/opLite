@@ -6,6 +6,7 @@ import {
   Database,
   Ellipsis,
   Folder as FolderIcon,
+  FolderSync,
   FolderOpen,
   FolderPlus,
   Globe,
@@ -82,6 +83,7 @@ export const KIND_ICON = {
   node: Server,
   "node-group": ServerCog,
   "security-group": ShieldCheck,
+  "shared-folder": FolderSync,
 } satisfies Record<ItemKind, unknown>;
 
 /** 노드 상태(인벤토리 요약 `state`, 계획 101)의 칩 색 */
@@ -135,6 +137,17 @@ function Summary({ item, nodeName }: { item: InventoryItem; nodeName(id: string)
       if (s.capacity_bytes) {
         parts.push(`${formatBytes(s.used_bytes ?? 0)} / ${formatBytes(s.capacity_bytes)}`);
       }
+      break;
+    case "shared-folder":
+      parts.push(
+        ...[
+          s.type,
+          s.used_bytes !== undefined &&
+            [s.used_bytes, s.capacity_bytes]
+              .flatMap((b) => (b ? [formatBytes(b)] : []))
+              .join(" / "),
+        ].filter((x): x is string => Boolean(x)),
+      );
       break;
     case "node":
       if (s.vcpus) {

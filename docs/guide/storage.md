@@ -12,6 +12,7 @@ NFS, LVM-thin, ZFS, Ceph 자동 구성과 RBD, 공유 LVM(iSCSI). 처음 보는 
 - [Ceph 자동 구성](#ceph-자동-구성)
 - [Ceph RBD 풀](#ceph-rbd-풀)
 - [CephFS](#cephfs계획-194-기능-ceph-fs)
+- [VM 공유 폴더](#vm-공유-폴더계획-194-기능-shared-folders)
 - [공유 LVM(iSCSI·NVMe/TCP) 풀](#공유-lvmiscsinvmetcp-풀)
 
 ## 스토리지 풀과 NFS
@@ -843,6 +844,56 @@ orbivisorctl pool create files --cephfs files:/orbivisor --cephfs-user opl    # 
 
 사용자를 생략하면 `admin`, `--cephfs-conf`를 생략하면 `/etc/ceph/ceph.conf`다. conf와 같은 폴더에 키만 든 `ceph.client.{사용자}.secret`(0600)이 있으면 그것을
 쓰고, 없으면 키링에서 읽는다. 바깥 Ceph의 MDS와 권한은 Orbivisor가 보지 않는다.
+
+## VM 공유 폴더(계획 194, 기능 `shared-folders`)
+
+CephFS나 NFS 풀에 만든 폴더 하나를 **여러 VM에 동시에** 붙인다(virtiofs). 게스트에 NFS 클라이언트나 네트워크 설정이 필요 없고, 파일을 쓰는 동안에도
+VM을 다른 노드로 실시간 마이그레이션할 수 있다.
+
+```bash
+orbivisorctl share create docs --pool files --quota 100G --snapshot-every 6 --snapshot-keep 28
+orbivisorctl vm share add web docs                 # 태그는 폴더 이름. 켜진 VM은 껐다 켜면 붙는다
+orbivisorctl vm share add db docs --read-only      # 이 VM에서는 읽기만
+orbivisorctl share snapshot create docs before-cleanup
+```
+
+웹은 **스토리지 › 공유 폴더**와 VM의 **하드웨어 › 공유 폴더**다. 게스트에서 쓰는 마운트 명령은 하드웨어 탭이 태그에 맞춰 보여 준다.
+
+| 게스트 | 마운트 |
+|---|---|
+| Linux | `mount -t virtiofs docs /mnt/docs`, `/etc/fstab`에는 `docs /mnt/docs virtiofs nofail 0 0` |
+| Windows | virtio-win의 VioFS 드라이버와 WinFsp를 깔고 `virtiofs.exe -t docs -m Z:`(이 명령은 실제 Windows 게스트에서 확인하지 않았다) |
+
+**풀마다 되는 일**
+
+| | Orbivisor가 만든 CephFS | 바깥 CephFS | NFS |
+|---|---|---|---|
+| 여러 VM에 붙이기·실시간 마이그레이션 | 예 | 예 | 예 |
+| 크기 제한 | 예 | 아니요 | 아니요 |
+| 스냅샷(손으로·일정), 게스트의 `.snap` | 예 | 아니요 | 아니요 |
+| 게스트의 파일 주인 | 사용자마다 그대로 | 사용자마다 그대로 | 하나로 보임(기본 0:0, `--owner UID:GID`) |
+
+- **스냅샷은 게스트가 스스로 꺼낸다.** 폴더의 `.snap/<이름>/`에 읽기 전용으로 보인다. 게스트의 root도 지우거나 바꾸지 못하므로 랜섬웨어가 파일을
+  망가뜨려도 남는다. 일정은 1~168시간마다, 1~99개를 유지하고, 손으로 만든 스냅샷은 지우지 않는다. 한 폴더에 100개까지다.
+- **VM 백업에는 들지 않는다.** 백업·복제·VM 스냅샷은 디스크만 담는다. 공유 폴더가 없는 클러스터에 되돌릴 때는 `--no-shares`로 빼고 되돌린다.
+- **복제한 VM도 같은 폴더를 쓴다.** 그래서 복제하는 사람에게도 그 폴더의 `share.use`가 있어야 한다. 격리한 복구 시험의 VM은 폴더를 떼고 켠다.
+- **제한.** VM마다 4개까지. 강화 VM·기밀 VM·FT VM·컨테이너에는 붙일 수 없다. 메모리를 담는 스냅샷은 **409** `share_state_not_savable`, 다른
+  클러스터로 옮기기는 **409** `share_attached`다. 붙인 VM이 있는 폴더는 지우지 못한다(**409** `share_in_use`).
+- **권한.** 만들기·수정·지우기는 `storage.allocate`, 붙이기는 VM의 설정 권한과 그 폴더의 `share.use`다. 디스크 할당량이 있는 폴더에서는 크기
+  제한이 꼭 있어야 한다(**409** `share_limit_required`).
+- **같은 폴더를 붙인 VM끼리는 서로의 파일을 바꾸고 지울 수 있다.** 붙이는 화면이 이미 붙은 VM을 보인다. 서로 믿지 않는 VM에는 폴더를 따로 만든다.
+- **크기 제한은 바이트만 센다.** 빈 파일을 끝없이 만드는 것은 막지 못한다. 믿지 않는 게스트에 붙였으면 Ceph의 메타데이터 풀 사용량을 함께 본다.
+- **경보.** 크기 제한의 90 %를 넘으면 `default-share-nearly-full`, 폴더를 잇는 서비스가 끝나면 `default-share-failed`가 울린다. 뒤의 것은 VM을 껐다
+  켜야 돌아온다(VM은 계속 돌고 그 폴더만 오류가 난다).
+
+**노드에 필요한 것.** `virtiofsd` 1.13 이상(`dnf install virtiofsd`, Debian 계열은 `apt install virtiofsd`). 없거나 낮은 노드에는 공유 폴더가 있는 VM을
+놓지 않고 까닭을 보인다. 꾸러미가 사용자 `orbivisor-share`를 만들고 `/etc/subuid`·`/etc/subgid`에 `orbivisor-share:2000000000:65536`을 더한다. 이 줄은
+모든 노드에서 같아야 한다.
+
+**노드를 어떻게 지키나.** 폴더마다 유닛 `opl-fs-<vm>-<n>.service` 하나가 `orbivisor-share`로 돈다. 네트워크가 없고 그 폴더만 본다. 게스트의 사용자
+0~65535는 노드의 2000000000번부터로 옮겨지므로, 게스트의 root가 만든 파일도 노드의 root 것이 아니고 장치 파일은 만들 수 없다. QEMU는 그 소켓 경로에
+닿지 않는다. CephFS와 NFS는 파일마다 SELinux 라벨을 두지 않으므로 폴더 사이의 벽은 SELinux가 아니라 이 이름공간이다. 마이그레이션 때 다시 열지 못한
+파일의 이름은 그 노드의 저널에 남는다.
 
 ## 공유 LVM(iSCSI·NVMe/TCP) 풀
 

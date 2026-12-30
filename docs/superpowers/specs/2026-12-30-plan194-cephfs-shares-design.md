@@ -110,8 +110,8 @@ Ceph 19.2.9(2026-12-29에 CentOS Storage SIG에 나옴)의 새 클러스터는 `
 
 자리
 - 관리형 CephFS: 폴더마다 subvolume 하나(`ceph fs subvolume create {fs} {id} --group_name orbivisor --size …`). mon 노드의 Task가 만든다. 제한과 스냅샷은 Ceph의 것을 그대로 쓴다.
-- 바깥 CephFS와 NFS: `{풀}/shares/{id}/`. 관리자 키가 없으므로 제한과 스냅샷은 없다. root로 만들고 주인을 100000으로 바꾼다. 서버가 막으면(`root_squash`·`all_squash`)
-  `shares`를 `1777`로 두고 100000 사용자로 만든다. 그 사용자로 쓸 수 있으면 된 것이다(`all_squash`에서는 주인이 서버의 익명 번호로 보인다). 지울 때도 100000 사용자로 비운다.
+- 바깥 CephFS와 NFS: `{풀}/shares/{id}/`. 관리자 키가 없으므로 제한과 스냅샷은 없다. root로 만들고 주인을 2000000000으로 바꾼다. 서버가 막으면(`root_squash`·`all_squash`)
+  `shares`를 `1777`로 두고 그 사용자로 만든다. 그 사용자로 쓸 수 있으면 된 것이다(`all_squash`에서는 주인이 서버의 익명 번호로 보인다). 지울 때도 그 사용자로 비운다.
 
 지우면 붙인 VM이 없을 때만 지운다(409 `share_in_use`). 내용이 있으면 이름을 다시 쳐서 확인한다.
 
@@ -135,7 +135,7 @@ virtiofsd 1.11부터 상태를 옮길 수 있고 두 방식이 있다. `find-pat
 시험에서 CephFS로는 실패했다.
 
 - 두 노드의 같은 폴더이므로 경로가 같다. 옮기는 순간 게스트가 **열어 둔** 파일 가운데 다른 VM이 이름을 바꿨거나 이미 지워진 것은 다시 열지 못한다(게스트에서 다시 열면 된다. 닫힌 파일은 상관없다). `--migration-on-error guest-error`로 그 파일만 게스트에
-  오류를 내고 이동은 이어 간다. 이동 전체를 실패시키지 않는다. 몇 개가 그랬는지 이동 기록에 남긴다.
+  오류를 내고 이동은 이어 간다. 이동 전체를 실패시키지 않는다. 어느 파일인지는 원본·대상 노드의 저널(`opl-fs-*` 유닛)에 남는다. **줄인 것:** 몇 개가 그랬는지 이동 기록에 남기는 일은 하지 않는다 — virtiofsd는 그 수를 로그 문장으로만 알린다.
 - FT VM에는 붙일 수 없다(409). 메모리를 담는 스냅샷도 막는다(USB와 같은 까닭: 되돌린 메모리와 지금의 파일이 다르다).
 
 ### 3.4 스냅샷
@@ -147,7 +147,7 @@ virtiofsd 1.11부터 상태를 옮길 수 있고 두 방식이 있다. `find-pat
 
 ## 4. 권한
 
-새 권한 `share.view`·`share.create`·`share.config`·`share.delete`·`share.use`. 붙이려면 VM의 `vm.config`와 그 공유 폴더의 `share.use`가 함께 있어야 한다. 기본 역할은 디스크와
+새 권한은 `share.use` 하나다. 만들기·수정·지우기·스냅샷은 볼륨과 같은 `storage.allocate`다. 붙이려면 VM의 `vm.config`와 그 공유 폴더의 `share.use`가 함께 있어야 한다. 기본 역할은 디스크와
 같게 준다. 폴더의 스토리지 할당량은 `quota_bytes`를 센다. 할당량이 있는 폴더에서는 `quota_bytes`가 꼭 있어야 한다.
 
 ## 5. 보안
@@ -159,12 +159,12 @@ virtiofsd 1.11부터 상태를 옮길 수 있고 두 방식이 있다. `find-pat
   `CapabilityBoundingSet=CAP_SETUID CAP_SETGID`로 `newuidmap`이 쓰는 둘만 남긴다.
 - **QEMU는 virtiofsd의 소켓 파일에 닿지 않는다.** 소켓은 유닛의 `0700` 실행 디렉터리에 있고, 데몬이 이은 뒤 연결된 fd를 QEMU에 넘긴다(USB와 같다). VM마다 다른 QEMU 사용자에게 폴더 쪽 권한을 줄 일이 없다.
 - 마운트는 `nosuid,nodev,noexec`다. 게스트가 만든 setuid 파일이나 장치 파일이 노드에서 힘을 갖지 않는다.
-- 게스트의 root는 호스트의 100000번부터로 옮겨진다. 게스트가 만든 파일의 주인은 노드의 root가 아니고, 장치 파일은 만들 수 없다(§7).
+- 게스트의 root는 호스트의 2000000000번부터로 옮겨진다(실험은 100000으로 했다. 그 근처는 `useradd`가 다른 사용자에게 주는 번호라 겹치지 않는 자리로 옮겼다). 게스트가 만든 파일의 주인은 노드의 root가 아니고, 장치 파일은 만들 수 없다(§7).
 - 게스트가 심볼릭 링크로 폴더 밖을 가리켜도 게스트 안에서 풀린다. virtiofsd는 링크를 따라가지 않는다.
 - SELinux: virtiofsd와 QEMU 사이 소켓은 그 VM의 범주로 붙인다. CephFS·NFS는 파일마다 라벨을 두지 않으므로 폴더 사이의 벽은 SELinux가 아니라 위의 이름공간이다.
   안내서에 적는다.
 - `read_only`는 게스트의 마운트 옵션이 아니라 virtiofsd의 `--readonly`로 강제한다.
-- 게스트가 파일을 끝없이 만들어도(CephFS) `ceph.quota.max_files`를 함께 건다.
+- **줄인 것:** 파일 수 상한(`ceph.quota.max_files`)은 걸지 않는다. Ceph의 subvolume 명령에 없고, 걸려면 노드 키에 할당량을 바꿀 권한(`p`)을 주어야 해서 §2.3의 벽이 약해진다. 안내서에 한계로 적는다.
 - 같은 폴더를 붙인 VM끼리는 서로의 파일을 바꿀 수 있다. 붙이기 화면이 이미 붙은 VM을 보인다.
 - 강화 VM(계획 104)과 기밀 VM(계획 106)에는 붙일 수 없다. 기밀 VM의 메모리는 호스트와 나눌 수 없고, 강화 VM은 장치 표면을 줄이는 것이 목적이다.
 - 키: §2.3. API 응답·watch·감사 기록에 키가 없다.
@@ -175,8 +175,8 @@ virtiofsd 1.11부터 상태를 옮길 수 있고 두 방식이 있다. `find-pat
 - `POST /ceph/mds`, `DELETE /ceph/mds/{node}`, `POST /ceph/fs`. 관리자만. mon·mgr Task와 한 번에 하나(409 `ceph_busy`).
 - `GET·POST /shares`, `GET·PATCH·DELETE /shares/{key}`, `POST /shares/{key}/snapshots`, `DELETE /shares/{key}/snapshots/{name}`. 선언형(적용 묶음)에도 종류를 더한다.
 - `orbivisorctl ceph fs create|status`, `ceph mds add|remove`, `pool create --cephfs FS[:/경로]`, `share create|list|get|set|delete|snapshot`, `vm share add|remove`.
-- 화면: Ceph에 파일 시스템 칸(없으면 "파일 시스템 생성"), 스토리지 아래 **공유 폴더** 목록, VM 하드웨어 › 공유 폴더 추가, VM 만들기의 하드웨어 칸.
-- 경보: `ceph_fs_degraded`(active MDS 없음 — critical, standby 없음 — warning), 공유 폴더 사용량 90 %.
+- 화면: Ceph에 파일 시스템 칸(없으면 "파일 시스템 생성"), 스토리지 아래 **공유 폴더** 목록, VM 하드웨어 › 공유 폴더 추가. VM 만들기 화면에는 넣지 않는다(USB와 같다. API·CLI·선언형은 만들 때 붙일 수 있다).
+- 경보: `ceph_fs_down`(active MDS 없음 — critical), `ceph_fs_no_standby`(warning), `share_nearly_full`(크기 제한의 90 %를 넘음, 문턱 고정 — warning), `share_failed`(virtiofsd가 끝남 — critical).
 
 ## 7. 실험으로 확인한 것
 

@@ -293,6 +293,10 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub containers: Option<crate::container::NodeContainers>,
+    /// 공유 폴더가 있는 VM을 켤 수 있는지(계획 194). 없으면(macOS·위트니스·옛 노드) 켜지 못한다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub shares: Option<crate::share::NodeShares>,
     /// FT VM을 돌릴 수 있는지(계획 177). 없으면(macOS·위트니스·옛 노드) 돌리지 못한다. 옛 노드는 무시한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
@@ -1124,6 +1128,7 @@ pub const FEATURES: &[&str] = &[
     STORAGE_BALANCE,
     SAML_SCIM,
     CEPH_FS,
+    SHARED_FOLDERS,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1549,6 +1554,9 @@ pub const SAML_SCIM: &str = "saml-scim";
 /// CephFS(계획 194): 풀 백엔드 `cephfs`, Task `ceph-mds-add`·`ceph-mds-remove`·`ceph-fs-create`, `CephKeys.fs`, `CephStatus`의
 /// `mds`·`fs`. 옛 노드는 새 백엔드·Task·키 칸을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const CEPH_FS: &str = "ceph-fs";
+/// VM 공유 폴더(계획 194): 종류 `SharedFolder`, `VmSpec.shares`, Task `share-*`. 옛 노드는 새 종류와 칸을 풀지 못하므로 모든 노드가
+/// 알릴 때만 받는다(409 `cluster_upgrading`). `virtiofsd`가 없는 노드도 알린다(배치가 뺀다).
+pub const SHARED_FOLDERS: &str = "shared-folders";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2651,6 +2659,7 @@ mod tests {
                 "storage-balance",
                 "saml-scim",
                 "ceph-fs",
+                "shared-folders",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

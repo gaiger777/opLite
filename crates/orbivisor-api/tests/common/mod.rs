@@ -221,6 +221,7 @@ impl Env {
             ca: None,
             confidential: None,
             containers: None,
+            shares: None,
             ft: None,
             dhcp: None,
             sdn: None,
@@ -878,6 +879,10 @@ pub type CopySource = (Uuid, Uuid, Option<String>, bool);
 /// `resize_volume`은 `resume()`까지 멈춘다. 그사이 테스트가 다른 요청을 끼워 넣는다.
 #[derive(Default)]
 pub struct FakeStorage {
+    /// 공유 폴더들(계획 194 2부): `create_share`가 만들고 `delete_share`가 지운다.
+    pub shares: std::sync::Mutex<std::collections::BTreeSet<Uuid>>,
+    /// 켜면 `create_share`가 실패한다.
+    pub failing_shares: std::sync::atomic::AtomicBool,
     calls: std::sync::Mutex<Vec<(&'static str, Uuid)>>,
     sizes: std::sync::Mutex<std::collections::HashMap<Uuid, u64>>,
     paused: std::sync::atomic::AtomicBool,
@@ -1251,6 +1256,20 @@ impl FakeStorage {
 
 #[async_trait::async_trait]
 impl Storage for FakeStorage {
+    async fn create_share(&self, _: &StoragePool, id: Uuid) -> Result<(), DriverError> {
+        if self
+            .failing_shares
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(DriverError::InvalidSpec("no write".into()));
+        }
+        self.shares.lock().unwrap().insert(id);
+        Ok(())
+    }
+    async fn delete_share(&self, _: &StoragePool, id: Uuid) -> Result<(), DriverError> {
+        self.shares.lock().unwrap().remove(&id);
+        Ok(())
+    }
     async fn create_volume(
         &self,
         _: &StoragePool,

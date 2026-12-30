@@ -160,6 +160,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: VolumeCmd,
     },
+    /// 여러 VM이 함께 사용하는 공유 폴더(CephFS·NFS 풀): 목록, 생성, 크기 제한, 스냅샷, 삭제. VM에는 `vm share`로 추가한다.
+    Share {
+        #[command(subcommand)]
+        cmd: crate::share::ShareCmd,
+    },
     /// 설치 매체(ISO 이미지): 업로드, URL에서 다운로드, 목록과 사용 중인 VM, 삭제. VM에는 `vm cdrom`으로 연결한다.
     Iso {
         #[command(subcommand)]
@@ -2935,6 +2940,11 @@ enum VmCmd {
     Usb {
         #[command(subcommand)]
         cmd: crate::usb::VmUsbCmd,
+    },
+    /// VM의 공유 폴더(계획 194): 목록, 추가, 제거
+    Share {
+        #[command(subcommand)]
+        cmd: crate::share::VmShareCmd,
     },
     /// VM의 GPU: 요청, 시작한 노드가 할당한 장치(풀·프로필·노드·주소·vGPU/MIG 인스턴스), GPU 지표 기록 요약(기본 지난 1시간)
     Gpu {
@@ -9748,6 +9758,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             .await?
         }
         Cmd::SecurityGroup { cmd } => security_group(&client, cmd, json_out, out).await?,
+        Cmd::Share { cmd } => crate::share::share(&client, cmd, json_out, out).await?,
         Cmd::Volume { cmd } => match cmd {
             VolumeCmd::List => {
                 let list = client.get("/volumes").await?;
@@ -10538,9 +10549,10 @@ fn isolated_body(
         || !map.ips.is_empty()
         || !map.gpu_pools.is_empty()
         || map.no_gpu
+        || map.no_shares
     {
         bail!(
-            "--isolated takes only --network maps (no --security-group, --ip, --gpu-pool or --no-gpu)"
+            "--isolated takes only --network maps (no --security-group, --ip, --gpu-pool, --no-gpu or --no-shares)"
         );
     }
     let args = crate::recovery_check::CheckArgs {
@@ -12998,6 +13010,9 @@ async fn vm(
         }
         VmCmd::Move { vm, node, cold: _ } => crate::gpu::vm_move(client, &vm, &node, out).await?,
         VmCmd::Usb { cmd } => Box::pin(crate::usb::vm_usb(client, cmd, json_out, out)).await?,
+        VmCmd::Share { cmd } => {
+            Box::pin(crate::share::vm_share(client, cmd, json_out, out)).await?
+        }
         VmCmd::Gpu { vm, range } => {
             Box::pin(crate::gpu::vm_gpu(
                 client,

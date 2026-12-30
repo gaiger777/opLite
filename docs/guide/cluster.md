@@ -1917,6 +1917,8 @@ Severity: warning
 | `default-node-fc-port-down` | `node_fc_port_down`(링크가 있던 FC 포트가 끊긴 노드 — [저장소](storage.md), 꽂은 적 없는 포트와 유지 보수 중인 노드는 울리지 않음) | warning | 60초 |
 | `default-ceph-fs-down` | `ceph_fs_down`(Orbivisor가 만든 CephFS에 active MDS가 없음 — [저장소](storage.md), 그 풀의 읽기·쓰기가 모두 멈춤) | critical | 60초 |
 | `default-ceph-fs-no-standby` | `ceph_fs_no_standby`(그 CephFS에 standby MDS가 없음 — active MDS의 노드가 죽으면 풀이 멈춤) | warning | 300초 |
+| `default-share-nearly-full` | `share_nearly_full`([공유 폴더](storage.md#vm-공유-폴더계획-194-기능-shared-folders)가 크기 제한의 90 %를 넘음 — 제한이 있는 공유 폴더가 없으면 울리지 않음) | warning | 0 |
+| `default-share-failed` | `share_failed`(켜진 VM의 공유 폴더를 잇는 서비스가 끝남 — VM을 껐다 켜야 돌아옴) | critical | 0 |
 | `default-realm-credential-expiring` | `realm_credential_expiring`(영역의 SAML 서명 인증서나 SCIM 토큰이 모두 30일 안에 만료됨 — [접근과 보안](access.md#ssosaml과-프로비저닝scim-계획-193-기능-saml-scim), 그런 영역이 없으면 울리지 않음) | warning | 0 |
 | `default-vm-memory-refault` | `vm_metric`(`mem_refault` > 10 MiB/초 — [되찾은 메모리](capacity.md#메모리-회수)를 VM이 계속 다시 읽음) | warning | 300초 |
 | `default-node-memory-low` | `node_metric`(`mem_percent` > 93 — 메모리 회수로도 여유가 모자람) | critical | 60초 |

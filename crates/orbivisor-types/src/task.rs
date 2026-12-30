@@ -422,6 +422,24 @@ pub enum TaskOp {
         #[cfg_attr(feature = "openapi", schema(default))]
         mds: Vec<Uuid>,
     },
+    /// 공유 폴더를 만든다(계획 194 2부, 기능 `shared-folders`). 대상은 `SharedFolder`다. Orbivisor가 만든 CephFS면 mon 노드에서, 그 밖에는
+    /// 풀을 마운트한 노드에서 돈다. 도중에 끊겼으면 다시 해서 잇는다.
+    ShareCreate,
+    /// 공유 폴더의 크기 제한을 스펙대로 맞춘다. 대상은 `SharedFolder`다.
+    ShareUpdate,
+    /// 공유 폴더와 그 안의 파일·스냅샷을 지운다. 대상은 `SharedFolder`다(만들 때 상태에 `deleting`을 적었다).
+    ShareDelete,
+    /// 공유 폴더의 스냅샷 `name`을 만든다. `scheduled`면 일정이 만든 것이고, 만든 뒤 `keep`을 넘은 일정 스냅샷을 지운다.
+    ShareSnapshotCreate {
+        name: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        scheduled: bool,
+    },
+    /// 공유 폴더의 스냅샷 `name`을 지운다.
+    ShareSnapshotDelete {
+        name: String,
+    },
     /// 템플릿(대상 VM)을 보통 VM으로 되돌린다(계획 58): 디스크마다 기반 스냅샷을 풀고 마지막에 `template: false`를
     /// 쓴다. VM의 노드에서 돈다.
     VmUntemplate,
@@ -781,6 +799,18 @@ impl TaskOp {
             }
             _ => false,
         }
+    }
+
+    /// 공유 폴더(계획 194 2부, `node::SHARED_FOLDERS`)의 Task인지
+    pub fn is_share(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::ShareCreate
+                | TaskOp::ShareUpdate
+                | TaskOp::ShareDelete
+                | TaskOp::ShareSnapshotCreate { .. }
+                | TaskOp::ShareSnapshotDelete { .. }
+        )
     }
 
     /// 클라이언트 키 교체(계획 131-3, `node::CEPH_KEY_ROTATION`)를 모르는 노드가 풀지 못하는 Task인지

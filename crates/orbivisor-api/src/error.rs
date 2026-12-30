@@ -142,6 +142,8 @@ impl From<ClusterError> for ApiError {
                             "dr-run" => orbivisor_types::dr::ERR_RUN_ACTIVE,
                             // 계획 108: 같은 백업의 도는 복구 시험
                             "recovery-check-backup" => orbivisor_types::recovery_check::ERR_BUSY,
+                            // 계획 194: 붙인 VM이 있는 공유 폴더
+                            "share" => "share_in_use",
                             _ => "volume_in_use",
                         },
                         message,
@@ -161,6 +163,7 @@ impl From<ClusterError> for ApiError {
                         limit,
                         used,
                     } => crate::quota::exceeded(folder, dimension, limit, used, message),
+                    Rejection::ShareGone { .. } => ApiError::conflict("share_gone", message),
                     // 노드 자원 장부(계획 64 §9): 그 노드에 전용 CPU·hugepages 자리가 없다.
                     Rejection::HostResourcesExceeded {
                         node,

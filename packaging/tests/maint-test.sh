@@ -39,6 +39,7 @@ chmod 0755 "$WORK/bin/dpkg-query"
 # getent passwd orbivisor-qemu: ORBIVISOR_FAKE_QEMU_USER(기본 yes)가 no면 사용자가 없다. useradd는 인자를 기록한다(계획 98-5).
 cat >"$WORK/bin/getent" <<'EOF'
 #!/bin/sh
+[ "$*" != 'passwd orbivisor-share' ] || exit 0
 [ "$*" = 'passwd orbivisor-qemu' ] || exit 2
 [ "${ORBIVISOR_FAKE_QEMU_USER:-yes}" = yes ]
 EOF
@@ -49,6 +50,8 @@ EOF
 chmod 0755 "$WORK/bin/getent" "$WORK/bin/useradd"
 
 FAILED=0
+mkdir -p "$WORK/subid"
+for f in subuid subgid; do echo admin:524288:65536 >"$WORK/subid/$f"; done
 
 # check <이름> <systemd 돎: yes|no> <기대 호출(줄마다 하나)> <스크립트> [인자...]
 check() {
@@ -64,7 +67,7 @@ check() {
 	# ORBIVISOR_SYSTEMD_ETC·ORBIVISOR_APT_SOURCES: postrm이 지우는 enable 링크와 소스 파일이 시험 디렉터리 안에 있게 한다.
 	if ! PATH="$WORK/bin:$PATH" ORBIVISOR_FAKE_LOG="$log" ORBIVISOR_SYSTEMD_DIR="$systemd_dir" \
 		ORBIVISOR_SYSTEMD_ETC="$WORK/etc-systemd" ORBIVISOR_APT_SOURCES="$WORK/oplite.sources" \
-		ORBIVISOR_APPARMOR_DIR="$WORK/apparmor" ORBIVISOR_SYSTEMD_LIB="$WORK/lib-systemd" "$DEB_DIR/$1" "${@:2}"; then
+		ORBIVISOR_APPARMOR_DIR="$WORK/apparmor" ORBIVISOR_SYSTEMD_LIB="$WORK/lib-systemd" ORBIVISOR_SUBID_DIR="$WORK/subid" "$DEB_DIR/$1" "${@:2}"; then
 		echo "FAIL $name: 스크립트가 0이 아닌 코드로 끝났다"
 		FAILED=1
 		return
@@ -90,6 +93,17 @@ check "처음 설치(systemd 없음: 링크만)" no "enable orbivisord.service" 
 # QEMU 사용자가 없으면 만든다(계획 98-5).
 ORBIVISOR_FAKE_QEMU_USER=no check "QEMU 사용자 만들기" no "useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --comment Orbivisor VM QEMU orbivisor-qemu
 enable orbivisord.service" postinst configure
+# 공유 폴더 사용자의 번호는 한 번만 더하고 다른 줄은 그대로 둔다(계획 194).
+check "공유 폴더 번호 다시" no "enable orbivisord.service" postinst configure
+for f in subuid subgid; do
+	if [ "$(cat "$WORK/subid/$f")" = 'admin:524288:65536
+orbivisor-share:2000000000:65536' ]; then
+		echo "ok   $f"
+	else
+		echo "FAIL $f: $(cat "$WORK/subid/$f")"
+		FAILED=1
+	fi
+done
 ORBIVISOR_FAKE_ENABLED=no check "처음 설치(빈 이전 버전)" yes "daemon-reload
 is-enabled --quiet orbivisord.service
 enable orbivisord.service

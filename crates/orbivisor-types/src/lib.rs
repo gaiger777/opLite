@@ -111,6 +111,7 @@ pub mod sealed;
 pub mod secret;
 pub mod security_group;
 pub mod settings;
+pub mod share;
 pub mod simulate;
 pub mod snapshot;
 pub mod state_backup;

@@ -1,0 +1,29 @@
+{
+    "atime": "2026-12-30 06:11:05",
+    "bytes_pcent": "0.00",
+    "bytes_quota": 67108864,
+    "bytes_used": 0,
+    "casesensitive": true,
+    "created_at": "2026-12-30 06:11:05",
+    "ctime": "2026-12-30 06:11:06",
+    "data_pool": "fs-data",
+    "earmark": "",
+    "features": [
+        "snapshot-clone",
+        "snapshot-autoprotect",
+        "snapshot-retention"
+    ],
+    "flavor": 2,
+    "gid": 100000,
+    "mode": 16877,
+    "mon_addrs": [
+        "172.21.0.2:6789"
+    ],
+    "mtime": "2026-12-30 06:11:05",
+    "normalization": "none",
+    "path": "/volumes/orbivisor/s1/74c10dce-687d-4b6b-8583-ffbda3861b3d",
+    "pool_namespace": "",
+    "state": "complete",
+    "type": "subvolume",
+    "uid": 100000
+}

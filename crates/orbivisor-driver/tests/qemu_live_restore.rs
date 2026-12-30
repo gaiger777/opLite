@@ -69,6 +69,7 @@ fn spec(disks: Vec<RuntimeDisk>) -> VmRuntimeSpec {
     VmRuntimeSpec {
         tpm_key: None,
         gpus: Vec::new(),
+        shares: vec![],
         guest_os: None,
         scsi_controller: false,
         id: Uuid::now_v7(),

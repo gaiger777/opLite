@@ -36,6 +36,8 @@ pub enum CmdlineError {
         "at most {Q35_SATA_PORTS} SATA devices (SATA disks, CD-ROM drives and the cloud-init drive) are supported"
     )]
     TooManySataDevices,
+    #[error("the VM has {shares} shared folders but {passed} open connections to them")]
+    ShareFds { shares: usize, passed: usize },
     #[error("at most {MAX_CDROMS} CD-ROM drives are supported")]
     TooManyCdroms,
     #[error("disk {0} is an rbd disk without an rbd image")]
@@ -152,6 +154,8 @@ pub struct PassedFds<'a> {
     pub taps: &'a [Option<PassedTap>],
     /// 암호화 디스크의 봉한 문구와 마스터 키 파일(계획 103 §5). 없으면 평문 디스크만 있다(명령줄이 그대로다).
     pub secrets: Option<&'a crate::secret::LaunchSecrets>,
+    /// 공유 폴더마다(스펙 순서) opld가 virtiofsd에 이은 vhost-user 소켓(계획 194 2부). 공유 폴더 수와 같아야 한다.
+    pub shares: &'a [i32],
     /// 직렬 콘솔 기록 파일(계획 138-2 — opld가 `O_APPEND`로 연 `serial.log`)의 fd. `virt` VM만 쓴다(보드에 늘 있는 PL011에
     /// 백엔드만 단다). q35는 직렬 포트가 없으므로 무시한다(`-serial`이 새 장치를 만든다). 없으면 명령줄이 그대로다.
     pub serial_log: Option<i32>,
@@ -328,6 +332,20 @@ fn build(
         ),
         None => String::new(),
     };
+    if passed.shares.len() != spec.shares.len() {
+        return Err(CmdlineError::ShareFds {
+            shares: spec.shares.len(),
+            passed: passed.shares.len(),
+        });
+    }
+    // 공유 폴더(계획 194 2부): virtiofsd가 게스트 메모리를 함께 봐야 하므로 나눠 쓰는 memfd로 켠다. 없는 VM의 명령 줄은 그대로다.
+    let shared = !spec.shares.is_empty();
+    let share_opt = if shared && spec.numa.is_none() {
+        ",memory-backend=ram0"
+    } else {
+        ""
+    };
+    let cvm_opt = format!("{cvm_opt}{share_opt}");
     match tcg_accel(host.accel, host.tcg_tb_size_mib) {
         Some(accel) => {
             a.opt(
@@ -401,6 +419,14 @@ fn build(
         a.opt(
             "-object",
             format!("memory-backend-memfd,id=ram0,size={}M", spec.memory_mib),
+        );
+    } else if shared {
+        a.opt(
+            "-object",
+            format!(
+                "memory-backend-memfd,id=ram0,size={}M,share=on",
+                spec.memory_mib
+            ),
         );
     }
     if let Some(c) = &cvm {
@@ -797,7 +823,7 @@ fn build(
             let page = numa.page.filter(|p| *p == PageKind::Size2M);
             let id = format!("vmem{i}");
             let place = spec.host_placement.as_ref();
-            let mut object = backend(numa, place, i, &id, *size, page);
+            let mut object = backend(numa, place, i, &id, *size, page, shared);
             if page.is_some() {
                 // hugetlb mmap은 MAP_NORESERVE 없이는 상한 전체의 페이지를 띄울 때 예약한다(`HugePages_Rsvd`): 꽂을 때
                 // 장치의 `prealloc=on`이 잡게 하고 띄울 때는 잡지 않는다(리뷰 1, QEMU 6.1+ `reserve`, 7.1+ 장치 `prealloc`).
@@ -820,8 +846,10 @@ fn build(
         a.opt(
             "-object",
             format!(
-                "memory-backend-ram,id=vmem0,size={}M",
-                l.max_memory_mib - spec.memory_mib
+                "memory-backend-{},id=vmem0,size={}M{}",
+                if shared { "memfd" } else { "ram" },
+                l.max_memory_mib - spec.memory_mib,
+                if shared { ",share=on" } else { "" }
             ),
         );
         a.opt(
@@ -972,8 +1000,23 @@ fn build(
         format!("unix:{},server=on,wait=off", esc_path(&paths.qmp_socket)),
     );
     a.opt("-pidfile", paths.pidfile.display().to_string());
+    // 공유 폴더(계획 194 2부)는 맨 뒤다: 앞 장치들의 PCI 주소가 그대로다.
+    for (i, (share, fd)) in spec.shares.iter().zip(passed.shares).enumerate() {
+        a.opt("-chardev", format!("socket,id=fs{i},fd={fd}"));
+        a.opt(
+            "-device",
+            format!(
+                "vhost-user-fs-pci,id=fs{i}-dev,chardev=fs{i},tag={},queue-size={SHARE_QUEUE}",
+                share.tag
+            ),
+        );
+    }
+
     Ok(a.0)
 }
+
+/// 공유 폴더 장치의 요청 줄 길이(virtiofsd의 상한)
+const SHARE_QUEUE: u32 = 1024;
 
 /// vNUMA(계획 64 §10): 게스트 노드마다 `-object memory-backend-…,id=ram-node<i>` + `-numa node`, 모든 소켓의 `-numa cpu`,
 /// 거리가 있으면 `-numa dist`. 백엔드 id가 RAMBlock 이름이라 마이그레이션 양쪽이 같은 모양이어야 한다(기록).
@@ -991,6 +1034,7 @@ fn numa_args(a: &mut Args, spec: &VmRuntimeSpec, numa: &ResolvedNuma, confidenti
                 &id,
                 node.memory_mib,
                 numa.page,
+                !spec.shares.is_empty(),
             )
         };
         // 전용·hugepages VM은 켤 때 모두 잡는다(마이그레이션 받는 쪽도 받기 전에 — 옮기는 중 페이지가 모자라지 않게).
@@ -1014,7 +1058,7 @@ fn numa_args(a: &mut Args, spec: &VmRuntimeSpec, numa: &ResolvedNuma, confidenti
 }
 
 /// 게스트 노드 `i`의 메모리 백엔드 `id`(크기 `size_mib`): hugepages(`page`)면 memfd hugetlb, 아니면 ram. 묶는 VM은 그
-/// 노드의 호스트 노드에 `policy=bind|preferred`.
+/// 노드의 호스트 노드에 `policy=bind|preferred`. `shared`(공유 폴더가 있음)면 다른 프로세스와 나눠 볼 수 있는 memfd다.
 fn backend(
     numa: &ResolvedNuma,
     placement: Option<&HostPlacement>,
@@ -1022,13 +1066,18 @@ fn backend(
     id: &str,
     size_mib: u32,
     page: Option<PageKind>,
+    shared: bool,
 ) -> String {
     let mut o = match page {
         Some(p) => {
             format!("memory-backend-memfd,id={id},size={size_mib}M,hugetlb=on,hugetlbsize={p}")
         }
+        None if shared => format!("memory-backend-memfd,id={id},size={size_mib}M"),
         None => format!("memory-backend-ram,id={id},size={size_mib}M"),
     };
+    if shared {
+        o.push_str(",share=on");
+    }
     if let (Some(policy), Some(host)) = (numa.memory, placement.and_then(|p| p.host_nodes.get(i))) {
         let policy = match policy {
             MemoryPolicy::Strict => "bind",
@@ -1858,6 +1907,7 @@ mod tests {
         VmRuntimeSpec {
             tpm_key: None,
             gpus: Vec::new(),
+            shares: vec![],
             guest_os: None,
             scsi_controller: false,
             id: Uuid::nil(),
@@ -3703,6 +3753,77 @@ mod tests {
                     .any(|a| a == "-numa" || a.contains("memory-backend"))
             );
         }
+    }
+
+    fn runtime_share(tag: &str) -> orbivisor_types::share::RuntimeShare {
+        orbivisor_types::share::RuntimeShare {
+            tag: tag.into(),
+            dir: "/srv/share".into(),
+            mount: None,
+            read_only: false,
+            owner: None,
+        }
+    }
+
+    /// 공유 폴더: 게스트 메모리를 virtiofsd와 나눠 보는 memfd로 켜고, 장치는 맨 뒤에 붙는다.
+    #[test]
+    fn shared_folders_need_shared_memory_and_come_last() {
+        let mut spec = x86_spec();
+        let plain = build_cmdline(&spec, &x86_host(), &paths()).unwrap();
+        spec.shares = vec![runtime_share("data"), runtime_share("docs")];
+        assert_eq!(
+            build_cmdline(&spec, &x86_host(), &paths()),
+            Err(CmdlineError::ShareFds {
+                shares: 2,
+                passed: 0
+            })
+        );
+        let fds = PassedFds {
+            shares: &[31, 32],
+            ..PassedFds::default()
+        };
+        let build =
+            |spec: &VmRuntimeSpec| build_vm_cmdline(spec, &x86_host(), &paths(), &[], &fds, false);
+        let args = build(&spec).unwrap();
+        let ram = format!(
+            "memory-backend-memfd,id=ram0,size={}M,share=on",
+            spec.memory_mib
+        );
+        assert!(args.contains(&ram), "{args:?}");
+        assert!(
+            args.iter().any(|a| a.contains(",memory-backend=ram0")),
+            "{args:?}"
+        );
+        let added = [
+            "-chardev",
+            "socket,id=fs0,fd=31",
+            "-device",
+            "vhost-user-fs-pci,id=fs0-dev,chardev=fs0,tag=data,queue-size=1024",
+            "-chardev",
+            "socket,id=fs1,fd=32",
+            "-device",
+            "vhost-user-fs-pci,id=fs1-dev,chardev=fs1,tag=docs,queue-size=1024",
+        ];
+        assert!(args.ends_with(&added.map(String::from)), "{args:?}");
+        // 그 밖은 그대로다.
+        let rest: Vec<String> = args[..args.len() - added.len()]
+            .iter()
+            .map(|a| a.replace(",memory-backend=ram0", ""))
+            .collect();
+        let at = rest.iter().position(|a| *a == ram).unwrap();
+        let mut rest = rest;
+        rest.drain(at - 1..=at);
+        assert_eq!(rest, plain);
+
+        // vNUMA면 노드마다의 백엔드를 나눈다.
+        spec.cpu.sockets = 2;
+        spec.numa = Some(shared_numa(vec![guest(&[0], 4096), guest(&[1], 4096)]));
+        let args = build(&spec).unwrap();
+        for i in 0..2 {
+            let want = format!("memory-backend-memfd,id=ram-node{i},size=4096M,share=on");
+            assert!(args.contains(&want), "{args:?}");
+        }
+        assert!(!args.iter().any(|a| a.contains("memory-backend=ram0")));
     }
 
     #[test]

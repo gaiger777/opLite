@@ -24,29 +24,33 @@ it("mirrors the server's builtin roles and kind privileges", () => {
   // VMware 이전·VM 내보내기(계획 72): vm.export는 operator에 없다.
   expect(builtinPrivileges("operator")).not.toContain("vm.export");
   // 백업 잠금(계획 78): backup.lock은 내장 admin에만 있다.
-  expect(PRIVILEGES.at(-12)).toBe("backup.lock");
-  expect(PRIVILEGES.at(-13)).toBe("vm.export");
+  expect(PRIVILEGES.at(-13)).toBe("backup.lock");
+  expect(PRIVILEGES.at(-14)).toBe("vm.export");
   expect(builtinPrivileges("operator")).not.toContain("backup.lock");
   // AI 도우미(계획 84): assistant.use는 admin·operator에 있고 viewer에는 없다.
-  expect(PRIVILEGES.at(-11)).toBe("assistant.use");
+  expect(PRIVILEGES.at(-12)).toBe("assistant.use");
   // 볼륨 붙이기·떼기(계획 88): vm.disk는 operator에 있다.
-  expect(PRIVILEGES.at(-10)).toBe("vm.disk");
+  expect(PRIVILEGES.at(-11)).toBe("vm.disk");
   // 흐름(계획 89): network.flows는 operator에 있고 viewer에는 없다.
-  expect(PRIVILEGES.at(-9)).toBe("network.flows");
+  expect(PRIVILEGES.at(-10)).toBe("network.flows");
   // 클러스터 사이 옮기기(계획 90): vm.fleet_move는 operator·viewer에 없다.
-  expect(PRIVILEGES.at(-8)).toBe("vm.fleet_move");
+  expect(PRIVILEGES.at(-9)).toBe("vm.fleet_move");
   // GPU 쓰기(계획 94): gpu.use는 operator에 있고 viewer에는 없다.
-  expect(PRIVILEGES.at(-7)).toBe("gpu.use");
+  expect(PRIVILEGES.at(-8)).toBe("gpu.use");
   // 호스트 폴더(계획 101): 서버 차례대로 마지막 셋. node_group.assign만 operator에 있다.
-  expect(PRIVILEGES.slice(-6, -3)).toEqual(["node_group.assign", "node.maintain", "node.power"]);
+  expect(PRIVILEGES.slice(-7, -4)).toEqual(["node_group.assign", "node.maintain", "node.power"]);
   // 컨테이너 만들기(계획 175): vm.container는 admin에만 있다.
-  expect(PRIVILEGES.at(-2)).toBe("vm.container");
+  expect(PRIVILEGES.at(-3)).toBe("vm.container");
   expect(builtinPrivileges("operator")).not.toContain("vm.container");
-  // USB 장치(계획 187): usb.use가 마지막이고 admin에만 있다.
-  expect(PRIVILEGES.at(-1)).toBe("usb.use");
+  // USB 장치(계획 187): usb.use는 admin에만 있다.
+  expect(PRIVILEGES.at(-2)).toBe("usb.use");
   expect(builtinPrivileges("operator")).not.toContain("usb.use");
+  // 공유 폴더 붙이기(계획 194): share.use가 마지막이고 operator에도 있다.
+  expect(PRIVILEGES.at(-1)).toBe("share.use");
+  expect(builtinPrivileges("operator")).toContain("share.use");
+  expect(builtinPrivileges("viewer")).not.toContain("share.use");
   // 감사 읽기(계획 151): audit.read는 admin과 auditor에만 있다. auditor는 viewer에 그것만 더한 것이다.
-  expect(PRIVILEGES.at(-3)).toBe("audit.read");
+  expect(PRIVILEGES.at(-4)).toBe("audit.read");
   expect(builtinPrivileges("operator")).not.toContain("audit.read");
   expect(builtinPrivileges("auditor")).toEqual([...builtinPrivileges("viewer"), "audit.read"]);
   expect(builtinPrivileges("operator")).toContain("node_group.assign");

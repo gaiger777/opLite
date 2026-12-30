@@ -94,7 +94,7 @@ chmod 0755 "$WORK"/fakebin/*
 # script <이름> <$1>: 부른 명령을 한 줄에 하나씩
 script() {
 	: >"$WORK/calls"
-	PATH="$WORK/fakebin:$PATH" ORBIVISOR_SYSTEMD_DIR="$WORK/systemd" ORBIVISOR_SELINUX_CIL="$WORK/orbivisor.cil" \
+	PATH="$WORK/fakebin:$PATH" ORBIVISOR_SYSTEMD_DIR="$WORK/systemd" ORBIVISOR_SUBID_DIR="$WORK" ORBIVISOR_SELINUX_CIL="$WORK/orbivisor.cil" \
 		sh "$ROOT/packaging/rpm/$1" "$2"
 	cut -d' ' -f1-3 "$WORK/calls" | tr '\n' ';'
 }
@@ -102,10 +102,12 @@ is() {
 	if [ "$2" = "$3" ]; then ok "$1"; else fail "$1: $2"; fi
 }
 is "처음 설치: 사용자·SELinux 모듈, 데몬은 켜지 않음" "$(script post 1)" \
-	"useradd --system --user-group;semodule -i $WORK/orbivisor.cil;systemctl daemon-reload;"
+	"useradd --system --user-group;useradd --system --user-group;semodule -i $WORK/orbivisor.cil;systemctl daemon-reload;"
 : >"$WORK/enabled"
 is "켜져 있으면 다시 시작" "$(script post 2)" \
-	"useradd --system --user-group;semodule -i $WORK/orbivisor.cil;systemctl daemon-reload;systemctl restart orbivisord.service;"
+	"useradd --system --user-group;useradd --system --user-group;semodule -i $WORK/orbivisor.cil;systemctl daemon-reload;systemctl restart orbivisord.service;"
+is "공유 폴더 사용자의 번호는 한 번만" "$(cat "$WORK/subuid" "$WORK/subgid")" "orbivisor-share:2000000000:65536
+orbivisor-share:2000000000:65536"
 is "업그레이드의 preun은 아무것도 하지 않는다" "$(script preun 1)" ""
 is "지울 때 멈춘다" "$(script preun 0)" "systemctl disable --now;"
 

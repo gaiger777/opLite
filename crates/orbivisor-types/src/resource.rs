@@ -144,11 +144,13 @@ pub enum Kind {
     TlsCertificate,
     /// IdP가 SCIM으로 넣은 그룹(계획 193)
     ScimGroup,
+    /// VM에 붙이는 공유 폴더(계획 194)
+    SharedFolder,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 72] = [
+    pub const ALL: [Kind; 73] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -221,6 +223,7 @@ impl Kind {
         Kind::CaRequest,
         Kind::TlsCertificate,
         Kind::ScimGroup,
+        Kind::SharedFolder,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -296,6 +299,7 @@ impl Kind {
             Kind::CaRequest => "ca-request",
             Kind::TlsCertificate => "tls-certificate",
             Kind::ScimGroup => "scim-group",
+            Kind::SharedFolder => "shared-folder",
             Kind::StateBackup => "state-backup",
         }
     }
@@ -345,6 +349,7 @@ impl Kind {
             | Kind::TlsCertificate
             | Kind::RecoveryPlan
             | Kind::PortMirror
+            | Kind::SharedFolder
             | Kind::User => true,
             Kind::Node
             | Kind::Task
@@ -537,7 +542,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("scim-group"),
+            Some("shared-folder"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));
@@ -553,7 +558,7 @@ mod tests {
             .filter(|k| k.history_tracked())
             .map(Kind::as_str)
             .collect();
-        assert_eq!(tracked.len(), 40, "{tracked:?}");
+        assert_eq!(tracked.len(), 41, "{tracked:?}");
         for k in [
             "task",
             "session",

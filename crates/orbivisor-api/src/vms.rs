@@ -1193,6 +1193,7 @@ pub(crate) fn check_attachments(
     crate::ft_api::check_use(state, principal, spec, current)?;
     check_gpu_use(state, principal, spec, current)?;
     crate::usb::check(state, principal, spec, current)?;
+    crate::shares::check_vm(state, principal, spec, current)?;
     check_node_group_use(state, principal, spec, current)?;
     check_allowed_addresses(state, principal, spec, current)
 }
@@ -1500,6 +1501,10 @@ pub(crate) fn attachment_problems(
     note(
         "usb".into(),
         crate::usb::check(state, principal, spec, current),
+    )?;
+    note(
+        "shares".into(),
+        crate::shares::check_vm(state, principal, spec, current),
     )?;
     Ok(found)
 }

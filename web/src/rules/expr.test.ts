@@ -60,6 +60,8 @@ it.each([
   "ceph_fs_down",
   "ceph_fs_no_standby",
   "usb_disconnected",
+  "share_nearly_full",
+  "share_failed",
   "node_untrusted",
   "ft_unprotected",
 ] as const)("reads the condition %s back (Q-1506)", (kind) => {

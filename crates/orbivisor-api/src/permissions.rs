@@ -18,7 +18,7 @@ use orbivisor_types::folder::FolderSpec;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{
     AI_ASSISTANT, AUDIT_HARDENING, BACKUP_LOCKS, CONTAINERS, DISK_ATTACH, FILE_RESTORE,
-    FLEET_MIGRATE, FLOW_OBSERVE, FOLDERS, GPU, USB_REDIRECT, VM_EXPORT,
+    FLEET_MIGRATE, FLOW_OBSERVE, FOLDERS, GPU, SHARED_FOLDERS, USB_REDIRECT, VM_EXPORT,
 };
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::storage::StoragePoolSpec;
@@ -70,6 +70,7 @@ pub(crate) fn check_privilege_features(
         (Privilege::AuditRead, AUDIT_HARDENING),
         (Privilege::VmContainer, CONTAINERS),
         (Privilege::UsbUse, USB_REDIRECT),
+        (Privilege::ShareUse, SHARED_FOLDERS),
     ] {
         if privileges.iter().any(|p| p == privilege.as_str()) {
             require_feature(cluster, feature)?;
@@ -404,6 +405,13 @@ pub(crate) async fn drop_orphans(cluster: &Cluster) -> usize {
         );
         objects.extend(
             cluster
+                .list::<orbivisor_types::share::ShareSpec>()?
+                .1
+                .iter()
+                .map(|s| (Kind::SharedFolder, s.id)),
+        );
+        objects.extend(
+            cluster
                 .list::<orbivisor_types::security_group::SecurityGroupSpec>()?
                 .1
                 .iter()
@@ -639,6 +647,10 @@ fn grant_target(state: &AppState, target: &GrantTarget) -> Result<Option<AuthzTa
                     .cluster
                     .get::<orbivisor_types::tls_certificate::TlsCertificateSpec>(id)?
                     .map(|c| c.spec.folder),
+                Kind::SharedFolder => state
+                    .cluster
+                    .get::<orbivisor_types::share::ShareSpec>(id)?
+                    .map(|s| s.spec.folder),
                 Kind::NetworkMigration => state
                     .cluster
                     .get::<orbivisor_types::network_migration::NetworkMigrationSpec>(id)?
@@ -759,6 +771,10 @@ fn parse_grant_target(s: &str) -> Result<GrantTarget, ApiError> {
         },
         "tls-certificate" => GrantTarget::Object {
             kind: Kind::TlsCertificate,
+            id,
+        },
+        "shared-folder" => GrantTarget::Object {
+            kind: Kind::SharedFolder,
             id,
         },
         _ => return Err(ApiError::bad_request(format!("bad target {s:?}"))),
@@ -1314,6 +1330,7 @@ fn object_target(
         "load-balancer" => crate::authz_routes::Obj::LoadBalancer,
         "network-migration" => crate::authz_routes::Obj::NetworkMigration,
         "tls-certificate" => crate::authz_routes::Obj::TlsCertificate,
+        "shared-folder" => crate::authz_routes::Obj::SharedFolder,
         "node" => crate::authz_routes::Obj::Node,
         "node-group" => crate::authz_routes::Obj::NodeGroup,
         "security-group" => crate::authz_routes::Obj::SecurityGroup,

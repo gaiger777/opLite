@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_driver::{DiskLocation, DriverError, Storage, disk_location};
+use orbivisor_driver::storage::share_place;
+use orbivisor_driver::virtiofs::SHARES_DIR;
+use orbivisor_driver::{DiskLocation, DriverError, RBD_DEFAULT_USER, Storage, disk_location};
 use orbivisor_types::cloud_init;
 use orbivisor_types::disk_key::{Dek, DiskSecret, KekLookup, Purpose};
 use orbivisor_types::hotplug;
@@ -15,6 +17,7 @@ use orbivisor_types::runtime::{
     DiskKind, DiskSecrets, ImageFormat, NicBackend, RuntimeCdrom, RuntimeDisk, RuntimeMedium,
     RuntimeNic, RuntimeTpm, VmRuntimeSpec,
 };
+use orbivisor_types::share::{RuntimeShare, ShareMount, ShareOwner, ShareSpec, VmShare};
 use orbivisor_types::storage::{
     PoolBackend, StoragePool, StoragePoolSpec, VolumeContent, VolumeSpec, pool_error_on,
     pool_holds_isos, pool_listed_on, pool_state_on,
@@ -51,6 +54,8 @@ pub enum ResolveError {
     /// 저장소가 볼륨을 디스크로 내주지 못했다(다시 해도 같은 오류).
     #[error("volume {0:?} cannot be used: {1}")]
     VolumeUnusable(String, DriverError),
+    #[error("shared folder {0:?} not found")]
+    ShareNotFound(String),
     #[error("network {0:?} not found")]
     NetworkNotFound(String),
     #[error("nic {0} has no MAC address")]
@@ -466,6 +471,10 @@ async fn resolve(
             boot_order: cdrom.boot_order,
         });
     }
+    let mut shares = Vec::new();
+    for share in hardware.map_or(&vm.spec.shares, |hw| &hw.shares) {
+        shares.push(lookup.share(share)?);
+    }
     let mut nics = Vec::with_capacity(vm.spec.nics.len());
     for i in 0..vm.spec.nics.len() {
         nics.push(runtime_nic(cluster, vm, i)?);
@@ -479,6 +488,7 @@ async fn resolve(
             None => None,
         },
         gpus: Vec::new(),
+        shares,
         scsi_controller: vm.spec.scsi_controller,
         guest_os: vm.spec.guest_os,
         id: vm.id,
@@ -1003,6 +1013,49 @@ impl<'a> DiskLookup<'a> {
             return Err(ResolveError::PoolUnavailable(pool_name.to_string(), error));
         }
         Ok(pool)
+    }
+
+    /// 공유 폴더 하나의 자리(계획 194 2부). Orbivisor가 만든 CephFS의 것은 따로 마운트하고, 그 밖의 것은 풀 안에 있다. 도는 VM에
+    /// 다시 붙을 때는 풀이 준비되지 않았어도 된다: 폴더가 멈췄다고 VM을 놓지 않는다.
+    fn share(&self, share: &VmShare) -> Result<RuntimeShare, ResolveError> {
+        let found = self
+            .cluster
+            .get_by_name::<ShareSpec>(&share.share)?
+            .ok_or_else(|| ResolveError::ShareNotFound(share.share.clone()))?;
+        let name = &found.spec.pool;
+        let pool = match self.how {
+            Activate::Running => self
+                .cluster
+                .get_by_name::<StoragePoolSpec>(name)?
+                .ok_or_else(|| ResolveError::PoolNotFound(name.clone()))?,
+            _ => self.usable_pool(name)?,
+        };
+        let mount = match (&pool.spec.backend, found.status.path) {
+            (PoolBackend::Cephfs { fs, user, conf, .. }, Some(path)) => Some(ShareMount {
+                fs: fs.clone(),
+                path,
+                user: user.clone().unwrap_or_else(|| RBD_DEFAULT_USER.into()),
+                conf: conf.clone(),
+            }),
+            _ => None,
+        };
+        let dir = match mount {
+            Some(_) => self.mount_root.join(SHARES_DIR).join(found.id.to_string()),
+            None => self
+                .mount_root
+                .join(pool.id.to_string())
+                .join(share_place(found.id)),
+        };
+        // NFS에서는 노드가 파일의 주인을 바꾸지 못한다: 늘 주인 하나로 보인다.
+        let one_owner = matches!(pool.spec.backend, PoolBackend::Nfs { .. });
+        let root = ShareOwner { uid: 0, gid: 0 };
+        Ok(RuntimeShare {
+            tag: share.tag.clone(),
+            dir,
+            mount,
+            read_only: share.read_only,
+            owner: share.owner.or(one_owner.then_some(root)),
+        })
     }
 
     /// CD-ROM 매체(ISO 볼륨 `iso`)를 켜고 위치를 정한다. 켠 볼륨을 `activated`에 적는다. ISO가 아니거나 파일 풀(dir·

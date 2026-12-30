@@ -6486,3 +6486,53 @@ async fn a_file_system_without_metadata_servers_raises_alerts() {
     assert!(text.contains("does not respond"), "{text}");
     engine.shutdown().await;
 }
+
+/// 계획 194 2부: 크기 제한의 90 %를 넘긴 공유 폴더에 `share_nearly_full`, 서비스가 끝난 공유 폴더가 있는 도는 VM에 `share_failed`가 울린다.
+#[tokio::test]
+async fn shared_folders_raise_alerts() {
+    use orbivisor_types::share::{ShareSpec, ShareStatus};
+    use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let cluster = &rig.env.cluster;
+    for (name, used) in [("docs", 91), ("media", 90)] {
+        let spec: ShareSpec =
+            serde_json::from_value(json!({"pool": "files", "quota_bytes": 100 << 20})).unwrap();
+        let share = orbivisor_types::resource::Resource::new(name, spec);
+        cluster.create(&share).await.unwrap();
+        let status = ShareStatus {
+            ready: true,
+            used_bytes: Some(used << 20),
+            ..ShareStatus::default()
+        };
+        cluster
+            .update_status::<ShareSpec>(share.id, &status)
+            .await
+            .unwrap();
+    }
+    for (name, phase) in [("web", VmPhase::Running), ("db", VmPhase::Stopped)] {
+        let mut request = common::vm_request(name);
+        request["spec"]["shares"] = json!([{"share": "docs", "tag": "docs"}]);
+        let spec: VmSpec = serde_json::from_value(request["spec"].take()).unwrap();
+        let mut vm: Vm = orbivisor_types::resource::Resource::new(name, spec);
+        cluster.create(&vm).await.unwrap();
+        vm.status.phase = phase;
+        vm.status.node = Some(rig.env.node);
+        vm.status.failed_shares = vec!["docs".into()];
+        cluster
+            .update_status::<VmSpec>(vm.id, &vm.status)
+            .await
+            .unwrap();
+    }
+    for kind in ["share_nearly_full", "share_failed"] {
+        let spec = json!({"condition": {"kind": kind}, "severity": "warning", "targets": ["ops"]});
+        rig.rule(&kind.replace('_', "-"), spec).await;
+    }
+    let engine = rig.engine();
+    let hits = rig.hook.wait(2).await;
+    let text: String = hits.iter().map(|h| h.json()["text"].to_string()).collect();
+    assert!(text.contains("docs uses 91 %"), "{text}");
+    assert!(text.contains("shared folder docs of VM web"), "{text}");
+    assert!(!text.contains("media") && !text.contains("VM db"), "{text}");
+    engine.shutdown().await;
+}

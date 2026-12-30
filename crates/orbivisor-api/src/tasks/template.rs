@@ -125,6 +125,7 @@ pub(super) async fn untemplate(ctx: &Ctx, task: &Task) -> Result<Option<String>,
             template: false,
             // 템플릿이던 동안 다른 VM에 갔을 수 있고, 이 일에는 `usb.use`가 들지 않는다.
             usb: vec![],
+            shares: vec![],
             ..vm.spec.clone()
         };
         // 보통 VM이 된 NIC는 SDN 주소를 새로 받는다(계획 65 §9). 빈 주소가 없으면 주소 없이 두고 Task 경고로 알린다

@@ -7882,6 +7882,79 @@ export interface paths {
         patch: operations["patch_settings"];
         trace?: never;
     };
+    "/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 볼 수 있는 공유 폴더들 */
+        get: operations["list_shares"];
+        put?: never;
+        /**
+         * 공유 폴더를 만드는 Task(202): 폴더와 풀의 `storage.allocate`. 풀은 CephFS나 NFS다. 크기 제한과 스냅샷 일정은 Orbivisor가 만든
+         *     CephFS에서만 된다. 디스크 할당량이 있는 폴더에서 제한이 없으면 409 `share_limit_required`.
+         */
+        post: operations["create_share"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shares/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_share"];
+        put?: never;
+        post?: never;
+        /** 공유 폴더와 그 안의 파일·스냅샷을 지우는 Task(202). 붙인 VM이 있으면 409 `share_in_use`. */
+        delete: operations["delete_share"];
+        options?: never;
+        head?: never;
+        /** 크기 제한이나 스냅샷 일정을 바꾸는 Task(202). 만들지 못한 공유 폴더면 다시 만든다. */
+        patch: operations["patch_share"];
+        trace?: never;
+    };
+    "/shares/{key}/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 스냅샷을 만드는 Task(202). Orbivisor가 만든 CephFS의 공유 폴더만 된다. */
+        post: operations["create_share_snapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shares/{key}/snapshots/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 스냅샷을 지우는 Task(202) */
+        delete: operations["delete_share_snapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/simulate": {
         parameters: {
             query?: never;
@@ -7971,7 +8044,7 @@ export interface paths {
         get: operations["get_pool"];
         put?: never;
         post?: never;
-        /** 볼륨이나 백업이 남아 있으면 409 `pool_in_use` */
+        /** 볼륨이나 공유 폴더, 백업이 남아 있으면 409 `pool_in_use` */
         delete: operations["delete_pool"];
         options?: never;
         head?: never;
@@ -12003,6 +12076,12 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "ceph_fs_no_standby";
+        } | {
+            /** @enum {string} */
+            kind: "share_nearly_full";
+        } | {
+            /** @enum {string} */
+            kind: "share_failed";
         };
         /**
          * @description 비교
@@ -15910,6 +15989,28 @@ export interface components {
                 rules?: components["schemas"]["Rule"][];
             };
         };
+        CreateRequest_ShareSpec: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            spec: {
+                /**
+                 * Format: uuid
+                 * @description 스토리지 폴더(없으면 루트)
+                 */
+                folder?: string;
+                /** @description 파일을 둘 풀 이름(`cephfs`나 `nfs`). 만든 뒤에는 바꿀 수 없다. */
+                pool: string;
+                /**
+                 * Format: int64
+                 * @description 크기 제한(바이트). Orbivisor가 만든 CephFS에서만 쓴다.
+                 */
+                quota_bytes?: number;
+                /** @description 스냅샷 일정. Orbivisor가 만든 CephFS에서만 쓴다. */
+                snapshots?: components["schemas"]["ShareSnapshots"];
+            };
+        };
         CreateRequest_StoragePoolSpec: {
             labels?: {
                 [key: string]: string;
@@ -16079,6 +16180,11 @@ export interface components {
                  *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                  */
                 secure_boot?: boolean;
+                /**
+                 * @description 붙인 공유 폴더(계획 194, 4개까지). 켜진 VM에서 바꾸면 껐다 켤 때 적용된다. 비면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능
+                 *     `shared-folders` 뒤).
+                 */
+                shares?: components["schemas"]["VmShare"][];
                 snapshot_schedule?: components["schemas"]["SnapshotSchedule"] | null;
                 /**
                  * @description 템플릿(계획 58): 켤 수 없고 디스크를 바꿀 수 없는 원본. 배포(복제)와 연결 복제의 기반이 된다. 거짓이면 쓰지
@@ -21875,7 +21981,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate" | "scim-group";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate" | "scim-group" | "shared-folder";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -24327,6 +24433,8 @@ export interface components {
                      *     macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
                      */
                     security?: components["schemas"]["NodeSecurity"];
+                    /** @description 공유 폴더가 있는 VM을 켤 수 있는지(계획 194). 없으면(macOS·위트니스·옛 노드) 켜지 못한다. 옛 노드는 무시한다. */
+                    shares?: components["schemas"]["NodeShares"];
                     /**
                      * @description 호스트가 꺼지는 중이라 이 노드가 종료 정책대로 정리하며 남긴 표시. 노드가 다시 등록할 때 지운다. 리더는
                      *     `freeze` 표시가 있는 오프라인 노드의 HA VM을 옮기지 않는다(옛 노드는 이 필드를 무시한다).
@@ -24694,6 +24802,65 @@ export interface components {
                      *     주소 없는 SDN NIC; 원격 그룹 규칙에 맞지 않는다). API가 응답에서만 채운다.
                      */
                     unresolved_members?: number;
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_ShareSpec_ShareStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                spec: {
+                    /**
+                     * Format: uuid
+                     * @description 스토리지 폴더(없으면 루트)
+                     */
+                    folder?: string;
+                    /** @description 파일을 둘 풀 이름(`cephfs`나 `nfs`). 만든 뒤에는 바꿀 수 없다. */
+                    pool: string;
+                    /**
+                     * Format: int64
+                     * @description 크기 제한(바이트). Orbivisor가 만든 CephFS에서만 쓴다.
+                     */
+                    quota_bytes?: number;
+                    /** @description 스냅샷 일정. Orbivisor가 만든 CephFS에서만 쓴다. */
+                    snapshots?: components["schemas"]["ShareSnapshots"];
+                };
+                status: {
+                    /**
+                     * @description 지우는 중이다. VM에 새로 붙일 수 없다(상태 머신이 막는다).
+                     * @default false
+                     */
+                    deleting: boolean;
+                    /**
+                     * @description 만들기나 바꾸기가 실패한 까닭
+                     * @default null
+                     */
+                    error: string;
+                    /**
+                     * @description 폴더를 만들었다. VM에 붙일 수 있다.
+                     * @default false
+                     */
+                    ready: boolean;
+                    /** @default [] */
+                    snapshots: components["schemas"]["ShareSnapshot"][];
+                    /**
+                     * Format: int64
+                     * @description 쓰는 크기(바이트). NFS는 알 수 없어 없다.
+                     * @default null
+                     */
+                    used_bytes: number;
                 };
             }[];
             /** Format: int64 */
@@ -25107,6 +25274,11 @@ export interface components {
                      *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                      */
                     secure_boot?: boolean;
+                    /**
+                     * @description 붙인 공유 폴더(계획 194, 4개까지). 켜진 VM에서 바꾸면 껐다 켤 때 적용된다. 비면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능
+                     *     `shared-folders` 뒤).
+                     */
+                    shares?: components["schemas"]["VmShare"][];
                     snapshot_schedule?: components["schemas"]["SnapshotSchedule"] | null;
                     /**
                      * @description 템플릿(계획 58): 켤 수 없고 디스크를 바꿀 수 없는 원본. 배포(복제)와 연결 복제의 기반이 된다. 거짓이면 쓰지
@@ -25131,6 +25303,8 @@ export interface components {
                      *     함께 바뀔 때만 쓰고 QEMU가 없어지면 지운다(웹은 꺼진 VM에 "켜면 계산됨"). 없으면 쓰지 않는다. 옛 노드는 이 필드를 무시한다.
                      */
                     confidential?: components["schemas"]["VmConfidentialStatus"];
+                    /** @description 켜진 VM에서 서비스가 끝나 쓸 수 없는 공유 폴더의 태그(계획 194). 껐다 켜면 돌아온다. 비면 쓰지 않는다. */
+                    failed_shares?: string[];
                     /**
                      * @description `tpm_sha256`과 같은 펌웨어 사본(UEFI 변수 + TPM)을 가진 다른 노드(계획 59). 해시가 바뀌면 비운다. 비면 쓰지
                      *     않는다.
@@ -26173,7 +26347,7 @@ export interface components {
          *     내보내기·SDN 설치·Ceph·사용자 비밀번호·토큰·2FA는 없다(§8.1).
          * @enum {string}
          */
-        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns" | "NodeHardware" | "NodePower" | "GpuPool" | "NodeGroup" | "NetworkZone" | "TlsCertificate";
+        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns" | "NodeHardware" | "NodePower" | "GpuPool" | "NodeGroup" | "NetworkZone" | "TlsCertificate" | "SharedFolder";
         /** @description 내보낸 매니페스트와 그때의 revision */
         ManifestList: {
             documents: components["schemas"]["Manifest"][];
@@ -26310,6 +26484,14 @@ export interface components {
             kind: "Settings";
             metadata: components["schemas"]["ManifestMetadata"];
             spec: components["schemas"]["SettingsSpec"];
+        };
+        ManifestSharedFolder: {
+            /** @enum {string} */
+            apiVersion: "orbivisor.io/v1";
+            /** @enum {string} */
+            kind: "SharedFolder";
+            metadata: components["schemas"]["ManifestMetadata"];
+            spec: components["schemas"]["ShareSpec"];
         };
         /**
          * @description VM의 원하는 전원 상태(`state` — VM만)
@@ -28493,6 +28675,12 @@ export interface components {
             node: string;
             samples: components["schemas"]["NodeSample"][];
         };
+        /** @description 노드가 공유 폴더가 있는 VM을 켤 수 있는지(`NodeStatus.shares`) */
+        NodeShares: {
+            ready: boolean;
+            /** @description 켤 수 없는 까닭 */
+            reason?: string;
+        };
         /** @description 호스트 종료 때 노드가 남긴 표시(설계 §8 노드 정상 종료 정책) */
         NodeShutdown: {
             action: components["schemas"]["ShutdownAction"];
@@ -28767,6 +28955,8 @@ export interface components {
              *     macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
              */
             security?: components["schemas"]["NodeSecurity"];
+            /** @description 공유 폴더가 있는 VM을 켤 수 있는지(계획 194). 없으면(macOS·위트니스·옛 노드) 켜지 못한다. 옛 노드는 무시한다. */
+            shares?: components["schemas"]["NodeShares"];
             /**
              * @description 호스트가 꺼지는 중이라 이 노드가 종료 정책대로 정리하며 남긴 표시. 노드가 다시 등록할 때 지운다. 리더는
              *     `freeze` 표시가 있는 오프라인 노드의 HA VM을 옮기지 않는다(옛 노드는 이 필드를 무시한다).
@@ -29898,7 +30088,7 @@ export interface components {
             detail?: string;
             /**
              * @description `vcpus`, `cpu`, `cpu.max_vcpus`, `memory_mib`, `max_memory_mib`, `firmware`, `machine`, `tpm`,
-             *     `secure_boot`, `guest_agent`, `numa`, `gpus`
+             *     `secure_boot`, `guest_agent`, `numa`, `gpus`, `shares`
              */
             field: string;
             reason: components["schemas"]["PendingReason"];
@@ -33791,6 +33981,8 @@ export interface components {
                  *     macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
                  */
                 security?: components["schemas"]["NodeSecurity"];
+                /** @description 공유 폴더가 있는 VM을 켤 수 있는지(계획 194). 없으면(macOS·위트니스·옛 노드) 켜지 못한다. 옛 노드는 무시한다. */
+                shares?: components["schemas"]["NodeShares"];
                 /**
                  * @description 호스트가 꺼지는 중이라 이 노드가 종료 정책대로 정리하며 남긴 표시. 노드가 다시 등록할 때 지운다. 리더는
                  *     `freeze` 표시가 있는 오프라인 노드의 HA VM을 옮기지 않는다(옛 노드는 이 필드를 무시한다).
@@ -34349,6 +34541,61 @@ export interface components {
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_ShareSpec_ShareStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            spec: {
+                /**
+                 * Format: uuid
+                 * @description 스토리지 폴더(없으면 루트)
+                 */
+                folder?: string;
+                /** @description 파일을 둘 풀 이름(`cephfs`나 `nfs`). 만든 뒤에는 바꿀 수 없다. */
+                pool: string;
+                /**
+                 * Format: int64
+                 * @description 크기 제한(바이트). Orbivisor가 만든 CephFS에서만 쓴다.
+                 */
+                quota_bytes?: number;
+                /** @description 스냅샷 일정. Orbivisor가 만든 CephFS에서만 쓴다. */
+                snapshots?: components["schemas"]["ShareSnapshots"];
+            };
+            status: {
+                /**
+                 * @description 지우는 중이다. VM에 새로 붙일 수 없다(상태 머신이 막는다).
+                 * @default false
+                 */
+                deleting: boolean;
+                /**
+                 * @description 만들기나 바꾸기가 실패한 까닭
+                 * @default null
+                 */
+                error: string;
+                /**
+                 * @description 폴더를 만들었다. VM에 붙일 수 있다.
+                 * @default false
+                 */
+                ready: boolean;
+                /** @default [] */
+                snapshots: components["schemas"]["ShareSnapshot"][];
+                /**
+                 * Format: int64
+                 * @description 쓰는 크기(바이트). NFS는 알 수 없어 없다.
+                 * @default null
+                 */
+                used_bytes: number;
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_SnapshotSpec_SnapshotStatus: {
             /** Format: uuid */
             id: string;
@@ -34761,6 +35008,11 @@ export interface components {
                  *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                  */
                 secure_boot?: boolean;
+                /**
+                 * @description 붙인 공유 폴더(계획 194, 4개까지). 켜진 VM에서 바꾸면 껐다 켤 때 적용된다. 비면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능
+                 *     `shared-folders` 뒤).
+                 */
+                shares?: components["schemas"]["VmShare"][];
                 snapshot_schedule?: components["schemas"]["SnapshotSchedule"] | null;
                 /**
                  * @description 템플릿(계획 58): 켤 수 없고 디스크를 바꿀 수 없는 원본. 배포(복제)와 연결 복제의 기반이 된다. 거짓이면 쓰지
@@ -34785,6 +35037,8 @@ export interface components {
                  *     함께 바뀔 때만 쓰고 QEMU가 없어지면 지운다(웹은 꺼진 VM에 "켜면 계산됨"). 없으면 쓰지 않는다. 옛 노드는 이 필드를 무시한다.
                  */
                 confidential?: components["schemas"]["VmConfidentialStatus"];
+                /** @description 켜진 VM에서 서비스가 끝나 쓸 수 없는 공유 폴더의 태그(계획 194). 껐다 켜면 돌아온다. 비면 쓰지 않는다. */
+                failed_shares?: string[];
                 /**
                  * @description `tpm_sha256`과 같은 펌웨어 사본(UEFI 변수 + TPM)을 가진 다른 노드(계획 59). 해시가 바뀌면 비운다. 비면 쓰지
                  *     않는다.
@@ -35299,6 +35553,8 @@ export interface components {
             };
             /** @description 새 VM에서 GPU 청구를 뺀다(계획 94-5) */
             no_gpu?: boolean;
+            /** @description 새 VM에서 공유 폴더를 뗀다(계획 194). 시험으로 되살린 VM이 원본의 파일을 바꾸지 않게 한다. */
+            no_shares?: boolean;
             /** @description 백업의 보안 그룹 이름 → 새 VM의 보안 그룹 이름. 맵에 없는 이름은 그대로다. */
             security_groups?: {
                 [key: string]: string;
@@ -35336,6 +35592,8 @@ export interface components {
             };
             /** @description 새 VM에서 GPU 청구를 뺀다(계획 94-5) */
             no_gpu?: boolean;
+            /** @description 새 VM에서 공유 폴더를 뗀다(계획 194). 아니면 백업의 공유 폴더를 붙이고, 붙일 수 없는 것이 있으면 거절한다. */
+            no_shares?: boolean;
             /** @description 복원을 실행할 노드(이름이나 id). 없으면 백업 풀과 대상 풀을 함께 쓸 수 있는 노드다. */
             node?: string | null;
             /** @description 새 디스크를 둘 풀 */
@@ -35750,6 +36008,8 @@ export interface components {
             qemu_version?: string;
             /** @description 켤 때 Secure Boot 펌웨어로 켰다(계획 59). 거짓이면 쓰지 않는다. */
             secure_boot?: boolean;
+            /** @description 켤 때 단 공유 폴더(계획 194 2부). 받는 쪽도 이대로 켜고, 스펙에서 떼어도 꺼질 때까지 쓴다. 비면 쓰지 않는다. */
+            shares?: components["schemas"]["VmShare"][];
             /**
              * @description 켤 때 게스트 도구 CD 드라이브(`tools-dev`, 계획 96 §4.3)를 달았다. 매체를 뺀 뒤에도 드라이브는 이 QEMU에 남는다.
              *     거짓이면 쓰지 않는다.
@@ -36819,6 +37079,95 @@ export interface components {
          * @enum {string}
          */
         Severity: "info" | "warning" | "critical";
+        ShareOwner: {
+            /**
+             * Format: int32
+             * @description 0~65535
+             */
+            gid: number;
+            /**
+             * Format: int32
+             * @description 0~65535
+             */
+            uid: number;
+        };
+        /** @description 바꿀 값. 적지 않은 값은 그대로 둔다. */
+        SharePatch: {
+            /**
+             * Format: int64
+             * @description 크기 제한(바이트). `null`이면 푼다. 쓰는 크기보다 작게 하면 새 쓰기만 막힌다.
+             */
+            quota_bytes?: number | null;
+            snapshots?: components["schemas"]["ShareSnapshots"] | null;
+        };
+        ShareSnapshot: {
+            /**
+             * Format: int64
+             * @description 만든 때(유닉스 ms)
+             */
+            created_at: number;
+            name: string;
+            /** @description 일정이 만들었다(`keep`을 넘으면 지운다). */
+            scheduled?: boolean;
+        };
+        ShareSnapshotRequest: {
+            /** @description 스냅샷 이름. 게스트에서 `.snap` 아래의 폴더 이름이 된다. */
+            name: string;
+        };
+        /** @description 스냅샷 일정: `every_hours`마다 하나를 만들고 일정이 만든 것을 `keep`개만 남긴다. 손으로 만든 것은 지우지 않는다. */
+        ShareSnapshots: {
+            /**
+             * Format: int32
+             * @description 1~168시간
+             */
+            every_hours: number;
+            /**
+             * Format: int32
+             * @description 1~99개
+             */
+            keep: number;
+        };
+        ShareSpec: {
+            /**
+             * Format: uuid
+             * @description 스토리지 폴더(없으면 루트)
+             */
+            folder?: string;
+            /** @description 파일을 둘 풀 이름(`cephfs`나 `nfs`). 만든 뒤에는 바꿀 수 없다. */
+            pool: string;
+            /**
+             * Format: int64
+             * @description 크기 제한(바이트). Orbivisor가 만든 CephFS에서만 쓴다.
+             */
+            quota_bytes?: number;
+            /** @description 스냅샷 일정. Orbivisor가 만든 CephFS에서만 쓴다. */
+            snapshots?: components["schemas"]["ShareSnapshots"];
+        };
+        ShareStatus: {
+            /**
+             * @description 지우는 중이다. VM에 새로 붙일 수 없다(상태 머신이 막는다).
+             * @default false
+             */
+            deleting: boolean;
+            /**
+             * @description 만들기나 바꾸기가 실패한 까닭
+             * @default null
+             */
+            error: string;
+            /**
+             * @description 폴더를 만들었다. VM에 붙일 수 있다.
+             * @default false
+             */
+            ready: boolean;
+            /** @default [] */
+            snapshots: components["schemas"]["ShareSnapshot"][];
+            /**
+             * Format: int64
+             * @description 쓰는 크기(바이트). NFS는 알 수 없어 없다.
+             * @default null
+             */
+            used_bytes: number;
+        };
         /** @description 공유 풀 하나 */
         SharedPoolCapacity: {
             /**
@@ -38310,7 +38659,7 @@ export interface components {
          * @description 경보 대상의 종류
          * @enum {string}
          */
-        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool" | "recovery_check" | "remote" | "realm";
+        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool" | "recovery_check" | "remote" | "realm" | "shared_folder";
         /** @description SDN 네트워크의 서브넷: 주소를 Orbivisor IPAM(`NicSpec.ips`)이 정하고 OVN 내장 DHCP가 준다. */
         Subnet: {
             /**
@@ -39000,6 +39349,24 @@ export interface components {
             policy?: components["schemas"]["CephPoolPolicy"];
             /** Format: int32 */
             size: number;
+        } | {
+            /** @enum {string} */
+            kind: "share-create";
+        } | {
+            /** @enum {string} */
+            kind: "share-update";
+        } | {
+            /** @enum {string} */
+            kind: "share-delete";
+        } | {
+            /** @enum {string} */
+            kind: "share-snapshot-create";
+            name: string;
+            scheduled?: boolean;
+        } | {
+            /** @enum {string} */
+            kind: "share-snapshot-delete";
+            name: string;
         } | {
             /** @enum {string} */
             kind: "vm-untemplate";
@@ -40598,6 +40965,11 @@ export interface components {
                  *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                  */
                 secure_boot?: boolean;
+                /**
+                 * @description 붙인 공유 폴더(계획 194, 4개까지). 켜진 VM에서 바꾸면 껐다 켤 때 적용된다. 비면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능
+                 *     `shared-folders` 뒤).
+                 */
+                shares?: components["schemas"]["VmShare"][];
                 snapshot_schedule?: components["schemas"]["SnapshotSchedule"] | null;
                 /**
                  * @description 템플릿(계획 58): 켤 수 없고 디스크를 바꿀 수 없는 원본. 배포(복제)와 연결 복제의 기반이 된다. 거짓이면 쓰지
@@ -42049,6 +42421,19 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** @description VM에 붙인 공유 폴더 하나. 켜진 VM에서 바꾸면 껐다 켤 때 적용된다. */
+        VmShare: {
+            /**
+             * @description 모든 파일을 게스트에서 이 UID·GID의 것으로 보인다. NFS는 늘 이렇게 보이고 비우면 `0:0`이다. CephFS에서 비우면 게스트가 준 주인이
+             *     그대로 남는다.
+             */
+            owner?: components["schemas"]["ShareOwner"];
+            read_only?: boolean;
+            /** @description 공유 폴더 이름 */
+            share: string;
+            /** @description 게스트가 마운트할 때 쓰는 이름(영문 소문자·숫자·`-` 1~36자, VM 안에서 겹치지 않음) */
+            tag: string;
+        };
         /** @description VM의 원하는 상태. */
         VmSpec: {
             /** @description 부하 분산기가 만들고 지우는 프록시 VM(계획 178-2). 서버만 적는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `lb-proxy` 뒤). */
@@ -42165,6 +42550,11 @@ export interface components {
              *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
              */
             secure_boot?: boolean;
+            /**
+             * @description 붙인 공유 폴더(계획 194, 4개까지). 켜진 VM에서 바꾸면 껐다 켤 때 적용된다. 비면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능
+             *     `shared-folders` 뒤).
+             */
+            shares?: components["schemas"]["VmShare"][];
             snapshot_schedule?: components["schemas"]["SnapshotSchedule"] | null;
             /**
              * @description 템플릿(계획 58): 켤 수 없고 디스크를 바꿀 수 없는 원본. 배포(복제)와 연결 복제의 기반이 된다. 거짓이면 쓰지
@@ -42189,6 +42579,8 @@ export interface components {
              *     함께 바뀔 때만 쓰고 QEMU가 없어지면 지운다(웹은 꺼진 VM에 "켜면 계산됨"). 없으면 쓰지 않는다. 옛 노드는 이 필드를 무시한다.
              */
             confidential?: components["schemas"]["VmConfidentialStatus"];
+            /** @description 켜진 VM에서 서비스가 끝나 쓸 수 없는 공유 폴더의 태그(계획 194). 껐다 켜면 돌아온다. 비면 쓰지 않는다. */
+            failed_shares?: string[];
             /**
              * @description `tpm_sha256`과 같은 펌웨어 사본(UEFI 변수 + TPM)을 가진 다른 노드(계획 59). 해시가 바뀌면 비운다. 비면 쓰지
              *     않는다.
@@ -59860,6 +60252,227 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsPatched"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_shares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_ShareSpec_ShareStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest_ShareSpec"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_ShareSpec_ShareStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_share: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    patch_share: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SharePatch"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_share_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareSnapshotRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_share_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
                 };
             };
             "4XX": {

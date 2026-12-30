@@ -1077,6 +1077,7 @@ pub async fn revert_snapshot(
     reverted.spec.placement = vm.spec.placement.clone();
     reverted.spec.container = vm.spec.container;
     reverted.spec.usb = vm.spec.usb.clone();
+    reverted.spec.shares = vm.spec.shares.clone();
     // 폴더도 Task가 지금 것을 지킨다: `gpu.use`와 풀의 허용 폴더, 할당량을 지금 폴더로 본다(Q-1974).
     reverted.spec.folder = vm.spec.folder;
     // 되돌리기가 지금보다 넓은 허용 주소를 되살리면 그 네트워크의 `network.config`(계획 139-2 — 뒤에 줄인 것을 되돌려 열지 않게)
@@ -1113,7 +1114,8 @@ fn is_confidential(spec: &VmSpec, vm: &Vm) -> bool {
 
 /// 메모리를 담거나 불러올 수 없으면 그 오류: GPU가 있으면 409 `gpu_state_not_savable`(계획 94-4 — 장치 상태는 메모리와 함께
 /// 저장·불러오기를 할 수 없다), 기밀 VM이면 409 `confidential_state_not_savable`(계획 106 — 호스트가 게스트 메모리를 읽거나
-/// 다시 넣을 수 없다). `instead`는 대신 할 일이다.
+/// 다시 넣을 수 없다), 공유 폴더가 있으면 409 `share_state_not_savable`(계획 194 — virtiofsd의 상태는 마이그레이션으로만 옮긴다).
+/// `instead`는 대신 할 일이다.
 fn state_not_savable(spec: &VmSpec, vm: &Vm, instead: &str) -> Option<ApiError> {
     if has_gpus(spec, vm) {
         return Some(ApiError::conflict(
@@ -1129,6 +1131,15 @@ fn state_not_savable(spec: &VmSpec, vm: &Vm, instead: &str) -> Option<ApiError> 
             "usb_state_not_savable",
             format!(
                 "VM {:?} has USB devices whose state cannot be saved with its memory; {instead}",
+                vm.name
+            ),
+        ));
+    }
+    if !spec.shares.is_empty() || orbivisor_types::share::in_use(vm).next().is_some() {
+        return Some(ApiError::conflict(
+            "share_state_not_savable",
+            format!(
+                "VM {:?} has shared folders whose state cannot be saved with its memory; {instead}",
                 vm.name
             ),
         ));
@@ -1433,6 +1444,7 @@ pub(crate) fn plan_clone(
             spec.folder,
         )?;
         crate::containers::check_privilege(state, principal, &spec, None)?;
+        crate::shares::check_vm(state, principal, &spec, None)?;
         state
             .authz
             .require_networks(principal, spec.nics.iter().map(|n| n.network.as_str()))?;

@@ -35,7 +35,8 @@
       "storage-pool": "Storage pool",
       "node": "Node",
       "node-group": "Node group",
-      "security-group": "Security group"
+      "security-group": "Security group",
+      "shared-folder": "Shared folder"
     },
     "chip": {
       "vm": "VMs",
@@ -45,7 +46,8 @@
       "storage-pool": "Storage pools",
       "node": "Nodes",
       "node-group": "Node groups",
-      "security-group": "Security groups"
+      "security-group": "Security groups",
+      "shared-folder": "Shared folders"
     },
     "countOf": {
       "vm_one": "{{count}} VM",

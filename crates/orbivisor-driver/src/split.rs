@@ -573,6 +573,13 @@ impl Hypervisor for SplitHypervisor {
         self.qemu.confidential_caps().await
     }
 
+    fn stopped_shares(&self, id: Uuid, count: usize) -> Vec<usize> {
+        if self.containers.has(id) {
+            return Vec::new();
+        }
+        self.qemu.stopped_shares(id, count)
+    }
+
     fn confidential_launch(&self, id: Uuid) -> Option<orbivisor_types::cvm::VmConfidentialStatus> {
         if self.containers.has(id) {
             return None;

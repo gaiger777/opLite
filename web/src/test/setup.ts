@@ -118,6 +118,8 @@ import routerBgpEn from "@/routing/bgp/i18n/en.json";
 import routerBgpKo from "@/routing/bgp/i18n/ko.json";
 import mirrorsEn from "@/sdn/mirrors/i18n/en.json";
 import mirrorsKo from "@/sdn/mirrors/i18n/ko.json";
+import sharesEn from "@/shares/i18n/en.json";
+import sharesKo from "@/shares/i18n/ko.json";
 import rehearsalEn from "@/rehearsal/i18n/en.json";
 import rehearsalKo from "@/rehearsal/i18n/ko.json";
 import securityEn from "@/security/i18n/en.json";
@@ -182,6 +184,7 @@ for (const [en, ko] of [
   [rehearsalEn, rehearsalKo],
   [lbTlsEn, lbTlsKo],
   [mirrorsEn, mirrorsKo],
+  [sharesEn, sharesKo],
   [routerBgpEn, routerBgpKo],
   [usbEn, usbKo],
 ] as const) {

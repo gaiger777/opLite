@@ -35,7 +35,8 @@
       "storage-pool": "스토리지 풀",
       "node": "노드",
       "node-group": "노드 그룹",
-      "security-group": "보안 그룹"
+      "security-group": "보안 그룹",
+      "shared-folder": "공유 폴더"
     },
     "chip": {
       "vm": "VM",
@@ -45,7 +46,8 @@
       "storage-pool": "스토리지 풀",
       "node": "노드",
       "node-group": "노드 그룹",
-      "security-group": "보안 그룹"
+      "security-group": "보안 그룹",
+      "shared-folder": "공유 폴더"
     },
     "countOf": {
       "vm_one": "VM {{count}}",

@@ -9,12 +9,12 @@ use axum::http::StatusCode;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::ceph::fs::fs_pools;
 use orbivisor_types::ceph::{
-    CephCluster, CephFsRequest, CephKeys, CephNodeRequest, CephRemoveQuery, CephWideVm, client_id,
-    fs_client_id,
+    CEPH_NAME, CephCluster, CephFsRequest, CephKeys, CephNodeRequest, CephRemoveQuery, CephSpec,
+    CephWideVm, client_id, fs_client_id,
 };
 use orbivisor_types::node::{CEPH_CRUSH_TOPOLOGY, CEPH_FS, NodeSpec};
 use orbivisor_types::resource::{Kind, Resource};
-use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, VolumeSpec};
+use orbivisor_types::storage::{PoolBackend, StoragePool, StoragePoolSpec, VolumeSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::vm::{PowerState, VmPhase, VmSpec};
 use uuid::Uuid;
@@ -259,6 +259,30 @@ pub(crate) fn our_mount_user(user: &str) -> bool {
         || user
             .strip_prefix(&format!("{}-", fs_client_id(0)))
             .is_some_and(|n| n.parse::<u32>().is_ok())
+}
+
+/// 풀 `pool`이 Orbivisor가 만든 파일 시스템이면 그 클러스터와 파일 시스템 이름(계획 194 2부). 공유 폴더의 크기 제한과 스냅샷에는 그
+/// 클러스터의 관리자 키가 든다.
+pub(crate) fn managed_fs(
+    cluster: &Cluster,
+    pool: &StoragePool,
+) -> Result<Option<(CephCluster, String)>, ClusterError> {
+    let PoolBackend::Cephfs {
+        fs,
+        path: None,
+        user: Some(user),
+        ..
+    } = &pool.spec.backend
+    else {
+        return Ok(None);
+    };
+    if !our_mount_user(user) {
+        return Ok(None);
+    }
+    Ok(cluster
+        .get_by_name::<CephSpec>(CEPH_NAME)?
+        .filter(|c| c.status.fs.as_ref() == Some(fs))
+        .map(|c| (c, fs.clone())))
 }
 
 /// RBD 클라이언트들의 Ceph 이름(지금 세대와 아직 지우지 않은 옛 세대)

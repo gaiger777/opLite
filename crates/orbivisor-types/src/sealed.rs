@@ -132,7 +132,8 @@ fn fields(kind: Kind) -> &'static [Field] {
         | Kind::UpdateBundle
         | Kind::UserPrefs
         | Kind::CaRequest
-        | Kind::ScimGroup => &[],
+        | Kind::ScimGroup
+        | Kind::SharedFolder => &[],
     }
 }
 

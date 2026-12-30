@@ -2028,3 +2028,131 @@ async fn the_agent_keeps_caps_and_the_file_system_state() {
     .await;
     agent.shutdown().await;
 }
+
+/// 공유 폴더(계획 194 2부): Orbivisor가 만든 CephFS에서는 폴더마다 subvolume 하나이고, 관리자 키를 쓰는 mon 노드에서 만든다.
+async fn shares_ready(c: &Ceph) {
+    let me = c.env.node;
+    let mut ready = c.ready();
+    ready.mons = vec![mon(me, "node1", "127.0.0.1")];
+    ready.fs = Some("files".into());
+    with_fs_key(c, ready).await;
+    c.env.cluster.create(&fs_pool()).await.unwrap();
+    common::mark_pool_ready(&c.env.cluster, me, "files").await;
+    let info = include_bytes!("../../orbivisor-driver/src/ceph/fixtures/subvolume-info.json");
+    c.host.fake.reply(
+        &format!("{C}fs subvolume info"),
+        CmdOutput::ok(info.to_vec()),
+    );
+}
+
+/// 부른 `ceph fs subvolume …` 명령들. `id`는 `ID`로 바꾼다.
+fn subvolume_calls(c: &Ceph, id: &str) -> Vec<String> {
+    let head = format!("{C}fs subvolume ");
+    let calls = c.host.fake.calls().into_iter();
+    calls
+        .filter_map(|l| l.strip_prefix(&head).map(|l| l.replace(id, "ID")))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_managed_shared_folder_is_a_subvolume() {
+    let c = Ceph::start().await;
+    shares_ready(&c).await;
+    let body = json!({ "name": "docs", "spec": {
+        "pool": "files", "quota_bytes": 1 << 30, "snapshots": { "every_hours": 24, "keep": 7 },
+    }});
+    let (status, task) = c.admin.post("/shares", body).await;
+    assert_eq!(status, 202, "{task}");
+    let task = c.admin.wait_task(&task).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let (_, share) = c.admin.get("/shares/docs").await;
+    assert_eq!(share["status"]["ready"], true, "{share}");
+    // 파일 시스템 안의 경로는 저장만 하고 답에 없다.
+    assert!(!share.to_string().contains("/volumes/"), "{share}");
+    let stored = c
+        .env
+        .cluster
+        .get_by_name::<orbivisor_types::share::ShareSpec>("docs")
+        .unwrap()
+        .unwrap();
+    assert!(
+        stored
+            .status
+            .path
+            .unwrap()
+            .starts_with("/volumes/orbivisor/")
+    );
+    let id = share["id"].as_str().unwrap();
+
+    let (status, task) = c
+        .admin
+        .patch("/shares/docs", json!({ "quota_bytes": null }), None)
+        .await;
+    assert_eq!(status, 202, "{task}");
+    assert_eq!(state(&c.admin.wait_task(&task).await), "succeeded");
+
+    // 손으로 만든 스냅샷은 이름이 겹치지 않아야 하고, 지울 수 있다.
+    let snapshots = "/shares/docs/snapshots";
+    let (status, task) = c.admin.post(snapshots, json!({ "name": "before" })).await;
+    assert_eq!(status, 202, "{task}");
+    assert_eq!(state(&c.admin.wait_task(&task).await), "succeeded");
+    let (status, body) = c.admin.post(snapshots, json!({ "name": "before" })).await;
+    assert_eq!(status, 409);
+    assert_eq!(body["error"]["code"], "share_snapshot_exists", "{body}");
+    let (status, _) = c.admin.post(snapshots, json!({ "name": "../x" })).await;
+    assert_eq!(status, 400);
+    let (_, share) = c.admin.get("/shares/docs").await;
+    assert_eq!(share["status"]["snapshots"][0]["name"], "before", "{share}");
+
+    // 지우기는 Ceph가 가진 스냅샷까지 지운다(기록하기 전에 끊긴 `lost`도).
+    c.host.fake.reply(
+        &format!("{C}fs subvolume snapshot ls"),
+        CmdOutput::ok(r#"[{"name":"before"},{"name":"lost"}]"#),
+    );
+    let (status, task) = c.admin.delete("/shares/docs").await;
+    assert_eq!(status, 202, "{task}");
+    assert_eq!(state(&c.admin.wait_task(&task).await), "succeeded");
+    assert_eq!(c.admin.get("/shares/docs").await.0, 404);
+    assert_eq!(
+        subvolume_calls(&c, id),
+        [
+            "create files ID --uid 2000000000 --gid 2000000000 --mode 0755 --size 1073741824 --group_name orbivisor",
+            "info files ID --format json --group_name orbivisor",
+            "resize files ID 1073741824 --group_name orbivisor",
+            "resize files ID inf --group_name orbivisor",
+            "snapshot create files ID before --group_name orbivisor",
+            "snapshot ls files ID --format json --group_name orbivisor",
+            "snapshot rm files ID before --group_name orbivisor",
+            "snapshot rm files ID lost --group_name orbivisor",
+            "rm files ID --group_name orbivisor",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_scheduled_snapshot_replaces_the_oldest_one_it_took() {
+    let c = Ceph::start().await;
+    shares_ready(&c).await;
+    let body = json!({ "name": "docs", "spec": {
+        "pool": "files", "snapshots": { "every_hours": 1, "keep": 1 },
+    }});
+    let (_, task) = c.admin.post("/shares", body).await;
+    assert_eq!(state(&c.admin.wait_task(&task).await), "succeeded");
+    let id: Uuid = task["spec"]["target"].as_str().unwrap().parse().unwrap();
+    for (name, scheduled) in [("by-hand", false), ("auto-1", true), ("auto-2", true)] {
+        let op = TaskOp::ShareSnapshotCreate {
+            name: name.into(),
+            scheduled,
+        };
+        let task = c.run(op, id).await;
+        assert_eq!(state(&task), "succeeded", "{task}");
+    }
+    let (_, share) = c.admin.get("/shares/docs").await;
+    let names: Vec<&str> = share["status"]["snapshots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["by-hand", "auto-2"]);
+}

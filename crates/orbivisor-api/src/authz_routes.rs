@@ -22,6 +22,7 @@ use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::network_migration::NetworkMigrationSpec;
 use orbivisor_types::resource::ResourceSpec;
 use orbivisor_types::router::RouterSpec;
+use orbivisor_types::share::ShareSpec;
 use orbivisor_types::storage::{StoragePoolSpec, VolumeSnapshotSpec, VolumeSpec};
 use orbivisor_types::task::TaskSpec;
 use orbivisor_types::tls_certificate::TlsCertificateSpec;
@@ -51,6 +52,8 @@ pub(crate) enum Obj {
     LoadBalancer,
     NetworkMigration,
     TlsCertificate,
+    /// 공유 폴더(계획 194 2부 — 스토리지 폴더)
+    SharedFolder,
     /// VM 내보내기(계획 72) — 내보낸 VM이 주인
     Export,
     /// 볼륨 스냅샷(계획 88) — 그 볼륨의 풀이 주인
@@ -525,6 +528,30 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "DELETE",
         "/tls-certificates/{key}",
         Object(TlsCertificate, NetworkConfig),
+    ),
+    // 공유 폴더(계획 194 2부): 스토리지 폴더의 객체. 만들기는 폴더와 풀의 `storage.allocate`(핸들러)
+    ("GET", "/shares", List),
+    ("POST", "/shares", Handler),
+    ("GET", "/shares/{key}", Read(SharedFolder)),
+    (
+        "PATCH",
+        "/shares/{key}",
+        Object(SharedFolder, StorageAllocate),
+    ),
+    (
+        "DELETE",
+        "/shares/{key}",
+        Object(SharedFolder, StorageAllocate),
+    ),
+    (
+        "POST",
+        "/shares/{key}/snapshots",
+        Object(SharedFolder, StorageAllocate),
+    ),
+    (
+        "DELETE",
+        "/shares/{key}/snapshots/{name}",
+        Object(SharedFolder, StorageAllocate),
     ),
     // 단순 → SDN 옮기기(계획 67): 원본 네트워크 폴더의 객체. 만들기와 걸음은 원본의 `network.config`·대상의
     // `network.assign`·VM마다 `vm.config`(핸들러), 걸음·지우기는 그 객체의 `network.config`도
@@ -1347,6 +1374,10 @@ pub(crate) fn resolve(cluster: &Cluster, obj: Obj, key: &str) -> Result<Option<F
         TlsCertificate => get::<TlsCertificateSpec>(cluster, key)?.map(|c| Found {
             owned: object(crate::authz::AuthzObject::authz_target(&c)),
             missing: missing::<TlsCertificateSpec>(key),
+        }),
+        SharedFolder => get::<ShareSpec>(cluster, key)?.map(|s| Found {
+            owned: object(crate::authz::AuthzObject::authz_target(&s)),
+            missing: missing::<ShareSpec>(key),
         }),
         NetworkMigration => get::<NetworkMigrationSpec>(cluster, key)?.map(|m| Found {
             owned: object(crate::authz::AuthzObject::authz_target(&m)),

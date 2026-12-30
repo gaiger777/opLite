@@ -284,6 +284,8 @@ OLD_RULES=(
 	'crates/orbivisord/src/main.rs|옛 `/etc/opl/opld\.toml`'
 	# USB 중계 유닛 opl-usb-<포트>의 실행 디렉터리(옛 /run/opl이 아님, 계획 187)
 	'crates/orbivisor-driver/src/usb_unit.rs|/run/opl-usb-'
+	# 공유 폴더 유닛 opl-fs-<vm>-<n>의 실행 디렉터리(계획 194)
+	'crates/orbivisor-driver/src/virtiofs.rs|/run/opl-fs-'
 	# 유닛: 옛 설정 경로 조건과 정적 별칭(옛 VM 스코프의 Before=opld.service)
 	'packaging/deb/orbivisord.service|ConditionPathExists=[|]/etc/opl/opld\.toml|별칭 Before=opld\.service'
 	'packaging/deb/build-deb.sh|유닛 opld\.service|Before=opld\.service|/usr/lib/systemd/system/opld\.service"'

@@ -42,6 +42,8 @@ pub const NODE_JOINED_WINDOW_MS: i64 = 3_600_000;
 pub const FT_FAILOVER_WINDOW_MS: i64 = 3_600_000;
 /// `ft_seed_failed`가 울리는, 이어 실패한 횟수
 pub const FT_FAILED_STARTS: u32 = 3;
+/// `share_nearly_full`이 울리는, 크기 제한에서 쓴 %
+pub const SHARE_FULL_PERCENT: f64 = 90.0;
 /// 규칙의 `nodes`·`vms` 목록 상한
 pub const MAX_RULE_SUBJECTS: usize = 256;
 /// `TaskFailed.ops` 상한
@@ -686,6 +688,12 @@ pub enum AlertCondition {
     CephFsDown,
     /// 그 CephFS에 standby MDS가 없음(계획 194, 리더, 대상 풀): active MDS의 노드가 죽으면 풀이 멈춘다. 값 글은 까닭
     CephFsNoStandby,
+    /// 공유 폴더가 크기 제한의 [`SHARE_FULL_PERCENT`] % 넘게 참(계획 194 2부 — 기능 `shared-folders`, 리더가 공유 폴더 상태로 평가,
+    /// 대상 공유 폴더). 값은 쓴 %
+    ShareNearlyFull,
+    /// 켜진 VM의 공유 폴더 서비스가 끝나 그 폴더를 쓸 수 없음(계획 194 2부, 리더가 VM 상태 `failed_shares`로 평가, 대상 VM). 껐다 켜면
+    /// 풀린다. 값 글은 폴더들
+    ShareFailed,
 }
 
 /// 자동 교체 계열 끝을 미리 알리는 기간(초, `remote_token_expiring`)
@@ -990,6 +998,8 @@ impl AlertCondition {
             Self::NodeFcPortDown => "node_fc_port_down",
             Self::CephFsDown => "ceph_fs_down",
             Self::CephFsNoStandby => "ceph_fs_no_standby",
+            Self::ShareNearlyFull => "share_nearly_full",
+            Self::ShareFailed => "share_failed",
             Self::FtUnprotected => "ft_unprotected",
             Self::FtFailover => "ft_failover",
             Self::FtSeedFailed => "ft_seed_failed",
@@ -1433,6 +1443,16 @@ impl AlertCondition {
         matches!(self, Self::NodeFcPortDown)
     }
 
+    /// 계획 194 2부 조건(기능 `shared-folders`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_share(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_share());
+        }
+        matches!(self, Self::ShareNearlyFull | Self::ShareFailed)
+    }
+
     /// 계획 194 조건(기능 `ceph-fs`)인지. 트리면 잎 가운데 하나라도
     pub fn is_ceph_fs(&self) -> bool {
         if self.is_tree() {
@@ -1524,7 +1544,9 @@ impl AlertCondition {
             | Self::UsbDisconnected
             | Self::NodeFcPortDown
             | Self::CephFsDown
-            | Self::CephFsNoStandby => Evaluator::Leader,
+            | Self::CephFsNoStandby
+            | Self::ShareNearlyFull
+            | Self::ShareFailed => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1610,7 +1632,9 @@ impl AlertCondition {
             | Self::FtUnprotected
             | Self::FtFailover
             | Self::FtSeedFailed
-            | Self::UsbDisconnected => SubjectKind::Vm,
+            | Self::UsbDisconnected
+            | Self::ShareFailed => SubjectKind::Vm,
+            Self::ShareNearlyFull => SubjectKind::SharedFolder,
             Self::PoolUsage { .. }
             | Self::PoolLockHostConflict
             | Self::PoolPathDown
@@ -1696,6 +1720,7 @@ impl AlertCondition {
                     | AlertCondition::PoolPathDown
                     | AlertCondition::CephFsDown
                     | AlertCondition::CephFsNoStandby
+                    | AlertCondition::ShareNearlyFull
             )
             || (self.is_sdn() && self.subject_kind() != SubjectKind::Node)
     }
@@ -2060,6 +2085,8 @@ pub enum SubjectKind {
     Remote,
     /// 인증 영역(계획 193 `realm_credential_expiring`)
     Realm,
+    /// 공유 폴더(계획 194 2부 `share_nearly_full`)
+    SharedFolder,
 }
 
 impl SubjectKind {
@@ -2084,6 +2111,7 @@ impl SubjectKind {
             Self::RecoveryCheck => "recovery_check",
             Self::Remote => "remote",
             Self::Realm => "realm",
+            Self::SharedFolder => "shared_folder",
         }
     }
 }
@@ -3453,6 +3481,15 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-ceph-fs-no-standby",
             rule(AlertCondition::CephFsNoStandby, Severity::Warning, 300),
         ),
+        // 계획 194 2부: 공유 폴더가 크기 제한의 90 %를 넘음, 켜진 VM의 공유 폴더 서비스가 끝남(기능 `shared-folders`)
+        (
+            "default-share-nearly-full",
+            rule(AlertCondition::ShareNearlyFull, Severity::Warning, 0),
+        ),
+        (
+            "default-share-failed",
+            rule(AlertCondition::ShareFailed, Severity::Critical, 0),
+        ),
         // 계획 188: 되찾은 메모리를 5분 내내 되읽는 VM(기능 `memory-reclaim`). 보장 메모리를 올리거나 옮길 때다.
         (
             "default-vm-memory-refault",
@@ -3570,6 +3607,37 @@ mod tests {
                 .find(|(n, _)| *n == name)
                 .unwrap();
             assert_eq!((spec.severity, spec.for_secs), (severity, secs));
+        }
+    }
+
+    /// 계획 194 2부: 공유 폴더 조건은 리더가 보고 기능 `shared-folders`다. 꽉 참은 노드 거르기를 받지 않는다.
+    #[test]
+    fn share_conditions() {
+        for (kind, name, subject, severity) in [
+            (
+                "share_nearly_full",
+                "default-share-nearly-full",
+                SubjectKind::SharedFolder,
+                Severity::Warning,
+            ),
+            (
+                "share_failed",
+                "default-share-failed",
+                SubjectKind::Vm,
+                Severity::Critical,
+            ),
+        ] {
+            let c: AlertCondition = serde_json::from_value(json!({ "kind": kind })).unwrap();
+            assert_eq!(c.kind(), kind);
+            assert_eq!(c.evaluator(), Evaluator::Leader);
+            assert_eq!(c.subject_kind(), subject);
+            assert!(c.is_share() && !c.is_ceph_fs() && !c.is_event());
+            assert_eq!(c.forbids_nodes(), subject == SubjectKind::SharedFolder);
+            let (_, spec) = default_safety_rules()
+                .into_iter()
+                .find(|(n, _)| *n == name)
+                .unwrap();
+            assert_eq!((spec.severity, spec.for_secs), (severity, 0));
         }
     }
 
@@ -4144,7 +4212,7 @@ mod tests {
             }
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 59);
+        assert_eq!(rules.len(), 61);
         assert_eq!(
             rules
                 .iter()
@@ -4180,6 +4248,7 @@ mod tests {
             || s.condition.is_usb()
             || s.condition.is_fc()
             || s.condition.is_ceph_fs()
+            || s.condition.is_share()
             || s.condition.is_memory_reclaim()
             || *n == "default-node-memory-low"
             || PLAN79_DEFAULT_RULES.contains(n)

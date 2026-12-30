@@ -268,6 +268,11 @@ impl Adapter for VmAdapter {
         {
             out.push((ManifestKind::NodeGroup, g.to_string()));
         }
+        // 공유 폴더(`shares[].share`, 계획 194)
+        out.extend(refs_of(
+            ManifestKind::SharedFolder,
+            names_at(spec, "shares", "share"),
+        ));
         out
     }
 
@@ -333,6 +338,14 @@ impl Adapter for VmAdapter {
                             !planned_kind(
                                 ManifestKind::GpuPool,
                                 g.get("pool").and_then(Value::as_str),
+                            )
+                        });
+                    }
+                    if let Some(shares) = spec.get_mut("shares").and_then(Value::as_array_mut) {
+                        shares.retain(|s| {
+                            !planned_kind(
+                                ManifestKind::SharedFolder,
+                                s.get("share").and_then(Value::as_str),
                             )
                         });
                     }
