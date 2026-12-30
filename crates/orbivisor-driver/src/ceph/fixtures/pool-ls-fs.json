@@ -1,0 +1,78 @@
+[
+ {
+  "pool_name": ".mgr",
+  "size": 2,
+  "min_size": 1,
+  "type": 1,
+  "pg_num": 1,
+  "crush_rule": 0,
+  "erasure_code_profile": "",
+  "application_metadata": {
+   "mgr": {}
+  },
+  "options": {
+   "pg_num_max": 32,
+   "pg_num_min": 1
+  }
+ },
+ {
+  "pool_name": "fs-meta",
+  "size": 2,
+  "min_size": 1,
+  "type": 1,
+  "pg_num": 8,
+  "crush_rule": 0,
+  "erasure_code_profile": "",
+  "application_metadata": {
+   "cephfs": {
+    "metadata": "files"
+   }
+  },
+  "options": {
+   "pg_autoscale_bias": 4,
+   "pg_num_min": 16,
+   "recovery_priority": 5
+  }
+ },
+ {
+  "pool_name": "fs-data",
+  "size": 2,
+  "min_size": 1,
+  "type": 1,
+  "pg_num": 16,
+  "crush_rule": 0,
+  "erasure_code_profile": "",
+  "application_metadata": {
+   "cephfs": {
+    "data": "files"
+   }
+  },
+  "options": {}
+ },
+ {
+  "pool_name": "vms",
+  "size": 2,
+  "min_size": 1,
+  "type": 1,
+  "pg_num": 16,
+  "crush_rule": 0,
+  "erasure_code_profile": "",
+  "application_metadata": {
+   "rbd": {}
+  },
+  "options": {}
+ },
+ {
+  "pool_name": "vms2",
+  "size": 2,
+  "min_size": 1,
+  "type": 1,
+  "pg_num": 16,
+  "crush_rule": 0,
+  "erasure_code_profile": "",
+  "application_metadata": {
+   "rbd": {}
+  },
+  "options": {}
+ }
+]
