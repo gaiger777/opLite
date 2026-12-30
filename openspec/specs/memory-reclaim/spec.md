@@ -1,6 +1,6 @@
 # memory-reclaim
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 placement · 계보 계획 188 · 안내서 `docs/guide/capacity.md#메모리-회수`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 placement · 계보 계획 188 · 안내서 `docs/guide/capacity.md#메모리-회수`
 
 ## Purpose
 
@@ -211,6 +211,13 @@ VM 일반 설정 화면은 컨테이너가 아닌 VM에서 전체 노드가 기�
 ### Requirement: 이동과 FT 자리의 보장 합산
 
 스케줄러는 대상 VM을 제외한 점유 자리별로 보통 메모리에 해당하는 보장을 합산하고 FT 보조 자리에는 체크포인트 사본 크기를 더해야 한다(SHALL).
+
+#### Scenario: 배율로 확보한 공간만으로 보조를 놓으려 한다
+
+- **GIVEN** 회수가 켜져 있고 VM용 물리 메모리가 8192 MiB인 후보에 다른 보장 점유가 없다
+- **WHEN** 배율 150%에서 5120 MiB VM의 보조를 고른다
+- **THEN** 배율을 적용한 12288 MiB에 들어가도 사본을 포함한 보장 10240 MiB가 물리 한도를 넘어 거절한다
+- **AND** 같은 조건에서 4096 MiB VM은 사본까지 8192 MiB로 경계에 맞아 허용한다
 
 #### Scenario: 마이그레이션 중
 
@@ -568,6 +575,11 @@ QEMU 드라이버는 벌룬 명령의 목표와 가져온 실제량을 `query-me
 
 Linux 표본기는 VM 스코프에서 읽은 압축 전 크기, 압축분을 뺀 스왑 크기, 벌룬 실제량을 MiB로 기록하고 익명 메모리 되읽기 증가량을 초당 바이트로 환산해야 한다(SHALL).
 
+#### Scenario: 회수한 메모리를 모두 되읽었다
+
+- **WHEN** 동일한 프로세스의 연속 관측에서 압축과 스왑, 벌룬 양이 모두 0이고 되읽기 누계가 양수인 채로 일정하다
+- **THEN** `memory`를 남겨 `mem_refault`가 초당 0바이트를 읽을 수 있게 한다. 누계도 0이고 세 양도 모두 0이면 이 묶음을 생략한다
+
 #### Scenario: 스왑 중 압축 전 크기
 
 - **WHEN** `memory.swap.current`가 1000바이트, `zswap`이 100, `zswapped`가 300, `workingset_refault_anon`이 2이면
@@ -670,7 +682,7 @@ Prometheus 응답기는 VM 표본에서 얻을 수 있는 회수 지표를 `vm_i
 | 웹의 보장 메모리 입력 | `web/src/vms/form/useVmEdit.tsx::useVmEdit` `web/src/vms/form/GeneralSection.tsx::GeneralSection` `web/src/vms/form.ts::maxErrors` `web/src/vms/form.ts::toSpec` `web/src/vms/form.ts::fromVm` `web/src/vms/form/changes.ts::SETTINGS` | `web/src/vms/form.test.ts` | 시험 |
 | 실행 상태에 따라 VM의 보장을 정한다 | `crates/orbivisor-types/src/reclaim.rs::memory_mib` `crates/orbivisor-types/src/reclaim.rs::guarantee_mib` `crates/orbivisor-types/src/hotplug.rs::RunningHardware::memory_now` `crates/orbivisor-types/src/reclaim.rs::no_reclaim` `crates/orbivisor-types/src/reclaim.rs::on_hugepages` `web/src/vms/guarantee.ts::guaranteedMib` `web/src/vms/detail/HardwareTab.tsx::HardwareTab` | `crates/orbivisor-types/src/reclaim.rs::the_guarantee_is_half_unless_set` `crates/orbivisor-types/src/reclaim.rs::vms_that_cannot_be_reclaimed_keep_all_their_memory` `web/src/vms/guarantee.test.ts` | 시험 |
 | 보장 합은 배율을 곱하기 전의 용량과 비교한다 | `crates/orbivisor-api/src/scheduler.rs::Inventory::room_check_as` `crates/orbivisor-api/src/scheduler.rs::RoomRefusal::code` `crates/orbivisor-api/src/scheduler.rs::overcommit_hint_for` `crates/orbivisor-types/src/overcommit.rs::vm_memory_mib` | `crates/orbivisor-api/src/scheduler.rs::guaranteed_memory_stays_within_the_physical_memory` | 시험 |
-| 이동과 FT 자리의 보장 합산 | `crates/orbivisor-api/src/placement.rs::guaranteed` `crates/orbivisor-api/src/placement.rs::Assign::indexed` `crates/orbivisor-api/src/ft_api.rs::enable_ft` `crates/orbivisor-api/src/placement.rs::seat_on` `crates/orbivisor-api/src/placement.rs::load_on` `crates/orbivisor-api/src/placement.rs::Load::of` `crates/orbivisor-api/src/placement.rs::ft_secondary` `crates/orbivisor-api/src/scheduler.rs::vm_small_mib` `crates/orbivisor-api/src/scheduler.rs::RoomNeed::fits` | — | 코드 |
+| 이동과 FT 자리의 보장 합산 | `crates/orbivisor-api/src/placement.rs::guaranteed` `crates/orbivisor-api/src/placement.rs::Assign::indexed` `crates/orbivisor-api/src/ft_api.rs::enable_ft` `crates/orbivisor-api/src/placement.rs::seat_on` `crates/orbivisor-api/src/placement.rs::load_on` `crates/orbivisor-api/src/placement.rs::Load::of` `crates/orbivisor-api/src/placement.rs::ft_secondary` `crates/orbivisor-api/src/scheduler.rs::vm_small_mib` `crates/orbivisor-api/src/scheduler.rs::RoomNeed::fits` `crates/orbivisor-api/src/scheduler.rs::pick_ft_secondary` | `crates/orbivisor-api/src/scheduler.rs::tests::the_secondary_needs_physical_memory_for_its_copy` | 시험 |
 | 실행 중 보장 증가도 입장 검사를 받는다 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::act_on_vm` `crates/orbivisor-api/src/vms.rs::check_hotplug_memory` `crates/orbivisor-api/src/scheduler.rs::RoomNeed::of` `crates/orbivisor-api/src/scheduler.rs::RoomNeed::running` `crates/orbivisor-api/src/scheduler.rs::RoomNeed::fits_start` | — | 코드 |
 | 부팅 때 조절 가능한 벌룬을 기록한다 | `crates/orbivisor-reconciler/src/worker.rs::Worker::hardware_at_start` `crates/orbivisor-types/src/node.rs::all_have` `crates/orbivisor-types/src/vm.rs::RunningHardware` `crates/orbivisor-reconciler/src/resolve.rs::apply_hardware` `crates/orbivisor-qemu/src/cmdline.rs::build` | `crates/orbivisor-reconciler/tests/hotplug.rs::the_balloon_needs_every_node` `crates/orbivisor-qemu/src/cmdline.rs::free_page_reporting_adds_one_balloon_after_the_other_devices` | 시험 |
 | 스왑을 막는 실행 단위 | `crates/orbivisor-driver/src/qemu.rs::vm_scope_args` `crates/orbivisor-driver/src/qemu.rs::keeps_secrets` `crates/orbivisor-driver/src/qemu.rs::add_disk` `crates/orbivisor-driver/src/qemu.rs::set_unit_property` `crates/orbivisor-driver/src/tpm.rs::scope_args` `crates/orbivisor-driver/src/backup_serve.rs::start_backup_serve` `crates/orbivisor-driver/src/file_restore.rs::launch_qemu` `crates/orbivisor-driver/src/file_restore.rs::helper_scope_args` `packaging/deb/orbivisord.service` | `crates/orbivisor-driver/src/qemu.rs::vms_with_secrets_are_never_swapped_out` `crates/orbivisor-driver/src/tpm.rs::swtpm_runs_detached_and_terminates_with_its_qemu` | 시험 |
@@ -687,7 +699,7 @@ Prometheus 응답기는 VM 표본에서 얻을 수 있는 회수 지표를 `vm_i
 | 벌룬으로 더 가져올 수 있는 양 | `crates/orbivisord/src/reclaim.rs::load` `crates/orbivisord/src/reclaim.rs::State::round` `crates/orbivisord/src/reclaim.rs::Guest::keep` `crates/orbivisord/src/reclaim.rs::balloons` | `crates/orbivisord/src/reclaim.rs::balloons_follow_what_the_guest_can_spare` | 시험 |
 | 게스트와 노드의 여유에 따라 벌룬을 되돌린다 | `crates/orbivisord/src/reclaim.rs::State::balloon` `crates/orbivisord/src/reclaim.rs::share` `crates/orbivisord/src/reclaim.rs::Guest::keep` `crates/orbivisord/src/reclaim.rs::balloons` `crates/orbivisord/src/reclaim.rs::State::round` `crates/orbivisord/src/reclaim.rs::load` | `crates/orbivisord/src/reclaim.rs::balloons_follow_what_the_guest_can_spare` | 시험 |
 | QMP 목표는 부팅 메모리 기준이다 | `crates/orbivisor-driver/src/qemu.rs::balloon` | `crates/orbivisor-driver/src/qemu.rs::balloon_targets_are_below_the_boot_memory` | 시험 |
-| VM 표본은 압축과 디스크 스왑을 나눠 기록한다 | `crates/orbivisord/src/metrics/host.rs::LinuxProbe::vm_memory` `crates/orbivisord/src/metrics/sampler.rs::vm_sample` `crates/orbivisord/src/metrics/sampler.rs::Sampler::sample_vms` `crates/orbivisor-types/src/metrics.rs::VmReclaimSample` | `crates/orbivisord/src/metrics/host.rs::linux_probe_reads_a_proc_and_sys_tree` `crates/orbivisord/src/metrics/sampler.rs::vm_rates_start_on_the_second_tick` `crates/orbivisord/src/metrics/sampler.rs::vm_baseline_is_taken_again_when_the_pid_changes_or_a_counter_drops` | 시험 |
+| VM 표본은 압축과 디스크 스왑을 나눠 기록한다 | `crates/orbivisord/src/metrics/host.rs::LinuxProbe::vm_memory` `crates/orbivisord/src/metrics/sampler.rs::vm_sample` `crates/orbivisord/src/metrics/sampler.rs::Sampler::sample_vms` `crates/orbivisor-types/src/metrics.rs::VmReclaimSample` `crates/orbivisord/src/metrics/sampler.rs::Sampler` | `crates/orbivisord/src/metrics/host.rs::linux_probe_reads_a_proc_and_sys_tree` `crates/orbivisord/src/metrics/sampler.rs::vm_rates_start_on_the_second_tick` `crates/orbivisord/src/metrics/sampler.rs::vm_baseline_is_taken_again_when_the_pid_changes_or_a_counter_drops` `crates/orbivisord/src/metrics/sampler.rs::tests::refaults_end_with_a_zero` | 시험 |
 | Prometheus에 VM별 네 지표를 낸다 | `crates/orbivisor-api/src/prometheus.rs::render` `crates/orbivisor-api/src/prometheus.rs::mib` `crates/orbivisor-api/src/prometheus.rs::Family::add` `crates/orbivisor-api/src/prometheus.rs::Family::write` | — | 코드 |
 | 웹의 현재 회수량 표시 | `web/src/charts/Pressure.tsx::VmPressure` `web/src/charts/Pressure.tsx::PressureLine` | `web/src/charts/Pressure.test.tsx` | 시험 |
 | 되읽기 지표의 기능 검사 | `crates/orbivisor-types/src/alert.rs::AlertCondition::is_memory_reclaim` `crates/orbivisor-types/src/alert.rs::VmAlertMetric::read` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-api/src/alerts/engine.rs::Engine::observe` | `crates/orbivisor-types/src/alert.rs::memory_refaults_need_the_reclaim_feature` `crates/orbivisor-types/src/alert.rs::reads_metrics_from_samples` | 시험 |
@@ -707,7 +719,7 @@ Prometheus 응답기는 VM 표본에서 얻을 수 있는 회수 지표를 `vm_i
 - **다루지 않는 것**: 설정 공통 권한·리비전은 `cluster-settings`, 선언형 비교와 적용은 `declarative-compare`·`declarative-apply`, 배율과 위험 확인은 `overcommit`, 호스트 예약량은 `host-reserve`, FT 짝 선택과 복구는 `vm-ft`, 핫플러그는 `vm-hotplug`, 빈 메모리 돌려주기는 `qemu-isolation`, 스왑 암호화 점검은 `security-baseline`, 지표 보관과 노출은 `metrics-history`·`prometheus`, 기본 규칙 설치와 공통 경보 전이는 `alert-defaults`·`alerts`가 다룬다.
 - **선언형 비교의 경계** — `declarative-compare`의 `Q-1682`와 같은 경로에서 앞서 켠 `memory_reclaim` 객체를 적용 묶음에서 통째로 빼면 `forget_dropped`가 `enabled`만 지운다. 남은 빈 객체는 필수 칸이 없어 계획 단계에서 400 `manifest_invalid`가 된다.
   명시한 `enabled: false`는 비교 단계에서 객체로 남지만 설정 API가 저장할 때는 칸을 없앤다. 따라서 다음 비교에서도 추가로 잡힐 수 있다(`Q-1689`의 저장 형식 차이와 유사). 두 경로 모두 `crates/orbivisor-api/src/declarative/plan.rs::compare`와 `crates/orbivisor-api/src/declarative/diff.rs::forget_dropped`에서 코드로 대조했다.
-- **남은 의문**
-  - `Q-1999` 결함 의심 · 회수가 끝난 뒤 VM 되읽기 경보. 압축·스왑·벌룬이 모두 0 MiB이고 되읽기도 0이면 표본에서 `memory`를 통째로 뺀다. `mem_refault`는 값 없음이 되어 대기·발화 상태를 유지한다. 실제로 측정한 0이 거짓 관측으로 전달되지 않는다. 다음 초과 때 대기 시간이 이어지거나 발화한 경보가 해제되지 않고 반복될 수 있다. `crates/orbivisord/src/metrics/sampler.rs::Sampler::sample_vms` `crates/orbivisor-types/src/alert.rs::VmAlertMetric::read` `crates/orbivisor-types/src/alert.rs::advance`. 코드로만 확인, 재현하지 않음.
-  - `Q-2000` Rust 모의 재현 · FT 보조 선정 때 체크포인트 사본의 보장. `pick_ft_secondary`는 `migration_fits`에서 VM 한 벌의 보장을 검사하고 두 벌의 크기는 배율을 적용한 메모리 여유와 비교한다. 이후 점유 합에는 사본 보장까지 든다. VM용 8192 MiB에 배율 150%, 다른 점유가 없을 때 5120 MiB VM 한 벌은 보장 안에 들고 두 벌 10240 MiB도 배율 한도 안이지만 보장 합은 물리를 넘는다. `crates/orbivisor-api/src/scheduler.rs::pick_ft_secondary` `crates/orbivisor-api/src/scheduler.rs::RoomNeed::fits` `crates/orbivisor-api/src/placement.rs::Load::of`. [격리 시험](../../reviews/0ae8cf42/reproduction.md)에서 150%일 때 선정을 허용하고 `placement::guaranteed`가 10240 MiB를 반환했다. 100%일 때 거부했다. 실기 장애 여부는 미확인이다.
+- **이전 의문 재검증**
+  - `Q-1999` 같은 PID에서 양수인 되읽기 누계가 일정하고 경과 시간이 양수인 표본에서 속도 0이 기록된다. 경보 전달과 해제 시각은 이 표본 시험의 범위 밖이다.
+  - `Q-2000` 이전 모의 시험과 같은 보조 선정 경계에서 물리 보장 한도 검사가 추가됐다. 실제 KVM 성능은 `U-169`에 남긴다.
   - `U-169` KVM 게스트에서 메모리 회수가 성능에 미치는 영향. 실험실은 TCG다. 계획 188 설계 §8에서 KVM 성능을 미측정으로 남긴다. 이 스펙의 수치는 설정값과 판단 기준이다.

@@ -1,6 +1,6 @@
 # tasks
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181, 186 · 안내서 `docs/guide/web-ui.md#알림-센터`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181, 186, 192 · 안내서 `docs/guide/web-ui.md#알림-센터`
 
 ## Purpose
 
@@ -418,7 +418,13 @@ user-data를 가리고, `GET /tasks`와 `GET /tasks/{key}`에서는 그 Task의 
 ### Requirement: 끝난 Task는 7일과 1000개까지 남긴다
 
 리더는 끝난 것을 처음 본 뒤 10분이 지난 Task 가운데 만든 지 7일(`[janitor] task_max_age_days`)이 넘었거나 끝난 Task가 1000개
-(`[janitor] task_max_finished`)를 넘는 만큼 오래된 것을 지우고, 끝나지 않은 Task는 지우지 않아야 한다(SHALL).
+(`[janitor] task_max_finished`)를 넘으면 오래된 순서로 초과분 중 보호 대상이 아닌 것을 지우고, 끝나지 않은 Task는 지우지 않아야 한다(SHALL).
+
+#### Scenario: 최근에 디스크를 이동한 볼륨
+
+- **WHEN** 개수 초과로 정리할 구간에 생성 후 24시간 이내에 있는 볼륨별 마지막 종료 `volume-move`가 있다
+- **THEN** 그 작업은 건너뛴다. 초과분 밖에서 대신 지울 대상을 더 찾지 않는다
+- **AND** 기간 초과에 따른 삭제와 종료 유예는 따로 적용한다. 보호 기간은 완료 시각이 아닌 생성 시각부터 센다
 
 #### Scenario: 오래된 Task
 
@@ -724,7 +730,7 @@ Task는 `sdn-central-rebuild`를 SDN 구성 작업으로 분류하고 대상 노
 | 실패는 원문과 원인 코드를 남긴다 | `crates/orbivisor-api/src/tasks.rs::fail` `crates/orbivisor-api/src/tasks/failure.rs::resolve` `crates/orbivisor-api/src/tasks/failure.rs::coded_over` `crates/orbivisor-types/src/task_failure.rs::TaskFailure` | `crates/orbivisor-api/src/tasks/failure.rs::picks_the_innermost_code_still_in_the_error` `crates/orbivisor-api/src/tasks/failure.rs::coded_over_replaces_the_inner_codes` `crates/orbivisor-api/src/tasks/failure.rs::outside_a_task_nothing_is_recorded` | 시험 |
 | 오프라인 노드의 시작하지 않은 Task는 유예 뒤 실패한다 | `crates/orbivisor-api/src/janitor.rs::decide` `crates/orbivisor-api/src/janitor.rs::offline_failure` `crates/orbivisord/src/config.rs::JanitorSection` | `crates/orbivisor-api/tests/janitor.rs::offline_node_tasks_fail_after_the_grace_and_free_the_vm` `crates/orbivisor-api/src/janitor.rs::coming_back_online_restarts_the_grace` | 시험 |
 | 제거된 노드의 끝나지 않은 Task는 바로 실패한다 | `crates/orbivisor-api/src/janitor.rs::decide` `crates/orbivisor-api/src/janitor.rs::offline_failure` | `crates/orbivisor-api/tests/janitor.rs::removed_node_tasks_fail_at_once` `crates/orbivisor-api/src/janitor.rs::unfinished_tasks_of_a_removed_node_fail_at_once` | 시험 |
-| 끝난 Task는 7일과 1000개까지 남긴다 | `crates/orbivisor-api/src/janitor.rs::expired_tasks` `crates/orbivisor-api/src/janitor.rs::TASK_DELETES_PER_TICK` `crates/orbivisord/src/config.rs::JanitorSection` `crates/orbivisord/src/config.rs::MAX_TASK_AGE_DAYS` | `crates/orbivisor-api/tests/janitor.rs::old_finished_tasks_go_and_unfinished_ones_stay` `crates/orbivisor-api/tests/janitor.rs::finished_tasks_over_the_limit_go_oldest_first` `crates/orbivisor-api/src/janitor.rs::just_finished_tasks_over_the_max_count_stay_for_the_grace` `crates/orbivisord/src/config.rs::janitor_section_sets_task_retention_but_not_to_zero` | 시험 |
+| 끝난 Task는 7일과 1000개까지 남긴다 | `crates/orbivisor-api/src/janitor.rs::expired_tasks` `crates/orbivisor-api/src/janitor.rs::TASK_DELETES_PER_TICK` `crates/orbivisord/src/config.rs::JanitorSection` `crates/orbivisord/src/config.rs::MAX_TASK_AGE_DAYS` | `crates/orbivisor-api/tests/janitor.rs::old_finished_tasks_go_and_unfinished_ones_stay` `crates/orbivisor-api/tests/janitor.rs::finished_tasks_over_the_limit_go_oldest_first` `crates/orbivisor-api/src/janitor.rs::just_finished_tasks_over_the_max_count_stay_for_the_grace` `crates/orbivisord/src/config.rs::janitor_section_sets_task_retention_but_not_to_zero` `crates/orbivisor-api/src/janitor.rs::the_last_disk_move_of_a_volume_stays_for_a_day` | 시험 |
 | 실패한 Task는 경보 이벤트가 된다 | `crates/orbivisor-api/src/alerts/engine.rs::on_task` `crates/orbivisor-types/src/alert.rs::applies_to_op` `crates/orbivisor-types/src/alert.rs::applies_to_node` | `crates/orbivisor-api/tests/alerts.rs::a_restart_does_not_resend` `crates/orbivisor-api/tests/alerts.rs::sends_are_retried_and_rate_limited` | 시험 |
 | CLI는 Task를 표와 JSON으로 보인다 | `crates/orbivisorctl/src/cli.rs::task_row` `crates/orbivisorctl/src/cli.rs::TaskCmd` | `crates/orbivisorctl/src/cli.rs::task_row_shows_where_ha_moved_the_vm_from` | 시험 |
 | CLI는 만든 Task가 끝날 때까지 정한 시간만 기다린다 | `crates/orbivisorctl/src/client.rs::poll_task` `crates/orbivisorctl/src/client.rs::wait_task` `crates/orbivisorctl/src/client.rs::wait_task_watch` `crates/orbivisorctl/src/client.rs::TASK_WAIT` | `crates/orbivisorctl/src/client.rs::wait_task_for_gives_up_after_the_given_time` | 시험 |

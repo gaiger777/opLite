@@ -71,7 +71,7 @@ error:cloud_init_managed_nic		1	crates/orbivisor-api/src/ipam.rs
 error:cluster_changed	409	2	crates/orbivisor-api/src/cluster.rs
 error:cluster_no_quorum	SERVICE_UNAVAILABLE	1	crates/orbivisor-api/src/error.rs
 error:cluster_not_initialized	SERVICE_UNAVAILABLE	1	crates/orbivisor-api/src/cluster.rs
-error:cluster_upgrading	409	16	crates/orbivisor-api/src/backups.rs
+error:cluster_upgrading	409	17	crates/orbivisor-api/src/backups.rs
 error:confidential_conflicts	BAD_REQUEST	1	crates/orbivisor-api/src/vms.rs
 error:confidential_live_migration_unsupported	409	2	crates/orbivisor-api/src/tasks/drain.rs
 error:confidential_state_not_savable	409	1	crates/orbivisor-api/src/snapshots.rs
@@ -315,6 +315,7 @@ error:not_in_restore_hold	409	1	crates/orbivisor-api/src/restore_hold.rs
 error:not_incremental	409	1	crates/orbivisor-api/src/backup_api.rs
 error:not_leader	SERVICE_UNAVAILABLE	1	crates/orbivisor-api/src/error.rs
 error:not_ready	409	1	crates/orbivisor-api/src/vmware_migrations.rs
+error:nothing_to_reclaim	409	1	crates/orbivisor-api/src/volumes.rs
 error:notice_not_acknowledged		1	crates/orbivisor-api/src/login_policy.rs
 error:numa		1	crates/orbivisor-api/src/scheduler.rs
 error:outlet_in_use	409	1	crates/orbivisor-api/src/node_hardware.rs
@@ -342,6 +343,7 @@ error:pool_in_use	409	6	crates/orbivisor-api/src/backups.rs
 error:pool_not_file	BAD_REQUEST	1	crates/orbivisor-api/src/vm_exports.rs
 error:pool_not_found	409	1	crates/orbivisor-api/src/fleet_incoming.rs
 error:pool_not_on_node	409	1	crates/orbivisor-api/src/volumes.rs
+error:pool_not_ready	409	1	crates/orbivisor-api/src/san.rs
 error:pool_not_responding	SERVICE_UNAVAILABLE	1	crates/orbivisor-api/src/uploads.rs
 error:pool_unavailable	409 SERVICE_UNAVAILABLE	16	crates/orbivisor-api/src/backup_receive.rs
 error:port_mirror_limit	409	1	crates/orbivisor-api/src/port_mirrors.rs
@@ -402,7 +404,8 @@ error:rootfs_image		2	crates/orbivisor-api/src/containers.rs
 error:rootfs_volume		1	crates/orbivisor-api/src/containers.rs
 error:router_in_use	409	1	crates/orbivisor-api/src/routing.rs
 error:rule_conflict	UNPROCESSABLE_ENTITY	1	crates/orbivisor-api/src/placement_rules.rs
-error:san_busy	409	2	crates/orbivisor-api/src/san.rs
+error:same_volume_group	409	1	crates/orbivisor-api/src/disk_move.rs
+error:san_busy	409	3	crates/orbivisor-api/src/san.rs
 error:san_not_prepared	409	1	crates/orbivisor-api/src/san.rs
 error:sdn_busy	409	2	crates/orbivisor-api/src/sdn.rs
 error:sdn_central_on_node	409	1	crates/orbivisor-api/src/sdn.rs
@@ -508,9 +511,10 @@ error:upload_offset_mismatch	409	1	crates/orbivisor-api/src/uploads.rs
 error:upload_stalled	REQUEST_TIMEOUT	1	crates/orbivisor-api/src/update_bundles.rs
 error:usb_attached	409	1	crates/orbivisor-api/src/usb.rs
 error:usb_blocked	409	1	crates/orbivisor-api/src/usb.rs
+error:usb_by_serial	409	1	crates/orbivisor-api/src/usb.rs
 error:usb_in_use	409	1	crates/orbivisor-api/src/usb.rs
 error:usb_not_found	409	1	crates/orbivisor-api/src/usb.rs
-error:usb_state_not_savable	409	1	crates/orbivisor-api/src/snapshots.rs
+error:usb_state_not_savable	409	2	crates/orbivisor-api/src/snapshots.rs
 error:user_changed	409	1	crates/orbivisor-api/src/user_prefs.rs
 error:version_too_old	409	1	crates/orbivisor-api/src/cluster.rs
 error:vg_in_use	409	1	crates/orbivisor-api/src/san.rs
@@ -530,7 +534,7 @@ error:vm_not_running	409	11	crates/orbivisor-api/src/console.rs
 error:vm_pinned	409	1	crates/orbivisor-api/src/placement_api.rs
 error:vm_replicated	409	1	crates/orbivisor-api/src/fleet_move.rs
 error:vm_restoring	409	1	crates/orbivisor-api/src/snapshots.rs
-error:vm_running	409	21	crates/orbivisor-api/src/backups.rs
+error:vm_running	409	22	crates/orbivisor-api/src/backups.rs
 error:vm_running_elsewhere	409	1	crates/orbivisor-api/src/restore_hold.rs
 error:vm_started	409	1	crates/orbivisor-api/src/vmware_migrations.rs
 error:vmware_auth	BAD_REQUEST	1	crates/orbivisor-api/src/vmware/mod.rs
@@ -551,7 +555,7 @@ error:volume_is_base	409	1	crates/orbivisor-api/src/disk_move.rs
 error:volume_is_template	409	1	crates/orbivisor-api/src/volumes.rs
 error:volume_not_found	409	2	crates/orbivisor-api/src/file_restore.rs
 error:volume_not_mountable	409	3	crates/orbivisor-api/src/file_restore.rs
-error:volume_not_ready	409	11	crates/orbivisor-api/src/backups.rs
+error:volume_not_ready	409	12	crates/orbivisor-api/src/backups.rs
 error:vtpm_encrypted	409	1	crates/orbivisor-api/src/fleet_incoming.rs
 error:weak_password		1	crates/orbivisor-api/src/login_policy.rs
 error:webauthn_unavailable	BAD_REQUEST	1	crates/orbivisor-api/src/two_factor.rs

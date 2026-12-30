@@ -1,6 +1,6 @@
 # storage-pools
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 storage · 계보 계획 2, 15, 16, 17, 18, 21, 116, 181 · 안내서 `docs/guide/storage.md#스토리지-풀과-nfs`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 storage · 계보 계획 2, 15, 16, 17, 18, 21, 116, 181, 192 · 안내서 `docs/guide/storage.md#스토리지-풀과-nfs`
 
 ## Purpose
 
@@ -593,6 +593,18 @@ iSCSI는 `INITIATOR SESSIONS`, NVMe/TCP는 `HOST NQN`과 `PATHS`도)를 보이�
 웹의 `/storage-pools` 화면은 만들기 단추와 공유 스위치를 루트 `cluster.admin`이 있을 때만, 백업 스위치와 삭제를 그 풀의 `storage.config`가 있을
 때만 보이고, 풀에 볼륨이나 백업이 있거나 그 목록을 읽지 못하면 삭제를 까닭과 함께 막아야 한다(SHALL).
 
+#### Scenario: 균형 보기와 설정
+
+- **GIVEN** 종류 안내 문구가 준비됐고 사용자가 루트 `cluster.read`를 가졌다
+- **WHEN** `/storage-pools?tab=balance`를 연다
+- **THEN** 풀 목록·균형·종류 안내 순서로 보이며 균형 보기가 열린다
+- **AND** 설정 쓰기 권한이 있는 경우에만 균형 설정 단추가 있다
+
+#### Scenario: 균형 조회 권한이 없다
+
+- **WHEN** 루트 `cluster.read` 없이 `?tab=balance`로 들어간다
+- **THEN** 균형 항목이 없고 풀 목록을 연다
+
 #### Scenario: 폴더 위임 사용자
 
 - **GIVEN** 사용자가 풀이 든 폴더의 `storage.config`만 가졌다
@@ -755,7 +767,7 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
 | 풀 사용률이 문턱을 넘으면 경보가 울린다 | `crates/orbivisor-types/src/alert.rs::observe_pool` `crates/orbivisor-api/src/alerts/engine.rs::observe` | `crates/orbivisor-api/tests/alerts.rs::pool_usage_and_maintenance` `crates/orbivisor-types/src/alert.rs::reads_metrics_from_samples` `crates/orbivisor-types/src/alert.rs::validates_rules` | 시험 |
 | CLI로 풀을 만들 때 종류를 하나만 고른다 | `crates/orbivisorctl/src/cli.rs::PoolCreate` `crates/orbivisorctl/src/cli.rs::pool_create_body` `crates/orbivisorctl/src/cli.rs::run_cli` `crates/orbivisorctl/src/san.rs::NvmeArgs` | `crates/orbivisorctl/src/cli.rs::parses_pool_create_commands` `crates/orbivisorctl/src/cli.rs::parses_lvm_thin_pool_create` `crates/orbivisorctl/src/cli.rs::pool_create_sends_the_backend` `crates/orbivisorctl/src/cli.rs::pool_create_marks_backup_pools` | 시험 |
 | CLI는 노드마다 풀이 준비됐는지 보인다 | `crates/orbivisorctl/src/cli.rs::pool_row` `crates/orbivisorctl/src/cli.rs::pool_node_rows` `crates/orbivisorctl/src/cli.rs::pool_iscsi_node_rows` `crates/orbivisorctl/src/cli.rs::describe_pool` `crates/orbivisorctl/src/cli.rs::PoolSet` `crates/orbivisorctl/src/cli.rs::pool_set_body` `crates/orbivisorctl/src/cli.rs::pool_nvme_node_rows` `crates/orbivisorctl/src/cli.rs::run_cli` `crates/orbivisorctl/src/san.rs::NvmeAuthArgs` | `crates/orbivisorctl/src/cli.rs::pool_list_and_details_show_each_node` `crates/orbivisorctl/src/cli.rs::pool_get_shows_iscsi_initiators_and_sessions` `crates/orbivisorctl/src/cli.rs::parses_pool_set` | 시험 |
-| 웹 화면은 할 수 있는 동작만 보인다 | `web/src/storage/PoolsPage.tsx::PoolsPage` `web/src/storage/PoolSheet.tsx::PoolSettings` `web/src/storage/create/pool.ts::poolErrors` | `web/src/storage/PoolsPage.test.tsx` | 시험 |
+| 웹 화면은 할 수 있는 동작만 보인다 | `web/src/storage/PoolsPage.tsx::PoolsPage` `web/src/storage/PoolSheet.tsx::PoolSettings` `web/src/storage/create/pool.ts::poolErrors` | `web/src/storage/PoolsPage.test.tsx` `web/src/storage/kinds/KindGuide.test.tsx` `web/src/storage/balance/BalanceView.test.tsx` | 시험 |
 | 웹 목록은 노드마다의 풀 상태를 하나로 모아 보인다 | `web/src/storage/pools.ts::poolHealth` `web/src/storage/pools.ts::poolCapacity` `web/src/storage/pools.ts::fullestCapacity` `web/src/storage/PoolsPage.tsx::HEALTH_RANK` | `web/src/storage/PoolsPage.test.tsx` `web/src/storage/pools.test.ts` | 시험 |
 | 웹은 새 풀의 종류를 권하고 베껴 만들 때 자리는 비운다 | `web/src/storage/kinds/kinds.ts::recommend` `web/src/storage/kinds/KindGuide.tsx::KindGuide` `web/src/storage/create/pool.ts::poolFormFrom` | `web/src/storage/create/pool.test.ts` `web/src/storage/kinds/kinds.test.ts` `web/src/storage/kinds/KindGuide.test.tsx` `web/src/storage/PoolsPage.test.tsx` | 시험 |
 | Terraform은 풀을 읽기만 한다 | `terraform/internal/datasources/datasources.go::storagePool` `terraform/internal/datasources/datasources.go::poolModel` | `terraform/internal/provider/acc_test.go::TestAccDataSources` | 시험 |
@@ -764,6 +776,7 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
 ## 확인 메모
 
 - **계보**:
+  - 계획 192(`docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md` 제5절)에서 균형 보기와 설정 진입점을 추가했다.
   - 계획 2가 디렉터리 풀과 볼륨을 만들었다. 계획 15(설계 `docs/superpowers/specs/2026-10-28-shared-storage-nfs-design.md`)가 백엔드 구조와
     NFS, 노드가 알리는 풀 상태를 더했다.
   - 계획 16(LVM-thin)·17(ZFS)·18(Ceph RBD)이 블록 백엔드를 하나씩 더했다. 계획 21이 디렉터리 풀의 `shared` 바꾸기를, 계획 116이 웹의 스토리지
@@ -804,11 +817,12 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
   - 풀 사용률이 문턱을 넘으면 경보가 울린다: 공유 풀을 노드 하나만 판정하는 것, "준비되지 않은 로컬 풀"의 준비되지 않은 쪽.
   - CLI로 풀을 만들 때 종류를 하나만 고른다: NFS 풀에서 `shared`를 보내지 않는 것, "NVMe/TCP 접속을 지정한다".
   - CLI는 노드마다 풀이 준비됐는지 보인다: `pool delete`, "JSON 출력", "NVMe/TCP 경로 조회와 변경".
-  - 웹 화면은 할 수 있는 동작만 보인다: "지우기 방법을 모르는 노드가 있다"의 설정 탭 쪽.
+  - 웹 화면은 할 수 있는 동작만 보인다: "균형 조회 권한이 없다", "지우기 방법을 모르는 노드가 있다"의 설정 탭 쪽.
   - 웹은 새 풀의 종류를 권하고 베껴 만들 때 자리는 비운다: "비슷하게 만들기"의 NFS가 아닌 종류.
   - Terraform은 풀을 읽기만 한다: "없는 풀", null인 `backup_lock_days`.
   - 선언형 적용은 풀의 바꿀 수 있는 칸만 바꾼다: `nodes`가 다른 매니페스트.
 - **다루지 않는 것**:
+  - 그룹 설정, 추천 및 자동 이동 — `storage-balance`
   - NVMe/TCP 대상 검사·접속·인증, LUN 찾기와 공유 VG 만들기, 경로 경보 — `san-connect`
   - 공유 LVM의 준비·iSCSI·CHAP·잠금과 `pool get`의 iSCSI·VG 열 — `shared-lvm`
   - 볼륨 만들기, `wipe_on_delete`가 실제로 지우는 방식, 볼륨 Task의 노드 고르기 — `volumes`

@@ -1,0 +1,38 @@
+계약	변경	소유	내용
+alert:ft_failover	변경	vm-ft	summary 무중단 이중화 VM이 다른 노드로 넘어감(계획 177, 리더, 대상 VM). 넘어간 뒤 [`FT_FAILOVER_WINDOW_MS`] 동안 참이라 한 번 울리고 풀린다. → 무중단 이중화 VM이 다른 노드로 넘어감(계획 177, 리더, 대상 VM). 넘어간 뒤 [`FT_FAILOVER_WINDOW_MS`] 동안 참이라 한 번 울리고 풀린다. 유지보수 중인 노드에서 넘어온 것은 세지 않는다.
+alert:node_fc_port_down	추가	san-fc	NodeFcPortDown · 링크가 있던 FC HBA 포트가 끊김(계획 189 — 기능 `fc-san`, 리더가 노드 상태 `san.fc`로 평가, 대상 노드). 값 글은 끊긴 포트들 · crates/orbivisor-types/src/alert.rs::AlertCondition::NodeFcPortDown
+api:GET /storage-balance	추가	storage-balance	storage · Root · cluster.read · 200 4XX 503 · yes · crates/orbivisor-api/src/storage_balancer.rs::get_storage_balance
+api:POST /san/volume-groups/{pool}/accept-paths	추가	san-fc	storage-pools · Root · cluster.admin · 200 4XX · yes · crates/orbivisor-api/src/san.rs::accept_paths
+api:POST /san/volume-groups/{pool}/grow	추가	san-grow	storage-pools · Root · cluster.admin · 202 4XX · yes · crates/orbivisor-api/src/san.rs::grow_volume_group
+api:POST /san/volume-groups/{pool}/luns	추가	san-grow	storage-pools · Root · cluster.admin · 202 4XX · yes · crates/orbivisor-api/src/san.rs::add_lun
+api:POST /volumes/{key}/reclaim	추가	volume-reclaim	storage · Object · Volume · storage.allocate · 202 4XX · yes · crates/orbivisor-api/src/volumes.rs::reclaim_volume
+cli:san accept-paths	추가	san-fc	yes · <POOL> · --config --node --server --output · 끊긴 FC 경로를 정상으로 처리해 경로 경보를 해제한다. 경로를 의도적으로 줄이거나 교체했을 때 사용한다. 처리한 경로가 복구된 후 다시 끊기거나 다른 경로가 끊기면 경보가 다시 발생한다 · crates/orbivisorctl
+cli:san add-lun	추가	san-grow	yes · <POOL> · --config --lun --no-wait --server --output · 빈 LUN을 공유 LVM 풀에 추가한다. 비어 있지 않은 LUN은 거부한다(삭제하지 않는다). 추가한 LUN은 제거할 수 없다 · crates/orbivisorctl
+cli:san grow	추가	san-grow	yes · <POOL> · --config --no-wait --server --output · 배열에서 LUN을 확장한 만큼 공유 LVM 풀의 용량을 늘린다. VM은 계속 실행된다. 축소는 지원하지 않는다 · crates/orbivisorctl
+cli:san ports	추가	san-fc	yes · --config --node --server --output · 노드의 FC HBA 포트를 표시한다. 스위치의 조닝과 배열의 호스트에는 이 WWPN을 등록한다 · crates/orbivisorctl
+cli:storage-balance	추가	storage-balance	no · --config --server --output · 스토리지 균형(계획 192): 풀이 가득 차기 전에 디스크를 같은 그룹의 다른 풀로 이동(추천 또는 자동) · crates/orbivisorctl
+cli:storage-balance group	추가	storage-balance	no · --config --server --output · 서로 대체할 수 있는 풀의 그룹. 디스크는 같은 그룹의 풀로만 이동한다 · crates/orbivisorctl
+cli:storage-balance group delete	추가	storage-balance	yes · <NAME> · --config --server --output · 그룹을 삭제한다(admin) · crates/orbivisorctl
+cli:storage-balance group set	추가	storage-balance	yes · <NAME> <POOLS> · --config --server --output · 그룹을 추가하거나 같은 이름의 그룹을 바꾼다(admin) · crates/orbivisorctl
+cli:storage-balance set	추가	storage-balance	yes · --config --mode --server --threshold --days --output · 설정을 변경한다(admin). 지정한 값만 변경한다 · crates/orbivisorctl
+cli:storage-balance status	추가	storage-balance	yes · --config --server --output · 설정, 그룹별 풀의 사용률과 가득 차기까지의 일수, 이동을 추천하는 디스크 · crates/orbivisorctl
+cli:volume reclaim	추가	volume-reclaim	yes · <VOLUME> · --config --no-wait --server --output · 삭제한 스냅샷용으로 할당된 공간을 풀에 반환한다(계획 190, 공유 LVM 풀의 qcow2 볼륨). 사용하는 VM은 꺼져 있어야 한다 · crates/orbivisorctl
+error:cluster_upgrading	변경	보조	uses 16 → 17
+error:nothing_to_reclaim	추가	보조	409 · 1 · crates/orbivisor-api/src/volumes.rs
+error:pool_not_ready	추가	보조	409 · 1 · crates/orbivisor-api/src/san.rs
+error:san_busy	변경	보조	uses 2 → 3
+error:usb_by_serial	추가	보조	409 · 1 · crates/orbivisor-api/src/usb.rs
+error:usb_state_not_savable	변경	보조	uses 1 → 2
+error:vm_running	변경	보조	uses 21 → 22
+error:volume_not_ready	변경	보조	uses 11 → 12
+feature:fc-san	추가	san-fc	FC_SAN · FC SAN(계획 189): `SanNodeState.fc`, 볼륨 그룹 늘리기와 LUN 더하기. 옛 노드는 새 칸을 버리고 새 Task를 풀지 못하므로 모든 노드가 알릴 때만 쓰고 받는다(409 `cluster_upgrading`). · crates/orbivisor-types/src/node.rs::FEATURES
+feature:storage-balance	추가	storage-balance	STORAGE_BALANCE · 스토리지 균형(계획 192): 설정 `storage_balance`, 최적 배치 상태의 `storage`. 옛 노드는 새 칸이 든 설정을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`). · crates/orbivisor-types/src/node.rs::FEATURES
+feature:volume-reclaim	추가	volume-reclaim	VOLUME_RECLAIM · 스냅샷 공간 회수(계획 190): Task `volume-reclaim`. 옛 노드는 새 Task를 풀지 못하고 도는 동안 VM을 켤 수 있으므로 모든 노드가 알릴 때만 만든다(409 `cluster_upgrading`). · crates/orbivisor-types/src/node.rs::FEATURES
+metric:orbivisor_node_fc_crc_errors_total	추가	san-fc	crates/orbivisor-api/src/prometheus.rs
+metric:orbivisor_node_fc_link_failures_total	추가	san-fc	crates/orbivisor-api/src/prometheus.rs
+metric:orbivisor_node_fc_port_up	추가	san-fc	crates/orbivisor-api/src/prometheus.rs
+metric:orbivisor_node_fc_signal_losses_total	추가	san-fc	crates/orbivisor-api/src/prometheus.rs
+setting:storage_balance	추가	storage-balance	Option<crate::storage_balance::StorageBalanceSettings> · 스토리지 균형(계획 192): 서로 대신하는 풀의 묶음과 언제 옮길지. 없으면 묶음 없음(아무 일도 하지 않음)이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `storage-balance`가 모두 있을 때만 받는다). · crates/orbivisor-types/src/settings.rs::SettingsSpec::storage_balance
+task:san-volume-group-extend	추가	san-grow	SanVolumeGroupExtend · 빈 LUN `wwid`를 공유 LVM 풀(대상)의 볼륨 그룹에 더한다(계획 189). 풀을 쓰는 온라인 노드 모두에 보여야 한다. 비어 있지 않은 LUN은 거절하고 지우지 않는다. 모든 노드가 `fc-san`을 알 때만 만든다. · crates/orbivisor-types/src/task.rs::TaskOp::SanVolumeGroupExtend
+task:san-volume-group-grow	추가	san-grow	SanVolumeGroupGrow · 배열에서 키운 LUN만큼 공유 LVM 풀(대상)의 볼륨 그룹을 늘린다(계획 189). LUN을 보는 온라인 노드가 모두 새 크기를 본 뒤에만 한다. 모든 노드가 `fc-san`을 알 때만 만든다. · crates/orbivisor-types/src/task.rs::TaskOp::SanVolumeGroupGrow
+task:volume-reclaim	추가	volume-reclaim	VolumeReclaim · 스냅샷을 지운 뒤 남은 공유 LVM qcow2 볼륨(대상)의 예약을 풀에 돌려준다(계획 190 — LV만 줄고 디스크 크기는 그대로다). 쓰는 VM은 꺼져 있다. 모든 노드가 `volume-reclaim`을 알 때만 만든다. · crates/orbivisor-types/src/task.rs::TaskOp::VolumeReclaim

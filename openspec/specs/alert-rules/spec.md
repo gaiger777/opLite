@@ -1,6 +1,6 @@
 # alert-rules
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185 · 안내서 `docs/guide/cluster.md#경보-규칙`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 observe · 계보 계획 60, 79, 82, 85, 177, 178, 179, 181, 182, 183, 184, 185, 189 · 안내서 `docs/guide/cluster.md#경보-규칙`
 
 ## Purpose
 
@@ -654,6 +654,25 @@ API는 규칙 생성·변경에서 인증서 만료, 서버 오류, 노드 간 �
 - **WHEN** 노드 하나가 조건에 필요한 기능을 알리지 않고 조건을 다른 잎과 `any`로 묶는다
 - **THEN** 단독과 마찬가지로 409 `cluster_upgrading`이다
 
+### Requirement: FC 포트 조건을 노드 단위로 판정한다
+
+API는 FC 포트 조건을 쓸 때 구성원의 `fc-san` 지원을 확인하고, 평가 시 노드 이름 필터에 맞는 FC 장치 보유 노드의 끊긴 포트를 하나로 묶어야 한다(SHALL).
+
+#### Scenario: 연결됐던 포트와 처음부터 연결되지 않은 포트
+
+- **WHEN** 유지보수 중이 아닌 노드에서 `seen_online`인 포트가 더는 `Online`이 아니다
+- **THEN** `node_fc_port_down`은 그 노드에 참이며 끊긴 포트의 WWPN을 알린다. 한 번도 연결하지 않은 포트는 세지 않는다
+- **AND** 유지보수 중이면 해당 노드의 결과는 거짓이고, FC 목록이 없거나 비면 대상에서 빠진다. 트리 안에서도 같은 판정 함수를 사용한다
+
+### Requirement: 웹에서 이중화 경보의 VM 선택을 유지한다
+
+웹은 단일 FT 경보를 편집할 때 VM 필터를 다시 전송하고 노드 선택을 제공하지 않아야 한다(SHALL).
+
+#### Scenario: VM 이름 패턴을 저장한다
+
+- **WHEN** `ft_unprotected`, `ft_failover`, `ft_seed_failed` 각각에 저장된 `vms: ["db*"]`를 폼으로 바꿔 다시 저장할 사양을 만든다
+- **THEN** 세 사양의 VM 목록은 모두 `["db*"]`이고 노드 필터는 쓰지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -685,6 +704,8 @@ API는 규칙 생성·변경에서 인증서 만료, 서버 오류, 노드 간 �
 | Terraform은 조건을 서버의 JSON 모양 그대로 싣는다 | `terraform/internal/resources/kinds.go`, `crates/orbivisor-api/src/declarative/kinds/alert_rule.rs::AlertRuleAdapter` | — | 코드 |
 | 새 네트워크 조건은 트리 안에서도 공통 기능을 요구한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-types/src/alert.rs::is_lb_proxy` `crates/orbivisor-types/src/alert.rs::is_lb_tls` `crates/orbivisor-types/src/alert.rs::is_wire_encryption` `crates/orbivisor-types/src/alert.rs::is_port_mirror` `crates/orbivisor-types/src/alert.rs::is_router_bgp` `crates/orbivisor-types/src/alert.rs::is_evpn` `crates/orbivisorctl/src/alerts.rs::single` | `crates/orbivisor-types/src/alert.rs::sdn_conditions` `crates/orbivisorctl/src/alerts.rs::rule_arguments_become_the_spec` | 시험 |
 | USB와 되읽기 조건의 공통 지원 확인 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-types/src/alert.rs::is_memory_reclaim` | — | 코드 |
+| FC 포트 조건을 노드 단위로 판정한다 | `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-types/src/alert.rs::AlertCondition::is_fc` `crates/orbivisor-types/src/node.rs::is_lost` `crates/orbivisor-api/src/alerts/engine.rs::fc_port_findings` `crates/orbivisor-api/src/alerts/trees.rs::from_bools` | `crates/orbivisor-api/tests/alerts.rs::a_lost_fc_link_raises_node_fc_port_down` | 시험 |
+| 웹에서 이중화 경보의 VM 선택을 유지한다 | `web/src/alerts/rules.ts::isFt` `web/src/alerts/rules.ts::takesNodes` `web/src/alerts/rules.ts::filtersOf` `web/src/alerts/rules.ts::ruleSpecOf` | `web/src/alerts/rules.test.ts` | 시험 |
 
 ## 확인 메모
 
@@ -773,3 +794,5 @@ API는 규칙 생성·변경에서 인증서 만료, 서버 오류, 노드 간 �
   - 대장에 이미 있는 것: `Q-22`(트리 안의 `token_expiring`), `Q-1066`(DR 경고가 트리를 보지 않음), `Q-186`(리더가 끝낸 Task와 `task_failed`), `Q-654`(유지보수와
     트리 규칙의 해제 알림).
 - **검증 범위** — 신규 네트워크 조건 6종에 필요한 기능을 각각 하나씩 뺀 모의 노드를 등록했다. 각 조건을 단독으로 넣거나 `any`로 묶어 규칙을 만드는 요청 12건 모두 409 `cluster_upgrading`을 반환했다. 변경 요청과 CLI 조합은 코드로 대조했다. [격리 시험](../../reviews/93aabc94/reproduction.md).
+
+- **추가 확인** — 트리 경로와 유지보수 예외는 코드에서도 대조했다. 포트 경보와 풀의 잔여 경로 수는 서로 다른 관측이다.

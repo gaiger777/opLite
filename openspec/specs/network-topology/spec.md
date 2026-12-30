@@ -1,6 +1,6 @@
 # network-topology
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 network · 계보 계획 67, 132 · 안내서 `docs/guide/network.md#토폴로지`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 network · 계보 계획 67, 132 · 안내서 `docs/guide/network.md#토폴로지`
 
 ## Purpose
 
@@ -468,6 +468,11 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 
 웹은 통신 경로 그림이나 노드 배치 표 아래에 선택 패널을 두고 연결된 항목을 단계별로 보여 주며, 개별 자원에는 상세 화면을 여는 단추를 제공해야 한다(SHALL).
 
+#### Scenario: 주소에서 격리망 묶음을 선택한다
+
+- **WHEN** `provider`·브리지·VLAN을 제외한 라우터 미배치 망이 있고 `?focus=outside:isolated`로 연다
+- **THEN** 선택 패널 제목에 번역 키 대신 라우터 없는 네트워크를 뜻하는 이름이 표시된다
+
 #### Scenario: 외부 묶음에서 연결된 자원으로 간다
 
 - **WHEN** 물리 네트워크(호스트 브리지)를 고른다
@@ -514,7 +519,12 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 
 ### Requirement: 노드를 고르면 그 노드가 멈출 때의 영향을 계산한다
 
-노드 배치는 고른 노드의 VM과 게이트웨이, 그 VM을 잃으면 남은 대상 수가 줄어드는 부하 분산기를 현재 화면 자료에서 계산해야 한다(SHALL).
+노드 배치는 고른 노드의 VM과 게이트웨이, 그 VM을 잃으면 남은 대상 수가 줄어드는 부하 분산기를 조회 가능한 전체 구성도에서 계산하되 전체 응답이 없을 때는 검색 전의 현재 범위를 써야 한다(SHALL).
+
+#### Scenario: 검색 또는 폴더 선택으로 대상 하나가 가려진다
+
+- **WHEN** 노드의 정상 대상 두 대 중 한 대만 보이고 전체 구성도 조회가 끝난 뒤 노드를 선택한다
+- **THEN** 화면 강조는 현재 보기 안에서 하고 장애 영향은 두 대를 모두 잃는 2→0으로 보인다. 폴더 밖이라도 전체 조회에서 읽을 수 있는 대상은 계산에 포함한다
 
 #### Scenario: 남는 대상 수에 따라 나눈다
 
@@ -547,10 +557,10 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 | 대상을 부하 분산기 조합에 따라 묶고 나머지는 직접 연결로 보인다 | `web/src/topology/model.ts::membersOf` `web/src/topology/model.ts::isDown` `web/src/topology/model.ts::insideOf` `web/src/topology/model.ts::vmsByNetwork` `web/src/topology/parts.tsx::healthText` `web/src/topology/parts.tsx::vipText` `web/src/topology/PathView.tsx::PathView` | `web/src/topology/model.test.ts` | 시험 |
 | 규모가 크면 네트워크마다 한 줄로 줄인다 | `web/src/topology/model.ts::isMany` `web/src/topology/PathView.tsx::PathView` `web/src/topology/PathView.tsx::NetworkLine` `web/src/topology/PathView.tsx::VmList` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 선택은 주소에 남으며 연결된 항목을 강조한다 | `web/src/topology/model.ts::parseSelection` `web/src/topology/model.ts::relatedTo` `web/src/topology/model.ts::pathBands` `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/PathView.tsx::PathView` `web/src/topology/PathView.tsx::OutsideBox` `web/src/topology/PathView.tsx::NetworkBlock` `web/src/topology/PathView.tsx::NetworkLine` `web/src/topology/PathView.tsx::Wires` `web/src/topology/parts.tsx::Card` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
-| 선택 패널에서 경로 단계와 상세 화면을 연다 | `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/SelectionPanel.tsx::SelectionPanel` `web/src/topology/model.ts::relatedTo` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 선택 패널에서 경로 단계와 상세 화면을 연다 | `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/SelectionPanel.tsx::SelectionPanel` `web/src/topology/model.ts::relatedTo` `web/src/i18n/ko.json` `web/src/topology/model.ts::pathBands` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
 | 문제 요약은 전체 응답에서 세 항목까지 이름을 보인다 | `web/src/topology/model.ts::problemsOf` `web/src/topology/model.ts::isDown` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/model.test.ts` | 시험 |
 | 노드 배치는 네트워크별로 VM을 나눠 보인다 | `web/src/topology/NodeView.tsx::NodeView` `web/src/topology/model.ts::vmsByNetwork` `web/src/topology/TopologyPage.tsx::TopologyPage` `web/src/topology/parts.tsx::VmCard` `web/src/topology/parts.tsx::Card` | `web/src/topology/TopologyPage.test.tsx` | 시험 |
-| 노드를 고르면 그 노드가 멈출 때의 영향을 계산한다 | `web/src/topology/model.ts::impactOf` `web/src/topology/model.ts::membersOf` `web/src/topology/NodeView.tsx::NodeView` `web/src/topology/NodeView.tsx::ImpactPanel` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
+| 노드를 고르면 그 노드가 멈출 때의 영향을 계산한다 | `web/src/topology/model.ts::impactOf` `web/src/topology/model.ts::membersOf` `web/src/topology/NodeView.tsx::NodeView` `web/src/topology/NodeView.tsx::ImpactPanel` `web/src/topology/TopologyPage.tsx::TopologyPage` | `web/src/topology/model.test.ts` `web/src/topology/TopologyPage.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -565,7 +575,5 @@ CLI는 `orbivisorctl network topology`에서 라우터마다 게이트웨이와 
 - **다루지 않는 것** — 물리 포트·네트워크 레일은 `infra-map-layers`, 네트워크 변경은 `networks`와 `sdn-routers`, 실제 접속 통계는 `lb-metrics`가 맡는다.
 - **기존 의문** — `Q-1342`~`Q-1345`·`Q-1350`·`Q-1351`·`Q-1355`의 API·CLI 범위는 유지한다. `Q-1346`~`Q-1349`·`Q-1352`~`Q-1354`·`Q-1356`은 대장에서 새 화면과 구분했다.
 - **남은 의문** — `Q-1354`에서 API는 읽지 못하는 공급자의 `external`을 통째로 뺀다. 화면은 이를 `none`으로 묶지만 라우터를 선택하면 게이트웨이 상태가 활성일 수도 있다.
-- **웹 모의 재현** — `Q-2001` 격리망 `t3`가 있는 `sampleGraph`로 `/networks/topology?focus=outside:isolated`를 직접 열면 패널 제목에 `topology.path.isolated`가 그대로 나온다.
-  `relatedTo`는 이 선택을 받아들이지만 `SelectionPanel`이 찾는 번역은 한국어와 영어에 모두 없다.
-  `Q-1988` 노드 강조가 달라져도 `impactOf`는 필터 뒤의 VM과 남아 있는 부하 분산기의 전체 멤버를 사용한다. 같은 노드의 정상 대상 두 대가 전체에서는 2→0, 한 VM의 IP로 검색하면 2→1로 계산됐다.
-  `Q-1989` 이전 응답처럼 `ports`를 빼면 `vipText`에서 `TypeError`가 난다. 펼친 네트워크와 관련 부하 분산기를 담은 선택 패널이 이 함수를 부르며, 접힌 줄과 노드 배치 표 자체는 부르지 않는다.
+- **재검증** — `Q-1988` 검색·폴더 범위와 장애 계산을 분리했다. `Q-2001` 격리망 묶음을 직접 여는 경우 제목 번역을 추가했다.
+- **이전 의문** — `Q-1989` 이전 응답처럼 `ports`를 빼면 `vipText`에서 `TypeError`가 난다. 펼친 네트워크와 관련 부하 분산기를 담은 선택 패널이 이 함수를 부르며, 접힌 줄과 노드 배치 표 자체는 부르지 않는다.

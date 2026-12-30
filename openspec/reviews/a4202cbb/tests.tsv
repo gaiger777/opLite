@@ -1,0 +1,32 @@
+기준	종류	실행 대상	통과	실패	제외	범위·제한
+a4202cbb	Rust	API 통합 26개 대상	420	0	0	기능 선택 전 3개 대상은 0건. storage-it 행에서 별도 집계한다.
+a4202cbb	Rust	API storage-it 3개 대상	51	0	0	QEMU 11.1.3으로 backup_tasks·snapshot_disks·volumes를 실행했다.
+a4202cbb	Rust	라이브러리 8개	4663	0	6	무시 표시된 시험은 통과에 더하지 않았다.
+a4202cbb	Rust	orbivisord 단위 시험	648	0	1	프록시 지표, 되읽기 누계, FC 상태와 경로 포함
+a4202cbb	Rust	피어 gRPC	52	0	0	루프백에서 gRPC와 mTLS로 노드를 연결했다.
+a4202cbb	Rust	재조정기 migration·resolve·reconcile	94	0	0	정지 후 재개, 이동과 잠금, 디스크 처리
+93aabc94 → a4202cbb	업그레이드	upgrade-it	2	0	0	새 기능 5개. 같은 시험을 서로 다른 두 시작 판에서 수행해 일반 Rust 수치에서 뺐다.
+0ae8cf42 → a4202cbb	업그레이드	upgrade-it	2	0	0	새 기능 3개. 같은 시험을 서로 다른 두 시작 판에서 수행해 일반 Rust 수치에서 뺐다.
+a4202cbb	결함 관찰	Q-2022 · 추천과 다른 대상으로 이동	1	0	0	현상 재현을 단언한 격리 시험이다. 정상 동작 통과 수에서 제외했다.
+a4202cbb	결함 관찰	Q-2023 · 사용 중인 포트에 두 번째 VM 참조 등록	1	0	0	현상 재현을 단언한 격리 시험이다. 정상 동작 통과 수에서 제외했다.
+a4202cbb	웹	Node 22 전체 · 작업자 3개	4765	1	0	Q-1951만 실패했다.
+0ae8cf42	웹	Node 22 시간축 단독	28	1	0	같은 언어별 시각 단언이 실패했다.
+a4202cbb	웹	Node 22 시간축 단독	28	1	0	PM과 오후의 차이를 재현했다.
+a4202cbb	웹	Node 24 시간축 단독	29	0	0	ICU 77.1에서 통과했다.
+a4202cbb	웹	Node 24 전체 · 작업자 5개	4763	3	0	목록과 하드웨어 규칙의 제한 시간 및 홈 노드 조회 실패
+a4202cbb	웹	Node 24 세 파일 순차 1차	84	1	0	앞서 실패한 세 사례는 통과했다. 홈 키보드 순서 변경에서 다른 안내를 읽었다.
+a4202cbb	웹	Node 24 세 파일 순차 2차	84	1	0	홈의 키보드 순서 변경이 다시 실패했다.
+0ae8cf42	웹	Node 24 홈 단독	19	0	0	이전 판의 전체 파일
+a4202cbb	웹	Node 24 홈 단독	19	0	0	현재 판의 전체 파일
+0ae8cf42	웹	Node 24 키보드 순서 변경만	1	0	18	선택하지 않은 시험 18건
+a4202cbb	웹	Node 24 키보드 순서 변경만	1	0	18	선택하지 않은 시험 18건
+a4202cbb	웹	Node 24 전체 · 작업자 3개	4765	1	0	NetworksPage.test.tsx 1574행에서 EVPN 세션 표를 찾지 못했다.
+a4202cbb	웹	Node 24 재검사 · 작업자 1개	44	0	0	전체 실행에서 실패한 파일만 따로 다시 실행했다.
+a4202cbb	명령	웹 타입 검사	1	0	0	pnpm typecheck
+a4202cbb	명령	패키지 이름	1	0	0	bash packaging/tests/name-test.sh
+a4202cbb	명령	Debian 패키지 조립 시험	1	0	0	bash packaging/tests/build-deb-test.sh
+a4202cbb	명령	계약 재추출 일치	1	0	0	CLI·OpenAPI로 extract_contracts.py --check
+a4202cbb	명령	소유권과 근거	1	0	0	check.py 오류와 경고 모두 0
+a4202cbb	문서	OpenSpec strict	233	0	0	검증된 capability의 스펙 전체
+0ae8cf42	CLI	1일 도움말	0	1	0	이전 바이너리에서 종료 코드 101 재현
+a4202cbb	CLI	기간 도움말 7개 입력	7	0	0	현재 바이너리의 0과 2를 예상 종료 코드와 비교

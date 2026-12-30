@@ -1,0 +1,189 @@
+변경 파일	커밋	변경 스펙의 경로 참조	그 밖의 스펙 경로 참조 수	변경 성격
+Cargo.lock	cc49dcb3	—	1	구현·빌드
+crates/orbivisor-api/src/alerts/engine.rs	e19d4c8a cc49dcb3 0870365d 3cd9aef6	alert-defaults, alert-rules, lb-proxy-metrics, memory-reclaim, port-mirroring, prometheus, san-connect, san-fc, shared-lvm, storage-pools, tasks, usb-redirection, vm-ft, vm-power	43	구현·빌드
+crates/orbivisor-api/src/alerts/mod.rs	3cd9aef6	alert-defaults, alert-rules, declarative-compare, diagnose, memory-reclaim, san-connect, san-fc, usb-redirection, version-compat, vm-ft	24	구현·빌드
+crates/orbivisor-api/src/alerts/trees.rs	3cd9aef6	alert-rule-builder, alert-rules, san-fc, tasks, usb-redirection	5	구현·빌드
+crates/orbivisor-api/src/authz/owners.rs	9946ee59	declarative-apply, storage-balance, tasks, volume-move, volume-reclaim, volume-snapshots, volumes	17	구현·빌드
+crates/orbivisor-api/src/authz_routes.rs	76bf5e2e 9946ee59 ed11f854 f4c6b13d	alert-defaults, alert-rules, cluster-settings, declarative-apply, lb-tls, memory-reclaim, network-topology, optimal-placement, port-mirroring, prometheus, san-connect, san-fc, san-grow, storage-balance, storage-pools, tasks, version-compat, vm-ft, vm-power, vm-snapshots, volume-move, volume-reclaim, volume-snapshots, volumes	115	구현·빌드
+crates/orbivisor-api/src/declarative/kinds/settings.rs	76bf5e2e	declarative-apply, declarative-compare, memory-reclaim	6	구현·빌드
+crates/orbivisor-api/src/declarative/plan.rs	a4202cbb	declarative-apply, declarative-compare, memory-reclaim	13	구현·빌드
+crates/orbivisor-api/src/diagnose.rs	0870365d	diagnose	4	구현·빌드
+crates/orbivisor-api/src/disk_move.rs	a4202cbb 76bf5e2e	storage-balance, tasks, vm-ft, volume-move, volume-reclaim, volumes	7	구현·빌드
+crates/orbivisor-api/src/ft.rs	e19d4c8a	vm-ft, vm-power	5	구현·빌드
+crates/orbivisor-api/src/ft_api.rs	e19d4c8a	memory-reclaim, usb-redirection, vm-ft, volume-move	16	구현·빌드
+crates/orbivisor-api/src/janitor.rs	a4202cbb	storage-balance, tasks, vm-snapshots, volume-snapshots	29	구현·빌드
+crates/orbivisor-api/src/lib.rs	76bf5e2e 9946ee59 ed11f854 f4c6b13d	port-mirroring	6	구현·빌드
+crates/orbivisor-api/src/placement_api.rs	76bf5e2e	optimal-placement, storage-balance	1	구현·빌드
+crates/orbivisor-api/src/placement_board.rs	76bf5e2e	optimal-placement, storage-balance	3	구현·빌드
+crates/orbivisor-api/src/prometheus.rs	3cd9aef6	memory-reclaim, port-mirroring, prometheus, san-fc	8	구현·빌드
+crates/orbivisor-api/src/resources.rs	76bf5e2e	alert-rules, cluster-settings, port-mirroring, san-connect, shared-lvm, storage-pools, tasks, volume-snapshots, volumes	50	구현·빌드
+crates/orbivisor-api/src/san.rs	e852a12e 4477f142 cc49dcb3 ed11f854 0870365d e9f8fbfe f4c6b13d 65a59408	san-connect, san-fc, san-grow, version-compat	0	구현·빌드
+crates/orbivisor-api/src/schedule.rs	e735153b	usb-redirection, vm-snapshots	1	구현·빌드
+crates/orbivisor-api/src/scheduler.rs	a5f273af	containers, diagnose, home-usage, memory-reclaim, optimal-placement, shared-lvm, storage-pools, version-compat, vm-ft	36	구현·빌드
+crates/orbivisor-api/src/score.rs	76bf5e2e	optimal-placement, storage-balance	5	구현·빌드
+crates/orbivisor-api/src/settings.rs	76bf5e2e	alert-defaults, cluster-settings, memory-reclaim, optimal-placement, prometheus, storage-balance, version-compat	24	구현·빌드
+crates/orbivisor-api/src/snapshot_reserve.rs	9946ee59	shared-lvm, vm-snapshots, volume-reclaim, volume-snapshots	2	구현·빌드
+crates/orbivisor-api/src/snapshots.rs	a5f273af	containers, optimal-placement, usb-redirection, vm-power, vm-snapshots, volume-move, volume-reclaim, volume-snapshots, volumes	29	구현·빌드
+crates/orbivisor-api/src/storage_balance.rs	a4202cbb 76bf5e2e	storage-balance, volume-move	0	구현·빌드
+crates/orbivisor-api/src/storage_balancer.rs	a4202cbb 76bf5e2e	storage-balance	0	구현·빌드
+crates/orbivisor-api/src/tasks.rs	dd3325cb 9946ee59 f4c6b13d	containers, declarative-apply, san-connect, san-grow, shared-lvm, tasks, vm-ft, vm-power, vm-snapshots, volume-move, volume-reclaim, volume-snapshots, volumes	46	구현·빌드
+crates/orbivisor-api/src/tasks/clone_snapshot.rs	9946ee59	vm-snapshots	1	구현·빌드
+crates/orbivisor-api/src/tasks/san.rs	cc49dcb3 0870365d f4c6b13d	san-connect, san-grow, tasks	0	구현·빌드
+crates/orbivisor-api/src/tasks/snapshot.rs	9946ee59	usb-redirection, vm-snapshots, volume-reclaim, volume-snapshots	11	구현·빌드
+crates/orbivisor-api/src/tasks/volume_reclaim.rs	dd3325cb 9946ee59	vm-snapshots, volume-reclaim, volume-snapshots, volumes	0	구현·빌드
+crates/orbivisor-api/src/tasks/volume_snapshot.rs	9946ee59	volume-reclaim, volume-snapshots	0	구현·빌드
+crates/orbivisor-api/src/usb.rs	a5f273af	usb-redirection, version-compat	4	구현·빌드
+crates/orbivisor-api/src/usb_agent.rs	e735153b a5f273af	usb-redirection	1	구현·빌드
+crates/orbivisor-api/src/vms.rs	9946ee59	containers, declarative-compare, memory-reclaim, optimal-placement, tasks, usb-redirection, vm-ft, vm-power, vm-snapshots, volume-move, volume-reclaim, volumes	68	구현·빌드
+crates/orbivisor-api/src/volumes.rs	9946ee59	containers, shared-lvm, storage-pools, tasks, version-compat, vm-ft, volume-move, volume-reclaim, volume-snapshots, volumes	18	구현·빌드
+crates/orbivisor-api/tests/alerts.rs	e19d4c8a cc49dcb3 0870365d 3cd9aef6	alert-defaults, alert-rule-builder, alert-rules, memory-reclaim, port-mirroring, san-connect, san-fc, shared-lvm, storage-pools, tasks, usb-redirection, vm-ft	38	시험
+crates/orbivisor-api/tests/backup_tasks.rs	e19d4c8a	tasks	5	시험
+crates/orbivisor-api/tests/common/mod.rs	9946ee59	—	0	시험
+crates/orbivisor-api/tests/declarative.rs	a4202cbb	declarative-apply, declarative-compare, storage-pools	5	시험
+crates/orbivisor-api/tests/disk_move.rs	a4202cbb	vm-snapshots, volume-move, volumes	2	시험
+crates/orbivisor-api/tests/ft.rs	e19d4c8a	vm-ft, vm-power	3	시험
+crates/orbivisor-api/tests/openapi.rs	9946ee59 ed11f854 f4c6b13d	cluster-settings	1	시험
+crates/orbivisor-api/tests/san.rs	e852a12e 4477f142 cc49dcb3 ed11f854 f4c6b13d 65a59408	san-connect, san-fc, san-grow	0	시험
+crates/orbivisor-api/tests/storage_balance.rs	a4202cbb 76bf5e2e	cluster-settings, optimal-placement, storage-balance	0	시험
+crates/orbivisor-api/tests/two_nodes.rs	e735153b a5f273af	optimal-placement, shared-lvm, usb-redirection, vm-snapshots	27	시험
+crates/orbivisor-api/tests/usb.rs	a5f273af	usb-redirection, vm-snapshots	0	시험
+crates/orbivisor-api/tests/volume_reclaim.rs	dd3325cb 9946ee59	vm-snapshots, volume-reclaim, volume-snapshots, volumes	0	시험
+crates/orbivisor-driver/Cargo.toml	cc49dcb3	—	0	구현·빌드
+crates/orbivisor-driver/src/container/config.rs	cc49dcb3	containers	0	구현·빌드
+crates/orbivisor-driver/src/fc.rs	4477f142 cc49dcb3 ed11f854 0870365d 3cd9aef6 e9f8fbfe f4c6b13d e084b39f 65a59408	prometheus, san-fc	0	구현·빌드
+crates/orbivisor-driver/src/hostcheck.rs	e9f8fbfe e084b39f	san-fc	4	구현·빌드
+crates/orbivisor-driver/src/hypervisor.rs	1a1bd376	vm-snapshots, volume-autogrow	1	구현·빌드
+crates/orbivisor-driver/src/lib.rs	1a1bd376 9946ee59 0870365d 65a59408	—	1	구현·빌드
+crates/orbivisor-driver/src/luns.rs	4477f142 cc49dcb3 14deb1c0 0870365d e9f8fbfe f4c6b13d e084b39f 65a59408	san-connect, san-fc, san-grow	0	구현·빌드
+crates/orbivisor-driver/src/mock.rs	1a1bd376	—	0	구현·빌드
+crates/orbivisor-driver/src/nvme.rs	4477f142 e9f8fbfe	san-connect, san-fc	0	구현·빌드
+crates/orbivisor-driver/src/qemu.rs	1a1bd376	containers, memory-reclaim, usb-redirection, vm-power, vm-snapshots, volume-autogrow, volume-move, volume-snapshots	29	구현·빌드
+crates/orbivisor-driver/src/san.rs	cc49dcb3 0870365d 3cd9aef6 e9f8fbfe e084b39f 65a59408	san-connect, san-fc	0	구현·빌드
+crates/orbivisor-driver/src/split.rs	1a1bd376	vm-power	0	구현·빌드
+crates/orbivisor-driver/src/storage.rs	1a1bd376 dd3325cb 9946ee59 0870365d	storage-pools, volume-reclaim, volume-snapshots, volumes	12	구현·빌드
+crates/orbivisor-driver/src/storage/lvm.rs	1a1bd376 8a477cc8 dd3325cb 9946ee59 0870365d f4c6b13d	shared-lvm, storage-balance, volume-autogrow, volume-move, volume-reclaim, volume-snapshots, volumes	7	구현·빌드
+crates/orbivisor-driver/src/storage/storages.rs	1a1bd376 9946ee59	storage-pools, volume-autogrow, volume-snapshots	2	구현·빌드
+crates/orbivisor-driver/src/storage/wipe.rs	9946ee59	volume-move, volume-reclaim, volumes	0	구현·빌드
+crates/orbivisor-driver/tests/lvm_shared_storage.rs	1a1bd376 dd3325cb 9946ee59	shared-lvm, volume-autogrow, volume-reclaim	0	시험
+crates/orbivisor-peer/build.rs	ed11f854 f4c6b13d	—	0	구현·빌드
+crates/orbivisor-peer/src/client.rs	4477f142 cc49dcb3 ed11f854 f4c6b13d	san-connect, san-fc, san-grow, usb-redirection	14	구현·빌드
+crates/orbivisor-peer/src/lib.rs	ed11f854 f4c6b13d	—	2	구현·빌드
+crates/orbivisor-peer/src/san.rs	4477f142 cc49dcb3 ed11f854 f4c6b13d	san-connect	0	구현·빌드
+crates/orbivisor-peer/src/server.rs	cc49dcb3 ed11f854 f4c6b13d	san-connect, usb-redirection	17	구현·빌드
+crates/orbivisor-peer/tests/grpc.rs	76bf5e2e	usb-redirection	22	시험
+crates/orbivisor-reconciler/src/resolve.rs	9946ee59	memory-reclaim, shared-lvm, storage-pools, volume-move, volume-reclaim, volume-snapshots, volumes	14	구현·빌드
+crates/orbivisor-reconciler/src/worker.rs	1a1bd376	memory-reclaim, prometheus, shared-lvm, storage-pools, usb-redirection, vm-ft, vm-power, vm-snapshots, volume-autogrow, volume-move	31	구현·빌드
+crates/orbivisor-reconciler/tests/migration.rs	1a1bd376	volume-autogrow	3	시험
+crates/orbivisor-reconciler/tests/reconcile.rs	320088cd 1a1bd376	shared-lvm, storage-pools, vm-power, vm-snapshots, volume-autogrow, volumes	3	시험
+crates/orbivisor-reconciler/tests/resolve.rs	9946ee59	storage-pools, volume-move, volume-reclaim	4	시험
+crates/orbivisor-types/src/alert.rs	e19d4c8a 3cd9aef6	alert-defaults, alert-rules, diagnose, memory-reclaim, port-mirroring, san-connect, san-fc, shared-lvm, storage-pools, tasks, usb-redirection, vm-ft, vm-power	37	구현·빌드
+crates/orbivisor-types/src/capacity.rs	e084b39f	—	2	구현·빌드
+crates/orbivisor-types/src/container.rs	9946ee59 f4c6b13d	containers, usb-redirection	0	구현·빌드
+crates/orbivisor-types/src/diagnose.rs	3cd9aef6	diagnose	0	구현·빌드
+crates/orbivisor-types/src/ft.rs	e19d4c8a 9946ee59 f4c6b13d	memory-reclaim, usb-redirection, vm-ft, vm-power, volume-autogrow, volume-move	15	구현·빌드
+crates/orbivisor-types/src/lib.rs	76bf5e2e	—	0	구현·빌드
+crates/orbivisor-types/src/node.rs	76bf5e2e 9946ee59 4477f142 cc49dcb3 ed11f854 3cd9aef6 e084b39f 65a59408	alert-defaults, alert-rules, diagnose, memory-reclaim, optimal-placement, port-mirroring, san-connect, san-fc, shared-lvm, usb-redirection, version-compat, volume-move, volume-reclaim, volume-snapshots, volumes	86	구현·빌드
+crates/orbivisor-types/src/placement.rs	76bf5e2e	optimal-placement	3	구현·빌드
+crates/orbivisor-types/src/san.rs	4477f142 cc49dcb3 ed11f854 0870365d f4c6b13d 65a59408	san-connect, san-fc, san-grow	0	구현·빌드
+crates/orbivisor-types/src/settings.rs	76bf5e2e	alert-defaults, cluster-settings, memory-reclaim, optimal-placement, port-mirroring, prometheus	15	구현·빌드
+crates/orbivisor-types/src/storage.rs	9946ee59 ed11f854 e084b39f	san-connect, san-fc, san-grow, shared-lvm, storage-balance, storage-pools, volume-move, volume-reclaim, volume-snapshots, volumes	15	구현·빌드
+crates/orbivisor-types/src/storage_balance.rs	a4202cbb 76bf5e2e	storage-balance	0	구현·빌드
+crates/orbivisor-types/src/task.rs	9946ee59 f4c6b13d	declarative-apply, san-connect, san-grow, tasks, vm-ft, volume-move, volume-reclaim	17	구현·빌드
+crates/orbivisor-types/src/usb.rs	e735153b	usb-redirection	0	구현·빌드
+crates/orbivisorctl/src/alerts.rs	3cd9aef6	alert-defaults, alert-rule-builder, alert-rules, usb-redirection, vm-ft	2	구현·빌드
+crates/orbivisorctl/src/cli.rs	76bf5e2e 9946ee59	cluster-settings, containers, declarative-compare, memory-reclaim, optimal-placement, port-mirroring, shared-lvm, storage-pools, tasks, usb-redirection, version-compat, vm-power, vm-snapshots, volume-reclaim, volume-snapshots, volumes	83	구현·빌드
+crates/orbivisorctl/src/flow.rs	a5f273af	change-rehearsal	3	구현·빌드
+crates/orbivisorctl/src/ft.rs	e19d4c8a	vm-ft	0	구현·빌드
+crates/orbivisorctl/src/lib.rs	76bf5e2e	—	0	구현·빌드
+crates/orbivisorctl/src/san.rs	4477f142 cc49dcb3 ed11f854 3cd9aef6	san-connect, san-fc, san-grow, storage-pools	0	구현·빌드
+crates/orbivisorctl/src/storage_balance.rs	a4202cbb 76bf5e2e	storage-balance	0	구현·빌드
+crates/orbivisorctl/src/template.rs	9946ee59	volume-reclaim, volumes	2	구현·빌드
+crates/orbivisord/src/bootstrap.rs	76bf5e2e 9946ee59 65a59408	storage-pools, usb-redirection, version-compat	35	구현·빌드
+crates/orbivisord/src/data-format.txt	a4202cbb e19d4c8a 979c3251 e852a12e cc49dcb3 ed11f854 3cd9aef6 f4c6b13d e084b39f 65a59408	version-compat	1	구현·빌드
+crates/orbivisord/src/member.rs	76bf5e2e ed11f854	memory-reclaim, port-mirroring, prometheus, san-connect, storage-balance, storage-pools, usb-redirection, version-compat, vm-ft	36	구현·빌드
+crates/orbivisord/src/metrics/lb_proxy.rs	a5f273af	lb-proxy-metrics	1	구현·빌드
+crates/orbivisord/src/metrics/sampler.rs	a5f273af	memory-reclaim	6	구현·빌드
+crates/orbivisord/src/pools.rs	e852a12e 4477f142 cc49dcb3 ed11f854 0870365d 3cd9aef6 e9f8fbfe f4c6b13d e084b39f 65a59408	san-connect, san-fc, shared-lvm, storage-pools	3	구현·빌드
+crates/orbivisord/tests/upgrade.rs	76bf5e2e 18c0059d 9946ee59 e735153b a5f273af f4c6b13d	alert-defaults, alert-rules, cluster-settings, san-grow, storage-balance, version-compat, volume-move	29	시험
+docs/guide/cluster.md	3cd9aef6	alert-defaults, alert-rule-builder, alert-rules, memory-reclaim, prometheus, usb-redirection	33	문서·계획
+docs/guide/declarative.md	a4202cbb	alert-rule-builder, alert-rules, declarative-apply, declarative-compare	4	문서·계획
+docs/guide/ft.md	e19d4c8a	alert-defaults, tasks, vm-ft, vm-power, volume-move	16	문서·계획
+docs/guide/storage.md	a4202cbb 76bf5e2e 1a1bd376 ae7aa2c7 dd3325cb 9946ee59 e852a12e 4477f142 cc49dcb3 ed11f854 14deb1c0 0870365d 7c7cd250	san-connect, san-fc, san-grow, shared-lvm, storage-balance, storage-pools, vm-snapshots, volume-autogrow, volume-move, volume-reclaim, volume-snapshots, volumes	11	문서·계획
+docs/guide/vms.md	e735153b a5f273af	memory-reclaim, usb-redirection, vm-power, vm-snapshots	25	문서·계획
+docs/guide/web-ui.md	e735153b a5f273af	alert-defaults, home-usage, network-topology, tasks	45	문서·계획
+docs/index.md	76bf5e2e 1a1bd376 9946ee59 7c7cd250	—	1	문서·계획
+docs/superpowers/plans/2026-12-29-plan190-snapshot-space-reclaim.md	8c2ca838 ae7aa2c7 9946ee59	—	0	문서·계획
+docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md	65a59408 15eddcac	alert-defaults, alert-rule-builder, alert-rules, containers, diagnose, prometheus, san-connect, san-fc, san-grow, shared-lvm, version-compat	0	문서·계획
+docs/superpowers/specs/2026-12-29-plan190-snapshot-space-reclaim-design.md	ae7aa2c7 dd3325cb 9946ee59 320df5f5	shared-lvm, version-compat, vm-snapshots, volume-reclaim, volume-snapshots, volumes	0	문서·계획
+docs/superpowers/specs/2026-12-30-plan191-nospace-grow-design.md	9cdf3c8c 1a1bd376	shared-lvm, vm-power, volume-autogrow	0	문서·계획
+docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md	a4202cbb 76bf5e2e	cluster-settings, declarative-apply, declarative-compare, optimal-placement, storage-balance, storage-pools, tasks, version-compat, volume-move	0	문서·계획
+packaging/rpm/orbivisor.spec	65a59408	san-connect, usb-redirection	2	패키징
+web/src/alerts/rules.test.ts	e19d4c8a	alert-defaults, alert-rule-builder, alert-rules	0	시험
+web/src/alerts/rules.ts	e19d4c8a	alert-defaults, alert-rule-builder, alert-rules	3	웹
+web/src/api/schema.d.ts	a4202cbb 76bf5e2e e19d4c8a 9946ee59 e852a12e cc49dcb3 0870365d 3cd9aef6 f4c6b13d e084b39f 65a59408	—	1	생성 형식
+web/src/audit/i18n/en.json	76bf5e2e 9946ee59 ed11f854 e9f8fbfe	san-connect	0	웹
+web/src/audit/i18n/ko.json	76bf5e2e 9946ee59 ed11f854 e9f8fbfe	san-connect	1	웹
+web/src/components/tables.test.ts	7c7cd250	—	1	시험
+web/src/dashboard/Home.test.tsx	e735153b	home-usage	5	시험
+web/src/dashboard/VmUsageWidget.tsx	e735153b a5f273af	home-usage	2	웹
+web/src/diagnose/i18n/en.json	0870365d	—	0	웹
+web/src/diagnose/i18n/ko.json	0870365d	—	0	웹
+web/src/help/diagramIds.ts	cd01a2e0	lb-tls, port-mirroring	0	웹
+web/src/help/diagrams/index.tsx	cd01a2e0	lb-tls, port-mirroring	0	웹
+web/src/help/i18n/en.json	e735153b cd01a2e0	—	0	웹
+web/src/help/i18n/ko.json	e735153b cd01a2e0	—	1	웹
+web/src/i18n/en.json	9946ee59 e735153b a5f273af 3cd9aef6 f4c6b13d	home-usage, network-topology	1	웹
+web/src/i18n/i18n.test.ts	3cd9aef6	alert-rule-builder	1	시험
+web/src/i18n/ko.json	9946ee59 e735153b a5f273af 3cd9aef6 f4c6b13d	containers, home-usage, network-topology, vm-ft	12	웹
+web/src/lb/tls/TlsCertificatesPage.tsx	cd01a2e0	lb-tls	0	웹
+web/src/nodes/NodeDetailPage.tsx	7c7cd250	usb-redirection	4	웹
+web/src/physical/disks.test.ts	e735153b	home-usage	0	시험
+web/src/physical/disks.ts	e735153b a5f273af	home-usage	2	웹
+web/src/rules/RuleBuilder.test.tsx	a5f273af	alert-rule-builder	0	시험
+web/src/rules/RuleTree.tsx	a5f273af	alert-rule-builder	2	웹
+web/src/rules/expr.test.ts	a5f273af f965e81b	alert-rule-builder	0	시험
+web/src/rules/tree.ts	a5f273af f965e81b 3cd9aef6	alert-rule-builder, alert-rules, usb-redirection	0	웹
+web/src/sdn/mirrors/PortMirrorsPage.tsx	cd01a2e0	port-mirroring	0	웹
+web/src/storage/NodeFcSection.tsx	7c7cd250	san-fc	0	웹
+web/src/storage/PoolSheet.tsx	ed11f854	storage-pools	2	웹
+web/src/storage/PoolsPage.tsx	76bf5e2e	storage-pools	1	웹
+web/src/storage/SanGrowDialog.tsx	0870365d 7c7cd250	san-grow	0	웹
+web/src/storage/SanParts.test.tsx	9946ee59	shared-lvm, volume-reclaim, volume-snapshots	0	시험
+web/src/storage/SanParts.tsx	4477f142 cc49dcb3 ed11f854 7c7cd250	san-connect, san-fc, san-grow, shared-lvm, volume-snapshots	0	웹
+web/src/storage/VolumesPage.tsx	9946ee59	volume-move, volume-reclaim, volume-snapshots, volumes	4	웹
+web/src/storage/balance/BalanceSettings.tsx	76bf5e2e	storage-balance	0	웹
+web/src/storage/balance/BalanceView.test.tsx	a4202cbb 76bf5e2e	storage-balance, storage-pools	0	시험
+web/src/storage/balance/BalanceView.tsx	a4202cbb 5ca002d7 76bf5e2e	storage-balance	0	웹
+web/src/storage/balance/balance.ts	76bf5e2e	storage-balance	0	웹
+web/src/storage/balance/i18n/en.json	a4202cbb 76bf5e2e	—	0	웹
+web/src/storage/balance/i18n/ko.json	a4202cbb 5ca002d7 76bf5e2e	—	0	웹
+web/src/storage/balance/strings.ts	76bf5e2e	—	0	웹
+web/src/storage/create/SanLunFinder.tsx	4477f142 cc49dcb3 7c7cd250	san-connect, san-fc	0	웹
+web/src/storage/fc.test.tsx	e852a12e 4477f142 cc49dcb3 ed11f854 7c7cd250	san-fc, san-grow	0	시험
+web/src/storage/fc.ts	7c7cd250	san-fc	0	웹
+web/src/storage/i18n/en.json	cc49dcb3 ed11f854 7c7cd250	—	0	웹
+web/src/storage/i18n/ko.json	cc49dcb3 ed11f854 7c7cd250	—	0	웹
+web/src/storage/kinds/KindGuide.test.tsx	76bf5e2e	storage-pools	1	시험
+web/src/storage/kinds/i18n/en.json	76bf5e2e	—	0	웹
+web/src/storage/kinds/i18n/ko.json	76bf5e2e	storage-pools	0	웹
+web/src/storage/san.ts	9946ee59 e735153b a5f273af	home-usage, memory-reclaim, shared-lvm, volume-reclaim, volume-snapshots	1	웹
+web/src/tasks/failures/i18n/en.json	cc49dcb3 ed11f854 0870365d 3cd9aef6	—	1	웹
+web/src/tasks/failures/i18n/ko.json	cc49dcb3 ed11f854 0870365d 3cd9aef6	—	3	웹
+web/src/test/setup.ts	76bf5e2e	vm-ft	0	웹
+web/src/topology/NodeView.tsx	a5f273af	network-topology	0	웹
+web/src/topology/TopologyPage.test.tsx	e735153b a5f273af	network-topology	0	시험
+web/src/topology/TopologyPage.tsx	e735153b a5f273af	network-topology	0	웹
+web/src/usb/VmUsbSection.tsx	a5f273af	usb-redirection	1	웹
+web/src/usb/i18n/en.json	e735153b a5f273af	—	0	웹
+web/src/usb/i18n/ko.json	e735153b a5f273af	—	0	웹
+web/src/usb/usb.test.tsx	e735153b a5f273af	usb-redirection	0	시험
+web/src/usb/usb.ts	a5f273af	usb-redirection	0	웹
+web/src/vms/VmListPage.test.tsx	a5f273af	home-usage, vm-ft	5	시험
+web/src/vms/VmListPage.tsx	a5f273af	home-usage, vm-ft	10	웹
+web/src/vms/detail/FtCard.test.tsx	e19d4c8a	vm-ft	0	시험
+web/src/vms/detail/FtCard.tsx	e19d4c8a	vm-ft	0	웹
+web/src/vms/detail/HardwareTab.tsx	e735153b a5f273af	home-usage, memory-reclaim, port-mirroring, usb-redirection	5	웹
+web/src/vms/detail/OverviewTab.tsx	e735153b a5f273af	home-usage, vm-ft	4	웹
+web/src/vms/detail/VmDetail.test.tsx	a5f273af	home-usage	4	시험
+web/src/vms/ft/i18n/en.json	e19d4c8a	vm-ft	0	웹
+web/src/vms/ft/i18n/ko.json	e19d4c8a	vm-ft	0	웹
