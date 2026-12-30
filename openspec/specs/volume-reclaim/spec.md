@@ -382,6 +382,7 @@ CLI는 `volume reclaim`에 볼륨 이름이나 id를 받아 회수를 청하고 
 - **문서와 코드의 차이** — `D-1452` 설계 §2는 64 MiB 초과라고 적었으나 `reclaimable`과 `reclaim_active` 모두 정확히 64 MiB도 허용한다. `D-1453` 설계 §5·6은 늘리기와 권한이 같다고 적었으나 직접 회수에는 별도 풀 검사 단계가 없다.
 - **시험이 없는 시나리오** — 롤백 제한, 준비 전 거절, 떼는 중과 `failed`·라이브 복원, 임시 스냅샷 합산과 정확히 64 MiB 경계, 자동 Task 생성 오류·중복·대상 소멸, `pending` 시점의 VM 수정·이동, 일반 빌드 대기 시간, 클러스터 크기 누락, 옛 LVM 재시도, `allocated_at`·상태 쓰기 실패, CLI 대기 시간과 출력·`--no-wait`, 웹의 준비 전 차단은 코드로 확인했다.
 - **다루지 않는 것** — 스냅샷 삭제와 예약 자동 정리 예외는 `vm-snapshots`·`volume-snapshots`, 볼륨 삭제 대기는 `volumes`, 기본 LV 예약은 `shared-lvm`, 실행 중 공간 부족 복구는 `volume-autogrow`, Task 공통 상태는 `tasks`다.
-- **남은 의문** — `Q-2009` 붙은 디스크에 대해 `crates/orbivisor-api/src/volumes.rs::resize_volume`은 풀의 `storage.allocate`도 검사하고 `crates/orbivisor-api/src/volumes.rs::reclaim_volume`은 경로표의 볼륨 권한을 통과한 뒤 따로 검사하지 않는다. 설계 §6은 같은 권한을 요구하지만 안내서는 볼륨 권한만 명시한다. 풀의 자리를 돌려주는 동작이라 구별했는지 불분명하다. 코드로만 확인, 재현하지 않음.
+- **남은 의문** — `Q-2009` 붙은 디스크에 대해 `crates/orbivisor-api/src/volumes.rs::resize_volume`은 풀의 `storage.allocate`도 검사하고 `crates/orbivisor-api/src/volumes.rs::reclaim_volume`은 경로표의 볼륨 권한을 통과한 뒤 따로 검사하지 않는다. 설계 §6은 같은 권한을 요구하지만 안내서는 볼륨 권한만 명시한다. 풀의 자리를 돌려주는 동작이라 구별했는지 불분명하다. 모의 API에서 VM에만 할당 권한을 주면 회수는 완료되고 확장은 403이었다.
 
-- **추가 대조** — `parses_snapshot_and_resize_commands`는 CLI 인자와 기본 옵션만 검사한다. 대기·출력은 구현을 확인했다. 누적 회수(`D-1454`), 자동 작업 생성 중단, 분리 중 화면(`Q-2011`), 중복 직접 요청(`Q-2012`)은 코드로만 확인했다.
+- **추가 대조** — `parses_snapshot_and_resize_commands`는 CLI 인자와 기본 옵션만 검사한다. 대기·출력은 구현을 확인했다. 누적 회수(`D-1454`)와 자동 작업 생성 중단은 코드로 확인했다. 분리 중인 상태에서 웹의 회수 메뉴와 서버의 409 응답(`Q-2011`), 직접 요청 두 건의 접수 뒤 한 건만 성공하는 동작(`Q-2012`)은 모의 시험으로 확인했다.
+- **후속 시험** — [`Q-2009~Q-2012` 검증 결과](../../reviews/73ce2e6f/README.md#q-2009) · `73ce2e6f`.
