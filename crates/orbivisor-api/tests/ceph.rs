@@ -1776,3 +1776,139 @@ async fn client_key_rotation_routes() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "ceph_busy", "{body}");
 }
+
+/// 계획 194: MDS와 파일 시스템의 API — 고른 노드(없으면 둘)에 MDS를 더하고 하나만 만든다. 이레이저 코딩·옛 노드·보기 권한은 거절한다.
+#[tokio::test]
+async fn file_system_routes() {
+    let c = Ceph::start().await;
+    c.report();
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, true).await;
+    add_node(&c.env, "wit", "127.0.0.3:1", true, true).await;
+    let id = c.create(c.ready()).await;
+    let viewer = c.here(c.env.user("fs-viewer", "viewer").await);
+    for (path, body) in [
+        ("/ceph/mds", json!({ "node": "node1" })),
+        ("/ceph/fs", json!({})),
+    ] {
+        let (status, _) = viewer.post(path, body.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        c.env.without_feature("ceph-fs").await;
+        let (status, reply) = c.admin.post(path, body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+        assert_eq!(reply["code"], "cluster_upgrading");
+        c.env.with_feature("ceph-fs").await;
+    }
+    let (status, _) = viewer.delete("/ceph/mds/node1").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for (req, code, want) in [
+        (
+            json!({ "policy": { "ec": { "k": 2, "m": 1 } } }),
+            "ceph_fs_policy",
+            "erasure coding",
+        ),
+        (json!({ "name": "a/b" }), "invalid_request", ""),
+        (json!({ "name": "f".repeat(60) }), "invalid_request", ""),
+        (json!({ "size": 4 }), "invalid_request", "size must be"),
+        (json!({ "mds": ["wit"] }), "invalid_request", "witness"),
+        (json!({ "mds": ["nope"] }), "invalid_request", "not found"),
+        (json!({ "mds": [] }), "invalid_request", "at least one"),
+    ] {
+        let (status, body) = c.admin.post("/ceph/fs", req.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{req} {body}");
+        assert_eq!(body["code"], code, "{req} {body}");
+        assert!(message(&body).contains(want), "{req} {body}");
+    }
+
+    let (status, body) = c.admin.post("/ceph/fs", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!((t.spec.target, t.spec.node), (id, c.env.node));
+    let TaskOp::CephFsCreate {
+        name, size, mds, ..
+    } = &t.spec.op
+    else {
+        panic!("{:?}", t.spec.op);
+    };
+    assert_eq!((name.as_str(), *size), ("files", 2));
+    let mut mds = mds.clone();
+    mds.sort();
+    let mut want = [c.env.node, node2];
+    want.sort();
+    assert_eq!(mds, want);
+    let detail = c.audit_detail("POST /ceph/fs").await.unwrap();
+    assert!(
+        detail.starts_with("ceph fs create files size 2 mds "),
+        "{detail}"
+    );
+    // 만드는 동안은 mon·mgr·MDS·RBD 풀·키 교체를 받지 않는다.
+    for (path, body) in [
+        ("/ceph/mds", json!({ "node": "node1" })),
+        ("/ceph/mgrs", json!({ "node": "node2" })),
+        ("/ceph/pools", json!({ "name": "vmpool" })),
+        ("/ceph/keys/rotate", json!({})),
+    ] {
+        let (status, reply) = c.admin.post(path, body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{path} {reply}");
+        assert_eq!(reply["code"], "ceph_busy", "{path} {reply}");
+    }
+}
+
+/// 파일 시스템이 있으면 마지막 MDS는 빼지 못하고, standby가 남지 않게 되면 `force`가 있어야 한다. 파일 시스템은 하나만 만든다.
+#[tokio::test]
+async fn the_last_mds_cannot_be_removed_while_the_file_system_exists() {
+    let c = Ceph::start().await;
+    c.report();
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, true).await;
+    let mut status = c.ready();
+    status.mds = vec![c.env.node];
+    status.fs = Some("files".into());
+    c.create(status.clone()).await;
+    let mut ceph = c.ceph().unwrap();
+    ceph.spec.keys.fs = Some(orbivisor_types::ceph::CephFsKeys {
+        key: "AQfs".into(),
+        ..Default::default()
+    });
+    c.env
+        .cluster
+        .update_spec(
+            ceph.id,
+            Some(ceph.revision),
+            ceph.labels.clone(),
+            &ceph.spec,
+        )
+        .await
+        .unwrap();
+    let (code, view) = c.admin.get("/ceph").await;
+    assert_eq!(code, StatusCode::OK, "{view}");
+    assert_eq!(view["fs"], "files", "{view}");
+    assert!(!view.to_string().contains("AQfs"), "{view}");
+
+    let (code, body) = c.admin.delete("/ceph/mds/node2").await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "{body}");
+    let (code, body) = c.admin.delete("/ceph/mds/node1?force=true").await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_mds_needed");
+    let (code, body) = c
+        .admin
+        .post("/ceph/fs", json!({ "name": "other", "size": 2 }))
+        .await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_fs_exists");
+    let (code, body) = c.admin.post("/ceph/mds", json!({ "node": "node1" })).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_exists");
+
+    status.mds.push(node2);
+    c.set_status(status).await;
+    let (code, body) = c.admin.delete("/ceph/mds/node2").await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "ceph_limit");
+    let (code, body) = c.admin.delete("/ceph/mds/node2?force=true").await;
+    assert_eq!(code, StatusCode::ACCEPTED, "{body}");
+    let t = task(&c.env.cluster, &body);
+    assert_eq!((t.spec.op, t.spec.node), (TaskOp::CephMdsRemove, node2));
+    assert_eq!(
+        c.audit_detail("DELETE /ceph/mds/{node}").await.as_deref(),
+        Some("ceph mds remove node2 (force)")
+    );
+}

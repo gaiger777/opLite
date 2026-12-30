@@ -407,7 +407,8 @@ pub enum TaskOp {
     /// 이 노드의 Ceph MDS를 뺀다(계획 194). 대상은 `Ceph` 리소스다.
     CephMdsRemove,
     /// CephFS 파일 시스템 `name`과 그 풀(`{name}-meta`, `{name}-data`)을 복제 수 `size`로 만들어 스토리지 풀 `name`으로
-    /// 등록한다(계획 194, mon 노드에서 돈다). `policy`는 복제 정책만(이레이저 코딩 없음). 대상은 `Ceph` 리소스다.
+    /// 등록한다(계획 194, mon 노드에서 돈다). 먼저 노드 `mds`에 MDS를 더한다(노드마다 `ceph-mds-add`). `policy`는 복제
+    /// 정책만(이레이저 코딩 없음). 대상은 `Ceph` 리소스다.
     CephFsCreate {
         name: String,
         size: u8,
@@ -417,6 +418,9 @@ pub enum TaskOp {
         )]
         #[cfg_attr(feature = "openapi", schema(default))]
         policy: crate::ceph::CephPoolPolicy,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        mds: Vec<Uuid>,
     },
     /// 템플릿(대상 VM)을 보통 VM으로 되돌린다(계획 58): 디스크마다 기반 스냅샷을 풀고 마지막에 `template: false`를
     /// 쓴다. VM의 노드에서 돈다.
@@ -2134,6 +2138,7 @@ mod tests {
                     name: "files".into(),
                     size: 3,
                     policy: Default::default(),
+                    mds: Vec::new(),
                 },
                 serde_json::json!({ "kind": "ceph-fs-create", "name": "files", "size": 3 }),
             ),
@@ -2145,9 +2150,10 @@ mod tests {
                         device_class: Some("ssd".into()),
                         ..Default::default()
                     },
+                    mds: vec![Uuid::nil()],
                 },
                 serde_json::json!({ "kind": "ceph-fs-create", "name": "files", "size": 2,
-                                    "policy": { "device_class": "ssd" } }),
+                                    "policy": { "device_class": "ssd" }, "mds": [Uuid::nil()] }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&op).unwrap(), json);

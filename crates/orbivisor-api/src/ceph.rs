@@ -113,7 +113,7 @@ fn request_node(cluster: &Cluster, key: &str) -> Result<Node, ApiError> {
 }
 
 /// Ceph 데몬을 돌릴 노드: 있고(400), 위트니스가 아니고(400), 온라인이다(409 `node_offline`).
-fn daemon_node(state: &AppState, key: &str) -> Result<Node, ApiError> {
+pub(crate) fn daemon_node(state: &AppState, key: &str) -> Result<Node, ApiError> {
     let node = request_node(&state.cluster, key)?;
     if node.spec.witness {
         return Err(ApiError::bad_request(format!(
@@ -170,7 +170,7 @@ pub(crate) fn busy(cluster: &Cluster, task: Uuid, node: Uuid) -> Result<ApiError
 /// mon·mgr Task(부트스트랩 포함)는 클러스터 전체에서 한 번에 하나다(409 `ceph_busy`): 잡힌 자리(`pending`)의 Task가
 /// 끝나지 않았거나(아직 만들어지지 않았으면 [`PENDING_GRACE`] 동안), 끝나지 않은 그런 Task가 있으면 거절한다.
 /// `abandoned`(꺼지거나 지워진 옛 부트스트랩 노드)의 Task는 버려진 것으로 본다.
-fn check_busy(
+pub(crate) fn check_busy(
     cluster: &Cluster,
     ceph: &CephCluster,
     abandoned: Option<Uuid>,
@@ -190,6 +190,9 @@ fn check_busy(
                 | TaskOp::CephMgrAdd
                 | TaskOp::CephMonRemove
                 | TaskOp::CephMgrRemove
+                | TaskOp::CephMdsAdd
+                | TaskOp::CephMdsRemove
+                | TaskOp::CephFsCreate { .. }
                 | TaskOp::CephRollingRestart { .. }
         ) && Some(t.spec.node) != abandoned
     });
@@ -222,7 +225,7 @@ pub(crate) fn made_within(id: Uuid, within: Duration) -> bool {
 /// 한 번에 하나인 Ceph Task(`op`, 노드 `node`)를 만든다: 새로 읽은 리소스로 `check`(바쁜지 포함)를 하고, 상태를
 /// `change`로 바꾸며 자리(`pending`)를 리비전 확인 쓰기로 잡은 뒤(그사이 다른 노드의 API가 썼으면 다시 읽어
 /// 확인한다) Task를 만든다. Task를 만들지 못하면 자리를 놓는다.
-async fn create_exclusive(
+pub(crate) async fn create_exclusive(
     state: &AppState,
     op: TaskOp,
     node: Uuid,
@@ -386,17 +389,16 @@ async fn local_disks(
     host.disks(&vgs, fsid).await.map_err(|e| e.to_string())
 }
 
-/// 이 노드(`node`, mon 노드)에서 읽은 Ceph 상태. 관리 conf를 쓰는 RBD 풀을 Ceph 풀에 잇는다.
-async fn local_report(
+/// 관리 conf를 쓰는 RBD 풀의 (스토리지 풀 이름, Ceph 풀 이름)
+pub(crate) fn managed_rbd_pools(
     cluster: &Cluster,
-    node: Uuid,
     host: &CephHost,
-) -> Result<CephReport, String> {
+) -> Result<Vec<(String, String)>, String> {
     let conf = host.client_conf().to_string_lossy().into_owned();
     let (_, pools) = cluster
         .list::<StoragePoolSpec>()
         .map_err(|e| e.to_string())?;
-    let pools: Vec<(String, String)> = pools
+    Ok(pools
         .into_iter()
         .filter_map(|p| match p.spec.backend {
             PoolBackend::Rbd {
@@ -406,7 +408,16 @@ async fn local_report(
             } if layout::same_path(&c, &conf) => Some((p.name, pool)),
             _ => None,
         })
-        .collect();
+        .collect())
+}
+
+/// 이 노드(`node`, mon 노드)에서 읽은 Ceph 상태. 관리 conf를 쓰는 RBD 풀을 Ceph 풀에 잇는다.
+async fn local_report(
+    cluster: &Cluster,
+    node: Uuid,
+    host: &CephHost,
+) -> Result<CephReport, String> {
+    let pools = managed_rbd_pools(cluster, host)?;
     let mut report = host.report(&pools).await.map_err(|e| e.to_string())?;
     report.read_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1020,7 +1031,7 @@ pub async fn add_osd(
 }
 
 /// Ceph 풀 이름 `pool`(이레이저 코딩의 데이터 풀)이 맞는 이름이고 다른 Orbivisor 풀이 쓰지 않는지(계획 130-4)
-fn check_ceph_pool_free(cluster: &Cluster, pool: &str) -> Result<(), ApiError> {
+pub(crate) fn check_ceph_pool_free(cluster: &Cluster, pool: &str) -> Result<(), ApiError> {
     if !orbivisor_types::storage::valid_ceph_name(pool) {
         return Err(ApiError::bad_request(format!(
             "the data pool name {pool:?} is not a valid Ceph pool name; choose a shorter Ceph pool name"
@@ -1040,6 +1051,59 @@ fn check_ceph_pool_free(cluster: &Cluster, pool: &str) -> Result<(), ApiError> {
         ));
     }
     Ok(())
+}
+
+/// 정책 `p`로 만들 풀의 복제 수: 준 값(`size`)이 자리 수에 맞는지 보고, 없으면 min(3, 자리 수)다. 자리가 하나면 `size` 1을 적어야
+/// 한다(400). OSD가 없으면 409 `ceph_not_ready`.
+pub(crate) fn replica_size(
+    report: &CephReport,
+    p: &CephPoolPolicy,
+    size: Option<u8>,
+) -> Result<u8, ApiError> {
+    if let Some(size) = size
+        && !(1..=3).contains(&size)
+    {
+        return Err(ApiError::bad_request("size must be 1, 2 or 3"));
+    }
+    // 사본(조각)을 나눠 둘 수 있는 곳: 장치 종류가 맞는 up OSD의 호스트 수(장애 영역 osd면 OSD 수)
+    let units =
+        crate::ceph_pools::places(&report.osds, p.device_class.as_deref(), p.failure_domain);
+    let unit = crate::ceph_pools::unit_name(p.failure_domain);
+    if units == 0 {
+        return Err(not_ready(match &p.device_class {
+            Some(c) => format!("no OSD of device class {c} is up; add one first"),
+            None => "add OSDs first".into(),
+        }));
+    }
+    if let Some(CephEc { k, m }) = p.ec
+        && u32::from(k + m) > units
+    {
+        return Err(ApiError::bad_request(format!(
+            "erasure coding {k}+{m} needs OSDs on at least {} {unit} (now {units})",
+            k + m
+        )));
+    }
+    Ok(match (size, units) {
+        // 이레이저 코딩의 메타 풀은 늘 min(3, 자리 수)
+        (None, u) if p.ec.is_some() => u.min(3) as u8,
+        (None, 1) => {
+            let one = match p.failure_domain {
+                CephFailureDomain::Host => "only one host has OSDs".to_string(),
+                CephFailureDomain::Osd => "only one OSD is up".to_string(),
+                other => format!("only one {} has OSDs", other.crush_type()),
+            };
+            return Err(ApiError::bad_request(format!(
+                "{one}; pass size 1 to keep a single copy (no redundancy)"
+            )));
+        }
+        (None, u) => u.min(3) as u8,
+        (Some(s), u) if u32::from(s) > u => {
+            return Err(ApiError::bad_request(format!(
+                "size {s} needs OSDs on at least {s} {unit} (now {u})"
+            )));
+        }
+        (Some(s), _) => s,
+    })
 }
 
 /// Ceph 풀을 만들어 Orbivisor RBD 풀 `name`(사용자 `orbivisor`, 관리 conf)으로 등록하는 `ceph-pool-create` Task(202,
@@ -1091,6 +1155,13 @@ pub async fn create_ceph_pool(
         wipe_on_delete: Default::default(),
     };
     check_pool_spec(&state.cluster, &mut spec, true)?;
+    // 파일 시스템을 만드는 동안은 RBD 키의 권한을 좁히고 있다(계획 194 — 새 풀이 빠지지 않게).
+    if let Some(t) = unfinished(&state.cluster, ceph.id)?
+        .iter()
+        .find(|t| matches!(t.spec.op, TaskOp::CephFsCreate { .. }))
+    {
+        return Err(busy(&state.cluster, t.id, t.spec.node)?);
+    }
     // 이미 등록된 Ceph 풀(어느 conf로든)은 다시 만들지 않는다 — 이어서 하기가 쓰는 풀의 복제 수를 바꾸지 않게.
     let (_, pools) = state.cluster.list::<StoragePoolSpec>()?;
     if let Some(other) = pools
@@ -1147,48 +1218,7 @@ pub async fn create_ceph_pool(
     }
     let defaults = CephPoolPolicy::default();
     let p = policy.as_ref().unwrap_or(&defaults);
-    // 사본(조각)을 나눠 둘 수 있는 곳: 장치 종류가 맞는 up OSD의 호스트 수(장애 영역 osd면 OSD 수)
-    let units = crate::ceph_pools::places(
-        &view.report.osds,
-        p.device_class.as_deref(),
-        p.failure_domain,
-    );
-    let unit = crate::ceph_pools::unit_name(p.failure_domain);
-    if units == 0 {
-        return Err(not_ready(match &p.device_class {
-            Some(c) => format!("no OSD of device class {c} is up; add one first"),
-            None => "add OSDs first".into(),
-        }));
-    }
-    if let Some(CephEc { k, m }) = p.ec
-        && u32::from(k + m) > units
-    {
-        return Err(ApiError::bad_request(format!(
-            "erasure coding {k}+{m} needs OSDs on at least {} {unit} (now {units})",
-            k + m
-        )));
-    }
-    let size = match (req.size, units) {
-        // 이레이저 코딩의 메타 풀은 늘 min(3, 자리 수)
-        (None, u) if p.ec.is_some() => u.min(3) as u8,
-        (None, 1) => {
-            let one = match p.failure_domain {
-                CephFailureDomain::Host => "only one host has OSDs".to_string(),
-                CephFailureDomain::Osd => "only one OSD is up".to_string(),
-                other => format!("only one {} has OSDs", other.crush_type()),
-            };
-            return Err(ApiError::bad_request(format!(
-                "{one}; pass size 1 to keep a single copy (no redundancy)"
-            )));
-        }
-        (None, u) => u.min(3) as u8,
-        (Some(s), u) if u32::from(s) > u => {
-            return Err(ApiError::bad_request(format!(
-                "size {s} needs OSDs on at least {s} {unit} (now {u})"
-            )));
-        }
-        (Some(s), _) => s,
-    };
+    let size = replica_size(&view.report, p, req.size)?;
     let node = pool_node(&state, &ceph)?;
     let mut detail = format!("ceph pool create {} size {size}", req.name);
     if let Some(p) = &policy {

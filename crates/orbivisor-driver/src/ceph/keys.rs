@@ -42,10 +42,31 @@ pub fn parse_sessions(out: &[u8], entity: &str) -> Result<Vec<String>, String> {
 }
 
 impl CephHost {
-    /// 세대 `generation`의 클라이언트 이름과 `key`를 Ceph auth DB에 넣는다(같은 caps — `profile rbd`). 다시 넣어도 같다.
-    pub async fn import_client_key(&self, generation: u32, key: &str) -> Result<(), CephError> {
+    /// 세대 `generation`의 클라이언트 이름과 `key`를 Ceph auth DB에 넣는다. 다시 넣어도 같다. 권한은 모든 풀의 `profile rbd`이고,
+    /// 파일 시스템이 있는 클러스터면(`registered` — 등록된 RBD 풀) 풀마다 준다([`rbd_caps`](super::fs::rbd_caps)).
+    pub async fn import_client_key(
+        &self,
+        generation: u32,
+        key: &str,
+        registered: Option<&[String]>,
+    ) -> Result<(), CephError> {
         let entity = format!("client.{}", client_id(generation));
-        let text = render_keyring(&[(entity.as_str(), key, CLIENT_CAPS)]);
+        let Some(registered) = registered else {
+            return self.import_key(&entity, key, CLIENT_CAPS).await;
+        };
+        let caps = self.rbd_client_caps(registered).await?;
+        let caps: Vec<(&str, &str)> = caps.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        self.import_key(&entity, key, &caps).await
+    }
+
+    /// 이름 `entity`의 키와 권한을 0600 임시 키링으로 넣는다(명령 줄에 키가 없다).
+    pub(super) async fn import_key(
+        &self,
+        entity: &str,
+        key: &str,
+        caps: &[(&str, &str)],
+    ) -> Result<(), CephError> {
+        let text = render_keyring(&[(entity, key, caps)]);
         let path = self.paths().var_lib_ceph.join("tmp/opl-client-key.keyring");
         write_file(&path, text.as_bytes(), 0o600)?;
         let result = self
@@ -134,7 +155,7 @@ mod tests {
             ..CephPaths::default()
         };
         let host = CephHost::new(peek.clone(), paths, CephOptions::default());
-        host.import_client_key(2, "SECRET").await.unwrap();
+        host.import_client_key(2, "SECRET", None).await.unwrap();
         assert!(!file.exists());
         host.delete_client(0).await.unwrap();
         let seen = peek.seen.lock().unwrap().clone();

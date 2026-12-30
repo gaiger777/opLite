@@ -55,7 +55,7 @@ const OSD_CREATE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// 새 OSD 유닛이 active가 되기를 기다리는 시간의 상한
 const OSD_ACTIVE_LIMIT: Duration = Duration::from_secs(2 * 60);
 /// 데몬 디렉터리에 Orbivisor가 남기는 이 Ceph 클러스터의 fsid(mon·mgr)
-const FSID_FILE: &str = "fsid";
+pub(super) const FSID_FILE: &str = "fsid";
 /// ceph-volume이 OSD 디렉터리에 쓰는 클러스터 fsid
 const OSD_FSID_FILE: &str = "ceph_fsid";
 /// mon 저장소를 다 만들었다는 표시. 내용은 그 monmap의 출처(`init` — 새 클러스터, `join` — 기존 정족수)다.
@@ -321,7 +321,7 @@ impl CephHost {
     }
 
     /// 노드 `node`에 다른 Ceph 클러스터가 있으면 실패한다: 표시 없는 `/etc/ceph/ceph.conf`, 또는 fsid가
-    /// `fsid`가 아니거나 알 수 없는 `/var/lib/ceph/{mon,mgr,osd}/ceph-*`(빈 디렉터리는 본다 — 잃을 것이
+    /// `fsid`가 아니거나 알 수 없는 `/var/lib/ceph/{mon,mgr,mds,osd}/ceph-*`(빈 디렉터리는 본다 — 잃을 것이
     /// 없다). 아무것도 바꾸지 않는다.
     pub fn check_foreign(&self, node: &str, fsid: Uuid) -> Result<(), CephError> {
         if let Some(text) = read_optional(&self.daemon_conf())?
@@ -362,6 +362,7 @@ impl CephHost {
         for (kind, file) in [
             ("mon", FSID_FILE),
             ("mgr", FSID_FILE),
+            ("mds", FSID_FILE),
             ("osd", OSD_FSID_FILE),
         ] {
             let parent = self.paths.var_lib_ceph.join(kind);
@@ -1050,33 +1051,9 @@ impl CephHost {
         let class = policy.device_class.as_deref();
         self.apply_replicated_rule(pool, class, policy.failure_domain)
             .await?;
-        let target = plan.osd_hosts.clamp(1, 3);
-        let mgr_size = parse_pool_ls(&self.ceph_json(&["osd", "pool", "ls", "detail"]).await?)
-            .map_err(CephError::Command)?
-            .into_iter()
-            .find(|p| p.name == ".mgr")
-            .and_then(|p| p.size);
-        // 사본 하나로 낮추는 것은 사용자가 size 1을 명시했을 때만이다.
-        if let Some(size) = mgr_size
-            && size > target
-            && (target > 1 || plan.size == 1)
-        {
-            self.set_pool_size(".mgr", target as u8).await?;
-        }
-        // `rbd pool init`은 풀에 쓰므로 PG가 active가 된 뒤에 부른다. 클러스터 전체(`pg stat`)가 아니라 이
-        // 풀의 PG를 본다 — 막 만든 풀은 mgr가 아직 몰라 전체 합계에 없을 수 있다.
-        self.wait_for(
-            "the placement groups to become active",
-            self.options.wait_limit,
-            move || async move {
-                self.ceph_json(&["pg", "ls-by-pool", pool])
-                    .await
-                    .ok()
-                    .and_then(|out| parse_pg_ls(&out).ok())
-                    .is_some_and(|(total, active)| total > 0 && active == total)
-            },
-        )
-        .await?;
+        self.fit_mgr_pool(plan.osd_hosts, plan.size == 1).await?;
+        // `rbd pool init`은 풀에 쓰므로 PG가 active가 된 뒤에 부른다.
+        self.wait_pool_active(pool).await?;
         self.run_ok(&Cmd::new("rbd", &["pool", "init", pool]))
             .await?;
         if let Some(ec) = policy.ec {
@@ -1093,7 +1070,41 @@ impl CephHost {
         Ok(())
     }
 
-    async fn set_pool_size(&self, pool: &str, size: u8) -> Result<(), CephError> {
+    /// `.mgr` 풀의 복제 수가 OSD 호스트 수보다 크면 낮춘다. 사본 하나로 낮추는 것은 사용자가 size 1을 명시했을 때만이다.
+    pub(super) async fn fit_mgr_pool(&self, osd_hosts: u32, single: bool) -> Result<(), CephError> {
+        let target = osd_hosts.clamp(1, 3);
+        let mgr_size = parse_pool_ls(&self.ceph_json(&["osd", "pool", "ls", "detail"]).await?)
+            .map_err(CephError::Command)?
+            .into_iter()
+            .find(|p| p.name == ".mgr")
+            .and_then(|p| p.size);
+        if let Some(size) = mgr_size
+            && size > target
+            && (target > 1 || single)
+        {
+            self.set_pool_size(".mgr", target as u8).await?;
+        }
+        Ok(())
+    }
+
+    /// 풀 `pool`의 PG가 모두 active가 될 때까지 기다린다. 클러스터 전체(`pg stat`)가 아니라 이 풀의 PG를 본다 — 막 만든 풀은
+    /// mgr가 아직 몰라 전체 합계에 없을 수 있다.
+    pub(super) async fn wait_pool_active(&self, pool: &str) -> Result<(), CephError> {
+        self.wait_for(
+            "the placement groups to become active",
+            self.options.wait_limit,
+            move || async move {
+                self.ceph_json(&["pg", "ls-by-pool", pool])
+                    .await
+                    .ok()
+                    .and_then(|out| parse_pg_ls(&out).ok())
+                    .is_some_and(|(total, active)| total > 0 && active == total)
+            },
+        )
+        .await
+    }
+
+    pub(super) async fn set_pool_size(&self, pool: &str, size: u8) -> Result<(), CephError> {
         let size = size.to_string();
         let mut args = vec!["osd", "pool", "set", pool, "size", size.as_str()];
         if size == "1" {
@@ -1364,7 +1375,7 @@ pub(super) fn read_optional(path: &Path) -> Result<Option<String>, CephError> {
 }
 
 /// 디렉터리를 만들고(부모까지) 모드를 맞춘다.
-fn make_dir(path: &Path, mode: u32) -> Result<(), CephError> {
+pub(super) fn make_dir(path: &Path, mode: u32) -> Result<(), CephError> {
     std::fs::create_dir_all(path).map_err(|e| io_at(path, e))?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
         .map_err(|e| io_at(path, e))

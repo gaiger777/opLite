@@ -27,6 +27,7 @@ use super::Ctx;
 use super::migrate::write_progress;
 use crate::resources::{check_name, check_pool_spec};
 
+mod fs;
 mod keys;
 
 /// Ceph Task를 돌린다.
@@ -78,6 +79,14 @@ pub(super) async fn perform(ctx: &Ctx, task: &Task) -> Result<(), String> {
         TaskOp::CephCrushSync { moves } => run.crush_sync(moves).await,
         TaskOp::CephKeyRotate { generation } => run.rotate_key(*generation).await,
         TaskOp::CephKeyRevoke { force } => run.revoke_key(*force).await,
+        TaskOp::CephMdsAdd => run.add_mds().await,
+        TaskOp::CephMdsRemove => run.remove_mds().await,
+        TaskOp::CephFsCreate {
+            name,
+            size,
+            policy,
+            mds,
+        } => run.create_fs(name, *size, policy, mds).await,
         op => Err(format!("{op:?} is not a Ceph task")),
     }
 }
@@ -157,7 +166,7 @@ fn pg_count(detail: &str) -> Option<u64> {
         .and_then(|w| w[0].parse().ok())
 }
 
-/// 차례 재시작에서 다른 노드의 `ceph-node-restart` Task를 기다리는 가장 긴 시간(꾸러미 올리기 포함, 계획 130-3)
+/// 다른 노드에 만든 Task(`ceph-node-restart`·`ceph-mds-add`)를 기다리는 가장 긴 시간(꾸러미 설치 포함, 계획 130-3)
 const NODE_RESTART_LIMIT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// 도는 Ceph Task 하나
@@ -263,10 +272,14 @@ impl Run<'_> {
     }
 
     async fn install_daemon(&self) -> Result<CephVersion, String> {
+        self.install(&self.host.options().packages).await
+    }
+
+    async fn install(&self, packages: &[String]) -> Result<CephVersion, String> {
         self.stage("installing-packages").await;
         let version = self
             .host
-            .ensure_packages(&self.host.options().packages)
+            .ensure_packages(packages)
             .await
             .map_err(|e| self.install_failed(e))?;
         check_release(self.name(), &version, self.status().release.as_deref())
@@ -621,6 +634,8 @@ impl Run<'_> {
             })
             .await
             .map_err(|e| e.to_string())?;
+        // 파일 시스템이 있으면 RBD 키의 권한은 풀마다다(계획 194) — 새 풀을 더한다.
+        self.narrow_rbd_keys(Some(pool)).await?;
 
         self.stage("registering-pool").await;
         // 그사이 클라이언트 키를 바꿨으면(계획 131-3) 새 이름으로 등록한다.
@@ -1120,9 +1135,15 @@ impl Run<'_> {
             daemons: vec![daemon],
             upgrade,
         };
+        self.run_on(node, name, op, "restart").await
+    }
+
+    /// 다른 노드 `node`(이름 `name`)에 Ceph Task `op`를 만들어 끝날 때까지 기다린다([`NODE_RESTART_LIMIT`]). `what`은 오류 글의 하는
+    /// 일이다.
+    async fn run_on(&self, node: Uuid, name: &str, op: TaskOp, what: &str) -> Result<(), String> {
         let task = super::create_task(&self.ctx.cluster, op, self.ceph.id, node)
             .await
-            .map_err(|e| format!("cannot start the restart on node {name:?}: {}", e.message))?;
+            .map_err(|e| format!("cannot start the {what} on node {name:?}: {}", e.message))?;
         let deadline = tokio::time::Instant::now() + NODE_RESTART_LIMIT;
         loop {
             let current = self
@@ -1134,14 +1155,14 @@ impl Run<'_> {
                 Some(s) if s.state == TaskState::Succeeded => return Ok(()),
                 Some(s) if s.state == TaskState::Failed => {
                     return Err(format!(
-                        "restarting Ceph on node {name:?} failed: {}",
+                        "the {what} on node {name:?} failed: {}",
                         s.error.unwrap_or_default()
                     ));
                 }
-                None => return Err(format!("the restart task on node {name:?} disappeared")),
+                None => return Err(format!("the {what} task on node {name:?} disappeared")),
                 Some(_) if tokio::time::Instant::now() >= deadline => {
                     return Err(format!(
-                        "the restart on node {name:?} did not finish in time (task {})",
+                        "the {what} on node {name:?} did not finish in time (task {})",
                         task.id
                     ));
                 }

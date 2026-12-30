@@ -1,0 +1,214 @@
+//! CephFS(계획 194)의 Task: MDS 더하기·빼기, 파일 시스템 만들기와 등록, RBD 클라이언트 키의 권한 좁히기. 마운트 키는 Raft
+//! (`CephKeys.fs`)에만 적고 로그·Task 오류에 싣지 않는다.
+
+use orbivisor_cluster::ClusterError;
+use orbivisor_cluster::types::Rejection;
+use orbivisor_driver::ceph::fs::{FsPlan, MDS_PACKAGE};
+use orbivisor_driver::ceph::{FIREWALL_DAEMONS, parse_osd_tree};
+use orbivisor_types::ceph::{CEPH_NAME, CephFsKeys, CephPoolPolicy, CephSpec, client_id, mds_name};
+use orbivisor_types::node::NodeSpec;
+use orbivisor_types::resource::Resource;
+use orbivisor_types::storage::StoragePoolSpec;
+use orbivisor_types::task::TaskOp;
+use uuid::Uuid;
+
+use super::keys::update_keys;
+use super::{Run, add_node, update_ceph};
+use crate::resources::check_name;
+
+impl Run<'_> {
+    /// `ceph-mds-add`: 이 노드에 MDS를 더한다. 파일 시스템이 없으면 standby로 기다린다.
+    pub(super) async fn add_mds(&self) -> Result<(), String> {
+        self.require_ready()?;
+        self.check().await?;
+        let mut packages = self.host.options().packages.clone();
+        packages.push(MDS_PACKAGE.into());
+        self.install(&packages).await?;
+        self.open_firewall(&[FIREWALL_DAEMONS]).await?;
+        self.stage("writing-config").await;
+        self.write_daemon_conf(None)?;
+        self.stage("creating-metadata-server").await;
+        self.with_admin_keyring(async {
+            self.host
+                .create_mds(&mds_name(self.name()), self.spec().fsid)
+                .await
+                .map_err(|e| e.to_string())
+        })
+        .await?;
+        let node = self.me.id;
+        update_ceph(&self.ctx.cluster, |s| add_node(&mut s.mds, node)).await
+    }
+
+    /// `ceph-mds-remove`: 이 노드의 MDS 유닛을 멈추고 디렉터리를 옮기고 키를 지운 뒤 Raft `mds`에서 뺀다. active였으면 standby가
+    /// 이어받는다.
+    pub(super) async fn remove_mds(&self) -> Result<(), String> {
+        self.require_ready()?;
+        self.check().await?;
+        self.stage("removing-metadata-server").await;
+        self.with_admin_keyring(async {
+            self.host
+                .remove_mds(&mds_name(self.name()))
+                .await
+                .map_err(|e| e.to_string())
+        })
+        .await?;
+        let node = self.me.id;
+        update_ceph(&self.ctx.cluster, |s| {
+            let before = s.mds.len();
+            s.mds.retain(|n| *n != node);
+            s.mds.len() != before
+        })
+        .await
+    }
+
+    /// admin 키링을 두고 `work`를 한다. mon·mgr 노드가 아니면 끝나거나 실패한 뒤 지운다(admin 키는 mon·mgr 노드에만 둔다).
+    async fn with_admin_keyring(
+        &self,
+        work: impl Future<Output = Result<(), String>>,
+    ) -> Result<(), String> {
+        self.write_admin_keyring()?;
+        let done = work.await;
+        let dropped = self.drop_admin_keyring();
+        done.and(dropped)
+    }
+
+    /// `ceph-fs-create`: MDS를 더하고(노드 `mds`), RBD 키의 권한을 좁히고, 파일 시스템과 마운트 키를 만들어 스토리지 풀 `name`으로
+    /// 등록한다. 어디서 멈췄든 다시 하면 이어서 한다.
+    pub(super) async fn create_fs(
+        &self,
+        name: &str,
+        size: u8,
+        policy: &CephPoolPolicy,
+        mds: &[Uuid],
+    ) -> Result<(), String> {
+        self.require_ready()?;
+        self.stage("checking").await;
+        self.host.check_platform().map_err(|e| e.to_string())?;
+        check_name(name).map_err(|e| e.message)?;
+        let cluster = &self.ctx.cluster;
+        let registered = cluster
+            .get_by_name::<StoragePoolSpec>(name)
+            .map_err(|e| e.to_string())?
+            .is_some();
+        if registered {
+            return Err(format!("storage pool {name:?} already exists"));
+        }
+        if self.spec().keys.client_next.is_some() {
+            return Err("a Ceph client key rotation has not finished; run it again first".into());
+        }
+        if self.spec().keys.fs.is_some() && self.status().fs.as_deref() != Some(name) {
+            return Err("the Ceph cluster already has another file system".into());
+        }
+        // 남의 풀이나 파일 시스템과 이름이 겹치면 아무것도 바꾸기 전에 멈춘다.
+        self.host.check_fs(name).await.map_err(|e| e.to_string())?;
+
+        self.stage("adding-metadata-servers").await;
+        for id in mds.iter().filter(|id| !self.status().mds.contains(id)) {
+            if *id == self.me.id {
+                self.add_mds().await?;
+                continue;
+            }
+            let node = cluster
+                .get::<NodeSpec>(*id)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("node {id} does not exist"))?;
+            self.run_on(*id, &node.name, TaskOp::CephMdsAdd, "metadata server setup")
+                .await?;
+        }
+
+        // 권한을 좁히기 전에 적는다: 좁힌 뒤에 만드는 RBD 풀은 이것을 보고 권한에 더한다.
+        update_ceph(cluster, |s| {
+            if s.fs.as_deref() == Some(name) {
+                return false;
+            }
+            s.fs = Some(name.to_string());
+            true
+        })
+        .await?;
+        self.narrow_rbd_keys(None).await?;
+
+        self.stage("creating-file-system").await;
+        let tree = self
+            .host
+            .ceph(&["osd", "tree", "--format", "json"])
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut hosts: Vec<String> = parse_osd_tree(&tree)?
+            .into_iter()
+            .filter(|o| o.up)
+            .map(|o| o.host)
+            .collect();
+        hosts.sort();
+        hosts.dedup();
+        self.host
+            .create_fs(&FsPlan {
+                name: name.to_string(),
+                size,
+                osd_hosts: hosts.len() as u32,
+                policy: policy.clone(),
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+
+        self.stage("adding-key").await;
+        let keys = update_keys(cluster, |k| {
+            if k.fs.is_some() {
+                return Ok(false);
+            }
+            k.fs = Some(CephFsKeys {
+                key: crate::ceph::new_key_like(&k.client),
+                ..Default::default()
+            });
+            Ok(true)
+        })
+        .await?;
+        let key = keys.fs.as_ref().map_or("", |f| f.key.as_str());
+        self.host
+            .import_fs_key(keys.client_gen, name, key)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        self.stage("registering-pool").await;
+        let conf = crate::ceph::stored_conf(cluster, &self.host.client_conf());
+        let spec = crate::ceph_fs::pool_spec(name, keys.client_gen, conf);
+        match cluster.create(&Resource::new(name, spec)).await {
+            Ok(_) => Ok(()),
+            Err(ClusterError::Rejected(Rejection::NameTaken { .. })) => Err(format!(
+                "storage pool {name:?} already exists; the Ceph file system {name} was created"
+            )),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// 파일 시스템이 있거나 만드는 중이면 RBD 클라이언트 키(지금·옛 세대)의 권한을 풀마다로 좁힌다. `extra`는 아직 등록하지 않은
+    /// 새 풀이다. 파일 시스템이 없으면 아무것도 하지 않는다.
+    pub(super) async fn narrow_rbd_keys(&self, extra: Option<&str>) -> Result<(), String> {
+        let ceph = self
+            .ctx
+            .cluster
+            .get_by_name::<CephSpec>(CEPH_NAME)
+            .map_err(|e| e.to_string())?
+            .ok_or("no Ceph cluster is set up")?;
+        if ceph.status.fs.is_none() {
+            return Ok(());
+        }
+        self.stage("narrowing-keys").await;
+        let mut registered = self.registered_rbd()?;
+        registered.extend(extra.map(str::to_string));
+        let keys = &ceph.spec.keys;
+        let entities: Vec<String> = std::iter::once(keys.client_gen)
+            .chain(keys.client_old.iter().map(|o| o.generation))
+            .map(|g| format!("client.{}", client_id(g)))
+            .collect();
+        self.host
+            .narrow_rbd_clients(&entities, &registered)
+            .await
+            .map_err(|e| format!("cannot narrow the RBD client key to its pools: {e}"))
+    }
+
+    /// Orbivisor에 등록된 관리 RBD 풀의 Ceph 풀 이름
+    pub(super) fn registered_rbd(&self) -> Result<Vec<String>, String> {
+        let pools = crate::ceph::managed_rbd_pools(&self.ctx.cluster, self.host)?;
+        Ok(pools.into_iter().map(|(_, ceph)| ceph).collect())
+    }
+}

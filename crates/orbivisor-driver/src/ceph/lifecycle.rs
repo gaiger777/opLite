@@ -245,7 +245,7 @@ impl CephHost {
         }
     }
 
-    fn retire_dir(&self, dir: &std::path::Path) -> Result<(), CephError> {
+    pub(super) fn retire_dir(&self, dir: &std::path::Path) -> Result<(), CephError> {
         if !dir.exists() {
             return Ok(());
         }

@@ -1443,3 +1443,227 @@ async fn rotating_the_client_key_switches_pools_and_revoke_waits_for_sessions() 
     }
     agent.shutdown().await;
 }
+
+const C: &str = "ceph --connect-timeout 10 ";
+
+/// 파일 시스템을 만들 수 있는 클러스터: 풀은 `.mgr`과 RBD 풀 `vms`뿐이고, 만들면 다 된다.
+fn fresh_fs(h: &Host) {
+    h.installed();
+    for (args, out) in [
+        ("fs ls", "[]"),
+        (
+            "osd pool ls detail",
+            r#"[{"pool_name":".mgr","size":2,"application_metadata":{"mgr":{}}},
+                {"pool_name":"vms","size":2,"application_metadata":{"rbd":{}}}]"#,
+        ),
+        (
+            "pg ls-by-pool",
+            r#"{"pg_ready":true,"pg_stats":[{"pgid":"2.0","state":"active+clean"}]}"#,
+        ),
+        (
+            "fs status",
+            r#"{"clients":[{"clients":0,"fs":"files"}],"mdsmap":[{"rank":0,"name":"node1","state":"active"}],"pools":[]}"#,
+        ),
+    ] {
+        h.fake.reply(&format!("{C}{args}"), CmdOutput::ok(out));
+    }
+    h.fake
+        .reply(&format!("{C}osd tree"), CmdOutput::ok(OSD_TREE));
+}
+
+fn fs_create(mds: Vec<Uuid>) -> TaskOp {
+    TaskOp::CephFsCreate {
+        name: "files".into(),
+        size: 2,
+        policy: Default::default(),
+        mds,
+    }
+}
+
+/// MDS 더하기·빼기(계획 194): 꾸러미를 확인하고 키링과 유닛을 만들어 `mds`에 더한다. mon·mgr이 아닌 노드에는 admin 키링이 남지
+/// 않는다(실패해도).
+#[tokio::test]
+async fn adding_and_removing_an_mds() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    h.installed();
+    let id = c.create(c.ready()).await;
+    h.fake.reply(
+        &format!("{C}auth get-or-create mds.node1"),
+        CmdOutput::fail(13, "Error EACCES: access denied"),
+    );
+    let task = c.run(TaskOp::CephMdsAdd, id).await;
+    assert_eq!(state(&task), "failed", "{task}");
+    assert!(c.ceph().mds.is_empty());
+    assert!(!h.path("etc/ceph/ceph.client.admin.keyring").exists());
+
+    h.fake.reply(
+        &format!("{C}auth get-or-create mds.node1"),
+        CmdOutput::default(),
+    );
+    let task = c.run(TaskOp::CephMdsAdd, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(c.ceph().mds, [c.env.node]);
+    assert_eq!(h.count("systemctl enable --now ceph-mds@node1"), 1);
+    let queried = h.fake.calls().into_iter().any(|l| {
+        (l.starts_with("dpkg-query") || l.starts_with("apt-get")) && l.contains("ceph-mds")
+    });
+    assert!(queried, "{:?}", h.fake.calls());
+    assert!(!h.path("etc/ceph/ceph.client.admin.keyring").exists());
+
+    let task = c.run(TaskOp::CephMdsRemove, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert!(c.ceph().mds.is_empty());
+    assert_eq!(h.count("systemctl disable --now ceph-mds@node1"), 1);
+    assert_eq!(h.count(&format!("{C}auth del mds.node1")), 1);
+    assert!(!h.path("etc/ceph/ceph.client.admin.keyring").exists());
+}
+
+/// 파일 시스템 만들기(계획 194): MDS → RBD 키 권한 좁히기 → 풀 → `fs new` → 마운트 키 → 등록. 키는 명령 줄과 Task 오류에 없다.
+#[tokio::test]
+async fn creating_a_file_system_registers_a_cephfs_pool() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_fs(h);
+    let id = c.create(c.ready()).await;
+    let task = c.run(fs_create(vec![c.env.node]), id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let status = c.ceph();
+    assert_eq!(status.fs.as_deref(), Some("files"));
+    assert_eq!(status.mds, [c.env.node]);
+    let calls = h.fake.calls();
+    let at = |args: &str| {
+        let want = format!("{C}{args}");
+        let found: Vec<usize> = (0..calls.len())
+            .filter(|i| calls[*i].starts_with(&want))
+            .collect();
+        assert_eq!(found.len(), 1, "{args}: {calls:?}");
+        found[0]
+    };
+    let order = [
+        at("auth get-or-create mds.node1"),
+        at(
+            "auth caps client.orbivisor mon profile rbd osd profile rbd pool=vms \
+            mgr profile rbd pool=vms",
+        ),
+        at("osd pool create files-meta"),
+        at("osd pool create files-data"),
+        at("osd pool set files-data bulk true"),
+        at("fs new files files-meta files-data"),
+        at("auth import"),
+    ];
+    assert!(order.is_sorted(), "{order:?} {calls:?}");
+    let cluster = &c.env.cluster;
+    let ceph = cluster.get_by_name::<CephSpec>(CEPH_NAME).unwrap().unwrap();
+    let key = ceph.spec.keys.fs.unwrap().key;
+    assert!(!key.is_empty());
+    assert!(!calls.iter().any(|l| l.contains(&key)));
+    let pool = cluster
+        .get_by_name::<StoragePoolSpec>("files")
+        .unwrap()
+        .unwrap();
+    assert!(pool.spec.shared);
+    assert_eq!(
+        pool.spec.backend,
+        PoolBackend::Cephfs {
+            fs: "files".into(),
+            path: None,
+            user: Some("orbivisor-fs".into()),
+            conf: Some(h.path("etc/orbivisor/ceph/ceph.conf").display().to_string()),
+        }
+    );
+    // 다시 부르면 이미 있다.
+    let task = c.run(fs_create(vec![]), id).await;
+    assert_eq!(error(&task), "storage pool \"files\" already exists");
+}
+
+/// RBD 키의 권한을 좁히지 못하면 파일 시스템을 만들지 않는다. 좁히기 전에 이름이 겹치면 아무것도 바꾸지 않는다.
+#[tokio::test]
+async fn a_file_system_is_not_made_when_the_rbd_key_cannot_be_narrowed() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_fs(h);
+    let id = c.create(c.ready()).await;
+    h.fake.reply(
+        &format!("{C}auth caps"),
+        CmdOutput::fail(13, "Error EACCES: access denied"),
+    );
+    let task = c.run(fs_create(vec![]), id).await;
+    assert_eq!(state(&task), "failed", "{task}");
+    assert!(
+        error(&task).starts_with("cannot narrow the RBD client key to its pools"),
+        "{task}"
+    );
+    assert_eq!(h.count(&format!("{C}osd pool create")), 0);
+    assert_eq!(h.count(&format!("{C}fs new")), 0);
+
+    // `fs new`에서 멈춘 뒤 다시 하면 풀을 다시 만들지 않고 이어서 한다.
+    h.fake.reply(&format!("{C}auth caps"), CmdOutput::default());
+    h.fake.reply(
+        &format!("{C}fs new"),
+        CmdOutput::fail(22, "Error EINVAL: pool already in use"),
+    );
+    let task = c.run(fs_create(vec![]), id).await;
+    assert_eq!(state(&task), "failed", "{task}");
+    assert_eq!(h.count(&format!("{C}osd pool create")), 2);
+    let ceph = c.env.cluster.get_by_name::<CephSpec>(CEPH_NAME);
+    assert!(ceph.unwrap().unwrap().spec.keys.fs.is_none());
+    h.fake.reply(
+        &format!("{C}osd pool ls detail"),
+        CmdOutput::ok(
+            r#"[{"pool_name":"vms","size":2,"application_metadata":{"rbd":{}}},
+                {"pool_name":"files-meta","size":2,"application_metadata":{}},
+                {"pool_name":"files-data","size":2,"application_metadata":{}}]"#,
+        ),
+    );
+    h.fake.reply(&format!("{C}fs new"), CmdOutput::default());
+    let task = c.run(fs_create(vec![]), id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(h.count(&format!("{C}osd pool create")), 2);
+
+    // 남의 풀과 이름이 겹친다: 권한도 상태도 바꾸지 않는다.
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_fs(h);
+    h.fake.reply(
+        &format!("{C}osd pool ls detail"),
+        CmdOutput::ok(r#"[{"pool_name":"files-data","size":2,"application_metadata":{"rbd":{}}}]"#),
+    );
+    let id = c.create(c.ready()).await;
+    let task = c.run(fs_create(vec![]), id).await;
+    assert!(error(&task).contains("already exists for rbd"), "{task}");
+    assert_eq!(h.count(&format!("{C}auth caps")), 0);
+    assert_eq!(c.ceph().fs, None);
+}
+
+/// 파일 시스템이 있는 클러스터에서 만든 RBD 풀은 키 권한에 더해진 뒤에 등록되고, 바꾼 키도 풀마다의 권한으로 들어간다.
+#[tokio::test]
+async fn new_rbd_pools_are_added_to_the_narrow_key() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    fresh_fs(h);
+    h.fake.reply(
+        &format!("{C}osd pool ls --format json"),
+        CmdOutput::ok(r#"[".mgr","vms"]"#),
+    );
+    let mut ready = c.ready();
+    ready.fs = Some("files".into());
+    let id = c.create(ready).await;
+    let op = TaskOp::CephPoolCreate {
+        name: "vmpool".into(),
+        pool: "vmpool".into(),
+        size: 2,
+        policy: None,
+    };
+    let task = c.run(op, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    let pools = "profile rbd pool=vmpool, profile rbd pool=vms";
+    assert_eq!(
+        h.count(&format!(
+            "{C}auth caps client.orbivisor mon profile rbd osd {pools} mgr {pools}"
+        )),
+        1,
+        "{:?}",
+        h.fake.calls()
+    );
+}

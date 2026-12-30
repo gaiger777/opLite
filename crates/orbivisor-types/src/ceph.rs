@@ -117,6 +117,15 @@ impl fmt::Debug for CephFsKeys {
     }
 }
 
+/// 노드 `node`의 MDS 이름. Ceph는 숫자로 시작하는 MDS 이름을 받지 않는다.
+pub fn mds_name(node: &str) -> String {
+    if node.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("mds-{node}")
+    } else {
+        node.to_string()
+    }
+}
+
 fn is_zero(n: &u32) -> bool {
     *n == 0
 }
@@ -810,6 +819,29 @@ pub struct CephPoolRequest {
     pub policy: Option<CephPoolPolicy>,
 }
 
+/// `POST /ceph/fs`(계획 194): 파일 시스템을 만들어 Orbivisor CephFS 풀 `name`으로 등록한다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CephFsRequest {
+    /// 파일 시스템이자 스토리지 풀의 이름. 없으면 `files`. Ceph 풀은 `{name}-meta`와 `{name}-data`다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub name: Option<String>,
+    /// 두 풀의 복제 수(1~3). 없으면 min(3, OSD가 있는 호스트 수)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub size: Option<u8>,
+    /// 저장 정책: 장치 종류·장애 영역(이레이저 코딩은 되지 않는다). 없으면 모든 장치·호스트.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub policy: Option<CephPoolPolicy>,
+    /// MDS를 더할 노드(이름이나 id). 없으면 MDS가 하나도 없을 때 여유 메모리가 많은 노드 둘에 더한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub mds: Option<Vec<String>>,
+}
+
 /// Ceph 풀의 저장 정책(계획 130-4, vSAN 저장 정책 같은)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -1115,7 +1147,7 @@ pub struct CephOsdReplaceRequest {
 #[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 #[serde(deny_unknown_fields)]
 pub struct CephRemoveQuery {
-    /// mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다.
+    /// mon: 셋 이상에서 셋 아래로 줄여도 뺀다. mgr: 마지막 mgr이어도 뺀다. MDS: standby가 남지 않아도 뺀다.
     #[serde(default)]
     pub force: bool,
 }
@@ -1282,6 +1314,8 @@ mod tests {
     /// 계획 194: CephFS 키는 RBD 키와 세대를 함께 쓴다. 비면 쓰지 않고, Debug와 보기에 키가 없다.
     #[test]
     fn file_system_keys_follow_the_client_generation() {
+        assert_eq!(mds_name("node1"), "node1");
+        assert_eq!(mds_name("1node"), "mds-1node");
         assert_eq!(fs_client_id(0), "orbivisor-fs");
         assert_eq!(fs_client_id(2), "orbivisor-fs-2");
         assert!(keys().fs_keys().is_empty());

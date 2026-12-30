@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbivisor_types::ceph::{
-    CephCrushPlace, CephHealth, CephHealthCheck, CephRecovery, CephReport, MgrReport, MonReport,
-    OsdReport, PgReport, PoolReport, Usage,
+    CephCrushPlace, CephFsReport, CephHealth, CephHealthCheck, CephRecovery, CephReport, MgrReport,
+    MonReport, OsdReport, PgReport, PoolReport, Usage,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -639,6 +639,79 @@ pub fn parse_pool_ls(out: &[u8]) -> Result<Vec<PoolLs>, String> {
         .collect())
 }
 
+/// 파일 시스템 하나(`ceph fs ls`, 계획 194)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct FsLs {
+    pub name: String,
+    pub metadata_pool: String,
+    pub data_pools: Vec<String>,
+}
+
+/// `ceph fs ls --format json`
+pub fn parse_fs_ls(out: &[u8]) -> Result<Vec<FsLs>, String> {
+    parse(out, "ceph fs ls")
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct FsStatusJson {
+    clients: Vec<FsClientsJson>,
+    mdsmap: Vec<MdsJson>,
+    pools: Vec<FsPoolJson>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct FsClientsJson {
+    fs: String,
+    clients: u32,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct MdsJson {
+    name: String,
+    rank: Option<u32>,
+    state: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct FsPoolJson {
+    #[serde(rename = "type")]
+    kind: String,
+    used: u64,
+    avail: u64,
+}
+
+/// `ceph fs status NAME --format json`(계획 194). 그 이름의 파일 시스템이 없으면(붙은 수와 풀이 모두 빔) None
+pub fn parse_fs_status(out: &[u8]) -> Result<Option<CephFsReport>, String> {
+    let s: FsStatusJson = parse(out, "ceph fs status")?;
+    let Some(name) = s.clients.first().map(|c| c.fs.clone()) else {
+        return Ok(None);
+    };
+    let rank = s.mdsmap.iter().find(|m| m.rank == Some(0));
+    let mut report = CephFsReport {
+        name,
+        active: rank.filter(|m| m.state == "active").map(|m| m.name.clone()),
+        standby: s
+            .mdsmap
+            .iter()
+            .filter(|m| m.state == "standby")
+            .map(|m| m.name.clone())
+            .collect(),
+        state: rank.map(|m| m.state.clone()).unwrap_or_default(),
+        clients: s.clients.first().map_or(0, |c| c.clients),
+        ..CephFsReport::default()
+    };
+    report.standby.sort();
+    if let Some(p) = s.pools.iter().find(|p| p.kind == "data") {
+        (report.used_bytes, report.available_bytes) = (p.used, p.avail);
+    }
+    Ok(Some(report))
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct PgStatJson {
@@ -946,6 +1019,36 @@ mod tests {
     const PG_STAT: &[u8] = include_bytes!("fixtures/pg-stat.json");
     const PG_LS: &[u8] = include_bytes!("fixtures/pg-ls-by-pool.json");
     const VOLUME_LIST: &[u8] = include_bytes!("fixtures/ceph-volume-list.json");
+
+    /// 파일 시스템 상태(진짜 19.2.9 출력): active·standby·붙은 수와 데이터 풀의 사용량. 없는 이름과 rank를 맡은 MDS가 없는 때
+    #[test]
+    fn reads_a_file_system_status() {
+        let fs = parse_fs_status(include_bytes!("fixtures/fs-status.json")).unwrap();
+        assert_eq!(
+            fs,
+            Some(CephFsReport {
+                name: "files".into(),
+                active: Some("b".into()),
+                standby: vec!["a".into()],
+                state: "active".into(),
+                clients: 2,
+                used_bytes: 16_064_512,
+                available_bytes: 9_057_894_400,
+            })
+        );
+        let none = br#"{"clients":[],"mds_version":[],"mdsmap":[{"name":"a","state":"standby"}],"pools":[]}"#;
+        assert_eq!(parse_fs_status(none).unwrap(), None);
+        let down =
+            br#"{"clients":[{"clients":1,"fs":"files"}],"mdsmap":[{"rank":0,"state":"failed"}],
+            "pools":[{"avail":5,"name":"d","type":"data","used":3}]}"#;
+        let down = parse_fs_status(down).unwrap().unwrap();
+        assert_eq!((down.active, down.state.as_str()), (None, "failed"));
+        // rank를 맡아 가는 중(replay)인 MDS는 아직 active가 아니다.
+        let replay = br#"{"clients":[{"clients":1,"fs":"files"}],"mdsmap":[{"rank":0,"name":"a","state":"replay"}],"pools":[]}"#;
+        let replay = parse_fs_status(replay).unwrap().unwrap();
+        assert_eq!((replay.active, replay.state.as_str()), (None, "replay"));
+        assert!(parse_fs_status(b"nope").is_err());
+    }
 
     #[test]
     fn front_addresses() {

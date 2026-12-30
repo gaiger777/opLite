@@ -99,8 +99,13 @@ impl Run<'_> {
                 .client_next
                 .as_deref()
                 .ok_or("the next key is missing")?;
+            // 파일 시스템이 있으면 새 키도 풀마다의 권한으로 넣는다(계획 194).
+            let registered = match self.status().fs {
+                Some(_) => Some(self.registered_rbd()?),
+                None => None,
+            };
             self.host
-                .import_client_key(generation, next)
+                .import_client_key(generation, next, registered.as_deref())
                 .await
                 .map_err(|e| e.to_string())?;
 

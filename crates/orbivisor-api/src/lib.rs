@@ -30,6 +30,7 @@ pub mod ca_rotation;
 mod ceph;
 mod ceph_agent;
 mod ceph_crush;
+mod ceph_fs;
 mod ceph_keys;
 mod ceph_pools;
 pub mod cert_keeper;
@@ -613,6 +614,9 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(ceph::remove_mgr))
         .routes(routes!(ceph::restart_ceph))
         .routes(routes!(ceph::create_ceph_pool))
+        .routes(routes!(ceph_fs::add_mds))
+        .routes(routes!(ceph_fs::remove_mds))
+        .routes(routes!(ceph_fs::create_fs))
         .routes(routes!(ceph_pools::preview_pool_change))
         .routes(routes!(ceph_pools::change_pool))
         .routes(routes!(ceph_crush::get_crush, ceph_crush::sync_crush))

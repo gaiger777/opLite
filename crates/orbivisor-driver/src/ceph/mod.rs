@@ -4,6 +4,7 @@
 pub mod conf;
 pub mod crush;
 pub mod disks;
+pub mod fs;
 pub mod host;
 pub mod install;
 pub mod json;
