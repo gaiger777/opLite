@@ -150,7 +150,9 @@ virtiofsd 1.11부터 상태를 옮길 수 있고 두 방식이 있다. `find-pat
 - **RBD 키는 RBD 풀에만 닿는다**(§2.3). 지금은 모든 풀에 닿으므로 계획 195의 S3 풀에도 같은 벽이 필요하다.
 - **virtiofsd는 폴더 하나만 본다.** 유닛은 일회용 사용자(`DynamicUser` 아님 — 파일 주인을 정해야 한다)를 쓰지 않고 `orbivisor-share` 사용자로 사용자 이름공간에서 돌며
   게스트의 모든 uid·gid를 그 이름공간 안으로 옮긴다. 호스트의 root 파일을 만들 수 없다. 네트워크 없음(`PrivateNetwork`), 마운트는 그 폴더만(`--sandbox`), seccomp 켬,
-  메모리·작업 수 상한.
+  메모리·작업 수 상한. 유닛 속성 넷(`NoNewPrivileges`·`ProtectKernelLogs`·`ProtectKernelTunables`·`ProtectHostname`)은 virtiofsd가 뜨지 않아 쓸 수 없다(§7). 대신
+  `CapabilityBoundingSet=CAP_SETUID CAP_SETGID`로 `newuidmap`이 쓰는 둘만 남긴다.
+- **QEMU는 virtiofsd의 소켓 파일에 닿지 않는다.** 소켓은 유닛의 `0700` 실행 디렉터리에 있고, 데몬이 이은 뒤 연결된 fd를 QEMU에 넘긴다(USB와 같다). VM마다 다른 QEMU 사용자에게 폴더 쪽 권한을 줄 일이 없다.
 - 마운트는 `nosuid,nodev,noexec`다. 게스트가 만든 setuid 파일이나 장치 파일이 노드에서 힘을 갖지 않는다.
 - 게스트의 root는 호스트의 100000번부터로 옮겨진다. 게스트가 만든 파일의 주인은 노드의 root가 아니고, 장치 파일은 만들 수 없다(§7).
 - 게스트가 심볼릭 링크로 폴더 밖을 가리켜도 게스트 안에서 풀린다. virtiofsd는 링크를 따라가지 않는다.
@@ -201,6 +203,15 @@ Docker(커널 6.1.30)의 Rocky 10 컨테이너에 진짜 Ceph 19.2.9: mon·mgr �
 | 비특권 사용자 + `--uid-map :0:100000:65536:` | 이동까지 됨. 파일 주인은 100000, 장치 파일은 못 만듦 |
 | subvolume을 따로 마운트, 제한 64 MiB | 게스트의 `df`가 64 MiB로 보이고 62 MiB에서 멈춤 |
 | 노드 키(`rw`)로 `.snap` | 읽기 됨. 만들기·지우기·이름 바꾸기와 제한·배치 바꾸기는 모두 `EACCES` |
+
+systemd 257(Rocky 10 컨테이너)에서 virtiofsd 1.13.3을 `User=orbivisor-share` 유닛으로 띄웠다. `opLite-wt/deploy/p194/share`.
+
+| 물은 것 | 결과 |
+|---|---|
+| `NoNewPrivileges=yes` | 뜨지 않음(`newuidmap`의 파일 권한이 듣지 않음) |
+| `ProtectKernelLogs`·`ProtectKernelTunables` | 뜨지 않음(이름공간 안에서 `/proc`을 새로 마운트하지 못함). `ProtectHostname`은 혼자서는 되고 `ProtectSystem=strict` 등과 함께면 같은 까닭으로 뜨지 않음 |
+| 나머지 21개(`CapabilityBoundingSet=CAP_SETUID CAP_SETGID`, `PrivateNetwork`, `ProtectSystem=strict`, `DevicePolicy=closed`, `RestrictNamespaces=user mnt pid net`, `SystemCallFilter=@system-service @mount @setuid`, `MemoryDenyWriteExecute` 등)를 함께 | 뜸. 호스트에서 본 사용자는 100000이고 seccomp 켜짐 |
+| root가 이은 연결된 fd를 다른 사용자의 QEMU에 `-chardev socket,fd=`로 | vhost-user 협상까지 됨. QEMU가 끝나면 virtiofsd도 끝남 |
 
 ## 8. 한계
 
