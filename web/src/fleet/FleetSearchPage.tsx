@@ -12,6 +12,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { useFleet } from "@/fleet/FleetPage";
 import { duplicateVms, FRESH_TONE, type FleetSearchHit, hitHref } from "@/fleet/model";
 import { useDebounced } from "@/lib/useDebounced";
+import { stateHint } from "@/stateHints/stateHint";
 
 const KINDS = ["vm", "node", "network", "pool"] as const;
 /** 질의를 보내기 전에 기다리는 시간(ms) */
@@ -242,7 +243,10 @@ function HitCluster({ hit }: { hit: FleetSearchHit }) {
     <span className="flex min-w-0 flex-wrap items-center gap-2">
       <span className="truncate">{hit.cluster.name}</span>
       {hit.cluster.state !== "fresh" && (
-        <StatusChip tone={FRESH_TONE[hit.cluster.state]}>
+        <StatusChip
+          tone={FRESH_TONE[hit.cluster.state]}
+          hint={stateHint(`fleet.${hit.cluster.state}`)}
+        >
           {t(`fleet.fresh.${hit.cluster.state}`)}
         </StatusChip>
       )}

@@ -156,7 +156,7 @@ export function PoolsPage() {
       // 심각한 차례로 정렬한다(이름 차례가 아니라): 준비 안 됨·오프라인 > 일부 > 모름 > 준비됨
       value: (pool) => HEALTH_RANK[poolHealth(poolNodes(pool, nodeList)).health],
       cell: (pool) =>
-        nodes.isSuccess ? <PoolHealthChip {...poolHealth(poolNodes(pool, nodeList))} /> : "—",
+        nodes.isSuccess ? <PoolHealthChip nodes={poolNodes(pool, nodeList)} /> : "—",
     },
     {
       id: "kind",

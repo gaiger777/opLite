@@ -13,7 +13,7 @@
       "all": "그리고 그룹",
       "any": "또는 그룹"
     },
-    "groupKind": "그룹 종류",
+    "groupRange": "{{group}}({{from}}~{{to}})",
     "not": "아님",
     "notHint": "내부 조건이 충족되지 않을 때 참입니다.",
     "leafName": "조건 {{n}}",
@@ -66,9 +66,38 @@
       "d": "{{n}}일"
     },
     "addLeaf": "조건",
-    "addGroup": "그룹",
     "addLeafIn": "{{group}}에 조건 추가",
-    "addGroupIn": "{{group}}에 그룹 추가",
+    "formula": "조건 조합",
+    "formulaHint": "조건 사이의 ‘그리고’·‘또는’을 누르면 바꿀 수 있습니다. 함께 묶을 조건은 결과를 보고 선택합니다.",
+    "newLeaf": "새 조건",
+    "notOf": "{{of}} 아님",
+    "linkBefore": "{{join}} — {{name}} 앞의 연결 변경",
+    "link": {
+      "pair": {
+        "all": "두 조건만 ‘그리고’로 묶기",
+        "any": "두 조건만 ‘또는’으로 묶기"
+      },
+      "split": {
+        "all": "여기서 ‘그리고’로 나누기",
+        "any": "여기서 ‘또는’으로 나누기"
+      },
+      "all": {
+        "all": "모두 ‘그리고’로 변경",
+        "any": "모두 ‘또는’으로 변경"
+      }
+    },
+    "joinLeaf": {
+      "all": "{{name}}에 그리고 조건 추가",
+      "any": "{{name}}에 또는 조건 추가"
+    },
+    "joinWhole": {
+      "all": "전체에 그리고 조건 추가",
+      "any": "전체에 또는 조건 추가"
+    },
+    "joinAdd": {
+      "all": "그리고 조건",
+      "any": "또는 조건"
+    },
     "limitLeaves": "조건은 16개까지 추가할 수 있습니다.",
     "limitDepth": "그룹은 4단계까지 중첩할 수 있습니다.",
     "count": "조건 {{leaves}}/16개 · 단계 {{depth}}/4",
@@ -79,9 +108,8 @@
     },
     "move": "{{name}} 이동",
     "more": "{{name}} 더 보기",
-    "up": "{{name}} 위로",
-    "down": "{{name}} 아래로",
-    "wrap": "그룹으로 묶기",
+    "up": "위로 이동",
+    "down": "아래로 이동",
     "unwrap": "그룹 해제",
     "negate": "아님으로 변경",
     "unnegate": "아님 제거",

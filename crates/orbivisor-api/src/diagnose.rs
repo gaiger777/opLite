@@ -152,6 +152,8 @@ pub async fn get_diagnose(
         window,
         timeline,
         checks,
+        condition: facts.condition.clone(),
+        alerts: facts.firing().into_iter().cloned().collect(),
         notes,
     }))
 }
@@ -849,6 +851,24 @@ impl Facts {
             .collect()
     }
 
+    /// 대상에 지금 울리는 경보. 대상이 경보면 그것이 맨 앞이다.
+    fn firing(&self) -> Vec<&AlertView> {
+        let vm = self.vm.as_ref().map(|v| v.id);
+        let target = |a: &AlertView| self.target.id == a.subject.key(a.rule);
+        let mut firing: Vec<&AlertView> = self
+            .alerts
+            .iter()
+            .filter(|a| {
+                a.state == AlertState::Firing
+                    && (Some(a.subject.id) == vm
+                        || self.node.as_ref().is_some_and(|n| on_node(a, n))
+                        || target(a))
+            })
+            .collect();
+        firing.sort_by_key(|a| !target(a));
+        firing
+    }
+
     fn failure_code(&self) -> Option<&str> {
         self.task
             .as_ref()
@@ -1355,18 +1375,7 @@ pub(crate) fn check(id: CheckId, f: &Facts) -> DiagnoseCheck {
             runway_check(new, r, trends).href(href)
         }
         CheckId::FiringAlerts => {
-            let vm_id = f.vm.as_ref().map(|v| v.id);
-            let firing: BTreeSet<&str> = f
-                .alerts
-                .iter()
-                .filter(|a| {
-                    a.state == AlertState::Firing
-                        && (Some(a.subject.id) == vm_id
-                            || f.node.as_ref().is_some_and(|n| on_node(a, n))
-                            || f.target.id == a.subject.key(a.rule))
-                })
-                .map(|a| a.rule_name.as_str())
-                .collect();
+            let firing: BTreeSet<&str> = f.firing().iter().map(|a| a.rule_name.as_str()).collect();
             if firing.is_empty() {
                 new(Ok, "no_firing_alerts")
             } else {
@@ -2269,6 +2278,50 @@ mod tests {
         let entries = f.timeline();
         assert_eq!(entries[0].title_code, "task_failed");
         assert_eq!(entries[0].text.as_deref(), Some("not enough memory"));
+    }
+
+    /// 화면이 원인·조치를 풀 경보: 대상에 울리는 것만, 진단하는 경보가 맨 앞(대기 중인 것과 다른 노드의 것은 아니다).
+    #[test]
+    fn firing_alerts_put_the_diagnosed_one_first() {
+        use orbivisor_types::alert::{AlertSubject, Severity};
+        let mut f = facts();
+        let n1 = f.node.clone().unwrap();
+        f.vm = None;
+        let alert = |name: &str, node: Uuid, state| AlertView {
+            rule: Uuid::now_v7(),
+            rule_name: name.into(),
+            severity: Severity::Warning,
+            condition: "node_link_down".into(),
+            subject: AlertSubject {
+                kind: SubjectKind::Node,
+                id: node,
+                name: "n".into(),
+                node: None,
+                port: None,
+                component: None,
+            },
+            state,
+            since: 1,
+            value: None,
+            threshold: None,
+            last_sent: None,
+            clear_since: None,
+            matched: Vec::new(),
+            silenced_by: None,
+        };
+        f.alerts = vec![
+            alert("same-node", n1.id, AlertState::Firing),
+            alert("waiting", n1.id, AlertState::Pending),
+            alert("other-node", Uuid::now_v7(), AlertState::Firing),
+            alert("asked", n1.id, AlertState::Firing),
+        ];
+        f.target = DiagnoseTarget {
+            kind: DiagnoseKind::Alert,
+            id: f.alerts[3].subject.key(f.alerts[3].rule),
+            name: "asked".into(),
+        };
+        let names: Vec<&str> = f.firing().iter().map(|a| a.rule_name.as_str()).collect();
+        assert_eq!(names, ["asked", "same-node"]);
     }
 
     /// 계획 138-4: 경보 키는 `AlertSubject::key`의 꼴만 받는다(꼬리에 붙인 글·줄바꿈은 400).

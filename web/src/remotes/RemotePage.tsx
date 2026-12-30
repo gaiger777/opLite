@@ -24,6 +24,7 @@ import {
 import { errorMessage } from "@/i18n/errors";
 import { formatMib } from "@/lib/format";
 import { REMOTE_ACTIONS, remoteVmAction, remoteVms, type RemoteVmAction } from "@/remotes/remotes";
+import { unreachableHint } from "@/remotes/unreachableHint";
 import { availability } from "@/vms/actions";
 import { vcpus } from "@/vms/vcpus";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
@@ -82,7 +83,7 @@ export function RemotePage() {
       <ResourceHeader
         name={name}
         status={
-          <StatusChip tone={status.reachable ? "success" : "danger"}>
+          <StatusChip tone={status.reachable ? "success" : "danger"} hint={unreachableHint(status)}>
             {t(status.reachable ? "remotes.reachable" : "remotes.unreachable")}
           </StatusChip>
         }

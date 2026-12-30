@@ -16,6 +16,7 @@ import {
 } from "@/energy/model";
 import { useList } from "@/api/live";
 import { errorMessage } from "@/i18n/errors";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 기간 한 줄: kWh · 탄소(강도 설정이 없으면 "강도 설정" 고리) */
 function Period({ name, totals, lang }: { name: string; totals: EnergyTotals; lang: string }) {
@@ -72,7 +73,11 @@ export function EnergyWidget() {
           <span data-energy-now className="text-[22px] leading-7 font-[650] tabular-nums">
             {now}
           </span>
-          {mixed && <StatusChip tone="warning">{t("energy.widget.partlyEstimated")}</StatusChip>}
+          {mixed && (
+            <StatusChip tone="warning" hint={stateHint("energy.estimated")}>
+              {t("energy.widget.partlyEstimated")}
+            </StatusChip>
+          )}
           {e.pue > 1 && (
             <span className="text-xs text-muted-foreground">
               {t("energy.widget.pue", { pue: e.pue })}

@@ -462,7 +462,7 @@ impl DiagnoseCheck {
 }
 
 /// `GET /diagnose`의 답
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Diagnosis {
     pub target: DiagnoseTarget,
@@ -474,6 +474,14 @@ pub struct Diagnosis {
     pub timeline: Vec<TimelineEntry>,
     /// 점검 순서대로
     pub checks: Vec<DiagnoseCheck>,
+    /// 대상이 경보면 그 규칙의 조건 종류(`node_metric`, `node_offline` …). 경보가 풀렸어도 원인·조치 글을 고를 수 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub condition: Option<String>,
+    /// 대상에 지금 울리는 경보(점검 `firing_alerts`가 센 것). 대상이 경보면 그것이 맨 앞이다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub alerts: Vec<crate::alert::AlertView>,
     /// 읽지 못한 시간표 출처(`node_logs_rate_limited` …). 권한이 없어 노드 로그를 뺐으면 `node_logs_admin_only`
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]

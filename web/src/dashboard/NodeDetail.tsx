@@ -29,6 +29,7 @@ import { buildChain } from "@/physical/chain";
 import { knownSpeeds } from "@/physical/portHealth";
 import { THREAD_TOKEN, tokenColor } from "@/physical/colors";
 import { type ThreadCell, threadGroups, threadsOf } from "@/physical/threads";
+import { stateHint } from "@/stateHints/stateHint";
 import { vcpus } from "@/vms/vcpus";
 
 /** QEMU가 떠 있는 단계(용량의 `vcpus_allocated`와 같은 규칙) */
@@ -310,7 +311,10 @@ export function PoolBars({
       <div key={p.pool} className="flex flex-col gap-0.5">
         <div className="flex items-center gap-2 text-sm">
           <span className="font-medium">{p.pool}</span>
-          <StatusChip tone={p.ready ? "success" : "danger"}>
+          <StatusChip
+            tone={p.ready ? "success" : "danger"}
+            hint={!p.ready && stateHint("pool.nodeNotReady")}
+          >
             {t(p.ready ? "physical.storage.ready" : "physical.storage.notReady")}
           </StatusChip>
           {p.note && <span className="text-xs text-muted-foreground">{p.note}</span>}

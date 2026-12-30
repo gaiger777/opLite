@@ -26,6 +26,7 @@ import {
 } from "@/energy/model";
 import { errorMessage } from "@/i18n/errors";
 import { useNow } from "@/lib/useNow";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 단계에 머문 길이("3시간 12분") */
 export function useSinceText(since: number): string | null {
@@ -145,7 +146,10 @@ export function NodePowerSection({ node }: { node: Node }) {
           {now}
         </span>
         {source && (
-          <StatusChip tone={live?.estimated ? "warning" : "neutral"}>
+          <StatusChip
+            tone={live?.estimated ? "warning" : "neutral"}
+            hint={live?.estimated && stateHint("energy.estimatedNode")}
+          >
             {t(`energy.source.${source}`)}
             {live?.estimated && ` · ${t("energy.estimated")}`}
           </StatusChip>

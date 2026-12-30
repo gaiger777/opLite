@@ -128,16 +128,16 @@ it("builds a check from several conditions, defaults to observe mode for fence a
       .map((o) => o.getAttribute("value")),
   ).toEqual(["warn", "migrate", "fence"]);
   expect(screen.getByRole("switch", { name: "Observe mode" })).not.toBeChecked();
-  // 조건 더하기 → 둘째를 전원 꺼짐으로, 첫째를 "또는"이 아닌 "그리고" 묶음으로 감싸 풀 조건과 함께
-  await user.click(screen.getByRole("button", { name: "Add a condition to the And group" }));
+  // "또는"으로 전원 꺼짐을 잇고, 첫째에 풀 조건을 "그리고"로 잇는다
+  await user.click(screen.getByRole("button", { name: "Add an or condition to everything" }));
   await user.selectOptions(
     screen.getByLabelText("Condition 2: Link down Condition type"),
     "power_off",
   );
-  await user.click(screen.getByRole("button", { name: "Any of these" }));
-  await user.click(screen.getByRole("button", { name: "More for Condition 1: Link down" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Wrap in a group" }));
-  const inner = screen.getByRole("region", { name: "And group" });
+  await user.click(
+    screen.getByRole("button", { name: "Add an and condition to Condition 1: Link down" }),
+  );
+  const inner = screen.getByRole("region", { name: "And group (1–2)" });
   const added = within(inner).getByRole("group", { name: "Condition 2: Link down" });
   await user.selectOptions(
     within(added).getByLabelText("Condition 2: Link down Condition type"),

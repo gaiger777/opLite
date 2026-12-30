@@ -25,6 +25,53 @@ import { expectNoAxeViolations } from "@/test/axe";
 import { PHASE_TONE, VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
 describe("StatusChip", () => {
+  it("explains itself: a hint opens on hover and is always there for assistive tech", async () => {
+    render(
+      <TooltipProvider>
+        <StatusChip tone="neutral" hint="No check has run yet.">
+          Not verified
+        </StatusChip>
+      </TooltipProvider>,
+    );
+    const chip = screen.getByText("Not verified").closest("[data-slot=status-chip]") as HTMLElement;
+    expect(chip).toHaveAttribute("tabindex", "0");
+    expect(chip).toHaveAccessibleDescription("No check has run yet.");
+    await userEvent.hover(chip);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("No check has run yet.");
+  });
+
+  it("does not open by itself when a drawer moves the first focus to the chip", async () => {
+    const user = userEvent.setup();
+    render(
+      <TooltipProvider>
+        <Sheet>
+          <SheetTrigger>Open</SheetTrigger>
+          <SheetContent>
+            <SheetTitle>svc01</SheetTitle>
+            <SheetDescription>node</SheetDescription>
+            <StatusChip tone="danger" hint="The node does not answer.">
+              Offline
+            </StatusChip>
+            <button type="button">Next</button>
+          </SheetContent>
+        </Sheet>
+      </TooltipProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await waitFor(() =>
+      expect(screen.getByText("Offline").closest("[data-slot=status-chip]")).toHaveFocus(),
+    );
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    // 탭으로 옮겨 가면 보인다.
+    await user.tab();
+    await user.tab({ shift: true });
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("The node does not answer.");
+    await user.tab();
+    // Esc 한 번에 서랍이 닫힌다(툴팁이 먼저 받지 않는다).
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
   it("flashes data-changed for a moment when its state changes, not when first drawn", () => {
     vi.useFakeTimers();
     try {
@@ -74,13 +121,21 @@ describe("VmPhaseBadge", () => {
   const vm = (phase: Vm["status"]["phase"]) => ({ status: { phase } }) as Vm;
 
   it.each(Object.entries(PHASE_TONE))("shows %s as a %s chip", (phase, tone) => {
-    render(<VmPhaseBadge vm={vm(phase as Vm["status"]["phase"])} />);
+    render(<VmPhaseBadge vm={vm(phase as Vm["status"]["phase"])} />, {
+      wrapper: TooltipProvider,
+    });
     expect(screen.getByTestId("vm-phase")).toHaveAttribute("data-tone", tone);
   });
 
-  it("keeps the translated phase text", () => {
-    render(<VmPhaseBadge vm={vm("failed")} />);
+  it("keeps the translated phase text", async () => {
+    const { rerender } = render(<VmPhaseBadge vm={vm("failed")} />, { wrapper: TooltipProvider });
     expect(screen.getByTestId("vm-phase")).toHaveTextContent("Failed");
+    // 실패한 까닭은 서버가 적은 글을 그대로 보인다.
+    const failed = { status: { phase: "failed", last_error: "no such disk" } } as Vm;
+    rerender(<VmPhaseBadge vm={failed} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("vm-phase")).toHaveAccessibleDescription(/no such disk/),
+    );
   });
 });
 

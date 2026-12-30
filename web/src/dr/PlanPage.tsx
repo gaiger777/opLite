@@ -55,6 +55,7 @@ import { UpgradeNotice } from "@/dr/PlansPage";
 import { cancelText, ReadinessCell, RpoBar, RunStateChip, warnAlerts } from "@/dr/parts";
 import { formatTime } from "@/lib/format";
 import { useRemotes } from "@/remotes/remotes";
+import { stateHint } from "@/stateHints/stateHint";
 
 const TABS = ["overview", "plan", "runs"] as const;
 type Tab = (typeof TABS)[number];
@@ -439,7 +440,9 @@ function Overview({
           <span className="flex flex-wrap items-center gap-3 text-sm">
             <RpoBar protection={report.protection} />
             {notReady > 0 && (
-              <StatusChip tone="warning">{t("dr.readiness.badge", { count: notReady })}</StatusChip>
+              <StatusChip tone="warning" hint={stateHint("dr.notReady")}>
+                {t("dr.readiness.badge", { count: notReady })}
+              </StatusChip>
             )}
             <span className="text-muted-foreground">
               {report.rpo_target_secs > 0

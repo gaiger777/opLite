@@ -39,6 +39,7 @@ import { NodeTrustCard } from "@/nodes/NodeTrustCard";
 import { EXEC_WATCH_FEATURE, HOST_TRUST_FEATURE, useNodeTrust } from "@/nodes/trust";
 import { useCapacity } from "@/physical/api";
 import { diskTotalText, nodeDisks } from "@/physical/disks";
+import { stateHint } from "@/stateHints/stateHint";
 import { useTaskHref } from "@/tasks/taskLink";
 import { describeTask } from "@/tasks/tasks";
 import { newestFirst, TASK_TONE, useTaskTarget } from "@/tasks/TaskTable";
@@ -517,7 +518,12 @@ function HardwareLine({ node }: { node: Node }) {
       <p className="flex min-w-0 items-center gap-2 text-[13px]">
         {hw ? (
           <>
-            <StatusChip tone={TONE[hw.overall]}>{t(`hardware.health.${hw.overall}`)}</StatusChip>
+            <StatusChip
+              tone={TONE[hw.overall]}
+              hint={hw.overall === "unknown" && stateHint("hardware.unknown")}
+            >
+              {t(`hardware.health.${hw.overall}`)}
+            </StatusChip>
             <span className="min-w-0 truncate text-muted-foreground">
               {bad.length === 0
                 ? t("hardware.map.allOk")

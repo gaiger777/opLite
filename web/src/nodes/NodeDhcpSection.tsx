@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import type { Node } from "@/api/types";
 import { StatusChip } from "@/components/StatusChip";
+import { stateHint } from "@/stateHints/stateHint";
 
 export const KERNEL_DHCP_FEATURE = "kernel-dhcp";
 
@@ -20,7 +21,10 @@ export function NodeDhcpSection({ node }: { node: Node }) {
         {t("nodes.dhcp.title")}
       </h2>
       <p className="flex flex-wrap items-center gap-2 text-sm">
-        <StatusChip tone={errors.length > 0 ? "danger" : "success"}>
+        <StatusChip
+          tone={errors.length > 0 ? "danger" : "success"}
+          hint={errors.length > 0 && stateHint("dhcp.failing")}
+        >
           {t(errors.length > 0 ? "nodes.dhcp.failing" : "nodes.dhcp.ok")}
         </StatusChip>
         {t("nodes.dhcp.serving", { count: dhcp?.serving ?? 0 })}

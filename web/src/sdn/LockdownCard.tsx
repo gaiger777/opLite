@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
 import { lockdownText, SDN_KEY, type SdnView } from "@/sdn/sdn";
+import { stateHint } from "@/stateHints/stateHint";
 import { trackTask } from "@/tasks/tasks";
 
 type LockdownCheck = components["schemas"]["LockdownCheck"];
@@ -89,6 +90,11 @@ export function LockdownCard({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
         <StatusChip
           tone={stalled ? "warning" : enabled ? "success" : "neutral"}
           busy={lockdown?.pending && !stalled}
+          hint={
+            stalled
+              ? stateHint("sdn.lockdownStalled")
+              : !enabled && !lockdown?.pending && stateHint("sdn.lockdownOff")
+          }
         >
           {t(
             stalled
@@ -143,7 +149,10 @@ export function LockdownCard({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
                   </TableCell>
                   <TableCell>
                     <span className="flex flex-col items-start gap-0.5">
-                      <StatusChip tone={n.firewall ? "success" : enabled ? "warning" : "neutral"}>
+                      <StatusChip
+                        tone={n.firewall ? "success" : enabled ? "warning" : "neutral"}
+                        hint={!n.firewall && stateHint("sdn.firewallOff")}
+                      >
                         {t(n.firewall ? "sdn.lockdown.fwOn" : "sdn.lockdown.fwOff")}
                       </StatusChip>
                       {n.error && (

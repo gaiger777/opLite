@@ -10,6 +10,7 @@ import { InfoButton } from "@/components/InfoButton";
 import { Section } from "@/components/Section";
 import { StatusChip } from "@/components/StatusChip";
 import { formatTime } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 import { shortHex, techLabel } from "@/vms/confidential";
 import { Row } from "@/vms/detail/facts";
 
@@ -50,7 +51,7 @@ export function ConfidentialCard({ vm }: { vm: Vm }) {
           <span className="flex flex-wrap items-center gap-2">
             {techLabel(tech)}
             {c && (
-              <StatusChip tone="info" title={t("vms.cvm.estimatedTitle")}>
+              <StatusChip tone="info" hint={t("vms.cvm.estimatedTitle")}>
                 {t("vms.cvm.estimated")}
               </StatusChip>
             )}
@@ -95,7 +96,10 @@ export function ConfidentialCard({ vm }: { vm: Vm }) {
               {c.verified === undefined || c.verified === null ? (
                 <span className="text-muted-foreground">{t("vms.cvm.verifiedUnknown")}</span>
               ) : (
-                <StatusChip tone={c.verified ? "success" : "danger"}>
+                <StatusChip
+                  tone={c.verified ? "success" : "danger"}
+                  hint={!c.verified && stateHint("cvm.verifiedNo")}
+                >
                   {t(c.verified ? "vms.cvm.verifiedYes" : "vms.cvm.verifiedNo")}
                 </StatusChip>
               )}

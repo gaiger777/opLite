@@ -54,6 +54,7 @@ import { bridgeName } from "@/networks/NetworksPage";
 import { isOverlay, isProvider, useRouters } from "@/routing/routing";
 import { isSdnNetwork, splitList } from "@/sdn/ips";
 import { emptySubnetRow, subnetErrors, toSubnet } from "@/sdn/subnets";
+import { stateHint } from "@/stateHints/stateHint";
 import { trackTask } from "@/tasks/tasks";
 import { validName } from "@/vms/form";
 
@@ -984,7 +985,17 @@ function ProgressStep({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <StatusChip tone={PHASE_TONE[phase]} busy={running}>
+        <StatusChip
+          tone={PHASE_TONE[phase]}
+          busy={running}
+          hint={
+            phase === "paused"
+              ? stateHint("migrate.networkPaused")
+              : phase === "failed"
+                ? stateHint("migrate.networkFailed")
+                : phase === "moved" && stateHint("migrate.networkMoved")
+          }
+        >
           {t(`migration.phase.${phase}`)}
         </StatusChip>
         <span>{t("migration.progress", { moved, total })}</span>

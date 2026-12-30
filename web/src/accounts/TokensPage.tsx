@@ -31,6 +31,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { useCreateParam } from "@/lib/createParam";
 import { uuidTime } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 
 // 만들기 빠른 카드(만들기 개편 CX-5) — 작성기 조각과 문구는 처음 펼칠 때 받는다.
 const QuickToken = lazy(() => import("@/accounts/create/load").then((m) => m.quickToken()));
@@ -107,19 +108,23 @@ export function TokensPage() {
       cell: (token) => (
         <span className="inline-flex flex-wrap items-center gap-1.5">
           {token.expires_at === undefined ? (
-            <StatusChip tone="warning" title={t("tokens.neverHint")}>
+            <StatusChip tone="warning" hint={t("tokens.neverHint")}>
               {t("tokens.neverChip")}
             </StatusChip>
           ) : (
             <Stamp time={new Date(token.expires_at * 1000)} />
           )}
           {token.rotation?.revoked_at ? (
-            <StatusChip tone="danger">{t("tokens.revoked")}</StatusChip>
+            <StatusChip tone="danger" hint={stateHint("tokens.revoked")}>
+              {t("tokens.revoked")}
+            </StatusChip>
           ) : token.rotation?.rotated_to ? (
-            <StatusChip tone="neutral">{t("tokens.rotated")}</StatusChip>
+            <StatusChip tone="neutral" hint={stateHint("tokens.rotated")}>
+              {t("tokens.rotated")}
+            </StatusChip>
           ) : (
             token.rotation && (
-              <StatusChip tone="info" title={t("tokens.rotatingHint")}>
+              <StatusChip tone="info" hint={t("tokens.rotatingHint")}>
                 {t("tokens.rotating")}
               </StatusChip>
             )

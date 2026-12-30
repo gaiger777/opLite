@@ -1,9 +1,11 @@
 import { useTranslation } from "react-i18next";
 
 import { type BackupStore, gcPurpose } from "@/backupStores/stores";
+import { HintText } from "@/components/Hint";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Stamp } from "@/components/Stamp";
 import { formatBytes } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 
 const PHASE_TONE: Record<BackupStore["status"]["phase"], StatusTone> = {
   initializing: "info",
@@ -17,7 +19,11 @@ export function StorePhase({ store }: { store: BackupStore }) {
   const { phase, error } = store.status;
   return (
     <span className="flex flex-col items-start gap-0.5">
-      <StatusChip tone={PHASE_TONE[phase]} busy={phase === "initializing"}>
+      <StatusChip
+        tone={PHASE_TONE[phase]}
+        busy={phase === "initializing"}
+        hint={phase !== "ready" && stateHint(`store.${phase}`)}
+      >
         {t(`backupStores.phase.${phase}`)}
       </StatusChip>
       {error && (
@@ -34,12 +40,21 @@ export function LastVerify({ store }: { store: BackupStore }) {
   const { t } = useTranslation();
   const last = store.status.last_verify;
   if (!last) {
-    return <span className="text-muted-foreground">{t("backupStores.never")}</span>;
+    return (
+      <HintText
+        hint={stateHint(store.spec.verify ? "store.verifyScheduled" : "store.verifyUnscheduled")}
+      >
+        {t("backupStores.never")}
+      </HintText>
+    );
   }
   const failed = last.bad > 0 || !!last.error;
   return (
     <span className="flex flex-col items-start gap-0.5">
-      <StatusChip tone={failed ? "danger" : "success"}>
+      <StatusChip
+        tone={failed ? "danger" : "success"}
+        hint={failed && stateHint("store.verifyFailed")}
+      >
         {failed ? t("backupStores.verifyFailed", { count: last.bad }) : t("backupStores.verifyOk")}
       </StatusChip>
       <span className="text-xs text-muted-foreground">{stamp(last.finished_at)}</span>
@@ -67,7 +82,7 @@ export function LastGc({ store }: { store: BackupStore }) {
   }
   const last = store.status.last_gc;
   if (!last) {
-    return <span className="text-muted-foreground">{t("backupStores.never")}</span>;
+    return <HintText hint={stateHint("store.gcNever")}>{t("backupStores.never")}</HintText>;
   }
   return (
     <span className="flex flex-col items-start gap-0.5">

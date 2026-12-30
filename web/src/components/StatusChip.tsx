@@ -2,6 +2,8 @@ import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { Hint, HINT_TEXT } from "@/components/Hint";
+
 /** 상태의 뜻. 색은 `index.css`의 상태 토큰(`--{tone}`·`-soft`·`-fg`)으로만 쓴다. */
 export type StatusTone = "success" | "warning" | "danger" | "info" | "neutral";
 
@@ -46,22 +48,25 @@ export function useChanged(value: string): boolean {
  * 상태 칩: 색 + 점(또는 아이콘) + 글. 색만으로 뜻을 전하지 않도록 글은 늘 있다(설계 §5.3).
  * `busy`는 바뀌는 중(시작·옮기기 …)인 상태이고 점이 깜박인다(움직임 줄이기면 멈춤).
  * watch로 상태(색·글)가 바뀌면 잠깐 `data-changed`로 강조한다(움직임 줄이기면 꺼짐).
+ * `hint`는 이 상태인 까닭과 할 일이다: 있으면 점선 밑줄을 긋고 올리거나 초점을 두면 보인다. 단추·링크 안의 칩에는 쓰지 않는다.
  */
 export function StatusChip({
   tone,
   icon: Icon,
   busy = false,
+  hint,
   className,
   children,
   ...props
 }: React.ComponentProps<"span"> & {
   tone: StatusTone;
+  hint?: ReactNode;
   /** 점 대신 보일 아이콘 */
   icon?: LucideIcon;
   busy?: boolean;
 }) {
   const changed = useChanged(`${tone}|${typeof children === "string" ? children : ""}`);
-  return (
+  const chip = (about?: React.ComponentProps<"span">) => (
     <span
       data-slot="status-chip"
       data-tone={tone}
@@ -69,8 +74,10 @@ export function StatusChip({
       className={cn(
         "inline-flex h-5 w-fit shrink-0 items-center gap-1.5 rounded-full px-2 text-xs font-medium whitespace-nowrap",
         CHIP[tone],
+        about && "cursor-help outline-none focus-visible:ring-2 focus-visible:ring-ring",
         className,
       )}
+      {...about}
       {...props}
     >
       {Icon ? (
@@ -81,9 +88,10 @@ export function StatusChip({
           className={cn("size-1.5 shrink-0 rounded-full", DOT[tone], busy && "animate-pulse")}
         />
       )}
-      {children}
+      {about ? <span className={HINT_TEXT}>{children}</span> : children}
     </span>
   );
+  return hint ? <Hint hint={hint}>{chip}</Hint> : chip();
 }
 
 /**

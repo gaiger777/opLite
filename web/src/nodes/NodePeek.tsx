@@ -8,6 +8,7 @@ import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { formatCapacity } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 노드 미리 보기(설계 §5.3): 상태·주소·버전·CPU·메모리·VM 수와 열기 */
 export function NodePeek({ node, vms }: { node: Node; vms?: number }) {
@@ -21,11 +22,16 @@ export function NodePeek({ node, vms }: { node: Node; vms?: number }) {
         </div>
         <SheetDescription asChild>
           <div className="flex flex-wrap gap-1">
-            <StatusChip tone={node.status.online ? "success" : "danger"}>
+            <StatusChip
+              tone={node.status.online ? "success" : "danger"}
+              hint={!node.status.online && stateHint("node.offline")}
+            >
               {t(node.status.online ? "dashboard.nodeOnline" : "dashboard.nodeOffline")}
             </StatusChip>
             {node.spec.maintenance && (
-              <StatusChip tone="warning">{t("dashboard.maintenance")}</StatusChip>
+              <StatusChip tone="warning" hint={stateHint("node.maintenance")}>
+                {t("dashboard.maintenance")}
+              </StatusChip>
             )}
           </div>
         </SheetDescription>

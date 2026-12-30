@@ -28,6 +28,7 @@ import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { markAlertsSeen } from "@/layout/badges";
 import { usePageViews } from "@/layout/pageViews";
+import { stateHint } from "@/stateHints/stateHint";
 import { alertHref } from "@/tasks/target";
 
 /** 보낸 알림 표가 주소에 두는 거름 키 */
@@ -248,7 +249,9 @@ function NotificationHistory() {
         <StatusChip tone="success">{t("alerts.history.sent")}</StatusChip>
       ) : (
         <>
-          <StatusChip tone="danger">{t("alerts.history.failed")}</StatusChip>
+          <StatusChip tone="danger" hint={stateHint("alerts.sendFailed")}>
+            {t("alerts.history.failed")}
+          </StatusChip>
           {r.error && (
             <span className="block text-xs break-words whitespace-normal text-muted-foreground">
               {r.error}

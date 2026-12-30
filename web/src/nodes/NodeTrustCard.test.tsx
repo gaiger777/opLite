@@ -64,7 +64,8 @@ it("parses and checks PCR lists like the server", () => {
 it("shows the verdict, reason, approval and the node's integrity facts", async () => {
   open(UNTRUSTED);
   const card = await screen.findByRole("region", { name: "Host trust" });
-  expect(await within(card).findByText("Untrusted")).toHaveAttribute("data-slot", "status-chip");
+  const chip = (await within(card).findByText("Untrusted")).closest("[data-slot=status-chip]");
+  await waitFor(() => expect(chip).toHaveAccessibleDescription(/approve/i));
   expect(within(card).getByText("PCR changed: 4")).toBeInTheDocument();
   expect(within(card).getByText("01234567…89abcdef")).toHaveAttribute("title", FP);
   expect(within(card).getByText("by root")).toBeInTheDocument();

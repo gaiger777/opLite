@@ -26,6 +26,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useClusterFeature } from "@/flows/feature";
+import { stateHint } from "@/stateHints/stateHint";
 import {
   deviceName,
   findDevice,
@@ -137,7 +138,10 @@ export default function VmUsbSection({ vm }: { vm: Vm }) {
                     {u.vendor_id}:{u.product_id}
                   </TableCell>
                   <TableCell>
-                    <StatusChip tone={TONES[state] ?? "neutral"}>
+                    <StatusChip
+                      tone={TONES[state] ?? "neutral"}
+                      hint={state !== "connected" && !status?.reason && stateHint(`usb.${state}`)}
+                    >
                       {t(`usb.states.${state}`)}
                     </StatusChip>
                     {status?.reason && (

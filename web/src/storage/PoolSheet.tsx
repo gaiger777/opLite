@@ -90,7 +90,7 @@ export function PoolSheet({
   const tabs = POOL_TABS.filter((id) => id !== "permissions" || delegates);
   const current: PoolTab = tabs.find((id) => id === tab) ?? "overview";
   const list = poolNodes(pool, nodes.data ?? []);
-  const { health, ready, total } = poolHealth(list);
+  const { total } = poolHealth(list);
   const kindStrings = usePoolKindStrings();
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
@@ -103,7 +103,7 @@ export function PoolSheet({
                 resource={{ kind: "storage-pool", id: pool.id, name: pool.name }}
                 shortcut={false}
               />
-              {nodes.isSuccess && <PoolHealthChip health={health} ready={ready} total={total} />}
+              {nodes.isSuccess && <PoolHealthChip nodes={list} />}
             </div>
             <SheetDescription asChild>
               <div>

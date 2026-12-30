@@ -28,6 +28,7 @@ import { useMoves } from "@/fleet/MovesPage";
 import { NodeTiles, TileLegend } from "@/fleet/NodeTiles";
 import { formatBytes, formatMib, formatRelative } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
+import { stateHint } from "@/stateHints/stateHint";
 
 export const FLEET_KEY = ["fleet"] as const;
 
@@ -171,7 +172,10 @@ export function FreshChip({ cluster }: { cluster: Pick<FleetCluster, "state" | "
       ? formatRelative(new Date(cluster.fetched_at), now, i18n.language)
       : null;
   return (
-    <StatusChip tone={FRESH_TONE[cluster.state]}>
+    <StatusChip
+      tone={FRESH_TONE[cluster.state]}
+      hint={cluster.state !== "fresh" && stateHint(`fleet.${cluster.state}`)}
+    >
       {t(`fleet.fresh.${cluster.state}`)}
       {age && <span className="font-normal"> · {age}</span>}
     </StatusChip>

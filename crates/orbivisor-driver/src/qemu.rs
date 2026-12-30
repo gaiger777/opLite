@@ -1040,11 +1040,6 @@ impl QemuHypervisor {
             .as_ref()
             .map(|p| p.emulator.clone())
             .or_else(crate::affinity::unpinned_child);
-        // 공유 폴더(계획 194 2부): virtiofsd를 먼저 띄워 이은 연결을 넘긴다. QEMU를 띄우지 못하면 kill_and_cleanup이 끝낸다.
-        for (i, share) in vm.shares.iter().enumerate() {
-            let socket = crate::virtiofs::start(vm.id, i, share, child_cpus.as_ref()).await?;
-            opened.keep_share(socket);
-        }
         // 직렬 콘솔 기록(계획 138-2): 보드에 PL011이 늘 있는 virt VM만. 지난 실행은 `serial.log.1`로 남긴다. 암호화 VM·기밀
         // VM은 콘솔 글이 노드 디스크에 평문으로 남지 않게 기록하지 않고, 전에 남은 기록도 지운다.
         let state = self.state_dir(vm.id);
@@ -1073,6 +1068,13 @@ impl QemuHypervisor {
         } else {
             None
         };
+        // 공유 폴더(계획 194 2부): virtiofsd를 먼저 띄워 이은 연결을 넘긴다. QEMU를 띄우지 못하면 kill_and_cleanup이 끝낸다.
+        let label = mcs.and_then(|c| self.config.mcs.process(c));
+        for (i, share) in vm.shares.iter().enumerate() {
+            let cpus = child_cpus.as_ref();
+            let socket = crate::virtiofs::start(vm.id, i, share, cpus, label.as_deref()).await?;
+            opened.keep_share(socket);
+        }
         let mut fds = opened.passed_fds();
         fds.secrets = secrets.as_ref();
         // 기밀 VM은 능력 읽기가 찾은 노드 쪽 값(펌웨어·C 비트)으로, 강한 격리 컨테이너는 방금 확인한 커널로 켠다.

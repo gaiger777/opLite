@@ -40,8 +40,22 @@ import {
   useMirrors,
 } from "@/sdn/mirrors/api";
 import { PORT_MIRROR_FEATURE } from "@/sdn/mirrors/vm";
+import { stateHint } from "@/stateHints/stateHint";
 
 const TONE = { active: "success", idle: "neutral", failed: "danger", expired: "neutral" } as const;
+
+const HINT = {
+  active: null,
+  idle: "net.mirrorIdle",
+  failed: "net.mirrorFailed",
+  expired: "net.mirrorExpired",
+} as const;
+
+/** 복사하지 않는 까닭 */
+function mirrorHint(state: keyof typeof HINT) {
+  const key = HINT[state];
+  return key && stateHint(key);
+}
 
 /** 원본·대상의 보일 글 */
 function useMirrorText() {
@@ -111,7 +125,7 @@ export function PortMirrorsPage() {
       value: mirrorState,
       cell: (m) => (
         <div className="flex max-w-72 flex-col items-start gap-1 whitespace-normal">
-          <StatusChip tone={TONE[mirrorState(m)]}>
+          <StatusChip tone={TONE[mirrorState(m)]} hint={mirrorHint(mirrorState(m))}>
             {t(`mirrors.state.${mirrorState(m)}`)}
           </StatusChip>
           {!m.expired &&

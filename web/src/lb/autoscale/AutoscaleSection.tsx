@@ -23,6 +23,7 @@ import { eventText } from "@/lb/autoscale/autoscale";
 import { AutoscaleDialog } from "@/lb/autoscale/AutoscaleDialog";
 import { type LoadBalancer, refreshLbs } from "@/lb/lb";
 import { formatStamp } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 
 const PHASE_TONE: Record<string, StatusTone> = {
   "in-service": "success",
@@ -132,7 +133,10 @@ function AutoscaleState({ lb }: { lb: LoadBalancer }) {
       <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
         <dt className="text-muted-foreground">{t("lbAutoscale.state")}</dt>
         <dd>
-          <StatusChip tone={cfg.enabled ? "success" : "neutral"}>
+          <StatusChip
+            tone={cfg.enabled ? "success" : "neutral"}
+            hint={!cfg.enabled && stateHint("lb.autoscalePaused")}
+          >
             {t(cfg.enabled ? "lbAutoscale.on" : "lbAutoscale.paused")}
           </StatusChip>
         </dd>

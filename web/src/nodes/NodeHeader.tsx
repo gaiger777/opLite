@@ -21,6 +21,7 @@ import { ThisNode } from "@/nodes/ThisNode";
 import { usePermissions } from "@/auth/usePermissions";
 import { NodeSdnCell } from "@/sdn/chips";
 import { strayNodes, useSdn } from "@/sdn/sdn";
+import { stateHint } from "@/stateHints/stateHint";
 
 // 대기 띠(계획 93-7)는 전원 단계가 있는 노드에서만 받는 조각이다(문구와 함께)
 const StandbyBand = lazy(() =>
@@ -58,15 +59,24 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
         pin={{ kind: "node", id: node.id, name: node.name }}
         status={
           <>
-            <StatusChip tone={node.status.online ? "success" : "danger"}>
+            <StatusChip
+              tone={node.status.online ? "success" : "danger"}
+              hint={!node.status.online && !isFrozen(node) && stateHint("node.offline")}
+            >
               {t(node.status.online ? "dashboard.nodeOnline" : "dashboard.nodeOffline")}
             </StatusChip>
             {node.spec.maintenance && (
-              <StatusChip tone="warning">{t("dashboard.maintenance")}</StatusChip>
+              <StatusChip tone="warning" hint={stateHint("node.maintenance")}>
+                {t("dashboard.maintenance")}
+              </StatusChip>
             )}
             <PhaseChip phase={power?.phase} />
             {witness && <StatusChip tone="neutral">{t("dashboard.witness")}</StatusChip>}
-            {isFrozen(node) && <StatusChip tone="info">{t("nodes.frozen")}</StatusChip>}
+            {isFrozen(node) && (
+              <StatusChip tone="info" hint={stateHint("node.frozen")}>
+                {t("nodes.frozen")}
+              </StatusChip>
+            )}
             <LockdownChip node={node} />
             {node.id === cluster.data?.node && <ThisNode />}
           </>
@@ -167,14 +177,14 @@ export function LockdownChip({ node }: { node: Node }) {
   }
   if (l.error) {
     return (
-      <StatusChip tone="danger" title={l.error}>
+      <StatusChip tone="danger" hint={stateHint("node.lockdownError", { error: l.error })}>
         {t("nodes.lockdown.error")}
       </StatusChip>
     );
   }
   if (l.overridden) {
     return (
-      <StatusChip tone="warning" title={t("nodes.lockdown.releasedTitle")}>
+      <StatusChip tone="warning" hint={t("nodes.lockdown.releasedTitle")}>
         {t("nodes.lockdown.released")}
       </StatusChip>
     );

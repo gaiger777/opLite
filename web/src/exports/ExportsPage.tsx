@@ -27,6 +27,7 @@ import {
 } from "@/exports/exports";
 import { codeMessage, errorMessage } from "@/i18n/errors";
 import { formatBytes, uuidTime } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 import { trackTask } from "@/tasks/tasks";
 
 // 내보내기 빠른 카드(만들기 개편 CX-9)는 처음 열 때 받는다.
@@ -121,7 +122,15 @@ export function ExportsPage() {
       cell: (exp) => (
         <span className="flex flex-col items-start gap-0.5">
           <ChipSlot labels={phases}>
-            <StatusChip tone={TONE[exp.status.phase]} busy={exp.status.phase === "writing"}>
+            <StatusChip
+              tone={TONE[exp.status.phase]}
+              busy={exp.status.phase === "writing"}
+              hint={
+                exp.status.phase === "failed"
+                  ? stateHint("export.failed")
+                  : exp.status.phase === "pending" && stateHint("export.pending")
+              }
+            >
               {t(`vmExports.phase.${exp.status.phase}`)}
             </StatusChip>
           </ChipSlot>

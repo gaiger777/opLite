@@ -34,6 +34,7 @@ import {
   useNodeTrust,
   VERDICT_TONE,
 } from "@/nodes/trust";
+import { stateHint } from "@/stateHints/stateHint";
 import { containerReason } from "@/vms/container";
 
 type Security = components["schemas"]["NodeSecurity"];
@@ -127,7 +128,10 @@ export function NodeTrustCard({ node }: { node: Node }) {
         ) : (
           <>
             <p className="flex min-w-0 flex-wrap items-center gap-2 text-[13px]">
-              <StatusChip tone={VERDICT_TONE[view.verdict]}>
+              <StatusChip
+                tone={VERDICT_TONE[view.verdict]}
+                hint={view.verdict !== "trusted" && stateHint(`trust.${view.verdict}`)}
+              >
                 {n(`verdict.${view.verdict}`)}
               </StatusChip>
               {view.reason && (

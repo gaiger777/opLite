@@ -13,23 +13,32 @@ import { type ApplySet, appliedAtMs, kindCounts, useApplySets } from "@/declarat
 import { Diagram } from "@/help/Diagram";
 import { kindName } from "@/history/describe";
 import { formatTime } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 묶음의 비교 칩: 마지막 오류 > 다른 리소스 수 > 같음(아직 견주지 않았으면 그것) */
 export function DriftChip({ set }: { set: ApplySet }) {
   const { t } = useTranslation();
   const drift = set.status.drift?.items ?? [];
   if (set.status.last_error) {
-    return <StatusChip tone="danger">{t("declarative.sets.failed")}</StatusChip>;
+    return (
+      <StatusChip tone="danger" hint={stateHint("apply.failed", { error: set.status.last_error })}>
+        {t("declarative.sets.failed")}
+      </StatusChip>
+    );
   }
   if (drift.length > 0) {
     return (
-      <StatusChip tone="warning">
+      <StatusChip tone="warning" hint={stateHint("apply.drifted")}>
         {t("declarative.sets.drifted", { count: drift.length })}
       </StatusChip>
     );
   }
   if (!set.status.drift) {
-    return <StatusChip tone="neutral">{t("declarative.sets.unchecked")}</StatusChip>;
+    return (
+      <StatusChip tone="neutral" hint={stateHint("apply.unchecked")}>
+        {t("declarative.sets.unchecked")}
+      </StatusChip>
+    );
   }
   return <StatusChip tone="success">{t("declarative.sets.inSync")}</StatusChip>;
 }
@@ -59,7 +68,12 @@ export function LastApplied({ set }: { set: ApplySet }) {
         })}
       </span>
       {set.status.last_error ? (
-        <StatusChip tone="danger">{t("declarative.sets.applyFailed")}</StatusChip>
+        <StatusChip
+          tone="danger"
+          hint={stateHint("apply.failed", { error: set.status.last_error })}
+        >
+          {t("declarative.sets.applyFailed")}
+        </StatusChip>
       ) : (
         <StatusChip tone="success">{t("declarative.sets.applyOk")}</StatusChip>
       )}

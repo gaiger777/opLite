@@ -30,6 +30,7 @@ import {
   type PduView,
   VENDORS,
 } from "@/settings/pdu";
+import { stateHint } from "@/stateHints/stateHint";
 
 export function PduSection() {
   const api = useApi();
@@ -94,10 +95,18 @@ export function PduSection() {
                     tone={
                       reachable === true ? "success" : reachable === false ? "danger" : "neutral"
                     }
+                    hint={
+                      reachable !== true &&
+                      stateHint(reachable === false ? "settings.pduFailed" : "settings.pduWaiting")
+                    }
                   >
                     {p(reachable === true ? "read" : reachable === false ? "failed" : "waiting")}
                   </StatusChip>
-                  {isLegacy(pdu) && <StatusChip tone="warning">{p("legacy")}</StatusChip>}
+                  {isLegacy(pdu) && (
+                    <StatusChip tone="warning" hint={stateHint("settings.pduLegacy")}>
+                      {p("legacy")}
+                    </StatusChip>
+                  )}
                   {pdu.spec.control && <StatusChip tone="info">{p("controlOn")}</StatusChip>}
                 </div>
                 <span className="text-xs text-muted-foreground">

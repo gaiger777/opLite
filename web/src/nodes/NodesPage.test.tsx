@@ -1471,7 +1471,9 @@ it("shows a host trust chip per node unless host trust is off", async () => {
   const a = within(table).getByText("node-a").closest("tr")!;
   expect(within(a).getByText("Trusted")).toHaveAttribute("data-slot", "status-chip");
   const b = within(table).getByText("node-b").closest("tr")!;
-  expect(within(b).getByText("Untrusted")).toHaveAttribute("title", "PCR changed: 4");
+  expect(
+    within(b).getByText("Untrusted").closest("[data-slot=status-chip]"),
+  ).toHaveAccessibleDescription(/^PCR changed: 4/);
   unmount();
   mode = "off";
   renderPage(<NodesPage />);

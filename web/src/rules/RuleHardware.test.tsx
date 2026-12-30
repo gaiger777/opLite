@@ -116,7 +116,7 @@ it("shows memory, sensor and link fields on the cards", async () => {
   );
   expect(await within(dialog).findByLabelText("Ports to watch")).toBeInTheDocument();
   // 링크 끊김 카드: "속도가 낮아져도"(묶음 안)
-  await user.click(within(dialog).getByRole("button", { name: "Add condition" }));
+  await user.click(within(dialog).getByRole("button", { name: "And condition" }));
   const link = await within(dialog).findByRole("group", { name: /^Condition 1: / });
   await user.click(within(link).getByRole("checkbox", { name: "Also when slower" }));
   expect(within(dialog).getByText(/goes down or slows down/)).toBeInTheDocument();
@@ -131,7 +131,7 @@ it("dims the hardware group until every node is upgraded", async () => {
   const user = userEvent.setup();
   const dialog = await openCreate(user);
   await waitFor(() =>
-    expect(within(dialog).getByRole("button", { name: "Add condition" })).toBeEnabled(),
+    expect(within(dialog).getByRole("button", { name: "And condition" })).toBeEnabled(),
   );
   const group = within(dialog).getByRole("group", { name: "Hardware" });
   const temperature = within(group).getByRole("option", { name: /^Temperature/ });
@@ -141,7 +141,7 @@ it("dims the hardware group until every node is upgraded", async () => {
   await user.click(temperature);
   expect(within(dialog).queryByRole("group", { name: /^Condition 1/ })).toBeNull();
   // 빌더 카드의 종류 고르기도 같은 묶음이 흐리다(지표 temp_max도)
-  await user.click(within(dialog).getByRole("button", { name: "Add condition" }));
+  await user.click(within(dialog).getByRole("button", { name: "And condition" }));
   const card = await within(dialog).findByRole("group", { name: "Condition 2: Node metric" });
   expect(
     optgroup(within(card).getByLabelText("Condition 2: Node metric Condition type"), "Hardware")
@@ -155,7 +155,7 @@ it("dims leaves that would mix evaluation places", async () => {
   setup();
   const user = userEvent.setup();
   const dialog = await openCreate(user);
-  const add = within(dialog).getByRole("button", { name: "Add condition" });
+  const add = within(dialog).getByRole("button", { name: "And condition" });
   await waitFor(() => expect(add).toBeEnabled());
   await user.click(add);
   const second = await within(dialog).findByRole("group", { name: "Condition 2: Node metric" });

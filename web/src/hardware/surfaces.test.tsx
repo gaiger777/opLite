@@ -1,6 +1,7 @@
 // 계획 82-6 하드웨어의 다른 자리: 모델(경보 식·이름·값 글·PSU), 대시보드 칩, 지도 카드의 작은 표·화면 읽기 이름, 물리 관계 포트의
 // 초당 오류·"속도 낮아짐"(노드가 기억한 속도 — 인터페이스 대화상자와 사슬도).
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 import type { Node } from "@/api/types";
 import { layoutCluster } from "@/clusterMap/layout";
@@ -59,13 +60,14 @@ it("maps parts to alert expressions and safe rule names", () => {
   expect(psuState(BAD.components!, "lost").lost).toBe(true);
 });
 
-it("shows a hardware chip on node cards only from warning", () => {
-  const { rerender } = render(<HardwareChip hw={BAD} />);
+it("shows a hardware chip on node cards only from warning", async () => {
+  const { rerender } = render(<HardwareChip hw={BAD} />, { wrapper: TooltipProvider });
   const chip = screen.getByText("Hardware Critical");
   expect(chip.closest("[data-slot=status-chip]")).toHaveAttribute("data-tone", "danger");
-  expect(chip.closest("[data-slot=status-chip]")).toHaveAttribute(
-    "title",
-    "Hardware problems: PSU2, Fan3, Fan4 +1 more",
+  await waitFor(() =>
+    expect(chip.closest("[data-slot=status-chip]")).toHaveAccessibleDescription(
+      /PSU2, Fan3, Fan4 \+1 more/,
+    ),
   );
   rerender(<HardwareChip hw={{ ...BAD, overall: "ok" }} />);
   expect(screen.queryByText(/Hardware/)).toBeNull();
@@ -130,6 +132,7 @@ it("shows per-second port errors and the speed drop in the port table", async ()
       samples={[{ name: "eno2", rx_bps: 1024, tx_bps: 0, rx_errors: 4, tx_errors: 1 }]}
       known={new Map([["eno2", 25000]])}
     />,
+    { wrapper: TooltipProvider },
   );
   const ports = screen.getByRole("table", { name: "Ports" });
   const row = within(ports).getByRole("row", { name: /^eno2/ });

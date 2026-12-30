@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { nowSecs, useZoned } from "@/backups/BackupGuard";
 import { RecoveryCheckSheet } from "@/backups/recovery/RecoveryCheckSheet";
+import { checkHint } from "@/backups/recovery/checkHint";
 import {
   CHECK_TONE,
   elapsedSecs,
@@ -58,7 +59,11 @@ export function RecoveryChecksTab() {
       header: t("common.state"),
       value: (c) => c.status.state,
       cell: (c) => (
-        <StatusChip tone={CHECK_TONE[c.status.state]} busy={isActive(c.status.state)}>
+        <StatusChip
+          tone={CHECK_TONE[c.status.state]}
+          busy={isActive(c.status.state)}
+          hint={checkHint(c.status.state)}
+        >
           {t(`recoveryChecks.state.${c.status.state}`)}
         </StatusChip>
       ),

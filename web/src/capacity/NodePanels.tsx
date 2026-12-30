@@ -10,6 +10,7 @@ import { useHaReadiness, useStepPreview } from "@/capacity/api";
 import { drainBlockedReason, HiddenVms, SimError, StrandedReason } from "@/capacity/parts";
 import { LEVEL_TONE, strandedCount } from "@/capacity/ReadinessChip";
 import { StatusChip } from "@/components/StatusChip";
+import { stateHint } from "@/stateHints/stateHint";
 
 const hidden = (error: unknown) =>
   error instanceof ApiError && (error.status === 403 || error.status === 409);
@@ -50,7 +51,14 @@ export function NodeFailurePanel({ node }: { node: Node }) {
           {t("capacityPlan.node.title")}
         </h2>
         {row && (
-          <StatusChip tone={LEVEL_TONE[row.level]}>
+          <StatusChip
+            tone={LEVEL_TONE[row.level]}
+            hint={
+              row.level === "degraded"
+                ? stateHint("capacity.haDegraded")
+                : row.level === "insufficient" && stateHint("capacity.haInsufficient")
+            }
+          >
             {t(`capacityPlan.ha.level.${row.level}`)}
           </StatusChip>
         )}

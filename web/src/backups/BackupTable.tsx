@@ -41,6 +41,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ConsistencyBadge } from "@/components/ConsistencyBadge";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
+import { HintText } from "@/components/Hint";
 import { ListPending } from "@/components/ListPending";
 import { StatusChip } from "@/components/StatusChip";
 import { type Column, DataTable, type Filter } from "@/components/data-table/DataTable";
@@ -61,6 +62,7 @@ import { fileRestoreAction, filesHref } from "@/fileRestore/availability";
 import { codeMessage, errorMessage } from "@/i18n/errors";
 import { useOpenParam } from "@/lib/createParam";
 import { formatBytes, formatTime } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 import { trackTask } from "@/tasks/tasks";
 import { validName } from "@/vms/form";
 
@@ -113,35 +115,57 @@ function ReplicaBadge({ replica }: { replica: Replica }) {
   );
 }
 
+/** 검증하지 않은 까닭: 준비 안 된 백업, 저장소에 검증 일정이 없음, 첫 일정이 아직 안 옴(저장소를 볼 수 없으면 할 일만) */
+function neverVerified(backup: Backup, stores: readonly BackupStore[] | undefined) {
+  if (backup.status.phase !== "ready") {
+    return stateHint("backup.verifyNotReady");
+  }
+  const store = stores?.find((s) => s.name === backup.spec.store);
+  return store
+    ? stateHint(store.spec.verify ? "backup.verifyScheduled" : "backup.verifyUnscheduled", {
+        store: store.name,
+      })
+    : stateHint("backup.verifyNever");
+}
+
 /**
- * 검증 배지(계획 68 §14 웹): 확인됨·실패(깨진 청크 수)·안 함. 시각과 오류는 툴팁과 화면 읽기용 글에 둔다. 풀 백업은
- * 검증하지 않으므로 "—"다.
+ * 검증 배지(계획 68 §14 웹): 확인됨·실패(깨진 청크 수)·안 함. 시각과 오류, 검증하지 않은 까닭은 툴팁에 둔다. 풀 백업은 검증하지
+ * 않으므로 "—"다.
  */
 export function VerifyBadge({ backup }: { backup: Backup }) {
   const { t } = useTranslation();
+  const stores = useBackupStores();
   const state = verifyBadge(backup);
   if (state === "none") {
-    return <>—</>;
+    return <HintText hint={stateHint("backup.verifyPool")}>—</HintText>;
   }
   const verify = backup.status.verify;
-  const title = verify
-    ? t("backups.verify.at", { at: formatUtc(verify.at) }) +
-      (verify.error ? `. ${verify.error}` : "")
-    : t("backups.verify.neverHint");
+  const at =
+    verify &&
+    t("backups.verify.at", { at: formatUtc(verify.at) }) +
+      (verify.error ? `. ${verify.error}` : "");
   const label =
     state === "failed"
       ? t("backups.verify.failed", { count: verify?.bad_chunks ?? 0 })
       : t(`backups.verify.${state}`);
   return (
-    <span title={title}>
-      <StatusChip
-        tone={state === "ok" ? "success" : state === "failed" ? "danger" : "neutral"}
-        icon={state === "ok" ? CircleCheck : state === "failed" ? CircleAlert : CircleDashed}
-      >
-        {label}
-      </StatusChip>
-      <span className="sr-only">{title}</span>
-    </span>
+    <StatusChip
+      tone={state === "ok" ? "success" : state === "failed" ? "danger" : "neutral"}
+      icon={state === "ok" ? CircleCheck : state === "failed" ? CircleAlert : CircleDashed}
+      hint={
+        state === "never" ? (
+          neverVerified(backup, stores.data)
+        ) : state === "failed" ? (
+          <>
+            {at} {stateHint("backup.verifyFailed")}
+          </>
+        ) : (
+          at
+        )
+      }
+    >
+      {label}
+    </StatusChip>
   );
 }
 
@@ -360,7 +384,11 @@ export function BackupTable({
         const { phase, error } = rowInfo(backup);
         return (
           <>
-            <StatusChip tone={PHASE_TONE[phase]} busy={phase !== "ready" && phase !== "failed"}>
+            <StatusChip
+              tone={PHASE_TONE[phase]}
+              busy={phase !== "ready" && phase !== "failed"}
+              hint={phase === "failed" && stateHint("backup.failed")}
+            >
               {t(`backups.phase.${phase}`)}
             </StatusChip>
             {error && (

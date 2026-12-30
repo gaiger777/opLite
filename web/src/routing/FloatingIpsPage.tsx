@@ -32,6 +32,7 @@ import {
 import { sdnReady, useSdn } from "@/sdn/sdn";
 import { NicSelect, targetOf, useNicChoices } from "@/routing/fipNics";
 import { Rehearse } from "@/rehearsal/lazy";
+import { stateHint } from "@/stateHints/stateHint";
 
 // 만들기 빠른 카드는 늦게 받는다(작성기 조각·문구 — 만들기 개편 CX-4)
 const FipQuick = lazy(async () => {
@@ -54,7 +55,14 @@ export function FipStateChip({ state }: { state: FipState }) {
   const { t } = useTranslation();
   return (
     <span className="flex flex-col items-start gap-0.5">
-      <StatusChip tone={STATE_TONE[state.kind]}>
+      <StatusChip
+        tone={STATE_TONE[state.kind]}
+        hint={
+          state.kind === "unattached"
+            ? stateHint("net.fipUnattached")
+            : state.kind === "unrouted" && stateHint("net.fipUnrouted")
+        }
+      >
         {state.kind === "distributed" && state.node
           ? t("fip.state.distributedOn", { node: state.node })
           : t(`fip.state.${state.kind}`)}

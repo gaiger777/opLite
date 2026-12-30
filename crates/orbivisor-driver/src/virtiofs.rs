@@ -8,6 +8,7 @@
 //! Orbivisor가 만든 CephFS의 폴더는 켤 때 여기서 마운트하고, 쓰는 VM이 없으면 opld의 풀 고리가 뗀다([`hold_mounts`]).
 
 use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -53,12 +54,14 @@ fn socket(unit: &str) -> PathBuf {
 }
 
 /// VM `vm`의 `index`번째 공유 폴더의 virtiofsd를 띄우고 이은 연결을 준다. 남은 유닛은 먼저 끝낸다. `cpus`는 고정한 VM의 도우미
-/// 스레드가 도는 CPU다.
+/// 스레드가 도는 CPU다. `label`은 이 연결을 물려받을 QEMU의 SELinux 문맥(가르지 않으면 없음)이다: opld 문맥의 소켓이면 커널이 QEMU를
+/// 띄울 때 감사 기록 없이 /dev/null로 바꾼다.
 pub(crate) async fn start(
     vm: Uuid,
     index: usize,
     share: &RuntimeShare,
     cpus: Option<&CpuSet>,
+    label: Option<&str>,
 ) -> Result<OwnedFd, DriverError> {
     let unit = name(vm, index);
     stop(&unit).await;
@@ -84,19 +87,15 @@ pub(crate) async fn start(
     let path = socket(&unit);
     let connected = tokio::time::timeout(START_TIMEOUT, async {
         loop {
-            match tokio::net::UnixStream::connect(&path).await {
+            // 이 노드의 소켓이라 바로 붙거나 실패한다. vhost-user는 QEMU와 virtiofsd가 막히는 소켓으로 주고받는다.
+            match crate::selinux::with_socket_label(label, || UnixStream::connect(&path)) {
                 Ok(s) => return s,
                 Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
             }
         }
     });
     match connected.await {
-        Ok(stream) => {
-            let stream = stream.into_std()?;
-            // vhost-user는 QEMU와 virtiofsd가 막히는 소켓으로 주고받는다.
-            stream.set_nonblocking(false)?;
-            Ok(stream.into())
-        }
+        Ok(stream) => Ok(stream.into()),
         Err(_) => {
             let why = last_words(&unit).await;
             stop(&unit).await;

@@ -29,6 +29,7 @@ import {
 import { conditionLine } from "@/ha-checks/haTree";
 import { type CreateParams, useCreateParam } from "@/lib/createParam";
 import { loadRuleStrings } from "@/rules/strings";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 검사 목록의 캐시 키. HA 검사는 watch 종류가 아니어서(옛 API 노드의 404) 바꾼 뒤 다시 읽는다. */
 const CHECKS_KEY = ["ha-checks"] as const;
@@ -165,7 +166,10 @@ export function HaChecksPage() {
       // 서버는 켜짐(기본)을 쓰지 않는다.
       value: (check) => ((check.spec.enabled ?? true) ? 1 : 0),
       cell: (check) => (
-        <StatusChip tone={(check.spec.enabled ?? true) ? "success" : "neutral"}>
+        <StatusChip
+          tone={(check.spec.enabled ?? true) ? "success" : "neutral"}
+          hint={!(check.spec.enabled ?? true) && stateHint("ha.checkOff")}
+        >
           {t((check.spec.enabled ?? true) ? "haChecks.enabled" : "haChecks.disabled")}
         </StatusChip>
       ),

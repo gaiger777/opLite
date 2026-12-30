@@ -18,6 +18,9 @@ export const HOST_TRUST_FEATURE = "host-trust";
 /** 서버 `node::EXEC_WATCH` — 위트니스까지 모든 노드가 알 때만 실행 파일 감시를 켤 수 있다 */
 export const EXEC_WATCH_FEATURE = "exec-watch";
 
+/** 노드 개요의 실행 파일 감시 구획(진단이 `#exec-watch`로 연다) */
+export const EXEC_WATCH_ID = "exec-watch";
+
 /** 서버 기본 PCR(펌웨어·부트 로더·Secure Boot 정책) */
 export const DEFAULT_PCRS = [0, 1, 2, 3, 4, 5, 6, 7];
 

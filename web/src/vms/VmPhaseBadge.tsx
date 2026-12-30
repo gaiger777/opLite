@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import type { Vm } from "@/api/types";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
+import { stateHint } from "@/stateHints/stateHint";
 
 type Phase = Vm["status"]["phase"];
 
@@ -23,7 +24,17 @@ export function VmPhaseBadge({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
   const phase = vm.status.phase;
   return (
-    <StatusChip tone={PHASE_TONE[phase]} busy={BUSY.has(phase)} data-testid="vm-phase">
+    <StatusChip
+      tone={PHASE_TONE[phase]}
+      busy={BUSY.has(phase)}
+      data-testid="vm-phase"
+      hint={
+        phase === "failed" &&
+        (vm.status.last_error
+          ? stateHint("vm.failedWhy", { error: vm.status.last_error })
+          : stateHint("vm.failed"))
+      }
+    >
       {t(`vms.phase.${phase}`)}
     </StatusChip>
   );

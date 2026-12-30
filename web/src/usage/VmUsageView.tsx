@@ -20,6 +20,7 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatMib } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 import {
   exportHref,
   isMissing,
@@ -563,7 +564,11 @@ export function VmUsageView({ vmKey, period }: { vmKey: string; period: Period }
     <div className="flex flex-col gap-5" data-slot="vm-usage">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <PeriodWindow head={data} />
-        {data.open && <StatusChip tone="warning">{t("usage.open")}</StatusChip>}
+        {data.open && (
+          <StatusChip tone="warning" hint={stateHint("usage.open")}>
+            {t("usage.open")}
+          </StatusChip>
+        )}
         {data.final && <StatusChip tone="success">{t("usage.final")}</StatusChip>}
         {data.hidden_segments > 0 && (
           <span role="note" className="text-sm text-muted-foreground">

@@ -1,16 +1,24 @@
-// 계획 138-3 원인 찾기 화면: 머리(대상·증상), 점검 순서(첫 문제 펼침·상태 글자), 시간표 고르기, 전부 정상 글, 주소 없음.
+// 계획 138-3 원인 찾기 화면: 머리(대상·증상), 원인과 조치(경보·작업·점검), 점검 결과, 관련 기록 고르기, 전부 정상 글, 주소 없음.
 // 계획 138-4: "요약·원인 추정" 단추의 보이기 조건·로그가 가는 곳 알림·도우미에 건네는 질문.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import type { AlertView } from "@/alerts/alerts";
 import type { Principal } from "@/api/types";
 import { DISCLOSURE } from "@/assistant/fixtures";
 import { isLoopbackHost, staysInCluster } from "@/diagnose/AiSummary";
+import { fixSteps } from "@/diagnose/Conclusion";
 import { DiagnosePage } from "@/diagnose/DiagnosePage";
+import en from "@/diagnose/i18n/en.json";
+import ko from "@/diagnose/i18n/ko.json";
 import { alertKey, diagnoseHref } from "@/diagnose/link";
 import { assistantState, resetAssistantEntry } from "@/layout/assistantEntry";
 import { expectNoAxeViolations } from "@/test/axe";
+import { NODE } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -98,31 +106,38 @@ function mockDiagnose(body: object) {
 
 const at = { path: "/diagnose", url: diagnoseHref("vm", "vm-1") };
 
-it("shows checks with the first problem open and filters the timeline", async () => {
+it("says what is wrong, why and what to do, with the records below", async () => {
   mockLists({});
   const asked = mockDiagnose(diagnosis(PROBLEM));
   const user = userEvent.setup();
   const { container } = renderPage(<DiagnosePage />, at);
-  const checks = await screen.findByRole("region", { name: "Checks" });
+  const conclusion = await screen.findByRole("region", { name: "Cause and fix" });
   expect(asked[0]!.get("kind")).toBe("vm");
   expect(asked[0]!.get("id")).toBe("vm-1");
   expect(screen.getByText(/· Won't start ·/)).toHaveTextContent(/^VM web · Won't start/);
   expect(screen.getByRole("link", { name: "web" })).toHaveAttribute("href", "/vms/web");
-  const rows = within(checks).getAllByRole("listitem");
-  expect(rows[0]).toHaveTextContent("Problem");
-  expect(rows[0]).toHaveTextContent("Task failure reason");
-  // 첫 문제는 펼쳐져 있고 나머지는 접혀 있다
-  expect(rows[0]!.querySelector("details")).toHaveAttribute("open");
-  expect(rows[1]!.querySelector("details")).not.toHaveAttribute("open");
-  expect(rows[1]).toHaveTextContent("Unknown");
-  expect(rows[2]).toHaveTextContent("OK");
-  expect(within(rows[0]!).getByRole("link", { name: "View" })).toHaveAttribute(
+  // 문제인 점검만: 왜(원문까지), 어떻게, 고칠 화면
+  expect(conclusion).toHaveTextContent("Task failure reason");
+  expect(conclusion).toHaveTextContent("not enough memory");
+  expect(conclusion).toHaveTextContent("Fix the cause, then retry the task.");
+  expect(conclusion).not.toHaveTextContent("QEMU log");
+  expect(within(conclusion).getByRole("link", { name: "Open the page to fix it" })).toHaveAttribute(
     "href",
     "/tasks?task=t1",
   );
+  const checks = screen.getByRole("region", { name: "Checks" });
+  const rows = within(checks).getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent("Problem");
+  expect(rows[1]).toHaveTextContent("Unknown");
+  expect(rows[2]).toHaveTextContent("OK");
   expect(screen.queryByText(/found no problem/)).toBeNull();
 
-  const timeline = screen.getByRole("list", { name: "15 minutes around" });
+  const records = screen.getByText("4 related records (15 minutes around)");
+  expect(records.closest("details")).not.toHaveAttribute("open");
+  await user.click(records);
+  // 기록이 있는 갈래만, 수와 함께
+  expect(screen.queryByRole("radio", { name: /Alerts/ })).toBeNull();
+  const timeline = screen.getByRole("list", { name: "Related records" });
   const lines = within(timeline).getAllByRole("listitem");
   // 위가 이른 것
   expect(lines.map((l) => l.textContent)).toEqual([
@@ -131,17 +146,119 @@ it("shows checks with the first problem open and filters the timeline", async ()
     expect.stringContaining("password=••••"),
     expect.stringContaining("cannot start the secondary"),
   ]);
-  await user.click(screen.getByRole("radio", { name: "Logs" }));
+  await user.click(screen.getByRole("radio", { name: "Logs 2" }));
   const logs = within(timeline).getAllByRole("listitem");
   expect(logs).toHaveLength(2);
   // 어느 노드의 줄인지
   expect(logs[0]).toHaveTextContent("Log error: svc01 · orbivisord.service");
   expect(logs[1]).toHaveTextContent("Log warning: svc02 · orbivisord.service");
-  await user.click(screen.getByRole("radio", { name: "Changes" }));
+  await user.click(screen.getByRole("radio", { name: "Changes 1" }));
   expect(
-    within(screen.getByRole("list", { name: "15 minutes around" })).getAllByRole("listitem"),
+    within(screen.getByRole("list", { name: "Related records" })).getAllByRole("listitem"),
   ).toHaveLength(1);
   await expectNoAxeViolations(container);
+});
+
+const UNKNOWN_FILE: AlertView = {
+  rule: "r1",
+  rule_name: "default-node-unknown-executable",
+  severity: "warning",
+  condition: "node_unknown_executable",
+  subject: { kind: "node", id: NODE.id, name: NODE.name, node: NODE.name },
+  state: "firing",
+  since: AT,
+};
+const FIRING = {
+  id: "firing_alerts",
+  title_code: "firing_alerts",
+  state: "problem",
+  detail_code: "firing",
+  params: { count: "1", names: "default-node-unknown-executable" },
+};
+const alertDiagnosis = (alerts: AlertView[]) => ({
+  ...diagnosis(alerts.length > 0 ? [FIRING] : []),
+  target: {
+    kind: "alert",
+    id: `r1/node/${NODE.id}`,
+    name: `default-node-unknown-executable · ${NODE.name}`,
+  },
+  symptom: "general",
+  condition: "node_unknown_executable",
+  alerts,
+});
+
+it("explains a firing alert with its files, cause and steps", async () => {
+  mockLists({ node: [NODE] });
+  mockDiagnose(alertDiagnosis([UNKNOWN_FILE]));
+  const file = (path: string) => ({ path, sha256: path, first_seen: AT });
+  server.use(
+    http.get(apiUrl("/nodes/:key/trust"), () =>
+      HttpResponse.json({
+        exec_watch: {
+          state: "active",
+          entries: 9,
+          unknown: ["/a", "/b", "/b", "/c", "/d", "/e", "/f"].map(file),
+          unknown_total: 8109,
+        },
+      }),
+    ),
+  );
+  renderPage(<DiagnosePage />, at);
+  const conclusion = await screen.findByRole("region", { name: "Cause and fix" });
+  // 규칙 이름이 아니라 경보 화면과 같은 제목
+  expect(conclusion).toHaveTextContent("Unknown file ran on a node");
+  expect(
+    screen.getByRole("link", { name: `Unknown file ran on a node · ${NODE.name}` }),
+  ).toBeInTheDocument();
+  expect(
+    await within(conclusion).findByText(`8109 unapproved files ran on ${NODE.name}.`),
+  ).toBeInTheDocument();
+  const files = within(conclusion).getByRole("list", { name: "Some of the unapproved files" });
+  expect(
+    within(files)
+      .getAllByRole("listitem")
+      .map((l) => l.textContent),
+  ).toEqual(["/a", "/b", "/c", "/d", "/e"]);
+  expect(conclusion).toHaveTextContent("neither in a package signed by a trusted key");
+  expect(
+    within(conclusion).getByText(/^Approve the files you installed yourself/),
+  ).toBeInTheDocument();
+  // 울리는 경보를 점검으로 한 번 더 말하지 않는다
+  expect(conclusion).not.toHaveTextContent("Firing alerts");
+  expect(within(conclusion).getByRole("link", { name: `Fix it on ${NODE.name}` })).toHaveAttribute(
+    "href",
+    `/nodes/${NODE.name}#exec-watch`,
+  );
+});
+
+it("still gives the cause and fix of an alert that has cleared", async () => {
+  mockLists({});
+  mockDiagnose(alertDiagnosis([]));
+  renderPage(<DiagnosePage />, at);
+  const conclusion = await screen.findByRole("region", { name: "Cause and fix" });
+  expect(conclusion).toHaveTextContent("This alert has already cleared.");
+  expect(
+    within(conclusion).getByText(/^Approve the files you installed yourself/),
+  ).toBeInTheDocument();
+});
+
+it("splits a fix into one step per sentence", () => {
+  expect(fixSteps("케이블을 확인합니다. 본드(bond)이면 남은 링크로 동작합니다.")).toHaveLength(2);
+  expect(fixSteps("Check the cable (e.g. eth0). Replace it.\nDone.")).toEqual([
+    "Check the cable (e.g. eth0).",
+    "Replace it.",
+    "Done.",
+  ]);
+});
+
+it("has a fix for every problem the server can report", () => {
+  const source = readFileSync(resolve("../crates/orbivisor-api/src/diagnose.rs"), "utf8");
+  const codes = [...source.matchAll(/Problem,\s*"([a-z_]+)"/g)].map((m) => m[1]!);
+  expect(codes.length).toBeGreaterThan(20);
+  for (const u of [en.diagnoseUi, ko.diagnoseUi]) {
+    expect(codes.filter((c) => !(c in u.fix))).toEqual([]);
+    expect(Object.keys(u.fix).filter((c) => !(c in u.detail))).toEqual([]);
+  }
 });
 
 it("says so when every check is fine", async () => {

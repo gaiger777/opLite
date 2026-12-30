@@ -41,6 +41,7 @@ import {
 } from "@/gpu/model";
 import { PoolDialog } from "@/gpu/PoolDialog";
 import { patchSettings, settingsError } from "@/settings/save";
+import { stateHint } from "@/stateHints/stateHint";
 
 // 노드 그룹 대화상자(같은 늦은 조각 묶음 — 문구는 GPU 화면과 함께 받는다)
 
@@ -357,7 +358,11 @@ function PoolCard({
           </h3>
           <span className="flex flex-wrap items-center gap-1.5">
             <Badge variant="outline">{t(`gpu.mode.${pool.spec.mode}`)}</Badge>
-            {!pool.spec.enabled && <StatusChip tone="neutral">{t("gpu.pool.disabled")}</StatusChip>}
+            {!pool.spec.enabled && (
+              <StatusChip tone="neutral" hint={stateHint("gpu.poolOff")}>
+                {t("gpu.pool.disabled")}
+              </StatusChip>
+            )}
           </span>
         </div>
         {admin && (

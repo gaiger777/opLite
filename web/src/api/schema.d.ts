@@ -16584,6 +16584,8 @@ export interface components {
         };
         /** @description `GET /diagnose`의 답 */
         Diagnosis: {
+            /** @description 대상에 지금 울리는 경보(점검 `firing_alerts`가 센 것). 대상이 경보면 그것이 맨 앞이다. */
+            alerts?: components["schemas"]["AlertView"][];
             /**
              * Format: int64
              * @description 사건 시각(유닉스 ms)
@@ -16591,6 +16593,8 @@ export interface components {
             at: number;
             /** @description 점검 순서대로 */
             checks: components["schemas"]["DiagnoseCheck"][];
+            /** @description 대상이 경보면 그 규칙의 조건 종류(`node_metric`, `node_offline` …). 경보가 풀렸어도 원인·조치 글을 고를 수 있다. */
+            condition?: string;
             /** @description 읽지 못한 시간표 출처(`node_logs_rate_limited` …). 권한이 없어 노드 로그를 뺐으면 `node_logs_admin_only` */
             notes?: string[];
             symptom: components["schemas"]["Symptom"];
@@ -21501,6 +21505,8 @@ export interface components {
             router?: number;
             /** Format: int64 */
             security_group?: number;
+            /** Format: int64 */
+            shared_folder?: number;
             /** Format: int64 */
             storage_pool?: number;
             /** Format: int64 */

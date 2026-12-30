@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { Vm } from "@/api/types";
 import { StatusChip } from "@/components/StatusChip";
 import { Badge } from "@/components/ui/badge";
+import { stateHint } from "@/stateHints/stateHint";
 import { holdsFt } from "@/vms/ft/model";
 
 export function FtRole({ vm, role }: { vm: Vm; role: "primary" | "secondary" }) {
@@ -18,7 +19,12 @@ export function FtRole({ vm, role }: { vm: Vm; role: "primary" | "secondary" }) 
       <Badge variant={role === "primary" ? "secondary" : "outline"}>
         {t(`vms.ftList.${role}`)}
       </Badge>
-      <StatusChip tone={kind === "protected" ? "success" : "warning"}>{state}</StatusChip>
+      <StatusChip
+        tone={kind === "protected" ? "success" : "warning"}
+        hint={kind !== "protected" && stateHint(`ft.${kind}`)}
+      >
+        {state}
+      </StatusChip>
     </span>
   );
 }

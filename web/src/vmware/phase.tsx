@@ -2,6 +2,7 @@
 import { useTranslation } from "react-i18next";
 
 import { StatusChip } from "@/components/StatusChip";
+import { stateHint } from "@/stateHints/stateHint";
 import type { Migration, MigrationPhase } from "@/vmware/api";
 
 const PHASE_TONE = {
@@ -16,7 +17,17 @@ const PHASE_TONE = {
 export function MigrationPhaseChip({ phase }: { phase: MigrationPhase }) {
   const { t } = useTranslation();
   return (
-    <StatusChip tone={PHASE_TONE[phase]} busy={phase === "running"}>
+    <StatusChip
+      tone={PHASE_TONE[phase]}
+      busy={phase === "running"}
+      hint={
+        phase === "draft"
+          ? stateHint("vmware.phaseDraft")
+          : phase === "paused"
+            ? stateHint("vmware.phasePaused")
+            : phase === "cancelled" && stateHint("vmware.phaseCancelled")
+      }
+    >
       {t(`vmware.phase.${phase}`)}
     </StatusChip>
   );

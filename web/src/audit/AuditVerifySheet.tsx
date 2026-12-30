@@ -15,6 +15,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { errorMessage } from "@/i18n/errors";
+import { stateHint } from "@/stateHints/stateHint";
 
 const TONE: Record<AuditVerifyState, StatusTone> = {
   ok: "success",
@@ -46,7 +47,12 @@ function NodeResult({ node }: { node: AuditNodeVerify }) {
     >
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-medium">{node.node}</h3>
-        <StatusChip tone={TONE[node.state]}>{t(`audit.verify.state.${node.state}`)}</StatusChip>
+        <StatusChip
+          tone={TONE[node.state]}
+          hint={node.state !== "ok" && stateHint(`audit.${node.state}`)}
+        >
+          {t(`audit.verify.state.${node.state}`)}
+        </StatusChip>
       </div>
       {node.error && <p className="text-[13px] text-muted-foreground">{node.error}</p>}
       {checked && (

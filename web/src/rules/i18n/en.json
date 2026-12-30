@@ -13,7 +13,7 @@
       "all": "And group",
       "any": "Or group"
     },
-    "groupKind": "Group type",
+    "groupRange": "{{group}} ({{from}}–{{to}})",
     "not": "Not",
     "notHint": "True when the condition inside does not hold.",
     "leafName": "Condition {{n}}",
@@ -66,9 +66,38 @@
       "d": "{{n}} d"
     },
     "addLeaf": "Condition",
-    "addGroup": "Group",
     "addLeafIn": "Add a condition to the {{group}}",
-    "addGroupIn": "Add a group to the {{group}}",
+    "formula": "Combination",
+    "formulaHint": "Select “and” or “or” between conditions to change it. When the two mix, pick the result you want.",
+    "newLeaf": "new",
+    "notOf": "not {{of}}",
+    "linkBefore": "{{join}} — change the link before {{name}}",
+    "link": {
+      "pair": {
+        "all": "Group only these two with “and”",
+        "any": "Group only these two with “or”"
+      },
+      "split": {
+        "all": "Split here with “and”",
+        "any": "Split here with “or”"
+      },
+      "all": {
+        "all": "Change all to “and”",
+        "any": "Change all to “or”"
+      }
+    },
+    "joinLeaf": {
+      "all": "Add an and condition to {{name}}",
+      "any": "Add an or condition to {{name}}"
+    },
+    "joinWhole": {
+      "all": "Add an and condition to everything",
+      "any": "Add an or condition to everything"
+    },
+    "joinAdd": {
+      "all": "And condition",
+      "any": "Or condition"
+    },
     "limitLeaves": "A rule can have up to 16 conditions.",
     "limitDepth": "Groups can be nested up to 4 levels.",
     "count": "{{leaves}}/16 conditions · {{depth}}/4 levels",
@@ -79,9 +108,8 @@
     },
     "move": "Move {{name}}",
     "more": "More for {{name}}",
-    "up": "Move {{name}} up",
-    "down": "Move {{name}} down",
-    "wrap": "Wrap in a group",
+    "up": "Move up",
+    "down": "Move down",
     "unwrap": "Ungroup",
     "negate": "Make it Not",
     "unnegate": "Remove Not",

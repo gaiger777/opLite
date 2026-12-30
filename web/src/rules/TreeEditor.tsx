@@ -1,15 +1,19 @@
-// 조건 트리 편집기(계획 82-3 §6, 82-7에서 나눔): 그리고·또는 묶음과 조건 카드, 카드 사이 연결 글자 띠, "아님" 칩, 끌어 옮기기
-// (계획 71 `dnd` — 마우스·키보드 Space로 들고 화살표로 자리 고르기)와 위·아래 단추, 묶음 넣기·풀기, 한도 안내, 서버 오류의
-// 경로를 그 블록에 단다. 잎 종류(경보 조건·HA 검사 조건)마다 다른 것 — 잎 카드 칸, 새 잎, 종류 이름, 한도 — 는 `TreeKit`으로 받는다.
+// 조건 트리 편집기(계획 82-3 §6, 82-7에서 나눔, 12-30 다시 짬): 조건을 번호가 붙은 줄로 늘어놓고, 줄 사이의 "그리고·또는"을 눌러
+// 바꾼다. 둘이 섞이면 무엇을 먼저 묶는지에 따라 뜻이 다르므로 고를 수 있는 결과를 식("1 그리고 (2 또는 3)")으로 보인다. 줄마다
+// "+ 또는"(담은 묶음과 다른 연결)로 그 조건에 바로 잇고, 아래에서 전체에 잇는다 — 묶음은 저절로 생기고 풀린다. 맨 위에 지금 식.
+// "아님" 칩, 끌어 옮기기(계획 71 `dnd` — 마우스·키보드 Space로 들고 화살표로 자리 고르기), 한도 안내, 서버 오류의 경로를 그
+// 블록에 단다. 잎 종류(경보 조건·HA 검사 조건)마다 다른 것 — 잎 카드 칸, 새 잎, 종류 이름, 한도 — 는 `TreeKit`으로 받는다.
 // 경보 규칙(`RuleTree.tsx`)과 HA 검사 편집기(`ha-checks/HaCheckEditor.tsx`)가 같이 쓴다.
-import { ArrowDown, ArrowUp, GripVertical, Layers, MoreHorizontal, Plus, X } from "lucide-react";
+import { ChevronDown, GripVertical, MoreHorizontal, Plus, X } from "lucide-react";
 import {
   type ComponentType,
   createContext,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -27,6 +31,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DndProvider } from "@/dnd/DndProvider";
 import { useDraggable } from "@/dnd/useDraggable";
 import { useDropSlot } from "@/dnd/useDropSlot";
@@ -37,19 +42,19 @@ import {
   clone,
   find,
   type Group as AnyGroup,
-  groupBlock,
   type GroupKind,
   insert,
   isGroup,
+  joinTo,
   leaves,
   type Limits,
+  linkChoices,
   move,
   remove,
   shapeProblems,
   unwrap,
   update,
   withinLimits,
-  wrap,
 } from "@/rules/tree";
 
 type Truth = components["schemas"]["Truth"];
@@ -91,6 +96,8 @@ interface Ctx {
   marked?: ReadonlySet<string>;
   /** 잎의 차례(1부터) — "조건 2" */
   number(id: string): number;
+  /** 방금 더한 잎 — 그 줄의 첫 칸에 초점을 준다 */
+  freshRef: RefObject<string | null>;
   kit: TreeKit;
 }
 
@@ -151,6 +158,7 @@ export function TreeEditor<L extends AnyLeaf>({
     return out;
   }, [r, kit]);
   const numbers = useMemo(() => new Map(leaves(r).map((b, i) => [b.id, i + 1])), [r]);
+  const freshRef = useRef<string | null>(null);
   const ctx: Ctx = {
     root: r,
     setRoot: (next) => onRoot(next as unknown as AnyBlock<L>),
@@ -160,6 +168,7 @@ export function TreeEditor<L extends AnyLeaf>({
     shown,
     marked,
     number: (id) => numbers.get(id) ?? 0,
+    freshRef,
     kit,
   };
   return (
@@ -201,7 +210,10 @@ function Tree() {
         return t("rules.dropped", { group: groupName(group), n: index + 1 });
       }}
     >
-      <GroupBox block={root} parent={null} index={0} />
+      <div className="flex min-w-0 flex-col gap-2">
+        <Overview />
+        <GroupBox block={root} parent={null} index={0} />
+      </div>
     </DndProvider>
   );
 }
@@ -237,17 +249,162 @@ function Handle({ block, name }: { block: Block; name: string }) {
   );
 }
 
-/** 블록의 이름(화면 읽기·알림 줄): "조건 2: 노드 지표", "또는 묶음" */
+/** 블록의 이름(화면 읽기·알림 줄): "조건 2: 노드 지표", 맨 위 "또는 그룹", 안쪽 "또는 그룹(2~3)" */
 function useBlockName(block: Block): string {
   const { t } = useTranslation();
-  const { number, kit } = useCtx();
+  const { root, number, kit } = useCtx();
   if (isGroup(block.cond)) {
-    return t(`rules.groupName.${block.cond.kind}`);
+    const group = t(`rules.groupName.${block.cond.kind}`);
+    const inside = leaves(block);
+    return block.id === root.id || inside.length === 0
+      ? group
+      : t("rules.groupRange", {
+          group,
+          from: number(inside[0]!.id),
+          to: number(inside[inside.length - 1]!.id),
+        });
   }
   return `${t("rules.leafName", { n: number(block.id) })}: ${kit.kindName(block.cond)}`;
 }
 
-/** 블록 오른쪽의 위·아래·더 보기·지우기 */
+const JOIN_TONE: Record<GroupKind, string> = {
+  all: "text-foreground",
+  any: "text-brand-fg",
+};
+
+/** 묶음의 짜임을 번호로: "1 그리고 (2 또는 3)". `number`가 없는 잎은 새 조건이다. */
+function Formula({ block, number }: { block: Block; number(id: string): number }) {
+  const { t } = useTranslation();
+  const walk = (b: Block, top: boolean): ReactNode => {
+    if (!isGroup(b.cond)) {
+      const text = String(number(b.id) || t("rules.newLeaf"));
+      return b.not ? t("rules.notOf", { of: text }) : text;
+    }
+    const { kind, of } = b.cond;
+    return (
+      <>
+        {b.not && `${t("rules.not")} `}
+        {(!top || b.not) && "("}
+        {of.map((c, i) => (
+          <span key={c.id}>
+            {i > 0 && (
+              <span className={`font-medium ${JOIN_TONE[kind]}`}> {t(`rules.join.${kind}`)} </span>
+            )}
+            {walk(c, false)}
+          </span>
+        ))}
+        {(!top || b.not) && ")"}
+      </>
+    );
+  };
+  return <span className="tabular-nums">{walk(block, true)}</span>;
+}
+
+/** 맨 위 줄: 지금 짜임과 바꾸는 법, 고른 대상의 전체 결과 */
+function Overview() {
+  const { t } = useTranslation();
+  const { root, number } = useCtx();
+  if (leaves(root).length < 2) {
+    return null;
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5 rounded-md bg-muted/50 px-2.5 py-1.5">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+        <span className="text-xs text-muted-foreground">{t("rules.formula")}</span>
+        <Formula block={root} number={number} />
+        <Result id={root.id} />
+      </p>
+      <p className="text-xs break-keep text-muted-foreground">{t("rules.formulaHint")}</p>
+    </div>
+  );
+}
+
+/** 새 조건 하나를 블록(맨 위면 전체)에 잇는 단추. 올리면 이은 뒤의 식을 보인다. */
+function JoinButton({
+  id,
+  kind,
+  label,
+  children,
+  ...button
+}: {
+  id: string;
+  kind: GroupKind;
+  label: string;
+  children: ReactNode;
+  size: "xs" | "sm";
+  variant: "ghost" | "outline";
+}) {
+  const { root, setRoot, kit, freshRef, number } = useCtx();
+  const extra = kit.newLeaf(root);
+  const next = joinTo(root, id, kind, extra);
+  const add = (
+    <Button
+      type="button"
+      {...button}
+      aria-label={label}
+      disabled={!withinLimits(next, kit.limits)}
+      onClick={() => {
+        freshRef.current = extra.id;
+        setRoot(next);
+      }}
+    >
+      <Plus />
+      {children}
+    </Button>
+  );
+  // 섞이지 않으면(이어 붙이기만) 식을 미리 보일 것이 없다.
+  return leaves(next).length < 3 ? (
+    add
+  ) : (
+    <Tooltip>
+      <TooltipTrigger asChild>{add}</TooltipTrigger>
+      <TooltipContent className="max-w-80 whitespace-normal">
+        <Formula block={next} number={number} />
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** 두 블록 사이의 "그리고·또는": 눌러서 다른 연결로 바꾼다. 섞이는 길마다 결과 식을 보이고 고르게 한다. */
+function Link({ group, index, name }: { group: Block; index: number; name: string }) {
+  const { t } = useTranslation();
+  const { root, setRoot, kit, number } = useCtx();
+  const { kind } = group.cond as Group;
+  const other: GroupKind = kind === "all" ? "any" : "all";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          className={`my-1 ml-1 w-fit rounded-full ${JOIN_TONE[kind]} ${kind === "any" ? "border-brand/50 bg-brand-soft" : ""}`}
+          aria-label={t("rules.linkBefore", { join: t(`rules.join.${kind}`), name })}
+        >
+          {t(`rules.join.${kind}`)}
+          <ChevronDown />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-auto max-w-96">
+        {linkChoices(root, group.id, index).map((c) => (
+          <DropdownMenuItem
+            key={c.how}
+            className="flex-col items-start gap-0.5"
+            disabled={!withinLimits(c.root, kit.limits)}
+            onSelect={() => setRoot(c.root)}
+          >
+            <span>{t(`rules.link.${c.how}.${other}`)}</span>
+            <span className="text-xs text-muted-foreground">
+              <Formula block={c.group} number={number} />
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** 블록 오른쪽의 잇기("+ 또는")·더 보기(옮기기·아님·복제)·지우기 */
 function Actions({
   block,
   parent,
@@ -263,32 +420,22 @@ function Actions({
   const { root, setRoot, kit } = useCtx();
   const siblings = (parent.cond as Group).of;
   const other: GroupKind = (parent.cond as Group).kind === "all" ? "any" : "all";
-  const wrapped = wrap(root, block.id, other, kit.newLeaf(root));
   const fits = (next: Block) => withinLimits(next, kit.limits);
   const negated = update(root, block.id, (b) => ({ ...b, not: !b.not, notFor: 0 }));
   const copied = insert(root, parent.id, index + 1, clone(block));
   return (
-    <div className="ml-auto flex items-center gap-0.5">
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        aria-label={t("rules.up", { name })}
-        disabled={index === 0}
-        onClick={() => setRoot(move(root, block.id, parent.id, index - 1))}
-      >
-        <ArrowUp />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        aria-label={t("rules.down", { name })}
-        disabled={index === siblings.length - 1}
-        onClick={() => setRoot(move(root, block.id, parent.id, index + 2))}
-      >
-        <ArrowDown />
-      </Button>
+    <div className="ml-auto flex h-7 shrink-0 items-center gap-0.5">
+      {!isGroup(block.cond) && (
+        <JoinButton
+          id={block.id}
+          kind={other}
+          size="xs"
+          variant="ghost"
+          label={t(`rules.joinLeaf.${other}`, { name })}
+        >
+          {t(`rules.join.${other}`)}
+        </JoinButton>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -301,11 +448,20 @@ function Actions({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          <DropdownMenuItem
+            disabled={index === 0}
+            onSelect={() => setRoot(move(root, block.id, parent.id, index - 1))}
+          >
+            {t("rules.up")}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={index === siblings.length - 1}
+            onSelect={() => setRoot(move(root, block.id, parent.id, index + 2))}
+          >
+            {t("rules.down")}
+          </DropdownMenuItem>
           <DropdownMenuItem disabled={!fits(negated)} onSelect={() => setRoot(negated)}>
             {t(block.not ? "rules.unnegate" : "rules.negate")}
-          </DropdownMenuItem>
-          <DropdownMenuItem disabled={!fits(wrapped)} onSelect={() => setRoot(wrapped)}>
-            {t("rules.wrap")}
           </DropdownMenuItem>
           {isGroup(block.cond) && (
             <DropdownMenuItem onSelect={() => setRoot(unwrap(root, block.id))}>
@@ -410,119 +566,102 @@ export function DurationSelect({
   );
 }
 
+/** 새 조건을 더 넣지 못하는 까닭(잎 수나 단계의 한도) */
+function useLimitText(): string | null {
+  const { t } = useTranslation();
+  const { root, kit } = useCtx();
+  const { keys, leaves: most } = kit.limits;
+  if (leaves(root).length >= most) {
+    return t(`${keys}.limitLeaves`);
+  }
+  // 한 단계도 더 묶을 수 없으면 다른 연결로 잇기가 막힌다.
+  const deeper = (["all", "any"] as const).some(
+    (k) => !withinLimits(joinTo(root, root.id, k, kit.newLeaf(root)), kit.limits),
+  );
+  return deeper ? t(`${keys}.limitDepth`) : null;
+}
+
+/** 묶음: 맨 위는 상자 없이 줄만, 안쪽은 왼쪽 굵은 선과 머리 줄(하나라도·모두 충족)이 있는 상자 */
 function GroupBox({ block, parent, index }: { block: Block; parent: Block | null; index: number }) {
   const { t } = useTranslation();
   const { root, setRoot, kit, marked } = useCtx();
   const g = block.cond as Group;
   const name = useBlockName(block);
-  const join = t(`rules.join.${g.kind}`);
-  const keys = kit.limits.keys;
-  const addedLeaf = insert(root, block.id, g.of.length, kit.newLeaf(root));
-  const other: GroupKind = g.kind === "all" ? "any" : "all";
-  const addedGroup = insert(
-    root,
-    block.id,
-    g.of.length,
-    groupBlock(other, [kit.newLeaf(root), kit.newLeaf(root)]),
+  const why = useLimitText();
+  const add = (kind: GroupKind) => (
+    <JoinButton
+      // 안쪽 묶음의 끝에 잇기 = 마지막 블록 뒤에 같은 연결로
+      id={parent ? g.of[g.of.length - 1]!.id : root.id}
+      kind={kind}
+      size="sm"
+      variant="outline"
+      label={kind === g.kind ? t("rules.addLeafIn", { group: name }) : t(`rules.joinWhole.${kind}`)}
+    >
+      {g.of.length === 0 ? t("rules.addLeaf") : t(`rules.joinAdd.${kind}`)}
+    </JoinButton>
   );
-  const leafOk = withinLimits(addedLeaf, kit.limits);
-  const groupOk = withinLimits(addedGroup, kit.limits);
-  const why = !leafOk
-    ? leaves(root).length >= kit.limits.leaves
-      ? t(`${keys}.limitLeaves`)
-      : t(`${keys}.limitDepth`)
-    : !groupOk
-      ? leaves(root).length + 2 > kit.limits.leaves
-        ? t(`${keys}.limitLeaves`)
-        : t(`${keys}.limitDepth`)
-      : null;
-  const setKind = (kind: GroupKind) =>
-    kind !== g.kind && setRoot(update(root, block.id, (b) => ({ ...b, cond: { ...g, kind } })));
   return (
     <section
       aria-label={name}
-      className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-muted/30 p-2 data-[marked]:border-2 data-[marked]:border-destructive data-[not]:border-danger/60 sm:p-2.5"
+      className={`flex min-w-0 flex-col data-[marked]:rounded-lg data-[marked]:border-2 data-[marked]:border-destructive data-[not]:border-danger/60 ${
+        parent
+          ? `gap-1.5 rounded-lg border border-l-4 bg-muted/30 p-2 ${g.kind === "any" ? "border-l-brand" : "border-l-muted-foreground/50"}`
+          : "gap-2"
+      }`}
       data-not={block.not ? "" : undefined}
       data-marked={marked?.has(block.id) ? "" : undefined}
     >
-      <div className="flex flex-wrap items-center gap-1.5">
-        {parent && <Handle block={block} name={name} />}
-        {block.not && <NotChip />}
-        <div
-          role="group"
-          aria-label={t("rules.groupKind")}
-          className="inline-flex rounded-md bg-muted p-0.5"
-        >
-          {(["all", "any"] as const).map((k) => (
-            <Button
-              key={k}
-              type="button"
-              size="xs"
-              variant="ghost"
-              className="text-muted-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-sm"
-              aria-pressed={k === g.kind}
-              onClick={() => setKind(k)}
-            >
-              {t(`rules.${k}`)}
-            </Button>
-          ))}
+      {parent && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Handle block={block} name={name} />
+          {block.not && <NotChip />}
+          <span className="text-sm font-medium">{t(`rules.${g.kind}`)}</span>
+          {kit.groupDuration && (
+            <DurationSelect
+              label={`${name} ${t("rules.for")}`}
+              value={block.forSecs}
+              onValue={(forSecs) => setRoot(update(root, block.id, (b) => ({ ...b, forSecs })))}
+            />
+          )}
+          <Result id={block.id} />
+          <Actions block={block} parent={parent} index={index} name={name} />
         </div>
-        {parent && kit.groupDuration && (
-          <DurationSelect
-            label={`${name} ${t("rules.for")}`}
-            value={block.forSecs}
-            onValue={(forSecs) => setRoot(update(root, block.id, (b) => ({ ...b, forSecs })))}
-          />
-        )}
-        <Result id={block.id} />
-        {parent && <Actions block={block} parent={parent} index={index} name={name} />}
-      </div>
+      )}
       <Problems id={block.id} />
       <ul aria-label={name} className="flex flex-col">
         {g.of.map((c, i) => (
-          <li key={c.id} className="flex min-w-0 flex-col">
-            <Slot group={block} index={i} />
-            {i > 0 && (
-              <span aria-hidden className="py-1 pl-2 text-xs font-medium text-muted-foreground">
-                {join}
-              </span>
-            )}
-            {i > 0 && <span className="sr-only">{join}</span>}
-            {isGroup(c.cond) ? (
-              <GroupBox block={c} parent={block} index={i} />
-            ) : (
-              <LeafCard block={c} parent={block} index={i} />
-            )}
-          </li>
+          <Item key={c.id} block={c} parent={block} index={i} />
         ))}
       </ul>
       <Slot group={block} index={g.of.length} />
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={!leafOk}
-          aria-label={t("rules.addLeafIn", { group: name })}
-          onClick={() => setRoot(addedLeaf)}
-        >
-          <Plus />
-          {t("rules.addLeaf")}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={!groupOk}
-          aria-label={t("rules.addGroupIn", { group: name })}
-          onClick={() => setRoot(addedGroup)}
-        >
-          <Layers />
-          {t("rules.addGroup")}
-        </Button>
-        {why && <span className="text-xs text-muted-foreground">{why}</span>}
+        {parent || g.of.length === 0 ? (
+          add(g.kind)
+        ) : (
+          <>
+            {add("all")}
+            {add("any")}
+          </>
+        )}
+        {!parent && why && <span className="text-xs text-muted-foreground">{why}</span>}
       </div>
     </section>
+  );
+}
+
+/** 묶음의 항 하나: 앞 항과의 연결, 놓기 칸, 카드나 안쪽 묶음 */
+function Item({ block, parent, index }: { block: Block; parent: Block; index: number }) {
+  const name = useBlockName(block);
+  return (
+    <li className="flex min-w-0 flex-col">
+      <Slot group={parent} index={index} />
+      {index > 0 && <Link group={parent} index={index} name={name} />}
+      {isGroup(block.cond) ? (
+        <GroupBox block={block} parent={parent} index={index} />
+      ) : (
+        <LeafCard block={block} parent={parent} index={index} />
+      )}
+    </li>
   );
 }
 
@@ -659,30 +798,46 @@ export function UnitField({
   );
 }
 
-/** 잎 카드: 끌기 손잡이·아님 칩·잎 칸(`kit.LeafFields`)·지금 평가·단추, 아래에 문제 */
+/** 잎 카드 한 줄: 끌기 손잡이·번호·아님 칩·잎 칸(`kit.LeafFields`)·지금 평가, 오른쪽에 단추, 아래에 문제 */
 function LeafCard({ block, parent, index }: { block: Block; parent: Block; index: number }) {
-  const { kit, marked } = useCtx();
+  const { kit, marked, number, freshRef } = useCtx();
   const name = useBlockName(block);
   const Fields = kit.LeafFields;
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (freshRef.current === block.id) {
+      freshRef.current = null;
+      card.current?.querySelector<HTMLElement>("select, input")?.focus();
+    }
+  }, [freshRef, block.id]);
   return (
     <div
+      ref={card}
       role="group"
       aria-label={name}
       className="flex min-w-0 flex-col gap-1.5 rounded-md border bg-card p-2 data-[marked]:border-2 data-[marked]:border-destructive data-[not]:border-danger/60"
       data-not={block.not ? "" : undefined}
       data-marked={marked?.has(block.id) ? "" : undefined}
     >
-      <div className="flex flex-wrap items-start gap-1.5">
+      <div className="flex flex-wrap items-start gap-1.5 sm:flex-nowrap">
         <Handle block={block} name={name} />
-        {block.not && (
-          <span className="pt-1">
-            <NotChip />
-          </span>
-        )}
-        <Fields block={block} name={name} />
-        <span className="pt-1">
-          <Result id={block.id} />
+        <span
+          aria-hidden
+          className="mt-1 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded bg-muted px-1 text-xs font-medium tabular-nums"
+        >
+          {number(block.id)}
         </span>
+        <div className="order-last flex min-w-0 basis-full flex-wrap items-start gap-1.5 sm:order-none sm:flex-1 sm:basis-0">
+          {block.not && (
+            <span className="pt-1">
+              <NotChip />
+            </span>
+          )}
+          <Fields block={block} name={name} />
+          <span className="pt-1">
+            <Result id={block.id} />
+          </span>
+        </div>
         <Actions block={block} parent={parent} index={index} name={name} />
       </div>
       <Problems id={block.id} />

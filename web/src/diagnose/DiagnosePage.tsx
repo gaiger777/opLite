@@ -1,6 +1,5 @@
-// 원인 찾기(계획 138-3, 늦게 읽는 조각): `GET /diagnose?kind=&id=`의 점검 순서(왼쪽)와 사건 시각 앞뒤 15분 시간표(오른쪽, 위가 이른
-// 것)를 한 화면에. 휴대폰은 위아래. 첫 문제를 펼쳐 두고, 전부 정상이면 "자동 점검에서 문제를 찾지 못했습니다"를 보인다. 규칙과
-// 읽기는 모두 서버다(이 화면은 보이기만 한다).
+// 원인 찾기(계획 138-3, 늦게 읽는 조각): `GET /diagnose?kind=&id=`의 답을 "원인과 조치"(왼쪽 — `Conclusion`), 점검 결과(오른쪽),
+// 사건 시각 앞뒤 15분의 관련 기록(아래, 접어 둠) 차례로 보인다. 휴대폰은 위아래. 규칙과 읽기는 모두 서버다(이 화면은 보이기만 한다).
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
@@ -14,12 +13,16 @@ import { PageHeader } from "@/components/PageHeader";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { alertRuleTitle } from "@/dashboard/attentionItems";
 import { formatStamp } from "@/lib/format";
 import { AiSummary } from "@/diagnose/AiSummary";
+import { Conclusion } from "@/diagnose/Conclusion";
+import { useFill } from "@/diagnose/fill";
 import type { DiagnoseKind } from "@/diagnose/link";
 import { useTaskHref } from "@/tasks/taskLink";
 
 type Check = components["schemas"]["DiagnoseCheck"];
+type Diagnosis = components["schemas"]["Diagnosis"];
 type Entry = components["schemas"]["TimelineEntry"];
 type Target = components["schemas"]["DiagnoseTarget"];
 type CheckState = components["schemas"]["DiagnoseCheckState"];
@@ -52,33 +55,13 @@ const LEVEL_TONE: Record<Entry["level"], StatusTone> = {
   info: "neutral",
 };
 
-/** 문구 값: 빈 자리는 "?"(서버가 값을 덜 보냈을 때). 자원 코드(`pool_used` …)는 경보 규칙의 자원 이름으로 보인다. */
-function useFill() {
-  const { t } = useTranslation();
-  return (key: string, params?: Record<string, string>) => {
-    const resource = params?.resource;
-    const named = resource
-      ? { resource: t(`alerts.rules.resources.${resource}`, { defaultValue: resource }) }
-      : {};
-    return t(key, { ...params, ...named, interpolation: { escapeValue: false } }).replace(
-      /\{\{\w+\}\}/g,
-      "?",
-    );
-  };
-}
-
-function CheckRow({ check, index, open }: { check: Check; index: number; open: boolean }) {
+function CheckRow({ check, index }: { check: Check; index: number }) {
   const { t } = useTranslation();
   const fill = useFill();
-  const [expanded, setExpanded] = useState(open);
   const detail = fill(`diagnoseUi.detail.${check.detail_code}`, check.params);
   return (
     <li className="py-2">
-      <details
-        open={expanded}
-        onToggle={(e) => setExpanded((e.target as HTMLDetailsElement).open)}
-        className="text-sm"
-      >
+      <details className="text-sm">
         <summary className="flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-1">
           <span className="w-5 text-right text-muted-foreground tabular-nums">{index + 1}</span>
           <StatusChip tone={STATE_TONE[check.state]}>
@@ -110,7 +93,11 @@ function Timeline({ entries }: { entries: Entry[] }) {
   const { t } = useTranslation();
   const fill = useFill();
   const [filter, setFilter] = useState<Filter>("all");
-  const shown = entries.filter((e) => filter === "all" || FILTER_OF[e.source] === filter);
+  const of = (f: Filter) => entries.filter((e) => f === "all" || FILTER_OF[e.source] === f);
+  const shown = of(filter);
+  if (entries.length === 0) {
+    return <p className="text-sm text-muted-foreground">{t("diagnoseUi.timelineEmpty")}</p>;
+  }
   return (
     <div className="flex flex-col gap-2">
       <ToggleGroup
@@ -123,49 +110,43 @@ function Timeline({ entries }: { entries: Entry[] }) {
         onValueChange={(v) => v && setFilter(v as Filter)}
         className="flex-wrap"
       >
-        {FILTERS.map((f) => (
+        {FILTERS.filter((f) => of(f).length > 0).map((f) => (
           <ToggleGroupItem key={f} value={f} className="px-2.5 text-xs whitespace-nowrap">
-            {t(`diagnoseUi.filter.${f}`)}
+            {t(`diagnoseUi.filter.${f}`)} {of(f).length}
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
-      {shown.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("diagnoseUi.timelineEmpty")}</p>
-      ) : (
-        <ol aria-label={t("diagnoseUi.timeline")} className="flex flex-col divide-y text-sm">
-          {shown.map((e, i) => {
-            const title = fill(`diagnoseUi.entry.${e.title_code}`, e.params);
-            return (
-              <li
-                key={`${e.at}-${i}`}
-                className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-1.5"
-              >
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {formatStamp(new Date(e.at))}
-                </span>
-                <StatusChip tone={LEVEL_TONE[e.level]}>
-                  {t(`diagnoseUi.filter.${FILTER_OF[e.source]}`)}
-                </StatusChip>
-                {e.href ? (
-                  <Link to={e.href} className="break-keep underline-offset-4 hover:underline">
-                    {title}
-                  </Link>
-                ) : (
-                  <span className="break-keep">{title}</span>
-                )}
-                {e.params?.op && (
-                  <code className="text-xs text-muted-foreground">{e.params.op}</code>
-                )}
-                {e.text && (
-                  <p className="basis-full font-mono text-xs break-words text-muted-foreground">
-                    {e.text}
-                  </p>
-                )}
-              </li>
-            );
-          })}
-        </ol>
-      )}
+      <ol aria-label={t("diagnoseUi.timeline")} className="flex flex-col divide-y text-sm">
+        {shown.map((e, i) => {
+          const title = fill(`diagnoseUi.entry.${e.title_code}`, e.params);
+          return (
+            <li
+              key={`${e.at}-${i}`}
+              className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-1.5"
+            >
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {formatStamp(new Date(e.at))}
+              </span>
+              <StatusChip tone={LEVEL_TONE[e.level]}>
+                {t(`diagnoseUi.filter.${FILTER_OF[e.source]}`)}
+              </StatusChip>
+              {e.href ? (
+                <Link to={e.href} className="break-keep underline-offset-4 hover:underline">
+                  {title}
+                </Link>
+              ) : (
+                <span className="break-keep">{title}</span>
+              )}
+              {e.params?.op && <code className="text-xs text-muted-foreground">{e.params.op}</code>}
+              {e.text && (
+                <p className="basis-full font-mono text-xs break-words text-muted-foreground">
+                  {e.text}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }
@@ -189,7 +170,6 @@ export function DiagnosePage() {
     refetchOnWindowFocus: false,
   });
   const data = query.data;
-  const firstProblem = data?.checks.findIndex((c) => c.state === "problem") ?? -1;
   const taskHref = useTaskHref();
   const targetHref = (target: Target) => {
     switch (target.kind) {
@@ -203,11 +183,18 @@ export function DiagnosePage() {
         return "/alerts";
     }
   };
+  // 경보 이름은 규칙 이름(`default-…`) 대신 경보 화면과 같은 제목으로
+  const targetName = ({ target, condition }: Diagnosis) => {
+    const [rule = "", ...rest] = target.name.split(" · ");
+    return target.kind === "alert"
+      ? [alertRuleTitle(t, rule, condition), ...rest].join(" · ")
+      : target.name;
+  };
   const description = data && (
     <>
       {t(`diagnoseUi.kind.${data.target.kind}`)}{" "}
       <Link to={targetHref(data.target)} className="underline underline-offset-4">
-        {data.target.name}
+        {targetName(data)}
       </Link>
       {` · ${t(`diagnoseUi.symptom.${data.symptom}`)} · ${new Date(data.at).toLocaleString(i18n.language)}`}
     </>
@@ -240,34 +227,37 @@ export function DiagnosePage() {
       ) : !data ? (
         <ListPending error={query.error} />
       ) : (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <section aria-labelledby="diagnose-checks" className="flex flex-col gap-2">
-            <h2 id="diagnose-checks" className="text-base font-semibold">
-              {t("diagnoseUi.checks")}
-            </h2>
-            {firstProblem < 0 && (
-              <p className="rounded-md border bg-muted/40 p-3 text-sm break-keep">
-                {t("diagnoseUi.allOk")}
+        <>
+          <div className="grid items-start gap-6 lg:grid-cols-[3fr_2fr]">
+            <Conclusion data={data} />
+            <section aria-labelledby="diagnose-checks" className="flex flex-col gap-2">
+              <h2 id="diagnose-checks" className="text-base font-semibold">
+                {t("diagnoseUi.checks")}
+              </h2>
+              <ol className="flex flex-col divide-y">
+                {data.checks.map((c, i) => (
+                  <CheckRow key={c.id} check={c} index={i} />
+                ))}
+              </ol>
+            </section>
+          </div>
+          <details className="flex flex-col gap-2 border-t pt-4">
+            <summary className="cursor-pointer text-base font-semibold">
+              {t("diagnoseUi.records", { count: data.timeline.length })}
+            </summary>
+            <div className="mt-2 flex flex-col gap-2">
+              <p className="text-sm break-keep text-muted-foreground">
+                {t("diagnoseUi.recordsHint")}
               </p>
-            )}
-            <ol className="flex flex-col divide-y">
-              {data.checks.map((c, i) => (
-                <CheckRow key={c.id} check={c} index={i} open={i === firstProblem} />
+              <Timeline entries={data.timeline} />
+              {(data.notes ?? []).map((n) => (
+                <p key={n} className="text-xs text-muted-foreground">
+                  {t(`diagnoseUi.notes.${n}`, { defaultValue: n })}
+                </p>
               ))}
-            </ol>
-          </section>
-          <section aria-labelledby="diagnose-timeline" className="flex flex-col gap-2">
-            <h2 id="diagnose-timeline" className="text-base font-semibold">
-              {t("diagnoseUi.timeline")}
-            </h2>
-            <Timeline entries={data.timeline} />
-            {(data.notes ?? []).map((n) => (
-              <p key={n} className="text-xs text-muted-foreground">
-                {t(`diagnoseUi.notes.${n}`, { defaultValue: n })}
-              </p>
-            ))}
-          </section>
-        </div>
+            </div>
+          </details>
+        </>
       )}
     </div>
   );

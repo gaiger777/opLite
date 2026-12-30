@@ -39,6 +39,7 @@ import { actorName, canRestoreAnything, refreshHistory } from "@/history/api";
 import { FieldCell } from "@/history/ChangeTable";
 import { kindName, valueText } from "@/history/describe";
 import { formatTime } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 import { kindHref } from "@/tasks/target";
 import { newestFirst, TaskTable } from "@/tasks/TaskTable";
 
@@ -532,7 +533,12 @@ export function ApplySetPage() {
                       {now !== undefined && <Renamed from={row.name} to={now} />}
                     </TableCell>
                     <TableCell>
-                      <StatusChip tone={TONE[state]}>{t(`declarative.state.${state}`)}</StatusChip>
+                      <StatusChip
+                        tone={TONE[state]}
+                        hint={state !== "same" && stateHint(`apply.${state}`)}
+                      >
+                        {t(`declarative.state.${state}`)}
+                      </StatusChip>
                     </TableCell>
                   </TableRow>
                 );

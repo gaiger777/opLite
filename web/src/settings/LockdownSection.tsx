@@ -9,12 +9,14 @@ import { useList, useSettings } from "@/api/live";
 import type { components } from "@/api/schema";
 import type { Node } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { HintText } from "@/components/Hint";
 import { StatusChip } from "@/components/StatusChip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useSaveUnit, useSettingsBusy } from "@/settings/draft";
 import { ChoiceCards, SettingRow, SettingsCard } from "@/settings/parts";
 import { patchSettings, settingsError } from "@/settings/save";
+import { stateHint } from "@/stateHints/stateHint";
 
 type Mode = components["schemas"]["LockdownMode"];
 
@@ -51,19 +53,23 @@ function NodeState({ node }: { node: Node }) {
   const n = (key: string, values?: Record<string, unknown>) =>
     t(`settingsUi.lockdown.node.${key}`, values);
   if (!l) {
-    return <span className="text-muted-foreground">{n("unknown")}</span>;
+    return <HintText hint={stateHint("settings.lockdownUnknown")}>{n("unknown")}</HintText>;
   }
   return (
     <span className="flex flex-wrap justify-end gap-1">
       {l.error && <StatusChip tone="danger">{n("error", { error: l.error })}</StatusChip>}
-      {l.overridden && <StatusChip tone="warning">{n("overridden")}</StatusChip>}
+      {l.overridden && (
+        <StatusChip tone="warning" hint={stateHint("settings.lockdownOverridden")}>
+          {n("overridden")}
+        </StatusChip>
+      )}
       <StatusChip tone={l.ssh === "on" ? "neutral" : "success"}>{n(`ssh.${l.ssh}`)}</StatusChip>
       <StatusChip tone={l.cockpit === "on" ? "neutral" : "success"}>
         {n(`cockpit.${l.cockpit}`)}
       </StatusChip>
       <StatusChip tone="neutral">{n(`console.${l.console}`)}</StatusChip>
       {(l.missing_users?.length ?? 0) > 0 && (
-        <StatusChip tone="warning">
+        <StatusChip tone="warning" hint={stateHint("settings.lockdownMissing")}>
           {n("missing", { users: (l.missing_users ?? []).join(", ") })}
         </StatusChip>
       )}

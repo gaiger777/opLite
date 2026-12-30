@@ -25,6 +25,7 @@ import {
   type Toggles,
 } from "@/ha-preview/preview";
 import { errorMessage } from "@/i18n/errors";
+import { stateHint } from "@/stateHints/stateHint";
 
 /**
  * 장애 미리보기(계획 117 §e): 노드 하나와 경우(설계 §5 경우 표의 줄)를 고르면 서버가 리더의 실제 판단을 모의 시계로 돌린 시간 줄과
@@ -260,6 +261,13 @@ function Result({ data }: { data: HaSimResponse }) {
                             : v.outcome === "restarted" || v.outcome === "moved"
                               ? "warning"
                               : "danger"
+                        }
+                        hint={
+                          v.outcome === "stopped"
+                            ? stateHint(v.ha ? "ha.simStopped" : "ha.simStoppedPlain")
+                            : v.outcome === "waiting"
+                              ? stateHint("ha.simWaiting")
+                              : v.outcome === "degraded" && stateHint("ha.simDegraded")
                         }
                       >
                         {outcomeText(t, v)}

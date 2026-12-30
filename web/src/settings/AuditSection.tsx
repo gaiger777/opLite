@@ -15,6 +15,7 @@ import { formatBytes } from "@/lib/format";
 import { useSaveUnit, useSettingsBusy } from "@/settings/draft";
 import { ChoiceCards, SettingRow, SettingsCard } from "@/settings/parts";
 import { patchSettings, settingsError } from "@/settings/save";
+import { stateHint } from "@/stateHints/stateHint";
 
 type OnFailure = components["schemas"]["AuditOnFailure"];
 
@@ -44,9 +45,13 @@ function NodeState({ node }: { node: Node }) {
             ` · ${a("daysLeft", { count: kept.days_left })}`}
         </span>
       )}
-      {kept?.short && <StatusChip tone="warning">{a("short")}</StatusChip>}
+      {kept?.short && (
+        <StatusChip tone="warning" hint={stateHint("audit.short")}>
+          {a("short")}
+        </StatusChip>
+      )}
       {failing ? (
-        <StatusChip tone="danger">
+        <StatusChip tone="danger" hint={stateHint("audit.failing")}>
           {a("failing", { reason: t(`audit.verify.failReason.${failing.reason}`) })}
         </StatusChip>
       ) : (

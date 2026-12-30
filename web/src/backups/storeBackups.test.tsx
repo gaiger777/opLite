@@ -78,6 +78,39 @@ it("shows the store, verify badge, new data and base of store backups", async ()
   await expectNoAxeViolations(container);
 });
 
+it("says why a backup is not verified and what to do", async () => {
+  const never = backupStore("never", 4, { spec: { verify: undefined } });
+  const writing = storeBackup("web-s5", web, 6, "st", { status: { phase: "pending" } });
+  mockLists({
+    vm: [web],
+    backup: [inPool, inStore, unverified, storeBackup("web-s4", web, 5, "never"), writing],
+  });
+  stores([ST, S3, never]);
+  renderPage(<BackupsPage />);
+  const table = await screen.findByRole("table", { name: "Backups" });
+  await within(table).findByText("web-s4");
+  const headers = within(table).getAllByRole("columnheader");
+  const chip = (name: string, text: string | RegExp) =>
+    within(
+      within(row(name)).getAllByRole("cell")[
+        headers.findIndex((h) => h.textContent === "Verified")
+      ]!,
+    ).getByText(text, { ignore: "[hidden], [hidden] *" });
+  const why = (name: string, text: string | RegExp) =>
+    chip(name, text).closest("[aria-describedby]");
+  await waitFor(() =>
+    expect(why("web-s3", "Not verified")).toHaveAccessibleDescription(
+      /next scheduled verification of backup store s3/,
+    ),
+  );
+  expect(why("web-s4", "Not verified")).toHaveAccessibleDescription(
+    /Backup store never has no verification schedule.*Choose Verify/,
+  );
+  expect(why("web-s5", "Not verified")).toHaveAccessibleDescription(/not ready/);
+  expect(why("web-1", "—")).toHaveAccessibleDescription(/storage pool cannot be verified/);
+  expect(why("web-s2", "2 bad pieces")).toHaveAccessibleDescription(/UTC.*restore may fail/);
+});
+
 it("verifies a store backup and moves a pool backup into a store", async () => {
   const user = userEvent.setup();
   mockLists({ vm: [web], backup: [inPool, base] });

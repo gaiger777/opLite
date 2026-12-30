@@ -46,7 +46,6 @@
       },
       "suggestedSeverity": "Recommended: {{severity}}",
       "screenOnlyHint": "Leave all unchecked to only show the alert on the Alerts page without sending it.",
-      "addCondition": "Add condition",
       "addConditionHint": "Combine several conditions with and/or.",
       "builderOld": "To combine conditions, upgrade every node first (older version: {{nodes}}).",
       "builderEvent": "This condition is an event the leader sends once, so it can't be combined with others.",

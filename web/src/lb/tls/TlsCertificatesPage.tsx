@@ -31,6 +31,7 @@ import { refreshTlsCertificates, type TlsCertificate, useTlsCertificates } from 
 import { formatDate } from "@/lib/format";
 import { validName } from "@/lib/validName";
 import { PermissionsSheet } from "@/permissions/PermissionsSheet";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 이 인증서를 붙인 부하 분산기(볼 수 있는 것만) */
 function usersOf(cert: TlsCertificate, lbs: readonly LoadBalancer[]): LoadBalancer[] {
@@ -77,7 +78,14 @@ export function TlsCertificatesPage() {
         const days = daysLeft(c.not_after);
         return (
           <span className="flex flex-wrap items-center gap-2">
-            <StatusChip tone={expiryTone(days)}>
+            <StatusChip
+              tone={expiryTone(days)}
+              hint={
+                days < 0
+                  ? stateHint("cert.uploadExpired")
+                  : expiryTone(days) !== "success" && stateHint("cert.uploadExpiring")
+              }
+            >
               {days < 0 ? t("lbTls.expired") : t("lbTls.daysLeft", { count: days })}
             </StatusChip>
             <span className="text-xs text-muted-foreground">

@@ -14,6 +14,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatTime } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 
 export function EvpnSection({ evpn }: { evpn: components["schemas"]["EvpnFabric"] }) {
   const { t, i18n } = useTranslation();
@@ -57,11 +58,16 @@ export function EvpnSection({ evpn }: { evpn: components["schemas"]["EvpnFabric"
                   </TableCell>
                   <TableCell>
                     {s ? (
-                      <StatusChip tone={s.established ? "success" : "danger"}>
+                      <StatusChip
+                        tone={s.established ? "success" : "danger"}
+                        hint={!s.established && stateHint("bgp.down")}
+                      >
                         {t(s.established ? "routerBgp.established" : "routerBgp.down")}
                       </StatusChip>
                     ) : (
-                      <StatusChip tone="neutral">{t("routerBgp.waiting")}</StatusChip>
+                      <StatusChip tone="neutral" hint={stateHint("bgp.waiting")}>
+                        {t("routerBgp.waiting")}
+                      </StatusChip>
                     )}
                   </TableCell>
                   <TableCell className="text-xs">

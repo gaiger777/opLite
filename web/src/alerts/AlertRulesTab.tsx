@@ -36,6 +36,7 @@ import { printRule } from "@/rules/expr";
 import { useFlowStrings } from "@/flows/strings";
 import { loadRuleStrings } from "@/rules/strings";
 import type { Leaf, LeafKind } from "@/rules/tree";
+import { stateHint } from "@/stateHints/stateHint";
 
 /** 조건을 한 줄로: "노드 CPU > 90", "풀 사용률 > 85 %", "Task 실패(vm-start)" */
 export function conditionText(t: TFunction, c: AlertCondition): string {
@@ -307,7 +308,10 @@ export function AlertRulesTab({
           />
         ) : (
           <ChipSlot labels={stateLabels}>
-            <StatusChip tone={rule.spec.enabled ? "success" : "neutral"}>
+            <StatusChip
+              tone={rule.spec.enabled ? "success" : "neutral"}
+              hint={!rule.spec.enabled && stateHint("alerts.ruleOff")}
+            >
               {t(rule.spec.enabled ? "alerts.rules.on" : "alerts.rules.off")}
             </StatusChip>
           </ChipSlot>

@@ -54,6 +54,16 @@ import { formatBytes, formatStamp } from "@/lib/format";
 import { useCapacity } from "@/physical/api";
 import { BackupsShared } from "@/physical/BackupsShared";
 import { clusterDisks, diskTotalText, nodeDisks, otherUsed } from "@/physical/disks";
+import { stateHint } from "@/stateHints/stateHint";
+
+/** 예측의 까닭과 할 일. 늘지 않거나 기간 안에 차지 않으면 정상이다. */
+function trendHint(trend: Trend, generatedAt: number) {
+  if (trend.status === "no_growth" || trend.status === "beyond_horizon") {
+    return null;
+  }
+  const soon = trend.status === "ok" && statusTone(trend, generatedAt) === "danger";
+  return stateHint(soon ? "capacity.soon" : `capacity.${trend.status}`);
+}
 
 const CHART_HEIGHT = 180;
 
@@ -107,7 +117,9 @@ function TrendChart({
       <CardContent className="flex flex-col gap-2">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <p className="text-sm font-medium tabular-nums">{amountText(trend)}</p>
-          <StatusChip tone={tone}>{t(statusKey(trend, generatedAt))}</StatusChip>
+          <StatusChip tone={tone} hint={trendHint(trend, generatedAt)}>
+            {t(statusKey(trend, generatedAt))}
+          </StatusChip>
         </div>
         <p className="text-sm">{fullText(t, trend, generatedAt, i18n.language)}</p>
         <p className="text-xs text-muted-foreground">
@@ -174,7 +186,10 @@ function TrendTable({
               {trend.r2?.toFixed(2) ?? "—"}
             </TableCell>
             <TableCell>
-              <StatusChip tone={statusTone(trend, generatedAt)}>
+              <StatusChip
+                tone={statusTone(trend, generatedAt)}
+                hint={trendHint(trend, generatedAt)}
+              >
                 {t(statusKey(trend, generatedAt))}
               </StatusChip>
             </TableCell>

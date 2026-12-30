@@ -2,6 +2,7 @@
 import { render, screen } from "@testing-library/react";
 
 import type { Node } from "@/api/types";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { NodeConfidentialCard } from "@/nodes/NodeConfidentialCard";
 import { NODE } from "@/test/fixtures";
 
@@ -22,6 +23,7 @@ it("shows each technology with its state, slots, firmware and reason", () => {
         tdx: { state: "disabled", reason: "kvm_intel tdx is off (boot with kvm_intel.tdx=1)" },
       })}
     />,
+    { wrapper: TooltipProvider },
   );
   expect(screen.getByRole("heading", { name: "Confidential computing" })).toBeInTheDocument();
   expect(screen.getByText("Ready")).toBeInTheDocument();
@@ -38,6 +40,7 @@ it("warns when TDX is ready without a quote service and draws nothing without ca
     <NodeConfidentialCard
       node={node({ sev_snp: { state: "unsupported" }, tdx: { state: "ready" } })}
     />,
+    { wrapper: TooltipProvider },
   );
   expect(screen.getByText("Not supported")).toBeInTheDocument();
   expect(screen.getByText(/No quote service \(QGS\) is set/)).toBeInTheDocument();

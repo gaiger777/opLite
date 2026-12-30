@@ -32,6 +32,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/i18n/errors";
 import { formatZoned, zoneName } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 import { openTask } from "@/tasks/center";
 import { trackTask } from "@/tasks/tasks";
 
@@ -185,7 +186,11 @@ export function ProtectionCard({ store, recover }: { store: BackupStore; recover
             <>
               <Row label={t("backupStores.protection.enforced")}>
                 {enforced === undefined ? (
-                  <StatusChip tone="neutral" icon={ShieldQuestion}>
+                  <StatusChip
+                    tone="neutral"
+                    icon={ShieldQuestion}
+                    hint={stateHint("store.protectionUnknown")}
+                  >
                     {t("backupStores.protection.unknown")}
                   </StatusChip>
                 ) : enforced ? (
@@ -193,7 +198,11 @@ export function ProtectionCard({ store, recover }: { store: BackupStore; recover
                     {t("backupStores.protection.yes")}
                   </StatusChip>
                 ) : (
-                  <StatusChip tone="warning" icon={ShieldAlert}>
+                  <StatusChip
+                    tone="warning"
+                    icon={ShieldAlert}
+                    hint={stateHint("store.protectionNo")}
+                  >
                     {t("backupStores.protection.no")}
                   </StatusChip>
                 )}

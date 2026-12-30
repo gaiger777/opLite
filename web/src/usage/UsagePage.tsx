@@ -17,6 +17,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { usePageViews } from "@/layout/pageViews";
 import { useDrawerParam } from "@/lib/drawerParam";
 import { useDebounced } from "@/lib/useDebounced";
+import { stateHint } from "@/stateHints/stateHint";
 import {
   exportHref,
   isUnavailable,
@@ -83,7 +84,11 @@ function PeriodNotes({ head }: { head: UsagePeriodHead }) {
   const started = head.started_ms;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-      {head.open && <StatusChip tone="warning">{t("usage.open")}</StatusChip>}
+      {head.open && (
+        <StatusChip tone="warning" hint={stateHint("usage.open")}>
+          {t("usage.open")}
+        </StatusChip>
+      )}
       {head.final && (
         <StatusChip tone="success" title={t("usage.finalHint")}>
           {t("usage.final")}

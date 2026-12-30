@@ -35,6 +35,7 @@ import { autoRecord, sdnBuiltin, strayNodes, useSdn } from "@/sdn/sdn";
 import { PoolStatus } from "@/storage/PoolStatus";
 import { TaskErrorText } from "@/tasks/TaskErrorText";
 import { useTopologyUsage } from "@/numa/numa";
+import { type HintKey, stateHint } from "@/stateHints/stateHint";
 import { replicasOn } from "@/vms/replication";
 
 /** 그 노드가 복제본을 둔 VM의 수. 누르면 VM 이름과 복제 상태를 펼친다. */
@@ -154,14 +155,14 @@ function usedOfText(used: number, total: number): string {
 }
 
 /** 상태 칸의 칩 하나: 오프라인(얼림) > 유지보수 > 온라인 */
-function nodeState(node: Node): { key: string; tone: StatusTone } {
+function nodeState(node: Node): { key: string; tone: StatusTone; hint?: HintKey } {
   if (!node.status.online) {
     return isFrozen(node)
-      ? { key: "nodes.frozen", tone: "info" }
-      : { key: "dashboard.nodeOffline", tone: "danger" };
+      ? { key: "nodes.frozen", tone: "info", hint: "node.frozen" }
+      : { key: "dashboard.nodeOffline", tone: "danger", hint: "node.offline" };
   }
   return node.spec.maintenance
-    ? { key: "dashboard.maintenance", tone: "warning" }
+    ? { key: "dashboard.maintenance", tone: "warning", hint: "node.maintenance" }
     : { key: "dashboard.nodeOnline", tone: "success" };
 }
 
@@ -190,7 +191,9 @@ function NodeStateSlot({ node }: { node: Node }) {
         />
       ))}
       <span className="col-start-1 row-start-1">
-        <StatusChip tone={state.tone}>{t(state.key)}</StatusChip>
+        <StatusChip tone={state.tone} hint={state.hint && stateHint(state.hint)}>
+          {t(state.key)}
+        </StatusChip>
       </span>
     </span>
   );
@@ -380,7 +383,16 @@ export function NodesPage() {
             cell: (node: Node) => {
               const view = trustOf.get(node.id);
               return view ? (
-                <StatusChip tone={VERDICT_TONE[view.verdict]} title={view.reason ?? undefined}>
+                <StatusChip
+                  tone={VERDICT_TONE[view.verdict]}
+                  hint={
+                    view.verdict !== "trusted" && (
+                      <>
+                        {view.reason} {stateHint(`trust.${view.verdict}`)}
+                      </>
+                    )
+                  }
+                >
                   {t(`nodes.trust.verdict.${view.verdict}`)}
                 </StatusChip>
               ) : (

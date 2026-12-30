@@ -1574,7 +1574,7 @@ it("shows each node's EVPN sessions in the zone drawer", async () => {
   const table = await screen.findByRole("table", { name: "EVPN sessions" });
   const rows = within(table).getAllByRole("row");
   expect(rows[1]).toHaveTextContent(/^node-a10\.0\.0\.3 \(AS 65000\)Established.*124$/);
-  expect(rows[2]).toHaveTextContent(/^node-b10\.0\.0\.3 \(AS 65000\)Waiting———$/);
+  expect(rows[2]).toHaveTextContent(/^node-b10\.0\.0\.3 \(AS 65000\)Waiting.*———$/);
   expect(screen.getByText("Node node-b could not run EVPN: FRR is not installed")).toBeVisible();
   await expectNoAxeViolations(document.body);
 });

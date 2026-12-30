@@ -26,6 +26,7 @@ import { SettingsDraftProvider } from "@/settings/draft";
 import { licenseSoon } from "@/settings/licenseNotice";
 import { SettingRow, SettingsCard } from "@/settings/parts";
 import { settingsError, withSettingsError } from "@/settings/save";
+import { type HintKey, stateHint } from "@/stateHints/stateHint";
 
 const TONE: Record<SubscriptionState, StatusTone> = {
   active: "success",
@@ -33,6 +34,15 @@ const TONE: Record<SubscriptionState, StatusTone> = {
   over_limit: "danger",
   none: "neutral",
   invalid: "warning",
+};
+
+const KEY_HINT: Record<Exclude<LicenseKeyState, "active">, HintKey> = {
+  pending: "license.keyPending",
+  expired: "license.keyExpired",
+  replaced: "license.keyReplaced",
+  wrong_cluster: "license.keyWrongCluster",
+  wrong_metric: "license.keyWrongMetric",
+  invalid: "license.invalid",
 };
 
 const KEY_TONE: Record<LicenseKeyState, StatusTone> = {
@@ -130,7 +140,10 @@ function Summary({ info, now }: { info: LicenseStatus; now: number }) {
         name={t("common.state")}
         value={
           <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
-            <StatusChip tone={TONE[info.state]}>
+            <StatusChip
+              tone={TONE[info.state]}
+              hint={info.state !== "active" && stateHint(`license.${info.state}`)}
+            >
               {t(`settings.license.states.${info.state}`)}
             </StatusChip>
             {info.development && (
@@ -262,7 +275,10 @@ function Keys({ info, write }: { info: LicenseStatus; write: boolean }) {
                   </td>
                   <td className="px-2 py-2 whitespace-nowrap">{period(key, date, t)}</td>
                   <td className="px-2 py-2">
-                    <StatusChip tone={KEY_TONE[key.state]}>
+                    <StatusChip
+                      tone={KEY_TONE[key.state]}
+                      hint={key.state !== "active" && stateHint(KEY_HINT[key.state])}
+                    >
                       {t(`settings.license.keyStates.${key.state}`)}
                     </StatusChip>
                     {key.replaced_by && (

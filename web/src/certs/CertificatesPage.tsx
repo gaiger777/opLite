@@ -32,6 +32,7 @@ import { useCreateParam } from "@/lib/createParam";
 import { formatDate } from "@/lib/format";
 import { SettingsDraftProvider } from "@/settings/draft";
 import { SettingRow, SettingsCard } from "@/settings/parts";
+import { stateHint } from "@/stateHints/stateHint";
 import { trackTask } from "@/tasks/tasks";
 
 // 만들기(만들기 개편 CX-8): 인증서는 작성기 서랍, ACME 계정·DNS 공급자는 카드 안 빠른 카드 — 조각과 문구는 처음 열 때 받는다.
@@ -68,7 +69,14 @@ function IssuedCells({ cert }: { cert: Certificate }) {
         return (
           <li key={slot} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <span className="font-medium">{nodeName(slot)}</span>
-            <StatusChip tone={expiryTone(days)}>
+            <StatusChip
+              tone={expiryTone(days)}
+              hint={
+                days < 0
+                  ? stateHint("cert.expired")
+                  : expiryTone(days) !== "success" && stateHint("cert.expiring")
+              }
+            >
               {days < 0 ? t("certs.expired") : t("certs.expiresIn", { count: days })}
             </StatusChip>
             <span className="text-muted-foreground">
@@ -289,7 +297,7 @@ export function CertificatesPage() {
                 <IssuedCells cert={cert} />
                 {cert.status.error && (
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <StatusChip tone="danger">
+                    <StatusChip tone="danger" hint={stateHint("cert.renewFailed")}>
                       {t("certs.failures", { count: cert.status.failures || 1 })}
                     </StatusChip>
                     <span className="break-words text-danger-fg">{cert.status.error}</span>
@@ -343,11 +351,18 @@ export function CertificatesPage() {
                 description={[a.spec.directory, a.spec.email].filter(Boolean).join(" · ")}
                 value={
                   a.status.error ? (
-                    <StatusChip tone="danger">{t("certs.account.error")}</StatusChip>
+                    <StatusChip
+                      tone="danger"
+                      hint={stateHint("cert.accountError", { error: a.status.error })}
+                    >
+                      {t("certs.account.error")}
+                    </StatusChip>
                   ) : a.status.url ? (
                     <StatusChip tone="success">{t("certs.account.registered")}</StatusChip>
                   ) : (
-                    <StatusChip tone="neutral">{t("certs.account.pending")}</StatusChip>
+                    <StatusChip tone="neutral" hint={stateHint("cert.accountPending")}>
+                      {t("certs.account.pending")}
+                    </StatusChip>
                   )
                 }
                 control={

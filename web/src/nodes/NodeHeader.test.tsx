@@ -38,7 +38,8 @@ it("shows the node header with state, a facts line and main actions", async () =
   const { container } = renderPage(<NodeDetailPage />, at);
   expect(await screen.findByRole("heading", { level: 1, name: "node-b" })).toBeInTheDocument();
   const title = screen.getByRole("heading", { level: 1 }).parentElement!;
-  expect(within(title).getByText("Offline")).toHaveAttribute("data-slot", "status-chip");
+  const chip = within(title).getByText("Offline").closest("[data-slot=status-chip]");
+  await waitFor(() => expect(chip).toHaveAccessibleDescription(/power|network/i));
   // 요약 카드 대신 사실 한 줄(계획 85-4): 주소 · CPU · 메모리 · VM 수
   const facts = screen.getByText("API address").closest("dl")!;
   expect(facts).toHaveAttribute("data-slot", "facts-line");

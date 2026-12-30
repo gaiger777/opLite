@@ -89,7 +89,7 @@ it("builds an and/or tree from one condition, moves blocks and saves it", async 
   const sent = setup();
   const user = userEvent.setup();
   const dialog = await openCreate(user);
-  const add = within(dialog).getByRole("button", { name: "Add condition" });
+  const add = within(dialog).getByRole("button", { name: "And condition" });
   await waitFor(() => expect(add).toBeEnabled());
   expect(within(dialog).getByText("Combine several conditions with and/or.")).toBeInTheDocument();
   await user.click(add);
@@ -100,11 +100,13 @@ it("builds an and/or tree from one condition, moves blocks and saves it", async 
   expect(within(dialog).getByText("Node evaluates")).toBeInTheDocument();
   expect(within(dialog).getByText("2/16 conditions · 2/4 levels")).toBeInTheDocument();
   // 묶음 방식을 "또는"으로
-  await user.click(within(root).getByRole("button", { name: "Any of these" }));
-  expect(within(root).getByRole("button", { name: "Any of these" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
+  await user.click(
+    within(root).getByRole("button", {
+      name: "and — change the link before Condition 2: Node metric",
+    }),
   );
+  await user.click(await screen.findByRole("menuitem", { name: /^Change all to “or”/ }));
+  expect(within(dialog).getByRole("region", { name: "Or group" })).toHaveTextContent("or");
   // 둘째 조건에 지속 시간, 첫 조건은 아래로
   const second = within(dialog).getByRole("group", { name: "Condition 2: Node metric" });
   await user.selectOptions(
@@ -113,11 +115,21 @@ it("builds an and/or tree from one condition, moves blocks and saves it", async 
   );
   const first = within(dialog).getByRole("group", { name: "Condition 1: Node metric" });
   await user.click(
-    within(first).getByRole("button", { name: "Move Condition 1: Node metric down" }),
+    within(first).getByRole("button", { name: "More for Condition 1: Node metric" }),
   );
-  // 묶음 더하기(반대 종류 — "그리고" 묶음)
-  await user.click(within(dialog).getByRole("button", { name: "Add a group to the Or group" }));
-  expect(within(dialog).getByRole("region", { name: "And group" })).toBeInTheDocument();
+  await user.click(await screen.findByRole("menuitem", { name: "Move down" }));
+  // 둘째 조건에 "그리고"로 잇는다 — 그 둘만 묶이고 위에 식이 보인다
+  await user.click(
+    within(dialog).getByRole("button", {
+      name: "Add an and condition to Condition 2: Node metric",
+    }),
+  );
+  expect(within(dialog).getByRole("region", { name: "And group (2–3)" })).toBeInTheDocument();
+  expect(within(dialog).getByText(/^Combination$/).parentElement).toHaveTextContent(
+    "Combination1 or (2 and 3)",
+  );
+  // 새 조건의 첫 칸에 초점
+  expect(within(dialog).getByLabelText("Condition 3: Node metric Condition type")).toHaveFocus();
   await expectNoAxeViolations(dialog, { disable: ["region"] });
   await create(user);
   await waitFor(() => expect(sent).toHaveLength(1));
@@ -128,11 +140,10 @@ it("builds an and/or tree from one condition, moves blocks and saves it", async 
         kind: "any",
         of: [
           { kind: "node_metric", metric: "mem_percent", op: "gt", value: 90, for_secs: 300 },
-          { kind: "node_metric", metric: "cpu", op: "gt", value: 90 },
           {
             kind: "all",
             of: [
-              { kind: "node_metric", metric: "mem_percent" },
+              { kind: "node_metric", metric: "cpu", op: "gt", value: 90 },
               { kind: "node_metric", metric: "mem_percent" },
             ],
           },
@@ -143,17 +154,61 @@ it("builds an and/or tree from one condition, moves blocks and saves it", async 
   });
 }, 15_000);
 
+it("mixes and/or by picking the result of a changed link", async () => {
+  const sent = setup();
+  const user = userEvent.setup();
+  const dialog = await openCreate(user);
+  const add = within(dialog).getByRole("button", { name: "And condition" });
+  await waitFor(() => expect(add).toBeEnabled());
+  await user.click(add);
+  await user.click(
+    await within(dialog).findByRole("button", { name: "Add a condition to the And group" }),
+  );
+  await user.click(
+    within(dialog).getByRole("button", {
+      name: "and — change the link before Condition 3: Node metric",
+    }),
+  );
+  // 셋이면 무엇을 먼저 묶을지에 따라 셋 — 결과 식을 보고 고른다
+  expect((await screen.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual([
+    "Group only these two with “or”1 and (2 or 3)",
+    "Split here with “or”(1 and 2) or 3",
+    "Change all to “or”1 or 2 or 3",
+  ]);
+  await user.click(screen.getByRole("menuitem", { name: /^Split here/ }));
+  expect(within(dialog).getByText(/^Combination$/).parentElement).toHaveTextContent(
+    "Combination(1 and 2) or 3",
+  );
+  // 전체에 "그리고"로 잇기 — 지금까지가 한 묶음
+  await user.click(
+    within(dialog).getByRole("button", { name: "Add an and condition to everything" }),
+  );
+  expect(within(dialog).getByText(/^Combination$/).parentElement).toHaveTextContent(
+    "Combination((1 and 2) or 3) and 4",
+  );
+  // 4단계가 찼다 — 까닭이 보인다
+  expect(within(dialog).getByText("Groups can be nested up to 4 levels.")).toBeInTheDocument();
+  await expectNoAxeViolations(dialog, { disable: ["region"] });
+  await create(user);
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]!.body).toMatchObject({
+    spec: { condition: { kind: "all", of: [{ kind: "any", of: [{ kind: "all" }, {}] }, {}] } },
+  });
+}, 15_000);
+
 it("moves a block into another group with the keyboard", async () => {
   setup();
   const user = userEvent.setup();
   const dialog = await openCreate(user);
-  const add = within(dialog).getByRole("button", { name: "Add condition" });
+  const add = within(dialog).getByRole("button", { name: "And condition" });
   await waitFor(() => expect(add).toBeEnabled());
   await user.click(add);
   await user.click(
-    await within(dialog).findByRole("button", { name: "Add a group to the And group" }),
+    await within(dialog).findByRole("button", {
+      name: "Add an or condition to Condition 2: Node metric",
+    }),
   );
-  const inner = within(dialog).getByRole("region", { name: "Or group" });
+  const inner = within(dialog).getByRole("region", { name: "Or group (2–3)" });
   expect(within(inner).getAllByRole("group", { name: /^Condition/ })).toHaveLength(2);
   // 첫 조건을 Space로 들고 Tab으로 놓을 자리를 골라 Enter
   const handle = within(dialog).getByRole("button", { name: "Move Condition 1: Node metric" });
@@ -234,7 +289,7 @@ it("waits after a 429, evaluates now and shows each block's result", async () =>
   );
   const user = userEvent.setup();
   const dialog = await openCreate(user);
-  const add = within(dialog).getByRole("button", { name: "Add condition" });
+  const add = within(dialog).getByRole("button", { name: "And condition" });
   await waitFor(() => expect(add).toBeEnabled());
   await user.click(add);
   const preview = await within(dialog).findByRole("region", { name: "Evaluate now" });
@@ -293,7 +348,7 @@ it("dims an outdated preview after the tree changes and stops painting it on the
   );
   const user = userEvent.setup();
   const dialog = await openCreate(user);
-  const add = within(dialog).getByRole("button", { name: "Add condition" });
+  const add = within(dialog).getByRole("button", { name: "And condition" });
   await waitFor(() => expect(add).toBeEnabled());
   await user.click(add);
   const preview = await within(dialog).findByRole("region", { name: "Evaluate now" });
@@ -304,8 +359,9 @@ it("dims an outdated preview after the tree changes and stops painting it on the
   expect(within(first).getByText("True · Value 93.4 · threshold 90")).toBeInTheDocument();
   // 첫 조건을 아래로 — 옛 결과가 자리로 바뀐 블록에 칠해지면 안 된다.
   await user.click(
-    within(first).getByRole("button", { name: "Move Condition 1: Node metric down" }),
+    within(first).getByRole("button", { name: "More for Condition 1: Node metric" }),
   );
+  await user.click(await screen.findByRole("menuitem", { name: "Move down" }));
   expect(
     within(preview).getByText(
       "The conditions changed — these results are for the earlier conditions. Evaluate again.",
@@ -333,7 +389,7 @@ it("puts a server error on the block it points at", async () => {
   );
   const user = userEvent.setup();
   const dialog = await openCreate(user);
-  const add = within(dialog).getByRole("button", { name: "Add condition" });
+  const add = within(dialog).getByRole("button", { name: "And condition" });
   await waitFor(() => expect(add).toBeEnabled());
   await user.click(add);
   await within(dialog).findByRole("region", { name: "And group" });
@@ -369,7 +425,7 @@ it("lists a tree rule as an expression and edits it as text", async () => {
   ).toBeVisible();
   const dialog = await openPanel(user, "Condition");
   const root = await within(dialog).findByRole("region", { name: "And group" });
-  expect(within(root).getByRole("region", { name: "Or group" })).toBeInTheDocument();
+  expect(within(root).getByRole("region", { name: "Or group (2–3)" })).toBeInTheDocument();
   await user.click(within(dialog).getByRole("button", { name: "Expression" }));
   const text = within(dialog).getByLabelText("Condition expression");
   expect(text).toHaveValue("node.cpu > 90 for 5m and (node.mem_percent > 95 or bond_degraded)");
@@ -416,7 +472,7 @@ it("goes back to the simple form when one condition is left", async () => {
   setup();
   const user = userEvent.setup();
   const dialog = await openCreate(user);
-  const add = within(dialog).getByRole("button", { name: "Add condition" });
+  const add = within(dialog).getByRole("button", { name: "And condition" });
   await waitFor(() => expect(add).toBeEnabled());
   await user.click(add);
   const second = await within(dialog).findByRole("group", { name: "Condition 2: Node metric" });
@@ -448,7 +504,7 @@ it("keeps one condition when a node does not know trees yet", async () => {
       "To combine conditions, upgrade every node first (older version: node-old).",
     ),
   ).toBeInTheDocument();
-  expect(within(dialog).getByRole("button", { name: "Add condition" })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "And condition" })).toBeDisabled();
 });
 
 it("shows the matched conditions of a tree alert", async () => {
@@ -518,7 +574,7 @@ it("drops a late answer for an older condition and asks again with the current o
   );
   const user = userEvent.setup();
   const dialog = await openCreate(user);
-  const add = within(dialog).getByRole("button", { name: "Add condition" });
+  const add = within(dialog).getByRole("button", { name: "And condition" });
   await waitFor(() => expect(add).toBeEnabled());
   await user.click(add);
   const preview = await within(dialog).findByRole("region", { name: "Evaluate now" });

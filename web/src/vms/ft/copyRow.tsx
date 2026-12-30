@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 import type { Vm } from "@/api/types";
 import { StatusChip } from "@/components/StatusChip";
 import { formatMib } from "@/lib/format";
+import { stateHint } from "@/stateHints/stateHint";
 import { vcpus } from "@/vms/vcpus";
 
 /** 칸(열 id → 내용): 상태·vCPU·메모리 */
@@ -11,7 +12,7 @@ export function ftCopyCells(t: TFunction, vm: Vm) {
   const seeding = vm.status.ft?.state.kind === "seeding";
   return {
     phase: (
-      <StatusChip tone="neutral">
+      <StatusChip tone="neutral" hint={seeding && stateHint("ft.seeding")}>
         {t(seeding ? "vms.ftList.syncing" : "vms.ftList.synced")}
       </StatusChip>
     ),

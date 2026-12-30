@@ -13,6 +13,7 @@ import { errorMessage } from "@/i18n/errors";
 import { compareVersions } from "@/lib/version";
 import { formatBytes } from "@/lib/format";
 import { Pill } from "@/settings/parts";
+import { stateHint } from "@/stateHints/stateHint";
 import { runUpload, sendFile } from "@/storage/upload";
 
 type Schemas = components["schemas"];
@@ -269,7 +270,15 @@ function NodeLine({ node: n }: { node: BundleNode }) {
   return (
     <li className="flex flex-wrap items-start gap-2">
       <span className="font-medium">{n.name}</span>
-      <StatusChip tone={NODE_TONE[n.state] ?? "neutral"} busy={n.state === "preparing"}>
+      <StatusChip
+        tone={NODE_TONE[n.state] ?? "neutral"}
+        busy={n.state === "preparing"}
+        hint={
+          n.state === "failed"
+            ? stateHint("settings.bundleFailed")
+            : n.state === "pending" && stateHint("settings.bundlePending")
+        }
+      >
         {t(`settingsUi.bundles.state.${n.state}`, { defaultValue: n.state })}
       </StatusChip>
       {n.error && (

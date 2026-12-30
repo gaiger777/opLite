@@ -6,6 +6,7 @@ import { usePrincipal } from "@/auth/AuthProvider";
 import { StatusChip } from "@/components/StatusChip";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { alive, useRefs, type ResourceRef } from "@/lib/recent";
+import { stateHint } from "@/stateHints/stateHint";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 import { VmPowerButton } from "@/vms/VmPowerButton";
 
@@ -59,7 +60,10 @@ export function FavoritesWidget({ editing = false }: { editing?: boolean }) {
                   </span>
                   {vm && <VmPhaseBadge vm={vm} />}
                   {node && (
-                    <StatusChip tone={node.status.online ? "success" : "danger"}>
+                    <StatusChip
+                      tone={node.status.online ? "success" : "danger"}
+                      hint={!node.status.online && stateHint("node.offline")}
+                    >
                       {t(node.status.online ? "dashboard.nodeOnline" : "dashboard.nodeOffline")}
                     </StatusChip>
                   )}

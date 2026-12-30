@@ -14,6 +14,7 @@ import { Stamp } from "@/components/Stamp";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/i18n/errors";
+import { stateHint } from "@/stateHints/stateHint";
 import { describeProgress } from "@/tasks/tasks";
 import { Row } from "@/vms/detail/facts";
 import { FtDialog } from "@/vms/ft/FtDialog";
@@ -175,10 +176,16 @@ function On({ vm }: { vm: Vm }) {
       <dl className="flex flex-col [&>div:first-child]:pt-0 [&>div:last-child]:pb-0">
         <Row label={t("ft.status")}>
           <span className="flex flex-wrap items-center gap-2">
-            <StatusChip tone={kind ? TONE[kind] : "neutral"} busy={kind === "seeding"}>
+            <StatusChip
+              tone={kind ? TONE[kind] : "neutral"}
+              busy={kind === "seeding"}
+              hint={
+                kind !== "protected" && kind !== "unprotected" && stateHint(`ft.${kind ?? "none"}`)
+              }
+            >
               {t(`vms.ftList.state.${kind ?? "none"}`)}
             </StatusChip>
-            <StatusChip tone="neutral" title={t("ft.experimentalTitle")}>
+            <StatusChip tone="neutral" hint={t("ft.experimentalTitle")}>
               {t("ft.experimental")}
             </StatusChip>
           </span>

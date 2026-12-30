@@ -33,6 +33,7 @@ import { type CreateParams, useCreateParam } from "@/lib/createParam";
 import { formatFromNow } from "@/lib/format";
 import { undoToast } from "@/lib/undo";
 import { useNow } from "@/lib/useNow";
+import { stateHint } from "@/stateHints/stateHint";
 
 // 만들기·고치기 작성기(만들기 개편 CX-6 — 작성기 조각과 문구는 처음 열 때)
 const JobCreate = lazy(() => import("@/backups/create/load").then((m) => m.loadJobCreate()));
@@ -178,7 +179,10 @@ export function BackupJobsPage() {
         ) : (
           <span title={waiting ?? undefined}>
             <ChipSlot labels={stateLabels}>
-              <StatusChip tone={running ? "info" : job.spec.enabled ? "success" : "neutral"}>
+              <StatusChip
+                tone={running ? "info" : job.spec.enabled ? "success" : "neutral"}
+                hint={!running && !job.spec.enabled && stateHint("backup.jobOff")}
+              >
                 {t(
                   running
                     ? "backupJobs.state.running"

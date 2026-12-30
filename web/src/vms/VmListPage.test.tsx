@@ -559,7 +559,11 @@ it("shows HA protection and why HA can't be turned on (plan 135)", async () => {
   const tplSwitch = within(rowOf("tpl")).getByRole("switch", { name: "Turn on HA for tpl" });
   expect(tplSwitch).toBeDisabled();
   expect(tplSwitch).toHaveAccessibleDescription("Templates can't use HA.");
-  expect(within(rowOf("tpl")).getByText("Unavailable")).toBeInTheDocument();
+  // 까닭은 "Unavailable"에 올리거나 초점을 두면 바로 보인다(브라우저 title을 기다리지 않는다).
+  const unavailable = within(rowOf("tpl")).getByText("Unavailable");
+  expect(unavailable).toHaveAttribute("tabindex", "0");
+  await userEvent.hover(unavailable);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Templates can't use HA.");
 });
 
 it("shows the no-replica warning only for VMs with HA on", async () => {

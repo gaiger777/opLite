@@ -183,9 +183,9 @@ export function PlacementPage() {
         n.age_secs != null ? (
           <span className="tabular-nums">{t("placement.ageSecs", { n: n.age_secs })}</span>
         ) : (
-          <span title={t("placement.noSummaryHint")}>
-            <StatusChip tone="neutral">{t("placement.noSummary")}</StatusChip>
-          </span>
+          <StatusChip tone="neutral" hint={t("placement.noSummaryHint")}>
+            {t("placement.noSummary")}
+          </StatusChip>
         ),
     },
   ];
