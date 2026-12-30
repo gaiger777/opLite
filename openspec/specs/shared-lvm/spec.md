@@ -1,6 +1,6 @@
 # shared-lvm
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 storage · 계보 계획 19, 91, 177, 181 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 storage · 계보 계획 19, 91, 177, 181, 189, 190, 191 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
 
 ## Purpose
 
@@ -168,6 +168,27 @@ API는 선언형 적용에서 `secretRef`로 적은 CHAP 비밀을 저장한 값
 
 - **WHEN** Linux가 아닌 노드가 공유 LVM 풀을 확인한다
 - **THEN** 명령을 돌리지 않고 `lvm-shared pools are not supported on macOS`로 알린다
+
+### Requirement: 공유 VG에 빠진 LUN이나 옛 크기가 있으면 다시 읽는다
+
+노드는 공유 VG가 다른 준비 검사를 통과하면 보이지 않는 PV나 옛 크기가 있어도 `ready=true`와 경고를 함께 알리고 풀마다 한 번에 하나씩 뒤에서 LUN을 다시 읽어야 한다(SHALL).
+
+#### Scenario: 다른 노드가 더한 LUN이 보이지 않는다
+
+- **WHEN** VG `san`의 UUID가 `u1`이고 `vg_missing_pv_count`가 1이다
+- **THEN** `error`에 `1 LUN(s)`과 볼륨을 시작할 수 없다는 안내를 담고 `u1`의 LUN을 다시 읽은 뒤 같은 UUID로 장치 등록을 시도한다
+- **AND** 처리 후 300초 동안 같은 풀의 재시도를 막는다
+
+#### Scenario: 크기만 오래됐다
+
+- **WHEN** 빠진 PV는 없고 `vgs`의 표준 출력 또는 오류에 `PVs in VG san have changed sizes`가 있다
+- **THEN** `error`에 `old size`를 담고 장치 등록 없이 다시 읽는다
+- **AND** 다음 확인에 크기가 맞고 다른 알림도 없으면 오류가 사라진다
+
+#### Scenario: FC 다중 경로를 묶지 못했다
+
+- **WHEN** 접속 정보를 적지 않은 풀에서 `multipathd` 설정에 실패했지만 VG 잠금과 조회가 정상이다
+- **THEN** `ready=true`이고 `error`에 사용 중인 경로가 끊기면 VG가 멈춘다는 안내와 실패 이유를 담는다
 
 ### Requirement: CHAP이나 추가 포털이 있으면 정적 기록으로 로그인한다
 
@@ -416,7 +437,7 @@ API는 공유 LVM 풀에 qcow2와 raw 볼륨을 받고 형식을 생략할 수 �
 ### Requirement: 공유 LVM qcow2의 LV는 스냅샷마다 디스크 한 벌의 자리를 갖는다
 
 API와 노드는 내부 스냅샷을 담을 공유 LVM qcow2 볼륨의 LV 크기를 `M × (1 + n) + V`에 여유 max(64 MiB, 0.5 %)를 더해 1 MiB로 올린 값(M은 모든
-클러스터를 쓴 qcow2의 크기, n은 찍은 뒤의 내부 스냅샷 수, V는 그 볼륨에 드는 메모리 상태의 합)으로 셈하고, LV를 그 크기까지 늘리기만 하고
+클러스터를 쓴 qcow2의 크기, n은 찍은 뒤의 내부 스냅샷 수, V는 그 볼륨에 드는 메모리 상태의 합)으로 셈하고, 스냅샷 예약 단계에서는 LV를 그 크기까지 늘리기만 하고
 줄이지 않아야 한다(SHALL).
 
 #### Scenario: 10 GiB 볼륨
@@ -437,6 +458,11 @@ API와 노드는 내부 스냅샷을 담을 공유 LVM qcow2 볼륨의 LV 크기
 - **GIVEN** 스냅샷을 지워 셈한 크기가 지금 LV보다 작다
 - **WHEN** 노드가 그 크기로 자리를 잡는다
 - **THEN** LV를 늘리지도 줄이지도 않는다
+
+#### Scenario: 앞선 LVM 명령이 끝나지 않았다
+
+- **WHEN** 같은 LV의 크기를 바꾸는 명령이 아직 도는 동안 예약량 1바이트로 자리를 확인한다
+- **THEN** 현재 크기가 충분해 보여도 일시 오류 `Timeout`을 반환한다
 
 #### Scenario: 늘리기 전 스냅샷으로 되돌린다
 
@@ -610,6 +636,7 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
 | CHAP 비밀은 쓰기만 한다 | `crates/orbivisor-api/src/pools.rs::redact` `crates/orbivisor-api/src/pools.rs::redact_json` `crates/orbivisor-api/src/ai/redact.rs::mask_secrets` | `crates/orbivisor-api/tests/pools_chap.rs::chap_secrets_are_write_only_everywhere` `crates/orbivisor-api/src/pools.rs::history_masks_every_field_the_view_drops` `crates/orbivisor-api/src/ai/redact.rs::chap_secrets_are_masked_for_audit_excerpts` | 시험 |
 | 선언형 적용은 보낼 곳이 바뀐 비밀을 채우지 않는다 | `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::SECRET_TARGETS` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::fixed_backend` | `crates/orbivisor-api/tests/pools_chap.rs::declarative_keeps_chap_secrets_by_reference` | 시험 |
 | 노드는 잠금이 시작된 공유 VG만 준비됐다고 알린다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::run_pools` `crates/orbivisord/src/config.rs::default_pools_refresh_secs` `crates/orbivisord/src/pools.rs::keep_capacity` `crates/orbivisord/src/pools.rs::vg_in_use` | `crates/orbivisord/src/pools.rs::records_lvm_shared_pool_states` `crates/orbivisord/src/pools.rs::a_different_vg_of_the_same_name_is_not_ready` `crates/orbivisord/src/pools.rs::lvm_shared_is_not_checked_where_unsupported` | 시험 |
+| 공유 VG에 빠진 LUN이나 옛 크기가 있으면 다시 읽는다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::lvm_vg` `crates/orbivisord/src/pools.rs::catch_up_luns` `crates/orbivisord/src/pools.rs::IMPORT_AGAIN` `crates/orbivisor-driver/src/storage/lvm.rs::vg_has_old_size` `crates/orbivisor-driver/src/storage/lvm.rs::parse_vgs` | `crates/orbivisord/src/pools.rs::a_lun_added_elsewhere_is_registered` `crates/orbivisord/src/pools.rs::a_lun_enlarged_elsewhere_is_read_again` `crates/orbivisord/src/pools.rs::fc_pools_show_their_paths_and_why_they_are_not_combined` `crates/orbivisor-driver/src/storage/lvm.rs::parses_vgs_json` | 시험 (실기 미확인) |
 | CHAP이나 추가 포털이 있으면 정적 기록으로 로그인한다 | `crates/orbivisord/src/pools.rs::iscsi_login_static` `crates/orbivisord/src/pools.rs::iscsi_login_discovery` `crates/orbivisord/src/pools.rs::write_applied` | `crates/orbivisord/src/pools.rs::the_static_login_writes_records_and_auth_only_when_changed` `crates/orbivisord/src/pools.rs::the_discovery_login_keeps_its_commands` | 시험 |
 | 포털 하나라도 붙으면 풀을 쓴다 | `crates/orbivisord/src/pools.rs::repair_san` `crates/orbivisord/src/pools.rs::iscsi_login_static` `crates/orbivisord/src/pools.rs::lvm_shared_check` | `crates/orbivisord/src/pools.rs::a_missing_portal_does_not_hold_a_degraded_pool_back` `crates/orbivisord/src/pools.rs::one_logged_in_portal_is_enough` | 시험 |
 | 세션이 둘 이상이면 다중 경로 장치여야 한다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::vg_multipath` | `crates/orbivisord/src/pools.rs::lvm_shared_pools_pass_chap_and_need_multipath_for_many_sessions` `crates/orbivisord/src/pools.rs::iscsi_pools_with_many_portals_turn_multipathd_on` | 시험 |
@@ -623,7 +650,7 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
 | 새 볼륨은 지운 볼륨의 옛 데이터를 내주지 않는다 | `crates/orbivisor-driver/src/storage/lvm.rs::create_lv` `crates/orbivisor-driver/src/storage/lvm.rs::lv_bytes` `crates/orbivisor-types/src/storage.rs::snapshot_reserve` `crates/orbivisor-driver/src/storage/lvm.rs::delete_volume` | `crates/orbivisor-driver/src/storage/lvm.rs::shared_creates_zeroed_thick_lvs` `crates/orbivisor-driver/src/storage/lvm.rs::shared_create_removes_the_lv_when_zeroing_fails` `crates/orbivisor-driver/src/storage/lvm.rs::shared_creates_qcow2_volumes_without_zeroing` `crates/orbivisor-driver/src/storage/lvm.rs::shared_delete_removes_the_lv` | 시험 |
 | 늘린 raw 볼륨은 새 부분을 0으로 채운 뒤에만 내준다 | `crates/orbivisor-driver/src/storage/lvm.rs::zero_pending` `crates/orbivisor-driver/src/storage/lvm.rs::activate_ready` `crates/orbivisor-driver/src/storage/lvm.rs::resize_volume` | `crates/orbivisor-driver/src/storage/lvm.rs::shared_resize_zeroes_the_new_part_again_after_a_failure` `crates/orbivisor-driver/src/storage/lvm.rs::shared_activation_finishes_a_pending_zero` `crates/orbivisor-driver/src/storage/lvm.rs::shared_source_finishes_a_pending_zero` | 시험 |
 | qcow2 볼륨 늘리기는 LV를 먼저 늘린다 | `crates/orbivisor-driver/src/storage/lvm.rs::resize_qcow2` `crates/orbivisor-driver/src/storage/lvm.rs::set_vsize` | `crates/orbivisor-driver/src/storage/lvm.rs::shared_qcow2_resize_grows_the_lv_then_the_image` | 시험 |
-| 공유 LVM qcow2의 LV는 스냅샷마다 디스크 한 벌의 자리를 갖는다 | `crates/orbivisor-types/src/storage.rs::snapshot_reserve` `crates/orbivisor-types/src/storage.rs::qcow2_fully_allocated` `crates/orbivisor-api/src/snapshot_reserve.rs::reserves` `crates/orbivisor-driver/src/storage/lvm.rs::reserve_snapshot` `crates/orbivisor-driver/src/storage/lvm.rs::snapshot_revert` | `crates/orbivisor-types/src/storage.rs::snapshot_reserve_table` `crates/orbivisor-driver/src/storage/lvm.rs::shared_reserve_extends_only_when_short` `crates/orbivisor-driver/src/storage/lvm.rs::shared_qcow2_snapshots_activate_the_lv_around_qemu_img` `crates/orbivisor-api/tests/snapshot_tasks.rs::running_vm_lvm_shared_qcow2_snapshots_reserve_the_lv_first` | 시험 |
+| 공유 LVM qcow2의 LV는 스냅샷마다 디스크 한 벌의 자리를 갖는다 | `crates/orbivisor-types/src/storage.rs::snapshot_reserve` `crates/orbivisor-types/src/storage.rs::qcow2_fully_allocated` `crates/orbivisor-api/src/snapshot_reserve.rs::reserves` `crates/orbivisor-driver/src/storage/lvm.rs::reserve_snapshot` `crates/orbivisor-driver/src/storage/lvm.rs::snapshot_revert` | `crates/orbivisor-types/src/storage.rs::snapshot_reserve_table` `crates/orbivisor-driver/src/storage/lvm.rs::shared_reserve_extends_only_when_short` `crates/orbivisor-driver/src/storage/lvm.rs::shared_reserve_waits_for_an_earlier_lvm_command` `crates/orbivisor-driver/src/storage/lvm.rs::shared_qcow2_snapshots_activate_the_lv_around_qemu_img` `crates/orbivisor-api/tests/snapshot_tasks.rs::running_vm_lvm_shared_qcow2_snapshots_reserve_the_lv_first` | 시험 |
 | LV는 쓰는 노드 하나에서만 켠다 | `crates/orbivisor-driver/src/storage/lvm.rs::held_elsewhere` `crates/orbivisor-reconciler/src/resolve.rs::resolve_activated` `crates/orbivisor-reconciler/src/resolve.rs::set_disks_shared` `crates/orbivisor-reconciler/src/worker.rs::deactivate_disks` `crates/orbivisor-reconciler/src/resolve.rs::disk` `crates/orbivisor-driver/src/storage/lvm.rs::share_volume` `crates/orbivisor-driver/src/storage/lvm.rs::exclusive_volume` | `crates/orbivisor-driver/src/storage/lvm.rs::shared_activation_is_exclusive` `crates/orbivisor-driver/src/storage/lvm.rs::shared_delete_removes_the_lv` `crates/orbivisor-reconciler/tests/reconcile.rs::stopped_vm_deactivates_its_disks` `crates/orbivisor-api/tests/two_nodes.rs::shared_disks_are_shared_during_the_migration` `crates/orbivisor-driver/src/storage/lvm.rs::shared_volume_for_a_migration` `crates/orbivisor-driver/src/storage/lvm.rs::exclusive_volume_after_a_migration` `crates/orbivisor-driver/src/storage/lvm.rs::locks_held_by_other_hosts_are_transient` | 시험 |
 | 켜진 채 남은 LV는 정리가 끈다 | `crates/orbivisor-api/src/tasks.rs::deactivate_idle_volumes` `crates/orbivisor-api/src/tasks.rs::volumes_in_use` `crates/orbivisor-api/src/tasks.rs::TaskRunnerConfig::new` `crates/orbivisor-api/src/tasks.rs::deactivate_idle_volumes_every` `crates/orbivisor-api/src/tasks/ft_protect.rs::held` | `crates/orbivisor-api/tests/tasks.rs::volumes_left_active_are_deactivated` `crates/orbivisor-api/tests/tasks.rs::a_volume_taken_up_during_the_sweep_is_not_deactivated` | 시험 |
 | 게스트의 TRIM을 LV까지 내린다 | `crates/orbivisor-reconciler/src/resolve.rs::disk` `crates/orbivisor-qemu/src/cmdline.rs::build` | — | 코드 |
@@ -641,7 +668,9 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
   - 계획 91(설계 `docs/superpowers/specs/2026-12-07-san-design.md`)이 CHAP·추가 포털(`iscsi-chap`), LV 위 qcow2(`lvm-shared-qcow2`), 클러스터
     사이 같은 저장소와 host_id 경보(`lvm-shared-identity`)를 더했다.
   - 계획 181(`docs/superpowers/specs/2026-12-28-plan181-san-connect-design.md` §4·§10)이 VG UUID 대조와 준비된 풀의 첫 지연 처리를 더했다.
-- **실기 확인**: 계획 91의 실험실 기록(2026-12-08)은 CHAP 로그인·거절 글, 임대를 잃은 잠금 공간 버리기(켜진 LV가 없을 때), qcow2 볼륨, 라이브
+  - 계획 189(`docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md` §4–§5)는 공유 VG 변경 후 다시 읽기를 더했다. 안내서의 스냅샷 공간 회수와 실행 중 공간 부족 처리는 계획 190·191의 별도 경로다.
+- **실기 확인** — 실제 FC HBA·스위치·배열은 미확인이다(`U-170`).
+- **기존 확인 범위** — 계획 91의 실험실 기록(2026-12-08)은 CHAP 로그인·거절 글, 임대를 잃은 잠금 공간 버리기(켜진 LV가 없을 때), qcow2 볼륨, 라이브
   마이그레이션을 확인했다고 적었다. 켜진 LV가 있는 채 임대를 잃은 경우는 단위 시험만이라고 밝혔다. 기존 다중 경로와 TRIM은 안내서가 2026-12-23에
   확인했다고 적었다. 계획 181의 새 multipathd 자동 설정에 대한 실기 확인 범위는 `san-connect`에 적었다. `dlm` 잠금의 실기 확인 기록은 찾지 못했다. 계획 91의 91-3 기록은 켜진 VM의 LV를 늘린 뒤
   QEMU가 옛 끝을 넘어 쓰는지 보는 탐침(`running_qemu_writes_past_the_old_end_after_lvextend`)을 확인하지 못했다고 적었고, 뒤에 돌린 기록은 찾지
@@ -663,6 +692,7 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
   - iSCSI 자격과 추가 포털은 통째로 바꾼다: 403의 코드 `forbidden`(시험은 상태만 본다).
   - 노드는 잠금이 시작된 공유 VG만 준비됐다고 알린다: 15초 주기와 두 노드가 이미 준비됐을 때 더 큰 id에서 본 결과(시험은 더 작은 id 쪽만 본다).
   - 포털 하나라도 붙으면 풀을 쓴다: 첫 로그인이 끝나기 전에는 준비됨이 아니라는 것.
+  - 빠진 LUN이나 옛 크기 갱신의 300초 간격과 실제 vgs 경고 문자열 판별은 코드로 확인했다.
   - 준비 실패는 고칠 곳을 알린다 — "로그인과 노드 준비가 함께 실패한다"(시험은 CHAP 거절과 잠금 미준비 안내를 따로 확인한다), VG가 없을 때 NVMe/TCP의 안내, "VG 조회가 느리다", 포털과 타깃만 적은 풀의 로그인 실패(시험은 발견 실패의 글만 단언한다).
   - 노드는 이니시에이터와 VG의 정체를 알린다: 진행 중인 상태에 `iscsi`가 없다는 것은 `iscsi`가 없는 풀로만 단언한다.
   - 공유 LVM qcow2의 LV는 스냅샷마다 디스크 한 벌의 자리를 갖는다: 끝나지 않은 풀 백업과 지금 내용 복사를 세는 것.
@@ -678,6 +708,7 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
   `crates/orbivisord/tests/lvm_shared_chap.rs`는 실제 공유 VG와 기능 `lvm-shared-it`이 있어야 돌아서 근거로 적지 않았다. 이 작업에서는 어떤
   시험도 돌리지 않았다.
 - **다루지 않는 것**:
+  - FC 포트·경로와 수락은 `san-fc`, 공유 VG 용량 변경은 `san-grow`, 스냅샷 공간 회수는 `volume-reclaim`, 실행 중 부족한 LV 공간 확장은 `volume-autogrow`
   - 잠금 데몬 준비, LUN 찾기, VG 생성과 자동 등록, NVMe/TCP 접속, iSCSI 다중 경로 자동 설정, 경로 경보 — `san-connect`
   - 풀의 조회·지우기·풀 사용률 경보와 다른 백엔드 — `storage-pools`
   - 볼륨 만들기·늘리기·지우기 API와 볼륨 Task를 맡는 노드(공유 LVM은 준비된 온라인 노드 가운데 id가 가장 작은 노드) — `volumes`
@@ -723,3 +754,5 @@ CLI의 `pool get`과 웹의 풀 서랍은 iSCSI 풀이면 노드마다 이니시
     거절을 sanlock에 맡긴다. 거절된 노드의 풀은 준비되지 않아 host_id를 알리지 않는다. 앵커 — `crates/orbivisord/src/pools.rs::lvm_shared_check`,
     `crates/orbivisor-api/src/alerts/engine.rs::lock_host_findings`.
   - 임대를 잃은 뒤 켜진 LV가 있는 노드에서 도는 VM의 쓰기가 어떻게 되는지는 sanlock의 동작이라 코드로 확인하지 못했다.
+
+- **추가 대조** — 앞선 LVM 명령이 남은 경우 `shared_reserve_waits_for_an_earlier_lvm_command`가 직접 확인하는 것은 일시 오류 분류다. 재시도 흐름과 대기 이유는 코드로 대조했다.

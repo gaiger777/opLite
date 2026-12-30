@@ -1,6 +1,6 @@
 # volumes
 
-> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 2, 5, 10, 88, 127 · 안내서 `docs/guide/storage.md#지울-때-데이터-지우기`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 storage · 계보 계획 2, 5, 10, 88, 127, 190 · 안내서 `docs/guide/storage.md#지울-때-데이터-지우기`
 
 ## Purpose
 
@@ -547,6 +547,13 @@ CD-ROM과 VM 스냅샷도), 그사이 쓰이게 됐으면 볼륨을 남기고 Ta
 - **WHEN** `root`를 지운다
 - **THEN** 202이고 Task가 `succeeded`면 파일이 없어지고 `GET /volumes/root`는 404다
 
+#### Scenario: 다른 노드가 같은 볼륨에서 공간을 회수 중이다
+
+- **GIVEN** VM에서 뗀 볼륨 `s0`의 `volume-reclaim`이 다른 노드에서 `running`이다
+- **WHEN** `DELETE /volumes/s0`을 부른다
+- **THEN** 202로 받고 지우기 Task는 회수가 끝날 때까지 500 ms마다 상태를 확인하며 볼륨을 남긴다
+- **AND** 회수가 끝나면 지우기를 진행하며 `pending` 회수만으로는 이 단계에서 기다리지 않는다
+
 #### Scenario: 그사이 ISO를 CD-ROM에 넣었다
 
 - **GIVEN** 지우기를 받은 뒤 VM `a`가 ISO `installer`를 CD-ROM에 넣었다
@@ -855,7 +862,7 @@ CLI `volume create`는 출처가 없으면 `--pool`과 `--size`를 요구하고,
 | 늘리기는 디스크를 건드리기 전에 할당량을 잡는다 | `crates/orbivisor-api/src/volumes.rs::resize_volume` `crates/orbivisor-api/src/tasks.rs::resize_volume` `crates/orbivisor-api/src/tasks.rs::clear_disk_bytes` | `crates/orbivisor-api/tests/quotas.rs::growing_an_attached_disk_is_refused` `crates/orbivisor-api/tests/quotas.rs::resizing_reserves_the_quota_before_the_disk_grows` `crates/orbivisor-api/tests/quotas.rs::a_leftover_resize_permit_is_cleared_first` | 시험 |
 | 늘리는 디스크의 VM은 늘리기가 끝난 뒤 켠다 | `crates/orbivisor-reconciler/src/resolve.rs::VolumeResizing` `crates/orbivisor-reconciler/src/config.rs::retry_interval` | `crates/orbivisor-reconciler/tests/reconcile.rs::start_waits_for_a_resize_of_its_disk` `crates/orbivisor-reconciler/tests/reconcile.rs::start_does_not_wait_for_a_pending_resize` | 시험 |
 | 쓰이거나 가리켜지는 볼륨은 지우지 않는다 | `crates/orbivisor-api/src/volumes.rs::delete_volume` `crates/orbivisor-api/src/vms.rs::vm_uses_volume` `crates/orbivisor-api/src/volume_snapshots.rs::snapshots_of` | `crates/orbivisor-api/tests/volumes.rs::isos_in_cdrom_drives_or_snapshots_cannot_be_deleted` `crates/orbivisor-api/tests/snapshots.rs::snapshots_block_vm_and_volume_deletion` `crates/orbivisor-api/tests/templates_api.rs::a_base_with_linked_clones_cannot_be_deleted` `crates/orbivisor-api/tests/volume_snapshots.rs::volumes_are_made_from_a_snapshot_or_a_volume` `crates/orbivisor-api/tests/vms.rs::volume_being_created_cannot_be_deleted` | 시험 |
-| 지우기 Task는 지우기 전에 다시 확인한다 | `crates/orbivisor-api/src/tasks.rs::delete_volume` `crates/orbivisor-api/src/tasks.rs::check_deletable` `crates/orbivisor-api/src/tasks.rs::check_unused` `crates/orbivisor-api/src/tasks.rs::remove_volume` | `crates/orbivisor-api/tests/volumes.rs::isos_in_cdrom_drives_or_snapshots_cannot_be_deleted` `crates/orbivisor-api/tests/volumes.rs::creates_and_deletes_volume_files` | 시험 |
+| 지우기 Task는 지우기 전에 다시 확인한다 | `crates/orbivisor-api/src/tasks.rs::delete_volume` `crates/orbivisor-api/src/tasks.rs::check_deletable` `crates/orbivisor-api/src/tasks.rs::check_unused` `crates/orbivisor-api/src/tasks.rs::remove_volume` `crates/orbivisor-api/src/tasks/volume_reclaim.rs::until_done` | `crates/orbivisor-api/tests/volumes.rs::isos_in_cdrom_drives_or_snapshots_cannot_be_deleted` `crates/orbivisor-api/tests/volumes.rs::creates_and_deletes_volume_files` `crates/orbivisor-api/tests/volume_reclaim.rs::zeroing_pools_reclaim_only_when_asked_and_deletes_wait` | 시험 |
 | 지우는 중인 볼륨은 새로 쓰이지 않는다 | `crates/orbivisor-api/src/volumes.rs::check_not_deleting` `crates/orbivisor-api/src/volumes.rs::deleting_volumes` `crates/orbivisor-api/src/vms.rs::deleting_volumes` `crates/orbivisor-api/src/backup_api.rs::check_volume_free` `crates/orbivisor-api/src/disk_move.rs::move_volume` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` `crates/orbivisor-api/src/volumes.rs::check_not_injecting` | `crates/orbivisor-api/tests/volume_wipe.rs::a_volume_being_deleted_cannot_be_attached_snapshotted_or_copied` `crates/orbivisor-api/tests/vms.rs::an_iso_being_deleted_cannot_be_inserted` | 시험 |
 | 저장소에서 지우기 전에 풀의 방식대로 데이터를 지운다 | `crates/orbivisor-api/src/tasks.rs::wipe_before_delete` `crates/orbivisor-api/src/tasks.rs::DELETE_WIPING` `crates/orbivisor-types/src/storage.rs::WipeMode` `crates/orbivisor-api/src/tasks.rs::cleanup` | `crates/orbivisor-api/tests/volume_wipe.rs::deleting_a_volume_wipes_it_by_the_pool_policy` | 시험 |
 | 암호화 볼륨은 늘 LUKS 머리를 없앤다 | `crates/orbivisor-driver/src/storage/wipe.rs::needed` `crates/orbivisor-driver/src/storage/wipe.rs::header_end` `crates/orbivisor-driver/src/storage/rbd.rs::wipe_volume` | `crates/orbivisor-api/tests/volume_wipe.rs::encrypted_volumes_are_crypto_erased_whatever_the_policy` `crates/orbivisor-driver/src/storage/wipe.rs::encrypted_volumes_lose_their_header_whatever_the_mode` `crates/orbivisor-driver/src/storage/rbd.rs::wipe_discards_all_objects` | 시험 |
@@ -871,6 +878,7 @@ CLI `volume create`는 출처가 없으면 `--pool`과 `--size`를 요구하고,
 ## 확인 메모
 
 - **계보**:
+  - 계획 190 §5에서 실행 중인 공간 회수를 볼륨 삭제의 대기 조건에 더했다.
   - 계획 2가 드라이버의 볼륨 만들기·지우기를, 계획 5가 `/volumes` API·Task·CLI를 만들었다.
   - 계획 10과 설계 `docs/superpowers/specs/2026-10-26-snapshots-design.md`가 크기 늘리기(`volume-resize`)와 VM의 줄에 세우는 규칙을 더했다.
   - 계획 88이 목록의 레이블 거르기와 볼륨 스냅샷이 남은 볼륨의 지우기 거절을 더했다(출처에서 만들기는 `volume-snapshots`).
@@ -912,6 +920,7 @@ CLI `volume create`는 출처가 없으면 `--pool`과 `--size`를 요구하고,
     볼륨".
   - 늘린 뒤 실제 크기를 기록한다: "저장소가 늘리지 못했다".
   - 쓰이거나 가리켜지는 볼륨은 지우지 않는다: 볼륨 스냅샷의 상태가 `creating`이나 `failed`일 때.
+  - 공간 회수를 기다릴 때 500 ms 간격과 대기 중인 회수만 있으면 진행하는 것은 코드로 확인했다.
   - 지우기 Task는 지우기 전에 다시 확인한다: "그사이 디스크로 붙였다", "그사이 볼륨 스냅샷을 찍었다", "디스크가 이미 없다".
   - 지우는 중인 볼륨은 새로 쓰이지 않는다: 옮기기의 거절, "지우는 중인 볼륨에 복원한다".
   - 저장소에서 지우기 전에 풀의 방식대로 데이터를 지운다: "진행", "지우기 Task가 아닌 정리".
@@ -920,6 +929,7 @@ CLI `volume create`는 출처가 없으면 `--pool`과 `--size`를 요구하고,
     `discard`로 바뀌는 것만 시험이 있다), `discard`를 모르는 블록 장치.
   - CLI는 생략한 볼륨 형식을 풀 종류로 정한다: `--shared`의 `raw`.
 - **다루지 않는 것**:
+  - 가상 크기를 유지하면서 LV만 줄이는 회수는 `volume-reclaim`, 실행 중 공간 부족을 해소하는 확장은 `volume-autogrow`다.
   - 풀의 `wipe_on_delete`를 낮추는 것은 루트 `cluster.admin`만 한다는 규칙 — `storage-pools`
   - 울타리 토큰의 볼륨 쓰기 — `api-tokens`
   - 볼륨 스냅샷과 출처(`source`)에서 만들기(`volume-copy`, `--from-snapshot`·`--from-volume`) — `volume-snapshots`
