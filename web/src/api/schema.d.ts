@@ -2484,8 +2484,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 노드 `node`에 S3 게이트웨이를 더하는 `ceph-rgw-add` Task(202). S3를 켜지 않았으면 404, 이미 있으면 409 `ceph_exists`, S3 주소의
-         *     서브넷에 이 노드의 주소가 없으면 400 `invalid_s3`.
+         * 노드 `node`에 S3 게이트웨이를 더하는 `ceph-rgw-add` Task(202). S3를 켜지 않았으면 404, 이미 있고 답하면 409 `ceph_exists`(답하지
+         *     않으면 다시 맞춘다), S3 주소의 서브넷에 이 노드의 주소가 없으면 400 `invalid_s3`.
          */
         post: operations["add_rgw"];
         delete?: never;
