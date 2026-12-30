@@ -276,8 +276,8 @@ export const routerBetween = (g: Topology, a: string, b: string): TopoRouter | u
   g.routers.find((r) => r.interfaces.includes(a) && r.interfaces.includes(b));
 
 /**
- * 대상 VM이 있는 네트워크: 대상 주소를 가진 NIC의 것, 주소를 모르면 로드 밸런서의 네트워크, 그것과 라우터로 이어진 네트워크. 서버는 같은
- * 라우터에 붙은 네트워크의 VM을 대상으로 받는다.
+ * 대상 VM이 있는 네트워크: 대상 주소를 가진 NIC의 것, 주소를 모르면 로드 밸런서의 네트워크, 그것과 라우터로 이어진 네트워크, 라우터를 볼 수
+ * 없으면 첫 NIC의 네트워크. 서버는 같은 라우터에 붙은 네트워크의 VM을 대상으로 받는다.
  */
 function targetNetwork(g: Topology, lb: TopoLb, m: Member, vm: TopoVm): string {
   const nets = vm.nics.map((nic) => nic.network);
@@ -285,6 +285,7 @@ function targetNetwork(g: Topology, lb: TopoLb, m: Member, vm: TopoVm): string {
     vm.nics.find((nic) => m.ip !== undefined && nic.ips.includes(m.ip))?.network ??
     nets.find((id) => id === lb.network) ??
     nets.find((id) => routerBetween(g, lb.network, id)) ??
+    nets[0] ??
     lb.network
   );
 }

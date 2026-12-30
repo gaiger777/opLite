@@ -18,7 +18,7 @@ use orbivisor_peer::exec_log::{ExecLogReply, ExecLogRequest};
 use orbivisor_types::attest;
 use orbivisor_types::host_trust::{
     ExecLogCheck, ExecLogState, ExecWatchState, HostTrustMode, MAX_UNKNOWN_FILES, NodeTrust,
-    NodeTrustSpec, TrustVerdict, UnknownFile,
+    NodeTrustSpec, TrustVerdict, UnknownFile, spread,
 };
 use orbivisor_types::ima::{self, IMA_PCR};
 use orbivisor_types::node::{Node, NodeSpec};
@@ -300,9 +300,10 @@ impl ExecLogTicker {
         }
         unknown.sort_by(|(_, a, at), (_, b, bt)| (at, a).cmp(&(bt, b)));
         next.unknown_total = unknown.len() as u64;
-        next.unknown = unknown
+        let (folders, listed) = spread(unknown, |(_, path, _)| path.as_str(), MAX_UNKNOWN_FILES);
+        next.folders = folders;
+        next.unknown = listed
             .into_iter()
-            .take(MAX_UNKNOWN_FILES)
             .map(|(hash, path, first_seen)| UnknownFile {
                 path: ima::printable(path),
                 sha256: attest::hex(hash),

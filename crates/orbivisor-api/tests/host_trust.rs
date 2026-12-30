@@ -1152,6 +1152,32 @@ fn packaged() -> [u8; 32] {
     verify(ROCKY, &keys).unwrap().digests[0]
 }
 
+/// 임시 폴더에 먼저 생긴 수백 개가 다른 폴더의 한 개를 밀어내지 않는다: 리더의 목록도 폴더마다 고르고, 폴더 표가 함께 온다.
+#[tokio::test]
+async fn the_leader_lists_unknown_files_from_every_folder() {
+    let (env, admin, _, mut exec, fake, base) = exec_setup().await;
+    for i in 0..150u8 {
+        let mut hash = [7; 32];
+        hash[0] = i;
+        fake.ran(hash, &format!("/tmp/build/{i:03}"));
+    }
+    // 이름 순으로도 맨 뒤다.
+    fake.ran([9; 32], "/usr/local/bin/tool");
+    exec.tick_at(base).await;
+    exec.tick_at(base + 3 * MIN).await;
+    let log = trust(&env).exec_log.unwrap();
+    assert_eq!((log.unknown_total, log.unknown.len()), (151, 100));
+    let (_, view) = admin.get("/nodes/node1/trust").await;
+    let watch = &view["exec_watch"];
+    assert_eq!(
+        watch["folders"],
+        json!([{ "path": "/tmp/build", "count": 150 }, { "path": "/usr/local/bin", "count": 1 }]),
+        "{watch}"
+    );
+    let listed = watch["unknown"].as_array().unwrap();
+    assert!(listed.iter().any(|f| f["path"] == "/usr/local/bin/tool"));
+}
+
 /// 계획 170-2: 리더가 기록을 quote와 맞춰 확인하고, 노드가 숨긴 모르는 파일을 스스로 찾는다. 새 줄만 이어 받고, 승인하면 곧 사라진다.
 #[tokio::test]
 async fn the_leader_checks_the_execution_log() {
@@ -1358,8 +1384,8 @@ async fn a_rooted_node_cannot_hide_a_measured_file() {
         paths,
         [
             "/tmp/evil",
-            "/tmp/other-hash (measured with sm3xyz, not sha256)",
-            "boot_aggregate"
+            "boot_aggregate",
+            "/tmp/other-hash (measured with sm3xyz, not sha256)"
         ]
     );
     let (_, view) = admin.get("/nodes/node1/trust").await;

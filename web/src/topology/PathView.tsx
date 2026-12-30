@@ -532,7 +532,9 @@ function VmSummary({ vms, pinned, down, card }: VmListProps) {
         {nodes.slice(0, every ? undefined : SHOWN_NODES).map((n) => {
           const on = open === n.node;
           const pages = Math.ceil(n.vms.length / PAGE_VMS);
-          const from = page * PAGE_VMS;
+          // 보는 사이에 VM이 줄면 마지막 쪽으로
+          const at = Math.min(page, pages - 1);
+          const from = at * PAGE_VMS;
           return (
             <li key={n.node}>
               <button
@@ -572,8 +574,8 @@ function VmSummary({ vms, pinned, down, card }: VmListProps) {
                       <Button
                         variant="outline"
                         size="sm"
-                        disabled={page === 0}
-                        onClick={() => setPage(page - 1)}
+                        disabled={at === 0}
+                        onClick={() => setPage(at - 1)}
                       >
                         {t("topology.path.previous")}
                       </Button>
@@ -583,8 +585,8 @@ function VmSummary({ vms, pinned, down, card }: VmListProps) {
                       <Button
                         variant="outline"
                         size="sm"
-                        disabled={page >= pages - 1}
-                        onClick={() => setPage(page + 1)}
+                        disabled={at >= pages - 1}
+                        onClick={() => setPage(at + 1)}
                       >
                         {t("topology.path.next")}
                       </Button>

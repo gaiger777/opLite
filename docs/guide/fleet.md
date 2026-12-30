@@ -145,7 +145,7 @@ orbivisorctl vm fleet-move train --remote dc2 --gpu-pool a100=b-a100   # GPU 풀
 ## 모르는 확정 풀기(in_doubt)
 
 확정 요청의 응답이 모호하면(시간 초과·연결 끊김·5xx) 원본은 VM을 멈춘 채 대상에 결과를 다시 묻는다(`[fleet] commit_timeout`, 기본 10분). 확정이면 원본을 정리하고, 아니면 원본을
-다시 돌린다. 끝내 모르면 옮기기가 `in_doubt`(Task 실패 `fleet_commit_unknown`)로 남고, **VM은 어디서도 돌지 않는다** — 다운타임이 늘 뿐 두 벌이 도는 일은 없다.
+다시 돌린다. 끝내 모르면 옮기기가 `in_doubt`(Task 실패 `fleet_commit_unknown`)로 남고, 원본 VM은 멈춘 채로 남는다 — 대상이 확정했다면 대상에서 돌고, 아니면 어디서도 돌지 않는다. 사람이 원본을 다시 켜지 않는 한 두 벌이 도는 일은 없다.
 
 ```bash
 orbivisorctl vm fleet-resolve web                      # 대상에 다시 물어 같은 판정(확정 → 정리, 아님 → 원본 다시 켬)

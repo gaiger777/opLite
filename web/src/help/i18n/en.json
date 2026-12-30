@@ -427,7 +427,7 @@
         "groups": "Groups",
         "role": "Role",
         "roleSub": "e.g. operator",
-        "note": "Block someone in the company directory and they can no longer sign in here either."
+        "note": "Block someone in the company directory and they can no longer sign in here either. End their open sessions and API tokens separately on the Users page."
       },
       "userRole": {
         "alt": "User diagram: each user has one global role, admin, operator or viewer, that applies to the whole cluster.",
@@ -566,7 +566,7 @@
       "fleetSearch": {
         "alt": "Fleet search diagram: type a word and it looks through the VMs, nodes, networks and pools of every cluster.",
         "word": "Search words",
-        "wordSub": "e.g. web 10.0.0.5",
+        "wordSub": "e.g. web ip:10.0.0.5",
         "inventory": "Lists of every cluster",
         "vm": "VMs",
         "node": "Nodes",
@@ -582,7 +582,7 @@
         "copy": "Disk, memory",
         "to": "Same VM",
         "toSub": "Busan cluster",
-        "note": "The same VM never runs in two clusters. If the outcome is unknown, both copies stay paused."
+        "note": "During a move the VM runs on one side only. If the outcome is unknown, the source stays paused."
       },
       "gpuShare": {
         "alt": "GPU diagram: a GPU is given whole to one VM or split between several VMs.",
@@ -640,7 +640,7 @@
         "keySub": "one per disk",
         "encrypt": "Encrypts",
         "disk": "VM disk",
-        "note": "A stolen or discarded disk is unreadable without the key. Lose the recovery key and the data is lost too."
+        "note": "Against stolen disks, use KMIP, which keeps the key elsewhere. The built-in provider keeps its key on the node disks too."
       },
       "dashboard": {
         "alt": "Dashboard diagram: the state of nodes, VMs and alerts is shown live, and each item opens its page.",
@@ -700,7 +700,7 @@
         "lockdown": "Lockdown",
         "trust": "Host trust",
         "secrets": "Sealed secrets",
-        "note": "Lockdown turns SSH off. Make sure you can manage the nodes here or at the console first."
+        "note": "Lockdown turns SSH off. Strict mode blocks the server console login as well."
       },
       "learnPath": {
         "alt": "Learning path diagram: read the picture and explanation, try it on the page, and move on to the next unit.",
@@ -2238,8 +2238,8 @@
     "keyProviders": {
       "page": {
         "what": "A key provider protects the keys used for disk encryption. You need at least one to make encrypted VMs.",
-        "how": "Built in: keeps the key on the cluster nodes and shows a recovery key once, to write down. Works right away.\nKMIP: gets the key from your company's key server (KMS), so the key and the data live in different places.\nAfter adding one, choose encryption when you create a VM or volume.",
-        "when": "Against stolen or discarded disks, or when rules require encryption at rest.",
+        "how": "Built in: keeps the key on the cluster nodes. It works right away, but the key and the data are on the same node, so it does not protect against stolen node disks. It shows a recovery key once, for when every node has lost the key; write it down.\nKMIP: gets the key from your company's key server (KMS). The key never stays on the node disks, so stolen or discarded disks are unreadable.\nAfter adding one, choose encryption when you create a VM or volume.",
+        "when": "When rules require encryption at rest (built in or KMIP), or against stolen or discarded disks (KMIP).",
         "diagram": "diskKey",
         "caution": "Lose the provider and the recovery key and encrypted disks can never be read again. Keep the recovery key outside the cluster."
       }
@@ -2256,7 +2256,7 @@
     "fleetSearch": {
       "page": {
         "what": "Search the VMs, nodes, networks and storage pools of every cluster at once.",
-        "how": "Type part of a name, IP address or label.\nWith several words, only items that match all of them are shown.\nClick a result to open it in its cluster.",
+        "how": "Type part of a name. Put the kind in front of an IP address or a label: ip:10.0.0.5, label:env=prod.\nWith several words, only items that match all of them are shown.\nClick a result to open it in its cluster.",
         "when": "When you do not know which cluster a VM is in, or where an IP address is used.",
         "diagram": "fleetSearch"
       }
@@ -2267,13 +2267,13 @@
         "how": "1. Choose the move to another cluster in the VM's menu.\n2. CPU, network and room are checked first; nothing starts if there is a problem.\n3. Live copies the disk and memory while the VM runs; cold stops it first.\n4. It runs as the same VM in the other cluster.",
         "when": "To move to another data center, or to send a VM you tried in a test cluster to production.",
         "diagram": "fleetMove",
-        "caution": "If the connection drops and the outcome is unknown, the move is marked in doubt and the VM stays paused on both sides. Resolve it on this page."
+        "caution": "If the connection drops and the outcome is unknown, the move is marked in doubt and the source VM stays paused. It may already run in the target, so check the target cluster before you start the source again."
       }
     },
     "settingsUpdates": {
       "page": {
         "what": "Updates installs new versions, with security fixes and features, on every node of the cluster.",
-        "how": "1. Choose an update channel or upload a package.\n2. A pre-check looks at quorum, HA and the latest state backup.\n3. Nodes are emptied, updated, restarted and checked one by one.\n4. If something goes wrong it stops at that node, and the others keep running the old version.",
+        "how": "1. Choose an update channel or upload a package.\n2. A pre-check looks at quorum, HA and the latest state backup.\n3. Nodes are emptied, updated, restarted and checked one by one.\n4. If something goes wrong it stops at that node. Nodes already updated keep the new version, the rest keep the old one.",
         "when": "When a security update is out, or in a regular maintenance window.",
         "diagram": "rollingUpgrade",
         "caution": "VMs on local disks and GPU VMs may not move without an outage. Check the impact in the plan before you start."
@@ -2282,7 +2282,7 @@
     "settingsHa": {
       "page": {
         "what": "High availability settings decide how the cluster judges a node failure and brings its VMs back.",
-        "how": "Voting members: nodes that agree on the cluster state by vote. More than half must be up, so use 3 or 5.\nFailover reserve: keeps memory free so every VM can restart when one node is lost.\nHost shutdown: whether HA VMs move or start elsewhere when a node is shut down or rebooted.",
+        "how": "Voting members: nodes that agree on the cluster state by vote. More than half must be up, so use 3 or 5.\nFailover reserve: keeps memory free so HA VMs can restart when a node is lost. The default is no reserve.\nHost shutdown: what happens to HA VMs when a node is shut down or rebooted. By default they start elsewhere on a shutdown, and restart on the same node after a reboot.",
         "when": "When you reach three nodes, or before you first use HA.",
         "diagram": "quorum",
         "caution": "Two nodes alone cannot keep a majority. Adding a witness, a node that only votes, is safer."
@@ -2312,7 +2312,7 @@
         "how": "Lockdown: turns off SSH and Cockpit on every node; you can name exceptions.\nHost trust: uses the TPM to check that a node's boot was not tampered with.\nStored secrets: encrypts the passwords and keys kept in the cluster.\nAudit: how long audit logs are kept, and what happens when they cannot be written.",
         "when": "Before going into production, or when security rules require it.",
         "diagram": "hardening",
-        "caution": "Before turning lockdown on, make sure you can manage the nodes from this page and at the server console."
+        "caution": "Before turning lockdown on, make sure you can manage the nodes from this page. Strict mode blocks the server console login too; getting back in then needs the boot loader rescue mode."
       }
     },
     "learn": {
