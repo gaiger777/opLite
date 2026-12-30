@@ -16,12 +16,12 @@ use orbivisor_api::ft::{FtManager, PeerLink};
 use orbivisor_api::{
     ALERTS_DIR, AlertBook, AlertEngine, ApiCertAgent, AppState, AuditLog, BackupJobScheduler,
     Balancer, CephAgent, CephPeerSource, ClusterJanitor, FenceStatusSource, HaManager,
-    HaManagerConfig, IncomingConfig, IncomingMigrations, IncomingReplicas, LocalProbe, OvnSync,
-    OvnSyncConfig, OvnTransport, PlacementBoard, PlacementStatusSource, PowerFence, RemotePoller,
-    ReplicaConfig, ReplicationScheduler, RuntimeProbe, S3Agent, S3Gateway, SnapshotScheduler,
-    StorageBalancer, StorageBalancerConfig, TaskRunner, TaskRunnerConfig, TelemetryReporter,
-    UefiVarsFetcher, UpdateAgent, Updates, VipAgent, VipAgentConfig, VipManager, VipManagerConfig,
-    VmwareScheduler,
+    HaManagerConfig, IncomingConfig, IncomingMigrations, IncomingReplicas, LocalProbe,
+    OsPatchAgent, OsPatches, OvnSync, OvnSyncConfig, OvnTransport, PlacementBoard,
+    PlacementStatusSource, PowerFence, RemotePoller, ReplicaConfig, ReplicationScheduler,
+    RuntimeProbe, S3Agent, S3Gateway, SnapshotScheduler, StorageBalancer, StorageBalancerConfig,
+    TaskRunner, TaskRunnerConfig, TelemetryReporter, UefiVarsFetcher, UpdateAgent, Updates,
+    VipAgent, VipAgentConfig, VipManager, VipManagerConfig, VmwareScheduler,
 };
 use orbivisor_cluster::types::{LeaderRequest, NodeId, OrbNode};
 use orbivisor_cluster::{
@@ -391,6 +391,10 @@ struct Services {
     ha: Option<Arc<HaGuard>>,
     /// APT 소스 파일과 주기 업데이트 확인(업데이트가 꺼졌으면 없다)
     updates: Option<UpdateAgent>,
+    /// OS 보안 공지의 주기 확인(계획 199 — dnf나 apt가 있는 노드)
+    os_patches: Option<OsPatchAgent>,
+    /// 게스트 OS의 보안 공지를 하루 한 번 확인한다(계획 199).
+    guest_patches: orbivisor_api::GuestPatchAgent,
     /// 관리 Ceph의 클라이언트 설정과 데몬 노드의 `mon_host`를 맞춘다.
     ceph: CephAgent,
     s3: S3Agent,
@@ -496,6 +500,10 @@ impl Services {
         if let Some(updates) = self.updates {
             updates.shutdown().await;
         }
+        if let Some(os_patches) = self.os_patches {
+            os_patches.shutdown().await;
+        }
+        self.guest_patches.shutdown().await;
         self.ceph.shutdown().await;
         self.s3.shutdown().await;
         if let Some(bgp) = self.router_bgp {
@@ -1164,9 +1172,26 @@ impl Member {
                     orbivisor_driver::ceph::runner::SystemRunner,
                 ))) as Arc<dyn orbivisor_peer::NodeLogsSource>
             });
+        // 게스트 OS의 보안 패치(계획 199): 확인한 목록과 패치 파일의 사본을 노드의 것과 다른 폴더에 둔다.
+        let patch_files = |dir: &str| orbivisor_api::PatchFiles {
+            cluster: cluster.clone(),
+            node,
+            mount_root: mount_root.clone(),
+            dir: config.data_dir.join(dir),
+            peers: Some(peers.clone()),
+            mount: "mount".into(),
+            umount: "umount".into(),
+            keys: "/etc/pki/rpm-gpg".into(),
+        };
+        let guest_patches = Arc::new(orbivisor_api::GuestPatches::new(
+            hv.clone(),
+            patch_files("os-patch-guests"),
+            Default::default(),
+        ));
         // 게스트 정보 캐시(계획 59): reconciler가 모아 넣고 API와 다른 노드가 읽는다.
         let guest = Arc::new(
             GuestInfoStore::new(cluster.clone(), hv.clone())
+                .with_patches(guest_patches.clone())
                 .with_tools(crate::guest_tools::find(&config.guest_tools_dir()).map(|t| t.path)),
         );
         // 파일 복원 세션 등록부(계획 69): 세션 Task·API·노드 사이 RPC가 함께 쓴다. 세션 디렉터리는 QEMU 드라이버의
@@ -1221,10 +1246,10 @@ impl Member {
                 .with_host_alloc(host_alloc.clone())
                 .with_fleet_in(config.run_dir.join("fleet-in")),
         );
-        let update_bundles = Arc::new(orbivisor_api::BundleFiles::new(
-            cluster.clone(),
-            config.data_dir.join(UPDATES_DIR),
-        ));
+        let update_bundles = Arc::new(
+            orbivisor_api::BundleFiles::new(cluster.clone(), config.data_dir.join(UPDATES_DIR))
+                .with_patch_files(node, mount_root.clone()),
+        );
         let proxy_driver = ft_driver.clone();
         let ft = ft_driver
             .map(|hv| Arc::new(FtManager::new(cluster.clone(), hv).with_room(incoming.clone())));
@@ -1287,6 +1312,13 @@ impl Member {
         if let Some(source) = &logs_source {
             service = service.with_logs(source.clone());
         }
+        // 설치된 OS 패키지의 이름(계획 199): 폐쇄망의 패치 파일을 만들 스크립트에 담는다.
+        let os_packages: Arc<dyn orbivisor_peer::OsPackagesSource> =
+            Arc::new(orbivisor_api::OsPackageNames {
+                host: (config.updates.os_patch_config()).filter(|c| c.manager().is_some()),
+                guests: Some(guest_patches.clone()),
+            });
+        service = service.with_os_packages(os_packages.clone());
         let peer = on(&rt.core, || {
             serve_peer(peer_listener, &tls, service, exited_tx.clone())
         });
@@ -1359,6 +1391,7 @@ impl Member {
             state.hardware = hardware_source.clone();
             state.exec_log = exec_log.clone();
             state.node_logs = logs_source.clone();
+            state.os_packages = Some(os_packages.clone());
             state.dpm_history = config.dpm_history();
             state.dpm_minute_secs = config.dpm_minute_secs();
             state.fence = fence;
@@ -1836,9 +1869,20 @@ impl Member {
         runner_config.updates = updates.clone();
         // 업데이트 묶음(계획 152): 업데이트를 확인하지 않는 RPM 노드도 같은 일시 유닛으로 깐다.
         let bundle_sweep = rt.work.spawn(update_bundles.clone().sweep_every());
+        runner_config.guest_patches = Some(guest_patches.clone());
+        let mut os_patches = None;
         if cfg!(target_os = "linux") {
+            let tools = bundle_tools(config, update_bundles.root(), updates.clone())?;
+            // OS 보안 패치(계획 199)도 같은 일시 유닛을 쓴다: 두 설치가 겹치지 않는다.
+            os_patches = (config.updates.os_patch_config())
+                .map(|c| {
+                    let files = patch_files("os-patch");
+                    Arc::new(OsPatches::new(c, tools.units.clone()).with_files(files))
+                })
+                .filter(|p| p.manager().is_some());
+            runner_config.os_patches = os_patches.clone();
             runner_config.bundles = Some(Arc::new(orbivisor_api::BundleInstaller {
-                tools: bundle_tools(config, update_bundles.root(), updates.clone())?,
+                tools,
                 files: update_bundles,
                 peers: Some(peers.clone()),
             }));
@@ -1924,6 +1968,12 @@ impl Member {
         });
         let updates = on(&rt.work, || {
             updates.map(|u| UpdateAgent::spawn(cluster.clone(), node, u))
+        });
+        let os_patches = on(&rt.work, || {
+            os_patches.map(|p| OsPatchAgent::spawn(cluster.clone(), node, p))
+        });
+        let guest_patches = on(&rt.work, || {
+            orbivisor_api::GuestPatchAgent::spawn(guest_patches)
         });
         let ceph = on(&rt.work, || CephAgent::spawn(cluster.clone(), node, ceph));
         let s3_health = s3.health().clone();
@@ -2206,6 +2256,8 @@ impl Member {
                 flows,
                 ha,
                 updates,
+                os_patches,
+                guest_patches,
                 ceph,
                 s3,
                 sdn,

@@ -204,10 +204,12 @@ pub(crate) fn exclusive_values(
         }
         Kind::ClusterUpgrade => {
             // 계획 118: 클러스터 업그레이드는 한 번에 하나다. 상태가 없으면 막 만든 것(`running`)이다.
-            if status["state"]
-                .as_str()
-                .is_some_and(|s| !matches!(s, "running" | "paused" | "blocked" | "aborting"))
-            {
+            if status["state"].as_str().is_some_and(|s| {
+                !matches!(
+                    s,
+                    "scheduled" | "running" | "paused" | "blocked" | "aborting"
+                )
+            }) {
                 return Vec::new();
             }
             return vec![("cluster-upgrade", "cluster".to_string())];
@@ -400,7 +402,7 @@ mod tests {
         let spec = json!({ "nodes": [] });
         let want = vec![("cluster-upgrade", "cluster".to_string())];
         assert_eq!(values(Kind::ClusterUpgrade, &spec), want);
-        for state in ["running", "paused", "blocked", "aborting"] {
+        for state in ["scheduled", "running", "paused", "blocked", "aborting"] {
             assert_eq!(
                 exclusive_values(Kind::ClusterUpgrade, &spec, &json!({ "state": state })),
                 want,

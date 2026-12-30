@@ -404,6 +404,7 @@ struct ConditionArgs {
     /// node_secrets_locked(비밀의 봉인을 해제하는 키가 없는 노드), 노드 간 암호화(계획 182)
     /// wire_encryption_failed(다른 노드와 암호화 터널이 연결되지 않는 노드), 포트 미러링(계획 183)
     /// port_mirror_failed(패킷을 복사하지 못하는 노드), router_bgp_down(BGP 세션이 끊긴 게이트웨이 노드), evpn_down(EVPN 이웃과 연결되지 않은 노드),
+    /// os_security_updates(설치하지 않은 심각·중요 보안 공지가 있는 노드),
     /// 내장 DHCP(계획 107) dhcp_failing(tap에 연결하지 못한 노드),
     /// 복구 테스트(계획 108)
     /// recovery_check_failed(모든 후보가 부팅 검증에 실패한 테스트), HA 플랩(계획 117) node_unstable(리스가 반복해서 끊기는 노드),
@@ -487,6 +488,7 @@ const SDN_CONDITIONS: &[&str] = &[
     "port_mirror_failed",
     "router_bgp_down",
     "evpn_down",
+    "os_security_updates",
     "dhcp_failing",
     "recovery_check_failed",
     "node_unstable",
@@ -1981,6 +1983,7 @@ mod tests {
             "port_mirror_failed",
             "router_bgp_down",
             "evpn_down",
+            "os_security_updates",
             "dhcp_failing",
             "recovery_check_failed",
             "node_unstable",

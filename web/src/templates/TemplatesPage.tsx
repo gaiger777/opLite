@@ -125,7 +125,6 @@ export function TemplatesPage() {
       <PageHeader
         id="templates-title"
         nav="/templates"
-        help="templates"
         intro={t("help.templates.intro")}
         actions={
           <>

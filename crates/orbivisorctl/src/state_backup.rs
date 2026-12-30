@@ -43,9 +43,9 @@ pub(crate) enum StateBackupCmd {
     Download {
         /// 파일 이름(`YYYYMMDDTHHMMSSZ.osb`)
         name: String,
-        /// 저장할 파일(기본: 같은 이름)
-        #[arg(short = 'o', long = "output")]
-        output: Option<PathBuf>,
+        /// 저장할 파일(기본: 같은 이름, `-o`는 전역 출력 형식이라 `-O` 사용)
+        #[arg(short = 'O', long, value_name = "FILE")]
+        out_file: Option<PathBuf>,
     },
 }
 
@@ -125,8 +125,8 @@ pub(crate) async fn state_backup(
                 )?;
             }
         }
-        StateBackupCmd::Download { name, output } => {
-            let path = output.unwrap_or_else(|| PathBuf::from(&name));
+        StateBackupCmd::Download { name, out_file } => {
+            let path = out_file.unwrap_or_else(|| PathBuf::from(&name));
             let resp = client
                 .request(
                     Method::GET,
@@ -292,7 +292,7 @@ mod tests {
         let mut out = Vec::new();
         let cmd = StateBackupCmd::Download {
             name: "20261222T023000Z.osb".into(),
-            output: Some(path.clone()),
+            out_file: Some(path.clone()),
         };
         state_backup(&client, cmd, false, &mut out).await.unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"OSB1\nsealed");

@@ -585,6 +585,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "port_mirror_failed":
     case "router_bgp_down":
     case "evpn_down":
+    case "os_security_updates":
     case "dhcp_failing":
     case "audit_chain_broken":
     case "audit_write_failed":
@@ -748,6 +749,7 @@ const OTHER_KINDS: Record<Exclude<LeafKind, (typeof TREE_KINDS)[number]>, true> 
   port_mirror_failed: true,
   router_bgp_down: true,
   evpn_down: true,
+  os_security_updates: true,
   dhcp_failing: true,
   audit_chain_broken: true,
   audit_write_failed: true,

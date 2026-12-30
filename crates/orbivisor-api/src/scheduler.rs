@@ -2883,6 +2883,7 @@ mod tests {
         );
         n.status = NodeStatus {
             ovn_pins: Vec::new(),
+            os_patches: None,
             san: None,
             ha_profile: None,
             lease_losses: Vec::new(),

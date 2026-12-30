@@ -1100,6 +1100,24 @@ pub async fn delete_volume(
     if let Some(vm) = crate::ft_api::keeper(&vms, volume.id) {
         return Err(crate::ft_api::kept(&volume.name, &vm.name));
     }
+    if crate::os_patch_files::chosen(&state.cluster) == Some(volume.id) {
+        return Err(ApiError::conflict(
+            "volume_in_use",
+            format!(
+                "volume {:?} is the patch file for the nodes' OS; choose another source first",
+                volume.name
+            ),
+        ));
+    }
+    if crate::guest_patches::in_use(&state.cluster).contains(&volume.id) {
+        return Err(ApiError::conflict(
+            "volume_in_use",
+            format!(
+                "volume {:?} is the patch file of a running guest patch task; try again when it finishes",
+                volume.name
+            ),
+        ));
+    }
     let (_, snapshots) = state.cluster.list::<SnapshotSpec>()?;
     if let Some(s) = snapshots
         .iter()

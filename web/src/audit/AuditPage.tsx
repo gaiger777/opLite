@@ -211,7 +211,7 @@ export function AuditPage() {
   if (!reader) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader nav="/audit" help="audit" intro={t("help.audit.intro")} />
+        <PageHeader nav="/audit" intro={t("help.audit.intro")} />
         <p className="text-sm text-muted-foreground">{t("audit.adminOnly")}</p>
       </div>
     );
@@ -299,7 +299,6 @@ export function AuditPage() {
       <PageHeader
         id="audit-title"
         nav="/audit"
-        help="audit"
         intro={t("help.audit.intro")}
         actions={
           <>

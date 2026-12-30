@@ -497,6 +497,9 @@
       "confirmTitle": "Start the cluster upgrade?",
       "confirmText": "Upgrades {{nodes}} nodes in turn (about {{eta}}). You can pause or abort while it runs.",
       "newest": "latest",
+      "osPlan": "Node OS patch plan",
+      "osPackages_one": "{{count, number}} package",
+      "osPackages_other": "{{count, number}} packages",
       "eta": "about {{eta}}",
       "canStart": "Ready to start",
       "blocked": "Blocked — see the checks",
@@ -541,6 +544,7 @@
         "overcommit": "the overcommit limits leave no node — most room: {{node}} with {{left_vcpus}} of {{vcpus}} vCPUs and {{left_mib}} of {{total_mib}} MiB left (needs {{need_vcpus}} vCPUs, {{need_mib}} MiB)"
       },
       "state": {
+        "scheduled": "Scheduled",
         "running": "Running",
         "paused": "Paused",
         "blocked": "Stopped (needs you)",
@@ -619,7 +623,15 @@
         "state_backup": "No cluster state backup succeeded in the last 24 hours. Take one before upgrading (Settings › State backup).",
         "bundle_older": "Some nodes run a newer version than the update file . Nodes are never downgraded.",
         "bundle_same": "Every node already runs {{to}}.",
-        "bundle_not_ready": "Some nodes have not prepared the update file. Fix the cause and choose \"Prepare again\"."
+        "bundle_not_ready": "Some nodes have not prepared the update file. Fix the cause and choose \"Prepare again\".",
+        "os_patches_unsupported": "Some nodes have neither dnf nor apt, so their OS cannot be patched.",
+        "os_patches_unchecked": "Some nodes have not checked for security updates yet. Press \"Check now\" on the Security patches page.",
+        "os_patches_source_changed": "The patch source was changed and some nodes have not checked again yet. Wait a moment.",
+        "os_patches_source": "Some nodes cannot use the chosen patch file. Choose a file for the nodes' OS.",
+        "os_patches_no_advisories": "The patch file has no security advisories (an installation DVD), so security updates cannot be picked out. Change the scope to \"All updates\".",
+        "os_patches_unreachable": "Some nodes cannot reach their package repositories. Use a patch file if this site has no internet access.",
+        "os_patches_failed": "The last security update check failed on some nodes. Fix the error and check again.",
+        "os_patches_none": "Every node already has the security updates installed."
       },
       "checkWith": {
         "upgrade_running": "Cluster upgrade {{name}} has not finished.",
@@ -644,7 +656,8 @@
         "result": "Result",
         "by": "User",
         "up": "Upgrade",
-        "down": "Rollback"
+        "down": "Rollback",
+        "os": "OS patches"
       }
     },
     "bundles": {

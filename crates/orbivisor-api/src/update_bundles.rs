@@ -70,6 +70,8 @@ pub struct BundleFiles {
     root: PathBuf,
     /// 받기·치우기는 한 번에 하나(치우기가 아직 리소스가 없는 새 디렉터리를 지우지 않게)
     writing: tokio::sync::Mutex<()>,
+    /// OS 패치 파일(계획 199)도 준다: 이 노드와 NFS 풀의 마운트 자리
+    pools: Option<(Uuid, PathBuf)>,
 }
 
 impl BundleFiles {
@@ -78,7 +80,14 @@ impl BundleFiles {
             cluster,
             root,
             writing: tokio::sync::Mutex::new(()),
+            pools: None,
         }
+    }
+
+    /// 고른 OS 패치 파일(ISO 볼륨)도 다른 노드에 준다.
+    pub fn with_patch_files(mut self, node: Uuid, mount_root: PathBuf) -> Self {
+        self.pools = Some((node, mount_root));
+        self
     }
 
     pub fn root(&self) -> &FsPath {
@@ -147,6 +156,11 @@ impl UpdateBundleSource for BundleFiles {
         &self,
         req: UpdateBundleFileRequest,
     ) -> Result<(DownloadHead, DownloadStream), FileRestoreFault> {
+        if let Some((node, root)) = &self.pools
+            && req.file == crate::os_patch_files::PATCH_FILE
+        {
+            return crate::os_patch_files::serve(&self.cluster, *node, root, req.bundle).await;
+        }
         let missing = || {
             FileRestoreFault::new(
                 404,
@@ -162,7 +176,7 @@ impl UpdateBundleSource for BundleFiles {
             .and_then(|b| b.spec.shown())
             .and_then(|m| m.packages.into_iter().find(|p| p.file == req.file))
             .ok_or_else(missing)?;
-        let mut file = tokio::fs::File::open(self.path(req.bundle, &package))
+        let file = tokio::fs::File::open(self.path(req.bundle, &package))
             .await
             .map_err(|_| missing())?;
         let head = DownloadHead {
@@ -172,29 +186,34 @@ impl UpdateBundleSource for BundleFiles {
             format: package.kind.as_str().into(),
             describe: package.file,
         };
-        let (tx, rx) = tokio::sync::mpsc::channel(4);
-        tokio::spawn(async move {
-            loop {
-                let mut buf = vec![0; CHUNK];
-                let piece = match file.read(&mut buf).await {
-                    Ok(0) => {
-                        let _ = tx.send(Ok(DownloadPiece::Done { entries: 1 })).await;
-                        return;
-                    }
-                    Ok(n) => {
-                        buf.truncate(n);
-                        Ok(DownloadPiece::Data(buf.into()))
-                    }
-                    Err(e) => Err(e.to_string()),
-                };
-                let failed = piece.is_err();
-                if tx.send(piece).await.is_err() || failed {
+        Ok((head, file_pieces(file)))
+    }
+}
+
+/// 파일을 조각으로 흘린다. 받는 쪽이 흐름을 버리면 그만둔다.
+pub(crate) fn file_pieces(mut file: tokio::fs::File) -> DownloadStream {
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    tokio::spawn(async move {
+        loop {
+            let mut buf = vec![0; CHUNK];
+            let piece = match file.read(&mut buf).await {
+                Ok(0) => {
+                    let _ = tx.send(Ok(DownloadPiece::Done { entries: 1 })).await;
                     return;
                 }
+                Ok(n) => {
+                    buf.truncate(n);
+                    Ok(DownloadPiece::Data(buf.into()))
+                }
+                Err(e) => Err(e.to_string()),
+            };
+            let failed = piece.is_err();
+            if tx.send(piece).await.is_err() || failed {
+                return;
             }
-        });
-        Ok((head, rx))
-    }
+        }
+    });
+    rx
 }
 
 pub(crate) async fn private_dir(dir: &FsPath) -> std::io::Result<()> {

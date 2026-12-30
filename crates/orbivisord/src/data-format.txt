@@ -622,5 +622,9 @@
 1 542c8a1ea0d49a226683e1da2b9e54cf21d561ba7b6007f4c7e1f20eff847bff
 # 진단 화면의 원인·조치: GET /diagnose 답의 condition·alerts(저장하지 않는다) → 같은 번호
 1 92622b273a7a6b47e68b14e40bce072f40b8516a45d33fe582e623a85b577f1b
+# 진단의 시각(DiagnoseCheck.at·around_incident, Diagnosis.checked_at — 저장하지 않는다)과 모르는 파일의 폴더(NodeExecWatch.folders·ExecLogCheck.folders — 노드와 리더가 다시 알리는 상태, 옛 빌드는 모르는 필드를 버린다) → 같은 번호
+1 fbe1ebd42b2141e9be15c5861308833e41b01fe293abbe67d62f266e08e59203
+# OS 보안 패치(계획 199): NodeStatus.os_patches, VmStatus.os_patches, 설정 os_patches, 업그레이드의 os_scope·start_at·allow_no_quorum_margin·scheduled, Task node-os-patch·vm-os-patch·vm-os-patch-check·vm-os-patch-many — 모두 없으면 쓰지 않고 기능 os-patching이 모든 노드에 있을 때만 받는다 → 같은 번호
+1 29541a5dd166b40e2b3979aa85f64896f571fe00c8f48a835e7d2c5de3acb9b9
 # 계획 195 1부: S3 게이트웨이(CephSpec.s3, CephStatus의 rgw·rgw_down, 그 Task와 경보, 인증서의 쓰임 s3와 설치 자리 s3 — 모든 노드에 ceph-s3가 있을 때만 저장한다) → 같은 번호
-1 765f1d1ef7d3e619e058b415bb070f76ed332a6517ff0352e91a0f588fbd8680
+1 927f02338e93a12ed2674b6a9945754106800f82ed79db4fa3463af5752a04f8

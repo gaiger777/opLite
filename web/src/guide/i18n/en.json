@@ -3,10 +3,7 @@
     "title": "About this page",
     "show": "Show the page guide",
     "hide": "Collapse the guide (reopen it with 'About this page' by the title)",
-    "what": "What it is for",
     "first": "First steps",
-    "how": "How it behaves",
-    "more": "Read the guide",
     "done": "Done",
     "steps": {
       "pool": "Create a storage pool",
@@ -28,210 +25,57 @@
       "placementRule": "Create a placement rule",
       "template": "Keep a template (from the VM list)"
     },
-    "page": {
-      "home": {
-        "how": "Status, alerts and resource bars show the whole cluster live. Drag or hide widgets; click an alert or a bar to go to its page."
-      },
-      "alerts": {
-        "how": "When an alert rule's condition holds, an alert fires and goes to the notification targets (Settings › Notifications). A silence stops sending for a while."
-      },
-      "activity": {
-        "how": "Every task and change is listed in time order. Failed tasks show why and offer a retry."
-      },
-      "tasks": {
-        "how": "Long work (create, move, backup) runs as a task on a node. Progress and the result stay here."
-      },
-      "history": {
-        "how": "Each configuration change is kept with its previous value. Compare changes and restore an earlier value."
-      },
-      "apply-sets": {
-        "how": "Applying a YAML set creates or updates the resources in it. Resources left out of the set are not deleted."
-      },
-      "audit": {
-        "how": "Every API change is recorded with who and when. Download the filtered list as a file."
-      },
-      "inventory": {
-        "how": "Folders group VMs, networks and storage; permissions and quotas are inherited down the folder tree."
-      },
-      "vms": {
-        "how": "When a VM starts, placement picks a node. HA VMs restart on another node when their node fails."
-      },
-      "templates": {
-        "how": "Deploying a template copies (or links) its disks and adds first-boot settings. A template itself never runs."
-      },
-      "usage": {
-        "how": "CPU, memory and disk use is summed over time per VM and folder. Pick a period and export it."
-      },
-      "kubernetes": {
-        "how": "Shows the VMs that are nodes of Kubernetes clusters. Their disks are volumes made by CSI."
-      },
-      "images": {
-        "how": "Disk images are copied into each new VM, so the image stays as it is. An image on a shared pool works on every node; one on a local pool makes VMs on its node."
-      },
-      "migrations": {
-        "how": "Imports VMs from other hypervisors: disks are fetched and converted, and a VM of the same size is made."
-      },
-      "migrations-sources": {
-        "how": "Saved source connections (vCenter, ESXi …) let the migration wizard list their VMs."
-      },
-      "vm-exports": {
-        "how": "Exports a VM as an OVA or disk files. A running VM is read from a snapshot."
-      },
-      "vms--new": {
-        "how": "A purpose card fills size, disks and network; fill in what is left. Before creating you see the node and the room."
-      },
-      "nodes": {
-        "how": "Nodes run VMs and serve pools and networks. Maintenance moves the VMs elsewhere and empties the node."
-      },
-      "capacity-planning": {
-        "how": "Forecasts when resources fill from past use, and simulates node failures or more VMs. Nothing in the cluster changes."
-      },
-      "gpu": {
-        "how": "GPUs go to VMs whole or split (vGPU). Such VMs are placed only on nodes with GPUs."
-      },
-      "node-groups": {
-        "how": "Pick a node group in pools or placement rules to keep things on those nodes."
-      },
-      "storage-pools": {
-        "how": "Shared pools (NFS, Ceph, shared LVM) are seen by every node, so HA and moves need no disk copy. Local pools serve one node."
-      },
-      "volumes": {
-        "how": "Volumes are VM disks. A VM with a disk runs only where its pool is. Upload OS images in Images."
-      },
-      "ceph": {
-        "how": "Building Ceph from node disks creates an RBD pool. Replicas are spread over three or more nodes."
-      },
-      "networks": {
-        "how": "VM NICs attach to networks, which go out through each node's bridge (or SDN). Every node needs the same bridge for VMs to move."
-      },
-      "networks-topology": {
-        "how": "Shows how networks, routers and VMs connect."
-      },
-      "routers": {
-        "how": "Routers connect SDN networks to each other and to the outside (NAT)."
-      },
-      "floating-ips": {
-        "how": "A floating IP sends an outside address to a VM; detach it to move it to another VM."
-      },
-      "load-balancers": {
-        "how": "A load balancer spreads connections to one address over several VMs, skipping ones that fail health checks."
-      },
-      "shares": {
-        "how": "Shared folders are folders that several VMs use together. Attach them on the Hardware tab of a VM and mount them in the guest."
-      },
-      "port-mirrors": {
-        "how": "Port mirroring copies the packets VM NICs send and receive to a sensor VM or an external collector. The original traffic is unchanged."
-      },
-      "tls-certificates": {
-        "how": "Proxies of a load balancer accept HTTPS with a TLS certificate. With several domains, they use the one that matches the domain the client asked for."
-      },
-      "sdn": {
-        "how": "SDN builds virtual networks (VXLAN) between nodes, so you add networks without switch changes."
-      },
-      "security-groups": {
-        "how": "Security group rules filter traffic in and out of VM NICs. Without a rule, incoming traffic is blocked."
-      },
-      "ha-groups": {
-        "how": "HA groups set which nodes, in which order, HA VMs restart on. HA VMs without a group restart anywhere. Turn HA on per VM with the switch in the HA column of the VM list (or in Edit › General)."
-      },
-      "ha-checks": {
-        "how": "HA checks restart a VM when a service inside it stops answering."
-      },
-      "placement-rules": {
-        "how": "Placement rules keep VMs together or apart, or on chosen nodes. If a rule cannot hold, starting or moving is refused."
-      },
-      "placement": {
-        "how": "When load is uneven, it suggests or makes VM moves."
-      },
-      "ha-preview": {
-        "how": "Pretends a node fails and shows, as a timeline, what the leader's real decisions would do and when. Nothing is changed."
-      },
-      "backups": {
-        "how": "Backups store VM disks in a backup pool or store. Restore into a new VM or the same one."
-      },
-      "backup-jobs": {
-        "how": "A backup schedule backs up its VMs at set times and prunes beyond the retention count."
-      },
-      "backup-stores": {
-        "how": "Backup stores (S3, dedup) keep backups outside the cluster."
-      },
-      "remotes": {
-        "how": "Connected remote clusters receive replication and DR."
-      },
-      "dr-plans": {
-        "how": "DR plans replicate VMs to a remote cluster and start them there in order during a disaster."
-      },
-      "fleet": {
-        "how": "Shows several clusters on one screen."
-      },
-      "fleet-search": {
-        "how": "Finds VMs and nodes across all connected clusters."
-      },
-      "fleet-moves": {
-        "how": "Shows VM moves between clusters."
-      },
-      "fleet-connections": {
-        "how": "Manages the cluster connections in the fleet."
-      },
-      "settings": {
-        "how": "Cluster-wide settings. Changes reach every node at once."
-      },
-      "settings-updates": {
-        "how": "Pick the update channel, and upgrade the cluster one node at a time: drain, upgrade, bring back. Look at the plan before you start."
-      },
-      "settings-ha": {
-        "how": "Sets how long before a node counts as failed, and fencing. Shorter restarts sooner but can misjudge."
-      },
-      "settings-state-backup": {
-        "how": "Encrypts the cluster's settings and resources and writes them to a backup store on a schedule. After losing the cluster, restore them with the recovery key."
-      },
-      "settings-resources": {
-        "how": "Overcommit ratios and reservations bound how placement packs VMs."
-      },
-      "settings-notifications": {
-        "how": "Notification targets (mail, webhook …) receive what alert rules send."
-      },
-      "settings-ai": {
-        "how": "Sets the AI assistant's connection and what it may do."
-      },
-      "settings-security": {
-        "how": "Sets sign-in, session and two-factor rules."
-      },
-      "settings-hardening": {
-        "how": "Lockdown and hardening baselines block risky actions."
-      },
-      "settings-certificates": {
-        "how": "Replaces or auto-renews the TLS certificates of the API and web."
-      },
-      "settings-key-providers": {
-        "how": "Keeps disk encryption keys in a KMS (KMIP)."
-      },
-      "security": {
-        "how": "Shows the security posture (trust, encryption, lockdown) at a glance."
-      },
-      "settings-users": {
-        "how": "Users get roles that apply within a scope (root or a folder)."
-      },
-      "settings-groups": {
-        "how": "Roles given to a group apply to all its members."
-      },
-      "settings-realms": {
-        "how": "Connect LDAP, OIDC or SAML realms to sign in with those accounts."
-      },
-      "settings-permissions": {
-        "how": "Shows who can do what, where, in one table."
-      },
-      "settings-roles": {
-        "how": "A role is a set of privileges given to users or groups with a scope."
-      },
-      "settings-license": {
-        "how": "License keys enable enterprise updates and support. Keys add up; VMs never stop because of the license."
-      },
-      "settings-tokens": {
-        "how": "API tokens are keys for scripts. Narrow their privileges and set an expiry."
-      },
-      "settings-account": {
-        "how": "Change your password, two-factor and display preferences."
+    "part": {
+      "what": "What is it",
+      "when": "When to use it",
+      "how": "How it works",
+      "caution": "Watch out"
+    },
+    "hideAll": "Hide on every page",
+    "hiddenAll": "Page guides are hidden. Turn them on again under Guides in the user menu.",
+    "learn": {
+      "intro": "Learn to run a cloud step by step while using this platform. Read a unit, then try it on its page.",
+      "place": "Learning path: {{chapter}} {{n}}/{{total}}",
+      "contents": "Learning contents",
+      "progressLabel": "Learning progress",
+      "progress": "{{done}} of {{total}} units done",
+      "open": "Try it on the page",
+      "read": "Mark as read",
+      "unread": "Mark as unread",
+      "next": "Next: {{name}} →",
+      "chapter": {
+        "basics": {
+          "title": "Basics",
+          "goal": "Learn what a cluster is made of and where to see its state."
+        },
+        "firstVm": {
+          "title": "Your first VM",
+          "goal": "Prepare storage, a network and an image, then run your first server."
+        },
+        "network": {
+          "title": "Connect and protect the network",
+          "goal": "Learn to connect VMs to each other and to the outside safely."
+        },
+        "availability": {
+          "title": "Prepare for failures",
+          "goal": "Set things up so the service goes on when a server stops."
+        },
+        "protect": {
+          "title": "Data protection and recovery",
+          "goal": "Get ready to recover data after a deletion, ransomware or a disaster."
+        },
+        "access": {
+          "title": "Users and security",
+          "goal": "Give people only the access they need and protect the cluster from attack."
+        },
+        "operate": {
+          "title": "Day-to-day operation",
+          "goal": "Notice problems first, find the cause, and plan capacity and updates."
+        },
+        "expand": {
+          "title": "Grow and automate",
+          "goal": "Bring in VMs from elsewhere and grow with large storage, GPUs, Kubernetes and automation."
+        }
       }
     }
   }

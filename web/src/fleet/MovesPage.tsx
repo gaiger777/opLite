@@ -50,7 +50,7 @@ export function MovesPage() {
   const done = rows.filter((r) => !moveRunning(r));
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader nav="/fleet/moves" description={t("fleet.moves.intro")} />
+      <PageHeader nav="/fleet/moves" intro={t("fleet.moves.intro")} />
       {!moves.data ? (
         <ListPending error={moves.error} />
       ) : (

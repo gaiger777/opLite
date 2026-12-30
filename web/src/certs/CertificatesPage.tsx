@@ -230,12 +230,7 @@ export function CertificatesPage() {
     // 설정 틀(계획 85-7): 카드 안 줄 — 인증서 · ACME 계정 · DNS 공급자 · 클러스터 CA
     <SettingsDraftProvider>
       <div className="flex flex-col gap-3.5">
-        <PageHeader
-          id="certs-title"
-          nav="/settings/certificates"
-          help="certs"
-          intro={t("certs.intro")}
-        />
+        <PageHeader id="certs-title" nav="/settings/certificates" intro={t("certs.intro")} />
         <SettingsCard
           id="certs-list"
           title={t("certs.certificates")}

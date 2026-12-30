@@ -131,9 +131,9 @@ pub(crate) fn backoff(failures: u32) -> u64 {
 
 /// 옛 노드가 있거나 클러스터 업그레이드 중이거나 백업에서 되살린 것을 확인하기 전이면 움직이지 않는다.
 pub(crate) async fn may_act(cluster: &Cluster, feature: &str) -> bool {
-    let upgrading = cluster.list::<ClusterUpgradeSpec>().map_or(true, |(_, u)| {
-        u.iter().any(|u| !u.status.state.is_finished())
-    });
+    let upgrading = cluster
+        .list::<ClusterUpgradeSpec>()
+        .map_or(true, |(_, u)| u.iter().any(|u| u.status.state.is_active()));
     crate::cluster::missing_feature(cluster, feature).is_ok_and(|m| m.is_empty())
         && !upgrading
         && !crate::restore_hold::active(cluster)

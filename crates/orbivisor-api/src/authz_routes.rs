@@ -198,6 +198,11 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 용량 예측(계획 81): 모든 노드의 용량·기록을 보이므로 루트 `cluster.read`
     ("GET", "/forecast", Root(ClusterRead)),
     ("POST", "/nodes/{key}/upgrade", Root(ClusterAdmin)),
+    // 계획 199: 노드의 패키지 저장소에 묻는 명령을 돌린다.
+    ("POST", "/nodes/{key}/os-patches/check", Root(ClusterAdmin)),
+    // 노드에 설치된 패키지의 목록이 든다.
+    ("GET", "/os-patches/script", Root(ClusterAdmin)),
+    ("POST", "/os-patches/vms", Handler),
     // 계획 101: 유지보수·비우기·얼림 풀기는 노드의 `node.maintain`(호스트 폴더로 위임)
     ("POST", "/nodes/{key}/drain", Object(Node, NodeMaintain)),
     ("POST", "/nodes/{key}/unfreeze", Object(Node, NodeMaintain)),
@@ -748,6 +753,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/vms/{key}/logs", Object(Vm, VmConsole)),
     ("POST", "/vms/{key}/backups", Object(Vm, BackupCreate)),
     ("GET", "/snapshots", List),
+    ("GET", "/vms/{key}/os-patches", Read(Vm)),
+    ("POST", "/vms/{key}/os-patches/check", Object(Vm, VmConfig)),
     ("GET", "/vms/{key}/snapshots", Read(Vm)),
     ("POST", "/vms/{key}/snapshots", Object(Vm, VmSnapshot)),
     ("GET", "/vms/{key}/snapshots/{name}", Read(Vm)),
@@ -1590,6 +1597,7 @@ const AUDITED_READS: &[&str] = &[
     "/vms/{key}/logs",
     "/nodes/{key}/logs",
     "/diagnose",
+    "/os-patches/script",
     "/usage/export",
     "/vm-exports/{key}/download/{token}",
     "/file-restore/sessions/{id}/download/{token}",

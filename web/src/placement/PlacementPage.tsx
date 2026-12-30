@@ -254,7 +254,6 @@ export function PlacementPage() {
     <div className="flex flex-col gap-5">
       <PageHeader
         nav="/placement"
-        help="placement"
         intro={t("help.placement.intro")}
         actions={
           admin && (

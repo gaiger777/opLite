@@ -90,7 +90,7 @@ pub use migration::{
 };
 pub use mock::{
     CatchUpCall, GuestAnswer, HotplugCall, IncrementalCall, MOCK_INCREMENT_BYTES, MockGuestFs,
-    MockHypervisor, ReplicationCall, mock_cpu_probe,
+    MockGuestPatch, MockHypervisor, ReplicationCall, mock_cpu_probe,
 };
 pub use net::{HostNet, IpRoute, Overlay, OverlayChanges, Tap, Veth};
 pub use orbivisor_types::runtime::{LiveRestoreDisk, LiveRestoreSource};

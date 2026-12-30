@@ -298,7 +298,6 @@ export function LoadBalancersPage() {
       <PageHeader
         id="lbs-title"
         nav="/load-balancers"
-        help="lb"
         intro={t("help.lb.intro")}
         actions={createButton}
       />

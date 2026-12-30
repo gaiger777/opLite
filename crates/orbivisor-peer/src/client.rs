@@ -1650,6 +1650,24 @@ impl Peers {
         .map_err(crate::logs::from_status)
     }
 
+    /// 노드 `node`(첫 링크 `addr`)와 그 게스트들 가운데 OS가 `os`인 것에 설치된 패키지의 이름(계획 199)
+    pub async fn os_packages(
+        &self,
+        node: NodeId,
+        addr: &str,
+        os: &str,
+        timeout: Duration,
+    ) -> Result<crate::os_packages::OsPackagesReply, Status> {
+        self.send_bulk(addr, |mut client| {
+            let mut req = Request::new(crate::os_packages::OsPackagesRequest { os: os.into() });
+            req.set_timeout(timeout);
+            addressed(&mut req, Some(node));
+            async move { within(timeout, client.os_packages(req)).await }
+        })
+        .await
+        .map(|r| r.into_inner())
+    }
+
     /// 노드 `node`(첫 링크 `addr`)에게서 KEK `kek_id`를 받는다(계획 103). 그 노드가 이 RPC를 모르거나(옛 노드·위트니스) 그
     /// KEK가 없으면 None이다.
     pub async fn kek_fetch(

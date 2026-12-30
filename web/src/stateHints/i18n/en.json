@@ -184,7 +184,7 @@
       "blocked": "The monitoring policy (IMA) could not be loaded into this node’s kernel. Usually another IMA policy is already loaded; remove it and restart the node.",
       "unsupported": "This node cannot be monitored: it was not installed from the RPM, or its kernel has no IMA.",
       "error": "The records could not be read. Check the reason shown, and the node’s orbivisord log if it continues.",
-      "unknown": "Programs that are neither in a signed package nor approved ran on this node. In the list below, approve the ones you installed; isolate the node and investigate the ones you do not know."
+      "unknown": "Programs that are neither in a signed package nor approved ran on this node. On the Security tab of the node, approve the ones you installed; isolate the node and investigate the ones you do not know."
     },
     "cvm": {
       "disabled": "The CPU supports it, but it is not set up. Change the BIOS or kernel settings as the reason below says, then restart the node.",
@@ -208,7 +208,7 @@
     },
     "trust": {
       "untrusted": "The node’s TPM proof is wrong or differs from the approved boot state. If you updated firmware or the kernel, check and approve it again; otherwise suspect tampering and isolate the node.",
-      "unapproved": "The proof is valid, but no administrator has approved this boot state. Review and approve it under host trust in the node’s details.",
+      "unapproved": "The proof is valid, but no administrator has approved this boot state. Review and approve it on the Security tab of the node.",
       "unavailable": "The node has no TPM or cannot produce a proof. Turn on TPM 2.0 in the BIOS; nodes without a TPM cannot be checked.",
       "unknown": "The node did not answer or its version lacks this check. Check that it is online and upgrade it."
     },
@@ -275,6 +275,7 @@
       "bundlePending": "This node has not received the update file yet. It downloads by itself while the node is online.",
       "bundleFailed": "This node could not prepare the update file, so the upgrade cannot start. Fix the reason shown (usually disk space).",
       "upgradePaused": "An administrator paused it. Nodes are on different versions, so do not leave it for long; select Resume.",
+      "upgradeScheduled": "At the scheduled time the prechecks run again and it starts. If they are blocked, it does not start and the reason is recorded. Press Abort to cancel it.",
       "upgradeBlocked": "A step failed on one node. Check that node’s error, then retry, skip or abort.",
       "upgradeAborted": "It was aborted partway, so only some nodes may be on the new version. Check versions in the node list and upgrade again."
     },

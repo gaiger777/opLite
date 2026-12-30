@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime};
 use orbivisor_cluster::Cluster;
 use orbivisor_types::attest::hex;
 use orbivisor_types::host_trust::{
-    ExecWatchState, MAX_UNKNOWN_FILES, NodeExecWatch, NodeTrustSpec, RpmKey, UnknownFile,
+    ExecWatchState, MAX_UNKNOWN_FILES, NodeExecWatch, NodeTrustSpec, RpmKey, UnknownFile, spread,
 };
 use orbivisor_types::ima::{self, printable};
 use orbivisor_types::rpm_header::{self, Package, PgpKey, sha256_hex};
@@ -181,9 +181,10 @@ pub async fn pass(env: &ExecEnv, want: &Wanted, mem: &mut Memory, now: i64) -> N
                 .collect();
             unknown.sort_by(|(_, a), (_, b)| (a.first_seen, &a.path).cmp(&(b.first_seen, &b.path)));
             out.unknown_total = unknown.len() as u64;
-            out.unknown = unknown
+            let (folders, listed) = spread(unknown, |(_, s)| &s.path, MAX_UNKNOWN_FILES);
+            out.folders = folders;
+            out.unknown = listed
                 .into_iter()
-                .take(MAX_UNKNOWN_FILES)
                 .map(|(h, s)| UnknownFile {
                     path: s.path.clone(),
                     sha256: hex(h),
@@ -886,6 +887,54 @@ mod tests {
         let tool: Hash = Sha256::digest(b"tool").into();
         n.want.approved.insert(tool);
         assert_eq!(n.unknown().await, ["/usr/lib64/old.so (deleted)"]);
+    }
+
+    /// 임시 폴더의 수천 개가 다른 폴더의 몇 개를 가리지 않는다: 폴더마다 수를 알리고, 목록에는 폴더마다 고르게 싣는다.
+    #[tokio::test]
+    async fn unknown_files_are_grouped_by_folder() {
+        let mut n = Node::new();
+        let mut ran = 0u32;
+        let mut run = |n: &mut Node, path: String| {
+            let mut hash = [4; 32];
+            hash[..4].copy_from_slice(&ran.to_be_bytes());
+            ran += 1;
+            n.ran(hash, &path);
+        };
+        // 하위 폴더가 많은 폴더는 나누지 않는다.
+        for i in 0..300 {
+            run(&mut n, format!("/tmp/.tmp{i:03}/tool"));
+        }
+        for i in 0..150 {
+            run(&mut n, format!("/home/admin/app/bin/{i:03}"));
+        }
+        for path in ["/home/admin/one", "/opt/qemu/bin/qemu", "relative"] {
+            run(&mut n, path.into());
+        }
+        let out = n.pass().await;
+        let folders: Vec<(&str, u64)> = (out.folders.iter())
+            .map(|f| (f.path.as_str(), f.count))
+            .collect();
+        assert_eq!(
+            folders,
+            [
+                ("/tmp", 300),
+                ("/home/admin/app/bin", 150),
+                ("/", 1),
+                ("/home/admin", 1),
+                ("/opt/qemu/bin", 1),
+            ]
+        );
+        assert_eq!((out.unknown_total, out.unknown.len()), (453, 100));
+        for path in ["/opt/qemu/bin/qemu", "relative", "/home/admin/one"] {
+            assert!(out.unknown.iter().any(|f| f.path == path), "{path}");
+        }
+        let of = |folder: &str| {
+            out.unknown
+                .iter()
+                .filter(|f| f.path.starts_with(folder))
+                .count()
+        };
+        assert_eq!((of("/tmp/"), of("/home/admin/app/")), (49, 48));
     }
 
     /// 많으면 먼저 본 100개와 수만 알리고, 처음 본 때는 다시 시작해도 잇는다.

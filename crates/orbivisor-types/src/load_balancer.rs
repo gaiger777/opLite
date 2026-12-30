@@ -296,6 +296,18 @@ pub enum LoadBalancerError {
 }
 
 impl LoadBalancerSpec {
+    /// 멤버인 VM(HTTP 규칙의 멤버까지)
+    pub fn vms(&self) -> std::collections::BTreeSet<Uuid> {
+        let ruled = |l: &LbListener| -> Vec<LbMember> {
+            let rules = l.http.iter().flat_map(|h| &h.rules);
+            rules.flat_map(|r| r.members.iter().copied()).collect()
+        };
+        (self.listeners.iter())
+            .flat_map(|l| l.members.iter().copied().chain(ruled(l)))
+            .filter_map(|m| m.vm)
+            .collect()
+    }
+
     /// 스펙만으로 보는 검사. 네트워크를 알아야 하는 검사(VIP 네트워크가 라우터 인터페이스인 오버레이, 바깥이 그
     /// 라우터의 바깥, 멤버가 닿는지, 주소가 서브넷 안)는 API가 한다.
     pub fn validate(&self) -> Result<(), LoadBalancerError> {

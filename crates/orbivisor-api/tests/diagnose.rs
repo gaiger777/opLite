@@ -193,6 +193,13 @@ async fn a_failed_start_is_diagnosed_as_wont_start() {
     assert_eq!(w1 - w0, 30 * 60 * 1000);
     let at = body["at"].as_u64().unwrap();
     assert!((w0..=w1).contains(&at));
+    // 언제 점검했고, 문제가 언제 생겼고, 무엇을 보고 한 말인지(사건 앞뒤의 기록이나 점검한 때의 상태)
+    let checked_at = body["checked_at"].as_u64().unwrap();
+    assert!(checked_at >= at, "{checked_at} < {at}");
+    assert_eq!(first["at"], at);
+    assert_eq!(first["around_incident"], true);
+    let node = check(&body, "node_state");
+    assert_eq!((node.get("at"), node.get("around_incident")), (None, None));
 
     // VM에서 열어도 같은 증상(창 안 실패한 켜기 + 꺼진 VM). 시간표는 이른 것부터, 작업 줄이 있다.
     let (status, body) = w.admin.get("/diagnose?kind=vm&id=web").await;

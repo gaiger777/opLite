@@ -164,7 +164,6 @@ export function TlsCertificatesPage() {
       <PageHeader
         id="tls-certs-title"
         nav="/tls-certificates"
-        help="tlsCerts"
         intro={t("lbTls.intro")}
         actions={
           perms.anywhere("network.config") && (

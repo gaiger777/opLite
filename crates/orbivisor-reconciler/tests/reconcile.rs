@@ -71,6 +71,7 @@ async fn starts_assigned_vm_and_records_status() {
             usb: vec![],
             failed_shares: vec![],
             guest_tools: None,
+            os_patches: None,
             confidential: None,
             ft: None,
         }

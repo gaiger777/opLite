@@ -56,6 +56,7 @@ it.each([
   "port_mirror_failed",
   "router_bgp_down",
   "evpn_down",
+  "os_security_updates",
   "pool_path_down",
   "ceph_fs_down",
   "ceph_fs_no_standby",

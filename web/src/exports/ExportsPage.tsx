@@ -234,7 +234,6 @@ export function ExportsPage() {
       <PageHeader
         id="vm-exports-title"
         nav="/vm-exports"
-        help="vmExports"
         intro={t("vmExports.help.intro")}
         actions={
           // 내보내기는 VM에서 만든다 — 그리로 가는 길

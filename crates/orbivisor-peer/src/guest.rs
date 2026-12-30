@@ -23,6 +23,8 @@ pub enum GuestAgentOp {
     File { file: GuestFileOp },
     /// Orbivisor 에이전트를 이 노드의 도구 ISO 판으로 바꾼다(계획 140). `dry_run`이면 바꾸지 않고 할 수 있는지와 판만 본다.
     UpdateAgent { dry_run: bool },
+    /// 지난 확인에서 본 보안 공지의 목록(계획 199)
+    OsPatches,
 }
 
 /// 비밀번호는 적지 않는다.
@@ -40,6 +42,7 @@ impl fmt::Debug for GuestAgentOp {
                 .debug_struct("UpdateAgent")
                 .field("dry_run", dry_run)
                 .finish(),
+            Self::OsPatches => f.write_str("OsPatches"),
         }
     }
 }
@@ -79,7 +82,7 @@ pub enum GuestAgentError {
 }
 
 /// `GuestAgent`의 답: 정보 읽기면 `info`, 비밀번호 설정이 됐으면 둘 다 None이다.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GuestAgentReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub info: Option<GuestInfoResponse>,
@@ -91,6 +94,9 @@ pub struct GuestAgentReply {
     /// 에이전트 업데이트의 판(계획 140)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<orbivisor_types::guest_tools::AgentUpdate>,
+    /// 보안 공지의 목록(계획 199). 그 노드에서 확인한 적이 없으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_patches: Option<orbivisor_types::os_patch::OsPatchReport>,
 }
 
 /// 이 노드에서 도는 VM의 게스트 에이전트를 다루는 처리(opld의 게스트 정보 캐시)
@@ -121,6 +127,12 @@ pub trait GuestAgentSource: Send + Sync {
     ) -> Result<orbivisor_types::guest_tools::AgentUpdate, GuestAgentError> {
         let _ = (vm, dry_run);
         Err(GuestAgentError::Unsupported)
+    }
+
+    /// 이 노드가 지난번에 확인한 VM의 보안 공지(계획 199)
+    async fn os_patches(&self, vm: Uuid) -> Option<orbivisor_types::os_patch::OsPatchReport> {
+        let _ = vm;
+        None
     }
 }
 
@@ -170,6 +182,7 @@ mod tests {
             error: None,
             file: Some(GuestFileAnswer::Written { count: 6 }),
             update: None,
+            os_patches: None,
         };
         let json = serde_json::to_string(&reply).unwrap();
         assert_eq!(json, r#"{"file":{"answer":"written","count":6}}"#);
@@ -205,6 +218,7 @@ mod tests {
                     from: Some("0.1.0".into()),
                     to: Some("0.1.1".into()),
                 }),
+                os_patches: None,
             },
             GuestAgentReply {
                 info: None,
@@ -213,6 +227,7 @@ mod tests {
                 )),
                 file: None,
                 update: None,
+                os_patches: None,
             },
         ] {
             let json = serde_json::to_string(&reply).unwrap();
@@ -241,6 +256,7 @@ mod tests {
             error: Some(GuestAgentError::Unavailable("timed out".into())),
             file: None,
             update: None,
+            os_patches: None,
         };
         let json = serde_json::to_string(&reply).unwrap();
         assert_eq!(

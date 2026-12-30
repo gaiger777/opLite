@@ -170,7 +170,7 @@
       "nodes": "Nodes",
       "nodesHint": "Leave all unchecked to use it on every node.",
       "options": "Mount options (optional)",
-      "optionsHint": "Comma-separated options passed to mount -o after nosuid,nodev,noexec,retry=0, such as vers=4.2,hard.",
+      "optionsHint": "Comma-separated options passed to mount -o after nosuid,nodev,noexec,retry=0, such as hard,timeo=600.",
       "path": "Directory",
       "pathHint": "An absolute path on the nodes.",
       "portal": "iSCSI portal",

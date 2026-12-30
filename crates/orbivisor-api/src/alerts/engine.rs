@@ -1108,6 +1108,13 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // 설치하지 않은 보안 공지(계획 199): 노드 상태 `os_patches`
+                AlertCondition::OsSecurityUpdates => self.subject_rule(
+                    now,
+                    &rule,
+                    os_patch_findings(&rule.spec, nodes),
+                    "The node was removed from the cluster.",
+                ),
                 // BGP 세션이 끊긴 라우터의 게이트웨이 노드(계획 184): 노드 상태 `bgp`
                 AlertCondition::EvpnDown => {
                     match evpn_findings(self.cluster(), &rule.spec, nodes) {
@@ -3745,6 +3752,49 @@ pub(super) fn bgp_findings(
             })
             .collect(),
     )
+}
+
+/// 설치하지 않은 보안 공지가 있거나, 설치하고 재부팅하지 않아 옛 커널이 도는 노드(계획 199). 확인하지 못한 노드는 울리지 않는다(화면이 까닭을 보인다).
+pub(super) fn os_patch_findings(
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Vec<(AlertSubject, bool, Option<String>)> {
+    let row = |n: &Node| {
+        let report = n.status.os_patches.as_ref();
+        // 심각도를 모르는 것(apt)도 배포판의 보안 저장소에서 온 것이다.
+        let found = (report.map(|r| r.counts)).filter(|c| c.urgent() + c.unrated > 0);
+        let waits = report.filter(|r| r.reboot_required).map(|_| {
+            format!(
+                "Node {} has to be restarted to finish its updates (Protection > Security patches).",
+                n.name
+            )
+        });
+        let detail = found.map(|c| {
+            let what = match c.unrated {
+                0 => format!("{} critical and {} important", c.critical, c.high),
+                n => n.to_string(),
+            };
+            format!(
+                "Node {} has {what} security updates to install (Protection > Security patches, or \
+                 orbivisorctl patch nodes).",
+                n.name
+            )
+        });
+        let subject = AlertSubject {
+            kind: SubjectKind::Node,
+            id: n.id,
+            name: n.name.clone(),
+            node: Some(n.name.clone()),
+            port: None,
+            component: None,
+        };
+        let detail = detail.or(waits);
+        (subject, detail.is_some(), detail)
+    };
+    let ours = nodes.iter().filter(|n| !n.spec.witness);
+    ours.filter(|n| spec.applies_to_node(&n.name))
+        .map(row)
+        .collect()
 }
 
 /// EVPN 이웃과 하나도 연결되지 않은 온라인 노드(계획 185). evpn 영역이 없으면 모두 거짓이고, 읽지 못하면 None이다.

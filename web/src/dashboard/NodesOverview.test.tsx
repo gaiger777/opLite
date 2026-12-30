@@ -689,8 +689,9 @@ it("stacks the summary and the nodes overview cards on a phone and opens details
     // 휴대폰은 표 대신 접힌 카드(이름·상태·CPU·메모리 지금 값) — 눌러 펼친다(리뷰 1 중요 6)
     const card = await screen.findByRole("group", { name: "node-b" });
     expect(screen.queryByRole("table", { name: "Allocation and use by node" })).toBeNull();
-    // 상태 띠 → 지금 처리할 것 → 지난 24시간 → 자원 줄
-    expect(regionNames().slice(0, 5)).toEqual([
+    // 화면 안내 → 상태 띠 → 지금 처리할 것 → 지난 24시간 → 자원 줄
+    expect(regionNames().slice(0, 6)).toEqual([
+      "About this page",
       "Cluster health",
       "Needs your attention",
       "Last 24 hours",

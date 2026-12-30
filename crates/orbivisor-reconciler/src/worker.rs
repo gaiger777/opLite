@@ -3146,6 +3146,7 @@ impl Worker {
             usb: vec![],
             failed_shares: vec![],
             guest_tools: vm.status.guest_tools.clone(),
+            os_patches: vm.status.os_patches.clone(),
             // 기밀 VM 증명 재료(계획 106)는 QEMU와 함께 지운다.
             confidential: None,
             ft: vm.status.ft.clone(),

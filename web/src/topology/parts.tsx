@@ -128,6 +128,7 @@ export function VmCard({
   vm,
   network,
   floating,
+  down = false,
   showNode = true,
   ...rest
 }: {
@@ -135,6 +136,8 @@ export function VmCard({
   network?: string;
   /** 유동 IP */
   floating?: string;
+  /** 로드 밸런서의 대상인데 응답하지 않는다 */
+  down?: boolean;
   showNode?: boolean;
   dataKey?: string;
   selected: boolean;
@@ -143,6 +146,7 @@ export function VmCard({
 }) {
   const { t } = useTranslation();
   const text = [
+    down && t("topology.path.noAnswer"),
     vmText(t, vm, network),
     showNode && vm.node,
     floating && t("topology.fipItem", { address: floating }),
@@ -153,7 +157,7 @@ export function VmCard({
       icon={<Monitor className={VM_TONE[powerGroup(vm.power)]} />}
       title={vm.name}
       text={text.filter(Boolean).join(" · ")}
-      className={vm.power === "failed" ? "border-danger" : undefined}
+      className={vm.power === "failed" || down ? "border-danger" : undefined}
     />
   );
 }

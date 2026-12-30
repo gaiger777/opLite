@@ -139,7 +139,6 @@ export function RemotesManagePage() {
       <PageHeader
         id="remotes-title"
         nav="/fleet/connections"
-        help="remotes"
         description={t("remotes.manageHint")}
         intro={t("remotes.manageHint")}
         actions={

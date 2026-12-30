@@ -10,6 +10,7 @@ import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
+import { Stamp } from "@/components/Stamp";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -58,6 +59,7 @@ const LEVEL_TONE: Record<Entry["level"], StatusTone> = {
 function CheckRow({ check, index }: { check: Check; index: number }) {
   const { t } = useTranslation();
   const fill = useFill();
+  const basis = t(`diagnoseUi.basis.${check.around_incident ? "around" : "now"}`);
   const detail = fill(`diagnoseUi.detail.${check.detail_code}`, check.params);
   return (
     <li className="py-2">
@@ -70,9 +72,25 @@ function CheckRow({ check, index }: { check: Check; index: number }) {
           <span className="font-medium break-keep">
             {t(`diagnoseUi.check.${check.title_code}`)}
           </span>
+          <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground">
+            {check.at !== undefined ? (
+              <>
+                {t("diagnoseUi.occurred")} <Stamp time={new Date(check.at)} />
+              </>
+            ) : check.state === "problem" ? (
+              t("diagnoseUi.noTime")
+            ) : (
+              check.state !== "skipped" && basis
+            )}
+          </span>
         </summary>
         <div className="mt-1 ml-7 flex flex-col gap-1">
           <p className="break-keep">{detail}</p>
+          {check.state !== "skipped" && (
+            <p className="text-xs text-muted-foreground">
+              {t("diagnoseUi.basisLabel")}: {basis}
+            </p>
+          )}
           {check.text && (
             <p className="font-mono text-xs break-words whitespace-pre-wrap text-muted-foreground">
               {check.text}
@@ -153,7 +171,7 @@ function Timeline({ entries }: { entries: Entry[] }) {
 
 /** `/diagnose?kind=vm|node|task|alert&id=…[&at=…]` */
 export function DiagnosePage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const api = useApi();
   const [params] = useSearchParams();
   const kindParam = params.get("kind");
@@ -196,7 +214,15 @@ export function DiagnosePage() {
       <Link to={targetHref(data.target)} className="underline underline-offset-4">
         {targetName(data)}
       </Link>
-      {` · ${t(`diagnoseUi.symptom.${data.symptom}`)} · ${new Date(data.at).toLocaleString(i18n.language)}`}
+      {` · ${t(`diagnoseUi.symptom.${data.symptom}`)}`}
+      {data.at !== data.checked_at && (
+        <>
+          {` · ${t("diagnoseUi.occurred")} `}
+          <Stamp time={new Date(data.at)} />
+        </>
+      )}
+      {` · ${t("diagnoseUi.checkedAt")} `}
+      <Stamp time={new Date(data.checked_at)} />
     </>
   );
   return (
@@ -234,6 +260,7 @@ export function DiagnosePage() {
               <h2 id="diagnose-checks" className="text-base font-semibold">
                 {t("diagnoseUi.checks")}
               </h2>
+              <p className="text-sm break-keep text-muted-foreground">{t("diagnoseUi.schedule")}</p>
               <ol className="flex flex-col divide-y">
                 {data.checks.map((c, i) => (
                   <CheckRow key={c.id} check={c} index={i} />

@@ -461,6 +461,8 @@ async fn record_node(
             updates: config
                 .reports_updates()
                 .then(|| status.updates.take().unwrap_or_default()),
+            // OS 보안 패치(계획 199)는 그 확인이 쓴다. 지우지 않는다.
+            os_patches: status.os_patches.take(),
             features: node_features(config),
             cluster_addresses: announced_links(config),
             // 다시 시작했으니 지난 호스트 종료 표시는 지운다(얼린 노드가 풀린다).
@@ -1608,6 +1610,7 @@ pub(crate) mod tests {
                 "container-vm",
                 "vm-ft",
                 "upgrade-rollback",
+                "os-patching",
                 "san-connect",
                 "lb-metrics",
                 "lb-proxy",
@@ -1794,6 +1797,7 @@ pub(crate) mod tests {
                 "container-vm",
                 "vm-ft",
                 "upgrade-rollback",
+                "os-patching",
                 "san-connect",
                 "lb-metrics",
                 "lb-proxy",
@@ -1999,6 +2003,7 @@ pub(crate) mod tests {
                 "container-vm",
                 "vm-ft",
                 "upgrade-rollback",
+                "os-patching",
                 "san-connect",
                 "lb-metrics",
                 "lb-proxy",
@@ -2424,6 +2429,7 @@ pub(crate) mod tests {
                     "container-vm",
                     "vm-ft",
                     "upgrade-rollback",
+                    "os-patching",
                     "san-connect",
                     "lb-metrics",
                     "lb-proxy",

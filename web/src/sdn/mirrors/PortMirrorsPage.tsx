@@ -221,7 +221,6 @@ export function PortMirrorsPage() {
       <PageHeader
         id="port-mirrors-title"
         nav="/port-mirrors"
-        help="mirrors"
         intro={t("mirrors.intro")}
         actions={
           admin &&

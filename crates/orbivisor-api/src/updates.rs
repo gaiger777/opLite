@@ -824,7 +824,7 @@ async fn restore(cluster: &Cluster, node: Uuid) -> Result<(), ClusterError> {
 
 /// 노드 `node`의 status를 `change`로 고쳐 쓴다(false면 쓰지 않는다). status의 다른 필드는 opld도
 /// 쓰므로 revision을 확인하며 쓰고, 그 사이 누가 썼으면 다시 읽어 쓴다.
-async fn change_status(
+pub(crate) async fn change_status(
     cluster: &Cluster,
     node: Uuid,
     mut change: impl FnMut(&mut NodeStatus) -> bool,
@@ -1064,7 +1064,7 @@ pub async fn upgrade_node(
         .list::<ClusterUpgradeSpec>()?
         .1
         .iter()
-        .find(|u| !u.status.state.is_finished())
+        .find(|u| u.status.state.is_active())
     {
         return Err(ApiError::conflict(
             "upgrade_in_progress",

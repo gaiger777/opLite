@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Diagram } from "@/help/Diagram";
 import type { DiagramId } from "@/help/diagramIds";
 import { openHelp } from "@/help/help";
-import { useIsPageTopic } from "@/help/pageTopic";
+import { useInGuide, useIsPageTopic } from "@/help/pageTopic";
 
 /**
  * 목록이 비었을 때: 그림(또는 아이콘), 한 문장 설명, "자세히"(도움말 패널)·안내서 링크(설계 §5.6, 계획 77-4).
@@ -39,6 +39,7 @@ export function EmptyState({
   const { t } = useTranslation();
   // 화면 머리(ⓘ · "자세한 안내")가 같은 도움말을 열면 "자세히"를 또 두지 않는다
   const shown = !useIsPageTopic(help);
+  const drawn = useInGuide(diagram);
   return (
     <div
       data-slot="empty-state"
@@ -47,7 +48,7 @@ export function EmptyState({
         className,
       )}
     >
-      {diagram ? (
+      {diagram && !drawn ? (
         <Diagram id={diagram} className="flex w-full max-w-sm justify-center" />
       ) : (
         Icon && (

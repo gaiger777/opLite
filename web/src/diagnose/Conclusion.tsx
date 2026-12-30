@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { alertRuleTitle, runwayDays } from "@/dashboard/attentionItems";
 import { useFill } from "@/diagnose/fill";
 import { alertKey } from "@/diagnose/link";
-import { EXEC_WATCH_ID, useNodeTrust } from "@/nodes/trust";
+import { EXEC_WATCH_LINK, useNodeTrust } from "@/nodes/trust";
 import { failureText } from "@/tasks/failures/failure";
 import { useFailureStrings } from "@/tasks/failures/strings";
 import { alertHref } from "@/tasks/target";
@@ -115,7 +115,7 @@ function UnknownFilesOf({ node }: { node: Parameters<typeof useNodeTrust>[0] }) 
       </ul>
       {watch.unknown_total > paths.length && (
         <p className="text-xs text-muted-foreground">
-          {t("nodes.exec.more", { count: watch.unknown_total - paths.length })}
+          {t("diagnoseUi.unknownFilesMore", { count: watch.unknown_total - paths.length })}
         </p>
       )}
     </>
@@ -154,8 +154,9 @@ function AlertEvidence({ alert }: { alert: AlertView }) {
 
 /** 경보를 조치할 화면. 대상 화면 안에 그 일을 하는 구획이 있으면 거기로 */
 function actionHref(alert: AlertView): string {
+  if (alert.condition === "os_security_updates") return "/patches";
   const href = alertHref(alert.subject);
-  return alert.condition === "node_unknown_executable" ? `${href}#${EXEC_WATCH_ID}` : href;
+  return alert.condition === "node_unknown_executable" ? `${href}${EXEC_WATCH_LINK}` : href;
 }
 
 function AlertFinding({ alert }: { alert: AlertView }) {
@@ -203,6 +204,11 @@ function CheckFinding({ check }: { check: Check }) {
           <span className="text-[15px] font-semibold break-keep">
             {failure ? failure.title : t(`diagnoseUi.check.${check.title_code}`)}
           </span>
+          {check.at !== undefined && (
+            <span className="text-xs text-muted-foreground">
+              {t("diagnoseUi.occurred")} <Stamp time={new Date(check.at)} />
+            </span>
+          )}
         </>
       }
       evidence={

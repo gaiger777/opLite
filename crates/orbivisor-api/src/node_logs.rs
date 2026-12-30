@@ -217,7 +217,7 @@ fn unreachable(node: &Node, why: &str) -> ApiError {
 }
 
 /// 다른 노드에 물을 연결과 주소. 꺼진 노드는 묻지 않는다(503).
-fn peer_of(
+pub(crate) fn peer_of(
     state: &AppState,
     node: &Node,
 ) -> Result<(Arc<orbivisor_peer::Peers>, String), ApiError> {

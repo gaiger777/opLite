@@ -198,6 +198,10 @@ $D/pre-freeze/50-postgresql freeze; echo $?                                     
 
   기본은 `guest-exec`를 파일 복원이 쓰는 프로그램만 연다. `guest-sync*`·`guest-ping`·`guest-info`·`orbivisor-hello`는 막을 수 없다(호스트가
   에이전트를 찾는 명령). 정책 파일을 읽지 못하면 에이전트가 켜지지 않는다(오타로 막은 명령이 열리지 않게).
+- **OS 보안 패치**(`orbivisor-patch-check`·`orbivisor-patch-apply`·`orbivisor-patch-status`, 계획 199): 보안 공지를 확인하고 패치를 설치한다. 호스트가
+  보내는 것은 범위(보안만·모두)와 원본(게스트의 저장소·연결한 패치 디스크)뿐이고, 에이전트는 정해진 dnf·apt 명령만 셸 없이 돈다. 서명은 게스트에 이미 있는
+  배포판 키로 확인한다. 막으려면 정책에 `deny = ["orbivisor-patch-apply"]`(확인도 막으려면 `orbivisor-patch-check`)를 적는다. 쓰는 법은
+  [패치와 업그레이드](patching.md#os-보안-패치호스트와-게스트-계획-199-기능-os-patching).
 - **NIC 주소 다시 올리기**(`orbivisor-net-apply`, 계획 128): 켜진 VM의 NIC 주소를 바꾼 뒤 웹의 "에이전트로 적용"·`orbivisorctl vm guest
   net-apply`가 부른다. 호스트가 보내는 것은 MAC·DHCP 여부·주소/접두사·게이트웨이·DNS뿐이고(IPAM이 정한 값, 사용자 글 없음), 에이전트는
   다시 검사한 뒤 **MAC으로만** 인터페이스를 찾아 셸 없이 정해진 프로그램을 돈다(단계마다 30초):

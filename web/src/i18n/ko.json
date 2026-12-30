@@ -445,7 +445,8 @@
       "folders": "공간",
       "usage": "사용량",
       "kubernetes": "Kubernetes",
-      "activity": "활동"
+      "activity": "활동",
+      "learn": "클라우드 배우기"
     },
     "pageTabs": "{{item}} 화면",
     "pageViews": "이 화면의 보기",
@@ -504,13 +505,16 @@
     "keyProvidersKeywords": "암호화, encryption, KMS, KMIP, 디스크 키, 복구 키, LUKS",
     "securityBaseline": "보안 점검",
     "securityBaselineKeywords": "보안 기준, security baseline, 강화, 점수, 잠금, 준수",
+    "patches": "보안 패치",
+    "patchesKeywords": "보안 취약점, CVE, 패치, 업데이트, 폐쇄망, 재부팅, dnf, apt, 커널, patch, vulnerability",
     "activityAll": "전체 활동",
     "settingsUpdates": "업데이트",
     "settingsHa": "고가용성",
     "settingsStateBackup": "상태 백업",
     "settingsResources": "리소스·CPU",
     "settingsHardening": "잠금·신뢰·감사",
-    "imagesKeywords": "OS 이미지, qcow2, 클라우드 이미지, ISO, 설치 매체, 카탈로그, 이미지 라이브러리, image, iso, catalog"
+    "imagesKeywords": "OS 이미지, qcow2, 클라우드 이미지, ISO, 설치 매체, 카탈로그, 이미지 라이브러리, image, iso, catalog",
+    "learnKeywords": "학습, 튜토리얼, 초보자, 가이드, 도움말, 시작하기"
   },
   "header": {
     "language": "언어",
@@ -632,6 +636,8 @@
       "node-upgrade": "{{target}} 업그레이드",
       "node-update-prepare": "{{target}} 업데이트 파일 준비",
       "node-package-install": "{{target}} 패키지 설치",
+      "node-os-patch-check": "{{target}} OS 보안 업데이트 확인",
+      "node-os-patch": "{{target}} OS 패치 설치",
       "node-drain": "{{target}} 비우기",
       "node-power-off": "{{target}} 전원 끄기(강제 차단)",
       "node-lease-lost": "{{target}} 클러스터 리스 {{secs}}초 끊김",
@@ -716,6 +722,9 @@
       "vm-ft-disable": "{{target}} 무중단 이중화 비활성화",
       "vm-ft-test-failover": "{{target}} Secondary 장애 조치 테스트",
       "vm-guest-agent-update": "{{target}} 에이전트 업데이트",
+      "vm-os-patch-check": "{{target}} 게스트 OS 보안 업데이트 확인",
+      "vm-os-patch": "{{target}} 게스트 OS 패치 설치",
+      "vm-os-patch-many": "VM {{count}}대 게스트 OS 패치 설치",
       "ceph-rolling-restart": "Ceph 순차 재시작",
       "ceph-node-restart": "{{node}}의 Ceph 재시작",
       "ceph-pool-change": "Ceph 풀 {{pool}} 정책 변경",
@@ -903,6 +912,8 @@
       "node-upgrade": "노드 업그레이드",
       "node-update-prepare": "업데이트 파일 준비",
       "node-package-install": "패키지 설치",
+      "node-os-patch-check": "노드 OS 보안 업데이트 확인",
+      "node-os-patch": "노드 OS 패치 설치",
       "node-drain": "노드 비우기",
       "node-power-off": "노드 전원 끄기(강제 차단)",
       "node-lease-lost": "노드 리스 끊김",
@@ -982,7 +993,10 @@
       "volume-move": "볼륨 이동",
       "ceph-rolling-restart": "Ceph 순차 재시작",
       "ceph-node-restart": "노드 Ceph 재시작",
-      "state-backup": "클러스터 상태 백업"
+      "state-backup": "클러스터 상태 백업",
+      "vm-os-patch-check": "게스트 OS 보안 업데이트 확인",
+      "vm-os-patch": "게스트 OS 패치 설치",
+      "vm-os-patch-many": "여러 VM 게스트 OS 패치 설치"
     },
     "took": "소요 시간",
     "filter": {
@@ -1017,7 +1031,15 @@
       "member": "{{label}} 그룹의 개별 작업:"
     },
     "cancel": "취소",
-    "cancelled": "취소를 요청했습니다 — 복사를 중지하고 원본은 그대로 유지합니다."
+    "cancelled": "취소를 요청했습니다 — 복사를 중지하고 원본은 그대로 유지합니다.",
+    "osPatchStage": {
+      "checking-for-updates": "보안 업데이트 확인 중",
+      "snapshot": "스냅샷 생성 중",
+      "installing-patches": "패치 설치 중",
+      "restarting-the-VM": "VM 다시 시작 중",
+      "waiting-for-the-guest": "게스트 응답 대기 중",
+      "patching-VMs": "VM 패치 중 ({{done}}/{{total}})"
+    }
   },
   "pager": {
     "label": "페이지",
@@ -2881,6 +2903,7 @@
       "comparePcrs": "PCR 비교",
       "loadFailed": "호스트 신뢰 상태를 읽지 못했습니다.",
       "off": "호스트 신뢰가 비활성화되어 있습니다: 리더가 이 노드의 TPM을 확인하지 않습니다.",
+      "disabled": "비활성화",
       "toSettings": "설정 열기",
       "verdict": {
         "trusted": "신뢰됨",
@@ -2950,14 +2973,22 @@
         "error": "감시 안 됨"
       },
       "clean": "알려진 파일만 있음",
-      "unknown_one": "알 수 없는 파일 {{count}}개",
-      "unknown_other": "알 수 없는 파일 {{count}}개",
+      "unknown_one": "알 수 없는 파일 {{count, number}}개",
+      "unknown_other": "알 수 없는 파일 {{count, number}}개",
       "unknownTitle": "알 수 없는 파일",
-      "file": "파일",
+      "todo": {
+        "own": "직접 설치했거나 출처를 아는 파일: 선택해서 승인하면 목록에서 사라집니다.",
+        "build": "빌드·설치 중에 생긴 임시 파일(/tmp, /var/tmp 등): 승인할 필요가 없습니다. 실행 기록은 커널에 있어 파일을 삭제해도 남으며, 노드를 재부팅하면 목록이 비워집니다.",
+        "strange": "출처를 모르는 파일: 노드를 격리하고 조사하세요."
+      },
+      "search": "경로·SHA-256 검색",
+      "noMatch": "검색 결과가 없습니다.",
+      "files_one": "{{count, number}}개",
+      "files_other": "{{count, number}}개",
       "firstSeen": "최초 감지",
       "pick": "{{path}} 선택",
-      "pickAll": "모두 선택",
-      "more": "외 {{count}}개",
+      "pickFolder": "{{folder}}에 표시된 파일 모두 선택",
+      "more": "외 {{count, number}}개 — 폴더마다 일부만 표시합니다. 표시된 파일을 승인하면 다음 파일이 표시됩니다.",
       "log": {
         "verified": "TPM으로 확인됨",
         "mismatch": "실행 기록이 TPM과 일치하지 않음",
@@ -2969,6 +3000,7 @@
       "logNone": "호스트 신뢰에서 이 노드의 TPM을 승인하면 실행 기록의 변경 여부를 확인합니다.",
       "manyEntries": "커널 실행 기록이 {{count}}개를 초과했습니다. 노드를 재부팅하면 초기화됩니다.",
       "approve": "{{count}}개 승인…",
+      "approveNone": "승인할 파일 선택",
       "approveTitle": "파일 {{count}}개를 승인할까요?",
       "approveDescription": "신뢰하는 키로 서명된 패키지에 포함되지 않은 파일입니다. 직접 설치했거나 출처를 아는 파일만 승인하세요. 내용이 변경되면 다시 알립니다.",
       "approveConfirm": "승인",
@@ -3234,6 +3266,7 @@
       "cpu": "CPU",
       "numa": "NUMA",
       "network": "네트워크",
+      "security": "보안",
       "logs": "로그",
       "vms": "VM",
       "history": "기록"
@@ -5009,6 +5042,7 @@
       "port_mirror_failed": "포트 미러링 실패",
       "router_bgp_down": "BGP 세션 끊김",
       "evpn_down": "EVPN 세션 끊김",
+      "os_security_updates": "노드에 설치할 보안 패치 있음",
       "usb_disconnected": "USB 장치 연결 끊김",
       "node_fc_port_down": "FC 포트 링크 끊김(노드)",
       "ceph_fs_down": "CephFS 중단(active MDS 없음)",
@@ -5110,6 +5144,7 @@
       "port_mirror_failed": "포트 미러링 실패",
       "router_bgp_down": "BGP 세션 끊김",
       "evpn_down": "EVPN 세션 끊김",
+      "os_security_updates": "노드에 설치할 보안 패치 있음",
       "usb_disconnected": "USB 장치 연결 끊김",
       "node_fc_port_down": "FC 포트 링크 끊김(노드)",
       "ceph_fs_down": "CephFS 중단(active MDS 없음)",
@@ -6668,6 +6703,20 @@
       "missing": "선택한 항목이 구성도에 없습니다. 전체를 표시합니다."
     },
     "path": {
+      "noAnswer": "응답 없음",
+      "via": "{{router}} 경유",
+      "lbIn": "{{network}}의 로드 밸런서",
+      "away": "{{network}}의 대상",
+      "targetOf": "{{name}}의 대상",
+      "filteredTarget": "필터로 제외된 대상",
+      "byNode": "노드별 VM",
+      "noNode": "노드 없음",
+      "moreNodes_one": "노드 {{count}}개 더 보기",
+      "moreNodes_other": "노드 {{count}}개 더 보기",
+      "troubledRest_one": "확인할 VM 외 {{count}}대",
+      "troubledRest_other": "확인할 VM 외 {{count}}대",
+      "previous": "이전",
+      "next": "다음",
       "title": "통신 경로",
       "outside": "외부",
       "none": "외부 연결 없음",

@@ -69,7 +69,7 @@ pub fn parse_links(links: &[u8], bridges: &[u8]) -> Result<BTreeMap<String, Link
         if json.iter().all(u8::is_ascii_whitespace) {
             return Ok(Vec::new());
         }
-        serde_json::from_slice(json).map_err(|e| format!("cannot read `ip -j link show`: {e}"))
+        crate::net::links_of_type(json).map_err(|e| format!("cannot read `ip -j link show`: {e}"))
     };
     let mut out: BTreeMap<String, LinkFacts> = read(links)?
         .into_iter()

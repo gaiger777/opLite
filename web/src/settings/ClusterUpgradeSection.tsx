@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Stamp } from "@/components/Stamp";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -48,6 +49,7 @@ export const STEPS: readonly UpgradeStep[] = [
 ];
 
 export const STATE_TONE: Record<UpgradeState, StatusTone> = {
+  scheduled: "info",
   running: "info",
   paused: "warning",
   blocked: "danger",
@@ -58,11 +60,13 @@ export const STATE_TONE: Record<UpgradeState, StatusTone> = {
 
 /** 멈춘 상태의 까닭과 할 일 */
 const upgradeHint = (state: UpgradeState) =>
-  state === "paused"
-    ? stateHint("settings.upgradePaused")
-    : state === "blocked"
-      ? stateHint("settings.upgradeBlocked")
-      : state === "aborted" && stateHint("settings.upgradeAborted");
+  state === "scheduled"
+    ? stateHint("settings.upgradeScheduled")
+    : state === "paused"
+      ? stateHint("settings.upgradePaused")
+      : state === "blocked"
+        ? stateHint("settings.upgradeBlocked")
+        : state === "aborted" && stateHint("settings.upgradeAborted");
 
 /** 아직 끝나지 않은 업그레이드(서버 `is_finished`의 반대) */
 export function unfinished(state: UpgradeState): boolean {
@@ -77,7 +81,7 @@ export function stepMarks(n: Pick<NodeStatus, "state" | "step">): ("done" | "now
   return STEPS.map((_, i) => (i < at ? "done" : i === at ? "now" : "todo"));
 }
 
-function useUpgrades() {
+export function useUpgrades() {
   const api = useApi();
   return useQuery({
     queryKey: UPGRADES_KEY,
@@ -332,10 +336,14 @@ function History({ upgrades }: { upgrades: ClusterUpgrade[] }) {
                   {s.started_at ? new Date(s.started_at).toLocaleString() : "—"}
                 </td>
                 <td className="py-1.5 pr-4">
-                  {t(`settingsUi.upgrade.history.${spec.rollback ? "down" : "up"}`)}
+                  {t(
+                    `settingsUi.upgrade.history.${spec.rollback ? "down" : spec.packages === "os" ? "os" : "up"}`,
+                  )}
                 </td>
                 <td className="py-1.5 pr-4">
-                  {spec.from_version ?? "?"} → {spec.to_version ?? "?"}
+                  {spec.packages === "os"
+                    ? "—"
+                    : `${spec.from_version ?? "?"} → ${spec.to_version ?? "?"}`}
                 </td>
                 <td className="py-1.5 pr-4">
                   <StatusChip tone={STATE_TONE[s.state]} hint={upgradeHint(s.state)}>
@@ -374,10 +382,13 @@ function checkText(t: TFunction, c: UpgradePlan["checks"][number], plan: Upgrade
 export function PlanView({
   plan,
   write,
+  os = false,
   onChoose,
 }: {
   plan: UpgradePlan;
   write: boolean;
+  /** OS 패치(계획 199)의 계획: Orbivisor 버전 대신 노드마다 설치할 패키지 수를 보인다 */
+  os?: boolean;
   onChoose(vm: string, action: VmAction): void;
 }) {
   const { t } = useTranslation();
@@ -385,7 +396,9 @@ export function PlanView({
     <div className="flex flex-col gap-3" data-testid="upgrade-plan">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="font-medium">
-          {plan.from_version ?? "?"} → {plan.to_version ?? t("settingsUi.upgrade.newest")}
+          {os
+            ? t("settingsUi.upgrade.osPlan")
+            : `${plan.from_version ?? "?"} → ${plan.to_version ?? t("settingsUi.upgrade.newest")}`}
         </span>
         <Pill tone="neutral">
           {t("settingsUi.upgrade.eta", { eta: formatDuration(plan.eta_secs) })}
@@ -424,13 +437,14 @@ export function PlanView({
                 {t(`settingsUi.upgrade.role.${n.role}`, { defaultValue: n.role })}
               </Pill>
               <span className="text-xs text-muted-foreground">
-                {n.version ?? "?"}
-                {n.candidate ? ` → ${n.candidate}` : ""}
+                {os
+                  ? t("settingsUi.upgrade.osPackages", { count: n.packages })
+                  : `${n.version ?? "?"}${n.candidate ? ` → ${n.candidate}` : ""}`}
               </span>
               <span className="flex-1" />
               <span className="text-xs text-muted-foreground">
-                {n.reboot ? t("settingsUi.upgrade.reboot") : t("settingsUi.upgrade.daemon")} ·{" "}
-                {formatDuration(n.eta_secs)}
+                {!n.skip &&
+                  `${t(n.reboot ? "settingsUi.upgrade.reboot" : "settingsUi.upgrade.daemon")} · ${formatDuration(n.eta_secs)}`}
               </span>
               {n.skip && <Pill tone="warning">{t("settingsUi.upgrade.skipped")}</Pill>}
             </div>
@@ -494,7 +508,7 @@ export function PlanView({
 type Action = "pause" | "resume" | "abort" | "retry" | "skip";
 
 /** 도는 업그레이드: 노드마다 단계 막대와 동작 */
-function Progress({
+export function Progress({
   upgrade,
   write,
   onGoBack,
@@ -531,6 +545,9 @@ function Progress({
     <div className="flex flex-col gap-3 px-4 py-3.5 sm:px-[18px]" data-testid="upgrade-progress">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{upgrade.name}</span>
+        {s.state === "scheduled" && upgrade.spec.start_at != null && (
+          <Stamp time={new Date(upgrade.spec.start_at)} />
+        )}
         <StatusChip
           tone={STATE_TONE[s.state]}
           busy={s.state === "running"}

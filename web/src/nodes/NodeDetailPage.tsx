@@ -38,6 +38,7 @@ import { NodeHeader } from "@/nodes/NodeHeader";
 import { NodeOverview, useNodeTasks, vmsOn } from "@/nodes/NodeOverview";
 import { NodeDhcpSection } from "@/nodes/NodeDhcpSection";
 import { NodeSdnSection } from "@/nodes/NodeSdnSection";
+import { hasSecurityTab, NodeSecurityTab } from "@/nodes/NodeSecurity";
 import { TASK_PAGE_SIZE, TaskTable } from "@/tasks/TaskTable";
 import { BULK_PRIVILEGE, bulkPossible } from "@/vms/bulk";
 import { VmBulkDialog } from "@/vms/VmBulkDialog";
@@ -48,7 +49,7 @@ import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
 /**
  * 노드 상세(`/nodes/:name`, 계획 85-4 틀 T2): 머리(사실 한 줄) 아래 탭 — VM 상세와 같은 차례로 개요 · 모니터 · 하드웨어(부품
- * 건강, 계획 82) · CPU(계획 63) · NUMA(계획 64) · 네트워크(SDN, 계획 66) · VM · 기록(작업·변경 기록).
+ * 건강, 계획 82) · CPU(계획 63) · NUMA(계획 64) · 네트워크(SDN, 계획 66) · 보안(계획 105·170) · VM · 기록(작업·변경 기록).
  */
 export function NodeDetailPage() {
   const { t } = useTranslation();
@@ -92,6 +93,7 @@ export const NODE_TABS = [
   "cpu",
   "numa",
   "network",
+  "security",
   "logs",
   "vms",
   "history",
@@ -166,7 +168,7 @@ function NodeTabs({ node }: { node: Node }) {
   // 로그 탭(계획 138-1)은 노드 설정을 바꿀 수 있는 사람(루트 `cluster.admin`)만 — 다른 사용자의 VM 이름·IP가 섞인다
   const admin = usePermissions().has("cluster.admin");
   const base = (local ? NODE_TABS : NODE_TABS.filter((id) => REMOTE_NODE_TABS.includes(id))).filter(
-    (id) => id !== "logs" || admin,
+    (id) => (id !== "logs" || admin) && (id !== "security" || hasSecurityTab(node)),
   );
   // GPU 탭(계획 94-8a)은 노드가 GPU를 알릴 때만 하드웨어 뒤에 있다(원격 들어가기는 중계 허용 목록 밖이라 없다)
   const tabs: readonly string[] =
@@ -221,6 +223,11 @@ function NodeTabs({ node }: { node: Node }) {
         <NodeSdnSection node={node} />
         <NodeDhcpSection node={node} />
       </TabsContent>
+      {tabs.includes("security") && (
+        <TabsContent value="security">
+          <NodeSecurityTab node={node} />
+        </TabsContent>
+      )}
       {tabs.includes("logs") && (
         <TabsContent value="logs">
           <Suspense fallback={<ListPending error={null} />}>

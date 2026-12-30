@@ -26,7 +26,7 @@ pub(crate) struct Own {
 /// 켜졌는지([`ovn_pins_on`])
 pub(crate) fn enabled(cluster: &Cluster, nodes: &[Node]) -> Result<bool, ClusterError> {
     let (_, upgrades) = cluster.list::<ClusterUpgradeSpec>()?;
-    let upgrading = upgrades.iter().any(|u| !u.status.state.is_finished());
+    let upgrading = upgrades.iter().any(|u| u.status.state.is_active());
     Ok(ovn_pins_on(nodes, upgrading))
 }
 

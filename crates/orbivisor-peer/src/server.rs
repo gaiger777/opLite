@@ -128,6 +128,7 @@ pub struct PeerService {
     state_backups: Option<Arc<dyn StateBackupSource>>,
     /// 이 노드가 가진 업데이트 묶음 패키지(계획 152). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     update_bundles: Option<Arc<dyn UpdateBundleSource>>,
+    os_packages: Option<Arc<dyn crate::os_packages::OsPackagesSource>>,
     /// 이 노드 계량기의 열린 칸(계획 87-3). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     open_usage: Option<Arc<dyn OpenUsageSource>>,
     /// 이 노드의 흐름 보관(계획 89-5). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
@@ -173,6 +174,7 @@ impl PeerService {
             exports: None,
             state_backups: None,
             update_bundles: None,
+            os_packages: None,
             open_usage: None,
             flows: None,
             fleet: None,
@@ -232,6 +234,14 @@ impl PeerService {
     }
 
     /// 이 노드가 가진 업데이트 묶음 패키지를 `source`로 준다. 없으면 `unimplemented`로 거부한다.
+    pub fn with_os_packages(
+        mut self,
+        source: Arc<dyn crate::os_packages::OsPackagesSource>,
+    ) -> Self {
+        self.os_packages = Some(source);
+        self
+    }
+
     pub fn with_update_bundles(mut self, source: Arc<dyn UpdateBundleSource>) -> Self {
         self.update_bundles = Some(source);
         self
@@ -1111,6 +1121,23 @@ impl Peer for PeerService {
         Ok(Response::new(crate::logs::LogSourcesReply { sources }))
     }
 
+    async fn os_packages(
+        &self,
+        req: Request<crate::os_packages::OsPackagesRequest>,
+    ) -> Result<Response<crate::os_packages::OsPackagesReply>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .os_packages
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not patch its OS"))?;
+        let os = req.into_inner().os;
+        let reply = self
+            .offload(async move { source.names(&os).await })
+            .await?
+            .map_err(Status::internal)?;
+        Ok(Response::new(reply))
+    }
+
     async fn kek_fetch(
         &self,
         req: Request<KekFetchRequest>,
@@ -1531,6 +1558,7 @@ impl Peer for PeerService {
                         error: None,
                         file: None,
                         update: None,
+                        os_patches: None,
                     },
                     GuestAgentOp::SetPassword { user, password } => {
                         let error =
@@ -1544,6 +1572,7 @@ impl Peer for PeerService {
                             error,
                             file: None,
                             update: None,
+                            os_patches: None,
                         }
                     }
                     GuestAgentOp::File { file } => match source.file(vm, file).await {
@@ -1552,12 +1581,14 @@ impl Peer for PeerService {
                             error: None,
                             file: Some(answer),
                             update: None,
+                            os_patches: None,
                         },
                         Err(e) => GuestAgentReply {
                             info: None,
                             error: Some(e),
                             file: None,
                             update: None,
+                            os_patches: None,
                         },
                     },
                     GuestAgentOp::UpdateAgent { dry_run } => {
@@ -1570,8 +1601,13 @@ impl Peer for PeerService {
                             error,
                             file: None,
                             update,
+                            os_patches: None,
                         }
                     }
+                    GuestAgentOp::OsPatches => GuestAgentReply {
+                        os_patches: source.os_patches(vm).await,
+                        ..Default::default()
+                    },
                 }
             })
             .await?;

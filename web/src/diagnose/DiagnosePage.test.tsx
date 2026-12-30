@@ -16,6 +16,7 @@ import { DiagnosePage } from "@/diagnose/DiagnosePage";
 import en from "@/diagnose/i18n/en.json";
 import ko from "@/diagnose/i18n/ko.json";
 import { alertKey, diagnoseHref } from "@/diagnose/link";
+import { formatStamp } from "@/lib/format";
 import { assistantState, resetAssistantEntry } from "@/layout/assistantEntry";
 import { expectNoAxeViolations } from "@/test/axe";
 import { NODE } from "@/test/fixtures";
@@ -29,6 +30,7 @@ function diagnosis(checks: object[]) {
     target: { kind: "vm", id: "vm-1", name: "web" },
     symptom: "vm_wont_start",
     at: AT,
+    checked_at: AT + 3_600_000,
     window: { from: AT - 900_000, to: AT + 900_000 },
     checks,
     timeline: [
@@ -211,7 +213,7 @@ it("explains a firing alert with its files, cause and steps", async () => {
     screen.getByRole("link", { name: `Unknown file ran on a node · ${NODE.name}` }),
   ).toBeInTheDocument();
   expect(
-    await within(conclusion).findByText(`8109 unapproved files ran on ${NODE.name}.`),
+    await within(conclusion).findByText(`8,109 unapproved files ran on ${NODE.name}.`),
   ).toBeInTheDocument();
   const files = within(conclusion).getByRole("list", { name: "Some of the unapproved files" });
   expect(
@@ -227,7 +229,7 @@ it("explains a firing alert with its files, cause and steps", async () => {
   expect(conclusion).not.toHaveTextContent("Firing alerts");
   expect(within(conclusion).getByRole("link", { name: `Fix it on ${NODE.name}` })).toHaveAttribute(
     "href",
-    `/nodes/${NODE.name}#exec-watch`,
+    `/nodes/${NODE.name}?tab=security#exec-watch`,
   );
 });
 
@@ -259,6 +261,48 @@ it("has a fix for every problem the server can report", () => {
     expect(codes.filter((c) => !(c in u.fix))).toEqual([]);
     expect(Object.keys(u.fix).filter((c) => !(c in u.detail))).toEqual([]);
   }
+});
+
+it("tells when each problem started, when it was checked and what the check read", async () => {
+  mockLists({});
+  mockDiagnose(
+    diagnosis([
+      {
+        id: "ha_status",
+        title_code: "ha_status",
+        state: "problem",
+        detail_code: "ha_error",
+        at: AT - 60_000,
+      },
+      { id: "pool_state", title_code: "pool_state", state: "problem", detail_code: "pool_missing" },
+      { id: "quorum", title_code: "quorum", state: "ok", detail_code: "quorum_ok" },
+      {
+        id: "recent_failures",
+        title_code: "recent_failures",
+        state: "ok",
+        detail_code: "no_failed_task",
+        around_incident: true,
+      },
+    ]),
+  );
+  renderPage(<DiagnosePage />, at);
+  const checks = await screen.findByRole("region", { name: "Checks" });
+  const stamp = (ms: number) => formatStamp(new Date(ms));
+  expect(
+    within(checks)
+      .getAllByRole("listitem")
+      .map((r) => r.querySelector("summary")?.lastChild?.textContent),
+  ).toEqual([
+    `Occurred ${stamp(AT - 60_000)}`,
+    "No record of when it started",
+    "The state when checked",
+    "Records 15 minutes before and after",
+  ]);
+  expect(within(checks).getByText(/run once when you open or refresh/)).toBeInTheDocument();
+  const header = screen.getByText(/Occurred .* Checked/);
+  expect(header).toHaveTextContent(`Occurred ${stamp(AT)} · Checked ${stamp(AT + 3_600_000)}`);
+  const found = screen.getByRole("region", { name: "Cause and fix" });
+  expect(found).toHaveTextContent(`Occurred ${stamp(AT - 60_000)}`);
 });
 
 it("says so when every check is fine", async () => {

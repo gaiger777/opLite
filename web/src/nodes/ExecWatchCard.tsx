@@ -1,12 +1,13 @@
-// 노드 개요의 "실행 파일 감시" 카드(계획 170): 믿는 꾸러미의 것도 승인한 것도 아닌 파일(고른 것이나 모두를 해시로 승인), 승인한 파일
-// (거두기). `watch`는 서버의 뷰가 더한 것이다(`NodeOverview`가 거르고 넘긴다). 막지 않는다 — 알리기만 한다.
+// 노드 보안 탭의 "실행 파일 감시"(계획 170): 믿는 꾸러미의 것도 승인한 것도 아닌 파일을 폴더로 묶어 보이고(고른 것을 해시로 승인),
+// 승인한 파일은 접어 둔다(거두기). `watch`는 서버의 뷰가 더한 것이다(`useExecWatch`). 막지 않는다 — 알리기만 한다.
 import { useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
+import { ChevronRight, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router";
 
 import { api, call } from "@/api/client";
-import type { components } from "@/api/schema";
 import type { Node } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -15,21 +16,54 @@ import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { EXEC_WATCH_ID, shortHex, trustKey, useNodeTrust } from "@/nodes/trust";
+import {
+  EXEC_WATCH_ID,
+  type ExecWatch,
+  fileGroups,
+  shortHex,
+  trustKey,
+  type UnknownFile,
+  useNodeTrust,
+} from "@/nodes/trust";
 import { stateHint } from "@/stateHints/stateHint";
-
-type Watch = components["schemas"]["NodeExecWatch"];
 
 /** 커널 기록이 이만큼 쌓이면 알린다(줄마다 커널 메모리 수백 바이트) */
 const MANY_ENTRIES = 100_000;
+/** 목록의 파일이 이보다 적으면 폴더를 펼쳐 둔다 */
+const FEW_FILES = 10;
 
-export function ExecWatchCard({ node, watch }: { node: Node; watch: Watch }) {
+/** 감시 상태 한 칸: 모르는 파일의 수나 감시하지 못함(까닭은 풍선 글) */
+export function ExecWatchChip({ watch, total }: { watch: ExecWatch; total: number }) {
+  const { t } = useTranslation();
+  if (watch.state !== "active") {
+    return (
+      <StatusChip
+        tone={watch.state === "unsupported" ? "neutral" : "warning"}
+        hint={stateHint(`watch.${watch.state}`)}
+      >
+        {t(`nodes.exec.state.${watch.state}`)}
+      </StatusChip>
+    );
+  }
+  return total > 0 ? (
+    <StatusChip tone="warning" hint={stateHint("watch.unknown")}>
+      {t("nodes.exec.unknown", { count: total })}
+    </StatusChip>
+  ) : (
+    <StatusChip tone="success">{t("nodes.exec.clean")}</StatusChip>
+  );
+}
+
+export function ExecWatchCard({ node, watch }: { node: Node; watch: ExecWatch }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const admin = usePermissions().has("cluster.admin");
   const trust = useNodeTrust(node, true);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [query, setQuery] = useState("");
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const [approving, setApproving] = useState(false);
   const [allNodes, setAllNodes] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
@@ -43,11 +77,25 @@ export function ExecWatchCard({ node, watch }: { node: Node; watch: Watch }) {
   const unknown = (watch.unknown ?? []).filter((f) => !done.has(f.sha256));
   const total = watch.unknown_total - ((watch.unknown ?? []).length - unknown.length);
   const files = unknown.filter((f) => picked.has(f.sha256));
-  const pick = (hash: string, on: boolean) => {
+  const q = query.trim().toLowerCase();
+  const groups = fileGroups(watch, done).flatMap((g) => {
+    const shown = g.files.filter((f) => f.path.toLowerCase().includes(q) || f.sha256.startsWith(q));
+    return q === "" ? [g] : shown.length > 0 ? [{ ...g, files: shown }] : [];
+  });
+  const pick = (of: UnknownFile[], on: boolean) => {
     const next = new Set(picked);
-    if (on) next.add(hash);
-    else next.delete(hash);
+    for (const f of of) {
+      if (on) next.add(f.sha256);
+      else next.delete(f.sha256);
+    }
     setPicked(next);
+  };
+  const isOpen = (folder: string) =>
+    q !== "" || toggled.has(folder) !== unknown.length <= FEW_FILES;
+  const toggle = (folder: string) => {
+    const next = new Set(toggled);
+    if (!next.delete(folder)) next.add(folder);
+    setToggled(next);
   };
   const reload = () => queryClient.invalidateQueries({ queryKey: trustKey(node.id) });
   // 진단에서 `#exec-watch`로 왔으면 이 구획을 보인다(목록을 읽은 뒤에 — 그 전에는 높이가 바뀐다).
@@ -74,115 +122,79 @@ export function ExecWatchCard({ node, watch }: { node: Node; watch: Watch }) {
                 setApproving(true);
               }}
             >
-              {n("approve", { count: files.length })}
+              {files.length === 0 ? n("approveNone") : n("approve", { count: files.length })}
             </Button>
           )
         }
       >
-        <div className="flex flex-col gap-2 text-[13px]" data-exec-watch={watch.state}>
-          <p className="flex min-w-0 flex-wrap items-center gap-2">
-            <StatusChip
-              tone={
-                watch.state !== "active"
-                  ? watch.state === "unsupported"
-                    ? "neutral"
-                    : "warning"
-                  : total > 0
-                    ? "warning"
-                    : "success"
-              }
-              hint={
-                watch.state !== "active"
-                  ? stateHint(`watch.${watch.state}`)
-                  : total > 0 && stateHint("watch.unknown")
-              }
-            >
-              {watch.state !== "active"
-                ? n(`state.${watch.state}`)
-                : total > 0
-                  ? n("unknown", { count: total })
-                  : n("clean")}
-            </StatusChip>
-            {watch.reason && (
-              <span className="min-w-0 break-words text-muted-foreground">{watch.reason}</span>
-            )}
-          </p>
-          {trust.data && (
-            <p
-              className="flex min-w-0 flex-wrap items-center gap-2"
-              data-exec-log={log?.state ?? ""}
-            >
-              <StatusChip
-                tone={broken ? "danger" : log?.state === "verified" ? "success" : "neutral"}
-              >
-                {n(`log.${log?.state ?? "none"}`)}
-              </StatusChip>
-              <span className="min-w-0 break-keep text-muted-foreground">
-                {log?.reason ?? (log ? n("logHint") : n("logNone"))}
-              </span>
+        <div className="flex flex-col gap-3 text-[13px]" data-exec-watch={watch.state}>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
+            <p className="flex min-w-0 flex-wrap items-center gap-2">
+              <ExecWatchChip watch={watch} total={total} />
+              {watch.reason && (
+                <span className="min-w-0 break-words text-muted-foreground">{watch.reason}</span>
+              )}
             </p>
-          )}
+            {trust.data && (
+              <p
+                className="flex min-w-0 flex-wrap items-center gap-2"
+                data-exec-log={log?.state ?? ""}
+              >
+                <StatusChip
+                  tone={broken ? "danger" : log?.state === "verified" ? "success" : "neutral"}
+                >
+                  {n(`log.${log?.state ?? "none"}`)}
+                </StatusChip>
+                <span className="min-w-0 break-keep text-muted-foreground">
+                  {log?.reason ?? (log ? n("logHint") : n("logNone"))}
+                </span>
+              </p>
+            )}
+          </div>
           {watch.entries >= MANY_ENTRIES && (
             <p role="note" className="break-keep text-warning-fg">
               {n("manyEntries", { count: watch.entries })}
             </p>
           )}
           {unknown.length > 0 && (
-            <div className="overflow-x-auto">
-              <table className="w-full" aria-label={n("unknownTitle")}>
-                <thead>
-                  <tr className="border-b text-left text-xs whitespace-nowrap text-muted-foreground">
-                    {admin && (
-                      <th scope="col" className="w-8 py-1.5">
-                        <Checkbox
-                          aria-label={n("pickAll")}
-                          checked={files.length === unknown.length}
-                          onCheckedChange={(v) =>
-                            setPicked(new Set(v === true ? unknown.map((f) => f.sha256) : []))
-                          }
-                        />
-                      </th>
-                    )}
-                    <th scope="col" className="py-1.5 pr-3 font-medium">
-                      {n("file")}
-                    </th>
-                    <th scope="col" className="py-1.5 pr-3 font-medium">
-                      SHA-256
-                    </th>
-                    <th scope="col" className="py-1.5 font-medium">
-                      {n("firstSeen")}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {unknown.map((f) => (
-                    <tr key={f.sha256} className="border-b align-baseline">
-                      {admin && (
-                        <td className="py-1.5">
-                          <Checkbox
-                            aria-label={n("pick", { path: f.path })}
-                            checked={picked.has(f.sha256)}
-                            onCheckedChange={(v) => pick(f.sha256, v === true)}
-                          />
-                        </td>
-                      )}
-                      <td className="py-1.5 pr-3 font-mono text-xs break-all">{f.path}</td>
-                      <td className="py-1.5 pr-3 font-mono text-xs" title={f.sha256}>
-                        {shortHex(f.sha256)}
-                      </td>
-                      <td className="py-1.5 whitespace-nowrap">
-                        <Stamp time={new Date(f.first_seen)} className="text-[13px]" />
-                      </td>
-                    </tr>
+            <>
+              <ul className="flex list-disc flex-col gap-0.5 pl-5 break-keep">
+                {["own", "build", "strange"].map((k) => (
+                  <li key={k}>{n(`todo.${k}`)}</li>
+                ))}
+              </ul>
+              <div className="relative w-full max-w-sm">
+                <Search
+                  aria-hidden
+                  className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  type="search"
+                  value={query}
+                  aria-label={n("search")}
+                  placeholder={n("search")}
+                  className="pl-8"
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
+              {groups.length === 0 ? (
+                <p className="text-muted-foreground">{n("noMatch")}</p>
+              ) : (
+                <ul aria-label={n("unknownTitle")} className="flex flex-col divide-y border-y">
+                  {groups.map((g) => (
+                    <FolderRow
+                      key={g.folder}
+                      {...g}
+                      open={isOpen(g.folder)}
+                      searching={q !== ""}
+                      picked={picked}
+                      onToggle={() => toggle(g.folder)}
+                      onPick={admin ? pick : undefined}
+                    />
                   ))}
-                </tbody>
-              </table>
-              {total > unknown.length && (
-                <p className="pt-1.5 text-muted-foreground">
-                  {n("more", { count: total - unknown.length })}
-                </p>
+                </ul>
               )}
-            </div>
+            </>
           )}
           {approved.length > 0 && (
             <details>
@@ -259,5 +271,103 @@ export function ExecWatchCard({ node, watch }: { node: Node; watch: Watch }) {
         />
       </Section>
     </div>
+  );
+}
+
+/** 폴더 한 줄: 파일 수와 고르기, 누르면 그 폴더의 파일(경로·처음 본 때·해시) */
+function FolderRow({
+  folder,
+  count,
+  files,
+  open,
+  searching,
+  picked,
+  onToggle,
+  onPick,
+}: {
+  folder: string;
+  count: number;
+  files: UnknownFile[];
+  open: boolean;
+  searching: boolean;
+  picked: ReadonlySet<string>;
+  onToggle(): void;
+  onPick?: (files: UnknownFile[], on: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const n = (key: string, values?: Record<string, unknown>) => t(`nodes.exec.${key}`, values);
+  const chosen = files.filter((f) => picked.has(f.sha256)).length;
+  // 폴더 아래의 이름만(맨 위 묶음은 경로 전체)
+  const base = folder === "/" ? "" : `${folder}/`;
+  return (
+    <li>
+      <div className="flex items-center gap-3 py-1.5">
+        {onPick && (
+          <Checkbox
+            aria-label={n("pickFolder", { folder })}
+            disabled={files.length === 0}
+            checked={
+              files.length > 0 && chosen === files.length ? true : chosen > 0 && "indeterminate"
+            }
+            onCheckedChange={(v) => onPick(files, v === true)}
+          />
+        )}
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ChevronRight
+            aria-hidden
+            className={cn("size-4 shrink-0 text-muted-foreground", open && "rotate-90")}
+          />
+          <span className="min-w-0 truncate font-mono text-[13px] font-medium" title={folder}>
+            {folder}
+          </span>{" "}
+          <span className="ml-auto whitespace-nowrap text-muted-foreground tabular-nums">
+            {n("files", { count: searching ? files.length : count })}
+          </span>
+        </button>
+      </div>
+      {open && (
+        <ul className={cn("flex flex-col pb-2", onPick ? "pl-7" : "pl-6")}>
+          {files.map((f) => (
+            <li
+              key={f.sha256}
+              className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 py-1 sm:flex-nowrap"
+            >
+              <span className="flex min-w-0 flex-1 basis-full items-baseline gap-2 sm:basis-0">
+                {onPick && (
+                  <Checkbox
+                    className="self-center"
+                    aria-label={n("pick", { path: f.path })}
+                    checked={picked.has(f.sha256)}
+                    onCheckedChange={(v) => onPick([f], v === true)}
+                  />
+                )}
+                <span className="min-w-0 font-mono text-xs break-all" title={f.path}>
+                  {f.path.slice(base.length)}
+                </span>
+              </span>
+              <span
+                className="font-mono text-xs whitespace-nowrap text-muted-foreground"
+                title={`SHA-256 ${f.sha256}`}
+              >
+                {shortHex(f.sha256, 6)}
+              </span>
+              <span className="text-xs whitespace-nowrap text-muted-foreground">
+                {n("firstSeen")} <Stamp time={new Date(f.first_seen)} />
+              </span>
+            </li>
+          ))}
+          {!searching && count > files.length && (
+            <li className="py-1 break-keep text-muted-foreground">
+              {n("more", { count: count - files.length })}
+            </li>
+          )}
+        </ul>
+      )}
+    </li>
   );
 }

@@ -377,7 +377,7 @@ fn leader_leaf(
         advisory_findings, audit_chain_findings, audit_retention_findings, audit_write_findings,
         bgp_findings, ceph_fs_findings, dhcp_findings, drift_findings, evpn_findings,
         fc_port_findings, ft_findings, joined_findings, key_provider_findings, lock_host_findings,
-        lockdown_findings, mirror_findings, path_down_findings, realm_findings,
+        lockdown_findings, mirror_findings, os_patch_findings, path_down_findings, realm_findings,
         recovery_check_findings, remote_token_findings, renew_findings, reuse_findings,
         rpo_findings, s3_findings, secrets_locked_findings, share_failed_findings,
         share_full_findings, source_returned, store_findings, suspicion_findings, token_findings,
@@ -419,6 +419,7 @@ fn leader_leaf(
         }
         AlertCondition::PortMirrorFailed => from_bools(mirror_findings(w.cluster, spec, w.nodes)?),
         AlertCondition::RouterBgpDown => from_bools(bgp_findings(w.cluster, spec, w.nodes)?),
+        AlertCondition::OsSecurityUpdates => from_bools(os_patch_findings(spec, w.nodes)),
         AlertCondition::EvpnDown => from_bools(evpn_findings(w.cluster, spec, w.nodes)?),
         AlertCondition::DhcpFailing => from_bools(dhcp_findings(spec, w.nodes)),
         AlertCondition::AuditChainBroken => from_bools(audit_chain_findings(spec, w.nodes)),

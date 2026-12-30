@@ -570,9 +570,12 @@ it("explains why a parent backup cannot be deleted", async () => {
 it("explains how backups are made when there are none", async () => {
   mockLists({ vm: [web], backup: [] });
   renderPage(<BackupsPage />);
-  expect(await screen.findByText("No backups.")).toBeVisible();
+  const empty = (await screen.findByText("No backups.")).closest<HTMLElement>(
+    "[data-slot=empty-state]",
+  )!;
+  expect(empty).toBeVisible();
   expect(screen.queryByRole("table")).toBeNull();
-  expect(screen.getByText(/create a backup schedule/)).toBeVisible();
+  expect(within(empty).getByText(/create a backup schedule/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
 });
 

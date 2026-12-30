@@ -348,7 +348,6 @@ export function NetworksPage() {
       <PageHeader
         id="networks-title"
         nav="/networks"
-        help="networks"
         intro={t("help.networks.intro")}
         actions={
           <>

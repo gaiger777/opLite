@@ -198,6 +198,8 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::FileRestoreToGuest { .. }
         | TaskOp::VmTemplateTools
         | TaskOp::VmGuestAgentUpdate
+        | TaskOp::VmOsPatchCheck { .. }
+        | TaskOp::VmOsPatch { .. }
         | TaskOp::VmFtProtect
         | TaskOp::VmFtDisable
         | TaskOp::VmFtTestFailover
@@ -243,6 +245,9 @@ pub fn container_allows(op: &TaskOp) -> bool {
         | TaskOp::NodeUpdatePrepare { .. }
         | TaskOp::NodePackageInstall { .. }
         | TaskOp::NodeRollbackCheck { .. }
+        | TaskOp::NodeOsPatchCheck
+        | TaskOp::NodeOsPatch { .. }
+        | TaskOp::VmOsPatchMany { .. }
         | TaskOp::NodeRestart { .. }
         | TaskOp::SanPrepare { .. }
         | TaskOp::SanVolumeGroupCreate { .. }

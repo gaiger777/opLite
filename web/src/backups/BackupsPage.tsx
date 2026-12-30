@@ -70,7 +70,6 @@ export function BackupsPage() {
       <PageHeader
         id="backups-title"
         nav="/backups"
-        help="backups"
         intro={t("help.backups.intro")}
         actions={
           <>

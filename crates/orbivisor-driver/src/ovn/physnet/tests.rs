@@ -193,6 +193,7 @@ fn links_are_read_without_details() {
     );
     assert!(!parsed["eth0"].bridge);
     assert!(parse_links(b"", b"\n").unwrap().is_empty());
+    assert!(parse_links(b"[]", b"[{},{}]").unwrap().is_empty());
 }
 
 // ---------------------------------------------------------------------------------------------------------------

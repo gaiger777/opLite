@@ -45,7 +45,7 @@ Ceph 클러스터부터 Orbivisor가 노드에 세우는 길은 [Ceph 자동 구
 ```bash
 sudo apt install nfs-common                          # 노드마다 NFS 클라이언트(mount.nfs)
 orbivisorctl pool create nas --nfs nas.lan:/srv/vm   # IPv6 서버는 --nfs '[fd00::5]:/srv/vm'
-orbivisorctl pool create nas2 --nfs 10.0.0.5:/srv/vm --nfs-options vers=4.2,hard  # mount -o nosuid,nodev,noexec,retry=0 뒤에 붙는다
+orbivisorctl pool create nas2 --nfs 10.0.0.5:/srv/vm --nfs-options hard,timeo=600  # mount -o nosuid,nodev,noexec,retry=0 뒤에 붙는다
 orbivisorctl pool create shared --path /mnt/vm --shared  # Orbivisor 밖에서 마운트한 공유 디렉터리(모든 노드가 같은 파일을 본다)
 orbivisorctl pool set local --shared                 # 디렉터리 풀을 공유로(--no-shared는 노드 로컬로)
 orbivisorctl pool list                               # NAME KIND LOCATION NODES READY(준비된 노드/쓸 수 있는 노드)
@@ -54,8 +54,10 @@ orbivisorctl pool get nas                            # 노드별 준비·용량�
 ```
 
 - **NFS는 Linux 노드에서 root인 orbivisord만** 마운트한다. 내보내기는 orbivisord(root)가 쓸 수 있어야 한다(예: `no_root_squash`).
-  macOS 노드는 NFS 풀을 마운트하지 않고 "nfs pools are not supported on macOS"로 알린다. 옵션을 주지 않으면 커널
-  기본값으로 마운트한다.
+  macOS 노드는 NFS 풀을 마운트하지 않고 "nfs pools are not supported on macOS"로 알린다. 옵션을 주지 않으면 NFS
+  4.1로 마운트하고, 서버가 4.1을 모르면(NFSv3만 하는 서버) 서버와 정한 버전을 쓴다. **`vers=4.2`는 VM 디스크를 두는 풀에 쓰지 않는다**: 4.2의 공간 예약·반납 명령은
+  권한을 내린 QEMU의 사용자로 서버에 가서 거절되고, 게스트가 디스크 쓰기 오류를 본다. 이미 4.2로 마운트된 노드는 재부팅하거나 풀을 다시 마운트한 뒤 바뀐다
+  (`findmnt -t nfs4`의 `vers=`로 본다).
 - **마운트 옵션.** orbivisord는 늘 `nosuid,nodev,noexec,retry=0`을 붙이고 `--nfs-options`를 그 뒤에 붙인다(`retry=0`은
   시간 제한으로 `mount`를 끝낸 뒤 mount.nfs가 계속 다시 시도하지 않게 한다. 다시 시도는 orbivisord가 한다). 마운트의 성격을 바꾸는
   옵션(`bind`, `rbind`, `remount`, `move`, `suid`, `dev`, `exec`, `helper`, `bg`, `x-*`·`X-mount.*`)은 **400**으로 받지 않는다.
@@ -231,7 +233,7 @@ none|zero|discard`)를 정하면 볼륨 지우기 Task가 저장소에서 지우
 
 | 백엔드 | `zero` | `discard` | 보장하지 못하는 것 |
 |---|---|---|---|
-| dir·NFS 파일 | 쓰인 구역만 제자리에서 0으로 덮고 fsync(구멍은 그대로) | `PUNCH_HOLE`로 블록을 파일 시스템에 돌려줌(NFS는 v4.2만, v3는 실패) | CoW 파일 시스템(btrfs·XFS reflink)·저장소 쪽 스냅샷·저널에 남은 사본 |
+| dir·NFS 파일 | 쓰인 구역만 제자리에서 0으로 덮고 fsync(구멍은 그대로) | `PUNCH_HOLE`로 블록을 파일 시스템에 돌려줌(NFS는 v4.2로 마운트한 풀만, 기본인 v4.1과 v3는 실패) | CoW 파일 시스템(btrfs·XFS reflink)·저장소 쪽 스냅샷·저널에 남은 사본 |
 | LVM-thin | LV 전체를 0으로 덮음(덮은 뒤 thin pool 사용량이 90%를 넘으면 쓰기 전에 거절) | `BLKDISCARD`로 블록을 돌려줌(다른 LV가 0으로 읽는지는 thin pool의 zero 설정) | thin 스냅샷이 함께 가진 블록 |
 | 공유 LVM | 이 노드에서 배타로 켜고 LV 전체를 0으로 덮음 | `BLKDISCARD`(LUN이 모르면 실패) | SAN 쪽 스냅샷·복제 |
 | ZFS zvol | `discard`와 같음(CoW라 0을 써도 제자리를 덮지 못하고 볼륨 크기만큼 자리만 차지한다) | `BLKDISCARD`로 블록을 풂 | ZFS 스냅샷, 풀린 블록의 물리 잔존(autotrim에 따름) |

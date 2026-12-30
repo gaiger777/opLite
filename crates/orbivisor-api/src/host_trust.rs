@@ -24,8 +24,8 @@ use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::attest;
 use orbivisor_types::host_trust::{
     ApprovedFile, Challenge, Credential, ExecLogCheck, HostTrustMode, HostTrustSettings, KeyProof,
-    MAX_APPROVED_FILES, MAX_UNKNOWN_FILES, NodeExecWatch, NodeTrust, NodeTrustSpec,
-    NodeTrustStatus, TrustApproval, TrustVerdict, UnknownFile,
+    MAX_APPROVED_FILES, MAX_UNKNOWN_FILES, MAX_UNKNOWN_FOLDERS, NodeExecWatch, NodeTrust,
+    NodeTrustSpec, NodeTrustStatus, TrustApproval, TrustVerdict, UnknownFile,
 };
 use orbivisor_types::node::{EXEC_WATCH, HOST_TRUST, Node, NodeSpec, TPM_IDENTITY};
 use orbivisor_types::resource::Resource;
@@ -611,10 +611,20 @@ pub(crate) fn exec_watch(node: &Node, log: Option<&ExecLogCheck>) -> Option<Node
             unknown.push(f);
         }
     }
+    // 폴더 표도 목록과 같은 쪽의 것: 리더가 노드만큼 찾았으면 리더의 것이다.
+    if let Some(log) =
+        log.filter(|l| !l.folders.is_empty() && l.unknown_total >= watch.unknown_total)
+    {
+        watch.folders = log.folders.clone();
+    }
     watch.unknown_total = (watch.unknown_total)
         .max(log.map_or(0, |l| l.unknown_total))
         .max(unknown.len() as u64);
     watch.unknown = unknown;
+    watch.folders.truncate(MAX_UNKNOWN_FOLDERS);
+    for folder in &mut watch.folders {
+        folder.path = ima::printable(&folder.path);
+    }
     watch.reason = watch.reason.map(|r| ima::printable(&r));
     watch.keys.truncate(64);
     for key in &mut watch.keys {

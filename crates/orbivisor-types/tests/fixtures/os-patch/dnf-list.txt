@@ -1,0 +1,9 @@
+RLSA-2026:113988 Important/Sec. bluez-5.87+2.git8750129efca8-1.el10_3.aarch64
+RLSA-2026:109207 Moderate/Sec.  glib2-2.80.4-22.el10_3.24.aarch64
+RLSA-2026:105695 Critical/Sec.  kernel-6.12.0-264.22.1.el10_3.aarch64
+RLSA-2026:105695 Critical/Sec.  kernel-core-6.12.0-264.22.1.el10_3.aarch64
+RLSA-2026:105695 Critical/Sec.  kernel-modules-6.12.0-264.22.1.el10_3.aarch64
+RLSA-2026:105695 Critical/Sec.  kernel-modules-core-6.12.0-264.22.1.el10_3.aarch64
+RLSA-2026:105695 Critical/Sec.  kernel-modules-extra-6.12.0-264.22.1.el10_3.aarch64
+RLSA-2026:105695 Critical/Sec.  kernel-tools-6.12.0-264.22.1.el10_3.aarch64
+RLSA-2026:105695 Critical/Sec.  kernel-tools-libs-6.12.0-264.22.1.el10_3.aarch64

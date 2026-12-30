@@ -56,11 +56,7 @@ export function NotificationTargetsPage() {
   if (!admin) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader
-          nav="/settings/notifications"
-          help="notificationTargets"
-          intro={t("help.notificationTargets.intro")}
-        />
+        <PageHeader nav="/settings/notifications" intro={t("help.notificationTargets.intro")} />
         <p className="text-sm text-muted-foreground">{t("alerts.targets.adminOnly")}</p>
       </div>
     );
@@ -108,7 +104,6 @@ export function NotificationTargetsPage() {
         <PageHeader
           id="targets-title"
           nav="/settings/notifications"
-          help="notificationTargets"
           intro={t("help.notificationTargets.intro")}
           actions={create}
         />

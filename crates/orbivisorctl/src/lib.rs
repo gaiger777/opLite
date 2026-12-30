@@ -43,6 +43,7 @@ mod migration;
 mod node_group;
 mod numa;
 mod output;
+mod patch;
 mod pdu;
 mod port_mirror;
 mod power;

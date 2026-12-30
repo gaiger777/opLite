@@ -432,6 +432,14 @@ pub struct DiagnoseCheck {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub href: Option<String>,
+    /// 찾은 문제가 생긴 때(유닉스 ms). 여럿이면 가장 이른 것, 기록이 없으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub at: Option<u64>,
+    /// 사건 시각 앞뒤(`window`)의 기록을 봤다. 거짓이면 점검한 때(`checked_at`)의 상태를 봤다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub around_incident: bool,
 }
 
 impl DiagnoseCheck {
@@ -444,7 +452,17 @@ impl DiagnoseCheck {
             params: BTreeMap::new(),
             text: None,
             href: None,
+            at: None,
+            around_incident: matches!(
+                id,
+                CheckId::TaskFailure | CheckId::RecentFailures | CheckId::OtherNodeAlerts
+            ),
         }
+    }
+
+    pub fn at(mut self, at: Option<u64>) -> Self {
+        self.at = at;
+        self
     }
 
     pub fn param(mut self, key: &str, value: impl ToString) -> Self {
@@ -469,8 +487,10 @@ impl DiagnoseCheck {
 pub struct Diagnosis {
     pub target: DiagnoseTarget,
     pub symptom: Symptom,
-    /// 사건 시각(유닉스 ms)
+    /// 사건 시각(유닉스 ms). 대상에 사건이 없으면 `checked_at`과 같다.
     pub at: u64,
+    /// 점검한 때(유닉스 ms). 진단은 물을 때마다 한 번 돌고, 결과를 저장하지 않는다.
+    pub checked_at: u64,
     pub window: DiagnoseWindow,
     /// 이른 것부터
     pub timeline: Vec<TimelineEntry>,

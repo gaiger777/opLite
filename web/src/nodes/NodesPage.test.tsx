@@ -542,8 +542,12 @@ it("hides node changes from operators", async () => {
   renderPage(<NodesPage />, { as: { ...ADMIN, role: "operator" } });
   expect(await screen.findByText("node-a")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Actions for node-a" })).not.toBeInTheDocument();
-  // 바꿀 수 없는 사람에게는 유지보수·제거 안내도 보이지 않는다.
-  expect(screen.queryByText(/orbivisorctl cluster leave/)).not.toBeInTheDocument();
+  // 바꿀 수 없는 사람에게는 유지보수·제거 안내도 보이지 않는다(누구나 읽는 화면 안내는 빼고 — 계획 198).
+  expect(
+    screen
+      .queryAllByText(/orbivisorctl cluster leave/)
+      .filter((e) => !e.closest("[data-page-guide]")),
+  ).toEqual([]);
   expect(screen.queryByRole("button", { name: "Maintenance node-a" })).not.toBeInTheDocument();
 });
 

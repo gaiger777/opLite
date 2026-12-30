@@ -3,6 +3,8 @@
 import { useTranslation } from "react-i18next";
 
 import type { DiagramId } from "@/help/diagramIds";
+import { FlowDiagram } from "@/help/diagrams/Flow";
+import { type FlowId, FLOWS } from "@/help/diagrams/flows";
 
 type Tone = "plain" | "brand" | "ok" | "bad" | "warn" | "muted";
 
@@ -986,7 +988,7 @@ function Ransomware() {
   );
 }
 
-const DIAGRAMS: Record<DiagramId, () => React.ReactNode> = {
+const DIAGRAMS: Record<Exclude<DiagramId, FlowId>, () => React.ReactNode> = {
   haFencing: HaFencing,
   haCheck: HaCheck,
   backupChain: BackupChain,
@@ -1009,6 +1011,9 @@ const DIAGRAMS: Record<DiagramId, () => React.ReactNode> = {
 };
 
 export default function Diagram({ id }: { id: DiagramId }) {
-  const Shown = DIAGRAMS[id];
+  if (id in FLOWS) {
+    return <FlowDiagram id={id as FlowId} />;
+  }
+  const Shown = DIAGRAMS[id as Exclude<DiagramId, FlowId>];
   return <Shown />;
 }

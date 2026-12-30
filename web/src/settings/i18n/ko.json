@@ -497,6 +497,9 @@
       "confirmTitle": "클러스터 업그레이드를 시작할까요?",
       "confirmText": "노드 {{nodes}}대를 차례로 업그레이드합니다(예상 {{eta}}). 진행 중에 일시 중지·중단할 수 있습니다.",
       "newest": "최신",
+      "osPlan": "노드 OS 패치 계획",
+      "osPackages_one": "패키지 {{count, number}}개",
+      "osPackages_other": "패키지 {{count, number}}개",
       "eta": "예상 {{eta}}",
       "canStart": "시작할 수 있음",
       "blocked": "차단됨 — 점검 항목을 확인하세요",
@@ -541,6 +544,7 @@
         "overcommit": "오버커밋 한도 때문에 수용할 노드 없음 — 가장 여유 있는 {{node}}의 잔여 vCPU {{left_vcpus}}/{{vcpus}}개, 메모리 {{left_mib}}/{{total_mib}} MiB(필요: vCPU {{need_vcpus}}개, {{need_mib}} MiB)"
       },
       "state": {
+        "scheduled": "예약됨",
         "running": "진행 중",
         "paused": "일시 중지",
         "blocked": "중지됨(확인 필요)",
@@ -619,7 +623,15 @@
         "state_backup": "최근 24시간 이내에 성공한 클러스터 상태 백업이 없습니다. 업그레이드 전에 백업하세요(설정 › 상태 백업).",
         "bundle_older": "업데이트 파일보다 새 버전을 실행하는 노드가 있습니다. 낮은 버전으로 다운그레이드하지 않습니다.",
         "bundle_same": "모든 노드가 이미 {{to}}입니다.",
-        "bundle_not_ready": "업데이트 파일을 준비하지 못한 노드가 있습니다. 원인을 해결하고 \"다시 준비\"를 누르세요."
+        "bundle_not_ready": "업데이트 파일을 준비하지 못한 노드가 있습니다. 원인을 해결하고 \"다시 준비\"를 누르세요.",
+        "os_patches_unsupported": "dnf나 apt가 없어 OS를 패치할 수 없는 노드가 있습니다.",
+        "os_patches_unchecked": "아직 보안 업데이트를 확인하지 않은 노드가 있습니다. 보안 패치 화면에서 \"지금 확인\"을 누르세요.",
+        "os_patches_source_changed": "패치 원본을 변경한 뒤 아직 다시 확인하지 않은 노드가 있습니다. 잠시 기다리세요.",
+        "os_patches_source": "선택한 패치 파일을 사용할 수 없는 노드가 있습니다. 노드의 OS에 맞는 파일을 선택하세요.",
+        "os_patches_no_advisories": "패치 파일에 보안 공지가 없어(배포판 설치 DVD) 보안 업데이트만 골라 설치할 수 없습니다. 범위를 \"모든 업데이트\"로 변경하세요.",
+        "os_patches_unreachable": "패키지 저장소에 연결할 수 없는 노드가 있습니다. 인터넷이 없는 환경이면 패치 파일을 사용하세요.",
+        "os_patches_failed": "지난 보안 업데이트 확인이 실패한 노드가 있습니다. 오류를 해결하고 다시 확인하세요.",
+        "os_patches_none": "모든 노드에 보안 업데이트가 이미 설치되어 있습니다."
       },
       "checkWith": {
         "upgrade_running": "클러스터 업그레이드 {{name}}이(가) 완료되지 않았습니다.",
@@ -644,7 +656,8 @@
         "result": "결과",
         "by": "사용자",
         "up": "업그레이드",
-        "down": "롤백"
+        "down": "롤백",
+        "os": "OS 패치"
       }
     },
     "bundles": {

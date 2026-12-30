@@ -47,13 +47,7 @@ export function ImagesPage() {
     view,
   );
   const header = (actions: React.ReactNode) => (
-    <PageHeader
-      id="images-title"
-      nav="/images"
-      help="images"
-      intro={t("imageLib.intro")}
-      actions={actions}
-    />
+    <PageHeader id="images-title" nav="/images" intro={t("imageLib.intro")} actions={actions} />
   );
   return (
     <div className="flex flex-col gap-4">

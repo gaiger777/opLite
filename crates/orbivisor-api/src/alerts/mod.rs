@@ -188,6 +188,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_evpn() {
         require_feature(&state.cluster, orbivisor_types::node::EVPN_ZONE)?;
     }
+    // OS 보안 공지 조건(계획 199)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_os_patching() {
+        require_feature(&state.cluster, orbivisor_types::node::OS_PATCHING)?;
+    }
     // USB 조건(계획 187)도 옛 노드가 풀지 못한다.
     if spec.condition.is_usb() {
         require_feature(&state.cluster, orbivisor_types::node::USB_REDIRECT)?;

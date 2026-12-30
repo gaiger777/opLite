@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::os_patch::OsPatchScope;
 use crate::resource::{Kind, Resource, ResourceSpec};
 
 pub type ClusterUpgrade = Resource<ClusterUpgradeSpec, ClusterUpgradeStatus>;
@@ -38,6 +39,10 @@ pub const RESTART_SECS: u64 = 30;
 pub const REBOOT_SECS: u64 = 240;
 /// 예상 시간 어림: 건강 확인·유지보수(초)
 pub const HEALTH_SECS: u64 = 15;
+/// 예상 시간 어림: OS 패치(초)
+pub const OS_PACKAGES_SECS: u64 = 300;
+/// 예약한 시각에 시작하지 못하면 이 동안만 다시 해 본다. 그 뒤로는 시작하지 않는다: 새벽에 잡은 일이 낮에 시작하면 안 된다.
+pub const START_WINDOW_MS: u64 = 30 * 60_000;
 
 /// 꾸러미 단계
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +56,8 @@ pub enum PackageStep {
     Skip,
     /// 올린 업데이트 묶음(`bundle`, 계획 152)의 패키지를 깐다.
     File,
+    /// 노드 OS의 보안 패치(`os_scope`, 계획 199). Orbivisor 자신은 올리지 않는다.
+    Os,
 }
 
 /// 다시 켜기
@@ -118,6 +125,14 @@ pub struct UpgradeOptions {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub accept_loss: bool,
+    /// `packages: os`의 범위
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub os_scope: Option<OsPatchScope>,
+    /// 이때(유닉스 ms)까지 기다렸다가 시작한다(계획 199). 때가 되면 사전 점검을 다시 하고, 막히면 시작하지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub start_at: Option<u64>,
 }
 
 /// 업그레이드: 만들 때 고른 것과 정한 노드 차례
@@ -150,6 +165,18 @@ pub struct ClusterUpgradeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub rollback: Option<RollbackSpec>,
+    /// `packages: os`의 범위. 옛 노드는 이 칸을 거절하므로 모든 노드가 `os-patching`을 알 때만 적는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub os_scope: Option<OsPatchScope>,
+    /// 예약한 시작 시각(유닉스 ms, 계획 199). `os_scope`처럼 모든 노드가 알 때만 적는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub start_at: Option<u64>,
+    /// 예약한 것의 사전 점검을 시작할 때 다시 하므로 `allow_no_quorum_margin`을 기억한다. 예약하지 않은 것에는 적지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub allow_no_quorum_margin: bool,
 }
 
 /// 내려가는 동안 지킬 것(계획 179)
@@ -199,11 +226,18 @@ pub enum UpgradeState {
     Aborting,
     Succeeded,
     Aborted,
+    /// 예약한 시각(`start_at`)을 기다린다(계획 199). 아직 아무 노드도 건드리지 않았다.
+    Scheduled,
 }
 
 impl UpgradeState {
     pub fn is_finished(self) -> bool {
         matches!(self, UpgradeState::Succeeded | UpgradeState::Aborted)
+    }
+
+    /// 노드를 비우고 다시 켜는 중(멈춰 있는 것도). 예약만 한 것은 다른 일을 막지 않는다.
+    pub fn is_active(self) -> bool {
+        !self.is_finished() && self != UpgradeState::Scheduled
     }
 }
 
@@ -356,13 +390,22 @@ pub struct ClusterUpgradeStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub summary: Option<String>,
+    /// 예약한 시각이 되었는데 시작하지 못한 까닭(사전 점검). [`START_WINDOW_MS`] 동안 다시 해 본다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub start_error: Option<String>,
 }
 
 impl ClusterUpgradeStatus {
     /// 만들 때의 상태: 노드 줄을 차례대로, 조율하지 않는 노드는 `skipped`
     pub fn new(spec: &ClusterUpgradeSpec, now: u64, created_by: Option<String>) -> Self {
+        let scheduled = spec.start_at.is_some_and(|at| at > now);
         Self {
-            state: UpgradeState::Running,
+            state: if scheduled {
+                UpgradeState::Scheduled
+            } else {
+                UpgradeState::Running
+            },
             nodes: spec
                 .nodes
                 .iter()
@@ -383,7 +426,7 @@ impl ClusterUpgradeStatus {
                     ..Default::default()
                 })
                 .collect(),
-            started_at: Some(now),
+            started_at: (!scheduled).then_some(now),
             created_by,
             ..Default::default()
         }
@@ -405,6 +448,8 @@ pub struct NodeSeen {
     pub features: Vec<String>,
     /// 노드 업데이트(apt)가 커널 꾸러미를 알렸다.
     pub kernel_update: bool,
+    /// 설치한 OS 패치가 재부팅해야 적용된다(계획 199).
+    pub reboot_required: bool,
 }
 
 /// Task 하나를 본 것
@@ -442,6 +487,8 @@ impl Observation {
 pub enum Action {
     /// 할 일이 없다(Task·노드를 기다림).
     Wait,
+    /// 예약한 시각이 됐다: 사전 점검을 다시 하고 시작한다.
+    Start,
     /// 상태만 바꾼다.
     Update(Box<ClusterUpgradeStatus>),
     /// 노드 유지보수 들어가기·풀기
@@ -466,6 +513,8 @@ pub enum Action {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActResult {
     Done,
+    /// 예약한 것을 시작한다. 다시 세운 계획의 노드 줄
+    Started(Vec<UpgradeNodeStatus>),
     Task(Uuid),
     Tasks(Vec<Uuid>, Vec<String>),
     Failed(String),
@@ -535,9 +584,10 @@ pub fn summary(spec: &ClusterUpgradeSpec, s: &ClusterUpgradeStatus, now: u64) ->
     } else {
         "finished"
     };
-    let (what, verb) = match spec.rollback {
-        Some(_) => ("rollback", "rolled back"),
-        None => ("upgrade", "upgraded"),
+    let (what, verb) = match (&spec.rollback, spec.packages) {
+        (Some(_), _) => ("rollback", "rolled back"),
+        (None, PackageStep::Os) => ("OS patching", "patched"),
+        (None, _) => ("upgrade", "upgraded"),
     };
     format!(
         "cluster {what}{versions} {outcome}: {done} node(s) {verb}, {skipped} skipped, {} VM(s) moved, {minutes} min",
@@ -601,6 +651,22 @@ pub fn next(spec: &ClusterUpgradeSpec, s: &ClusterUpgradeStatus, obs: &Observati
     }
     if matches!(s.state, UpgradeState::Paused | UpgradeState::Blocked) {
         return Action::Wait;
+    }
+    if s.state == UpgradeState::Scheduled {
+        let at = spec.start_at.unwrap_or(now);
+        if now < at {
+            return Action::Wait;
+        }
+        if now < at.saturating_add(START_WINDOW_MS) {
+            return Action::Start;
+        }
+        let mut n = s.clone();
+        let why = s.start_error.as_deref();
+        let why = why.unwrap_or("the cluster was not ready at the scheduled time");
+        n.summary = Some(format!("did not start at the scheduled time: {why}"));
+        n.state = UpgradeState::Aborted;
+        n.finished_at = Some(now);
+        return Action::Finish(Box::new(n));
     }
     let aborting = s.state == UpgradeState::Aborting;
     let Some(i) = current(s) else {
@@ -714,7 +780,11 @@ pub fn next(spec: &ClusterUpgradeSpec, s: &ClusterUpgradeStatus, obs: &Observati
                 }
                 let reboot = match spec.restart {
                     // 묶음에는 커널이 없다(노드가 알린 apt 커널 꾸러미는 이번에 깔지 않았다).
-                    RestartMode::Auto => seen.kernel_update && spec.packages != PackageStep::File,
+                    RestartMode::Auto => match spec.packages {
+                        PackageStep::File => false,
+                        PackageStep::Os => seen.reboot_required,
+                        PackageStep::Apt | PackageStep::Skip => seen.kernel_update,
+                    },
                     RestartMode::Daemon => false,
                     RestartMode::Reboot => true,
                 };
@@ -760,6 +830,13 @@ pub fn next(spec: &ClusterUpgradeSpec, s: &ClusterUpgradeStatus, obs: &Observati
             {
                 problems.push(format!("the node runs {now}, not {want}"));
             }
+            // 재부팅했는데 아직 재부팅이 필요하면 새 커널로 켜지지 못한 것이다. 다음 노드로 번지지 않게 여기서 멈춘다.
+            let unapplied = spec.packages == PackageStep::Os && seen.reboot_required;
+            if unapplied && x.rebooted {
+                problems.push(
+                    "it rebooted but does not run the installed patches (it may have started an older kernel)".into(),
+                );
+            }
             if problems.is_empty() {
                 match x.healthy_since {
                     None => {
@@ -770,6 +847,11 @@ pub fn next(spec: &ClusterUpgradeSpec, s: &ClusterUpgradeStatus, obs: &Observati
                     Some(t) if now.saturating_sub(t) >= HEALTHY_FOR_MS => {
                         let mut n = s.clone();
                         n.nodes[i].version_after = seen.version.clone();
+                        if unapplied {
+                            n.nodes[i]
+                                .warnings
+                                .push("reboot this node to apply the installed patches".into());
+                        }
                         advance(n, i, UpgradeStep::ExitMaintenance, now)
                     }
                     Some(_) => Action::Wait,
@@ -917,6 +999,19 @@ pub fn record(s: &mut ClusterUpgradeStatus, action: &Action, result: ActResult, 
         | Action::Packages { node }
         | Action::Restart { node, .. }
         | Action::MoveBack { node, .. } => *node,
+        Action::Start => {
+            match result {
+                ActResult::Started(nodes) => {
+                    s.nodes = nodes;
+                    s.state = UpgradeState::Running;
+                    s.started_at = Some(now);
+                    s.start_error = None;
+                }
+                ActResult::Failed(e) => s.start_error = Some(e),
+                _ => {}
+            }
+            return;
+        }
         Action::Wait | Action::Update(_) | Action::Finish(_) => return,
     };
     let Some(i) = s.nodes.iter().position(|n| n.node == node) else {
@@ -932,7 +1027,7 @@ pub fn record(s: &mut ClusterUpgradeStatus, action: &Action, result: ActResult, 
         _ => "",
     };
     match result {
-        ActResult::Done => {}
+        ActResult::Done | ActResult::Started(_) => {}
         ActResult::Failed(e) => {
             // 되돌리기 실패는 멈추지 않는다.
             if matches!(action, Action::MoveBack { .. }) {
@@ -1154,6 +1249,7 @@ pub fn node_eta_secs(
     let packages = match packages {
         PackageStep::Apt => PACKAGES_SECS,
         PackageStep::File => FILE_PACKAGES_SECS,
+        PackageStep::Os => OS_PACKAGES_SECS,
         PackageStep::Skip => 0,
     };
     let restart = if reboot { REBOOT_SECS } else { RESTART_SECS };
@@ -1186,6 +1282,9 @@ mod tests {
             to_version: Some("0.2.0".into()),
             bundle: None,
             rollback: None,
+            os_scope: None,
+            start_at: None,
+            allow_no_quorum_margin: false,
         }
     }
 
@@ -1197,6 +1296,7 @@ mod tests {
             version: Some("0.1.0".into()),
             features: vec!["a".into(), "b".into()],
             kernel_update: false,
+            reboot_required: false,
         }
     }
 
@@ -1221,6 +1321,12 @@ mod tests {
         log: Vec<String>,
         /// 이 노드의 꾸러미 Task는 실패한다.
         fail_packages: Option<Uuid>,
+        /// 예약한 것의 사전 점검이 막힌다.
+        refuse_start: Option<String>,
+        /// OS 패치를 깔면 재부팅이 필요해지는 노드
+        needs_reboot: Vec<Uuid>,
+        /// 재부팅해도 옛 커널로 켜진다.
+        old_kernel: bool,
     }
 
     impl World {
@@ -1230,6 +1336,9 @@ mod tests {
                 next_task: 1_000,
                 log: Vec::new(),
                 fail_packages: None,
+                refuse_start: None,
+                needs_reboot: Vec::new(),
+                old_kernel: false,
             }
         }
 
@@ -1247,6 +1356,16 @@ mod tests {
             let action = next(spec, s, &self.obs);
             match &action {
                 Action::Wait => {}
+                Action::Start => {
+                    self.log.push("start".into());
+                    let result = match &self.refuse_start {
+                        Some(e) => ActResult::Failed(e.clone()),
+                        None => {
+                            ActResult::Started(ClusterUpgradeStatus::new(spec, now, None).nodes)
+                        }
+                    };
+                    record(s, &action, result, now);
+                }
                 Action::Update(n) => *s = (**n).clone(),
                 Action::Finish(n) => {
                     *s = (**n).clone();
@@ -1277,6 +1396,9 @@ mod tests {
                         TaskSeen::Succeeded
                     };
                     let t = self.task(state);
+                    if self.needs_reboot.contains(node) {
+                        self.obs.nodes.get_mut(node).unwrap().reboot_required = true;
+                    }
                     record(s, &action, ActResult::Task(t), now);
                 }
                 Action::Restart { node, reboot, .. } => {
@@ -1286,7 +1408,10 @@ mod tests {
                     record(s, &action, ActResult::Task(t), now);
                     let n = self.obs.nodes.get_mut(node).unwrap();
                     n.started_at = Some(now);
-                    n.version = spec.to_version.clone();
+                    if spec.to_version.is_some() {
+                        n.version = spec.to_version.clone();
+                    }
+                    n.reboot_required &= !*reboot || self.old_kernel;
                     if let Some(r) = &spec.rollback {
                         n.features.retain(|f| r.features.contains(f));
                     }
@@ -1319,6 +1444,122 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn os_spec(nodes: &[u128]) -> ClusterUpgradeSpec {
+        ClusterUpgradeSpec {
+            packages: PackageStep::Os,
+            os_scope: Some(OsPatchScope::Security),
+            from_version: None,
+            to_version: None,
+            ..spec(nodes)
+        }
+    }
+
+    fn restarts(w: &World) -> Vec<&str> {
+        let log = w.log.iter().map(String::as_str);
+        log.filter(|l| l.contains(":restart:")).collect()
+    }
+
+    /// OS 패치(계획 199): 재부팅이 필요해진 노드만 재부팅한다.
+    #[test]
+    fn os_patching_reboots_only_the_nodes_that_need_it() {
+        let spec = os_spec(&[1, 2]);
+        let mut s = ClusterUpgradeStatus::new(&spec, 0, None);
+        let mut w = World::new(&[1, 2], 1);
+        w.needs_reboot = vec![id(2)];
+        w.run(&spec, &mut s, 500);
+        assert_eq!(s.state, UpgradeState::Succeeded, "{s:#?}");
+        assert_eq!(restarts(&w), ["2:restart:true", "1:restart:false"]);
+        let text = s.summary.unwrap();
+        assert!(
+            text.starts_with("cluster OS patching finished: 2 node(s) patched"),
+            "{text}"
+        );
+    }
+
+    /// 재부팅했는데 옛 커널로 켜지면 그 노드에서 멈추고 다음 노드를 건드리지 않는다.
+    #[test]
+    fn a_node_that_boots_the_old_kernel_stops_the_patching() {
+        let spec = os_spec(&[1, 2]);
+        let mut s = ClusterUpgradeStatus::new(&spec, 0, None);
+        let mut w = World::new(&[1, 2], 1);
+        w.needs_reboot = vec![id(1), id(2)];
+        w.old_kernel = true;
+        w.run(&spec, &mut s, 1000);
+        assert_eq!(s.state, UpgradeState::Blocked, "{s:#?}");
+        assert_eq!(s.nodes[1].state, NodeState::Failed);
+        assert!(s.nodes[1].error.as_ref().unwrap().contains("older kernel"));
+        assert_eq!(s.nodes[0].state, NodeState::Pending);
+        assert!(!w.log.iter().any(|l| l.starts_with("1:")), "{:?}", w.log);
+    }
+
+    /// 데몬만 다시 켜기로 골랐으면 재부팅하지 않고, 남은 일을 알린다.
+    #[test]
+    fn choosing_not_to_reboot_leaves_a_warning() {
+        let spec = ClusterUpgradeSpec {
+            restart: RestartMode::Daemon,
+            ..os_spec(&[1, 2])
+        };
+        let mut s = ClusterUpgradeStatus::new(&spec, 0, None);
+        let mut w = World::new(&[1, 2], 1);
+        w.needs_reboot = vec![id(2)];
+        w.run(&spec, &mut s, 500);
+        assert_eq!(s.state, UpgradeState::Succeeded, "{s:#?}");
+        assert!(s.nodes[1].warnings[0].starts_with("reboot this node"));
+        assert!(s.nodes[0].warnings.is_empty());
+    }
+
+    /// 예약: 때가 되기 전에는 아무 노드도 건드리지 않고, 때가 되면 사전 점검을 지난 뒤 시작한다.
+    #[test]
+    fn a_scheduled_upgrade_waits_and_then_starts() {
+        let spec = ClusterUpgradeSpec {
+            start_at: Some(100_000),
+            ..os_spec(&[1, 2])
+        };
+        let mut s = ClusterUpgradeStatus::new(&spec, 0, None);
+        assert_eq!(s.state, UpgradeState::Scheduled);
+        assert!(s.started_at.is_none() && !s.state.is_active() && !s.state.is_finished());
+        let mut w = World::new(&[1, 2], 1);
+        w.run(&spec, &mut s, 90);
+        assert_eq!((s.state, w.log.len()), (UpgradeState::Scheduled, 0));
+        // 때가 됐지만 막힌다: 까닭을 적고 다시 해 본다.
+        w.refuse_start = Some("some nodes are offline".into());
+        w.run(&spec, &mut s, 20);
+        assert_eq!(s.state, UpgradeState::Scheduled);
+        assert_eq!(s.start_error.as_deref(), Some("some nodes are offline"));
+        w.refuse_start = None;
+        w.run(&spec, &mut s, 500);
+        assert_eq!(s.state, UpgradeState::Succeeded, "{s:#?}");
+        assert!(s.started_at.unwrap() >= 100_000 && s.start_error.is_none());
+    }
+
+    /// 시작하지 못한 채 30분이 지나면(그동안 클러스터가 꺼져 있었어도) 시작하지 않고 끝낸다.
+    #[test]
+    fn a_missed_schedule_never_starts_late() {
+        let spec = ClusterUpgradeSpec {
+            start_at: Some(100_000),
+            ..os_spec(&[1, 2])
+        };
+        let mut s = ClusterUpgradeStatus::new(&spec, 0, None);
+        let mut w = World::new(&[1, 2], 1);
+        w.obs.now = 100_000 + START_WINDOW_MS;
+        w.run(&spec, &mut s, 5);
+        assert_eq!(s.state, UpgradeState::Aborted);
+        assert!(
+            s.summary
+                .as_ref()
+                .unwrap()
+                .contains("not ready at the scheduled time")
+        );
+        assert!(w.log.is_empty());
+        // 예약을 취소해도 노드를 건드리지 않는다.
+        let mut s = ClusterUpgradeStatus::new(&spec, 0, None);
+        s.abort_requested = true;
+        let mut w = World::new(&[1, 2], 1);
+        w.run(&spec, &mut s, 5);
+        assert_eq!(s.state, UpgradeState::Aborted);
+        assert!(w.log.is_empty(), "{:?}", w.log);
     }
 
     #[test]

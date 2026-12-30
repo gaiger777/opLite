@@ -401,7 +401,6 @@ export function VolumesPage() {
       <PageHeader
         id="volumes-title"
         nav="/volumes"
-        help="volumes"
         intro={t("help.volumes.intro")}
         actions={
           write && (

@@ -306,7 +306,6 @@ export function InventoryPage() {
       <PageHeader
         id="inventory-title"
         nav="/inventory"
-        help="folders"
         description={t("inventory.description")}
         actions={
           canWorkspace && (

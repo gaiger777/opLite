@@ -104,7 +104,7 @@ async fn ask(
         info,
         error: None,
         file,
-        update: None,
+        ..GuestAgentReply::default()
     };
     if node == state.node {
         let Some(source) = &state.guest else {
@@ -128,6 +128,10 @@ async fn ask(
                         ..reply(None, None)
                     })
             }
+            GuestAgentOp::OsPatches => Ok(GuestAgentReply {
+                os_patches: source.os_patches(vm).await,
+                ..reply(None, None)
+            }),
         };
     }
     if state
@@ -422,6 +426,23 @@ fn shown_version(v: Option<&str>) -> String {
     }
 }
 
+/// VM이 도는 노드 `node`가 지난번에 확인한 보안 공지(계획 199). 그 노드에 없으면 None
+pub(crate) async fn guest_patch_report(
+    state: &AppState,
+    vm: uuid::Uuid,
+    node: uuid::Uuid,
+) -> Result<Option<orbivisor_types::os_patch::OsPatchReport>, GuestAgentError> {
+    let reply = Box::pin(ask(
+        state,
+        vm,
+        node,
+        GuestAgentOp::OsPatches,
+        AGENT_UPDATE_CHECK_TIMEOUT,
+    ))
+    .await?;
+    Ok(reply.os_patches)
+}
+
 /// VM이 도는 노드 `node`에 에이전트 업데이트(`dry_run`이면 미리 보기)를 보낸다(계획 140).
 async fn agent_update(
     state: &AppState,
@@ -472,6 +493,8 @@ pub async fn update_guest_tools(
     if !has_channel(&vm) {
         return Err(no_channel(&vm));
     }
+    // 에이전트를 다시 시작하면 하던 패치의 결과를 잃는다.
+    crate::snapshots::check_no_snapshot_task(&state, &vm)?;
     let plan = agent_update(&state, vm.id, node, true)
         .await
         .map_err(|e| agent_error(&vm, e))?;

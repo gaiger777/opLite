@@ -32,7 +32,6 @@ export function CephPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         nav="/ceph"
-        help="ceph"
         intro={t("help.ceph.intro")}
         actions={
           // 설정 전에는 세우기를 열고, 준비된 뒤에는 데몬 차례 재시작(계획 130-3)

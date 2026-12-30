@@ -618,6 +618,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
     r.id = node.id;
     r.status = NodeStatus {
         ovn_pins: Vec::new(),
+        os_patches: None,
         san: None,
         ha_profile: None,
         lease_losses: Vec::new(),

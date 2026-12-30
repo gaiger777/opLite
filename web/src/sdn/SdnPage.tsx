@@ -54,7 +54,6 @@ export function SdnPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         nav="/sdn"
-        help="sdn"
         intro={t("help.sdn.intro")}
         actions={
           // 설정 전에만: 세우기 서랍을 연다

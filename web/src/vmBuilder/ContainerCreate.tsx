@@ -208,6 +208,26 @@ export function ContainerCreate() {
           </Button>
         </div>
       </div>
+      <section
+        aria-labelledby="ct-about"
+        className="flex flex-col gap-3 rounded-lg border bg-surface-1 p-4 text-sm break-keep"
+      >
+        <div className="flex flex-col gap-1">
+          <h2 id="ct-about" className="font-medium">
+            {c("about.title")}
+          </h2>
+          <p>{c("about.what")}</p>
+          <p className="text-muted-foreground">{c("about.manage")}</p>
+        </div>
+        <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-3">
+          {(["use", "vm", "app"] as const).map((k) => (
+            <div key={k} className="flex flex-col gap-1">
+              <dt className="font-medium">{c(`about.${k}Title`)}</dt>
+              <dd className="text-muted-foreground">{c(`about.${k}`)}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
       <fieldset className="flex flex-col gap-1">
         <legend className="mb-1 text-sm font-medium">{c("isolation")}</legend>
         {(["vm", "shared"] as const).map((k) => {
@@ -259,12 +279,7 @@ export function ContainerCreate() {
       <Card>
         <CardContent>
           <fieldset disabled={busy} className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field
-              id="ct-name"
-              label={t("common.name")}
-              error={shown.name}
-              help={t("help.vmForm.name")}
-            >
+            <Field id="ct-name" label={t("common.name")} error={shown.name} help={c("nameHelp")}>
               {(a11y) => (
                 <Input
                   id="ct-name"

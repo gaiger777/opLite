@@ -14,7 +14,7 @@ use orbivisor_types::node::{CLUSTER_UPGRADE, NodeSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
 use orbivisor_types::upgrade::{
     self, ActResult, Action, ClusterUpgrade, ClusterUpgradeSpec, ClusterUpgradeStatus,
-    KEEP_FINISHED, NodeSeen, Observation, TaskSeen,
+    KEEP_FINISHED, NodeSeen, Observation, PackageStep, TaskSeen, VmAction,
 };
 use orbivisor_types::vm::{PowerState, VmSpec};
 use tokio::sync::oneshot;
@@ -123,8 +123,12 @@ async fn step(state: &Arc<AppState>, mut u: ClusterUpgrade) {
             Action::Wait => return,
             Action::Update(s) | Action::Finish(s) => (**s).clone(),
             _ => {
-                let result = Box::pin(act(state, &u.spec, &action)).await;
+                let result = Box::pin(act(state, &u, &action)).await;
                 if let ActResult::Failed(e) = &result {
+                    // 예약한 것은 틱마다 다시 해 본다: 같은 까닭은 한 번만 적는다.
+                    if action == Action::Start && u.status.start_error.as_ref() == Some(e) {
+                        return;
+                    }
                     tracing::warn!(upgrade = %u.name, ?action, error = %e, "cluster upgrade action failed");
                 } else {
                     tracing::info!(upgrade = %u.name, ?action, "cluster upgrade step");
@@ -153,6 +157,10 @@ async fn step(state: &Arc<AppState>, mut u: ClusterUpgrade) {
                 }
                 u.status = next;
                 u.revision = revision;
+                // 시작할 때 계획(spec)이 바뀌었을 수 있다: 다음 틱에 다시 읽는다.
+                if action == Action::Start {
+                    return;
+                }
             }
             None => return,
         }
@@ -242,6 +250,7 @@ fn observe(cluster: &Cluster, u: &ClusterUpgrade) -> Result<Observation, Cluster
                 version: n.status.version.clone(),
                 features: n.status.features.clone(),
                 kernel_update: super::kernel_update(&n),
+                reboot_required: (n.status.os_patches.as_ref()).is_some_and(|r| r.reboot_required),
             };
             (n.id, seen)
         })
@@ -285,6 +294,11 @@ fn open_task(cluster: &Cluster, node: Uuid, op: impl Fn(&TaskOp) -> bool) -> Opt
 
 /// 노드에 꾸러미를 까는 Task
 fn package_op(spec: &ClusterUpgradeSpec) -> TaskOp {
+    if spec.packages == PackageStep::Os {
+        return TaskOp::NodeOsPatch {
+            scope: spec.os_scope.unwrap_or_default(),
+        };
+    }
     match spec.bundle {
         Some(bundle) => TaskOp::NodePackageInstall {
             bundle,
@@ -295,13 +309,66 @@ fn package_op(spec: &ClusterUpgradeSpec) -> TaskOp {
     }
 }
 
-async fn act(state: &AppState, spec: &ClusterUpgradeSpec, action: &Action) -> ActResult {
+/// 예약할 때의 계획 `before`에는 멈춘다고 하지 않았는데 지금의 계획 `after`로는 멈추는 VM. 예약은 새벽에 저절로 시작하므로 그것을 승인한
+/// 사람이 없다.
+fn new_stops(before: &ClusterUpgradeSpec, after: &ClusterUpgradeSpec) -> Vec<Uuid> {
+    let stops = |spec: &ClusterUpgradeSpec, vm: &Uuid| {
+        let action = spec.vm_actions.get(vm);
+        matches!(action, Some(VmAction::Cold | VmAction::Stay))
+    };
+    let vms = after.vm_actions.keys().copied();
+    vms.filter(|vm| stops(after, vm) && !stops(before, vm))
+        .collect()
+}
+
+/// 예약한 시각이 됐다: 지금 상태로 계획을 다시 세우고(그사이 노드·VM이 바뀌었을 수 있다) 막히는 것이 없으면 그 계획으로 시작한다.
+async fn start(state: &AppState, u: &ClusterUpgrade) -> Result<ActResult, crate::error::ApiError> {
+    let info = crate::cluster::cluster_info(state)?;
+    crate::ca_rotation::refuse_during_rotation(&info.spec)?;
+    let (plan, spec) = super::build_plan(state, &super::options_of(&u.spec), Some(u.id))?;
+    if !plan.can_start {
+        return Ok(ActResult::Failed(super::blocked_by(&plan)));
+    }
+    let name = |vm: Uuid| {
+        let now = state.cluster.get::<VmSpec>(vm).ok().flatten();
+        now.map_or_else(|| vm.to_string(), |v| v.name)
+    };
+    let new: Vec<String> = new_stops(&u.spec, &spec).into_iter().map(name).collect();
+    if !new.is_empty() {
+        return Ok(ActResult::Failed(format!(
+            "not started: since it was scheduled, these VMs can no longer be moved without stopping: {}. Review the plan and start it again",
+            new.join(", ")
+        )));
+    }
+    let spec = ClusterUpgradeSpec {
+        start_at: u.spec.start_at,
+        allow_no_quorum_margin: u.spec.allow_no_quorum_margin,
+        ..spec
+    };
+    if spec != u.spec {
+        let labels = u.labels.clone();
+        (state.cluster)
+            .update_spec(u.id, Some(u.revision), labels, &spec)
+            .await?;
+    }
+    let now = orbivisor_types::task::now_ms();
+    Ok(ActResult::Started(
+        ClusterUpgradeStatus::new(&spec, now, None).nodes,
+    ))
+}
+
+async fn act(state: &AppState, u: &ClusterUpgrade, action: &Action) -> ActResult {
     let cluster = &state.cluster;
+    let spec = &u.spec;
     let task = |r: Result<Task, crate::error::ApiError>| match r {
         Ok(t) => ActResult::Task(t.id),
         Err(e) => ActResult::Failed(e.message),
     };
     match action {
+        Action::Start => match start(state, u).await {
+            Ok(r) => r,
+            Err(e) => ActResult::Failed(e.message),
+        },
         Action::Maintenance { node, on } => {
             match crate::drain::set_maintenance_to(state, *node, *on).await {
                 Ok(()) => ActResult::Done,
@@ -382,6 +449,46 @@ async fn prune(cluster: &Cluster, upgrades: &[ClusterUpgrade]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_os_step_makes_a_patch_task_with_its_scope() {
+        let spec = |scope: serde_json::Value| {
+            serde_json::from_value::<ClusterUpgradeSpec>(serde_json::json!({
+                "packages": "os", "restart": "auto", "nodes": [], "os_scope": scope
+            }))
+            .unwrap()
+        };
+        let op = |scope| TaskOp::NodeOsPatch { scope };
+        assert_eq!(
+            package_op(&spec("all".into())),
+            op(orbivisor_types::os_patch::OsPatchScope::All)
+        );
+        assert_eq!(
+            package_op(&spec(serde_json::Value::Null)),
+            op(orbivisor_types::os_patch::OsPatchScope::Security)
+        );
+    }
+
+    /// 예약한 업그레이드는 예약할 때 보지 못한 멈추는 VM이 생기면 시작하지 않는다.
+    #[test]
+    fn a_scheduled_start_knows_which_stops_are_new() {
+        let spec = |actions: serde_json::Value| {
+            serde_json::from_value::<ClusterUpgradeSpec>(serde_json::json!({
+                "packages": "os", "restart": "auto", "nodes": [], "vm_actions": actions
+            }))
+            .unwrap()
+        };
+        let [a, b, c] = [1, 2, 3].map(Uuid::from_u128);
+        let action = |a: VmAction| serde_json::to_value(a).unwrap();
+        let before = spec(serde_json::json!({ (a.to_string()): action(VmAction::Cold) }));
+        let after = spec(serde_json::json!({
+            (a.to_string()): action(VmAction::Stay),
+            (b.to_string()): action(VmAction::Cold),
+            (c.to_string()): action(VmAction::Stay),
+        }));
+        assert_eq!(new_stops(&before, &after), [b, c]);
+        assert!(new_stops(&after, &before).is_empty());
+    }
 
     /// 롤백에서 고른 것이 설치 Task까지 간다. 보통 업그레이드의 Task는 내려 깔지 못한다.
     #[test]

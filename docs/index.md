@@ -268,6 +268,8 @@
 - [계획 193: SAML 로그인과 SCIM 프로비저닝](superpowers/specs/2026-12-30-plan193-saml-scim-design.md) — [접근과 보안](guide/access.md#ssosaml과-프로비저닝scim-계획-193-기능-saml-scim)
 - [계획 194: CephFS와 VM 공유 폴더](superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md) — [1부](superpowers/plans/2026-12-30-plan194-cephfs-1.md), [2부](superpowers/plans/2026-12-30-plan194-shares-2.md), [CephFS](guide/storage.md#cephfs계획-194-기능-ceph-fs), [공유 폴더](guide/storage.md#vm-공유-폴더계획-194-기능-shared-folders)
 - [계획 197: 위트니스만 가진 기록이 있을 때 리더 자리 잇기](superpowers/specs/2026-12-30-plan197-witness-handover-design.md) — [고가용성](guide/ha.md)
+- [계획 198: 화면에서 배우기 — 모든 메뉴의 그림과 설명, 학습 경로](superpowers/specs/2026-12-30-plan198-learn-by-screen-design.md) — [웹 화면](guide/web-ui.md#메뉴-지도-계획-116)
+- [계획 199: 보안 패치 — 호스트 OS와 게스트 OS, 폐쇄망](superpowers/specs/2026-12-30-plan199-os-patching-design.md) — [패치와 업그레이드](guide/patching.md#os-보안-패치호스트와-게스트-계획-199-기능-os-patching)
 - 계획 177: 무중단 이중화(FT, QEMU COLO) — [설계](superpowers/specs/2026-12-27-plan177-ft-design.md), [1부](superpowers/plans/2026-12-27-plan177-ft-1.md), [2부](superpowers/plans/2026-12-27-plan177-ft-2.md), [무중단 이중화](guide/ft.md)
 - [계획 171 검토: 구성원이 넘기는 쓰기를 종류별로 제한하기(구현하지 않음)](superpowers/specs/2026-12-26-plan171-member-writes-review.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

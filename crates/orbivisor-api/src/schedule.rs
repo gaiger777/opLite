@@ -225,6 +225,51 @@ fn plan(
     })
 }
 
+/// 스냅샷을 지울 때(Unix 초). 패치가 끝난 스냅샷(계획 199)에 적는다.
+pub(crate) const DELETE_AFTER_LABEL: &str = "orbivisor.io/delete-after";
+/// 지우지 못한 스냅샷을 다시 지워 보기까지
+const EXPIRED_RETRY_SECS: u64 = 3600;
+
+/// 스냅샷 `id`를 `secs`초 뒤에 지우게 적는다.
+pub(crate) async fn delete_later(cluster: &Cluster, id: Uuid, secs: u64) -> Result<(), String> {
+    loop {
+        let snapshot = cluster.get::<SnapshotSpec>(id).map_err(|e| e.to_string())?;
+        let Some(s) = snapshot else { return Ok(()) };
+        let mut labels = s.labels.clone();
+        labels.insert(DELETE_AFTER_LABEL.into(), (now_secs() + secs).to_string());
+        match cluster
+            .update_spec(id, Some(s.revision), labels, &s.spec)
+            .await
+        {
+            Ok(_) => return Ok(()),
+            Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+/// 지울 때가 지난 스냅샷 가운데 VM마다 하나(지우는 Task가 이미 있으면 건너뛴다)
+fn expired<'a>(snapshots: &'a [Snapshot], tasks: &[Task], now: u64) -> Vec<&'a Snapshot> {
+    let due = |s: &&Snapshot| {
+        let at = s
+            .labels
+            .get(DELETE_AFTER_LABEL)
+            .and_then(|v| v.parse().ok());
+        at.is_some_and(|at: u64| at <= now) && s.status.phase == SnapshotPhase::Ready
+    };
+    let deleting = |vm: Uuid| {
+        tasks.iter().any(|t| {
+            t.spec.target == vm
+                && !t.status.state.is_finished()
+                && matches!(t.spec.op, TaskOp::SnapshotDelete { .. })
+        })
+    };
+    let mut seen = std::collections::HashSet::new();
+    (snapshots.iter().filter(due))
+        .filter(|s| !deleting(s.spec.vm) && seen.insert(s.spec.vm))
+        .collect()
+}
+
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -261,6 +306,29 @@ async fn tick(
     };
     attempts.retain(|id, _| vms.iter().any(|vm| vm.id == *id));
     let now = now_secs();
+    for s in expired(&snapshots, &tasks, now) {
+        let Some(vm) = vms.iter().find(|vm| vm.id == s.spec.vm) else {
+            continue;
+        };
+        let tried = attempts.entry(vm.id).or_default();
+        let lately = |(id, at)| id == s.id && now < at + EXPIRED_RETRY_SECS;
+        if tried.delete.is_some_and(lately)
+            || vm.status.fleet_held()
+            || check_node(state, vm).is_err()
+        {
+            continue;
+        }
+        tried.delete = Some((s.id, now));
+        // 예약 스냅샷이 아니므로 실패를 VM의 예약 오류로 적지 않는다.
+        match start_delete(state, vm, &s.id.to_string(), false).await {
+            Ok(task) => {
+                tracing::info!(vm = %vm.name, snapshot = %s.spec.name, task = %task.id, "deleting a snapshot whose time is up");
+            }
+            Err(e) => {
+                tracing::debug!(vm = %vm.name, snapshot = %s.spec.name, error = %e.message, "cannot delete a snapshot yet");
+            }
+        }
+    }
     // 계획 90: 다른 클러스터와 주고받는 중인 VM은 건너뛴다(다음 회차에 다시 본다).
     for vm in vms
         .iter()
@@ -502,6 +570,38 @@ mod tests {
             consistency: None,
         };
         s
+    }
+
+    /// 패치 전의 스냅샷(계획 199): 때가 지난 것만, VM마다 하나씩, 이미 지우는 중이면 두지 않는다.
+    #[test]
+    fn a_snapshot_is_deleted_when_its_time_is_up() {
+        let vm = vm(ScheduleEvery::Daily, 1, false);
+        let until = |name: &str, at: Option<&str>| {
+            let mut s = snap(&vm, name, false, Some(NOW - 9));
+            if let Some(at) = at {
+                s.labels.insert(DELETE_AFTER_LABEL.into(), at.into());
+            }
+            s
+        };
+        let (past, later) = (NOW.to_string(), (NOW + 1).to_string());
+        let all = [
+            until("mine", None),
+            until("broken", Some("soon")),
+            until("later", Some(&later)),
+            until("a", Some(&past)),
+            until("b", Some(&past)),
+        ];
+        let names = |tasks: &[Task]| -> Vec<String> {
+            let due = expired(&all, tasks, NOW);
+            due.iter().map(|s| s.spec.name.clone()).collect()
+        };
+        assert_eq!(names(&[]), ["a"]);
+        let op = TaskOp::SnapshotDelete {
+            snapshot: all[3].id,
+            scheduled: false,
+        };
+        assert!(names(&[task(op.clone(), vm.id, TaskState::Running)]).is_empty());
+        assert_eq!(names(&[task(op, vm.id, TaskState::Failed)]), ["a"]);
     }
 
     fn task(op: TaskOp, target: Uuid, state: TaskState) -> Task {

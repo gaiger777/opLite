@@ -2685,7 +2685,7 @@ orbivisorctl state-backup set --store offsite --at 02:30 --keep 14   # 백업 �
 orbivisorctl state-backup key        # 봉인 키를 만들거나 돌린다 — 복구 키를 한 번만 찍는다. 클러스터 밖에 둔다
 orbivisorctl state-backup run        # 지금 백업(Task를 기다린다)
 orbivisorctl state-backup list       # 저장소의 파일(로그 위치가 큰 것부터): 시각·크기·로그 위치·판
-orbivisorctl state-backup download 20261222T023000Z.osb -o /safe/place/   # 암호화된 그대로(0600)
+orbivisorctl state-backup download 20261222T023000Z.osb -O /safe/place/20261222T023000Z.osb   # 암호화된 그대로(0600)
 orbivisorctl state-backup get        # 설정과 지난 결과(키는 지문만)
 ```
 

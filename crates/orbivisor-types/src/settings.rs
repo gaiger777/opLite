@@ -197,6 +197,11 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub storage_balance: Option<crate::storage_balance::StorageBalanceSettings>,
+    /// 노드 OS 패치의 원본(계획 199). 없으면 노드의 저장소이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `os-patching`이 모두
+    /// 있을 때만 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub os_patches: Option<crate::os_patch::OsPatchSettings>,
 }
 
 /// 감사 기록 설정(계획 151)
@@ -1128,6 +1133,7 @@ mod tests {
             wire_encryption: None,
             memory_reclaim: None,
             storage_balance: None,
+            os_patches: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),

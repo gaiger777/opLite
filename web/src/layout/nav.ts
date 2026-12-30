@@ -10,6 +10,8 @@ import type { GroupId } from "@/components/icons";
  */
 export interface NavPage {
   to: string;
+  /** 그 화면의 도움말 주제(`helpInfo.<help>.page` — ⓘ·화면 안내·학습 경로의 글과 그림). 새 화면은 설명 없이 넣을 수 없다. */
+  help: string;
   key: string;
   kind?: Kind;
   admin?: boolean;
@@ -97,12 +99,13 @@ export const GROUPS: NavGroup[] = [
         // 연다(홈 판이 안 보이는 사용자 — 리뷰 1 웹 작음 9).
         ...one("dashboard", "nav.item.dashboard", {
           to: "/",
+          help: "home",
           key: "nav.area.home",
           keywords: "nav.clusterMapKeywords",
         }),
       },
       {
-        ...one("alerts", "nav.item.alerts", { to: "/alerts", key: "nav.alerts" }),
+        ...one("alerts", "nav.item.alerts", { to: "/alerts", help: "alerts", key: "nav.alerts" }),
         badge: "alerts",
       },
       // 활동(계획 110-8, 설계 D5): 작업·설정 변경·감사를 한 시간줄(`/activity`)로, 원래 기록 넷은 같은 항목의 화면 탭으로.
@@ -111,19 +114,26 @@ export const GROUPS: NavGroup[] = [
         id: "activity",
         key: "nav.item.activity",
         pages: [
-          { to: "/activity", key: "nav.activityAll" },
-          { to: "/tasks", key: "nav.item.tasks", keywords: "nav.tasksKeywords" },
-          { to: "/history", key: "nav.history", keywords: "nav.historyKeywords" },
+          { to: "/activity", help: "activity", key: "nav.activityAll" },
+          { to: "/tasks", help: "tasks", key: "nav.item.tasks", keywords: "nav.tasksKeywords" },
+          { to: "/history", help: "history", key: "nav.history", keywords: "nav.historyKeywords" },
           {
             to: "/apply-sets",
+            help: "applySets",
             key: "nav.applySets",
             kind: "apply-set",
             keywords: "nav.applySetsKeywords",
           },
-          { to: "/audit", key: "nav.audit", audit: true },
+          { to: "/audit", help: "audit", key: "nav.audit", audit: true },
         ],
         badge: "failedTasks",
       },
+      // 학습 경로(계획 198): 메뉴 화면의 그림과 설명을 배우는 차례로
+      one("learn", "nav.item.learn", {
+        to: "/learn",
+        help: "learn",
+        keywords: "nav.learnKeywords",
+      }),
     ],
   },
   {
@@ -136,20 +146,25 @@ export const GROUPS: NavGroup[] = [
       {
         ...one("folders", "nav.item.folders", {
           to: "/inventory",
+          help: "folders",
           folders: true,
           keywords: "nav.foldersKeywords",
         }),
         badge: "folders",
       },
       {
-        ...one("vms", "nav.menu.vms", { to: "/vms", key: "nav.item.vms" }),
+        ...one("vms", "nav.menu.vms", { to: "/vms", help: "vms", key: "nav.item.vms" }),
         folder: { to: "/inventory?kind=vm", key: "nav.vmFolders" },
       },
-      one("templates", "nav.templates", { to: "/templates" }),
+      one("templates", "nav.templates", { to: "/templates", help: "templates" }),
       // 사용량(계획 87-5 — 설계 §10.1): VM마다의 기간 합·CSV. 폴더 사용자도 자기 폴더 몫을 본다(서버가 그때 폴더의
       // `system.read`로 거른다). 모든 노드가 계량을 알 때만 메뉴에 있다.
       {
-        ...one("usage", "nav.item.usage", { to: "/usage", keywords: "nav.usageKeywords" }),
+        ...one("usage", "nav.item.usage", {
+          to: "/usage",
+          help: "usage",
+          keywords: "nav.usageKeywords",
+        }),
         feature: "metering",
       },
       // 쿠버네티스(계획 88-10 — 설계 §12): 레이블 `k8s.orbivisor.io/cluster`로 묶은 읽기 전용 보기. 그 레이블을 단 VM이 있을
@@ -157,6 +172,7 @@ export const GROUPS: NavGroup[] = [
       {
         ...one("kubernetes", "nav.item.kubernetes", {
           to: "/kubernetes",
+          help: "kubernetes",
           keywords: "nav.kubernetesKeywords",
         }),
         vmLabel: "k8s.orbivisor.io/cluster",
@@ -165,6 +181,7 @@ export const GROUPS: NavGroup[] = [
       {
         ...one("media", "nav.menu.media", {
           to: "/images",
+          help: "images",
           key: "nav.item.images",
           keywords: "nav.imagesKeywords",
         }),
@@ -177,21 +194,36 @@ export const GROUPS: NavGroup[] = [
         id: "migrate",
         key: "nav.menu.migrate",
         pages: [
-          { to: "/migrations", key: "nav.menu.migrate", keywords: "nav.migrationsKeywords" },
+          {
+            to: "/migrations",
+            help: "migrations",
+            key: "nav.menu.migrate",
+            keywords: "nav.migrationsKeywords",
+          },
           {
             to: "/migrations/sources",
+            help: "vmwareSources",
             key: "nav.migrationSources",
             kind: "vmware-source",
             keywords: "nav.vmwareSourcesKeywords",
           },
-          { to: "/vm-exports", key: "nav.vmExports", keywords: "nav.vmExportsKeywords" },
+          {
+            to: "/vm-exports",
+            help: "vmExports",
+            key: "nav.vmExports",
+            keywords: "nav.vmExportsKeywords",
+          },
         ],
         match: ["/vmware-migrations", "/imports"],
       },
       // VM 만들기는 메뉴 항목이 아니다(계획 80 — 위 "+ 만들기"·VM 목록 단추·⌘K). 주소의 권한·이동 경로만 이 표가 맡고,
       // 사이드바는 "가상 머신"을 지금 항목으로 보인다. 옛 `/vms/-new/builder`(지금은 넘김)도 이 항목이다(가장 긴 접두사).
       {
-        ...one("create", "nav.item.createVm", { to: "/vms/-new", anywhere: "vm.create" }),
+        ...one("create", "nav.item.createVm", {
+          to: "/vms/-new",
+          help: "vms",
+          anywhere: "vm.create",
+        }),
         leaf: true,
         hidden: true,
         parent: "vms",
@@ -208,18 +240,27 @@ export const GROUPS: NavGroup[] = [
         key: "nav.menu.hosts",
         pages: [
           // 클러스터 멤버(역할·펜싱 장치·클러스터 주소)·조인 토큰·과반 그림은 노드 목록에 있다(계획 85-4 — 옛 `/cluster`는 넘기기)
-          { to: "/nodes", key: "nav.nodes", nodes: true },
+          { to: "/nodes", help: "nodes", key: "nav.nodes", nodes: true },
           // 용량 계획(계획 81 — 예측·HA 대비·시뮬레이션): 사이드바 새 항목 없이 이 항목의 화면 탭(메뉴 높이 — 계획 80)
           {
             to: "/capacity-planning",
+            help: "capacityPlan",
             key: "nav.capacityPlanning",
             kind: "node",
             keywords: "nav.capacityPlanningKeywords",
           },
           // GPU 개요·노드 그룹(계획 94-8a — 설계 §10.5 "인프라 영역 새 탭"): 메뉴 항목을 늘리지 않고 이 항목의 탭
-          { to: "/gpu", key: "nav.gpu", kind: "node", keywords: "nav.gpuKeywords", present: "gpu" },
+          {
+            to: "/gpu",
+            help: "gpu",
+            key: "nav.gpu",
+            kind: "node",
+            keywords: "nav.gpuKeywords",
+            present: "gpu",
+          },
           {
             to: "/node-groups",
+            help: "nodeGroups",
             key: "nav.nodeGroups",
             nodes: true,
             keywords: "nav.nodeGroupsKeywords",
@@ -230,16 +271,17 @@ export const GROUPS: NavGroup[] = [
         id: "storage",
         key: "nav.menu.storage",
         pages: [
-          { to: "/storage-pools", key: "nav.pools" },
-          { to: "/volumes", key: "nav.item.volumes" },
+          { to: "/storage-pools", help: "pools", key: "nav.pools" },
+          { to: "/volumes", help: "volumes", key: "nav.item.volumes" },
           // 여러 VM이 함께 쓰는 폴더(계획 194)
           {
             to: "/shares",
+            help: "shares",
             key: "nav.sharedFolders",
             kind: "shared-folder",
             keywords: "nav.sharedFoldersKeywords",
           },
-          { to: "/ceph", key: "nav.ceph", kind: "ceph" },
+          { to: "/ceph", help: "ceph", key: "nav.ceph", kind: "ceph" },
         ],
         folder: { to: "/inventory?kind=storage", key: "nav.storageFolders" },
       },
@@ -248,24 +290,35 @@ export const GROUPS: NavGroup[] = [
         key: "nav.menu.network",
         pages: [
           // 탭 차례(계획 85 진단 §3.5): 구성도는 자주 보므로 둘째, SDN 상태(설정·상태 화면)는 드물게 보므로 끝
-          { to: "/networks", key: "nav.networks" },
+          { to: "/networks", help: "networks", key: "nav.networks" },
           // 2.5D 토폴로지(계획 67)
-          { to: "/networks/topology", key: "nav.topology", keywords: "nav.topologyKeywords" },
+          {
+            to: "/networks/topology",
+            help: "topology",
+            key: "nav.topology",
+            keywords: "nav.topologyKeywords",
+          },
           // 라우터·유동 IP·부하 분산은 SDN 네트워크가 없어도 늘 탭에 — 빈 화면이 SDN을 켜는 길을 알린다
-          { to: "/routers", key: "nav.routers" },
-          { to: "/floating-ips", key: "nav.floatingIps", keywords: "nav.floatingIpsKeywords" },
-          { to: "/load-balancers", key: "nav.loadBalancers" },
+          { to: "/routers", help: "routers", key: "nav.routers" },
+          {
+            to: "/floating-ips",
+            help: "fip",
+            key: "nav.floatingIps",
+            keywords: "nav.floatingIpsKeywords",
+          },
+          { to: "/load-balancers", help: "lb", key: "nav.loadBalancers" },
           // 부하 분산기에 붙일 올린 인증서(계획 178-3)
-          { to: "/tls-certificates", key: "nav.tlsCertificates" },
+          { to: "/tls-certificates", help: "tlsCerts", key: "nav.tlsCertificates" },
           // 포트 미러링(계획 183)
           {
             to: "/port-mirrors",
+            help: "mirrors",
             key: "nav.portMirrors",
             kind: "port-mirror",
             keywords: "nav.portMirrorsKeywords",
           },
           // SDN(OVN) 설정·상태(계획 65)
-          { to: "/sdn", key: "nav.sdn", kind: "sdn" },
+          { to: "/sdn", help: "sdn", key: "nav.sdn", kind: "sdn" },
         ],
         folder: { to: "/inventory?kind=network", key: "nav.networkFolders" },
       },
@@ -273,6 +326,7 @@ export const GROUPS: NavGroup[] = [
       {
         ...one("securityGroups", "nav.menu.firewall", {
           to: "/security-groups",
+          help: "securityGroups",
           key: "nav.item.securityGroups",
           kind: "security-group",
           keywords: "nav.firewallKeywords",
@@ -283,12 +337,17 @@ export const GROUPS: NavGroup[] = [
         id: "availability",
         key: "nav.menu.availability",
         pages: [
-          { to: "/ha-groups", key: "nav.item.haGroups", kind: "ha-group" },
-          { to: "/ha-checks", key: "nav.item.haChecks", kind: "ha-check" },
-          { to: "/placement-rules", key: "nav.placementRules", kind: "placement-rule" },
-          { to: "/placement", key: "nav.placement", kind: "placement-rule" },
+          { to: "/ha-groups", help: "haGroups", key: "nav.item.haGroups", kind: "ha-group" },
+          { to: "/ha-checks", help: "haChecks", key: "nav.item.haChecks", kind: "ha-check" },
+          {
+            to: "/placement-rules",
+            help: "placementRules",
+            key: "nav.placementRules",
+            kind: "placement-rule",
+          },
+          { to: "/placement", help: "placement", key: "nav.placement", kind: "placement-rule" },
           // 장애 미리보기(계획 117) — 경우·노드·바꿔 보기는 화면 안의 칸이다
-          { to: "/ha-preview", key: "nav.haPreview" },
+          { to: "/ha-preview", help: "haPreview", key: "nav.haPreview" },
         ],
       },
     ],
@@ -302,16 +361,22 @@ export const GROUPS: NavGroup[] = [
         id: "backups",
         key: "nav.menu.backups",
         pages: [
-          { to: "/backups", key: "nav.backups" },
+          { to: "/backups", help: "backups", key: "nav.backups" },
           {
             to: "/backup-jobs",
+            help: "backupJobs",
             key: "nav.item.backupJobs",
             kind: "backup-job",
             // 예전 이름 "백업 작업"으로도 찾는다
             keywords: "nav.backupJobs",
           },
           // 백업 저장소(계획 68 — 중복 제거·암호화·S3)
-          { to: "/backup-stores", key: "nav.backupStores", kind: "backup-store" },
+          {
+            to: "/backup-stores",
+            help: "backupStores",
+            key: "nav.backupStores",
+            kind: "backup-store",
+          },
         ],
       },
       // 원격 클러스터의 상태·복제, DR 복구 계획·실행(계획 76). 실행 화면(`/dr-runs/<id>`)도 이 항목이다. 주소·토큰 관리는
@@ -320,11 +385,17 @@ export const GROUPS: NavGroup[] = [
         id: "replication",
         key: "nav.menu.replication",
         pages: [
-          { to: "/remotes", key: "nav.replication", kind: "remote" },
-          { to: "/dr-plans", key: "nav.item.dr", kind: "recovery-plan" },
+          { to: "/remotes", help: "remotes", key: "nav.replication", kind: "remote" },
+          { to: "/dr-plans", help: "dr", key: "nav.item.dr", kind: "recovery-plan" },
         ],
         match: ["/dr-runs"],
       },
+      // 노드와 게스트 OS의 보안 업데이트(계획 199). VM은 볼 수 있는 것만 보이므로 누구나 연다.
+      one("patches", "nav.patches", {
+        to: "/patches",
+        help: "patches",
+        keywords: "nav.patchesKeywords",
+      }),
     ],
   },
   {
@@ -339,10 +410,16 @@ export const GROUPS: NavGroup[] = [
         id: "fleet",
         key: "nav.menu.fleet",
         pages: [
-          { to: "/fleet", key: "nav.fleetOverview", kind: "remote", keywords: "nav.fleetKeywords" },
-          { to: "/fleet/search", key: "nav.fleetSearch", kind: "remote" },
-          { to: "/fleet/moves", key: "nav.fleetMoves", kind: "remote" },
-          { to: "/fleet/connections", key: "nav.fleetConnections", admin: true },
+          {
+            to: "/fleet",
+            help: "fleet",
+            key: "nav.fleetOverview",
+            kind: "remote",
+            keywords: "nav.fleetKeywords",
+          },
+          { to: "/fleet/search", help: "fleetSearch", key: "nav.fleetSearch", kind: "remote" },
+          { to: "/fleet/moves", help: "fleetMoves", key: "nav.fleetMoves", kind: "remote" },
+          { to: "/fleet/connections", help: "remotes", key: "nav.fleetConnections", admin: true },
         ],
       },
       {
@@ -350,29 +427,61 @@ export const GROUPS: NavGroup[] = [
         key: "nav.menu.settings",
         toc: true,
         pages: [
-          { to: "/settings", key: "nav.item.general", kind: "settings" },
+          { to: "/settings", help: "settings", key: "nav.item.general", kind: "settings" },
           // 설정의 장(계획 110-9 — 긴 일반 화면을 주제별로): 고가용성·자원·CPU
           // 업데이트 채널·클러스터 업그레이드(계획 118)
-          { to: "/settings/updates", key: "nav.settingsUpdates", kind: "settings" },
-          { to: "/settings/ha", key: "nav.settingsHa", kind: "settings" },
+          {
+            to: "/settings/updates",
+            help: "settingsUpdates",
+            key: "nav.settingsUpdates",
+            kind: "settings",
+          },
+          { to: "/settings/ha", help: "settingsHa", key: "nav.settingsHa", kind: "settings" },
           // 클러스터 상태 백업(계획 143-2c): admin만(`cluster.admin`)
-          { to: "/settings/state-backup", key: "nav.settingsStateBackup", admin: true },
-          { to: "/settings/resources", key: "nav.settingsResources", kind: "settings" },
+          {
+            to: "/settings/state-backup",
+            help: "settingsStateBackup",
+            key: "nav.settingsStateBackup",
+            admin: true,
+          },
+          {
+            to: "/settings/resources",
+            help: "settingsResources",
+            key: "nav.settingsResources",
+            kind: "settings",
+          },
           // 라이선스(계획 119): 사이드바에 따로 두지 않고 설정 안에서만(중복 정리)
-          { to: "/settings/license", key: "nav.subscription", kind: "settings" },
-          { to: "/settings/notifications", key: "nav.notificationTargets", admin: true },
+          {
+            to: "/settings/license",
+            help: "subscription",
+            key: "nav.subscription",
+            kind: "settings",
+          },
+          {
+            to: "/settings/notifications",
+            help: "notificationTargets",
+            key: "nav.notificationTargets",
+            admin: true,
+          },
           // AI 도우미(계획 84): 키·공급자·도구 묶음·가리기·한도 — admin만
           {
             to: "/settings/ai",
+            help: "aiSettings",
             key: "nav.aiAssistant",
             admin: true,
             keywords: "nav.aiAssistantKeywords",
           },
-          { to: "/settings/security", key: "nav.security", admin: true },
+          { to: "/settings/security", help: "security", key: "nav.security", admin: true },
           // 잠금 모드·호스트 신뢰(계획 104·105 — 계획 110-9에서 일반 화면 밖의 장으로)
-          { to: "/settings/hardening", key: "nav.settingsHardening", kind: "settings" },
+          {
+            to: "/settings/hardening",
+            help: "settingsHardening",
+            key: "nav.settingsHardening",
+            kind: "settings",
+          },
           {
             to: "/settings/certificates",
+            help: "certs",
             key: "nav.certificates",
             kind: "certificate",
             keywords: "nav.certificatesKeywords",
@@ -380,6 +489,7 @@ export const GROUPS: NavGroup[] = [
           // 디스크 암호화 키 공급자(계획 103): 읽기 `cluster.read`, 바꾸기 admin
           {
             to: "/settings/key-providers",
+            help: "keyProviders",
             key: "nav.keyProviders",
             kind: "key-provider",
             keywords: "nav.keyProvidersKeywords",
@@ -387,6 +497,7 @@ export const GROUPS: NavGroup[] = [
           // 보안 기준 점검(계획 104 §4.3): 클러스터·노드 항목은 `cluster.read`, VM 항목은 볼 수 있는 VM만(서버가 거른다)
           {
             to: "/security",
+            help: "securityBaseline",
             key: "nav.securityBaseline",
             kind: "settings",
             keywords: "nav.securityBaselineKeywords",
@@ -397,12 +508,17 @@ export const GROUPS: NavGroup[] = [
         id: "users",
         key: "nav.menu.users",
         pages: [
-          { to: "/settings/users", key: "nav.users", kind: "user" },
-          { to: "/settings/groups", key: "nav.groups", kind: "group" },
-          { to: "/settings/realms", key: "nav.item.realms", kind: "realm" },
+          { to: "/settings/users", help: "users", key: "nav.users", kind: "user" },
+          { to: "/settings/groups", help: "groups", key: "nav.groups", kind: "group" },
+          { to: "/settings/realms", help: "realms", key: "nav.item.realms", kind: "realm" },
           // 계획 62·102: 모든 grant 표·사용자 정의 역할(admin) — 보통은 공간의 구성원 탭으로 충분하므로 "고급"으로 뒤에
-          { to: "/settings/permissions", key: "nav.advancedAccess", admin: true },
-          { to: "/settings/roles", key: "nav.customRoles", admin: true },
+          {
+            to: "/settings/permissions",
+            help: "permissions",
+            key: "nav.advancedAccess",
+            admin: true,
+          },
+          { to: "/settings/roles", help: "roles", key: "nav.customRoles", admin: true },
         ],
       },
     ],
@@ -413,8 +529,16 @@ export const GROUPS: NavGroup[] = [
     key: "nav.group.account",
     hidden: true,
     items: [
-      one("tokens", "nav.item.tokens", { to: "/settings/tokens", key: "nav.tokens" }),
-      one("account", "nav.item.account", { to: "/settings/account", key: "nav.account" }),
+      one("tokens", "nav.item.tokens", {
+        to: "/settings/tokens",
+        help: "tokens",
+        key: "nav.tokens",
+      }),
+      one("account", "nav.item.account", {
+        to: "/settings/account",
+        help: "account",
+        key: "nav.account",
+      }),
     ],
   },
 ];

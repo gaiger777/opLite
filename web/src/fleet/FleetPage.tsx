@@ -68,7 +68,7 @@ export function FleetPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         nav="/fleet"
-        description={t("fleet.intro")}
+        intro={t("fleet.intro")}
         actions={
           admin && (
             <Button asChild>

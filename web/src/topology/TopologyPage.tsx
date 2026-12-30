@@ -152,7 +152,6 @@ export function TopologyPage() {
       <PageHeader
         id="topology-title"
         nav="/networks/topology"
-        help="topology"
         intro={t("help.topology.intro")}
         actions={
           perms.anywhere("network.config") && (

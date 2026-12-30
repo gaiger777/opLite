@@ -565,7 +565,7 @@
     },
     "node_unknown_executable": {
       "cause": "On a watched node, a file ran that is neither in a package signed by a trusted key nor approved. It can be a program you built yourself or a sign of an intrusion. The alert also fires when a node cannot watch.",
-      "fix": "Check each path and when it was first seen under Executable watch on the node page.\nApprove the files you installed yourself or whose source you know.\nIf they are development tools or build output, stop running them on this node and delete what you don't need.\nIf you don't know where a file came from, isolate the node and investigate.\nThe alert clears when the list is empty."
+      "fix": "Check each path and when it was first seen under Security › Executable watch on the node page.\nApprove the files you installed yourself or whose source you know.\nIf they are development tools or temporary files of a build or an installer, stop running them on this node. The record stays after a file is deleted, so restart the node at a maintenance time to clear it.\nIf you don't know where a file came from, isolate the node and investigate.\nThe alert clears when the list is empty."
     },
     "port_mirror_failed": {
       "cause": "This node cannot copy the packets of a port mirror to its destination. The destination VM or its NIC was deleted, the destination VM is not running, or the node could not create the mirror device. The original VM traffic is not affected.",
@@ -598,6 +598,10 @@
     "evpn_down": {
       "cause": "This node has no BGP session with any EVPN neighbor. The physical switches are down, the addresses, AS numbers or passwords do not match, or the node could not run FRR. VMs on this node may not reach the physical network through networks in the EVPN zone.",
       "fix": "Open the zone under Networking › Zones and check the EVPN sessions and the reason. Compare the neighbor settings on the physical switch (node address, AS number, password). If the reason says FRR is missing, install the frr package on the node. The alert clears when a session is established."
+    },
+    "os_security_updates": {
+      "cause": "Critical or important security updates are waiting to be installed on this node's OS. These vulnerabilities are public, so the risk grows with time.",
+      "fix": "Open Protection › Security patches, review the advisories and press \"Patch nodes\". It first shows whether any VM stops; nodes are drained and patched one at a time, so VMs that can live migrate keep running. Without internet access, use the \"Patch files\" tab on the same page. The alert clears when the updates are installed and the node has rebooted."
     },
     "router_bgp_down": {
       "cause": "A router whose gateway is this node has no BGP session with a physical router. The physical router is down, the addresses, AS numbers or passwords do not match, or the node could not run FRR. The physical network does not learn the routes to floating IPs and load balancers, so they may be unreachable from outside.",

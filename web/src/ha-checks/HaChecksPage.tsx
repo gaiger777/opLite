@@ -228,7 +228,6 @@ export function HaChecksPage() {
       <PageHeader
         id="ha-checks-title"
         nav="/ha-checks"
-        help="haChecks"
         // 노드가 스스로 하는 클러스터 링크 검사 안내는 소개 단락에(표 아래 틀 없는 문장 대신 — 계획 85-8)
         intro={`${t("help.haChecks.intro")} ${t("haChecks.autoNote")}`}
         actions={

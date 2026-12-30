@@ -921,6 +921,8 @@ pub fn du(dir: &Path, skip: &[PathBuf]) -> std::io::Result<u64> {
 async fn run(program: &str, args: &[OsString]) -> Result<(), String> {
     let out = tokio::process::Command::new(program)
         .args(args)
+        // 오류의 글로 까닭을 가린다.
+        .env("LC_ALL", "C")
         .kill_on_drop(true)
         .output()
         .await
@@ -944,7 +946,41 @@ fn failure(program: &str, out: &std::process::Output) -> String {
         )
 }
 
-/// `mount -t nfs -o nosuid,nodev,noexec,retry=0[,options] server:export dir`의 인자. 풀에는 이미지
+const NFS_OPTIONS: &str = "nosuid,nodev,noexec,retry=0";
+/// 풀이 버전을 정하지 않았을 때. 4.2에서는 커널이 `fallocate`(ALLOCATE·DEALLOCATE)를 파일을 연 root가 아니라 그때의 사용자로 보내므로,
+/// 권한을 내린 QEMU(`orbivisor-qemu`)의 0 쓰기와 TRIM이 EACCES로 실패해 게스트가 디스크 오류를 본다. 4.1에는 그 명령이 없어 QEMU가 0을 쓴다.
+const NFS_VERSION: &str = ",vers=4.1";
+
+/// 마운트 옵션이 NFS 버전을 정했는지
+fn sets_nfs_version(options: &str) -> bool {
+    options.split(',').any(|o| {
+        let key = o.split('=').next().unwrap_or(o);
+        matches!(
+            key,
+            "vers" | "nfsvers" | "v2" | "v3" | "v4" | "v4.0" | "v4.1" | "v4.2"
+        )
+    })
+}
+
+/// NFS 풀을 마운트한다. 서버가 [`NFS_VERSION`]을 모르면(NFSv3만 하는 서버) 버전을 서버와 정하게 다시 한다.
+async fn mount_nfs(ops: &dyn MountOps, args: &[OsString]) -> Result<(), String> {
+    let result = ops.mount(args).await;
+    let plain = format!("{NFS_OPTIONS}{NFS_VERSION}");
+    match &result {
+        Err(e) if e.contains("rotocol not supported") => {
+            let opts = args[3].to_string_lossy();
+            let Some(rest) = opts.strip_prefix(&plain) else {
+                return result;
+            };
+            let mut args = args.to_vec();
+            args[3] = format!("{NFS_OPTIONS}{rest}").into();
+            ops.mount(&args).await
+        }
+        _ => result,
+    }
+}
+
+/// `mount -t nfs -o nosuid,nodev,noexec,retry=0[,vers=4.1][,options] server:export dir`의 인자. 풀에는 이미지
 /// 파일만 두므로 setuid·장치 파일·실행을 늘 막는다. `retry=0`은 시간 제한으로 `mount`를 끝낸 뒤
 /// mount.nfs가 앞에서 계속 다시 시도하지 않게 한다(다시 시도는 마운터가 한다). 사용자 옵션은 그
 /// 뒤에 붙어 `retry`도 바꿀 수 있다. IPv6 서버는 `[...]`로 감싼다.
@@ -954,7 +990,10 @@ pub fn mount_args(server: &str, export: &str, options: Option<&str>, dir: &Path)
     } else {
         format!("{server}:{export}")
     };
-    let mut opts = String::from("nosuid,nodev,noexec,retry=0");
+    let mut opts = String::from(NFS_OPTIONS);
+    if !options.is_some_and(sets_nfs_version) {
+        opts.push_str(NFS_VERSION);
+    }
     if let Some(options) = options {
         opts.push(',');
         opts.push_str(options);
@@ -1936,7 +1975,13 @@ impl Pools {
         let (ops, finished, done) = (self.ops.clone(), self.finished.clone(), self.done.clone());
         let (id, name, timeout) = (pool.id, pool.name.clone(), self.mount_timeout);
         tokio::spawn(async move {
-            let result = tokio::time::timeout(timeout, ops.mount(&args))
+            let mount = async {
+                match kind {
+                    "nfs" => mount_nfs(ops.as_ref(), &args).await,
+                    _ => ops.mount(&args).await,
+                }
+            };
+            let result = tokio::time::timeout(timeout, mount)
                 .await
                 .unwrap_or_else(|_| Err(format!("mount timed out after {}s", timeout.as_secs())))
                 .map_err(|e| match kind {
@@ -2611,14 +2656,14 @@ mod tests {
     #[test]
     fn builds_mount_arguments() {
         let dir = Path::new("/var/lib/orbivisor/pools/p1");
-        // 사용자 옵션이 있든 없든 nosuid,nodev,noexec,retry=0을 먼저 붙인다(사용자 옵션이 이긴다).
+        // 사용자 옵션이 있든 없든 nosuid,nodev,noexec,retry=0을 먼저 붙인다(사용자 옵션이 이긴다). 버전이 없으면 4.1이다.
         assert_eq!(
             mount_args("nas.lan", "/srv/vm", None, dir),
             [
                 "-t",
                 "nfs",
                 "-o",
-                "nosuid,nodev,noexec,retry=0",
+                "nosuid,nodev,noexec,retry=0,vers=4.1",
                 "nas.lan:/srv/vm",
                 "/var/lib/orbivisor/pools/p1"
             ]
@@ -2638,6 +2683,45 @@ mod tests {
             mount_args("fd00::5", "/srv/vm", None, dir)[4],
             "[fd00::5]:/srv/vm"
         );
+        for (options, want) in [
+            ("hard,timeo=100", "vers=4.1,hard,timeo=100"),
+            ("nfsvers=3", "nfsvers=3"),
+            ("hard,v4.2", "hard,v4.2"),
+            ("vers=4,minorversion=2", "vers=4,minorversion=2"),
+        ] {
+            let args = mount_args("nas", "/srv/vm", Some(options), dir);
+            let want = format!("nosuid,nodev,noexec,retry=0,{want}");
+            assert_eq!(args[3], want.as_str());
+        }
+    }
+
+    /// 버전을 정하지 않은 풀은 4.1로 마운트하고, 4.1을 모르는 서버(NFSv3만)면 서버가 정하게 한다.
+    #[tokio::test]
+    async fn an_nfs_pool_avoids_version_4_2_unless_it_is_chosen() {
+        let fake = FakeMount::default();
+        let args = mount_args("nas", "/srv/vm", None, Path::new("/p"));
+        mount_nfs(&fake, &args).await.unwrap();
+        let opts = "mount -t nfs -o nosuid,nodev,noexec,retry=0";
+        assert_eq!(fake.calls(), [format!("{opts},vers=4.1 nas:/srv/vm /p")]);
+
+        let refused = "mount.nfs: Protocol not supported for nas:/srv/vm on /p";
+        *fake.mount_error.lock().unwrap() = Some(refused.into());
+        assert_eq!(mount_nfs(&fake, &args).await.unwrap_err(), refused);
+        assert_eq!(
+            fake.calls(),
+            [
+                format!("{opts},vers=4.1 nas:/srv/vm /p"),
+                format!("{opts} nas:/srv/vm /p")
+            ]
+        );
+        // 다른 오류나 풀이 정한 버전은 다시 시도하지 않는다.
+        *fake.mount_error.lock().unwrap() = Some("mount.nfs: access denied".into());
+        mount_nfs(&fake, &args).await.unwrap_err();
+        assert_eq!(fake.calls().len(), 1);
+        *fake.mount_error.lock().unwrap() = Some(refused.into());
+        let chosen = mount_args("nas", "/srv/vm", Some("vers=4.2"), Path::new("/p"));
+        mount_nfs(&fake, &chosen).await.unwrap_err();
+        assert_eq!(fake.calls().len(), 1);
     }
 
     const CEPH_FSID: &str = "7520fa29-b99f-4352-9ff2-954c06eb4e20";

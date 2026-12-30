@@ -630,6 +630,9 @@ pub enum AlertCondition {
     /// 노드의 EVPN 세션이 하나도 없음(계획 185 — 기능 `evpn-zone`, 리더가 노드 상태 `evpn`으로 평가, 대상 노드): 그 노드의 VM은 물리망에
     /// 이어진 네트워크에서 클러스터 밖과 통신하지 못한다. 값 글은 까닭.
     EvpnDown,
+    /// 노드에 설치하지 않은 심각·중요 보안 공지가 있음(계획 199 — 기능 `os-patching`, 리더가 노드 상태 `os_patches`로 평가, 대상
+    /// 노드). 심각도를 알려 주지 않는 apt 노드는 보안 업데이트가 있으면 울린다. 기본 규칙은 없다. 값 글은 수와 할 일.
+    OsSecurityUpdates,
     /// 노드 내장 DHCP가 tap에 소켓을 열지 못함(계획 107 §5.3 — 기능 `kernel-ipam`, 리더가 노드 상태 `dhcp.errors`로 평가,
     /// 대상 노드): 그 tap의 게스트는 DHCP로 주소를 받지 못한다. 값 글은 tap과 까닭.
     DhcpFailing,
@@ -989,6 +992,7 @@ impl AlertCondition {
             Self::PortMirrorFailed => "port_mirror_failed",
             Self::RouterBgpDown => "router_bgp_down",
             Self::EvpnDown => "evpn_down",
+            Self::OsSecurityUpdates => "os_security_updates",
             Self::DhcpFailing => "dhcp_failing",
             Self::RecoveryCheckFailed => "recovery_check_failed",
             Self::NodeUnstable => "node_unstable",
@@ -1321,6 +1325,16 @@ impl AlertCondition {
         matches!(self, Self::EvpnDown)
     }
 
+    /// 계획 199 조건(기능 `os-patching`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_os_patching(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_os_patching());
+        }
+        matches!(self, Self::OsSecurityUpdates)
+    }
+
     /// 계획 170 조건(기능 `exec-watch`)인지. 트리면 잎 가운데 하나라도
     pub fn is_exec_watch(&self) -> bool {
         if self.is_tree() {
@@ -1545,6 +1559,7 @@ impl AlertCondition {
             | Self::PortMirrorFailed
             | Self::RouterBgpDown
             | Self::EvpnDown
+            | Self::OsSecurityUpdates
             | Self::DhcpFailing
             | Self::RecoveryCheckFailed
             | Self::NodeUnstable
@@ -1627,6 +1642,7 @@ impl AlertCondition {
             | Self::PortMirrorFailed
             | Self::RouterBgpDown
             | Self::EvpnDown
+            | Self::OsSecurityUpdates
             | Self::DhcpFailing
             | Self::NodeUnstable
             | Self::AuditChainBroken
@@ -4101,6 +4117,17 @@ mod tests {
         assert_eq!(c.evaluator(), Evaluator::Leader);
         assert_eq!(c.subject_kind(), SubjectKind::Node);
         assert!(c.is_evpn() && !c.is_router_bgp() && !c.is_event());
+    }
+
+    /// 계획 199: 보안 공지 조건은 리더가 노드마다 보고 기능 `os-patching`이다.
+    #[test]
+    fn os_security_updates_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "os_security_updates" })).unwrap();
+        assert_eq!(c.kind(), "os_security_updates");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_os_patching() && !c.is_exec_watch() && !c.is_event());
     }
 
     /// 계획 170: 모르는 실행 파일 조건은 리더가 노드마다 보고 기능 `exec-watch`다. 기본 규칙은 warning, 5분.

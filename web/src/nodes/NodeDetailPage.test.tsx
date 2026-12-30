@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { listKey } from "@/api/live";
+import type { Node } from "@/api/types";
 import { NodeDetailPage } from "@/nodes/NodeDetailPage";
 import { READINESS } from "@/test/capacity";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -275,6 +276,45 @@ it("shows usage tiles, the busiest VMs, recent tasks and hardware on the overvie
     "This node does not report hardware health.",
   );
   await expectNoAxeViolations(container, { disable: ["region"] });
+});
+
+it("keeps the long list of unknown files on the security tab and only its state on the overview", async () => {
+  const watched: Node = {
+    ...NODE,
+    status: { ...NODE.status, features: ["host-trust", "exec-watch"] },
+  };
+  mockLists({ node: [watched] });
+  server.use(
+    http.get(apiUrl("/nodes/:key/trust"), () =>
+      HttpResponse.json({
+        node: NODE.name,
+        id: NODE.id,
+        mode: "audit",
+        verdict: "unapproved",
+        pcrs: [],
+        exec_watch: {
+          state: "active",
+          entries: 10,
+          unknown_total: 1,
+          folders: [{ path: "/opt/qemu/bin", count: 1 }],
+          unknown: [{ path: "/opt/qemu/bin/qemu", sha256: "a".repeat(64), first_seen: 1 }],
+        },
+      }),
+    ),
+  );
+  renderPage(<NodeDetailPage />, { ...at, url: `/nodes/${NODE.name}` });
+  const card = await screen.findByRole("region", { name: "Security" });
+  expect(await within(card).findByText("1 unknown file")).toBeInTheDocument();
+  expect(within(card).getByText("Not approved")).toBeInTheDocument();
+  expect(screen.queryByText("/opt/qemu/bin")).not.toBeInTheDocument();
+  await userEvent.click(within(card).getByRole("link", { name: "Details" }));
+  expect(await screen.findByRole("tab", { name: "Security" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const watch = await screen.findByRole("region", { name: "Executable watch" });
+  expect(within(watch).getByText("/opt/qemu/bin")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Host trust" })).toBeInTheDocument();
 });
 
 it("lists this node's tasks on the history tab", async () => {

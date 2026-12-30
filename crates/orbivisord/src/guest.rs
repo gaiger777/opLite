@@ -45,6 +45,8 @@ pub struct GuestInfoStore {
     gpus: Mutex<HashMap<Uuid, (Instant, Vec<VmGpuSample>)>>,
     /// 이 노드의 도구 ISO(계획 140 — 에이전트 업데이트가 읽음). 없으면 업데이트는 `NoTools`다.
     tools: Option<PathBuf>,
+    /// 게스트 OS의 보안 패치(계획 199 — 다른 노드가 공지의 목록을 묻는다)
+    patches: Option<Arc<orbivisor_api::GuestPatches>>,
     /// 바꾼 에이전트가 다시 답하기를 기다리는 시간과 묻는 간격(시험은 짧게)
     agent_back: (Duration, Duration),
 }
@@ -133,6 +135,7 @@ impl GuestInfoStore {
             refreshed: Mutex::default(),
             gpus: Mutex::default(),
             tools: None,
+            patches: None,
             agent_back: (AGENT_BACK_TIMEOUT, AGENT_BACK_POLL),
         }
     }
@@ -140,6 +143,11 @@ impl GuestInfoStore {
     /// 에이전트 업데이트가 읽는 이 노드의 도구 ISO(계획 140)
     pub fn with_tools(mut self, iso: Option<PathBuf>) -> Self {
         self.tools = iso;
+        self
+    }
+
+    pub fn with_patches(mut self, patches: Arc<orbivisor_api::GuestPatches>) -> Self {
+        self.patches = Some(patches);
         self
     }
 
@@ -349,6 +357,10 @@ impl GuestAgentSource for GuestInfoStore {
             .set_user_password(vm, user, password)
             .await
             .map_err(agent_error)
+    }
+
+    async fn os_patches(&self, vm: Uuid) -> Option<orbivisor_types::os_patch::OsPatchReport> {
+        self.patches.as_ref()?.report(vm)
     }
 
     /// 파일 일 하나(계획 69 §12). 이 노드에서 돌지 않으면 `NotRunning`이다.

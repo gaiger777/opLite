@@ -445,7 +445,8 @@
       "folders": "Workspaces",
       "usage": "Usage",
       "kubernetes": "Kubernetes",
-      "activity": "Activity"
+      "activity": "Activity",
+      "learn": "Learn the cloud"
     },
     "pageTabs": "{{item}} pages",
     "pageViews": "Views of this page",
@@ -504,13 +505,16 @@
     "keyProvidersKeywords": "encryption, KMS, KMIP, disk keys, recovery key, LUKS",
     "securityBaseline": "Security check",
     "securityBaselineKeywords": "security baseline, hardening, score, lockdown, compliance",
+    "patches": "Security patches",
+    "patchesKeywords": "security vulnerability, CVE, patch, update, offline, reboot, dnf, apt, kernel",
     "activityAll": "Timeline",
     "settingsUpdates": "Updates",
     "settingsHa": "High availability",
     "settingsStateBackup": "State backup",
     "settingsResources": "Resources & CPU",
     "settingsHardening": "Lockdown, trust & audit",
-    "imagesKeywords": "OS image, qcow2, cloud image, ISO, installer, catalog, image library"
+    "imagesKeywords": "OS image, qcow2, cloud image, ISO, installer, catalog, image library",
+    "learnKeywords": "learn, tutorial, beginner, guide, help, getting started"
   },
   "header": {
     "language": "Language",
@@ -632,6 +636,8 @@
       "node-upgrade": "Upgrade {{target}}",
       "node-update-prepare": "Prepare update file on {{target}}",
       "node-package-install": "Install packages on {{target}}",
+      "node-os-patch-check": "Check {{target}} for OS security updates",
+      "node-os-patch": "Install OS patches on {{target}}",
       "node-drain": "Drain {{target}}",
       "node-power-off": "Power off {{target}} (fencing)",
       "node-lease-lost": "{{target}} lost its cluster lease for {{secs}} s",
@@ -716,6 +722,9 @@
       "vm-ft-disable": "Turn off fault tolerance of {{target}}",
       "vm-ft-test-failover": "Test failover of {{target}}",
       "vm-guest-agent-update": "Update the agent of {{target}}",
+      "vm-os-patch-check": "Check the guest OS of {{target}} for security updates",
+      "vm-os-patch": "Install guest OS patches on {{target}}",
+      "vm-os-patch-many": "Install guest OS patches on {{count}} VMs",
       "ceph-rolling-restart": "Ceph rolling restart",
       "ceph-node-restart": "Restart Ceph on {{node}}",
       "ceph-pool-change": "Change the policy of Ceph pool {{pool}}",
@@ -903,6 +912,8 @@
       "node-upgrade": "Upgrade node",
       "node-update-prepare": "Prepare update file",
       "node-package-install": "Install packages",
+      "node-os-patch-check": "Check node OS security updates",
+      "node-os-patch": "Install node OS patches",
       "node-drain": "Drain node",
       "node-power-off": "Power off node (fencing)",
       "node-lease-lost": "Node lease loss",
@@ -982,7 +993,10 @@
       "volume-move": "Move volume",
       "ceph-rolling-restart": "Ceph rolling restart",
       "ceph-node-restart": "Restart Ceph on a node",
-      "state-backup": "Cluster state backup"
+      "state-backup": "Cluster state backup",
+      "vm-os-patch-check": "Check guest OS security updates",
+      "vm-os-patch": "Install guest OS patches",
+      "vm-os-patch-many": "Install guest OS patches on several VMs"
     },
     "took": "Took",
     "filter": {
@@ -1017,7 +1031,15 @@
       "member": "One of {{label}}:"
     },
     "cancel": "Cancel",
-    "cancelled": "Cancel requested — the copy stops and the source stays as it was."
+    "cancelled": "Cancel requested — the copy stops and the source stays as it was.",
+    "osPatchStage": {
+      "checking-for-updates": "Checking for security updates",
+      "snapshot": "Taking a snapshot",
+      "installing-patches": "Installing patches",
+      "restarting-the-VM": "Restarting the VM",
+      "waiting-for-the-guest": "Waiting for the guest",
+      "patching-VMs": "Patching VMs ({{done}}/{{total}})"
+    }
   },
   "pager": {
     "label": "Pages",
@@ -2881,6 +2903,7 @@
       "comparePcrs": "Compare PCRs",
       "loadFailed": "Could not read the host trust state.",
       "off": "Host trust is off: the leader does not check this node's TPM.",
+      "disabled": "Off",
       "toSettings": "Open settings",
       "verdict": {
         "trusted": "Trusted",
@@ -2950,14 +2973,22 @@
         "error": "Not watching"
       },
       "clean": "Only known files",
-      "unknown_one": "{{count}} unknown file",
-      "unknown_other": "{{count}} unknown files",
+      "unknown_one": "{{count, number}} unknown file",
+      "unknown_other": "{{count, number}} unknown files",
       "unknownTitle": "Unknown files",
-      "file": "File",
+      "todo": {
+        "own": "Files you installed or know the origin of: select and approve them, and they leave the list.",
+        "build": "Temporary files made by a build or an installer (/tmp, /var/tmp): no need to approve them. The record is in the kernel, so it stays after the file is deleted; restarting the node clears the list.",
+        "strange": "Files you do not recognize: isolate the node and investigate."
+      },
+      "search": "Search path or SHA-256",
+      "noMatch": "Nothing matches.",
+      "files_one": "{{count, number}} file",
+      "files_other": "{{count, number}} files",
       "firstSeen": "First seen",
       "pick": "Select {{path}}",
-      "pickAll": "Select all",
-      "more": "and {{count}} more",
+      "pickFolder": "Select every listed file in {{folder}}",
+      "more": "and {{count, number}} more — each folder lists only some of its files. Approve the listed ones to see the next.",
       "log": {
         "verified": "Checked with the TPM",
         "mismatch": "Execution log does not match the TPM",
@@ -2969,6 +3000,7 @@
       "logNone": "Approve this node's TPM under Host trust to check that the execution log was not changed.",
       "manyEntries": "The kernel holds more than {{count}} execution records. Restarting the node clears them.",
       "approve": "Approve {{count}}…",
+      "approveNone": "Select files to approve",
       "approveTitle": "Approve these files ({{count}})?",
       "approveDescription": "These files are not in a package signed by a trusted key. Approve only files you installed or know the origin of. You are told again when their content changes.",
       "approveConfirm": "Approve",
@@ -3234,6 +3266,7 @@
       "cpu": "CPU",
       "numa": "NUMA",
       "network": "Network",
+      "security": "Security",
       "logs": "Logs",
       "vms": "VMs",
       "history": "History"
@@ -5009,6 +5042,7 @@
       "port_mirror_failed": "Port mirroring failed",
       "router_bgp_down": "BGP session down",
       "evpn_down": "EVPN session down",
+      "os_security_updates": "Security patches to install on a node",
       "usb_disconnected": "USB device disconnected",
       "node_fc_port_down": "FC port link down (node)",
       "ceph_fs_down": "CephFS down (no active MDS)",
@@ -5110,6 +5144,7 @@
       "port_mirror_failed": "Port mirroring failed",
       "router_bgp_down": "BGP session down",
       "evpn_down": "EVPN session down",
+      "os_security_updates": "Security patches to install on a node",
       "usb_disconnected": "USB device disconnected",
       "node_fc_port_down": "FC port link down (node)",
       "ceph_fs_down": "CephFS down (no active MDS)",
@@ -6668,6 +6703,20 @@
       "missing": "The chosen item isn't in the diagram. Showing everything."
     },
     "path": {
+      "noAnswer": "Not responding",
+      "via": "via {{router}}",
+      "lbIn": "Load balancer in {{network}}",
+      "away": "Targets in {{network}}",
+      "targetOf": "Targets of {{name}}",
+      "filteredTarget": "Target hidden by a filter",
+      "byNode": "VMs by node",
+      "noNode": "No node",
+      "moreNodes_one": "{{count}} more node",
+      "moreNodes_other": "{{count}} more nodes",
+      "troubledRest_one": "{{count}} more VM to check",
+      "troubledRest_other": "{{count}} more VMs to check",
+      "previous": "Previous",
+      "next": "Next",
       "title": "Traffic path",
       "outside": "Outside",
       "none": "No outside connection",

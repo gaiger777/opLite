@@ -38,13 +38,13 @@ use orbivisor_types::node::{
     GUEST_TOOLS_INJECT, GUEST_TOOLS_RERUN, HA_FLAP, HA_LIVE_ENABLE, HARDENED_VM, HARDWARE_HEALTH,
     HOST_RESERVE, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LB_AUTOSCALE, LB_METRICS, LB_PROXY,
     LB_TLS, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, MEMORY_RECLAIM, METRICS_STREAM,
-    MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS, OVN_CA,
-    OVN_PINS, PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES, PORT_MIRROR, POWER_METRICS, RECOVERY_CHECK,
-    RESTORE_RUNNING_ON, ROUTER_BGP, ROUTER_POLICIES, RULE_BUILDER, SAML_SCIM, SAN_CONNECT,
-    SDN_BUILTIN, SDN_FAILOVER, SEALED_SECRETS, SECURITY_ADVISORIES, SHARED_DISKS, SHARED_FOLDERS,
-    SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, STORAGE_BALANCE, UPDATE_BUNDLES, UPGRADE_ROLLBACK,
-    USAGE_ENERGY, USB_REDIRECT, VM_BATCH, VM_FT, VM_SERIAL_LOG, VOLUME_RECLAIM, VOLUME_WIPE,
-    WIRE_ENCRYPTION,
+    MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS,
+    OS_PATCHING, OVN_CA, OVN_PINS, PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES, PORT_MIRROR,
+    POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROUTER_BGP, ROUTER_POLICIES, RULE_BUILDER,
+    SAML_SCIM, SAN_CONNECT, SDN_BUILTIN, SDN_FAILOVER, SEALED_SECRETS, SECURITY_ADVISORIES,
+    SHARED_DISKS, SHARED_FOLDERS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, STORAGE_BALANCE,
+    UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY, USB_REDIRECT, VM_BATCH, VM_FT, VM_SERIAL_LOG,
+    VOLUME_RECLAIM, VOLUME_WIPE, WIRE_ENCRYPTION,
 };
 use serde_json::Value;
 
@@ -78,6 +78,8 @@ const MIXED_CHECKED: &[&str] = &[
     // 계획 195: S3 켜기도 섞인 버전에서 409
     CEPH_S3,
     SHARED_FOLDERS,
+    // 계획 199: 게스트 OS 패치와 그 경보 조건이 섞인 버전에서 409(노드 OS 패치와 설정 `os_patches`는 API 시험이 본다)
+    OS_PATCHING,
     // 계획 182~185·187·188: 켜기·만들기와 그 경보 조건이 섞인 버전에서 409. 라우터의 BGP 켜기와 설정 `memory_reclaim`은 보지
     // 않는다(BGP는 경보 조건, 메모리 회수는 VM의 보장과 경보 조건만).
     WIRE_ENCRYPTION,
@@ -930,6 +932,7 @@ async fn rolling_upgrade() {
     let router_bgp_is_new = new.contains(&ROUTER_BGP);
     let evpn_is_new = new.contains(&EVPN_ZONE);
     let usb_is_new = new.contains(&USB_REDIRECT);
+    let os_patching_is_new = new.contains(&OS_PATCHING);
     let memory_reclaim_is_new = new.contains(&MEMORY_RECLAIM);
     let deploy_gpus_is_new = new.contains(&DEPLOY_GPUS);
     let gpu_default_policy_is_new = new.contains(&GPU_DEFAULT_POLICY);
@@ -1752,6 +1755,16 @@ async fn rolling_upgrade() {
                 usb_is_new,
                 "/alert-rules",
                 rule(serde_json::json!({ "kind": "usb_disconnected" })),
+            ),
+            (
+                os_patching_is_new,
+                "/alert-rules",
+                rule(serde_json::json!({ "kind": "os_security_updates" })),
+            ),
+            (
+                os_patching_is_new,
+                "/os-patches/vms",
+                serde_json::json!({ "vms": ["web"], "scope": "security" }),
             ),
             (
                 memory_reclaim_is_new,

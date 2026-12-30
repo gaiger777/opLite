@@ -217,6 +217,14 @@ pub enum TaskOp {
     NodeRollbackCheck {
         bundle: Uuid,
     },
+    /// 대상 노드(Task의 `node`와 같다)의 OS 보안 공지를 확인해 Node `status.os_patches`에 쓴다(계획 199). 모든 노드가
+    /// `os-patching`을 알 때만 만든다.
+    NodeOsPatchCheck,
+    /// 대상 노드의 OS 패키지를 패치한다(계획 199, 클러스터 업그레이드의 패키지 단계 `os`). `NodeUpgrade`처럼 일시 유닛에서
+    /// 돌고 이어 본다. 모든 노드가 `os-patching`을 알 때만 만든다.
+    NodeOsPatch {
+        scope: crate::os_patch::OsPatchScope,
+    },
     /// 대상 노드(Task의 `node`와 같다)의 orbivisord를 다시 켠다 — `reboot`이면 호스트를 재부팅한다(계획 118 클러스터 업그레이드).
     /// Task를 `succeeded`로 쓰고 Raft에 닿은 것을 본 뒤 `systemd-run`으로 잠시 뒤에 한다. 다시 켜진 것은 노드 상태
     /// `started_at`으로 안다. 모든 노드가 `cluster-upgrade`를 알 때만 만든다.
@@ -727,6 +735,24 @@ pub enum TaskOp {
     /// 노드에서 돌고 VM의 노드에 노드 사이 `GuestAgentOp::UpdateAgent`를 보낸다. 이어 가지 않는다. 기능 `guest-agent-update`가
     /// 모든 노드에 있을 때만 만든다.
     VmGuestAgentUpdate,
+    /// 대상 VM의 게스트 OS에 설치하지 않은 보안 패치가 있는지 확인한다(계획 199). `source`면 그 패치 파일을 읽기 전용 디스크로 잠깐
+    /// 붙인다. VM이 도는 노드에서 돈다. 이어 가지 않는다. 기능 `os-patching`이 모든 노드에 있을 때만 만든다.
+    VmOsPatchCheck {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<Uuid>,
+    },
+    /// 대상 VM의 게스트 OS에 패치를 설치한다: 스냅샷 → 패치 → 다시 확인 → (고르면) 재부팅. 실패하면 스냅샷을 남긴다. VM이 도는 노드에서
+    /// 돌고 이어 가지 않는다.
+    VmOsPatch {
+        install: crate::guest_patch::GuestPatchInstall,
+    },
+    /// 여러 VM을 `parallel`대씩 차례로 [`Self::VmOsPatch`]한다. 하나가 실패하면 남은 VM은 시작하지 않는다. 받은 노드에서 돌고 이어 가지
+    /// 않는다.
+    VmOsPatchMany {
+        vms: Vec<Uuid>,
+        parallel: u8,
+        install: crate::guest_patch::GuestPatchInstall,
+    },
     /// 대상 VM의 무중단 이중화(계획 177)를 시작한다: 보조 노드에 디스크를 만들고 보조를 띄워 디스크와 메모리를 옮긴 뒤 보호됨으로 적는다. VM이
     /// 도는 노드에서 돈다. 이어 가지 않는다(끊기면 VM은 보호되지 않은 채 그대로 돈다). 기능 `vm-ft`가 모든 노드에 있을 때만 만든다.
     VmFtProtect,
@@ -780,11 +806,31 @@ impl TaskOp {
         }
     }
 
-    /// 이 노드의 꾸러미를 올리는 Task(apt 또는 묶음)
+    /// 이 노드의 꾸러미를 올리는 Task(apt, 묶음, OS 패치)
     pub fn is_node_upgrade(&self) -> bool {
         matches!(
             self,
-            TaskOp::NodeUpgrade | TaskOp::NodePackageInstall { .. }
+            TaskOp::NodeUpgrade | TaskOp::NodePackageInstall { .. } | TaskOp::NodeOsPatch { .. }
+        )
+    }
+
+    /// OS 패치 Task(계획 199 — 옛 노드는 풀지 못한다)
+    pub fn needs_os_patching(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::NodeOsPatchCheck
+                | TaskOp::NodeOsPatch { .. }
+                | TaskOp::VmOsPatchCheck { .. }
+                | TaskOp::VmOsPatch { .. }
+                | TaskOp::VmOsPatchMany { .. }
+        )
+    }
+
+    /// 게스트 OS를 패치하거나 확인하는 동안(계획 199) VM의 디스크와 전원을 다루면 안 된다.
+    pub fn is_guest_patch(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::VmOsPatchCheck { .. } | TaskOp::VmOsPatch { .. }
         )
     }
 

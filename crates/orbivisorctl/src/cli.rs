@@ -216,6 +216,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::storage_balance::StorageBalanceCmd,
     },
+    /// 보안 패치(계획 199): 노드와 게스트 OS의 보안 공지, 게스트 패치 설치, 폐쇄망의 패치 파일
+    Patch {
+        #[command(subcommand)]
+        cmd: crate::patch::PatchCmd,
+    },
     /// HA의 N+1 판정(계획 81): 노드마다 장애가 발생했을 때 시작할 수 없는 HA VM·용량을 초과하는 노드
     Ha {
         #[command(subcommand)]
@@ -1909,7 +1914,7 @@ struct PoolCreate {
     /// NFS export `SERVER:/EXPORT`(IPv6는 `[ADDR]:/EXPORT`). 노드마다 마운트하는 공유 풀이다.
     #[arg(long, value_parser = parse_nfs)]
     nfs: Option<NfsSource>,
-    /// `mount -o`에 전달할 쉼표 목록(예: vers=4.2,hard)
+    /// `mount -o`에 전달할 쉼표 목록(예: hard,timeo=600)
     #[arg(long, requires = "nfs", conflicts_with = "path")]
     nfs_options: Option<String>,
     /// 관리자가 준비한 VG와 thin pool `VG/THINPOOL`. 노드 로컬 풀이고 볼륨은 raw만 저장한다.
@@ -10152,6 +10157,16 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::Placement { cmd } => placement(&client, cmd, json_out, out).await?,
         Cmd::StorageBalance { cmd } => {
             crate::storage_balance::storage_balance(&client, cmd, json_out, out).await?
+        }
+        Cmd::Patch { cmd } => {
+            Box::pin(crate::patch::patch(
+                &client,
+                cmd,
+                json_out,
+                out,
+                &mut std::io::stderr(),
+            ))
+            .await?
         }
         Cmd::Ha { cmd } => crate::simulate::ha(&client, cmd, json_out, out).await?,
         Cmd::Dpm { cmd } => crate::dpm::dpm(&client, cmd, json_out, out).await?,
@@ -25369,6 +25384,26 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
                 format!("DELETE /api/v1/tokens/{} HTTP/1.1", ids[1]),
             ]
         );
+    }
+
+    /// 하위 명령의 인자가 전역 인자(`-o` 등)와 이름이 같으면 clap이 실행 중에 멈춘다. `debug_assert`는 이것을 잡지 않는다.
+    #[test]
+    fn no_command_reuses_the_name_of_a_global_option() {
+        use clap::CommandFactory;
+        fn walk(c: &clap::Command, path: &str, bad: &mut Vec<String>) {
+            for s in c.get_subcommands() {
+                let path = format!("{path} {}", s.get_name());
+                for a in s.get_arguments() {
+                    if ["config", "server", "output"].contains(&a.get_id().as_str()) {
+                        bad.push(format!("{path} --{}", a.get_id()));
+                    }
+                }
+                walk(s, &path, bad);
+            }
+        }
+        let mut bad = Vec::new();
+        walk(&Cli::command(), "orbivisorctl", &mut bad);
+        assert!(bad.is_empty(), "{bad:?}");
     }
 
     #[test]

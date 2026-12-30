@@ -186,7 +186,6 @@ export function GrantsPage() {
       <PageHeader
         id="grants-title"
         nav="/settings/permissions"
-        help="permissions"
         intro={t("help.permissions.intro")}
         actions={
           <Button onClick={() => setAdding(true)}>
@@ -350,7 +349,6 @@ export function RolesPage() {
       <PageHeader
         id="roles-title"
         nav="/settings/roles"
-        help="roles"
         intro={t("help.roles.intro")}
         actions={
           <Button onClick={() => setEditing("new")}>
@@ -573,7 +571,6 @@ export function GroupsPage() {
       <PageHeader
         id="groups-title"
         nav="/settings/groups"
-        help="groups"
         intro={t("help.groups.intro")}
         actions={
           <Button ref={opener} aria-expanded={creating} onClick={() => create()}>

@@ -150,7 +150,6 @@ export function PlansPage() {
       <PageHeader
         id="dr-plans-title"
         nav="/dr-plans"
-        help="dr"
         intro={t("dr.help.intro")}
         actions={newButton}
       />

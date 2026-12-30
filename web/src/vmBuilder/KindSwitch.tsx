@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router";
 
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
+import { InfoButton } from "@/components/InfoButton";
 import { clusterHas } from "@/storage/san";
 
 /** 컨테이너를 아는 노드의 기능(`orbivisor_types::node::CONTAINERS`) */
@@ -53,6 +54,7 @@ export function KindSwitch({ kind }: { kind: "vm" | "container" }) {
           </label>
         );
       })}
+      <InfoButton topic="vmForm.kind" label={t("vmBuilder.container.difference")} />
     </fieldset>
   );
 }

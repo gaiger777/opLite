@@ -341,7 +341,6 @@ export function PoolsPage() {
       <PageHeader
         id="pools-title"
         nav="/storage-pools"
-        help="pools"
         intro={t("help.pools.intro")}
         actions={
           <>
