@@ -71,7 +71,9 @@ it("drops the memory stage for a powered-off move", async () => {
 it("says an in-doubt move doesn't run anywhere and links to resolving it", async () => {
   open(moving("in-doubt"));
   expect(
-    await screen.findByText("Move to busan is in doubt — the VM is not running anywhere."),
+    await screen.findByText(
+      "Move to busan is in doubt — the source is paused, and the VM may be running in the target.",
+    ),
   ).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Resolve" })).toHaveAttribute("href", "/fleet/moves");
 });

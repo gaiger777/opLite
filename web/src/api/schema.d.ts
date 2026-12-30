@@ -17741,6 +17741,8 @@ export interface components {
              * @description 확인한 기록의 줄 수
              */
             entries: number;
+            /** @description 그 파일들의 폴더([`MAX_UNKNOWN_FOLDERS`]개까지, 많은 것부터) */
+            folders?: components["schemas"]["UnknownFolder"][];
             /** @description `verified`가 아닌 까닭(영어) */
             reason?: string;
             state: components["schemas"]["ExecLogState"];

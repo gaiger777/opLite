@@ -199,7 +199,7 @@
     "progress": {
       "moving": "Moving to cluster {{cluster}}",
       "stages": "Move stages",
-      "inDoubt": "Move to {{cluster}} is in doubt — the VM is not running anywhere.",
+      "inDoubt": "Move to {{cluster}} is in doubt — the source is paused, and the VM may be running in the target.",
       "resolve": "Resolve",
       "incoming": "Arriving from cluster {{cluster}} ({{state}})"
     },
@@ -235,7 +235,7 @@
       },
       "doubtTitle_one": "{{count}} move is in doubt",
       "doubtTitle_other": "{{count}} moves are in doubt",
-      "doubtHint": "The commit was sent but the target's answer was lost. The VM is paused on both sides until you resolve it.",
+      "doubtHint": "The commit was sent but the target's answer was lost. The source VM stays paused until you resolve it; if the target did commit, the VM is running there.",
       "open": "Open moves",
       "resolve": "Resolve…",
       "resolveTitle": "Resolve the move of {{name}}",

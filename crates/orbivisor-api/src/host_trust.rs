@@ -611,6 +611,12 @@ pub(crate) fn exec_watch(node: &Node, log: Option<&ExecLogCheck>) -> Option<Node
             unknown.push(f);
         }
     }
+    // 폴더 표도 목록과 같은 쪽의 것: 리더가 노드만큼 찾았으면 리더의 것이다.
+    if let Some(log) =
+        log.filter(|l| !l.folders.is_empty() && l.unknown_total >= watch.unknown_total)
+    {
+        watch.folders = log.folders.clone();
+    }
     watch.unknown_total = (watch.unknown_total)
         .max(log.map_or(0, |l| l.unknown_total))
         .max(unknown.len() as u64);
