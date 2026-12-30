@@ -1,6 +1,6 @@
 # volume-move
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 storage · 계보 계획 121, 145, 150, 177 · 안내서 `docs/guide/storage.md#디스크-옮기기`
+> 기준 main `07e2fcaf` (2026-12-30) · 도메인 storage · 계보 계획 121, 145, 150, 177, 192 · 안내서 `docs/guide/storage.md#디스크-옮기기`
 
 ## Purpose
 
@@ -44,7 +44,7 @@ API는 `POST /volumes/{key}/move/-preview`와 `POST /volumes/{key}/move`를 받�
 
 ### Requirement: 대상은 지금과 다른, 있는 풀이다
 
-API는 권한 확인을 지난 요청의 대상 풀이 없으면 404 `not_found`로, 볼륨이 이미 있는 풀이면 400 `invalid_request`로 거절해야 한다(SHALL).
+API는 권한 확인을 지난 요청의 대상 풀이 없으면 404 `not_found`로, 볼륨이 이미 있는 풀이면 400 `invalid_request`로 거절하고, 서로 다른 두 LVM 풀의 VG 이름이 같으면 409 `same_volume_group`으로 거절해야 한다(SHALL).
 
 #### Scenario: 없는 풀
 
@@ -56,6 +56,18 @@ API는 권한 확인을 지난 요청의 대상 풀이 없으면 404 `not_found`
 - **GIVEN** 볼륨 `boot`가 풀 `local`에 있다
 - **WHEN** `{"pool": "local"}`로 옮기기를 부른다
 - **THEN** 400 `invalid_request`다
+
+#### Scenario: 풀 이름은 다르지만 같은 VG를 쓴다
+
+- **GIVEN** `thin-a`와 `thin-b`는 `vg0`의 다른 씬 풀이고 `thin-c`는 `vg1`을 쓰며 다른 이동 제약은 없다
+- **WHEN** `thin-a`의 디스크를 `thin-b`로 옮길 때 미리보기와 실행을 차례대로 요청한다
+- **THEN** 미리보기는 200으로 답하며 `problems`에 사유 하나를 담는다. 실행 요청은 409 `same_volume_group`으로 거절한다
+- **AND** `thin-c`로 옮기면 202로 접수하고 작업이 성공한 뒤 디스크의 소속 풀은 `thin-c`다
+
+#### Scenario: 이전 노드가 같은 VG로 이동하는 작업을 이미 접수했다
+
+- **WHEN** 실행기가 서로 다른 두 풀을 읽고 같은 VG 이름을 확인한다
+- **THEN** 정리 기록을 쓰기 전에 작업을 실패로 끝낸다. 복사나 삭제를 호출하지 않으며 원본 볼륨의 소속 풀을 유지한다
 
 ### Requirement: 볼륨과 대상 풀 양쪽의 할당 권한이 있어야 한다
 
@@ -274,17 +286,34 @@ API는 실행할 노드가 알린 대상 풀의 남은 공간(`available_bytes`)
 - **WHEN** 옮기기를 부른다
 - **THEN** 409 `no_capacity`다
 
-#### Scenario: 연결 복제의 필요 공간
-
-- **GIVEN** 볼륨이 연결 복제다(`spec.base`가 있다)
-- **WHEN** 미리보기를 부른다
-- **THEN** `flattens`는 참이고 `need_bytes`는 할당된 크기가 아니라 볼륨 크기(`size_bytes`)다
-
 #### Scenario: 풀이 크기를 알리지 않았다
 
 - **GIVEN** 노드가 알린 대상 풀의 전체 크기가 0이다
 - **WHEN** 미리보기를 부른다
 - **THEN** 답에 `available_bytes`가 없고 공간 때문에 막지 않는다
+
+### Requirement: 대상 형식과 복사 방식에 따른 필요 공간
+
+API는 평탄화하는 연결 복제와 대상 형식이 raw인 암호화 복사 또는 실행 중인 VM의 비ZFS 대상 raw 복사에 `size_bytes`를 적용하고 나머지는 보고된 할당 크기가 있으면 그 값을 적용해야 한다(SHALL).
+
+#### Scenario: 정지와 실행에 따른 평문 raw 차이
+
+- **GIVEN** 연결 복제가 아닌 1 MiB raw 디스크의 `allocated_bytes`가 4096이다
+- **WHEN** 디렉터리 풀로 이동을 미리 본 뒤 VM을 켜고 다시 미리 본다
+- **THEN** `need_bytes`가 4096에서 1048576으로 바뀐다
+
+#### Scenario: ZFS의 평문 예외와 암호화
+
+- **GIVEN** 연결 복제가 아닌 20 GiB 디스크의 할당량이 3 GiB다
+- **WHEN** 켜진 VM의 디스크를 ZFS에 raw로 옮길 때의 필요량을 조회한다
+- **THEN** 평문은 3 GiB, 암호화한 것은 20 GiB다
+- **AND** 꺼진 VM의 암호화한 raw 복사도 20 GiB다
+
+#### Scenario: 연결 복제의 필요 공간
+
+- **GIVEN** 볼륨이 연결 복제다(`spec.base`가 있다)
+- **WHEN** 미리보기를 부른다
+- **THEN** `flattens`는 참이고 `need_bytes`는 할당된 크기가 아니라 볼륨 크기(`size_bytes`)다
 
 #### Scenario: 할당된 크기를 모른다
 
@@ -707,18 +736,19 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 미리보기와 옮기기는 같은 판단을 쓴다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/disk_move.rs::preview_move` `crates/orbivisor-api/src/disk_move.rs::move_volume` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/ft_api.rs::check_op` `crates/orbivisor-types/src/ft.rs::ft_allows` | `crates/orbivisor-api/tests/disk_move.rs::preview_shows_the_plan_and_its_problems` `crates/orbivisor-api/tests/disk_move.rs::a_stopped_disk_is_copied_to_the_new_pool` | 시험 |
-| 대상은 지금과 다른, 있는 풀이다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` | `crates/orbivisor-api/tests/disk_move.rs::preview_shows_the_plan_and_its_problems` | 시험 |
+| 미리보기와 옮기기는 같은 판단을 쓴다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/disk_move.rs::preview_move` `crates/orbivisor-api/src/disk_move.rs::move_volume` `crates/orbivisor-api/src/disk_move.rs::begin_move` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/ft_api.rs::check_op` `crates/orbivisor-types/src/ft.rs::ft_allows` | `crates/orbivisor-api/tests/disk_move.rs::preview_shows_the_plan_and_its_problems` `crates/orbivisor-api/tests/disk_move.rs::a_stopped_disk_is_copied_to_the_new_pool` | 시험 |
+| 대상은 지금과 다른, 있는 풀이다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/disk_move.rs::same_volume_group` `crates/orbivisor-api/src/tasks/volume_move.rs::run` | `crates/orbivisor-api/tests/disk_move.rs::preview_shows_the_plan_and_its_problems` `crates/orbivisor-api/tests/disk_move.rs::a_disk_does_not_move_inside_one_volume_group` | 시험 |
 | 볼륨과 대상 풀 양쪽의 할당 권한이 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/disk_move.rs::require_target` `crates/orbivisor-api/src/authz/owners.rs::pool_target` `crates/orbivisor-api/src/authz/owners.rs::around_volume` `crates/orbivisor-api/src/authz/mod.rs::require` | — | 코드 |
 | 공유 볼륨은 쓰는 VM마다 디스크 권한도 있어야 한다 | `crates/orbivisor-api/src/authz/mod.rs::require_shared_users` `crates/orbivisor-api/src/authz/mod.rs::require_volumes` | `crates/orbivisor-api/tests/disk_move.rs::a_shared_volume_needs_rights_on_the_vms_using_it` | 시험 |
 | 모든 노드가 기능을 알릴 때만 옮긴다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::DISK_MOVE` `crates/orbivisor-types/src/node.rs::ENCRYPTED_DISK_MOVE` | `crates/orbivisor-api/tests/disk_move.rs::encrypted_moves_wait_for_every_node_to_know_them` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
 | 준비된 독립 디스크와 조건에 맞는 컨테이너 루트만 옮긴다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/snapshots.rs::count_snapshots` `crates/orbivisor-api/src/containers.rs::check_root_pool` `crates/orbivisor-api/src/containers.rs::refuse` | — | 코드 |
-| 다른 작업이 걸린 볼륨과 자리 잡지 않은 VM의 디스크는 받지 않는다 | `crates/orbivisor-api/src/disk_move.rs::move_volume` `crates/orbivisor-api/src/volumes.rs::check_not_deleting` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | — | 코드 |
+| 다른 작업이 걸린 볼륨과 자리 잡지 않은 VM의 디스크는 받지 않는다 | `crates/orbivisor-api/src/disk_move.rs::move_volume` `crates/orbivisor-api/src/disk_move.rs::begin_move` `crates/orbivisor-api/src/volumes.rs::check_not_deleting` `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | — | 코드 |
 | 공유 볼륨은 모두 꺼진 뒤 공유 풀로만 옮긴다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-types/src/storage.rs::is_shared` | — | 코드 |
 | 방식은 쓰는 VM이 켜져 있는지로 정한다 | `crates/orbivisor-api/src/disk_move.rs::vm_live` `crates/orbivisor-api/src/disk_move.rs::MoveMode` | `crates/orbivisor-api/tests/disk_move.rs::preview_shows_the_plan_and_its_problems` `crates/orbivisor-api/tests/disk_move.rs::a_running_disk_moves_live_and_can_be_cancelled` | 시험 |
 | 두 풀을 모두 쓸 수 있는 노드에서 실행한다 | `crates/orbivisor-api/src/disk_move.rs::pick_node` `crates/orbivisor-types/src/storage.rs::pool_usable_on` | — | 코드 |
 | 대상 풀이 담는 형식이면 형식을 바꾸지 않는다 | `crates/orbivisor-api/src/disk_move.rs::move_format` `crates/orbivisor-types/src/storage.rs::pool_formats` | `crates/orbivisor-api/src/disk_move.rs::move_keeps_the_format_when_the_target_holds_it` | 시험 |
 | 대상 풀의 남은 공간이 모자라면 받지 않는다 | `crates/orbivisor-api/src/disk_move.rs::plan_move` | — | 코드 |
+| 대상 형식과 복사 방식에 따른 필요 공간 | `crates/orbivisor-api/src/disk_move.rs::plan_move` `crates/orbivisor-api/src/disk_move.rs::copies_holes` | `crates/orbivisor-api/tests/disk_move.rs::a_live_raw_copy_needs_the_whole_size` `crates/orbivisor-api/src/storage_balance.rs::a_raw_copy_of_a_running_or_encrypted_disk_takes_its_holes` | 시험 |
 | 옮기기는 VM의 줄에서 시간 제한 없이 돈다 | `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-api/src/tasks/volume_move.rs::live_copy` `crates/orbivisor-api/src/tasks/migrate.rs::DISK_STALL` `crates/orbivisor-driver/src/qemu.rs::wait_mirrors_ready` | — | 코드 |
 | 실행할 때 방식을 다시 정한다 | `crates/orbivisor-api/src/tasks/volume_move.rs::run` | — | 코드 |
 | 켜진 디스크는 VM을 멈추지 않고 갈아탄다 | `crates/orbivisor-api/src/tasks/volume_move.rs::live_copy` `crates/orbivisor-driver/src/qemu/disk_move.rs::move_disk_in_place` `crates/orbivisor-driver/src/qemu/disk_move.rs::fit_target` | `crates/orbivisor-api/tests/disk_move.rs::a_running_disk_moves_live_and_can_be_cancelled` `crates/orbivisor-driver/tests/qemu_driver.rs::a_running_disk_moves_onto_a_larger_encrypted_copy` `crates/orbivisor-driver/tests/qemu_driver.rs::a_running_disk_moves_onto_a_smaller_qcow2_copy` | 시험 |
@@ -742,7 +772,9 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
 - **이번 증분** — 계획 177에서 작업 취소 경로가 `vm-ft-protect`도 받는다. 요청 권한과 202 응답은 `crates/orbivisor-api/src/disk_move.rs::cancel_task`에서 확인했다. 보조 정리 절차는 `vm-ft`에 있다.
 - **미리보기와 실행 차이** — `D-15`·`Q-18`. `plan_move`가 통과한 안정 상태의 이중화 VM 디스크에서도 Task 생성 시 `check_op`가 `volume-move`를 거절한다. `problems`가 비어도 실행은 409 `ft_active`가 될 수 있다. 코드로만 확인했다.
 
+- **병합 시 추가 대조** — `07e2fcaf`의 `same_volume_group`은 `LvmThin`과 `LvmShared` 양쪽의 `vg` 이름을 비교한다. 서로 다른 씬 풀을 쓴 사례는 회귀 시험의 단언을 읽어 확인했다. 공유 LVM을 포함하는 조합과 정리 기록보다 검사가 앞서는 순서는 코드로 확인했다. 이미 대상 풀에 있는 작업은 이전처럼 성공으로 끝난다.
 - **계보**:
+  - 계획 192(`docs/superpowers/specs/2026-12-30-plan192-storage-balance-design.md` 제3절)에서 raw 복사의 필요 공간을 조정하고 수동·자동 이동이 `begin_move`를 공유하게 했다.
   - 설계 `docs/superpowers/specs/2026-12-17-disk-move-shared-disk-design.md`와 계획 121이 옮기기·미리보기·취소와 기능 `disk-move`를 만들었다.
     공유 볼륨의 쓰는 VM 권한 확인은 계획 121의 보안 검토에서 더해졌다.
   - 계획 145가 암호화 볼륨을 막던 409 `volume_encrypted`를 없애고 기능 `encrypted-disk-move`와 켜진 옮기기의 대상 크기 맞춤을 더했다.
@@ -750,6 +782,7 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
 - **실기 확인**: 계획 121은 켜진 옮기기·꺼진 옮기기·취소를 실험실에서 확인했다고 적었다. 계획 145의 상태 줄도 실험실 확인이고, 계획 150은
   루프 VG에서 LVM-thin 시험을 돌렸다. "실기 미확인"이라고 밝힌 동작은 세 계획에서 찾지 못했다. 재시작으로 끊긴 옮기기는 확인했다는 기록이 없다.
 - **문서와 코드의 차이**:
+  - `D-1457` 계획 192 설계 제3절은 공유 LVM 대상의 미리보기도 가상 크기로 설명한다. `plan_move`에는 공유 LVM만을 이유로 가상 크기를 쓰는 분기가 없다. `Q-2013` 참조.
   - `docs/guide/storage.md` 디스크 옮기기 — "막는 것(… 옮기기는 409)"에 ISO와 공유 볼륨을 공유 풀이 아닌 곳으로 옮기기를 넣었다 — 코드는
     이 둘과 같은 풀을 400 `invalid_request`로 거절한다.
   - 같은 절 — "다른 Task(스냅샷·백업·마이그레이션)가 VM에 있음"이면 막는다 — 코드는 전원·마이그레이션 Task, 클러스터 사이 옮기기, 라이브
@@ -768,6 +801,7 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
   - 설계 §5.2 — CLI 옵션 `--dry-run`, `vm disk move`의 디스크 번호 — 코드는 `--preview`이고 디스크는 볼륨 이름이나 id만 받는다.
   - `crates/orbivisor-types/src/node.rs`의 `DISK_MOVE` 주석 — Task 취소도 모든 노드가 알릴 때만 받는다 — 취소는 Task를 맡은 노드 하나만 본다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 대상 형식과 복사 방식에 따른 필요 공간 — ZFS 예외·암호화 복사의 실제 바이트 수·연결 복제·할당량 미보고는 코드로 확인했다. 보조 함수 시험은 raw 여부와 실행·암호화 조건만 확인한다.
   - 옮기기 시험은 Task를 다른 노드에 두고 볼륨 위치를 직접 바꿨다. 실제 실행 노드와 저장 위치의 관계는 코드로 확인했다.
   - 사본 정리의 "같은 볼륨을 또 옮긴다". 회귀 시험의 기록은 `target`이고 `move` 기록과 다음 Task가 겹치는 경우는 코드로 확인했다.
   - 미리보기와 옮기기는 같은 판단을 쓴다: "옮기기 요청"의 감사 설명. "막는 까닭이 여럿이다"는 옮기기의 409만
@@ -786,6 +820,7 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
   - 웹은 막는 까닭이 없는 미리보기를 받은 뒤에만 옮기기를 보낸다: 필요한 공간의 표시, 미리보기 요청이 실패한 때, "고를 수 있는 풀", "준비되지 않은
     볼륨", 기능·권한이 없거나 ISO일 때 메뉴가 없는 것.
 - **다루지 않는 것**:
+  - 자동 이동의 후보 선정과 균형 보기에서 미리보기 없이 추천 적용 — `storage-balance`
   - 볼륨을 공유 디스크로 바꾸기와 여러 VM에 붙이기(기능 `shared-disks`, `volume share`) — `shared-disks`
   - 마이그레이션의 디스크마다 풀(`pools`, `--disk-pool`)과 마이그레이션 실행기의 취소 처리 — `local-disk-migration`, 단계 `queued`의 줄 —
     `migration-admission`
@@ -794,6 +829,7 @@ ISO가 아닌 볼륨에 옮기기 메뉴를 보이고, 고른 대상 풀의 미�
   - Task의 조회·줄·시간 제한의 공통 규칙 — `tasks`, 옮긴 뒤의 증분 백업 — `incremental-backups`
   - Task 서랍의 취소 단추 — `tasks`
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
+  - `Q-2013` 결함 의심 — 할당량이 가상 크기보다 작은 일반 qcow2의 공유 LVM 이동에서 `plan_move`는 할당량만 검사할 수 있다. 실제 라이브 대상은 가상 크기로 LV를 만들면서 메타데이터와 여유 공간도 잡으므로 미리보기가 통과해도 생성에 실패할 수 있다. `crates/orbivisor-api/src/disk_move.rs::plan_move`, `crates/orbivisor-api/src/tasks/volume_move.rs::run`, `crates/orbivisor-driver/src/storage/lvm.rs::lv_bytes`.
   - 결함 의심: 갈아탄 뒤 볼륨 기록을 쓰지 못하면 도는 VM이 쓰는 새 사본을 지운다. 지금 동작 — 기록 쓰기가 판 어긋남이 아닌 오류(과반수
     상실의 시간 초과 등)로 끝나면 다시 시도하지 않고 Task가 `cannot record the moved volume:`으로 실패한다. 기록은 원본 풀을 가리키므로
     30분마다 도는 정리가 QEMU를 보지 않고 새 사본을 지우고, 다음 켜기는 갈아타기 전의 원본을 연다. 의심하는 까닭 — 설계 §5.3과

@@ -6,7 +6,7 @@ import { Link, useLocation } from "react-router";
 
 import { fetchList, listKey } from "@/api/live";
 import { useNavUser } from "@/auth/usePermissions";
-import { crumbsOf } from "@/layout/nav";
+import { crumbsOf, placeOf } from "@/layout/nav";
 
 /**
  * 머리줄 왼쪽의 `묶음 › 항목 › 리소스`. 묶음 이름은 링크가 아니다. 768px 아래에서는 지금 화면 이름 하나와, 위 단계가 링크면 그리로
@@ -15,7 +15,9 @@ import { crumbsOf } from "@/layout/nav";
 export function Breadcrumbs() {
   const { t } = useTranslation();
   const me = useNavUser();
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const { pathname } = location;
+  const place = placeOf(location);
   // 백업 파일 찾아보기(계획 69)의 백업 id는 백업 이름으로 보인다. 그 화면에서만, 백업을 읽을 수 있을 때만 백업 목록을 읽는다
   // (화면이 이미 읽는다). 읽을 수 없으면 id 그대로다.
   const onBackup = pathname.startsWith("/backups/") && me.gate.reads("backup");
@@ -26,9 +28,17 @@ export function Breadcrumbs() {
     select: (list) => list.items,
     enabled: onBackup,
   });
-  const crumbs = crumbsOf(pathname, me.gate, t, (prefix, segment) =>
+  let crumbs = crumbsOf(place, me.gate, t, (prefix, segment) =>
     prefix === "/backups" ? backups.data?.find((b) => b.id === segment)?.name : undefined,
   );
+  if (place !== pathname) {
+    // 진단: 대상의 목록 화면으로 돌아가는 링크 뒤에 이 화면 이름
+    crumbs = [
+      ...crumbs.slice(0, -1),
+      { ...crumbs.at(-1)!, to: place },
+      { label: t("diagnoseEntry.open") },
+    ];
+  }
   if (crumbs.length === 0) {
     return null;
   }

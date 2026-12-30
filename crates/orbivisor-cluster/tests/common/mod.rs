@@ -8,7 +8,7 @@ use openraft::ServerState;
 use orbivisor_cluster::memnet::MemRouter;
 use orbivisor_cluster::store::StoreError;
 use orbivisor_cluster::types::{NodeId, OrbNode};
-use orbivisor_cluster::{Cluster, ClusterConfig, ClusterError};
+use orbivisor_cluster::{Cluster, ClusterConfig, ClusterError, LeaderBridge};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{Volume, VolumeSpec};
@@ -55,6 +55,8 @@ pub struct TestCluster {
     pub forward: bool,
     /// 선거에 나서지 않는 노드(`enable_elect = false`, 위트니스)
     pub witnesses: BTreeSet<NodeId>,
+    /// 노드마다의 [`LeaderBridge`]. 빼면 그것을 모르는 옛 버전 노드가 된다.
+    pub bridges: BTreeMap<NodeId, LeaderBridge>,
     root: TempDir,
 }
 
@@ -73,9 +75,9 @@ impl TestCluster {
         Self::build(n, raft_config(), Duration::from_secs(10), true, &[]).await
     }
 
-    /// `witnesses`가 선거에 나서지 않는 클러스터. 노드 1에서 초기화하므로 1은 넣지 않는다.
+    /// `witnesses`가 선거에 나서지 않고 팔로워가 요청을 리더로 전달하는 클러스터. 노드 1에서 초기화하므로 1은 넣지 않는다.
     pub async fn start_with_witnesses(n: u64, witnesses: &[u64]) -> Self {
-        Self::build(n, raft_config(), Duration::from_secs(5), false, witnesses).await
+        Self::build(n, raft_config(), Duration::from_secs(5), true, witnesses).await
     }
 
     async fn build(
@@ -92,6 +94,7 @@ impl TestCluster {
             write_timeout,
             forward,
             witnesses: witnesses.iter().map(|&i| node(i)).collect(),
+            bridges: BTreeMap::new(),
             root: TempDir::new().unwrap(),
         };
         for i in 1..=n {
@@ -113,6 +116,7 @@ impl TestCluster {
             enable_elect: !self.witnesses.contains(&id),
             ..self.raft.clone()
         };
+        config.witness = self.witnesses.contains(&id);
         config.write_timeout = self.write_timeout;
         let deadline = Instant::now() + Duration::from_secs(5);
         let cluster = loop {
@@ -131,12 +135,16 @@ impl TestCluster {
             cluster
         };
         self.router.register(id, &cluster);
+        self.bridges.insert(id, LeaderBridge::spawn(&cluster));
         self.nodes.insert(id, cluster);
     }
 
     /// 노드를 멈춘다(프로세스 종료에 해당). 데이터 디렉터리는 남는다.
     pub async fn stop(&mut self, id: NodeId) {
         self.router.unregister(id);
+        if let Some(bridge) = self.bridges.remove(&id) {
+            bridge.shutdown().await;
+        }
         let cluster = self.nodes.remove(&id).unwrap();
         cluster.shutdown().await.unwrap();
     }

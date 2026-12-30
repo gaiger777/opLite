@@ -666,3 +666,21 @@ it("says a hidden tab is not permitted instead of loading forever", async () => 
   // 클러스터 전환(이름은 cluster.read가 있어야 읽는다)도 없다.
   expect(screen.queryByRole("button", { name: /^Switch cluster/ })).not.toBeInTheDocument();
 });
+
+// 진단은 메뉴에 없다 — 들어온 대상의 목록이 지금 항목이고, 이동 경로로 그리 돌아간다.
+it.each([
+  ["task", "Activity", "/activity"],
+  ["alert", "Alerts", "/alerts"],
+  ["vm", "Virtual machines", "/vms"],
+  ["node", "Nodes & cluster", "/nodes"],
+])("places the diagnosis of a %s under %s", async (kind, name, to) => {
+  const wide = wideScreen();
+  shell(`/diagnose?kind=${kind}&id=x`);
+  const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
+  expect(within(crumbs).getByText("Diagnose")).toHaveAttribute("aria-current", "page");
+  const up = within(crumbs).getAllByRole("link").at(-1)!;
+  expect(up).toHaveAttribute("href", to);
+  const nav = screen.getByRole("navigation", { name: "Main" });
+  expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent(name);
+  wide.mockRestore();
+});

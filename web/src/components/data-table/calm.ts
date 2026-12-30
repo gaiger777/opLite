@@ -399,7 +399,7 @@ export function useCalmRows<T>(
 
 interface Pins {
   key: string;
-  /** 잴 때의 표 상자 폭 */
+  /** 잴 때의 표 상자 안쪽 폭 */
   box: number;
   /** 열마다 지금까지 본 가장 넓은 내용 폭(px) */
   needs: number[];
@@ -407,11 +407,18 @@ interface Pins {
   total: number;
 }
 
-/** `pinColumns`가 만지는 표의 모양(시험은 가짜 표로 돈다) */
+/**
+ * 이보다 넓어지면 넘친 것이다(px). 정수로 반올림된 `scrollWidth`·`clientWidth`로는 1px보다 작게 넘친 것이 보이지 않는데, 2배율
+ * 화면은 0.25px만, 확대한 화면은 0.1px만 넘쳐도 가로 스크롤바를 그린다. 배치의 가장 작은 단위(1/64px)보다 작게.
+ */
+const PIN_SLACK = 0.01;
+
+/** `pinColumns`가 만지는 표의 모양(시험은 가짜 표로 돈다). 폭은 모두 소수까지의 실제 폭이다. */
 export interface PinTable {
-  scrollWidth: number;
+  width(): number;
   style: { width: string };
-  box: { clientWidth: number };
+  /** 표 상자의 안쪽(테두리를 뺀) 폭 */
+  box: { width(): number };
   heads: { style: { minWidth: string }; width(): number }[];
   /** 재는 동안 펼친 "자세히" 줄을 감춘다(그 긴 글이 열 폭을 정하지 않게) */
   hideDetails?(hidden: boolean): void;
@@ -424,12 +431,12 @@ export interface PinTable {
  * 표 상자의 폭이나 열 구성(`key`)이 바뀌면 처음부터 다시 잰다. 돌려주는 값이 다음 호출의 `pins`다.
  */
 export function pinColumns(table: PinTable, pins: Pins | null, key: string): Pins | null {
-  const box = table.box.clientWidth;
+  const box = table.box.width();
   if (box === 0) {
     return pins; // 배치가 없는 환경(jsdom)·숨은 표
   }
   const fresh = !pins || pins.key !== key || pins.box !== box;
-  if (!fresh && table.scrollWidth <= pins.total + 0.5) {
+  if (!fresh && table.width() <= pins.total + PIN_SLACK) {
     return pins; // 고정 폭을 넘은 열이 없다
   }
   const heads = table.heads;
@@ -443,7 +450,7 @@ export function pinColumns(table: PinTable, pins: Pins | null, key: string): Pin
   const needs = natural.map((w, i) => Math.max(w, fresh ? 0 : (pins.needs[i] ?? 0)));
   // ② 그 폭을 먼저 주고 남는 폭을 표가 나누게 한다. 다 들어가지 않으면(긴 글이 줄을 바꾸는 표) 지금 내용대로만.
   heads.forEach((h, i) => (h.style.minWidth = `${Math.ceil(needs[i]!)}px`));
-  if (table.scrollWidth > box + 0.5) {
+  if (table.width() > box + PIN_SLACK) {
     // 상자보다 넓은 표(가로로 미는 표·긴 글이 줄을 바꾸는 표)는 고정하지 않는다 — 고정하면 쪽을 넘기거나 값이 바뀔 때마다
     // 최소 폭만 커진다. 열 구성·쪽(`key`)이나 상자 폭이 바뀔 때 다시 본다.
     clear();
@@ -454,7 +461,14 @@ export function pinColumns(table: PinTable, pins: Pins | null, key: string): Pin
   const widths = heads.map((h) => h.width());
   heads.forEach((h, i) => (h.style.minWidth = `${widths[i]}px`));
   table.hideDetails?.(false);
-  return { key, box, needs, total: table.scrollWidth };
+  return { key, box, needs, total: table.width() };
+}
+
+/** 상자의 안쪽 폭(소수까지). 배치가 없는 환경(jsdom)에서는 0 */
+function innerWidth(box: HTMLElement): number {
+  const { borderLeftWidth, borderRightWidth } = getComputedStyle(box);
+  const outer = box.getBoundingClientRect().width;
+  return outer && outer - parseFloat(borderLeftWidth) - parseFloat(borderRightWidth);
 }
 
 /**
@@ -476,11 +490,9 @@ export function useStableColumns(el: HTMLTableElement | null, key: string) {
     }));
     pins.current = pinColumns(
       {
-        get scrollWidth() {
-          return el.scrollWidth;
-        },
+        width: () => el.getBoundingClientRect().width,
         style: el.style,
-        box,
+        box: { width: () => innerWidth(box) },
         heads,
         hideDetails: (hidden) =>
           el
@@ -509,14 +521,15 @@ export function useStableColumns(el: HTMLTableElement | null, key: string) {
         alive = false;
       };
     }
-    let width = box.clientWidth;
+    let width = innerWidth(box);
     // 표 자체의 폭도 본다: 칸 안의 부품이 제 자료를 늦게 받아(네트워크 목록의 서브넷 사용 막대) 표만 다시 그리지 않고
     // 넓어지면, 표를 다시 그리지 않는 한 고정 폭을 넘은 채(표 안 가로 스크롤) 남았다(계획 85-5).
-    let table = el.offsetWidth;
+    let table = el.getBoundingClientRect().width;
     const observer = new ResizeObserver(() => {
-      if (box.clientWidth !== width || el.offsetWidth !== table) {
-        width = box.clientWidth;
-        table = el.offsetWidth;
+      const [nextWidth, nextTable] = [innerWidth(box), el.getBoundingClientRect().width];
+      if (nextWidth !== width || nextTable !== table) {
+        width = nextWidth;
+        table = nextTable;
         redraw((n) => n + 1);
       }
     });

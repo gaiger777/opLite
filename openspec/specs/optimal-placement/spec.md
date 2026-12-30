@@ -1,6 +1,6 @@
 # optimal-placement
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 53, 55, 64, 86, 94, 106, 133, 143, 147 · 안내서 `docs/guide/ha.md#최적-배치`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 placement · 계보 계획 53, 55, 64, 86, 94, 106, 133, 143, 147, 192 · 안내서 `docs/guide/ha.md#최적-배치`
 
 ## Purpose
 
@@ -14,6 +14,11 @@
 
 API는 요청자가 볼 수 없는 VM의 추천을 `recommendations`와 추천 목록에서 빼고, `GET /placement`에서는 뺀 수를 `hidden_recommendations`로
 알려야 한다(SHALL).
+
+#### Scenario: 같은 상태에 디스크 이동 추천이 있다
+
+- **WHEN** `GET /placement`로 VM 배치 결과를 읽는다
+- **THEN** `storage`는 응답에서 뺀다. 디스크 이동은 `GET /storage-balance`에서 별도 권한 검사 뒤 읽는다
 
 #### Scenario: 루트의 `cluster.read`만 가진 사용자
 
@@ -564,7 +569,7 @@ CLI는 `placement recommendations`·`placement set`·`placement apply`로 같은
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 볼 수 없는 VM의 추천은 수로만 알린다 | `crates/orbivisor-api/src/placement_api.rs::get_placement` `crates/orbivisor-api/src/simulate_api.rs::hidden_vms` `crates/orbivisor-api/src/simulate_api.rs::recommendations` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/placement.rs::recommends_moving_a_vm_off_the_busy_node` | 시험 |
+| 볼 수 없는 VM의 추천은 수로만 알린다 | `crates/orbivisor-api/src/placement_api.rs::get_placement` `crates/orbivisor-api/src/simulate_api.rs::hidden_vms` `crates/orbivisor-api/src/simulate_api.rs::recommendations` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-types/src/placement.rs` | `crates/orbivisor-api/tests/placement.rs::recommends_moving_a_vm_off_the_busy_node` `crates/orbivisor-api/tests/storage_balance.rs::a_recommended_move_is_applied_by_the_volume_api` | 시험 |
 | 불균형은 CPU와 메모리 표준편차의 평균이다 | `crates/orbivisor-api/src/balance.rs::imbalance` `crates/orbivisor-api/src/balance.rs::target_node` `crates/orbivisor-api/src/balancer.rs::view` | `crates/orbivisor-api/src/balance.rs::imbalance_is_the_mean_of_the_cpu_and_memory_deviations` `crates/orbivisor-api/tests/placement.rs::recommends_moving_a_vm_off_the_busy_node` | 시험 |
 | 회차는 리더에서만 5분마다 돈다 | `crates/orbivisor-api/src/balancer.rs::BalancerConfig` `crates/orbivisor-api/src/balancer.rs::tick` `crates/orbivisor-api/src/balancer.rs::FIRST_RUN` `crates/orbivisor-api/src/balancer.rs::run_once` `crates/orbivisor-api/src/restore_hold.rs::active` | — | 코드 |
 | 쉬는 까닭이 있으면 계산하지 않고 까닭을 알린다 | `crates/orbivisor-api/src/balance.rs::paused` `crates/orbivisor-api/src/balancer.rs::run_once` | `crates/orbivisor-api/src/balance.rs::the_balancer_pauses_for_these_reasons` `crates/orbivisor-api/tests/placement.rs::pauses_while_a_node_is_in_maintenance` `crates/orbivisor-api/tests/placement.rs::pauses_while_a_node_does_not_support_placement` | 시험 |

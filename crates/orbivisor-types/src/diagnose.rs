@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 /// 사건 시각 앞뒤로 보는 길이(15분)
 pub const WINDOW_MS: u64 = 15 * 60 * 1000;
-/// 시간표에 넣는 노드 로그 오류 줄의 최대 수
+/// 시간표에 넣는 노드 로그 줄(오류, 대상이 적힌 경고)의 최대 수
 pub const MAX_LOG_LINES: usize = 50;
 /// 시간표의 출처마다 최대 줄 수(로그 빼고)
 pub const MAX_PER_SOURCE: usize = 100;
@@ -189,7 +189,13 @@ pub fn checks_for(symptom: Symptom) -> &'static [CheckId] {
         Symptom::StorageProblem => &[PoolState, TaskFailure, FiringAlerts, NodeState],
         Symptom::NetworkProblem => &[Networks, LinkAlerts, FiringAlerts, NodeState],
         Symptom::CapacityRunway => &[CapacityForecast, PoolState, FiringAlerts],
-        Symptom::General => &[NodeState, FiringAlerts, RecentFailures, PoolState],
+        Symptom::General => &[
+            TaskFailure,
+            NodeState,
+            FiringAlerts,
+            RecentFailures,
+            PoolState,
+        ],
     }
 }
 
@@ -466,7 +472,7 @@ pub struct Diagnosis {
     pub timeline: Vec<TimelineEntry>,
     /// 점검 순서대로
     pub checks: Vec<DiagnoseCheck>,
-    /// 읽지 못한 시간표 출처(`node_logs_rate_limited` …)
+    /// 읽지 못한 시간표 출처(`node_logs_rate_limited` …). 권한이 없어 노드 로그를 뺐으면 `node_logs_admin_only`
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub notes: Vec<String>,
@@ -634,6 +640,8 @@ mod tests {
             let set: std::collections::HashSet<_> = checks.iter().collect();
             assert_eq!(set.len(), checks.len(), "{s:?}");
         }
+        // 규칙이 없는 작업의 실패도 그 까닭부터 보인다
+        assert_eq!(checks_for(Symptom::General)[0], CheckId::TaskFailure);
         // 켜지지 않음의 순서(설계 §3 ①~⑦)
         assert_eq!(
             checks_for(Symptom::VmWontStart)

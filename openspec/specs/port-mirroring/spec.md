@@ -1,6 +1,6 @@
 # port-mirroring
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 183 · 안내서 `docs/guide/network.md#포트-미러링`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 network · 계보 계획 183 · 안내서 `docs/guide/network.md#포트-미러링`
 
 ## Purpose
 
@@ -450,6 +450,11 @@ CLI는 목록에 미러별 상태를 보이고 상세에는 노드별 문제와 
 
 웹은 `/port-mirrors`에서 만료·실패·복사 중·대기 순서로 상태를 판정하고 관리자에게만 변경 동작을 제공해야 한다(SHALL).
 
+#### Scenario: 목록에 항목이 없다
+
+- **WHEN** 빈 목록 화면이 열린다
+- **THEN** 제목 옆에는 `mirrors` 도움말이 있고 빈 목록에는 `portMirror` 그림과 `mirrors.page` 설명이 표시된다
+
 #### Scenario: 노드 보고
 
 - **WHEN** 미러링 목록을 확인한다
@@ -513,7 +518,7 @@ CLI는 목록에 미러별 상태를 보이고 상세에는 노드별 문제와 
 | 노드 단위 미러링 실패 경보 | `crates/orbivisor-api/src/alerts/engine.rs::mirror_findings` `crates/orbivisor-types/src/alert.rs::default_safety_rules` | `crates/orbivisor-api/tests/alerts.rs::a_node_that_cannot_copy_raises_port_mirror_failed` `crates/orbivisor-types/src/alert.rs::port_mirror_condition` | 시험 |
 | CLI의 원본·대상과 변경 범위 | `crates/orbivisorctl/src/port_mirror.rs::CreateArgs` `crates/orbivisorctl/src/port_mirror.rs::UpdateArgs` `crates/orbivisorctl/src/port_mirror.rs::create_body` `crates/orbivisorctl/src/port_mirror.rs::nic_of` `crates/orbivisorctl/src/port_mirror.rs::run` | — | 코드 |
 | CLI의 결과 표시 | `crates/orbivisorctl/src/port_mirror.rs::run` `crates/orbivisorctl/src/port_mirror.rs::row` `crates/orbivisorctl/src/port_mirror.rs::print_one` `crates/orbivisorctl/src/port_mirror.rs::problem` | `crates/orbivisorctl/src/port_mirror.rs::a_mirror_shows_what_is_wrong_and_what_is_left_out` | 시험 |
-| 웹의 상태 판정과 변경 권한 | `web/src/sdn/mirrors/PortMirrorsPage.tsx::PortMirrorsPage` `web/src/sdn/mirrors/api.ts::mirrorState` `web/src/sdn/mirrors/api.ts::useMirrors` | `web/src/sdn/mirrors/PortMirrorsPage.test.tsx` | 시험 |
+| 웹의 상태 판정과 변경 권한 | `web/src/sdn/mirrors/PortMirrorsPage.tsx::PortMirrorsPage` `web/src/sdn/mirrors/api.ts::mirrorState` `web/src/sdn/mirrors/api.ts::useMirrors` `web/src/help/diagramIds.ts` `web/src/help/diagrams/index.tsx` | `web/src/sdn/mirrors/PortMirrorsPage.test.tsx` | 시험 |
 | 웹의 편집과 버전 조건 | `web/src/sdn/mirrors/PortMirrorsPage.tsx::MirrorSheet` `web/src/sdn/mirrors/PortMirrorsPage.tsx::PortMirrorsPage` `web/src/sdn/mirrors/api.ts::mirrorErrors` `web/src/sdn/mirrors/api.ts::mirrorSpec` `web/src/sdn/mirrors/api.ts::mirrorNics` | `web/src/sdn/mirrors/PortMirrorsPage.test.tsx` | 시험 |
 
 ## 확인 메모
@@ -531,3 +536,5 @@ CLI는 목록에 미러별 상태를 보이고 상세에는 노드별 문제와 
   - 결함 의심(대장 `Q-1985`): CLI는 읽은 스펙을 수정해 통째로 보내지만 웹과 달리 읽은 revision을 보내지 않아 그 사이의 변경을 덮을 수 있다. `crates/orbivisorctl/src/port_mirror.rs::run`, `crates/orbivisorctl/src/client.rs::Client::put`, `crates/orbivisor-api/src/port_mirrors.rs::put_port_mirror`.
   - 결함 의심(대장 `Q-1986`): 다른 미러링 둘을 동시에 교체하면 양쪽의 세션 검사가 모두 먼저 끝날 수 있다. 저장소에서 VNI만 독점 검사하므로 같은 수집기의 같은 번호가 겹칠 여지가 있다. `crates/orbivisor-api/src/port_mirrors.rs::check_session`, `crates/orbivisor-cluster/src/exclusive.rs::exclusive_values`.
   - 결함 의심(대장 `Q-1987`): 제거 대기 중에는 실제 순번으로 계산한 원본을 웹이 스펙 순번에 표시해 다른 NIC에 표시하거나 빠뜨릴 수 있다. `crates/orbivisor-types/src/port_mirror.rs::live_nics`, `web/src/sdn/mirrors/vm.ts::useVmMirrors`, `web/src/vms/detail/HardwareTab.tsx::HardwareTab`.
+
+- **시험이 없는 시나리오** — 빈 목록의 그림·도움말 연결은 웹 구현에서 확인했다.

@@ -28,6 +28,7 @@ import {
   isLegacyPath,
   itemHome,
   navOf,
+  placeOf,
   OLD_OPEN_KEY,
   pageVisible,
 } from "@/layout/nav";
@@ -331,8 +332,7 @@ function MobileNav({ open, onOpenChange }: { open: boolean; onOpenChange(v: bool
  */
 function PhoneTabBar({ onMenu, menuOpen }: { onMenu(): void; menuOpen: boolean }) {
   const { t } = useTranslation();
-  const { pathname } = useLocation();
-  const hit = navOf(pathname);
+  const hit = navOf(placeOf(useLocation()));
   const tabs = [
     { id: "dashboard", to: "/", label: t("nav.tab.home"), Icon: House },
     { id: "vms", to: "/vms", label: t("nav.tab.vms"), Icon: Monitor },

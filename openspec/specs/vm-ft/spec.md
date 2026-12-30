@@ -1,6 +1,6 @@
 # vm-ft
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 compute · 계보 계획 177, 181 · 안내서 `docs/guide/ft.md#무중단-이중화ft`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 compute · 계보 계획 177, 181 · 안내서 `docs/guide/ft.md#무중단-이중화ft`
 
 ## Purpose
 
@@ -482,7 +482,7 @@ API는 `DELETE /vms/{key}/ft`를 받으면 이중화 상태 기록이 없는 설
 
 #### Scenario: 넘어간 시각의 경계
 
-- **WHEN** `last_failover.at`이 1,000 ms 전이다
+- **WHEN** `planned`가 거짓이고 `last_failover.at`이 1,000 ms 전이다
 - **THEN** 지금은 보호되더라도 `ft_failover`가 참이고 정확히 3,600,000 ms 전이면 거짓이다
 - **AND** 기본 규칙은 대기·반복·해소 통지 없이 경고한다
 
@@ -558,6 +558,25 @@ VM의 이중화 호환 검사에서 USB 장치 목록이 비어 있는지 확인
 - **WHEN** 비어 있지 않은 USB 목록으로 이중화 충돌을 조사한다
 - **THEN** 충돌 목록에 `usb`가 들어간다
 
+### Requirement: 유지보수 전환을 장애 경보에서 제외한다
+
+FT 관리자는 보조가 인계할 때 기존 주 노드의 유지보수 여부를 전환 기록에 남기고 경보 평가기는 계획된 전환을 제외해야 한다(SHALL).
+
+#### Scenario: 마지막 전환의 종류를 표시한다
+
+- **WHEN** `last_failover.planned`가 참이다
+- **THEN** CLI와 웹의 전환 노드 쌍에 유지보수 표시가 붙는다. 거짓은 직렬화에서 생략하고 값이 없으면 거짓으로 읽는다
+
+#### Scenario: 주 노드를 비운다
+
+- **WHEN** 유지보수 중인 주 노드의 보호된 VM을 보조에 넘긴다
+- **THEN** `last_failover.planned`가 참이며 이 전환 때문에 `ft_failover`가 울리지 않는다
+
+#### Scenario: 일반 종료나 수동 인수
+
+- **WHEN** 주 노드가 유지보수 표시 없이 종료되거나 관리자가 `take-over`로 인수한다
+- **THEN** `planned`는 거짓이고 전환 시각이 최근 한 시간 범위에 있는지 평가한다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -591,6 +610,7 @@ VM의 이중화 호환 검사에서 USB 장치 목록이 비어 있는지 확인
 | 웹은 준비 상태와 권한에 따라 조작을 제한한다 | `web/src/vms/ft/model.ts::ftBlock` `web/src/vms/ft/model.ts::ftItem` `web/src/vms/ft/FtDialog.tsx::FtDialog` `web/src/vms/detail/FtCard.tsx::On` `web/src/vms/ft/FtDialog.tsx` `web/src/vms/VmMenu.tsx` | `web/src/vms/detail/FtCard.test.tsx` | 시험 |
 | 목록에서는 VM 하나에 이중화 상태를 함께 보인다 | `web/src/vms/VmListPage.tsx::VmListPage` `web/src/vms/VmListPage.tsx::VmCard` `web/src/vms/ft/FtRole.tsx::FtRole` `web/src/vms/ft/model.ts::ftCopyNode` `web/src/vms/ft/copyRow.tsx::ftCopyCells` `web/src/i18n/ko.json` `web/src/vms/ft/model.ts::holdsFt` `web/src/vms/ft/i18n/ko.json` | `web/src/vms/VmListPage.test.tsx` | 시험 |
 | 이중화와 USB의 충돌 | `crates/orbivisor-types/src/ft.rs::ft_conflicts` | — | 코드 |
+| 유지보수 전환을 장애 경보에서 제외한다 | `crates/orbivisor-api/src/ft.rs::FtManager::record` `crates/orbivisor-api/src/ft.rs::FtManager::drains` `crates/orbivisor-api/src/ft_api.rs::take_over_ft` `crates/orbivisor-api/src/alerts/engine.rs::ft_findings` `crates/orbivisor-types/src/ft.rs::FtFailover` `crates/orbivisorctl/src/ft.rs::print_status` `web/src/vms/detail/FtCard.tsx::FtCard` | `crates/orbivisor-api/tests/ft.rs::draining_moves_the_secondary_or_hands_over` `crates/orbivisor-api/tests/ft.rs::a_host_shutdown_hands_over` `crates/orbivisor-api/tests/alerts.rs::fault_tolerance_alerts` `crates/orbivisorctl/src/ft.rs::goes_on_with_the_second_copy` `web/src/vms/detail/FtCard.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -610,3 +630,5 @@ VM의 이중화 호환 검사에서 USB 장치 목록이 비어 있는지 확인
 - **남은 의문** — 결함 의심(대장 `Q-1956`, 수동 인계 상태와 경보 문구를 별도의 모의 시험으로 확인, 실기 미확인). 두 쪽이 다 꺼져 관리자가 보조 디스크로 다시 켜는 경우에도 `take_over_ft`가 `last_failover`를 기록한다. `ft_findings`는 이 시각만 보고 1시간 동안 `ft_failover`의 설명에 `without a restart`를 넣는다. 실제로 새로 부팅한 경우를 무중단 전환으로 오인할 수 있다. 근거는 `crates/orbivisor-api/src/ft_api.rs::take_over_ft`, `crates/orbivisor-api/src/ft.rs::before_start`, `crates/orbivisor-api/src/alerts/engine.rs::ft_findings`다.
   - `Q-1971`·`Q-1975` — 예전 사본 안내와 번역 키 노출은 목록 재구성 후 같은 시작 전 조건에서 재현되지 않았다. 별도 [모의 시험](../../reviews/93aabc94/reproduction.md)에서 이중화 번역 묶음을 비우고 목록에 바로 진입해 `Primary`·`Not started`와 보조 행 부재를 확인했다.
 - **증분 근거** — 카드, 노드 필터, 동기화 중과 보조 ID가 없을 때의 표시는 코드를 대조했다.
+
+- **추가 확인** — 일반 종료와 노드 비우기는 기록의 표지를 단언한다. 직접 인수의 표지와 경보 시간식은 코드를 대조했다. 회수 기능 사용 시 보조와 사본의 물리 보장 경계는 `memory-reclaim`에서 다룬다.

@@ -478,6 +478,9 @@ api:PATCH /routers/{key}	routers	Object	Router	network.config	200 4XX	yes	crates
 api:POST /san/prepare	storage-pools	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/san.rs::prepare
 api:POST /san/scan	storage-pools	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/san.rs::scan
 api:POST /san/volume-groups	storage-pools	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/san.rs::create_volume_group
+api:POST /san/volume-groups/{pool}/accept-paths	storage-pools	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/san.rs::accept_paths
+api:POST /san/volume-groups/{pool}/grow	storage-pools	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/san.rs::grow_volume_group
+api:POST /san/volume-groups/{pool}/luns	storage-pools	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/san.rs::add_lun
 api:DELETE /sdn	sdn	Root		cluster.admin	204 4XX	yes	crates/orbivisor-api/src/sdn.rs::delete_sdn
 api:GET /sdn	sdn	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/sdn.rs::get_sdn
 api:POST /sdn	sdn	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/sdn.rs::init_sdn
@@ -500,6 +503,7 @@ api:GET /settings	settings	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/s
 api:PATCH /settings	settings	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/settings.rs::patch_settings
 api:POST /simulate	placement	Root		cluster.read	200 4XX 503	yes	crates/orbivisor-api/src/simulate_api.rs::simulate
 api:GET /snapshots	snapshots	List			200 4XX	yes	crates/orbivisor-api/src/snapshots.rs::list_snapshots
+api:GET /storage-balance	storage	Root		cluster.read	200 4XX 503	yes	crates/orbivisor-api/src/storage_balancer.rs::get_storage_balance
 api:GET /storage-pools	storage	List			200 4XX	yes	crates/orbivisor-api/src/resources.rs::list_pools
 api:POST /storage-pools	storage	Handler			201 4XX	yes	crates/orbivisor-api/src/resources.rs::create_pool
 api:DELETE /storage-pools/{key}	storage	Object	StoragePool	storage.config	204 4XX	yes	crates/orbivisor-api/src/resources.rs::delete_pool
@@ -656,6 +660,7 @@ api:GET /volumes/{key}	storage	Read	Volume		200 4XX	yes	crates/orbivisor-api/src
 api:POST /volumes/{key}/flatten	storage	Object	Volume	storage.allocate	202 4XX	yes	crates/orbivisor-api/src/volumes.rs::flatten_volume
 api:POST /volumes/{key}/move	storage	Object	Volume	storage.allocate	202 4XX	yes	crates/orbivisor-api/src/disk_move.rs::move_volume
 api:POST /volumes/{key}/move/-preview	storage	Object	Volume	storage.allocate	200 4XX	yes	crates/orbivisor-api/src/disk_move.rs::preview_move
+api:POST /volumes/{key}/reclaim	storage	Object	Volume	storage.allocate	202 4XX	yes	crates/orbivisor-api/src/volumes.rs::reclaim_volume
 api:POST /volumes/{key}/resize	storage	Object	Volume	storage.allocate	202 4XX	yes	crates/orbivisor-api/src/volumes.rs::resize_volume
 api:POST /volumes/{key}/restore-sessions	backup-api	Object	Volume	storage.allocate	202 4XX	yes	crates/orbivisor-api/src/backup_api.rs::open_restore_session
 api:PUT /volumes/{key}/role	storage	Object	Volume	storage.allocate	204 4XX	yes	crates/orbivisor-api/src/volumes.rs::set_volume_role

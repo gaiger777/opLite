@@ -1,6 +1,6 @@
 # diagnose
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 observe · 계보 계획 138, 147, 181 · 안내서 `docs/guide/logs.md#원인-찾기`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 observe · 계보 계획 138, 147, 181, 189 · 안내서 `docs/guide/logs.md#원인-찾기`
 
 ## Purpose
 
@@ -278,9 +278,9 @@ API는 `disk_pools`와 `networks`에서 VM이 쓰는 볼륨의 풀과 NIC의 네
 #### Scenario: 디스크의 풀
 
 - **WHEN** `disk_pools`가 VM의 디스크를 차례로 본다
-- **THEN** 처음 걸린 것으로 볼륨이 없으면 `volume_missing`, 그 노드에 풀이 없으면 `pool_not_on_node`, 풀이 준비되지 않았거나 오류가 있으면 `pool_not_ready`,
+- **THEN** 처음 걸린 것으로 볼륨이 없으면 `volume_missing`, 그 노드에 풀이 없으면 `pool_not_on_node`, 풀이 준비되지 않았으면 `pool_not_ready`,
   크기를 아는 풀의 남은 용량이 0이면 `pool_full`로 답하고 모두 `problem`이다
-- **AND** 걸린 것이 없으면 `ok`·`pools_ready`다
+- **AND** 위 문제가 없고 준비된 풀에 오류 글이 남아 있으면 오류 글이 있는 첫 풀의 이름과 첫 줄 최대 300자를 `ok`·`pool_notice`로 알린다. 알릴 것도 없으면 `ok`·`pools_ready`다
 
 #### Scenario: NIC의 네트워크
 
@@ -291,7 +291,8 @@ API는 `disk_pools`와 `networks`에서 VM이 쓰는 볼륨의 풀과 NIC의 네
 #### Scenario: 노드의 풀
 
 - **WHEN** `pool_state`를 점검한다
-- **THEN** 준비되지 않았거나 오류가 있거나 남은 용량이 0인 풀이 있으면 `problem`·`pools_not_ready`이고 `params.count`가 그 수다
+- **THEN** 준비되지 않았거나 크기를 알면서 남은 용량이 0인 풀이 있으면 `problem`·`pools_not_ready`이고 `params.count`는 그런 풀만 센다
+- **AND** 위 문제가 없고 오류 글만 남은 풀이 있으면 `problem`·`pools_notice`로 해당 풀을 센다. 이름은 최대 5개이며 모든 노드를 보면 노드 이름을 앞에 붙인다. 모두 정상이면 `ok`·`pools_ready`다
 - **AND** 풀이 하나도 없으면 `unknown`·`no_pools`다
 
 ### Requirement: 노드 점검은 저장된 노드 상태와 전원 기록으로 답한다
@@ -711,7 +712,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
     `migration_blockers`의 `not_vm`.
   - 작업 실패 점검은 코드와 오류 첫 줄을 답한다: 창 안의 마지막 실패한 Task를 고르는 것.
   - 메모리 점검은 VM의 메모리를 노드의 남은 메모리와 견준다: "스케줄러가 노드를 고르지 못했다", "견줄 수 없다", 호스트 예약을 빼는 것(시험은 예약이 0이다).
-  - 풀과 네트워크 점검은 쓰는 것이 노드에 준비됐는지 답한다: `pool_not_on_node`, `pool_full`, "노드의 풀".
+  - 풀과 네트워크 점검은 쓰는 것이 노드에 준비됐는지 답한다: `pool_not_on_node`, `pool_full`, 노드의 풀 수와 이름 한도.
   - 노드 점검은 저장된 노드 상태와 전원 기록으로 답한다: "노드 연결", "전원".
   - 용량 예측 점검은 규칙이 보는 자원의 가장 급한 것을 답한다: 예측 폭의 이른 쪽이 가득 찰 날과 규칙의 날을 사이에 둔 때, "규칙의 날 안에 가득 찰 자원이 없다", 루트의 `cluster.read`와 풀의 권한을 보는 것(시험은 권한이 없다는 값을 넣는다).
   - QEMU 로그 점검은 콘솔 권한이 있을 때만 로그를 읽는다: "도는 VM", "읽지 못했다"의 `vm_never_placed`, "읽은 것을 감사에 적는다".

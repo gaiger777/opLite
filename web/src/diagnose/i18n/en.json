@@ -153,11 +153,13 @@
       "alert_resolved": "Alert resolved: {{rule}}",
       "config_changed": "Config changed: {{name}}",
       "audit": "Request: {{user}}",
-      "log_error": "Log error: {{unit}}"
+      "log_error": "Log error: {{node}} · {{unit}}",
+      "log_warning": "Log warning: {{node}} · {{unit}}"
     },
     "timelineEmpty": "Nothing recorded in this time.",
     "notes": {
-      "node_logs_unavailable": "Could not read the node logs.",
+      "node_logs_unavailable": "Could not read some of the node logs.",
+      "node_logs_admin_only": "Only cluster administrators can see node logs, so they are left out.",
       "node_logs_rate_limited": "Logs were read too often, so node logs are left out. Refresh in a moment.",
       "audit_unavailable": "Could not read the audit log.",
       "config_history_unavailable": "Could not read the config history."

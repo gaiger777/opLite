@@ -1,6 +1,6 @@
 # lb-proxy-metrics
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 network · 계보 계획 67·178-1·178-4 · 안내서 `docs/guide/network.md#부하-분산-모니터링`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 network · 계보 계획 67·178-1·178-4 · 안내서 `docs/guide/network.md#부하-분산-모니터링`
 
 ## Purpose
 
@@ -45,7 +45,18 @@
 
 ### Requirement: 첫 응답을 기준으로 누계의 증가분을 센다
 
-데몬은 프록시의 첫 응답을 비교 기준으로 삼고 설정 판·재시작 수가 바뀌거나 같은 행의 계수가 줄면 그 프록시의 비교 기준을 0으로 바꿔야 한다(SHALL).
+데몬은 통계 행이 하나 이상인 프록시의 첫 응답을 비교 기준으로 삼고 설정 판·재시작 수가 바뀌거나 같은 행의 계수가 줄면 그 프록시의 비교 기준을 0으로 바꿔야 한다(SHALL).
+
+#### Scenario: 앞단 통계만 남은 응답
+
+- **WHEN** 멤버 행은 없지만 앞단 행은 있다
+- **THEN** 빈 응답으로 거르지 않고 관찰 시각을 갱신한다. `all`은 마지막 관측 후 10초 미만인 자료만 제공하고 모든 프록시의 응답 여부를 검사할 때는 VM이 보고됐는지 본다
+
+#### Scenario: 통계가 없는 응답 사이로 누계가 증가했다
+
+- **WHEN** 같은 VM·부하 분산기의 설정 판과 재시작 수가 그대로이고 다른 계수의 감소 없이 2초 간격으로 요청 누계 1000, 통계 행 없음, 요청 누계 1020을 보낸다
+- **THEN** 빈 응답은 기준값과 시각을 갱신하지 않으므로 4초간 요청 20개로 초당 5개를 집계한다
+- **AND** 빈 응답만 받은 프록시는 건강 자료에 넣지 않는다. 기존 자료가 만료된 뒤 빈 응답을 반복해도 새 관측으로 살리지 않는다
 
 #### Scenario: 첫 응답과 다음 두 응답
 
@@ -232,7 +243,7 @@ API는 프록시가 VIP를 맡은 뒤 검사를 켠 리스너의 유효한 대�
 |---|---|---|---|
 | 상태 응답에 HAProxy 통계를 싣는다 | `crates/orbivisor-restore/src/agent/proxy.rs::handle`, `crates/orbivisor-restore/src/proxy.rs::MAX_ROWS`, `crates/orbivisor-restore/src/proxy.rs::parse_stats`, `crates/orbivisord/src/lb_proxy.rs::sync` | `crates/orbivisor-restore/src/proxy.rs::stats_are_read_by_column_name`, `crates/orbivisor-restore/src/proxy.rs::other_text_is_not_stats` | 시험 |
 | 기본 대상과 규칙별 대상을 구별한다 | `crates/orbivisord/src/metrics/lb_proxy.rs::place`, `crates/orbivisord/src/metrics/lb_proxy.rs::row_key`, `crates/orbivisord/src/metrics/lb_proxy.rs::up` | `crates/orbivisord/src/metrics/lb_proxy.rs::growth_becomes_rates_and_the_first_answer_is_only_a_base`, `crates/orbivisord/src/metrics/lb_proxy.rs::a_reload_starts_from_zero` | 시험 |
-| 첫 응답을 기준으로 누계의 증가분을 센다 | `crates/orbivisord/src/metrics/lb_proxy.rs::observe_at`, `crates/orbivisord/src/metrics/lb_proxy.rs::observe`, `crates/orbivisord/src/metrics/lb_proxy.rs::tick` | `crates/orbivisord/src/metrics/lb_proxy.rs::growth_becomes_rates_and_the_first_answer_is_only_a_base`, `crates/orbivisord/src/metrics/lb_proxy.rs::a_reload_starts_from_zero` | 시험 |
+| 첫 응답을 기준으로 누계의 증가분을 센다 | `crates/orbivisord/src/metrics/lb_proxy.rs::observe_at`, `crates/orbivisord/src/metrics/lb_proxy.rs::observe`, `crates/orbivisord/src/metrics/lb_proxy.rs::tick` `crates/orbivisord/src/metrics/lb_proxy.rs::ProxyTraffic::observe_at` `crates/orbivisord/src/metrics/lb_proxy.rs::all` `crates/orbivisor-types/src/alert/sdn.rs::all_proxies_answered` | `crates/orbivisord/src/metrics/lb_proxy.rs::growth_becomes_rates_and_the_first_answer_is_only_a_base`, `crates/orbivisord/src/metrics/lb_proxy.rs::a_reload_starts_from_zero` `crates/orbivisord/src/metrics/lb_proxy.rs::tests::an_answer_without_statistics_keeps_the_base` `crates/orbivisord/src/metrics/lb_proxy.rs::tests::a_proxy_without_statistics_has_not_answered` `crates/orbivisord/src/metrics/lb_proxy.rs::an_answer_without_statistics_keeps_the_base` `crates/orbivisord/src/metrics/lb_proxy.rs::a_proxy_without_statistics_has_not_answered` | 시험 |
 | 기록에는 실제 지난 시간으로 나눈 여덟 값을 남긴다 | `crates/orbivisord/src/metrics/lb_proxy.rs::observe`, `crates/orbivisord/src/metrics/lb_proxy.rs::tick`, `crates/orbivisord/src/metrics/lb_proxy.rs::run`, `crates/orbivisord/src/metrics/history.rs::record_lb_proxy`, `crates/orbivisor-types/src/metrics.rs::LB_PROXY_FIELDS` | `crates/orbivisord/src/metrics/lb_proxy.rs::growth_becomes_rates_and_the_first_answer_is_only_a_base` | 시험 |
 | 프록시 기록은 기본 통신 기록에 붙여 읽는다 | `crates/orbivisord/src/metrics/rrd.rs::lb_proxy_path`, `crates/orbivisord/src/metrics/history.rs::Key::alloc`, `crates/orbivisord/src/metrics/history.rs::series`, `crates/orbivisord/src/metrics/history.rs::read` | — | 코드 |
 | 멤버별 몫은 최근 열두 회차로 계산한다 | `crates/orbivisord/src/metrics/lb_proxy.rs::members`, `crates/orbivisord/src/metrics/lb_proxy.rs::tick`, `crates/orbivisord/src/metrics/lb_proxy.rs::observe` | `crates/orbivisord/src/metrics/lb_proxy.rs::growth_becomes_rates_and_the_first_answer_is_only_a_base`, `crates/orbivisord/src/metrics/lb_proxy.rs::old_ticks_leave` | 시험 |
@@ -252,6 +263,8 @@ API는 프록시가 VIP를 맡은 뒤 검사를 켠 리스너의 유효한 대�
 - **시험이 없는 시나리오** — 게스트에서 통계 묻기와 기본 주기, 재시작 수만 바뀐 경우, 1xx 제외와 여러 프록시 합산, 실제 5초 기록 및 노드 간 읽기, 웹의 규칙별 100% 계산은 코드로 보았다. `members_show_what_the_proxies_see`는 모의 노드 자료로 조회한다.
 - **다루지 않는 것** — 프록시 VM·전환은 `lb-proxy`, 인증서 관리는 `lb-tls`, 통신과 자동 확장의 공통 조회는 `lb-metrics`, 일반 멤버 경보는 `load-balancers`, 경보 등록과 유지 시간은 `alert-rules`·`alert-defaults`·`alerts`가 다룬다.
 - **남은 의문**
-  - 결함 의심(`Q-1976`, 별도 Rust 시험에서 재현) — 에이전트가 통계를 읽지 못하면 상태와 빈 행을 보낸다. `observe`는 이전 누계를 비우므로 다음에 같은 판의 누계 1,020이 오면 기준 1,000과의 차이 20 대신 1,020건을 센다. `crates/orbivisor-restore/src/agent/proxy.rs::handle`, `crates/orbivisord/src/metrics/lb_proxy.rs::observe`.
+  - `Q-1976` 빈 응답이 이전 누계를 지우지 않게 바뀌었다. 동일한 프록시와 통계 세대에서 다음 관측까지의 시간을 포함한다.
   - 의문(`Q-1977`, 별도 Rust 시험에서 재현) — 응답이 끊겨도 VM이 노드 목록에 남으면 현재 상태의 `all`에서 10초 뒤 빠진 대상이 상세의 `members`에는 최대 12회차의 수치와 함께 남을 수 있다. `crates/orbivisord/src/metrics/lb_proxy.rs::members`, `crates/orbivisord/src/metrics/lb_proxy.rs::all`, `crates/orbivisord/src/metrics/history.rs::read`.
-  - 결함 의심(`Q-1978`, 별도 Rust 시험에서 재현) — OVN에 앞단 장애가 없고 모든 프록시가 대상 행 없이 답하면 죽은 대상은 0개로 집계된다. 실제 대상 상태를 모르는데도 멤버 경보 두 조건이 거짓이 될 수 있다. `crates/orbivisor-types/src/alert/sdn.rs::proxied_members_down`, `crates/orbivisor-types/src/alert/sdn.rs::all_proxies_answered`.
+  - `Q-1978` 빈 응답이 마지막 응답 시각을 연장하지 않는다. 과거 유효한 행이 남은 유예 구간과 그 뒤의 미관측을 구분한다.
+
+- **추가 대조** — 앞단 통계만 있는 경우는 코드로 확인했다. 빈 응답만 반복한 경우의 결과를 일반화하지 않는다.

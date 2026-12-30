@@ -199,4 +199,9 @@ Kind::ScimGroup { realm: Uuid, display_name: String, external_id: Option<String>
 - SCIM: 토큰을 만들자 프로비저닝되지 않은 사용자는 `not_provisioned`, 넣은 사용자는 SCIM 그룹의 역할로 들어감. Entra 꼴(`Replace`, `"False"`)로 끄자
   세션이 곧바로 401이고 다시 로그인하지 못함.
 - 받아들이는 가장 무거운 XML(시험 `the_worst_accepted_xml_is_cheap`, 최적화하지 않은 빌드): 파싱 0.28초, 정규화 1.16초.
+
+**실험실 0.1.53(2026-12-30, 노드 둘 + 같은 Keycloak).** 위의 확인이 그대로 모두 통과했고, 노드 사이를 더 봤다.
+
+- 노드 1에서 로그인하고 만든 API 토큰이 노드 2에서도 됨. SCIM으로 노드 2에서 끄자 12ms 뒤 두 노드의 세션과 토큰이 모두 401.
+- 확인에 쓴 영역·사용자·토큰은 지웠고, 업그레이드 뒤 FT VM은 다시 보호됨.
 - 확인하지 못한 것: Entra ID·Okta·ADFS 실물(계정이 없음).

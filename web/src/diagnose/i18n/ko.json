@@ -153,11 +153,13 @@
       "alert_resolved": "경보 해제: {{rule}}",
       "config_changed": "설정 변경: {{name}}",
       "audit": "요청: {{user}}",
-      "log_error": "로그 오류: {{unit}}"
+      "log_error": "로그 오류: {{node}} · {{unit}}",
+      "log_warning": "로그 경고: {{node}} · {{unit}}"
     },
     "timelineEmpty": "이 시간에 기록이 없습니다.",
     "notes": {
-      "node_logs_unavailable": "노드 로그를 읽지 못했습니다.",
+      "node_logs_unavailable": "일부 노드 로그를 읽지 못했습니다.",
+      "node_logs_admin_only": "노드 로그는 클러스터 관리자만 볼 수 있어 제외했습니다.",
       "node_logs_rate_limited": "로그를 너무 자주 읽어 노드 로그를 제외했습니다. 잠시 후 새로고침하세요.",
       "audit_unavailable": "감사 로그를 읽지 못했습니다.",
       "config_history_unavailable": "설정 기록을 읽지 못했습니다."
