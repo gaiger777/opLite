@@ -1,6 +1,6 @@
 # lb-tls
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 network · 계보 계획 73·172·178-3 · 안내서 `docs/guide/network.md#https`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 network · 계보 계획 73·172·178-3 · 안내서 `docs/guide/network.md#https`
 
 ## Purpose
 
@@ -390,6 +390,11 @@ CLI는 `lb tls`로 선택한 리스너의 TLS나 HTTPS 전환 설정을 고칠 �
 
 웹은 `/tls-certificates`에 만료와 사용처를 표시하고 교체 때 두 PEM과 읽은 판을 보내야 한다(SHALL).
 
+#### Scenario: 목록에 항목이 없다
+
+- **WHEN** 빈 목록 화면이 열린다
+- **THEN** 제목 옆에는 `tlsCerts` 도움말이 있고 빈 목록에는 `tlsCertificate` 그림과 `tlsCerts.page` 설명이 표시된다
+
 #### Scenario: 기한이 5일 남음
 
 - **WHEN** `web-lb`가 쓰는 인증서의 판 번호가 3인 상태에서 교체하면
@@ -430,7 +435,7 @@ CLI는 `lb tls`로 선택한 리스너의 TLS나 HTTPS 전환 설정을 고칠 �
 | 선언에서 인증서의 이름과 비밀 참조를 보존한다 | `crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs::normalize`, `crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs::keep_server_fields`, `crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs::redact_declared`, `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::certificates`, `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::to_manifest` | `crates/orbivisor-api/tests/lb_tls.rs::manifests_name_the_certificates_and_keep_the_key`, `crates/orbivisor-api/tests/lb_tls.rs::attaching_needs_the_right_on_each_new_certificate` | 시험 |
 | CLI로 인증서를 올리고 교체한다 | `crates/orbivisorctl/src/cert.rs::uploaded`, `crates/orbivisorctl/src/cert.rs::PairArgs::body` | — | 코드 |
 | CLI에서 인증서와 최저 버전을 따로 바꾼다 | `crates/orbivisorctl/src/lb.rs::lb`, `crates/orbivisorctl/src/lb.rs::patch_lb` | `crates/orbivisorctl/src/lb.rs::tls_sends_certificate_ids_and_keeps_the_rest` | 시험 |
-| 웹은 사용처를 보이고 읽은 판으로 교체한다 | `web/src/lb/tls/TlsCertificatesPage.tsx::TlsCertificatesPage`, `web/src/lb/tls/TlsCertificatesPage.tsx::CertSheet`, `web/src/lb/tls/api.ts::certChoices` | `web/src/lb/tls/TlsCertificatesPage.test.tsx` | 시험 |
+| 웹은 사용처를 보이고 읽은 판으로 교체한다 | `web/src/lb/tls/TlsCertificatesPage.tsx::TlsCertificatesPage`, `web/src/lb/tls/TlsCertificatesPage.tsx::CertSheet`, `web/src/lb/tls/api.ts::certChoices` `web/src/help/diagramIds.ts` `web/src/help/diagrams/index.tsx` | `web/src/lb/tls/TlsCertificatesPage.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -439,3 +444,5 @@ CLI는 `lb tls`로 선택한 리스너의 TLS나 HTTPS 전환 설정을 고칠 �
 - **시험이 없는 시나리오** — TLS가 남은 부하 분산기의 기능 재검사, 이름 253바이트와 키 16 KiB 경계, 암호 표지와 정확한 만료 초, watch·감사 설명의 세부 칸, 갱신 판 충돌, 보이지 않는 사용처와 삭제 뒤 권한 정리, ACME 쪽에서 계정을 바꾸는 경로, 사라진 인증서, 만료 자료 중복 제거, CLI 최초 인증서 누락·전환 켜기, 웹의 기존 참조 후보는 코드로 보았다. 자료형 시험은 설정 문자열·거절 사유를 확인한다. 실제 HTTP 응답·TLS 협상과 API 상태 전체를 단언하지 않는다.
 - **다루지 않는 것** — 발급·갱신과 ACME 계정은 `acme-certificates`, 키의 저장 방식은 `stored-secrets`, 프록시 VM과 설정을 다시 읽는 절차는 `lb-proxy`, 실패한 TLS 연결 지표는 `lb-proxy-metrics`, 권하는 경보 규칙은 `alert-defaults`, 선언의 공통 처리와 내보내기는 `declarative-apply`·`manifest-export`가 다룬다.
 - **남은 의문** — 설계 §7.9는 TCG 두 노드에서 인증서 교체와 ACME 갱신 결과를 적었다. 이번 검토에서는 실제 발급이나 프록시의 연결 유지를 다시 시험하지 않았다.
+
+- **시험이 없는 시나리오** — 빈 목록의 그림·도움말 연결은 웹 구현에서 확인했다.

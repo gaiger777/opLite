@@ -1,6 +1,6 @@
 # alert-rule-builder
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 observe · 계보 계획 82, 120, 178, 181, 182, 183, 184, 185 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 observe · 계보 계획 82, 120, 178, 181, 182, 183, 184, 185, 189 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
 
 ## Purpose
 
@@ -271,6 +271,20 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 - **WHEN** 되읽기 조건을 식으로 출력해 다시 분석한다
 - **THEN** 해당 VM 지표와 비교값을 보존한다
 
+### Requirement: 블록 목록 밖의 조건도 식에서 원래 종류를 유지한다
+
+웹 빌더는 블록 선택 목록과 나머지 잎을 합쳐 식의 조건 이름을 판별하고 메뉴에 없는 기존 조건도 선택한 값으로 표시해야 한다(SHALL).
+
+#### Scenario: 포트와 USB 조건을 식으로 다시 읽는다
+
+- **WHEN** `node_fc_port_down`, `usb_disconnected`, `pool_path_down`, `wire_encryption_failed`, `port_mirror_failed`, `router_bgp_down`, `evpn_down`, `node_untrusted` 또는 `ft_unprotected`에 지속 시간 60초를 넣어 식으로 내보낸 뒤 다시 읽는다
+- **THEN** 조건 종류와 지속 시간이 일치한다. FC 포트는 노드 대상이고 공유 풀 경로는 풀 대상이다
+
+#### Scenario: 선택 목록에 없는 잎을 포함한 트리
+
+- **WHEN** `evpn_down`과 `node_offline`이 있는 `any`를 식에서 블록으로 전환한다
+- **THEN** 첫 카드에서 `evpn_down`을 그대로 표시한다. 이 표시를 위해 새 조건 메뉴 전체를 확장하지 않는다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -285,10 +299,11 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 | 웹 작성기는 알림 대상이 없으면 그 자리에서 webhook 대상을 만들게 한다 | `web/src/alerts/create/rule.tsx`, `web/src/alerts/create/target.tsx` | `web/src/alerts/create/RuleComposer.test.tsx` | 시험 |
 | 부하 분산 인증서와 오류 응답의 문턱을 식으로 주고받는다 | `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::LEAF_KINDS` `web/src/rules/expr.ts::printRule` `web/src/rules/expr.ts::parseRule` `web/src/rules/RuleTree.tsx` `web/src/alerts/rules.ts::CONDITION_KINDS` | — | 코드 |
 | VM 되읽기 속도를 식으로 바꾼다 | `web/src/rules/expr.ts::printRule` `web/src/rules/expr.ts::parseRule` | — | 코드 |
+| 블록 목록 밖의 조건도 식에서 원래 종류를 유지한다 | `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::OTHER_KINDS` `web/src/rules/tree.ts::LEAF_KINDS` `web/src/rules/expr.ts::generic` `web/src/rules/RuleTree.tsx::RuleBuilder` `web/src/rules/RuleTree.tsx::AlertLeafFields` | `web/src/rules/expr.test.ts` `web/src/rules/RuleBuilder.test.tsx` | 시험 |
 
 ## 확인 메모
 
-- **이번 검토** — `Q-1506`의 웹 식 왕복 실패가 `usb_disconnected`에서도 재현됐다. `subjectOf`에서 VM 대상으로 처리해도 `parseRule`에서는 알 수 없는 조건으로 처리한다. [추가 시험](../../reviews/0ae8cf42/reproduction.md)
+- **이전 지적의 재검증** — `Q-1506`. 이전 판에서 USB, 풀 경로와 SDN 조건이 `unknown condition`이 되던 경로가 바뀌었다. 조건 이름을 읽는 것과 서버가 조합을 허용하는 것은 구별한다.
 
 - **계보**: `docs/superpowers/specs/2026-12-01-rule-builder-hardware-design.md` 5~6절(계획 82)이 식 언어, 미리 보기, 웹 빌더를 더했다. 계획 120이
   작성기의 미리 보기 칸을 더했다. 2026-12-26에 `alert-rules`에서 나눴다.
@@ -320,14 +335,8 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
     시간을 보인다고 하고 CLI의 표도 그 칸을 그린다. 앵커 — `crates/orbivisorctl/src/alerts.rs::preview_body`,
     `crates/orbivisor-api/src/alerts/preview.rs::saved_rule`. 코드로만 확인, 재현하지 않음.
   - 결함 의심: 웹에서 `sdn_auto_failed` 규칙을 고치면 노드 거르기가 사라진다. 지금 동작 — 웹은 이 조건이 노드 거르기를 받지 않는다고 보아 저장할 때
-    `nodes`를 빼므로 규칙이 모든 노드로 넓어진다. 의심하는 까닭 — 서버와 안내서는 이 조건의 `nodes`를 받는다(거꾸로 `pool_lock_host_conflict`는
-    웹이 노드 거르기를 내놓지만 서버는 400이다). 대장 `Q-1503`. 앵커 —
+    `nodes`를 빼므로 규칙이 모든 노드로 넓어진다. 의심하는 까닭 — 서버와 안내서는 이 조건의 `nodes`를 받는다. `pool_lock_host_conflict`와 `pool_path_down`은 현재 웹도 노드 필터를 받지 않는다. 대장 `Q-1503`. 앵커 —
     `web/src/alerts/rules.ts::takesNodes`, `web/src/alerts/rules.ts::ruleSpecOf`. 코드로만 확인, 화면에서 재현하지 않음.
-  - 결함 의심(대장 `Q-1506`) — 인증서와 5xx 조건은 트리와 식에 모두 있다. 웹의 식 파서가 서버의 `pool_path_down` 등 일부 조건을 모른다. `web/src/rules/tree.ts::subjectOf`는 이 조건의 대상을 알지만 웹에서 선택할 수 있는 `TREE_KINDS`와 식 파서의 `LEAF_KINDS`에는 없다. 지금 동작 — `wire_encryption_failed`, `port_mirror_failed`, `router_bgp_down`, `evpn_down`, `sdn_auto_failed`, `flow_denied`, `pool_lock_host_conflict`, `pool_path_down`, `node_wake_failed`,
-    `gpu_*` 다섯, `key_provider_unreachable`, `node_lockdown_overridden`, `node_untrusted`, `node_trust_unapproved`, `dhcp_failing`,
-    `audit_chain_broken`, `security_advisory`를 `unknown condition`으로 거절해, CLI·API로 만든 그런 트리는 식 보기에서 다시 읽지 못한다. 의심하는
-    까닭 — 안내서는 CLI·API·웹의 식이 같은 글이라고 한다(블록의 고르기 목록에서 뺀 것은 계획 107이 `dhcp_failing`에 의도로 적었다). 앵커 —
-    `web/src/rules/expr.ts::generic`, `web/src/rules/tree.ts::LEAF_KINDS`. `pool_path_down`은 [임시 Vitest로 재현](../../reviews/0f8586d5/reproduction.md#q-1506)했고 이번에도 별도 임시 Vitest에서 `unknown condition`으로 거절됐다. 그 외 조건은 이번에 재시험하지 않았다.
   - 결함 의심: 웹의 지표 고르기에 `power_w`가 없다. 지금 동작 — 간단 폼과 조건 블록에서 노드 전력을 고를 수 없고, 식으로 적은 것만 읽는다. 의심하는
     까닭 — 안내서의 표는 `node.power_w`를 웹에서도 쓰는 지표로 적고, 식 파서는 `W`·`kW`까지 읽는다. 앵커 — `web/src/alerts/rules.ts::NODE_METRICS`,
     `web/src/rules/RuleTree.tsx`. 코드로만 확인, 재현하지 않음.
@@ -335,4 +344,4 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
     `node_untrusted`·`node_trust_unapproved`·`node_unstable`의 미리 보기는 까닭을 적은 덧말 없이 `subjects`가 비고, `flow_denied`와 노드가 보는 GPU 조건은 모든 대상이 모름이다. 안내서는 이 조건들의 미리 보기를 적지 않았다. 앵커 —
     `crates/orbivisor-api/src/alerts/trees.rs::verdicts`, `crates/orbivisor-api/src/alerts/trees.rs::leader_leaf`.
   - 대장에 이미 있는 것: `Q-1381`(웹 폼의 기본 지속 시간과 `flow_denied`), `Q-624`(원격 화면의 조건 미리 보기가 허브를 부름).
-- **추가 시험** — [별도 Vitest](../../reviews/93aabc94/reproduction.md)에서 부하 분산 두 조건은 왕복했다. 새 노드 조건 네 개와 `pool_path_down`은 `unknown condition`으로 거절됐다. 조건 편집 화면의 전체 저장 흐름은 미확인이다.
+- **이전 기준 시험** — `93aabc94`의 [별도 Vitest](../../reviews/93aabc94/reproduction.md)에서 부하 분산 두 조건은 왕복했다. 새 노드 조건 네 개와 `pool_path_down`은 `unknown condition`으로 거절됐다. 조건 편집 화면의 전체 저장 흐름은 미확인이다.

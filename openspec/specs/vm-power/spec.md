@@ -1,6 +1,6 @@
 # vm-power
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 compute · 계보 계획 2, 4, 5, 12, 96-8, 175, 176, 177 · 안내서 `docs/guide/access.md`, `docs/guide/glossary.md#표준-용어`, `docs/guide/ft.md`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 compute · 계보 계획 2, 4, 5, 12, 96-8, 175, 176, 177, 191 · 안내서 `docs/guide/access.md`, `docs/guide/glossary.md#표준-용어`, `docs/guide/ft.md`
 
 ## Purpose
 
@@ -617,13 +617,18 @@ Task 실행기는 `vm-reboot`이 끄기 전이나 다시 켜기 전에 같은 VM
 
 ### Requirement: 자리가 없어 멈춘 디스크를 상태에 알린다
 
-노드는 쓸 자리가 없어 QEMU가 스스로 멈춘 VM을 끄거나 이어서 실행하지 않고, 멈춘 디스크·볼륨과 그 볼륨 그룹이나 스토리지 풀을 `last_error`에
+노드는 쓸 자리가 없어 QEMU가 멈추고 `make_room`이 `PoolFull`을 돌려주면 VM을 멈춘 채 두고, 멈춘 디스크·볼륨과 그 볼륨 그룹이나 스토리지 풀을 `last_error`에
 적어야 한다(SHALL).
+
+#### Scenario: 볼륨을 키울 수 있는 경우
+
+- **WHEN** 공간 부족 디스크가 하나이며 라이브 복원과 FT 조정의 제한이 없는 VM에서 드라이버가 `Grown`을 돌려준다
+- **THEN** 노드는 VM을 이어서 실행하려고 한다. 늘리기 한도, 실패와 재개 보류의 처리 조건은 [공유 LVM 자동 확장](../volume-autogrow/spec.md)을 따른다
 
 #### Scenario: 공유 LVM의 자리가 없다
 
 - **GIVEN** 공유 LVM 풀(VG `sanvg`)의 볼륨 `db`를 첫 디스크로 쓰는 VM
-- **WHEN** 디스크가 자리가 없어 VM이 멈춘다
+- **WHEN** 디스크가 가득 차 VM이 멈추고 풀에서 더 확보할 자리가 없다
 - **THEN** `last_error`는 `disk 0 (volume db) ran out of space in volume group sanvg; the VM is paused until the volume has room`이다
 - **AND** `phase`는 `running`이고 `pid`는 그대로다
 
@@ -751,7 +756,7 @@ CLI는 `vm start`·`vm stop`·`vm reboot`을 같은 API로 보내고 Task가 끝
 | orbivisord가 다시 시작해도 VM은 계속 돈다 | `crates/orbivisor-driver/src/qemu.rs::attach` `crates/orbivisor-driver/src/qemu.rs::resume_left_stopped` `crates/orbivisor-reconciler/src/worker.rs::reconcile` `crates/orbivisor-driver/src/qemu.rs::monitor` `crates/orbivisor-driver/src/qemu/ft.rs::progress` `crates/orbivisor-reconciler/src/worker.rs::tell_ft` `crates/orbivisor-reconciler/src/worker.rs::start` `crates/orbivisor-reconciler/src/worker.rs::owns` `crates/orbivisor-api/src/ft.rs::before_start` | `crates/orbivisor-reconciler/tests/reconcile.rs::restarted_reconciler_keeps_running_vms` `crates/orbivisor-reconciler/tests/qemu_restart.rs::vm_survives_opld_restart_and_is_controlled_again` `crates/orbivisor-reconciler/tests/reconcile.rs::vm_left_paused_continues_without_resolving_disks` `crates/orbivisor-reconciler/tests/ft.rs::an_ft_vm_starts_only_when_the_guard_agrees` `crates/orbivisor-driver/tests/qemu_ft.rs::restarting_either_daemon_keeps_both_guests` `crates/orbivisor-api/tests/ft.rs::starting_needs_the_record` `crates/orbivisor-api/tests/ft.rs::a_lagging_store_neither_starts_nor_kills` | 시험 (실기 미확인) |
 | 응답하지 않는 VM은 켜 둔 채 알린다 | `crates/orbivisor-reconciler/src/worker.rs::reattach` | `crates/orbivisor-reconciler/tests/reconcile.rs::unresponsive_vm_is_reattached_and_reported` | 시험 |
 | 과반수를 잃어도 VM을 다시 켠다 | `crates/orbivisor-reconciler/src/worker.rs::start_stopped` `crates/orbivisor-reconciler/src/worker.rs::write_status` `crates/orbivisor-reconciler/src/worker.rs::start` `crates/orbivisor-api/src/ft.rs::before_start` `crates/orbivisor-types/src/ft.rs::ft_busy` | `crates/orbivisor-reconciler/tests/no_quorum.rs::vm_is_restarted_without_quorum_and_status_catches_up` `crates/orbivisor-api/tests/ft.rs::a_lagging_store_neither_starts_nor_kills` `crates/orbivisor-reconciler/tests/ft.rs::the_worker_never_writes_the_record_back` `crates/orbivisor-reconciler/tests/ft.rs::a_node_without_the_guard_does_not_start_ft_vms` `crates/orbivisor-reconciler/tests/ft.rs::a_vm_with_fault_tolerance_off_starts_anywhere` `crates/orbivisor-reconciler/tests/reconcile.rs::status_is_not_written_after_the_vm_moved_away_meanwhile` | 시험 |
-| 자리가 없어 멈춘 디스크를 상태에 알린다 | `crates/orbivisor-reconciler/src/worker.rs::no_space` `crates/orbivisor-reconciler/src/worker.rs::disk_place` | `crates/orbivisor-reconciler/tests/reconcile.rs::vm_paused_without_space_names_the_disk_and_volume_group` | 시험 |
+| 자리가 없어 멈춘 디스크를 상태에 알린다 | `crates/orbivisor-reconciler/src/worker.rs::make_room` `crates/orbivisor-reconciler/src/worker.rs::disk_place` | `crates/orbivisor-reconciler/tests/reconcile.rs::vm_paused_without_space_names_the_disk_and_volume_group` `crates/orbivisor-reconciler/tests/reconcile.rs::a_vm_paused_without_space_goes_on_once_its_volume_has_grown` | 시험 |
 | 디스크 I/O 오류를 VM이 도는 동안 상태에 알린다 | `crates/orbivisor-reconciler/src/worker.rs::io_error_text` `crates/orbivisor-driver/src/qemu.rs::record_io_error` | `crates/orbivisor-reconciler/tests/reconcile.rs::disk_io_errors_name_the_disk_and_pool_while_the_vm_runs` | 시험 |
 | 실패한 VM은 경보 조건 vm_failed에 걸린다 | `crates/orbivisor-api/src/alerts/engine.rs::observe` `crates/orbivisor-types/src/alert.rs::AlertCondition` | — | 코드 |
 | CLI는 전원 동작이 끝날 때까지 기다린다 | `crates/orbivisorctl/src/cli.rs::act` `crates/orbivisorctl/src/client.rs::wait_task` | `crates/orbivisorctl/src/cli.rs::vm_stop_force_keeps_the_query` | 시험 |

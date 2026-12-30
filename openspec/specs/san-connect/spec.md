@@ -1,6 +1,6 @@
 # san-connect
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 storage · 계보 계획 181 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 storage · 계보 계획 181, 189 · 안내서 `docs/guide/storage.md#공유-lvmiscsinvmetcp-풀`
 
 ## Purpose
 
@@ -206,7 +206,7 @@ API는 `nodes`로 고른 노드(목록이 없거나 비어 있으면 전체)에�
 
 ### Requirement: 노드에서 접속과 LUN 목록을 기다리는 시간을 제한한다
 
-노드는 접속을 최대 60초 기다린 뒤 iSCSI 세션을 다시 읽고 LUN을 찾아야 하며, API는 로컬 훑어보기 전체와 원격 호출 한 번에 각각 210초 한도를 두어야 한다(SHALL).
+노드는 접속을 최대 60초 기다린 뒤 iSCSI 세션과 FC 호스트·SAN 장치를 다시 읽고 LUN을 찾아야 하며, API는 로컬 훑어보기 전체와 원격 호출 한 번에 각각 300초 한도를 두어야 한다(SHALL).
 
 #### Scenario: 포털이 응답하지 않는다
 
@@ -222,9 +222,9 @@ API는 `nodes`로 고른 노드(목록이 없거나 비어 있으면 전체)에�
 
 #### Scenario: API의 대기 시간이 먼저 끝난다
 
-- **WHEN** 로컬 노드의 훑어보기가 210초 안에 끝나지 않는다
+- **WHEN** 로컬 노드의 훑어보기가 300초 안에 끝나지 않는다
 - **THEN** 응답은 200이고 그 노드에는 `timed out`을 적으며 그 노드의 LUN과 이니시에이터 이름은 결과에 넣지 않는다
-- **AND** 원격 요청은 RPC마다 210초 한도를 둔다. 채널 생성·연결 실패나 대상 id 불일치로 처리되지 않았다고 판정하고 다른 링크를 고르면 한 번 더 보낸다. 시간 초과는 재시도하지 않는다
+- **AND** 원격 요청은 RPC마다 300초 한도를 둔다. 채널 생성·연결 실패나 대상 id 불일치로 처리되지 않았다고 판정하고 다른 링크를 고르면 한 번 더 보낸다. 시간 초과는 재시도하지 않는다
 
 ### Requirement: 같은 LUN은 WWID로 합친다
 
@@ -242,9 +242,15 @@ API는 `nodes`로 고른 노드(목록이 없거나 비어 있으면 전체)에�
 - **THEN** `paths`는 1, `content.kind`는 `shared_vg`이고 두 노드의 id가 남는다
 - **AND** `naa.1`도 있으면 `naa.2`보다 먼저 나온다
 
+#### Scenario: FC 경로와 늘릴 수 있는 공간
+
+- **WHEN** 두 노드가 같은 WWID에 각각 0과 96 MiB의 증가 가능량을 알리고 한 노드만 FC 경로를 알린다
+- **THEN** 합친 결과의 `fc`는 참이고 `growable_bytes`는 큰 값인 100663296이다
+- **AND** 장치가 여러 개인데 묶이지 않았으면 처음으로 내용 읽기에 성공한 장치를 쓰고 모두 실패하면 `other`로 표시한다
+
 ### Requirement: 잠금이 준비된 노드에 겹치지 않는 VG 만들기를 맡긴다
 
-API는 온라인이고 `status.san.locking`이 참인 노드에 사용 중인 VG 이름과 겹치지 않고 같은 WWID나 이름으로 진행 중인 생성이 없을 때만 `san-volume-group-create` Task를 만들어야 한다(SHALL).
+API는 온라인이고 `status.san.locking`이 참인 노드에 사용 중인 VG 이름과 겹치지 않고 같은 WWID의 추가·생성이나 같은 이름의 생성이 진행 중이지 않을 때만 `san-volume-group-create` Task를 만들어야 한다(SHALL).
 
 #### Scenario: 대상과 이름을 검사한다
 
@@ -257,6 +263,11 @@ API는 온라인이고 `status.san.locking`이 참인 노드에 사용 중인 VG
 - **WHEN** 준비된 노드에서 `uuid.1`에 `san`을 만들고 끝나기 전에 같은 LUN에 `san2`를 요청한다
 - **THEN** 처음에는 202이고 `spec.op`는 `{"kind":"san-volume-group-create","wwid":"uuid.1","vg":"san"}`이며 두 번째는 409 `san_busy`다
 - **AND** 실행기도 시작 전에 자신을 뺀 미완료 Task에서 같은 WWID나 이름을 다시 검사한다
+
+#### Scenario: 기존 VG에 더하는 중이다
+
+- **WHEN** `naa.1`을 더하는 Task가 끝나기 전에 같은 WWID로 새 VG를 요청한다
+- **THEN** 409 `san_busy`다
 
 ### Requirement: VG를 만들기 직전에 고른 LUN을 다시 읽는다
 
@@ -271,27 +282,55 @@ API는 온라인이고 `status.san.locking`이 참인 노드에 사용 중인 VG
 
 - **WHEN** 고른 장치에서 캐시를 비우고 `wipefs --no-act`로 `xfs` 서명을 읽거나 `LVM2_member` 서명을 읽은 뒤 `pvs`에서 이미 있는 같은 이름의 공유 VG를 찾는다
 - **THEN** `vgcreate`를 부르지 않는다
-- **AND** 읽기 실패, 장치가 보이지 않음, 서명 없이 앞 1 MiB 안에 있는 자료, 다중 경로 장치로 묶이지 않은 두 디스크도 거절한다
+- **AND** 읽기 실패, 장치가 보이지 않음, 서명 없이 앞 1 MiB 안에 있는 자료, 다중 경로 설정을 시도해도 끝내 묶이지 않은 두 디스크도 거절한다
+
+#### Scenario: 서명 없이 뒤쪽에만 자료가 있다
+
+- **WHEN** 2 MiB LUN의 1 MiB 위치에만 0이 아닌 바이트가 있다
+- **THEN** 앞 1 MiB와 맨 끝을 포함해 고르게 나눈 256곳을 각 64 KiB씩 검사해 `data without a known signature`로 거절한다
+- **AND** 1 TiB LUN의 512 MiB 위치처럼 표본 사이에만 자료가 있어 검색 결과가 `empty`여도 생성 직전에는 앞 1 GiB와 1 MiB를 합친 범위를 모두 확인해 거절한다
+
+#### Scenario: 경로가 아직 묶이지 않았다
+
+- **WHEN** 여러 디스크로 보이는 LUN이 비어 있거나 내용을 읽지 못했다
+- **THEN** `multipathd` 준비 뒤 1초 간격으로 최대 30회 장치를 다시 찾고 묶인 장치를 읽을 수 있으면 대기를 끝낸다
+- **AND** 관리자의 다른 설정이 있고 서비스가 꺼져 있으면 켜지 않는다
 
 #### Scenario: 다중 경로 장치에 새 VG를 만든다
 
 - **WHEN** 고른 WWID가 `/dev/mapper/mpatha`에 대응하고 검사 결과가 `empty`다
 - **THEN** `vgcreate --shared --lock-type sanlock san /dev/mapper/mpatha`처럼 `--yes` 없이 실행하며 명령의 한도는 600초다
 
+#### Scenario: 생성 실패 뒤 LVM 표지만 남았다
+
+- **WHEN** `vgcreate` 실패 뒤 `pvremove`가 성공한다
+- **THEN** `blkdiscard --zeroout --length 1074790400`으로 앞서 검사한 범위를 되돌리려 시도하고 원래의 실패를 돌려준다
+
 ### Requirement: 다른 노드가 만든 공유 VG는 UUID를 대조해 등록한다
 
-노드는 잠금 시작 때 VG를 찾지 못하면 같은 이름의 공유 VG UUID가 하나뿐이고 다른 노드에서 얻은 비교용 UUID와 충돌하지 않을 때만 장치를 등록하고 잠금 시작을 다시 시도해야 한다(SHALL).
+노드는 잠금 시작 때 VG를 찾지 못하면 기존 LVM 장치 파일이 있고 같은 이름의 공유 VG UUID가 하나뿐이며 다른 노드에서 얻은 비교용 UUID와 충돌하지 않을 때만 장치를 등록하고 잠금 시작을 다시 시도해야 한다(SHALL).
+
+#### Scenario: 등록 후보 장치가 이미 사용 중이다
+
+- **WHEN** 다중 경로로 묶이지 않은 사용 중 장치만 있다
+- **THEN** 그 장치를 건너뛴다. 다른 오류가 없으면 잠금 시작을 재시도한다. 사용 중이 아닌 장치의 묶기에 실패하면 단일 장치로도 등록을 시도할 수 있다
 
 #### Scenario: 같은 VG를 찾았다
 
 - **WHEN** `vgchange --lockstart san`이 `Volume group "san" not found`로 실패했고 다른 노드와 이 노드에서 읽은 UUID가 모두 `u1`이다
-- **THEN** `vgimportdevices san`이 성공하면 잠금을 다시 시작하고 `vgs`로 확인한다
+- **THEN** `lvmdevices --adddev`로 각 장치를 등록하는 데 성공하면 잠금을 다시 시작하고 `vgs`로 확인한다
 - **AND** 다른 노드가 이 풀에 알린 UUID가 없으면 이 노드에서 같은 이름의 UUID가 하나뿐인지만 확인한다
 
 #### Scenario: 이름만 같다
 
 - **WHEN** 다른 노드가 알린 UUID는 `u2`이고 이 노드에서는 `u1`만 보이거나, 이 노드에 같은 이름의 UUID가 둘 보인다
-- **THEN** `vgimportdevices`를 실행하지 않는다
+- **THEN** `lvmdevices --adddev`를 실행하지 않는다
+
+#### Scenario: 복제본과 일부 등록 실패
+
+- **WHEN** 같은 PV UUID의 두 LUN 중 하나만 기존 장치 식별자와 일치한다
+- **THEN** 복제본은 등록하지 않고 원본 등록을 시도한 뒤 복제본 오류를 알린다
+- **AND** 한 장치의 등록이 실패해도 다른 장치 등록은 시도하며, 사용 중이 아닌 미결합 LUN은 등록 전에 다중 경로 묶기를 시도한다
 
 ### Requirement: NVMe/TCP 포털과 서브시스템 이름을 검사한다
 
@@ -416,13 +455,19 @@ API는 `StoragePool` 매니페스트의 `secretRef`를 풀 때 NVMe 포털과 NQ
 
 ### Requirement: 준비된 풀의 경로가 줄어들면 풀 단위로 경보를 낸다
 
-리더는 `pool_path_down`을 평가할 때 같은 풀 id의 준비 상태를 알린 온라인 노드에서 NVMe의 `live` 수나 iSCSI 세션 수가 설정한 포털 수보다 적으면 그 풀을 경보 대상으로 삼아야 한다(SHALL).
+리더는 `pool_path_down`을 평가할 때 같은 풀 id의 준비 상태를 알린 온라인 노드에서 접속별 경로 부족 또는 준비된 공유 풀의 `error`가 있으면 그 풀을 경보 대상으로 삼아야 한다(SHALL).
 
 #### Scenario: 한 경로가 연결 중이다
 
-- **WHEN** 노드 `b`가 두 포털에 `live`와 `connecting`을 하나씩 알린다
+- **WHEN** 노드 `b`가 NVMe 두 포털에 `live`와 `connecting`을 하나씩 알린다
 - **THEN** 설명에는 `- b: 1 of 2 paths`가 포함되고 오프라인이거나 풀이 준비되지 않은 노드는 세지 않는다
-- **AND** iSCSI의 주 포털과 추가 포털이 하나씩인데 세션이 하나여도 같은 계산을 한다
+- **AND** NVMe는 `live` 수와 포털 수를, iSCSI는 세션 수와 주·추가 포털 수의 합을 비교한다
+
+#### Scenario: FC 경로 수락과 남은 오류
+
+- **WHEN** 접속 정보를 두지 않은 공유 풀에서 준비된 노드 `b`에 `live`와 `down`이 하나씩 있다
+- **THEN** 경로 수는 1/2이고 `down`을 수락하면 1/1이 되어 경로 수 부족이 사라진다
+- **AND** 준비 상태에 `1 LUN(s) of volume group san are not visible` 오류가 남으면 경로 부족과 별개로 해당 노드와 오류가 경보에 남는다
 
 #### Scenario: 경보 규칙 설치
 
@@ -449,11 +494,16 @@ CLI의 `san` 명령은 `san prepare`와 `san create-vg`에서 `--no-wait`가 없
 
 CLI는 `san scan`에서 접속을 생략하거나 iSCSI와 NVMe/TCP 중 하나만 지정하게 하고 결과를 LUN과 노드로 나눠 보여야 한다(SHALL).
 
+#### Scenario: 검색한 공유 VG에 늘릴 공간이 있다
+
+- **WHEN** `growable_bytes`가 양수다
+- **THEN** 검색 표는 `can grow by`와 늘릴 수 있는 크기를 덧붙인다. 웹의 LUN 검색 결과에도 확장 가능량을 표시한다
+
 #### Scenario: 접속과 대상 노드
 
 - **WHEN** `san scan --node a --nvme-portal san-a --nvme-nqn nqn.x --nvme-key-file host.key`를 실행한다
 - **THEN** `nodes`는 `["a"]`이고 파일에서 읽은 값은 `nvme.auth.key`에 담기며 NQN을 빼거나 iSCSI 옵션을 함께 쓰면 거절한다
-- **AND** 옵션 없이 실행하면 `{"nodes":[]}`를 보내고 표에는 `2/2`처럼 해당 LUN이 보이는 노드 수와 각 노드의 `PREPARED`·`INITIATOR`·`ERROR`가 나온다
+- **AND** 옵션 없이 실행하면 `{"nodes":[]}`를 보내고 표에는 `2/2`처럼 해당 LUN이 보이는 노드 수와 각 노드의 `PREPARED`·`INITIATOR`·`WWPN`·`ERROR`가 나온다
 
 ### Requirement: 웹은 LUN의 내용과 노드의 준비 상태로 가능한 동작을 정한다
 
@@ -488,10 +538,10 @@ CLI는 `san scan`에서 접속을 생략하거나 iSCSI와 NVMe/TCP 중 하나�
 | 훑어보기로 붙은 연결은 다음 풀에서 이어 쓴다 | `crates/orbivisor-api/src/san.rs::scan` `crates/orbivisord/src/pools.rs::SanScanner` `crates/orbivisord/src/pools.rs::connect` `crates/orbivisord/src/pools.rs::iscsi_login` `crates/orbivisord/src/pools.rs::extended` `crates/orbivisord/src/pools.rs::iscsi_login_static` `crates/orbivisord/src/pools.rs::iscsi_auth_args` `crates/orbivisord/src/pools.rs::write_applied` `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisor-driver/src/nvme.rs::connect` | — | 코드 (실기 미확인) |
 | 한 노드가 실패해도 다른 노드의 결과를 보인다 | `crates/orbivisor-api/src/resources.rs::lookup` `crates/orbivisor-api/src/error.rs::not_found` `crates/orbivisord/src/member.rs::start_inner` `crates/orbivisor-api/src/san.rs::scan` `crates/orbivisor-api/src/san.rs::scan_node` `crates/orbivisor-api/src/san.rs::mark_shared_initiators` `crates/orbivisor-peer/src/client.rs::san_scan` `crates/orbivisor-peer/src/server.rs::san_scan` | `crates/orbivisor-api/tests/san.rs::a_scan_shows_which_nodes_see_each_lun` `crates/orbivisor-api/src/san.rs::nodes_that_share_an_initiator_name_are_marked` | 시험 (실기 미확인) |
 | 노드에서 접속과 LUN 목록을 기다리는 시간을 제한한다 | `crates/orbivisor-api/src/san.rs::SCAN_TIMEOUT` `crates/orbivisor-api/src/san.rs::scan_node` `crates/orbivisor-api/src/san.rs::scan` `crates/orbivisor-peer/src/client.rs::san_scan` `crates/orbivisor-peer/src/client.rs::send_bulk` `crates/orbivisor-peer/src/client.rs::send` `crates/orbivisor-peer/src/client.rs::not_sent` `crates/orbivisor-peer/src/client.rs::within` `crates/orbivisord/src/pools.rs::SanScanner` `crates/orbivisord/src/pools.rs::connect` `crates/orbivisord/src/pools.rs::scan` `crates/orbivisord/src/pools.rs::SCAN_CONNECT_TIMEOUT` `crates/orbivisor-driver/src/luns.rs::rescan` `crates/orbivisor-driver/src/luns.rs::luns` `crates/orbivisor-driver/src/luns.rs::LIST_TIMEOUT` | — | 코드 (실기 미확인) |
-| 같은 LUN은 WWID로 합친다 | `crates/orbivisor-driver/src/luns.rs::san_wwid` `crates/orbivisor-driver/src/luns.rs::find_luns` `crates/orbivisor-types/src/san.rs::merge_luns` `crates/orbivisor-types/src/san.rs::clean_text` | `crates/orbivisor-driver/src/luns.rs::only_san_luns_are_listed_once_each` `crates/orbivisor-types/src/san.rs::luns_seen_by_several_nodes_become_one` `crates/orbivisor-types/src/san.rs::text_from_the_array_is_cleaned` | 시험 (실기 미확인) |
-| 잠금이 준비된 노드에 겹치지 않는 VG 만들기를 맡긴다 | `crates/orbivisor-api/src/san.rs::create_volume_group` `crates/orbivisor-api/src/san.rs::creating_vg` `crates/orbivisor-api/src/tasks/san.rs::create_vg` `crates/orbivisor-types/src/san.rs::clean_text` | `crates/orbivisor-api/tests/san.rs::a_volume_group_needs_a_prepared_node_and_a_free_name` | 시험 |
-| VG를 만들기 직전에 고른 LUN을 다시 읽는다 | `crates/orbivisor-driver/src/luns.rs::create_vg` `crates/orbivisor-driver/src/luns.rs::find_luns` `crates/orbivisor-driver/src/luns.rs::read_content` `crates/orbivisor-driver/src/luns.rs::head_is_zero` `crates/orbivisor-driver/src/luns.rs::VGCREATE_TIMEOUT` `crates/orbivisor-driver/src/san.rs::check_locking` | `crates/orbivisor-driver/src/luns.rs::a_vg_is_made_only_on_an_empty_lun` `crates/orbivisor-driver/src/luns.rs::an_existing_vg_is_never_taken_as_made` `crates/orbivisor-driver/src/luns.rs::paths_that_are_not_bundled_are_refused` `crates/orbivisor-driver/src/luns.rs::an_unprepared_node_makes_nothing` | 시험 (실기 미확인) |
-| 다른 노드가 만든 공유 VG는 UUID를 대조해 등록한다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::shared_vg_uuid` `crates/orbivisor-driver/src/luns.rs::import_vg` | `crates/orbivisord/src/pools.rs::a_vg_made_on_another_node_is_imported` `crates/orbivisor-driver/src/luns.rs::a_vg_is_imported_only_when_it_is_the_same_one` `crates/orbivisor-driver/src/luns.rs::the_known_vg_is_imported` | 시험 (실기 미확인) |
+| 같은 LUN은 WWID로 합친다 | `crates/orbivisor-driver/src/luns.rs::san_wwid` `crates/orbivisor-driver/src/luns.rs::find_luns` `crates/orbivisor-driver/src/luns.rs::read_lun` `crates/orbivisor-types/src/san.rs::merge_luns` `crates/orbivisor-types/src/san.rs::clean_text` | `crates/orbivisor-driver/src/luns.rs::only_san_luns_are_listed_once_each` `crates/orbivisor-driver/src/luns.rs::a_lun_is_read_through_the_path_that_answers` `crates/orbivisor-types/src/san.rs::luns_seen_by_several_nodes_become_one` `crates/orbivisor-types/src/san.rs::text_from_the_array_is_cleaned` | 시험 (실기 미확인) |
+| 잠금이 준비된 노드에 겹치지 않는 VG 만들기를 맡긴다 | `crates/orbivisor-api/src/san.rs::create_volume_group` `crates/orbivisor-api/src/san.rs::creating_vg` `crates/orbivisor-api/src/tasks/san.rs::create_vg` `crates/orbivisor-types/src/san.rs::clean_text` | `crates/orbivisor-api/tests/san.rs::a_volume_group_needs_a_prepared_node_and_a_free_name` `crates/orbivisor-api/tests/san.rs::a_pool_grows_where_it_is_ready_and_once_at_a_time` | 시험 |
+| VG를 만들기 직전에 고른 LUN을 다시 읽는다 | `crates/orbivisor-driver/src/luns.rs::create_vg` `crates/orbivisor-driver/src/luns.rs::find_luns` `crates/orbivisor-driver/src/luns.rs::read_lun` `crates/orbivisor-driver/src/luns.rs::read_content` `crates/orbivisor-driver/src/luns.rs::looks_empty` `crates/orbivisor-driver/src/luns.rs::empty_lun` `crates/orbivisor-driver/src/luns.rs::bundled` `crates/orbivisor-driver/src/luns.rs::claim` `crates/orbivisor-driver/src/luns.rs::create_vg_within` `crates/orbivisor-driver/src/luns.rs::VGCREATE_TIMEOUT` `crates/orbivisor-driver/src/san.rs::check_locking` | `crates/orbivisor-driver/src/luns.rs::a_vg_is_made_only_on_an_empty_lun` `crates/orbivisor-driver/src/luns.rs::a_failed_extension_leaves_the_lun_empty` `crates/orbivisor-driver/src/luns.rs::an_existing_vg_is_never_taken_as_made` `crates/orbivisor-driver/src/luns.rs::paths_that_are_not_bundled_are_refused` `crates/orbivisor-driver/src/luns.rs::an_unprepared_node_makes_nothing` | 시험 (실기 미확인) |
+| 다른 노드가 만든 공유 VG는 UUID를 대조해 등록한다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::shared_vg_uuid` `crates/orbivisor-driver/src/luns.rs::import_vg` `crates/orbivisor-driver/src/luns.rs::check_original` | `crates/orbivisord/src/pools.rs::a_vg_made_on_another_node_is_imported` `crates/orbivisor-driver/src/luns.rs::a_vg_is_imported_only_when_it_is_the_same_one` `crates/orbivisor-driver/src/luns.rs::the_known_vg_is_imported` `crates/orbivisor-driver/src/luns.rs::a_copy_of_a_lun_is_not_taken_for_it` `crates/orbivisor-driver/src/luns.rs::loose_paths_are_combined_before_the_vg_is_imported` | 시험 (실기 미확인) |
 | NVMe/TCP 포털과 서브시스템 이름을 검사한다 | `crates/orbivisor-types/src/storage.rs::NvmeTarget` `crates/orbivisor-types/src/storage.rs::nvme_address` `crates/orbivisor-types/src/storage.rs::valid_portal` `crates/orbivisor-types/src/storage.rs::valid_nqn` `crates/orbivisor-api/src/resources.rs::create_pool` | `crates/orbivisor-types/src/storage.rs::validates_nvme_targets` `crates/orbivisor-api/tests/san.rs::a_scan_shows_which_nodes_see_each_lun` | 시험 |
 | NVMe 인증과 포털 목록은 각각 통째로 바꾼다 | `crates/orbivisor-api/src/resources.rs::PoolPatch` `crates/orbivisor-api/src/resources.rs::patch_pool` `crates/orbivisor-types/src/storage.rs::NvmeTarget` `crates/orbivisor-types/src/storage.rs::valid_dhchap_key` | `crates/orbivisor-api/tests/pools_nvme.rs::nvme_keys_are_write_only_and_can_be_replaced` `crates/orbivisor-types/src/storage.rs::validates_nvme_targets` | 시험 |
 | NVMe 키는 쓰기만 한다 | `crates/orbivisor-api/src/pools.rs::redact` `crates/orbivisor-api/src/pools.rs::redact_json` `crates/orbivisor-types/src/history.rs::secret_paths` `crates/orbivisor-api/src/declarative/kinds/storage_pool.rs::SECRETS` | `crates/orbivisor-api/tests/pools_nvme.rs::nvme_keys_are_write_only_and_can_be_replaced` `crates/orbivisor-api/src/pools.rs::nvme_views_drop_only_the_keys` `crates/orbivisor-api/src/pools.rs::history_masks_every_field_the_view_drops` | 시험 |
@@ -500,9 +550,9 @@ CLI는 `san scan`에서 접속을 생략하거나 iSCSI와 NVMe/TCP 중 하나�
 | NVMe 경로가 하나라도 살아 있으면 연결에 성공한다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisor-driver/src/nvme.rs::resolve` `crates/orbivisor-driver/src/nvme.rs::RESOLVE_TIMEOUT` `crates/orbivisor-driver/src/nvme.rs::connect` `crates/orbivisor-driver/src/nvme.rs::connect_portal` `crates/orbivisor-driver/src/nvme.rs::connect_one` `crates/orbivisor-driver/src/nvme.rs::connect_error` | `crates/orbivisor-driver/src/nvme.rs::connects_only_the_missing_portal_and_keeps_the_key_out_of_errors` `crates/orbivisor-driver/src/nvme.rs::leaves_a_reconnecting_controller_to_the_kernel` | 시험 (실기 미확인) |
 | NVMe 포털이 여럿이면 커널 다중 경로가 필요하다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::repair_san` `crates/orbivisor-driver/src/nvme.rs::multipath` `crates/orbivisor-driver/src/nvme.rs::spread_io` | `crates/orbivisord/src/pools.rs::lvm_shared_pools_connect_over_nvme` `crates/orbivisor-driver/src/nvme.rs::spreads_io_but_keeps_an_admin_choice` | 시험 (실기 미확인) |
 | iSCSI 다중 경로를 준비할 때 관리자의 설정을 보존한다 | `crates/orbivisord/src/pools.rs::lvm_shared_check` `crates/orbivisord/src/pools.rs::SanScanner` `crates/orbivisor-driver/src/san.rs::ensure_multipath` | `crates/orbivisord/src/pools.rs::iscsi_pools_with_many_portals_turn_multipathd_on` `crates/orbivisor-driver/src/san.rs::multipath_is_set_up_once` `crates/orbivisor-driver/src/san.rs::a_multipath_choice_of_the_administrator_is_kept` | 시험 (실기 미확인) |
-| 준비된 풀의 경로가 줄어들면 풀 단위로 경보를 낸다 | `crates/orbivisor-types/src/storage.rs::pool_missing_paths` `crates/orbivisor-types/src/node.rs::IscsiState` `crates/orbivisor-types/src/node.rs::NvmeState` `crates/orbivisor-api/src/alerts/engine.rs::path_down_findings` `crates/orbivisor-api/src/alerts/engine.rs::leader_rules` `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` `crates/orbivisor-types/src/alert.rs::default_safety_rules` `crates/orbivisor-types/src/alert.rs::is_san_connect` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` | `crates/orbivisor-types/src/storage.rs::missing_paths_are_counted_per_ready_node` `crates/orbivisor-types/src/alert.rs::pool_path_down_condition` `crates/orbivisor-api/tests/alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety` | 시험 |
+| 준비된 풀의 경로가 줄어들면 풀 단위로 경보를 낸다 | `crates/orbivisor-types/src/storage.rs::pool_missing_paths` `crates/orbivisor-types/src/node.rs::IscsiState` `crates/orbivisor-types/src/node.rs::NvmeState` `crates/orbivisor-api/src/alerts/engine.rs::path_down_findings` `crates/orbivisor-api/src/alerts/engine.rs::leader_rules` `crates/orbivisor-api/src/alerts/engine.rs::install_defaults` `crates/orbivisor-types/src/alert.rs::default_safety_rules` `crates/orbivisor-types/src/alert.rs::is_san_connect` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` | `crates/orbivisor-types/src/storage.rs::missing_paths_are_counted_per_ready_node` `crates/orbivisor-types/src/alert.rs::pool_path_down_condition` `crates/orbivisor-api/tests/alerts.rs::default_rules_are_installed_once_after_every_node_knows_alert_safety` `crates/orbivisor-api/tests/alerts.rs::a_pool_without_one_of_its_luns_raises_pool_path_down` | 시험 |
 | CLI는 준비와 VG 생성을 기본으로 기다린다 | `crates/orbivisorctl/src/san.rs::SanCmd` `crates/orbivisorctl/src/san.rs::san` `crates/orbivisorctl/src/san.rs::wait_restart` | — | 코드 |
-| CLI는 훑어볼 접속 한 종류만 보낸다 | `crates/orbivisorctl/src/san.rs::scan_body` `crates/orbivisorctl/src/san.rs::write_scan` `crates/orbivisorctl/src/san.rs::NvmeArgs` | `crates/orbivisorctl/src/san.rs::scan_args_build_the_body` `crates/orbivisorctl/src/san.rs::the_scan_names_what_is_on_each_lun_and_why_a_node_failed` | 시험 |
+| CLI는 훑어볼 접속 한 종류만 보낸다 | `crates/orbivisorctl/src/san.rs::scan_body` `crates/orbivisorctl/src/san.rs::write_scan` `crates/orbivisorctl/src/san.rs::NvmeArgs` `crates/orbivisorctl/src/san.rs::content` `web/src/storage/create/SanLunFinder.tsx::LunRow` | `crates/orbivisorctl/src/san.rs::scan_args_build_the_body` `crates/orbivisorctl/src/san.rs::the_scan_names_what_is_on_each_lun_and_why_a_node_failed` | 시험 |
 | 웹은 LUN의 내용과 노드의 준비 상태로 가능한 동작을 정한다 | `web/src/storage/create/SanLunFinder.tsx::SanLunFinder` `web/src/storage/create/SanLunFinder.tsx::LunRow` `web/src/storage/create/SanLunFinder.tsx::CreateVgDialog` `web/src/storage/create/PoolCreate.tsx::Connection` `web/src/storage/create/pool.ts::maskChap` `web/src/storage/create/pool.ts::poolFormFrom` `web/src/storage/SanParts.tsx::SanNodeFacts` `web/src/storage/SanParts.tsx::NvmeSettings` | `web/src/storage/create/SanLunFinder.test.tsx` `web/src/storage/create/pool.test.ts` | 시험 |
 
 ## 확인 메모
@@ -510,24 +560,29 @@ CLI는 `san scan`에서 접속을 생략하거나 iSCSI와 NVMe/TCP 중 하나�
 - **NVMe 참조 검사** 기존 시험은 변경마다 기대한 오류 문자열이 있는지 확인한다. [추가 모의 시험](../../reviews/0f8586d5/reproduction.md#nvme)에서 포털만 변경하면 오류 2개, NQN만 변경하면 3개를 확인했다.
 
 - **계보** — `docs/superpowers/specs/2026-12-28-plan181-san-connect-design.md` §3~§7·§10. 계획 91의 공유 LVM에 NVMe/TCP 접속, 잠금 준비, LUN 훑어보기, VG 만들기와 경로 경보를 더했다.
-- **설치와 노드 간 호출** RPM은 `device-mapper-multipath`를 권장한다(`packaging/rpm/orbivisor.spec`). 노드 사이의 훑어보기는 `crates/orbivisor-peer/src/san.rs::SanSource`가 맡으며 위트니스는 이 처리기를 제공하지 않는다.
-- **코드로만 확인한 동작** 감사 화면의 세 작업명은 `web/src/audit/i18n/ko.json`과 `web/src/audit/i18n/en.json`에서 확인했다. 감사 설명, 훑어본 연결과 CHAP 기록의 유지, 적용 지문 삭제, 세션 재조회와 60·20·120·210초 한도는 해당 동작을 직접 단언하는 시험을 찾지 못했다.
+  - `docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md` §4–§6에서 재검색, 다중 경로, 장치 등록과 경로 경보를 확장했다.
+- **설치와 노드 간 호출** RPM은 `device-mapper-multipath`와 `nvme-cli`를 권장한다(`packaging/rpm/orbivisor.spec`). 노드 사이의 훑어보기는 `crates/orbivisor-peer/src/san.rs::SanSource`가 맡으며 위트니스는 이 처리기를 제공하지 않는다.
+- **코드로만 확인한 동작** 감사 화면의 세 작업명은 `web/src/audit/i18n/ko.json`과 `web/src/audit/i18n/en.json`에서 확인했다. 감사 설명, 훑어본 연결과 CHAP 기록의 유지, 적용 지문 삭제, 세션 재조회와 60·20·120·300초 한도는 해당 동작을 직접 단언하는 시험을 찾지 못했다.
 - **실기 확인** — 설계 §10과 `docs/guide/storage.md`의 공유 LVM 절은 Linux `nvmet-tcp` 타깃으로 두 노드의 접속과 경로 단절·복구를 확인했다고 적었다. 실제 배열, 장시간 단절, 새 iSCSI 로그인과 multipathd 자동 설정은 확인하지 않았다(`U-166`).
 - **문서와 코드의 차이**
   - 설계 §3·§5의 `host_key`·`controller_key`와 `--nvme-host-key-file`은 구현에서 `auth.key`·`auth.mutual.key`와 `--nvme-key-file`·`--nvme-mutual-key-file`이다(`D-1407`).
   - 설계 §4.3은 미완료 Task의 번호를 피한다고 적었다. 다른 현존 노드의 준비 Task라면 실패 등으로 끝나도 기록이 남아 있는 동안 번호를 피한다(`D-1408`).
-  - 설계 §4.4와 안내서는 비어 있지 않은 LUN을 언제나 거절한다고 적었다. 서명이 없으면 시작 부분만 읽는다(`D-1409`, 아래 의문).
+  - 설계 §4.4와 안내서는 비어 있지 않은 LUN을 언제나 거절한다고 적었다. 계획 189에서 표본 검사를 추가했고 안내서도 표본 사이의 자료는 놓칠 수 있다고 밝힌다(`D-1409`, 아래 의문).
+  - 안내서 공유 LVM 절은 `vgimportdevices`를 쓴다고 설명하지만 장치마다 `lvmdevices --adddev`를 실행한다(`D-1451`).
   - 설계 §3은 iSCSI에도 `paths[]`를 적는다. 현재 `IscsiState`는 `initiator`와 `sessions`를 쓰고 `paths`는 `NvmeState`에만 있다(`D-1410`).
 - **시험이 없는 시나리오** — 근거가 `시험`인 규칙 안에서 다음은 코드로 확인했다.
   - 기능 미지원 때 SAN 세 API의 409, 위트니스·오프라인 거절, 다른 노드의 다시 시작·패키지 설치와 클러스터 업그레이드, 이중화 VM의 위치 검사.
   - 기존 번호를 공유 VG에서 가져오는 경우, 이미 알린 번호의 충돌과 빈 번호 소진, `sanlock`이 꺼져 있고 `lvmlockd`가 돌 때의 성공.
   - 설정 전후의 중단 조건 재검사, 실제 systemd 유닛 실행과 재시작 뒤 Task 이어받기, 잠금 정보 재사용 시간 60초.
   - 접속 없는 훑어보기, 위트니스·중복 제외, 오프라인 오류, 없는 노드와 처리기 없는 노드의 구분, Linux에서의 처리기 설치, 원격 호출.
+  - 여러 노드의 FC 여부와 증가량 병합, 묶인 장치 재조회 간격과 횟수, 수락 후 다른 오류가 남은 경보는 코드로 확인했다.
   - 생성할 WWID 정리 검사, LVM-thin 이름 충돌, 실행기에서의 중복 재검사, 600초 한도, 비교할 UUID가 없을 때의 자동 등록과 UUID가 둘인 VG의 등록 거절.
   - 키를 가린 watch 이벤트의 전달, 키 길이의 모든 허용 조합, 포털별 상태 우선순위, `queue-depth` 실패 뒤 대체 정책.
   - 변경한 키의 적용 시점과 뺀 포털의 연결 유지, 다른 대상의 키 파일 권한 변경과 실패 처리, 이름 풀이 한도, 포털 병렬 처리와 주소 순서, 여러 오류 중 첫 오류 선택, 커널 모듈 미적재 이외의 오류 번호별 설명.
   - 풀 경보의 상세 문구, 지속 시간·등급과 트리 규칙의 기능 검사, 웹의 관리자 권한 검사.
-- **다루지 않는 것** — 풀 공통 API와 `pool create`·`pool set`·`pool get`은 `storage-pools`, 공유 VG의 준비 판정과 iSCSI 세션은 `shared-lvm`, PV 경로의 HA 검사는 `ha-checks`가 다룬다. Task 공통 규칙은 `tasks`, 기본 규칙 설치·평가·알림은 `alert-defaults`·`alert-rules`·`alerts`, 저장 비밀 잠금은 `stored-secrets`, 매니페스트 적용은 `declarative-apply`가 다룬다.
+- **다루지 않는 것** — FC 포트와 경로 수락은 `san-fc`, 공유 VG 확장은 `san-grow`, 풀 공통 API와 `pool create`·`pool set`·`pool get`은 `storage-pools`, 공유 VG의 준비 판정과 iSCSI 세션은 `shared-lvm`, PV 경로의 HA 검사는 `ha-checks`가 다룬다. Task 공통 규칙은 `tasks`, 기본 규칙 설치·평가·알림은 `alert-defaults`·`alert-rules`·`alerts`, 저장 비밀 잠금은 `stored-secrets`, 매니페스트 적용은 `declarative-apply`가 다룬다.
 - **남은 의문**
-  - `Q-1973` — `SCAN_TIMEOUT`을 210초로 늘렸다. 접속 60초·세션 재조회 20초·LUN 목록 120초의 합보다 길다. 느린 외부 배열의 실제 응답 시간은 확인하지 않았다.
-  - 결함 의심(`Q-1962`, [모의 드라이버로 재현](../../reviews/0f8586d5/reproduction.md#q-1962)) — 서명 없는 LUN의 첫 1 MiB가 모두 0이고 그 뒤에만 자료가 있으면 `empty`로 분류해 VG 생성을 시도할 수 있다. 설계 §4.4의 비어 있지 않은 LUN 보호 범위와 다르다. 2 MiB 임시 파일의 유일한 비영 바이트를 오프셋 1,048,575에서 1,048,576으로 옮기면 모의 `vgcreate` 호출이 발생했다. 실제 쓰기나 손실 여부는 확인하지 않았다. `crates/orbivisor-driver/src/luns.rs::read_content`, `crates/orbivisor-driver/src/luns.rs::head_is_zero`, `crates/orbivisor-driver/src/luns.rs::create_vg`.
+  - `Q-1973` — API와 RPC의 한도는 종전 210초에서 300초로 늘었다. FC·NVMe 재검색과 장치 대기 단계가 추가되었으며 느린 외부 배열의 실제 총 대기 시간은 확인하지 않았다.
+  - `Q-1962` — [이전 모의 사례](../../reviews/0f8586d5/reproduction.md#q-1962)의 2 MiB 파일에서 1 MiB 위치의 자료는 이제 거절한다. 큰 LUN은 표본과 생성 전 추가 검사 구간 밖에만 있는 작은 자료를 놓칠 수 있다. 기존 VG에 추가할 때는 앞 1 MiB와 표본만 확인한다. 실제 쓰기나 손실은 확인하지 않았다. `crates/orbivisor-driver/src/luns.rs::looks_empty`, `crates/orbivisor-driver/src/luns.rs::create_vg_within`, `crates/orbivisor-driver/src/luns.rs::extend_vg`.
+
+- **추가 대조** — 사용 중인 장치와 웹 검색 표시는 코드로 대조했다.

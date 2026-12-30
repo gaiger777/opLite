@@ -1,6 +1,6 @@
 # volume-snapshots
 
-> 기준 main `79184548` (2026-12-27) · 도메인 storage · 계보 계획 88, 91, 97, 103, 121, 127 · 안내서 `docs/guide/storage.md#볼륨-스냅샷과-출처-볼륨`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 storage · 계보 계획 88, 91, 97, 103, 121, 127, 190 · 안내서 `docs/guide/storage.md#볼륨-스냅샷과-출처-볼륨`
 
 ## Purpose
 
@@ -175,6 +175,12 @@ API는 볼륨의 형식이 그 풀에서 스냅샷을 담는 형식(디렉터리
 - **WHEN** 찍기를 요청한다
 - **THEN** 507 `insufficient_storage`이고 스냅샷도 Task도 만들지 않는다
 
+#### Scenario: 꺼진 볼륨의 LV를 연 뒤 예약을 확인한다
+
+- **WHEN** 드라이버가 꺼진 공유 LVM qcow2 볼륨을 열고 보니 100 MiB 디스크에 내부 스냅샷 1개를 담을 크기에 못 미친다
+- **THEN** 이미지에서 센 예약까지 `lvextend`한 뒤 태그를 찍는다
+- **AND** 앞선 LVM 변경 명령이 아직 돌고 있으면 예약 검사는 일시 오류를 돌려준다
+
 #### Scenario: 공유 LVM qcow2를 모르는 노드가 있다
 
 - **GIVEN** `lvm-shared-qcow2`를 알리지 않은 노드가 있다
@@ -312,6 +318,12 @@ API는 `DELETE /volume-snapshots/{key}`를 받으면 상태가 `creating`이 아
 - **WHEN** `DELETE /volume-snapshots/snap-1`을 부른다
 - **THEN** 202이고 Task가 `succeeded`가 되면 볼륨의 태그와 스냅샷이 없다
 - **AND** 감사 로그의 설명은 `volume snapshot delete snap-1`이다
+
+#### Scenario: 공유 LVM에 마지막 스냅샷이 남았다
+
+- **GIVEN** 모든 노드가 `volume-reclaim`을 알리고 꺼진 VM의 공유 LVM qcow2 볼륨 `s0`에 `v1` 하나만 있으며 풀은 `wipe_on_delete=none`이다
+- **WHEN** 돌려줄 몫이 있는 상태에서 `DELETE /volume-snapshots/v1`을 부른다
+- **THEN** 태그와 리소스를 지우고 별도 `volume-reclaim`으로 `s0`의 스냅샷 0개분 예약까지 회수를 요청한다
 
 #### Scenario: 찍지 못한 스냅샷
 
@@ -628,13 +640,13 @@ CLI는 `volume create`에 `--from-snapshot`이나 `--from-volume`이 있으면 �
 | 모든 노드가 기능을 알릴 때만 받는다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::VOLUME_SNAPSHOTS` `crates/orbivisor-api/src/volumes.rs::check_source` `crates/orbivisor-api/src/volume_snapshots.rs::delete_volume_snapshot` | `crates/orbivisor-api/tests/volume_snapshots.rs::mixed_versions_refuse_volume_snapshots` | 시험 |
 | 준비된 디스크 볼륨만 찍는다 | `crates/orbivisor-api/src/volume_snapshots.rs::create_volume_snapshot` `crates/orbivisor-api/src/volumes.rs::check_not_deleting` | `crates/orbivisor-api/tests/volume_wipe.rs::a_volume_being_deleted_cannot_be_attached_snapshotted_or_copied` `crates/orbivisor-api/tests/volume_snapshots.rs::unsupported_volumes_are_refused` | 시험 |
 | 풀이 스냅샷을 담지 못하는 볼륨은 찍지 않는다 | `crates/orbivisor-api/src/volume_snapshots.rs::check_snapshot_support` `crates/orbivisor-types/src/storage.rs::pool_kind_supports_snapshots` | `crates/orbivisor-api/tests/volume_snapshots.rs::unsupported_volumes_are_refused` | 시험 |
-| 공유 LVM qcow2는 찍기 전에 스냅샷 자리를 잡는다 | `crates/orbivisor-api/src/tasks/snapshot.rs::reserve_lvs` `crates/orbivisor-api/src/snapshot_reserve.rs::reserves` `crates/orbivisor-api/src/snapshot_reserve.rs::check_room` `crates/orbivisor-types/src/node.rs::LVM_SHARED_QCOW2` | `crates/orbivisor-api/tests/snapshot_tasks.rs::running_vm_lvm_shared_qcow2_snapshots_reserve_the_lv_first` | 시험 |
+| 공유 LVM qcow2는 찍기 전에 스냅샷 자리를 잡는다 | `crates/orbivisor-api/src/tasks/snapshot.rs::reserve_lvs` `crates/orbivisor-api/src/snapshot_reserve.rs::reserves` `crates/orbivisor-api/src/snapshot_reserve.rs::check_room` `crates/orbivisor-types/src/node.rs::LVM_SHARED_QCOW2` `crates/orbivisor-driver/src/storage/lvm.rs::snapshot_create` `crates/orbivisor-driver/src/storage/lvm.rs::reserve_snapshot` | `crates/orbivisor-api/tests/snapshot_tasks.rs::running_vm_lvm_shared_qcow2_snapshots_reserve_the_lv_first` `crates/orbivisor-driver/src/storage/lvm.rs::shared_snapshots_keep_and_take_the_room_they_need` `crates/orbivisor-driver/src/storage/lvm.rs::shared_reserve_waits_for_an_earlier_lvm_command` | 시험 |
 | 공유 볼륨은 찍거나 복사하지 않는다 | `crates/orbivisor-api/src/tasks.rs::check_shared_disks` `crates/orbivisor-api/src/volume_snapshots.rs::check_snapshot_support` `crates/orbivisor-api/src/volumes.rs::check_source` `crates/orbivisor-api/src/volume_snapshots.rs::create_volume_snapshot` `crates/orbivisor-api/src/volumes.rs::create_volume` | — | 코드 |
 | 쓰는 VM이 자리 잡지 않았으면 받지 않는다 | `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/snapshots.rs::check_no_migration` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | — | 코드 |
 | 켜진 VM의 qcow2 디스크는 QEMU로 그 디스크만 찍는다 | `crates/orbivisor-api/src/tasks/volume_snapshot.rs::running_user` `crates/orbivisor-api/src/tasks/volume_snapshot.rs::take` `crates/orbivisor-api/src/tasks/volume_snapshot.rs::drop_tag` `crates/orbivisor-driver/src/qemu.rs::snapshot_disk` | `crates/orbivisor-api/tests/volume_snapshots.rs::a_running_vm_disk_is_snapshotted_through_qemu` | 시험 |
 | 볼륨 스냅샷의 태그는 다른 스냅샷과 이름이 겹치지 않는다 | `crates/orbivisor-types/src/storage.rs::volume_snapshot_tag` `crates/orbivisor-api/src/tasks.rs::sweep_block_tags` | `crates/orbivisor-types/src/storage.rs::volume_snapshot_tags_have_their_own_namespace` `crates/orbivisor-api/tests/volume_snapshots.rs::a_volume_snapshot_is_taken_listed_and_deleted` | 시험 |
 | 찍지 못한 스냅샷은 까닭과 함께 남는다 | `crates/orbivisor-api/src/tasks/volume_snapshot.rs::failed` `crates/orbivisor-api/src/tasks/volume_snapshot.rs::running_user` `crates/orbivisor-api/src/tasks.rs::cleanup` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-api/src/tasks/failure.rs::INTERRUPTED` `crates/orbivisor-driver/src/qemu.rs::SNAPSHOT_TIMEOUT` | `crates/orbivisor-api/tests/volume_snapshots.rs::a_failed_snapshot_is_kept_as_failed` | 시험 |
-| 지우기는 태그를 지운 뒤 스냅샷을 지운다 | `crates/orbivisor-api/src/volume_snapshots.rs::delete_volume_snapshot` `crates/orbivisor-api/src/tasks/volume_snapshot.rs::delete` `crates/orbivisor-api/src/tasks.rs::start` | `crates/orbivisor-api/tests/volume_snapshots.rs::a_volume_snapshot_is_taken_listed_and_deleted` `crates/orbivisor-api/tests/volume_snapshots.rs::a_failed_snapshot_is_kept_as_failed` | 시험 |
+| 지우기는 태그를 지운 뒤 스냅샷을 지운다 | `crates/orbivisor-api/src/volume_snapshots.rs::delete_volume_snapshot` `crates/orbivisor-api/src/tasks/volume_snapshot.rs::delete` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/tasks/volume_reclaim.rs::offer` | `crates/orbivisor-api/tests/volume_snapshots.rs::a_volume_snapshot_is_taken_listed_and_deleted` `crates/orbivisor-api/tests/volume_snapshots.rs::a_failed_snapshot_is_kept_as_failed` `crates/orbivisor-api/tests/volume_reclaim.rs::deleting_a_volume_snapshot_gives_its_share_back` | 시험 |
 | 출처에서 만든 볼륨은 독립된 전체 복사다 | `crates/orbivisor-api/src/volumes.rs::create_volume` `crates/orbivisor-api/src/tasks/volume_snapshot.rs::copy` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-driver/src/storage/storages.rs::copy_volume` | `crates/orbivisor-api/tests/volume_snapshots.rs::volumes_are_made_from_a_snapshot_or_a_volume` `crates/orbivisor-driver/tests/dir_storage.rs::a_volume_snapshot_copies_into_a_new_volume_of_the_same_pool` | 시험 |
 | 새 볼륨은 출처와 같은 풀에 출처 이상 크기로 만든다 | `crates/orbivisor-api/src/volumes.rs::check_source` | `crates/orbivisor-api/tests/volume_snapshots.rs::volumes_are_made_from_a_snapshot_or_a_volume` | 시험 |
 | 새 볼륨의 형식은 출처와 달라도 된다 | `crates/orbivisor-api/src/volumes.rs::check_volume_format` `crates/orbivisor-api/src/tasks/volume_snapshot.rs::copy` `crates/orbivisor-driver/src/storage.rs::copy_volume` | `crates/orbivisor-driver/src/storage.rs::copy_volume_passes_snapshot_and_share_options` | 시험 |
@@ -653,6 +665,7 @@ CLI는 `volume create`에 `--from-snapshot`이나 `--from-volume`이 있으면 �
 ## 확인 메모
 
 - **계보**:
+  - 계획 190 §3·4는 LV를 연 뒤 예약을 다시 확인하고 볼륨 스냅샷 삭제 뒤 회수를 요청하도록 했다.
   - 설계 `docs/superpowers/specs/2026-12-05-kubernetes-design.md` §7.3과 계획 88(단계 88-3)이 볼륨 스냅샷, 출처 있는 만들기, CLI, 기능
     `volume-snapshots`를 만들었다. 단계 88-4가 토큰 울타리와 목록의 `?label=`을 더했다.
   - 계획 91(단계 91-3)이 공유 LVM qcow2의 스냅샷과 자리 잡기, 507 `insufficient_storage`를 더했다.
@@ -700,6 +713,7 @@ CLI는 `volume create`에 `--from-snapshot`이나 `--from-volume`이 있으면 �
 - **근거가 `코드`인 요구사항**: 스냅샷은 볼륨의 풀을 따라 보인다 — "보기만 하는 사용자"와 이름으로 읽기는
   `crates/orbivisor-api/tests/volume_snapshots.rs`가 단언하지만, 풀을 볼 수 없으면 숨긴다는 핵심을 단언하는 시험은 찾지 못했다.
 - **다루지 않는 것**:
+  - 삭제 뒤 자동 회수 조건과 실제 축소량 — `volume-reclaim`
   - VM 스냅샷(디스크 전부와 메모리)과 되돌리기, ZFS에서 더 늦은 볼륨 스냅샷이 되돌리기를 막는 것 — `vm-snapshots`
   - 빈 볼륨 만들기, 크기 늘리기, 볼륨 지우기(스냅샷이 있는 볼륨의 409 `volume_has_snapshots`와 지우기 Task가 다시 보는 것도) — `volumes`
   - 볼륨 스냅샷이 있는 볼륨의 옮기기 거절 — `volume-move`, 로컬 디스크 마이그레이션 거절 — `local-disk-migration`, 다른 클러스터로 옮기기 거절 —

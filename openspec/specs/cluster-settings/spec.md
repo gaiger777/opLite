@@ -1,6 +1,6 @@
 # cluster-settings
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 cluster · 계보 계획 32, 182 · 안내서 `docs/guide/getting-started.md#업데이트`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 cluster · 계보 계획 32, 182, 192 · 안내서 `docs/guide/getting-started.md#업데이트`
 
 ## Purpose
 
@@ -265,6 +265,12 @@ API는 아래의 해제 예외를 빼고, 절에 딸린 기능을 알리지 않�
 API는 바꾼 결과가 기본값과 같은 절을 저장된 설정과 응답에서 빼되, `updates`는 늘 담고 `voters`, `metering`, `overcommit`은 준 값이 기본값(추천값)이어도 남겨야
 한다(SHALL).
 
+#### Scenario: 스토리지 균형을 초기화한다
+
+- **WHEN** 모든 노드가 `storage-balance`를 알리고 권한을 가진 사용자가 `storage_balance`에 `mode=recommend`, `threshold=80`, `days=14`, `groups=[]`를 준다
+- **THEN** 저장 값에는 그 절을 남기지 않는다. 일부 칸만 주면 현재 설정에 합치며 `groups`를 주면 목록 전체를 바꾼다
+- **AND** 이 절만 보낸 경우 감사에 모드·문턱·기간과 `groups=-`를 남긴다. 그룹이 있으면 이름과 풀 목록을 적는다
+
 #### Scenario: 기본값으로 되돌린다
 
 - **GIVEN** `placement`가 `{"policy": "pack", "mode": "auto", "threshold": 20}`이다
@@ -428,7 +434,7 @@ CLI `settings set`은 `two_factor.*` 키를 받으면 지금 설정을 먼저 �
 | 판을 알리지 않은 노드가 있으면 아무 절도 바꾸지 않는다 | `crates/orbivisor-api/src/cluster.rs::require_upgraded` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/settings.rs::settings_wait_until_every_node_is_upgraded` | 시험 |
 | 처음부터 있던 확장 절은 모든 노드가 이 빌드 이상일 때만 쓴다 | `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/telemetry.rs::telemetry_waits_until_every_node_runs_this_build` `crates/orbivisor-api/tests/subscription.rs::the_enterprise_channel_waits_until_every_node_runs_this_build` | 시험 |
 | 기능에 딸린 절은 모든 노드가 그 기능을 알릴 때만 쓴다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/settings.rs::check_lockdown` `crates/orbivisor-api/src/settings.rs::check_host_trust` `crates/orbivisor-api/src/settings.rs::check_tpm_policy` `crates/orbivisor-api/src/host_trust.rs::require_everywhere` | `crates/orbivisor-api/tests/settings.rs::shutdown_policy_is_written_unless_default_and_waits_for_the_feature` `crates/orbivisor-api/tests/settings.rs::ha_reserve_and_start_concurrency_are_checked_and_wait_for_the_feature` `crates/orbivisor-api/tests/settings.rs::lockdown_is_checked_confirmed_and_audited` `crates/orbivisor-api/tests/overcommit.rs::overcommit_waits_for_every_node_to_know_it` `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` `crates/orbivisor-api/tests/cpu_models.rs::cpu_models_and_flags_are_gated` `crates/orbivisor-api/tests/energy.rs::carbon_settings_are_checked_gated_and_cleared` `crates/orbivisor-api/tests/image_library.rs::image_settings_wait_for_every_node_to_know_image_library` `crates/orbivisor-api/tests/cluster_upgrades.rs::mixed_versions_refuse_upgrades_and_migration_settings` `crates/orbivisor-api/tests/prometheus.rs::turning_it_on_needs_every_node_to_know_metrics_history` `crates/orbivisor-api/tests/two_factor.rs::two_factor_fails_closed_while_a_node_lacks_the_feature` | 시험 |
-| 기본값으로 돌아간 절은 저장하지 않는다 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/settings.rs::SettingsSpec` | `crates/orbivisor-api/tests/settings.rs::placement_settings_merge_and_wait_for_the_feature` `crates/orbivisor-api/tests/settings.rs::voters_are_three_or_five` `crates/orbivisor-api/tests/overcommit.rs::memory_overcommit_needs_an_acknowledgement_that_is_recorded` `crates/orbivisor-types/src/settings.rs::empty_spec_means_the_stable_channel` | 시험 |
+| 기본값으로 돌아간 절은 저장하지 않는다 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/settings.rs::SettingsSpec` `crates/orbivisor-api/src/settings.rs::check_storage_balance` | `crates/orbivisor-api/tests/settings.rs::placement_settings_merge_and_wait_for_the_feature` `crates/orbivisor-api/tests/settings.rs::voters_are_three_or_five` `crates/orbivisor-api/tests/overcommit.rs::memory_overcommit_needs_an_acknowledgement_that_is_recorded` `crates/orbivisor-types/src/settings.rs::empty_spec_means_the_stable_channel` `crates/orbivisor-api/tests/storage_balance.rs::settings_are_checked_and_merged` | 시험 |
 | 없거나 범위 밖인 저장 값은 기본값으로 읽는다 | `crates/orbivisor-types/src/settings.rs::SettingsSpec` `crates/orbivisor-types/src/admission.rs::limits` `crates/orbivisor-types/src/metering.rs::effective` | `crates/orbivisor-types/src/settings.rs::empty_spec_means_the_stable_channel` `crates/orbivisor-types/src/settings.rs::placement_is_written_only_when_set` `crates/orbivisor-types/src/settings.rs::history_and_acme_are_written_only_when_set` `crates/orbivisor-types/src/settings.rs::voters_are_written_only_when_set` `crates/orbivisor-types/src/settings.rs::shutdown_policy_is_written_only_when_set` `crates/orbivisor-types/src/settings.rs::ha_reserve_and_start_concurrency_are_written_only_when_set` | 시험 |
 | 설정 바꾸기는 감사 로그에 남는다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/authz_routes.rs::refuse_unaudited` | `crates/orbivisor-api/tests/settings.rs::lockdown_is_checked_confirmed_and_audited` `crates/orbivisor-api/tests/prometheus.rs::the_endpoint_is_off_until_turned_on_and_needs_a_token` `crates/orbivisor-api/tests/cpu_models.rs::cpu_settings_are_checked_and_count_the_affected_vms` | 시험 |
 | CLI는 저장된 절을 키와 값 줄로 보인다 | `crates/orbivisorctl/src/cli.rs::settings` `crates/orbivisorctl/src/cli.rs::setting_lines` | `crates/orbivisorctl/src/cli.rs::settings_get_and_set` | 시험 |
@@ -469,3 +475,5 @@ CLI `settings set`은 `two_factor.*` 키를 받으면 지금 설정을 먼저 �
   - 의문: 섞인 판이면서 값도 틀린 요청이 400인지 409인지는 절마다 다르다(`dr_max_parallel`은 기능을 먼저, `ha_reserve`는 범위를 먼저 본다). 규칙으로 삼은 곳을 찾지 못했다. 앵커 — `crates/orbivisor-api/src/settings.rs::patch_settings`.
   - `overcommit`의 CLI 키 차례는 대장 `Q-8`, `migration`의 감사 설명은 `Q-493`, 매니페스트가 바꾸지 못하는 절은 `Q-286`에 있다.
 - **증분 근거** — 미리보기에서 기능 검사와 확인문 검사를 생략하는지는 코드로 확인했다.
+
+- **코드 대조** — 균형 설정의 감사 상세와 기본 절 생략은 저장 분기에서도 확인했다. 풀 검사와 모드별 동작은 [스토리지 균형](../storage-balance/spec.md)에 적었다.

@@ -1,6 +1,6 @@
 # vm-snapshots
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 compute · 계보 계획 10, 11, 12, 54, 59, 91, 94, 106, 160, 175, 176 · 안내서 `docs/guide/storage.md`, `docs/guide/vms.md`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 compute · 계보 계획 10, 11, 12, 54, 59, 91, 94, 106, 160, 175, 176, 187, 190 · 안내서 `docs/guide/storage.md`, `docs/guide/vms.md`
 
 ## Purpose
 
@@ -177,7 +177,7 @@ API는 VM의 디스크가 모두 qcow2(디렉터리·NFS·공유 LVM)이거나 �
 
 ### Requirement: 메모리는 실행 중이고 담을 수 있는 VM에서만 기본으로 담는다
 
-API는 `memory`를 주지 않으면 컨테이너·GPU VM·기밀 VM을 제외한 VM이 실행 중이고 qcow2 디스크가 있으며 켤 때의 하드웨어 그대로일 때만 메모리를
+API는 `memory`를 주지 않으면 컨테이너·GPU VM·기밀 VM을 제외하고 USB 참조와 상태가 모두 비어 있는 VM이 실행 중이고 qcow2 디스크가 있으며 켤 때의 하드웨어 그대로일 때만 메모리를
 담고, 그렇지 않으면 디스크만(디스크가 없으면 설정만) 담아야 한다(SHALL).
 
 #### Scenario: 실행 중인 VM
@@ -199,10 +199,21 @@ API는 `memory`를 주지 않으면 컨테이너·GPU VM·기밀 VM을 제외한
 - **WHEN** `memory` 없이 만들기를 부른다
 - **THEN** 202이고 설정만 담는다(`memory: false`)
 
+#### Scenario: USB 장치를 떼는 중에 메모리 선택을 생략한다
+
+- **GIVEN** 실행 중인 VM의 qcow2 디스크를 찍을 수 있고 `spec.usb`는 비었지만 `status.usb`에 항목이 남았다
+- **WHEN** `memory` 없이 만들기를 부른다
+- **THEN** 202로 디스크만 담는다(`memory=false`)
+
 ### Requirement: 담을 수 없는 메모리를 요구하면 거절한다
 
 API는 `memory: true`인데 메모리를 담거나 그대로 되살릴 수 없는 VM이면 디스크만 찍지 않고 까닭을 나타내는 오류로 거절해야
 한다(SHALL).
+
+#### Scenario: USB 참조나 제거 대기 상태가 있다
+
+- **WHEN** 다른 저장 제약이 없는 VM에 USB 참조가 있거나 마지막 참조를 뺀 뒤 `status.usb`만 남았을 때 `memory=true`로 요청한다
+- **THEN** 두 경우 모두 409 `usb_state_not_savable`이다
 
 #### Scenario: 꺼진 VM과 디스크 없는 VM
 
@@ -493,11 +504,6 @@ API는 메모리 스냅샷의 게스트 에이전트 채널이 지금 HA 설정�
 스냅샷의 VM 설정과 다르면 409 `snapshot_mismatch`로, 스냅샷 때나 지금 VM에 GPU나 기밀 설정이 있으면 각각 409
 `gpu_state_not_savable`·`confidential_state_not_savable`로 되돌리기를 거절해야 한다(SHALL).
 
-#### Scenario: USB를 쓰는 VM의 메모리 저장 제한
-
-- **WHEN** 다른 저장 제약이 없는 VM에 USB 참조가 있고 `memory=true`다
-- **THEN** 409 `usb_state_not_savable`로 거부한다. 생략하면 디스크만 저장한다. 참조를 뺀 뒤 상태만 남은 경우는 `usb-redirection`의 확인 메모에 있다
-
 #### Scenario: 게스트 감시가 다를 때
 
 - **GIVEN** `guest_agent`가 없는 VM의 메모리 스냅샷을 찍을 때는 HA 게스트 감시가 켜져 있었고 지금은 꺼져 있다
@@ -612,6 +618,13 @@ API는 메모리 스냅샷의 게스트 에이전트 채널이 지금 HA 설정�
 - **WHEN** `b`를 지우고 이어서 `c`를 지운다
 - **THEN** 첫 지우기 뒤 `c`의 부모는 `a`이고, 둘째 지우기 뒤 현재 위치는 `a`다
 
+#### Scenario: 꺼진 VM의 공유 LVM 스냅샷을 직접 지운다
+
+- **GIVEN** 모든 노드가 `volume-reclaim`을 알고 꺼진 VM의 공유 LVM qcow2 디스크에 자동으로 돌려줄 몫이 있다
+- **WHEN** 사용자가 스냅샷을 지우고 뒤따른 공간 회수가 실패한다
+- **THEN** 삭제는 `succeeded`로 남고 별도 `volume-reclaim`에 오류가 남는다
+- **AND** 보관 개수에 맞춘 자동 정리(`snapshot-delete`의 `scheduled=true`)는 회수를 요청하지 않는다
+
 #### Scenario: 디스크에서 지우지 못할 때
 
 - **WHEN** 디스크의 태그를 지우는 명령이 실패하거나, 볼륨이 다른 노드에 있어 이 노드에서 보이지 않는다
@@ -679,6 +692,12 @@ API는 꺼진 VM이라도 스냅샷이 하나라도 있으면 그 VM의 지우�
 - **GIVEN** 예약의 `memory`가 `true`다
 - **WHEN** VM이 꺼져 있거나, 디스크가 블록 풀에 있거나, 하드웨어를 실행 중에 바꿨거나, 강한 격리 컨테이너일 때 예약이 돈다
 - **THEN** 거절되지 않고 디스크만 담는다
+
+#### Scenario: 예약에서 USB를 고려한다
+
+- **GIVEN** 메모리 포함 예약이 있고 다른 조건은 메모리를 담을 수 있는 VM이다
+- **WHEN** `spec.usb`에 장치가 있거나 `status.usb`에 `waiting` 항목만 남았다
+- **THEN** 리더는 두 경우 모두 `memory=false`로 만들기를 계획한다
 
 #### Scenario: 틀린 보관 개수
 
@@ -779,7 +798,7 @@ CLI의 `vm snapshot`은 `vm snapshot create`·`vm snapshot revert`·`vm snapshot
 | 공유 디스크가 있는 VM은 찍지 않는다 | `crates/orbivisor-api/src/shared_disks.rs::refuse_shared` `crates/orbivisor-api/src/tasks.rs::check_shared_disks` | `crates/orbivisor-api/tests/disk_move.rs::shared_volumes_attach_to_several_vms` | 시험 |
 | 디스크는 모두 같은 방식의 스냅샷을 담을 수 있어야 한다 | `crates/orbivisor-api/src/snapshots.rs::check_disks` | `crates/orbivisor-api/tests/snapshots.rs::disks_must_be_qcow2_and_memory_needs_a_disk` `crates/orbivisor-api/tests/snapshots.rs::lvm_disks_take_disk_snapshots_of_one_method` `crates/orbivisor-api/tests/snapshots.rs::zfs_disks_take_block_snapshots_of_their_own_method` `crates/orbivisor-api/tests/snapshots.rs::rbd_disks_revert_to_any_snapshot_and_run_where_the_pool_is_usable` `crates/orbivisor-api/tests/snapshots.rs::lvm_shared_raw_disks_cannot_be_snapshotted` `crates/orbivisor-api/tests/containers.rs::pools_without_snapshots_say_which_pools_have_them` | 시험 |
 | 메모리는 실행 중이고 담을 수 있는 VM에서만 기본으로 담는다 | `crates/orbivisor-api/src/snapshots.rs::plan_create` | `crates/orbivisor-api/tests/snapshots.rs::running_vm_snapshots_memory_by_default_on_its_node` `crates/orbivisor-api/tests/snapshots.rs::disks_must_be_qcow2_and_memory_needs_a_disk` `crates/orbivisor-api/tests/hotplug.rs::memory_snapshots_need_the_hardware_as_booted` | 시험 |
-| 담을 수 없는 메모리를 요구하면 거절한다 | `crates/orbivisor-api/src/snapshots.rs::plan_create` `crates/orbivisor-api/src/snapshots.rs::state_not_savable` | `crates/orbivisor-api/tests/snapshots.rs::create_validates_request` `crates/orbivisor-api/tests/snapshots.rs::disks_must_be_qcow2_and_memory_needs_a_disk` `crates/orbivisor-api/tests/snapshots.rs::lvm_disks_take_disk_snapshots_of_one_method` `crates/orbivisor-api/tests/snapshots.rs::zfs_disks_take_block_snapshots_of_their_own_method` `crates/orbivisor-api/tests/snapshots.rs::rbd_disks_revert_to_any_snapshot_and_run_where_the_pool_is_usable` `crates/orbivisor-api/tests/snapshots.rs::gpu_vms_keep_no_memory_state` `crates/orbivisor-api/tests/snapshots.rs::confidential_vms_keep_no_memory_state` `crates/orbivisor-api/tests/hotplug.rs::memory_snapshots_need_every_node_to_record_the_layout` `crates/orbivisor-api/tests/hotplug.rs::memory_snapshots_need_the_hardware_as_booted` `crates/orbivisor-api/tests/containers.rs::snapshots_never_hold_memory` | 시험 |
+| 담을 수 없는 메모리를 요구하면 거절한다 | `crates/orbivisor-api/src/snapshots.rs::plan_create` `crates/orbivisor-api/src/snapshots.rs::state_not_savable` | `crates/orbivisor-api/tests/snapshots.rs::create_validates_request` `crates/orbivisor-api/tests/snapshots.rs::disks_must_be_qcow2_and_memory_needs_a_disk` `crates/orbivisor-api/tests/snapshots.rs::lvm_disks_take_disk_snapshots_of_one_method` `crates/orbivisor-api/tests/snapshots.rs::zfs_disks_take_block_snapshots_of_their_own_method` `crates/orbivisor-api/tests/snapshots.rs::rbd_disks_revert_to_any_snapshot_and_run_where_the_pool_is_usable` `crates/orbivisor-api/tests/snapshots.rs::gpu_vms_keep_no_memory_state` `crates/orbivisor-api/tests/snapshots.rs::confidential_vms_keep_no_memory_state` `crates/orbivisor-api/tests/hotplug.rs::memory_snapshots_need_every_node_to_record_the_layout` `crates/orbivisor-api/tests/hotplug.rs::memory_snapshots_need_the_hardware_as_booted` `crates/orbivisor-api/tests/containers.rs::snapshots_never_hold_memory` `crates/orbivisor-api/tests/usb.rs::memory_and_clones_do_not_take_the_device` | 시험 |
 | 미리 보기는 아무것도 만들지 않는다 | `crates/orbivisor-api/src/snapshots.rs::create_snapshot` `crates/orbivisor-api/src/snapshots.rs::plan_create` | `crates/orbivisor-api/tests/snapshots.rs::lvm_shared_qcow2_disks_reserve_snapshot_space_up_front` | 시험 |
 | 공유 LVM qcow2는 찍기 전에 LV 자리를 먼저 잡는다 (실기 미확인) | `crates/orbivisor-api/src/snapshot_reserve.rs::check_room` `crates/orbivisor-api/src/tasks/snapshot.rs::reserve_lvs` | `crates/orbivisor-api/tests/snapshot_tasks.rs::running_vm_lvm_shared_qcow2_snapshots_reserve_the_lv_first` `crates/orbivisor-api/tests/snapshots.rs::lvm_shared_qcow2_disks_reserve_snapshot_space_up_front` | 시험 |
 | 스냅샷 Task는 디스크를 쓸 노드에서 VM의 줄에 서서 돈다 | `crates/orbivisor-api/src/snapshots.rs::vm_placement` `crates/orbivisor-api/src/snapshots.rs::vm_node` `crates/orbivisor-api/src/tasks.rs::queue` | `crates/orbivisor-api/tests/snapshots.rs::tasks_run_where_the_vm_disks_will_be_used` `crates/orbivisor-api/tests/snapshots.rs::rbd_disks_revert_to_any_snapshot_and_run_where_the_pool_is_usable` `crates/orbivisor-api/tests/snapshot_tasks.rs::running_vm_snapshots_chain_and_move_the_position` `crates/orbivisor-api/tests/snapshot_disks.rs::resize_waits_for_a_revert_of_the_same_disk` | 시험 |
@@ -793,10 +812,10 @@ CLI의 `vm snapshot`은 `vm snapshot create`·`vm snapshot revert`·`vm snapshot
 | 되돌리기는 VM을 끄기 전에 되돌릴 수 있는지 다시 본다 | `crates/orbivisor-api/src/tasks/snapshot.rs::revert` | `crates/orbivisor-api/tests/snapshot_tasks.rs::revert_checks_volumes_attached_meanwhile_before_stopping` `crates/orbivisor-api/tests/snapshot_tasks.rs::revert_checks_volumes_of_another_node_before_stopping` `crates/orbivisor-api/tests/vtpm_tasks.rs::revert_fails_before_stopping_when_the_tpm_copy_is_elsewhere` | 시험 |
 | 되돌리기는 디스크·펌웨어·설정을 스냅샷 때로 돌리고 배치와 정책은 지금 것을 지킨다 | `crates/orbivisor-api/src/tasks/snapshot.rs::revert` `crates/orbivisor-api/src/tasks/snapshot.rs::write_reverted_spec` `crates/orbivisor-api/src/snapshots.rs::revert_snapshot` | `crates/orbivisor-api/tests/snapshot_disks.rs::stopped_vm_snapshot_reverts_disk_size_and_uefi_vars` `crates/orbivisor-api/tests/vtpm_tasks.rs::snapshots_copy_and_revert_the_tpm_state` `crates/orbivisor-api/tests/snapshot_tasks.rs::revert_keeps_the_current_ha` `crates/orbivisor-api/tests/snapshot_tasks.rs::revert_keeps_the_current_pinning` `crates/orbivisor-api/tests/snapshot_tasks.rs::revert_keeps_the_current_folder` `crates/orbivisor-api/tests/schedules.rs::revert_keeps_the_current_schedule` `crates/orbivisor-api/tests/snapshot_tasks.rs::revert_blocks_power_changes_and_stops_if_started_meanwhile` `crates/orbivisor-api/tests/snapshot_disks.rs::revert_removes_backup_bitmaps_first` `crates/orbivisor-api/tests/containers.rs::a_revert_keeps_the_isolation_of_now` | 시험 |
 | 메모리 스냅샷으로 되돌리면 그 순간부터 이어서 돈다 | `crates/orbivisor-api/src/tasks/snapshot.rs::revert` `crates/orbivisor-reconciler/src/worker.rs::snapshot_hardware`  `crates/orbivisor-api/src/tasks.rs::superseded` | `crates/orbivisor-api/tests/snapshot_disks.rs::memory_snapshot_revert_starts_from_the_saved_state` `crates/orbivisor-reconciler/tests/hotplug.rs::a_memory_snapshot_restores_with_the_hardware_it_was_taken_with` `crates/orbivisor-api/tests/snapshot_tasks.rs::memory_revert_yields_to_a_later_stop_and_keeps_volume_labels` `crates/orbivisor-api/tests/snapshot_tasks.rs::memory_revert_does_not_place_the_vm_on_a_node_of_another_architecture` `crates/orbivisor-reconciler/tests/reconcile.rs::failed_restore_marks_failed_and_consumes_tag` | 시험 |
-| 지우기는 디스크의 태그를 지우고 나무를 잇는다 | `crates/orbivisor-api/src/tasks/snapshot.rs::delete` `crates/orbivisor-api/src/snapshots.rs::delete_snapshot` `crates/orbivisor-api/src/tasks/firmware.rs::purge_snapshot_copy` | `crates/orbivisor-api/tests/snapshot_tasks.rs::delete_reparents_children_and_moves_the_position` `crates/orbivisor-api/tests/snapshot_tasks.rs::delete_does_not_treat_a_volume_of_another_node_as_gone` | 시험 |
+| 지우기는 디스크의 태그를 지우고 나무를 잇는다 | `crates/orbivisor-api/src/tasks/snapshot.rs::delete` `crates/orbivisor-api/src/snapshots.rs::delete_snapshot` `crates/orbivisor-api/src/tasks/firmware.rs::purge_snapshot_copy` `crates/orbivisor-api/src/tasks.rs::perform` `crates/orbivisor-api/src/tasks/volume_reclaim.rs::after_delete` | `crates/orbivisor-api/tests/snapshot_tasks.rs::delete_reparents_children_and_moves_the_position` `crates/orbivisor-api/tests/snapshot_tasks.rs::delete_does_not_treat_a_volume_of_another_node_as_gone` `crates/orbivisor-api/tests/volume_reclaim.rs::a_failed_reclaim_leaves_the_delete_done_and_can_be_retried` | 시험 |
 | 찍거나 되돌리는 중인 VM은 켜고 끄거나 고치지 못한다 | `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` `crates/orbivisor-api/src/snapshots.rs::check_no_revert_task` | `crates/orbivisor-api/tests/snapshot_tasks.rs::revert_blocks_power_changes_and_stops_if_started_meanwhile` `crates/orbivisor-api/tests/snapshot_tasks.rs::force_stop_during_a_memory_snapshot_fails_it_and_removes_the_tag` | 시험 |
 | 스냅샷이 남은 VM은 지우지 못한다 | `crates/orbivisor-api/src/vms.rs::delete_vm` `crates/orbivisor-api/src/snapshots.rs::count_snapshots` | `crates/orbivisor-api/tests/snapshots.rs::snapshots_block_vm_and_volume_deletion` | 시험 |
-| 리더는 예약대로 찍고 보관 개수만 남긴다 | `crates/orbivisor-api/src/schedule.rs::plan` `crates/orbivisor-api/src/schedule.rs::tick` `crates/orbivisor-types/src/vm.rs::SnapshotSchedule` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/schedules.rs::scheduled_snapshots_are_created_and_pruned_to_keep` `crates/orbivisor-api/src/schedule.rs::creates_first_and_after_each_period` `crates/orbivisor-api/src/schedule.rs::names_are_utc_minutes_with_a_number_when_taken` `crates/orbivisor-api/src/schedule.rs::memory_only_when_asked_running_and_with_disks` `crates/orbivisor-types/src/vm.rs::validate_checks_schedule_keep` `crates/orbivisor-api/tests/snapshot_tasks.rs::scheduled_lvm_snapshot_leaves_out_memory` `crates/orbivisor-api/src/schedule.rs::deletes_the_oldest_scheduled_one_at_a_time_before_creating` `crates/orbivisor-api/src/schedule.rs::memory_only_with_the_hardware_as_booted` `crates/orbivisor-api/src/schedule.rs::skips_without_schedule_or_with_unfinished_work` | 시험 |
+| 리더는 예약대로 찍고 보관 개수만 남긴다 | `crates/orbivisor-api/src/schedule.rs::plan` `crates/orbivisor-api/src/schedule.rs::tick` `crates/orbivisor-types/src/vm.rs::SnapshotSchedule` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/schedules.rs::scheduled_snapshots_are_created_and_pruned_to_keep` `crates/orbivisor-api/src/schedule.rs::creates_first_and_after_each_period` `crates/orbivisor-api/src/schedule.rs::names_are_utc_minutes_with_a_number_when_taken` `crates/orbivisor-api/src/schedule.rs::memory_only_when_asked_running_and_with_disks` `crates/orbivisor-types/src/vm.rs::validate_checks_schedule_keep` `crates/orbivisor-api/tests/snapshot_tasks.rs::scheduled_lvm_snapshot_leaves_out_memory` `crates/orbivisor-api/src/schedule.rs::deletes_the_oldest_scheduled_one_at_a_time_before_creating` `crates/orbivisor-api/src/schedule.rs::memory_only_with_the_hardware_as_booted` `crates/orbivisor-api/src/schedule.rs::skips_without_schedule_or_with_unfinished_work` `crates/orbivisor-api/src/schedule.rs::a_vm_with_usb_devices_is_saved_without_memory` | 시험 |
 | 예약 스냅샷의 실패는 VM에 남고 잦게 되풀이하지 않는다 | `crates/orbivisor-api/src/schedule.rs::tick` `crates/orbivisor-api/src/schedule.rs::check_node` `crates/orbivisor-api/src/janitor.rs::record_schedule` `crates/orbivisor-api/src/schedule.rs::plan` | `crates/orbivisor-api/tests/schedules.rs::refused_requests_and_failed_tasks_are_recorded_until_a_success` `crates/orbivisor-api/tests/schedules.rs::offline_task_node_is_recorded_without_a_request` `crates/orbivisor-api/tests/schedules.rs::a_failed_delete_is_recorded_and_not_retried_every_tick` `crates/orbivisor-api/tests/schedules.rs::a_failed_user_delete_of_a_scheduled_snapshot_is_not_recorded` `crates/orbivisor-api/src/schedule.rs::a_failed_delete_waits_an_hour_and_lets_creation_go_on` `crates/orbivisor-api/src/schedule.rs::a_refused_attempt_waits_an_hour` `crates/orbivisor-api/src/schedule.rs::a_failed_attempt_waits_a_period` | 시험 |
 | CLI로 스냅샷을 다루고 예약을 정한다 | `crates/orbivisorctl/src/cli.rs::snapshot` `crates/orbivisorctl/src/cli.rs::snapshot_rows` `crates/orbivisorctl/src/cli.rs::schedule` `crates/orbivisorctl/src/cli.rs::schedule_value` `crates/orbivisorctl/src/cli.rs::describe_schedule` `crates/orbivisorctl/src/cli.rs::SpecRetries` | `crates/orbivisorctl/src/cli.rs::parses_snapshot_and_resize_commands` `crates/orbivisorctl/src/cli.rs::snapshot_list_is_a_tree_with_the_current_position` `crates/orbivisorctl/src/cli.rs::parses_clone_and_schedule_commands` `crates/orbivisorctl/src/cli.rs::describes_the_schedule_and_its_last_error` `crates/orbivisord/tests/snapshots.rs::stopped_vm_snapshot_restores_disk_content` `crates/orbivisorctl/src/cli.rs::spec_update_retries_mismatch_and_busy` | 시험 |
 | 되돌릴 때의 장치와 현재 폴더 | `crates/orbivisor-api/src/snapshots.rs::revert_snapshot` `crates/orbivisor-api/src/tasks/snapshot.rs` | `crates/orbivisor-api/tests/gpu_api.rs::revert_checks_gpus_against_the_current_folder` | 시험 |
@@ -809,6 +828,7 @@ CLI의 `vm snapshot`은 `vm snapshot create`·`vm snapshot revert`·`vm snapshot
   계획 54가 켤 때의 하드웨어 조건을, 계획 59가 TPM 사본을, 계획 91이 공유 LVM qcow2의 자리 잡기와 미리 보기를, 계획 94·106이
   GPU·기밀 VM의 메모리 거절을 더했다.
   - 계획 160의 블록 스냅샷 동결 순서는 `docs/guide/vms.md`의 게스트 에이전트 절에 있고, 설계 175 §3과 176 §4는 컨테이너의 격리 보존에 적용된다.
+  - USB 제거 대기의 명시적 메모리 요청 거절(`Q-1994`)과 예약의 디스크 전용 선택을 반영했다. 계획 190 §4는 직접 삭제 뒤에 공간 회수를 연결했다.
 - **문서와 코드의 차이**:
   - 안내서 `docs/guide/vms.md`("게스트 에이전트")는 공유 LVM을 멈추기 전에 얼리는 블록 디스크에 포함하지만, 코드는 공유 LVM
     qcow2를 블록 방식으로 보지 않아 파일 풀처럼 하이퍼바이저로 찍고 `freeze_fs`면 얼린다(`crates/orbivisor-api/src/tasks/snapshot.rs::take_tags`).
@@ -828,6 +848,7 @@ CLI의 `vm snapshot`은 `vm snapshot create`·`vm snapshot revert`·`vm snapshot
   적었고, 중단된 만들기의 qcow2 태그를 남기는 것은 설계 §5·§6·§11과 `crates/orbivisor-api/src/tasks.rs::cleanup`의 주석이 정한 것이라(명령이
   아직 돌 수 있다) 둘 다 시나리오로 두었다.
 - **시험이 없는 시나리오**(시험에서 찾지 못해 코드로만 확인):
+  - USB 제거 대기 때 `memory` 생략과 보관 개수 정리의 회수 생략은 코드로 확인했다.
   - `Q-1974` — 되돌릴 GPU의 사용 권한과 풀의 허용 폴더를 현재 폴더로 검사한다. `crates/orbivisor-api/tests/gpu_api.rs::revert_checks_gpus_against_the_current_folder`는 허용되지 않은 폴더로 옮긴 뒤의 403을 확인한다.
   - 되돌리기 권한 시험은 네트워크·제한 플래그·전용 CPU 거절과 같은 설정 허용을 본다. hugepages와 나머지 부착 자원, 관리자의 `+vmx` 성공은 이 시험에서 확인하지 않는다.
   - 거절: 라이브 복원 중의 되돌리기·지우기(시험은 만들기만 부른다).
@@ -840,7 +861,7 @@ CLI의 `vm snapshot`은 `vm snapshot create`·`vm snapshot revert`·`vm snapshot
   - 예약: `keep` 400은 형식 시험으로만; 클러스터 사이로 옮기는 중과 복구 보류 중의 건너뛰기; 예약을 정하는 권한; 예약을 끈 뒤 남는 것.
   - 리더의 정리 시험(`crates/orbivisor-api/tests/janitor.rs`)은 유예를 줄여 돌리므로 30초라는 값은 기본 설정으로만 확인했다.
   - 강한 격리에서 동결 없이 찍을 때의 `crash`, 되돌리기에서 `isolation: vm` 유지, 동결 전 훅 성공 시 `app` 표시는 코드로 확인했다.
-- **다루지 않는 것**: 되돌린 VM의 강화 표시가 스냅샷 때의 값이 되는 것은 `hardened-vm`. 볼륨 하나의 스냅샷과 복사는 `volume-snapshots`. LV 예약 크기의 셈은 `shared-lvm`. 공유 디스크가 막는 다른 동작은
+- **다루지 않는 것**: 되돌린 VM의 강화 표시가 스냅샷 때의 값이 되는 것은 `hardened-vm`. 볼륨 하나의 스냅샷과 복사는 `volume-snapshots`. 스냅샷 삭제 뒤 LV 축소는 `volume-reclaim`, USB 연결은 `usb-redirection`, LV 예약 크기의 셈은 `shared-lvm`. 공유 디스크가 막는 다른 동작은
   `shared-disks`. Task의 상태·재시도·다시 시작 규칙은 `tasks`. 스냅샷이 막는 볼륨 지우기(409 `volume_in_snapshot`)는 `volumes`, 디스크
   옮기기는 `volume-move`, 암호화는 `disk-encryption`. 템플릿으로 바꾸기와 스냅샷에서 복제하기는 `templates-clones`. 복제 켜기의
   거절(409 `replication_unsupported`)은 `local-replication`. vTPM·보안 부팅은 `vm-firmware`, 하드웨어를 켠 채 바꾸기는 `vm-hotplug`.

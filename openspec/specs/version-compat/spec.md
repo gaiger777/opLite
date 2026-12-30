@@ -1,6 +1,6 @@
 # version-compat
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 cluster · 계보 계획 32, 74, 79, 88, 177, 179, 178, 182, 183, 184, 186, 185 · 안내서 `docs/guide/patching.md#스키마-판-규칙`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 cluster · 계보 계획 32, 74, 79, 88, 177, 179, 178, 182, 183, 184, 186, 185, 187, 188, 189, 190, 192 · 안내서 `docs/guide/patching.md#스키마-판-규칙`
 
 ## Purpose
 
@@ -111,6 +111,12 @@ API(합류의 거절, 이 빌드의 판으로 막기, 원격 요약의 가장 �
 
 API는 클러스터 전체를 보는 공통 기능 검사로 막는 요청에서 그 기능을 `features`에 적지 않은 노드가 위트니스와 오프라인 노드를 포함해 하나라도 있으면
 409 `cluster_upgrading`으로 거절하고, 메시지에 그 노드의 이름을 이름 순으로 적어야 한다(SHALL).
+
+#### Scenario: SAN과 디스크 관리는 판이 섞인 동안 기다린다
+
+- **GIVEN** 이전 빌드는 `fc-san`, `volume-reclaim`, `storage-balance`를 알리지 않는다
+- **WHEN** 일부만 교체한 상태에서 새 노드로 SAN 풀 늘리기, 볼륨 회수 또는 스토리지 균형 자동 모드 설정을 요청한다
+- **THEN** API는 각 요청을 409 `cluster_upgrading`으로 거부한다. 일반적인 풀·볼륨 검증보다 이 검사가 앞선다
 
 #### Scenario: 앞 판과 함께 운영하며 부하 분산기 이력을 읽는다
 
@@ -350,7 +356,7 @@ VM 만들기·지우기를 받아야 한다(SHALL).
 | 노드는 등록할 때 판과 아는 기능을 알린다 | `crates/orbivisord/src/bootstrap.rs::register_node` `crates/orbivisord/src/bootstrap.rs::register_witness` `crates/orbivisor-types/src/node.rs::FEATURES` | `crates/orbivisord/src/bootstrap.rs::registration_records_the_build_version` `crates/orbivisord/src/bootstrap.rs::witness_registration_records_only_the_role_and_architecture` | 시험 |
 | 노드의 형편에 달린 기능은 그 노드만 알린다 | `crates/orbivisord/src/bootstrap.rs::feature_list` `crates/orbivisord/src/bootstrap.rs::node_features` | `crates/orbivisord/src/bootstrap.rs::the_layout_feature_follows_the_node_layout` `crates/orbivisord/src/bootstrap.rs::kernel_dhcp_is_announced_on_linux_only` | 시험 |
 | 지워진 기능 표시를 되살린다 | `crates/orbivisord/src/bootstrap.rs::refresh_features` `crates/orbivisord/src/member.rs::BRIDGE_REFRESH` | `crates/orbivisord/src/bootstrap.rs::refresh_restores_features_erased_by_an_old_leader` | 시험 |
-| 새 기능은 모든 노드가 알릴 때만 받는다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::lacking_feature` `crates/orbivisor-types/src/node.rs::all_have` `crates/orbivisor-types/src/node.rs::LB_METRICS` `crates/orbivisor-api/src/load_balancers/metrics.rs::ask` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-api/src/alerts/mod.rs::create_sdn_default_rules` | `crates/orbivisor-api/tests/drain.rs::drain_needs_every_node_to_support_it` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` `crates/orbivisor-types/src/node.rs::status_features_round_trip_and_are_omitted_when_empty` | 시험 |
+| 새 기능은 모든 노드가 알릴 때만 받는다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/cluster.rs::missing_feature` `crates/orbivisor-api/src/cluster.rs::lacking_feature` `crates/orbivisor-types/src/node.rs::all_have` `crates/orbivisor-types/src/node.rs::LB_METRICS` `crates/orbivisor-api/src/load_balancers/metrics.rs::ask` `crates/orbivisor-api/src/alerts/mod.rs::check_rule` `crates/orbivisor-api/src/alerts/mod.rs::create_sdn_default_rules` `crates/orbivisor-api/src/settings.rs::check_storage_balance` `crates/orbivisor-api/src/san.rs::grow_volume_group` `crates/orbivisor-api/src/volumes.rs::reclaim_volume` | `crates/orbivisor-api/tests/drain.rs::drain_needs_every_node_to_support_it` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` `crates/orbivisor-types/src/node.rs::status_features_round_trip_and_are_omitted_when_empty` `crates/orbivisord/tests/upgrade.rs::rolling_upgrade` | 시험 |
 | 기능으로 막을 때는 판을 보지 않는다 | `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/drain.rs::drain_needs_every_node_to_support_it` | 시험 |
 | 기능 이름이 없는 새 칸은 이 빌드보다 낮은 노드가 없을 때만 쓴다 | `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/cluster.rs::upgrading` | `crates/orbivisor-api/tests/subscription.rs::subscription_waits_until_every_node_runs_this_build` `crates/orbivisor-api/tests/telemetry.rs::telemetry_waits_until_every_node_runs_this_build` | 시험 |
 | 판의 유무로 막을 때는 판을 적지 않은 노드만 본다 | `crates/orbivisor-api/src/cluster.rs::require_upgraded` `crates/orbivisor-api/src/updates.rs::refresh_updates` `crates/orbivisor-api/src/updates.rs::upgrade_node` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/settings.rs::settings_wait_until_every_node_is_upgraded` `crates/orbivisor-api/tests/telemetry.rs::telemetry_waits_until_every_node_runs_this_build` | 시험 |
@@ -367,7 +373,7 @@ VM 만들기·지우기를 받아야 한다(SHALL).
 
 ## 확인 메모
 
-- **이번 검토** — `Q-1991`은 [이번 격리 시험](../../reviews/0ae8cf42/reproduction.md)에서도 재현됐다. `93aabc94`에 없던 두 기능 `usb-redirect`·`memory-reclaim`을 `MIXED_CHECKED`에서 찾지 못해 노드 교체 전에 중단했다. 기본 첫 부모 `b62ce3f4`에는 두 기능이 모두 있다(`Q-1791`).
+- **혼합 판 재검증** — `Q-1991`. `MIXED_CHECKED`에 USB·메모리 회수와 FC·볼륨 회수·스토리지 균형이 포함됐다. 앞 판이 이미 아는 기능은 혼합 판 거부를 시험하지 않는다. [시작 판별 결과](../../reviews/a4202cbb/reproduction.md).
 
 - **이번 증분** — 계획 177의 `vm-ft`와 계획 179의 `upgrade-rollback`이 새 기능에 포함된다. `upgrade-rollback`은 앞 판의 기능 목록을 정하고, 이 문서는 공통 검사와 조회를 다룬다.
 
@@ -446,4 +452,4 @@ VM 만들기·지우기를 받아야 한다(SHALL).
     칸을 더하기 앞의 `NodeStatus`는 모르는 칸을 버린다. 비면 업그레이드 사전 점검이 형식이 섞였다고 경고한다(막지는 않는다). 앵커 —
     `crates/orbivisord/src/bootstrap.rs::refresh_features`, `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan`.
 - **이번 증분** — `lb-proxy`·`lb-tls`·`wire-encryption`·`port-mirror`·`router-bgp`·`sdn-failover`·`evpn-zone`이 새로 공지된다. `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build`의 위 사례는 이 중 첫 두 기능만 직접 다룬다.
-- **시험 중단** — `Q-1991`. `dd3d6195`에서 올리는 격리 시험은 `a4cb899c`와 `93aabc94`에서 각각 앞 판 노드 셋을 시작한 뒤 `MIXED_CHECKED`에 빠진 기능을 확인하는 단계에서 중단했다. 뒤의 프록시·TLS 조건과 노드별 교체는 이 실행으로 검증되지 않았다. [시험 기록](../../reviews/93aabc94/reproduction.md).
+- **과거 시험 중단** — `Q-1991`. `dd3d6195`에서 올리는 격리 시험은 `a4cb899c`와 `93aabc94`에서 각각 앞 판 노드 셋을 시작한 뒤 `MIXED_CHECKED`에 빠진 기능을 확인하는 단계에서 중단했다. 뒤의 프록시·TLS 조건과 노드별 교체는 이 실행으로 검증되지 않았다. [시험 기록](../../reviews/93aabc94/reproduction.md).

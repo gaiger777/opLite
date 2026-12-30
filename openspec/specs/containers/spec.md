@@ -1,6 +1,6 @@
 # containers
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 compute · 계보 계획 175, 176 · 안내서 `docs/guide/containers.md`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 compute · 계보 계획 175, 176, 189 · 안내서 `docs/guide/containers.md`
 
 ## Purpose
 
@@ -284,6 +284,11 @@ API는 `POST /containers`를 수락하면 새 VM의 id를 대상으로 하는 `c
 
 노드는 일반 격리에서 `nesting`을 켜면 OCI 설정의 가림·읽기 전용 경로만 비우고 다른 격리 설정은 유지해야 한다(SHALL).
 
+#### Scenario: 일반 격리의 기본 가림 경로
+
+- **WHEN** `nesting`이 꺼진 일반 컨테이너의 OCI 설정을 만든다
+- **THEN** `linux.maskedPaths`의 12개 경로에 `/sys/devices/virtual/nvme-fabrics`가 포함된다
+
 #### Scenario: 중첩을 허용한 실행 설정
 
 - **WHEN** 같은 설정에서 `nesting`만 참으로 바꾼다
@@ -399,7 +404,7 @@ API는 복구 보류 중 `POST /containers`로 즉시 실행을 요청하면 루
 | 루트 묶음은 새 루트 안에서만 푼다 | `crates/orbivisor-driver/src/container/build.rs::inside` `crates/orbivisor-driver/src/container/unpack.rs::unpack` | `crates/orbivisor-driver/src/container/unpack.rs::bad_archives_are_refused_and_write_nothing_outside` `crates/orbivisor-driver/src/container/unpack.rs::too_many_files_are_refused` `crates/orbivisor-driver/src/container/unpack.rs::a_system_archive_is_unpacked_without_its_devices` | 시험 |
 | 일반 격리는 완성 표시가 있는 루트로만 시작한다 | `crates/orbivisor-driver/src/container/driver.rs::start` `crates/orbivisor-driver/src/container/rootfs.rs::finished` | `crates/orbivisor-driver/src/container/driver.rs::only_a_finished_root_starts` | 시험 |
 | 노드에서 컨테이너별 사용자를 구분한다 | `crates/orbivisor-driver/src/container/driver.rs::launch` `crates/orbivisor-driver/src/container/ids.rs::allocate` | `crates/orbivisor-driver/src/container/driver.rs::containers_on_a_node_share_no_ids` | 시험 |
-| 중첩 허용은 경로 제한만 푼다 | `crates/orbivisor-driver/src/container/config.rs::oci_config` | `crates/orbivisor-driver/src/container/config.rs::nesting_only_uncovers_proc` | 시험 |
+| 중첩 허용은 경로 제한만 푼다 | `crates/orbivisor-driver/src/container/config.rs::oci_config` `crates/orbivisor-driver/src/container/config.rs::MASKED` | `crates/orbivisor-driver/src/container/config.rs::nesting_only_uncovers_proc` | 시험 |
 | 지원하지 않는 작업은 실행기에 넘기지 않는다 | `crates/orbivisor-api/src/containers.rs::refuse` `crates/orbivisor-api/src/containers.rs::check_op` `crates/orbivisor-types/src/container.rs::container_allows` `crates/orbivisor-api/src/backup_receive.rs::adapt_spec` | `crates/orbivisor-api/tests/containers.rs::unsupported_actions_say_so` `crates/orbivisor-api/src/containers.rs::tasks_that_a_container_cannot_do_are_not_created` `crates/orbivisor-api/tests/containers.rs::containers_are_not_received_from_other_clusters` | 시험 |
 | CLI는 노드 기능과 준비 상태로 기본 격리를 정한다 | `crates/orbivisorctl/src/cli.rs::default_isolation` `crates/orbivisorctl/src/cli.rs::container_body` | `crates/orbivisorctl/src/cli.rs::vm_create_container_prefers_strong_isolation` `crates/orbivisorctl/src/cli.rs::vm_create_container_builds_it_from_an_image` | 시험 |
 | 웹은 선택한 격리 방식으로 켤 수 없는 까닭을 노드별로 보인다 | `web/src/vmBuilder/ContainerCreate.tsx::ContainerCreate` `web/src/vms/container.ts::containerReason` `web/src/i18n/ko.json` `crates/orbivisor-driver/src/container/probe.rs::not_ready` `crates/orbivisor-driver/src/container/isolation.rs::probe` | `web/src/vmBuilder/ContainerCreate.test.tsx` | 시험 |
@@ -415,3 +420,5 @@ API는 복구 보류 중 `POST /containers`로 즉시 실행을 요청하면 루
 - **시험이 없는 시나리오**: 실행 중 `nesting` 변경의 409, 강한 격리의 장치 모델 충돌, 루트 크기 정렬·RBD 거절, 강한 격리만 준비된 노드의 배치, 노드별 까닭 숨김은 코드에서 확인했다. 묶음 수 상한 시험은 3개와 2개를 사용하며 운영 상한 2,000,000개는 상수에서 확인했다. 만들기 시험은 영어의 중첩 가상화 안내와 crun 1.8 문구를 확인한다. BIOS 안내, 준비된 노드가 섞인 경우, 도우미 이미지·업그레이드와 나머지 접두사 분기는 코드로 확인했다. 별도 모의 시험에서 한국어 KVM 안내와 crun 응답 지연 원문을 확인했다.
 - **다루지 않는 것**: 노드 개요의 컨테이너 안내는 `host-trust`, 전원은 `vm-power`, 콘솔은 `vm-console`, 루트 가져오기는 `volume-import`, 자원 변경은 `vm-hotplug`, 스냅샷과 되돌리기는 `vm-snapshots`, 복제는 `templates-clones`, 백업·복원은 `backups`·`backup-restore`, 클러스터 사이의 백업 전송은 `backup-copies`, 이동은 `cold-move`·`live-migration`이 다룬다.
 - **남은 의문**: `U-154` 설계 176 §§3·10과 계획 176의 작업 12에 KVM 실물 검증이 남았다. 커밋 `bd7b54a7`에 커널 판이 다른 노드 간 이동 확인이 있으나 KVM 사용 여부는 명시하지 않았다. 도우미 이미지와 가속 설정을 검증하는 시험과 KVM 장비에서의 부팅을 구별했다.
+
+- **시험이 없는 시나리오** — NVMe 경로의 추가는 `MASKED` 상수와 OCI 구성 코드를 확인했다. 일반 격리와 중첩 허용을 구분하며 실제 컨테이너에서 확인하지 않았다.

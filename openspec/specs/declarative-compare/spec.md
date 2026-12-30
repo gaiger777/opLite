@@ -1,6 +1,6 @@
 # declarative-compare
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 automation · 계보 계획 73, 82, 88, 177, 181, 178, 184, 185 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `a4202cbb` (2026-12-30) · 도메인 automation · 계보 계획 73, 82, 88, 177, 181, 178, 184, 185, 192 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -13,6 +13,11 @@
 ### Requirement: 계획은 선언한 칸만 지금 값과 견준다
 
 API는 있는 리소스의 문서를 받으면 지금 값에 선언을 얹어(객체는 칸마다, 목록과 값은 통째로) 견주고, 선언하지 않은 칸은 지금 값 그대로 두어야 한다(SHALL).
+
+#### Scenario: 스토리지 균형 절을 선언한 설정
+
+- **WHEN** 변경할 설정 칸으로 `storage_balance`가 선택된다
+- **THEN** 설정 요청 본문은 그 절의 `mode`, `threshold`, `days`, `groups`를 모두 포함한다. 절이 선택되지 않았으면 보내지 않는다
 
 #### Scenario: 칸 하나만 다르다
 
@@ -540,7 +545,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 계획은 선언한 칸만 지금 값과 견준다 | `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/diff.rs::overlay` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::undeclared_fields_stay_and_dropped_fields_go_back_to_defaults` `crates/orbivisor-api/src/declarative/diff.rs::overlay_merges_objects_and_replaces_lists` | 시험 |
+| 계획은 선언한 칸만 지금 값과 견준다 | `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/diff.rs::overlay` `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::undeclared_fields_stay_and_dropped_fields_go_back_to_defaults` `crates/orbivisor-api/src/declarative/diff.rs::overlay_merges_objects_and_replaces_lists` | 시험 |
 | null로 적은 칸은 기본값으로 돌린다 | `crates/orbivisor-api/src/declarative/diff.rs::overlay` `crates/orbivisor-api/src/declarative/diff.rs::absent` | `crates/orbivisor-api/src/declarative/diff.rs::overlay_merges_objects_and_replaces_lists` `crates/orbivisor-api/src/declarative/diff.rs::diff_walks_objects_and_compares_lists_whole` | 시험 |
 | 적용 묶음의 앞 선언에서 뺀 칸은 기본값으로 돌아간다 | `crates/orbivisor-api/src/declarative/diff.rs::forget_dropped` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` | `crates/orbivisor-api/tests/declarative.rs::undeclared_fields_stay_and_dropped_fields_go_back_to_defaults` `crates/orbivisor-api/src/declarative/diff.rs::dropped_fields_go_back_to_defaults` | 시험 |
 | 갈래가 바뀐 객체는 통째로 바꾼다 | `crates/orbivisor-api/src/declarative/diff.rs::same_tag` `crates/orbivisor-api/src/declarative/kinds/backup_job.rs::JobAdapter` | `crates/orbivisor-api/src/declarative/diff.rs::a_changed_tag_replaces_the_object` | 시험 |
@@ -682,3 +687,5 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
   - 의문: `kind` 칸 없이 칸 이름으로 갈래를 나누는 백업 저장소의 `backend`(`pool`과 `s3`)는 묶음이 앞 선언의 `pool`을 기억하지 않으면 갈래를 바꿀 때 두 갈래가 합쳐져, 그 단계만 `immutable`로 막히지 않고 요청 전체가 400
     `manifest_invalid`가 된다. 묶음이 앞 선언으로 `backend.pool`을 기억하고 있으면 `s3`로 바꿀 때 그 칸이 지워져 그 단계만 막힌다. 앵커 — `crates/orbivisor-api/src/declarative/diff.rs::same_tag`, `crates/orbivisor-types/src/backup_store.rs::StoreBackend`.
 - **증분 근거** — 이웃 순서·주소·AS 변경은 코드로 확인했다.
+
+- **시험이 없는 시나리오** — 스토리지 균형 절의 네 칸 구성은 `patch_body`에서 확인했다.
