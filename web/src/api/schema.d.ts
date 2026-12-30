@@ -6372,6 +6372,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/nodes/{key}/os-patches/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 노드의 보안 공지를 지금 확인할 Task(`node-os-patch-check`, 그 노드에서 돈다)를 돌려준다(202). 결과는 Node
+         *     `status.os_patches`에 쓴다. 끝나지 않은 확인이 있으면 그것을 돌려준다. dnf도 apt도 없는 노드면 400
+         *     `os_patches_unsupported`, 오프라인이면 409 `node_offline`, 옛 노드가 남았으면 409 `cluster_upgrading`.
+         */
+        post: operations["check_os_patches"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes/{key}/power": {
         parameters: {
             query?: never;
@@ -6700,6 +6721,27 @@ export interface paths {
          *     보낸 기록에 `test`로 남는다.
          */
         post: operations["test_notification_target"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/os-patches/script": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 폐쇄망에 가져갈 패치 파일(ISO)을 만드는 셸 스크립트. 인터넷이 되는, 같은 OS의 PC에서 실행하면 그 OS를 쓰는 노드들에 설치된
+         *     패키지의 최신 버전과 보안 공지를 배포판의 저장소에서 받아 ISO 하나로 묶는다. 그 ISO를 ISO 저장소에 올리고 설정 `os_patches.source`로
+         *     고른다. 답하지 못한 노드는 스크립트의 `SKIPPED`에 적는다. 이 OS를 쓰는 노드가 없으면 404, 아무 노드도 답하지 않으면 503.
+         */
+        get: operations["get_patch_script"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -14911,6 +14953,8 @@ export interface components {
         };
         /** @description 업그레이드: 만들 때 고른 것과 정한 노드 차례 */
         ClusterUpgradeSpec: {
+            /** @description 예약한 것의 사전 점검을 시작할 때 다시 하므로 `allow_no_quorum_margin`을 기억한다. 예약하지 않은 것에는 적지 않는다. */
+            allow_no_quorum_margin?: boolean;
             /**
              * Format: uuid
              * @description `packages: file`에서 깔 업데이트 묶음
@@ -14921,10 +14965,17 @@ export interface components {
             move_back?: boolean;
             /** @description 노드 차례(위트니스 처음, 만들 때의 리더 마지막). 실행 중 리더가 바뀌면 리더는 남은 노드 가운데 마지막이다. */
             nodes: components["schemas"]["UpgradeNode"][];
+            /** @description `packages: os`의 범위. 옛 노드는 이 칸을 거절하므로 모든 노드가 `os-patching`을 알 때만 적는다. */
+            os_scope?: components["schemas"]["OsPatchScope"];
             packages: components["schemas"]["PackageStep"];
             restart: components["schemas"]["RestartMode"];
             /** @description 앞 판으로 내려가는 것이면(계획 179). 옛 노드는 이 칸을 거절하므로 모든 노드가 `upgrade-rollback`을 알 때만 적는다. */
             rollback?: components["schemas"]["RollbackSpec"];
+            /**
+             * Format: int64
+             * @description 예약한 시작 시각(유닉스 ms, 계획 199). `os_scope`처럼 모든 노드가 알 때만 적는다.
+             */
+            start_at?: number;
             /** @description 노드 업데이트가 알린 새 판(apt). 모르면 없다. */
             to_version?: string;
             vm_actions?: {
@@ -14951,6 +15002,8 @@ export interface components {
              * @default false
              */
             pause_requested: boolean;
+            /** @description 예약한 시각이 되었는데 시작하지 못한 까닭(사전 점검). [`START_WINDOW_MS`] 동안 다시 해 본다. */
+            start_error?: string;
             /** Format: int64 */
             started_at?: number;
             /** @default running */
@@ -18120,6 +18173,12 @@ export interface components {
          * @enum {string}
          */
         FixKind: "narrow" | "remove";
+        /** @description 고칠 패키지 하나 */
+        FixedPackage: {
+            /** @description 이 공지를 고친 버전 */
+            fixed: string;
+            name: string;
+        };
         /** @description 클러스터의 `firing` 경보 수 */
         FleetAlertCounts: {
             /** Format: int64 */
@@ -23565,6 +23624,8 @@ export interface components {
                 revision: number;
                 /** @description 업그레이드: 만들 때 고른 것과 정한 노드 차례 */
                 spec: {
+                    /** @description 예약한 것의 사전 점검을 시작할 때 다시 하므로 `allow_no_quorum_margin`을 기억한다. 예약하지 않은 것에는 적지 않는다. */
+                    allow_no_quorum_margin?: boolean;
                     /**
                      * Format: uuid
                      * @description `packages: file`에서 깔 업데이트 묶음
@@ -23575,10 +23636,17 @@ export interface components {
                     move_back?: boolean;
                     /** @description 노드 차례(위트니스 처음, 만들 때의 리더 마지막). 실행 중 리더가 바뀌면 리더는 남은 노드 가운데 마지막이다. */
                     nodes: components["schemas"]["UpgradeNode"][];
+                    /** @description `packages: os`의 범위. 옛 노드는 이 칸을 거절하므로 모든 노드가 `os-patching`을 알 때만 적는다. */
+                    os_scope?: components["schemas"]["OsPatchScope"];
                     packages: components["schemas"]["PackageStep"];
                     restart: components["schemas"]["RestartMode"];
                     /** @description 앞 판으로 내려가는 것이면(계획 179). 옛 노드는 이 칸을 거절하므로 모든 노드가 `upgrade-rollback`을 알 때만 적는다. */
                     rollback?: components["schemas"]["RollbackSpec"];
+                    /**
+                     * Format: int64
+                     * @description 예약한 시작 시각(유닉스 ms, 계획 199). `os_scope`처럼 모든 노드가 알 때만 적는다.
+                     */
+                    start_at?: number;
                     /** @description 노드 업데이트가 알린 새 판(apt). 모르면 없다. */
                     to_version?: string;
                     vm_actions?: {
@@ -23605,6 +23673,8 @@ export interface components {
                      * @default false
                      */
                     pause_requested: boolean;
+                    /** @description 예약한 시각이 되었는데 시작하지 못한 까닭(사전 점검). [`START_WINDOW_MS`] 동안 다시 해 본다. */
+                    start_error?: string;
                     /** Format: int64 */
                     started_at?: number;
                     /** @default running */
@@ -24414,6 +24484,8 @@ export interface components {
                     mirrors?: components["schemas"]["NodeMirror"][];
                     /** @default false */
                     online: boolean;
+                    /** @description 이 노드 OS의 보안 패치 상태(계획 199). dnf나 apt가 있는 노드만 알린다(옛 노드·위트니스는 None). */
+                    os_patches?: components["schemas"]["OsPatchReport"];
                     /**
                      * @description 이 노드의 OVN 인증서(계획 173): 지금 것과 갈 때의 다음 것. SDN이 있고 모든 노드가 `ovn-pins`를 알릴 때만 쓴다. OVN 판을
                      *     잠깐 읽지 못해도 지워지지 않게 `sdn`과 따로 둔다. 옛 노드는 무시한다.
@@ -28941,6 +29013,8 @@ export interface components {
             mirrors?: components["schemas"]["NodeMirror"][];
             /** @default false */
             online: boolean;
+            /** @description 이 노드 OS의 보안 패치 상태(계획 199). dnf나 apt가 있는 노드만 알린다(옛 노드·위트니스는 None). */
+            os_patches?: components["schemas"]["OsPatchReport"];
             /**
              * @description 이 노드의 OVN 인증서(계획 173): 지금 것과 갈 때의 다음 것. SDN이 있고 모든 노드가 `ovn-pins`를 알릴 때만 쓴다. OVN 판을
              *     잠깐 읽지 못해도 지워지지 않게 `sdn`과 따로 둔다. 옛 노드는 무시한다.
@@ -29547,6 +29621,106 @@ export interface components {
             /** Format: int32 */
             lease_s?: number;
         };
+        /** @description 아직 설치하지 않은 보안 공지 */
+        OsAdvisory: {
+            cves?: string[];
+            /**
+             * Format: int32
+             * @description CVE 수(자르기 전)
+             */
+            cves_total?: number;
+            /** @description 배포판의 공지 id(`RLSA-2026:105695`). apt는 패키지 이름이다. */
+            id: string;
+            /** @description 공지가 나온 날(`2026-12-17`) */
+            issued?: string;
+            packages?: components["schemas"]["FixedPackage"][];
+            /**
+             * Format: int32
+             * @description 패키지 수(자르기 전)
+             */
+            packages_total?: number;
+            /** @description 심각도. apt는 알려 주지 않는다. */
+            severity?: components["schemas"]["AdvisorySeverity"];
+            title?: string;
+        };
+        /**
+         * @description 확인하지 못한 까닭
+         * @enum {string}
+         */
+        OsPatchProblem: "unreachable" | "source" | "failed";
+        /** @description 한 OS(노드 또는 게스트)의 보안 패치 상태 */
+        OsPatchReport: {
+            /** @description 보안 공지. 심각한 것부터 [`MAX_ADVISORIES`]개 */
+            advisories?: components["schemas"]["OsAdvisory"][];
+            /** @description 쓴 원본에 보안 공지가 없다(배포판의 설치 DVD). 취약점 수를 모르고, 모든 패키지를 올리는 것만 된다. */
+            advisories_missing?: boolean;
+            /**
+             * Format: int64
+             * @description 확인한 시각(유닉스 초). 아직 확인하지 않았으면 None
+             * @default null
+             */
+            checked_at: number | null;
+            /**
+             * @default {
+             *       "critical": 0,
+             *       "high": 0,
+             *       "low": 0,
+             *       "medium": 0,
+             *       "unrated": 0
+             *     }
+             */
+            counts: components["schemas"]["SeverityCounts"];
+            /** @description 확인하지 못한 까닭(명령의 오류 끝). 있으면 공지는 지난 확인의 것이다. */
+            error?: string;
+            /** @description 이 범위를 설치하면 재부팅이 필요할 것이다(커널·glibc 등이 있다). 예상일 뿐이고, 설치한 뒤에는 `reboot_required`를 본다. */
+            expect_reboot?: components["schemas"]["OsPatchScope"];
+            /** @description 패키지 관리자. dnf도 apt도 없으면 None(지원하지 않는 OS) */
+            manager?: components["schemas"]["PackageManager"];
+            /** @description OS의 이름표(`rocky-10-aarch64`). 같은 이름표의 서버들은 패치 파일 하나를 함께 쓴다. */
+            os?: string;
+            problem?: components["schemas"]["OsPatchProblem"];
+            /**
+             * @description 설치한 패치가 재부팅해야 적용된다.
+             * @default false
+             */
+            reboot_required: boolean;
+            /**
+             * Format: int32
+             * @description 보안 공지가 있는 패키지 수(이름마다 하나)
+             * @default 0
+             */
+            security_packages: number;
+            /**
+             * Format: uuid
+             * @description 확인할 때 쓴 패치 파일(ISO 볼륨 id). 없으면 그 OS의 저장소다.
+             */
+            source?: string;
+            truncated?: boolean;
+            /**
+             * Format: int32
+             * @description 보안이 아닌 것까지 올릴 수 있는 패키지 수
+             * @default 0
+             */
+            updates: number;
+        };
+        /**
+         * @description 설치할 범위
+         * @enum {string}
+         */
+        OsPatchScope: "security" | "all";
+        /** @description 클러스터 설정 `os_patches`: 노드들이 쓸 패치 원본 */
+        OsPatchSettings: {
+            /**
+             * Format: uuid
+             * @description 패치 파일로 쓸 ISO 볼륨. 없으면 노드마다 자기 OS의 저장소(인터넷이나 사내 미러)를 쓴다.
+             */
+            source?: string;
+        };
+        /** @description 노드 OS 패치의 원본 바꾸기 */
+        OsPatchesPatch: {
+            /** @description ISO 볼륨의 이름이나 id. `""`이면 노드의 저장소 */
+            source: string;
+        };
         OsdReport: {
             /** @description OSD의 public 주소(`osd metadata`의 `front_addr`, 계획 130) */
             addr?: string;
@@ -29758,10 +29932,15 @@ export interface components {
         /** @enum {string} */
         PackageKind: "deb" | "rpm";
         /**
+         * @description 패키지 관리자
+         * @enum {string}
+         */
+        PackageManager: "dnf" | "apt";
+        /**
          * @description 꾸러미 단계
          * @enum {string}
          */
-        PackageStep: "apt" | "skip" | "file";
+        PackageStep: "apt" | "skip" | "file" | "os";
         /** @description 올릴 수 있는 패키지 하나 */
         PackageUpdate: {
             /** @description 올릴 버전 */
@@ -33023,6 +33202,8 @@ export interface components {
             revision: number;
             /** @description 업그레이드: 만들 때 고른 것과 정한 노드 차례 */
             spec: {
+                /** @description 예약한 것의 사전 점검을 시작할 때 다시 하므로 `allow_no_quorum_margin`을 기억한다. 예약하지 않은 것에는 적지 않는다. */
+                allow_no_quorum_margin?: boolean;
                 /**
                  * Format: uuid
                  * @description `packages: file`에서 깔 업데이트 묶음
@@ -33033,10 +33214,17 @@ export interface components {
                 move_back?: boolean;
                 /** @description 노드 차례(위트니스 처음, 만들 때의 리더 마지막). 실행 중 리더가 바뀌면 리더는 남은 노드 가운데 마지막이다. */
                 nodes: components["schemas"]["UpgradeNode"][];
+                /** @description `packages: os`의 범위. 옛 노드는 이 칸을 거절하므로 모든 노드가 `os-patching`을 알 때만 적는다. */
+                os_scope?: components["schemas"]["OsPatchScope"];
                 packages: components["schemas"]["PackageStep"];
                 restart: components["schemas"]["RestartMode"];
                 /** @description 앞 판으로 내려가는 것이면(계획 179). 옛 노드는 이 칸을 거절하므로 모든 노드가 `upgrade-rollback`을 알 때만 적는다. */
                 rollback?: components["schemas"]["RollbackSpec"];
+                /**
+                 * Format: int64
+                 * @description 예약한 시작 시각(유닉스 ms, 계획 199). `os_scope`처럼 모든 노드가 알 때만 적는다.
+                 */
+                start_at?: number;
                 /** @description 노드 업데이트가 알린 새 판(apt). 모르면 없다. */
                 to_version?: string;
                 vm_actions?: {
@@ -33063,6 +33251,8 @@ export interface components {
                  * @default false
                  */
                 pause_requested: boolean;
+                /** @description 예약한 시각이 되었는데 시작하지 못한 까닭(사전 점검). [`START_WINDOW_MS`] 동안 다시 해 본다. */
+                start_error?: string;
                 /** Format: int64 */
                 started_at?: number;
                 /** @default running */
@@ -33967,6 +34157,8 @@ export interface components {
                 mirrors?: components["schemas"]["NodeMirror"][];
                 /** @default false */
                 online: boolean;
+                /** @description 이 노드 OS의 보안 패치 상태(계획 199). dnf나 apt가 있는 노드만 알린다(옛 노드·위트니스는 None). */
+                os_patches?: components["schemas"]["OsPatchReport"];
                 /**
                  * @description 이 노드의 OVN 인증서(계획 173): 지금 것과 갈 때의 다음 것. SDN이 있고 모든 노드가 `ovn-pins`를 알릴 때만 쓴다. OVN 판을
                  *     잠깐 읽지 못해도 지워지지 않게 `sdn`과 따로 둔다. 옛 노드는 무시한다.
@@ -34500,6 +34692,11 @@ export interface components {
                  *     (노드당 2·2, 노드 수, 80 %)이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `cluster-upgrade`가 모두 있을 때만 받는다).
                  */
                 migration?: components["schemas"]["MigrationSettings"];
+                /**
+                 * @description 노드 OS 패치의 원본(계획 199). 없으면 노드의 저장소이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `os-patching`이 모두
+                 *     있을 때만 받는다).
+                 */
+                os_patches?: components["schemas"]["OsPatchSettings"];
                 /**
                  * @description 오버커밋률(계획 86): CPU·메모리 비율과 노드별 덮어쓰기. 없으면 한도가 없는 옛 동작이고 쓰지 않는다(기능
                  *     `overcommit`).
@@ -36879,6 +37076,12 @@ export interface components {
              *     비율. 값이 맞지 않으면 400, 모든 노드가 `cluster-upgrade`를 알아야 한다(409 `cluster_upgrading`). 모두 기본이면 지운다.
              */
             migration?: components["schemas"]["MigrationSettings"];
+            /**
+             * @description 노드 OS 패치의 원본(계획 199): `source`에 준비된 ISO 볼륨의 이름이나 id를 주면 모든 노드가 저장소 대신 그 패치 파일을 쓰고, `""`이면
+             *     노드의 저장소로 돌아간다. 노드들은 곧 다시 확인한다. 클러스터 업그레이드가 도는 동안은 409 `upgrade_in_progress`, 모든 노드가
+             *     `os-patching`을 알아야 한다.
+             */
+            os_patches?: components["schemas"]["OsPatchesPatch"];
             overcommit?: components["schemas"]["OvercommitPatch"] | null;
             /**
              * @description 비밀번호 정책(계획 127) 전체: `min_length`(8~128)·`min_classes`(1~4)·`history`(0~24)·`max_age_days`(0~3650)·
@@ -37036,6 +37239,11 @@ export interface components {
              */
             migration?: components["schemas"]["MigrationSettings"];
             /**
+             * @description 노드 OS 패치의 원본(계획 199). 없으면 노드의 저장소이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `os-patching`이 모두
+             *     있을 때만 받는다).
+             */
+            os_patches?: components["schemas"]["OsPatchSettings"];
+            /**
              * @description 오버커밋률(계획 86): CPU·메모리 비율과 노드별 덮어쓰기. 없으면 한도가 없는 옛 동작이고 쓰지 않는다(기능
              *     `overcommit`).
              */
@@ -37104,6 +37312,35 @@ export interface components {
          * @enum {string}
          */
         Severity: "info" | "warning" | "critical";
+        /** @description 심각도마다의 공지 수 */
+        SeverityCounts: {
+            /**
+             * Format: int32
+             * @default 0
+             */
+            critical: number;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            high: number;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            low: number;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            medium: number;
+            /**
+             * Format: int32
+             * @description 심각도를 모르는 것(apt)
+             * @default 0
+             */
+            unrated: number;
+        };
         ShareOwner: {
             /**
              * Format: int32
@@ -39218,6 +39455,13 @@ export interface components {
             kind: "node-rollback-check";
         } | {
             /** @enum {string} */
+            kind: "node-os-patch-check";
+        } | {
+            /** @enum {string} */
+            kind: "node-os-patch";
+            scope: components["schemas"]["OsPatchScope"];
+        } | {
+            /** @enum {string} */
             kind: "node-restart";
             reboot?: boolean;
         } | {
@@ -41136,10 +41380,17 @@ export interface components {
             bundle?: string;
             /** @description 노드를 올린 뒤 옮겼던 VM을 원래 노드로 되돌린다. */
             move_back?: boolean;
+            /** @description `packages: os`의 범위 */
+            os_scope?: components["schemas"]["OsPatchScope"];
             packages?: components["schemas"]["PackageStep"];
             restart?: components["schemas"]["RestartMode"];
             /** @description 묶음의 판으로 내려간다(계획 179). `packages: file`에서만 쓴다. */
             rollback?: boolean;
+            /**
+             * Format: int64
+             * @description 이때(유닉스 ms)까지 기다렸다가 시작한다(계획 199). 때가 되면 사전 점검을 다시 하고, 막히면 시작하지 않는다.
+             */
+            start_at?: number;
             /** @description VM(id)별 처리. 없는 VM은 옮길 수 있으면 `live`, 없으면 `stay`다. */
             vm_actions?: {
                 [key: string]: components["schemas"]["VmAction"];
@@ -41167,7 +41418,7 @@ export interface components {
          * @description 업그레이드 상태
          * @enum {string}
          */
-        UpgradeState: "running" | "paused" | "blocked" | "aborting" | "succeeded" | "aborted";
+        UpgradeState: "running" | "paused" | "blocked" | "aborting" | "succeeded" | "aborted" | "scheduled";
         /**
          * @description 노드 한 줄의 단계
          * @enum {string}
@@ -56950,6 +57201,36 @@ export interface operations {
             };
         };
     };
+    check_os_patches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_node_power: {
         parameters: {
             query?: never;
@@ -57634,6 +57915,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotificationTestResult"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_patch_script: {
+        parameters: {
+            query: {
+                /** @description OS 이름표(노드 `status.os_patches.os`, `rocky-10-x86_64`) */
+                os: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description a POSIX shell script */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/x-shellscript": string;
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

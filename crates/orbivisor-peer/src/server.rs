@@ -128,6 +128,7 @@ pub struct PeerService {
     state_backups: Option<Arc<dyn StateBackupSource>>,
     /// 이 노드가 가진 업데이트 묶음 패키지(계획 152). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     update_bundles: Option<Arc<dyn UpdateBundleSource>>,
+    os_packages: Option<Arc<dyn crate::os_packages::OsPackagesSource>>,
     /// 이 노드 계량기의 열린 칸(계획 87-3). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     open_usage: Option<Arc<dyn OpenUsageSource>>,
     /// 이 노드의 흐름 보관(계획 89-5). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
@@ -173,6 +174,7 @@ impl PeerService {
             exports: None,
             state_backups: None,
             update_bundles: None,
+            os_packages: None,
             open_usage: None,
             flows: None,
             fleet: None,
@@ -232,6 +234,14 @@ impl PeerService {
     }
 
     /// 이 노드가 가진 업데이트 묶음 패키지를 `source`로 준다. 없으면 `unimplemented`로 거부한다.
+    pub fn with_os_packages(
+        mut self,
+        source: Arc<dyn crate::os_packages::OsPackagesSource>,
+    ) -> Self {
+        self.os_packages = Some(source);
+        self
+    }
+
     pub fn with_update_bundles(mut self, source: Arc<dyn UpdateBundleSource>) -> Self {
         self.update_bundles = Some(source);
         self
@@ -1109,6 +1119,22 @@ impl Peer for PeerService {
             .await?
             .map_err(crate::logs::to_status)?;
         Ok(Response::new(crate::logs::LogSourcesReply { sources }))
+    }
+
+    async fn os_packages(
+        &self,
+        req: Request<crate::os_packages::OsPackagesRequest>,
+    ) -> Result<Response<crate::os_packages::OsPackagesReply>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .os_packages
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not patch its OS"))?;
+        let names = self
+            .offload(async move { source.names().await })
+            .await?
+            .map_err(Status::internal)?;
+        Ok(Response::new(crate::os_packages::OsPackagesReply { names }))
     }
 
     async fn kek_fetch(

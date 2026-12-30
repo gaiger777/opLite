@@ -32,6 +32,7 @@ pub mod metering;
 pub mod metrics;
 pub mod migration;
 pub mod monitor;
+pub mod os_packages;
 pub use orbivisor_pki as pki;
 pub mod placement;
 pub mod replica;
@@ -94,6 +95,7 @@ pub use migration::{
     MigrateIncomingResponse, MigrationReceiver, Transport,
 };
 pub use monitor::{LEASE_LIVENESS, NodeMonitor, NodeMonitorConfig, renew_liveness};
+pub use os_packages::{OsPackagesReply, OsPackagesRequest, OsPackagesSource};
 pub use placement::{PlacementRequest, PlacementSource, ShortfallRequest};
 pub use replica::{
     PrepareMode, PrepareVolume, ReplicaAbortRequest, ReplicaError, ReplicaFinishRequest,

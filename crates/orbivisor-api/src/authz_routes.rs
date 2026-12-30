@@ -200,6 +200,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/nodes/{key}/upgrade", Root(ClusterAdmin)),
     // 계획 199: 노드의 패키지 저장소에 묻는 명령을 돌린다.
     ("POST", "/nodes/{key}/os-patches/check", Root(ClusterAdmin)),
+    // 노드에 설치된 패키지의 목록이 든다.
+    ("GET", "/os-patches/script", Root(ClusterAdmin)),
     // 계획 101: 유지보수·비우기·얼림 풀기는 노드의 `node.maintain`(호스트 폴더로 위임)
     ("POST", "/nodes/{key}/drain", Object(Node, NodeMaintain)),
     ("POST", "/nodes/{key}/unfreeze", Object(Node, NodeMaintain)),

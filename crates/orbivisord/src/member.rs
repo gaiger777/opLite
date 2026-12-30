@@ -1217,10 +1217,10 @@ impl Member {
                 .with_host_alloc(host_alloc.clone())
                 .with_fleet_in(config.run_dir.join("fleet-in")),
         );
-        let update_bundles = Arc::new(orbivisor_api::BundleFiles::new(
-            cluster.clone(),
-            config.data_dir.join(UPDATES_DIR),
-        ));
+        let update_bundles = Arc::new(
+            orbivisor_api::BundleFiles::new(cluster.clone(), config.data_dir.join(UPDATES_DIR))
+                .with_patch_files(node, mount_root.clone()),
+        );
         let proxy_driver = ft_driver.clone();
         let ft = ft_driver
             .map(|hv| Arc::new(FtManager::new(cluster.clone(), hv).with_room(incoming.clone())));
@@ -1282,6 +1282,13 @@ impl Member {
         }
         if let Some(source) = &logs_source {
             service = service.with_logs(source.clone());
+        }
+        // 설치된 OS 패키지의 이름(계획 199): 폐쇄망의 패치 파일을 만들 스크립트에 담는다.
+        let os_packages = (config.updates.os_patch_config())
+            .filter(|c| c.manager().is_some())
+            .map(|c| Arc::new(c) as Arc<dyn orbivisor_peer::OsPackagesSource>);
+        if let Some(source) = &os_packages {
+            service = service.with_os_packages(source.clone());
         }
         let peer = on(&rt.core, || {
             serve_peer(peer_listener, &tls, service, exited_tx.clone())
@@ -1355,6 +1362,7 @@ impl Member {
             state.hardware = hardware_source.clone();
             state.exec_log = exec_log.clone();
             state.node_logs = logs_source.clone();
+            state.os_packages = os_packages.clone();
             state.dpm_history = config.dpm_history();
             state.dpm_minute_secs = config.dpm_minute_secs();
             state.fence = fence;
@@ -1836,7 +1844,19 @@ impl Member {
             let tools = bundle_tools(config, update_bundles.root(), updates.clone())?;
             // OS 보안 패치(계획 199)도 같은 일시 유닛을 쓴다: 두 설치가 겹치지 않는다.
             os_patches = (config.updates.os_patch_config())
-                .map(|c| Arc::new(OsPatches::new(c, tools.units.clone())))
+                .map(|c| {
+                    let files = orbivisor_api::PatchFiles {
+                        cluster: cluster.clone(),
+                        node,
+                        mount_root: mount_root.clone(),
+                        dir: config.data_dir.join("os-patch"),
+                        peers: Some(peers.clone()),
+                        mount: "mount".into(),
+                        umount: "umount".into(),
+                        keys: "/etc/pki/rpm-gpg".into(),
+                    };
+                    Arc::new(OsPatches::new(c, tools.units.clone()).with_files(files))
+                })
                 .filter(|p| p.manager().is_some());
             runner_config.os_patches = os_patches.clone();
             runner_config.bundles = Some(Arc::new(orbivisor_api::BundleInstaller {

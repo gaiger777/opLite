@@ -382,7 +382,7 @@ fn blocked_by(plan: &UpgradePlan) -> String {
 }
 
 /// OS 패치를 할 수 있는지(계획 199): 노드마다 확인한 결과가 있고, 저장소에 닿고, 할 일이 있는지
-fn os_checks(nodes: &[Node], scope: OsPatchScope) -> Vec<UpgradeCheck> {
+fn os_checks(nodes: &[Node], scope: OsPatchScope, source: Option<Uuid>) -> Vec<UpgradeCheck> {
     let mut out = Vec::new();
     let nodes: Vec<&Node> = nodes.iter().filter(|n| !n.spec.witness).collect();
     let mut add = |code: &str, message: &str, nodes: Vec<String>| {
@@ -414,6 +414,23 @@ fn os_checks(nodes: &[Node], scope: OsPatchScope) -> Vec<UpgradeCheck> {
         named(&|r| r.checked_at.is_none() && r.error.is_none()),
     );
     add(
+        "os_patches_source_changed",
+        "the patch source was changed and some nodes have not checked it yet; wait a moment",
+        named(&|r| r.checked_at.is_some() && r.source != source),
+    );
+    add(
+        "os_patches_source",
+        "some nodes cannot use the chosen patch file",
+        named(&|r| r.source == source && r.problem == Some(OsPatchProblem::Source)),
+    );
+    if scope == OsPatchScope::Security {
+        add(
+            "os_patches_no_advisories",
+            "the patch file has no security advisories (an installation DVD does not); install all updates instead",
+            named(&|r| r.source == source && r.error.is_none() && r.advisories_missing),
+        );
+    }
+    add(
         "os_patches_unreachable",
         "some nodes cannot reach their package repositories; connect them to a repository first",
         named(&|r| r.problem == Some(OsPatchProblem::Unreachable)),
@@ -421,7 +438,7 @@ fn os_checks(nodes: &[Node], scope: OsPatchScope) -> Vec<UpgradeCheck> {
     add(
         "os_patches_failed",
         "the last security update check failed on some nodes",
-        named(&|r| r.error.is_some() && r.problem != Some(OsPatchProblem::Unreachable)),
+        named(&|r| r.problem == Some(OsPatchProblem::Failed)),
     );
     if out.is_empty() && !nodes.iter().any(|n| os_work(n, scope)) {
         out.push(check(
@@ -556,7 +573,7 @@ pub(crate) fn build_plan(
         }
     }
     if let Some(scope) = os {
-        checks.extend(os_checks(&nodes, scope));
+        checks.extend(os_checks(&nodes, scope, crate::os_patch_files::chosen(c)));
     }
     let mut rollback = None;
     if let Some(b) = &bundle {

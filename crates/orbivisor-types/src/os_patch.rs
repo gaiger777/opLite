@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::advisory::AdvisorySeverity;
 
@@ -36,6 +37,35 @@ pub enum OsPatchScope {
     All,
 }
 
+/// 클러스터 설정 `os_patches`: 노드들이 쓸 패치 원본
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct OsPatchSettings {
+    /// 패치 파일로 쓸 ISO 볼륨. 없으면 노드마다 자기 OS의 저장소(인터넷이나 사내 미러)를 쓴다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub source: Option<Uuid>,
+}
+
+/// 한 서버에서 받는 패키지 이름의 수
+pub const MAX_NAMES: usize = 20_000;
+
+/// 패키지 이름만 고른다(정렬·겹침 없음). 이름은 셸 스크립트에 실리고 게스트가 준 것일 수도 있으므로 이름 꼴이 아니면 버린다. Orbivisor
+/// 자신과 rpm의 키 항목은 뺀다.
+pub fn plain_names<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let ok = |n: &&str| {
+        n.len() <= 128
+            && n.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && n.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+            && !n.starts_with("orbivisor")
+            && *n != "gpg-pubkey"
+    };
+    let names: BTreeSet<&str> = names.map(str::trim).filter(ok).take(MAX_NAMES).collect();
+    names.into_iter().map(str::to_string).collect()
+}
+
 /// 확인하지 못한 까닭
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -43,6 +73,8 @@ pub enum OsPatchScope {
 pub enum OsPatchProblem {
     /// 저장소에 닿지 못했다(폐쇄망 — 패치 파일이나 사내 미러가 필요하다).
     Unreachable,
+    /// 고른 패치 파일을 쓸 수 없다(다른 OS의 것, 패치 파일이 아님, 가진 노드에 닿지 못함).
+    Source,
     /// 그 밖의 명령 실패
     Failed,
 }
@@ -154,10 +186,18 @@ pub struct OsPatchReport {
     pub expect_reboot: Option<OsPatchScope>,
     /// 설치한 패치가 재부팅해야 적용된다.
     pub reboot_required: bool,
-    /// 확인할 때 쓴 패치 파일(볼륨 이름). 없으면 그 OS의 저장소다.
+    /// OS의 이름표(`rocky-10-aarch64`). 같은 이름표의 서버들은 패치 파일 하나를 함께 쓴다.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
-    pub source: Option<String>,
+    pub os: Option<String>,
+    /// 확인할 때 쓴 패치 파일(ISO 볼륨 id). 없으면 그 OS의 저장소다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub source: Option<Uuid>,
+    /// 쓴 원본에 보안 공지가 없다(배포판의 설치 DVD). 취약점 수를 모르고, 모든 패키지를 올리는 것만 된다.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub advisories_missing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub problem: Option<OsPatchProblem>,
@@ -462,5 +502,28 @@ mod tests {
         assert_eq!(names, ["openssl", "libssl3t64"]);
         assert_eq!(list[0].packages[0].fixed, "3.5.1-1+deb13u1");
         assert_eq!(SeverityCounts::of(&list).unrated, 2);
+    }
+
+    #[test]
+    fn names_that_are_not_names_never_reach_the_script() {
+        let from = [
+            "openssl",
+            "NAMES",
+            "g++",
+            "openssl",
+            "a b",
+            "$(reboot)",
+            "-o",
+            "*",
+            "x;y",
+            "orbivisor",
+            "orbivisor-qemu-ft",
+            "gpg-pubkey",
+            "",
+            "libstdc++6",
+            "a\nb",
+        ];
+        let got = plain_names(from.into_iter());
+        assert_eq!(got, ["NAMES", "g++", "libstdc++6", "openssl"]);
     }
 }

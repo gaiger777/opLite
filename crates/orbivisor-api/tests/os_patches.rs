@@ -8,14 +8,18 @@ use std::time::Duration;
 
 use common::fake_apt::{FakeApt, write_script};
 use common::{Env, MOUNT_ROOT};
-use orbivisor_api::{OsPatchConfig, OsPatches, Updates, UpgradeManager, UpgradeManagerConfig};
+use orbivisor_api::{
+    OsPatchConfig, OsPatches, PatchFiles, Updates, UpgradeManager, UpgradeManagerConfig,
+};
 use orbivisor_driver::DirStorage;
 use orbivisor_types::node::{NodeSpec, NodeStatus};
 use orbivisor_types::os_patch::{OsPatchReport, OsPatchScope, PackageManager};
 use orbivisor_types::resource::Resource;
+use orbivisor_types::storage::{StoragePoolSpec, Volume, VolumePhase};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, now_ms};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 const INFO: &str = include_str!("../../orbivisor-types/tests/fixtures/os-patch/dnf-info.txt");
 const LIST: &str = include_str!("../../orbivisor-types/tests/fixtures/os-patch/dnf-list.txt");
@@ -37,7 +41,21 @@ esac
 "#;
 
 /// `rpm -q --last kernel-core`: 가장 나중에 설치한 커널이 첫 줄이다.
-const RPM: &str = "#!/bin/sh\ncat \"$(dirname \"$0\")/kernels.txt\"\n";
+const RPM: &str = r#"#!/bin/sh
+d=$(dirname "$0")
+case "$1" in -qa) cat "$d/names.txt" ;; *) cat "$d/kernels.txt" ;; esac
+"#;
+
+/// `mount -t iso9660 -o … FROM AT`: `iso/`의 파일을 마운트 지점에 놓는다. `umount AT`는 치운다.
+const MOUNT: &str = r#"#!/bin/sh
+d=$(dirname "$0")
+echo "mount $*" >> "$d/mount.calls"
+cp -R "$d/iso/." "$6/"
+"#;
+const UMOUNT: &str = r#"#!/bin/sh
+echo "umount $1" >> "$(dirname "$0")/mount.calls"
+rm -rf "$1/orbivisor-patch" "$1/repos"
+"#;
 
 fn fake_dnf() -> FakeApt {
     let f = FakeApt::new();
@@ -52,7 +70,50 @@ fn fake_dnf() -> FakeApt {
         "kernels.txt",
         "kernel-core-6.12.0-1.el10.aarch64  Tue Dec\n",
     );
+    f.set("os-release", "ID=\"rocky\"\nVERSION_ID=\"10.3\"\n");
+    f.set(
+        "names.txt",
+        "bash\nopenssl-libs\ngpg-pubkey\norbivisor\n$(reboot)\n",
+    );
     f
+}
+
+fn os_name() -> String {
+    format!("rocky-10-{}", std::env::consts::ARCH)
+}
+
+/// 이 노드의 풀에 ISO 볼륨 하나를 두고, 그 내용(`iso/`)이 `os`의 패치 파일인 것처럼 마운트되게 한다.
+async fn iso_volume(env: &Env, f: &FakeApt, os: &str) -> Uuid {
+    write_script(&f.path("mount"), MOUNT);
+    write_script(&f.path("umount"), UMOUNT);
+    let root = env.dir.path().join("isos");
+    std::fs::create_dir_all(&root).unwrap();
+    let backend = json!({ "kind": "dir", "path": root });
+    let pool = Resource::new(
+        "isos",
+        serde_json::from_value(json!({ "backend": backend })).unwrap(),
+    );
+    env.cluster.create::<StoragePoolSpec>(&pool).await.unwrap();
+    let mut volume: Volume = Resource::new(
+        "patch.iso",
+        serde_json::from_value(json!({
+            "pool": "isos", "size_bytes": 4096, "format": "raw", "content": "iso"
+        }))
+        .unwrap(),
+    );
+    volume.status.phase = VolumePhase::Ready;
+    env.cluster.create(&volume).await.unwrap();
+    std::fs::write(root.join(format!("{}.raw", volume.id)), [0u8; 4096]).unwrap();
+    std::fs::create_dir_all(f.path("iso/repos/baseos/repodata")).unwrap();
+    f.set(
+        "iso/orbivisor-patch",
+        &format!("orbivisor-patch 1\nos {os}\n"),
+    );
+    f.set(
+        "iso/repos/baseos/repodata/repomd.xml",
+        "<data type=\"primary\">",
+    );
+    volume.id
 }
 
 fn config(f: &FakeApt) -> OsPatchConfig {
@@ -60,6 +121,8 @@ fn config(f: &FakeApt) -> OsPatchConfig {
         dnf: f.path("dnf"),
         apt_get: f.path("no-apt-get"),
         rpm: f.path("rpm"),
+        dpkg_query: f.path("no-dpkg-query"),
+        os_release: f.path("os-release"),
         running_kernel: f.path("running"),
         reboot_flag: f.path("reboot-required"),
         kernel_links: vec![],
@@ -95,7 +158,17 @@ async fn env_with(f: &FakeApt) -> Env {
     .await;
     env.stop_runner().await;
     let units = Arc::new(Updates::new(f.config()));
-    let patches = Arc::new(OsPatches::new(config(f), units));
+    let files = PatchFiles {
+        cluster: env.cluster.clone(),
+        node: env.node,
+        mount_root: MOUNT_ROOT.into(),
+        dir: env.dir.path().join("os-patch"),
+        peers: None,
+        mount: f.path("mount"),
+        umount: f.path("umount"),
+        keys: f.path("keys"),
+    };
+    let patches = Arc::new(OsPatches::new(config(f), units).with_files(files));
     env.start_runner_config(Arc::new(DirStorage::new("qemu-img", MOUNT_ROOT)), |c| {
         c.os_patches = Some(patches)
     })
@@ -229,7 +302,7 @@ async fn the_patch_task_runs_dnf_in_a_unit_and_reports_a_new_kernel() {
     let dnf = f.path("dnf").display().to_string();
     assert!(
         script.contains(&format!(
-            "'{dnf}' -y --setopt=gpgcheck=1 --setopt='*.gpgcheck=1' --setopt=localpkg_gpgcheck=1 \
+            "'{dnf}' -y '--setopt=gpgcheck=1' '--setopt=*.gpgcheck=1' '--setopt=localpkg_gpgcheck=1' \
              --exclude='orbivisor*' upgrade --security"
         )),
         "{script}"
@@ -245,6 +318,154 @@ async fn the_patch_task_runs_dnf_in_a_unit_and_reports_a_new_kernel() {
     let text = done["status"].to_string();
     assert!(text.contains("2 critical or important"), "{text}");
     assert!(report(&env).reboot_required);
+}
+
+/// 폐쇄망: 고른 패치 파일만 쓴다. 공지가 없거나 다른 OS의 것이면 시작하지 못하게 하고 까닭을 알린다.
+#[tokio::test]
+async fn a_chosen_patch_file_replaces_the_repositories() {
+    let f = fake_dnf();
+    let env = env_with(&f).await;
+    let admin = env.admin().await;
+    let arch = std::env::consts::ARCH;
+    let id = iso_volume(&env, &f, &format!("rocky 10 {arch}")).await;
+    std::fs::create_dir(f.path("keys")).unwrap();
+    f.set("keys/RPM-GPG-KEY-Rocky-10", "k");
+    f.set("keys/RPM-GPG-KEY-Rocky-10-Testing", "k");
+    let check = async || {
+        let (_, task) = admin.post("/nodes/node1/os-patches/check", json!({})).await;
+        admin.wait_task(&task).await
+    };
+    check().await;
+    assert!(f.lines("mount.calls").is_empty());
+
+    let source = async |s: &str| {
+        let body = json!({ "os_patches": { "source": s } });
+        admin.patch("/settings", body, None).await
+    };
+    let (status, body) = source("patch.iso").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["os_patches"]["source"], id.to_string());
+    // 지난 확인은 저장소로 한 것이다.
+    let (_, plan) = admin.post(OS, os_options()).await;
+    assert_eq!(blocking(&plan), ["os_patches_source_changed"], "{plan}");
+    // 쓰는 동안은 지우지 못한다.
+    let (status, body) = admin.delete("/volumes/patch.iso").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "volume_in_use");
+
+    std::fs::remove_file(f.path("dnf.calls")).unwrap();
+    let done = check().await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    let r = report(&env);
+    assert_eq!((r.source, r.os), (Some(id), Some(os_name())));
+    let at = env.dir.path().join("os-patch/mnt");
+    for call in f.lines("dnf.calls") {
+        if call.is_empty() || call.contains("needs-restarting") {
+            continue;
+        }
+        assert!(
+            call.contains(&format!(
+                "--disablerepo=* --repofrompath=orbivisor-patch-0,file://{}/repos/baseos",
+                at.display()
+            )),
+            "{call}"
+        );
+        assert!(call.contains("RPM-GPG-KEY-Rocky-10 "), "{call}");
+        assert!(!call.contains("Testing"), "{call}");
+    }
+    // 다 쓰면 푼다.
+    let mounts = f.lines("mount.calls");
+    assert!(
+        mounts[0].contains("-o ro,loop,nosuid,nodev,noexec"),
+        "{mounts:?}"
+    );
+    assert_eq!(mounts.len(), 2, "{mounts:?}");
+    assert!(!at.exists());
+
+    // 공지가 없는 파일: 보안만은 고를 수 없다.
+    assert!(r.advisories_missing);
+    let (_, plan) = admin.post(OS, os_options()).await;
+    assert_eq!(blocking(&plan), ["os_patches_no_advisories"], "{plan}");
+    let mut all = os_options();
+    all["os_scope"] = "all".into();
+    let (_, plan) = admin.post(OS, all).await;
+    assert_eq!(plan["can_start"], true, "{plan}");
+    f.set(
+        "iso/repos/baseos/repodata/repomd.xml",
+        "<data type=\"updateinfo\">",
+    );
+    check().await;
+    let (_, plan) = admin.post(OS, os_options()).await;
+    assert_eq!(plan["can_start"], true, "{plan}");
+
+    // 다른 OS의 파일
+    f.set(
+        "iso/orbivisor-patch",
+        "orbivisor-patch 1\nos debian 13 x86_64\n",
+    );
+    let done = check().await;
+    assert_eq!(done["status"]["state"], "failed", "{done}");
+    assert!(
+        done.to_string().contains("is for debian 13 x86_64"),
+        "{done}"
+    );
+    let (_, plan) = admin.post(OS, os_options()).await;
+    assert_eq!(blocking(&plan), ["os_patches_source"], "{plan}");
+
+    // 저장소로 돌아간다.
+    let (status, body) = source("").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["spec"].get("os_patches").is_none(), "{body}");
+    check().await;
+    assert_eq!(report(&env).source, None);
+    let (status, _) = source("no-such.iso").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// 폐쇄망에 가져갈 파일을 만드는 스크립트: 이 OS의 노드에 설치된 이름이 든다.
+#[tokio::test]
+async fn the_script_lists_the_installed_packages() {
+    let f = fake_dnf();
+    let packages = Arc::new(config(&f));
+    let env = Env::start_with_state(|s| s.os_packages = Some(packages)).await;
+    let admin = env.admin().await;
+    let path = format!("/os-patches/script?os={}", os_name());
+    let (status, _) = admin.get(&path).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    set_status(&env, |s| {
+        s.os_patches = Some(OsPatchReport {
+            manager: Some(PackageManager::Dnf),
+            os: Some(os_name()),
+            ..Default::default()
+        });
+    })
+    .await;
+    let url = format!("{}/api/v1{path}", admin.base);
+    let get = admin
+        .http
+        .get(url)
+        .bearer_auth(admin.token.as_ref().unwrap());
+    let r = get.send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let name = r.headers()["content-disposition"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        name.contains(&format!("orbivisor-patch-{}.sh", os_name())),
+        "{name}"
+    );
+    let text = r.text().await.unwrap();
+    assert!(
+        text.contains("<<'NAMES'\n- bash\n- openssl-libs\nNAMES\n"),
+        "{text}"
+    );
+    assert!(text.contains("SERVERS='node1'") && text.contains("MANAGER='dnf'"));
+    let (status, _) = admin.get("/os-patches/script?os=x").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let user = env.user("operator", "operator").await;
+    let (status, _) = user.get(&path).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

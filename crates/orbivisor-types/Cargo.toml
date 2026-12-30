@@ -29,5 +29,6 @@ x509-parser.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 proptest.workspace = true
 rcgen.workspace = true

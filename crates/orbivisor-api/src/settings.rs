@@ -170,6 +170,12 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false)]
     pub storage_balance: Option<StorageBalancePatch>,
+    /// 노드 OS 패치의 원본(계획 199): `source`에 준비된 ISO 볼륨의 이름이나 id를 주면 모든 노드가 저장소 대신 그 패치 파일을 쓰고, `""`이면
+    /// 노드의 저장소로 돌아간다. 노드들은 곧 다시 확인한다. 클러스터 업그레이드가 도는 동안은 409 `upgrade_in_progress`, 모든 노드가
+    /// `os-patching`을 알아야 한다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub os_patches: Option<OsPatchesPatch>,
     /// 잠금 모드(계획 104 §2) 전체: `mode`(`off`·`normal`·`strict`)와 SSH 예외 사용자(`exception_users`, 16개까지, `root`는
     /// 400). `strict`는 로컬 콘솔 로그인까지 막으므로 `confirm: "strict"`가 있어야 한다(없으면 400
     /// `confirmation_required`). `off`가 아니면 모든 노드가 `lockdown`을 알아야 한다(409 `feature_unavailable`).
@@ -848,6 +854,45 @@ impl StorageBalancePatch {
     }
 }
 
+/// 노드 OS 패치의 원본 바꾸기
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OsPatchesPatch {
+    /// ISO 볼륨의 이름이나 id. `""`이면 노드의 저장소
+    pub source: String,
+}
+
+/// 고른 패치 파일의 볼륨 id. 준비된 ISO가 아니면 400, 업그레이드가 도는 동안은 409(노드마다 다른 패치가 깔리지 않게)
+fn check_os_patches(
+    cluster: &Cluster,
+    patch: &OsPatchesPatch,
+) -> Result<Option<uuid::Uuid>, ApiError> {
+    use orbivisor_types::storage::{VolumeContent, VolumePhase, VolumeSpec};
+    crate::cluster::require_feature(cluster, orbivisor_types::node::OS_PATCHING)?;
+    let (_, upgrades) = cluster.list::<orbivisor_types::upgrade::ClusterUpgradeSpec>()?;
+    if let Some(u) = upgrades.iter().find(|u| u.status.state.is_active()) {
+        return Err(ApiError::conflict(
+            "upgrade_in_progress",
+            format!(
+                "cluster upgrade {:?} is running; change the patch file when it ends",
+                u.name
+            ),
+        ));
+    }
+    let key = patch.source.trim();
+    if key.is_empty() {
+        return Ok(None);
+    }
+    let volume = crate::resources::lookup::<VolumeSpec>(cluster, key)?;
+    if volume.spec.content != VolumeContent::Iso || volume.status.phase != VolumePhase::Ready {
+        return Err(ApiError::bad_request(format!(
+            "os_patches.source: volume {:?} is not a ready ISO image",
+            volume.name
+        )));
+    }
+    Ok(Some(volume.id))
+}
+
 /// 옛 노드는 설정 `storage_balance`를 풀지 못한다(검증보다 먼저). 새로 넣는 풀은 있어야 한다 — 묶은 뒤 지운 풀은 그대로 두어
 /// 다른 칸이나 묶음을 바꿀 수 있게 한다.
 fn check_storage_balance(cluster: &Cluster, patch: &StorageBalancePatch) -> Result<(), ApiError> {
@@ -1122,6 +1167,7 @@ pub async fn patch_settings(
         && req.gpu_policy.is_none()
         && req.memory_reclaim.is_none()
         && req.storage_balance.is_none()
+        && req.os_patches.is_none()
         && req.lockdown.is_none()
         && req.host_trust.is_none()
         && req.images.is_none()
@@ -1207,6 +1253,10 @@ pub async fn patch_settings(
     if let Some(patch) = &req.storage_balance {
         check_storage_balance(&state.cluster, patch)?;
     }
+    let os_source = match &req.os_patches {
+        Some(patch) => check_os_patches(&state.cluster, patch)?,
+        None => None,
+    };
     // 옛 노드는 설정 `gpu_policy`를 풀지 못한다(계획 94 남은 것).
     if req.gpu_policy.is_some() {
         crate::cluster::require_feature(&state.cluster, orbivisor_types::node::GPU_DEFAULT_POLICY)?;
@@ -1456,6 +1506,11 @@ pub async fn patch_settings(
             let balance = patch.apply(spec.storage_balance());
             spec.storage_balance = (balance != Default::default()).then_some(balance);
         }
+        if req.os_patches.is_some() {
+            spec.os_patches = os_source.map(|id| orbivisor_types::os_patch::OsPatchSettings {
+                source: Some(id),
+            });
+        }
         if let Some(p) = req.gpu_policy {
             spec.gpu_policy = (p != orbivisor_types::gpu::GpuMovePolicy::Block).then_some(p);
         }
@@ -1699,6 +1754,13 @@ pub async fn patch_settings(
         audit.detail(format!(
             "settings memory-reclaim {}",
             if r.enabled { "on" } else { "off" }
+        ));
+    }
+    if let Some(patch) = &req.os_patches {
+        let source = Some(patch.source.trim()).filter(|s| !s.is_empty());
+        audit.detail(format!(
+            "settings os-patches source={}",
+            source.unwrap_or("repositories")
         ));
     }
     if req.storage_balance.is_some() {

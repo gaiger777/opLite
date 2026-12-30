@@ -256,6 +256,12 @@ fn main() {
             "crate::logs::LogSourcesReply",
         ))
         .method(json(
+            "os_packages",
+            "OsPackages",
+            "crate::os_packages::OsPackagesRequest",
+            "crate::os_packages::OsPackagesReply",
+        ))
+        .method(json(
             "test_bmc",
             "TestBmc",
             "crate::hardware::BmcTestRequest",

@@ -79,6 +79,8 @@ pub struct AppState {
     pub exec_log: Option<Arc<dyn orbivisor_peer::ExecLogSource>>,
     /// 이 노드의 journald 읽기(계획 138-1 `ReadLogs`와 같은 것). 없으면(macOS) 노드 로그가 409 `logs_unavailable`이다.
     pub node_logs: Option<Arc<dyn orbivisor_peer::NodeLogsSource>>,
+    /// 이 노드에 설치된 OS 패키지의 이름(계획 199). dnf도 apt도 없는 노드에는 없다.
+    pub os_packages: Option<Arc<dyn orbivisor_peer::OsPackagesSource>>,
     /// 로그 읽기의 사용자별 속도 제한(계획 138 — 노드·VM 로그가 함께)
     pub(crate) log_reads: crate::log_reads::LogReadLimiter,
     /// 화면 설정 쓰기의 사용자별 한도(계획 161)
@@ -244,6 +246,7 @@ impl AppState {
             hardware: None,
             exec_log: None,
             node_logs: None,
+            os_packages: None,
             log_reads: Default::default(),
             pref_writes: Default::default(),
             flow_source: None,

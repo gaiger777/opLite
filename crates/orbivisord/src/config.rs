@@ -1031,6 +1031,8 @@ impl UpdatesSection {
             dnf: self.dnf.clone(),
             apt_get: self.apt_get.clone(),
             rpm: self.rpm.clone(),
+            dpkg_query: "/usr/bin/dpkg-query".into(),
+            os_release: "/etc/os-release".into(),
             running_kernel: "/proc/sys/kernel/osrelease".into(),
             reboot_flag: "/run/reboot-required".into(),
             kernel_links: vec!["/vmlinuz".into(), "/boot/vmlinuz".into()],
