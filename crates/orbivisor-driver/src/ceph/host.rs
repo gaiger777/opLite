@@ -1234,9 +1234,12 @@ impl CephHost {
         )))
     }
 
-    /// `ceph-volume {args}`(루프 장치를 허락하면 `CEPH_VOLUME_ALLOW_LOOP_DEVICES=1`)
+    /// `ceph-volume {args}`(루프 장치를 허락하면 `CEPH_VOLUME_ALLOW_LOOP_DEVICES=1`). `PYTHONPATH`는 EL10의 19.2.8·19.2.9가 Python
+    /// 3.12에서 죽는 것을 막는 보정이다(`packaging/ceph-volume` — 꾸러미가 깔며, 폴더가 없으면 Python이 넘어간다).
     pub(super) fn volume(&self, args: &[&str]) -> Cmd {
-        let cmd = Cmd::new("ceph-volume", args);
+        let cmd = Cmd::new("ceph-volume", args)
+            .env("PYTHONPATH", "/usr/share/orbivisor/ceph-volume")
+            .env("PYTHONDONTWRITEBYTECODE", "1");
         if self.options.allow_loop {
             cmd.env("CEPH_VOLUME_ALLOW_LOOP_DEVICES", "1")
         } else {
@@ -2309,7 +2312,7 @@ mod tests {
         );
         let create = &env.fake().commands()[5];
         assert_eq!(create.timeout, Duration::from_secs(15 * 60));
-        assert!(create.env.is_empty());
+        assert_eq!(create.env, python_fix());
     }
 
     /// 비지 않은 디스크는 `wipe`가 있어야 하고, 그러면 `zap --destroy`를 먼저 한다. 쓰는 중인 디스크는
@@ -2496,13 +2499,21 @@ mod tests {
             .into_iter()
             .find(|c| c.line().starts_with("ceph-volume lvm create"))
             .unwrap();
-        assert_eq!(
-            create.env,
-            [(
-                "CEPH_VOLUME_ALLOW_LOOP_DEVICES".to_string(),
-                "1".to_string()
-            )]
-        );
+        let mut want = python_fix().to_vec();
+        want.push(("CEPH_VOLUME_ALLOW_LOOP_DEVICES".into(), "1".into()));
+        assert_eq!(create.env, want);
+    }
+
+    /// 모든 `ceph-volume`이 받는 환경. 꾸러미가 놓는 유닛 덧붙임(부팅 때 OSD를 켬)도 같은 값이다.
+    fn python_fix() -> [(String, String); 2] {
+        let env = [
+            ("PYTHONPATH", "/usr/share/orbivisor/ceph-volume"),
+            ("PYTHONDONTWRITEBYTECODE", "1"),
+        ];
+        let line = env.map(|(k, v)| format!("{k}={v}")).join(" ");
+        let unit = include_str!("../../../../packaging/ceph-volume/orbivisor.conf");
+        assert!(unit.contains(&format!("\nEnvironment={line}\n")), "{unit}");
+        env.map(|(k, v)| (k.to_string(), v.to_string()))
     }
 
     /// lvm2·ceph-volume이 아직 없는 노드도 디스크 목록을 준다. 클러스터가 없으면 OSD 목록을 묻지 않는다.

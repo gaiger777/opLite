@@ -36,9 +36,13 @@ cp -a %{stage}/. %{buildroot}/
 /usr/bin/oplctl
 %attr(0644,root,root) /usr/lib/systemd/system/orbivisord.service
 /usr/lib/systemd/system/opld.service
+%dir /usr/lib/systemd/system/ceph-volume@.service.d
+%attr(0644,root,root) /usr/lib/systemd/system/ceph-volume@.service.d/orbivisor.conf
 %attr(0644,root,root) /usr/lib/sysctl.d/60-orbivisor.conf
 %dir /usr/share/orbivisor
 %attr(0644,root,root) /usr/share/orbivisor/orbivisord.toml.example
+%dir /usr/share/orbivisor/ceph-volume
+%attr(0644,root,root) /usr/share/orbivisor/ceph-volume/sitecustomize.py
 %dir /usr/share/orbivisor/selinux
 %attr(0644,root,root) /usr/share/orbivisor/selinux/orbivisor.cil
 %{sbom_files}

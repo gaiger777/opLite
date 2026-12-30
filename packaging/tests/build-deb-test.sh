@@ -162,8 +162,10 @@ fi
 if [ "$(awk '{ print $2 }' "$T/DEBIAN/md5sums")" = "usr/bin/orbivisorctl
 usr/bin/orbivisord
 usr/lib/sysctl.d/60-orbivisor.conf
+usr/lib/systemd/system/ceph-volume@.service.d/orbivisor.conf
 usr/lib/systemd/system/orbivisord.service
 usr/share/doc/orbivisor/copyright
+usr/share/orbivisor/ceph-volume/sitecustomize.py
 usr/share/orbivisor/orbivisord.toml.example
 usr/share/orbivisor/selinux/orbivisor.cil" ]; then
 	ok "md5sums에 링크가 없다"
