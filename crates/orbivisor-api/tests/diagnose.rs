@@ -26,6 +26,9 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+/// 노드 로그에서 글을 찾을 때의 journalctl 앞부분
+const SEARCH: &str = "journalctl --no-pager -o json --output-fields";
+
 struct World {
     env: Env,
     admin: Client,
@@ -38,6 +41,8 @@ struct World {
 async fn world() -> World {
     let fake = Arc::new(FakeRunner::new());
     let at_us = now_ms() * 1000;
+    // 찾기(대상 id가 적힌 경고)는 `--all` 없이 부른다. 먼저 넣은 규칙이 이긴다.
+    fake.reply(SEARCH, CmdOutput::ok(""));
     fake.reply(
         "journalctl",
         CmdOutput::ok(
@@ -401,6 +406,54 @@ async fn a_vm_without_time_is_seen_at_its_last_failed_task() {
     assert!(body["at"].as_u64().unwrap() >= before, "{body}");
 }
 
+/// 오류가 아닌 경고 줄도 대상 VM의 id가 적혀 있으면 보인다. 다른 VM의 경고는 넣지 않는다.
+#[tokio::test]
+async fn warnings_that_name_the_target_are_in_the_timeline() {
+    let w = world().await;
+    let (_, vm) = w.admin.get("/vms/web").await;
+    let id = vm["id"].as_str().unwrap();
+    let line = |cursor: &str, message: String| {
+        json!({
+            "__CURSOR": cursor,
+            "__REALTIME_TIMESTAMP": (now_ms() * 1000).to_string(),
+            "PRIORITY": "4",
+            "_SYSTEMD_UNIT": "orbivisord.service",
+            "MESSAGE": message,
+        })
+        .to_string()
+    };
+    w.fake.reply(
+        SEARCH,
+        CmdOutput::ok(
+            [
+                line(
+                    "w1",
+                    format!("cannot start the secondary vm={id} error=no space"),
+                ),
+                line("w2", "something about another VM".into()),
+            ]
+            .join("\n"),
+        ),
+    );
+    let (status, body) = w.admin.get("/diagnose?kind=vm&id=web").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let logs: Vec<&Value> = body["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["source"] == "log")
+        .collect();
+    let warning = logs
+        .iter()
+        .find(|e| e["level"] == "warning")
+        .unwrap_or_else(|| panic!("no warning: {body}"));
+    assert_eq!(warning["title_code"], "log_warning");
+    assert_eq!(warning["params"]["node"], "node1");
+    assert!(warning["text"].as_str().unwrap().contains("no space"));
+    // 같은 줄은 한 번만(같은 커서가 여러 읽기에 나와도), 다른 VM의 경고는 없다
+    assert_eq!(logs.len(), 2, "{logs:?}");
+}
+
 /// 계획 151-4: 감사 줄은 `audit.read`(감사자)면 받고, 노드 로그 줄은 여전히 `cluster.admin`만 받는다.
 #[tokio::test]
 async fn an_auditor_sees_audit_lines_but_no_node_logs() {
@@ -428,4 +481,6 @@ async fn an_auditor_sees_audit_lines_but_no_node_logs() {
         !got.contains(&"audit".to_string()) && !got.contains(&"log".to_string()),
         "{body}"
     );
+    // 로그가 없는 것과 볼 수 없는 것을 구분해 알린다
+    assert_eq!(body["notes"], json!(["node_logs_admin_only"]), "{body}");
 }

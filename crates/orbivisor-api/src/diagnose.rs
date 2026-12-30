@@ -1,6 +1,7 @@
 //! 원인 찾기(계획 138-3): `GET /diagnose?kind=vm|node|task|alert&id=&at=` — 대상과 상태로 증상을 고르고(`select_symptom`),
 //! 증상의 점검 순서(`checks_for` — 규칙 표)대로 지금 클러스터 상태만 읽어 점검하고, 사건 시각 앞뒤 15분의 시간표(경보·작업·설정
-//! 기록·감사·노드 상태·노드 로그 오류 줄)를 모은다. 새 측정·새 쓰기는 없다(노드 로그를 읽으면 감사 줄 하나뿐).
+//! 기록·감사·노드 상태·관련된 노드들의 로그 오류 줄과 대상 VM이 적힌 경고 줄)를 모은다. 새 측정·새 쓰기는 없다(노드 로그를 읽으면
+//! 읽은 노드마다 감사 줄 하나뿐).
 //!
 //! 권한: 대상을 볼 수 있어야 한다(경로표 `Read(Vm|Node|Task)`와 같은 검사 — 볼 수 없으면 404, 경보는 대상의 `alert.read`).
 //! 시간표는 기존 목록 API의 거르기를 그대로 지난 것만(작업·경보·설정 기록), 감사 줄은 루트 `audit.read`만, 노드 로그 줄은 루트
@@ -12,6 +13,7 @@ use std::time::Instant;
 
 use axum::Extension;
 use axum::extract::{OriginalUri, State};
+use futures_util::future::join_all;
 use orbivisor_types::alert::{
     AlertCondition, AlertRuleSpec, AlertState, AlertView, NotificationState, RunwayResource,
     Severity, SubjectKind,
@@ -27,7 +29,7 @@ use orbivisor_types::diagnose::{
 };
 use orbivisor_types::forecast::{ForecastResponse, Trend, TrendStatus};
 use orbivisor_types::log_mask::mask_secrets;
-use orbivisor_types::logs::{LogLevel, NodeLogQuery, NodeLogSource};
+use orbivisor_types::logs::{LogLevel, NodeLogLine, NodeLogQuery, NodeLogSource};
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{NODE_LOGS, Node, NodeSpec};
 use orbivisor_types::resource::ResourceSpec;
@@ -53,6 +55,8 @@ use crate::state::AppState;
 
 /// 원문 첫 줄의 최대 글자 수
 const MAX_TEXT: usize = 300;
+/// 한 번에 로그를 읽는 노드의 최대 수
+const MAX_LOG_NODES: usize = 3;
 /// `id`의 최대 길이
 const MAX_ID: usize = 200;
 
@@ -70,8 +74,9 @@ pub struct DiagnoseParams {
 }
 
 /// 원인 찾기: 증상(대상과 상태로 고름), 점검 순서(문제·정상·모름·건너뜀), 사건 시각 앞뒤 15분 시간표(이른 것부터). 대상을 볼 수
-/// 없으면 404. 시간표에는 부르는 사람이 볼 수 있는 것만 넣고, 감사 줄은 루트 `audit.read`, 노드 로그 오류 줄(많아야
-/// 50줄, 가림)은 루트 `cluster.admin`이 있어야 받는다. 아무것도 쓰지 않는다(노드 로그를 읽으면 감사 `node.logs.read` 한 줄).
+/// 없으면 404. 시간표에는 부르는 사람이 볼 수 있는 것만 넣고, 감사 줄은 루트 `audit.read`, 노드 로그 줄(오류와 대상 VM의 id가 적힌
+/// 경고, 많아야 노드 3대·50줄, 가림)은 루트 `cluster.admin`이 있어야 받는다(없으면 `notes`에 `node_logs_admin_only`). 아무것도
+/// 쓰지 않는다(노드 로그를 읽으면 읽은 노드마다 감사 `node.logs.read` 한 줄).
 /// 사용자마다 로그 읽기와 함께 초당 5번(넘으면 429 `rate_limited`).
 #[utoipa::path(get, path = "/diagnose", tag = "diagnose",
     params(DiagnoseParams),
@@ -127,13 +132,15 @@ pub async fn get_diagnose(
     if reads_audit {
         timeline.extend(audit_entries(&state, &principal, &facts, &mut notes).await);
     }
-    if admin && let Some(node) = &facts.node {
+    if admin {
         timeline.extend(
             log_entries(
-                &state, &principal, ip, &uri, started, node, window, &via, &mut notes,
+                &state, &principal, ip, &uri, started, &facts, &via, &mut notes,
             )
             .await,
         );
+    } else {
+        notes.push("node_logs_admin_only".into());
     }
     timeline.retain(|e| window.contains(e.at));
     timeline.sort_by(|a, b| a.at.cmp(&b.at).then(a.title_code.cmp(&b.title_code)));
@@ -814,6 +821,32 @@ impl Facts {
             .map(|(_, _, mib)| mib)
             .sum();
         Some(total.saturating_sub(used))
+    }
+
+    /// 로그를 읽을 노드(대상 노드 먼저, 많아야 [`MAX_LOG_NODES`]대). VM의 실패는 까닭이 다른 노드에 있을 수 있어 작업이 돈 노드와
+    /// 상대 노드, 이중화의 두 노드를 넣고, 일반 노드가 몇 대뿐이면 나머지도 넣는다.
+    fn log_nodes(&self) -> Vec<&Node> {
+        let mut ids: Vec<Uuid> = self.node.iter().map(|n| n.id).collect();
+        if let Some(vm) = &self.vm {
+            if let Some(t) = &self.task {
+                ids.push(t.spec.node);
+                ids.extend(t.spec.op.target_node());
+            }
+            if let Some(ft) = &vm.status.ft {
+                ids.push(ft.primary);
+                ids.extend(ft.secondary);
+            }
+            let normal = self.nodes.iter().filter(|n| !n.spec.witness);
+            if normal.clone().count() <= MAX_LOG_NODES {
+                ids.extend(normal.map(|n| n.id));
+            }
+        }
+        let mut seen = BTreeSet::new();
+        ids.into_iter()
+            .filter(|id| seen.insert(*id))
+            .filter_map(|id| self.nodes.iter().find(|n| n.id == id))
+            .take(MAX_LOG_NODES)
+            .collect()
     }
 
     fn failure_code(&self) -> Option<&str> {
@@ -1726,46 +1759,32 @@ async fn audit_entries(
         .collect()
 }
 
-/// 노드 로그 오류 줄(admin만 — 부르는 쪽이 봤다): orbivisord·storage·network, 창 안, 사건 시각에 가까운 50줄. 읽으면 감사
-/// `node.logs.read` 한 줄. 속도 제한·옛 노드·꺼진 노드는 줄 없이 `notes`에.
-#[allow(clippy::too_many_arguments)]
-async fn log_entries(
-    state: &Arc<AppState>,
-    principal: &Principal,
-    ip: std::net::IpAddr,
-    uri: &axum::http::Uri,
-    started: Instant,
+/// 노드 하나에서 읽은 줄과, 읽지 못한 출처가 있는지. `vm`이 있으면 그 id가 적힌 orbivisord 경고도 읽는다(다른 경고는 대상과
+/// 관계를 알 수 없어 넣지 않는다).
+async fn read_node_logs(
+    state: &AppState,
     node: &Node,
     window: DiagnoseWindow,
-    via: &str,
-    notes: &mut Vec<String>,
-) -> Vec<TimelineEntry> {
-    if !node.status.features.iter().any(|f| f == NODE_LOGS) {
-        notes.push("node_logs_unavailable".into());
-        return Vec::new();
-    }
-    if state.log_reads.check(principal.user).is_err() {
-        notes.push("node_logs_rate_limited".into());
-        return Vec::new();
-    }
-    const SOURCES: [NodeLogSource; 3] = [
+    vm: Option<&str>,
+) -> (Vec<(NodeLogSource, NodeLogLine)>, bool) {
+    let query = |source, level, search: Option<&str>| NodeLogQuery {
+        level,
+        since_ms: Some(window.from),
+        until_ms: Some(window.to),
+        limit: MAX_LOG_LINES as u32,
+        search: search.map(str::to_string),
+        ..NodeLogQuery::new(source)
+    };
+    let errors = [
         NodeLogSource::Orbivisord,
         NodeLogSource::Storage,
         NodeLogSource::Network,
-    ];
-    let mut lines = Vec::new();
-    let mut failed = false;
-    for source in SOURCES {
-        let query = NodeLogQuery {
-            source,
-            level: LogLevel::Error,
-            since_ms: Some(window.from),
-            until_ms: Some(window.to),
-            limit: MAX_LOG_LINES as u32,
-            search: None,
-            before_cursor: None,
-            after_cursor: None,
-        };
+    ]
+    .map(|source| query(source, LogLevel::Error, None));
+    let warnings = vm.map(|id| query(NodeLogSource::Orbivisord, LogLevel::Warning, Some(id)));
+    let (mut lines, mut failed) = (Vec::new(), false);
+    for query in errors.into_iter().chain(warnings) {
+        let source = query.source;
         match crate::node_logs::read(state, node, query).await {
             Ok(read) => lines.extend(read.lines.into_iter().map(|l| (source, l))),
             Err(e) => {
@@ -1774,54 +1793,112 @@ async fn log_entries(
             }
         }
     }
+    (lines, failed)
+}
+
+/// 노드 로그 줄(admin만 — 부르는 쪽이 봤다): [`Facts::log_nodes`]의 orbivisord·storage·network 오류와 대상 VM의 id가 적힌 경고,
+/// 창 안, 대상이 적힌 줄 먼저·사건 시각에 가까운 순으로 50줄. 읽은 노드마다 감사 `node.logs.read` 한 줄. 속도 제한은 진단 한 번에
+/// 하나로 센다. 속도 제한·옛 노드·꺼진 노드는 줄 없이 `notes`에.
+#[allow(clippy::too_many_arguments)]
+async fn log_entries(
+    state: &Arc<AppState>,
+    principal: &Principal,
+    ip: std::net::IpAddr,
+    uri: &axum::http::Uri,
+    started: Instant,
+    f: &Facts,
+    via: &str,
+    notes: &mut Vec<String>,
+) -> Vec<TimelineEntry> {
+    let window = f.window;
+    let (nodes, old): (Vec<&Node>, Vec<&Node>) = f
+        .log_nodes()
+        .into_iter()
+        .partition(|n| n.status.features.iter().any(|f| f == NODE_LOGS));
+    let mut failed = !old.is_empty();
+    let mut lines = Vec::new();
+    if !nodes.is_empty() {
+        if state.log_reads.check(principal.user).is_err() {
+            notes.push("node_logs_rate_limited".into());
+            return Vec::new();
+        }
+        let vm = f.vm.as_ref().map(|v| v.id.to_string());
+        let reads = nodes
+            .iter()
+            .map(|node| read_node_logs(state, node, window, vm.as_deref()));
+        let mut seen = BTreeSet::new();
+        for (node, (read, missed)) in nodes.iter().zip(join_all(reads).await) {
+            failed |= missed;
+            // 대상이 적힌 오류는 두 번 읽힌다.
+            lines.extend(
+                read.into_iter()
+                    .filter(|(_, l)| seen.insert((node.id, l.cursor.clone())))
+                    .map(|(source, l)| (*node, source, l)),
+            );
+            record_action(
+                state,
+                principal,
+                ip,
+                "node.logs.read".into(),
+                Some(AuditTarget {
+                    kind: "nodes".into(),
+                    key: node.name.clone(),
+                }),
+                api_path(uri.path()).to_string(),
+                200,
+                started,
+                format!(
+                    "node={} source=orbivisord,storage,network level={} since={} until={} via=diagnose{via}",
+                    node.name,
+                    if vm.is_some() { "warning" } else { "error" },
+                    window.from,
+                    window.to
+                ),
+            );
+        }
+        let middle = window.from + (window.to - window.from) / 2;
+        lines.sort_by_key(|(_, _, l)| {
+            let names_target = vm.as_ref().is_some_and(|id| l.message.contains(id));
+            (!names_target, l.at.abs_diff(middle))
+        });
+        lines.truncate(MAX_LOG_LINES);
+    }
     if failed {
         notes.push("node_logs_unavailable".into());
     }
-    record_action(
-        state,
-        principal,
-        ip,
-        "node.logs.read".into(),
-        Some(AuditTarget {
-            kind: "nodes".into(),
-            key: node.name.clone(),
-        }),
-        api_path(uri.path()).to_string(),
-        200,
-        started,
-        format!(
-            "node={} source=orbivisord,storage,network level=error since={} until={} via=diagnose{via}",
-            node.name, window.from, window.to
-        ),
-    );
-    // 사건 시각(창 가운데)에 가까운 줄부터 50줄
-    let middle = window.from + (window.to - window.from) / 2;
-    lines.sort_by_key(|(_, l)| l.at.abs_diff(middle));
-    lines.truncate(MAX_LOG_LINES);
     lines
         .into_iter()
-        .map(|(source, l)| TimelineEntry {
-            at: l.at,
-            source: TimelineSource::Log,
-            level: TimelineLevel::Error,
-            title_code: "log_error".into(),
-            params: BTreeMap::from([
-                ("source".into(), source.as_str().to_string()),
-                ("unit".into(), l.unit.clone()),
-            ]),
-            text: Some(l.message),
-            href: Some(format!(
-                "{}?tab=logs&source={}&until={}",
-                node_href(&node.name),
-                source.as_str(),
-                l.at
-            )),
+        .map(|(node, source, l)| {
+            let (level, code) = if l.level == LogLevel::Error {
+                (TimelineLevel::Error, "log_error")
+            } else {
+                (TimelineLevel::Warning, "log_warning")
+            };
+            TimelineEntry {
+                at: l.at,
+                source: TimelineSource::Log,
+                level,
+                title_code: code.into(),
+                params: BTreeMap::from([
+                    ("node".into(), node.name.clone()),
+                    ("source".into(), source.as_str().to_string()),
+                    ("unit".into(), l.unit.clone()),
+                ]),
+                text: Some(l.message),
+                href: Some(format!(
+                    "{}?tab=logs&source={}&until={}",
+                    node_href(&node.name),
+                    source.as_str(),
+                    l.at
+                )),
+            }
         })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
+    use orbivisor_types::ft::{FtState, FtStatus};
     use orbivisor_types::node::{BridgeInfo, NodeStatus, PoolState};
     use orbivisor_types::resource::Resource;
     use orbivisor_types::task::TaskStatus;
@@ -1875,6 +1952,44 @@ mod tests {
             ..Default::default()
         };
         t
+    }
+
+    /// 다른 노드에서 난 까닭도 보게: 작업이 돈 노드·상대 노드, 노드가 적으면 나머지도. 위트니스는 빼고 많아야 3대.
+    #[test]
+    fn logs_are_read_from_every_node_the_failure_may_come_from() {
+        let mut f = facts();
+        let names =
+            |f: &Facts| -> Vec<String> { f.log_nodes().iter().map(|n| n.name.clone()).collect() };
+        let mut witness = node("w", true, 0);
+        witness.spec.witness = true;
+        f.nodes = vec![node("n0", true, 1), f.node.clone().unwrap(), witness];
+        assert_eq!(names(&f), ["n1", "n0"]);
+        // 노드가 많으면 관련된 노드만
+        let other = node("n7", true, 1);
+        f.nodes
+            .extend([node("n2", true, 1), node("n3", true, 1), other.clone()]);
+        assert_eq!(names(&f), ["n1"]);
+        let mut moved = failed_start(f.node.as_ref().unwrap().id, f.vm.as_ref().unwrap().id);
+        moved.spec.op = TaskOp::VmReplicate { node: other.id };
+        f.task = Some(moved);
+        assert_eq!(names(&f), ["n1", "n7"]);
+        // 이중화한 VM은 보조가 도는 노드도
+        f.task = None;
+        f.vm.as_mut().unwrap().status.ft = Some(FtStatus {
+            epoch: 1,
+            state: FtState::Protected,
+            primary: f.node.as_ref().unwrap().id,
+            secondary: Some(other.id),
+            replicas: Vec::new(),
+            overlay: None,
+            last_failover: None,
+        });
+        assert_eq!(names(&f), ["n1", "n7"]);
+        // VM이 없는 대상은 그 노드만
+        let mut f = facts();
+        f.vm = None;
+        f.nodes = vec![node("n0", true, 1), f.node.clone().unwrap()];
+        assert_eq!(names(&f), ["n1"]);
     }
 
     fn facts() -> Facts {

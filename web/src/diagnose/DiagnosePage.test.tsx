@@ -45,8 +45,16 @@ function diagnosis(checks: object[]) {
         source: "log",
         level: "error",
         title_code: "log_error",
-        params: { unit: "orbivisord.service", source: "orbivisord" },
+        params: { node: "svc01", unit: "orbivisord.service", source: "orbivisord" },
         text: "qemu failed: password=••••",
+      },
+      {
+        at: AT + 2000,
+        source: "log",
+        level: "warning",
+        title_code: "log_warning",
+        params: { node: "svc02", unit: "orbivisord.service", source: "orbivisord" },
+        text: "cannot start the secondary",
       },
     ],
   };
@@ -121,9 +129,14 @@ it("shows checks with the first problem open and filters the timeline", async ()
     expect.stringContaining("Config changed: web"),
     expect.stringContaining("Task failed"),
     expect.stringContaining("password=••••"),
+    expect.stringContaining("cannot start the secondary"),
   ]);
   await user.click(screen.getByRole("radio", { name: "Logs" }));
-  expect(within(timeline).getAllByRole("listitem")).toHaveLength(1);
+  const logs = within(timeline).getAllByRole("listitem");
+  expect(logs).toHaveLength(2);
+  // 어느 노드의 줄인지
+  expect(logs[0]).toHaveTextContent("Log error: svc01 · orbivisord.service");
+  expect(logs[1]).toHaveTextContent("Log warning: svc02 · orbivisord.service");
   await user.click(screen.getByRole("radio", { name: "Changes" }));
   expect(
     within(screen.getByRole("list", { name: "15 minutes around" })).getAllByRole("listitem"),
@@ -136,6 +149,15 @@ it("says so when every check is fine", async () => {
   mockDiagnose(diagnosis([PROBLEM[2]!]));
   renderPage(<DiagnosePage />, at);
   expect(await screen.findByText(/automatic checks found no problem/)).toBeInTheDocument();
+});
+
+it("tells hidden node logs apart from no logs", async () => {
+  mockLists({});
+  mockDiagnose({ ...diagnosis(PROBLEM), notes: ["node_logs_admin_only"] });
+  renderPage(<DiagnosePage />, at);
+  expect(
+    await screen.findByText(/Only cluster administrators can see node logs/),
+  ).toBeInTheDocument();
 });
 
 it("explains a capacity forecast alert with the resource name and a forecast link", async () => {

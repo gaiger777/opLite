@@ -46,6 +46,7 @@ mod layout;
 mod lb_proxy;
 mod local_state;
 mod lockdown;
+mod log_format;
 mod member;
 mod metering;
 mod metrics;
@@ -257,6 +258,7 @@ fn main() -> anyhow::Result<()> {
         )
         // journald나 파일로 갈 때는 색 코드를 넣지 않는다(감사 줄을 그대로 전달할 수 있게).
         .with_ansi(std::io::stdout().is_terminal())
+        .event_format(log_format::LogFormat::for_stdout())
         .init();
     let args = Args::parse();
     if let Some(Command::BackupServe) = args.command {
