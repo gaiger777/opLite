@@ -16,6 +16,7 @@ use orbivisor_driver::ceph::{
 };
 use orbivisor_types::ceph::{
     CEPH_NAME, CephKeys, CephMon, CephNoout, CephPending, CephPhase, CephSpec, CephStatus,
+    is_key256,
 };
 use orbivisor_types::node::{NodeSpec, NodeStatus};
 use orbivisor_types::resource::{Kind, Resource};
@@ -275,6 +276,8 @@ async fn init_bootstraps_a_monitor_and_a_manager() {
         [
             "dpkg-query -W -f",
             "ceph --version",
+            // aes256k 키를 아는지 물음(가짜 실행기의 빈 답 — 모름).
+            "ceph-authtool --key-type aes256k",
             // firewalld가 돌지 않는다(가짜 실행기의 빈 답).
             "firewall-cmd --state",
             "monmaptool --create --addv",
@@ -292,8 +295,8 @@ async fn init_bootstraps_a_monitor_and_a_manager() {
             "ceph --connect-timeout 10",
         ]
     );
-    assert!(h.fake.calls()[10].contains("auth get-or-create mgr.node1"));
-    assert!(h.fake.calls()[15].contains("mgr stat"));
+    assert!(h.fake.calls()[11].contains("auth get-or-create mgr.node1"));
+    assert!(h.fake.calls()[16].contains("mgr stat"));
 
     let addrv = "[v2:127.0.0.1:3300,v1:127.0.0.1:6789]";
     assert_eq!(
@@ -372,6 +375,121 @@ async fn a_failed_init_records_the_error_and_resumes() {
     assert_eq!(status.phase, CephPhase::Ready);
     assert_eq!(status.last_error, None);
     assert_eq!(status.mons.len(), 1);
+}
+
+/// 이 노드의 Ceph가 `aes256k` 키를 안다(19.2.9부터 새 mon은 그 키만 받는다).
+fn knows_key256(h: &Host) {
+    h.fake.reply(
+        "ceph-authtool --key-type aes256k --gen-print-key",
+        CmdOutput::ok("AgBQZjRrNBPIDyAAJc/Ki1ctzUjjFTIJaRmdhddrXxmS9Zkh16S72mfqcEU=\n"),
+    );
+}
+
+/// Ceph가 `aes256k`를 알면 첫 mon을 만들기 전에 저장된 키를 그 형식으로 바꾸고, 그 키로 mon·admin·클라이언트를 만든다.
+/// 이어서 다시 해도 한 번 바꾼 키를 그대로 쓴다. 키를 교체해도 같은 형식이다.
+#[tokio::test]
+async fn init_uses_aes256k_keys_when_ceph_knows_them() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    h.installed();
+    knows_key256(h);
+    h.fake.reply(
+        "ceph --connect-timeout 10 quorum_status",
+        CmdOutput::ok(r#"{"quorum_names":[]}"#),
+    );
+    let id = c
+        .create(CephStatus {
+            init_node: Some(c.env.node),
+            ..CephStatus::default()
+        })
+        .await;
+    let stored = || {
+        let ceph = c.env.cluster.get_by_name::<CephSpec>(CEPH_NAME).unwrap();
+        ceph.unwrap().spec.keys
+    };
+    assert_eq!(state(&c.run(TaskOp::CephInit, id).await), "failed");
+    let keys = stored();
+    for key in [&keys.mon, &keys.admin, &keys.bootstrap_osd, &keys.client] {
+        assert!(is_key256(key), "{key}");
+    }
+    assert!(
+        h.read("etc/ceph/ceph.client.admin.keyring")
+            .starts_with(&format!("[client.admin]\n\tkey = {}\n", keys.admin))
+    );
+    assert_eq!(
+        h.read("etc/orbivisor/ceph/ceph.client.orbivisor.keyring"),
+        format!("[client.orbivisor]\n\tkey = {}\n", keys.client)
+    );
+
+    h.fake.reply(
+        "ceph --connect-timeout 10 quorum_status",
+        CmdOutput::ok(r#"{"quorum_names":["node1"]}"#),
+    );
+    h.fake.reply(
+        "ceph --connect-timeout 10 mgr stat",
+        CmdOutput::ok(r#"{"available":true,"active_name":"node1"}"#),
+    );
+    let task = c.run(TaskOp::CephInit, id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
+    assert_eq!(h.count("ceph-mon --mkfs"), 1);
+    assert_eq!(stored(), keys);
+}
+
+/// 옛 형식의 키로 만든 mon 저장소가 이미 있으면(옛 버전의 Orbivisor가 만들다 실패함) 키를 바꾸지 않고 치우는 법을 알린다.
+#[tokio::test]
+async fn init_does_not_change_the_keys_under_an_existing_monitor() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    h.installed();
+    h.fake.reply(
+        "ceph --connect-timeout 10 quorum_status",
+        CmdOutput::ok(r#"{"quorum_names":[]}"#),
+    );
+    let id = c
+        .create(CephStatus {
+            init_node: Some(c.env.node),
+            ..CephStatus::default()
+        })
+        .await;
+    assert_eq!(state(&c.run(TaskOp::CephInit, id).await), "failed");
+    knows_key256(h);
+    let task = c.run(TaskOp::CephInit, id).await;
+    assert_eq!(state(&task), "failed");
+    let store = h.path("var/lib/ceph/mon/ceph-node1");
+    assert_eq!(
+        error(&task),
+        format!(
+            "{0} was made with older keys that this Ceph refuses; move it away and run this again: \
+             systemctl disable --now ceph-mon@node1; mv {0} {0}.old",
+            store.display()
+        )
+    );
+    let ceph = c.env.cluster.get_by_name::<CephSpec>(CEPH_NAME).unwrap();
+    assert_eq!(ceph.unwrap().spec.keys, keys());
+}
+
+/// 클러스터의 키가 `aes256k`인데 그 형식을 모르는 노드는 Ceph에 붙지 못하므로 꾸러미를 올리라고 거절한다.
+#[tokio::test]
+async fn a_node_that_does_not_know_aes256k_cannot_join() {
+    let c = Ceph::start().await;
+    let h = &c.host;
+    h.installed();
+    let mut ceph = Resource::new(CEPH_NAME, spec());
+    ceph.spec.keys.client = "AgBQZjRrNBPIDyAAJc/Ki1ctzUjjFTIJaRmdhddrXxmS9Zkh16S72mfqcEU=".into();
+    ceph.status = c.ready();
+    c.env.cluster.create(&ceph).await.unwrap();
+    for op in [TaskOp::CephClientInstall, TaskOp::CephMonAdd] {
+        let task = c.run(op, ceph.id).await;
+        assert_eq!(
+            error(&task),
+            "the Ceph on node \"node1\" (19.2.3 squid) does not know aes256k keys, which this Ceph \
+             cluster uses; upgrade its Ceph packages first"
+        );
+    }
+    assert_eq!(h.count("monmaptool"), 0);
+    knows_key256(h);
+    let task = c.run(TaskOp::CephClientInstall, ceph.id).await;
+    assert_eq!(state(&task), "succeeded", "{task}");
 }
 
 /// 부트스트랩을 다른 노드로 옮긴 뒤(또는 자리가 다른 Task의 것) 옛 부트스트랩 Task가 돌면 mon 저장소를 만들기

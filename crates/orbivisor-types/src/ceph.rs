@@ -265,20 +265,39 @@ pub struct CephMon {
 /// Ceph 비밀 키: base64(`u16 le 1`(AES) + `u32 le secs` + `u32 le nanos` + `u16 le 16` + 비밀 16바이트).
 /// `ceph-authtool --gen-print-key`와 같은 모양(28바이트, `AQ`로 시작하는 40자)이다.
 pub fn encode_key(secret: &[u8; 16], secs: u32, nanos: u32) -> String {
-    let mut bytes = Vec::with_capacity(28);
-    bytes.extend_from_slice(&1u16.to_le_bytes());
+    encode(1, secret, secs, nanos)
+}
+
+/// [`encode_key`]와 같되 종류 2(`aes256k`), 비밀 32바이트(44바이트, `Ag`로 시작하는 60자). Ceph 19.2.9부터 새 클러스터는 이
+/// 종류만 받는다(계획 194).
+pub fn encode_key256(secret: &[u8; 32], secs: u32, nanos: u32) -> String {
+    encode(2, secret, secs, nanos)
+}
+
+fn encode(kind: u16, secret: &[u8], secs: u32, nanos: u32) -> String {
+    let mut bytes = Vec::with_capacity(12 + secret.len());
+    bytes.extend_from_slice(&kind.to_le_bytes());
     bytes.extend_from_slice(&secs.to_le_bytes());
     bytes.extend_from_slice(&nanos.to_le_bytes());
-    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(&(secret.len() as u16).to_le_bytes());
     bytes.extend_from_slice(secret);
     STANDARD.encode(bytes)
 }
 
-/// [`encode_key`] 모양의 키인지(28바이트, 종류 AES, 비밀 16바이트)
+/// [`encode_key`]나 [`encode_key256`] 모양의 키인지
 pub fn valid_key(s: &str) -> bool {
-    STANDARD
-        .decode(s)
-        .is_ok_and(|b| b.len() == 28 && b[0..2] == [1, 0] && b[10..12] == [16, 0])
+    has_shape(s, 1, 16) || is_key256(s)
+}
+
+/// [`encode_key256`] 모양(`aes256k`)의 키인지
+pub fn is_key256(s: &str) -> bool {
+    has_shape(s, 2, 32)
+}
+
+fn has_shape(s: &str, kind: u8, secret: u8) -> bool {
+    STANDARD.decode(s).is_ok_and(|b| {
+        b.len() == 12 + usize::from(secret) && b[0..2] == [kind, 0] && b[10..12] == [secret, 0]
+    })
 }
 
 /// 노드가 주소 `ip`를 갖는지(노드 주소·클러스터 주소의 IP, 인터페이스 주소) — Ceph가 알리는 OSD 주소로 노드를 찾는다
@@ -1182,6 +1201,20 @@ mod tests {
         assert!(valid_key(&key));
     }
 
+    /// `ceph-authtool --key-type aes256k --gen-print-key`(19.2.9)가 만든 키를 풀어 그 값으로 다시 만들면 같다.
+    #[test]
+    fn encodes_aes256k_keys_like_ceph_authtool() {
+        let made = "AgBQZjRrNBPIDyAAJc/Ki1ctzUjjFTIJaRmdhddrXxmS9Zkh16S72mfqcEU=";
+        let b = STANDARD.decode(made).unwrap();
+        assert_eq!(b.len(), 44);
+        let secs = u32::from_le_bytes(b[2..6].try_into().unwrap());
+        let nanos = u32::from_le_bytes(b[6..10].try_into().unwrap());
+        let secret: [u8; 32] = b[12..44].try_into().unwrap();
+        assert_eq!(encode_key256(&secret, secs, nanos), made);
+        assert!(valid_key(made) && is_key256(made));
+        assert!(!is_key256(DOC_KEY) && !is_key256(""));
+    }
+
     #[test]
     fn rejects_keys_of_another_shape() {
         for bad in [
@@ -1193,6 +1226,8 @@ mod tests {
             &STANDARD.encode([[2u8, 0].as_slice(), &[0; 8], &[16, 0], &[0; 16]].concat()),
             // 비밀 길이가 16이 아님
             &STANDARD.encode([[1u8, 0].as_slice(), &[0; 8], &[32, 0], &[0; 16]].concat()),
+            // aes256k(2)인데 비밀이 16바이트
+            &STANDARD.encode([[2u8, 0].as_slice(), &[0; 8], &[32, 0], &[0; 16]].concat()),
         ] {
             assert!(!valid_key(bad), "{bad}");
         }

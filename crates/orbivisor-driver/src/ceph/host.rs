@@ -483,6 +483,19 @@ impl CephHost {
             .collect())
     }
 
+    /// 이 노드의 Ceph가 `aes256k` 키를 아는지(계획 194). 옛 버전의 `ceph-authtool`은 `--key-type`을 몰라 실패한다. 찍힌 키는 버린다.
+    pub async fn knows_key256(&self) -> Result<bool, CephError> {
+        let args = ["--key-type", "aes256k", "--gen-print-key"];
+        let out = self.exec(&Cmd::new("ceph-authtool", &args)).await?;
+        Ok(out.success() && out.stdout.starts_with(b"Ag"))
+    }
+
+    /// 다 만든 mon 저장소가 있으면 그 경로
+    pub fn monitor_store(&self, name: &str) -> Option<PathBuf> {
+        let dir = self.mon_dir(name);
+        dir.join(DONE_FILE).exists().then_some(dir)
+    }
+
     /// 데몬 노드의 `/etc/ceph/ceph.conf`를 쓴다. Orbivisor가 쓰지 않은 파일이 있으면 쓰지 않는다. 내용이
     /// 같으면 그대로 두고 `false`다.
     pub fn write_conf(&self, text: &str) -> Result<bool, CephError> {

@@ -19,7 +19,8 @@ use orbivisor_types::ceph::{
     CephInitRequest, CephKeys, CephNodeRequest, CephOsdRemoveRequest, CephOsdReplaceRequest,
     CephOsdRequest, CephPending, CephPhase, CephPoolPolicy, CephPoolRequest, CephRemoveQuery,
     CephReport, CephRestartRequest, CephSpec, CephStatus, CephStatusView, CephView, DiskState,
-    MAX_MONS, NodeDisk, client_id, default_public_network, encode_key, mon_addr, node_has_ip,
+    MAX_MONS, NodeDisk, client_id, default_public_network, encode_key, encode_key256, is_key256,
+    mon_addr, node_has_ip,
 };
 use orbivisor_types::layout;
 use orbivisor_types::node::{
@@ -305,10 +306,33 @@ pub(crate) async fn release_pending(cluster: &Cluster, task: Uuid) {
 pub(crate) fn new_key() -> String {
     let mut secret = [0u8; 16];
     getrandom::fill(&mut secret).expect("system random source");
+    let (secs, nanos) = key_time();
+    encode_key(&secret, secs, nanos)
+}
+
+/// 새 `aes256k` 키(계획 194)
+pub(crate) fn new_key256() -> String {
+    let mut secret = [0u8; 32];
+    getrandom::fill(&mut secret).expect("system random source");
+    let (secs, nanos) = key_time();
+    encode_key256(&secret, secs, nanos)
+}
+
+/// `current`와 같은 종류의 새 키(클러스터가 받는 종류)
+pub(crate) fn new_key_like(current: &str) -> String {
+    if is_key256(current) {
+        new_key256()
+    } else {
+        new_key()
+    }
+}
+
+/// 키에 적는 만든 때(초, 나노초)
+fn key_time() -> (u32, u32) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    encode_key(&secret, now.as_secs() as u32, now.subsec_nanos())
+    (now.as_secs() as u32, now.subsec_nanos())
 }
 
 /// 노드가 관리 Ceph에 붙는 클라이언트 conf(`[ceph] client_dir`) — RBD 풀 spec에 적는 값([`stored_conf`])

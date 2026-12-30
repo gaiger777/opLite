@@ -12,7 +12,7 @@ use orbivisor_types::storage::{PoolBackend, StoragePoolSpec};
 use super::Run;
 
 /// `Ceph` 리소스의 키를 `change`로 바꾼다(읽은 revision 확인 — 부딪치면 다시 읽어 바꾼다). `change`가 거짓이면 쓰지 않는다.
-async fn update_keys(
+pub(super) async fn update_keys(
     cluster: &Cluster,
     mut change: impl FnMut(&mut CephKeys) -> Result<bool, String>,
 ) -> Result<CephKeys, String> {
@@ -90,7 +90,7 @@ impl Run<'_> {
             if k.client_next.is_some() {
                 return Ok(false);
             }
-            k.client_next = Some(crate::ceph::new_key());
+            k.client_next = Some(crate::ceph::new_key_like(&k.client));
             Ok(true)
         })
         .await?;
@@ -257,6 +257,17 @@ impl Run<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 교체한 키는 클러스터가 받는 지금 키와 같은 종류다.
+    #[test]
+    fn a_rotated_key_keeps_the_key_type() {
+        use crate::ceph::{new_key, new_key_like, new_key256};
+        use orbivisor_types::ceph::{is_key256, valid_key};
+        let (old, new) = (new_key_like(&new_key()), new_key_like(&new_key256()));
+        assert!(valid_key(&old) && !is_key256(&old));
+        assert!(is_key256(&new));
+        assert_ne!(new_key256(), new_key256());
+    }
 
     #[test]
     fn only_our_client_names() {

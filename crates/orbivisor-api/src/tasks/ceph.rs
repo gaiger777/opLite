@@ -13,8 +13,8 @@ use orbivisor_driver::ceph::{
     check_release, parse_osd_tree, render_client_conf, render_conf,
 };
 use orbivisor_types::ceph::{
-    CEPH_NAME, CephAdminOp, CephAdminReply, CephCluster, CephDaemon, CephMon, CephPhase, CephSpec,
-    CephStatus, MAX_MONS, client_id, mon_addr,
+    CEPH_NAME, CephAdminOp, CephAdminReply, CephCluster, CephDaemon, CephKeys, CephMon, CephPhase,
+    CephSpec, CephStatus, MAX_MONS, client_id, is_key256, mon_addr,
 };
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Resource;
@@ -271,7 +271,23 @@ impl Run<'_> {
             .map_err(|e| self.install_failed(e))?;
         check_release(self.name(), &version, self.status().release.as_deref())
             .map_err(|e| e.to_string())?;
+        self.check_key_type(&version).await?;
         Ok(version)
+    }
+
+    /// 클러스터의 키가 `aes256k`면 이 노드의 Ceph(`version`)도 그 종류를 알아야 한다(모르면 mon에 붙지 못한다).
+    async fn check_key_type(&self, version: &CephVersion) -> Result<(), String> {
+        if !is_key256(&self.spec().keys.client)
+            || self.host.knows_key256().await.map_err(|e| e.to_string())?
+        {
+            return Ok(());
+        }
+        Err(format!(
+            "the Ceph on node {:?} ({}) does not know aes256k keys, which this Ceph cluster uses; \
+             upgrade its Ceph packages first",
+            self.name(),
+            version.release()
+        ))
     }
 
     /// `opening-firewall`: firewalld가 돌면 이 노드의 public 망 영역에 Ceph 서비스(`ceph-mon`·`ceph`)를 연다(계획 130-1).
@@ -336,7 +352,7 @@ impl Run<'_> {
     }
 
     /// `ceph-init`: 첫 mon·mgr을 세우고 클러스터를 `ready`로 한다.
-    async fn init(&self) -> Result<(), String> {
+    async fn init(mut self) -> Result<(), String> {
         self.check().await?;
         let version = self.install_daemon().await?;
         let release = version.release();
@@ -348,6 +364,7 @@ impl Run<'_> {
             true
         })
         .await?;
+        self.ceph.spec.keys = self.init_keys().await?;
 
         self.open_firewall(&[FIREWALL_MON, FIREWALL_DAEMONS])
             .await?;
@@ -377,6 +394,43 @@ impl Run<'_> {
             s.phase = CephPhase::Ready;
             s.last_error = None;
             true
+        })
+        .await
+    }
+
+    /// 첫 mon을 만들 키: 이 노드의 Ceph가 `aes256k`를 알면 저장된 키를 그 종류로 바꾼다(계획 194 — Ceph 19.2.9부터 새 mon은 그
+    /// 종류만 받는다). 옛 종류의 키로 만든 mon 저장소가 있으면 바꾸지 않고 실패한다.
+    async fn init_keys(&self) -> Result<CephKeys, String> {
+        let keys = &self.spec().keys;
+        // 빈 키는 풀지 못한 비밀이다(계획 172) — 덮어쓰지 않는다.
+        if is_key256(&keys.admin) || keys.admin.is_empty() || !self.status().mons.is_empty() {
+            return Ok(keys.clone());
+        }
+        if !self.host.knows_key256().await.map_err(|e| e.to_string())? {
+            return Ok(keys.clone());
+        }
+        if let Some(store) = self.host.monitor_store(self.name()) {
+            let store = store.display();
+            return Err(format!(
+                "{store} was made with older keys that this Ceph refuses; move it away and run this \
+                 again: systemctl disable --now ceph-mon@{}; mv {store} {store}.old",
+                self.name()
+            ));
+        }
+        self.check_init()?;
+        keys::update_keys(&self.ctx.cluster, |k| {
+            if is_key256(&k.admin) {
+                return Ok(false);
+            }
+            for key in [
+                &mut k.mon,
+                &mut k.admin,
+                &mut k.bootstrap_osd,
+                &mut k.client,
+            ] {
+                *key = crate::ceph::new_key256();
+            }
+            Ok(true)
         })
         .await
     }
@@ -888,11 +942,12 @@ impl Run<'_> {
         self.stage("checking").await;
         self.host.check_platform().map_err(|e| e.to_string())?;
         self.stage("installing-packages").await;
-        self.host
+        let version = self
+            .host
             .ensure_packages(&self.host.options().client_packages)
             .await
             .map_err(|e| self.install_failed(e))?;
-        Ok(())
+        self.check_key_type(&version).await
     }
 }
 
