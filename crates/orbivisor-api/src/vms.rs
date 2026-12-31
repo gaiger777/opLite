@@ -203,6 +203,13 @@ fn no_node_error(state: &AppState, vm: &Vm, inv: &Inventory, e: ScheduleError) -
     err
 }
 
+/// 노드가 신뢰되지 않아 VM을 켤 수 없다(409 `no_node`). 판정의 까닭은 `details`에도 두어 [`hide_node_reasons`]가 숨길 수 있게 한다.
+pub(crate) fn untrusted_node(node: &Node, why: String) -> ApiError {
+    let mut e = ApiError::conflict("no_node", why.clone());
+    e.details = Some(serde_json::json!({ "nodes": { node.name.as_str(): why } }));
+    e
+}
+
 /// 루트 `cluster.read`가 없는 사용자에게는 `no_node`의 노드마다 까닭(노드 이름이 든다)을 보이지 않는다 — `/cpu/models`와
 /// 같은 규칙(리뷰 1 M2). `insufficient_gpu`는 괄호 속 노드마다 까닭을 뗀다.
 pub(crate) fn hide_node_reasons(
@@ -761,10 +768,16 @@ pub(crate) fn prepare_with(
                 .or_else(|| {
                     crate::scheduler::no_container(&vm.spec, &inv, node, id, &Assign::default())
                 })
-                .or_else(|| inv.not_trusted(&vm.spec, node))
                 .or_else(|| crate::scheduler::no_kernel_dhcp(&vm.spec, &inv, node))
         {
             return Err(ApiError::conflict("no_node", why));
+        }
+        if vm.spec.power == PowerState::Running
+            && current
+                .is_none_or(|v| v.spec.power != PowerState::Running || v.spec.node != Some(node_id))
+            && let Some(why) = inv.not_trusted(&vm.spec, node)
+        {
+            return Err(untrusted_node(node, why));
         }
         // 켜진 채 노드를 준 요청은 hard 배치 규칙도 지켜야 한다. 이미 그 노드에 자리 잡은 VM(실행 중 고치기)은
         // 새 규칙을 어겨도 옮기거나 막지 않는다(위반으로 보인다).
@@ -3504,6 +3517,9 @@ pub(crate) async fn act_on_vm(
                     format!("VM {:?} is not running", vm.name),
                 ));
             }
+            if let Some(why) = crate::trust_placement::restart_refusal(&state.cluster, &vm)? {
+                return Err(ApiError::conflict("host_untrusted", why));
+            }
             // 껐다 켜기는 같은 노드에서 지금 스펙을 새로 해석해 켠다(계획 63). 그 노드가 새 CPU를 켤 수 없으면 끈 뒤
             // 켜지 못해 꺼진 채로 남는다 — 끄기 전에 거절한다(리뷰 1 I2). 다른 노드로 옮겨 켜기는 하지 않는다: 어디서
             // 켤지는 끈 뒤에야 정할 수 있고, 그때 TPM 상태·디스크·규칙·HA 자리를 다시 보다 실패하면 같은 결과다.
@@ -4074,6 +4090,17 @@ pub(crate) async fn pick_migration_target(
     )
     .map_err(|b| no_node(b.message))?;
     lookup::<NodeSpec>(&state.cluster, &target.to_string())
+}
+
+/// 도는 VM을 지금 다른 노드로 라이브 마이그레이션할 수 없는 까닭
+pub(crate) async fn migration_refusal(state: &AppState, vm: &Vm) -> Option<String> {
+    let to = match pick_migration_target(state, vm, true).await {
+        Ok(to) => to.id,
+        Err(e) => return Some(e.message),
+    };
+    let (pools, rules) = (BTreeMap::new(), RuleCheck::Enforce);
+    let checked = check_migration(state, vm.id, to, None, &pools, None, rules).await;
+    checked.err().map(|e| e.message)
 }
 
 /// `POST /vms/{key}/move`의 요청(계획 94-5)

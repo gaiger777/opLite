@@ -11,7 +11,14 @@ import { ImpactList } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { ancestors, CLUSTER, type Inventory, nodeTarget, pathOf } from "@/inventory/model";
+import {
+  ancestors,
+  CLUSTER,
+  type Inventory,
+  nodeTarget,
+  pathOf,
+  requiresTrust,
+} from "@/inventory/model";
 import { useNodeTrustList } from "@/nodes/trust";
 
 /** 종류 폴더 → 공간(부모가 루트나 공간일 때 — 담긴 것·grant·할당량 그대로). 공간을 되돌리기는 없다(계획 102). */
@@ -152,6 +159,12 @@ export function MoveFolderDialog({
   ];
   const [dest, setDest] = useState(choices[0] ?? "");
   const label = (id: string) => (id === CLUSTER ? t("inventory.topLevel") : pathOf(inv, id));
+  // 상위 폴더의 신뢰된 호스트 요구(계획 205)에서 벗어나는지. CLUSTER는 폴더가 아니므로 요구가 없다.
+  const trustLost =
+    !folder.spec.trusted_hosts &&
+    requiresTrust(inv, folder.spec.parent) &&
+    dest !== "" &&
+    !requiresTrust(inv, dest);
 
   async function submit() {
     await call(
@@ -194,6 +207,11 @@ export function MoveFolderDialog({
           </NativeSelect>
         )}
       </Field>
+      {trustLost && (
+        <p role="note" className="text-sm break-keep text-warning-fg">
+          {t("inventory.folderTrustLost")}
+        </p>
+      )}
     </FormDialog>
   );
 }

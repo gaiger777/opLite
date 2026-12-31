@@ -131,6 +131,7 @@ impl Adapter for FipAdapter {
         state: &AppState,
         principal: &Principal,
         live: &Live,
+        _fields: &[String],
     ) -> Result<(), ApiError> {
         match resolve(&state.cluster, Obj::FloatingIp, &live.id.to_string())? {
             Some(found) => state

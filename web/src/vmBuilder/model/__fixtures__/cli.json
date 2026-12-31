@@ -710,6 +710,7 @@
           "--node",
           "node-a",
           "--pinned",
+          "--trusted-host",
           "--start"
         ]
       ],
@@ -766,7 +767,8 @@
             "snapshot_schedule": null,
             "ha": false,
             "placement": {
-              "pinned": true
+              "pinned": true,
+              "trusted_host": true
             }
           }
         }

@@ -36,6 +36,7 @@ use crate::scheduler::{
 use crate::score::{self, Scorer};
 use crate::snapshots::count_snapshots;
 use crate::state::AppState;
+use crate::trust_placement::restart_refusal;
 use crate::vms::{RuleCheck, local_cdrom, start_migration};
 
 /// VM 하나를 옮겨 본 결과
@@ -131,6 +132,9 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
             v.spec.node == Some(node)
                 && v.spec.power == PowerState::Running
                 && !v.spec.template
+                // 신뢰되지 않은 이 노드가 켜지 않아 꺼져 있는 VM(계획 205)은 옮길 것이 없다.
+                && !(v.status.phase == VmPhase::Stopped
+                    && restart_refusal(&ctx.cluster, v).is_ok_and(|why| why.is_some()))
                 // 계획 90: 다른 클러스터에서 옮겨 오는 중인 VM은 아직 이 클러스터 것이 아니다.
                 && !v.status.fleet_held()
                 && !not_moved.contains_key(&v.id)

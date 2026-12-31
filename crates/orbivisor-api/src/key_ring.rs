@@ -422,6 +422,18 @@ pub(crate) async fn kmip_fetch(
     cfg: &KmipConfig,
     kek_id: &str,
 ) -> Result<Kek, String> {
+    // 신뢰되지 않은 노드는 KMS에서도 디스크 키를 받지 않는다(계획 205 §4).
+    let boot = (state
+        .cluster
+        .get::<NodeSpec>(state.node)
+        .map_err(|e| e.to_string())?)
+    .and_then(|n| n.status.boot_id);
+    let refusal = (state.cluster).trust_refusal(state.node, boot.as_deref(), None);
+    if let Some(why) = refusal.map_err(|e| e.to_string())? {
+        return Err(format!(
+            "this node is not trusted ({why}); it gets no disk keys"
+        ));
+    }
     let key_id = cfg
         .key_id(kek_id)
         .ok_or_else(|| format!("the provider does not list key {kek_id}"))?;

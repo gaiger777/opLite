@@ -649,3 +649,5 @@
 1 fc770fbf9891eea88b2f29e76af3d8644f129c77e0b406ed245c93746d9122d1
 # 계획 204: 리소스 RemediationPolicy·Remediation, 경보 조건(모두 기능 상수 ai-remediation 뒤에서만 생김), 응답 자료형 — 같은 번호
 1 ed31831040efb44d27d88bdcda8ed9f4cdf02691f166a7387cf77c7b081424f3
+# 계획 205: 신뢰된 호스트 요구(VM placement.trusted_host, 폴더 trusted_hosts), 경보 조건 vm_trust_violated(모두 기능 상수 trust-placement 뒤에서만 생김), 노드 판정과 증명의 부팅 id·TPM 재시작 횟수·위반(옛 노드는 모르는 칸으로 버림), 응답 자료형 — 같은 번호
+1 de63eec611f2449d92c973fe137069514b72f74baa4fac8938abfcc716494bc9

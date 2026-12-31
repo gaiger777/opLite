@@ -69,7 +69,7 @@ pub const TEMPLATE_NOT_STARTED: &str =
 pub const RESTORE_HOLD_NOT_STARTED: &str = "the cluster was restored from a state backup and is in restore hold; \
      start the VM by hand or confirm the restore";
 
-/// 신뢰된 노드에서만 켤 VM을 이 노드가 아직 켜지 않은 까닭의 앞부분(계획 205)
+/// 신뢰된 노드에서만 켤 VM을 이 노드가 아직 켜지 않은 까닭(계획 205)
 pub const TRUST_NOT_STARTED: &str = "waiting for a trusted host";
 
 /// HA VM을 켜거나 이어서 실행하기 전에 리스를 기다리는 동안의 status
@@ -848,14 +848,29 @@ impl Worker {
             .map_or(true, |h| h.is_some_and(|h| !h.started.contains(&self.id)))
     }
 
-    /// 신뢰된 노드에서만 켤 VM인데 이 노드의 이번 부팅이 아직 신뢰되지 않으면 그 까닭(계획 205 §4). 읽지 못하면 켜지 않는다.
-    fn trust_held(&self, vm: &Vm) -> Option<String> {
+    /// 신뢰된 노드에서만 켤 VM인데 이 노드의 이번 부팅이 아직 신뢰되지 않는지(계획 205 §4). 읽지 못하면 켜지 않는다. 까닭은 status에 남기지
+    /// 않는다: 노드의 판정은 노드를 볼 수 있는 사람만 본다(`GET /vms/{key}/trust`).
+    fn trust_held(&self, vm: &Vm) -> bool {
         let boot = self.config.boot_id.as_deref();
-        let refusal = self
-            .cluster
-            .trust_refusal(self.config.node, boot, Some(&vm.spec))
-            .unwrap_or_else(|e| Some(format!("cannot read the host trust state: {e}")));
-        refusal.map(|why| format!("{TRUST_NOT_STARTED}: {why}"))
+        let refusal = (self.cluster).trust_refusal(self.config.node, boot, Some(&vm.spec));
+        match refusal {
+            Ok(None) => false,
+            Ok(Some(why)) => {
+                tracing::debug!(vm = %self.id, %why, "waiting for a trusted host");
+                true
+            }
+            Err(e) => {
+                tracing::warn!(vm = %self.id, error = %e, "cannot read the host trust state");
+                true
+            }
+        }
+    }
+
+    /// 이 노드가 신뢰를 잃어 HA가 VM을 다른 노드에서 켜야 하는지. 이번 부팅의 확인만 남았으면 기다린다.
+    fn trust_moves(&self, vm: &Vm) -> bool {
+        let now = orbivisor_types::task::now_ms() as i64;
+        let lost = self.cluster.trust_lost(self.config.node, now);
+        self.ha_restarts(vm).is_some() && !vm.status.ft_decides() && lost.unwrap_or(false)
     }
 
     /// HA VM을 켜거나 멈춘 QEMU를 이어서 실행해도 되는지 본다: 리스가 살아 있고 watchdog가 켜져
@@ -1093,6 +1108,11 @@ impl Worker {
         mut status: VmStatus,
         reason: String,
     ) -> Result<VmStatus, StepError> {
+        // 신뢰를 기다리느라 이 노드에서도 다른 노드에서도 다시 켜지 못하면 끄지 않는다(계획 205).
+        if self.trust_held(vm) && !self.trust_moves(vm) {
+            status.last_error = Some(format!("{reason}; not restarted: {TRUST_NOT_STARTED}"));
+            return Ok(status);
+        }
         if !self.end_pair(vm).await? {
             self.wake(Instant::now());
             return Ok(vm.status.clone());
@@ -1408,20 +1428,22 @@ impl Worker {
                     self.wake(now + self.config.retry_interval);
                     return Ok(status);
                 }
-                if let Some(why) = self.trust_held(vm) {
-                    self.backoff = None;
-                    status.phase = VmPhase::Stopped;
-                    status.pid = None;
-                    status.last_error = Some(why);
-                    self.wake(now + self.config.retry_interval);
-                    return Ok(status);
-                }
                 // 옮겨 달라고 했다. 리더가 옮기거나(spec의 노드), 포기하거나(power stopped), 사용자가 끌
                 // 때까지 켜지 않는다. 저장소에 요청이 있으면 리더가 쓴 status를 덮지 않는다.
                 let node = self.config.node;
                 if vm.status.ha.as_ref().and_then(|ha| ha.relocate_from) == Some(node) {
                     self.relocate = None;
                     self.backoff = None;
+                    // 신뢰를 잃어 한 요청(크래시와 달리 phase가 Failed가 아니고, 리더가 옮기기 시작하지 않았다)은 신뢰를 되찾으면 거둔다. 거둔 것이 기록된 다음 단계에서 켜므로, 그
+                    // 사이 리더가 옮겼으면 켜지 않는다.
+                    if vm.status.phase == VmPhase::Stopped && vm.status.node == Some(node) {
+                        self.wake(now + self.config.retry_interval);
+                        if !self.trust_held(vm) {
+                            clear_ha(&mut status, |ha| ha.relocate_from = None);
+                            self.wake(now);
+                            return Ok(status);
+                        }
+                    }
                     return Ok(vm.status.clone());
                 }
                 if let Some(error) = self.relocate.clone() {
@@ -1433,6 +1455,20 @@ impl Worker {
                         relocate_from: Some(node),
                         ..status.ha.unwrap_or_default()
                     });
+                    return Ok(status);
+                }
+                if self.trust_held(vm) {
+                    self.backoff = None;
+                    status.phase = VmPhase::Stopped;
+                    status.pid = None;
+                    status.last_error = Some(TRUST_NOT_STARTED.into());
+                    if self.trust_moves(vm) {
+                        status.ha = Some(VmHaStatus {
+                            relocate_from: Some(node),
+                            ..status.ha.unwrap_or_default()
+                        });
+                    }
+                    self.wake(now + self.config.retry_interval);
                     return Ok(status);
                 }
                 // 다시 켠다: 지난 옮기기 요청과 HA 오류·GPU 기다림(계획 94-5)을 지운다(옮긴 기록은 남긴다).

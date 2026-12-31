@@ -20,6 +20,12 @@ const STALLED_FOR: Duration = Duration::from_secs(15);
 /// 보조의 덧씌움에 남은 자리가 이보다 적으면 다 차기 전에 짝을 푼다.
 const OVERLAY_LOW: u64 = 1 << 30;
 
+/// 신뢰를 잃은 쪽
+enum Side {
+    Mine,
+    Standby,
+}
+
 /// 한 회차를 지켜본 것
 #[derive(Debug)]
 pub(super) struct Kept {
@@ -109,7 +115,21 @@ impl FtManager {
             return Ok(());
         };
         match &ft.state {
-            FtState::Protected => self.look(vm.id, ft, link, now).await,
+            FtState::Protected => match self.distrusted(vm, ft)? {
+                // 보조가 메모리와 디스크를 계속 받지 않게 풀고, 신뢰된 노드를 다시 고른다.
+                Some(Side::Standby) => {
+                    let why = FtReason::failed("the node of the standby is not trusted");
+                    self.part(vm.id, ft.epoch, why).await
+                }
+                // 이중화한 VM은 라이브로 옮길 수 없으므로 상대에게 넘긴다.
+                Some(Side::Mine) => {
+                    tracing::warn!(vm = %vm.id, "this node is not trusted; handing the VM over to its standby");
+                    self.yield_to_partner(vm.id)
+                        .await
+                        .map_err(|e| e.to_string())
+                }
+                None => self.look(vm.id, ft, link, now).await,
+            },
             FtState::Paused { task: Some(task) } => {
                 let going = |t: &Task| t.id == *task && !t.status.state.is_finished();
                 if tasks.iter().any(going) {
@@ -137,6 +157,19 @@ impl FtManager {
             }
             FtState::Paused { task: None } => Ok(()),
         }
+    }
+
+    /// 신뢰된 노드에서만 돌 VM(계획 205)의 짝 가운데 신뢰를 잃은 쪽. 둘 다면 보조다.
+    fn distrusted(&self, vm: &Vm, ft: &FtStatus) -> Result<Option<Side>, String> {
+        let lost = |node: Uuid| -> Result<bool, orbivisor_cluster::ClusterError> {
+            let refused = self.cluster.trust_refusal(node, None, Some(&vm.spec))?;
+            Ok(refused.is_some() && self.cluster.trust_lost(node, now_ms() as i64)?)
+        };
+        let lost = |node: Uuid| lost(node).map_err(|e| e.to_string());
+        if ft.secondary.map(lost).transpose()? == Some(true) {
+            return Ok(Some(Side::Standby));
+        }
+        Ok(lost(ft.primary)?.then_some(Side::Mine))
     }
 
     /// 때가 됐으면 이중화를 시작하는 Task를 만든다. 둘 노드가 없으면 만들지 않고 까닭만 적으므로, 노드가 돌아오면 곧 시작한다.

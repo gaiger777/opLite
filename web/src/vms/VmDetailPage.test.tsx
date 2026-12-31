@@ -427,6 +427,11 @@ it("says why a VM that requires a trusted host is not on one", async () => {
   expect(summary("Trusted host")).toHaveTextContent("PCR changed: 4");
   expect(summary("Trusted host")).toHaveTextContent("Cannot move: no node can take it");
   unmount();
+  // 볼 수 없는 상위 폴더의 요구는 이름 없이 보인다.
+  trust = { state: "met", requirement: { from: "parent_folder" }, node: "node-a" };
+  const met = renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+  await waitFor(() => expect(summary("Trusted host")).toHaveTextContent("Set on a parent folder"));
+  met.unmount();
   // 요구가 없으면 줄이 없다.
   trust = { state: "not_required" };
   renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });

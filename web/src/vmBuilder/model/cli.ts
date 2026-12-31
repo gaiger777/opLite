@@ -273,6 +273,9 @@ function vmCreate(
   if (v.pinned) {
     a.push("--pinned");
   }
+  if (v.trustedHost) {
+    a.push("--trusted-host");
+  }
   // GPU 청구·노드 그룹·이동 정책(계획 94-7b 문법)
   a.push(...gpuCliArgs(s.gpu));
   // 암호화 VM(계획 103)

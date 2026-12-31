@@ -33,7 +33,7 @@ export function TrustRow({ vm }: { vm: Vm }) {
       <span className="mt-1 block text-xs break-keep text-muted-foreground">
         {requirement.from === "folder"
           ? t("vms.trustFromFolder", { name: requirement.name })
-          : t("vms.trustFromVm")}
+          : t(requirement.from === "vm" ? "vms.trustFromVm" : "vms.trustFromParent")}
       </span>
       {(state === "waiting" || state === "violated") && (
         <span className="mt-1 block text-xs break-keep">

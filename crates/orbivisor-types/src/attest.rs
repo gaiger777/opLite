@@ -159,6 +159,12 @@ pub fn parse_quote(bytes: &[u8]) -> Result<Quote, AttestError> {
     })
 }
 
+/// 노드의 답에 TPM이 서명한 재시작 횟수. 서명은 [`verify`]가 본다. TPM이 키마다 다른 값을 더해 내므로 같은 AK끼리만 견준다.
+pub fn reset_count(att: &NodeAttestation) -> Option<u32> {
+    let bytes = STANDARD.decode(att.quote.trim()).ok()?;
+    Some(parse_quote(&bytes).ok()?.reset_count)
+}
+
 /// sha256 PCR 선택 하나(`selection`)의 quote를 만든다 — 노드를 흉내 내는 시험(가짜 attestation)이 쓴다. `clockInfo`·
 /// `firmwareVersion`은 0, `qualifiedSigner`는 비어 있다.
 pub fn quote_bytes(extra_data: &[u8], selection: &[u8], pcr_digest: &[u8]) -> Vec<u8> {

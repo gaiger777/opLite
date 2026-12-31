@@ -229,7 +229,7 @@ async fn prune_bitmaps(ctx: &Ctx, vm: Uuid, chain: Option<&str>, keep: Uuid) {
 
 /// VM의 펌웨어 상태와 설정을 메모리에 읽는다(저장소 백업이 담는 것과 같다). 암호화 VM의 TPM 상태와 감싼 키는 담지 않는다.
 async fn read_firmware(ctx: &Ctx, vm: Uuid) -> Result<SessionFirmware, String> {
-    let vm = get_vm(ctx, vm)?;
+    let vm = super::backup::saved_vm(ctx, vm)?;
     let Firmware { vars, tpm } = super::backup_store::read_firmware(ctx, &vm).await?;
     let tpm_encrypted = tpm.is_some() && vm.spec.encryption.is_some();
     let tpm = tpm.map(Zeroizing::new).filter(|_| !tpm_encrypted);

@@ -336,12 +336,13 @@ pub(crate) trait Adapter: Sync {
     fn update_route(&self) -> (&'static str, &'static str);
     fn delete_route(&self) -> (&'static str, &'static str);
 
-    /// 경로표가 `Handler`라 처리기가 보는 바꾸기 권한(폴더 할당량·유동 IP)
+    /// 경로표가 `Handler`라 처리기가 보는 바꾸기 권한(폴더 할당량·유동 IP). `fields`는 바뀐 최상위 칸
     fn may_update_extra(
         &self,
         _state: &AppState,
         _principal: &Principal,
         _live: &Live,
+        _fields: &[String],
     ) -> Result<(), ApiError> {
         Ok(())
     }

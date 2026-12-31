@@ -996,6 +996,18 @@ impl Cluster {
         })
     }
 
+    /// 노드가 신뢰를 잃었는지: 호스트 신뢰가 켜져 있고 판정이 위반이다(기다리면 곧 풀릴 것 — 이번 부팅의 확인, 유예 중인 노드 — 은 아니다).
+    /// 노드의 작업자가 HA VM을 다른 노드로 옮겨 달라고 할 때 본다(계획 205 §4).
+    pub fn trust_lost(&self, node: uuid::Uuid, now_ms: i64) -> Result<bool, ClusterError> {
+        use orbivisor_types::host_trust::{HostTrustMode, NodeTrustSpec};
+        let settings = self.get_by_name::<orbivisor_types::settings::SettingsSpec>(
+            orbivisor_types::settings::SETTINGS_NAME,
+        )?;
+        let on = settings.is_some_and(|s| s.spec.host_trust().mode != HostTrustMode::Off);
+        let trust = self.get::<NodeTrustSpec>(node)?;
+        Ok(on && trust.is_some_and(|t| t.status.violates(now_ms)))
+    }
+
     // ---- 계량 곁 장부(계획 87-2) ----
 
     fn ledger(&self) -> Result<&Arc<crate::metering::Ledger>, ClusterError> {

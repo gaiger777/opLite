@@ -962,6 +962,9 @@ pub(super) async fn revert(ctx: &Ctx, task: &Task, id: Uuid) -> Result<(), Strin
     // TPM 상태 사본이 다른 노드에 있으면 끄기 전에 그만둔다.
     let tpm = snapshot_tpm(ctx, &snapshot).await?;
 
+    if snapshot.spec.memory {
+        super::starts_again(ctx, vm_id)?;
+    }
     let vm = get_vm(ctx, vm_id)?;
     if vm.spec.power != PowerState::Stopped || !is_down(&vm) {
         set_power(ctx, vm_id, PowerState::Stopped).await?;

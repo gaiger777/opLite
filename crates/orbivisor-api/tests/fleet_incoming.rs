@@ -14,7 +14,7 @@ use orbivisor_api::{ClusterJanitor, ClusterJanitorConfig};
 use orbivisor_driver::{Hypervisor as _, RuntimeStatus};
 use orbivisor_types::cpu::NodeCpu;
 use orbivisor_types::fleet_move::{FleetMove, FleetMoveState};
-use orbivisor_types::node::{FLEET_MIGRATE, NodeSpec};
+use orbivisor_types::node::{FLEET_MIGRATE, NodeSpec, TRUST_PLACEMENT};
 use orbivisor_types::storage::VolumeSpec;
 use orbivisor_types::vm::{VmPhase, VmSpec};
 use reqwest::StatusCode;
@@ -435,6 +435,20 @@ async fn reservation_checks_refuse_with_codes() {
         &admin.post("/fleet/incoming?dry_run=true", body).await,
         StatusCode::CONFLICT,
         "migration_incompatible",
+    );
+    // 신뢰된 노드를 요구하는 VM(계획 205)은 호스트 신뢰가 꺼진 클러스터가 받지 않는다.
+    let mut n = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    n.status.features.push(TRUST_PLACEMENT.into());
+    (env.cluster)
+        .update_status::<NodeSpec>(env.node, &n.status)
+        .await
+        .unwrap();
+    let mut body = fresh("a");
+    body["vm"]["spec"]["placement"] = json!({ "trusted_host": true });
+    code(
+        &admin.post("/fleet/incoming?dry_run=true", body).await,
+        StatusCode::CONFLICT,
+        "host_trust_off",
     );
     let operator = env.user("op", "operator").await;
     let got = operator

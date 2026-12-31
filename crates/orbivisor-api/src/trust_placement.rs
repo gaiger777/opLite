@@ -6,13 +6,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use orbivisor_cluster::Cluster;
+use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::folder::FolderSpec;
 use orbivisor_types::host_trust::{
     HostTrustMode, NodeTrustSpec, NodeTrustStatus, TrustFolders, TrustRequirement,
 };
 use orbivisor_types::node::{Node, NodeSpec, TRUST_PLACEMENT, all_have};
+use orbivisor_types::task::{TaskSpec, TaskState};
 use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -23,18 +24,42 @@ use crate::error::{ApiError, Json};
 use crate::host_trust::{now_ms, runs_on};
 use crate::resources::lookup;
 use crate::state::AppState;
-use crate::vms::{RuleCheck, pick_migration_target, start_migration};
+use crate::vms::{RuleCheck, migration_refusal, pick_migration_target, start_migration};
 
-/// 옮기기를 시작했거나 옮길 곳을 찾지 못한 VM을 다시 보지 않는 시간
+/// 옮길 곳을 찾지 못한 VM을 다시 보지 않는 시간
 const HOLD_MS: i64 = 60_000;
+/// 옮기기가 실패한 VM을 다시 옮기지 않는 시간. 그동안 다음 VM을 옮긴다.
+const FAILED_HOLD_MS: i64 = 10 * 60_000;
 
-/// 리더 메모리: 앞서 본 VM → (본 때, 옮기기를 시작했는지)
-pub(crate) type Holds = BTreeMap<Uuid, (i64, bool)>;
+/// 리더 메모리: 앞서 본 VM
+pub(crate) type Holds = BTreeMap<Uuid, Hold>;
+
+/// 앞서 본 VM을 다시 볼 때
+pub(crate) enum Hold {
+    /// 이 Task가 옮기는 중
+    Moving(Uuid),
+    /// 이때(유닉스 ms)까지 쉰다.
+    Until(i64),
+}
+
+/// 끝난 옮기기를 거두고, 다 쉰 VM을 뺀다.
+fn refresh(c: &Cluster, holds: &mut Holds, now: i64) {
+    for hold in holds.values_mut() {
+        let Hold::Moving(task) = hold else { continue };
+        *hold = match c.get::<TaskSpec>(*task) {
+            Ok(Some(t)) if t.status.state == TaskState::Failed => Hold::Until(now + FAILED_HOLD_MS),
+            Ok(Some(t)) if !t.status.state.is_finished() => continue,
+            Err(_) => continue,
+            Ok(_) => Hold::Until(now),
+        };
+    }
+    holds.retain(|_, hold| !matches!(hold, Hold::Until(at) if *at <= now));
+}
 
 /// 위반인 VM을 노드마다 한 번에 하나씩 이름 순으로 신뢰된 노드에 라이브 마이그레이션한다. 옮길 수 없는 VM은 건너뛰고 다음 VM을 본다.
 pub(crate) async fn move_off(state: &AppState, holds: &mut Holds, now: i64) {
-    holds.retain(|_, (at, _)| now - *at < HOLD_MS);
     let c = &state.cluster;
+    refresh(c, holds, now);
     let (Ok((_, trusts)), Ok((_, nodes)), Ok((_, vms))) = (
         c.list::<NodeTrustSpec>(),
         c.list::<NodeSpec>(),
@@ -51,7 +76,7 @@ pub(crate) async fn move_off(state: &AppState, holds: &mut Holds, now: i64) {
             .filter(|v| t.status.violating.contains(&v.id) && runs_on(v, t.id))
             .collect();
         let moving = |v: &&Vm| {
-            v.status.migration.is_some() || holds.get(&v.id).is_some_and(|(_, started)| *started)
+            v.status.migration.is_some() || matches!(holds.get(&v.id), Some(Hold::Moving(_)))
         };
         if here.iter().any(moving) {
             continue;
@@ -59,23 +84,23 @@ pub(crate) async fn move_off(state: &AppState, holds: &mut Holds, now: i64) {
         here.retain(|v| !holds.contains_key(&v.id));
         here.sort_by(|a, b| a.name.cmp(&b.name));
         for vm in here {
-            let started = move_one(state, vm, t.id, &t.name, &t.status).await;
-            holds.insert(vm.id, (now, started));
-            if started {
+            if let Some(task) = move_one(state, vm, t.id, &t.name, &t.status).await {
+                holds.insert(vm.id, Hold::Moving(task));
                 break;
             }
+            holds.insert(vm.id, Hold::Until(now + HOLD_MS));
         }
     }
 }
 
-/// 옮기기를 시작했으면 참
+/// 옮기기를 시작했으면 그 Task
 async fn move_one(
     state: &AppState,
     vm: &Vm,
     source: Uuid,
     node: &str,
     status: &NodeTrustStatus,
-) -> bool {
+) -> Option<Uuid> {
     let moved = async {
         let to = pick_migration_target(state, vm, true).await?;
         let rules = RuleCheck::Enforce;
@@ -91,13 +116,30 @@ async fn move_one(
             };
             let detail = format!("{node} ({why}) -> {} task={}", to.name, task.id);
             (state.audit).record(crate::audit::system_entry("vm.trust_move", target, detail));
-            true
+            Some(task.id)
         }
         Err(e) => {
             tracing::info!(vm = %vm.name, node, error = %e.message, "cannot move the VM off the untrusted node");
-            false
+            None
         }
     }
+}
+
+/// 도는 VM을 끄면 지금 노드가 다시 켜지 않을 까닭(계획 205). 노드가 켤 때 보는 것과 같다: 스스로 껐다 켜는 일(재부팅, 메모리 스냅샷
+/// 되돌리기, 네트워크 옮기기)은 끄기 전에 본다. 노드의 판정은 담지 않는다(노드를 볼 수 없는 사람도 본다).
+pub(crate) fn restart_refusal(cluster: &Cluster, vm: &Vm) -> Result<Option<String>, ClusterError> {
+    let Some(node) = vm.status.node.or(vm.spec.node) else {
+        return Ok(None);
+    };
+    let boot = (cluster.get::<NodeSpec>(node)?).and_then(|n| n.status.boot_id);
+    let refusal = cluster.trust_refusal(node, boot.as_deref(), Some(&vm.spec))?;
+    Ok(refusal.map(|_| {
+        format!(
+            "VM {:?} would not start again: its node is not trusted. Migrate it to a trusted node first, \
+             or stop it and start it again to have one chosen",
+            vm.name
+        )
+    }))
 }
 
 /// 신뢰를 요구하는 VM의 상태
@@ -202,10 +244,18 @@ pub async fn get_vm_trust(
     // 노드 이름과 판정의 까닭(바뀐 PCR 등)은 노드를 볼 수 있는 사람에게만 보인다.
     let sees = crate::cpu::sees_node_names(&state, &principal);
     let vm = lookup::<VmSpec>(c, &key)?;
-    let folders = TrustFolders::new(&c.list::<FolderSpec>()?.1);
+    let folders = c.list::<FolderSpec>()?.1;
+    let mut requirement = TrustFolders::new(&folders).requirement(&vm.spec);
+    // 볼 수 없는 상위 폴더의 이름은 보이지 않는다.
+    if let Some(TrustRequirement::Folder { id, .. }) = requirement {
+        let folder = folders.into_iter().filter(|f| f.id == id);
+        if state.authz.filter(&principal, folder)?.is_empty() {
+            requirement = Some(TrustRequirement::ParentFolder);
+        }
+    }
     let mut view = VmTrustView {
         state: VmTrustState::NotRequired,
-        requirement: folders.requirement(&vm.spec),
+        requirement,
         node: None,
         reason: None,
         blocked: None,
@@ -236,14 +286,13 @@ pub async fn get_vm_trust(
         let now = now_ms();
         if running {
             let broken = trust.is_none_or(|t| mode == HostTrustMode::Off || t.status.violates(now));
-            view.state = if broken {
-                VmTrustState::Violated
+            if broken {
+                view.state = VmTrustState::Violated;
+                if sees {
+                    view.blocked = migration_refusal(&state, &vm).await;
+                }
             } else {
-                VmTrustState::Met
-            };
-            if broken && sees {
-                let to = pick_migration_target(&state, &vm, true).await;
-                view.blocked = to.err().map(|e| e.message);
+                (view.state, view.reason) = (VmTrustState::Met, None);
             }
         }
     }

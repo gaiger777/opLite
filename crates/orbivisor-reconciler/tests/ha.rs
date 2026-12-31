@@ -1561,6 +1561,57 @@ async fn ha_vm_crashing_past_max_restart_asks_to_be_relocated() {
     assert_eq!(env.get(vm.id).revision, got.revision);
 }
 
+/// 계획 205: 신뢰를 잃은 노드에서 크래시한 HA VM은 그 노드에서 다시 켜지 않고 옮겨 달라고 한다. 리더가 옮기기 전에 신뢰를 되찾으면
+/// 요청을 거두고 켠다. 이번 부팅의 확인만 남았으면 옮기지 않고 기다린다.
+#[tokio::test]
+async fn an_ha_vm_leaves_a_node_that_lost_trust() {
+    use orbivisor_types::host_trust::{NodeTrust, NodeTrustSpec, TrustVerdict};
+    use orbivisor_types::settings::{SETTINGS_NAME, Settings, SettingsSpec};
+    let (env, _ha) = start_with(true, Duration::from_secs(60), |_| {}).await;
+    let settings = serde_json::json!({ "host_trust": { "mode": "audit" } });
+    let settings: SettingsSpec = serde_json::from_value(settings).unwrap();
+    let settings: Settings = Resource::new(SETTINGS_NAME, settings);
+    env.cluster.create(&settings).await.unwrap();
+    let mut t: NodeTrust = Resource::new("n1", NodeTrustSpec::default());
+    t.id = env.node;
+    t.status.verdict = TrustVerdict::Trusted;
+    t.status.boot_id = Some("boot-0".into());
+    env.cluster.create(&t).await.unwrap();
+    let trust = async |verdict: TrustVerdict| {
+        let mut status = t.status.clone();
+        (status.verdict, status.boot_id) = (verdict, Some("boot-1".into()));
+        let write = env.cluster.update_status::<NodeTrustSpec>(t.id, &status);
+        write.await.unwrap();
+    };
+
+    let mut vm = ha_vm("web", env.node);
+    vm.spec.placement =
+        Some(serde_json::from_value(serde_json::json!({ "trusted_host": true })).unwrap());
+    env.create(&vm).await;
+    let waits =
+        |v: &Vm| v.status.last_error.as_deref() == Some(orbivisor_reconciler::TRUST_NOT_STARTED);
+    let got = env
+        .wait(vm.id, "this boot is not verified yet", waits)
+        .await;
+    assert_eq!(got.status.ha, None);
+    trust(TrustVerdict::Trusted).await;
+    env.wait(vm.id, "running", running).await;
+
+    trust(TrustVerdict::Untrusted).await;
+    env.hv.crash(vm.id);
+    let got = wait_relocate(&env, vm.id).await;
+    assert_eq!(got.spec.power, PowerState::Running);
+    assert_eq!(got.status.phase, VmPhase::Stopped);
+    assert!(waits(&got));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(launches_of(&env, vm.id), 1);
+
+    trust(TrustVerdict::Trusted).await;
+    let got = env.wait(vm.id, "running again", running).await;
+    assert_eq!(got.status.ha, None);
+    assert_eq!(launches_of(&env, vm.id), 2);
+}
+
 /// `max_restart` 0이면 첫 크래시에 옮겨 달라고 한다.
 #[tokio::test]
 async fn max_restart_zero_asks_to_be_relocated_on_the_first_crash() {

@@ -283,7 +283,8 @@
       "agentFreeze": "guest agent freeze",
       "agentShutdown": "guest agent shutdown",
       "agentInstall": "guest agent install",
-      "agentKind": "agent kind"
+      "agentKind": "agent kind",
+      "trustedHost": "trusted host"
     },
     "check": {
       "tab": {

@@ -48,8 +48,8 @@ use super::backup::{
 use super::clone::{create_vm, made, volume_name};
 use super::firmware::{current_tpm, place_private_bytes};
 use super::snapshot::{
-    check_local, check_settled, fetch_vars, get_vm, is_down, now_secs, ready_disks, remove_tags,
-    resume_vm, take_tags,
+    check_local, check_settled, fetch_vars, is_down, now_secs, ready_disks, remove_tags, resume_vm,
+    take_tags,
 };
 use super::{Ctx, mark_ready};
 use crate::stores;
@@ -770,7 +770,7 @@ pub(super) async fn backup(
 ) -> Result<Option<String>, String> {
     let id = backup.id;
     let name = backup.spec.store.clone().unwrap_or_default();
-    let vm = get_vm(ctx, task.spec.target)?;
+    let vm = super::backup::saved_vm(ctx, task.spec.target)?;
     check_settled(&vm)?;
     let running = vm.status.phase == VmPhase::Running;
     let stopped = vm.spec.power == PowerState::Stopped && is_down(&vm);

@@ -1720,6 +1720,10 @@ async fn relocate_vm(
             // HA 검사(`restart_elsewhere`)로 끈 VM은 노드가 남긴 이유를 그대로 보인다.
             last_error: Some(match vm.status.last_error.as_deref() {
                 Some(error) if error.starts_with("HA check ") => format!("relocating: {error}"),
+                // 크래시로 옮기는 VM은 Failed다.
+                _ if vm.status.phase == VmPhase::Stopped => {
+                    format!("relocating: node {} is not trusted", from.name)
+                }
                 _ => format!("relocating: the VM failed too often on node {}", from.name),
             }),
             ha: Some(VmHaStatus {
@@ -2092,7 +2096,8 @@ impl Failback {
                         < Duration::from_secs(ha.recover_after_secs)
                 })
             });
-            if fresh {
+            // 신뢰되지 않은 노드(계획 205)로는 되돌리지 않는다. 신뢰를 되찾으면 처음부터 센다.
+            if fresh && !inv.untrusted.contains_key(&n.id) {
                 self.alive_since.entry(n.id).or_insert(now);
             } else {
                 self.alive_since.remove(&n.id);

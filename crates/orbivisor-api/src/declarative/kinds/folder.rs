@@ -106,19 +106,23 @@ impl Adapter for FolderAdapter {
         ("DELETE", "/folders/{id}")
     }
 
-    /// 할당량은 부모(없으면 루트)의 `inventory.quota`(처리기와 같다)
+    /// 할당량은 부모(없으면 루트)의 `inventory.quota`, 신뢰된 노드 요구는 `inventory.folder`(처리기와 같다)
     fn may_update_extra(
         &self,
         state: &AppState,
         principal: &Principal,
         live: &Live,
+        fields: &[String],
     ) -> Result<(), ApiError> {
-        require_at(
-            state,
-            principal,
-            Privilege::InventoryQuota,
-            parent_target(live.folder()),
-        )
+        let at = parent_target(live.folder());
+        let trust = fields.iter().any(|f| f == "trusted_hosts");
+        if trust {
+            require_at(state, principal, Privilege::InventoryFolder, at)?;
+        }
+        if !trust || fields.iter().any(|f| f == "quota") {
+            require_at(state, principal, Privilege::InventoryQuota, at)?;
+        }
+        Ok(())
     }
 
     fn create<'a>(

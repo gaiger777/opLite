@@ -112,7 +112,7 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, target: Uuid) -> Result<(), Stri
     let Err(e) = result else {
         return Ok(());
     };
-    // 4. 원래 노드에서 다시 켠다(그 노드의 reconciler가 켠다).
+    // 4. 원래 노드에서 다시 켠다(그 노드의 reconciler가 켠다). 신뢰를 잃은 노드면 거기서 신뢰된 노드를 기다린다(계획 205).
     tracing::warn!(vm = %vm.name, node = %to, error = %e, "cold move: cannot start the VM on the target node; starting it again on its node");
     place(ctx, id, source, PowerState::Running).await?;
     Err(format!(

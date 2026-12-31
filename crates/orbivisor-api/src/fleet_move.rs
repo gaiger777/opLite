@@ -308,6 +308,10 @@ pub(crate) fn base_incoming_request(
         .filter_map(|g| groups.iter().find(|x| &x.name == g))
         .map(|g| (g.name.clone(), rules_hash(&g.spec)))
         .collect();
+    // 폴더의 신뢰된 노드 요구(계획 205)는 VM이 가지고 간다: 대상 클러스터는 이 클러스터의 폴더를 모른다.
+    let mut spec = gpu_mapped(&vm.spec, &req.gpu_pools);
+    let folders = cluster.list::<orbivisor_types::folder::FolderSpec>()?.1;
+    orbivisor_types::host_trust::TrustFolders::new(&folders).keep(&vm.spec, &mut spec);
     Ok(FleetIncomingRequest {
         protocol: fm::INCOMING_PROTOCOL,
         from: FleetOrigin {
@@ -321,7 +325,7 @@ pub(crate) fn base_incoming_request(
         vm: FleetIncomingVm {
             id: vm.id,
             name: req.name.clone().unwrap_or_else(|| vm.name.clone()),
-            spec: gpu_mapped(&vm.spec, &req.gpu_pools),
+            spec,
             labels: vm.labels.clone(),
         },
         node: req.node.clone(),

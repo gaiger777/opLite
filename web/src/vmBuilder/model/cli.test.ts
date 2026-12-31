@@ -242,7 +242,7 @@ const CASES: [string, () => BuilderState][] = [
           ["node:n1", "placement"],
           ["cpu:x86-64-v3", "compute"],
         ],
-        { pinned: true, cpuFlags: ["-avx512f", "+aes"] },
+        { pinned: true, trustedHost: true, cpuFlags: ["-avx512f", "+aes"] },
       ),
   ],
   [
@@ -363,6 +363,7 @@ it("writes the commands each case needs", () => {
       "--node",
       "node-a",
       "--pinned",
+      "--trusted-host",
       "--cpu-model",
       "x86-64-v3",
       "--cpu-flags=-avx512f,+aes",

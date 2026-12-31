@@ -406,6 +406,11 @@ async fn clone(
     if overrides.is_none_or(|ov| ov.folder.is_none()) {
         spec.folder = None;
     }
+    // 원본의 요구가 폴더에서 왔고 새 폴더는 요구하지 않으면 새 VM이 제 것으로 가진다(계획 205).
+    let folders = super::trust_folders(ctx)?;
+    if folders.requirement(&spec).is_none() {
+        folders.keep(&vm.spec, &mut spec);
+    }
     let mut new: Vm = Resource::new(name, spec);
     if let Some(ov) = overrides {
         new.labels.clone_from(&ov.labels);

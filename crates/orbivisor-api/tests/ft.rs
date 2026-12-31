@@ -2256,6 +2256,50 @@ async fn a_filling_overlay_ends_the_pair() {
     assert_eq!(two.rig.ft(1).state, solo(1, FtReason::NoRoom));
 }
 
+/// 계획 205: 신뢰된 노드에서만 돌 VM의 보조 노드가 신뢰를 잃으면 짝을 풀고, 주의 노드가 잃으면 보조에게 넘긴다. 요구가 없는 VM은 그대로다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_untrusted_node_leaves_the_pair() {
+    use orbivisor_types::host_trust::{NodeTrust, NodeTrustSpec, TrustVerdict};
+    use orbivisor_types::settings::{SETTINGS_NAME, Settings, SettingsSpec};
+    for lost in [1, 2] {
+        let k = Keeping::start().await;
+        let (two, rig) = (&k.two, &k.two.rig);
+        let _beating = two.beating();
+        two.protect(std::future::pending()).await.unwrap();
+        let settings = json!({ "host_trust": { "mode": "audit" } });
+        let settings: SettingsSpec = serde_json::from_value(settings).unwrap();
+        let settings: Settings = Resource::new(SETTINGS_NAME, settings);
+        rig.nodes[0].create(&settings).await.unwrap();
+        for n in 1..=2 {
+            let mut t: NodeTrust = Resource::new(format!("node-{n}"), NodeTrustSpec::default());
+            t.id = id(n).0;
+            t.status.verdict = match n == lost {
+                true => TrustVerdict::Untrusted,
+                false => TrustVerdict::Trusted,
+            };
+            rig.nodes[0].create(&t).await.unwrap();
+        }
+        k.keep(1, 0).await;
+        assert_eq!(rig.ft(1).state, FtState::Protected);
+
+        let mut spec = rig.vm(1).spec;
+        spec.placement = Some(serde_json::from_value(json!({ "trusted_host": true })).unwrap());
+        let write = rig.nodes[0].update_spec(rig.vm, None, Default::default(), &spec);
+        rig.all_at(write.await.unwrap()).await;
+        k.keep(1, 5).await;
+        let ft = rig.ft(1);
+        if lost == 2 {
+            assert_eq!(k.why(), "the node of the standby is not trusted");
+            assert_eq!(ft.primary, id(1).0);
+            assert!(two.on_a.side(rig.vm).speaks());
+        } else {
+            assert_eq!(ft.primary, id(2).0);
+            assert_eq!(rig.vm(1).spec.node, Some(id(2).0));
+            assert!(two.on_b.side(rig.vm).speaks());
+        }
+    }
+}
+
 /// 백업 Task는 이중화를 풀고 손님이 혼자 돌 때까지 기다린다. 도는 동안 풀려 있고, 끝나거나 없어지면 관리자가 되돌린다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_backup_pauses_and_resumes() {

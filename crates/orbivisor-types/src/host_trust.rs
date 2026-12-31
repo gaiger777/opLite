@@ -455,6 +455,10 @@ pub struct NodeTrustStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub boot_id: Option<String>,
+    /// 그 quote에 TPM이 서명한 TPM 재시작 횟수. 부팅의 id는 노드가 스스로 말하므로, id가 그대로인데 이 값이 바뀌면 믿지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub reset_count: Option<u32>,
     /// 판정이 `trusted`가 아니게 된 때(유닉스 ms). `trusted`면 없다.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
@@ -502,6 +506,8 @@ pub enum TrustRequirement {
     Vm,
     /// 폴더의 `trusted_hosts`(하위의 모든 VM). VM에서 끌 수 없다.
     Folder { id: Uuid, name: String },
+    /// 보는 사람이 볼 수 없는 상위 폴더(API의 답에만 쓴다)
+    ParentFolder,
 }
 
 impl std::fmt::Display for TrustRequirement {
@@ -509,6 +515,7 @@ impl std::fmt::Display for TrustRequirement {
         match self {
             Self::Vm => f.write_str("the VM requires a trusted host"),
             Self::Folder { name, .. } => write!(f, "the folder {name:?} requires trusted hosts"),
+            Self::ParentFolder => f.write_str("a parent folder requires trusted hosts"),
         }
     }
 }
@@ -533,7 +540,13 @@ impl TrustFolders {
 
     /// VM이 신뢰된 노드를 요구하면 어디에서 온 요구인지. 폴더가 먼저다(VM에서 끌 수 없는 것을 보인다).
     pub fn requirement(&self, vm: &crate::vm::VmSpec) -> Option<TrustRequirement> {
-        let mut at = vm.folder;
+        let own = vm.placement.as_ref().is_some_and(|p| p.trusted_host);
+        self.folder(vm.folder)
+            .or_else(|| own.then_some(TrustRequirement::Vm))
+    }
+
+    /// 폴더 `at`이나 그 상위 폴더가 신뢰된 노드를 요구하면 가장 가까운 것
+    pub fn folder(&self, mut at: Option<Uuid>) -> Option<TrustRequirement> {
         for _ in 0..=crate::folder::MAX_FOLDER_DEPTH {
             let Some((id, (parent, name))) = at.and_then(|id| Some((id, self.0.get(&id)?))) else {
                 break;
@@ -544,8 +557,14 @@ impl TrustFolders {
             }
             at = *parent;
         }
-        let own = vm.placement.as_ref().is_some_and(|p| p.trusted_host);
-        own.then_some(TrustRequirement::Vm)
+        None
+    }
+
+    /// `vm`이 신뢰된 노드를 요구하면 그 사본(백업, 복제한 VM)에 요구를 적는다. 사본은 폴더 밖에 놓일 수 있어, 폴더의 요구를 잃지 않게 한다.
+    pub fn keep(&self, vm: &crate::vm::VmSpec, copy: &mut crate::vm::VmSpec) {
+        if self.requirement(vm).is_some() {
+            copy.placement.get_or_insert_default().trusted_host = true;
+        }
     }
 }
 
@@ -704,6 +723,14 @@ mod tests {
             Some(TrustRequirement::Vm)
         );
         assert_eq!(folders.requirement(&vm(None, false)), None);
+        assert_eq!(folders.folder(Some(id(2))), from(1));
+        assert_eq!(folders.folder(Some(id(3))), None);
+        // 사본은 폴더의 요구를 제 것으로 가진다.
+        for (at, kept) in [(Some(2), true), (Some(3), false)] {
+            let mut copy = vm(None, false);
+            folders.keep(&vm(at, false), &mut copy);
+            assert_eq!(folders.requirement(&copy).is_some(), kept, "{at:?}");
+        }
         let none = TrustFolders::default();
         assert_eq!(
             none.requirement(&vm(Some(9), true)),

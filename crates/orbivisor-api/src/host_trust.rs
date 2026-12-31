@@ -33,7 +33,7 @@ use orbivisor_types::node::{
 };
 use orbivisor_types::resource::Resource;
 use orbivisor_types::tpm_identity::{self, CheckedIdentity, check_identity};
-use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
+use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
 use orbivisor_types::{ima, rpm_header};
 use ring::digest::{SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -215,6 +215,7 @@ impl HostTrustTicker {
                 .as_ref()
                 .is_none_or(|c| now - c.issued_at >= self.timing.challenge_every_ms)
                 || rebooted(&next, node)
+                || reselected(&next, node, &policy.pcrs)
             {
                 let Some(challenge) = new_challenge(now) else {
                     return wrote;
@@ -300,7 +301,7 @@ impl HostTrustTicker {
     }
 }
 
-/// 신뢰된 노드를 요구하는데 이 노드에서 도는 VM(id 순). 노드가 위반이 아니면 비었다.
+/// 신뢰된 노드를 요구하는데 이 노드에서 돌거나 이 노드가 켜지 않아 기다리는 VM(id 순). 노드가 위반이 아니면 비었다.
 fn violating(
     status: &NodeTrustStatus,
     node: &Node,
@@ -313,7 +314,8 @@ fn violating(
     }
     let mut ids: Vec<Uuid> = vms
         .iter()
-        .filter(|v| runs_on(v, node.id) && folders.requirement(&v.spec).is_some())
+        .filter(|v| runs_on(v, node.id) || waits_on(v, node.id))
+        .filter(|v| folders.requirement(&v.spec).is_some())
         .map(|v| v.id)
         .collect();
     ids.sort();
@@ -323,6 +325,13 @@ fn violating(
 /// VM의 QEMU가 그 노드에서 도는지
 pub(crate) fn runs_on(vm: &Vm, node: Uuid) -> bool {
     vm.status.node == Some(node) && matches!(vm.status.phase, VmPhase::Running | VmPhase::Migrating)
+}
+
+/// 켜야 하는 VM이 그 노드에 꺼져 있는지. 노드가 신뢰를 잃었으면 켜지 않고 기다린다.
+pub(crate) fn waits_on(vm: &Vm, node: Uuid) -> bool {
+    vm.spec.node == Some(node)
+        && vm.spec.power == PowerState::Running
+        && vm.status.phase == VmPhase::Stopped
 }
 
 /// 노드가 기능 `host-trust`를 알린다.
@@ -467,6 +476,23 @@ pub(crate) fn evaluate(
         match &node.status.attestation {
             Some(att) if att.nonce.eq_ignore_ascii_case(&challenge.nonce) => {
                 let mut out = attest::verify(approved, challenge, att, pcrs);
+                // 부팅의 id는 노드가 말하지만 TPM 재시작 횟수는 TPM이 서명한다. 다시 부팅하고도 앞 부팅인 척하면 여기서 드러난다. 그 뒤
+                // 관리자가 다시 승인했으면 새로 센다.
+                let approved_again = approved.is_some_and(|a| {
+                    prev.checked_at
+                        .is_some_and(|checked| a.approved_at > checked)
+                });
+                if out.verdict == TrustVerdict::Trusted
+                    && !approved_again
+                    && prev.boot_id.is_some()
+                    && prev.boot_id == att.boot_id
+                    && prev.reset_count.is_some()
+                    && prev.reset_count != attest::reset_count(att)
+                {
+                    out.verdict = TrustVerdict::Untrusted;
+                    out.reason =
+                        Some("the TPM was reset but the node still reports the same boot".into());
+                }
                 let overdue = prev
                     .unproven_since
                     .is_some_and(|since| now - since >= timing.proof_grace_ms);
@@ -563,6 +589,16 @@ fn rebooted(status: &NodeTrustStatus, node: &Node) -> bool {
         && att.nonce.eq_ignore_ascii_case(&c.nonce)
 }
 
+/// 지금 challenge의 답이 설정의 PCR 선택을 바꾸기 전의 것인지. 그러면 새로 낸다: 답을 기다리는 동안 앞 판정을 두므로, 선택을 바꿨다고
+/// 모든 노드가 신뢰를 잃고 VM이 옮겨지지 않는다(계획 205).
+fn reselected(status: &NodeTrustStatus, node: &Node, pcrs: &[u8]) -> bool {
+    let (Some(c), Some(att)) = (&status.challenge, &node.status.attestation) else {
+        return false;
+    };
+    let want: BTreeSet<u8> = pcrs.iter().copied().collect();
+    att.nonce.eq_ignore_ascii_case(&c.nonce) && !att.pcrs.keys().eq(want.iter())
+}
+
 /// 새 판정에 딸린 것(계획 205): 확인한 부팅과 신뢰를 잃은 때
 fn settle(next: &mut NodeTrustStatus, node: &Node, now: i64) {
     if next.verdict != TrustVerdict::Trusted {
@@ -574,6 +610,7 @@ fn settle(next: &mut NodeTrustStatus, node: &Node, now: i64) {
         && att.nonce.eq_ignore_ascii_case(&c.nonce)
     {
         next.boot_id = att.boot_id.clone();
+        next.reset_count = attest::reset_count(att);
     }
 }
 

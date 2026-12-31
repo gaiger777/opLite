@@ -3482,7 +3482,6 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-recovery-proof-failed",
             "default-recovery-proof-overdue",
             "default-remediation-waiting",
-            "default-vm-trust-violated",
             "default-remote-token-expiring",
             "default-router-bgp-down",
             "default-s3-down",
@@ -3494,6 +3493,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-token-reuse-detected",
             "default-usb-disconnected",
             "default-vm-memory-refault",
+            "default-vm-trust-violated",
             "default-wire-encryption-failed",
         ]
     );
@@ -3585,7 +3585,6 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-recovery-proof-failed",
             "default-recovery-proof-overdue",
             "default-remediation-waiting",
-            "default-vm-trust-violated",
             "default-remote-token-expiring",
             "default-router-bgp-down",
             "default-s3-down",
@@ -3597,6 +3596,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-token-reuse-detected",
             "default-usb-disconnected",
             "default-vm-memory-refault",
+            "default-vm-trust-violated",
             "default-wire-encryption-failed",
         ]
     );
@@ -4224,7 +4224,6 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-recovery-proof-failed",
             "default-recovery-proof-overdue",
             "default-remediation-waiting",
-            "default-vm-trust-violated",
             "default-remote-token-expiring",
             "default-router-bgp-down",
             "default-s3-down",
@@ -4237,6 +4236,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-token-reuse-detected",
             "default-usb-disconnected",
             "default-vm-memory-refault",
+            "default-vm-trust-violated",
             "default-wire-encryption-failed",
         ]
     );

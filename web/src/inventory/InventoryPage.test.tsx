@@ -296,6 +296,20 @@ it("says when a move leaves a workspace that requires trusted hosts", async () =
   );
 });
 
+it("says when moving a folder leaves a workspace that requires trusted hosts", async () => {
+  const world = teamWorld();
+  world.folders[0] = folder("team-a", "workspace", undefined, { trusted_hosts: true });
+  useFakeInventory(world);
+  const user = userEvent.setup();
+  open(`/inventory?folder=${PROD}`);
+  await user.click(await screen.findByRole("button", { name: "More actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: /Move/ }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByRole("note")).toHaveTextContent(
+    "The folder leaves a parent that requires trusted hosts",
+  );
+});
+
 it("asks with a preview before moving rows dropped on a tree folder", async () => {
   const world = teamWorld();
   world.loses = {

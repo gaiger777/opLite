@@ -1060,11 +1060,36 @@ pub(crate) async fn start_restore(
     if remapped.container.is_some() {
         crate::containers::check_root_pool(&target)?;
     }
+    // 라이브 복원은 새 VM을 고른 노드에서 곧바로 켠다: 신뢰된 노드를 요구하는 VM이면 그런 노드여야 한다(계획 205).
+    let inv = crate::scheduler::Inventory::load(&state.cluster)?;
+    let started = VmSpec {
+        folder,
+        ..remapped.clone()
+    };
+    let refused = |n: &Node| inv.not_trusted(&started, n).filter(|_| req.live);
     let node = if let Some(r) = &replica {
         check_online(&state, r.spec.node)?;
         r.spec.node
     } else if let Some(store) = &backup.spec.store {
-        restore_store_node(&state, &backup, store, &target, req.node.as_deref())?
+        let trusted = |n: &Node| refused(n).is_none();
+        let id = restore_store_node(
+            &state,
+            &backup,
+            store,
+            &target,
+            req.node.as_deref(),
+            trusted,
+        )?;
+        if let Some(n) = inv.nodes.iter().find(|n| n.id == id)
+            && let Some(why) = refused(n)
+        {
+            let e = crate::vms::untrusted_node(n, why);
+            return Err(match principal {
+                Some(p) => crate::vms::hide_node_reasons(&state, p, e),
+                None => e,
+            });
+        }
+        id
     } else {
         let source = find_pool(&state, &backup.spec.pool)?;
         match (&req.node, backup.status.node) {
@@ -1185,7 +1210,7 @@ fn check_gpu_pools(state: &AppState, spec: &VmSpec) -> Result<(), ApiError> {
 }
 
 /// 저장소 백업(계획 68 §8.6)을 되살릴 노드: `node`(저장소와 대상 풀을 쓸 수 있어야 함, 아니면 409 `store_not_on_node`·
-/// `pool_not_on_node`·`pool_unavailable`) 또는 그런 온라인 노드 가운데 — 이 노드를 먼저 — 이름이 가장 앞선 노드(없으면 409
+/// `pool_not_on_node`·`pool_unavailable`) 또는 그런 온라인 노드 가운데 — `preferred`인 것을, 그 가운데 이 노드를 먼저 — 이름이 가장 앞선 노드(없으면 409
 /// `no_node`). 저장소가 없으면 400, 준비되지 않았으면 409 `store_not_ready`.
 fn restore_store_node(
     state: &AppState,
@@ -1193,6 +1218,7 @@ fn restore_store_node(
     store: &str,
     target: &StoragePool,
     node: Option<&str>,
+    preferred: impl Fn(&Node) -> bool,
 ) -> Result<Uuid, ApiError> {
     let store = find_store(state, store)?;
     check_store(&store, false)?;
@@ -1215,8 +1241,12 @@ fn restore_store_node(
     if let Some(me) = state.cluster.get::<NodeSpec>(state.node)?
         && me.status.online
         && fits(&me)
+        && preferred(&me)
     {
         return Ok(me.id);
+    }
+    if let Some(id) = first_node(state, |n| fits(n) && preferred(n))? {
+        return Ok(id);
     }
     first_node(state, fits)?.ok_or_else(|| {
         ApiError::conflict(

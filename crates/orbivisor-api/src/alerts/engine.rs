@@ -3034,15 +3034,20 @@ pub(super) fn vm_trust_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool, 
     let vms = c.list::<orbivisor_types::vm::VmSpec>().ok()?.1;
     let finding = |vm: &orbivisor_types::vm::Vm| {
         let need = folders.requirement(&vm.spec)?;
-        let trust = trusts.iter().find(|t| Some(t.id) == vm.status.node);
-        let running = vm
-            .status
-            .node
-            .is_some_and(|n| crate::host_trust::runs_on(vm, n));
+        let waiting = (vm.spec.node).is_some_and(|n| crate::host_trust::waits_on(vm, n));
+        let at = if waiting {
+            vm.spec.node
+        } else {
+            vm.status.node
+        };
+        let trust = trusts.iter().find(|t| Some(t.id) == at);
         let (broken, why) = match mode {
-            HostTrustMode::Off => (running, "host trust is off".to_string()),
+            HostTrustMode::Off => (
+                at.is_some_and(|n| crate::host_trust::runs_on(vm, n)),
+                "host trust is off".to_string(),
+            ),
             _ => (
-                running && trust.is_some_and(|t| t.status.violating.contains(&vm.id)),
+                trust.is_some_and(|t| t.status.violating.contains(&vm.id)),
                 trust.and_then(|t| t.status.doubt(None)).unwrap_or_default(),
             ),
         };
@@ -3054,8 +3059,21 @@ pub(super) fn vm_trust_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool, 
             port: None,
             component: None,
         };
+        let (does, next) = if waiting {
+            (
+                "does not start",
+                "it starts when the node is trusted again, or stop it and start it again to have a trusted node chosen",
+            )
+        } else if crate::scheduler::cold_only(vm).is_some() {
+            (
+                "runs",
+                "it cannot move while it runs, so stop it and start it again to have a trusted node chosen",
+            )
+        } else {
+            ("runs", "it moves when a trusted node has room")
+        };
         let detail = format!(
-            "VM {} runs on node {}, which is not trusted: {why}. {need}; it moves when a trusted node has room.",
+            "VM {} {does} on node {}, which is not trusted: {why}. {need}; {next}.",
             vm.name,
             trust.map_or("", |t| t.name.as_str()),
         );

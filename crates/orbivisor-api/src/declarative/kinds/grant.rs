@@ -366,6 +366,7 @@ impl Adapter for GrantAdapter {
         state: &AppState,
         principal: &Principal,
         live: &Live,
+        _fields: &[String],
     ) -> Result<(), ApiError> {
         let spec: GrantSpec = typed(&live.spec).map_err(bad)?;
         Self::delegation(state, principal, &spec)

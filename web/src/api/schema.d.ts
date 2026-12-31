@@ -10797,6 +10797,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/trust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** VM이 신뢰된 노드를 요구하는지, 지금 지켜지는지와 그 까닭 */
+        get: operations["get_vm_trust"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vmware-migrations": {
         parameters: {
             query?: never;
@@ -12847,6 +12864,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "remediation_waiting";
+        } | {
+            /** @enum {string} */
+            kind: "vm_trust_violated";
         } | {
             /** @enum {string} */
             kind: "node_unstable";
@@ -16598,6 +16618,8 @@ export interface components {
             parent?: string;
             /** @description 하위 트리 할당량(VM·네트워크 폴더와 공간). 부모(없으면 루트)의 `inventory.quota`가 있어야 한다. */
             quota?: components["schemas"]["FolderQuota"];
+            /** @description 하위의 모든 VM을 신뢰된 노드에서만 켠다(계획 205). 호스트 신뢰가 켜져 있어야 한다(409 `host_trust_off`). */
+            trusted_hosts?: boolean;
         };
         CreateGrantRequest: {
             principal: components["schemas"]["PrincipalRef"];
@@ -20487,6 +20509,11 @@ export interface components {
              */
             parent?: string | null;
             quota?: components["schemas"]["FolderQuota"] | null;
+            /**
+             * @description 하위의 모든 VM을 신뢰된 노드에서만 켤지(계획 205). 위에서 정하는 규칙이므로 할당량처럼 부모(없으면 루트) 쪽의
+             *     `inventory.folder`가 있어야 한다. 켜려면 호스트 신뢰가 켜져 있어야 한다(409 `host_trust_off`).
+             */
+            trusted_hosts?: boolean;
         };
         /** @description 폴더 할당량. 하위 트리 전체의 합에 건다. 칸마다 없으면 그 차원은 상한이 없다. */
         FolderQuota: {
@@ -20556,6 +20583,8 @@ export interface components {
             parent?: string;
             /** @description 하위 트리 할당량. VM 폴더(VM 차원)와 네트워크 폴더(`routers`·`floating_ips`, 계획 66)에만 둔다. 없으면 상한이 없다. */
             quota?: components["schemas"]["FolderQuota"];
+            /** @description 하위의 모든 VM을 신뢰된 노드에서만 켠다(계획 205). VM 폴더와 공간에만 둔다. 거짓이면 쓰지 않아 옛 노드도 푼다. */
+            trusted_hosts?: boolean;
         };
         FolderStatus: Record<string, never>;
         /** @description 폴더 하위 트리의 사용량(할당 기준, 전원과 무관). 할당량과 같은 칸이다. */
@@ -22365,7 +22394,10 @@ export interface components {
              *     규칙을 쓰고, 그 규칙은 감시를 꺼도 노드를 다시 켤 때까지 남는다.
              */
             exec_watch_keys?: string[];
-            /** @description `enforce`로 바꿀 때 신뢰되지 않은 노드에 VM이 돌아도 받는다. */
+            /**
+             * @description `enforce`로 바꿀 때 신뢰되지 않은 노드에 VM이 돌아도, `off`로 바꿀 때 신뢰된 노드를 요구하는 VM이 있어도(그 VM은 켜지지 않는다)
+             *     받는다.
+             */
             force?: boolean;
             mode: components["schemas"]["HostTrustMode"];
             /** @description quote에 넣을 PCR. 빼면 지금 값 그대로다. */
@@ -25388,6 +25420,8 @@ export interface components {
                     parent?: string;
                     /** @description 하위 트리 할당량. VM 폴더(VM 차원)와 네트워크 폴더(`routers`·`floating_ips`, 계획 66)에만 둔다. 없으면 상한이 없다. */
                     quota?: components["schemas"]["FolderQuota"];
+                    /** @description 하위의 모든 VM을 신뢰된 노드에서만 켠다(계획 205). VM 폴더와 공간에만 둔다. 거짓이면 쓰지 않아 옛 노드도 푼다. */
+                    trusted_hosts?: boolean;
                 };
                 status: Record<string, never>;
             }[];
@@ -25768,6 +25802,8 @@ export interface components {
                      *     있으므로 옛 노드는 보지 않는다.
                      */
                     bgp?: components["schemas"]["NodeBgp"][];
+                    /** @description 이번 부팅의 id(계획 205). 노드가 등록할 때 쓴다. 옛 노드·macOS는 없다. */
+                    boot_id?: string;
                     /**
                      * @description 이 노드에 있는 Linux 브리지. 스케줄러가 브리지 네트워크를 쓰는 VM을 배치할 때 본다.
                      * @default []
@@ -29557,6 +29593,8 @@ export interface components {
              * @description 만든 때(유닉스 ms)
              */
             at: number;
+            /** @description quote를 만든 부팅의 id(계획 205). 옛 노드는 쓰지 않는다. */
+            boot_id?: string;
             /** @description TPM 신원(계획 168). 옛 노드는 쓰지 않는다. */
             identity?: components["schemas"]["TpmIdentity"];
             /** @description 답한 challenge의 nonce(hex) */
@@ -30755,6 +30793,8 @@ export interface components {
              *     있으므로 옛 노드는 보지 않는다.
              */
             bgp?: components["schemas"]["NodeBgp"][];
+            /** @description 이번 부팅의 id(계획 205). 노드가 등록할 때 쓴다. 옛 노드·macOS는 없다. */
+            boot_id?: string;
             /**
              * @description 이 노드에 있는 Linux 브리지. 스케줄러가 브리지 네트워크를 쓰는 VM을 배치할 때 본다.
              * @default []
@@ -31148,6 +31188,8 @@ export interface components {
             pcrs: components["schemas"]["PcrRow"][];
             /** @description 판정 까닭(영어) */
             reason?: string;
+            /** @description 신뢰된 노드를 요구하면서 이 노드에서 도는 VM의 수(계획 205). 신뢰를 잃으면 옮겨 간다. 목록(`GET /node-trust`)에는 없다. */
+            required_vms?: number;
             /** @description 제조사를 확인하지 못한 까닭(영어) */
             tpm_unverified_reason?: string;
             /** @description EK 인증서가 설정의 TPM 제조사 CA로 이어진다. */
@@ -36087,6 +36129,8 @@ export interface components {
                 parent?: string;
                 /** @description 하위 트리 할당량. VM 폴더(VM 차원)와 네트워크 폴더(`routers`·`floating_ips`, 계획 66)에만 둔다. 없으면 상한이 없다. */
                 quota?: components["schemas"]["FolderQuota"];
+                /** @description 하위의 모든 VM을 신뢰된 노드에서만 켠다(계획 205). VM 폴더와 공간에만 둔다. 거짓이면 쓰지 않아 옛 노드도 푼다. */
+                trusted_hosts?: boolean;
             };
             status: Record<string, never>;
         };
@@ -36545,6 +36589,8 @@ export interface components {
                  *     있으므로 옛 노드는 보지 않는다.
                  */
                 bgp?: components["schemas"]["NodeBgp"][];
+                /** @description 이번 부팅의 id(계획 205). 노드가 등록할 때 쓴다. 옛 노드·macOS는 없다. */
+                boot_id?: string;
                 /**
                  * @description 이 노드에 있는 Linux 브리지. 스케줄러가 브리지 네트워크를 쓰는 VM을 배치할 때 본다.
                  * @default []
@@ -43656,6 +43702,20 @@ export interface components {
             /** @description 승인한 사용자 */
             approved_by: string;
         };
+        /** @description 신뢰된 노드를 요구하는 곳(계획 205 §3) */
+        TrustRequirement: {
+            /** @enum {string} */
+            from: "vm";
+        } | {
+            /** @enum {string} */
+            from: "folder";
+            /** Format: uuid */
+            id: string;
+            name: string;
+        } | {
+            /** @enum {string} */
+            from: "parent_folder";
+        };
         /**
          * @description 노드 신뢰 판정(설계 §1)
          * @enum {string}
@@ -45826,6 +45886,8 @@ export interface components {
             node_group?: string;
             /** @description 균형 조정기가 옮기지 않는다(HA 복구·비우기·사용자 마이그레이션은 그대로 옮긴다). */
             pinned?: boolean;
+            /** @description 신뢰된 노드에서만 켜고, 노드가 신뢰를 잃으면 신뢰된 노드로 옮긴다(계획 205). 거짓이면 쓰지 않아 옛 노드도 푼다. */
+            trusted_host?: boolean;
         };
         /** @description 이 노드에서 도는 VM 하나가 잡은 것(기록) */
         VmPlacementUse: {
@@ -46320,6 +46382,23 @@ export interface components {
              *     이 필드를 무시한다.
              */
             usb?: components["schemas"]["VmUsbStatus"][];
+        };
+        /**
+         * @description 신뢰를 요구하는 VM의 상태
+         * @enum {string}
+         */
+        VmTrustState: "not_required" | "met" | "waiting" | "violated";
+        /** @description VM의 신뢰 요구(계획 205) */
+        VmTrustView: {
+            /** @description 다른 노드로 옮기지 못하는 까닭(영어, `violated`일 때) */
+            blocked?: string;
+            /** @description VM의 노드 이름 */
+            node?: string;
+            /** @description 노드를 믿지 못하는 까닭(영어, `waiting`·`violated`일 때) */
+            reason?: string;
+            /** @description 요구가 온 곳 */
+            requirement?: components["schemas"]["TrustRequirement"];
+            state: components["schemas"]["VmTrustState"];
         };
         /** @description `GET /metrics/vms`의 VM 하나(계획 80): 할당(고정 값)과 사용(최근 점들) */
         VmUsage: {
@@ -70164,6 +70243,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_vm_trust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VmTrustView"];
                 };
             };
             "4XX": {

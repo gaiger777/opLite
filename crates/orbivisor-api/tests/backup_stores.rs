@@ -613,6 +613,24 @@ async fn store_backup_requests_copy_and_cancel() {
     assert_eq!(status, StatusCode::ACCEPTED, "{task}");
     assert_eq!(task["spec"]["op"]["kind"], "backup-live-restore", "{task}");
     assert_eq!(task["spec"]["op"]["backup"], b.id.to_string(), "{task}");
+    // 신뢰된 노드를 요구하는 폴더로는 신뢰되지 않은 노드에서 곧바로 켜지 않는다(계획 205). 보통 복원은 꺼진 채라 받는다.
+    let id = Uuid::now_v7();
+    let mut safe: orbivisor_types::folder::Folder = Resource::new(
+        id.to_string(),
+        serde_json::from_value(
+            json!({ "name": "safe", "kind": "workspace", "trusted_hosts": true }),
+        )
+        .unwrap(),
+    );
+    safe.id = id;
+    env.cluster.create(&safe).await.unwrap();
+    let mut req = json!({ "name": "web4", "pool": "local", "live": true, "folder": id });
+    let got = admin.post("/backups/web-1/restore", req.clone()).await;
+    code(&got, StatusCode::CONFLICT, "no_node");
+    assert!(got.1.to_string().contains("node_untrusted"), "{}", got.1);
+    req["live"] = json!(false);
+    let (status, task) = admin.post("/backups/web-1/restore", req).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
     // 라이브 복원은 새 폴더의 vm.power도 든다: operator(루트 vm.create·vm.power)는 된다, viewer는 403.
     let viewer = env.user("viewer2", "viewer").await;
     let got = viewer

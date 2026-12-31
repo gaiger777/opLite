@@ -1240,7 +1240,10 @@ async fn restart(ctx: &Ctx, leg: &Leg) -> Result<Vec<IpAddr>, String> {
         }
         match (on_to, vm.spec.power) {
             // 끈다.
-            (false, PowerState::Running) => set_power(ctx, &vm, PowerState::Stopped).await?,
+            (false, PowerState::Running) => {
+                super::starts_again(ctx, vm.id)?;
+                set_power(ctx, &vm, PowerState::Stopped).await?;
+            }
             // 꺼지면 바꿔 켠다.
             (false, PowerState::Stopped) => {
                 if is_stopped(&vm) {

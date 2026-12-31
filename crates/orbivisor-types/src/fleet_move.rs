@@ -285,8 +285,16 @@ pub fn apply_maps(
         warnings.push("replication targets stay in the source cluster".into());
         out.replication.clear();
     }
-    if out.placement.take().is_some() {
-        warnings.push("node pinning is dropped (it named a node of the source cluster)".into());
+    // 신뢰된 노드 요구(계획 205)는 노드를 가리키지 않으므로 남긴다. 대상의 호스트 신뢰가 꺼져 있으면 대상이 거절한다.
+    if let Some(placement) = out.placement.take() {
+        let kept = crate::vm::VmPlacement {
+            trusted_host: placement.trusted_host,
+            ..Default::default()
+        };
+        if placement != kept {
+            warnings.push("node pinning is dropped (it named a node of the source cluster)".into());
+        }
+        out.placement = kept.trusted_host.then_some(kept);
     }
     if let Some(ha) = &mut out.ha
         && let Some(group) = ha.group.take()
@@ -1296,6 +1304,14 @@ mod tests {
         assert_eq!(out.node, Some(node));
         assert_eq!(out.folder, None);
         assert_eq!(out.placement, None);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+
+        // 신뢰된 노드 요구(계획 205)는 남기고 고정만 버린다.
+        let mut trusted = spec.clone();
+        trusted.placement.as_mut().unwrap().trusted_host = true;
+        let (out, warnings) = apply_maps(&trusted, &networks, &groups, Some(node), None);
+        let kept = out.placement.unwrap();
+        assert!(kept.trusted_host && !kept.pinned);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 

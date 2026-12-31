@@ -136,6 +136,7 @@
     "trustOffDone": "{{name}} no longer requires trusted hosts.",
     "trustModeOff": "Host trust is off. Turn it on in Settings › Host trust and approve the nodes first.",
     "trustMoves_one": "{{count}} VM runs on an untrusted host and moves to a trusted one. If it cannot move, it keeps running where it is and raises an alert.",
+    "folderTrustLost": "The folder leaves a parent that requires trusted hosts, so its VMs may then start on any host. A requirement set on a VM stays.",
     "trustMoves_other": "{{count}} VMs run on untrusted hosts and move to trusted ones. A VM that cannot move keeps running where it is and raises an alert.",
     "convertTitle": "Convert {{name}} to a workspace?",
     "convertDescription": "A workspace holds VMs, networks and storage pools together. What is inside, its access and its quota stay as they are.",

@@ -34,6 +34,8 @@ struct Tpm {
     rng: SystemRandom,
     /// EK 인증서(base64 DER)
     cert: Option<String>,
+    /// TPM이 서명하는 재시작 횟수
+    resets: u32,
 }
 
 impl Tpm {
@@ -46,13 +48,16 @@ impl Tpm {
             key,
             rng,
             cert: None,
+            resets: 0,
         }
     }
 
     /// `nonce`에 답하는 맞는 quote(정책 PCR 0~7)
     fn quote(&self, nonce: &str, pcrs: &BTreeMap<u8, String>, at: i64) -> NodeAttestation {
         let digest = pcr_digest(pcrs, &DEFAULT_PCRS).unwrap();
-        let bytes = quote_bytes(&unhex(nonce), &DEFAULT_PCRS, &digest);
+        let mut bytes = quote_bytes(&unhex(nonce), &DEFAULT_PCRS, &digest);
+        // 머리 8, nonce 2+32, 시계 8 뒤가 재시작 횟수
+        bytes[50..54].copy_from_slice(&self.resets.to_be_bytes());
         let sig = self.key.sign(&self.rng, &bytes).unwrap();
         NodeAttestation {
             ak_public: public_key_pem(self.key.public_key().as_ref()),
@@ -632,7 +637,9 @@ async fn revoking_trust_marks_the_running_vms_that_require_it() {
     let (env, admin, ticker, base) = setup("audit").await;
     trusted(&env, &admin, &ticker, &Tpm::new(), base).await;
     for (name, need) in [("free", false), ("safe", true)] {
-        let (status, body) = admin.post("/vms", vm(name, "running", need)).await;
+        let mut req = vm(name, "running", need);
+        req["spec"]["restart"] = json!("on-failure");
+        let (status, body) = admin.post("/vms", req).await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
         runs(&env, name).await;
     }
@@ -652,6 +659,24 @@ async fn revoking_trust_marks_the_running_vms_that_require_it() {
     assert_eq!(view["node"], "node1", "{view}");
     assert!(view["reason"].as_str().unwrap().contains("unapproved"));
     assert!(view["blocked"].as_str().unwrap().contains("no node can"));
+    // 끄면 이 노드가 다시 켜지 않으므로 재부팅은 끄기 전에 거절한다.
+    let (status, err) = admin.post("/vms/safe/actions/reboot", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["code"], "host_untrusted", "{err}");
+    // 비정상 종료한 VM은 켜지 않고 기다리며, 그동안도 위반이다.
+    env.hv.crash(safe.id);
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (_, view) = admin.get("/vms/safe/trust").await;
+        let vm = env.cluster.get::<VmSpec>(safe.id).unwrap().unwrap();
+        if view["state"] == "waiting" && vm.status.last_error.is_some() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{view}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    ticker.tick_at(base + 3 * MIN + 1).await;
+    assert_eq!(trust(&env).violating, [safe.id]);
     trusted(&env, &admin, &ticker, &Tpm::new(), base + 4 * MIN).await;
     ticker.tick_at(base + 5 * MIN).await;
     assert!(trust(&env).violating.is_empty());
@@ -699,10 +724,49 @@ async fn a_folder_requires_trusted_hosts_for_every_vm_below() {
         json!({ "from": "folder", "id": team, "name": "team" })
     );
 
+    // 요구가 없는 폴더에 만든 복제본은 원본 폴더의 요구를 제 것으로 가진다.
+    let (status, task) = admin
+        .post("/vms/a/actions/stop?mode=force", Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    admin.wait_task(&task).await;
+    let open = folder("open", None, false).await;
+    let req = json!({ "name": "copy", "folder": open });
+    let (status, task) = admin.post("/vms/a/clone", req).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let task = admin.wait_task(&task).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let (_, copy) = admin.get("/vms/copy").await;
+    assert_eq!(copy["spec"]["folder"], open, "{copy}");
+    assert_eq!(copy["spec"]["placement"]["trusted_host"], true, "{copy}");
+
+    // 상위 폴더를 볼 수 없는 사람에게는 그 이름을 보이지 않는다.
+    let guest = env.user("guest", "none").await;
+    let (_, users) = admin.get("/users").await;
+    let me = (users["items"].as_array().unwrap().iter()).find(|u| u["name"] == "guest");
+    let grant = json!({ "principal": { "type": "user", "id": me.unwrap()["id"] }, "role": { "type": "builtin", "role": "viewer" },
+        "target": { "type": "folder", "id": web } });
+    let (status, body) = admin.post("/grants", grant).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (_, view) = guest.get("/vms/a/trust").await;
+    assert_eq!(view["requirement"], json!({ "from": "parent_folder" }));
+
+    // 요구가 있는 공간 밖으로 폴더를 옮기면 감사에 남는다.
+    let path = format!("/folders/{}", web.as_str().unwrap());
+    for parent in [Value::Null, team.clone()] {
+        let (status, body) = admin.patch(&path, json!({ "parent": parent }), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (_, log) = admin.get("/audit?limit=200").await;
+    let dropped = log["entries"].as_array().unwrap().iter();
+    let dropped = dropped.filter(|l| l.to_string().contains("trusted-hosts requirement dropped"));
+    assert_eq!(dropped.count(), 1, "{log}");
+
     // 폴더 안의 관리자는 위에서 정한 요구를 끄지 못한다.
     let lead = env.user("lead", "none").await;
-    let (_, me) = admin.get("/users/lead").await;
-    let grant = json!({ "principal": { "type": "user", "id": me["id"] }, "role": { "type": "builtin", "role": "admin" },
+    let (_, users) = admin.get("/users").await;
+    let me = (users["items"].as_array().unwrap().iter()).find(|u| u["name"] == "lead");
+    let grant = json!({ "principal": { "type": "user", "id": me.unwrap()["id"] }, "role": { "type": "builtin", "role": "admin" },
         "target": { "type": "folder", "id": team } });
     let (status, body) = admin.post("/grants", grant).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -759,6 +823,39 @@ async fn a_reboot_is_verified_before_the_node_is_trusted_again() {
     assert_eq!(trust(&env).boot_id.as_deref(), Some("boot-2"));
     let (status, body) = admin.post("/vms", vm("a", "running", true)).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+/// 계획 205: 부팅의 id는 노드가 스스로 말한다. TPM이 다시 시작했는데 앞 부팅의 id를 대면 믿지 않고, 관리자가 다시 승인하면 풀린다.
+#[tokio::test]
+async fn a_tpm_reset_under_the_same_boot_is_not_trusted() {
+    let (env, admin, mut ticker, base) = setup("audit").await;
+    let mut tpm = Tpm::new();
+    trusted(&env, &admin, &ticker, &tpm, base).await;
+    ticker.tick_at(now_ms()).await;
+    assert_eq!(trust(&env).verdict, TrustVerdict::Trusted);
+    assert_eq!(trust(&env).reset_count, Some(0));
+
+    // 새 challenge를 바로 받는다.
+    let asked = nonce(&env);
+    let every = std::mem::replace(&mut ticker.timing.challenge_every_ms, 0);
+    ticker.tick_at(now_ms()).await;
+    ticker.timing.challenge_every_ms = every;
+    assert_ne!(nonce(&env), asked);
+    tpm.resets = 1;
+    answer(&env, tpm.quote(&nonce(&env), &pcrs(None), now_ms())).await;
+    ticker.tick_at(now_ms()).await;
+    let status = trust(&env);
+    assert_eq!(status.verdict, TrustVerdict::Untrusted, "{status:?}");
+    assert!(status.reason.unwrap().contains("the TPM was reset"));
+
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let (status, body) = approve(&admin, true).await;
+    assert!(status.is_success(), "{body}");
+    for _ in 0..2 {
+        ticker.tick_at(now_ms()).await;
+        assert_eq!(trust(&env).verdict, TrustVerdict::Trusted);
+    }
+    assert_eq!(trust(&env).reset_count, Some(1));
 }
 
 /// 보안 기준 점검의 `node-trust`는 판정을 따른다(모드 off면 모름).

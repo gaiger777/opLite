@@ -387,7 +387,7 @@ async fn run_step(
         StepAction::Update => {
             let live = seen_live(state, step)?;
             check_route(state, owner, a.update_route(), Some(live.id))?;
-            a.may_update_extra(state, owner, &live)?;
+            a.may_update_extra(state, owner, &live, &step.fields)?;
             if step.spec_changed {
                 let doc = step
                     .doc

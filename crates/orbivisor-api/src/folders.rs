@@ -14,6 +14,7 @@ use orbivisor_types::authz_eval::AuthzTarget;
 use orbivisor_types::folder::{
     Folder, FolderKind, FolderQuota, FolderSpec, FolderStatus, MAX_FOLDERS,
 };
+use orbivisor_types::host_trust::TrustFolders;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{FOLDER_HOSTS, FOLDER_WORKSPACES, FOLDERS, NUMA};
 use orbivisor_types::resource::{Kind, Resource};
@@ -504,6 +505,13 @@ pub async fn patch_folder(
     if spec == folder.spec {
         return Ok(Json(folder));
     }
+    // 상위 폴더의 신뢰된 노드 요구(계획 205)에서 벗어나면 감사에 남긴다.
+    if spec.parent != folder.spec.parent && !spec.trusted_hosts {
+        let trust = TrustFolders::new(&state.cluster.list::<FolderSpec>()?.1);
+        if trust.folder(folder.spec.parent).is_some() && trust.folder(spec.parent).is_none() {
+            changes.push("trusted-hosts requirement dropped".into());
+        }
+    }
     if converted || spec.parent != folder.spec.parent {
         check_parent_kind(&state, spec.parent, spec.kind)?;
     }
@@ -866,6 +874,8 @@ pub async fn move_members(
     let mut froms = Vec::new();
     // 미리 보기에 쓰는 옮길 항목: (종류, 열쇠, id, 옮기기 전 폴더)
     let mut planned: Vec<(Kind, String, Uuid, Option<Uuid>)> = Vec::new();
+    let trust = TrustFolders::new(&state.cluster.list::<FolderSpec>()?.1);
+    let to_trusted = trust.folder(dest.as_ref().map(|f| f.id)).is_some();
     for item in req.items {
         match move_one(&state, &principal, dest.as_ref(), &item, dry).await {
             Ok(m) => {
@@ -889,7 +899,14 @@ pub async fn move_members(
                 let from = m
                     .from
                     .map_or_else(|| "/".to_string(), |f| folder_path(&state.cluster, f));
-                moved.push(format!("{} {} {from}", item.kind.as_str(), m.name));
+                let dropped =
+                    item.kind == Kind::Vm && !to_trusted && trust.folder(m.from).is_some();
+                let note = if dropped {
+                    " (trusted-hosts requirement dropped)"
+                } else {
+                    ""
+                };
+                moved.push(format!("{} {} {from}{note}", item.kind.as_str(), m.name));
                 froms.push(m.from);
                 items.push(MoveResult {
                     kind: item.kind,

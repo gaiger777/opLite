@@ -12468,6 +12468,7 @@ fn trust_line(trust: &Value) -> Option<String> {
     let from = &trust["requirement"];
     let from = match from["from"].as_str()? {
         "folder" => format!("folder {}", cell(&from["name"])),
+        "parent_folder" => "a parent folder".to_owned(),
         other => other.to_owned(),
     };
     let mut line = format!(

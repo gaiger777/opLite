@@ -17,11 +17,16 @@ fn running(v: &Vm) -> bool {
     v.status.phase == VmPhase::Running
 }
 
-fn held(v: &Vm, why: &str) -> bool {
-    let error = v.status.last_error.as_deref().unwrap_or_default();
-    v.status.phase == VmPhase::Stopped
-        && error.starts_with(TRUST_NOT_STARTED)
-        && error.contains(why)
+/// 신뢰된 노드를 기다린다. 노드의 판정은 VM에 적지 않는다.
+fn held(v: &Vm) -> bool {
+    v.status.phase == VmPhase::Stopped && v.status.last_error.as_deref() == Some(TRUST_NOT_STARTED)
+}
+
+/// 이 노드가 `v`를 켜지 않는 까닭
+fn refusal(env: &Env, v: &Vm) -> String {
+    let boot = Some("boot-1");
+    let why = env.cluster.trust_refusal(env.node, boot, Some(&v.spec));
+    why.unwrap().unwrap()
 }
 
 async fn trust(env: &Env, verdict: TrustVerdict, boot: &str) {
@@ -59,8 +64,8 @@ async fn a_vm_that_requires_trust_starts_only_after_this_boot_is_verified() {
     let (a, free) = (need("a"), vm("free", env.node));
     env.create(&a).await;
     env.create(&free).await;
-    env.wait(a.id, "off", |v| held(v, "host trust is off"))
-        .await;
+    env.wait(a.id, "off", held).await;
+    assert_eq!(refusal(&env, &a), "host trust is off");
     env.wait(free.id, "free running", running).await;
 
     let mut settings = SettingsSpec::default();
@@ -70,11 +75,11 @@ async fn a_vm_that_requires_trust_starts_only_after_this_boot_is_verified() {
     });
     let settings: Settings = Resource::new(SETTINGS_NAME, settings);
     env.cluster.create(&settings).await.unwrap();
-    env.wait(a.id, "unknown", |v| held(v, "unknown")).await;
+    assert_eq!(refusal(&env, &a), "unknown");
     // 앞 부팅의 증명으로는 켜지 않는다.
     trust(&env, TrustVerdict::Trusted, "boot-0").await;
-    env.wait(a.id, "old boot", |v| held(v, "has not verified this boot"))
-        .await;
+    assert!(refusal(&env, &a).contains("has not verified this boot"));
+    assert!(held(&env.get(a.id)));
     trust(&env, TrustVerdict::Trusted, "boot-1").await;
     env.wait(a.id, "a running", running).await;
 
@@ -82,7 +87,8 @@ async fn a_vm_that_requires_trust_starts_only_after_this_boot_is_verified() {
     trust(&env, TrustVerdict::Untrusted, "boot-1").await;
     let b = need("b");
     env.create(&b).await;
-    env.wait(b.id, "b held", |v| held(v, "untrusted")).await;
+    env.wait(b.id, "b held", held).await;
+    assert_eq!(refusal(&env, &b), "untrusted");
     assert!(running(&env.wait(a.id, "a still running", running).await));
     assert!(env.hv.inspect(a.id).await.unwrap().is_some());
 }

@@ -1,6 +1,9 @@
 {
   "errors": {
     "failover_not_now": "This node cannot take over now.",
+    "host_untrusted": "The VM would not start again because its node is not trusted. Migrate it to a trusted node, or stop it and start it again to have one chosen.",
+    "host_trust_off": "Host trust is off. Turn it on in Settings › Host trust and approve the nodes first.",
+    "trust_required": "Host trust cannot be turned off while VMs require a trusted host. Remove the requirement from the VMs and folders first.",
     "network": "Cannot reach the server.",
     "simulation_busy": "Other simulations are running. Try again in a moment.",
     "simulation_timeout": "The simulation took too long. Try fewer steps or VMs.",
@@ -305,7 +308,7 @@
     "tpm_unverified": "The TPM maker is not verified. Tick the box to approve it anyway.",
     "tpm_cert_required": "Only TPMs with a verified maker can be approved. Add the maker's CA in Settings > Host trust.",
     "tpm_in_use": "This TPM is already approved for another node. Find out why two nodes answer with the same TPM.",
-    "noNodeUntrusted": "Host trust is enforced: nodes that are not trusted take no new VMs. Approve the node on its page or check why it is untrusted.",
+    "noNodeUntrusted": "This VM cannot start on a node that is not trusted. Approve the node on its page or check why it is untrusted.",
     "noNodeConfidential": "Confidential VMs run only on nodes that show SEV-SNP or TDX as ready on the node page (CPU, BIOS, kernel, firmware and QEMU set up).",
     "noNodeConfidentialSlots": "The CPU limits how many confidential VMs run at once on a node. Stop another confidential VM there or use another node.",
     "noNodeKernelDhcp": "Built-in DHCP for DHCP subnets runs only on Linux nodes that announce the kernel-dhcp feature. Add such a node, or turn DHCP off on the subnet and use static addresses.",
@@ -1380,8 +1383,9 @@
     },
     "trustFromVm": "Set on this VM",
     "trustFromFolder": "Set on folder {{name}}",
+    "trustFromParent": "Set on a parent folder",
     "trustWhy": {
-      "waiting": "It does not start until a trusted host is available. Approve the node, or move the VM to a trusted one.",
+      "waiting": "It does not start until its node is trusted. Approve the node, or stop the VM and start it again to have a trusted node chosen.",
       "violated": "Host {{node}} is no longer trusted. The VM keeps running and moves to a trusted host when one can take it."
     },
     "trustBlocked": "Cannot move: {{reason}}",

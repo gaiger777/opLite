@@ -103,6 +103,7 @@ pub(super) async fn migrate(
     };
     // 계획 118 입장 제어: 더러워지는 속도를 재고 줄에 서서 자리가 나면 칸(몫)을 잡는다.
     let slots = admit(ctx, task).await?;
+    still_trusted(ctx, id, target)?;
     // 대상의 복제본으로 옮기는 디스크의 이 노드 원본(확정 뒤 이 노드의 복제본으로 남는다)
     let kept = kept_volumes(ctx, &migration).await?;
     let _hold = Hold::begin(&ctx.reconciler, id).await;
@@ -576,6 +577,16 @@ pub(super) fn migration_network_host(ctx: &Ctx, target: Uuid) -> Option<String> 
     let node = ctx.cluster.get::<NodeSpec>(target).ok()??;
     crate::admission::migration_host(&node, &settings)
         .filter(|h| h.parse().is_ok_and(|ip| admission::in_cidr(ip, net)))
+}
+
+/// 줄에서 기다리는 사이 대상이 신뢰를 잃었으면 그리로 옮기지 않는다(계획 205).
+fn still_trusted(ctx: &Ctx, vm: Uuid, target: Uuid) -> Result<(), String> {
+    let vm = ctx.cluster.get::<VmSpec>(vm).map_err(|e| e.to_string())?;
+    let vm = vm.ok_or("VM was deleted")?;
+    let inv = Inventory::load(&ctx.cluster).map_err(|e| e.to_string())?;
+    let node = inv.nodes.iter().find(|n| n.id == target);
+    node.and_then(|n| inv.not_trusted(&vm.spec, n))
+        .map_or(Ok(()), Err)
 }
 
 /// 계획 118 입장 제어: VM이 더러워지는 속도를 재고(못 재면 0), 줄에 서서([`admission::grant`]) 자리가 나면 잡은 칸을 Task

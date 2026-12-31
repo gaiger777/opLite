@@ -37,7 +37,7 @@ use super::snapshot::{
     check_local, check_settled, copy_file, fetch_vars, get_vm, is_down, now_secs, ready_disks,
     remove_tags, take_tags,
 };
-use super::{Ctx, mark_ready};
+use super::{Ctx, mark_ready, trust_folders};
 use crate::backups::{now, parent_in_use};
 use orbivisor_types::task_failure::{TaskFailure, code};
 
@@ -585,6 +585,14 @@ async fn incremental_disks(
     Ok((out, created_at, quiesced))
 }
 
+/// 백업에 담을 VM. 폴더가 요구한 신뢰된 노드(계획 205)를 제 것으로 가진다.
+pub(super) fn saved_vm(ctx: &Ctx, id: Uuid) -> Result<Vm, String> {
+    let mut vm = get_vm(ctx, id)?;
+    let folders = trust_folders(ctx)?;
+    folders.keep(&vm.spec.clone(), &mut vm.spec);
+    Ok(vm)
+}
+
 /// `pending` 백업 `id`를 채운다(설계 §2.3): 백업 풀의 `{루트}/backups/{id}/`에 디스크마다 압축 qcow2,
 /// UEFI 변수, 매니페스트를 쓰고 `ready`로 바꾼다. 실행 중인 VM은 디스크에 메모리 없는 임시 스냅샷을
 /// 찍어 그것을 읽고 끝나면 지운다(스냅샷 리소스는 만들지 않는다). 꺼진 VM은 지금 디스크를 읽는다.
@@ -601,7 +609,7 @@ pub(super) async fn backup(ctx: &Ctx, task: &Task, id: Uuid) -> Result<Option<St
     if backup.spec.store.is_some() {
         return Box::pin(super::backup_store::backup(ctx, task, backup)).await;
     }
-    let vm = get_vm(ctx, task.spec.target)?;
+    let vm = saved_vm(ctx, task.spec.target)?;
     check_settled(&vm)?;
     let running = vm.status.phase == VmPhase::Running;
     let stopped = vm.spec.power == PowerState::Stopped && is_down(&vm);

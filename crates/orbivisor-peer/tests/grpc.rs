@@ -4509,6 +4509,33 @@ async fn keys_go_only_to_registered_members_that_are_not_witnesses() {
         .unwrap();
     refused(ask(observer.peers.clone()).await);
     assert_eq!(ask(member.peers.clone()).await.unwrap(), Some([7; 32]));
+
+    // 호스트 신뢰가 enforce면(계획 205) 신뢰되지 않은 노드에는 공급자가 가리키지 않는 디스크 키도 주지 않는다.
+    for n in from.cluster.list::<NodeSpec>().unwrap().1 {
+        let mut status = n.status.clone();
+        status.features = vec![orbivisor_types::node::TRUST_PLACEMENT.into()];
+        status.boot_id = Some("boot".into());
+        from.cluster
+            .update_status::<NodeSpec>(n.id, &status)
+            .await
+            .unwrap();
+    }
+    let settings: orbivisor_types::settings::Settings = Resource::new(
+        orbivisor_types::settings::SETTINGS_NAME,
+        serde_json::from_value(serde_json::json!({ "host_trust": { "mode": "enforce" } })).unwrap(),
+    );
+    from.cluster.create(&settings).await.unwrap();
+    refused(ask(member.peers.clone()).await);
+    // 클러스터 비밀의 키는 판정에도 쓰이므로 준다.
+    spec.secrets = Some(orbivisor_types::cluster::SecretKeys {
+        current: Some("kek-1".into()),
+        ..Default::default()
+    });
+    from.cluster
+        .update_spec(info.id, None, info.labels.clone(), &spec)
+        .await
+        .unwrap();
+    assert_eq!(ask(member.peers.clone()).await.unwrap(), Some([7; 32]));
 }
 
 /// 보낸 노드를 적고, 받은 박동의 순번에 100을 더해 돌려준다.

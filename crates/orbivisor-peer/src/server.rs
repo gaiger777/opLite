@@ -550,13 +550,17 @@ impl PeerService {
         )))
     }
 
-    /// 호스트 신뢰가 `enforce`면 신뢰되지 않은 노드에는 디스크 키를 주지 않는다(계획 205 §4). 클러스터 비밀의 키(계획 172)는 신뢰를 판정하는
-    /// 일에도 쓰이므로 준다.
+    /// 호스트 신뢰가 `enforce`면 신뢰되지 않은 노드에는 키를 주지 않는다(계획 205 §4): 바꾸는 중이거나 바꾼 뒤에 남은 디스크 키도 같은
+    /// 디스크를 연다. 클러스터 비밀의 키(계획 172)는 신뢰를 판정하는 일에도 쓰이므로 준다.
     fn refuse_untrusted(&self, id: NodeId, kek_id: &str) -> Result<(), Status> {
-        use orbivisor_types::key_provider::KeyProviderSpec;
+        use orbivisor_types::cluster::ClusterSpec;
         let failed = |e: orbivisor_cluster::ClusterError| Status::unavailable(e.to_string());
-        let providers = self.cluster.list::<KeyProviderSpec>().map_err(failed)?.1;
-        if !providers.iter().any(|p| p.spec.kek_id == kek_id) {
+        let clusters = self.cluster.list::<ClusterSpec>().map_err(failed)?.1;
+        let secrets = clusters.into_iter().next().and_then(|c| c.spec.secrets);
+        if secrets.is_some_and(|s| {
+            let live = [&s.current, &s.next].into_iter().flatten();
+            live.chain(s.retired.keys()).any(|k| k == kek_id)
+        }) {
             return Ok(());
         }
         let node = self

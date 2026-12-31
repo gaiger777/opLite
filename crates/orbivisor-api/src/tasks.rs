@@ -68,7 +68,9 @@ use orbivisor_driver::{DriverError, Hypervisor, ISO_HEADER_LEN, Storage, is_iso_
 use orbivisor_peer::Peers;
 use orbivisor_reconciler::{FirewallGate, FirmwareFetcher, ReconcilerHandle};
 use orbivisor_types::backup::{BackupPhase, BackupSpec};
+use orbivisor_types::folder::FolderSpec;
 use orbivisor_types::history::{Actor, ActorAuth, ChangeMeta, ChangeSource};
+use orbivisor_types::host_trust::TrustFolders;
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::snapshot::{SnapshotPhase, SnapshotSpec};
@@ -2299,6 +2301,23 @@ async fn set_power(ctx: &Ctx, id: Uuid, power: PowerState) -> Result<(), String>
     }
 }
 
+/// 신뢰된 노드를 요구하는 폴더(계획 205)
+fn trust_folders(ctx: &Ctx) -> Result<TrustFolders, String> {
+    let folders = ctx
+        .cluster
+        .list::<FolderSpec>()
+        .map_err(|e| e.to_string())?;
+    Ok(TrustFolders::new(&folders.1))
+}
+
+/// 껐다 켤 VM을 이 노드가 다시 켤지 끄기 전에 본다(계획 205).
+fn starts_again(ctx: &Ctx, id: Uuid) -> Result<(), String> {
+    let vm = ctx.cluster.get::<VmSpec>(id).map_err(|e| e.to_string())?;
+    let vm = vm.ok_or("VM was deleted")?;
+    let refusal = crate::trust_placement::restart_refusal(&ctx.cluster, &vm);
+    refusal.map_err(|e| e.to_string())?.map_or(Ok(()), Err)
+}
+
 /// ACPI로 끈 뒤 다시 켠다. 게스트가 ACPI를 무시하면 reconciler가 `acpi_timeout` 뒤 강제로 끈다.
 /// 그 사이 같은 VM에 대한 요청(시작, 정지, 강제 종료)이 새로 들어오면 그 요청을 따르고 다시 켜지 않는다.
 async fn reboot(ctx: &Ctx, task: &Task) -> Result<(), String> {
@@ -2307,6 +2326,7 @@ async fn reboot(ctx: &Ctx, task: &Task) -> Result<(), String> {
     if superseded(ctx, task)? {
         return Err("superseded by a later request for this VM".into());
     }
+    starts_again(ctx, id)?;
     set_power(ctx, id, PowerState::Stopped).await?;
     wait_vm(ctx, id, |vm| match (vm.spec.power, vm.status.phase) {
         (PowerState::Running, _) | (_, VmPhase::Stopped | VmPhase::Failed) => Some(Ok(())),

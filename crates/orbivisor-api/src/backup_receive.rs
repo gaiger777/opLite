@@ -291,6 +291,10 @@ pub(crate) fn adapt_spec(
     {
         spec.ha = Some(VmHa::default());
     }
+    // 신뢰된 노드 요구(계획 205)는 조용히 버리지 않는다.
+    if spec.placement.as_ref().is_some_and(|p| p.trusted_host) {
+        require_feature(&state.cluster, orbivisor_types::node::TRUST_PLACEMENT)?;
+    }
     // 옛 노드는 VM 최적 배치 옵션을 풀지 못한다: 버린다(균형 조정기가 옮길 수 있다).
     if spec.placement.is_some() && !missing_feature(&state.cluster, PLACEMENT)?.is_empty() {
         spec.placement = None;

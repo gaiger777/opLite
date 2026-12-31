@@ -968,7 +968,7 @@ async fn plan_doc(
                 return Ok((step, view));
             }
             if check_route(state, principal, a.update_route(), Some(live.id))
-                .and_then(|()| a.may_update_extra(state, principal, live))
+                .and_then(|()| a.may_update_extra(state, principal, live, &step.fields))
                 .is_err()
             {
                 problems.push(forbidden(kind, &name));
