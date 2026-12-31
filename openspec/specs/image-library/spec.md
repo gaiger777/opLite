@@ -1,6 +1,6 @@
 # image-library
 
-> 기준 main `79184548` (2026-12-27) · 도메인 compute · 계보 계획 58, 73, 102, 116, 96-8, 175 · 안내서 `docs/guide/vms.md#이미지-라이브러리`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 compute · 계보 계획 58, 73, 102, 116, 96-8, 175, 194 · 안내서 `docs/guide/vms.md#이미지-라이브러리`
 
 ## Purpose
 
@@ -609,6 +609,13 @@ API는 모든 노드가 `image-library`를 알릴 때만 `PATCH /settings`의 `i
 - **WHEN** `/images`를 연다
 - **THEN** 이미지 저장소로 `nas`가 추천이라는 말과 함께 보인다
 
+#### Scenario: CephFS와 RBD가 함께 있다
+
+- **GIVEN** `images.pool`이 없으며 CephFS 풀 `files`와 RBD 풀 `rbd` 중 어느 쪽도 백업 풀이 아니다
+- **WHEN** 여유 공간이 `rbd`에 더 많을 때 이미지 저장소 추천을 본다
+- **THEN** `files`가 공유 파일 풀로 분류되어 공유 블록 풀 `rbd`보다 앞선다
+- **AND** `files`에만 백업 표시를 켜면 후보에서 빠져 `rbd`가 추천된다
+
 #### Scenario: 관리자가 바꾼다
 
 - **GIVEN** 설정을 쓸 수 있는 사용자이고 모든 노드가 `image-library`를 알린다
@@ -729,14 +736,15 @@ Terraform 데이터 소스 `orbivisor_image`는 `id`와 적은 `arch`에 맞는 
 | CLI는 카탈로그를 보고 받고 관리자 항목을 다룬다 | `crates/orbivisorctl/src/template.rs::image` `crates/orbivisorctl/src/media.rs::watch_download` | `crates/orbivisorctl/src/template.rs::image_bodies` `crates/orbivisorctl/src/template.rs::image_list_row` `crates/orbivisord/tests/templates.rs::image_catalog_downloads_a_template` | 시험 |
 | 이미지 화면은 이미지로 표시한 볼륨과 그것으로 만든 VM을 보인다 | `web/src/images/DiskImagesView.tsx::DiskImagesView` `web/src/images/library.ts::vmsFromImage` `web/src/storage/VolumesPage.tsx::VolumesPage` | `web/src/images/DiskImagesView.test.tsx` | 시험 |
 | 웹은 닿지 않는 카탈로그 보기를 감춘다 | `web/src/images/ImagesPage.tsx::ImagesPage` `web/src/images/DiskImagesView.tsx::StoreBar` | `web/src/images/DiskImagesView.test.tsx` | 시험 |
-| 웹은 올리는 이미지를 이미지 저장소에 두자고 한다 | `web/src/images/library.ts::imageStore` `web/src/images/library.ts::recommendStore` `web/src/images/library.ts::looksLikeOsImage` `web/src/images/DiskImagesView.tsx::StoreBar` `web/src/storage/create/ImageCard.tsx::ImageCard` | `web/src/images/DiskImagesView.test.tsx` | 시험 |
+| 웹은 올리는 이미지를 이미지 저장소에 두자고 한다 | `web/src/images/library.ts::imageStore` `web/src/images/library.ts::recommendStore` `web/src/images/library.ts::looksLikeOsImage` `web/src/images/DiskImagesView.tsx::StoreBar` `web/src/storage/create/ImageCard.tsx::ImageCard` `web/src/images/library.ts::storeRank` `web/src/storage/pools.ts::isShared` `web/src/storage/pools.ts::holdsFiles` | `web/src/images/DiskImagesView.test.tsx` | 시험 |
 | 웹의 카탈로그 보기는 받은 볼륨과 받는 중 진행을 함께 보인다 | `web/src/images/CatalogView.tsx::CatalogView` `web/src/images/images.ts::activeDownloads` | `web/src/images/CatalogView.test.tsx` | 시험 |
 | 웹의 받기 카드는 고르지 않은 값을 채우고 틀린 템플릿을 보내지 않는다 | `web/src/images/create/download.ts::downloadProblems` `web/src/images/create/DownloadCard.tsx::DownloadCard` `web/src/images/create/CatalogCard.tsx::guessCatalog` `web/src/images/CatalogView.tsx::CatalogView` | `web/src/images/CatalogView.test.tsx` | 시험 |
 | Terraform은 카탈로그 항목 하나를 읽는다 | `terraform/internal/datasources/datasources.go::Read` | — | 코드 |
 
 ## 확인 메모
 
-- **계보**: 설계 `docs/superpowers/specs/2026-11-17-templates-linked-clones-design.md` §8과 스테이지 보고(S1·S4·S5·S6·S7), 계획
+- **계보**: 계획 194 1부에서 웹의 공유 파일 풀 추천에 CephFS를 포함했다.
+  설계 `docs/superpowers/specs/2026-11-17-templates-linked-clones-design.md` §8과 스테이지 보고(S1·S4·S5·S6·S7), 계획
   `docs/superpowers/plans/2026-11-18-plan58-templates.md`, `docs/superpowers/plans/2026-12-17-plan116-menus.md`(116-2·116-3)를 검색해 읽었다. 계획 58이
   카탈로그·관리자 항목·받기와 템플릿을, 73이 설정 이력에서 URL 가림을, 102가 공간 구성원의 카탈로그 읽기를, 116이 이미지 표시·이미지 저장소·폐쇄망·
   닿음과 지금의 이미지 화면을 더했다.
@@ -759,6 +767,7 @@ Terraform 데이터 소스 `orbivisor_image`는 `id`와 적은 `arch`에 맞는 
   - `docs/guide/web-ui.md` VM 만들기 화면의 용도 카드와 OS 고르기 — 라이브러리에서 받은 이미지는 템플릿이 된다 — 대장 D-179와 뿌리가 같다. `template`을 준
     받기만 템플릿이 되고, 아니면 이미지로 표시한 볼륨이 된다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - CephFS와 RBD의 추천 순서와 백업 표시 예외는 코드로 확인했다. `web/src/storage/pools.test.ts`는 CephFS의 공유·파일 분류까지만 단언한다.
   - 카탈로그의 컨테이너 만들기 권한 검사와 이동 경로는 코드로 확인했다.
   - 카탈로그에서 받을 때 풀의 첫 확인을 기다리는 시간과 즉시 반환 조건은 코드로 확인했다.
   - 카탈로그는 내장 항목 뒤에 관리자 항목을 이어 보인다: 내장 항목이 16개라는 것(시험은 id마다 두 아키텍처가 있음을 본다), 모르는 아키텍처의 400.

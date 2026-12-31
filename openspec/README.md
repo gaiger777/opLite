@@ -3,14 +3,19 @@
 이미 있는 코드의 **현재 동작**을 capability마다 적은 스펙이다. 설계·계획 문서(`docs/superpowers/`)는 시간순 변경 기록이고,
 이 폴더는 기능별 현재 상태다.
 
-검토 기준 main `369fe894` (2026-12-30) · 제품 변경 끝 `a0b1bf8d` · 이전 제품 기준 `07e2fcaf`
+검토 기준 main `419a61f6` (2026-12-30) · 직전 병합 `3be0393c` · 직전 검토 `369fe894`
 
-[증분 검토](revision-369fe894.md) · [스펙 31개 대조](reviews/369fe894/independent.tsv) · [계약 변화](reviews/369fe894/contracts.tsv) · [결함과 검증 상태](reviews/369fe894/issues.tsv) · [시험 재현 조건](reviews/369fe894/reproduction.md)
+[증분 검토](revision-419a61f6.md) · [스펙 38개 대조](reviews/419a61f6/independent.tsv) · [계약 변화](reviews/419a61f6/contracts.tsv) · [결함과 검증 상태](reviews/419a61f6/issues.tsv) · [시험 재현 조건](reviews/419a61f6/reproduction.md)
+
+[CephFS 생성과 MDS 관리](specs/ceph-fs/spec.md)를 추가하고 [공유 풀](specs/storage-pools/spec.md), [기본 경보](specs/alert-defaults/spec.md) 등 기존 스펙 37개를 갱신했다.
+계획 194 중 VM 공유 폴더는 설계와 실험 기록만 확인했다.
+
+**직전 검토와 재현 기록**
+
+[이전 증분 검토](revision-369fe894.md) · [스펙 31개 대조](reviews/369fe894/independent.tsv) · [계약 변화](reviews/369fe894/contracts.tsv) · [결함과 검증 상태](reviews/369fe894/issues.tsv) · [시험 재현 조건](reviews/369fe894/reproduction.md)
 
 [SAML 로그인](specs/saml-sso/spec.md), [SCIM 토큰](specs/scim-tokens/spec.md), [SCIM 사용자·그룹 관리](specs/scim-provisioning/spec.md)를 추가했다.
 위트니스의 기록 인계, 여러 노드의 진단 로그, 영역 만료 경보와 표의 소수점 폭 계산을 포함해 기존 스펙 28개를 갱신했다.
-
-**직전 검토와 재현 기록**
 
 `07e2fcaf`에서 추가된 [같은 VG 안의 디스크 이동 제한](specs/volume-move/spec.md)과 [스토리지 균형 실험 기록](specs/storage-balance/spec.md)을 반영했다. 보조 오류 코드 `same_volume_group`과 시나리오 2개를 추가했다. 증분 검토표와 전체 시험 집계는 `a4202cbb` 시점의 기록이다. `Q-2002`~`Q-2023`의 후속 시험은 차이 대장과 별도 보고서에 반영했다.
 
@@ -21,8 +26,8 @@
 
 [이전 기준의 705개 후보 재검증과 테스트 환경 결과](reviews/834cb920/README.md) · [증분 검토와 시험 결과](revision-834cb920.md) · [19개 스펙 대조표](reviews/834cb920/independent.tsv) · [추가 계약 31개](reviews/834cb920/contracts.tsv) · [이전 증분](revision-79184548.md)
 
-스펙 236개에 요구사항 5,801개와 시나리오 18,183개가 있다. 주 계약 2,214개는 각각 한 capability가 소유한다.
-지도는 `verified` 236개와 `excluded` 1개(시험 전용 `test-hooks`)다. `draft`와 `planned`는 없다.
+스펙 237개에 요구사항 5,830개와 시나리오 18,327개가 있다. 주 계약 2,228개는 각각 한 capability가 소유한다.
+지도는 `verified` 237개와 `excluded` 1개(시험 전용 `test-hooks`)다. `draft`와 `planned`는 없다.
 
 `834cb920`의 첫 증분에서 [VM 무중단 이중화](specs/vm-ft/spec.md), [업그레이드 롤백](specs/upgrade-rollback/spec.md), [변경 예행](specs/change-rehearsal/spec.md)을 작성하고 기존 16개 스펙을 보완했다.
 이어 재검증에서 확인한 [47개 스펙의 요구사항 77개](reviews/834cb920/corrections.md)를 보완하고 시나리오 86개를 추가했다.
@@ -154,7 +159,9 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 
 스펙을 쓰고 검증하면서 찾은 것을 번호를 매겨 모은다. 번호는 다시 쓰지 않는다.
 
-`369fe894`에서 `D-1462`~`D-1470`, `Q-2024`~`Q-2025`, `U-171`을 등록했다. [이번 검증 상태와 근거](reviews/369fe894/issues.tsv)는 신규 12건과 기존 11건을 구분한다.
+`419a61f6`에서 `D-1471`~`D-1486`, `Q-2026`~`Q-2030`, `U-172`~`U-173`을 등록했다. [이번 검증 상태와 근거](reviews/419a61f6/issues.tsv)에서 신규 23건과 기존 21건을 구분한다.
+
+`369fe894`에서 `D-1462`~`D-1470`, `Q-2024`~`Q-2025`, `U-171`을 등록했다. [당시 검증 상태와 근거](reviews/369fe894/issues.tsv)는 신규 12건과 기존 11건을 구분한다.
 
 `a4202cbb`에서 `D-1450`~`D-1461`, `Q-2002`~`Q-2023`, `U-170`을 등록했다. [기존 의문 20건과 문서 차이 3건의 재검토](reviews/a4202cbb/issues.tsv)는 이 기준의 판정을 따른다.
 
@@ -241,7 +248,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | D-51 | `volume-import` | 설계 `2026-11-27-ux-overhaul-design.md` 업로드(77-8) | qcow2는 임시로 받은 뒤 변환한다 | qcow2를 qcow2 볼륨으로 파일 풀에 두면 풀에 바로 받고 변환하지 않는다 | `crates/orbivisor-api/src/uploads.rs::as_is` |
 | D-52 | `volume-import` | `crates/orbivisor-types/src/task.rs`의 `VolumeImport` 주석 | `source`를 변환하고 끝나면 지운다 | 풀에 바로 받은 업로드는 `source`가 곧 볼륨 파일이라 변환하지도 지우지도 않는다 | `crates/orbivisor-api/src/tasks.rs::import_volume` |
 | D-53 | `shared-disks` | 설계(2026-12-17 disk-move) §5.5·§4.4 | 백업 작업은 공유 디스크가 있는 VM을 건너뛰고 실행 기록에 까닭을 남긴다 | 지워진 VM과 똑같이 넘기며 까닭을 남기지 않는다 | `crates/orbivisor-api/src/backup_jobs.rs::dispatch` |
-| D-54 | `shared-disks` | 설계(2026-12-17 disk-move) §5.5 | 볼륨 스냅샷은 409 `shared_disk`로 거절한다 | RBD 풀에서만 그렇고 NFS·디렉터리·공유 LVM 풀은 그 전에 400 `snapshot_unsupported`다 | `crates/orbivisor-api/src/volume_snapshots.rs::check_snapshot_support` |
+| D-54 | `shared-disks` | 설계(2026-12-17 disk-move) §5.5 | 볼륨 스냅샷은 409 `shared_disk`로 거절한다 | RBD 풀에서만 그렇고 NFS·CephFS·디렉터리·공유 LVM 풀은 그 전에 400 `snapshot_unsupported`다 | `crates/orbivisor-api/src/volume_snapshots.rs::check_snapshot_support` |
 | D-55 | `shared-disks` | 설계(2026-12-17 disk-move) §5.5 | 공유 볼륨 붙이기는 VM의 `vm.disk`와 풀의 `storage.allocate`면 된다 | 그 볼륨을 쓰는 모든 VM의 `vm.disk`(또는 `vm.config`)도 요구한다 | `crates/orbivisor-api/src/authz/mod.rs::require_shared_users` |
 | D-56 | `shared-disks` | 설계(2026-12-17 disk-move) §5.5 | 웹의 볼륨 만들기에 "여러 VM이 함께 쓰기"가 있다 | 만들기 화면에는 없고 만든 뒤 줄 메뉴로 켠다 | `web/src/storage/create/VolumeCard.tsx` |
 | D-57 | `shared-disks` | 설계(2026-12-17 disk-move) §5.5 | 공유 바꾸기는 아무 VM·템플릿·스냅샷도 쓰지 않을 때만 되고 아니면 409 `volume_in_use`다 | 꺼진 VM이 쓰면 받고(끄기는 하나까지) 까닭마다 `vm_running`·`vm_has_snapshots`·`volume_has_snapshots`·`shared_disk`로 나눈다 | `crates/orbivisor-api/src/shared_disks.rs::set_volume_shared` |
@@ -263,7 +270,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | D-73 | `pool-import-folder` | `docs/guide/storage.md` 가져오기 폴더 | `node`를 생략하면 대상 풀을 쓸 수 있는 첫 노드에서 돈다 | 그런 노드가 없으면 파일을 보는 첫 노드로 확인해 409로 거절한다 | `crates/orbivisor-api/src/pool_import.rs::import_pool_file` |
 | D-74 | `pool-import-folder` | `docs/guide/storage.md` 가져오기 폴더 | 목록에서 빼는 것은 링크·하위 폴더·숨김·`.part`다 | 255바이트를 넘거나 역슬래시가 들었거나 UTF-8이 아닌 이름과 노드가 읽지 못하는 파일도 뺀다 | `crates/orbivisor-driver/src/import_dir.rs::scan` |
 | D-75 | `pool-import-folder` | `docs/guide/storage.md` 가져오기 폴더 | Task가 실패하면 옮긴 파일은 폴더의 원래 이름으로 돌아온다 | 폴더에 같은 이름이 있거나 풀 루트를 풀지 못하거나 이름 바꾸기가 실패하면 돌아오지 않는다 | `crates/orbivisor-api/src/tasks/pool_file.rs::give_back` |
-| D-76 | `pool-import-folder` | `docs/guide/storage.md` 가져오기 폴더 "웹" | 풀 서랍 개요에 폴더 경로가 보인다 | NFS 풀은 경로 없이 `import/`만 보인다 | `web/src/storage/PoolSheet.tsx::PoolOverview` |
+| D-76 | `pool-import-folder` | `docs/guide/storage.md` 가져오기 폴더 "웹" | 풀 서랍 개요에 폴더 경로가 보인다 | NFS·CephFS 풀은 경로 없이 `import/`만 보인다 | `web/src/storage/PoolSheet.tsx::PoolOverview` |
 | D-77 | `pool-import-folder` | 설계(2026-12-10 pool-import) §2.2 | `GET /pools/{key}/import-files`, 권한은 풀 보기 | 경로는 `/storage-pools/{key}/import-files`이고 `storage.allocate`가 있어야 한다 | `crates/orbivisor-api/src/pool_import.rs::list_import_files` |
 | D-78 | `pool-import-folder` | 설계(2026-12-10 pool-import) §2.2 | 기능이 없으면 409 `feature_unavailable`, 쓸 노드가 없으면 409 `pool_not_ready` | `cluster_upgrading`과 `pool_not_on_node`·`pool_unavailable`이다 | `crates/orbivisor-api/src/volumes.rs::check_pool_on` |
 | D-79 | `pool-import-folder` | 설계(2026-12-10 pool-import) §2.2 | Task는 `VolumeImport`이고 공간(파일 크기 + 1 GiB)을 미리 본다 | Task는 `volume-import-pool-file`이고 공간을 미리 보지 않는다 | `crates/orbivisor-api/src/pool_import.rs::import_pool_file` |
@@ -274,8 +281,8 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | D-84 | `pool-import-folder` | 설계(2026-12-10 pool-import) §2.3 | 풀 서랍에 "가져오기" 버튼이 있고 빈 목록 안내는 "5분마다"다 | 서랍에는 경로와 파일 수만 있고 안내는 15초다 | `web/src/storage/PoolSheet.tsx::PoolOverview` |
 | D-85 | `pool-import-folder` | CLI `volume import --format` 도움말 | 생략하면 공유 LVM은 raw다 | `--pool-file`이면 서버가 정하므로 모든 노드가 `lvm-shared-qcow2`를 알리면 qcow2다 | `crates/orbivisorctl/src/cli.rs::pool_file_body`, `crates/orbivisor-api/src/volumes.rs::pool_default` |
 | D-86 | `pool-import-folder` | `crates/orbivisor-api/src/tasks/pool_file.rs`의 `import` 주석 | 다시 시작한 Task는 이미 옮겼을 수 있다 | 도는 중에 끊긴 이 Task는 이어 하지 않고 실패로 끝난다 | `crates/orbivisor-api/src/tasks.rs::start` |
-| D-87 | `storage-pools` | docs/guide/storage.md 풀 종류 표 | 디렉터리·NFS 풀의 형식은 qcow2다 | qcow2(기본)와 raw를 받는다 | crates/orbivisor-types/src/storage.rs::pool_formats |
-| D-88 | `storage-pools` | web/src/storage/kinds/i18n/ko.json 종류 안내 | 디렉터리·NFS의 형식을 qcow2로만 보인다 | qcow2(기본)와 raw를 받는다 | crates/orbivisor-types/src/storage.rs::pool_formats |
+| D-87 | `storage-pools` | docs/guide/storage.md 풀 종류 표 | 디렉터리·NFS·CephFS 풀의 형식은 qcow2다 | qcow2(기본)와 raw를 받는다 | crates/orbivisor-types/src/storage.rs::pool_formats |
+| D-88 | `storage-pools` | web/src/storage/kinds/i18n/ko.json 종류 안내 | 디렉터리·NFS·CephFS의 형식을 qcow2로만 보인다 | qcow2(기본)와 raw를 받는다 | crates/orbivisor-types/src/storage.rs::pool_formats |
 | D-89 | `storage-pools` | docs/guide/storage.md#스토리지-풀과-nfs | 풀을 만들거나 지우면 곧바로 확인한다 | 풀을 바꿔도 곧바로 확인한다 | crates/orbivisord/src/pools.rs::pool_changed |
 | D-90 | `storage-pools` | docs/guide/storage.md#lvm-thin-풀 | 가져오기에서 format을 생략하면 LVM-thin은 raw, 그 밖은 qcow2다 | ZFS·RBD도 raw로 정한다 | crates/orbivisor-types/src/storage.rs::default_pool_format |
 | D-91 | `storage-pools` | docs/guide/folders.md 권한 표 | storage.config는 풀 만들기·바꾸기 권한이다 | 만들기에는 루트 cluster.admin도 들고, 풀 지우기도 storage.config다 | crates/orbivisor-api/src/resources.rs::create_pool |
@@ -292,25 +299,25 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | D-102 | `ceph-keys` | `web/src/i18n/ko.json`의 `ceph.key.rotateText`(웹 확인 문구) | 새 키를 모든 노드에 쓴 뒤 풀을 바꾼다 | 온라인이고 위트니스가 아닌 노드만 기다린다 | `crates/orbivisor-api/src/tasks/ceph/keys.rs::wait_key_gen` |
 | D-103 | `ceph-setup` | docs/guide/storage.md Ceph 자동 구성의 명령 예 | `ceph osd list`의 열은 ID HOST DEVICE CLASS SIZE USED UP IN | USED 뒤에 LATENCY 열이 더 있다 | crates/orbivisorctl/src/ceph.rs::OSD_HEADERS |
 | D-104 | `ceph-setup` | OpenAPI `POST /ceph/mons` 응답 | 202와 4XX만 있다 | monmap을 읽지 못하면 503 `ceph_unreachable`도 낸다 | crates/orbivisor-api/src/ceph.rs::check_monmap |
-| D-105 | `ceph-setup` | crates/orbivisor-api/src/ceph.rs의 PEER_TIMEOUT 주석 | 상태는 명령 여덟을 함께 돌린다 | 열을 돌린다 | crates/orbivisor-driver/src/ceph/host.rs::report |
+| D-105 | `ceph-setup` | crates/orbivisor-api/src/ceph.rs의 PEER_TIMEOUT 주석 | 상태는 명령 여덟을 함께 돌린다 | 기본 10개 명령을 실행한다. 완성된 파일 시스템의 보고서에는 `fs status`를 별도로 병행한다 | `crates/orbivisor-driver/src/ceph/host.rs::report` `crates/orbivisor-api/src/ceph.rs::local_report` |
 | D-106 | `ceph-osds` | docs/guide/storage.md 실패 뒤 다시 하기 | 도중에 실패하면 같은 명령을 다시 부르면 이어서 한다 | 이미 만들어진 OSD의 디스크는 409 `disk_in_use`로 거절된다 | crates/orbivisor-api/src/ceph.rs::check_new_disk |
-| D-107 | `ceph-setup` | docs/guide/storage.md 실패 뒤 다시 하기 | 부트스트랩이 실패하면 `ceph status`가 마지막 오류를 보인다 | CLI는 `GET /ceph/status`만 읽고 `last_error`는 `GET /ceph`와 웹에만 있다 | crates/orbivisorctl/src/ceph.rs::ceph |
+| D-107 | `ceph-setup` | docs/guide/storage.md 실패 뒤 다시 하기 | 부트스트랩이 실패하면 `ceph status`가 마지막 오류를 보인다 | 일반 출력에서 파일 시스템 보고서가 있으면 `GET /ceph`도 조회해 `wide_vms`를 쓰지만 `last_error`는 표시하지 않는다 | crates/orbivisorctl/src/ceph.rs::ceph |
 | D-108 | `ceph-setup` | docs/guide/storage.md Ceph 자동 구성의 명령 예 | `ceph client install --all`은 데몬이 없는 노드에 설치한다 | 위트니스가 아닌 모든 노드에 요청한다 | crates/orbivisorctl/src/ceph.rs::client_nodes |
 | D-109 | `ceph-setup` | `POST /ceph/mgrs`의 API 설명 | 오류는 모니터 더하기와 같다 | public 망 주소(400)와 monmap(409·503)을 확인하지 않는다 | crates/orbivisor-api/src/ceph.rs::add_mgr |
-| D-110 | `ceph-lifecycle` | `docs/guide/storage.md` 유지보수와 Ceph | `noout`을 20초마다와 노드가 바뀔 때 맞춘다 | 20초마다와 `Ceph` 리소스가 바뀔 때 맞추고 노드의 변경은 기다리지 않는다 | `crates/orbivisor-api/src/ceph_agent.rs::ceph_changed` |
+| D-110 | `ceph-lifecycle` | `docs/guide/storage.md` 유지보수와 Ceph | `noout`을 20초마다와 노드가 바뀔 때 맞춘다 | 20초마다와 `Ceph` 또는 `StoragePool` 리소스가 바뀔 때 맞춘다. 노드 변경 자체를 기다리지 않는다 | `crates/orbivisor-api/src/ceph_agent.rs::ceph_changed` |
 | D-111 | `ceph-osds` | `docs/superpowers/plans/2026-12-18-plan130-ceph-2.md` 단계 2 | OSD 빼기의 진행률에 옮길 PG 수를 보인다 | 진행률은 단계 이름뿐이고 PG 수는 노드의 로그와 실패 메시지에만 있다 | `crates/orbivisor-api/src/tasks/ceph.rs::stage` |
 | D-112 | `ceph-lifecycle` | `docs/superpowers/plans/2026-12-18-plan130-ceph-2.md` 단계 2 | mon은 저장소를 옮긴 뒤 `mons`에서 빼고, mgr은 키를 지운 뒤 디렉터리를 옮긴다 | mon은 `mons`에서 먼저 빼고 유닛을 멈추며, mgr은 디렉터리를 먼저 옮기고 키를 지운다 | `crates/orbivisor-api/src/tasks/ceph.rs::remove_mon` `crates/orbivisor-api/src/tasks/ceph.rs::remove_mgr` |
 | D-113 | `ceph-lifecycle` | `docs/superpowers/plans/2026-12-18-plan130-ceph-2.md` 보안 | RPC `CephAdmin`이 받는 일에 `noout`이 있다 | RPC에는 없고 mon 노드의 에이전트와 Task가 직접 건다 | `crates/orbivisor-types/src/ceph.rs::CephAdminOp` |
 | D-114 | `ceph-osds` | `POST /ceph/osds/{id}/replace`의 API 설명, `docs/guide/storage.md` 빼기와 디스크 바꾸기 | 바꾸기의 오류가 빼기와 같고 `ceph_not_safe`도 함께 걸린다 | 바꾸기는 `ceph_not_safe`를 보지 않는다 | `crates/orbivisor-api/src/ceph.rs::replace_osd` |
 | D-115 | `ceph-osds` | `docs/guide/storage.md` 빼기와 디스크 바꾸기 | 뺄 OSD가 호스트의 마지막 up OSD일 때 `ceph_not_safe`를 본다 | 뺄 OSD 자신이 up인지 보지 않고, 남는 OSD는 up이면서 in인 것만 센다 | `crates/orbivisor-api/src/ceph.rs::check_osd_removable` |
 | D-116 | `ceph-osds` | `docs/guide/storage.md` 빼기와 디스크 바꾸기 | 데이터가 30분 동안 더 옮겨지지 않을 때 실패한다 | 계속 옮겨져도 모두 24시간이 지나면 실패한다 | `crates/orbivisor-api/src/tasks/ceph.rs::SAFE_TO_DESTROY_LIMIT` |
-| D-117 | `ceph-lifecycle` | `docs/guide/storage.md` 유지보수와 Ceph | DPM도 Ceph에 묻고 안 된다고 하면 재우지 않는다 | mon·mgr·OSD가 있는 노드를 Ceph에 묻지 않고 늘 거절한다 | `crates/orbivisor-types/src/dpm.rs::DpmRefusal` |
+| D-117 | `ceph-lifecycle` | `docs/guide/storage.md` 유지보수와 Ceph | DPM도 Ceph에 묻고 안 된다고 하면 재우지 않는다 | mon·mgr·OSD 노드는 Ceph에 묻기 전에 DPM에서 거절한다. MDS만 있는 노드는 이 사전 거절 대상에서 빠지며 비우기 검사를 거친다 | `crates/orbivisor-types/src/dpm.rs::DpmRefusal` |
 | D-118 | `ceph-lifecycle` | `docs/guide/storage.md` 유지보수와 Ceph | `force`는 감사 기록에 `(force)`로 남는다 | 유지보수 API만 그렇고 비우기와 노드 쓰기는 `Ceph ok-to-stop skipped`가 든 다른 문구다 | `crates/orbivisor-api/src/drain.rs::drain_node` `crates/orbivisor-api/src/resources.rs::update_node` |
 | D-119 | `ceph-pools` | `docs/guide/storage.md` Ceph 자동 구성 "풀 크기", `create_ceph_pool`의 API 설명, `CephPoolRequest.size`의 설명, CLI `ceph pool create --size` 도움말 | 기본 복제 수는 min(3, OSD가 up인(또는 있는) 호스트 수)다 | up이면서 in이고 장치 종류가 맞는 OSD의 장애 영역 수로 센다 | `crates/orbivisor-api/src/ceph_pools.rs::places` |
 | D-120 | `ceph-pools` | `docs/guide/storage.md` Ceph 자동 구성 "저장 정책" | 자리 수는 장치 종류가 맞는 up OSD의 호스트 수(`osd`면 OSD 수)다 | in인 OSD만 세고 `rack`·`row`·`room`이면 그 층의 이름 수를 센다 | `crates/orbivisor-api/src/ceph_pools.rs::places` |
 | D-121 | `ceph-pools` | `docs/guide/storage.md` "랙·줄·방 장애 영역" | 기능 `ceph-crush-topology`가 모든 노드에 있어야 한다 | `GET /ceph/crush`는 기능을 확인하지 않는다 | `crates/orbivisor-api/src/ceph_crush.rs::get_crush` |
 | D-122 | `ceph-pools` | `docs/guide/storage.md` "이미 있는 풀의 정책 바꾸기" | 그 장치 종류의 up OSD가 없으면 409 `ceph_not_ready`다 | 장애 영역이 `rack`·`row`·`room`이고 그 층에 놓인 OSD가 없을 때도 같은 409다 | `crates/orbivisor-api/src/ceph_pools.rs::plan_change` |
-| D-123 | `ceph-pools` | `docs/guide/storage.md` "이미 있는 풀의 정책 바꾸기" | Orbivisor 스토리지 풀이 아닌 Ceph 풀이면 409 `ceph_pool_foreign`이다 | 같은 Ceph를 관리 conf가 아닌 conf로 등록한 스토리지 풀의 Ceph 풀도 같은 409다 | `crates/orbivisor-api/src/ceph.rs::local_report` |
+| D-123 | `ceph-pools` | `docs/guide/storage.md` "이미 있는 풀의 정책 바꾸기" | Orbivisor 스토리지 풀이 아닌 Ceph 풀이면 409 `ceph_pool_foreign`이다 | 같은 Ceph를 관리 conf가 아닌 conf로 등록한 스토리지 풀의 Ceph 풀도 같은 409다 | `crates/orbivisor-api/src/ceph.rs::managed_rbd_pools` |
 | D-124 | `ceph-pools` | `docs/guide/storage.md` "랙·줄·방 장애 영역" | 레이블 값의 규칙은 `[A-Za-z0-9._-]` 1~64자다 | `default`도 거절하고 오류 글은 글자와 길이만 말한다 | `crates/orbivisor-api/src/ceph_crush.rs::valid_bucket` |
 | D-125 | `ceph-pools` | `docs/guide/storage.md` "랙·줄·방 장애 영역" | 웹의 풀 만들기·정책 바꾸기에서 랙·줄·방을 고를 수 있다 | OSD가 이미 놓인 층만 보이므로 맞추기 전에는 고를 수 없다 | `web/src/ceph/ceph.ts::topologyDomains` |
 | D-126 | `ceph-pools` | `docs/guide/storage.md` "파일 위치", `create_ceph_pool`의 API 설명, CLI `ceph pool create` 도움말 | 등록하는 RBD 풀의 사용자는 `orbivisor`다 | 클라이언트 키를 바꾼 뒤에는 지금 세대의 이름(`orbivisor-1` 등)이다 | `crates/orbivisor-api/src/tasks/ceph.rs::create_pool` |
@@ -322,7 +329,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | D-132 | `key-providers` | `create_key_provider`·`rotate_key_provider`의 API 문서 선언 | 실패 상태는 `4XX`뿐이다 | 502 `kms_unreachable`·`kms_error`로도 답한다 | `crates/orbivisor-api/src/key_providers.rs::kmip_error` |
 | D-133 | `key-providers` | `docs/guide/encryption.md` 키 공급자: 내장과 KMIP | 모든 노드가 `disk-encryption`을 알 때만 만들 수 있다 | 회전과 복원도 409 `cluster_upgrading`으로 막는다 | `crates/orbivisor-api/src/key_providers.rs::restore_key_provider` |
 | D-134 | `key-providers` | `docs/guide/encryption.md` 노드 준비와 경보 | 경보는 KMIP에 닿지 않거나 어느 노드에도 KEK가 없을 때다 | KMS의 거절과 지문이 다른 키에도 울리고, KEK를 이미 가진 노드에서는 KMS가 멈춰도 울리지 않는다 | `crates/orbivisor-api/src/key_ring.rs::sync_once` |
-| D-135 | `key-providers` `alert-defaults` `vm-ft` | `docs/guide/cluster.md` 기본 안전 규칙 | 본문은 29개라고 적었고 표의 34행에 적힌 규칙 35개에는 `default-key-provider-unreachable`이 없다 | 이 규칙(critical, 60초)을 포함해 총 57개다. 표에서 빠진 22개는 `default-evpn-down`, `default-wire-encryption-failed`, `default-port-mirror-failed`, `default-router-bgp-down`, `default-audit-chain-broken`, `default-audit-retention-short`, `default-audit-write-failed`, `default-ca-request-waiting`, `default-ft-failover`, `default-ft-seed-failed`, `default-ft-unprotected`, `default-key-provider-unreachable`, `default-node-exec-log-tampered`, `default-node-lockdown-overridden`, `default-node-secrets-locked`, `default-node-trust-unapproved`, `default-node-unknown-executable`, `default-node-unstable`, `default-node-untrusted`, `default-remote-token-expiring`, `default-security-advisory`, `default-token-reuse-detected`이다 | `crates/orbivisor-types/src/alert.rs::default_safety_rules` |
+| D-135 | `key-providers` `alert-defaults` `vm-ft` | `docs/guide/cluster.md` 기본 안전 규칙 | 본문은 29개라고 적었고 표의 36행에 적힌 규칙 37개에는 `default-key-provider-unreachable`이 없다 | 이 규칙(critical, 60초)을 포함해 총 59개다. 표에서 빠진 22개는 `default-evpn-down`, `default-wire-encryption-failed`, `default-port-mirror-failed`, `default-router-bgp-down`, `default-audit-chain-broken`, `default-audit-retention-short`, `default-audit-write-failed`, `default-ca-request-waiting`, `default-ft-failover`, `default-ft-seed-failed`, `default-ft-unprotected`, `default-key-provider-unreachable`, `default-node-exec-log-tampered`, `default-node-lockdown-overridden`, `default-node-secrets-locked`, `default-node-trust-unapproved`, `default-node-unknown-executable`, `default-node-unstable`, `default-node-untrusted`, `default-remote-token-expiring`, `default-security-advisory`, `default-token-reuse-detected`이다 | `crates/orbivisor-types/src/alert.rs::default_safety_rules` |
 | D-136 | `key-providers` | 계획 103의 103-4 기록 | KMS의 이상한 답은 502 `kms_error`다 | KMIP 메시지가 아닌 답은 502 `kms_unreachable`이다 | `crates/orbivisor-api/src/kmip.rs::read_message` |
 | D-137 | `disk-encryption` | `docs/guide/encryption.md` 암호화 VM·볼륨 만들기 | `PUT /vms/{key}`는 `encryption`을 넣거나 빼거나 바꾸지 못한다 | 거절하지 않고 본문의 값을 버린 뒤 200으로 답한다 | `crates/orbivisor-api/src/vms.rs::prepare_with` |
 | D-138 | `disk-encryption` `fleet-move` | `docs/guide/encryption.md` 웹 | 서버의 거절 예로 `vtpm_encrypted`를 든다 | 암호화·풀기 API는 이 코드를 내지 않는다. 다른 클러스터로 옮길 때만 난다 | `crates/orbivisor-api/src/fleet_incoming.rs` |
@@ -627,7 +634,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | D-437 | `fleet-incoming` `fleet-receive` | docs/superpowers/specs/2026-12-06-fleet-design.md 8.3 | 임대가 끝나면 대상 노드에 취소를 보낸다 | 기록만 지운다 | crates/orbivisor-api/src/fleet_incoming.rs::roll_back |
 | D-438 | `fleet-incoming` `fleet-receive` | OpenAPI의 `/fleet/incoming`과 `/fleet/incoming/{vm}/wait` 응답 | 200·201·4XX만 있다 | 503 `target_unavailable`과 507 `insufficient_storage`도 낸다(`/wait`는 503만) | crates/orbivisor-api/src/fleet_incoming.rs::target_error, crates/orbivisor-api/src/fleet_incoming.rs::wait_incoming |
 | D-439 | `fleet-incoming` | docs/superpowers/specs/2026-12-06-fleet-design.md 13, docs/guide/fleet.md 막히는 VM | 받는 쪽이 호스트 PCI·USB 장치를 409 `migration_unsupported`로 막는다 | VM 스펙에 그런 칸이 없고 받는 쪽 검사도 없다 | crates/orbivisor-api/src/fleet_incoming.rs::plan |
-| D-440 | `fleet-incoming` `fleet-receive` | docs/guide/fleet.md 같은 저장소 | 서로 등록하지 않았으면 늘 복사한다 | 같은 공유 VG는 409 `same_volume_group`, 켜진 VM의 같은 NFS·RBD는 409 `target_failed` | crates/orbivisor-types/src/fleet_move.rs::same_vg_mode |
+| D-440 | `fleet-incoming` `fleet-receive` | docs/guide/fleet.md 같은 저장소 | 서로 등록하지 않았으면 늘 복사한다 | 같은 공유 VG는 409 `same_volume_group`, 켜진 VM의 같은 NFS·RBD·CephFS는 409 `target_failed` | crates/orbivisor-types/src/fleet_move.rs::same_vg_mode |
 | D-441 | `fleet-incoming` | docs/guide/fleet.md 받는 쪽 권한 | 보안 그룹, ISO, GPU, 노드 그룹, 허용 주소의 권한이 목록에 없다 | VM 만들기와 같은 권한을 본다 | crates/orbivisor-api/src/vms.rs::check_attachments |
 | D-442 | `live-migration` | docs/guide/vms.md 라이브 마이그레이션, 설계 2026-10-30-live-migration-design.md 8절 | 겹침: `D-428`과 같은 줄이다 | `D-428`을 본다 | crates/orbivisor-api/src/disk_move.rs::cancellable |
 | D-443 | `live-migration` | docs/guide/vms.md 라이브 마이그레이션 요구 사항 | QEMU 버전과 CPU가 같아야 하고 CPU는 확인하지 않는다 | 더 새 QEMU로 옮길 수 있고 CPU를 확인한다 | crates/orbivisor-types/src/qemu_version.rs::may_receive |
@@ -998,7 +1005,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | D-808 | `backup-api` | 설계 2026-12-16-plan113 §5 | 티켓은 base64url, 목록은 ?vm=이고 cluster.admin은 모두 봄, 답의 칸은 vm, 공간 부족은 503 fleece_lost, 구역에 zero 칸 | 티켓은 16진, 목록은 target과 all이고 관리자도 all 없이는 자기 것만, 칸은 target, 오류는 disk_unavailable, zero 칸은 없다 | crates/orbivisor-types/src/backup_api.rs::SessionOpened |
 | D-809 | `backup-api` | crates/orbivisor-api/src/backup_api.rs abort_backup_session의 API 설명 | 세션 Task가 1초 안에 보고 닫는다 | 1초는 알아채는 간격이고 도는 요청을 30초까지 더 기다린다. 줄에서 기다리거나 여는 중이면 디스크를 다 연 뒤에 닫는다 | crates/orbivisor-api/src/tasks/backup_api.rs::run |
 | D-810 | `backup-api` | docs/guide/backup-api.md 체크포인트 규칙, 설계 2026-12-16-plan113 §4 | 로컬 디스크를 옮긴 라이브 마이그레이션이면 체크포인트가 없어진다 | 미러하는 디스크의 opl- 비트맵을 함께 넘기고 qcow2를 raw로 옮길 때만 지운다(로컬 복제본을 따라잡는 경우는 incremental-backups) | crates/orbivisor-driver/src/qemu.rs::migrated_bitmaps |
-| D-811 | `backup-api` | docs/guide/backup-api.md 체크포인트 규칙, 설계 2026-12-16-plan113 §4 | 디스크를 늘리면 체크포인트가 없어진다 | 실행 중 늘리기는 깨진 비트맵만 지워 온전한 체크포인트가 남고, 세션은 크기를 보지 않아 증분으로 연다. 꺼진 채 늘리면 디렉터리·NFS 풀의 qcow2만 비트맵을 지운다 | crates/orbivisor-driver/src/qemu.rs::block_resize |
+| D-811 | `backup-api` | docs/guide/backup-api.md 체크포인트 규칙, 설계 2026-12-16-plan113 §4 | 디스크를 늘리면 체크포인트가 없어진다 | 실행 중 늘리기는 깨진 비트맵만 지워 온전한 체크포인트가 남고, 세션은 크기를 보지 않아 증분으로 연다. 꺼진 채 늘리면 디렉터리·NFS·CephFS 풀의 qcow2만 비트맵을 지운다 | crates/orbivisor-driver/src/qemu.rs::block_resize |
 | D-812 | `backup-api` | docs/guide/backup-api.md 체크포인트 규칙, 설계 2026-12-16-plan113 §4 | 체크포인트가 없어지는 때의 목록에 VM을 껐다 켠 때가 없다 | raw 디스크의 비트맵은 이미지에 저장되지 않아 VM을 껐다 켜면 체크포인트가 없어진다 | crates/orbivisor-driver/src/qemu.rs::bitmap_add |
 | D-813 | `backup-api` | 설계 2026-12-16-plan113 §6, crates/orbivisor-api/src/tasks/backup_api.rs 파일 주석 | 데몬이 다시 뜬 뒤 남은 시점 고정은 다음 fleece_begin이나 다른 백업이 치운다 | 데몬이 VM에 다시 붙을 때 바로 치운다 | crates/orbivisor-driver/src/qemu.rs::clear_left_fleecing |
 | D-814 | `dr-failover` | docs/guide/backup.md 재해 뒤 prod가 돌아올 때 | 목록이 비면 409 dr_nothing_to_fence라는 사전 검사를 clear-fence 항목에 이어 적었다 | 그 검사는 fence-source의 것이고 clear-fence는 빈 목록에도 200이다 | crates/orbivisor-api/src/dr/mod.rs::clear_fence |
@@ -1648,6 +1655,22 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | D-1468 | `scim-provisioning` `login-sessions` `api-tokens` | `docs/guide/access.md` SCIM 끄기 | 비활성화 응답 시 모든 노드에서 세션과 토큰이 끊긴다 | 각 노드가 사용자 변경을 적용한 뒤 거절한다. 설계 10절은 두 노드가 12ms 뒤 401인 관측 사례다 | `crates/orbivisor-api/src/auth.rs::principal_for` |
 | D-1469 | `user-groups` `scim-provisioning` | `orbivisorctl group` 도움말과 `docs/guide/folders.md` 로컬 그룹 | 연결할 외부 그룹으로 LDAP와 OIDC를 설명한다 | SAML 그룹과 SCIM 그룹의 이름·외부 ID도 매핑에 쓸 수 있다 | `crates/orbivisor-api/src/scim_sync.rs::aliases` |
 | D-1470 | `diagnose` | `docs/guide/logs.md` 원인 찾기 | 로그를 볼 권한이 없으면 시간표 위에 알린다 | `node_logs_admin_only` 등 안내는 시간표 아래에 나온다 | `web/src/diagnose/DiagnosePage.tsx::DiagnosePage` |
+| D-1471 | `ceph-fs` | `docs/guide/storage.md` CephFS | MDS가 둘 이상이어야 한다 | MDS 한 대를 명시해도 202로 접수한다. 한 대를 고른 웹은 대기 서버가 없음을 경고한다. 두 대는 장애 인계를 위한 구성이다 | `crates/orbivisor-api/src/ceph_fs.rs::mds_nodes` `web/src/ceph/create/quick.tsx::FsCard` |
+| D-1472 | `ceph-fs` | 계획 194 설계 2.1절·6절 | `--mds node1,node2`와 `ceph fs status`를 제시한다 | `--mds node1 --mds node2`로 반복 지정한다. 파일 시스템 상태는 `ceph status`에 나온다 | `crates/orbivisorctl/src/ceph.rs::CephFsCmd` |
+| D-1473 | `ceph-fs` | 계획 194 설계 2.1절 | 노드마다 먼저 MDS 작업을 만든다 | 상위 생성 작업에서 로컬 MDS를 직접 추가한다. 원격 노드에만 별도 하위 작업을 만든다 | `crates/orbivisor-api/src/tasks/ceph/fs.rs::create_fs` |
+| D-1474 | `ceph-fs` | 계획 194 설계 2.1절의 bulk | 메타데이터 풀의 bulk를 끈다 | 데이터 풀에만 bulk를 켜고 메타데이터 풀에는 명시적으로 설정하지 않는다 | `crates/orbivisor-driver/src/ceph/fs.rs::create_fs` |
+| D-1475 | `ceph-fs` `ceph-keys` | 계획 194 설계 2.3절과 안내서의 RBD 풀 분류 | rgw·mgr 용도는 제외하고 RBD 풀에만 허용한다 | 등록된 관리 RBD 풀에는 두 용도의 예외가 있다. 미등록 풀도 용도 미지정이면 포함될 수 있다. CephFS 용도와 새 파일 시스템의 두 풀은 제외한다 | `crates/orbivisor-driver/src/ceph/fs.rs::rbd_caps` |
+| D-1476 | `ceph-fs` | 계획 194 1부 작업 3 | MDS 키를 지운 뒤 디렉터리를 삭제한다 | 디렉터리 이름을 먼저 바꿔 보존한 뒤 키를 삭제한다 | `crates/orbivisor-driver/src/ceph/fs.rs::remove_mds` |
+| D-1477 | `ceph-setup` | `docs/guide/storage.md` 파일 위치 | mon·mgr·OSD의 설정과 mon·mgr의 관리자 키링을 설명한다 | MDS도 외부 설정 충돌 검사 대상이다. MDS 추가 중에는 관리자 키링이 필요하다 | `crates/orbivisor-driver/src/ceph/host.rs::check_foreign` `crates/orbivisor-api/src/tasks/ceph/fs.rs::add_mds` `crates/orbivisor-api/src/ceph_agent.rs::sync` |
+| D-1478 | `ceph-lifecycle` | `docs/guide/storage.md` 차례 재시작 | 파일 시스템이 있을 때 MDS 재시작을 설명한다 | 만들다가 멈춰 마운트 키가 없어도 기록된 MDS를 이름순으로 재시작한다. 회복 대기를 생략한다 | `crates/orbivisor-api/src/tasks/ceph/fs.rs::restart_mds` |
+| D-1479 | `storage-pools` | 계획 194 1부 작업 1 | 파일 시스템 이름 검사 예시는 1~64자다 | 풀에 등록할 파일 시스템 이름은 ASCII 1~63자이며 하이픈으로 시작할 수 없다. 관리형 생성은 파생 풀 이름 제한도 받는다 | `crates/orbivisor-types/src/storage.rs::valid_ceph_name` `crates/orbivisor-api/src/ceph.rs::check_ceph_pool_free` |
+| D-1480 | `volume-import` | `docs/guide/vms.md` ISO와 이미지 업로드 | 디렉터리·NFS만 열거한다 | CephFS도 ISO 파일과 직접 업로드의 파일 풀로 허용한다 | `crates/orbivisor-api/src/volumes.rs::check_iso` `crates/orbivisor-api/src/uploads.rs::direct_root` |
+| D-1481 | `pool-import-folder` | `docs/guide/storage.md` 가져오기 폴더 | 디렉터리·NFS만 열거한다 | CephFS 풀도 가져오기 폴더 대상이다 | `crates/orbivisor-api/src/pool_import.rs::is_file_pool` |
+| D-1482 | `shared-disks` | `docs/guide/storage.md` 공유 디스크 및 로컬 풀 오류 문구 | 허용 풀 목록에 CephFS가 빠져 있다 | CephFS도 공유 파일 풀이다. 독립 raw 볼륨 등 기존 조건을 적용한다 | `crates/orbivisor-types/src/storage.rs::shared_volume_problem` |
+| D-1483 | `templates-clones` | `docs/guide/vms.md` 템플릿 표 | 디렉터리·NFS만 qcow2 겹층으로 표시한다 | CephFS의 연결 복제에도 qcow2 겹층을 쓴다 | `crates/orbivisor-api/src/tasks/clone.rs::linked_format` |
+| D-1484 | `vm-export` | `docs/guide/vms.md` OVA 내보내기와 API 설명 | 디렉터리·NFS만 명시한다 | CephFS도 파일 풀로 받아 내보낼 수 있다 | `crates/orbivisor-api/src/vm_exports.rs::is_file_pool` |
+| D-1485 | `backups` `backup-stores` | `docs/guide/backup.md` 백업 풀과 풀 안의 저장소 | 디렉터리·NFS로 한정한다 | CephFS도 백업을 허용할 수 있고 그 풀에 저장소를 만들 수 있다 | `crates/orbivisor-types/src/storage.rs::validate` `crates/orbivisor-api/src/backups.rs::check_backup` `crates/orbivisor-api/src/backup_stores.rs::create_store` `crates/orbivisor-api/src/stores.rs::open_backend` |
+| D-1486 | `fleet-move` `fleet-incoming` `fleet-receive` | `docs/guide/fleet.md` 같은 저장소와 한계 | NFS·RBD·공유 LVM만 설명한다 | CephFS도 식별 정보를 보내고 수신 측이 같은 저장소인지 판정한다. 옛 마운트 표기에서 FSID를 얻지 못할 수 있다 | `crates/orbivisor-api/src/fleet_move.rs::base_incoming_request` `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-driver/src/mounts.rs::cephfs_fsid` |
 
 ### Q — 결함 의심과 의문
 
@@ -1742,7 +1765,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | Q-91 | `storage-pools` | 결함 의심: 풀 용량이 Terraform과 인벤토리에 나오지 않는다 | 풀 리소스의 status.total_bytes·available_bytes를 쓰는 코드가 없는데 Terraform 데이터 소스와 인벤토리가 이 칸을 용량으로 내보인다 | NFS 설계 §3은 이 칸을 비우고 노드별 값을 기준으로 삼기로 했다 | crates/orbivisor-api/src/inventory.rs, terraform/internal/datasources/datasources.go::poolModel | 높음 |
 | Q-92 | `storage-pools` | 결함 의심: 로컬로 되돌릴 때 꺼서 옮기기와 ISO를 보지 않는다 | 라이브 마이그레이션 Task와 디스크만 보고 vm-move-cold Task와 CD-ROM의 ISO는 보지 않는다 | 배치 검사는 ISO도 본다. 옮기는 중이거나 ISO를 다른 노드에서 쓰는 풀이 로컬이 될 수 있어 보인다 | crates/orbivisor-api/src/resources.rs::check_pool_local | 중간 |
 | Q-93 | `storage-pools` | 결함 의심: 멈춘 디렉터리 풀에 NFS 오류 문구가 남는다 | 앞 확인이 멈춰 있고 앞 상태가 없으면 디렉터리 풀도 nfs server not responding으로 적는다 | 디렉터리 풀에는 pool directory not responding이 따로 있다 | crates/orbivisord/src/pools.rs::tick | 높음 |
-| Q-94 | `storage-pools` | 결함 의심: 언마운트 검사가 migrating VM과 ISO를 세지 않는다 | starting·running·stopping VM의 디스크만 세고 migrating VM과 CD-ROM의 ISO는 세지 않는다 | 지표·OVN 코드는 migrating도 도는 VM으로 본다. umount를 -f 없이 부르므로 파일이 열려 있으면 실패할 것으로 보인다 | crates/orbivisord/src/pools.rs::busy_pool_dirs | 낮음 |
+| Q-94 | `storage-pools` | 결함 의심: 언마운트 검사가 migrating VM과 ISO를 세지 않는다 | NFS·CephFS에서 starting·running·stopping VM의 디스크만 세고 migrating VM과 CD-ROM의 ISO는 세지 않는다 | 지표·OVN 코드는 migrating도 도는 VM으로 본다. umount를 -f 없이 부르므로 파일이 열려 있으면 실패할 것으로 보인다 | crates/orbivisord/src/pools.rs::busy_pool_dirs | 낮음 |
 | Q-95 | `storage-pools` | 결함 의심: fsid 읽기가 멈추면 RBD 풀이 준비되지 않는다 | rbd ls와 ceph df가 성공해도 ceph fsid가 멈추면 10초 뒤 rbd timed out이다 | 주석은 fsid를 읽지 못해도 풀은 준비됐다고 한다 | crates/orbivisord/src/pools.rs::spawn_rbd_check | 낮음 |
 | Q-96 | `storage-pools` | 결함 의심: 풀 지우기와 볼륨 만들기가 겹치면 풀 없는 볼륨이 남을 수 있다 | 지우기는 볼륨 목록을 본 뒤 지우고 만들기는 볼륨을 쓴 뒤 풀을 다시 보지 않는다 | 볼륨이 남은 풀은 지우지 않는다는 규칙이 겹친 요청에서 깨질 수 있다. 만들기 Task가 풀이 없으면 실패하며 치우므로 틈은 좁다 | crates/orbivisor-api/src/resources.rs::delete_pool, crates/orbivisor-api/src/volumes.rs::create_volume | 낮음 |
 | Q-97 | `storage-pools` | 결함 의심: 웹이 관리자가 아닌 사용자에게도 지우기 방법 낮추기를 고르게 한다 | 설정 탭은 storage.config만 있으면 낮추는 값도 고르게 하고 서버가 403으로 거절한다 | 같은 탭의 공유 스위치는 루트 cluster.admin에게만 보인다 | web/src/storage/PoolSheet.tsx::PoolSettings | 중간 |
@@ -1766,12 +1789,12 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | Q-115 | `ceph-setup` | 의문: 자리의 60초 유예와 노드 시계 | Task id의 시각과 요청을 받은 노드의 시계를 견준다 | 시계가 60초 넘게 어긋나면 두 요청이 모두 지나갈 수 있다 | crates/orbivisor-api/src/ceph.rs::made_within | 낮음 |
 | Q-116 | `ceph-osds` | 결함 의심: 디스크 바꾸기는 사본을 둘 호스트가 모자란지 보지 않는다 | 호스트의 마지막 OSD여도 202로 받아 out하고, 옮길 곳이 없으면 30분 뒤 실패하며 OSD는 out인 채 남는다 | `check_osd_removable`의 주석은 destroy도 함께 말하고 API 설명은 오류가 빼기와 같다고 한다 | `crates/orbivisor-api/src/ceph.rs::replace_osd` | 높음 |
 | Q-117 | `ceph-lifecycle` `ceph-osds` | 결함 의심: 도중에 실패한 빼기·바꾸기를 API로 이어서 할 수 없는 때가 있다 | purge 뒤나 `mons`에서 뺀 뒤 실패하면 다시 불러도 404, 새 OSD가 만들어진 뒤 실패하면 같은 디스크로 409 `disk_in_use`다 | 안내서는 다시 불러도 이어진다고 하고 실행기에 잇는 갈래가 있지만 API의 확인이 먼저 막는다 | `crates/orbivisor-api/src/ceph.rs::osd_and_node` `crates/orbivisor-api/src/ceph.rs::remove_mon` `crates/orbivisor-api/src/ceph.rs::check_new_disk` | 높음 |
-| Q-118 | `ceph-lifecycle` | 결함 의심: 60분을 넘긴 하위 Task가 뒤늦게 데몬을 다시 켤 수 있다 | 차례 재시작만 실패하고 `ceph-node-restart`는 남아 나중에 `noout`과 정족수 기다림 없이 돈다 | 안내서는 한 노드씩 하고 실패하면 그 자리에서 멈춘다고 한다 | `crates/orbivisor-api/src/tasks/ceph.rs::restart_on` `crates/orbivisor-api/src/ceph.rs::check_busy` | 중간 |
+| Q-118 | `ceph-lifecycle` | 결함 의심: 60분을 넘긴 하위 Task가 뒤늦게 데몬을 다시 켤 수 있다 | 차례 재시작만 실패하고 `ceph-node-restart`는 남아 나중에 `noout`과 정족수 기다림 없이 돈다 | 안내서는 한 노드씩 하고 실패하면 그 자리에서 멈춘다고 한다 | `crates/orbivisor-api/src/tasks/ceph.rs::run_on` `crates/orbivisor-api/src/ceph.rs::check_busy` | 중간 |
 | Q-119 | `ceph-lifecycle` | 결함 의심: 사람이 같은 CRUSH 호스트에 건 `noout`도 풀린다 | 이미 걸려 있는지 보지 않고 걸고 끝나면 `unset-group`으로 푼다 | 안내서와 `ceph_agent.rs`의 주석은 사람이 건 `noout`은 건드리지 않는다고 한다 | `crates/orbivisor-api/src/ceph_agent.rs::sync_noout` `crates/orbivisor-api/src/tasks/ceph.rs::rolling_restart` | 중간 |
 | Q-120 | `ceph-osds` | 결함 의심: 장애 영역이 OSD인 풀도 호스트 수로 센다 | 한 호스트에 사본을 둘 수 있는 풀이어도 복제 수가 남는 호스트 수보다 크면 409 `ceph_not_safe`이고 `force`가 없다 | 거절의 까닭은 사본을 둘 곳이 없다는 것인데 이 풀에는 맞지 않고 보고서에 `failure_domain`이 있다 | `crates/orbivisor-api/src/ceph.rs::check_osd_removable` | 중간 |
 | Q-121 | `ceph-osds` | 결함 의심: 이미 down·out인 OSD를 빼는 것도 사본 확인에 막힌다 | 그 호스트에 다른 up·in OSD가 없으면, 빼도 up·in 호스트 수가 그대로여도 409 `ceph_not_safe`이고 `force`가 없다 | 주석과 안내서는 그 OSD가 호스트의 마지막 up OSD일 때라고 한다 | `crates/orbivisor-api/src/ceph.rs::check_osd_removable` | 중간 |
 | Q-122 | `ceph-lifecycle` `ceph-osds` | 결함 의심: `zap` 없이 뺀 OSD를 노드가 아직 있는 OSD로 본다 | LVM이 남아 마지막 OSD였어도 `osd_nodes`에 노드가 남고, 차례 재시작이 purge한 번호를 켜고 up을 기다리다 매번 실패한다 | 계획 130은 노드의 마지막 OSD면 `osd_nodes`에서 뺀다고 하고, 고르는 값인 `zap`을 고르지 않으면 다른 기능이 막힌다 | `crates/orbivisor-driver/src/ceph/lifecycle.rs::has_local_osds` `crates/orbivisor-driver/src/ceph/maintenance.rs::local_osd_ids` | 중간 |
-| Q-123 | `ceph-osds` | 결함 의심: 디스크 바꾸기가 꾸러미와 주 판을 옛 OSD를 없앤 뒤에 확인한다 | 노드의 Ceph 주 판이 `release`와 다르면 destroy와 옛 디스크 지우기 뒤에 실패해 OSD 하나가 빈 채 남는다 | 새 디스크는 옛 OSD를 건드리지 않으려고 미리 다시 본다 | `crates/orbivisor-api/src/tasks/ceph.rs::replace_osd` `crates/orbivisor-api/src/tasks/ceph.rs::install_daemon` | 중간 |
+| Q-123 | `ceph-osds` | 결함 의심: 디스크 바꾸기가 꾸러미와 주 판을 옛 OSD를 없앤 뒤에 확인한다 | 노드의 Ceph 주 판이 `release`와 다르거나 필요한 키 형식을 지원하지 않으면 destroy와 옛 디스크 지우기 뒤에 실패해 OSD 하나가 빈 채 남는다 | 새 디스크는 옛 OSD를 건드리지 않으려고 미리 다시 본다 | `crates/orbivisor-api/src/tasks/ceph.rs::replace_osd` `crates/orbivisor-api/src/tasks/ceph.rs::install_daemon` | 중간 |
 | Q-124 | `ceph-lifecycle` | 결함 의심: 차례 재시작이 풀지 못한 `noout`이 조용히 남는다 | `unset-group`이 실패하면 로그에 경고만 남기고 Task는 성공할 수 있으며 `Ceph` 상태에 적지 않아 에이전트도 풀지 않는다 | 안내서는 Task를 돌리던 노드가 죽은 때만 남을 수 있다고 한다 | `crates/orbivisor-api/src/tasks/ceph.rs::rolling_restart` | 높음 |
 | Q-125 | `ceph-lifecycle` `cluster-upgrade` | 결함 의심: 클러스터 업그레이드가 Ceph에 묻지 않고 노드를 차례로 유지보수에 넣는다 | `ok-to-stop`을 묻지 않고, 돌아온 노드의 유지보수를 푼 뒤 PG 회복을 기다리지 않고 다음 노드로 간다. 사전 점검의 `busy`도 Ceph의 차례 재시작(`ceph-rolling-restart`)을 세지 않는다(Ceph 쪽의 다른 확인이 겹침을 막는지는 끝까지 보지 않았다) | 손으로 하는 유지보수·비우기와 차례 재시작이 막는 PG 멈춤과 정족수 잃음을 이 길은 확인하지 않는다 | `crates/orbivisor-api/src/cluster_upgrades/manager.rs::act` `crates/orbivisor-types/src/upgrade.rs::health_problems` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::build_plan` | 높음 |
 | Q-126 | `ceph-lifecycle` `ceph-osds` | 의문: 서로 다른 노드의 API로 함께 온 요청은 하나씩 확인하지 않는다 | 같은 OSD의 빼기 둘이 모두 202가 되거나 두 노드의 유지보수가 서로를 세지 않고 지나갈 수 있다 | 주석과 계획 130은 이 API에서만이라고 적어 알고 둔 한계로 보이지만 안내서에는 없다 | `crates/orbivisor-api/src/ceph.rs::OSD_REQUESTS` `crates/orbivisor-api/src/ceph.rs::STOP_CHECKS` | 중간 |
@@ -1785,7 +1808,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | Q-134 | `shared-lvm` | 결함 의심: 웹의 host_id 겹침 띠가 `dlm` VG에도 뜬다 | 웹은 VG UUID와 host_id만 본다 | 함수 주석은 서버 경보와 같은 판단이라고 하지만 서버와 CLI는 `sanlock`만 본다 | `web/src/storage/san.ts::lockHostClashes` | 중간 |
 | Q-135 | `shared-lvm` | 결함 의심: 복사 원본을 켠 뒤 장치 노드를 찾지 못하면 LV를 끄지 않고 오류로 끝난다 | 남은 활성화는 30분마다 도는 정리가 끈다 | 바로 앞의 가상 크기 읽기 실패는 켠 LV를 끈다 | `crates/orbivisor-driver/src/storage/lvm.rs::volume_source` | 낮음 |
 | Q-136 | `ceph-pools` | 결함 의심: 이어서 하는 풀 만들기가 앞 정책을 되돌리지 않음 | 이미 있는 Ceph 풀을 기본 정책으로 다시 만들면 앞서 건 `opl-rep-…` 규칙과 `rbd_default_data_pool`을 그대로 둔 채 성공한다 | 복제 수는 요청대로 다시 맞추고, 정책 바꾸기는 기본 자리도 `replicated_rule`로 명시해 건다 | `crates/orbivisor-driver/src/ceph/policy.rs::apply_replicated_rule` | 중간 |
-| Q-137 | `ceph-pools` | 결함 의심: 랙·줄·방에 놓인 OSD가 없을 때의 글이 틀림 | OSD가 모두 up이어도 `add OSDs first`나 `no OSD is up`(장치 종류를 적으면 `no OSD of device class … is up`)으로 거절한다 | 할 일은 레이블을 달고 CRUSH를 맞추는 것이고 시험은 코드 `ceph_not_ready`만 본다 | `crates/orbivisor-api/src/ceph.rs::create_ceph_pool`, `crates/orbivisor-api/src/ceph_pools.rs::plan_change` | 높음 |
+| Q-137 | `ceph-pools` | 결함 의심: 랙·줄·방에 놓인 OSD가 없을 때의 글이 틀림 | OSD가 모두 up이어도 `add OSDs first`나 `no OSD is up`(장치 종류를 적으면 `no OSD of device class … is up`)으로 거절한다 | 할 일은 레이블을 달고 CRUSH를 맞추는 것이고 시험은 코드 `ceph_not_ready`만 본다 파일 시스템 생성의 `replica_size`에서도 같은 분기를 사용한다. | `crates/orbivisor-api/src/ceph.rs::create_ceph_pool`, `crates/orbivisor-api/src/ceph_pools.rs::plan_change` | 높음 |
 | Q-138 | `ceph-pools` | 결함 의심: 이레이저 코딩 데이터 풀의 확인이 늦음 | `{pool}-data`가 남의 것이거나 프로필이 달라 실패할 때 메타 풀과 프로필은 이미 만들어졌고 `.mgr`의 size도 낮아졌을 수 있다 | 메타 풀의 같은 확인은 아무것도 바꾸기 전에 한다 | `crates/orbivisor-driver/src/ceph/host.rs::create_pool`, `crates/orbivisor-driver/src/ceph/policy.rs::apply_ec_data_pool` | 중간 |
 | Q-139 | `ceph-pools` | 결함 의심: CRUSH 규칙을 읽지 못하면 정책 확인이 느슨해짐 | `osd crush rule dump`만 실패하면 보고서는 정상이고, ssd 전용 풀의 자리도 모든 장치의 호스트 수로 세어 자리보다 큰 `size`를 받을 수 있다 | 이 API는 읽지 못한 상태로 바꾸지 않고, 호스트로 세는 갈래의 주석은 사람이 만든 규칙만 말한다 | `crates/orbivisor-driver/src/ceph/host.rs::report`, `crates/orbivisor-api/src/ceph_pools.rs::plan_change` | 중간 |
 | Q-140 | `ceph-pools` | 결함 의심: CRUSH 맞추기가 `room`·`row`·`rack` 밖의 층과 다른 루트를 모름 | 맨 위 버킷을 늘 `root=default` 아래로 옮겨, datacenter 아래의 랙에 호스트를 더 넣는 맞추기가 그 랙을 통째로 빼낼 수 있고 보기에는 나타나지 않는다 | 세 층 안에서는 같은 버킷이 다른 부모 아래면 하나도 옮기지 않는다 | `crates/orbivisor-driver/src/ceph/json.rs::parse_osd_tree`, `crates/orbivisor-driver/src/ceph/crush.rs::crush_sync` | 중간 |
@@ -2183,7 +2206,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | Q-532 | `local-disk-migration` | 결함 의심: 준비되지 않은 복제본이 이미 쓰는 공간을 다시 더한다 | 복제 항목이 ready가 아니면 디스크 전체의 할당된 크기를 더해 자리가 빠듯하면 pool_full로 실패할 수 있다. 코드로만 확인 | 복제 회차의 같은 셈은 이미 있는 복제본을 상태와 관계없이 뺀다 | crates/orbivisor-api/src/tasks/migrate.rs::prepare_copy, crates/orbivisor-api/src/replica_receive.rs::check_space | 높음 |
 | Q-533 | `local-disk-migration` | 의문: 확정 뒤 볼륨 기록의 할당된 크기가 원본의 값으로 남는다 | 풀·형식·base·노드만 고치고 할당된 크기는 다음 재기까지 그대로다. 코드로만 확인 | 의도인지 적은 곳을 찾지 못했다 | crates/orbivisor-reconciler/src/resolve.rs::move_volume | 중간 |
 | Q-534 | `fleet-receive` `fleet-incoming` | 지적 경로 수정 · 이관 확정 뒤 공유 풀의 디스크 보존 | 공유 풀의 예약은 status.node를 비워 둔다. 확정 후 같은 풀의 사본이면 정리에서 파일을 남기고 대상 기록만 지운다. | 공유 디렉터리의 정리 시험으로 확인했다. 두 클러스터 간 전체 이관은 코드 대조다 | `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-api/src/fleet_incoming.rs::commit_incoming` `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-api/src/migration_disks.rs::decide` `crates/orbivisor-api/tests/incoming.rs::sweep_keeps_the_disks_of_shared_pools` | 높음 |
-| Q-535 | `fleet-receive` `fleet-incoming` | 결함 의심: 등록하지 않은 클러스터가 같은 NFS·RBD로 꺼진 VM을 보내면 원본 이미지를 지울 수 있다 | `copy`로 정한 뒤 디스크 채널을 열 때 같은 자리의 볼륨을 지우고 새로 만든다. 저장소가 같은 것을 못 알아보면 경고도 없다 | 켜진 VM의 길은 지우지 않고 거절하고 공유 LVM은 409로 막는다. RBD는 지우기 전에 이미지를 연 클라이언트를 보지만(`crates/orbivisor-driver/src/storage/rbd.rs::delete_volume`) 읽기만 하는 원본이 거기에 잡히는지는 확인하지 못했다 | crates/orbivisor-api/src/tasks/fleet_receive.rs::open_disk | 높음 |
+| Q-535 | `fleet-receive` `fleet-incoming` | 결함 의심: 등록하지 않은 클러스터가 같은 NFS·RBD로 꺼진 VM을 보내면 원본 이미지를 지울 수 있다 | `copy`로 정한 뒤 디스크 채널을 열 때 같은 자리의 볼륨을 지우고 새로 만든다. 저장소가 같은 것을 못 알아보면 경고도 없다 | 켜진 VM의 길은 지우지 않고 거절하고 공유 LVM은 409로 막는다. RBD는 지우기 전에 이미지를 연 클라이언트를 보지만(`crates/orbivisor-driver/src/storage/rbd.rs::delete_volume`) 읽기만 하는 원본이 거기에 잡히는지는 확인하지 못했다 옛 CephFS 마운트 표기에서 FSID를 얻지 못하면 같은 풀도 복사로 판정할 수 있다. 실제 삭제는 재현하지 않았다. | crates/orbivisor-api/src/tasks/fleet_receive.rs::open_disk | 높음 |
 | Q-536 | `fleet-receive` `fleet-incoming` `fleet-move` | 결함 의심: 통로 표가 30분 만에 끝나고 늘리는 길이 없다 | 연결을 열 때만 만료를 보므로 앞선 복사가 30분을 넘으면 다음 채널이 403 `ticket_invalid`이고 옮기기가 되돌려진다 | 디스크 복사 한도 12시간과 부딪치고 한계로 적은 말이 없다 | crates/orbivisor-types/src/fleet_move.rs::TICKET_SECS | 높음 |
 | Q-537 | `fleet-incoming` `fleet-move` | 결함 의심: 확정한 뒤에도 4xx로 답할 수 있어 VM이 두 벌이 될 수 있다 | 앞선 쓰기가 적용됐는데 복제본이 늦으면 409 `busy`, 확정 뒤 볼륨 표시 쓰기가 실패하면 그 오류가 답이다. 보내는 쪽은 4xx를 확정 안 됨으로 보고 원본을 다시 돌린다 | 설계 8.9절은 모호한 확정을 상태로 물어 정한다고 한다 | crates/orbivisor-api/src/fleet_incoming.rs::commit_incoming | 중간 |
 | Q-538 | `fleet-incoming` | 결함 의심: 서브넷 밖 주소가 409 `ip_out_of_subnet`이 아니라 400이다 | 오류 바꾸기가 `ips:`로 시작하는 글만 보는데 주소 할당의 글은 `NIC`로 시작한다 | 설계와 API 설명은 409라고 한다 | crates/orbivisor-api/src/fleet_incoming.rs::incoming_error | 높음 |
@@ -2798,7 +2821,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | Q-1148 | `vm-export` | 결함 의심: 실패한 뒤 풀을 쓸 수 없으면 파일이 남은 채 failed가 된다 | 로그에 경고만 남고 다시 치우지 않으며 status.error에 파일이 남았다는 말이 없다. 사용자가 지울 때에야 지워진다. 코드로만 확인, 재현하지 않음 | 설계는 실패하면 디렉터리를 지운다고 한다 | crates/orbivisor-api/src/tasks/export.rs::discard | 중간 |
 | Q-1149 | `vm-export` | 결함 의심: 내보내지 않는 설정 여럿에 경고가 없다 | GPU, 강화·기밀 표시, 암호화, 게스트 에이전트, CPU 모델과 플래그, UEFI 변수, 디스크의 serial·wwn·read_only, NIC의 queues, restart, 예약 스냅샷이 말없이 빠진다. 코드로만 확인, 재현하지 않음 | 다른 빠진 설정은 항목마다 경고한다(기밀 표시가 나가지 않는 것은 D-692) | crates/orbivisor-api/src/vm_imports/ovf_write.rs::export_warnings, crates/orbivisor-types/src/vm.rs::VmSpec | 중간 |
 | Q-1150 | `vm-export` | 결함 의심: 부팅 차례가 경고 없이 빠진다 | 서술자에 디스크의 차례만 있고 boot_order가 없어 첫 디스크가 아닌 디스크로 켜지던 VM은 받는 쪽이 그 차례를 알 수 없다. 실제 VMware의 동작은 확인하지 못함. 코드로만 확인, 재현하지 않음 | 설계는 부팅 디스크가 첫 디스크라고 보고 다른 빠진 설정은 경고한다 | crates/orbivisor-api/src/vm_imports/ovf_write.rs::write_ovf, crates/orbivisor-types/src/vm.rs::DiskSpec | 중간 |
-| Q-1151 | `vm-export` | 결함 의심: 연결 복제의 필요한 공간을 적게 어림한다 | dir·NFS 풀의 연결 복제는 겹층의 할당 크기만 더하는데 VMDK에는 기반의 데이터도 들어가 507 없이 받은 뒤 쓰다가 실패할 수 있다. 서술자의 populatedSize도 작다. 코드로만 확인, 재현하지 않음 | 디스크 옮기기는 가상 크기로, 평탄화는 기반의 할당 크기로 어림한다 | crates/orbivisor-api/src/vm_exports.rs::check_space, crates/orbivisor-api/src/disk_move.rs::plan_move, crates/orbivisor-api/src/volumes.rs::check_flatten_space | 중간 |
+| Q-1151 | `vm-export` | 결함 의심: 연결 복제의 필요한 공간을 적게 어림한다 | dir·NFS·CephFS 풀의 연결 복제는 겹층의 할당 크기만 더하는데 VMDK에는 기반의 데이터도 들어가 507 없이 받은 뒤 쓰다가 실패할 수 있다. 서술자의 populatedSize도 작다. 코드로만 확인, 재현하지 않음 | 디스크 옮기기는 가상 크기로, 평탄화는 기반의 할당 크기로 어림한다 | crates/orbivisor-api/src/vm_exports.rs::check_space, crates/orbivisor-api/src/disk_move.rs::plan_move, crates/orbivisor-api/src/volumes.rs::check_flatten_space | 중간 |
 | Q-1152 | `vm-export` | 의문: 공유 풀의 내보내기도 풀이 준비되지 않은 노드로 접속하면 쓴 노드에서만 받는다 | 쓴 노드가 오프라인이면 풀을 쓸 수 있는 다른 온라인 노드가 있어도 503이고, 접속한 노드가 쓴 노드이면 다른 노드에 묻지 않고 409 pool_unavailable이다. 코드로만 확인, 재현하지 않음 | 설계가 쓴 노드에서 받는다고 적었지만 지우기는 쓸 수 있는 노드를 찾는다 | crates/orbivisor-api/src/vm_exports.rs::files_here, crates/orbivisor-api/src/vm_exports.rs::download_export | 중간 |
 | Q-1153 | `vm-export` | 의문: 내보낸 파일의 접근 권한을 따로 좁히지 않는다 | 프로세스의 기본 권한으로 만들고 암호화 VM의 평문 디스크도 같다. 코드로만 확인, 재현하지 않음 | 백업은 TPM 상태를 0600으로 둔다. 볼륨 파일의 권한과는 견주지 않았다 | crates/orbivisor-api/src/tasks/export.rs::export, crates/orbivisor-api/src/tasks/export.rs::write_small | 중간 |
 | Q-1154 | `vm-export` | 의문: 내보낸 파일에 보존 기한과 폴더 할당량이 없다 | 사람이 지울 때까지 풀에 남고 원본 VM을 지워도 남는다. 코드로만 확인, 재현하지 않음 | 의도라고 적은 문서를 찾지 못했다 | crates/orbivisor-api/src/vm_exports.rs::export_vm | 중간 |
@@ -3637,7 +3660,7 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | Q-1988 | `network-topology` | 웹 시험 통과 · 화면 검색과 노드 장애의 영향 범위 | 검색 또는 폴더로 줄인 화면 밖의 대상도 노드 장애 영향 계산에 포함된다. | 두 범위의 컴포넌트 시험이다. 실제 노드 장애는 유발하지 않았다. | `web/src/topology/TopologyPage.test.tsx` | 높음 |
 | Q-1989 | `network-topology` | 웹 모의 재현 · 이전 응답에 포트 목록이 없으면 VIP 표시 실패 | `ports`를 뺀 모의 입력에서 `vipText`의 `join` 호출이 `TypeError`로 끝났다. 펼친 네트워크와 관련 부하 분산기를 담은 선택 패널이 이 함수를 부른다 | 접힌 네트워크 줄과 노드 표 자체는 호출하지 않는다. 모의 시험은 함수 단위이며 실제 혼합 배포와 화면 전체의 영향은 미확인이다 | `web/src/topology/parts.tsx::vipText` `web/src/topology/PathView.tsx::NetworkBlock` `web/src/topology/SelectionPanel.tsx::SelectionPanel` `crates/orbivisor-api/src/topology.rs::TopoLb` | 중간 |
 | Q-1990 | `evpn-zones` | 의문 · EVPN 이웃을 바꾼 직후의 경보와 웹 상태 | 옛 이웃이 연결됐다는 노드 보고가 남아 있으면 경보 조건은 거짓이지만 웹은 새 이웃의 세션을 대기로 보일 수 있다 | 리더는 세션 중 하나만 연결되면 현재 설정과 주소를 대조하지 않는다. 노드가 새로 보고하기 전의 상태 차이를 코드로 확인했고 재현하지 않았다 | `crates/orbivisor-api/src/alerts/engine.rs::evpn_findings` `web/src/networks/zones/EvpnSection.tsx::EvpnSection` | 낮음 |
-| Q-1991 | `version-compat` | 격리 시험 통과 · 이전 혼합 판 시험의 노드 교체 전 중단 | `MIXED_CHECKED`에 새 기능이 포함됐다. `93aabc94`에서 시작해 다섯 기능의 혼합 판 거부 검사와 노드 세 대 교체를 마쳤다. | `07e2fcaf`에서 `369fe894`로도 `saml-scim` 거부와 세 노드 교체를 확인했다. 과거 중단은 시험 목록 누락이었다. 실배포 업그레이드는 하지 않았다. | `crates/orbivisord/tests/upgrade.rs::rolling_upgrade` | 높음 |
+| Q-1991 | `version-compat` | 격리 시험 통과 · 이전 혼합 판 시험의 노드 교체 전 중단 | `MIXED_CHECKED`에 새 기능이 포함됐다. `93aabc94`에서 시작해 다섯 기능의 혼합 판 거부 검사와 노드 세 대 교체를 마쳤다. | `07e2fcaf`에서 `369fe894`로도 `saml-scim` 거부와 세 노드 교체를 확인했다. 과거 중단은 시험 목록 누락이었다. 실배포 업그레이드는 하지 않았다. `3be0393c`에서 `419a61f6`로 올릴 때도 새 기능 `ceph-fs`의 혼용 거절과 세 노드 교체가 통과했다. | `crates/orbivisord/tests/upgrade.rs::rolling_upgrade` | 높음 |
 | Q-1992 | `usb-redirection` | 입력 경로 수정 · 같은 장치의 일련번호 참조와 포트 참조 | 유일한 일련번호가 있는 장치를 새로 포트로 지정하면 `usb_by_serial`로 거부한다. 사용 중이면 `usb_in_use`를 먼저 검사한다. | 동일 목록을 전제한 입력 검사다. 연결 뒤 장치가 추가되는 경우는 `Q-2023`이다. | `crates/orbivisor-api/tests/usb.rs::a_usb_device_goes_to_one_vm_and_only_when_it_is_free` | 중간 |
 | Q-1993 | `usb-redirection` | 모의 시험 통과 · 연결 조정 도중 목록 변경 | 상태를 쓰기 직전에 노드·단계와 순서가 있는 참조 목록을 다시 비교한다. | 목록이 바뀌면 쓰지 않는 시험이다. 실제 장치 연결 타이밍은 미확인이다. | `crates/orbivisor-api/tests/two_nodes.rs::usb_states_are_not_written_for_a_list_that_changed_meanwhile` | 중간 |
 | Q-1994 | `usb-redirection` | 입력 경로 수정 · 장치 분리 중 메모리 스냅샷 명시 | 참조가 없어도 USB 상태가 남으면 메모리 명시 요청은 409다. 예약은 메모리를 제외한다. | API의 거절과 예약 분기를 구분했다. 마지막 참조가 없는 상태와 예약은 코드 대조다. | `crates/orbivisor-api/src/snapshots.rs::plan_create` | 중간 |
@@ -3672,6 +3695,11 @@ CLI 없이 추출하면 명령 목록 검증이 빠진다. 소스와 같은 커�
 | Q-2023 | `usb-redirection` | 모의 재현 · USB 일련번호가 중복된 뒤 포트 재등록 | 연결 후 같은 일련번호의 장치를 하나 더 보고하자 첫 VM의 스트림이 유지된 채 두 번째 VM에도 같은 포트 설정이 저장됐다. 생성 응답은 201이었다. | 기존 현상을 다시 확인했다. 두 번째 VM의 기동이나 실장치 동시 입출력은 시험하지 않았다. | `crates/orbivisor-api/src/usb_agent.rs::linked` `crates/orbivisor-api/src/usb.rs::check` `web/src/usb/usb.ts::userOf` [시험](reviews/73ce2e6f/README.md#q-2023) | 높음 |
 | Q-2024 | `saml-sso` `login-sessions` | 결함 의심 · SAML 세션 저장 실패 시 콜백 응답 | 사용자 확인 뒤 `new_session`이 오류를 반환하면 303 응답과 로그인용 쿠키 정리 전에 반환한다 | 설계 4절의 성공·실패 303 설명과 다르다. `Q-738`의 OIDC와 유사하다. 저장 장애를 주입하지 않았다 | `crates/orbivisor-api/src/saml_login.rs::saml_acs` | 중간 |
 | Q-2025 | `alert-rule-builder` `alert-rules` | 모의 재현 · 웹의 영역 자격 만료 일수 상한 누락 | 웹의 블록 편집기에서 366일을 입력해 저장하면 해당 값이 요청에 담긴다. 서버 허용 범위는 1~365일이다 | 웹의 모의 PUT 본문과 API의 POST를 따로 시험했다. 단일·OR 모두 0·366은 400, 1·365는 201이다 | `web/src/rules/RuleTree.tsx`, `crates/orbivisor-types/src/alert.rs::validate_leaf` | 낮음 |
+| Q-2026 | `ceph-fs` | 모의 재현 · 웹의 관리형 파일 시스템 이름 상한 | 웹은 60자 이름을 전송한다. API는 `-meta`와 `-data`를 붙인 이름을 검사하므로 58자까지 접수하고 59자부터 400 `invalid_request`로 거절한다 | 웹 모의 요청과 API의 58·59·60자 경계를 따로 확인했다. 61~63자는 코드 대조다 | `web/src/ceph/create/quick.tsx::FsCard` `crates/orbivisor-api/src/ceph.rs::check_ceph_pool_free` | 낮음 |
+| Q-2027 | `ceph-fs` | 모의 재현 · 미완성 파일 시스템의 마지막 MDS 제거 | 이름만 남고 마운트 키와 풀이 없어도 웹은 마지막 한 대의 제거 메뉴를 비활성화한다. API는 미완성 상태에서 202로 접수한다 | 실패 뒤 정리를 웹에서 마칠 수 없다. 완성된 파일 시스템에서 마지막 한 대를 보호하는 것은 정상이다 | `web/src/ceph/fs.tsx::FsSection` `web/src/ceph/lifecycle.tsx::DaemonActions` `crates/orbivisor-api/src/ceph_fs.rs::made` | 중간 |
+| Q-2028 | `storage-pools` `ha-checks` | 모의 재현 · 마운트 지점이 같고 파일 시스템 종류가 다를 때의 판정 | NFS와 CephFS의 마운트 경로를 합쳐 비교해 반대 종류만 있는 경로도 드라이버가 허용한다 | 합성 mountinfo로 양방향의 경로 검사까지 확인했다. 의도하지 않은 저장소에 접근할 여지가 있다. 실제 마운트·쓰기 및 HA 판정 결과는 확인하지 않았다 | `crates/orbivisor-driver/src/storage.rs::check_pool_root_with` `crates/orbivisor-driver/src/mounts.rs::pool_mount_points` `crates/orbivisord/src/checks.rs::pool_pending` | 높음 |
+| Q-2029 | `state-backup` | 모의 재현 · 외부 CephFS에도 클러스터 밖 저장소 권고 표시 | 상태 백업 설정에서 NFS 외에는 모두 내부 풀로 분류한다. 외부용 conf와 사용자를 준 CephFS를 골라도 권고 문구가 표시된다 | 웹 모의 목록에서 NFS로 바꾸면 문구가 사라졌다. 화면 안내에 한정되며 백업 실패를 뜻하지 않는다 | `web/src/settings/StateBackupSection.tsx::StateBackupSection` | 낮음 |
+| Q-2030 | `ceph-keys` | 모의 재현 · 마운트 키 정리 시 관리 대상이 아닌 파일까지 삭제될 가능성 | 관리 디렉터리에서 접두사와 확장자가 맞으면 숫자 세대가 아닌 `orbivisor-fs-lab`의 파일도 정리한다 | 임시 디렉터리의 가짜 파일로 확인했다. 관리 디렉터리를 공유하고 이름까지 겹쳐야 하며 운영 파일의 손실은 관찰하지 않았다 | `crates/orbivisor-driver/src/ceph/host.rs::write_mount_secrets` `crates/orbivisor-api/src/ceph_fs.rs::our_mount_user` | 높음 |
 
 ### 뿌리가 같은 결함 의심
 
@@ -4035,6 +4063,8 @@ lifecycle 도메인 묶음에서는 노드 올리기가 막히거나 겹치는 �
 | U-169 | `memory-reclaim` | KVM 게스트에서 메모리 회수가 성능에 미치는 영향. 실험실은 TCG다 | `docs/superpowers/specs/2026-12-29-plan188-memory-reclaim-design.md` §8 |
 | U-170 | `san-fc` `san-grow` `shared-lvm` | 실제 FC HBA·스위치·배열의 포트와 경로 및 공유 VG 확장. 안내서의 NVMe/FC 확인은 Rocky 10.3 커널 루프의 자동 연결과 두 경로 단절·복귀에 한정한다 | `docs/guide/storage.md` FC SAN 확인한 범위, `docs/superpowers/specs/2026-12-29-plan189-fc-san-design.md` §8 |
 | U-171 | `saml-sso` `scim-provisioning` `scim-tokens` | 실제 Entra ID·Okta·ADFS와의 인증 및 프로비저닝. Keycloak 26 실험 기록과 응답 형식별 시험은 별도 근거다 | `docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md` 10절 |
+| U-172 | `ceph-fs` `ceph-lifecycle` `storage-pools` `ha-checks` | 실제 다중 노드의 CephFS 장애 인계, 유지보수 재마운트와 장애 회복 후 VM 입출력 · 설계의 Ceph 명령 출력과 이번 모의 시험으로 실제 장애 회복은 판정할 수 없다 | `docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md` |
+| U-173 | `ceph-osds` `ceph-setup` | Rocky·Alma 10에서 ceph-volume 기동, OSD 추가와 재부팅 후 서비스 · 스크립트와 Python 보완 함수는 시험했다. EL10 패키지 설치·재기동은 실행하지 않았다 | `packaging/ceph-volume/sitecustomize.py` |
 
 ### 지도와 계약 목록에 걸린 의문
 

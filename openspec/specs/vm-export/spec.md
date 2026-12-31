@@ -1,6 +1,6 @@
 # vm-export
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 72, 103, 177 · 안내서 `docs/guide/vms.md#ova로-내보내기`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 protection · 계보 계획 72, 103, 177, 194 · 안내서 `docs/guide/vms.md#ova로-내보내기`
 
 ## Purpose
 
@@ -105,7 +105,13 @@ API는 `GET /vm-exports`와 `GET /vm-exports/{key}`에 내보낸 VM의 `system.r
 
 ### Requirement: 파일을 둘 수 있는 풀에만 쓴다
 
-API는 대상 풀의 종류가 dir나 NFS가 아니면 400 `pool_not_file`로, 그런 이름의 풀이 없으면 400 `invalid_request`로 거절해야 한다(SHALL).
+API는 대상 풀이 디렉터리·NFS·CephFS 중 어느 것도 아니면 400 `pool_not_file`로, 그런 이름의 풀이 없으면 400 `invalid_request`로 거절해야 한다(SHALL).
+
+#### Scenario: 백업 표시가 없는 CephFS 풀
+
+- **GIVEN** 꺼진 VM `web`과 내보낼 공간이 충분하고 준비된 CephFS 풀 `files`가 있다
+- **WHEN** 권한이 있는 사용자가 `POST /vms/web/export`에 `{"pool":"files"}`를 보낸다
+- **THEN** `backups`가 꺼져 있어도 202로 내보내기 Task를 받는다
 
 #### Scenario: LVM-thin 풀
 
@@ -573,6 +579,12 @@ CLI는 `export list`·`export get`·`export download`·`export delete`로 내보
 - **THEN** 내보내기 항목이 없다
 - **AND** `/vm-exports?export=web` 주소로 들어가면 카드를 열지 않고 권한이 없다고 알린 뒤 `export`를 주소에서 지운다
 
+#### Scenario: 내보내기 풀 목록
+
+- **GIVEN** 사용자에게 CephFS 풀 `files`와 RBD 풀 `rbd`의 `storage.allocate`가 있다
+- **WHEN** 꺼진 VM의 내보내기 카드를 연다
+- **THEN** `files`는 목록에 있고 `rbd`는 없다
+
 #### Scenario: 카드의 처음 값
 
 - **GIVEN** 게스트 에이전트가 알린 OS가 `Ubuntu 24.04.1 LTS`인 x86_64 VM이다
@@ -643,12 +655,13 @@ CLI는 `export list`·`export get`·`export download`·`export delete`로 내보
 | 지우기 Task가 파일과 기록을 함께 지운다 | `crates/orbivisor-api/src/vm_exports.rs::delete_export` `crates/orbivisor-api/src/vm_exports.rs::delete_node` `crates/orbivisor-api/src/vm_exports.rs::export_task` `crates/orbivisor-api/src/volumes.rs::pool_node` `crates/orbivisor-api/src/tasks/export.rs::delete` | `crates/orbivisor-api/tests/vm_exports.rs::exports_a_stopped_vm_and_streams_an_ova_that_imports_back` `crates/orbivisor-api/tests/vm_exports.rs::refuses_what_it_cannot_export` | 시험 |
 | CLI는 내보내기를 시작하고 청하면 끝까지 기다려 내려받는다 | `crates/orbivisorctl/src/vm_export.rs::vm_export` `crates/orbivisorctl/src/client.rs::BACKUP_WAIT` | `crates/orbivisorctl/src/vm_export.rs::vm_export_sends_only_what_was_given` `crates/orbivisord/tests/vmware_migration.rs::cold_migration_then_export_round_trips_through_ova` | 시험 |
 | CLI는 내보낸 것을 보이고 내려받고 지운다 | `crates/orbivisorctl/src/vm_export.rs::export` `crates/orbivisorctl/src/vm_export.rs::row` `crates/orbivisorctl/src/file_restore.rs::download` | — | 코드 |
-| 웹은 꺼진 VM에서만 내보내기를 연다 | `web/src/exports/ExportsPage.tsx::ExportsPage` `web/src/exports/exports.ts::exportReason` `web/src/exports/create/ExportCard.tsx::ExportCard` `web/src/vms/detail/VmHeader.tsx::VmHeader` | `web/src/exports/ExportsPage.test.tsx` `web/src/exports/create/ExportCard.test.ts` | 시험 |
+| 웹은 꺼진 VM에서만 내보내기를 연다 | `web/src/exports/ExportsPage.tsx::ExportsPage` `web/src/exports/exports.ts::exportReason` `web/src/exports/create/ExportCard.tsx::ExportCard` `web/src/vms/detail/VmHeader.tsx::VmHeader` `web/src/exports/exports.ts::filePools` `web/src/storage/pools.ts::holdsFiles` | `web/src/exports/ExportsPage.test.tsx` `web/src/exports/create/ExportCard.test.ts` | 시험 |
 | 웹 목록은 끝난 내보내기만 내려받고 지우게 한다 | `web/src/exports/ExportsPage.tsx::ExportsPage` `web/src/exports/exports.ts::downloadExport` `web/src/exports/create/ExportCard.tsx::ExportCard` | `web/src/exports/ExportsPage.test.tsx` `web/e2e/vmware.spec.ts` | 시험 |
 
 ## 확인 메모
 
 - **계보**:
+  - 계획 194 1부에서 CephFS를 OVF 파일 대상과 웹 내보내기 풀 목록에 추가했다.
   - 설계 `docs/superpowers/specs/2026-11-25-vmware2-design.md` §12·§13과 "스테이지 6", 계획 72(`docs/superpowers/plans/2026-11-25-plan72-vmware2.md`)가 내보내기·내려받기·CLI·웹을 만들었다.
   - 설계 `docs/superpowers/specs/2026-12-14-disk-encryption-design.md`와 계획 103이 암호화 VM의 평문 내보내기를 받아들이고 감사 표시를 더했다. 계획 145가 암호화 연결 복제의 기반까지 열게 했다.
 - **실기 확인**:
@@ -656,6 +669,7 @@ CLI는 `export list`·`export get`·`export download`·`export delete`로 내보
     확인하지 못했다고 한다. 서술자와 MAC의 요구사항에 `(실기 미확인)`을 붙였다. vcsim의 `govc import.ova`는 CI가 돌린다.
   - 계획 72의 실행 기록은 실습 환경에서 작은 VM을 내보내 링크로 받고 지운 것을 적었다.
 - **문서와 코드의 차이**:
+  - `docs/guide/vms.md`의 OVA로 내보내기와 `vm_exports.rs::export_vm`의 API 설명은 dir·NFS만 된다고 적었다. `is_file_pool`은 CephFS도 받고 400 `pool_not_file`의 안내도 세 종류를 열거한다.
   - `crates/orbivisor-types/src/node.rs`의 `VM_EXPORT` 주석 — 내보내기·내려받기 경로를 모든 노드가 알릴 때만 쓴다 — 링크 만들기와 내려받기는 기능을 보지 않는다. 만들기와 지우기(Task)만 본다.
   - `crates/orbivisor-driver/src/storage.rs`의 `VolumeSource` 주석 — `volume_source`는 키를 채우지 않고 부르는 쪽이 넣는다 — 저장소마다의 `volume_source`가 볼륨 기록에서 키를 찾아 넣으며, 내보내기는 그 값에 기댄다.
   - `docs/guide/vms.md` "guestId" — `--guest-os` 다음은 가져오기의 원본 값이다 — 원본 값이 영문자·숫자·`_`이고 `Guest`로 끝날 때만 쓴다.
@@ -668,6 +682,7 @@ CLI는 `export list`·`export get`·`export download`·`export delete`로 내보
   - `docs/guide/vms.md` "경고로 빠지는 것" — 디스크는 pvscsi 15개까지, AHCI 30개까지로 적는다 — VM의 한도가 아니라 컨트롤러 하나의 한도이고, 넘으면 컨트롤러를 더한다.
   - `docs/guide/security.md` 기밀 VM의 "내보내기는 디스크라 그대로다" — 대장 `D-692`.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 백업 표시가 없는 CephFS 풀에 내보내기와 웹의 CephFS·RBD 후보 구별은 코드로 확인했다.
   - 내보내기 요청은 기록과 Task를 함께 만든다: "이름이 겹친다", 47자까지 줄이기, Task를 만들지 못했을 때 리소스를 지우는 것.
   - 요청 값은 정해진 꼴만 받는다: 이름 규칙.
   - 만들기에는 VM의 내보내기 권한과 풀의 할당 권한이 든다: "풀에 할당 권한이 없다".
@@ -725,7 +740,7 @@ CLI는 `export list`·`export get`·`export download`·`export delete`로 내보
   - 결함 의심(확신 중간): 부팅 차례가 경고 없이 빠진다. 지금 동작 — 서술자에는 디스크의 차례만 있고 `boot_order`를 읽는 곳이 없어, 첫 디스크가 아닌 디스크로 켜지던 VM은 받는 쪽이 그 차례를 알 수 없다. 의심하는
     까닭 — 설계는 부팅 디스크가 첫 디스크로 남는다고 보고 `boot_order`를 말하지 않으며, 다른 빠진 설정은 경고한다. 실제 VMware가 어느 디스크로 켜는지는 확인하지 못했다. 앵커 —
     `crates/orbivisor-api/src/vm_imports/ovf_write.rs::write_ovf`, `crates/orbivisor-api/src/vm_imports/ovf_write.rs::export_warnings`, `crates/orbivisor-types/src/vm.rs::DiskSpec`.
-  - 결함 의심(확신 중간): 연결 복제의 필요한 공간을 적게 어림한다. 지금 동작 — dir·NFS 풀의 연결 복제는 할당 크기(겹층 파일의 크기)에 기반의 데이터가 들지 않는데 VMDK에는 들어가므로, 507이 나올 자리에서 받아들인 뒤 쓰다가
+  - 결함 의심(확신 중간): 연결 복제의 필요한 공간을 적게 어림한다. 지금 동작 — dir·NFS·CephFS 풀의 연결 복제는 할당 크기(겹층 파일의 크기)에 기반의 데이터가 들지 않는데 VMDK에는 들어가므로, 507이 나올 자리에서 받아들인 뒤 쓰다가
     실패할 수 있고 서술자의 `populatedSize`도 작다. 의심하는 까닭 — 디스크 옮기기는 연결 복제를 가상 크기로, 평탄화는 기반의 할당 크기로 어림한다. 설계는 할당 크기의 합이라고만 적고 연결 복제를 말하지 않는다. 앵커 —
     `crates/orbivisor-api/src/vm_exports.rs::check_space`, `crates/orbivisor-api/src/tasks/export.rs::export`, `crates/orbivisor-api/src/volumes.rs::check_flatten_space`.
   - 의문(중간): 공유 풀의 내보내기도 접속한 노드에서 풀이 준비되지 않았으면 파일을 쓴 노드에서만 받는다. 지금 동작 — 쓴 노드가 오프라인이면 그 풀을 쓸 수 있는 다른 온라인 노드가 있어도 503이고, 접속한 노드가 쓴 노드이면 풀이

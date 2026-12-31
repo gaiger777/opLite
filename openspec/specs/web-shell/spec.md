@@ -1,6 +1,6 @@
 # web-shell
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 web · 계보 계획 61, 77, 80, 85, 110, 116, 151, 161 · 안내서 `docs/guide/web-ui.md#메뉴사이드바`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 web · 계보 계획 61, 77, 80, 85, 110, 116, 151, 161, 194 · 안내서 `docs/guide/web-ui.md#메뉴사이드바`
 
 ## Purpose
 
@@ -470,6 +470,12 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 
 웹의 만들기 판은 사용자가 만들 권한이 있는 종류만 여섯 묶음으로 보이고, 고르면 그 종류의 만들기 화면이나 `?create=1`을 붙인 목록 화면을 열어야 한다(SHALL).
 
+#### Scenario: CephFS 검색
+
+- **WHEN** 만들기 판에서 `cephfs`를 찾는다
+- **THEN** 저장소 풀과 Ceph 구성 항목 모두 검색어가 일치한다. 앞 항목은 루트의 `cluster.admin`, 뒤 항목은 Ceph 쓰기 권한을 적용한다
+- **AND** 각각 `/storage-pools?create=1`과 `/ceph?create=1`로 연결한다
+
 #### Scenario: 관리자
 
 - **WHEN** 관리자가 판을 열고 스토리지 풀을 고른다
@@ -765,6 +771,8 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 | 도움말은 패널 하나에 정해진 차례로 보인다 | `web/src/help/HelpPanel.tsx::HelpPanel` `web/src/help/HelpBody.tsx::HelpBody` `web/src/help/help.ts::openHelp` `web/src/help/pageTopic.ts::useIsPageTopic` `web/src/components/InfoButton.tsx::InfoButton` `web/src/components/EmptyState.tsx::EmptyState` | `web/src/help/HelpPanel.test.tsx` `web/src/guide/PageGuide.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **419a61f6 대조** — 두 검색어 목록과 기존 권한 및 이동 위치를 코드에서 대조했다. CephFS 검색만 따로 하는 화면 시험은 실행하지 않았다.
 
 - **계보**:
   - 계획 61(설계 `docs/superpowers/specs/2026-11-18-ui-ux-redesign-design.md`)이 평평하던 메뉴를 영역으로 묶고 만들기 단추와 단축키를 넣었다. 계획

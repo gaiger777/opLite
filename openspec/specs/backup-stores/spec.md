@@ -1,6 +1,6 @@
 # backup-stores
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 68, 78, 79 · 안내서 `docs/guide/backup.md#저장소-만들기`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 protection · 계보 계획 68, 78, 79, 194 · 안내서 `docs/guide/backup.md#저장소-만들기`
 
 ## Purpose
 
@@ -12,7 +12,7 @@
 
 ### Requirement: 저장소의 자리는 백업 풀 하나나 S3 대상 하나다
 
-API는 `POST /backup-stores`의 `spec.backend`를 `{"pool": <이름>}`이나 `{"s3": {…}}` 하나로만 받고, 해석한 본문의 풀이 `backups`를 켠 있는 스토리지 풀이 아니거나
+API는 `POST /backup-stores`의 `spec.backend`를 `{"pool": <이름>}`이나 `{"s3": {…}}` 하나로만 받고, 해석한 본문의 풀이 `backups`를 켠 기존 스토리지 풀이 아니거나
 S3 대상의 꼴이 틀리면 400 `invalid_backup_store`로 거절해야 한다(SHALL).
 
 #### Scenario: 해석할 수 없는 백엔드
@@ -42,6 +42,13 @@ S3 대상의 꼴이 틀리면 400 `invalid_backup_store`로 거절해야 한다(
 
 - **WHEN** 끝점이 `http://minio:9000`이고 `insecure_http`가 없다
 - **THEN** 400 `invalid_backup_store`이고, `insecure_http: true`를 함께 주면 받는다
+
+#### Scenario: CephFS 풀 안에 저장소를 둔다
+
+- **GIVEN** `backups`를 켠 CephFS 풀 `files`가 이 노드에서 준비됐고 마운트돼 있다
+- **WHEN** `backend.pool`을 `files`로 정한 새 저장소를 연다
+- **THEN** 마운트한 풀 아래 `store/<저장소 id>` 디렉터리를 쓴다
+- **AND** 이 풀의 `backups`가 꺼져 있으면 저장소 만들기부터 400 `invalid_backup_store`로 거절한다
 
 #### Scenario: 백업을 담지 않는 풀
 
@@ -698,7 +705,7 @@ CLI는 `backup-store` 명령에서 S3 비밀 키·복구 키·암호 문구를 �
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 저장소의 자리는 백업 풀 하나나 S3 대상 하나다 | `crates/orbivisor-types/src/backup_store.rs::validate` `crates/orbivisor-types/src/backup_store.rs::StoreBackend` `crates/orbivisor-api/src/backup_stores.rs::create_store` `crates/orbivisor-store/src/backend/s3.rs::parse_endpoint` | `crates/orbivisor-types/src/backup_store.rs::validates_specs` `crates/orbivisor-api/tests/backup_stores.rs::stores_are_created_redacted_and_their_keys_guarded` `crates/orbivisor-store/src/backend/s3.rs::endpoints` | 시험 |
+| 저장소의 자리는 백업 풀 하나나 S3 대상 하나다 | `crates/orbivisor-types/src/backup_store.rs::validate` `crates/orbivisor-types/src/backup_store.rs::StoreBackend` `crates/orbivisor-api/src/backup_stores.rs::create_store` `crates/orbivisor-store/src/backend/s3.rs::parse_endpoint` `crates/orbivisor-api/src/stores.rs::open_backend` `crates/orbivisor-api/src/stores.rs::store_dir` `crates/orbivisor-driver/src/storage.rs::check_pool_root_with` `crates/orbivisor-types/src/storage.rs::StoragePoolSpec` | `crates/orbivisor-types/src/backup_store.rs::validates_specs` `crates/orbivisor-api/tests/backup_stores.rs::stores_are_created_redacted_and_their_keys_guarded` `crates/orbivisor-store/src/backend/s3.rs::endpoints` | 시험 |
 | 일정과 한도는 기본값을 갖고 범위를 벗어나면 거절한다 | `crates/orbivisor-types/src/backup_store.rs::BackupStoreSpec` `crates/orbivisor-types/src/backup_store.rs::validate` | `crates/orbivisor-types/src/backup_store.rs::spec_defaults_and_round_trips` `crates/orbivisor-types/src/backup_store.rs::validates_specs` `crates/orbivisor-types/src/backup_store.rs::immutability_days_are_checked` | 시험 |
 | 모든 노드가 저장소 기능을 알릴 때만 만들고 바꾼다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/backup_stores.rs::create_store` `crates/orbivisor-types/src/node.rs::BACKUP_STORE` | `crates/orbivisor-api/tests/backup_store_types.rs::backup_store_fields_need_the_feature` | 시험 |
 | 한 자리와 한 저장소에는 리소스가 하나다 | `crates/orbivisor-types/src/backup_store.rs::store_target_key` `crates/orbivisor-cluster/src/exclusive.rs::values` `crates/orbivisor-api/src/backup_stores.rs::check_duplicate` `crates/orbivisor-api/src/tasks/store_tasks.rs::init` | `crates/orbivisor-cluster/src/folders.rs::a_store_location_holds_one_store` `crates/orbivisor-types/src/backup_store.rs::target_keys_name_one_place` `crates/orbivisor-api/tests/backup_store_recover.rs::an_alias_of_a_store_is_refused` | 시험 |
@@ -731,12 +738,14 @@ CLI는 `backup-store` 명령에서 S3 비밀 키·복구 키·암호 문구를 �
 ## 확인 메모
 
 - **계보**:
+  - 계획 194 1부에서 백업 표시를 켠 CephFS의 마운트 경로도 풀 안 저장소로 쓸 수 있게 됐다.
   - 설계 `docs/superpowers/specs/2026-11-23-backup-store2-design.md`(§6 타입, §7 형식과 S3, §9 암호화, §12.6 주인 표식)와 계획 68이 저장소를 만들었다.
   - 계획 78이 잠금 정책(`immutability`)과 버킷 보호 상태, 같은 저장소의 둘째 리소스 막기(`store_duplicate`)를 더했다.
   - 계획 79가 escrow를 확인 없이 덮어쓰지 않게 했다(계획 문서의 단계 1 "escrow 덮어쓰기 막기").
 - **실기 확인**: 안내서 S3 호환 저장소 절은 CI가 SeaweedFS로 HTTP와 사설 CA HTTPS를 시험하고, AWS·Wasabi·Ceph RGW는 쓰기 전에 손으로 확인하라고 적었다.
   흐름은 실제 S3 구현 하나로 시험되므로 `(실기 미확인)`을 붙이지 않았다.
 - **문서와 코드의 차이**:
+  - `docs/guide/backup.md`의 풀 안 저장소 설명은 `backups`를 켠 dir·NFS로 한정한다. `create_store`와 `open_backend`는 이 표시가 켜진 CephFS에도 저장소를 허용한다.
   - `docs/guide/backup.md` 저장소 만들기 — 연결 확인은 "늘 200" — 없는 저장소는 404, 옛 노드가 있으면 409 `cluster_upgrading`이다.
   - `docs/guide/backup.md` S3 호환 저장소 "다시 하기" — 5xx를 다시 한다 — 501은 다시 하지 않는다.
   - `docs/guide/backup.md` S3 호환 저장소 "다시 하기" — 시간 넘김(요청 120초)을 60초 동안 다시 한다 — 첫 요청이 120초를 다 쓰고 실패하면 이미 60초를 넘어 한 번도 다시 하지 않는다(`crates/orbivisor-store/src/backend/s3.rs`의 머리 주석도 안내서와 같게 적었다).
@@ -748,6 +757,7 @@ CLI는 `backup-store` 명령에서 S3 비밀 키·복구 키·암호 문구를 �
   - `terraform/internal/resources/kinds.go`의 `backend` 설명 — `{ kind = "dir", path = … }` 꼴 — 매니페스트의 백엔드는 `{"pool": <이름>}`이나 `{"s3": {…}}`이고 `kind`·`path`는 받지 않는다.
   - `docs/guide/backup.md` 저장소 만들기 — 미리 보기가 막는 것으로 세 코드만 든다 — 읽기 전용으로 붙일 저장소가 없으면 400 `invalid_backup_store`, 별칭이면 409 `store_duplicate`도 미리 준다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - CephFS를 지정한 저장소 만들기 검사와 저장소 디렉터리를 여는 동작은 코드로 확인했다.
   - 저장소의 자리는 백업 풀 하나나 S3 대상 하나다: "해석할 수 없는 백엔드", "백업을 담지 않는 풀". 꼴의 시험은 타입의 오류를 보고, API의 400과 코드는 `ftp` 끝점으로만 본다.
   - 일정과 한도는 기본값을 갖고 범위를 벗어나면 거절한다: "칸의 타입을 벗어난 수".
   - 한 자리와 한 저장소에는 리소스가 하나다: "미리 알지 못한 별칭".

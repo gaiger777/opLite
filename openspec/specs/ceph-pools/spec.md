@@ -1,6 +1,6 @@
 # ceph-pools
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 storage · 계보 계획 56, 130, 131 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 56, 130, 131, 194 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
 
 ## Purpose
 
@@ -221,7 +221,7 @@ API는 Task `ceph-pool-create`·`ceph-pool-change`·`ceph-crush-sync`를 온라�
 #### Scenario: 실행하는 동안의 단계
 
 - **WHEN** 세 Task가 돈다
-- **THEN** 진행 단계는 `checking` 다음에 풀 만들기는 `creating-pool`·`registering-pool`, 정책 바꾸기는 `changing-pool`, CRUSH 맞추기는
+- **THEN** 진행 단계는 `checking` 다음에 풀 만들기는 `creating-pool`·`registering-pool`(파일 시스템 이름이 있으면 두 단계 사이에 `narrowing-keys`), 정책 바꾸기는 `changing-pool`, CRUSH 맞추기는
   `moving-hosts`다
 - **AND** Task 전체의 시간 제한은 없고, 같은 노드의 Ceph Task는 `Ceph` 리소스의 줄에서 차례로 돈다
 
@@ -242,6 +242,13 @@ API는 Task `ceph-pool-create`·`ceph-pool-change`·`ceph-crush-sync`를 온라�
 - **THEN** Task는 `succeeded`이고 스토리지 풀 `vmpool`의 backend는 종류 `rbd`, `pool` `vmpool`, `user` `orbivisor`, `conf`는 노드의 관리 클라이언트
   conf(기본 `/etc/orbivisor/ceph/ceph.conf`)다
 - **AND** `shared`는 true이고 `nodes`는 비어 있다(모든 노드)
+
+#### Scenario: 파일 시스템이 있는 클러스터에 RBD 풀을 만든다
+
+- **GIVEN** `status.fs`가 `files`이고 기존 RBD 풀 `vms`가 있다
+- **WHEN** Task가 Ceph 풀 `vmpool`을 만든다
+- **THEN** 등록 전 `narrowing-keys`에서 지금과 옛 RBD 사용자의 osd·mgr 권한 대상에 `vmpool`과 `vms`를 함께 넣는다
+- **AND** 권한 적용이 실패하면 `cannot narrow the RBD client key to its pools`로 시작하는 오류를 내고 스토리지 풀 등록까지 가지 않는다
 
 #### Scenario: 풀을 만드는 동안 클라이언트 키를 바꿨다
 
@@ -494,7 +501,7 @@ API는 정책 미리보기에 바뀐 뒤의 값과 `places`, `moves_data`(규칙
 
 ### Requirement: 같은 일을 하는 Task가 끝나기 전에는 새로 받지 않는다
 
-API는 같은 Ceph 풀의 `ceph-pool-change`가 끝나지 않았으면 그 풀의 정책 바꾸기를, `ceph-crush-sync`가 끝나지 않았으면 CRUSH 맞추기를 409
+API는 `ceph-fs-create`가 끝나지 않았으면 RBD 풀 만들기를, 같은 Ceph 풀의 `ceph-pool-change`가 끝나지 않았으면 그 풀의 정책 바꾸기를, `ceph-crush-sync`가 끝나지 않았으면 CRUSH 맞추기를 409
 `ceph_busy`로 거절해야 한다(SHALL).
 
 #### Scenario: 같은 풀을 다시 바꾼다
@@ -509,6 +516,12 @@ API는 같은 Ceph 풀의 `ceph-pool-change`가 끝나지 않았으면 그 풀�
 
 - **GIVEN** `ceph-crush-sync`가 끝나지 않았다
 - **WHEN** 옮길 호스트가 남은 채로 `POST /ceph/crush`를 다시 부른다
+- **THEN** 409 `ceph_busy`다
+
+#### Scenario: 파일 시스템을 만드는 동안 RBD 풀을 요청한다
+
+- **GIVEN** `ceph-fs-create` Task가 끝나지 않았다
+- **WHEN** `{"name":"vmpool"}`로 `POST /ceph/pools`를 부른다
 - **THEN** 409 `ceph_busy`다
 
 #### Scenario: 풀 만들기는 겹쳐도 받는다
@@ -756,34 +769,35 @@ OSD가 놓인 `room`·`row`·`rack` 층만 두어야 한다(SHALL).
 | 준비된 Ceph의 지금 상태로만 판단한다 | `crates/orbivisor-api/src/ceph.rs::require_ceph` `crates/orbivisor-api/src/ceph.rs::require_ready` `crates/orbivisor-api/src/ceph.rs::status_view` `crates/orbivisor-api/src/ceph_pools.rs::checked` `crates/orbivisor-api/src/ceph_crush.rs::current` `crates/orbivisor-api/src/ceph.rs::read_report` | — | 코드 |
 | 풀과 CRUSH 요청은 모든 노드가 기능을 알릴 때만 받는다 | `crates/orbivisor-api/src/ceph.rs::create_ceph_pool` `crates/orbivisor-api/src/ceph_pools.rs::checked` `crates/orbivisor-api/src/ceph_crush.rs::sync_crush` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisord/tests/upgrade.rs::rolling_upgrade_from_the_previous_build` | 시험 |
 | 새 풀의 이름은 비어 있어야 한다 | `crates/orbivisor-api/src/ceph.rs::create_ceph_pool` `crates/orbivisor-api/src/ceph.rs::check_ceph_pool_free` `crates/orbivisor-types/src/storage.rs::valid_ceph_name` | `crates/orbivisor-api/tests/ceph.rs::creating_a_pool_checks_the_size_against_the_hosts` | 시험 |
-| 자리는 정책에 맞는 up·in OSD의 장애 영역 수다 | `crates/orbivisor-api/src/ceph_pools.rs::places` `crates/orbivisor-api/src/ceph.rs::create_ceph_pool` | `crates/orbivisor-api/src/ceph_pools.rs::counts_racks_only_under_racks` `crates/orbivisor-api/tests/ceph.rs::pool_policies_are_checked_against_the_osds` | 시험 |
-| 복제 수와 조각 수는 자리 수를 넘지 않는다 | `crates/orbivisor-api/src/ceph.rs::create_ceph_pool` | `crates/orbivisor-api/tests/ceph.rs::creating_a_pool_checks_the_size_against_the_hosts` `crates/orbivisor-api/tests/ceph.rs::pool_policies_are_checked_against_the_osds` | 시험 |
+| 자리는 정책에 맞는 up·in OSD의 장애 영역 수다 | `crates/orbivisor-api/src/ceph_pools.rs::places` `crates/orbivisor-api/src/ceph.rs::create_ceph_pool` `crates/orbivisor-api/src/ceph.rs::replica_size` | `crates/orbivisor-api/src/ceph_pools.rs::counts_racks_only_under_racks` `crates/orbivisor-api/tests/ceph.rs::pool_policies_are_checked_against_the_osds` | 시험 |
+| 복제 수와 조각 수는 자리 수를 넘지 않는다 | `crates/orbivisor-api/src/ceph.rs::create_ceph_pool` `crates/orbivisor-api/src/ceph.rs::replica_size` | `crates/orbivisor-api/tests/ceph.rs::creating_a_pool_checks_the_size_against_the_hosts` `crates/orbivisor-api/tests/ceph.rs::pool_policies_are_checked_against_the_osds` | 시험 |
 | 저장 정책의 값은 정해진 범위다 | `crates/orbivisor-types/src/ceph.rs::validate` `crates/orbivisor-api/src/ceph.rs::create_ceph_pool` `crates/orbivisor-api/src/ceph_pools.rs::plan_change` | `crates/orbivisor-types/src/ceph.rs::pool_policy_is_checked` `crates/orbivisor-api/tests/ceph.rs::pool_policies_are_checked_against_the_osds` `crates/orbivisor-api/src/ceph_pools.rs::refuses_unsafe_or_foreign_changes` | 시험 |
 | 풀과 CRUSH Task는 mon 노드에서 돈다 | `crates/orbivisor-api/src/ceph.rs::pool_node` `crates/orbivisor-api/src/tasks/ceph.rs::perform` `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/ceph.rs::read_report` | — | 코드 |
-| 만든 풀은 관리 RBD 스토리지 풀로 등록된다 | `crates/orbivisor-api/src/tasks/ceph.rs::create_pool` `crates/orbivisor-driver/src/ceph/host.rs::create_pool` `crates/orbivisor-api/src/tasks/ceph/keys.rs::current_client_gen` `crates/orbivisor-types/src/ceph.rs::client_id` `crates/orbivisor-api/src/ceph.rs::stored_conf` `crates/orbivisor-types/src/layout.rs::stored` | `crates/orbivisor-api/tests/ceph_tasks.rs::creating_a_pool_registers_an_rbd_storage_pool` `crates/orbivisor-driver/src/ceph/host.rs::creates_a_single_copy_pool` | 시험 |
+| 만든 풀은 관리 RBD 스토리지 풀로 등록된다 | `crates/orbivisor-api/src/tasks/ceph.rs::create_pool` `crates/orbivisor-driver/src/ceph/host.rs::create_pool` `crates/orbivisor-api/src/tasks/ceph/keys.rs::current_client_gen` `crates/orbivisor-types/src/ceph.rs::client_id` `crates/orbivisor-api/src/ceph.rs::stored_conf` `crates/orbivisor-types/src/layout.rs::stored` `crates/orbivisor-driver/src/ceph/host.rs::wait_pool_active` `crates/orbivisor-api/src/tasks/ceph/fs.rs::narrow_rbd_keys` `crates/orbivisor-api/src/ceph_fs.rs::rbd_entities` | `crates/orbivisor-api/tests/ceph_tasks.rs::creating_a_pool_registers_an_rbd_storage_pool` `crates/orbivisor-driver/src/ceph/host.rs::creates_a_single_copy_pool` `crates/orbivisor-api/tests/ceph_tasks.rs::new_rbd_pools_are_added_to_the_narrow_key` | 시험 |
 | 남이 쓰는 Ceph 풀은 넘겨받지 않는다 | `crates/orbivisor-driver/src/ceph/host.rs::create_pool` `crates/orbivisor-driver/src/ceph/policy.rs::apply_ec_data_pool` | `crates/orbivisor-driver/src/ceph/host.rs::resumes_a_pool_left_by_a_failed_task` `crates/orbivisor-driver/src/ceph/host.rs::refuses_an_existing_pool_and_reports_ceph_errors` `crates/orbivisor-driver/src/ceph/host.rs::does_not_take_over_another_data_pool` | 시험 |
-| 사본 하나는 요청이 적었을 때만 허락한다 | `crates/orbivisor-driver/src/ceph/host.rs::create_pool` `crates/orbivisor-driver/src/ceph/policy.rs::change_pool` | `crates/orbivisor-driver/src/ceph/host.rs::creates_a_single_copy_pool` `crates/orbivisor-driver/src/ceph/host.rs::lowers_the_mgr_pool_only_below_its_size` `crates/orbivisor-driver/src/ceph/policy.rs::changes_a_pool_in_order` | 시험 |
+| 사본 하나는 요청이 적었을 때만 허락한다 | `crates/orbivisor-driver/src/ceph/host.rs::create_pool` `crates/orbivisor-driver/src/ceph/policy.rs::change_pool` `crates/orbivisor-driver/src/ceph/host.rs::fit_mgr_pool` | `crates/orbivisor-driver/src/ceph/host.rs::creates_a_single_copy_pool` `crates/orbivisor-driver/src/ceph/host.rs::lowers_the_mgr_pool_only_below_its_size` `crates/orbivisor-driver/src/ceph/policy.rs::changes_a_pool_in_order` | 시험 |
 | 자리는 설정을 이름에 담은 CRUSH 규칙으로 건다 | `crates/orbivisor-driver/src/ceph/policy.rs::replicated_rule` `crates/orbivisor-driver/src/ceph/policy.rs::rule_matches` `crates/orbivisor-driver/src/ceph/policy.rs::apply_replicated_rule` `crates/orbivisor-driver/src/ceph/policy.rs::set_pool_rule` | `crates/orbivisor-driver/src/ceph/policy.rs::placement_makes_the_rule_and_size_alone_does_not` `crates/orbivisor-driver/src/ceph/policy.rs::checks_an_existing_rule` `crates/orbivisor-driver/src/ceph/policy.rs::changes_a_pool_in_order` | 시험 |
 | 이레이저 코딩 풀은 데이터만 이레이저 코딩 풀에 둔다 | `crates/orbivisor-driver/src/ceph/policy.rs::apply_ec_data_pool` `crates/orbivisor-driver/src/ceph/policy.rs::ec_profile` | `crates/orbivisor-driver/src/ceph/host.rs::creates_an_erasure_coded_pool_with_a_rule` `crates/orbivisord/tests/ceph.rs::orbivisord_sets_up_ceph_and_runs_a_vm_on_its_pool` | 시험 (실기 미확인) |
 | 정책 미리보기와 바꾸기는 같은 판단을 쓴다 | `crates/orbivisor-api/src/ceph_pools.rs::plan_change` `crates/orbivisor-api/src/ceph_pools.rs::preview_pool_change` `crates/orbivisor-api/src/ceph_pools.rs::change_pool` | `crates/orbivisor-api/tests/ceph.rs::changing_a_pool_policy_previews_and_checks_first` | 시험 |
-| 관리 스토리지 풀이 쓰는 복제 풀만 바꾼다 | `crates/orbivisor-api/src/ceph_pools.rs::plan_change` `crates/orbivisor-api/src/ceph.rs::local_report` `crates/orbivisor-driver/src/ceph/policy.rs::data_pool` | `crates/orbivisor-api/src/ceph_pools.rs::refuses_unsafe_or_foreign_changes` `crates/orbivisor-api/tests/ceph.rs::changing_a_pool_policy_previews_and_checks_first` | 시험 |
+| 관리 스토리지 풀이 쓰는 복제 풀만 바꾼다 | `crates/orbivisor-api/src/ceph_pools.rs::plan_change` `crates/orbivisor-api/src/ceph.rs::local_report` `crates/orbivisor-driver/src/ceph/policy.rs::data_pool` `crates/orbivisor-api/src/ceph.rs::managed_rbd_pools` | `crates/orbivisor-api/src/ceph_pools.rs::refuses_unsafe_or_foreign_changes` `crates/orbivisor-api/tests/ceph.rs::changing_a_pool_policy_previews_and_checks_first` | 시험 |
 | 새 복제 수와 min_size는 자리와 서로에 맞아야 한다 | `crates/orbivisor-api/src/ceph_pools.rs::plan_change` `crates/orbivisor-api/src/ceph_pools.rs::default_min_size` | `crates/orbivisor-api/src/ceph_pools.rs::refuses_unsafe_or_foreign_changes` `crates/orbivisor-api/tests/ceph.rs::changing_a_pool_policy_previews_and_checks_first` | 시험 |
 | 실제로 바뀌는 값만 Task에 담는다 | `crates/orbivisor-api/src/ceph_pools.rs::plan_change` | `crates/orbivisor-api/src/ceph_pools.rs::refuses_unsafe_or_foreign_changes` `crates/orbivisor-api/src/ceph_pools.rs::previews_what_a_change_does` | 시험 |
 | min_size가 새로 1이 되면 따로 확인해야 한다 | `crates/orbivisor-api/src/ceph_pools.rs::plan_change` | `crates/orbivisor-api/src/ceph_pools.rs::refuses_unsafe_or_foreign_changes` `crates/orbivisor-api/tests/ceph.rs::changing_a_pool_policy_previews_and_checks_first` | 시험 |
 | 미리보기는 데이터 옮김과 장애 영역 하나를 잃을 때를 셈한다 | `crates/orbivisor-api/src/ceph_pools.rs::plan_change` | `crates/orbivisor-api/src/ceph_pools.rs::previews_what_a_change_does` | 시험 |
-| 같은 일을 하는 Task가 끝나기 전에는 새로 받지 않는다 | `crates/orbivisor-api/src/ceph_pools.rs::change_pool` `crates/orbivisor-api/src/ceph_crush.rs::sync_crush` `crates/orbivisor-api/src/ceph.rs::unfinished` `crates/orbivisor-api/src/ceph.rs::busy` `crates/orbivisor-api/src/ceph.rs::create_ceph_pool` `crates/orbivisor-api/src/tasks/ceph.rs::create_pool` | `crates/orbivisor-api/tests/ceph.rs::changing_a_pool_policy_previews_and_checks_first` `crates/orbivisor-api/tests/ceph.rs::crush_follows_node_labels` | 시험 |
+| 같은 일을 하는 Task가 끝나기 전에는 새로 받지 않는다 | `crates/orbivisor-api/src/ceph_pools.rs::change_pool` `crates/orbivisor-api/src/ceph_crush.rs::sync_crush` `crates/orbivisor-api/src/ceph.rs::unfinished` `crates/orbivisor-api/src/ceph.rs::busy` `crates/orbivisor-api/src/ceph.rs::create_ceph_pool` `crates/orbivisor-api/src/tasks/ceph.rs::create_pool` | `crates/orbivisor-api/tests/ceph.rs::changing_a_pool_policy_previews_and_checks_first` `crates/orbivisor-api/tests/ceph.rs::crush_follows_node_labels` `crates/orbivisor-api/tests/ceph.rs::file_system_routes` | 시험 |
 | 정책은 자리, size, min_size 차례로 건다 | `crates/orbivisor-driver/src/ceph/policy.rs::change_pool` `crates/orbivisor-api/src/tasks/ceph.rs::change_pool` | `crates/orbivisor-driver/src/ceph/policy.rs::changes_a_pool_in_order` `crates/orbivisor-driver/src/ceph/policy.rs::placement_makes_the_rule_and_size_alone_does_not` | 시험 |
 | CRUSH 보기는 호스트마다 지금 자리와 레이블이 원하는 자리를 보인다 | `crates/orbivisor-api/src/ceph_crush.rs::plan` `crates/orbivisor-api/src/ceph_crush.rs::wanted` `crates/orbivisor-api/src/ceph.rs::osd_node_of` `crates/orbivisor-driver/src/ceph/json.rs::parse_osd_tree` | `crates/orbivisor-api/src/ceph_crush.rs::plans_moves_from_node_labels` `crates/orbivisor-api/tests/ceph.rs::crush_follows_node_labels` `crates/orbivisor-api/src/ceph.rs::osd_hosts_map_to_nodes` | 시험 |
 | 레이블로 계층을 지을 수 없으면 하나도 옮기지 않는다 | `crates/orbivisor-api/src/ceph_crush.rs::plan` `crates/orbivisor-api/src/ceph_crush.rs::valid_bucket` `crates/orbivisor-api/src/ceph_crush.rs::sync_crush` | `crates/orbivisor-api/src/ceph_crush.rs::refuses_labels_that_cannot_build_a_tree` `crates/orbivisor-api/tests/ceph.rs::crush_follows_node_labels` | 시험 |
 | CRUSH 맞추기는 버킷을 위에서 아래로 짓고 호스트를 옮긴다 | `crates/orbivisor-driver/src/ceph/crush.rs::crush_sync` `crates/orbivisor-api/src/tasks/ceph.rs::crush_sync` `crates/orbivisor-api/src/ceph_crush.rs::describe` | `crates/orbivisor-driver/src/ceph/crush.rs::moves_buckets_top_down_then_the_host` `crates/orbivisor-api/tests/ceph.rs::crush_follows_node_labels` | 시험 |
 | CLI는 풀 만들기의 위험한 배치를 경고한다 | `crates/orbivisorctl/src/ceph.rs::ceph` `crates/orbivisorctl/src/ceph.rs::SIZE_TWO` `crates/orbivisorctl/src/ceph.rs::parse_ec` `crates/orbivisorctl/src/ceph.rs::wait` `crates/orbivisorctl/src/ceph.rs::started` `crates/orbivisorctl/src/client.rs::CEPH_WAIT` | — | 코드 |
 | CLI는 정책과 CRUSH를 바꾸기 전에 보이고 확인받는다 | `crates/orbivisorctl/src/ceph.rs::ceph` `crates/orbivisorctl/src/ceph.rs::confirm` `crates/orbivisorctl/src/ceph.rs::policy_body` `crates/orbivisorctl/src/ceph.rs::preview_lines` `crates/orbivisorctl/src/ceph.rs::crush_lines` `crates/orbivisorctl/src/ceph.rs::wait` `crates/orbivisorctl/src/ceph.rs::stage_line` `crates/orbivisorctl/src/client.rs::CEPH_WAIT` | — | 코드 |
-| 웹은 위험한 선택을 확인받기 전에는 요청하지 않는다 | `web/src/ceph/poolPolicy.tsx::PoolPolicyDialog` `web/src/ceph/poolPolicy.tsx::PoolActions` `web/src/ceph/crush.tsx::CrushSection` `web/src/ceph/ceph.ts::poolEstimate` `web/src/ceph/poolPolicy.tsx::changeRequest` `web/src/ceph/create/quick.tsx::PoolCard` | `web/src/ceph/CephPage.test.tsx` `web/src/ceph/create/quick.test.tsx` | 시험 |
+| 웹은 위험한 선택을 확인받기 전에는 요청하지 않는다 | `web/src/ceph/poolPolicy.tsx::PoolPolicyDialog` `web/src/ceph/poolPolicy.tsx::PoolActions` `web/src/ceph/crush.tsx::CrushSection` `web/src/ceph/ceph.ts::poolEstimate` `web/src/ceph/poolPolicy.tsx::changeRequest` `web/src/ceph/create/quick.tsx::PoolCard` `web/src/ceph/create/quick.tsx::copiesProblem` `web/src/ceph/create/quick.tsx::policyBody` | `web/src/ceph/CephPage.test.tsx` `web/src/ceph/create/quick.test.tsx` | 시험 |
 | 웹은 지금 OSD로 셈과 장애 영역 선택지를 보인다 | `web/src/ceph/ceph.ts::poolEstimate` `web/src/ceph/ceph.ts::topologyDomains` `web/src/ceph/create/quick.tsx::PoolEstimateText` `web/src/ceph/poolPolicy.tsx::PoolPolicyDialog` | `web/src/ceph/ceph.test.ts` `web/src/ceph/create/quick.test.tsx` | 시험 |
 
 ## 확인 메모
 
 - **계보**:
+  - 계획 194의 CephFS 1단계는 RBD 풀 등록 전에 풀별 권한을 적용하고 파일 시스템 생성과 요청이 겹치는지 검사한다.
   - 계획 56이 풀 만들기 Task `ceph-pool-create`(복제 수, 표시 `orbivisor-pool`, 이어서 하기)를 만들었다.
   - 계획 130-4가 `policy`(이레이저 코딩·장치 종류·장애 영역)와 기능 `ceph-pool-policy`를 더했다. 자리 수를 up이고 in인 OSD로 세는 것과 데이터
     풀의 남의 것 확인은 그 보안 검토에서 더해졌다.
@@ -808,6 +822,7 @@ OSD가 놓인 `room`·`row`·`rack` 층만 두어야 한다(SHALL).
   - 같은 절 "파일 위치", `create_ceph_pool`의 API 설명, CLI `ceph pool create` 도움말 — 등록하는 풀의 사용자는 `orbivisor`다 — 클라이언트 키를 바꾼 뒤에는
     지금 세대의 이름(`orbivisor-1` 등)이다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 파일 시스템 이름이 있을 때의 `narrowing-keys` 단계와 등록 순서, 옛 사용자 포함, 권한 적용 실패 뒤 등록 중단은 코드로 확인했다. 풀 생성 시험은 현재 사용자의 권한에 새 풀이 포함되는지 본다.
   - 보기는 cluster.read, 바꾸기는 cluster.admin이다: "보기 역할로 풀 정책을 본다"(경로 표로 확인했다).
   - 풀과 CRUSH 요청은 모든 노드가 기능을 알릴 때만 받는다: "섞인 판에서 정책 없는 풀", "CRUSH 보기는 막지 않는다". 나머지 셋은 앞 판이 그
     기능을 모를 때만 도는 단언이다(기능 `upgrade-it`의 시험). CI의 기본 앞 판(직전 커밋)은 이미 알아 돌지 않고, 이 요구사항의 시험 근거는
@@ -836,6 +851,7 @@ OSD가 놓인 `room`·`row`·`rack` 층만 두어야 한다(SHALL).
     정책 본문과 미리보기 줄·CRUSH 표·이름 다시 치기의 비교는 `crates/orbivisorctl/src/ceph.rs`의 단위 시험이 본다. 명령이 확인 전에 요청하지 않는 것과 기다리기는
     보지 않는다.
 - **다루지 않는 것**:
+  - 파일 시스템과 전용 풀 만들기는 `ceph-fs`, RBD 권한 범위와 주기적 재계산은 `ceph-keys`
   - Ceph 부트스트랩, mon·mgr 더하기, 상태 보고서(`GET /ceph/status`)와 그 캐시의 공통 규칙, 웹의 처음 구성 마법사 — `ceph-setup`
   - OSD 더하기·빼기·디스크 바꾸기 — `ceph-osds`
   - mon·mgr 빼기와 차례 재시작 — `ceph-lifecycle`, 클라이언트 이름의 세대와 키 교체 — `ceph-keys`
@@ -847,7 +863,7 @@ OSD가 놓인 `room`·`row`·`rack` 층만 두어야 한다(SHALL).
     종류나 이레이저 코딩 데이터 풀을 계속 쓴다. 의심하는 까닭 — 이어서 하기는 복제 수를 요청대로 다시 맞추고, 정책 바꾸기는 기본 자리도
     `replicated_rule`로 명시해 건다. 앵커 — `crates/orbivisor-driver/src/ceph/host.rs::create_pool`,
     `crates/orbivisor-driver/src/ceph/policy.rs::apply_replicated_rule`, `crates/orbivisor-driver/src/ceph/policy.rs::set_pool_rule`.
-  - 결함 의심: 랙·줄·방에 놓인 OSD가 없을 때의 글이 틀리다. 지금 동작 — OSD가 모두 up이어도 풀 만들기는 `add OSDs first`, 정책 바꾸기는 `no OSD is up`으로,
+  - 결함 의심: 랙·줄·방에 놓인 OSD가 없을 때의 글이 틀리다(`crates/orbivisor-api/src/ceph.rs::replica_size`). 지금 동작 — OSD가 모두 up이어도 풀 만들기는 `add OSDs first`, 정책 바꾸기는 `no OSD is up`으로,
     장치 종류를 적었으면 둘 다 `no OSD of device class … is up; add one first`로 거절한다. 의심하는 까닭 — 할 일은 OSD 더하기가 아니라 레이블을 달고 CRUSH를 맞추는 것이고, 시험은 코드 `ceph_not_ready`만 본다. 앵커 —
     `crates/orbivisor-api/src/ceph.rs::create_ceph_pool`, `crates/orbivisor-api/src/ceph_pools.rs::plan_change`.
   - 결함 의심: 이레이저 코딩 데이터 풀의 확인이 늦다. 지금 동작 — `{pool}-data`가 남의 것이거나 프로필이 달라 Task가 실패할 때는 메타 풀 `{pool}`과 이레이저

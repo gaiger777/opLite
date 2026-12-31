@@ -1,6 +1,6 @@
 # backup-api
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 protection · 계보 계획 113, 177 · 안내서 `docs/guide/backup-api.md#두-평면`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 protection · 계보 계획 113, 177, 194 · 안내서 `docs/guide/backup-api.md#두-평면`
 
 ## Purpose
 
@@ -256,6 +256,12 @@ API는 VM이 꺼졌거나 옛 블록 사본의 공간이 모자라 고정한 시
 - **GIVEN** `s1`에서 이은 세션 `s2`를 `commit`했다
 - **WHEN** 다시 `{"since": "<s1>"}`로 연다
 - **THEN** `incremental`은 `false`이고 `full_reason`은 `checkpoint <s1> is gone`으로 시작한다
+
+#### Scenario: CephFS 디스크를 꺼진 채 늘렸다
+
+- **GIVEN** 읽기 세션 `s1`을 `commit`한 뒤 VM을 끄고 CephFS의 qcow2 디스크 크기를 늘렸다
+- **WHEN** VM을 다시 켜고 `since`에 `s1`을 주어 읽기 세션을 연다
+- **THEN** 크기를 바꾸기 전에 파일 드라이버가 `opl-ext-` 비트맵을 지웠으므로 `incremental`은 false다
 
 #### Scenario: 디스크를 하나 붙였다
 
@@ -629,7 +635,7 @@ API는 세션 열기·abort·끝내기를 감사에 적고, 형식이 맞는 리
 | 켜진 VM은 모든 디스크를 한 시점으로 고정해 읽는다 | `crates/orbivisor-api/src/tasks/backup_api.rs::open_read` `crates/orbivisor-driver/src/qemu/store_backup.rs::open_exports` | `crates/orbivisor-driver/tests/qemu_fleece.rs::fleecing_exports_the_point_in_time_with_the_parent_bitmap` | 시험 |
 | 시점을 지키지 못하면 읽기가 실패한다 | `crates/orbivisor-api/src/backup_api.rs::nbd_failed` `crates/orbivisor-driver/src/qemu/store_backup.rs::spawn_guard` `crates/orbivisor-driver/src/qemu/store_backup.rs::begin_store_read` `crates/orbivisor-driver/src/qemu/store_backup.rs::check_reserve` `crates/orbivisor-api/src/tasks/backup_api.rs::close` | `crates/orbivisor-driver/tests/qemu_fleece.rs::the_fleece_guard_stops_the_read_and_the_guest_keeps_writing` `crates/orbivisor-driver/tests/qemu_fleece.rs::a_full_fleece_breaks_the_read_not_the_guest` | 시험 |
 | 꺼진 VM은 전체만 읽고 체크포인트를 남기지 않는다 | `crates/orbivisor-api/src/tasks/backup_api.rs::open_read` `crates/orbivisor-driver/src/storage.rs::nbd_source` | — | 코드 |
-| 체크포인트가 모든 디스크에 온전할 때만 증분이다 | `crates/orbivisor-api/src/tasks/backup_api.rs::open_read` `crates/orbivisor-driver/src/qemu.rs::bitmap_add` | `crates/orbivisor-api/tests/backup_api.rs::full_then_incremental_backup_session` | 시험 |
+| 체크포인트가 모든 디스크에 온전할 때만 증분이다 | `crates/orbivisor-api/src/tasks/backup_api.rs::open_read` `crates/orbivisor-driver/src/qemu.rs::bitmap_add` `crates/orbivisor-driver/src/storage/storages.rs::Kind::of` `crates/orbivisor-driver/src/storage.rs::resize_volume` `crates/orbivisor-driver/src/storage.rs::remove_backup_bitmaps` | `crates/orbivisor-api/tests/backup_api.rs::full_then_incremental_backup_session` | 시험 |
 | 성공으로 끝낸 켜진 VM의 세션만 체크포인트를 남긴다 | `crates/orbivisor-api/src/tasks/backup_api.rs::run` `crates/orbivisor-driver/src/qemu/store_backup.rs::end_store_read` | `crates/orbivisor-api/tests/backup_api.rs::full_then_incremental_backup_session` | 시험 |
 | 바깥 체크포인트와 안쪽 백업의 비트맵은 서로 지우지 않는다 | `crates/orbivisor-types/src/backup_api.rs::checkpoint_bitmap` `crates/orbivisor-types/src/backup.rs::is_backup_bitmap` `crates/orbivisor-driver/src/qemu.rs::remove_bitmaps` `crates/orbivisor-driver/src/storage.rs::set_backup_bitmap` `crates/orbivisor-driver/src/qemu/store_backup.rs::end_store_read` | — | 코드 |
 | 데이터 평면은 세션 노드에서 티켓으로만 연다 | `crates/orbivisor-api/src/backup_api.rs::data_session` `crates/orbivisor-types/src/backup_api.rs::ticket_matches` | `crates/orbivisor-api/tests/backup_api.rs::full_then_incremental_backup_session` `crates/orbivisor-api/tests/backup_api.rs::data_requests_on_another_node_are_redirected` | 시험 |
@@ -650,7 +656,8 @@ API는 세션 열기·abort·끝내기를 감사에 적고, 형식이 맞는 리
 
 ## 확인 메모
 
-- **계보**: 계획 113(`docs/superpowers/specs/2026-12-16-plan113-migrate-backup-api-design.md` §4~§6, §11)이 세션·체크포인트·티켓·리스를 정했다. 시점 고정은 계획 68의 fleecing을, 쓰기는
+- **계보**: 계획 194 1부에서 CephFS의 qcow2 파일도 꺼진 채 크기를 늘릴 때 바깥 체크포인트를 지운다.
+  계획 113(`docs/superpowers/specs/2026-12-16-plan113-migrate-backup-api-design.md` §4~§6, §11)이 세션·체크포인트·티켓·리스를 정했다. 시점 고정은 계획 68의 fleecing을, 쓰기는
   계획 72의 `qemu-nbd` 쓰기 대상을 쓴다. 설계 §11은 실험실 두 노드에서 실제 QEMU로 복원 → 꺼진 VM 전체 → 켜진 VM 전체 → 증분, 421, 404, abort, 만료를 확인했다고 적었다.
 - **문서와 코드의 차이**:
   - `docs/guide/backup-api.md` "체크포인트 규칙", 설계 §4 — `commit`하면 앞 체크포인트를 지워 VM마다 마지막 하나만 유효하다 — `since`로 이어 받은 것만 지운다. `since` 없이, 또는 `since`가 없어져
@@ -663,12 +670,13 @@ API는 세션 열기·abort·끝내기를 감사에 적고, 형식이 맞는 리
   - `crates/orbivisor-api/src/backup_api.rs::abort_backup_session`의 API 설명 — 1초 안에 닫는다 — 1초는 알아채는 간격이고 도는 요청을 30초까지 더 기다린다. 줄에서 기다리거나 디스크를 여는 중이면 차례가 와 디스크를 다 연 뒤에 닫는다.
   - `docs/guide/backup-api.md` "체크포인트 규칙", 설계 §4 — 로컬 디스크를 옮긴 라이브 마이그레이션이면 체크포인트가 없어진다 — 미러하는 디스크의 `opl-` 비트맵을 함께 넘기고, qcow2를 raw로 옮길 때만 지운다(로컬
     복제본을 따라잡는 경우는 `incremental-backups`). `crates/orbivisor-driver/src/qemu.rs::migrated_bitmaps`
-  - 같은 두 곳 — 디스크를 늘리면 체크포인트가 없어진다 — 실행 중 늘리기는 깨진 비트맵만 지우고 온전한 체크포인트를 남기며, 세션은 크기가 달라졌는지 보지 않아 늘린 뒤에도 증분으로 연다. 꺼진 채 늘리면 디렉터리·NFS
-    풀의 qcow2만 비트맵을 지운다. `crates/orbivisor-driver/src/qemu.rs::block_resize`
+  - 같은 두 곳 — 디스크를 늘리면 체크포인트가 없어진다 — 실행 중 늘리기는 깨진 비트맵만 지우고 온전한 체크포인트를 남기며, 세션은 크기가 달라졌는지 보지 않아 늘린 뒤에도 증분으로 연다. 꺼진 채 늘리면 디렉터리·NFS·CephFS
+    풀의 qcow2에서 `opl-` 비트맵을 지운다. `crates/orbivisor-driver/src/qemu.rs::block_resize` `crates/orbivisor-driver/src/storage.rs::resize_volume`
   - 같은 두 곳 — 체크포인트가 없어지는 때의 목록 — raw 디스크가 있는 VM을 껐다 켠 때가 빠져 있다. `crates/orbivisor-driver/src/qemu.rs::bitmap_add`
   - 설계 §6, `crates/orbivisor-api/src/tasks/backup_api.rs`의 파일 주석 — 데몬이 다시 뜬 뒤 남은 시점 고정은 다음 `fleece_begin`이나 다른 백업이 치운다 — 데몬이 VM에 다시 붙을 때 바로 치운다.
     `crates/orbivisor-driver/src/qemu.rs::clear_left_fleecing`
 - **시험이 없는 시나리오**(코드로만 확인):
+  - CephFS의 꺼진 qcow2 크기 변경 뒤 바깥 체크포인트를 잃고 다음 세션이 전체로 열리는 흐름은 코드로 확인했다.
   - 모든 노드가 기능을 알 때만 세션을 연다: 섞인 판에서 복원 세션을 열거나 없는 대상을 찾을 때의 409, 이중화 VM의 읽기와 디스크·보조 사본 쓰기의 `ft_active`. `rolling_upgrade_from_the_previous_build`의 단언은 앞 판이 `backup-api`를 모를 때만 돈다. CI의 기본 앞 판(직전 커밋)은 이미 알아 돌지 않는다(대장 `Q-1791`). 읽기 세션의 409는 API 시험이 따로 본다
   - 리스는 60초에서 3600초 사이다: "너무 짧은 리스"의 문구(시험은 400만 본다)
   - 리스 동안 요청이 없으면 세션을 닫는다: "오래 걸리는 읽기", "줄에서 기다린다". 시험은 마지막 사용 시각을 앞당겨 만료를 본다
@@ -712,7 +720,7 @@ API는 세션 열기·abort·끝내기를 감사에 적고, 형식이 맞는 리
   - 결함 의심: `guest_agent.freeze_fs`를 꺼도 세션이 게스트를 얼린다. 지금 동작 — 요청에 `quiesce: false`를 주지 않는 한 에이전트 설정이 있으면 얼린다. 의심하는 까닭 — 풀·저장소 백업, 스냅샷, 복제는 모두
     `freeze_fs`를 보고, 안내서와 설계도 그렇다고 한다. 앵커 — `crates/orbivisor-api/src/tasks/backup_api.rs::open_read`, `crates/orbivisor-api/src/tasks/backup_store.rs::backup`.
   - 결함 의심: 쓰지 않는 체크포인트 비트맵이 디스크에 쌓인다. 지금 동작 — `since` 없는 `commit`은 앞 체크포인트를 남긴다. 노드 데몬이 다시 떠 끊긴 세션과 읽는 중에 VM이 꺼진 세션은 새 비트맵을 지우지 않는다(VM이
-    꺼지면 닫을 QEMU가 없다. qcow2면 이미지에 남을 수 있다). 그 비트맵을 `since`로 이어 `commit`하지 않는 한 스냅샷 되돌리기나 디렉터리·NFS 풀의 꺼진 qcow2 늘리기 같은 일이 있을 때까지 남는다. 실패한 그 세션의
+    꺼지면 닫을 QEMU가 없다. qcow2면 이미지에 남을 수 있다). 그 비트맵을 `since`로 이어 `commit`하지 않는 한 스냅샷 되돌리기나 디렉터리·NFS·CephFS 풀의 꺼진 qcow2 늘리기 같은 일이 있을 때까지 남는다. 실패한 그 세션의
     id를 `since`로 주어도 증분이 된다. 의심하는 까닭 — 문서는 하나만 남고 실패하면 남지 않는다고 하며, 저장소 백업은 끊긴 뒤 새 비트맵을 지운다. 앵커 —
     `crates/orbivisor-driver/src/qemu/store_backup.rs::end_store_read`, `crates/orbivisor-api/src/tasks.rs::cleanup`.
   - 결함 의심: 복원 세션이 내려 쓰지 못했는데 `committed`가 될 수 있다. 조건 — 마지막 쓰기가 실패해 연결을 버렸고 `commit` 때 새 연결도 열리지 않는다(`qemu-nbd`가 죽은 때). 결과 — flush 없이 성공으로
