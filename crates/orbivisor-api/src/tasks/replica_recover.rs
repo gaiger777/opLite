@@ -263,6 +263,9 @@ async fn revert(
         }
         let tag = point_tag(point);
         if d.source.is_some() && tags.contains(&tag) {
+            // 넘겨받은 디스크에는 그 VM을 백업하던 비트맵이 있을 수 있다. 비트맵이 있는 qcow2는 되돌릴 수 없다.
+            let dropped = ctx.storage.drop_backup_bitmaps(pool, id, format).await;
+            dropped.map_err(failed)?;
             let done = ctx.storage.snapshot_revert(pool, id, format, &tag).await;
             done.map_err(failed)?;
             // 시점 뒤에 늘린 크기는 되돌아간다.

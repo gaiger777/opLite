@@ -892,6 +892,16 @@ async fn a_failover_reuses_the_disks_and_keeps_older_points() {
     let vm = recovered(&dr, &recover(&dr, points[2], false, json!({})).await).await;
     assert_eq!(disk_contents(&dr, &vm), history[2]);
     assert!(dr.storage.copy_sources().is_empty());
+    // 넘겨받은 디스크에는 그 VM을 백업하던 비트맵이 남아 있을 수 있고, 비트맵이 있는 qcow2는 되돌릴 수 없다.
+    for v in disks(&dr, &vm) {
+        let calls = dr.storage.calls();
+        let calls: Vec<&str> = calls
+            .iter()
+            .filter(|(call, id)| *id == v.id && ["drop_bitmaps", "revert"].contains(call))
+            .map(|(call, _)| *call)
+            .collect();
+        assert_eq!(calls, ["drop_bitmaps", "revert"]);
+    }
     for (source, v) in prod.disks.iter().zip(disks(&dr, &vm)) {
         assert_eq!(dr.head(&r, Some(*source)), Some(v.id));
         assert_eq!(v.spec.replica_of, None);
