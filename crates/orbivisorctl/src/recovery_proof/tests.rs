@@ -6,6 +6,7 @@ use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
 use uuid::Uuid;
 
 use super::*;
+use crate::client::fingerprint;
 
 #[derive(Parser)]
 struct Cli {
@@ -127,6 +128,13 @@ fn verify_needs_no_server_and_shows_what_is_wrong() {
     std::fs::write(&two, file.to_string()).unwrap();
     let (ok, text) = check(&[&two], Some(&ca));
     assert!(!ok && text.contains("the report was changed"), "{text}");
+
+    // 파일 속의 이름은 단말을 움직이지 못한다.
+    file["\r\u{1b}[2Ksignature ok"] = json!(1);
+    std::fs::write(&two, file.to_string()).unwrap();
+    let (ok, text) = check(&[&two], Some(&ca));
+    assert!(!ok && text.contains("NOT VALID"), "{text}");
+    assert!(!text.contains('\u{1b}') && !text.contains('\r'), "{text:?}");
 
     // 다른 클러스터가 만든 보고서
     let (forged, _) = write(dir.path(), &signer(), 9, None);

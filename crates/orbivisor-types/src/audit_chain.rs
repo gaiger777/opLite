@@ -241,14 +241,15 @@ impl Trust {
     /// 때 `at_ms`의 줄에 서명한 키를 믿는지. 옛 CA의 키는 샜을 수 있으므로, 옛 CA의 인증서는 교체 때 남긴 지문의 것이고 교체
     /// 앞의 줄일 때만 받는다.
     fn check(&self, key: &KeyCert, ca_pem: &str, at_ms: u64) -> Result<(), SignError> {
-        key.trusted(ca_pem, self.node, at_ms).or_else(|e| {
+        let trusted = key.trusted(ca_pem, self.node, at_ms).or_else(|e| {
             self.past
                 .iter()
                 .filter(|p| at_ms / 1000 <= p.until)
                 .filter(|p| p.node_certs.iter().any(|f| f == key.fingerprint()))
                 .find_map(|p| key.trusted(&p.cert_pem, self.node, at_ms).ok())
                 .ok_or(e)
-        })
+        });
+        trusted.map(drop)
     }
 }
 

@@ -951,18 +951,28 @@ fn proof_of(env: &Env, name: &str) -> orbivisor_types::recovery_proof::RecoveryP
 async fn a_proof_run_boots_backups_and_signs_a_report() {
     use orbivisor_peer::pki::{ClusterCa, node_key_and_csr};
     use orbivisor_types::audit_sign::LineSigner;
+    use orbivisor_types::ca::{CaRotation, CaStep, LockedCaKey};
+    use orbivisor_types::cluster::ClusterSpec;
     use orbivisor_types::recovery_proof::ProofResult;
     use orbivisor_types::recovery_proof::report::{RecoveryReportSpec, SignedReport, check_chain};
-    let ca = ClusterCa::generate("prod").unwrap();
-    let (key, csr) = node_key_and_csr().unwrap();
-    let cert = ca
-        .sign_node(&csr, Uuid::now_v7(), &["10.0.0.1".into()])
-        .unwrap();
-    let signer = Arc::new(LineSigner::new(&key, &cert).unwrap());
     let agent = Arc::new(Agent::default());
     agent.answer.store(true, Ordering::SeqCst);
     agent.healthy.store(true, Ordering::SeqCst);
-    let env = check_env_with(agent.clone(), move |s| s.node_signer = Some(signer)).await;
+    // 노드 인증서는 클러스터 CA가 낸다.
+    let env = check_env_with(agent.clone(), |s| {
+        let info = s.cluster.list::<ClusterSpec>().unwrap().1.remove(0).spec;
+        let ca = ClusterCa {
+            cert_pem: info.ca_cert_pem,
+            key_pem: info.ca_key_pem,
+        };
+        let (key, csr) = node_key_and_csr().unwrap();
+        let cert = ca
+            .sign_node(&csr, Uuid::now_v7(), &["10.0.0.1".into()])
+            .unwrap();
+        s.node_signer = Some(Arc::new(LineSigner::new(&key, &cert).unwrap()));
+    })
+    .await;
+    let ca = env.ca_pem();
     let admin = env.admin().await;
     let web = live_vm(&env, "web").await;
     live_vm(&env, "bare").await;
@@ -1015,6 +1025,27 @@ async fn a_proof_run_boots_backups_and_signs_a_report() {
     assert_eq!(cover["vms"][0]["last"]["result"], "no-point");
     assert_eq!(cover["vms"][0]["last"]["detail"], "the VM has no backup");
 
+    // CA를 교체하는 동안: 클러스터 CA는 아직 옛것이고 이 노드의 인증서는 새 CA의 것이다. 보고서는 서명을 확인할 수 있는 CA를 담는다.
+    let info = env.cluster.list::<ClusterSpec>().unwrap().1.remove(0);
+    let mut spec = info.spec;
+    spec.identity = Some(orbivisor_peer::pki::cluster_identity(&spec).unwrap());
+    spec.ca_cert_pem = ClusterCa::generate("old").unwrap().cert_pem;
+    spec.ca_rotation = Some(CaRotation {
+        step: CaStep::Reissue,
+        new_ca_pem: ca.clone(),
+        signature: None,
+        new_key: LockedCaKey {
+            nonce: String::new(),
+            sealed: String::new(),
+        },
+        started_at: now(),
+        node_keys: vec![],
+    });
+    env.cluster
+        .update_spec(info.id, None, info.labels, &spec)
+        .await
+        .unwrap();
+
     // 청한 VM만 다시 한다.
     let (status, body) = run(json!({ "vms": ["web"] })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1041,7 +1072,8 @@ async fn a_proof_run_boots_backups_and_signs_a_report() {
             .await;
         assert_eq!(status, StatusCode::OK, "{file}");
         let signed = SignedReport::parse(file.to_string().as_bytes()).unwrap();
-        reports.push(signed.open(Some(&ca.cert_pem)).unwrap());
+        assert_eq!(signed.ca_certificate, ca);
+        reports.push(signed.open(Some(&ca)).unwrap());
     }
     assert_eq!(check_chain(&mut reports), []);
     assert_eq!(reports[0].body.count(ProofResult::Proven), 1);
@@ -1115,4 +1147,119 @@ async fn proofs_are_validated_and_guarded() {
     set_feature(&env, RECOVERY_PROOF, false).await;
     let got = post(proof_body("other", json!({ "all": true }))).await;
     assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
+}
+
+/// 거의 찬 풀에는 복원하지 않고 까닭을 적는다. 회차를 도는 동안 지워진 백업은 다시 고른다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_proof_leaves_room_in_the_pool_and_repicks_a_deleted_backup() {
+    use orbivisor_types::backup::BackupDisk;
+    use orbivisor_types::recovery_proof::{
+        ProofItem, ProofPoint, ProofResult, ProofRun, RecoveryProofSpec,
+    };
+    let env = check_env(Arc::new(Agent::default())).await;
+    let admin = env.admin().await;
+    let mut me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    let chk = me.status.pools.get_mut("chk").unwrap();
+    (chk.total_bytes, chk.available_bytes) = (100 << 30, 12 << 30);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &me.status)
+        .await
+        .unwrap();
+    // 증분이라 파일은 작지만 복원하면 디스크 크기만큼 쓴다.
+    let big = live_vm(&env, "big").await;
+    let id = backup(&env, "big-b1", big, "big", 60, false).await;
+    let mut b = env.cluster.get::<BackupSpec>(id).unwrap().unwrap();
+    b.status.disks = vec![BackupDisk {
+        name: "disk0".into(),
+        file: "disk0.qcow2".into(),
+        virtual_bytes: 5 << 30,
+        stored_bytes: 1 << 20,
+        sha256: None,
+        encryption: None,
+    }];
+    env.cluster
+        .update_status::<BackupSpec>(id, &b.status)
+        .await
+        .unwrap();
+    let web = live_vm(&env, "web").await;
+    let left = backup(&env, "web-b2", web, "web", 60, false).await;
+    let body = proof_body("nightly", json!({ "names": ["big", "web"] }));
+    let (status, made) = admin.post("/recovery-proofs", body).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+
+    let mut p = proof_of(&env, "nightly");
+    let item = |vm, name: &str, backup| ProofItem {
+        vm,
+        name: name.into(),
+        point: Some(ProofPoint {
+            backup,
+            name: format!("{name}-b1"),
+            created_at: now() - 60,
+            target: "bk".into(),
+        }),
+        check: None,
+        outcome: None,
+    };
+    p.status.run = Some(ProofRun {
+        number: 1,
+        started_at: now(),
+        items: vec![item(big, "big", id), item(web, "web", Uuid::now_v7())],
+    });
+    env.cluster
+        .update_status::<RecoveryProofSpec>(p.id, &p.status)
+        .await
+        .unwrap();
+    let loops = (scheduler(&env), proof_scheduler(&env));
+    until("the run did not decide", || {
+        proof_of(&env, "nightly").status.last.contains_key(&web)
+    })
+    .await;
+    let s = proof_of(&env, "nightly").status;
+    let full = &s.last[&big];
+    assert_eq!(full.result, ProofResult::Skipped);
+    assert!(
+        full.detail
+            .starts_with("storage pool chk has 12288 MiB free; a test needs 5120 MiB"),
+        "{}",
+        full.detail
+    );
+    let point = s.run.unwrap().items[1].point.clone().unwrap();
+    assert_eq!((point.backup, point.name.as_str()), (left, "web-b2"));
+    loops.1.shutdown().await;
+    loops.0.shutdown().await;
+}
+
+/// 시험 VM의 라벨은 클러스터만 단다: 사용자가 붙이면 버린다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn users_cannot_label_a_vm_as_a_test() {
+    let env = check_env(Arc::new(Agent::default())).await;
+    let admin = env.admin().await;
+    live_vm(&env, "web").await;
+    let (_, vm) = admin.get("/vms/web").await;
+    let labels =
+        json!({ "orbivisor.io/recovery-check": "x", "orbivisor.io/dr-test": "x", "a": "b" });
+    let body = json!({ "spec": vm["spec"], "labels": labels });
+    let (status, got) = admin.put("/vms/web", body, None).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        vm_named(&env, "web").unwrap().labels,
+        [("a".into(), "b".into())].into()
+    );
+    let body = json!({ "name": "db", "spec": vm["spec"], "labels": labels });
+    let (status, got) = admin.post("/vms", body).await;
+    assert_eq!(status, StatusCode::CREATED, "{got}");
+    assert!(
+        !vm_named(&env, "db")
+            .unwrap()
+            .labels
+            .contains_key("orbivisor.io/dr-test")
+    );
+    let body = json!({ "name": "copy", "labels": labels });
+    let (status, got) = admin.post("/vms/web/clone", body).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    until("the VM was not cloned", || vm_named(&env, "copy").is_some()).await;
+    assert_eq!(
+        vm_named(&env, "copy").unwrap().labels,
+        [("a".into(), "b".into())].into()
+    );
 }

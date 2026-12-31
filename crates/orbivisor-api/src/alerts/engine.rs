@@ -1308,9 +1308,12 @@ impl Engine {
                         &rule.spec.condition,
                         crate::auth::unix_now(),
                     ) {
-                        Some(f) => {
-                            self.subject_rule(now, &rule, f, "The recovery proof was deleted.")
-                        }
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The recovery proof was deleted or turned off.",
+                        ),
                         None => continue,
                     }
                 }

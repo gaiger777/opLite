@@ -117,6 +117,8 @@ pub struct OpenReport {
     pub hash: String,
     /// 서명한 노드 키의 지문
     pub signer: String,
+    /// 그 노드의 인증서를 낸 CA의 지문
+    pub ca: String,
 }
 
 impl ReportBody {
@@ -160,7 +162,7 @@ impl SignedReport {
     }
 
     /// 서명과 인증서를 확인하고 본문을 연다. `ca`가 없으면 보고서 안의 CA로 확인한다. 그때는 다른 클러스터가 새로 만든 보고서를
-    /// 가려내지 못하므로 부르는 쪽이 CA의 지문을 사람에게 보여야 한다.
+    /// 가려내지 못하므로 부르는 쪽이 CA의 지문([`OpenReport::ca`])을 사람에게 보여야 한다.
     pub fn open(&self, ca: Option<&str>) -> Result<OpenReport, ReportError> {
         let malformed = |e: String| ReportError::Malformed(e);
         let bytes = BASE64
@@ -181,8 +183,9 @@ impl SignedReport {
         let body: ReportBody =
             serde_json::from_slice(&bytes).map_err(|e| malformed(e.to_string()))?;
         let at = body.finished_at.saturating_mul(1000);
-        cert.trusted(ca.unwrap_or(&self.ca_certificate), None, at)?;
+        let ca = cert.trusted(ca.unwrap_or(&self.ca_certificate), None, at)?;
         Ok(OpenReport {
+            ca,
             hash: sha256_hex(&bytes),
             signer: cert.fingerprint().to_string(),
             body,

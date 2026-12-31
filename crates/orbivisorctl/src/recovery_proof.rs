@@ -2,11 +2,12 @@
 //!
 //! `verify`는 서버에 닿지 않고 받아 둔 보고서 파일만으로 서명과 이어짐을 확인한다.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
+use orbivisor_types::recovery_check::CheckWait;
 use orbivisor_types::recovery_proof::ProofResult;
 use orbivisor_types::recovery_proof::report::{MAX_REPORT, OpenReport, SignedReport, check_chain};
 use reqwest::Method;
@@ -14,7 +15,7 @@ use reqwest::header::IF_MATCH;
 use serde_json::{Map, Value, json};
 
 use crate::cli::{Day, VmsArgs, days_value, print_list, unix_time, vms_value};
-use crate::client::{Client, fingerprint, seg};
+use crate::client::{Client, seg};
 use crate::declarative::Exit;
 use crate::output::{cell, json as print_json, table};
 
@@ -263,16 +264,17 @@ pub(crate) fn verify(
     let mut bad = false;
     for file in files {
         match open(file, ca.as_deref()) {
-            Ok((report, embedded)) => {
+            Ok(report) => {
                 writeln!(out, "{}: signature ok", file.display())?;
                 print_report(out, &report)?;
                 writeln!(out)?;
-                cas.insert(embedded);
+                cas.insert(report.ca.clone());
                 reports.push(report);
             }
             Err(e) => {
                 bad = true;
-                writeln!(out, "{}: NOT VALID: {e:#}", file.display())?;
+                let why = plain(&format!("{e:#}"));
+                writeln!(out, "{}: NOT VALID: {why}", file.display())?;
             }
         }
     }
@@ -298,15 +300,13 @@ pub(crate) fn verify(
     Ok(())
 }
 
-/// 파일 하나를 읽어 확인한다 → 본문과 보고서에 담긴 CA의 지문
-fn open(file: &Path, ca: Option<&str>) -> anyhow::Result<(OpenReport, String)> {
-    let size = std::fs::metadata(file)?.len();
-    if size > MAX_REPORT as u64 {
-        bail!("the file is larger than {MAX_REPORT} bytes");
-    }
-    let signed = SignedReport::parse(&std::fs::read(file)?)?;
-    let report = signed.open(ca)?;
-    Ok((report, fingerprint(&signed.ca_certificate)?))
+/// 파일 하나를 읽어 확인한다. 크기를 알리지 않는 파일(파이프, 장치)도 한도까지만 읽는다.
+fn open(file: &Path, ca: Option<&str>) -> anyhow::Result<OpenReport> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)?
+        .take(MAX_REPORT as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(SignedReport::parse(&bytes)?.open(ca)?)
 }
 
 fn result_name(result: ProofResult) -> &'static str {
@@ -315,6 +315,15 @@ fn result_name(result: ProofResult) -> &'static str {
         ProofResult::Failed => "FAILED",
         ProofResult::NoPoint => "no backup",
         ProofResult::Skipped => "skipped",
+    }
+}
+
+fn level_name(level: CheckWait) -> &'static str {
+    match level {
+        CheckWait::Running => "running",
+        CheckWait::Agent => "agent",
+        CheckWait::Ip => "ip",
+        CheckWait::App => "app",
     }
 }
 
@@ -340,13 +349,15 @@ fn print_report(out: &mut (dyn Write + Send), report: &OpenReport) -> anyhow::Re
             vec![
                 plain(&item.name),
                 outcome.map_or("-", |o| result_name(o.result)).into(),
+                outcome.and_then(|o| o.level).map_or("-", level_name).into(),
                 item.point.as_ref().map_or("-".into(), |p| plain(&p.name)),
                 secs.map_or("-".into(), |s| format!("{s}s")),
                 outcome.map_or("-".into(), |o| plain(&o.detail)),
             ]
         })
         .collect();
-    table(out, &["VM", "RESULT", "BACKUP", "TOOK", "DETAIL"], &rows)?;
+    let headers = ["VM", "RESULT", "CHECKED", "BACKUP", "TOOK", "DETAIL"];
+    table(out, &headers, &rows)?;
     if !b.overdue.is_empty() {
         writeln!(out, "overdue: {}", plain(&b.overdue.join(", ")))?;
     }

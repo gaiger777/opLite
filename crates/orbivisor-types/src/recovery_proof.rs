@@ -12,11 +12,10 @@ use uuid::Uuid;
 
 use crate::backup::Backup;
 use crate::backup_job::{BackupJobError, JobSchedule, VmSelector, next_run};
-use crate::dr::DR_TEST_LABEL;
 use crate::guest_tools::clip;
 use crate::recovery_check::{
     BootState, CheckState, CheckWait, DEFAULT_SETTLE_SECS, DEFAULT_TIMEOUT_SECS, MAX_SETTLE_SECS,
-    MAX_TIMEOUT_SECS, MIN_TIMEOUT_SECS, RECOVERY_CHECK_LABEL, RecoveryCheck, recovery_points,
+    MAX_TIMEOUT_SECS, MIN_TIMEOUT_SECS, RecoveryCheck, is_test_vm, recovery_points,
 };
 use crate::resource::{Kind, NameError, Resource, ResourceSpec, validate_name};
 use crate::vm::Vm;
@@ -323,11 +322,7 @@ impl ProofOutcome {
 impl RecoveryProof {
     /// 이 일정이 맡는 VM인지. 템플릿과 복구 시험·DR 시험이 잠깐 만든 VM은 뺀다.
     pub fn covers(&self, vm: &Vm) -> bool {
-        self.spec.vms.matches(vm)
-            && !vm.spec.template
-            && ![RECOVERY_CHECK_LABEL, DR_TEST_LABEL]
-                .iter()
-                .any(|l| vm.labels.contains_key(*l))
+        self.spec.vms.matches(vm) && !vm.spec.template && !is_test_vm(&vm.labels)
     }
 
     /// 회차 `number`의 복구 시험에 다는 라벨 값
@@ -337,46 +332,51 @@ impl RecoveryProof {
 }
 
 /// 회차에 시험할 VM을 고른다: 마지막 시도가 오래된 것부터(한 적 없는 것이 먼저, 같으면 이름) `per_run`대. 사람이 청한 VM이
-/// 있으면 그것만.
+/// 있으면 그것 모두.
 pub fn choose(proof: &RecoveryProof, vms: &[Vm], backups: &[Backup], now: u64) -> Vec<ProofItem> {
     let (spec, status) = (&proof.spec, &proof.status);
     let mut mine: Vec<&Vm> = (vms.iter().filter(|vm| proof.covers(vm)))
         .filter(|vm| status.wanted.is_empty() || status.wanted.contains(&vm.id))
         .collect();
     mine.sort_by_key(|vm| (status.last.get(&vm.id).map_or(0, |o| o.at), &vm.name));
-    mine.truncate(spec.per_run as usize);
+    if status.wanted.is_empty() {
+        mine.truncate(spec.per_run as usize);
+    }
     mine.into_iter()
         .map(|vm| {
-            let found = recovery_points(backups, vm.id, None);
-            let point = found
-                .points
-                .iter()
-                .find(|p| Some(p.backup) == found.recommended);
-            let none = |detail: String| {
-                ProofOutcome::unchecked(ProofResult::NoPoint, now, clip(&detail, MAX_DETAIL))
-            };
-            let outcome = match (point, found.points.first()) {
-                (Some(_), _) => None,
-                (None, None) => Some(none("the VM has no backup".into())),
-                (None, Some(newest)) => Some(none(format!(
-                    "no backup can be trusted; the newest one is {}: {}",
-                    newest.name, newest.reason
-                ))),
-            };
+            let point = choose_point(backups, vm.id, now);
             ProofItem {
                 vm: vm.id,
                 name: vm.name.clone(),
-                point: point.map(|p| ProofPoint {
-                    backup: p.backup,
-                    name: p.name.clone(),
-                    created_at: p.created_at,
-                    target: p.target.clone(),
-                }),
+                point: point.as_ref().ok().cloned(),
                 check: None,
-                outcome,
+                outcome: point.err(),
             }
         })
         .collect()
+}
+
+/// 이 VM에서 켜 볼 백업. 믿을 것이 없으면 그 결과다.
+pub fn choose_point(backups: &[Backup], vm: Uuid, now: u64) -> Result<ProofPoint, ProofOutcome> {
+    let found = recovery_points(backups, vm, None);
+    let mut points = found.points.iter();
+    if let Some(p) = points.find(|p| Some(p.backup) == found.recommended) {
+        return Ok(ProofPoint {
+            backup: p.backup,
+            name: p.name.clone(),
+            created_at: p.created_at,
+            target: p.target.clone(),
+        });
+    }
+    let detail = match found.points.first() {
+        None => "the VM has no backup".into(),
+        Some(newest) => format!(
+            "no backup can be trusted; the newest one is {}: {}",
+            newest.name, newest.reason
+        ),
+    };
+    let detail = clip(&detail, MAX_DETAIL);
+    Err(ProofOutcome::unchecked(ProofResult::NoPoint, now, detail))
 }
 
 /// 기한이 지난 VM: 고른 VM 가운데 `max_age_days` 안에 증명하지 못한 것(이름 차례). 만든 지 그만큼 되지 않은 VM은 뺀다.
@@ -465,12 +465,18 @@ pub fn plan(proof: &RecoveryProof, obs: &ProofObservation) -> ProofAction {
     let Some(check) = obs.checks.get(&check) else {
         return undecided(ProofResult::Failed, "the recovery check was deleted");
     };
+    // 뒷정리가 끝나지 않는 시험이 일정을 붙잡지 않게 한다. 판정이 났으면 그것을 적는다.
+    let decided = (check.status.attempts.last()).is_some_and(|a| a.result.is_some());
+    let late = |windows: u64| now >= run.started_at + windows * WINDOW_SECS;
     match check.status.state {
-        CheckState::Cancelled => undecided(ProofResult::Failed, "the recovery check was cancelled"),
-        state if state.is_finished() => ProofAction::Record {
+        CheckState::Cancelled => {
+            undecided(ProofResult::Skipped, "the recovery check was cancelled")
+        }
+        state if state.is_finished() || (decided && late(1)) => ProofAction::Record {
             index,
             outcome: judged(spec, check, now),
         },
+        _ if late(2) => undecided(ProofResult::Failed, "the recovery check did not finish"),
         _ => ProofAction::Wait,
     }
 }
@@ -492,7 +498,24 @@ fn judged(spec: &RecoveryProofSpec, check: &RecoveryCheck, now: u64) -> ProofOut
         level,
         secs,
         slow: passed && spec.target_rto_secs.is_some_and(|max| secs > Some(max)),
-        detail: attempt.map_or_else(String::new, |a| clip(&a.detail, MAX_DETAIL)),
+        detail: match level {
+            // 시험의 글에는 게스트가 알린 OS 이름이 있다. 게스트가 보고서의 뜻을 바꾸지 못하게 우리 글만 적는다.
+            Some(level) if passed || short => confirmed(level, check.spec.wait).into(),
+            _ => attempt.map_or_else(String::new, |a| clip(&a.detail, MAX_DETAIL)),
+        },
+    }
+}
+
+/// 확인한 단계의 글
+fn confirmed(level: CheckWait, wanted: CheckWait) -> &'static str {
+    match level {
+        CheckWait::Running => "the VM kept running",
+        CheckWait::Agent if wanted == CheckWait::App => {
+            "the guest agent answered; the guest has no app health checks to run"
+        }
+        CheckWait::Agent => "the guest agent answered",
+        CheckWait::Ip => "the guest reported an address",
+        CheckWait::App => "the app health checks passed",
     }
 }
 
@@ -508,6 +531,20 @@ impl RecoveryProofStatus {
         });
         self.wanted.clear();
         self.next_run = None;
+    }
+
+    /// 시험해 보려 했으나 할 수 없던 것(백업 없음, 풀의 여유가 모자람)을 적는다. 늘 그런 VM이 다른 VM의 차례를 막지 않게 건너뛴 것도 시도로 친다.
+    pub fn record_tried(&mut self, index: usize, outcome: ProofOutcome) {
+        if let Some(item) = self.run.as_ref().and_then(|r| r.items.get(index)) {
+            self.last.insert(item.vm, outcome.clone());
+        }
+        self.record(index, outcome);
+    }
+
+    /// 다음 회차를 다시 정하게 한다(일정이 바뀜). 청해 둔 VM도 함께 물린다.
+    pub fn reschedule(&mut self) {
+        self.next_run = None;
+        self.wanted.clear();
     }
 
     /// `items[index]`의 결과를 적고 VM의 마지막 시도·증명을 고친다.

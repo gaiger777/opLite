@@ -391,6 +391,7 @@ pub async fn create_container(
         crate::fence::of(&state, &principal)?.as_ref(),
         &mut vm.labels,
     )?;
+    orbivisor_types::recovery_check::drop_test_labels(&Default::default(), &mut vm.labels);
     let start = vm.spec.power == PowerState::Running;
     let scoring = crate::score::scorer(&state, start && vm.spec.node.is_none()).await;
     let _lock = state.vm_lock.lock().await;

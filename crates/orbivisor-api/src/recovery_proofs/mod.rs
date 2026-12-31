@@ -143,10 +143,9 @@ pub async fn update_proof(
         return Ok(Json(lookup::<RecoveryProofSpec>(&state.cluster, &id)?));
     }
     let proof = mark(&state.cluster, &id, |p| {
-        Ok(RecoveryProofStatus {
-            next_run: None,
-            ..p.status.clone()
-        })
+        let mut next = p.status.clone();
+        next.reschedule();
+        Ok(next)
     })
     .await?;
     Ok(Json(proof))

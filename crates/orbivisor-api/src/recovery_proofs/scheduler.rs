@@ -1,31 +1,31 @@
 //! 복구 증명 실행기(계획 202 설계 §3.2): 리더가 틱마다 일정마다 순수 상태 기계 [`plan`]이 정한 할 일을 한다. 기록을 먼저
 //! 저장하지 못하고 리더가 바뀌어도, 만든 복구 시험은 라벨로, 만든 보고서는 이름으로 찾아 이어 간다.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::audit::AuditTarget;
+use orbivisor_types::audit_sign::KeyCert;
 use orbivisor_types::backup::{Backup, BackupSpec};
-use orbivisor_types::node::RECOVERY_PROOF;
+use orbivisor_types::node::{NodeSpec, RECOVERY_PROOF};
 use orbivisor_types::recovery_check::{ERR_BUSY, RecoveryCheck, RecoveryCheckSpec};
 use orbivisor_types::recovery_proof::report::{
     KEEP_REPORTS, RecoveryReport, RecoveryReportSpec, ReportBody,
 };
 use orbivisor_types::recovery_proof::{
-    ProofAction, ProofObservation, ProofOutcome, ProofResult, RECOVERY_PROOF_LABEL, RecoveryProof,
-    RecoveryProofSpec, choose, overdue, plan,
+    ProofAction, ProofObservation, ProofOutcome, ProofPoint, ProofResult, RECOVERY_PROOF_LABEL,
+    RecoveryProof, RecoveryProofSpec, choose, choose_point, overdue, plan,
 };
 use orbivisor_types::resource::Resource;
-use orbivisor_types::storage::StoragePoolSpec;
+use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec, pool_state_on, pool_usable_on};
 use orbivisor_types::vm::VmSpec;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use super::reports_of;
 use crate::audit::system_entry;
 use crate::backups::now;
 use crate::cluster::{cluster_info, missing_feature};
@@ -143,7 +143,12 @@ async fn advance(state: &Arc<AppState>, mut proof: RecoveryProof) -> Result<(), 
                         item.check = Some(id);
                     }
                 }
-                Started::Not(outcome) => next.record(index, outcome),
+                Started::Not(outcome) => next.record_tried(index, outcome),
+                Started::Repick(point) => {
+                    if let Some(item) = next.run.as_mut().and_then(|r| r.items.get_mut(index)) {
+                        item.point = Some(point);
+                    }
+                }
                 Started::Later => return Ok(()),
             },
             ProofAction::Record { index, outcome } => next.record(index, outcome),
@@ -190,6 +195,8 @@ enum Started {
     Check(Uuid),
     /// 만들 수 없어 이 결과로 정한다.
     Not(ProofOutcome),
+    /// 고른 백업이 그새 지워져 이것으로 다시 고른다.
+    Repick(ProofPoint),
     /// 다음 틱에 다시
     Later,
 }
@@ -205,7 +212,8 @@ async fn check(
     let Some(run) = &proof.status.run else {
         return Ok(Started::Later);
     };
-    let Some(point) = run.items.get(index).and_then(|i| i.point.as_ref()) else {
+    let Some((vm, point)) = (run.items.get(index)).and_then(|i| Some((i.vm, i.point.as_ref()?)))
+    else {
         return Ok(failed("no backup was chosen".into()));
     };
     let label = proof.label(run.number);
@@ -218,10 +226,12 @@ async fn check(
         return Ok(Started::Check(c.id));
     }
     let Some(backup) = state.cluster.get::<BackupSpec>(point.backup)? else {
-        return Ok(failed(format!(
-            "backup {} was deleted before it was tested",
-            point.name
-        )));
+        // 보존 규칙이 회차를 도는 동안 지웠다.
+        let backups = state.cluster.list::<BackupSpec>()?.1;
+        return Ok(match choose_point(&backups, vm, now()) {
+            Ok(point) => Started::Repick(point),
+            Err(outcome) => Started::Not(outcome),
+        });
     };
     let Some(wait) = proof.spec.wait_for(&backup) else {
         return Ok(failed(
@@ -252,24 +262,48 @@ async fn check(
     }
 }
 
-/// 시험 VM을 복원하면 풀이 거의 차는지. 크기를 모르는 풀은 복원이 판단한다.
+/// 시험 VM을 복원하면 풀이 거의 차는지: 이 풀을 쓸 수 있는 노드가 모두 그렇다고 알렸을 때만. 크기를 모르는 노드가 있으면 복원이 판단한다.
 fn no_room(cluster: &Cluster, pool: &str, backup: &Backup) -> Result<Option<String>, ClusterError> {
-    let status = cluster
-        .get_by_name::<StoragePoolSpec>(pool)?
-        .map(|p| p.status);
-    let Some((total, free)) = status.and_then(|s| Some((s.total_bytes?, s.available_bytes?)))
-    else {
+    let Some(pool) = cluster.get_by_name::<StoragePoolSpec>(pool)? else {
         return Ok(None);
     };
-    let needs: u64 = backup.status.disks.iter().map(|d| d.stored_bytes).sum();
-    let left = free.saturating_sub(needs);
-    Ok((left < total / 100 * POOL_SPARE).then(|| {
+    let nodes = cluster.list::<NodeSpec>()?.1;
+    let needs = restored_bytes(cluster, backup)?;
+    let mut most = None;
+    for node in nodes.iter().filter(|n| pool_usable_on(&pool, n)) {
+        let Some(state) = pool_state_on(&pool, node).filter(|s| s.total_bytes > 0) else {
+            return Ok(None);
+        };
+        let free = state.available_bytes;
+        if free.saturating_sub(needs) >= state.total_bytes / 100 * POOL_SPARE {
+            return Ok(None);
+        }
+        most = most.max(Some(free));
+    }
+    Ok(most.map(|free| {
         format!(
-            "storage pool {pool} has {} MiB free; a test needs {} MiB and must leave {POOL_SPARE}% of the pool free",
+            "storage pool {} has {} MiB free; a test needs {} MiB and must leave {POOL_SPARE}% of the pool free",
+            pool.name,
             free >> 20,
             needs >> 20
         )
     }))
+}
+
+/// 복원하면 풀에 쓸 바이트. 백업에는 원래의 쓴 양이 없으므로(증분과 저장소 백업은 바뀐 것만 적는다) 원본 디스크가 지금 차지한 양으로 보고,
+/// 그것을 모르면 디스크 크기로 본다.
+fn restored_bytes(cluster: &Cluster, backup: &Backup) -> Result<u64, ClusterError> {
+    let mut sum = 0u64;
+    for (i, disk) in backup.status.disks.iter().enumerate() {
+        let source = backup.spec.vm_spec.disks.get(i);
+        let volume = match source {
+            Some(d) => cluster.get_by_name::<VolumeSpec>(&d.volume)?,
+            None => None,
+        };
+        let used = volume.and_then(|v| v.status.allocated_bytes);
+        sum = sum.saturating_add(used.map_or(disk.virtual_bytes, |u| u.min(disk.virtual_bytes)));
+    }
+    Ok(sum)
 }
 
 /// 보고서의 이름. 일정 이름은 다시 쓸 수 있으므로 id로 짓는다.
@@ -285,8 +319,11 @@ async fn report(state: &Arc<AppState>, proof: &RecoveryProof) -> Result<String, 
     };
     let name = report_name(proof.id, run.number);
     if let Some(made) = cluster.get_by_name::<RecoveryReportSpec>(&name)? {
-        let hash = made.spec.signed.hash();
-        return hash.ok_or_else(|| ApiError::internal("the stored report cannot be read"));
+        let hash = (made.spec.signed.hash())
+            .ok_or_else(|| ApiError::internal("the stored report cannot be read"))?;
+        // 만든 리더가 감사 기록을 남기기 전에 바뀌었을 수 있다. 두 번 남아도 해시는 같다.
+        note(state, proof, &made.spec, &hash);
+        return Ok(hash);
     }
     let signer = (state.node_signer.as_ref())
         .ok_or_else(|| ApiError::internal("this node cannot sign with its key"))?;
@@ -314,9 +351,14 @@ async fn report(state: &Arc<AppState>, proof: &RecoveryProof) -> Result<String, 
             .map(|vm| vm.name.clone())
             .collect(),
     };
-    let (signed, hash) = body
-        .sign(signer, &info.spec.ca_cert_pem)
-        .map_err(ApiError::internal)?;
+    // CA를 교체하는 동안에는 노드 인증서를 낸 것이 새 CA일 수도 옛 CA일 수도 있다. 파일만으로 확인되도록 실제로 낸 것을 담는다.
+    let cert = KeyCert::parse(signer.cert_pem()).map_err(ApiError::internal)?;
+    let (new, _) = info.spec.issuing_ca();
+    let ca = [info.spec.ca_cert_pem.as_str(), new]
+        .into_iter()
+        .find(|ca| cert.trusted(ca, None, at * 1000).is_ok())
+        .ok_or_else(|| ApiError::internal("the certificate of this node is not from the CA"))?;
+    let (signed, hash) = body.sign(signer, ca).map_err(ApiError::internal)?;
     let spec = RecoveryReportSpec {
         proof: proof.id,
         number: run.number,
@@ -327,13 +369,18 @@ async fn report(state: &Arc<AppState>, proof: &RecoveryProof) -> Result<String, 
         skipped: body.count(ProofResult::Skipped),
         signed,
     };
-    let detail = format!(
-        "report {} of recovery proof {}: {} proven, {} failed, {} without a backup, {} skipped; sha256 {hash}",
-        run.number, proof.name, spec.proven, spec.failed, spec.no_point, spec.skipped
-    );
     let report: RecoveryReport = Resource::new(name, spec);
     cluster.create(&report).await?;
-    // 감사 기록의 사슬에 해시를 남겨, 뒤에 보고서를 바꿔치기하면 드러나게 한다.
+    note(state, proof, &report.spec, &hash);
+    Ok(hash)
+}
+
+/// 감사 기록의 사슬에 보고서의 해시를 남겨, 뒤에 보고서를 바꿔치기하면 드러나게 한다.
+fn note(state: &AppState, proof: &RecoveryProof, r: &RecoveryReportSpec, hash: &str) {
+    let detail = format!(
+        "report {} of recovery proof {}: {} proven, {} failed, {} without a backup, {} skipped; sha256 {hash}",
+        r.number, proof.name, r.proven, r.failed, r.no_point, r.skipped
+    );
     let target = AuditTarget {
         kind: "recovery-proofs".into(),
         key: proof.name.clone(),
@@ -341,23 +388,20 @@ async fn report(state: &Arc<AppState>, proof: &RecoveryProof) -> Result<String, 
     state
         .audit
         .record(system_entry("recovery-proof.report", target, detail));
-    Ok(hash)
 }
 
 /// 일정마다 [`KEEP_REPORTS`]개를 넘는 옛 보고서와 지운 일정의 보고서를 지운다.
 async fn prune(cluster: &Cluster, proofs: &[RecoveryProof]) -> Result<(), ClusterError> {
-    let mut old: Vec<RecoveryReport> = Vec::new();
-    for proof in proofs {
-        old.extend(
-            reports_of(cluster, proof.id)?
-                .into_iter()
-                .skip(KEEP_REPORTS),
-        );
-    }
-    let alive: HashSet<Uuid> = proofs.iter().map(|p| p.id).collect();
-    let all = cluster.list::<RecoveryReportSpec>()?.1;
-    old.extend(all.into_iter().filter(|r| !alive.contains(&r.spec.proof)));
-    for report in old {
+    let mut kept: HashMap<Uuid, usize> = proofs.iter().map(|p| (p.id, 0)).collect();
+    let mut reports = cluster.list::<RecoveryReportSpec>()?.1;
+    reports.sort_by_key(|r| std::cmp::Reverse(r.spec.number));
+    for report in reports {
+        if let Some(n) = kept.get_mut(&report.spec.proof)
+            && *n < KEEP_REPORTS
+        {
+            *n += 1;
+            continue;
+        }
         cluster
             .delete::<RecoveryReportSpec>(report.id, None)
             .await?;

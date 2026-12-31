@@ -22,6 +22,7 @@ use orbivisor_types::node::{
     NodeSpec, PLACEMENT, TEMPLATES, VTPM, ha_capable,
 };
 use orbivisor_types::placement::PlacementRuleSpec;
+use orbivisor_types::recovery_check::drop_test_labels;
 use orbivisor_types::resource::{
     Kind, MigratedFrom, Resource, ResourceSpec, keep_migrated_from, set_migrated_from,
 };
@@ -1985,6 +1986,7 @@ pub async fn create_vm(
         &mut vm.labels,
     )?;
     set_migrated_from(&mut vm.labels, migrated);
+    drop_test_labels(&Default::default(), &mut vm.labels);
     // 암호화 VM(계획 103 §7): 본문의 `spec.encryption` 요청(`{}`·`{"provider"}`)을 새 vTPM DEK로 채운다.
     if let Some(req) = vm.spec.encryption.take() {
         vm.spec.encryption =
@@ -2367,7 +2369,8 @@ pub(crate) async fn write_spec(
         }
         let (spec, labels) = edit(&current)?;
         // 이전 출처 레이블은 서버만 단다 — 고치기가 붙이거나 지우지 않는다(리뷰 2 중요 4)
-        let labels = keep_migrated_from(&current.labels, labels);
+        let mut labels = keep_migrated_from(&current.labels, labels);
+        drop_test_labels(&current.labels, &mut labels);
         // 라이브 복원 중인 VM(계획 68)은 그 노드의 배선(디스크마다)으로만 켜진다: 디스크·노드를 바꾸지 않는다.
         if spec.disks != current.spec.disks || spec.node != current.spec.node {
             check_not_restoring(&current)?;
