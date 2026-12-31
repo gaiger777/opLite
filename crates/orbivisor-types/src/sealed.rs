@@ -122,6 +122,8 @@ fn fields(kind: Kind) -> &'static [Field] {
         | Kind::RecoveryReport
         | Kind::RansomwarePolicy
         | Kind::RansomwareIncident
+        | Kind::RemediationPolicy
+        | Kind::Remediation
         | Kind::VolumeSnapshot
         | Kind::FlowWatch
         | Kind::PortMirror

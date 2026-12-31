@@ -108,6 +108,10 @@ pub enum Kind {
     RansomwarePolicy,
     /// 랜섬웨어 사건(계획 203)
     RansomwareIncident,
+    /// 승인형 AI 운영의 정책(계획 204)
+    RemediationPolicy,
+    /// 경보를 조사해 올린 조치 제안(계획 204)
+    Remediation,
     /// 노드 하드웨어 감시 설정 — BMC 연결(계획 82)
     NodeHardware,
     /// AI 운영 도우미 설정 — 싱글턴 `default`(계획 84)
@@ -162,7 +166,7 @@ pub enum Kind {
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 79] = [
+    pub const ALL: [Kind; 81] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -217,6 +221,8 @@ impl Kind {
         Kind::RecoveryReport,
         Kind::RansomwarePolicy,
         Kind::RansomwareIncident,
+        Kind::RemediationPolicy,
+        Kind::Remediation,
         Kind::NodeHardware,
         Kind::AiAssistant,
         Kind::VolumeSnapshot,
@@ -300,6 +306,8 @@ impl Kind {
             Kind::RecoveryReport => "recovery-report",
             Kind::RansomwarePolicy => "ransomware-policy",
             Kind::RansomwareIncident => "ransomware-incident",
+            Kind::RemediationPolicy => "remediation-policy",
+            Kind::Remediation => "remediation",
             Kind::NodeHardware => "node-hardware",
             Kind::AiAssistant => "ai-assistant",
             Kind::VolumeSnapshot => "volume-snapshot",
@@ -373,6 +381,7 @@ impl Kind {
             | Kind::TlsCertificate
             | Kind::RecoveryPlan
             | Kind::RansomwarePolicy
+            | Kind::RemediationPolicy
             | Kind::PortMirror
             | Kind::SharedFolder
             | Kind::S3Bucket
@@ -405,6 +414,8 @@ impl Kind {
             | Kind::RecoveryReport
             // 계획 203: 사건은 그 자체가 기록이다.
             | Kind::RansomwareIncident
+            // 계획 204: 조치 제안도 그 자체가 기록이다.
+            | Kind::Remediation
             // 계획 111-2: 무음은 운영 중의 짧은 조치다(만들기·끝내기는 감사 기록에 남는다).
             | Kind::AlertSilence
             // 계획 118: 업그레이드는 작업 기록이다(자기 status가 이력).
@@ -591,7 +602,7 @@ mod tests {
             .filter(|k| k.history_tracked())
             .map(Kind::as_str)
             .collect();
-        assert_eq!(tracked.len(), 43, "{tracked:?}");
+        assert_eq!(tracked.len(), 44, "{tracked:?}");
         for k in [
             "task",
             "session",

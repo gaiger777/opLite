@@ -1140,6 +1140,7 @@ pub const FEATURES: &[&str] = &[
     DR_REPLICATION,
     RECOVERY_PROOF,
     RANSOMWARE_GUARD,
+    AI_REMEDIATION,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1583,6 +1584,9 @@ pub const RECOVERY_PROOF: &str = "recovery-proof";
 /// 랜섬웨어 자동 대응(계획 203): 종류 `RansomwarePolicy`·`RansomwareIncident`, 경보 조건 `ransomware_suspected`. 옛 노드는 새 종류를 풀지
 /// 못하고 막은 VM을 그대로 켜므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const RANSOMWARE_GUARD: &str = "ransomware-guard";
+/// 승인형 AI 운영(계획 204): 종류 `RemediationPolicy`·`Remediation`, 경보 조건 `remediation_waiting`. 옛 노드는 새 종류를 풀지 못하므로 모든
+/// 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const AI_REMEDIATION: &str = "ai-remediation";
 /// HA 게스트 감시의 건강 검사(계획 158): `ha.guest_watch.mode` = `app`. 옛 노드는 새 칸이 든 정책을 풀지 못하므로 모든 노드가
 /// 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_WATCH_APP: &str = "guest-watch-app";
@@ -2700,6 +2704,7 @@ mod tests {
                 "dr-replication",
                 "recovery-proof",
                 "ransomware-guard",
+                "ai-remediation",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

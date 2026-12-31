@@ -106,6 +106,7 @@ pub mod reclaim;
 pub mod recovery_check;
 pub mod recovery_proof;
 pub mod rehearsal;
+pub mod remediation;
 pub mod remote;
 pub mod replication;
 pub mod resource;
