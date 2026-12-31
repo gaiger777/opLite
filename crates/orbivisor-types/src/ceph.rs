@@ -50,6 +50,12 @@ pub fn fs_client_id(generation: u32) -> String {
     }
 }
 
+/// Orbivisor가 만든 마운트 사용자의 이름([`fs_client_id`])인지
+pub fn is_fs_client_id(id: &str) -> bool {
+    let generation = id.rsplit('-').next().and_then(|n| n.parse().ok());
+    id == fs_client_id(0) || generation.is_some_and(|g| id == fs_client_id(g))
+}
+
 /// mon 수의 상한
 pub const MAX_MONS: usize = 5;
 /// OSD를 둘 수 있는 디스크의 최소 크기(5 GiB)
@@ -797,6 +803,10 @@ pub struct CephView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub fs: Option<String>,
+    /// 파일 시스템을 만들었는지. 만들다 멈춰 이름만 있으면 거짓이고, 그때는 마지막 MDS도 뺄 수 있다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub fs_made: bool,
     /// 파일 시스템을 만들기 전부터 켜져 있어 스토리지 연결이 옛(넓은) 권한을 쥔 VM(계획 194). 실시간 마이그레이션하거나 껐다 켜면 빠진다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
@@ -826,6 +836,7 @@ impl CephView {
             client: CephClientView::new(&spec.keys),
             mds: status.mds.clone(),
             fs: status.fs.clone(),
+            fs_made: status.fs.is_some() && spec.keys.fs.is_some(),
             wide_vms,
         }
     }

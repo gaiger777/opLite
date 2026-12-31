@@ -11,7 +11,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::error::DriverError;
-use crate::mounts::{MOUNTINFO, pool_mount_points};
+use crate::mounts::{MOUNTINFO, is_pool_mounted};
 
 mod blockcmd;
 pub mod luks;
@@ -717,7 +717,7 @@ fn check_pool_root_with(
             .ok()
             .zip(mountinfo().ok())
             .is_some_and(|(real, info)| {
-                pool_mount_points(&info).contains(&real.join(pool.id.to_string()))
+                is_pool_mounted(&pool.spec.backend, &info, &real.join(pool.id.to_string()))
             });
         if !mounted {
             return Err(DriverError::PoolNotMounted(root));
@@ -4477,7 +4477,15 @@ pub(crate) mod tests {
             Err(DriverError::PoolNotMounted(path)) => assert_eq!(path, root),
             other => panic!("unexpected result: {other:?}"),
         };
-        // 다른 풀의 마운트, NFS가 아닌 마운트, 읽을 수 없는 mountinfo
+        // 다른 풀의 마운트, NFS가 아닌 마운트(CephFS도), 읽을 수 없는 mountinfo
+        not_mounted(check_pool_root_with(
+            &p,
+            mnt.path(),
+            &ok(format!(
+                "43 22 0:48 / {} rw - ceph 10.0.0.1:6789:/ rw\n",
+                real.display()
+            )),
+        ));
         let other = mnt
             .path()
             .canonicalize()

@@ -20,7 +20,9 @@ use async_trait::async_trait;
 use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_driver::mounts::{cephfs_mount_args, cephfs_mount_error, cephfs_secret_file};
+use orbivisor_driver::mounts::{
+    cephfs_mount_args, cephfs_mount_error, cephfs_secret_file, is_pool_mounted, pool_mount_points,
+};
 use orbivisor_driver::nvme::NvmeFs;
 use orbivisor_driver::san::SanHost;
 use orbivisor_driver::virtiofs;
@@ -1564,7 +1566,7 @@ impl Pools {
         } else {
             String::new()
         };
-        let mounted = orbivisor_driver::mounts::pool_mount_points(&mountinfo);
+        let mounted = pool_mount_points(&mountinfo);
         self.backoff
             .retain(|id, _| usable.iter().any(|p| p.id == *id));
         // 쓸 수 없게 된 풀의 확인도 끝날 때까지 둔다(다시 쓸 수 있게 되면 그것을 기다린다).
@@ -1576,7 +1578,7 @@ impl Pools {
         let mut block_checks = Vec::new();
         let mut lvm_shared_checks = Vec::new();
         for pool in &usable {
-            match self.step(pool, &mounted, mount_results.remove(&pool.id)) {
+            match self.step(pool, &mountinfo, mount_results.remove(&pool.id)) {
                 Step::State(state) => {
                     states.insert(pool.name.clone(), state);
                 }
@@ -1854,7 +1856,7 @@ impl Pools {
     fn step(
         &mut self,
         pool: &StoragePool,
-        mounted: &BTreeSet<PathBuf>,
+        mountinfo: &str,
         mount_result: Option<Result<(), String>>,
     ) -> Step {
         let dir = self.mount_root.join(pool.id.to_string());
@@ -1937,9 +1939,19 @@ impl Pools {
         if self.unmounting.contains(&dir) {
             return Step::State(not_ready(pool.id, POOL_MOUNT_IN_PROGRESS.into()));
         }
-        if mounted.contains(&dir) {
+        if is_pool_mounted(&pool.spec.backend, mountinfo, &dir) {
             self.backoff.remove(&pool.id);
             return Step::Check(dir, not_responding);
+        }
+        // 우리가 한 마운트가 아니므로 떼지도, 그 위에 겹쳐 마운트하지도 않는다.
+        if pool_mount_points(mountinfo).contains(&dir) {
+            return Step::State(not_ready(
+                pool.id,
+                format!(
+                    "another kind of file system is mounted at {}; unmount it on this node",
+                    dir.display()
+                ),
+            ));
         }
         if let Some(result) = mount_result {
             // 마운트가 실패했다(성공했다면 mountinfo에 보였다). 다음 시도를 미룬다.
@@ -5439,6 +5451,22 @@ mod tests {
         let state = &s.states()["nas"];
         assert!(!state.ready);
         assert_eq!(state.error.as_deref(), Some(POOL_MOUNT_IN_PROGRESS));
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 풀의 자리에 다른 종류의 파일 시스템이 마운트돼 있으면 쓰지 않고, 그 위에 겹쳐 마운트하지도 않는다.
+    #[tokio::test]
+    async fn a_mount_of_another_kind_is_not_the_pool() {
+        let mut s = setup().await;
+        let nas = s.pool("nas", nfs(), vec![]).await;
+        let dir = s.root.join(nas.id.to_string());
+        s.fake.mounted.lock().unwrap().insert(dir.clone());
+        (s.fake.ceph_mounts.lock().unwrap()).insert(dir.clone(), "admin".into());
+        s.pools.settle().await;
+        assert!(s.fake.calls().is_empty());
+        let error = s.states()["nas"].error.clone().unwrap();
+        assert!(error.contains("another kind of file system"), "{error}");
+        assert!(error.contains(&dir.display().to_string()), "{error}");
         s.cluster.shutdown().await.unwrap();
     }
 

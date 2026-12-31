@@ -773,7 +773,10 @@ const FILES = pool("files", {
 
 it("shows the file system with each metadata server and removes one after its name is typed", async () => {
   mockLists({ node: FS_NODES, "storage-pool": [FILES] });
-  ceph({ ...CEPH, fs: "files", mds: ["n1", "n2", "n3"] }, { ...CEPH_STATUS, fs: FS });
+  ceph(
+    { ...CEPH, fs: "files", fs_made: true, mds: ["n1", "n2", "n3"] },
+    { ...CEPH_STATUS, fs: FS },
+  );
   const sent: string[] = [];
   server.use(
     http.delete(apiUrl("/ceph/mds/:node"), ({ request, params }) => {
@@ -810,7 +813,13 @@ it("shows the file system with each metadata server and removes one after its na
 it("warns when no standby is left and names the VMs that keep the old permissions", async () => {
   mockLists({ node: FS_NODES, "storage-pool": [FILES], vm: [vm("web", "running")] });
   ceph(
-    { ...CEPH, fs: "files", mds: ["n1"], wide_vms: [vm("web", "running").id, "gone"] },
+    {
+      ...CEPH,
+      fs: "files",
+      fs_made: true,
+      mds: ["n1"],
+      wide_vms: [vm("web", "running").id, "gone"],
+    },
     { ...CEPH_STATUS, fs: { ...FS, standby: [] } },
   );
   renderPage(<CephPage />);
@@ -842,8 +851,15 @@ it("offers to create the file system again when it was not finished, and hides i
   mockLists({ node: FS_NODES, "storage-pool": [] });
   ceph({ ...CEPH, fs: "files", mds: ["n1"] });
   const { unmount } = renderPage(<CephPage />);
+  const user = userEvent.setup();
   expect(await screen.findByText(/The file system is not finished yet/)).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "Create file system" })).toBeEnabled();
+  // 만들다 멈췄으면 마지막 MDS도 뺄 수 있다(서버와 같은 기준).
+  const mds = screen.getByRole("table", { name: "Metadata servers (MDS)" });
+  await user.click(within(mds).getByRole("button", { name: "Actions for node-a" }));
+  const remove = await screen.findByRole("menuitem", { name: /^Remove/ });
+  expect(remove).not.toHaveAttribute("aria-disabled", "true");
+  await user.keyboard("{Escape}");
   unmount();
   mockLists({ node: [...FS_NODES, NODE_D], "storage-pool": [] });
   ceph(CEPH);

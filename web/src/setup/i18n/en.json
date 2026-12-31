@@ -91,6 +91,7 @@
         "title": "Create a Ceph file system",
         "description": "Creates a CephFS file system and registers it as a shared storage pool for VM disks, ISO images and backups. Metadata servers (MDS) are set up along with it.",
         "nameHint": "The name of the file system and of the storage pool. The Ceph pools add -meta and -data to it.",
+        "nameTooLong": "Use at most {{max}} characters. The Ceph pools add -meta and -data to the name, and a pool name can have 63.",
         "mdsAuto": "Automatic",
         "mdsWhy": "Runs on the two nodes with the most free memory.",
         "oneMds": "With only one MDS the file system stops when that node goes down. Two or more nodes are recommended."

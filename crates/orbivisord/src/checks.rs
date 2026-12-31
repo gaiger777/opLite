@@ -906,7 +906,11 @@ impl State {
                 let dir = root.join(pool.id.to_string());
                 match std::fs::read_to_string(self.config.net.proc.join("self/mountinfo")) {
                     Ok(text)
-                        if orbivisor_driver::mounts::pool_mount_points(&text).contains(&dir) =>
+                        if orbivisor_driver::mounts::is_pool_mounted(
+                            &pool.spec.backend,
+                            &text,
+                            &dir,
+                        ) =>
                     {
                         self.dir_pending(dir)
                     }

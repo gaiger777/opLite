@@ -245,6 +245,22 @@ it("creates a file system, with the metadata server nodes chosen or left to the 
   await waitFor(() => expect(sent[1]).toEqual({ name: "files", size: 3, mds: ["n5", "n6"] }));
 });
 
+it("limits the file system name so that its Ceph pool names still fit", async () => {
+  mockLists({ node: [NODE, NODE_E, NODE_F], "storage-pool": [] });
+  const sent = accept("/ceph/fs");
+  renderPage(<FsCard ceph={CEPH} hosts={3} onClose={() => {}} />);
+  const user = userEvent.setup();
+  const name = await screen.findByLabelText("Name");
+  await user.clear(name);
+  await user.type(name, "f".repeat(59));
+  await user.click(screen.getByRole("button", { name: /^Create/ }));
+  expect(await screen.findByText(/at most 58 characters/)).toBeInTheDocument();
+  expect(sent).toEqual([]);
+  await user.type(name, "{Backspace}");
+  await user.click(screen.getByRole("button", { name: /^Create/ }));
+  await waitFor(() => expect(sent).toEqual([{ name: "f".repeat(58), size: 3 }]));
+});
+
 it("goes on with a file system that was not finished, on the running metadata servers", async () => {
   mockLists({ node: [NODE, NODE_E], "storage-pool": [pool("files")] });
   const sent = accept("/ceph/fs");

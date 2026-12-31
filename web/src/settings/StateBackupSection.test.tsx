@@ -9,7 +9,7 @@ import i18n from "@/i18n";
 import { SettingsPage } from "@/settings/SettingsPage";
 import { resetTasks } from "@/tasks/tasks";
 import { expectNoAxeViolations } from "@/test/axe";
-import { backupStore, pool, task } from "@/test/fixtures";
+import { backupStore, CEPH, pool, task } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -30,10 +30,14 @@ const EMPTY = { schedule: { at: "02:30", days: [] }, keep: 14, status: {} };
 const STORES = [
   backupStore("local", 1, { spec: { backend: { pool: "bk" } } }),
   backupStore("nas", 2, { spec: { backend: { pool: "nfs1" } } }),
+  backupStore("ours", 3, { spec: { backend: { pool: "files" } } }),
+  backupStore("theirs", 4, { spec: { backend: { pool: "remote-fs" } } }),
 ];
 const POOLS = [
   pool("bk"),
   pool("nfs1", { backend: { kind: "nfs", server: "10.0.0.5", export: "/export/bk" } }),
+  pool("files", { backend: { kind: "cephfs", fs: "files", conf: CEPH.managed_conf } }),
+  pool("remote-fs", { backend: { kind: "cephfs", fs: "files", conf: "/etc/ceph/other.conf" } }),
 ];
 
 function mock(view: object, files: object[] = []) {
@@ -41,6 +45,7 @@ function mock(view: object, files: object[] = []) {
   server.use(
     http.get(apiUrl("/settings"), () => HttpResponse.json(SETTINGS)),
     http.get(apiUrl("/backup-stores"), () => HttpResponse.json({ revision: 1, items: STORES })),
+    http.get(apiUrl("/ceph"), () => HttpResponse.json(CEPH)),
     http.get(apiUrl("/cluster/state-backup"), () => HttpResponse.json(view)),
     http.get(apiUrl("/cluster/state-backup/files"), () => HttpResponse.json(files)),
   );
@@ -77,6 +82,11 @@ it("picks a store, recommends one outside the cluster and saves through the save
   expect(within(c).getByRole("note")).toHaveTextContent(
     "A store outside the cluster (NFS·S3) is recommended.",
   );
+  // 이 클러스터가 관리하는 Ceph는 안이고, 다른 곳의 Ceph는 밖이다.
+  await user.selectOptions(select, "theirs");
+  expect(within(c).queryByRole("note")).toBeNull();
+  await user.selectOptions(select, "ours");
+  expect(await within(c).findByRole("note")).toBeVisible();
   await user.selectOptions(select, "nas");
   expect(within(c).queryByRole("note")).toBeNull();
   await user.click(within(c).getByRole("button", { name: "Change Files to keep" }));

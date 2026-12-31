@@ -7,6 +7,7 @@ import { useList } from "@/api/live";
 import type { components } from "@/api/schema";
 import { RecoveryKeyView } from "@/backupStores/RecoveryKey";
 import { useBackupStores } from "@/backupStores/stores";
+import { isManagedPool, useCeph } from "@/ceph/ceph";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
 import { Stamp } from "@/components/Stamp";
@@ -62,6 +63,7 @@ export function StateBackupSection({ write, order }: { write: boolean; order: nu
   });
   const stores = useBackupStores();
   const pools = useList("storage-pool");
+  const ceph = useCeph();
   const [draft, setDraft] = useState<Draft>({});
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -172,8 +174,10 @@ export function StateBackupSection({ write, order }: { write: boolean; order: nu
   const chosen = (stores.data ?? []).find((s) => s.name === store);
   const poolName = chosen && "pool" in chosen.spec.backend ? chosen.spec.backend.pool : null;
   const pool = poolName ? (pools.data ?? []).find((p) => p.name === poolName) : undefined;
-  // NFS 풀은 클러스터 밖, S3는 밖이다. 다른 풀(디렉터리·LVM·ZFS·Ceph)은 클러스터와 함께 잃을 수 있다.
-  const inside = pool !== undefined && pool.spec.backend.kind !== "nfs";
+  // NFS 풀과 다른 곳의 CephFS, S3는 클러스터 밖이다. 다른 풀(디렉터리·LVM·ZFS·이 클러스터의 Ceph)은 클러스터와 함께 잃을 수 있다.
+  const kind = pool?.spec.backend.kind;
+  const inside =
+    pool !== undefined && kind !== "nfs" && (kind !== "cephfs" || isManagedPool(pool, ceph.data));
   const days = saved.schedule.days ?? [];
   const toggle = (id: string) => (next: boolean) => setOpen(next ? id : null);
   const disabled = !write || busy;

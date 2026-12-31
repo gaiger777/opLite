@@ -5,12 +5,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_types::ceph::{CEPH_NAME, CephKeys, CephOldKey, CephSpec, client_id, fs_client_id};
+use orbivisor_types::ceph::{
+    CEPH_NAME, CephKeys, CephOldKey, CephSpec, client_id, fs_client_id, is_fs_client_id,
+};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec};
 
 use super::Run;
-use crate::ceph_fs::our_mount_user;
 
 /// `Ceph` 리소스의 키를 `change`로 바꾼다([`update_spec`]).
 pub(super) async fn update_keys(
@@ -187,7 +188,7 @@ impl Run<'_> {
                     user: Some(u),
                     conf: Some(c),
                     ..
-                } if our_mount_user(u) => (u, c, &mount_user),
+                } if is_fs_client_id(u) => (u, c, &mount_user),
                 _ => continue,
             };
             if *c != conf || u == user {
@@ -346,7 +347,7 @@ mod tests {
         assert!(!ours("orbivisorx"));
         // 마운트 이름은 따로다(계획 194).
         assert!(!ours("orbivisor-fs") && !ours("orbivisor-fs-1"));
-        assert!(our_mount_user("orbivisor-fs") && our_mount_user("orbivisor-fs-1"));
-        assert!(!our_mount_user("orbivisor") && !our_mount_user("orbivisor-fs-x"));
+        assert!(is_fs_client_id("orbivisor-fs") && is_fs_client_id("orbivisor-fs-1"));
+        assert!(!is_fs_client_id("orbivisor") && !is_fs_client_id("orbivisor-fs-x"));
     }
 }

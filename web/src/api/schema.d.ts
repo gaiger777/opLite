@@ -14816,6 +14816,8 @@ export interface components {
             cluster_network?: string;
             /** @description 파일 시스템 이름(계획 194) */
             fs?: string;
+            /** @description 파일 시스템을 만들었는지. 만들다 멈춰 이름만 있으면 거짓이고, 그때는 마지막 MDS도 뺄 수 있다. */
+            fs_made?: boolean;
             /** Format: uuid */
             fsid: string;
             /** Format: uuid */

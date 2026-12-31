@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use orbivisor_types::storage::PoolBackend;
+
 /// 이 프로세스의 마운트 목록 파일. Linux에만 있다.
 pub const MOUNTINFO: &str = "/proc/self/mountinfo";
 
@@ -16,6 +18,15 @@ pub fn nfs_mount_points(mountinfo: &str) -> BTreeSet<PathBuf> {
 /// mountinfo에서 CephFS(커널 클라이언트) 마운트 지점들(계획 194)
 pub fn cephfs_mount_points(mountinfo: &str) -> BTreeSet<PathBuf> {
     mount_points(mountinfo, &["ceph"])
+}
+
+/// `dir`에 풀 `backend`와 같은 종류의 파일 시스템이 마운트돼 있는지. 다른 종류가 그 자리에 있으면 그 풀이 아니다.
+pub fn is_pool_mounted(backend: &PoolBackend, mountinfo: &str, dir: &Path) -> bool {
+    match backend {
+        PoolBackend::Nfs { .. } => nfs_mount_points(mountinfo).contains(dir),
+        PoolBackend::Cephfs { .. } => cephfs_mount_points(mountinfo).contains(dir),
+        _ => false,
+    }
 }
 
 /// 노드가 스토리지 풀을 마운트하는 종류(NFS, CephFS)의 마운트 지점들
@@ -226,6 +237,20 @@ orbivisor-fs@7520fa29-b99f-4352-9ff2-954c06eb4e20.files=/ rw,name=orbivisor-fs,s
         );
         assert_eq!(cephfs_fsid(info, &c), None);
         assert_eq!(cephfs_fsid(info, &a), None);
+        // 풀의 종류와 다른 파일 시스템이 그 자리에 있으면 그 풀의 마운트가 아니다.
+        let nfs = PoolBackend::Nfs {
+            server: "nas".into(),
+            export: "/srv/vm".into(),
+            options: None,
+        };
+        let ceph = PoolBackend::Cephfs {
+            fs: "files".into(),
+            path: None,
+            user: None,
+            conf: None,
+        };
+        assert!(is_pool_mounted(&nfs, info, &a) && !is_pool_mounted(&nfs, info, &b));
+        assert!(is_pool_mounted(&ceph, info, &b) && !is_pool_mounted(&ceph, info, &a));
         assert_eq!(pool_mount_points(info), BTreeSet::from([a, b, c]));
     }
 

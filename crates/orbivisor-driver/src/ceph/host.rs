@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use orbivisor_types::ceph::{
     CLIENT_ID, CephKeys, CephReport, DiskState, MIN_MAJOR, NodeDisk, client_id, fs_client_id,
+    is_fs_client_id,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -547,10 +548,14 @@ impl CephHost {
             changed |= write_file(&dir.join(&name), format!("{key}\n").as_bytes(), 0o600)?;
             names.push(name);
         }
-        let ours = format!("ceph.client.{}", fs_client_id(0));
+        let ours = |name: &str| {
+            let id = name.strip_prefix("ceph.client.");
+            id.and_then(|n| n.strip_suffix(".secret"))
+                .is_some_and(is_fs_client_id)
+        };
         for entry in std::fs::read_dir(dir)?.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with(&ours) && name.ends_with(".secret") && !names.contains(&name) {
+            if ours(&name) && !names.contains(&name) {
                 std::fs::remove_file(entry.path())?;
                 changed = true;
             }
@@ -1901,6 +1906,7 @@ mod tests {
         });
         std::fs::write(secret("orbivisor-fs"), "AQstale").unwrap();
         std::fs::write(secret("someone"), "AQhand").unwrap();
+        std::fs::write(secret("orbivisor-fs-lab"), "AQhand").unwrap();
         assert!(env.host.write_client(&client, &with_fs).unwrap());
         assert!(!env.host.write_client(&client, &with_fs).unwrap());
         assert_eq!(
@@ -1909,7 +1915,7 @@ mod tests {
         );
         assert_eq!(mode(&secret("orbivisor-fs-1")), 0o600);
         assert!(secret("orbivisor-fs-2").exists() && !secret("orbivisor-fs").exists());
-        assert!(secret("someone").exists());
+        assert!(secret("someone").exists() && secret("orbivisor-fs-lab").exists());
         let keyring = std::fs::read_to_string(env.host.client_keyring()).unwrap();
         assert!(!keyring.contains("AQmount"), "{keyring}");
         with_fs.fs.as_mut().unwrap().key = String::new();

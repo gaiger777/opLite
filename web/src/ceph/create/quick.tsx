@@ -563,6 +563,9 @@ export function PoolCard({
   );
 }
 
+/** 파일 시스템 이름의 최대 글자 수: Ceph 풀 이름(63자까지) `{이름}-meta`·`{이름}-data`에 들어가야 한다. */
+const FS_NAME_MAX = 58;
+
 interface FsForm extends CopiesForm {
   name: string;
   /** MDS를 더할 노드. 비면 서버가 여유 메모리가 많은 노드 둘을 고른다. */
@@ -674,6 +677,9 @@ export function FsCard({
       problem={(v) => {
         if (!validName(v.name)) {
           return t("forms.name");
+        }
+        if (v.name.length > FS_NAME_MAX) {
+          return t("setupCreate.ceph.fsCard.nameTooLong", { max: FS_NAME_MAX });
         }
         if (running.length === 0 && choices.length === 0) {
           return t("ceph.noNodes");

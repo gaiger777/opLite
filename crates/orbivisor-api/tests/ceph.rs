@@ -1871,6 +1871,8 @@ async fn an_unfinished_file_system_is_filled_or_given_up() {
     status.mds = vec![c.env.node];
     status.fs = Some("files".into());
     c.create(status).await;
+    let (_, view) = c.admin.get("/ceph").await;
+    assert_eq!(view["fs_made"], json!(null), "{view}");
     let (code, body) = c.admin.post("/ceph/fs", json!({})).await;
     assert_eq!(code, StatusCode::ACCEPTED, "{body}");
     let mut t = task(&c.env.cluster, &body);
@@ -1916,6 +1918,7 @@ async fn the_last_mds_cannot_be_removed_while_the_file_system_exists() {
     let (code, view) = c.admin.get("/ceph").await;
     assert_eq!(code, StatusCode::OK, "{view}");
     assert_eq!(view["fs"], "files", "{view}");
+    assert_eq!(view["fs_made"], true, "{view}");
     assert!(!view.to_string().contains("AQfs"), "{view}");
 
     let (code, body) = c.admin.delete("/ceph/mds/node2").await;

@@ -10,7 +10,7 @@ use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::ceph::fs::fs_pools;
 use orbivisor_types::ceph::{
     CEPH_NAME, CephCluster, CephFsRequest, CephKeys, CephNodeRequest, CephRemoveQuery, CephSpec,
-    CephWideVm, client_id, fs_client_id,
+    CephWideVm, client_id, fs_client_id, is_fs_client_id,
 };
 use orbivisor_types::node::{CEPH_CRUSH_TOPOLOGY, CEPH_FS, Node, NodeSpec};
 use orbivisor_types::resource::{Kind, Resource};
@@ -257,14 +257,6 @@ pub(crate) fn pool_spec(name: &str, generation: u32, conf: String) -> StoragePoo
     }
 }
 
-/// Orbivisor가 만든 마운트 사용자의 이름(`orbivisor-fs`, `orbivisor-fs-N`)인지
-pub(crate) fn our_mount_user(user: &str) -> bool {
-    user == fs_client_id(0)
-        || user
-            .strip_prefix(&format!("{}-", fs_client_id(0)))
-            .is_some_and(|n| n.parse::<u32>().is_ok())
-}
-
 /// 풀 `pool`이 Orbivisor가 만든 파일 시스템이면 그 클러스터와 파일 시스템 이름(계획 194 2부). 공유 폴더의 크기 제한과 스냅샷에는 그
 /// 클러스터의 관리자 키가 든다.
 pub(crate) fn managed_fs(
@@ -280,7 +272,7 @@ pub(crate) fn managed_fs(
     else {
         return Ok(None);
     };
-    if !our_mount_user(user) {
+    if !is_fs_client_id(user) {
         return Ok(None);
     }
     Ok(cluster

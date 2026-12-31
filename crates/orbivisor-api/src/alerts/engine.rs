@@ -3142,7 +3142,7 @@ pub(super) fn ceph_fs_findings(
         else {
             return None;
         };
-        if Some(fs) != status.fs.as_ref() || !crate::ceph_fs::our_mount_user(u) {
+        if Some(fs) != status.fs.as_ref() || !orbivisor_types::ceph::is_fs_client_id(u) {
             return None;
         }
         let bad = status.fs_trouble == Some(wanted);

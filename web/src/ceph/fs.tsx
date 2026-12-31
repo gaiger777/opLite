@@ -135,11 +135,11 @@ export function FsSection({
                   </TableCell>
                   {admin && (
                     <TableCell className="text-right">
-                      {/* 파일 시스템이 없으면 마지막 MDS도 뺄 수 있다. */}
+                      {/* 파일 시스템이 없거나 만들다 멈췄으면 마지막 MDS도 뺄 수 있다. */}
                       <DaemonActions
                         kind="mds"
                         node={name}
-                        count={ceph.fs ? mds.length : Infinity}
+                        count={ceph.fs_made ? mds.length : Infinity}
                       />
                     </TableCell>
                   )}
