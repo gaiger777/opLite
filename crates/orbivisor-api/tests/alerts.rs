@@ -2536,8 +2536,8 @@ async fn a_node_tree_rule_fires_with_condition_and_matched() {
     assert!(text.contains("Rule: node-overload (all)\n"), "{text}");
     assert!(
         text.contains(
-            "Condition: node.cpu > 90 for 1m and (node.mem_percent > 80 or node_link_down(role=uplink))"
-        ) || text.contains("Condition: node.cpu > 90 for 1m and (node.mem_percent > 80 or node_link_down)"),
+            "Condition: node.cpu &gt; 90 for 1m and (node.mem_percent &gt; 80 or node_link_down(role=uplink))"
+        ) || text.contains("Condition: node.cpu &gt; 90 for 1m and (node.mem_percent &gt; 80 or node_link_down)"),
         "{text}"
     );
     assert!(
