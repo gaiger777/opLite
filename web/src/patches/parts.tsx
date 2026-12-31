@@ -21,6 +21,7 @@ const TONE: Record<PatchState, StatusTone> = {
   reboot: "warning",
   current: "success",
   noAdvisories: "neutral",
+  oldFile: "warning",
   failed: "danger",
   never: "neutral",
   off: "neutral",

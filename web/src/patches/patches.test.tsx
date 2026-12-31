@@ -167,6 +167,10 @@ it("names the OS and picks the most urgent step", () => {
   expect(nextStep([node("a")], [])).toBe("waiting");
   expect(nextStep([node("a", report({ advisories_missing: true }))], [])).toBe("noAdvisories");
   expect(nextStep([node("a", report())], [vm("x", report())])).toBe("done");
+  // 오래된 패치 파일로 "최신"이라고 하지 않는다.
+  const made = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  expect(nextStep([node("a", report({ source_made: made(29) }))], [])).toBe("done");
+  expect(nextStep([node("a", report({ source_made: made(31) }))], [])).toBe("oldFile");
 });
 
 it("says how old the patch file is", async () => {
@@ -309,6 +313,26 @@ it("patches the chosen VMs with a snapshot, from the newest patch file when offl
       source: PATCH_ISO.name,
     },
   });
+});
+
+it("checks a guest again with the patch file of its last check, or with a chosen source", async () => {
+  const web = vm("web", report({ source: PATCH_ISO.id }));
+  const sent = serve({ nodes: [node("node-a", report())], vms: [web], isos: [PATCH_ISO] });
+  renderPage(<PatchesPage />, { path: "/patches", url: "/patches?tab=guests" });
+  const user = userEvent.setup();
+  const act = async (name: string) => {
+    await user.click(await screen.findByRole("button", { name: "Actions for web" }));
+    await user.click(await screen.findByRole("menuitem", { name }));
+  };
+  await act("Check now");
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]!.body).toEqual({ source: PATCH_ISO.name });
+  await act("Check with another source");
+  const dialog = await screen.findByRole("dialog");
+  await user.selectOptions(within(dialog).getByLabelText("Patch source"), "");
+  await user.click(within(dialog).getByRole("button", { name: "Check now" }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]!.body).toEqual({});
 });
 
 it("explains the offline steps and chooses the source of the nodes", async () => {

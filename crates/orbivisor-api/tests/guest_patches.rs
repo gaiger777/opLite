@@ -588,4 +588,18 @@ async fn running_guests_are_checked_by_themselves() {
         (after.source, after.checked_at),
         (Some(file), kept.checked_at)
     );
+
+    // 에이전트가 답하지 못해도 고른 패치 파일은 남는다.
+    give(&env, closed, None);
+    let agent = GuestPatchAgent::spawn(patches.clone());
+    while brief(&env, closed).problem.is_none() {
+        assert!(tokio::time::Instant::now() < deadline + WAIT);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    agent.shutdown().await;
+    let after = brief(&env, closed);
+    assert_eq!(
+        (after.source, after.problem),
+        (Some(file), Some(OsPatchProblem::AgentOld))
+    );
 }

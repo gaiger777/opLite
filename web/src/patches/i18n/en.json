@@ -20,6 +20,7 @@
       "reboot": "Reboot needed",
       "current": "Up to date",
       "noAdvisories": "No advisory data",
+      "oldFile": "Patch file is old",
       "failed": "Check failed",
       "never": "Not checked yet",
       "off": "Not running",
@@ -32,6 +33,7 @@
     },
     "why": {
       "noAdvisories": "The repository or patch file has no security advisories, so the number of vulnerabilities is unknown (an installation DVD, or a mirror that does not sync advisories). Choose the scope \"All updates\" to install from it.",
+      "oldFile": "The patch file was made more than 30 days ago, so security advisories issued since then are unknown. Make a new file with the script on the \"Patch files\" tab and upload it.",
       "never": "Not checked yet. It is checked automatically about 10 minutes after boot; use \"Check now\" in the menu to check right away.",
       "off": "A VM can be checked only while it is running. Start the VM.",
       "noAgent": "This VM does not use a guest agent. Turn on the guest agent in the VM settings and install the guest tools.",
@@ -85,6 +87,10 @@
         "title": "The number of vulnerabilities is unknown on some nodes",
         "text": "The repository or patch file they use has no security advisories. Use a mirror that also syncs advisories or a file made by the script on the \"Patch files\" tab, or choose the scope \"All updates\" in \"Patch nodes\"."
       },
+      "oldFile": {
+        "title": "A new patch file is needed",
+        "text": "The patch file was made more than 30 days ago, so security advisories issued since then are unknown. Follow the steps on the \"Patch files\" tab to make and upload a new file, then choose it as the source."
+      },
       "waiting": {
         "title": "Nodes are checking for security updates",
         "text": "The first check can take a few minutes. The result appears here when it is done."
@@ -110,6 +116,8 @@
       "never_other": "{{count, number}} not checked yet",
       "noAdvisories_one": "{{count, number}} without advisory data",
       "noAdvisories_other": "{{count, number}} without advisory data",
+      "oldFile_one": "{{count, number}} based on an old patch file",
+      "oldFile_other": "{{count, number}} based on an old patch file",
       "repositories": "Each node's repositories",
       "online": "Downloads from the internet or an internal mirror",
       "unreachable": "Some nodes cannot reach them",
@@ -126,7 +134,7 @@
     "rebootExpected": "After installing",
     "show": "Show advisories",
     "check": "Check now",
-    "checkWithFile": "Check with a patch file",
+    "checkWith": "Check with another source",
     "install": "Install patches",
     "hostsEmpty": "There are no nodes",
     "guestsEmpty": "There are no VMs",
@@ -210,10 +218,9 @@
       "start": "Start patching"
     },
     "checkFile": {
-      "title": "Check {{name}} with a patch file",
-      "text": "Checks the security updates of a guest without a network. The file is attached to the VM as a read-only disk for a moment.",
-      "file": "Patch file",
-      "none": "No patch file is uploaded. Prepare one with the steps in the \"Patch files\" tab."
+      "title": "Check security updates of {{name}}",
+      "text": "Checks with the repositories of the guest or with a patch file. Use a patch file for a guest without a network: it is attached to the VM as a read-only disk for a moment.",
+      "none": "A guest without a network needs a patch file. Prepare one with the steps in the \"Patch files\" tab."
     },
     "files": {
       "how": "Patching without internet access",
