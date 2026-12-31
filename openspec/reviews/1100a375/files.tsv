@@ -1,0 +1,165 @@
+변경 파일	커밋	변경 스펙의 경로 참조	그 밖의 스펙 경로 참조 수	변경 성격
+crates/orbivisor-api/src/declarative/diff.rs	72a22a69	apply-sets, declarative-compare, manifest-export	2	구현
+crates/orbivisor-api/src/declarative/export.rs	72a22a69	manifest-export	2	구현
+crates/orbivisor-api/src/declarative/kinds/settings.rs	72a22a69	apply-sets, declarative-apply, declarative-compare, host-trust, manifest-export	4	구현
+crates/orbivisor-api/src/declarative/plan.rs	72a22a69	apply-sets, declarative-apply, declarative-compare, folders, manifest-export	11	구현
+crates/orbivisor-api/src/settings.rs	72a22a69	cluster-settings, declarative-apply, folders, host-trust, version-compat, web-shell	28	구현
+crates/orbivisor-api/tests/declarative.rs	72a22a69	apply-sets, declarative-apply, declarative-compare, folders, manifest-export	3	시험·자료
+crates/orbivisor-api/tests/declarative_kinds_a.rs	72a22a69	apply-sets, cluster-settings, declarative-apply, declarative-compare, manifest-export	4	시험·자료
+crates/orbivisor-api/tests/settings.rs	72a22a69	cluster-settings, declarative-apply, version-compat, web-shell	9	시험·자료
+crates/orbivisor-types/src/node.rs	4353efbf, 72a22a69	ai-chat, fleet-move, host-trust, live-migration, version-compat	95	구현
+crates/orbivisor-types/src/settings.rs	72a22a69	cluster-settings, declarative-compare, host-trust, web-shell	17	구현
+crates/orbivisorctl/src/declarative.rs	72a22a69	apply-sets, declarative-apply, declarative-compare, manifest-export	0	구현
+crates/orbivisorctl/src/web_cross.rs	72a22a69	declarative-compare, manifest-export	0	구현
+crates/orbivisord/src/bootstrap.rs	72a22a69	version-compat	38	구현
+crates/orbivisord/src/data-format.txt	72a22a69	version-compat	1	구현
+crates/orbivisord/tests/upgrade.rs	72a22a69	cluster-settings, host-trust, version-compat	32	시험·자료
+docs/guide/access.md	72a22a69	apply-sets, declarative-apply, tasks	20	문서
+docs/guide/declarative.md	72a22a69	apply-sets, declarative-apply, declarative-compare, manifest-export	4	문서
+docs/guide/folders.md	ef3f05a8	folder-members, folders, inventory-view	27	문서
+docs/guide/patching.md	72a22a69	live-migration, update-bundles, version-compat	10	문서
+docs/guide/web-ui.md	ff962ce4, 06d177f5, 935c6bdd, 72a22a69	apply-sets, command-palette, declarative-compare, folder-members, home-usage, infra-map, infra-map-controls, inventory-view, live-migration, manifest-export, screen-learning, tasks, user-preferences, vm-create-wizard, web-shell	35	문서
+docs/index.md	72a22a69	—	1	문서 · 새 도움말과 YAML 등 기능 안내 연결
+docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md	72a22a69	apply-sets, declarative-apply, declarative-compare, manifest-export	0	문서
+packaging/tests/update-bundle-test.sh	72a22a69	update-bundles	1	시험·자료
+scripts/update-bundle.sh	72a22a69	update-bundles	0	구현
+web/package.json	72a22a69	—	0	웹 · YAML 편집기 의존성
+web/pnpm-lock.yaml	72a22a69	—	1	웹 · YAML 편집기 의존성 고정
+web/src/App.tsx	72a22a69	web-shell	1	웹
+web/src/api/schema.d.ts	72a22a69	—	0	웹 · 숨김 설정 스키마와 매니페스트 설명
+web/src/assistant/AssistantDrawer.tsx	06d177f5	ai-chat	2	웹
+web/src/clusterMap/ClusterMapDrag.test.tsx	935c6bdd	infra-map-controls, live-migration	0	시험·자료 · 홈 조작·안내·이동 경계
+web/src/clusterMap/ClusterMapPage.test.tsx	935c6bdd	infra-map, infra-map-controls	1	시험·자료 · 홈 조작·안내·이동 경계
+web/src/clusterMap/InfraMap.tsx	935c6bdd	infra-map, infra-map-controls, live-migration	2	웹 · 홈 조작·안내·이동 경계
+web/src/clusterMap/MapScene.tsx	935c6bdd	infra-map, infra-map-controls, live-migration	1	웹 · 홈 조작·안내·이동 경계
+web/src/clusterMap/i18n/en.json	935c6bdd	—	0	웹 · 홈 조작·안내·이동 경계
+web/src/clusterMap/i18n/ko.json	935c6bdd	infra-map, infra-map-controls	1	웹 · 홈 조작·안내·이동 경계
+web/src/components/ConfirmDialog.tsx	ef3f05a8	infra-map-controls	2	웹
+web/src/components/PageHeader.tsx	72a22a69	web-shell	0	웹
+web/src/components/ResizableSheet.test.tsx	06d177f5	ai-chat, tasks, user-preferences	0	시험·자료
+web/src/components/ResizableSheet.tsx	06d177f5	ai-chat, tasks, user-preferences	0	웹
+web/src/components/tables.test.ts	f07d1b9c, 72a22a69	home-usage	0	시험·자료
+web/src/components/ui/sheet.tsx	06d177f5	infra-map, infra-map-controls	0	웹
+web/src/dashboard/ChartBasis.test.tsx	ff962ce4	home-usage	0	시험·자료
+web/src/dashboard/ChartBasis.tsx	ff962ce4	home-usage	0	웹
+web/src/dashboard/ClusterDashboard.test.tsx	ff962ce4	home-usage	3	시험·자료
+web/src/dashboard/ResourcesWidget.tsx	ff962ce4	home-usage	3	웹
+web/src/dashboard/usage.test.ts	ff962ce4	home-usage	2	시험·자료
+web/src/dashboard/usage.ts	ff962ce4	home-usage	2	웹
+web/src/declarative/ApplySetPage.test.tsx	72a22a69	apply-sets, manifest-export	0	시험·자료 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/ApplySetPage.tsx	72a22a69	apply-sets	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/ApplySetsPage.tsx	72a22a69	apply-sets, manifest-export	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/ApplyYamlDialog.test.tsx	72a22a69	apply-sets, declarative-apply, declarative-compare, manifest-export	0	시험·자료 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/ApplyYamlDialog.tsx	72a22a69	apply-sets, declarative-apply, declarative-compare, manifest-export	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/ExportLiveDialog.tsx	72a22a69	manifest-export	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/ExportYamlDialog.tsx	72a22a69	manifest-export	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/LivePicker.tsx	72a22a69	manifest-export	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/YamlEditor.tsx	72a22a69	declarative-compare	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/__fixtures__/read-secret.txt	72a22a69	—	0	웹 · CLI와 웹 공통 입력 대조 자료
+web/src/declarative/__fixtures__/read.json	72a22a69	declarative-compare	0	웹 · CLI와 웹 공통 입력 대조 자료
+web/src/declarative/api.ts	72a22a69	apply-sets, declarative-apply, manifest-export	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/documents.ts	72a22a69	apply-sets, declarative-compare, manifest-export	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/i18n/en.json	72a22a69	apply-sets	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/i18n/ko.json	72a22a69	apply-sets	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/readYaml.test.ts	72a22a69	declarative-compare	0	시험·자료 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/readYaml.ts	72a22a69	declarative-compare	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/secretFields.json	72a22a69	declarative-compare	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/declarative/toYaml.ts	72a22a69	declarative-compare, manifest-export	0	웹 · 웹에서 현재 설정 선택, YAML 계획과 적용
+web/src/fleet/FleetMoveForm.tsx	ef3f05a8	fleet-move	0	웹 · 원격의 공용 표시와 대상 폴더 선택
+web/src/fleet/i18n/en.json	ef3f05a8	—	0	웹 · 원격의 공용 표시와 대상 폴더 선택
+web/src/fleet/i18n/ko.json	ef3f05a8	—	0	웹 · 원격의 공용 표시와 대상 폴더 선택
+web/src/folders/MoveDialog.tsx	ef3f05a8	folder-members	0	웹
+web/src/folders/folders.test.ts	ef3f05a8	folders	0	시험·자료
+web/src/folders/folders.ts	ef3f05a8	command-palette, folders	0	웹
+web/src/guide/LearnPage.test.tsx	72a22a69	—	0	시험·자료 · 이전 학습 화면·시험 삭제, /learn 이동과 매뉴얼로 교체
+web/src/guide/LearnPage.tsx	72a22a69	—	0	웹 · 이전 학습 화면·시험 삭제, /learn 이동과 매뉴얼로 교체
+web/src/guide/Manual.test.tsx	72a22a69	command-palette, screen-learning	0	시험·자료 · 매뉴얼 목차, 권한, 검색, 진입점
+web/src/guide/Manual.tsx	72a22a69	screen-learning	0	웹 · 매뉴얼 목차, 권한, 검색, 진입점
+web/src/guide/PageGuide.test.tsx	72a22a69	web-shell	0	시험·자료 · 매뉴얼 목차, 권한, 검색, 진입점
+web/src/guide/PageGuide.tsx	72a22a69	screen-learning, web-shell	0	웹 · 매뉴얼 목차, 권한, 검색, 진입점
+web/src/guide/i18n/en.json	72a22a69	—	0	웹 · 매뉴얼 목차, 권한, 검색, 진입점
+web/src/guide/i18n/ko.json	72a22a69	—	0	웹 · 매뉴얼 목차, 권한, 검색, 진입점
+web/src/guide/manualEntry.tsx	72a22a69	command-palette, screen-learning, web-shell	0	웹 · 매뉴얼 목차, 권한, 검색, 진입점
+web/src/guide/path.ts	72a22a69	screen-learning, web-shell	0	웹 · 매뉴얼 목차, 권한, 검색, 진입점
+web/src/help/diagramIds.ts	72a22a69	—	2	웹 · 역할별 메뉴 그림과 도움말
+web/src/help/diagrams/flows.ts	72a22a69	—	0	웹 · 역할별 메뉴 그림과 도움말
+web/src/help/i18n/en.json	72a22a69	—	0	웹 · 역할별 메뉴 그림과 도움말
+web/src/help/i18n/ko.json	72a22a69	—	1	웹 · 역할별 메뉴 그림과 도움말
+web/src/history/HistoryPage.test.tsx	72a22a69	—	2	시험·자료 · 매니페스트 종류별 이름과 변경 이력 문구
+web/src/history/describe.test.ts	72a22a69	apply-sets	0	시험·자료 · 매니페스트 종류별 이름과 변경 이력 문구
+web/src/history/i18n/en.json	72a22a69	—	0	웹 · 매니페스트 종류별 이름과 변경 이력 문구
+web/src/history/i18n/ko.json	72a22a69	—	0	웹 · 매니페스트 종류별 이름과 변경 이력 문구
+web/src/i18n/en.json	ff962ce4, 06d177f5, ef3f05a8, 72a22a69	home-usage	0	웹 · 번역 키 검증
+web/src/i18n/i18n.test.ts	06d177f5, 72a22a69	—	1	시험·자료 · 번역 키 검증
+web/src/i18n/ko.json	ff962ce4, 06d177f5, ef3f05a8, 72a22a69	containers, home-usage, host-trust	14	웹 · 번역 키 검증
+web/src/inventory/AddResources.test.tsx	ef3f05a8	folder-members, inventory-view	0	시험·자료 · 공용 표시와 폴더 자체의 분리
+web/src/inventory/AddResourcesDialog.tsx	ef3f05a8	folder-members	0	웹 · 공용 표시와 폴더 자체의 분리
+web/src/inventory/ContentsPane.tsx	ef3f05a8	folder-members, inventory-view	0	웹 · 공용 표시와 폴더 자체의 분리
+web/src/inventory/FolderActions.tsx	ef3f05a8	folders	1	웹 · 공용 표시와 폴더 자체의 분리
+web/src/inventory/InventoryPage.test.tsx	ef3f05a8	folder-members, folders, inventory-view, web-shell	1	시험·자료 · 공용 표시와 폴더 자체의 분리
+web/src/inventory/InventoryPage.tsx	ef3f05a8	folder-members, folders, inventory-view	2	웹 · 공용 표시와 폴더 자체의 분리
+web/src/inventory/InventoryTree.tsx	ef3f05a8	folder-members, inventory-view	0	웹 · 공용 표시와 폴더 자체의 분리
+web/src/inventory/SidePanel.tsx	ef3f05a8	inventory-view	2	웹 · 공용 표시와 폴더 자체의 분리
+web/src/inventory/i18n/en.json	ef3f05a8	—	0	웹 · 공용 표시와 폴더 자체의 분리
+web/src/inventory/i18n/ko.json	ef3f05a8	inventory-view	0	웹 · 공용 표시와 폴더 자체의 분리
+web/src/inventory/model.test.ts	ef3f05a8	folder-members, inventory-view	0	시험·자료 · 공용 표시와 폴더 자체의 분리
+web/src/layout/AppLayout.test.tsx	72a22a69	web-shell	3	시험·자료
+web/src/layout/AppLayout.tsx	72a22a69	command-palette, inventory-view, web-shell	3	웹
+web/src/layout/NotificationBell.tsx	06d177f5	tasks	0	웹
+web/src/layout/UserMenu.tsx	72a22a69	web-shell	1	웹
+web/src/layout/menuGate.ts	72a22a69	command-palette, screen-learning, web-shell	2	웹
+web/src/layout/nav.test.ts	72a22a69	inventory-view, web-shell	2	시험·자료
+web/src/layout/nav.ts	72a22a69	command-palette, inventory-view, screen-learning, vm-create-wizard, web-shell	11	웹
+web/src/lb/LoadBalancersPage.tsx	ef3f05a8	folders	3	웹
+web/src/lb/create/LbCreate.tsx	ef3f05a8	folders	2	웹
+web/src/lb/tls/TlsCertificatesPage.tsx	ef3f05a8	folders	1	웹
+web/src/lib/guides.ts	72a22a69	user-preferences, web-shell	0	웹
+web/src/networks/create/NetworkCreate.tsx	ef3f05a8	folders	1	웹
+web/src/networks/create/common.tsx	ef3f05a8	folder-members, folders	0	웹
+web/src/nodes/ExecWatchCard.test.tsx	ef3f05a8	host-trust	0	시험·자료
+web/src/nodes/ExecWatchCard.tsx	ef3f05a8	host-trust	0	웹
+web/src/palette/CommandPalette.tsx	72a22a69	command-palette, screen-learning	1	웹
+web/src/releases/ReleaseNotes.tsx	72a22a69	update-bundles	0	웹 · 내장 노트와 파일 병합, 비교 구간
+web/src/releases/notes.test.ts	72a22a69	update-bundles	0	시험·자료 · 내장 노트와 파일 병합, 비교 구간
+web/src/releases/notes.ts	72a22a69	update-bundles	0	웹 · 내장 노트와 파일 병합, 비교 구간
+web/src/releases/notes/0.1.49.md	72a22a69	—	0	웹 · 판별 한국어와 영어 릴리스 노트
+web/src/releases/notes/0.1.50.md	72a22a69	—	0	웹 · 판별 한국어와 영어 릴리스 노트
+web/src/releases/notes/0.1.52.md	72a22a69	—	0	웹 · 판별 한국어와 영어 릴리스 노트
+web/src/releases/notes/0.1.53.md	72a22a69	—	0	웹 · 판별 한국어와 영어 릴리스 노트
+web/src/releases/notes/0.1.54.md	72a22a69	—	0	웹 · 판별 한국어와 영어 릴리스 노트
+web/src/releases/notes/0.1.57.md	72a22a69	—	0	웹 · 판별 한국어와 영어 릴리스 노트
+web/src/releases/notes/0.1.58.md	72a22a69	—	0	웹 · 판별 한국어와 영어 릴리스 노트
+web/src/releases/notes/0.1.59.md	72a22a69	—	0	웹 · 판별 한국어와 영어 릴리스 노트
+web/src/releases/notes/0.1.60.md	72a22a69	—	0	웹 · 판별 한국어와 영어 릴리스 노트
+web/src/releases/notes/0.1.61.md	ff962ce4, 06d177f5, 935c6bdd, ef3f05a8, 72a22a69	—	0	웹 · 판별 한국어와 영어 릴리스 노트
+web/src/roleMenus/RoleMenusPage.test.tsx	72a22a69	web-shell	0	시험·자료 · 역할별 숨김 항목 편집과 저장
+web/src/roleMenus/RoleMenusPage.tsx	72a22a69	web-shell	0	웹 · 역할별 숨김 항목 편집과 저장
+web/src/roleMenus/i18n/en.json	72a22a69	—	0	웹 · 역할별 숨김 항목 편집과 저장
+web/src/roleMenus/i18n/ko.json	72a22a69	—	0	웹 · 역할별 숨김 항목 편집과 저장
+web/src/roleMenus/strings.ts	72a22a69	—	0	웹 · 역할별 숨김 항목 편집과 저장
+web/src/routing/FloatingIpsPage.tsx	ef3f05a8	folders	2	웹
+web/src/routing/RoutersPage.tsx	ef3f05a8	folders	3	웹
+web/src/routing/create/RouterCreate.tsx	ef3f05a8	folders	1	웹
+web/src/settings/ClusterUpgradeSection.test.tsx	72a22a69	update-bundles	3	시험·자료 · 업데이트 목록·노트 표시와 역할별 메뉴 문구
+web/src/settings/UpdateBundles.tsx	72a22a69	update-bundles	0	웹 · 업데이트 목록·노트 표시와 역할별 메뉴 문구
+web/src/settings/i18n/en.json	72a22a69	—	0	웹 · 업데이트 목록·노트 표시와 역할별 메뉴 문구
+web/src/settings/i18n/ko.json	72a22a69	—	2	웹 · 업데이트 목록·노트 표시와 역할별 메뉴 문구
+web/src/tasks/NotificationCenter.test.tsx	06d177f5	tasks	0	시험·자료
+web/src/tasks/NotificationCenter.tsx	06d177f5	tasks	0	웹
+web/src/tasks/TaskDrawer.tsx	06d177f5	tasks	1	웹
+web/src/templates/create/i18n/en.json	ef3f05a8	—	0	웹 · 템플릿 만들기의 클러스터 권한 안내 문구
+web/src/templates/create/i18n/ko.json	ef3f05a8	—	0	웹 · 템플릿 만들기의 클러스터 권한 안내 문구
+web/src/types/js-yaml.d.ts	72a22a69	—	0	웹 · 브라우저 YAML 읽개 형식
+web/src/usage/UsagePage.test.tsx	ef3f05a8	web-shell	1	시험·자료 · 차트 산출 근거와 노드별 표 문구
+web/src/usage/i18n/en.json	ef3f05a8	—	0	웹 · 차트 산출 근거와 노드별 표 문구
+web/src/usage/i18n/ko.json	ef3f05a8	—	0	웹 · 차트 산출 근거와 노드별 표 문구
+web/src/vmBuilder/ContainerCreate.test.tsx	6649f324	containers	0	시험·자료
+web/src/vmBuilder/ContainerCreate.tsx	6649f324	containers	0	웹
+web/src/vmBuilder/Summary.tsx	ef3f05a8	vm-create-wizard	1	웹
+web/src/vmBuilder/i18n/en.json	ef3f05a8	containers	0	웹
+web/src/vmBuilder/i18n/ko.json	ef3f05a8	containers	0	웹
+web/src/vmBuilder/labels.ts	ef3f05a8	vm-create-wizard	0	웹
+web/src/vmBuilder/model/model.test.ts	ef3f05a8	vm-create-wizard	0	시험·자료
+web/src/vmBuilder/model/parts.ts	ef3f05a8	vm-create-wizard	1	웹
+web/src/vms/VmListPage.tsx	ef3f05a8	folder-members, folders, home-usage	10	웹
+web/src/vms/detail/VmHeader.tsx	ef3f05a8	folders	7	웹

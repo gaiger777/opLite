@@ -1,6 +1,6 @@
 # update-bundles
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 lifecycle · 계보 계획 152, 169, 179 · 안내서 `docs/guide/patching.md#업데이트-파일로-올리기`
+> 기준 main `1100a375` (2026-12-31) · 도메인 lifecycle · 계보 계획 152, 169, 179, 199, 200 · 안내서 `docs/guide/patching.md#업데이트-파일로-올리기`
 
 ## Purpose
 
@@ -163,6 +163,11 @@ API는 온라인인 비위트니스 노드 중 `pending` 또는 `failed`인 노�
 
 노드는 로컬 파일이 없거나 무결성 확인에 실패하면 최초 수신 노드와 해당 파일을 준비한 다른 노드 순으로 가져오기를 시도해야 한다(SHALL).
 
+#### Scenario: 패치 ISO의 노드 간 전송
+
+- **WHEN** 풀을 사용하는 서비스에 패치 전용 파일 이름으로 다운로드 요청이 온다
+- **THEN** 일반 업데이트 패키지 목록과 별개로 노드 패치 원본으로 선택했거나 미완료 게스트 패치 작업이 참조하는 `Ready` 볼륨만 찾아 이 노드에서 읽을 수 있는 ISO를 돌려준다. 볼륨을 찾지 못하거나 파일을 읽을 수 없으면 404를 돌려준다
+
 #### Scenario: 수신 노드와 연결 끊김
 
 - **WHEN** 최초 수신 노드가 응답하지 않고 다른 노드의 `ready` 목록에 해당 파일이 있다
@@ -302,6 +307,42 @@ CLI는 묶음 관리 명령을 해당 API로 보내고 목록의 `ROLLBACK` 열�
 - **THEN** 3은 현재, 2는 `rollback`, 1은 `older`이며 2와 1 모두 롤백용으로 표시하고 쓰기 권한과 동작이 있으면 되돌리기 버튼을 제공한다
 - **AND** 둘 다 삭제할 때 경고한다. 공간 확보 후보에서 제외하는 것은 현재와 바로 앞 판이다. 보고된 판이 없으면 쓰임을 지정하지 않는다
 
+### Requirement: 묶음을 만들 때 대상 판의 릴리스 노트를 넣는다
+
+묶음 제작 도구는 서명할 목록의 `notes`에 지정한 글이나 대상 판까지의 릴리스 노트를 포함해야 한다(SHALL).
+
+#### Scenario: 직접 쓴 글로 묶는다
+
+- **WHEN** 비어 있지 않은 `NOTES`를 지정한다
+- **THEN** 판별 파일이 없어도 그 글을 사용한다. 제작 도구는 글의 제목과 언어 형식을 검증하지 않는다
+
+#### Scenario: 대상 판 파일이 있다
+
+- **WHEN** `NOTES`를 비워 둔 채 판 번호로 묶음을 만든다
+- **THEN** `web/src/releases/notes`에서 숫자와 점으로 된 판 이름의 Markdown 파일을 찾는다. 대상 파일이 없으면 중단한다
+- **AND** 번호의 각 부분을 숫자로 비교하여 대상 이하를 큰 순서로 최대 10개까지 합친다. 더 새 판은 빼고 빈자리를 억지로 채우지 않는다
+
+### Requirement: 업데이트와 되돌리기에서 달라지는 판의 글을 보인다
+
+웹은 업데이트 파일과 내장 글을 화면 언어와 판별로 합치고 실행 중인 가장 새 판부터 선택한 판까지 달라지는 내용을 표시해야 한다(SHALL).
+
+#### Scenario: 실행 중인 판과 같은 파일이 없다
+
+- **WHEN** 위트니스를 제외한 노드의 가장 높은 실행 판에 해당하는 파일이 목록에 없다
+- **THEN** 실행 판 옆에도 노트 단추를 둔다. 현재 판 모드에서는 첫 글만 펼치고 업그레이드와 되돌리기에서는 범위 안의 글을 모두 펼친다
+
+#### Scenario: 중간 판을 건너뛴다
+
+- **WHEN** 0.1.58에서 0.1.60으로 올리거나 반대로 되돌린다
+- **THEN** 양쪽 모두 낮은 판을 제외하고 높은 판을 포함해 0.1.60, 0.1.59 순으로 있는 글만 보인다. 되돌릴 때 도착 판의 글이 없다는 이유만으로 누락을 알리지 않는다
+- **AND** 같은 판이거나 실행 판을 모르면 선택한 판 이하를 보인다. 목록이 비거나 되돌리기 이외에 선택한 판의 글이 빠지면 누락을 알린다
+
+#### Scenario: 노트의 출처와 언어가 겹친다
+
+- **WHEN** 업데이트 파일들과 웹에 같은 판의 노트가 있다
+- **THEN** 언어가 `ko`로 시작하면 한국어, 그 밖에는 영문 머리글을 고른다. 같은 판은 파일 목록 순으로 먼저 읽은 것을 쓰고 내장 노트로 없는 판을 채운다
+- **AND** 추가·변경·수정·제거 항목을 나눠 요약과 개수를 보인다. 해당 판의 글을 찾을 수 없고 파일에 글이 있으면 목록의 요약 자리에 원문을 보인다
+
 ## 구현 근거 (코드 앵커)
 
 | 요구사항 | 코드 | 시험 | 근거 |
@@ -314,7 +355,7 @@ CLI는 묶음 관리 명령을 해당 API로 보내고 목록의 `ROLLBACK` 열�
 | 다시 준비할 노드를 고른다 | `crates/orbivisor-api/src/update_bundles.rs::prepare_bundle` `crates/orbivisor-api/src/update_bundles.rs::prepare_all` `crates/orbivisor-api/src/update_bundles.rs::view` | `crates/orbivisor-api/tests/update_bundles.rs::a_node_that_cannot_install_says_why_and_can_prepare_again` | 시험 |
 | 노드가 설치할 파일을 직접 고른다 | `crates/orbivisor-api/src/update_bundles.rs::plan` `crates/orbivisor-types/src/update_bundle.rs::os_targets` `crates/orbivisor-types/src/update_bundle.rs::pick` `crates/orbivisor-types/src/update_bundle.rs::verified` `crates/orbivisor-types/src/update_bundle.rs::ROLLBACK_FLOOR` | `crates/orbivisor-types/src/update_bundle.rs::a_signed_manifest_is_read_and_picks_the_nodes_packages` `crates/orbivisor-api/tests/update_bundles.rs::a_bundle_for_another_os_does_not_fit` `crates/orbivisor-api/tests/update_bundles.rs::older_and_equal_bundles_do_not_start_an_upgrade` `crates/orbivisor-api/tests/update_bundles.rs::a_bundle_below_the_floor_is_refused` | 시험 |
 | 앞 판 묶음의 설치 시험과 실제로 내릴 권한을 구분한다 | `crates/orbivisor-api/src/update_bundles.rs::test_install` `crates/orbivisor-api/src/update_bundles.rs::prepare` `crates/orbivisor-api/src/update_bundles.rs::install_script` `crates/orbivisor-api/src/update_bundles.rs::downgrade_flag` | `crates/orbivisor-api/tests/update_bundles.rs::an_older_bundle_is_prepared_and_checked_with_its_own_binary` `crates/orbivisor-api/tests/update_bundles.rs::an_older_deb_is_tested_as_a_downgrade` `crates/orbivisor-api/tests/update_bundles.rs::a_plain_upgrade_never_downgrades` | 시험 |
-| 노드 사이에서 필요한 파일만 가져온다 | `crates/orbivisor-api/src/update_bundles.rs::prepare_files` `crates/orbivisor-api/src/update_bundles.rs::intact` `crates/orbivisor-api/src/update_bundles.rs::fetch` `crates/orbivisor-api/src/update_bundles.rs::fetch_from` | — | 코드 |
+| 노드 사이에서 필요한 파일만 가져온다 | `crates/orbivisor-api/src/update_bundles.rs::prepare_files` `crates/orbivisor-api/src/update_bundles.rs::intact` `crates/orbivisor-api/src/update_bundles.rs::fetch` `crates/orbivisor-api/src/update_bundles.rs::fetch_from` `crates/orbivisor-api/src/update_bundles.rs::file` `crates/orbivisor-api/src/os_patch_files.rs::serve` `crates/orbivisor-api/src/os_patch_files.rs::volume_of` | — | 코드 |
 | 설치 시험에서는 실제로 설치하지 않는다 | `crates/orbivisor-api/src/update_bundles.rs::prepare_files` `crates/orbivisor-api/src/update_bundles.rs::test_install` | `crates/orbivisor-api/tests/update_bundles.rs::a_signed_bundle_is_stored_prepared_and_deleted` `crates/orbivisor-api/tests/update_bundles.rs::a_node_that_cannot_install_says_why_and_can_prepare_again` | 시험 |
 | 설치된 판의 패키지 키로 RPM을 확인한다 | `crates/orbivisor-api/src/update_bundles.rs::check_signatures` `crates/orbivisor-api/src/update_bundles.rs::rpmkeys` `crates/orbivisor-api/src/update_bundles.rs::test_install` `crates/orbivisor-api/src/update_bundles.rs::install_script` | `crates/orbivisor-api/tests/update_bundles.rs::a_package_that_the_installed_key_did_not_sign_is_refused` `crates/orbivisor-api/tests/update_bundles.rs::a_node_with_a_package_key_takes_no_deb` | 시험 |
 | 준비한 판과 노드 판을 비교해 시작을 제한한다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::chosen_bundle` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::bundle_checks` `crates/orbivisor-api/src/update_bundles.rs::choose` | `crates/orbivisor-api/tests/update_bundles.rs::older_and_equal_bundles_do_not_start_an_upgrade` `crates/orbivisor-api/tests/update_bundles.rs::a_node_that_cannot_install_says_why_and_can_prepare_again` | 시험 |
@@ -322,8 +363,14 @@ CLI는 묶음 관리 명령을 해당 API로 보내고 목록의 `ROLLBACK` 열�
 | 사용 중인 묶음은 삭제하지 않는다 | `crates/orbivisor-api/src/update_bundles.rs::delete_bundle` `crates/orbivisor-api/src/update_bundles.rs::sweep` `crates/orbivisor-api/src/update_bundles.rs::sweep_every` | `crates/orbivisor-api/tests/update_bundles.rs::bundles_in_use_stay_and_the_cluster_keeps_three` `crates/orbivisor-api/tests/update_bundles.rs::a_signed_bundle_is_stored_prepared_and_deleted` | 시험 |
 | CLI는 묶음과 업그레이드를 구분해 요청한다 | `crates/orbivisorctl/src/upgrade.rs::upgrade` `crates/orbivisorctl/src/upgrade.rs::body` `crates/orbivisorctl/src/upgrade.rs::rollback_cell` `crates/orbivisorctl/src/upgrade.rs::count` `crates/orbivisor-api/src/update_bundles.rs::list_bundles` `crates/orbivisor-api/src/rollback_check.rs::sees_names` | — | 코드 |
 | 되돌릴 수 있는 앞 판은 모두 롤백용으로 표시한다 | `web/src/settings/UpdateBundles.tsx::useRunningVersions` `web/src/settings/UpdateBundles.tsx::bundleUse` `web/src/settings/UpdateBundles.tsx::BundleList` | `web/src/settings/ClusterUpgradeSection.test.tsx` | 시험 |
+| 묶음을 만들 때 대상 판의 릴리스 노트를 넣는다 | `scripts/update-bundle.sh` | `packaging/tests/update-bundle-test.sh` | 시험 |
+| 업데이트와 되돌리기에서 달라지는 판의 글을 보인다 | `web/src/releases/notes.ts::parseNotes` `web/src/releases/notes.ts::mergeNotes` `web/src/releases/notes.ts::between` `web/src/releases/ReleaseNotes.tsx::useReleaseNotes` `web/src/releases/ReleaseNotes.tsx::ReleaseNotesButton` `web/src/settings/UpdateBundles.tsx::BundleNotes` | `web/src/releases/notes.test.ts` `web/src/settings/ClusterUpgradeSection.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 서명 목록의 글 선택과 화면의 언어·중복·판 범위를 확인했다. 묶음 생성 시험과 웹 코드를 대조했다. 실제 노드에 설치하지 않았다.
+
+- **439f0bb0 대조** — 패치 ISO의 노드 간 전송 조건을 반영했다. 해당 경계는 코드 대조다.
 
 - **이번 증분** — 계획 179에서 파일 준비와 롤백 가능 여부는 별개다. `upgrade-rollback`이 공통 기능이 아니면 자동 확인을 생략하는 분기는 코드로 확인했다. `upgrade-rollback`에서 상태를 다시 읽는 절차, 손실 동의, 시작 조건과 설치 직전 검사를 다룬다.
 

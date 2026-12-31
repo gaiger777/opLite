@@ -1,11 +1,11 @@
 # infra-map-controls
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 web · 계보 계획 70, 75, 77, 80, 82, 101 · 안내서 `docs/guide/web-ui.md#클러스터-지도-화면`
+> 기준 main `1100a375` (2026-12-31) · 도메인 web · 계보 계획 70, 75, 77, 80, 82, 101 · 안내서 `docs/guide/web-ui.md#클러스터-지도-화면`
 
 ## Purpose
 
 인프라 맵을 다루는 법이다. 주소의 `focus`로 원소를 가리키고, 끌기·휠·단추·키로 보기를 움직이며, 노드·VM·포트·레일·화살표를 가리키거나 누르거나
-키보드로 골라 카드와 서랍을 열고, 그림 대신 목록으로 본다. 홈의 넓은 서랍(`/?map=1`)에서 연 맵을 기준으로 적는다. 맵이 무엇을 어떻게 그리는지는
+키보드로 골라 카드와 서랍을 열고, 그림 대신 목록으로 본다. 홈의 넓은 서랍(`/?map=1`)에서 연 맵을 기준으로 적고, 홈에 놓인 작은 맵과 다른 조작은 구분한다. 맵이 무엇을 어떻게 그리는지는
 `infra-map`, 켜고 끄는 층은 `infra-map-layers`가 다룬다.
 
 ## Requirements
@@ -213,9 +213,22 @@
 - **WHEN** 다른 손가락을 대고 나서 그 손가락을 떼거나 해당 포인터 입력을 취소한다
 - **THEN** 두 번째 손가락이 닿을 때 VM 끌기가 취소되고 두 손가락 중 하나가 떨어지거나 취소되면 확대·축소가 끝난다
 
-### Requirement: 그림을 끌면 보기가 손을 따라 움직인다
+### Requirement: 마우스 조작을 안내하고 빈 곳을 끌면 보기를 옮긴다
 
-웹은 끌어 옮길 수 있는 VM 타일이 아닌 곳을 끌면 보기를 포인터가 움직인 만큼 옮겨야 한다(SHALL).
+웹은 맵의 위치와 화면 폭, 노드 수, 권한에 맞는 마우스 조작을 그림 아래에 안내하고, 끌어 옮길 수 있는 VM 타일이 아닌 곳을 끌면 포인터가 움직인 만큼 보기를 옮겨야 한다(SHALL).
+
+#### Scenario: 큰 맵과 홈에서 마우스 조작을 읽는다
+
+- **WHEN** 큰 맵과 홈 맵을 각각 그림으로 본다
+- **THEN** 두 곳 모두 클릭으로 상세 정보 보기와 빈 곳 끌기를 안내한다. 큰 맵에는 더블클릭으로 노드·VM 열기와 휠로 확대·축소하기가 나온다
+- **AND** 홈에서는 더블클릭 안내가 없고 확대·축소는 Ctrl과 휠을 함께 쓰라고 안내한다. 목록 보기에는 이 마우스 안내가 없다
+
+#### Scenario: 끌어 옮기기 안내를 표시한다
+
+- **GIVEN** 그림에 노드 블록이 2개 있고 사용자가 한 곳 이상에서 `vm.migrate`를 갖는다
+- **WHEN** 화면 폭이 768px일 때 홈 맵을 연다
+- **THEN** 실행 중인 VM을 다른 노드로 끌면 확인 창이 열린다고 안내한다
+- **AND** 홈에서 화면 폭이 767px 이하이거나 그림의 노드 블록이 하나뿐이거나 해당 권한이 어디에도 없으면 그 줄을 생략한다. 큰 맵에는 이 폭 제한이 없다
 
 #### Scenario: 노드나 꺼진 VM에서 시작한 끌기
 
@@ -898,7 +911,7 @@
 | 주소의 초점은 한 번만 쓰고 맵은 주소를 고치지 않는다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/pages/DashboardPage.tsx::closeMap` | — | 코드 |
 | 확대는 맞춘 크기의 0.25배에서 24배까지다 | `web/src/components/iso/viewport.ts::toView` `web/src/components/iso/viewport.ts::zoomAt` `web/src/components/iso/viewport.ts::wheelFactor` `web/src/components/iso/viewport.ts::useIsoViewport` `web/src/clusterMap/MapScene.tsx::MapScene` | `web/src/components/iso/viewport.test.ts` | 시험 |
 | 두 손가락의 간격에 따라 확대하거나 축소한다 | `web/src/components/iso/viewport.ts::toView` `web/src/components/iso/viewport.ts::zoomAt` `web/src/components/iso/viewport.ts::useIsoViewport` `web/src/clusterMap/MapScene.tsx::MapScene` | — | 코드 |
-| 그림을 끌면 보기가 손을 따라 움직인다 | `web/src/components/iso/viewport.ts::useIsoViewport` `web/src/components/iso/viewport.ts::unitsPerPixel` | `web/src/clusterMap/ClusterMapDrag.test.tsx` `web/src/components/iso/viewport.test.ts` | 시험 |
+| 마우스 조작을 안내하고 빈 곳을 끌면 보기를 옮긴다 | `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/components/data-table/DataTable.tsx::useIsPhone` `web/src/clusterMap/i18n/ko.json` `web/src/components/iso/viewport.ts::useIsoViewport` `web/src/components/iso/viewport.ts::unitsPerPixel` | `web/src/clusterMap/ClusterMapDrag.test.tsx` `web/src/clusterMap/ClusterMapPage.test.tsx` `web/src/components/iso/viewport.test.ts` | 시험 |
 | 보기를 움직인 뒤에는 자료가 바뀌어도 다시 맞추지 않는다 | `web/src/components/iso/viewport.ts::useIsoViewport` | — | 코드 |
 | 초점의 기준점이 보기 밖이면 가운데로 옮긴다 | `web/src/clusterMap/MapScene.tsx::moveTo` `web/src/clusterMap/MapScene.tsx::anchorOf` `web/src/clusterMap/MapScene.tsx::MapScene` `web/src/components/iso/viewport.ts::useIsoViewport` | — | 코드 |
 | 확대 키는 Ctrl이나 ⌘과 함께면 브라우저에 남긴다 | `web/src/clusterMap/MapScene.tsx::onKey` | `web/src/clusterMap/ClusterMapPage.test.tsx` | 시험 |
@@ -924,21 +937,25 @@
 
 ## 확인 메모
 
+- `Q-2054`는 `matchMedia`에서 휴대폰 조건을 켜고 끈 모의 시험으로 확인했다. 두 경우 모두 설명에 `m`이 있지만 넓은 화면에서만 이동이 시작됐다. 실제 단말의 키 입력은 확인하지 않았다. [재현 기록](../../reviews/1100a375/reproduction.md)
+
 [차이 대장](../../README.md#6-차이-대장) · `D-1390`~`D-1397` · `Q-1936`~`Q-1949` · `U-162`
 
 - **계보** — 설계 `docs/superpowers/specs/2026-11-24-cluster-view-design.md` 10절·18절(계획 70 — 가리키기·누르기·키보드·목록 보기·주소로 가리키기), 계획
   75(포트·레일 단계와 `?focus=port:`·`rail:`), 계획 77(접힌 꺼진 VM으로 초점, 촘촘한 격자의 ↑·↓). 계획 82(카드와 서랍의 하드웨어 표)와 화면 고도화 1
   (`docs/superpowers/plans/2026-12-04-infra-map-upgrade.md` — 묶음 노드의 맞힘과 `]`)이 더했다. 계획 80에서 `/cluster/map` 화면을 홈의 서랍으로 바꿨다. 계획 101의 위임 권한은 노드 목록과 맵 서랍에서 다르게 적용된다.
+- **홈 맵의 안내** — `935c6bdd`와 `docs/guide/web-ui.md`의 ‘인프라 지도’를 대조했다. `web/src/clusterMap/InfraMap.tsx::InfraMapBody`는 `s.nodes.length`와 `perms.anywhere`로 안내를 고른다. 이 길이에는 위트니스와 ‘배치 안 됨’ 블록도 포함될 수 있다(`web/src/clusterMap/layout.ts::layoutCluster`). 개별 VM과 대상 노드의 판정은 `live-migration`에서 다룬다.
 - **문서와 코드의 차이**
-  - `docs/guide/web-ui.md` 956행 키보드 표 — 확대·축소·맞추기가 초점 원소를 화면 안에 둔다. 확대·축소는 보기 중심을 기준으로 하고 0은 전체를 맞춘다(`web/src/components/iso/viewport.ts::useIsoViewport`).
-  - `docs/guide/web-ui.md` 1490행 한계 — 다른 화면에서 지도로 가는 링크가 없다. 포트가 있는 노드 경보 대상은 `/?map=1&focus=port:<노드>/<포트>`로 연결된다(`web/src/tasks/target.ts::alertHref`).
-  - `docs/guide/web-ui.md` 943~944행 키보드 — 노드와 VM 두 단계이고 VM 단계에서만 Esc를 받는다. 포트와 레일에서도 Esc로 노드에 돌아간다(`web/src/clusterMap/keys.ts::neighbor`).
-  - `docs/guide/web-ui.md` 948행 방향키 — 타일의 ↑·↓는 층 이동이다. 칸 크기가 20 미만이면 이웃 줄로 이동한다(`web/src/clusterMap/keys.ts::tileNeighbor`).
-  - `docs/guide/web-ui.md` 973~974행 휴대폰 — 768px 미만에서 그림 높이가 min(70vh, 560px)이다. 휴대폰 기준은 최대 767px이며 홈의 큰 서랍은 그림 높이를 max(18rem, 100dvh - 15rem)으로 정한다(`web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/components/data-table/DataTable.tsx::useIsPhone`).
+  - `docs/guide/web-ui.md` 979행 키보드 표 — 확대·축소·맞추기가 초점 원소를 화면 안에 둔다. 확대·축소는 보기 중심을 기준으로 하고 0은 전체를 맞춘다(`web/src/components/iso/viewport.ts::useIsoViewport`).
+  - `docs/guide/web-ui.md` 1521행 한계 — 다른 화면에서 지도로 가는 링크가 없다. 포트가 있는 노드 경보 대상은 `/?map=1&focus=port:<노드>/<포트>`로 연결된다(`web/src/tasks/target.ts::alertHref`).
+  - `docs/guide/web-ui.md` 966~967행 키보드 — 노드와 VM 두 단계이고 VM 단계에서만 Esc를 받는다. 포트와 레일에서도 Esc로 노드에 돌아간다(`web/src/clusterMap/keys.ts::neighbor`).
+  - `docs/guide/web-ui.md` 971행 방향키 — 타일의 ↑·↓는 층 이동이다. 칸 크기가 20 미만이면 이웃 줄로 이동한다(`web/src/clusterMap/keys.ts::tileNeighbor`).
+  - `docs/guide/web-ui.md` 996~997행 휴대폰 — 768px 미만에서 그림 높이가 min(70vh, 560px)이다. 휴대폰 기준은 최대 767px이며 홈의 큰 서랍은 그림 높이를 max(18rem, 100dvh - 15rem)으로 정한다(`web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/components/data-table/DataTable.tsx::useIsPhone`).
   - `docs/superpowers/specs/2026-11-24-cluster-view-design.md` 10.1절 — 카드 내용이 원소의 aria-label과 같다. 노드에 직접 이름을 주고 타일은 이동 알림을 쓰며 VM 카드의 vCPU·메모리는 읽기 이름에 없다(`web/src/clusterMap/MapScene.tsx::MapScene` `web/src/clusterMap/labels.ts::vmText`).
-  - `docs/guide/web-ui.md` 915행 노드 동작 — 노드 목록의 행 메뉴와 같은 유지보수 등이 있다. 맵 메뉴는 유지보수를 포함할 수 있고 목록은 주 동작으로 분리한다(`web/src/clusterMap/MapSheet.tsx::NodeSheet` `web/src/nodes/NodesPage.tsx::NodesPage` `web/src/nodes/NodeActions.tsx::items`).
+  - `docs/guide/web-ui.md` 938행 노드 동작 — 노드 목록의 행 메뉴와 같은 유지보수 등이 있다. 맵 메뉴는 유지보수를 포함할 수 있고 목록은 주 동작으로 분리한다(`web/src/clusterMap/MapSheet.tsx::NodeSheet` `web/src/nodes/NodesPage.tsx::NodesPage` `web/src/nodes/NodeActions.tsx::items`).
   - `docs/superpowers/specs/2026-11-24-cluster-view-design.md` 10.1절 강조 — 가리킨 노드와 같은 판도 밝힌다. 노드와 그 노드를 통해 연결된 이웃만 강조한다(`web/src/clusterMap/MapScene.tsx::glowStyle`).
 - **시험이 없는 시나리오**(코드로만 확인한 경우와 일부 조건)
+  - 큰 맵의 더블클릭·끌기·휠과 홈의 클릭·Ctrl+휠·더블클릭 생략은 시험에서 안내 문구를 확인한다. 홈에서 Ctrl과 ⌘ 모두 휠로 확대하는 동작은 `web/src/components/iso/viewport.ts::useIsoViewport`에서 확인했다. 휴대폰 폭 경계, 노드 수·권한별 안내 생략 및 목록 보기의 안내 부재는 코드에서 확인했다.
   - 저장한 목록에서 포트 요청을 받으면 그림으로 바뀌고 저장값이 남는 것은 같은 맵을 단독으로 띄워 확인한다. 경보 링크에서 홈 서랍까지 이어지는 전 과정은 시험하지 않았다.
   - 주소 초점에서 이름과 id가 겹치는 경우, 요약 단계 VM·포트, 네트워크 층 다시 끄기, 끊긴 본딩 구성 포트 우선, 물리 자료가 없을 때의 초점 대체.
   - 확대·축소의 실제 단추·휠 좌표와 0.25배 하한, 쪽 단위, Alt 조합, 마우스 오른쪽 단추와 포인터 취소. 맞춤 여백이 있을 때의 좌표 변환과 확대는 모의 상자에서 계산을 시험했고 실제 브라우저의 휠과 두 손가락 조작은 확인하지 않았다.
@@ -957,6 +974,7 @@
   - 노드 상세와 노드 동작 — `nodes`. 경보 화면 — `alerts`. 작업 화면 — `tasks`. 옛 `/cluster/map` 주소와 사이드바 단축키 — `web-shell`. 홈의 노드별 현황 — `home-nodes`.
   - VM 상세·전원·콘솔은 `vm-config`·`vm-power`·`vm-console`, 콜드 이동은 `cold-move`, 노드 유지보수 실행은 `node-maintenance`, 유효 권한은 `effective-permissions`이 다룬다.
 - **남은 의문** — 코드로만 확인했고 재현하지 않았다.
+  - 결함 의심 — 767px 이하 홈에서는 ‘키보드로 조작’이 `m`으로 VM을 옮길 수 있다고 안내하지만 `noDrag`가 참이라 `MapScene`에 `drag`를 넘기지 않는다. 이 폭에서 키보드로 타일을 고르면 `m` 처리 조건을 충족할 수 없다. `web/src/clusterMap/i18n/ko.json`의 `clusterMap.keys`, `web/src/clusterMap/InfraMap.tsx::InfraMapBody`, `web/src/clusterMap/MapScene.tsx::onKey`.
   - 결함 의심: 거르기로 사라진 주소 대상 — 판 선택이나 꺼진 VM 감추기로 없어진 대상을 찾지 못해도 요청을 처리한 것으로 친다. 접힌 VM은 펼쳐 주지만 거른 대상은 안내도 재시도도 없다(`web/src/clusterMap/InfraMap.tsx::filterModel` `web/src/clusterMap/InfraMap.tsx::InfraMapBody` `web/src/clusterMap/selection.ts::focusOf`). 코드로만 확인, 재현하지 않음.
   - `Q-1937`의 남은 범위 — 포트 이외의 주소 초점은 저장한 목록 보기에서 대상을 가리키지 않는다. 노드·VM은 목록에도 있지만 `focusRequest`는 그림만 받고 레일은 목록에 없다. 앵커 — `web/src/clusterMap/InfraMap.tsx::InfraMapBody`, `web/src/clusterMap/MapList.tsx::MapList`.
   - 결함 의심: 대기 노드의 서랍 표시 — 대기 중이고 online이 거짓인 노드의 미리 보기가 오프라인으로 표시된다. 같은 노드의 그림·카드·목록은 대기로 표시한다(`web/src/nodes/NodePeek.tsx::NodePeek` `web/src/clusterMap/MapCard.tsx::NodeCard` `web/src/clusterMap/MapList.tsx::nodeState`). 코드로만 확인, 재현하지 않음.

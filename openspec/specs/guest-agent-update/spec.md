@@ -1,6 +1,6 @@
 # guest-agent-update
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 compute · 계보 계획 96, 140 · 안내서 `docs/guide/guest-tools.md#에이전트-업데이트`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 compute · 계보 계획 96, 140, 199 · 안내서 `docs/guide/guest-tools.md#에이전트-업데이트`
 
 ## Purpose
 
@@ -23,6 +23,11 @@ API는 `guest-agent-update`를 알리지 않은 노드가 있으면 에이전트
 
 API는 `POST /vms/{key}/guest/tools/update`를 받으면 VM이 도는 노드에 업데이트할 수 있는지 먼저 묻고, 할 수 없으면 Task를 만들지 않고 까닭의 코드로
 거절해야 한다(SHALL).
+
+#### Scenario: 게스트 패치와 에이전트 교체의 충돌
+
+- **WHEN** VM의 개별 OS 패치 확인 또는 설치 작업이 진행 중에 에이전트 교체를 요청한다
+- **THEN** `vm_busy`로 거절한다
 
 #### Scenario: 꺼진 VM
 
@@ -195,7 +200,7 @@ CLI는 `vm guest update`를 받으면 Task가 끝날 때까지 기다려 옛 판
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 에이전트 업데이트는 모든 노드가 기능을 알릴 때만 받는다 | `crates/orbivisor-api/src/guest.rs::update_guest_tools` `crates/orbivisor-types/src/node.rs::GUEST_AGENT_UPDATE` | `crates/orbivisor-api/tests/guest_tools_api.rs::agent_update_runs_as_a_task_and_records_the_versions` | 시험 |
-| 할 수 없는 업데이트는 Task 없이 까닭으로 거절한다 | `crates/orbivisor-api/src/guest.rs::update_guest_tools` `crates/orbivisor-api/src/guest.rs::agent_error` `crates/orbivisord/src/guest.rs::probe_update` `crates/orbivisor-types/src/guest_tools.rs::AgentUpdateRefusal` | `crates/orbivisor-api/tests/guest_tools_api.rs::agent_update_runs_as_a_task_and_records_the_versions` `crates/orbivisord/src/guest.rs::agent_update_refuses_without_a_signed_iso_or_a_capable_agent` | 시험 |
+| 할 수 없는 업데이트는 Task 없이 까닭으로 거절한다 | `crates/orbivisor-api/src/guest.rs::update_guest_tools` `crates/orbivisor-api/src/guest.rs::agent_error` `crates/orbivisord/src/guest.rs::probe_update` `crates/orbivisor-types/src/guest_tools.rs::AgentUpdateRefusal` `crates/orbivisor-api/src/snapshots.rs::check_no_snapshot_task` | `crates/orbivisor-api/tests/guest_tools_api.rs::agent_update_runs_as_a_task_and_records_the_versions` `crates/orbivisord/src/guest.rs::agent_update_refuses_without_a_signed_iso_or_a_capable_agent` | 시험 |
 | 업데이트 Task는 옛 판과 새 판을 남긴다 | `crates/orbivisor-api/src/guest.rs::run_agent_update` `crates/orbivisor-types/src/task.rs::VmGuestAgentUpdate` | `crates/orbivisor-api/tests/guest_tools_api.rs::agent_update_runs_as_a_task_and_records_the_versions` | 시험 |
 | 노드는 체크섬이 맞는 바이너리만 게스트로 보낸다 | `crates/orbivisord/src/guest.rs::read_tools_update` `crates/orbivisor-types/src/guest_tools.rs::MAX_AGENT_BINARY_BYTES` | `crates/orbivisord/src/guest.rs::reading_the_tools_iso_checks_the_binary_against_sha256sums` | 시험 |
 | 업데이트에 쓴 파일은 끝나면 지운다 | `crates/orbivisord/src/guest.rs::update_agent` `crates/orbivisord/src/guest.rs::remove_files` `crates/orbivisord/src/guest.rs::wait_agent_back` | `crates/orbivisord/src/guest.rs::agent_update_writes_the_signed_set_and_waits_for_the_new_agent` `crates/orbivisord/src/guest.rs::agent_update_cleans_up_when_the_guest_refuses_a_write` | 시험 |
@@ -205,6 +210,8 @@ CLI는 `vm guest update`를 받으면 Task가 끝날 때까지 기다려 옛 판
 | 웹 게스트 탭은 새 에이전트 판을 알리고 확인을 받아 업데이트한다 | `web/src/vms/VmGuest.tsx::AgentUpdate` | `web/src/vms/VmGuest.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 게스트 패치와 에이전트 교체의 충돌 조건을 반영했다. 해당 경계는 코드 대조다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-10-guest-tools-design.md`와 계획 96이 자동 설치, 도구 ISO, 설치 스크립트, Orbivisor 에이전트를 만들었다.

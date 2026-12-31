@@ -1,6 +1,6 @@
 # diagnose
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 observe · 계보 계획 138, 147, 181, 189, 194 · 안내서 `docs/guide/logs.md#원인-찾기`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 observe · 계보 계획 138, 147, 181, 189, 194 · 안내서 `docs/guide/logs.md#원인-찾기`
 
 ## Purpose
 
@@ -33,6 +33,14 @@ API는 `GET /diagnose`에 `kind`(`vm`·`node`·`task`·`alert`)와 `id`를 받�
 - **WHEN** 경보 키 `<규칙 id>/node/<노드 id>`를 `id`로 준다
 - **THEN** `target.id`는 그 키이고 `target.name`은 `cpu-hot · node1`이다
 - **AND** 그 경보가 활성 경보(기다리는 중인 것 포함)가 아니면 `target.name`은 규칙 이름뿐이다
+
+#### Scenario: 경보별 원인과 점검 시각
+
+- **GIVEN** 같은 노드에서 경보 둘이 울리고 하나는 대기 중이다
+- **WHEN** 울리는 경보 중 하나를 진단한다
+- **THEN** `condition`은 대상 규칙의 조건 종류이고 `alerts`에는 대상 경보를 앞세워 울리는 두 건의 상세를 담는다. 대기 중인 경보와 관계없는 노드의 경보는 빠진다
+- **AND** 해제 후에도 규칙을 찾으면 `condition`을 준다. 경보 이외의 대상은 `condition`을, 울리는 관련 경보가 없으면 `alerts`를 생략한다
+- **AND** `checked_at`은 요청 처리 중 얻은 현재 시각이다. 지정한 `at`과 대상의 사건 시각이 모두 없으면 이 값을 사건 시각으로도 쓴다
 
 ### Requirement: 꼴이 틀린 조건은 400으로 거절한다
 
@@ -190,6 +198,13 @@ API는 고른 증상의 점검 목록을 빠짐없이 정해진 차례로 `check
 ### Requirement: 점검은 네 상태 가운데 하나와 까닭 코드로 답한다
 
 API는 점검마다 `state`를 `ok`·`problem`·`unknown`·`skipped` 가운데 하나로, 그 까닭을 `detail_code`로 답해야 한다(SHALL).
+
+#### Scenario: 점검 근거와 문제가 생긴 시각을 구별한다
+
+- **WHEN** 사건 전후 기록을 본 `task_failure`·`recent_failures`·`other_node_alerts`를 받는다
+- **THEN** `around_incident`는 참이며 다른 종류에서는 생략한다. 발생 시각을 알면 별도 `at`에 유닉스 밀리초로 적는다
+- **AND** 실패 작업은 그 작업의 시각, 최근 실패 묶음은 가장 이른 작업 시각이다. 정상 종료 표시는 초를 1,000배 하고 전원 작업은 선택한 작업 시각을 쓴다
+- **AND** 오프라인·다른 노드·링크·저장소 불가·울리는 경보 묶음은 해당 경보의 음수가 아닌 가장 이른 시작 시각을 쓴다. 전원 꺼짐 경보는 첫 일치 항목을 쓴다. 시각을 모르면 `at`을 생략한다
 
 #### Scenario: 노드를 모른다
 
@@ -611,37 +626,39 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
 - **WHEN** `/diagnose?kind=task&id=t1`에서 `vm-start`를 누른다
 - **THEN** `/diagnose?kind=task&id=t1&task=t1`로 진단 화면 위에 그 작업을 연다
 
-### Requirement: 원인 찾기 화면은 첫 문제를 펼쳐 보인다
+### Requirement: 원인 찾기는 경보와 문제의 원인 및 조치를 먼저 보인다
 
-웹 `/diagnose` 화면은 서버가 푼 대상·증상·사건 시각을 머리에 보이고, 점검을 받은 차례로 번호·상태 글자와 함께 보이면서 처음 받은 답에서 `state`가
-`problem`인 첫 점검만 펼쳐 두며, 시간표를 갈래로 걸러 볼 수 있게 해야 한다(SHALL).
+웹 `/diagnose`는 대상·증상·점검 시각을 머리에 보이고 원인과 조치, 점검 결과, 접힌 관련 기록으로 구분해야 한다(SHALL).
 
-#### Scenario: 화면의 머리
+#### Scenario: 발생 시각과 점검 시각
 
-- **WHEN** VM `web`의 증상이 `vm_wont_start`인 답을 받았다
-- **THEN** 머리에 `VM web · 켜지지 않음`과 사건 시각이 보인다
+- **WHEN** VM `web`을 사건 한 시간 뒤에 진단한다
+- **THEN** 발생과 점검 시각을 함께 보인다. 두 값이 같으면 점검 시각만 보인다
+- **AND** 점검 줄은 번호와 상태를 붙이고 처음에는 모두 접는다. 발생 시각을 모르는 문제에는 기록이 없다고 표시한다. 건너뛴 줄 외에는 펼치면 현재 상태와 사건 전후 기록 중 판단 근거가 보인다
 
-#### Scenario: 문제가 있다
+#### Scenario: 경보와 중복되는 점검
 
-- **WHEN** 첫 점검이 `problem`, 둘째가 `unknown`, 셋째가 `ok`인 답을 받았다
-- **THEN** 첫째만 펼쳐져 있고 까닭 글, 원문, "보기" 링크가 보인다
+- **WHEN** 울리는 경보 상세와 `firing_alerts` 문제가 함께 온다
+- **THEN** 경보마다 심각도·제목·대상·시작 시각, 있는 값과 조건, 사전의 원인과 조치를 먼저 보인다. 같은 경보를 집계한 점검은 원인 목록에 반복하지 않는다
+- **AND** `os_security_updates`는 `/patches`로, `node_unknown_executable`은 노드의 `?tab=security#exec-watch`로 잇는다
+- **AND** 후자는 이름으로 찾은 노드의 신뢰 뷰, 없으면 노드 상태의 감시 자료를 쓴다. 사유가 있으면 사유를, 없으면 서로 다른 경로를 최대 5개까지 보이고 전체 수에서 보인 수를 뺀 나머지를 알린다
 
-#### Scenario: 문제가 하나도 없다
+#### Scenario: 경보가 해제됐다
 
-- **WHEN** 점검 가운데 `problem`이 없다
-- **THEN** "자동 점검에서 문제를 찾지 못했습니다 — 시간표와 로그를 보세요."가 보인다(`unknown`이나 `skipped`가 있어도 같다)
+- **WHEN** 대상 규칙의 조건이 있고 그 경보는 해제되어 울리는 목록에 없다
+- **THEN** 해제 안내와 해당 조건의 원인·조치를 보인다
 
-#### Scenario: 시간표 거르기
+#### Scenario: 작업이 실패했다
 
-- **WHEN** 갈래에서 "변경"을 고른다
-- **THEN** 출처가 `audit`와 `config`인 줄만 남는다
-- **AND** 갈래는 전부·경보·작업·변경·노드·로그이고, `notes`의 까닭은 시간표 아래에 글로 보인다
+- **WHEN** `task_failure` 문제의 링크에서 읽은 작업을 목록에서 찾고 실패 사전이 설명을 제공한다
+- **THEN** 실패 제목과 원인·조치를 쓰고 점검 상세와 오류 원문, 이동 링크가 있으면 함께 보인다
+- **AND** 사전 설명이 없으면 점검 제목과 까닭 코드별 조치를 쓴다. 문제·울리는 경보·해제 안내가 모두 없으면 관련 기록 확인을 안내한다
 
-#### Scenario: 노드 로그를 걸러 본다
+#### Scenario: 관련 기록을 거른다
 
-- **WHEN** `svc01`의 오류와 `svc02`의 경고가 있는 시간표에서 로그를 고른다
-- **THEN** 오류와 경고 각각에 노드 이름과 유닛 `orbivisord.service`가 보인다
-- **AND** `notes`에 `node_logs_admin_only`가 오면 노드 로그는 클러스터 관리자만 볼 수 있어 제외했다는 안내가 보인다
+- **WHEN** 기록 수를 누른 뒤 변경을 고른다
+- **THEN** `audit`·`config` 줄만 남는다. 기록이 있는 갈래에만 수와 선택 단추가 있다
+- **AND** 기록이 없으면 빈 안내만 보인다. `notes`는 시간표 아래에 두고 `node_logs_admin_only`는 관리자 전용 로그를 제외했다고 알린다
 
 ### Requirement: 화면은 주소에 대상이 있을 때만 한 번 묻는다
 
@@ -708,7 +725,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 대상 하나의 증상·점검·시간표를 한 답에 담는다 | `crates/orbivisor-api/src/diagnose.rs::get_diagnose` `crates/orbivisor-api/src/diagnose.rs::resolve` `crates/orbivisor-api/src/diagnose.rs::resolve_alert` | `crates/orbivisor-api/tests/diagnose.rs::a_failed_start_is_diagnosed_as_wont_start` | 시험 |
+| 대상 하나의 증상·점검·시간표를 한 답에 담는다 | `crates/orbivisor-api/src/diagnose.rs::get_diagnose` `crates/orbivisor-api/src/diagnose.rs::resolve` `crates/orbivisor-api/src/diagnose.rs::resolve_alert` `crates/orbivisor-types/src/diagnose.rs::Diagnosis` `crates/orbivisor-api/src/diagnose.rs::firing` | `crates/orbivisor-api/tests/diagnose.rs::a_failed_start_is_diagnosed_as_wont_start` `crates/orbivisor-api/src/diagnose.rs::firing_alerts_put_the_diagnosed_one_first` | 시험 |
 | 꼴이 틀린 조건은 400으로 거절한다 | `crates/orbivisor-api/src/diagnose.rs::DiagnoseParams` `crates/orbivisor-api/src/diagnose.rs::get_diagnose` `crates/orbivisor-api/src/diagnose.rs::parse_alert_key` `crates/orbivisor-api/src/audit.rs::parse_time` | `crates/orbivisor-api/tests/diagnose.rs::bad_requests_are_refused` `crates/orbivisor-api/src/diagnose.rs::alert_keys_must_have_a_real_shape` | 시험 |
 | 볼 수 없는 대상은 없는 것과 같은 404다 | `crates/orbivisor-api/src/diagnose.rs::require_read` `crates/orbivisor-api/src/diagnose.rs::resolve_alert` `crates/orbivisor-api/src/authz/mod.rs::require` | `crates/orbivisor-api/tests/diagnose.rs::hidden_targets_and_objects_stay_hidden` `crates/orbivisor-api/tests/diagnose.rs::bad_requests_are_refused` | 시험 |
 | 점검할 VM과 노드를 대상에서 정해진 차례로 고른다 | `crates/orbivisor-api/src/diagnose.rs::resolve` `crates/orbivisor-api/src/diagnose.rs::resolve_alert` `crates/orbivisor-api/src/diagnose.rs::readable` `crates/orbivisor-api/src/diagnose.rs::gather` | — | 코드 |
@@ -716,7 +733,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
 | 작업과 경보의 증상은 종류로 정한다 | `crates/orbivisor-types/src/diagnose.rs::task_symptom` `crates/orbivisor-types/src/diagnose.rs::alert_symptom` `crates/orbivisor-types/src/diagnose.rs::select_symptom` | `crates/orbivisor-types/src/diagnose.rs::task_symptoms_follow_the_table` `crates/orbivisor-types/src/diagnose.rs::alert_symptoms_follow_the_table` | 시험 |
 | 노드와 VM의 증상은 앞의 조건이 먼저다 | `crates/orbivisor-types/src/diagnose.rs::select_symptom` `crates/orbivisor-api/src/diagnose.rs::symptom_facts` `crates/orbivisor-api/src/diagnose.rs::start_error` | `crates/orbivisor-types/src/diagnose.rs::node_and_vm_symptoms` `crates/orbivisor-api/src/diagnose.rs::symptom_facts_from_a_failed_start` | 시험 |
 | 증상마다 정해진 점검을 정해진 차례로 답한다 | `crates/orbivisor-types/src/diagnose.rs::checks_for` | `crates/orbivisor-types/src/diagnose.rs::every_symptom_has_checks_without_repeats` | 시험 |
-| 점검은 네 상태 가운데 하나와 까닭 코드로 답한다 | `crates/orbivisor-api/src/diagnose.rs::check` `crates/orbivisor-types/src/diagnose.rs::DiagnoseCheckState` | `crates/orbivisor-api/src/diagnose.rs::node_state_quorum_and_unknowns` `crates/orbivisor-api/src/diagnose.rs::qemu_log_check_reads_error_lines` `crates/orbivisor-api/tests/diagnose.rs::hidden_targets_and_objects_stay_hidden` | 시험 |
+| 점검은 네 상태 가운데 하나와 까닭 코드로 답한다 | `crates/orbivisor-api/src/diagnose.rs::check` `crates/orbivisor-types/src/diagnose.rs::DiagnoseCheckState` `crates/orbivisor-types/src/diagnose.rs::DiagnoseCheck` `crates/orbivisor-api/src/diagnose.rs::earliest` `crates/orbivisor-api/src/diagnose.rs::offline_since` | `crates/orbivisor-api/src/diagnose.rs::node_state_quorum_and_unknowns` `crates/orbivisor-api/src/diagnose.rs::qemu_log_check_reads_error_lines` `crates/orbivisor-api/tests/diagnose.rs::hidden_targets_and_objects_stay_hidden` `crates/orbivisor-api/src/diagnose.rs::firing_alerts_put_the_diagnosed_one_first` | 시험 |
 | 작업 실패 점검은 코드와 오류 첫 줄을 답한다 | `crates/orbivisor-api/src/diagnose.rs::check` `crates/orbivisor-api/src/diagnose.rs::first_line` `crates/orbivisor-types/src/log_mask.rs::mask_secrets` | `crates/orbivisor-api/src/diagnose.rs::task_failure_reports_the_code_and_first_line` `crates/orbivisor-api/src/diagnose.rs::a_start_failure_without_a_task_comes_from_the_vm_status` | 시험 |
 | 메모리 점검은 VM의 메모리를 노드의 남은 메모리와 견준다 | `crates/orbivisor-api/src/diagnose.rs::capacity` `crates/orbivisor-api/src/diagnose.rs::free_mib` `crates/orbivisor-api/src/scheduler.rs::memory_less_reserve_mib` | `crates/orbivisor-api/src/diagnose.rs::memory_short_pool_and_network_problems` `crates/orbivisor-api/src/diagnose.rs::healthy_vm_checks_are_ok` | 시험 |
 | 풀과 네트워크 점검은 쓰는 것이 노드에 준비됐는지 답한다 | `crates/orbivisor-api/src/diagnose.rs::check` `crates/orbivisor-api/src/diagnose.rs::gather` | `crates/orbivisor-api/src/diagnose.rs::memory_short_pool_and_network_problems` | 시험 |
@@ -734,7 +751,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
 | 읽지 못한 기록은 `notes`로 알린다 | `crates/orbivisor-api/src/diagnose.rs::log_entries` `crates/orbivisor-api/src/diagnose.rs::audit_entries` `crates/orbivisor-api/src/diagnose.rs::config_entries` | — | 코드 |
 | 원인 찾기도 로그 읽기의 한도에 든다 | `crates/orbivisor-api/src/diagnose.rs::get_diagnose` `crates/orbivisor-api/src/diagnose.rs::log_entries` `crates/orbivisor-api/src/log_reads.rs::check` | — | 코드 |
 | 진단 머리의 대상 이름은 그 대상의 화면을 연다 | `web/src/diagnose/DiagnosePage.tsx::DiagnosePage` `web/src/tasks/taskLink.ts::useTaskHref` | `web/src/diagnose/DiagnosePage.test.tsx` | 시험 |
-| 원인 찾기 화면은 첫 문제를 펼쳐 보인다 | `web/src/diagnose/DiagnosePage.tsx::DiagnosePage` `web/src/diagnose/DiagnosePage.tsx::CheckRow` `web/src/diagnose/DiagnosePage.tsx::Timeline` | `web/src/diagnose/DiagnosePage.test.tsx` | 시험 |
+| 원인 찾기는 경보와 문제의 원인 및 조치를 먼저 보인다 | `web/src/diagnose/DiagnosePage.tsx::DiagnosePage` `web/src/diagnose/DiagnosePage.tsx::CheckRow` `web/src/diagnose/DiagnosePage.tsx::Timeline` `web/src/diagnose/Conclusion.tsx::Conclusion` `web/src/diagnose/Conclusion.tsx::CheckFinding` `web/src/diagnose/Conclusion.tsx::UnknownFilesOf` `web/src/diagnose/Conclusion.tsx::actionHref` `web/src/diagnose/fill.ts::useFill` | `web/src/diagnose/DiagnosePage.test.tsx` | 시험 |
 | 화면은 주소에 대상이 있을 때만 한 번 묻는다 | `web/src/diagnose/DiagnosePage.tsx::DiagnosePage` | `web/src/diagnose/DiagnosePage.test.tsx` | 시험 |
 | 경보·작업·노드·VM 화면에서 원인 찾기를 연다 | `web/src/diagnose/link.ts::diagnoseHref` `web/src/diagnose/link.ts::alertKey` `web/src/alerts/AlertList.tsx` `web/src/tasks/TaskDrawer.tsx` `web/src/nodes/NodeHeader.tsx` `web/src/vms/detail/VmHeader.tsx` | `web/src/alerts/AlertsPage.test.tsx` `web/src/tasks/TaskDrawer.test.tsx` `web/src/nodes/NodeDetailPage.test.tsx` `web/src/vms/VmDetailPage.test.tsx` `web/src/diagnose/DiagnosePage.test.tsx` | 시험 |
 | 요약 단추는 도우미가 로그 도구를 쓸 수 있을 때만 보인다 | `web/src/diagnose/AiSummary.tsx::AiSummary` `web/src/diagnose/AiSummary.tsx::staysInCluster` `web/src/diagnose/AiSummary.tsx::isLoopbackHost` `web/src/assistant/AssistantDrawer.tsx::AssistantDrawer` | `web/src/diagnose/DiagnosePage.test.tsx` `web/src/assistant/AssistantDrawer.test.tsx` | 시험 |
@@ -751,8 +768,8 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
   - `docs/guide/logs.md#원인-찾기`는 노드 로그를 볼 수 없다는 안내를 시간표 위에 둔다고 한다. 웹은 시간표 아래에 `node_logs_admin_only` 안내를 둔다(`web/src/diagnose/DiagnosePage.tsx::DiagnosePage`).
   - `docs/guide/logs.md#원인-찾기` — 점검마다 "보기" 링크가 있다 — `quorum`, `networks`, `ha_status`, `cpu_compat`, `migration_blockers`와 `disk_pools`의 대부분에는 링크가
     없다(`crates/orbivisor-api/src/diagnose.rs::check`).
-  - `docs/guide/logs.md#원인-찾기` — 전부 정상이면 "문제를 찾지 못했습니다"를 보인다 — `problem`이 없으면 보이므로 모두 `unknown`이나 `skipped`여도 보인다
-    (`web/src/diagnose/DiagnosePage.tsx::DiagnosePage`).
+  - `docs/guide/logs.md#원인-찾기` — 전부 정상이면 "문제를 찾지 못했습니다"를 보인다 — 문제·발화 경보·해제 안내가 없으면 모두 `unknown`이나 `skipped`여도 보인다
+    (`web/src/diagnose/Conclusion.tsx::Conclusion`).
   - `docs/guide/logs.md#원인-찾기` — 권한이 없는 점검은 "건너뜀"이다 — `qemu_log`와 `capacity_forecast`만 그렇다. `license`는 `unknown`이고(같은 절의 뒤쪽은 맞게 적었다)
     경보 점검은 아래 남은 의문을 본다(`crates/orbivisor-api/src/diagnose.rs::check`).
   - `docs/guide/logs.md#원인-찾기`의 용량 예측 — 이미 가득, 규칙의 날 안에 가득, 추세를 믿기 어려움, 그 뒤에 가득의 차례로 급한 것을 보인다 — 뒤의 둘에는 차례가 없다. 남은 자원 가운데 가득 찰
@@ -793,7 +810,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
   - 감사 줄과 노드 로그 줄은 각 권한에 따라 싣는다: "감사 줄".
   - 관련 노드 선택은 작업 상대 노드와 이중화 보조를 각각 시험한다. 후보가 세 대를 넘거나 없는 id가 섞인 때는 코드로 확인했다.
   - 노드 오류와 대상 VM의 경고를 중복 없이 모은다. 시험은 경고의 UUID와 중복 제거를 본다. 노드가 다르고 커서가 같은 경우는 코드로 확인했다.
-  - 원인 찾기 화면은 첫 문제를 펼쳐 보인다: `unknown`만 있을 때의 글, `notes`의 위치와 권한 안내 외의 글, 머리의 사건 시각(시험은 대상과 증상만 본다).
+  - 원인 찾기는 경보와 문제의 원인 및 조치를 먼저 보인다: 점검 전부 접기, 패치 링크, 실패 사전 적용과 같은 시각 표시 생략, 기록 없음 및 필터별 일부 분기는 코드로 확인했다. API의 점검 종류별 시각과 빈 필드 생략도 일부만 시험한다.
   - 화면은 주소에 대상이 있을 때만 한 번 묻는다: "다시 읽기", "읽지 못했다".
   - 경보·작업·노드·VM 화면에서 원인 찾기를 연다: 짧은 경보 목록과 실패하지 않은 Task에 링크가 없는 것, 노드와 VM의 메뉴가 여는 주소(시험은 항목이 있는 것만 본다).
 - **다루지 않는 것**:
@@ -805,7 +822,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
   - 도우미의 도구 `diagnose`·`read_logs`와 도구 묶음 — `ai-tools`, 대화 자체의 규칙 — `ai-chat`, 도우미의 공급자와 공개 — `ai-settings`
   - 노드가 오프라인인지의 판정 — `node-liveness`, 종료 표시 — `host-shutdown`, 유지보수 — `node-maintenance`, 리스 끊김 기록 — `ha-flap`, 펜싱 기록 — `node-fencing`, 대기와 깨우기 — `node-standby`
   - 옮기기를 실제로 막는 규칙 — `live-migration`·`confidential-vm`, 권한 계산 — `effective-permissions`
-- **남은 의문**(모두 코드로만 확인, 재현하지 않음):
+- **남은 의문**(대기 중인 경보의 모의 화면을 제외하고 코드로 확인):
   - 결함 의심: 볼 수 없는 노드와 풀의 값이 점검에 남는다. 지금 동작 — 가리기는 대상 노드 하나의 읽기 권한만 보고 정해진 `params` 다섯 칸과 노드 링크만 뺀다. 그래서 대상 노드를 볼 수 없는 사용자에게
     `pool_state`의 `params.names`(그 노드의 풀 이름, 노드를 모르면 모든 노드의 `노드/풀` 이름), `disk_pools`의 풀 이름과 풀 오류 글, `networks`의 브리지, `quorum`의 투표 노드 수가 나간다. 거꾸로 옮기기의
     원본 노드만 볼 수 있으면 `target_capacity`에 볼 수 없는 대상 노드의 이름·메모리 여유·링크가 남는다. 의심하는 까닭 — 계획 138-3은 노드를 볼 수 없으면 노드 이름·여유·포트를 뺀다고 하고, `GET /nodes`와
@@ -837,8 +854,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
     `crates/orbivisor-api/src/diagnose.rs::capacity`.
   - 결함 의심(낮음): 결과에 쓰지 않는 QEMU 로그도 읽는다. 지금 동작 — `vm.console`이 있으면 `qemu_log`가 없는 증상에서도 로그를 읽고 `vm.logs.read` 줄을 남긴다. 의심하는 까닭 — 읽은 글이 답에
     들지 않는데 읽었다는 기록이 남고 다른 노드에 묻는다. 앵커 — `crates/orbivisor-api/src/diagnose.rs::get_diagnose`.
-  - 결함 의심(낮음): "새로 읽기" 뒤에 바뀐 첫 문제가 펼쳐지지 않는다. 지금 동작 — 점검 줄은 처음 그릴 때의 값으로만 펼치므로, 같은 점검이 남은 채 첫 문제가 바뀌면 앞의 펼침이 그대로다. 의심하는 까닭 —
-    설계 §3은 첫 문제를 펼쳐 둔다고 한다. 앵커 — `web/src/diagnose/DiagnosePage.tsx::CheckRow`.
+  - 결함 의심(모의 화면 재현) — `resolve_alert`는 대기 중인 경보에도 `condition`을 준다. `crates/orbivisor-api/src/diagnose.rs::firing`은 발화한 경보만 반환하지만 `web/src/diagnose/Conclusion.tsx::Conclusion`은 대상이 여기 없으면 해제로 판단한다. 경보 하나가 `alert_pending`인 모의 응답에서 관련 기록에는 대기, 원인에는 이미 해제되었다는 글이 함께 보였다. 실제 클러스터는 확인하지 않았다.
   - 의문: 메모리 점검의 셈이 오버커밋 한도를 보지 않는다. 계획 138-3이 정한 셈에서 호스트 예약만 더 뺀 것이지만, 노드의 메모리 비율이 100 %를 넘으면 켤 수 있는 VM도 `memory_short`이고 100 % 아래면 한도에 막힌 VM도 `memory_ok`일 수
     있다. 앵커 — `crates/orbivisor-api/src/diagnose.rs::free_mib`, `crates/orbivisor-api/src/scheduler.rs::memory_less_reserve_mib`.
   - 의문: 상한이 새 기록을 버린다. Task는 id 차례(오래된 것 먼저)로 100개를 고르므로 창 안에 노드의 Task가 100개를 넘으면 새 것이 빠지고, `recent_failures`와 `task_failure`도 그 안에서만 본다. 감사는 클러스터

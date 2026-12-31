@@ -1,6 +1,6 @@
 # cluster-settings
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 cluster · 계보 계획 32, 182, 192 · 안내서 `docs/guide/getting-started.md#업데이트`
+> 기준 main `1100a375` (2026-12-31) · 도메인 cluster · 계보 계획 32, 182, 192, 200 · 안내서 `docs/guide/getting-started.md#업데이트`
 
 ## Purpose
 
@@ -222,6 +222,12 @@ API는 이 빌드보다 낮은 판의 노드가 있으면 `enterprise` 채널, `
 
 API는 아래의 해제 예외를 빼고, 절에 딸린 기능을 알리지 않은 노드가 하나라도 있으면 판이 섞였는지와 상관없이 그 절을 담은 `PATCH /settings`를 409로 거절해야 한다(SHALL).
 
+#### Scenario: 메뉴 숨김 목록을 교체한다
+
+- **WHEN** 관리자가 `PATCH /settings`로 `hidden_menus`를 보낸다
+- **THEN** 모든 노드가 `role-menus`를 알리면 네 역할의 숨김 목록 전체를 교체한다. 빠진 역할은 비우고 `{}`로 모두 해제한다
+- **AND** 역할마다 정렬과 중복 제거 뒤 64개까지 받는다. 영숫자와 하이픈으로 된 1~40자의 미등록 id도 허용하되 `dashboard`는 모두에게, `users`는 관리자에게 숨길 수 없다
+
 #### Scenario: 기능 이름과 절
 
 - **WHEN** 아래 기능을 알리지 않은 노드가 있을 때 그 절을 담아 보낸다
@@ -229,7 +235,7 @@ API는 아래의 해제 예외를 빼고, 절에 딸린 기능을 알리지 않�
   `placement`(`placement`), `metrics-history`(`prometheus`), `two-factor`(`two_factor`), `cpu-models`(`cpu`), `acme`(`acme`), `config-history`(`history`),
   `dr-plans`(`dr_max_parallel`), `metering`(`metering`), `overcommit`(`overcommit`), `power-metrics`(`energy.carbon`), `dpm`(`energy.dpm`),
   `gpu-default-policy`(`gpu_policy`), `image-library`(`images`), `cluster-upgrade`(`migration`), `api-token-policy`(`api_tokens`),
-  `login-policy`(`passwords`, `sessions`, `login_notice`), `audit-hardening`(`audit`, 차단 해제 예외는 아래와 같다)
+  `role-menus`(`hidden_menus`), `login-policy`(`passwords`, `sessions`, `login_notice`), `audit-hardening`(`audit`, 차단 해제 예외는 아래와 같다)
 
 #### Scenario: 같은 판이지만 기능이 없다
 
@@ -313,8 +319,13 @@ API는 바꾼 결과가 기본값과 같은 절을 저장된 설정과 응답에
 ### Requirement: 설정 바꾸기는 감사 로그에 남는다
 
 노드는 로그인한 주체의 `PATCH /settings`를 감사 쓰기 실패로 차단한 요청을 제외하고 성공과 거절 모두 동작 `PATCH /settings`로 감사 로그에 적고, 받아들인 바꾸기가 `energy`, `overcommit`, `cpu`, `metering`,
-`prometheus`, `two_factor`, `lockdown`, `migration`, `host_trust`, `api_tokens`, `passwords`, `sessions`, `login_notice`, `images`, `audit` 가운데 꼭 한 절의 값을 바꿨으면
+`prometheus`, `two_factor`, `lockdown`, `migration`, `host_trust`, `api_tokens`, `passwords`, `sessions`, `login_notice`, `images`, `hidden_menus`, `audit` 가운데 꼭 한 절의 값을 바꿨으면
 그 절의 이름과 새 값의 요약을 설명에 적어야 한다(SHALL).
+
+#### Scenario: 한 역할의 메뉴 두 개를 숨긴다
+
+- **WHEN** 조회자의 숨김 목록에 `network`와 `storage`만 남도록 설정을 변경한다
+- **THEN** 감사 설명은 `settings hidden-menus admin= operator= viewer=network,storage auditor=`이다. 빈 역할도 적고 숨긴 id는 쉼표로 잇는다
 
 #### Scenario: 잠금 모드를 세 번 바꾼다
 
@@ -433,7 +444,7 @@ CLI `settings set`은 `two_factor.*` 키를 받으면 지금 설정을 먼저 �
 | 같은 값이면 쓰지 않는다 | `crates/orbivisor-api/src/settings.rs::write` | `crates/orbivisor-api/tests/settings.rs::settings_default_until_the_first_patch_creates_them` | 시험 |
 | 판을 알리지 않은 노드가 있으면 아무 절도 바꾸지 않는다 | `crates/orbivisor-api/src/cluster.rs::require_upgraded` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/settings.rs::settings_wait_until_every_node_is_upgraded` | 시험 |
 | 처음부터 있던 확장 절은 모든 노드가 이 빌드 이상일 때만 쓴다 | `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/settings.rs::patch_settings` | `crates/orbivisor-api/tests/telemetry.rs::telemetry_waits_until_every_node_runs_this_build` `crates/orbivisor-api/tests/subscription.rs::the_enterprise_channel_waits_until_every_node_runs_this_build` | 시험 |
-| 기능에 딸린 절은 모든 노드가 그 기능을 알릴 때만 쓴다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/settings.rs::check_lockdown` `crates/orbivisor-api/src/settings.rs::check_host_trust` `crates/orbivisor-api/src/settings.rs::check_tpm_policy` `crates/orbivisor-api/src/host_trust.rs::require_everywhere` | `crates/orbivisor-api/tests/settings.rs::shutdown_policy_is_written_unless_default_and_waits_for_the_feature` `crates/orbivisor-api/tests/settings.rs::ha_reserve_and_start_concurrency_are_checked_and_wait_for_the_feature` `crates/orbivisor-api/tests/settings.rs::lockdown_is_checked_confirmed_and_audited` `crates/orbivisor-api/tests/overcommit.rs::overcommit_waits_for_every_node_to_know_it` `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` `crates/orbivisor-api/tests/cpu_models.rs::cpu_models_and_flags_are_gated` `crates/orbivisor-api/tests/energy.rs::carbon_settings_are_checked_gated_and_cleared` `crates/orbivisor-api/tests/image_library.rs::image_settings_wait_for_every_node_to_know_image_library` `crates/orbivisor-api/tests/cluster_upgrades.rs::mixed_versions_refuse_upgrades_and_migration_settings` `crates/orbivisor-api/tests/prometheus.rs::turning_it_on_needs_every_node_to_know_metrics_history` `crates/orbivisor-api/tests/two_factor.rs::two_factor_fails_closed_while_a_node_lacks_the_feature` | 시험 |
+| 기능에 딸린 절은 모든 노드가 그 기능을 알릴 때만 쓴다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/settings.rs::check_lockdown` `crates/orbivisor-api/src/settings.rs::check_host_trust` `crates/orbivisor-api/src/settings.rs::check_tpm_policy` `crates/orbivisor-api/src/host_trust.rs::require_everywhere` `crates/orbivisor-types/src/settings.rs::HiddenMenus::checked` | `crates/orbivisor-api/tests/settings.rs::shutdown_policy_is_written_unless_default_and_waits_for_the_feature` `crates/orbivisor-api/tests/settings.rs::ha_reserve_and_start_concurrency_are_checked_and_wait_for_the_feature` `crates/orbivisor-api/tests/settings.rs::lockdown_is_checked_confirmed_and_audited` `crates/orbivisor-api/tests/overcommit.rs::overcommit_waits_for_every_node_to_know_it` `crates/orbivisor-api/tests/host_trust.rs::settings_are_checked` `crates/orbivisor-api/tests/cpu_models.rs::cpu_models_and_flags_are_gated` `crates/orbivisor-api/tests/energy.rs::carbon_settings_are_checked_gated_and_cleared` `crates/orbivisor-api/tests/image_library.rs::image_settings_wait_for_every_node_to_know_image_library` `crates/orbivisor-api/tests/cluster_upgrades.rs::mixed_versions_refuse_upgrades_and_migration_settings` `crates/orbivisor-api/tests/prometheus.rs::turning_it_on_needs_every_node_to_know_metrics_history` `crates/orbivisor-api/tests/two_factor.rs::two_factor_fails_closed_while_a_node_lacks_the_feature` `crates/orbivisor-api/tests/settings.rs::hidden_menus_are_checked_admin_only_and_wait_for_the_feature` | 시험 |
 | 기본값으로 돌아간 절은 저장하지 않는다 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/settings.rs::SettingsSpec` `crates/orbivisor-api/src/settings.rs::check_storage_balance` | `crates/orbivisor-api/tests/settings.rs::placement_settings_merge_and_wait_for_the_feature` `crates/orbivisor-api/tests/settings.rs::voters_are_three_or_five` `crates/orbivisor-api/tests/overcommit.rs::memory_overcommit_needs_an_acknowledgement_that_is_recorded` `crates/orbivisor-types/src/settings.rs::empty_spec_means_the_stable_channel` `crates/orbivisor-api/tests/storage_balance.rs::settings_are_checked_and_merged` | 시험 |
 | 없거나 범위 밖인 저장 값은 기본값으로 읽는다 | `crates/orbivisor-types/src/settings.rs::SettingsSpec` `crates/orbivisor-types/src/admission.rs::limits` `crates/orbivisor-types/src/metering.rs::effective` | `crates/orbivisor-types/src/settings.rs::empty_spec_means_the_stable_channel` `crates/orbivisor-types/src/settings.rs::placement_is_written_only_when_set` `crates/orbivisor-types/src/settings.rs::history_and_acme_are_written_only_when_set` `crates/orbivisor-types/src/settings.rs::voters_are_written_only_when_set` `crates/orbivisor-types/src/settings.rs::shutdown_policy_is_written_only_when_set` `crates/orbivisor-types/src/settings.rs::ha_reserve_and_start_concurrency_are_written_only_when_set` | 시험 |
 | 설정 바꾸기는 감사 로그에 남는다 | `crates/orbivisor-api/src/audit.rs::layer` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/authz_routes.rs::refuse_unaudited` | `crates/orbivisor-api/tests/settings.rs::lockdown_is_checked_confirmed_and_audited` `crates/orbivisor-api/tests/prometheus.rs::the_endpoint_is_off_until_turned_on_and_needs_a_token` `crates/orbivisor-api/tests/cpu_models.rs::cpu_settings_are_checked_and_count_the_affected_vms` | 시험 |
@@ -444,6 +455,8 @@ CLI `settings set`은 `two_factor.*` 키를 받으면 지금 설정을 먼저 �
 | 회수 설정의 저장과 생략 | `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/overcommit_api.rs::install_new_cluster_overcommit` | — | 코드 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 기능 공지와 숨김 목록 전체 교체, 감사 설명의 역할별 id를 확인했다. 여러 절을 함께 바꿀 때의 감사 설명은 기존 Q-566과 연결된다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-05-install-update-subscription-design.md`와 계획 32가 설정 리소스, `GET /settings`, `PATCH /settings`, CLI `settings get`·`settings set`을 만들었다. 그 뒤의 계획은 절을 하나씩 더했고 절마다 기능 이름으로 막았다.

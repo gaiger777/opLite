@@ -1,6 +1,6 @@
 # folder-members
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 access · 계보 계획 62, 66, 67, 83, 101, 102 · 안내서 `docs/guide/folders.md#폴더`
+> 기준 main `1100a375` (2026-12-31) · 도메인 access · 계보 계획 62, 66, 67, 83, 101, 102, 194 · 안내서 `docs/guide/folders.md#폴더`
 
 ## Purpose
 
@@ -17,8 +17,8 @@ API는 옮길 자원의 종류를 대상 폴더가 받지 않으면 그 자원�
 #### Scenario: 폴더 종류마다 받는 자원
 
 - **WHEN** 자원을 폴더로 옮긴다
-- **THEN** `vm` 폴더는 `vm`(템플릿 포함)을, `storage` 폴더는 `storage-pool`을, `host` 폴더는 `node`와 `node-group`을 받는다
-- **AND** `network` 폴더는 `network`, `router`, `floating-ip`, `load-balancer`, `network-migration`, `security-group`을 받고, 공간(`workspace`)은 이 열 가지를 모두 받는다
+- **THEN** `vm` 폴더는 `vm`(템플릿 포함)을, `storage` 폴더는 `storage-pool`과 `shared-folder`를, `host` 폴더는 `node`와 `node-group`을 받는다
+- **AND** `network` 폴더는 `network`, `router`, `floating-ip`, `load-balancer`, `network-migration`, `tls-certificate`, `security-group`을 받고, 공간(`workspace`)은 이 열두 가지를 모두 받는다
 
 #### Scenario: 받지 않는 폴더
 
@@ -228,7 +228,7 @@ API는 노드 그룹을 옮길 때 새 폴더를 넣은 스펙을 노드 그룹 
 
 ### Requirement: 미리 보기는 확인만 하고 쓰지 않는다
 
-API는 `dry_run=true`이면 항목마다 따로 종류·권한·기능과 VM의 전용 자원 권한·할당량, 노드 그룹의 스펙을 확인해 옮기기와 같은 꼴로 답하고 아무것도 쓰지 않아야 한다(SHALL).
+API는 `dry_run=true`이면 항목마다 따로 종류·권한·기능과 VM의 전용 자원 권한·할당량, 공유 폴더의 크기 제한 유무, 노드 그룹의 스펙을 확인해 옮기기와 같은 꼴로 답하고 아무것도 쓰지 않아야 한다(SHALL).
 
 #### Scenario: 쓰지 않는다
 
@@ -236,6 +236,12 @@ API는 `dry_run=true`이면 항목마다 따로 종류·권한·기능과 VM의 
 - **WHEN** `x`와 `a1`을 `/team-a`로 옮기는 미리 보기를 부른다
 - **THEN** 200이고 클러스터 리비전과 `x`의 폴더가 그대로다
 - **AND** `x`의 `error.code`는 `quota_exceeded`, `a1`의 `ok`는 참이다. `x`를 실제로 옮겨도 같은 `quota_exceeded`다
+
+#### Scenario: 디스크 상한이 있는 공간으로 옮긴다
+
+- **GIVEN** NFS 풀의 공유 폴더 `docs`에 크기 제한이 없다
+- **WHEN** `items`에 `{"kind":"shared-folder","key":"docs"}`를 넣어 디스크 상한 1 GiB인 공간으로 옮긴다
+- **THEN** 미리 보기와 실제 요청 모두 그 항목의 `ok`가 거짓이고 `error.code`는 `share_limit_required`다
 
 #### Scenario: 미리 보기에만 있는 칸
 
@@ -442,6 +448,11 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
 
 웹 화면의 확인 창은 고른 자원을 모두 받고 사용자에게 `inventory.move`가 있는 자리만 대상으로 내놓고, 이미 그 자리에 있는 자원과 미리 보기가 거절한 자원을 뺀 나머지만 옮긴 뒤 성공과 실패의 수를 알려야 한다(SHALL).
 
+#### Scenario: 옮기기에서 공용을 고른다
+
+- **WHEN** 웹에서 맨 위로 옮길 대상이나 공용에 있는 자원의 현재 폴더를 확인한다
+- **THEN** 공용이라는 표시 이름을 쓴다. 폴더가 있는 자원은 그 경로를 보이고 맨 위로 옮길 때는 `root`를 쓴다. 공용 내용 조회에 쓰는 `root-shared`와 구분한다
+
 #### Scenario: 일부만 옮길 수 있다
 
 - **GIVEN** 고른 VM 셋 가운데 하나는 이미 대상 폴더에 있고 하나는 미리 보기에서 `forbidden`이다
@@ -507,7 +518,7 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
 | 그사이 바뀐 자원은 다시 읽어 옮긴다 | `crates/orbivisor-api/src/folders.rs::move_one` | — | 코드 |
 | 모든 노드가 아는 종류만 옮긴다 | `crates/orbivisor-api/src/folders.rs::move_members` `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-api/src/cluster.rs::require_feature` | — | 코드 |
 | 노드 그룹은 새 자리에서 맞는 스펙일 때만 옮긴다 | `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-api/src/node_groups.rs::check` `crates/orbivisor-types/src/gpu/group.rs::validate` | — | 코드 |
-| 미리 보기는 확인만 하고 쓰지 않는다 | `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-api/src/folders.rs::move_members` | `crates/orbivisor-api/tests/previews.rs::move_dry_run_previews_quota_and_lost_access` | 시험 |
+| 미리 보기는 확인만 하고 쓰지 않는다 | `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-api/src/folders.rs::move_members` `crates/orbivisor-api/src/shares.rs::check_limit` | `crates/orbivisor-api/tests/previews.rs::move_dry_run_previews_quota_and_lost_access` `crates/orbivisor-api/tests/shares.rs::a_folder_with_a_disk_quota_needs_limited_shares` | 시험 |
 | 미리 보기는 대상 폴더의 할당량 전·후를 보인다 | `crates/orbivisor-api/src/quota.rs::preview_moves` | `crates/orbivisor-api/tests/previews.rs::move_dry_run_previews_quota_and_lost_access` | 시험 |
 | 미리 보기는 권한이 빠지는 주체를 유효 권한으로 가린다 | `crates/orbivisor-api/src/folders.rs::access_losses` `crates/orbivisor-api/src/folders.rs::move_members` | `crates/orbivisor-api/tests/previews.rs::move_preview_compares_effective_privileges` `crates/orbivisor-api/tests/previews.rs::move_dry_run_previews_quota_and_lost_access` | 시험 |
 | 미리 보기는 볼 수 없는 grant의 내용을 숨긴다 | `crates/orbivisor-api/src/folders.rs::access_losses` `crates/orbivisor-api/src/permissions.rs::grant_visible` | `crates/orbivisor-api/tests/previews.rs::move_preview_hides_privileges_of_unseen_grants` `crates/orbivisor-api/tests/previews.rs::move_dry_run_previews_quota_and_lost_access` | 시험 |
@@ -518,11 +529,13 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
 | 웹은 끌어 놓아도 확인 창을 거친다 | `web/src/folders/MoveDialog.tsx::MoveDialog` `web/src/folders/MoveDialog.tsx::MovePreviewBox` `web/src/inventory/InventoryPage.tsx::InventoryPage` `web/src/inventory/ContentsPane.tsx::ContentsPane` `web/src/folders/MoveButton.tsx::MoveButton` `web/src/vms/VmListPage.tsx::VmListPage` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
 | 웹은 놓을 수 없는 자리를 까닭과 함께 거절한다 | `web/src/inventory/model.ts::dropRefusal` `web/src/inventory/model.ts::alreadyThere` `web/src/inventory/InventoryPage.tsx::TreePane` `web/src/inventory/InventoryTree.tsx::InventoryTree` | `web/src/inventory/model.test.ts` | 시험 |
 | 웹은 할당량을 넘는 옮기기를 막는다 | `web/src/folders/MoveDialog.tsx::quotaOver` `web/src/inventory/AddResourcesDialog.tsx::AddResourcesDialog` | `web/src/inventory/InventoryPage.test.tsx` | 시험 |
-| 웹의 확인 창은 옮길 수 있는 것만 보낸다 | `web/src/folders/MoveDialog.tsx::moveTargets` `web/src/folders/MoveDialog.tsx::MoveDialog` `web/src/folders/MoveDialog.tsx::announceMove` | — | 코드 |
+| 웹의 확인 창은 옮길 수 있는 것만 보낸다 | `web/src/folders/MoveDialog.tsx::moveTargets` `web/src/folders/MoveDialog.tsx::MoveDialog` `web/src/folders/MoveDialog.tsx::announceMove` `web/src/folders/MoveDialog.tsx::nodeLabel` `web/src/inventory/AddResourcesDialog.tsx` | — | 코드 |
 | 웹의 자원 추가는 서버가 옮길 수 있다고 한 자원만 고르게 한다 | `web/src/inventory/AddResourcesDialog.tsx::AddResourcesDialog` | `web/src/inventory/AddResources.test.tsx` | 시험 (실기 미확인) |
 | 웹은 새 자원을 둘 폴더를 만들 권한이 있는 자리로 정한다 | `web/src/folders/FolderSelect.tsx::useNewFolder` `web/src/folders/FolderSelect.tsx::FolderSelect` `web/src/networks/create/common.tsx::folderPanel` `web/src/routing/create/FipQuick.tsx::FipQuick` | — | 코드 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 자원을 공용으로 옮기는 값과 공용 내용을 조회하는 값을 구분했다. 표시 변경이며 옮기기 요청의 계약은 같다.
 
 - **계보**:
   - 계획 62(설계 `docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md` §5·§13)가 종류별 트리와 `POST /folders/{id}/members`, 항목마다의
@@ -553,6 +566,7 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
     `crates/orbivisor-api/src/folders.rs::move_one`
   - `docs/guide/web-ui.md` "한계" — 끌어 놓기는 확인 없이 바로 옮긴다 — 확인 창을 거친다(`docs/guide/folders.md`는 맞다). `web/src/inventory/InventoryPage.tsx::InventoryPage`
 - **시험이 없는 시나리오**:
+  - 크기 제한이 없는 공유 폴더의 실제 이동 거절은 시험에서, 미리 보기의 같은 거절은 코드에서 확인했다.
   - 자원은 자기 종류를 받는 폴더나 공간에만 옮긴다: "폴더에 들지 않는 종류". "폴더 종류마다 받는 자원"은 종류의 표만 단위 시험이 보고, 거절 메시지는 단언하지 않는다.
   - 없거나 받지 않는 폴더를 가리키는 쓰기는 저장되지 않는다: "옮기는 사이에 대상이 지워진다"(상태 머신의 거절만 시험한다).
   - 옮기기에는 대상 폴더와 자원 양쪽의 권한이 든다: "자원 쪽에 권한이 없다", "대상 폴더 자체에만 받은 권한", "폴더에 들지 않은 자원", "객체 하나에
@@ -568,6 +582,7 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
   - 웹은 놓을 수 없는 자리를 까닭과 함께 거절한다: "옮기기 권한이 없는 자리"와, 거절된 자리에 놓았을 때 확인 창이 뜨지 않는 것.
   - 웹의 자원 추가는 서버가 옮길 수 있다고 한 자원만 고르게 한다: "찾는 범위"의 50줄.
 - **다루지 않는 것**:
+  - 공유 폴더의 크기 제한 합산과 이동 미리보기 값의 차이 — `folder-quotas`. 공유 폴더 생성·편집 — `shared-folders`.
   - 폴더 만들기·이름 바꾸기·부모 옮기기·지우기와 기능 `folders` — `folders`. 폴더를 옮길 때도 `inventory.move`를 보지만 그 규칙(옛 부모와 새 부모 안 모두)은
     그쪽이다. 종류 폴더와 공간 사이 바꾸기, 합치면서 자원을 옮기는 리더의 일 — `folder-spaces`
   - 폴더의 개수·내용, 자원 찾기와 그 `movable_to` 판정, `/inventory` 화면의 틀 — `inventory-view`

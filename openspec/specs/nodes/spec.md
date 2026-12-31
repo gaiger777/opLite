@@ -1,6 +1,6 @@
 # nodes
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 cluster · 계보 계획 6, 9, 44, 50, 85 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 cluster · 계보 계획 6, 9, 44, 50, 85 · 안내서 `docs/guide/web-ui.md#상세-화면과-파괴-동작`
 
 ## Purpose
 
@@ -376,6 +376,12 @@ Terraform 공급자의 `data.orbivisor_nodes`는 `GET /nodes`로 읽은 노드�
 - **WHEN** 루트 `cluster.admin`이 없거나 노드가 GPU를 알리지 않는다
 - **THEN** 각각 로그 탭과 GPU 탭이 없다
 
+#### Scenario: 보안 탭과 개요
+
+- **WHEN** 위트니스가 아니고 `host-trust`를 알린 노드의 개요를 본다
+- **THEN** 보안 카드에 신뢰 상태를 표시한다. 감시 상태가 `off`가 아니거나 `exec_log` 판정이 있으면 실행 파일 감시 상태를 요약하고 `?tab=security`로 잇는다
+- **AND** 상세 목록은 보안 탭에 둔다. 위트니스 또는 기능을 알리지 않은 노드는 보안 탭이 없고 이 주소로 열면 개요를 보인다
+
 #### Scenario: 기록 탭
 
 - **GIVEN** `node-a`가 대상인 작업 하나와, 다른 노드에서 돈 다른 대상의 작업 하나가 있다
@@ -546,7 +552,7 @@ Terraform 공급자의 `data.orbivisor_nodes`는 `GET /nodes`로 읽은 노드�
 | 웹 노드 목록은 클러스터 역할과 과반을 보인다 | `web/src/nodes/NodesPage.tsx::RoleCell` `web/src/nodes/NodesPage.tsx::NodesPage` `web/src/nodes/ThisNode.tsx::ThisNode` | `web/src/nodes/JoinDialogs.test.tsx` | 시험 |
 | 웹은 지금 답한 노드의 사용량만 보인다 | `web/src/nodes/live.ts::nodeNow` | `web/src/nodes/JoinDialogs.test.tsx` | 시험 |
 | 웹 노드 상세의 머리는 상태와 사실을 보인다 | `web/src/nodes/NodeHeader.tsx::NodeHeader` | `web/src/nodes/NodeHeader.test.tsx` | 시험 |
-| 웹 노드 상세는 탭을 주소에 둔다 | `web/src/nodes/NodeDetailPage.tsx::NodeDetailPage` `web/src/nodes/NodeDetailPage.tsx::NodeTabs` `web/src/nodes/NodeDetailPage.tsx::NodeHistory` | `web/src/nodes/NodeDetailPage.test.tsx` `web/src/gpu/NodeGpuTab.test.tsx` | 시험 |
+| 웹 노드 상세는 탭을 주소에 둔다 | `web/src/nodes/NodeDetailPage.tsx::NodeDetailPage` `web/src/nodes/NodeDetailPage.tsx::NodeTabs` `web/src/nodes/NodeDetailPage.tsx::NodeHistory` `web/src/nodes/NodeSecurity.tsx::hasSecurityTab` `web/src/nodes/NodeSecurity.tsx::NodeSecurityCard` `web/src/nodes/NodeSecurity.tsx::NodeSecurityTab` | `web/src/nodes/NodeDetailPage.test.tsx` `web/src/gpu/NodeGpuTab.test.tsx` | 시험 |
 | 웹 노드 개요는 사용·할당·VM·작업을 한 화면에 보인다 | `web/src/nodes/NodeOverview.tsx::NodeOverview` | `web/src/nodes/NodeDetailPage.test.tsx` `web/src/nodes/NodeHeader.test.tsx` | 시험 |
 | 웹은 이 노드가 죽으면 HA VM이 어떻게 되는지 보인다 | `web/src/capacity/NodePanels.tsx::NodeFailurePanel` `crates/orbivisor-api/src/simulate_api.rs::Hidden` | `web/src/capacity/widgets.test.tsx` | 시험 |
 | 웹은 비우기 전에 옮길 곳과 남을 VM을 미리 보인다 | `web/src/capacity/NodePanels.tsx::DrainPreview` `crates/orbivisor-api/src/simulate_api.rs::Hidden` | `web/src/capacity/widgets.test.tsx` | 시험 |

@@ -1,6 +1,6 @@
 # recovery-checks
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 protection · 계보 계획 108 · 안내서 `docs/guide/backup.md#깨끗한-복구-지점-찾기와-복구-시험`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 protection · 계보 계획 108, 194 · 안내서 `docs/guide/backup.md#깨끗한-복구-지점-찾기와-복구-시험`
 
 ## Purpose
 
@@ -352,6 +352,11 @@ SDN 네트워크이면 그 MTU까지 본떠 만들고, 한 시험의 시도들�
 
 리더는 후보를 요청의 풀에 보통 복원(라이브 복원이 아님)으로 되살려, 이름은 `<VM 이름>-chk`로 짓고, NIC는 맵의 대상이나 거품에 붙이고, 만들 때부터 라벨
 `orbivisor.io/recovery-check=<시험 id>`를 달아야 한다(SHALL).
+
+#### Scenario: 시험 복구에서 공유 폴더 제외
+
+- **WHEN** 복구 점검용 시험 VM을 만든다
+- **THEN** `no_shares`를 켜서 원래 VM의 공유 폴더를 하나도 연결하지 않는다
 
 #### Scenario: 복원
 
@@ -837,6 +842,8 @@ CLI는 `backup recovery-points`에 `--check`가 있으면 권하는 지점부터
 | 웹은 자른 곳과 권하는 지점을 보이고 지점에서 바로 시작하게 한다 | `web/src/backups/recovery/RecoveryPointsDialog.tsx::RecoveryPointsDialog` `web/src/backups/recovery/points.ts::cutoffIndex` `web/src/backups/recovery/points.ts::beforeSecs` | `web/src/backups/recovery/recovery.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 시험 복구에서 공유 폴더 제외 조건을 반영했다. 해당 경계는 코드 대조다.
 
 - **계보**: 설계 `docs/superpowers/specs/2026-12-15-recovery-check-design.md`와 계획 108이 복구 지점 찾기, 복구 시험, 넘기기, 기능 `recovery-check`를 만들었다.
   거품은 계획 76의 DR 시험 장애 조치에서 `crates/orbivisor-api/src/bubble.rs`로 나눠 함께 쓴다. 넘기기의 허용 주소 권한은 계획 139에서 더해졌다.

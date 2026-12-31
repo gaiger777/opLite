@@ -1,6 +1,6 @@
 # vm-create-wizard
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 compute · 계보 계획 71, 77, 103, 104, 116, 129 · 안내서 `docs/guide/web-ui.md#vm-만들기-화면`
+> 기준 main `1100a375` (2026-12-31) · 도메인 compute · 계보 계획 71, 77, 103, 104, 116, 129 · 안내서 `docs/guide/web-ui.md#vm-만들기-화면`
 
 ## Purpose
 
@@ -102,6 +102,12 @@
 
 웹 화면은 만들기가 받지 않을 부품을 고르기 창에서 숨기지 않고 까닭과 함께 막고, 용량이 모자라 보이는 것은 경고만 하고 고르게 두어야
 한다(SHALL).
+
+#### Scenario: 공용에 만들 권한이 있다
+
+- **WHEN** 폴더를 지정하지 않고 VM을 만들 수 있다
+- **THEN** 빈 문자열을 값으로 갖는 폴더 부품을 추가하고 선택 목록과 요약에서는 공용으로 보인다
+- **AND** 고른 폴더를 목록에서 찾지 못하면 비어 있을 때만 공용으로 표시하고 다른 값은 그대로 보인다
 
 #### Scenario: NAT NIC의 보안 그룹
 
@@ -417,7 +423,7 @@
 |---|---|---|---|
 | 만들기 화면은 용도가 없으면 리눅스 서버로 연다 | `web/src/vmBuilder/BuilderPage.tsx::Builder` `web/src/vmBuilder/model/purposes.ts::purposeBlocked` `web/src/vmBuilder/draft.ts::defaultFolder` `web/src/vmBuilder/model/purposes.ts::withImage` `web/src/vmBuilder/model/purposes.ts::withImageCopy` `web/src/layout/nav.ts::LEGACY_REDIRECTS` | `web/src/vmBuilder/BuilderPage.test.tsx` `web/src/vmBuilder/model/purposes.test.ts` `web/src/routes.test.tsx` | 시험 |
 | 용도 카드가 처음 구성을 정한다 | `web/src/vmBuilder/model/purposes.ts::applyPurpose` `web/src/vmBuilder/model/purposes.ts::PURPOSE_SIZE` `web/src/vmBuilder/model/purposes.ts::purposeBlocked` `web/src/vmBuilder/model/purposes.ts::webGroup` `web/src/vmBuilder/model/state.ts::agentDefault` `web/src/vmBuilder/OsPicker.tsx::OsPicker` `web/src/vmBuilder/BuilderPage.tsx::Builder` | `web/src/vmBuilder/model/purposes.test.ts` `web/src/vmBuilder/BuilderPage.test.tsx` | 시험 |
-| 고를 수 없는 부품은 까닭과 함께 막는다 | `web/src/vmBuilder/model/accepts.ts::accepts` `web/src/vmBuilder/model/accepts.ts::nodeCheck` `web/src/vmBuilder/model/accepts.ts::poolCheck` `web/src/vms/form.ts::MAX_NICS` `web/src/vms/form.ts::MAX_CDROMS` | `web/src/vmBuilder/model/model.test.ts` `web/src/vmBuilder/BuilderPage.test.tsx` | 시험 |
+| 고를 수 없는 부품은 까닭과 함께 막는다 | `web/src/vmBuilder/model/accepts.ts::accepts` `web/src/vmBuilder/model/accepts.ts::nodeCheck` `web/src/vmBuilder/model/accepts.ts::poolCheck` `web/src/vms/form.ts::MAX_NICS` `web/src/vms/form.ts::MAX_CDROMS` `web/src/vmBuilder/model/parts.ts::parts` `web/src/vmBuilder/labels.ts::partLabel` `web/src/vmBuilder/Summary.tsx::FolderSelect` | `web/src/vmBuilder/model/model.test.ts` `web/src/vmBuilder/BuilderPage.test.tsx` | 시험 |
 | 없는 자원은 화면을 떠나지 않고 만들어 그 칸에 넣는다 | `web/src/vmBuilder/CreateHere.tsx::CreateHereButton` `web/src/vmBuilder/CreateHere.tsx::CreateHereHost` `web/src/vmBuilder/BuilderPage.tsx::Builder` | `web/src/vmBuilder/BuilderPage.test.tsx` | 시험 |
 | 암호화 칸은 디스크와 vTPM을 함께 암호화하게 요청한다 | `web/src/vmBuilder/EncryptSlot.tsx::EncryptSlot` `web/src/vmBuilder/model/requests.ts::encryptionRequest` `web/src/vmBuilder/model/requests.ts::volumeRequests` `web/src/vmBuilder/HardenedSwitch.tsx::HardenedSwitch` | `web/src/vmBuilder/EncryptSlot.test.tsx` `web/src/vmBuilder/model/requests.test.ts` | 시험 |
 | 구성을 바꾼 것은 하나씩 되돌린다 | `web/src/composer/history.ts::UNDO_LIMIT` `web/src/composer/history.ts::useUndoKey` `web/src/vmBuilder/BuilderPage.tsx::Builder` | `web/src/vmBuilder/BuilderPage.test.tsx` `web/src/composer/pieces.test.tsx` `web/src/vmBuilder/model/model.test.ts` | 시험 |
@@ -434,6 +440,8 @@
 | 만들기 명령에 보장 메모리 반영 | `web/src/vmBuilder/model/cli.ts::vmCreate` `web/src/vmBuilder/model/state.ts` | — | 코드 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 생성 권한에 따른 공용 선택지와 폴더 이름 표시를 확인했다. 부품 이름과 순서는 모델 시험으로, 선택지에 없는 값은 코드로 확인했다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-25-dnd-builder-design.md`(계획 71)의 9절을 뺀 나머지 절이 끌어 놓기 빌더를 만들었다. 9절의 서버 확인은

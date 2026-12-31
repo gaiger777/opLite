@@ -1,6 +1,6 @@
 # tasks
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181, 186, 192, 194 · 안내서 `docs/guide/web-ui.md#알림-센터`
+> 기준 main `1100a375` (2026-12-31) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181, 186, 192, 194, 199 · 안내서 `docs/guide/web-ui.md#알림-센터`
 
 ## Purpose
 
@@ -65,6 +65,12 @@ API는 실행기가 실행할 Task를 저장하기 전에 요청한 사용자의
 
 API는 앞 판이 풀지 못하는 종류나 칸을 쓴 Task를, 그 종류가 요구하는 기능을 알리지 않은 노드가 하나라도 있으면 만들지 않고 409
 `cluster_upgrading`으로 거절해야 한다(SHALL).
+
+#### Scenario: 공유 폴더와 패치 작업의 저장 경계
+
+- **WHEN** 공유 폴더 생성·수정·삭제 또는 스냅샷 생성·삭제 Task를 만든다
+- **THEN** `shared-folders`가 공통이어야 한다
+- **AND** 노드와 VM의 OS 패치 확인·실행 및 여러 VM의 패치 작업은 `os-patching`이 공통이어야 한다
 
 #### Scenario: 파일 시스템과 MDS의 Task
 
@@ -659,6 +665,17 @@ Task를 만들고 기다리는 CLI 명령은 0.2초마다 Task를 다시 읽어 
 웹의 알림 센터는 알림, 진행 중인 Task, 지난 24시간의 실패(5줄까지), 최근에 끝난 Task(같은 작업을 묶어 5줄까지), 경보를 이 차례로 보이고,
 지난 24시간의 실패를 최근 칸에 다시 보이지 않아야 한다(SHALL).
 
+#### Scenario: 경보의 표시 이름
+
+- **WHEN** 알림 목록에서 울리는 경보를 본다
+- **THEN** 기본 규칙은 조건의 번역 이름과 대상을 함께 표시한다. SDN 기본 항목과 이름만 같고 조건이 다른 사용자 규칙은 그 이름을 유지한다
+
+#### Scenario: 알림 센터와 작업 상세의 폭을 따로 기억한다
+
+- **WHEN** 알림 센터와 작업 상세의 왼쪽 가장자리를 끌어 폭을 바꾼다
+- **THEN** 각각 `sheet.center`와 `sheet.task`에 마지막 폭을 저장한다. 움직인 뒤 포인터를 놓거나 끌기가 취소되어도 저장하며 움직이지 않으면 쓰지 않는다
+- **AND** 두 번 누르면 해당 서랍의 폭만 지운다. 손잡이가 보일 때는 창 폭의 96% 이내로 제한한다. 작은 화면에서는 손잡이 없이 전체 폭으로 연다
+
 #### Scenario: 실패와 반복된 성공
 
 - **GIVEN** 도는 Task 하나, 방금 실패한 `vm-start` 하나, 1초 간격으로 이어진 켜기와 강제 정지의 성공이 15개씩, 그 앞에 한 시간
@@ -722,7 +739,7 @@ Task는 `sdn-central-rebuild`를 SDN 구성 작업으로 분류하고 대상 노
 | Task는 맡은 노드가 정해진 대기 상태로 만든다 | `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-types/src/task.rs::TaskSpec` | `crates/orbivisor-api/tests/tasks.rs::tasks_created_while_runner_is_down_run_when_it_starts` `crates/orbivisor-types/src/task.rs::new_task_is_pending` | 시험 |
 | Task에 요청자와 대상의 이름을 남긴다 | `crates/orbivisor-api/src/tasks.rs::label_task` `crates/orbivisor-api/src/audit.rs::requester` | `crates/orbivisor-api/tests/permissions.rs::token_cap_task_requester_and_console_revocation` | 시험 |
 | 이미 일어난 일은 끝난 채 만드는 기록 Task로 남긴다 | `crates/orbivisor-types/src/task.rs::TaskStatus::record` `crates/orbivisor-api/src/ha.rs::finish` `crates/orbivisor-api/src/ha.rs::record_power_off` `crates/orbivisor-api/src/ha_health.rs::record_check` `crates/orbivisor-api/src/ha_health.rs::record_observe` `crates/orbivisor-api/src/flap.rs::record` `crates/orbivisor-api/src/cpu_baseline.rs::record` `crates/orbivisor-api/src/node_power.rs::record` `crates/orbivisord/src/checks.rs::record_bond` | `crates/orbivisor-api/tests/ha.rs::the_task_runner_does_not_run_a_record_task` `crates/orbivisor-types/src/task.rs::status_times_are_optional_and_carried_over` | 시험 |
-| 모르는 노드가 있는 종류의 Task는 만들지 않는다 | `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/task.rs::needs_ceph_fs` `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-api/src/ceph_fs.rs::add_mds` `crates/orbivisor-api/src/ceph_fs.rs::remove_mds` `crates/orbivisor-api/src/ceph.rs::create_exclusive` | `crates/orbivisor-api/src/tasks.rs::vmware_and_export_tasks_need_every_node` `crates/orbivisor-types/src/task.rs::ceph_ops_are_tagged_by_kind` `crates/orbivisor-api/tests/ceph.rs::file_system_routes` | 시험 |
+| 모르는 노드가 있는 종류의 Task는 만들지 않는다 | `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/task.rs::needs_ceph_fs` `crates/orbivisor-api/src/ceph_fs.rs::create_fs` `crates/orbivisor-api/src/ceph_fs.rs::add_mds` `crates/orbivisor-api/src/ceph_fs.rs::remove_mds` `crates/orbivisor-api/src/ceph.rs::create_exclusive` `crates/orbivisor-types/src/task.rs::is_share` `crates/orbivisor-types/src/task.rs::needs_os_patching` | `crates/orbivisor-api/src/tasks.rs::vmware_and_export_tasks_need_every_node` `crates/orbivisor-types/src/task.rs::ceph_ops_are_tagged_by_kind` `crates/orbivisor-api/tests/ceph.rs::file_system_routes` `crates/orbivisor-api/tests/guest_patches.rs::an_install_takes_a_snapshot_patches_and_restarts` `crates/orbivisor-api/tests/ceph_tasks.rs::a_managed_shared_folder_is_a_subvolume` | 시험 |
 | 목록은 볼 수 있는 Task만 준다 | `crates/orbivisor-api/src/resources.rs::list` `crates/orbivisor-api/src/resources.rs::LabelFilter` `crates/orbivisor-api/src/authz/mod.rs::filter_by` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` | 시험 |
 | Task를 읽을 권한은 대상을 따른다 | `crates/orbivisor-api/src/authz/owners.rs::task` `crates/orbivisor-api/src/authz/owners.rs::around_task` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/resources.rs::lookup` | `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/ft_api.rs::the_tasks_belong_to_the_vm` | 시험 |
 | Task의 답은 비밀을 가린다 | `crates/orbivisor-api/src/volumes.rs::public_task` `crates/orbivisor-api/src/vms.rs::writes_vm` | `crates/orbivisor-api/tests/downloads.rs::downloads_an_iso_and_checks_its_sha256` `crates/orbivisor-api/tests/templates_api.rs::deploy_from_a_template_with_overrides` | 시험 |
@@ -745,11 +762,15 @@ Task는 `sdn-central-rebuild`를 SDN 구성 작업으로 분류하고 대상 노
 | 서랍은 취소할 수 있는 종류에만 취소 단추를 둔다 | `web/src/tasks/TaskDrawer.tsx::CancelButton` `web/src/tasks/TaskDrawer.tsx::CANCELLABLE` `crates/orbivisor-api/src/disk_move.rs::cancel_task` | — | 코드 |
 | 웹은 그대로 다시 보낼 수 있는 실패에만 다시 하기를 둔다 | `web/src/tasks/retry.ts::retryOf` `web/src/tasks/retry.ts::retryGroup` `web/src/tasks/retry.ts::latestTasks` `web/src/tasks/useRetry.ts::useRetry` `web/src/tasks/failures/FailureExplain.tsx::FailureExplain` | `web/src/tasks/retry.test.ts` | 시험 |
 | 종의 숫자는 읽지 않은 눈여겨볼 일의 수다 | `web/src/tasks/unread.ts::noticesOf` `web/src/tasks/unread.ts::firstRead` `web/src/tasks/unread.ts::isUnread` `web/src/tasks/unread.ts::markAllRead` `web/src/tasks/unread.ts::markRead` `web/src/tasks/unread.ts::useLongRunning` `web/src/layout/NotificationBell.tsx::NotificationBell` | `web/src/tasks/NotificationCenter.test.tsx` | 시험 |
-| 알림 센터는 진행 중·실패·최근을 나눠 보인다 | `web/src/tasks/NotificationCenter.tsx::NotificationCenter` `web/src/tasks/NotificationCenter.tsx::RECENT_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_WINDOW_MS` `web/src/tasks/NotificationCenter.tsx::NOTICE_LIMIT` | `web/src/tasks/NotificationCenter.test.tsx` | 시험 |
+| 알림 센터는 진행 중·실패·최근을 나눠 보인다 | `web/src/tasks/NotificationCenter.tsx::NotificationCenter` `web/src/tasks/NotificationCenter.tsx::RECENT_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_WINDOW_MS` `web/src/tasks/NotificationCenter.tsx::NOTICE_LIMIT` `web/src/components/ResizableSheet.tsx::ResizableSheetContent` `web/src/components/ResizableSheet.tsx::Edge` `web/src/layout/NotificationBell.tsx` `web/src/tasks/TaskDrawer.tsx` `web/src/tasks/NotificationCenter.tsx` `web/src/dashboard/attentionItems.ts::alertRuleTitle` | `web/src/tasks/NotificationCenter.test.tsx` `web/src/components/ResizableSheet.test.tsx` | 시험 |
 | 화면 알림은 요청한 Task의 결과를 알린다 | `web/src/tasks/tasks.ts::trackTask` `web/src/tasks/tasks.ts::settleTasks` `web/src/tasks/TaskToasts.tsx::TaskToasts` | `web/src/tasks/tasks.test.tsx` | 시험 |
 | 단일 중앙 재구성은 SDN 작업으로 실행한다 | `crates/orbivisor-types/src/task.rs::is_sdn` `crates/orbivisor-api/src/tasks/sdn.rs::perform` `crates/orbivisor-api/src/tasks/sdn.rs::rebuild_central` | `crates/orbivisor-api/tests/sdn_tasks.rs::central_rebuild_replaces_the_dead_one` | 시험 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 알림 센터와 작업 상세의 독립적인 폭 저장, 기본 경보의 표시 이름을 확인했다. 취소 경로는 코드로 대조했다.
+
+- **439f0bb0 대조** — 공유 폴더 작업 5가지와 패치 작업 5가지의 공통 기능 검사를 분리했다. 작업 실행 시험과 생성 전 기능 분기를 대조했다. 모든 종류에서 구버전 거절을 각각 실행한 범위는 아니다.
 
 - **419a61f6 대조** — 세 공개 경로는 직접 기능을 확인한 뒤 `create_exclusive`로 저장한다. 원격 MDS 추가와 재시작 하위 작업은 `create_task_with_id`에서 검사한다. 세 새 종류는 `perform`에서 Ceph 실행기에 넘긴다. MDS를 포함하는 기존 재시작 Task도 같은 기능을 요구한다.
 

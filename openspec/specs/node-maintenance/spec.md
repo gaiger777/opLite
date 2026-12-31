@@ -1,6 +1,6 @@
 # node-maintenance
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 placement · 계보 계획 39, 101, 148, 177, 179, 180 (함께 읽음 42, 50, 94, 106, 118, 149) · 안내서 `docs/guide/cluster.md#노드-유지보수와-비우기`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 placement · 계보 계획 39, 101, 148, 177, 179, 180 (함께 읽음 42, 50, 94, 106, 118, 149), 199 · 안내서 `docs/guide/cluster.md#노드-유지보수와-비우기`
 
 ## Purpose
 
@@ -162,9 +162,14 @@ API는 위트니스를 포함해 기능 `node-drain`을 알리지 않은 노드�
 
 ### Requirement: 비우기는 남기기로 한 VM 말고 모두 내보낸 뒤에 성공한다
 
-비우기 Task는 그 노드에 배정되고 `spec.power`가 `running`인 VM 가운데 클러스터 업그레이드가 `stay`로 고른 VM을 뺀 모두를(다른 클러스터와 주고받는
+비우기 Task는 그 노드에 배정되고 `spec.power`가 `running`인 VM 가운데 `scheduled`가 아닌 미완료 클러스터 업그레이드가 `stay`로 고른 VM을 뺀 모두를(다른 클러스터와 주고받는
 중인 VM은 "남은 의문") 다른 노드로 옮기거나 이중화한 상대에게 넘기거나 이동 정책대로 끄고, 그 노드로 들어오던 마이그레이션이 끝나기를 기다려 들어온 VM도 그렇게 한 뒤에만
 성공으로 끝나야 한다(SHALL).
+
+#### Scenario: 시작을 기다리는 예약 업그레이드
+
+- **WHEN** 클러스터 업그레이드가 `scheduled` 상태로만 남아 있다
+- **THEN** 지금 요청한 노드 비우기에 예약된 업그레이드의 VM별 처리 지시를 가져오지 않는다
 
 #### Scenario: 도는 VM을 옮긴다
 
@@ -187,7 +192,7 @@ API는 위트니스를 포함해 기능 `node-drain`을 알리지 않은 노드�
 
 #### Scenario: 클러스터 업그레이드가 처리를 고른 VM
 
-- **GIVEN** 끝나지 않은 클러스터 업그레이드가 `node1`을 비우는 차례이고, 라이브로 옮길 수 있는 공유 풀 VM `app`을 `cold`, `build`를 `stay`로 골랐다
+- **GIVEN** `scheduled`가 아닌 미완료 클러스터 업그레이드가 `node1`을 비우는 차례이고, 라이브로 옮길 수 있는 공유 풀 VM `app`을 `cold`, `build`를 `stay`로 골랐다
 - **WHEN** 그 비우기 Task가 돈다
 - **THEN** `app`은 Task `vm-move-cold`로 다른 노드에서 다시 켜지고, `build`는 `node1`에서 계속 돌며, 비우기는 성공한다
 
@@ -676,7 +681,7 @@ CLI `node drain`은 비우기 Task를 만들고, `--wait`이면 Task가 끝나�
 | 위트니스와 오프라인 노드는 비우지 않는다 | `crates/orbivisor-api/src/drain.rs::start_drain` | `crates/orbivisor-api/tests/drain.rs::drain_needs_an_online_node_that_is_not_a_witness` | 시험 |
 | 한 노드의 비우기는 한 번에 하나다 | `crates/orbivisor-api/src/drain.rs::start_drain` `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/tasks.rs::start` | `crates/orbivisor-api/tests/drain.rs::drain_puts_the_node_in_maintenance_and_creates_a_task` | 시험 |
 | 모든 노드가 `node-drain`을 알릴 때만 비운다 | `crates/orbivisor-api/src/drain.rs::start_drain` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::FEATURES` | `crates/orbivisor-api/tests/drain.rs::drain_needs_every_node_to_support_it` | 시험 |
-| 비우기는 남기기로 한 VM 말고 모두 내보낸 뒤에 성공한다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::upgrade_vm_actions` `crates/orbivisor-api/src/tasks/drain.rs::incoming` `crates/orbivisor-api/src/tasks/drain.rs::wait_for_incoming` | `crates/orbivisor-api/tests/two_nodes.rs::drain_moves_running_vms_to_the_other_node` `crates/orbivisor-api/tests/two_nodes.rs::drain_also_moves_a_vm_that_was_coming_in` `crates/orbivisord/tests/migration.rs` | 시험 |
+| 비우기는 남기기로 한 VM 말고 모두 내보낸 뒤에 성공한다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::upgrade_vm_actions` `crates/orbivisor-api/src/tasks/drain.rs::incoming` `crates/orbivisor-api/src/tasks/drain.rs::wait_for_incoming` `crates/orbivisor-types/src/upgrade.rs::is_active` | `crates/orbivisor-api/tests/two_nodes.rs::drain_moves_running_vms_to_the_other_node` `crates/orbivisor-api/tests/two_nodes.rs::drain_also_moves_a_vm_that_was_coming_in` `crates/orbivisord/tests/migration.rs` | 시험 |
 | 이중화한 VM은 보조에 넘기고 보조가 떠날 때까지 기다린다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::being_protected` `crates/orbivisor-types/src/ft.rs::ft_pairs_on` `crates/orbivisor-api/src/ft/keep.rs::failed_starts` `crates/orbivisor-api/src/ft/keep.rs::started_at` `crates/orbivisor-api/src/scheduler.rs::pick_ft_secondary` | `crates/orbivisor-api/tests/drain.rs::an_unprotected_ft_vm_stops_the_drain` `crates/orbivisor-api/tests/drain.rs::the_drain_waits_for_an_ft_vm_that_is_being_protected_again` `crates/orbivisor-api/tests/drain.rs::the_drain_waits_when_the_node_for_the_second_copy_is_back` | 시험 |
 | 보내기 수만큼 함께 옮긴다 | `crates/orbivisor-api/src/tasks/drain.rs::drain` `crates/orbivisor-api/src/tasks/drain.rs::priority` `crates/orbivisor-types/src/admission.rs::limits` | `crates/orbivisor-api/tests/confidential.rs::a_drain_moves_cold_vms_together_and_counts_their_slots` `crates/orbivisor-api/tests/two_nodes.rs::ending_maintenance_stops_the_drain` | 시험 |
 | 라이브로 옮길 노드는 스케줄러의 조건과 점수로 고른다 | `crates/orbivisor-api/src/tasks/drain.rs::pick_target` `crates/orbivisor-api/src/tasks/drain.rs::mark_planned` `crates/orbivisor-api/src/scheduler.rs::migration_fits_with` `crates/orbivisor-api/src/placement.rs::score_with` `crates/orbivisor-api/src/placement.rs::small_free` `crates/orbivisor-api/src/placement.rs::compare` | `crates/orbivisor-api/tests/drain.rs::drain_skips_nodes_that_cannot_take_the_vm` `crates/orbivisor-api/tests/drain.rs::drain_picks_the_less_busy_node` `crates/orbivisor-api/tests/drain.rs::drain_keeps_anti_affinity` | 시험 |
@@ -695,6 +700,8 @@ CLI `node drain`은 비우기 Task를 만들고, `--wait`이면 Task가 끝나�
 | 웹은 맡은 노드의 유지보수만 바꾸게 하고 켜기 전에 묻는다 | `web/src/nodes/NodeActions.tsx::useNodeActions` `web/src/api/optimistic.ts::optimistic` | `web/src/nodes/NodesPage.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 시작 예약과 실행 중인 업그레이드를 구분했다. 예약만 있을 때의 동시 동작은 코드 대조다.
 
 - **이번 증분** — 계획 177·179에서 인계와 재보호 대기를 추가했다. 보조 후보가 돌아왔을 때의 대기와 다시 사라졌을 때의 실패를 모의 시험에서 단언한다. 계획 180의 노드 종료 미리 보기는 `change-rehearsal`에서 다룬다. 실제 비우기와 예행의 순서 차이는 `Q-420`이다.
 
@@ -767,7 +774,7 @@ CLI `node drain`은 비우기 Task를 만들고, `--wait`이면 Task가 끝나�
     권한에 따라 그 길을 쓰며, `docs/guide/folders.md`의 예는 위임받은 사람이 노드를 유지보수에 넣고 뺀다고 한다. CLI의 비우기와 얼림 풀기는 위임으로도
     된다. 앵커 — `crates/orbivisorctl/src/cli.rs::node_maintenance`, `crates/orbivisor-api/src/authz_routes.rs::ROUTES`,
     `web/src/nodes/NodeActions.tsx::useNodeActions`.
-  - 결함 의심(대장 `Q-359`): 손으로 한 비우기와 종료 정책 `migrate`의 비우기도 업그레이드의 `stay`·`cold`를 따른다. 지금 동작 — 끝나지 않은(일시정지·막힘 포함) 업그레이드의
+  - 결함 의심(대장 `Q-359`): 손으로 한 비우기와 종료 정책 `migrate`의 비우기도 업그레이드의 `stay`·`cold`를 따른다. 지금 동작 — `scheduled`가 아닌 미완료(일시정지·막힘 포함) 업그레이드의
     노드 목록에 그 노드가 있기만 하면, 그 노드의 차례가 아니거나 이미 끝났어도 `stay`인 VM을 남긴 채 성공하고 남긴 VM을 알리지 않는다. 의심하는 까닭 —
     계획 118은 그 노드를 지금 올리는 업그레이드의 처리를 읽는다고 하고, 안내서는 비우기의 성공이 노드가 빈 것이라고 한다. 앵커 —
     `crates/orbivisor-api/src/tasks/drain.rs::upgrade_vm_actions`.

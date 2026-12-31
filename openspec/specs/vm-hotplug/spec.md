@@ -1,6 +1,6 @@
 # vm-hotplug
 
-> 기준 main `834cb920` (2026-12-28) · 도메인 compute · 계보 계획 54, 129, 136, 177 · 안내서 `docs/guide/vms.md#vm-무중단-유형-변경`, `docs/guide/ft.md`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 compute · 계보 계획 54, 129, 136, 177, 194 · 안내서 `docs/guide/vms.md#vm-무중단-유형-변경`, `docs/guide/ft.md`
 
 ## Purpose
 
@@ -195,6 +195,11 @@ virtio-mem에 요청해 메모리를 늘리고 줄여야 한다(SHALL).
 
 Task `vm-hotplug`는 실행 중에 적용할 수 없는 변경을 `status.hardware.pending`에 `field`·`running`·`wanted`와 이유 `reason`(켤 때만 정해지면
 `restart`, 켤 때 정한 범위 밖이면 `limit`, 노드나 배치가 못 하면 `unsupported`)으로 남기고 경고와 함께 성공해야 한다(SHALL).
+
+#### Scenario: 켜진 VM의 공유 폴더 변경
+
+- **WHEN** 부팅한 뒤 공유 폴더 연결을 바꾼다
+- **THEN** 부팅 때의 연결과 현재 스펙을 따로 보존한다. 지금 도는 QEMU에 즉시 적용하지 않고 변경 내역에 남긴다
 
 #### Scenario: 켤 때만 정해지는 변경
 
@@ -773,7 +778,7 @@ CLI는 `vm hotplug`에서 `--no-wait`가 없으면 Task가 끝나기를 기다�
 | 노드는 자기 핫플러그 능력을 알린다 | `crates/orbivisor-qemu/src/host.rs::hotplug_caps` `crates/orbivisor-driver/src/qemu.rs::hotplug_caps` `crates/orbivisord/src/member.rs` `crates/orbivisord/src/checks.rs` | `crates/orbivisor-qemu/src/host.rs::hotplug_caps_read_the_arch_and_the_device_list` `crates/orbivisor-qemu/src/host.rs::virtio_mem_prealloc_is_read_from_the_device_help` `crates/orbivisor-driver/src/qemu.rs::hotplug_caps_read_the_device_list` `crates/orbivisord/src/bootstrap.rs::registration_records_the_hotplug_capabilities` `crates/orbivisord/src/checks.rs::the_hotplug_capabilities_are_written_again_when_cleared` | 시험 |
 | vCPU는 켤 때 수와 상한 사이에서 바로 바꾼다 | `crates/orbivisor-types/src/hotplug.rs::cpu_changes` `crates/orbivisor-driver/src/qemu.rs::set_vcpus` | `crates/orbivisor-types/src/hotplug.rs::vcpus_grow_within_the_maximum` `crates/orbivisor-types/src/hotplug.rs::vcpus_outside_the_running_range_wait_for_restart` `crates/orbivisor-driver/src/qemu.rs::set_vcpus_adds_and_removes_cpus_at_their_slots` | 시험 |
 | 메모리는 켤 때 크기와 상한 사이에서 바로 바꾼다 | `crates/orbivisor-types/src/hotplug.rs::memory_changes` `crates/orbivisor-driver/src/qemu.rs::set_memory` | `crates/orbivisor-types/src/hotplug.rs::memory_grows_and_shrinks_within_the_maximum` `crates/orbivisor-api/tests/hotplug.rs::memory_is_plugged_and_unplugged` `crates/orbivisor-driver/src/qemu.rs::set_memory_moves_the_requested_size` | 시험 |
-| 실행 중에 할 수 없는 변경은 보류로 남긴다 | `crates/orbivisor-types/src/hotplug.rs::changes` `crates/orbivisor-api/src/tasks/hotplug.rs::run` `crates/orbivisor-api/src/tasks/hotplug.rs::pending_warning` `crates/orbivisor-types/src/hotplug.rs::cpu_changes` `crates/orbivisor-types/src/hotplug.rs::memory_changes` | `crates/orbivisor-api/tests/hotplug.rs::put_leaves_restart_changes_pending` `crates/orbivisor-api/tests/hotplug.rs::memory_without_virtio_mem_is_left_pending` `crates/orbivisor-api/tests/hotplug.rs::gpu_changes_wait_for_the_next_start` `crates/orbivisor-types/src/hotplug.rs::vcpus_outside_the_running_range_wait_for_restart` `crates/orbivisor-types/src/hotplug.rs::topology_and_model_changes_need_a_restart` `crates/orbivisor-types/src/hotplug.rs::a_changed_maximum_alone_waits_for_restart_and_blocks_the_live_change` `crates/orbivisor-types/src/hotplug.rs::vcpus_are_unsupported_without_cpu_hotplug_or_layout` `crates/orbivisor-types/src/hotplug.rs::memory_without_virtio_mem_or_with_a_new_maximum_waits` `crates/orbivisor-types/src/hotplug.rs::firmware_and_machine_need_a_restart` `crates/orbivisor-types/src/hotplug.rs::cdrom_boot_order_is_pending_until_restart` `crates/orbivisor-types/src/hotplug.rs::cloud_init_changes_are_pending_until_restart` `crates/orbivisor-types/src/hotplug.rs::records_and_compares_tpm_secure_boot_and_agent_channel` | 시험 |
+| 실행 중에 할 수 없는 변경은 보류로 남긴다 | `crates/orbivisor-types/src/hotplug.rs::changes` `crates/orbivisor-api/src/tasks/hotplug.rs::run` `crates/orbivisor-api/src/tasks/hotplug.rs::pending_warning` `crates/orbivisor-types/src/hotplug.rs::cpu_changes` `crates/orbivisor-types/src/hotplug.rs::memory_changes` `crates/orbivisor-types/src/hotplug.rs::hardware_changed` `crates/orbivisor-types/src/share.rs::in_use` | `crates/orbivisor-api/tests/hotplug.rs::put_leaves_restart_changes_pending` `crates/orbivisor-api/tests/hotplug.rs::memory_without_virtio_mem_is_left_pending` `crates/orbivisor-api/tests/hotplug.rs::gpu_changes_wait_for_the_next_start` `crates/orbivisor-types/src/hotplug.rs::vcpus_outside_the_running_range_wait_for_restart` `crates/orbivisor-types/src/hotplug.rs::topology_and_model_changes_need_a_restart` `crates/orbivisor-types/src/hotplug.rs::a_changed_maximum_alone_waits_for_restart_and_blocks_the_live_change` `crates/orbivisor-types/src/hotplug.rs::vcpus_are_unsupported_without_cpu_hotplug_or_layout` `crates/orbivisor-types/src/hotplug.rs::memory_without_virtio_mem_or_with_a_new_maximum_waits` `crates/orbivisor-types/src/hotplug.rs::firmware_and_machine_need_a_restart` `crates/orbivisor-types/src/hotplug.rs::cdrom_boot_order_is_pending_until_restart` `crates/orbivisor-types/src/hotplug.rs::cloud_init_changes_are_pending_until_restart` `crates/orbivisor-types/src/hotplug.rs::records_and_compares_tpm_secure_boot_and_agent_channel` | 시험 |
 | 켜는 동안 바뀐 하드웨어도 보류로 남긴다 | `crates/orbivisor-reconciler/src/worker.rs::changed_while_starting` | `crates/orbivisor-reconciler/tests/hotplug.rs::changes_made_while_starting_are_left_pending` `crates/orbivisor-reconciler/tests/cdrom.rs::cdrom_and_cloud_init_changes_made_while_starting_are_left_pending` | 시험 |
 | 도는 하드웨어를 기록한다 | `crates/orbivisor-reconciler/src/worker.rs::hardware_at_start` `crates/orbivisor-driver/src/qemu.rs::saved_hardware` | `crates/orbivisor-reconciler/tests/hotplug.rs::a_restart_after_a_crash_records_new_hardware` `crates/orbivisor-reconciler/tests/hotplug.rs::reattaching_keeps_the_record_or_writes_a_legacy_one` `crates/orbivisor-reconciler/tests/hotplug.rs::starts_with_a_hotplug_layout_when_every_node_has_hotplug` `crates/orbivisor-reconciler/tests/hotplug.rs::status_writes_keep_hardware_written_meanwhile` | 시험 |
 | 켤 때 단 장치는 두고 빈 포트가 있을 때만 붙인다 | `crates/orbivisor-api/src/vms.rs::check_hot_change` `crates/orbivisor-api/src/vms.rs::device_error` `crates/orbivisor-types/src/hotplug.rs::plan_devices` `crates/orbivisor-types/src/hotplug.rs::device_changes` | `crates/orbivisor-api/tests/hotplug.rs::put_adds_and_removes_disks_at_the_end_only` `crates/orbivisor-api/tests/hotplug.rs::put_refuses_nic_changes_and_a_ninth_device` `crates/orbivisor-types/src/hotplug.rs::devices_need_a_layout_and_a_free_port` | 시험 |
@@ -795,6 +800,8 @@ CLI는 `vm hotplug`에서 `--no-wait`가 없으면 Task가 끝나기를 기다�
 | 웹은 게스트가 더한 vCPU·메모리를 켰는지 보인다 | `web/src/vms/hotplug.ts::guestUptake` `web/src/vms/detail/HardwareTab.tsx::GuestUptake` | `web/src/vms/hotplug.test.ts` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 켜진 VM의 공유 폴더 변경 조건을 반영했다. 해당 경계는 코드 대조다.
 
 - **계보**
   - 계획 54가 핫플러그 전체를, 129가 게스트 에이전트의 vCPU·메모리 켜기를 넣었다. 136은 화면과 안내서의 용어를 고쳤다.

@@ -1,11 +1,11 @@
 # declarative-apply
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 automation · 계보 계획 73, 77, 102, 178, 184, 185, 192, 193 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `1100a375` (2026-12-31) · 도메인 automation · 계보 계획 73, 77, 102, 178, 184, 185, 188, 192, 193, 194, 200 · 안내서 `docs/guide/declarative.md#화면에서-적용하기` `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
 선언형 적용은 원하는 모습을 적은 매니페스트 문서 여럿을 받아 지금 클러스터와 견준 계획(만들기·바꾸기·그대로·지우기·막힘)을 세우고, 막힌 것이
-없으면 의존 차례대로 적용한다. 설정을 파일로 관리하는 운영자와 자동화가 API(`POST /apply`)·CLI(`apply`)·
+없으면 의존 차례대로 적용한다. 설정을 파일로 관리하는 운영자와 자동화가 웹의 YAML 적용·API(`POST /apply`)·CLI(`apply`)·
 Terraform 공급자로 쓰며, 쓰기 전에 계획을 보고 그 계획을 그대로 적용할 수 있다.
 
 ## Requirements
@@ -99,8 +99,13 @@ API는 종류와 열쇠(대부분 이름, `Folder`는 트리와 경로, `Grant`�
 
 ### Requirement: 적용 차례는 서버가 정한다
 
-API는 문서를 적은 차례와 관계없이 참조하는 문서(든 폴더 포함)를 먼저 두고, 앞뒤가 정해지지 않은 것은 종류의 차례와 문서의 차례로 놓아 단계
+API는 문서를 적은 차례와 관계없이 다른 문서가 참조한 문서(상위 폴더 포함)를 앞에 두고, 앞뒤가 정해지지 않은 것은 종류의 차례와 문서의 차례로 놓아 단계
 번호를 매겨야 한다(SHALL).
+
+#### Scenario: VM과 같은 묶음에서 공유 폴더 선언
+
+- **WHEN** VM의 `shares[].share`가 같은 계획에서 만들 공유 폴더를 가리킨다
+- **THEN** 공유 폴더를 참조 관계에 넣고 VM에 앞서 적용한다. 공유 폴더 갱신은 `quota_bytes`와 `snapshots`를 대상으로 한다
 
 #### Scenario: 거꾸로 적은 문서
 
@@ -111,7 +116,7 @@ API는 문서를 적은 차례와 관계없이 참조하는 문서(든 폴더 �
 #### Scenario: 서로 참조하지 않는 종류
 
 - **WHEN** 참조가 없는 문서를 여럿 적는다
-- **THEN** 폴더 → 스토리지 풀 → 네트워크 영역 → 네트워크 → 보안 그룹 → 라우터 → 노드 그룹 → GPU 풀 → HA 그룹 → 볼륨 → VM → 유동 IP → 올린 TLS 인증서 → 부하 분산기 →
+- **THEN** 폴더 → 스토리지 풀 → 네트워크 영역 → 네트워크 → 보안 그룹 → 라우터 → 노드 그룹 → GPU 풀 → HA 그룹 → 볼륨 → 공유 폴더 → VM → 유동 IP → 올린 TLS 인증서 → 부하 분산기 →
   배치 규칙 → HA 검사 → 백업 저장소 → 원격 → 백업 작업 → 영역(`Realm`) → 역할 → 그룹 → grant → 알림 받을 곳 → 경보 규칙 → 설정 → ACME 계정 → ACME DNS →
   인증서 → 노드 하드웨어 → 노드 전원의 차례다
 
@@ -132,6 +137,12 @@ API는 `POST /apply?dry_run=true`를 받으면 계획(`plan`, `base_revision`, `
 - **THEN** 200이고 `summary`는 `create` 4, `update`·`delete`·`unchanged`·`blocked` 0이다
 - **AND** 단계마다 `n`, `kind`, `name`, `action`이 있고 VM 단계의 `diff`에 `path`가 `memory_mib`, `op`이 `add`인 줄이 있다
 - **AND** 클러스터의 revision이 그대로다
+
+#### Scenario: 웹에서 변경 내용을 확인한다
+
+- **WHEN** 웹에서 세트 `web-prod`와 YAML 문서를 작성하고 변경 내용을 확인한다
+- **THEN** `POST /apply?dry_run=true`의 JSON 본문에 `apply_set`과 변환한 `documents`가 들어가고 변경 사유를 입력하는 칸은 없다
+- **AND** 웹은 요약에 `unchanged` 개수를 포함하되 단계 목록에서는 제외하고, 나머지는 서버 순서대로 문제·변경 필드와 해당하는 경우 `restart` 안내를 보인다
 
 #### Scenario: 감사에 남는 미리 보기
 
@@ -321,6 +332,13 @@ API는 세운 계획을 받은 노드의 메모리에 30분 동안(노드마다 
 
 - **WHEN** 미리 보기가 답한 `plan`을 같은 사용자가 `{"plan": "<계획 id>"}`로 `POST /apply`에 보낸다
 - **THEN** 202다(같은 문서를 함께 보내도 된다)
+
+#### Scenario: 웹에서 확인한 계획을 적용한다
+
+- **GIVEN** 웹에서 세트 `web-prod`의 변경 내용을 확인했고 차단된 단계가 없다
+- **WHEN** 적용을 누른다
+- **THEN** 웹은 `POST /apply`에 `{"plan":"<계획 id>"}`만 보내고, 응답의 Task를 추적하며 묶음과 변경 기록을 새로 읽은 뒤 `/apply-sets/web-prod`로 이동한다
+- **AND** 202는 작업 시작이다. 이후 단계의 실패는 작업 기록에서 확인한다
 
 #### Scenario: 다른 사용자와 다른 자격
 
@@ -638,14 +656,27 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 - **THEN** 저장할 때 인증서를 ID로 연결한다. 올린 인증서는 네트워크 폴더에 속하고 갱신 가능한 사양은 `chain_pem`과 `key_pem`이다
 - **AND** 프록시 VM의 폴더를 같은 계획에서 만들면 적용 시점에 확인한다. 관리 VM은 일반 VM 가지치기 대상에서 빠진다
 
-### Requirement: 선언한 메모리 회수 설정을 패치로 옮긴다
+### Requirement: 설정을 쓸 때 선택된 필드를 설정 패치로 옮긴다
 
-설정 쓰기는 선택된 `memory_reclaim` 칸에 대해 `enabled` 값을 만든 뒤 설정 API에 보내야 한다(SHALL).
+API는 `Settings`의 `cluster` 문서에서 바뀐 최상위 설정만 골라 `PATCH /settings` 처리기에 넘기고, 제거한 필드는 해당 패치의 초기화 값으로 보내야 한다(SHALL).
 
-#### Scenario: 패치 대상에 남아 있는 빈 설정
+#### Scenario: 메모리 회수 설정을 지운다
 
-- **WHEN** 이 칸이 쓰기 대상이나 저장 형태에 유효한 설정이 없다
+- **WHEN** `memory_reclaim`이 쓰기 대상이나 원하는 저장 형태에 설정이 없다
 - **THEN** `enabled: false`가 된다. 대상에 없는 칸은 패치하지 않는다
+
+#### Scenario: 역할별 메뉴를 설정하거나 초기화한다
+
+- **GIVEN** 모든 노드가 `declarative`와 `role-menus`를 알리고 루트의 `cluster.admin`이 있는 사용자가 적용한다
+- **WHEN** 기존 설정의 `hidden_menus.viewer`를 바꾸어 계획의 변경 필드에 `hidden_menus`가 든다
+- **THEN** 설정 패치에는 비교를 거친 `hidden_menus` 전체가 실리고, 기존 설정을 바꿀 때는 해당 설정의 revision으로 `If-Match`를 보낸다
+- **AND** `hidden_menus: null`로 모든 역할의 숨김을 해제하면 패치에는 `hidden_menus: {}`가 실리고 저장 결과에서는 이 필드가 빠진다
+
+#### Scenario: 메뉴 설정의 형식 오류와 쓰기 권한 거절
+
+- **WHEN** 정상적으로 참조를 푼 `Settings` 문서에서 `hidden_menus.admin`에 `users`를 넣어 미리 본다
+- **THEN** `Settings "cluster": spec:`으로 시작하는 400 `manifest_invalid`다
+- **AND** 설정을 읽을 수 있으나 루트 `cluster.admin`이 없는 사용자가 유효한 메뉴 변경을 미리 보면 그 단계는 `forbidden`으로 차단된다
 
 ## 구현 근거 (코드 앵커)
 
@@ -656,8 +687,8 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 | 한 요청은 8 MiB와 문서 1000개까지다 | `crates/orbivisor-api/src/declarative/mod.rs::read_request` `crates/orbivisor-api/src/declarative/plan.rs::check_documents` | — | 코드 |
 | 꼴이 틀린 문서는 요청 전체를 거절한다 | `crates/orbivisor-api/src/declarative/mod.rs::read_request` `crates/orbivisor-api/src/declarative/plan.rs::check_documents` `crates/orbivisor-api/src/declarative/plan.rs::invalid_doc` `crates/orbivisor-types/src/manifest.rs::validate` | `crates/orbivisor-api/tests/declarative.rs::bad_documents_are_refused_with_their_index` `crates/orbivisor-types/src/manifest.rs::validates_common_fields` | 시험 |
 | 한 요청에서 같은 리소스를 두 번 선언할 수 없다 | `crates/orbivisor-api/src/declarative/plan.rs::check_documents` `crates/orbivisor-api/src/declarative/kinds/mod.rs::key_of_doc` | `crates/orbivisor-api/tests/declarative.rs::bad_documents_are_refused_with_their_index` | 시험 |
-| 적용 차례는 서버가 정한다 | `crates/orbivisor-api/src/declarative/plan.rs::order` `crates/orbivisor-api/src/declarative/plan.rs::cycle` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` | `crates/orbivisor-api/src/declarative/plan.rs::documents_are_ordered_by_reference_then_kind` `crates/orbivisor-api/src/declarative/plan.rs::a_cycle_names_its_members` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` | 시험 |
-| 미리 보기는 계획만 답하고 아무것도 쓰지 않는다 | `crates/orbivisor-api/src/declarative/mod.rs::apply` `crates/orbivisor-api/src/declarative/plan.rs::make_plan` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/audit.rs::a_dry_run_and_a_started_task_are_told_apart` | 시험 |
+| 적용 차례는 서버가 정한다 | `crates/orbivisor-api/src/declarative/plan.rs::order` `crates/orbivisor-api/src/declarative/plan.rs::cycle` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::updatable` `crates/orbivisor-api/src/declarative/kinds/vm.rs::refs` `crates/orbivisor-api/src/declarative/kinds/vm.rs::precheck` | `crates/orbivisor-api/src/declarative/plan.rs::documents_are_ordered_by_reference_then_kind` `crates/orbivisor-api/src/declarative/plan.rs::a_cycle_names_its_members` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/shares.rs::shared_folders_are_declared` | 시험 |
+| 미리 보기는 계획만 답하고 아무것도 쓰지 않는다 | `crates/orbivisor-api/src/declarative/mod.rs::apply` `crates/orbivisor-api/src/declarative/plan.rs::make_plan` `web/src/declarative/ApplyYamlDialog.tsx::ApplyYamlDialog` `web/src/declarative/api.ts::planApply` `web/src/declarative/PlanTable.tsx::PlanTable` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/audit.rs::a_dry_run_and_a_started_task_are_told_apart` `web/src/declarative/ApplyYamlDialog.test.tsx` | 시험 |
 | 함께 쓸 수 없는 인자는 거절한다 | `crates/orbivisor-api/src/declarative/mod.rs::read_request` `crates/orbivisor-api/src/declarative/mod.rs::apply` | — | 코드 |
 | 같은 계획이 먼저 만들 것은 있는 것으로 친다 | `crates/orbivisor-api/src/declarative/plan.rs::make_plan` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative_kinds_b.rs::ha_and_access_kinds_apply_in_order_and_round_trip` | 시험 |
 | 막힌 단계가 하나라도 있으면 아무것도 적용하지 않는다 | `crates/orbivisor-api/src/declarative/mod.rs::start` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/quota.rs::precheck_vm` | `crates/orbivisor-api/tests/declarative.rs::pruning_keeps_data_and_annotated_objects_unless_asked` | 시험 |
@@ -666,7 +697,7 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 | 바꿀 수 없는 칸과 폴더는 막는다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/kinds/mod.rs::Update` `crates/orbivisor-api/src/declarative/kinds/settings.rs::PATCHABLE` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` | `crates/orbivisor-api/tests/declarative.rs::pools_terraform_labels_and_single_deletes` `crates/orbivisor-api/tests/declarative.rs::a_moved_volume_tells_its_pool` | 시험 |
 | 폴더 경로가 둘을 가리키면 막는다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ambiguous` | `crates/orbivisor-api/tests/workspaces.rs::top_level_workspaces_and_folders_do_not_share_names` | 시험 |
 | 공간만 쓰는 클러스터는 옛 폴더 종류를 공간으로 읽는다 | `crates/orbivisor-api/src/declarative/mod.rs::apply` `crates/orbivisor-api/src/folders.rs::spaces_only` | `crates/orbivisor-api/tests/spaces_only.rs::old_folder_keys_in_manifests_find_the_workspace` | 시험 |
-| 저장한 계획은 세운 노드에서 세운 자격만 쓴다 | `crates/orbivisor-api/src/declarative/mod.rs::Plans` `crates/orbivisor-api/src/declarative/mod.rs::apply` | `crates/orbivisor-api/tests/declarative.rs::saved_plans_go_stale_and_belong_to_their_user` | 시험 |
+| 저장한 계획은 세운 노드에서 세운 자격만 쓴다 | `crates/orbivisor-api/src/declarative/mod.rs::Plans` `crates/orbivisor-api/src/declarative/mod.rs::apply` `web/src/declarative/ApplyYamlDialog.tsx::ApplyYamlDialog` `web/src/declarative/api.ts::applyPlan` | `crates/orbivisor-api/tests/declarative.rs::saved_plans_go_stale_and_belong_to_their_user` `web/src/declarative/ApplyYamlDialog.test.tsx` | 시험 |
 | 본 설정이 바뀐 계획은 낡은 계획이다 | `crates/orbivisor-api/src/declarative/mod.rs::apply` `crates/orbivisor-api/src/declarative/plan.rs::hash` `crates/orbivisor-api/src/declarative/plan.rs::still_valid` `crates/orbivisor-api/src/declarative/kinds/mod.rs::config_fingerprint` | `crates/orbivisor-api/tests/declarative.rs::saved_plans_go_stale_and_belong_to_their_user` `crates/orbivisor-api/tests/declarative.rs::a_vm_moved_after_the_plan_stays_on_its_new_node` `crates/orbivisor-api/src/declarative/kinds/mod.rs::the_fingerprint_skips_server_written_fields` | 시험 |
 | 적용은 Task apply로 돌고 202로 답한다 | `crates/orbivisor-api/src/declarative/mod.rs::start` `crates/orbivisor-api/src/declarative/apply.rs::execute` `crates/orbivisor-api/src/declarative/apply.rs::progress` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::the_apply_set_is_recorded_in_batches` `crates/orbivisor-api/tests/audit.rs::a_dry_run_and_a_started_task_are_told_apart` `crates/orbivisor-types/src/task.rs::declarative_and_acme_ops_are_tagged` | 시험 |
 | 적용은 받은 노드에서 대상마다 하나씩 돈다 | `crates/orbivisor-api/src/declarative/mod.rs::start` `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/tasks.rs::execute` | — | 코드 |
@@ -680,9 +711,17 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 | CLI apply는 보인 계획을 그대로 적용한다 | `crates/orbivisorctl/src/declarative.rs::apply` `crates/orbivisorctl/src/declarative.rs::print_plan` | `crates/orbivisorctl/src/declarative.rs::apply_plans_then_applies_the_shown_plan_and_diff_sets_the_exit_code` | 시험 |
 | CLI apply --plan은 계획을 세운 서버에만 id를 보낸다 | `crates/orbivisorctl/src/declarative.rs::apply` | — | 코드 |
 | 프록시가 참조하는 폴더와 올린 인증서를 먼저 해석한다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs` `crates/orbivisor-api/src/declarative/kinds/tls_certificate.rs::updatable` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::precheck` `crates/orbivisor-api/src/declarative/kinds/vm.rs::lives` `crates/orbivisor-api/src/declarative/plan.rs` | `crates/orbivisor-api/tests/lb_tls.rs::manifests_name_the_certificates_and_keep_the_key` `crates/orbivisor-api/tests/lb_proxy.rs::manifests_name_the_proxy_folder` | 시험 |
-| 선언한 메모리 회수 설정을 패치로 옮긴다 | `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body` `crates/orbivisor-api/src/declarative/kinds/settings.rs::write` | — | 코드 |
+| 설정을 쓸 때 선택된 필드를 설정 패치로 옮긴다 | `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body` `crates/orbivisor-api/src/declarative/kinds/settings.rs::write` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/apply.rs::run_step` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | — | 코드 |
 
 ## 확인 메모
+
+- `Q-2048`을 격리 API에서 재현했다. `role-menus`를 제외한 뒤 계획은 변경 1건과 차단 0건을 반환했다. 적용 작업은 `apply_step_failed`이고 원인은 `cluster_upgrading`이다. 같은 설정을 직접 쓰면 409다. [재현 기록](../../reviews/1100a375/reproduction.md)
+
+- **1100a375 대조** — 계획 200의 설계 `docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md`와 웹의 두 요청, 설정 어댑터에서 실제 패치까지를 확인했다.
+  `crates/orbivisor-api/tests/settings.rs::hidden_menus_are_checked_admin_only_and_wait_for_the_feature`는 직접 패치의 시험이다. 선언형 적용을 통한 메뉴 변경 시험으로 세지 않았다.
+  직접 패치는 역할별 감사 설명을 쓰고, 선언형 경로는 `AuditNote::detached()`를 넘긴 뒤 `crates/orbivisor-api/src/declarative/apply.rs::record`가 계획 id를 포함한 단계별 감사를 남긴다.
+
+- **439f0bb0 대조** — VM과 같은 묶음에서 공유 폴더 선언 조건을 반영했다. 선언 API와 자료형을 대조했다. 실제 마운트 단계를 포함한 통합 시험은 미확인이다.
 
 - **369fe894 대조** — `crates/orbivisor-api/tests/declarative_kinds_a.rs::saml_realms_keep_their_scim_tokens`은 새 SCIM 사례에 한정된 시험이다. 표시 이름 변경 전후의 저장된 SCIM 필드 전체를 비교한 시험이다. 토큰 발급과 삭제는 `scim-tokens`가 다룬다.
 
@@ -695,7 +734,7 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
 - **문서와 코드의 차이**:
   - `docs/guide/declarative.md` 매니페스트와 `POST /apply`의 API 설명 — 칸 이름이 틀리면 `manifest_invalid`에 문서 번호와 칸이 있다 — 종류의 `spec` 안이 틀리면 번호 없이
     종류와 이름으로 알린다(열쇠를 `spec`에서 정하는 `Folder`의 `kind`와 `Grant`는 번호가 있다, `crates/orbivisor-api/src/declarative/plan.rs::invalid_doc`).
-  - 같은 절의 종류 표 — 종류 `NodePower`(내보내기 파일 `270-node-power.yaml`)가 없다 — 코드의 종류는 서른하나이고 `NodePower`가 차례의 끝이다
+  - 같은 절의 종류 표에는 `NodePower`·`TlsCertificate`·`SharedFolder`가 빠졌다. 코드의 32종 중 `SharedFolder`는 볼륨 다음, `TlsCertificate`는 부하 분산기 앞, `NodePower`는 마지막이다
     (`crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER`).
   - 같은 문서 적용·비교·계획·내보내기 — 기능이 없으면 단계가 `cluster_upgrading`으로 막힌다(설계 §8.2도 같다) — 새 VM, 새 볼륨, 새 EVPN 네트워크, 노드 그룹, GPU 풀, 새 훅 디렉터리를 쓰는 ACME DNS 공급자의 미리 확인은 그렇게 막을 수 있지만, 종류의
     기능을 미리 보는 공통 검사는 없다. 적어도 `Q-1047`·`Q-1219`의 종류는 계획을 지나고 적용하는 도중에 실패한다(`crates/orbivisor-api/src/declarative/plan.rs::plan_doc`).
@@ -707,7 +746,7 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
   - 설계 §8.3 — 본 객체의 revision이 바뀌면 `plan_stale`이고 같은 사용자면 된다 — 설정의 지문을 견주고 같은 자격까지 본다(안내서는 코드와 같다).
   - 설계 §13의 표와 `crates/orbivisor-api/src/authz_routes.rs`의 주석 — 루트 `system.read` — 어딘가의 `system.read`다(안내서는 코드와 같다).
   - 설계 §13 감사 — 단계의 감사 줄이 요청 id로 묶인다 — 계획 id로만 묶인다(`D-711`).
-  - `crates/orbivisor-api/src/declarative/kinds/mod.rs::adapter`의 주석 — 스물다섯 종류 — 서른하나다.
+  - `crates/orbivisor-api/src/declarative/kinds/mod.rs::adapter`의 주석 — 스물다섯 종류로 적었고 실제로는 32종이다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
   - 모든 노드가 선언형 적용을 알릴 때만 연다: 문구에 든 노드 이름.
   - 어딘가의 system.read가 있으면 계획을 세울 수 있다: "아무 권한도 없는 사용자".
@@ -718,7 +757,8 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
   - 막힌 단계가 하나라도 있으면 아무것도 적용하지 않는다: "경고만 있는 단계", "있는 VM을 할당량보다 키운다".
   - 바꿀 수 없는 칸과 폴더는 막는다: "다른 폴더를 적는다", "폴더를 적지 않은 문서", "Folder 문서의 부모를 바꾼다", "매니페스트로 바꿀 수 없는 설정", "처음 만드는 설정에 제 API의
     칸을 적는다".
-  - 저장한 계획은 세운 노드에서 세운 자격만 쓴다: "시간이 지났거나 다른 노드다", 256개 한도.
+  - 저장한 계획은 세운 노드에서 세운 자격만 쓴다: "시간이 지났거나 다른 노드다", 256개 한도. 웹 시험은 id만 보낸 것과 창 닫힘을 보고, 작업 추적·새로 읽기·이동 결과까지 직접 단언하지 않는다.
+  - 미리 보기는 계획만 답하고 아무것도 쓰지 않는다 — 웹 시험은 세트명·문서와 변경 필드 표시를 확인한다. 그대로인 단계 생략, 사유 입력 제외, 재시작 표시는 코드로 확인했다.
   - 본 설정이 바뀐 계획은 낡은 계획이다: "같은 문서에 다른 인자를 함께 보낸다", "문서 없이 다른 인자를 보낸다", "본 리소스가 지워졌다", 만들 리소스가 그새 생긴 것. "다른 문서를 함께
     보낸다"는 상태 412만 단언한다.
   - 적용은 Task apply로 돌고 202로 답한다: "진행".
@@ -729,6 +769,7 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
     본문이 계획 id뿐인 것. "다른 서버"의 거절은 보지 않는다). "지우는 켜진 VM은 먼저 끈다"는 `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes`가 일부만 본다(기능 `qemu-it`의 시험이고, 켜진 VM 둘이 지워진
     것만 본다. `power`를 `stopped`로 쓰는 것과 차례와 "게스트가 꺼지지 않는다"는 보지 않는다).
 - **다루지 않는 것**:
+  - 웹의 세트 작성·복원·가지치기·계획 재확인 — `apply-sets`. 메뉴 비교 — `declarative-compare`. 메뉴의 노출과 역할별 편집 — `web-shell`
   - 선언한 칸만 견주는 법, 뺀 칸의 기본값, 레이블, `managed_elsewhere`와 `force_conflicts`, `secretRef`·`secretFrom`, 계획의 비밀 가리기, `restart` 표시, 파일 읽기, CLI
     `plan`·`diff` — `declarative-compare`
   - `GET /manifests`, `/manifests/{kind}/{key}`의 읽기와 지우기, CLI `export` — `manifest-export`
@@ -742,6 +783,10 @@ CLI `apply --plan`은 파일에 적힌 서버가 지금 `--server`와 같을 때
   - Task의 조회·실패 기록의 공통 규칙 — `tasks`, 감사 줄의 저장과 요청의 줄 — `audit-recording`, 409 `cluster_upgrading`의 공통 판정 — `version-compat`, 권한 계산 —
     `effective-permissions`
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
+  - 결함 의심 — `declarative`는 지원하지만 `role-menus`를 알리지 않는 노드가 있을 때, 그 밖에는 유효한 `hidden_menus` 변경이 미리 보기를 통과할 수 있다.
+    `SettingsAdapter::precheck`에서는 이 기능을 확인하지 않고 실제 패치가 `cluster_upgrading`으로 거절한다. 이때 202로 시작한 Task는 `apply_step_failed`로 끝나며
+    `cause`는 `cluster_upgrading`이다. 안내서의 단계별 차단 설명(`D-1205`)과 달라 앞 단계가 이미 끝난 채로 남을 수 있다.
+    근거는 `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter`, `crates/orbivisor-api/src/settings.rs::patch_settings`, `crates/orbivisor-api/src/declarative/apply.rs::execute`다.
   - 차이 대장에 이미 있는 것: `Q-1218`(영역의 레이블만 바꾸는 단계는 `cluster.admin`을 보지 않는다), `Q-1219`·`Q-1047`(계획이 권한과 기능의 부족을 미리 알리지 않는 종류 —
     네트워크 영역은 경로표와 어댑터 어디에도 쓰기 권한이 정해져 있지 않다), `Q-391`·`Q-392`(배치 규칙의 미리 확인과 차례), `Q-769`(대소문자만 다른 폴더), `Q-801`(갈린 폴더의 옛
     경로), `Q-286`·`Q-842`(바꿀 수 있는 설정 칸의 목록), `Q-899`(실패한 단계의 오류 글이 감사와 Task에 남는다), `Q-1238`(인터페이스에 기대는 것이 있는 라우터의 지우기 단계가

@@ -1,6 +1,6 @@
 # volumes
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 2, 5, 10, 88, 127, 190, 194 · 안내서 `docs/guide/storage.md#지울-때-데이터-지우기`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 storage · 계보 계획 2, 5, 10, 88, 127, 190, 194, 199 · 안내서 `docs/guide/storage.md#지울-때-데이터-지우기`
 
 ## Purpose
 
@@ -506,6 +506,11 @@ API는 볼륨을 쓰는 VM이 있으면 늘리기를 그 VM이 디스크를 쓸 
 API는 `DELETE /volumes/{key}`의 볼륨이 준비되지 않았거나, VM의 디스크·CD-ROM이거나, 템플릿 디스크이거나, VM 스냅샷에 담겼거나, 상태와
 상관없이 볼륨 스냅샷이 하나라도 있거나, 연결 복제의 기반이면 409로 거절해야 한다(SHALL).
 
+#### Scenario: 패치 원본 ISO 삭제 제한
+
+- **WHEN** 노드의 패치 원본으로 고른 볼륨이거나 진행 중인 게스트 패치 작업이 참조하는 볼륨을 지우려고 한다
+- **THEN** `volume_in_use`로 거절한다. 각각 원본을 바꾸거나 해당 작업이 끝나야 이 제한이 풀린다
+
 #### Scenario: 붙은 볼륨
 
 - **GIVEN** VM `web`이 볼륨 `root`를 쓴다
@@ -868,7 +873,7 @@ CLI `volume create`는 출처가 없으면 `--pool`과 `--size`를 요구하고,
 | 늘린 뒤 실제 크기를 기록한다 | `crates/orbivisor-api/src/tasks.rs::record_grown_size` `crates/orbivisor-api/src/tasks.rs::set_volume_size` `crates/orbivisor-api/src/tasks.rs::resize_volume` | `crates/orbivisor-api/tests/snapshot_tasks.rs::running_vm_lvm_disk_grows_to_the_lv_size` `crates/orbivisor-api/tests/snapshot_tasks.rs::resize_keeps_volume_labels_written_meanwhile` | 시험 |
 | 늘리기는 디스크를 건드리기 전에 할당량을 잡는다 | `crates/orbivisor-api/src/volumes.rs::resize_volume` `crates/orbivisor-api/src/tasks.rs::resize_volume` `crates/orbivisor-api/src/tasks.rs::clear_disk_bytes` | `crates/orbivisor-api/tests/quotas.rs::growing_an_attached_disk_is_refused` `crates/orbivisor-api/tests/quotas.rs::resizing_reserves_the_quota_before_the_disk_grows` `crates/orbivisor-api/tests/quotas.rs::a_leftover_resize_permit_is_cleared_first` | 시험 |
 | 늘리는 디스크의 VM은 늘리기가 끝난 뒤 켠다 | `crates/orbivisor-reconciler/src/resolve.rs::VolumeResizing` `crates/orbivisor-reconciler/src/config.rs::retry_interval` | `crates/orbivisor-reconciler/tests/reconcile.rs::start_waits_for_a_resize_of_its_disk` `crates/orbivisor-reconciler/tests/reconcile.rs::start_does_not_wait_for_a_pending_resize` | 시험 |
-| 쓰이거나 가리켜지는 볼륨은 지우지 않는다 | `crates/orbivisor-api/src/volumes.rs::delete_volume` `crates/orbivisor-api/src/vms.rs::vm_uses_volume` `crates/orbivisor-api/src/volume_snapshots.rs::snapshots_of` | `crates/orbivisor-api/tests/volumes.rs::isos_in_cdrom_drives_or_snapshots_cannot_be_deleted` `crates/orbivisor-api/tests/snapshots.rs::snapshots_block_vm_and_volume_deletion` `crates/orbivisor-api/tests/templates_api.rs::a_base_with_linked_clones_cannot_be_deleted` `crates/orbivisor-api/tests/volume_snapshots.rs::volumes_are_made_from_a_snapshot_or_a_volume` `crates/orbivisor-api/tests/vms.rs::volume_being_created_cannot_be_deleted` | 시험 |
+| 쓰이거나 가리켜지는 볼륨은 지우지 않는다 | `crates/orbivisor-api/src/volumes.rs::delete_volume` `crates/orbivisor-api/src/vms.rs::vm_uses_volume` `crates/orbivisor-api/src/volume_snapshots.rs::snapshots_of` `crates/orbivisor-api/src/guest_patches.rs::in_use` `crates/orbivisor-api/src/os_patch_files.rs::chosen` | `crates/orbivisor-api/tests/volumes.rs::isos_in_cdrom_drives_or_snapshots_cannot_be_deleted` `crates/orbivisor-api/tests/snapshots.rs::snapshots_block_vm_and_volume_deletion` `crates/orbivisor-api/tests/templates_api.rs::a_base_with_linked_clones_cannot_be_deleted` `crates/orbivisor-api/tests/volume_snapshots.rs::volumes_are_made_from_a_snapshot_or_a_volume` `crates/orbivisor-api/tests/vms.rs::volume_being_created_cannot_be_deleted` `crates/orbivisor-api/tests/guest_patches.rs::a_patch_file_is_attached_only_while_it_is_used` | 시험 |
 | 지우기 Task는 지우기 전에 다시 확인한다 | `crates/orbivisor-api/src/tasks.rs::delete_volume` `crates/orbivisor-api/src/tasks.rs::check_deletable` `crates/orbivisor-api/src/tasks.rs::check_unused` `crates/orbivisor-api/src/tasks.rs::remove_volume` `crates/orbivisor-api/src/tasks/volume_reclaim.rs::until_done` | `crates/orbivisor-api/tests/volumes.rs::isos_in_cdrom_drives_or_snapshots_cannot_be_deleted` `crates/orbivisor-api/tests/volumes.rs::creates_and_deletes_volume_files` `crates/orbivisor-api/tests/volume_reclaim.rs::zeroing_pools_reclaim_only_when_asked_and_deletes_wait` | 시험 |
 | 지우는 중인 볼륨은 새로 쓰이지 않는다 | `crates/orbivisor-api/src/volumes.rs::check_not_deleting` `crates/orbivisor-api/src/volumes.rs::deleting_volumes` `crates/orbivisor-api/src/vms.rs::deleting_volumes` `crates/orbivisor-api/src/backup_api.rs::check_volume_free` `crates/orbivisor-api/src/disk_move.rs::move_volume` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` `crates/orbivisor-api/src/volumes.rs::check_not_injecting` | `crates/orbivisor-api/tests/volume_wipe.rs::a_volume_being_deleted_cannot_be_attached_snapshotted_or_copied` `crates/orbivisor-api/tests/vms.rs::an_iso_being_deleted_cannot_be_inserted` | 시험 |
 | 저장소에서 지우기 전에 풀의 방식대로 데이터를 지운다 | `crates/orbivisor-api/src/tasks.rs::wipe_before_delete` `crates/orbivisor-api/src/tasks.rs::DELETE_WIPING` `crates/orbivisor-types/src/storage.rs::WipeMode` `crates/orbivisor-api/src/tasks.rs::cleanup` | `crates/orbivisor-api/tests/volume_wipe.rs::deleting_a_volume_wipes_it_by_the_pool_policy` | 시험 |
@@ -883,6 +888,8 @@ CLI `volume create`는 출처가 없으면 `--pool`과 `--size`를 요구하고,
 | 볼륨 화면은 할 수 없는 동작을 미리 막는다 | `web/src/storage/VolumesPage.tsx::VolumesPage` `web/src/storage/wipe.ts::poolWipe` | `web/src/storage/VolumesPage.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **439f0bb0 대조** — 패치 원본 ISO 삭제 제한 조건을 반영했다. 게스트의 디스크 연결 시험과 볼륨 삭제 전 검사를 대조했다.
 
 - **계보**:
   - 계획 194 1부에서 CephFS에 파일 볼륨을 두고 CLI에서 qcow2를 기본으로 고른다.

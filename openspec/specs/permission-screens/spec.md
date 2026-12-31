@@ -1,6 +1,6 @@
 # permission-screens
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 access · 계보 계획 62, 77, 83, 102, 151 · 안내서 `docs/guide/folders.md#권한`
+> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 62, 77, 83, 102, 151, 194 · 안내서 `docs/guide/folders.md#권한`
 
 ## Purpose
 
@@ -202,6 +202,11 @@
 - **THEN** `operator`의 권한이 골라진 채로 시작하고, 고친 목록만 `POST /access-roles`로 보낸다
 - **AND** 고치기에는 복사할 역할을 고르는 칸이 없다
 
+#### Scenario: 공유 폴더를 붙일 수 있는 역할
+
+- **WHEN** `operator`를 복사한 역할의 권한을 확인한다
+- **THEN** `share` 묶음의 `share.use`가 선택돼 있다. 이 권한은 개별적으로 끌 수 있다
+
 #### Scenario: 감사자 이름은 예약되어 있다
 
 - **WHEN** 새 역할에 `auditor`와 유효한 권한을 입력한다
@@ -248,7 +253,7 @@
 | 공간의 구성원 탭은 아래로 내려가는 내장 역할 grant를 구성원으로 보인다 | `web/src/inventory/MembersPanel.tsx::memberRole` `web/src/inventory/MembersPanel.tsx::MembersPanel` `web/src/inventory/MembersPanel.tsx::AddMembersDialog` `web/src/inventory/MembersPanel.tsx::SharedPanel` `web/src/inventory/SidePanel.tsx::SidePanel` | `web/src/inventory/Permissions.test.tsx` | 시험 |
 | 웹은 자기 접근을 빼기 전에 대상 이름을 받는다 | `web/src/permissions/grants.ts::revokesSelf` `web/src/permissions/grants.ts::targetName` `web/src/permissions/PermissionsPanel.tsx::PermissionsPanel` `web/src/inventory/MembersPanel.tsx::MembersPanel` `web/src/permissions/SettingsPermissionsPage.tsx::GrantsPage` | `web/src/permissions/permissions.test.tsx` | 시험 |
 | 웹 "사용자로 확인"은 한 사용자가 할 수 있는 것과 근거를 보인다 | `web/src/permissions/CheckAccessDialog.tsx::CheckAccessDialog` `web/src/permissions/human.ts::HUMAN` | `web/src/inventory/Permissions.test.tsx` | 시험 (실기 미확인) |
-| 웹의 역할 작성기는 틀린 이름과 빈 권한 목록을 보내지 않는다 | `web/src/permissions/create/role.tsx::roleProblems` `web/src/permissions/create/role.tsx::roleSpec` `web/src/permissions/create/role.tsx::RESERVED` | `web/src/permissions/permissions.test.tsx` | 시험 |
+| 웹의 역할 작성기는 틀린 이름과 빈 권한 목록을 보내지 않는다 | `web/src/permissions/create/role.tsx::roleProblems` `web/src/permissions/create/role.tsx::roleSpec` `web/src/permissions/create/role.tsx::RESERVED` `web/src/auth/permissions.ts::PRIVILEGES` `web/src/auth/permissions.ts::builtinPrivileges` `web/src/permissions/SettingsPermissionsPage.tsx::PRIVILEGE_GROUPS` `web/src/permissions/create/role.tsx::PRIVILEGE_AREAS` | `web/src/permissions/permissions.test.tsx` | 시험 |
 | 웹은 모르는 권한을 지키며 역할을 저장한다 | `web/src/permissions/create/role.tsx::rolePrivileges` `web/src/permissions/create/role.tsx::RoleComposer` | `web/src/permissions/permissions.test.tsx` | 시험 |
 | 역할과 권한의 설명을 선택한 언어로 읽는다 | `web/src/permissions/SettingsPermissionsPage.tsx::RolesPage` `web/src/permissions/SettingsPermissionsPage.tsx::PrivilegeTree` `web/src/permissions/i18n/ko.json` `web/src/permissions/i18n/en.json` | `web/src/permissions/permissions.test.tsx` | 시험 |
 | USB 사용 권한 선택 | `web/src/auth/permissions.ts::PRIVILEGES` `web/src/usb/VmUsbSection.tsx::VmUsbSection` | — | 코드 |
@@ -269,6 +274,7 @@
   - `docs/guide/folders.md#공간`(구성원 역할 셋) — 다른 역할이나 내려가지 않는 grant는 "설정 › 고급 권한에서 바꾼다" — 그 화면에는 더하기와 빼기만 있고 바꾸기가 없으며, 클러스터 관리자에게만 열린다. 앵커 —
     `web/src/permissions/SettingsPermissionsPage.tsx::GrantsPage`.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - `share` 묶음과 `operator`를 복사할 때의 `share.use` 선택 상태는 코드로 확인했다.
   - 내장 감사자와 같은 이름의 사용자 정의 역할을 구별해 보내는 것, `auditor` 이름으로 새 역할을 만들지 못하는 것.
   - 웹의 권한 판은 직접 건 grant와 물려받은 grant를 갈라 보인다: "물려받은 grant", "권한을 줄 수 없는 사용자".
   - 웹은 줄 수 있는 역할만 고르게 하고 미리 확인이 거절하면 막는다: 미리 확인의 답이 오기 전의 단추, "여러 주체 가운데 일부만 됐다".

@@ -1,6 +1,6 @@
 # ai-chat
 
-> 기준 main `79184548` (2026-12-27) · 도메인 automation · 계보 계획 84, 125 · 안내서 `docs/guide/assistant.md#묻기-웹cli`
+> 기준 main `1100a375` (2026-12-31) · 도메인 automation · 계보 계획 84, 125 · 안내서 `docs/guide/assistant.md#묻기-웹cli`
 
 ## Purpose
 
@@ -520,6 +520,12 @@ CLI는 `ai` 아래의 `ai list`·`ai show`·`ai sent`·`ai rm`으로 대화의 �
 웹 도우미 서랍은 화면이 질문이나 맥락을 건네며 열면 새 대화의 입력 칸에 채워 두기만 하고 사람이 보낼 때 물으며, 열린 대화에는 이어 묻고, 대화는 확인을 받은 뒤에만 지워야
 한다(SHALL).
 
+#### Scenario: 도우미 서랍의 폭을 조절한다
+
+- **WHEN** 넓은 화면에서 왼쪽 가장자리를 끌거나 초점을 두고 왼쪽 또는 오른쪽 화살표를 누른다
+- **THEN** 왼쪽은 넓히고 오른쪽은 좁힌다. 키 한 번에 40px씩 바꾸고 360px부터 창 폭의 96%를 반올림한 값까지로 제한한다
+- **AND** 사용자의 `sheet.assistant`에 폭을 기억한다. 가장자리를 두 번 누르면 기본 폭으로 돌아가고 작은 화면에서는 조절 손잡이를 감춘다
+
 #### Scenario: 화면이 질문을 건네며 연다
 
 - **WHEN** VM `web-1`의 맥락과 질문 `why is it slow?`를 건네며 서랍을 연다
@@ -573,9 +579,11 @@ CLI는 `ai` 아래의 `ai list`·`ai show`·`ai sent`·`ai rm`으로 대화의 �
 | CLI의 ask는 답을 끝까지 받고 얻지 못하면 실패한다 | `crates/orbivisorctl/src/ask.rs::ask_within` `crates/orbivisorctl/src/ask.rs::follow` `crates/orbivisorctl/src/ask.rs::cancel_turn` `crates/orbivisorctl/src/ask.rs::TURN_DEADLINE` `crates/orbivisorctl/src/ask.rs::outcome` `crates/orbivisorctl/src/ask.rs::RECONNECTS` `crates/orbivisorctl/src/ask.rs::evidence_label` | `crates/orbivisorctl/src/ask.rs::a_typical_turn_prints_the_answer_and_its_evidence` `crates/orbivisorctl/src/ask.rs::continuing_asks_the_conversation_and_skips_older_turns` `crates/orbivisorctl/src/ask.rs::a_refusal_fails_with_its_reason` `crates/orbivisorctl/src/ask.rs::ctrl_c_cancels_the_turn` `crates/orbivisorctl/src/ask.rs::a_turn_past_the_deadline_is_cancelled_and_fails` `crates/orbivisorctl/src/ask.rs::a_dropped_stream_is_resumed_and_a_reset_discards_text` `crates/orbivisorctl/src/ask.rs::json_output_is_one_document` `crates/orbivisorctl/src/ask.rs::a_cut_off_or_incomplete_answer_is_shown_and_fails` `crates/orbivisorctl/src/ask.rs::evidence_labels_are_drawn_from_their_code` | 시험 |
 | CLI의 ai는 대화를 보이고 지운다 | `crates/orbivisorctl/src/ask.rs::ai` `crates/orbivisorctl/src/ask.rs::print_conversation` `crates/orbivisorctl/src/ask.rs::clean_line` `crates/orbivisorctl/src/ask.rs::print_json` | `crates/orbivisorctl/src/ask.rs::conversations_proposals_and_usage` `crates/orbivisorctl/src/ask.rs::escape_sequences_from_the_model_never_reach_the_terminal` `crates/orbivisorctl/src/ask.rs::control_and_escape_sequences_are_stripped` `crates/orbivisorctl/src/ask.rs::every_server_error_text_is_cleaned` | 시험 |
 | 웹은 모델의 글을 글자로만 그린다 | `web/src/assistant/text.tsx::AnswerText` `web/src/assistant/href.ts::safeHref` `web/src/assistant/useConversation.ts::useConversation` | `web/src/assistant/text.test.tsx` `web/src/assistant/href.test.ts` `web/src/assistant/AssistantDrawer.test.tsx` | 시험 |
-| 웹 서랍은 사람이 보낼 때만 묻고 확인한 뒤에 지운다 | `web/src/assistant/AssistantDrawer.tsx::AssistantDrawer` `web/src/layout/assistantEntry.tsx::openAssistant` | `web/src/assistant/AssistantDrawer.test.tsx` | 시험 |
+| 웹 서랍은 사람이 보낼 때만 묻고 확인한 뒤에 지운다 | `web/src/assistant/AssistantDrawer.tsx::AssistantDrawer` `web/src/layout/assistantEntry.tsx::openAssistant` `web/src/components/ResizableSheet.tsx::ResizableSheetContent` `web/src/components/ResizableSheet.tsx::Edge` `web/src/assistant/AssistantDrawer.tsx` | `web/src/assistant/AssistantDrawer.test.tsx` `web/src/components/ResizableSheet.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **1100a375 대조** — 도우미 서랍을 끌거나 화살표 키로 조절하고 초기화하는 동작을 확인했다. 키와 폭 저장은 공통 서랍 시험에 근거한다.
 
 - **계보**:
   - 계획 84(설계 `docs/superpowers/specs/2026-12-02-ai-ops-design.md`)가 대화·근거·CLI·웹 서랍과 권한 `assistant.use`, 기능 `ai-assistant`를 만들었다.
