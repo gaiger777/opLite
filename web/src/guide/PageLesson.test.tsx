@@ -1,16 +1,45 @@
-// 계획 116: "이 화면" 안내 — 모든 메뉴 화면에 문구가 있고, 처음 할 일은 실제 상태로 체크되며, 접으면 기억한다
-import { screen, within } from "@testing-library/react";
+// 화면 설명(계획 116·198, 사용자 2026-12-31): 모든 메뉴 화면에 문구가 있고, 제목 옆 ⓘ가 여는 오른쪽 패널에 그림·설명·시작 단계가
+// 보이며, 사용자의 권한에 따라 내용이 다르다
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { PAGE_PRIVILEGES } from "@/guide/access";
 import { CHAPTERS } from "@/guide/path";
 import { type DiagramId, DIAGRAM_IDS } from "@/help/diagramIds";
 import { type Flow, FLOWS } from "@/help/diagrams/flows";
+import { closeHelp } from "@/help/help";
+import { HelpPanel } from "@/help/HelpPanel";
 import i18n from "@/i18n";
 import { GROUPS } from "@/layout/nav";
 import { pool, vm, volume } from "@/test/fixtures";
+import { expectNoAxeViolations } from "@/test/axe";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
+import "@/permissions/strings";
+
+afterEach(() => act(closeHelp));
+
+/** 화면 머리의 ⓘ를 눌러 오른쪽 패널을 연다 */
+async function openInfo(nav: string, options: Parameters<typeof renderPage>[1] = {}) {
+  const view = renderPage(
+    <>
+      <PageHeader nav={nav} />
+      <HelpPanel />
+    </>,
+    options,
+  );
+  await userEvent.setup().click(await screen.findByRole("button", { name: /^Help: About / }));
+  const panel = await screen.findByRole("dialog", { name: /^About / });
+  await within(panel).findByRole("heading", { name: "What is it" });
+  const close = () => {
+    act(closeHelp);
+    view.unmount();
+  };
+  return { panel, close };
+}
+const step = (panel: HTMLElement, id: string) =>
+  panel.querySelector<HTMLElement>(`[data-guide-step="${id}"]`)!;
 
 it("explains every menu page with a picture in both languages", () => {
   const missing: string[] = [];
@@ -60,63 +89,74 @@ it("builds the manual from menu pages, each at most once", () => {
   }
 });
 
-it("shows the picture and explanation of the page, its place in the manual, and hides all guides on request", async () => {
-  mockLists({});
-  const user = userEvent.setup();
-  renderPage(
-    <>
-      <PageHeader nav="/load-balancers" />
-      <EmptyState title="No load balancers." diagram="loadBalancer" />
-      <EmptyState title="No rules." diagram="securityGroup" />
-    </>,
-  );
-  const guide = await screen.findByRole("region", { name: "About this page" });
-  expect(await within(guide).findByRole("img", { name: /Load balancer diagram/ })).toBeVisible();
-  for (const name of ["What is it", "When to use it", "How it works", "Watch out"]) {
-    expect(within(guide).getByRole("heading", { name })).toBeInTheDocument();
+it("tells users without a permission what to check on every page they cannot change", () => {
+  const topics = new Set(GROUPS.flatMap((g) => g.items.flatMap((i) => i.pages.map((p) => p.help))));
+  topics.add("flowSuggestions"); // 방화벽 화면 안의 탭(`FirewallHeader`)
+  const missing: string[] = [];
+  for (const [topic, privileges] of Object.entries(PAGE_PRIVILEGES)) {
+    if (!topics.has(topic)) missing.push(`${topic}: not a menu page`);
+    for (const lng of ["ko", "en"]) {
+      if (!i18n.exists(`helpInfo.${topic}.page.view`, { lng })) missing.push(`${lng} ${topic}`);
+      for (const p of privileges) {
+        if (!i18n.exists(`roleInfo.privilege.${p}.name`, { lng })) missing.push(`${lng} ${p}`);
+      }
+    }
   }
-  expect(within(guide).getByRole("button", { name: /Read in Help: / })).toBeVisible();
-  // 같은 그림은 한 번만, 다른 그림은 빈 상태에 그대로
-  const empty = (title: string) =>
-    screen.getByText(title).closest<HTMLElement>("[data-slot=empty-state]")!;
-  expect(within(empty("No load balancers.")).queryByRole("img")).not.toBeInTheDocument();
-  expect(await within(empty("No rules.")).findByRole("img")).toBeInTheDocument();
-  await user.click(within(guide).getByRole("button", { name: "Hide on every page" }));
-  expect(document.documentElement.dataset.guides).toBe("off");
-  delete document.documentElement.dataset.guides;
-  localStorage.clear();
+  expect(missing).toEqual([]);
 });
 
-it("opens a guide that was collapsed when it was only one line", async () => {
+it("keeps the page free of explanations and opens them on the right from the ⓘ", async () => {
   mockLists({});
-  localStorage.setItem(`opl.${ADMIN.user}.guide./volumes`, "closed");
-  renderPage(<PageHeader nav="/volumes" />);
-  expect(await screen.findByRole("region", { name: "About this page" })).toBeVisible();
-  localStorage.clear();
+  const { panel } = await openInfo("/load-balancers");
+  expect(screen.queryByRole("region", { name: "About this page" })).not.toBeInTheDocument();
+  expect(await within(panel).findByRole("img", { name: /Load balancer diagram/ })).toBeVisible();
+  for (const name of ["What is it", "When to use it", "How it works", "Watch out"]) {
+    expect(within(panel).getByRole("heading", { name })).toBeInTheDocument();
+  }
+  expect(within(panel).queryByRole("heading", { name: "What to check on this page" })).toBeNull();
+  expect(within(panel).getByRole("button", { name: /Read in Help: / })).toBeVisible();
+  await expectNoAxeViolations(panel);
 });
 
-it("checks first steps from the real state, links the rest and remembers when collapsed", async () => {
+it("shows a viewer what to check instead of how to change things", async () => {
   mockLists({ "storage-pool": [pool("local")] });
-  const user = userEvent.setup();
-  const first = renderPage(<PageHeader nav="/volumes" />);
-  const guide = await screen.findByRole("region", { name: "About this page" });
-  const pool_ = guide.querySelector<HTMLElement>('[data-guide-step="pool"]')!;
-  await within(pool_).findByText("Done");
+  const { panel } = await openInfo("/volumes", { as: { ...ADMIN, role: "viewer" } });
+  expect(
+    await within(panel).findByRole("heading", { name: "What to check on this page" }),
+  ).toBeVisible();
+  expect(within(panel).getByRole("heading", { name: "View only" })).toBeVisible();
+  expect(panel.querySelector("[data-help-access]")).toHaveTextContent("ask an administrator");
+  expect(within(panel).queryByRole("heading", { name: "Watch out" })).not.toBeInTheDocument();
+  expect(panel.querySelector("[data-guide-step]")).toBeNull();
+});
+
+it("lists what an operator may and may not do on a page", async () => {
+  mockLists({});
+  const { panel } = await openInfo("/vms", { as: { ...ADMIN, role: "operator" } });
+  const access = panel.querySelector<HTMLElement>("[data-help-access]")!;
+  const [can, cannot] = [/^You can: /, /^You have no permission to: /].map((name) =>
+    [...access.querySelectorAll("p")].find((p) => name.test(p.textContent!))!,
+  );
+  const name = (p: string) => i18n.t(`roleInfo.privilege.${p}.name`);
+  expect(can).toHaveTextContent(name("vm.create"));
+  expect(can).not.toHaveTextContent(name("vm.export"));
+  expect(cannot).toHaveTextContent(name("vm.export"));
+  // 바꿀 수 있는 화면이므로 설명은 그대로다
+  expect(within(panel).getByRole("heading", { name: "When to use it" })).toBeInTheDocument();
+});
+
+it("checks first steps from the real state and links the rest", async () => {
+  mockLists({ "storage-pool": [pool("local")] });
+  const { panel } = await openInfo("/volumes");
+  await within(step(panel, "pool")).findByText("Done");
   // 다 한 일은 줄을 긋지 않고 표만 단다(링크도 없다)
-  expect(pool_.querySelector(".line-through")).toBeNull();
-  expect(within(pool_).queryByRole("link")).not.toBeInTheDocument();
+  expect(step(panel, "pool").querySelector(".line-through")).toBeNull();
+  expect(within(step(panel, "pool")).queryByRole("link")).not.toBeInTheDocument();
   // 이 화면 자신의 만들기는 링크 없이 글로만 — 그 단추는 화면 머리에 하나만 있다
-  const disk = guide.querySelector<HTMLElement>('[data-guide-step="disk"]')!;
-  expect(disk).toHaveTextContent("Create an empty volume");
-  expect(within(disk).queryByRole("link")).not.toBeInTheDocument();
-  await user.click(within(guide).getByRole("button", { name: /Collapse the guide/ }));
-  expect(screen.queryByRole("region", { name: "About this page" })).not.toBeInTheDocument();
-  first.unmount();
-  renderPage(<PageHeader nav="/volumes" />);
-  const reopen = await screen.findByRole("button", { name: "About this page" });
-  expect(screen.queryByRole("region", { name: "About this page" })).not.toBeInTheDocument();
-  await user.click(reopen);
-  expect(await screen.findByRole("region", { name: "About this page" })).toBeVisible();
+  expect(step(panel, "disk")).toHaveTextContent("Create an empty volume");
+  expect(within(step(panel, "disk")).queryByRole("link")).not.toBeInTheDocument();
+  // 관리자는 모두 할 수 있으므로 권한 안내가 없다
+  expect(panel.querySelector("[data-help-access]")).toBeNull();
 });
 
 it("links the image step to making a VM from the newest ready image, and shows plain text without one", async () => {
@@ -132,17 +172,14 @@ it("links the image step to making a VM from the newest ready image, and shows p
       image("debian", "019a0f3c-0000-7000-8002-000000000003", "pending"),
     ],
   });
-  const first = renderPage(<PageHeader nav="/images" />);
-  const guide = await screen.findByRole("region", { name: "About this page" });
+  const { panel, close } = await openInfo("/images");
   expect(
-    await within(guide).findByRole("link", { name: "Make a VM from an image — ubuntu" }),
+    await within(panel).findByRole("link", { name: "Make a VM from an image — ubuntu" }),
   ).toHaveAttribute("href", "/vms/-new?purpose=image&image=ubuntu");
-  first.unmount();
+  close();
 
   mockLists({ volume: [] });
-  renderPage(<PageHeader nav="/images" />);
-  const empty = await screen.findByRole("region", { name: "About this page" });
-  const row = empty.querySelector<HTMLElement>('[data-guide-step="imageVm"]')!;
+  const row = step((await openInfo("/images")).panel, "imageVm");
   await within(row).findByText("Make a VM from an image");
   expect(within(row).queryByRole("link")).not.toBeInTheDocument();
   // 링크가 없는 할 일은 왜 없는지 말한다
@@ -151,9 +188,7 @@ it("links the image step to making a VM from the newest ready image, and shows p
 
 it("shows the backup step on the backups page as plain text, not a link back to the same page", async () => {
   mockLists({ backup: [] });
-  renderPage(<PageHeader nav="/backups" />);
-  const guide = await screen.findByRole("region", { name: "About this page" });
-  const row = guide.querySelector<HTMLElement>('[data-guide-step="backup"]')!;
+  const row = step((await openInfo("/backups")).panel, "backup");
   await within(row).findByText("Check the first backup");
   expect(within(row).queryByRole("link")).not.toBeInTheDocument();
   expect(row).toHaveTextContent("appears in this list after a backup schedule runs");
@@ -199,27 +234,22 @@ it("links the HA step to the VM list, and shows plain text without a VM", async 
       withId(vm("cache", "running"), 3, false),
     ],
   });
-  const first = renderPage(<PageHeader nav="/ha-groups" />);
-  const guide = await screen.findByRole("region", { name: "About this page" });
+  const first = await openInfo("/ha-groups");
   expect(
-    await within(guide).findByRole("link", {
+    await within(first.panel).findByRole("link", {
       name: /Turn on HA for a VM \(HA column in the VM list\)/,
     }),
   ).toHaveAttribute("href", "/vms");
-  first.unmount();
+  first.close();
 
   // HA가 켜진 VM이 하나라도 있으면 다 한 일이다(옛 `true`도, 정책 객체도)
   mockLists({ vm: [withId(vm("db", "running"), 1, true)] });
-  const second = renderPage(<PageHeader nav="/ha-groups" />);
-  const doneGuide = await screen.findByRole("region", { name: "About this page" });
-  const doneRow = doneGuide.querySelector<HTMLElement>('[data-guide-step="haVm"]')!;
-  await within(doneRow).findByText("Done");
-  second.unmount();
+  const second = await openInfo("/ha-groups");
+  await within(step(second.panel, "haVm")).findByText("Done");
+  second.close();
 
   mockLists({ vm: [] });
-  renderPage(<PageHeader nav="/ha-groups" />);
-  const empty = await screen.findByRole("region", { name: "About this page" });
-  const row = empty.querySelector<HTMLElement>('[data-guide-step="haVm"]')!;
+  const row = step((await openInfo("/ha-groups")).panel, "haVm");
   await within(row).findByText("Turn on HA for a VM (HA column in the VM list)");
   expect(within(row).queryByRole("link")).not.toBeInTheDocument();
   expect(row).toHaveTextContent("available after you create a VM");

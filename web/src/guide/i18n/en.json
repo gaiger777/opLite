@@ -1,8 +1,5 @@
 {
   "pageGuide": {
-    "title": "About this page",
-    "show": "Show the page guide",
-    "hide": "Collapse the guide (reopen it with 'About this page' by the title)",
     "first": "First steps",
     "done": "Done",
     "steps": {
@@ -25,14 +22,6 @@
       "placementRule": "Create a placement rule",
       "template": "Keep a template (from the VM list)"
     },
-    "part": {
-      "what": "What is it",
-      "when": "When to use it",
-      "how": "How it works",
-      "caution": "Watch out"
-    },
-    "hideAll": "Hide on every page",
-    "hiddenAll": "Page guides are hidden. Choose \"Show explanations\" in the user menu to bring them back.",
     "manual": {
       "place": "Read in Help: {{chapter}}",
       "contents": "Contents",
@@ -74,6 +63,27 @@
           "title": "Grow and automate",
           "goal": "Bring in VMs from elsewhere and grow with large storage, GPUs, Kubernetes and automation."
         }
+      }
+    },
+    "access": {
+      "title": "Your permissions on this page",
+      "readOnly": "View only",
+      "can": "You can",
+      "cannot": "You have no permission to",
+      "ask": "If you need one, ask an administrator for a role or a folder permission.",
+      "byAdmin": "done by a user with permission"
+    },
+    "role": {
+      "title": "Your role",
+      "goal": "This help is shown for the role and permissions of the account you signed in with.",
+      "can": "You can",
+      "extra": "Additional permissions",
+      "cannot": "Restricted",
+      "more": "If you need more",
+      "ask": "Tell an administrator which task you need and on which VM or folder, and ask for a role change or a folder permission.",
+      "none": {
+        "can": "View and work with only the folders and resources you were given permission for.",
+        "cannot": "Resources without a permission and cluster-wide information are not shown."
       }
     }
   }

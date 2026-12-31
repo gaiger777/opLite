@@ -9,6 +9,7 @@ import { closeHelp, openHelp } from "@/help/help";
 import { HelpPanel } from "@/help/HelpPanel";
 import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
+import { renderPage } from "@/test/render";
 
 beforeAll(() => {
   i18n.addResourceBundle(
@@ -62,26 +63,17 @@ it("draws every diagram with a name", async () => {
   }
 });
 
-it("remembers a closed page intro and keeps the ⓘ", async () => {
+it("keeps the page intro in the ⓘ panel only", async () => {
   const user = userEvent.setup();
-  const { unmount } = render(
+  renderPage(
     <>
       <PageHeader title="Pools" help="demo" intro="Where VM disks live." />
       <HelpPanel />
     </>,
   );
-  expect(screen.getByText("Where VM disks live.")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: /Hide the introduction/ }));
+  const info = await screen.findByRole("button", { name: "Help: About Pools" });
   expect(screen.queryByText("Where VM disks live.")).not.toBeInTheDocument();
-  unmount();
-  render(
-    <>
-      <PageHeader title="Pools" help="demo" intro="Where VM disks live." />
-      <HelpPanel />
-    </>,
-  );
-  expect(screen.queryByText("Where VM disks live.")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Help: About Pools" }));
+  await user.click(info);
   const panel = await screen.findByRole("dialog", { name: "About Pools" });
   expect(await within(panel).findByText("Where VM disks live.")).toBeInTheDocument();
 });

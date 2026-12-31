@@ -157,7 +157,7 @@
       "pendingOf": "{{field}} on next restart: {{value}}",
       "network": "Network",
       "step": {
-        "label": "Bars",
+        "label": "Interval",
         "hour": "Hourly",
         "day": "Daily",
         "week": "Weekly",
@@ -174,7 +174,7 @@
       "netTotal": "Total received {{rxPackets}} packets ({{rxBytes}}) · sent {{txPackets}} packets ({{txBytes}})",
       "barTitle": "{{label}} — received {{rx}} · sent {{tx}}",
       "barQuality": "Quality: {{quality}}",
-      "barsOf": "{{title}}, {{count}} bars ({{step}})",
+      "barsOf": "{{title}}, {{count}} intervals ({{step}})",
       "cpuDisk": "CPU seconds · disk read/write",
       "cpu": "CPU seconds",
       "diskRw": "Disk read/write",
@@ -183,7 +183,7 @@
       "table": {
         "show": "Show as table",
         "segments": "Allocation segments",
-        "steps": "Usage per bar",
+        "steps": "Usage per interval",
         "start": "Start",
         "end": "End",
         "power": "Power",

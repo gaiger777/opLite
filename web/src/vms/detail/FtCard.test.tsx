@@ -43,7 +43,7 @@ const solo = (reason: Extract<FtStatus["state"], { kind: "solo" }>["reason"]) =>
 it.each<[string, FtStatus["state"] | undefined, string, string | null]>([
   ["not started", undefined, "Not started", "Not started yet."],
   ["protected", { kind: "protected" }, "Protected", null],
-  ["seeding", { kind: "seeding" }, "Making the second copy", null],
+  ["seeding", { kind: "seeding" }, "Making the standby", null],
   ["paused by a user", { kind: "paused" }, "Paused", "Paused by a user."],
   ["paused by a backup", { kind: "paused", task: "t9" }, "Paused", "Paused during a backup."],
   [
@@ -110,7 +110,7 @@ it("pauses, resumes and hands over", async () => {
   await waitFor(() => expect(asked).toEqual(["pause"]));
   await user.click(screen.getByRole("button", { name: "Test failover" }));
   const dialog = await screen.findByRole("alertdialog", {
-    name: "Hand web over to the second node?",
+    name: "Hand web over to the standby node?",
   });
   await user.click(within(dialog).getByRole("button", { name: "Test failover" }));
   await waitFor(() => expect(asked).toEqual(["pause", "test-failover"]));
@@ -121,7 +121,7 @@ it("pauses, resumes and hands over", async () => {
   expect(screen.queryByRole("button", { name: "Test failover" })).toBeNull();
 });
 
-it("goes on with the second node only when the node that ran the VM is gone", async () => {
+it("goes on with the standby node only when the node that ran the VM is gone", async () => {
   const user = userEvent.setup();
   const on = node("n1", "svc01");
   const off = { ...on, status: { ...on.status, online: false } };
@@ -134,14 +134,14 @@ it("goes on with the second node only when the node that ran the VM is gone", as
     }),
   );
   const { unmount } = renderPage(<FtCard vm={ftVm({ kind: "protected" })} />);
-  await user.click(await screen.findByRole("button", { name: "Go on with the second node" }));
-  expect(screen.getByText(/If both copies stopped/)).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: "Go on with the standby node" }));
+  expect(screen.getByText(/If both stopped/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Pause", hidden: true })).toBeNull();
   expect(screen.queryByRole("button", { name: "Test failover", hidden: true })).toBeNull();
   const dialog = await screen.findByRole("alertdialog", {
-    name: "Go on with web on the second node?",
+    name: "Go on with web on the standby node?",
   });
-  const go = within(dialog).getByRole("button", { name: "Go on with the second node" });
+  const go = within(dialog).getByRole("button", { name: "Go on with the standby node" });
   expect(go).toBeDisabled();
   await user.type(within(dialog).getByRole("textbox"), "web");
   await user.click(go);
@@ -156,7 +156,7 @@ it("goes on with the second node only when the node that ran the VM is gone", as
     />,
   );
   expect(await screen.findByText("svc02 → svc01 · maintenance")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Go on with the second node" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Go on with the standby node" })).toBeNull();
 });
 
 it("has no buttons without the rights to the VM", async () => {
@@ -215,7 +215,7 @@ it("tells what turning it on costs and shows what the server refuses", async () 
   for (const note of [/Stop and start/, /2 GiB/, /dedicated network/, /IPv6/, /about a minute/]) {
     expect(within(dialog).getByText(note)).toBeInTheDocument();
   }
-  const select = await within(dialog).findByLabelText("Second node");
+  const select = await within(dialog).findByLabelText("Standby node");
   expect(within(select).queryByText("svc01")).toBeNull();
   await user.selectOptions(select, "svc02");
   await user.click(within(dialog).getByRole("button", { name: "Turn on" }));

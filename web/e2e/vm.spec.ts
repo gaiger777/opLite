@@ -95,8 +95,8 @@ async function scheduledSnapshots(page: Page) {
 }
 
 /**
- * 계획 70: 큰 인프라 지도 — 홈의 넓은 서랍(`/?map=1`, 늦게 읽는 조각). 켜 둔 VM `vm`이 노드 블록 위 타일로 보이고, 키보드(`]`·화살표·Enter)와
- * 진짜 브라우저의 타일 누르기(SVG 점 적중 검사)가 서랍을 열며, 목록 보기·동작 줄이기·어둠 테마·휴대폰 폭(가로 스크롤 없음)을 본다.
+ * 계획 70: 큰 인프라 지도 — 홈의 넓은 서랍(`/?map=1`, 늦게 읽는 조각). 켜 둔 VM `vm`이 노드 블록 위 타일로 보이고, 진짜 브라우저의
+ * 타일 누르기(SVG 점 적중 검사)가 서랍을 열며, 목록 보기·동작 줄이기·어둠 테마·휴대폰 폭(가로 스크롤 없음)을 본다.
  * 지도는 메뉴 항목이 아니다(계획 78 — 홈 지도와 겹침): 노드별 현황 "맵" 보기의 "크게 보기"로 서랍을 열고, 팔레트 명령
  * "인프라 지도(크게)"로도 한 번 연다(리뷰 2 웹 중요 1). 옛 `/cluster/map`은 그 서랍으로 넘긴다.
  */
@@ -133,48 +133,14 @@ async function clusterMap(page: Page, vm: string) {
     0,
   );
 
-  // 키보드: 노드에 초점 → `]`로 그 노드의 VM 타일(화면 초점은 노드에 남고 aria-live 줄이 읽는다) → Enter로 서랍
-  const live = page.locator("p[aria-live=polite]").filter({ hasText: /^(Node|VM) / });
-  // 처음 초점은 노드 자신의 이름(aria-label)으로 읽고, 옮겨 갈 때부터 aria-live 줄이 읽는다.
-  await node.focus();
-  await expect(node).toBeFocused();
-  await page.keyboard.press("]");
-  await expect(live).toHaveText(new RegExp(`^VM ${vm}, Running, node node1`));
-  await expect(node).toBeFocused();
-  await page.keyboard.press("Enter");
-  // 서랍 조각은 처음 열 때 받는다.
-  let sheet = page.getByRole("dialog", { name: vm, exact: true });
-  await expect(sheet.getByRole("heading", { name: vm, exact: true })).toBeVisible();
-  await expect(sheet.getByRole("button", { name: "Migrate…" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(sheet).toBeHidden();
-  await expect(node).toBeFocused();
-  // `[`는 그림 안에서 노드로 나온다(그림 밖에서는 전역 단축키 — 사이드바 접기).
-  await page.keyboard.press("[");
-  await expect(live).toHaveText(/^Node node1, /);
-  await page.keyboard.press("Enter");
-  sheet = page.getByRole("dialog", { name: "node1", exact: true });
+  // 노드 블록 누르기 → 노드 서랍(조각은 처음 열 때 받는다), Esc로 닫으면 초점이 그 노드로 돌아온다. 지도에는 키보드 조작이 없다.
+  await node.click();
+  let sheet = page.getByRole("dialog", { name: "node1", exact: true });
   await expect(sheet.getByRole("heading", { name: "node1", exact: true })).toBeVisible();
   await expect(sheet.getByRole("button", { name: "Node actions" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
-
-  // 계획 71: VM 타일에서 `m`(끌어 옮기기의 키보드 길). 판정 함수는 서랍 조각과 함께 오는데 위에서 서랍을 열었으니 왔다.
-  // 노드가 하나라 놓을 곳이 없다고 끌기 틀의 알림 줄이 읽고, Esc는 취소하고 초점을 노드에 돌려준다.
-  // 서랍 뒤 노드별 현황의 "맵" 보기도 끌기 틀(알림 줄)을 가지므로, 말한 줄만 본다.
-  const announcer = page.locator("div[role=status][aria-live=polite]").filter({ hasText: /\S/ });
   await expect(node).toBeFocused();
-  await page.keyboard.press("]");
-  await expect(live).toHaveText(new RegExp(`^VM ${vm}, `));
-  await page.keyboard.press("m");
-  await expect(announcer).toHaveText(`Moving ${vm}: no node can take it. Escape cancels.`);
-  await expect(page.locator("html")).toHaveAttribute("data-dnd-held", /.*/);
-  await page.keyboard.press("Escape");
-  await expect(announcer).toHaveText("Cancelled.");
-  await expect(page.locator("html")).not.toHaveAttribute("data-dnd-held", /.*/);
-  await expect(node).toBeFocused();
-  await page.keyboard.press("[");
-  await expect(live).toHaveText(/^Node node1, /);
 
   // 진짜 브라우저의 가리키기·누르기: 타일은 합친 경로라 DOM 원소가 없고, 적중 검사가 그 점의 타일을 찾는다.
   const box = (await tileText.boundingBox())!;
@@ -227,7 +193,7 @@ async function clusterMap(page: Page, vm: string) {
   ).toBe(true);
   await page.setViewportSize(wide);
 
-  // Esc(노드 단계)로 큰 맵 서랍을 닫으면 주소에서 `map`이 빠진다. 옛 주소 `/cluster/map`은 이 서랍으로 넘긴다.
+  // Esc로 큰 맵 서랍을 닫으면 주소에서 `map`이 빠진다. 옛 주소 `/cluster/map`은 이 서랍으로 넘긴다.
   await node.focus();
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();

@@ -440,7 +440,7 @@
       "POST /vms/{key}/ft/pause": "Pause fault tolerance of VM {{key}}",
       "POST /vms/{key}/ft/resume": "Resume fault tolerance of VM {{key}}",
       "POST /vms/{key}/ft/test-failover": "Test failover of VM {{key}}",
-      "POST /vms/{key}/ft/take-over": "Go on with the second copy of VM {{key}}"
+      "POST /vms/{key}/ft/take-over": "Go on with the standby of VM {{key}}"
     },
     "vmAction": {
       "start": "Start",

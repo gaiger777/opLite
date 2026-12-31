@@ -263,7 +263,11 @@ export function AppLayout() {
                 {denied ? (
                   <div className="flex flex-col gap-4">
                     <PageHeader title={t(pageTitleKey(hit))} />
-                    <EmptyState icon={ShieldOff} title={t("nav.noAccess")} />
+                    <EmptyState
+                      icon={ShieldOff}
+                      title={t("nav.noAccess")}
+                      description={t("nav.noAccessHint")}
+                    />
                   </div>
                 ) : (
                   // 처음 설정 도우미가 연 만들기 대화상자(`?setup=`)의 마법사 모드(계획 80-8)

@@ -212,7 +212,7 @@
       "link_down": "Check the port's cable and switch port. The alert clears by itself once the link is back.",
       "cpu_incompatible": "Set the VM's CPU model to one both nodes support and restart it. Or stop the VM and migrate it cold.",
       "blockers": "Remove or change the listed items on the VM. If you can't, stop the VM and migrate it cold.",
-      "ha_error": "Read the HA error on the VM's summary. Free up memory if no node has room, and loosen the HA group or placement rules if they are too narrow.",
+      "ha_error": "Read the HA error on the VM's Overview tab. Free up memory if no node has room, and loosen the HA group or placement rules if they are too narrow.",
       "store_unavailable": "Run a connection check on the backup stores page. Check its address, credentials and network. Backups work again once it connects.",
       "store_failure": "Check the store's error and free space on the backup stores page. Fix it, then run the backup again.",
       "pools_not_ready": "Check each pool's per-node error on the storage pools page. Pools become ready by themselves once mounts and connections are fixed.",

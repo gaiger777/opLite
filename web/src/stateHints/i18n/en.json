@@ -5,7 +5,7 @@
       "rotated": "Replaced by a new token and no longer in use. If a program still uses this one, give it the new token."
     },
     "users": {
-      "locked": "Locked after too many wrong passwords in a row. It unlocks by itself after the lockout time. To unlock it now, choose Unlock in the row’s ⋯ menu.",
+      "locked": "Locked after too many wrong passwords in a row. It unlocks by itself after the lockout time. To unlock it now, choose Unlock in its ⋯ menu.",
       "disabled": "The identity provider (IdP) turned this user off. To use it again, turn it on in the IdP.",
       "mustChange": "The password is temporary or past its allowed age. The user must set a new one at the next sign-in.",
       "twoFactorOff": "No second factor is registered, so a password alone signs in. It turns on when the user registers an authenticator app or passkey on their account page."
@@ -39,14 +39,14 @@
       "verifyFailed": "The last verification found damaged or unreadable data. Open the store to see the affected backups, and take new full backups of those VMs."
     },
     "backup": {
-      "verifyUnscheduled": "Backup store {{store}} has no verification schedule, so this backup was never verified. Choose Verify in the row’s ⋯ menu to check it now, or set a schedule when editing the store.",
-      "verifyScheduled": "It will be checked at the next scheduled verification of backup store {{store}}. To check it sooner, choose Verify in the row’s ⋯ menu.",
+      "verifyUnscheduled": "Backup store {{store}} has no verification schedule, so this backup was never verified. Choose Verify in the backup’s ⋯ menu to check it now, or set a schedule when editing the store.",
+      "verifyScheduled": "It will be checked at the next scheduled verification of backup store {{store}}. To check it sooner, choose Verify in its ⋯ menu.",
       "verifyNotReady": "The backup is not ready, so it cannot be verified. Only finished backups are verified.",
-      "verifyNever": "It has not been checked whether this backup’s data is intact. Choose Verify in the row’s ⋯ menu to check it.",
+      "verifyNever": "It has not been checked whether this backup’s data is intact. Choose Verify in its ⋯ menu to check it.",
       "verifyPool": "Backups kept in a storage pool cannot be verified. Back up to a backup store, or move this backup to one, to verify it.",
       "verifyFailed": "Some of its data is damaged, so a restore may fail. Take a new full backup of this VM and check the store’s disk or bucket.",
-      "bootNever": "It has not been tested whether a VM really boots from this backup. Run a recovery test to boot it in isolation.",
-      "bootFailed": "The VM did not boot from this backup. Use an earlier backup to restore, and look at the boot screen in the recovery test’s details.",
+      "bootNever": "It has not been tested whether a VM really boots from this backup. Select the backup and run Boot check to boot it in isolation.",
+      "bootFailed": "The VM did not boot from this backup. Use an earlier backup to restore, and see why it failed in the recovery check’s details.",
       "failed": "The backup did not finish, so it cannot be restored. Fix the reason below and back up again.",
       "jobOff": "This job is turned off, so it does not back up on schedule. Turn it on if you need it."
     },
@@ -71,7 +71,7 @@
       "powering_off": "All VMs have moved; the operating system is shutting down.",
       "standby": "Powered off to save energy while load is low. It powers on by itself when more capacity is needed. To turn it on now, select Wake on the node.",
       "waking": "Powering the node on and waiting for it to rejoin the cluster.",
-      "wake_failed": "The node did not come up within 15 minutes of the wake request and is not retried automatically. Check its power and wake settings (BMC, Wake-on-LAN), then wake it by hand.",
+      "wake_failed": "The node did not come up within 15 minutes of the wake request and is not retried automatically. Check its power and wake settings (BMC, Wake-on-LAN), then select Try waking again.",
       "notVerified": "It has not been tested whether this node can be powered on remotely. Run a wake test in the node’s power settings.",
       "estimatedNode": "This node’s power cannot be measured, so it is estimated from CPU usage. Connect a BMC or smart PDU for measured values.",
       "estimated": "Some nodes cannot measure power, so part of this is estimated from CPU usage. Connect a BMC or smart PDU to those nodes for measured values."
@@ -119,7 +119,7 @@
       "stale": "No new information for a while, so the values shown may be out of date. If this continues, check the network to the remote cluster.",
       "unreachable": "The remote cluster cannot be reached, so the last values received are shown. Check the remote nodes’ power and address, and the network and firewall.",
       "limited": "The remote cluster runs an older version and sends only part of the information. Upgrade it to see everything.",
-      "unauthorized": "The remote cluster refused the saved API token; it expired or lost its permissions. Sign in again with Repair connection in the remote connection.",
+      "unauthorized": "The remote cluster refused the saved API token; it expired or lost its permissions. Select Fix the connection in the remote connection and sign in again.",
       "other": "This console does not know the state. If the two clusters run different versions, upgrade the older one.",
       "l2Unknown": "It could not be confirmed that both networks share the same L2 (broadcast domain). If they do not, the VM’s IP stops working after the move, so check first.",
       "l2Different": "The networks are on different L2 segments, so the VM’s current IP stops working after the move. Change the IP afterwards or pick a network on the same L2."
@@ -148,7 +148,7 @@
       "partUnknown": "The device does not report this part’s health, so it cannot be judged. If you suspect a problem, check it in the node’s BMC.",
       "partWarning": "This part may fail soon or is outside its normal range. Check the reason below and plan a replacement.",
       "partCritical": "This part has failed or passed its limit. Move the VMs off this node (maintenance), then inspect or replace the part.",
-      "ignored": "This part is left out of alerts and of the node’s health. Remove it from the ignored parts in the BMC connection settings to watch it again."
+      "ignored": "This part is left out of alerts and of the node’s health. Remove it from Ignored parts in the BMC settings to watch it again."
     },
     "lb": {
       "unrouted": "This address cannot be reached from outside. Fix the reason below; usually the router has no external network or gateway node.",
@@ -226,7 +226,7 @@
       "waiting": "The remote cluster has not been contacted yet. Its state appears shortly."
     },
     "net": {
-      "fipUnattached": "The address is reserved but not attached to a VM, so nothing uses it. Attach it from the row’s menu, or delete it if you do not need it.",
+      "fipUnattached": "The address is reserved but not attached to a VM, so nothing uses it. Attach it from its ⋯ menu, or delete it if you do not need it.",
       "fipUnrouted": "This address cannot be reached from outside. Fix the reason below; usually it is the router’s external network or gateway node.",
       "noGateway": "No node can act as the gateway, so VMs behind this router cannot reach outside: {{error}}. Make a node a gateway candidate in its SDN physical networks.",
       "gatewayDown": "This gateway node is offline, so the next one in order has taken over. It takes the role back by priority once it recovers.",
@@ -247,7 +247,7 @@
       "dbDown": "This node’s SDN database does not answer. If a majority stop, networks cannot be changed; check the ovn-ovsdb-server services on the node.",
       "autoStopped": "Automatic installation stopped after repeated failures. See the reason under automatic management in Network › SDN, fix it, then start it again.",
       "autoFailed": "Automatic installation failed and will be retried shortly. If it keeps failing, see the reason under automatic management in Network › SDN.",
-      "stray": "It was removed from the central nodes, but its database is still there. Clean it up in Network › SDN.",
+      "stray": "It was removed from the central nodes, but its database is still there. Remove it in Network › SDN.",
       "lockdownOff": "Access to the SDN database is not limited by address or privilege. Turn it on so only cluster nodes can reach it.",
       "lockdownStalled": "The change stopped partway. See which nodes are left and why below, then run it again.",
       "firewallOff": "The allow list is not applied on this node. If access lockdown is on and this continues, check the node’s firewall (nftables) and the error.",
@@ -274,8 +274,8 @@
       "pduLegacy": "It uses an unencrypted or weak protocol that can expose credentials. Switch to SNMPv3 or HTTPS (Redfish) if the PDU supports it.",
       "bundlePending": "This node has not received the update file yet. It downloads by itself while the node is online.",
       "bundleFailed": "This node could not prepare the update file, so the upgrade cannot start. Fix the reason shown (usually disk space).",
-      "upgradePaused": "An administrator paused it. Nodes are on different versions, so do not leave it for long; select Resume.",
-      "upgradeScheduled": "At the scheduled time the prechecks run again and it starts. If they are blocked, it does not start and the reason is recorded. Press Abort to cancel it.",
+      "upgradePaused": "An administrator paused it. Nodes are on different versions, so select Resume as soon as possible.",
+      "upgradeScheduled": "At the scheduled time the prechecks run again and it starts. If they are blocked, it does not start and the reason is recorded. Select Abort to cancel it.",
       "upgradeBlocked": "A step failed on one node. Check that node’s error, then retry, skip or abort.",
       "upgradeAborted": "It was aborted partway, so only some nodes may be on the new version. Check versions in the node list and upgrade again."
     },
@@ -304,7 +304,7 @@
       "offline": "Every node with this pool is offline: {{nodes}}. It works again when the nodes are back.",
       "unknown": "The nodes have not reported this pool yet. If this lasts more than a minute, check that its nodes are online.",
       "nodeNotReady": "This node cannot use the pool, so VMs on it cannot run here. Check the path, the mount and the connection to the storage server.",
-      "high": "Usage is above the threshold. Run the suggested moves below or grow the pool.",
+      "high": "Usage is above the threshold. Run the recommended moves below or grow the pool.",
       "filling": "At this rate it fills up soon and VMs may pause. Move disks to another pool or grow this one.",
       "balanceNotReady": "The pool is not available, so it is left out of balancing. Check it on the storage pools page."
     },
@@ -322,7 +322,7 @@
     },
     "ft": {
       "unprotected": "It runs on one node only, so it stops if that node fails. See the reason under Fault tolerance in the VM’s details.",
-      "seeding": "Copying disks and memory to the secondary node. It is not protected until this finishes.",
+      "seeding": "Copying disks and memory to the standby node. It is not protected until this finishes.",
       "solo": "It lost its other node and runs on one node. It becomes redundant again when that node recovers.",
       "paused": "Fault tolerance is paused, so the VM is not protected now. Resume it in the VM’s details.",
       "none": "Fault tolerance is on but has not started. It starts by itself soon after the VM is running.",
@@ -331,10 +331,10 @@
     "vmware": {
       "sourceError": "The source could not be reached. Check the reason below, the address, the account and the certificate fingerprint, then check again.",
       "sourceRestricted": "Free ESXi does not allow changes through its API, so VMs can only be imported while powered off. Moving running VMs needs a paid license or vCenter.",
-      "sourceUnknown": "The connection has not been checked since it was saved. Check it from the row’s menu.",
+      "sourceUnknown": "The connection has not been checked since it was saved. Select Check again in the source’s ⋯ menu.",
       "syncStopped": "The first copy is done, but changes are no longer followed, so switching over now takes longer. Open the item to see why, then resume syncing.",
       "itemFailed": "It did not migrate; the source VM is untouched. Open the item to see why, then try again.",
-      "itemPending": "Only a set number migrate at once; this one is waiting its turn.",
+      "itemPending": "The number of VMs that migrate at once is limited, so this one is queued.",
       "phaseDraft": "Only the plan is saved; it has not started. Select the name to review and start it.",
       "phasePaused": "It is paused, so no more VMs migrate. Select the name to open the plan and resume.",
       "phaseCancelled": "It was cancelled. VMs that did not finish are still at the source."

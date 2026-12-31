@@ -44,7 +44,6 @@ export const CHAPTERS: readonly Chapter[] = [
       "/settings/state-backup",
       "/remotes",
       "/dr-plans",
-      "/patches",
     ],
   },
   {
@@ -54,8 +53,7 @@ export const CHAPTERS: readonly Chapter[] = [
       "/settings/account",
       "/inventory",
       "/settings/groups",
-      "/settings/permissions",
-      "/settings/menus",
+      "/settings/roles",
       "/settings/realms",
       "/settings/hardening",
       "/security",
@@ -72,6 +70,7 @@ export const CHAPTERS: readonly Chapter[] = [
       "/usage",
       "/settings/resources",
       "/settings/updates",
+      "/patches",
     ],
   },
   {

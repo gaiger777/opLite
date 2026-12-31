@@ -1,6 +1,6 @@
 {
   "gpu": {
-    "pageHint": "GPU 풀은 VM에 GPU를 전체(passthrough)·MIG 슬라이스·vGPU 단위로, 이름을 지정해 제공합니다. 따라서 VM은 해당 풀의 장치가 있는 모든 노드에서 실행할 수 있습니다. NPU(AI 가속기)도 같은 풀을 통해 장치 전체로 제공합니다.",
+    "pageHint": "GPU 풀은 GPU를 전체(passthrough)·MIG 슬라이스·vGPU 단위로 VM에 제공합니다. VM은 풀 이름으로 GPU를 요청하므로 해당 풀의 장치가 있는 모든 노드에서 실행할 수 있습니다. NPU(AI 가속기)도 같은 풀을 통해 장치 전체로 제공합니다.",
     "empty": "검색된 GPU가 없습니다",
     "emptyHint": "노드가 GPU를 검색하면 여기에 표시됩니다. 노드마다 IOMMU와 vfio를 확인하세요.",
     "pools": "풀",
@@ -189,7 +189,7 @@
     },
     "config": {
       "title": "{{name}} GPU 설정",
-      "hint": "호스트용으로 남겨 둘 장치와, 재부팅 후 노드가 복원할 SR-IOV VF 수입니다.",
+      "hint": "호스트용으로 예약할 장치와, 재부팅 후 노드가 복원할 SR-IOV VF 수입니다.",
       "exclude": "GPU로 사용 안 함",
       "excludeHint": "예: 호스트 화면. 제외된 장치는 어느 풀에도 포함되지 않습니다.",
       "vfs": "SR-IOV VF",

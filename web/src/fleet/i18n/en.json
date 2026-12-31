@@ -1,6 +1,6 @@
 {
   "fleet": {
-    "intro": "See this cluster and the remote clusters you registered on one screen. The hub collects a summary every 15 seconds; open a card or tile to enter that cluster's screens.",
+    "intro": "See this cluster and the remote clusters you registered on one screen. The hub collects a summary every 15 seconds; select a cluster or node to enter that cluster's screens.",
     "self": "This cluster",
     "enter": "Enter",
     "enterName": "Enter {{name}}",
@@ -32,9 +32,9 @@
     "memory": "Memory",
     "storage": "Storage",
     "tiles": "Node health",
-    "tilesShow": "Show node tiles ({{count}})",
-    "tilesHide": "Hide node tiles",
-    "tilesOff": "There are {{count}} node tiles, over the limit of {{limit}}, so only cluster cards are shown.",
+    "tilesShow": "Show node status ({{count}})",
+    "tilesHide": "Hide node status",
+    "tilesOff": "There are {{count}} nodes, over the display limit of {{limit}}, so only cluster summaries are shown.",
     "tile": {
       "online": "Online",
       "offline": "Offline",
@@ -105,7 +105,7 @@
       "back": "Fleet",
       "notFound": "There is no remote cluster {{name}}.",
       "elsewhere": "This screen doesn't open over the relay",
-      "elsewhereHint": "Open screens such as settings, users, permissions and SDN editing in the remote cluster's own web.",
+      "elsewhereHint": "Use screens such as settings, users, permissions and SDN editing in the remote cluster's own web UI.",
       "path": "Path {{path}}"
     },
     "move": {

@@ -24,7 +24,9 @@ function node(name: string, audit?: Node["status"]["audit"], features = [AUDIT_H
 
 const save = () =>
   userEvent.click(
-    within(screen.getByRole("region", { name: "Save bar" })).getByRole("button", { name: "Save" }),
+    within(screen.getByRole("region", { name: "Save changes" })).getByRole("button", {
+      name: "Save",
+    }),
   );
 
 function serve(spec: object) {

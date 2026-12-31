@@ -78,7 +78,7 @@ it("asks pool, profile and count, previews the node and sends the GPU request, w
   const page = open();
   const user = userEvent.setup();
   const button = await gpuButton();
-  expect(button).toHaveAccessibleName("GPU: None · Press to give the VM a GPU");
+  expect(button).toHaveAccessibleName("GPU: None · Select to assign a GPU to the VM");
   await user.click(button);
   const dialog = await screen.findByRole("dialog", { name: "GPU" });
   await user.selectOptions(within(dialog).getByLabelText("GPU pool"), "l40s");

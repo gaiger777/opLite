@@ -283,7 +283,9 @@ it("saves the migration limits from the resources chapter", async () => {
   await user.clear(send);
   await user.type(send, "4");
   await user.click(
-    within(screen.getByRole("region", { name: "Save bar" })).getByRole("button", { name: "Save" }),
+    within(screen.getByRole("region", { name: "Save changes" })).getByRole("button", {
+      name: "Save",
+    }),
   );
   await waitFor(() => expect(sent).toEqual([{ migration: { send: 4 } }]));
 });

@@ -55,7 +55,7 @@ function setup(nodes = [node("n1", "node-a", FEATURES), node("n2", "node-b", FEA
   return sent;
 }
 
-const bar = () => screen.getByRole("region", { name: "Save bar" });
+const bar = () => screen.getByRole("region", { name: "Save changes" });
 const saveAll = () => userEvent.click(within(bar()).getByRole("button", { name: "Save" }));
 
 it("sets the carbon intensity with a weekly schedule and checks the fields (plan 93-7)", async () => {

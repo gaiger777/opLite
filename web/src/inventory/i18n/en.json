@@ -109,7 +109,7 @@
     "emptyHint": "Add resources, create a VM here, or make a subfolder.",
     "noMatch": "Nothing matches.",
     "draggable": "draggable",
-    "dragHint": "Drag rows onto a folder on the left to move them.",
+    "dragHint": "Drag items onto a folder on the left to move them.",
     "loadMore": "Show more",
     "viewPermissions": "View access",
     "moreActions": "More actions",

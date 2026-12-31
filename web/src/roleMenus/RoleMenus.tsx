@@ -19,7 +19,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { GROUPS, itemVisible, type NavItem } from "@/layout/nav";
+import { useMenuGate } from "@/layout/menuGate";
+import { GROUPS, itemPresent, itemVisible, type NavItem } from "@/layout/nav";
 import "@/roleMenus/strings";
 import { patchSettings, settingsError } from "@/settings/save";
 import { clusterHas } from "@/storage/san";
@@ -106,11 +107,18 @@ export function useRoleMenus() {
 
 type Menus = ReturnType<typeof useRoleMenus>;
 
+/** 지금 왼쪽 메뉴에 있는 것만 적는다(Kubernetes는 그 레이블을 단 VM이 있을 때만 — 사용자 2026-12-31). 저장한 값은 남는다. */
+function usePresentMenus() {
+  const gate = useMenuGate();
+  return MENUS.map((g) => ({ ...g, items: g.items.filter((i) => itemPresent(i, gate)) }));
+}
+
 /** "20개 중 12개 표시" */
 function useShown({ hidden }: Menus) {
   const { t } = useTranslation();
+  const present = usePresentMenus();
   return (role: MenuRole) => {
-    const seen = MENUS.flatMap((g) => g.items).filter((i) => itemVisible(i, GATES[role]));
+    const seen = present.flatMap((g) => g.items).filter((i) => itemVisible(i, GATES[role]));
     return t("roleMenus.shown", {
       total: seen.length,
       count: seen.filter((i) => !hidden[role].includes(i.id)).length,
@@ -181,9 +189,10 @@ export function RoleMenus({
 function Checklist({ menus, role }: { menus: Menus; role: MenuRole }) {
   const { t } = useTranslation();
   const id = useId();
+  const present = usePresentMenus();
   return (
     <div className="gap-x-6 sm:columns-2 xl:columns-3">
-      {MENUS.map((group) => (
+      {present.map((group) => (
         <section
           key={group.id}
           aria-labelledby={`${id}-${group.id}`}
@@ -209,6 +218,7 @@ function Checklist({ menus, role }: { menus: Menus; role: MenuRole }) {
 function Matrix({ menus }: { menus: Menus }) {
   const { t } = useTranslation();
   const shown = useShown(menus);
+  const present = usePresentMenus();
   return (
     <div className="rounded-lg border">
       <Table aria-label={t("roleMenus.table")}>
@@ -224,7 +234,7 @@ function Matrix({ menus }: { menus: Menus }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {MENUS.map((group) => (
+          {present.map((group) => (
             <Fragment key={group.id}>
               <TableRow className="bg-muted/50 hover:bg-muted/50">
                 <TableHead colSpan={ROLES.length + 1} scope="colgroup" className="h-8 text-xs">

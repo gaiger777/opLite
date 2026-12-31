@@ -30,7 +30,7 @@
       "guestOs": "VMware 게스트 OS",
       "guestOsHint": "VMware가 OS를 식별하는 값(guestId, 예: ubuntu64Guest)입니다. 비워 두면 가져온 VM의 원본 값을 사용하고, 없으면 otherGuest64를 사용합니다.",
       "hwVersion": "하드웨어 버전",
-      "hwVersionHint": "대상 VMware가 열 수 있는 가상 하드웨어 버전(7–21)입니다. 14는 ESXi 6.7 이상에서 열립니다.",
+      "hwVersionHint": "대상 VMware가 지원하는 가상 하드웨어 버전(7–21)입니다. 14는 ESXi 6.7 이상에서 지원됩니다.",
       "keepMacs": "MAC 주소 유지",
       "keepMacsHint": "활성화하면 NIC의 MAC 주소를 유지합니다. 비활성화하면 대상 제품이 새 MAC 주소를 지정합니다.",
       "started": "{{name}}을(를) 내보냅니다.",

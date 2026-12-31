@@ -706,6 +706,14 @@ it("uses console terms instead of spoken words in Korean (2026-12-28 terms)", ()
   expect(found).toEqual([]);
 });
 
+it("names screen items by their own names, not by the parts they are drawn with (2026-12-31)", () => {
+  // 도움말·안내가 "상태 칩", "리소스 막대"처럼 화면 부품을 부르지 않고, 버튼은 "선택"한다(자판의 키만 "누른다")
+  const old =
+    /(상태|리소스|플래그|선택) 칩|칩을 (선택|클릭)|막대|표시줄|배너|타일|서랍|제목 줄|조치 필요|(?<!(Space|Enter|Esc|Tab|키)(를|을|나) )(누르|눌러|누를)/;
+  const found = koStrings().filter(([key, text]) => !/Keywords$/.test(key) && old.test(text));
+  expect(found).toEqual([]);
+});
+
 // 계획 86-5: 오버커밋 오류는 쉬운 말 + 서버의 까닭(어느 노드에 몇 남았나)을 "자세히"로 — VM 만들기·켜기·옮기기 토스트와 설정
 it("translates the overcommit error codes in both languages with the server's reason", () => {
   const cpu = new ApiError(

@@ -114,7 +114,8 @@ export function ClusterSwitch() {
     queryFn: () => call(api.GET("/cluster")),
     enabled: clusterRead,
   });
-  const readRemotes = perms.can("read", "remote");
+  // 원격 화면은 이 클러스터의 관리자만 연다(0.1.62)
+  const readRemotes = perms.can("write", "remote");
   const remotes = useRemotes(open && readRemotes);
   const name = cluster.data?.name ?? "";
   if (!clusterRead) {

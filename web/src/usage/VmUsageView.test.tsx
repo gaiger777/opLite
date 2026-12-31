@@ -68,14 +68,14 @@ it("switches the network bars between packets and bytes, with exact values on ho
   const user = userEvent.setup();
   serveVm();
   view();
-  const bars = await screen.findByRole("img", { name: "Network (Packets), 7 bars (Daily)" });
+  const bars = await screen.findByRole("img", { name: "Network (Packets), 7 intervals (Daily)" });
   const first = bars.querySelector("[data-bar='2026-11-01']")!;
   expect(first.getAttribute("title")).toContain(
     "Received 1,000 packets (1,000) · Sent 500 packets",
   );
   expect(screen.getByText(/Total received 28,000 packets \(28 MiB\)/)).toBeInTheDocument();
   await user.click(screen.getByRole("radio", { name: "Bytes" }));
-  const bytes = screen.getByRole("img", { name: "Network (Bytes), 7 bars (Daily)" });
+  const bytes = screen.getByRole("img", { name: "Network (Bytes), 7 intervals (Daily)" });
   expect(bytes.querySelector("[data-bar='2026-11-01']")!.getAttribute("title")).toContain(
     "Received 1 MiB (1,048,576)",
   );
@@ -117,7 +117,7 @@ it("has the CSV of this VM for the same period and a table view", async () => {
       .map((c) => c.textContent)
       .slice(-2),
   ).toEqual(["kim", "Web UI"]);
-  expect(screen.getByRole("table", { name: "Usage per bar" })).toBeInTheDocument();
+  expect(screen.getByRole("table", { name: "Usage per interval" })).toBeInTheDocument();
 });
 
 it("toggles the monitor tab between metrics and usage in the address, and back returns", async () => {

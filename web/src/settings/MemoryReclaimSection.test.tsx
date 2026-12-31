@@ -34,7 +34,7 @@ it("turns memory reclaim on", async () => {
   const patches = setup(["memory-reclaim"]);
   renderPage(<SettingsPage />, { path: "/settings/resources" });
   await user.click(await screen.findByRole("switch", { name: "Memory reclaim" }));
-  const bar = await screen.findByRole("region", { name: "Save bar" });
+  const bar = await screen.findByRole("region", { name: "Save changes" });
   await user.click(within(bar).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(patches).toMatchObject([{ memory_reclaim: { enabled: true } }]));
 });

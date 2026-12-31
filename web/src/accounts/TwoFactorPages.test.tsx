@@ -221,7 +221,7 @@ it("keeps unsaved policy edits when another setting changes", async () => {
   );
   expect(screen.getByRole("checkbox", { name: "Administrator" })).toBeChecked();
   // 저장 막대가 바뀐 줄을 말한다
-  expect(screen.getByRole("region", { name: "Save bar" })).toHaveTextContent(
+  expect(screen.getByRole("region", { name: "Save changes" })).toHaveTextContent(
     "Require for users with these global roles",
   );
 });

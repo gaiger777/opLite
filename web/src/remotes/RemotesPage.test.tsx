@@ -47,7 +47,9 @@ it("shows a card for each remote with its status", async () => {
 it("shows the list to viewers without changes", async () => {
   mockRemotes(remote("dr"));
   renderPage(<RemotesPage />, { as: { ...ADMIN, role: "viewer" } });
-  expect(await screen.findByRole("link", { name: "dr" })).toBeInTheDocument();
+  // 원격 화면은 관리자만 연다 — 이름은 글로만
+  expect(await screen.findByRole("group", { name: /^dr/ })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "dr" })).not.toBeInTheDocument();
   for (const name of ["Add", "Refresh dr", "Edit dr", "Delete dr"]) {
     expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   }

@@ -26,7 +26,7 @@
       "noAgent": "No agent"
     },
     "hint": {
-      "patches": "Security updates are waiting to be installed. Use the patch buttons on the right of the title row.",
+      "patches": "Security updates are waiting to be installed. Use Patch nodes or Patch VMs at the top right of the page.",
       "reboot": "The patches are installed but take effect only after a reboot. They include packages that cannot be replaced while running, such as the kernel.",
       "current": "The last check found no security updates to install."
     },
@@ -53,7 +53,7 @@
       "unsupported": "This OS is not supported"
     },
     "next": {
-      "title": "What to do now",
+      "title": "Recommended actions",
       "offline": {
         "title": "Nodes cannot reach their package repositories",
         "text": "If this site has no internet access, prepare a patch file with the steps in the \"Patch files\" tab. If you have an internal mirror, point the nodes' repository settings to it."

@@ -289,7 +289,7 @@ it("shows each resource as a number, a live bar, labelled facts and a chart with
   // "할당"이 무엇인지 ⓘ가 말한다
   expect(within(cpu).getByRole("button", { name: "Help: Allocated" })).toBeInTheDocument();
   expect(i18n.t("helpInfo.home.alloc.what")).toMatch(/stopped VM still counts/);
-  expect(i18n.t("helpInfo.home.alloc.what", { lng: "ko" })).toMatch(/꺼져 있어도/);
+  expect(i18n.t("helpInfo.home.alloc.what", { lng: "ko" })).toMatch(/정지된 VM도/);
 
   // 1시간 차트는 노드의 5초 점을 모은 것이다(자원 카드는 클러스터 모으기를 기다리지 않는다): 15초 평균 둘 — 15, 그리고 차는 끝 묶음 40
   expect(

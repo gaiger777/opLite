@@ -1,6 +1,6 @@
 {
   "mirrors": {
-    "intro": "VM NIC가 주고받는 패킷을 센서 VM이나 외부 수집기로 복사합니다. 원본 통신에는 영향을 주지 않으며, VM이 마이그레이션되어도 계속 복사합니다.",
+    "intro": "VM NIC가 송수신하는 패킷을 센서 VM이나 외부 수집기로 복사합니다. 원본 통신에는 영향을 주지 않으며, VM이 마이그레이션되어도 계속 복사합니다.",
     "create": "포트 미러링 추가",
     "editTitle": "{{name}} 수정",
     "empty": "포트 미러링이 없습니다",
@@ -12,12 +12,16 @@
     "allNics": "모든 NIC",
     "destination": "대상",
     "direction": "방향",
-    "directions": { "both": "송수신", "out": "송신", "in": "수신" },
+    "directions": {
+      "both": "송수신",
+      "out": "송신",
+      "in": "수신"
+    },
     "directionHint": "VM 기준입니다.",
     "nics": "NIC",
     "limit": "한도",
     "limitLabel": "노드별 전송 한도(Mbit/s)",
-    "limitHint": "초과한 복사본은 버립니다. 원본 통신은 제한하지 않습니다.",
+    "limitHint": "초과한 복사본은 폐기합니다. 원본 통신은 제한하지 않습니다.",
     "limitValue": "{{mbps}} Mbit/s",
     "until": "종료",
     "noEnd": "삭제할 때까지",
@@ -33,7 +37,11 @@
     "address": "수집기 주소(IPv4)",
     "plaintext": "복사본을 암호화하지 않고 클러스터 외부로 전송합니다. 신뢰할 수 있는 네트워크에서만 사용하세요.",
     "protocol": "전송 방식",
-    "protocols": { "erspan": "ERSPAN Type II", "erspan3": "ERSPAN Type III", "gre": "GRE" },
+    "protocols": {
+      "erspan": "ERSPAN Type II",
+      "erspan3": "ERSPAN Type III",
+      "gre": "GRE"
+    },
     "session": "세션 ID",
     "sessionHint": "ERSPAN은 1~1023, GRE는 키 값입니다.",
     "deletedVm": "삭제된 VM",

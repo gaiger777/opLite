@@ -50,7 +50,7 @@
     },
     "intro": "브라우저가 신뢰하는 HTTPS 인증서를 Let's Encrypt 같은 인증 기관에서 무료로 발급받고, 만료 전에 자동으로 갱신합니다. 순서: ① ACME 계정 추가 → ② (필요하면) DNS 공급자 → ③ 인증서 추가.",
     "emptyAccountsHint": "인증 기관(예: Let's Encrypt)에 등록할 계정입니다. 이메일과 약관 동의만 필요합니다.",
-    "emptyDnsHint": "와일드카드 이름(*.example.com)을 사용하거나 인터넷에서 포트 80으로 연결할 수 없는 노드에 필요합니다. 그 외에는 건너뛰어도 됩니다.",
+    "emptyDnsHint": "와일드카드 이름(*.example.com)을 사용하거나 인터넷에서 포트 80으로 연결할 수 없는 노드에 필요합니다. 그 외에는 생략할 수 있습니다.",
     "pageHint": "ACME CA(Let's Encrypt·ZeroSSL·사내 step-ca)에서 API·웹 리스너의 공개 인증서를 발급받습니다. 리더가 발급을 요청하고 갱신하며, 노드는 재시작 없이 교체합니다.",
     "renewNow": "지금 갱신",
     "forLoadBalancers": "로드 밸런서용",

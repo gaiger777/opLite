@@ -4,51 +4,68 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
+import { useOptionalPrincipal } from "@/auth/AuthProvider";
+import { builtinPrivileges, PRIVILEGES } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { closeManual, openManual } from "@/guide/manualEntry";
-import { GuideSteps, TopicPart, useTopicDiagram } from "@/guide/PageGuide";
+import { PageLesson } from "@/guide/PageLesson";
 import { CHAPTERS } from "@/guide/path";
-import { Diagram } from "@/help/Diagram";
+import { HelpText } from "@/help/HelpText";
+import { useMenuGate } from "@/layout/menuGate";
 import { navOf, pageTitleKey, pageVisible } from "@/layout/nav";
 
 /** 메뉴 이름만으로는 무엇인지 알 수 없는 화면("개요")은 그 항목의 이름으로 */
 const TITLE_KEYS: Record<string, string> = { "/fleet": "nav.menu.fleet" };
 const PARTS = ["what", "when", "how", "caution"] as const;
+/** 맨 앞 단원 "내 역할"(메뉴 화면이 아니다) */
+const ROLE = "role";
 
 interface Unit {
-  /** 메뉴 화면의 주소 */
+  /** 메뉴 화면의 주소(또는 `ROLE`) */
   to: string;
-  topic: string;
+  /** 도움말 주제(`nav.ts`의 `help`) */
+  help: string;
   title: string;
 }
 
 /**
- * 도움말 레이어(웹 매뉴얼): 왼쪽은 검색과 목차, 오른쪽은 고른 화면의 그림·설명·시작 단계다. 글과 그림은 화면 안내(계획 198)와 같은
- * 것이라 두 벌이 없다. 볼 권한이 없는 화면은 목차에 없다. 본문의 링크로 화면을 옮기면 닫힌다.
+ * 도움말 레이어(웹 매뉴얼): 왼쪽은 검색과 목차, 오른쪽은 고른 화면의 그림·설명·시작 단계다. 본문은 화면의 ⓘ 패널과 같은 것
+ * (`PageLesson`)이라 두 벌이 없고, 사용자의 역할에 맞춘다(사용자 2026-12-31): 맨 앞에 내 역할이 할 수 있는 일, 목차에는 왼쪽 메뉴에서 열
+ * 수 있는 화면만 둔다. 본문의 링크로 화면을 옮기면 닫힌다.
  */
 export function Manual({ nav }: { nav: string }) {
   const { t } = useTranslation();
-  const perms = usePermissions();
+  const role = useOptionalPrincipal()?.role ?? "admin";
+  const gate = useMenuGate();
   const [query, setQuery] = useState("");
-  const chapters = CHAPTERS.map((c, i) => ({
-    id: c.id,
-    title: `${i + 1}. ${t(`pageGuide.manual.chapter.${c.id}.title`)}`,
-    units: c.units.flatMap((to): Unit[] => {
-      const hit = navOf(to);
-      return hit?.page && pageVisible(hit.page, perms)
-        ? [{ to, topic: hit.page.help, title: t(TITLE_KEYS[to] ?? pageTitleKey(hit)) }]
-        : [];
-    }),
-  }));
+  const chapters = [
+    {
+      id: ROLE,
+      title: t("pageGuide.role.title"),
+      units: [{ to: ROLE, help: "", title: t(`roles.${role}`) }],
+    },
+    ...CHAPTERS.map((c) => ({
+      id: c.id,
+      title: t(`pageGuide.manual.chapter.${c.id}.title`),
+      units: c.units.flatMap((to): Unit[] => {
+        const hit = navOf(to);
+        return hit?.page && pageVisible(hit.page, gate) && !gate.hides?.(hit.item.id)
+          ? [{ to, help: hit.page.help, title: t(TITLE_KEYS[to] ?? pageTitleKey(hit)) }]
+          : [];
+      }),
+    })),
+  ]
+    .filter((c) => c.units.length > 0)
+    .map((c, i) => (i === 0 ? c : { ...c, title: `${i}. ${c.title}` }));
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (chapter: string, u: Unit) => {
     const text = [
       chapter,
       u.title,
-      ...PARTS.map((p) => t(`helpInfo.${u.topic}.page.${p}`, { defaultValue: "" })),
+      ...PARTS.map((p) => t(`helpInfo.${u.help}.page.${p}`, { defaultValue: "" })),
     ]
       .join("\n")
       .toLowerCase();
@@ -59,8 +76,8 @@ export function Manual({ nav }: { nav: string }) {
     .filter((c) => c.units.length > 0);
   const all = chapters.flatMap((c) => c.units);
   const at = Math.max(
-    0,
     all.findIndex((u) => u.to === nav),
+    0,
   );
   const unit = all[at];
   return (
@@ -115,14 +132,18 @@ export function Manual({ nav }: { nav: string }) {
               </p>
             </nav>
           </div>
-          {unit && (
-            <Lesson
-              key={unit.to}
-              unit={unit}
-              chapter={chapters.find((c) => c.units.includes(unit))!}
-              prev={all[at - 1]}
-              next={all[at + 1]}
-            />
+          {unit?.to === ROLE ? (
+            <RoleLesson next={all[at + 1]} />
+          ) : (
+            unit && (
+              <Lesson
+                key={unit.to}
+                unit={unit}
+                chapter={chapters.find((c) => c.units.includes(unit))!}
+                prev={all[at - 1]}
+                next={all[at + 1]}
+              />
+            )
           )}
         </div>
       </DialogContent>
@@ -142,7 +163,6 @@ function Lesson({
   next: Unit | undefined;
 }) {
   const { t } = useTranslation();
-  const diagram = useTopicDiagram(unit.topic);
   return (
     <article
       aria-labelledby="manual-title"
@@ -167,25 +187,73 @@ function Lesson({
         </div>
         <p>{t(`pageGuide.manual.chapter.${chapter.id}.goal`)}</p>
       </header>
-      {diagram && <Diagram id={diagram} className="flex justify-center rounded-md border p-4" />}
-      {PARTS.map((part) => (
-        <TopicPart key={part} topic={unit.topic} part={part} />
+      <PageLesson help={unit.help} nav={unit.to} />
+      <Turn prev={prev} next={next} />
+    </article>
+  );
+}
+
+/** 앞뒤 단원 */
+function Turn({ prev, next }: { prev?: Unit; next: Unit | undefined }) {
+  const { t } = useTranslation();
+  return (
+    <footer className="mt-auto flex flex-wrap justify-between gap-2 border-t pt-4">
+      {prev && (
+        <Button variant="ghost" onClick={() => openManual(prev.to)}>
+          <ArrowLeft />
+          {t("pageGuide.manual.prev", { name: prev.title })}
+        </Button>
+      )}
+      {next && (
+        <Button variant="ghost" className="ml-auto" onClick={() => openManual(next.to)}>
+          {t("pageGuide.manual.next", { name: next.title })}
+          <ArrowRight />
+        </Button>
+      )}
+    </footer>
+  );
+}
+
+/** 내 역할: 할 수 있는 작업과 할 수 없는 작업, 역할 말고 따로 받은 권한, 더 필요할 때 할 일 */
+function RoleLesson({ next }: { next: Unit | undefined }) {
+  const { t } = useTranslation();
+  const role = useOptionalPrincipal()?.role ?? "admin";
+  const perms = usePermissions();
+  const base = builtinPrivileges(role);
+  const extra = PRIVILEGES.filter((p) => !base.includes(p) && perms.anywhere(p));
+  const text = role === "none" ? "pageGuide.role.none" : `roleInfo.builtin.${role}`;
+  const parts = [
+    { id: "can", body: t(`${text}.can`) },
+    ...(extra.length > 0
+      ? [
+          {
+            id: "extra",
+            body: extra.map((p) => t(`roleInfo.privilege.${p}.name`)).join(" · "),
+          },
+        ]
+      : []),
+    { id: "cannot", body: t(`${text}.cannot`) },
+    ...(role === "admin" ? [] : [{ id: "more", body: t("pageGuide.role.ask") }]),
+  ];
+  return (
+    <article
+      aria-labelledby="manual-title"
+      className="flex min-h-0 flex-col gap-5 overflow-y-auto p-5 text-sm text-muted-foreground md:px-7"
+    >
+      <header className="flex flex-col gap-1">
+        <p className="text-xs">{t("pageGuide.role.title")}</p>
+        <h2 id="manual-title" className="text-lg font-semibold text-foreground">
+          {t(`roles.${role}`)}
+        </h2>
+        <p>{t("pageGuide.role.goal")}</p>
+      </header>
+      {parts.map(({ id, body }) => (
+        <section key={id} className="flex flex-col gap-1">
+          <h3 className="text-sm font-medium text-foreground">{t(`pageGuide.role.${id}`)}</h3>
+          <HelpText text={body} />
+        </section>
       ))}
-      <GuideSteps nav={unit.to} />
-      <footer className="mt-auto flex flex-wrap justify-between gap-2 border-t pt-4">
-        {prev && (
-          <Button variant="ghost" onClick={() => openManual(prev.to)}>
-            <ArrowLeft />
-            {t("pageGuide.manual.prev", { name: prev.title })}
-          </Button>
-        )}
-        {next && (
-          <Button variant="ghost" className="ml-auto" onClick={() => openManual(next.to)}>
-            {t("pageGuide.manual.next", { name: next.title })}
-            <ArrowRight />
-          </Button>
-        )}
-      </footer>
+      <Turn next={next} />
     </article>
   );
 }

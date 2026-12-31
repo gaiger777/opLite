@@ -40,9 +40,7 @@ export function useFirewallTabs() {
  * 같은 꼴·자리(제목·설명 아래)이고 탭 이름은 늦게 받는 문구라 셸이 아니라 이 조각이 그린다(첫 화면 묶음 예산). 보이는 탭이
  * 하나뿐이면 없다.
  */
-export function FirewallHeader(
-  props: Omit<ComponentProps<typeof PageHeader>, "title" | "nav" | "guide">,
-) {
+export function FirewallHeader(props: Omit<ComponentProps<typeof PageHeader>, "title" | "nav">) {
   const { t } = useTranslation();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const { pathname } = useLocation();
@@ -51,7 +49,7 @@ export function FirewallHeader(
     pathname === "/security-groups" ? (
       <PageHeader {...props} nav="/security-groups" />
     ) : (
-      <PageHeader {...props} title={t("nav.menu.firewall")} guide={pathname} />
+      <PageHeader {...props} title={t("nav.menu.firewall")} />
     );
   return (
     <>

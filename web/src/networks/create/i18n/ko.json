@@ -122,10 +122,10 @@
       "asnHint": "모든 노드가 사용할 번호입니다. 사설 번호는 64512~65534, 4200000000~4294967294입니다.",
       "neighborHint": "모든 노드가 연결할 leaf 스위치나 route reflector의 IPv4 주소",
       "vteps": "VTEP 주소",
-      "vtepsHint": "VXLAN 트래픽을 주고받을 외부 스위치의 IPv4 주소를 쉼표로 구분합니다. 다른 VTEP의 경로는 받지 않습니다.",
+      "vtepsHint": "VXLAN 트래픽을 송수신할 외부 스위치의 IPv4 주소를 쉼표로 구분합니다. 다른 VTEP의 경로는 수신하지 않습니다.",
       "evpnPlain": "노드 간 암호화를 사용해도 노드와 VTEP 사이의 트래픽은 암호화되지 않습니다.",
       "vniFromRequired": "VNI 범위 시작",
-      "evpnTagsHint": "이 범위의 VNI만 물리망에 연결됩니다. 네트워크를 생성할 때 이 범위에서 선택합니다.",
+      "evpnTagsHint": "이 범위의 VNI만 물리 네트워크에 연결됩니다. 네트워크를 생성할 때 이 범위에서 선택합니다.",
       "errors": {
         "nameTaken": "이 이름의 영역이 이미 있습니다.",
         "oneOnly": "이 종류의 영역은 클러스터에 하나만 둘 수 있으며 이미 있습니다.",

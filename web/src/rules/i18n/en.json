@@ -487,7 +487,7 @@
         "guessed": "Nodes measure new conditions only after the check is saved. Until then the values come from other checks and what the nodes report, or are unknown.",
         "powerOff": "Power off is read from the BMC by the leader only when a node stops answering. Running nodes show false, silent nodes unknown."
       },
-      "previewHint": "Evaluated again with the current values after each change. Nothing is saved. Pick a node to show its values on the cards.",
+      "previewHint": "Evaluated again with the current values after each change. Nothing is saved. Pick a node to show its value for each condition.",
       "noNodes": "There are no nodes to evaluate.",
       "byNode": "Results by node",
       "outcome": {

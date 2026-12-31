@@ -276,6 +276,7 @@ it("keeps the administration group from operators, also by address", async () =>
   const nav = await screen.findByRole("navigation", { name: "Main" });
   expect(groupNames(nav)).not.toContain("Administration");
   expect(await screen.findByText("You do not have permission to view this page.")).toBeVisible();
+  expect(screen.getByText(/ask an administrator to change your role/)).toBeVisible();
   wide.mockRestore();
 });
 
@@ -578,18 +579,6 @@ it("opens my API tokens and two-step verification from the account menu", async 
     expect(within(crumbs).getByText("My API tokens")).toHaveAttribute("aria-current", "page"),
   );
   expect(within(crumbs).getByText("My account")).toBeInTheDocument();
-});
-
-it("hides every intro band and empty-state picture at once from the account menu (plan 110-1)", async () => {
-  const user = userEvent.setup();
-  shell();
-  await user.click(await screen.findByRole("button", { name: "Account (admin)" }));
-  await user.click(screen.getByRole("menuitem", { name: "Hide explanations" }));
-  expect(document.documentElement.dataset.guides).toBe("off");
-  expect(localStorage.getItem("opl.guides")).toBe("off");
-  await user.click(await screen.findByRole("button", { name: "Account (admin)" }));
-  await user.click(screen.getByRole("menuitem", { name: "Show explanations" }));
-  expect(document.documentElement.dataset.guides).toBeUndefined();
 });
 
 it("switches density, language and theme from the account menu", async () => {

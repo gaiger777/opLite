@@ -8,7 +8,7 @@ import { GROUPS } from "@/layout/nav";
 import { NavTree } from "@/layout/Sidebar";
 import { RoleMenus, useRoleMenus } from "@/roleMenus/RoleMenus";
 import { expectNoAxeViolations } from "@/test/axe";
-import { NODE } from "@/test/fixtures";
+import { NODE, vm } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -126,6 +126,32 @@ it("leaves the hidden menus out of the sidebar of that role only", async () => {
   unmount();
   renderPage(<NavTree />, { path: "/", as: { ...ADMIN, role: "operator" } });
   expect(await screen.findByRole("link", { name: "Networking" })).toBeVisible();
+});
+
+it("lists Kubernetes only while the menu itself is there, and keeps what was saved for it", async () => {
+  const sent = mockSettings({ viewer: ["kubernetes"] });
+  const user = userEvent.setup();
+  const { unmount } = renderPage(<Menus role="viewer" />);
+  await screen.findByRole("checkbox", { name: "Show Networking to Viewer" });
+  expect(screen.queryByText("Kubernetes")).toBeNull();
+  await user.click(screen.getByRole("checkbox", { name: "Show Networking to Viewer" }));
+  await user.click(screen.getByRole("button", { name: "Save menus" }));
+  await waitFor(() =>
+    expect(sent).toEqual([
+      {
+        hidden_menus: { admin: [], operator: [], viewer: ["kubernetes", "network"], auditor: [] },
+      },
+    ]),
+  );
+  unmount();
+  mockSettings({ viewer: ["kubernetes"] });
+  mockLists({
+    node: [{ ...NODE, status: { ...NODE.status, features: ["role-menus"] } }],
+    vm: [vm("w1", "running", { labels: { "k8s.orbivisor.io/cluster": "prod" } })],
+  });
+  renderPage(<Menus role="viewer" />);
+  const box = await screen.findByRole("checkbox", { name: "Show Kubernetes to Viewer" });
+  await waitFor(() => expect(box).not.toBeChecked());
 });
 
 it("uses menu ids the server accepts", () => {

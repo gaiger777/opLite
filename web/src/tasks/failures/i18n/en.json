@@ -266,7 +266,7 @@
     "vm_batch_partial": {
       "title": "{{failed}} of the {{total}} VMs were not created.",
       "cause": "The {{created}} VMs that were created are kept. First reason: {{reason}}",
-      "fix": "Fix the reason, then click \"Create the missing again\" in the create-several dialog of VM create."
+      "fix": "Fix the reason, then select \"Create the N missing again\" in the dialog that creates several VMs at once."
     },
     "vm_batch_expired": {
       "title": "The plan to create several VMs is gone.",
@@ -297,7 +297,7 @@
     },
     "pool_lock_host_conflict": {
       "cause": "Two or more nodes that see the same shared LVM volume group use the same sanlock host_id. sanlock lets only one of them join the lockspace, so the other can't use the pool and failover onto it fails.",
-      "fix": "Give every host that sees the volume group its own host_id (local/host_id in /etc/lvm/lvmlocal.conf, 1–2000), then restart lvmlockd on the changed node. The pool drawer's overview shows each node's host_id."
+      "fix": "Give every host that sees the volume group its own host_id (local/host_id in /etc/lvm/lvmlocal.conf, 1–2000), then restart lvmlockd on the changed node. The pool's overview shows each node's host_id."
     },
     "pool_usage": {
       "cause": "A storage pool is nearly full.",
@@ -313,7 +313,7 @@
     },
     "vm_failed": {
       "cause": "A VM stopped unexpectedly.",
-      "fix": "Read the last error on the VM summary, fix it and start the VM again."
+      "fix": "Read the last error on the Overview tab of the VM, fix it and start the VM again."
     },
     "task_failed": {
       "cause": "A task failed.",
@@ -373,7 +373,7 @@
     },
     "remote_token_expiring": {
       "cause": "A remote cluster connection token expires soon and does not rotate itself (not rotatable or rotation failing), or its rotation limit is near.",
-      "fix": "In Admin › All clusters › Connections, press Fix on that remote and get a new token with a username and password."
+      "fix": "In Admin › Fleet › Connections, select \"Fix the connection\" for that remote cluster and get a new token with a username and password."
     },
     "realm_credential_expiring": {
       "cause": "A SAML signing certificate or SCIM token of a sign-in realm expires soon. Sign-in or provisioning may stop then.",
@@ -381,7 +381,7 @@
     },
     "token_reuse_detected": {
       "cause": "An API token that was rotated out was used after its grace time. It may have leaked, so every token in its chain was revoked.",
-      "fix": "Check the audit log for where it was used. A remote cluster that used it needs a new token (Fix › username and password). Delete the revoked tokens on the API tokens page."
+      "fix": "Check the audit log for where it was used. A remote cluster that used it needs a new token (Fix the connection › username and password). Delete the revoked tokens on the API tokens page."
     },
     "apply_set_drift": {
       "cause": "The live settings differ from the files of a YAML set (managed as code).",
@@ -453,15 +453,15 @@
     },
     "all": {
       "cause": "Every condition in this rule's group matched at the same time.",
-      "fix": "Read the Matched line of the alert and handle each listed condition on its own."
+      "fix": "Check \"Matched\" in the alert and handle each listed condition on its own."
     },
     "any": {
       "cause": "At least one condition in this rule's group matched.",
-      "fix": "Read the Matched line of the alert to see which condition fired and handle it."
+      "fix": "Check \"Matched\" in the alert to see which condition fired and handle it."
     },
     "not": {
       "cause": "A condition this rule expects to hold stopped holding (a 'not' group became true).",
-      "fix": "Read the Matched line of the alert and check why the expected condition is gone."
+      "fix": "Check \"Matched\" in the alert and find out why the expected condition is gone."
     },
     "hw_psu_redundancy_lost": {
       "cause": "A power supply (PSU) is off or unplugged, so power redundancy is lost.",
@@ -521,7 +521,7 @@
     },
     "overcommit_exceeded": {
       "cause": "The VMs set to run on this node take more vCPUs or memory than it may allocate (physical × overcommit ratio) — after the ratio was lowered or an HA failover started VMs beyond the limit. Running VMs stay; only new starts on this node are blocked.",
-      "fix": "See the allocation and ratios on the node page. Move or stop VMs, or raise the overcommit ratio (or the node ratio) in Settings › General — the save bar previews what changes before you save."
+      "fix": "See the allocation and ratios on the node page. Move or stop VMs, or raise the overcommit ratio (or the node ratio) in Settings › Resources & CPU — the bottom of the page shows what changes before you save."
     },
     "node_wake_failed": {
       "cause": "A node that DPM put in standby did not come back: every wake method failed within 15 minutes, or its BMC reports the power on but the node has not joined the cluster for more than 15 minutes.",
@@ -609,7 +609,7 @@
     },
     "os_security_updates": {
       "cause": "Critical or important security updates are waiting to be installed on this node's OS. These vulnerabilities are public, so the risk grows with time.",
-      "fix": "Open Protection › Security patches, review the advisories and press \"Patch nodes\". It first shows whether any VM stops; nodes are drained and patched one at a time, so VMs that can live migrate keep running. Without internet access, use the \"Patch files\" tab on the same page. The alert clears when the updates are installed and the node has rebooted."
+      "fix": "Open Protection › Security patches, review the advisories and select \"Patch nodes\". It first shows whether any VM stops; nodes are drained and patched one at a time, so VMs that can live migrate keep running. Without internet access, use the \"Patch files\" tab on the same page. The alert clears when the updates are installed and the node has rebooted."
     },
     "router_bgp_down": {
       "cause": "A router whose gateway is this node has no BGP session with a physical router. The physical router is down, the addresses, AS numbers or passwords do not match, or the node could not run FRR. The physical network does not learn the routes to floating IPs and load balancers, so they may be unreachable from outside.",
@@ -648,7 +648,7 @@
       "fix": "Add disk space on the node or move other data away. Also send the log to a SIEM or system log server, and shorten the retention under Settings > Lockdown, trust & audit if you must (down to 90 days). Entries newer than 90 days are never removed, even when space is short."
     },
     "ft_unprotected": {
-      "cause": "A VM with fault tolerance has run on one node only for more than 5 minutes: the other node was lost, no node can hold the second copy, or a backup takes long. If this node stops now, the VM is interrupted.",
+      "cause": "A VM with fault tolerance has run on one node only for more than 5 minutes: the other node was lost, no node can hold the standby, or a backup takes long. If this node stops now, the VM is interrupted.",
       "fix": "Read the reason in the fault tolerance section of the VM. It is protected again on its own once the other node returns or another node fits."
     },
     "ft_failover": {
@@ -656,7 +656,7 @@
       "fix": "Find out why the old node was lost. The VM is protected again on its own; leave it running. The alert clears after an hour."
     },
     "ft_seed_failed": {
-      "cause": "Making the second copy failed three times or more in a row. The VM runs on one node only and tries again less and less often, down to every 30 minutes.",
+      "cause": "Making the standby failed three times or more in a row. The VM runs on one node only and tries again less and less often, down to every 30 minutes.",
       "fix": "Read the error of the failed task and fix the cause (room on the other node, its disk, the network between the nodes). To try again now, pause fault tolerance and resume it."
     },
     "security_advisory": {

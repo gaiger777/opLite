@@ -32,12 +32,12 @@ function mockSets() {
   );
 }
 
-it("explains managing as code once and lists sets in plain words, and passes axe", async () => {
+it("lists sets in plain words, and passes axe", async () => {
   mockSets();
   const { container } = renderPage(<ApplySetsPage />, { path: "/apply-sets" });
-  // 설명은 화면 안내 하나뿐이고(두 벌이 아니다), 일은 머리의 버튼으로 한다.
-  expect(await screen.findByRole("region", { name: "About this page" })).toBeVisible();
-  expect(document.querySelectorAll("[data-slot=diagram]")).toHaveLength(1);
+  // 설명은 제목 옆 ⓘ에만 있고, 일은 머리의 버튼으로 한다.
+  expect(await screen.findByRole("button", { name: /^Help: About / })).toBeVisible();
+  expect(document.querySelector("[data-slot=diagram]")).toBeNull();
   expect(screen.getByRole("button", { name: "Apply YAML" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Export as YAML" })).toBeEnabled();
   expect(container).not.toHaveTextContent("orbivisorctl");

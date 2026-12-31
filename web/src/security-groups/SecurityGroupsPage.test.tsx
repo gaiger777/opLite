@@ -229,7 +229,7 @@ it("counts the simple and SDN interfaces that use a group", async () => {
     },
   };
   mockLists({ "security-group": [ssh], vm: [both], network: [tenant] });
-  renderPage(<SecurityGroupsPage />);
+  renderPage(<SecurityGroupsPage />, { path: "/security-groups" });
   const table = await screen.findByRole("table", { name: "Firewall" });
   const row = (await within(table).findByRole("link", { name: "ssh" })).closest("tr")!;
   expect(await within(row).findByText("1 simple · 1 SDN")).toBeVisible();

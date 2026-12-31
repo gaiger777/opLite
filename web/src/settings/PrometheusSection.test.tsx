@@ -24,7 +24,9 @@ beforeEach(() => {
 
 const saveAll = () =>
   userEvent.click(
-    within(screen.getByRole("region", { name: "Save bar" })).getByRole("button", { name: "Save" }),
+    within(screen.getByRole("region", { name: "Save changes" })).getByRole("button", {
+      name: "Save",
+    }),
   );
 
 it("turns the Prometheus endpoint on and off", async () => {

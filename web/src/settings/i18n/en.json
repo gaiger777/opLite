@@ -1,6 +1,6 @@
 {
   "settingsUi": {
-    "description": "These apply to the whole cluster at once. Save changed values together from the bar below.",
+    "description": "These apply to the whole cluster at once. Save changed values together with Save at the bottom of the page.",
     "toc": {
       "cluster": "Cluster",
       "connect": "Connections",
@@ -25,7 +25,7 @@
     "unsaved": "Not saved",
     "allNodes": "Applies to every node",
     "bar": {
-      "label": "Save bar",
+      "label": "Save changes",
       "changed_one": "{{count}} change — {{names}}",
       "changed_other": "{{count}} changes — {{names}}",
       "revert": "Revert",
@@ -256,7 +256,7 @@
     "leave": {
       "title_one": "{{count}} unsaved change",
       "title_other": "{{count}} unsaved changes",
-      "description": "Leaving this page drops what you changed ({{names}}).",
+      "description": "Leaving this page discards your changes ({{names}}).",
       "confirm": "Discard and leave"
     },
     "overcommit": {
@@ -675,7 +675,12 @@
         "rollback": "A rollback from the current version {{running}} undoes all of the changes below. Added features are no longer available, and fixed problems may come back.",
         "current": "What changed in the current version. Open an earlier version to read its notes."
       },
-      "part": { "added": "Added", "changed": "Changed", "fixed": "Fixed", "removed": "Removed" }
+      "part": {
+        "added": "Added",
+        "changed": "Changed",
+        "fixed": "Fixed",
+        "removed": "Removed"
+      }
     },
     "bundles": {
       "title": "Uploaded update files",

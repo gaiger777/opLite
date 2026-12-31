@@ -54,6 +54,21 @@ it("finds a unit by the words of its explanation", async () => {
   expect(screen.getByText('No help matches "zzzz".')).toBeVisible();
 });
 
+it("starts with the user's own role: what it may do, what it may not, and whom to ask", async () => {
+  mockLists({});
+  const user = userEvent.setup();
+  renderPage(page, { as: { ...ADMIN, role: "viewer" } });
+  await user.click(await screen.findByRole("button", { name: "Help" }));
+  await screen.findByRole("article");
+  expect(within(contents()).getByText("Your role")).toBeVisible();
+  await user.click(units()[0]!);
+  const lesson = await screen.findByRole("article", { name: "Viewer" });
+  for (const name of ["You can", "Restricted", "If you need more"]) {
+    expect(within(lesson).getByRole("heading", { name })).toBeVisible();
+  }
+  expect(lesson).toHaveTextContent("Cannot change anything.");
+});
+
 it("closes when a link leads to a page", async () => {
   mockLists({});
   const user = userEvent.setup();

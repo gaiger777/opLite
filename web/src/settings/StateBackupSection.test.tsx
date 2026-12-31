@@ -94,7 +94,7 @@ it("picks a store, recommends one outside the cluster and saves through the save
   const keep = within(c).getByRole("spinbutton", { name: "Files to keep" });
   await user.clear(keep);
   await user.type(keep, "400");
-  const bar = screen.getByRole("region", { name: "Save bar" });
+  const bar = screen.getByRole("region", { name: "Save changes" });
   await user.click(within(bar).getByRole("button", { name: "Save" }));
   expect(c).toHaveTextContent("Enter a number from 1 to 365.");
   expect(sent).toBeUndefined();

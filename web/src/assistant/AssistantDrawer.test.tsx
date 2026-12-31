@@ -752,7 +752,7 @@ it("is a labelled sheet of a size tier with no axe violations", async () => {
   open();
   const sheet = await screen.findByRole("dialog", { name: "AI assistant" });
   expect(sheet).toHaveAttribute("data-assistant");
-  expect(sheet.className).toMatch(/sm:max-w-\[clamp\(/);
+  expect(sheet.className).toMatch(/--sheet-w:clamp\(/);
   expect(sheet).toHaveClass("w-full");
   await user.click(await screen.findByRole("button", { name: "Conversations" }));
   await user.click(await screen.findByRole("button", { name: /^why is web-1 slow\?/ }));

@@ -74,7 +74,7 @@ function setup({
 }
 
 const card = () => screen.findByRole("region", { name: "Overcommit (allocation ratios)" });
-const bar = () => screen.getByRole("region", { name: "Save bar" });
+const bar = () => screen.getByRole("region", { name: "Save changes" });
 const saveAll = () => userEvent.click(within(bar()).getByRole("button", { name: "Save" }));
 
 it("suggests the recommended values on an upgraded cluster and previews them in the save bar", async () => {

@@ -399,6 +399,7 @@
     "security": "Sign-in & two-factor",
     "account": "Two-step verification",
     "noAccess": "You do not have permission to view this page.",
+    "noAccessHint": "If you need it, ask an administrator to change your role or permissions.",
     "sdn": "SDN status",
     "routers": "Routers",
     "floatingIps": "Floating IPs",
@@ -538,9 +539,7 @@
     "logout": "Sign out",
     "density": "Density",
     "densityComfortable": "Comfortable",
-    "densityCompact": "Compact",
-    "guidesHide": "Hide explanations",
-    "guidesShow": "Show explanations"
+    "densityCompact": "Compact"
   },
   "roles": {
     "admin": "Administrator",
@@ -2975,7 +2974,7 @@
       "revokeDescription": "The node becomes not approved. While host trust is enforced it takes no new VMs until it is approved again; running VMs stay.",
       "revokeConfirm": "Revoke",
       "pcrsTitle": "PCRs of {{name}}",
-      "pcrsDescription": "Approved values next to the values the node reported last. A changed row means the firmware, boot loader or boot policy changed since the approval.",
+      "pcrsDescription": "Approved values next to the values the node reported last. A value marked Changed means the firmware, boot loader or boot policy changed since the approval.",
       "pcr": "PCR",
       "approvedValue": "Approved",
       "currentValue": "Current",
@@ -3671,7 +3670,7 @@
     "editNamed": "Edit {{name}}",
     "refreshNamed": "Refresh {{name}}",
     "url": "URL",
-    "urlHint": "The address of one node of the remote cluster, such as https://10.0.0.5:8006. Then press 'Get CA'.",
+    "urlHint": "The address of one node of the remote cluster, such as https://10.0.0.5:8006. Then select 'Get the CA'.",
     "getCa": "Get the CA",
     "fingerprint": "CA fingerprint",
     "confirmFingerprint": "This matches the CA fingerprint under Settings › Certificates of the remote cluster.",
@@ -5430,7 +5429,6 @@
       "general": "General",
       "navigation": "Go to",
       "list": "Lists",
-      "map": "Infrastructure map",
       "composer": "Create forms"
     },
     "palette": "Command palette",
@@ -5457,14 +5455,6 @@
       "select": "Select the row",
       "peek": "Preview the row",
       "open": "Open the row"
-    },
-    "map": {
-      "enter": "Go into a node's VMs",
-      "leave": "Back to the node",
-      "move": "Move the VM to another node (instead of dragging)",
-      "port": "Go into the node's port row (network layer; ← → between ports)",
-      "rail": "From a port down to its network rail (← → between rails)",
-      "railUp": "From a rail back up to its port"
     },
     "assistant": "AI assistant",
     "composer": {
@@ -5811,7 +5801,7 @@
     },
     "flags": {
       "label": "CPU flags",
-      "hint": "(Advanced) CPU features to hide from or add for the guest. Type a name and press Enter to hide it (e.g. avx512vbmi); click −/+ on a chip to switch. Usually left empty.",
+      "hint": "(Advanced) CPU features to hide from or add for the guest. Type a name and press Enter to hide it (e.g. avx512vbmi); select an added flag (−/+) to switch it. Usually left empty.",
       "liveHint": "CPU model and flag changes apply at the next power cycle (Reboot, or Stop and Start). A reboot inside the guest does not apply them.",
       "hide": "Hide",
       "show": "Turn on",
@@ -6262,7 +6252,7 @@
       "remove": "Remove",
       "removeNamed": "Remove the leftover central databases of {{name}}",
       "removeTitle": "Remove the leftover OVN central databases of {{name}}?",
-      "removeDescription": "An online node leaves the databases and stops them (its files are renamed, not deleted). An offline or removed node is kicked out by a live central."
+      "removeDescription": "An online node leaves the databases and stops them (its files are renamed, not deleted). An offline or removed node is removed from them by a healthy central."
     },
     "providerNotReady": "External (provider) — SDN not set up",
     "ipv6Mode": {
@@ -6275,7 +6265,7 @@
       "title": "SDN physical networks",
       "edit": "Edit",
       "editTitle": "SDN settings of {{name}}",
-      "editDescription": "Give physical network names to this node's Linux bridges, and choose whether this node can host routers' outside door (gateway).",
+      "editDescription": "Give physical network names to this node's Linux bridges, and choose whether this node can act as the external gateway for routers.",
       "rows": "Physical networks",
       "name": "Physical network",
       "nameN": "Physical network {{n}}",
@@ -6431,7 +6421,7 @@
     "gateways": "Gateway nodes",
     "firstGatewayHint": "Top-ranked. The active one is in the router.",
     "nodeHidden": "(node name hidden)",
-    "gatewaysHint": "When the active node fails, the next node takes over the router's outside door. Open SNAT connections are cut then.",
+    "gatewaysHint": "When the active node fails, the next node takes over as the router's external gateway. Open SNAT connections are cut then.",
     "node": "Node",
     "nodePriority": "Node priority",
     "haPriority": "Rank",
@@ -7448,7 +7438,6 @@
     "open": "Help: {{name}}",
     "title": "Help",
     "aboutPage": "About this page",
-    "closeIntro": "Hide the introduction (the ⓘ next to the title shows it again)",
     "more": "Learn more",
     "pools": {
       "intro": "Where VM disks (volumes) and backups are kept. A 'local' pool is separate on each node; a 'shared' pool is used by all nodes. VMs on shared pools move between nodes quickly and HA can restart them anywhere (on local pools, only where a replica exists).",
@@ -7461,7 +7450,7 @@
       "ttl": "Run the join command on the new node within this time. Default 1 hour — shorter is safer when you join right away."
     },
     "nodes": {
-      "intro": "The servers (nodes) in the cluster. Open a row for its overview, metrics, hardware and VMs; use [Maintenance] and the ⋯ menu on a row to drain, label or remove it. Add a server with [Add a node].",
+      "intro": "The servers (nodes) in the cluster. Select a node for its overview, metrics, hardware and VMs; use its [Maintenance] button and ⋯ menu to drain, label or remove it. Add a server with [Add a node].",
       "fence": {
         "address": "The address of the node's remote management card (BMC, iDRAC, iLO), such as 10.0.0.101 — the card's IP, not the node OS.",
         "port": "The IPMI port. Usually 623.",
@@ -7501,7 +7490,7 @@
     "settings": {
       "intro": "Settings that apply to the whole cluster at once: where updates come from, what happens on host shutdown and HA, the VM CPU baseline, usage reports and metrics export. Only administrators can change them.",
       "haAmount": {
-        "nodes": "How many nodes may die at once. That much memory, starting with the largest nodes, is kept free. Usually 1.",
+        "nodes": "How many nodes may fail at once. That much memory, starting with the largest nodes, is kept free. Usually 1.",
         "percent": "The share of all HA node memory kept free. For example with 4 nodes, 25% is one node's worth."
       }
     },
@@ -7531,7 +7520,7 @@
       "immutableSet": "Now {{days}} days. It can only grow — a smaller value or an empty field is not saved."
     },
     "images": {
-      "intro": "Cloud images of well-known Linux distributions. Download (⬇) puts one in a pool as a disk and can also make a template you can stamp VMs from right away.",
+      "intro": "Cloud images of well-known Linux distributions. Download (⬇) puts one in a pool as a disk and can also make a template you can deploy VMs from right away.",
       "empty": "There are no images to download. An administrator can add in-house images to the list."
     },
     "isos": {
@@ -7612,7 +7601,7 @@
       "vm": "The running VM to write the files back into. Its guest agent must be on; usually the original VM."
     },
     "vms": {
-      "intro": "Every virtual machine (VM) in the cluster. Click a name for its state, console, snapshots and backups; use Create at the top right for a new VM.",
+      "intro": "Every virtual machine (VM) in the cluster. Select a VM for its state, console, snapshots and backups; use Create at the top right for a new VM.",
       "empty": "Create a VM from scratch, or copy a ready-made template in seconds.",
       "cpu": "Virtual CPU layout (sockets × cores) and CPU model. The host model passes the node's CPU through — fastest, but hard to move live to a node with a different CPU.",
       "vcpus": "Number of virtual CPUs. If a maximum is shown, you can add vCPUs up to it while the VM runs.",
@@ -7627,7 +7616,7 @@
       "restart": "Whether Orbivisor restarts the VM when it stops with an error.",
       "power": "Whether Orbivisor keeps this VM on or off. After a node reboots, it brings the VM back to this state.",
       "lastError": "The last error while starting or running the VM. Fix the cause, then start it again.",
-      "haPolicy": "Whether the VM is restarted automatically on another node if its node fails (HA). The line below is how many restarts and moves are allowed within 10 minutes.",
+      "haPolicy": "Whether the VM is restarted automatically on another node if its node fails (HA). The restart and move counts shown with it are how many are allowed within 10 minutes.",
       "haGroup": "Set of nodes HA picks from when restarting this VM. Without one, any node is used.",
       "haPriority": "Order when many VMs recover at once (0–100, higher first).",
       "guestWatch": "For VMs with automatic recovery (HA) on: if the guest OS hangs and the guest agent doesn't answer for this long, the VM is force-restarted.",
@@ -7681,11 +7670,11 @@
       "bridgeNode": "Node that hosts the bridge joining both networks during the move. Traffic between the two sides passes through it."
     },
     "haGroups": {
-      "empty": "HA works without groups. Create one when you want to set the order of nodes a VM goes to, such as 'databases on node1 first, then node2'. To keep VMs on those nodes only, turn on the group's 'Restricted'.",
+      "empty": "HA works without groups. Create one when you want to set the order of nodes a VM goes to, such as 'databases on node1 first, then node2'. To keep VMs on those nodes only, turn on \"Only on the group's nodes\".",
       "name": "The group name chosen in a VM's HA settings, such as db-nodes."
     },
     "lb": {
-      "intro": "A load balancer spreads connections arriving at one address (VIP) over several VMs. Health checks take dead VMs out, so the service keeps running when one VM stops.",
+      "intro": "A load balancer spreads connections arriving at one address (VIP) over several VMs. Health checks take unhealthy VMs out, so the service keeps running when one VM stops.",
       "name": "The name of this load balancer. 1 to 63 lowercase letters, digits or - (not at the start or end).",
       "description": "Optional. A note on what it serves (up to 200 characters).",
       "listeners": "A listener = 'spread connections to this VIP port over these members', such as TCP 443 → 3 web VMs.",
@@ -7702,7 +7691,7 @@
     },
     "haChecks": {
       "intro": "Every node checks its network and shared storage connections every 5 seconds. When a check fails on a node for longer than the wait time (10 seconds by default), only the HA VMs that check affects get its action (warn, move, or start elsewhere; management checks only warn by default). When most nodes fail together, it is treated as a shared fault and only warns.",
-      "empty": "Add HA checks so that, on a node that lost its switch or storage connection, the HA VMs the check affects are moved or restarted elsewhere (management checks only warn by default). A node that dies completely is handled by HA without any checks.",
+      "empty": "Add HA checks so that, on a node that lost its switch or storage connection, the HA VMs the check affects are moved or restarted elsewhere (management checks only warn by default). A complete node failure is handled by HA without any checks.",
       "name": "The name of this check in lists, such as storage-nas or uplink-bond0.",
       "onFail": "What to do when the check fails for longer than the wait time. Empty uses the default for what it checks."
     },
@@ -7711,7 +7700,7 @@
       "folder": "Shows only this folder's networks. Narrow it down when there are many items."
     },
     "users": {
-      "intro": "Users who can sign in to this cluster (local users, and directory users who have signed in at least once). The global role sets what they can do across the cluster; extra rights per folder or VM are set on the Permissions page.",
+      "intro": "Users who can sign in to this cluster (local users, and directory users who have signed in at least once). The global role sets what they can do across the cluster; extra rights per folder or VM are set on the Roles & permissions page.",
       "empty": "Create users so people other than the administrator can sign in as operators or viewers."
     },
     "tokens": {
@@ -7743,7 +7732,7 @@
     },
     "realms": {
       "intro": "Lets people sign in with company accounts (Active Directory, LDAP) or a sign-in service (OIDC or SAML — Keycloak, Entra ID, Okta, Google and others). Users become <name>@<realm>, and their role is set from their groups. OIDC and SAML realms also support provisioning (SCIM), where the identity provider manages the users and groups itself.",
-      "empty": "Without a realm, only the local users made here can sign in. Create one to let people sign in with company accounts.",
+      "empty": "Without a realm, only the local users created in this cluster can sign in. Create one to let people sign in with company accounts.",
       "testUser": "The sign-in name of a directory user to test with (without the realm).",
       "testPassword": "That user's password. Used only for the test, never saved.",
       "create": "Create a sign-in realm"
@@ -7763,11 +7752,11 @@
     "groups": {
       "intro": "A group is a set of people you give permissions to at once. Add local users directly, or link a company directory group (LDAP, OIDC, SAML) so its members join when they sign in.",
       "empty": "Create a group to give permissions once to the group instead of to each person.",
-      "name": "The name you pick on the Permissions page (for example dev-team). It cannot change later.",
+      "name": "The name you pick on the Roles & permissions page (for example dev-team). It cannot change later.",
       "description": "A short note on who is in the group. It shows in the list."
     },
     "audit": {
-      "intro": "A record, kept on every node, of who did what, when and from where (IP). Requests that change something — sign-ins, creating and deleting VMs, changing settings — plus console opens and file-restore downloads are kept; requests that only read are not. Open a row to see all of it.",
+      "intro": "A record, kept on every node, of who did what, when and from where (IP). Requests that change something — sign-ins, creating and deleting VMs, changing settings — plus console opens and file-restore downloads are kept; requests that only read are not. Select an entry to see all of it.",
       "empty": "Widen the time range, or clear the user and action filters."
     },
     "tasks": {
@@ -7776,15 +7765,14 @@
     },
     "folders": {
       "name": "The folder name (for example prod, team-a). Up to 64 characters, without '/'.",
-      "folder": "The folder the new item goes in. It gets the folder permissions given with 'Apply inside' and counts toward the quota. Shared means outside every workspace: all workspace members can use the networks, storage pools and templates there, but only users with access to the whole cluster see the VMs there.",
-      "destination": "Where to move them. Moved items follow the permissions given on the new folder with 'Apply inside' and, for VM folders, its quota."
+      "folder": "The folder the new item goes in. It inherits the folder permissions that also apply to items inside, and counts toward the quota. Shared means outside every workspace: all workspace members can use the networks, storage pools and templates there, but only users with access to the whole cluster see the VMs there.",
+      "destination": "Where to move them. Moved items follow the new folder's permissions that also apply to items inside and, for VM folders, its quota."
     },
     "aboutPageOf": "About {{name}}",
     "ransomware": {
       "button": "Ransomware protection",
       "label": "Ransomware protection help"
-    },
-    "pageGuide": "About this page"
+    }
   },
   "meter": {
     "allocated": "Allocated",
@@ -7950,7 +7938,7 @@
         "warning": "Warning",
         "danger": "Critical"
       },
-      "allOk": "Every status tile is healthy.",
+      "allOk": "Everything is healthy.",
       "quorum": "Control plane (quorum)",
       "quorumHeld": "Quorum held",
       "quorumLost": "Quorum lost",
@@ -8308,7 +8296,7 @@
     "sdnSetUp": "Set up SDN"
   },
   "activity": {
-    "intro": "Tasks, configuration changes and requests on one timeline. Click a line for its details; the tabs keep each full log.",
+    "intro": "Tasks, configuration changes and requests on one timeline. Select an entry for its details; the tabs keep each full log.",
     "when": "When",
     "kind": "Type",
     "what": "What",
@@ -8394,7 +8382,7 @@
     "managed": "Addresses given out by the subnet and reserved addresses. Click a free cell to pick it.",
     "lan": "Addresses cluster VMs use in this range. Click a free cell to pick it.",
     "block": "/24 block",
-    "hint": "{{cidr}} — hover a cell to see its number.",
+    "hint": "{{cidr}} — hover over an address to see its number.",
     "grid": "{{cidr}} addresses",
     "state": {
       "free": "{{label}} / {{ip}} — free",

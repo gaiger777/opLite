@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
@@ -249,14 +249,14 @@ it("warns when restoring a suspicious backup and switches to the last clean one"
 
 it("opens the ransomware help with the three threats and a diagram", async () => {
   const user = userEvent.setup();
-  render(
+  renderPage(
     <>
       <RansomwareHelpButton />
       <HelpPanel />
     </>,
   );
   // 머리의 단추(주 동작 자리는 "지금 백업" — 계획 85-7; 항목 하나뿐인 ⋯ 메뉴는 두지 않는다)
-  await user.click(screen.getByRole("button", { name: "Ransomware protection" }));
+  await user.click(await screen.findByRole("button", { name: "Ransomware protection" }));
   const panel = await screen.findByRole("dialog", { name: "Ransomware protection" });
   // 도움말 문구는 늦게 받는다.
   expect(await within(panel).findByText(/A stolen administrator account/)).toBeVisible();

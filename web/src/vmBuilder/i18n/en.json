@@ -403,7 +403,7 @@
         "tight": "The node's memory is tight.",
         "over": "Larger than the node's free memory — it may not start."
       },
-      "hint": "Press a part of the VM to choose what goes there.",
+      "hint": "Select a part of the VM to choose what goes there.",
       "base": "Starting point",
       "noVolume": "(name follows the VM)",
       "bootN": "Boots {{n}}.",

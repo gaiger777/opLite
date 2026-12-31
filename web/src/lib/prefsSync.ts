@@ -10,7 +10,6 @@ const COMMON: readonly string[] = [
   "theme",
   "density",
   "language",
-  "guides",
   "topology.mode",
   "seen.failedTasks",
   "seen.alerts",

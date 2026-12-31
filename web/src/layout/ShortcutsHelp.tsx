@@ -20,7 +20,7 @@ export function ShortcutsHelp({
   onOpenChange(v: boolean): void;
 }) {
   const { t } = useTranslation();
-  const groups = ["general", "navigation", "list", "map", "composer"] as const;
+  const groups = ["general", "navigation", "list", "composer"] as const;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>

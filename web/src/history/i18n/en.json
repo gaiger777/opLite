@@ -1,6 +1,6 @@
 {
   "history": {
-    "pageHint": "Every change to a configuration resource: who made it, when, from where (web, CLI, apply, Terraform, a task) and why. Open a row to compare it and restore it.",
+    "pageHint": "Every change to a configuration resource: who made it, when, from where (web, CLI, apply, Terraform, a task) and why. Select a record to compare it and restore it.",
     "refresh": "Refresh",
     "kind": "Kind",
     "source": "Source",
@@ -42,7 +42,7 @@
     "drawerTitle": "{{kind}} {{name}}",
     "revisionN": "record #{{revision}}",
     "resourceTitle": "Change history of {{name}}",
-    "resourceHint": "Changes to this resource, newest first. Open one to compare it or restore it.",
+    "resourceHint": "Changes to this resource, newest first. Select one to compare it or restore it.",
     "backToList": "All changes",
     "when": "When",
     "who": "Who",
@@ -107,7 +107,7 @@
       "submit": "Restore",
       "taskTarget": "point-in-time restore"
     },
-    "intro": "Every change to the settings is recorded: who changed it, when, and from where (UI, command line, YAML apply, Terraform, automatic tasks). Open a row to compare before and after and restore an earlier value.",
+    "intro": "Every change to the settings is recorded: who changed it, when, and from where (UI, command line, YAML apply, Terraform, automatic tasks). Select a record to compare before and after and restore an earlier value.",
     "kinds": {
       "vm": "VM",
       "volume": "Volume",
@@ -222,7 +222,7 @@
     "changeField": "{{field}} changed",
     "changeSecret": "{{field}} changed (the value is not recorded)",
     "fieldIn": "{{parent}} {{field}}",
-    "restoreHint": "Puts the settings back as they were when this row was recorded. It first shows what will change and applies only when you confirm. Secrets such as passwords, the name and the power state stay as they are.",
+    "restoreHint": "Puts the settings back as they were when this record was made. It first shows what will change and applies only when you confirm. Secrets such as passwords, the name and the power state stay as they are.",
     "recreateHint": "Creates the deleted resource again with the same id. It first shows the plan. Data such as disks and backups is not brought back.",
     "filters": "Filter changes",
     "search": "Find by name, user or field",

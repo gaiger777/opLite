@@ -1,4 +1,4 @@
-import { Eye, EyeOff, KeyRound, Lock, Monitor, Moon, ShieldCheck, Sun, User } from "lucide-react";
+import { KeyRound, Lock, Monitor, Moon, ShieldCheck, Sun, User } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
@@ -21,7 +21,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { type Language, setLanguage } from "@/i18n";
 import { type Density, useDensity } from "@/lib/density";
-import { useGuides } from "@/lib/guides";
 import { type Theme, useTheme } from "@/lib/theme";
 
 /** 비밀번호 바꾸기는 열 때 받는다(사용자 메뉴는 첫 화면 묶음에 있다) */
@@ -50,7 +49,6 @@ export function UserMenu({
   const me = usePrincipal();
   const navigate = useNavigate();
   const { density, setDensity } = useDensity();
-  const { guides, setGuides } = useGuides();
   const [changing, setChanging] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
@@ -118,11 +116,6 @@ export function UserMenu({
               {t("header.densityCompact")}
             </DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
-          {/* 화면 소개 띠·빈 상태 그림을 한 번에(계획 110-1). 자리를 아끼려고 한 줄로 켜고 끈다(사용자 2026-12-31). */}
-          <DropdownMenuItem onSelect={() => setGuides(guides === "on" ? "off" : "on")}>
-            {guides === "on" ? <EyeOff /> : <Eye />}
-            {t(guides === "on" ? "header.guidesHide" : "header.guidesShow")}
-          </DropdownMenuItem>
           <LanguageItems />
           <ThemeItems />
           <DropdownMenuItem onSelect={onHelp}>

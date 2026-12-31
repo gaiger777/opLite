@@ -50,7 +50,7 @@ function lists({
 beforeEach(() => lists());
 
 const card = (name: string) => screen.findByRole("region", { name });
-const bar = () => screen.getByRole("region", { name: "Save bar" });
+const bar = () => screen.getByRole("region", { name: "Save changes" });
 const saveAll = () => userEvent.click(within(bar()).getByRole("button", { name: "Save" }));
 
 it("saves a changed update channel from the save bar with the revision it read", async () => {
@@ -70,7 +70,7 @@ it("saves a changed update channel from the save bar with the revision it read",
   // 기본값 배지
   expect(within(updates).getByText("Default")).toBeInTheDocument();
   // 바뀐 것이 없으면 저장 막대도 없다.
-  expect(screen.queryByRole("region", { name: "Save bar" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Save changes" })).not.toBeInTheDocument();
   await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
   expect(bar()).toHaveTextContent("1 change — Update channel");
   expect(within(updates).getByText("Not saved")).toBeInTheDocument();
@@ -79,7 +79,7 @@ it("saves a changed update channel from the save bar with the revision it read",
   expect(sent).toEqual([{ ifMatch: "0", body: { updates: { channel: "testing" } } }]);
   // 응답을 바로 보여 주고 막대는 사라진다.
   expect(within(updates).getByRole("radio", { name: /^Testing/ })).toBeChecked();
-  expect(screen.queryByRole("region", { name: "Save bar" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Save changes" })).not.toBeInTheDocument();
   expect(within(updates).queryByText("Not saved")).not.toBeInTheDocument();
 });
 
@@ -212,7 +212,7 @@ it("reverts every changed card from the save bar", async () => {
   await userEvent.click(within(bar()).getByRole("button", { name: "Revert" }));
   expect(within(quorum).getByRole("radio", { name: "3" })).toBeChecked();
   expect(row).toHaveTextContent("Conditional");
-  expect(screen.queryByRole("region", { name: "Save bar" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Save changes" })).not.toBeInTheDocument();
 });
 
 it("shows the settings read-only to everyone but admins", async () => {
@@ -357,7 +357,7 @@ it("shows the report before turning telemetry on and turns it on when saved", as
   await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(toggle).not.toBeChecked();
-  expect(screen.queryByRole("region", { name: "Save bar" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Save changes" })).not.toBeInTheDocument();
   await userEvent.click(toggle);
   dialog = await screen.findByRole("dialog", { name: "Turn on telemetry" });
   await userEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
@@ -565,7 +565,7 @@ it("changes the shutdown policy and shows the default when none is saved", async
   await vi.waitFor(() => expect(sent).toEqual([{ shutdown_policy: "migrate" }]));
   // 응답을 바로 보여 주고 접는다.
   await vi.waitFor(() =>
-    expect(screen.queryByRole("region", { name: "Save bar" })).not.toBeInTheDocument(),
+    expect(screen.queryByRole("region", { name: "Save changes" })).not.toBeInTheDocument(),
   );
   expect(row).toHaveTextContent("Move first");
   expect(within(row).queryByText("Default")).not.toBeInTheDocument();
@@ -851,8 +851,8 @@ it("lists only real screens in the table of contents", async () => {
   await expectNoAxeViolations(toc);
 });
 
-it("marks the current screen and hides admin screens and their emptied groups", async () => {
-  renderPage(<SettingsLayout />, { path: "/settings/certificates", as: VIEWER });
+it("marks the current screen, and lists no settings for users who are not administrators", async () => {
+  const admin = renderPage(<SettingsLayout />, { path: "/settings/certificates" });
   const toc = await screen.findByRole("navigation", { name: "Settings contents" });
   await waitFor(() =>
     expect(within(toc).getByRole("link", { name: "Certificates" })).toHaveAttribute(
@@ -861,10 +861,11 @@ it("marks the current screen and hides admin screens and their emptied groups", 
     ),
   );
   expect(within(toc).getByRole("link", { name: "General" })).not.toHaveAttribute("aria-current");
-  expect(within(toc).queryByRole("link", { name: "Notification targets" })).not.toBeInTheDocument();
-  expect(within(toc).queryByRole("link", { name: "Sign-in & two-factor" })).not.toBeInTheDocument();
-  // 항목이 없어진 묶음(연결)은 이름도 없다
-  expect(toc).not.toHaveTextContent("Connections");
+  admin.unmount();
+  // 설정은 관리자 전용이다(사용자 2026-12-31) — 주소로 열면 셸이 권한 없음을 보이고 목차도 비어 있다
+  renderPage(<SettingsLayout />, { path: "/settings/certificates", as: VIEWER });
+  const empty = await screen.findByRole("navigation", { name: "Settings contents" });
+  expect(within(empty).queryAllByRole("link")).toEqual([]);
 });
 
 // 계획 85-7: 1920 넘는 창에서는 본문 880px 오른쪽에 도움말 칸 — 고른 줄의 설명, ⓘ 도움말은 떠 있는 패널 대신 그 자리에

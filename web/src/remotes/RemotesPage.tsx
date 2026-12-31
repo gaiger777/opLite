@@ -125,7 +125,7 @@ function ReplicatingJobs() {
   );
 }
 
-/** 원격 하나의 카드: 이름(VM 목록으로 가는 링크), 연결 상태, 모은 요약 */
+/** 원격 하나의 카드: 이름(관리자에게는 VM 목록으로 가는 링크), 연결 상태, 모은 요약 */
 function RemoteCard({
   remote,
   admin,
@@ -153,12 +153,16 @@ function RemoteCard({
     <Card role="group" aria-labelledby={id}>
       <CardHeader>
         <CardTitle id={id} className="flex flex-wrap items-center gap-2">
-          <Link
-            to={`/remotes/${encodeURIComponent(remote.name)}`}
-            className="underline-offset-4 hover:underline"
-          >
-            {remote.name}
-          </Link>
+          {admin ? (
+            <Link
+              to={`/remotes/${encodeURIComponent(remote.name)}`}
+              className="underline-offset-4 hover:underline"
+            >
+              {remote.name}
+            </Link>
+          ) : (
+            remote.name
+          )}
           {status.reachable ? (
             <Badge>{t("remotes.reachable")}</Badge>
           ) : (

@@ -101,7 +101,7 @@
         "hosted_zone_id": "Route 53 호스팅 영역 id입니다. 비워 두면 이름으로 영역을 검색합니다.",
         "server": "레코드 변경(DNS UPDATE)을 허용하는 DNS 서버 주소입니다(예: 192.0.2.53:53).",
         "key_name": "DNS 서버에 등록한 TSIG 키 이름입니다.",
-        "secret": "해당 TSIG 키의 비밀(base64)입니다. 저장 후에는 다시 표시되지 않습니다.",
+        "secret": "해당 TSIG 키의 비밀 값(base64)입니다. 저장 후에는 다시 표시되지 않습니다.",
         "zone": "레코드를 기록할 DNS 영역입니다(예: example.com). 보통 비워 둡니다.",
         "url": "PowerDNS API 주소입니다(예: http://192.0.2.10:8081).",
         "api_key": "PowerDNS API 키입니다. 저장 후에는 다시 표시되지 않습니다.",

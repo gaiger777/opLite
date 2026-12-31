@@ -109,7 +109,7 @@
     "emptyHint": "리소스를 추가하거나, 여기에 VM을 생성하거나, 하위 폴더를 생성하세요.",
     "noMatch": "일치하는 항목이 없습니다.",
     "draggable": "끌어서 이동 가능",
-    "dragHint": "행을 왼쪽 폴더로 끌어다 놓으면 이동합니다.",
+    "dragHint": "항목을 왼쪽 폴더로 끌어다 놓으면 이동합니다.",
     "loadMore": "더 보기",
     "viewPermissions": "권한 보기",
     "moreActions": "추가 작업",

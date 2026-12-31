@@ -389,8 +389,8 @@ describe("moving the node's VMs to another node at once (plan 148)", () => {
     mockLists({ node: [arm, nodeB], vm: [pair] });
     renderPage(<NodeDetailPage />, vmsTab);
     const table = await screen.findByRole("table", { name: "Virtual machines" });
-    const row = (await within(table).findByText("Secondary")).closest("tr")!;
-    expect(row).toHaveTextContent(/pairSecondaryIn sync/);
+    const row = (await within(table).findByText("Standby")).closest("tr")!;
+    expect(row).toHaveTextContent(/pairStandbyIn sync/);
     expect(within(row).queryByRole("checkbox")).not.toBeInTheDocument();
   });
 

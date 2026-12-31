@@ -421,14 +421,14 @@ it("shows a fault tolerant VM once, with the node of its copy or why it is not p
   });
   renderPage(<VmListPage />);
   expect(await screen.findAllByRole("link", { name: "pair" })).toHaveLength(1);
-  await waitFor(() => expect(rowOf("pair")).toHaveTextContent("node-aPrimaryProtected"));
-  expect(rowOf("paused")).toHaveTextContent("PrimaryPaused");
-  expect(rowOf("web")).not.toHaveTextContent("Primary");
+  await waitFor(() => expect(rowOf("pair")).toHaveTextContent("node-aActiveProtected"));
+  expect(rowOf("paused")).toHaveTextContent("ActivePaused");
+  expect(rowOf("web")).not.toHaveTextContent("Active");
   // Secondary도 자기 노드의 자원을 쓰므로 바로 아래에 한 줄 더(고를 수 없다). 풀린 VM에는 없다.
   const copy = rowOf("pair").nextElementSibling as HTMLElement;
-  expect(copy).toHaveTextContent(/pair.*In sync.*node-bSecondaryProtected/);
+  expect(copy).toHaveTextContent(/pair.*In sync.*node-bStandbyProtected/);
   expect(within(copy).queryByRole("checkbox")).not.toBeInTheDocument();
-  expect(screen.getAllByText("Secondary")).toHaveLength(1);
+  expect(screen.getAllByText("Standby")).toHaveLength(1);
 });
 
 it("shows a dash for a VM without a node", async () => {
@@ -831,15 +831,10 @@ it("opens the details beside the list on a wide screen and follows j/k (plan 110
   }
 });
 
-it("shows the first steps in the page guide only while there are no VMs", async () => {
+it("does not repeat the home's first steps while there are no VMs", async () => {
   mockLists({ node: [NODE] });
   renderPage(<VmListPage />);
-  const guide = await screen.findByRole("region", { name: "About this page" });
-  expect(await within(guide).findByRole("link", { name: "Create a storage pool" })).toHaveAttribute(
-    "href",
-    "/storage-pools?create=1",
-  );
-  // 홈의 첫 걸음 카드를 VM 목록에 두 벌 두지 않는다
+  expect(await screen.findByRole("button", { name: /^Help: About / })).toBeVisible();
   expect(screen.queryByRole("region", { name: "First steps" })).not.toBeInTheDocument();
 });
 

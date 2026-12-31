@@ -192,7 +192,7 @@ it("saves tool groups, redaction, limits, egress nodes and the notice as one spe
   await user.click(screen.getByRole("checkbox", { name: "svc02" }));
   await user.click(screen.getByRole("button", { name: "Change Disclosure note" }));
   await user.type(screen.getByLabelText("Disclosure note"), "Internal use only.");
-  expect(screen.getByRole("region", { name: "Save bar" })).toHaveTextContent(
+  expect(screen.getByRole("region", { name: "Save changes" })).toHaveTextContent(
     "Tool groups, Redaction, Limits, Nodes that connect out, Disclosure note",
   );
   await user.click(save());

@@ -207,7 +207,7 @@ function Frame({
       viewBox={`0 0 320 ${h}`}
       role="img"
       aria-label={t(`helpInfo.diagram.${id}.alt`)}
-      className="h-auto w-full max-w-[420px]"
+      className="mx-auto h-auto w-full max-w-[420px]"
       fontFamily="inherit"
     >
       {children}

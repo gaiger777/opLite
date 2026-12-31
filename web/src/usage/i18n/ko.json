@@ -126,7 +126,7 @@
       },
       "legend": {
         "off": "빗금: 정지 기간",
-        "change": "표시: 변경 지점 — 누르면 변경한 사용자·방법 표시",
+        "change": "표시: 변경 지점 — 선택하면 변경한 사용자·방법 확인",
         "pending": "◇ 다음 재시작 시 적용"
       },
       "laneOf": "{{lane}}: {{steps}}",
@@ -157,7 +157,7 @@
       "pendingOf": "다음 재시작 시 {{field}}: {{value}}",
       "network": "네트워크",
       "step": {
-        "label": "막대",
+        "label": "집계 단위",
         "hour": "시간별",
         "day": "일별",
         "week": "주별",
@@ -174,7 +174,7 @@
       "netTotal": "합계 수신 {{rxPackets}} 패킷({{rxBytes}}) · 송신 {{txPackets}} 패킷({{txBytes}})",
       "barTitle": "{{label}} — 수신 {{rx}} · 송신 {{tx}}",
       "barQuality": "품질: {{quality}}",
-      "barsOf": "{{title}}, 막대 {{count}}개({{step}})",
+      "barsOf": "{{title}}, 구간 {{count}}개({{step}})",
       "cpuDisk": "CPU 초 · 디스크 읽기/쓰기",
       "cpu": "CPU 초",
       "diskRw": "디스크 읽기/쓰기",
@@ -183,7 +183,7 @@
       "table": {
         "show": "표로 보기",
         "segments": "할당 구간",
-        "steps": "막대별 사용량",
+        "steps": "구간별 사용량",
         "start": "시작",
         "end": "끝",
         "power": "전원",

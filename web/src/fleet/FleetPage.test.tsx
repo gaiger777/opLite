@@ -72,7 +72,7 @@ it("hides the node tiles over the tile limit and keeps the cards", async () => {
   renderPage(<FleetPage />, { path: "/fleet" });
   expect(
     await screen.findByText(
-      "There are 4160 node tiles, over the limit of 4096, so only cluster cards are shown.",
+      "There are 4160 nodes, over the display limit of 4096, so only cluster summaries are shown.",
     ),
   ).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "c0" })).toBeInTheDocument();
@@ -82,7 +82,7 @@ it("hides the node tiles over the tile limit and keeps the cards", async () => {
 it("folds the node tiles on phones behind a button", async () => {
   mockFleet(fleetCluster("hub", { nodes: 2 }));
   renderPage(<FleetPage />, { path: "/fleet" });
-  const button = await screen.findByRole("button", { name: "Show node tiles (2)" });
+  const button = await screen.findByRole("button", { name: "Show node status (2)" });
   const tiles = screen.getByRole("list", { name: "hub Node health" });
   expect(tiles.parentElement).toHaveClass("hidden", "md:block");
   await userEvent.click(button);

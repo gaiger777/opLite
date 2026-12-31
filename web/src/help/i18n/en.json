@@ -6,7 +6,8 @@
       "when": "When to use it",
       "example": "Example",
       "caution": "Watch out",
-      "noMore": "There is no more help for this field."
+      "noMore": "There is no more help for this field.",
+      "view": "What to check on this page"
     },
     "diagram": {
       "haFencing": {
@@ -248,7 +249,7 @@
         "send": "Notify",
         "mail": "Mail",
         "chat": "Slack, webhook",
-        "note": "When the condition clears the alert resolves and says so. Nobody has to watch the screen."
+        "note": "When the condition clears, the alert resolves and a notification is sent."
       },
       "notifyTarget": {
         "alt": "Notification target diagram: an alert rule sends to the targets it names: mail, Slack or a webhook.",
@@ -375,7 +376,7 @@
         "when": "When it fills",
         "ha": "Room for a failure",
         "sim": "What-if",
-        "note": "Hardware takes time to arrive. This page tells you when to order it, before you run out."
+        "note": "Plan when to add nodes before the capacity runs out."
       },
       "failurePreview": {
         "alt": "Failure preview diagram: a node failure is assumed, run through the real decision rules, and shown as a timeline of the outage.",
@@ -412,9 +413,9 @@
       "twoFactor": {
         "alt": "Two-factor diagram: after the password, an authenticator code or a passkey is needed to sign in.",
         "password": "Password",
-        "passwordSub": "something you know",
+        "passwordSub": "step 1",
         "app": "Authenticator code",
-        "appSub": "something you have",
+        "appSub": "step 2",
         "passkey": "Passkey",
         "passkeySub": "fingerprint, security key",
         "login": "Signed in",
@@ -455,16 +456,6 @@
         "viewerSub": "read only",
         "note": "Give only what is needed. To hand over one team's VMs, use a permission on a space instead."
       },
-      "permissionGrant": {
-        "alt": "Permission diagram: one permission says who gets which role and where.",
-        "who": "Who",
-        "whoSub": "e.g. group dev-team",
-        "role": "Which role",
-        "roleSub": "e.g. operator",
-        "where": "Where",
-        "whereSub": "e.g. folder dev",
-        "note": "Permissions only add up; there is no deny. To narrow access, give a smaller role."
-      },
       "groupMembers": {
         "alt": "Group diagram: local users and a company directory group form one group, and the group gets the permission.",
         "local": "Local users",
@@ -485,20 +476,6 @@
         "who": "Users, groups",
         "whoSub": "per folder or VM",
         "note": "If admin, operator and viewer are enough, you need no custom role."
-      },
-      "roleMenus": {
-        "alt": "Menus per role diagram: an admin picks the menus of each role, and the left menu of operators, viewers and auditors changes accordingly.",
-        "admin": "Admin",
-        "adminSub": "picks the menus",
-        "setting": "Menus per role",
-        "settingSub": "show or hide",
-        "operator": "Operator",
-        "operatorSub": "e.g. VMs, backups",
-        "viewer": "Viewer",
-        "viewerSub": "e.g. alerts only",
-        "auditor": "Auditor",
-        "auditorSub": "e.g. activity only",
-        "note": "This hides menus only. The permissions of the role decide what people can do."
       },
       "tokenUse": {
         "alt": "API token diagram: scripts, Terraform and Prometheus use a token to call the API within its scope.",
@@ -576,7 +553,7 @@
         "timelineSub": "one list by time",
         "detail": "Details",
         "detailSub": "reason, what changed",
-        "note": "When something breaks, look first at what changed just before. Most causes are there."
+        "note": "When something fails, check first what changed just before."
       },
       "fleetHub": {
         "alt": "Fleet diagram: summaries of several clusters are collected regularly and shown on one page.",
@@ -678,8 +655,8 @@
         "board": "Dashboard",
         "boardSub": "the whole picture",
         "open": "Its page",
-        "openSub": "click to open",
-        "note": "Start here every day. Only the red and orange items need you."
+        "openSub": "select to open",
+        "note": "Red is critical and orange is a warning. Check these items first."
       },
       "rollingUpgrade": {
         "alt": "Upgrade diagram: nodes are emptied, upgraded and checked one at a time before moving on.",
@@ -752,7 +729,8 @@
         "how": "Local pools (directory, LVM-thin, ZFS) are separate on each node, so moving a VM to another node copies its whole disk. Shared pools (NFS, Ceph RBD, CephFS, shared LVM, directories marked shared) are seen by every node, so only memory moves.",
         "when": "With one node or for a test, start with a directory pool. With several nodes that need HA or fast migration, add one shared pool.",
         "diagram": "storageSharing",
-        "caution": "Deleting a pool keeps its files and images. A pool that still holds volumes, backups, a backup store or OVA exports cannot be deleted."
+        "caution": "Deleting a pool keeps its files and images. A pool that still holds volumes, backups, a backup store or OVA exports cannot be deleted.",
+        "view": "Usage: tell an administrator if a pool is above 80 %. When it runs out, VM writes stop.\nScope: whether one node uses the pool or several share it."
       },
       "kind": {
         "what": "Chooses where and how disks are stored.",
@@ -795,7 +773,8 @@
         "how": "Maintenance stops placing new VMs on the node, and Drain node moves running VMs to other nodes. HA VMs run only on nodes with a forced-reboot device (watchdog): when a node loses the cluster it first stops its HA VMs, and if that fails the watchdog reboots it, so another node can safely start the same VM.",
         "when": "Before servicing or updating a server, turn on maintenance and move its VMs off. Labels for placement rules (such as zone=rack-a) are set here too.",
         "diagram": "haFencing",
-        "caution": "A live node cannot be removed here. Run orbivisorctl cluster leave on that node."
+        "caution": "A live node cannot be removed here. Run orbivisorctl cluster leave on that node.",
+        "view": "Status: whether any node is offline or in maintenance.\nCPU and memory use: which nodes carry most of the load.\nVersion: whether all nodes run the same version."
       },
       "fence": {
         "what": "Force-isolating a failed node (fencing) cuts its power so a node that only seemed dead cannot run the same VMs at the same time.",
@@ -811,7 +790,8 @@
         "how": "Bridge: plugs into a real bridge on the node, so VMs sit on the same network as your LAN.\nVXLAN: joins the nodes with a tunnel so a VM sees the same network on any node.\nSDN: a virtual switch spanning the nodes, with address ranges, automatic addresses (DHCP), routers and floating IPs (external addresses).\nExternal (provider): the door from SDN to the real physical network.",
         "when": "One node, or VMs that should sit right on your LAN: bridge. Several nodes where a VM must keep its network wherever it moves: VXLAN or SDN.",
         "diagram": "sdn",
-        "caution": "Networks used by VMs, routers, floating IPs or load balancers, or with a migration running, cannot be deleted. The user network (QEMU NAT) always exists and is not listed."
+        "caution": "Networks used by VMs, routers, floating IPs or load balancers, or with a migration running, cannot be deleted. The user network (QEMU NAT) always exists and is not listed.",
+        "view": "Zone and VLAN/VNI: the type and number of the network.\nNodes with the bridge: the nodes that can use it.\nVMs: the VMs connected to it."
       },
       "kind": {
         "what": "Chooses how this network is built.",
@@ -846,7 +826,8 @@
         "how": "By default every backup copies the whole disk (full). With incremental on, a backup pool copies only what changed since the previous backup and chains them; a restore reads the full one and each later one in turn. A backup store has no chain — it reads only changed pieces, but every backup has a complete list, so any backup is restored or deleted on its own.",
         "when": "For one backup now, use 'Back up now' on the VM. For daily backups, create a backup schedule.",
         "diagram": "backupChain",
-        "caution": "Backups on the same disk are lost with that disk. Keep them on another disk, a NAS or a remote cluster too."
+        "caution": "Backups on the same disk are lost with that disk. Keep them on another disk, a NAS or a remote cluster too.",
+        "view": "The latest backup and its verification result for each VM. Tell an administrator about VMs without a recent backup."
       },
       "target": {
         "what": "What kind of place keeps the backup.",
@@ -868,7 +849,8 @@
         "how": "At the set time (UTC) the cluster backs up the chosen VMs one after another, then deletes backups older than the retention rules. It can also send copies to a remote cluster or another store.",
         "when": "Once a night is usual for production VMs. Turn on remote replication for important ones.",
         "diagram": "backupChain",
-        "caution": "Each node runs only a few backups at once, so many VMs make a run take longer."
+        "caution": "Each node runs only a few backups at once, so many VMs make a run take longer.",
+        "view": "Last run: whether the latest backup succeeded.\nNext run: when the next backup starts.\nRetention: how many backups are kept and for how long."
       },
       "retention": {
         "what": "How many backups to keep and for how long, counted per VM.",
@@ -889,7 +871,7 @@
     "settings": {
       "page": {
         "what": "Basic settings for the whole cluster. Change them here once instead of editing files on each node.",
-        "how": "Cluster name: shown on pages and in notifications.\nUsage reports: a daily report with versions, counts and totals only (no names or addresses).\nPrometheus: the address an outside monitoring server reads metrics from.\nEnergy: power and carbon figures, and powering off idle nodes.\nChanged values are saved together from the bar at the bottom.",
+        "how": "Cluster name: shown on pages and in notifications.\nUsage reports: a daily report with versions, counts and totals only (no names or addresses).\nPrometheus: the address an outside monitoring server reads metrics from.\nEnergy: power and carbon figures, and powering off idle nodes.\nSave at the bottom of the page applies all changed values at once.",
         "when": "Once after installing, and when monitoring or power policy changes.",
         "diagram": "settingsApply"
       },
@@ -953,7 +935,8 @@
         "how": "Orbivisor installs and runs OVN (Open Virtual Network).\nCentral nodes (1, 3 or 5): run the databases that store the settings (NB, SB) and northd, which translates them. SDN keeps working while a majority is alive.\nNode connectors (chassis, ovn-controller): run on every node with VMs and join the nodes with tunnels (Geneve).\nOn top you create SDN networks (virtual switches), routers, floating IPs (external addresses) and security groups.",
         "when": "Use it when you have several nodes and need one private network wherever a VM runs, or want private VMs to reach the internet through a router or be reached from outside through a floating IP. With one node, or when plugging into your LAN is enough, a bridge network will do.",
         "diagram": "sdn",
-        "caution": "2 or 4 central nodes survive no more failures than 1 or 3. Three is recommended."
+        "caution": "2 or 4 central nodes survive no more failures than 1 or 3. Three is recommended.",
+        "view": "The connection status of each node and the gateway nodes. Tell an administrator if a node is not connected."
       },
       "chassis": {
         "what": "A chassis is the OVN connector program (ovn-controller) on each node. It takes the settings from the central nodes and builds that node's VM ports and the tunnels between nodes.",
@@ -1021,7 +1004,8 @@
         "how": "Traffic from outside to the external address (such as 203.0.113.120) is handed to the VM's private address (such as 10.10.0.5) by the router, and the VM goes out with the external address. Nothing changes inside the VM. You can detach it and attach it to another VM, so the address survives a server swap.\nDistributed: leaves straight from the VM's node. Centralized: goes through the gateway node.",
         "when": "When the outside must reach a VM first, like a web server or VPN. For going out only, the router's SNAT is enough. To spread traffic over several VMs, use a load balancer.",
         "diagram": "floatingIp",
-        "caution": "The VM's network must be attached to a router that goes out to that external network. A security group blocking inbound traffic stops it too. It counts toward the folder's floating IP quota."
+        "caution": "The VM's network must be attached to a router that goes out to that external network. A security group blocking inbound traffic stops it too. It counts toward the folder's floating IP quota.",
+        "view": "Attached to: the VM behind each external address. Empty means the address is not in use."
       },
       "nic": {
         "what": "The VM network card to attach this floating IP to.",
@@ -1065,7 +1049,8 @@
         "how": "Ten VMs with the same OS keep the OS pieces only once. Each backup lists the pieces it uses, so any backup can be restored or deleted on its own. Space cleanup removes pieces no backup uses and gives the space back.",
         "when": "Use a store with many VMs, to keep backups in S3, or to encrypt on the nodes. With a few VMs a backup pool is enough.",
         "diagram": "dedupStore",
-        "caution": "Deleting backups frees space only at the next cleanup. An encrypted store opens with either its recovery key or its escrow passphrase — lose both and the backups cannot be opened."
+        "caution": "Deleting backups frees space only at the next cleanup. An encrypted store opens with either its recovery key or its escrow passphrase — lose both and the backups cannot be opened.",
+        "view": "Last verification: when the backup data was last checked and the result.\nStored size and savings: the space used and how much deduplication saved."
       },
       "backend": {
         "what": "Where the pieces are actually kept.",
@@ -1076,7 +1061,7 @@
       },
       "encryption": {
         "what": "Whether backups are encrypted before they leave the node.",
-        "how": "No encryption: compression only.\nEncrypt with a new key: makes a new key and shows the recovery key (OPK1-…) once.\nUse a recovery key: opens with the same key as another store (to receive remote copies).\nOpen with an escrow passphrase: opens with the key wrapped by a passphrase inside the store.",
+        "how": "No encryption: compression only.\nEncrypt with a new key: makes a new key and shows the recovery key (OPK1-…) once.\nUse a recovery key: opens with the same key as another store (to receive remote copies).\nUnlock with escrow passphrase: uses the key kept in the store, wrapped by a passphrase.",
         "when": "Encrypt when the store is in S3 or on equipment someone else runs.",
         "caution": "Losing both the recovery key and the passphrase means the backups cannot be recovered. It cannot be changed later."
       },
@@ -1101,7 +1086,8 @@
         "how": "Download makes a node that can use the pool fetch the image from the publisher, check it against the publisher's checksum and keep it as a disk (volume). With 'Create a template after downloading' on, a stopped template VM is also made from that disk.",
         "when": "Use it to create many Linux VMs quickly: make one template, then clone it when creating VMs.",
         "caution": "The downloading node must reach the internet (the publisher). Removing an entry from the list keeps disks and templates already downloaded.",
-        "diagram": "imageLibrary"
+        "diagram": "imageLibrary",
+        "view": "Distribution and version: the OS images available for new VMs.\nCheck whether an image is already downloaded."
       },
       "makeTemplate": {
         "what": "Makes a 'template VM' from the downloaded disk — a VM you never start and only clone from.",
@@ -1134,7 +1120,7 @@
     "imports": {
       "page": {
         "what": "Moves VMs you ran on VMware (ESXi, vCenter, Workstation) into Orbivisor VMs.",
-        "how": "Upload an OVA file or connect to ESXi and pick a VM: its CPU, memory, disks and networks are read and settings are proposed. Review them and press Import to convert the disks and create a stopped VM.",
+        "how": "Upload an OVA file or connect to ESXi and pick a VM: its CPU, memory, disks and networks are read and settings are proposed. Review them and select Import to convert the disks and create a stopped VM.",
         "when": "For a few VMs at a time. To move dozens while they keep running, use VMware migration (warm migration).",
         "caution": "The source VM must be powered off. Power off the VMware original before you start the imported VM, so the same address never comes up twice.",
         "diagram": "migrateIn"
@@ -1152,7 +1138,8 @@
         "how": "A volume is a file or block device inside a storage pool. Volumes in a local pool exist on that node only; volumes in a shared pool are seen by every node. A volume with a 'Clone source (template)' is a linked clone that keeps only its changes on top of a template's disk — flattening makes it stand alone.",
         "when": "To add another disk to a VM, bring an image file in as a disk, or grow a disk.",
         "diagram": "storageSharing",
-        "caution": "Deleting a volume erases all its data. A volume attached to a VM must be removed from the VM first."
+        "caution": "Deleting a volume erases all its data. A volume attached to a VM must be removed from the VM first.",
+        "view": "Used by: empty means no VM has the disk attached.\nSize and pool usage: the size that was set and the space actually used."
       },
       "format": {
         "what": "How the disk is kept in the pool.",
@@ -1175,7 +1162,8 @@
         "how": "Save the address, user and password once, and VMware migration can browse its inventory (the VM list) and let you pick VMs. On the first connection the server's certificate fingerprint is shown, and the password is sent only after you trust it.",
         "when": "Add a connection here before you move several VMs from VMware.",
         "caution": "Passwords stay in the cluster and are never shown again. A connection used by a migration cannot be deleted. Free ESXi is read only, so only cold migration works.",
-        "diagram": "migrationSource"
+        "diagram": "migrationSource",
+        "view": "The connected vCenter and ESXi servers and their connection status."
       },
       "vddk": {
         "what": "Whether disks are read with VMware's disk tool (VDDK).",
@@ -1221,7 +1209,8 @@
         "how": "Choose 'Export as OVA' in a stopped VM's menu; its disks are converted to VMware's format and written to a pool. When done, download it here as one OVA.",
         "when": "To move a VM to another virtualization product, keep it as a file or hand it to someone. For safekeeping, backups fit better.",
         "caution": "The VM must stay off while it is written. Deleting an export keeps the VM.",
-        "diagram": "vmExport"
+        "diagram": "vmExport",
+        "view": "Status and OVA size: whether the export finished and how large the file is."
       },
       "hwVersion": {
         "what": "The virtual hardware version the receiving VMware product understands.",
@@ -1235,7 +1224,8 @@
         "how": "Three nodes each give empty disks (Ceph disks, OSDs). Ceph splits data into pieces and keeps 3 copies on different nodes. Every node's VMs use the pool built on top, so when a node fails the data survives and VMs can start on another node. Monitors (3 recommended) vote on who is alive; managers collect status.",
         "when": "With 3 or more nodes that have spare disks and no NAS or SAN. If you already have a Ceph cluster, create a Ceph RBD pool under Storage pools instead.",
         "diagram": "storageSharing",
-        "caution": "Disks chosen as Ceph disks are wiped entirely. Every node needs the same Ceph release, synchronised clocks (NTP) and open ports (3300, 6789, 6800–7300/tcp)."
+        "caution": "Disks chosen as Ceph disks are wiped entirely. Every node needs the same Ceph release, synchronised clocks (NTP) and open ports (3300, 6789, 6800–7300/tcp).",
+        "view": "Health: tell an administrator about any warning or error.\nCapacity: total and used space, and the state of the data copies."
       },
       "mon": {
         "what": "Monitors are the voting members that keep Ceph's map (who is alive, where data is).",
@@ -1275,7 +1265,8 @@
         "how": "Attach an SDN network as a router interface and its subnet gateway address becomes the router's address. Pick an external network and the router takes one outside address there, replacing private VMs' addresses with it on the way out (SNAT). To let the outside reach a VM, attach a floating IP (external address).\nOne gateway node hosts the outside door; if it fails, the next node takes over.",
         "when": "When private VMs must reach the internet, when two or more SDN networks must talk, or to use floating IPs.",
         "diagram": "router",
-        "caution": "A router with interfaces left cannot be deleted. An external network needs a gateway node with that physical network, set on the Nodes screen."
+        "caution": "A router with interfaces left cannot be deleted. An external network needs a gateway node with that physical network, set on the Nodes screen.",
+        "view": "External network and SNAT: how VMs on private networks reach the outside.\nInterfaces: the networks the router connects."
       },
       "external": {
         "what": "The external network is the real physical network the router uses to reach the outside (your LAN, the internet). Create it on the Networks screen as External (provider).",
@@ -1305,11 +1296,12 @@
         "how": "Register it with its address, CA fingerprint and an API token made there. Its status is collected every 30 seconds. Turning on remote replication in a backup schedule sends a copy of each backup to a pool or store there.",
         "when": "When work must go on even if one site stops completely from fire, power loss or ransomware.",
         "diagram": "replicationDr",
-        "caution": "The token's user role decides what can be done there. Do not give it more than needed."
+        "caution": "The token's user role decides what can be done there. Do not give it more than needed.",
+        "view": "The connection status of each remote cluster and the backup schedules copied to it."
       },
       "token": {
         "what": "The key the remote cluster uses to recognise this cluster.",
-        "how": "Create it under Settings › My API tokens on the remote cluster. This cluster can do there only what that token's user may do.",
+        "how": "On the remote cluster, create it in the user menu under My API tokens. This cluster can do there only what that token's user may do.",
         "when": "For backup copies only, use a user that can write backups. When a standby site registers the main site for DR, the token (made on the main site) needs to read VMs and backups, stop and start VMs, and create and send backups there (the standby site restores VMs itself).",
         "caution": "The token is not shown again. Enter it again when the address or CA changes."
       }
@@ -1320,7 +1312,8 @@
         "how": "The production cluster keeps sending backup copies here (remote replication). A failover goes through the boot groups in order: for each group it restores the VMs from the newest copies (networks and IPs changed to suit this site) and starts them. The next group's restore begins after the previous group finishes.\nTest: starts them on test networks that cannot reach production, then cleans up.\nPlanned migration: stops the production VMs and moves up to a last backup (no data lost).\nDisaster failover: when production is already down, starts from the newest copies.",
         "when": "Test about once a month and note how long it takes (RTO).",
         "diagram": "replicationDr",
-        "caution": "After a disaster failover, the same VM may run in both places once production comes back. Make sure the production VMs are stopped (fenced)."
+        "caution": "After a disaster failover, the same VM may run in both places once production comes back. Make sure the production VMs are stopped (fenced).",
+        "view": "RPO: how many VMs have a recovery point within the target.\nLast test: when the plan was last tested and the result."
       },
       "source": {
         "what": "The production cluster the VMs run on now.",
@@ -1329,7 +1322,7 @@
       },
       "rpo": {
         "what": "RPO is the most data, in time, you can afford to lose in a disaster.",
-        "how": "The age of each VM's newest copy is measured and an alert fires when it is older than the target. The bar shows how close it is to the target.",
+        "how": "The age of each VM's newest copy is measured and an alert fires when it is older than the target. The recovery plan shows how many VMs are within RPO.",
         "when": "A copy's age counts from when the backup was made on the main site. Set the target a little above the backup interval plus backup and copy time. With one copy a day, 26 to 30 hours.",
         "example": "RPO 28 hours, backup daily at 03:00: each 03:00 copy normally arrives that morning, so no alert; if a day is missed, the alert fires at 07:00 the next day",
         "caution": "0 turns the alert off."
@@ -1349,19 +1342,20 @@
     "drRun": {
       "page": {
         "what": "The progress of one DR run (test, planned migration, disaster failover or cleanup).",
-        "how": "For each VM the step dots fill in order — Restoring → Starting → Waiting → Ready (cleanup: Deleting → Deleted). Each group starts once the group before has finished (ready, failed or timed out). The elapsed time is the RTO.",
-        "when": "When the stalled banner appears, read the task errors below. Cancelling is advised only for a planned migration you can run again — cancelling a failover can leave VMs running on neither side.",
+        "how": "Each VM goes through the steps Restoring → Starting → Waiting → Ready in order (cleanup: Deleting → Deleted). Each group starts once the group before has finished (ready, failed or timed out). The elapsed time is the RTO.",
+        "when": "When the state is stalled, check the errors of its tasks. Cancelling is advised only for a planned migration you can run again — cancelling a failover can leave VMs running on neither side.",
         "diagram": "replicationDr",
         "caution": "Always clean up after a test, or the test VMs keep using resources."
       }
     },
     "alerts": {
       "page": {
-        "what": "Alerts watch the cluster for you and tell you when something goes wrong.",
+        "what": "Alerts monitor the cluster and notify you when a condition you set is met.",
         "how": "1. Rule: what to watch (for example node CPU > 90% for 5 minutes).\n2. While the rule's condition lasts, the alert goes from pending to firing.\n3. When it fires, it is sent to the rule's notification targets (email, Slack…); when it clears, that is sent too.\nNotifications sent shows what was actually sent and why sending failed.",
         "when": "After installing, create one notification target and a few basic rules (node offline, pool usage, backup failed).",
         "caution": "Without a notification target, alerts only show on this page and go nowhere.",
-        "diagram": "alertFlow"
+        "diagram": "alertFlow",
+        "view": "Active: the target and time of each alert that is firing now.\nSent notifications: whether each notification was delivered or failed."
       }
     },
     "alertRules": {
@@ -1414,7 +1408,8 @@
         "how": "A card with groups drops new incoming connections by default and accepts only what matches an 'in · accept' rule. Outgoing traffic is sent by default and dropped only when it matches an 'out · drop' rule. Replies to allowed traffic, ARP and DHCP replies always pass.\nOn simple network cards the node's nftables applies it; on SDN cards OVN ACLs do, with the same order and defaults. Differences: on SDN cards, removing an allow rule also cuts connections already open. Spoofing protection is separate from groups: simple cards block other MAC addresses; SDN cards always block other MAC and IP addresses, even without a group.",
         "when": "When a VM should open only the ports it needs (for example 443 for a web server, SSH only from the office).",
         "diagram": "securityGroup",
-        "caution": "A card whose groups have no rules drops all incoming traffic, SSH included. Groups used by VM cards cannot be deleted."
+        "caution": "A card whose groups have no rules drops all incoming traffic, SSH included. Groups used by VM cards cannot be deleted.",
+        "view": "Rules: the directions, ports and addresses that are allowed.\nVMs and NICs: where the group applies. If a connection fails, check the rules of the VM's groups first."
       },
       "rules": {
         "what": "A rule says 'accept (or drop) traffic in this direction, with this protocol and port, from or to these addresses'.",
@@ -1428,9 +1423,10 @@
     "vms": {
       "page": {
         "what": "A virtual machine (VM) is a computer running on a node. This screen lists every VM in the cluster with its state (running, stopped, moving).",
-        "how": "Click a row for the detail screen (summary, console, snapshots, backups). Select several VMs to start, stop or move them to a folder together. The views at the top (running, failed, this node) filter quickly.",
+        "how": "Select a VM name for its detail page (summary, console, snapshots, backups). Select several VMs to start, stop or move them to a folder together. The views at the top (running, failed, this node) filter quickly.",
         "when": "Use Create for a one-off server; deploy from a template when you need several with the same setup.",
-        "diagram": "vmBasics"
+        "diagram": "vmBasics",
+        "view": "Status: running, stopped or failed. If it failed, select the VM to see the cause.\nNode: the server the VM runs on.\nCPU and memory: compare what is allocated with what is used."
       },
       "hotplug": {
         "what": "Adding disks or network devices without turning the VM off.",
@@ -1519,7 +1515,8 @@
         "how": "Deploying makes linked clones that store only their changes on top of the template disk, so it takes seconds. On pools without linked clones the disk is copied in full.",
         "when": "When downloading an OS image from the image library, turn on 'Make a template after download' to get a template. You can also stop a VM you installed and choose Convert to template.",
         "caution": "A template with linked clones left can't be deleted or turned back into a VM.",
-        "diagram": "templateClone"
+        "diagram": "templateClone",
+        "view": "Disk and storage pool: the size of the template and where it is stored.\nLinked clones: how many VMs share its disk. The template cannot be deleted while they exist."
       },
       "mode": {
         "what": "How the new VM's disks are made.",
@@ -1730,7 +1727,7 @@
       },
       "threads": {
         "what": "(Advanced) How the sibling threads (hyper-threading) of a physical core are used.",
-        "how": "Siblings first: fill both threads of a core first.\nIsolate core: one vCPU per core, sibling left idle (fast, but uses twice the CPUs).\nRequire siblings: vCPUs placed in sibling pairs."
+        "how": "Prefer siblings: fill both threads of a core first.\nIsolate cores: one vCPU per core, sibling left idle (fast, but uses twice the CPUs).\nRequire sibling pairs: vCPUs placed in sibling pairs."
       },
       "emulator": {
         "what": "(Advanced) Where QEMU's own work (I/O and so on) runs, apart from the vCPUs.",
@@ -1738,7 +1735,7 @@
       },
       "nodes": {
         "what": "(Advanced) Large servers split CPUs and memory into cells (NUMA nodes); memory in the same cell is faster. This decides whether the guest sees cells too.",
-        "how": "None: one cell. Auto: split when the VM is bigger than one host cell. Manual: you set vCPUs and memory per cell.",
+        "how": "None: one cell. Automatic: split when the VM is bigger than one host cell. Per node: you set vCPUs and memory per cell.",
         "when": "Very large VMs (databases…). Usually auto."
       },
       "hugepages": {
@@ -1808,7 +1805,8 @@
         "how": "Each node in the group gets a priority number. HA places the VM on the live node with the largest number. When a higher node returns, the VM moves back by live migration (unless No failback is on).",
         "when": "For VMs that should have a usual home and order. If they must run only on certain nodes (licences, GPUs, disks), turn on 'Restricted' — off, they go to other nodes when all group nodes are down.",
         "diagram": "haFencing",
-        "caution": "With 'Only on the group's nodes' on, the VM is not started when all those nodes are down."
+        "caution": "With 'Only on the group's nodes' on, the VM is not started when all those nodes are down.",
+        "view": "Nodes and priority: where VMs restart after a failure, and in what order.\nVMs: the VMs in the group."
       },
       "priority": {
         "what": "A number that sets the node order (0–1000).",
@@ -1823,7 +1821,8 @@
         "how": "Each listener maps 'VIP port → members'. With health checks on, members that stop answering are taken out and put back when they recover. Turn on the external VIP to reach it from outside through a floating IP (external address).\nIn the default mode (L4), SDN (OVN) handles it on every node, so no extra appliance or VM is needed. In proxy mode, proxy VMs created by the system handle HTTP rules (L7) and HTTPS.",
         "when": "When several web or API servers serve one address, and the service must keep running when one fails.",
         "diagram": "loadBalancer",
-        "caution": "The VIP network must be an SDN (overlay) network attached to a router — not an external (provider) network. Members' security groups must accept clients and the health check addresses."
+        "caution": "The VIP network must be an SDN (overlay) network attached to a router — not an external (provider) network. Members' security groups must accept clients and the health check addresses.",
+        "view": "Member health: how many servers are healthy. Check the VM of any unhealthy member.\nVIP: the address clients connect to."
       },
       "vip": {
         "what": "The VIP (virtual address) is the load balancer's address clients connect to. It belongs to no VM.",
@@ -1858,7 +1857,8 @@
         "how": "1. Upload the certificate (PEM) and its private key.\n2. Set the load balancer to proxy mode and attach the certificate to a TLS listener. A listener can have up to 16 certificates.\n3. When a client connects, the certificate that matches the requested domain is used. If none matches, the first one is used.\nThe load balancer proxy handles TLS and sends HTTP or TCP to the targets.",
         "when": "To serve a website or API over HTTPS. For a public domain you can also get one automatically with ACME in Settings › Certificates. If the target VMs handle TLS themselves, use a TCP listener without a certificate.",
         "diagram": "tlsCertificate",
-        "caution": "Uploaded certificates are not renewed automatically, so replace them before they expire. For certificates attached to a load balancer, an alert fires from 14 days before expiry. The private key is never shown again after you save it."
+        "caution": "Uploaded certificates are not renewed automatically, so replace them before they expire. For certificates attached to a load balancer, an alert fires from 14 days before expiry. The private key is never shown again after you save it.",
+        "view": "Expiry: tell an administrator about certificates close to expiry.\nUsed by: the load balancers that serve the certificate."
       }
     },
     "shares": {
@@ -1867,7 +1867,8 @@
         "how": "1. Create a shared folder on a CephFS or NFS pool.\n2. Add it on the Hardware tab of a VM and power the VM off and on.\n3. Mount it in the guest with the command that the screen shows.",
         "when": "When several web servers serve the same files, or several VMs store their results in one place.",
         "caution": "VM backups do not include shared folders. VMs attached to the same folder can change each other's files. Size limits and snapshots need a CephFS pool that Orbivisor created.",
-        "diagram": "sharedFolder"
+        "diagram": "sharedFolder",
+        "view": "Usage: how much is stored in the shared folder.\nAttached VMs: the VMs that use it.\nSnapshots: the points it can be restored to."
       }
     },
     "buckets": {
@@ -1877,13 +1878,14 @@
         "when": "When applications store photos, documents or logs, as a target for backup software, or when servers exchange files. If several VMs need to open files as a folder, use a shared folder instead.",
         "example": "Shop images → create the bucket shop-images → give the web server a read-write key and the image converter a read-only key → stop only the converter’s key at any time",
         "caution": "Do not store backups of this cluster in its own buckets. If Ceph fails you lose the VMs and the backups together. Buckets are fine for backups of another cluster. Object lock can only be chosen when creating the bucket, and not even an administrator can delete the objects until the period ends.",
-        "diagram": "s3Bucket"
+        "diagram": "s3Bucket",
+        "view": "Usage and objects: how much and how many files the bucket holds.\nData protection: whether versioning and locking are set."
       }
     },
     "patches": {
       "page": {
         "what": "This page finds and installs security updates that are missing on nodes (host OS) and VMs (guest OS). When a vulnerability becomes public, the distribution (Rocky, Debian, Ubuntu and others) releases fixed packages with a security advisory that names the vulnerabilities (CVE) and how severe they are. Orbivisor compares these advisories with the installed packages once a day.",
-        "how": "1. Look at \"What to do now\" at the top for the most urgent task. Without internet access, first prepare a patch file with the steps in the \"Patch files\" tab.\n2. \"Patch nodes\" first shows whether any VM stops. It then drains one node at a time (maintenance mode), patches it, reboots it if needed, and moves the VMs back.\n3. \"Patch VMs\" takes a snapshot of each VM and installs the patches in its guest OS. If something goes wrong, revert to the snapshot.\n4. To hear about new advisories right away, add the alert rule \"Security patches to install on a node\".",
+        "how": "1. Check \"Recommended actions\" at the top for the task with the highest priority. Without internet access, first prepare a patch file with the steps in the \"Patch files\" tab.\n2. \"Patch nodes\" first shows whether any VM stops. It then drains one node at a time (maintenance mode), patches it, reboots it if needed, and moves the VMs back.\n3. \"Patch VMs\" takes a snapshot of each VM and installs the patches in its guest OS. If something goes wrong, revert to the snapshot.\n4. To be notified of new advisories, add the alert rule \"Security patches to install on a node\".",
         "when": "On your monthly maintenance day, and whenever a severe vulnerability becomes public. Regular maintenance can be scheduled for the night.",
         "example": "A kernel vulnerability is announced → 3 nodes show \"Critical 1\" → schedule \"Patch nodes\" for Saturday 02:00 → VMs keep running through live migration while the nodes reboot one after another",
         "caution": "VMs that use local disks or devices of the node cannot move, so they stop while the node reboots. Kernel patches take effect only after a reboot. Patching a guest OS needs the guest agent and Linux with dnf or apt. Even from a patch file, only packages with the distribution's signature are installed.",
@@ -1897,16 +1899,18 @@
         "when": "To send traffic to an intrusion detection (IDS) sensor or a packet analysis tool.",
         "diagram": "portMirror",
         "example": "All NICs on network web-net → NIC 2 of sensor VM ids\nNIC 1 of VM db1 → external collector 192.0.2.9 (ERSPAN, session ID 10) for 4 hours",
-        "caution": "Copies sent to an external collector are not encrypted, so use one only on a trusted network. Copies over the per-node limit are dropped (the original traffic is never limited). It is best to dedicate the sensor VM NIC to mirroring."
+        "caution": "Copies sent to an external collector are not encrypted, so use one only on a trusted network. Copies over the per-node limit are dropped (the original traffic is never limited). It is best to dedicate the sensor VM NIC to mirroring.",
+        "view": "Source and target: which traffic is copied and where it goes.\nEnds: when mirroring stops by itself."
       }
     },
     "haChecks": {
       "page": {
-        "what": "HA checks rescue VMs from a node that is still alive but cannot reach its switch or storage — half dead.",
-        "how": "Node ─(checks every 5 s)→ switch and storage. Failing for more than 10 s → this node's VMs start on another node.\nIf many nodes fail at once, the problem is shared equipment (a switch or NAS), not the node, so it only warns. Only VMs with HA on are moved.",
+        "what": "HA checks detect a node that still runs but cannot reach its switch or storage (a partial failure) and recover its VMs.",
+        "how": "Each node checks its connection to the switch and storage every 5 seconds. If it fails for more than 10 seconds, the node's VMs start on another node.\nIf many nodes fail at once, the problem is shared equipment (a switch or NAS), not the node, so it only warns. Only VMs with HA on are moved.",
         "when": "When nodes use shared storage (NFS, Ceph, iSCSI) or have a single uplink.",
         "diagram": "haCheck",
-        "caution": "A node that dies completely is noticed by HA through its heartbeat, even without checks."
+        "caution": "A complete node failure is detected by HA through its heartbeat, even without checks.",
+        "view": "Status: whether any check is failing.\nOn failure: whether it only warns or moves VMs to another node."
       },
       "role": {
         "what": "The kind of connection this check looks at. It decides which VMs are affected and the default reaction.",
@@ -1920,7 +1924,7 @@
       },
       "onFail": {
         "what": "What happens when the check fails for longer than the wait time.",
-        "how": "Warn: only tells you.\nLive migrate: moves the VMs to another node while running.\nRestart elsewhere: stops the VMs and starts them on another node.\nPower off the node (force-isolate the failed node): cuts the node off so the same VM never runs twice, then starts the VMs elsewhere.",
+        "how": "Warn: only notifies.\nLive migrate: moves the VMs to another node while running.\nRestart elsewhere: stops the VMs and starts them on another node.\nPower off the node (force-isolate the failed node): cuts the node off so the same VM never runs twice, then starts the VMs elsewhere.",
         "diagram": "haFencing",
         "caution": "Powering off the node also stops its VMs that are not HA."
       },
@@ -1935,7 +1939,7 @@
     "topology": {
       "page": {
         "what": "The network diagram shows your network layout. It is for looking, not for changing things.",
-        "how": "From top to bottom: outside connections (physical networks, the uplinks), routers with their gateway node and NAT address, the networks under each router as horizontal lines, and the VMs hanging under each network. A VM with several NICs appears under every network it is on. SDN networks without a router and simple networks (bridge, VLAN, VXLAN) come last.\nPoint at an item to light up its path to the outside. Yellow marks need attention (no gateway, not routed and so on); dashed lines are VMs that are off.",
+        "how": "From top to bottom: outside connections (physical networks, the uplinks), routers with their gateway node and NAT address, the networks under each router as horizontal lines, and the VMs hanging under each network. A VM with several NICs appears under every network it is on. SDN networks without a router and simple networks (bridge, VLAN, VXLAN) come last.\nPoint at an item to highlight its path to the outside. Yellow means an item to check (no gateway, not routed and so on); dashed lines are stopped VMs.",
         "when": "To find where the path breaks when a VM cannot reach the outside, or which networks and routers a VM uses.",
         "diagram": "sdn",
         "caution": "Things you are not allowed to see are not shown (only their count is shown)."
@@ -1943,8 +1947,8 @@
     },
     "users": {
       "page": {
-        "what": "A user is one person who signs in to this cluster. Local users (whose passwords the cluster keeps) and every directory (LDAP/OIDC/SAML) user who has signed in at least once are listed. Directory users' passwords cannot be changed here; deleting one here also cuts off their sessions and API tokens at once.",
-        "how": "The global role is the default right across the cluster.\nAdministrator: everything, including users and settings.\nOperator: creates and changes VMs, volumes and backups. Can attach VMs to networks but cannot create or change networks.\nViewer: only looks.\nExtra rights per folder or VM are set with roles and groups on the Permissions page.",
+        "what": "A user is an account that signs in to this cluster. Local users (whose passwords the cluster keeps) and every directory (LDAP/OIDC/SAML) user who has signed in at least once are listed. Directory users' passwords cannot be changed here; deleting one here also cuts off their sessions and API tokens at once.",
+        "how": "The global role is the default right across the cluster.\nAdministrator: everything, including users and settings.\nOperator: creates and changes VMs, volumes and backups. Can attach VMs to networks but cannot create or change networks.\nViewer: view only.\nExtra rights per folder or VM are set on the Roles and permissions page.",
         "when": "Make a separate user for each person. When people share an account, the audit log cannot tell who did what.",
         "caution": "Change your own password from the account menu; another administrator changes your role or deletes you.",
         "diagram": "userRole"
@@ -1984,11 +1988,12 @@
         "example": "Two web VMs on different nodes: 'Different nodes (hard)' + VM label app=web\nDatabases only on SSD nodes: 'Only on these nodes (hard)' + node label disk=ssd",
         "when": "With several VMs doing the same job (so one node failure does not take them all), or when VMs need nodes with certain hardware.",
         "diagram": "placement",
-        "caution": "Too strict 'hard' rules can leave HA no place to start a VM when a node dies — turn on 'HA recovery may break this rule' for such rules."
+        "caution": "Too strict 'hard' rules can leave HA no place to start a VM when a node dies — turn on 'HA recovery may break this rule' for such rules.",
+        "view": "Rule and VMs: which VMs stay together and which stay apart.\nStatus: whether the rule is met now."
       },
       "kind": {
         "what": "The relation between VMs, or between VMs and nodes.",
-        "how": "Same node: keep the VMs on one node together (an app and its database that talk a lot).\nDifferent nodes: keep the VMs on different nodes (two web VMs that must not fail together).\nOnly these nodes / Not these nodes: tie VMs to nodes or keep them away.\nThe 'if possible' kinds may be broken when there is no other way.",
+        "how": "Same node: keep the VMs on one node together (an app and its database that talk a lot).\nDifferent nodes: keep the VMs on different nodes (two web VMs that must not fail together).\nOnly on these nodes / Never on these nodes: tie VMs to nodes or keep them away.\nThe 'if possible' kinds may be broken when there is no other way.",
         "example": "Two web VMs on different nodes → Different nodes (hard)\nDatabases only on SSD nodes → Only on these nodes (hard)",
         "diagram": "placement"
       },
@@ -2004,11 +2009,12 @@
         "how": "Nodes send their CPU and memory load every 5 seconds. Every 5 minutes optimal placement measures the load difference between nodes and, above the move threshold, works out which VMs to move where. It first moves VMs that break a 'hard' rule to a place that fits, and no move may break a 'hard' rule or add 'if possible' penalties.",
         "when": "When load piles up on a few nodes. Start with 'Recommend', check the suggestions, then switch to 'Automatic'.",
         "diagram": "placement",
-        "caution": "Moves are live migrations and use the network while memory is copied."
+        "caution": "Moves are live migrations and use the network while memory is copied.",
+        "view": "Node load: how CPU and memory use differ between nodes.\nMode: whether moves are only recommended or made automatically."
       },
       "mode": {
         "what": "How much optimal placement acts by itself.",
-        "how": "Off: moves nothing (choosing a node for a VM start still looks at load).\nRecommend: only suggests moves; a person presses Apply.\nAutomatic: makes up to two moves at a time by itself.",
+        "how": "Off: moves nothing (choosing a node for a VM start still looks at load).\nRecommend: only suggests moves; a user applies them.\nAutomatic: makes up to two moves at a time by itself.",
         "when": "Start with Recommend."
       },
       "policy": {
@@ -2052,15 +2058,6 @@
         "caution": "With Viewer, anyone with a company account can see every VM."
       }
     },
-    "permissions": {
-      "page": {
-        "what": "A permission is \"to whom · where · which role\". For example: the dev-team group · in the dev folder · operator.",
-        "how": "A user's real rights are their global role plus every permission on them (and their groups). A folder permission reaches the VMs, networks, storage and subfolders inside only with 'Apply inside the folder and its subfolders' on — off, it applies to the folder itself only. There are no deny permissions, so to narrow access give a smaller role.",
-        "when": "When global roles are too broad — for example, when each team should handle only the VMs in its own folder.",
-        "caution": "If you remove a permission that gives you access, you cannot add it back yourself.",
-        "diagram": "permissionGrant"
-      }
-    },
     "permissionsPropagate": {
       "what": "Whether a folder permission passes down.",
       "how": "On: the folder, the folders below it and every VM, network and storage in them.\nOff: the folder itself only (for example renaming it) — not even the VMs directly in it.",
@@ -2068,20 +2065,11 @@
     },
     "roles": {
       "page": {
-        "what": "A role is a named list of things someone can do.",
-        "how": "Built-in roles: administrator (everything), operator (manages VMs and volumes), viewer (only looks) — they cannot change.\nCustom roles: pick privileges (such as vm.power, vm.snapshot) to make one. Give it to users or groups per folder or VM on the Permissions page.",
-        "when": "When you want to hand out less than a built-in role, such as \"only start and stop VMs\" or \"backups only\".",
-        "caution": "A role used by a permission cannot be deleted.",
+        "what": "Roles and permissions decide what users can do. A role is a list of allowed actions. A permission says who gets the role and where it applies, for example the operator role for the dev-team group in the dev folder.",
+        "how": "Built-in roles: administrator, operator, viewer and auditor. They cannot be changed.\nCustom roles: created with only the actions you select.\nPermissions: with Add permission, select a user or group, where it applies (cluster, folder, VM) and a role. Turn on 'Apply inside' to include the items and subfolders of a folder.\nMenus: select a role to choose which menus it shows on the left.\nA user's effective permissions are the global role plus every permission given to the user and their groups. There are no deny permissions, so give a smaller role to narrow access.",
+        "when": "When a built-in role allows too much (for example, only starting and stopping VMs), when each team should manage only the VMs in its own folder, or when a role needs fewer menus.",
+        "caution": "Hiding a menu does not change permissions: its address still opens. To block access, change the role or the permission. A role in use cannot be deleted, and if you remove your own access you cannot add it back yourself.",
         "diagram": "roleSet"
-      }
-    },
-    "roleMenus": {
-      "page": {
-        "what": "Menus per role decides which menus admins, operators, viewers and auditors see on the left after they sign in.",
-        "when": "Use it to show operators only the menus they need, or to hide settings that viewers never use.",
-        "how": "Clear the box where a menu and a role meet, then save. It applies to everyone with that role at once.\n'No access' marks menus the role cannot see anyway because it has no permission.\nThe dashboard, and 'Users & permissions' for admins, cannot be hidden.",
-        "caution": "Hiding a menu does not change permissions: the page still opens by its address or from links on other pages. To block access, change the role or the permissions of the user.",
-        "diagram": "roleMenus"
       }
     },
     "groups": {
@@ -2096,7 +2084,7 @@
     "audit": {
       "page": {
         "what": "The audit log records the requests that change something in this cluster (create, change, delete, sign-in) plus console opens and file-restore downloads. Read-only requests (GET) are not kept. It is where you find who did what when something goes wrong.",
-        "how": "Every node records the requests it receives; this page gathers all nodes' records newest first and names each action in plain words (\"Start VM web-01\"). Filter by user or part of the address (e.g. /vms/web-01 — everything done to that VM); open a row for the result, IP, time taken and the raw request. Nodes that do not answer are missing.",
+        "how": "Every node records the requests it receives; this page gathers all nodes' records newest first and names each action in plain words (\"Start VM web-01\"). Filter by user or part of the address (e.g. /vms/web-01 — everything done to that VM); select an entry for the result, IP, time taken and the raw request. Nodes that do not answer are missing.",
         "when": "To find out why a VM suddenly stopped or a setting changed. For before-and-after values, the change history page is easier.",
         "diagram": "auditTrail"
       }
@@ -2104,25 +2092,26 @@
     "tasks": {
       "page": {
         "what": "A task is one piece of work that takes time to finish, such as starting, moving, backing up or restoring a VM.",
-        "how": "A request creates a task; the node doing it reports progress; at the end it is done, done with a warning, or failed. A failed task shows why in its error line. Tasks that start on their own (HA recovery, scheduled backups) have \"automatic\" as requester.",
-        "when": "To see what happened after you pressed a button, or why it failed. The Failed filter shows only the problems.",
+        "how": "A request creates a task; the node doing it reports progress; at the end it is done, done with a warning, or failed. A failed task shows why under its error. Tasks that start on their own (HA recovery, scheduled backups) have \"automatic\" as requester.",
+        "when": "To follow a request you made, or to see why it failed. The Failed filter shows only failed tasks.",
         "diagram": "taskLife"
       }
     },
     "folders": {
       "page": {
-        "what": "A folder is a box for VMs (or networks, storage pools). Besides keeping things tidy, it is the unit for permissions and quotas. A workspace holds VMs, networks and storage pools together, so one permission covers a whole team.",
-        "how": "Permissions: a permission given on a folder with 'Apply inside' passes down to the folders and items below it.\nQuotas (VM folders only): caps on vCPUs, memory, disk and VM count for the folder and everything below it. Parent folders' caps apply too. Network and storage folders pass on permissions only.\nMoving: drag rows onto a folder on the left, or use Move to folder.",
+        "what": "A folder groups VMs (or networks, storage pools). Besides keeping things tidy, it is the unit for permissions and quotas. A workspace holds VMs, networks and storage pools together, so one permission covers a whole team.",
+        "how": "Permissions: a permission given on a folder with 'Apply inside' passes down to the folders and items below it.\nQuotas (VM folders only): caps on vCPUs, memory, disk and VM count for the folder and everything below it. Parent folders' caps apply too. Network and storage folders pass on permissions only.\nMoving: drag items onto a folder on the left, or use Move to folder.",
         "when": "Make a folder per team or purpose (production/development), give that team permissions on it, and set a quota.",
         "caution": "Only empty folders can be deleted.",
-        "diagram": "folderTree"
+        "diagram": "folderTree",
+        "view": "Select a folder on the left to see its VMs and resources.\nThe folder information shows its quota and current usage."
       }
     },
     "history": {
       "page": {
         "what": "Change history keeps the before and after of each change to settings such as VMs, networks and rules. By default it keeps up to 100 versions per resource, 365 days and 64 MiB in all; older entries are removed.",
-        "how": "Each row shows who changed it, when and from where (UI, CLI, YAML apply, Terraform, automatic task). Open a row to compare the changed fields side by side and Restore to go back to that value. You can also restore everything to one point in time. Secrets (passwords, tokens) are not recorded, so a restore keeps their current value.",
-        "when": "\"It worked yesterday but not today\" — find what changed and undo it.",
+        "how": "Each entry shows who changed it, when and from where (UI, CLI, YAML apply, Terraform, automatic task). Select an entry to compare the changed fields side by side and Restore to go back to that value. You can also restore everything to one point in time. Secrets (passwords, tokens) are not recorded, so a restore keeps their current value.",
+        "when": "When something that worked has stopped working and you need to find and undo the change.",
         "caution": "History starts when the cluster was upgraded to this version.",
         "diagram": "historyRestore"
       }
@@ -2133,7 +2122,8 @@
         "how": "1. Choose Apply YAML at the top right, then load the current settings or open YAML files.\n2. Next compares the YAML with the cluster and shows what is added, changed and deleted. Nothing changes yet.\n3. Apply makes the cluster match the YAML and saves it as a set.\n4. When a setting is changed elsewhere later, the set shows that it differs from the files. Open the set to restore the file values or keep the current ones.",
         "when": "To change many settings at once, to review changes before they happen, or to keep several clusters the same. If you manage resources one by one in the UI you do not need it.",
         "diagram": "declarativeApply",
-        "caution": "Resources made with Terraform are not listed here; compare them in Terraform."
+        "caution": "Resources made with Terraform are not listed here; compare them in Terraform.",
+        "view": "Compared with file: if it differs, the settings were changed elsewhere after the YAML was applied.\nLast applied: when it was applied, by whom, and whether it succeeded."
       }
     },
     "ransomware": {
@@ -2149,23 +2139,23 @@
       "alloc": {
         "what": "Allocated is the vCPUs, memory and disk size a VM was given when it was created. A stopped VM still counts until it is deleted.",
         "how": "\"Allocated 3 / 8 vCPU\" means all existing VMs together were given 3 vCPUs out of a capacity of 8. Above capacity a ratio such as \"×1.6\" is shown, which is not a problem in itself — it includes stopped VMs. \"Running\" is the part held by VMs that are powered on now, and overcommit warnings attach only to that figure. Used (%) is what is actually consumed.",
-        "caution": "Templates never run, so they are not counted in vCPU or memory allocation (their disks count in storage). The total covers VMs on online nodes and VMs not yet placed on a node — VMs on offline nodes are left out and noted under the cards. If every stopped VM is started, running grows to the allocated figure."
+        "caution": "Templates never run, so they are not counted in vCPU or memory allocation (their disks count in storage). The total covers VMs on online nodes and VMs not yet placed on a node — VMs on offline nodes are left out and noted below Resources. If every stopped VM is started, running grows to the allocated figure."
       },
       "storage": {
         "what": "Capacity is the size of the storage pools, allocated is the sizes of all created disks added up, and used is what the pools actually hold.",
-        "how": "A disk takes real space only for what was written (thin provisioning). So allocated can exceed capacity (overcommit), and \"used of allocated\" tells how full the created disks are. The bar is used ÷ capacity — when that fills up, nothing more can be written.",
+        "how": "A disk takes real space only for what was written (thin provisioning). So allocated can exceed capacity (overcommit), and \"used of allocated\" tells how full the created disks are. The percentage shown is used ÷ capacity — when capacity runs out, nothing more can be written.",
         "caution": "Used is what the whole pool holds, so ISOs, snapshots, backups and other files on the same filesystem count too. When more is used than the disks add up to, it reads \"More than allocated\"."
       },
       "ha": {
         "what": "The result of checking in advance whether the remaining nodes could take over and restart every HA-protected VM if one node suddenly failed.",
-        "how": "Every 10 seconds the leader pretends each node in turn has failed and places its HA VMs on the others with the same rules a real recovery uses. \"Memory to spare\" is what is left even in the worst case (the biggest node failing).",
-        "when": "\"Survives\" needs no action. \"Tight\" means everything can restart but a receiving node overcommits memory or a placement rule is broken; \"can't restart\" means adding a node or shrinking VM memory. Click through for the per-node result.",
+        "how": "Every 10 seconds the leader simulates the failure of each node in turn and places its HA VMs on the others with the same rules a real recovery uses. \"Memory to spare\" is what is left even in the worst case (the biggest node failing).",
+        "when": "\"Survives 1 node loss\" needs no action. \"Tight if 1 node fails\" means everything can restart but a receiving node overcommits memory or a placement rule is broken; \"VMs lost if 1 node fails\" means adding a node or shrinking VM memory. Select the item for the per-node result.",
         "caution": "The technical term is N+1 (one node of spare capacity). Only HA-enabled VMs count — a VM without HA has to be started by hand after its node fails."
       },
       "page": {
         "what": "The dashboard sums up the whole cluster on one page: nodes, VMs, storage and alerts, live.",
-        "how": "Status chips: whether nodes, quorum and HA are healthy.\nNeeds attention: problems to look at now, most important first; each opens its page.\nResource bars: used and allocated CPU, memory and storage.\nWidgets can be moved or hidden.",
-        "when": "First thing every day, and first thing when someone says it is slow.",
+        "how": "Health: whether node connections, quorum and HA are healthy.\nNeeds your attention: alerts, failed tasks and other problems to check, most severe first. Select one to open its page.\nResources: used and allocated CPU, memory and storage.\nUse Edit to move or hide widgets.",
+        "when": "At the start of the daily check, and first when performance problems are reported.",
         "diagram": "dashboard"
       }
     },
@@ -2199,9 +2189,9 @@
     "flows": {
       "page": {
         "what": "See whom the watched VMs actually open new connections to and on which ports: peer (VM, load balancer, router, outside), direction, service, verdict (allowed, denied, would deny), rule and count.",
-        "how": "A watch (scope + period) logs the first packet of each new connection at every firewall rule of its NICs — node nftables for simple NICs, OVN ACL logs for SDN NICs. Nodes keep minute and hour buckets for 30 days; this page asks every node and merges. The graph groups VMs by folder, security group or label and draws lines between boxes.",
+        "how": "A watch (scope + period) logs the first packet of each new connection at every firewall rule of its NICs — node nftables for simple NICs, OVN ACL logs for SDN NICs. Nodes keep minute and hour buckets for 30 days; this page asks every node and merges. The graph groups VMs by folder, security group or label and draws the connections between groups.",
         "when": "Before writing security groups, to see what is actually needed; to find why a connection is blocked; to choose a scope for a suggestion.",
-        "caution": "Counts new connections only (no bytes or duration). Above the per-second limit some are not recorded and rows are marked (≈). VMs you cannot see show only their address. A watch turns on connection tracking even for NICs without a group, so give it a scope and an end.",
+        "caution": "Counts new connections only (no bytes or duration). Above the per-second limit some are not recorded and the counts are marked ≈. VMs you cannot see show only their address. A watch turns on connection tracking even for NICs without a group, so give it a scope and an end.",
         "diagram": "flowWatch"
       }
     },
@@ -2211,7 +2201,8 @@
         "how": "Grouping is automatic (label tier, role, app → folder → VMs serving alike), a label, folder, behavior or one per VM. Rules between groups use a remote group (SDN NICs) or observed addresses (simple NICs). Simulate replays the window's flows against the new rules. Apply starts in audit mode (log, do not block); a person promotes it to enforce once nothing would be blocked.",
         "when": "After watching for 7 days or more, to start micro-segmentation or to narrow wide-open existing groups.",
         "caution": "Rare connections not seen in the window (month-end jobs, failover) are not in the rules — catch them in audit mode, the 14-day watch and the 'denied connections' alert. A window shorter than 7 days rates no rule high.",
-        "diagram": "flowSuggest"
+        "diagram": "flowSuggest",
+        "view": "Status: whether the suggestion is applied, only recording, or blocking.\nRules: how many rules were made from the observed connections."
       }
     },
     "energy": {
@@ -2250,7 +2241,7 @@
     "activity": {
       "page": {
         "what": "Activity is one list, ordered by time, of what happened in the cluster: tasks, setting changes and requests.",
-        "how": "Tasks: work that takes a while, such as starting, backing up or moving a VM.\nHistory: the values of a setting before and after a change.\nAudit log: who sent which request.\nClick a row for its details; the tabs above hold the full record of each kind.",
+        "how": "Tasks: work that takes a while, such as starting, backing up or moving a VM.\nHistory: the values of a setting before and after a change.\nAudit log: who sent which request.\nSelect an entry for its details. The tabs at the top hold the full record of each kind.",
         "when": "To find what changed just before a problem started.",
         "diagram": "activityFlow"
       }
@@ -2261,7 +2252,8 @@
         "how": "1. In New migration pick the source: VMware (vCenter, ESXi), an OVA file, a disk file (qcow2, vmdk, raw) or another Orbivisor cluster.\n2. Choose the storage pool to keep it in and the network to connect.\n3. The disks are copied and converted; this list shows the progress.\n4. Start the new VM and check that it answers and its services run.",
         "when": "When you leave VMware, install a vendor appliance (OVA) or bring a VM from another cluster. For a short outage choose VMware warm migration: it copies while the VM runs and stops it only for the switch.",
         "diagram": "migrateIn",
-        "caution": "Running the original and the new VM together makes their IP address clash. Stop the original first."
+        "caution": "Running the original and the new VM together makes their IP address clash. Stop the original first.",
+        "view": "Status: how far each migration is. If it failed, select it to see the cause.\nSource: where the VM came from (disk image, another cluster or VMware)."
       }
     },
     "gpu": {
@@ -2270,7 +2262,8 @@
         "how": "1. Run the readiness check on the node's GPU.\n2. Put GPUs of the same kind in a GPU pool: whole (one VM uses all of it) or split (several VMs share it).\n3. Name the pool on a VM and it starts on a node with a free GPU.",
         "when": "For work that is slow on CPUs alone: AI models, video processing, 3D.",
         "diagram": "gpuShare",
-        "caution": "A GPU VM cannot migrate live. Set its move policy before you service the node."
+        "caution": "A GPU VM cannot migrate live. Set its move policy before you service the node.",
+        "view": "Use, memory and temperature: the current load of each GPU.\nVM: which VM uses each GPU."
       }
     },
     "nodeGroups": {
@@ -2278,16 +2271,17 @@
         "what": "A node group gives several similar nodes one name, such as gpu, ssd or rack-1.",
         "how": "Members are picked by hand, or automatically by node label or by having a GPU.\nPlacement rules, HA groups, GPU pools and VMs name the group instead of single nodes.\nChange the members and everything that uses the group follows.",
         "when": "When some VMs must run only on certain nodes: databases licensed per CPU, GPU work, nodes reserved for a team.",
-        "diagram": "nodeGroup"
+        "diagram": "nodeGroup",
+        "view": "Members: the nodes in the group.\nReserved for: the folders or VMs these nodes are kept for."
       }
     },
     "securityBaseline": {
       "page": {
         "what": "The security check compares cluster settings, nodes and VMs with a security baseline.",
-        "how": "Each item shows pass, warning, fail or unknown, and adds up to a score.\nOpen an item to see why it matters and how to fix it.\nProblems only leaves just the items to fix.",
+        "how": "Each item shows pass, warning, fail or unknown, and adds up to a score.\nSelect an item for its risk and how to resolve it.\nProblems only shows only the items that do not meet the baseline.",
         "when": "After installing, before an audit, and after large changes.",
         "diagram": "baselineCheck",
-        "caution": "A high score says nothing about holes inside a guest OS. Update the OS of each VM separately."
+        "caution": "A high score does not cover vulnerabilities inside a guest OS. Update the OS of each VM separately."
       }
     },
     "aiSettings": {
@@ -2302,7 +2296,7 @@
     "keyProviders": {
       "page": {
         "what": "A key provider protects the keys used for disk encryption. You need at least one to make encrypted VMs.",
-        "how": "Built in: keeps the key on the cluster nodes. It works right away, but the key and the data are on the same node, so it does not protect against stolen node disks. It shows a recovery key once, for when every node has lost the key; write it down.\nKMIP: gets the key from your company's key server (KMS). The key never stays on the node disks, so stolen or discarded disks are unreadable.\nAfter adding one, choose encryption when you create a VM or volume.",
+        "how": "Built in: keeps the key on the cluster nodes. It works right away, but the key and the data are on the same node, so it does not protect against stolen node disks. It shows a recovery key once, for when every node has lost the key; keep it in a safe place.\nKMIP: gets the key from your company's key server (KMS). The key never stays on the node disks, so stolen or discarded disks are unreadable.\nAfter adding one, choose encryption when you create a VM or volume.",
         "when": "When rules require encryption at rest (built in or KMIP), or against stolen or discarded disks (KMIP).",
         "diagram": "diskKey",
         "caution": "Lose the provider and the recovery key and encrypted disks can never be read again. Keep the recovery key outside the cluster."
@@ -2311,7 +2305,7 @@
     "fleet": {
       "page": {
         "what": "Fleet shows and manages several Orbivisor clusters on one page, for example one per data center or one each for production and test.",
-        "how": "Register another cluster's address and API token under Connections and this cluster collects a summary every 15 seconds.\nOpen a card to work in that cluster without signing in again.\nEach cluster runs on its own, so trouble in one does not affect the others.",
+        "how": "Register another cluster's address and API token under Connections and this cluster collects a summary every 15 seconds.\nSelect a cluster to work in it without signing in again.\nEach cluster runs on its own, so trouble in one does not affect the others.",
         "when": "When you have two or more clusters. With one, you do not need it.",
         "diagram": "fleetHub",
         "caution": "What you can do there depends on the token you registered. Give it only what it needs."
@@ -2320,7 +2314,7 @@
     "fleetSearch": {
       "page": {
         "what": "Search the VMs, nodes, networks and storage pools of every cluster at once.",
-        "how": "Type part of a name. Put the kind in front of an IP address or a label: ip:10.0.0.5, label:env=prod.\nWith several words, only items that match all of them are shown.\nClick a result to open it in its cluster.",
+        "how": "Type part of a name. Put the kind in front of an IP address or a label: ip:10.0.0.5, label:env=prod.\nWith several words, only items that match all of them are shown.\nSelect a result to open it in its cluster.",
         "when": "When you do not know which cluster a VM is in, or where an IP address is used.",
         "diagram": "fleetSearch"
       }

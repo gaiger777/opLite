@@ -93,7 +93,7 @@ it("saves each changed section with one PATCH in screen order, each with the rev
   await user.click(screen.getByRole("button", { name: "change overcommit" }));
   await user.click(screen.getByRole("button", { name: "change ha" }));
   await user.click(screen.getByRole("button", { name: "change telemetry" }));
-  const bar = screen.getByRole("region", { name: "Save bar" });
+  const bar = screen.getByRole("region", { name: "Save changes" });
   expect(bar).toHaveTextContent("4 changes — telemetry, ha, overcommit, prometheus");
   await user.click(within(bar).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(sent).toHaveLength(4));

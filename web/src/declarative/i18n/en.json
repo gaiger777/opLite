@@ -100,7 +100,7 @@
       "loadingLive": "Reading the actual values…",
       "tooMany": "Many resources: only the first {{count}} are compared here. See the state of the rest in the table above.",
       "applies": "Applies",
-      "appliesHint": "Tasks that applied this set (those still in the task log). Open a row for details.",
+      "appliesHint": "Tasks that applied this set (those still in the task log). Select a task for details.",
       "noApplies": "No applies left in the task log.",
       "total_one": "{{count}} resource",
       "total_other": "{{count}} resources",

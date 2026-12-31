@@ -26,12 +26,6 @@ export type ShortcutId =
   | "list.select"
   | "list.peek"
   | "list.open"
-  | "map.enter"
-  | "map.leave"
-  | "map.move"
-  | "map.port"
-  | "map.rail"
-  | "map.railUp"
   | "composer.create"
   | "composer.undo"
   | "composer.find";
@@ -40,7 +34,7 @@ export interface Shortcut {
   id: ShortcutId;
   /** 차례로 누를 키(`["g", "v"]`). `mod+k`는 ⌘K(맥)·Ctrl+K다. */
   keys: string[];
-  group: "general" | "navigation" | "list" | "map" | "composer";
+  group: "general" | "navigation" | "list" | "composer";
 }
 
 /** 도움말 표의 순서이기도 하다. */
@@ -71,26 +65,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "list.select", keys: ["x"], group: "list" },
   { id: "list.peek", keys: ["Space"], group: "list" },
   { id: "list.open", keys: ["Enter"], group: "list" },
-  // 클러스터 지도(계획 70)가 그림에 초점이 있을 때만 받는다(`[`는 그 밖에서 사이드바 접기). 여기서는 도움말에만 보인다.
-  { id: "map.enter", keys: ["]"], group: "map" },
-  { id: "map.leave", keys: ["["], group: "map" },
-  // VM 타일 단계에서 옮기기 모드(계획 71 — 끌기 대신): 화살표로 노드, Enter로 옮기기 대화상자, Esc로 취소
-  { id: "map.move", keys: ["m"], group: "map" },
-  // 네트워크 층(계획 75): `p` 노드의 포트 줄로(←·→ 포트 사이), 포트에서 `↓` 그 레일로(←·→ 레일 사이), `↑` 다시 포트.
-  // `[`(map.leave)가 노드로 나온다.
-  { id: "map.port", keys: ["p"], group: "map" },
-  { id: "map.rail", keys: ["ArrowDown"], group: "map" },
-  { id: "map.railUp", keys: ["ArrowUp"], group: "map" },
   // 만들기 작성기(만들기 개편 §4)가 받는다: 만들기(입력 칸 안에서도)·되돌리기(입력 칸 밖)·고르기 목록의 찾기 칸. 여기서는 도움말에만 보인다.
   { id: "composer.create", keys: ["mod+Enter"], group: "composer" },
   { id: "composer.undo", keys: ["mod+z"], group: "composer" },
   { id: "composer.find", keys: ["/"], group: "composer" },
 ];
 
-/** 머리줄이 받는 단축키(목록 키는 표가, 지도 키는 지도가 받는다) */
-const GLOBAL = SHORTCUTS.filter(
-  (s) => s.group !== "list" && s.group !== "map" && s.group !== "composer",
-);
+/** 머리줄이 받는 단축키(목록 키는 표가 받는다) */
+const GLOBAL = SHORTCUTS.filter((s) => s.group !== "list" && s.group !== "composer");
 
 /** 순서 키의 둘째 키를 기다리는 시간 */
 export const SEQUENCE_MS = 1000;
@@ -252,20 +234,8 @@ export function isMac(): boolean {
   return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 }
 
-/** 화살표 키 이름의 글 */
-const ARROWS: Record<string, string> = {
-  ArrowLeft: "←",
-  ArrowRight: "→",
-  ArrowUp: "↑",
-  ArrowDown: "↓",
-};
-
 /** 도움말·머리줄에 보이는 키 글 */
 export function keyLabel(key: string): string {
-  const arrow = ARROWS[key];
-  if (arrow) {
-    return arrow;
-  }
   if (key.startsWith("mod+")) {
     const rest = key.slice(4);
     const letter = rest.length === 1 ? rest.toUpperCase() : rest;

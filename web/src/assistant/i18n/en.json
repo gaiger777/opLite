@@ -621,7 +621,7 @@
       "local_cdrom_hidden": "A VM you cannot see has ISO {{iso}} from node-local pool {{pool}} in a CD-ROM drive — eject it or keep ISOs in a shared pool",
       "gpu_live_migration_unsupported": "A GPU VM is not migrated live (its GPU move policy decides)",
       "container_live_migration_unsupported": "A container is not migrated live (it is stopped, moved and started again)",
-      "ft_live_migration_unsupported": "A fault tolerant VM is not migrated live (its second copy takes over)",
+      "ft_live_migration_unsupported": "A fault tolerant VM is not migrated live (its standby takes over)",
       "confidential_live_migration_unsupported": "A confidential VM is not migrated live (the move policy for VMs that can't move live decides)",
       "cpu_not_migratable": "The VM runs with CPU flags {{flags}} that cannot be migrated live — power it off and start it on another node",
       "cpu_model": "Every node that could take it is ruled out by CPU or NUMA (node {{node}} cannot run the VM's CPU model)",

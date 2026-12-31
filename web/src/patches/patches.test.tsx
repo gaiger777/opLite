@@ -222,7 +222,7 @@ it("shows what is missing on each node, the reasons, and the advisories", async 
   // 확인하지 못한 까닭과 할 일이 늘 보인다
   expect(rows[2]).toHaveTextContent("Check failed");
   expect(rows[2]).toHaveTextContent('follow the steps in the "Patch files" tab');
-  expect(screen.getByRole("region", { name: "What to do now" })).toHaveTextContent(
+  expect(screen.getByRole("region", { name: "Recommended actions" })).toHaveTextContent(
     "Nodes cannot reach their package repositories",
   );
   await expectNoAxeViolations(container);

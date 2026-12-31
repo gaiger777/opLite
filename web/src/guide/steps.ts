@@ -1,6 +1,7 @@
-// "이 화면" 안내(계획 116 — 설계 §6): 메뉴 화면마다 무엇을 하는 곳(화면 소개) · 처음 할 일(실제 상태로 저절로 체크, 저마다 바로
-// 가는 동작) · 설정하면 어떻게 움직이나(+ 자세한 안내). 문구는 늦게 받는 `pageGuide` 묶음이다. 그리기와 떨어져 있어 시험이 바로 부른다.
+// 화면 설명(ⓘ 패널 · 도움말)의 시작 단계(계획 116 — 설계 §6): 메뉴 화면마다 처음 할 일(실제 상태로 저절로 체크, 저마다 바로 가는
+// 동작). 문구는 늦게 받는 `pageGuide` 묶음이다. 그리기와 떨어져 있어 시험이 바로 부른다.
 import type { Resources, WatchKind } from "@/api/types";
+import type { Privilege } from "@/auth/permissions";
 import { FROM_IMAGE_LABEL, isImage } from "@/images/library";
 import { isIso } from "@/isos/isos";
 import { isShared } from "@/storage/pools";
@@ -25,6 +26,8 @@ export interface StepLink {
 export interface GuideStep<K extends WatchKind = WatchKind> {
   id: string;
   kind: K;
+  /** 이 일을 하는 데 필요한 권한(없는 사용자에게는 관리자가 할 일로 보인다) */
+  needs?: Privilege;
   done(items: readonly Resources[K][]): boolean;
   to: string | ((items: readonly Resources[K][]) => StepLink | undefined);
 }
@@ -35,36 +38,42 @@ const any = () => true;
 const POOL = step({
   id: "pool",
   kind: "storage-pool",
+  needs: "storage.config",
   done: (l) => l.some(any),
   to: "/storage-pools?create=1",
 });
 const NETWORK = step({
   id: "network",
   kind: "network",
+  needs: "network.config",
   done: (l) => l.some(any),
   to: "/networks?create=1",
 });
 const IMAGE = step({
   id: "image",
   kind: "volume",
+  needs: "storage.allocate",
   done: (l) => l.some((v) => isImage(v) || isIso(v)),
   to: "/images?create=1",
 });
 const VM = step({
   id: "vm",
   kind: "vm",
+  needs: "vm.create",
   done: (l) => l.some((v) => !isTemplate(v)),
   to: "/vms/-new",
 });
 const SECURITY_GROUP = step({
   id: "securityGroup",
   kind: "security-group",
+  needs: "network.config",
   done: (l) => l.some(any),
   to: "/security-groups?create=1",
 });
 const BACKUP_JOB = step({
   id: "backupJob",
   kind: "backup-job",
+  needs: "backup.job",
   done: (l) => l.some(any),
   to: "/backup-jobs?create=1",
 });
@@ -97,10 +106,17 @@ export const GUIDE_STEPS: Record<string, readonly GuideStep[]> = {
   // 홈은 첫 걸음 카드가 같은 단계를 단추와 함께 보인다 — 두 벌 두지 않는다
   vms: [POOL, NETWORK, IMAGE, VM],
   images: [
-    step({ id: "image", kind: "volume", done: (l) => l.some(isImage), to: "/images?create=1" }),
+    step({
+      id: "image",
+      kind: "volume",
+      needs: "storage.allocate",
+      done: (l) => l.some(isImage),
+      to: "/images?create=1",
+    }),
     step({
       id: "imageVm",
       kind: "volume",
+      needs: "vm.create",
       done: (l) => l.some((v) => !!v.labels?.[FROM_IMAGE_LABEL]),
       to: newestImageVm,
     }),
@@ -110,6 +126,7 @@ export const GUIDE_STEPS: Record<string, readonly GuideStep[]> = {
     step({
       id: "sharedPool",
       kind: "storage-pool",
+      needs: "storage.config",
       done: (l) => l.some(isShared),
       to: "/storage-pools?tab=guide",
     }),
@@ -119,6 +136,7 @@ export const GUIDE_STEPS: Record<string, readonly GuideStep[]> = {
     step({
       id: "disk",
       kind: "volume",
+      needs: "storage.allocate",
       done: (l) => l.some((v) => !isImage(v) && !isIso(v)),
       to: "/volumes?create=1",
     }),
@@ -132,10 +150,17 @@ export const GUIDE_STEPS: Record<string, readonly GuideStep[]> = {
   ],
   "backup-jobs": [BACKUP_JOB],
   "ha-groups": [
-    step({ id: "haGroup", kind: "ha-group", done: (l) => l.some(any), to: "/ha-groups?create=1" }),
+    step({
+      id: "haGroup",
+      kind: "ha-group",
+      needs: "cluster.admin",
+      done: (l) => l.some(any),
+      to: "/ha-groups?create=1",
+    }),
     step({
       id: "haVm",
       kind: "vm",
+      needs: "vm.config",
       done: (l) => l.some((v) => !isTemplate(v) && haEnabled(v.spec)),
       to: vmListForHa,
     }),
@@ -144,9 +169,18 @@ export const GUIDE_STEPS: Record<string, readonly GuideStep[]> = {
     step({
       id: "placementRule",
       kind: "placement-rule",
+      needs: "cluster.admin",
       done: (l) => l.some(any),
       to: "/placement-rules?create=1",
     }),
   ],
-  templates: [step({ id: "template", kind: "vm", done: (l) => l.some(isTemplate), to: "/vms" })],
+  templates: [
+    step({
+      id: "template",
+      kind: "vm",
+      needs: "vm.config",
+      done: (l) => l.some(isTemplate),
+      to: "/vms",
+    }),
+  ],
 };

@@ -2,7 +2,7 @@
   "gpuUse": {
     "slot": "GPU",
     "none": "None",
-    "emptyHint": "Press to give the VM a GPU",
+    "emptyHint": "Select to assign a GPU to the VM",
     "autoShort": "The scheduler picks the node and device",
     "inGroup": "On nodes of group {{group}}",
     "pinned": "Pinned to {{node}} · {{device}}",

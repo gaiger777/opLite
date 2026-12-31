@@ -74,7 +74,7 @@ function setup({
 }
 
 const card = () => screen.findByRole("region", { name: "Cluster quorum" });
-const bar = () => screen.getByRole("region", { name: "Save bar" });
+const bar = () => screen.getByRole("region", { name: "Save changes" });
 const saveAll = () => userEvent.click(within(bar()).getByRole("button", { name: "Save" }));
 
 it("shows the limit with live membership and saves a new limit", async () => {

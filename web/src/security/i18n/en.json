@@ -77,7 +77,7 @@
     "check": {
       "lockdown": {
         "title": "Lockdown mode",
-        "fix": "Turn on lockdown mode (normal or strict) under Settings › Lockdown mode. Nodes then turn off SSH and Cockpit; only the exception users keep SSH."
+        "fix": "Turn on lockdown mode (normal or strict) under Settings › Lockdown, trust & audit › Lockdown mode. Nodes then turn off SSH and Cockpit; only the exception users keep SSH."
       },
       "two-factor": {
         "title": "Two-step sign-in",
@@ -189,7 +189,7 @@
       },
       "host-trust": {
         "title": "Host trust mode",
-        "fix": "In Settings > Host trust use audit (check and alert) or enforce (untrusted nodes take no new VMs)."
+        "fix": "In Settings > Lockdown, trust & audit > Host trust use audit (check and alert) or enforce (untrusted nodes take no new VMs)."
       },
       "container-node": {
         "title": "Node without containers",
@@ -209,7 +209,7 @@
       },
       "api-token-expiry": {
         "title": "API token expiry",
-        "fix": "Replace API tokens that never expire with tokens that do (the \"No expiry\" chip on the API tokens page) and turn off \"Allow tokens without expiry\" under Admin › Security. New tokens default to 90 days; the maximum follows the policy."
+        "fix": "Replace API tokens that never expire with tokens that do (marked \"No expiry\" on the API tokens page) and turn off \"Allow tokens without expiry\" under Settings › Sign-in & two-factor. New tokens default to 90 days; the maximum follows the policy."
       },
       "cvm-firmware-same": {
         "title": "Same confidential VM firmware",

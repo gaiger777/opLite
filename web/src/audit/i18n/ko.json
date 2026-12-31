@@ -440,7 +440,7 @@
       "POST /vms/{key}/ft/pause": "VM {{key}}의 무중단 이중화 일시 중지",
       "POST /vms/{key}/ft/resume": "VM {{key}}의 무중단 이중화 재개",
       "POST /vms/{key}/ft/test-failover": "VM {{key}} 테스트 장애 조치",
-      "POST /vms/{key}/ft/take-over": "VM {{key}}을(를) Secondary 사본으로 계속 실행"
+      "POST /vms/{key}/ft/take-over": "VM {{key}}을(를) 대기 노드로 계속 실행"
     },
     "vmAction": {
       "start": "시작",

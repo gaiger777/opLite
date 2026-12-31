@@ -669,15 +669,19 @@ export function itemHome(item: NavItem, gate: Gate) {
   return visiblePages(item, gate)[0]?.to ?? item.pages[0]!.to;
 }
 
+/** 이 클러스터에 있는 메뉴인지(모든 노드가 아는 기능, 그 레이블을 단 VM) — 권한은 따지지 않는다 */
+export function itemPresent(item: NavItem, gate: Gate) {
+  return (
+    !(item.feature !== undefined && gate.lacks?.(item.feature)) &&
+    !(item.vmLabel !== undefined && gate.labelled?.(item.vmLabel) === false)
+  );
+}
+
 /** 사이드바에 보일 항목(숨긴 항목 빼고) */
 export function visibleItems(group: NavGroup, gate: Gate) {
   return group.items.filter(
     (item) =>
-      !item.hidden &&
-      !gate.hides?.(item.id) &&
-      itemVisible(item, gate) &&
-      !(item.feature !== undefined && gate.lacks?.(item.feature)) &&
-      !(item.vmLabel !== undefined && gate.labelled?.(item.vmLabel) === false),
+      !item.hidden && !gate.hides?.(item.id) && itemVisible(item, gate) && itemPresent(item, gate),
   );
 }
 

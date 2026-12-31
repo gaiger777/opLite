@@ -37,7 +37,7 @@ it("adds a remote from the quick card: the CA is fetched as you stop typing, the
   const card = await screen.findByRole("form", { name: "Add a remote cluster" });
   await waitFor(() => expect(within(card).getByLabelText("URL")).toHaveFocus());
   // 토큰은 다른 클러스터에서 만든다(안내)
-  expect(card).toHaveTextContent("open Settings › My API tokens, create a token");
+  expect(card).toHaveTextContent("open My API tokens in the user menu, create a token");
   await user.click(within(card).getByRole("button", { name: /^Create/ }));
   expect(within(card).getByRole("alert")).toHaveTextContent(
     "Enter the URL of a node of the remote cluster.",

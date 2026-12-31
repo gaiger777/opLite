@@ -295,7 +295,6 @@ export const FLOWS = {
       ["viewer", Eye],
     ],
   ],
-  permissionGrant: [[["who", Users]], [["role", Shield, "brand"]], [["where", Folder]]],
   groupMembers: [
     [
       ["local", User],
@@ -312,15 +311,6 @@ export const FLOWS = {
     ],
     [["role", Shield, "brand"]],
     [["who", Users]],
-  ],
-  roleMenus: [
-    [["admin", Shield]],
-    [["setting", LayoutDashboard, "brand"]],
-    [
-      ["operator", Users],
-      ["viewer", Eye],
-      ["auditor", ClipboardCheck],
-    ],
   ],
   tokenUse: [
     [
