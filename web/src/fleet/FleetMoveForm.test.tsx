@@ -151,6 +151,20 @@ it("picks a remote, maps by name, shows the no-copy and L2 chips and starts a li
   expect(starts).toEqual([{ remote: "b", networks: { app: "app-b" }, bandwidth_mib: 200 }]);
 });
 
+it("says whom to ask when the user cannot see the other clusters", async () => {
+  mockLists({ vm: [web], node: NODES, volume: VOLUMES, "storage-pool": [pool("local")] });
+  // 폴더의 vm.fleet_move만으로는 `/fleet`을 볼 수 없다.
+  server.use(
+    http.get(apiUrl("/fleet"), () =>
+      HttpResponse.json({ code: "forbidden", message: "cluster.admin is needed" }, { status: 403 }),
+    ),
+  );
+  const dialog = await openRemote();
+  expect(
+    await within(dialog).findByText(/Ask a cluster administrator to move the VM/),
+  ).toBeVisible();
+});
+
 it("suggests a powered-off move when the target refuses a live one and sends it with shutdown", async () => {
   mockLists({ vm: [web], node: NODES, volume: VOLUMES, "storage-pool": [] });
   remoteLists();

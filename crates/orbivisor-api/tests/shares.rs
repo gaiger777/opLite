@@ -397,6 +397,20 @@ async fn shared_folders_are_declared() {
         let same = plan(body).await;
         assert_eq!(same["unchanged"], 1, "{same}");
     }
+
+    // 지운 공유 폴더를 이력에서 되살리면 파일과 스냅샷 없이 돌아온다고 알린다.
+    let id = docs["id"].as_str().unwrap();
+    let (_, rows) = s.admin.get("/history/shared-folder/docs").await;
+    let revision = rows["items"][0]["revision"].clone();
+    let (status, task) = s.admin.delete("/shares/docs").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let task = s.admin.wait_task(&task).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let path = format!("/history/shared-folder/{id}/restore");
+    let body = json!({ "revision": revision, "dry_run": true });
+    let (status, plan) = s.admin.post(&path, body).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert!(plan.to_string().contains("files_not_restored"), "{plan}");
 }
 
 /// 울타리 토큰(Kubernetes)은 자기 레이블이 있는 공유 폴더만 붙인다.

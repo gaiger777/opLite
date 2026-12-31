@@ -906,6 +906,13 @@ fn restore_doc(
             None,
         ));
     }
+    if live.is_none() && kind == ManifestKind::SharedFolder {
+        warnings.push(Problem::warning(
+            "files_not_restored",
+            "the shared folder comes back empty; its files and snapshots are not restored",
+            None,
+        ));
+    }
     let fake = Live {
         kind,
         id: rec.id,

@@ -129,6 +129,16 @@ api:PUT /backups/{key}/chunks/{id}	backups	Root		backup.create	204 4XX 503	yes	c
 api:POST /backups/{key}/file-restore	file-restore	Object	Backup	backup.file_restore	202 200 4XX	yes	crates/orbivisor-api/src/file_restore.rs::open_session
 api:PUT /backups/{key}/files/{file}	backups	Root		backup.create	200 4XX	yes	crates/orbivisor-api/src/backup_receive.rs::put_backup_file
 api:POST /backups/{key}/restore	backups	Object	Backup	backup.restore	202 4XX	yes	crates/orbivisor-api/src/backups.rs::restore_backup
+api:GET /buckets	storage	List			200 4XX	yes	crates/orbivisor-api/src/buckets.rs::list_buckets
+api:POST /buckets	storage	Handler			202 4XX	yes	crates/orbivisor-api/src/buckets.rs::create_bucket
+api:DELETE /buckets/{key}	storage	Object	S3Bucket	storage.allocate	202 4XX	yes	crates/orbivisor-api/src/buckets.rs::delete_bucket
+api:GET /buckets/{key}	storage	Read	S3Bucket		200 4XX	yes	crates/orbivisor-api/src/buckets.rs::get_bucket
+api:PATCH /buckets/{key}	storage	Object	S3Bucket	storage.allocate	202 4XX	yes	crates/orbivisor-api/src/buckets.rs::patch_bucket
+api:GET /buckets/{key}/connection	storage	Read	S3Bucket		200 4XX	yes	crates/orbivisor-api/src/buckets.rs::get_bucket_connection
+api:POST /buckets/{key}/keys	storage	Object	S3Bucket	bucket.keys	201 4XX 503	yes	crates/orbivisor-api/src/buckets.rs::create_bucket_key
+api:DELETE /buckets/{key}/keys/{name}	storage	Object	S3Bucket	bucket.keys	202 4XX 503	yes	crates/orbivisor-api/src/buckets.rs::delete_bucket_key
+api:PATCH /buckets/{key}/keys/{name}	storage	Object	S3Bucket	bucket.keys	202 4XX 503	yes	crates/orbivisor-api/src/buckets.rs::patch_bucket_key
+api:POST /buckets/{key}/keys/{name}/rotate	storage	Object	S3Bucket	bucket.keys	201 4XX 503	yes	crates/orbivisor-api/src/buckets.rs::rotate_bucket_key
 api:GET /capacity	nodes	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/dashboard.rs::get_capacity
 api:GET /ceph	ceph	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/ceph.rs::get_ceph
 api:POST /ceph	ceph	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/ceph.rs::init_ceph
@@ -151,6 +161,12 @@ api:POST /ceph/pools	ceph	Root		cluster.admin	202 4XX 503	yes	crates/orbivisor-a
 api:POST /ceph/pools/{pool}/policy	ceph	Root		cluster.admin	202 4XX 503	yes	crates/orbivisor-api/src/ceph_pools.rs::change_pool
 api:POST /ceph/pools/{pool}/preview	ceph	Root		cluster.read	200 4XX 503	yes	crates/orbivisor-api/src/ceph_pools.rs::preview_pool_change
 api:POST /ceph/restart	ceph	Root		cluster.admin	202 4XX 503	yes	crates/orbivisor-api/src/ceph.rs::restart_ceph
+api:POST /ceph/rgw	ceph	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/ceph_s3.rs::add_rgw
+api:DELETE /ceph/rgw/{node}	ceph	Root		cluster.admin	202 4XX 503	yes	crates/orbivisor-api/src/ceph_s3.rs::remove_rgw
+api:DELETE /ceph/s3	ceph	Root		cluster.admin	202 4XX 503	yes	crates/orbivisor-api/src/ceph_s3.rs::disable_s3
+api:GET /ceph/s3	ceph	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/ceph_s3.rs::get_s3
+api:PATCH /ceph/s3	ceph	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/ceph_s3.rs::set_s3
+api:POST /ceph/s3	ceph	Root		cluster.admin	202 4XX 503	yes	crates/orbivisor-api/src/ceph_s3.rs::enable_s3
 api:GET /ceph/status	ceph	Root		cluster.read	200 4XX 503	yes	crates/orbivisor-api/src/ceph.rs::get_ceph_status
 api:GET /certificates	acme	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/acme/api.rs::list_certificates
 api:POST /certificates	acme	Root		cluster.admin	201 4XX	yes	crates/orbivisor-api/src/acme/api.rs::create_certificate
@@ -235,8 +251,8 @@ api:GET /file-restore/sessions/{id}/download/{token}	file-restore	Handler			200 
 api:POST /file-restore/sessions/{id}/restore-to-vm	file-restore	Handler			202 4XX 5XX	yes	crates/orbivisor-api/src/file_restore.rs::restore_to_vm
 api:GET /file-restore/sessions/{id}/volumes/{volume}/entries	file-restore	Handler			200 4XX 5XX	yes	crates/orbivisor-api/src/file_restore.rs::list_entries
 api:GET /file-restore/sessions/{id}/volumes/{volume}/stat	file-restore	Handler			200 4XX 5XX	yes	crates/orbivisor-api/src/file_restore.rs::stat_entry
-api:GET /fleet	fleet	Root		cluster.read	200 4XX 503	yes	crates/orbivisor-api/src/fleet.rs::fleet_overview
-api:GET /fleet/clusters/{cluster}	fleet	Root		cluster.read	200 4XX 503	yes	crates/orbivisor-api/src/fleet.rs::fleet_cluster
+api:GET /fleet	fleet	Root		cluster.admin	200 4XX 503	yes	crates/orbivisor-api/src/fleet.rs::fleet_overview
+api:GET /fleet/clusters/{cluster}	fleet	Root		cluster.admin	200 4XX 503	yes	crates/orbivisor-api/src/fleet.rs::fleet_cluster
 api:POST /fleet/incoming	fleet	Handler			200 201 4XX	yes	crates/orbivisor-api/src/fleet_incoming.rs::reserve_incoming
 api:GET /fleet/incoming/{vm}	fleet	Handler			200 4XX	yes	crates/orbivisor-api/src/fleet_incoming.rs::get_incoming
 api:POST /fleet/incoming/{vm}/abort	fleet	Handler			200 4XX	yes	crates/orbivisor-api/src/fleet_incoming.rs::abort_incoming
@@ -246,7 +262,7 @@ api:GET /fleet/incoming/{vm}/tunnel/{channel}		Handler				no	crates/orbivisor-ap
 api:POST /fleet/incoming/{vm}/wait	fleet	Handler			200 4XX	yes	crates/orbivisor-api/src/fleet_incoming.rs::wait_incoming
 api:GET /fleet/inventory	fleet	Root		cluster.read	200 304 4XX	yes	crates/orbivisor-api/src/fleet.rs::fleet_inventory
 api:GET /fleet/moves	fleet	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/fleet.rs::fleet_moves
-api:GET /fleet/search	fleet	Root		cluster.read	200 4XX 503	yes	crates/orbivisor-api/src/fleet.rs::fleet_search
+api:GET /fleet/search	fleet	Root		cluster.admin	200 4XX 503	yes	crates/orbivisor-api/src/fleet.rs::fleet_search
 api:GET /fleet/summary	fleet	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/fleet.rs::fleet_summary
 api:GET /floating-ips	floating-ips	List			200 4XX	yes	crates/orbivisor-api/src/routing.rs::list_floating_ips
 api:POST /floating-ips	floating-ips	Handler			201 4XX	yes	crates/orbivisor-api/src/routing.rs::create_floating_ip
@@ -429,7 +445,7 @@ api:GET /notification-targets/{key}	alerts	Root		cluster.admin	200 4XX	yes	crate
 api:PUT /notification-targets/{key}	alerts	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/alerts/mod.rs::update_notification_target
 api:POST /notification-targets/{key}/test	alerts	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/alerts/mod.rs::test_notification_target
 api:GET /os-patches/script	nodes	Root		cluster.admin	200 4XX 503	yes	crates/orbivisor-api/src/os_patches.rs::get_patch_script
-api:POST /os-patches/vms	vms	Handler			202 4XX	yes	crates/orbivisor-api/src/guest_patches.rs::patch_vms
+api:POST /os-patches/vms	vms	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/guest_patches.rs::patch_vms
 api:POST /overcommit/preview	settings	Root		cluster.read	200 4XX	yes	crates/orbivisor-api/src/overcommit_api.rs::preview
 api:GET /pdus	pdus	Root		cluster.admin	200 4XX	yes	crates/orbivisor-api/src/pdus.rs::list_pdus
 api:POST /pdus	pdus	Root		cluster.admin	201 4XX 502	yes	crates/orbivisor-api/src/pdus.rs::create_pdu
@@ -638,7 +654,7 @@ api:POST /vms/{key}/move	vms	Object	Vm	vm.migrate	202 4XX	yes	crates/orbivisor-a
 api:POST /vms/{key}/nics/{index}/guest-apply	vms	Object	Vm	vm.config	200 4XX 503	yes	crates/orbivisor-api/src/guest.rs::guest_apply
 api:GET /vms/{key}/numa	vms	Read	Vm		200 4XX	yes	crates/orbivisor-api/src/numa.rs::get_vm_numa
 api:GET /vms/{key}/os-patches	vms	Read	Vm		200 4XX	yes	crates/orbivisor-api/src/guest_patches.rs::get_vm_os_patches
-api:POST /vms/{key}/os-patches/check	vms	Object	Vm	vm.config	202 4XX	yes	crates/orbivisor-api/src/guest_patches.rs::check_vm_os_patches
+api:POST /vms/{key}/os-patches/check	vms	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/guest_patches.rs::check_vm_os_patches
 api:GET /vms/{key}/port-mirrors	vms	Read	Vm		200 4XX	yes	crates/orbivisor-api/src/port_mirrors.rs::list_vm_mirrors
 api:POST /vms/{key}/replicate	vms	Object	Vm	vm.migrate	202 4XX	yes	crates/orbivisor-api/src/vms.rs::replicate_vm
 api:GET /vms/{key}/snapshots	snapshots	Read	Vm		200 4XX	yes	crates/orbivisor-api/src/snapshots.rs::list_vm_snapshots

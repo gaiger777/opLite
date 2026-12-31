@@ -1,6 +1,6 @@
 # ceph-keys
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 131, 181, 194 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 storage · 계보 계획 131, 181, 194 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
 
 ## Purpose
 
@@ -217,6 +217,11 @@ API는 `keys.client_old`에 옛 RBD 키가 없으면 키 Task가 도는 중이�
 
 위트니스가 아닌 Linux 노드는 모니터가 하나라도 있으면 설정을 맞출 때 지금·다음·옛 세대의 RBD 키를 권한 0600인 키링 하나에,
 마운트 키를 권한 0600인 세대별 파일에 쓰고, 쓴 가장 새 세대가 노드 상태 `ceph_key_gen`(없으면 0으로 본다)과 다르면 그 칸에 알려야 한다(SHALL).
+
+#### Scenario: 다른 용도의 파일은 남긴다
+
+- **WHEN** 세대 파일을 정리할 때 관리 접두사와 확장자가 같은 임의 이름도 있다
+- **THEN** 가운데 식별자가 `fs_client_id`로 다시 만든 표준 이름과 일치하고 더는 쓰지 않는 세대만 지운다
 
 #### Scenario: 바꾸는 중의 키링
 
@@ -554,10 +559,10 @@ CLI는 `ceph key rotate`와 `ceph key revoke`가 만든 Task를 `--no-wait`가 �
 | 세대마다 새 클라이언트 이름을 쓴다 | `crates/orbivisor-types/src/ceph.rs::client_id` `crates/orbivisor-driver/src/ceph/host.rs::CLIENT_CAPS` `crates/orbivisor-driver/src/ceph/keys.rs::import_client_key` `crates/orbivisor-types/src/ceph.rs::fs_client_id` | `crates/orbivisor-types/src/ceph.rs::client_generations_and_rotation_fields` `crates/orbivisor-driver/src/ceph/keys.rs::imports_a_key_from_a_private_file` `crates/orbivisor-types/src/ceph.rs::file_system_keys_follow_the_client_generation` | 시험 |
 | 파일 시스템 이름을 기록한 뒤에는 RBD 권한을 풀마다 계산한다 | `crates/orbivisor-driver/src/ceph/fs.rs::rbd_caps` `crates/orbivisor-api/src/ceph_agent.rs::sync_fs` `crates/orbivisor-api/src/ceph_fs.rs::rbd_entities` `crates/orbivisor-api/src/tasks/ceph/keys.rs::rotate_key` | `crates/orbivisor-driver/src/ceph/fs.rs::rbd_caps_name_every_pool_but_the_file_system_ones` `crates/orbivisor-api/tests/ceph_tasks.rs::the_agent_keeps_caps_and_the_file_system_state` `crates/orbivisor-driver/src/ceph/fs.rs::narrowing_changes_every_client_and_reports_a_failure` `crates/orbivisor-driver/src/ceph/keys.rs::imports_a_key_from_a_private_file` | 시험 |
 | 새 키는 저장소에 먼저 적고 비공개 파일로 Ceph에 넣는다 | `crates/orbivisor-api/src/tasks/ceph/keys.rs::rotate_key` `crates/orbivisor-api/src/tasks/ceph/keys.rs::update_keys` `crates/orbivisor-driver/src/ceph/keys.rs::import_client_key` `crates/orbivisor-api/src/ceph.rs::new_key_like` `crates/orbivisor-driver/src/ceph/keys.rs::import_key` `crates/orbivisor-driver/src/ceph/fs.rs::import_fs_key` | `crates/orbivisor-driver/src/ceph/keys.rs::imports_a_key_from_a_private_file` `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_switches_pools_and_revoke_waits_for_sessions` `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_also_rotates_the_mount_key` | 시험 |
-| 노드 키링은 살아 있는 모든 세대의 키를 담는다 | `crates/orbivisor-api/src/ceph_agent.rs::sync` `crates/orbivisor-api/src/ceph_agent.rs::report_key_gen` `crates/orbivisor-driver/src/ceph/host.rs::check_platform` `crates/orbivisor-driver/src/ceph/host.rs::write_client` `crates/orbivisor-types/src/ceph.rs::client_keys` `crates/orbivisor-types/src/ceph.rs::newest_gen` `crates/orbivisor-driver/src/ceph/host.rs::opened` `crates/orbivisor-driver/src/ceph/host.rs::write_mount_secrets` `crates/orbivisor-types/src/ceph.rs::fs_keys` | `crates/orbivisor-driver/src/ceph/host.rs::writes_config_files_and_keyrings` `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_switches_pools_and_revoke_waits_for_sessions` `crates/orbivisor-api/tests/ceph_tasks.rs::the_agent_writes_client_configs` `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_also_rotates_the_mount_key` | 시험 |
+| 노드 키링은 살아 있는 모든 세대의 키를 담는다 | `crates/orbivisor-api/src/ceph_agent.rs::sync` `crates/orbivisor-api/src/ceph_agent.rs::report_key_gen` `crates/orbivisor-driver/src/ceph/host.rs::check_platform` `crates/orbivisor-driver/src/ceph/host.rs::write_client` `crates/orbivisor-types/src/ceph.rs::client_keys` `crates/orbivisor-types/src/ceph.rs::newest_gen` `crates/orbivisor-driver/src/ceph/host.rs::opened` `crates/orbivisor-driver/src/ceph/host.rs::write_mount_secrets` `crates/orbivisor-types/src/ceph.rs::fs_keys` `crates/orbivisor-types/src/ceph.rs::is_fs_client_id` | `crates/orbivisor-driver/src/ceph/host.rs::writes_config_files_and_keyrings` `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_switches_pools_and_revoke_waits_for_sessions` `crates/orbivisor-api/tests/ceph_tasks.rs::the_agent_writes_client_configs` `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_also_rotates_the_mount_key` | 시험 |
 | 온라인 노드가 모두 새 키를 쓴 뒤에만 바꾼다 | `crates/orbivisor-api/src/tasks/ceph/keys.rs::wait_key_gen` `crates/orbivisor-driver/src/ceph/host.rs::CephOptions` | — | 코드 |
 | 바꾸기 전에 멈춘 교체는 같은 키로 이어서 한다 | `crates/orbivisor-api/src/tasks/ceph/keys.rs::rotate_key` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/tasks/failure.rs::INTERRUPTED` | — | 코드 |
-| 바꾸면 옛 키를 남기고 관리 풀의 사용자를 새 이름으로 바꾼다 | `crates/orbivisor-api/src/tasks/ceph/keys.rs::rotate_key` `crates/orbivisor-api/src/tasks/ceph/keys.rs::ours` `crates/orbivisor-api/src/ceph.rs::stored_conf` `crates/orbivisor-types/src/layout.rs::stored` `crates/orbivisor-api/src/ceph_fs.rs::our_mount_user` | `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_switches_pools_and_revoke_waits_for_sessions` `crates/orbivisor-api/src/tasks/ceph/keys.rs::only_our_client_names` `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_also_rotates_the_mount_key` | 시험 |
+| 바꾸면 옛 키를 남기고 관리 풀의 사용자를 새 이름으로 바꾼다 | `crates/orbivisor-api/src/tasks/ceph/keys.rs::rotate_key` `crates/orbivisor-api/src/tasks/ceph/keys.rs::ours` `crates/orbivisor-api/src/ceph.rs::stored_conf` `crates/orbivisor-types/src/layout.rs::stored` `crates/orbivisor-types/src/ceph.rs::is_fs_client_id` | `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_switches_pools_and_revoke_waits_for_sessions` `crates/orbivisor-api/src/tasks/ceph/keys.rs::only_our_client_names` `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_also_rotates_the_mount_key` | 시험 |
 | 켜진 VM은 그대로 두고 그 뒤에 여는 디스크부터 새 이름을 쓴다 | `crates/orbivisor-driver/src/storage.rs::disk_location` `crates/orbivisor-reconciler/src/resolve.rs::runtime_spec` `crates/orbivisor-reconciler/src/resolve.rs::incoming_spec` `crates/orbivisor-api/src/incoming.rs::receive` `crates/orbivisor-reconciler/src/resolve.rs::runtime_disk` `crates/orbivisor-driver/src/qemu_user.rs::rbd_key` `crates/orbivisor-driver/src/storage/rbd.rs::pool_target` `crates/orbivisord/src/pools.rs::spawn_rbd_check` `crates/orbivisor-reconciler/src/worker.rs::reattach` `crates/orbivisor-driver/src/qemu.rs::start` `crates/orbivisor-driver/src/ceph/host.rs::ceph_as` | — | 코드 |
 | 옛 이름으로 붙은 세션이 있으면 지우지 않는다 | `crates/orbivisor-api/src/tasks/ceph/keys.rs::revoke_key` `crates/orbivisor-driver/src/ceph/keys.rs::client_sessions` `crates/orbivisor-driver/src/ceph/keys.rs::parse_sessions` | `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_switches_pools_and_revoke_waits_for_sessions` `crates/orbivisor-driver/src/ceph/keys.rs::finds_sessions_of_one_entity` `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_also_rotates_the_mount_key` | 시험 |
 | 지운 옛 키는 Ceph와 저장소와 노드 키링에서 뺀다 | `crates/orbivisor-api/src/tasks/ceph/keys.rs::revoke_key` `crates/orbivisor-driver/src/ceph/keys.rs::delete_client` `crates/orbivisor-api/src/ceph_agent.rs::sync` `crates/orbivisor-driver/src/ceph/host.rs::write_mount_secrets` | `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_switches_pools_and_revoke_waits_for_sessions` `crates/orbivisord/tests/ceph.rs::orbivisord_sets_up_ceph_and_runs_a_vm_on_its_pool` `crates/orbivisor-api/tests/ceph_tasks.rs::rotating_the_client_key_also_rotates_the_mount_key` | 시험 |
@@ -571,7 +576,9 @@ CLI는 `ceph key rotate`와 `ceph key revoke`가 만든 Task를 `--no-wait`가 �
 
 ## 확인 메모
 
-- [Q-2030 모의 재현](../../reviews/419a61f6/reproduction.md#q-2030) · 관리 디렉터리의 세대 파일을 정리할 때 `write_mount_secrets`는 접두사·확장자만 일치하는 다른 이름까지 지운다. 임시 파일로 확인했으며 운영 환경에서 같은 폴더를 공유하는지는 미확인이다.
+- **8c7a58b3 대조** — Q-2030의 정리 대상과 보존 조건을 확인했다. 실제 노드의 키 교체는 제외했다.
+
+- [Q-2030 이전 재현](../../reviews/419a61f6/reproduction.md#q-2030)의 접두사·확장자 검사에 세대명 일치 검사가 추가됐다.
 
 - **계보**: 계획 131의 3단계(131-3)가 세대마다 새 이름, 새 키 칸(`client_gen`·`client_next`·`client_old`), 두 끝점과 Task, 기능
   `ceph-key-rotation`, CLI와 웹의 클라이언트 키 칸을 한꺼번에 만들었다. 따로 된 설계 문서는 찾지 못했다. 클라이언트 키 `client.orbivisor`

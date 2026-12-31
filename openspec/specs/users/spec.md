@@ -1,6 +1,6 @@
 # users
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 access · 계보 계획 5, 9, 13, 62, 102, 127, 151, 161, 193 · 안내서 `docs/guide/access.md#로그인과-세션`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 access · 계보 계획 5, 9, 13, 62, 102, 127, 151, 161, 193, 201 · 안내서 `docs/guide/access.md#로그인과-세션`
 
 ## Purpose
 
@@ -455,12 +455,12 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
 
 ### Requirement: 웹은 관리 권한이 없으면 사용자를 읽지 않는다
 
-웹 화면 `/settings/users`는 관리 권한이 없는 사용자에게 `GET /users`를 부르지 않고 관리자만 관리할 수 있다는 안내만 보여야 한다(SHALL).
+웹은 루트에서 `cluster.admin`이 없으면 관리 › 사용자·권한의 사용자 탭을 숨기고, `/settings/users`에 직접 들어와도 접근할 수 없다고 알리며 사용자 목록을 요청하지 않아야 한다(SHALL).
 
 #### Scenario: 운영자가 주소로 들어온다
 
-- **WHEN** 전역 역할이 `operator`인 사용자가 `/settings/users`를 연다
-- **THEN** 안내 문구만 보이고 표와 만들기 단추가 없다
+- **WHEN** 별도 grant 없이 전역 역할이 `operator`인 사용자가 `/settings/users`를 연다
+- **THEN** 권한이 없다는 안내와 관리자에게 변경을 요청하라는 글을 보이고 표와 만들기 단추가 없다
 - **AND** `GET /users` 요청은 0번이다
 
 ### Requirement: 웹은 자기 계정의 역할과 비밀번호 재설정과 지우기를 막는다
@@ -479,7 +479,7 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
 
 ### Requirement: 웹 사용자 표는 사용자마다 역할과 영역과 2단계 인증 여부를 보인다
 
-웹 화면 `/settings/users`는 사용자마다 이름·클러스터 역할·영역(로컬 사용자는 `local`)·2단계 인증 여부를 보이고, 행의 주 동작으로 권한 화면을 그 사용자
+웹 화면 `/settings/users`는 사용자마다 이름·클러스터 역할·영역(로컬 사용자는 `local`)·2단계 인증 여부를 보이고, 행의 주 동작으로 역할·권한 화면을 그 사용자
 이름으로 찾아 열어야 한다(SHALL).
 
 #### Scenario: 로컬 사용자와 외부 사용자
@@ -502,7 +502,7 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
 #### Scenario: 받은 권한 보기
 
 - **WHEN** 관리자가 `kim`의 줄에서 "권한 보기"를 누른다
-- **THEN** `/settings/permissions?q=kim`으로 간다
+- **THEN** `/settings/roles?q=kim`으로 간다. 이름은 주소의 검색 값으로 인코딩한다
 
 ### Requirement: 웹은 남의 계정을 대화상자에서 바꾸고 지우기는 확인을 받는다
 
@@ -645,7 +645,7 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
 | CLI는 비밀번호를 명령줄 인자로 받지 않는다 | `crates/orbivisorctl/src/cli.rs::UserCmd` `crates/orbivisorctl/src/cli.rs::read_password` | — | 코드 |
 | CLI는 자기 비밀번호를 바꿀 때만 현재 비밀번호를 받는다 | `crates/orbivisorctl/src/cli.rs::run_cli` `crates/orbivisorctl/src/cli.rs::read_password` | — | 코드 |
 | CLI의 사용자 명령은 이름을 그대로 서버에 전한다 | `crates/orbivisorctl/src/cli.rs::run_cli` `crates/orbivisorctl/src/client.rs::seg` `crates/orbivisorctl/src/cli.rs::print_list` | `crates/orbivisorctl/src/cli.rs::user_delete_encodes_the_name_in_the_path` | 시험 |
-| 웹은 관리 권한이 없으면 사용자를 읽지 않는다 | `web/src/accounts/UsersPage.tsx::UsersPage` `web/src/accounts/UsersPage.tsx::useUsers` | `web/src/accounts/UsersPage.test.tsx` | 시험 |
+| 웹은 관리 권한이 없으면 사용자를 읽지 않는다 | `web/src/layout/nav.ts::GROUPS` `web/src/layout/AppLayout.tsx::AppLayout` `web/src/accounts/UsersPage.tsx::UsersPage` `web/src/accounts/UsersPage.tsx::useUsers` | `web/src/layout/nav.test.ts` `web/src/accounts/UsersPage.test.tsx` | 시험 |
 | 웹은 자기 계정의 역할과 비밀번호 재설정과 지우기를 막는다 | `web/src/accounts/UsersPage.tsx::UsersPage` | `web/src/accounts/UsersPage.test.tsx` | 시험 |
 | 웹 사용자 표는 사용자마다 역할과 영역과 2단계 인증 여부를 보인다 | `web/src/accounts/UsersPage.tsx::UsersPage` | `web/src/accounts/UsersPage.test.tsx` | 시험 |
 | 웹은 남의 계정을 대화상자에서 바꾸고 지우기는 확인을 받는다 | `web/src/accounts/UsersPage.tsx::RoleDialog` `web/src/accounts/UsersPage.tsx::ResetPasswordDialog` `web/src/accounts/UsersPage.tsx::UsersPage` `web/src/components/FormDialog.tsx::useFormSubmit` `web/src/components/ConfirmDialog.tsx::ConfirmDialog` | `web/src/accounts/UsersPage.test.tsx` | 시험 |
@@ -659,7 +659,7 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
   - 계획 193 설계 `docs/superpowers/specs/2026-12-30-plan193-saml-scim-design.md`에서 비활성 표시, 관리 역할 변경과 마지막 로컬 관리자 보호를 다룬다.
   - 계획 151은 감사자 역할을, 계획 161은 사용자 삭제 시 개인 화면 설정의 정리를 더했다.
   - 계획 5가 사용자 리소스와 `/users` API, CLI `user` 명령, 자기 비밀번호의 현재 비밀번호 확인을 만들었다.
-  - 계획 9가 웹의 사용자 화면과 계정 메뉴의 비밀번호 바꾸기를 더했다.
+  - 계획 9가 웹의 사용자 화면과 계정 메뉴의 비밀번호 바꾸기를 더했다. 계획 201의 관리자 메뉴 개편에 맞춰 사용자 행의 권한 보기가 통합 역할·권한 화면을 연다.
   - 계획 13(설계 `docs/superpowers/specs/2026-10-28-api-security-design.md` 2~3절)이 현재 비밀번호 확인의 시도 제한과 세션 세대를 더했다.
   - 계획 62(설계 `docs/superpowers/specs/2026-11-18-folders-permissions-quotas-2fa-design.md`)가 역할 `none`, 응답의 `two_factor`, 지울 때 2단계 인증·grant·그룹
     자리를 함께 지우기를 더했다.
@@ -669,6 +669,7 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
 - **실기 확인**: 사용자 흐름을 실제 장비로 확인하지 않았다고 적은 곳을 안내서 `docs/guide/access.md`·`docs/guide/folders.md`와 계획 5·9·13·62·127에서
   낱말(`실기`·`미확인`·`실험실`)로 찾지 못했다. 계획 102는 실험실에서 역할 `none`인 시험 사용자를 만들어 쓰고 지웠다고 적었다.
 - **문서와 코드의 차이**:
+  - D-1505 · `docs/guide/web-ui.md`의 사용자 행 설명은 "권한 보기"가 `/settings/permissions?q=<이름>`을 연다고 한다. `web/src/accounts/UsersPage.tsx::UsersPage`는 `/settings/roles?q=<이름>`으로 바로 가고, 옛 주소로도 같은 화면에 도달한다.
   - 설계 `docs/superpowers/specs/2026-10-28-api-security-design.md` 2절 — 현재 비밀번호 확인은 새 비밀번호의 길이 확인(400) 뒤에 하고, 새 비밀번호가 너무 짧으면
     시도 제한을 보지도 세지도 않는다 — 코드는 시도 제한과 현재 비밀번호 확인을 먼저 하고 새 비밀번호의 정책을 뒤에 본다. 현재 비밀번호가 틀리면 새 비밀번호가
     짧아도 403이고 실패로 센다. `crates/orbivisor-api/src/users.rs::update_user`의 주석이 재사용 여부로 현재 비밀번호를 알아내지 못하게 하려는 차례라고 밝힌다.
@@ -703,7 +704,7 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
   - 사용자를 지우면 딸린 자격과 권한 자리도 지운다: 2단계 인증 요소를 지우는 것, "grant가 아주 많다", "같은 이름으로 다시 만들기". 토큰은 401이 되는 것만 시험이 보고 기록이
     지워지는 것은 코드로 확인했다.
   - CLI의 사용자 명령은 이름을 그대로 서버에 전한다: "지울 이름을 찾는다"(`user list`의 열).
-  - 웹 사용자 표는 사용자마다 역할과 영역과 2단계 인증 여부를 보인다: "비밀번호 바꾸기 필요" 표시.
+  - 웹 사용자 표는 사용자마다 역할과 영역과 2단계 인증 여부를 보인다: "비밀번호 바꾸기 필요" 표시. 사용자 목록 시험은 `kim`의 이동 주소를 확인한다. 이름 인코딩과 공통 화면 틀의 안내 문구는 코드로 대조했다.
   - 웹은 남의 계정을 대화상자에서 바꾸고 지우기는 확인을 받는다: "바꾸게 하기를 끄고 재설정", "재설정할 비밀번호가 정책에 못 미친다".
   - 웹은 남의 2단계 인증을 확인받고 초기화한다: 초기화한 뒤 알리고 목록을 다시 읽는 것, 2단계 인증을 쓰지 않는 사용자의 줄에 메뉴가 없는 것.
   - 웹의 사용자 만들기는 권한 없는 역할과 비밀번호 바꾸기를 기본으로 한다: "공간에 넣기가 실패했다", 만든 비밀번호에 영문 `I`·`O`·`l`·`o`가 없는 것.
@@ -719,7 +720,7 @@ CLI는 `user` 명령의 이름을 퍼센트 인코딩해 경로에 넣어 `@`·`
   - 외부 사용자를 만들고 역할을 맞추는 로그인, 지운 외부 사용자가 다시 로그인할 때 — `auth-realms`, `oidc-sso`, `saml-sso`
   - 전역 역할이 주는 권한의 셈, 전역 역할 없이 루트 grant로 받은 `cluster.admin` — `effective-permissions`
   - grant 주기와 빼기, 사용자 이름 찾기(`GET /principals`), 지우기가 놓친 grant의 뒷정리 — `permissions`, 사용자 표의 링크가
-    여는 `/settings/permissions` 화면 — `permission-screens`
+    여는 `/settings/roles` 화면 — `permission-screens`
   - 그룹과 구성원, 지우기가 놓친 구성원 자리의 뒷정리 — `user-groups`. 지우기가 놓친 세션의 뒷정리 — `login-sessions`
   - API 토큰의 발급·범위와 주인이 바뀐 뒤의 동작 — `api-tokens`
   - 이미 열린 콘솔과 watch 연결이 사용자를 지우거나 바꾼 뒤 어떻게 되는지 — `vm-console`, `watch-stream`

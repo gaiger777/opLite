@@ -1,6 +1,6 @@
 # remotes
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 37, 90, 122, 171, 172, 174 · 안내서 `docs/guide/backup.md#원격-클러스터`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 cluster · 계보 계획 37, 90, 122, 171, 172, 174, 201 · 안내서 `docs/guide/backup.md#원격-클러스터`
 
 ## Purpose
 
@@ -500,10 +500,10 @@ CLI는 `remote` 아래의 `remote list`·`remote show`·`remote set`·`remote re
 - **THEN** `dr` 카드는 주소, 클러스터 이름, 버전, 켜진 노드 수/전체, 실행 중 VM 수/전체, CPU, 메모리를 보이고 이름은 `/remotes/dr`로 간다
 - **AND** `lab` 카드는 `connection refused`를 보이고 요약 칸은 `—`다
 
-#### Scenario: 읽기만 되는 사용자
+#### Scenario: 관리자 권한이 없는 사용자
 
-- **WHEN** `viewer`가 화면을 연다
-- **THEN** 카드는 보이고 새로고침 단추와 `/fleet/connections`로 가는 추가 링크는 없다
+- **WHEN** `viewer`가 원격 관리 주소 `/fleet/connections`를 연다
+- **THEN** 진입을 막는다. 별도 `/remotes` 상태 카드는 읽을 수 있지만 관리·재해 복구 링크는 숨긴다. 등록 정보 조회 API의 `cluster.read`와 전체 클러스터 화면의 `cluster.admin`은 서로 다른 조건이다
 
 #### Scenario: 원격으로 사본을 보내는 백업 작업
 
@@ -568,7 +568,7 @@ API는 원격의 `GET /auth/whoami`가 직접 등록한 기본 CA 지문과 다�
 | 주소·지문·토큰·이름은 정한 꼴이어야 한다 | `crates/orbivisor-types/src/remote.rs::RemoteSpec` `crates/orbivisor-api/src/remotes.rs::create_remote` `crates/orbivisor-api/src/resources.rs::check_name` | `crates/orbivisor-api/tests/remotes.rs::remotes_that_fail_a_check_are_not_kept` `crates/orbivisor-types/src/remote.rs::validates_urls` `crates/orbivisor-types/src/remote.rs::normalizes_fingerprints` `crates/orbivisor-types/src/remote.rs::validates_tokens` `crates/orbivisor-api/tests/remote_token.rs::refusals_are_clear` | 시험 |
 | 등록하기 전에 원격의 CA와 토큰을 확인한다 | `crates/orbivisor-api/src/remotes.rs::verify` `crates/orbivisor-api/src/remotes.rs::verify_now` | `crates/orbivisor-api/tests/remotes.rs::remotes_that_fail_a_check_are_not_kept` `crates/orbivisor-api/tests/remotes.rs::checking_a_slow_remote_times_out` | 시험 |
 | 옛 노드가 남아 있으면 원격을 바꾸지 않는다 | `crates/orbivisor-api/src/cluster.rs::require_current` `crates/orbivisor-api/src/remotes.rs::update_remote` `crates/orbivisor-api/src/remotes.rs::delete_remote` `crates/orbivisor-api/src/remotes.rs::refresh_remote` `crates/orbivisor-api/src/fleet_collector.rs::tick` | `crates/orbivisor-api/tests/remotes.rs::remotes_wait_until_every_node_runs_this_build` | 시험 |
-| 원격은 64개까지 등록한다 | `crates/orbivisor-api/src/remotes.rs::check_remote_limit` `crates/orbivisor-api/src/remotes.rs::MAX_REMOTES` | `crates/orbivisor-api/tests/fleet.rs::hub_endpoints_need_cluster_read_every_node_and_a_remote_limit` | 시험 |
+| 원격은 64개까지 등록한다 | `crates/orbivisor-api/src/remotes.rs::check_remote_limit` `crates/orbivisor-api/src/remotes.rs::MAX_REMOTES` | `crates/orbivisor-api/tests/fleet.rs::hub_endpoints_need_an_admin_every_node_and_a_remote_limit` | 시험 |
 | 지문 미리 보기는 저장하지 않고 받은 CA의 지문만 알린다 | `crates/orbivisor-api/src/remotes.rs::probe_remote` `crates/orbivisor-api/src/remote_client.rs::fetch_ca` | `crates/orbivisor-api/tests/remotes.rs::probes_show_the_remote_ca_fingerprint` `crates/orbivisor-api/tests/remote_client.rs::fetch_ca_errors_do_not_repeat_what_the_remote_said` | 시험 |
 | 원격 연결은 지문을 확인해 저장한 CA만 믿는다 | `crates/orbivisor-api/src/remote_client.rs::RemoteClient` `crates/orbivisor-api/src/remote_client.rs::AnyName` `crates/orbivisor-api/src/remote_client.rs::single_cert` | `crates/orbivisor-api/tests/remote_client.rs::trusts_the_remote_ca_whatever_the_node_name` `crates/orbivisor-api/tests/remote_client.rs::rejects_a_server_signed_by_another_ca` `crates/orbivisor-api/tests/remote_client.rs::a_fetched_ca_must_be_a_single_certificate` `crates/orbivisor-api/tests/remotes.rs::the_proxy_uses_the_stored_ca` | 시험 |
 | 원격 요청은 단계마다 시간을 제한하고 리다이렉트를 따르지 않는다 | `crates/orbivisor-api/src/remote_client.rs::send` `crates/orbivisor-api/src/remote_client.rs::connect` `crates/orbivisor-api/src/remote_client.rs::IdleTimeout` `crates/orbivisor-api/src/tasks/replicate.rs::FILE_ANSWER_TIMEOUT` | `crates/orbivisor-api/tests/remote_client.rs::stalled_servers_time_out` `crates/orbivisor-api/tests/remote_client.rs::does_not_follow_redirects` | 시험 |
@@ -585,12 +585,14 @@ API는 원격의 `GET /auth/whoami`가 직접 등록한 기본 CA 지문과 다�
 | CLI는 받은 지문을 사람이 확인하게 한다 | `crates/orbivisorctl/src/cli.rs::remote` `crates/orbivisorctl/src/cli.rs::confirm_fingerprint` | `crates/orbivisorctl/src/cli.rs::remote_fingerprint_needs_a_confirmation` `crates/orbivisorctl/src/cli.rs::remote_add_from_stdin_needs_a_fingerprint_or_yes` | 시험 |
 | CLI의 원격 관리 명령은 같은 API를 쓴다 | `crates/orbivisorctl/src/cli.rs::remote` `crates/orbivisorctl/src/cli.rs::remote_set_body` `crates/orbivisorctl/src/fleet.rs::freshness_by_remote` | `crates/orbivisorctl/src/cli.rs::remote_commands_call_the_api` `crates/orbivisorctl/src/cli.rs::remote_list_and_refresh` | 시험 |
 | 웹은 지문을 확인하기 전에는 원격을 저장하지 않는다 | `web/src/remotes/create/remote.tsx::remoteError` `web/src/remotes/RemotesManagePage.tsx::RemotesManagePage` `web/src/remotes/create/remote.tsx::CaProbe` | `web/src/remotes/RemotesManagePage.test.tsx` `web/src/remotes/create/requests.test.ts` | 시험 |
-| 웹은 원격마다 모은 상태를 카드로 보인다 | `web/src/remotes/RemotesPage.tsx::RemotesPage` `web/src/remotes/remotes.ts::useRemotes` | `web/src/remotes/RemotesPage.test.tsx` | 시험 |
+| 웹은 원격마다 모은 상태를 카드로 보인다 | `web/src/remotes/RemotesPage.tsx::RemotesPage` `web/src/remotes/remotes.ts::useRemotes` `web/src/layout/nav.ts::pageVisible` `web/src/remotes/RemotesPage.tsx` | `web/src/remotes/RemotesPage.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
 | 웹은 저절로 이어지지 않는 원격 토큰을 알린다 | `web/src/remotes/tokenState.tsx::tokenProblem` | `web/src/remotes/tokenState.test.ts` `web/src/remotes/RemotesManagePage.test.tsx` | 시험 |
 | 원격 CA 교체 중에는 확인한 새 인증서를 더한다 | `crates/orbivisor-api/src/remotes.rs::verify_now` `crates/orbivisor-api/src/remotes.rs::check_next_ca` `crates/orbivisor-api/src/remote_client.rs::anonymous` `crates/orbivisorctl/src/cli.rs::remote_set_body` | — | 코드 |
 | 원격 신원은 교체한 TLS 지문과 구분한다 | `crates/orbivisor-api/src/remotes.rs::set_identity` `crates/orbivisor-types/src/remote.rs::identity` | `crates/orbivisor-api/tests/ca_identity.rs::a_rotated_remote_is_known_by_its_first_ca` | 시험 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — 등록 정보 조회와 관리 화면 진입 조건을 분리했다. 원격 중계 조건은 remote-proxy에 기록했다.
 
 - **증분 계보**: 계획 171의 두 CA 동시 신뢰와 클러스터 신원 고정, 172의 토큰 봉인, 174의 원격 토큰 이름을 대조했다. CA 교체는 `cluster-ca`, 토큰 봉인은 `stored-secrets`가 다룬다.
 - **계보**:
@@ -642,7 +644,7 @@ API는 원격의 `GET /auth/whoami`가 직접 등록한 기본 CA 지문과 다�
   - 웹은 원격마다 모은 상태를 카드로 보인다: 10초 간격, 읽기만 되는 사용자에게 추가 링크가 없는 것.
   - 웹은 저절로 이어지지 않는 원격 토큰을 알린다: `/remotes`의 카드와 고치기의 띠(판정 함수와 목록의 칩은 시험이 있다).
 - **다루지 않는 것**:
-  - 원격 API·watch·콘솔의 중계(권한과 읽기 허용 목록, 경로·헤더 규칙, 원격 실패의 알림, 감사, WebSocket 32개 한도)와 그것을 쓰는 CLI
+  - 원격 API·watch·콘솔의 중계(루트 관리자 권한과 연결 중 권한 재확인, 경로·헤더 규칙, 원격 실패의 알림, 감사, WebSocket 32개 한도)와 그것을 쓰는 CLI
     `remote vms`·`remote vm`, 웹 `/remotes/:name` — `remote-proxy`
   - 리더가 원격을 읽는 간격과 물러섬(`[fleet] summary_interval`, `[remotes] interval`), 요약·인벤토리 읽기와 캐시, 신선함, 찾기, 낮은 판의 노드가 있는
     동안 상태를 모으지 않는 것 — `fleet-view`. 들어가기 화면 `/fleet/c/*` — `fleet-remote-screens`. 낮은 판의 노드를 가리는 공통 조건과 409 `cluster_upgrading`의 공통 판정 —

@@ -18,7 +18,9 @@ export interface FakeItem {
     | "storage-pool"
     | "node"
     | "node-group"
-    | "security-group";
+    | "security-group"
+    | "shared-folder"
+    | "s3-bucket";
   id: string;
   name: string;
   folder?: string;

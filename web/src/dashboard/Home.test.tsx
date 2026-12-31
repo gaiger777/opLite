@@ -488,6 +488,8 @@ it("reorders with the up and down buttons and with the keyboard, and cancel puts
   expect(widgets().indexOf("alerts")).toBeLessThan(widgets().indexOf("vmUsage"));
   expect(screen.getByRole("status")).toHaveTextContent("Alerts moved to before VM usage.");
   expect(screen.getByRole("button", { name: "Move Health strip up" })).toBeDisabled();
+  // 초점은 다음 그리기에서 옮겨진다. 그 앞에 손잡이를 잡으면 초점을 빼앗긴다.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Move Alerts up" })).toHaveFocus());
   // 키보드: 손잡이에서 Space로 들고 화살표로 옮기고 Space로 놓는다
   const handle = screen.getByRole("button", { name: "Move Recent tasks" });
   handle.focus();

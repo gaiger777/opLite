@@ -21,7 +21,6 @@ export interface Handed {
   key: CreatedKey;
   /** 교체면 옛 키를 이만큼(시간) 더 쓸 수 있다. */
   overlap?: number;
-  /** 쓰기 전용이면 목록 명령을 보이지 않는다. */
   access: KeyAccess;
 }
 
@@ -79,11 +78,15 @@ export function SecretDialog({
           {overlap !== undefined && (
             <p className="text-sm text-muted-foreground">
               {overlap > 0
-                ? t("buckets.oldKeyFor", { count: overlap, name: `${key.name}-old` })
+                ? t("buckets.oldKeyFor", {
+                    name: `${key.name}-old`,
+                    // 옛 키의 만료가 겹치는 시간보다 이를 수 있다.
+                    time: new Date(key.old_expires_at ?? 0).toLocaleString(),
+                  })
                 : t(key.applied ? "buckets.oldKeyStopped" : "buckets.oldKeyUntilApplied")}
             </p>
           )}
-          <ConnectionGuide bucket={bucket} created={key} list={access !== "write_only"} />
+          <ConnectionGuide bucket={bucket} created={key} access={access} />
         </div>
         <DialogFooter>
           <Button onClick={onClose}>{t("buckets.saved")}</Button>

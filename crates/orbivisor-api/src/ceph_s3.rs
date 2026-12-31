@@ -255,6 +255,14 @@ fn holds<'a>(node: &Node, s3: &'a CephS3) -> Vec<&'a str> {
         .collect()
 }
 
+/// `node`가 멈추면 게이트웨이 `left` 가운데 맡을 노드가 없는 S3 주소
+pub(crate) fn left_behind(ceph: &CephCluster, node: &Node, left: &[&Node]) -> Option<String> {
+    let s3 = ceph.spec.s3.as_ref()?;
+    let mut mine = holds(node, s3).into_iter();
+    mine.find(|a| !left.iter().any(|n| holds(n, s3).contains(a)))
+        .map(String::from)
+}
+
 /// 게이트웨이 노드 `nodes`가 저마다 S3 주소 하나는 쥘 수 있고, 어느 주소든 쥘 노드가 있어야 한다. 주소가 없으면 노드의 주소를 쓴다.
 fn check_places<'a>(s3: &CephS3, nodes: impl Iterator<Item = &'a Node>) -> Result<(), ApiError> {
     if s3.addresses.is_empty() {

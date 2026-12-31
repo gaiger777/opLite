@@ -1,6 +1,6 @@
 # ha-checks
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 placement · 계보 계획 52, 82, 177, 181, 194 · 안내서 `docs/guide/ha.md#ha-상태-검사`, `docs/guide/ha.md#다중-조건-검사`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 placement · 계보 계획 52, 82, 177, 181, 194 · 안내서 `docs/guide/ha.md#ha-상태-검사`, `docs/guide/ha.md#다중-조건-검사`
 
 ## Purpose
 
@@ -215,10 +215,15 @@ API는 `ha-checks`를 알리지 않은 노드가 있으면 모든 검사를, `ru
 노드는 `pool` 대상을, 공유 디렉터리·NFS·CephFS는 probe 파일을 3초 안에 읽는지, 공유 LVM은 PV 경로와 iSCSI 접속이 있을 때의 세션 상태, RBD는 `rados stat`의 답으로
 판정하고, 없는 풀이거나 이 노드가 쓰지 않는 풀이면 `unknown`으로 보고해야 한다(SHALL).
 
+#### Scenario: 같은 경로에 다른 종류가 연결됐다
+
+- **WHEN** CephFS 풀 자리에 NFS가 있거나 그 반대다
+- **THEN** 해당 풀을 마운트한 것으로 보지 않고 `failing`으로 보고한다
+
 #### Scenario: CephFS 마운트와 probe를 구별한다
 
 - **WHEN** 노드가 CephFS 풀을 검사한다
-- **THEN** Linux가 아니면 지원하지 않는다. Linux에서 읽은 마운트 목록의 NFS·CephFS 경로 집합에 풀의 실제 경로가 없으면 `failing`과 `cephfs pool is not mounted`를 돌려준다
+- **THEN** Linux가 아니면 지원하지 않는다. Linux에서 읽은 마운트 목록의 CephFS 경로 집합에 풀의 실제 경로가 없으면 `failing`과 `cephfs pool is not mounted`를 돌려준다
 - **AND** 경로가 있으면 파일을 3초 안에 읽는지 검사한다
 
 #### Scenario: 멈춘 NFS
@@ -595,7 +600,7 @@ CLI의 `ha-check`는 `ha-check list`·`ha-check get`·`ha-check create`·`ha-che
 | 링크는 carrier와 본딩 포트와 브리지 업링크로 본다 | `crates/orbivisor-driver/src/hostcheck.rs::link_state` `crates/orbivisor-driver/src/hostcheck.rs::bridge_uplinks` | `crates/orbivisor-driver/src/hostcheck.rs::plain_links` `crates/orbivisor-driver/src/hostcheck.rs::active_backup_bond` `crates/orbivisor-driver/src/hostcheck.rs::bridges_are_judged_by_their_uplinks` | 시험 (실기 미확인) |
 | 없는 인터페이스는 본 적이 있을 때만 실패다 | `crates/orbivisord/src/checks.rs::missing_iface` | `crates/orbivisord/src/checks.rs::a_missing_interface_fails_only_after_it_was_seen` `crates/orbivisord/src/checks.rs::a_missing_ping_interface_is_unknown_until_it_was_seen` `crates/orbivisord/src/checks.rs::interfaces_recorded_before_a_restart_count_as_seen` | 시험 |
 | 핑은 답한 주소가 모자랄 때만 실패다 | `crates/orbivisord/src/checks.rs::evaluate` `crates/orbivisor-driver/src/hostcheck.rs::ping` | `crates/orbivisord/src/checks.rs::ping_checks_need_enough_answers` | 시험 |
-| 풀 경로는 풀 종류마다 실제로 읽어 본다 | `crates/orbivisord/src/checks.rs::pool_pending` `crates/orbivisord/src/checks.rs::lvm_shared` `crates/orbivisor-driver/src/hostcheck.rs::probe_dir` `crates/orbivisor-driver/src/hostcheck.rs::pv_paths` `crates/orbivisor-driver/src/hostcheck.rs::nvme_paths` `crates/orbivisor-driver/src/hostcheck.rs::rados_result` `crates/orbivisor-driver/src/mounts.rs::pool_mount_points` | `crates/orbivisord/src/checks.rs::pool_checks_probe_the_pool_directory` `crates/orbivisord/src/checks.rs::an_unmounted_nfs_pool_fails` `crates/orbivisor-driver/src/hostcheck.rs::multipath_paths` `crates/orbivisor-driver/src/hostcheck.rs::native_nvme_multipath_counts_controllers` `crates/orbivisor-driver/src/hostcheck.rs::rados_arguments_and_results` `crates/orbivisor-driver/src/mounts.rs::finds_cephfs_mounts_and_their_cluster` | 시험 (실기 미확인) |
+| 풀 경로는 풀 종류마다 실제로 읽어 본다 | `crates/orbivisord/src/checks.rs::pool_pending` `crates/orbivisord/src/checks.rs::lvm_shared` `crates/orbivisor-driver/src/hostcheck.rs::probe_dir` `crates/orbivisor-driver/src/hostcheck.rs::pv_paths` `crates/orbivisor-driver/src/hostcheck.rs::nvme_paths` `crates/orbivisor-driver/src/hostcheck.rs::rados_result` `crates/orbivisor-driver/src/mounts.rs::is_pool_mounted` | `crates/orbivisord/src/checks.rs::pool_checks_probe_the_pool_directory` `crates/orbivisord/src/checks.rs::an_unmounted_nfs_pool_fails` `crates/orbivisor-driver/src/hostcheck.rs::multipath_paths` `crates/orbivisor-driver/src/hostcheck.rs::native_nvme_multipath_counts_controllers` `crates/orbivisor-driver/src/hostcheck.rs::rados_arguments_and_results` `crates/orbivisor-driver/src/mounts.rs::finds_cephfs_mounts_and_their_cluster` | 시험 (실기 미확인) |
 | 클러스터 링크마다 자동 검사를 스스로 만든다 | `crates/orbivisord/src/checks.rs::auto_checks` `crates/orbivisord/src/checks.rs::remember_auto` `crates/orbivisor-api/src/ha_health.rs::rule` `crates/orbivisor-types/src/ha_check.rs::AUTO_PREFIX` | `crates/orbivisord/src/checks.rs::auto_checks_follow_the_cluster_links` `crates/orbivisord/src/checks.rs::auto_checks_keep_the_interface_that_lost_its_address` `crates/orbivisor-api/tests/ha.rs::a_failing_cluster_link_only_warns` `crates/orbivisor-api/tests/ha_checks.rs::invalid_checks_are_rejected` | 시험 |
 | 리더는 grace가 지난 실패에 대응하고 기록한다 | `crates/orbivisor-api/src/ha_health.rs::observe` `crates/orbivisor-api/src/ha_health.rs::decide` `crates/orbivisor-api/src/ha_health.rs::record_check` `crates/orbivisor-api/src/ha.rs::tick` `crates/orbivisor-api/src/ha_health.rs::migrate` `crates/orbivisor-api/src/ha_health.rs::restart_elsewhere` | `crates/orbivisor-api/tests/ha.rs::a_failing_check_warns_once_after_its_grace` `crates/orbivisor-api/src/ha_health.rs::grace_restarts_on_a_new_term_and_after_recovery` | 시험 |
 | 과반이 실패하면 공유 장비 문제로 보고 경고만 한다 | `crates/orbivisor-api/src/ha_health.rs::shared` `crates/orbivisor-api/src/ha_health.rs::tally` `crates/orbivisor-api/src/ha_health.rs::observe` `crates/orbivisor-types/src/ha_check/tree.rs::decide` | `crates/orbivisor-api/tests/ha.rs::a_check_failing_on_most_nodes_only_warns` `crates/orbivisor-api/src/ha_health.rs::a_failure_on_most_reporting_nodes_is_shared_and_unknown_does_not_count` `crates/orbivisor-api/src/ha_health.rs::a_shared_failure_that_ends_restarts_the_grace_of_the_rest` `crates/orbivisor-api/src/ha_health.rs::a_tree_true_on_most_nodes_only_warns` | 시험 |
@@ -611,7 +616,9 @@ CLI의 `ha-check`는 `ha-check list`·`ha-check get`·`ha-check create`·`ha-che
 
 ## 확인 메모
 
-- **419a61f6 대조** — `Q-2028` 마운트 종류를 가리지 않는 합집합을 쓴다. [모의 mountinfo 검사](../../reviews/419a61f6/reproduction.md#q-2028)로 경로 분류를 확인했다. 실제 종류가 다른 마운트에서 HA 결과와 쓰기 여부는 미확인이다.
+- **8c7a58b3 대조** — Q-2028의 경로·종류 판정을 확인했다. 같은 종류 안에서 실제 원격 저장소의 동일성까지 보장하지는 않는다.
+
+- [Q-2028 이전 재현](../../reviews/419a61f6/reproduction.md#q-2028) 당시의 경로 합집합 판정은 사라졌다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-11-availability-scale-design.md` §8.2와 계획 52가 대상 하나짜리 검사, 노드 검사기, 리더의 대응과 끄기 요청

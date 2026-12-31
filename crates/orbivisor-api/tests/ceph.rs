@@ -2034,6 +2034,27 @@ async fn the_last_gateway_node_warns_before_maintenance() {
     assert!(c.fake.calls().is_empty(), "{:?}", c.fake.calls());
 }
 
+/// 계획 195: 남는 게이트웨이가 있어도 이 노드만 닿는 서브넷의 S3 주소가 있으면 멈추지 않는다.
+#[tokio::test]
+async fn a_gateway_node_stays_when_only_it_can_hold_an_address() {
+    let c = Ceph::start().await;
+    let node2 = add_node(&c.env, "node2", "127.0.0.2:1", false, true).await;
+    let node3 = add_node(&c.env, "node3", "127.0.0.3:1", false, true).await;
+    set_addresses(&c.env, node2, &["10.0.0.2/24", "10.1.0.2/24"]).await;
+    set_addresses(&c.env, node3, &["10.0.0.3/24"]).await;
+    with_s3(&c, vec![node2, node3], &["10.0.0.50/24", "10.1.0.50/24"]).await;
+    let maintain = async |node: Uuid| {
+        let path = format!("/nodes/{node}/maintenance");
+        c.admin.post(&path, json!({ "enabled": true })).await
+    };
+    let (code, body) = maintain(node2).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert!(message(&body).contains("subnet of 10.1.0.50/24"), "{body}");
+    // node3이 쥘 수 있는 주소는 node2도 쥔다.
+    let (code, body) = maintain(node3).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+}
+
 /// 계획 195: 차례 재시작은 게이트웨이도 다시 켜므로 그 노드도 켜져 있어야 한다.
 #[tokio::test]
 async fn a_rolling_restart_needs_the_gateway_nodes_online() {

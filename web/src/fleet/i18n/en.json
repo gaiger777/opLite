@@ -118,6 +118,7 @@
         "unreachable": "{{name}} (unreachable)"
       },
       "noRemotes": "No remote cluster is registered. Add one on Fleet › Connections.",
+      "adminOnly": "Only cluster administrators can see the other clusters. Ask a cluster administrator to move the VM.",
       "mode": "How",
       "modes": {
         "live": "Live",

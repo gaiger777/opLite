@@ -1,24 +1,30 @@
 # web-shell
 
-> 기준 main `1100a375` (2026-12-31) · 도메인 web · 계보 계획 61, 77, 80, 85, 110, 116, 151, 161, 194, 198, 199, 200 · 안내서 `docs/guide/web-ui.md#메뉴사이드바`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 web · 계보 계획 61, 77, 80, 85, 110, 116, 151, 161, 194, 195, 198, 199, 200, 201 · 안내서 `docs/guide/web-ui.md#메뉴사이드바`
 
 ## Purpose
 
 화면 틀은 로그인한 사용자가 보는 모든 웹 화면을 둘러싼다. 왼쪽 메뉴, 화면 위의 탭과 이동 경로, 머리줄, 단축키가 여기에 든다. 사용자는
 이 틀로 볼 수 있는 화면만 찾아 옮겨 다니고, 옛 주소로 들어와도 지금 화면에 닿으며, 화면을 열지 못하면 까닭과 다음에 할 일을 본다. 화면 제목
-아래의 "이 화면" 안내와 ⓘ가 여는 도움말 패널도 이 스펙이 다룬다.
+옆의 ⓘ로 여는 도움말 패널도 이 스펙이 다룬다.
 
 ## Requirements
 
 ### Requirement: 메뉴는 할 일 네 묶음과 아래에 고정된 관리로 나뉜다
 
-웹의 메뉴는 개요·가상 머신·인프라·보호 묶음을 스크롤되는 칸에 두고, 관리 묶음(전체 클러스터·설정·사용자·권한)을 그 칸 밖의 아래에 고정해야 한다(SHALL).
+웹의 메뉴는 개요·가상 머신·인프라·보호 묶음을 스크롤되는 칸에 두고 루트 `cluster.admin`이 있는 사용자에게만 그 아래에 관리 묶음을 고정해야 한다(SHALL).
 
 #### Scenario: 관리자의 메뉴
 
 - **WHEN** 관리자가 창 폭 1280px 이상에서 홈을 연다
 - **THEN** 개요에는 대시보드 `/`, 경보 `/alerts`, 활동 `/activity`가 있다. 매뉴얼은 머리줄의 도움말로 연다
-- **AND** 보호에는 백업, 복제·재해 복구와 보안 패치 `/patches`가, 관리에는 `/fleet`, `/settings`, `/settings/users`로 가는 세 항목이 있다
+- **AND** 보호에는 백업과 복제·재해 복구가 있다. 관리에는 전체 클러스터 `/fleet`, 설정 `/settings`, 사용자·권한 `/settings/users`, 보안 패치 `/patches`가 이 순서로 있다
+
+#### Scenario: 사용자와 권한을 관리한다
+
+- **WHEN** 관리자가 사용자·권한을 연다
+- **THEN** 사용자, 그룹, 로그인 방식(인증 영역), 역할·권한 순으로 탭을 보인다. `/settings/roles`에서 권한 부여와 사용자 정의 역할, 역할별 메뉴를 다룬다
+- **AND** 라이선스는 설정의 `/settings/license`에서 연다
 
 #### Scenario: 메뉴에 없는 화면
 
@@ -40,16 +46,23 @@
 - **THEN** 결과가 아직 없으면 기능 확인만으로 편집을 막지 않는다. 빈 목록은 지원하지 않는 것으로 본다
 - **AND** 숨김은 사이드바와 팔레트의 이동 항목에 적용한다. 휴대폰의 고정 하단 탭은 그대로 둔다
 
-#### Scenario: 편집 중 서버 설정이 바뀐다
+#### Scenario: 특정 역할만 편집한다
 
-- **WHEN** 편집을 시작하고 저장 전에 설정 조회 결과의 리비전이 7에서 8로 바뀐다
-- **THEN** 웹은 현재 조회한 8을 `If-Match`로 쓰지만 네 역할의 설정은 기존 초안에서 가져온다. 다른 역할에 새로 추가된 숨김 값도 빠질 수 있다
-- **AND** 이 판의 메뉴 목록에 없는 id는 초안을 만들 때 빠지므로 다른 역할만 수정해도 저장 본문에 실리지 않는다
+- **GIVEN** 운영자와 조회자 모두 네트워크를 숨겼다
+- **WHEN** 관리자가 운영자만 골라 모두 표시하고 저장한다
+- **THEN** 운영자의 숨김 목록은 비고 조회자의 `network`는 남는다. 역할을 따로 고르지 않으면 네 전역 역할의 비교표가 보인다
+- **AND** 모든 역할의 대시보드 및 관리자의 사용자·권한은 숨길 수 없다. 운영자·조회자·감사자에게 관리 항목을 켜는 칸도 없다
+
+#### Scenario: 클러스터에 없는 항목을 숨겨 둔 경우
+
+- **GIVEN** 조회자가 숨긴 항목에 `kubernetes`가 있고 해당 레이블의 VM이 없다
+- **WHEN** 관리자가 조회자에게 네트워크도 숨긴 뒤 저장한다
+- **THEN** 편집 목록에는 쿠버네티스가 없어도 저장하는 조회자의 목록에는 `kubernetes`와 `network`가 함께 남는다. 해당 VM이 생기면 쿠버네티스 항목이 선택 해제된 채 나타난다
 
 #### Scenario: 운영자
 
 - **WHEN** 루트에 감사 읽기나 클러스터 관리자 권한이 없는 `operator`가 메뉴를 본다
-- **THEN** 관리에는 전체 클러스터와 설정만 있고 사용자·권한은 없다
+- **THEN** 관리 묶음이 없다. 조회자와 감사자도 루트 `cluster.admin`이 없으면 관리 묶음이 없다
 - **AND** 활동의 화면 탭에 감사 로그가 없다
 
 #### Scenario: 폴더 안의 권한만 있는 사용자
@@ -59,17 +72,17 @@
 - **THEN** 관리 묶음이 없고, 활동에는 `/activity`·`/tasks`·`/history`만 있다
 - **AND** 폴더 자체를 볼 수 없으므로 공간 항목도 없다
 
-#### Scenario: 공유 폴더와 보안 패치
+#### Scenario: 공유 폴더와 버킷
 
-- **WHEN** 루트 권한 없이 스토리지와 보호 항목을 본다
-- **THEN** 스토리지의 볼륨 다음에 공유 폴더 `/shares`가 있다. `shared-folder` 목록은 객체마다 걸러 받는다
-- **AND** `/patches`에는 별도 권한이나 기능 공지 조건이 없다. 역할별 메뉴 숨김은 별도로 적용한다
+- **WHEN** 루트 권한 없이 스토리지 항목을 본다
+- **THEN** 볼륨 다음에 공유 폴더 `/shares`와 S3 버킷 `/buckets`이 있다. `shared-folder`와 `s3-bucket` 목록은 객체마다 걸러 받는다
+- **AND** 보안 패치 `/patches`는 관리 묶음에 있어 보이지 않는다
 
 #### Scenario: 역할별 메뉴 설정
 
-- **WHEN** 관리자가 `/settings/menus`에서 조회자의 메뉴를 숨기고 저장한다
+- **WHEN** 관리자가 `/settings/roles`에서 조회자의 메뉴를 숨기고 저장한다
 - **THEN** `PATCH /settings`에 현재 리비전과 `hidden_menus` 전체 선택을 보낸다. 조회한 노드 중 `role-menus`를 지원하지 않는 노드가 있으면 편집을 막고 서버도 기능이 공통이 아니면 409로 거절한다
-- **AND** 모든 역할의 목록이 비어 있으면 설정을 비운다. 화면 틀은 관리자 전용 주소의 접근 권한을 먼저 확인한다. 편집기도 `cluster.admin`을 검사한다.
+- **AND** 모든 역할의 목록이 비어 있으면 설정을 비운다. 설정을 읽기 전이거나 저장 중이면 수정할 수 없다
 
 #### Scenario: 숨길 항목의 한계
 
@@ -348,7 +361,17 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 
 - **GIVEN** 아무 권한도 없는 사용자다
 - **WHEN** `/nodes`를 주소로 연다
-- **THEN** 제목 노드와 "이 화면을 볼 권한이 없습니다."가 보인다
+- **THEN** 화면 제목과 "이 화면을 볼 권한이 없습니다."가 보이고 관리자에게 역할이나 권한 변경을 요청하라고 안내한다
+
+#### Scenario: 운영자가 관리 화면으로 이동한다
+
+- **WHEN** 기본 운영자가 `/settings`, `/fleet`, `/patches`, `/settings/roles`에 직접 접근한다
+- **THEN** 각 화면 대신 권한 안내를 표시한다. `/remotes`, `/settings/tokens`, `/settings/account`는 계속 열 수 있다
+
+#### Scenario: 작업과 진단에서 대상 화면 링크를 고른다
+
+- **WHEN** `useCanOpen`이 운영자의 링크를 검사한다
+- **THEN** 질의와 해시를 빼고 검사해 `/settings#card-energy-carbon`과 `/fleet/moves`는 제외한다. `/vms/web?tab=disks`와 메뉴에 등록되지 않은 주소는 허용한다
 
 #### Scenario: 옛 주소
 
@@ -440,6 +463,11 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 - **WHEN** `/users`, `/realms`, `/tokens`, `/settings/subscription`을 연다
 - **THEN** 차례로 `/settings/users`, `/settings/realms`, `/settings/tokens`, `/settings/license`로 간다
 - **AND** `/settings/remotes`와 `/remotes/-manage`는 `/fleet/connections`로 간다
+
+#### Scenario: 역할 화면으로 합쳐진 주소
+
+- **WHEN** `/settings/permissions?q=alice#list`와 `/settings/menus`를 연다
+- **THEN** 기록을 각각 `/settings/roles?q=alice#list`, `/settings/roles`로 바꾼다. 새 화면에 관리자 조건을 적용한다
 
 #### Scenario: 합쳐진 화면
 
@@ -549,11 +577,11 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 
 ### Requirement: 클러스터 전환은 열 때 원격 목록을 읽는다
 
-웹은 루트 `cluster.read`가 있는 사용자의 머리줄에 이 클러스터의 이름을 단 전환 단추를 1024px 이상의 폭에서 두고, 원격 목록은 메뉴를 열 때만 읽어야 한다(SHALL).
+웹은 루트 `cluster.read`가 있는 사용자의 머리줄에 이 클러스터의 이름을 단 전환 단추를 1024px 이상의 폭에서 두고, 원격 목록은 `cluster.admin`이 있는 사용자가 메뉴를 열 때만 읽어야 한다(SHALL).
 
 #### Scenario: 원격을 고른다
 
-- **GIVEN** 원격 `west`와 `east`가 있다
+- **GIVEN** 관리자이고 원격 `west`와 `east`가 있다
 - **WHEN** 전환 메뉴를 열어 `west`를 고른다
 - **THEN** 열기 전에는 `GET /remotes`를 부르지 않고, 고르면 `/remotes/west`로 간다
 
@@ -562,6 +590,11 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 - **WHEN** 전환 메뉴에서 이 클러스터를 고른다
 - **THEN** 홈으로 간다
 
+#### Scenario: 클러스터 읽기만 있다
+
+- **WHEN** 루트 `cluster.read`가 있고 `cluster.admin`이 없는 사용자가 전환 메뉴를 연다
+- **THEN** 현재 클러스터로 가는 항목만 보인다. 이 단추는 원격 목록을 요청하지 않는다
+
 #### Scenario: 클러스터를 읽을 수 없다
 
 - **WHEN** 루트 `cluster.read`가 없는 사용자가 웹을 연다
@@ -569,7 +602,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 
 #### Scenario: 원격이 없다
 
-- **WHEN** 원격이 하나도 없는 클러스터에서 전환 메뉴를 연다
+- **WHEN** 관리자가 원격이 하나도 없는 클러스터에서 전환 메뉴를 연다
 - **THEN** 이 클러스터 아래에 원격이 없다는 글이 보인다
 
 ### Requirement: `g` 다음 키는 1초 안에 눌러야 옮겨 간다
@@ -629,7 +662,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 
 ### Requirement: 단축키 도움말은 단축키 표를 묶음으로 보인다
 
-웹은 `?` 키나 사용자 메뉴로 도움말을 열어 일반·이동·목록·지도·만들기 단축키를 묶음마다 보이고, 전원과 지우기에는 한 글자 단축키를 두지 않아야 한다(SHALL).
+웹은 `?` 키나 사용자 메뉴로 도움말을 열어 일반·이동·목록·만들기 단축키를 묶음마다 보이고, 전원과 지우기에는 한 글자 단축키를 두지 않아야 한다(SHALL).
 
 #### Scenario: 도움말
 
@@ -638,12 +671,12 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 
 ### Requirement: 모양 설정은 브라우저에 남고 바로 바뀐다
 
-웹은 사용자 메뉴에서 고른 밀도, 테마, 언어, 설명 보기를 브라우저 사본에 두고 페이지를 새로 읽지 않고 바로 적용하며 로그인한 사용자의 변경은 클러스터와 동기화해야 한다(SHALL).
+웹은 사용자 메뉴에서 고른 밀도, 테마, 언어를 브라우저 사본에 두고 페이지를 새로 읽지 않고 바로 적용하며 로그인한 사용자의 변경은 클러스터와 동기화해야 한다(SHALL).
 
 #### Scenario: 처음 값
 
 - **WHEN** 고른 적이 없거나 남은 값이 알 수 없는 값이다
-- **THEN** 밀도는 편안하게, 테마는 시스템 설정, 설명은 보이기다
+- **THEN** 밀도는 편안하게, 테마는 시스템 설정이다
 - **AND** 언어는 브라우저의 언어가 한국어면 한국어, 아니면 영어다
 
 #### Scenario: 다른 계정으로 로그인
@@ -658,16 +691,10 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 - **WHEN** 창 폭이 768px보다 좁아졌다가 다시 넓어진다
 - **THEN** 좁은 동안은 편안하게이고 넓어지면 촘촘하게로 돌아온다
 
-#### Scenario: 설명을 감춘다
-
-- **WHEN** 사용자 메뉴에서 설명 숨기기를 누른다
-- **THEN** 모든 화면의 소개 띠, "이 화면" 안내, 빈 화면의 그림이 사라지고 ⓘ는 남는다
-- **AND** 저장에 성공하면 같은 자리의 설명 표시로 다시 켤 수 있다
-
 #### Scenario: 저장소를 쓸 수 없다
 
 - **WHEN** 브라우저가 저장소를 막는다
-- **THEN** 처음 값으로 열린다. 설명은 쓰기에 실패해도 화면에서 감춰지지만 단추는 저장소에서 읽은 켜짐 상태에 머물 수 있다
+- **THEN** 저장된 값을 읽지 못하면 기본값으로 열린다
 
 #### Scenario: 운영체제의 밝기
 
@@ -709,66 +736,55 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 - **WHEN** 펼친 메뉴나 메뉴 서랍을 그린다
 - **THEN** 알리지 않고 지운다
 
-### Requirement: 메뉴 화면은 "이 화면" 안내를 펼친 채 시작한다
+### Requirement: 제목 옆의 정보 단추로 화면 안내를 연다
 
-웹은 화면 머리에 안내가 지정되면 메뉴의 도움말 주제에서 그림·설명을 가져와 제목 아래에 펼쳐 보이고, 접은 상태를 사용자와 화면마다 기억해야 한다(SHALL).
+웹은 도움말 주제가 있는 화면의 제목 옆에 ⓘ를 두고 누르면 해당 화면의 설명과 표시할 시작 단계를 도움말 패널에 표시해야 한다(SHALL).
 
-#### Scenario: 같은 주제의 그림
+#### Scenario: 화면에서 매뉴얼로 이동한다
 
-- **WHEN** `/load-balancers`에서 안내를 펼치고 같은 그림이 지정된 빈 목록을 본다
-- **THEN** 그림은 안내에 한 번만 보이고 다른 그림을 지정한 빈 목록은 그림을 유지한다
-- **AND** 안내에는 무엇·언제·주의와 동작 방식·시작 단계 중 내용이 있는 부분을 보인다. 안내의 장 단추를 누르면 현재 화면에 해당하는 매뉴얼 단원을 연다
+- **WHEN** `/load-balancers`의 제목 옆 ⓘ를 누른다
+- **THEN** 본문에는 안내 띠가 없고 오른쪽 패널에 그림과 권한별 설명이 나타난다
+- **AND** 매뉴얼에 수록된 주제이면 장으로 가는 단추가 있다. 누르면 해당 화면 주소로 매뉴얼을 요청한다
 
-#### Scenario: 이전 판의 안내를 접었다
+#### Scenario: 짧은 소개 글이 있다
 
-- **WHEN** `guide./volumes`에 `closed`가 남은 사용자가 볼륨을 연다
-- **THEN** 새 안내가 펼쳐진다. 이제 접으면 `hidden`을, 다시 열면 `open`을 기록한다
-- **AND** 모든 화면에서 숨기기를 누르면 사용자 메뉴의 설명을 끄고 다시 켜는 방법을 알린다
+- **WHEN** 소개 글과 도움말 주제가 있는 화면의 ⓘ를 누른다
+- **THEN** 소개 글은 패널에서 설명보다 먼저 보인다. 화면 제목 아래에 소개 글을 반복하지 않는다
 
-#### Scenario: 별도 도움말 칸
-
-- **WHEN** 설정 화면에 오른쪽 도움말 칸이 붙어 있다
-- **THEN** 화면 머리의 안내는 그리지 않는다
-
-#### Scenario: 처음 할 일
+#### Scenario: 완료한 일과 현재 화면에서 하는 일
 
 - **GIVEN** 스토리지 풀은 있고 볼륨은 없다
-- **WHEN** `/volumes`를 연다
+- **WHEN** 관리자가 `/volumes`의 ⓘ를 누른다
 - **THEN** 스토리지 풀 만들기에는 했다는 표가 붙고 링크가 없다
 - **AND** 이 화면 자신의 일인 빈 볼륨 만들기는 링크 없이 글로만 보인다
 
 #### Scenario: 바로 가는 링크
 
 - **GIVEN** 준비된 이미지 `alma`와 더 나중의 `ubuntu`, 아직 준비 중인 `debian`이 있다
-- **WHEN** `/images`를 연다
+- **WHEN** 관리자가 `/images`의 ⓘ를 누른다
 - **THEN** 이미지로 VM 만들기가 `/vms/-new?purpose=image&image=ubuntu`로 잇는다
 - **AND** 이미지가 하나도 없으면 링크 대신 이미지를 올리면 갈 수 있다는 까닭이 붙는다
 
-#### Scenario: 접고 다시 연다
+#### Scenario: 미완료 단계의 권한이 없다
 
-- **WHEN** 안내를 접고 같은 화면을 다시 연다
-- **THEN** 안내 대신 제목 옆에 화면 안내 단추가 있고, 누르면 다시 펼쳐진다
+- **GIVEN** 볼륨을 만들 수 있고 풀은 없으며 `storage.config`가 어디에도 없다
+- **WHEN** 볼륨의 시작 단계를 본다
+- **THEN** 풀 생성은 링크 없이 권한이 있는 사용자가 수행하는 일로 표시한다
 
 #### Scenario: 목록을 읽지 못한다
 
 - **WHEN** 할 일이 보는 종류의 목록을 읽지 못했거나 읽을 권한이 없다
 - **THEN** 했다는 표를 붙이지 않는다
 
-#### Scenario: 메뉴에 없는 화면
-
-- **WHEN** 소개 글이 있고 부제가 없는 메뉴 밖 화면을 연다
-- **THEN** 안내 대신 소개 띠 한 줄이 보이고, 접으면 기억하며 제목 옆 ⓘ로 다시 읽는다
-
 ### Requirement: 도움말은 패널 하나에 정해진 차례로 보인다
 
-웹은 제목이나 칸 옆의 ⓘ, 빈 화면의 자세히를 누르면 그 주제를 패널 하나에 무엇·어떻게·언제·그림·예·주의의 차례로 보이고,
-닫으면 연 단추로 초점을 돌려야 한다(SHALL).
+웹은 화면 주제에는 매뉴얼과 공통인 본문을 쓰고 칸 주제에는 무엇·동작 방식·언제·그림·예·주의 중 있는 부분을 차례로 보이며 패널을 닫을 때 연 단추가 남아 있으면 그곳으로 초점을 돌려야 한다(SHALL).
 
 #### Scenario: 주제를 연다
 
-- **WHEN** 무엇·어떻게·언제·주의와 그림이 있는 주제를 연다
+- **WHEN** 무엇·어떻게·언제·주의와 그림이 있는 칸 주제를 연다
 - **THEN** 오른쪽 패널에 있는 구역만 그 차례로 보이고 그림은 언제와 주의 사이에 있다
-- **AND** 창 폭이 767px 이하이면 패널이 아래에서 올라온다
+- **AND** 창 폭이 767px 이하이면 패널이 아래에서 올라온다. 본문의 링크를 일반 클릭하면 패널을 닫고 Ctrl·⌘ 클릭이면 이 닫기 처리를 건너뛴다
 
 #### Scenario: 글이 없는 주제
 
@@ -791,7 +807,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
 | 메뉴는 할 일 네 묶음과 아래에 고정된 관리로 나뉜다 | `web/src/layout/nav.ts::GROUPS` `web/src/layout/nav.ts::ADMIN_GROUP` `web/src/layout/Sidebar.tsx::NavTree` `web/src/layout/UserMenu.tsx::UserMenu` | `web/src/layout/AppLayout.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
-| 메뉴는 볼 수 있는 화면만 잇는다 | `web/src/layout/nav.ts::pageVisible` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::visibleGroups` `web/src/layout/nav.ts::itemHome` `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::readsAudit` `web/src/activity/ActivityPage.tsx::ActivityPage` `web/src/auth/permissions.ts::perObject` `web/src/App.tsx` `web/src/roleMenus/RoleMenusPage.tsx::RoleMenusPage` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/settings.rs::HiddenMenus::checked` `web/src/roleMenus/RoleMenusPage.tsx::normal` `web/src/layout/menuGate.ts` `web/src/layout/AppLayout.tsx::PhoneTabBar` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` `web/src/roleMenus/RoleMenusPage.test.tsx` `crates/orbivisor-api/tests/settings.rs::hidden_menus_are_checked_admin_only_and_wait_for_the_feature` | 시험 |
+| 메뉴는 볼 수 있는 화면만 잇는다 | `web/src/layout/nav.ts::pageVisible` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::visibleGroups` `web/src/layout/nav.ts::itemHome` `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::readsAudit` `web/src/activity/ActivityPage.tsx::ActivityPage` `web/src/auth/permissions.ts::perObject` `web/src/App.tsx` `web/src/roleMenus/RoleMenus.tsx::useRoleMenus` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-types/src/settings.rs::HiddenMenus::checked` `web/src/roleMenus/RoleMenus.tsx::normal` `web/src/roleMenus/RoleMenus.tsx::usePresentMenus` `web/src/roleMenus/RoleMenus.tsx::RoleMenus` `web/src/permissions/RolesPage.tsx::RolesPage` `web/src/layout/nav.ts::itemPresent` `web/src/layout/AppLayout.tsx::PhoneTabBar` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` `web/src/roleMenus/RoleMenus.test.tsx` `crates/orbivisor-api/tests/settings.rs::hidden_menus_are_checked_admin_only_and_wait_for_the_feature` | 시험 |
 | 클러스터에 없는 기능은 메뉴에서만 빠진다 | `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::visibleItems` `web/src/layout/PageTabs.tsx::areaTabs` | `web/src/usage/UsagePage.test.tsx` `web/src/kubernetes/chip.test.tsx` `web/src/routes.test.tsx` | 시험 |
 | 지금 항목은 주소에 맞는 가장 긴 앞부분으로 정한다 | `web/src/layout/nav.ts::placeOf` `web/src/layout/Sidebar.tsx::NavTree` `web/src/layout/Sidebar.tsx::RailNav` `web/src/layout/nav.ts::navOf` `web/src/layout/nav.ts::isCurrentItem` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 메뉴는 보지 않은 경보와 실패를 점으로 알린다 | `web/src/layout/badges.ts::useNavBadges` `web/src/layout/badges.ts::recentFailures` `web/src/layout/badges.ts::unseenAlerts` `web/src/layout/badges.ts::markFailuresSeen` `web/src/layout/badges.ts::markAlertsSeen` `web/src/layout/Sidebar.tsx::BadgeCount` `web/src/layout/Sidebar.tsx::ItemLink` | `web/src/layout/AppLayout.test.tsx` | 시험 |
@@ -803,7 +819,7 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 | 한 화면의 보기는 주소의 `tab`으로 바뀐다 | `web/src/layout/pageViews.ts::viewHref` `web/src/layout/pageViews.ts::usePageViews` `web/src/layout/PageTabs.tsx::PageViewsBar` | `web/src/layout/pageViews.test.ts` `web/src/images/DiskImagesView.test.tsx` `web/src/storage/kinds/KindGuide.test.tsx` | 시험 |
 | 이동 경로는 묶음부터 지금 자원까지 보인다 | `web/src/layout/nav.ts::placeOf` `web/src/layout/nav.ts::crumbsOf` `web/src/layout/Breadcrumbs.tsx::Breadcrumbs` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 탭과 제목과 이동 경로의 끝은 같은 이름이다 | `web/src/layout/nav.ts::pageTitleKey` | `web/src/layout/naming.test.tsx` | 시험 |
-| 볼 수 없는 화면은 권한이 없다고 알린다 | `web/src/layout/AppLayout.tsx::AppLayout` `web/src/layout/nav.ts::hitVisible` `web/src/layout/nav.ts::isLegacyPath` | `web/src/layout/AppLayout.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
+| 볼 수 없는 화면은 권한이 없다고 알린다 | `web/src/layout/AppLayout.tsx::AppLayout` `web/src/layout/nav.ts::hitVisible` `web/src/layout/nav.ts::isLegacyPath` `web/src/layout/useCanOpen.ts::useCanOpen` | `web/src/layout/useCanOpen.test.tsx` `web/src/layout/AppLayout.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
 | 화면이 바뀌면 초점을 새 제목으로 옮긴다 | `web/src/layout/AppLayout.tsx::AppLayout` | `web/src/routes.test.tsx` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 받지 못한 화면은 새 버전으로 안내한다 | `web/src/layout/RouteError.tsx::RouteError` `web/src/layout/RouteError.tsx::isChunkError` `web/src/layout/RouteError.tsx::onPreloadError` `web/src/layout/RouteError.tsx::NavProgress` `web/src/main.tsx` | `web/src/routes.test.tsx` `web/src/layout/RouteError.test.tsx` | 시험 |
 | 화면의 다른 오류는 틀을 남기고 짧게 알린다 | `web/src/layout/RouteError.tsx::RouteError` `web/src/App.tsx::appRoutes` | `web/src/layout/RouteError.test.tsx` | 시험 |
@@ -812,22 +828,16 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
 | 없는 주소는 찾을 수 없다고 알린다 | `web/src/pages/NotFoundPage.tsx::NotFoundPage` `web/src/App.tsx::appRoutes` | `web/src/App.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
 | 만들기 단추는 만들 것이 있을 때만 있다 | `web/src/layout/HeaderTools.tsx::CreateMenu` `web/src/layout/create.ts::createItems` | `web/src/layout/HeaderTools.test.tsx` `web/src/layout/create.test.ts` | 시험 |
 | 만들기 판은 만들 수 있는 종류를 묶음으로 보인다 | `web/src/composer/Launcher.tsx::Launcher` `web/src/composer/Launcher.tsx::matchScore` `web/src/composer/catalog.ts::CATALOG` `web/src/composer/catalog.ts::allowedEntries` `web/src/composer/catalog.ts::similarHref` `web/src/composer/recent.ts::readCreated` | `web/src/layout/HeaderTools.test.tsx` `web/src/composer/recent.test.ts` | 시험 |
-| 클러스터 전환은 열 때 원격 목록을 읽는다 | `web/src/layout/HeaderTools.tsx::ClusterSwitch` | `web/src/layout/HeaderTools.test.tsx` `web/src/layout/AppLayout.test.tsx` | 시험 |
+| 클러스터 전환은 열 때 원격 목록을 읽는다 | `web/src/layout/HeaderTools.tsx::ClusterSwitch` `web/src/auth/permissions.ts::kindPrivilege` | `web/src/layout/HeaderTools.test.tsx` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | `g` 다음 키는 1초 안에 눌러야 옮겨 간다 | `web/src/lib/shortcuts.ts::createSequence` `web/src/lib/shortcuts.ts::SEQUENCE_MS` `web/src/layout/AppLayout.tsx::GO_TARGETS` | `web/src/lib/shortcuts.test.ts` `web/src/layout/HeaderTools.test.tsx` | 시험 |
 | 한 글자 단축키는 글을 쓰는 곳에서 받지 않는다 | `web/src/lib/shortcuts.ts::useShortcuts` `web/src/lib/shortcuts.ts::isTyping` `web/src/lib/shortcuts.ts::dialogOpen` `web/src/lib/shortcuts.ts::dndHeld` `web/src/lib/shortcuts.ts::letterKey` | `web/src/layout/HeaderTools.test.tsx` `web/src/lib/shortcuts.test.ts` | 시험 |
 | 단축키 도움말은 단축키 표를 묶음으로 보인다 | `web/src/layout/ShortcutsHelp.tsx::ShortcutsHelp` `web/src/lib/shortcuts.ts::SHORTCUTS` `web/src/lib/shortcuts.ts::keyLabel` | `web/src/layout/HeaderTools.test.tsx` `web/src/lib/shortcuts.test.ts` | 시험 |
-| 모양 설정은 브라우저에 남고 바로 바뀐다 | `web/src/lib/density.tsx::DensityProvider` `web/src/lib/theme.tsx::ThemeProvider` `web/src/lib/guides.ts::useGuides` `web/src/i18n/index.ts::setLanguage` `web/src/lib/prefs.ts::readPref` `web/src/layout/UserMenu.tsx::UserMenu` `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts` | `web/src/layout/AppLayout.test.tsx` `web/src/lib/density.test.tsx` `web/src/lib/guides.test.tsx` `web/src/lib/prefsSync.test.ts` | 시험 |
+| 모양 설정은 브라우저에 남고 바로 바뀐다 | `web/src/lib/density.tsx::DensityProvider` `web/src/lib/theme.tsx::ThemeProvider` `web/src/i18n/index.ts::setLanguage` `web/src/lib/prefs.ts::readPref` `web/src/layout/UserMenu.tsx::UserMenu` `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts` | `web/src/layout/AppLayout.test.tsx` `web/src/lib/density.test.tsx` `web/src/lib/prefsSync.test.ts` | 시험 |
 | 옛 판이 남긴 메뉴 기억은 옮기거나 지운다 | `web/src/layout/AppLayout.tsx::useMenuChangedNotice` `web/src/layout/Sidebar.tsx::dropLastTabs` `web/src/lib/prefs.ts::readUserPref` | `web/src/layout/AppLayout.test.tsx` | 시험 |
-| 메뉴 화면은 "이 화면" 안내를 펼친 채 시작한다 | `web/src/guide/PageGuide.tsx::PageGuide` `web/src/guide/steps.ts::GUIDE_STEPS` `web/src/components/PageHeader.tsx::PageHeader` `web/src/components/PageHeader.tsx::useGuideClosed` `web/src/help/pageTopic.ts::useRegisterGuideDiagram` `web/src/components/EmptyState.tsx::EmptyState` `web/src/guide/path.ts::chapterOf` `web/src/guide/manualEntry.tsx::openManual` `web/src/guide/PageGuide.tsx::StepRow` | `web/src/guide/PageGuide.test.tsx` `web/src/help/HelpPanel.test.tsx` | 시험 |
-| 도움말은 패널 하나에 정해진 차례로 보인다 | `web/src/help/HelpPanel.tsx::HelpPanel` `web/src/help/HelpBody.tsx::HelpBody` `web/src/help/help.ts::openHelp` `web/src/help/pageTopic.ts::useIsPageTopic` `web/src/components/InfoButton.tsx::InfoButton` `web/src/components/EmptyState.tsx::EmptyState` | `web/src/help/HelpPanel.test.tsx` `web/src/guide/PageGuide.test.tsx` | 시험 |
+| 제목 옆의 정보 단추로 화면 안내를 연다 | `web/src/components/PageHeader.tsx::PageHeader` `web/src/help/pageTopic.ts::useRegisterPageTopic` `web/src/guide/PageLesson.tsx::PageHelp` `web/src/guide/PageLesson.tsx::StepRow` `web/src/guide/steps.ts::GUIDE_STEPS` `web/src/guide/steps.ts::newestImageVm` `web/src/guide/path.ts::chapterOf` `web/src/guide/manualEntry.tsx::openManual` | `web/src/guide/PageLesson.test.tsx` `web/src/help/HelpPanel.test.tsx` | 시험 |
+| 도움말은 패널 하나에 정해진 차례로 보인다 | `web/src/help/HelpPanel.tsx::HelpPanel` `web/src/help/HelpBody.tsx::HelpBody` `web/src/help/help.ts::openHelp` `web/src/help/pageTopic.ts::useIsPageTopic` `web/src/components/InfoButton.tsx::InfoButton` `web/src/components/EmptyState.tsx::EmptyState` | `web/src/help/HelpPanel.test.tsx` `web/src/guide/PageLesson.test.tsx` | 시험 |
 
 ## 확인 메모
-
-- **1100a375 대조** — 역할별 숨김의 범위와 저장 본문, 설명 표시의 저장 실패를 확인했다. 모의 시험에서 요청까지 대조했다. 실제 관리자 두 명의 동시 저장 결과는 확인하지 않았다.
-
-- **병합 대조** — `f07d1b9c`의 메뉴와 매뉴얼 진입점에 한정했다. `RoleMenusPage.test.tsx`의 화면 시험을 실행하고 서버의 한도와 저장 조건은 코드 및 시험 본문과 대조했다.
-
-- **419a61f6 대조** — 두 검색어 목록과 기존 권한 및 이동 위치를 코드에서 대조했다. CephFS 검색만 따로 하는 화면 시험은 실행하지 않았다.
 
 - **계보**:
   - 계획 61(설계 `docs/superpowers/specs/2026-11-18-ui-ux-redesign-design.md`)이 평평하던 메뉴를 영역으로 묶고 만들기 단추와 단축키를 넣었다. 계획
@@ -838,12 +848,12 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
     화면 탭과 이미지 한 화면, "이 화면" 안내(설계 `2026-12-17-operator-experience-design.md`)를 더했다. 도움말 패널은 계획 77-4가 넣었다.
   - 옛 주소는 계획 80-7(이전·가져오기), 83(폴더), 85-4(클러스터), 90(원격 연결), 116(ISO), 119(라이선스)가 하나씩 더했다. 계획 87-5·88-10·110-4가
     사용량·쿠버네티스·GPU의 조건을 더했다.
+  - 계획 195에서 스토리지에 버킷을 추가했다. 계획 201에서 관리 묶음을 관리자 전용으로 바꾸고 권한과 메뉴 편집을 통합했다. 안내는 제목 옆 ⓘ에서 연다. 설명을 감추는 설정과 맵의 키 묶음은 없어졌다.
 - **실기 확인**: 계획 80과 110은 실험실에 배포해 화면을 봤다고 적었다. 계획 83과 85는 배포 뒤 화면 확인을 빈 칸으로
     남겼지만 그 예는 공간·VM·작업·노드·풀 화면이고 이 틀의 규칙이 아니어서 `(실기 미확인)`을 붙이지 않았다.
     계획 80은 폭·언어·테마마다의 전체 스크린샷 비교를 다음으로 넘겼다.
 - **문서와 코드의 차이**:
-  - `docs/guide/web-ui.md` 메뉴(사이드바), `web/src/layout/nav.ts`의 관리 묶음 주석과 `web/src/layout/Sidebar.tsx::NavTree`의 주석 — 관리는 4항목(주석은 5개, 감사 로그와 구독이 든다)이고 라이선스가 따로 있다 — 전체
-    클러스터·설정·사용자·권한 셋이고 라이선스는 설정 목차에 있다. `web/src/layout/nav.ts::GROUPS`
+  - `docs/guide/web-ui.md`의 메뉴 표에는 관리가 라이선스를 포함한 다섯 항목이다. `web/src/layout/nav.ts::GROUPS`에는 네 항목이고 라이선스는 설정 안에 있다.
   - 같은 절의 "숫자·점" — 경보 옆에 울리는 경보 수가 보인다 — 점이고 수는 가리킬 때의 글에만 있으며 본 경보는 세지 않는다.
     `web/src/layout/Sidebar.tsx::BadgeCount`
   - 같은 절의 메뉴 표·"원격"·"옛 주소" — 원격 연결은 보호 묶음의 `/remotes/-manage` 탭이고, `/settings/remotes`는 그리로, `/activity`는 `/tasks`로
@@ -852,23 +862,23 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
   - 같은 절의 메뉴 표 — 사용량, 쿠버네티스, 장애 미리보기(`/ha-preview`), 설정의 상태 백업(`/settings/state-backup`)이 없다 — 메뉴 표에 있다(상태 백업은
     같은 안내서의 설정 절을 다룬 `D-460`과 같은 갈래). `web/src/layout/nav.ts::GROUPS`
   - 같은 절 — 묶음 머리는 접는 단추가 아니다 — 창 높이 879px 이하에서는 접기 단추다. `web/src/layout/Sidebar.tsx::NavSection`
-  - 같은 절의 "창 높이"와 "이동 경로" — 960px 이하에서 한 줄이 28px이고 위 메뉴는 16개이며, 768px보다 좁으면 마지막 둘만 보인다 — 한 줄은 26px이고 위 메뉴는 최대 18개이며, 좁으면 마지막
+  - 같은 절의 "창 높이"와 "이동 경로" — 960px 이하에서 한 줄이 28px이고 위 메뉴는 16개이며, 768px보다 좁으면 마지막 둘만 보인다 — 한 줄은 26px이고 위 메뉴는 최대 17개이며, 좁으면 마지막
     하나와 위 단계로 가는 단추만 보인다. `web/src/layout/Sidebar.tsx::ItemLink`, `web/src/layout/Breadcrumbs.tsx::Breadcrumbs`
-  - 같은 문서의 화면 개편과 설계 `2026-12-16-ux-redesign-design.md` D4 — 설명 보기는 사용자별로 저장한다 — 브라우저 사본의 이름은 공통이지만 로그인할 때 사용자별 서버 값과 맞춘다. `web/src/lib/prefsSync.ts`
+  - ‘설명 끄기’와 ‘내 화면 설정’ 절에는 안내를 감추는 선택이 남아 있지만 `web/src/layout/UserMenu.tsx::UserMenu`에서 이 기능이 빠졌다. `Q-2044`의 단추와 표시 불일치도 더는 해당하지 않는다.
   - 같은 문서의 휴대폰과 당직 보기·단축키·한계 — 아래 막대와 `g` `a`는 작업으로 가고 마지막 탭을 기억한다 — 둘 다 활동으로 가고, 옛 마지막 탭의
     기억은 지운다. `web/src/layout/AppLayout.tsx::PhoneTabBar`, `web/src/layout/Sidebar.tsx::dropLastTabs`
   - 같은 문서의 머리줄 — 실시간 표시가 있고 만들기 판의 종류는 28가지다 — 실시간 표시는 화면 읽기 프로그램에만 있고 종류는 30가지다.
     `web/src/layout/AppLayout.tsx::LiveBadge`, `web/src/composer/catalog.ts::CATALOG`
-  - 같은 문서의 메뉴 표 — 사용자·권한의 탭은 사용자·그룹·역할·역할별 메뉴·권한·영역의 차례다 — 관리자는 사용자·그룹·영역·권한·역할·역할별 메뉴 차례다. `web/src/layout/nav.ts::GROUPS`
+  - 같은 안내서의 사용자·권한 탭은 역할·권한 다음이 영역이다. `web/src/layout/nav.ts::GROUPS`는 영역 다음에 역할·권한을 둔다.
   - 같은 문서의 메뉴 "내 것은 사용자 메뉴에"와 머리줄 — 사용자 메뉴는 오른쪽 위이고 머리줄에 도우미 단추가 없다 — 768px 이상에서는 왼쪽 메뉴의 맨 아래이고(메뉴 절
     첫머리는 맞다) 만들기 다음에 도우미와 도움말 단추가 있다. `web/src/layout/AppLayout.tsx::AppLayout`
   - 같은 문서의 메뉴 "권한" — 루트에서 읽을 수 없으면 보안 그룹 항목을 숨긴다 — 객체마다 거르는 종류라 누구에게나 방화벽이 보인다.
     `web/src/auth/permissions.ts::perObject`
   - 같은 문서의 메뉴 "상세 화면은 그 항목에 속한다" — 이동 경로가 이전 › 이전·가져오기이고 `/remotes/dr`은 원격 클러스터·복제다 — 가상 머신 › 이전·가져오기와 복제·재해
     복구다(개요 › 폴더는 `D-650`). `web/src/layout/nav.ts::GROUPS`
-  - `docs/guide/web-ui.md`의 “이 화면” 안내에는 시작 단계마다 바로 가는 링크가 있다고 적었다. `web/src/guide/PageGuide.tsx::StepRow`는 해당 화면의 만들기를 글로만 보이고 갈 곳이 없으면 까닭을 덧붙인다.
+  - 화면 설명 절은 시작 단계마다 바로 가기가 있다고 쓴다. `web/src/guide/PageLesson.tsx::StepRow`는 완료한 일, 권한이 없는 일, 같은 화면의 만들기와 목적지 없는 일에는 링크를 붙이지 않는다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - 루트 권한이 없을 때의 새 메뉴, 안내를 다시 열 때 저장하는 값과 도움말 칸이 붙었을 때의 생략은 코드로 확인했다.
+  - 버킷 탭과 루트 권한이 없는 사용자의 조합, 옛 권한 주소의 질의·해시 보존, 각 화면의 링크 표시까지는 코드로 확인했다. `useCanOpen` 시험은 링크 허용 여부를 직접 확인한다.
   - 클러스터에 없는 기능은 메뉴에서만 빠진다: "노드를 읽을 수 없다", "VM 목록을 아직 모른다". "계량을 모르는 노드"는 메뉴 표의 갈래만 단언하고 노드의 `features`를 세는
     `useMenuGate`는 단언하지 않는다.
   - 진단을 열었을 때 접은 메뉴와 휴대폰 아래 막대의 표시. 시험은 넓은 화면에서 대상 네 종류의 메뉴와 이동 경로를 본다.
@@ -878,26 +888,26 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
   - 받지 못한 화면은 새 버전으로 안내한다: "늦게 받는 화면을 주소로 바로 연다", 알림을 저절로 지우지 않는 것.
   - 없는 주소는 찾을 수 없다고 알린다: 홈 링크와 메뉴가 남는 것, "아는 항목 아래의 모르는 주소".
   - 만들기 판은 만들 수 있는 종류를 묶음으로 보인다: `?from=` 주소는 시험이 `similarHref`를 바꿔 끼운 값으로 보고 실제 함수는 코드로 봤다. 권한이 없어진 종류의 기록.
-  - 메뉴 화면은 "이 화면" 안내를 펼친 채 시작한다: "목록을 읽지 못한다", 부제가 있을 때 소개 띠가 없는 것.
-  - 도움말은 패널 하나에 정해진 차례로 보인다: 구역의 차례, 닫은 뒤의 초점, 좁은 창의 자리, "글이 없는 주제", "도움말 칸이 있는 설정 화면".
+  - 화면 안내에서 장으로 이동하는 동작, 단계별 권한이 없는 경우와 목록을 읽지 못하는 경우.
+  - 도움말은 패널 하나에 정해진 차례로 보인다: 구역의 차례, 닫은 뒤의 초점, 링크 클릭과 좁은 창의 자리, "글이 없는 주제", "도움말 칸이 있는 설정 화면".
   - 메뉴는 보지 않은 경보와 실패를 점으로 알린다: "끝난 시각이 없는 실패", "공간 항목", "같은 항목의 다른 화면". "본 뒤"는 본 것으로 두는 함수를 시험이 직접 부른다. 두 화면이 그
     함수를 부르는 것은 코드로 봤다(`web/src/activity/ActivityPage.tsx`, `web/src/alerts/AlertsPage.tsx`).
   - 이동 경로는 묶음부터 지금 자원까지 보인다: "휴대폰 폭"은 단추와 그 표시 조건(클래스)만 단언한다. `-new`의 이름, 백업 이름.
   - 볼 수 없는 화면은 권한이 없다고 알린다: "권한을 읽기 전". "옛 주소"는 옛 주소인지의 판정만 단언한다.
   - 화면이 바뀌면 초점을 새 제목으로 옮긴다: "첫 화면과 질의만 바뀐 때"와 이동 경로를 알리는 것.
   - 화면의 다른 오류는 틀을 남기고 짧게 알린다: "틀이 던진 오류", 메뉴와 머리줄이 남는 것(시험은 오류 화면만 그린다. 받지 못한 화면에서는 남는 것을 단언한다).
-  - 클러스터 전환은 열 때 원격 목록을 읽는다: "이 클러스터를 고른다", "원격이 없다", 1024px의 폭.
+  - 클러스터 전환은 열 때 원격 목록을 읽는다: "이 클러스터를 고른다", "원격이 없다", 1024px의 폭, 관리자가 아닐 때 원격을 요청하지 않는 것.
   - `g` 다음 키는 1초 안에 눌러야 옮겨 간다: "정한 글자" 가운데 화면이 열리는 것까지 보는 시험은 `v`·`n`·`d`·`a`뿐이다. `i`·`c`·`s`는 단축키의 id까지만 보고
     `h`·`b`는 표로만 확인했다. "볼 수 없는 항목".
   - 한 글자 단축키는 글을 쓰는 곳에서 받지 않는다: 끌어 놓을 것을 들고 있는 동안, 입력 칸에 초점을 둔 채의 ⌘J(시험은 서랍이 열린 채 닫는 것까지 본다). 목록 단축키는 공용 표가
     따로 듣고 들고 있는지 보지 않는다(`data-table`).
-  - 단축키 도움말은 단축키 표를 묶음으로 보인다: 목록·지도 묶음이 도움말에 그려지는 것(표에 있는 것은 시험이 본다).
-  - 모양 설정은 브라우저에 남고 바로 바뀐다: 테마와 언어의 처음 값, 저장소가 쓰기를 막을 때, "운영체제의 밝기", "사용자 메뉴의 자리". 소개 띠와 안내가 사라지는 것은 `web/src/index.css`의 규칙으로 봤다.
+  - 단축키 도움말에서 지도 묶음이 빠지고 네 묶음만 나오는 결과.
+  - 모양 설정은 브라우저에 남고 바로 바뀐다: 테마와 언어의 처음 값, 저장소가 쓰기를 막을 때, "운영체제의 밝기", "사용자 메뉴의 자리".
   - 옛 판이 남긴 메뉴 기억은 옮기거나 지운다: "사용자별이 아니던 기억", "마지막 탭 기억".
 - **다루지 않는 것**:
   - 매뉴얼 목차와 본문, 상태별 설명 — `screen-learning`
   - 명령 팔레트(⌘K, 메뉴 맨 위의 찾기 단추가 여는 것)와 즐겨찾기·최근 — `command-palette`, 홈 `/` — `home-dashboard`·`home-usage`·`home-nodes`,
-    상태 띠·지금 처리할 것·지난 24시간·활동 `/activity` — `home-attention`, 인프라 맵 `/?map=1`과 그 단축키 — `infra-map`, 목록의 찾기·단축키와 `?create=1` — `data-table`, 데몬이
+    상태 띠·지금 처리할 것·지난 24시간·활동 `/activity` — `home-attention`, 인프라 맵 `/?map=1`과 조작 — `infra-map`, 목록의 찾기·단축키와 `?create=1` — `data-table`, 데몬이
     웹 파일을 내주는 것 — `web-assets`
   - 메뉴가 여는 화면의 내용 — 그 화면을 가진 capability. 설정의 목차와 옛 카드 주소 — `settings-ui`, 폴더 화면이 열리는 조건과 옛 폴더 상세 주소
     `/vm-folders/:id` — `inventory-view`
@@ -908,7 +918,9 @@ GPU를 화면 탭에서 빼되 주소로 연 화면은 막지 않아야 한다(S
   - 비밀번호 바꾸기와 외부 사용자에게 그 메뉴가 없는 것 — `users`, 로그아웃과 로그인 화면 — `login-sessions`, 끊김을 알아채고 다시 잇는 것 — `watch-stream`
   - 넓은 설정 화면의 도움말 칸 — `settings-ui`, 도움말과 안내의 글 — 그 화면을 가진 capability, `/diagnose`의 대상 권한 — `diagnose`
   - VM 만들기 화면 — `vm-create-wizard`, 만들기 창의 칸 — 그 자원을 가진 capability
-- **남은 의문**(모두 코드로만 확인, 재현하지 않음):
+- **남은 의문** — 아래는 현재 코드 대조이고 이전 판에서의 [모의 재현](../../reviews/1100a375/reproduction.md)과 구분한다.
+  - 결함 의심 `Q-2042` — 초안을 만든 뒤 설정 조회 결과가 바뀌면 이전 초안 전체를 최신 리비전으로 저장할 수 있다. 역할별 변경이 서로 덮일 수 있다(`web/src/roleMenus/RoleMenus.tsx::useRoleMenus`, `web/src/settings/save.ts::patchSettings`).
+  - 결함 의심 `Q-2043` — 현재 클러스터에서 잠시 숨은 항목과 달리 웹 메뉴 표에 없는 다른 판의 id는 정규화에서 빠진다. 다른 역할만 편집해도 전체를 저장하므로 해당 id가 지워질 수 있다(`web/src/roleMenus/RoleMenus.tsx::normal`).
   - 결함 의심: 만들기 단추가 있는지를 만들기 판보다 좁은 표로 정한다. 지금 동작 — 단추는 VM·가져오기·스토리지 풀·네트워크·백업 일정·이미지·ISO의 권한만 보고
     판은 30가지를 본다. 그래서 흐름 관측(`network.flows`), 백업 저장소(루트 `storage.config`), 경보 규칙(루트 `alert.manage`)의 권한만 받은 사용자는 판이 보여 줄 종류가 있어도 단추가
     없고 `c`도 듣지 않는다. 의심하는 까닭 — `CreateMenu`의 주석은 만들 수 있는 것이 하나도 없으면 단추가 없다고 하고 안내서는 viewer에게만 없다고 한다. 앵커 —

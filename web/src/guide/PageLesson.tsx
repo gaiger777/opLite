@@ -5,7 +5,7 @@ import { Link } from "react-router";
 import { useList } from "@/api/live";
 import type { Privilege } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
-import { pageAccess } from "@/guide/access";
+import { type HelpPart, lessonParts, pageAccess } from "@/guide/access";
 import { openManual } from "@/guide/manualEntry";
 import { chapterOf } from "@/guide/path";
 import { GUIDE_STEPS, type GuideStep, guideId } from "@/guide/steps";
@@ -89,8 +89,6 @@ function GuideSteps({ nav }: { nav: string }) {
   );
 }
 
-export type HelpPart = "what" | "when" | "how" | "example" | "caution" | "view";
-
 /** 도움말 주제(`vms.page`, `pools.kind`)의 한 구역. 그 글이 없으면 비어 있다. */
 export function TopicPart({ topic, part }: { topic: string; part: HelpPart }) {
   const { t, i18n } = useTranslation();
@@ -154,9 +152,6 @@ function AccessNote({ can, cannot }: { can: readonly Privilege[]; cannot: readon
   );
 }
 
-const FULL: readonly HelpPart[] = ["what", "when", "how", "example", "caution"];
-const READ_ONLY: readonly HelpPart[] = ["what", "view", "how"];
-
 /**
  * 화면 하나의 설명(계획 116·198, 사용자 2026-12-31): 그림 · 설명 · 시작 단계. 제목 옆 ⓘ가 여는 오른쪽 패널과 도움말(웹 매뉴얼)이
  * 같은 것을 보인다. 이 화면에서 바꿀 수 있는 것이 없는 사용자에게는 만드는 법과 주의 대신 확인할 것을 보인다.
@@ -168,7 +163,7 @@ export function PageLesson({ help, nav }: { help: string; nav: string | undefine
     <>
       <TopicDiagram topic={topic} />
       <AccessNote {...access} />
-      {(access.readOnly ? READ_ONLY : FULL).map((part) => (
+      {lessonParts(access.readOnly).map((part) => (
         <TopicPart key={part} topic={topic} part={part} />
       ))}
       {nav !== undefined && !access.readOnly && <GuideSteps nav={nav} />}

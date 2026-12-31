@@ -624,6 +624,7 @@ async fn rotating_keeps_the_old_key_for_the_overlap() {
     assert_eq!(old.uid, before.uid);
     let left = old.expires_at.unwrap() - now;
     assert!((2 * HOUR..2 * HOUR + 60_000).contains(&left), "{left}");
+    assert_eq!(made["old_expires_at"], json!(old.expires_at));
     let policy = b.policy("logs");
     assert!(policy.contains(&new.uid) && policy.contains(&old.uid));
     // 물러난 키를 끝없이 되살리지 못한다. 앞당기는 것은 된다.
@@ -640,8 +641,10 @@ async fn rotating_keeps_the_old_key_for_the_overlap() {
     let want = (409, "bucket_key_replacing");
     assert_eq!((status.as_u16(), code(&body)), want);
 
-    let (status, _) = rotate("short", json!({})).await;
+    let (status, made) = rotate("short", json!({})).await;
     assert_eq!(status, StatusCode::CREATED);
+    // 겹치는 시간보다 먼저 만료된다.
+    assert_eq!(made["old_expires_at"], json!(soon));
     assert_eq!(b.find("logs", "short-old").expires_at, Some(soon));
     let fresh = b.find("logs", "short").expires_at.unwrap();
     assert!((soon..soon + 60_000).contains(&fresh));
@@ -760,7 +763,8 @@ async fn buckets_follow_their_folder() {
     assert!(matches!(status.as_u16(), 403 | 404), "{status}");
     let (status, task) = alice.post("/buckets", body("logs", &mine)).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{task}");
-    assert_eq!(state(&b.admin.wait_task(&task).await), OK);
+    // 폴더 권한만으로도 제 작업이 끝나기를 기다린다.
+    assert_eq!(state(&alice.wait_task(&task).await), OK);
     let (_, list) = alice.get("/buckets").await;
     assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
     let (status, _) = alice.get("/buckets/hidden").await;
@@ -777,6 +781,8 @@ async fn buckets_follow_their_folder() {
     let endpoint = format!("https://s3.example.com:{}", b.gateway.port());
     assert_eq!(connection["endpoint"], endpoint);
     assert!(connection["ca_pem"].as_str().unwrap().contains("BEGIN"));
+    let (status, _) = b.admin.get("/buckets/nothing/connection").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 /// 디스크 할당량이 있는 폴더에서는 크기 제한이 있어야 하고, 그 제한이 폴더의 몫이다.
@@ -836,6 +842,8 @@ async fn bad_requests_are_refused() {
     for body in [
         new("ab", json!({})),
         new("a.b.c", json!({})),
+        // id로 읽히는 이름
+        new("0198d3a2-5b7e-7c10-8f00-000000000001", json!({})),
         new("logs", json!({ "keys": key })),
         new("logs", json!({ "lifecycle": { "expire_days": 0 } })),
     ] {

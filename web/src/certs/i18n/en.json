@@ -54,6 +54,7 @@
     "pageHint": "Public certificates for the API and web listener from an ACME CA (Let's Encrypt, ZeroSSL, your own step-ca). The leader orders and renews them; nodes swap them in without a restart.",
     "renewNow": "Renew now",
     "forLoadBalancers": "For load balancers",
+    "forS3": "For S3",
     "notAttached": "Attach it to a TLS listener of a load balancer to start the order."
   }
 }

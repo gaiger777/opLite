@@ -1,6 +1,6 @@
 # effective-permissions
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 161, 171, 175, 177, 193, 194 · 안내서 `docs/guide/folders.md#grant와-평가`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 161, 171, 175, 177, 193, 194, 195 · 안내서 `docs/guide/folders.md#grant와-평가`
 
 ## Purpose
 
@@ -14,6 +14,11 @@ CLI `perm`으로 확인한다.
 
 API는 사용자의 유효 권한을 루트에서 모두에게 내려가는 grant로 읽은 전역 역할의 권한과, 그 사용자와 그 사용자가 든 그룹의 grant 가운데 대상에 닿는 것의
 권한을 모두 합쳐 정해야 한다(SHALL).
+
+#### Scenario: 버킷 작업의 대상 추적
+
+- **WHEN** 버킷 작업에 대한 권한을 판정한다
+- **THEN** 저장된 버킷 ID와 소속 폴더를 사용한다. 사라진 버킷은 폴더 없이 `s3-bucket`과 대상 ID로 판단한다
 
 #### Scenario: 전역 역할
 
@@ -600,7 +605,7 @@ API는 `GET /permissions/effective`와 `GET /permissions/who`의 `object`를 `ro
 
 #### Scenario: 받는 종류
 
-- **WHEN** 종류로 `folder`, `vm`, `network`, `storage-pool`, `router`, `floating-ip`, `load-balancer`, `network-migration`, `tls-certificate`, `node`, `node-group`, `security-group`, `shared-folder`를 준다
+- **WHEN** 종류로 `folder`, `vm`, `network`, `storage-pool`, `router`, `floating-ip`, `load-balancer`, `network-migration`, `tls-certificate`, `node`, `node-group`, `security-group`, `shared-folder`, `s3-bucket`를 준다
 - **THEN** 그 객체를 찾아 답한다
 
 #### Scenario: 모르는 종류
@@ -704,7 +709,7 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 유효 권한은 전역 역할과 grant의 합집합이다 | `crates/orbivisor-types/src/authz_eval.rs::effective` `crates/orbivisor-api/src/authz/index.rs::build` `crates/orbivisor-api/src/authz/index.rs::get` | `crates/orbivisor-types/src/authz_eval.rs::global_role_is_a_root_grant` `crates/orbivisor-types/src/authz_eval.rs::group_grants_reach_members_and_external_users` `crates/orbivisor-api/src/authz/tests.rs::adding_a_grant_never_removes_privileges` `crates/orbivisor-api/src/authz/tests.rs::index_matches_reference` | 시험 |
+| 유효 권한은 전역 역할과 grant의 합집합이다 | `crates/orbivisor-types/src/authz_eval.rs::effective` `crates/orbivisor-api/src/authz/index.rs::build` `crates/orbivisor-api/src/authz/index.rs::get` `crates/orbivisor-api/src/authz/owners.rs::task` `crates/orbivisor-api/src/permissions.rs` | `crates/orbivisor-types/src/authz_eval.rs::global_role_is_a_root_grant` `crates/orbivisor-types/src/authz_eval.rs::group_grants_reach_members_and_external_users` `crates/orbivisor-api/src/authz/tests.rs::adding_a_grant_never_removes_privileges` `crates/orbivisor-api/src/authz/tests.rs::index_matches_reference` `crates/orbivisor-api/tests/buckets.rs::buckets_follow_their_folder` | 시험 |
 | 폴더 grant는 하위 폴더와 그 안의 객체로 내려간다 | `crates/orbivisor-types/src/authz_eval.rs::reaches` `crates/orbivisor-types/src/authz_eval.rs::ancestors` `crates/orbivisor-api/src/authz/index.rs::resolve` `crates/orbivisor-api/src/authz/owners.rs::task` `crates/orbivisor-api/src/authz/owners.rs::stored` | `crates/orbivisor-types/src/authz_eval.rs::folder_grants_propagate_down_only` `crates/orbivisor-api/src/authz/tests.rs::permission_matrix` | 시험 |
 | 내려가지 않는 grant는 대상 자체에만 닿는다 | `crates/orbivisor-types/src/authz_eval.rs::reaches` `crates/orbivisor-api/src/prometheus.rs::get_prometheus` | `crates/orbivisor-types/src/authz_eval.rs::non_propagating_grants_touch_only_their_target` `crates/orbivisor-api/src/authz/tests.rs::a_non_propagating_grant_stays_on_its_folder` `crates/orbivisor-api/tests/permissions.rs::permission_views_do_not_leak` | 시험 |
 | 객체 grant는 그 객체 하나에만 닿는다 | `crates/orbivisor-types/src/authz_eval.rs::reaches` `crates/orbivisor-api/src/authz/index.rs::add` | `crates/orbivisor-types/src/authz_eval.rs::object_grants_and_custom_roles` | 시험 |
@@ -737,6 +742,8 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
 
 ## 확인 메모
 
+- **8c7a58b3 대조** — 버킷의 폴더 상속과 작업 권한을 대조했다. 삭제 뒤 대상 판정은 코드 근거다.
+
 - **369fe894 대조** — `crates/orbivisor-api/tests/scim.rs::tokens_open_only_the_scim_paths_of_their_realm`은 새 SCIM 사례에 한정된 시험이다. 전용 토큰의 영역 범위와 두 노드의 사용자 비활성화 전파를 구분한다. 요청 종료와 모든 노드의 변경 적용이 같은 순간이라고 가정하지 않는다.
 
 - **계보**:
@@ -755,7 +762,7 @@ CLI는 `perm who`에서 대상에 닿는 grant의 표와, 서버가 준 전역 �
     자원 절은 둘 다 적는다).
   - `docs/guide/folders.md#위임과-상승-막기` — 남의 유효 권한은 `permission.modify`가 없으면 사용자가 있든 없든 403이다 — 대상을 볼 수 없으면 404다.
   - `crates/orbivisor-api/src/permissions.rs::EffectiveQuery`·`WhoQuery`의 API 설명과 CLI `perm effective`의 도움말 — 대상은 루트·폴더·VM·네트워크·스토리지 풀이다 — 서버는
-    루트를 빼고 폴더와 객체 12종류를 받는다.
+    루트를 빼고 폴더와 객체 13종류를 받는다.
   - `docs/guide/folders.md#404와-403-거르는-곳` — 이름이나 id로 남의 객체가 있는지 알 수 없다 — 경로에서는 맞지만, 본문에 적은 이름은 볼 수 없으면 404, 없으면 400이라 갈린다
     (`crates/orbivisor-api/src/authz/mod.rs::require_networks_with`, 남은 의문).
   - `docs/guide/folders.md#공용-자원` — `GET /permissions/mine`의 `shared`는 구성원이 아니면 빈 것이다 — 칸이 응답에서 빠진다

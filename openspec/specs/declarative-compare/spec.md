@@ -1,6 +1,6 @@
 # declarative-compare
 
-> 기준 main `1100a375` (2026-12-31) · 도메인 automation · 계보 계획 73, 82, 88, 177, 178, 181, 184, 185, 188, 192, 193, 194, 200 · 안내서 `docs/guide/declarative.md#화면에서-적용하기` `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 automation · 계보 계획 73, 82, 88, 177, 178, 181, 184, 185, 188, 192, 193, 194, 195, 200 · 안내서 `docs/guide/declarative.md#화면에서-적용하기` `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -13,6 +13,18 @@
 ### Requirement: 계획은 선언한 칸만 지금 값과 견준다
 
 API는 있는 리소스의 문서를 받으면 지금 값에 선언을 얹어(객체는 칸마다, 목록과 값은 통째로) 견주고, 선언하지 않은 칸은 지금 값 그대로 두어야 한다(SHALL).
+
+#### Scenario: 접근 키를 발급한 뒤 버킷을 다시 비교한다
+
+- **GIVEN** `S3Bucket` 문서가 `lock_days`를 7로 지정했고 생성 후 별도로 접근 키를 발급했다
+- **WHEN** 같은 문서로 미리 본다
+- **THEN** 현재 값과 선언 값 양쪽에서 접근 키를 빼고 잠금 일수가 있으면 버전 관리를 켠 값으로 비교한다. 결과는 `unchanged`다
+- **AND** `spec.keys`를 명시하면 빈 목록이라도 어댑터가 거절한다. 키는 별도로 관리한다
+
+#### Scenario: 이전에 내보낸 공유 폴더의 선언을 비교한다
+
+- **WHEN** 같은 공유 폴더에 대해 `metadata.folder`가 `/team`인 문서와 그 경로 대신 `spec.folder`에 같은 폴더 id를 둔 문서를 각각 계획한다
+- **THEN** 다른 설정이 같으면 두 계획 모두 `unchanged`다. 경로를 폴더 id로 풀 수 있으면 그 값으로 `spec.folder`를 채운다
 
 #### Scenario: 스토리지 균형 절을 선언한 설정
 
@@ -658,7 +670,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 계획은 선언한 칸만 지금 값과 견준다 | `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/diff.rs::overlay` `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::undeclared_fields_stay_and_dropped_fields_go_back_to_defaults` `crates/orbivisor-api/src/declarative/diff.rs::overlay_merges_objects_and_replaces_lists` | 시험 |
+| 계획은 선언한 칸만 지금 값과 견준다 | `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/diff.rs::overlay` `crates/orbivisor-api/src/declarative/kinds/settings.rs::patch_body` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::to_manifest` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::to_store` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::normalize` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::to_store` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` `crates/orbivisor-api/tests/declarative.rs::undeclared_fields_stay_and_dropped_fields_go_back_to_defaults` `crates/orbivisor-api/src/declarative/diff.rs::overlay_merges_objects_and_replaces_lists` `crates/orbivisor-api/tests/buckets.rs::buckets_are_declared_without_their_keys` `crates/orbivisor-api/tests/shares.rs::shared_folders_are_declared` | 시험 |
 | 역할별 메뉴는 저장할 형태로 비교한다 | `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/diff.rs::overlay` `crates/orbivisor-api/src/declarative/diff.rs::forget_dropped` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` `crates/orbivisor-types/src/settings.rs::HiddenMenus::checked` | — | 코드 |
 | null로 적은 칸은 기본값으로 돌린다 | `crates/orbivisor-api/src/declarative/diff.rs::overlay` `crates/orbivisor-api/src/declarative/diff.rs::absent` | `crates/orbivisor-api/src/declarative/diff.rs::overlay_merges_objects_and_replaces_lists` `crates/orbivisor-api/src/declarative/diff.rs::diff_walks_objects_and_compares_lists_whole` | 시험 |
 | 적용 묶음의 앞 선언에서 뺀 칸은 기본값으로 돌아간다 | `crates/orbivisor-api/src/declarative/diff.rs::forget_dropped` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` | `crates/orbivisor-api/tests/declarative.rs::undeclared_fields_stay_and_dropped_fields_go_back_to_defaults` `crates/orbivisor-api/src/declarative/diff.rs::dropped_fields_go_back_to_defaults` | 시험 |
@@ -690,6 +702,8 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 | 영역 선언은 서버의 SCIM 상태를 보존하고 SAML 인증서를 정규화한다 | `crates/orbivisor-api/src/declarative/kinds/realm.rs::to_store` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/plan.rs::summarize` `crates/orbivisor-api/src/declarative/kinds/realm.rs::keep_server_fields` `crates/orbivisor-api/src/declarative/kinds/realm.rs::normalize` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::saml_realms_keep_their_scim_tokens` | 시험 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — 버킷의 키와 객체 잠금이 비교에 미치는 영향, 공유 폴더의 옛 선언을 읽는 조건을 확인했다.
 
 - `Q-2049`~`Q-2051`은 웹 읽개와 CLI의 모의 서버 수신 본문 및 거절 결과로 확인했다. `Q-1692`는 `metadata.labels.note_bytes`에 `example`을 준 CLI 요청이 전송 전에 거절됐다. [재현 기록](../../reviews/1100a375/reproduction.md)
 
@@ -726,6 +740,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
   - `docs/guide/declarative.md` 관리자 충돌 — `--force-conflicts`는 넘겨받고 다른 관리자의 레이블을 뗀다 — 묶음도 `manager`도 없는 적용은 객체를 바꾸지만 앞 관리자의 레이블을 그대로 둔다.
   - 설계 §9 — `plan --out`은 계획 id·문서 해시·서버 주소를 쓴다 — 코드는 서버 주소와 계획 id만 쓴다. 안내서는 코드와 같다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 빈 `keys` 목록도 거절하는 조건과 공유 폴더 경로와 id가 함께 있을 때의 우선순위는 코드로 확인했다.
   - null로 적은 칸은 기본값으로 돌린다: "서버가 정하는 칸을 null로 적었다". 나머지도 시험은 얹기와 비교 함수만 따로 보고 API로 보내 보지 않는다.
   - 적용 묶음의 앞 선언에서 뺀 칸은 기본값으로 돌아간다: "묶음 없이 적용한다", "서버가 정하는 칸을 뺐다".
   - 갈래가 바뀐 객체는 통째로 바꾼다: "백업 작업의 대상과 둘 곳"(시험은 보내는 본문만 본다).

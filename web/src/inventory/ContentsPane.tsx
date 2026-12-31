@@ -145,10 +145,11 @@ function Summary({ item, nodeName }: { item: InventoryItem; nodeName(id: string)
       parts.push(
         ...[
           s.type,
-          s.used_bytes !== undefined &&
-            [s.used_bytes, s.capacity_bytes]
-              .flatMap((b) => (b ? [formatBytes(b)] : []))
-              .join(" / "),
+          (s.used_bytes !== undefined || s.capacity_bytes) &&
+            [
+              s.used_bytes === undefined ? "—" : formatBytes(s.used_bytes),
+              ...(s.capacity_bytes ? [formatBytes(s.capacity_bytes)] : []),
+            ].join(" / "),
         ].filter((x): x is string => Boolean(x)),
       );
       break;

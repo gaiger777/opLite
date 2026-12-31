@@ -1,6 +1,6 @@
 # shared-folders
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 storage · 계보 계획 194 · 안내서 `docs/guide/storage.md#vm-공유-폴더계획-194-기능-shared-folders`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 storage · 계보 계획 194, 195 · 안내서 `docs/guide/storage.md#vm-공유-폴더계획-194-기능-shared-folders`
 
 ## Purpose
 
@@ -42,8 +42,8 @@ API는 CephFS와 NFS 풀만 받고 `quota_bytes`나 `snapshots`를 지정하면 
 
 #### Scenario: 외부 풀과 관리 풀을 가린다
 
-- **WHEN** CephFS의 `path`가 없고 `user`가 `orbivisor-fs` 또는 그 뒤에 `-`와 u32 번호를 붙인 꼴이다
-- **THEN** 관리 Ceph의 `status.fs`가 이 풀의 파일 시스템 이름과 같으면 관리 풀이다
+- **WHEN** CephFS의 `path`가 없고 `user`가 `orbivisor-fs` 또는 그 뒤에 `-`와 1 이상인 u32 세대 번호를 앞자리 0 없이 붙인 꼴이다
+- **THEN** 관리 Ceph의 `status.fs`가 이 풀의 파일 시스템 이름과 같으면 관리 풀이다. `orbivisor-fs-0`과 `orbivisor-fs-01`은 관리 사용자로 보지 않는다
 - **AND** 외부 CephFS와 NFS에서 제한이나 일정을 지정하거나 디렉터리 풀을 쓰면 400 `invalid_share`다
 
 #### Scenario: 경곗값을 지정한다
@@ -356,6 +356,12 @@ Linux 노드는 등록 전과 이후 주기 검사에서 `virtiofsd`가 1.13 이
 - **THEN** `unchanged=1`이다. 풀을 바꾸면 `blocked=1`이다. `GET /manifests?kinds=SharedFolder`로 원래 풀이 든 문서를 읽을 수 있다
 - **AND** 같은 계획에 풀이 있으면 사전 풀 검사를 건너뛰며 생성·수정·삭제 시 각 API 처리기가 만든 Task id를 적용기에 돌려준다
 
+#### Scenario: 스토리지 폴더 경로와 이전 형식의 id를 읽는다
+
+- **WHEN** `metadata.folder`에 `/team`을 넣어 `SharedFolder`를 적용하고 다시 내보낸다
+- **THEN** 저장된 `spec.folder`는 폴더 id다. 내보낸 문서는 `metadata.folder`에 `/team`을 넣고 그 id를 싣지 않는다
+- **AND** 0.1.61까지 내보냈던 문서처럼 경로 없이 `spec.folder`에 같은 id만 적어도 나머지가 같으면 `unchanged`다
+
 ### Requirement: CLI는 폴더 변경 Task를 기다린다
 
 CLI의 `share`와 `share snapshot`은 목록·단건 조회 결과를 출력하고 변경 명령에서는 받은 Task의 결과를 기다려야 한다(SHALL).
@@ -422,7 +428,7 @@ CLI는 `vm share`에서 VM 스펙의 목록을 조회하고 폴더 이름을 기
 |---|---|---|---|
 | 공유 폴더의 내부 경로를 숨긴다 | `crates/orbivisor-api/src/shares.rs::list_shares` `crates/orbivisor-api/src/shares.rs::get_share` `crates/orbivisor-api/src/shares.rs::view` `crates/orbivisor-api/src/watch.rs::redact` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-types/src/share.rs::redact_status_json` | `crates/orbivisor-api/tests/shares.rs::watch_hides_the_path` `crates/orbivisor-api/tests/ceph_tasks.rs::a_managed_shared_folder_is_a_subvolume` | 시험 |
 | 공유 폴더를 만들 때 폴더와 풀 양쪽의 권한을 본다 | `crates/orbivisor-api/src/shares.rs::create_share` `crates/orbivisor-api/src/tasks.rs::create_task_with_id` `crates/orbivisor-types/src/task.rs::is_share` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/shares.rs::an_old_node_keeps_shared_folders_off` `crates/orbivisor-api/tests/shares.rs::attaching_needs_share_use` | 시험 |
-| 용량과 일정은 관리 CephFS에서만 받는다 | `crates/orbivisor-api/src/shares.rs::check_spec` `crates/orbivisor-api/src/shares.rs::check_limit` `crates/orbivisor-api/src/ceph_fs.rs::managed_fs` `crates/orbivisor-api/src/ceph_fs.rs::our_mount_user` `crates/orbivisor-types/src/share.rs::validate` | `crates/orbivisor-types/src/share.rs::limits_and_snapshots_need_a_managed_file_system` `crates/orbivisor-api/tests/shares.rs::an_nfs_share_is_a_folder_without_limits` `crates/orbivisor-api/tests/shares.rs::a_folder_with_a_disk_quota_needs_limited_shares` | 시험 |
+| 용량과 일정은 관리 CephFS에서만 받는다 | `crates/orbivisor-api/src/shares.rs::check_spec` `crates/orbivisor-api/src/shares.rs::check_limit` `crates/orbivisor-api/src/ceph_fs.rs::managed_fs` `crates/orbivisor-types/src/ceph.rs::is_fs_client_id` `crates/orbivisor-types/src/ceph.rs::fs_client_id` `crates/orbivisor-types/src/share.rs::validate` | `crates/orbivisor-types/src/share.rs::limits_and_snapshots_need_a_managed_file_system` `crates/orbivisor-api/tests/shares.rs::an_nfs_share_is_a_folder_without_limits` `crates/orbivisor-api/tests/shares.rs::a_folder_with_a_disk_quota_needs_limited_shares` | 시험 |
 | 풀에 맞춰 작업 노드를 고른다 | `crates/orbivisor-api/src/shares.rs::task_node` `crates/orbivisor-api/src/shares.rs::create_share` `crates/orbivisor-api/src/shares.rs::start_snapshot` `crates/orbivisor-api/src/ceph.rs::pool_node` `crates/orbivisor-api/src/volumes.rs::pool_node` `crates/orbivisor-api/src/volumes.rs::usable_node` `crates/orbivisor-api/src/volumes.rs::once_pool_checked` `crates/orbivisor-api/src/volumes.rs::wait_checked` | — | 코드 |
 | 폴더를 실제로 만든 뒤에 준비 완료로 바꾼다 | `crates/orbivisor-api/src/shares.rs::create_share` `crates/orbivisor-api/src/shares.rs::patch_share` `crates/orbivisor-api/src/shares.rs::check_ready` `crates/orbivisor-api/src/shares.rs::update_status` `crates/orbivisor-api/src/tasks/share.rs::perform` `crates/orbivisor-api/src/tasks/share.rs::run` `crates/orbivisor-api/src/tasks/share.rs::ready` `crates/orbivisor-types/src/share.rs::ShareStatus` | `crates/orbivisor-api/tests/shares.rs::a_failed_share_says_why_and_can_be_tried_again` `crates/orbivisor-api/tests/shares.rs::an_nfs_share_is_a_folder_without_limits` | 시험 |
 | 관리 폴더 하나에 Ceph 서브볼륨 하나를 둔다 | `crates/orbivisor-api/src/tasks/share.rs::run` `crates/orbivisor-api/src/tasks/share.rs::resize` `crates/orbivisor-driver/src/ceph/subvolume.rs::create_subvolume` `crates/orbivisor-driver/src/ceph/subvolume.rs::subvolume_info` `crates/orbivisor-driver/src/ceph/subvolume.rs::resize_subvolume` | `crates/orbivisor-api/tests/ceph_tasks.rs::a_managed_shared_folder_is_a_subvolume` `crates/orbivisor-driver/src/ceph/subvolume.rs::a_folder_is_a_subvolume_owned_by_the_guest_root` `crates/orbivisor-driver/src/ceph/subvolume.rs::limits_and_snapshots_change_by_name` | 시험 |
@@ -444,7 +450,7 @@ CLI는 `vm share`에서 VM 스펙의 목록을 조회하고 폴더 이름을 기
 | 관리 폴더 마운트는 마지막 사용자가 끝날 때까지 유지한다 | `crates/orbivisor-reconciler/src/resolve.rs::share` `crates/orbivisor-driver/src/virtiofs.rs::start` `crates/orbivisor-driver/src/virtiofs.rs::mount` `crates/orbivisor-driver/src/virtiofs.rs::check_dir` `crates/orbivisor-driver/src/virtiofs.rs::hold_mounts` `crates/orbivisord/src/pools.rs::busy_pool_dirs` `crates/orbivisord/src/pools.rs::unmount_unused` | `crates/orbivisor-driver/src/virtiofs.rs::a_link_in_the_place_of_the_folder_is_refused` `crates/orbivisord/src/pools.rs::a_shared_folder_stays_mounted_until_its_last_vm_ends` | 시험 |
 | VM의 공유 폴더마다 독립된 서비스를 띄운다 | `crates/orbivisor-driver/src/virtiofs.rs::unit_args` `crates/orbivisor-driver/src/virtiofs.rs::daemon_args` `crates/orbivisor-reconciler/src/resolve.rs::share` | `crates/orbivisor-driver/src/virtiofs.rs::the_unit_sees_one_folder_and_no_network` `crates/orbivisor-driver/src/virtiofs.rs::guest_ids_stay_inside_the_ids_of_the_share_user` `crates/orbivisor-driver/src/virtiofs.rs::read_only_and_one_owner_are_kept_by_the_daemon` | 시험 |
 | QEMU는 연결된 소켓과 공유 메모리로 장치를 연다 | `crates/orbivisor-driver/src/virtiofs.rs::start` `crates/orbivisor-driver/src/virtiofs.rs::last_words` `crates/orbivisor-driver/src/virtiofs.rs::stopped` `crates/orbivisor-driver/src/qemu.rs::launch` `crates/orbivisor-driver/src/qemu.rs::stopped_shares` `crates/orbivisor-qemu/src/cmdline.rs::build` `crates/orbivisor-qemu/src/cmdline.rs::numa_args` `crates/orbivisor-reconciler/src/worker.rs::reconcile` `crates/orbivisor-types/src/runtime.rs::VmRuntimeSpec` | `crates/orbivisor-qemu/src/cmdline.rs::shared_folders_need_shared_memory_and_come_last` `crates/orbivisor-driver/tests/qemu_shares.rs::a_shared_folder_reaches_an_selinux_separated_vm` | 시험 |
-| 선언형 적용에서 풀 참조는 고정한다 | `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::ShareAdapter` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::updatable` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::refs` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::precheck` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::create` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::update` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::delete` | `crates/orbivisor-api/tests/shares.rs::shared_folders_are_declared` | 시험 |
+| 선언형 적용에서 풀 참조는 고정한다 | `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::ShareAdapter` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::updatable` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::refs` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::precheck` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::create` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::update` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::delete` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::tree` `crates/orbivisor-api/src/declarative/kinds/shared_folder.rs::to_store` `crates/orbivisor-api/src/declarative/kinds/mod.rs::manifest_of` | `crates/orbivisor-api/tests/shares.rs::shared_folders_are_declared` | 시험 |
 | CLI는 폴더 변경 Task를 기다린다 | `crates/orbivisorctl/src/share.rs::ShareCmd` `crates/orbivisorctl/src/share.rs::ShareSnapshotCmd` `crates/orbivisorctl/src/share.rs::LimitArgs` `crates/orbivisorctl/src/share.rs::share` `crates/orbivisorctl/src/share.rs::snapshot` | `crates/orbivisorctl/src/share.rs::lists_shared_folders_and_their_snapshots` `crates/orbivisorctl/src/share.rs::deleting_files_needs_yes_and_a_change_needs_a_value` | 시험 |
 | CLI는 VM의 폴더를 이름으로 추가하고 뺀다 | `crates/orbivisorctl/src/share.rs::VmShareCmd` `crates/orbivisorctl/src/share.rs::parse_owner` `crates/orbivisorctl/src/share.rs::vm_share` | `crates/orbivisorctl/src/share.rs::adds_and_removes_by_name` `crates/orbivisorctl/src/share.rs::an_owner_is_two_numbers` | 시험 |
 | 웹은 풀과 권한에 따라 폴더 관리 동작을 보인다 | `web/src/shares/SharesPage.tsx::SharesPage` `web/src/shares/SharesPage.tsx::ShareSheet` `web/src/shares/SharesPage.tsx::SnapshotsSheet` `web/src/shares/shares.ts::useShares` `web/src/shares/shares.ts::sharePools` `web/src/shares/shares.ts::managedFs` `web/src/shares/shares.ts::shareLimits` `web/src/shares/shares.ts::usersOf` | `web/src/shares/shares.test.tsx` | 시험 |
@@ -452,11 +458,14 @@ CLI는 `vm share`에서 VM 스펙의 목록을 조회하고 폴더 이름을 기
 
 ## 확인 메모
 
+- **8c7a58b3 대조** — 공유 폴더를 내보내고 다시 적용할 때의 폴더 경로와 관리 CephFS 마운트 사용자의 세대 표기를 대조했다.
+
 - **계보**
   - `docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md` 3~7절과 `docs/guide/storage.md`의 VM 공유 폴더 절을 현재 코드와 대조했다.
 - **문서와 코드의 차이**
   - 설계 3.1절은 내용이 있는 폴더의 이름을 다시 입력한다고 설명한다. `web/src/shares/SharesPage.tsx::SharesPage`는 내용 유무를 확인하지 않고 이름을 요구한다. `crates/orbivisorctl/src/share.rs::share`는 `--yes`로 확인한다.
 - **시험이 없는 시나리오**
+  - 세대 번호의 0과 앞자리 0을 거르는 동작은 코드로 확인했다.
   - 조회 권한별 목록·정렬, 생성의 두 권한과 모든 Task의 기능 검사, Task 등록 실패 되돌리기, 지난 리비전, 삭제 재시도, 숨겨진 VM 이름은 코드 대조다.
   - 스냅샷 개별 삭제와 오류 보존, 리더의 검사·재시도 주기, 복구 보류, 권한을 다시 확인하는 변경의 범위와 감사 문구도 코드 대조다.
   - 노드 검사 주기, 마운트 잠금과 시간 한도, NFS 기본 소유자, 소켓 연결 실패 처리, 실행 디렉터리 소멸 감지, 선언형 사전 검사, CLI의 일정 옵션과 실제 대기, 웹의 재조회 간격과 편집 조건은 코드에서 확인했다.
@@ -467,5 +476,5 @@ CLI는 `vm share`에서 VM 스펙의 목록을 조회하고 폴더 이름을 기
 - **남은 의문**
   - 결함 의심(Q-2032, 모의 재현). `crates/orbivisor-api/src/shares.rs::check_room`은 이미 남은 자동분을 세지 않는다. 자동 99개에서 보존 수를 1로 줄이고 수동 1개를 더하면 `crates/orbivisor-api/src/tasks/share.rs::snapshot`이 다음 자동 생성 시 전체 100개 상한에서 멈춰 `trim`에 이르지 못한다.
   - 결함 의심(Q-2036, 화면 모의 재현). `web/src/shares/SharesPage.tsx::ShareSheet`가 기존 제한을 GiB 소수점 세 자리로 바꾸고 `web/src/shares/shares.ts::shareLimits`가 다시 바이트로 보낸다. 1 MiB로 시작하면 일정만 편집해도 1048576바이트가 1073742바이트로 달라질 수 있다.
-  - 의문. `web/src/shares/shares.ts::managedFs`는 경로와 사용자 이름을 보지만 `crates/orbivisor-api/src/ceph_fs.rs::managed_fs`는 관리 Ceph의 파일 시스템 이름까지 확인한다. 외부 CephFS가 같은 사용자 이름을 쓰면 웹에서 보이는 기능을 서버가 거절할 수 있다.
+  - 의문(`Q-2037`). `web/src/shares/shares.ts::managedFs`는 경로와 사용자 이름을 보지만 `crates/orbivisor-api/src/ceph_fs.rs::managed_fs`는 파일 시스템 이름과 `crates/orbivisor-types/src/ceph.rs::is_fs_client_id`의 표준 세대 표기까지 확인한다. 웹은 `orbivisor-fs-0` 또는 `orbivisor-fs-01`도 받는다. 외부 CephFS가 같은 사용자 이름을 쓰면 웹에서 보이는 기능을 서버가 거절할 수 있다.
   - 안내서는 Windows 게스트의 마운트 명령을 실기 미확인으로 표시한다. 이 검토에서는 실제 스토리지·게스트·노드 간 마이그레이션을 실행하지 않았다.

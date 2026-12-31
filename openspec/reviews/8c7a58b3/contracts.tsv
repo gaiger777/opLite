@@ -1,0 +1,151 @@
+계약	변경	소유	내용
+alert:bucket_nearly_full	추가	alert-rules	버킷이 크기나 객체 수 제한의 [`BUCKET_FULL_PERCENT`] % 넘게 참(계획 195 2부 — 기능 `s3-buckets`, 리더가 버킷 상태로 평가, 대상 버킷). 꽉 차면 올릴 수 없다. 값은 쓴 %
+alert:bucket_key_expiring	추가	alert-rules	버킷의 살아 있는 접근 키의 기한이 [`BUCKET_KEY_WINDOW_MS`] 안임(계획 195 2부, 리더, 대상 버킷). 교체로 물러나는 키는 보지 않는다. 값 글은 키 이름들
+alert:s3_down	추가	alert-rules	답하는 S3 게이트웨이가 하나도 없음(계획 195 — 기능 `ceph-s3`, 리더가 Ceph 상태 `rgw`·`rgw_down`과 노드의 온라인으로 평가, 대상 클러스터): 모든 버킷을 쓸 수 없다. 값 글은 까닭
+alert:s3_gateway_down	추가	alert-rules	S3 게이트웨이 하나가 답하지 않음(계획 195, 리더, 대상 그 게이트웨이의 노드). 유지보수 중인 노드는 세지 않는다. 값 글은 까닭
+api:GET /buckets	추가	s3-buckets	List · 200 4XX · crates/orbivisor-api/src/buckets.rs::list_buckets
+api:POST /buckets	추가	s3-buckets	Handler · 202 4XX · crates/orbivisor-api/src/buckets.rs::create_bucket
+api:DELETE /buckets/{key}	추가	s3-buckets	Object · storage.allocate · 202 4XX · crates/orbivisor-api/src/buckets.rs::delete_bucket
+api:GET /buckets/{key}	추가	s3-buckets	Read · 200 4XX · crates/orbivisor-api/src/buckets.rs::get_bucket
+api:PATCH /buckets/{key}	추가	s3-buckets	Object · storage.allocate · 202 4XX · crates/orbivisor-api/src/buckets.rs::patch_bucket
+api:GET /buckets/{key}/connection	추가	s3-buckets	Read · 200 4XX · crates/orbivisor-api/src/buckets.rs::get_bucket_connection
+api:POST /buckets/{key}/keys	추가	s3-buckets	Object · bucket.keys · 201 4XX 503 · crates/orbivisor-api/src/buckets.rs::create_bucket_key
+api:DELETE /buckets/{key}/keys/{name}	추가	s3-buckets	Object · bucket.keys · 202 4XX 503 · crates/orbivisor-api/src/buckets.rs::delete_bucket_key
+api:PATCH /buckets/{key}/keys/{name}	추가	s3-buckets	Object · bucket.keys · 202 4XX 503 · crates/orbivisor-api/src/buckets.rs::patch_bucket_key
+api:POST /buckets/{key}/keys/{name}/rotate	추가	s3-buckets	Object · bucket.keys · 201 4XX 503 · crates/orbivisor-api/src/buckets.rs::rotate_bucket_key
+api:POST /ceph/rgw	추가	s3-gateway	Root · cluster.admin · 202 4XX · crates/orbivisor-api/src/ceph_s3.rs::add_rgw
+api:DELETE /ceph/rgw/{node}	추가	s3-gateway	Root · cluster.admin · 202 4XX 503 · crates/orbivisor-api/src/ceph_s3.rs::remove_rgw
+api:DELETE /ceph/s3	추가	s3-gateway	Root · cluster.admin · 202 4XX 503 · crates/orbivisor-api/src/ceph_s3.rs::disable_s3
+api:GET /ceph/s3	추가	s3-gateway	Root · cluster.read · 200 4XX · crates/orbivisor-api/src/ceph_s3.rs::get_s3
+api:PATCH /ceph/s3	추가	s3-gateway	Root · cluster.admin · 202 4XX · crates/orbivisor-api/src/ceph_s3.rs::set_s3
+api:POST /ceph/s3	추가	s3-gateway	Root · cluster.admin · 202 4XX 503 · crates/orbivisor-api/src/ceph_s3.rs::enable_s3
+api:GET /fleet	변경	fleet-view	privilege cluster.read → cluster.admin
+api:GET /fleet/clusters/{cluster}	변경	fleet-view	privilege cluster.read → cluster.admin
+api:GET /fleet/search	변경	fleet-view	privilege cluster.read → cluster.admin
+api:POST /os-patches/vms	변경	guest-patches	rule Handler → Root · privilege  → cluster.admin
+api:POST /vms/{key}/os-patches/check	변경	guest-patches	rule Object → Root · object Vm →  · privilege vm.config → cluster.admin
+cli:ceph s3	추가	s3-gateway	S3 오브젝트 스토리지(계획 195)
+cli:ceph s3 enable	추가	s3-gateway	S3를 활성화한다: 객체를 저장할 Ceph 풀을 생성하고 노드에 게이트웨이를 추가한다
+cli:ceph s3 status	추가	s3-gateway	S3의 설정과 게이트웨이·주소·인증서 상태
+cli:ceph s3 set	추가	s3-gateway	S3의 설정을 변경한다(지정한 항목만). 게이트웨이를 한 노드씩 다시 설정한다
+cli:ceph s3 disable	추가	s3-gateway	S3를 비활성화한다: 게이트웨이를 모두 제거하고 객체 풀을 삭제한다. 버킷이 있으면 실패한다
+cli:ceph rgw	추가	s3-gateway	S3 게이트웨이를 실행하는 노드(계획 195)
+cli:ceph rgw add	추가	s3-gateway	노드에 S3 게이트웨이를 추가한다
+cli:ceph rgw remove	추가	s3-gateway	노드의 S3 게이트웨이를 제거한다(하나만 남으면 `--force`, 버킷이 있으면 마지막 게이트웨이는 제거할 수 없음)
+cli:ceph restart	변경	ceph-lifecycle	summary Ceph 데몬을 한 노드씩 재시작한다: 모니터 노드마다(정족수가 모두 복구될 때까지) → 매니저 노드마다 → OSD 노드마다(noout을 설정하고 PG가 모두 active+clean이 될 때까지). `--upgrade`면 노드마다 먼저 Ceph 패키지를 저장소의 새 버전으로 업그레이드한 → Ceph 데몬을 한 노드씩 재시작한다: 모니터 노드마다(정족수가 모두 복구될 때까지) → 매니저 노드마다 → OSD 노드마다(noout을 설정하고 PG가 모두 active+clean이 될 때까지) → MDS와 S3 게이트웨이. `--upgrade`면 노드마다 먼저 Ceph 패키지를 저장
+cli:bucket	추가	s3-buckets	S3 버킷과 접근 키: 생성, 제한, 버전 관리, 객체 잠금, 자동 삭제, 키 교체. S3는 `ceph s3 enable`로 활성화한다
+cli:bucket list	추가	s3-buckets	버킷 목록
+cli:bucket get	추가	s3-buckets	버킷 하나(JSON)
+cli:bucket create	추가	s3-buckets	버킷을 생성한다. S3가 활성화되어 있어야 한다(`ceph s3 enable`)
+cli:bucket set	추가	s3-buckets	제한, 버전 관리, 자동 삭제 규칙을 수정한다
+cli:bucket delete	추가	s3-buckets	버킷과 접근 키를 삭제한다. 비어 있지 않은 버킷은 `--purge`가 필요하다
+cli:bucket connection	추가	s3-buckets	S3 클라이언트에 입력할 엔드포인트와 리전
+cli:bucket key	추가	s3-buckets	버킷의 접근 키
+cli:bucket key list	추가	s3-buckets	Usage: orbivisorctl bucket key list [OPTIONS] <BUCKET>
+cli:bucket key create	추가	s3-buckets	접근 키를 생성한다. 비밀 키는 한 번만 출력된다
+cli:bucket key set	추가	s3-buckets	접근 키의 권한, 만료, 허용 주소를 수정하거나 비활성화한다
+cli:bucket key rotate	추가	s3-buckets	같은 권한의 새 키로 교체한다. 이전 키는 중복 기간 동안 `이름-old`로 유지된다
+cli:bucket key delete	추가	s3-buckets	접근 키를 즉시 삭제한다. 업로드한 객체는 유지된다
+cli:vm ft enable	변경	vm-ft	summary 다른 노드에서 같은 VM을 함께 실행해, 노드 하나를 잃어도 재부팅 없이 계속 실행되게 한다(미검증 실험 기능). Secondary 노드는 VM 메모리의 2배를 사용하고, IPv6·스냅샷·마이그레이션은 사용할 수 없다. 켜져 있는 VM은 재시작(전원 껐다 켜기)해야 이중화가 시작된다 → 다른 노드에서 같은 VM을 함께 실행해, 노드 하나를 잃어도 재부팅 없이 계속 실행되게 한다(미검증 실험 기능). 대기 노드는 VM 메모리의 2배를 사용하고, IPv6·스냅샷·마이그레이션은 사용할 수 없다. 켜져 있는 VM은 재시작(전원 껐다 켜기)해야 이중화가 시작된다
+cli:vm ft disable	변경	vm-ft	summary 비활성화한다. VM은 현재 노드에서 계속 실행되고 Secondary 노드의 디스크는 삭제한다 → 비활성화한다. VM은 현재 노드에서 계속 실행되고 대기 노드의 디스크는 삭제한다
+cli:vm ft test-failover	변경	vm-ft	summary 노드를 잃은 것처럼 Secondary로 테스트 장애 조치한다. 재부팅은 없고 1초쯤 끊긴다 → 노드를 잃은 것처럼 대기 노드로 테스트 장애 조치한다. 재부팅은 없고 1초쯤 끊긴다
+cli:vm ft take-over	변경	vm-ft	summary 두 노드의 VM이 모두 꺼졌고 마지막으로 실행하던 노드가 복귀하지 않을 때, Secondary 노드의 디스크로 계속 실행한다. 실행 취소할 수 없다: 이전 노드가 복귀해도 그 노드의 디스크는 폐기한다 → 두 노드의 VM이 모두 꺼졌고 마지막으로 실행하던 노드가 복귀하지 않을 때, 대기 노드의 디스크로 계속 실행한다. 실행 취소할 수 없다: 이전 노드가 복귀해도 그 노드의 디스크는 폐기한다
+error:bucket_busy	보조 추가	s3-buckets	409 · crates/orbivisor-api/src/buckets.rs
+error:bucket_gone	보조 추가	s3-buckets	409 · crates/orbivisor-api/src/buckets.rs
+error:bucket_key_exists	보조 추가	s3-buckets	409 · crates/orbivisor-api/src/buckets.rs
+error:bucket_key_replaced	보조 추가	s3-buckets	409 · crates/orbivisor-api/src/buckets.rs
+error:bucket_key_replacing	보조 추가	s3-buckets	409 · crates/orbivisor-api/src/buckets.rs
+error:bucket_limit_required	보조 추가	folder-members, folder-quotas, s3-buckets	409 · crates/orbivisor-api/src/buckets.rs
+error:bucket_lock_at_creation	보조 추가	declarative-apply, s3-buckets	409 · crates/orbivisor-api/src/buckets.rs
+error:bucket_locked	보조 추가	s3-buckets	409 · crates/orbivisor-api/src/buckets.rs
+error:bucket_not_ready	보조 추가	s3-buckets	409 · crates/orbivisor-api/src/buckets.rs
+error:ceph_exists	보조 변경	ceph-fs, s3-gateway	uses 8 → 9
+error:ceph_limit	보조 변경	ceph-fs, ceph-lifecycle, s3-gateway	uses 5 → 6
+error:ceph_s3_buckets	보조 추가	s3-gateway	409 · crates/orbivisor-api/src/ceph_s3.rs
+error:ceph_s3_exists	보조 추가	s3-gateway	409 · crates/orbivisor-api/src/ceph_s3.rs
+error:conflict	보조 추가	s3-gateway	409 · crates/orbivisor-api/src/buckets.rs
+error:invalid_bucket	보조 추가	s3-buckets	crates/orbivisor-api/src/buckets.rs
+error:invalid_s3	보조 추가	acme-certificates, lb-tls, s3-gateway	crates/orbivisor-api/src/ceph_s3.rs
+error:s3_gateway_offline	보조 추가	s3-buckets	409 · crates/orbivisor-api/src/buckets.rs
+error:s3_not_enabled	보조 추가	s3-buckets	409 · crates/orbivisor-api/src/buckets.rs
+feature:ceph-s3	추가	s3-gateway	S3 게이트웨이(계획 195): `CephSpec.s3`, `CephStatus`의 `rgw`·`rgw_down`, Task `ceph-rgw-*`·`ceph-s3-*`, 인증서의 쓰임 `s3`. 옛 노드는 새 칸과 Task를 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+feature:s3-buckets	추가	s3-buckets	S3 버킷과 접근 키(계획 195 2부): 종류 `S3Bucket`, Task `bucket-*`, 권한 `bucket.keys`, 노드 사이 `CephAdminOp`의 `s3_*`. 옛 노드는 새 종류와 Task를 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+kind:s3-bucket	추가	s3-buckets	S3 버킷과 접근 키(계획 195)
+priv:bucket.keys	추가	s3-buckets	S3 버킷의 접근 키 만들기·교체·끄기·지우기(계획 195 — 버킷의 스토리지 폴더에 걸림, 폴더 상속). 키를 만들 수 있으면 버킷의 내용을 읽을 수 있다. 버킷 만들기·바꾸기·지우기는 볼륨처럼 `storage.allocate`다. operator에 있다.
+task:ceph-rgw-add	추가	s3-gateway	이 노드에 S3 게이트웨이(RGW)를 더한다(계획 195). 대상은 `Ceph` 리소스다. 기능 `ceph-s3`.
+task:ceph-rgw-remove	추가	s3-gateway	이 노드의 S3 게이트웨이를 뺀다(계획 195). 대상은 `Ceph` 리소스다.
+task:ceph-s3-enable	추가	s3-gateway	S3를 켠다(계획 195, mon 노드에서 돈다): 설정 `s3`를 적고 RBD 키를 좁힌 뒤 풀과 zone을 만들고 노드 `nodes`에 게이트웨이를 더한다(노드마다 `ceph-rgw-add`). `size`와 `policy`는 객체를 두는 풀의 것이다. 대상은 `Ceph` 리소스다.
+task:ceph-s3-set	추가	s3-gateway	S3의 설정을 바꾼다(계획 195, mon 노드에서 돈다). 대상은 `Ceph` 리소스다.
+task:ceph-s3-disable	추가	s3-gateway	S3를 끈다(계획 195, mon 노드에서 돈다): 게이트웨이를 모두 빼고 zone과 풀을 지운다. 버킷이 있으면 실패한다. 대상은 `Ceph` 리소스다.
+task:bucket-create	추가	s3-buckets	S3 버킷을 만들고 설정을 맞춘다(계획 195 2부, 기능 `s3-buckets`). 대상은 `S3Bucket`이고 답하는 게이트웨이 노드에서 돈다. 도중에 끊겼으면 다시 해서 잇는다.
+task:bucket-apply	추가	s3-buckets	버킷의 설정과 접근 키를 스펙대로 맞춘다. 대상은 `S3Bucket`이다.
+task:bucket-delete	추가	s3-buckets	버킷과 그 키의 게이트웨이 사용자를 지운다. 대상은 `S3Bucket`이다(만들 때 상태에 `deleting`을 적었다). `purge`가 아니거나 객체 잠금이 켜진 버킷이면 비어 있을 때만 지운다.
+web:/buckets	추가	s3-buckets	web/src/App.tsx:256
+web:/buckets/:name	추가	s3-buckets	web/src/App.tsx:266
+web:/volumes	변경	volumes	source web/src/App.tsx:254 → web/src/App.tsx:275
+web:/storage-pools	변경	storage-pools	source web/src/App.tsx:256 → web/src/App.tsx:277
+web:/ceph	변경	ceph-setup	source web/src/App.tsx:259 → web/src/App.tsx:280
+web:/backups	변경	backups	source web/src/App.tsx:260 → web/src/App.tsx:281
+web:/backups/:id/files	변경	file-restore	source web/src/App.tsx:263 → web/src/App.tsx:284
+web:/backup-jobs	변경	backup-jobs	source web/src/App.tsx:267 → web/src/App.tsx:288
+web:/backup-stores	변경	backup-stores	source web/src/App.tsx:271 → web/src/App.tsx:292
+web:/dr-plans	변경	dr-plans	source web/src/App.tsx:275 → web/src/App.tsx:296
+web:/dr-plans/-new	변경	dr-plans	source web/src/App.tsx:276 → web/src/App.tsx:297
+web:/dr-plans/:name	변경	dr-plans	source web/src/App.tsx:277 → web/src/App.tsx:298
+web:/dr-runs/:id	변경	dr-runs	source web/src/App.tsx:278 → web/src/App.tsx:299
+web:/networks	변경	networks	source web/src/App.tsx:280 → web/src/App.tsx:301
+web:/sdn	변경	sdn-setup	source web/src/App.tsx:285 → web/src/App.tsx:306
+web:/routers	변경	sdn-routers	source web/src/App.tsx:295 → web/src/App.tsx:316
+web:/floating-ips	변경	floating-ips	source web/src/App.tsx:299 → web/src/App.tsx:320
+web:/load-balancers	변경	load-balancers	source web/src/App.tsx:304 → web/src/App.tsx:325
+web:/tls-certificates	변경	lb-tls	source web/src/App.tsx:308 → web/src/App.tsx:329
+web:/port-mirrors	변경	port-mirroring	source web/src/App.tsx:318 → web/src/App.tsx:339
+web:/networks/topology	변경	network-topology	source web/src/App.tsx:329 → web/src/App.tsx:350
+web:/security-groups	변경	security-groups	source web/src/App.tsx:333 → web/src/App.tsx:354
+web:/security-groups/:name	변경	security-groups	source web/src/App.tsx:334 → web/src/App.tsx:355
+web:/flows	변경	flow-observe	source web/src/App.tsx:335 → web/src/App.tsx:356
+web:/flow-suggestions	변경	flow-suggestions	source web/src/App.tsx:336 → web/src/App.tsx:357
+web:/flow-suggestions/:name	변경	flow-suggestions	source web/src/App.tsx:337 → web/src/App.tsx:358
+web:/nodes	변경	nodes	source web/src/App.tsx:338 → web/src/App.tsx:359
+web:/nodes/:name	변경	nodes	source web/src/App.tsx:340 → web/src/App.tsx:361
+web:/capacity-planning	변경	capacity	source web/src/App.tsx:344 → web/src/App.tsx:365
+web:/gpu	변경	gpu-pools	source web/src/App.tsx:354 → web/src/App.tsx:375
+web:/node-groups	변경	node-groups	source web/src/App.tsx:362 → web/src/App.tsx:383
+web:/ha-groups	변경	ha-groups	source web/src/App.tsx:370 → web/src/App.tsx:391
+web:/ha-checks	변경	ha-checks	source web/src/App.tsx:374 → web/src/App.tsx:395
+web:/ha-checks/:name	변경	ha-check-conditions	source web/src/App.tsx:379 → web/src/App.tsx:400
+web:/ha-preview	변경	ha-simulation	source web/src/App.tsx:391 → web/src/App.tsx:412
+web:/placement-rules	변경	placement-rules	source web/src/App.tsx:402 → web/src/App.tsx:423
+web:/placement	변경	optimal-placement	source web/src/App.tsx:406 → web/src/App.tsx:427
+web:/tasks	변경	tasks	source web/src/App.tsx:409 → web/src/App.tsx:430
+web:/activity	변경	home-attention	source web/src/App.tsx:412 → web/src/App.tsx:433
+web:/alerts	변경	alerts	source web/src/App.tsx:423 → web/src/App.tsx:444
+web:/diagnose	변경	diagnose	source web/src/App.tsx:426 → web/src/App.tsx:447
+web:/alerts/rules/-new	변경	alert-rule-builder	source web/src/App.tsx:438 → web/src/App.tsx:459
+web:/audit	변경	audit-log	source web/src/App.tsx:442 → web/src/App.tsx:463
+web:/history	변경	config-history	source web/src/App.tsx:454 → web/src/App.tsx:475
+web:/apply-sets	변경	apply-sets	source web/src/App.tsx:455 → web/src/App.tsx:476
+web:/apply-sets/:name	변경	apply-sets	source web/src/App.tsx:456 → web/src/App.tsx:477
+web:/remotes	변경	remotes	source web/src/App.tsx:457 → web/src/App.tsx:478
+web:/fleet	변경	fleet-view	source web/src/App.tsx:460 → web/src/App.tsx:481
+web:/fleet/search	변경	fleet-view	source web/src/App.tsx:461 → web/src/App.tsx:482
+web:/fleet/moves	변경	fleet-move	source web/src/App.tsx:462 → web/src/App.tsx:483
+web:/fleet/connections	변경	remotes	source web/src/App.tsx:464 → web/src/App.tsx:485
+web:/remotes/:name	변경	remote-proxy	source web/src/App.tsx:468 → web/src/App.tsx:489
+web:/settings	변경	settings-ui	source web/src/App.tsx:482 → web/src/App.tsx:503
+web:/settings/notifications	변경	notification-targets	source web/src/App.tsx:497 → web/src/App.tsx:518
+web:/settings/ai	변경	ai-settings	source web/src/App.tsx:505 → web/src/App.tsx:526
+web:/settings/security	변경	two-factor	source web/src/App.tsx:509 → web/src/App.tsx:530
+web:/settings/certificates	변경	acme-certificates	source web/src/App.tsx:513 → web/src/App.tsx:534
+web:/settings/key-providers	변경	key-providers	source web/src/App.tsx:516 → web/src/App.tsx:537
+web:/security	변경	security-baseline	source web/src/App.tsx:527 → web/src/App.tsx:548
+web:/settings/license	변경	license	source web/src/App.tsx:538 → web/src/App.tsx:559
+web:/settings/users	변경	users	source web/src/App.tsx:544 → web/src/App.tsx:565
+web:/settings/realms	변경	auth-realms	source web/src/App.tsx:548 → web/src/App.tsx:569
+web:/settings/roles	변경	permission-screens	module @/permissions/SettingsPermissionsPage → @/permissions/RolesPage · source web/src/App.tsx:556 → web/src/App.tsx:573
+web:/settings/groups	변경	user-groups	module @/permissions/SettingsPermissionsPage → @/permissions/GroupsPage · source web/src/App.tsx:564 → web/src/App.tsx:577
+web:/settings/account	변경	two-factor	source web/src/App.tsx:568 → web/src/App.tsx:581
+web:/settings/tokens	변경	api-tokens	source web/src/App.tsx:572 → web/src/App.tsx:585
+web:/settings/permissions	변경	permission-screens	page GrantsPage → Redirect · module @/permissions/SettingsPermissionsPage → → /settings/roles · source web/src/App.tsx:552 → web/src/layout/nav.ts
+web:/settings/menus	변경	web-shell	page RoleMenusPage → Redirect · module @/roleMenus/RoleMenusPage → → /settings/roles · source web/src/App.tsx:560 → web/src/layout/nav.ts
+web:/*	변경	web-shell	source web/src/App.tsx:579 → web/src/App.tsx:592

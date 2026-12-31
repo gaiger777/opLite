@@ -14,8 +14,8 @@ export function fetchPermissions(client: ApiClient = api, signal?: AbortSignal) 
 }
 
 /**
- * 원격 범위(계획 90-4)에서 볼 역할: 중계 쓰기는 이 클러스터의 admin만 하므로 admin이 아니면 읽기만(viewer) — 원격 권한을
- * 묻지 않는다. admin이면 원격의 `/permissions/mine`(토큰 주인의 권한)을 받기 전까지 viewer다.
+ * 원격 범위(계획 90-4)에서 볼 역할: 원격의 `/permissions/mine`(토큰 주인의 권한)을 받기 전까지는 읽기만(viewer)이다. 범위에는 루트
+ * `cluster.admin`을 가진 사용자만 들어간다(`api/scope.tsx` — 전역 역할이 admin이 아니어도 받을 수 있다).
  */
 export function scopedRole<R extends string>(role: R, remote: string | null): R | "viewer" {
   return remote === null ? role : "viewer";
@@ -44,7 +44,7 @@ function useMine() {
     queryFn: () => fetchPermissions(client),
     staleTime: Infinity,
     retry: false,
-    enabled: me !== null && (remote === null || me.role === "admin"),
+    enabled: me !== null,
   });
   return { me, mine, remote };
 }
@@ -54,8 +54,8 @@ function useMine() {
  * 정하는 화면(새 VM의 폴더)과 "권한 없음" 안내가 기다린다.
  */
 export function usePermissionsReady(): boolean {
-  const { me, mine, remote } = useMine();
-  return me === null || mine.isFetched || (remote !== null && me.role !== "admin");
+  const { me, mine } = useMine();
+  return me === null || mine.isFetched;
 }
 
 /** 탭 보이기·마지막 탭 기억에 쓰는 사용자와 권한(`nav.ts`의 `NavUser`) */

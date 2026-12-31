@@ -266,6 +266,7 @@ export function CertificatesPage() {
                     : `DNS-01 (${cert.spec.challenge.dns})`,
                   cert.spec.names.join(", "),
                   ...(cert.spec.install === "load_balancer" ? [t("certs.forLoadBalancers")] : []),
+                  ...(cert.spec.install === "s3" ? [t("certs.forS3")] : []),
                 ].join(" · ")}
                 control={
                   write && (

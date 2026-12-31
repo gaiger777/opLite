@@ -1,6 +1,6 @@
 # permissions
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 175, 183, 178, 194 · 안내서 `docs/guide/folders.md#권한`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 access · 계보 계획 62, 83, 101, 102, 151, 175, 183, 178, 194, 195 · 안내서 `docs/guide/folders.md#권한`
 
 ## Purpose
 
@@ -12,7 +12,12 @@
 
 ### Requirement: 내장 역할은 admin·operator·viewer·auditor 네 종류다
 
-API는 저장하지 않은 내장 역할 `admin`(권한 41개 전부), `operator`(23개), `viewer`(`system.read`·`alert.read`·`cluster.read`)와 조회 권한에 `audit.read`를 더한 `auditor`를 지원해야 한다(SHALL).
+API는 저장하지 않은 내장 역할 `admin`(권한 42개 전부), `operator`(24개), `viewer`(`system.read`·`alert.read`·`cluster.read`)와 조회 권한에 `audit.read`를 더한 `auditor`를 지원해야 한다(SHALL).
+
+#### Scenario: 버킷과 접근 키의 권한을 구별한다
+
+- **WHEN** 운영자와 `storage.allocate`만 추가로 받은 조회자가 버킷을 만든다
+- **THEN** 두 사용자 모두 버킷을 만들 수 있으나 키 생성·변경·교체·삭제에 필요한 `bucket.keys`는 운영자에게만 있다
 
 #### Scenario: 조회자 역할을 본다
 
@@ -23,7 +28,7 @@ API는 저장하지 않은 내장 역할 `admin`(권한 41개 전부), `operator
 
 - **WHEN** `GET /access-roles/operator`를 부른다
 - **THEN** `viewer`의 권한에 `vm.create`·`vm.delete`·`vm.config`·`vm.power`·`vm.console`·`vm.snapshot`·`vm.migrate`·`vm.clone`·`vm.disk`, `backup.create`·`backup.restore`·`backup.delete`·`backup.job`,
-  `storage.allocate`, `network.assign`, `network.flows`, `assistant.use`, `gpu.use`, `node_group.assign`, `share.use`가 더 있다
+  `storage.allocate`, `network.assign`, `network.flows`, `assistant.use`, `gpu.use`, `node_group.assign`, `share.use`, `bucket.keys`가 더 있다
 - **AND** `permission.modify`, `inventory.*`, `storage.config`, `network.config`, `alert.manage`, `vm.dedicated`, `vm.export`, `vm.fleet_move`, `backup.file_restore`, `backup.lock`, `node.maintain`, `node.power`,
   `cluster.admin`, `audit.read`, `vm.container`는 없다
 
@@ -189,7 +194,7 @@ API는 `POST /grants`에서 사용자나 로컬 그룹인 `principal`, 내장이
 
 - **WHEN** 역할을 `none`으로 하거나, 대상을 `volume`이나 `backup` 종류의 자원으로 한다
 - **THEN** 400 `invalid_request`다
-- **AND** 자원 대상은 `vm`, `network`, `router`, `floating-ip`, `load-balancer`, `tls-certificate`, `network-migration`, `security-group`, `storage-pool`, `shared-folder`, `node`, `node-group`만 받는다
+- **AND** 자원 대상은 `vm`, `network`, `router`, `floating-ip`, `load-balancer`, `tls-certificate`, `network-migration`, `security-group`, `storage-pool`, `shared-folder`, `s3-bucket`, `node`, `node-group`만 받는다
 
 #### Scenario: 같은 grant를 다시 준다
 
@@ -339,8 +344,13 @@ API는 `GET /grants`와 `GET /grants/{id}`에서 루트의 `cluster.admin`이 �
 
 ### Requirement: grant 목록은 대상과 주체로 좁힌다
 
-API는 `GET /grants`의 `target`(`root`, `folder/<id>`, 또는 `vm`·`network`·`storage-pool`·`router`·`floating-ip`·`load-balancer`·`tls-certificate`·`network-migration`·`shared-folder`의 `<종류>/<id>`)과 `principal`(`user/<id>`,
+API는 `GET /grants`의 `target`(`root`, `folder/<id>`, 또는 `vm`·`network`·`storage-pool`·`router`·`floating-ip`·`load-balancer`·`tls-certificate`·`network-migration`·`shared-folder`·`s3-bucket`의 `<종류>/<id>`)과 `principal`(`user/<id>`,
 `group/<id>`)에 정확히 맞는 grant만 답하고, 꼴이 다른 값은 400으로 거절해야 한다(SHALL).
+
+#### Scenario: 버킷을 직접 지정한 권한
+
+- **WHEN** `target=s3-bucket/<id>`로 좁힌다
+- **THEN** 버킷에 직접 부여한 권한을 반환한다. 선언형 `Grant`에서도 버킷을 대상으로 지정할 수 있다
 
 #### Scenario: 폴더 하나의 grant
 
@@ -491,7 +501,7 @@ CLI는 `grant add`와 `grant list`에서 사용자·그룹·역할의 이름과 
 
 - **WHEN** `--on`에 `<종류>/<이름>`을 준다
 - **THEN** 종류는 `vm`, `network`, `router`, `floating-ip`(`fip`), `load-balancer`(`lb`), `storage-pool`(`pool`), `node`, `node-group`이다
-- **AND** API가 받는 `security-group`·`tls-certificate`·`network-migration`·`shared-folder`는 `unknown kind`로 실패하고 grant는 생기지 않는다
+- **AND** API가 받는 `security-group`·`tls-certificate`·`network-migration`·`shared-folder`·`s3-bucket`는 `unknown kind`로 실패하고 grant는 생기지 않는다
 
 #### Scenario: 사용자 목록을 읽을 수 없는 위임자
 
@@ -620,7 +630,7 @@ API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 내장 역할은 admin·operator·viewer·auditor 네 종류다 | `crates/orbivisor-types/src/authz.rs::builtin_privileges` `crates/orbivisor-api/src/permissions.rs::builtin_view` `crates/orbivisor-types/src/auth.rs::Role::BUILTIN` | `crates/orbivisor-types/src/authz.rs::builtin_roles_nest` `crates/orbivisor-types/src/authz.rs::privilege_names_round_trip` `crates/orbivisor-types/src/authz.rs::auditor_is_viewer_plus_audit_read` `crates/orbivisor-types/src/authz.rs::operator_and_viewer_do_not_have_audit_read` | 시험 |
+| 내장 역할은 admin·operator·viewer·auditor 네 종류다 | `crates/orbivisor-types/src/authz.rs::builtin_privileges` `crates/orbivisor-api/src/permissions.rs::builtin_view` `crates/orbivisor-types/src/auth.rs::Role::BUILTIN` `crates/orbivisor-types/src/authz.rs` `crates/orbivisor-api/src/authz_routes.rs` | `crates/orbivisor-types/src/authz.rs::builtin_roles_nest` `crates/orbivisor-types/src/authz.rs::privilege_names_round_trip` `crates/orbivisor-types/src/authz.rs::auditor_is_viewer_plus_audit_read` `crates/orbivisor-types/src/authz.rs::operator_and_viewer_do_not_have_audit_read` `crates/orbivisor-api/tests/buckets.rs::buckets_follow_their_folder` | 시험 |
 | 역할은 로그인한 누구나 본다 | `crates/orbivisor-api/src/permissions.rs::list_access_roles` `crates/orbivisor-api/src/permissions.rs::get_access_role` | `crates/orbivisor-api/tests/permissions.rs::delegation_cannot_escalate` | 시험 |
 | 역할은 클러스터 관리자만 쓴다 | `crates/orbivisor-api/src/permissions.rs::create_access_role` `crates/orbivisor-api/src/permissions.rs::update_access_role` `crates/orbivisor-api/src/permissions.rs::delete_access_role` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/permissions.rs::delegation_cannot_escalate` | 시험 |
 | 모든 노드가 `folders`를 알려야 역할을 쓰고 grant를 준다 | `crates/orbivisor-api/src/permissions.rs::create_access_role` `crates/orbivisor-api/src/permissions.rs::update_access_role` `crates/orbivisor-api/src/permissions.rs::create_grant` `crates/orbivisor-api/src/cluster.rs::require_feature` | `crates/orbivisor-api/tests/permissions.rs::folder_writes_wait_for_every_node` | 시험 |
@@ -638,7 +648,7 @@ API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에
 | grant는 클러스터에 10,000개까지다 | `crates/orbivisor-types/src/authz.rs::MAX_GRANTS` `crates/orbivisor-api/src/permissions.rs::create_grant` | — | 코드 |
 | 빼기는 주기와 같은 규칙을 따른다 | `crates/orbivisor-api/src/permissions.rs::delete_grant` `crates/orbivisor-api/src/permissions.rs::visible_grant` | `crates/orbivisor-api/tests/permissions.rs::a_non_propagating_grant_cannot_be_widened` | 시험 |
 | grant는 자기 것과 다스리는 대상의 것만 보인다 | `crates/orbivisor-api/src/permissions.rs::grant_visible` `crates/orbivisor-api/src/permissions.rs::visible_grant` `crates/orbivisor-api/src/permissions.rs::grant_target_or_root` | — | 코드 |
-| grant 목록은 대상과 주체로 좁힌다 | `crates/orbivisor-api/src/permissions.rs::list_grants` `crates/orbivisor-api/src/permissions.rs::parse_grant_target` `crates/orbivisor-api/src/permissions.rs::parse_principal` | — | 코드 |
+| grant 목록은 대상과 주체로 좁힌다 | `crates/orbivisor-api/src/permissions.rs::list_grants` `crates/orbivisor-api/src/permissions.rs::parse_grant_target` `crates/orbivisor-api/src/permissions.rs::parse_principal` `crates/orbivisor-api/src/permissions.rs` `crates/orbivisor-api/src/declarative/kinds/grant.rs` | — | 코드 |
 | 주체나 대상이 없어진 grant는 지운다 | `crates/orbivisor-api/src/permissions.rs::drop_orphans` `crates/orbivisor-api/src/permissions.rs::ORPHANS_PER_PASS` `crates/orbivisor-api/src/janitor.rs::GRANT_SWEEP_EVERY` `crates/orbivisor-api/src/permissions.rs::orphan_grant` `crates/orbivisor-api/src/tasks/share.rs::forget` | `crates/orbivisor-api/tests/permissions.rs::deleting_users_folders_and_objects_drops_their_grants` `crates/orbivisor-api/tests/permissions.rs::grants_on_nodes_and_groups_survive_the_orphan_cleanup` | 시험 |
 | 역할과 grant를 바꾼 일은 감사에 남는다 | `crates/orbivisor-api/src/permissions.rs::create_grant` `crates/orbivisor-api/src/permissions.rs::delete_grant` `crates/orbivisor-api/src/permissions.rs::target_folder` `crates/orbivisor-api/src/permissions.rs::target_name` | `crates/orbivisor-api/tests/previews.rs::audit_filters_by_folder` | 시험 |
 | 주체 찾기는 권한을 줄 수 있는 사람만 쓰고 감사에 남는다 | `crates/orbivisor-api/src/principals.rs::list_principals` `crates/orbivisor-api/src/authz/mod.rs::require_anywhere` | `crates/orbivisor-api/tests/inventory.rs::delegates_find_principals_by_name` | 시험 |
@@ -653,6 +663,8 @@ API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에
 
 ## 확인 메모
 
+- **8c7a58b3 대조** — 권한 42종과 버킷 대상 조회·선언을 반영했다. 역할 저장 시 `share.use`와 달리 `bucket.keys`는 별도 기능 검사 목록에 없다. 구판 노드 혼용 시의 영향은 미확인이다.
+
 - 기존 사용자 정의 `auditor`를 가리키는 CLI와 선언형 문서의 분기는 코드로 확인했다.
 - **계보**:
   - 계획 151이 내장 감사자와 `audit.read`, 이전 사용자 정의 역할과의 이름 충돌 처리를 더했다. 계획 175는 `vm.container`를 더했다.
@@ -663,15 +675,15 @@ API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에
     계획 101은 설계 `docs/superpowers/specs/2026-12-12-node-folders-design.md`로 잡았고 계획 문서는 찾지 못했다.
   - 기능이 딸린 권한은 계획 69·72·78·84·88·89·90·94가 하나씩 더했고, 선언형 문서는 계획 73이다.
 - **문서와 코드의 차이**:
-  - `docs/guide/folders.md#권한-목록` — 권한 표에 `backup.lock`·`network.flows`·`vm.fleet_move`·`gpu.use`·`share.use`가 없다 — 코드의 권한은 41개이고 다섯 권한도 역할에 넣을 수 있다. 앵커 —
+  - `docs/guide/folders.md#권한-목록` — 권한 표에 `backup.lock`·`network.flows`·`vm.fleet_move`·`gpu.use`·`share.use`·`bucket.keys`가 없다 — 코드의 권한은 42개이고 여섯 권한도 역할에 넣을 수 있다. 앵커 —
     `crates/orbivisor-types/src/authz.rs::Privilege`.
-  - `docs/guide/folders.md#내장-역할과-전역-역할` — `operator` 줄에 `vm.disk`·`network.flows`·`gpu.use`·`node_group.assign`·`share.use`가 없다 — 코드의 `operator`에는 있다. 앵커 —
+  - `docs/guide/folders.md#내장-역할과-전역-역할` — `operator` 줄에 `vm.disk`·`network.flows`·`gpu.use`·`node_group.assign`·`share.use`·`bucket.keys`가 없다 — 코드의 `operator`에는 있다. 앵커 —
     `crates/orbivisor-types/src/authz.rs::builtin_privileges`.
   - `docs/guide/folders.md#grant와-평가`, `docs/guide/folders.md#grant-주기와-보기` — 자원 대상은 VM·네트워크·스토리지 풀이다(400의 문구는 다섯 종류를 적는다) — 코드는 12종류를 받고, CLI의 `--on`도
     `router/`·`floating-ip/`·`load-balancer/`·`node/`·`node-group/`을 받는다. 앵커 — `crates/orbivisor-types/src/folder.rs::of`, `crates/orbivisorctl/src/access.rs::object_arg`.
   - `docs/guide/folders.md#위임과-상승-막기` — 위임자는 사용자 이름 대신 id로 주고, 웹은 이미 접근하는 주체를 고르기 목록으로 준다 — `GET /principals`로 이름을 찾을 수 있고 웹은 이것을 쓴다. id가
     드는 것은 CLI뿐이다. 앵커 — `crates/orbivisor-api/src/principals.rs::list_principals`, `web/src/permissions/PrincipalPicker.tsx::PrincipalPicker`.
-  - `GET /grants`의 `target` 설명(OpenAPI) — `floating-ip/<id>`까지만 적는다 — `load-balancer/<id>`·`tls-certificate/<id>`·`network-migration/<id>`·`shared-folder/<id>`도 받는다. 앵커 —
+  - `GET /grants`의 `target` 설명(OpenAPI) — `floating-ip/<id>`까지만 적는다 — `load-balancer/<id>`·`tls-certificate/<id>`·`network-migration/<id>`·`shared-folder/<id>`·`s3-bucket/<id>`도 받는다. 앵커 —
     `crates/orbivisor-api/src/permissions.rs::parse_grant_target`.
   - `docs/superpowers/specs/2026-12-01-folder-workspace-design.md` §6.2·§8 — 주체 찾기는 표시 이름으로도 찾고 `display_name`을 준다 — 이름만 견주고 그런 칸이 없다. 앵커 —
     `crates/orbivisor-api/src/principals.rs::PrincipalMatch`.
@@ -701,7 +713,7 @@ API는 기존 사용자 정의 `auditor`가 있으면 목록과 이름 조회에
 - **다루지 않는 것**:
   - 감사 조회의 루트 검사와 기존 역할 호환은 `effective-permissions`, 영역 매핑은 `auth-realms`, 2단계 정책은 `two-factor`, 컨테이너별 권한은 `containers`가 다룬다.
   - 유효 권한의 셈(전역 역할, 폴더로 내려가기, `propagate`의 뜻, 그룹으로 닿기, 공용 자원), 404와 403을 가르는 공통 규칙, `cluster.admin`의 뜻, `GET /permissions/*`와 `perm` 명령 — `effective-permissions`
-  - 웹의 권한·역할 화면(`/settings/permissions`·`/settings/roles`), 자원·폴더의 권한 판, 권한 주기 대화상자, 공간의 구성원 탭, 역할 작성기 — `permission-screens`
+  - 웹의 통합 역할·권한 화면(`/settings/roles`), 자원·폴더의 권한 판, 권한 주기 대화상자, 공간의 구성원 탭, 역할 작성기 — `permission-screens`
   - 권한 판과 구성원 탭에서 여는 "사용자로 확인" 대화상자 — `permission-screens`
   - 폴더와 공간, 폴더 옮기기에 드는 권한, 기능 `folders` — `folders`, 자원 옮기기 — `folder-members`, 폴더 할당량 — `folder-quotas`
   - 그룹과 구성원, 외부 그룹 연결, grant가 쓰는 그룹을 지울 때의 409 `group_in_use`, 그룹에 남은 지운 사용자 — `user-groups`

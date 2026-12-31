@@ -1,11 +1,11 @@
 # settings-ui
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 cluster · 계보 계획 80, 85, 86, 92, 110, 118, 143 · 안내서 `docs/guide/web-ui.md#설정-화면`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 cluster · 계보 계획 80, 85, 86, 92, 110, 118, 143, 201 · 안내서 `docs/guide/web-ui.md#설정-화면`
 
 ## Purpose
 
 웹 설정 화면 `/settings`는 클러스터 설정을 주제별 장과 카드로 나눠 보이고, 관리자가 고친 값을 저장 막대 하나로 모아 `PATCH /settings`로 저장하는
-화면이다. 이 스펙은 카드에 공통인 틀(장과 목차, 읽기 전용 표시, 카드별 저장, 설정 찾기, "바꾼 것만", 도움말 칸)과 할당 배율 카드, 새 클러스터의
+화면이다. 이 스펙은 카드에 공통인 틀(장과 목차, 관리자 접근 조건, 카드별 저장, 설정 찾기, "바꾼 것만", 도움말 칸)과 할당 배율 카드, 새 클러스터의
 첫 할 일을 안내하는 처음 설정 도우미를 다룬다. 설정을 읽고 바꾸는 API와 CLI의 규칙은 `cluster-settings`가 다룬다.
 
 ## Requirements
@@ -35,10 +35,10 @@
 - **THEN** 목차는 일반, 업데이트, 고가용성, 상태 백업, 자원·CPU, 라이선스 / 알림 받을 곳, AI 도우미 / 로그인·2단계 인증, 잠금·호스트 신뢰, 인증서, 키 공급자,
   보안 점검의 차례이고 일반에 `aria-current="page"`가 붙는다
 
-#### Scenario: 조회 사용자가 본다
+#### Scenario: 조회 사용자에게 보이는 목차가 없다
 
-- **WHEN** `viewer`가 `/settings/certificates`를 연다
-- **THEN** `cluster.admin`이 있어야 하는 상태 백업, 알림 받을 곳, AI 도우미, 로그인·2단계 인증이 목차에 없고, 비게 된 연결 묶음은 이름도 없다
+- **WHEN** 별도 grant 없이 전역 역할이 `viewer`인 사용자의 권한으로 설정 목차를 구성한다
+- **THEN** 열세 화면 모두 빠지고 세 묶음의 이름도 남지 않는다
 
 ### Requirement: 웹은 모든 노드가 기능을 알 때만 그 절의 카드를 보인다
 
@@ -63,27 +63,20 @@
 - **THEN** `audit-hardening`이 있어야 감사 카드가, `ca-lock`·`sealed-secrets`가 각각 있고 쓸 권한도 있어야 CA·저장 비밀 카드가 보인다
 - **AND** 호스트 신뢰의 실행 감시 설정은 모든 노드가 `exec-watch`를 지원할 때만 쓴다
 
-### Requirement: 웹 설정 화면은 관리자가 아니면 읽기만 한다
+### Requirement: 웹 설정 화면은 클러스터 관리자에게만 열린다
 
-웹 화면 `/settings`는 설정을 쓸 권한이 없는 사용자에게 지금 값을 보이되, 선택과 스위치는 막고 바꾸기 단추와 처음 설정 도우미는 내지 않아야 한다(SHALL).
+웹은 관리 메뉴의 설정과 그 목차에 든 모든 화면을 루트 `cluster.admin`이 있는 사용자에게만 열고, 그 밖의 사용자가 주소로 직접 들어오면 접근할 수 없다고 알려야 한다(SHALL).
 
-#### Scenario: 조회 사용자가 연다
+#### Scenario: 조회 사용자가 인증서 주소를 연다
 
-- **GIVEN** 채널이 `testing`이다
-- **WHEN** `viewer`가 업데이트 장을 연다
-- **THEN** 고른 채널은 `testing`으로 보이고 그 선택은 막혀 있다
-- **AND** 관리자만 바꿀 수 있다는 글이 보인다
+- **GIVEN** 사용자가 `cluster.read`만 갖고 `cluster.admin`은 없다
+- **WHEN** 권한을 읽은 뒤 `/settings/certificates`를 연다
+- **THEN** 인증서 목록과 설정 목차를 보이지 않고 권한이 없다는 글과 관리자에게 권한 변경을 요청하라는 안내를 보인다
 
-#### Scenario: 운영자가 스위치가 있는 카드를 본다
+#### Scenario: 운영자가 설정 주소를 연다
 
-- **GIVEN** 텔레메트리가 켜져 있다
-- **WHEN** `operator`가 일반 장을 연다
-- **THEN** 사용 통계 보내기 스위치는 켜진 채 막혀 있고, 보고 받을 주소의 입력 칸은 없다
-
-#### Scenario: 클러스터 관리 권한이 없다
-
-- **WHEN** 모든 노드가 `cluster-rename`·`ca-lock`·`sealed-secrets`·`audit-hardening`을 지원할 때 설정 읽기만 가진 사용자가 일반 장과 보안 강화 장을 연다
-- **THEN** 클러스터 이름 변경, CA와 저장 비밀 카드는 없고 감사 설정은 읽기 전용이다
+- **WHEN** 별도 grant 없이 전역 역할이 `operator`인 사용자가 `/settings` 또는 `/settings/updates`를 연다
+- **THEN** 설정 카드와 처음 설정 도우미는 없고 권한 안내가 보인다
 
 ### Requirement: 웹은 기본값과 다른 줄만 골라 보인다
 
@@ -104,7 +97,7 @@
 
 ### Requirement: 웹의 설정 찾기는 다른 장의 줄까지 찾아 연다
 
-웹 화면은 설정 찾기에 적은 낱말을 찾기 목록에 든 설정 줄 15개와 다른 설정 화면 6개의 이름, 설명, 옛 이름과 견줘, 줄을 고르면 그 줄이 있는 장으로 가서 줄을 강조하고
+웹 화면은 설정 찾기에 적은 낱말을 찾기 목록에 든 설정 줄 16개와 다른 설정 화면 6개의 이름, 설명, 옛 이름과 견줘, 줄을 고르면 그 줄이 있는 장으로 가서 줄을 강조하고
 첫 입력에 포커스를 주며 화면을 고르면 그 화면을 열어야 한다(SHALL).
 
 #### Scenario: 옛 이름으로 찾는다
@@ -149,9 +142,16 @@
 - **WHEN** 목차에서 도움말이 있는 다른 화면으로 간다
 - **THEN** 앞의 도움말은 닫히고 그 화면의 도움말이 보인다
 
+#### Scenario: 도움말 칸의 폭을 조절한다
+
+- **GIVEN** 넓은 창에서 도움말 칸 왼쪽의 경계에 초점을 둔다
+- **WHEN** 왼쪽 화살표를 누른 뒤 오른쪽 화살표를 누른다
+- **THEN** 최소 240px, 최대 격자 폭의 60% 범위에서 먼저 40px 넓히고 다음에 40px 줄인다. 경계를 끌어 놓아도 사용자별로 `side.help`에 폭을 저장한다
+- **AND** 경계를 두 번 누르면 저장한 폭을 지우고, 목차 200px와 두 간격 각 28px, 본문 880px을 제외한 나머지로 돌아간다
+
 ### Requirement: 웹은 바뀐 카드마다 `PATCH` 하나를 위에서부터 보낸다
 
-웹 화면은 저장 막대의 저장을 누르면 클러스터 설정의 바뀐 카드만 화면 위에서 아래 차례로 `PATCH /settings` 하나씩 보내되, 그때 화면이 가진 가장 새 설정의 `revision`을,
+웹은 저장 막대의 한국어 접근성 이름을 "변경 내용 저장"으로 표시하고, 저장을 누르면 클러스터 설정의 바뀐 카드만 화면 위에서 아래 차례로 `PATCH /settings` 하나씩 보내되, 그때 화면이 가진 가장 새 설정의 `revision`을,
 고치는 사이 CPU 절이 바뀐 CPU 카드는 고치기 시작한 때의 `revision`을 `If-Match`로 써야 한다(SHALL).
 
 #### Scenario: 아래 카드부터 고쳤다
@@ -359,11 +359,11 @@ HA 여유 수준의 전과 후를 보여야 한다(SHALL).
 | 웹은 설정을 장으로 나누고 옛 카드 주소를 그 장으로 보낸다 | `web/src/settings/SettingsPage.tsx::CHAPTERS` `web/src/settings/SettingsPage.tsx::chapterOf` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
 | 웹의 설정 목차는 볼 수 있는 화면만 보인다 | `web/src/settings/SettingsLayout.tsx::SettingsLayout` `web/src/layout/nav.ts::pageVisible` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
 | 웹은 모든 노드가 기능을 알 때만 그 절의 카드를 보인다 | `web/src/settings/SettingsPage.tsx::EnergySlot` `web/src/settings/SettingsPage.tsx::LockdownSlot` `web/src/settings/SettingsPage.tsx::HostTrustSlot` `web/src/settings/SettingsPage.tsx::PduSlot` `web/src/overcommit/model.ts::supportsOvercommit` `web/src/settings/SettingsPage.tsx::AuditSlot` `web/src/settings/SettingsPage.tsx::ClusterCaSlot` `web/src/settings/SettingsPage.tsx::StoredSecretsSlot` | `web/src/settings/OvercommitSection.test.tsx` `web/src/settings/LockdownSection.test.tsx` `web/src/settings/HostTrustSection.test.tsx` `web/src/settings/EnergySection.test.tsx` | 시험 |
-| 웹 설정 화면은 관리자가 아니면 읽기만 한다 | `web/src/settings/SettingsPage.tsx::SettingsPage` `web/src/settings/parts.tsx::SettingRow` `web/src/settings/parts.tsx::ChoiceCards` `web/src/settings/SettingsPage.tsx::ClusterNameSlot` `web/src/settings/SettingsPage.tsx::ClusterCaSlot` `web/src/settings/SettingsPage.tsx::StoredSecretsSlot` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
+| 웹 설정 화면은 클러스터 관리자에게만 열린다 | `web/src/layout/nav.ts::GROUPS` `web/src/layout/nav.ts::pageVisible` `web/src/layout/AppLayout.tsx::AppLayout` | `web/src/layout/nav.test.ts` `web/src/layout/AppLayout.test.tsx` | 시험 |
 | 웹은 기본값과 다른 줄만 골라 보인다 | `web/src/settings/SettingsPage.tsx::SettingsPage` `web/src/settings/parts.tsx::ValueBadge` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
 | 웹의 설정 찾기는 다른 장의 줄까지 찾아 연다 | `web/src/settings/SettingsSearch.tsx::SettingsSearch` `web/src/settings/SettingsSearch.tsx::ROW_CHAPTER` `web/src/settings/SettingsSearch.tsx::revealSetting` `web/src/settings/SettingsSearch.tsx::useEntries` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
-| 웹은 넓은 창에서 고른 줄의 설명과 도움말을 옆 칸에 보인다 | `web/src/settings/SettingsLayout.tsx::HelpColumn` | `web/src/settings/SettingsPage.test.tsx` `web/src/settings/SettingsHelpColumn.test.tsx` | 시험 |
-| 웹은 바뀐 카드마다 `PATCH` 하나를 위에서부터 보낸다 | `web/src/settings/draft.tsx::SettingsDraftProvider` `web/src/settings/save.ts::patchSettings` `web/src/settings/save.ts::storeSettings` `web/src/cpu/CpuSettingsSection.tsx::CpuSettingsSection` | `web/src/settings/save.test.tsx` `web/src/settings/SettingsPage.test.tsx` | 시험 |
+| 웹은 넓은 창에서 고른 줄의 설명과 도움말을 옆 칸에 보인다 | `web/src/settings/SettingsLayout.tsx::HelpColumn` `web/src/settings/SettingsLayout.tsx::SettingsLayout` `web/src/components/resize.tsx::useSideColumn` `web/src/components/resize.tsx::Edge` | `web/src/settings/SettingsPage.test.tsx` `web/src/settings/SettingsHelpColumn.test.tsx` `web/src/components/resize.test.tsx` | 시험 |
+| 웹은 바뀐 카드마다 `PATCH` 하나를 위에서부터 보낸다 | `web/src/settings/draft.tsx::SettingsDraftProvider` `web/src/settings/i18n/ko.json` `web/src/settings/save.ts::patchSettings` `web/src/settings/save.ts::storeSettings` `web/src/cpu/CpuSettingsSection.tsx::CpuSettingsSection` | `web/src/settings/save.test.tsx` `web/src/settings/SettingsPage.test.tsx` | 시험 |
 | 웹은 저장하지 못한 카드의 값을 남긴다 | `web/src/settings/draft.tsx::SettingsDraftProvider` `web/src/settings/draft.tsx::SaveBar` | `web/src/settings/SettingsPage.test.tsx` `web/src/settings/OvercommitSection.test.tsx` | 시험 |
 | 웹은 저장하지 않은 값을 버리기 전에 묻는다 | `web/src/settings/draft.tsx::SaveBar` | `web/src/settings/SettingsPage.test.tsx` | 시험 |
 | 할당 배율 카드는 바뀐 배율만 보내고 메모리 위험을 확인받는다 | `web/src/settings/OvercommitSection.tsx::ocPatch` `web/src/settings/OvercommitSection.tsx::ocErrors` `web/src/overcommit/model.ts::memoryRisk` | `web/src/settings/OvercommitSection.test.tsx` | 시험 |
@@ -377,13 +377,16 @@ HA 여유 수준의 전과 후를 보여야 한다(SHALL).
 
 - **계보**:
   - 계획 80(80-8)이 저장 막대, 설정 찾기, 처음 설정 도우미와 설정 목차를, 계획 85(85-7)가 넓은 창의 도움말 칸을, 계획 86이 할당 배율 카드를, 계획 92(92-4)가 도우미의 SDN 줄을, 계획 110(110-9)이 장 나누기와 "바꾼 것만"을 만들었다. 계획 118이 업데이트 장을, 계획 143(143-2c)이 상태 백업 장을 설정 목차에 더했다(`web/src/settings/SettingsLayout.tsx`의 주석).
+  - 계획 201에서 관리 메뉴의 설정 화면을 관리자 전용으로 묶었다. 설정 카드만 렌더링하는 시험에는 채널과 스위치가 읽기 전용인 경우가 남아 있다. 공통 화면 틀은 권한 확인 뒤 관리자가 아닌 사용자의 설정 진입을 막는다.
 - **문서와 코드의 차이**:
   - `docs/guide/web-ui.md` 설정 화면과 홈과 첫 걸음 — 처음 설정 도우미는 6단계(클러스터 이름·시간, 관리 네트워크 포함)다 — 네 단계(스토리지 풀, VM 네트워크, 백업, 알림 받을 곳)다. `web/src/components/setupMode.tsx::SETUP_STEPS`
   - `docs/guide/web-ui.md` 설정 화면 — 목차의 클러스터 묶음은 일반, 업데이트, 고가용성, 자원·CPU, 구독이고 장은 업데이트까지 다섯이다 — 상태 백업(`/settings/state-backup`)까지 여섯 장이고 목차에도 있다. `web/src/settings/SettingsPage.tsx::CHAPTERS`
-  - `docs/guide/web-ui.md` 설정 화면의 설정 찾기 — 이름, 설명, 옛 이름으로 찾아 그 줄로 가고 다른 설정 화면의 줄이면 그 화면을 연 뒤 그 줄로 간다 — 찾는 줄은 15개뿐이라 에너지, 이동 입장 제어, 잠금 모드, 호스트 신뢰, 상태 백업의 줄은 찾지 못하고, 다른 설정 화면은 여섯 곳을 화면째로 열기만 한다. `web/src/settings/SettingsSearch.tsx::ROW_CHAPTER`
+  - `docs/guide/web-ui.md` 설정 화면의 설정 찾기 — 이름, 설명, 옛 이름으로 찾아 그 줄로 가고 다른 설정 화면의 줄이면 그 화면을 연 뒤 그 줄로 간다 — 찾는 줄은 16개뿐이라 에너지, 이동 입장 제어, 잠금 모드, 호스트 신뢰, 상태 백업의 줄은 찾지 못하고, 다른 설정 화면은 여섯 곳을 화면째로 열기만 한다. `web/src/settings/SettingsSearch.tsx::ROW_CHAPTER`
   - `docs/guide/web-ui.md` 설정 화면의 목차와 "같은 틀의 다른 화면" — 화면 이름이 구독이다 — 화면 이름은 라이선스다. `web/src/settings/SettingsLayout.tsx::SettingsLayout`
+  - D-1506 · `docs/guide/web-ui.md`의 "변경 기록·코드로 관리(YAML)·인증서 화면"은 운영자와 조회자가 루트 `cluster.read`로 인증서를 본다고 한다. `web/src/layout/nav.ts::GROUPS`와 `web/src/layout/AppLayout.tsx::AppLayout`은 인증서에도 루트 `cluster.admin`을 요구한다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - "탭을 닫거나 새로 고친다", "세션이 끝나 로그인 화면으로 간다", 고치는 사이 CPU 절이 바뀐 때의 판, 스마트 PDU 카드의 조건, "모두 기본값인 장"과 "바꾼 것만"이 줄과 카드를 실제로 감추는 것(CSS가 한다), `viewer`의 목차에 상태 백업과 AI 도우미가 없는 것, 미리 보기의 400 ms(시험은 한 번만 묻는 것을 본다)와 "미리 보기를 받지 못했다".
+  - "탭을 닫거나 새로 고친다", "세션이 끝나 로그인 화면으로 간다", 고치는 사이 CPU 절이 바뀐 때의 판, 스마트 PDU 카드의 조건, "모두 기본값인 장"과 "바꾼 것만"이 줄과 카드를 실제로 감추는 것(CSS가 한다), 미리 보기의 400 ms(시험은 한 번만 묻는 것을 본다)와 "미리 보기를 받지 못했다".
+  - `nav.test.ts`는 관리 화면별 판정을, `AppLayout.test.tsx`는 패치 주소의 접근 차단을, `SettingsPage.test.tsx`는 비관리자의 빈 목차를 확인한다. 설정 주소별 접근 차단, 도움말 칸의 폭 저장과 기본 배치, 한국어 저장 막대 이름은 코드로 대조했다.
 - **다루지 않는 것**:
   - `GET /settings`·`PATCH /settings`를 부를 권한, 값 검사, `If-Match`와 412 `revision_mismatch`, 판이 섞였거나 기능을 모르는 노드가 있을 때의 409, 기본값으로 돌아간 절, 감사, CLI `settings` — `cluster-settings`
   - 할당 배율 말고 다른 카드의 줄과 그 절만의 검사: 사용 통계 보내기 — `telemetry`, Prometheus — `prometheus`, 탄소 — `energy`, DPM — `dpm`, 스마트 PDU — `pdu`, 업데이트 채널 — `node-updates`, 종료 정책 — `host-shutdown`, HA 예약과 동시 시작 수 — `ha-recovery`, 불안정 노드 판단 — `ha-flap`, 투표 멤버 상한 — `raft-voters`, CPU 기준 — `cpu-baseline`, 라이브 마이그레이션 — `migration-admission`, 잠금 모드 — `lockdown`, 호스트 신뢰 — `host-trust`

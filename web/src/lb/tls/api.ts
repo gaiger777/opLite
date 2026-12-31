@@ -52,13 +52,15 @@ export function certChoices(
   acme: readonly Certificate[],
   perms: Permissions,
   lb: LoadBalancer | null,
+  /** ACME 인증서의 사용 위치. 서버는 그 위치로 만든 것만 받는다. */
+  install: Certificate["spec"]["install"] = "load_balancer",
 ): CertChoice[] {
   const out: CertChoice[] = [
     ...uploaded
       .filter((c) => perms.has("network.config", objectTarget("tls-certificate", c)))
       .map((c) => ({ id: `uploaded:${c.id}`, name: c.name, names: c.names })),
     ...(perms.has("cluster.admin") ? acme : [])
-      .filter((c) => c.spec.install === "load_balancer")
+      .filter((c) => c.spec.install === install)
       .map((c) => ({ id: `acme:${c.id}`, name: c.name, names: c.spec.names })),
   ];
   for (const c of lb?.certificates ?? []) {

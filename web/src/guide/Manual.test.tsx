@@ -3,6 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { closeManual, ManualButton, ManualHost } from "@/guide/manualEntry";
+import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { act } from "react";
@@ -89,4 +90,21 @@ it("leaves out pages the user may not open", async () => {
   await screen.findByRole("article");
   expect(within(contents()).queryByRole("button", { name: "AI assistant" })).toBeNull();
   expect(within(contents()).getByRole("button", { name: "Dashboard" })).toBeInTheDocument();
+});
+
+it("searches only the parts of a page the user is shown", async () => {
+  mockLists({});
+  const user = userEvent.setup();
+  renderPage(page, { as: { ...ADMIN, role: "viewer" } });
+  await user.click(await screen.findByRole("button", { name: "Help" }));
+  await screen.findByRole("article");
+  const part = (name: string) => i18n.t(`helpInfo.networks.page.${name}`);
+  const search = screen.getByRole("searchbox", { name: "Search the help" });
+  const found = () => within(contents()).queryByRole("button", { name: "Networks" });
+  await user.click(search);
+  await user.paste(part("what").slice(0, 40));
+  expect(found()).toBeInTheDocument();
+  await user.clear(search);
+  await user.paste(part("caution").slice(0, 40));
+  expect(found()).toBeNull();
 });

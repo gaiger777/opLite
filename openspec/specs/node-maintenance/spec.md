@@ -1,6 +1,6 @@
 # node-maintenance
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 placement · 계보 계획 39, 101, 148, 177, 179, 180 (함께 읽음 42, 50, 94, 106, 118, 149), 199 · 안내서 `docs/guide/cluster.md#노드-유지보수와-비우기`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 placement · 계보 계획 39, 101, 148, 177, 179, 180 (함께 읽음 42, 50, 94, 106, 118, 149), 199, 195 · 안내서 `docs/guide/cluster.md#노드-유지보수와-비우기`
 
 ## Purpose
 
@@ -84,6 +84,13 @@ API는 `POST /nodes/{key}/maintenance`, `POST /nodes/{key}/drain`, `POST /nodes/
 
 API는 `POST /nodes/{key}/drain`을 받으면 노드를 유지보수로 바꾼 뒤(이미면 그대로) 그 노드에서 도는 Task `node-drain`을 만들어 202로 답해야
 한다(SHALL).
+
+#### Scenario: 마지막으로 응답하는 S3 게이트웨이를 비운다
+
+- **GIVEN** 관리 Ceph가 준비되고 모든 노드가 `ceph-maintenance`를 지원한다. 아직 유지보수가 아닌 대상에만 응답하는 게이트웨이가 있다
+- **WHEN** 다른 조건을 만족한 채 `force` 없이 비우기를 요청한다
+- **THEN** 409 `ceph_not_ok_to_stop`이다. 유지보수 표시를 쓰거나 `node-drain` Task를 만들기 전에 거절한다
+- **AND** 이미 유지보수 중이거나 `force=true`이면 이 검사를 생략한다. 진행 중인 비우기와 `node-drain` 기능 검사는 먼저 한다
 
 #### Scenario: 비우기를 요청한다
 
@@ -677,7 +684,7 @@ CLI `node drain`은 비우기 Task를 만들고, `--wait`이면 Task가 끝나�
 | 유지보수 API는 표시만 바꾸고 VM을 옮기지 않는다 | `crates/orbivisor-api/src/drain.rs::set_node_maintenance` `crates/orbivisor-api/src/drain.rs::set_maintenance_to` `crates/orbivisor-api/src/drain.rs::MaintenanceRequest` | `crates/orbivisor-api/tests/node_folders.rs::a_host_folder_grant_delegates_maintenance_only` | 시험 |
 | 유지보수·비우기·얼림 풀기는 그 노드의 `node.maintain`으로 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-types/src/authz.rs::NodeMaintain` | `crates/orbivisor-api/tests/node_folders.rs::a_host_folder_grant_delegates_maintenance_only` `crates/orbivisor-api/tests/drain.rs::drain_puts_the_node_in_maintenance_and_creates_a_task` `crates/orbivisor-api/tests/ha.rs::a_frozen_offline_node_is_not_recovered_until_unfrozen` | 시험 |
 | 유지보수 중이거나 꺼지는 중인 노드에는 VM을 새로 놓지 않는다 | `crates/orbivisor-api/src/scheduler.rs::base_fits` `crates/orbivisor-api/src/balance.rs::target_node` `crates/orbivisor-api/src/vms.rs::check_migration` | `crates/orbivisor-api/src/scheduler.rs::node_fits_names_why_a_node_cannot_run_the_vm` `crates/orbivisor-api/tests/migrate.rs::migrate_checks_the_nodes` | 시험 |
-| 비우기 요청은 노드를 유지보수로 바꾸고 그 노드에 Task를 만든다 | `crates/orbivisor-api/src/drain.rs::drain_node` `crates/orbivisor-api/src/drain.rs::start_drain` | `crates/orbivisor-api/tests/drain.rs::drain_puts_the_node_in_maintenance_and_creates_a_task` `crates/orbivisor-api/tests/drain.rs::drain_of_an_empty_node_succeeds` `crates/orbivisor-api/tests/two_nodes.rs::drain_moves_running_vms_to_the_other_node` | 시험 |
+| 비우기 요청은 노드를 유지보수로 바꾸고 그 노드에 Task를 만든다 | `crates/orbivisor-api/src/drain.rs::drain_node` `crates/orbivisor-api/src/drain.rs::start_drain` `crates/orbivisor-api/src/ceph.rs::check_ok_to_stop` | `crates/orbivisor-api/tests/drain.rs::drain_puts_the_node_in_maintenance_and_creates_a_task` `crates/orbivisor-api/tests/drain.rs::drain_of_an_empty_node_succeeds` `crates/orbivisor-api/tests/two_nodes.rs::drain_moves_running_vms_to_the_other_node` | 시험 |
 | 위트니스와 오프라인 노드는 비우지 않는다 | `crates/orbivisor-api/src/drain.rs::start_drain` | `crates/orbivisor-api/tests/drain.rs::drain_needs_an_online_node_that_is_not_a_witness` | 시험 |
 | 한 노드의 비우기는 한 번에 하나다 | `crates/orbivisor-api/src/drain.rs::start_drain` `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/tasks.rs::start` | `crates/orbivisor-api/tests/drain.rs::drain_puts_the_node_in_maintenance_and_creates_a_task` | 시험 |
 | 모든 노드가 `node-drain`을 알릴 때만 비운다 | `crates/orbivisor-api/src/drain.rs::start_drain` `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::FEATURES` | `crates/orbivisor-api/tests/drain.rs::drain_needs_every_node_to_support_it` | 시험 |
@@ -701,6 +708,7 @@ CLI `node drain`은 비우기 Task를 만들고, `--wait`이면 Task가 끝나�
 
 ## 확인 메모
 
+- **계보** — 계획 195의 S3 인계 조건을 비우기 전에 확인한다. 유지보수 요청의 거절과 강제 진행은 `crates/orbivisor-api/tests/ceph.rs::the_last_gateway_node_warns_before_maintenance`의 단언이고, 비우기 자체와 사전 검사 순서는 코드 대조다. 후보 판정은 `ceph-lifecycle`에서 다룬다.
 - **439f0bb0 대조** — 시작 예약과 실행 중인 업그레이드를 구분했다. 예약만 있을 때의 동시 동작은 코드 대조다.
 
 - **이번 증분** — 계획 177·179에서 인계와 재보호 대기를 추가했다. 보조 후보가 돌아왔을 때의 대기와 다시 사라졌을 때의 실패를 모의 시험에서 단언한다. 계획 180의 노드 종료 미리 보기는 `change-rehearsal`에서 다룬다. 실제 비우기와 예행의 순서 차이는 `Q-420`이다.

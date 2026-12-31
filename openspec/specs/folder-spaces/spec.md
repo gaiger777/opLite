@@ -1,6 +1,6 @@
 # folder-spaces
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 access · 계보 계획 83, 102, 194 · 안내서 `docs/guide/folders.md#종류-폴더를-공간으로업그레이드`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 access · 계보 계획 83, 102, 194, 195 · 안내서 `docs/guide/folders.md#종류-폴더를-공간으로업그레이드`
 
 ## Purpose
 
@@ -358,6 +358,11 @@ API는 모든 노드가 `spaces-only`를 알리면 폴더를 `vm`·`network`·`s
 - **WHEN** 리더가 스토리지 폴더 `teamA`를 같은 이름의 공간으로 합치고 그 안의 `shared-folder` 객체 `docs`를 옮긴다
 - **THEN** 읽은 리비전으로 `spec.folder`만 새 공간 id로 바꾼다. `docs`의 id와 레이블, 풀, 크기 제한은 그대로다
 
+#### Scenario: 스토리지 폴더에 버킷이 있다
+
+- **WHEN** 같은 이름의 공간과 스토리지 폴더를 합치는 조건을 충족하고 그 폴더 안에 버킷 `logs`가 있다
+- **THEN** 리더가 `s3-bucket`도 이동 대상으로 읽고 읽은 리비전으로 `spec.folder`를 대상 공간 id로 바꾼다. 버킷 id·레이블·크기 제한·접근 키 설정은 유지한다
+
 #### Scenario: 하위 폴더의 grant
 
 - **GIVEN** 합치는 네트워크 폴더의 하위 폴더 `prod`에 따로 건 grant가 있다
@@ -502,6 +507,8 @@ CLI의 `folder convert <FOLDER>`는 폴더를 id로 풀어 `--to`(기본 `worksp
 
 ## 확인 메모
 
+- **8c7a58b3 대조** — 스토리지 폴더를 공간에 합칠 때 버킷을 수집하고 이동하는 두 단계를 확인했다.
+
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-01-folder-workspace-design.md`와 계획 83이 공간과 종류 바꾸기(`PATCH {kind}`, `folder convert`), 기능
     `folder-workspaces`를 만들었다. 부모의 `inventory.folder`를 함께 보는 것과 맨 위의 이름 하나 규칙은 계획 83의 리뷰에서 더해졌다.
@@ -529,7 +536,7 @@ CLI의 `folder convert <FOLDER>`는 폴더를 id로 풀어 `--to`(기본 `worksp
   - `docs/guide/folders.md` 호스트 폴더와 공간 전용 노드 그룹 — `folder create rack-a --kind host`로 호스트 폴더를 만든다 — 모든 노드가 `spaces-only`를 알리면
     공간이 만들어진다(같은 문서의 업그레이드 절은 맞다).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - `shared-folder`를 합치는 경우는 코드에서 확인했다.
+  - `shared-folder`와 `s3-bucket`을 합치는 경우는 코드에서 확인했다.
   - 모든 노드가 공간을 알 때만 공간을 만들고 종류를 바꾼다: "호스트 폴더를 바꾼다".
   - 종류 바꾸기의 한쪽은 공간이다: 시험은 상태 400만 보고 메시지는 보지 않는다.
   - 공간으로 바꿔도 담긴 것과 권한은 그대로다: "할당량이 있는 폴더", "폴더 id를 가리키던 설정".

@@ -59,8 +59,6 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const remote = useApiScope();
   const hubRole = useOptionalPrincipal()?.role ?? "admin";
   const role = scopedRole(hubRole, remote);
-  // 원격 범위에서 admin이 아니면 원격 권한을 묻지 않는다(중계가 막는다)
-  const askPermissions = remote === null || hubRole === "admin";
   // 지표 스트림(계획 100-4)은 이 클러스터의 watch에만 싣는다(원격 중계 너머의 옛 서버는 모르는 쿼리를 거절한다).
   const [metrics] = useState(() => new MetricsHub());
 
@@ -163,21 +161,19 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       let views: ViewKind[];
       let settings: boolean;
       try {
-        const perms = askPermissions
-          ? await within(
-              queryClient
-                .fetchQuery({
-                  queryKey: PERMISSIONS_KEY,
-                  queryFn: ({ signal }) => fetchPermissions(client, signal),
-                  retry: false,
-                })
-                .then(
-                  (mine) => new Permissions(mine),
-                  // 받지 못하면 전역 역할로 본다(서버가 막는 것은 그대로다).
-                  () => Permissions.fromRole(role),
-                ),
-            )
-          : Permissions.fromRole(role);
+        const perms = await within(
+          queryClient
+            .fetchQuery({
+              queryKey: PERMISSIONS_KEY,
+              queryFn: ({ signal }) => fetchPermissions(client, signal),
+              retry: false,
+            })
+            .then(
+              (mine) => new Permissions(mine),
+              // 받지 못하면 전역 역할로 본다(서버가 막는 것은 그대로다).
+              () => Permissions.fromRole(role),
+            ),
+        );
         kinds = KINDS.filter((kind) => perms.lists(kind));
         views = remote === null ? VIEW_KINDS.filter((kind) => perms.reads(kind)) : [];
         settings = perms.reads("settings");
@@ -334,7 +330,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       socket?.close();
       socket = null;
     };
-  }, [queryClient, role, client, remote, askPermissions, metrics]);
+  }, [queryClient, role, client, remote, metrics]);
 
   return (
     <LiveContext value={status}>

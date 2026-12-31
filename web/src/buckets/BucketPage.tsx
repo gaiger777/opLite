@@ -136,7 +136,7 @@ function BucketView({ bucket }: { bucket: Bucket }) {
       <Section title={t("buckets.used")} description={t("buckets.usedHint")} card>
         {used === undefined ? (
           <p className="text-sm text-muted-foreground">{t("buckets.usedUnknown")}</p>
-        ) : spec.quota_bytes ? (
+        ) : spec.quota_bytes || spec.quota_objects ? (
           <UsageMeter
             label={t("buckets.used")}
             hideLabel
@@ -144,8 +144,10 @@ function BucketView({ bucket }: { bucket: Bucket }) {
               {
                 name: t("buckets.size"),
                 value: used,
-                total: spec.quota_bytes,
-                text: `${formatBytes(used)} / ${formatBytes(spec.quota_bytes)}`,
+                total: spec.quota_bytes ?? 0,
+                text: spec.quota_bytes
+                  ? `${formatBytes(used)} / ${formatBytes(spec.quota_bytes)}`
+                  : `${formatBytes(used)} ${t("buckets.noLimit")}`,
                 overText: "",
               },
               ...(spec.quota_objects

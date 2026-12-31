@@ -247,8 +247,9 @@ pub struct BucketConnection {
     responses((status = 200, body = BucketConnection), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn get_bucket_connection(
     State(state): State<Arc<AppState>>,
-    Path(_key): Path<String>,
+    Path(key): Path<String>,
 ) -> Result<Json<BucketConnection>, ApiError> {
+    lookup::<BucketSpec>(&state.cluster, &key)?;
     let (_, s3) = enabled(&state.cluster)?;
     let ca_pem = match s3.certificate {
         Some(_) => None,
@@ -283,6 +284,8 @@ pub(crate) fn check_new(
     spec: &mut BucketSpec,
 ) -> Result<(), ApiError> {
     validate_name(name).map_err(invalid)?;
+    // 경로에서 id와 가려야 하므로 UUID 모양의 이름은 받지 않는다.
+    crate::resources::check_name(name)?;
     if !spec.keys.is_empty() {
         return Err(invalid(
             "make the access keys after the bucket (POST /buckets/{key}/keys)",
@@ -582,12 +585,22 @@ pub struct BucketKeyCreated {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub task: Option<Uuid>,
+    /// 교체했으면 옛 키(이름 뒤에 `-old`가 붙는다)를 쓸 수 있는 마지막 때(유닉스 ms). 옛 키의 만료가 겹치는 시간보다 이르면 그 만료다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub old_expires_at: Option<u64>,
 }
 
 type Created = (StatusCode, HeaderMap, Json<BucketKeyCreated>);
 
 /// 게이트웨이에 맞추고 잠시 기다린 뒤 비밀을 돌려준다. 맞추지 못해도 비밀은 돌려준다: 키는 이미 있고 비밀은 다시 볼 수 없다.
-async fn hand_over(state: &AppState, bucket: Uuid, name: String, keys: S3Keys) -> Created {
+async fn hand_over(
+    state: &AppState,
+    bucket: Uuid,
+    name: String,
+    keys: S3Keys,
+    old_expires_at: Option<u64>,
+) -> Created {
     let task = match apply(state, bucket).await {
         Ok(task) => Some(task.id),
         Err(e) => {
@@ -610,6 +623,7 @@ async fn hand_over(state: &AppState, bucket: Uuid, name: String, keys: S3Keys) -
         secret_key: keys.secret_key.expose().to_string(),
         applied,
         task,
+        old_expires_at,
     };
     (StatusCode::CREATED, headers, Json(created))
 }
@@ -666,7 +680,7 @@ pub async fn create_bucket_key(
     })
     .await?;
     audit.detail(format!("s3-bucket key-create {} {name}", bucket.name));
-    Ok(hand_over(&state, bucket.id, name, keys).await)
+    Ok(hand_over(&state, bucket.id, name, keys, None).await)
 }
 
 fn removed() -> ApiError {
@@ -857,5 +871,8 @@ pub async fn rotate_bucket_key(
         "s3-bucket key-rotate {} {name} overlap {overlap}h",
         bucket.name
     ));
-    Ok(hand_over(&state, bucket.id, name, keys).await)
+    let old_until = (state.cluster.get::<BucketSpec>(bucket.id).ok().flatten())
+        .and_then(|b| b.spec.keys.into_iter().find(|k| k.uid == old_uid))
+        .and_then(|k| k.expires_at);
+    Ok(hand_over(&state, bucket.id, name, keys, old_until).await)
 }

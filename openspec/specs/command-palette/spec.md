@@ -1,6 +1,6 @@
 # command-palette
 
-> 기준 main `1100a375` (2026-12-31) · 도메인 web · 계보 계획 61, 62, 70, 77, 78, 80, 83, 84, 87, 88, 110, 200 · 안내서 `docs/guide/web-ui.md#명령-팔레트`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 web · 계보 계획 61, 62, 70, 77, 78, 80, 83, 84, 87, 88, 110, 195, 200, 201 · 안내서 `docs/guide/web-ui.md#명령-팔레트`
 
 ## Purpose
 
@@ -202,6 +202,11 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 팔레트는 메뉴 지도의 항목, 화면 탭, 폴더 보기를 `묶음 › 항목 › 탭` 이름의 이동 항목으로 내되, 이 사용자의 권한으로 열 수 없는 항목과 화면 탭, 그리고
 기능을 알리지 않는 노드가 있거나 레이블을 단 VM이 없어 메뉴에서 뺀 항목은 빼고, GPU를 알린 노드가 없어 메뉴에서 뺀 GPU 화면은 남겨야 한다(SHALL).
 
+#### Scenario: 관리 묶음과 내 계정
+
+- **WHEN** 루트 `cluster.admin`이 없는 운영자가 전체 클러스터·설정·사용자·권한·보안 패치 화면을 찾는다
+- **THEN** 네 관리 항목과 탭은 이동 결과에 없다. 별도 내 계정의 토큰과 2단계 인증은 계속 찾을 수 있다
+
 #### Scenario: 전역 역할로 숨긴 로컬 메뉴
 
 - **WHEN** 해당 역할의 메뉴를 숨긴 뒤 이동할 화면을 검색한다
@@ -262,8 +267,14 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 
 #### Scenario: 옛 묶음 이름
 
-- **WHEN** 영어 화면에서 예전 영역 이름 `settings`를 친다
+- **WHEN** 관리자가 영어 화면에서 예전 영역 이름 `settings`를 친다
 - **THEN** 관리 묶음의 "Administration › Settings › General & updates"가 나온다
+
+#### Scenario: 통합한 역할 화면과 버킷을 찾는다
+
+- **GIVEN** 관리자에게 사용자·권한과 스토리지 메뉴가 보인다
+- **WHEN** 한국어 화면에서 `역할별 메뉴`와 `RGW`를 각각 검색한다
+- **THEN** 앞의 결과는 통합한 `/settings/roles`, 뒤의 결과는 S3 버킷 목록 `/buckets`으로 연결된다
 
 ### Requirement: 빈 입력에는 즐겨찾기와 최근 항목부터 보인다
 
@@ -289,7 +300,7 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 #### Scenario: 현재 화면의 매뉴얼을 연다
 
 - **WHEN** 매뉴얼 명령을 고른다
-- **THEN** 현재 경로가 속한 메뉴 화면을 찾아 매뉴얼을 연다. 대응하는 화면이 없으면 대시보드를 쓴다. 단축키 표와는 별도 명령이다
+- **THEN** 현재 경로가 속한 메뉴 화면을 찾아 매뉴얼을 연다. 대응하는 화면이 없으면 대시보드를 쓴다. 단축키 표와는 별도 명령이다. 허용한 목차에 해당 화면이 없으면 내 역할 단원을 연다.
 
 #### Scenario: 만들기
 
@@ -646,7 +657,7 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 | 묶음의 차례는 정해져 있다 | `web/src/palette/CommandPalette.tsx::GROUPS` `web/src/palette/CommandPalette.tsx::usePaletteItems` | — | 코드 |
 | IP와 MAC과 대역으로 찾는다 | `web/src/palette/rank.ts::candidateScore` `web/src/palette/rank.ts::inCidr` `web/src/palette/CommandPalette.tsx::vmAddresses` `web/src/palette/CommandPalette.tsx::hostOf` | `web/src/palette/rank.test.ts` `web/src/palette/CommandPalette.test.tsx` | 시험 |
 | 메뉴 항목과 화면 탭은 열 수 있는 것만 이동 항목으로 낸다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/nav.ts::visibleItems` `web/src/layout/nav.ts::pageVisible` `web/src/layout/menuGate.ts::useMenuGate` `web/src/layout/nav.ts::readsAudit` `web/src/layout/menuGate.ts` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
-| 옛 이름과 다른 이름으로도 화면을 찾는다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/nav.ts::GROUPS` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
+| 옛 이름과 다른 이름으로도 화면을 찾는다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/nav.ts::GROUPS` `web/src/i18n/ko.json` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
 | 빈 입력에는 즐겨찾기와 최근 항목부터 보인다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` | `web/src/palette/CommandPalette.test.tsx` | 시험 |
 | 명령은 할 수 있는 것만 보인다 | `web/src/palette/CommandPalette.tsx::usePaletteItems` `web/src/layout/create.ts::createItems` `web/src/layout/create.ts::CREATE_ITEMS` `web/src/guide/manualEntry.tsx::openManual` | `web/src/palette/CommandPalette.test.tsx` `web/src/layout/create.test.ts` `web/src/guide/Manual.test.tsx` | 시험 |
 | 동작 문법은 두 언어의 동사를 앞이나 뒤에서 읽는다 | `web/src/palette/parse.ts::parseCommand` `web/src/palette/parse.ts::VERB_ALIASES` `web/src/palette/parse.ts::PHRASES` `web/src/palette/CommandPalette.tsx::byPrefix` | `web/src/palette/parse.test.ts` `web/src/palette/CommandPalette.test.tsx` | 시험 |
@@ -667,7 +678,7 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
 
 ## 확인 메모
 
-- **1100a375 대조** — 메뉴 숨김에 따른 이동 결과와 매뉴얼 명령을 구분했다. 검색 결과 필터는 코드 대조다.
+- **계보** — 계획 195의 버킷과 201의 통합 역할 화면은 메뉴 표의 검색어를 쓴다. 관리 묶음은 `pageVisible`의 관리자 조건을 따르고 역할별 숨김은 `visibleItems`가 적용한다. 리소스 목록과 명령은 따로 구성한다.
 
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-18-ui-ux-redesign-design.md`의 §5.2·§5.7과 계획 61이 팔레트, 점수, 동작 문법, 즐겨찾기, 최근 항목을 만들었다.
@@ -694,7 +705,7 @@ IPv4 CIDR이면 그 대역에 드는 주소를 가진 것을 찾아야 한다(SH
   - 팔레트는 단축키와 찾기 단추로 열고 닫는다: "다른 대화상자가 열려 있다", "글을 쓰는 칸 안".
   - 볼 수 있는 리소스만 찾는다: "노드를 읽을 수 없는 사용자"와 VM 말고 다른 종류. "다른 폴더의 VM"은 브라우저 시험 `web/e2e/permissions.spec.ts`만 단언한다.
   - 묶음마다 여덟 개까지 보인다: "빈 입력의 명령", 동작 묶음과 즐겨찾기·최근 묶음의 8개(시험은 `rank`만 본다).
-  - 메뉴 항목과 화면 탭은 열 수 있는 것만 이동 항목으로 낸다: "모든 노드가 계량을 알지 못한다", "쿠버네티스로 쓰는 VM이 없다", "메뉴에 없는 내 계정".
+  - 메뉴 항목과 화면 탭은 열 수 있는 것만 이동 항목으로 낸다: "모든 노드가 계량을 알지 못한다", "쿠버네티스로 쓰는 VM이 없다", "메뉴에 없는 내 계정". 관리 묶음 네 항목의 제외, 역할별 숨김, 역할·버킷 검색어와 매뉴얼의 내 역할 대체도 코드 대조다.
   - 빈 입력에는 즐겨찾기와 최근 항목부터 보인다: "기억이 없는 사용자", 다른 리소스 묶음이 없는 것.
   - 명령은 할 수 있는 것만 보인다: 밀도, 로그아웃, 처음 설정 도우미 명령과 그 권한, "만들 수 있는 종류"의 목록 전부("폴더에서만 만들 수 있다"는
     `web/src/layout/create.test.ts`가 표의 셈으로 단언한다).

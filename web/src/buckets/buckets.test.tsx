@@ -48,6 +48,8 @@ const S3: S3View = {
   certificate: { names: ["s3.example.com"] },
 };
 const SECRET = "s3cr3t-value-shown-once";
+/** 옛 키가 먼저 만료되면 서버가 겹치는 시간보다 이른 때를 준다. */
+const OLD_UNTIL = Date.UTC(2027, 0, 2, 3, 4);
 
 function key(name: string, more: Partial<BucketKey> = {}): BucketKey {
   return { uid: `uid-${name}`, name, access_key: `AK-${name}`, ...more } as BucketKey;
@@ -87,8 +89,9 @@ function serve(items: Bucket[], s3: S3View | null = S3) {
   };
   const made = async ({ request }: { request: Request }) => {
     await note(request);
+    const rotated = request.url.endsWith("/rotate") && { old_expires_at: OLD_UNTIL };
     return HttpResponse.json(
-      { name: "app", access_key: "AK-new", secret_key: SECRET, applied: true },
+      { name: "app", access_key: "AK-new", secret_key: SECRET, applied: true, ...rotated },
       { status: 201 },
     );
   };
@@ -195,7 +198,15 @@ it("writes settings a client can use as they are", () => {
   expect(aws).toContain("aws --endpoint-url https://s3.example.com s3 ls s3://logs");
   expect(aws).toContain("AWS_CA_BUNDLE");
   // 쓰기 전용 키는 목록을 볼 수 없다.
-  expect(snippet("aws", "logs", CONNECTION, made, false)).not.toContain("s3 ls");
+  expect(snippet("aws", "logs", CONNECTION, made, "write_only")).not.toContain("s3 ls");
+  // 읽기 전용 키는 올릴 수 없다.
+  const read = snippet("aws", "logs", CONNECTION, made, "read_only");
+  expect(read).toContain("s3 cp s3://logs/file.txt .");
+  expect(read).toContain("s3 ls s3://logs");
+  expect(read).not.toContain("file.txt s3://logs");
+  expect(snippet("rclone", "logs", CONNECTION, made, "read_only")).toContain(
+    "copy orbivisor:logs ./data",
+  );
   const rclone = snippet("rclone", "logs", { ...CONNECTION, ca_pem: undefined }, made);
   expect(rclone).toContain("secret_access_key = SK");
   expect(rclone).toContain("no_check_bucket = true");
@@ -212,6 +223,12 @@ it("checks the gateway settings", () => {
   expect(s3Errors({ ...v, host: "S3.example.com" }).host).toBeDefined();
   expect(s3Errors({ ...v, addresses: "10.0.0.5" }).addresses).toBeDefined();
   expect(s3Errors({ ...v, port: "70000" }).port).toBeDefined();
+  // 관리 API의 포트, IP 주소, 인증서에 넣지 못할 긴 이름
+  expect(s3Errors({ ...v, port: "8006" }).port).toBeDefined();
+  expect(s3Errors({ ...v, host: "10.0.0.5" }).host).toBeDefined();
+  const long = (n: number) => `${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(n - 122)}`;
+  expect(s3Errors({ ...v, host: `${long(180)}.example` }).host).toBeUndefined();
+  expect(s3Errors({ ...v, host: `${long(182)}.example` }).host).toBeDefined();
 });
 
 it("lists buckets with their usage, why one failed, and creates one", async () => {
@@ -298,7 +315,10 @@ it("shows a new secret once and keeps the old key for the chosen time", async ()
   await user.selectOptions(within(ask).getByRole("combobox"), "72");
   await user.click(within(ask).getByRole("button", { name: "Rotate" }));
   const rotated = await screen.findByRole("dialog", { name: "Access key app" });
-  expect(within(rotated).getByText(/renamed to app-old .* 72 hours/)).toBeVisible();
+  const until = new Date(OLD_UNTIL).toLocaleString();
+  expect(
+    within(rotated).getByText(`The old key is renamed to app-old and works until ${until}.`),
+  ).toBeVisible();
   expect(sent[1]).toMatchObject({
     call: `POST /buckets/${logs.id}/keys/app/rotate`,
     body: { overlap_hours: 72 },
@@ -420,10 +440,30 @@ it("shows the gateways, what to do about a silent one, and changes the settings"
   await user.type(within(form).getByLabelText("Port"), "8443");
   await user.click(within(form).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(sent).toHaveLength(1));
-  expect(sent[0]).toEqual({
-    host: "s3.example.com",
-    addresses: ["10.0.0.50/24", "10.0.0.51/24"],
-    port: 8443,
-    certificate: null,
-  });
+  // 바꾼 것만 보낸다.
+  expect(sent[0]).toEqual({ port: 8443 });
+});
+
+it("goes on with enabling S3 when no gateway was made", async () => {
+  const user = userEvent.setup();
+  const sent: unknown[] = [];
+  serve([], { ...S3, gateways: [] });
+  server.use(
+    http.post(apiUrl("/ceph/s3"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json(task("t1", "ceph-s3-enable", "x"), { status: 202 });
+    }),
+  );
+  renderPage(<S3Section admin />, { path: "/ceph" });
+  await user.click(await screen.findByRole("button", { name: "Add gateway" }));
+  const form = await screen.findByRole("dialog");
+  await user.click(within(form).getByRole("button", { name: "Add gateway" }));
+  await waitFor(() => expect(sent).toEqual([{ s3: S3.settings, nodes: [NODE.name] }]));
+});
+
+it("shows the object limit of a bucket without a size limit", async () => {
+  const logs = bucket("logs", { quota_objects: 90 }, { used_bytes: GIB, objects: 40 });
+  serve([logs]);
+  show(logs);
+  expect(await screen.findByText("40 / 90")).toBeVisible();
 });

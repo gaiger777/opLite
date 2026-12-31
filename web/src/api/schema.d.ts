@@ -13925,6 +13925,11 @@ export interface components {
             /** @description 게이트웨이가 이 키를 받아들이는지. 거짓이면 `task`가 끝난 뒤에 쓸 수 있고, `task`도 없으면 10분 안에 저절로 맞춘다. */
             applied: boolean;
             name: string;
+            /**
+             * Format: int64
+             * @description 교체했으면 옛 키(이름 뒤에 `-old`가 붙는다)를 쓸 수 있는 마지막 때(유닉스 ms). 옛 키의 만료가 겹치는 시간보다 이르면 그 만료다.
+             */
+            old_expires_at?: number;
             /** @description 비밀 키. 다시 볼 수 없다. 잃으면 키를 교체한다. */
             secret_key: string;
             /** Format: uuid */

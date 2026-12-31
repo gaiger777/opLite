@@ -1,6 +1,6 @@
 # api-availability
 
-> 기준 main `79184548` (2026-12-27) · 도메인 cluster · 계보 계획 46, 48, 73, 100, 171 · 안내서 `docs/guide/cluster.md#앞단-프록시와-vip-api-가용성`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 cluster · 계보 계획 46, 48, 73, 100, 171, 195 · 안내서 `docs/guide/cluster.md#앞단-프록시와-vip-api-가용성`
 
 ## Purpose
 
@@ -403,6 +403,13 @@ API는 설정 `api_names`의 값이 32개를 넘거나 DNS 이름이나 IP가 �
 - **WHEN** 내장 `viewer`가 `api_names`를 바꾼다
 - **THEN** 403이다
 
+#### Scenario: S3 호스트와 관리 이름이 겹친다
+
+- **GIVEN** S3가 `s3.example.com`을 쓴다
+- **WHEN** `PATCH /settings`로 `api_names`에 `opl.s3.example.com`을, 또는 `web_origins`에 `https://s3.example.com:8006`을 넣는다
+- **THEN** 두 경우 모두 400 `invalid_request`다. 두 목록에서 새로 준 이름이나 출처의 호스트가 S3 호스트와 같거나 그 아래에 있으면 거절한다
+- **AND** 다른 도메인이라도 S3 인증서의 이름과 일치하거나 한 레이블 와일드카드가 덮는 이름이면 거절한다. 그 조건에 들지 않는 `opl.example.com`은 허용한다
+
 ### Requirement: 노드는 CA 잠금에 맞춰 API 이름을 담은 인증서를 교체한다
 
 노드는 설정 `api_names`가 바뀌면 CA가 열려 있을 때 직접 서명하고 잠겨 있을 때 서명받은 API 인증서를 불러와, 리스너를 멈추지 않고 새 TLS
@@ -542,8 +549,14 @@ orbivisord는 `[vip] addresses`에 값이 있을 때 Linux가 아니거나, 위�
 
 ### Requirement: 리더는 VIP를 가장 적게 가진 노드에 주고 살아 있는 주인은 옮기지 않는다
 
-리더는 VIP마다 주인을 `vip-holder` 기록으로 정하되, 살아 있고 그 VIP를 가질 수 있다고 알리는 주인은 그대로 두고, 그런 주인이 없는 VIP는 그 VIP를
+리더는 관리 VIP마다 주인을 `vip-holder` 기록으로 정하되, 살아 있고 그 VIP를 가질 수 있다고 알리는 주인은 그대로 두고, 그런 주인이 없는 VIP는 그 VIP를
 가질 수 있다고 알린 노드 가운데 VIP를 가장 적게 가진 노드(같으면 id가 작은 노드)에 줘야 한다(SHALL).
+
+#### Scenario: 한 게이트웨이에 S3 주소와 관리 VIP가 함께 몰렸다
+
+- **GIVEN** 일반 배정과 대기 중인 이전이 없고 새 리더의 한 리스 대기도 끝났다
+- **WHEN** S3 주소를 두 개 이상 적게 가진 다른 노드가 S3 주소를 맡을 수 있는 상태로 20초를 채우고 이동 대상 주소도 맡을 수 있다
+- **THEN** 리더는 `orbivisor.io/s3-address` 표시가 있는 주소 중 하나씩 재분배할 수 있다. 이때 기존 관리 VIP는 옮기지 않는다
 
 #### Scenario: VIP 둘과 노드 둘
 
@@ -576,7 +589,7 @@ orbivisord는 `[vip] addresses`에 값이 있을 때 Linux가 아니거나, 위�
 
 ### Requirement: 리더는 VIP를 쥐고 있을 수 있는 주인의 리스가 끝나야 옮긴다
 
-리더는 주인이 살아 있는 채로 그 VIP를 가질 수 있다고 더는 알리지 않을 때를 빼면, 주인의 마지막 리스 갱신에서 3초가 지나고 자기가 리더로서 배정을 시작한
+리더는 관리 VIP의 주인이 살아 있는 채로 그 VIP를 가질 수 있다고 더는 알리지 않을 때를 빼면, 주인의 마지막 리스 갱신에서 3초가 지나고 자기가 리더로서 배정을 시작한
 지 3초가 지나야 VIP를 다른 노드로 옮기고, 옮기는 동안 옛 주인의 갱신을 거부해야 한다(SHALL).
 
 #### Scenario: 주인이 죽는다
@@ -601,7 +614,7 @@ orbivisord는 `[vip] addresses`에 값이 있을 때 Linux가 아니거나, 위�
 
 ### Requirement: 노드는 준비된 동안에만, 리스가 끝나기 전까지만 VIP를 쥔다
 
-`[vip]`이 있는 노드는 헬스 체크가 200일 때만 1초마다 VIP 리스를 갱신하고, 자기가 주인인 VIP를 마지막으로 성공한 갱신을 보낸 때부터 2.5초까지만
+노드는 `[vip]`에 지정한 관리 VIP를 헬스 체크가 200일 때만 새로 맡을 후보에 포함하고, 1초마다 리스를 갱신해 자기가 주인인 VIP를 마지막으로 성공한 갱신을 보낸 때부터 2.5초까지만
 인터페이스에 붙여 두며, 준비되지 않으면 다음 갱신 차례에, 멈추면 곧바로 떼야 한다(SHALL).
 
 #### Scenario: 유지보수로 바꾼다
@@ -615,6 +628,18 @@ orbivisord는 `[vip] addresses`에 값이 있을 때 Linux가 아니거나, 위�
 - **GIVEN** VIP를 쥔 노드가 리더에 닿지 못한다
 - **WHEN** 마지막으로 성공한 갱신을 보낸 지 2.5초가 된다
 - **THEN** 답을 더 기다리지 않고 VIP를 뗀다
+
+#### Scenario: 게이트웨이의 응답과 관리 VIP를 구분한다
+
+- **WHEN** 노드가 API 역할 검사만 통과하지 못하고 S3 게이트웨이는 응답한다
+- **THEN** 관리 VIP를 새로 맡지 않는다. `[vip]` 설정이 없어도 게이트웨이는 자신에게 연결된 서브넷의 S3 주소를 맡을 수 있다
+- **AND** 반대로 API가 준비된 채 게이트웨이만 응답을 멈추면 S3 주소를 떼고 관리 VIP는 유지한다
+
+#### Scenario: 맡을 수 있는 마지막 주소를 놓는다
+
+- **WHEN** 유지보수로 들어가며 지금 맡은 VIP를 모두 떼는 데 성공한다
+- **THEN** 에이전트가 직전 리스에 남아 있던 주소를 빼고 빈 목록을 한 번 보내 리더가 만료 전에도 다른 노드에 줄 수 있게 한다
+- **AND** API 역할 검사만 실패하고 관리 VIP를 떼지 못했다면 아직 붙은 주소를 갱신 목록에 포함한다. 다른 준비 조건도 실패하고 떼지 못한 주소가 남았으면 리스 갱신을 중단한다
 
 #### Scenario: 늦게 깬 노드
 
@@ -732,16 +757,16 @@ orbivisord는 설정 `[web] enabled`가 `false`이면(기본 `true`) `/api/` 밖
 | 허용 출처는 https 출처만 받는다 | `crates/orbivisor-api/src/settings.rs::web_origins` `crates/orbivisor-api/src/settings.rs::normalize_origin` `crates/orbivisor-api/src/settings.rs::secure_origin` | `crates/orbivisor-api/src/settings.rs::web_origins_are_checked_and_deduplicated` `crates/orbivisor-api/src/settings.rs::origins_are_compared_in_browser_form` `crates/orbivisor-api/tests/proxy.rs::web_origins_accept_cookie_requests_from_the_portal` | 시험 |
 | 허용 출처의 요청에는 CORS와 다른 사이트에서도 쓰는 쿠키로 답한다 | `crates/orbivisor-api/src/proxy.rs::allowed_origin` `crates/orbivisor-api/src/proxy.rs::layer` `crates/orbivisor-api/src/users.rs::session_set_cookie` | `crates/orbivisor-api/tests/proxy.rs::web_origins_accept_cookie_requests_from_the_portal` | 시험 |
 | 쿠키로 인증한 요청은 같은 출처나 허용 출처에서만 받는다 | `crates/orbivisor-api/src/auth.rs::check_cookie_origin` `crates/orbivisor-api/src/users.rs::logout` `crates/orbivisor-api/src/proxy.rs::unsafe_without_origin` | `crates/orbivisor-api/tests/proxy.rs::cross_site_cookie_writes_and_logouts_are_refused` `crates/orbivisor-api/tests/proxy.rs::cli_login_works_with_web_origins` `crates/orbivisor-api/src/proxy.rs::writes_without_origin_need_a_same_site_fetch` | 시험 |
-| API 이름은 DNS 이름이나 IP만 받는다 | `crates/orbivisor-api/src/settings.rs::api_names` `crates/orbivisor-api/src/settings.rs::normalize_api_name` | `crates/orbivisor-api/src/settings.rs::api_names_are_dns_names_or_ips` `crates/orbivisor-api/tests/api_cert.rs::api_names_are_added_to_the_api_certificate` | 시험 |
+| API 이름은 DNS 이름이나 IP만 받는다 | `crates/orbivisor-api/src/settings.rs::api_names` `crates/orbivisor-api/src/settings.rs::normalize_api_name` `crates/orbivisor-api/src/settings.rs::patch_settings` `crates/orbivisor-api/src/ceph_s3.rs::check_api_names` `crates/orbivisor-api/src/ceph_s3.rs::proves` | `crates/orbivisor-api/src/settings.rs::api_names_are_dns_names_or_ips` `crates/orbivisor-api/tests/api_cert.rs::api_names_are_added_to_the_api_certificate` `crates/orbivisor-api/tests/ceph.rs::an_api_name_under_the_s3_host_is_refused` | 시험 |
 | 노드는 CA 잠금에 맞춰 API 이름을 담은 인증서를 교체한다 | `crates/orbivisor-api/src/api_cert.rs::ApiCertAgent` `crates/orbivisor-api/src/api_cert.rs::Issuer` `crates/orbivisor-pki/src/lib.rs::api_cert` `crates/orbivisor-peer/src/tls.rs::ApiCert` `crates/orbivisor-api/src/cert_keeper.rs::wants` `crates/orbivisor-api/src/cert_keeper.rs::reason` `crates/orbivisor-pki/src/lib.rs::needs_renewal` | `crates/orbivisor-api/tests/api_cert.rs::a_locked_cluster_serves_the_certificate_kept_on_disk` `crates/orbivisor-api/tests/api_cert.rs::api_names_are_added_to_the_api_certificate` `crates/orbivisor-peer/src/tls.rs::api_cert_is_replaced_without_restarting_the_listener` `crates/orbivisord/tests/cluster.rs::api_names_are_served_by_the_api_listener` | 시험 |
 | API 이름용 인증서로는 노드가 될 수 없다 | `crates/orbivisor-pki/src/lib.rs::sign_api` `crates/orbivisor-pki/src/lib.rs::api_cert` | `crates/orbivisor-peer/tests/grpc.rs::strangers_and_non_members_are_refused` `crates/orbivisor-pki/src/lib.rs::api_cert_adds_names_to_those_of_the_node_cert` | 시험 |
 | 관리자 인증서와 ACME 인증서가 API 이름보다 먼저다 | `crates/orbivisord/src/config.rs::read_tls` `crates/orbivisord/src/member.rs::Services` `crates/orbivisor-api/src/api_cert.rs::Issuer` `crates/orbivisor-api/src/api_cert.rs::RECHECK` `crates/orbivisor-api/src/acme/install.rs::installable` | — | 코드 |
 | API는 HTTP/2와 HTTP/1.1을 함께 받는다 | `crates/orbivisor-peer/src/tls.rs::api_server_config_with` `crates/orbivisor-api/src/h2.rs::h2_compatible` `crates/orbivisor-api/src/h2.rs::before_routing` | `crates/orbivisor-api/tests/h2.rs::the_api_speaks_h2_with_rest_same_origin_cookies_and_websockets` `crates/orbivisor-api/tests/h2.rs::http1_clients_still_work` | 시험 |
 | 끝나지 않는 TLS 협상이 다른 연결을 막지 않는다 | `crates/orbivisor-peer/src/tls.rs::TlsListener` `crates/orbivisor-peer/src/tls.rs::HANDSHAKE_TIMEOUT` `crates/orbivisor-peer/src/tls.rs::MAX_HANDSHAKES` | `crates/orbivisor-peer/src/tls.rs::serves_axum_over_tls_with_the_node_certificate` | 시험 |
 | VIP 설정은 Linux의 일반 노드에서만 받는다 | `crates/orbivisord/src/config.rs::validate_vip` `crates/orbivisor-driver/src/vip.rs::VipAddress` | `crates/orbivisord/src/config.rs::vip_and_web_sections` `crates/orbivisor-driver/src/vip.rs::parses_vip_addresses` | 시험 |
-| 리더는 VIP를 가장 적게 가진 노드에 주고 살아 있는 주인은 옮기지 않는다 | `crates/orbivisor-api/src/vip.rs::plan` `crates/orbivisor-api/src/vip.rs::VipManager` `crates/orbivisor-types/src/vip.rs::VipHolderSpec` `crates/orbivisor-api/src/watch.rs::parse_kinds` | `crates/orbivisor-api/src/vip.rs::spreads_vips_over_nodes` `crates/orbivisor-api/src/vip.rs::keeps_a_live_holder_and_moves_an_expired_one` `crates/orbivisor-api/tests/vip.rs::gives_each_vip_to_a_different_node_and_moves_only_expired_holders` | 시험 |
+| 리더는 VIP를 가장 적게 가진 노드에 주고 살아 있는 주인은 옮기지 않는다 | `crates/orbivisor-api/src/vip.rs::plan` `crates/orbivisor-api/src/vip.rs::VipManager` `crates/orbivisor-types/src/vip.rs::VipHolderSpec` `crates/orbivisor-api/src/watch.rs::parse_kinds` `crates/orbivisor-api/src/vip.rs::spread` `crates/orbivisor-api/src/vip.rs::track` `crates/orbivisor-api/src/vip.rs::spread_s3` | `crates/orbivisor-api/src/vip.rs::spreads_vips_over_nodes` `crates/orbivisor-api/src/vip.rs::keeps_a_live_holder_and_moves_an_expired_one` `crates/orbivisor-api/tests/vip.rs::gives_each_vip_to_a_different_node_and_moves_only_expired_holders` `crates/orbivisor-api/src/vip.rs::spreads_s3_addresses_over_steady_gateways` | 시험 |
 | 리더는 VIP를 쥐고 있을 수 있는 주인의 리스가 끝나야 옮긴다 | `crates/orbivisor-api/src/vip.rs::keeps` `crates/orbivisor-api/src/vip.rs::tick` `crates/orbivisor-api/src/vip.rs::VIP_LEASE` `crates/orbivisor-cluster/src/vip.rs::VipTable` | `crates/orbivisor-api/tests/vip.rs::gives_each_vip_to_a_different_node_and_moves_only_expired_holders` `crates/orbivisor-api/tests/vip.rs::a_new_leader_waits_a_lease_before_moving_an_unknown_holder` `crates/orbivisor-cluster/tests/vip_lease.rs::vip_fenced_node_is_rejected_until_the_mark_is_cleared` | 시험 (실기 미확인) |
-| 노드는 준비된 동안에만, 리스가 끝나기 전까지만 VIP를 쥔다 | `crates/orbivisor-api/src/vip.rs::agent` `crates/orbivisor-api/src/vip.rs::wanted` `crates/orbivisor-api/src/vip.rs::renew_limit` `crates/orbivisor-api/src/vip.rs::VIP_RELEASE_MARGIN` `crates/orbivisord/src/member.rs::Services` | `crates/orbivisor-api/tests/vip.rs::the_agent_holds_the_vip_only_while_it_is_the_ready_owner` `crates/orbivisor-api/tests/vip.rs::an_agent_that_wakes_up_late_releases_before_renewing` `crates/orbivisor-api/tests/vip.rs::the_agent_does_not_take_a_vip_owned_by_another_node` `crates/orbivisor-api/src/vip.rs::a_node_holds_its_vips_only_until_its_deadline` `crates/orbivisor-api/src/vip.rs::renewals_wait_at_most_until_the_deadline` | 시험 (실기 미확인) |
+| 노드는 준비된 동안에만, 리스가 끝나기 전까지만 VIP를 쥔다 | `crates/orbivisor-api/src/vip.rs::agent` `crates/orbivisor-api/src/vip.rs::wanted` `crates/orbivisor-api/src/vip.rs::renew_limit` `crates/orbivisor-api/src/vip.rs::VIP_RELEASE_MARGIN` `crates/orbivisord/src/member.rs::Services` `crates/orbivisor-api/src/vip.rs::ready` `crates/orbivisor-api/src/vip.rs::S3Places` | `crates/orbivisor-api/tests/vip.rs::the_agent_holds_the_vip_only_while_it_is_the_ready_owner` `crates/orbivisor-api/tests/vip.rs::an_agent_that_wakes_up_late_releases_before_renewing` `crates/orbivisor-api/tests/vip.rs::the_agent_does_not_take_a_vip_owned_by_another_node` `crates/orbivisor-api/src/vip.rs::a_node_holds_its_vips_only_until_its_deadline` `crates/orbivisor-api/src/vip.rs::renewals_wait_at_most_until_the_deadline` `crates/orbivisor-api/tests/vip.rs::the_management_vip_does_not_depend_on_the_gateway` `crates/orbivisor-api/tests/vip.rs::an_s3_address_follows_the_answering_gateway` `crates/orbivisor-api/tests/vip.rs::maintenance_moves_the_s3_address_first` | 시험 (실기 미확인) |
 | 붙인 VIP는 이웃에 알리고 지워지면 되살린다 | `crates/orbivisor-api/src/vip.rs::restore` `crates/orbivisor-api/src/vip.rs::announce` `crates/orbivisor-api/src/vip.rs::REASSERT_EVERY` `crates/orbivisor-driver/src/vip.rs::announce_args` | `crates/orbivisor-api/tests/vip.rs::a_vip_removed_outside_is_added_again` `crates/orbivisor-driver/src/vip.rs::builds_ip_and_arping_arguments` | 시험 (실기 미확인) |
 | 모든 노드가 vip 기능을 알 때만 내장 VIP를 쓴다 | `crates/orbivisor-api/src/vip.rs::every_node_knows_vips` `crates/orbivisor-api/src/cluster.rs::missing_feature` | `crates/orbivisor-api/tests/vip.rs::vips_wait_until_every_node_knows_them` | 시험 |
 | 죽은 프로세스가 남긴 VIP는 기록을 보고 뗀다 | `crates/orbivisor-driver/src/vip.rs::VipRecord` `crates/orbivisor-driver/src/vip.rs::release_recorded` `crates/orbivisor-api/src/vip.rs::agent` `crates/orbivisord/src/main.rs::release_vips` `crates/orbivisord/src/main.rs::release_vips_and_exit` | `crates/orbivisord/tests/vip.rs::one_node_holds_the_vip_and_it_moves_when_that_node_stops` `crates/orbivisord/tests/release_vips.rs::release_vips_never_fails` `crates/orbivisor-driver/src/vip.rs::recorded_vips_are_released_as_recorded` `crates/orbivisor-api/tests/vip.rs::the_agent_holds_the_vip_only_while_it_is_the_ready_owner` | 시험 |
@@ -749,6 +774,7 @@ orbivisord는 설정 `[web] enabled`가 `false`이면(기본 `true`) `/api/` 밖
 
 ## 확인 메모
 
+- **계보** — 계획 195에서 관리 VIP와 S3 주소가 리스와 기록을 함께 쓴다. 주인이 살아 있으면 유지하는 일반 배정과 S3 전용 재분배를 구분했다. 역할 검사만 실패하는 경우와 빈 목록을 보내는 순서는 코드 대조다. S3 응답 판정과 주소별 후보는 `s3-gateway`에서 다룬다.
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-11-11-availability-scale-design.md` §4가 헬스 체크·API 이름·내장 VIP·앞단 프록시를 정했고, §13(계획 46)이 만들며
     바꾼 것을 적었다: 적용 지연은 리더의 커밋이 아니라 이 노드의 로그로 재고, Raft에는 VIP의 주인만 두고 리스는 리더의 메모리에 둔다.

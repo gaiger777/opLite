@@ -208,16 +208,17 @@ export const TOOLS: readonly Tool[] = ["aws", "rclone", "env"];
 /** 클러스터 CA 인증서를 받아 둘 파일 이름 */
 export const CA_FILE = "orbivisor-ca.pem";
 
-/** 붙여 넣을 설정. 키를 주지 않으면 자리만 적는다. 쓰기 전용 키(`list`가 거짓)는 목록을 볼 수 없어 그 명령을 뺀다. */
+/** 붙여 넣을 설정. 키를 주지 않으면 자리만 적는다. 예시 명령은 그 키의 권한으로 되는 것만 넣는다. */
 export function snippet(
   tool: Tool,
   bucket: string,
   { endpoint, region, ca_pem }: Connection,
   key?: Pick<CreatedKey, "access_key" | "secret_key">,
-  list = true,
+  access: KeyAccess = "read_write",
 ): string {
   const id = key?.access_key ?? "<ACCESS_KEY>";
   const secret = key?.secret_key ?? "<SECRET_KEY>";
+  const write = access !== "read_only";
   switch (tool) {
     case "aws":
       return [
@@ -225,8 +226,8 @@ export function snippet(
         `export AWS_SECRET_ACCESS_KEY=${secret}`,
         `export AWS_DEFAULT_REGION=${region}`,
         ...(ca_pem ? [`export AWS_CA_BUNDLE=$PWD/${CA_FILE}`] : []),
-        ...(list ? [`aws --endpoint-url ${endpoint} s3 ls s3://${bucket}`] : []),
-        `aws --endpoint-url ${endpoint} s3 cp file.txt s3://${bucket}/`,
+        ...(access !== "write_only" ? [`aws --endpoint-url ${endpoint} s3 ls s3://${bucket}`] : []),
+        `aws --endpoint-url ${endpoint} s3 cp ${write ? `file.txt s3://${bucket}/` : `s3://${bucket}/file.txt .`}`,
       ].join("\n");
     case "rclone":
       return [
@@ -240,7 +241,7 @@ export function snippet(
         // 버킷 하나의 키라 버킷을 만들어 보지 않게 한다.
         "no_check_bucket = true",
         "",
-        `# rclone ${ca_pem ? `--ca-cert ${CA_FILE} ` : ""}copy ./data orbivisor:${bucket}`,
+        `# rclone ${ca_pem ? `--ca-cert ${CA_FILE} ` : ""}copy ${write ? `./data orbivisor:${bucket}` : `orbivisor:${bucket} ./data`}`,
       ].join("\n");
     case "env":
       return [

@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 
-import { type HelpPart, PageHelp, TopicDiagram, TopicPart } from "@/guide/PageLesson";
+import type { HelpPart } from "@/guide/access";
+import { PageHelp, TopicDiagram, TopicPart } from "@/guide/PageLesson";
 import type { HelpTopic } from "@/help/help";
 
 /** 칸 하나의 도움말 차례: 무엇 → 동작 → 언제 → (그림) → 예 → 주의 */
