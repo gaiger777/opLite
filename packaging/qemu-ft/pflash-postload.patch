@@ -1,0 +1,45 @@
+pflash: write only changed sectors after loading the device state
+
+Loading the state rewrote the whole backend. A COLO secondary loads it at every
+checkpoint, so an idle fault tolerant VM with 64 MiB of UEFI flash wrote 32 MiB/s
+to the disk of the second node and spent each checkpoint doing so.
+
+--- a/hw/block/pflash_cfi01.c
++++ b/hw/block/pflash_cfi01.c
+@@ -1017,6 +1017,27 @@
+     loc_pop(&loc);
+ }
+ 
++/*
++ * Bring the backend up to date with the loaded storage, writing only the
++ * sectors that differ.
++ */
++static void pflash_sync(PFlashCFI01 *pfl)
++{
++    g_autofree uint8_t *old = g_malloc(pfl->sector_len);
++    uint64_t size = pfl->sector_len * pfl->nb_blocs;
++    uint64_t offset;
++
++    if (!pfl->blk) {
++        return;
++    }
++    for (offset = 0; offset < size; offset += pfl->sector_len) {
++        if (blk_pread(pfl->blk, offset, pfl->sector_len, old, 0) < 0 ||
++            memcmp(old, pfl->storage + offset, pfl->sector_len)) {
++            pflash_update(pfl, offset, pfl->sector_len);
++        }
++    }
++}
++
+ static void postload_update_cb(void *opaque, bool running, RunState state)
+ {
+     PFlashCFI01 *pfl = opaque;
+@@ -1026,7 +1047,7 @@
+     pfl->vmstate = NULL;
+ 
+     trace_pflash_postload_cb(pfl->name);
+-    pflash_update(pfl, 0, pfl->sector_len * pfl->nb_blocs);
++    pflash_sync(pfl);
+ }
+ 
+ static int pflash_post_load(void *opaque, int version_id)
