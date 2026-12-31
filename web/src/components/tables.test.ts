@@ -84,6 +84,7 @@ const ALLOWED: Record<string, number> = {
   "/src/dashboard/NodesOverview.tsx": 1,
   "/src/dashboard/VmUsageWidget.tsx": 1,
   "/src/dashboard/ChainDiagram.tsx": 1,
+  "/src/dashboard/ChartBasis.tsx": 1, // 확대한 차트: 산출 방법의 노드별 값
   "/src/dashboard/DetailPanel.tsx": 1, // 클러스터 정보 팝업: 노드별 Orbivisor
 };
 
