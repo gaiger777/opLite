@@ -812,6 +812,7 @@ async fn reads_wait_for_the_min_revision_header() {
                     format: orbivisor_types::runtime::ImageFormat::Qcow2,
                     content: Default::default(),
                     base: None,
+                    replica_of: None,
                 },
             ))
             .await

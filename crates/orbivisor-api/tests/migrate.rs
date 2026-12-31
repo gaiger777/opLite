@@ -147,6 +147,7 @@ async fn ready_volume(env: &Env, pool: &str, name: &str) {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(env.node);
@@ -863,6 +864,7 @@ async fn ready_iso(env: &Env, pool: &str, name: &str) {
             format: ImageFormat::Raw,
             content: VolumeContent::Iso,
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(env.node);

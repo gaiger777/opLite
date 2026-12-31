@@ -186,6 +186,7 @@ pub(super) async fn import(
                 format,
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         volume.status.node = Some(ctx.config.node);

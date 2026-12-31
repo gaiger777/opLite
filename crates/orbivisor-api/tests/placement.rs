@@ -178,6 +178,7 @@ async fn vm_on(env: &Env, name: &str, node: Uuid, pool: &str) -> Vm {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(node);

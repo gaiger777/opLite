@@ -465,6 +465,7 @@ async fn replicated_vm(env: &Env, name: &str, on: Uuid, targets: &[(Uuid, Option
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(on);
@@ -3269,6 +3270,7 @@ async fn nas(env: &Env, vms: &[&str]) {
                 format: ImageFormat::Qcow2,
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         env.cluster.create(&volume).await.unwrap();

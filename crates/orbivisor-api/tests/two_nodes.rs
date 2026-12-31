@@ -1664,6 +1664,7 @@ async fn running_vm_with_disk(a: &Node, admin: &common::Client) -> (orbivisor_ty
             format: ImageFormat::Raw,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(a.id);
@@ -1834,6 +1835,7 @@ async fn running_vm_with_local_disk(
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(a.id);
@@ -2370,6 +2372,7 @@ async fn running_vm_on_pool(
             format: ImageFormat::Raw,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(on);
@@ -2461,6 +2464,7 @@ async fn drain_restarts_containers_and_migrates_the_vms() {
             format: ImageFormat::Raw,
             content: orbivisor_types::storage::VolumeContent::Rootfs,
             base: None,
+            replica_of: None,
         },
     );
     root.status.phase = VolumePhase::Ready;

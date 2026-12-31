@@ -696,6 +696,7 @@ pub async fn import_volume(
             format,
             content: q.content,
             base: None,
+            replica_of: None,
         },
     );
     set_image(&mut volume.labels, q.image && q.content.is_disk());
@@ -889,6 +890,7 @@ pub(crate) async fn start_download(
             format,
             content,
             base: None,
+            replica_of: None,
         },
     );
     set_image(&mut volume.labels, image && content.is_disk());

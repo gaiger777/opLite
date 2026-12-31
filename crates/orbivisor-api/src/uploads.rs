@@ -1055,6 +1055,7 @@ pub async fn complete_upload(
             format,
             content: q.content,
             base: None,
+            replica_of: None,
         },
     );
     orbivisor_types::storage::set_image(&mut volume.labels, q.image);

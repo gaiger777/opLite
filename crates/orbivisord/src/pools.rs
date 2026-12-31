@@ -5757,6 +5757,7 @@ mod tests {
                 format: orbivisor_types::runtime::ImageFormat::Qcow2,
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         s.cluster.create(&volume).await.unwrap();

@@ -62,6 +62,7 @@ async fn setup() -> Env {
                 format: ImageFormat::Qcow2,
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         if !cluster.is_empty() {

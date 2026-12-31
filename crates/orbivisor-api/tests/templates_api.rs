@@ -71,6 +71,7 @@ async fn volume(
             format,
             content: Default::default(),
             base,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();

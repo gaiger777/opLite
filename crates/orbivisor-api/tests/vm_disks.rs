@@ -60,6 +60,7 @@ async fn setup() -> (Env, Arc<FakeStorage>) {
                 format: ImageFormat::Qcow2,
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         volume.status.phase = VolumePhase::Ready;

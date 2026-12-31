@@ -55,6 +55,7 @@ async fn setup() -> (Env, Arc<FakeStorage>) {
                 format,
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         volume.status.phase = VolumePhase::Ready;

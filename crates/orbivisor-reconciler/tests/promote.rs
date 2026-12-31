@@ -256,6 +256,7 @@ async fn setup(promote: bool) -> Setup {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(source);

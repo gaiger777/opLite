@@ -2689,6 +2689,7 @@ mod tests {
                 "shared-folders",
                 "ceph-s3",
                 "s3-buckets",
+                "dr-replication",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

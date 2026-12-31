@@ -56,6 +56,7 @@ async fn disk(env: &Env, storage: &FakeStorage, name: &str, pool: &str, gib: u64
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.phase = VolumePhase::Ready;

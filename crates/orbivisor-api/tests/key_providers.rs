@@ -163,6 +163,7 @@ async fn encrypted_volume(
             content: Default::default(),
             base: None,
             encryption: None,
+            replica_of: None,
         },
     );
     v.spec.encryption = Some(kek.wrap(provider, dek, v.id, Purpose::Disk));

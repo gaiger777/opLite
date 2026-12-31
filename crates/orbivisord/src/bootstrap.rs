@@ -1631,6 +1631,7 @@ pub(crate) mod tests {
                 "shared-folders",
                 "ceph-s3",
                 "s3-buckets",
+                "dr-replication",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1820,6 +1821,7 @@ pub(crate) mod tests {
                 "shared-folders",
                 "ceph-s3",
                 "s3-buckets",
+                "dr-replication",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2028,6 +2030,7 @@ pub(crate) mod tests {
                 "shared-folders",
                 "ceph-s3",
                 "s3-buckets",
+                "dr-replication",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2456,6 +2459,7 @@ pub(crate) mod tests {
                     "shared-folders",
                     "ceph-s3",
                     "s3-buckets",
+                    "dr-replication",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

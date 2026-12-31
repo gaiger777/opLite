@@ -322,6 +322,7 @@ async fn opening_checks_like_the_one_shot_upload() {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&taken).await.unwrap();

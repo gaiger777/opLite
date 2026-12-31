@@ -157,6 +157,7 @@ pub(crate) fn disk_volumes(
                 },
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         });
     }

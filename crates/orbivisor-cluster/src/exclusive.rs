@@ -186,6 +186,15 @@ pub(crate) fn exclusive_values(
                 .into_iter()
                 .collect();
         }
+        Kind::VmReplica => {
+            // 계획 196: 계획의 VM 하나에 복제 하나. 리더가 바뀌는 사이에 둘을 만들지 않게 한다.
+            return spec["plan"]
+                .as_str()
+                .zip(spec["vm"].as_str())
+                .map(|(plan, vm)| ("vm-replica", format!("{plan}/{vm}")))
+                .into_iter()
+                .collect();
+        }
         Kind::RecoveryCheck => {
             // 계획 108: 상태가 없으면 막 만든 시험(`pending`)이다. 켜 둔(`kept`)·끝난 시험은 잡지 않는다.
             if status["state"]
@@ -394,6 +403,16 @@ mod tests {
             );
         }
         assert!(values(Kind::RecoveryPlan, &run).is_empty());
+    }
+
+    /// 계획 196: 한 계획의 VM 하나에 복제 하나
+    #[test]
+    fn extracts_the_plan_and_vm_of_a_replica() {
+        let spec = json!({ "plan": "p", "vm": "web", "node": "n", "pool": "ceph" });
+        assert_eq!(
+            values(Kind::VmReplica, &spec),
+            vec![("vm-replica", "p/web".to_string())]
+        );
     }
 
     /// 계획 118: 끝나지 않은 클러스터 업그레이드는 하나뿐이다.

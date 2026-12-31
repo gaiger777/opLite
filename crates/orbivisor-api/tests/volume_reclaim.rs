@@ -75,6 +75,7 @@ async fn setup(wipe: WipeMode) -> (Env, Client, Arc<FakeStorage>, Uuid) {
                 format,
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         volume.status.phase = VolumePhase::Ready;

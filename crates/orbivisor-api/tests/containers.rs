@@ -81,6 +81,7 @@ async fn volume_in(env: &Env, pool: &str, name: &str, content: VolumeContent) {
             format: ImageFormat::Raw,
             content,
             base: None,
+            replica_of: None,
         },
     );
     volume.status.phase = VolumePhase::Ready;

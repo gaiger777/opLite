@@ -609,6 +609,7 @@ async fn run_download(env: &Env, admin: &Client, name: &str, op: TaskOp) -> Valu
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(env.node);
@@ -855,6 +856,7 @@ async fn an_interrupted_download_to_a_template_tells_how_to_finish() {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();

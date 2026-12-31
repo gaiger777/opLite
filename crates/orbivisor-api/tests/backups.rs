@@ -79,6 +79,7 @@ async fn volume(env: &Env, pool: &str, name: &str, format: ImageFormat) -> Uuid 
             format,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();

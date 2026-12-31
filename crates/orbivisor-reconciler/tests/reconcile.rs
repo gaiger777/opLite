@@ -546,6 +546,7 @@ async fn vm_paused_without_space_names_the_disk_and_volume_group() {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();
@@ -622,6 +623,7 @@ async fn disk_io_errors_name_the_disk_and_pool_while_the_vm_runs() {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();
@@ -1114,6 +1116,7 @@ async fn nfs_disk_on_a_node_without_nfs_powers_off() {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();
@@ -1196,6 +1199,7 @@ async fn unavailable_pool_is_retried_without_powering_off() {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();
@@ -1649,6 +1653,7 @@ async fn disk_vm_with(
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&root).await.unwrap();

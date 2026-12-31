@@ -1177,6 +1177,11 @@ pub struct VolumeSpec {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub shared: bool,
+    /// 다른 클러스터의 VM을 복제하는 볼륨이면 그 `VmReplica`의 id(계획 196). VM에 붙이거나 지우거나 크기를 바꿀 수 없다. 없으면 쓰지 않아
+    /// 옛 노드도 볼륨을 푼다(넣기는 기능 `dr-replication` 뒤).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub replica_of: Option<Uuid>,
 }
 
 /// 공유 볼륨이 될 수 없는 까닭(계획 121): 공유 풀, raw, 디스크, 평문, 연결 복제 아님. 되면 None
@@ -3424,6 +3429,7 @@ mod tests {
             format: ImageFormat::Qcow2,
             content: VolumeContent::Disk,
             base: None,
+            replica_of: None,
         };
         let json = serde_json::to_value(&spec).unwrap();
         assert_eq!(json["format"], "qcow2");
@@ -3543,6 +3549,7 @@ mod tests {
             format: ImageFormat::Raw,
             content: VolumeContent::Disk,
             base: None,
+            replica_of: None,
         };
         let clone = VolumeSpec {
             base: Some(Uuid::now_v7()),

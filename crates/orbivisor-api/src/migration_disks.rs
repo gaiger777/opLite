@@ -519,6 +519,7 @@ mod tests {
                 format: ImageFormat::Qcow2,
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         v.status.node = Some(node);

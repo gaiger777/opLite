@@ -385,6 +385,7 @@ async fn stopped_vm_with_disks(env: &Env, name: &str) {
                 format: ImageFormat::Qcow2,
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         env.cluster.create(&volume).await.unwrap();

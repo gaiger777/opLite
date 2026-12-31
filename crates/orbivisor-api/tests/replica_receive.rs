@@ -87,6 +87,7 @@ async fn setup() -> Setup {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();
@@ -242,6 +243,7 @@ impl Setup {
                 format: ImageFormat::Qcow2,
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         self.env.cluster.create(&v).await.unwrap();
@@ -701,6 +703,7 @@ async fn sweep_deletes_replicas_no_longer_wanted() {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     other.status.node = Some(s.source);

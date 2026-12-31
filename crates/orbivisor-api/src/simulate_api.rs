@@ -710,6 +710,7 @@ fn add_vms(
                     format: orbivisor_types::runtime::ImageFormat::Qcow2,
                     content: Default::default(),
                     base: None,
+                    replica_of: None,
                 },
             );
             spec.disks.push(DiskSpec {

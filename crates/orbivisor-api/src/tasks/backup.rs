@@ -1171,6 +1171,7 @@ pub(super) async fn restore(
                 format,
                 content,
                 base: None,
+                replica_of: None,
             },
         );
         copy.status.node = Some(ctx.config.node);

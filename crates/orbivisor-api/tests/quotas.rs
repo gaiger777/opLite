@@ -51,6 +51,7 @@ async fn volume(env: &Env, name: &str, size: u64) {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&v).await.unwrap();

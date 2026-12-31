@@ -139,6 +139,7 @@ impl Rig {
                     format: ImageFormat::Qcow2,
                     content: Default::default(),
                     base: None,
+                    replica_of: None,
                 },
             );
             v.status.phase = VolumePhase::Ready;

@@ -138,6 +138,7 @@ async fn pair(backend: Value, shared: bool) -> (Pair, Uuid, Uuid) {
             },
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(a.node);

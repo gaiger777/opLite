@@ -611,6 +611,7 @@ async fn restore_empties_cdrom_drives_whose_iso_is_gone() {
                 format: ImageFormat::Raw,
                 content: VolumeContent::Iso,
                 base: None,
+                replica_of: None,
             },
         );
         iso.status.phase = VolumePhase::Ready;

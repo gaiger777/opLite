@@ -42,6 +42,7 @@ pub fn volume(name: &str) -> Volume {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     )
 }

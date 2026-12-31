@@ -445,6 +445,7 @@ async fn local_volume(a: &Node, name: &str) -> Uuid {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(a.id);

@@ -98,6 +98,8 @@ pub enum Kind {
     RecoveryPlan,
     /// DR 실행 기록 — 시험·장애 조치·뒷정리(계획 76)
     DrRun,
+    /// DR 계획의 VM 하나를 복제하는 것과 그 시점(계획 196)
+    VmReplica,
     /// 노드 하드웨어 감시 설정 — BMC 연결(계획 82)
     NodeHardware,
     /// AI 운영 도우미 설정 — 싱글턴 `default`(계획 84)
@@ -152,7 +154,7 @@ pub enum Kind {
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 74] = [
+    pub const ALL: [Kind; 75] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -202,6 +204,7 @@ impl Kind {
         Kind::Certificate,
         Kind::RecoveryPlan,
         Kind::DrRun,
+        Kind::VmReplica,
         Kind::NodeHardware,
         Kind::AiAssistant,
         Kind::VolumeSnapshot,
@@ -280,6 +283,7 @@ impl Kind {
             Kind::Certificate => "certificate",
             Kind::RecoveryPlan => "recovery-plan",
             Kind::DrRun => "dr-run",
+            Kind::VmReplica => "vm-replica",
             Kind::NodeHardware => "node-hardware",
             Kind::AiAssistant => "ai-assistant",
             Kind::VolumeSnapshot => "volume-snapshot",
@@ -375,6 +379,8 @@ impl Kind {
             | Kind::VmwareVm
             | Kind::VmExport
             | Kind::DrRun
+            // 계획 196: 리더가 계획을 보고 만들며 회차마다 status가 바뀐다(이력은 계획에 있다).
+            | Kind::VmReplica
             // 계획 108: 복구 시험은 DR 실행처럼 작업 기록이다(자기 status가 이력).
             | Kind::RecoveryCheck
             // 계획 111-2: 무음은 운영 중의 짧은 조치다(만들기·끝내기는 감사 기록에 남는다).

@@ -512,6 +512,7 @@ fn root_volume(name: String, pool: &str, size_bytes: u64, content: VolumeContent
             format: ImageFormat::Raw,
             content,
             base: None,
+            replica_of: None,
         },
     );
     volume.status.phase = VolumePhase::Ready;

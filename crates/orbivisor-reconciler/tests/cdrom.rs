@@ -50,6 +50,7 @@ async fn iso_pool(env: &Env) -> Volume {
             format: ImageFormat::Raw,
             content: orbivisor_types::storage::VolumeContent::Iso,
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&iso).await.unwrap();

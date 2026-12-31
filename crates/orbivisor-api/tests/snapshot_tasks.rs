@@ -52,6 +52,7 @@ async fn pool_and_root(env: &Env) {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();
@@ -493,6 +494,7 @@ async fn ready_volume(env: &Env, name: &str) -> Uuid {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();
@@ -1043,6 +1045,7 @@ async fn block_volumes(
                     format: ImageFormat::Raw,
                     content: Default::default(),
                     base: None,
+                    replica_of: None,
                 },
             );
             env.cluster.create(&volume).await.unwrap();

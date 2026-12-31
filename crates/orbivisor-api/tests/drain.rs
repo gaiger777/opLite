@@ -273,6 +273,7 @@ async fn running_vm(env: &Env, admin: &Client, name: &str, pool: &str, shared: b
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(env.node);
@@ -735,6 +736,7 @@ async fn vms_with_a_local_iso_are_reported() {
             format: ImageFormat::Raw,
             content: VolumeContent::Iso,
             base: None,
+            replica_of: None,
         },
     );
     iso.status.node = Some(env.node);

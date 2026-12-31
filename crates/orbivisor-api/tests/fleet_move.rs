@@ -147,6 +147,7 @@ async fn pair(nfs: bool, tweak: impl FnOnce(axum::Router) -> axum::Router) -> Pa
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     src.cluster.create(&v).await.unwrap();

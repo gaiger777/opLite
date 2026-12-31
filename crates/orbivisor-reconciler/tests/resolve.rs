@@ -255,6 +255,7 @@ fn volume(name: &str, pool: &str) -> Volume {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     )
 }

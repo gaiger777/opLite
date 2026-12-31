@@ -910,6 +910,7 @@ async fn patch_to_local_needs_vms_on_their_volume_nodes() {
                 format: ImageFormat::Qcow2,
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         v.status.node = Some(env.node);

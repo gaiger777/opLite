@@ -105,6 +105,7 @@ async fn disks_must_exist_and_belong_to_one_vm() {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();
@@ -158,6 +159,7 @@ async fn ready_volume(env: &Env, admin: &common::Client, name: &str) {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();
@@ -228,6 +230,7 @@ async fn volume_being_created_cannot_be_deleted() {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();
@@ -1965,6 +1968,7 @@ async fn volume_in(env: &Env, name: &str, pool: &str) {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();
@@ -2278,6 +2282,7 @@ async fn iso_in(env: &Env, name: &str, pool: &str, phase: VolumePhase) {
             format: ImageFormat::Raw,
             content: VolumeContent::Iso,
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();

@@ -135,6 +135,7 @@ async fn root_volume(env: &Env) {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();

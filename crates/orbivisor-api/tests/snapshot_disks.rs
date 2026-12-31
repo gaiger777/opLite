@@ -357,6 +357,7 @@ async fn unfinished_snapshot_tags_are_removed_at_startup() {
                     format: ImageFormat::Qcow2,
                     content: Default::default(),
                     base: None,
+                    replica_of: None,
                 },
             );
             volume.status.phase = VolumePhase::Ready;

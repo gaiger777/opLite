@@ -448,6 +448,7 @@ async fn run_checks_the_request() {
             format: orbivisor_types::runtime::ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();

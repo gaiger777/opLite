@@ -83,6 +83,7 @@ async fn ready_volume(env: &Env, name: &str, format: ImageFormat) {
             format,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();

@@ -326,6 +326,7 @@ async fn clone(
                 content: source.spec.content,
                 // 기반 기록이 먼저다: 저장소 작업 전에 남겨 끊겨도 기반을 지울 수 없다(설계 §4).
                 base: links[i].then_some(source.id),
+                replica_of: None,
             },
         );
         copy.status.node = Some(ctx.config.node);

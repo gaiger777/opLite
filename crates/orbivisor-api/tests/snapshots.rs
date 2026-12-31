@@ -73,6 +73,7 @@ async fn volume(env: &Env, name: &str, format: ImageFormat) -> Uuid {
             format,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();
@@ -373,6 +374,7 @@ async fn block_volume(
             format,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     env.cluster.create(&volume).await.unwrap();

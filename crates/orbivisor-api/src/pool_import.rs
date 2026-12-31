@@ -217,6 +217,7 @@ pub async fn import_pool_file(
             format,
             content: q.content,
             base: None,
+            replica_of: None,
         },
     );
     orbivisor_types::storage::set_image(&mut volume.labels, q.image && q.content.is_disk());

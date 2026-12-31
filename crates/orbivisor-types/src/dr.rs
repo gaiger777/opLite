@@ -4,6 +4,8 @@
 //! 넣어 다음 실행 상태와 할 일([`DrAction`])을 받고, 할 일을 Task·API 부름으로 바꾼 뒤 그 결과를 [`DrRunStatus::record`]로
 //! 적어 저장하기만 한다. 같은 입력이면 같은 출력이라 리더가 바뀌어도 기록에서 그대로 이어 간다.
 
+pub mod replica;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::IpAddr;
 
@@ -16,6 +18,7 @@ use crate::cloud_init::{CloudInit, CloudInitDns, CloudInitNet, IpConfig, MAX_DNS
 use crate::folder::parse_folder_path;
 use crate::resource::{Kind, NameError, Resource, ResourceSpec, validate_name};
 use crate::vm::{MAX_NICS, NicSpec};
+use replica::ReplicationPolicy;
 
 pub type RecoveryPlan = Resource<RecoveryPlanSpec, RecoveryPlanStatus>;
 pub type DrRun = Resource<DrRunSpec, DrRunStatus>;
@@ -131,6 +134,11 @@ pub struct RecoveryPlanSpec {
     #[serde(default, skip_serializing_if = "OnTimeout::is_continue")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub on_timeout: OnTimeout,
+    /// 연속 복제(계획 196). 있으면 계획의 VM을 백업이 아니라 이 클러스터에 복제한 시점에서 되살린다. 없으면 쓰지 않아 옛 노드도 계획을
+    /// 푼다(넣기는 기능 `dr-replication` 뒤).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub replication: Option<ReplicationPolicy>,
     /// 차례대로 되살리는 그룹(1~32)
     pub groups: Vec<DrGroup>,
 }
@@ -229,6 +237,10 @@ pub struct DrVm {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub ip: Vec<DrIpRule>,
+    /// `false`면 계획이 복제해도 이 VM은 백업에서 되살린다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub replicate: Option<bool>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -337,6 +349,9 @@ impl RecoveryPlanSpec {
             name("source_backup_pool", pool)?;
         }
         range("rpo_target_secs", self.rpo_target_secs, 0, MAX_RPO_SECS)?;
+        if let Some(replication) = &self.replication {
+            replication.validate()?;
+        }
         if let Some(folder) = &self.folder
             && Uuid::try_parse(folder).is_err()
             && parse_folder_path(folder).is_err()
@@ -407,6 +422,13 @@ impl RecoveryPlanSpec {
         self.groups
             .iter()
             .flat_map(|g| g.vms.iter().map(move |v| (g, v)))
+    }
+
+    /// 복제하는 VM(그룹 차례)
+    pub fn replicated(&self) -> impl Iterator<Item = &DrVm> {
+        self.vms()
+            .map(|(_, v)| v)
+            .filter(|v| self.replication.is_some() && v.replicate != Some(false))
     }
 }
 

@@ -67,6 +67,7 @@ fn group(name: &str, vms: &[&str]) -> DrGroup {
                 live: false,
                 ip: Vec::new(),
                 source_backup_pool: None,
+                replicate: None,
             })
             .collect(),
     }
@@ -85,6 +86,7 @@ fn plan(groups: Vec<DrGroup>) -> RecoveryPlanSpec {
         source_backup_pool: None,
         on_timeout: OnTimeout::Continue,
         groups,
+        replication: None,
     }
 }
 
@@ -1534,6 +1536,33 @@ fn run_round_trips() {
     assert_eq!(RecoveryPlanSpec::KIND, Kind::RecoveryPlan);
     assert_eq!(DrRunSpec::KIND, Kind::DrRun);
     assert!(DrRunKind::FailoverDisaster.is_failover() && !DrRunKind::Test.is_failover());
+}
+
+/// 계획 196: 복제를 켜지 않은 계획은 옛 노드가 읽던 모양 그대로다. 켜면 `replicate: false`인 VM만 빠진다.
+#[test]
+fn an_old_plan_reads_and_writes_unchanged() {
+    let old = serde_json::json!({
+        "source": "main", "rpo_target_secs": 900, "pool": "ceph",
+        "groups": [{ "name": "all", "vms": [{ "vm": "db" }, { "vm": "web" }] }]
+    });
+    let plan: RecoveryPlanSpec = serde_json::from_value(old).unwrap();
+    assert_eq!(plan.replicated().count(), 0);
+    let text = serde_json::to_string(&plan).unwrap();
+    assert!(!text.contains("repl"), "{text}");
+
+    let mut on = plan;
+    on.replication = Some(serde_json::from_str("{}").unwrap());
+    on.groups[0].vms[1].replicate = Some(false);
+    on.validate().unwrap();
+    let vms: Vec<&str> = on.replicated().map(|v| v.vm.as_str()).collect();
+    assert_eq!(vms, ["db"]);
+    on.replication.as_mut().unwrap().interval_secs = 5;
+    assert!(
+        on.validate()
+            .unwrap_err()
+            .to_string()
+            .contains("replication.interval_secs")
+    );
 }
 
 // ---- 리뷰 1 ----

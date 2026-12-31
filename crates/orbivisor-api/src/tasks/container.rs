@@ -47,6 +47,7 @@ pub(super) async fn create(
             format: FORMAT,
             content: draft.spec.root_content().unwrap_or(VolumeContent::Rootfs),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(ctx.config.node);

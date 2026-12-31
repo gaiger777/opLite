@@ -83,6 +83,7 @@ async fn setup() -> Setup {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(source.id);
@@ -961,6 +962,7 @@ impl Setup {
                 format: ImageFormat::Qcow2,
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         volume.status.node = Some(self.source);

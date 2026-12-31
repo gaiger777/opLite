@@ -238,6 +238,7 @@ async fn taking_over_a_copied_disk_moves_the_volume_record_first() {
             format: ImageFormat::Qcow2,
             content: Default::default(),
             base: None,
+            replica_of: None,
         },
     );
     volume.status.node = Some(source);

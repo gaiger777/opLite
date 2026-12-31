@@ -80,6 +80,7 @@ async fn setup_with(
                 format: ImageFormat::Qcow2,
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         volume.status.phase = VolumePhase::Ready;
@@ -1517,6 +1518,7 @@ async fn iso(env: &Env, name: &str) -> Uuid {
             format: ImageFormat::Raw,
             content: VolumeContent::Iso,
             base: None,
+            replica_of: None,
         },
     );
     volume.status.phase = VolumePhase::Ready;

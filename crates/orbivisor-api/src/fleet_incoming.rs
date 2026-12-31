@@ -398,6 +398,7 @@ async fn plan(
                 format: target_format(&pool.spec.backend, d.format, lvm_shared_qcow2),
                 content: Default::default(),
                 base: None,
+                replica_of: None,
             },
         );
         v.id = d.volume;

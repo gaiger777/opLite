@@ -246,6 +246,7 @@ fn object(kind: Kind, v: &Value) -> Result<Value> {
         Kind::Certificate => one::<types::acme::CertificateSpec>(v),
         Kind::RecoveryPlan => one::<types::dr::RecoveryPlanSpec>(v),
         Kind::DrRun => one::<types::dr::DrRunSpec>(v),
+        Kind::VmReplica => one::<types::dr::replica::VmReplicaSpec>(v),
         Kind::NodeHardware => one::<types::node_hardware::NodeHardwareSpec>(v),
         Kind::AiAssistant => one::<types::ai::AiAssistantSpec>(v),
         Kind::VolumeSnapshot => one::<types::storage::VolumeSnapshotSpec>(v),
