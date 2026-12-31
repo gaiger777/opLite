@@ -826,15 +826,21 @@ async fn propose_change(
         caller.ip,
         caller.by_token(),
         "ai.proposal.create",
-        view.conversation,
+        // 경보 조사(계획 204)의 제안은 대화에 두지 않으므로 대화 id가 없다.
+        if view.conversation.is_nil() {
+            run.conversation
+        } else {
+            view.conversation
+        },
         format!(
-            "turn={} proposal={} kind={} request={} {} blocked={}",
+            "turn={} proposal={} kind={} request={} {} blocked={}{}",
             run.turn,
             view.id,
             proposal::kind_str(view.kind),
             view.request.method,
             crate::ai::redact::truncate_chars(&view.request.path, 200),
-            view.blocked
+            view.blocked,
+            sink.audit_note()
         ),
     );
     let mut body = proposal::tool_result(&view);

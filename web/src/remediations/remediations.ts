@@ -32,6 +32,15 @@ export function useRemediations() {
   });
 }
 
+/** 하나를 근거까지. 목록에는 근거와, 끝난 것의 요청 본문이 없다. */
+export function useRemediation(id: string) {
+  return useQuery({
+    queryKey: [...REMEDIATION_KEY, "one", id],
+    queryFn: () => call(api.GET("/remediations/{key}", { params: { path: { key: id } } })),
+    refetchInterval: 5_000,
+  });
+}
+
 export function usePolicies(enabled: boolean) {
   return useQuery({
     queryKey: [...REMEDIATION_KEY, "policies"],
@@ -104,6 +113,7 @@ const REASONS: Record<string, string> = {
   "the proposed change is too large to review here": "tooLarge",
   "the model gave no answer": "noAnswer",
   "the model declined to investigate this": "declined",
+  "the model stopped before finishing its answer": "cutOff",
   "the node that investigates did not finish": "stuck",
   "the policy was turned off or deleted": "policyOff",
   "applying started but no result was recorded; check the task list": "unknownOutcome",

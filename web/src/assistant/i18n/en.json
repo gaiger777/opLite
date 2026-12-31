@@ -567,6 +567,7 @@
     "warning": {
       "vm_force_stop": "Forces the VM off immediately (like pulling the power); unsaved data in the guest is lost.",
       "vm_shutdown": "Shuts the VM down; it stays off until someone starts it.",
+      "target_without_alert": "{{object}} has no alert in this investigation. Check why it was chosen.",
       "vm_reboot": "Restarts the VM; it is unavailable while it restarts.",
       "node_drain": "Puts the node into maintenance and moves or stops every VM on it.",
       "folder_changes": "{{object}}: its folder changes — the permissions and quotas it inherits change with it.",

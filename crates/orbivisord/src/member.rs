@@ -435,6 +435,8 @@ impl Services {
         {
             self.api.task.abort();
         }
+        // 조사를 먼저 멈춘다: 도우미가 멈춘 차례를 실패한 조사로 적지 않는다.
+        self.remediations.shutdown().await;
         // AI 도우미: 도는 차례를 멈추고 라우터를 놓는다(라우터가 API 상태를 쥐고 있어 놓지 않으면 상태가 남는다).
         self.state.ai.detach();
         // 본딩 알림이 감사 로그에 쓰므로 그보다 먼저 멈춘다.
@@ -457,7 +459,6 @@ impl Services {
         self.dr_replica_agent.shutdown().await;
         self.dr_scheduler.shutdown().await;
         self.recovery_proofs.shutdown().await;
-        self.remediations.shutdown().await;
         self.ransomware_responder.shutdown().await;
         self.ransomware.shutdown().await;
         self.recovery_checks.shutdown().await;

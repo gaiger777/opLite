@@ -648,4 +648,4 @@
 # 응답의 distrust_after — 같은 번호
 1 fc770fbf9891eea88b2f29e76af3d8644f129c77e0b406ed245c93746d9122d1
 # 계획 204: 리소스 RemediationPolicy·Remediation, 경보 조건(모두 기능 상수 ai-remediation 뒤에서만 생김), 응답 자료형 — 같은 번호
-1 8534108de90fb1f6410a924867818e264f964adb0a5d898847b9c5a78cca04fd
+1 ed31831040efb44d27d88bdcda8ed9f4cdf02691f166a7387cf77c7b081424f3

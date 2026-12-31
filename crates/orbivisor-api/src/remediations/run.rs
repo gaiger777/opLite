@@ -7,9 +7,12 @@ use std::time::Duration;
 
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
-use orbivisor_types::ai::{AiEvent, AiEvidence, AiSeqEvent};
-use orbivisor_types::alert::{AlertRuleSpec, AlertState, AlertView, AlertsResponse, Evaluator};
+use orbivisor_types::ai::{AiEvent, AiEvidence, AiProposalRequest, AiSeqEvent, AiToolGroup};
+use orbivisor_types::alert::{AlertRuleSpec, AlertView, AlertsResponse, Evaluator, SubjectKind};
 use orbivisor_types::audit::AuditTarget;
+use orbivisor_types::authz::Privilege;
+use orbivisor_types::authz_eval::AuthzTarget;
+use orbivisor_types::guest_tools::clip;
 use orbivisor_types::node::{AI_REMEDIATION, NodeSpec};
 use orbivisor_types::remediation::{
     AlertNow, ProposedAction, Remediation, RemediationAction, RemediationAlert,
@@ -18,6 +21,8 @@ use orbivisor_types::remediation::{
 };
 use orbivisor_types::resource::Resource;
 use orbivisor_types::task::{TaskSpec, TaskState};
+use orbivisor_types::vm::VmSpec;
+use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, JoinSet};
 use uuid::Uuid;
@@ -130,10 +135,14 @@ async fn run(
 
 // ---- 리더 ----
 
+async fn leads(state: &AppState) -> bool {
+    let cluster = &state.cluster;
+    cluster.members().leader == Some(cluster.id()) && cluster.read_barrier().await.is_ok()
+}
+
 async fn lead(state: &Arc<AppState>) -> Result<(), ApiError> {
     let cluster = &state.cluster;
-    if cluster.members().leader != Some(cluster.id())
-        || cluster.read_barrier().await.is_err()
+    if !leads(state).await
         || crate::restore_hold::active(cluster)
         || !missing_feature(cluster, AI_REMEDIATION)?.is_empty()
     {
@@ -167,6 +176,11 @@ async fn lead(state: &Arc<AppState>) -> Result<(), ApiError> {
         return Ok(());
     };
     let seen = visible(state, &policies, &alerts.alerts)?;
+    // 경보를 모으는 몇 초 사이에 리더가 바뀌었으면 새 리더가 연다.
+    if !leads(state).await {
+        return Ok(());
+    }
+    let (_, all) = cluster.list::<RemediationSpec>()?;
     let sees = |p: &RemediationPolicy, a: &AlertView| {
         (seen.get(&p.id)).is_some_and(|keys| keys.contains(&a.subject.key(a.rule)))
     };
@@ -229,6 +243,7 @@ fn follow(
         status.enter(to, now, why);
         Ok(Some(status))
     };
+    let mut acted = r.status.applied_at.unwrap_or(r.spec.opened);
     match r.status.state {
         RemediationState::Investigating if r.spec.opened + STUCK_SECS < now => {
             return end(
@@ -243,20 +258,29 @@ fn follow(
             );
         }
         RemediationState::Verifying => {
-            if let Some(id) = r.status.task
-                && let Some(task) = state.cluster.get::<TaskSpec>(id)?
-                && task.status.state == TaskState::Failed
-            {
-                let why = task.status.error.unwrap_or_default();
-                return end(
-                    RemediationState::Unresolved,
-                    &format!("the task failed: {why}"),
-                );
+            let task = r.status.task.map(|id| state.cluster.get::<TaskSpec>(id));
+            if let Some(task) = task.transpose()?.flatten() {
+                let status = task.status;
+                match status.state {
+                    TaskState::Failed => {
+                        let why = status.error.unwrap_or_default();
+                        return end(
+                            RemediationState::Unresolved,
+                            &format!("the task failed: {why}"),
+                        );
+                    }
+                    // 노드 비우기는 오래 걸린다. 끝난 때부터 확인한다.
+                    TaskState::Pending | TaskState::Running => return Ok(None),
+                    TaskState::Succeeded => {
+                        acted = acted.max(status.finished_at.unwrap_or(0) / 1000);
+                    }
+                }
             }
         }
         _ => {}
     }
-    Ok(verify(r, alert_now(state, &r.spec.alert, alerts)?, now))
+    let alert = alert_now(state, &r.spec.alert, alerts)?;
+    Ok(verify(r, alert, acted, now))
 }
 
 /// 그 경보가 지금 울리는가. 답하지 않은 노드가 평가하는 경보면 모른다.
@@ -268,12 +292,11 @@ fn alert_now(
     let key = a.key();
     let found = (alerts.alerts.iter()).find(|v| v.subject.key(v.rule) == key);
     if let Some(v) = found {
-        return Ok(
-            match v.state == AlertState::Firing && v.clear_since.is_none() {
-                true => AlertNow::Firing,
-                false => AlertNow::Clear,
-            },
-        );
+        // `Pending`도 조건은 참이다: VM이 옮겨 가면 새 노드가 `for_secs`를 처음부터 센다.
+        return Ok(match v.clear_since {
+            None => AlertNow::Firing,
+            Some(_) => AlertNow::Clear,
+        });
     }
     // 규칙을 지우거나 껐으면 풀렸는지 알 수 없다.
     let rule = state.cluster.get::<AlertRuleSpec>(a.rule)?;
@@ -281,8 +304,16 @@ fn alert_now(
         return Ok(AlertNow::Unknown);
     };
     let by_node = rule.spec.condition.evaluator() == Evaluator::Node;
-    let home = a.subject.node.as_ref().unwrap_or(&a.subject.name);
-    Ok(match by_node && alerts.unreachable.contains(home) {
+    // VM은 지금 있는 노드가 평가한다.
+    let mut home = a.subject.node.as_ref().unwrap_or(&a.subject.name).clone();
+    if a.subject.kind == SubjectKind::Vm
+        && let Some(vm) = state.cluster.get::<VmSpec>(a.subject.id)?
+        && let Some(id) = vm.spec.node
+        && let Some(node) = state.cluster.get::<NodeSpec>(id)?
+    {
+        home = node.name;
+    }
+    Ok(match by_node && alerts.unreachable.contains(&home) {
         true => AlertNow::Unknown,
         false => AlertNow::Clear,
     })
@@ -326,6 +357,12 @@ fn visible(
 
 async fn investigate(state: &Arc<AppState>, r: Remediation) {
     let outcome = ask(state, &r).await;
+    // 자리가 없거나(사용자마다 둘) 데몬이 내려가는 중이다. 그대로 두면 다음 틱에 다시 조사한다.
+    if let Err(e) = &outcome
+        && ["ai_busy", STOPPED].contains(&e.code)
+    {
+        return;
+    }
     let wrote = mark(&state.cluster, &r.id.to_string(), |r| {
         if r.status.state != RemediationState::Investigating {
             return Err(ApiError::conflict(
@@ -335,13 +372,16 @@ async fn investigate(state: &Arc<AppState>, r: Remediation) {
         }
         let mut status = r.status.clone();
         match &outcome {
-            Ok(found) => status.investigated(
-                &found.summary,
-                found.evidence.clone(),
-                found.proposal.clone(),
-                &found.allowed,
-                now(),
-            ),
+            Ok(found) => {
+                status.needs = found.needs.clone();
+                status.investigated(
+                    &found.summary,
+                    found.evidence.clone(),
+                    found.proposal.clone(),
+                    &found.allowed,
+                    now(),
+                );
+            }
             Err(e) => status.enter(RemediationState::Failed, now(), &e.message),
         }
         Ok(status)
@@ -361,19 +401,24 @@ async fn investigate(state: &Arc<AppState>, r: Remediation) {
 struct Found {
     summary: String,
     evidence: Vec<AiEvidence>,
+    needs: Vec<Privilege>,
     proposal: Option<ProposedAction>,
     allowed: BTreeSet<RemediationAction>,
 }
 
 async fn ask(state: &Arc<AppState>, r: &Remediation) -> Result<Found, ApiError> {
-    let gone = || ApiError::conflict("policy_off", "the policy was turned off or deleted");
-    let policy = (state.cluster.get::<RemediationPolicySpec>(r.spec.policy)?)
-        .filter(|p| p.spec.enabled && p.spec.account == r.spec.account)
-        .ok_or_else(gone)?;
-    let allowed = policy.spec.actions;
-    let slot = DraftSlot::new(allowed.clone());
-    let caller = Caller::policy(r.spec.account, policy.id);
-    let question = question(&r.spec, &allowed);
+    // 켜진 정책이 지금 허용하는 조치
+    let allowed = || {
+        (state.cluster.get::<RemediationPolicySpec>(r.spec.policy)?)
+            .filter(|p| p.spec.enabled && p.spec.account == r.spec.account)
+            .map(|p| p.spec.actions)
+            .ok_or_else(|| ApiError::conflict("policy_off", "the policy was turned off or deleted"))
+    };
+    let actions = allowed()?;
+    let diagnoses = enabled_spec(state)?.tools.contains(&AiToolGroup::Logs);
+    let question = question(&r.spec, &actions, diagnoses);
+    let slot = DraftSlot::new(r.name.clone(), actions);
+    let caller = Caller::policy(r.spec.account, r.spec.policy);
     let events = state
         .ai
         .investigate(state, caller, question, slot.clone())
@@ -382,25 +427,74 @@ async fn ask(state: &Arc<AppState>, r: &Remediation) -> Result<Found, ApiError> 
     let proposal = slot.take().and_then(|d| {
         Some(ProposedAction {
             action: RemediationAction::of(d.kind, d.action.as_deref())?,
+            target: match d.target.is_empty() {
+                true => documents(&d.request),
+                false => d.target,
+            },
             kind: d.kind,
             request: d.request,
-            target: d.target,
             at: now(),
         })
     });
     Ok(Found {
         summary,
         evidence,
+        needs: needs(state, r.spec.account, &events)?,
         proposal,
-        allowed,
+        // 조사하는 동안 정책을 끄거나 줄였으면 그것을 따른다.
+        allowed: allowed()?,
     })
 }
+
+/// 설정을 적용하는 제안의 대상: 첫 문서의 종류와 이름, 나머지의 수
+fn documents(request: &AiProposalRequest) -> String {
+    let docs = (request.body.as_ref()).and_then(|b| b["documents"].as_array());
+    let docs = docs.map_or(&[][..], Vec::as_slice);
+    let Some(first) = docs.first() else {
+        return String::new();
+    };
+    let text = |v: &Value| clip(v.as_str().unwrap_or_default(), 128);
+    let name = format!(
+        "{} {}",
+        text(&first["kind"]),
+        text(&first["metadata"]["name"])
+    );
+    match docs.len() {
+        1 => name,
+        n => format!("{name} +{}", n - 1),
+    }
+}
+
+/// 조사 계정이 로그나 감사 기록을 읽었으면 그것을 보게 한 권한. 요약은 그 권한이 있는 사람에게만 보인다.
+fn needs(
+    state: &AppState,
+    account: Uuid,
+    events: &[AiSeqEvent],
+) -> Result<Vec<Privilege>, ApiError> {
+    let read = events.iter().any(|e| {
+        matches!(&e.event, AiEvent::ToolCall { tool, .. }
+            if ["diagnose", "read_logs", "audit_search"].contains(&tool.as_str()))
+    });
+    let mut out = vec![
+        Privilege::ClusterAdmin,
+        Privilege::AuditRead,
+        Privilege::VmConsole,
+    ];
+    let who = state.principal_for(account)?;
+    out.retain(|p| {
+        read && (who.as_ref()).is_none_or(|w| state.authz.allows(w, *p, AuthzTarget::Root))
+    });
+    Ok(out)
+}
+
+/// 조사가 도중에 멈췄다(데몬이 내려감).
+const STOPPED: &str = "investigation_stopped";
 
 /// 화면 기록에서 마지막 답과 그 글이 가리키는 근거를 꺼낸다. 도구를 부르기 전에 쓴 글과 버린 글은 답이 아니다.
 fn answer(events: &[AiSeqEvent]) -> Result<(String, Vec<AiEvidence>), ApiError> {
     let mut text = String::new();
     let mut evidence = Vec::new();
-    let mut failed = None;
+    let (mut failed, mut stop) = (None, "");
     for e in events {
         match &e.event {
             AiEvent::Text { text: more } => text.push_str(more),
@@ -408,25 +502,30 @@ fn answer(events: &[AiSeqEvent]) -> Result<(String, Vec<AiEvidence>), ApiError> 
             AiEvent::Notice { code, .. } if code == "stream_reset" => text.clear(),
             AiEvent::Evidence { evidence: e } => evidence.push(e.clone()),
             AiEvent::Error { message, .. } => failed = Some(message.clone()),
-            AiEvent::TurnEnd { stop_reason } if stop_reason == "refusal" => {
-                failed = Some("the model declined to investigate this".into());
-            }
+            AiEvent::TurnEnd { stop_reason } => stop = stop_reason,
             _ => {}
         }
     }
-    if let Some(why) = failed.or_else(|| {
-        text.trim()
-            .is_empty()
-            .then(|| "the model gave no answer".into())
-    }) {
-        return Err(ApiError::conflict("investigation_failed", why));
-    }
-    evidence.retain(|e| text.contains(&format!("[{}]", e.id)));
-    Ok((text, evidence))
+    let why = match (failed, stop) {
+        (_, "cancelled") => return Err(ApiError::conflict(STOPPED, "the investigation stopped")),
+        (Some(why), _) => why,
+        (None, "refusal") => "the model declined to investigate this".into(),
+        (None, "end_turn") if text.trim().is_empty() => "the model gave no answer".into(),
+        (None, "end_turn") => {
+            evidence.retain(|e| text.contains(&format!("[{}]", e.id)));
+            return Ok((text, evidence));
+        }
+        (None, _) => "the model stopped before finishing its answer".into(),
+    };
+    Err(ApiError::conflict("investigation_failed", why))
 }
 
 /// 조사할 질문. 이름은 다른 질문처럼 가려지고, 자유롭게 쓴 글(경보의 상세 글)은 넣지 않는다 — 도구로 읽는다.
-fn question(spec: &RemediationSpec, allowed: &BTreeSet<RemediationAction>) -> String {
+fn question(
+    spec: &RemediationSpec,
+    allowed: &BTreeSet<RemediationAction>,
+    diagnoses: bool,
+) -> String {
     let a = &spec.alert;
     let line = |a: &RemediationAlert| {
         // 부품 이름은 하드웨어가 알려 준 글이라 글자를 추린다.
@@ -470,11 +569,19 @@ fn question(spec: &RemediationSpec, allowed: &BTreeSet<RemediationAction>) -> St
              person should check."
         }
     };
+    // `diagnose`는 로그 묶음의 도구다.
+    let start = match diagnoses {
+        true => format!(
+            "Call diagnose on the alert first (kind=alert, id={}).",
+            a.key()
+        ),
+        false => "Look at the alert and its target with the tools first.".into(),
+    };
     format!(
         "This investigation was started by an alert, not by a person. Nobody can answer questions during it.\n\
-         Alert: {}\nAlert key for diagnose (kind=alert): {}\n{related}\
+         Alert: {}\nAlert key: {}\n{related}\
          Actions this policy allows: {actions}\n\
-         Call diagnose on the alert first. {ask}",
+         {start} {ask}",
         line(a),
         a.key(),
     )
@@ -492,6 +599,28 @@ mod tests {
 
     fn text(s: &str) -> AiEvent {
         AiEvent::Text { text: s.into() }
+    }
+
+    fn end(stop: &str) -> AiEvent {
+        AiEvent::TurnEnd {
+            stop_reason: stop.into(),
+        }
+    }
+
+    #[test]
+    fn an_applied_manifest_is_named_by_its_first_document() {
+        let named = |docs: serde_json::Value| {
+            documents(&AiProposalRequest {
+                method: "POST".into(),
+                path: "/apply".into(),
+                query: None,
+                body: Some(serde_json::json!({ "documents": docs })),
+            })
+        };
+        let doc = |kind: &str, name: &str| serde_json::json!({ "kind": kind, "metadata": { "name": name } });
+        assert_eq!(named(serde_json::json!([doc("Vm", "web")])), "Vm web");
+        let two = serde_json::json!([doc("Vm", "web"), doc("Network", "lan")]);
+        assert_eq!(named(two), "Vm web +1");
     }
 
     fn evidence(id: &str) -> AiEvent {
@@ -515,6 +644,7 @@ mod tests {
             evidence("e2"),
             text("The VM "),
             text("crashed [e2]."),
+            end("end_turn"),
         ]))
         .unwrap();
         assert_eq!(answer, "The VM crashed [e2].");
@@ -523,11 +653,15 @@ mod tests {
     }
 
     #[test]
-    fn an_investigation_without_an_answer_failed() {
-        let end = |stop: &str| AiEvent::TurnEnd {
-            stop_reason: stop.into(),
-        };
+    fn an_investigation_without_a_whole_answer_failed() {
         let why = |events| answer(&seq(events)).unwrap_err().message;
+        for stop in ["max_tokens", "incomplete", "error"] {
+            let cut = why(vec![text("The VM"), end(stop)]);
+            assert!(cut.contains("before finishing"), "{stop}: {cut}");
+        }
+        // 데몬이 내려가면 실패로 적지 않고 다시 조사한다.
+        let stopped = answer(&seq(vec![text("The VM"), end("cancelled")]));
+        assert_eq!(stopped.unwrap_err().code, STOPPED);
         assert!(why(vec![end("end_turn")]).contains("no answer"));
         assert!(why(vec![text("x"), end("refusal")]).contains("declined"));
         let error = AiEvent::Error {

@@ -7981,7 +7981,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 최근에 연 것부터. 끝난 것은 90일 뒤에 지운다. */
+        /** 최근에 연 것부터. 끝난 것은 90일 뒤에 지운다. 근거와, 끝난 것의 요청 본문은 뺀다(하나를 읽으면 있다). */
         get: operations["list_remediations"];
         put?: never;
         post?: never;
@@ -12509,7 +12509,7 @@ export interface components {
             /**
              * @description 제안: `vm_force_stop`·`vm_shutdown`·`vm_reboot`·`node_drain`·`folder_changes`·`folder_inherit`·
              *     `hardware_running`·`vm_state_stopped`·`vm_power_changes`·`folder_quota`·`backup_keep`·`backup_keep_fewer`·
-             *     `backup_disabled`·`backup_target`·`ha_check_acts`·`ha_check_observe_off`. 미리 보기: `already_in_state`·
+             *     `backup_disabled`·`backup_target`·`ha_check_acts`·`ha_check_observe_off`·`target_without_alert`. 미리 보기: `already_in_state`·
              *     `ha_not_restarted`·`force_stop_data_loss`·`placement_rules_overridden`·`cpu_differs`.
              */
             code: string;
@@ -26630,6 +26630,8 @@ export interface components {
                     detail?: string;
                     /** @description 요약의 `[e1]`이 가리키는 근거(표는 뺀다) */
                     evidence?: components["schemas"]["AiEvidence"][];
+                    /** @description 요약과 근거를 보는 데 루트에 있어야 하는 권한: 조사 계정이 로그나 감사 기록을 읽는 데 쓴 것. 없는 사람에게는 비워서 준다. */
+                    needs?: string[];
                     proposal?: components["schemas"]["ProposedAction"];
                     /** @description 거절한 사람 */
                     rejected_by?: string;
@@ -34415,6 +34417,8 @@ export interface components {
             detail?: string;
             /** @description 요약의 `[e1]`이 가리키는 근거(표는 뺀다) */
             evidence?: components["schemas"]["AiEvidence"][];
+            /** @description 요약과 근거를 보는 데 루트에 있어야 하는 권한: 조사 계정이 로그나 감사 기록을 읽는 데 쓴 것. 없는 사람에게는 비워서 준다. */
+            needs?: string[];
             proposal?: components["schemas"]["ProposedAction"];
             /** @description 거절한 사람 */
             rejected_by?: string;
@@ -37367,6 +37371,8 @@ export interface components {
                 detail?: string;
                 /** @description 요약의 `[e1]`이 가리키는 근거(표는 뺀다) */
                 evidence?: components["schemas"]["AiEvidence"][];
+                /** @description 요약과 근거를 보는 데 루트에 있어야 하는 권한: 조사 계정이 로그나 감사 기록을 읽는 데 쓴 것. 없는 사람에게는 비워서 준다. */
+                needs?: string[];
                 proposal?: components["schemas"]["ProposedAction"];
                 /** @description 거절한 사람 */
                 rejected_by?: string;

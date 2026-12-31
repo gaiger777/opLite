@@ -189,19 +189,35 @@ pub trait ProposalSink: Send + Sync {
 
     /// 제안을 두고(화면에 `proposal` 이벤트) 그 보기를 돌려준다. 그사이 자리가 찼으면 오류 글.
     fn add(&self, turn: u32, draft: Draft) -> Result<AiProposalView, String>;
+
+    /// 감사 줄 끝에 붙일 글([`DraftSlot::by_alert`])
+    fn audit_note(&self) -> String {
+        String::new()
+    }
 }
 
 /// 경보 조사(계획 204)가 낸 제안을 받는 자리. 대화의 카드로 두지 않는다 — 조치 제안에서 따로 승인받는다. 여러 번 내면 마지막
 /// 것이 남는다.
 #[derive(Clone)]
 pub(crate) struct DraftSlot {
+    /// 조치 제안의 이름(감사 줄에 남는다)
+    pub(crate) name: String,
     draft: Arc<std::sync::Mutex<Option<Draft>>>,
     allowed: std::collections::BTreeSet<RemediationAction>,
 }
 
 impl DraftSlot {
-    pub(crate) fn new(allowed: std::collections::BTreeSet<RemediationAction>) -> Self {
+    /// 경보 조사의 감사 줄 끝에 붙일 글: 조사 계정의 사람이 한 것이 아님을 알게 한다.
+    pub(crate) fn by_alert(&self) -> String {
+        format!(" remediation={}", self.name)
+    }
+
+    pub(crate) fn new(
+        name: String,
+        allowed: std::collections::BTreeSet<RemediationAction>,
+    ) -> Self {
         Self {
+            name,
             draft: Arc::default(),
             allowed,
         }
@@ -215,6 +231,10 @@ impl DraftSlot {
 impl ProposalSink for DraftSlot {
     fn room(&self) -> bool {
         true
+    }
+
+    fn audit_note(&self) -> String {
+        self.by_alert()
     }
 
     fn add(&self, _turn: u32, draft: Draft) -> Result<AiProposalView, String> {
@@ -295,7 +315,18 @@ pub fn preview_hash(kind: AiProposalKind, preview: &Value) -> String {
                 json!({ "steps": preview["steps"], "summary": preview["summary"] })
             }
             AiProposalKind::NodeDrain => json!({ "steps": preview["steps"] }),
-            AiProposalKind::VmAction | AiProposalKind::CreateDraft => preview.clone(),
+            AiProposalKind::VmAction | AiProposalKind::CreateDraft => {
+                let mut preview = preview.clone();
+                // 옮기기의 노드 이름은 보는 사람의 권한에 따라 비어 있다. 대상은 `target_id`로 견준다.
+                if let Some(p) = preview
+                    .as_object_mut()
+                    .filter(|p| p.contains_key("target_id"))
+                {
+                    p.remove("source");
+                    p.remove("target");
+                }
+                preview
+            }
         }
     };
     Sha256::digest(material.to_string().as_bytes())

@@ -32,18 +32,20 @@ import {
   reasonText,
   type Remediation,
   REMEDIATION_KEY,
+  useRemediation,
 } from "@/remediations/remediations";
 import { StateChip } from "@/remediations/ProposalsView";
 
 /** 조치 제안 하나: 서버의 미리 보기와 승인을 먼저, AI가 쓴 글은 그 아래에 */
 export function RemediationSheet({
-  remediation: r,
+  remediation: listed,
   onClose,
 }: {
   remediation: Remediation;
   onClose(): void;
 }) {
   const { t } = useTranslation();
+  const r = useRemediation(listed.id).data ?? listed;
   const time = useZoned();
   const { spec, status } = r;
   const { alert } = spec;
@@ -106,6 +108,9 @@ export function RemediationSheet({
               <AnswerText text={status.summary} evidence={evidence} />
             </Section>
           )}
+          {!status.summary && (status.needs ?? []).length > 0 && (
+            <p className="text-muted-foreground">{t("remediation.summaryHidden")}</p>
+          )}
           <dl className="grid gap-x-4 gap-y-1.5 sm:grid-cols-[max-content_1fr]">
             {facts.map(([label, value], i) => (
               <div key={i} className="contents">
@@ -161,7 +166,12 @@ function Decision({ remediation: r, onDone }: { remediation: Remediation; onDone
   });
   const proposal = asProposal(r, preview.data);
   const title = useCardTitle()(proposal);
-  const refresh = () => queryClient.invalidateQueries({ queryKey: [...REMEDIATION_KEY, "list"] });
+  const refresh = () =>
+    Promise.all(
+      ["list", "one"].map((part) =>
+        queryClient.invalidateQueries({ queryKey: [...REMEDIATION_KEY, part] }),
+      ),
+    );
   const approvals = (r.status.approvals ?? []).length;
   const denied = preview.error instanceof ApiError && preview.error.status === 403;
   const warnings = (preview.data?.warnings ?? []).map((w) => warningText(t, w)).filter(Boolean);

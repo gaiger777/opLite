@@ -568,6 +568,11 @@ async fn run_one(
     run_tool(state, &input.caller, &run, &call.name, args).await
 }
 
+/// 경보 조사(계획 204)의 감사 줄 끝에 붙일 글([`DraftSlot::by_alert`])
+pub(super) fn by_alert(draft: Option<&DraftSlot>) -> String {
+    draft.map_or_else(String::new, DraftSlot::by_alert)
+}
+
 struct Turn<'a> {
     state: &'a Arc<AppState>,
     conversation: &'a Arc<Conversation>,
@@ -593,7 +598,7 @@ impl Turn<'_> {
             self.input.caller.by_token(),
             action,
             self.conversation.id,
-            detail,
+            detail + &by_alert(self.input.draft.as_ref()),
         );
     }
 
@@ -794,7 +799,8 @@ pub async fn run(
     let mut tools = tool_defs(settings);
     // 바깥 MCP 서버의 허용한 도구(계획 125-3): 차례마다 지금 설정으로 찾는다. 닿지 않은 서버는 알리고 빼고 간다.
     let live = super::service::stored_spec(state).unwrap_or_default();
-    if !live.mcp_servers.is_empty() {
+    // 경보 조사에는 쓰지 않는다: 사람이 보지 않는 사이에 바깥 서버를 부르게 된다.
+    if input.draft.is_none() && !live.mcp_servers.is_empty() {
         let (defs, problems) = mcp_client::discover(&live).await;
         for problem in problems {
             turn.audit(
