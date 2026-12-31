@@ -192,7 +192,7 @@ function Status({ view, admin }: { view: S3View; admin: boolean }) {
             value: `https://${settings.host}${port}`,
           },
           {
-            label: t("buckets.s3.addresses"),
+            label: t("buckets.s3.addressList"),
             showLabel: true,
             value: addresses.map((a) => a.address).join(", ") || t("buckets.s3.nodeAddresses"),
           },

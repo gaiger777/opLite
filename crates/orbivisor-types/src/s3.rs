@@ -28,7 +28,7 @@ pub struct CephS3 {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub addresses: Vec<String>,
-    #[serde(default = "default_port", skip_serializing_if = "is_default_port")]
+    #[serde(default = "default_port")]
     #[cfg_attr(feature = "openapi", schema(default = default_port))]
     pub port: u16,
     /// 쓸 인증서. 없으면 클러스터 CA가 낸다.
@@ -39,10 +39,6 @@ pub struct CephS3 {
 
 fn default_port() -> u16 {
     DEFAULT_PORT
-}
-
-fn is_default_port(port: &u16) -> bool {
-    *port == DEFAULT_PORT
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -145,8 +141,10 @@ mod tests {
     #[test]
     fn s3_storage_format_is_stable() {
         let json = serde_json::json!({ "host": "s3.example.com" });
-        let small: CephS3 = serde_json::from_value(json.clone()).unwrap();
+        let small: CephS3 = serde_json::from_value(json).unwrap();
         assert_eq!(small, s3("s3.example.com", &[]));
+        // 화면은 `port`가 늘 온다고 본다(스키마의 기본값).
+        let json = serde_json::json!({ "host": "s3.example.com", "port": 443 });
         assert_eq!(serde_json::to_value(&small).unwrap(), json);
         let id = uuid::Uuid::from_u128(7);
         let full = CephS3 {

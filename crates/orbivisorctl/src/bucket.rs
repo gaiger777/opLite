@@ -421,7 +421,8 @@ async fn key(
                         k.name.clone(),
                         optional(k.access_key.as_deref()),
                         k.access.as_str().replace('_', "-"),
-                        k.expires_at.map_or("never".into(), |t| cell(&json!(t))),
+                        k.expires_at
+                            .map_or("never".into(), |t| crate::alerts::ms_time(&json!(t))),
                         if sources.is_empty() {
                             "any".into()
                         } else {
@@ -607,7 +608,7 @@ mod tests {
                 "spec": { "quota_bytes": 1u64 << 30, "versioning": true, "lock_days": 30,
                     "lifecycle": { "expire_days": 90 },
                     "keys": [key("app", json!({ "sources": ["10.0.0.0/8"] })),
-                        key("late", json!({ "expires_at": 1 })), key("off", json!({ "disabled": true }))] },
+                        key("late", json!({ "expires_at": 1_700_000_000_000u64 })), key("off", json!({ "disabled": true }))] },
                 "status": { "ready": true, "used_bytes": 1u64 << 29, "objects": 12 } });
             let task =
                 json!({ "id": "t1", "name": "t1", "spec": {}, "status": { "state": "succeeded" } });
@@ -652,6 +653,7 @@ mod tests {
             "AK1",
             "write-only",
             "10.0.0.0/8",
+            "2023-11-14T22:13:20Z",
             "expired",
             "disabled",
             "active",

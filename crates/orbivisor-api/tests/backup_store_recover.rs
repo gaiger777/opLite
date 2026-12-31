@@ -311,6 +311,19 @@ async fn a_versioned_store_recovers_from_deletes_and_overwrites() {
     let r = store(&env, "st").status.last_recover.unwrap();
     assert_eq!((r.summary.restore, r.summary.hide), (0, 0), "{r:?}");
     assert_eq!(s3.count("copy"), copies);
+    // 되돌리기가 안내하는 "저장소 검증"은 예약 검증을 켜지 않은 저장소에서도 검증하지 않은 백업을 고른다.
+    assert!(store(&env, "st").spec.verify.is_none());
+    let (status, t) = admin
+        .post("/backup-stores/st/actions/verify", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{t}");
+    let t = admin.wait_task(&t).await;
+    assert_eq!(t["status"]["state"], "succeeded", "{t}");
+    assert_eq!(
+        store(&env, "st").status.last_verify.unwrap().snapshots,
+        3,
+        "b1, b2, b3"
+    );
     // 되살린 백업이 검증을 지난다.
     let (status, t) = admin
         .post(

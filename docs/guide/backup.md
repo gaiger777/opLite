@@ -456,7 +456,7 @@ orbivisorctl backup-store verify offsite --backup a --backup b
   깨졌으면 다음 백업은 전체 읽기). 나은 뒤 다시 검증하면 `ok`가 되고 경보가 풀린다. 읽기 전용 저장소는 옮기지 않고 결과만 적는다.
 - **기록.** 백업마다 `status.verify {at, state, bad_chunks, error}`(목록 `VERIFIED` — `ok`·`failed`·`never`, 웹 "검증" 배지), 저장소
   `last_verify`·`bad_chunks`. 저장소에 닿지 못하면 Task가 실패하고 `last_verify.error`.
-- **일정.** 예약 검증은 `reverify_days`(기본 30)보다 오래전에 검증한 백업을 고른다. `verify_new`면 새 백업이 `ready`가 되자마자
+- **일정.** 예약 검증은 `reverify_days`(기본 30)보다 오래전에 검증한 백업을 고른다. 예약 검증을 켜지 않은 저장소에서 "지금 검증"하면 30일을 쓴다. `verify_new`면 새 백업이 `ready`가 되자마자
   하나의 Task로 검증한다.
 - **풀 백업은 검증하지 않는다**(`backup verify`가 400 — 저장소로 옮긴 뒤 검증한다).
 
