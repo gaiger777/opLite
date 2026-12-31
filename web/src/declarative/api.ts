@@ -1,12 +1,15 @@
 // 선언형 적용(계획 73 §8·§12)의 질의: 적용 묶음 목록·상세(드리프트는 묶음 status — 리더가 쓴다), 매니페스트 내보내기, 서버가
 // 세운 계획(`PlanView`)을 그대로 적용하기(`POST /apply {plan}` — 되돌리기 대화상자가 미리 본 계획). 적용 묶음은 watch 종류이지만
 // 화면은 목록을 열 때·적용·받아들이기 뒤에 다시 읽는다.
-import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 
 import { api, ApiError, call } from "@/api/client";
+import { useList } from "@/api/live";
 import type { components } from "@/api/schema";
 import type { Task } from "@/api/types";
 import i18n from "@/i18n";
+import { isActive } from "@/tasks/center";
 
 type Schemas = components["schemas"];
 export type PlanView = Schemas["PlanView"];
@@ -64,6 +67,27 @@ export async function refreshApplySets(queryClient: QueryClient) {
   await queryClient.invalidateQueries({ queryKey: APPLY_SETS_KEY });
 }
 
+/** 적용 Task가 도는 동안과 끝난 때 세트를 다시 읽는다(적용은 뒤에서 돌고, 세트의 상태는 그동안 바뀐다). */
+export function useRefreshWhileApplying() {
+  const queryClient = useQueryClient();
+  const applying = (useList("task").data ?? []).some(
+    (task) => task.spec.op.kind === "apply" && isActive(task),
+  );
+  const was = useRef(false);
+  useEffect(() => {
+    if (!applying) {
+      if (was.current) {
+        void refreshApplySets(queryClient);
+      }
+      was.current = false;
+      return;
+    }
+    was.current = true;
+    const timer = setInterval(() => void refreshApplySets(queryClient), 3000);
+    return () => clearInterval(timer);
+  }, [applying, queryClient]);
+}
+
 /** 적용할 때 계획을 다시 세워야 하는 오류(그사이 바뀜 412, 계획이 없음 404 — 만료·다른 노드) */
 export function replanNeeded(err: unknown): boolean {
   return err instanceof ApiError && (err.code === "plan_stale" || err.code === "plan_not_found");
@@ -85,6 +109,18 @@ type ApplyStarted = Schemas["ApplyStarted"];
 /** 계획·적용 응답(200 계획 | 202 시작)에서 계획 */
 export function planOf(reply: PlanView | ApplyStarted): PlanView {
   return "task" in reply ? reply.plan : reply;
+}
+
+export type ApplyRequest = Schemas["ApplyRequest"];
+
+/** 문서들의 계획만 세운다(아무것도 바꾸지 않는다). */
+export async function planApply(body: ApplyRequest): Promise<PlanView> {
+  return planOf(await call(api.POST("/apply", { params: { query: { dry_run: true } }, body })));
+}
+
+/** 볼 수 있는 모든 설정의 매니페스트(기본값과 같은 칸은 뺀 것) */
+export async function fetchAllManifests(): Promise<Manifest[]> {
+  return (await call(api.GET("/manifests", { params: { query: { minimal: true } } }))).documents;
 }
 
 /** 미리 본 계획을 그대로 적용한다(그사이 바뀐 것이 있으면 412 `plan_stale`). 시작한 Task를 돌려준다. */

@@ -1,0 +1,106 @@
+{
+  "about": "화면의 YAML 읽개(readYaml.ts)와 CLI(orbivisorctl apply)가 같은 글을 같은 문서로 읽는지 두 쪽 시험이 함께 본다. 비밀은 read-secret.txt의 값이다.",
+  "cases": [
+    {
+      "name": "sizes, a secret and an anchor in two documents",
+      "yaml": "---\n# note\napiVersion: orbivisor.io/v1\nkind: Vm\nmetadata: {name: web, folder: /prod}\nspec:\n  memory_mib: 4Gi\n  vcpus: 2\n  disks:\n    - &disk {size_bytes: 40Gi, pool: ssd}\n    - *disk\n  cloud_init:\n    password:\n      secretFrom: {file: read-secret.txt}\n---\n---\napiVersion: orbivisor.io/v1\nkind: Network\nmetadata:\n  name: 'on'\nspec: {bridge: br0, mtu: 0x5dc, tag: yes, note: \"010\"}\n",
+      "value": [
+        {
+          "apiVersion": "orbivisor.io/v1",
+          "kind": "Vm",
+          "metadata": { "name": "web", "folder": "/prod" },
+          "spec": {
+            "memory_mib": 4096,
+            "vcpus": 2,
+            "disks": [
+              { "size_bytes": 42949672960, "pool": "ssd" },
+              { "size_bytes": 42949672960, "pool": "ssd" }
+            ],
+            "cloud_init": { "password": "s3cret: value" }
+          }
+        },
+        {
+          "apiVersion": "orbivisor.io/v1",
+          "kind": "Network",
+          "metadata": { "name": "on" },
+          "spec": { "bridge": "br0", "mtu": 1500, "tag": true, "note": "010" }
+        }
+      ]
+    },
+    {
+      "name": "plain numbers, units without i, nulls and block text",
+      "yaml": "apiVersion: orbivisor.io/v1\nkind: Volume\nmetadata:\n  name: data\n  description: |\n    first\n    second\nspec:\n  size_bytes: \"10G\"\n  reserve_mib: \"512\"\n  limit_mib: 1024\n  cache: ~\n  ratio: 0.5\n  on: true\n",
+      "value": [
+        {
+          "apiVersion": "orbivisor.io/v1",
+          "kind": "Volume",
+          "metadata": { "name": "data", "description": "first\nsecond\n" },
+          "spec": {
+            "size_bytes": 10000000000,
+            "reserve_mib": 512,
+            "limit_mib": 1024,
+            "cache": null,
+            "ratio": 0.5,
+            "on": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "yes and no are booleans unless quoted, also as names of fields",
+      "yaml": "kind: Vm\nmetadata: {name: web, labels: {on: 'yes', No: \"off\"}}\nspec: {a: yes, b: No, c: ON, d: off, e: y, f: N, g: True, h: 'no', i: yesterday, j: -5, k: 1.5, l: 0o17, m: 2026-12-31, n: 12:30, o: Null, p: !!str on}\n",
+      "value": [
+        {
+          "kind": "Vm",
+          "metadata": { "name": "web", "labels": { "on": "yes", "No": "off" } },
+          "spec": {
+            "a": true,
+            "b": false,
+            "c": true,
+            "d": false,
+            "e": true,
+            "f": false,
+            "g": true,
+            "h": "no",
+            "i": "yesterday",
+            "j": -5,
+            "k": 1.5,
+            "l": 15,
+            "m": "2026-12-31",
+            "n": "12:30",
+            "o": null,
+            "p": "on"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a webhook header may hold a secret",
+      "yaml": "kind: NotificationTarget\nmetadata: {name: hook}\nspec: {target: {headers: {X-Key: {secretFrom: {file: read-secret.txt}}}}}\n",
+      "value": [
+        {
+          "kind": "NotificationTarget",
+          "metadata": { "name": "hook" },
+          "spec": { "target": { "headers": { "X-Key": "s3cret: value" } } }
+        }
+      ]
+    }
+  ],
+  "refused": [
+    { "code": "size", "yaml": "kind: Volume\nspec: {size_bytes: 1.5G}\n" },
+    { "code": "size", "yaml": "kind: Vm\nspec: {memory_mib: 1K}\n" },
+    { "code": "size", "yaml": "kind: Volume\nspec: {size_bytes: 40 gigs}\n" },
+    { "code": "size", "yaml": "kind: Volume\nspec: {size_bytes: 1constructor}\n" },
+    { "code": "tooLarge", "yaml": "kind: Vm\nspec: &a {x: *a}\n" },
+    {
+      "code": "secretPlace",
+      "yaml": "kind: Vm\nmetadata: {name: web}\nspec: {description: {secretFrom: {file: read-secret.txt}}}\n"
+    },
+    {
+      "code": "secretPlace",
+      "yaml": "kind: Vm\nmetadata: {name: web, labels: {pw: {secretFrom: {file: read-secret.txt}}}}\n"
+    },
+    { "code": "syntax", "yaml": "kind: Vm\nspec:\n  a: [1, 2\nb: 3\n" },
+    { "code": "syntax", "yaml": "kind: Vm\nkind: Volume\n" }
+  ]
+}

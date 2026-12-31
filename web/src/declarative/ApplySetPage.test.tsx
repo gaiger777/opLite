@@ -32,16 +32,15 @@ function mockSets() {
   );
 }
 
-it("explains managing as code and lists sets in plain words, and passes axe", async () => {
+it("explains managing as code once and lists sets in plain words, and passes axe", async () => {
   mockSets();
   const { container } = renderPage(<ApplySetsPage />, { path: "/apply-sets" });
-  // 첫 화면의 그림 설명: 무엇·언제·어떻게 시작과 적용 명령(복사)
-  const about = await screen.findByRole("region", { name: "What is managing as code (YAML)?" });
-  expect(about.querySelector("[data-slot=diagram]")).not.toBeNull();
-  expect(about).toHaveTextContent("What Write settings");
-  expect(about).toHaveTextContent("When To review");
-  expect(about).toHaveTextContent("orbivisorctl apply --set <name> -f <folder>");
-  expect(within(about).getByRole("button", { name: "Copy the command" })).toBeInTheDocument();
+  // 설명은 화면 안내 하나뿐이고(두 벌이 아니다), 일은 머리의 버튼으로 한다.
+  expect(await screen.findByRole("region", { name: "About this page" })).toBeVisible();
+  expect(document.querySelectorAll("[data-slot=diagram]")).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Apply YAML" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Export as YAML" })).toBeEnabled();
+  expect(container).not.toHaveTextContent("orbivisorctl");
   const table = await screen.findByRole("table", { name: "Managed as code (YAML)" });
   const drifted = within(table).getByRole("row", { name: /web-prod/ });
   // 무엇을 관리하나 · 마지막 적용(누가·결과) · 파일과 비교
@@ -94,10 +93,8 @@ it("compares file and actual values, shows who changed them and adopts the chose
   expect(web).toHaveTextContent("Different");
   expect(within(web).getByRole("link", { name: "web" })).toHaveAttribute("href", "/vms/web");
   expect(within(table).getByRole("row", { name: /lan/ })).toHaveTextContent("Same");
-  // 두 길: 파일대로 되돌리기(명령 복사) · 지금 값을 파일 값으로 삼기
-  expect(
-    screen.getByText("orbivisorctl apply --set web-prod -f <folder of files>"),
-  ).toBeInTheDocument();
+  // 두 길: 파일대로 되돌리기 · 지금 값을 파일 값으로 삼기
+  expect(screen.getByRole("button", { name: "Restore file values" })).toBeEnabled();
   // 파일 값 ↔ 실제 값: 다른 리소스는 펼치고, 다른 칸은 강조, 비밀은 견주지 않는다
   const compare = await screen.findByRole("table", { name: "VM web: file and actual values" });
   expect(compare.closest("details")).toHaveAttribute("open");
@@ -315,10 +312,8 @@ it("explains how to start when there are no sets", async () => {
   const empty = (
     await screen.findByText("No settings are managed as YAML yet.")
   ).closest<HTMLElement>("[data-slot=empty-state]")!;
-  expect(empty).toHaveTextContent("orbivisorctl apply --set name -f folder");
+  expect(empty).toHaveTextContent("Choose Apply YAML at the top right");
   expect(within(empty).queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
-  // 그림은 화면 위 설명에 늘 있다
-  expect(document.querySelector("[data-slot=diagram]")).not.toBeNull();
 });
 
 /** 묶음 하나와 지금 매니페스트(서버가 id를 주면 `ids`) */

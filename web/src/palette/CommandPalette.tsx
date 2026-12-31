@@ -17,8 +17,9 @@ import { inventoryHref } from "@/folders/folders";
 import { useFolderPaths } from "@/folders/useFolderPaths";
 import { openAssistant, useAssistantAllowed } from "@/layout/assistantEntry";
 import { createItems } from "@/layout/create";
+import { openManual } from "@/guide/manualEntry";
 import { useMenuGate } from "@/layout/menuGate";
-import { GROUPS as NAV_GROUPS, visibleItems, visiblePages } from "@/layout/nav";
+import { GROUPS as NAV_GROUPS, navOf, visibleItems, visiblePages } from "@/layout/nav";
 import { useDensity } from "@/lib/density";
 import { alive, type ResourceRef, useRefs } from "@/lib/recent";
 import { keyLabel } from "@/lib/shortcuts";
@@ -726,6 +727,13 @@ function usePaletteItems(
       });
     }
     list.push(
+      {
+        id: "manual",
+        group: "commands",
+        label: t("help.title"),
+        keywords: t("palette.manualKeywords").split(", "),
+        run: () => openManual(navOf(window.location.pathname)?.page?.to ?? "/"),
+      },
       {
         id: "help",
         group: "commands",

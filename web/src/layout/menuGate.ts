@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
-import { fetchList, type List, listKey, useList } from "@/api/live";
+import { useApiScope } from "@/api/client";
+import { fetchList, type List, listKey, useList, useSettings } from "@/api/live";
 import type { Vm } from "@/api/types";
+import { usePrincipal } from "@/auth/AuthProvider";
 import { useNavUser } from "@/auth/usePermissions";
 import { hasGpus } from "@/gpu/use/gate";
 import type { Gate } from "@/layout/nav";
@@ -25,6 +27,8 @@ function labelKeys(list: List<Vm>): string {
  * 빈 상태로 알린다). 노드를 읽는 중에는 감춘다(보였다 사라지지 않게).
  * 레이블(`NavItem.vmLabel` — 쿠버네티스, 계획 88-10): 그 키를 단 VM이 있을 때만 보인다. VM 목록은 `LiveProvider`가 이미 받은
  * 캐시를 같이 쓴다(첫 화면에 질의를 더하지 않음). 읽는 중·읽지 못함·VM을 읽을 수 없으면 감춘다.
+ * 역할별 메뉴(설정 `hidden_menus`): 관리자가 내 전역 역할에서 숨긴 항목을 감춘다. 이 클러스터의 화면에서만 — 원격 화면의 설정은 그
+ * 클러스터의 것이다.
  */
 export function useMenuGate(): Gate {
   const { gate } = useNavUser();
@@ -38,6 +42,10 @@ export function useMenuGate(): Gate {
     select: labelKeys,
     enabled: gate.reads("vm"),
   }).data;
+  const { role } = usePrincipal();
+  const remote = useApiScope() !== null;
+  const menus = useSettings().data?.spec.hidden_menus;
+  const hidden = remote || role === "none" ? undefined : menus?.[role];
   return useMemo(() => {
     const present = new Set(vmLabels ? vmLabels.split("\n") : []);
     return {
@@ -59,6 +67,7 @@ export function useMenuGate(): Gate {
       seesNodes: () => (data?.length ?? 0) > 0,
       // 있는 것만 메뉴에(계획 110-4): 목록을 읽을 수 없거나 읽지 못했으면 감추지 않는다, 읽는 중에는 감춘다
       present: () => !readable || isError || (data !== undefined && hasGpus(data)),
+      hides: (item: string) => hidden?.includes(item) ?? false,
     };
-  }, [gate, readable, data, isError, vmLabels]);
+  }, [gate, readable, data, isError, vmLabels, hidden]);
 }

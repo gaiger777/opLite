@@ -13,6 +13,7 @@ use orbivisor_types::history::ChangeSource;
 use orbivisor_types::manifest::APPLY_SET_LABEL;
 use orbivisor_types::node::{DECLARATIVE, NodeSpec};
 use orbivisor_types::resource::{Kind, Resource};
+use orbivisor_types::router::RouterSpec;
 use orbivisor_types::security_group::SecurityGroupSpec;
 use orbivisor_types::storage::VolumeSpec;
 use orbivisor_types::vm::VmSpec;
@@ -869,6 +870,50 @@ async fn secrets_are_compared_without_being_shown_or_exported() {
         plan["steps"][0]["problems"][0]["code"], "secret_unresolved",
         "{plan}"
     );
+}
+
+/// `minimal`은 없어도 뜻이 같은 칸만 뺀다: 기본 설정으로 켠 에이전트(`{}`)와 기본값이 참인 칸의 `false`는 남는다.
+#[tokio::test]
+async fn a_minimal_export_means_the_same() {
+    let (env, admin) = start().await;
+    let agent = |name: &str, agent: Value| {
+        let mut d = vm(name, "/", 256);
+        d["metadata"].as_object_mut().unwrap().remove("folder");
+        d["spec"]["disks"] = json!([]);
+        d["spec"]["guest_agent"] = agent;
+        d
+    };
+    let docs = [
+        agent("a1", json!({})),
+        agent("a2", json!({ "freeze_fs": false })),
+    ];
+    let task = apply(&admin, json!({ "documents": docs })).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let external = json!({ "external": { "network": uuid::Uuid::now_v7(), "ips": ["203.0.113.10"], "snat": false } });
+    let router: Resource<RouterSpec, orbivisor_types::router::RouterStatus> =
+        Resource::new("r1", serde_json::from_value(external).unwrap());
+    env.cluster.create(&router).await.unwrap();
+
+    let (status, list) = admin.get("/manifests?minimal=true").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let spec = |name: &str| {
+        let docs = list["documents"].as_array().unwrap();
+        let doc = docs.iter().find(|d| d["metadata"]["name"] == name);
+        doc.unwrap_or_else(|| panic!("no {name}: {list}"))["spec"].clone()
+    };
+    assert_eq!(spec("a1")["guest_agent"], json!({}));
+    assert_eq!(spec("a2")["guest_agent"], json!({ "freeze_fs": false }));
+    assert_eq!(spec("a1").get("disks"), None, "{list}");
+    assert_eq!(spec("r1")["external"]["snat"], false);
+    // 그대로 다시 적용하면 바뀌는 것이 없다.
+    let vms: Vec<&Value> = list["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["kind"] == "Vm")
+        .collect();
+    let plan = dry_run(&admin, json!({ "documents": vms })).await;
+    assert_eq!(summary(&plan), [0, 0, 0, 2, 0], "{plan}");
 }
 
 #[tokio::test]

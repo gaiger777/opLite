@@ -230,7 +230,7 @@ pub(crate) fn parse_size(s: &str) -> anyhow::Result<u64> {
 
 /// 문서를 보내기 전에 푼다: 비밀 칸의 `{"secretFrom": {"env": X}|{"file": P}}` → 평문(다른 칸이면 오류 —
 /// [`secret_from_allowed`]), `_bytes`·`_mib` 칸의 크기 문자열 → 숫자.
-fn resolve_doc(doc: &mut Value, source: &Path) -> anyhow::Result<()> {
+pub(crate) fn resolve_doc(doc: &mut Value, source: &Path) -> anyhow::Result<()> {
     let kind = doc
         .get("kind")
         .cloned()

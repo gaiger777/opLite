@@ -120,14 +120,13 @@ async fn alerting_realms_and_settings_apply_round_trip() {
 
     let plan = dry_run(&admin, body.clone()).await;
     assert_eq!(summary(&plan), [5, 0, 0, 0, 0], "{plan}");
-    // 비밀 칸(토큰·비밀번호)은 계획에 없다(webhook URL·헤더 값은 비밀 칸이 아니다 — 내보내기만 줄인다).
-    assert_hidden(
-        &plan.to_string(),
-        &[
-            "HOOKTOKENSECRET",
-            "SMTPPASSWORDSECRET",
-            "BINDPASSWORDSECRET",
-        ],
+    // 비밀 칸(토큰·비밀번호)과 보기가 가리는 webhook URL·헤더 값은 계획에 없다.
+    assert_hidden(&plan.to_string(), &OPS_SECRETS);
+    assert!(
+        step(&plan, "hook")
+            .to_string()
+            .contains("https://hooks.example.com/…"),
+        "{plan}"
     );
     // 알림 대상이 규칙보다 먼저
     assert!(step(&plan, "hook")["n"].as_u64() < step(&plan, "vm-failed")["n"].as_u64());
@@ -193,6 +192,21 @@ async fn alerting_realms_and_settings_apply_round_trip() {
     let plan = dry_run(&admin, json!({ "documents": docs, "apply_set": "ops" })).await;
     assert_eq!(summary(&plan), [0, 1, 0, 4, 0], "{plan}");
     assert_hidden(&plan.to_string(), &["NEWBINDSECRET", "BINDPASSWORDSECRET"]);
+
+    // webhook URL의 경로와 헤더 값만 바꾸기: 바뀐다는 것만 보인다(점이 든 헤더 이름도)
+    let mut docs = ops("critical");
+    docs[1]["spec"]["target"]["url"] = json!("https://hooks.example.com/T0/NEWPATHSECRET");
+    docs[1]["spec"]["target"]["headers"] =
+        json!({ "X-Api-Key": "NEWHEADERSECRET", "X.Dot": "DOTHEADERSECRET" });
+    let plan = dry_run(&admin, json!({ "documents": docs, "apply_set": "ops" })).await;
+    assert_eq!(summary(&plan), [0, 1, 0, 4, 0], "{plan}");
+    let text = step(&plan, "hook").to_string();
+    assert_hidden(&text, &OPS_SECRETS);
+    assert_hidden(
+        &text,
+        &["NEWPATHSECRET", "NEWHEADERSECRET", "DOTHEADERSECRET"],
+    );
+    assert!(text.contains("(changed)"), "{text}");
 
     // 내보내기: 비밀은 참조, webhook URL은 줄이고 헤더 값은 비움. 그대로 다시 적용하면 모두 그대로, 비밀도 그대로
     let docs = export_round_trip(&admin, "ops", 5).await;

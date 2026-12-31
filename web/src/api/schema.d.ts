@@ -2050,6 +2050,121 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/buckets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 볼 수 있는 버킷들 */
+        get: operations["list_buckets"];
+        put?: never;
+        /**
+         * 버킷을 만드는 Task(202): 폴더의 `storage.allocate`. 객체 잠금(`lock_days`)은 이때만 켤 수 있고 버전 관리가 함께 켜진다. 디스크
+         *     할당량이 있는 폴더에서 크기 제한이 없으면 409 `bucket_limit_required`, S3를 켜지 않았으면 409 `s3_not_enabled`. 이름은 클러스터
+         *     전체에서 하나다.
+         */
+        post: operations["create_bucket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/buckets/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_bucket"];
+        put?: never;
+        post?: never;
+        /**
+         * 버킷과 그 접근 키를 지우는 Task(202). 비어 있지 않으면 Task가 실패하고 버킷은 그대로 남는다(`purge`면 객체까지 지운다). 객체 잠금이
+         *     켜진 버킷은 비어 있을 때만 지울 수 있다(`purge`면 409 `bucket_locked`).
+         */
+        delete: operations["delete_bucket"];
+        options?: never;
+        head?: never;
+        /** 버킷의 설정을 바꾸는 Task(202). 만들지 못한 버킷이면 다시 만든다. 객체 잠금을 켜거나 끄려 하면 409 `bucket_lock_at_creation`. */
+        patch: operations["patch_bucket"];
+        trace?: never;
+    };
+    "/buckets/{key}/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 이 버킷에 잇는 데 필요한 주소와 CA 인증서. S3를 켜지 않았으면 409 `s3_not_enabled`. */
+        get: operations["get_bucket_connection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/buckets/{key}/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 접근 키를 만든다(201): 버킷의 `bucket.keys`. 비밀 키는 이 응답에만 있다. 키는 버킷 하나에 50개까지다. */
+        post: operations["create_bucket_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/buckets/{key}/keys/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 접근 키를 지우는 Task(202). 그 키는 곧바로 듣지 않는다. 키로 올린 객체는 남는다. */
+        delete: operations["delete_bucket_key"];
+        options?: never;
+        head?: never;
+        /** 접근 키의 권한·기한·허용 주소를 바꾸거나 켜고 끄는 Task(202) */
+        patch: operations["patch_bucket_key"];
+        trace?: never;
+    };
+    "/buckets/{key}/keys/{name}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 접근 키를 교체한다(201): 같은 권한의 새 키가 이 이름을 갖고, 옛 키는 이름 뒤에 `-old`가 붙어 겹침 동안만 듣는다. 기한이 있던 키면 새 키의
+         *     기한은 만든 때부터 같은 길이다. 비밀 키는 이 응답에만 있다. 앞의 교체가 끝나지 않았으면 409 `bucket_key_replacing`.
+         */
+        post: operations["rotate_bucket_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/capacity": {
         parameters: {
             query?: never;
@@ -2464,7 +2579,7 @@ export interface paths {
         put?: never;
         /**
          * Ceph 데몬 차례 재시작 `ceph-rolling-restart` Task(202, 계획 130-3)를 mon 노드(이 노드가 mon이면 이 노드, 아니면 id가 가장
-         *     작은 온라인 mon 노드)에 만든다. `upgrade`면 노드마다 Ceph 꾸러미를 먼저 올린다. HEALTH_ERR이면 409 `ceph_not_healthy`, mon·mgr
+         *     작은 온라인 mon 노드)에 만든다. `upgrade`면 노드마다 Ceph 꾸러미를 먼저 올린다. HEALTH_ERR이면(옛 키 종류 `AUTH_INSECURE_*`만이면 빼고) 409 `ceph_not_healthy`, mon·mgr
          *     Task와 한 번에 하나(409 `ceph_busy`), 섞인 판이면 409 `cluster_upgrading`.
          */
         post: operations["restart_ceph"];
@@ -12263,6 +12378,12 @@ export interface components {
             kind: "share_failed";
         } | {
             /** @enum {string} */
+            kind: "bucket_nearly_full";
+        } | {
+            /** @enum {string} */
+            kind: "bucket_key_expiring";
+        } | {
+            /** @enum {string} */
             kind: "s3_down";
         } | {
             /** @enum {string} */
@@ -13704,6 +13825,169 @@ export interface components {
         };
         /** @enum {string} */
         BubbleState: "pending" | "ready" | "removed" | "failed";
+        /** @description S3 클라이언트에 적을 값 */
+        BucketConnection: {
+            /** @description 클라이언트가 믿어야 할 CA 인증서(PEM). 클러스터 CA가 S3 인증서를 냈을 때만 있다. */
+            ca_pem?: string;
+            endpoint: string;
+            region: string;
+        };
+        /** @description 접근 키 하나. 비밀은 없다. */
+        BucketKey: {
+            access?: components["schemas"]["KeyAccess"];
+            /** @description 접근 키 ID. 아직 만드는 중이면 없고, 그동안은 아무 힘이 없다. */
+            access_key?: string;
+            /**
+             * Format: int64
+             * @description 만든 때(유닉스 ms)
+             */
+            created_at: number;
+            /** @description 만든 사람 */
+            created_by: string;
+            disabled?: boolean;
+            /**
+             * Format: int64
+             * @description 이때부터 쓸 수 없다(유닉스 ms). 게이트웨이의 시계로 듣는다.
+             */
+            expires_at?: number;
+            name: string;
+            /** @description 교체되어 물러나는 키다. `expires_at`이 지나면 저절로 지운다. */
+            replaced?: boolean;
+            /** @description 이 주소에서만 쓸 수 있다(비면 어디서나) */
+            sources?: string[];
+            /** @description 게이트웨이 사용자의 이름([`BucketKey::new_uid`]). 다시 쓰지 않는다. */
+            uid: string;
+        };
+        /** @description 만든 접근 키. 비밀은 이 응답에만 있다. */
+        BucketKeyCreated: {
+            /** @description 접근 키 ID */
+            access_key: string;
+            /** @description 게이트웨이가 이 키를 받아들이는지. 거짓이면 `task`가 끝난 뒤에 쓸 수 있고, `task`도 없으면 10분 안에 저절로 맞춘다. */
+            applied: boolean;
+            name: string;
+            /** @description 비밀 키. 다시 볼 수 없다. 잃으면 키를 교체한다. */
+            secret_key: string;
+            /** Format: uuid */
+            task?: string;
+        };
+        /** @description 바꿀 값. 적지 않은 값은 그대로 둔다. */
+        BucketKeyPatch: {
+            access?: components["schemas"]["KeyAccess"] | null;
+            disabled?: boolean | null;
+            /**
+             * Format: int64
+             * @description 이때부터 쓸 수 없다(유닉스 ms). `null`이면 기한을 없앤다.
+             */
+            expires_at?: number | null;
+            /** @description 허용 주소. 통째로 바꾼다(비면 어디서나). */
+            sources?: string[] | null;
+        };
+        BucketKeyRequest: {
+            access?: components["schemas"]["KeyAccess"];
+            /**
+             * Format: int64
+             * @description 이때부터 쓸 수 없다(유닉스 ms)
+             */
+            expires_at?: number | null;
+            name: string;
+            /** @description 이 주소에서만 쓸 수 있다(8개까지). 비면 어디서나 */
+            sources?: string[];
+        };
+        /** @description 스스로 지우는 규칙. 끝나지 않은 나눠 올리기는 늘 [`ABORT_DAYS`]일 뒤 지운다. */
+        BucketLifecycle: {
+            /**
+             * Format: int32
+             * @description 올린 지 이만큼 지난 객체를 지운다(1~3650일). 버전 관리가 켜져 있으면 삭제 표시만 남기고 옛 버전이 된다.
+             */
+            expire_days?: number;
+            /**
+             * Format: int32
+             * @description 옛 버전이 된 지 이만큼 지난 것을 지운다(1~3650일). 잠긴 버전은 잠금이 풀린 뒤에 지워진다.
+             */
+            old_versions_days?: number;
+        };
+        /** @description 바꿀 값. 적지 않은 값은 그대로 둔다. */
+        BucketPatch: {
+            lifecycle?: components["schemas"]["BucketLifecycle"] | null;
+            /**
+             * Format: int32
+             * @description 객체 잠금의 기본 기간(일). 새로 쓰는 객체부터 듣는다. 잠금을 켜지 않고 만든 버킷에서는 바꿀 수 없다.
+             */
+            lock_days?: number | null;
+            /**
+             * Format: int64
+             * @description 크기 제한(바이트). `null`이면 푼다. 쓰는 크기보다 작게 하면 새 쓰기만 막힌다.
+             */
+            quota_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description 객체 수 제한. `null`이면 푼다.
+             */
+            quota_objects?: number | null;
+            /** @description 버전 관리. 꺼도 있는 버전은 남는다. 객체 잠금이 켜진 버킷에서는 끌 수 없다. */
+            versioning?: boolean | null;
+        };
+        BucketSpec: {
+            /**
+             * Format: uuid
+             * @description 스토리지 폴더(없으면 루트)
+             */
+            folder?: string;
+            /** @description 접근 키. 따로 있는 끝점으로만 만들고 바꾼다. */
+            keys?: components["schemas"]["BucketKey"][];
+            lifecycle?: components["schemas"]["BucketLifecycle"];
+            /**
+             * Format: int32
+             * @description 객체 잠금(COMPLIANCE)의 기본 기간(1~3650일). 만들 때만 켤 수 있고 버전 관리가 함께 켜진다. 바꾼 기간은 새로 쓰는 객체부터 듣는다.
+             */
+            lock_days?: number;
+            /**
+             * Format: int64
+             * @description 크기 제한(바이트). 게이트웨이마다 자기가 아는 만큼만 세므로 조금 넘칠 수 있다.
+             */
+            quota_bytes?: number;
+            /**
+             * Format: int64
+             * @description 객체 수 제한
+             */
+            quota_objects?: number;
+            /** @description 버전 관리. 끄면 새 버전을 만들지 않을 뿐, 있는 버전은 남는다. */
+            versioning?: boolean;
+        };
+        BucketStatus: {
+            /**
+             * Format: int64
+             * @description 설정과 키를 게이트웨이에 마지막으로 맞춘 때(유닉스 ms)
+             * @default null
+             */
+            applied_at: number;
+            /**
+             * @description 지우는 중이다.
+             * @default false
+             */
+            deleting: boolean;
+            /**
+             * @description 만들기·바꾸기·지우기나 스펙대로 되돌리기가 실패한 까닭
+             * @default null
+             */
+            error: string;
+            /**
+             * Format: int64
+             * @default null
+             */
+            objects: number;
+            /**
+             * @description 버킷을 만들었다.
+             * @default false
+             */
+            ready: boolean;
+            /**
+             * Format: int64
+             * @description 쓰는 크기(바이트). 옛 버전과 끝나지 않은 나눠 올리기까지 센다.
+             * @default null
+             */
+            used_bytes: number;
+        };
         /**
          * @description 버킷 버전 관리(`GET ?versioning`)
          * @enum {string}
@@ -15901,6 +16185,39 @@ export interface components {
                 store?: string;
                 /** @description 백업할 VM */
                 vms: components["schemas"]["VmSelector"];
+            };
+        };
+        CreateRequest_BucketSpec: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            spec: {
+                /**
+                 * Format: uuid
+                 * @description 스토리지 폴더(없으면 루트)
+                 */
+                folder?: string;
+                /** @description 접근 키. 따로 있는 끝점으로만 만들고 바꾼다. */
+                keys?: components["schemas"]["BucketKey"][];
+                lifecycle?: components["schemas"]["BucketLifecycle"];
+                /**
+                 * Format: int32
+                 * @description 객체 잠금(COMPLIANCE)의 기본 기간(1~3650일). 만들 때만 켤 수 있고 버전 관리가 함께 켜진다. 바꾼 기간은 새로 쓰는 객체부터 듣는다.
+                 */
+                lock_days?: number;
+                /**
+                 * Format: int64
+                 * @description 크기 제한(바이트). 게이트웨이마다 자기가 아는 만큼만 세므로 조금 넘칠 수 있다.
+                 */
+                quota_bytes?: number;
+                /**
+                 * Format: int64
+                 * @description 객체 수 제한
+                 */
+                quota_objects?: number;
+                /** @description 버전 관리. 끄면 새 버전을 만들지 않을 뿐, 있는 버전은 남는다. */
+                versioning?: boolean;
             };
         };
         CreateRequest_GpuPoolSpec: {
@@ -20986,6 +21303,16 @@ export interface components {
         HealthCheck: "quorum" | "apply_lag" | "lease" | "runtimes" | "maintenance" | "role";
         /** @enum {string} */
         HealthStatus: "ok" | "unavailable";
+        /**
+         * @description 역할마다 웹 화면의 메뉴에서 숨길 항목(웹의 메뉴 항목 id — `network`·`backups` …). **메뉴만 숨긴다**: 권한이 아니므로 API와 주소로는
+         *     그 역할의 권한만큼 그대로 볼 수 있다.
+         */
+        HiddenMenus: {
+            admin?: string[];
+            auditor?: string[];
+            operator?: string[];
+            viewer?: string[];
+        };
         /** @description 줄 하나의 전체와 비교 */
         HistoryDetail: {
             /**
@@ -21807,6 +22134,8 @@ export interface components {
             /** Format: int64 */
             router?: number;
             /** Format: int64 */
+            s3_bucket?: number;
+            /** Format: int64 */
             security_group?: number;
             /** Format: int64 */
             shared_folder?: number;
@@ -22237,6 +22566,11 @@ export interface components {
          * @enum {string}
          */
         KernelLockdown: "none" | "integrity" | "confidentiality";
+        /**
+         * @description 키가 할 수 있는 일
+         * @enum {string}
+         */
+        KeyAccess: "read_write" | "read_only" | "write_only";
         /** @description 노드가 키를 받지 못한 공급자 */
         KeyProviderError: {
             error: string;
@@ -22290,7 +22624,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate" | "scim-group" | "shared-folder";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate" | "scim-group" | "shared-folder" | "s3-bucket";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -23742,6 +24076,85 @@ export interface components {
                     sweeping?: boolean;
                     /** @description 마지막 GC가 센 사용량 */
                     usage?: components["schemas"]["StoreUsage"];
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_BucketSpec_BucketStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                spec: {
+                    /**
+                     * Format: uuid
+                     * @description 스토리지 폴더(없으면 루트)
+                     */
+                    folder?: string;
+                    /** @description 접근 키. 따로 있는 끝점으로만 만들고 바꾼다. */
+                    keys?: components["schemas"]["BucketKey"][];
+                    lifecycle?: components["schemas"]["BucketLifecycle"];
+                    /**
+                     * Format: int32
+                     * @description 객체 잠금(COMPLIANCE)의 기본 기간(1~3650일). 만들 때만 켤 수 있고 버전 관리가 함께 켜진다. 바꾼 기간은 새로 쓰는 객체부터 듣는다.
+                     */
+                    lock_days?: number;
+                    /**
+                     * Format: int64
+                     * @description 크기 제한(바이트). 게이트웨이마다 자기가 아는 만큼만 세므로 조금 넘칠 수 있다.
+                     */
+                    quota_bytes?: number;
+                    /**
+                     * Format: int64
+                     * @description 객체 수 제한
+                     */
+                    quota_objects?: number;
+                    /** @description 버전 관리. 끄면 새 버전을 만들지 않을 뿐, 있는 버전은 남는다. */
+                    versioning?: boolean;
+                };
+                status: {
+                    /**
+                     * Format: int64
+                     * @description 설정과 키를 게이트웨이에 마지막으로 맞춘 때(유닉스 ms)
+                     * @default null
+                     */
+                    applied_at: number;
+                    /**
+                     * @description 지우는 중이다.
+                     * @default false
+                     */
+                    deleting: boolean;
+                    /**
+                     * @description 만들기·바꾸기·지우기나 스펙대로 되돌리기가 실패한 까닭
+                     * @default null
+                     */
+                    error: string;
+                    /**
+                     * Format: int64
+                     * @default null
+                     */
+                    objects: number;
+                    /**
+                     * @description 버킷을 만들었다.
+                     * @default false
+                     */
+                    ready: boolean;
+                    /**
+                     * Format: int64
+                     * @description 쓰는 크기(바이트). 옛 버전과 끝나지 않은 나눠 올리기까지 센다.
+                     * @default null
+                     */
+                    used_bytes: number;
                 };
             }[];
             /** Format: int64 */
@@ -26671,7 +27084,7 @@ export interface components {
          *     내보내기·SDN 설치·Ceph·사용자 비밀번호·토큰·2FA는 없다(§8.1).
          * @enum {string}
          */
-        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns" | "NodeHardware" | "NodePower" | "GpuPool" | "NodeGroup" | "NetworkZone" | "TlsCertificate" | "SharedFolder";
+        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns" | "NodeHardware" | "NodePower" | "GpuPool" | "NodeGroup" | "NetworkZone" | "TlsCertificate" | "SharedFolder" | "S3Bucket";
         /** @description 내보낸 매니페스트와 그때의 revision */
         ManifestList: {
             documents: components["schemas"]["Manifest"][];
@@ -26792,6 +27205,14 @@ export interface components {
             kind: "Router";
             metadata: components["schemas"]["ManifestMetadata"];
             spec: components["schemas"]["RouterSpec"];
+        };
+        ManifestS3Bucket: {
+            /** @enum {string} */
+            apiVersion: "orbivisor.io/v1";
+            /** @enum {string} */
+            kind: "S3Bucket";
+            metadata: components["schemas"]["ManifestMetadata"];
+            spec: components["schemas"]["BucketSpec"];
         };
         ManifestSecurityGroup: {
             /** @enum {string} */
@@ -33335,6 +33756,81 @@ export interface components {
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_BucketSpec_BucketStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            spec: {
+                /**
+                 * Format: uuid
+                 * @description 스토리지 폴더(없으면 루트)
+                 */
+                folder?: string;
+                /** @description 접근 키. 따로 있는 끝점으로만 만들고 바꾼다. */
+                keys?: components["schemas"]["BucketKey"][];
+                lifecycle?: components["schemas"]["BucketLifecycle"];
+                /**
+                 * Format: int32
+                 * @description 객체 잠금(COMPLIANCE)의 기본 기간(1~3650일). 만들 때만 켤 수 있고 버전 관리가 함께 켜진다. 바꾼 기간은 새로 쓰는 객체부터 듣는다.
+                 */
+                lock_days?: number;
+                /**
+                 * Format: int64
+                 * @description 크기 제한(바이트). 게이트웨이마다 자기가 아는 만큼만 세므로 조금 넘칠 수 있다.
+                 */
+                quota_bytes?: number;
+                /**
+                 * Format: int64
+                 * @description 객체 수 제한
+                 */
+                quota_objects?: number;
+                /** @description 버전 관리. 끄면 새 버전을 만들지 않을 뿐, 있는 버전은 남는다. */
+                versioning?: boolean;
+            };
+            status: {
+                /**
+                 * Format: int64
+                 * @description 설정과 키를 게이트웨이에 마지막으로 맞춘 때(유닉스 ms)
+                 * @default null
+                 */
+                applied_at: number;
+                /**
+                 * @description 지우는 중이다.
+                 * @default false
+                 */
+                deleting: boolean;
+                /**
+                 * @description 만들기·바꾸기·지우기나 스펙대로 되돌리기가 실패한 까닭
+                 * @default null
+                 */
+                error: string;
+                /**
+                 * Format: int64
+                 * @default null
+                 */
+                objects: number;
+                /**
+                 * @description 버킷을 만들었다.
+                 * @default false
+                 */
+                ready: boolean;
+                /**
+                 * Format: int64
+                 * @description 쓰는 크기(바이트). 옛 버전과 끝나지 않은 나눠 올리기까지 센다.
+                 * @default null
+                 */
+                used_bytes: number;
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_CertificateSpec_CertificateStatus: {
             /** Format: uuid */
             id: string;
@@ -34885,6 +35381,11 @@ export interface components {
                  */
                 ha_start_concurrency?: number;
                 /**
+                 * @description 역할마다 웹 화면의 메뉴에서 숨길 항목. 없으면 권한이 있는 메뉴를 모두 보이고, 쓰지 않아 옛 노드도 설정을 계속 푼다(API는
+                 *     기능 `role-menus`가 모두 있을 때만 받는다).
+                 */
+                hidden_menus?: components["schemas"]["HiddenMenus"];
+                /**
                  * @description 설정 이력 보존 한도(계획 73). 없으면 기본값(리소스당 100줄·365일·64 MiB)이고 쓰지 않아 옛 노드도 설정을 계속
                  *     푼다(API는 기능 `config-history`가 모두 있을 때만 받는다).
                  */
@@ -36153,6 +36654,13 @@ export interface components {
              */
             features: string[];
         };
+        RotateRequest: {
+            /**
+             * Format: int32
+             * @description 옛 키를 이만큼 더 쓸 수 있다(시간, 0~168). 없으면 24
+             */
+            overlap_hours?: number | null;
+        };
         RotateTokenRequest: {
             /**
              * @description 요청하는 클러스터의 ID(CA 지문 16진수 64자). 토큰이 다른 클러스터에 묶여 있으면 403 `token_cluster_mismatch` —
@@ -37302,6 +37810,11 @@ export interface components {
              */
             ha_start_concurrency?: number;
             /**
+             * @description 역할마다 웹 화면의 메뉴에서 숨길 항목. 통째로 바꾼다(빈 값이면 모두 보인다). 권한은 바뀌지 않는다. `dashboard`와 관리자의
+             *     `users`는 숨길 수 없다. 모든 노드가 기능 `role-menus`를 알아야 한다.
+             */
+            hidden_menus?: components["schemas"]["HiddenMenus"];
+            /**
              * @description 설정 이력 보존 한도(계획 73 §7.3): 리소스당 줄 수(10~1000)·나이(일, 7~3650)·전체 크기(MiB, 8~512). 준 칸만 바꾼다.
              *     모든 노드가 `config-history`를 알아야 한다.
              */
@@ -37457,6 +37970,11 @@ export interface components {
              * @description 리더가 HA 복구 때 대상 노드 하나에 한꺼번에 옮겨 켜는 VM 수(1~32). 없으면 4이고 쓰지 않는다.
              */
             ha_start_concurrency?: number;
+            /**
+             * @description 역할마다 웹 화면의 메뉴에서 숨길 항목. 없으면 권한이 있는 메뉴를 모두 보이고, 쓰지 않아 옛 노드도 설정을 계속 푼다(API는
+             *     기능 `role-menus`가 모두 있을 때만 받는다).
+             */
+            hidden_menus?: components["schemas"]["HiddenMenus"];
             /**
              * @description 설정 이력 보존 한도(계획 73). 없으면 기본값(리소스당 100줄·365일·64 MiB)이고 쓰지 않아 옛 노드도 설정을 계속
              *     푼다(API는 기능 `config-history`가 모두 있을 때만 받는다).
@@ -39182,7 +39700,7 @@ export interface components {
          * @description 경보 대상의 종류
          * @enum {string}
          */
-        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool" | "recovery_check" | "remote" | "realm" | "shared_folder";
+        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool" | "recovery_check" | "remote" | "realm" | "shared_folder" | "s3_bucket";
         /** @description SDN 네트워크의 서브넷: 주소를 Orbivisor IPAM(`NicSpec.ips`)이 정하고 OVN 내장 DHCP가 준다. */
         Subnet: {
             /**
@@ -39918,6 +40436,16 @@ export interface components {
             /** @enum {string} */
             kind: "share-snapshot-delete";
             name: string;
+        } | {
+            /** @enum {string} */
+            kind: "bucket-create";
+        } | {
+            /** @enum {string} */
+            kind: "bucket-apply";
+        } | {
+            /** @enum {string} */
+            kind: "bucket-delete";
+            purge?: boolean;
         } | {
             /** @enum {string} */
             kind: "vm-untemplate";
@@ -48488,6 +49016,362 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_buckets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_BucketSpec_BucketStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_bucket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest_BucketSpec"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_bucket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_BucketSpec_BucketStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_bucket: {
+        parameters: {
+            query?: {
+                /** @description 안의 객체를 모두 지우고 버킷을 지운다. 아니면 비어 있을 때만 지운다. */
+                purge?: boolean;
+            };
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    patch_bucket: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BucketPatch"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_bucket_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BucketConnection"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_bucket_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BucketKeyRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BucketKeyCreated"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_bucket_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    patch_bucket_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BucketKeyPatch"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rotate_bucket_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BucketKeyCreated"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

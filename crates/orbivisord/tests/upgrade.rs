@@ -40,11 +40,11 @@ use orbivisor_types::node::{
     LB_TLS, LICENSE_KEYS, LIVE_NIC_IP, LOCKDOWN, LOGIN_POLICY, MEMORY_RECLAIM, METRICS_STREAM,
     MIGRATE_MACHINE_PIN, NETWORK_ZONES, NIC_ALLOWED_ADDRESSES, NIC_MULTIQUEUE, NODE_LOGS,
     OS_PATCHING, OVN_CA, OVN_PINS, PDU_FENCE, PDU_POWER, POOL_IMPORT_FILES, PORT_MIRROR,
-    POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROUTER_BGP, ROUTER_POLICIES, RULE_BUILDER,
-    SAML_SCIM, SAN_CONNECT, SDN_BUILTIN, SDN_FAILOVER, SEALED_SECRETS, SECURITY_ADVISORIES,
-    SHARED_DISKS, SHARED_FOLDERS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP, STORAGE_BALANCE,
-    UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY, USB_REDIRECT, VM_BATCH, VM_FT, VM_SERIAL_LOG,
-    VOLUME_RECLAIM, VOLUME_WIPE, WIRE_ENCRYPTION,
+    POWER_METRICS, RECOVERY_CHECK, RESTORE_RUNNING_ON, ROLE_MENUS, ROUTER_BGP, ROUTER_POLICIES,
+    RULE_BUILDER, S3_BUCKETS, SAML_SCIM, SAN_CONNECT, SDN_BUILTIN, SDN_FAILOVER, SEALED_SECRETS,
+    SECURITY_ADVISORIES, SHARED_DISKS, SHARED_FOLDERS, SINGLE_VOTER, SPACES_ONLY, STATE_BACKUP,
+    STORAGE_BALANCE, UPDATE_BUNDLES, UPGRADE_ROLLBACK, USAGE_ENERGY, USB_REDIRECT, VM_BATCH, VM_FT,
+    VM_SERIAL_LOG, VOLUME_RECLAIM, VOLUME_WIPE, WIRE_ENCRYPTION,
 };
 use serde_json::Value;
 
@@ -77,9 +77,13 @@ const MIXED_CHECKED: &[&str] = &[
     CEPH_FS,
     // 계획 195: S3 켜기도 섞인 버전에서 409
     CEPH_S3,
+    // 계획 195 2부: 버킷 만들기가 섞인 버전에서 409
+    S3_BUCKETS,
     SHARED_FOLDERS,
     // 계획 199: 게스트 OS 패치와 그 경보 조건이 섞인 버전에서 409(노드 OS 패치와 설정 `os_patches`는 API 시험이 본다)
     OS_PATCHING,
+    // 역할별 메뉴: 설정 `hidden_menus`가 섞인 버전에서 409
+    ROLE_MENUS,
     // 계획 182~185·187·188: 켜기·만들기와 그 경보 조건이 섞인 버전에서 409. 라우터의 BGP 켜기와 설정 `memory_reclaim`은 보지
     // 않는다(BGP는 경보 조건, 메모리 회수는 VM의 보장과 경보 조건만).
     WIRE_ENCRYPTION,
@@ -576,6 +580,22 @@ async fn reclaim_volume(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value
     (status, resp.json().await.unwrap_or(Value::Null))
 }
 
+/// 토큰 `secret`으로 `d`에 조회자의 메뉴 하나를 숨겨 달라고 한 응답(상태, 본문)
+async fn hide_menu(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
+    let resp = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .patch(format!("{}/api/v1/settings", d.server()))
+        .bearer_auth(secret)
+        .json(&serde_json::json!({"hidden_menus": {"viewer": ["network"]}}))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    (status, resp.json().await.unwrap_or(Value::Null))
+}
+
 /// 토큰 `secret`으로 `d`에 builtin 키 공급자 `probe`를 만들어 달라고 한 응답(상태, 본문)
 async fn create_key_provider(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
     let resp = reqwest::Client::builder()
@@ -926,6 +946,7 @@ async fn rolling_upgrade() {
     let saml_scim_is_new = new.contains(&SAML_SCIM);
     let ceph_fs_is_new = new.contains(&CEPH_FS);
     let ceph_s3_is_new = new.contains(&CEPH_S3);
+    let s3_buckets_is_new = new.contains(&S3_BUCKETS);
     let shares_is_new = new.contains(&SHARED_FOLDERS);
     let wire_encryption_is_new = new.contains(&WIRE_ENCRYPTION);
     let port_mirror_is_new = new.contains(&PORT_MIRROR);
@@ -933,6 +954,7 @@ async fn rolling_upgrade() {
     let evpn_is_new = new.contains(&EVPN_ZONE);
     let usb_is_new = new.contains(&USB_REDIRECT);
     let os_patching_is_new = new.contains(&OS_PATCHING);
+    let role_menus_is_new = new.contains(&ROLE_MENUS);
     let memory_reclaim_is_new = new.contains(&MEMORY_RECLAIM);
     let deploy_gpus_is_new = new.contains(&DEPLOY_GPUS);
     let gpu_default_policy_is_new = new.contains(&GPU_DEFAULT_POLICY);
@@ -1260,6 +1282,12 @@ async fn rolling_upgrade() {
                 "{step}: {err}"
             );
         }
+        if i + 1 < nodes.len() && role_menus_is_new {
+            // 섞인 버전: 옛 노드는 설정의 `hidden_menus`를 버리므로 새 노드가 409 `cluster_upgrading`으로 거절한다.
+            let (status, body) = hide_menu(&nodes[i], &token).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
         if i + 1 < nodes.len() && saml_scim_is_new {
             // 섞인 버전: 옛 노드는 SAML 영역을 풀지 못하므로 새 노드가 409 `cluster_upgrading`으로 거절한다(계획 193).
             let err = nodes[i]
@@ -1310,6 +1338,17 @@ async fn rolling_upgrade() {
             // 섞인 버전: 옛 노드는 Ceph의 S3 설정과 그 Task를 풀지 못하므로 새 노드가 Ceph를 찾기 전에 409로 거절한다(계획 195).
             let err = nodes[i]
                 .ctl(&["ceph", "s3", "enable", "--host", "s3.example.com"])
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
+        }
+        if i + 1 < nodes.len() && s3_buckets_is_new {
+            // 섞인 버전: 옛 노드는 버킷 종류와 그 Task를 풀지 못하므로 새 노드가 409로 거절한다(계획 195 2부).
+            let err = nodes[i]
+                .ctl(&["bucket", "create", "photos"])
                 .await
                 .unwrap_err();
             assert!(

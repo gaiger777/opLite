@@ -309,3 +309,55 @@ fn web_yaml_export_reads_back_as_the_same_documents() {
         );
     }
 }
+
+const READ_DIR: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../web/src/declarative/__fixtures__"
+);
+
+/// 화면에서 YAML을 적용할 때의 읽개(`readYaml.ts`)도 `orbivisorctl apply`와 같은 문서를 보내고 같은 것을 거절한다.
+#[test]
+fn the_web_yaml_editor_reads_manifests_like_apply() {
+    let dir = Path::new(READ_DIR);
+    let fixture: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("read.json")).unwrap()).unwrap();
+    let read = |yaml: &Value| -> anyhow::Result<Vec<Value>> {
+        let at = dir.join("x.yaml");
+        let mut docs = crate::declarative::parse_text(yaml.as_str().unwrap(), &at)?;
+        for doc in &mut docs {
+            crate::declarative::resolve_doc(doc, &at)?;
+        }
+        Ok(docs)
+    };
+    for case in fixture["cases"].as_array().unwrap() {
+        let docs = read(&case["yaml"]).unwrap_or_else(|e| panic!("{}: {e:#}", case["name"]));
+        assert_eq!(Value::Array(docs), case["value"], "{}", case["name"]);
+    }
+    for case in fixture["refused"].as_array().unwrap() {
+        assert!(read(&case["yaml"]).is_err(), "{}", case["yaml"]);
+    }
+}
+
+/// 화면이 비밀 값을 받는 칸(`secretFields.json`)은 `secretFrom`을 받는 칸과 같다.
+#[test]
+fn the_web_asks_for_the_same_secret_fields() {
+    use orbivisor_types::manifest::{ManifestKind, secret_fields, secret_from_allowed};
+    let text = std::fs::read_to_string(Path::new(READ_DIR).join("../secretFields.json")).unwrap();
+    let web: std::collections::BTreeMap<String, Vec<String>> = serde_json::from_str(&text).unwrap();
+    let known = |kind: ManifestKind| {
+        let name = serde_json::to_value(kind).unwrap();
+        web.get(name.as_str().unwrap()).cloned().unwrap_or_default()
+    };
+    for kind in ManifestKind::ALL {
+        for field in secret_fields(kind) {
+            assert!(known(kind).iter().any(|f| f == field), "{kind:?} {field}");
+        }
+        for field in known(kind) {
+            let path: Vec<&str> = field
+                .split('.')
+                .map(|p| if p == "*" { "X-Any" } else { p })
+                .collect();
+            assert!(secret_from_allowed(kind, &path), "{kind:?} {field}");
+        }
+    }
+}

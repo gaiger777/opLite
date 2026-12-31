@@ -32,21 +32,19 @@
       "caution": "Watch out"
     },
     "hideAll": "Hide on every page",
-    "hiddenAll": "Page guides are hidden. Turn them on again under Guides in the user menu.",
-    "learn": {
-      "intro": "Learn to run a cloud step by step while using this platform. Read a unit, then try it on its page.",
-      "place": "Learning path: {{chapter}} {{n}}/{{total}}",
-      "contents": "Learning contents",
-      "progressLabel": "Learning progress",
-      "progress": "{{done}} of {{total}} units done",
-      "open": "Try it on the page",
-      "read": "Mark as read",
-      "unread": "Mark as unread",
-      "next": "Next: {{name}} →",
+    "hiddenAll": "Page guides are hidden. Choose \"Show explanations\" in the user menu to bring them back.",
+    "manual": {
+      "place": "Read in Help: {{chapter}}",
+      "contents": "Contents",
+      "search": "Search the help",
+      "noResult": "No help matches \"{{query}}\".",
+      "open": "Open this page",
+      "prev": "Previous: {{name}}",
+      "next": "Next: {{name}}",
       "chapter": {
         "basics": {
           "title": "Basics",
-          "goal": "Learn what a cluster is made of and where to see its state."
+          "goal": "What a cluster is made of and where to see its state."
         },
         "firstVm": {
           "title": "Your first VM",
@@ -54,7 +52,7 @@
         },
         "network": {
           "title": "Connect and protect the network",
-          "goal": "Learn to connect VMs to each other and to the outside safely."
+          "goal": "How to connect VMs to each other and to the outside safely."
         },
         "availability": {
           "title": "Prepare for failures",

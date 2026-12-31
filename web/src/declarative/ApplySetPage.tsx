@@ -1,16 +1,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileDown, History } from "lucide-react";
-import { useMemo, useState } from "react";
+import { FileDown, History, Pencil, Undo2 } from "lucide-react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { CopyButton } from "@/components/CopyButton";
 import { ListPending } from "@/components/ListPending";
+import { ReasonButton, ReasonList, ReasonMenuItem } from "@/components/Reason";
 import { ResourceHeader } from "@/components/ResourceHeader";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,7 @@ import {
   type Manifest,
   refreshApplySets,
   useApplySet,
+  useRefreshWhileApplying,
 } from "@/declarative/api";
 import { DriftChip, LastApplied, useManagedSummary } from "@/declarative/ApplySetsPage";
 import { compareDeclared, liveOf, sameValue } from "@/declarative/compare";
@@ -59,7 +60,12 @@ function rowState(row: Row, checked: boolean): RowState {
   return row.item?.state ?? (checked ? "same" : "unchecked");
 }
 
-/** 견주어 보일 리소스 수(묶음은 1000개까지 — 넘으면 CLI `drift`로) */
+// YAML 읽개와 편집기는 열 때 받는다.
+const ApplyYamlDialog = lazy(() =>
+  import("@/declarative/ApplyYamlDialog").then((m) => ({ default: m.ApplyYamlDialog })),
+);
+
+/** 견주어 보일 리소스 수(묶음은 1000개까지 — 나머지의 상태는 위 표에 있다) */
 const COMPARED = 50;
 
 interface Row {
@@ -314,7 +320,7 @@ function Applies({ setId }: { setId: string }) {
 
 /**
  * 코드로 관리(YAML) 묶음 하나(계획 73 §12.5·§13, 계획 77-7 — 진단 §3.5): 무엇을 관리하나·마지막 적용(결과), 파일과 다르면
- * 두 길(파일대로 되돌리기 — 다시 적용 명령 복사 / 지금 값을 파일 값으로 삼기 — `adopt`), 관리하는 리소스(링크·상태·고르기),
+ * 두 길(파일 값으로 복원 — 저장한 파일 값을 다시 적용 / 지금 값을 파일 값으로 삼기 — `adopt`), 관리하는 리소스(링크·상태·고르기),
  * 리소스마다 "파일 값 ↔ 실제 값" 2열 비교(다른 칸 강조, 같은 리소스는 접음), 적용 기록(Task — 서랍), YAML 내보내기·변경 기록.
  */
 export function ApplySetPage() {
@@ -327,6 +333,10 @@ export function ApplySetPage() {
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [exporting, setExporting] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [applying, setApplying] = useState<"edit" | "restore" | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const navigate = useNavigate();
+  useRefreshWhileApplying();
   // 실제 값: 묶음이 기억하는 리소스의 지금 매니페스트(볼 수 있는 것만) — 묶음 revision이 바뀌면 다시 읽는다
   const manifests = useQuery({
     queryKey: ["set-manifests", name, set.data?.revision],
@@ -359,7 +369,9 @@ export function ApplySetPage() {
   // 마지막 폴더를 볼 수 있으면 `status.objects`에 남기고 드리프트 `missing`으로 알린다(id로 이어 붙음, 옛 서버는
   // `extra` 줄로) — 받아들이면 묶음에서 빠진다.
   const candidates = rows.filter((r) => r.item !== undefined && isAdoptable(r.item));
-  const adoptable = canRestoreAnything(perms) && candidates.length > 0;
+  const writable = canRestoreAnything(perms);
+  const noWrite = writable ? undefined : "declarative.set.noWrite";
+  const adoptable = writable && candidates.length > 0;
   // 고른 것은 늘 지금 후보와 겹친 것만(묶음을 다시 받을 때마다 정리 — 사라진 id가 "모두"로 넓어지지 않게)
   const selecting = chosen.size > 0;
   const picked = candidates.filter((r) => chosen.has(r.id));
@@ -379,7 +391,6 @@ export function ApplySetPage() {
     .sort((a, b) => Number(b.item !== undefined) - Number(a.item !== undefined))
     .slice(0, COMPARED);
   const live = manifests.data ?? { documents: [] };
-  const revert = t("declarative.set.revertCommand", { name: s.name });
 
   async function adopt() {
     // 확인 대화상자에 보인 것(`targets`)만 id로 보낸다 — "모두"도 빈 본문이 아니다(대화상자를 연 뒤 새로 생긴 드리프트까지
@@ -393,6 +404,13 @@ export function ApplySetPage() {
     toast.success(t("declarative.set.adopted", { name: s.name }));
     setChosen(new Set());
     await Promise.all([refreshApplySets(queryClient), refreshHistory(queryClient)]);
+  }
+
+  async function remove() {
+    await call(api.DELETE("/apply-sets/{key}", { params: { path: { key: s.id } } }));
+    toast.success(t("declarative.set.deleted", { name: s.name }));
+    void navigate("/apply-sets");
+    await refreshApplySets(queryClient);
   }
 
   return (
@@ -413,7 +431,20 @@ export function ApplySetPage() {
               <FileDown />
               {t("configMenu.yaml")}
             </Button>
+            <ReasonButton
+              reason={noWrite}
+              reasons="apply-set-reasons"
+              onClick={() => setApplying("edit")}
+            >
+              <Pencil />
+              {t("declarative.set.edit")}
+            </ReasonButton>
           </>
+        }
+        menu={
+          <ReasonMenuItem variant="destructive" reason={noWrite} onSelect={() => setDeleting(true)}>
+            {t("declarative.set.delete")}
+          </ReasonMenuItem>
         }
         summary={[
           {
@@ -447,6 +478,7 @@ export function ApplySetPage() {
           },
         ]}
       />
+      <ReasonList base="apply-set-reasons" reasons={[noWrite]} />
       {s.status.last_error && (
         <p role="alert" className="text-sm break-words text-destructive">
           {t("declarative.set.lastError", { error: s.status.last_error })}
@@ -458,12 +490,17 @@ export function ApplySetPage() {
           <ol className="flex list-decimal flex-col gap-2 pl-5">
             <li>
               <p>{t("declarative.set.revertWay")}</p>
-              <span className="mt-1 inline-flex max-w-full items-center gap-1">
-                <code className="min-w-0 rounded-sm bg-background/70 px-1.5 py-0.5 font-mono text-xs break-all text-foreground">
-                  {revert}
-                </code>
-                <CopyButton text={revert} label={t("declarative.set.copyCommand")} />
-              </span>
+              {writable && objects.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="mt-1"
+                  onClick={() => setApplying("restore")}
+                >
+                  <Undo2 />
+                  {t("declarative.set.revert")}
+                </Button>
+              )}
             </li>
             <li>
               <p>{t("declarative.set.adoptWay", { name: s.name })}</p>
@@ -590,6 +627,23 @@ export function ApplySetPage() {
         )}
         onConfirm={adopt}
       />
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title={t("declarative.set.deleteTitle", { name: s.name })}
+        description={t("declarative.set.deleteHint")}
+        confirmLabel={t("declarative.set.delete")}
+        onConfirm={remove}
+      />
+      {applying && (
+        <Suspense fallback={null}>
+          <ApplyYamlDialog
+            set={s}
+            restore={applying === "restore"}
+            onClose={() => setApplying(null)}
+          />
+        </Suspense>
+      )}
       {exporting && (
         <ExportYamlDialog
           title={t("declarative.export.title", { name: s.name })}

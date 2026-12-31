@@ -660,6 +660,23 @@
         "os": "OS patches"
       }
     },
+    "release": {
+      "open": "Release notes",
+      "openFor": "Release notes for {{version}}",
+      "count": "{{part}} {{count}}",
+      "none": "There are no release notes for this version. Update files from 0.1.61 on include them.",
+      "title": {
+        "upgrade": "What changes when you upgrade to {{version}}",
+        "rollback": "What is undone when you roll back to {{version}}",
+        "current": "Orbivisor {{version}} release notes"
+      },
+      "lead": {
+        "upgrade": "Everything that changed after the current version {{running}}.",
+        "rollback": "A rollback from the current version {{running}} undoes all of the changes below. Added features are no longer available, and fixed problems may come back.",
+        "current": "What changed in the current version. Open an earlier version to read its notes."
+      },
+      "part": { "added": "Added", "changed": "Changed", "fixed": "Fixed", "removed": "Removed" }
+    },
     "bundles": {
       "title": "Uploaded update files",
       "upload": "Upload update file",

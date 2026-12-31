@@ -56,6 +56,16 @@ else
 	fail "목록이 다르다"
 fi
 
+if bash "$ROOT/scripts/update-bundle.sh" 0.1.60 "$WORK/notes" "$WORK/$RPM" >/dev/null &&
+	tar xOf "$WORK/notes/orbivisor-0.1.60.orbu" manifest.json | python3 -I -c '
+import json, re, sys
+heads = re.findall(r"^# Orbivisor (\S+) — [0-9-]+$", json.load(sys.stdin)["notes"], re.M)
+assert heads[:3] == ["0.1.60", "0.1.59", "0.1.58"] and len(heads) <= 10, heads'; then
+	ok "릴리스 노트: 그 판과 앞 판들, 새 판부터"
+else
+	fail "릴리스 노트가 다르다"
+fi
+
 # refuses <이름> <판> <파일…>: 0이 아닌 코드로 끝나고 묶음을 남기지 않는다.
 refuses() {
 	what=$1
@@ -70,6 +80,8 @@ refuses() {
 		ok "$what: 거절"
 	fi
 }
+refuses "릴리스 노트가 없는 판" 0.2.0 "$WORK/$RPM"
+export NOTES=x
 cp "$WORK/$RPM" "$WORK/orbivisor.rpm"
 refuses "OS를 알 수 없는 이름" 0.2.0 "$WORK/orbivisor.rpm"
 refuses "같은 파일 두 번" 0.2.0 "$WORK/$RPM" "$WORK/$RPM"

@@ -382,6 +382,7 @@
     "permissions": "권한",
     "advancedAccess": "고급 권한",
     "customRoles": "사용자 정의 역할",
+    "roleMenus": "역할별 메뉴",
     "roles": "역할",
     "groups": "그룹",
     "security": "로그인·2단계 인증",
@@ -445,8 +446,7 @@
       "folders": "공간",
       "usage": "사용량",
       "kubernetes": "Kubernetes",
-      "activity": "활동",
-      "learn": "클라우드 배우기"
+      "activity": "활동"
     },
     "pageTabs": "{{item}} 화면",
     "pageViews": "이 화면의 보기",
@@ -513,8 +513,7 @@
     "settingsStateBackup": "상태 백업",
     "settingsResources": "리소스·CPU",
     "settingsHardening": "잠금·신뢰·감사",
-    "imagesKeywords": "OS 이미지, qcow2, 클라우드 이미지, ISO, 설치 매체, 카탈로그, 이미지 라이브러리, image, iso, catalog",
-    "learnKeywords": "학습, 튜토리얼, 초보자, 가이드, 도움말, 시작하기"
+    "imagesKeywords": "OS 이미지, qcow2, 클라우드 이미지, ISO, 설치 매체, 카탈로그, 이미지 라이브러리, image, iso, catalog"
   },
   "header": {
     "language": "언어",
@@ -527,9 +526,8 @@
     "density": "밀도",
     "densityComfortable": "넓게",
     "densityCompact": "좁게",
-    "guides": "설명",
-    "guidesOn": "표시",
-    "guidesOff": "숨기기(숙련 사용자)"
+    "guidesHide": "설명 숨기기",
+    "guidesShow": "설명 표시"
   },
   "roles": {
     "admin": "관리자",
@@ -5327,6 +5325,7 @@
     "image": "OS 이미지 업로드"
   },
   "palette": {
+    "manualKeywords": "도움말, 매뉴얼, 설명서, 배우기, 학습, 튜토리얼, 가이드, 초보자, 시작하기, manual, help",
     "open": "검색 또는 명령",
     "title": "명령 팔레트",
     "placeholder": "검색 또는 명령…",

@@ -176,6 +176,11 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false)]
     pub os_patches: Option<OsPatchesPatch>,
+    /// 역할마다 웹 화면의 메뉴에서 숨길 항목. 통째로 바꾼다(빈 값이면 모두 보인다). 권한은 바뀌지 않는다. `dashboard`와 관리자의
+    /// `users`는 숨길 수 없다. 모든 노드가 기능 `role-menus`를 알아야 한다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub hidden_menus: Option<orbivisor_types::settings::HiddenMenus>,
     /// 잠금 모드(계획 104 §2) 전체: `mode`(`off`·`normal`·`strict`)와 SSH 예외 사용자(`exception_users`, 16개까지, `root`는
     /// 400). `strict`는 로컬 콘솔 로그인까지 막으므로 `confirm: "strict"`가 있어야 한다(없으면 400
     /// `confirmation_required`). `off`가 아니면 모든 노드가 `lockdown`을 알아야 한다(409 `feature_unavailable`).
@@ -1168,6 +1173,7 @@ pub async fn patch_settings(
         && req.memory_reclaim.is_none()
         && req.storage_balance.is_none()
         && req.os_patches.is_none()
+        && req.hidden_menus.is_none()
         && req.lockdown.is_none()
         && req.host_trust.is_none()
         && req.images.is_none()
@@ -1179,7 +1185,7 @@ pub async fn patch_settings(
         && req.audit.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, memory_reclaim, storage_balance, lockdown, host_trust, images, migration, api_tokens, passwords, sessions, login_notice or audit",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, memory_reclaim, storage_balance, lockdown, host_trust, images, migration, api_tokens, passwords, sessions, login_notice, audit or hidden_menus",
         ));
     }
     // 옛 노드는 설정 `images`를 풀지 못한다(계획 116, 검증보다 먼저).
@@ -1253,6 +1259,14 @@ pub async fn patch_settings(
     if let Some(patch) = &req.storage_balance {
         check_storage_balance(&state.cluster, patch)?;
     }
+    // 옛 노드는 설정 `hidden_menus`를 버린다.
+    let hidden_menus = match &req.hidden_menus {
+        Some(menus) => {
+            crate::cluster::require_feature(&state.cluster, orbivisor_types::node::ROLE_MENUS)?;
+            Some(menus.clone().checked().map_err(ApiError::bad_request)?)
+        }
+        None => None,
+    };
     let os_source = match &req.os_patches {
         Some(patch) => check_os_patches(&state.cluster, patch)?,
         None => None,
@@ -1514,6 +1528,10 @@ pub async fn patch_settings(
                 source: Some(id),
             });
         }
+        // 숨긴 것이 없으면 쓰지 않는다.
+        if let Some(menus) = &hidden_menus {
+            spec.hidden_menus = (*menus != Default::default()).then(|| menus.clone());
+        }
         if let Some(p) = req.gpu_policy {
             spec.gpu_policy = (p != orbivisor_types::gpu::GpuMovePolicy::Block).then_some(p);
         }
@@ -1757,6 +1775,15 @@ pub async fn patch_settings(
         audit.detail(format!(
             "settings memory-reclaim {}",
             if r.enabled { "on" } else { "off" }
+        ));
+    }
+    if let Some(m) = &hidden_menus {
+        audit.detail(format!(
+            "settings hidden-menus admin={} operator={} viewer={} auditor={}",
+            m.admin.join(","),
+            m.operator.join(","),
+            m.viewer.join(","),
+            m.auditor.join(",")
         ));
     }
     if let Some(patch) = &req.os_patches {

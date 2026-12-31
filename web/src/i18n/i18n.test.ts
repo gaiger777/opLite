@@ -99,6 +99,8 @@ import stateHintsEn from "@/stateHints/i18n/en.json";
 import stateHintsKo from "@/stateHints/i18n/ko.json";
 import pageGuideEn from "@/guide/i18n/en.json";
 import pageGuideKo from "@/guide/i18n/ko.json";
+import roleMenusEn from "@/roleMenus/i18n/en.json";
+import roleMenusKo from "@/roleMenus/i18n/ko.json";
 import poolKindsEn from "@/storage/kinds/i18n/en.json";
 import poolKindsKo from "@/storage/kinds/i18n/ko.json";
 
@@ -204,6 +206,8 @@ it("has the same keys in every language", () => {
     // 스토리지 종류 안내·"이 화면" 안내(계획 116 — `storage/kinds/strings.ts`·`guide/strings.ts`)
     [poolKindsEn, poolKindsKo, "poolKinds"],
     [pageGuideEn, pageGuideKo, "pageGuide"],
+    // 역할별 메뉴(`roleMenus/strings.ts`)
+    [roleMenusEn, roleMenusKo, "roleMenus"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

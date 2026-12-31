@@ -175,7 +175,7 @@
         "cluster": "Cluster",
         "watch": "Drift watch: UI edits show as 'differs from file'",
         "note": "File = wanted state. Apply makes the cluster match.",
-        "note2": "Removal happens only with --prune."
+        "note2": "Resources taken out of the YAML are deleted only when you choose so."
       },
       "dedupStore": {
         "alt": "Backup store diagram: three backups repeat the same pieces, but the store keeps each different piece only once.",
@@ -473,6 +473,20 @@
         "whoSub": "per folder or VM",
         "note": "If admin, operator and viewer are enough, you need no custom role."
       },
+      "roleMenus": {
+        "alt": "Menus per role diagram: an admin picks the menus of each role, and the left menu of operators, viewers and auditors changes accordingly.",
+        "admin": "Admin",
+        "adminSub": "picks the menus",
+        "setting": "Menus per role",
+        "settingSub": "show or hide",
+        "operator": "Operator",
+        "operatorSub": "e.g. VMs, backups",
+        "viewer": "Viewer",
+        "viewerSub": "e.g. alerts only",
+        "auditor": "Auditor",
+        "auditorSub": "e.g. activity only",
+        "note": "This hides menus only. The permissions of the role decide what people can do."
+      },
       "tokenUse": {
         "alt": "API token diagram: scripts, Terraform and Prometheus use a token to call the API within its scope.",
         "script": "Script",
@@ -717,15 +731,6 @@
         "trust": "Host trust",
         "secrets": "Sealed secrets",
         "note": "Lockdown turns SSH off. Strict mode blocks the server console login as well."
-      },
-      "learnPath": {
-        "alt": "Learning path diagram: read the picture and explanation, try it on the page, and move on to the next unit.",
-        "read": "Read",
-        "try": "Try it",
-        "trySub": "on your cluster",
-        "done": "Checked off",
-        "doneSub": "automatically",
-        "note": "A unit takes a few minutes to read, and you can take them in any order."
       }
     },
     "pools": {
@@ -2047,6 +2052,15 @@
         "diagram": "roleSet"
       }
     },
+    "roleMenus": {
+      "page": {
+        "what": "Menus per role decides which menus admins, operators, viewers and auditors see on the left after they sign in.",
+        "when": "Use it to show operators only the menus they need, or to hide settings that viewers never use.",
+        "how": "Clear the box where a menu and a role meet, then save. It applies to everyone with that role at once.\n'No access' marks menus the role cannot see anyway because it has no permission.\nThe dashboard, and 'Users & permissions' for admins, cannot be hidden.",
+        "caution": "Hiding a menu does not change permissions: the page still opens by its address or from links on other pages. To block access, change the role or the permissions of the user.",
+        "diagram": "roleMenus"
+      }
+    },
     "groups": {
       "page": {
         "what": "A group is a set of people you give permissions to.",
@@ -2092,10 +2106,11 @@
     },
     "applySets": {
       "page": {
-        "what": "Managing settings as code (YAML) means writing settings in files and applying them all at once. Use it to keep several clusters identical or to review changes in Git.",
-        "how": "1. Applying files with orbivisorctl apply --set name -f folder creates a set.\n2. The cluster remembers the last applied values and compares them with the real values.\n3. Any later change (UI, CLI or API) shows as drift; apply again to go back to the file, or accept the current values (then update the files with orbivisorctl export --set).",
-        "when": "When you want settings in Git to review and reproduce. Not needed if you only use the UI.",
-        "diagram": "declarativeApply"
+        "what": "Managing as code (YAML) means writing the settings of VMs, networks, rules and more in YAML and applying them at once. The settings managed together are called a set.",
+        "how": "1. Choose Apply YAML at the top right, then load the current settings or open YAML files.\n2. Next compares the YAML with the cluster and shows what is added, changed and deleted. Nothing changes yet.\n3. Apply makes the cluster match the YAML and saves it as a set.\n4. When a setting is changed elsewhere later, the set shows that it differs from the files. Open the set to restore the file values or keep the current ones.",
+        "when": "To change many settings at once, to review changes before they happen, or to keep several clusters the same. If you manage resources one by one in the UI you do not need it.",
+        "diagram": "declarativeApply",
+        "caution": "Resources made with Terraform are not listed here; compare them in Terraform."
       }
     },
     "ransomware": {
@@ -2339,14 +2354,6 @@
         "when": "Before going into production, or when security rules require it.",
         "diagram": "hardening",
         "caution": "Before turning lockdown on, make sure you can manage the nodes from this page. Strict mode blocks the server console login too; getting back in then needs the boot loader rescue mode."
-      }
-    },
-    "learn": {
-      "page": {
-        "what": "The learning path puts the pictures and explanations of the menus in the order to learn them. Follow it and you can run a cloud even if it is your first.",
-        "how": "1. Read the picture and the explanation of a unit.\n2. Go to the page and try it.\n3. Things you really make, such as pools, networks and VMs, are checked off automatically; mark the rest as read.",
-        "when": "When you are new to clouds or virtualization, or hand the work over to someone new.",
-        "diagram": "learnPath"
       }
     }
   }

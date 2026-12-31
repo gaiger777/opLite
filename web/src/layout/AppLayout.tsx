@@ -17,6 +17,7 @@ import {
   toggleAssistant,
   useAssistantAllowed,
 } from "@/layout/assistantEntry";
+import { ManualButton, ManualHost } from "@/guide/manualEntry";
 import { Breadcrumbs } from "@/layout/Breadcrumbs";
 import { ClusterSwitch, CreateMenu, SearchButton } from "@/layout/HeaderTools";
 import {
@@ -239,6 +240,7 @@ export function AppLayout() {
             </div>
             <CreateMenu open={creating} onOpenChange={setCreating} />
             <AssistantButton />
+            <ManualButton />
             <ClusterSwitch />
             <NotificationBell />
             <LiveBadge />
@@ -290,6 +292,7 @@ export function AppLayout() {
         <ShortcutsHelp open={help} onOpenChange={setHelp} />
         <TaskDrawer />
         <HelpPanel />
+        <ManualHost />
         <AssistantHost />
       </div>
     </div>

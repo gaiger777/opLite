@@ -1611,6 +1611,7 @@ pub(crate) mod tests {
                 "vm-ft",
                 "upgrade-rollback",
                 "os-patching",
+                "role-menus",
                 "san-connect",
                 "lb-metrics",
                 "lb-proxy",
@@ -1629,6 +1630,7 @@ pub(crate) mod tests {
                 "ceph-fs",
                 "shared-folders",
                 "ceph-s3",
+                "s3-buckets",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1798,6 +1800,7 @@ pub(crate) mod tests {
                 "vm-ft",
                 "upgrade-rollback",
                 "os-patching",
+                "role-menus",
                 "san-connect",
                 "lb-metrics",
                 "lb-proxy",
@@ -1816,6 +1819,7 @@ pub(crate) mod tests {
                 "ceph-fs",
                 "shared-folders",
                 "ceph-s3",
+                "s3-buckets",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2004,6 +2008,7 @@ pub(crate) mod tests {
                 "vm-ft",
                 "upgrade-rollback",
                 "os-patching",
+                "role-menus",
                 "san-connect",
                 "lb-metrics",
                 "lb-proxy",
@@ -2022,6 +2027,7 @@ pub(crate) mod tests {
                 "ceph-fs",
                 "shared-folders",
                 "ceph-s3",
+                "s3-buckets",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2430,6 +2436,7 @@ pub(crate) mod tests {
                     "vm-ft",
                     "upgrade-rollback",
                     "os-patching",
+                    "role-menus",
                     "san-connect",
                     "lb-metrics",
                     "lb-proxy",
@@ -2448,6 +2455,7 @@ pub(crate) mod tests {
                     "ceph-fs",
                     "shared-folders",
                     "ceph-s3",
+                    "s3-buckets",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

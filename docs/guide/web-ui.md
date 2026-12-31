@@ -41,11 +41,11 @@
 
 | 묶음 | 항목 → 주소(화면 안 탭은 \|) |
 |---|---|
-| 개요 | 대시보드 `/`(큰 인프라 맵은 대시보드의 넓은 서랍 `/?map=1` — 옛 `/cluster/map`은 넘기기) · 경보 `/alerts`(활성 \| 규칙 \| 보낸 알림 — 화면 탭 줄의 보기) · 활동(`/activity` 전체 활동 \| `/tasks` 작업 \| `/history` 변경 기록 \| `/apply-sets` 코드로 관리(루트 `system.read`) \| `/audit` 감사 로그(admin) — 계획 110-8, [활동](#활동-계획-110-8)) · 클라우드 배우기 `/learn`(계획 198) |
+| 개요 | 대시보드 `/`(큰 인프라 맵은 대시보드의 넓은 서랍 `/?map=1` — 옛 `/cluster/map`은 넘기기) · 경보 `/alerts`(활성 \| 규칙 \| 보낸 알림 — 화면 탭 줄의 보기) · 활동(`/activity` 전체 활동 \| `/tasks` 작업 \| `/history` 변경 기록 \| `/apply-sets` 코드로 관리(루트 `system.read`) \| `/audit` 감사 로그(admin) — 계획 110-8, [활동](#활동-계획-110-8)) |
 | 가상 머신 | 공간 `/inventory`(계획 83·102 — [공간과 권한](folders.md#웹-화면); 계획 110-8에 개요에서 옮김) · 가상 머신 `/vms` · 템플릿 `/templates` · 이미지 `/images`(디스크 이미지 \| ISO \| 카탈로그 — 화면의 보기, 계획 116; 옛 `/isos`는 ISO 보기로 넘김) · 이전·가져오기(`/migrations` \| `/migrations/sources` 원본 연결 \| `/vm-exports` 내보내기 — 새 이전 `/migrations/-new`, [이전·가져오기 화면](#이전가져오기-화면); 2차 고도화 2일차에 항목 하나뿐이던 "이전" 묶음에서 옮김, 주소는 그대로) |
 | 인프라 | 노드·클러스터(`/nodes` \| `/capacity-planning` 용량 계획 — 옛 `/cluster`는 `/nodes`로 넘긴다 \| `/gpu` GPU \| `/node-groups` 노드 그룹 — 계획 94) · 스토리지(`/storage-pools` \| `/volumes` \| `/ceph`) · 네트워크(`/networks` \| `/networks/topology` 네트워크 구성도 \| `/routers` \| `/floating-ips` \| `/load-balancers` \| `/sdn` SDN 상태 — 계획 85-5: 구성도 둘째) · 방화벽 `/security-groups` · 가용성·배치(`/ha-groups` \| `/ha-checks` \| `/placement-rules` \| `/placement`) |
 | 보호 | 백업(`/backups` \| `/backup-jobs` \| `/backup-stores`) · 복제·재해 복구(`/remotes` \| `/remotes/-manage`(admin) \| `/dr-plans`) · 보안 패치(`/patches`, 계획 199) |
-| **관리** (아래 고정) | 전체 클러스터 `/fleet` · 설정(`/settings` 일반 · `/settings/updates` 업데이트·클러스터 업그레이드 · `/settings/ha` 고가용성 · `/settings/resources` 자원·CPU · `/settings/notifications` · `/settings/ai` · `/settings/security` · `/settings/hardening` 잠금·호스트 신뢰 · `/settings/certificates` · `/settings/key-providers` · `/security` 보안 점검 — 화면 안 탭 대신 설정 화면의 왼쪽 목차, [설정 화면](#설정-화면)) · 사용자·권한(`/settings/users` \| `/settings/groups` \| `/settings/roles` \| `/settings/permissions` \| `/settings/realms`) · 라이선스 `/settings/license`(옛 `/settings/subscription`은 넘긴다) |
+| **관리** (아래 고정) | 전체 클러스터 `/fleet` · 설정(`/settings` 일반 · `/settings/updates` 업데이트·클러스터 업그레이드 · `/settings/ha` 고가용성 · `/settings/resources` 자원·CPU · `/settings/notifications` · `/settings/ai` · `/settings/security` · `/settings/hardening` 잠금·호스트 신뢰 · `/settings/certificates` · `/settings/key-providers` · `/security` 보안 점검 — 화면 안 탭 대신 설정 화면의 왼쪽 목차, [설정 화면](#설정-화면)) · 사용자·권한(`/settings/users` \| `/settings/groups` \| `/settings/roles` \| `/settings/menus` 역할별 메뉴 \| `/settings/permissions` \| `/settings/realms`) · 라이선스 `/settings/license`(옛 `/settings/subscription`은 넘긴다) |
 
 - **VM 만들기는 메뉴 항목이 아니다.** 머리줄 **+ 만들기**, VM 목록의 "VM 생성", 팔레트 "VM 생성"으로 간다(`/vms/-new`). VMware
   전용 메뉴도 없다 — VMware는 [이전·가져오기](#이전가져오기-화면)의 원본 하나다.
@@ -110,13 +110,18 @@
 **"이 화면" 안내(계획 116·198).** 메뉴 화면마다 제목 아래에 **그림 · 무엇인가요 · 언제 사용하나요 · 동작 방식 · 주의 · 시작 단계**(실제 상태로
 저절로 체크되고 저마다 바로 가는 링크)가 보인다. 글과 그림은 ⓘ 도움말과 같은 것이다(`helpInfo.<주제>.page` — 메뉴 표 `nav.ts`의 `help`가 화면마다 주제를
 정하고, 주제·그림이 없는 메뉴는 시험이 막는다). ✕로 접으면 그 화면만 기억하고(제목 옆 "화면 안내"로 다시 연다), **모든 화면에서 숨기기**는 사용자
-메뉴의 "설명"과 같은 설정이다. 그림이 안내에 보이면 빈 목록에는 같은 그림을 또 그리지 않는다. 1920px 설정 화면은 오른쪽 도움말 칸이 같은 것을
+메뉴의 **설명 숨기기**(누르면 설명 표시로 바뀌는 한 줄)와 같은 설정이다. 그림이 안내에 보이면 빈 목록에는 같은 그림을 또 그리지 않는다. 1920px 설정 화면은 오른쪽 도움말 칸이 같은 것을
 보이므로 안내를 두지 않는다. 흐름 그림은 자료(`help/diagrams/flows.ts` — 칸과 화살표)와 문구만 더하면 그려진다.
 
-**클라우드 배우기(`/learn`, 계획 198).** 개요 묶음의 항목이다. 기본 개념 → 첫 VM 실행 → 네트워크 → 장애 대비 → 데이터 보호 → 사용자와 보안 → 일상
-운영 → 확장의 여덟 장으로, 단원 하나가 메뉴 화면 하나다(`guide/path.ts`). 단원마다 그림·설명·시작 단계와 "화면에서 실행하기"가 있다. 시작 단계를 모두
-마친 단원(풀·네트워크·VM처럼 실제로 만든 것)은 저절로 완료되고, 나머지는 읽음으로 표시한다(사용자 설정 `learn.read` — 어느 노드·브라우저로 와도
-같다). 볼 권한이 없는 화면의 단원은 보이지 않는다. 화면 안내의 "학습 경로: … n/m"이 그 단원을 연다.
+**도움말(웹 매뉴얼).** 위쪽의 **도움말** 버튼(또는 ⌘K "도움말")은 지금 화면의 설명에서 매뉴얼을 레이어로 연다. 왼쪽은 검색(본문까지)과 목차 —
+기본 개념 → 첫 VM 실행 → 네트워크 → 장애 대비 → 데이터 보호 → 사용자와 보안 → 일상 운영 → 확장의 여덟 장(`guide/path.ts`) — 이고, 오른쪽은
+고른 화면의 그림·설명·시작 단계와 **이 화면 열기**다. 글과 그림은 화면 안내와 같은 것이다. 볼 권한이 없는 화면은 목차에 없고, 링크로 화면을 옮기면
+닫힌다.
+
+**역할별 메뉴(`/settings/menus`, 관리자만).** 관리자·운영자·조회자·감사자마다 왼쪽 메뉴와 ⌘K에 보일 항목을 고른다. 저장하면 그 역할의 모든 사용자에게
+바로 적용된다. **메뉴만 숨긴다** — 권한은 그대로이므로 주소나 다른 화면의 링크로는 열리고, 막으려면 역할이나 권한을 바꾼다. 그 역할의 권한으로 원래 볼 수
+없는 메뉴는 "권한 없음"으로 보인다. 대시보드와 관리자의 "사용자·권한"은 숨길 수 없다. 폴더 권한만 받은 사용자에게는 걸리지 않는다. 설정
+`hidden_menus`(`{"viewer": ["network"]}`)이고, 모든 노드가 0.1.61 이상이어야 바꿀 수 있다(아니면 409 `cluster_upgrading`).
 
 ## 명령 팔레트
 

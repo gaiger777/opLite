@@ -12,9 +12,9 @@ use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::diff::strip_empty;
+use super::diff::{diff, strip_empty};
 use super::kinds::load_balancer::certificates;
-use super::kinds::{Live, ORDER, World, readable};
+use super::kinds::{Live, ORDER, World, adapter, readable};
 use crate::auth::Principal;
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -100,7 +100,22 @@ fn document(
         {
             obj.remove("address");
         }
-        strip_empty(&mut m.spec);
+        // 빼도 같은 저장 spec이 되는 칸만 뺀다.
+        let stored = |spec: &Value| {
+            let a = adapter(live.kind)?;
+            let store = a
+                .to_store(spec, &live.name, live.folder(), m.state, world)
+                .ok()?;
+            a.normalize(&store).ok()
+        };
+        let full = stored(&m.spec);
+        let same = |spec: &Value| match (&full, stored(spec)) {
+            (Some(full), Some(now)) => diff(full, &now).is_empty(),
+            _ => false,
+        };
+        let mut spec = m.spec.clone();
+        strip_empty(&mut spec, same);
+        m.spec = spec;
     }
     m
 }

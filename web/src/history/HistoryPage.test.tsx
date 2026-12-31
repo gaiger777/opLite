@@ -70,7 +70,7 @@ it("lists one line per change with source chips, reasons and changed fields, and
   expect(rows[1]).toHaveTextContent("YAML apply");
   expect(within(rows[1]!).getByText("YAML apply").closest("[title]")).toHaveAttribute(
     "title",
-    "Changed by applying YAML files with orbivisorctl apply",
+    "Changed by applying YAML",
   );
   expect(queries[0]!.get("limit")).toBe("100");
   expect(queries[0]!.get("since")).not.toBeNull();

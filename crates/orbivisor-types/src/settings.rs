@@ -202,6 +202,70 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub os_patches: Option<crate::os_patch::OsPatchSettings>,
+    /// 역할마다 웹 화면의 메뉴에서 숨길 항목. 없으면 권한이 있는 메뉴를 모두 보이고, 쓰지 않아 옛 노드도 설정을 계속 푼다(API는
+    /// 기능 `role-menus`가 모두 있을 때만 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub hidden_menus: Option<HiddenMenus>,
+}
+
+/// 역할마다 웹 화면의 메뉴에서 숨길 항목(웹의 메뉴 항목 id — `network`·`backups` …). **메뉴만 숨긴다**: 권한이 아니므로 API와 주소로는
+/// 그 역할의 권한만큼 그대로 볼 수 있다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct HiddenMenus {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub admin: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub operator: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub viewer: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub auditor: Vec<String>,
+}
+
+/// 어느 역할에서도 숨길 수 없는 메뉴(로그인하면 여는 화면)
+pub const MENU_ALWAYS: &str = "dashboard";
+/// 관리자에게서 숨길 수 없는 메뉴(이 설정이 있는 곳 — 숨기면 화면에서 되돌릴 수 없다)
+pub const MENU_ADMIN: &str = "users";
+const MAX_HIDDEN_MENUS: usize = 64;
+
+impl HiddenMenus {
+    /// 저장할 꼴로 고르고(차례·겹침) 확인한다. 항목 id는 웹만 알므로 꼴만 본다.
+    pub fn checked(mut self) -> Result<Self, String> {
+        for (role, menus) in [
+            ("admin", &mut self.admin),
+            ("operator", &mut self.operator),
+            ("viewer", &mut self.viewer),
+            ("auditor", &mut self.auditor),
+        ] {
+            menus.sort();
+            menus.dedup();
+            if menus.len() > MAX_HIDDEN_MENUS {
+                return Err(format!(
+                    "hidden_menus.{role}: at most {MAX_HIDDEN_MENUS} menu items"
+                ));
+            }
+            for id in menus.iter() {
+                let shape = (1..=40).contains(&id.len())
+                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+                if !shape {
+                    return Err(format!(
+                        "hidden_menus.{role}: {id:?} is not a menu item id (letters, digits and -)"
+                    ));
+                }
+                if id == MENU_ALWAYS || (role == "admin" && id == MENU_ADMIN) {
+                    return Err(format!("hidden_menus.{role}: {id} cannot be hidden"));
+                }
+            }
+        }
+        Ok(self)
+    }
 }
 
 /// 감사 기록 설정(계획 151)
@@ -1134,6 +1198,7 @@ mod tests {
             memory_reclaim: None,
             storage_balance: None,
             os_patches: None,
+            hidden_menus: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),

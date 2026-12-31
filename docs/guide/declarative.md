@@ -94,6 +94,20 @@ metadata: { name: web-team }
 spec: { group: web-team, role: operator, target: "vm:/prod/web" }
 ```
 
+## 화면에서 적용하기
+
+활동 › **코드로 관리(YAML)**에서 명령 없이 같은 일을 한다.
+
+1. 제목 줄의 **YAML 적용**을 누르고 세트 이름을 적는다. **현재 설정 불러오기**로 지금 있는 리소스를 골라 넣거나, **파일 열기**(또는 끌어 놓기)로 YAML·JSON
+   파일을 열거나, 직접 쓴다. 문법 오류는 줄 번호와 함께 바로 보인다.
+2. 파일에 `secretFrom`이 있으면 그 값을 묻는다. 적은 값은 이번 적용에만 쓰고 YAML에 적지 않는다. 불러온 설정의 비밀은 `secretRef`라 저장된 값이 그대로 남는다.
+3. **다음: 변경 내용 확인**은 서버가 세운 계획(추가·변경·삭제와 문제)을 보인다. 여기까지는 아무것도 바뀌지 않는다. 세트에 있는데 YAML에서 뺀 리소스는
+   고를 때만 지운다(VM·볼륨·백업 저장소는 한 번 더 고른다).
+4. **적용**은 확인한 그 계획만 적용한다. 그사이 바뀐 리소스가 있으면 다시 비교해 보인다.
+
+세트 화면의 **YAML 수정**은 저장된 파일 값에서 시작하고, **파일 값으로 복원**은 파일과 달라진 것을 되돌린다. 목록의 **YAML로 내보내기**는 지금 설정을 골라
+파일로 받는다. 크기 글과 `secretFrom`을 읽는 규칙은 `orbivisorctl apply`와 같다(두 쪽이 같은 고정 파일로 시험한다). 화면은 변경 사유(`--reason`)를 받지 않는다.
+
 ## 적용·비교·계획·내보내기
 
 ```bash
@@ -142,8 +156,8 @@ orbivisorctl export --kind vm --folder /demo/web --minimal   # 표준 출력에 
   Task 진행에 "n/m, 실패 단계, 오류"가 보이고 묶음 status의 `last_error`에 남는다. 같은 적용에서 만든 풀에 볼륨을 만들면 노드가
   풀을 알리기 전이라 `pool_unavailable`로 멈출 수 있다 — 다시 적용한다.
 - **내보내기.** `GET /manifests`가 읽을 수 있는 것만 적용 차례로, id 대신 이름·폴더 경로, 비밀은 `secretRef`, status 없이 준다.
-  내보낸 것을 그대로 같은 클러스터에 적용하면 모든 단계가 `unchanged`다(왕복). `--minimal`은 `null`·`false`·빈 칸과 서버가 만든
-  MAC·주소·유동 IP 주소를 뺀다(다른 클러스터에 새 MAC으로 만들 때, 사람이 읽을 파일). `--kind`(`vm`·`Volume`…, 여러 번)·`--folder
+  내보낸 것을 그대로 같은 클러스터에 적용하면 모든 단계가 `unchanged`다(왕복). `--minimal`은 `null`·`false`·빈 칸 가운데
+  없어도 뜻이 같은 것과 서버가 만든 MAC·주소·유동 IP 주소를 뺀다(다른 클러스터에 새 MAC으로 만들 때, 사람이 읽을 파일). `--kind`(`vm`·`Volume`…, 여러 번)·`--folder
   /p`(그 아래 모두)·`--set NAME`으로 거른다. `export`에 하위 명령을 주면 VM 내보내기(OVA, 계획 72)다.
 - **API.** `POST /apply[?dry_run=true] {documents, apply_set?, prune?, prune_data?, force_conflicts?, plan?}` → 200 계획 또는 202
   `{plan, task}`, `GET /manifests?kinds=&folder=&apply_set=&minimal=`, `GET|DELETE /manifests/{kind}/{key}`(하나 — Terraform이 쓴다).
@@ -420,7 +434,6 @@ resource "orbivisor_vm" "web01" {
   밖의 명령이 `api`로 남았다). `--reason`은 아직 `apply`·`plan`·`diff`·`restore`만 보낸다(`vm set`·`vm stop`·`cert` 등은 사유 없음).
 - `apply --plan FILE`의 `--reason`은 기록되지 않는다: 사유는 계획을 세울 때 담기는데 `plan`에는 `--reason`이 없다.
 - `apply_set_drift`·인증서 경보 조건은 CLI 경보 규칙 명령과 웹 폼에 아직 없다(API·매니페스트로).
-- 웹에는 YAML 편집기(붙여 넣어 적용)와 목록에서 여럿 골라 내보내기가 없다(선언 묶음 상세의 "YAML로 내보내기"가 묶음 전체를 낸다).
 - 수백 노드에서 기록 읽기·스냅샷 크기의 부하는 재지 않았다. 관찰 노드 끝까지(orbivisord 여러 노드)의 기록 읽기는 RPC 시험만 있다.
 - Terraform 공급자는 레지스트리에 없다(`dev_overrides`). 리소스 열여덟 밖의 종류(realm·원격·알림 대상·설정·ACME 계정·DNS 공급자 등)는
   공급자에 없다 — `orbivisorctl apply`로 다룬다.

@@ -61,7 +61,7 @@ pub struct BucketSpec {
 /// 스스로 지우는 규칙. 끝나지 않은 나눠 올리기는 늘 [`ABORT_DAYS`]일 뒤 지운다.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct BucketLifecycle {
     /// 올린 지 이만큼 지난 객체를 지운다(1~3650일). 버전 관리가 켜져 있으면 삭제 표시만 남기고 옛 버전이 된다.
     #[serde(skip_serializing_if = "Option::is_none")]
