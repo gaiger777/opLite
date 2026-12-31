@@ -1,6 +1,6 @@
 # folder-members
 
-> 기준 main `1100a375` (2026-12-31) · 도메인 access · 계보 계획 62, 66, 67, 83, 101, 102, 194 · 안내서 `docs/guide/folders.md#폴더`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 access · 계보 계획 62, 66, 67, 83, 101, 102, 194, 195 · 안내서 `docs/guide/folders.md#폴더`
 
 ## Purpose
 
@@ -17,8 +17,13 @@ API는 옮길 자원의 종류를 대상 폴더가 받지 않으면 그 자원�
 #### Scenario: 폴더 종류마다 받는 자원
 
 - **WHEN** 자원을 폴더로 옮긴다
-- **THEN** `vm` 폴더는 `vm`(템플릿 포함)을, `storage` 폴더는 `storage-pool`과 `shared-folder`를, `host` 폴더는 `node`와 `node-group`을 받는다
-- **AND** `network` 폴더는 `network`, `router`, `floating-ip`, `load-balancer`, `network-migration`, `tls-certificate`, `security-group`을 받고, 공간(`workspace`)은 이 열두 가지를 모두 받는다
+- **THEN** `vm` 폴더는 `vm`(템플릿 포함)을, `storage` 폴더는 `storage-pool`·`shared-folder`·`s3-bucket`을, `host` 폴더는 `node`와 `node-group`을 받는다
+- **AND** `network` 폴더는 `network`, `router`, `floating-ip`, `load-balancer`, `network-migration`, `tls-certificate`, `security-group`을 받고, 공간(`workspace`)은 이 열세 가지를 모두 받는다
+
+#### Scenario: 공간으로 버킷을 옮긴다
+
+- **WHEN** 권한이 있는 사용자가 디스크 상한이 없는 공간을 대상으로 `POST /folders/{id}/members`에 `{"items":[{"kind":"s3-bucket","key":"free"}]}`를 보낸다
+- **THEN** 버킷의 `spec.folder`를 그 공간 id로 바꾼다. `key`에 버킷 id를 적어도 된다
 
 #### Scenario: 받지 않는 폴더
 
@@ -228,7 +233,7 @@ API는 노드 그룹을 옮길 때 새 폴더를 넣은 스펙을 노드 그룹 
 
 ### Requirement: 미리 보기는 확인만 하고 쓰지 않는다
 
-API는 `dry_run=true`이면 항목마다 따로 종류·권한·기능과 VM의 전용 자원 권한·할당량, 공유 폴더의 크기 제한 유무, 노드 그룹의 스펙을 확인해 옮기기와 같은 꼴로 답하고 아무것도 쓰지 않아야 한다(SHALL).
+API는 `dry_run=true`이면 항목마다 따로 종류·권한·기능과 VM의 전용 자원 권한·할당량, 공유 폴더와 버킷의 크기 제한 유무, 노드 그룹의 스펙을 확인해 옮기기와 같은 꼴로 답하고 아무것도 쓰지 않아야 한다(SHALL).
 
 #### Scenario: 쓰지 않는다
 
@@ -242,6 +247,11 @@ API는 `dry_run=true`이면 항목마다 따로 종류·권한·기능과 VM의 
 - **GIVEN** NFS 풀의 공유 폴더 `docs`에 크기 제한이 없다
 - **WHEN** `items`에 `{"kind":"shared-folder","key":"docs"}`를 넣어 디스크 상한 1 GiB인 공간으로 옮긴다
 - **THEN** 미리 보기와 실제 요청 모두 그 항목의 `ok`가 거짓이고 `error.code`는 `share_limit_required`다
+
+#### Scenario: 버킷에 객체 수 제한만 있다
+
+- **WHEN** 버킷의 `quota_bytes`가 없고 도착지 또는 그 조상에 `disk_bytes` 상한이 있다
+- **THEN** 미리 보기와 실제 옮기기 모두 해당 항목의 `error.code`는 `bucket_limit_required`다. 버킷의 원래 위치를 유지한다
 
 #### Scenario: 미리 보기에만 있는 칸
 
@@ -508,7 +518,7 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 자원은 자기 종류를 받는 폴더나 공간에만 옮긴다 | `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-types/src/folder.rs::FolderKind` | `crates/orbivisor-api/tests/node_folders.rs::a_host_folder_grant_delegates_maintenance_only` `crates/orbivisor-api/tests/workspaces.rs::workspace_parent_rules` `crates/orbivisor-api/tests/workspaces.rs::one_workspace_one_grant_covers_every_kind` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` `crates/orbivisor-types/src/folder.rs::workspace_accepts_every_tree` | 시험 |
+| 자원은 자기 종류를 받는 폴더나 공간에만 옮긴다 | `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-types/src/folder.rs::FolderKind` `crates/orbivisor-types/src/folder.rs::of` `crates/orbivisor-types/src/folder.rs::member_kinds` | `crates/orbivisor-api/tests/node_folders.rs::a_host_folder_grant_delegates_maintenance_only` `crates/orbivisor-api/tests/workspaces.rs::workspace_parent_rules` `crates/orbivisor-api/tests/workspaces.rs::one_workspace_one_grant_covers_every_kind` `crates/orbivisor-api/tests/shared_resources.rs::security_groups_live_in_workspaces_and_root_ones_are_shared` `crates/orbivisor-types/src/folder.rs::workspace_accepts_every_tree` `crates/orbivisor-api/tests/buckets.rs::a_quota_folder_needs_a_size` `crates/orbivisor-types/src/folder.rs::folder_kind_maps_resource_kinds` | 시험 |
 | 없거나 받지 않는 폴더를 가리키는 쓰기는 저장되지 않는다 | `crates/orbivisor-cluster/src/folders.rs::check_write` | `crates/orbivisor-cluster/src/folders.rs::a_missing_folder_is_refused_even_when_no_folder_is_left` `crates/orbivisor-cluster/src/folders.rs::a_resource_must_point_to_a_folder_of_its_tree` `crates/orbivisor-cluster/src/folders.rs::an_unchanged_folder_reference_is_not_checked` `crates/orbivisor-api/tests/workspaces.rs::workspace_parent_rules` | 시험 |
 | 옮기기에는 대상 폴더와 자원 양쪽의 권한이 든다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz_routes.rs::check` `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-types/src/authz.rs::InventoryMove` `crates/orbivisor-types/src/authz_eval.rs::reaches` `crates/orbivisor-api/src/containers.rs::check_privilege` | `crates/orbivisor-api/tests/permissions.rs::moving_members_needs_both_sides_and_changes_the_view` `crates/orbivisor-api/tests/numa.rs::moving_a_dedicated_vm_needs_the_privilege_in_the_new_folder` | 시험 |
 | 맨 위로 옮기면 폴더가 없는 자원이 된다 | `crates/orbivisor-api/src/folders.rs::move_members` | `crates/orbivisor-api/tests/permissions.rs::moving_members_needs_both_sides_and_changes_the_view` | 시험 |
@@ -518,7 +528,7 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
 | 그사이 바뀐 자원은 다시 읽어 옮긴다 | `crates/orbivisor-api/src/folders.rs::move_one` | — | 코드 |
 | 모든 노드가 아는 종류만 옮긴다 | `crates/orbivisor-api/src/folders.rs::move_members` `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-api/src/cluster.rs::require_feature` | — | 코드 |
 | 노드 그룹은 새 자리에서 맞는 스펙일 때만 옮긴다 | `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-api/src/node_groups.rs::check` `crates/orbivisor-types/src/gpu/group.rs::validate` | — | 코드 |
-| 미리 보기는 확인만 하고 쓰지 않는다 | `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-api/src/folders.rs::move_members` `crates/orbivisor-api/src/shares.rs::check_limit` | `crates/orbivisor-api/tests/previews.rs::move_dry_run_previews_quota_and_lost_access` `crates/orbivisor-api/tests/shares.rs::a_folder_with_a_disk_quota_needs_limited_shares` | 시험 |
+| 미리 보기는 확인만 하고 쓰지 않는다 | `crates/orbivisor-api/src/folders.rs::move_one` `crates/orbivisor-api/src/folders.rs::move_members` `crates/orbivisor-api/src/shares.rs::check_limit` `crates/orbivisor-api/src/buckets.rs::check_limit` `crates/orbivisor-api/src/quota.rs::limits_disk` | `crates/orbivisor-api/tests/previews.rs::move_dry_run_previews_quota_and_lost_access` `crates/orbivisor-api/tests/shares.rs::a_folder_with_a_disk_quota_needs_limited_shares` | 시험 |
 | 미리 보기는 대상 폴더의 할당량 전·후를 보인다 | `crates/orbivisor-api/src/quota.rs::preview_moves` | `crates/orbivisor-api/tests/previews.rs::move_dry_run_previews_quota_and_lost_access` | 시험 |
 | 미리 보기는 권한이 빠지는 주체를 유효 권한으로 가린다 | `crates/orbivisor-api/src/folders.rs::access_losses` `crates/orbivisor-api/src/folders.rs::move_members` | `crates/orbivisor-api/tests/previews.rs::move_preview_compares_effective_privileges` `crates/orbivisor-api/tests/previews.rs::move_dry_run_previews_quota_and_lost_access` | 시험 |
 | 미리 보기는 볼 수 없는 grant의 내용을 숨긴다 | `crates/orbivisor-api/src/folders.rs::access_losses` `crates/orbivisor-api/src/permissions.rs::grant_visible` | `crates/orbivisor-api/tests/previews.rs::move_preview_hides_privileges_of_unseen_grants` `crates/orbivisor-api/tests/previews.rs::move_dry_run_previews_quota_and_lost_access` | 시험 |
@@ -534,6 +544,8 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
 | 웹은 새 자원을 둘 폴더를 만들 권한이 있는 자리로 정한다 | `web/src/folders/FolderSelect.tsx::useNewFolder` `web/src/folders/FolderSelect.tsx::FolderSelect` `web/src/networks/create/common.tsx::folderPanel` `web/src/routing/create/FipQuick.tsx::FipQuick` | — | 코드 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — 버킷이 들어갈 수 있는 트리와 위치 변경 전 크기 검사, CLI 종류 목록을 확인했다.
 
 - **1100a375 대조** — 자원을 공용으로 옮기는 값과 공용 내용을 조회하는 값을 구분했다. 표시 변경이며 옮기기 요청의 계약은 같다.
 
@@ -566,6 +578,7 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
     `crates/orbivisor-api/src/folders.rs::move_one`
   - `docs/guide/web-ui.md` "한계" — 끌어 놓기는 확인 없이 바로 옮긴다 — 확인 창을 거친다(`docs/guide/folders.md`는 맞다). `web/src/inventory/InventoryPage.tsx::InventoryPage`
 - **시험이 없는 시나리오**:
+  - 버킷 id로 이동한 결과는 시험에서 단언한다. 이름으로 옮기기와 크기 제한이 없는 버킷의 미리 보기·실제 이동 거절은 코드로 확인했다.
   - 크기 제한이 없는 공유 폴더의 실제 이동 거절은 시험에서, 미리 보기의 같은 거절은 코드에서 확인했다.
   - 자원은 자기 종류를 받는 폴더나 공간에만 옮긴다: "폴더에 들지 않는 종류". "폴더 종류마다 받는 자원"은 종류의 표만 단위 시험이 보고, 거절 메시지는 단언하지 않는다.
   - 없거나 받지 않는 폴더를 가리키는 쓰기는 저장되지 않는다: "옮기는 사이에 대상이 지워진다"(상태 머신의 거절만 시험한다).
@@ -582,7 +595,7 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
   - 웹은 놓을 수 없는 자리를 까닭과 함께 거절한다: "옮기기 권한이 없는 자리"와, 거절된 자리에 놓았을 때 확인 창이 뜨지 않는 것.
   - 웹의 자원 추가는 서버가 옮길 수 있다고 한 자원만 고르게 한다: "찾는 범위"의 50줄.
 - **다루지 않는 것**:
-  - 공유 폴더의 크기 제한 합산과 이동 미리보기 값의 차이 — `folder-quotas`. 공유 폴더 생성·편집 — `shared-folders`.
+  - 공유 폴더와 버킷의 크기 제한 합산과 이동 미리보기 값의 차이 — `folder-quotas`. 공유 폴더 생성·편집 — `shared-folders`.
   - 폴더 만들기·이름 바꾸기·부모 옮기기·지우기와 기능 `folders` — `folders`. 폴더를 옮길 때도 `inventory.move`를 보지만 그 규칙(옛 부모와 새 부모 안 모두)은
     그쪽이다. 종류 폴더와 공간 사이 바꾸기, 합치면서 자원을 옮기는 리더의 일 — `folder-spaces`
   - 폴더의 개수·내용, 자원 찾기와 그 `movable_to` 판정, `/inventory` 화면의 틀 — `inventory-view`
@@ -597,6 +610,7 @@ CLI의 `network list`와 `pool list`는 `--folder`를 받으면 그 폴더에 �
   - VM을 따라가는 볼륨·백업·Task의 권한 이름 — `volumes`·`backups`·`tasks`. 울타리 토큰이 옮기기를 부르지 못하는 것 — `api-tokens`
   - 옮긴 뒤 열린 구독이 받는 것 — `watch-stream`, 열린 콘솔이 닫히는 것 — `vm-console`, 감사 기록의 저장과 보기 — `audit-log`
 - **남은 의문**(결함 의심은 모두 코드로만 확인, 재현하지 않음):
+  - 결함 의심(`Q-2041`). API는 `shared-folder`와 `s3-bucket`을 받아 옮기지만 `crates/orbivisorctl/src/access.rs::member_item`에는 두 종류가 없어 `folder members move`에서는 요청 전에 거절한다.
   - 결함 의심: 맨 위로 옮기는 미리 보기가 잃지 않는 권한까지 잃는다고 한다. 지금 동작 — 공간의 네트워크·풀·보안 그룹·템플릿을 맨 위로 옮기면 공간 구성원은 공용 자원의 권한
     (`system.read`, 네트워크·보안 그룹의 `network.assign`, 템플릿의 `vm.clone`)을 계속 가지는데 `lost_privileges`에 나온다. 의심하는 까닭 — `access`가 맨 위의 자원도 보통
     객체로 놓고 셈하지만 실제 판정은 공용 자원의 권한을 더한다. 앵커 — `crates/orbivisor-api/src/folders.rs::access_losses`, `crates/orbivisor-types/src/authz_eval.rs::object_target`.

@@ -1,6 +1,6 @@
 # screen-learning
 
-> 기준 main `1100a375` (2026-12-31) · 도메인 web · 계보 계획 116, 161, 198, 200 · 안내서 `docs/guide/web-ui.md`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 web · 계보 계획 116, 161, 195, 198, 200, 201 · 안내서 `docs/guide/web-ui.md`
 
 ## Purpose
 
@@ -24,23 +24,37 @@
 
 ### Requirement: 매뉴얼은 열 수 있는 화면만 목차에 싣는다
 
-웹은 여덟 장에서 메뉴 화면을 찾고 `pageVisible`이 허용한 단원만 목차에 표시해야 한다(SHALL).
+웹은 내 역할을 첫 단원에 두고 여덟 장의 화면 후보 중 접근을 허용한 화면에서 현재 전역 역할에 숨긴 메뉴의 단원을 제외해야 한다(SHALL).
 
 #### Scenario: 역할별 메뉴에서만 숨긴 화면
 
 - **WHEN** 관리자가 조회자에게 네트워크 메뉴를 숨긴 뒤 조회자가 `/networks`를 열고 도움말을 누른다
-- **THEN** 사이드바에는 네트워크가 없어도 목차에서 해당 단원을 선택하고 본문의 바로 가기 주소도 유지한다
-- **AND** 매뉴얼은 여덟 장 56개 단원에서 접근할 수 있는 화면을 추린다. 메뉴 숨김 목록으로 다시 거르지 않는다
+- **THEN** 주소로 네트워크는 열리지만 목차에는 그 단원이 없고 내 역할을 읽게 된다
+- **AND** 화면 후보 56개에는 버킷 `/buckets`과 통합한 역할·권한 `/settings/roles`가 있다. 예전 고급 권한과 역할별 메뉴를 별도 단원으로 두지 않는다
 
 #### Scenario: 조회자에게 보이는 단원
 
 - **WHEN** 기본 조회자 역할로 목차를 연다
-- **THEN** 대시보드는 보이고 AI 도우미 설정 단원은 없다. 남은 단원이 없는 장은 숨기되 원래 장 번호는 유지한다
+- **THEN** 대시보드는 있고 AI 도우미 설정과 전체 클러스터, 보안 패치는 없다. 빈 장은 빼고 남은 장에 1부터 연속 번호를 붙인다. 내 역할에는 번호가 없다
 
 #### Scenario: 단원 목록에 없는 화면
 
 - **WHEN** 현재 화면이 매뉴얼에 없거나 권한으로 걸러져 목록에서 빠졌다
-- **THEN** 볼 수 있는 첫 단원을 연다. 단원이 하나도 없으면 본문을 그리지 않는다
+- **THEN** 요청한 메뉴 화면의 단원이 목차에 없으면 내 역할을 연다
+
+### Requirement: 내 역할은 기본 역할과 추가 권한을 구분한다
+
+웹은 내 역할 단원에서 전역 역할로 가능한 일과 제한되는 일을 설명하고 기본 역할에 없는 권한을 어느 곳에서든 받았으면 그 이름을 별도로 보여야 한다(SHALL).
+
+#### Scenario: 조회자가 첫 단원을 읽는다
+
+- **WHEN** 조회자가 목차의 첫 단원을 선택한다
+- **THEN** 조회자의 가능한 작업과 제한되는 작업, 추가 권한을 요청하는 방법을 보인다. 관리자는 요청 방법을 생략한다
+
+#### Scenario: 리소스에 추가 권한을 받았다
+
+- **WHEN** 조회자가 특정 VM에만 `vm.power`를 받아 내 역할 단원을 연다
+- **THEN** 전역 역할의 안내와 함께 추가로 부여된 권한에 전원 동작을 표시한다. 전역 역할이 `none`이면 권한을 받은 폴더와 리소스에 관한 설명을 쓴다
 
 ### Requirement: 검색은 장 제목과 단원 이름과 본문을 함께 살핀다
 
@@ -58,7 +72,7 @@
 
 ### Requirement: 매뉴얼은 화면 안내의 그림과 설명을 함께 쓴다
 
-웹은 선택한 단원의 제목과 장 목표, 있는 그림·본문·시작 단계와 해당 화면으로 가는 링크를 보여야 한다(SHALL).
+웹은 선택한 화면 단원의 제목과 장 목표, ⓘ 패널과 공통인 설명과 해당 화면으로 가는 링크를 보여야 한다(SHALL).
 
 #### Scenario: 같은 안내를 읽는다
 
@@ -69,6 +83,26 @@
 
 - **WHEN** 본문의 화면 링크를 일반 클릭한다
 - **THEN** 목적지로 이동하며 매뉴얼을 닫는다. Ctrl이나 Meta를 누른 클릭에서는 본문의 닫기 처리를 건너뛴다
+
+### Requirement: 화면 설명은 현재 권한으로 구역을 선택한다
+
+웹은 ⓘ 패널과 매뉴얼에서 주제별 작업 권한을 어디에서든 가진 권한과 대조해 조회 전용 설명 또는 일반 설명을 고르고 부족한 권한이 있으면 표시해야 한다(SHALL).
+
+#### Scenario: 볼륨을 조회만 한다
+
+- **WHEN** `storage.allocate`가 없는 조회자가 볼륨의 설명을 읽는다
+- **THEN** 그림 다음에 조회 전용이라는 표시와 없는 권한, 관리자에게 요청하는 방법을 보인다. 개요·확인할 것·동작 방식을 표시하고 사용 시기·예·주의·시작 단계를 생략한다
+
+#### Scenario: 일부 작업만 가능하다
+
+- **WHEN** 기본 운영자가 VM 설명을 읽는다
+- **THEN** 가능한 작업에 `vm.create`, 권한이 없는 작업에 `vm.export`가 해당하는 이름을 보인다. 일반 설명은 개요·사용 시기·동작 방식·예·주의·시작 단계 중 있는 부분을 쓴다
+- **AND** 버킷은 `storage.allocate`와 `bucket.keys`를 각각 확인한다. 한 곳에서만 부여받은 권한도 설명을 고를 때 포함한다
+
+#### Scenario: 권한 안내가 필요하지 않다
+
+- **WHEN** 모든 작업 권한이 있는 관리자가 볼륨의 설명을 보거나 주제별 작업 권한을 지정하지 않은 화면을 연다
+- **THEN** 별도 권한 안내 없이 일반 설명을 표시한다. 시작 단계의 목록 판정과 링크는 `web-shell`에서 다룬다
 
 ### Requirement: 단원을 바꿀 때는 권한을 적용한 전체 순서를 따른다
 
@@ -108,19 +142,21 @@
 
 | 요구사항 | 코드 | 시험 | 근거 |
 |---|---|---|---|
-| 도움말은 현재 화면의 단원에서 열린다 | `web/src/guide/manualEntry.tsx::ManualButton` `web/src/guide/manualEntry.tsx::ManualHost` `web/src/guide/manualEntry.tsx::openManual` `web/src/layout/nav.ts::LEGACY_REDIRECTS` `web/src/layout/Redirect.tsx` `web/src/guide/path.ts` `web/src/palette/CommandPalette.tsx::usePaletteItems` | `web/src/guide/Manual.test.tsx` | 시험 |
-| 매뉴얼은 열 수 있는 화면만 목차에 싣는다 | `web/src/guide/Manual.tsx::Manual` `web/src/guide/path.ts::CHAPTERS` `web/src/layout/nav.ts::pageVisible` `web/src/guide/Manual.tsx` `web/src/layout/menuGate.ts` | `web/src/guide/Manual.test.tsx` | 시험 |
+| 도움말은 현재 화면의 단원에서 열린다 | `web/src/guide/manualEntry.tsx::ManualButton` `web/src/guide/manualEntry.tsx::ManualHost` `web/src/guide/manualEntry.tsx::openManual` `web/src/layout/nav.ts::LEGACY_REDIRECTS` `web/src/layout/Redirect.tsx::Redirect` `web/src/guide/path.ts::CHAPTERS` `web/src/palette/CommandPalette.tsx::usePaletteItems` | `web/src/guide/Manual.test.tsx` | 시험 |
+| 매뉴얼은 열 수 있는 화면만 목차에 싣는다 | `web/src/guide/Manual.tsx::Manual` `web/src/guide/path.ts::CHAPTERS` `web/src/layout/nav.ts::pageVisible` `web/src/layout/menuGate.ts::useMenuGate` | `web/src/guide/Manual.test.tsx` | 시험 |
+| 내 역할은 기본 역할과 추가 권한을 구분한다 | `web/src/guide/Manual.tsx::RoleLesson` `web/src/auth/permissions.ts::builtinPrivileges` `web/src/auth/permissions.ts::Permissions` | `web/src/guide/Manual.test.tsx` | 시험 |
 | 검색은 장 제목과 단원 이름과 본문을 함께 살핀다 | `web/src/guide/Manual.tsx::Manual` | `web/src/guide/Manual.test.tsx` | 시험 |
-| 매뉴얼은 화면 안내의 그림과 설명을 함께 쓴다 | `web/src/guide/Manual.tsx::Lesson` `web/src/guide/PageGuide.tsx::GuideSteps` `web/src/guide/PageGuide.tsx::TopicPart` `web/src/guide/manualEntry.tsx::closeManual` | `web/src/guide/Manual.test.tsx` | 시험 |
-| 단원을 바꿀 때는 권한을 적용한 전체 순서를 따른다 | `web/src/guide/Manual.tsx::Manual` `web/src/guide/Manual.tsx::Lesson` `web/src/guide/manualEntry.tsx::openManual` | `web/src/guide/Manual.test.tsx` | 시험 |
+| 매뉴얼은 화면 안내의 그림과 설명을 함께 쓴다 | `web/src/guide/Manual.tsx::Lesson` `web/src/guide/PageLesson.tsx::PageLesson` `web/src/guide/PageLesson.tsx::TopicPart` `web/src/guide/manualEntry.tsx::closeManual` | `web/src/guide/Manual.test.tsx` `web/src/guide/PageLesson.test.tsx` | 시험 |
+| 화면 설명은 현재 권한으로 구역을 선택한다 | `web/src/guide/access.ts::PAGE_PRIVILEGES` `web/src/guide/access.ts::pageAccess` `web/src/guide/PageLesson.tsx::AccessNote` `web/src/guide/PageLesson.tsx::PageLesson` `web/src/guide/Manual.tsx::Lesson` `web/src/auth/permissions.ts::Permissions` | `web/src/guide/PageLesson.test.tsx` | 시험 |
+| 단원을 바꿀 때는 권한을 적용한 전체 순서를 따른다 | `web/src/guide/Manual.tsx::Manual` `web/src/guide/Manual.tsx::Turn` `web/src/guide/manualEntry.tsx::openManual` | `web/src/guide/Manual.test.tsx` | 시험 |
 | 상태에 설명이 있으면 포인터와 키보드로 읽을 수 있다 | `web/src/components/Hint.tsx::Hint` `web/src/components/Hint.tsx::skipOpeningFocus` `web/src/components/StatusChip.tsx::StatusChip` `web/src/stateHints/stateHint.tsx::stateHint` `web/src/remotes/unreachableHint.tsx::unreachableHint` `web/src/backups/recovery/checkHint.tsx::checkHint` | `web/src/components/base.test.tsx` | 시험 |
 
 ## 확인 메모
 
-- **1100a375 대조** — 옛 주소의 질의와 해시 보존, 접근 권한과 메뉴 숨김의 차이를 대조했다. 조회자의 메뉴와 목차는 모의 웹 시험으로 확인했다. 이전 읽음 기록은 사용하지 않는다.
-
-- **계보** — 계획 198에서 만든 학습 경로는 `439f0bb0` 검토 이후 계획 200에서 매뉴얼로 바뀌었다. 옛 주소는 홈으로 연결한다. 과거 학습 진행률과 읽음 표시에 대한 검증 기록은 [이전 검토](../../revision-439f0bb0.md)에 남겼다.
-- **문서와 코드의 차이** — `docs/guide/web-ui.md`의 현재 화면 선택과 검색, 권한 조건을 대조했다. 장 번호와 이전·다음 단원의 선택 기준은 코드에서 추가로 확인했다.
-- **시험이 없는 시나리오** — 빈 목차, 검색 뒤의 이전·다음 이동과 Ctrl·Meta 클릭, 상태 설명을 불러오지 못한 경우는 코드 대조다.
-- **다루지 않는 것** — 역할별 메뉴 표시와 화면 안내 접기는 `web-shell`에서 다룬다.
-- **남은 의문** — Q-2040의 학습 진도 표시는 사라졌다. 목차의 `pageVisible`과 메뉴의 `visibleItems`는 역할별 숨김과 기능 조건 적용 범위가 다르다. 실제 역할과 클러스터 조합은 따로 확인해야 한다.
+- **계보** — 계획 198의 학습 경로는 계획 200에서 매뉴얼로 바뀌고 계획 201에서 내 역할과 권한별 설명이 추가됐다. 과거 진도 표시는 [이전 검토](../../revision-439f0bb0.md)에 있다(`Q-2040`).
+- **문서와 코드의 차이** — `docs/guide/web-ui.md`의 본문 검색은 실제로 장·단원 제목과 네 구역에 한정된다. 계획 201에서 추가한 조회 전용 설명과 목차 조건의 차이는 아래에 적었다.
+- **시험이 없는 시나리오** — 옛 주소, 숨긴 메뉴와 내 역할 대체, 장 번호 재배정, 추가 권한 및 전역 역할 없음, 버킷 권한과 화면별 권한 미지정, 검색 뒤 이전·다음 이동과 Ctrl·Meta 클릭, 상태 설명을 읽지 못한 경우는 코드 대조다.
+- **다루지 않는 것** — 메뉴와 제목 옆 ⓘ, 시작 단계와 칸 단위 도움말은 `web-shell`에서 다룬다.
+- **남은 의문**
+  - 결함 의심 `Q-2055` (모의 재현) — 조회자의 볼륨 설명에는 ‘사용량’이 보이지만 검색은 이 말이 든 `view`를 빼고 표시하지 않는 `caution`의 ‘삭제하면’을 포함한다. 보이는 문구와 검색 결과가 다를 수 있다(`web/src/guide/Manual.tsx::Manual`, `web/src/guide/PageLesson.tsx::PageLesson`, `web/src/help/i18n/ko.json::helpInfo.volumes.page`).
+  - 결함 의심 `Q-2056` (목차 모의 확인) — 목차는 왼쪽 메뉴에서 열 수 있는 화면만 둔다는 주석과 달리 `pageVisible`과 역할별 숨김만 적용한다. 레이블을 단 VM이 없어도 `/kubernetes`, 계량을 모르는 노드가 있어도 `/usage`가 남을 수 있다. 두 메뉴에 둔 `itemPresent` 조건을 목차에서는 보지 않는다(`web/src/guide/Manual.tsx::Manual`, `web/src/layout/nav.ts::GROUPS`, `web/src/layout/nav.ts::visibleItems`, `web/src/layout/nav.ts::itemPresent`).

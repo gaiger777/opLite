@@ -1,6 +1,6 @@
 # watch-stream
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 cluster · 계보 계획 62, 100, 181, 178, 184, 185 · 안내서 `docs/guide/web-ui.md`, `docs/guide/folders.md#404와-403-거르는-곳`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 cluster · 계보 계획 62, 100, 181, 178, 184, 185, 195 · 안내서 `docs/guide/web-ui.md`, `docs/guide/folders.md#404와-403-거르는-곳`
 
 ## Purpose
 
@@ -11,18 +11,18 @@
 
 ### Requirement: 정해진 종류만 구독한다
 
-API는 `GET /watch`의 `kinds`(쉼표로 나눈 종류 이름)에 구독할 수 있는 44종류가 아닌 이름이 하나라도 있거나 `since`가 없으면 400
+API는 `GET /watch`의 `kinds`(쉼표로 나눈 종류 이름)에 구독할 수 있는 46종류가 아닌 이름이 하나라도 있거나 `since`가 없으면 400
 `invalid_request`로 거절해야 한다(SHALL).
 
 #### Scenario: 구독할 수 있는 종류
 
 - **WHEN** `GET /watch?kinds=vm, snapshot&since=7`을 부른다
 - **THEN** 이름 앞뒤의 빈칸을 떼고 두 종류를 구독한다
-- **AND** 구독할 수 있는 종류는 다음 44개다: `vm`, `volume`, `storage-pool`, `node`, `task`, `network`, `snapshot`, `security-group`, `backup`,
+- **AND** 구독할 수 있는 종류는 다음 46개다: `vm`, `volume`, `storage-pool`, `node`, `task`, `network`, `snapshot`, `security-group`, `backup`,
   `backup-job`, `vm-import`, `settings`, `ha-group`, `placement-rule`, `alert-rule`, `alert-silence`, `folder`, `access-role`, `grant`, `group`,
   `router`, `floating-ip`, `load-balancer`, `tls-certificate`, `network-migration`, `backup-store`, `vmware-source`, `vmware-migration`, `vmware-vm`, `apply-set`,
   `acme-account`, `acme-dns`, `certificate`, `recovery-plan`, `dr-run`, `ai-assistant`, `volume-snapshot`, `flow-watch`, `flow-suggestion`,
-  `node-power`, `key-provider`, `network-zone`, `recovery-check`, `cluster-upgrade`
+  `node-power`, `key-provider`, `network-zone`, `recovery-check`, `cluster-upgrade`, `shared-folder`, `s3-bucket`
 
 #### Scenario: 구독할 수 없는 종류
 
@@ -124,8 +124,12 @@ API는 `kinds`에 루트에서 보는 23종류 가운데 루트의 읽기 권한
 
 ### Requirement: 폴더를 따르는 종류는 볼 수 있는 것의 변경만 보낸다
 
-API는 변경마다 거르는 18종류 가운데 `access-role`을 뺀 종류의 변경을, 그 종류가 정한 대상(객체 자신, 폴더, 또는 주인)의 읽기 권한이 구독자에게 있을 때만 보내야
-한다(SHALL).
+API는 변경마다 처리하는 21종류 중 `access-role`은 별도 권한 검사 없이, `grant`는 `grant_visible_raw` 판정에 따라, 나머지는 해당 대상(객체 자신, 폴더 또는 주인)의 읽기 권한이 구독자에게 있을 때만 보내야 한다(SHALL).
+
+#### Scenario: 공유 폴더와 버킷의 변경
+
+- **WHEN** `shared-folder`와 `s3-bucket`을 구독한다
+- **THEN** 각 객체와 소속 폴더로 읽기를 판단한다. 버킷의 접근 키 비밀값은 저장되지 않으므로 변경 이벤트에도 들어가지 않는다
 
 #### Scenario: 다른 폴더의 VM
 
@@ -640,7 +644,7 @@ API는 연결 하나에 보내지 못한 지표 묶음(노드 하나의 틱 하�
 | 이어 줄 수 없는 구독은 까닭을 알리고 끝낸다 | `crates/orbivisor-api/src/watch.rs::watch` `crates/orbivisor-api/src/watch.rs::stream` `crates/orbivisor-cluster/src/watch.rs::feed` `crates/orbivisor-cluster/src/watch.rs::WatchError` `crates/orbivisor-cluster/src/watch.rs::HISTORY` | — | 코드 |
 | 상태가 통째로 바뀌면 reset을 보낸다 | `crates/orbivisor-cluster/src/watch.rs::reset` `crates/orbivisor-api/src/watch.rs::judge` | — | 코드 |
 | 루트에서 보는 종류는 구독할 때 권한을 본다 | `crates/orbivisor-api/src/watch.rs::watch` `crates/orbivisor-api/src/watch.rs::per_event` `crates/orbivisor-types/src/authz.rs::kind_privilege` | `crates/orbivisor-api/tests/permissions.rs::watch_filters_events_and_closes_when_permissions_change` | 시험 |
-| 폴더를 따르는 종류는 볼 수 있는 것의 변경만 보낸다 | `crates/orbivisor-api/src/watch.rs::judge` `crates/orbivisor-api/src/authz/owners.rs::of_event` `crates/orbivisor-api/src/authz/owners.rs::volume` `crates/orbivisor-api/src/authz/owners.rs::task` `crates/orbivisor-types/src/authz_eval.rs::object_target` `crates/orbivisor-api/src/permissions.rs::grant_visible` | `crates/orbivisor-api/tests/permissions.rs::watch_filters_events_and_closes_when_permissions_change` | 시험 |
+| 폴더를 따르는 종류는 볼 수 있는 것의 변경만 보낸다 | `crates/orbivisor-api/src/watch.rs::judge` `crates/orbivisor-api/src/authz/owners.rs::of_event` `crates/orbivisor-api/src/authz/owners.rs::volume` `crates/orbivisor-api/src/authz/owners.rs::task` `crates/orbivisor-types/src/authz_eval.rs::object_target` `crates/orbivisor-api/src/permissions.rs::grant_visible` `crates/orbivisor-api/src/watch.rs::WATCHABLE` `crates/orbivisor-api/src/authz/owners.rs` | `crates/orbivisor-api/tests/permissions.rs::watch_filters_events_and_closes_when_permissions_change` | 시험 |
 | 옮겨져 안 보이게 된 객체는 이름과 id만 담은 지우기로 알린다 | `crates/orbivisor-api/src/watch.rs::judge` `crates/orbivisor-api/src/authz/owners.rs::stored` | `crates/orbivisor-api/tests/permissions.rs::watch_filters_events_and_closes_when_permissions_change` | 시험 |
 | 구독자의 권한이 바뀌면 연결을 닫는다 | `crates/orbivisor-api/src/watch.rs::still_valid` `crates/orbivisor-api/src/authz/mod.rs::bumps` `crates/orbivisor-api/src/authz/index.rs::same_rights` | `crates/orbivisor-api/tests/permissions.rs::watch_filters_events_and_closes_when_permissions_change` | 시험 |
 | 딸린 객체의 보임이 바뀌는 이동이면 연결을 닫는다 | `crates/orbivisor-api/src/watch.rs::judge` `crates/orbivisor-api/src/watch.rs::derived` `crates/orbivisor-api/src/authz/owners.rs::apply` | `crates/orbivisor-api/tests/permissions.rs::watch_of_derived_kinds_closes_when_a_vm_moves_out` | 시험 |
@@ -668,6 +672,8 @@ API는 연결 하나에 보내지 못한 지표 묶음(노드 하나의 틱 하�
 
 ## 확인 메모
 
+- **8c7a58b3 대조** — 구독 목록에 기존에 빠진 공유 폴더와 신규 버킷을 포함했다. 사용자마다 다른 버킷 변경 수신은 코드 대조다.
+
 - **NVMe 키** 시험은 응답과 이벤트가 쓰는 두 가림 함수의 결과를 확인한다. 실제 구독에서의 수신은 코드로 대조했다.
 
 - **계보**:
@@ -682,10 +688,10 @@ API는 연결 하나에 보내지 못한 지표 묶음(노드 하나의 틱 하�
 - **문서와 코드의 차이**:
   - `crates/orbivisor-api/src/watch.rs::watch`의 설명 — 토큰이 바뀌어도 `permissions`로 닫는다 — 토큰의 변경은 권한의 세대를 올리지 않아 곧바로 닫히지 않는다(대장 `Q-20`).
   - 같은 설명 — 변경마다 거르는 것은 VM·볼륨·풀·네트워크·스냅샷·백업·가져오기·Task·폴더와 `grant`이고 그 밖은 구독할 때 루트에서 본다 — `node`·`router`·`floating-ip`·
-    `load-balancer`·`tls-certificate`·`network-migration`·`security-group`·`volume-snapshot`도 변경마다 거르고, `access-role`은 권한을 보지 않으며, 흐름 두 종류는 어디에서든 `network.flows`면 된다.
+    `load-balancer`·`tls-certificate`·`network-migration`·`security-group`·`volume-snapshot`·`shared-folder`·`s3-bucket`도 변경마다 거르고, `access-role`은 권한을 보지 않으며, 흐름 두 종류는 어디에서든 `network.flows`면 된다.
   - 같은 설명과 `docs/architecture.md` §7.3 — 연 뒤의 오류 `code`는 `expired`·`lagged`·`closed`다 — 연 뒤에는 `lagged`(와 `permissions`)만 온다. `expired`는 열 때의 409뿐이고, `closed`는
     갈래만 있다. 구독이 사는 동안 구독 자신이 저장소를 쥐고 있어 방송이 닫히지 않는다.
-  - `docs/architecture.md` §7.3 — 변경을 19종에 대해 흘리고 사건마다 권한으로 거른다 — 44종류이고, 루트에서 보는 23종류는 구독할 때 한 번 본다.
+  - `docs/architecture.md` §7.3 — 변경을 19종에 대해 흘리고 사건마다 권한으로 거른다 — 46종류이고, 루트에서 보는 23종류는 구독할 때 한 번 본다.
   - 설계 §5.1 — 연결 쿼리는 `metrics=1`이고, 클러스터 전체에 `metrics-stream`이 있을 때만 브라우저가 구독을 보낸다 — 쿼리는 참·거짓이라 `metrics=true`이고, 웹은 기능을 보지
     않고 늘 붙인다(계획 100-4의 기록은 코드와 같다).
   - 설계 §5.2 — 노드 지표의 권한은 루트의 `cluster.read`이고, VM의 자리는 변경 알림으로 따라간다 — 노드는 그 노드의 읽기 권한(호스트 폴더)을 보고, VM의 자리는 5초마다 다시
@@ -697,7 +703,7 @@ API는 연결 하나에 보내지 못한 지표 묶음(노드 하나의 틱 하�
   - `docs/guide/folders.md` 한계 — 목록을 읽은 뒤 구독하기 전에 옮겨진 객체를 놓칠 수 있다 — 지워진 객체도 놓친다(남은 의문의 둘째 줄).
   - `docs/guide/web-ui.md` 화면 틀 — 소리 없이 끊긴 연결을 75초 안에 알아챈다 — 75초를 넘었는지 15초마다 보므로 75~90초다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
-  - 정해진 종류만 구독한다: 44종류 전체의 목록, "구독할 수 없는 종류"의 `user`·`ceph`·`vm-export` 밖의 이름, "모르는 쿼리", 거절의 차례.
+  - 정해진 종류만 구독한다: 46종류 전체의 목록, "구독할 수 없는 종류"의 `user`·`ceph`·`vm-export` 밖의 이름, "모르는 쿼리", 거절의 차례.
   - 목록의 revision 뒤 변경을 차례대로 보낸다: "아직 적용하지 않은 revision부터 구독한다"와 "지운 객체"는 저장소의 구독으로만 단언한다.
   - 루트에서 보는 종류는 구독할 때 권한을 본다: 시험은 `settings`의 상태 403만 본다. 종류마다의 권한 표와 "흐름 종류"는 코드로 확인했다.
   - 폴더를 따르는 종류는 볼 수 있는 것의 변경만 보낸다: "다른 폴더의 VM"을 뺀 모두. 구독으로 받은 메시지를 보는 시험은 `vm`뿐이다.

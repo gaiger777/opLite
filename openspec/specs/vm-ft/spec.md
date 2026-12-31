@@ -1,6 +1,6 @@
 # vm-ft
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 compute · 계보 계획 177, 181, 194 · 안내서 `docs/guide/ft.md#무중단-이중화ft`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 compute · 계보 계획 177, 181, 194 · 안내서 `docs/guide/ft.md#무중단-이중화ft`
 
 ## Purpose
 
@@ -126,6 +126,11 @@ API는 이중화 설정·보조·합칠 쓰기가 남은 동안 VM이나 관련 
 ### Requirement: 노드의 가속 방식과 전용 QEMU를 확인한다
 
 노드는 KVM 또는 명시적으로 허용한 TCG에서 전용 QEMU가 11.1 이상이고 `colo-compare`, `filter-rewriter`, `replication`을 제공할 때만 `status.ft.ready`를 `true`로 알려야 한다(SHALL).
+
+#### Scenario: 대기 노드에서 펌웨어 상태를 다시 불러온다
+
+- **WHEN** `orbivisor-qemu-ft` 11.1.2-4에서 장치 상태를 불러온다
+- **THEN** pflash 저장 장치가 없으면 반환하고 있으면 섹터마다 기존 값을 읽어 다르거나 읽지 못한 섹터만 다시 쓴다
 
 #### Scenario: 시험용 노드와 준비되지 않은 노드
 
@@ -591,7 +596,7 @@ FT 관리자는 보조가 인계할 때 기존 주 노드의 유지보수 여부
 | 설정 저장과 보호 시작을 구별한다 | `crates/orbivisor-api/src/ft_api.rs::enable_ft` `crates/orbivisor-api/src/vms.rs::is_stopped` `crates/orbivisor-api/src/vms.rs::write_spec` `crates/orbivisor-api/src/scheduler.rs::pick_ft_secondary` `crates/orbivisor-api/src/ft_api.rs::pause_ft` `crates/orbivisor-api/src/ft_api.rs::resume_ft` `crates/orbivisor-api/src/ft_api.rs::test_ft_failover` `crates/orbivisor-api/src/ft_api.rs::take_over_ft` `crates/orbivisor-api/src/ft_api.rs::disable_ft` | — | 코드 |
 | 이중화와 함께 쓸 수 없는 항목을 모아 알린다 | `crates/orbivisor-api/src/ft_api.rs::check_idle` `crates/orbivisor-api/src/ft_api.rs::check_conflicts` `crates/orbivisor-types/src/ft.rs::ft_conflicts` | `crates/orbivisor-api/tests/ft_api.rs::conflicts_are_named` `crates/orbivisor-types/src/ft.rs::ft_conflicts` | 시험 |
 | 짝이 쓰는 VM과 디스크를 다른 작업에서 보호한다 | `crates/orbivisor-api/src/ft_api.rs::holds` `crates/orbivisor-api/src/ft_api.rs::check_edit` `crates/orbivisor-api/src/ft_api.rs::check_attach` `crates/orbivisor-api/src/ft_api.rs::check_op` `crates/orbivisor-types/src/ft.rs::ft_allows` `crates/orbivisor-api/src/vms.rs::update_vm` `crates/orbivisor-api/src/tasks/ft_protect.rs::keep_label` `crates/orbivisor-api/src/volumes.rs::delete_volume` | `crates/orbivisor-api/tests/ft_api.rs::only_names_and_power_can_change` `crates/orbivisor-api/src/ft_api.rs::every_task_has_an_ft_rule` `crates/orbivisor-api/tests/ft_api.rs::a_replica_volume_cannot_be_attached` `crates/orbivisor-api/tests/ft_api.rs::nobody_else_moves_the_label_of_a_replica` | 시험 |
-| 노드의 가속 방식과 전용 QEMU를 확인한다 | `crates/orbivisor-driver/src/qemu/ft.rs::probe` `crates/orbivisor-driver/src/qemu/ft.rs::check_qemu` `crates/orbivisord/src/member.rs::start_inner` `crates/orbivisor-api/src/tasks/ft_protect.rs::cannot_pair` | `crates/orbivisor-driver/src/qemu/ft.rs::probe_reports_why` `crates/orbivisor-api/src/tasks/ft_protect.rs::different_qemu_builds_do_not_pair` | 시험 |
+| 노드의 가속 방식과 전용 QEMU를 확인한다 | `crates/orbivisor-driver/src/qemu/ft.rs::probe` `crates/orbivisor-driver/src/qemu/ft.rs::check_qemu` `crates/orbivisord/src/member.rs::start_inner` `crates/orbivisor-api/src/tasks/ft_protect.rs::cannot_pair` `packaging/qemu-ft/pflash-postload.patch` `packaging/qemu-ft/qemu.lock` | `crates/orbivisor-driver/src/qemu/ft.rs::probe_reports_why` `crates/orbivisor-api/src/tasks/ft_protect.rs::different_qemu_builds_do_not_pair` | 시험 |
 | 보조를 돌릴 자리와 한도를 함께 센다 | `crates/orbivisor-api/src/scheduler.rs::pick_ft_secondary` `crates/orbivisor-api/src/placement.rs::seat_on` `crates/orbivisor-api/src/placement.rs::of` `crates/orbivisor-types/src/quota.rs::vm_usage` `crates/orbivisor-api/src/placement.rs::ft_secondary` | `crates/orbivisor-api/src/scheduler.rs::four_ft_guests_per_node` `crates/orbivisor-types/src/quota.rs::vm_usage_counts_allocation_and_templates_count_disks_only` `crates/orbivisor-api/src/placement.rs::the_secondary_takes_its_place` | 시험 |
 | 보조 노드는 지정한 곳 또는 조건에 맞는 후보 중에서 고른다 | `crates/orbivisor-api/src/scheduler.rs::pick_ft_secondary` `crates/orbivisor-api/src/tasks/ft_protect.rs::cannot_pair` | `crates/orbivisor-api/src/scheduler.rs::the_secondary_avoids_the_primary_zone` `crates/orbivisor-api/src/tasks/ft_protect.rs::different_qemu_builds_do_not_pair` | 시험 |
 | 주 노드가 보호 시작을 예약한다 | `crates/orbivisor-api/src/ft/keep.rs::keep_on` `crates/orbivisor-api/src/ft/keep.rs::keep_vm` `crates/orbivisor-api/src/ft/keep.rs::protect_again` `crates/orbivisor-api/src/ft/keep.rs::note` `crates/orbivisor-api/src/ft.rs::first_record` `crates/orbivisor-types/src/ft.rs::new` | `crates/orbivisor-api/tests/ft.rs::protects_itself_after_boot_and_after_a_failover` `crates/orbivisor-api/tests/ft.rs::backs_off_and_says_why` | 시험 |
@@ -619,12 +624,16 @@ FT 관리자는 보조가 인계할 때 기존 주 노드의 유지보수 여부
 
 ## 확인 메모
 
+- **전용 QEMU 교체** — `docs/guide/ft.md`의 업데이트 절은 두 노드에 설치하고 양쪽 데몬을 차례로 다시 시작해 빌드 표시를 맞춘 뒤, 기존 VM의 두 프로세스를 교체하는 순서를 구분한다. 실행 중인 VM은 `pause` 후 `paused`, `resume` 후 `protected`를 확인하고 `test-failover`로 전환한다. 보호를 푼 동안과 전환 직후에는 보호 공백이 있다. 이 순서의 실기 확인은 U-183에 남겼다.
+
+- **8c7a58b3 대조** — 설명과 오류 메시지는 실행 중인 VM과 대기 VM으로 구분한다. 기존 본문의 주·보조는 이 두 역할이며 저장 형식은 유지된다. 전용 QEMU 패치와 배포 버전을 확인했다. 실제 체크포인트 부하와 장애 전환 실측은 제외했다.
+
 - **439f0bb0 대조** — 실행 중인 하드웨어의 공유 폴더 조건을 반영했다. 해당 경계는 코드 대조다.
 
 - **코드 대조** — 첫 기록의 로컬 등록 조건, 미완료 삭제 중복 방지의 범위, 인계 뒤 지정 풀 변경, 배정 전 일시 해제와 비활성 상태 인계 거절, 빈 노드 목록의 처리와 인계 시간 경계는 코드로 확인했다. 설정 재전송 시의 권한과 이중화 보조 디스크용 공용 풀의 구성원 예외, 동작별 감사 설명과 보조 준비의 정확한 기한도 코드로 대조했다.
 
 - **계보** — `docs/superpowers/specs/2026-12-27-plan177-ft-design.md`의 판정 기록과 네트워크·디스크 보호, `docs/superpowers/plans/2026-12-27-plan177-ft-1.md`의 전용 QEMU·두 노드 시험, `docs/superpowers/plans/2026-12-27-plan177-ft-2.md`의 API·재시도·백업·CLI·웹을 대조했다. 설계 3절의 두 노드 결과는 TCG에서 잰 값이다. 안내서 `docs/guide/ft.md`가 밝힌 대로 KVM에서의 속도와 안정성은 실기 미확인이다(대장 `U-163`).
-- **전용 꾸러미와 확인 범위** — 잠금 파일의 QEMU 11.1.2, `release=3`에 패치 네 개를 적용한다. `nbd-stop-handshake.patch`는 `aio_poll`이 처리한 일이 없을 때 `g_main_context_iteration`을 호출하고 양쪽 모두 일이 없으면 1 ms 쉰다. 10초는 꾸러미 시험의 제한이다. 설계 끝의 2026-12-28 TCG 실험 기록은 인계 3회 성공, ping 응답 간격 1.4~1.9초, 재보호 중 한 번 5.9초, 이중화를 켠 클러스터 업그레이드 중 최대 1.7초와 손님 재시작 없음을 보고했다. KVM은 측정하지 않았다.
+- **전용 꾸러미와 확인 범위** — 잠금 파일의 QEMU 11.1.2, `release=4`에 패치 다섯 개를 적용한다. `nbd-stop-handshake.patch`는 `aio_poll`이 처리한 일이 없을 때 `g_main_context_iteration`을 호출하고 양쪽 모두 일이 없으면 1 ms 쉰다. 10초는 꾸러미 시험의 제한이다. 설계 끝의 2026-12-28 TCG 실험 기록은 인계 3회 성공, ping 응답 간격 1.4~1.9초, 재보호 중 한 번 5.9초, 이중화를 켠 클러스터 업그레이드 중 최대 1.7초와 손님 재시작 없음을 보고했다. KVM은 측정하지 않았다.
 - **업데이트 순서** — `docs/guide/ft.md`는 두 노드에 꾸러미를 설치하고 양쪽 데몬을 차례로 다시 시작한 뒤 VM을 껐다 켜도록 안내한다. 새 짝의 빌드 확인은 노드가 알린 값을 쓴다.
 - **문서와 코드의 차이**
   - `D-1402` — 설계 4절에는 마지막 체크포인트 시각도 있으나 `FtStatus`에 시각을 담는 기록은 `last_failover`뿐이다.

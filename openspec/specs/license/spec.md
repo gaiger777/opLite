@@ -1,6 +1,6 @@
 # license
 
-> 기준 main `79184548` (2026-12-27) · 도메인 lifecycle · 계보 계획 33, 119, 171, 174 · 안내서 `docs/guide/subscription.md#라이선스`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 lifecycle · 계보 계획 33, 119, 171, 174, 201 · 안내서 `docs/guide/subscription.md#라이선스`
 
 ## Purpose
 
@@ -651,7 +651,7 @@ CLI는 `license`와 옛 `subscription`의 하위 명령을 저마다의 API로 �
 
 ### Requirement: 웹은 미리 본 키만 넣는다
 
-웹 화면 `/settings/license`는 설정을 바꿀 수 있는 사용자에게만 키 넣기·지우기와 보고서 내려받기를 보이고, 미리보기의 `ok`가 참인 키만 넣을
+웹은 루트 `cluster.admin`이 있는 사용자에게만 설정 목차의 `/settings/license`를 열어 키 넣기·지우기와 보고서 내려받기를 보이고, 미리보기의 `ok`가 참인 키만 넣을
 수 있게 해야 한다(SHALL).
 
 #### Scenario: 미리 보기 전과 뒤
@@ -667,8 +667,8 @@ CLI는 `license`와 옛 `subscription`의 하위 명령을 저마다의 API로 �
 
 #### Scenario: 관리자가 아니다
 
-- **WHEN** `operator`가 화면을 연다
-- **THEN** 상태와 키 표, 클러스터 ID 복사는 보이고 키 넣기·지우기와 내려받기는 없다
+- **WHEN** 별도 grant 없이 `operator`가 `/settings/license`를 연다
+- **THEN** 권한 안내가 보이고 라이선스 요약과 키 표, 클러스터 ID 복사, 키 넣기와 내려받기는 보이지 않는다
 
 #### Scenario: 옛 주소
 
@@ -730,13 +730,14 @@ CLI는 `license`와 옛 `subscription`의 하위 명령을 저마다의 API로 �
 | CLI는 같은 API로 키를 다룬다 | `crates/orbivisorctl/src/license.rs::license` `crates/orbivisorctl/src/license.rs::read_key` `crates/orbivisorctl/src/license.rs::status_lines` `crates/orbivisorctl/src/license.rs::preview_lines` `crates/orbivisorctl/src/cli.rs::subscription` `crates/orbivisorctl/src/cli.rs::SubscriptionCmd` | `crates/orbivisorctl/src/license.rs::commands_call_the_license_api` `crates/orbivisorctl/src/license.rs::show_lines_and_rows` `crates/orbivisorctl/src/license.rs::preview_lines_say_what_changes` `crates/orbivisorctl/src/cli.rs::subscription_set_show_and_remove` `crates/orbivisorctl/src/cli.rs::subscription_key_can_come_from_stdin` | 시험 |
 | 발급 도구는 규칙에 맞는 키만 낸다 | `crates/orbivisor-api/src/bin/orbivisor-license.rs::run` `crates/orbivisor-types/src/subscription.rs::sign_v2` `crates/orbivisor-types/src/subscription.rs::generate_key` | `crates/orbivisor-api/tests/opl_license.rs::keygen_then_issue_makes_a_key_this_public_key_verifies` `crates/orbivisor-api/tests/opl_license.rs::issue_takes_the_opl2_fields` `crates/orbivisor-api/tests/opl_license.rs::issue_rejects_bad_input` | 시험 |
 | 정식 패키지는 발급 공개 키로 빌드한 것만 만든다 | `packaging/deb/build-deb.sh` | `packaging/tests/build-deb-test.sh` | 시험 |
-| 웹은 미리 본 키만 넣는다 | `web/src/settings/LicensePage.tsx::LicensePage` `web/src/settings/LicensePage.tsx::AddKey` `web/src/settings/LicensePage.tsx::Keys` `web/src/layout/nav.ts::LEGACY_REDIRECTS` | `web/src/settings/LicensePage.test.tsx` `web/src/routes.test.tsx` | 시험 |
+| 웹은 미리 본 키만 넣는다 | `web/src/settings/LicensePage.tsx::LicensePage` `web/src/settings/LicensePage.tsx::AddKey` `web/src/settings/LicensePage.tsx::Keys` `web/src/layout/nav.ts::LEGACY_REDIRECTS` `web/src/layout/nav.ts::GROUPS` `web/src/layout/nav.ts::pageVisible` `web/src/layout/AppLayout.tsx::AppLayout` | `web/src/settings/LicensePage.test.tsx` `web/src/routes.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
 | 웹은 90일 안의 끝과 부족만 미리 알린다 | `web/src/settings/licenseNotice.ts::licenseNotice` `web/src/settings/licenseNotice.ts::licenseSoon` `web/src/settings/LicensePage.tsx::Summary` `web/src/dashboard/Attention.tsx` `web/src/api/live.ts::useLicense` `web/src/api/LiveProvider.tsx::LiveProvider` | `web/src/settings/LicensePage.test.tsx` `web/src/pages/DashboardPage.test.tsx` | 시험 |
 
 ## 확인 메모
 
 - **증분 계보**: 계획 171의 CA 교체 후에도 유지되는 신원과 형식 2의 노드 서명, 계획 174의 보고서 표시 이름을 대조했다. CA 잠금은 `cluster-ca`가 다룬다.
 - **계보**:
+  - 계획 201에서 라이선스 진입은 관리자 전용이 됐다. 라이선스 상태 API의 권한과 홈의 알림 조건은 별도로 판정한다.
   - 설계 `docs/superpowers/specs/2026-11-05-install-update-subscription-design.md` §4와 계획 33이 `opl1` 키 하나, `/subscription`, 발급 도구, 패키지의
     공개 키 검사를 만들었다. 그때는 클러스터 묶기를 넣지 않기로 했다.
   - 설계 `docs/superpowers/specs/2026-12-17-operator-experience-design.md` §7과 계획 119가 `opl2`, 여러 키, 코어 기준, 영구형, 클러스터 묶기, 유예,
@@ -792,7 +793,7 @@ CLI는 `license`와 옛 `subscription`의 하위 명령을 저마다의 API로 �
   - 발급 도구는…: 구독형의 `--support-until`, 영구형에 둘 다 준 것, 비밀 키 파일을 읽기 전에 멈추는 것, 패키지에 들지 않는 것(`packaging/deb/build-deb.sh`가
     담는 바이너리로 확인했다).
   - 정식 패키지는…: 옛 이름 `OPL_LICENSE_KEYS`로 준 값(시험은 `OPL_APT_KEY`·`OPL_BIN_DIR`만 본다).
-  - 웹은 미리 본 키만 넣는다: 글을 고치면 단추가 꺼지는 것.
+  - 웹은 미리 본 키만 넣는다: 글을 고치면 단추가 꺼지는 것. `LicensePage.test.tsx`의 운영자가 키 목록과 클러스터 ID 복사를 보는 경우는 화면만 따로 연 시험이다. 직접 주소의 권한 판정은 `nav.test.ts`, 공통 안내는 `AppLayout` 코드에서 확인했다.
   - 웹은 90일 안의…: 홈의 막힘·끝·부족 안내(시험은 `none`만 본다), "화면을 열어 두었다"(시험 `web/src/api/LiveProvider.test.tsx`는 설정이 바뀔 때와 노드가
     들고 날 때 `GET /subscription`을 다시 읽는 것만 단언한다. 라이선스 상태는 같은 캐시 키 아래라 함께 다시 읽는다).
 - **근거가 `코드`인데 일부만 보는 시험이 있는 것**: 고객과 구독 수준은 키가 하나인 때의 값과, 키가 없거나 `invalid`일 때 `GET /subscription`의 모양에 두 칸이 없는 것만 시험이 단언한다

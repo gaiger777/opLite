@@ -1,6 +1,6 @@
 # cluster-upgrade
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 cluster · 계보 계획 118, 143, 152, 169, 171, 177, 179, 181, 193, 194, 199 · 안내서 `docs/guide/cluster.md#클러스터-업그레이드`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 cluster · 계보 계획 118, 143, 152, 169, 171, 177, 179, 181, 193, 194, 199, 201 · 안내서 `docs/guide/cluster.md#클러스터-업그레이드`
 
 ## Purpose
 
@@ -813,7 +813,7 @@ CLI는 `cluster upgrade preview`와 `cluster upgrade start`의 `--vm VM=ACTION`�
 
 ### Requirement: 웹은 시작할 수 있는 계획을 본 뒤에만 시작한다
 
-웹의 설정 › 업데이트 화면은 끝나지 않은 업그레이드가 없으면 고를 것과 계획을, 있으면 노드마다의 단계와 그 상태에서 할 수 있는 동작을 보이고,
+웹은 설정 › 업데이트 화면을 루트 `cluster.admin`이 있는 사용자에게만 열어, 끝나지 않은 업그레이드가 없으면 고를 것과 계획을, 있으면 노드마다의 단계와 그 상태에서 할 수 있는 동작을 보이고,
 `can_start`가 참인 계획을 받은 뒤에만 시작 단추를 열어야 한다(SHALL).
 
 #### Scenario: VM의 처리를 바꾼다
@@ -841,8 +841,8 @@ CLI는 `cluster upgrade preview`와 `cluster upgrade start`의 `--vm VM=ACTION`�
 
 #### Scenario: 관리 권한이 없는 사용자
 
-- **WHEN** 바꿀 권한이 없는 사용자가 화면을 연다
-- **THEN** 계획은 볼 수 있지만 고르는 칸이 막히고, 시작과 일시정지·중단 같은 동작 단추가 없다
+- **WHEN** 루트 `cluster.read`만 있는 사용자가 `/settings/updates`를 연다
+- **THEN** 접근할 수 없다고 알리고 계획과 조작 단추를 표시하지 않는다. API의 계획 조회 권한은 유지된다
 
 #### Scenario: 단계가 바뀐다
 
@@ -921,7 +921,7 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
 | 끝나면 한 줄 요약을 남긴다 | `crates/orbivisor-types/src/upgrade.rs::summary` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::step` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::candidate` | `crates/orbivisor-types/src/upgrade.rs::nodes_go_one_by_one_through_every_step_with_the_leader_last` `crates/orbivisor-types/src/upgrade.rs::abort_releases_the_current_node_and_skips_the_rest` `crates/orbivisor-types/src/upgrade.rs::the_summary_says_rollback` | 시험 |
 | 끝난 업그레이드는 지울 수만 있다 | `crates/orbivisor-api/src/cluster_upgrades/mod.rs::mark` `crates/orbivisor-api/src/cluster_upgrades/mod.rs::delete_upgrade` `crates/orbivisor-api/src/cluster_upgrades/manager.rs::prune` `crates/orbivisor-types/src/upgrade.rs::KEEP_FINISHED` | `crates/orbivisor-api/tests/cluster_upgrades.rs::create_and_control` | 시험 |
 | CLI는 이름을 풀고 끝나거나 멈출 때까지 따라간다 | `crates/orbivisorctl/src/upgrade.rs::upgrade` `crates/orbivisorctl/src/upgrade.rs::follow` `crates/orbivisorctl/src/upgrade.rs::resolve` `crates/orbivisorctl/src/upgrade.rs::body` `crates/orbivisorctl/src/upgrade.rs::show_plan` | `crates/orbivisorctl/src/upgrade.rs::history_tells_rollbacks_apart` | 시험 |
-| 웹은 시작할 수 있는 계획을 본 뒤에만 시작한다 | `web/src/settings/ClusterUpgradeSection.tsx::ClusterUpgradeSection` `web/src/settings/ClusterUpgradeSection.tsx::Planner` `web/src/settings/ClusterUpgradeSection.tsx::Progress` `web/src/settings/ClusterUpgradeSection.tsx::checkText` `web/src/api/live.ts::REFRESH_ON` | — | 코드 |
+| 웹은 시작할 수 있는 계획을 본 뒤에만 시작한다 | `web/src/settings/ClusterUpgradeSection.tsx::ClusterUpgradeSection` `web/src/settings/ClusterUpgradeSection.tsx::Planner` `web/src/settings/ClusterUpgradeSection.tsx::Progress` `web/src/settings/ClusterUpgradeSection.tsx::checkText` `web/src/api/live.ts::REFRESH_ON` `web/src/layout/nav.ts::GROUPS` `web/src/layout/nav.ts::pageVisible` `web/src/layout/AppLayout.tsx::AppLayout` | `web/src/layout/nav.test.ts` `web/src/settings/ClusterUpgradeSection.test.tsx` | 시험 |
 | 판이 바뀐 노드는 사본을 남긴 뒤에만 저장소를 연다 | `crates/orbivisord/src/upgrade_copy.rs::before_open` `crates/orbivisord/src/upgrade_copy.rs::mark_opened` `crates/orbivisord/src/upgrade_copy.rs::prune` `crates/orbivisord/src/main.rs::skip_upgrade_copy` `crates/orbivisord/src/upgrade_copy.rs::copied_since` | `crates/orbivisord/src/upgrade_copy.rs::copies_when_version_changes` `crates/orbivisord/src/upgrade_copy.rs::keeps_two_newest` `crates/orbivisord/src/upgrade_copy.rs::refuses_when_copy_fails` `crates/orbivisord/src/upgrade_copy.rs::skip_flag_skips` `crates/orbivisord/src/upgrade_copy.rs::no_copy_when_same_or_first_start` `crates/orbivisord/src/upgrade_copy.rs::mark_opened_writes_version_private` `crates/orbivisord/src/upgrade_copy.rs::restarts_keep_the_copy_taken_before_the_upgrade` | 시험 |
 
 ## 확인 메모
@@ -935,6 +935,7 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
 - **이번 증분** — `upgrade-rollback`은 계획 179에서 추가된 버전 롤백을 다룬다. 기존 `move_back`은 VM 배치만 복귀시킨다. 세 CLI 옵션을 함께 보내는 예는 코드 기준이다. 계획 177의 보조 인계와 재보호 대기는 `node-maintenance`에서 다룬다.
 
 - **계보**:
+  - 계획 201에서 설정 화면을 관리자 전용으로 바꿨다. 계획 API를 읽을 수 있어도 설정 › 업데이트로 직접 들어갈 수 없는 경우가 있다.
   - 설계 `docs/superpowers/specs/2026-12-17-operator-experience-design.md` §4와 계획 118이 사전 점검·계획·조율·CLI·웹과 Task `node-restart`, 기능
     `cluster-upgrade`를 만들었다. 같은 기능이 이동 입장 제어의 설정도 막는다(`migration-admission`).
   - 설계 `docs/superpowers/specs/2026-12-22-plan143-state-backup-patching-design.md` 143-1이 저장소 사본과 `state_backup` 주의를, 143-3이 복구 보류 중
@@ -992,8 +993,8 @@ orbivisord는 cluster 디렉터리의 `last-version`이 지금 판과 다르면 
   - 리더가 Raft의 기록에서 이어 간다: "다시 켜기를 낸 직후 리더가 바뀐다", "복구 보류", 2초 간격.
   - 끝나면 한 줄 요약을 남긴다: 감사 로그 `cluster-upgrade.finish`, 요약의 정확한 글(시험은 일부 글만 본다), 새 판을 모를 때의 글.
   - 끝난 업그레이드는 지울 수만 있다: "끝난 뒤 중단한다", 끝난 것의 204, "스물한 번째". "도는 업그레이드를 지운다"의 시험은 409만 본다.
-  - 근거가 `코드`인 두 요구사항에도 일부를 보는 시험은 있다: 주의 점검의 `state_backup`(`crates/orbivisor-api/tests/state_backup.rs`)과 판 비교 함수, 웹의
-    계획 보기·처리 바꾸기·멈춘 화면·점검 문구(`web/src/settings/ClusterUpgradeSection.test.tsx`).
+  - 주의 점검의 `state_backup`은 `crates/orbivisor-api/tests/state_backup.rs`에서, 판 비교는 함수 시험에서 일부 확인한다.
+  - 웹 시험은 계획 보기·처리 바꾸기·멈춘 화면·점검 문구와 역할별 주소 판정을 본다. 공통 권한 안내, 시작할 때 점검이 바뀐 경우와 변경 구독에 따른 재조회는 코드로 대조했다.
   - “보조로 인계할 수 있는 VM의 예상 시간”의 5초 적용과 되돌리기 합산은 코드로 확인했다.
   - “롤백을 마쳤다”의 요약 첫 부분은 시험이 있고, 전체 문구·분 올림과 감사 기록은 코드로 확인했다.
 - **다루지 않는 것**:

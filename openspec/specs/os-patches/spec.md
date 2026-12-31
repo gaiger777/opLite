@@ -1,6 +1,6 @@
 # os-patches
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 lifecycle · 계보 계획 199 · 안내서 `docs/guide/patching.md#os-보안-패치호스트와-게스트-계획-199-기능-os-patching`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 lifecycle · 계보 계획 199, 201 · 안내서 `docs/guide/patching.md#os-보안-패치호스트와-게스트-계획-199-기능-os-patching`
 
 ## Purpose
 
@@ -236,7 +236,7 @@ CLI는 `patch check`에서 노드와 VM 중 하나만 받고 확인 Task가 성�
 #### Scenario: 기능이나 권한이 부족하다
 
 - **WHEN** 옛 노드가 있어 `os-patching`을 사용할 수 없다
-- **THEN** 업그레이드 후 사용 안내를 표시한다. 기능이 있는 클러스터의 viewer에게는 노드·VM 패치 버튼을 숨기고 노드를 읽지 못하는 사용자에게는 게스트 탭만 제공한다
+- **THEN** 관리자는 업그레이드 안내를 본다. 관리자 권한이 없는 사용자는 화면 틀이 `/patches` 진입부터 막는다
 
 #### Scenario: 노드 패치를 시작할 수 없다
 
@@ -295,11 +295,13 @@ CLI는 `patch check`에서 노드와 VM 중 하나만 받고 확인 Task가 성�
 | 설치가 끝나면 재부팅 판단을 기록한다 | `crates/orbivisor-api/src/os_patches.rs::install` `crates/orbivisor-api/src/os_patches.rs::refresh` `crates/orbivisor-api/src/tasks.rs::perform` `crates/orbivisor-types/src/os_patch.rs::urgent` | `crates/orbivisor-api/tests/os_patches.rs::the_patch_task_runs_dnf_in_a_unit_and_reports_a_new_kernel` | 시험 |
 | CLI는 노드와 게스트의 미확인 상태도 요약한다 | `crates/orbivisorctl/src/patch.rs::PatchCmd` `crates/orbivisorctl/src/patch.rs::state` `crates/orbivisorctl/src/patch.rs::status` `crates/orbivisorctl/src/patch.rs::unknown` `crates/orbivisorctl/src/patch.rs::rows_of` `crates/orbivisorctl/src/patch.rs::detail` `crates/orbivisorctl/src/patch.rs::problems` | `crates/orbivisorctl/src/patch.rs::status_counts_what_needs_patches_and_says_what_to_do` `crates/orbivisorctl/src/patch.rs::what_was_not_checked_is_counted_as_unknown` `crates/orbivisorctl/src/patch.rs::the_lists_show_the_reason_and_the_advisories` | 시험 |
 | CLI 수동 확인은 한 대상만 기다린다 | `crates/orbivisorctl/src/patch.rs::CheckArgs` `crates/orbivisorctl/src/patch.rs::patch` | `crates/orbivisorctl/src/patch.rs::check_source_and_script` | 시험 |
-| 보안 패치 화면은 볼 수 있는 대상과 작업을 가른다 | `web/src/patches/PatchesPage.tsx::PatchesPage` `web/src/patches/model.ts::hosts` `web/src/patches/model.ts::guests` | `web/src/patches/patches.test.tsx` | 시험 |
+| 보안 패치 화면은 볼 수 있는 대상과 작업을 가른다 | `web/src/patches/PatchesPage.tsx::PatchesPage` `web/src/patches/model.ts::hosts` `web/src/patches/model.ts::guests` `web/src/layout/nav.ts::pageVisible` `web/src/layout/AppLayout.tsx` | `web/src/patches/patches.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
 | 웹은 확인 실패와 공지 정보 누락을 구별한다 | `web/src/patches/model.ts::reportState` `web/src/patches/model.ts::nextStep` `web/src/patches/PatchesPage.tsx::worst` `web/src/patches/PatchesPage.tsx::NextStep` `web/src/patches/PatchesPage.tsx::CheckedCell` `web/src/patches/parts.tsx::AdvisoriesSheet` `web/src/patches/parts.tsx::AdvisoryRow` | `web/src/patches/patches.test.tsx` | 시험 |
 | 웹은 노드 패치의 중단 영향과 예약 시각을 확인한다 | `web/src/patches/NodePatchDialog.tsx::NodePatchDialog` `web/src/patches/model.ts::impact` | `web/src/patches/patches.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — 보안 패치 메뉴와 직접 주소의 관리자 조건을 반영했다. 화면 진입과 노드 점검 작업의 권한을 별도로 대조했다.
 
 - **계보** — `docs/superpowers/specs/2026-12-30-plan199-os-patching-design.md` 3-3·3-5·4·5절과 `docs/guide/patching.md`의 확인·노드 패치 절을 대조했다.
 - **문서와 코드의 차이**

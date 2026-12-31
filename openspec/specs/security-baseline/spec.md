@@ -1,6 +1,6 @@
 # security-baseline
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 access · 계보 계획 104, 178·105·106·122·123, 172, 175, 176 · 안내서 `docs/guide/security.md#보안-기준-점검`, `docs/guide/security.md#점검-항목과-고치는-법`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 access · 계보 계획 104, 178·105·106·122·123, 172, 175, 176, 201 · 안내서 `docs/guide/security.md#보안-기준-점검`, `docs/guide/security.md#점검-항목과-고치는-법`
 
 ## Purpose
 
@@ -558,7 +558,12 @@ CLI의 `security` 묶음은 `security baseline`으로 점수 줄과 대상·항�
 
 ### Requirement: 웹 화면은 점수와 결과 수, 대상마다의 항목을 보인다
 
-웹 화면 `/security`는 점수 고리와 결과마다의 수를 보이고, 노드·VM·클러스터 탭마다 대상 한 줄에 그 대상의 항목을 칩으로 늘어놓아야 한다(SHALL).
+웹은 루트 `cluster.admin`이 있는 사용자에게만 설정의 보안 점검 화면 `/security`를 열어 점수 고리와 결과마다의 수를 보이고, 노드·VM·클러스터 탭마다 대상 한 줄에 그 대상의 항목을 칩으로 늘어놓아야 한다(SHALL).
+
+#### Scenario: VM 한 대만 볼 수 있는 사용자
+
+- **WHEN** 루트 `cluster.admin` 없이 특정 VM의 조회 권한만 받은 사용자가 `/security`를 직접 연다
+- **THEN** 접근할 수 없다는 안내가 나오고 점수와 VM 항목을 표시하지 않는다. API가 돌려주는 결과의 범위는 별개다
 
 #### Scenario: 요약
 
@@ -732,7 +737,7 @@ API는 컨테이너 대상에 일반 VM 점검 다섯 항목을 생략하고 `co
 | SSH 사실은 sshd가 설정 파일을 풀어 낸 값에서 읽는다 | `crates/orbivisord/src/security.rs::sshd_facts` `crates/orbivisord/src/security.rs::installed` | `crates/orbivisord/src/security.rs::a_rocky_node_reports_every_fact` `crates/orbivisord/src/security.rs::a_node_without_sshd_does_not_run_it` `crates/orbivisord/src/security.rs::unreadable_facts_are_unknown` | 시험 |
 | IMA 모드는 커널 인자를 정책보다 먼저 본다 | `crates/orbivisord/src/security.rs::ima` | `crates/orbivisord/src/security.rs::ima_modes` | 시험 (실기 미확인) |
 | CLI는 점수 한 줄과 항목 표를 찍는다 | `crates/orbivisorctl/src/security.rs::security` `crates/orbivisorctl/src/security.rs::write_baseline` `crates/orbivisorctl/src/security.rs::failed` `crates/orbivisorctl/src/main.rs::run` | `crates/orbivisorctl/src/security.rs::baseline_table_shows_score_and_items` `crates/orbivisorctl/src/cli.rs::lockdown_and_hardened_commands_parse` | 시험 |
-| 웹 화면은 점수와 결과 수, 대상마다의 항목을 보인다 | `web/src/security/SecurityPage.tsx::SecurityPage` `web/src/security/SecurityPage.tsx::ScoreRing` `web/src/security/SecurityPage.tsx::byTarget` `web/src/security/SecurityPage.tsx::countResults` `web/src/security/SecurityPage.tsx::TargetName` `web/src/components/ListPending.tsx::ListPending` | `web/src/security/SecurityPage.test.tsx` | 시험 |
+| 웹 화면은 점수와 결과 수, 대상마다의 항목을 보인다 | `web/src/security/SecurityPage.tsx::SecurityPage` `web/src/security/SecurityPage.tsx::ScoreRing` `web/src/security/SecurityPage.tsx::byTarget` `web/src/security/SecurityPage.tsx::countResults` `web/src/security/SecurityPage.tsx::TargetName` `web/src/components/ListPending.tsx::ListPending` `web/src/layout/nav.ts::GROUPS` `web/src/layout/nav.ts::pageVisible` `web/src/layout/AppLayout.tsx::AppLayout` | `web/src/security/SecurityPage.test.tsx` `web/src/layout/nav.test.ts` | 시험 |
 | 실패와 경고 칩은 고치는 법과 갈 곳을 연다 | `web/src/security/SecurityPage.tsx::CheckChip` `web/src/security/SecurityPage.tsx::FixAction` | `web/src/security/SecurityPage.test.tsx` | 시험 |
 | 문제만 보기는 실패와 경고만 남긴다 | `web/src/security/SecurityPage.tsx::SecurityPage` | `web/src/security/SecurityPage.test.tsx` | 시험 |
 | 비밀 잠금은 실제 평문과 현재 키를 함께 확인한다 | `crates/orbivisor-api/src/security_baseline.rs::get_security_baseline` `crates/orbivisor-types/src/baseline.rs::cluster_check` | `crates/orbivisor-api/tests/stored_secrets.rs::sealing_waits_for_every_node_and_rotation_drops_the_old_key` | 시험 |
@@ -744,6 +749,7 @@ API는 컨테이너 대상에 일반 VM 점검 다섯 항목을 생략하고 `co
 ## 확인 메모
 
 - **계보**:
+  - 계획 201에서 보안 점검을 포함한 설정 목차 전체가 관리자 전용이 됐다.
   - 설계 `docs/superpowers/specs/2026-12-14-lockdown-baseline-design.md` §3~§4와 계획 104가 점검 API·CLI·웹 화면과 처음 21개 항목, 노드의 보안 사실 수집을 만들었다.
   - 계획 105가 부팅 무결성과 호스트 신뢰의 7개 항목(`host-trust`, `host-tpm`, `measured-boot`, `ima`, `kernel-lockdown`, `module-sig`, `node-trust`)과 그 사실의 수집을 더했다.
   - 계획 106이 기밀 컴퓨팅의 3개 항목과 기밀 VM의 `vm-secure-boot`·`vm-tpm` 예외를 더했다.
@@ -798,7 +804,7 @@ API는 컨테이너 대상에 일반 VM 점검 다섯 항목을 생략하고 `co
   - IMA 모드는…: 정책 파일을 읽지 못하는 때.
   - CLI…: `--failed`에서 점수가 그대로인 것, "JSON"(시험은 표와 거르는 함수만 본다), "실패한 항목이 있다".
   - 클러스터 설정 항목은…: 정책의 `roles`에만 값이 있을 때(시험은 `realms`만 채운다), 잠금 모드 `normal`(시험은 `strict`만 본다).
-  - 웹 화면은…: "점수의 색", "새 결과", "웹이 모르는 항목", "대상의 이름", "아직 받지 못한 점검".
+  - 웹 화면은…: "점수의 색", "새 결과", "웹이 모르는 항목", "대상의 이름", "아직 받지 못한 점검". 관리 화면별 역할 판정은 `nav.test.ts`에서 확인했고 VM 한 대의 조회 권한만 가진 사용자에 대한 안내는 코드로 대조했다.
   - 실패와 경고 칩은…: "항목마다 갈 곳"의 `two-factor`, `api-token-expiry`, `default-key-provider`, 단추가 없는 두 항목, 대화상자를 닫은 뒤 다시 부르는 것, "모름의 까닭".
   - 문제만 보기는…: "고칠 것이 없는 탭".
 - **다루지 않는 것**(점검이 읽는 대상의 규칙은 그 주인에게 있다):
@@ -822,9 +828,9 @@ API는 컨테이너 대상에 일반 VM 점검 다섯 항목을 생략하고 `co
   - 결함 의심(중간): 기능 `host-trust`를 알리지 않는 일반 노드가 하나라도 있으면 `node-trust`가 옛 `trusted`에 머문다. 지금 동작 — 그동안 리더가 모든 노드의 판정을 멈추고, 점검은 판정의 나이를 보지 않아 멈추기 전에
     `trusted`였던 노드를 15분 유예가 지난 뒤에도 `pass`로 센다. 그사이 부팅 상태가 바뀌어도 같다. 의심하는 까닭 — 호스트 신뢰 설계 §3.3은 그 기능을 알리지 않는 노드만 `unknown`이라고 했다. 판정을 멈추는 쪽은
     `host-trust`의 결함 의심 `Q-853`과 뿌리가 같다. 앵커 — `crates/orbivisor-api/src/host_trust.rs::tick_at`, `crates/orbivisor-api/src/host_trust.rs::verdicts`.
-  - 결함 의심(중간): VM만 볼 수 있는 사용자는 웹에서 점검을 볼 수 없다. 지금 동작 — 메뉴 표가 `/security`를 설정 종류의 화면으로 두어 루트 `cluster.read`가 없으면 메뉴와 목차에서 숨기고,
-    주소를 바로 열어도 화면 대신 권한 없음 안내를 그린다. 의심하는 까닭 — API는 그런 사용자에게 볼 수 있는 VM의 항목을 주고, 화면은 "VM만 볼 수 있는 사용자는 VM" 탭을 먼저 열도록 짜였다. 다만 메뉴 시험의 주석은 이 화면을 "설정을 읽는 누구나"의 것으로 적었다. 앵커 —
-    `web/src/layout/nav.ts::pageVisible`, `web/src/layout/AppLayout.tsx::AppLayout`, `web/src/security/SecurityPage.tsx::SecurityPage`.
+  - Q-869 · 계획 201의 의도 확인 — VM만 볼 수 있는 사용자는 API에서 그 VM의 결과를 받을 수 있지만 웹의 점검 화면에는 들어갈 수 없다. 루트 `cluster.read`만 가진 사용자도 같다.
+    `docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md`는 설정 전체를 관리자에게만 연다고 정했다. VM 항목만 받은 화면에서 VM 탭을 먼저 여는 분기는 진입 조건을 바꾸지 않는다.
+    근거는 `web/src/layout/nav.ts::pageVisible`, `web/src/layout/AppLayout.tsx::AppLayout`, `web/src/security/SecurityPage.tsx::SecurityPage`다.
   - 결함 의심(낮음): `security baseline --failed`의 점수 줄이 모름과 통과를 늘 0으로 센다. 지금 동작 — 항목을 거른 뒤에 결과 수를 세므로 점수는 전체의 것인데 수는 거른 뒤의 것이다. 의심하는 까닭 — 한 줄 안의 점수와
     수가 서로 다른 항목을 가리켜 통과한 항목이 없는 것으로 읽힌다. 앵커 — `crates/orbivisorctl/src/security.rs::security`, `crates/orbivisorctl/src/security.rs::write_baseline`.
   - 의문: 평가 정책이 없어도 커널 인자 `ima_appraise=enforce`만 있으면 `ima`가 통과한다. 설계와 시험이 인자를 먼저 보게 정했고 안내서가 권하는 인자도 이 경우다. 정책이 없을 때 커널이 실제로 파일을 평가하는지는

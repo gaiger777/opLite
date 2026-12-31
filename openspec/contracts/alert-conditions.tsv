@@ -92,3 +92,7 @@ alert:ceph_fs_down	CephFsDown	Orbivisor가 만든 CephFS에 active MDS가 없음
 alert:ceph_fs_no_standby	CephFsNoStandby	그 CephFS에 standby MDS가 없음(계획 194, 리더, 대상 풀): active MDS의 노드가 죽으면 풀이 멈춘다. 값 글은 까닭	crates/orbivisor-types/src/alert.rs::AlertCondition::CephFsNoStandby
 alert:share_nearly_full	ShareNearlyFull	공유 폴더가 크기 제한의 [`SHARE_FULL_PERCENT`] % 넘게 참(계획 194 2부 — 기능 `shared-folders`, 리더가 공유 폴더 상태로 평가, 대상 공유 폴더). 값은 쓴 %	crates/orbivisor-types/src/alert.rs::AlertCondition::ShareNearlyFull
 alert:share_failed	ShareFailed	켜진 VM의 공유 폴더 서비스가 끝나 그 폴더를 쓸 수 없음(계획 194 2부, 리더가 VM 상태 `failed_shares`로 평가, 대상 VM). 껐다 켜면 풀린다. 값 글은 폴더들	crates/orbivisor-types/src/alert.rs::AlertCondition::ShareFailed
+alert:bucket_nearly_full	BucketNearlyFull	버킷이 크기나 객체 수 제한의 [`BUCKET_FULL_PERCENT`] % 넘게 참(계획 195 2부 — 기능 `s3-buckets`, 리더가 버킷 상태로 평가, 대상 버킷). 꽉 차면 올릴 수 없다. 값은 쓴 %	crates/orbivisor-types/src/alert.rs::AlertCondition::BucketNearlyFull
+alert:bucket_key_expiring	BucketKeyExpiring	버킷의 살아 있는 접근 키의 기한이 [`BUCKET_KEY_WINDOW_MS`] 안임(계획 195 2부, 리더, 대상 버킷). 교체로 물러나는 키는 보지 않는다. 값 글은 키 이름들	crates/orbivisor-types/src/alert.rs::AlertCondition::BucketKeyExpiring
+alert:s3_down	S3Down	답하는 S3 게이트웨이가 하나도 없음(계획 195 — 기능 `ceph-s3`, 리더가 Ceph 상태 `rgw`·`rgw_down`과 노드의 온라인으로 평가, 대상 클러스터): 모든 버킷을 쓸 수 없다. 값 글은 까닭	crates/orbivisor-types/src/alert.rs::AlertCondition::S3Down
+alert:s3_gateway_down	S3GatewayDown	S3 게이트웨이 하나가 답하지 않음(계획 195, 리더, 대상 그 게이트웨이의 노드). 유지보수 중인 노드는 세지 않는다. 값 글은 까닭	crates/orbivisor-types/src/alert.rs::AlertCondition::S3GatewayDown

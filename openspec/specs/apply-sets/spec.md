@@ -1,6 +1,6 @@
 # apply-sets
 
-> 기준 main `1100a375` (2026-12-31) · 도메인 automation · 계보 계획 73, 77, 194, 200 · 안내서 `docs/guide/declarative.md#화면에서-적용하기` `docs/guide/declarative.md#적용-묶음과-가지치기` `docs/guide/declarative.md#드리프트`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 automation · 계보 계획 73, 77, 194, 195, 200, 201 · 안내서 `docs/guide/declarative.md#화면에서-적용하기` `docs/guide/declarative.md#적용-묶음과-가지치기` `docs/guide/declarative.md#드리프트`
 
 ## Purpose
 
@@ -185,7 +185,7 @@ API는 `prune`이 참이면 묶음의 `status.objects`에 있고 묶음 레이�
 
 ### Requirement: 데이터를 든 리소스는 따로 허락해야 가지친다
 
-API는 묶음의 `spec.protect_data`가 참(기본)이고 요청의 `prune_data`가 참이 아니면 VM·볼륨·공유 폴더·백업 저장소의 가지치기 단계를 `protected`로 막아야
+API는 묶음의 `spec.protect_data`가 참(기본)이고 요청의 `prune_data`가 참이 아니면 VM·볼륨·공유 폴더·S3 버킷·백업 저장소의 가지치기 단계를 `protected`로 막아야
 한다(SHALL).
 
 #### Scenario: 허락하지 않은 가지치기
@@ -204,6 +204,12 @@ API는 묶음의 `spec.protect_data`가 참(기본)이고 요청의 `prune_data`
 - **GIVEN** `protect_data`가 참이고 다른 가지치기 조건을 충족하는 `SharedFolder`가 있다
 - **WHEN** 그 문서를 빼고 `prune: true`로 미리 본다
 - **THEN** `prune_data`를 따로 켜지 않으면 이 단계는 `protected`다. 함께 켜면 데이터 보호로 인한 차단이 풀린다
+
+#### Scenario: 객체가 남은 버킷을 뺀다
+
+- **GIVEN** `protect_data`가 참이고 다른 가지치기 조건과 삭제 권한을 충족하는 `S3Bucket`이 있다
+- **WHEN** 버킷 문서를 빼고 `prune: true`로 계획한다
+- **THEN** `prune_data`가 없으면 `protected`로 막힌다. 함께 켜도 버킷 삭제는 `purge=false`다. 준비된 버킷에 객체가 남아 있으면 삭제 Task가 실패한다
 
 #### Scenario: 허락한 가지치기
 
@@ -583,7 +589,7 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
 #### Scenario: 묶음 관리 방법을 안내한다
 
 - **WHEN** 관리자가 묶음 목록을 연다
-- **THEN** 그림이 있는 화면 안내는 하나이고 머리의 “YAML 적용”과 “YAML로 내보내기” 두 버튼을 쓸 수 있다. CLI 사용 예는 보이지 않는다
+- **THEN** 제목 옆에 도움말 단추가 있고 본문에 안내 그림은 없다. 머리의 “YAML 적용”과 “YAML로 내보내기” 두 버튼을 쓸 수 있다. CLI 사용 예는 보이지 않는다
 
 #### Scenario: 목록의 동작과 권한
 
@@ -752,7 +758,7 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
 | 실패한 적용은 끝난 단계까지만 기억하고 까닭을 남긴다 | `crates/orbivisor-api/src/declarative/apply.rs::execute` `crates/orbivisor-api/src/declarative/apply.rs::record_set` | `crates/orbivisor-api/tests/declarative.rs::a_failed_step_stops_and_reapplying_does_the_rest` | 시험 |
 | 묶음 하나는 객체 1000개와 선언 4 MiB까지다 | `crates/orbivisor-types/src/apply_set.rs::ApplySetStatus::check_limits` `crates/orbivisor-api/src/drift.rs::adopt` `crates/orbivisor-api/src/declarative/apply.rs::record_set` | — | 코드 |
 | 가지치기는 묶음이 기억하고 레이블이 남은 리소스만 지운다 | `crates/orbivisor-api/src/declarative/plan.rs::make_plan` `crates/orbivisor-api/src/declarative/plan.rs::delete_step` `crates/orbivisor-api/src/declarative/kinds/mod.rs::readable` | — | 코드 |
-| 데이터를 든 리소스는 따로 허락해야 가지친다 | `crates/orbivisor-api/src/declarative/plan.rs::delete_step` `crates/orbivisor-types/src/manifest.rs::ManifestKind::holds_data` `crates/orbivisor-types/src/apply_set.rs::ApplySetSpec` | `crates/orbivisor-api/tests/declarative.rs::pruning_keeps_data_and_annotated_objects_unless_asked` `crates/orbivisor-api/tests/declarative_kinds_a.rs::backup_stores_and_jobs_apply_round_trip_without_secrets` `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` | 시험 |
+| 데이터를 든 리소스는 따로 허락해야 가지친다 | `crates/orbivisor-api/src/declarative/plan.rs::delete_step` `crates/orbivisor-types/src/manifest.rs::ManifestKind::holds_data` `crates/orbivisor-types/src/apply_set.rs::ApplySetSpec` `crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs::delete` `crates/orbivisor-api/src/tasks/bucket.rs::check_delete` | `crates/orbivisor-api/tests/declarative.rs::pruning_keeps_data_and_annotated_objects_unless_asked` `crates/orbivisor-api/tests/declarative_kinds_a.rs::backup_stores_and_jobs_apply_round_trip_without_secrets` `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` | 시험 |
 | 지우지 말라고 적은 리소스와 설정은 가지치지 않는다 | `crates/orbivisor-api/src/declarative/plan.rs::make_plan` `crates/orbivisor-types/src/manifest.rs::PRUNE_ANNOTATION` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` | `crates/orbivisor-api/tests/declarative.rs::pruning_keeps_data_and_annotated_objects_unless_asked` `crates/orbivisor-api/tests/declarative_kinds_a.rs::alerting_realms_and_settings_apply_round_trip` | 시험 |
 | 가지치기는 문서의 단계 뒤에 거꾸로 지운다 | `crates/orbivisor-api/src/declarative/plan.rs::make_plan` `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` | `crates/orbivisor-api/tests/declarative.rs::pruning_keeps_data_and_annotated_objects_unless_asked` | 시험 |
 | 묶음 보기는 볼 수 없는 객체를 뺀다 | `crates/orbivisor-api/src/declarative/mod.rs::visible_set` `crates/orbivisor-api/src/declarative/mod.rs::list_apply_sets` `crates/orbivisor-api/src/declarative/mod.rs::get_apply_set` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` | `crates/orbivisor-api/tests/history_api.rs::deleted_objects_are_adopted_only_from_folders_the_caller_may_change` | 시험 |
@@ -768,7 +774,7 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
 | 경보 조건 apply_set_drift는 드리프트가 하나라도 있는 묶음마다 선다 | `crates/orbivisor-api/src/alerts/engine.rs::drift_findings` `crates/orbivisor-api/src/alerts/engine.rs::subject_rule` `crates/orbivisor-types/src/alert.rs::AlertCondition::ApplySetDrift` | `crates/orbivisor-api/tests/alerts.rs::apply_set_drift_alerts_name_the_set` | 시험 |
 | CLI drift는 드리프트가 있으면 끝 코드 1로 끝난다 | `crates/orbivisorctl/src/history.rs::drift` `crates/orbivisorctl/src/history.rs::drift_rows` | `crates/orbivisorctl/src/history.rs::drift_exits_one_and_names_who_changed_it` `crates/orbivisord/tests/declarative.rs::manifests_apply_drift_restore_export_and_prune_on_two_nodes` | 시험 |
 | CLI set은 묶음을 보고 받아들이고 지운다 | `crates/orbivisorctl/src/declarative.rs::set` `crates/orbivisorctl/src/declarative.rs::adopt_body` `crates/orbivisorctl/src/declarative.rs::SetCmd` | — | 코드 |
-| 웹 목록은 묶음마다 마지막 적용과 비교 결과를 보인다 | `web/src/declarative/ApplySetsPage.tsx::ApplySetsPage` `web/src/declarative/ApplySetsPage.tsx::DriftChip` `web/src/declarative/ApplySetsPage.tsx::LastApplied` `web/src/declarative/api.ts::appliedAtMs` `web/src/declarative/api.ts::useRefreshWhileApplying` `web/src/tasks/center.ts::isActive` `web/src/history/api.ts::canRestoreAnything` | `web/src/declarative/ApplySetPage.test.tsx` `web/src/declarative/ApplyYamlDialog.test.tsx` | 시험 |
+| 웹 목록은 묶음마다 마지막 적용과 비교 결과를 보인다 | `web/src/declarative/ApplySetsPage.tsx::ApplySetsPage` `web/src/declarative/ApplySetsPage.tsx::DriftChip` `web/src/declarative/ApplySetsPage.tsx::LastApplied` `web/src/declarative/api.ts::appliedAtMs` `web/src/declarative/api.ts::useRefreshWhileApplying` `web/src/tasks/center.ts::isActive` `web/src/history/api.ts::canRestoreAnything` `web/src/history/api.ts::MANIFEST_KINDS` | `web/src/declarative/ApplySetPage.test.tsx` `web/src/declarative/ApplyYamlDialog.test.tsx` | 시험 |
 | 웹 상세는 서버의 판단으로만 같음과 다름을 말한다 | `web/src/declarative/ApplySetPage.tsx::ApplySetPage` `web/src/declarative/ApplySetPage.tsx::ObjectCompare` `web/src/declarative/ApplySetPage.tsx::rowState` `web/src/declarative/ApplySetPage.tsx::renamedTo` `web/src/declarative/compare.ts::liveOf` | `web/src/declarative/ApplySetPage.test.tsx` | 시험 |
 | 웹 상세는 파일과 다를 때의 두 길과 적용 기록을 보인다 | `web/src/declarative/ApplySetPage.tsx::ApplySetPage` `web/src/declarative/ApplySetPage.tsx::Applies` `web/src/history/api.ts::canRestoreAnything` | `web/src/declarative/ApplySetPage.test.tsx` `web/src/declarative/ApplyYamlDialog.test.tsx` | 시험 |
 | 웹의 받아들이기는 확인한 객체만 보낸다 | `web/src/declarative/ApplySetPage.tsx::ApplySetPage` `web/src/declarative/ApplySetPage.tsx::isAdoptable` `web/src/history/api.ts::canRestoreAnything` | `web/src/declarative/ApplySetPage.test.tsx` | 시험 |
@@ -777,9 +783,11 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
 
 ## 확인 메모
 
+- **8c7a58b3 대조** — 적용 묶음에서 버킷을 가지칠 때의 보호 조건과 목록의 도움말 변경을 확인했다.
+
 - **1100a375 대조** — 계획 200의 `docs/superpowers/specs/2026-12-31-plan200-console-help-yaml-menus-notes-design.md`와 목록·상세·적용 창을 대조했다.
-  화면 이름은 `web/src/history/describe.test.ts`에서 32종 모두 한국어로 표시되는지 검증했다. 목록의 쓰기 권한 검사는 별개다.
-  `web/src/history/api.ts::MANIFEST_KINDS`는 서버의 32종 중 `NodeHardware`·`NodePower`·`GpuPool`·`NodeGroup`·`NetworkZone`·`SharedFolder`를 제외한 26종이다. 쓰기 권한을 공유하는 종류도 있어 이 차이가 곧 적용할 수 없는 종류를 뜻하지는 않는다.
+  `8c7a58b3`의 `web/src/history/describe.test.ts`는 33종 모두의 한국어 표시를 확인한다. 목록의 쓰기 권한 검사는 별개다.
+  `web/src/history/api.ts::MANIFEST_KINDS`는 서버의 33종 중 `NodeHardware`·`NodePower`·`GpuPool`·`NodeGroup`·`NetworkZone`·`SharedFolder`·`S3Bucket`을 제외한 26종이다. 쓰기 권한을 공유하는 종류도 있어 이 차이가 곧 적용할 수 없는 종류를 뜻하지는 않는다.
   세트가 기억한 파일 값은 선언한 필드의 자료다. 원본 파일이나 주석·서식은 보존하지 않는다. “YAML로 내보내기”의 현재 설정과 “YAML 수정”의 마지막 선언은 다를 수 있다.
   `web/src/declarative/ApplyYamlDialog.test.tsx`는 모의 응답으로 요청 순서·본문·선택지를 확인한다. 실제 서버의 가지치기나 작업 완료를 검증하는 시험은 별도다.
 
@@ -791,7 +799,7 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
   실험실에서 보았다는 기록은 찾지 못했다(문서가 미확인이라고 밝히지는 않아 `(실기 미확인)`은 붙이지 않았다). `crates/orbivisord/tests/declarative.rs`가 노드 둘에서 드리프트와 가지치기를 본다.
 - **문서와 코드의 차이**:
   - `docs/guide/declarative.md`의 “화면에서 적용하기”와 “적용 묶음과 가지치기”, `web/src/declarative/i18n/ko.json`·`web/src/declarative/i18n/en.json`의 `pruneData` 안내에는
-    VM·볼륨·백업 저장소만 나온다. `crates/orbivisor-types/src/manifest.rs::ManifestKind::holds_data`에는 공유 폴더도 든다. 데이터 삭제 허용은 네 종류에 함께 적용된다.
+    VM·볼륨·백업 저장소만 나온다. `crates/orbivisor-types/src/manifest.rs::ManifestKind::holds_data`에는 공유 폴더와 버킷도 든다. 데이터 삭제 허용은 다섯 종류에 함께 적용된다.
   - `docs/guide/web-ui.md`의 한계에 적힌 편집기 부재는 계획 200 이전 설명이다. 목록에서 바로 적용할 수 있고 상세에서 저장한 파일 값을 고쳐 적용할 수 있다.
   - `docs/guide/declarative.md` 적용·비교·계획·내보내기 — 묶음 status는 단계마다 쓴다 — 50단계마다 또는 5초가 지난 단계 뒤와 끝에 쓴다.
   - 같은 문서 적용 묶음과 가지치기 — 한도를 넘으면 400 `apply_set_too_large` — 400은 받아들이기뿐이다. 적용은 202로 받고 단계를 다 한 뒤 Task가
@@ -824,7 +832,7 @@ CLI `set`은 `set list`·`set get`·`set adopt`·`set delete`로 묶음 API를 �
   - 묶음을 지워도 리소스는 남는다: "바꿀 수 없는 VM이 들어 있다", "읽기 권한이 어디에도 없는 사용자의 지우기"와 감사 설명.
   - 경보 조건 apply_set_drift는 드리프트가 하나라도 있는 묶음마다 선다: "풀린다", "묶음을 지웠다", "묶음 목록을 읽지 못한다".
   - CLI drift는 드리프트가 있으면 끝 코드 1로 끝난다: "JSON 출력"의 끝 코드(출력 꼴은 `crates/orbivisord/tests/declarative.rs`가 읽는다).
-  - 데이터를 든 리소스는 따로 허락해야 가지친다 — 공유 폴더의 보호 여부는 코드로 확인했다.
+  - 데이터를 든 리소스는 따로 허락해야 가지친다 — 공유 폴더와 버킷의 보호 여부, 버킷의 삭제 인자와 Task 실패는 코드로 확인했다.
   - 웹의 YAML 적용 — 빈 이름 외 이름 규칙, 기존 이름 안내, 선언이 바뀌지 않는 시점, 채택 선택과 복원 범위의 독립성, 취소 단추는 코드로 확인했다.
   - 웹의 계획 확인 — 다섯 개 표시 한도와 옵션 초기화, 강제 이전, 차단·경고·변경 없음의 처리, 404·412 재요청, 그 외 오류 처리는 코드로 확인했다.
     창 구분 시험은 다른 창에서 별도 요청이 생기는 것을 본다.

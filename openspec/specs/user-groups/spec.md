@@ -1,6 +1,6 @@
 # user-groups
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 access · 계보 계획 62, 193 · 안내서 `docs/guide/folders.md#그룹과-외부-그룹`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 access · 계보 계획 62, 193, 201 · 안내서 `docs/guide/folders.md#그룹과-외부-그룹`
 
 ## Purpose
 
@@ -339,13 +339,13 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
 
 ### Requirement: 웹 그룹 화면은 관리자에게만 목록과 동작을 보인다
 
-웹 화면 `/settings/groups`는 `cluster.admin`이 없는 사용자에게는 그룹을 읽지 않고 관리자 전용이라는 안내만, 있는 사용자에게는 그룹의 이름·설명·구성원·디렉터리 그룹과
+웹은 관리 › 사용자·권한의 그룹 탭(`/settings/groups`)을 루트에서 `cluster.admin`이 있는 사용자에게 열고 그룹의 이름·설명·구성원·디렉터리 그룹과
 만들기·고치기·지우기를 보여야 한다(SHALL).
 
 #### Scenario: 관리자가 아니다
 
 - **WHEN** `cluster.admin`이 없는 사용자가 주소로 바로 연다
-- **THEN** 안내만 보이고 `GET /groups`를 부르지 않는다
+- **THEN** 접근할 수 없다는 안내와 관리자에게 변경을 요청하라는 글을 보이고 그룹 목록과 사용자 목록을 요청하지 않는다
 
 #### Scenario: grant가 쓰는 그룹을 지운다
 
@@ -450,10 +450,10 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
 | CLI 목록은 구성원의 이름과 이은 외부 그룹을 보인다 | `crates/orbivisorctl/src/access.rs::group` `crates/orbivisorctl/src/access.rs::find` | — | 코드 |
 | 선언형 문서는 구성원을 사용자 이름으로 적는다 | `crates/orbivisor-api/src/declarative/kinds/group.rs::GroupAdapter` `crates/orbivisor-api/src/declarative/kinds/group.rs::map_members` `crates/orbivisor-api/src/declarative/kinds/group.rs::precheck` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::ha_and_access_kinds_apply_in_order_and_round_trip` | 시험 |
 | 선언형은 그룹을 grant보다 먼저 만들고 나중에 지운다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::ORDER` `crates/orbivisor-api/src/declarative/plan.rs::delete_step` `crates/orbivisor-api/src/declarative/apply.rs::execute` | `crates/orbivisor-api/tests/declarative_kinds_b.rs::ha_and_access_kinds_apply_in_order_and_round_trip` | 시험 |
-| 웹 그룹 화면은 관리자에게만 목록과 동작을 보인다 | `web/src/permissions/SettingsPermissionsPage.tsx::GroupsPage` `web/src/permissions/SettingsPermissionsPage.tsx::AdminOnly` `web/src/permissions/grants.ts::useGroups` | — | 코드 |
-| 웹은 이름·구성원으로 빠르게 만들고 디렉터리 그룹은 대화상자에서 잇는다 | `web/src/permissions/create/group.tsx::QuickGroup` `web/src/permissions/SettingsPermissionsPage.tsx::GroupDialog` `web/src/permissions/groupForm.ts::groupSpec` | `web/src/permissions/permissions.test.tsx` `web/src/accounts/UsersPage.test.tsx` | 시험 |
-| 웹은 읽은 리비전으로 그룹을 통째로 고친다 | `web/src/permissions/SettingsPermissionsPage.tsx::GroupDialog` `web/src/permissions/groupForm.ts::groupSpec` `web/src/components/FormDialog.tsx::useFormSubmit` | — | 코드 |
-| 웹은 틀린 이름과 연결을 보내지 않는다 | `web/src/permissions/groupForm.ts::checkGroup` `web/src/lib/validName.ts::validName` `web/src/permissions/SettingsPermissionsPage.tsx::GroupDialog` `web/src/permissions/create/group.tsx::QuickGroup` | `web/src/permissions/permissions.test.tsx` | 시험 |
+| 웹 그룹 화면은 관리자에게만 목록과 동작을 보인다 | `web/src/permissions/GroupsPage.tsx::GroupsPage` `web/src/layout/nav.ts::GROUPS` `web/src/layout/AppLayout.tsx::AppLayout` `web/src/permissions/grants.ts::useGroups` | `web/src/layout/nav.test.ts` `web/src/permissions/permissions.test.tsx` | 시험 |
+| 웹은 이름·구성원으로 빠르게 만들고 디렉터리 그룹은 대화상자에서 잇는다 | `web/src/permissions/create/group.tsx::QuickGroup` `web/src/permissions/GroupsPage.tsx::GroupDialog` `web/src/permissions/groupForm.ts::groupSpec` | `web/src/permissions/permissions.test.tsx` | 시험 |
+| 웹은 읽은 리비전으로 그룹을 통째로 고친다 | `web/src/permissions/GroupsPage.tsx::GroupDialog` `web/src/permissions/groupForm.ts::groupSpec` `web/src/components/FormDialog.tsx::useFormSubmit` | `web/src/permissions/permissions.test.tsx` | 시험 |
+| 웹은 틀린 이름과 연결을 보내지 않는다 | `web/src/permissions/groupForm.ts::checkGroup` `web/src/lib/validName.ts::validName` `web/src/permissions/GroupsPage.tsx::GroupDialog` `web/src/permissions/create/group.tsx::QuickGroup` | `web/src/permissions/permissions.test.tsx` | 시험 |
 
 ## 확인 메모
 
@@ -463,14 +463,16 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
     그룹, 외부 그룹 연결, 사용자의 `external_groups`를 만들었다. 설계에 없던 409 `group_in_use`와 `description`은 구현하며 더했다.
   - 같은 계획의 리뷰 2가 지운 사용자의 구성원 자리 정리, 이미 들어 있던 지운 사용자를 오류 없이 빼는 것, 웹이 지운 영역의 연결과 1024자를 막는 것을 더했다.
   - 선언형 `Group`은 계획 73(코드 주석과 선언형 설계로 확인), 웹의 빠른 카드는 만들기 개편(`docs/superpowers/plans/2026-12-06-create-ux.md`의 CX-5)이 더했다.
+  - 계획 201의 관리자 메뉴 개편으로 그룹 탭은 사용자·권한 아래에 남고, 역할·권한과 별도 화면으로 구현된다.
 - **실기 확인**: 이 흐름을 실제 장비에서 확인하지 못했다고 적은 문서는 찾지 못했다.
 - **문서와 코드의 차이**:
   - `docs/guide/folders.md` "버전이 섞인 클러스터" — 모든 노드가 `folders`를 알릴 때만 쓰기를 받는다 — 그룹 지우기는 이 기능을 보지 않는다.
   - `orbivisorctl group create`의 도움말과 웹 그룹 화면의 소개 글 — 외부 그룹의 사용자는 로그인할 때 이 그룹에 든다 — 앞선 로그인에서 그 그룹 값이 저장된 사용자는 잇자마자 든다.
   - 외부 그룹 길이의 오류 문구와 웹의 안내 — 1024자까지 — 서버는 바이트로 센다. 한글이 든 그룹 값은 웹의 확인을 지나고도 서버에서 400이 될 수 있다
     (`crates/orbivisor-types/src/authz.rs::GroupSpec::validate`, `web/src/permissions/groupForm.ts::checkGroup`).
-- **시험 범위** `web/src/permissions/permissions.test.tsx`의 그룹 수정 시험은 `If-Match`와 충돌 응답을 확인하지 않는다.
+- **시험 범위** `web/src/permissions/permissions.test.tsx`는 그룹의 설명만 바꿀 때 요청의 레이블이 그대로인 것을 본다. `If-Match`와 충돌 응답은 확인하지 않는다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - 그룹 탭의 비관리자 접근 제한은 공통 메뉴 판정으로, 빈 그룹 목록의 만들기 단추는 화면 시험으로 확인했다. 직접 접근 시 미요청, 사용 중인 그룹의 삭제 거절, 구성원 이름·검색 범위와 구성원만 바꾸는 요청은 코드로 대조했다.
   - SCIM 그룹의 외부 id를 통한 로컬 그룹 권한까지 한 번에 단언하는 시험은 찾지 못했다.
   - 그룹은 클러스터 관리자만 보고 바꾼다: 시험은 목록의 403만 본다. 조회·만들기·바꾸기·지우기의 403과 404 `not_found`는 코드로 확인했다.
   - 모든 노드가 `folders`를 알릴 때만 만들고 바꾼다: "섞인 판에서 바꾸고 지운다".
@@ -513,5 +515,5 @@ API는 선언형 적용에서 종류 `Group`을 `Grant`보다 먼저 만들고, 
   - 의문(낮음): 지운 사용자의 id가 아직 남은 그룹은 선언형으로 내보내고 다시 적용할 수 없다. 이름을 찾지 못해 id를 그대로 내보내고, 그 문서나 `members`를 적지 않은 문서를 적용하면 id를 이름으로 찾다가
     `missing_reference`로 막힌다. `PUT /groups/{key}`는 같은 id를 조용히 뺀다. 다음 정리가 id를 빼면 풀린다. 앵커 — `crates/orbivisor-api/src/declarative/kinds/mod.rs::user_name`,
     `crates/orbivisor-api/src/declarative/plan.rs::compare`.
-  - 의문(낮음): 웹은 자기가 드는 그룹에서 자기를 빼거나 자기가 드는 디렉터리 연결을 뺄 때 알리지 않는다. 그 그룹으로만 `cluster.admin`을 받은 관리자는 저장하면 이 화면을 잃는다. 설정의 권한 화면은 자기에게
-    닿는 grant를 뺄 때 대상 이름을 넣게 한다. 앵커 — `web/src/permissions/SettingsPermissionsPage.tsx::GroupDialog`, `web/src/permissions/grants.ts::revokesSelf`.
+  - 의문(낮음): 웹은 자기가 드는 그룹에서 자기를 빼거나 자기가 드는 디렉터리 연결을 뺄 때 알리지 않는다. 그 그룹으로만 `cluster.admin`을 받은 관리자는 저장하면 이 화면을 잃는다. 역할·권한 화면은 자기에게
+    닿는 grant를 뺄 때 대상 이름을 넣게 한다. 앵커 — `web/src/permissions/GroupsPage.tsx::GroupDialog`, `web/src/permissions/grants.ts::revokesSelf`.

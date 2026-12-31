@@ -1,6 +1,6 @@
 # lb-tls
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 network · 계보 계획 73·172·178-3 · 안내서 `docs/guide/network.md#https`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 network · 계보 계획 73·172·178-3·195 · 안내서 `docs/guide/network.md#https`
 
 ## Purpose
 
@@ -114,6 +114,13 @@ API는 `PATCH /tls-certificates/{key}`에서 사슬과 키를 함께 받고 판�
 - **WHEN** 두 이름을 담은 새 사슬과 맞는 키를 함께 주면
 - **THEN** 200과 기존 id, 새 `names` 두 개를 돌려준다
 
+#### Scenario: S3가 같은 인증서를 쓴다
+
+- **GIVEN** S3의 호스트가 `s3.example.com`이고 이 인증서를 참조한다
+- **WHEN** 관리 권한이 있는 사용자가 사슬과 키를 교체한다
+- **THEN** 사슬과 키가 유효해도 새 이름이 S3 호스트를 증명하지 못하거나 관리 API나 노드 이름까지 증명하면 `If-Match` 확인 전 400 `invalid_s3`로 거절한다
+- **AND** 이름 대조는 대소문자를 구분하지 않는다. `*.example.com`은 `s3.example.com`을 증명하며 `a.s3.example.com`은 증명하지 못한다
+
 #### Scenario: 비교할 판
 
 - **WHEN** `If-Match`를 빼고 바꾸면
@@ -122,7 +129,7 @@ API는 `PATCH /tls-certificates/{key}`에서 사슬과 키를 함께 받고 판�
 
 ### Requirement: 부하 분산기가 가리키는 인증서는 지우지 않는다
 
-API는 인증서를 지우기 전 리스너의 참조를 확인하고 쓰는 곳이 하나라도 있으면 409 `certificate_in_use`로 거절해야 한다(SHALL).
+API는 인증서를 지우기 전 S3 게이트웨이와 리스너의 참조를 확인하고 쓰는 곳이 하나라도 있으면 409 `certificate_in_use`로 거절해야 한다(SHALL).
 
 #### Scenario: 올린 인증서
 
@@ -135,9 +142,14 @@ API는 인증서를 지우기 전 리스너의 참조를 확인하고 쓰는 곳
 - **WHEN** 붙은 ACME 인증서를 지우면
 - **THEN** 같은 409를 준다
 
+#### Scenario: S3 참조가 남았다
+
+- **WHEN** S3와 부하 분산기 양쪽이 참조하는 올린 인증서를 지운다
+- **THEN** 409 `certificate_in_use`이며 먼저 확인한 S3 게이트웨이를 사용처로 알린다. 부하 분산기에서만 떼어도 같은 결과다
+
 #### Scenario: 마지막 참조를 뺌
 
-- **WHEN** 사용하던 부하 분산기를 지우고 올린 인증서의 삭제를 다시 요청하면
+- **WHEN** S3에서 쓰지 않는 인증서의 마지막 사용처인 부하 분산기를 지우고 올린 인증서의 삭제를 다시 요청하면
 - **THEN** 성공 시 204이고 남은 권한을 정리한다
 
 ### Requirement: 한 리스너에는 같은 인증서를 두 번 넣지 않는다
@@ -419,8 +431,8 @@ CLI는 `lb tls`로 선택한 리스너의 TLS나 HTTPS 전환 설정을 고칠 �
 | 사슬에는 인증서만 남긴다 | `crates/orbivisor-api/src/tls_certificates.rs::check`, `crates/orbivisor-api/src/tls_certificates.rs::clean_chain`, `crates/orbivisor-types/src/tls_certificate.rs::MAX_CHAIN` | `crates/orbivisor-api/src/tls_certificates.rs::only_a_matching_pair_is_stored_and_the_chain_keeps_only_certificates`, `crates/orbivisor-api/tests/lb_tls.rs::uploaded_certificates_are_redacted_renewed_and_kept_while_used` | 시험 |
 | 첫 인증서와 맞는 키로 기한 안에 올린다 | `crates/orbivisor-api/src/tls_certificates.rs::check` | `crates/orbivisor-api/src/tls_certificates.rs::an_expired_certificate_is_refused_and_the_view_has_no_key`, `crates/orbivisor-api/src/tls_certificates.rs::only_a_matching_pair_is_stored_and_the_chain_keeps_only_certificates` | 시험 |
 | 올린 키를 보기와 변경 통지에서 뺀다 | `crates/orbivisor-api/src/tls_certificates.rs::view`, `crates/orbivisor-api/src/tls_certificates.rs::note`, `crates/orbivisor-api/src/watch.rs::redact`, `crates/orbivisor-types/src/tls_certificate.rs::redact_json` | `crates/orbivisor-api/tests/lb_tls.rs::uploaded_certificates_are_redacted_renewed_and_kept_while_used`, `crates/orbivisor-api/src/tls_certificates.rs::an_expired_certificate_is_refused_and_the_view_has_no_key` | 시험 |
-| 갱신은 같은 id에서 두 칸을 함께 바꾼다 | `crates/orbivisor-api/src/tls_certificates.rs::TlsCertificatePatch`, `crates/orbivisor-api/src/tls_certificates.rs::patch_tls_certificate` | `crates/orbivisor-api/tests/lb_tls.rs::uploaded_certificates_are_redacted_renewed_and_kept_while_used` | 시험 |
-| 부하 분산기가 가리키는 인증서는 지우지 않는다 | `crates/orbivisor-api/src/tls_certificates.rs::delete_tls_certificate`, `crates/orbivisor-api/src/load_balancers/tls.rs::refuse_used`, `crates/orbivisor-api/src/load_balancers/tls.rs::check_change` | `crates/orbivisor-api/tests/lb_tls.rs::uploaded_certificates_are_redacted_renewed_and_kept_while_used`, `crates/orbivisor-api/tests/lb_tls.rs::attaching_needs_the_right_on_each_new_certificate` | 시험 |
+| 갱신은 같은 id에서 두 칸을 함께 바꾼다 | `crates/orbivisor-api/src/tls_certificates.rs::TlsCertificatePatch`, `crates/orbivisor-api/src/tls_certificates.rs::patch_tls_certificate` `crates/orbivisor-api/src/ceph_s3.rs::check_replaced` `crates/orbivisor-api/src/ceph_s3.rs::check_cert_names` `crates/orbivisor-api/src/ceph_s3.rs::proves` | `crates/orbivisor-api/tests/lb_tls.rs::uploaded_certificates_are_redacted_renewed_and_kept_while_used` | 시험 |
+| 부하 분산기가 가리키는 인증서는 지우지 않는다 | `crates/orbivisor-api/src/tls_certificates.rs::delete_tls_certificate`, `crates/orbivisor-api/src/load_balancers/tls.rs::refuse_used`, `crates/orbivisor-api/src/load_balancers/tls.rs::check_change` `crates/orbivisor-api/src/load_balancers/tls.rs::s3_uses` | `crates/orbivisor-api/tests/lb_tls.rs::uploaded_certificates_are_redacted_renewed_and_kept_while_used`, `crates/orbivisor-api/tests/lb_tls.rs::attaching_needs_the_right_on_each_new_certificate` | 시험 |
 | 한 리스너에는 같은 인증서를 두 번 넣지 않는다 | `crates/orbivisor-types/src/lb_proxy.rs::validate`, `crates/orbivisor-types/src/lb_proxy.rs::LbCertRef` | `crates/orbivisor-types/src/lb_proxy.rs::tls_is_checked` | 시험 |
 | 새로 붙는 인증서의 권한만 검사한다 | `crates/orbivisor-api/src/load_balancers/tls.rs::check` | `crates/orbivisor-api/tests/lb_tls.rs::attaching_needs_the_right_on_each_new_certificate` | 시험 |
 | HTTP-01은 계정 하나와 80번을 쓴다 | `crates/orbivisor-api/src/load_balancers/tls.rs::http01_problem`, `crates/orbivisor-api/src/load_balancers/tls.rs::check_change` | `crates/orbivisor-api/src/load_balancers/tls.rs::http01_needs_port_80_and_one_account`, `crates/orbivisor-api/tests/lb_tls.rs::attaching_needs_the_right_on_each_new_certificate` | 시험 |
@@ -439,6 +451,7 @@ CLI는 `lb tls`로 선택한 리스너의 TLS나 HTTPS 전환 설정을 고칠 �
 
 ## 확인 메모
 
+- **계보** — 계획 195의 S3 참조를 삭제와 갱신 때도 확인한다. 올린 인증서가 두 서비스에 함께 붙은 경우는 코드로 확인했다. ACME의 설치 대상과 변경 조건은 `acme-certificates`, 게이트웨이의 참조 지정은 `s3-gateway`에서 다룬다.
 - **계보** — `docs/superpowers/specs/2026-12-27-plan178-lb-modes-design.md` §8은 계획 73의 ACME 공유 인증서와 계획 172의 비밀값 보관을 프록시와 잇고, 올린 인증서와 HTTPS 전환을 더했다. `docs/guide/network.md` ‘HTTPS’와 대조했다.
 - **문서와 코드의 차이** — `D-1415`의 L7 미제공 설명과 달리 TLS를 푼다. `D-1417`에서 안내서는 만료 14일 전부터라고 하나 `days = 14`인 조건은 정확히 14일이면 거짓이다. `D-1418`에서 설계 §8.4의 `waiting for certificate …` 대신 조회의 `certificates[].state`가 `waiting`이다.
 - **시험이 없는 시나리오** — TLS가 남은 부하 분산기의 기능 재검사, 이름 253바이트와 키 16 KiB 경계, 암호 표지와 정확한 만료 초, watch·감사 설명의 세부 칸, 갱신 판 충돌, 보이지 않는 사용처와 삭제 뒤 권한 정리, ACME 쪽에서 계정을 바꾸는 경로, 사라진 인증서, 만료 자료 중복 제거, CLI 최초 인증서 누락·전환 켜기, 웹의 기존 참조 후보는 코드로 보았다. 자료형 시험은 설정 문자열·거절 사유를 확인한다. 실제 HTTP 응답·TLS 협상과 API 상태 전체를 단언하지 않는다.

@@ -1,0 +1,142 @@
+기준	종류	실행 대상	통과	실패	제외	범위·제한
+8c7a58b3	Rust 단위	orbivisor-api src/lib.rs	1163	0	3	일반 설정에서 규모·성능 측정 사례를 제외했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/acme_api.rs	6	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/alerts.rs	78	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/backup_store_recover.rs	7	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/backup_tasks.rs	0	0	0	현재 빌드 구성에서 실행할 사례가 없었다.
+8c7a58b3	Rust 통합	orbivisor-api tests/buckets.rs	19	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/ca_requests.rs	3	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/ceph.rs	28	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/ceph_tasks.rs	46	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/declarative.rs	15	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/declarative_kinds_a.rs	5	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/declarative_kinds_b.rs	4	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/drain.rs	23	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/fleet.rs	7	0	1	일반 설정에서 규모·성능 측정 사례를 제외했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/fleet_incoming.rs	8	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/fleet_migrate.rs	4	0	2	Linux 전용 공유 LVM·RBD 시험을 제외했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/fleet_move.rs	16	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/fleet_tunnel.rs	6	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/guest_patches.rs	13	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/lb_tls.rs	4	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/node_power.rs	13	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/openapi.rs	1	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/os_patches.rs	8	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/permissions.rs	27	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/remotes.rs	21	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/settings.rs	14	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/shares.rs	10	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/two_nodes.rs	73	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-api tests/vip.rs	12	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 단위	orbivisor-cluster src/lib.rs	195	0	3	일반 설정에서 규모·성능 측정 사례를 제외했다.
+8c7a58b3	Rust 단위	orbivisor-driver src/lib.rs	942	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisor-driver tests/vip.rs	0	0	0	현재 빌드 구성에서 실행할 사례가 없었다.
+8c7a58b3	Rust 단위	orbivisor-reconciler src/lib.rs	38	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 단위	orbivisor-store src/lib.rs	96	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 단위	orbivisor-types src/lib.rs	1696	2	0	Q-2074 기본 포트 기대값 충돌 두 건. 별도 재실행도 같은 결과다.
+8c7a58b3	Rust 단위	orbivisorctl src/lib.rs	595	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 단위	orbivisorctl src/main.rs	0	0	0	현재 빌드 구성에서 실행할 사례가 없었다.
+8c7a58b3	Rust 단위	orbivisord src/main.rs	656	0	1	일반 설정에서 규모·성능 측정 사례를 제외했다.
+8c7a58b3	Rust 통합	orbivisord tests/alerts.rs	0	0	0	현재 빌드 구성에서 실행할 사례가 없었다.
+8c7a58b3	Rust 통합	orbivisord tests/ceph.rs	0	0	0	현재 빌드 구성에서 실행할 사례가 없었다.
+8c7a58b3	Rust 통합	orbivisord tests/declarative.rs	0	0	0	현재 빌드 구성에서 실행할 사례가 없었다.
+8c7a58b3	Rust 통합	orbivisord tests/fleet.rs	0	0	0	현재 빌드 구성에서 실행할 사례가 없었다.
+8c7a58b3	Rust 통합	orbivisord tests/permissions.rs	2	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisord tests/remotes.rs	1	0	0	선택한 원본 시험을 실행했다.
+8c7a58b3	Rust 통합	orbivisord tests/vip.rs	0	0	0	현재 빌드 구성에서 실행할 사례가 없었다.
+8c7a58b3	웹 회귀	web/src/accounts/TwoFactorPages.test.tsx	6	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/accounts/UsersPage.test.tsx	16	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/assistant/AiSettingsPage.test.tsx	14	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/assistant/AssistantDrawer.test.tsx	30	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/auth/permissions62.test.ts	6	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/backups/guard.test.tsx	9	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/buckets/buckets.test.tsx	13	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/ceph/CephPage.test.tsx	24	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/ceph/create/quick.test.tsx	13	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/clusterMap/ClusterMapDrag.test.tsx	9	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/clusterMap/ClusterMapPage.test.tsx	33	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/clusterMap/MapScene.dom.test.tsx	16	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/clusterMap/drop.test.ts	6	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/components/CreateSheet.test.tsx	15	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/components/blocks.test.tsx	15	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/components/resize.test.tsx	4	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/components/tables.test.ts	1	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/components/ui/sizes.test.tsx	4	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/dashboard/ClusterDashboard.test.tsx	37	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/dashboard/NodesOverview.test.tsx	21	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/declarative/ApplySetPage.test.tsx	13	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/declarative/ApplyYamlDialog.test.tsx	7	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/fleet/FleetPage.test.tsx	7	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/fleet/RemoteScope.test.tsx	6	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/gpu/use/GpuSlot.test.tsx	5	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/guide/Manual.test.tsx	5	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/guide/PageLesson.test.tsx	12	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/help/HelpPanel.test.tsx	4	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/history/describe.test.ts	6	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/i18n/i18n.test.ts	24	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/layout/AppLayout.test.tsx	35	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/layout/nav.test.ts	107	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/layout/useCanOpen.test.tsx	2	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/lib/prefsSync.test.ts	12	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/lib/shortcuts.test.ts	10	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/nodes/NodeDetailPage.test.tsx	18	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/nodes/NodesPage.test.tsx	48	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/pages/DashboardPage.test.tsx	18	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/palette/CommandPalette.test.tsx	35	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/patches/patches.test.tsx	11	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/permissions/RolesPage.test.tsx	5	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/permissions/permissions.test.tsx	13	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/releases/notes.test.ts	12	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/remotes/RemotesManagePage.test.tsx	8	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/remotes/RemotesPage.test.tsx	6	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/roleMenus/RoleMenus.test.tsx	7	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/rules/expr.test.ts	22	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/security-groups/SecurityGroupsPage.test.tsx	12	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/settings/AuditSection.test.tsx	4	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/settings/ClusterUpgradeSection.test.tsx	12	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/settings/EnergySection.test.tsx	4	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/settings/HostTrustSection.test.tsx	4	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/settings/LockdownSection.test.tsx	3	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/settings/MemoryReclaimSection.test.tsx	2	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/settings/OvercommitSection.test.tsx	9	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/settings/PrometheusSection.test.tsx	3	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/settings/SettingsPage.test.tsx	30	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/settings/StateBackupSection.test.tsx	8	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/settings/VotersSection.test.tsx	9	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/settings/save.test.tsx	2	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/tasks/failures/failures.test.ts	5	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/usage/VmUsageView.test.tsx	9	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/vms/VmListPage.test.tsx	55	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 회귀	web/src/vms/detail/FtCard.test.tsx	22	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/ceph/ceph.test.ts	13	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/certs/CertificatesPage.test.tsx	10	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/certs/create/requests.test.ts	5	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/dashboard/ChartBasis.test.tsx	2	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/dashboard/EnergyWidget.test.tsx	5	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/dashboard/Home.test.tsx	18	1	0	Q-2076 키보드 안내 시험. 실행 순서에 따라 결과가 달라졌다.
+8c7a58b3	웹 추가 회귀	web/src/dashboard/MemoryInstalled.test.ts	2	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/dashboard/Recent24h.test.tsx	3	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/dashboard/attentionItems.test.ts	20	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/dashboard/edit/ops.test.ts	5	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/dashboard/layout.test.ts	11	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/dashboard/recent.test.ts	7	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/dashboard/texts.test.ts	4	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/dashboard/usage.test.ts	25	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/dashboard/vmUsageGroups.test.ts	5	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/dashboard/widgets.test.tsx	3	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/fleet/FleetMoveForm.test.tsx	6	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/fleet/FleetMoveProgress.test.tsx	4	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/fleet/FleetSearchPage.test.tsx	4	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/fleet/MovesPage.test.tsx	5	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/fleet/model.test.ts	4	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/fleet/move.test.ts	5	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/fleet/remoteRoutes.test.ts	3	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/migrate/MigrationsPage.test.tsx	6	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/migrate/NewMigrationPage.test.tsx	13	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/migrate/create/esxi.test.tsx	7	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/migrate/create/requests.test.ts	7	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 추가 회귀	web/src/migrate/create/vmware.test.tsx	7	0	0	원본 Vitest 파일, 작업자 1개.
+8c7a58b3	웹 모의 확인	web/src/guide/Manual.test.tsx	2	0	0	Q-2055·2056의 관찰값을 단언했다. 제품 회귀 시험과 별도로 집계한다.
+8c7a58b3	웹 모의 확인	web/src/buckets/buckets.test.tsx	6	0	0	Q-2057·2058·2059·2063·2073의 관찰값을 단언했다. 제품 회귀 시험과 별도로 집계한다.
+8c7a58b3	웹 모의 확인	web/src/fleet/FleetMoveForm.test.tsx	1	0	0	Q-2075의 관찰값을 단언했다. 제품 회귀 시험과 별도로 집계한다.
+8c7a58b3	Rust 혼합 버전	orbivisord tests/upgrade.rs	2	0	0	488de2aed → 8c7a58b3. 새 기능 ceph-s3, s3-buckets를 확인했다.

@@ -1,0 +1,405 @@
+변경 파일	커밋	변경 스펙의 경로 참조	그 밖의 스펙 경로 참조 수	변경 성격
+crates/orbivisor-api/src/acme/api.rs	5f6c6fdf, f5f5f581, b2df812d	acme-certificates, s3-gateway, version-compat	1	구현
+crates/orbivisor-api/src/alerts/engine.rs	d69ee5a5, 070be330, f9b7d8e0, b4d26ee6	acme-certificates, alert-defaults, alert-rule-builder, alert-rules, alerts, apply-sets, backup-store-upkeep, cluster-ca, cluster-membership, home-attention, key-providers, node-standby, remotes, s3-buckets, storage-pools, tasks, vm-ft	42	구현
+crates/orbivisor-api/src/alerts/mod.rs	f9b7d8e0, b4d26ee6	acme-certificates, alert-defaults, alert-rules, alerts, backup-store-upkeep, declarative-compare, diagnose, version-compat, vm-ft	25	구현
+crates/orbivisor-api/src/alerts/trees.rs	f9b7d8e0, b4d26ee6	alert-rule-builder, alert-rules, alerts, tasks	6	구현
+crates/orbivisor-api/src/auth.rs	f9b7d8e0	alert-defaults, api-availability, effective-permissions, user-groups, users, watch-stream	12	구현
+crates/orbivisor-api/src/authz/mod.rs	f9b7d8e0	alerts, ceph-lifecycle, declarative-apply, diagnose, effective-permissions, fleet-incoming, folder-members, folder-spaces, guest-patches, permissions, s3-buckets, security-baseline, tasks, user-groups, vm-ft, watch-stream	41	구현
+crates/orbivisor-api/src/authz/owners.rs	f9b7d8e0	backup-store-upkeep, declarative-apply, effective-permissions, folder-members, node-standby, permissions, s3-buckets, tasks, watch-stream	17	구현
+crates/orbivisor-api/src/authz_routes.rs	884332a7, 29f77635, f9b7d8e0, e6543812	acme-certificates, ai-chat, alert-defaults, alert-rules, alerts, api-availability, apply-sets, backup-store-upkeep, ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, cluster-ca, cluster-settings, cluster-upgrade, declarative-apply, effective-permissions, energy, fleet-move, fleet-view, folder-members, folder-quotas, folders, guest-patches, ha-checks, inventory-view, key-providers, lb-tls, license, live-migration, manifest-export, node-maintenance, node-standby, os-patches, permissions, remotes, s3-buckets, s3-gateway, security-baseline, shared-folders, state-backup, storage-pools, tasks, telemetry, user-groups, users, version-compat, vm-ft	99	구현
+crates/orbivisor-api/src/bucket_keeper.rs	186ff424, f9b7d8e0	s3-buckets	0	구현
+crates/orbivisor-api/src/buckets.rs	186ff424, f9b7d8e0	declarative-apply, folder-members, folder-quotas, manifest-export, s3-buckets	0	구현
+crates/orbivisor-api/src/ca_requests.rs	f5f5f581, b2df812d	cluster-ca, cluster-membership	0	구현
+crates/orbivisor-api/src/ceph.rs	f9b7d8e0, e6543812, b4d26ee6, b2df812d	ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, cluster-membership, node-maintenance, s3-buckets, s3-gateway, shared-folders, tasks	3	구현
+crates/orbivisor-api/src/ceph_agent.rs	f5f5f581	ceph-fs, ceph-keys, ceph-lifecycle, ceph-setup, s3-gateway	0	구현
+crates/orbivisor-api/src/ceph_fs.rs	070be330, e6543812	ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, s3-gateway, shared-folders, tasks	0	구현
+crates/orbivisor-api/src/ceph_keys.rs	e6543812	ceph-fs, ceph-keys, s3-gateway	0	구현
+crates/orbivisor-api/src/ceph_s3.rs	f9b7d8e0, 5f6c6fdf, e6543812	acme-certificates, api-availability, ceph-lifecycle, cluster-settings, lb-tls, s3-gateway	0	구현
+crates/orbivisor-api/src/cert_keeper.rs	f5f5f581, b2df812d	api-availability, cluster-ca, s3-gateway	1	구현
+crates/orbivisor-api/src/declarative/kinds/grant.rs	f9b7d8e0	declarative-apply, folder-spaces, manifest-export, permissions	1	구현
+crates/orbivisor-api/src/declarative/kinds/mod.rs	f9b7d8e0	apply-sets, config-history, declarative-apply, declarative-compare, folders, manifest-export, s3-buckets, shared-folders, user-groups	5	구현
+crates/orbivisor-api/src/declarative/kinds/s3_bucket.rs	f9b7d8e0	apply-sets, config-history, declarative-apply, declarative-compare, manifest-export, s3-buckets	0	구현
+crates/orbivisor-api/src/declarative/kinds/shared_folder.rs	f9b7d8e0	config-history, declarative-apply, declarative-compare, manifest-export, shared-folders	0	구현
+crates/orbivisor-api/src/declarative/mod.rs	f9b7d8e0	apply-sets, config-history, declarative-apply, declarative-compare, folder-spaces, manifest-export, watch-stream	1	구현
+crates/orbivisor-api/src/fleet.rs	29f77635	fleet-move, fleet-view, version-compat	0	구현
+crates/orbivisor-api/src/fleet_incoming.rs	3db771e2	fleet-incoming, fleet-move, fleet-receive	6	구현
+crates/orbivisor-api/src/fleet_tunnel.rs	3db771e2	fleet-incoming, fleet-move, fleet-receive	0	구현
+crates/orbivisor-api/src/folders.rs	f9b7d8e0	config-history, declarative-apply, folder-members, folder-quotas, folder-spaces, folders, s3-buckets, user-groups	4	구현
+crates/orbivisor-api/src/ft.rs	d69ee5a5	node-maintenance, vm-ft	5	구현
+crates/orbivisor-api/src/ft/keep.rs	d69ee5a5	node-maintenance, vm-ft	2	구현
+crates/orbivisor-api/src/ft_api.rs	d69ee5a5	effective-permissions, guest-patches, shared-folders, vm-ft	18	구현
+crates/orbivisor-api/src/guest_patches.rs	29f77635	guest-patches	2	구현
+crates/orbivisor-api/src/history.rs	186ff424	config-history, folder-spaces, s3-buckets	1	구현
+crates/orbivisor-api/src/inventory.rs	f9b7d8e0	fleet-view, inventory-view, s3-buckets, storage-pools	0	구현
+crates/orbivisor-api/src/lib.rs	f9b7d8e0, e6543812, f5f5f581	—	5	구현 · 모듈 등록 및 공개 항목
+crates/orbivisor-api/src/load_balancers/tls.rs	5f6c6fdf, f5f5f581	acme-certificates, lb-tls, s3-gateway	0	구현
+crates/orbivisor-api/src/node_power.rs	b4d26ee6	ceph-lifecycle, cluster-upgrade, dpm, node-standby, tasks	5	구현
+crates/orbivisor-api/src/permissions.rs	f9b7d8e0	effective-permissions, fleet-move, folder-members, manifest-export, permission-screens, permissions, s3-buckets, user-groups, users, watch-stream	9	구현
+crates/orbivisor-api/src/remote_proxy.rs	29f77635	remote-proxy	1	구현
+crates/orbivisor-api/src/s3_agent.rs	e65f5865, f9b7d8e0, 5f6c6fdf, e6543812, b4d26ee6, f5f5f581	ceph-lifecycle, cluster-ca, s3-buckets, s3-gateway	0	구현
+crates/orbivisor-api/src/scheduler.rs	d69ee5a5	ceph-fs, cluster-upgrade, diagnose, fleet-incoming, live-migration, node-maintenance, shared-folders, storage-pools, version-compat, vm-ft	37	구현
+crates/orbivisor-api/src/settings.rs	e6543812	acme-certificates, alert-defaults, api-availability, cluster-settings, config-history, declarative-apply, energy, folders, license, s3-gateway, telemetry, version-compat, web-shell	22	구현
+crates/orbivisor-api/src/spaces.rs	f9b7d8e0	folder-spaces	2	구현
+crates/orbivisor-api/src/tasks.rs	f9b7d8e0, f5f5f581, b2df812d	acme-certificates, backup-store-upkeep, ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, cluster-upgrade, config-history, declarative-apply, fleet-move, guest-patches, node-maintenance, node-standby, os-patches, s3-buckets, s3-gateway, shared-folders, tasks, version-compat, vm-ft	43	구현
+crates/orbivisor-api/src/tasks/backup.rs	d69ee5a5	—	8	구현 · FT 전환 후 백업 시 오류 문구
+crates/orbivisor-api/src/tasks/backup_store.rs	d69ee5a5	backup-store-upkeep	13	구현
+crates/orbivisor-api/src/tasks/bucket.rs	186ff424, f9b7d8e0	apply-sets, manifest-export, s3-buckets	0	구현
+crates/orbivisor-api/src/tasks/ceph.rs	f9b7d8e0, f5f5f581, b2df812d	ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, s3-gateway	1	구현
+crates/orbivisor-api/src/tasks/ceph/fs.rs	f5f5f581, b2df812d	ceph-fs, ceph-lifecycle, ceph-pools, ceph-setup, s3-gateway	0	구현
+crates/orbivisor-api/src/tasks/ceph/keys.rs	070be330, f5f5f581	ceph-keys, ceph-pools	0	구현
+crates/orbivisor-api/src/tasks/ceph/s3.rs	e65f5865, f9b7d8e0, 5f6c6fdf, b4d26ee6, f5f5f581	ceph-lifecycle, ceph-setup, s3-gateway	0	구현
+crates/orbivisor-api/src/tasks/drain.rs	d69ee5a5	cluster-upgrade, dpm, live-migration, node-maintenance, vm-ft	9	구현
+crates/orbivisor-api/src/tasks/fleet_receive.rs	3db771e2, 506af8eb	fleet-move, fleet-receive	0	구현
+crates/orbivisor-api/src/tasks/ft_protect.rs	d69ee5a5	cluster-upgrade, declarative-compare, vm-ft	5	구현
+crates/orbivisor-api/src/tasks/store_tasks.rs	178b2593	backup-store-upkeep, key-providers	4	구현
+crates/orbivisor-api/src/tls_certificates.rs	5f6c6fdf	lb-tls, s3-gateway	0	구현
+crates/orbivisor-api/src/two_factor.rs	e6543812	cluster-settings, permissions, users	2	구현
+crates/orbivisor-api/src/vip.rs	f9b7d8e0, 15f0d9b3, 5f6c6fdf, b4d26ee6, f5f5f581	api-availability, ceph-lifecycle, s3-gateway	0	구현
+crates/orbivisor-api/src/watch.rs	f9b7d8e0	acme-certificates, api-availability, ceph-keys, ceph-setup, key-providers, lb-tls, remotes, s3-buckets, shared-folders, state-backup, watch-stream	14	구현
+crates/orbivisor-api/tests/acme_api.rs	f5f5f581	acme-certificates, api-availability	0	시험·자료
+crates/orbivisor-api/tests/alerts.rs	d69ee5a5, f9b7d8e0, b4d26ee6	acme-certificates, alert-defaults, alert-rule-builder, alert-rules, alerts, apply-sets, backup-store-upkeep, cluster-ca, cluster-membership, key-providers, node-standby, remotes, s3-buckets, storage-pools, tasks, vm-ft	35	시험·자료
+crates/orbivisor-api/tests/backup_store_recover.rs	178b2593	backup-store-upkeep	2	시험·자료
+crates/orbivisor-api/tests/backup_tasks.rs	d69ee5a5	tasks	5	시험·자료
+crates/orbivisor-api/tests/buckets.rs	186ff424, f9b7d8e0	config-history, declarative-apply, declarative-compare, effective-permissions, folder-members, folder-quotas, manifest-export, permissions, s3-buckets, s3-gateway	0	시험·자료
+crates/orbivisor-api/tests/ca_requests.rs	f5f5f581	cluster-ca	0	시험·자료
+crates/orbivisor-api/tests/ceph.rs	070be330, 5f6c6fdf, e6543812, b4d26ee6, b2df812d	acme-certificates, api-availability, ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, cluster-membership, cluster-settings, node-maintenance, s3-gateway, tasks	1	시험·자료
+crates/orbivisor-api/tests/ceph_tasks.rs	e65f5865, 186ff424, f9b7d8e0, 5f6c6fdf, b4d26ee6, f5f5f581, b2df812d	ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, s3-gateway, shared-folders, tasks	1	시험·자료
+crates/orbivisor-api/tests/common/mod.rs	36b86450, 3db771e2	—	0	시험·자료 · 공통 시험 환경 및 가짜 저장소
+crates/orbivisor-api/tests/drain.rs	d69ee5a5	node-maintenance, version-compat	2	시험·자료
+crates/orbivisor-api/tests/fleet.rs	29f77635	fleet-view, remotes	0	시험·자료
+crates/orbivisor-api/tests/fleet_move.rs	3db771e2, 506af8eb	fleet-incoming, fleet-move, fleet-receive	0	시험·자료
+crates/orbivisor-api/tests/guest_patches.rs	29f77635	guest-patches, tasks	4	시험·자료
+crates/orbivisor-api/tests/lb_tls.rs	f5f5f581	acme-certificates, declarative-apply, declarative-compare, lb-tls, manifest-export, permissions	0	시험·자료
+crates/orbivisor-api/tests/node_power.rs	b4d26ee6	dpm, node-standby	1	시험·자료
+crates/orbivisor-api/tests/remotes.rs	29f77635	remote-proxy, remotes	1	시험·자료
+crates/orbivisor-api/tests/shares.rs	f9b7d8e0	declarative-apply, declarative-compare, effective-permissions, fleet-move, folder-members, folder-quotas, manifest-export, permissions, shared-folders, storage-pools	3	시험·자료
+crates/orbivisor-api/tests/two_nodes.rs	b2df812d	ai-chat, effective-permissions, fleet-receive, fleet-view, live-migration, node-maintenance, state-backup	25	시험·자료
+crates/orbivisor-api/tests/vip.rs	5f6c6fdf, b4d26ee6, f5f5f581	api-availability, s3-gateway	0	시험·자료
+crates/orbivisor-cluster/src/folders.rs	f9b7d8e0	folder-members, folder-quotas, folder-spaces, folders, s3-buckets	9	구현
+crates/orbivisor-driver/src/ceph/conf.rs	b2df812d	ceph-keys, ceph-setup	0	구현
+crates/orbivisor-driver/src/ceph/fs.rs	f5f5f581, b2df812d	ceph-fs, ceph-keys, ceph-lifecycle, ceph-setup, s3-gateway	0	구현
+crates/orbivisor-driver/src/ceph/host.rs	070be330, b2df812d	ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, s3-gateway	1	구현
+crates/orbivisor-driver/src/ceph/install.rs	5f6c6fdf, f5f5f581, b2df812d	ceph-fs, ceph-setup, s3-gateway	0	구현
+crates/orbivisor-driver/src/ceph/lifecycle.rs	f9b7d8e0, e6543812	ceph-fs, ceph-lifecycle	1	구현
+crates/orbivisor-driver/src/ceph/maintenance.rs	f9b7d8e0, f5f5f581, b2df812d	ceph-lifecycle, s3-gateway	1	구현
+crates/orbivisor-driver/src/ceph/mod.rs	f9b7d8e0, b2df812d	—	0	구현 · 모듈 등록 및 공개 항목
+crates/orbivisor-driver/src/ceph/policy.rs	b2df812d	ceph-fs, ceph-pools, s3-gateway	0	구현
+crates/orbivisor-driver/src/ceph/rgw.rs	186ff424, f9b7d8e0, 5f6c6fdf, e6543812, f5f5f581, b2df812d	ceph-lifecycle, s3-gateway	0	구현
+crates/orbivisor-driver/src/ceph/s3_users.rs	f9b7d8e0	s3-buckets	0	구현
+crates/orbivisor-driver/src/journal.rs	5f6c6fdf	diagnose	1	구현
+crates/orbivisor-driver/src/lib.rs	f5f5f581	—	0	구현 · 모듈 등록 및 공개 항목
+crates/orbivisor-driver/src/mounts.rs	3db771e2, 070be330	ceph-fs, ha-checks, storage-pools	0	구현
+crates/orbivisor-driver/src/qemu/ft.rs	d69ee5a5	vm-ft	2	구현
+crates/orbivisor-driver/src/storage.rs	3db771e2, 070be330	ceph-keys, fleet-receive, shared-folders, storage-pools	14	구현
+crates/orbivisor-driver/src/vip.rs	f5f5f581	api-availability, s3-gateway	0	구현
+crates/orbivisor-driver/src/virtiofs.rs	3db771e2	shared-folders	0	구현
+crates/orbivisor-pki/src/lib.rs	f5f5f581, b2df812d	api-availability, cluster-ca, fleet-move	2	구현
+crates/orbivisor-pki/src/request.rs	f5f5f581, b2df812d	cluster-ca	0	구현
+crates/orbivisor-pki/src/rotation.rs	f5f5f581, b2df812d	cluster-ca	0	구현
+crates/orbivisor-store/src/backend/mod.rs	f9b7d8e0	—	0	구현 · S3 저장소 모듈과 가짜 클라이언트·게이트웨이
+crates/orbivisor-store/src/backend/s3.rs	f9b7d8e0	backup-store-upkeep	1	구현 · S3 저장소 모듈과 가짜 클라이언트·게이트웨이
+crates/orbivisor-store/src/backend/s3_admin.rs	186ff424, f9b7d8e0	s3-buckets	0	구현 · S3 저장소 모듈과 가짜 클라이언트·게이트웨이
+crates/orbivisor-store/src/fake_gateway.rs	186ff424, f9b7d8e0	—	0	구현 · S3 저장소 모듈과 가짜 클라이언트·게이트웨이
+crates/orbivisor-store/src/fake_s3.rs	f9b7d8e0	—	0	구현 · S3 저장소 모듈과 가짜 클라이언트·게이트웨이
+crates/orbivisor-store/src/lib.rs	f9b7d8e0	—	0	구현 · S3 저장소 모듈과 가짜 클라이언트·게이트웨이
+crates/orbivisor-types/src/acme.rs	b2df812d	acme-certificates, config-history	0	구현
+crates/orbivisor-types/src/alert.rs	f9b7d8e0, b4d26ee6	acme-certificates, alert-defaults, alert-rule-builder, alert-rules, alerts, apply-sets, backup-store-upkeep, declarative-compare, diagnose, energy, home-attention, key-providers, manifest-export, remotes, s3-buckets, storage-pools, tasks, vm-ft, watch-stream	34	구현
+crates/orbivisor-types/src/alert/tree.rs	f9b7d8e0	alert-rules	2	구현
+crates/orbivisor-types/src/authz.rs	f9b7d8e0	alert-rules, alerts, cluster-settings, effective-permissions, fleet-move, folder-members, folder-quotas, manifest-export, node-maintenance, node-standby, permissions, remotes, s3-buckets, state-backup, user-groups, users, watch-stream	13	구현
+crates/orbivisor-types/src/backup_store.rs	178b2593	backup-store-upkeep, declarative-compare	1	구현
+crates/orbivisor-types/src/bucket.rs	f9b7d8e0	s3-buckets	0	구현
+crates/orbivisor-types/src/bucket_policy.rs	186ff424, f9b7d8e0	s3-buckets	0	구현
+crates/orbivisor-types/src/ca.rs	b2df812d	—	0	구현 · 게이트웨이 서명 용도
+crates/orbivisor-types/src/ceph.rs	070be330, f9b7d8e0, e6543812, b4d26ee6, f5f5f581, b2df812d	alert-rules, ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, cluster-membership, s3-gateway, shared-folders	1	구현
+crates/orbivisor-types/src/container.rs	f9b7d8e0, b2df812d	shared-folders	2	구현
+crates/orbivisor-types/src/diagnose.rs	f9b7d8e0, b4d26ee6	diagnose	0	구현
+crates/orbivisor-types/src/fleet_move.rs	3db771e2	fleet-incoming, fleet-move, fleet-receive	0	구현
+crates/orbivisor-types/src/folder.rs	f9b7d8e0	folder-members, folder-quotas, folder-spaces, folders, inventory-view, permissions	1	구현
+crates/orbivisor-types/src/ft.rs	d69ee5a5, f9b7d8e0, b2df812d	guest-patches, ha-checks, node-maintenance, shared-folders, vm-ft	18	구현
+crates/orbivisor-types/src/lib.rs	f9b7d8e0, b2df812d	—	0	구현 · 모듈 등록 및 공개 항목
+crates/orbivisor-types/src/manifest.rs	f9b7d8e0	apply-sets, config-history, declarative-apply, declarative-compare, manifest-export, s3-buckets	3	구현
+crates/orbivisor-types/src/node.rs	f9b7d8e0, b4d26ee6, b2df812d	ai-chat, alert-defaults, alert-rules, alerts, api-availability, ceph-keys, ceph-lifecycle, ceph-setup, cluster-upgrade, diagnose, dpm, energy, fleet-move, fleet-view, folder-spaces, ha-checks, key-providers, license, live-migration, node-maintenance, os-patches, state-backup, user-groups, users, version-compat, watch-stream	74	구현
+crates/orbivisor-types/src/quota.rs	f9b7d8e0	folder-quotas, folder-spaces, s3-buckets, vm-ft	2	구현
+crates/orbivisor-types/src/resource.rs	f9b7d8e0	apply-sets, ceph-fs, config-history, state-backup, user-groups, users	8	구현
+crates/orbivisor-types/src/s3.rs	178b2593, b4d26ee6, b2df812d	cluster-membership, s3-gateway	0	구현
+crates/orbivisor-types/src/sealed.rs	f9b7d8e0	ceph-fs, config-history	3	구현
+crates/orbivisor-types/src/task.rs	f9b7d8e0, e6543812, b2df812d	ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, cluster-ca, cluster-upgrade, declarative-apply, dpm, guest-patches, os-patches, s3-gateway, shared-folders, state-backup, tasks, vm-ft	16	구현
+crates/orbivisorctl/src/alerts.rs	f9b7d8e0, b4d26ee6	alert-defaults, alert-rule-builder, alert-rules, alerts, vm-ft	2	구현
+crates/orbivisorctl/src/bucket.rs	ef823ee7, f9b7d8e0	s3-buckets	0	구현
+crates/orbivisorctl/src/ca.rs	f5f5f581	cluster-ca	0	구현
+crates/orbivisorctl/src/ceph.rs	e6543812	ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, s3-gateway	1	구현
+crates/orbivisorctl/src/ceph_s3.rs	e6543812	s3-gateway	0	구현
+crates/orbivisorctl/src/cli.rs	f9b7d8e0	api-availability, cluster-ca, cluster-membership, cluster-settings, declarative-compare, energy, ha-checks, license, live-migration, manifest-export, node-maintenance, remote-proxy, remotes, security-baseline, storage-pools, tasks, telemetry, users, version-compat	80	구현
+crates/orbivisorctl/src/declarative.rs	f9b7d8e0	apply-sets, declarative-apply, declarative-compare, manifest-export, s3-buckets	0	구현
+crates/orbivisorctl/src/ft.rs	d69ee5a5	vm-ft	0	구현
+crates/orbivisorctl/src/lib.rs	f9b7d8e0, e6543812	—	0	구현 · 모듈 등록 및 공개 항목
+crates/orbivisord/src/bootstrap.rs	b2df812d	acme-certificates, api-availability, cluster-ca, cluster-membership, cluster-upgrade, license, node-standby, security-baseline, shared-folders, storage-pools, version-compat	28	구현
+crates/orbivisord/src/check_state.rs	f9b7d8e0	—	1	구현 · 버킷 상태의 역직렬화
+crates/orbivisord/src/checks.rs	070be330	ha-checks, security-baseline, shared-folders, tasks	17	구현
+crates/orbivisord/src/data-format.txt	5f158e00, e6543812, b4d26ee6, f5f5f581, b2df812d	version-compat	1	구현
+crates/orbivisord/src/member.rs	f9b7d8e0, f5f5f581	acme-certificates, ai-chat, alerts, api-availability, cluster-membership, cluster-upgrade, guest-patches, os-patches, shared-folders, storage-pools, telemetry, version-compat, vm-ft	33	구현
+crates/orbivisord/src/pools.rs	3db771e2, 070be330	ceph-fs, ceph-keys, shared-folders, storage-pools	5	구현
+crates/orbivisord/tests/upgrade.rs	e6543812	alert-defaults, alert-rules, ceph-keys, ceph-lifecycle, ceph-pools, cluster-settings, cluster-upgrade, dpm, folder-spaces, s3-gateway, version-compat, watch-stream	24	시험·자료
+docs/guide/access.md	3d0ee9b6	apply-sets, config-history, declarative-apply, energy, tasks, users	17	문서
+docs/guide/backup.md	178b2593, 3d0ee9b6	alert-defaults, backup-store-upkeep, cluster-membership, folder-quotas, remote-proxy, remotes, state-backup, users, web-shell	22	문서
+docs/guide/cluster.md	f9b7d8e0, b4d26ee6	acme-certificates, alert-defaults, alert-rule-builder, alert-rules, alerts, api-availability, cluster-ca, cluster-membership, cluster-upgrade, key-providers, node-maintenance	27	문서
+docs/guide/development.md	3d0ee9b6	—	1	문서 · 개발 안내 변경
+docs/guide/fleet.md	3d0ee9b6, 3db771e2, 506af8eb	fleet-incoming, fleet-move, fleet-receive, fleet-remote-screens, fleet-view, remote-proxy, remotes	0	문서
+docs/guide/folders.md	3d0ee9b6	effective-permissions, folder-members, folder-quotas, folder-spaces, folders, inventory-view, node-maintenance, permission-screens, permissions, security-baseline, storage-pools, user-groups, users, watch-stream	16	문서
+docs/guide/ft.md	d69ee5a5, 44910ed2	cluster-upgrade, vm-ft	7	문서
+docs/guide/glossary.md	d69ee5a5	energy, node-standby	2	문서
+docs/guide/patching.md	3d0ee9b6	cluster-upgrade, guest-patches, live-migration, os-patches, telemetry, version-compat	7	문서
+docs/guide/storage.md	ef823ee7, 186ff424, f9b7d8e0	ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, cluster-membership, s3-buckets, s3-gateway, shared-folders, storage-pools	17	문서
+docs/guide/web-ui.md	3d0ee9b6	alert-defaults, alert-rule-builder, apply-sets, command-palette, declarative-compare, energy, folder-members, home-attention, home-dashboard, infra-map, infra-map-controls, inventory-view, license, manifest-export, node-standby, screen-learning, settings-ui, tasks, user-preferences, users, watch-stream, web-shell	28	문서
+docs/index.md	3d0ee9b6, f9b7d8e0	—	1	문서 · 사용자 안내 목차 및 링크
+docs/superpowers/plans/2026-12-30-plan195-s3-1-gateway.md	b2df812d, 928b7873	s3-gateway	0	문서
+docs/superpowers/plans/2026-12-30-plan195-s3-2-buckets.md	928b7873	s3-buckets	0	문서
+docs/superpowers/specs/2026-12-30-plan195-s3-design.md	928b7873, f2f43e13	s3-buckets, s3-gateway	0	문서
+docs/superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md	3d0ee9b6	infra-map-controls, security-baseline	0	문서
+packaging/qemu-ft/pflash-postload.patch	77c832fd	vm-ft	0	구현
+packaging/qemu-ft/qemu.lock	77c832fd	vm-ft	0	구현
+web/e2e/overcommit.spec.ts	18303290	—	0	웹 · 설정 저장 구역의 새 이름
+web/e2e/vm.spec.ts	560d3aea	command-palette, infra-map, infra-map-controls	0	웹 · 설정 저장 구역의 새 이름
+web/src/App.tsx	df9b89af, 02fb7632	fleet-remote-screens, web-shell	0	웹
+web/src/accounts/TwoFactorPages.test.tsx	560d3aea	—	1	시험·자료 · 변경 화면 회귀 시험
+web/src/accounts/UsersPage.test.tsx	df9b89af	users	0	시험·자료
+web/src/accounts/UsersPage.tsx	df9b89af	permission-screens, users	1	웹
+web/src/accounts/create/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/alerts/create/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/alerts/rules.ts	02fb7632, b4d26ee6	alert-defaults, alert-rule-builder, alert-rules, alerts, home-attention	1	웹
+web/src/api/schema.d.ts	3db771e2, 070be330, 6d619837, e6543812, b4d26ee6	—	0	웹 · API 응답과 요청의 타입 선언
+web/src/api/scope.tsx	df9b89af	command-palette, fleet-remote-screens	0	웹
+web/src/assistant/AiSettingsPage.test.tsx	560d3aea	—	2	시험·자료 · 변경 화면 회귀 시험
+web/src/assistant/AssistantDrawer.test.tsx	560d3aea	ai-chat, diagnose	1	시험·자료
+web/src/assistant/AssistantDrawer.tsx	df9b89af	ai-chat, diagnose	1	웹
+web/src/assistant/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/assistant/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/audit/i18n/en.json	560d3aea, 02fb7632, e6543812	—	1	웹 · 번역·표시 문구 및 도움말
+web/src/audit/i18n/ko.json	560d3aea, 02fb7632, e6543812	—	2	웹 · 번역·표시 문구 및 도움말
+web/src/auth/permissions.ts	02fb7632	command-palette, effective-permissions, home-dashboard, infra-map, infra-map-controls, permission-screens, screen-learning, watch-stream, web-shell	2	웹
+web/src/auth/permissions62.test.ts	02fb7632	effective-permissions	0	시험·자료
+web/src/backups/create/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/backups/guard.test.tsx	560d3aea	—	3	시험·자료 · 변경 화면 회귀 시험
+web/src/buckets/BucketForm.tsx	186ff424, 02fb7632, fc8602ab	s3-buckets	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/BucketPage.tsx	186ff424, fc8602ab	s3-buckets	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/BucketStateChip.tsx	186ff424, fc8602ab	—	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/BucketsPage.tsx	186ff424, 02fb7632, fc8602ab	s3-buckets	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/ConnectionGuide.tsx	186ff424, 02fb7632, fc8602ab	s3-buckets	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/DeleteBucket.tsx	186ff424, fc8602ab	s3-buckets	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/S3Section.tsx	178b2593, 186ff424, 02fb7632, fc8602ab	s3-gateway	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/SecretDialog.tsx	186ff424, 02fb7632, fc8602ab	s3-buckets	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/buckets.test.tsx	186ff424, 02fb7632, fc8602ab	s3-buckets, s3-gateway	0	시험·자료 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/buckets.ts	186ff424, 02fb7632, fc8602ab	s3-buckets	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/i18n/en.json	178b2593, 186ff424, fc8602ab	—	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/i18n/ko.json	178b2593, 560d3aea, 186ff424, fc8602ab	—	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/keys.tsx	186ff424, 02fb7632, fc8602ab	s3-buckets	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/s3.ts	02fb7632, fc8602ab	s3-gateway	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/buckets/strings.ts	fc8602ab	—	0	웹 · S3 버킷과 키, 접속 설정 및 상태 표현
+web/src/capacity/PowerTab.tsx	df9b89af	dpm	0	웹
+web/src/ceph/CephPage.test.tsx	070be330	ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup	0	시험·자료
+web/src/ceph/CephStatusView.tsx	02fb7632	ceph-fs, ceph-keys, ceph-lifecycle, ceph-setup, s3-gateway	0	웹
+web/src/ceph/create/quick.test.tsx	070be330	ceph-fs, ceph-pools	0	시험·자료
+web/src/ceph/create/quick.tsx	070be330	ceph-fs, ceph-pools, ceph-setup	0	웹
+web/src/ceph/fs.tsx	070be330	ceph-fs	0	웹
+web/src/certs/create/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/certs/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/clusterMap/ClusterMapDrag.test.tsx	29cc556f	infra-map-controls, live-migration	0	시험·자료
+web/src/clusterMap/ClusterMapPage.test.tsx	29cc556f	infra-map, infra-map-controls	1	시험·자료
+web/src/clusterMap/InfraMap.tsx	29cc556f	infra-map, infra-map-controls, live-migration	2	웹
+web/src/clusterMap/MapDrawer.tsx	29cc556f	infra-map, infra-map-controls	0	웹
+web/src/clusterMap/MapScene.dom.test.tsx	29cc556f	infra-map, infra-map-controls	1	시험·자료
+web/src/clusterMap/MapScene.tsx	29cc556f, be9c3c41	infra-map, infra-map-controls, live-migration	1	웹
+web/src/clusterMap/MapSheet.tsx	29cc556f	infra-map-controls	1	웹
+web/src/clusterMap/drop.test.ts	29cc556f	live-migration	0	시험·자료
+web/src/clusterMap/drop.ts	29cc556f	live-migration	1	웹
+web/src/clusterMap/i18n/en.json	29cc556f	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/clusterMap/i18n/ko.json	29cc556f	infra-map	1	웹
+web/src/clusterMap/keys.test.ts	29cc556f	—	0	시험·자료 · 그림 키 조작 제거
+web/src/clusterMap/keys.ts	29cc556f	—	0	웹 · 그림 키 조작 제거
+web/src/clusterMap/layout.ts	29cc556f	infra-map, infra-map-controls	2	웹
+web/src/clusterMap/sceneMove.ts	29cc556f	live-migration	0	웹
+web/src/clusterMap/selection.ts	29cc556f	infra-map, infra-map-controls	2	웹
+web/src/clusterMap/useMapDrag.ts	29cc556f	live-migration	0	웹
+web/src/components/CreateSheet.test.tsx	df9b89af	—	0	시험·자료 · 변경 화면 회귀 시험
+web/src/components/DetailLayout.tsx	df9b89af	—	0	웹 · 화면 구성 및 공통 옆 칸 폭 조절
+web/src/components/EmptyState.tsx	560d3aea	web-shell	0	웹
+web/src/components/PageHeader.tsx	560d3aea	web-shell	0	웹
+web/src/components/ResizableSheet.tsx	df9b89af	—	0	웹 · 공통 sheet 및 resize 모듈로 이동
+web/src/components/blocks.test.tsx	df9b89af	—	0	시험·자료 · 변경 화면 회귀 시험
+web/src/components/data-table/DataTable.tsx	df9b89af	infra-map, infra-map-controls, live-migration	2	웹
+web/src/components/resize.test.tsx	df9b89af	ai-chat, settings-ui, tasks, user-preferences	0	시험·자료
+web/src/components/resize.tsx	df9b89af	ai-chat, home-dashboard, infra-map, inventory-view, settings-ui, tasks, user-preferences	0	웹
+web/src/components/tables.test.ts	df9b89af	—	1	시험·자료 · 변경 화면 회귀 시험
+web/src/components/ui/sheet.tsx	df9b89af	ai-chat, infra-map, infra-map-controls, tasks, user-preferences	0	웹
+web/src/components/ui/sizes.test.tsx	df9b89af	—	0	시험·자료 · 변경 화면 회귀 시험
+web/src/components/ui/sizes.ts	df9b89af	infra-map	0	웹
+web/src/composer/Composer.tsx	df9b89af	fleet-move	1	웹
+web/src/composer/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/composer/style.tsx	df9b89af	—	0	웹 · 화면 구성 및 공통 옆 칸 폭 조절
+web/src/dashboard/Attention.tsx	df9b89af	home-attention, license	0	웹
+web/src/dashboard/ClusterDashboard.test.tsx	560d3aea	home-attention, home-dashboard	2	시험·자료
+web/src/dashboard/EnergyWidget.tsx	df9b89af	energy	0	웹
+web/src/dashboard/NodesOverview.test.tsx	560d3aea	alert-defaults, home-dashboard, infra-map	2	시험·자료
+web/src/dashboard/edit/EditMode.tsx	df9b89af	home-dashboard	0	웹
+web/src/dashboard/edit/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/dashboard/edit/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/declarative/ApplySetPage.test.tsx	560d3aea	apply-sets, manifest-export	0	시험·자료
+web/src/declarative/i18n/en.json	560d3aea	apply-sets	0	웹
+web/src/declarative/i18n/ko.json	560d3aea	apply-sets	0	웹
+web/src/diagnose/Conclusion.tsx	df9b89af	diagnose	0	웹
+web/src/diagnose/DiagnosePage.tsx	df9b89af	diagnose	0	웹
+web/src/diagnose/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/diagnose/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/dr/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/dr/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/energy/i18n/en.json	df9b89af	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/energy/i18n/ko.json	df9b89af	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/exports/i18n/ko.json	560d3aea	—	1	웹 · 번역·표시 문구 및 도움말
+web/src/fleet/FleetMoveProgress.tsx	df9b89af	fleet-move	0	웹
+web/src/fleet/FleetPage.test.tsx	560d3aea	fleet-view	0	시험·자료
+web/src/fleet/RemoteScope.test.tsx	df9b89af	fleet-remote-screens	0	시험·자료
+web/src/fleet/RemoteScopeLayout.tsx	df9b89af	fleet-remote-screens	0	웹
+web/src/fleet/i18n/en.json	560d3aea, df9b89af	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/fleet/i18n/ko.json	560d3aea, df9b89af	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/flows/FirewallHeader.tsx	560d3aea	—	1	웹 · 공통 화면 제목과 도움말 연동
+web/src/gpu/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/gpu/use/GpuSlot.test.tsx	560d3aea	—	1	시험·자료 · 변경 화면 회귀 시험
+web/src/gpu/use/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/gpu/use/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/guide/Manual.test.tsx	560d3aea	command-palette, screen-learning	0	시험·자료 · 페이지 도움말과 역할별 내용
+web/src/guide/Manual.tsx	560d3aea	screen-learning	0	웹 · 페이지 도움말과 역할별 내용
+web/src/guide/PageGuide.tsx	560d3aea	—	0	웹 · 도움말 매뉴얼로 대체
+web/src/guide/PageLesson.test.tsx	560d3aea	screen-learning, web-shell	0	시험·자료 · 페이지 도움말과 역할별 내용
+web/src/guide/PageLesson.tsx	560d3aea	screen-learning, web-shell	0	웹 · 페이지 도움말과 역할별 내용
+web/src/guide/access.ts	560d3aea	screen-learning	0	웹 · 페이지 도움말과 역할별 내용
+web/src/guide/i18n/en.json	560d3aea	—	0	웹 · 페이지 도움말과 역할별 내용
+web/src/guide/i18n/ko.json	560d3aea	—	0	웹 · 페이지 도움말과 역할별 내용
+web/src/guide/path.ts	560d3aea, 02fb7632	screen-learning, web-shell	0	웹 · 페이지 도움말과 역할별 내용
+web/src/guide/steps.ts	560d3aea	web-shell	0	웹 · 페이지 도움말과 역할별 내용
+web/src/guide/strings.ts	560d3aea	—	0	웹 · 페이지 도움말과 역할별 내용
+web/src/ha-checks/HaCheckEditor.tsx	df9b89af	—	1	웹 · 화면 구성 및 공통 옆 칸 폭 조절
+web/src/help/HelpBody.tsx	560d3aea	web-shell	0	웹 · 도움말 자료 및 도해
+web/src/help/HelpPanel.test.tsx	560d3aea	web-shell	0	시험·자료 · 도움말 자료 및 도해
+web/src/help/HelpPanel.tsx	560d3aea, df9b89af	web-shell	0	웹 · 도움말 자료 및 도해
+web/src/help/diagramIds.ts	560d3aea, 02fb7632	lb-tls	1	웹 · 도움말 자료 및 도해
+web/src/help/diagrams/flows.ts	560d3aea, 02fb7632	—	0	웹 · 도움말 자료 및 도해
+web/src/help/diagrams/index.tsx	560d3aea	lb-tls	1	웹 · 도움말 자료 및 도해
+web/src/help/i18n/en.json	44e0abeb, 560d3aea, 02fb7632	—	0	웹 · 도움말 자료 및 도해
+web/src/help/i18n/ko.json	560d3aea, 02fb7632	screen-learning	1	웹 · 도움말 자료 및 도해
+web/src/help/pageTopic.ts	560d3aea	web-shell	0	웹 · 도움말 자료 및 도해
+web/src/history/describe.test.ts	02fb7632	apply-sets	0	시험·자료
+web/src/history/i18n/en.json	560d3aea, 02fb7632	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/history/i18n/ko.json	560d3aea, 02fb7632	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/i18n/en.json	44e0abeb, 560d3aea, df9b89af, 186ff424, 02fb7632, e6543812, b4d26ee6	—	1	웹 · 번역·표시 문구 및 도움말
+web/src/i18n/i18n.test.ts	560d3aea, 02fb7632, b4d26ee6	—	1	시험·자료 · 변경 화면 회귀 시험
+web/src/i18n/ko.json	560d3aea, df9b89af, 186ff424, 02fb7632, e6543812, b4d26ee6	alerts, ceph-keys, cluster-membership, command-palette, node-maintenance, telemetry, users, vm-ft	10	웹
+web/src/index.css	560d3aea	—	0	웹 · 공통 폭 및 스타일 정의
+web/src/inventory/ContentsPane.tsx	02fb7632	folder-members, inventory-view	0	웹
+web/src/inventory/InventoryPage.tsx	df9b89af	folder-members, folder-quotas, folder-spaces, folders, inventory-view	0	웹
+web/src/inventory/MembersPanel.tsx	df9b89af	inventory-view, permission-screens	0	웹
+web/src/inventory/i18n/en.json	560d3aea, 02fb7632	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/inventory/i18n/ko.json	560d3aea, 02fb7632	inventory-view	0	웹
+web/src/inventory/model.ts	02fb7632	folder-members, folder-spaces, inventory-view	0	웹
+web/src/layout/AppLayout.test.tsx	560d3aea, df9b89af	home-attention, settings-ui, web-shell	2	시험·자료
+web/src/layout/AppLayout.tsx	560d3aea	cluster-upgrade, command-palette, fleet-remote-screens, inventory-view, key-providers, license, os-patches, permission-screens, security-baseline, settings-ui, telemetry, user-groups, users, web-shell	2	웹
+web/src/layout/HeaderTools.tsx	560d3aea	command-palette, fleet-remote-screens, web-shell	0	웹
+web/src/layout/NotificationBell.tsx	df9b89af	tasks	0	웹
+web/src/layout/ShortcutsHelp.tsx	560d3aea	web-shell	0	웹
+web/src/layout/UserMenu.tsx	560d3aea	users, web-shell	0	웹
+web/src/layout/nav.test.ts	df9b89af	cluster-settings, cluster-upgrade, fleet-remote-screens, inventory-view, key-providers, license, os-patches, permission-screens, remotes, security-baseline, settings-ui, telemetry, user-groups, users, web-shell	1	시험·자료
+web/src/layout/nav.ts	560d3aea, df9b89af, 02fb7632	acme-certificates, cluster-settings, cluster-upgrade, command-palette, fleet-remote-screens, home-attention, inventory-view, key-providers, license, os-patches, permission-screens, remotes, screen-learning, security-baseline, settings-ui, telemetry, user-groups, users, web-shell	7	웹
+web/src/layout/useCanOpen.test.tsx	df9b89af	web-shell	0	시험·자료
+web/src/layout/useCanOpen.ts	df9b89af	web-shell	0	웹
+web/src/lb/lb.ts	02fb7632	—	2	웹 · S3에서도 쓰는 인증서 참조 변환을 공개
+web/src/lib/guides.test.tsx	560d3aea	—	0	시험·자료 · 기존 설명 표시 설정 제거
+web/src/lib/guides.ts	560d3aea	—	0	웹 · 기존 설명 표시 설정 제거
+web/src/lib/prefsSync.ts	560d3aea	command-palette, home-attention, home-dashboard, infra-map, user-preferences, web-shell	2	웹
+web/src/lib/shortcuts.test.ts	560d3aea	command-palette, web-shell	0	시험·자료
+web/src/lib/shortcuts.ts	560d3aea	command-palette, infra-map-controls, web-shell	1	웹
+web/src/main.tsx	560d3aea	web-shell	0	웹
+web/src/migrate/create/remote.tsx	df9b89af	fleet-move	0	웹
+web/src/migrate/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/migrate/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/networks/create/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/nodeGroups/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/nodes/NodeDetailPage.test.tsx	560d3aea	diagnose, live-migration	3	시험·자료
+web/src/nodes/NodesPage.test.tsx	560d3aea	cluster-membership, node-maintenance	9	시험·자료
+web/src/pages/DashboardPage.test.tsx	560d3aea	home-attention, home-dashboard, license, version-compat	1	시험·자료
+web/src/pages/DashboardPage.tsx	560d3aea, df9b89af	alert-defaults, energy, home-attention, home-dashboard, infra-map, infra-map-controls	2	웹
+web/src/patches/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/patches/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/patches/patches.test.tsx	560d3aea	guest-patches, os-patches	1	시험·자료
+web/src/permissions/GroupsPage.tsx	df9b89af	user-groups	0	웹
+web/src/permissions/PermissionsPanel.tsx	df9b89af	fleet-remote-screens, permission-screens	0	웹
+web/src/permissions/RolesPage.test.tsx	df9b89af	permission-screens	0	시험·자료
+web/src/permissions/RolesPage.tsx	df9b89af	permission-screens, web-shell	0	웹
+web/src/permissions/SettingsPermissionsPage.tsx	df9b89af	—	0	웹 · 그룹과 통합 역할·권한 화면으로 이동
+web/src/permissions/i18n/en.json	df9b89af, 02fb7632	permission-screens	0	웹
+web/src/permissions/i18n/ko.json	560d3aea, df9b89af, 02fb7632	permission-screens	0	웹
+web/src/permissions/permissions.test.tsx	df9b89af	permission-screens, user-groups	0	시험·자료
+web/src/placement/create/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/releases/notes/0.1.62.md	178b2593, 560d3aea, 3db771e2, be9c3c41, fc8602ab	—	0	웹 · 0.1.62 릴리스 노트
+web/src/remotes/RemotesManagePage.test.tsx	560d3aea	remotes	0	시험·자료
+web/src/remotes/RemotesPage.test.tsx	560d3aea	remotes	0	시험·자료
+web/src/remotes/RemotesPage.tsx	560d3aea	remotes	0	웹
+web/src/remotes/create/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/remotes/create/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/roleMenus/RoleMenus.test.tsx	560d3aea, df9b89af	web-shell	0	시험·자료
+web/src/roleMenus/RoleMenus.tsx	560d3aea, df9b89af	permission-screens, web-shell	0	웹
+web/src/roleMenus/RoleMenusPage.tsx	df9b89af	—	0	웹 · 역할에 편입된 메뉴 편집기로 교체
+web/src/roleMenus/i18n/en.json	df9b89af	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/roleMenus/i18n/ko.json	560d3aea, df9b89af	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/routing/bgp/i18n/ko.json	44e0abeb, 560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/rules/expr.test.ts	02fb7632, b4d26ee6	alert-rule-builder	0	시험·자료
+web/src/rules/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/rules/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/rules/tree.ts	02fb7632, b4d26ee6	alert-rule-builder, alert-rules	1	웹
+web/src/sdn/mirrors/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/security-groups/SecurityGroupsPage.test.tsx	560d3aea	—	1	시험·자료 · 변경 화면 회귀 시험
+web/src/security/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/security/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/settings/AuditSection.test.tsx	560d3aea	—	1	시험·자료 · 변경 화면 회귀 시험
+web/src/settings/ClusterUpgradeSection.test.tsx	560d3aea	cluster-upgrade	3	시험·자료
+web/src/settings/EnergySection.test.tsx	560d3aea	dpm, energy, settings-ui	0	시험·자료
+web/src/settings/HostTrustSection.test.tsx	560d3aea	settings-ui	1	시험·자료
+web/src/settings/LockdownSection.test.tsx	560d3aea	settings-ui	1	시험·자료
+web/src/settings/MemoryReclaimSection.test.tsx	560d3aea	settings-ui	1	시험·자료
+web/src/settings/OvercommitSection.test.tsx	560d3aea	settings-ui	0	시험·자료
+web/src/settings/PrometheusSection.test.tsx	560d3aea	—	1	시험·자료 · 변경 화면 회귀 시험
+web/src/settings/SettingsLayout.tsx	df9b89af	settings-ui	0	웹
+web/src/settings/SettingsPage.test.tsx	560d3aea	settings-ui, telemetry	2	시험·자료
+web/src/settings/StateBackupSection.test.tsx	560d3aea, 2f4789b4, 070be330	state-backup	0	시험·자료
+web/src/settings/StateBackupSection.tsx	2f4789b4, 070be330	state-backup	0	웹
+web/src/settings/VotersSection.test.tsx	560d3aea	—	2	시험·자료 · 변경 화면 회귀 시험
+web/src/settings/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/settings/i18n/ko.json	560d3aea	cluster-upgrade, settings-ui, telemetry	0	웹
+web/src/settings/save.test.tsx	560d3aea	settings-ui	0	시험·자료
+web/src/setup/i18n/en.json	070be330	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/setup/i18n/ko.json	560d3aea, 070be330	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/shares/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/stateHints/i18n/en.json	560d3aea, 186ff424, 02fb7632	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/stateHints/i18n/ko.json	560d3aea, 186ff424, 02fb7632	ha-checks	1	웹
+web/src/storage/balance/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/storage/create/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/storage/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/tasks/TaskDrawer.tsx	df9b89af	diagnose, tasks	0	웹
+web/src/tasks/failures/failures.test.ts	b4d26ee6	—	0	시험·자료 · 변경 화면 회귀 시험
+web/src/tasks/failures/i18n/en.json	560d3aea, 02fb7632, b4d26ee6	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/tasks/failures/i18n/ko.json	560d3aea, 02fb7632, b4d26ee6	alerts	2	웹
+web/src/tasks/target.ts	02fb7632	alert-rules, home-attention, infra-map-controls	1	웹
+web/src/tasks/tasks.ts	e6543812	infra-map-controls, tasks	2	웹
+web/src/templates/create/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/templates/create/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/test/setup.ts	02fb7632	vm-ft	0	웹
+web/src/usage/VmUsageView.test.tsx	560d3aea	—	1	시험·자료 · 변경 화면 회귀 시험
+web/src/usage/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/usage/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/vmBuilder/BuilderPage.tsx	df9b89af	—	5	웹 · 화면 구성 및 공통 옆 칸 폭 조절
+web/src/vmBuilder/i18n/en.json	560d3aea	—	1	웹 · 번역·표시 문구 및 도움말
+web/src/vmBuilder/i18n/ko.json	560d3aea	—	1	웹 · 번역·표시 문구 및 도움말
+web/src/vms/VmListPage.test.tsx	560d3aea	vm-ft	6	시험·자료
+web/src/vms/detail/FtCard.test.tsx	560d3aea	vm-ft	0	시험·자료
+web/src/vms/ft/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/vms/ft/i18n/ko.json	560d3aea	vm-ft	0	웹
+web/src/vmware/i18n/en.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말
+web/src/vmware/i18n/ko.json	560d3aea	—	0	웹 · 번역·표시 문구 및 도움말

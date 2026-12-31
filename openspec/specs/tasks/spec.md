@@ -1,6 +1,6 @@
 # tasks
 
-> 기준 main `1100a375` (2026-12-31) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181, 186, 192, 194, 199 · 안내서 `docs/guide/web-ui.md#알림-센터`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 cluster · 계보 계획 5, 12, 45, 152, 157, 175, 177, 179, 181, 186, 192, 194, 199, 201 · 안내서 `docs/guide/web-ui.md#알림-센터`
 
 ## Purpose
 
@@ -762,11 +762,13 @@ Task는 `sdn-central-rebuild`를 SDN 구성 작업으로 분류하고 대상 노
 | 서랍은 취소할 수 있는 종류에만 취소 단추를 둔다 | `web/src/tasks/TaskDrawer.tsx::CancelButton` `web/src/tasks/TaskDrawer.tsx::CANCELLABLE` `crates/orbivisor-api/src/disk_move.rs::cancel_task` | — | 코드 |
 | 웹은 그대로 다시 보낼 수 있는 실패에만 다시 하기를 둔다 | `web/src/tasks/retry.ts::retryOf` `web/src/tasks/retry.ts::retryGroup` `web/src/tasks/retry.ts::latestTasks` `web/src/tasks/useRetry.ts::useRetry` `web/src/tasks/failures/FailureExplain.tsx::FailureExplain` | `web/src/tasks/retry.test.ts` | 시험 |
 | 종의 숫자는 읽지 않은 눈여겨볼 일의 수다 | `web/src/tasks/unread.ts::noticesOf` `web/src/tasks/unread.ts::firstRead` `web/src/tasks/unread.ts::isUnread` `web/src/tasks/unread.ts::markAllRead` `web/src/tasks/unread.ts::markRead` `web/src/tasks/unread.ts::useLongRunning` `web/src/layout/NotificationBell.tsx::NotificationBell` | `web/src/tasks/NotificationCenter.test.tsx` | 시험 |
-| 알림 센터는 진행 중·실패·최근을 나눠 보인다 | `web/src/tasks/NotificationCenter.tsx::NotificationCenter` `web/src/tasks/NotificationCenter.tsx::RECENT_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_WINDOW_MS` `web/src/tasks/NotificationCenter.tsx::NOTICE_LIMIT` `web/src/components/ResizableSheet.tsx::ResizableSheetContent` `web/src/components/ResizableSheet.tsx::Edge` `web/src/layout/NotificationBell.tsx` `web/src/tasks/TaskDrawer.tsx` `web/src/tasks/NotificationCenter.tsx` `web/src/dashboard/attentionItems.ts::alertRuleTitle` | `web/src/tasks/NotificationCenter.test.tsx` `web/src/components/ResizableSheet.test.tsx` | 시험 |
+| 알림 센터는 진행 중·실패·최근을 나눠 보인다 | `web/src/tasks/NotificationCenter.tsx::NotificationCenter` `web/src/tasks/NotificationCenter.tsx::RECENT_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_LIMIT` `web/src/tasks/NotificationCenter.tsx::FAILED_WINDOW_MS` `web/src/tasks/NotificationCenter.tsx::NOTICE_LIMIT` `web/src/components/ui/sheet.tsx::ResizableContent` `web/src/components/resize.tsx::Edge` `web/src/layout/NotificationBell.tsx` `web/src/tasks/TaskDrawer.tsx` `web/src/tasks/NotificationCenter.tsx` `web/src/dashboard/attentionItems.ts::alertRuleTitle` `web/src/components/resize.tsx::useSheetWidth` | `web/src/tasks/NotificationCenter.test.tsx` `web/src/components/resize.test.tsx` | 시험 |
 | 화면 알림은 요청한 Task의 결과를 알린다 | `web/src/tasks/tasks.ts::trackTask` `web/src/tasks/tasks.ts::settleTasks` `web/src/tasks/TaskToasts.tsx::TaskToasts` | `web/src/tasks/tasks.test.tsx` | 시험 |
 | 단일 중앙 재구성은 SDN 작업으로 실행한다 | `crates/orbivisor-types/src/task.rs::is_sdn` `crates/orbivisor-api/src/tasks/sdn.rs::perform` `crates/orbivisor-api/src/tasks/sdn.rs::rebuild_central` | `crates/orbivisor-api/tests/sdn_tasks.rs::central_rebuild_replaces_the_dead_one` | 시험 |
 
 ## 확인 메모
+
+- **8c7a58b3 대조** — 게이트웨이 5종과 버킷 3종은 기능별로 생성 여부를 확인하고 `crates/orbivisor-api/src/tasks.rs::queue`는 대상별로 직렬화한다. 공통 서랍의 `center`·`task` 폭 조절과 이름별 저장을 새 구현에서 확인했다. 작은 화면과 실제 포인터 조작은 실기 미확인이다.
 
 - **1100a375 대조** — 알림 센터와 작업 상세의 독립적인 폭 저장, 기본 경보의 표시 이름을 확인했다. 취소 경로는 코드로 대조했다.
 

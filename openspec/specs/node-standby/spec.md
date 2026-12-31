@@ -1,6 +1,6 @@
 # node-standby
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 placement · 계보 계획 93, 101, 123 · 안내서 `docs/guide/energy.md#손으로-대기깨우기`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 placement · 계보 계획 93, 101, 123, 194, 195 · 안내서 `docs/guide/energy.md#손으로-대기깨우기`
 
 ## Purpose
 
@@ -51,6 +51,13 @@ API는 `dpm`을 알리지 않은 노드가 하나라도 있으면 대기·깨우
 
 API는 `POST /nodes/{key}/standby`와 `POST /nodes/{key}/power-test`를 DPM의 끄기 판정 함수로 보아, 어긋나면 409 `dpm_refused`와 `details`의
 `code`·`detail`로 거절해야 한다(SHALL).
+
+#### Scenario: MDS나 S3 게이트웨이만 맡았다
+
+- **GIVEN** 다른 거절 사유가 없는 `node2`를 Ceph의 `mds`나 `rgw`에만 올렸다
+- **WHEN** `POST /nodes/node2/standby?dry_run=true&ignore_limits=true`를 부른다
+- **THEN** 409 `dpm_refused`이고 `details.code`는 `ceph`다. 응답 없음 목록 `rgw_down`에 있어도 `rgw`에서 빠지기 전에는 게이트웨이 노드로 센다
+- **AND** 이때도 `details.detail`은 `runs Ceph daemons (mon, mgr or OSD)`다. MDS나 게이트웨이는 이 설명에 나오지 않는다
 
 #### Scenario: 거절 코드
 
@@ -579,7 +586,7 @@ CLI는 `node standby`, `node wake`, `node power-test`로 요청을 보내 돌려
 |---|---|---|---|
 | 대기와 깨우기는 그 노드의 `node.power`로 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES`, `crates/orbivisor-types/src/authz.rs::NodePower` | `crates/orbivisor-api/tests/node_power.rs::power_settings_are_kept_per_node_for_admins` | 시험 |
 | 모든 노드가 `dpm`을 알릴 때만 재우고 깨운다 | `crates/orbivisor-api/src/node_power.rs::standby_node`, `crates/orbivisor-api/src/node_power.rs::wake_node`, `crates/orbivisor-api/src/node_power.rs::power_test_node`, `crates/orbivisor-api/src/cluster.rs::missing_feature` | `crates/orbivisor-api/tests/node_power.rs::old_nodes_block_power_settings` | 시험 |
-| 손 대기는 DPM과 같은 안전 규칙으로 거절한다 | `crates/orbivisor-api/src/node_power.rs::judge`, `crates/orbivisor-api/src/node_power.rs::refused`, `crates/orbivisor-types/src/dpm.rs::judge_off` | `crates/orbivisor-api/tests/node_power.rs::manual_standby_is_judged_like_dpm`, `crates/orbivisor-types/src/dpm/tests.rs::manual_standby_is_one_node_at_a_time` | 시험 |
+| 손 대기는 DPM과 같은 안전 규칙으로 거절한다 | `crates/orbivisor-api/src/node_power.rs::judge`, `crates/orbivisor-api/src/node_power.rs::refused`, `crates/orbivisor-types/src/dpm.rs::judge_off` `crates/orbivisor-api/src/node_power.rs::collect` `crates/orbivisor-types/src/dpm.rs::cheap_rules` | `crates/orbivisor-api/tests/node_power.rs::manual_standby_is_judged_like_dpm`, `crates/orbivisor-types/src/dpm/tests.rs::manual_standby_is_one_node_at_a_time` `crates/orbivisor-api/tests/node_power.rs::power_management_keeps_gateway_and_mds_nodes_on` | 시험 |
 | 손 대기는 깨우기 시험 안 됨과 한도만 넘을 수 있다 | `crates/orbivisor-types/src/dpm.rs::cheap_rules`, `crates/orbivisor-api/src/node_power.rs::judge` | `crates/orbivisor-types/src/dpm/tests.rs::manual_standby_skips_the_wake_test_and_optionally_the_limits` | 시험 |
 | 대기는 유지보수로 두고 비운 뒤에 끈다 | `crates/orbivisor-api/src/node_power.rs::begin_standby`, `crates/orbivisor-api/src/node_power.rs::power_sequence_with`, `crates/orbivisor-types/src/dpm.rs::advance` | `crates/orbivisor-api/tests/node_power.rs::a_node_goes_to_standby_and_wakes_by_bmc`, `crates/orbivisor-types/src/dpm/tests.rs::advance_table` | 시험 (실기 미확인) |
 | 끄지 못한 노드는 `active`로 되돌린다 | `crates/orbivisor-types/src/dpm.rs::advance`, `crates/orbivisor-api/src/node_power.rs::power_sequence_with`, `crates/orbivisor-api/src/node_power.rs::begin_standby` | `crates/orbivisor-types/src/dpm/tests.rs::advance_table` | 시험 (실기 미확인) |
@@ -605,6 +612,8 @@ CLI는 `node standby`, `node wake`, `node power-test`로 요청을 보내 돌려
 
 ## 확인 메모
 
+- **문서와 코드의 차이** — `D-117`에서 다룬 거절 동작과 함께 안내 문구도 확인했다. MDS나 게이트웨이만 있어도 거절 사유에서 mon·mgr·OSD만 열거한다. `crates/orbivisor-types/src/dpm.rs::cheap_rules`가 만든 글을 `crates/orbivisor-api/src/node_power.rs::refused`가 그대로 보낸다. 해당 시험에서는 거절 코드만 확인한다.
+- **계보** — 계획 194·195의 데몬 역할을 전원 관리 판정에 반영했다. 시험은 수동 대기 미리보기의 두 역할을 따로 확인하며 응답 없음과 실제 전원 차단은 실행하지 않는다. 깨우기 설정 형식은 `node-power-settings`에서 다룬다.
 - **계보**:
   - 설계 `docs/superpowers/specs/2026-12-07-energy-design.md` §8·§10·§11·§15와 계획 93이 전원 관리 설정·단계·대기와 깨우기·깨우기 시험을 만들었다.
   - 계획 101이 대기·깨우기·깨우기 시험의 권한을 루트 `cluster.admin`에서 노드의 `node.power`로 나눴다.

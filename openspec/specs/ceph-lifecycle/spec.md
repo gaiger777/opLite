@@ -1,6 +1,6 @@
 # ceph-lifecycle
 
-> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 130, 194 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 storage · 계보 계획 130, 194, 195 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
 
 ## Purpose
 
@@ -58,7 +58,7 @@ API는 Orbivisor가 세운 Ceph가 없으면 404 `not_found`로, 부트스트랩
 ### Requirement: 수명 관리 Task도 남의 Ceph에는 손대지 않는다
 
 노드는 수명 관리 Task에서 Orbivisor의 표시가 없는 `/etc/ceph/ceph.conf`나 cephadm의 디렉터리나 다른 fsid의 데몬 디렉터리를 찾으면 그 노드의
-OSD·mon·mgr·MDS를 빼거나 바꾸거나 다시 켜기 전에 Task를 실패로 끝내야 한다(SHALL).
+OSD·mon·mgr·MDS·S3 게이트웨이를 빼거나 바꾸거나 다시 켜기 전에 Task를 실패로 끝내야 한다(SHALL).
 
 #### Scenario: 손으로 쓴 설정 파일이 있다
 
@@ -165,7 +165,7 @@ API는 `DELETE /ceph/mgrs/{node}`에서 mgr이 그 노드 하나뿐인데 `force
 
 ### Requirement: admin 키는 모니터나 매니저가 있는 노드에만 남긴다
 
-노드는 mon이나 mgr을 뺀 뒤 또는 MDS 추가·제거 Task가 끝난 뒤 그 노드에 mon도 mgr도 남지 않았을 때만 `/etc/ceph/ceph.client.admin.keyring`을 지워야 한다(SHALL).
+노드는 mon이나 mgr을 뺀 뒤 또는 MDS나 S3 게이트웨이 추가·제거 Task가 끝난 뒤 그 노드에 mon도 mgr도 남지 않았을 때만 `/etc/ceph/ceph.client.admin.keyring`을 지워야 한다(SHALL).
 
 #### Scenario: 매니저가 남았다
 
@@ -184,10 +184,15 @@ API는 `DELETE /ceph/mgrs/{node}`에서 mgr이 그 노드 하나뿐인데 `force
 - **WHEN** `ceph-mds-add`나 `ceph-mds-remove`가 성공하거나 실패한다
 - **THEN** 임시로 둔 admin 키링을 지우고 정리 실패는 경고로 남긴다
 
+#### Scenario: 게이트웨이만 설치하는 노드
+
+- **WHEN** mon도 mgr도 없는 노드의 `ceph-rgw-add`가 응답 대기 중에 실패하거나 `ceph-rgw-remove`가 끝난다
+- **THEN** Task의 성공 여부와 관계없이 이 노드가 쓰던 임시 admin 키링을 정리한다
+
 ### Requirement: 모니터·매니저 일과 차례 재시작은 클러스터에서 하나씩만 한다
 
 API는 mon·mgr 빼기와 차례 재시작을 받을 때 `Ceph` 상태의 자리(`pending`)를 revision 확인 쓰기로 잡고, 부트스트랩과 mon·mgr·MDS
-더하기·빼기, 파일 시스템 만들기와 차례 재시작 가운데 끝나지 않은 Task가 있으면 409 `ceph_busy`로 거절해야 한다(SHALL).
+더하기·빼기, 파일 시스템 만들기, S3 켜기·변경·끄기, 게이트웨이 추가·제거와 차례 재시작 가운데 끝나지 않은 Task가 있으면 409 `ceph_busy`로 거절해야 한다(SHALL).
 
 #### Scenario: 모니터를 빼는 중에 매니저를 뺀다
 
@@ -200,6 +205,11 @@ API는 mon·mgr 빼기와 차례 재시작을 받을 때 `Ceph` 상태의 자리
 - **GIVEN** `ceph-fs-create` 또는 `ceph-mds-add`가 끝나지 않았다
 - **WHEN** 다른 조건이 맞는 `POST /ceph/restart`를 보낸다
 - **THEN** 409 `ceph_busy`다
+
+#### Scenario: 게이트웨이를 설정하는 중이다
+
+- **WHEN** `ceph-s3-set`이나 `ceph-rgw-add`가 끝나기 전에 다른 조건을 만족하는 차례 재시작을 요청한다
+- **THEN** 409 `ceph_busy`이고 새 재시작을 접수하지 않는다
 
 #### Scenario: 거듭 다시 켠다
 
@@ -220,7 +230,7 @@ API는 mon·mgr 빼기와 차례 재시작을 받을 때 `Ceph` 상태의 자리
 
 ### Requirement: 차례 재시작은 데몬 노드가 모두 켜져 있고 Ceph가 HEALTH_ERR이 아닐 때 받는다
 
-API는 `POST /ceph/restart`에서 mon·mgr·OSD·MDS 노드 가운데 오프라인인 것이 있으면 409 `node_offline`으로, 새로 읽은 health가 `HEALTH_ERR`이면
+API는 `POST /ceph/restart`에서 mon·mgr·OSD·MDS·S3 게이트웨이 노드 가운데 오프라인인 것이 있으면 409 `node_offline`으로, 새로 읽은 health가 `HEALTH_ERR`이면
 409 `ceph_not_healthy`로 거절하고, 아니면 온라인 mon 노드에 Task `ceph-rolling-restart`를 만들어 202로 답해야 한다(SHALL).
 
 #### Scenario: HEALTH_ERR
@@ -235,6 +245,12 @@ API는 `POST /ceph/restart`에서 mon·mgr·OSD·MDS 노드 가운데 오프라�
 - **THEN** 202이고 답은 `ceph-rolling-restart`(`upgrade` true) Task다
 - **AND** 도는 노드는 요청을 받은 노드가 mon이면 그 노드, 아니면 온라인 mon 노드 가운데 id가 가장 작은 노드다
 - **AND** 감사 로그의 설명은 `ceph restart (upgrade)`다
+
+#### Scenario: 게이트웨이만 있는 노드가 꺼져 있다
+
+- **GIVEN** `status.rgw`에만 있는 `node2`가 오프라인이다
+- **WHEN** `POST /ceph/restart`를 요청한다
+- **THEN** 409 `node_offline`이다
 
 #### Scenario: MDS만 있는 노드가 꺼져 있다
 
@@ -260,7 +276,7 @@ API는 `POST /ceph/restart`에서 mon·mgr·OSD·MDS 노드 가운데 오프라�
 
 ### Requirement: 차례 재시작은 앞 노드가 돌아온 뒤에 다음 노드로 간다
 
-`ceph-rolling-restart` Task는 mon 노드, mgr 노드, OSD 노드, MDS 노드 차례로 한 노드씩 다시 켜되, mon 노드 뒤에는 monmap의 mon이 모두 정족수에 들
+`ceph-rolling-restart` Task는 mon 노드, mgr 노드, OSD 노드, MDS 노드, S3 게이트웨이 노드 차례로 한 노드씩 다시 켜되, mon 노드 뒤에는 monmap의 mon이 모두 정족수에 들
 때까지, OSD 노드의 앞뒤에는 PG가 모두 active+clean이 될 때까지 기다려야 한다(SHALL).
 
 #### Scenario: 한 노드에 mon·mgr·OSD가 있다
@@ -301,6 +317,21 @@ API는 `POST /ceph/restart`에서 mon·mgr·OSD·MDS 노드 가운데 오프라�
 - **GIVEN** 이름과 MDS 노드가 기록됐지만 `keys.fs`가 없다
 - **WHEN** MDS 차례가 된다
 - **THEN** 노드 이름순으로 `restarting-mds`를 실행하고 파일 시스템의 활성·대기 수를 기다리지 않는다
+
+### Requirement: 게이트웨이는 S3 주소를 놓고 재시작한 뒤 응답을 확인한다
+
+차례 재시작은 MDS 차례 다음에 등록된 S3 게이트웨이를 한 노드씩 처리하고 각 게이트웨이가 응답한 뒤에 다음 노드로 넘어가야 한다(SHALL).
+
+#### Scenario: 게이트웨이 차례가 됐다
+
+- **WHEN** `node1`에 설치된 게이트웨이를 다시 켠다
+- **THEN** `moving-s3-addresses`에서 노드의 S3 주소가 떨어지기를 기다린 뒤 `restarting-gateway`에서 `ceph-radosgw@rgw.node1`을 다시 켠다. 재시작 명령의 한도는 120초다
+- **AND** 이 노드에서 사용하던 포트가 응답할 때까지 기다린다. 아직 게이트웨이가 설치되지 않은 등록 노드라면 이 동작을 건너뛴다
+
+#### Scenario: 주소를 놓지 못하거나 응답이 없다
+
+- **WHEN** `wait_limit` 안에 주소를 놓지 못하거나 다시 켠 뒤 같은 한도 안에 응답을 확인하지 못한다
+- **THEN** 앞의 경우에는 재시작 전에 실패하고 뒤의 경우에는 포트 번호와 함께 오류를 낸다. 어느 쪽이든 다음 게이트웨이는 재시작하지 않는다
 
 ### Requirement: 재시작하는 OSD 노드에는 그동안만 noout을 건다
 
@@ -348,7 +379,7 @@ API는 `POST /ceph/restart`에서 mon·mgr·OSD·MDS 노드 가운데 오프라�
 
 ### Requirement: 올리기는 노드마다 처음 다시 켜기 전에 Ceph 꾸러미만 올린다
 
-`upgrade`를 고른 차례 재시작은 노드마다 첫 데몬을 다시 켜기 직전에 한 번만, `[ceph] packages` 가운데 이름이 `ceph`로 시작하는 꾸러미와 MDS 노드의 `ceph-mds`를
+`upgrade`를 고른 차례 재시작은 노드마다 첫 데몬을 다시 켜기 직전에 한 번만, `[ceph] packages` 가운데 이름이 `ceph`로 시작하거나 `radosgw`인 꾸러미에 MDS 노드의 `ceph-mds`와 게이트웨이 노드의 `radosgw`를 더해
 저장소의 새 판으로 올리고, 다 끝나면 `Ceph` 상태의 `release`를 새 판으로 적어야 한다(SHALL).
 
 #### Scenario: Debian 계열
@@ -369,9 +400,14 @@ API는 `POST /ceph/restart`에서 mon·mgr·OSD·MDS 노드 가운데 오프라�
 - **WHEN** 꾸러미를 올린다
 - **THEN** `dnf -y -q upgrade ceph-mon`만 돌고 QEMU는 올리지 않는다
 
+#### Scenario: 게이트웨이 노드의 꾸러미
+
+- **WHEN** 게이트웨이가 있는 Debian 계열 노드에서 `upgrade`를 선택한다
+- **THEN** `--only-upgrade` 명령에 `radosgw`가 포함된다. 같은 노드의 mon 차례에 이미 올렸으면 게이트웨이 차례에 다시 올리지 않는다
+
 #### Scenario: Ceph 꾸러미가 목록에 없다
 
-- **WHEN** MDS가 없는 노드의 목록에 `ceph`로 시작하는 이름이 없다
+- **WHEN** MDS도 게이트웨이도 없는 노드의 목록에 `ceph`로 시작하는 이름이나 `radosgw`가 없다
 - **THEN** 호스트 전체를 올리지 않게 명령 없이 `no Ceph package is listed`가 든 오류로 실패한다
 
 #### Scenario: 꾸러미를 올리지 못한다
@@ -408,7 +444,7 @@ API는 `ceph-maintenance`를 모든 노드가 알리고 Ceph가 `ready`이면, m
 
 #### Scenario: Ceph 데몬이 없는 노드
 
-- **WHEN** mon도 OSD도 MDS도 없는 `node2`를 유지보수에 넣는다
+- **WHEN** mon도 OSD도 MDS도 S3 게이트웨이도 없는 `node2`를 유지보수에 넣는다
 - **THEN** Ceph에 묻지 않고 200이다(mgr만 있는 노드도 묻지 않는다)
 
 #### Scenario: 이미 유지보수 중인 노드를 비운다
@@ -416,6 +452,13 @@ API는 `ceph-maintenance`를 모든 노드가 알리고 Ceph가 `ready`이면, m
 - **GIVEN** OSD가 있는 `node2`가 이미 유지보수 중이다
 - **WHEN** `force` 없이 `node2`에 `POST /nodes/{key}/drain`을 부른다
 - **THEN** Ceph에 묻지 않고 202다
+
+#### Scenario: S3를 이어받을 다른 게이트웨이가 없다
+
+- **GIVEN** Ceph가 준비돼 있고 모든 노드가 `ceph-maintenance`를 지원한다. `node2`·`node3`·`node4`가 `rgw`에 있고 `node3`는 `rgw_down`, `node4`는 오프라인이다
+- **WHEN** 관리자가 유지보수 중이 아닌 `node2`를 처음 유지보수에 넣거나 비운다
+- **THEN** 409 `ceph_not_ok_to_stop`과 `no other S3 gateway`를 포함한 설명을 돌려준다. 이 검사는 Ceph 명령을 부르기 전에 한다
+- **AND** 다른 게이트웨이 중 온라인이며 유지보수 중이 아니고 `rgw_down`에 없는 노드가 하나라도 있으면 이 검사를 통과한다. `force=true`로도 생략한다
 
 #### Scenario: MDS만 있는 노드도 검사한다
 
@@ -477,8 +520,13 @@ API는 `ceph-maintenance`를 모든 노드가 알리고 Ceph가 `ready`이면, m
 
 ### Requirement: Ceph 관리 일은 mon 노드가 정해 둔 것만 한다
 
-mon이 없는 노드의 API와 Task는 OSD out·`safe-to-destroy`·destroy·purge와 `ok-to-stop` 확인을 온라인 mon 노드에 노드 사이 RPC로 부탁하고,
-받는 노드는 자기가 mon 노드일 때만 그 일곱 가지 일을 번호나 이름만 받아 해야 한다(SHALL).
+mon이 없는 노드의 API와 Task는 OSD out·`safe-to-destroy`·destroy·purge, `ok-to-stop` 확인과 S3 관리 작업을 온라인 mon 노드에 노드 사이 RPC로 부탁하고,
+받는 노드는 자기가 mon 노드일 때만 요청한 종류에 정해진 인자로 실행해야 한다(SHALL).
+
+#### Scenario: S3 관리 명령
+
+- **WHEN** 다른 노드가 mon 노드로 S3 관리 요청을 보낸다
+- **THEN** 버킷 유무와 사용량 조회, 할당량 설정, 사용자 생성·키 조회·활성화와 비활성화·제거를 허용하며 원격 호출의 한도는 60초다. 개별 키와 버킷 처리 순서는 `s3-buckets`에서 다룬다
 
 #### Scenario: OSD만 있는 노드에서 뺀다
 
@@ -592,23 +640,28 @@ CLI는 `ceph osd remove`, `ceph osd replace`, `ceph mon remove`, `ceph mgr remov
 | 모니터 빼기는 Ceph의 정족수 확인을 지나야 시작한다 | `crates/orbivisor-api/src/tasks/ceph.rs::remove_mon` `crates/orbivisor-driver/src/ceph/lifecycle.rs::remove_monitor` `crates/orbivisor-driver/src/ceph/lifecycle.rs::retire_dir` | `crates/orbivisor-api/tests/ceph_tasks.rs::removing_a_monitor_and_a_manager` `crates/orbivisor-driver/src/ceph/lifecycle.rs::removes_monitor_and_manager_daemons` | 시험 (실기 미확인) |
 | 마지막 매니저는 force가 있어야 뺀다 | `crates/orbivisor-api/src/ceph.rs::remove_mgr` | `crates/orbivisor-api/tests/ceph.rs::removing_monitors_and_managers` | 시험 |
 | 매니저 빼기는 유닛과 키와 기록을 함께 치운다 | `crates/orbivisor-api/src/tasks/ceph.rs::remove_mgr` `crates/orbivisor-driver/src/ceph/lifecycle.rs::remove_manager` `crates/orbivisor-driver/src/ceph/lifecycle.rs::retire_dir` | `crates/orbivisor-api/tests/ceph_tasks.rs::removing_a_monitor_and_a_manager` | 시험 (실기 미확인) |
-| admin 키는 모니터나 매니저가 있는 노드에만 남긴다 | `crates/orbivisor-api/src/tasks/ceph.rs::drop_admin_keyring` `crates/orbivisor-driver/src/ceph/lifecycle.rs::remove_admin_keyring` `crates/orbivisor-api/src/tasks/ceph.rs::finished` | `crates/orbivisor-api/tests/ceph_tasks.rs::removing_a_monitor_and_a_manager` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_and_removing_an_mds` | 시험 |
+| admin 키는 모니터나 매니저가 있는 노드에만 남긴다 | `crates/orbivisor-api/src/tasks/ceph.rs::drop_admin_keyring` `crates/orbivisor-driver/src/ceph/lifecycle.rs::remove_admin_keyring` `crates/orbivisor-api/src/tasks/ceph.rs::finished` | `crates/orbivisor-api/tests/ceph_tasks.rs::removing_a_monitor_and_a_manager` `crates/orbivisor-api/tests/ceph_tasks.rs::adding_and_removing_an_mds` `crates/orbivisor-api/tests/ceph_tasks.rs::the_admin_keyring_is_dropped_after_a_gateway_task` | 시험 |
 | 모니터·매니저 일과 차례 재시작은 클러스터에서 하나씩만 한다 | `crates/orbivisor-api/src/ceph.rs::create_exclusive` `crates/orbivisor-api/src/ceph.rs::check_busy` `crates/orbivisor-api/src/ceph.rs::busy` `crates/orbivisor-api/src/tasks/ceph.rs::finished` | `crates/orbivisor-api/tests/ceph.rs::removing_monitors_and_managers` `crates/orbivisor-api/tests/ceph.rs::rolling_restart_runs_on_a_monitor_node` `crates/orbivisor-api/tests/ceph_tasks.rs::a_finished_task_releases_its_pending_slot` | 시험 |
-| 차례 재시작은 데몬 노드가 모두 켜져 있고 Ceph가 HEALTH_ERR이 아닐 때 받는다 | `crates/orbivisor-api/src/ceph.rs::restart_ceph` `crates/orbivisor-types/src/ceph.rs::CephRestartRequest` | `crates/orbivisor-api/tests/ceph.rs::rolling_restart_runs_on_a_monitor_node` | 시험 |
-| 차례 재시작은 앞 노드가 돌아온 뒤에 다음 노드로 간다 | `crates/orbivisor-api/src/tasks/ceph.rs::rolling_restart` `crates/orbivisor-api/src/tasks/ceph.rs::wait_quorum` `crates/orbivisor-api/src/tasks/ceph.rs::wait_clean` `crates/orbivisor-api/src/tasks/ceph.rs::node_restart` `crates/orbivisor-driver/src/ceph/maintenance.rs::restart_daemon` `crates/orbivisor-driver/src/ceph/maintenance.rs::local_osd_ids` | — | 코드 (실기 미확인) |
+| 차례 재시작은 데몬 노드가 모두 켜져 있고 Ceph가 HEALTH_ERR이 아닐 때 받는다 | `crates/orbivisor-api/src/ceph.rs::restart_ceph` `crates/orbivisor-types/src/ceph.rs::CephRestartRequest` | `crates/orbivisor-api/tests/ceph.rs::rolling_restart_runs_on_a_monitor_node` `crates/orbivisor-api/tests/ceph.rs::a_rolling_restart_needs_the_gateway_nodes_online` | 시험 |
+| 차례 재시작은 앞 노드가 돌아온 뒤에 다음 노드로 간다 | `crates/orbivisor-api/src/tasks/ceph.rs::rolling_restart` `crates/orbivisor-api/src/tasks/ceph.rs::wait_quorum` `crates/orbivisor-api/src/tasks/ceph.rs::wait_clean` `crates/orbivisor-api/src/tasks/ceph.rs::node_restart` `crates/orbivisor-driver/src/ceph/maintenance.rs::restart_daemon` `crates/orbivisor-driver/src/ceph/maintenance.rs::local_osd_ids` `crates/orbivisor-api/src/tasks/ceph/s3.rs::restart_gateways` | — | 코드 (실기 미확인) |
 | 파일 시스템이 완성되면 MDS는 활성 서버를 마지막에 재시작한다 | `crates/orbivisor-api/src/tasks/ceph.rs::rolling_restart` `crates/orbivisor-api/src/tasks/ceph/fs.rs::restart_mds` `crates/orbivisor-driver/src/ceph/fs.rs::wait_mds` `crates/orbivisor-driver/src/ceph/maintenance.rs::restart_daemon` | — | 코드 (실기 미확인) |
+| 게이트웨이는 S3 주소를 놓고 재시작한 뒤 응답을 확인한다 | `crates/orbivisor-api/src/tasks/ceph.rs::rolling_restart` `crates/orbivisor-api/src/tasks/ceph/s3.rs::restart_gateways` `crates/orbivisor-api/src/tasks/ceph/s3.rs::restart_rgw` `crates/orbivisor-api/src/s3_agent.rs::drain` `crates/orbivisor-api/src/s3_agent.rs::wait_answers` `crates/orbivisor-driver/src/ceph/maintenance.rs::restart_daemon` `crates/orbivisor-driver/src/ceph/rgw.rs::UNIT_TIMEOUT` | `crates/orbivisor-api/tests/ceph_tasks.rs::restarting_a_gateway_waits_for_its_answer` | 시험 |
 | 재시작하는 OSD 노드에는 그동안만 noout을 건다 | `crates/orbivisor-api/src/tasks/ceph.rs::rolling_restart` `crates/orbivisor-api/src/tasks/ceph.rs::fresh_noout` `crates/orbivisor-driver/src/ceph/maintenance.rs::noout_group` | `crates/orbivisor-api/tests/ceph_tasks.rs::rolling_restart_goes_daemon_by_daemon` | 시험 (실기 미확인) |
 | 다른 노드의 데몬은 그 노드의 Task가 다시 켠다 | `crates/orbivisor-api/src/tasks/ceph.rs::restart_on` `crates/orbivisor-api/src/tasks/ceph.rs::NODE_RESTART_LIMIT` `crates/orbivisor-api/src/tasks/ceph.rs::run_on` | — | 코드 (실기 미확인) |
-| 올리기는 노드마다 처음 다시 켜기 전에 Ceph 꾸러미만 올린다 | `crates/orbivisor-driver/src/ceph/maintenance.rs::upgrade_packages` `crates/orbivisor-api/src/tasks/ceph.rs::rolling_restart` `crates/orbivisor-api/src/tasks/ceph.rs::install_failed` `crates/orbivisor-api/src/tasks/ceph.rs::node_restart` `crates/orbivisor-api/src/tasks/ceph/fs.rs::restart_mds` | `crates/orbivisor-api/tests/ceph_tasks.rs::rolling_restart_goes_daemon_by_daemon` `crates/orbivisor-driver/src/ceph/maintenance.rs::upgrades_packages` `crates/orbivisor-api/tests/ceph_tasks.rs::rolling_restart_ends_with_the_metadata_servers` | 시험 (실기 미확인) |
-| 유지보수에 들어가기 전에 Ceph에 멈춰도 되는지 묻는다 | `crates/orbivisor-api/src/ceph.rs::check_ok_to_stop` `crates/orbivisor-api/src/drain.rs::set_node_maintenance` `crates/orbivisor-api/src/drain.rs::start_drain` `crates/orbivisor-api/src/drain.rs::drain_node` `crates/orbivisor-api/src/resources.rs::update_node` `crates/orbivisor-api/src/ceph.rs::STOP_CHECKS` `crates/orbivisor-api/src/ceph_fs.rs::made` `crates/orbivisor-driver/src/ceph/lifecycle.rs::admin` | `crates/orbivisor-api/tests/ceph.rs::maintenance_asks_ceph_first` `crates/orbivisor-api/tests/ceph.rs::maintenance_of_a_metadata_server_node` | 시험 (실기 미확인) |
+| 올리기는 노드마다 처음 다시 켜기 전에 Ceph 꾸러미만 올린다 | `crates/orbivisor-driver/src/ceph/maintenance.rs::upgrade_packages` `crates/orbivisor-api/src/tasks/ceph.rs::rolling_restart` `crates/orbivisor-api/src/tasks/ceph.rs::install_failed` `crates/orbivisor-api/src/tasks/ceph.rs::node_restart` `crates/orbivisor-api/src/tasks/ceph/fs.rs::restart_mds` | `crates/orbivisor-api/tests/ceph_tasks.rs::rolling_restart_goes_daemon_by_daemon` `crates/orbivisor-driver/src/ceph/maintenance.rs::upgrades_packages` `crates/orbivisor-api/tests/ceph_tasks.rs::rolling_restart_ends_with_the_metadata_servers` `crates/orbivisor-api/tests/ceph_tasks.rs::restarting_a_gateway_waits_for_its_answer` | 시험 (실기 미확인) |
+| 유지보수에 들어가기 전에 Ceph에 멈춰도 되는지 묻는다 | `crates/orbivisor-api/src/ceph.rs::check_ok_to_stop` `crates/orbivisor-api/src/drain.rs::set_node_maintenance` `crates/orbivisor-api/src/drain.rs::start_drain` `crates/orbivisor-api/src/drain.rs::drain_node` `crates/orbivisor-api/src/resources.rs::update_node` `crates/orbivisor-api/src/ceph.rs::STOP_CHECKS` `crates/orbivisor-api/src/ceph_fs.rs::made` `crates/orbivisor-driver/src/ceph/lifecycle.rs::admin` | `crates/orbivisor-api/tests/ceph.rs::maintenance_asks_ceph_first` `crates/orbivisor-api/tests/ceph.rs::maintenance_of_a_metadata_server_node` `crates/orbivisor-api/tests/ceph.rs::the_last_gateway_node_warns_before_maintenance` | 시험 (실기 미확인) |
 | 유지보수 중인 OSD 노드에는 noout을 걸어 둔다 | `crates/orbivisor-api/src/ceph_agent.rs::sync_noout` `crates/orbivisor-api/src/ceph_agent.rs::NOOUT_EVERY` `web/src/ceph/CephStatusView.tsx::CephStatusView` `crates/orbivisor-api/src/ceph_agent.rs::ceph_changed` | — | 코드 (실기 미확인) |
-| Ceph 관리 일은 mon 노드가 정해 둔 것만 한다 | `crates/orbivisor-api/src/ceph.rs::run_admin` `crates/orbivisor-api/src/ceph.rs::CephPeerSource` `crates/orbivisor-peer/src/ceph.rs::CephAdminRequest` `crates/orbivisor-types/src/ceph.rs::CephAdminOp` `crates/orbivisor-driver/src/ceph/lifecycle.rs::admin` `crates/orbivisor-types/src/ceph.rs::mds_name` | — | 코드 |
+| Ceph 관리 일은 mon 노드가 정해 둔 것만 한다 | `crates/orbivisor-api/src/ceph.rs::run_admin` `crates/orbivisor-api/src/ceph.rs::CephPeerSource` `crates/orbivisor-peer/src/ceph.rs::CephAdminRequest` `crates/orbivisor-types/src/ceph.rs::CephAdminOp` `crates/orbivisor-driver/src/ceph/lifecycle.rs::admin` `crates/orbivisor-types/src/ceph.rs::mds_name` `crates/orbivisor-api/src/ceph.rs::S3_TIMEOUT` `crates/orbivisor-types/src/ceph.rs::is_s3` | — | 코드 |
 | 수명 관리 Task는 노드마다 하나씩 끝까지 돈다 | `crates/orbivisor-api/src/tasks.rs::queue` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-api/src/tasks.rs::execute` `crates/orbivisor-types/src/task.rs::is_ceph` | — | 코드 |
 | CLI는 대상 이름을 다시 쳐야 지운다 | `crates/orbivisorctl/src/ceph.rs::confirm` `crates/orbivisorctl/src/ceph.rs::confirmed` `crates/orbivisorctl/src/ceph.rs::started` `crates/orbivisorctl/src/ceph.rs::daemon_remove` `crates/orbivisorctl/src/ceph.rs::wait` `crates/orbivisorctl/src/client.rs::CEPH_WAIT` | — | 코드 |
 | 웹은 이름을 다시 쳐야 데몬을 빼고 바꾼다 | `web/src/ceph/lifecycle.tsx::OsdActions` `web/src/ceph/lifecycle.tsx::OsdReplaceDialog` `web/src/ceph/lifecycle.tsx::DaemonActions` `web/src/ceph/lifecycle.tsx::CephRestartButton` `web/src/ceph/CephPage.tsx::CephPage` `web/src/ceph/CephStatusView.tsx::CephStatusView` | `web/src/ceph/CephPage.test.tsx` | 시험 |
 
 ## 확인 메모
 
+- **계보** — 계획 195의 게이트웨이도 차례 재시작과 유지보수, 데몬 간 작업 충돌 검사에 포함된다.
+- **문서와 코드의 차이** — `docs/guide/storage.md`의 차례 재시작 설명은 이름이 `ceph`로 시작하는 꾸러미만 언급한다. 게이트웨이에서는 `radosgw`도 올린다.
+- **시험이 없는 시나리오** — 전체 차례에서 MDS 뒤에 게이트웨이를 재시작하는 순서, 게이트웨이의 미설치와 다른 데몬을 함께 올리는 경우, S3 관리 호출의 한도는 코드로 확인했다.
+- **남은 의문** — 결함 의심 `Q-2064`. 유지보수 검사는 다른 게이트웨이 한 대의 상태만 본다. 두 노드가 서로 다른 서브넷의 주소를 하나씩만 맡는 경우 한 노드를 비우면 그 주소를 이어받을 노드가 없을 수 있다(`crates/orbivisor-api/src/ceph.rs::check_ok_to_stop`, `crates/orbivisor-api/src/ceph_s3.rs::check_places`, `crates/orbivisor-api/src/vip.rs::S3Places`). 코드 대조로 확인했고 실제 인계를 시험하지 않았다.
 - **계보**:
   - 계획 194의 CephFS 1단계에서 MDS의 유지보수 전 확인, 패키지 업그레이드와 차례 재시작을 추가했다.
   - 계획 56(Ceph 자동 구성)은 빼기·디스크 교체·`noout`을 "넣지 않은 것"으로 남겼다.
@@ -624,8 +677,7 @@ CLI는 `ceph osd remove`, `ceph osd replace`, `ceph mon remove`, `ceph mgr remov
   - 계획 130 단계 2 — mon은 저장소를 옮긴 뒤 Raft `mons`에서, mgr은 키를 지운 뒤 디렉터리를 옮긴다 — 코드는 mon을 `mons`에서 먼저 빼고
     유닛을 멈추며, mgr은 디렉터리를 먼저 옮기고 키를 지운다.
   - 계획 130 보안 — `CephAdmin`이 받는 일에 `noout`이 있다 — RPC에는 없고, mon 노드의 에이전트와 Task가 직접 건다.
-  - `docs/guide/storage.md` 유지보수와 Ceph — DPM도 Ceph에 묻고 안 된다고 하면 재우지 않는다 — DPM은 mon·mgr·OSD가 있는 노드를 Ceph에 묻지
-    않고 늘 거절한다(`crates/orbivisor-types/src/dpm.rs::DpmRefusal`). `docs/guide/energy.md`의 표는 코드와 같다. MDS만 있는 노드는 이 사전 거절 대상에서 빠지고 비우기 단계에서 위 검사를 거친다(`crates/orbivisor-api/src/node_power.rs::collect`, `crates/orbivisor-api/src/node_power.rs::begin_standby`).
+  - `docs/guide/storage.md` 유지보수와 Ceph — DPM도 Ceph에 묻고 안 된다고 하면 재우지 않는다 — DPM은 mon·mgr·OSD·MDS·S3 게이트웨이 노드를 Ceph에 묻기 전에 제외한다(`crates/orbivisor-api/src/node_power.rs::collect`, `crates/orbivisor-types/src/dpm.rs::cheap_rules`).
   - `docs/guide/storage.md` 유지보수와 Ceph — `force`는 감사 기록에 `(force)`로 남는다 — 유지보수 API만 그렇고, 비우기와 노드 쓰기는 다른
     문구다(`crates/orbivisor-api/src/drain.rs::drain_node`, `crates/orbivisor-api/src/resources.rs::update_node`).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):

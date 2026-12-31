@@ -1,6 +1,6 @@
 # user-preferences
 
-> 기준 main `1100a375` (2026-12-31) · 도메인 web · 계보 계획 161, 200 · 안내서 `docs/guide/web-ui.md#내-화면-설정`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 web · 계보 계획 161, 200, 201 · 안내서 `docs/guide/web-ui.md#내-화면-설정`
 
 ## Purpose
 
@@ -161,15 +161,38 @@ API는 사용자를 지울 때 그 설정도 삭제하고 남아 있는 주인 �
 - **WHEN** 서버가 503을 돌려준다
 - **THEN** 브라우저에 저장된 테마를 유지한다
 
+### Requirement: 오른쪽 서랍과 고정 열의 폭을 사용자별로 기억한다
+
+웹은 오른쪽 서랍과 두 열 배치의 오른쪽 칸에서 왼쪽 가장자리로 폭을 조절하고 로그인한 사용자의 이름별 설정에 저장하되 두 번 누르면 저장한 폭을 지워야 한다(SHALL).
+
+#### Scenario: 오른쪽 서랍을 끈다
+
+- **GIVEN** 화면 폭 1000px에 알림 센터 서랍이 400px이다
+- **WHEN** 왼쪽 가장자리를 왼쪽으로 300px 끈 뒤 100px 더 움직여 놓는다
+- **THEN** 끄는 중에는 700px로 보이고 놓을 때 800px를 저장한다. 닫았다가 열면 800px이고 두 번 누르면 기본 폭으로 돌아간다
+- **AND** 단순 누르기로는 저장하지 않는다. 드래그 중 포인터 입력이 취소되면 마지막으로 움직인 폭을 저장한다
+
+#### Scenario: 서랍의 범위와 키 조작
+
+- **WHEN** 화면 폭 1000px에서 400px 서랍의 세로 구분선에 초점을 주고 왼쪽 화살표를 두 번, 오른쪽 화살표를 한 번 누른다
+- **THEN** 한 번에 40px씩 바뀌어 440px가 된다. 최소 360px, 최대 창 폭의 96%인 960px로 제한한다
+- **AND** `sm` 미만에서는 옆 서랍이 화면 폭을 채우며 손잡이가 보이지 않는다. 왼쪽·아래·위 서랍에는 손잡이가 없다
+
+#### Scenario: 이름이 같은 폭을 공유한다
+
+- **WHEN** 이름이 없는 오른쪽 `xl` 서랍의 폭을 바꾼 다음 다른 `xl` 서랍과 `lg` 서랍을 차례로 연다
+- **THEN** 앞의 서랍만 `sheet.xl` 값을 이어 쓴다. 크기를 지정하지 않은 서랍의 기본 단계는 `md`다
+- **AND** 도우미·알림 센터·도움말·작업 상세는 각각 `sheet.assistant`, `sheet.center`, `sheet.help`, `sheet.task`를 쓴다. 동기화할 때는 브라우저 키에서 사용자 접두어를 뗀다
+
+#### Scenario: 화면에 붙은 오른쪽 열
+
+- **WHEN** 두 열의 전체 폭이 1000px인 만들기 화면에서 오른쪽 요약을 끈다
+- **THEN** 최소 240px와 전체 폭의 60%인 600px 사이로 조절하며 `side.create`에 기억한다. 저장 폭이 새 배치의 60%를 넘으면 그 60%까지만 표시한다
+- **AND** 대시보드·상세·진단·HA 검사·설정 도움말·공간·표 미리 보기는 각각 `side.dashboard`, `side.detail`, `side.diagnose`, `side.haCheck`, `side.help`, `side.inventory`, `side.peek`를 쓴다
+
 ### Requirement: 전송할 수 있는 변경만 묶어 보낸다
 
 웹은 이름이나 값의 개별 상한을 넘은 항목을 건너뛰고 여러 항목의 전송이 `preferences_too_large`로 실패하면 이름별로 나누어 보내야 한다(SHALL).
-
-#### Scenario: 서랍 폭과 설명 표시의 소유자를 구분한다
-
-- **WHEN** 로그인한 사용자가 도우미, 알림 센터, 작업 상세의 폭을 바꾸거나 설명 표시를 전환한다
-- **THEN** 브라우저의 사용자별 키에서 사용자 접두어를 뗀 `sheet.assistant`, `sheet.center`, `sheet.task`를 동기화한다. 폭을 초기화하면 해당 값만 지운다
-- **AND** `guides`는 공용 사본이지만 다른 사용자의 값이 넘어가지 않게 소유자를 확인한다. 화면 안내와 사용자 메뉴가 같은 변경을 구독한다
 
 #### Scenario: 큰 항목 하나와 테마
 
@@ -220,15 +243,14 @@ API는 사용자를 지울 때 그 설정도 삭제하고 남아 있는 주인 �
 | 처음 동기화할 때만 기존 사본을 가져온다 | `web/src/auth/AuthProvider.tsx::loadMe` `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts::merge` | `web/src/lib/prefsSync.test.ts` | 시험 |
 | 다른 계정의 사본을 보호한다 | `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts::send` | `web/src/lib/prefsSync.test.ts` | 시험 |
 | 미전송 변경은 서버가 그대로일 때 재시도한다 | `web/src/lib/prefsSync.ts::fetchPrefs` `web/src/lib/prefsSync.ts::applyPrefs` `web/src/lib/prefsSync.ts::merge` `web/src/lib/prefsSync.ts::settle` | `web/src/lib/prefsSync.test.ts` | 시험 |
-| 전송할 수 있는 변경만 묶어 보낸다 | `web/src/lib/prefsSync.ts::send` `web/src/lib/prefsSync.ts::fits` `web/src/lib/prefsSync.ts::flushPrefs` `web/src/lib/prefsSync.ts::settle` `web/src/components/ResizableSheet.tsx::ResizableSheetContent` `web/src/components/ResizableSheet.tsx::Edge` `web/src/lib/guides.ts::useGuides` `web/src/lib/prefsSync.ts` | `web/src/lib/prefsSync.test.ts` `web/src/components/ResizableSheet.test.tsx` `web/src/lib/guides.test.tsx` | 시험 |
+| 오른쪽 서랍과 고정 열의 폭을 사용자별로 기억한다 | `web/src/components/resize.tsx::useWidth` `web/src/components/resize.tsx::Edge` `web/src/components/resize.tsx::useSheetWidth` `web/src/components/resize.tsx::useSideColumn` `web/src/components/ui/sheet.tsx::SheetContent` `web/src/components/ui/sheet.tsx::Content` `web/src/lib/prefsSync.ts::keyOf` | `web/src/components/resize.test.tsx` | 시험 |
+| 전송할 수 있는 변경만 묶어 보낸다 | `web/src/lib/prefsSync.ts::send` `web/src/lib/prefsSync.ts::fits` `web/src/lib/prefsSync.ts::flushPrefs` `web/src/lib/prefsSync.ts::settle` | `web/src/lib/prefsSync.test.ts` | 시험 |
 | 전송 시점을 제한한다 | `web/src/lib/prefsSync.ts::schedule` `web/src/lib/prefsSync.ts::flushPrefs` `web/src/lib/prefsSync.ts::send` `web/src/lib/prefsSync.ts::fetchPrefs` `web/src/auth/AuthProvider.tsx::logout` `web/src/lib/prefsSync.ts::settle` | — | 코드 |
 
 ## 확인 메모
 
-- **1100a375 대조** — 서랍 폭과 설명 표시의 저장 키 및 동기화 조건을 대조했다. 서랍을 다른 장치에서 다시 여는 과정은 확인하지 않았다.
-
-- **계보** — 계획 161로 브라우저의 화면 설정을 사용자별 클러스터 리소스와 동기화한다.
-- **문서와 코드의 차이** — 안내서의 ‘내 화면 설정’에서 추가 차이를 찾지 못했다.
-- **시험이 없는 시나리오** — 빈 설정 삭제, 삭제와 쓰기 경합은 코드로 확인했다.
+- **계보** — 계획 161에서 사용자별 동기화를 도입했다. 계획 201에서 폭 조절을 오른쪽 서랍과 고정 열로 넓히고 설명 표시 전환을 제거했다(`Q-2044`).
+- **문서와 코드의 차이** — `docs/guide/web-ui.md`의 ‘내 화면 설정’에는 접은 안내가 남아 있고 계획 201은 저장값 삭제를 언급한다. 웹은 `guides`를 공용 이름 목록에서 뺐으나 이전 값을 일괄 삭제하지 않는다. 서버에 남은 `guides`는 다른 사용자별 값처럼 합쳐지고 화면은 이를 읽지 않는다(`web/src/lib/prefsSync.ts::COMMON`, `web/src/lib/prefsSync.ts::merge`). 이름 없는 서랍끼리는 크기별 폭을 공유한다.
+- **시험이 없는 시나리오** — 빈 설정 삭제, 삭제와 쓰기 경합, 포인터 취소, 좁은 창의 표시, 모든 화면의 폭 키 연결과 다른 기기에서 폭을 복원하는 전 과정은 코드로 확인했다. 폭 시험은 요소의 위치와 크기를 모의한다.
 - **다루지 않는 것** — 로그인과 세션 만료는 `login-sessions`, 테마 적용은 `web-shell`, 홈 배치 형식은 `home-dashboard`, 저장한 보기는 `data-table`이 다룬다.
 - **남은 의문** — 실제 두 브라우저에서 동시에 편집할 때의 전송 순서는 재현하지 않았다.

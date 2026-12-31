@@ -1,6 +1,6 @@
 # storage-pools
 
-> 기준 main `439f0bb0` (2026-12-31) · 도메인 storage · 계보 계획 2, 15, 16, 17, 18, 21, 116, 181, 192, 194 · 안내서 `docs/guide/storage.md#스토리지-풀과-nfs`
+> 기준 main `8c7a58b3` (2026-12-31) · 도메인 storage · 계보 계획 2, 15, 16, 17, 18, 21, 116, 181, 192, 194 · 안내서 `docs/guide/storage.md#스토리지-풀과-nfs`
 
 ## Purpose
 
@@ -556,6 +556,11 @@ VM은 다시 시도하지 않고 까닭과 함께 꺼야 한다(SHALL).
 노드는 NFS·CephFS 풀의 마운트 지점이 `/proc/self/mountinfo`의 `nfs`·`nfs4`·`ceph` 목록에 없으면 그 풀의 볼륨을 만들거나 열지 않고, 파일 풀의 파일시스템 호출이
 30초 안에 끝나지 않으면 더 기다리지 않고, 다시 시도할 수 있는 오류로 끝내야 한다(SHALL).
 
+#### Scenario: 같은 경로에 다른 종류가 연결됐다
+
+- **WHEN** CephFS 풀 자리에 NFS가 있거나 그 반대다
+- **THEN** 백엔드별 마운트 검사에 실패한다. 이미 마운트가 있으므로 그 위에 다시 연결하지 않는다
+
 #### Scenario: 마운트가 풀렸다
 
 - **GIVEN** NFS 풀의 마운트 지점이 빈 로컬 디렉터리로 남았다
@@ -863,7 +868,7 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
 | Linux가 아닌 노드는 디렉터리 풀만 쓴다 | `crates/orbivisord/src/pools.rs::step` `crates/orbivisord/src/pools.rs::NFS_UNSUPPORTED` `crates/orbivisor-reconciler/src/resolve.rs::usable_pool` `crates/orbivisor-reconciler/src/worker.rs::start` `crates/orbivisord/src/pools.rs::CEPHFS_UNSUPPORTED` | `crates/orbivisord/src/pools.rs::nfs_is_not_mounted_where_unsupported` `crates/orbivisord/src/pools.rs::lvm_thin_is_not_checked_where_unsupported` `crates/orbivisord/src/pools.rs::zfs_is_not_checked_where_unsupported` `crates/orbivisord/src/pools.rs::rbd_is_not_checked_where_unsupported` `crates/orbivisor-reconciler/tests/reconcile.rs::nfs_disk_on_a_node_without_nfs_powers_off` | 시험 |
 | 작은 용량 변화는 노드 상태를 다시 쓰지 않는다 | `crates/orbivisord/src/pools.rs::keep_capacity` `crates/orbivisord/src/pools.rs::measure_data` `crates/orbivisord/src/pools.rs::du` `crates/orbivisord/src/pools.rs::DATA_EVERY` `crates/orbivisor-types/src/storage.rs::USAGE_MIN_CHANGE` | `crates/orbivisord/src/pools.rs::records_dir_and_nfs_pools_usable_on_this_node` `crates/orbivisord/src/pools.rs::data_bytes_change_needs_the_threshold` `crates/orbivisord/src/pools.rs::dir_pools_record_their_device_and_data` `crates/orbivisord/src/pools.rs::du_counts_allocated_blocks_and_skips_other_pools` | 시험 |
 | 풀을 쓸 수 있는 노드는 한 규칙으로 정한다 | `crates/orbivisor-types/src/storage.rs::pool_usable_on` `crates/orbivisor-types/src/storage.rs::pool_state_on` `crates/orbivisor-api/src/volumes.rs::pool_node` `crates/orbivisor-api/src/volumes.rs::usable_node` | `crates/orbivisor-types/src/storage.rs::usable_on_needs_the_node_list_and_a_ready_state` `crates/orbivisor-api/src/scheduler.rs::local_volumes_stay_on_their_node_and_shared_pools_need_a_ready_node` `crates/orbivisor-api/tests/pools.rs::volume_tasks_go_to_a_node_where_the_pool_is_ready` `crates/orbivisor-api/tests/pools.rs::volume_tasks_never_go_to_a_witness` | 시험 |
-| 마운트되지 않았거나 응답하지 않는 파일 풀의 작업은 다시 시도할 오류로 끝난다 | `crates/orbivisor-driver/src/storage.rs::check_pool_root` `crates/orbivisor-driver/src/storage.rs::pool_dir` `crates/orbivisor-driver/src/storage.rs::on_pool` `crates/orbivisor-driver/src/storage.rs::FS_TIMEOUT` `crates/orbivisor-driver/src/storage.rs::check_pool_root_with` `crates/orbivisor-driver/src/mounts.rs::pool_mount_points` | `crates/orbivisor-driver/src/storage.rs::nfs_pool_is_mounted_only_when_mountinfo_lists_it` `crates/orbivisor-driver/src/storage.rs::unmounted_nfs_pool_is_refused_everywhere` `crates/orbivisor-driver/src/storage.rs::missing_volume_on_a_pool_unmounted_meanwhile_is_not_mounted` `crates/orbivisor-driver/src/storage.rs::stuck_pool_calls_time_out` `crates/orbivisor-reconciler/tests/resolve.rs::refuses_nfs_volumes_until_mounted` `crates/orbivisor-driver/src/mounts.rs::finds_cephfs_mounts_and_their_cluster` | 시험 |
+| 마운트되지 않았거나 응답하지 않는 파일 풀의 작업은 다시 시도할 오류로 끝난다 | `crates/orbivisor-driver/src/storage.rs::check_pool_root` `crates/orbivisor-driver/src/storage.rs::pool_dir` `crates/orbivisor-driver/src/storage.rs::on_pool` `crates/orbivisor-driver/src/storage.rs::FS_TIMEOUT` `crates/orbivisor-driver/src/storage.rs::check_pool_root_with` `crates/orbivisor-driver/src/mounts.rs::is_pool_mounted` `crates/orbivisor-driver/src/mounts.rs::is_mount_point` | `crates/orbivisor-driver/src/storage.rs::nfs_pool_is_mounted_only_when_mountinfo_lists_it` `crates/orbivisor-driver/src/storage.rs::unmounted_nfs_pool_is_refused_everywhere` `crates/orbivisor-driver/src/storage.rs::missing_volume_on_a_pool_unmounted_meanwhile_is_not_mounted` `crates/orbivisor-driver/src/storage.rs::stuck_pool_calls_time_out` `crates/orbivisor-reconciler/tests/resolve.rs::refuses_nfs_volumes_until_mounted` `crates/orbivisor-driver/src/mounts.rs::finds_cephfs_mounts_and_their_cluster` | 시험 |
 | 준비되지 않은 풀의 VM은 끄지 않고 기다린다 | `crates/orbivisor-reconciler/src/resolve.rs::usable_pool` `crates/orbivisor-reconciler/src/worker.rs::start` | `crates/orbivisor-reconciler/tests/reconcile.rs::unavailable_pool_is_retried_without_powering_off` `crates/orbivisor-reconciler/tests/resolve.rs::refuses_pools_this_node_reports_not_ready` | 시험 |
 | 풀 사용률이 문턱을 넘으면 경보가 울린다 | `crates/orbivisor-types/src/alert.rs::observe_pool` `crates/orbivisor-api/src/alerts/engine.rs::observe` | `crates/orbivisor-api/tests/alerts.rs::pool_usage_and_maintenance` `crates/orbivisor-types/src/alert.rs::reads_metrics_from_samples` `crates/orbivisor-types/src/alert.rs::validates_rules` | 시험 |
 | CLI로 풀을 만들 때 종류를 하나만 고른다 | `crates/orbivisorctl/src/cli.rs::PoolCreate` `crates/orbivisorctl/src/cli.rs::pool_create_body` `crates/orbivisorctl/src/cli.rs::run_cli` `crates/orbivisorctl/src/san.rs::NvmeArgs` `crates/orbivisorctl/src/cli.rs::parse_cephfs` | `crates/orbivisorctl/src/cli.rs::parses_pool_create_commands` `crates/orbivisorctl/src/cli.rs::parses_lvm_thin_pool_create` `crates/orbivisorctl/src/cli.rs::pool_create_sends_the_backend` `crates/orbivisorctl/src/cli.rs::pool_create_marks_backup_pools` `crates/orbivisorctl/src/cli.rs::creates_a_cephfs_pool` | 시험 |
@@ -876,9 +881,11 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
 
 ## 확인 메모
 
+- **8c7a58b3 대조** — Q-2028의 경로·종류 판정을 확인했다. 같은 종류 안에서 실제 원격 저장소의 동일성까지 보장하지는 않는다.
+
 - **439f0bb0 대조** — 공유 폴더의 풀 삭제 제한과 NFS 4.1 기본값·재시도를 대조했다. 기본 옵션 뒤에 붙은 `vers=4.1` 접두사만 검사해 명시한 버전도 재시도 때 빠질 수 있다. 실제 NFS 서버와의 협상은 미확인이다.
 
-- [Q-2028 모의 재현](../../reviews/419a61f6/reproduction.md#q-2028) · `pool_mount_points`가 반환하는 경로 집합은 NFS와 CephFS를 구별하지 않는다. `check_pool_root_with`는 풀의 경로에 다른 종류가 마운트되어도 통과시킨다. 실제 볼륨에 쓰는 시험은 하지 않았다.
+- [Q-2028 이전 재현](../../reviews/419a61f6/reproduction.md#q-2028) 당시의 경로 합집합 판정은 사라졌다.
 
 - **계보**:
   - 계획 194 1부에서 CephFS 공유 파일 풀과 커널 마운트를 추가했다(`docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md` 제2.2절).
@@ -943,7 +950,6 @@ Terraform 공급자의 `data.orbivisor_storage_pool`은 이름으로 풀 하나�
   - 폴더 — `folders`, 목록의 `--folder`·`--recursive` 거르기(여러 종류가 같은 코드를 쓴다) — `folder-members`
   - 매니페스트와 계획의 공통 규칙 — `declarative-apply`. 규칙과 알림의 공통 동작 — `alert-rules`·`alerts`
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음):
-  - 결함 의심. `crates/orbivisord/src/pools.rs::step`과 `crates/orbivisor-driver/src/storage.rs::check_pool_root_with`는 `pool_mount_points`가 모은 경로만 본다. CephFS 풀 위치에 잘못 연결된 NFS도 쓰기 확인을 통과할 수 있고, 반대도 같다. 이 경우 기대한 저장소와 다른 곳에 쓸 우려가 있다.
   - 결함 의심(대장 `Q-531`, 주인은 `local-disk-migration`): 마이그레이션이 디스크를 복사하는 동안 대상 풀의 기록을 지울 수 있다. 지금 동작 — 풀 지우기는 볼륨 기록의 풀만
     보는데 복사 중인 볼륨은 아직 원본 풀을 가리킨다. 확정되면 볼륨이 없는 풀을 가리키고 되돌리면 사본이 남는다. 앵커 — `crates/orbivisor-api/src/resources.rs::delete_pool`.
   - 결함 의심: 풀 리소스의 `status.total_bytes`·`status.available_bytes`가 늘 비어 있는데 두 곳이 이 칸을 용량으로 내보인다. NFS 설계 §3은 이 칸을

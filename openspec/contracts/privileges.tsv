@@ -40,3 +40,4 @@ priv:audit.read	AuditRead	감사 로그 읽기·확인(계획 151, 루트만 —
 priv:vm.container	VmContainer	시스템 컨테이너 만들기(계획 175 — VM 폴더에 걸림, 폴더 상속). 컨테이너는 노드의 커널을 함께 쓰므로 operator에 넣지 않는다. 켜고 끄기는 `vm.power`다.	crates/orbivisor-types/src/authz.rs::VmContainer
 priv:usb.use	UsbUse	VM에 노드의 USB 장치 붙이기(계획 187 — VM 폴더에 걸림, 폴더 상속. 장치 노드를 볼 권한도 든다). USB는 노드의 물리 장치라 operator에 넣지 않는다. 떼기는 `vm.config`다.	crates/orbivisor-types/src/authz.rs::UsbUse
 priv:share.use	ShareUse	VM에 공유 폴더 붙이기(계획 194 — 공유 폴더의 스토리지 폴더에 걸림, 폴더 상속). 만들기·바꾸기·지우기는 볼륨처럼 `storage.allocate`다. operator에 있다. 떼기는 `vm.config`다.	crates/orbivisor-types/src/authz.rs::ShareUse
+priv:bucket.keys	BucketKeys	S3 버킷의 접근 키 만들기·교체·끄기·지우기(계획 195 — 버킷의 스토리지 폴더에 걸림, 폴더 상속). 키를 만들 수 있으면 버킷의 내용을 읽을 수 있다. 버킷 만들기·바꾸기·지우기는 볼륨처럼 `storage.allocate`다. operator에 있다.	crates/orbivisor-types/src/authz.rs::BucketKeys
