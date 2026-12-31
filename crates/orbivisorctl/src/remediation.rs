@@ -339,7 +339,7 @@ fn print_remediation(out: &mut (dyn Write + Send), r: &Value) -> anyhow::Result<
     if status["state"] == "proposed" {
         writeln!(
             out,
-            "\nReview the preview and approve it in the web console: Monitoring > AI remediation"
+            "\nReview the preview and approve it in the web console: Alerts > AI remediation"
         )?;
     }
     Ok(())

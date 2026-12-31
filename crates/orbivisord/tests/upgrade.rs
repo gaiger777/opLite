@@ -28,9 +28,9 @@ use std::time::{Duration, Instant};
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
-    AI_ASSISTANT, AI_LOG_TOOLS, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, ALERT_SAFETY,
-    ALERT_SILENCE, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, BACKUP_API, CA_LOCK,
-    CAPACITY_FORECAST, CEPH_CRUSH_TOPOLOGY, CEPH_FS, CEPH_KEY_ROTATION, CEPH_LIFECYCLE,
+    AI_ASSISTANT, AI_LOG_TOOLS, AI_MCP_CLIENT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, AI_REMEDIATION,
+    ALERT_SAFETY, ALERT_SILENCE, API_TOKEN_POLICY, AUDIT_CHAIN, AUDIT_HARDENING, BACKUP_API,
+    CA_LOCK, CAPACITY_FORECAST, CEPH_CRUSH_TOPOLOGY, CEPH_FS, CEPH_KEY_ROTATION, CEPH_LIFECYCLE,
     CEPH_MAINTENANCE, CEPH_POOL_CHANGE, CEPH_POOL_POLICY, CEPH_S3, CLONE_SNAPSHOT, CLUSTER_UPGRADE,
     CONFIDENTIAL_VM, CONTAINER_VM, CONTAINERS, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM,
     DR_REPLICATION, ENCRYPTED_DISK_MOVE, EVPN_ZONE, FC_SAN, FEATURES, FOLDER_HOSTS,
@@ -86,6 +86,8 @@ const MIXED_CHECKED: &[&str] = &[
     RECOVERY_PROOF,
     // 계획 203: 랜섬웨어 대응 정책과 그 경보 조건이 섞인 버전에서 409
     RANSOMWARE_GUARD,
+    // 계획 204: AI 조치 제안 정책과 그 경보 조건이 섞인 버전에서 409
+    AI_REMEDIATION,
     SHARED_FOLDERS,
     // 계획 199: 게스트 OS 패치와 그 경보 조건이 섞인 버전에서 409(노드 OS 패치와 설정 `os_patches`는 API 시험이 본다)
     OS_PATCHING,
@@ -957,6 +959,7 @@ async fn rolling_upgrade() {
     let dr_replication_is_new = new.contains(&DR_REPLICATION);
     let recovery_proof_is_new = new.contains(&RECOVERY_PROOF);
     let ransomware_is_new = new.contains(&RANSOMWARE_GUARD);
+    let remediation_is_new = new.contains(&AI_REMEDIATION);
     let shares_is_new = new.contains(&SHARED_FOLDERS);
     let wire_encryption_is_new = new.contains(&WIRE_ENCRYPTION);
     let port_mirror_is_new = new.contains(&PORT_MIRROR);
@@ -1842,6 +1845,16 @@ async fn rolling_upgrade() {
                 ransomware_is_new,
                 "/alert-rules",
                 rule(serde_json::json!({ "kind": "ransomware_suspected" })),
+            ),
+            (
+                remediation_is_new,
+                "/remediation-policies",
+                serde_json::json!({ "name": "fix", "spec": { "account": uuid::Uuid::nil() } }),
+            ),
+            (
+                remediation_is_new,
+                "/alert-rules",
+                rule(serde_json::json!({ "kind": "remediation_waiting" })),
             ),
             (
                 os_patching_is_new,

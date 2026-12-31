@@ -329,6 +329,58 @@ orbivisorctl ai settings set --redact names=on --free-text drop
 - `apply`가 받는 종류는 VM·HA 그룹·배치 규칙·경보 규칙·HA 검사·백업 작업·폴더뿐이다. 폴더 옮기기는 막힌다(폴더는 자원 추가로만 옮긴다)
 - 자동 적용·예약 적용·여러 제안 한 번에 승인
 
+## 경보가 울리면 먼저 조사하기(AI 조치 제안)
+
+대화는 사람이 물어야 움직인다. **AI 조치 제안**(계획 204, 기능 `ai-remediation`)은 경보가 울리면 도우미가 먼저 원인을 조사해 조치 하나를 올려 두고,
+사람이 승인하면 실행하고, 경보가 정말 풀렸는지 확인한다. **승인 없이 바뀌는 것은 없다.** 경보 알림은 이 기능과 상관없이 그대로 나간다.
+
+```bash
+# 조사 계정: 볼 것과 할 수 있는 조치만 준 전용 사용자를 권한다
+orbivisorctl remediation policy create night --account ai-investigator --min-severity warning
+orbivisorctl remediation policy set night --enabled true          # 이때부터 경보가 울리면 클러스터 자료가 공급자로 간다
+orbivisorctl remediation list                                     # 열린 제안(--closed면 끝난 것도)
+orbivisorctl remediation get fix-1798700000-1                     # 경보, AI의 분석, 조치, 승인, 결과
+orbivisorctl remediation reject fix-1798700000-1 --note "planned work"
+```
+
+승인은 웹 콘솔(**경보 › AI 조치 제안**)에서만 한다. CLI는 API 토큰을 쓰고, API 토큰으로는 승인할 수 없다.
+
+**흐름.**
+
+1. **시작.** 경보가 2분 넘게 울리고 정책에 맞으면 조사를 시작한다. 같은 대상은 끝난 뒤 6시간 동안 다시 조사하지 않고, 정책마다 한 시간에
+   `--max-per-hour`(기본 4)건까지다. 한꺼번에 여섯 넘게 울리면 노드 > 스토리지 풀 > VM 순으로 대표 하나를 골라 조사하고 나머지는 "함께 발생한 경보"로 적는다.
+2. **조사.** 바깥에 연결할 수 있는 노드(`egress_nodes`)에서 도우미가 조사 계정의 권한으로 읽는다. 도구, [가리기](#가리기), [예산](#한도와-예산)은 대화와
+   같고 조사 계정의 사용량으로 센다. 안전한 조치를 찾지 못하면 분석만 남기고 "제안 없음"으로 끝난다. 15분 안에 끝나지 않으면 "조사 실패"다.
+3. **승인.** 화면은 **서버가 지금 상태와 보는 사람의 권한으로 계산한 미리 보기**를 먼저 보이고, AI의 글은 그 아래에 "AI가 작성한 분석"으로 보인다. 승인은
+   본 미리 보기에 묶인다. 그사이 달라졌으면 실행하지 않고(409 `proposal_stale`) 새 미리 보기를 보인다. 24시간 동안 아무도 정하지 않으면 만료된다.
+4. **확인.** 실행한 뒤 `--verify-minutes`(기본 10분) 안에 그 경보가 풀리면 "해결됨", 아니면 "해결 안 됨"과 까닭을 적는다. 설정을 바꾼 조치였으면 설정 이력에서
+   되돌리기를 권한다.
+
+**정책.**
+
+| 값 | 뜻 | 기본 |
+|---|---|---|
+| `--account` | 조사 계정. 이 계정이 볼 수 있는 것만 조사하고, 이 계정이 할 수 있는 조치만 제안한다 | (꼭 줌) |
+| `--rule`(여러 번), `--min-severity` | 조사할 경보 규칙과 최소 심각도 | 모든 규칙, `warning` |
+| `--action` | 제안할 수 있는 조치. `node-drain`, `vm-shutdown`, `vm-stop`, `apply`는 골라야 켜진다 | `vm-start,vm-reboot,vm-migrate,history-restore` |
+| `--approvals` | 필요한 승인 수. 2면 서로 다른 사용자가 같은 미리 보기를 승인해야 한다 | 1 |
+| `--language` | 분석을 쓰는 언어(`ko`·`en`) | `ko` |
+
+- 경보 하나에 정책 여럿이 맞으면 활성화된 것 가운데 이름순 첫째다. 정책을 끄거나 조사 계정을 바꾸면 도는 조사는 버린다.
+- 승인을 기다리는 제안이 있으면 기본 규칙 `default-remediation-waiting`(조건 `remediation_waiting`)이 울려 알림 수신처로 간다. 이 경보로는 조사를 시작하지 않는다.
+- 작업 실패, HA 복구처럼 한 번 일어나고 끝나는 이벤트 조건은 조사하지 않는다(풀렸는지 확인할 수 없다).
+
+**보안.**
+
+- 정책은 꺼진 채 만들어지고, 화면은 켤 때 어느 공급자로 무엇이 가는지 보이고 확인을 받는다. 바깥으로 보내지 않으려면 [로컬 모델](#로컬-모델openai-호환--ollamavllm)을 쓴다.
+- 승인하는 사람도 그 조치의 권한이 있어야 한다. API 토큰과 조사 계정은 승인할 수 없다(403 `person_required`). 앞서 승인한 사람이 그사이 권한을 잃으면 그 승인은 치지
+  않는다. 마지막 승인자의 권한으로 보통 API를 타고, 작업의 요청자와 감사에 그 사람이 남는다.
+- 게스트나 이름에 든 글이 모델을 속여도 결과는 승인을 기다리는 제안 하나다. 할 수 있는 조치는 [위 목록](#제안과-승인)뿐이고 삭제, 권한, 비밀은 없다.
+
+**API·권한.** 정책 `GET·POST /api/v1/remediation-policies`, `GET·PUT·DELETE …/{key}`는 루트 `cluster.read`·`cluster.admin`이다. `GET /remediations`, `…/{key}`,
+`…/{key}/preview`는 루트 `alert.read`, `POST …/{key}/reject {note}`는 루트 `alert.manage`, `POST …/{key}/approve {preview_hash}`는 루트 `alert.read`와 그 조치의
+권한이다. 모르는 노드가 있으면 409 `cluster_upgrading`이다. 끝난 제안은 90일 또는 500개까지 남는다. 앞 버전으로 되돌리려면 먼저 정책을 지운다.
+
 ## 대화 보기·지우기
 
 - 대화는 질문을 받은 노드(**집 노드**)의 `{data_dir}/ai/conversations/<사용자 id>/<대화 id>.jsonl`(0600)에 있다 — Raft에 두지 않는다.

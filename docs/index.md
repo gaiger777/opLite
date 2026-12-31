@@ -276,6 +276,7 @@
 - [계획 201: 관리자 전용 메뉴, 역할·권한 한 화면, ⓘ 패널과 역할별 도움말](superpowers/specs/2026-12-31-plan201-admin-menus-info-panel-design.md) — [웹 화면](guide/web-ui.md), [접근과 로그인](guide/access.md#로그인과-세션)
 - [계획 202: 복구 증명 — 정기 복구 테스트와 서명한 보고서](superpowers/specs/2027-01-01-plan202-recovery-proof-design.md) — [백업](guide/backup.md#정기-복구-테스트와-서명한-보고서)
 - [계획 203: 랜섬웨어 자동 대응](superpowers/specs/2027-01-01-plan203-ransomware-response-design.md) — [백업](guide/backup.md#랜섬웨어-대응)
+- [계획 204: 승인형 AI 운영](superpowers/specs/2027-01-01-plan204-ai-remediation-design.md) — [AI 운영 도우미](guide/assistant.md#경보가-울리면-먼저-조사하기ai-조치-제안)
 - 계획 177: 무중단 이중화(FT, QEMU COLO) — [설계](superpowers/specs/2026-12-27-plan177-ft-design.md), [1부](superpowers/plans/2026-12-27-plan177-ft-1.md), [2부](superpowers/plans/2026-12-27-plan177-ft-2.md), [무중단 이중화](guide/ft.md)
 - [계획 171 검토: 구성원이 넘기는 쓰기를 종류별로 제한하기(구현하지 않음)](superpowers/specs/2026-12-26-plan171-member-writes-review.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)
