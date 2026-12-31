@@ -1,6 +1,6 @@
 # stored-secrets
 
-> 기준 main `93aabc94` (2026-12-29) · 도메인 cluster · 계보 계획 172, 181, 178, 184, 185 · 안내서 `docs/guide/cluster.md#저장된-비밀-잠그기`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 cluster · 계보 계획 172, 181, 178, 184, 185, 194 · 안내서 `docs/guide/cluster.md#저장된-비밀-잠그기`
 
 ## Purpose
 
@@ -20,6 +20,12 @@
 ### Requirement: 비밀은 지정한 칸에서만 잠근다
 
 클러스터 저장소는 현재 키가 있으면 종류별로 지정한 비어 있지 않은 비밀 칸을 Raft에 쓰기 전에 AES-256-GCM으로 잠가야 한다(SHALL).
+
+#### Scenario: CephFS 마운트 키의 세대
+
+- **WHEN** Ceph 기록에 파일 시스템의 현재 키와 교체 중인 키 및 폐기 전 옛 키를 저장한다
+- **THEN** `spec.keys.fs.key`와 `spec.keys.fs.next`, `spec.keys.fs.old` 각 원소의 `key`를 잠근다
+- **AND** 다시 열면 세대별 값이 보존된다
 
 #### Scenario: 노드에 배포할 인증서와 이웃 암호
 
@@ -292,6 +298,8 @@ CLI는 `seal`이나 `rotate`에서 `--yes`를 주지 않으면 승인 후에만 
 | 웹에서 배포 중인 키를 잃어버렸을 때만 교체를 다시 제안한다 | `web/src/settings/StoredSecretsSection.tsx::StoredSecretsSection` | `web/src/settings/StoredSecretsSection.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **419a61f6 대조** — 기존 `key` 필드 처리와 별도로 `/spec/keys/fs/next`를 지정한다. 합성 데이터로 저장과 복원을 확인하는 시험을 대조했다.
 
 - **NVMe 키** 두 경로는 `crates/orbivisor-types/src/sealed.rs::fields`에서 확인했다. 풀 API의 응답 가림 시험은 Raft의 원시 값까지 확인하지 않는다.
 

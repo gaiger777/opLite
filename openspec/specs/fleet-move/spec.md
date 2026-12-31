@@ -1,6 +1,6 @@
 # fleet-move
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 mobility · 계보 계획 90, 91, 94, 106 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#모르는-확정-풀기in_doubt`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 mobility · 계보 계획 90, 91, 94, 106, 194 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#모르는-확정-풀기in_doubt`
 
 ## Purpose
 
@@ -229,6 +229,13 @@ API는 옮기기를 받으면 VM의 `status.fleet_move`에 원격·대상 클러
 - **WHEN** `{"remote": "b", "name": "web-b", "node": "n3"}`에 대상 폴더 id를 `folder`로 더해 옮긴다
 - **THEN** 예약의 VM 이름은 `web-b`이고 `node`·`folder`와 VM의 레이블을 함께 싣는다
 - **AND** `name`이 없으면 원본 이름을 싣는다
+
+#### Scenario: CephFS 풀의 정체를 보낸다
+
+- **GIVEN** 원본 디스크를 보는 노드가 `ceph_fsid`를 알렸고 파일 시스템은 `files`, 경로는 `//vm/./a/`다
+- **WHEN** 원본이 대상 클러스터에 예약을 요청한다
+- **THEN** 그 디스크의 `pool_identity`는 `cephfs://<소문자 fsid>/files/vm/a`다. 빈 경로 요소와 `.`은 빼고 사용자·설정 파일은 넣지 않는다
+- **AND** 경로를 생략하면 `cephfs://<소문자 fsid>/files`이고 `ceph_fsid`가 없거나 공백뿐이면 `pool_identity`를 보내지 않는다
 
 #### Scenario: 대상이 판정에 쓰는 사실
 
@@ -647,7 +654,7 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
 | 꺼진 채 옮기기는 디스크가 있는 온라인 노드에서 돈다 | `crates/orbivisor-api/src/fleet_move.rs::cold_source_node` | — | 코드 |
 | 미리 보기는 대상의 판단에 원본의 경고를 더한다 | `crates/orbivisor-api/src/fleet_move.rs::fleet_move_vm` `crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm` `crates/orbivisor-api/src/usb.rs::refuse` `crates/orbivisor-api/src/fleet_move.rs::fleet_migrate_vm` `crates/orbivisor-api/src/fleet_move.rs::source_warnings` `crates/orbivisor-api/src/fleet_move.rs::remote_rejected` | `crates/orbivisor-api/tests/fleet_incoming.rs::source_preview_asks_the_remote_and_maps_its_refusals` | 시험 |
 | 받은 옮기기는 VM에 표시를 쓰고 원본 노드의 Task로 돈다 | `crates/orbivisor-api/src/fleet_move.rs::start_fleet_migrate` `crates/orbivisor-api/src/fleet_move.rs::write_fleet_move` `crates/orbivisor-types/src/fleet_move.rs::FleetMove` | — | 코드 |
-| 예약 요청은 같은 VM id와 요청의 맵을 싣는다 | `crates/orbivisor-api/src/fleet_move.rs::base_incoming_request` `crates/orbivisor-api/src/fleet_move.rs::gpu_mapped` `crates/orbivisor-types/src/fleet_move.rs::mapped` `crates/orbivisor-types/src/fleet_move.rs::network_l2` `crates/orbivisor-pki/src/lib.rs::cluster_identity` `crates/orbivisor-types/src/cluster.rs::shown_name` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` `crates/orbivisor-api/src/fleet_move.rs::gpu_claims_follow_the_pool_map_without_devices` | 시험 |
+| 예약 요청은 같은 VM id와 요청의 맵을 싣는다 | `crates/orbivisor-api/src/fleet_move.rs::base_incoming_request` `crates/orbivisor-api/src/fleet_move.rs::gpu_mapped` `crates/orbivisor-types/src/fleet_move.rs::mapped` `crates/orbivisor-types/src/fleet_move.rs::network_l2` `crates/orbivisor-pki/src/lib.rs::cluster_identity` `crates/orbivisor-types/src/cluster.rs::shown_name` `crates/orbivisor-types/src/storage.rs::pool_identity` `crates/orbivisor-types/src/storage.rs::PoolIdentityInput` `crates/orbivisor-types/src/fleet_move.rs::FleetIncomingDisk` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` `crates/orbivisor-api/src/fleet_move.rs::gpu_claims_follow_the_pool_map_without_devices` `crates/orbivisor-types/src/storage.rs::identity_table` | 시험 |
 | 켜진 채 옮기는 예약은 VM을 켤 때 해석한 CPU를 싣는다 | `crates/orbivisor-api/src/fleet_move.rs::incoming_request` `crates/orbivisor-api/src/fleet_move.rs::resolved_cpu` | — | 코드 |
 | 켜진 채 옮기기는 디스크를 미러한 뒤 메모리를 보낸다 | `crates/orbivisor-api/src/tasks/fleet_migrate.rs::run` `crates/orbivisor-api/src/tasks/fleet_migrate.rs::plan_copies` `crates/orbivisor-api/src/tasks/migrate.rs::DISK_STALL` | `crates/orbivisor-api/tests/fleet_migrate.rs::a_running_vm_moves_live_with_its_disk_copied` | 시험 |
 | 꺼진 채 옮기기는 디스크와 펌웨어 파일을 보낸다 | `crates/orbivisor-api/src/tasks/fleet_move.rs::copy_disks` `crates/orbivisor-api/src/tasks/fleet_move.rs::send_firmware` `crates/orbivisor-types/src/fleet_move.rs::cold_disk_channel` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` `crates/orbivisor-api/tests/fleet_move.rs::uefi_variables_follow_or_are_dropped_with_a_warning` | 시험 |
@@ -674,11 +681,13 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
 - **이번 검토** — 받는 쪽 `crates/orbivisor-api/src/fleet_incoming.rs::prepare_target`도 장치 슬롯을 빈 목록으로 전달한다. 같은 클러스터의 이동에서만 USB 인계 절차를 쓴다.
 
 - **계보**:
+  - 계획 194 1부에서 CephFS의 클러스터 식별자·파일 시스템 이름·경로로 같은 저장소인지 비교할 값을 만든다.
   - 설계 `docs/superpowers/specs/2026-12-06-fleet-design.md` 8~12절과 계획 90(90-5 미리 보기, 90-6 통로, 90-7 켜진 채 옮기기와 `resolve`, 90-8 꺼진 채 옮기기)이 이 기능을 만들었다.
   - 계획 91-4가 공유 LVM 디스크의 VG 정체와 활성화 넘기기를, 계획 94-5가 GPU VM의 거절과 `gpu_pools`를, 계획 106이 기밀 VM의 거절을 더했다(코드 주석으로 확인).
 - **실기 확인**: `docs/guide/fleet.md#한계`는 실험실(aarch64 TCG)에서 같은 저장소·복사 라이브와 꺼진 채 옮기기를 확인했고, 복사 중 대상 죽이기와 `in_doubt` 풀기는 확인하지 않았고 처리량과 다운타임은 재지 않았다고
   적었다. 계획 90의 90-10 기록도 같고 장애 주입을 하지 않았다고 적었다.
 - **문서와 코드의 차이**:
+  - `docs/guide/fleet.md` 같은 저장소와 한계 절에는 NFS·RBD·공유 LVM만 있다. `base_incoming_request`는 노드의 `ceph_fsid`를 알면 CephFS도 비교할 수 있게 보낸다.
   - `docs/guide/fleet.md#모르는-확정-풀기in_doubt` — 확정을 끝내 모르면 "VM은 어디서도 돌지 않는다" — 대상이 확정했다면 대상의 reconciler가 그 VM을 돌린다. 원본이 멈춰 있을 뿐이다. 켜진 채
     옮기기 Task의 오류 문구(`paused in both clusters`)와 웹의 안내 글(`fleet.progress.inDoubt`, `fleet.moves.doubtHint`)도 같다.
   - `docs/guide/fleet.md#라이브로-옮기기` — 통로는 "일회용 표"를 쓴다 — 표는 30분 동안 여러 연결에 쓴다.
@@ -696,6 +705,7 @@ CLI는 `orbivisorctl vm fleet-migrate`에서 `--wait`를 줄 때만, `orbivisorc
   - `docs/guide/fleet.md#라이브로-옮기기` 함께 가지 않는 것 — 계량 장부를 원본에서 "옮김"으로 닫는다 — 계량 코드에서 옮기기를 가르는 곳을 검색으로 찾지 못했다. 계획 90의 90-7은 따로 적는 일을 미루고 VM 기록 지우기로 갈음한다고 적었다
     (`crates/orbivisor-cluster/src/metering.rs`).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - CephFS 경로 정규화·식별자 생략은 `identity_table`이 함수 결과를 본다. 공백만 있는 식별자와 실제 예약 JSON의 칸 생략은 코드로 확인했다.
   - `rolled-back`·`kept-source` 뒤 공유 풀 원본의 정리. `crates/orbivisor-api/tests/incoming.rs::sweep_keeps_the_disks_of_shared_pools`는 `target` 기록만 확인한다.
   - 옮기기는 VM의 vm.fleet_move…: "CPU 검사를 넘기는 요청", 원격 읽기 권한.
   - 이 클러스터의 모든 노드가…: "공유 LVM 디스크", "역할에 권한 넣기", 꺼진 채 옮기기의 409.

@@ -1,6 +1,6 @@
 # volume-snapshots
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 storage · 계보 계획 88, 91, 97, 103, 121, 127, 190 · 안내서 `docs/guide/storage.md#볼륨-스냅샷과-출처-볼륨`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 88, 91, 97, 103, 121, 127, 190, 194 · 안내서 `docs/guide/storage.md#볼륨-스냅샷과-출처-볼륨`
 
 ## Purpose
 
@@ -144,8 +144,14 @@ API는 찍을 볼륨이 없거나, ISO이거나, 준비되지 않았거나, 지�
 
 ### Requirement: 풀이 스냅샷을 담지 못하는 볼륨은 찍지 않는다
 
-API는 볼륨의 형식이 그 풀에서 스냅샷을 담는 형식(디렉터리·NFS·공유 LVM은 qcow2, LVM-thin·ZFS·RBD는 raw)이 아니면 찍기를 400
+API는 볼륨의 형식이 그 풀에서 스냅샷을 담는 형식(디렉터리·NFS·CephFS·공유 LVM은 qcow2, LVM-thin·ZFS·RBD는 raw)이 아니면 찍기를 400
 `snapshot_unsupported`로 거절해야 한다(SHALL).
+
+#### Scenario: CephFS의 일반 디스크
+
+- **GIVEN** CephFS 풀에 준비된 qcow2·raw 디스크가 하나씩 있고 둘 다 사용 중이 아니다
+- **WHEN** 각 볼륨에 `POST /volume-snapshots`를 요청한다
+- **THEN** qcow2는 내부 스냅샷 Task를 202로 받고 raw는 400 `snapshot_unsupported`로 거절된다
 
 #### Scenario: 디렉터리 풀의 raw 볼륨
 
@@ -489,7 +495,7 @@ API는 찍기, 지우기, 복사의 Task를 볼륨을 쓰는 VM이 켜져 있으
 
 - **GIVEN** 노드 `n1`(id가 가장 작다)과 `n2`가 모두 풀을 쓸 수 있다
 - **WHEN** 노드 `n2`의 API에 찍기를 요청한다
-- **THEN** NFS·공유 디렉터리 풀의 볼륨이면 요청을 받은 `n2`가, RBD·공유 LVM 풀의 볼륨이면 id가 가장 작은 `n1`이 Task의 `spec.node`다
+- **THEN** NFS·CephFS·공유 디렉터리 풀의 볼륨이면 요청을 받은 `n2`가, RBD·공유 LVM 풀의 볼륨이면 id가 가장 작은 `n1`이 Task의 `spec.node`다
 - **AND** 노드 로컬 풀의 볼륨이면 볼륨의 `status.node`다
 
 #### Scenario: 풀을 쓸 수 있는 노드가 없다
@@ -639,7 +645,7 @@ CLI는 `volume create`에 `--from-snapshot`이나 `--from-volume`이 있으면 �
 | 찍기는 볼륨을 볼 권한과 풀의 할당 권한이 있어야 한다 | `crates/orbivisor-api/src/volume_snapshots.rs::require_volume_data` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz/mod.rs::require` | `crates/orbivisor-api/tests/volume_snapshots.rs::snapshots_need_storage_allocate_on_the_pool` | 시험 |
 | 모든 노드가 기능을 알릴 때만 받는다 | `crates/orbivisor-api/src/cluster.rs::require_feature` `crates/orbivisor-types/src/node.rs::VOLUME_SNAPSHOTS` `crates/orbivisor-api/src/volumes.rs::check_source` `crates/orbivisor-api/src/volume_snapshots.rs::delete_volume_snapshot` | `crates/orbivisor-api/tests/volume_snapshots.rs::mixed_versions_refuse_volume_snapshots` | 시험 |
 | 준비된 디스크 볼륨만 찍는다 | `crates/orbivisor-api/src/volume_snapshots.rs::create_volume_snapshot` `crates/orbivisor-api/src/volumes.rs::check_not_deleting` | `crates/orbivisor-api/tests/volume_wipe.rs::a_volume_being_deleted_cannot_be_attached_snapshotted_or_copied` `crates/orbivisor-api/tests/volume_snapshots.rs::unsupported_volumes_are_refused` | 시험 |
-| 풀이 스냅샷을 담지 못하는 볼륨은 찍지 않는다 | `crates/orbivisor-api/src/volume_snapshots.rs::check_snapshot_support` `crates/orbivisor-types/src/storage.rs::pool_kind_supports_snapshots` | `crates/orbivisor-api/tests/volume_snapshots.rs::unsupported_volumes_are_refused` | 시험 |
+| 풀이 스냅샷을 담지 못하는 볼륨은 찍지 않는다 | `crates/orbivisor-api/src/volume_snapshots.rs::check_snapshot_support` `crates/orbivisor-types/src/storage.rs::pool_kind_supports_snapshots` `crates/orbivisor-api/src/volume_snapshots.rs::create_volume_snapshot` `crates/orbivisor-api/src/snapshots.rs::block_snapshot_kind` | `crates/orbivisor-api/tests/volume_snapshots.rs::unsupported_volumes_are_refused` `crates/orbivisor-types/src/storage.rs::cephfs_is_a_shared_file_pool` | 시험 |
 | 공유 LVM qcow2는 찍기 전에 스냅샷 자리를 잡는다 | `crates/orbivisor-api/src/tasks/snapshot.rs::reserve_lvs` `crates/orbivisor-api/src/snapshot_reserve.rs::reserves` `crates/orbivisor-api/src/snapshot_reserve.rs::check_room` `crates/orbivisor-types/src/node.rs::LVM_SHARED_QCOW2` `crates/orbivisor-driver/src/storage/lvm.rs::snapshot_create` `crates/orbivisor-driver/src/storage/lvm.rs::reserve_snapshot` | `crates/orbivisor-api/tests/snapshot_tasks.rs::running_vm_lvm_shared_qcow2_snapshots_reserve_the_lv_first` `crates/orbivisor-driver/src/storage/lvm.rs::shared_snapshots_keep_and_take_the_room_they_need` `crates/orbivisor-driver/src/storage/lvm.rs::shared_reserve_waits_for_an_earlier_lvm_command` | 시험 |
 | 공유 볼륨은 찍거나 복사하지 않는다 | `crates/orbivisor-api/src/tasks.rs::check_shared_disks` `crates/orbivisor-api/src/volume_snapshots.rs::check_snapshot_support` `crates/orbivisor-api/src/volumes.rs::check_source` `crates/orbivisor-api/src/volume_snapshots.rs::create_volume_snapshot` `crates/orbivisor-api/src/volumes.rs::create_volume` | — | 코드 |
 | 쓰는 VM이 자리 잡지 않았으면 받지 않는다 | `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/snapshots.rs::check_no_migration` `crates/orbivisor-api/src/snapshots.rs::check_not_migrating` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | — | 코드 |
@@ -665,6 +671,7 @@ CLI는 `volume create`에 `--from-snapshot`이나 `--from-volume`이 있으면 �
 ## 확인 메모
 
 - **계보**:
+  - 계획 194 1부에서 CephFS 볼륨에 파일 풀의 내부 스냅샷 규칙을 적용했다.
   - 계획 190 §3·4는 LV를 연 뒤 예약을 다시 확인하고 볼륨 스냅샷 삭제 뒤 회수를 요청하도록 했다.
   - 설계 `docs/superpowers/specs/2026-12-05-kubernetes-design.md` §7.3과 계획 88(단계 88-3)이 볼륨 스냅샷, 출처 있는 만들기, CLI, 기능
     `volume-snapshots`를 만들었다. 단계 88-4가 토큰 울타리와 목록의 `?label=`을 더했다.
@@ -689,6 +696,7 @@ CLI는 `volume create`에 `--from-snapshot`이나 `--from-volume`이 있으면 �
   - `crates/orbivisor-api/src/remote_proxy.rs`의 `WATCH_READABLE` 주석 — `READABLE`의 자원과 같은 것이다 — `volume-snapshot`은 구독할 수
     있지만 `READABLE`에는 `volume-snapshots`가 없어, admin이 아니면 원격의 목록은 읽지 못한다. `remote-proxy`에서 다룬다(대장 `D-40`).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - CephFS의 qcow2 지원은 형식 시험의 단언이다. 실제 API의 202와 raw의 400, 요청 노드 우선 배정은 코드로 확인했다.
   - 찍기는 볼륨 하나의 스냅샷과 Task를 만든다: "감사 기록", "레이블".
   - 스냅샷 이름은 볼륨 스냅샷 안에서 하나다: "규칙에 맞지 않는 이름"은 상태 400만 단언한다.
   - 찍기는 볼륨을 볼 권한과 풀의 할당 권한이 있어야 한다: "볼 수 없는 볼륨". 시험의 토큰은 모두 루트 범위다.

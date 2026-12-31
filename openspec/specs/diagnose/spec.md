@@ -1,6 +1,6 @@
 # diagnose
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 observe · 계보 계획 138, 147, 181, 189 · 안내서 `docs/guide/logs.md#원인-찾기`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 observe · 계보 계획 138, 147, 181, 189, 194 · 안내서 `docs/guide/logs.md#원인-찾기`
 
 ## Purpose
 
@@ -128,7 +128,7 @@ API는 Task 대상이면 Task의 종류와 실패 여부로, 경보 대상이면
 - **WHEN** 경보를 대상으로 부른다
 - **THEN** `node_offline`·`node_power_off`·`node_unstable`은 `node_offline`, `vm_failed`는 `vm_stopped_unexpectedly`, `ha_recovery`·`ha_capacity_insufficient`는
   `ha_restart`, `backup_job_failed`·`backup_verify_failed`·`backup_store_unavailable`은 `backup_failed`다
-- **AND** `pool_usage`·`pool_lock_host_conflict`·`pool_path_down`·`hw_disk_failing`·`hw_raid_degraded`는 `storage_problem`, `node_link_down`·`bond_degraded`·`dhcp_failing`과
+- **AND** `pool_usage`·`pool_lock_host_conflict`·`pool_path_down`·`node_fc_port_down`·`ceph_fs_down`·`ceph_fs_no_standby`·`hw_disk_failing`·`hw_raid_degraded`는 `storage_problem`, `node_link_down`·`bond_degraded`·`dhcp_failing`과
   `sdn_`으로 시작하는 조건은 `network_problem`, `capacity_runway`는 `capacity_runway`다
 - **AND** `certificate_expiring` 같은 그 밖의 조건은 `general`이다
 
@@ -741,6 +741,8 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
 
 ## 확인 메모
 
+- **419a61f6 대조** — 두 MDS 경보는 `storage_problem`으로 진단한다. 이 분기에서 함께 다루는 기존 FC 포트 경보도 목록에 보완했다. 조건별 진단 결과는 코드 근거다.
+
 - **계보**: 설계 `docs/superpowers/specs/2026-12-19-plan138-logs-diagnosis-design.md` §3·§4가 화면과 API의 꼴, 증상, 점검 차례를 정했다. 계획
   `docs/superpowers/plans/2026-12-19-plan138-3-diagnose.md`가 증상 표와 점검 표를 확정해 만들었고, `2026-12-19-plan138-4-ai-diagnose.md`가 요약 단추를 더하고
   경보 키의 꼴을 좁혔다. 그 뒤의 고침이 VM의 마지막 실패 시각과 `capacity_runway` 증상·`capacity_forecast` 점검을 더했고, 계획 147이 메모리 여유에서
@@ -776,7 +778,7 @@ API는 원인 찾기 요청을 같은 사용자의 로그 읽기와 같은 한�
   - 볼 수 없는 대상은 없는 것과 같은 404다: 경보 대상의 `alert.read`가 없는 때, "경보의 규칙이 없다"의 활성이 아닌 경보.
   - 사건 시각 앞뒤 15분을 창으로 삼는다: "대상마다의 사건 시각"(id에 든 만든 때를 셈하는 것만 `window_and_uuid_time`이 본다).
   - 작업과 경보의 증상은 종류로 정한다: `backup-copy`·`backup-replicate`, `node_unstable`, `ha_capacity_insufficient`, `backup_verify_failed`, `backup_store_unavailable`,
-    `pool_lock_host_conflict`, `pool_path_down`, `hw_disk_failing`, `hw_raid_degraded`, `bond_degraded`, `dhcp_failing`.
+    `pool_lock_host_conflict`, `pool_path_down`, `node_fc_port_down`, `ceph_fs_down`, `ceph_fs_no_standby`, `hw_disk_failing`, `hw_raid_degraded`, `bond_degraded`, `dhcp_failing`.
   - 노드와 VM의 증상은 앞의 조건이 먼저다: 기다리는 중인 링크 경보.
   - 증상마다 정해진 점검을 정해진 차례로 답한다: `vm_wont_start` 밖의 전체 차례(시험은 `general`의 첫 점검과 모든 목록이 비지 않고 겹치지 않는 것을 본다).
   - 점검은 네 상태 가운데 하나와 까닭 코드로 답한다: "HA 상태"의 `ha_error`·`ha_ok`, "라이선스"의 `problem` 셋, "창 안의 실패한 Task", "실패 코드가 없는 마이그레이션", `networks`·`disk_pools`·

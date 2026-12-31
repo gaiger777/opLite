@@ -1,6 +1,6 @@
 # fleet-incoming
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 mobility · 계보 계획 90, 91, 103, 143 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 mobility · 계보 계획 90, 91, 103, 143, 194 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`
 
 ## Purpose
 
@@ -253,6 +253,13 @@
 - **WHEN** 미리 본다
 - **THEN** 그 디스크는 `mode: shared`, `bytes: 0`이고 `format`은 원본 그대로다
 - **AND** 예약하면 답의 `disks`에 같은 `volume`과 `mode`가 있다
+
+#### Scenario: 서로 다른 이름의 풀이 같은 CephFS를 쓴다
+
+- **GIVEN** 원본을 원격으로 등록했고 두 노드의 `ceph_fsid`와 파일 시스템 이름이 같다. 원본 경로는 `//vm/./a/`, 대상 경로는 `/vm/a`다
+- **WHEN** 이 디스크의 옮기기를 미리 본다
+- **THEN** 두 풀의 정체가 같으므로 `mode: shared`이고 `bytes: 0`이다
+- **AND** 대상이 다른 경로 `/vm/b`이면 `mode: copy`이고 원본 형식과 가상 크기를 그대로 쓴다
 
 #### Scenario: 등록하지 않은 클러스터의 같은 NFS
 
@@ -552,7 +559,7 @@
 | 새 VM과 같은 배치 검사 | `crates/orbivisor-api/src/vms.rs::prepare_with` `crates/orbivisor-api/src/vms.rs::check_not_in_maintenance` `crates/orbivisor-api/src/vms.rs::cdrom_volume` | — | 코드 |
 | 켜진 VM의 CPU와 QEMU | `crates/orbivisor-types/src/fleet_move.rs::fleet_cpu_check` `crates/orbivisor-api/src/incoming.rs::incoming` | `crates/orbivisor-types/src/fleet_move.rs::cpu_check_table` `crates/orbivisor-api/tests/incoming.rs::fleet_tunnel_keeps_exact_check` | 시험 |
 | 대상 노드의 펌웨어 | `crates/orbivisor-api/src/fleet_incoming.rs::plan` | — | 코드 |
-| 복사할 디스크와 그대로 쓸 디스크 | `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-api/src/fleet_incoming.rs::origin_registered` `crates/orbivisor-types/src/storage.rs::pool_identity` `crates/orbivisor-types/src/remote.rs::identity` | `crates/orbivisor-api/tests/fleet_move.rs::the_same_storage_moves_without_copying_and_a_failed_start_warns` | 시험 |
+| 복사할 디스크와 그대로 쓸 디스크 | `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-api/src/fleet_incoming.rs::origin_registered` `crates/orbivisor-types/src/storage.rs::pool_identity` `crates/orbivisor-types/src/remote.rs::identity` `crates/orbivisor-api/src/fleet_incoming.rs::target_format` `crates/orbivisor-types/src/storage.rs::pool_formats` | `crates/orbivisor-api/tests/fleet_move.rs::the_same_storage_moves_without_copying_and_a_failed_start_warns` `crates/orbivisor-types/src/storage.rs::identity_table` | 시험 |
 | 같은 공유 VG | `crates/orbivisor-types/src/fleet_move.rs::same_vg_mode` `crates/orbivisor-types/src/fleet_move.rs::lock_hosts_conflict` `crates/orbivisor-types/src/storage.rs::pool_lock_host_ids` | `crates/orbivisor-types/src/fleet_move.rs::same_vg_mode_table` `crates/orbivisor-api/tests/fleet_incoming.rs::shared_lvm_reservations_hand_over_or_refuse_clearly` | 시험 (실기 미확인) |
 | 형식과 남은 공간과 할당량 | `crates/orbivisor-api/src/fleet_incoming.rs::target_format` `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-api/src/quota.rs::precheck_new_vm` | — | 코드 |
 | 암호화한 VM의 키 | `crates/orbivisor-api/src/fleet_incoming.rs::plan` `crates/orbivisor-api/src/encryption.rs::provider` | — | 코드 |
@@ -570,19 +577,22 @@
 
 ## 확인 메모
 
-- **계보**: 계획 90(예약·임대·확정·취소), 91(같은 공유 VG를 넘겨받기), 103(받는 볼륨의 새 키), 143(통로로 받을 때는 QEMU 판이 정확히 같아야 함). 까닭은 `docs/superpowers/specs/2026-12-06-fleet-design.md` 8절과 13절에 있다.
+- **계보**: 계획 194 1부에서 원본과 대상의 CephFS 풀 정체도 비교한다.
+  계획 90(예약·임대·확정·취소), 91(같은 공유 VG를 넘겨받기), 103(받는 볼륨의 새 키), 143(통로로 받을 때는 QEMU 판이 정확히 같아야 함). 까닭은 `docs/superpowers/specs/2026-12-06-fleet-design.md` 8절과 13절에 있다.
 - **실기 확인**: `docs/guide/fleet.md#한계`는 실험실(aarch64 TCG)에서 같은 저장소·복사 라이브와 꺼진 채 옮기기를 확인했다고 적었다. 확인하지 않았다고 적은 복사 중 대상 죽이기의 뒷정리는 `fleet-receive`가 다룬다. 계획 90의 90-10 기록은 `host_id` 겹침의 409와 SDN·IPAM 주소 옮기기를 하지 않았다고 적어 "같은 공유 VG"와 "네트워크와 보안 그룹 맵"에 표시했다(대장 `U-34`, `U-35`).
 - **없는 예약의 답**: VM 기록이 없는 id는 권한을 보지 않고 `absent`(확정·임대 늘리기·기다리기는 409 `incoming_aborted`)다. 보내는 쪽이 이 답으로 확정되지 않았다고 판정하므로 의도다(설계 8.9절).
 - **호스트 장치 패스스루**: VM 스펙에는 일반 PCI·USB 장치 칸이 없고 GPU 청구만 있다. 켜진 GPU VM과 기밀 VM은 보내는 쪽이 409로 막고(`fleet-move`) 받는 쪽 예약은 따로 막지 않는다. 막을 칸이 없으므로 결함 의심이 아니라 문서 차이로 적었다.
 - **문서와 코드의 차이**
+  - `docs/guide/fleet.md` 한계 절의 같은 저장소 목록에는 CephFS가 없다. `plan`은 같은 `cephfs://` 정체가 양쪽에 있고 원본이 등록돼 있으면 공유로 판정한다.
   - 안내서 `docs/guide/fleet.md` 라이브로 옮기기는 UEFI 변수 템플릿의 크기가 다르면 409 `firmware_mismatch`라고 한다. API 크레이트에서 이 코드를 내는 곳은 TPM과 Secure Boot 지원을 보는 한 곳뿐이다(`crates/orbivisor-api/src/fleet_incoming.rs::plan`).
   - 설계 8.3절과 API 설명은 서브넷 밖 주소를 409 `ip_out_of_subnet`이라고 한다. 코드는 일반 400을 낸다(의문 2).
   - 설계 8.3절은 임대가 끝나면 대상 노드에 취소를 보낸다고 한다. 코드는 기록만 지운다(의문 3).
   - OpenAPI의 응답 목록에는 200·201·4XX만 있다. 코드는 503 `target_unavailable`과 507 `insufficient_storage`도 낸다.
   - 설계 13절은 받는 쪽이 호스트 PCI·USB 장치가 있는 VM을 409 `migration_unsupported`로 막는다고 하고 안내서도 막히는 VM에 호스트 장치 패스스루를 든다. 받는 쪽에 그 검사가 없다(`crates/orbivisor-api/src/fleet_incoming.rs::plan`).
-  - 안내서 "같은 저장소"는 서로 등록하지 않은 클러스터 사이면 늘 복사한다고 한다. 같은 공유 VG는 409 `same_volume_group`이고, 같은 NFS나 RBD의 켜진 VM은 409 `target_failed`다(`crates/orbivisor-types/src/fleet_move.rs::same_vg_mode`, `crates/orbivisor-api/src/incoming.rs::create_recorded`).
+  - 안내서 "같은 저장소"는 서로 등록하지 않은 클러스터 사이면 늘 복사한다고 한다. 같은 공유 VG는 409 `same_volume_group`이고, 같은 NFS·RBD·CephFS에서 이미 대상 이미지가 있는 켜진 VM은 409 `target_failed`다(`crates/orbivisor-types/src/fleet_move.rs::same_vg_mode`, `crates/orbivisor-api/src/incoming.rs::create_recorded`).
   - 안내서의 받는 쪽 권한 목록에는 보안 그룹의 `network.assign`과 ISO, GPU, 노드 그룹, 허용 주소의 권한이 없다(`crates/orbivisor-api/src/vms.rs::check_attachments`).
 - **시험이 없는 시나리오**(근거가 "시험"인 요구사항 안에서 코드로만 확인한 것)
+  - CephFS의 정체 문자열은 형식 시험이 단언한다. 대상의 등록 확인과 경로별 `shared`·`copy` 분기, 실제 예약은 코드로 확인했다.
   - VM과 볼륨의 정체: 디스크 목록이 맞지 않을 때와 요청의 앞뒤가 맞지 않을 때의 400.
   - 네트워크와 보안 그룹 맵: HA 그룹과 노드 고정의 경고. 복사할 디스크와 그대로 쓸 디스크: 등록하지 않은 클러스터. 미리 보기: 규칙이 다른 보안 그룹.
   - 켜진 VM의 예약과 이미 받은 crypt 해시의 보존. `dry_run`도 같은 계획을 세운 뒤 VM을 저장하지 않고 미리 보기만 돌려준다.
@@ -590,7 +600,7 @@
   - 예약 뒤 요청의 권한: 통로 밖의 요청, 볼 수 없는 VM의 404. 임대 늘리기: 늘어난 값(시험은 줄지 않은 것만 본다).
   - 확정: 끊긴 볼륨 표시. 취소: 받는 QEMU 끄기, 복사한 디스크 지우기, `shared` 이미지 남기기, 닿지 않는 노드.
 - **다루지 않는 것**: 받을 VM의 기밀 충돌, 강화 요구, 노드 조건의 검사(예약이 만들기와 같은 검사를 지나고 그 오류 코드는 그대로 나간다) — `confidential-vm`, `hardened-vm`. 대상 노드의 받는 QEMU와 복사받을 디스크 준비, 통로 표의 확인과 통로 잇기와 연결 상한, 메모리를 다 받을 때까지 기다리기, 꺼진 채 받는 디스크와 펌웨어 파일, 대상 노드에 남은 것의 정리는 `fleet-receive`(기다리기와 통로 요청의 권한은 이 스펙이 다룬다). 보내는 쪽 검사와 Task, 확정 재시도와 판정, `resolve`, 대역폭 제한은 `fleet-move`. 원격 등록과 토큰 보관은 `remotes`. 공유 VG의 잠금은 `shared-lvm`. 키 공급자와 볼륨 암호화는 `key-providers`와 `disk-encryption`. CPU 모델과 카탈로그는 `cpu-models`. 오버커밋 한도의 셈은 `overcommit`. 이미 대장에 있는 것: 노드 비우기가 받는 중인 VM을 기다리지 않는 것 `Q-360`(확정도 노드의 유지보수를 다시 보지 않는다), 받는 쪽이 `vm.dedicated`를 보지 않는 것 `Q-265`.
-- **`fleet-receive`와 걸치는 것**(자세한 내용은 그 스펙의 남은 의문): 등록하지 않은 클러스터의 같은 NFS나 RBD를 `copy`로 정해 꺼진 VM의 원본 이미지를 지울 수 있는 것 `Q-535`, 예약이 준 표가 30분 만에 끝나고 늘리는 길이 없는 것 `Q-536`.
+- **`fleet-receive`와 걸치는 것**(자세한 내용은 그 스펙의 남은 의문): 같은 NFS·RBD·CephFS를 원격 미등록이나 풀 정체 누락으로 `copy`로 정해 꺼진 VM의 원본 이미지를 지울 수 있는 것 `Q-535`, 예약이 준 표가 30분 만에 끝나고 늘리는 길이 없는 것 `Q-536`.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음)
   1. 결함 의심: 확정한 뒤에도 확정이 4xx로 끝날 수 있고 그러면 VM이 두 벌이 될 수 있다. 지금 동작 — 앞선 확정 쓰기가 적용됐는데 그 답을 잃고 이 노드의 복제본이 아직 그 쓰기를 받지 못했으면, 쉬지 않고 세 번 다시 읽어 모두 어긋나 409 `busy`다. VM을 확정한 뒤 볼륨의 받는 중 표시를 지우는 쓰기가 실패해도 그 오류(기록이 사라졌으면 404)가 그대로 답이 된다. 보내는 쪽은 4xx를 확정되지 않은 것으로 보고 원본을 다시 돌리며, 되돌림 요청의 409 `incoming_committed`도 경고로만 남긴다. 의심하는 까닭 — 설계 8.9절은 모호한 확정을 상태로 물어 정한다고 한다(`crates/orbivisor-api/src/fleet_incoming.rs::transition`, `crates/orbivisor-api/src/fleet_incoming.rs::commit_incoming`, `crates/orbivisor-api/src/fleet_commit.rs::commit`).
   2. 결함 의심: 서브넷 밖 주소가 409 `ip_out_of_subnet`이 아니라 일반 400으로 나간다. 코드 바꾸기는 `ips:`로 시작하는 오류만 보는데 주소 할당이 내는 오류는 `NIC`로 시작한다(`crates/orbivisor-api/src/fleet_incoming.rs::incoming_error`, `crates/orbivisor-api/src/ipam.rs::assign`).

@@ -135,8 +135,11 @@ api:POST /ceph	ceph	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/cep
 api:POST /ceph/clients	ceph	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/ceph.rs::install_client
 api:GET /ceph/crush	ceph	Root		cluster.read	200 4XX 503	yes	crates/orbivisor-api/src/ceph_crush.rs::get_crush
 api:POST /ceph/crush	ceph	Root		cluster.admin	202 4XX 503	yes	crates/orbivisor-api/src/ceph_crush.rs::sync_crush
+api:POST /ceph/fs	ceph	Root		cluster.admin	202 4XX 503	yes	crates/orbivisor-api/src/ceph_fs.rs::create_fs
 api:POST /ceph/keys/revoke	ceph	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/ceph_keys.rs::revoke_key
 api:POST /ceph/keys/rotate	ceph	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/ceph_keys.rs::rotate_key
+api:POST /ceph/mds	ceph	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/ceph_fs.rs::add_mds
+api:DELETE /ceph/mds/{node}	ceph	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/ceph_fs.rs::remove_mds
 api:POST /ceph/mgrs	ceph	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/ceph.rs::add_mgr
 api:DELETE /ceph/mgrs/{node}	ceph	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/ceph.rs::remove_mgr
 api:POST /ceph/mons	ceph	Root		cluster.admin	202 4XX	yes	crates/orbivisor-api/src/ceph.rs::add_mon

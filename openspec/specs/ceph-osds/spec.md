@@ -1,6 +1,6 @@
 # ceph-osds
 
-> 기준 main `6f633c4b` (2026-12-24) · 도메인 storage · 계보 계획 56, 130 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 56, 130, 194 · 안내서 `docs/guide/storage.md#ceph-자동-구성`
 
 ## Purpose
 
@@ -126,6 +126,21 @@ API는 `POST /ceph/osds`를 받으면 노드의 디스크 목록에서 그 디�
 - **GIVEN** 앞 Task가 `/dev/sdb`에 osd.3을 만들다 멈춰 `ceph-volume lvm activate`가 실패한다
 - **WHEN** 같은 디스크로 Task가 다시 돈다
 - **THEN** 오류에 손으로 치우는 명령 `ceph osd purge 3 --yes-i-really-mean-it; ceph-volume lvm zap --destroy /dev/sdb`가 있다
+
+### Requirement: ceph-volume은 Python 호환 설정으로 실행한다
+
+노드는 `ceph-volume`을 부를 때 `PYTHONPATH=/usr/share/orbivisor/ceph-volume`과 `PYTHONDONTWRITEBYTECODE=1`을 함께 설정해야 한다(SHALL).
+
+#### Scenario: OSD를 만들거나 부팅 때 켠다
+
+- **WHEN** 노드가 `ceph-volume lvm create`를 실행하거나 꾸러미가 설치한 `ceph-volume@.service` 덧붙임을 읽는다
+- **THEN** 두 환경 변수가 모두 설정된다
+- **AND** 루프 장치를 허용한 드라이버는 `CEPH_VOLUME_ALLOW_LOOP_DEVICES=1`도 넘긴다
+
+#### Scenario: Python에서 EntryPoints.get을 제공하지 않는다
+
+- **WHEN** 호환 디렉터리의 `sitecustomize.py`가 `importlib.metadata.EntryPoints`에서 `get`을 찾지 못한다
+- **THEN** 해당 클래스가 있으면 `get(group, default)`에서 `select(group=group)`을 호출하도록 추가하고 기존 `get`은 유지한다
 
 ### Requirement: CLI의 디스크 지우기는 장치 이름으로 확인한다
 
@@ -354,6 +369,7 @@ API는 `POST /ceph/osds/{id}/replace`에서 OSD 노드의 디스크 목록을 �
 | 쓰는 중인 디스크는 지우기로도 쓰지 않는다 | `crates/orbivisor-driver/src/ceph/disks.rs::classify` `crates/orbivisor-driver/src/ceph/disks.rs::in_use` `crates/orbivisor-driver/src/ceph/disks.rs::wipe_reasons` | `crates/orbivisor-driver/src/ceph/disks.rs::classifies_system_empty_mounted_and_small_disks` `crates/orbivisor-driver/src/ceph/disks.rs::classifies_lvm_zfs_raid_and_ceph_disks` `crates/orbivisor-driver/src/ceph/disks.rs::disks_of_open_volume_groups_are_in_use` `crates/orbivisor-driver/src/ceph/disks.rs::loop_devices_only_when_allowed` | 시험 |
 | OSD 요청은 디스크를 확인하고 바뀌지 않는 이름으로 적는다 | `crates/orbivisor-api/src/ceph.rs::add_osd` `crates/orbivisor-api/src/ceph.rs::check_new_disk` `crates/orbivisor-driver/src/ceph/disks.rs::pick_by_id` | `crates/orbivisor-api/tests/ceph.rs::adding_osds_checks_the_disk_first` | 시험 |
 | OSD Task는 디스크를 다시 가르고 OSD가 up이 된 뒤 끝난다 | `crates/orbivisor-api/src/tasks/ceph.rs::add_osd` `crates/orbivisor-driver/src/ceph/host.rs::create_osd_as` `crates/orbivisor-driver/src/ceph/host.rs::wait_osd` | `crates/orbivisor-api/tests/ceph_tasks.rs::adding_osds` `crates/orbivisor-driver/src/ceph/host.rs::wipes_only_when_asked_and_never_disks_in_use` | 시험 |
+| ceph-volume은 Python 호환 설정으로 실행한다 | `crates/orbivisor-driver/src/ceph/host.rs::volume` `packaging/ceph-volume/sitecustomize.py::points` `packaging/ceph-volume/orbivisor.conf::Environment` | `crates/orbivisor-driver/src/ceph/host.rs::creates_an_osd_on_an_empty_disk` `crates/orbivisor-driver/src/ceph/host.rs::loop_devices_and_foreign_cluster_osds` | 시험 |
 | CLI의 디스크 지우기는 장치 이름으로 확인한다 | `crates/orbivisorctl/src/ceph.rs::osd_add` `crates/orbivisorctl/src/ceph.rs::confirm_wipe` `crates/orbivisorctl/src/ceph.rs::request_device` | `crates/orbivisorctl/src/ceph.rs::wipe_needs_the_device_name_typed_again` `crates/orbivisorctl/src/ceph.rs::wipe_targets_a_listed_disk_and_sends_its_by_id_path` | 시험 |
 | CLI는 새로 만든 OSD의 번호를 알린다 | `crates/orbivisorctl/src/ceph.rs::new_osd` `crates/orbivisorctl/src/ceph.rs::ceph` | `crates/orbivisorctl/src/ceph.rs::pool_and_osd_tables` | 시험 |
 | OSD의 노드는 지금 읽은 상태로 정한다 | `crates/orbivisor-api/src/ceph.rs::osd_and_node` `crates/orbivisor-api/src/ceph.rs::osd_node_of` `crates/orbivisor-api/src/ceph.rs::status_view` | `crates/orbivisor-api/src/ceph.rs::osd_hosts_map_to_nodes` `crates/orbivisor-api/tests/ceph.rs::removing_and_replacing_osds` | 시험 |
@@ -368,6 +384,7 @@ API는 `POST /ceph/osds/{id}/replace`에서 OSD 노드의 디스크 목록을 �
 ## 확인 메모
 
 - **계보**:
+  - 계획 194가 OSD를 설치할 때의 키 형식 검사를 더했다. `e1193ab5`는 Rocky·Alma 10의 `ceph-volume` 19.2.8·19.2.9 호환 설정을 추가했다. RPM과 DEB 빌드가 모두 호환 파일과 유닛 덧붙임을 설치한다(`packaging/rpm/build-rpm.sh`, `packaging/deb/build-deb.sh`).
   - 계획 56(설계 `docs/superpowers/specs/2026-11-11-availability-scale-design.md` §10)이 `ceph` 리소스, 부트스트랩, mon·mgr·OSD 더하기, 클라이언트
     설정, 상태 읽기, CLI·웹을 만들었다. 설계와 달리 바깥 Ceph를 넘겨받는 길은 두지 않았다.
   - 계획 56(Ceph 자동 구성)은 빼기·디스크 교체·`noout`을 "넣지 않은 것"으로 남겼다.
@@ -390,6 +407,7 @@ API는 `POST /ceph/osds/{id}/replace`에서 OSD 노드의 디스크 목록을 �
   - `docs/guide/storage.md` 빼기와 디스크 바꾸기 — 데이터가 30분 동안 더 옮겨지지 않을 때 실패한다 — 계속 옮겨져도 모두 24시간이 지나면
     실패한다(`crates/orbivisor-api/src/tasks/ceph.rs::SAFE_TO_DESTROY_LIMIT`).
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - `ceph-volume` 시험은 명령의 환경과 유닛 덧붙임 원문을 대조한다. 실제 부팅과 Python 보정 함수 호출은 이 시험에서 다루지 않는다.
   - 노드 디스크는 그 노드에서 바로 읽는다: "읽을 수 없는 노드"는 Ceph 단계가 없는 API의 409 `node_unavailable`만 시험이 있다.
   - OSD 요청은 디스크를 확인하고 바뀌지 않는 이름으로 적는다: "아직 준비되지 않은 Ceph".
   - CLI의 디스크 지우기는 장치 이름으로 확인한다: 터미널이 아닐 때 그만두기.
@@ -449,7 +467,7 @@ API는 `POST /ceph/osds/{id}/replace`에서 OSD 노드의 디스크 목록을 �
   - 결함 의심: 디스크 바꾸기가 꾸러미와 주 판을 옛 OSD를 없앤 뒤에 확인한다. 지금 동작 — destroy와 옛 디스크 지우기 다음에 꾸러미 설치와 판
     비교를 한다. 노드의 Ceph 주 판이 `release`와 다르면 `upgrade the packages first`로 실패하고 OSD 하나가 빈 채 남는다(데이터는 이미 옮겨졌다).
     의심하는 까닭 — 새 디스크는 옛 OSD를 건드리지 않으려고 미리 다시 본다. 앵커 — `crates/orbivisor-api/src/tasks/ceph.rs::replace_osd`,
-    `crates/orbivisor-api/src/tasks/ceph.rs::install_daemon`.
+    `crates/orbivisor-api/src/tasks/ceph.rs::install_daemon`. 같은 순서로 `aes256k` 지원 검사도 뒤에 온다(`crates/orbivisor-api/src/tasks/ceph.rs::check_key_type`, 대장 `Q-123`).
   - 결함 의심: OSD 더하기·바꾸기 Task가 클라이언트 키링을 Task를 시작할 때 읽은 키로 써, 그사이 바뀐 새 키를 옛 내용으로 덮을 수 있다. 자세한
     것은 `ceph-keys`의 남은 의문에 있다. 앵커 — `crates/orbivisor-api/src/tasks/ceph.rs::write_client_conf`.
   - 서로 다른 노드의 API로 함께 온 요청은 하나씩 확인하지 않는다. 같은 OSD의 빼기 둘이 모두 202가 되거나(`OSD_REQUESTS`), 두 노드의 유지보수가

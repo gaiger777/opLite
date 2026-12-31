@@ -1,6 +1,6 @@
 # fleet-receive
 
-> 기준 main `0f8586d5` (2026-12-28) · 도메인 mobility · 계보 계획 90, 103, 143 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#앞단-프록시`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 mobility · 계보 계획 90, 103, 143, 194 · 안내서 `docs/guide/fleet.md#라이브로-옮기기`, `docs/guide/fleet.md#콜드-마이그레이션`, `docs/guide/fleet.md#앞단-프록시`
 
 ## Purpose
 
@@ -141,6 +141,12 @@
 - **WHEN** 보내는 쪽이 `nbd:0`으로 디스크를 쓰고 확정한다
 - **THEN** 대상 풀의 볼륨 내용이 원본과 같다
 
+#### Scenario: 별도 CephFS 폴더에 꺼진 VM을 받는다
+
+- **GIVEN** 원본과 다른 CephFS 경로에 준비된 풀이 있고 `copy`로 예약한 raw 디스크의 파일은 아직 없다
+- **WHEN** 대상 노드에서 `nbd:0` 채널을 연다
+- **THEN** 대상의 풀 마운트 아래 `<볼륨 id>.raw`를 만들고 쓰기 대상으로 연다
+
 #### Scenario: 받다 만 볼륨
 
 - **GIVEN** `nbd:0`으로 받다가 실패해 예약을 되돌렸다
@@ -224,13 +230,14 @@
 | 통로 잇기 | `crates/orbivisor-api/src/fleet_tunnel.rs::tunnel` `crates/orbivisor-api/src/fleet_tunnel.rs::splice` | `crates/orbivisor-api/tests/fleet_tunnel.rs::bytes_echo_through_the_tunnel_to_the_target_node` `crates/orbivisor-api/tests/fleet_tunnel.rs::a_front_proxy_that_drops_upgrade_is_named` `crates/orbivisor-api/tests/fleet_tunnel.rs::closing_one_side_closes_the_other` `crates/orbivisor-api/tests/two_nodes.rs::a_tunnel_reaching_another_api_node_is_forwarded_to_the_target_node` | 시험 |
 | 통로 연결 상한 | `crates/orbivisor-types/src/fleet_move.rs::MAX_TUNNEL_CHANNELS` | `crates/orbivisor-api/tests/fleet_tunnel.rs::tunnel_connections_are_capped_per_reservation` | 시험 |
 | 메모리를 다 받을 때까지 기다리기 | `crates/orbivisor-api/src/fleet_incoming.rs::wait_incoming` `crates/orbivisor-api/src/incoming.rs::wait` | — | 코드 |
-| 꺼진 채 받는 디스크 | `crates/orbivisor-api/src/tasks/fleet_receive.rs::open_disk` `crates/orbivisor-api/src/tasks/fleet_receive.rs::reap` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` `crates/orbivisor-api/tests/fleet_move.rs::a_failed_copy_rolls_back_and_can_be_retried` | 시험 |
+| 꺼진 채 받는 디스크 | `crates/orbivisor-api/src/tasks/fleet_receive.rs::open_disk` `crates/orbivisor-api/src/tasks/fleet_receive.rs::reap` `crates/orbivisor-driver/src/storage/storages.rs::Kind::of` `crates/orbivisor-driver/src/storage.rs::create_volume` `crates/orbivisor-driver/src/storage.rs::volume_path` `crates/orbivisor-driver/src/storage.rs::pool_root` `crates/orbivisor-api/src/fleet_incoming.rs::target_format` | `crates/orbivisor-api/tests/fleet_move.rs::a_stopped_move_copies_the_disk_and_commits_on_another_qemu` `crates/orbivisor-api/tests/fleet_move.rs::a_failed_copy_rolls_back_and_can_be_retried` | 시험 |
 | 꺼진 채 받는 펌웨어 파일 | `crates/orbivisor-api/src/tasks/fleet_receive.rs::open_file` `crates/orbivisor-api/src/tasks/fleet_receive.rs::record_tpm` `crates/orbivisor-types/src/fleet_move.rs::vars_fit` | `crates/orbivisor-api/tests/fleet_move.rs::uefi_variables_follow_or_are_dropped_with_a_warning` | 시험 |
 | 받는 노드의 남은 것 정리 | `crates/orbivisor-api/src/tasks/migrate.rs::sweep_every` `crates/orbivisor-api/src/tasks/migrate.rs::sweep_incoming` `crates/orbivisor-api/src/migration_disks.rs::decide` `crates/orbivisor-api/src/migration_disks.rs::clean_up` `crates/orbivisor-types/src/storage.rs::is_shared` `crates/orbivisor-cluster/src/cluster.rs::read_index` `crates/orbivisor-api/src/fleet_incoming.rs::plan` | `crates/orbivisor-api/src/migration_disks.rs::fleet_moves_keep_their_records_until_they_end` `crates/orbivisor-api/tests/incoming.rs::sweep_keeps_the_disks_of_shared_pools` | 시험 (실기 미확인) |
 
 ## 확인 메모
 
-- **계보**: 계획 90(통로와 표, 켜진 채 받기와 꺼진 채 받기), 103(받는 암호화 볼륨을 예약이 정한 새 키로 만들기), 143(복구 보류 중에는 정리를 쉼). 까닭은 `docs/superpowers/specs/2026-12-06-fleet-design.md` 8절과 9절에 있다.
+- **계보**: 계획 194 1부에서 CephFS도 마운트한 폴더의 파일로 디스크를 받는다.
+  계획 90(통로와 표, 켜진 채 받기와 꺼진 채 받기), 103(받는 암호화 볼륨을 예약이 정한 새 키로 만들기), 143(복구 보류 중에는 정리를 쉼). 까닭은 `docs/superpowers/specs/2026-12-06-fleet-design.md` 8절과 9절에 있다.
 - **실기 확인**: `docs/guide/fleet.md#한계`는 실험실(aarch64 TCG)에서 같은 저장소·복사 라이브와 꺼진 채 옮기기를 확인했고, 복사 중 대상 죽이기는 확인하지 않았다고 적었다. 그때 대상 노드에 남은 것을 치우는 "받는 노드의 남은 것 정리"에만 표시했다.
 - **표의 범위**: 표는 한 번 쓰고 버리는 값이 아니다. 예약이 있고 30분 안이면 여러 연결에 쓴다. 표만으로는 통로가 열리지 않고 토큰도 있어야 한다. 채널 이름이 표의 앞부분으로 시작하면 맞는 것으로 본다: 켜진 VM의 표는 `migration`과 `nbd`, 꺼진 VM의 표는 `nbd`와 `file:`이다. 통로는 임대를 보지 않으므로 임대가 끝난 뒤에도 리더의 정리가 예약을 되돌릴 때까지 열린다. 확인은 연결을 열 때만 하고 열린 연결은 표가 끝나도 끊기지 않는다.
 - **파일 채널의 끝**: 보내는 쪽이 쓰기를 닫은 것과 연결이 끊긴 것을 가리지 않는다. 잘린 TPM 상태도 파일로 두고 해시를 적지만, 보내는 쪽이 답을 받지 못해 옮기기를 실패로 하고 되돌리므로 확정까지 가지 않는다(코드로만 확인).
@@ -238,6 +245,7 @@
   - `POST /fleet/incoming/{vm}/wait`의 OpenAPI 응답은 200과 4XX뿐이다. 코드는 대상 노드에 닿지 않으면 503 `target_unavailable`을 낸다(`crates/orbivisor-api/src/fleet_incoming.rs::wait_incoming`, 대장 `D-438`).
   - 안내서 `docs/guide/fleet.md` 라이브로 옮기기는 표를 "일회용"이라고 한다. 코드는 예약이 끝날 때까지 같은 표를 여러 번 받는다(`crates/orbivisor-api/src/fleet_tunnel.rs::verify`, 대장 `D-418`).
 - **시험이 없는 시나리오**(근거가 "시험"인 요구사항 안에서 코드로만 확인한 것)
+  - CephFS에서 꺼진 VM의 디스크를 새 파일로 받는 경로는 코드로 확인했다. 같은 저장소로 복사할 때의 원본 삭제 우려(`Q-535`)는 재현하지 않았다.
   - 받는 노드의 남은 것 정리: 받는 QEMU 끄기, 복구 보류, 실제 클러스터 사이의 예약부터 확정 뒤 정리까지. 공유 풀 보존 시험은 공유 디렉터리와 대상 기록으로 정리만 확인한다. 꺼진 채 받는 디스크: 0으로 채우지 않는 풀. 꺼진 채 받는 펌웨어 파일: TPM 상태, 받지 않는 파일.
 - **다루지 않는 것**
   - 예약과 미리 보기의 검사, 대상 노드 고르기, 디스크를 `copy`나 `shared`로 정하는 것, 예약의 답(표·끝점), 예약이 실패할 때의 코드 전체와 기록 지우기 — `fleet-incoming`
@@ -246,9 +254,9 @@
   - 보내는 쪽 Task와 통로의 보내는 끝(주소의 차례, 대역폭 제한) — `fleet-move`
   - 클러스터 안 마이그레이션의 받기 — `live-migration`, 그때 복사한 로컬 디스크의 기록과 정리 — `local-disk-migration`
   - 통로 소켓의 소유자와 권한 — `qemu-isolation`. 켤 때 UEFI 변수와 TPM 상태를 쓰는 규칙 — `vm-firmware`. 복구 보류를 걸고 푸는 것 — `cluster-restore`
-- **`fleet-incoming`과 걸치는 것**(자세한 내용은 그 스펙의 확인 메모): 임대가 끝난 켜진 VM의 예약을 되돌릴 때 대상 노드에 취소를 보내지 않아 받는 QEMU와 디스크가 노드의 정리까지 남는 것 `D-437`·`Q-539`, 임대 120초가 대상 노드 준비 전부터 흐르는 것 `Q-540`, 꺼진 VM의 `shared` 디스크는 이미지가 보이는지 확인하지 않는 것 `Q-549`, 확정이 다 받았는지 보지 않는 것 `Q-551`, 안내서가 UEFI 변수의 크기가 다르면 409라고 한 것 `D-435`, 등록하지 않은 클러스터의 같은 NFS나 RBD에 있는 켜진 VM이 복사되지 않고 409 `target_failed`인 것 `D-440`.
+- **`fleet-incoming`과 걸치는 것**(자세한 내용은 그 스펙의 확인 메모): 임대가 끝난 켜진 VM의 예약을 되돌릴 때 대상 노드에 취소를 보내지 않아 받는 QEMU와 디스크가 노드의 정리까지 남는 것 `D-437`·`Q-539`, 임대 120초가 대상 노드 준비 전부터 흐르는 것 `Q-540`, 꺼진 VM의 `shared` 디스크는 이미지가 보이는지 확인하지 않는 것 `Q-549`, 확정이 다 받았는지 보지 않는 것 `Q-551`, 안내서가 UEFI 변수의 크기가 다르면 409라고 한 것 `D-435`, 등록하지 않은 클러스터의 같은 NFS·RBD·CephFS에서 이미 대상 이미지가 있는 켜진 VM이 복사되지 않고 409 `target_failed`인 것 `D-440`.
 - **남은 의문**(모두 코드로만 확인, 재현하지 않음)
-  1. 결함 의심: 등록하지 않은 클러스터가 같은 NFS나 RBD로 꺼진 VM을 보내면 받는 쪽이 원본 이미지를 지울 수 있다. 지금 동작 — 디스크는 경고와 함께 `copy`가 되고 볼륨 id와 형식이 같아 이미지의 자리도 원본과 같다. 디스크 채널을 열면 이미 있는 볼륨을 앞 연결이 남긴 것으로 보고 지운 뒤 새로 만든다. 저장소가 같은 것을 알아보지 못하면(다른 주소로 등록한 같은 NFS, 같은 곳을 가리키는 공유 디렉터리) 경고도 없다. 의심하는 까닭 — 켜진 VM의 길은 같은 경우에 지우지 않고 거절하고, 공유 LVM은 같은 까닭에서 409로 막는다. RBD는 원본을 연 읽기가 지우기를 막는지 확인하지 않았다(`crates/orbivisor-api/src/tasks/fleet_receive.rs::open_disk`, `crates/orbivisor-api/src/fleet_incoming.rs::plan`).
+  1. 결함 의심: 등록하지 않은 클러스터가 같은 NFS·RBD·CephFS로 꺼진 VM을 보내면 받는 쪽이 원본 이미지를 지울 수 있다. 지금 동작 — 디스크는 경고와 함께 `copy`가 되고 볼륨 id와 형식이 같아 이미지의 자리도 원본과 같다. 디스크 채널을 열면 이미 있는 볼륨을 앞 연결이 남긴 것으로 보고 지운 뒤 새로 만든다. 저장소가 같은 것을 알아보지 못하면(다른 주소로 등록한 같은 NFS, 같은 곳을 가리키는 공유 디렉터리, `ceph_fsid`를 읽지 못한 같은 CephFS) 경고도 없다. 의심하는 까닭 — 켜진 VM의 길은 같은 경우에 지우지 않고 거절하고, 공유 LVM은 같은 까닭에서 409로 막는다. 옛 마운트 표기에서 `crates/orbivisor-driver/src/mounts.rs::cephfs_fsid`가 식별자를 얻지 못하면 원격을 등록했어도 같은 CephFS를 구분하지 못한다. RBD는 원본을 연 읽기가 지우기를 막는지 확인하지 않았다(`crates/orbivisor-api/src/tasks/fleet_receive.rs::open_disk`, `crates/orbivisor-api/src/fleet_incoming.rs::plan`).
   2. 결함 의심: 표가 예약한 지 30분 만에 끝나고 늘리는 길이 없다. 지금 동작 — 만료는 연결을 열 때만 본다. 보내는 쪽은 디스크를 다 복사한 뒤에 `migration` 채널을 열고 꺼진 VM은 디스크와 펌웨어 파일마다 차례로 채널을 열므로, 복사가 30분을 넘으면 다음 채널이 403 `ticket_invalid`다. 확정 전이라 되돌려지고 원본은 남는다. 디스크가 모두 `shared`이거나, 꺼진 VM의 디스크가 하나이고 보낼 펌웨어 파일이 없으면 걸리지 않는다. 의심하는 까닭 — 설계와 설정의 디스크 복사 한도는 12시간이고, 둘이 부딪친다는 말이나 한계로 받아들인다는 말이 설계와 계획 90에 없다(`crates/orbivisor-types/src/fleet_move.rs::TICKET_SECS`, `crates/orbivisor-api/src/fleet_incoming.rs::check_ticket`).
   3. 결함 의심: 꺼진 채 받은 볼륨의 목록이 메모리에만 있다. 받는 중에 데몬이 다시 뜨고 예약이 되돌려지면 이미지가 풀에 남는다. 꺼진 채 받기는 디스크 기록 파일을 쓰지 않고, 시작할 때의 고아 정리는 볼륨 기록이 있는 것만 본다. 같은 VM을 꺼진 채 같은 풀로 다시 받으면 지워진다(`crates/orbivisor-api/src/tasks/fleet_receive.rs::reap`, `crates/orbivisor-api/src/tasks.rs::sweep_orphans`).
   4. 결함 의심: 되돌린 꺼진 VM의 볼륨을 한 번 지우지 못하면 다시 지우지 않는다. 청소가 목록에서 먼저 빼고 지우므로 풀이 잠시 응답하지 않으면 경고만 남고 이미지가 남는다. 켜진 채 받은 디스크의 정리는 다 지웠을 때만 기록을 지운다(`crates/orbivisor-api/src/tasks/fleet_receive.rs::reap`, `crates/orbivisor-api/src/tasks/fleet_receive.rs::remove`).

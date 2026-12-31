@@ -1,6 +1,6 @@
 # volumes
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 storage · 계보 계획 2, 5, 10, 88, 127, 190 · 안내서 `docs/guide/storage.md#지울-때-데이터-지우기`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 2, 5, 10, 88, 127, 190, 194 · 안내서 `docs/guide/storage.md#지울-때-데이터-지우기`
 
 ## Purpose
 
@@ -105,8 +105,15 @@ API는 `POST /volumes`에 이름이 규칙에 맞지 않거나 `import`·`downlo
 
 ### Requirement: 풀이 담는 형식만 받는다
 
-API는 LVM-thin·ZFS·RBD 풀의 `qcow2` 볼륨 만들기를 400 `invalid_request`로 거절하고, 공유 LVM 풀의 `qcow2` 볼륨은 모든 노드가 기능
+API는 디렉터리·NFS·CephFS 풀의 `qcow2`·`raw` 볼륨을 모두 허용하고, LVM-thin·ZFS·RBD 풀의 `qcow2` 볼륨 만들기를 400 `invalid_request`로 거절하고, 공유 LVM 풀의 `qcow2` 볼륨은 모든 노드가 기능
 `lvm-shared-qcow2`를 알릴 때만 받아야 한다(SHALL).
+
+#### Scenario: 준비된 CephFS 풀
+
+- **GIVEN** 노드가 CephFS 풀 `files`를 준비됐다고 알렸다
+- **WHEN** 관리자가 `POST /volumes`로 풀 `files`에 1 MiB `qcow2` 디스크를 만든다
+- **THEN** 202로 Task를 받는다
+- **AND** 웹의 디스크 형식 선택지에는 `qcow2`, `raw`가 이 순서로 나온다
 
 #### Scenario: LVM-thin 풀에 qcow2
 
@@ -745,7 +752,7 @@ CLI `volume create`는 출처가 없으면 `--pool`과 `--size`를 요구하고,
 
 - **WHEN** `--format` 없이 LVM-thin·ZFS·RBD 풀에 만든다
 - **THEN** `raw`로 보낸다
-- **AND** 디렉터리·NFS 풀이면 `qcow2`, 공유 LVM이면 모든 노드가 `lvm-shared-qcow2`를 알릴 때 `qcow2`, 아니면 `raw`다
+- **AND** 디렉터리·NFS·CephFS 풀이면 `qcow2`, 공유 LVM이면 모든 노드가 `lvm-shared-qcow2`를 알릴 때 `qcow2`, 아니면 `raw`다
 - **AND** `--shared`면 `raw`다
 
 #### Scenario: 풀이나 크기를 빼먹는다
@@ -847,7 +854,7 @@ CLI `volume create`는 출처가 없으면 `--pool`과 `--size`를 요구하고,
 | 볼 수 있는 볼륨만 돌려준다 | `crates/orbivisor-api/src/resources.rs::list` `crates/orbivisor-api/src/resources.rs::get` `crates/orbivisor-api/src/authz/owners.rs::volume` `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/authz/owners.rs::put_vm` | `crates/orbivisor-api/tests/permissions.rs::every_list_shows_only_the_folders_of_a_folder_user` `crates/orbivisor-api/tests/permissions.rs::objects_out_of_view_are_404_and_missing_privileges_are_403` `crates/orbivisor-api/tests/shared_resources.rs::space_members_use_shared_networks_pools_and_templates` `crates/orbivisor-api/tests/k8s_fence.rs::lists_filter_by_label` | 시험 |
 | 볼륨 쓰기에는 할당 권한이 있어야 한다 | `crates/orbivisor-api/src/authz_routes.rs::ROUTES` `crates/orbivisor-api/src/volumes.rs::check_new_volume` `crates/orbivisor-api/src/volumes.rs::resize_volume` `crates/orbivisor-api/src/authz/mod.rs::require_shared_users` | `crates/orbivisor-api/tests/snapshots.rs::resize_only_grows_and_runs_where_the_volume_is_used` `crates/orbivisor-api/tests/disk_move.rs::a_shared_volume_needs_rights_on_the_vms_using_it` | 시험 |
 | 빈 디스크 볼륨만 만든다 | `crates/orbivisor-api/src/volumes.rs::check_new_volume` `crates/orbivisor-api/src/volumes.rs::check_volume_name` `crates/orbivisor-api/src/resources.rs::check_name` `crates/orbivisor-api/src/containers.rs::check_new_content` `crates/orbivisor-api/src/volumes.rs::check_source` | `crates/orbivisor-api/tests/volumes.rs::iso_volumes_follow_the_iso_rules` `crates/orbivisor-api/tests/templates_api.rs::volumes_cannot_be_created_with_a_base` | 시험 |
-| 풀이 담는 형식만 받는다 | `crates/orbivisor-api/src/volumes.rs::check_volume_format` `crates/orbivisor-types/src/storage.rs::pool_formats` `crates/orbivisor-types/src/storage.rs::VolumeSpec` | `crates/orbivisor-api/tests/pools.rs::lvm_thin_pools_are_node_local_and_hold_raw_volumes` `crates/orbivisor-api/tests/pools.rs::lvm_shared_pools_are_always_shared_and_hold_qcow2_or_raw_volumes` | 시험 |
+| 풀이 담는 형식만 받는다 | `crates/orbivisor-api/src/volumes.rs::check_volume_format` `crates/orbivisor-types/src/storage.rs::pool_formats` `crates/orbivisor-types/src/storage.rs::VolumeSpec` `crates/orbivisor-api/src/volumes.rs::check_new_volume` `web/src/storage/pools.ts::poolFormats` `crates/orbivisor-driver/src/storage/storages.rs::Kind::of` | `crates/orbivisor-api/tests/pools.rs::lvm_thin_pools_are_node_local_and_hold_raw_volumes` `crates/orbivisor-api/tests/pools.rs::lvm_shared_pools_are_always_shared_and_hold_qcow2_or_raw_volumes` `crates/orbivisor-api/tests/pools.rs::cephfs_pools_are_always_shared` `web/src/storage/pools.test.ts` | 시험 |
 | 볼륨 Task는 풀을 쓸 수 있는 노드가 맡는다 | `crates/orbivisor-api/src/volumes.rs::pool_node` `crates/orbivisor-api/src/volumes.rs::volume_node` `crates/orbivisor-types/src/storage.rs::pool_usable_on` `crates/orbivisor-api/src/volumes.rs::create_volume` `crates/orbivisor-api/src/volumes.rs::wait_checked` `crates/orbivisor-api/src/volumes.rs::check_pending` | `crates/orbivisor-api/tests/pools.rs::volume_tasks_go_to_the_lowest_ready_node` `crates/orbivisor-api/tests/pools.rs::volume_tasks_go_to_a_node_where_the_pool_is_ready` `crates/orbivisor-api/tests/pools.rs::volume_tasks_never_go_to_a_witness` `crates/orbivisor-api/src/volumes.rs::a_pool_that_becomes_ready_right_after_the_check_is_checked_again` | 시험 |
 | 만들기 Task가 끝나야 볼륨을 쓸 수 있다 | `crates/orbivisor-api/src/volumes.rs::create_volume` `crates/orbivisor-api/src/tasks.rs::create_volume` `crates/orbivisor-api/src/tasks.rs::mark_ready` | `crates/orbivisor-api/tests/volumes.rs::creates_and_deletes_volume_files` | 시험 |
 | 실패한 만들기는 볼륨을 남기지 않는다 | `crates/orbivisor-api/src/tasks.rs::cleanup` `crates/orbivisor-api/src/tasks.rs::remove_volume` `crates/orbivisor-api/src/tasks/failure.rs::if_no_space` `crates/orbivisor-api/src/tasks.rs::start` `crates/orbivisor-types/src/task_failure.rs::is_no_space` | `crates/orbivisor-api/tests/volumes.rs::failed_create_removes_the_volume` | 시험 |
@@ -878,6 +885,7 @@ CLI `volume create`는 출처가 없으면 `--pool`과 `--size`를 요구하고,
 ## 확인 메모
 
 - **계보**:
+  - 계획 194 1부에서 CephFS에 파일 볼륨을 두고 CLI에서 qcow2를 기본으로 고른다.
   - 계획 190 §5에서 실행 중인 공간 회수를 볼륨 삭제의 대기 조건에 더했다.
   - 계획 2가 드라이버의 볼륨 만들기·지우기를, 계획 5가 `/volumes` API·Task·CLI를 만들었다.
   - 계획 10과 설계 `docs/superpowers/specs/2026-10-26-snapshots-design.md`가 크기 늘리기(`volume-resize`)와 VM의 줄에 세우는 규칙을 더했다.
@@ -903,6 +911,7 @@ CLI `volume create`는 출처가 없으면 `--pool`과 `--size`를 요구하고,
   - `crates/orbivisor-types/src/storage.rs::VolumeStatus`의 `incoming` 주석 — 옮겨 오는 볼륨은 사용량 재기가 건드리지 않는다 —
     `usage_owner`와 `refresh_once`는 `incoming`을 보지 않아, 공유 풀에 있으면 잰다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - CephFS의 API 시험은 qcow2의 202까지 확인한다. raw는 형식 목록과 웹 시험에서 확인했고, 파일 생성 완료와 실제 크기 변경은 이 시험에서 다루지 않는다.
   - 복원 세션의 설치 충돌과 루트 종류별 늘리기, 볼륨 복사 원본의 종류 제한과 일반 격리에서 저장소 크기를 다시 읽는 순서는 코드에서 확인했다.
   - 막 만든 풀에서 쓰는 100ms 간격과 10초 기한은 코드로 확인했다.
   - 볼 수 있는 볼륨만 돌려준다: "공유 볼륨의 주인은 풀이다".
