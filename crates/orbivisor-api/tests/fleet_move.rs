@@ -416,6 +416,34 @@ async fn a_failed_copy_rolls_back_and_can_be_retried() {
     assert!(src_vm(&p).is_none());
 }
 
+/// 두 클러스터가 같은 저장소를 쓰는 줄 모르고 복사로 정했으면(원격 미등록 등) 같은 id의 원본 이미지가 대상 풀에 이미 보인다.
+/// 이 옮기기가 만들지 않은 이미지는 지우지 않고 거절한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_image_the_move_did_not_make_is_never_deleted() {
+    let p = pair(false, |app| app).await;
+    p.dst_storage.seed(p.disk, p.data.clone());
+    let task = start_move(&p, "", json!({ "remote": "b" })).await;
+    let path = format!("/tasks/{}", task["id"].as_str().unwrap());
+    let deadline = Instant::now() + WAIT;
+    let failed = loop {
+        let (_, t) = p.admin.get(&path).await;
+        if t["status"]["state"] == "failed" {
+            break t;
+        }
+        assert!(t["status"]["state"] != "succeeded", "{t}");
+        assert!(Instant::now() < deadline, "the move did not fail: {t}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let error = failed["status"]["error"].as_str().unwrap();
+    assert!(error.contains("already holds an image"), "{failed}");
+    let id = src_vm(&p).unwrap().id;
+    assert!(p.dst.cluster.get::<VmSpec>(id).unwrap().is_none());
+    // 되돌린 뒤의 정리도 건드리지 않는다.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(p.dst_storage.deleted().is_empty());
+    assert_eq!(p.dst_storage.contents(p.disk).unwrap(), p.data);
+}
+
 /// `new_ips`는 꺼진 채 옮기기만(라이브 예약은 400), 템플릿은 409.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn new_ips_is_for_stopped_moves_only() {

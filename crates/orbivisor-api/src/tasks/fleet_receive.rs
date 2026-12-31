@@ -1,8 +1,8 @@
 //! 꺼진 채 클러스터 사이 옮기기의 대상 노드 받기(계획 90-8 — 설계 §9). 통로의 받는 끝([`crate::FleetTunnels`])이 꺼진 채
 //! 옮기기 채널(`nbd:<i>`·`file:<이름>`)을 받는 소켓 대신 여기로 넘긴다:
 //!
-//! - **`nbd:<i>`**: 예약한 VM의 `i`번째 디스크(복사 모드)를 이 노드의 대상 풀에 만들고(있으면 지우고 새로 — 0으로 읽혀야
-//!   원본의 `--target-is-zero`가 맞다) 쓰기 `qemu-nbd`(계획 68·72의 내보내기 — [`Storage::open_target`])로 내보낸 뒤 그 소켓에
+//! - **`nbd:<i>`**: 예약한 VM의 `i`번째 디스크(복사 모드)를 이 노드의 대상 풀에 만들고(앞 연결에서 만들었으면 지우고 새로 —
+//!   0으로 읽혀야 원본의 `--target-is-zero`가 맞다. 만들지 않은 것이 있으면 거절) 쓰기 `qemu-nbd`(계획 68·72의 내보내기 — [`Storage::open_target`])로 내보낸 뒤 그 소켓에
 //!   잇는다. 연결이 끝나면 `qemu-nbd`를 SIGTERM으로 닫는다(원본 `qemu-img`가 끝에 `FLUSH`를 보냈다).
 //! - **`file:uefi-vars`·`file:tpm`**: 원본이 쓰기를 닫을 때까지 받아(256 MiB 상한) 임시 파일 → fsync → 이름 바꾸기로 VM 상태
 //!   디렉터리에 두고 한 줄 JSON [`FileReceipt`]로 답한다. 변수 파일 크기가 이 노드의 템플릿과 다르면 버리고 경고(처음 켤 때
@@ -155,6 +155,13 @@ impl FleetReceiver {
         f(made.entry(vm).or_default());
     }
 
+    /// 이 노드가 VM `vm`을 받으려고 볼륨 `volume`을 만들었는지(데몬이 다시 켜지면 모른다)
+    fn made_volume(&self, vm: Uuid, volume: Uuid) -> bool {
+        let made = self.made.lock().unwrap_or_else(|e| e.into_inner());
+        made.get(&vm)
+            .is_some_and(|m| m.volumes.iter().any(|(v, ..)| *v == volume))
+    }
+
     async fn open_disk(
         &self,
         vm: &Vm,
@@ -229,6 +236,15 @@ impl FleetReceiver {
         };
         match create().await {
             Ok(_) => {}
+            // 같은 id의 이미지를 이 이동이 만들지 않았다: 두 클러스터가 같은 저장소를 쓰면 그것이 원본이다. 지우지 않는다.
+            Err(DriverError::VolumeExists(_)) if !self.made_volume(vm.id, id) => {
+                return Err(unavailable(format!(
+                    "storage pool {:?} already holds an image of volume {:?} that this move did not create, so it was \
+                     left alone; if both clusters use this storage, register the source cluster as a remote of this one so \
+                     that the disk is not copied, or delete the image if an earlier move left it behind",
+                    pool.name, volume.name
+                )));
+            }
             Err(DriverError::VolumeExists(_)) => {
                 self.storage
                     .delete_volume(&pool, id, format)
