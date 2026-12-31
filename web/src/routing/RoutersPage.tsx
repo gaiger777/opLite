@@ -142,7 +142,7 @@ export function RoutersPage() {
       id: "folder",
       header: t("folders.folder"),
       priority: 3,
-      cell: (r) => (r.spec.folder ? folderPath(r.spec.folder) : "/"),
+      cell: (r) => (r.spec.folder ? folderPath(r.spec.folder) : t("folders.root")),
     },
     {
       id: "external",

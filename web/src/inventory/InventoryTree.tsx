@@ -154,7 +154,7 @@ export function InventoryTree({
     const out: Row[] = [
       {
         id: CLUSTER,
-        name: t("inventory.shared"),
+        name: t("folders.root"),
         level: 1,
         parent: null,
         hasChildren: false,

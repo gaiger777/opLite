@@ -107,12 +107,24 @@ it("groups a long list by folder, picks a whole folder and searches", async () =
     within(card).getByRole("checkbox", { name: "Select every listed file in /opt/qemu/bin" }),
   );
   expect(within(card).getByRole("button", { name: "Approve 1…" })).toBeEnabled();
+  // 전체 선택: 보이는 파일 모두. 다시 누르면 모두 푼다
+  const all = within(card).getByRole("checkbox", { name: "Select all" });
+  expect(within(card).getByText(/to see the other 7,988/)).toBeInTheDocument();
+  expect(all).toHaveAttribute("aria-checked", "mixed");
+  await user.click(all);
+  expect(within(card).getByText("13 of 13 listed selected")).toBeInTheDocument();
+  expect(within(card).getByRole("button", { name: "Approve 13…" })).toBeEnabled();
+  await user.click(all);
+  expect(within(card).getByRole("button", { name: "Select files to approve" })).toBeDisabled();
   // 찾으면 맞는 폴더만 펼친다
   const search = within(card).getByRole("searchbox", { name: "Search path or SHA-256" });
   await user.type(search, "build-11");
   expect(within(card).getByText("build-11/tool")).toBeInTheDocument();
   expect(within(card).queryByText("build-0/tool")).not.toBeInTheDocument();
   expect(within(card).queryByRole("button", { name: /qemu/ })).not.toBeInTheDocument();
+  // 검색한 뒤에는 검색 결과만 고른다
+  await user.click(all);
+  expect(within(card).getByRole("button", { name: "Approve 1…" })).toBeEnabled();
   await user.clear(search);
   await user.type(search, "zzz");
   expect(within(card).getByText("Nothing matches.")).toBeInTheDocument();

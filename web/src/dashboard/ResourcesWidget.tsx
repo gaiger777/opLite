@@ -34,6 +34,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Bar, meterLevel, type MeterRow, Tag, valueText } from "@/components/UsageMeter";
+import { ChartBasis, type NodePart } from "@/dashboard/ChartBasis";
 import { ChartRange, RefreshNote } from "@/dashboard/ChartRange";
 import { AllocValue, LimitValue, OverTag } from "@/dashboard/MeterFacts";
 import { OvercommitNudge } from "@/dashboard/OvercommitNudge";
@@ -50,6 +51,8 @@ import {
   smoothLive,
   useChartRange,
   useNodeLive,
+  livePart,
+  type NodeLive,
 } from "@/dashboard/usage";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
@@ -450,33 +453,63 @@ function BigChart({
   id,
   live,
   liveQuery,
+  nodes,
 }: {
   id: ChartSpec["id"];
   live: ClusterLive | undefined;
-  liveQuery: { isError: boolean; error: unknown };
+  liveQuery: { data?: NodeLive; isError: boolean; error: unknown };
+  /** 지표를 재는 노드 */
+  nodes: Node[];
 }) {
   const { t } = useTranslation();
   const [range, setRange] = useChartRange(id as HomeChart);
   const history = useClusterHistory(range, range !== "hour");
   const hourly = useMemo(() => (live && live.t.length > 0 ? liveSeries(live) : undefined), [live]);
+  const series = range === "hour" ? hourly : history.data;
+  const spec = SPEC[id];
+  const parts = useMemo<NodePart[]>(() => {
+    if (range !== "hour") {
+      return (history.data?.nodes ?? []).map((n) => ({ ...n, values: n.avg }));
+    }
+    const data = liveQuery.data;
+    const cpus = Object.fromEntries(nodes.map((n) => [n.id, n.status.cpus]));
+    return !data
+      ? []
+      : nodes.map((n) => {
+          const columns = livePart(data, cpus, n.id);
+          const last = spec.fields.map((f) => [f, columns[f]?.avg.at(-1)] as const);
+          return { name: n.name, cpus: n.status.cpus, values: Object.fromEntries(last) };
+        });
+  }, [range, history.data, liveQuery.data, nodes, spec]);
   return (
     <>
       <DialogHeader>
         <DialogTitle>{t("home.res.chartTitle", { name: t(`metrics.chart.${id}`) })}</DialogTitle>
-        {/* CPU는 코어 수로 가중한 %, 나머지는 노드 합이다(AVG만) */}
         <DialogDescription>
-          {t("home.res.chartNote", { range: t(`home.range.${range}`) })}
+          {t("home.res.chartNote", {
+            range: t(`home.range.${range}`),
+            what: t(`home.basis.${id}.what`),
+          })}
         </DialogDescription>
       </DialogHeader>
       <ChartRange name={t(`metrics.chart.${id}`)} value={range} onChange={setRange} />
       <MetricChart
-        spec={SPEC[id]}
-        series={range === "hour" ? hourly : history.data}
+        spec={spec}
+        series={series}
         range={range}
         query={range === "hour" ? liveQuery : history}
-        // 큰 차트는 창 높이를 따라 커진다(계획 85 — 큰 화면에서 작은 팝업이던 것)
-        height={Math.round(Math.min(640, Math.max(220, window.innerHeight * 0.5)))}
+        // 큰 차트는 창 높이를 따라 커진다(계획 85 — 큰 화면에서 작은 팝업이던 것). 아래의 산출 방법이 함께 보일 만큼
+        height={Math.round(Math.min(560, Math.max(220, window.innerHeight * 0.4)))}
       />
+      {series && (
+        <ChartBasis
+          spec={spec}
+          range={range}
+          stepMs={series.step_ms}
+          parts={parts}
+          nodes={range === "hour" ? parts.length : (history.data?.node_count ?? 0)}
+        />
+      )}
     </>
   );
 }
@@ -868,7 +901,7 @@ export function ResourcesWidget() {
       )}
       <Dialog open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
         <DialogContent size="xl" onCloseAutoFocus={(e) => focusBack(e, { current: opener })}>
-          {open && <BigChart id={open} live={hourly} liveQuery={live} />}
+          {open && <BigChart id={open} live={hourly} liveQuery={live} nodes={hosts} />}
         </DialogContent>
       </Dialog>
     </section>

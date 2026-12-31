@@ -30,13 +30,13 @@ it("says why a drop is refused, by place and by kind", () => {
   // 공용은 모두 받고(계획 102-4), 공간 묶음 맨 위는 자리 자체가 받지 않는다(종류 까닭이 아니다).
   expect(dropRefusal(t, inv, CLUSTER, [vm, net, pool])).toBeNull();
   expect(dropRefusal(t, inv, kindRoot("workspace"), [vm])).toBe(
-    "Only workspaces sit at the top of Workspaces — drop onto a workspace",
+    "Only workspaces sit in the workspace list — drop onto a workspace",
   );
   // 한 종류
   expect(dropRefusal(t, inv, CEPH, [vm])).toBe("A VM cannot go in a Storage folder");
   // 종류 트리 맨 위는 그 묶음 이름으로
   expect(dropRefusal(t, inv, kindRoot("vm"), [net])).toBe(
-    "A Network cannot go in VMs and templates (top)",
+    "A Network cannot go in Shared (VMs and templates)",
   );
   // 섞였으면 들 수 없는 종류만(맨 앞 것이 아니라)
   expect(dropRefusal(t, inv, INFRA, [vm, net, pool, net])).toBe(

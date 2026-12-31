@@ -23,7 +23,7 @@ import { TerraformChip, useConfigMenu } from "@/declarative/ConfigMenu";
 import { diagnoseHref } from "@/diagnose/link";
 import { LockChip } from "@/encryption/LockChip";
 import { exportReason } from "@/exports/exports";
-import { folderPath, folderTree } from "@/folders/folders";
+import { folderLabel, folderTree } from "@/folders/folders";
 import { AskAiMenuItem } from "@/layout/assistantEntry";
 import { KubernetesChip } from "@/kubernetes/chip";
 import { formatMib } from "@/lib/format";
@@ -282,7 +282,7 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
         },
         {
           label: t("folders.folder"),
-          value: tree.folders.length > 0 && folderPath(tree, vm.spec.folder),
+          value: tree.folders.length > 0 && folderLabel(t, tree, vm.spec.folder),
           showLabel: true,
         },
       ]}

@@ -125,7 +125,7 @@ export function ImpactList({ items }: { items: string[] }) {
   return (
     <ul
       aria-label={t("confirm.impact")}
-      className="flex list-disc flex-col gap-1 rounded-md border bg-surface-1 py-2 pr-3 pl-7 text-sm"
+      className="flex max-h-60 list-disc flex-col gap-1 overflow-y-auto rounded-md border bg-surface-1 py-2 pr-3 pl-7 text-sm wrap-anywhere"
     >
       {items.map((item) => (
         <li key={item}>{item}</li>

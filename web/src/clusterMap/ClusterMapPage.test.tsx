@@ -222,7 +222,11 @@ it("draws node blocks with their state and the VMs on them", async () => {
   expect(screen.queryByRole("list", { name: "Legend" })).toBeNull();
   const legend = await openLegend();
   expect(legend).toBeVisible();
-  expect(screen.getByText(/Arrows move between nodes/)).toBeVisible();
+  // 마우스 조작은 늘 보이고, 키보드 안내는 범례 아래에서 펼친다
+  const mouse = screen.getByRole("list", { name: "Mouse actions" });
+  expect(mouse).toHaveTextContent(/Double-click: open.*Drag a running VM.*Wheel: zoom/);
+  fireEvent.click(screen.getByText("Use the keyboard"));
+  expect(screen.getAllByText(/Press Tab to select a node/).at(-1)).toBeVisible();
   // 묶음(VM이 많은 노드)은 늘, 할당률 윗면은 부하 레이어를 끌 때만(화면 고도화 1 3일차)
   expect(legend).toHaveTextContent("Bundle: a busy node zoomed out");
   expect(legend).not.toHaveTextContent("top = memory allocated");
@@ -916,6 +920,10 @@ describe("home variant", () => {
       "Maintenance",
       "Offline",
     ]);
+    // 이 화면에서 되는 마우스 조작만 적는다: 휠은 Ctrl과 함께, 두 번 누르기는 큰 맵에서만
+    const mouse = screen.getByRole("list", { name: "Mouse actions" });
+    expect(mouse).toHaveTextContent(/Click: details.*Ctrl \+ wheel: zoom/);
+    expect(mouse).not.toHaveTextContent("Double-click");
     // 도구 띠는 보기 설정 단추 하나로 접힘
     expect(screen.queryByLabelText("Group by")).toBeNull();
     expect(screen.getByRole("button", { name: "View settings" })).toBeVisible();

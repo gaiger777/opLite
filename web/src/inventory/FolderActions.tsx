@@ -88,7 +88,11 @@ export function MoveFolderDialog({
         body: { parent: dest === CLUSTER ? null : dest },
       }),
     );
-    toast.success(t("inventory.folderMoved", { name: folder.spec.name, path: label(dest) }));
+    toast.success(
+      dest === CLUSTER
+        ? t("inventory.folderDetached", { name: folder.spec.name })
+        : t("inventory.folderMoved", { name: folder.spec.name, path: label(dest) }),
+    );
   }
 
   return (

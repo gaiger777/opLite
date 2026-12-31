@@ -237,10 +237,12 @@ function FolderSelect() {
           }
         }}
       >
-        {!current && <NativeSelectOption value={v.folder}>{v.folder || "/"}</NativeSelectOption>}
+        {!current && (
+          <NativeSelectOption value={v.folder}>{v.folder || t("folders.root")}</NativeSelectOption>
+        )}
         {list.map((p) => (
           <NativeSelectOption key={p.id} value={p.kind === "folder" ? p.folder : ""}>
-            {p.name}
+            {partLabel(t, p)}
           </NativeSelectOption>
         ))}
       </NativeSelect>

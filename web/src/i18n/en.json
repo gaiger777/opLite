@@ -158,7 +158,7 @@
     "s3_not_enabled": "S3 is off. An administrator can enable it on the Ceph page.",
     "ceph_s3_exists": "S3 is already enabled with other settings. Edit the settings instead.",
     "ceph_s3_buckets": "Buckets still exist, so S3 cannot be disabled. Delete them first.",
-    "folder_required": "Choose a folder: you cannot create this at the top level.",
+    "folder_required": "You cannot create this in Shared. Choose a workspace where you may.",
     "autoscale_busy": "Autoscaling is working. Try again when it finishes.",
     "autoscale_has_clones": "There are clones made by autoscaling. Set the maximum to 0 to delete them, or turn autoscaling off to keep them, then try again.",
     "managed_vm": "This VM is a proxy of a load balancer. Change it through the load balancer.",
@@ -747,7 +747,11 @@
       "ceph-crush-sync": "Match Ceph CRUSH to the node labels",
       "ceph-key-rotate": "Rotate the Ceph client key",
       "ceph-key-revoke": "Revoke old Ceph client keys",
-      "state-backup": "Back up the cluster state"
+      "state-backup": "Back up the cluster state",
+      "node-restart": "Restart the service on {{target}}",
+      "node-rollback-check": "Check going back a version on {{target}}",
+      "node-standby": "Put {{target}} in standby",
+      "node-wake": "Wake {{target}}"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -1015,7 +1019,22 @@
       "state-backup": "Cluster state backup",
       "vm-os-patch-check": "Check guest OS security updates",
       "vm-os-patch": "Install guest OS patches",
-      "vm-os-patch-many": "Install guest OS patches on several VMs"
+      "vm-os-patch-many": "Install guest OS patches on several VMs",
+      "ceph-crush-sync": "Match Ceph CRUSH",
+      "ceph-key-revoke": "Revoke old Ceph keys",
+      "ceph-key-rotate": "Rotate the Ceph key",
+      "ceph-pool-change": "Change a Ceph pool policy",
+      "node-restart": "Restart node service",
+      "node-rollback-check": "Check going back a version",
+      "node-standby": "Put node in standby",
+      "node-wake": "Wake node",
+      "vm-batch-create": "Create several VMs",
+      "vm-decrypt": "Remove VM encryption",
+      "vm-encrypt": "Encrypt VM",
+      "vm-ft-disable": "Turn off fault tolerance",
+      "vm-ft-protect": "Start fault tolerance",
+      "vm-ft-test-failover": "Test fault tolerance failover",
+      "vm-guest-agent-update": "Update guest agent"
     },
     "took": "Took",
     "filter": {
@@ -1070,6 +1089,8 @@
     "nextPage": "Next page"
   },
   "common": {
+    "resize": "Resize",
+    "resizeHint": "Drag to change the width. Double-click to go back to the original width.",
     "loading": "Loading…",
     "deletedName": "{{name}} (deleted)",
     "copied": "Copied.",
@@ -2428,7 +2449,7 @@
     "autoNode": "Automatic — a node with room ({{node}})",
     "opAuto": "Migrate {{vm}} to an automatically chosen node",
     "noTarget": "No other online node with the VM's architecture is available.",
-    "needsClusterRead": "Choosing a node needs permission to read the cluster (cluster.read on the root).",
+    "needsClusterRead": "Choosing a node needs permission to read the cluster (cluster.read on the whole cluster).",
     "submit": "Migrate",
     "op": "Migrate {{vm}} to {{node}}",
     "localDisks": "Disks to copy",
@@ -3006,6 +3027,9 @@
       "files_other": "{{count, number}} files",
       "firstSeen": "First seen",
       "pick": "Select {{path}}",
+      "pickAll": "Select all",
+      "pickRest": "Up to 100 are listed at a time. Approve them to see the other {{count, number}}.",
+      "picked": "{{chosen, number}} of {{count, number}} listed selected",
       "pickFolder": "Select every listed file in {{folder}}",
       "more": "and {{count, number}} more — each folder lists only some of its files. Approve the listed ones to see the next.",
       "log": {
@@ -3639,7 +3663,7 @@
       "why": "Reason: {{error}}",
       "fix": "Fix the connection"
     },
-    "needsRead": "{{label}}: choosing a remote cluster needs permission to read the cluster (cluster.read on the root).",
+    "needsRead": "{{label}}: choosing a remote cluster needs permission to read the cluster (cluster.read on the whole cluster).",
     "pageHint": "Other Orbivisor clusters this cluster can see. The status is collected every 30 seconds. What you can do on a remote cluster also depends on the role of the user who owns its API token there.",
     "empty": "No remote clusters.",
     "add": "Add",
@@ -4829,7 +4853,7 @@
     "fromVm": "Turn a VM into a template"
   },
   "images": {
-    "needsRead": "The image catalog needs permission to read the system (system.read on the root). Ask an administrator.",
+    "needsRead": "The image catalog needs permission to read the system (system.read on the whole cluster). Ask an administrator.",
     "add": "Add entry",
     "arch": "Architecture",
     "allArches": "All",
@@ -5576,7 +5600,7 @@
   },
   "folders": {
     "folder": "Folder",
-    "root": "Top level",
+    "root": "Shared",
     "createTitle": "Create a folder",
     "badName": "Use 1–64 characters without “/” and without spaces at the ends.",
     "rename": "Rename",
@@ -7755,7 +7779,7 @@
     },
     "folders": {
       "name": "The folder name (for example prod, team-a). Up to 64 characters, without '/'.",
-      "folder": "The folder the new item goes in. It gets the folder permissions given with 'Apply inside' and, for VM folders, counts toward the quota.",
+      "folder": "The folder the new item goes in. It gets the folder permissions given with 'Apply inside' and counts toward the quota. Shared means outside every workspace: all workspace members can use the networks, storage pools and templates there, but only users with access to the whole cluster see the VMs there.",
       "destination": "Where to move them. Moved items follow the permissions given on the new folder with 'Apply inside' and, for VM folders, its quota."
     },
     "aboutPageOf": "About {{name}}",
@@ -7990,7 +8014,7 @@
       "open": "Open the {{name}} chart",
       "openHint": "open the large chart",
       "avgMax": "avg {{avg}} · max {{max}}",
-      "chartNote": "Cluster-wide values for the last {{range}}. CPU is a core-weighted %, the rest are sums over nodes.",
+      "chartNote": "Cluster-wide {{what}} over the last {{range}}.",
       "chartTitle": "Cluster {{name}}",
       "noLive": "{{node}} (no live metrics)",
       "chartOf": "{{name}} ({{unit}})",
@@ -7998,6 +8022,56 @@
       "memChart": "Used",
       "netChart": "In + out",
       "lagging": "{{node}} (metrics lagging)"
+    },
+    "basis": {
+      "title": "How it is calculated",
+      "measured": "Measured",
+      "node": "Per node",
+      "cluster": "Cluster",
+      "points": "Chart points",
+      "stats": "Now, average, max",
+      "pointsLive": "Each point is the average of 3 measurements taken 5 seconds apart (15 seconds). Peaks shorter than that can be higher.",
+      "pointsOf": "Values are measured every 5 seconds and averaged over {{step}} per point. Peaks shorter than that can be higher.",
+      "minutes": "{{n}} min",
+      "hours": "{{n}} h",
+      "statsNote": "Now is the last point, average is the mean of all points shown, max is the highest point.",
+      "partsNow": "Now by node",
+      "partsAvg": "Average by node",
+      "total": "Cluster",
+      "use": "Use",
+      "cores": "Logical cores",
+      "busyCores": "Cores in use",
+      "rounded": "Values are rounded, so adding them up by hand can differ slightly.",
+      "roundedAvg": "Values are rounded. If a node has gaps in its records, the result can differ from the average above.",
+      "topNodes": "All {{nodes}} nodes are counted. Only the {{shown}} with the highest CPU use are listed.",
+      "cpu": {
+        "what": "CPU use",
+        "measured": "Every 5 seconds each node reads the CPU time kept by its operating system (/proc/stat). It includes the time used by VMs and host programs, and leaves out idle time and time spent waiting for disks.",
+        "node": "CPU time used ÷ total CPU time × 100",
+        "cluster": "Sum of cores in use ÷ sum of logical cores × 100",
+        "card": "The large number on the dashboard card is measured at a different moment, so it can differ slightly."
+      },
+      "memory": {
+        "what": "memory use",
+        "measured": "Every 5 seconds each node reads its operating system's memory figures (/proc/meminfo). File cache that can be freed when needed is not counted as used. Cache held for VMs with guaranteed memory cannot be freed and is counted.",
+        "node": "Total memory (MemTotal) − available memory (MemAvailable)",
+        "cluster": "Sum of the use of every node",
+        "card": "The large number on the dashboard card is use ÷ total memory × 100, measured at a different moment, so it can differ slightly."
+      },
+      "disk": {
+        "what": "physical disk read and write speed",
+        "measured": "Every 5 seconds each node reads how many bytes its physical disks have read and written so far (/proc/diskstats). Devices built on top of disks, such as LVM, RAID and ZFS, are left out so nothing is counted twice. Reads and writes of NFS and Ceph volumes are counted only on the server that has the disks.",
+        "node": "(bytes so far − bytes at the previous reading) ÷ seconds between readings",
+        "cluster": "Sum of the speed of every node",
+        "card": "The large number on the dashboard card is storage use, which is a different figure from the speed in this chart."
+      },
+      "network": {
+        "what": "physical NIC receive and send speed",
+        "measured": "Every 5 seconds each node reads how many bytes its physical NICs have received and sent so far (/sys/class/net). Bridges, bonds, VLANs and the virtual NICs of VMs are left out so nothing is counted twice. Traffic between nodes is counted once as sent on one node and once as received on the other. Traffic between VMs on the same node is not included.",
+        "node": "(bytes so far − bytes at the previous reading) ÷ seconds between readings",
+        "cluster": "Sum of the speed of every node",
+        "card": "The large number on the dashboard card is receive plus send over the last 5 seconds. 1 MiB/s is about 8.4 Mbps."
+      }
     },
     "leaderUnknown": "leader unknown",
     "rangeOf": "{{name}} chart range",

@@ -233,7 +233,7 @@ export function routerSpec(
             </>
           ),
       },
-      folderPanel(t("folders.folder"), { col: 2, row: 2 }),
+      folderPanel(t, { col: 2, row: 2 }),
     ],
     links: [
       { from: "external", to: "router" },

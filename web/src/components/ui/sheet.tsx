@@ -54,6 +54,7 @@ function SheetContent({
   showCloseButton = true,
   overlayClassName,
   size = "md",
+  edge,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   /** 옆 서랍의 크기 단계(`ui/sizes.ts`) — 폭은 화면을 따라 커진다. `className`으로 폭을 따로 주지 않는다. */
@@ -61,6 +62,8 @@ function SheetContent({
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
   overlayClassName?: string
+  /** 서랍 가장자리의 것(폭을 바꾸는 손잡이). 열 때 먼저 포커스를 받지 않게 닫기 단추 뒤에 둔다. */
+  edge?: React.ReactNode
 }) {
   return (
     <SheetPortal>
@@ -91,6 +94,7 @@ function SheetContent({
             </Button>
           </SheetPrimitive.Close>
         )}
+        {edge}
       </SheetPrimitive.Content>
     </SheetPortal>
   )

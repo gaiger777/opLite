@@ -192,19 +192,24 @@ function InfraMapBody({
   const data = useClusterMapData();
   const actions = useNodeActions();
   const keysId = useId();
-  // 켜진 VM 타일을 노드로 끌거나 `m`으로 옮기기 대화상자를 연다(계획 71 §10). 판정 함수는 서랍 조각과 함께 그림을
-  // 그린 뒤 미리 받는다(첫 누르기의 서랍도 빨라진다). 홈에는 서랍·끌기가 없다.
+  // 켜진 VM 타일을 노드로 끌거나 `m`으로 옮기기 대화상자를 연다(계획 71 §10, 홈에서도 같다). 판정 함수는 서랍 조각과 함께
+  // 그림을 그린 뒤 미리 받는다(첫 누르기의 서랍도 빨라진다). 휴대폰의 홈은 쪽을 내리는 손짓과 겹쳐 끌지 않는다.
+  const noDrag = home && phone;
   const [logic, setLogic] = useState<DragLogic | null>(null);
   useEffect(() => {
-    if (home) {
+    if (noDrag) {
       return;
     }
     let live = true;
-    void import("@/clusterMap/MapSheet").then((m) => live && setLogic(m.dragLogic));
+    // 끌기 틀의 문구도 함께(홈과 홈의 서랍은 지도 경로를 거치지 않아 먼저 받지 못한다)
+    void Promise.all([
+      import("@/clusterMap/MapSheet"),
+      import("@/dnd/strings").then((s) => s.loadDndStrings()),
+    ]).then(([m]) => live && setLogic(m.dragLogic));
     return () => {
       live = false;
     };
-  }, [home]);
+  }, [noDrag]);
   // 가리키기 카드는 그림을 그린 뒤 받는다(첫 가리키기 전에 — 지도 칸 예산, 계획 77-8)
   const [cards, setCards] = useState<typeof import("@/clusterMap/MapCard") | null>(null);
   useEffect(() => {
@@ -809,8 +814,23 @@ function InfraMapBody({
                   focus.current = f;
                 }}
                 renderCard={renderCard}
-                drag={home ? undefined : (drag.drag ?? undefined)}
+                drag={noDrag ? undefined : (drag.drag ?? undefined)}
               />
+              <ul
+                aria-label={t("clusterMap.mouse.label")}
+                className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"
+              >
+                {(
+                  [
+                    "click",
+                    // 홈은 누르면 창이 떠 두 번째 누름이 그림에 닿지 않는다. 상세 화면은 그 창에서 연다.
+                    !home && "double",
+                    !noDrag && s.nodes.length > 1 && perms.anywhere("vm.migrate") && "drag",
+                    "pan",
+                    home ? "wheelHome" : "wheel",
+                  ] as const
+                ).map((k) => k && <li key={k}>{t(`clusterMap.mouse.${k}`)}</li>)}
+              </ul>
               <div className="flex flex-col items-start gap-1.5">
                 <Button
                   variant="ghost"
@@ -830,10 +850,16 @@ function InfraMapBody({
                     />
                   </Suspense>
                 )}
-                {/* 조작 안내는 그림의 설명(aria-describedby)으로 늘 있고, 범례를 펼치면 보인다 */}
-                <p id={keysId} hidden={!legend} className="text-xs text-muted-foreground">
+                {/* 키보드 안내는 그림의 설명(aria-describedby)으로 늘 있고, 범례 아래에서 펼친다 */}
+                <p id={keysId} hidden>
                   {t("clusterMap.keys")}
                 </p>
+                {legend && (
+                  <details className="text-xs text-muted-foreground">
+                    <summary className="cursor-pointer">{t("clusterMap.keysTitle")}</summary>
+                    <p className="mt-1">{t("clusterMap.keys")}</p>
+                  </details>
+                )}
               </div>
             </DndProvider>
           ) : (

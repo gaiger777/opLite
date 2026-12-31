@@ -1485,7 +1485,12 @@ export function MapScene(props: MapSceneProps) {
             dnd.send({ type: "cancel" });
           }
           const tile =
-            drag && dnd?.current().phase === "idle" && e.isPrimary && e.button === 0
+            // 홈의 칸(`panY`)에서 손가락은 쪽을 내린다. 끌어 옮기기는 마우스·펜만
+            drag &&
+            !(props.panY && e.pointerType === "touch") &&
+            dnd?.current().phase === "idle" &&
+            e.isPrimary &&
+            e.button === 0
               ? tileAt(e)
               : null;
           const item = tile ? drag!.item(tile.key) : null;

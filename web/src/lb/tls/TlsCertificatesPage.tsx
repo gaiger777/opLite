@@ -121,7 +121,7 @@ export function TlsCertificatesPage() {
       id: "folder",
       header: t("folders.folder"),
       priority: 3,
-      cell: (c) => (c.spec.folder ? folderPath(c.spec.folder) : "/"),
+      cell: (c) => (c.spec.folder ? folderPath(c.spec.folder) : t("folders.root")),
     },
     {
       id: "menu",

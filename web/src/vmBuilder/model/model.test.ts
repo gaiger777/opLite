@@ -1,5 +1,6 @@
 import { builderCtx, NODE_A, NODE_B, perms, TEMPLATE } from "@/test/builder";
 import { folderId } from "@/test/fixtures";
+import { partLabel } from "@/vmBuilder/labels";
 import i18n from "@/i18n";
 import { accepts, type Thing } from "@/vmBuilder/model/accepts";
 import { drop, moveBlock, PACKAGES_USER_DATA, removeBlock } from "@/vmBuilder/model/drop";
@@ -229,8 +230,9 @@ describe("parts", () => {
       ["a", 1],
       ["b", 1],
     ]);
-    expect(all.filter((p) => p.kind === "folder").map((p) => p.name)).toEqual([
-      "/",
+    const t = (key: string) => key;
+    expect(all.filter((p) => p.kind === "folder").map((p) => partLabel(t, p))).toEqual([
+      "folders.root",
       "/team",
       "/team/prod",
     ]);

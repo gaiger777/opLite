@@ -65,6 +65,16 @@ export function folderPath(tree: FolderTree, id: string | null | undefined): str
   return `/${names.join("/")}`;
 }
 
+/** 화면에 보일 폴더 이름: 경로, 어느 공간에도 들지 않은 것은 "공용" */
+export function folderLabel(
+  t: (key: string) => string,
+  tree: FolderTree,
+  id: string | null | undefined,
+): string {
+  const path = folderPath(tree, id);
+  return path === "/" ? t("folders.root") : path;
+}
+
 /** 이 폴더와 그 아래 모든 폴더의 id */
 export function subtree(tree: FolderTree, id: string): Set<string> {
   const out = new Set<string>();

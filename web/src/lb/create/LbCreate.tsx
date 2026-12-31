@@ -404,7 +404,7 @@ export function lbSpec(
       },
       {
         // 폴더는 만들 때만(옛 서랍과 같음)
-        ...folderPanel<LbForm, LbWorld>(t("folders.folder"), { col: 2, row: 1 }),
+        ...folderPanel<LbForm, LbWorld>(t, { col: 2, row: 1 }),
         visible: (_v, ctx) => !edit && ctx.world.folders.any,
       },
       {

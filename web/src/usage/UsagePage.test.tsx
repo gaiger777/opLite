@@ -366,7 +366,7 @@ it("shows folder rows as a tree with subfolders folded in", async () => {
   );
   page("/usage?tab=folders");
   const table = await screen.findByRole("table", { name: "By folder" });
-  expect(await within(table).findByText("/ (all)")).toBeInTheDocument();
+  expect(await within(table).findByText("All")).toBeInTheDocument();
   expect(within(table).getByText("deleted folder")).toBeInTheDocument();
   expect(within(table).getByText("web")).toBeInTheDocument();
   await user.click(within(table).getByRole("button", { name: "Collapse prod" }));

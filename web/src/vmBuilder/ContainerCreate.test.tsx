@@ -62,6 +62,14 @@ it("creates a container from an image", async () => {
       .getAllByRole("term")
       .map((x) => x.textContent),
   ).toEqual(["Choose a container", "Choose a VM", "To run Docker or Kubernetes apps"]);
+  // 같은 Ubuntu VM과 무엇이 다른지 표로 보인다
+  const versus = within(about).getByRole("table", {
+    name: "Compared with the same Ubuntu as a VM",
+  });
+  expect(within(versus).getByRole("row", { name: /^Memory/ })).toHaveTextContent(/About 60 MB/);
+  expect(within(versus).getByRole("row", { name: /^Kernel/ })).toHaveTextContent(
+    /Shares the node's kernel/,
+  );
   expect(screen.getByRole("button", { name: "Help: VM or container" })).toBeInTheDocument();
   await screen.findByRole("option", { name: "Ubuntu 24.04 container" });
   // VM 디스크 이미지와, 노드가 마운트할 수 없는 RBD 풀은 고를 수 없다.

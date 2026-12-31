@@ -141,7 +141,7 @@ export function FloatingIpsPage() {
       id: "folder",
       header: t("folders.folder"),
       priority: 3,
-      cell: (f) => (f.spec.folder ? folderPath(f.spec.folder) : "/"),
+      cell: (f) => (f.spec.folder ? folderPath(f.spec.folder) : t("folders.root")),
     },
     {
       id: "menu",

@@ -235,7 +235,7 @@ export function ContentsPane({
   const section = chain[0]?.spec.kind ?? rootKind(selected);
   const title =
     selected === CLUSTER
-      ? t("inventory.shared")
+      ? t("folders.root")
       : (folder?.spec.name ?? t(`inventory.section.${rootKind(selected)}`));
 
   return (
@@ -524,7 +524,7 @@ function Contents({
               row.type === "item"
                 ? // 볼 수 없는 폴더에 든 것은 공용으로 보인다(트리와 같게)
                   visibleFolder(inv, row.item.folder) === CLUSTER
-                  ? t("inventory.shared")
+                  ? t("folders.root")
                   : pathOf(inv, row.item.folder!)
                 : "",
             priority: 3 as const,

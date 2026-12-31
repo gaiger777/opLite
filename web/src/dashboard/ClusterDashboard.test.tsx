@@ -344,6 +344,14 @@ it("shows each resource as a number, a live bar, labelled facts and a chart with
   expect(
     within(dialog).getByRole("radiogroup", { name: "Memory chart range" }),
   ).toBeInTheDocument();
+  // 무엇을 재고 어떻게 계산했는지, 노드별 값과 그 합
+  const basis = await within(dialog).findByRole("region", { name: "How it is calculated" });
+  expect(basis).toHaveTextContent("Total memory (MemTotal) − available memory (MemAvailable)");
+  expect(basis).toHaveTextContent("3 measurements taken 5 seconds apart");
+  const parts = within(basis).getByRole("table", { name: "Now by node" });
+  expect(within(parts).getByRole("row", { name: /^Cluster/ })).toHaveTextContent(
+    "Cluster8 GiB16 GiB",
+  );
   // 큰 차트도 머리에 통계 한 줄, 요약 표는 "표로 보기"로(계획 85 — 차트마다 같은 모양)
   await userEvent.click(
     await within(dialog).findByRole("button", { name: "Show Memory as a table" }),
@@ -367,6 +375,7 @@ it("shows each resource as a number, a live bar, labelled facts and a chart with
     ),
   );
   expect(memory).toHaveTextContent("avg 6.7 GiB · max 8 GiBupdates every minute");
+  expect(basis).toHaveTextContent("averaged over 13 min per point");
   expect(memory.querySelector('[data-chart-range] [data-state="on"]')).toHaveTextContent("1d");
   expect(localStorage.getItem(`opl.${ADMIN.user}.home.range.memory`)).toBe("day");
   // 닫으면 연 카드 제목으로 포커스가 돌아간다

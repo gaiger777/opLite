@@ -177,7 +177,7 @@ it("asks the server for top-level resources only", async () => {
   const dialog = await screen.findByRole("dialog", { name: "Add resources to team-a" });
   const results = within(dialog).getByRole("table", { name: "Resources to add" });
   expect(await within(results).findByText("db-02")).toBeInTheDocument();
-  await user.click(within(dialog).getByRole("button", { name: "Top level only" }));
+  await user.click(within(dialog).getByRole("button", { name: "Shared only" }));
   // 서버가 거른다(받은 50줄 안이 아니라) — 폴더 infra에 든 db-02는 빠지고 맨 위의 db-01은 남는다.
   await waitFor(() => expect(within(results).queryByText("db-02")).not.toBeInTheDocument());
   expect(within(results).getByText("db-01")).toBeInTheDocument();

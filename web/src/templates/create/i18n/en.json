@@ -144,7 +144,7 @@
       "sentenceTemplate": "Download {{image}} to {{pool}} and make template {{template}}.",
       "template": "Template",
       "templateHint": "The network the template joins (2 vCPU, 2 GiB, the image's disk size — change them under More).",
-      "templateNeeds": "Needs vm.create on the root",
+      "templateNeeds": "Needs vm.create on the whole cluster",
       "templateOff": "Only the disk",
       "templateOn": "Also a template",
       "why": {

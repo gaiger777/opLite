@@ -2,8 +2,7 @@
   "inventory": {
     "title": "Folders",
     "description": "Group resources by team or project and grant access and quotas in one place.",
-    "shared": "Shared",
-    "sharedHint": "Resources that belong to no workspace. Every workspace member can see and use them; only cluster admins change them.",
+    "sharedHint": "Resources that belong to no workspace. Every workspace member can see and use shared networks, storage pools and templates; only cluster admins change them.",
     "section": {
       "workspace": "Workspaces",
       "vm": "VMs and templates",
@@ -12,11 +11,11 @@
       "host": "Hosts"
     },
     "topOf": {
-      "workspace": "Workspaces (top)",
-      "vm": "VMs and templates (top)",
-      "network": "Networks (top)",
-      "storage": "Storage pools (top)",
-      "host": "Hosts (top)"
+      "workspace": "Workspaces",
+      "vm": "Shared (VMs and templates)",
+      "network": "Shared (networks)",
+      "storage": "Shared (storage pools)",
+      "host": "Shared (hosts)"
     },
     "folderKind": {
       "workspace": "Workspace",
@@ -101,7 +100,7 @@
     "kind": "Type",
     "summary": "Status · summary",
     "folder": "Folder",
-    "topLevel": "Top level",
+    "topLevel": "None (not inside another workspace)",
     "subfolders": "subfolders",
     "kindFilter": "Show resources of",
     "includeSubfolders": "Include subfolders",
@@ -122,6 +121,7 @@
     "moveFolderTitle": "Move {{name}}",
     "moveFolderDescription": "Everything inside goes along. Access and quotas of the new parent then apply.",
     "newParent": "New parent",
+    "folderDetached": "{{name}} is no longer inside another workspace.",
     "folderMoved": "Moved {{name}} to {{path}}.",
     "convert": "Convert to workspace",
     "convertTitle": "Convert {{name}} to a workspace?",
@@ -136,7 +136,7 @@
       "kind": "A {{kind}} cannot go in a {{folder}}",
       "denied": "No permission to move into {{name}}",
       "kinds": "Some of the chosen ({{kinds}}) cannot go in a {{folder}}",
-      "workspaceTop": "Only workspaces sit at the top of Workspaces — drop onto a workspace",
+      "workspaceTop": "Only workspaces sit in the workspace list — drop onto a workspace",
       "kindTop": "A {{kind}} cannot go in {{folder}}",
       "kindsTop": "Some of the chosen ({{kinds}}) cannot go in {{folder}}"
     },
@@ -164,7 +164,7 @@
       "where": "Where they are now",
       "whereOf": {
         "any": "Folder: anywhere",
-        "top": "Top level only"
+        "top": "Shared only"
       },
       "results": "Resources to add",
       "choose": "Choose",
@@ -199,7 +199,7 @@
       "globalRole": "global role {{role}}",
       "grant": "a permission",
       "shared": "shared resource (space member)",
-      "fromRoot": "from the root",
+      "fromRoot": "from the whole cluster",
       "from": "from {{path}}",
       "onItem": "on this resource",
       "summary": "The global role of {{user}} is {{role}}.",

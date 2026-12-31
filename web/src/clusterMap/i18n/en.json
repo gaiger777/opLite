@@ -102,7 +102,17 @@
     "settings": "View settings",
     "big": "Many nodes: show one group to read the map more easily.",
     "loadUnknownNote": "Load unknown: the leader's placement summary can't be read.",
-    "keys": "Arrows move between nodes, ] enters a node's VMs and [ or Esc leaves; with the Network layer, p enters a node's ports and ↓ goes from a port to its rail. Enter opens, Shift+Enter opens the page. Drag to pan; wheel (Ctrl + wheel on the home page), pinch or + − 0 to zoom. Drag a running VM's tile onto a node, or press m on it, to migrate it.",
+    "keysTitle": "Use the keyboard",
+    "keys": "Press Tab to select a node on the map first. Arrows: move to another node. ]: go to the node's VMs, [ or Esc: back to the node. p: go to the node's ports (with the Network layer), ↓ on a port: go to its rail. Enter: details, Shift + Enter: open the node or VM page. + − 0: zoom in, zoom out, fit. m on a VM: migrate it.",
+    "mouse": {
+      "label": "Mouse actions",
+      "click": "Click: details of a node, VM or port",
+      "double": "Double-click: open the node or VM page",
+      "drag": "Drag a running VM onto another node: migrate it (asks first)",
+      "pan": "Drag an empty area: move the view",
+      "wheel": "Wheel: zoom",
+      "wheelHome": "Ctrl + wheel: zoom"
+    },
     "cluster": "Cluster",
     "noGroup": "No zone",
     "unplaced": "Not placed",

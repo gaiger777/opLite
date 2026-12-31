@@ -2,8 +2,7 @@
   "inventory": {
     "title": "폴더",
     "description": "팀·프로젝트별로 리소스를 묶고 권한과 할당량을 한곳에서 관리합니다.",
-    "shared": "공용",
-    "sharedHint": "어느 공간에도 속하지 않은 리소스입니다. 모든 공간 구성원이 조회·사용할 수 있고, 변경은 클러스터 관리자만 할 수 있습니다.",
+    "sharedHint": "어느 공간에도 속하지 않은 리소스입니다. 네트워크·스토리지 풀·템플릿은 모든 공간 구성원이 조회·사용할 수 있고, 변경은 클러스터 관리자만 할 수 있습니다.",
     "section": {
       "workspace": "공간",
       "vm": "VM·템플릿",
@@ -12,11 +11,11 @@
       "host": "호스트"
     },
     "topOf": {
-      "workspace": "공간(최상위)",
-      "vm": "VM·템플릿(최상위)",
-      "network": "네트워크(최상위)",
-      "storage": "스토리지 풀(최상위)",
-      "host": "호스트(최상위)"
+      "workspace": "공간 목록",
+      "vm": "공용(VM·템플릿)",
+      "network": "공용(네트워크)",
+      "storage": "공용(스토리지 풀)",
+      "host": "공용(호스트)"
     },
     "folderKind": {
       "workspace": "공간",
@@ -101,7 +100,7 @@
     "kind": "종류",
     "summary": "상태·요약",
     "folder": "폴더",
-    "topLevel": "최상위",
+    "topLevel": "없음(다른 공간에 속하지 않음)",
     "subfolders": "하위 폴더",
     "kindFilter": "표시할 리소스 종류",
     "includeSubfolders": "하위 포함",
@@ -122,6 +121,7 @@
     "moveFolderTitle": "{{name}} 이동",
     "moveFolderDescription": "폴더 안의 모든 항목이 함께 이동합니다. 이동 후에는 새 상위 폴더의 권한·할당량이 적용됩니다.",
     "newParent": "새 상위 폴더",
+    "folderDetached": "{{name}}을(를) 다른 공간에 속하지 않도록 이동했습니다.",
     "folderMoved": "{{name}}을(를) {{path}}(으)로 이동했습니다.",
     "convert": "공간으로 전환",
     "convertTitle": "{{name}}을(를) 공간으로 전환할까요?",
@@ -136,7 +136,7 @@
       "kind": "{{kind}}은(는) {{folder}}에 추가할 수 없습니다",
       "denied": "{{name}}(으)로 이동할 권한이 없습니다",
       "kinds": "선택한 항목 중 {{kinds}}은(는) {{folder}}에 추가할 수 없습니다",
-      "workspaceTop": "공간의 최상위에는 공간만 둘 수 있습니다 — 공간 하나에 놓으세요",
+      "workspaceTop": "공간 목록에는 공간만 둘 수 있습니다. 공간 하나를 선택해 놓으세요.",
       "kindTop": "{{kind}}은(는) {{folder}}에 추가할 수 없습니다",
       "kindsTop": "선택한 항목 중 {{kinds}}은(는) {{folder}}에 추가할 수 없습니다"
     },
@@ -164,7 +164,7 @@
       "where": "현재 위치",
       "whereOf": {
         "any": "폴더: 전체",
-        "top": "최상위만"
+        "top": "공용만"
       },
       "results": "추가할 리소스",
       "choose": "선택",
@@ -199,7 +199,7 @@
       "globalRole": "전역 역할 {{role}}",
       "grant": "권한",
       "shared": "공용 리소스(공간 구성원)",
-      "fromRoot": "루트에서",
+      "fromRoot": "클러스터 전체에서",
       "from": "{{path}}에서",
       "onItem": "이 리소스에 부여됨",
       "summary": "{{user}}의 전역 역할은 {{role}}입니다.",

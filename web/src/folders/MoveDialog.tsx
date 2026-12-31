@@ -62,7 +62,7 @@ export function announceMove(
 /** 노드(폴더·종류 묶음)의 이름: `/team-a/prod`, 묶음은 "VM·템플릿 맨 위", 공용은 "공용" */
 export function nodeLabel(t: (key: string) => string, inv: Inventory, id: string) {
   if (id === CLUSTER) {
-    return t("inventory.shared");
+    return t("folders.root");
   }
   const root = rootKind(id);
   return root ? t(`inventory.topOf.${root}`) : pathOf(inv, id);

@@ -1,4 +1,11 @@
-import { folderPath, folderTree, membersOf, ROOT_ID, subtree } from "@/folders/folders";
+import {
+  folderLabel,
+  folderPath,
+  folderTree,
+  membersOf,
+  ROOT_ID,
+  subtree,
+} from "@/folders/folders";
 import { folder, folderId, vm } from "@/test/fixtures";
 
 const folders = [
@@ -16,6 +23,8 @@ it("builds one tree per kind, sorted, with paths", () => {
   expect(tree.children.get(folderId("teamA"))?.map((f) => f.spec.name)).toEqual(["dev", "prod"]);
   expect(folderPath(tree, folderId("prod"))).toBe("/teamA/prod");
   expect(folderPath(tree, null)).toBe("/");
+  // 화면에서는 어디서나 같은 이름으로 부른다
+  expect(folderLabel((key) => key, tree, null)).toBe("folders.root");
   expect([...subtree(tree, folderId("teamA"))].sort()).toEqual(
     [folderId("teamA"), folderId("prod"), folderId("dev")].sort(),
   );

@@ -345,7 +345,7 @@ export function parts(s: BuilderState, ctx: BuilderCtx): Part[] {
     });
   }
   if (canCreateIn(ctx, "")) {
-    out.push({ id: "folder:", group: "folder", name: "/", kind: "folder", folder: "" });
+    out.push({ id: "folder:", group: "folder", name: "", kind: "folder", folder: "" });
   }
   const tree = folderTree(ctx.folders, "vm");
   const folders = tree.folders

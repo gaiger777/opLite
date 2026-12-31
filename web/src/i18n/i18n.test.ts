@@ -113,6 +113,23 @@ function keys(value: unknown, prefix = ""): string[] {
   return Object.entries(value).flatMap(([k, v]) => keys(v, prefix ? `${prefix}.${k}` : k));
 }
 
+it("names every kind of task", () => {
+  const schema = Object.values(
+    import.meta.glob<string>("/src/api/schema.d.ts", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    }),
+  )[0]!;
+  const start = schema.indexOf("\n        TaskOp:");
+  // 같은 들여쓰기의 다음 이름까지
+  const op = /^\n {8}TaskOp:.*?(?=\n {8}(?:\/\*\*|\w+:))/s.exec(schema.slice(start))![0];
+  const kinds = [...op.matchAll(/kind: "([a-z0-9-]+)"/g)].map((m) => m[1]!);
+  expect(kinds.length).toBeGreaterThan(100);
+  expect(kinds.filter((k) => !Object.hasOwn(ko.tasks.kind, k))).toEqual([]);
+  expect(kinds.filter((k) => !Object.hasOwn(ko.tasks.op, k) && k !== "apply")).toEqual([]);
+});
+
 it("has the same keys in every language", () => {
   expect(keys(ko).sort()).toEqual(keys(en).sort());
   // 늦게 받는 클러스터 지도 문구(`clusterMap/strings.ts`)도

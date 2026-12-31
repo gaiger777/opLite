@@ -67,7 +67,7 @@
     "deleted": "삭제됨",
     "template": "템플릿",
     "deletedFolder": "삭제된 폴더",
-    "root": "/ (전체)",
+    "root": "전체",
     "totals": "합계",
     "totalsOf_one": "VM {{count}}개 합계",
     "totalsOf_other": "VM {{count}}개 합계",

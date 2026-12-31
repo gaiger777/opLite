@@ -30,6 +30,8 @@ export function partLabel(t: T, p: Part): string {
       return t("vmBuilder.part.zone", { name: p.value });
     case "ha":
       return t("vmBuilder.part.ha");
+    case "folder":
+      return p.folder === "" ? t("folders.root") : p.name;
     default:
       return p.name;
   }

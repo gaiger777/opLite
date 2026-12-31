@@ -18,7 +18,8 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useOpener } from "@/components/RowActions";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { ResizableSheetContent } from "@/components/ResizableSheet";
+import { Sheet, SheetTitle } from "@/components/ui/sheet";
 import { Stamp } from "@/components/Stamp";
 import {
   type AssistantAsk,
@@ -315,7 +316,8 @@ export function AssistantDrawer() {
 
   return (
     <Sheet open={open} onOpenChange={(next) => !next && close()}>
-      <SheetContent
+      <ResizableSheetContent
+        name="assistant"
         size="lg"
         data-assistant
         aria-describedby={undefined}
@@ -605,7 +607,7 @@ export function AssistantDrawer() {
         {showSent && conversation !== null && (
           <SentDialog conversation={conversation} onClose={() => setShowSent(false)} />
         )}
-      </SheetContent>
+      </ResizableSheetContent>
     </Sheet>
   );
 }
