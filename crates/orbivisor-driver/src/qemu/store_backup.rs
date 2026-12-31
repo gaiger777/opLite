@@ -169,9 +169,11 @@ async fn open_exports(
 }
 
 /// 지킴이: `dir`의 남은 공간이 `min_free`보다 적어지면 내보내기와 플리싱을 뗀다(게스트 쓰기가 플리싱 이미지로 가지
-/// 않게). 멈추라는 신호를 받으면 끝난다.
+/// 않게). 배포판 QEMU(`by_job`)에서는 플리싱 이미지에 쓰지 못하면 VM이 멈추므로, 멈춰 있어도 떼고 이어서 실행한다.
+/// 멈추라는 신호를 받으면 끝난다.
 fn spawn_guard(
-    handle: Arc<VmHandle>,
+    (id, handle, pausing): (Uuid, Arc<VmHandle>, Arc<Mutex<HashSet<Uuid>>>),
+    by_job: bool,
     dir: PathBuf,
     min_free: u64,
     fleeces: Arc<tokio::sync::Mutex<Vec<Fleece>>>,
@@ -191,21 +193,32 @@ fn spawn_guard(
                     continue;
                 }
             };
-            if available >= min_free {
+            let qmp = &handle.qmp;
+            let reason = if available < min_free {
+                format!(
+                    "the backup was stopped: only {available} bytes left in {} for the fleecing images (keeping {min_free})",
+                    dir.display()
+                )
+            } else if by_job
+                && matches!(qmp_call(qmp.query_status(), "QMP query-status").await, Ok(s) if s == io_error())
+            {
+                format!(
+                    "the backup was stopped: the VM stopped because {} (the fleecing images) or its disks ran out of space",
+                    dir.display()
+                )
+            } else {
                 continue;
-            }
-            let reason = format!(
-                "the backup was stopped: only {available} bytes left in {} for the fleecing images (keeping {min_free})",
-                dir.display()
-            );
+            };
             tracing::warn!("{reason}");
             *tripped.lock().unwrap() = Some(reason);
-            let qmp = &handle.qmp;
             if let Err(e) = clear_store_exports(qmp, &dir).await {
                 tracing::warn!(error = %e, "fleece guard cannot close the backup exports");
             }
             if let Err(e) = stop_fleecing(qmp, &mut *fleeces.lock().await).await {
                 tracing::warn!(error = %e, "fleece guard cannot remove the fleecing");
+            }
+            if by_job && let Err(e) = continue_after_fleecing(id, &handle, &pausing).await {
+                tracing::warn!(%id, error = %e, "fleece guard cannot continue the VM");
             }
             return;
         }
@@ -284,11 +297,13 @@ impl QemuHypervisor {
                 return Err(e);
             }
         };
+        let by_job = fleeces.iter().any(|f| f.by_job);
         let fleeces = Arc::new(tokio::sync::Mutex::new(fleeces));
         let tripped = Arc::new(Mutex::new(None));
         let (stop, stopped) = watch::channel(false);
         let guard = spawn_guard(
-            handle.clone(),
+            (id, handle.clone(), self.pausing.clone()),
+            by_job,
             dir,
             req.min_free,
             fleeces.clone(),
@@ -329,6 +344,16 @@ impl QemuHypervisor {
                 .await
             }
         };
+        // 지킴이가 보기 전에 플리싱 자리가 차서 멈췄을 수 있다.
+        let continued = async {
+            if fleeces_by_job(qmp).await? {
+                continue_after_fleecing(id, &handle, &self.pausing).await?;
+            }
+            Ok::<_, DriverError>(())
+        };
+        if let Err(e) = continued.await {
+            tracing::warn!(%id, error = %e, "cannot continue the VM after the backup read");
+        }
         if success && matches!(result, Ok(None)) {
             if let Some(parent) = &req.parent {
                 drop_bitmap(qmp, parent).await;

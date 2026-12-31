@@ -141,6 +141,12 @@ async fn guest_io(hv: &QemuHypervisor, id: Uuid, disk: usize, cmd: &str) -> Stri
     hv.human_monitor_command(id, &line).await.unwrap()
 }
 
+/// RHEL 계열의 `qemu-kvm`인지(copy-before-write 드라이버를 막아 두었다)
+async fn distribution_build(hv: &QemuHypervisor, id: Uuid) -> bool {
+    let version = hv.human_monitor_command(id, "info version").await.unwrap();
+    version.contains("qemu-kvm-")
+}
+
 async fn guest_write(hv: &QemuHypervisor, id: Uuid, disk: usize, cmd: &str) {
     let out = guest_io(hv, id, disk, cmd).await;
     assert!(!out.contains("rror"), "{cmd}: {out}");
@@ -432,6 +438,8 @@ impl Drop for SmallFs {
 
 /// 탐침(설계 §4 "fleece가 차면"): 플리싱 이미지 자리가 차면 copy-before-write 필터(`on-cbw-error: break-snapshot`)가
 /// 게스트 쓰기를 그대로 하고 시점만 깬다 — 내보내기 읽기는 실패하고 게스트는 오류를 보지 않는다(지킴이는 끔).
+/// RHEL 계열의 `qemu-kvm`(백업 작업으로 붙인 플리싱)은 반대로 시점을 지킨다. 못 한 게스트 쓰기는 장치가 VM을 멈춰
+/// 붙잡는데(`werror=enospc`), HMP의 쓰기는 장치를 거치지 않아 여기서는 시점만 본다.
 #[tokio::test]
 async fn a_full_fleece_breaks_the_read_not_the_guest() {
     let tmp = short_tempdir();
@@ -467,13 +475,21 @@ async fn a_full_fleece_breaks_the_read_not_the_guest() {
         out.trim().replace('\n', " | "),
         tail.as_ref().map(|d| d[0])
     );
-    assert!(!out.contains("rror"), "the guest write failed: {out}");
-    assert!(tail.is_err(), "the broken snapshot still reads");
+    let by_job = distribution_build(&hv, id).await;
+    if by_job {
+        assert_eq!(tail.unwrap(), vec![0x11; 4096], "the point in time changed");
+    } else {
+        assert!(!out.contains("rror"), "the guest write failed: {out}");
+        assert!(tail.is_err(), "the broken snapshot still reads");
+    }
     let end = hv.fleece_end(id, &req, false).await;
     eprintln!("PROBE fleece ENOSPC: fleece_end after the fill: {end:?}");
     end.unwrap();
-    let back = guest_io(&hv, id, 0, "read -P 0x22 199M 4k").await;
-    assert!(!back.contains("fail"), "{back}");
+    if !by_job {
+        let back = guest_io(&hv, id, 0, "read -P 0x22 199M 4k").await;
+        assert!(!back.contains("fail"), "{back}");
+    }
+    assert!(bitmaps(&hv, id).await[0].is_empty());
     hv.stop(id, StopMode::Force).await.unwrap();
 }
 

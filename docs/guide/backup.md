@@ -359,7 +359,8 @@ orbivisorctl backup-job create nightly --store offsite --all --at 03:00 --keep-d
 - **fleece 공간.** 시작 전 VM 상태 디렉터리의 파일시스템에 `max([backup] fleece_reserve_min_mib(기본 2048), 디스크 크기 합의
   10%)`가 비어 있어야 하고(아니면 백업이 곧바로 실패), 백업하는 동안 1초마다 남은 공간이 `fleece_min_free_mib`(기본 1024)
   아래로 내려가면 내보내기와 fleecing을 떼고 백업을 실패시킨다. fleece가 차도 **게스트 쓰기는 실패하지 않는다**(QEMU가 시점
-  내보내기를 깨뜨리고 그 뒤 읽기만 실패 — 계획 68 탐침). 쓰기가 아주 많은 VM은 상태 디렉터리(`{data_dir}`)를 넉넉한 곳에 둔다.
+  내보내기를 깨뜨리고 그 뒤 읽기만 실패 — 계획 68 탐침). RHEL 계열의 `qemu-kvm`에서는 fleece가 차면 VM이 잠깐 멈추고, 지킴이가
+  1초 안에 fleecing을 떼고 이어서 실행한다(게스트는 멈춘 쓰기를 다시 하므로 오류를 보지 않는다). 쓰기가 아주 많은 VM은 상태 디렉터리(`{data_dir}`)를 넉넉한 곳에 둔다.
 - **꺼진 VM은 `qemu-nbd`로 디스크 전체를 읽는다**(`qemu-img` 옆의 `qemu-nbd` — Debian `qemu-utils`, macOS Homebrew `qemu`). 읽는
   시간만 들고 공간·전송은 바뀐 청크만이다(나머지는 "있음 확인"으로 건너뜀). qcow2 디스크에는 끝에 비트맵을 둬 다음 실행 중
   백업이 증분이 된다.

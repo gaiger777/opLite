@@ -163,6 +163,10 @@ const REPLICA_NBD_PREFIX: &str = "opl-repl-nbd-";
 /// 플리싱 노드 이름의 접두사: 플리싱 이미지 `opl-fl-tmp-{i}`, copy-before-write 필터 `opl-fl-cbw-{i}`, 회차 시점의
 /// 디스크를 읽는 snapshot-access `opl-fl-acc-{i}`(i는 디스크 순서 번호)
 const FLEECE_PREFIX: &str = "opl-fl-";
+/// 배포판 QEMU에서 플리싱을 붙이는 작업의 id(`opl-flj-{i}`, i는 디스크 순서 번호)와 그 임시 이미지를 만드는 작업의
+/// id([`FLEECE_CREATE_JOB`])의 접두사
+const FLEECE_JOB_PREFIX: &str = "opl-flj-";
+const FLEECE_CREATE_JOB: &str = "opl-flj-new";
 /// snapshot-access 노드에 기준 비트맵을 옮겨 담는 비트맵(노드와 함께 사라진다)
 const FLEECE_BITMAP: &str = "opl-fl-base";
 /// copy-before-write 필터가 플리싱 이미지에 쓰기를 기다리는 한도(초). 넘기거나 쓰지 못하면 게스트 쓰기는 그대로
@@ -249,7 +253,7 @@ pub struct QemuHypervisor {
     vms: Arc<Mutex<HashMap<Uuid, Arc<VmHandle>>>>,
     events: broadcast::Sender<HypervisorEvent>,
     /// `pause`로 멈추고 아직 `resume`을 부르지 않은 VM. 다시 붙어도 이어서 실행하지 않는다.
-    pausing: Mutex<HashSet<Uuid>>,
+    pausing: Arc<Mutex<HashSet<Uuid>>>,
     /// 받을 포트를 고르고 QEMU가 그 포트를 열 때까지 쥔다. 동시에 받는 두 VM이 같은 포트를 고르지 않게 한다.
     incoming_ports: tokio::sync::Mutex<()>,
     /// QMP로 붙은 복제 받는 QEMU(회차별)
@@ -525,7 +529,7 @@ impl QemuHypervisor {
             cvm,
             vms: Arc::new(Mutex::new(HashMap::new())),
             events: broadcast::channel(64).0,
-            pausing: Mutex::default(),
+            pausing: Arc::default(),
             incoming_ports: tokio::sync::Mutex::new(()),
             receivers: Mutex::default(),
             busy: Mutex::default(),
@@ -1535,10 +1539,16 @@ impl QemuHypervisor {
         let handle = self.running_handle(id)?;
         let qmp = &handle.qmp;
         let nodes = qmp_call(qmp.query_block_nodes(), "QMP query-named-block-nodes").await?;
-        if nodes.iter().any(|n| n.node_name.starts_with(FLEECE_PREFIX)) {
+        let left = nodes.iter().any(|n| n.node_name.starts_with(FLEECE_PREFIX));
+        if left {
             clear_jobs(qmp, &[REPLICA_JOB_PREFIX, CATCH_UP_PREFIX]).await?;
         }
-        clear_fleecing(qmp, &self.fleece_dir(id, &handle)).await
+        clear_fleecing(qmp, &self.fleece_dir(id, &handle)).await?;
+        // 배포판 QEMU의 플리싱 자리가 차서 멈춘 채 opld가 죽었을 수 있다.
+        if left && fleeces_by_job(qmp).await? {
+            continue_after_fleecing(id, &handle, &self.pausing).await?;
+        }
+        Ok(())
     }
 
     /// opld가 QEMU를 띄운 뒤 `cont` 전에 죽으면 VM이 `-S`(prelaunch) 상태로 남는다. 스냅샷을 위해
@@ -5253,13 +5263,16 @@ struct Fleece {
     qdev: String,
     /// 플리싱 이미지(VM 상태 디렉터리의 성긴 파일)
     path: PathBuf,
+    /// 배포판 QEMU: 필터를 백업 작업이 끼우고, 시점은 디스크를 백킹으로 둔 qcow2 플리싱 이미지에서 읽는다
+    /// ([`fleeces_by_job`]).
+    by_job: bool,
     /// 플리싱 이미지 노드를 열었다.
     tmp: bool,
-    /// copy-before-write 필터를 열었다.
+    /// copy-before-write 필터를 열었다(`by_job`이면 작업을 시작했다).
     cbw: bool,
     /// 장치가 필터를 쓴다.
     swapped: bool,
-    /// snapshot-access 노드를 열었다.
+    /// 시점을 읽는 노드(snapshot-access, `by_job`이면 qcow2 플리싱 이미지)를 열었다.
     access: bool,
 }
 
@@ -5292,6 +5305,75 @@ fn fleece_path(dir: &Path, disk: usize) -> PathBuf {
     dir.join(format!("fleece-{disk}.img"))
 }
 
+/// 이 QEMU에서는 플리싱을 백업 작업으로 붙여야 하는지. RHEL 계열의 `qemu-kvm`은 copy-before-write와 snapshot-access
+/// 드라이버를 `blockdev-add`로 열지 못하게 막아 둔다("is not whitelisted"). 백업 작업이 안에서 끼우는 같은 필터는 막지
+/// 않는다.
+async fn fleeces_by_job(qmp: &QmpClient) -> Result<bool, DriverError> {
+    let package = qmp_call(qmp.query_package(), "QMP query-version").await?;
+    Ok(package.starts_with("qemu-kvm-"))
+}
+
+/// 도는 VM의 디스크를 플리싱으로 다른 노드에 밀어 보낼 수 있는지. 백업 작업으로 붙인 플리싱은 그 작업이 읽을 노드를
+/// 쥐고 있어 보내는 작업을 하나 더 시작하지 못한다.
+async fn check_can_push(
+    qmp: &QmpClient,
+    error: fn(String) -> DriverError,
+) -> Result<(), DriverError> {
+    if fleeces_by_job(qmp).await? {
+        let package = qmp_call(qmp.query_package(), "QMP query-version").await?;
+        return Err(error(format!(
+            "{package} cannot copy the disks of a running VM to another node: this build disables the \
+             copy-before-write driver; set qemu_binary in [hypervisor] to a QEMU that has it"
+        )));
+    }
+    Ok(())
+}
+
+/// 플리싱 이미지의 파일 노드 `file`을 크기 `size`의 빈 qcow2로 만들고, 그 위에 디스크 노드 `backing`을 백킹으로 둔
+/// 노드 `node`를 연다(배포판 QEMU, [`fleeces_by_job`]).
+async fn open_fleece_image(
+    qmp: &QmpClient,
+    (node, file, backing): (&str, &str, &str),
+    size: u64,
+) -> Result<(), DriverError> {
+    let create = json!({
+        "job-id": FLEECE_CREATE_JOB,
+        "options": { "driver": "qcow2", "file": file, "size": size },
+    });
+    qmp_call(
+        qmp.execute("blockdev-create", Some(create)),
+        "QMP blockdev-create",
+    )
+    .await?;
+    let failed = wait_jobs(qmp, &[FLEECE_CREATE_JOB.to_string()]).await?;
+    qmp_call(qmp.job_dismiss(FLEECE_CREATE_JOB), "QMP job-dismiss").await?;
+    if let Some((_, e)) = failed {
+        return Err(DriverError::Backup(format!(
+            "cannot create a fleecing image: {e}"
+        )));
+    }
+    let add = qmp.blockdev_add(json!({
+        "driver": "qcow2", "node-name": node, "file": file, "backing": backing,
+    }));
+    qmp_call(add, "QMP blockdev-add").await
+}
+
+/// 백업 작업으로 붙인 플리싱을 뗀 뒤, 그 이미지의 자리가 차서 멈춘(`io-error`) VM을 이어서 실행한다. 게스트는 멈춘
+/// 쓰기를 디스크에 다시 한다. 다른 까닭으로 자리가 없었으면 다시 멈춘다. 지금 멈춰 둔 VM은 그대로 둔다.
+async fn continue_after_fleecing(
+    id: Uuid,
+    handle: &VmHandle,
+    pausing: &Mutex<HashSet<Uuid>>,
+) -> Result<(), DriverError> {
+    let _halting = handle.halting.lock().await;
+    let state = qmp_call(handle.qmp.query_status(), "QMP query-status").await?;
+    if state != io_error() || pausing.lock().unwrap().contains(&id) {
+        return Ok(());
+    }
+    tracing::warn!(%id, "continuing a VM that stopped while its disks were being read");
+    qmp_call(handle.qmp.cont(), "QMP cont").await
+}
+
 /// 장치에 붙은 블록 노드(`query-block`)마다 (맨 위 노드, 장치의 qdev 경로, 가상 크기)
 async fn block_devices(qmp: &QmpClient) -> Result<Vec<(String, String, u64)>, DriverError> {
     let r = qmp_call(qmp.execute("query-block", None), "QMP query-block").await?;
@@ -5318,7 +5400,8 @@ async fn block_devices(qmp: &QmpClient) -> Result<Vec<(String, String, u64)>, Dr
 /// 옮기지 못하면(`break-snapshot`, `cbw-timeout`) 게스트 쓰기는 그대로 하고 시점만 깨 그 회차가 실패한다. 그래서 원격
 /// 쓰기(NBD)가 실패해도 게스트 쓰기는 실패하지 않는다(백업 작업이 디스크에서 바로 읽으면 그 작업이 끼우는 필터가
 /// 원격 쓰기 실패를 게스트 쓰기 오류로 돌려준다). 남은 공간이 디스크 크기 합의 [`FLEECE_SPACE_PERCENT`]%보다 적으면
-/// `error` 오류다.
+/// `error` 오류다. 배포판 QEMU([`fleeces_by_job`])에서는 필터를 백업 작업이 끼우고 시점을 qcow2 플리싱 이미지에서
+/// 읽는다. 그때 플리싱 이미지에 옮기지 못하면 시점은 그대로이고 VM이 멈춘다([`continue_after_fleecing`]).
 #[allow(clippy::too_many_arguments)]
 async fn start_fleecing(
     qmp: &QmpClient,
@@ -5340,21 +5423,23 @@ async fn start_fleecing(
     }
     std::fs::create_dir_all(dir)?;
     check_fleece_space(dir, found.iter().map(|f| f.3).sum()).map_err(error)?;
+    let by_job = fleeces_by_job(qmp).await?;
     for (disk, node, qdev, size) in found {
         let path = fleece_path(dir, disk);
         // 성긴 파일이라 필터가 옮긴 블록만큼만 자란다.
-        std::fs::File::create(&path)?.set_len(size)?;
+        std::fs::File::create(&path)?.set_len(if by_job { 0 } else { size })?;
         fleeces.push(Fleece {
             disk,
-            node,
+            node: node.clone(),
             qdev,
             path: path.clone(),
+            by_job,
             tmp: false,
             cbw: false,
             swapped: false,
             access: false,
         });
-        let (tmp, _, _) = fleece_nodes(disk);
+        let (tmp, _, access) = fleece_nodes(disk);
         // 플리싱 이미지도 opld가 열어 넘긴다(계획 98-3).
         let file = std::fs::OpenOptions::new()
             .read(true)
@@ -5369,6 +5454,12 @@ async fn start_fleecing(
         if let Some(f) = fleeces.last_mut() {
             f.tmp = true;
         }
+        if by_job {
+            open_fleece_image(qmp, (&access, &tmp, &node), size).await?;
+            if let Some(f) = fleeces.last_mut() {
+                f.access = true;
+            }
+        }
     }
     // 스스로 멈춘 VM은 따로 멈추지 않는다. 필터를 모두 끼울 때까지 이어서 실행되지 않아야 디스크가 같은 시점이다.
     let _halting = halt.halting.lock().await;
@@ -5380,7 +5471,7 @@ async fn start_fleecing(
     let inserted = halt_and_insert(qmp, new, halt, running, fleeces).await;
     freezer.thaw(halt.id).await;
     inserted?;
-    for f in fleeces.iter_mut() {
+    for f in fleeces.iter_mut().filter(|f| !f.by_job) {
         let (_, cbw, access) = fleece_nodes(f.disk);
         let add = qmp.blockdev_add(json!({
             "driver": "snapshot-access", "node-name": access, "file": cbw,
@@ -5443,17 +5534,32 @@ fn check_fleece_space(dir: &Path, bytes: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// (게스트가 멈춘 동안) 새 비트맵을 만들고 디스크마다 copy-before-write 필터를 끼워 장치가 그것을 쓰게 한다.
+/// (게스트가 멈춘 동안) 새 비트맵을 만들고 디스크마다 copy-before-write 필터를 끼워 장치가 그것을 쓰게 한다. 배포판
+/// QEMU에서는 새 비트맵과 같은 transaction의 백업 작업이 필터를 끼운다.
 async fn insert_filters(
     qmp: &QmpClient,
     new: &[TransactionAction],
     fleeces: &mut [Fleece],
 ) -> Result<(), DriverError> {
-    if !new.is_empty() {
-        let r = tokio::time::timeout(SNAPSHOT_TIMEOUT, qmp.transaction(new)).await;
+    let mut actions = new.to_vec();
+    for f in fleeces.iter().filter(|f| f.by_job) {
+        let (_, filter, target) = fleece_nodes(f.disk);
+        actions.push(TransactionAction::CopyBeforeWrite {
+            job_id: format!("{FLEECE_JOB_PREFIX}{}", f.disk),
+            device: f.node.clone(),
+            target,
+            filter,
+        });
+    }
+    if !actions.is_empty() {
+        let r = tokio::time::timeout(SNAPSHOT_TIMEOUT, qmp.transaction(&actions)).await;
         flatten(r, "QMP transaction")?;
     }
     for f in fleeces.iter_mut() {
+        if f.by_job {
+            f.cbw = true;
+            continue;
+        }
         let (tmp, cbw, _) = fleece_nodes(f.disk);
         let add = qmp.blockdev_add(json!({
             "driver": "copy-before-write", "node-name": cbw, "file": f.node, "target": tmp,
@@ -5482,6 +5588,15 @@ async fn stop_fleecing(qmp: &QmpClient, fleeces: &mut Vec<Fleece>) -> Result<(),
 
 async fn unfleece(qmp: &QmpClient, f: &Fleece) -> Result<(), DriverError> {
     let (tmp, cbw, access) = fleece_nodes(f.disk);
+    if f.by_job && f.cbw {
+        // 취소한 작업이 끝나면 필터도 빠진다.
+        let job = format!("{FLEECE_JOB_PREFIX}{}", f.disk);
+        qmp_call(qmp.job_cancel(&job), "QMP job-cancel").await?;
+        tokio::time::timeout(CANCEL_WAIT, wait_jobs(qmp, std::slice::from_ref(&job)))
+            .await
+            .map_err(|_| DriverError::Timeout("a fleecing job to stop"))??;
+        qmp_call(qmp.job_dismiss(&job), "QMP job-dismiss").await?;
+    }
     if f.access {
         qmp_call(qmp.blockdev_del(&access), "QMP blockdev-del").await?;
     }
@@ -5489,7 +5604,7 @@ async fn unfleece(qmp: &QmpClient, f: &Fleece) -> Result<(), DriverError> {
         let back = qmp.qom_set(&f.qdev, "drive", json!(f.node));
         qmp_call(back, "QMP qom-set").await?;
     }
-    if f.cbw {
+    if f.cbw && !f.by_job {
         qmp_call(qmp.blockdev_del(&cbw), "QMP blockdev-del").await?;
     }
     if f.tmp {
@@ -5504,12 +5619,15 @@ async fn unfleece(qmp: &QmpClient, f: &Fleece) -> Result<(), DriverError> {
 async fn clear_fleecing(qmp: &QmpClient, dir: &Path) -> Result<(), DriverError> {
     // 저장소 백업 읽기(계획 68)의 내보내기가 플리싱 노드를 쥔다.
     store_backup::clear_store_exports(qmp, dir).await?;
-    let nodes = qmp_call(qmp.query_block_nodes(), "QMP query-named-block-nodes").await?;
-    let left: Vec<String> = nodes
-        .into_iter()
-        .map(|n| n.node_name)
-        .filter(|n| n.starts_with(FLEECE_PREFIX))
-        .collect();
+    let fleecing = |nodes: Vec<String>| -> Vec<String> {
+        let ours = |n: &String| n.starts_with(FLEECE_PREFIX);
+        nodes.into_iter().filter(ours).collect()
+    };
+    let mut left = fleecing(nodes_now(qmp).await?);
+    if !left.is_empty() && fleeces_by_job(qmp).await? {
+        clear_jobs(qmp, &[FLEECE_JOB_PREFIX]).await?;
+        left = fleecing(nodes_now(qmp).await?);
+    }
     if !left.is_empty() {
         tracing::warn!(nodes = ?left, "removing the fleecing left by an earlier run");
         let filter = format!("{FLEECE_PREFIX}cbw-");
@@ -5596,6 +5714,7 @@ async fn send_replicas(
     opened: &mut Vec<String>,
     fleeces: &mut Vec<Fleece>,
 ) -> Result<u64, DriverError> {
+    check_can_push(qmp, DriverError::Replication).await?;
     let mut actions = Vec::new();
     let mut jobs = Vec::new();
     for t in &req.targets {
@@ -5872,6 +5991,7 @@ async fn start_catch_up_pass(
         Some((dir, halt, fleeces)) => {
             let indexes: Vec<usize> = passes.iter().map(|(i, _)| *i).collect();
             let error = DriverError::Migration;
+            check_can_push(qmp, error).await?;
             let fleece = (dir, halt, &mut Freezer::off());
             start_fleecing(qmp, disks, &indexes, &new, fleece, error, fleeces).await?;
             for (i, base) in passes {
@@ -7470,6 +7590,8 @@ time.sleep(60)
         hangup: tokio::sync::oneshot::Sender<Option<serde_json::Value>>,
         /// `query-jobs`에 차례로 줄 답. 비면 `[]`이다.
         jobs: Arc<Mutex<std::collections::VecDeque<serde_json::Value>>>,
+        /// `query-version`에 답할 꾸러미 이름
+        package: Arc<Mutex<&'static str>>,
         /// `query-status`에 차례로 줄 상태. 비면 `status`다.
         statuses: Arc<Mutex<std::collections::VecDeque<&'static str>>>,
         /// 이 이름의 명령에는 오류로 답한다.
@@ -7521,6 +7643,8 @@ time.sleep(60)
         let job_replies = jobs.clone();
         let statuses = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let status_replies = statuses.clone();
+        let package = Arc::new(Mutex::new(""));
+        let qemu_package = package.clone();
         let failing = Arc::new(Mutex::new(Vec::<&'static str>::new()));
         let fail = failing.clone();
         let nbd_nodes = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -7599,7 +7723,8 @@ time.sleep(60)
                         serde_json::json!({ "running": status == "running", "status": status })
                     }
                     "query-version" => serde_json::json!({
-                        "qemu": { "major": 8, "minor": 2, "micro": 2 }, "package": ""
+                        "qemu": { "major": 8, "minor": 2, "micro": 2 },
+                        "package": *qemu_package.lock().unwrap(),
                     }),
                     "migrate_cancel" => {
                         migration = "cancelled";
@@ -7903,6 +8028,7 @@ time.sleep(60)
             let _ = closed_tx.send(());
         });
         FakeQmp {
+            package,
             closed,
             commands,
             arguments: args,
@@ -10755,6 +10881,230 @@ time.sleep(60)
         left.sort();
         assert_eq!(left, ["uefi-vars.fd"]);
         assert_eq!(*fake.roots.lock().unwrap(), ["disk0", "disk1"]);
+    }
+
+    /// 배포판 QEMU(RHEL 계열 `qemu-kvm`)는 copy-before-write·snapshot-access 드라이버를 막아 둔다. 그 VM의 플리싱은
+    /// 디스크를 백킹으로 둔 qcow2 임시 이미지에 `sync: none` 백업 작업으로 붙인다: 이미지는 게스트를 멈추기 전에 만들고,
+    /// 새 비트맵과 모든 디스크의 작업은 transaction 하나(한 시점)이며, 장치는 바꾸지 않는다. 뗄 때는 작업을 취소하면
+    /// 필터가 빠진다.
+    #[tokio::test]
+    async fn a_distribution_qemu_fleeces_with_backup_jobs() {
+        let tmp = short_tempdir();
+        let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
+        *fake.package.lock().unwrap() = "qemu-kvm-10.1.0-28.el10_3.1";
+        let done = |id: &str| serde_json::json!([repl_job(id, "concluded", 0, None)]);
+        fake.jobs.lock().unwrap().extend([
+            serde_json::json!([]),
+            done("opl-flj-new"),
+            done("opl-flj-new"),
+        ]);
+        let req = store_read("opl-n");
+        let ex = hv.fleece_begin(id, &req).await.unwrap();
+        assert_eq!(ex.disks.len(), 2);
+        let seen = sent(
+            &fake,
+            &[
+                "blockdev-add",
+                "blockdev-create",
+                "job-dismiss",
+                "stop",
+                "transaction",
+                "cont",
+                "qom-set",
+                "block-export-add",
+            ],
+        );
+        assert_eq!(
+            names_of(&seen),
+            [
+                "blockdev-add",
+                "blockdev-create",
+                "job-dismiss",
+                "blockdev-add",
+                "blockdev-add",
+                "blockdev-create",
+                "job-dismiss",
+                "blockdev-add",
+                "stop",
+                "transaction",
+                "cont",
+                "block-export-add",
+                "block-export-add",
+            ]
+        );
+        assert_eq!(
+            seen[1].1,
+            serde_json::json!({
+                "job-id": "opl-flj-new",
+                "options": { "driver": "qcow2", "file": "opl-fl-tmp-0", "size": 64u64 << 20 },
+            })
+        );
+        assert_eq!(
+            seen[3].1,
+            serde_json::json!({
+                "driver": "qcow2", "node-name": "opl-fl-acc-0", "file": "opl-fl-tmp-0",
+                "backing": "disk0",
+            })
+        );
+        let actions = seen[9].1["actions"].as_array().unwrap();
+        let types: Vec<&str> = actions
+            .iter()
+            .map(|a| a["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            types,
+            [
+                "block-dirty-bitmap-add",
+                "block-dirty-bitmap-add",
+                "blockdev-backup",
+                "blockdev-backup"
+            ]
+        );
+        assert_eq!(
+            actions[3]["data"],
+            serde_json::json!({
+                "job-id": "opl-flj-1", "device": "disk1", "target": "opl-fl-acc-1", "sync": "none",
+                "filter-node-name": "opl-fl-cbw-1", "auto-dismiss": false,
+            })
+        );
+        assert_eq!(seen[11].1["node-name"], "opl-fl-acc-0");
+
+        fake.commands.lock().unwrap().clear();
+        fake.arguments.lock().unwrap().clear();
+        fake.jobs
+            .lock()
+            .unwrap()
+            .extend([done("opl-flj-1"), done("opl-flj-0")]);
+        hv.fleece_end(id, &req, true).await.unwrap();
+        let seen = sent(
+            &fake,
+            &["job-cancel", "job-dismiss", "blockdev-del", "qom-set"],
+        );
+        assert_eq!(
+            seen.iter().map(|(_, a)| a.clone()).collect::<Vec<_>>(),
+            [
+                serde_json::json!({ "id": "opl-flj-1" }),
+                serde_json::json!({ "id": "opl-flj-1" }),
+                serde_json::json!({ "node-name": "opl-fl-acc-1" }),
+                serde_json::json!({ "node-name": "opl-fl-tmp-1" }),
+                serde_json::json!({ "id": "opl-flj-0" }),
+                serde_json::json!({ "id": "opl-flj-0" }),
+                serde_json::json!({ "node-name": "opl-fl-acc-0" }),
+                serde_json::json!({ "node-name": "opl-fl-tmp-0" }),
+            ]
+        );
+        assert!(fake.hot_nodes.lock().unwrap().is_empty());
+    }
+
+    /// 백업 작업으로 붙인 플리싱은 자리가 없으면 게스트 쓰기를 멈춘다(`werror=enospc` — VM이 `io-error`로 멈춤).
+    /// 지킴이가 1초 안에 플리싱을 떼고 VM을 이어서 실행한다. 게스트는 그 쓰기를 다시 하고 읽기만 실패한다.
+    #[tokio::test]
+    async fn a_vm_stopped_by_a_full_fleecing_image_runs_on() {
+        let tmp = short_tempdir();
+        let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
+        *fake.package.lock().unwrap() = "qemu-kvm-10.1.0-28.el10_3.1";
+        let done = |id: &str| serde_json::json!([repl_job(id, "concluded", 0, None)]);
+        fake.jobs.lock().unwrap().extend([
+            serde_json::json!([]),
+            done("opl-flj-new"),
+            done("opl-flj-new"),
+            done("opl-flj-1"),
+            done("opl-flj-0"),
+        ]);
+        let req = store_read("opl-n");
+        fake.statuses
+            .lock()
+            .unwrap()
+            .extend(["running", "io-error", "io-error"]);
+        hv.fleece_begin(id, &req).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while names_of(&sent(&fake, &["cont"])).len() < 2 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the guard did not continue the VM");
+        let seen = sent(&fake, &["block-export-del", "job-cancel", "cont"]);
+        assert_eq!(
+            names_of(&seen)[1..],
+            ["job-cancel", "job-cancel", "cont"],
+            "{seen:?}"
+        );
+        let e = hv.fleece_end(id, &req, true).await.unwrap_err();
+        assert!(e.to_string().contains("ran out of space"), "{e}");
+    }
+
+    /// 배포판 QEMU의 플리싱을 붙인 채 opld가 죽었으면 다시 붙을 때 작업을 취소하고(필터가 빠진다) 노드를 닫은 뒤,
+    /// 자리가 차서 멈춘 VM을 이어서 실행한다.
+    #[tokio::test]
+    async fn reattaching_clears_the_fleecing_jobs_of_a_distribution_qemu() {
+        let tmp = short_tempdir();
+        let cfg = config(tmp.path(), PathBuf::from("/nonexistent/qemu"));
+        let vm = spec();
+        let dir = cfg.run_dir.join("vm").join(vm.id.to_string());
+        let _qemu = hold_pidfile(&dir).await;
+        let fake = fake_qmp(&dir, "io-error").await;
+        *fake.package.lock().unwrap() = "qemu-kvm-10.1.0-28.el10_3.1";
+        fake.hot_nodes
+            .lock()
+            .unwrap()
+            .extend(["opl-fl-tmp-1", "opl-fl-acc-1"].map(String::from));
+        let running = serde_json::json!([repl_job("opl-flj-1", "running", 0, None)]);
+        let done = serde_json::json!([repl_job("opl-flj-1", "concluded", 0, Some("cancelled"))]);
+        fake.jobs
+            .lock()
+            .unwrap()
+            .extend([serde_json::json!([]), running, done]);
+        let hv = QemuHypervisor::new(cfg).await.unwrap();
+        assert!(hv.inspect(vm.id).await.unwrap().is_some());
+        let seen = sent(
+            &fake,
+            &["job-cancel", "job-dismiss", "blockdev-del", "cont"],
+        );
+        assert_eq!(
+            names_of(&seen),
+            [
+                "job-cancel",
+                "job-dismiss",
+                "blockdev-del",
+                "blockdev-del",
+                "cont"
+            ],
+            "{seen:?}"
+        );
+        assert!(fake.hot_nodes.lock().unwrap().is_empty());
+    }
+
+    /// 배포판 QEMU에서는 플리싱을 작업이 쥐고 있어 다른 작업이 그 노드를 읽어 보내지 못한다: 회차를 시작하지 않고
+    /// 까닭과 할 일을 알린다.
+    #[tokio::test]
+    async fn a_distribution_qemu_cannot_push_the_disks() {
+        let tmp = short_tempdir();
+        let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
+        *fake.package.lock().unwrap() = "qemu-kvm-10.1.0-28.el10_3.1";
+        let e = hv
+            .replicate_disks(id, &replicate_request(Duration::from_secs(600)))
+            .await
+            .unwrap_err();
+        assert!(matches!(e, DriverError::Replication(_)), "{e:?}");
+        let e = e.to_string();
+        assert!(
+            e.contains("qemu-kvm-10.1.0-28.el10_3.1") && e.contains("qemu_binary"),
+            "{e}"
+        );
+        assert!(sent(&fake, &["stop", "transaction"]).is_empty());
+        assert!(fake.nbd_nodes.lock().unwrap().is_empty());
+    }
+
+    fn store_read(bitmap: &str) -> crate::FleeceRequest {
+        crate::FleeceRequest {
+            run: Uuid::now_v7(),
+            parent: None,
+            bitmap: bitmap.into(),
+            quiesce: false,
+            reserve_min: 0,
+            min_free: 0,
+        }
     }
 
     /// opld가 회차 도중에 죽어 남은 플리싱은 다시 붙을 때 뗀다: 장치를 디스크 노드로 되돌리고 `opl-fl-*` 노드를 닫고

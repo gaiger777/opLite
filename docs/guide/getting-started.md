@@ -115,6 +115,12 @@ orbivisorctl vm create web --memory 1024 --disk root --nic lan --start
 | 실행 중 메모리 늘리기·줄이기(virtio-mem) | 8.2 그대로 | 8.2 그대로(`virt`의 virtio-mem은 QEMU 7.0부터) |
 | 실행 중 vCPU 늘리기·줄이기 | 8.2 그대로(Linux 노드) | **안 됨** — QEMU `virt`에 CPU 핫플러그가 없다(11.1.2까지 확인). 다음 재시작 때 |
 | GPU 높은 PCIe 창이 512 GiB를 넘을 때 | — | 10.0 이상(`highmem-mmio-size`, [GPU](gpu.md)) |
+| 실행 중인 VM의 로컬 디스크 복제([HA](ha.md)) | RHEL 계열의 `qemu-kvm`은 **안 됨**(아래) | 왼쪽과 같음 |
+
+**RHEL 계열(Rocky·Alma)의 `qemu-kvm`**은 블록 드라이버 `copy-before-write`와 `snapshot-access`를 막아 두었다. 실행 중인 VM의
+저장소 백업·백업 API·연속 복제는 백업 작업이 안에서 끼우는 같은 필터로 읽으므로 그대로 된다. 다른 노드로 디스크를 밀어 보내는
+로컬 디스크 복제는 되지 않고, 복제 상태에 "this build disables the copy-before-write driver"가 보인다. 그 기능이 필요하면
+`[hypervisor] qemu_binary`에 막지 않은 QEMU(소스 빌드)를 정한다. Ceph RBD 디스크는 스냅샷으로 읽으므로 상관없다.
 
 실험실(Rocky 10 aarch64, TCG, QEMU 10.1.2)에서 실행 중인 Ubuntu 24.04 VM의 메모리를 2048→1536→2048 MiB로 바꿔
 게스트가 512 MiB를 내놓고 다시 받는 것을 확인했다(2026-12-18). x86_64 vCPU 핫플러그는 CI `linux-kvm`의 실제 QEMU 시험이 본다.

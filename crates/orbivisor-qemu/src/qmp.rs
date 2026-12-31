@@ -343,6 +343,15 @@ pub enum TransactionAction {
         sync: BackupSync,
         speed: Option<u64>,
     },
+    /// 이 시점 뒤에 `device`가 덮어쓰는 옛 블록을 `target`에 옮기는 백업 작업(`blockdev-backup`, `sync: none`). 그
+    /// 필터는 `filter`라는 노드다. 옮기지 못하면 게스트 쓰기가 실패한다(자리가 없으면 장치의 `werror=enospc`가 VM을
+    /// 멈춘다). 취소할 때까지 돌고, 끝난 작업은 `job-dismiss`할 때까지 남는다.
+    CopyBeforeWrite {
+        job_id: String,
+        device: String,
+        target: String,
+        filter: String,
+    },
 }
 
 /// [`TransactionAction::Backup`]이 쓰는 범위
@@ -425,6 +434,22 @@ impl TransactionAction {
                 }
                 json!({ "type": "blockdev-backup", "data": data })
             }
+            TransactionAction::CopyBeforeWrite {
+                job_id,
+                device,
+                target,
+                filter,
+            } => json!({
+                "type": "blockdev-backup",
+                "data": {
+                    "job-id": job_id,
+                    "device": device,
+                    "target": target,
+                    "sync": "none",
+                    "filter-node-name": filter,
+                    "auto-dismiss": false,
+                },
+            }),
         }
     }
 }
@@ -1379,6 +1404,12 @@ impl QmpClient {
                 "query-version without version: {ret}"
             ))),
         }
+    }
+
+    /// QEMU가 알리는 배포판 꾸러미 이름(`qemu-kvm-10.1.0-28.el10_3.1`, `Debian 1:8.2.2`). 소스에서 빌드했으면 비어 있다.
+    pub async fn query_package(&self) -> Result<String, QmpError> {
+        let ret = self.execute("query-version", None).await?;
+        Ok(ret["package"].as_str().unwrap_or_default().to_string())
     }
 
     /// TLS 자격 증명 객체 `id`를 만든다. `dir`에 `ca-cert.pem`과 받는 쪽은 `server-cert.pem`·
