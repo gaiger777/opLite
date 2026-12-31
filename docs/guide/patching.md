@@ -212,7 +212,7 @@ orbivisorctl cluster upgrade delete-bundle 0.2.0
 - 커널·QEMU 같은 OS 패키지는 들어 있지 않다. 다시 켜기 "자동"은 데몬만 다시 켠다.
 
 파일을 만드는 쪽은 el10에서 `packaging/rpm/build-rpm.sh <판> <out>`, Debian에서 `packaging/deb/build-deb.sh <판> <out>`으로 패키지를 만들고(정식 빌드는
-[SBOM](security.md#sbom소프트웨어-구성-목록)도)
+[SBOM](security.md#sbom소프트웨어-구성-목록)과, RPM이면 [도우미 이미지](backup.md#도우미-이미지-설치)의 `ORBIVISOR_RESTORE_IMAGE_DIR`도)
 `ORBIVISOR_TOOLS_KEY=<비밀 키.pem> scripts/update-bundle.sh <판> <out> <패키지>…`로 묶는다. 릴리스 노트
 `web/src/releases/notes/<판>.md`를 먼저 쓴다(없으면 묶지 않는다). RPM은 묶기 전에
 [서명](security.md#rpm과-실행-파일-서명)한다. 처음 RPM으로 까는 노드는

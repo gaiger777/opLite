@@ -191,6 +191,33 @@ elif grep -q 'ORBIVISOR_RPM_KEYS_DIR is not set' "$WORK/stderr"; then
 else
 	fail "정식 RPM의 서명 키: $(cat "$WORK/stderr")"
 fi
+# 파일 복원 도우미 이미지: 이 판과 이 머신의 것만 싣는다.
+mkdir "$WORK/image"
+ARCH=$(uname -m) KERNEL=vmlinuz
+case $ARCH in arm64 | aarch64) ARCH=aarch64 KERNEL=Image ;; esac
+image() { printf '{\n  "arch": "%s",\n  "image_version": "orbivisor %s lock-x"\n}\n' "$1" "$2" >"$WORK/image/manifest.json"; }
+image "$ARCH" 0.2.0
+touch "$WORK/image/$KERNEL" "$WORK/image/initrd.img"
+export ORBIVISOR_RESTORE_IMAGE_DIR="$WORK/image"
+if build 0.2.0 >/dev/null; then fail "빠진 이미지를 실었다"; else ok "이미지 파일이 빠지면 거절"; fi
+touch "$WORK/image/proxy.img"
+if build 0.2.0 >/dev/null && [ "$(grep -c "^./usr/share/orbivisor/restore/$ARCH/" "$WORK/rpms/$RPM")" = 4 ] && grep -q '/doc/orbivisor/restore-image/debian.lock' "$WORK/rpms/$RPM"; then
+	ok "RPM에 도우미 이미지"
+else
+	fail "RPM 이미지: $(cat "$WORK/stderr" "$WORK/rpms/$RPM")"
+fi
+image "$ARCH" 0.1.9
+if build 0.2.0 >/dev/null; then fail "다른 판의 이미지를 실었다"; else ok "이미지의 판이 다르면 거절"; fi
+image riscv64 0.2.0
+if build 0.2.0 >/dev/null; then fail "다른 아키텍처의 이미지를 실었다"; else ok "이미지의 아키텍처가 다르면 거절"; fi
+unset ORBIVISOR_RESTORE_IMAGE_DIR
+if ORBIVISOR_LICENSE_KEYS=release-key ORBIVISOR_RPM_KEYS_DIR="$WORK/keys" build 0.2.0 >/dev/null; then
+	fail "이미지 없이 정식 RPM을 만들었다"
+elif grep -q 'ORBIVISOR_RESTORE_IMAGE_DIR is not set' "$WORK/stderr"; then
+	ok "정식 RPM은 도우미 이미지가 있어야 한다"
+else
+	fail "정식 RPM의 이미지: $(cat "$WORK/stderr")"
+fi
 cp "$WORK/ima.pem" "$WORK/keys/ima-orbivisor.der"
 if ORBIVISOR_RPM_KEYS_DIR="$WORK/keys" build 0.2.0 >/dev/null; then fail "비밀 키를 실었다"; else ok "비밀 키가 섞이면 거절"; fi
 rm "$WORK/sbom/web.cdx.json"
