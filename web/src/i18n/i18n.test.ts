@@ -320,6 +320,7 @@ const ALERT_KINDS: Record<Exclude<AlertCondition["kind"], "all" | "any" | "not">
   usb_disconnected: true,
   share_nearly_full: true,
   ransomware_suspected: true,
+  remediation_waiting: true,
   s3_down: true,
   s3_gateway_down: true,
   share_failed: true,

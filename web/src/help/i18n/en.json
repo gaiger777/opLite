@@ -263,6 +263,20 @@
         "chat": "Slack, webhook",
         "note": "When the condition clears, the alert resolves and a notification is sent."
       },
+      "remediation": {
+        "alt": "AI remediation: When an alert fires, the AI investigates the cause and proposes an action. After a user approves it, the action runs and the cluster checks whether the alert clears.",
+        "alert": "Alert fires",
+        "alertSub": "lasts over 2 min",
+        "investigate": "AI looks into it",
+        "investigateSub": "read only",
+        "proposes": "proposes",
+        "approve": "You approve",
+        "approveSub": "check preview",
+        "run": "Run",
+        "check": "Check result",
+        "checkSub": "did it clear?",
+        "note": "Nothing changes unless you approve it."
+      },
       "notifyTarget": {
         "alt": "Notification target diagram: an alert rule sends to the targets it names: mail, Slack or a webhook.",
         "alert": "Alert",
@@ -1448,6 +1462,17 @@
         "caution": "Without a notification target, alerts only show on this page and go nowhere.",
         "diagram": "alertFlow",
         "view": "Active: the target and time of each alert that is firing now.\nSent notifications: whether each notification was delivered or failed."
+      }
+    },
+    "remediations": {
+      "page": {
+        "what": "When an alert fires, the AI looks for the cause first and prepares one action. You check its findings and the preview, then approve or reject. Nothing changes before you approve.",
+        "when": "Use it when alerts often fire at times nobody can look right away, such as nights and weekends, or when finding the cause takes long. Set up the AI assistant first.",
+        "how": "Investigate: When an alert lasts more than 2 minutes, the AI reads states, metrics, recent changes and logs with the permissions of the investigation account. Alerts that fire together are grouped.\nPropose: It proposes one of the actions the policy allows. If none is safe, it proposes nothing and leaves its analysis.\nApprove: You check the preview the server worked out from the current state, then approve. If the state changed in the meantime, nothing runs and you see a new preview.\nCheck: If the alert clears after the action, it is shown as resolved. If not, it is shown as not resolved.",
+        "example": "A VM stops at night and an alert fires. The AI finds that the node ran out of memory and proposes starting the VM on a node with room. You only check the preview and approve.",
+        "diagram": "remediation",
+        "caution": "The AI can be wrong, so check the server preview and the evidence before you approve. While a policy is on, cluster information that the investigation account can see is sent to the AI provider. To keep it inside, connect the AI assistant to a model you host.",
+        "view": "Proposals: The alerts the AI investigated, the actions it proposed and their state. Select a name to check the preview and approve or reject.\nPolicies: Which alerts are investigated and which actions may be proposed. It also shows how many were proposed, run and resolved in the last 30 days."
       }
     },
     "alertRules": {

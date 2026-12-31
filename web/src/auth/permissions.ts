@@ -65,6 +65,9 @@ export type Kind =
   // `cluster.read`·`cluster.admin`
   | "ransomware-incident"
   | "ransomware-policy"
+  // 승인형 AI 운영(계획 204): 제안은 루트 `alert.read`로 보고, 정책은 루트 `cluster.read`·`cluster.admin`
+  | "remediation"
+  | "remediation-policy"
   // 클러스터 업그레이드(계획 118, 루트 — 읽기 `cluster.read`, 만들기·동작 `cluster.admin`). watch로는 사건만 받아 목록을 다시 읽는다.
   | "cluster-upgrade";
 
@@ -178,7 +181,7 @@ export function kindPrivilege(action: Action, kind: Kind): Privilege {
   }
   switch (action) {
     case "read":
-      return kind === "alert-rule"
+      return kind === "alert-rule" || kind === "remediation"
         ? "alert.read"
         : FOLDER_KINDS.has(kind) ||
             kind === "backup-store" ||

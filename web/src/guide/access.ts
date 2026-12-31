@@ -12,6 +12,7 @@ export const lessonParts = (readOnly: boolean) => (readOnly ? READ_ONLY : FULL);
 
 export const PAGE_PRIVILEGES: Readonly<Record<string, readonly Privilege[]>> = {
   alerts: ["alert.manage"],
+  remediations: ["cluster.admin", "alert.manage"],
   // 적용은 YAML에 든 리소스마다의 권한을 본다
   applySets: ["vm.config", "network.config", "cluster.admin"],
   folders: ["inventory.folder", "inventory.move", "inventory.quota", "permission.modify"],

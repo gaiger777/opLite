@@ -80,6 +80,11 @@
       "POST /ransomware-incidents/{key}/actions/contain": "Contain the VM of ransomware incident {{key}}",
       "POST /ransomware-incidents/{key}/actions/release": "Release the VM of ransomware incident {{key}}",
       "POST /ransomware-incidents/{key}/actions/close": "Close ransomware incident {{key}}",
+      "POST /remediation-policies": "Add an AI remediation policy",
+      "PUT /remediation-policies/{key}": "Change AI remediation policy {{key}}",
+      "DELETE /remediation-policies/{key}": "Delete AI remediation policy {{key}}",
+      "POST /remediations/{key}/approve": "Approve AI proposal {{key}}",
+      "POST /remediations/{key}/reject": "Reject AI proposal {{key}}",
       "POST /cluster-upgrades": "Start a cluster upgrade",
       "POST /cluster-upgrades/preview": "Preview a cluster upgrade plan",
       "DELETE /cluster-upgrades/{key}": "Delete cluster upgrade {{key}}",
@@ -480,6 +485,11 @@
       },
       "ransomware": {
         "contain": "VM of ransomware incident {{key}} contained automatically"
+      },
+      "remediation": {
+        "open": "Investigation {{key}} by the AI started",
+        "investigated": "Investigation {{key}} by the AI finished",
+        "state": "State of AI proposal {{key}} changed"
       },
       "alert-rule": {
         "fold": "Removed duplicate alert rule {{key}} — a default rule covers it"

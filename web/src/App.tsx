@@ -314,6 +314,18 @@ export const appRoutes: RouteObject[] = [
                   return { Component: m.RansomwarePage };
                 },
               },
+              // 승인형 AI 운영(계획 204): 제안 카드의 문구는 AI 도우미의 것을 함께 쓴다
+              {
+                path: "remediations",
+                lazy: async () => {
+                  const [m] = await Promise.all([
+                    import("@/remediations/RemediationsPage"),
+                    import("@/remediations/strings").then((s) => s.loadRemediationStrings()),
+                    import("@/assistant/strings").then((s) => s.loadAssistantStrings()),
+                  ]);
+                  return { Component: m.RemediationsPage };
+                },
+              },
               // DR 복구 계획·실행(계획 76): 데이터 보호 영역의 DR 탭(사이드바 항목이 아니다)
               { path: "dr-plans", lazy: drPage("PlansPage") },
               { path: "dr-plans/-new", lazy: drPage("NewPlanPage") },

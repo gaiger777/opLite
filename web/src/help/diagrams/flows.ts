@@ -55,6 +55,7 @@ import {
   Orbit,
   Package,
   Pencil,
+  Play,
   Power,
   RefreshCw,
   RotateCcw,
@@ -159,6 +160,14 @@ export const FLOWS = {
       ["mail", Mail],
       ["chat", MessageSquare],
     ],
+  ],
+  remediation: [
+    [["alert", Bell, "bad"]],
+    [["investigate", Sparkles, "brand"]],
+    "proposes",
+    [["approve", ShieldCheck, "warn"]],
+    [["run", Play]],
+    [["check", ClipboardCheck, "ok"]],
   ],
   notifyTarget: [
     [["alert", Bell]],

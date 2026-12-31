@@ -645,6 +645,8 @@ export function subjectOf(kind: LeafKind): Subject {
     case "recovery_proof_failed":
     case "recovery_proof_overdue":
       return "recovery_proof";
+    case "remediation_waiting":
+      return "remediation";
     case "certificate_renew_failed":
       return "certificate";
     case "apply_set_drift":
@@ -726,6 +728,7 @@ export const TREE_KINDS = [
   "backup_store_unavailable",
   "backup_suspicious",
   "ransomware_suspected",
+  "remediation_waiting",
   "recovery_check_failed",
   "recovery_proof_failed",
   "recovery_proof_overdue",

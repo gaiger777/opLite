@@ -49,6 +49,8 @@ export const CONDITION_KINDS: readonly ConditionKind[] = [
   "backup_suspicious",
   // 랜섬웨어 인시던트(계획 203) — 리더가 VM마다 열린 인시던트로 평가하고, 종료하면 풀린다.
   "ransomware_suspected",
+  // 승인을 기다리는 AI 조치 제안(계획 204) — 리더가 제안마다 평가하고, 승인하거나 거부하면 풀린다.
+  "remediation_waiting",
   // 복구 시험 실패(계획 108) — 리더가 끝난 복구 시험마다 평가하고, 시험을 지우면 풀린다.
   "recovery_check_failed",
   // 정기 복구 테스트(계획 202) — 리더가 일정마다 VM의 마지막 결과와 기한으로 평가한다.
@@ -202,6 +204,7 @@ export function takesNodes(kind: ConditionKind): boolean {
     isDr(kind) ||
     isFt(kind) ||
     kind === "ransomware_suspected" ||
+    kind === "remediation_waiting" ||
     kind === "pool_lock_host_conflict" ||
     kind === "pool_path_down" ||
     kind === "ceph_fs_down" ||

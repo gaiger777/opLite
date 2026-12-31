@@ -150,7 +150,7 @@ function resourceLabel(t: TFunction, p: AiProposal): string {
 }
 
 /** 막힌 까닭(서버 미리 보기에서) */
-function blockedReason(p: AiProposal, t: TFunction): string {
+export function blockedReason(p: AiProposal, t: TFunction): string {
   const preview = isObject(p.preview) ? p.preview : {};
   if (isObject(preview.error)) {
     const code = str(preview.error.code);
@@ -346,7 +346,7 @@ function DrainTable({ preview }: { preview: Json }) {
 }
 
 /** 서버 미리 보기의 몸(종류마다) */
-function Preview({ p }: { p: AiProposal }) {
+export function PreviewBody({ p }: { p: AiProposal }) {
   const { t } = useTranslation();
   const power = (v: unknown) => t(`assistant.power.${str(v)}`, { defaultValue: str(v) });
   const preview = isObject(p.preview) ? p.preview : {};
@@ -569,7 +569,7 @@ export function ProposalCard({
           {t("assistant.card.changed")}
         </p>
       )}
-      <Preview p={p} />
+      <PreviewBody p={p} />
       {draft ? (
         <p className="text-xs text-muted-foreground">{t("assistant.card.draft.note")}</p>
       ) : (

@@ -343,6 +343,10 @@
       "cause": "The disk writes of a VM look like encryption, or its decoy files were changed. Ransomware may be running inside the guest.",
       "fix": "Open the incident in Backups › Ransomware response and read the reason. If this is not normal work, contain the VM. Check a backup from before the activity on an isolated network, restore it, and close the incident; the alert then clears."
     },
+    "remediation_waiting": {
+      "cause": "The AI investigated an alert and proposed an action that is waiting for approval.",
+      "fix": "Open the proposal in Alerts › AI remediation, check the preview and the evidence, and approve or reject it. It expires after 24 hours without running anything."
+    },
     "recovery_check_failed": {
       "cause": "A recovery check failed: no candidate backup booted on the isolated networks.",
       "fix": "Open the check in Backups › Recovery checks and read each attempt's reason. Check older backups, or fix the backups of the VM. Deleting the check clears the alert."

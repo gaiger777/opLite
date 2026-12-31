@@ -342,5 +342,8 @@ export function alertHref(subject: AlertSubject): string {
     // 정기 복구 테스트(계획 202): 그 일정의 서랍
     case "recovery_proof":
       return `/recovery-proofs?open=${enc(subject.id)}`;
+    // 승인을 기다리는 AI 조치 제안(계획 204): 그 제안의 서랍
+    case "remediation":
+      return `/remediations?open=${enc(subject.id)}`;
   }
 }

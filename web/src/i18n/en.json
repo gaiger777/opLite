@@ -265,6 +265,10 @@
     "upload_checksum_mismatch": "The file the server received differs from the file sent (SHA-256 differs). The server discarded what it received — upload the file again from the start.",
     "pool_not_responding": "The storage that receives the upload does not respond (an NFS server, for example). Try again in a moment.",
     "vm_contained": "This VM is contained by the ransomware response. Release it in its incident on the Ransomware response page first.",
+    "person_required": "Only a user signed in to the web console can approve this action. API tokens and the investigation account of the policy cannot.",
+    "already_approved": "You already approved this. Another user must approve it too.",
+    "proposal_blocked": "This action cannot run in the current state. Check the reason in the preview.",
+    "remediation_not_waiting": "This proposal is no longer waiting for approval. Check its current state in the list.",
     "backup_locked": "This backup is locked. Nobody (not even an administrator) can delete it or shorten the lock before it ends.",
     "lock_policy_decrease": "Lock policies can only grow. You cannot shorten or turn off the days.",
     "store_not_s3": "Only S3 stores can be recovered to a point in time. Only a versioned S3 bucket keeps old versions.",
@@ -420,6 +424,8 @@
     "recoveryProofsKeywords": "recovery test verification proof disaster drill audit report signed RTO SureBackup",
     "ransomware": "Ransomware response",
     "ransomwareKeywords": "ransomware detection encryption decoy canary honeypot isolate contain incident security policy anomaly",
+    "remediations": "AI remediation",
+    "remediationsKeywords": "AI remediation root cause approve proposal policy alert automation fix runbook",
     "clusterMap": "Infrastructure map",
     "clusterMapKeywords": "infrastructure map, map, picture, visualize, topology, 3d, cluster view",
     "migrationSources": "Source connections",
@@ -5064,6 +5070,7 @@
       "backup_store_unavailable": "Backup store unreachable",
       "backup_suspicious": "Suspicious backup (possible ransomware)",
       "ransomware_suspected": "Suspected ransomware activity",
+      "remediation_waiting": "AI action waiting for approval",
       "recovery_check_failed": "Recovery check failed",
       "recovery_proof_failed": "Scheduled recovery check failed",
       "recovery_proof_overdue": "Recovery not checked in time",
@@ -5162,6 +5169,7 @@
       "backup_store_unavailable": "Backup store unreachable",
       "backup_suspicious": "Suspicious backup (possible ransomware)",
       "ransomware_suspected": "Suspected ransomware activity",
+      "remediation_waiting": "AI action waiting for approval",
       "recovery_check_failed": "Recovery check failed",
       "recovery_proof_failed": "Scheduled recovery check failed",
       "recovery_proof_overdue": "Recovery not checked in time",
@@ -7509,6 +7517,9 @@
     },
     "ransomwareResponse": {
       "intro": "Watches the disk writes and decoy files of your VMs, tells you as soon as ransomware is suspected, locks the last clean backup, and contains the VMs you choose."
+    },
+    "remediations": {
+      "intro": "When an alert fires, the AI investigates the cause and proposes an action. Only actions you approve run, and the cluster checks whether the alert clears."
     },
     "backupJobs": {
       "intro": "Backs up the chosen VMs automatically on the chosen days and time, and deletes this schedule's backups that the retention rules (last n, daily, weekly, monthly) do not keep. Times are entered and shown in this browser's time zone (the server stores UTC); each node runs at most 2 backups at once.",

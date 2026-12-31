@@ -122,6 +122,8 @@ import patchesEn from "@/patches/i18n/en.json";
 import patchesKo from "@/patches/i18n/ko.json";
 import ransomwareEn from "@/ransomware/i18n/en.json";
 import ransomwareKo from "@/ransomware/i18n/ko.json";
+import remediationEn from "@/remediations/i18n/en.json";
+import remediationKo from "@/remediations/i18n/ko.json";
 import recoveryProofsEn from "@/recoveryProofs/i18n/en.json";
 import recoveryProofsKo from "@/recoveryProofs/i18n/ko.json";
 import sharesEn from "@/shares/i18n/en.json";
@@ -198,6 +200,7 @@ for (const [en, ko] of [
   [patchesEn, patchesKo],
   [recoveryProofsEn, recoveryProofsKo],
   [ransomwareEn, ransomwareKo],
+  [remediationEn, remediationKo],
   [sharesEn, sharesKo],
   [bucketsEn, bucketsKo],
   [routerBgpEn, routerBgpKo],

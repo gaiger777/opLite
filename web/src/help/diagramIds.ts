@@ -28,6 +28,7 @@ export const DIAGRAM_IDS = [
   "migrationSource",
   "vmExport",
   "alertFlow",
+  "remediation",
   "notifyTarget",
   "imageLibrary",
   "templateClone",

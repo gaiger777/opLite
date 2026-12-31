@@ -105,7 +105,19 @@ export const GROUPS: NavGroup[] = [
         }),
       },
       {
-        ...one("alerts", "nav.item.alerts", { to: "/alerts", help: "alerts", key: "nav.alerts" }),
+        id: "alerts",
+        key: "nav.item.alerts",
+        pages: [
+          { to: "/alerts", help: "alerts", key: "nav.alerts" },
+          // 승인형 AI 운영(계획 204)
+          {
+            to: "/remediations",
+            help: "remediations",
+            key: "nav.remediations",
+            kind: "remediation",
+            keywords: "nav.remediationsKeywords",
+          },
+        ],
         badge: "alerts",
       },
       // 활동(계획 110-8, 설계 D5): 작업·설정 변경·감사를 한 시간줄(`/activity`)로, 원래 기록 넷은 같은 항목의 화면 탭으로.

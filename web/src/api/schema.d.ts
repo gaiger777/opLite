@@ -7938,6 +7938,133 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/remediation-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 이름 차례. 경보 하나에 여럿이 맞으면 켜진 것 가운데 첫째가 조사한다. */
+        get: operations["list_remediation_policies"];
+        put?: never;
+        /** 만들면 경보가 울릴 때 클러스터의 자료가 도우미의 공급자로 간다. `enabled`는 기본으로 꺼져 있다. */
+        post: operations["create_remediation_policy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/remediation-policies/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_remediation_policy"];
+        /** 스펙 전체를 바꾼다. 끄거나 계정을 바꾸면 하던 조사는 다음 도구 호출에서 멈춘다. 이미 올라온 제안은 남는다. */
+        put: operations["update_remediation_policy"];
+        post?: never;
+        /** 정책을 지운다. 그 정책이 연 조치 제안은 남는다. */
+        delete: operations["delete_remediation_policy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/remediations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 최근에 연 것부터. 끝난 것은 90일 뒤에 지운다. */
+        get: operations["list_remediations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/remediations/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_remediation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/remediations/{key}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 승인한다. 필요한 수가 차면 저장된 요청을 **마지막에 승인한 사람의 주체로** 실행한다. 몸의 `preview_hash`는 그 사람이 본
+         *     미리 보기의 것이어야 한다. 실행 직전에 다시 계산한 것과 다르면 아무것도 하지 않고 409 `proposal_stale`(`details`가 새 미리 보기).
+         *     API 토큰과 조사 계정으로는 승인할 수 없다(403 `person_required`). 같은 사람이 두 번 승인하면 409 `already_approved`.
+         */
+        post: operations["approve_remediation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/remediations/{key}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 승인하기 전에 볼 것. 그 조치를 직접 할 권한이 없으면 403이고, 승인도 할 수 없다. 승인을 기다리는 것이 아니면 409
+         *     `remediation_not_waiting`.
+         */
+        get: operations["preview_remediation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/remediations/{key}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 승인을 기다리는 제안을 거절한다. 아무것도 바꾸지 않는다. 같은 대상은 6시간 동안 다시 조사하지 않는다. */
+        post: operations["reject_remediation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/remotes": {
         parameters: {
             query?: never;
@@ -12719,6 +12846,9 @@ export interface components {
             kind: "ransomware_suspected";
         } | {
             /** @enum {string} */
+            kind: "remediation_waiting";
+        } | {
+            /** @enum {string} */
             kind: "node_unstable";
         } | {
             /**
@@ -17084,6 +17214,46 @@ export interface components {
                 timeout_secs: number;
                 /** @description 증명할 VM */
                 vms: components["schemas"]["VmSelector"];
+            };
+        };
+        CreateRequest_RemediationPolicySpec: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /** @description 정책(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. 경보 하나에 여럿이 맞으면 이름순 첫째다. */
+            spec: {
+                /**
+                 * Format: uuid
+                 * @description 조사 계정(사용자 id). 이 계정이 볼 수 있는 대상만 조사하고, 할 수 있는 조치만 제안한다.
+                 */
+                account: string;
+                actions?: components["schemas"]["RemediationAction"][];
+                /**
+                 * Format: int32
+                 * @description 필요한 승인 수(1 또는 2). 2면 서로 다른 사용자여야 한다.
+                 * @default 1
+                 */
+                approvals: number;
+                /** @description 켜면 경보가 울릴 때 클러스터 자료가 도우미의 공급자로 간다(기본 꺼짐). */
+                enabled?: boolean;
+                language?: components["schemas"]["RemediationLanguage"];
+                /**
+                 * Format: int32
+                 * @description 한 시간에 시작하는 조사 수(1~20)
+                 * @default 4
+                 */
+                max_per_hour: number;
+                /** @default warning */
+                min_severity: components["schemas"]["Severity"];
+                /** @description 경보 규칙 이름. 비우면 모든 규칙이다. */
+                rules?: string[];
+                /**
+                 * Format: int32
+                 * @description 실행한 뒤 경보가 풀리기를 기다리는 시간(5~120분)
+                 * @default 10
+                 */
+                verify_minutes: number;
             };
         };
         CreateRequest_SecurityGroupSpec: {
@@ -23266,7 +23436,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "vm-replica" | "recovery-proof" | "recovery-report" | "ransomware-policy" | "ransomware-incident" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate" | "scim-group" | "shared-folder" | "s3-bucket";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "vm-replica" | "recovery-proof" | "recovery-report" | "ransomware-policy" | "ransomware-incident" | "remediation-policy" | "remediation" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "port-mirror" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade" | "pdu" | "advisories" | "state-backup" | "update-bundle" | "user-prefs" | "ca-request" | "tls-certificate" | "scim-group" | "shared-folder" | "s3-bucket";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -26333,6 +26503,162 @@ export interface components {
                     runs: number;
                     /** @description 다음 회차가 차례와 상관없이 시험할 VM(사람이 청한 것). 비면 차례대로 고른다. */
                     wanted?: string[];
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_RemediationPolicySpec_RemediationPolicyStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description 정책(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. 경보 하나에 여럿이 맞으면 이름순 첫째다. */
+                spec: {
+                    /**
+                     * Format: uuid
+                     * @description 조사 계정(사용자 id). 이 계정이 볼 수 있는 대상만 조사하고, 할 수 있는 조치만 제안한다.
+                     */
+                    account: string;
+                    actions?: components["schemas"]["RemediationAction"][];
+                    /**
+                     * Format: int32
+                     * @description 필요한 승인 수(1 또는 2). 2면 서로 다른 사용자여야 한다.
+                     * @default 1
+                     */
+                    approvals: number;
+                    /** @description 켜면 경보가 울릴 때 클러스터 자료가 도우미의 공급자로 간다(기본 꺼짐). */
+                    enabled?: boolean;
+                    language?: components["schemas"]["RemediationLanguage"];
+                    /**
+                     * Format: int32
+                     * @description 한 시간에 시작하는 조사 수(1~20)
+                     * @default 4
+                     */
+                    max_per_hour: number;
+                    /** @default warning */
+                    min_severity: components["schemas"]["Severity"];
+                    /** @description 경보 규칙 이름. 비우면 모든 규칙이다. */
+                    rules?: string[];
+                    /**
+                     * Format: int32
+                     * @description 실행한 뒤 경보가 풀리기를 기다리는 시간(5~120분)
+                     * @default 10
+                     */
+                    verify_minutes: number;
+                };
+                status: Record<string, never>;
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_RemediationSpec_RemediationStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description 조치 제안(리더가 만든다). 이름은 `fix-<시각>-<번호>` 꼴이다. */
+                spec: {
+                    /** Format: uuid */
+                    account: string;
+                    /** @description 조사하는 경보 */
+                    alert: components["schemas"]["RemediationAlert"];
+                    /**
+                     * Format: int32
+                     * @description 만들 때의 정책 값
+                     */
+                    approvals: number;
+                    language: components["schemas"]["RemediationLanguage"];
+                    /**
+                     * Format: uuid
+                     * @description 조사를 맡은 노드(도우미의 공급자에 연결할 수 있는 노드)
+                     */
+                    node: string;
+                    /** Format: int64 */
+                    opened: number;
+                    /** Format: uuid */
+                    policy: string;
+                    policy_name: string;
+                    /** @description 함께 울린 경보(20개까지) */
+                    related?: components["schemas"]["RemediationAlert"][];
+                    /**
+                     * Format: int32
+                     * @description 함께 울린 경보의 수
+                     */
+                    related_total?: number;
+                    /** @description 한꺼번에 울린 경보를 하나로 묶었다. */
+                    storm?: boolean;
+                    /** Format: int32 */
+                    verify_minutes: number;
+                };
+                status: {
+                    /**
+                     * Format: int64
+                     * @description 실행을 시작한 때
+                     * @default null
+                     */
+                    applied_at: number;
+                    /** @default [] */
+                    approvals: components["schemas"]["RemediationApproval"][];
+                    /**
+                     * Format: int64
+                     * @description 경보가 풀린 때(다시 울리면 없어진다)
+                     * @default null
+                     */
+                    clear_since: number;
+                    /**
+                     * Format: int64
+                     * @description 끝난 때
+                     * @default null
+                     */
+                    closed_at: number;
+                    /**
+                     * @description 끝난 까닭이나 실패한 까닭(영어 한 줄)
+                     * @default
+                     */
+                    detail: string;
+                    /**
+                     * @description 요약의 `[e1]`이 가리키는 근거(표는 뺀다)
+                     * @default []
+                     */
+                    evidence: components["schemas"]["AiEvidence"][];
+                    /** @default null */
+                    proposal: components["schemas"]["ProposedAction"];
+                    /**
+                     * @description 거절한 사람
+                     * @default null
+                     */
+                    rejected_by: string;
+                    /** @default investigating */
+                    state: components["schemas"]["RemediationState"];
+                    /**
+                     * @description AI가 쓴 요약
+                     * @default
+                     */
+                    summary: string;
+                    /**
+                     * Format: uuid
+                     * @default null
+                     */
+                    task: string;
                 };
             }[];
             /** Format: int64 */
@@ -33168,6 +33494,17 @@ export interface components {
         };
         /** @enum {string} */
         PropagationCheck: "authoritative" | "skip";
+        /** @description 제안한 조치. 미리 보기는 저장하지 않고 볼 때마다 보는 사람의 권한으로 다시 계산한다. */
+        ProposedAction: {
+            action: components["schemas"]["RemediationAction"];
+            /** Format: int64 */
+            at: number;
+            kind: components["schemas"]["AiProposalKind"];
+            /** @description 승인하면 부를 요청 */
+            request: components["schemas"]["AiProposalRequest"];
+            /** @description 대상의 이름(서버가 찾은 것) */
+            target: string;
+        };
         /** @enum {string} */
         ProtectionIssue: "no-recovery-point" | "over-rpo" | "verify-failed";
         /**
@@ -33954,9 +34291,180 @@ export interface components {
          * @enum {string}
          */
         RehearsalVerdict: "clear" | "partial" | "impact";
+        /** @description `POST /remediations/{key}/reject` 본문 */
+        RejectRemediation: {
+            /** @description 까닭(500자까지) */
+            note?: string;
+        };
         RelyingParty: {
             id: string;
             name: string;
+        };
+        /**
+         * @description 정책이 허용하는 조치. 삭제, 권한, 비밀은 제안 종류에 아예 없다.
+         * @enum {string}
+         */
+        RemediationAction: "vm-start" | "vm-reboot" | "vm-migrate" | "vm-shutdown" | "vm-stop" | "history-restore" | "apply" | "node-drain";
+        /** @description 경보 하나 */
+        RemediationAlert: {
+            condition: string;
+            /** Format: uuid */
+            rule: string;
+            rule_name: string;
+            severity: components["schemas"]["Severity"];
+            /**
+             * Format: int64
+             * @description 조건이 참이 된 때(유닉스 초)
+             */
+            since: number;
+            subject: components["schemas"]["AlertSubject"];
+        };
+        RemediationApproval: {
+            /** Format: int64 */
+            at: number;
+            name: string;
+            /** @description 이 사람이 본 미리 보기의 지문 */
+            preview_hash: string;
+            /** Format: uuid */
+            user: string;
+        };
+        /**
+         * @description AI가 요약을 쓰는 언어
+         * @enum {string}
+         */
+        RemediationLanguage: "ko" | "en";
+        /** @description 정책(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. 경보 하나에 여럿이 맞으면 이름순 첫째다. */
+        RemediationPolicySpec: {
+            /**
+             * Format: uuid
+             * @description 조사 계정(사용자 id). 이 계정이 볼 수 있는 대상만 조사하고, 할 수 있는 조치만 제안한다.
+             */
+            account: string;
+            actions?: components["schemas"]["RemediationAction"][];
+            /**
+             * Format: int32
+             * @description 필요한 승인 수(1 또는 2). 2면 서로 다른 사용자여야 한다.
+             * @default 1
+             */
+            approvals: number;
+            /** @description 켜면 경보가 울릴 때 클러스터 자료가 도우미의 공급자로 간다(기본 꺼짐). */
+            enabled?: boolean;
+            language?: components["schemas"]["RemediationLanguage"];
+            /**
+             * Format: int32
+             * @description 한 시간에 시작하는 조사 수(1~20)
+             * @default 4
+             */
+            max_per_hour: number;
+            /** @default warning */
+            min_severity: components["schemas"]["Severity"];
+            /** @description 경보 규칙 이름. 비우면 모든 규칙이다. */
+            rules?: string[];
+            /**
+             * Format: int32
+             * @description 실행한 뒤 경보가 풀리기를 기다리는 시간(5~120분)
+             * @default 10
+             */
+            verify_minutes: number;
+        };
+        RemediationPolicyStatus: Record<string, never>;
+        /** @description 제안한 조치를 지금 실행하면 달라질 것. 부른 사람의 권한으로 서버가 계산한다. */
+        RemediationPreview: {
+            /** @description 지금은 실행할 수 없다. */
+            blocked: boolean;
+            /** @description 도우미의 제안 카드와 같은 꼴(`AiProposalView.preview`) */
+            preview: unknown;
+            /** @description 승인할 때 그대로 돌려보낸다. */
+            preview_hash: string;
+            /** @description 서버가 요청과 미리 보기에서 계산한 경고 */
+            warnings: components["schemas"]["AiWarning"][];
+        };
+        /** @description 조치 제안(리더가 만든다). 이름은 `fix-<시각>-<번호>` 꼴이다. */
+        RemediationSpec: {
+            /** Format: uuid */
+            account: string;
+            /** @description 조사하는 경보 */
+            alert: components["schemas"]["RemediationAlert"];
+            /**
+             * Format: int32
+             * @description 만들 때의 정책 값
+             */
+            approvals: number;
+            language: components["schemas"]["RemediationLanguage"];
+            /**
+             * Format: uuid
+             * @description 조사를 맡은 노드(도우미의 공급자에 연결할 수 있는 노드)
+             */
+            node: string;
+            /** Format: int64 */
+            opened: number;
+            /** Format: uuid */
+            policy: string;
+            policy_name: string;
+            /** @description 함께 울린 경보(20개까지) */
+            related?: components["schemas"]["RemediationAlert"][];
+            /**
+             * Format: int32
+             * @description 함께 울린 경보의 수
+             */
+            related_total?: number;
+            /** @description 한꺼번에 울린 경보를 하나로 묶었다. */
+            storm?: boolean;
+            /** Format: int32 */
+            verify_minutes: number;
+        };
+        /** @enum {string} */
+        RemediationState: "investigating" | "proposed" | "applying" | "verifying" | "resolved" | "unresolved" | "no-action" | "failed" | "rejected" | "expired" | "cleared";
+        RemediationStatus: {
+            /**
+             * Format: int64
+             * @description 실행을 시작한 때
+             * @default null
+             */
+            applied_at: number;
+            /** @default [] */
+            approvals: components["schemas"]["RemediationApproval"][];
+            /**
+             * Format: int64
+             * @description 경보가 풀린 때(다시 울리면 없어진다)
+             * @default null
+             */
+            clear_since: number;
+            /**
+             * Format: int64
+             * @description 끝난 때
+             * @default null
+             */
+            closed_at: number;
+            /**
+             * @description 끝난 까닭이나 실패한 까닭(영어 한 줄)
+             * @default
+             */
+            detail: string;
+            /**
+             * @description 요약의 `[e1]`이 가리키는 근거(표는 뺀다)
+             * @default []
+             */
+            evidence: components["schemas"]["AiEvidence"][];
+            /** @default null */
+            proposal: components["schemas"]["ProposedAction"];
+            /**
+             * @description 거절한 사람
+             * @default null
+             */
+            rejected_by: string;
+            /** @default investigating */
+            state: components["schemas"]["RemediationState"];
+            /**
+             * @description AI가 쓴 요약
+             * @default
+             */
+            summary: string;
+            /**
+             * Format: uuid
+             * @default null
+             */
+            task: string;
         };
         RemoteNodeCounts: {
             /** Format: int64 */
@@ -36782,6 +37290,154 @@ export interface components {
                 runs: number;
                 /** @description 다음 회차가 차례와 상관없이 시험할 VM(사람이 청한 것). 비면 차례대로 고른다. */
                 wanted?: string[];
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_RemediationPolicySpec_RemediationPolicyStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description 정책(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. 경보 하나에 여럿이 맞으면 이름순 첫째다. */
+            spec: {
+                /**
+                 * Format: uuid
+                 * @description 조사 계정(사용자 id). 이 계정이 볼 수 있는 대상만 조사하고, 할 수 있는 조치만 제안한다.
+                 */
+                account: string;
+                actions?: components["schemas"]["RemediationAction"][];
+                /**
+                 * Format: int32
+                 * @description 필요한 승인 수(1 또는 2). 2면 서로 다른 사용자여야 한다.
+                 * @default 1
+                 */
+                approvals: number;
+                /** @description 켜면 경보가 울릴 때 클러스터 자료가 도우미의 공급자로 간다(기본 꺼짐). */
+                enabled?: boolean;
+                language?: components["schemas"]["RemediationLanguage"];
+                /**
+                 * Format: int32
+                 * @description 한 시간에 시작하는 조사 수(1~20)
+                 * @default 4
+                 */
+                max_per_hour: number;
+                /** @default warning */
+                min_severity: components["schemas"]["Severity"];
+                /** @description 경보 규칙 이름. 비우면 모든 규칙이다. */
+                rules?: string[];
+                /**
+                 * Format: int32
+                 * @description 실행한 뒤 경보가 풀리기를 기다리는 시간(5~120분)
+                 * @default 10
+                 */
+                verify_minutes: number;
+            };
+            status: Record<string, never>;
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_RemediationSpec_RemediationStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description 조치 제안(리더가 만든다). 이름은 `fix-<시각>-<번호>` 꼴이다. */
+            spec: {
+                /** Format: uuid */
+                account: string;
+                /** @description 조사하는 경보 */
+                alert: components["schemas"]["RemediationAlert"];
+                /**
+                 * Format: int32
+                 * @description 만들 때의 정책 값
+                 */
+                approvals: number;
+                language: components["schemas"]["RemediationLanguage"];
+                /**
+                 * Format: uuid
+                 * @description 조사를 맡은 노드(도우미의 공급자에 연결할 수 있는 노드)
+                 */
+                node: string;
+                /** Format: int64 */
+                opened: number;
+                /** Format: uuid */
+                policy: string;
+                policy_name: string;
+                /** @description 함께 울린 경보(20개까지) */
+                related?: components["schemas"]["RemediationAlert"][];
+                /**
+                 * Format: int32
+                 * @description 함께 울린 경보의 수
+                 */
+                related_total?: number;
+                /** @description 한꺼번에 울린 경보를 하나로 묶었다. */
+                storm?: boolean;
+                /** Format: int32 */
+                verify_minutes: number;
+            };
+            status: {
+                /**
+                 * Format: int64
+                 * @description 실행을 시작한 때
+                 * @default null
+                 */
+                applied_at: number;
+                /** @default [] */
+                approvals: components["schemas"]["RemediationApproval"][];
+                /**
+                 * Format: int64
+                 * @description 경보가 풀린 때(다시 울리면 없어진다)
+                 * @default null
+                 */
+                clear_since: number;
+                /**
+                 * Format: int64
+                 * @description 끝난 때
+                 * @default null
+                 */
+                closed_at: number;
+                /**
+                 * @description 끝난 까닭이나 실패한 까닭(영어 한 줄)
+                 * @default
+                 */
+                detail: string;
+                /**
+                 * @description 요약의 `[e1]`이 가리키는 근거(표는 뺀다)
+                 * @default []
+                 */
+                evidence: components["schemas"]["AiEvidence"][];
+                /** @default null */
+                proposal: components["schemas"]["ProposedAction"];
+                /**
+                 * @description 거절한 사람
+                 * @default null
+                 */
+                rejected_by: string;
+                /** @default investigating */
+                state: components["schemas"]["RemediationState"];
+                /**
+                 * @description AI가 쓴 요약
+                 * @default
+                 */
+                summary: string;
+                /**
+                 * Format: uuid
+                 * @default null
+                 */
+                task: string;
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
@@ -41368,7 +42024,7 @@ export interface components {
          * @description 경보 대상의 종류
          * @enum {string}
          */
-        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool" | "recovery_check" | "recovery_proof" | "remote" | "realm" | "shared_folder" | "s3_bucket";
+        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool" | "recovery_check" | "recovery_proof" | "remediation" | "remote" | "realm" | "shared_folder" | "s3_bucket";
         /** @description SDN 네트워크의 서브넷: 주소를 Orbivisor IPAM(`NicSpec.ips`)이 정하고 OVN 내장 DHCP가 준다. */
         Subnet: {
             /**
@@ -43733,6 +44389,49 @@ export interface components {
                 timeout_secs: number;
                 /** @description 증명할 VM */
                 vms: components["schemas"]["VmSelector"];
+            };
+        };
+        UpdateRequest_RemediationPolicySpec: {
+            /**
+             * @description 바꾼 뒤의 레이블 전체. 없거나 `null`이면 레이블이 없다(GET은 빈 레이블을 빼므로 읽어 다시 쓰는 클라이언트가
+             *     `null`을 보낼 수 있다).
+             */
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description 정책(Raft 리소스, 폴더 없음). 만들고 고치기는 루트 `cluster.admin`이다. 경보 하나에 여럿이 맞으면 이름순 첫째다. */
+            spec: {
+                /**
+                 * Format: uuid
+                 * @description 조사 계정(사용자 id). 이 계정이 볼 수 있는 대상만 조사하고, 할 수 있는 조치만 제안한다.
+                 */
+                account: string;
+                actions?: components["schemas"]["RemediationAction"][];
+                /**
+                 * Format: int32
+                 * @description 필요한 승인 수(1 또는 2). 2면 서로 다른 사용자여야 한다.
+                 * @default 1
+                 */
+                approvals: number;
+                /** @description 켜면 경보가 울릴 때 클러스터 자료가 도우미의 공급자로 간다(기본 꺼짐). */
+                enabled?: boolean;
+                language?: components["schemas"]["RemediationLanguage"];
+                /**
+                 * Format: int32
+                 * @description 한 시간에 시작하는 조사 수(1~20)
+                 * @default 4
+                 */
+                max_per_hour: number;
+                /** @default warning */
+                min_severity: components["schemas"]["Severity"];
+                /** @description 경보 규칙 이름. 비우면 모든 규칙이다. */
+                rules?: string[];
+                /**
+                 * Format: int32
+                 * @description 실행한 뒤 경보가 풀리기를 기다리는 시간(5~120분)
+                 * @default 10
+                 */
+                verify_minutes: number;
             };
         };
         UpdateRequest_VmSpec: {
@@ -63596,6 +64295,316 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_remediation_policies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_RemediationPolicySpec_RemediationPolicyStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_remediation_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest_RemediationPolicySpec"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RemediationPolicySpec_RemediationPolicyStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_remediation_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RemediationPolicySpec_RemediationPolicyStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_remediation_policy: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRequest_RemediationPolicySpec"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RemediationPolicySpec_RemediationPolicyStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_remediation_policy: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_remediations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_RemediationSpec_RemediationStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_remediation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RemediationSpec_RemediationStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    approve_remediation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiApprove"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RemediationSpec_RemediationStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_remediation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemediationPreview"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reject_remediation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectRemediation"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RemediationSpec_RemediationStatus"];
                 };
             };
             "4XX": {
