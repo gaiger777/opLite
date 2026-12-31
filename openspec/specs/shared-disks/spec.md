@@ -1,6 +1,6 @@
 # shared-disks
 
-> 기준 main `dd3d6195` (2026-12-28) · 도메인 storage · 계보 계획 121, 177 · 안내서 `docs/guide/storage.md#공유-디스크여러-vm이-함께-쓰기`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 storage · 계보 계획 121, 177, 194 · 안내서 `docs/guide/storage.md#공유-디스크여러-vm이-함께-쓰기`
 
 ## Purpose
 
@@ -47,7 +47,7 @@ API는 기능과 권한 검사를 지난 요청의 `shared`가 볼륨의 지금 
 
 ### Requirement: 공유 풀의 평문 raw 디스크만 공유한다
 
-API는 공유를 켤 볼륨이나 `spec.shared`가 `true`인 만들기 요청의 `spec`이 공유 풀(NFS, `shared`인 디렉터리, RBD, 공유 LVM)을 쓰지 않거나,
+API는 공유를 켤 볼륨이나 `spec.shared`가 `true`인 만들기 요청의 `spec`이 공유 풀(NFS, CephFS, `shared`인 디렉터리, RBD, 공유 LVM)을 쓰지 않거나,
 형식이 raw가 아니거나, ISO이거나, `encryption`이 있거나, 연결 복제이면 400 `invalid_request`로 거절해야 한다(SHALL).
 
 #### Scenario: 노드 로컬 풀의 볼륨
@@ -61,6 +61,12 @@ API는 공유를 켤 볼륨이나 `spec.shared`가 `true`인 만들기 요청의
 - **GIVEN** NFS 풀 `nas`에 qcow2 볼륨 `data`가 있다
 - **WHEN** 공유를 켠다
 - **THEN** 400이고 문구는 `a shared volume must be raw`로 시작한다
+
+#### Scenario: 공유 풀과 공유 볼륨의 구별
+
+- **GIVEN** CephFS 풀에 VM이 쓰지 않는 일반 디스크가 있고 모든 노드가 공유 디스크 기능을 알린다
+- **WHEN** 암호화하지 않은 독립 raw 볼륨과 qcow2 볼륨의 공유를 차례로 켠다
+- **THEN** raw는 공유할 수 있고 qcow2는 400 `invalid_request`다
 
 #### Scenario: 암호화 볼륨과 연결 복제
 
@@ -307,7 +313,7 @@ API는 공유 볼륨의 볼륨 스냅샷과 공유 볼륨을 출처로 한 볼�
 
 #### Scenario: 그 밖의 공유 풀의 볼륨 스냅샷
 
-- **GIVEN** 공유 볼륨 `quorum`이 NFS, `shared`인 디렉터리, 공유 LVM 풀 가운데 하나에 있다
+- **GIVEN** 공유 볼륨 `quorum`이 NFS, CephFS, `shared`인 디렉터리, 공유 LVM 풀 가운데 하나에 있다
 - **WHEN** 같은 요청을 부른다
 - **THEN** 이 풀들은 raw 볼륨의 스냅샷을 담지 못하므로 400 `snapshot_unsupported`이고 볼륨 스냅샷 기록을 만들지 않는다
 
@@ -321,7 +327,7 @@ API는 공유 볼륨의 볼륨 스냅샷과 공유 볼륨을 출처로 한 볼�
 
 - **GIVEN** 공유 볼륨 `quorum`을 쓰는 VM이 `node-a` 하나이고 켜져 있다
 - **WHEN** 같은 요청을 부른다
-- **THEN** NFS, 디렉터리, 공유 LVM 풀이면 409 `vm_running`이다
+- **THEN** NFS, CephFS, 디렉터리, 공유 LVM 풀이면 409 `vm_running`이다
 - **AND** RBD 풀이면 409 `shared_disk`다
 
 ### Requirement: 백업 작업은 공유 디스크가 있는 VM을 건너뛴다
@@ -519,6 +525,7 @@ CLI의 `volume create --shared`는 `--format`이 없으면 풀의 기본 형식 
 ## 확인 메모
 
 - **계보**:
+  - 계획 194 1부에서 CephFS를 공유 디스크를 둘 수 있는 공유 파일 풀에 포함했다.
   - 설계 `docs/superpowers/specs/2026-12-17-disk-move-shared-disk-design.md` §4.3~5.5와 계획 121이 공유 볼륨, 배타 검사의 예외, 막는 작업,
     기능 `shared-disks`를 만들었다. 이 규칙을 고친 뒤 계획은 찾지 못했다.
   - 계획 121의 보안 검토가 쓰는 VM마다의 디스크 권한(`require_shared_users`)을 더했다.
@@ -526,9 +533,10 @@ CLI의 `volume create --shared`는 `--format`이 없으면 풀의 기본 형식 
 - **실기 확인**: 계획 121은 공유 LVM의 raw 볼륨을 VM 둘에 붙여 함께 쓰기, 스냅샷·복제의 409, 노드 로컬 풀의 400을 실험실에서 확인했다고
   적었다. NFS·RBD 풀에서 함께 쓰기를 확인했다는 기록은 찾지 못했지만, 확인하지 않았다고 밝힌 문장도 없어 "실기 미확인"을 붙이지 않았다.
 - **문서와 코드의 차이**:
+  - `docs/guide/storage.md`의 공유 디스크 절과 `shared_volume_problem`의 노드 로컬 풀 거절 문구는 가능한 풀에서 CephFS를 빼지만, 같은 함수가 부르는 `is_shared`는 CephFS를 허용한다.
   - 설계 §5.5·§4.4 — 백업 작업은 그 VM을 건너뛰고 실행 기록에 까닭을 남긴다 — 코드는 지워진 VM과 똑같이 넘기며 까닭을 남기지 않는다.
     안내서는 "작업이 건너뜀"이라고만 쓴다.
-  - 설계 §5.5 — 볼륨 스냅샷은 409 `shared_disk`로 거절한다 — RBD 풀에서만 그렇다. NFS·디렉터리·공유 LVM 풀은 raw 스냅샷을 담지 못해 그 전에
+  - 설계 §5.5 — 볼륨 스냅샷은 409 `shared_disk`로 거절한다 — RBD 풀에서만 그렇다. NFS·CephFS·디렉터리·공유 LVM 풀은 raw 스냅샷을 담지 못해 그 전에
     400 `snapshot_unsupported`다.
   - 설계 §5.5 — 붙이기는 VM의 `vm.disk`와 풀의 `storage.allocate`면 된다 — 코드는 그 볼륨을 쓰는 모든 VM의 `vm.disk`(또는 `vm.config`)도
     요구한다. 안내서는 코드와 같다.
@@ -545,6 +553,7 @@ CLI의 `volume create --shared`는 `--format`이 없으면 풀의 기본 형식 
     열려 있고 서버가 409 `vm_running`으로 거절한다.
 - **시험 범위** `crates/orbivisor-api/tests/disk_move.rs::changing_sharing_does_not_show_the_wrapped_key`는 응답의 키 가림을 확인한다. VM과 볼륨의 동시 변경은 코드로 판정했다.
 - **시험이 없는 시나리오**(근거가 `시험`인 요구사항 안에서 코드로만 확인한 것):
+  - CephFS의 풀 공유 여부는 형식 시험이 단언한다. 개별 볼륨의 공유 변경, 공유 raw 스냅샷 거절과 켜진 VM 디스크 복사 거절은 코드로 확인했다.
   - 둘 이상의 VM이 쓰는 동안은 공유를 끄지 않는다: "하나만 남았다".
   - 다른 VM이 쓰는 공유 볼륨은 그 VM들의 디스크 권한도 있어야 다룬다: "복원 세션". 나머지 거절도 시험은 403과 404를 모두 통과시키며,
     403으로 정해지는 것은 코드로 확인했다.

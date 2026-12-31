@@ -1,6 +1,6 @@
 # cluster-membership
 
-> 기준 main `0ae8cf42` (2026-12-29) · 도메인 cluster · 계보 계획 6, 12, 65, 79, 92, 119, 142, 171, 172, 174 · 안내서 `docs/guide/getting-started.md#실행-linux-kvm`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 cluster · 계보 계획 6, 12, 65, 79, 92, 119, 142, 171, 172, 174, 194 · 안내서 `docs/guide/getting-started.md#실행-linux-kvm`
 
 ## Purpose
 
@@ -541,15 +541,20 @@ API는 노드를 빼면 그 노드의 인증서 서명 요청, 강제 차단·�
 
 ### Requirement: 뺀 노드는 Ceph 기록에서 지우고 손으로 치울 명령을 알린다
 
-API는 Ceph 데몬이 있던 노드를 빼면 Orbivisor의 Ceph 기록(`mons`·`mgrs`·`osd_nodes`)에서 그 노드를 지우되 Ceph 자체는 바꾸지 않고, 손으로 치울
+API는 Ceph 데몬이 있던 노드를 빼면 Orbivisor의 Ceph 기록(`mons`·`mgrs`·`osd_nodes`·`mds`)에서 그 노드를 지우되 Ceph 자체는 바꾸지 않고, 손으로 치울
 명령을 200의 `warnings`로 답해야 한다(SHALL).
+
+#### Scenario: 숫자로 시작하는 MDS 노드 이름
+
+- **WHEN** MDS가 있던 노드 `3host`를 클러스터에서 뺀다
+- **THEN** MDS 목록에서 빼고 `ceph auth del mds.mds-3host`를 수동 정리 명령으로 알린다
 
 #### Scenario: mon·OSD·mgr가 모두 있던 노드
 
-- **GIVEN** 꺼진 노드 `dead`가 Ceph 기록의 mon·mgr·OSD 노드다
+- **GIVEN** 꺼진 노드 `dead`가 Ceph 기록의 mon·mgr·OSD·MDS 노드다
 - **WHEN** `DELETE /nodes/dead`를 부른다
-- **THEN** 200이고 `warnings`는 차례로 `ceph mon remove dead`, `ceph osd purge ID --yes-i-really-mean-it`, `ceph auth del mgr.dead`를 알린다
-- **AND** Ceph 기록의 세 목록에 `dead`가 없고 다른 노드의 기록은 그대로다
+- **THEN** 200이고 `warnings`는 차례로 `ceph mon remove dead`, `ceph osd purge ID --yes-i-really-mean-it`, `ceph auth del mgr.dead`, `ceph auth del mds.dead`를 알린다
+- **AND** Ceph 기록의 네 목록에 `dead`가 없고 다른 노드의 기록은 그대로다
 
 #### Scenario: Ceph와 상관없는 노드
 
@@ -679,7 +684,7 @@ API는 루트 `cluster.admin` 권한과 모든 노드의 `cluster-rename` 지원
 | 클러스터에서 빼는 것은 오프라인인 다른 노드뿐이다 | `crates/orbivisor-api/src/cluster.rs::delete_node` | `crates/orbivisor-api/tests/cluster.rs::only_offline_nodes_are_removed` | 시험 |
 | 뺀 노드는 남은 데이터로 돌아오지 못한다 | `crates/orbivisor-peer/src/server.rs::authorize` `crates/orbivisord/src/main.rs::run` | `crates/orbivisor-peer/tests/grpc.rs::strangers_and_non_members_are_refused` | 시험 |
 | 노드를 빼면 그 노드에 딸린 설정도 지운다 | `crates/orbivisor-api/src/cluster.rs::delete_node` `crates/orbivisor-api/src/usb.rs::left_with_node` `crates/orbivisor-api/src/ca_requests.rs::delete_with_node` `crates/orbivisor-api/src/cluster.rs::delete_node` `crates/orbivisor-api/src/cluster.rs::drop_replication_target` `crates/orbivisor-api/src/sdn.rs::forget_auto_node` | `crates/orbivisor-api/tests/node_fence.rs::removing_a_node_removes_its_fencing` `crates/orbivisor-api/tests/vms.rs::a_removed_target_node_does_not_block_vm_changes` `crates/orbivisor-api/tests/host_trust.rs::deleting_a_node_deletes_its_trust` `crates/orbivisor-api/tests/sdn_auto.rs::deleting_a_node_cleans_the_lists` `crates/orbivisor-api/tests/network_migrate.rs::a_removed_bridge_node_pauses_the_migration` | 시험 |
-| 뺀 노드는 Ceph 기록에서 지우고 손으로 치울 명령을 알린다 | `crates/orbivisor-api/src/ceph.rs::forget_node` | `crates/orbivisor-api/tests/ceph.rs::removing_a_ceph_node_forgets_its_daemons` | 시험 |
+| 뺀 노드는 Ceph 기록에서 지우고 손으로 치울 명령을 알린다 | `crates/orbivisor-api/src/ceph.rs::forget_node` `crates/orbivisor-types/src/ceph.rs::mds_name` | `crates/orbivisor-api/tests/ceph.rs::removing_a_ceph_node_forgets_its_daemons` | 시험 |
 | CLI와 웹은 노드를 빼기 전에 확인받고 남은 일을 보인다 | `crates/orbivisorctl/src/cli.rs::cluster` `crates/orbivisorctl/src/cli.rs::removal_warnings` `web/src/nodes/NodeActions.tsx` | `crates/orbivisord/tests/cluster.rs::three_processes_form_a_cluster_that_survives_losing_a_node` `web/src/nodes/NodesPage.test.tsx` | 시험 |
 | 클러스터 보기는 이름·CA 지문·리더와 모든 멤버를 보인다 | `crates/orbivisor-api/src/cluster.rs::get_cluster` | `crates/orbivisor-api/tests/cluster.rs::cluster_view_and_ca` `crates/orbivisor-api/tests/cluster.rs::the_ovn_ca_is_made_once_and_dropped_when_nodes_pin_each_other` | 시험 |
 | CA 인증서는 인증 없이 받는다 | `crates/orbivisor-api/src/cluster.rs::get_ca` `crates/orbivisor-api/src/cluster.rs::cluster_info` | `crates/orbivisor-api/tests/cluster.rs::cluster_view_and_ca` `crates/orbivisorctl/src/cli.rs::cluster_ca_prints_the_pem` | 시험 |
@@ -687,6 +692,8 @@ API는 루트 `cluster.admin` 권한과 모든 노드의 `cluster-rename` 지원
 | 클러스터의 표시 이름만 바꾼다 | `crates/orbivisor-api/src/cluster.rs::rename_cluster` `crates/orbivisor-api/src/cluster.rs::get_cluster` `crates/orbivisor-types/src/cluster.rs::shown_name` | `crates/orbivisor-api/tests/cluster.rs::an_admin_renames_the_cluster_and_the_region_stays` | 시험 |
 
 ## 확인 메모
+
+- **419a61f6 대조** — `dead`의 네 역할 정리는 API 시험으로 대조했다. 숫자로 시작하는 이름의 수동 정리 문구는 코드 근거다.
 
 - **계보**: 설계 `docs/superpowers/specs/2026-10-20-opl-node-core-design.md`(조인 토큰, CA 복제, 만들기·합류·탈퇴·제거의 차례)와
   `docs/superpowers/specs/2026-10-27-robustness-design.md`(제거된 노드의 뜻, 조건부 삭제를 성공으로 보지 않기)를 해당 절만 검색해 읽었다. 계획

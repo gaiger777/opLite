@@ -1,6 +1,6 @@
 # declarative-compare
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 automation · 계보 계획 73, 82, 88, 177, 181, 178, 184, 185, 192, 193 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 automation · 계보 계획 73, 82, 88, 177, 181, 178, 184, 185, 192, 193, 194 · 안내서 `docs/guide/declarative.md#매니페스트` `docs/guide/declarative.md#적용비교계획내보내기`
 
 ## Purpose
 
@@ -107,6 +107,12 @@ API는 선언한 객체 칸과 지금 값의 `kind`나 `type`이 다르거나, �
 ### Requirement: 서버가 채운 칸은 선언하지 않으면 차이가 아니다
 
 API는 서버가 정하는 칸을 문서가 선언하지 않았으면 지금 값으로 채워 견주어야 한다(SHALL).
+
+#### Scenario: 같은 계획에서 만드는 CephFS 풀
+
+- **GIVEN** 아직 조회되지 않는 풀의 `StoragePool` 선언에 `backend.kind`가 `cephfs`다
+- **WHEN** 그 풀을 지정한 볼륨에 `format`을 생략하고 생성 기본값을 채운다
+- **THEN** `qcow2`를 넣는다. 형식을 명시하면 이 단계에서 바꾸지 않는다
 
 #### Scenario: 만든 문서를 다시 계획한다
 
@@ -565,7 +571,7 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 | null로 적은 칸은 기본값으로 돌린다 | `crates/orbivisor-api/src/declarative/diff.rs::overlay` `crates/orbivisor-api/src/declarative/diff.rs::absent` | `crates/orbivisor-api/src/declarative/diff.rs::overlay_merges_objects_and_replaces_lists` `crates/orbivisor-api/src/declarative/diff.rs::diff_walks_objects_and_compares_lists_whole` | 시험 |
 | 적용 묶음의 앞 선언에서 뺀 칸은 기본값으로 돌아간다 | `crates/orbivisor-api/src/declarative/diff.rs::forget_dropped` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` | `crates/orbivisor-api/tests/declarative.rs::undeclared_fields_stay_and_dropped_fields_go_back_to_defaults` `crates/orbivisor-api/src/declarative/diff.rs::dropped_fields_go_back_to_defaults` | 시험 |
 | 갈래가 바뀐 객체는 통째로 바꾼다 | `crates/orbivisor-api/src/declarative/diff.rs::same_tag` `crates/orbivisor-api/src/declarative/kinds/backup_job.rs::JobAdapter` | `crates/orbivisor-api/src/declarative/diff.rs::a_changed_tag_replaces_the_object` | 시험 |
-| 서버가 채운 칸은 선언하지 않으면 차이가 아니다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::Adapter` `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` `crates/orbivisor-api/src/declarative/kinds/volume.rs::VolumeAdapter` `crates/orbivisor-api/src/declarative/kinds/floating_ip.rs::FipAdapter` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::LbAdapter` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` | 시험 |
+| 서버가 채운 칸은 선언하지 않으면 차이가 아니다 | `crates/orbivisor-api/src/declarative/kinds/mod.rs::Adapter` `crates/orbivisor-api/src/declarative/kinds/vm.rs::VmAdapter` `crates/orbivisor-api/src/declarative/kinds/volume.rs::VolumeAdapter` `crates/orbivisor-api/src/declarative/kinds/floating_ip.rs::FipAdapter` `crates/orbivisor-api/src/declarative/kinds/load_balancer.rs::LbAdapter` `crates/orbivisor-api/src/declarative/kinds/settings.rs::SettingsAdapter` `crates/orbivisor-api/src/declarative/kinds/volume.rs::create_defaults` | `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` | 시험 |
 | 바뀌는 칸은 경로와 앞뒤 값으로 보인다 | `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/diff.rs::diff` `crates/orbivisor-api/src/declarative/diff.rs::Change` `crates/orbivisor-api/src/declarative/mod.rs::StepView` | `crates/orbivisor-api/src/declarative/diff.rs::diff_walks_objects_and_compares_lists_whole` `crates/orbivisor-api/tests/declarative.rs::apply_creates_in_order_and_reapplying_changes_nothing` | 시험 |
 | 레이블은 얹되 Terraform은 통째로 맡는다 | `crates/orbivisor-api/src/declarative/plan.rs::labels_of` `crates/orbivisor-api/src/tasks/ft_protect.rs::keep_label` | `crates/orbivisor-api/src/declarative/plan.rs::terraform_owns_all_labels_but_the_servers` | 시험 |
 | 다른 관리자의 객체를 바꾸는 단계는 막는다 | `crates/orbivisor-api/src/declarative/plan.rs::conflict` `crates/orbivisor-api/src/declarative/plan.rs::owner_of` `crates/orbivisor-api/src/declarative/plan.rs::managed_elsewhere` | `crates/orbivisor-api/src/declarative/plan.rs::terraform_and_sets_do_not_take_each_others_objects` `crates/orbivisor-api/tests/history_api.rs::terraform_objects_are_not_taken_without_force` | 시험 |
@@ -588,6 +594,8 @@ CLI `diff`는 계획만 세워 보인 뒤 바뀔 것이 없으면 0, 만들거�
 | 영역 선언은 서버의 SCIM 상태를 보존하고 SAML 인증서를 정규화한다 | `crates/orbivisor-api/src/declarative/kinds/realm.rs::to_store` `crates/orbivisor-api/src/declarative/plan.rs::plan_doc` `crates/orbivisor-api/src/declarative/plan.rs::compare` `crates/orbivisor-api/src/declarative/plan.rs::summarize` `crates/orbivisor-api/src/declarative/kinds/realm.rs::keep_server_fields` `crates/orbivisor-api/src/declarative/kinds/realm.rs::normalize` | `crates/orbivisor-api/tests/declarative_kinds_a.rs::saml_realms_keep_their_scim_tokens` | 시험 |
 
 ## 확인 메모
+
+- **419a61f6 대조** — 조회되는 풀은 `pool_default`를 쓰며 같은 계획의 풀은 선언으로 판단한다. CephFS와 볼륨을 함께 선언한 경우는 코드에서 확인했다.
 
 - **369fe894 대조** — 인증서 배열의 끝 줄바꿈·금지된 두 칸은 시험에 있다. CRLF 변환과 `missing_reference` 코드는 구현에서 확인했고 기존 LDAP `ca_pem` 등 다른 PEM 필드로 일반화하지 않는다.
 

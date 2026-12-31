@@ -1,6 +1,6 @@
 # vm-snapshots
 
-> 기준 main `a4202cbb` (2026-12-30) · 도메인 compute · 계보 계획 10, 11, 12, 54, 59, 91, 94, 106, 160, 175, 176, 187, 190 · 안내서 `docs/guide/storage.md`, `docs/guide/vms.md`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 compute · 계보 계획 10, 11, 12, 54, 59, 91, 94, 106, 160, 175, 176, 187, 190, 194 · 안내서 `docs/guide/storage.md`, `docs/guide/vms.md`
 
 ## Purpose
 
@@ -143,8 +143,15 @@ API는 여러 VM이 함께 쓰는 공유 디스크가 하나라도 붙은 VM의 
 
 ### Requirement: 디스크는 모두 같은 방식의 스냅샷을 담을 수 있어야 한다
 
-API는 VM의 디스크가 모두 qcow2(디렉터리·NFS·공유 LVM)이거나 모두 같은 종류의 블록 풀(LVM-thin, ZFS, RBD)의 raw일 때만 만들기를
+API는 VM의 디스크가 모두 qcow2(디렉터리·NFS·CephFS·공유 LVM)이거나 모두 같은 종류의 블록 풀(LVM-thin, ZFS, RBD)의 raw일 때만 만들기를
 받고, 아니면 409 `snapshot_unsupported`로 거절해야 한다(SHALL).
+
+#### Scenario: CephFS에 다른 풀의 디스크를 더한다
+
+- **GIVEN** VM의 첫 디스크가 CephFS 풀의 qcow2이고 모든 디스크가 준비됐다
+- **WHEN** 둘째 디스크가 NFS 풀의 qcow2일 때 VM 스냅샷을 요청한다
+- **THEN** 두 디스크가 같은 내부 스냅샷 방식을 쓰므로 방식 검사를 통과한다
+- **AND** 둘째가 RBD의 raw이면 방식이 달라서, CephFS의 raw이면 해당 형식을 찍을 수 없어서 각각 409 `snapshot_unsupported`다
 
 #### Scenario: 디렉터리 풀의 raw 디스크
 
@@ -796,7 +803,7 @@ CLI의 `vm snapshot`은 `vm snapshot create`·`vm snapshot revert`·`vm snapshot
 | 켜지거나 꺼지거나 옮겨지는 VM의 스냅샷 동작은 거절한다 | `crates/orbivisor-api/src/snapshots.rs::check_not_busy` `crates/orbivisor-api/src/snapshots.rs::check_not_restoring` `crates/orbivisor-api/src/snapshots.rs::check_settled` `crates/orbivisor-api/src/snapshots.rs::check_no_inject_task` | `crates/orbivisor-api/tests/snapshots.rs::snapshot_ops_wait_for_power_changes` `crates/orbivisor-api/tests/snapshots.rs::running_vm_snapshots_memory_by_default_on_its_node` `crates/orbivisor-api/tests/snapshots.rs::revert_and_delete_need_a_ready_snapshot` `crates/orbivisor-api/tests/live_restore_tasks.rs::store_backup_live_restore_runs_survives_restarts_and_pivots` | 시험 |
 | 템플릿과 복제하는 VM은 찍지 않는다 | `crates/orbivisor-api/src/snapshots.rs::plan_create` `crates/orbivisor-api/src/vms.rs::check_not_template` | `crates/orbivisor-api/tests/templates_api.rs::templates_are_immutable` `crates/orbivisor-api/tests/templates_api.rs::busy_vms_are_not_converted_and_templates_are_not_reverted` `crates/orbivisor-api/tests/vms.rs::replication_and_snapshots_exclude_each_other` | 시험 |
 | 공유 디스크가 있는 VM은 찍지 않는다 | `crates/orbivisor-api/src/shared_disks.rs::refuse_shared` `crates/orbivisor-api/src/tasks.rs::check_shared_disks` | `crates/orbivisor-api/tests/disk_move.rs::shared_volumes_attach_to_several_vms` | 시험 |
-| 디스크는 모두 같은 방식의 스냅샷을 담을 수 있어야 한다 | `crates/orbivisor-api/src/snapshots.rs::check_disks` | `crates/orbivisor-api/tests/snapshots.rs::disks_must_be_qcow2_and_memory_needs_a_disk` `crates/orbivisor-api/tests/snapshots.rs::lvm_disks_take_disk_snapshots_of_one_method` `crates/orbivisor-api/tests/snapshots.rs::zfs_disks_take_block_snapshots_of_their_own_method` `crates/orbivisor-api/tests/snapshots.rs::rbd_disks_revert_to_any_snapshot_and_run_where_the_pool_is_usable` `crates/orbivisor-api/tests/snapshots.rs::lvm_shared_raw_disks_cannot_be_snapshotted` `crates/orbivisor-api/tests/containers.rs::pools_without_snapshots_say_which_pools_have_them` | 시험 |
+| 디스크는 모두 같은 방식의 스냅샷을 담을 수 있어야 한다 | `crates/orbivisor-api/src/snapshots.rs::check_disks` `crates/orbivisor-api/src/snapshots.rs::block_snapshot_kind` `crates/orbivisor-types/src/storage.rs::pool_kind_supports_snapshots` | `crates/orbivisor-api/tests/snapshots.rs::disks_must_be_qcow2_and_memory_needs_a_disk` `crates/orbivisor-api/tests/snapshots.rs::lvm_disks_take_disk_snapshots_of_one_method` `crates/orbivisor-api/tests/snapshots.rs::zfs_disks_take_block_snapshots_of_their_own_method` `crates/orbivisor-api/tests/snapshots.rs::rbd_disks_revert_to_any_snapshot_and_run_where_the_pool_is_usable` `crates/orbivisor-api/tests/snapshots.rs::lvm_shared_raw_disks_cannot_be_snapshotted` `crates/orbivisor-api/tests/containers.rs::pools_without_snapshots_say_which_pools_have_them` `crates/orbivisor-types/src/storage.rs::cephfs_is_a_shared_file_pool` | 시험 |
 | 메모리는 실행 중이고 담을 수 있는 VM에서만 기본으로 담는다 | `crates/orbivisor-api/src/snapshots.rs::plan_create` | `crates/orbivisor-api/tests/snapshots.rs::running_vm_snapshots_memory_by_default_on_its_node` `crates/orbivisor-api/tests/snapshots.rs::disks_must_be_qcow2_and_memory_needs_a_disk` `crates/orbivisor-api/tests/hotplug.rs::memory_snapshots_need_the_hardware_as_booted` | 시험 |
 | 담을 수 없는 메모리를 요구하면 거절한다 | `crates/orbivisor-api/src/snapshots.rs::plan_create` `crates/orbivisor-api/src/snapshots.rs::state_not_savable` | `crates/orbivisor-api/tests/snapshots.rs::create_validates_request` `crates/orbivisor-api/tests/snapshots.rs::disks_must_be_qcow2_and_memory_needs_a_disk` `crates/orbivisor-api/tests/snapshots.rs::lvm_disks_take_disk_snapshots_of_one_method` `crates/orbivisor-api/tests/snapshots.rs::zfs_disks_take_block_snapshots_of_their_own_method` `crates/orbivisor-api/tests/snapshots.rs::rbd_disks_revert_to_any_snapshot_and_run_where_the_pool_is_usable` `crates/orbivisor-api/tests/snapshots.rs::gpu_vms_keep_no_memory_state` `crates/orbivisor-api/tests/snapshots.rs::confidential_vms_keep_no_memory_state` `crates/orbivisor-api/tests/hotplug.rs::memory_snapshots_need_every_node_to_record_the_layout` `crates/orbivisor-api/tests/hotplug.rs::memory_snapshots_need_the_hardware_as_booted` `crates/orbivisor-api/tests/containers.rs::snapshots_never_hold_memory` `crates/orbivisor-api/tests/usb.rs::memory_and_clones_do_not_take_the_device` | 시험 |
 | 미리 보기는 아무것도 만들지 않는다 | `crates/orbivisor-api/src/snapshots.rs::create_snapshot` `crates/orbivisor-api/src/snapshots.rs::plan_create` | `crates/orbivisor-api/tests/snapshots.rs::lvm_shared_qcow2_disks_reserve_snapshot_space_up_front` | 시험 |
@@ -823,7 +830,8 @@ CLI의 `vm snapshot`은 `vm snapshot create`·`vm snapshot revert`·`vm snapshot
 ## 확인 메모
 
 - 템플릿용 에이전트 설치와 겹치는 경우의 `vm_busy`와 복제 중인 임시 스냅샷 보호는 코드로 확인했다.
-- **계보**: 계획 10이 qcow2 내부 스냅샷·나무·되돌리기를, 계획 11이 예약 스냅샷을 만들었고(`docs/superpowers/specs/2026-10-26-snapshots-design.md`),
+- **계보**: 계획 194 1부에서 CephFS 디스크를 qcow2 내부 스냅샷 대상으로 분류했다.
+  계획 10이 qcow2 내부 스냅샷·나무·되돌리기를, 계획 11이 예약 스냅샷을 만들었고(`docs/superpowers/specs/2026-10-26-snapshots-design.md`),
   계획 12가 만들기 중의 강제 정지, 리더의 정리, `schedule_error`의 코드를 더했다. 그 뒤 LVM-thin·ZFS·RBD 백엔드가 멈추고 찍기를,
   계획 54가 켤 때의 하드웨어 조건을, 계획 59가 TPM 사본을, 계획 91이 공유 LVM qcow2의 자리 잡기와 미리 보기를, 계획 94·106이
   GPU·기밀 VM의 메모리 거절을 더했다.
@@ -848,6 +856,7 @@ CLI의 `vm snapshot`은 `vm snapshot create`·`vm snapshot revert`·`vm snapshot
   적었고, 중단된 만들기의 qcow2 태그를 남기는 것은 설계 §5·§6·§11과 `crates/orbivisor-api/src/tasks.rs::cleanup`의 주석이 정한 것이라(명령이
   아직 돌 수 있다) 둘 다 시나리오로 두었다.
 - **시험이 없는 시나리오**(시험에서 찾지 못해 코드로만 확인):
+  - CephFS의 qcow2 지원은 형식 시험에서 단언한다. NFS 또는 RBD와 섞은 VM의 방식 검사와 CephFS raw의 409는 코드로 확인했다.
   - USB 제거 대기 때 `memory` 생략과 보관 개수 정리의 회수 생략은 코드로 확인했다.
   - `Q-1974` — 되돌릴 GPU의 사용 권한과 풀의 허용 폴더를 현재 폴더로 검사한다. `crates/orbivisor-api/tests/gpu_api.rs::revert_checks_gpus_against_the_current_folder`는 허용되지 않은 폴더로 옮긴 뒤의 403을 확인한다.
   - 되돌리기 권한 시험은 네트워크·제한 플래그·전용 CPU 거절과 같은 설정 허용을 본다. hugepages와 나머지 부착 자원, 관리자의 `+vmx` 성공은 이 시험에서 확인하지 않는다.

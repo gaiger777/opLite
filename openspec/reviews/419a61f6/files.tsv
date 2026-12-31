@@ -1,0 +1,127 @@
+변경 파일	커밋	변경 스펙의 경로 참조	그 밖의 스펙 경로 참조 수	변경 성격
+crates/orbivisor-api/src/alerts/engine.rs	afd55a23	alert-defaults, alert-rules, backup-stores, cluster-membership, storage-pools, stored-secrets, tasks	50	구현
+crates/orbivisor-api/src/alerts/mod.rs	afd55a23	alert-defaults, alert-rules, declarative-compare, diagnose, version-compat	29	구현
+crates/orbivisor-api/src/alerts/trees.rs	afd55a23	alert-rule-builder, alert-rules, tasks	7	구현
+crates/orbivisor-api/src/authz_routes.rs	b39d8a32	alert-defaults, alert-rules, backup-api, backup-stores, backups, ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, cluster-upgrade, disk-encryption, fleet-move, ha-checks, image-library, shared-disks, state-backup, storage-pools, stored-secrets, tasks, templates-clones, version-compat, vm-export, vm-snapshots, volume-snapshots, volumes	117	구현
+crates/orbivisor-api/src/ceph.rs	e0b346ab, afd55a23, b39d8a32, 3c9b756d	ceph-fs, ceph-keys, ceph-lifecycle, ceph-osds, ceph-pools, ceph-setup, cluster-membership, tasks	2	구현
+crates/orbivisor-api/src/ceph_agent.rs	e0b346ab, afd55a23	ceph-fs, ceph-keys, ceph-lifecycle, ceph-setup	0	구현
+crates/orbivisor-api/src/ceph_fs.rs	e0b346ab, afd55a23, b39d8a32	alert-rules, ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, tasks	0	구현
+crates/orbivisor-api/src/ceph_keys.rs	b39d8a32	ceph-fs, ceph-keys	0	구현
+crates/orbivisor-api/src/declarative/kinds/volume.rs	f7e62c07	declarative-compare, volumes	3	구현
+crates/orbivisor-api/src/ha_checks.rs	e0b346ab	ha-checks	1	구현
+crates/orbivisor-api/src/lib.rs	b39d8a32	—	5	구현 · ceph-fs 모듈 연결
+crates/orbivisor-api/src/pool_import.rs	e0b346ab, f7e62c07	image-library, pool-import-folder	0	구현
+crates/orbivisor-api/src/resources.rs	f7e62c07	alert-rules, ceph-fs, ceph-lifecycle, cluster-membership, cluster-upgrade, disk-encryption, ha-checks, image-library, shared-disks, storage-pools, tasks, version-compat, vm-export, volume-snapshots, volumes	47	구현
+crates/orbivisor-api/src/snapshots.rs	f7e62c07	backup-api, backups, disk-encryption, fleet-incoming, fleet-move, shared-disks, templates-clones, vm-export, vm-snapshots, volume-snapshots, volumes	27	구현
+crates/orbivisor-api/src/tasks.rs	f7e62c07	backup-api, backups, ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup, cluster-upgrade, disk-encryption, fleet-move, fleet-receive, pool-import-folder, shared-disks, tasks, templates-clones, vm-export, vm-snapshots, volume-import, volume-snapshots, volumes	39	구현
+crates/orbivisor-api/src/tasks/ceph.rs	e0b346ab, afd55a23, b39d8a32, f7e62c07, 3c9b756d	ceph-fs, ceph-keys, ceph-lifecycle, ceph-osds, ceph-pools, ceph-setup	0	구현
+crates/orbivisor-api/src/tasks/ceph/fs.rs	e0b346ab, afd55a23, b39d8a32	ceph-fs, ceph-lifecycle, ceph-pools, ceph-setup	0	구현
+crates/orbivisor-api/src/tasks/ceph/keys.rs	e0b346ab, afd55a23, b39d8a32, 3c9b756d	ceph-keys, ceph-pools	0	구현
+crates/orbivisor-api/src/tasks/clone.rs	f7e62c07	disk-encryption, templates-clones	15	구현
+crates/orbivisor-api/src/vm_exports.rs	e0b346ab, f7e62c07	backup-api, shared-disks, storage-pools, templates-clones, vm-export	2	구현
+crates/orbivisor-api/src/volumes.rs	e0b346ab	backup-api, backups, disk-encryption, image-library, pool-import-folder, shared-disks, storage-pools, tasks, templates-clones, version-compat, vm-export, volume-import, volume-snapshots, volumes	14	구현
+crates/orbivisor-api/tests/alerts.rs	afd55a23	alert-defaults, alert-rule-builder, alert-rules, backup-stores, cluster-membership, storage-pools, stored-secrets, tasks	42	시험·자료
+crates/orbivisor-api/tests/ceph.rs	e0b346ab, afd55a23, b39d8a32	ceph-fs, ceph-keys, ceph-lifecycle, ceph-osds, ceph-pools, ceph-setup, cluster-membership, tasks	0	시험·자료
+crates/orbivisor-api/tests/ceph_tasks.rs	e0b346ab, afd55a23, b39d8a32, 3c9b756d	ceph-fs, ceph-keys, ceph-lifecycle, ceph-osds, ceph-pools, ceph-setup	0	시험·자료
+crates/orbivisor-api/tests/ha_checks.rs	e0b346ab	ha-checks	1	시험·자료
+crates/orbivisor-api/tests/pools.rs	f7e62c07	storage-pools, version-compat, volume-import, volumes	1	시험·자료
+crates/orbivisor-api/tests/volumes.rs	e0b346ab	pool-import-folder, storage-pools, volume-import, volumes	1	시험·자료
+crates/orbivisor-driver/src/ceph/fixtures/fs-dump.json	afd55a23	—	0	구현 · Ceph 파일 시스템 상태와 풀 목록의 파서 시험 자료
+crates/orbivisor-driver/src/ceph/fixtures/fs-status.json	9b6eb1d6	—	0	구현 · Ceph 파일 시스템 상태와 풀 목록의 파서 시험 자료
+crates/orbivisor-driver/src/ceph/fixtures/pool-ls-fs.json	9b6eb1d6	—	0	구현 · Ceph 파일 시스템 상태와 풀 목록의 파서 시험 자료
+crates/orbivisor-driver/src/ceph/fs.rs	e0b346ab, afd55a23, b39d8a32	ceph-fs, ceph-keys, ceph-lifecycle, ceph-setup	0	구현
+crates/orbivisor-driver/src/ceph/host.rs	e1193ab5, afd55a23, b39d8a32, 3c9b756d	ceph-fs, ceph-keys, ceph-lifecycle, ceph-osds, ceph-pools, ceph-setup	0	구현
+crates/orbivisor-driver/src/ceph/json.rs	e0b346ab, afd55a23, b39d8a32, f7e62c07	ceph-fs, ceph-pools	0	구현
+crates/orbivisor-driver/src/ceph/keys.rs	e0b346ab, afd55a23, b39d8a32	ceph-fs, ceph-keys	0	구현
+crates/orbivisor-driver/src/ceph/lifecycle.rs	b39d8a32, f7e62c07	ceph-fs, ceph-lifecycle, ceph-osds	0	구현
+crates/orbivisor-driver/src/ceph/maintenance.rs	f7e62c07	ceph-lifecycle, ceph-osds	0	구현
+crates/orbivisor-driver/src/ceph/mod.rs	b39d8a32	—	0	구현 · CephFS 드라이버 공개 항목
+crates/orbivisor-driver/src/mounts.rs	afd55a23, f7e62c07	ceph-fs, fleet-receive, ha-checks, storage-pools	0	구현
+crates/orbivisor-driver/src/storage.rs	f7e62c07	backup-api, backup-stores, backups, ceph-keys, disk-encryption, fleet-receive, incremental-backups, pool-import-folder, storage-pools, templates-clones, vm-export, volume-import, volume-snapshots	4	구현
+crates/orbivisor-driver/src/storage/lvm.rs	f7e62c07	disk-encryption, incremental-backups, pool-import-folder, shared-disks, templates-clones, volume-snapshots, volumes	7	구현
+crates/orbivisor-driver/src/storage/rbd.rs	f7e62c07	ceph-fs, ceph-keys, disk-encryption, templates-clones, volume-snapshots, volumes	1	구현
+crates/orbivisor-driver/src/storage/storages.rs	f7e62c07	backup-api, fleet-receive, incremental-backups, templates-clones, volume-snapshots, volumes	2	구현
+crates/orbivisor-driver/src/storage/zfs.rs	f7e62c07	disk-encryption, templates-clones, volume-snapshots, volumes	0	구현
+crates/orbivisor-reconciler/src/resolve.rs	f7e62c07	ceph-keys, disk-encryption, shared-disks, storage-pools, volume-snapshots, volumes	15	구현
+crates/orbivisor-types/src/alert.rs	afd55a23	alert-defaults, alert-rule-builder, alert-rules, diagnose, storage-pools, tasks	45	구현
+crates/orbivisor-types/src/ceph.rs	e0b346ab, afd55a23, b39d8a32, f7e62c07, 3c9b756d	ceph-fs, ceph-keys, ceph-lifecycle, ceph-osds, ceph-pools, ceph-setup, cluster-membership	0	구현
+crates/orbivisor-types/src/container.rs	f7e62c07	—	2	구현 · 세 작업의 열거 분기 추가. 컨테이너 동작 불변
+crates/orbivisor-types/src/diagnose.rs	afd55a23	diagnose	0	구현
+crates/orbivisor-types/src/ft.rs	f7e62c07	backup-api, disk-encryption, ha-checks, templates-clones, vm-export	16	구현
+crates/orbivisor-types/src/node.rs	f7e62c07	alert-defaults, alert-rules, backup-stores, ceph-keys, ceph-lifecycle, ceph-setup, cluster-upgrade, diagnose, disk-encryption, fleet-move, ha-checks, pool-import-folder, shared-disks, state-backup, version-compat, vm-export, volume-snapshots, volumes	81	구현
+crates/orbivisor-types/src/sealed.rs	f7e62c07	ceph-fs, stored-secrets	3	구현
+crates/orbivisor-types/src/storage.rs	f7e62c07	backup-stores, backups, ceph-fs, ceph-pools, fleet-incoming, fleet-move, fleet-receive, image-library, pool-import-folder, shared-disks, storage-pools, templates-clones, vm-export, vm-snapshots, volume-import, volume-snapshots, volumes	11	구현
+crates/orbivisor-types/src/task.rs	b39d8a32, f7e62c07	backup-api, ceph-fs, ceph-keys, ceph-lifecycle, cluster-upgrade, pool-import-folder, state-backup, tasks, volume-import	16	구현
+crates/orbivisorctl/src/alerts.rs	afd55a23	alert-defaults, alert-rule-builder, alert-rules	4	구현
+crates/orbivisorctl/src/ceph.rs	e0b346ab, afd55a23, f7e62c07	ceph-fs, ceph-keys, ceph-lifecycle, ceph-osds, ceph-pools, ceph-setup	0	구현
+crates/orbivisorctl/src/cli.rs	f7e62c07	backups, cluster-membership, declarative-compare, ha-checks, incremental-backups, pool-import-folder, shared-disks, storage-pools, tasks, templates-clones, version-compat, vm-snapshots, volume-import, volume-snapshots, volumes	84	구현
+crates/orbivisord/src/bootstrap.rs	f7e62c07	cluster-membership, cluster-upgrade, storage-pools, stored-secrets, version-compat	33	구현
+crates/orbivisord/src/checks.rs	f7e62c07	ha-checks, tasks	18	구현
+crates/orbivisord/src/data-format.txt	e0b346ab, afd55a23, b39d8a32, f7e62c07	version-compat	1	구현
+crates/orbivisord/src/pools.rs	e0b346ab, afd55a23, f7e62c07	ceph-fs, ceph-keys, pool-import-folder, storage-pools	4	구현
+crates/orbivisord/tests/upgrade.rs	f7e62c07	alert-defaults, alert-rules, backup-api, ceph-keys, ceph-lifecycle, ceph-pools, cluster-upgrade, pool-import-folder, shared-disks, version-compat	25	시험·자료
+docs/guide/cluster.md	afd55a23	alert-defaults, alert-rule-builder, alert-rules, cluster-membership, cluster-upgrade, stored-secrets	32	문서
+docs/guide/ha.md	e0b346ab	ha-checks	17	문서
+docs/guide/storage.md	e1193ab5, e0b346ab	ceph-fs, ceph-keys, ceph-lifecycle, ceph-osds, ceph-pools, ceph-setup, cluster-membership, pool-import-folder, shared-disks, storage-pools, vm-snapshots, volume-import, volume-snapshots, volumes	10	문서
+docs/index.md	e0b346ab	—	1	문서 · 안내서 목차
+docs/superpowers/plans/2026-12-30-plan194-cephfs-1.md	f7e62c07, 3c9b756d, 9b6eb1d6	ceph-fs, storage-pools	0	문서
+docs/superpowers/plans/2026-12-30-plan194-shares-2.md	c562ef6b, dc91db5e, b1066dc9	ceph-fs	0	문서
+docs/superpowers/specs/2026-12-30-plan194-cephfs-shares-design.md	c562ef6b, dc91db5e, e0b346ab, afd55a23, f7e62c07, 87ed001f	ceph-fs, storage-pools	0	문서
+k8s/internal/orbclient/client_test.go	e0b346ab	kubernetes-csi	1	시험·자료
+k8s/internal/orbclient/resources.go	e0b346ab	kubernetes-csi, volume-snapshots	1	구현
+packaging/ceph-volume/orbivisor.conf	e1193ab5	ceph-osds	0	구현
+packaging/ceph-volume/sitecustomize.py	e1193ab5	ceph-osds	0	구현
+packaging/deb/build-deb.sh	e1193ab5	ceph-osds	4	구현
+packaging/rpm/build-rpm.sh	e1193ab5	ceph-osds	2	구현
+packaging/rpm/orbivisor.spec	e1193ab5	—	4	구현 · ceph-volume 환경 파일 및 패키지 포함 여부
+packaging/tests/build-deb-test.sh	e1193ab5	—	5	시험·자료 · ceph-volume 환경 파일 및 패키지 포함 여부
+packaging/tests/update-bundle-test.sh	e1193ab5	—	1	시험·자료 · ceph-volume 환경 파일 및 패키지 포함 여부
+web/src/alerts/rules.test.ts	e0b346ab	alert-defaults, alert-rule-builder, alert-rules	0	시험·자료
+web/src/alerts/rules.ts	e0b346ab	alert-defaults, alert-rule-builder, alert-rules	3	웹
+web/src/api/schema.d.ts	e0b346ab	—	0	웹 · OpenAPI에서 생성된 CephFS 타입
+web/src/audit/i18n/en.json	e0b346ab	—	1	웹 · 화면·진단 번역과 용어 목록 대조
+web/src/audit/i18n/ko.json	e0b346ab	backup-api	1	웹
+web/src/ceph/CephPage.test.tsx	e0b346ab	ceph-fs, ceph-keys, ceph-lifecycle, ceph-pools, ceph-setup	0	시험·자료
+web/src/ceph/CephStatusView.tsx	e0b346ab	ceph-fs, ceph-keys, ceph-lifecycle, ceph-setup	0	웹
+web/src/ceph/ceph.test.ts	e0b346ab	ceph-pools	0	시험·자료
+web/src/ceph/ceph.ts	e0b346ab	ceph-fs, ceph-pools, ceph-setup	0	웹
+web/src/ceph/create/quick.test.tsx	e0b346ab	ceph-fs, ceph-pools	0	시험·자료
+web/src/ceph/create/quick.tsx	e0b346ab	ceph-fs, ceph-pools, ceph-setup	0	웹
+web/src/ceph/fs.tsx	e0b346ab	ceph-fs	0	웹
+web/src/ceph/lifecycle.tsx	e0b346ab	ceph-fs, ceph-lifecycle	0	웹
+web/src/components/tables.test.ts	e0b346ab	—	0	시험·자료 · 표 등록 및 번역 키 검증
+web/src/composer/catalog.ts	e0b346ab	web-shell	2	웹
+web/src/exports/exports.ts	e0b346ab	vm-export	0	웹
+web/src/exports/i18n/en.json	e0b346ab	—	0	웹 · 화면·진단 번역과 용어 목록 대조
+web/src/exports/i18n/ko.json	e0b346ab	vm-export	0	웹
+web/src/help/i18n/en.json	e0b346ab	—	0	웹 · 화면·진단 번역과 용어 목록 대조
+web/src/help/i18n/ko.json	e0b346ab	—	1	웹 · 화면·진단 번역과 용어 목록 대조
+web/src/i18n/en.json	e0b346ab	—	1	웹 · 화면·진단 번역과 용어 목록 대조
+web/src/i18n/i18n.test.ts	e0b346ab	—	1	시험·자료 · 표 등록 및 번역 키 검증
+web/src/i18n/ko.json	e0b346ab	backup-api, backup-stores, ceph-keys, cluster-membership	12	웹
+web/src/images/library.ts	e0b346ab	image-library	0	웹
+web/src/isos/isos.ts	e0b346ab	volume-import	1	웹
+web/src/rules/expr.test.ts	e0b346ab	alert-rule-builder	0	시험·자료
+web/src/rules/tree.ts	e0b346ab	alert-rule-builder, alert-rules	1	웹
+web/src/setup/i18n/en.json	e0b346ab	—	0	웹 · 화면·진단 번역과 용어 목록 대조
+web/src/setup/i18n/ko.json	e0b346ab	—	0	웹 · 화면·진단 번역과 용어 목록 대조
+web/src/storage/PoolSheet.tsx	e0b346ab	pool-import-folder, storage-pools	1	웹
+web/src/storage/PoolsPage.test.tsx	e0b346ab	pool-import-folder, storage-pools	2	시험·자료
+web/src/storage/create/PoolCreate.tsx	e0b346ab	storage-pools	1	웹
+web/src/storage/create/i18n/en.json	e0b346ab	—	0	웹 · 화면·진단 번역과 용어 목록 대조
+web/src/storage/create/i18n/ko.json	e0b346ab	—	0	웹 · 화면·진단 번역과 용어 목록 대조
+web/src/storage/create/pool.test.ts	e0b346ab	storage-pools	2	시험·자료
+web/src/storage/create/pool.ts	e0b346ab	storage-pools	2	웹
+web/src/storage/importFolder.ts	e0b346ab	pool-import-folder	0	웹
+web/src/storage/kinds/KindDiagram.tsx	e0b346ab	—	0	웹 · 공유 풀 도식의 공통 종류 목록
+web/src/storage/kinds/KindGuide.test.tsx	e0b346ab	storage-pools, web-shell	0	시험·자료
+web/src/storage/kinds/i18n/en.json	e0b346ab	—	0	웹 · 화면·진단 번역과 용어 목록 대조
+web/src/storage/kinds/i18n/ko.json	e0b346ab	storage-pools	0	웹
+web/src/storage/kinds/kinds.ts	e0b346ab	storage-pools	0	웹
+web/src/storage/pools.test.ts	e0b346ab	image-library, storage-pools, volumes	0	시험·자료
+web/src/storage/pools.ts	e0b346ab	image-library, pool-import-folder, shared-disks, storage-pools, vm-export, volume-import, volumes	0	웹
+web/src/storage/san.ts	e0b346ab	ceph-fs, storage-pools, volume-snapshots	5	웹
+web/src/tasks/failures/i18n/en.json	e0b346ab	—	0	웹 · 화면·진단 번역과 용어 목록 대조
+web/src/tasks/failures/i18n/ko.json	e0b346ab	—	3	웹 · 화면·진단 번역과 용어 목록 대조
+web/src/tasks/tasks.ts	e0b346ab	tasks	3	웹
+web/src/templates/templates.ts	e0b346ab	templates-clones	0	웹

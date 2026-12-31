@@ -87,3 +87,5 @@ alert:ft_failover	FtFailover	무중단 이중화 VM이 다른 노드로 넘어�
 alert:ft_seed_failed	FtSeedFailed	다시 이중화하기가 [`FT_FAILED_STARTS`]번 이어 실패함(계획 177, 리더, 대상 VM). 보호되거나 사용자가 풀면 풀린다.	crates/orbivisor-types/src/alert.rs::AlertCondition::FtSeedFailed
 alert:usb_disconnected	UsbDisconnected	켜진 VM의 USB 장치가 이어지지 않음(계획 187 — 기능 `usb-redirect`, 리더가 VM 상태 `usb`로 평가, 대상 VM). 값 글은 장치와 까닭	crates/orbivisor-types/src/alert.rs::AlertCondition::UsbDisconnected
 alert:node_fc_port_down	NodeFcPortDown	링크가 있던 FC HBA 포트가 끊김(계획 189 — 기능 `fc-san`, 리더가 노드 상태 `san.fc`로 평가, 대상 노드). 값 글은 끊긴 포트들	crates/orbivisor-types/src/alert.rs::AlertCondition::NodeFcPortDown
+alert:ceph_fs_down	CephFsDown	Orbivisor가 만든 CephFS에 active MDS가 없음(계획 194 — 기능 `ceph-fs`, 리더가 Ceph 상태 `fs_trouble`로 평가, 대상 풀): 그 풀의 읽기·쓰기가 모두 멈춘다. 값 글은 MDS 노드들	crates/orbivisor-types/src/alert.rs::AlertCondition::CephFsDown
+alert:ceph_fs_no_standby	CephFsNoStandby	그 CephFS에 standby MDS가 없음(계획 194, 리더, 대상 풀): active MDS의 노드가 죽으면 풀이 멈춘다. 값 글은 까닭	crates/orbivisor-types/src/alert.rs::AlertCondition::CephFsNoStandby

@@ -1,6 +1,6 @@
 # alert-rule-builder
 
-> 기준 main `369fe894` (2026-12-30) · 도메인 observe · 계보 계획 82, 120, 178, 181, 182, 183, 184, 185, 189, 193 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
+> 기준 main `419a61f6` (2026-12-30) · 도메인 observe · 계보 계획 82, 120, 178, 181, 182, 183, 184, 185, 189, 193, 194 · 안내서 `docs/guide/cluster.md#여러-조건-규칙조건-트리`
 
 ## Purpose
 
@@ -157,6 +157,12 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 웹 규칙 작성기는 모든 노드가 `rule-builder`를 알릴 때만 조건 더하기와 간단 폼의 템플릿을 열고, 이 규칙의 대상이나 평가 자리와 섞을 수 없는 조건과
 `hardware-health`를 모르는 노드가 있을 때의 하드웨어 조건을 고르지 못하게 하며, 서버의 400 경로를 그 조건 블록에 붙여야 한다(SHALL).
 
+#### Scenario: CephFS 풀 조건의 식과 선택 목록
+
+- **WHEN** `ceph_fs_down` 또는 `ceph_fs_no_standby`를 식으로 읽어 되쓴다
+- **THEN** 풀 조건으로 보존하고 노드 선택은 받지 않는다
+- **AND** 이 둘은 `OTHER_KINDS`에 속해 `TREE_KINDS`로 만드는 트리의 추가 목록에는 나오지 않는다
+
 #### Scenario: 영역 인증서와 SCIM 토큰 만료
 
 - **WHEN** `realm_credential_expiring`을 고른다
@@ -300,7 +306,7 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 | 미리 보기는 사용자와 대상 수로 묶는다 | `crates/orbivisor-api/src/alerts/book.rs::preview_gate`, `crates/orbivisor-api/src/alerts/preview.rs::preview_alert_rule` | `crates/orbivisor-api/tests/alerts.rs::previews_evaluate_without_saving` | 시험 |
 | 식 언어는 조건 트리와 서로 바뀐다 | `crates/orbivisor-types/src/alert/expr.rs::parse`, `crates/orbivisor-types/src/alert/expr.rs::print_rule`, `web/src/rules/expr.ts::print` `web/src/rules/expr.ts::generic` `web/src/rules/tree.ts::LEAF_KINDS` | `crates/orbivisor-types/tests/rule_expr.rs::fixture_table_round_trips`, `crates/orbivisor-types/src/alert/expr.rs::errors_have_columns`, `web/src/rules/expr.test.ts`, `crates/orbivisor-types/src/alert/expr.rs::non_canonical_inputs` | 시험 |
 | CLI는 규칙을 식으로 보이고 저장하지 않고 미리 본다 | `crates/orbivisorctl/src/alerts.rs::rule_row`, `crates/orbivisorctl/src/alerts.rs::preview_body`, `crates/orbivisorctl/src/alerts.rs::alert` | `crates/orbivisorctl/src/alerts.rs::preview_asks_without_saving_and_lists_show_expressions` | 시험 |
-| 웹 규칙 빌더는 서버가 받을 트리만 만들게 한다 | `web/src/alerts/RuleForm.tsx::initialState`, `web/src/rules/tree.ts::kindFits`, `web/src/rules/TemplateMenu.tsx::useHardwareReady`, `web/src/alerts/create/rule.tsx`, `web/src/alerts/rules.ts`, `web/src/rules/templates.ts`, `web/src/rules/expr.ts` `web/src/rules/tree.ts::subjectOf` `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::evaluatorOf` `web/src/rules/tree.ts::leafOfKind` `web/src/rules/tree.ts::needsBuilder` `web/src/alerts/RuleForm.tsx::ruleValueOf` `web/src/alerts/RuleForm.tsx::applyRoot` `web/src/rules/RuleTree.tsx` `crates/orbivisor-types/src/alert.rs::validate_leaf` | `web/src/rules/RuleBuilder.test.tsx`, `web/src/rules/tree.test.ts`, `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/alerts/create/rule.test.ts`, `web/src/rules/RuleHardware.test.tsx`, `web/src/alerts/rules.test.ts` | 시험 |
+| 웹 규칙 빌더는 서버가 받을 트리만 만들게 한다 | `web/src/alerts/RuleForm.tsx::initialState`, `web/src/rules/tree.ts::kindFits`, `web/src/rules/TemplateMenu.tsx::useHardwareReady`, `web/src/alerts/create/rule.tsx`, `web/src/alerts/rules.ts`, `web/src/rules/templates.ts`, `web/src/rules/expr.ts` `web/src/rules/tree.ts::subjectOf` `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::evaluatorOf` `web/src/rules/tree.ts::leafOfKind` `web/src/rules/tree.ts::needsBuilder` `web/src/alerts/RuleForm.tsx::ruleValueOf` `web/src/alerts/RuleForm.tsx::applyRoot` `web/src/rules/RuleTree.tsx` `crates/orbivisor-types/src/alert.rs::validate_leaf` `web/src/alerts/rules.ts::takesNodes` | `web/src/rules/RuleBuilder.test.tsx`, `web/src/rules/tree.test.ts`, `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/alerts/create/rule.test.ts`, `web/src/rules/RuleHardware.test.tsx`, `web/src/alerts/rules.test.ts` `web/src/rules/expr.test.ts` | 시험 |
 | 웹 작성기는 지금 평가를 서버의 한도에 맞춰 묻는다 | `web/src/alerts/create/RulePreview.tsx`, `web/src/composer/useServerCheck.ts`, `web/src/rules/RuleTree.tsx` | `web/src/alerts/create/RuleComposer.test.tsx`, `web/src/rules/RuleBuilder.test.tsx` | 시험 |
 | 웹 작성기는 알림 대상이 없으면 그 자리에서 webhook 대상을 만들게 한다 | `web/src/alerts/create/rule.tsx`, `web/src/alerts/create/target.tsx` | `web/src/alerts/create/RuleComposer.test.tsx` | 시험 |
 | 부하 분산 인증서와 오류 응답의 문턱을 식으로 주고받는다 | `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::LEAF_KINDS` `web/src/rules/expr.ts::printRule` `web/src/rules/expr.ts::parseRule` `web/src/rules/RuleTree.tsx` `web/src/alerts/rules.ts::CONDITION_KINDS` | — | 코드 |
@@ -308,6 +314,8 @@ spec을 `POST /alert-rules/-preview`로 물어 대상·결과·맞은 조건을 
 | 블록 목록 밖의 조건도 식에서 원래 종류를 유지한다 | `web/src/rules/tree.ts::TREE_KINDS` `web/src/rules/tree.ts::OTHER_KINDS` `web/src/rules/tree.ts::LEAF_KINDS` `web/src/rules/expr.ts::generic` `web/src/rules/RuleTree.tsx::RuleBuilder` `web/src/rules/RuleTree.tsx::AlertLeafFields` | `web/src/rules/expr.test.ts` `web/src/rules/RuleBuilder.test.tsx` | 시험 |
 
 ## 확인 메모
+
+- **419a61f6 대조** — 식의 왕복과 노드 선택 제외는 웹 시험에서, 트리 메뉴의 분류는 코드에서 확인했다.
 
 - **369fe894 대조** — 영역 만료 조건의 기본값·필터·일수 입력은 코드로 확인했다. `Q-2025`에서 366일을 입력한 조건 트리를 모의 HTTP 처리기까지 전송했다. 서버의 365일 상한과 다르다.
 
