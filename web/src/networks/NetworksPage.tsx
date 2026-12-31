@@ -404,7 +404,6 @@ export function NetworksPage() {
             <EmptyState
               title={t("networks.empty")}
               description={t("help.networks.empty")}
-              diagram="sdn"
               help="networks.page"
             />
           }

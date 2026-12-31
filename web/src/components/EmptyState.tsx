@@ -3,14 +3,13 @@ import type { LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
-import { Diagram } from "@/help/Diagram";
-import type { DiagramId } from "@/help/diagramIds";
 import { openHelp } from "@/help/help";
 import { useIsPageTopic } from "@/help/pageTopic";
 
 /**
- * 목록이 비었을 때: 그림(또는 아이콘), 한 문장 설명, "자세히"(도움말 패널)·안내서 링크(설계 §5.6, 계획 77-4).
+ * 목록이 비었을 때: 아이콘, 한 문장 설명, "자세히"(도움말 패널)·안내서 링크(설계 §5.6, 계획 77-4).
  * 화면의 동작(만들기·추가·올리기 …)은 비었어도 화면 머리 오른쪽(`PageHeader`의 `actions`)에만 두고 여기에 또 두지 않는다.
+ * 그림은 제목 옆 ⓘ의 도움말에만 있으므로 여기에 두지 않는다(사용자 2026-12-31).
  * "아직 없음"에만 쓴다 — 거름 결과 0은 표가 따로 알린다.
  */
 export function EmptyState({
@@ -19,7 +18,6 @@ export function EmptyState({
   description,
   action,
   docsHref,
-  diagram,
   help,
   className,
 }: {
@@ -30,8 +28,6 @@ export function EmptyState({
   action?: React.ReactNode;
   /** `docs/guide`의 해당 절 주소 */
   docsHref?: string;
-  /** 무엇을 하는 것인지 보이는 작은 그림(늦게 읽기) */
-  diagram?: DiagramId;
   /** "자세히"가 열 도움말 주제(`helpInfo.<help>`). 화면 머리가 같은 주제를 열면 감춘다. */
   help?: string;
   className?: string;
@@ -47,14 +43,10 @@ export function EmptyState({
         className,
       )}
     >
-      {diagram ? (
-        <Diagram id={diagram} className="flex w-full max-w-sm justify-center" />
-      ) : (
-        Icon && (
-          <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <Icon aria-hidden className="size-5" />
-          </span>
-        )
+      {Icon && (
+        <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+          <Icon aria-hidden className="size-5" />
+        </span>
       )}
       <div className="flex max-w-prose flex-col gap-1">
         <p className="font-medium">{title}</p>

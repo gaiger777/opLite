@@ -82,16 +82,10 @@ it("opens help from an empty state", async () => {
   const user = userEvent.setup();
   render(
     <>
-      <EmptyState
-        title="No pools yet."
-        description="Add one."
-        diagram="storageSharing"
-        help="demo.field"
-      />
+      <EmptyState title="No pools yet." description="Add one." help="demo.field" />
       <HelpPanel />
     </>,
   );
-  expect(await screen.findByRole("img", { name: /Storage diagram/ })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Learn more" }));
   expect(
     await within(await screen.findByRole("dialog")).findByText("A demo field."),

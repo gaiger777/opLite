@@ -515,7 +515,6 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
           <EmptyState
             title={t("securityGroups.noRules")}
             description={t("help.securityGroups.rulesEmpty")}
-            diagram="securityGroup"
             help="securityGroups.rules"
             action={
               write && (

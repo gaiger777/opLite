@@ -181,7 +181,6 @@ export function RemotesManagePage() {
           <EmptyState
             title={t("remotes.empty")}
             description={t("help.remotes.empty")}
-            diagram="replicationDr"
             help="remotes.page"
           />
         }

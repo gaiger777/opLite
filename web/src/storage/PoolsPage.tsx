@@ -387,7 +387,6 @@ export function PoolsPage() {
             <EmptyState
               title={t("pools.empty")}
               description={t("help.pools.empty")}
-              diagram="storageSharing"
               help="pools.page"
             />
           }

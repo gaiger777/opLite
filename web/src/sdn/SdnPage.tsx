@@ -75,7 +75,6 @@ export function SdnPage() {
       ) : unset ? (
         <>
           <EmptyState
-            diagram="sdn"
             help="sdn.page"
             title={t("sdn.empty.title")}
             description={

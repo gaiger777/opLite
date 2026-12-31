@@ -249,7 +249,6 @@ export function PortMirrorsPage() {
           empty={t("mirrors.empty")}
           emptyState={
             <EmptyState
-              diagram="portMirror"
               help="mirrors.page"
               title={t("mirrors.empty")}
               description={t("mirrors.emptyHint")}

@@ -142,7 +142,6 @@ export function HaGroupsPage() {
         <EmptyState
           title={t("haGroups.empty")}
           description={t("help.haGroups.empty")}
-          diagram="haFencing"
           help="haGroups.page"
         />
       ) : (

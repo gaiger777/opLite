@@ -183,7 +183,6 @@ export function SecurityGroupsPage() {
           <EmptyState
             title={t("securityGroups.empty")}
             description={t("help.securityGroups.empty")}
-            diagram="securityGroup"
             help="securityGroups.page"
           />
         }

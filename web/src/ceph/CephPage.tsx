@@ -66,7 +66,6 @@ export function CephPage() {
         </Suspense>
       ) : ceph.data === null ? (
         <EmptyState
-          diagram="storageSharing"
           help="ceph.page"
           title={t("ceph.empty.title")}
           description={t(admin ? "ceph.empty.admin" : "ceph.none")}

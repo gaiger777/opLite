@@ -69,7 +69,6 @@ export function VmBackups({ vm }: { vm: Vm }) {
           <EmptyState
             title={t("backups.empty")}
             description={t("help.backups.vmEmpty")}
-            diagram="backupChain"
             help="backups.page"
           />
         }

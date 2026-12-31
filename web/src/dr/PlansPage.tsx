@@ -172,7 +172,6 @@ export function PlansPage() {
           <EmptyState
             title={t("dr.plans.empty")}
             description={t("dr.plans.emptyHint")}
-            diagram="replicationDr"
             help="dr.page"
           />
         }

@@ -287,7 +287,6 @@ export function HaChecksPage() {
         <EmptyState
           title={t("haChecks.empty")}
           description={t("help.haChecks.empty")}
-          diagram="haCheck"
           help="haChecks.page"
         />
       ) : (
