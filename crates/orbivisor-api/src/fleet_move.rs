@@ -123,6 +123,7 @@ fn check_source_vm(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
         ));
     }
     crate::snapshots::check_not_busy(state, vm)?;
+    crate::ransomware::refuse_contained(&state.cluster, vm, "moving it to another cluster")?;
     crate::containers::refuse(vm, "live migration to another cluster")?;
     crate::usb::refuse(vm, "live migration to another cluster")?;
     crate::shares::refuse(vm, "live migration to another cluster")?;
@@ -714,6 +715,7 @@ fn check_cold_source(state: &AppState, vm: &Vm, shutdown: bool) -> Result<(), Ap
         ));
     }
     crate::snapshots::check_not_busy(state, vm)?;
+    crate::ransomware::refuse_contained(&state.cluster, vm, "moving it to another cluster")?;
     if !crate::vms::is_stopped(vm) && !shutdown {
         return Err(ApiError::conflict(
             "vm_running",

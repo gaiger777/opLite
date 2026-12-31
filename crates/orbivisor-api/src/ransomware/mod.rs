@@ -7,7 +7,7 @@
 mod respond;
 mod watch;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
@@ -47,8 +47,8 @@ const FALSE_ALARM_SNAPSHOT_SECS: u64 = 86_400;
 type Policy = Resource<RansomwarePolicySpec, RansomwarePolicyStatus>;
 type Incident = Resource<RansomwareIncidentSpec, RansomwareIncidentStatus>;
 
-/// 열린 사건이 있어 복구 지점을 지우지 않는 VM들
-pub(crate) fn held(cluster: &Cluster) -> Result<BTreeSet<Uuid>, ClusterError> {
+/// 열린 사건이 있는 VM들과 의심이 시작된 시각. 그 앞의 복구 지점은 지우지 않는다.
+pub(crate) fn held(cluster: &Cluster) -> Result<BTreeMap<Uuid, u64>, ClusterError> {
     Ok(types::held(&cluster.list::<RansomwareIncidentSpec>()?.1))
 }
 
@@ -56,6 +56,21 @@ pub(crate) fn held(cluster: &Cluster) -> Result<BTreeSet<Uuid>, ClusterError> {
 pub(crate) fn distrust_after(cluster: &Cluster, vm: Uuid) -> Result<Option<u64>, ClusterError> {
     let (_, incidents) = cluster.list::<RansomwareIncidentSpec>()?;
     Ok(types::distrust_after(&incidents, vm))
+}
+
+/// 랜섬웨어 대응이 막은 VM이면 409 `vm_contained`. 복제하거나 다른 클러스터로 옮긴 VM에는 막은 것이 따라가지 않는다.
+pub(crate) fn refuse_contained(cluster: &Cluster, vm: &Vm, what: &str) -> Result<(), ApiError> {
+    let (_, incidents) = cluster.list::<RansomwareIncidentSpec>()?;
+    if types::restraint(&incidents, vm.id) == types::Restraint::default() {
+        return Ok(());
+    }
+    Err(ApiError::conflict(
+        "vm_contained",
+        format!(
+            "VM {:?} is contained by the ransomware response; release it before {what}",
+            vm.name
+        ),
+    ))
 }
 
 // ---- 정책 ----
@@ -257,7 +272,6 @@ async fn mark(
     key: &str,
     edit: impl Fn(&RansomwareIncident) -> Result<RansomwareIncidentStatus, ApiError>,
 ) -> Result<RansomwareIncident, ApiError> {
-    require_feature(cluster, RANSOMWARE_GUARD)?;
     for _ in 0..10 {
         let incident = lookup::<RansomwareIncidentSpec>(cluster, key)?;
         if !incident.status.is_open() {
@@ -315,12 +329,15 @@ pub async fn contain_ransomware_incident(
     if !req.isolate && !req.limit_writes {
         return Err(ApiError::bad_request("give isolate or limit_writes"));
     }
+    // 풀기와 닫기는 옛 노드가 섞여 있어도 된다. 막은 VM이 풀리지 않게 되지 않도록.
+    require_feature(&state.cluster, RANSOMWARE_GUARD)?;
     let what = respond::actions(req.isolate, req.limit_writes);
     let incident = mark(&state.cluster, &key, |i| {
         let mut status = i.status.clone();
-        let on = respond::contain(ContainState::On, req.isolate, req.limit_writes, now());
-        status.containment = Some(on);
+        let mut on = respond::contain(ContainState::On, req.isolate, req.limit_writes, now());
         let by = Some(principal.name.clone());
+        on.by = by.clone();
+        status.containment = Some(on);
         status.note(now(), IncidentEventKind::Contained, by, what.into());
         Ok(status)
     })

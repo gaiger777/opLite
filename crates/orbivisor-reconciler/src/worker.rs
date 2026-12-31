@@ -1275,6 +1275,8 @@ impl Worker {
                         // 복제본으로 옮겨 왔으면(계획 55) 옛 원본으로 뒤집힌 복제의 비트맵을 이어서 실행하기 전에 둔다.
                         let reversed =
                             replicas::reversed_bitmap(&self.cluster, &*self.hv, vm).await;
+                        // 받기를 준비한 뒤에 막거나 풀었을 수 있다.
+                        self.restrain().await?;
                         continued = self
                             .hv
                             .finish_incoming(self.id, reversed.as_deref())
@@ -1896,14 +1898,7 @@ impl Worker {
             }));
         }
         spec.keep_tpm = keep_tpm;
-        // 랜섬웨어 대응이 막은 VM은 막힌 채로 켠다(계획 203).
-        let (_, incidents) = self.cluster.list::<RansomwareIncidentSpec>()?;
-        if let Err(e) = (self.hv)
-            .restrain(self.id, restraint(&incidents, self.id))
-            .await
-        {
-            tracing::warn!(vm = %self.id, error = %e, "cannot restrain the VM before starting it");
-        }
+        self.restrain().await?;
         let started = self.hv.start(&spec, restore.as_deref()).await;
         if started.is_err() {
             self.deactivate_disks(vm).await;
@@ -2827,6 +2822,16 @@ impl Worker {
             }),
             Err(_) => true,
         }
+    }
+
+    /// 랜섬웨어 대응이 막은 VM은 막힌 채로 켜고 이어서 실행한다(계획 203).
+    async fn restrain(&self) -> Result<(), ClusterError> {
+        let (_, incidents) = self.cluster.list::<RansomwareIncidentSpec>()?;
+        let want = restraint(&incidents, self.id);
+        if let Err(e) = self.hv.restrain(self.id, want).await {
+            tracing::warn!(vm = %self.id, error = %e, "cannot restrain the VM before running it");
+        }
+        Ok(())
     }
 
     /// 켜져 있을 수 있는 디스크 볼륨을 끈다(QEMU가 끝난 뒤). 끄지 못하면 경고만 남긴다(켜진 채 남은

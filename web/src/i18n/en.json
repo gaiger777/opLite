@@ -264,6 +264,7 @@
     "withDetail": "{{text}} Details: {{detail}}",
     "upload_checksum_mismatch": "The file the server received differs from the file sent (SHA-256 differs). The server discarded what it received — upload the file again from the start.",
     "pool_not_responding": "The storage that receives the upload does not respond (an NFS server, for example). Try again in a moment.",
+    "vm_contained": "This VM is contained by the ransomware response. Release it in its incident on the Ransomware response page first.",
     "backup_locked": "This backup is locked. Nobody (not even an administrator) can delete it or shorten the lock before it ends.",
     "lock_policy_decrease": "Lock policies can only grow. You cannot shorten or turn off the days.",
     "store_not_s3": "Only S3 stores can be recovered to a point in time. Only a versioned S3 bucket keeps old versions.",

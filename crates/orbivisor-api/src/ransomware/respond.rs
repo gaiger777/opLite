@@ -1,7 +1,7 @@
 //! 리더의 반복 작업(계획 203 §4): 열린 사건마다 순수 함수 [`respond`]가 정한 대응을 하나씩 하고 결과를 사건에 적는다. 막기는 사건에
 //! 적기만 하고, VM을 돌리는 노드가 맞춘다.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -139,7 +139,13 @@ async fn advance(
         let policy = cluster.get::<RansomwarePolicySpec>(incident.spec.policy)?;
         // 앞 사건에서 막은 것도 세도록 다시 읽는다.
         let (_, all) = cluster.list::<RansomwareIncidentSpec>()?;
-        let contained = contained_recently(&all, incident.spec.policy, now);
+        let contained = match incident.status.containment {
+            Some(_) => 0,
+            None => {
+                let neighbors = same_folder(cluster, incident.spec.vm)?;
+                contained_recently(&all, incident.spec.policy, &neighbors, now)
+            }
+        };
         let next = respond(
             &incident.status,
             policy.as_ref().map(|p| &p.spec),
@@ -164,7 +170,7 @@ async fn advance(
             } => {
                 status.containment = Some(contain(ContainState::Held, isolate, limit_writes, now));
                 let detail = format!(
-                    "{contained} VMs were already contained in the last hour; waiting for confirmation"
+                    "{contained} VMs in this folder were already contained in the last hour; waiting for confirmation"
                 );
                 (IncidentEventKind::Held, detail)
             }
@@ -175,7 +181,7 @@ async fn advance(
                 (IncidentEventKind::Locked, detail)
             }
             Response::Snapshot => {
-                let Some(taken) = Box::pin(snapshot(state, &incident, asked)).await? else {
+                let Some(taken) = Box::pin(snapshot(state, &incident, &all, asked)).await? else {
                     return Ok(());
                 };
                 let detail = taken.detail.clone();
@@ -225,6 +231,7 @@ pub(super) fn contain(
         at,
         isolate,
         limit_writes,
+        by: None,
         applied_at: None,
         error: None,
     }
@@ -237,6 +244,14 @@ pub(super) fn actions(isolate: bool, limit_writes: bool) -> &'static str {
         (true, false) => "network links down",
         (false, _) => "disk writes limited",
     }
+}
+
+/// VM `vm`과 같은 폴더의 VM들(자신도)
+fn same_folder(cluster: &Cluster, vm: Uuid) -> Result<BTreeSet<Uuid>, ClusterError> {
+    let (_, vms) = cluster.list::<VmSpec>()?;
+    let folder = vms.iter().find(|v| v.id == vm).map(|v| v.spec.folder);
+    let same = vms.iter().filter(|v| Some(v.spec.folder) == folder);
+    Ok(same.map(|v| v.id).collect())
 }
 
 fn taken(result: TakenResult, detail: impl Into<String>) -> Taken {
@@ -295,6 +310,7 @@ pub(super) fn snapshot_name(incident: &RansomwareIncident) -> String {
 async fn snapshot(
     state: &Arc<AppState>,
     incident: &RansomwareIncident,
+    all: &[RansomwareIncident],
     asked: &mut HashMap<Uuid, Uuid>,
 ) -> Result<Option<Taken>, ApiError> {
     let cluster = &state.cluster;
@@ -320,7 +336,16 @@ async fn snapshot(
         };
         return Ok(Some(taken(TakenResult::Failed, why)));
     }
-    if let Some(why) = no_room(cluster, &vm)? {
+    let protected: Vec<Uuid> = (all.iter())
+        .filter(|i| i.id != incident.id && i.status.is_open())
+        .filter(|i| {
+            let done = |t: &Taken| t.result == TakenResult::Done;
+            i.status.snapshot.as_ref().is_some_and(done) || asked.contains_key(&i.id)
+        })
+        .map(|i| i.spec.vm)
+        .collect();
+    if no_room(cluster, &vm, &protected)? {
+        let why = "the storage pool has too little free space to keep a snapshot while the data is rewritten";
         return Ok(Some(taken(TakenResult::Skipped, why)));
     }
     let note = format!("before responding to ransomware incident {}", incident.name);
@@ -339,14 +364,25 @@ async fn snapshot(
     }
 }
 
-/// 스냅샷을 찍은 뒤 암호화가 VM의 데이터를 모두 다시 써도 풀이 차지 않는가. 풀이 차면 다른 VM도 멈추므로 그럴 수 있으면 찍지
-/// 않는다. 크기를 모르는 풀은 보지 않는다.
-fn no_room(cluster: &Cluster, vm: &Vm) -> Result<Option<String>, ClusterError> {
+/// 스냅샷을 찍은 뒤 암호화가 VM의 데이터를 모두 다시 쓰면 풀이 차는가. 이미 찍어 둔 다른 사건의 VM들(`protected`)도 함께 다시 쓴다고
+/// 본다. 풀이 차면 다른 VM도 멈추므로 그럴 수 있으면 찍지 않는다. 크기를 모르는 풀은 보지 않는다.
+fn no_room(cluster: &Cluster, vm: &Vm, protected: &[Uuid]) -> Result<bool, ClusterError> {
     let mut rewritten: BTreeMap<String, u64> = BTreeMap::new();
-    for disk in &vm.spec.disks {
-        if let Some(v) = cluster.get_by_name::<VolumeSpec>(&disk.volume)? {
-            let used = v.status.allocated_bytes.unwrap_or(v.spec.size_bytes);
-            *rewritten.entry(v.spec.pool).or_default() += used;
+    let mut add = |vm: &Vm, new: bool| -> Result<(), ClusterError> {
+        for disk in &vm.spec.disks {
+            if let Some(v) = cluster.get_by_name::<VolumeSpec>(&disk.volume)?
+                && (new || rewritten.contains_key(&v.spec.pool))
+            {
+                let used = v.status.allocated_bytes.unwrap_or(v.spec.size_bytes);
+                *rewritten.entry(v.spec.pool).or_default() += used;
+            }
+        }
+        Ok(())
+    };
+    add(vm, true)?;
+    for id in protected {
+        if let Some(other) = cluster.get::<VmSpec>(*id)? {
+            add(&other, false)?;
         }
     }
     for (pool, needs) in rewritten {
@@ -358,12 +394,10 @@ fn no_room(cluster: &Cluster, vm: &Vm) -> Result<Option<String>, ClusterError> {
             continue;
         };
         if free.saturating_sub(needs) < total / 100 * POOL_SPARE {
-            return Ok(Some(format!(
-                "storage pool {pool} has {} MiB free; rewriting the {} MiB of this VM would fill it",
-                free >> 20,
-                needs >> 20
-            )));
+            // 사건은 VM을 볼 수 있는 사람이 모두 보므로 풀의 이름과 크기는 로그에만 남긴다.
+            tracing::warn!(vm = %vm.name, pool, free, needs, "no room for a protective snapshot");
+            return Ok(true);
         }
     }
-    Ok(None)
+    Ok(false)
 }

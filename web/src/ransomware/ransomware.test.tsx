@@ -156,9 +156,9 @@ test("the server's reasons are shown in the language of the screen", () => {
     "network links down, disk writes limited",
     "network links down",
     "disk writes limited",
-    "3 VMs were already contained in the last hour; waiting for confirmation",
+    "3 VMs in this folder were already contained in the last hour; waiting for confirmation",
     "there is no clean backup from before the suspicious activity",
-    "storage pool local has 5 MiB free; rewriting the 90 MiB of this VM would fill it",
+    "the storage pool has too little free space to keep a snapshot while the data is rewritten",
     "the guest agent does not know decoy files; update the guest tools",
   ]) {
     expect(reasonText(ko, text)).not.toMatch(/[a-z]{4,} [a-z]{2,} [a-z]{2,}/);
@@ -262,9 +262,9 @@ test("a policy is added, and turned off without losing its settings", async () =
   await userEvent.click(screen.getByRole("button", { name: "Add policy" }));
   const form = await screen.findByRole("dialog", { name: "Add policy" });
   await userEvent.type(within(form).getByLabelText("Name"), "servers");
-  expect(within(form).queryByLabelText("VMs contained per hour")).toBeNull();
+  expect(within(form).queryByLabelText("VMs contained per hour in each folder")).toBeNull();
   await userEvent.click(within(form).getByRole("checkbox", { name: "Disconnect the network" }));
-  const max = within(form).getByLabelText("VMs contained per hour");
+  const max = within(form).getByLabelText("VMs contained per hour in each folder");
   await userEvent.clear(max);
   await userEvent.type(max, "5");
   await userEvent.click(within(form).getByRole("button", { name: "Add" }));

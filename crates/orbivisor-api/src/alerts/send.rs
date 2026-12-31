@@ -202,6 +202,13 @@ fn ntfy_tags(n: &Notification) -> &'static str {
     }
 }
 
+/// Slack이 제어 문자로 읽는 글자를 바꾼다.
+fn slack_plain(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 /// 형식에 맞는 본문과 헤더
 pub(crate) fn webhook_request(w: &WebhookTarget, n: &Notification) -> WebhookRequest {
     let title = n.title();
@@ -246,11 +253,14 @@ pub(crate) fn webhook_request(w: &WebhookTarget, n: &Notification) -> WebhookReq
         }
         WebhookFormat::Slack => (
             "application/json",
-            json!({ "text": format!("*{title}*\n{text}") })
+            // 자세한 글에는 게스트가 알린 경로가 든다. `<!channel>`이나 이름이 다른 링크가 되지 않게 한다.
+            json!({ "text": slack_plain(&format!("*{title}*\n{text}")) })
                 .to_string()
                 .into_bytes(),
         ),
         WebhookFormat::Teams => {
+            // 카드의 글은 마크다운이다. 이름이 다른 링크(`[글](주소)`)가 되지 않게 한다.
+            let [title, text] = [title, text].map(|s| s.replace("](", "] ("));
             let card = json!({
                 "type": "message",
                 "attachments": [{
@@ -1144,6 +1154,19 @@ mod tests {
             a["content"]["body"][0]["text"],
             "[Orbivisor lab] FIRING critical: cpu-hot on web1"
         );
+    }
+
+    /// 게스트가 알린 글이 채널 전체를 부르거나 이름이 다른 링크가 되지 않는다.
+    #[test]
+    fn text_from_a_guest_is_not_markup() {
+        let mut n = firing();
+        n.detail = Some("/home/<!channel>&/[bank](https://evil.example)".into());
+        let v = body(&webhook_request(&webhook(WebhookFormat::Slack), &n));
+        let text = v["text"].as_str().unwrap();
+        assert!(text.contains("/home/&lt;!channel&gt;&amp;/"), "{text}");
+        let v = body(&webhook_request(&webhook(WebhookFormat::Teams), &n));
+        let text = v["attachments"][0]["content"]["body"][1]["text"].as_str();
+        assert!(text.unwrap().contains("[bank] (https"), "{text:?}");
     }
 
     #[test]

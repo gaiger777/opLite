@@ -59,7 +59,7 @@
     },
     "stateHint": {
       "open": "The VM is not contained. Select the name to see the reason, and contain the VM if needed.",
-      "held": "The policy's limit of contained VMs per hour was reached, so this VM waits for approval. Select the name to approve or decline.",
+      "held": "The policy's limit of contained VMs per hour was reached in this folder, so this VM waits for approval. Select the name to approve or decline.",
       "contain-failed": "The VM could not be contained. The node keeps trying. Select the name to see the reason, and stop the VM yourself if needed.",
       "containing": "The node that runs the VM is applying the containment. A stopped VM is contained when it starts next.",
       "contained": "Network links or disk writes are restricted. After checking the VM, release it or close the incident.",
@@ -104,11 +104,11 @@
       "both": "Network disconnected, disk writes slowed down",
       "isolated": "Network disconnected",
       "limited": "Disk writes slowed down",
-      "held": "{{n}} VMs were contained in the last hour, so this one waits for approval.",
+      "held": "{{n}} VMs in this folder were contained in the last hour, so this one waits for approval.",
       "noBackup": "There is no clean backup from before the suspicious activity.",
       "vmDeleted": "The VM was deleted.",
       "snapshotDeleted": "The snapshot was deleted.",
-      "noRoom": "Storage pool {{pool}} has only {{free}} MiB free. Rewriting the {{needs}} MiB of this VM could fill it, so no snapshot was created.",
+      "noRoom": "The storage pool has too little free space. Rewriting the data could fill it, so no snapshot was created.",
       "oldAgent": "The guest agent is missing or too old. Install or update the guest tools on the Guest tab of the VM."
     },
     "taken": {
@@ -141,7 +141,7 @@
         "contain-failed": "The VM could not be contained: {{error}}. The node keeps trying. If it is urgent, stop the VM yourself."
       },
       "test": "Find a clean restore point",
-      "testText": "The backups from before the suspicious activity are listed with a recommended one. Start it on an isolated network first, with a boot check or an isolated restore. Restore points of this VM are not deleted automatically until you close the incident.",
+      "testText": "The backups from before the suspicious activity are listed with a recommended one. Start it on an isolated network first, with a boot check or an isolated restore. Restore points from before the suspicious activity are not deleted automatically until you close the incident.",
       "restore": "Restore and close",
       "restoreText": "Restore the point you checked, change passwords and keys that may have leaked, and close the incident. If this was normal work, mark it as a false alarm when you close it."
     },
@@ -200,7 +200,7 @@
         "attack": "Contains the VM when decoy files are changed, or when the guest agent is stopped during suspicious writes.",
         "suspected": "Contains the VM as soon as its disk writes look like encryption. Large compression or encryption jobs can also be contained."
       },
-      "maxContained": "VMs contained per hour",
+      "maxContained": "VMs contained per hour in each folder",
       "maxContainedHelp": "1–100. Beyond this the cluster waits for an administrator, so that a false alarm cannot interrupt many services at once."
     },
     "errors": {

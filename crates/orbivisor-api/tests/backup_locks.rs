@@ -683,7 +683,7 @@ async fn a_locked_child_keeps_its_chain() {
 }
 
 /// 백업 작업 보존: 보존 규칙이 고른 백업 가운데 잠긴 것은 지우지 않고(오류 아님) `last_run.kept_locked`에 센다. 잠기지
-/// 않은 것은 지운다. 랜섬웨어 사건이 열린 VM의 백업은 하나도 지우지 않는다(계획 203).
+/// 않은 것은 지운다. 랜섬웨어 사건이 열린 VM의 백업은 의심이 시작된 뒤에 만든 것만 지운다(계획 203).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn retention_skips_locked_backups() {
     let env = env().await;
@@ -709,6 +709,9 @@ async fn retention_skips_locked_backups() {
     let attacked = Uuid::now_v7();
     ready_backup(&env, "db-a", "bk", attacked, Some(job), t).await;
     ready_backup(&env, "db-b", "bk", attacked, Some(job), t + DAY).await;
+    let since = t + DAY + 3600;
+    let late = ready_backup(&env, "db-c", "bk", attacked, Some(job), t + 2 * DAY).await;
+    ready_backup(&env, "db-d", "bk", attacked, Some(job), t + 3 * DAY).await;
     let incident: RansomwareIncident = Resource::new(
         "db-1",
         RansomwareIncidentSpec {
@@ -717,7 +720,7 @@ async fn retention_skips_locked_backups() {
             policy: Uuid::now_v7(),
             policy_name: "all".into(),
             opened_at: now(),
-            since: now(),
+            since,
         },
     );
     env.cluster.create(&incident).await.unwrap();
@@ -759,7 +762,7 @@ async fn retention_skips_locked_backups() {
             .last_run
             .unwrap()
             .kept_locked;
-        if kept == 2 && !delete_tasks(&env).is_empty() {
+        if kept == 2 && delete_tasks(&env).len() >= 2 {
             break;
         }
         assert!(
@@ -770,7 +773,9 @@ async fn retention_skips_locked_backups() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     sched.shutdown().await;
-    assert_eq!(delete_tasks(&env), [b.id]);
+    let mut deleted = delete_tasks(&env);
+    deleted.sort();
+    assert_eq!(deleted, [b.id, late.id]);
     let _ = newest;
     let (_, job) = admin.get(&format!("/backup-jobs/{job}")).await;
     assert_eq!(job["status"]["last_run"]["kept_locked"], 2, "{job}");

@@ -64,6 +64,7 @@ fn contained(state: ContainState, at: u64) -> Option<Containment> {
         at,
         isolate: true,
         limit_writes: false,
+        by: None,
         applied_at: None,
         error: None,
     })
@@ -134,7 +135,9 @@ fn evidence_levels() {
             e(false, canary(&[], &["/home/a/z.docx"]), false),
             Some(Suspected),
         ),
-        (e(false, canary(&[], &["/a", "/b"]), false), Some(Attack)),
+        // 사용자나 폴더를 지우는 일상 작업도 미끼를 여럿 없앤다.
+        (e(false, canary(&[], &["/a", "/b"]), false), Some(Suspected)),
+        (e(true, canary(&[], &["/a"]), false), Some(Attack)),
         (e(false, canary(&["/a"], &[]), false), Some(Attack)),
     ] {
         assert_eq!(evidence.level(), want, "{evidence:?}");
@@ -251,8 +254,30 @@ fn one_vm_cannot_use_up_the_limit() {
         make(b, ContainState::Held, NOW - 10),
         make(b, ContainState::On, NOW - 3600),
     ];
-    assert_eq!(contained_recently(&list, p, NOW), 1);
-    assert_eq!(contained_recently(&list, Uuid::now_v7(), NOW), 0);
+    let folder = BTreeSet::from([a, b]);
+    assert_eq!(contained_recently(&list, p, &folder, NOW), 1);
+    assert_eq!(contained_recently(&list, Uuid::now_v7(), &folder, NOW), 0);
+    // 다른 폴더의 VM과 사람이 막은 것은 세지 않는다.
+    assert_eq!(contained_recently(&list, p, &BTreeSet::from([b]), NOW), 0);
+    let mut by_hand = make(b, ContainState::On, NOW);
+    by_hand.status.containment.as_mut().unwrap().by = Some("admin".into());
+    assert_eq!(contained_recently(&[by_hand], p, &folder, NOW), 0);
+}
+
+/// 사건이 열린 동안 붙잡는 것은 의심이 시작되기 전의 복구 지점이다.
+#[test]
+fn points_from_before_the_suspicion_are_held() {
+    let i = incident(Uuid::now_v7(), Uuid::now_v7(), writes(400), NOW);
+    let vm = i.spec.vm;
+    assert_eq!(held(&[i.clone()]), BTreeMap::from([(vm, i.spec.since)]));
+    let mut closed = i;
+    closed.status.closed = Some(Closed {
+        at: NOW,
+        by: "admin".into(),
+        false_alarm: false,
+        note: String::new(),
+    });
+    assert!(held(&[closed]).is_empty());
 }
 
 #[test]

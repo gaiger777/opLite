@@ -133,14 +133,18 @@ const REASONS: readonly [RegExp, string, readonly string[]][] = [
   [/^network links down, disk writes limited$/, "both", []],
   [/^network links down$/, "isolated", []],
   [/^disk writes limited$/, "limited", []],
-  [/^(\d+) VMs were already contained in the last hour; waiting for confirmation$/, "held", ["n"]],
+  [
+    /^(\d+) VMs in this folder were already contained in the last hour; waiting for confirmation$/,
+    "held",
+    ["n"],
+  ],
   [/^there is no clean backup from before the suspicious activity$/, "noBackup", []],
   [/^the VM was deleted$/, "vmDeleted", []],
   [/^the snapshot was deleted$/, "snapshotDeleted", []],
   [
-    /^storage pool (\S+) has (\d+) MiB free; rewriting the (\d+) MiB of this VM would fill it$/,
+    /^the storage pool has too little free space to keep a snapshot while the data is rewritten$/,
     "noRoom",
-    ["pool", "free", "needs"],
+    [],
   ],
   [/^the guest agent does not know decoy files; update the guest tools$/, "oldAgent", []],
 ];

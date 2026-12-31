@@ -2569,6 +2569,7 @@ impl Hypervisor for QemuHypervisor {
         let handle = self.running_handle(id)?;
         // 내보낸 디스크의 크기는 바꿀 수 없다.
         let _nbd = handle.nbd.lock().await;
+        guard::clear_leftover(&handle.qmp, &handle.paths.dir).await?;
         remove_inconsistent_bitmaps(&handle.qmp, id).await;
         let node = disk_node_at(&handle.qmp, disk).await?;
         let r = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.block_resize(&node, size_bytes)).await;
@@ -3240,7 +3241,8 @@ impl Hypervisor for QemuHypervisor {
         opts: &MigrateOptions,
     ) -> Result<(), DriverError> {
         let handle = self.running_handle(id)?;
-        let _nbd = handle.nbd.lock().await;
+        // 읽던 표본이 끝나기를 기다린다. 시작한 뒤에는 표본이 스스로 물러난다.
+        let nbd = handle.nbd.lock().await;
         let qmp = &handle.qmp;
         // 받는 쪽은 기록대로 켠다. 게스트가 아직 내려 주지 않은 장치 등으로 다르면 보내지 않는다(장치가 달라 실패하거나
         // 옮긴 뒤 장치가 사라진다).
@@ -3294,6 +3296,7 @@ impl Hypervisor for QemuHypervisor {
             tokio::time::timeout(QMP_TIMEOUT, qmp.migrate(&uri)).await,
             "QMP migrate",
         )?;
+        drop(nbd);
         let deadline = tokio::time::Instant::now() + opts.timeout;
         let switchover =
             |s: &MigrationState| s.is_finished() || (pause && *s == MigrationState::PreSwitchover);
@@ -3878,6 +3881,7 @@ impl Hypervisor for QemuHypervisor {
         let handle = self.running_handle(id)?;
         let _nbd = handle.nbd.lock().await;
         let qmp = &handle.qmp;
+        guard::clear_leftover(qmp, &handle.paths.dir).await?;
         if !unplug(qmp, &format!("disk{index}-dev"), timeout).await? {
             return Ok(false);
         }

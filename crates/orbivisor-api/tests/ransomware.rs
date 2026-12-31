@@ -147,6 +147,7 @@ async fn an_encrypting_vm_opens_one_incident_and_stays_restrained() {
             at: 1,
             isolate: true,
             limit_writes,
+            by: None,
             applied_at: None,
             error: None,
         });
@@ -236,6 +237,14 @@ async fn touched_decoys_open_an_attack_and_are_placed_again_after_closing() {
         changed: vec!["/home/ann/.!accounts.docx".into()],
         missing: vec![],
     };
+    // 에이전트가 꺼진 동안 바뀌면 마지막으로 온전했던 때부터 의심한다.
+    env.hv.clear_decoys(web);
+    eventually("the silence", || {
+        matches!(decoys(web), Some(DecoyWatch::Unavailable { .. }))
+    })
+    .await;
+    let silent = unix_now();
+    tokio::time::sleep(Duration::from_millis(2100)).await;
     env.hv.set_decoys(web, touched);
     eventually("the attack", || !incidents(&env).is_empty()).await;
     let incident = incidents(&env).remove(0);
@@ -243,6 +252,7 @@ async fn touched_decoys_open_an_attack_and_are_placed_again_after_closing() {
         (incident.spec.vm, incident.status.level),
         (web, ThreatLevel::Attack)
     );
+    assert!(incident.spec.since <= silent, "{:?}", incident.spec);
 
     let mut status = incident.status.clone();
     status.closed = Some(Closed {
@@ -511,4 +521,31 @@ async fn every_vm_shows_how_it_is_watched() {
     policy(&env, false).await;
     assert_eq!(gaps().await, ["not-running", "starting"]);
     let _ = web;
+}
+
+/// 막은 VM은 복제하거나 다른 클러스터로 옮기지 못한다. 새 VM에는 막은 것이 따라가지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_contained_vm_is_not_copied_out() {
+    let env = Env::start().await;
+    let policy = policy(&env, false).await;
+    let web = running_vm(&env, "web").await;
+    let incident = open(&env, &policy, web, "web").await;
+    let admin = env.admin().await;
+    let act = |action: &str| format!("/ransomware-incidents/{incident}/actions/{action}");
+    let (status, got) = admin
+        .post(&act("contain"), json!({ "isolate": true }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["status"]["containment"]["by"], "admin");
+    let clone = json!({ "name": "copy" });
+    let (status, got) = admin.post("/vms/web/clone", clone.clone()).await;
+    assert_eq!(
+        (status, got["code"].as_str()),
+        (StatusCode::CONFLICT, Some("vm_contained")),
+        "{got}"
+    );
+    let (status, got) = admin.post(&act("release"), json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let (_, got) = admin.post("/vms/web/clone", clone).await;
+    assert_ne!(got["code"], "vm_contained", "{got}");
 }

@@ -215,7 +215,7 @@ async fn limit_disks(qmp: &QmpClient, write_bytes: u64) -> Result<(), DriverErro
     result
 }
 
-/// 디스크들을 잠깐 내보내 표본을 읽는다. 다른 일이 NBD 서버를 쓰고 있거나 새로 쓴 곳이 없으면 None이다.
+/// 디스크들을 잠깐 내보내 표본을 읽는다. 다른 일이 NBD 서버를 쓰고 있거나 마이그레이션 중이거나 새로 쓴 곳이 없으면 None이다.
 async fn read_samples(
     qmp: &QmpClient,
     nodes: &[String],
@@ -223,6 +223,11 @@ async fn read_samples(
     label: Option<&str>,
 ) -> Result<Option<u8>, DriverError> {
     clear_leftover(qmp, dir).await?;
+    // 보내는 VM의 디스크를 내보내고 있으면 넘기지 못한다.
+    let migration = qmp_call(qmp.query_migrate(), "QMP query-migrate").await?;
+    if migration.state != MigrationState::None && !migration.state.is_finished() {
+        return Ok(None);
+    }
     // 도는 백업은 서버를 켜 둔 채 문을 놓는다.
     if !store_backup::export_ids(qmp).await?.is_empty() {
         return Ok(None);

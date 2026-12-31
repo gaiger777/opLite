@@ -723,7 +723,7 @@ async fn advance(
 /// 다시 본다. 실행이 끝난 뒤
 /// 이미 지우기 Task를 만든 백업은 그 Task가 실패했어도 다음 실행이 끝날 때까지 다시 만들지 않는다. 잠긴 백업(계획 78 §3.2)은
 /// 오류로 세지 않고 건너뛰며 그 수를 `last_run.kept_locked`에 적는다(잠금이 끝나면 다음 tick에 지운다). 랜섬웨어 사건이 열린
-/// VM의 백업은 닫을 때까지 지우지 않는다(계획 203).
+/// VM의 백업 가운데 의심이 시작되기 전의 것은 닫을 때까지 지우지 않는다(계획 203).
 async fn prune_after_run(state: &AppState, id: Uuid) -> Result<(), ApiError> {
     let cluster = &state.cluster;
     let Some(job) = cluster.get::<BackupJobSpec>(id)? else {
@@ -747,7 +747,8 @@ async fn prune_after_run(state: &AppState, id: Uuid) -> Result<(), ApiError> {
         let Some(backup) = backups.iter().find(|b| b.id == id) else {
             continue;
         };
-        if held.contains(&backup.spec.vm) {
+        let trusted = |since: &u64| backup.status.created_at.is_none_or(|at| at <= *since);
+        if held.get(&backup.spec.vm).is_some_and(trusted) {
             continue;
         }
         if crate::backup_locks::locked(&policies, backup, now).is_some() {

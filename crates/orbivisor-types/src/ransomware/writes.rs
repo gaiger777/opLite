@@ -94,6 +94,12 @@ pub struct WatchRecord {
     /// 미끼 파일. 정책이 쓰지 않으면 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decoys: Option<DecoyWatch>,
+    /// 게스트에 둔 미끼가 있다. 에이전트가 답하지 않는 동안에도 나중에 치울 것을 잊지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub decoys_left: bool,
+    /// 미끼가 모두 온전했던 마지막 시각(유닉스 초)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decoys_intact_at: Option<u64>,
 }
 
 /// 게스트의 미끼 파일 상태

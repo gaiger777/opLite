@@ -81,6 +81,13 @@ impl Mount {
             && !self.fstype.starts_with("fuse")
     }
 
+    /// 네트워크나 다른 프로세스가 답해야 하는 파일 시스템인가. 답이 없으면 여는 쪽이 멈춘다. autofs는 열면 그런 것을 마운트한다.
+    pub fn is_remote(&self) -> bool {
+        REMOTE_TYPES.contains(&self.fstype.as_str())
+            || self.fstype.starts_with("fuse")
+            || self.fstype == "autofs"
+    }
+
     /// 얼릴 대상인가(디스크 파일 시스템이고 읽기 전용이 아님)
     pub fn freezable(&self) -> bool {
         self.is_disk() && !self.read_only

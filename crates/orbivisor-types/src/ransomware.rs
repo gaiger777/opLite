@@ -5,7 +5,7 @@
 
 pub mod writes;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -49,7 +49,7 @@ pub enum ThreatLevel {
     /// 디스크 쓰기가 암호화처럼 보인다.
     #[default]
     Suspected,
-    /// 미끼 파일이 바뀌었거나, 의심되는 쓰기 가운데 게스트 에이전트가 꺼졌다.
+    /// 미끼 파일이 바뀌었거나, 의심되는 쓰기 가운데 미끼가 사라지거나 게스트 에이전트가 꺼졌다.
     Attack,
 }
 
@@ -82,7 +82,7 @@ pub struct RansomwarePolicySpec {
     #[serde(default = "attack")]
     #[cfg_attr(feature = "openapi", schema(default = "attack"))]
     pub contain_at: ThreatLevel,
-    /// 한 시간에 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
+    /// 한 시간에 폴더마다 스스로 막는 VM 수(1~100). 넘으면 막지 않고 사람의 확인을 기다린다.
     #[serde(default = "default_max")]
     #[cfg_attr(feature = "openapi", schema(default = 3, minimum = 1, maximum = 100))]
     pub max_contained: u32,
@@ -212,12 +212,11 @@ pub struct Evidence {
 }
 
 impl Evidence {
-    /// 신호가 뜻하는 단계. 신호가 없으면 None이다. 미끼 하나만 사라진 것은 사람이 지웠을 수 있어 의심이다.
+    /// 신호가 뜻하는 단계. 신호가 없으면 None이다. 미끼가 사라지기만 한 것은 청소나 동기화가 지웠을 수 있어 의심이고, 의심되는
+    /// 쓰기와 함께면 공격이다.
     pub fn level(&self) -> Option<ThreatLevel> {
-        let touched = |c: &CanarySignal| !c.changed.is_empty() || c.missing.len() > 1;
-        if self.canary.as_ref().is_some_and(touched)
-            || (self.writes.is_some() && self.agent_stopped)
-        {
+        let changed = (self.canary.as_ref()).is_some_and(|c| !c.changed.is_empty());
+        if changed || (self.writes.is_some() && (self.canary.is_some() || self.agent_stopped)) {
             return Some(ThreatLevel::Attack);
         }
         (self.canary.is_some() || self.writes.is_some()).then_some(ThreatLevel::Suspected)
@@ -341,6 +340,10 @@ pub struct Containment {
     pub isolate: bool,
     /// 디스크 쓰기를 늦춤
     pub limit_writes: bool,
+    /// 막은 사람. 정책이 막았거나 한도를 넘어 기다리면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub by: Option<String>,
     /// 노드가 실제로 막은 시각. `on`인데 없으면 아직이다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
@@ -484,11 +487,15 @@ impl RansomwareIncident {
     }
 }
 
-/// 열린 사건이 있는 VM들. 사건을 닫을 때까지 보존 규칙이 이 VM의 복구 지점을 지우지 않는다.
-pub fn held(incidents: &[RansomwareIncident]) -> BTreeSet<Uuid> {
-    (incidents.iter().filter(|i| i.status.is_open()))
-        .map(|i| i.spec.vm)
-        .collect()
+/// 열린 사건이 있는 VM들과 의심이 시작된 시각. 사건을 닫을 때까지 보존 규칙이 그 앞에 만든 복구 지점을 지우지 않는다. 뒤에 만든 것은
+/// 끝없이 쌓이지 않게 평소대로 지운다.
+pub fn held(incidents: &[RansomwareIncident]) -> BTreeMap<Uuid, u64> {
+    let mut out = BTreeMap::new();
+    for i in incidents.iter().filter(|i| i.status.is_open()) {
+        let since: &mut u64 = out.entry(i.spec.vm).or_default();
+        *since = i.spec.since.max(*since);
+    }
+    out
 }
 
 /// VM `vm`의 열린 사건이 있으면, 이 시각 뒤에 만든 복구 지점은 믿지 않는다.
@@ -550,14 +557,21 @@ pub fn respond(
     (status.snapshot.is_none() && policy.is_some_and(|p| p.snapshot)).then_some(Response::Snapshot)
 }
 
-/// 정책 `policy`가 지난 한 시간에 막은 VM 수. 한 VM이 여러 번 막혀도 하나로 센다(다른 VM의 몫을 쓰지 못한다).
-pub fn contained_recently(incidents: &[RansomwareIncident], policy: Uuid, now: u64) -> usize {
+/// 정책 `policy`가 지난 한 시간에 `vms`(한 폴더의 VM들) 가운데 스스로 막은 수. 한 VM이 여러 번 막혀도 하나로 세고, 사람이 막은 것은
+/// 세지 않는다. 폴더마다 세므로 한 폴더의 주인이 자기 VM으로 다른 폴더의 몫을 쓰지 못한다.
+pub fn contained_recently(
+    incidents: &[RansomwareIncident],
+    policy: Uuid,
+    vms: &BTreeSet<Uuid>,
+    now: u64,
+) -> usize {
     let vms: BTreeSet<Uuid> = incidents
         .iter()
-        .filter(|i| i.spec.policy == policy)
+        .filter(|i| i.spec.policy == policy && vms.contains(&i.spec.vm))
         .filter(|i| {
-            (i.status.containment.as_ref())
-                .is_some_and(|c| c.state != ContainState::Held && c.at + CONTAIN_WINDOW_SECS > now)
+            (i.status.containment.as_ref()).is_some_and(|c| {
+                c.state != ContainState::Held && c.by.is_none() && c.at + CONTAIN_WINDOW_SECS > now
+            })
         })
         .map(|i| i.spec.vm)
         .collect();

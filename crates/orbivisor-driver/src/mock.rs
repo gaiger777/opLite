@@ -1302,6 +1302,11 @@ impl MockHypervisor {
         self.state.lock().unwrap().decoys.insert(id, decoys);
     }
 
+    /// VM `id`의 미끼 파일 상태를 지운다(답하지 않는 에이전트).
+    pub fn clear_decoys(&self, id: Uuid) {
+        self.state.lock().unwrap().decoys.remove(&id);
+    }
+
     /// VM `id`에 부른 `guest_decoys`의 (둘지, 번호)(차례대로)
     pub fn decoy_calls(&self, id: Uuid) -> Vec<(bool, u64)> {
         let st = self.state.lock().unwrap();

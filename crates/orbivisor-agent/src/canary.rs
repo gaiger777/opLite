@@ -3,6 +3,9 @@
 //!
 //! 폴더의 주인은 에이전트보다 권한이 낮다. 그래서 파일은 새로만 만들고, 링크를 따라가지 않으며, 정한 크기만 읽고, 지울 때는 해시가
 //! 같은 것만 지운다. 파일의 주인은 폴더의 주인으로 한다. 그래야 그 사용자로 도는 암호화 프로그램이 건드린다.
+//!
+//! 사용자를 지우거나 폴더가 아직 마운트되지 않아 폴더째 없는 미끼는 건드려진 것이 아니라 잊을 것이다. 네트워크 파일 시스템에는 두지
+//! 않는다. 여러 VM이 같은 파일을 보고, 서버가 답하지 않으면 에이전트가 멈춘다.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -10,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::parse::Mount;
 use crate::policy::sha256_hex;
 use crate::proto::CmdError;
 
@@ -28,6 +32,9 @@ const STATE_FILE: &str = "decoys.json";
 struct Decoy {
     path: PathBuf,
     sha256: String,
+    /// 둔 폴더의 파일 시스템([`device`])
+    #[serde(default)]
+    device: u64,
 }
 
 /// 에이전트의 설정 디렉터리에 두는 기록
@@ -65,6 +72,8 @@ impl Canary {
         let epoch = args["epoch"].as_u64().unwrap_or(0);
         let old = self.load();
         let mut state = old.clone();
+        let mounts = mounts();
+        state.decoys.retain(|d| !is_remote(&mounts, &d.path));
         if !enabled {
             state.decoys.iter().for_each(remove);
             if self.state_path.exists() {
@@ -73,11 +82,12 @@ impl Canary {
             }
             return Ok(json!({ "placed": 0, "changed": [], "missing": [] }));
         }
+        state.decoys.retain_mut(is_here);
         if state.epoch != epoch {
             state.epoch = epoch;
             state.decoys.retain(|d| matches!(look(d), Seen::Same));
         }
-        for folder in self.folders() {
+        for folder in self.folders(&mounts) {
             place(&folder, &mut state.decoys);
         }
         if state != old {
@@ -111,17 +121,27 @@ impl Canary {
     }
 
     #[cfg(unix)]
-    fn folders(&self) -> Vec<PathBuf> {
-        let mut out = subfolders(&self.root.join("home"));
+    fn folders(&self, mounts: &[Mount]) -> Vec<PathBuf> {
+        let mut home = self.root.join("home");
+        // ostree 배포판의 `/home`은 `var/home`을 가리키는 링크다.
+        if !is_remote(mounts, &home)
+            && let Ok(to) = std::fs::read_link(&home)
+        {
+            home = self.root.join(to);
+        }
+        let mut out = match is_remote(mounts, &home) {
+            true => Vec::new(),
+            false => subfolders(&home),
+        };
         out.push(self.root.join("srv"));
-        // 링크인 폴더는 두지 않는다(다른 곳을 가리킬 수 있다).
-        out.retain(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()));
+        // 링크인 폴더에는 두지 않는다(다른 곳을 가리킬 수 있다).
+        out.retain(|p| !is_remote(mounts, p) && device(p).is_some());
         out.truncate(MAX_FOLDERS);
         out
     }
 
     #[cfg(windows)]
-    fn folders(&self) -> Vec<PathBuf> {
+    fn folders(&self, _mounts: &[Mount]) -> Vec<PathBuf> {
         let users = match self.root == Path::new("/") {
             true => PathBuf::from(r"C:\Users"),
             false => self.root.join("Users"),
@@ -130,10 +150,51 @@ impl Canary {
             .into_iter()
             .flat_map(|user| ["Documents", "Desktop"].map(|f| user.join(f)))
             .collect();
-        out.retain(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()));
+        out.retain(|p| device(p).is_some());
         out.truncate(MAX_FOLDERS);
         out
     }
+}
+
+/// 마운트된 파일 시스템들. Linux가 아니면 비어 있다.
+fn mounts() -> Vec<Mount> {
+    let text = match cfg!(target_os = "linux") {
+        true => std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(),
+        false => String::new(),
+    };
+    crate::parse::mountinfo(&text)
+}
+
+/// 경로가 네트워크 파일 시스템에 있는가. 경로를 열지 않고 마운트 목록으로만 본다.
+fn is_remote(mounts: &[Mount], path: &Path) -> bool {
+    let over = mounts.iter().filter(|m| path.starts_with(&m.mountpoint));
+    // 같은 곳에 겹쳐 마운트했으면 나중 것이 보인다.
+    over.max_by_key(|m| Path::new(&m.mountpoint).components().count())
+        .is_some_and(Mount::is_remote)
+}
+
+/// 폴더가 놓인 파일 시스템의 번호. 폴더가 없거나 링크면 None이다.
+fn device(folder: &Path) -> Option<u64> {
+    let m = std::fs::symlink_metadata(folder)
+        .ok()
+        .filter(|m| m.is_dir())?;
+    #[cfg(unix)]
+    return Some(std::os::unix::fs::MetadataExt::dev(&m));
+    #[cfg(windows)]
+    return Some(u64::from(m.file_type().is_symlink()));
+}
+
+/// 미끼를 둔 폴더가 그대로 있는가. 폴더째 없거나, 미끼가 없는데 폴더가 다른 파일 시스템이면(마운트 전이거나 푼 뒤) 아니다.
+fn is_here(decoy: &mut Decoy) -> bool {
+    let Some(now) = decoy.path.parent().and_then(device) else {
+        return false;
+    };
+    // 번호는 다시 켜면 바뀔 수 있다.
+    if decoy.device != now && matches!(look(decoy), Seen::Missing) {
+        return false;
+    }
+    decoy.device = now;
+    true
 }
 
 /// 바로 아래 폴더들(이름순)
@@ -147,6 +208,12 @@ fn subfolders(dir: &Path) -> Vec<PathBuf> {
 
 /// 폴더에 없는 미끼를 둔다. 둘 수 없는 폴더(읽기 전용, 가득 참)는 건너뛰고 다음에 다시 본다.
 fn place(folder: &Path, decoys: &mut Vec<Decoy>) {
+    let device = device(folder).unwrap_or_default();
+    let decoy = |path, sha256| Decoy {
+        path,
+        sha256,
+        device,
+    };
     for (name, extension) in NAMES.iter().zip(EXTENSIONS) {
         let ours = |d: &Decoy| {
             let file = d.path.file_name().and_then(|n| n.to_str());
@@ -163,7 +230,7 @@ fn place(folder: &Path, decoys: &mut Vec<Decoy>) {
             let path = folder.join(format!("{name}{suffix}.{extension}"));
             match create(&path) {
                 Ok(sha256) => {
-                    decoys.push(Decoy { path, sha256 });
+                    decoys.push(decoy(path, sha256));
                     break;
                 }
                 // 기록을 잃은 우리 파일이면 다시 쓰고, 남의 것이거나 건드려진 것이면 다른 이름으로 둔다.
@@ -173,7 +240,7 @@ fn place(folder: &Path, decoys: &mut Vec<Decoy>) {
                         && content.len() == SIZE
                     {
                         let sha256 = sha256_hex(&content);
-                        decoys.push(Decoy { path, sha256 });
+                        decoys.push(decoy(path, sha256));
                         break;
                     }
                 }
@@ -199,8 +266,8 @@ fn create(path: &Path) -> std::io::Result<String> {
     }
     content.truncate(SIZE);
     let mut file = open_new(path)?;
-    if let Err(e) = give_to_owner(&file, path).and_then(|()| file.write_all(&content)) {
-        let _ = std::fs::remove_file(path);
+    if let Err(e) = settle(&file, path).and_then(|()| file.write_all(&content)) {
+        discard(&file, path);
         return Err(e);
     }
     Ok(sha256_hex(&content))
@@ -219,17 +286,19 @@ fn open_new(path: &Path) -> std::io::Result<std::fs::File> {
 #[cfg(windows)]
 fn open_new(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
-    const HIDDEN: u32 = 0x2;
+    use windows_sys::Win32::Foundation::GENERIC_WRITE;
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_ATTRIBUTE_HIDDEN};
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .attributes(HIDDEN)
+        .access_mode(GENERIC_WRITE | DELETE)
+        .attributes(FILE_ATTRIBUTE_HIDDEN)
         .open(path)
 }
 
-/// 폴더의 주인에게 준다.
+/// 새 파일을 폴더의 주인에게 준다.
 #[cfg(unix)]
-fn give_to_owner(file: &std::fs::File, path: &Path) -> std::io::Result<()> {
+fn settle(file: &std::fs::File, path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     let Some(folder) = path.parent() else {
         return Ok(());
@@ -241,15 +310,61 @@ fn give_to_owner(file: &std::fs::File, path: &Path) -> std::io::Result<()> {
     std::os::unix::fs::fchown(file, Some(owner.uid()), Some(owner.gid()))
 }
 
-/// Windows의 파일은 폴더의 권한을 물려받는다.
+/// 새 파일이 정말 그 자리에 있는지 본다. 폴더의 주인은 만드는 사이에 자기 폴더를 다른 곳을 가리키는 접합점(junction)으로 바꿀 수
+/// 있다. 권한은 폴더에서 물려받는다.
 #[cfg(windows)]
-fn give_to_owner(_file: &std::fs::File, _path: &Path) -> std::io::Result<()> {
-    Ok(())
+fn settle(file: &std::fs::File, path: &Path) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+    let mut name = [0u16; 1024];
+    // SAFETY: 열려 있는 파일의 핸들과 버퍼의 크기를 준다.
+    let len = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+            0,
+        )
+    };
+    let real = name.get(..len as usize).map(String::from_utf16_lossy);
+    let want = path.to_string_lossy();
+    match real.is_some_and(|r| r.trim_start_matches(r"\\?\").eq_ignore_ascii_case(&want)) {
+        true => Ok(()),
+        false => Err(std::io::Error::other("the folder leads somewhere else")),
+    }
+}
+
+/// 열어 둔 파일을 지운다.
+#[cfg(unix)]
+fn discard(_file: &std::fs::File, path: &Path) {
+    let _ = std::fs::remove_file(path);
+}
+
+/// 열어 둔 바로 그 파일을 지운다. 경로로 지우면 폴더가 그사이 다른 곳을 가리킬 수 있다.
+#[cfg(windows)]
+fn discard(file: &std::fs::File, _path: &Path) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
+    };
+    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: 열려 있는 파일의 핸들과 정보의 크기를 준다. 실패하면 파일이 남을 뿐이다.
+    unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const info).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        );
+    }
 }
 
 /// 링크를 따라가지 않고 [`SIZE`]보다 한 바이트만 더 읽는다. 보통 파일이 아니면 오류다.
 fn read(path: &Path) -> std::io::Result<Vec<u8>> {
-    let file = open_existing(path)?;
+    content(&open_existing(path)?)
+}
+
+fn content(file: &std::fs::File) -> std::io::Result<Vec<u8>> {
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }
@@ -269,12 +384,31 @@ fn open_existing(path: &Path) -> std::io::Result<std::fs::File> {
 
 #[cfg(windows)]
 fn open_existing(path: &Path) -> std::io::Result<std::fs::File> {
+    use windows_sys::Win32::Foundation::GENERIC_READ;
+    open_with(path, GENERIC_READ)
+}
+
+#[cfg(windows)]
+fn open_with(path: &Path, access: u32) -> std::io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
-    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
     std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(OPEN_REPARSE_POINT)
+        .access_mode(access)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
+}
+
+/// 읽고 지울 수 있게 연다.
+#[cfg(unix)]
+fn open_to_discard(path: &Path) -> std::io::Result<std::fs::File> {
+    open_existing(path)
+}
+
+#[cfg(windows)]
+fn open_to_discard(path: &Path) -> std::io::Result<std::fs::File> {
+    use windows_sys::Win32::Foundation::GENERIC_READ;
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    open_with(path, GENERIC_READ | DELETE)
 }
 
 fn look(decoy: &Decoy) -> Seen {
@@ -305,8 +439,10 @@ fn renamed(path: &Path) -> bool {
 
 /// 우리가 둔 그대로일 때만 지운다.
 fn remove(decoy: &Decoy) {
-    if matches!(look(decoy), Seen::Same) {
-        let _ = std::fs::remove_file(&decoy.path);
+    if let Ok(file) = open_to_discard(&decoy.path)
+        && content(&file).is_ok_and(|c| sha256_hex(&c) == decoy.sha256)
+    {
+        discard(&file, &decoy.path);
     }
 }
 
@@ -415,6 +551,42 @@ mod tests {
         let before = g.files();
         g.check(true, 0);
         assert_eq!(g.files(), before);
+    }
+
+    /// 사용자를 지우거나 폴더가 아직 마운트되지 않은 것은 공격이 아니다.
+    #[test]
+    fn decoys_gone_with_their_folder_are_forgotten() {
+        let g = Guest::new();
+        g.check(true, 0);
+        std::fs::remove_dir_all(g.path("home/ann")).unwrap();
+        assert_eq!(g.check(true, 0), (4, vec![], vec![]));
+        // `/srv`에 다른 파일 시스템이 보인다.
+        let mut state = g.canary.load();
+        (state.decoys.iter_mut()).for_each(|d| d.device += 1);
+        g.canary.save(&state).unwrap();
+        for name in [".!accounts.docx", ".~records.xlsx"] {
+            std::fs::remove_file(g.path("srv").join(name)).unwrap();
+        }
+        assert_eq!(g.check(true, 0), (4, vec![], vec![]));
+        assert!(g.path("srv/.!accounts.docx").exists());
+        // 번호만 바뀐 폴더에서는 그 뒤에 지운 것을 본다.
+        std::fs::remove_file(g.path("home/bob/.!accounts.docx")).unwrap();
+        assert_eq!(g.check(true, 0).2, ["home/bob/.!accounts.docx"]);
+    }
+
+    #[test]
+    fn network_file_systems_are_left_alone() {
+        let mounts = crate::parse::mountinfo(
+            "1 0 253:0 / / rw - xfs /dev/vda1 rw\n\
+             2 1 0:40 / /home rw - nfs4 nas:/home rw\n\
+             3 1 0:41 / /srv rw - autofs systemd-1 rw\n\
+             4 1 253:1 / /srv rw - ext4 /dev/vdb1 rw\n\
+             5 1 0:42 / /srv/www rw - fuse.sshfs web:/ rw\n",
+        );
+        let remote = |p: &str| is_remote(&mounts, Path::new(p));
+        assert!(remote("/home") && remote("/home/ann/x") && remote("/srv/www/x"));
+        assert!(!remote("/srv/x") && !remote("/homes") && !remote("/etc"));
+        assert!(!is_remote(&[], Path::new("/home")));
     }
 
     /// 폴더의 주인이 심은 링크나 파이프로 에이전트가 다른 파일을 쓰거나 읽거나 멈추지 않는다.

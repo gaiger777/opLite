@@ -1320,10 +1320,12 @@ pub(crate) fn plan_clone(
             ));
         }
     }
+    let mut made_at = None;
     let (snapshot, spec) = match &req.snapshot {
         Some(key) => {
             let snapshot = find_snapshot(state, vm, key)?;
             check_ready(&snapshot)?;
+            made_at = snapshot.status.created_at;
             // 격리는 지금 것이다(되돌리기와 같다): 볼륨의 종류가 지금 격리를 따른다.
             let spec = VmSpec {
                 container: vm.spec.container,
@@ -1333,6 +1335,12 @@ pub(crate) fn plan_clone(
         }
         None => (None, vm.spec.clone()),
     };
+    // 막은 VM의 지금 상태로 막히지 않은 VM을 만들지 않는다(계획 203). 의심 앞의 스냅샷은 복구하는 데 쓴다.
+    let distrust = crate::ransomware::distrust_after(&state.cluster, vm.id)?;
+    let trusted = |at: u64| distrust.is_none_or(|after| at <= after);
+    if !made_at.is_some_and(trusted) {
+        crate::ransomware::refuse_contained(&state.cluster, vm, "cloning it")?;
+    }
     // 스냅샷을 고르지 않았으면 전원과 상관없이 임시 스냅샷을 찍어 거기서 복제한다(계획 157). 템플릿은 스냅샷이 없고 늘 꺼져
     // 있다. 스냅샷을 찍을 수 없는 VM(raw 디스크, 로컬 디스크 복제 중, 옛 노드가 있음)도 꺼져 있으면 지금 상태에서 복제한다.
     let auto_snapshot = if snapshot.is_some() || vm.spec.template {

@@ -17,7 +17,7 @@ use orbivisor_peer::{WriteWatchReply, WriteWatchRequest, WriteWatchSource};
 use orbivisor_types::guest_tools::clip;
 use orbivisor_types::node::{NodeSpec, RANSOMWARE_GUARD};
 use orbivisor_types::ransomware::writes::{
-    DecoyWatch, Minute, QUIET_BYTES, STREAK, WatchRecord, WriteGuard,
+    DecoyWatch, Minute, QUIET_BYTES, WatchRecord, WriteGuard,
 };
 use orbivisor_types::ransomware::{
     CanarySignal, Evidence, MAX_REASON, RansomwareIncident, RansomwareIncidentSpec,
@@ -26,7 +26,7 @@ use orbivisor_types::ransomware::{
 };
 use orbivisor_types::resource::Resource;
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
-use tokio::sync::{Semaphore, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, Semaphore, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
 use uuid::Uuid;
 
@@ -36,6 +36,8 @@ use crate::state::AppState;
 
 /// 다른 노드에 평소를 묻는 시간
 const ASK_TIMEOUT: Duration = Duration::from_secs(3);
+/// 사건을 적기 전에 이 노드의 목록이 최신이 되기를 기다리는 시간
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub struct RansomwareWatchConfig {
@@ -78,9 +80,17 @@ struct Watched {
     at: u64,
     /// 이 노드에서 지금 도는 QEMU의 마지막 계수. 처음 보거나 다시 켰거나 옮겨 왔으면 없다.
     last: Option<(Instant, DiskCounters)>,
+    /// 이 노드에 온 뒤로 다른 노드에 평소를 물었는가
+    met: bool,
+    /// 의심스럽거나 재지 못한 쓰기가 이어지기 시작한 시각(유닉스 초)
+    suspicious_since: Option<u64>,
     /// 의심스러운 쓰기가 시작되기 전에 게스트 에이전트가 포트를 열고 있었는가
     agent_open: Option<bool>,
     decoys: Option<DecoyWatch>,
+    /// 게스트에 둔 미끼가 있다(지금 에이전트가 답하지 않더라도).
+    decoys_left: bool,
+    /// 미끼가 모두 온전했던 마지막 시각(유닉스 초)
+    decoys_intact_at: Option<u64>,
     /// 미끼를 마지막으로 본 때
     decoys_at: Option<Instant>,
 }
@@ -91,6 +101,8 @@ impl Watched {
             guard: WriteGuard::new(r.baseline),
             at: r.at,
             decoys: r.decoys,
+            decoys_left: r.decoys_left,
+            decoys_intact_at: r.decoys_intact_at,
             ..Self::default()
         }
     }
@@ -128,6 +140,8 @@ impl WriteWatchBook {
                 watch: w.guard.watch(),
                 baseline: w.guard.baseline().clone(),
                 decoys: w.decoys.clone(),
+                decoys_left: w.decoys_left,
+                decoys_intact_at: w.decoys_intact_at,
             })
             .collect()
     }
@@ -141,13 +155,28 @@ impl WriteWatchBook {
         }
     }
 
-    /// 지금 계수를 넣고 앞의 계수와의 차이(쓴 양, 읽은 양)를 돌려준다. 앞의 것이 없거나 계수가 다시 시작했으면 None이다.
-    fn count(&self, vm: Uuid, at: Instant, now: DiskCounters) -> Option<(u64, u64)> {
+    /// 지금 계수를 넣고 앞의 계수와의 차이(쓴 양, 읽은 양)를 돌려준다. 표본이 밀려 `period`보다 오래 지났으면 `period` 동안의 양으로
+    /// 줄인다. 앞의 것이 없거나 계수가 다시 시작했으면 None이다.
+    fn count(
+        &self,
+        vm: Uuid,
+        at: Instant,
+        now: DiskCounters,
+        period: Duration,
+    ) -> Option<(u64, u64)> {
         let mut vms = self.vms.lock().unwrap();
         let watched = vms.entry(vm).or_default();
-        let since = |(_, last): (Instant, DiskCounters)| {
+        let since = |(before, last): (Instant, DiskCounters)| {
+            let share = match at.saturating_duration_since(before) {
+                passed if passed > period => period.as_secs_f64() / passed.as_secs_f64(),
+                _ => 1.0,
+            };
             let written = now.wr_bytes.checked_sub(last.wr_bytes)?;
-            Some((written, now.rd_bytes.checked_sub(last.rd_bytes)?))
+            let read = now.rd_bytes.checked_sub(last.rd_bytes)?;
+            Some((
+                (written as f64 * share) as u64,
+                (read as f64 * share) as u64,
+            ))
         };
         let passed = watched.last.replace((at, now)).and_then(since);
         if passed.is_none() {
@@ -205,6 +234,7 @@ impl RansomwareWatch {
         let (shutdown, rx) = oneshot::channel();
         let watch = Arc::new(Watch {
             samples: Semaphore::new(config.parallel),
+            reports: AsyncMutex::default(),
             state,
             book,
             config,
@@ -226,6 +256,8 @@ struct Watch {
     book: Arc<WriteWatchBook>,
     config: RansomwareWatchConfig,
     samples: Semaphore,
+    /// 쓰기와 미끼의 신호가 함께 와도 VM의 사건을 하나만 열게 한다.
+    reports: AsyncMutex<()>,
 }
 
 async fn run(watch: Arc<Watch>, mut shutdown: oneshot::Receiver<()>) {
@@ -308,13 +340,15 @@ impl Watch {
         let (_, mut vms) = cluster.list::<VmSpec>()?;
         vms.retain(|vm| {
             vm.status.node == Some(me)
-                && vm.status.phase == VmPhase::Running
+                && matches!(vm.status.phase, VmPhase::Running | VmPhase::Migrating)
                 && vm.spec.container.is_none()
         });
         let (_, incidents) = cluster.list::<RansomwareIncidentSpec>()?;
         for vm in &vms {
             self.contain(vm, &incidents).await;
         }
+        // 보내는 동안에는 NBD와 비트맵을 마이그레이션이 쓰므로 막기만 한다.
+        vms.retain(|vm| vm.status.phase == VmPhase::Running);
         let (_, policies) = cluster.list::<RansomwarePolicySpec>()?;
         let now = now();
         let looks: Vec<Look> = (vms.into_iter())
@@ -334,8 +368,7 @@ impl Watch {
             let passed =
                 |at: Option<Instant>, period: Duration| at.is_none_or(|at| at.elapsed() >= period);
             let decoys = look.policy.as_ref().is_some_and(|p| p.spec.canary);
-            let placed = |w: &Watched| matches!(w.decoys, Some(DecoyWatch::Placed { .. }));
-            if (decoys || watched.is_some_and(placed))
+            if (decoys || watched.is_some_and(|w| w.decoys_left))
                 && passed(watched.and_then(|w| w.decoys_at), self.config.decoy_period)
             {
                 due.push(Look {
@@ -344,14 +377,19 @@ impl Watch {
                 });
             }
             let last = watched.and_then(|w| w.last.as_ref()).map(|(at, _)| *at);
-            if look.policy.is_some() && passed(last, self.config.period) {
+            // FT는 두 쪽의 블록 장치가 같아야 하므로 표본을 뜨지 않는다.
+            if look.policy.is_some()
+                && look.vm.spec.ft.is_none()
+                && passed(last, self.config.period)
+            {
                 due.push(look);
             }
         }
         Ok(due)
     }
 
-    /// 이 노드에서 처음 보는 VM의 평소를 다른 노드에서 이어받는다. 여기를 떠난 VM은 다시 오면 처음 보는 것이 된다.
+    /// 이 노드에서 처음 보는 VM의 평소를 다른 노드에서 이어받는다. 한 번만 묻고, 답하지 않은 노드의 것은 다시 배운다. 여기를 떠난 VM은
+    /// 다시 오면 처음 보는 것이 된다.
     async fn meet(&self, looks: &[Look]) -> Result<(), ClusterError> {
         let new: Vec<Uuid> = {
             let here: BTreeSet<Uuid> = looks.iter().map(|l| l.vm.id).collect();
@@ -360,16 +398,22 @@ impl Watch {
                 if !here.contains(id) {
                     watched.last = None;
                     watched.decoys_at = None;
+                    watched.met = false;
                 }
             }
-            let seen = |id: &Uuid| vms.get(id).is_some_and(|w| w.last.is_some());
-            here.into_iter().filter(|id| !seen(id)).collect()
+            here.into_iter()
+                .filter(|id| !vms.get(id).is_some_and(|w| w.met))
+                .collect()
         };
         if new.is_empty() {
             return Ok(());
         }
-        for (_, records) in ask_others(&self.state, new).await? {
+        for (_, records) in ask_others(&self.state, new.clone()).await? {
             records.into_iter().for_each(|r| self.book.take_over(r));
+        }
+        let mut vms = self.book.vms.lock().unwrap();
+        for id in new {
+            vms.entry(id).or_default().met = true;
         }
         Ok(())
     }
@@ -433,7 +477,8 @@ impl Watch {
                 return;
             }
         };
-        let Some((written, read)) = self.book.count(vm.id, at, counters) else {
+        let period = self.config.period;
+        let Some((written, read)) = self.book.count(vm.id, at, counters, period) else {
             return;
         };
         let mut incompressible = None;
@@ -454,29 +499,34 @@ impl Watch {
         };
         let open = hv.guest_agent_open(vm.id).await.unwrap_or_default();
         let now = now();
-        let (signal, agent_stopped) = {
+        let unmeasured = written >= QUIET_BYTES && incompressible.is_none();
+        let (signal, agent_stopped, since) = {
             let mut vms = self.book.vms.lock().unwrap();
             let watched = vms.entry(vm.id).or_default();
             watched.at = now;
             let signal = watched.guard.observe(minute, look.tolerated);
             // 의심되는 쓰기가 이어지는 동안에는 그 앞의 상태를 남긴다(처음 보는 VM이면 지금 것부터).
             let calm = signal.is_none() && !watched.guard.is_alert();
+            let first = now.saturating_sub(period.as_secs());
+            watched.suspicious_since = match calm && !unmeasured {
+                true => None,
+                false => watched.suspicious_since.or(Some(first)),
+            };
             if calm || watched.agent_open.is_none() {
                 watched.agent_open = open;
             }
             let stopped = watched.agent_open == Some(true) && open == Some(false);
-            (signal, stopped)
+            (signal, stopped, watched.suspicious_since.unwrap_or(first))
         };
         let Some(signal) = signal else {
             return;
         };
-        let since = now.saturating_sub(STREAK as u64 * self.config.period.as_secs());
         let evidence = Evidence {
             writes: Some(signal),
             agent_stopped,
             ..Default::default()
         };
-        if let Err(e) = report(&self.state.cluster, look, evidence, since).await {
+        if let Err(e) = self.report(look, evidence, since).await {
             tracing::error!(vm = %vm.name, error = %e, "cannot record a suspected ransomware attack");
         }
     }
@@ -488,8 +538,9 @@ impl Watch {
         let answer = (self.state.hv)
             .guest_decoys(vm.id, wanted, look.epoch)
             .await;
+        let removed = !wanted && answer.is_ok();
         let (decoys, signal) = match answer {
-            Ok(_) if !wanted => (None, None),
+            _ if !wanted => (None, None),
             Ok(Some(d)) => (
                 Some(DecoyWatch::Placed { files: d.placed }),
                 CanarySignal::from_guest(d.changed, d.missing),
@@ -504,16 +555,25 @@ impl Watch {
                 (Some(DecoyWatch::Unavailable { reason }), None)
             }
         };
-        {
+        let now = now();
+        let intact_at = {
             let mut vms = self.book.vms.lock().unwrap();
             let watched = vms.entry(vm.id).or_default();
+            watched.at = now;
             watched.decoys_at = Some(Instant::now());
-            // 답하지 않아도 둔 것은 남아 있다. 치울 것을 잊지 않게 그대로 둔다.
-            let placed = matches!(watched.decoys, Some(DecoyWatch::Placed { .. }));
-            if !placed || !matches!(decoys, Some(DecoyWatch::Unavailable { .. })) {
-                watched.decoys = decoys;
+            match (&decoys, removed) {
+                (_, true) => (watched.decoys_left, watched.decoys_intact_at) = (false, None),
+                (Some(DecoyWatch::Placed { .. }), _) => {
+                    watched.decoys_left = true;
+                    if signal.is_none() {
+                        watched.decoys_intact_at = Some(now);
+                    }
+                }
+                _ => {}
             }
-        }
+            watched.decoys = decoys;
+            watched.decoys_intact_at
+        };
         let Some(signal) = signal else {
             return;
         };
@@ -521,10 +581,25 @@ impl Watch {
             canary: Some(signal),
             ..Default::default()
         };
-        let since = now().saturating_sub(self.config.decoy_period.as_secs());
-        if let Err(e) = report(&self.state.cluster, look, evidence, since).await {
+        // 에이전트가 꺼져 있던 동안 바뀌었으면 마지막으로 온전했던 때부터 의심한다.
+        let checked = now.saturating_sub(self.config.decoy_period.as_secs());
+        let since = intact_at.map_or(checked, |at| at.min(checked));
+        if let Err(e) = self.report(look, evidence, since).await {
             tracing::error!(vm = %vm.name, error = %e, "cannot record touched decoy files");
         }
+    }
+
+    /// 신호를 VM의 열린 사건에 더한다. 없으면 연다.
+    async fn report(
+        &self,
+        look: &Look,
+        evidence: Evidence,
+        since: u64,
+    ) -> Result<(), ClusterError> {
+        let _one = self.reports.lock().await;
+        // 앞의 신호가 막 연 사건이 이 노드에도 보이게 한다.
+        self.state.cluster.read_index(READ_TIMEOUT).await?;
+        report(&self.state.cluster, look, evidence, since).await
     }
 }
 
@@ -567,7 +642,6 @@ pub(super) async fn ask_others(
     Ok(answers.into_iter().flatten().collect())
 }
 
-/// 신호를 VM의 열린 사건에 더한다. 없으면 연다.
 async fn report(
     cluster: &Cluster,
     look: &Look,
@@ -638,6 +712,8 @@ mod tests {
                 watch: WriteWatch::Watching,
                 baseline: serde_json::from_value::<Baseline>(baseline).unwrap(),
                 decoys: None,
+                decoys_left: false,
+                decoys_intact_at: None,
             }
         };
         let minutes = || book.records()[0].baseline.minutes();
@@ -660,17 +736,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let book = WriteWatchBook::open(dir.path().join("write-watch.json"));
         let vm = Uuid::now_v7();
-        let mut count = |written, read| {
+        let start = Instant::now();
+        let count = |secs, written, read| {
             let counters = DiskCounters {
                 wr_bytes: written,
                 rd_bytes: read,
                 ..Default::default()
             };
-            book.count(vm, Instant::now(), counters)
+            let at = start + Duration::from_secs(secs);
+            book.count(vm, at, counters, Duration::from_secs(60))
         };
-        assert_eq!(count(100, 50), None);
-        assert_eq!(count(160, 55), Some((60, 5)));
-        assert_eq!(count(10, 60), None);
-        assert_eq!(count(15, 60), Some((5, 0)));
+        assert_eq!(count(0, 100, 50), None);
+        assert_eq!(count(60, 160, 55), Some((60, 5)));
+        assert_eq!(count(120, 10, 60), None);
+        assert_eq!(count(180, 15, 60), Some((5, 0)));
+        assert_eq!(count(300, 215, 160), Some((100, 50)), "two minutes passed");
     }
 }

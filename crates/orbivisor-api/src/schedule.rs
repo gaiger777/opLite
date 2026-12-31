@@ -306,7 +306,7 @@ async fn tick(
         return;
     };
     // 랜섬웨어 사건이 열린 VM(계획 203)은 닫을 때까지 스냅샷을 지우지도 만들지도 않는다. 지우지 않으면서 만들면 끝없이 쌓인다.
-    vms.retain(|vm| !held.contains(&vm.id));
+    vms.retain(|vm| !held.contains_key(&vm.id));
     attempts.retain(|id, _| vms.iter().any(|vm| vm.id == *id));
     let now = now_secs();
     for s in expired(&snapshots, &tasks, now) {
