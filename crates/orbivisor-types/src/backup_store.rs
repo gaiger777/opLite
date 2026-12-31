@@ -98,7 +98,8 @@ fn default_max_streams() -> u8 {
     8
 }
 
-fn default_reverify_days() -> u32 {
+/// 예약 검증을 켜지 않은 저장소를 "지금 검증"할 때도 쓴다.
+pub fn default_reverify_days() -> u32 {
     30
 }
 
@@ -909,10 +910,10 @@ pub mod verify {
 
     use super::*;
 
-    /// 저장소 `store`의 예약 검증 대상: `ready`인 그 저장소 백업 가운데 검증한 적이 없거나 마지막 검증이
+    /// 저장소 `store`의 검증 대상: `ready`인 그 저장소 백업 가운데 검증한 적이 없거나 마지막 검증이
     /// `reverify_days`보다 오래된 것. 검증한 적 없는 것부터, 그다음 오래 검증하지 않은 차례(같으면 id 차례)다.
-    pub fn due(backups: &[Backup], store: &str, policy: &VerifyPolicy, now: u64) -> Vec<Uuid> {
-        let cutoff = now.saturating_sub(u64::from(policy.reverify_days) * 86_400);
+    pub fn due(backups: &[Backup], store: &str, reverify_days: u32, now: u64) -> Vec<Uuid> {
+        let cutoff = now.saturating_sub(u64::from(reverify_days) * 86_400);
         let mut picked: Vec<(Option<u64>, Uuid)> = backups
             .iter()
             .filter(|b| b.status.phase == BackupPhase::Ready)
@@ -1521,12 +1522,6 @@ mod tests {
     fn verify_due_picks_unverified_and_stale_ready_backups() {
         const DAY: u64 = 86_400;
         let now = 1_790_000_000;
-        let policy = VerifyPolicy {
-            schedule: default_gc(),
-            reverify_days: 30,
-            mode: VerifyMode::Full,
-            verify_new: false,
-        };
         let vm_spec: crate::vm::VmSpec = serde_json::from_value(json!({
             "cpu": { "cores": 1 }, "memory_mib": 512, "machine": "virt"
         }))
@@ -1580,9 +1575,9 @@ mod tests {
             never.clone(),
         ];
         assert_eq!(
-            verify::due(&all, "st", &policy, now),
+            verify::due(&all, "st", 30, now),
             vec![never.id, staler.id, stale.id]
         );
-        assert!(verify::due(&all, "none", &policy, now).is_empty());
+        assert!(verify::due(&all, "none", 30, now).is_empty());
     }
 }

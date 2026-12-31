@@ -18,7 +18,7 @@ use orbivisor_types::backup::{
 use orbivisor_types::backup_job::next_run;
 use orbivisor_types::backup_store::{
     BackupStore, BackupStoreSpec, GcPhase, GcResult, GcRun, StoreOwner, StorePhase, StoreUsage,
-    VerifyMode, VerifyResult, verify::due,
+    VerifyMode, VerifyResult, default_reverify_days, verify::due,
 };
 use orbivisor_types::resource::Resource;
 use orbivisor_types::storage::is_shared;
@@ -462,11 +462,12 @@ pub(super) async fn verify(
         .list::<BackupSpec>()
         .map_err(|e| e.to_string())?;
     let ids = if backups.is_empty() {
-        res.spec
+        let days = res
+            .spec
             .verify
             .as_ref()
-            .map(|p| due(&all, &res.name, p, started_at))
-            .unwrap_or_default()
+            .map_or_else(default_reverify_days, |p| p.reverify_days);
+        due(&all, &res.name, days, started_at)
     } else {
         backups.to_vec()
     };
