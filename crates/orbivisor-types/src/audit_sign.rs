@@ -215,8 +215,14 @@ impl KeyCert {
     }
 
     /// 이 인증서를 클러스터 CA가 노드에게(`node`를 알면 그 노드에게) 냈고 `at_ms`(유닉스 밀리초)에 유효했는지. OVN 전용
-    /// 인증서는 CN이 노드 id여도 OU가 있어 받지 않는다.
-    pub fn trusted(&self, ca_pem: &str, node: Option<Uuid>, at_ms: u64) -> Result<(), SignError> {
+    /// 인증서는 CN이 노드 id여도 OU가 있어 받지 않는다. 인증서를 낸 CA의 지문(`sha256:<16진수>`)을 돌려준다 — `ca_pem`에 여럿이 있을 수
+    /// 있으므로, 사람에게 보일 지문은 `ca_pem`을 다시 읽지 말고 이것을 쓴다.
+    pub fn trusted(
+        &self,
+        ca_pem: &str,
+        node: Option<Uuid>,
+        at_ms: u64,
+    ) -> Result<String, SignError> {
         let (_, cert) =
             X509Certificate::from_der(&self.der).map_err(|_| SignError::NotACertificate)?;
         let issued = |ca: &X509Certificate| {
@@ -232,10 +238,10 @@ impl KeyCert {
         // CA를 교체하는 동안에는 둘이다.
         let ours = x509_parser::pem::Pem::iter_from_buffer(ca_pem.as_bytes())
             .filter_map(Result::ok)
-            .any(|pem| pem.label == "CERTIFICATE" && pem.parse_x509().is_ok_and(|ca| issued(&ca)));
-        if !ours {
+            .find(|pem| pem.label == "CERTIFICATE" && pem.parse_x509().is_ok_and(|ca| issued(&ca)));
+        let Some(ca) = ours else {
             return Err(SignError::UnknownIssuer);
-        }
+        };
         let cn = cert
             .subject()
             .iter_common_name()
@@ -252,7 +258,10 @@ impl KeyCert {
         if at < validity.not_before.timestamp() || at > validity.not_after.timestamp() {
             return Err(SignError::NotValidThen);
         }
-        Ok(())
+        Ok(format!(
+            "sha256:{}",
+            crate::audit_chain::sha256_hex(&ca.contents)
+        ))
     }
 }
 
@@ -338,8 +347,12 @@ mod tests {
     fn only_a_node_certificate_of_the_ca_is_trusted_while_it_was_valid() {
         let (one, node) = (ca(), Uuid::now_v7());
         let cert = KeyCert::parse(one.node(node, 10, 100, None).cert_pem()).unwrap();
-        assert_eq!(cert.trusted(&one.pem, Some(node), 50_000), Ok(()));
-        assert_eq!(cert.trusted(&one.pem, None, 50_000), Ok(()));
+        let issuer = cert.trusted(&one.pem, Some(node), 50_000).unwrap();
+        assert_eq!(cert.trusted(&one.pem, None, 50_000), Ok(issuer.clone()));
+        // 다른 PEM 읽개가 건너뛰는 이름으로 CA를 끼워 넣어도, 지문은 이 인증서를 낸 CA의 것이다.
+        let hidden = one.pem.replace("CERTIFICATE-", "CERTIFICATE-X-");
+        let mixed = format!("{}{hidden}", ca().pem);
+        assert_eq!(cert.trusted(&mixed, None, 50_000), Ok(issuer));
         for at in [9_000, 101_000] {
             assert_eq!(
                 cert.trusted(&one.pem, Some(node), at),

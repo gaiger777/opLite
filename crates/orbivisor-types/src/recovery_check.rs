@@ -41,6 +41,23 @@ pub const KEEP_FINISHED: usize = 50;
 
 /// 시험 VM·거품 네트워크에 다는 라벨(값은 시험 id). 지우기·치우기는 이 라벨이 맞는 것만 한다.
 pub const RECOVERY_CHECK_LABEL: &str = "orbivisor.io/recovery-check";
+/// 클러스터가 잠깐 만든 시험 VM(복구 시험, DR 시험)에 다는 라벨. 사용자는 붙이거나 바꿀 수 없다([`drop_test_labels`]): 이 라벨이 있는 VM은
+/// 예약 백업과 정기 복구 테스트에서 빠진다.
+const TEST_LABELS: [&str; 2] = [RECOVERY_CHECK_LABEL, crate::dr::DR_TEST_LABEL];
+
+/// 클러스터가 시험하려고 잠깐 만든 VM인지
+pub fn is_test_vm(labels: &BTreeMap<String, String>) -> bool {
+    TEST_LABELS.iter().any(|l| labels.contains_key(*l))
+}
+
+/// 사용자가 준 라벨에서 시험 VM의 라벨을 뺀다. 이미 그 값으로 달려 있던 것은 둔다.
+pub fn drop_test_labels(current: &BTreeMap<String, String>, next: &mut BTreeMap<String, String>) {
+    for l in TEST_LABELS {
+        if next.get(l) != current.get(l) {
+            next.remove(l);
+        }
+    }
+}
 /// 시험 VM 이름 꼬리 `<vm>-chk`
 pub const CHECK_VM_SUFFIX: &str = "-chk";
 /// 거품 네트워크 이름 머리 `rc-<id 8자>-<n>`

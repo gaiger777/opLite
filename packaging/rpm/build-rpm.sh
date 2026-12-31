@@ -6,6 +6,9 @@
 # ORBIVISOR_DEV_LICENSE=1(개발 패키지)일 때만 만든다. SBOM(ORBIVISOR_SBOM_DIR)도 deb와 같다. 필요한 것: rpmbuild(rpm-build).
 # 서명 공개 키(계획 169): ORBIVISOR_RPM_KEYS_DIR의 RPM-GPG-KEY-orbivisor(armor, 바꾸는 중이면 여럿)와 ima-orbivisor.der(X.509)를
 # 싣는다. 이 판을 깐 노드는 다음 판의 RPM이 그 키로 서명됐는지 본다. 정식 빌드에는 꼭 있어야 한다. 서명은 따로 sign-rpm.sh로 한다.
+# 파일 복원 도우미 이미지(계획 69): ORBIVISOR_RESTORE_IMAGE_DIR(packaging/restore-image/build.sh --arch <이 머신> --version <version> --out <dir>)을
+# /usr/share/orbivisor/restore/<arch>에 싣는다. 데몬은 제 판의 이미지만 쓰므로, 빠지면 업그레이드한 노드에서 파일 단위 복원이 꺼진다. deb처럼
+# 꾸러미를 나누지 않는다 — 묶음 업그레이드와 되돌리기는 orbivisor 하나만 갈아 끼운다. 정식 빌드에는 꼭 있어야 한다.
 set -eu
 umask 022
 
@@ -85,8 +88,31 @@ elif [ -n "${ORBIVISOR_LICENSE_KEYS:-}" ]; then
 	die "ORBIVISOR_RPM_KEYS_DIR is not set; a release package carries the public keys it is signed with"
 fi
 
+IMAGE_FILES='%{nil}'
+IMAGE_SRC=${ORBIVISOR_RESTORE_IMAGE_DIR:-}
+if [ -n "$IMAGE_SRC" ]; then
+	arch=$(uname -m)
+	kernel=vmlinuz
+	case $arch in
+	arm64 | aarch64) arch=aarch64 kernel=Image ;;
+	esac
+	for f in "$kernel" initrd.img proxy.img manifest.json; do
+		[ -f "$IMAGE_SRC/$f" ] || die "ORBIVISOR_RESTORE_IMAGE_DIR has no $f (packaging/restore-image/build.sh --arch $arch --version $VERSION --out <dir>)"
+	done
+	if ! grep -qF -- "\"image_version\": \"orbivisor $VERSION lock-" "$IMAGE_SRC/manifest.json" || ! grep -qF "\"arch\": \"$arch\"" "$IMAGE_SRC/manifest.json"; then
+		die "$IMAGE_SRC is not an $arch image built for $VERSION"
+	fi
+	mkdir -p "$STAGE/usr/share/orbivisor/restore/$arch" "$STAGE/usr/share/doc/orbivisor/restore-image"
+	install -m 0644 "$IMAGE_SRC/$kernel" "$IMAGE_SRC/initrd.img" "$IMAGE_SRC/proxy.img" "$IMAGE_SRC/manifest.json" "$STAGE/usr/share/orbivisor/restore/$arch/"
+	install -m 0644 "$DEB_DIR/restore-image.copyright" "$STAGE/usr/share/doc/orbivisor/restore-image/copyright"
+	install -m 0644 "$ROOT/packaging/restore-image/debian.lock" "$ROOT/packaging/restore-image/proxy.lock" "$STAGE/usr/share/doc/orbivisor/restore-image/"
+	IMAGE_FILES=/usr/share/orbivisor/restore
+elif [ -n "${ORBIVISOR_LICENSE_KEYS:-}" ]; then
+	die "ORBIVISOR_RESTORE_IMAGE_DIR is not set; without the helper image, file restore stops working on upgraded nodes"
+fi
+
 rpmbuild -bb --quiet --define "_topdir $WORK/rpm" --define "_rpmdir $WORK/out" \
-	--define "ver $VERSION" --define "stage $STAGE" --define "scripts $RPM_DIR" --define "sbom_files $SBOM_FILES" --define "key_files $KEY_FILES" "$RPM_DIR/orbivisor.spec" >&2
+	--define "ver $VERSION" --define "stage $STAGE" --define "scripts $RPM_DIR" --define "sbom_files $SBOM_FILES" --define "key_files $KEY_FILES" --define "image_files $IMAGE_FILES" "$RPM_DIR/orbivisor.spec" >&2
 for rpm in "$WORK"/out/*/*.rpm; do
 	cp "$rpm" "$OUT_DIR/"
 	echo "$OUT_DIR/$(basename "$rpm")"

@@ -418,6 +418,7 @@ async fn plan(
     let mut vm: Vm = Resource::new(req.vm.name.clone(), spec);
     vm.id = req.vm.id;
     vm.labels = req.vm.labels.clone();
+    orbivisor_types::recovery_check::drop_test_labels(&Default::default(), &mut vm.labels);
     // 로컬 풀의 복사 볼륨은 대상 노드에 생긴다: 노드를 주지 않았으면 그 풀들을 쓸 수 있는 노드를 차례로 놓아 본다
     // (배치는 볼륨이 있는 노드만 고른다 — 같은 노드가 정해진다). 공유 풀뿐이면 배치가 고른다.
     let local: Vec<&StoragePool> = req

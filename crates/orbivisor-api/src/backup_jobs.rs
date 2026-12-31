@@ -21,6 +21,7 @@ use orbivisor_types::backup_job::{
     ReplicateTarget, VmSelector, next_run, prune,
 };
 use orbivisor_types::backup_store::BackupStoreSpec;
+use orbivisor_types::recovery_check::is_test_vm;
 use orbivisor_types::remote::RemoteSpec;
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use orbivisor_types::storage::StoragePoolSpec;
@@ -639,6 +640,7 @@ async fn advance(
             .filter(|vm| job.spec.vms.matches(vm))
             // 계획 90: 다른 클러스터와 주고받는 중인 VM은 이 회차에서 뺀다.
             .filter(|vm| !vm.status.fleet_held())
+            .filter(|vm| !is_test_vm(&vm.labels))
             .map(|vm| vm.id)
             .collect();
         // 이름으로 골랐는데 그 VM이 없으면 오류로 남긴다.

@@ -250,6 +250,7 @@ fn with_k8s_fields(
         );
     }
     crate::fence::label_new(fence, &mut labels)?;
+    orbivisor_types::recovery_check::drop_test_labels(&Default::default(), &mut labels);
     let mut disk_labels: std::collections::BTreeMap<String, String> =
         fence.cloned().unwrap_or_default();
     if let Some(cluster) = labels.get(orbivisor_types::resource::K8S_CLUSTER_LABEL) {

@@ -5,7 +5,10 @@ use super::*;
 use crate::audit_sign::SignError;
 use crate::audit_sign::testing::{Ca, ca};
 use crate::backup::{BackupPhase, BackupSpec};
-use crate::recovery_check::{AttemptPhase, RecoveryCheckSpec};
+use crate::dr::DR_TEST_LABEL;
+use crate::recovery_check::{
+    AttemptPhase, RECOVERY_CHECK_LABEL, RecoveryCheckSpec, drop_test_labels,
+};
 
 const NOW: u64 = 1_798_800_000;
 
@@ -91,9 +94,86 @@ fn the_longest_unproven_vms_go_first() {
         .last
         .extend([(vms[2].id, tried(NOW)), (vms[3].id, tried(NOW))]);
     assert_eq!(names(&p), ["b", "a"]);
-    // 사람이 청한 VM은 차례와 상관없이 그것만 한다.
+    // 사람이 청한 VM은 차례와 상관없이 그것만, `per_run`보다 많아도 모두 한다.
     p.status.wanted = vec![vms[3].id];
     assert_eq!(names(&p), ["d"]);
+    p.status.wanted = vms.iter().map(|v| v.id).collect();
+    assert_eq!(names(&p).len(), 4);
+    // 일정을 고치면 청한 것도 물린다. 다음 정기 회차가 그 VM들만 시험하지 않는다.
+    p.status.next_run = Some(NOW);
+    p.status.reschedule();
+    assert_eq!((p.status.next_run, p.status.wanted.len()), (None, 0));
+}
+
+/// 풀에 자리가 없어 늘 건너뛰는 VM이 다른 VM의 차례를 막지 않는다.
+#[test]
+fn a_vm_without_room_yields_its_turn() {
+    let mut p = proof(json!({ "per_run": 1 }));
+    let vms = ["big", "web"].map(vm);
+    let backups: Vec<Backup> = vms.iter().map(|v| backup(v, &v.name, NOW - 60)).collect();
+    let items = choose(&p, &vms, &backups, NOW);
+    assert_eq!(items[0].name, "big");
+    p.status.begin(items, NOW);
+    let full = ProofOutcome::unchecked(ProofResult::Skipped, NOW, "no room");
+    p.status.record_tried(0, full.clone());
+    assert_eq!(p.status.last[&vms[0].id], full);
+    p.status.run = None;
+    assert_eq!(choose(&p, &vms, &backups, NOW)[0].name, "web");
+}
+
+/// 뒷정리가 끝나지 않는 시험이 일정을 영영 붙잡지 않는다. 판정이 났으면 그것을 적고, 사람이 취소한 것은 실패가 아니다.
+#[test]
+fn a_stuck_check_does_not_hold_the_schedule() {
+    let a = vm("a");
+    let point = backup(&a, "a-1", NOW - 60);
+    let after = |state, result, windows: u64| {
+        let mut p = proof(json!({}));
+        p.status.begin(
+            choose(
+                &p,
+                std::slice::from_ref(&a),
+                std::slice::from_ref(&point),
+                NOW,
+            ),
+            NOW,
+        );
+        let c = check(state, result, Some(CheckWait::App));
+        p.status.run.as_mut().unwrap().items[0].check = Some(c.id);
+        let obs = ProofObservation {
+            now: NOW + windows * WINDOW_SECS,
+            checks: [(c.id, c)].into(),
+            busy: true,
+        };
+        match plan(&p, &obs) {
+            ProofAction::Record { outcome, .. } => Some(outcome.result),
+            _ => None,
+        }
+    };
+    let ok = Some(BootState::Ok);
+    assert_eq!(after(CheckState::Running, ok, 0), None);
+    assert_eq!(after(CheckState::Running, ok, 1), Some(ProofResult::Proven));
+    assert_eq!(after(CheckState::Running, None, 1), None);
+    let stuck = after(CheckState::Running, None, 2);
+    assert_eq!(stuck, Some(ProofResult::Failed));
+    let cancelled = after(CheckState::Cancelled, None, 0);
+    assert_eq!(cancelled, Some(ProofResult::Skipped));
+}
+
+/// 시험 VM의 라벨은 클러스터만 단다. 사용자가 자기 VM을 증명에서 빼는 데 쓰지 못한다.
+#[test]
+fn users_cannot_mark_a_vm_as_a_test() {
+    let label = |l: &str, v: &str| BTreeMap::from([(l.to_string(), v.to_string())]);
+    for l in [RECOVERY_CHECK_LABEL, DR_TEST_LABEL] {
+        let mut next = label(l, "x");
+        drop_test_labels(&BTreeMap::new(), &mut next);
+        assert!(next.is_empty());
+        let mut next = label(l, "x");
+        drop_test_labels(&label(l, "real"), &mut next);
+        assert!(next.is_empty());
+        let mut same = label(l, "real");
+        drop_test_labels(&label(l, "real"), &mut same);
+        assert_eq!(same.len(), 1);
+    }
 }
 
 /// 템플릿과 시험이 잠깐 만든 VM은 증명할 것이 아니다.
@@ -220,6 +300,12 @@ fn a_required_app_check_must_run() {
     assert_eq!(result("app").result, ProofResult::Failed);
     assert_eq!(result("auto").result, ProofResult::Proven);
     assert_eq!(result("auto").level, Some(CheckWait::Agent));
+    // 게스트가 알린 글(시험의 까닭)은 보고서에 들어가지 않는다.
+    assert_eq!(result("auto").detail, "the guest agent answered");
+    let mut wanted = done;
+    wanted.spec.wait = CheckWait::App;
+    let short = judged(&proof(json!({ "level": "app" })).spec, &wanted, NOW);
+    assert!(short.detail.ends_with("no app health checks to run"));
 }
 
 #[test]
@@ -298,7 +384,7 @@ fn a_changed_report_does_not_open() {
     let open = report.open(Some(&ours.pem)).unwrap();
     assert_eq!(open.body, body(1, None));
     assert_eq!(report.open(None).unwrap(), open);
-    assert_eq!(report.hash(), Some(open.hash));
+    assert_eq!(report.hash(), Some(open.hash.clone()));
 
     let mut changed = report.clone();
     let text = String::from_utf8(
@@ -315,6 +401,14 @@ fn a_changed_report_does_not_open() {
     assert!(theirs.open(None).is_ok());
     let e = theirs.open(Some(&ours.pem));
     assert_eq!(e, Err(ReportError::Certificate(SignError::UnknownIssuer)));
+    // 진짜 CA 뒤에 다른 이름으로 제 CA를 숨겨도, 보이는 지문은 서명을 통과시킨 CA의 것이다.
+    let forger = ca();
+    let mut forged = signed(&forger, &body(1, None));
+    let own = forged.open(None).unwrap().ca;
+    let hidden = forger.pem.replace("CERTIFICATE-", "CERTIFICATE-X-");
+    forged.ca_certificate = format!("{}{hidden}", ours.pem);
+    assert_eq!(forged.open(None).unwrap().ca, own);
+    assert_ne!(own, open.ca);
 
     let newer = signed(
         &ours,

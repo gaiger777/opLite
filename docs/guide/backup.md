@@ -1007,14 +1007,15 @@ orbivisorctl recovery-proof report weekly 3 --out weekly-3.json
 orbivisorctl recovery-proof verify weekly-*.json    # 클러스터에 닿지 않고 서명과 이어짐을 확인
 ```
 
-- **차례.** 오래 증명하지 않은 VM부터 `per_run`(1~100)대를 고르고 **하나씩** 시험한다. 사람이 부른 복구 시험이 먼저고 자리가 차면 기다린다.
-  회차가 6시간을 넘으면 남은 VM은 건너뛰고 다음 회차가 그 VM부터 한다. 켜 볼 백업은 깨끗한 복구 지점 찾기가 권하는 것 하나다. 템플릿과 시험이
-  잠깐 만든 VM은 맡지 않는다.
+- **차례.** 오래 증명하지 않은 VM부터 `per_run`(1~100)대를 고르고 **하나씩** 시험한다. `--vm`으로 고른 VM은 수와 상관없이 모두 한다. 사람이 부른 복구 시험이 먼저고 자리가 차면 기다린다.
+  회차가 6시간을 넘으면 남은 VM은 건너뛰고 다음 회차가 그 VM부터 한다. 도는 시험이 끝나지 않으면 12시간에 실패로 적고 넘어간다. 켜 볼 백업은 깨끗한 복구 지점 찾기가 권하는 것 하나다. 템플릿과 시험이
+  잠깐 만든 VM은 맡지 않는다(그 표시인 라벨 `orbivisor.io/recovery-check`·`orbivisor.io/dr-test`는 클러스터만 붙인다). 계량을 켰으면 시험 VM이 도는 몇
+  분은 사용량에 잡힌다.
 - **확인 단계**(`--level`): `auto`(기본)는 VM마다 할 수 있는 데까지다 — 게스트의 앱 상태 검사(`health.d`,
   [게스트 도구](guest-tools.md)), 검사가 없으면 게스트 에이전트의 답, 채널이 없으면 계속 켜져 있는지. 검사가 없었다는 사실도 보고서에 적는다.
   `app`은 검사 하나 이상이 있고 모두 통과해야 한다. `agent`·`running`은 거기까지만 본다.
-- **결과**는 `proven`(증명됨), `failed`(켰지만 통과하지 못함), `no-point`(믿을 백업이 없음), `skipped`(시간·풀 여유가 모자라거나 일정을 끔)다.
-  복원한 뒤 풀에 10%가 남지 않으면 그 VM은 건너뛴다. `target_rto_secs`를 넘으면 실패가 아니라 `slow`로 적는다.
+- **결과**는 `proven`(증명됨), `failed`(켰지만 통과하지 못함), `no-point`(믿을 백업이 없음), `skipped`(시간·풀 여유가 모자라거나, 일정을 끄거나, 사람이
+  시험을 취소함)다. 복원한 뒤 풀에 10%가 남지 않으면 그 VM은 건너뛴다 — 복원할 크기는 원본 디스크가 지금 차지한 양으로 본다. `target_rto_secs`를 넘으면 실패가 아니라 `slow`로 적는다.
 - **기한.** `max_age_days`(기본 30) 안에 증명하지 못한 VM은 기한이 지난 것이다. 새로 만든 VM은 만든 때부터 센다.
 - **네트워크.** 운영 주소로 켜지므로 밖과 닿는 네트워크는 쓸 수 없다(사람이 부르는 시험의 `allow_routed_networks`가 없다). 맵에 없는 것은 회차가
   거품 네트워크를 만들고 치운다.
@@ -1450,7 +1451,9 @@ disabled: no helper image in /usr/share/orbivisor/restore/x86_64` 따위)을 남
 - **Debian·Ubuntu(deb, amd64)**: `orbivisor-restore-image` 꾸러미(약 20 MB — 커널 12 MB·initrd 7 MB, `/usr/share/orbivisor/restore/x86_64/`)를 `orbivisor`가
   `Recommends:`로 둔다 — apt 기본 설정이면 함께 깔린다. 아니면 `apt install orbivisor-restore-image`. `Depends: orbivisor (= 판)`이라
   업그레이드 때 함께 올라간다. GPL 바이너리의 출처는 `/usr/share/doc/orbivisor-restore-image/debian.lock`(snapshot.debian.org의 같은 판).
-- **Rocky·소스 빌드 노드(aarch64 포함)**: 노드의 소스 트리(orbivisord를 빌드한 것과 **같은 판**)에서 빌드해 기본 자리에 둔다. bsdtar·zstd·
+- **Rocky(RPM, 업데이트 묶음)**: 0.1.65부터 `orbivisor` RPM 안에 있다. 업그레이드하면 이미지도 함께 바뀌므로 할 일이 없다. GPL 바이너리의 출처는
+  `/usr/share/doc/orbivisor/restore-image/debian.lock`이다.
+- **소스 빌드 노드(aarch64 포함)**: 노드의 소스 트리(orbivisord를 빌드한 것과 **같은 판**)에서 빌드해 기본 자리에 둔다. bsdtar·zstd·
   python3·curl과 musl 타깃이 필요하다(에이전트는 `rust-lld`로 C 툴체인 없이 빌드됨). 받은 deb은 `~/.cache/orbivisor-restore-image`에
   두고(아키텍처마다 약 115 MB) 다음 빌드에 다시 쓴다.
 
@@ -1467,7 +1470,7 @@ disabled: no helper image in /usr/share/orbivisor/restore/x86_64` 따위)을 남
   orbivisord 판으로 시작해야 한다). **orbivisord를 올릴 때마다 이미지도 다시 빌드한다** — 판이 다르면 그 노드는 알리지 않는다(굴려 올리는 동안은
   올린 노드에서만 세션이 열린다). 빌드 결과는 같은 입력이면 바이트까지 같다(zstd 판이 같을 때).
 - **macOS(개발)**: 같은 스크립트를 `--out <data_dir>/restore-image/aarch64`로. HVF로 돈다(권한 내림·sandbox는 없다 — 개발용).
-- **설치 ISO**는 아직 이미지 꾸러미를 넣지 않는다(설치 뒤 `apt install orbivisor-restore-image`). arm64 deb·RPM은 없다.
+- **설치 ISO**는 아직 이미지 꾸러미를 넣지 않는다(설치 뒤 `apt install orbivisor-restore-image`). arm64 deb은 없다.
 
 ### 노드 설정 `[file_restore]`
 
